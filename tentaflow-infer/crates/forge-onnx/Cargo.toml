@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-onnx: ONNX graph loader + hybrid CPU/GPU executor =====
+# ===== File: Cargo.toml - forge-onnx: ONNX graph loader + hybrid CPU/GPU executor =====
 [package]
 name = "forge-onnx"
 version.workspace = true

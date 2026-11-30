@@ -20,7 +20,7 @@ test('counts are exact and grouped: "18 420", "2 716", "0"', () => {
   assert.equal(sp(fmtCount(18420)), '18 420');
   assert.equal(sp(fmtCount(2716)), '2 716');
   assert.equal(fmtCount(0), '0');
-  assert.equal(fmtCount(null), '—');
+  assert.equal(fmtCount(null), '-');
 });
 
 test('byte sizes: whole units below a gigabyte, one decimal from there', () => {
@@ -28,8 +28,8 @@ test('byte sizes: whole units below a gigabyte, one decimal from there', () => {
   assert.equal(fmtBytes(331 * 1024 * 1024), '331 MB');
   assert.equal(fmtBytes(125.5 * 1024 ** 3), '125,5 GB');
   assert.equal(fmtBytes(0.8 * 1024 ** 3), '819 MB');
-  assert.equal(fmtBytes(-1), '—');
-  assert.equal(fmtBytes(undefined), '—');
+  assert.equal(fmtBytes(-1), '-');
+  assert.equal(fmtBytes(undefined), '-');
 });
 
 test('elapsed time rounds down: seconds, minutes, hours', () => {
@@ -47,7 +47,7 @@ test('"rośnie od": at least a minute, hours and minutes past an hour', () => {
   assert.equal(fmtSince(now - 125 * 60_000, now), '2 godz. 5 min');
 });
 
-test('replica lag seconds round UP — "do 4 s" is a bound', () => {
+test('replica lag seconds round UP - "do 4 s" is a bound', () => {
   assert.equal(fmtLagSeconds(3100), '4 s');
   assert.equal(fmtLagSeconds(0), '1 s');
 });
@@ -76,7 +76,7 @@ test('retention in whole days, anything uneven in hours', () => {
   assert.equal(fmtRetention(86_400_000), '1 dzień');
   assert.equal(fmtRetention(365 * 86_400_000), '365 dni');
   assert.equal(fmtRetention(36 * 3_600_000), '36 godz.');
-  assert.equal(fmtRetention(0), '—');
+  assert.equal(fmtRetention(0), '-');
 });
 
 test('a write time says today / yesterday, else the date', () => {
@@ -84,7 +84,7 @@ test('a write time says today / yesterday, else the date', () => {
   assert.equal(fmtWhen(new Date(2026, 8, 23, 14, 9, 59).getTime(), now), 'dziś 14:09:59');
   assert.equal(fmtWhen(new Date(2026, 8, 22, 22, 3, 11).getTime(), now), 'wczoraj 22:03:11');
   assert.equal(fmtWhen(new Date(2026, 8, 19, 8, 0, 0).getTime(), now), '19.09.2026 08:00:00');
-  assert.equal(fmtWhen(Number.NaN, now), '—');
+  assert.equal(fmtWhen(Number.NaN, now), '-');
 });
 
 test('content kinds behind the plain-word labels', () => {
@@ -98,7 +98,7 @@ test('a list\'s "Zmieniono": today and yesterday with the time, older days as a 
   assert.equal(fmtDayTime(new Date(2026, 8, 23, 13, 55, 12).getTime(), now), 'dziś 13:55');
   assert.equal(fmtDayTime(new Date(2026, 8, 22, 9, 5, 0).getTime(), now), 'wczoraj 09:05');
   assert.equal(fmtDayTime(new Date(2026, 8, 18, 9, 5, 0).getTime(), now), '18.09.2026');
-  assert.equal(fmtDayTime(null, now), '—');
+  assert.equal(fmtDayTime(null, now), '-');
 });
 
 test('a path is read without the leading slash, the steps joined with ›, the markers in words', () => {

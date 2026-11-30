@@ -3,8 +3,8 @@
 // Description: The pool's Datasety tab against a fake screen: the tree
 // table comes from DatasetsList joined with SharesList so every dataset
 // shows its "Udostępnienie" chips, the snapshot chip carries the schedule
-// and count, and the chips navigate — snapshots to the pool's Snapshoty
-// tab filtered to the dataset, shares to the Udostępnienia tab — without
+// and count, and the chips navigate - snapshots to the pool's Snapshoty
+// tab filtered to the dataset, shares to the Udostępnienia tab - without
 // selecting the row. Runs under happy-dom.
 // =============================================================================
 
@@ -55,11 +55,11 @@ test('joins datasets with their shares and paints the Udostępnienie and snapsho
   const chipsOf = (html) => [...new window.DOMParser().parseFromString(html, 'text/html').querySelectorAll('tf-chip')].map((c) => c.getAttribute('label'));
   assert.deepEqual(chipsOf(table.rows[1].shares), ['SMB „home”', 'NFS „home-nfs”'], 'shares match by dataset name or by mountpoint');
   assert.deepEqual(chipsOf(table.rows[3].shares), ['SMB „films”']);
-  assert.match(table.rows[2].shares, /—/);
-  assert.match(table.rows[0].shares, /—/);
+  assert.match(table.rows[2].shares, /-/);
+  assert.match(table.rows[0].shares, /-/);
   assert.deepEqual(chipsOf(table.rows[1].snapshots), ['codziennie o 02:00 · 12']);
   assert.deepEqual(chipsOf(table.rows[3].snapshots), ['3']);
-  assert.match(table.rows[0].snapshots, /—/, 'the pool root has no snapshot chip');
+  assert.match(table.rows[0].snapshots, /-/, 'the pool root has no snapshot chip');
 
   assert.deepEqual(sharesOf(shares, datasets[1]).map((s) => s.name), ['home', 'home-nfs']);
   assert.deepEqual(treeRows({ datasets, query: '', collapsed: new Set(['tank/home']) }).map((d) => d.name), ['tank', 'tank/home', 'tank/media'], 'a collapsed parent hides its children');
@@ -86,7 +86,7 @@ test('the chips navigate: snapshots to the pool\'s Snapshoty tab for that datase
 });
 
 // M12 (critic n01-n10): `tf-progress-bar`'s allowlist is
-// accent/success/warning/danger — 'critical' is not in it and silently falls
+// accent/success/warning/danger - 'critical' is not in it and silently falls
 // back to the neutral accent (blue), so a >90% dataset never looked full.
 test('a dataset over 90% usage draws the bar with the danger tone, not the invalid "critical"', async () => {
   const full = ds('tank/full', { usedBytes: 95 * GB, availableBytes: 5 * GB });

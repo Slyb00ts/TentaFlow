@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: server.py
-# Opis: FastAPI wrapper na VoxCPM — OpenAI-zgodny endpoint /v1/audio/speech
+# Opis: FastAPI wrapper na VoxCPM - OpenAI-zgodny endpoint /v1/audio/speech
 #       (Core POST {base}/v1/audio/speech {input,...}). Uzywany w native venv
 #       i w kontenerze Docker (ten sam plik).
 # =============================================================================
@@ -27,7 +27,7 @@ _load_lock = threading.Lock()
 
 def get_tts():
     """Leniwie laduje VoxCPM. device obslugiwany przez from_pretrained (to NIE
-    jest nn.Module — bez .to()/.eval()). optimize=False: domyslny torch.compile
+    jest nn.Module - bez .to()/.eval()). optimize=False: domyslny torch.compile
     zawiesza pierwszy generate na minuty. load_denoiser=False: TTS bez czyszczenia
     promptu nie potrzebuje zipenhancera (mniej do pobrania)."""
     global _tts, _sr

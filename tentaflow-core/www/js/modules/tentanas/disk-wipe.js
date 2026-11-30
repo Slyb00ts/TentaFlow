@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/disk-wipe.js — the guarded "clear this disk" dialog of the Disks tab (n03) =====
+// ===== File: modules/tentanas/disk-wipe.js - the guarded "clear this disk" dialog of the Disks tab (n03) =====
 //
 // WHY it exists where it does. A disk whose role is the catch-all `used` can
 // go into neither a pool nor an array, and until this dialog there was no way
@@ -12,7 +12,7 @@
 // renders the plan the node produced rather than any judgement of its own:
 // what would be removed, and every refusal the node gave (worded by its
 // code, the node's own sentence as the tooltip). The two confirmations are
-// the only state it owns — the retyped device name, and
+// the only state it owns - the retyped device name, and
 // a SEPARATE acknowledgement when a dissolved array's journal still claims
 // the disk, because that second loss is the array's recoverability and the
 // device name says nothing about it.
@@ -23,7 +23,7 @@
 // namespace, so lsblk and /proc/mounts on the host show a live member as an
 // idle disk with a plain xfs signature. The guarantee is the exclusive open
 // of the block device on the privileged side, which the kernel refuses for a
-// filesystem mounted in ANY namespace — and `wipe_disk.explain` says so in
+// filesystem mounted in ANY namespace - and `wipe_disk.explain` says so in
 // the dialog, so the refusal is not read as a transient fault.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
@@ -46,11 +46,11 @@ function lossListHtml(plan) {
   const items = [];
   if (plan.fsType) {
     // The label is what an admin named the filesystem, so it is text. The
-    // UUID identifies it and names nothing — no mockup prints one — so it is
+    // UUID identifies it and names nothing - no mockup prints one - so it is
     // not shown at all, not even as a tooltip (owner's rule: no ids in the
     // GUI); the disk is already named by the dialog's title.
     const detail = plan.fsLabel ? T('wipe_disk.fs_label', { label: plan.fsLabel }) : '';
-    items.push(`<b>${escapeHtml(T('wipe_disk.fs', { type: plan.fsType }))}</b>${detail ? ` — ${escapeHtml(detail)}` : ''}`);
+    items.push(`<b>${escapeHtml(T('wipe_disk.fs', { type: plan.fsType }))}</b>${detail ? ` - ${escapeHtml(detail)}` : ''}`);
   }
   if (plan.mountpoints?.length) {
     items.push(escapeHtml(T('wipe_disk.mounted_at', { paths: plan.mountpoints.join(', ') })));
@@ -65,7 +65,7 @@ function lossListHtml(plan) {
 // A code this build does not know is the node's own sentence (`detail`).
 // `journal_other_org` is one the admin must be able to read in full: the
 // disk is another organisation's on this node, and the node's detail names
-// no array on purpose — so the wording here must not either.
+// no array on purpose - so the wording here must not either.
 // Since wave 15 every code the node sends is worded here: the node's sentence
 // is English, and it stays the tooltip, where it names the pool, the md
 // array, the Elastic Array or the mount the words leave out.
@@ -88,7 +88,7 @@ function refusalText(refusal, plan) {
   return key ? T(key, { name: plan.name }) : (refusal?.detail || '');
 }
 
-// The node's sentence behind a worded refusal, for its tooltip — never for
+// The node's sentence behind a worded refusal, for its tooltip - never for
 // `journal_other_org`, whose words say all the admin may read; '' when the
 // sentence is what the dialog already shows.
 function refusalTitle(refusal) {
@@ -100,7 +100,7 @@ function refusalTitle(refusal) {
 function journalHtml(claim) {
   const role = T(ARRAY_PART_KEYS[claim.arrayRole] || ('role.' + claim.arrayRole));
   // "Foreign" is the NODE's verdict (`owner_foreign`), taken against the
-  // instance asking — never inferred from the owner ids: those used to be
+  // instance asking - never inferred from the owner ids: those used to be
   // always filled in, which called this instance's own dissolved arrays
   // another instance's, and for another installation the node now blanks
   // them altogether. The owner phrase is composed from the node's code
@@ -157,10 +157,10 @@ export async function openDiskWipeDialog(screen, disk, onDone) {
     // how an admin checks they are erasing the disk they walked to the rack
     // for. Both are on the header, beside the name they have to retype.
     subtitle: T('wipe_disk.subtitle', {
-      model: plan.model || '—',
+      model: plan.model || '-',
       size: fmtBytes(plan.sizeBytes),
-      path: plan.path || '—',
-      serial: plan.serial || '—',
+      path: plan.path || '-',
+      serial: plan.serial || '-',
     }),
     icon: 'alert',
     name: plan.name,

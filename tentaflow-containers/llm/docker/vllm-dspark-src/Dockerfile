@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# ===== File: llm/docker/vllm-dspark-src/Dockerfile — vLLM built from source for DGX Spark (sm_121a) =====
+# ===== File: llm/docker/vllm-dspark-src/Dockerfile - vLLM built from source for DGX Spark (sm_121a) =====
 # Replaces the third-party prebuilt image + 24k-line file overlay with an
 # upstream source build plus one patch script we own.
 #

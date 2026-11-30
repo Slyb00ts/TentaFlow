@@ -1,4 +1,4 @@
-// ===== File: benchmark/stats.rs — mean/sigma and percentile math for benchmark aggregates =====
+// ===== File: benchmark/stats.rs - mean/sigma and percentile math for benchmark aggregates =====
 
 /// Aggregate statistics over one variant's samples: mean ± sample stddev and
 /// linear-interpolated percentiles, reported like llama-bench.

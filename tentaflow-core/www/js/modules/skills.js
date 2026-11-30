@@ -1,4 +1,4 @@
-// ===== File: skills.js — Skills registry admin screen (Harness plan §3.2) =====
+// ===== File: skills.js - Skills registry admin screen (Harness plan §3.2) =====
 //
 // List + CRUD UI for the `skills` table over the binary protocol
 // (`MessageBody::SkillsBody` via ApiBinary + stage-B codec helpers).
@@ -346,7 +346,7 @@ function buildRowActions(row, idx, currentRow) {
 }
 
 function formatTimestamp(value) {
-  if (!value) return '—';
+  if (!value) return '-';
   // SQLite datetime('now') yields "YYYY-MM-DD HH:MM:SS" in UTC, no zone marker.
   const iso = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
   const date = new Date(iso);
@@ -375,7 +375,7 @@ async function deleteSkill(skillId) {
     await loadSkills();
   } catch (err) {
     // Addon-sourced skills are rejected server-side ("uninstall the addon...")
-    // — the backend message is the user-facing explanation.
+    // - the backend message is the user-facing explanation.
     toast(`${I18n.t('skills.delete_failed')}: ${err.message}`, 'error');
   }
 }
@@ -449,7 +449,7 @@ async function openSkillEditor(skillId) {
 
   // Long markdown is injected via the value property after the template parse
   // so the 100k-char string never goes through escapeAttr + innerHTML parsing
-  // (tf-textarea still mirrors value to its attribute — component-wide trait).
+  // (tf-textarea still mirrors value to its attribute - component-wide trait).
   const description = body.querySelector('#skill-ed-description');
   if (description) description.value = skill?.description || '';
   const content = body.querySelector('#skill-ed-content');
@@ -615,7 +615,7 @@ async function saveEditor() {
   const isAddon = ed.skill?.source === 'addon';
   const field = (sel) => ed.body.querySelector(sel);
 
-  // Package-owned fields of addon skills are echoed back verbatim — the
+  // Package-owned fields of addon skills are echoed back verbatim - the
   // backend rejects any change to them, only tags/status may differ.
   const name = isAddon ? ed.skill.name : (field('#skill-ed-name')?.value || '').trim();
   const displayName = isAddon ? (ed.skill.display_name || '') : (field('#skill-ed-display-name')?.value || '').trim();
@@ -736,7 +736,7 @@ function openForkDialog(skill) {
 }
 
 // =============================================================================
-// Hub (Harness plan §3.2 source `hub`) — search a tap, import → quarantine +
+// Hub (Harness plan §3.2 source `hub`) - search a tap, import → quarantine +
 // scan verdict, admin approve/reject.
 // =============================================================================
 
@@ -905,7 +905,7 @@ function openVerdictModal(skillId, source, verdict) {
 }
 
 // =============================================================================
-// Curator (Harness plan §3.2) — run a review pass (auxiliary LLM proposes
+// Curator (Harness plan §3.2) - run a review pass (auxiliary LLM proposes
 // merge/umbrella/archive actions, no mutation), approve a subset, apply against
 // the snapshot, optionally roll back the last apply.
 // =============================================================================
@@ -1018,13 +1018,13 @@ function renderCurator() {
         .join('');
       const target = action.target_name
         ? `<span class="tf-chip ok" style="margin: 1px 2px;">${escapeHtml(action.target_name)}</span>`
-        : '<span class="muted">—</span>';
+        : '<span class="muted">-</span>';
       const checked = state.curatorApproved.has(idx) ? 'checked' : '';
       return `
         <tr>
           <td><tf-checkbox data-action-idx="${idx}" ${checked} ${state.curatorBusy ? 'disabled' : ''}></tf-checkbox></td>
           <td><span class="tf-chip accent">${escapeHtml(curatorActionLabel(action.action))}</span></td>
-          <td>${members || '<span class="muted">—</span>'}</td>
+          <td>${members || '<span class="muted">-</span>'}</td>
           <td>${target}</td>
           <td>${escapeHtml(action.rationale || '')}</td>
         </tr>`;

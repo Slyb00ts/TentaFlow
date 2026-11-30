@@ -5,7 +5,7 @@
 //       - warm dispatch roundtrip (10_000 wywolan na gorcu)
 //       - per-handler overhead (registry lookup vs raw match)
 //       Uruchamiaj: `cargo test --release --lib dispatch::bench -- --nocapture --ignored`
-//       Test nie failuje gdy wynik przekroczy prog — log tylko liczby. Prawdziwy
+//       Test nie failuje gdy wynik przekroczy prog - log tylko liczby. Prawdziwy
 //       regression threshold ustawia sie po baseline measurement w CI (#35).
 // =============================================================================
 
@@ -19,7 +19,7 @@ mod tests {
     /// z inventory entries. Mierzone tylko raz (OnceLock). Pozniejsze wywolania
     /// sa O(1) hashmap lookup.
     #[test]
-    #[ignore = "benchmark — run manually with --ignored --release"]
+    #[ignore = "benchmark - run manually with --ignored --release"]
     fn bench_cold_registry_build() {
         let start = Instant::now();
         let h = find("ModelListRequest");
@@ -32,7 +32,7 @@ mod tests {
     /// Warm path: dispatchuj 10 roznych wariantow 10_000 razy.
     /// Oczekiwany koszt: ~100 ns per dispatch (HashMap find + fn pointer call + match).
     #[tokio::test]
-    #[ignore = "benchmark — run manually with --ignored --release"]
+    #[ignore = "benchmark - run manually with --ignored --release"]
     async fn bench_warm_dispatch_roundtrip() {
         let _ = find("ModelListRequest"); // warm-up
 
@@ -75,7 +75,7 @@ mod tests {
     /// Tylko registry lookup (bez policy check / dispatch_fn call).
     /// Oczekiwany koszt: <50 ns.
     #[test]
-    #[ignore = "benchmark — run manually with --ignored --release"]
+    #[ignore = "benchmark - run manually with --ignored --release"]
     fn bench_registry_lookup_only() {
         let _ = find("ModelListRequest"); // warm-up
 
@@ -102,7 +102,7 @@ mod tests {
     }
 
     /// Smoke test: uruchamiany zawsze (nie --ignored). Potwierdza ze >= 10
-    /// handlerow jest zarejestrowanych — threshold #33 osiagniety.
+    /// handlerow jest zarejestrowanych - threshold #33 osiagniety.
     #[test]
     fn ten_handler_threshold_reached() {
         let count = handler_count();

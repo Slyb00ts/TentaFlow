@@ -10,7 +10,7 @@ use crate::deploy::vram_calculator::{
     build_llamacpp_args_string, build_vllm_args_string, ModelSpec, VramEstimateInput,
 };
 
-/// Metoda deployu — rozstrzyga baze komendy (docker uruchamia `vllm serve`,
+/// Metoda deployu - rozstrzyga baze komendy (docker uruchamia `vllm serve`,
 /// native odpala `python -m vllm.entrypoints.openai.api_server`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeployMethod {
@@ -38,7 +38,7 @@ pub enum Dialect {
     Sglang,
     LlamaCpp,
     Mlx,
-    /// Silniki bez strojonych argumentow (tts/stt/vision/tools) — komenda jest
+    /// Silniki bez strojonych argumentow (tts/stt/vision/tools) - komenda jest
     /// deterministyczna z entrypointu/bundle, podglad pokazuje tylko baze.
     Generic,
 }
@@ -123,7 +123,7 @@ fn build_sglang_args(spec: &ModelSpec, input: &VramEstimateInput) -> Vec<String>
             "w8a8" | "w8a16" | "w4a16" | "compressed_tensors_4bit" => {
                 parts.extend(["--quantization".into(), "compressed-tensors".into()])
             }
-            // nvfp4/fp4/mxfp4: sglang sam wykrywa z config.json (jak vLLM) —
+            // nvfp4/fp4/mxfp4: sglang sam wykrywa z config.json (jak vLLM) -
             // wymuszanie flagi odrzuca repo o innym packingu.
             _ => {}
         }
@@ -228,13 +228,13 @@ pub fn docker_baseline_args(engine_id: &str) -> Vec<String> {
             s("--enable-flashinfer-autotune"),
         ],
         Dialect::Sglang => vec![s("--tp"), s("1"), s("--mem-fraction-static"), s("0.85")],
-        // llama.cpp / MLX / Generic — baza/args sa zarzadzane przez entrypoint
+        // llama.cpp / MLX / Generic - baza/args sa zarzadzane przez entrypoint
         // wzglednie wlasny runner; brak Rust-side baseline.
         _ => Vec::new(),
     }
 }
 
-/// Sama baza komendy (bez argumentow) jako string — handler doklei do niej
+/// Sama baza komendy (bez argumentow) jako string - handler doklei do niej
 /// finalny string argumentow (ktory dla vLLM zawiera juz flagi z recipe), zeby
 /// podglad `launch_command` byl identyczny z tym, co realnie leci do deployu.
 /// Pusty string dla Generic (brak strojonej komendy).
@@ -243,7 +243,7 @@ pub fn base_command_string(engine_id: &str, method: DeployMethod) -> String {
 }
 
 /// Pelna finalna komenda startowa (baza + argumenty) jako string do podgladu i
-/// edycji w wizardzie. Generic (brak bazy) zwraca pusty string — wizard pokaze
+/// edycji w wizardzie. Generic (brak bazy) zwraca pusty string - wizard pokaze
 /// wtedy komunikat "komenda zarzadzana przez entrypoint".
 pub fn build_command_string(
     engine_id: &str,
@@ -276,7 +276,7 @@ pub struct ServiceTuningPatch {
 /// are written as before (docker/native still read `gpu_memory_utilization`
 /// from them) and, for engines whose argv is built from the stored `vllm_args`
 /// string (vLLM and sglang dialects), the matching flags are rewritten inside
-/// that string — otherwise a post-deploy edit never reaches the engine.
+/// that string - otherwise a post-deploy edit never reaches the engine.
 pub fn apply_service_tuning(
     engine_id: &str,
     cfg_obj: &mut serde_json::Map<String, serde_json::Value>,
@@ -535,7 +535,7 @@ mod tests {
             rewrite_engine_args(Dialect::Sglang, &out, &on),
             "--tp 2 --context-length 16384 --mem-fraction-static 0.80"
         );
-        // llama.cpp is not an args-string engine here — untouched.
+        // llama.cpp is not an args-string engine here - untouched.
         assert_eq!(
             rewrite_engine_args(Dialect::LlamaCpp, "-c 4096", &patch),
             "-c 4096"

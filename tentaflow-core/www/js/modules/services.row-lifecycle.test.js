@@ -5,12 +5,12 @@
 //       used to be invisible: the row kept its normal status and a live Delete
 //       button for the whole container teardown, so the only feedback a user got
 //       was the temptation to click again. (2) A deploying row rendered the DB
-//       snapshot from the 5 s list poll — a phase and a percentage that were
-//       already stale — while the deploy window streamed the truth; the row now
+//       snapshot from the 5 s list poll - a phase and a percentage that were
+//       already stale - while the deploy window streamed the truth; the row now
 //       follows the same deploymentLogStreamRequest, and that stream must be
 //       opened exactly once per deployment and always cleaned up.
 //       services.js imports the whole dashboard, so the functions under test are
-//       cut out of the real file by brace matching and evaluated against stubs —
+//       cut out of the real file by brace matching and evaluated against stubs -
 //       the code tested here is the code that ships.
 // =============================================================================
 
@@ -156,7 +156,7 @@ function svc(overrides = {}) {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // ---------------------------------------------------------------------------
-// Delete feedback — the row has to say something the moment you confirm
+// Delete feedback - the row has to say something the moment you confirm
 // ---------------------------------------------------------------------------
 
 test('a row with a delete in flight reports "deleting" instead of its old status', () => {
@@ -175,7 +175,7 @@ test('the status text rides on the chip attribute, not on chip children', () => 
   const env = makeEnv();
   const mod = build(env);
   // morphdom never descends into a tf-* element, so a status written between the
-  // chip tags would freeze at whatever the chip was first built with — the row
+  // chip tags would freeze at whatever the chip was first built with - the row
   // would keep claiming "Działa" through the whole delete.
   const running = mod.renderRow(svc());
   assert.match(running, new RegExp(`label="${I18n.t('services.status.running')}"`));
@@ -217,7 +217,7 @@ test('clearing the marker restores the row it was rendered from', () => {
   assert.equal(mod.renderRow(service), before);
 });
 
-test('the delete marker is per node — the same service id on another node is untouched', () => {
+test('the delete marker is per node - the same service id on another node is untouched', () => {
   const env = makeEnv();
   const mod = build(env);
   env.state.deletingServices.add(mod.serviceActionKey(svc({ nodeId: 'node-1' })));
@@ -228,7 +228,7 @@ test('the delete marker is per node — the same service id on another node is u
 });
 
 // ---------------------------------------------------------------------------
-// Live deploy progress — the stream wins over the 5 s list snapshot
+// Live deploy progress - the stream wins over the 5 s list snapshot
 // ---------------------------------------------------------------------------
 
 test('a deploying row without a stream still shows what the list snapshot knows', () => {
@@ -287,7 +287,7 @@ test('a row that is not deploying renders no progress cells at all', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Stream bookkeeping — one subscription per deployment, always cleaned up
+// Stream bookkeeping - one subscription per deployment, always cleaned up
 // ---------------------------------------------------------------------------
 
 test('every deploying row gets exactly one stream, no matter how often the list re-renders', async () => {
@@ -400,7 +400,7 @@ test('an unsubscribe racing a pending subscribe still closes the stream', async 
 });
 
 // ---------------------------------------------------------------------------
-// Chunk handling — what the row takes from the stream
+// Chunk handling - what the row takes from the stream
 // ---------------------------------------------------------------------------
 
 test('phase and progress frames update the row, log lines do not', async () => {
@@ -461,7 +461,7 @@ test('a failed cluster stop names each member that stayed up and why', () => {
   const mod = build(env);
   const text = mod.clusterStopFailure({
     ok: false,
-    message: 'teardown niekompletny — rekord zachowany, ponów STOP',
+    message: 'teardown niekompletny - rekord zachowany, ponów STOP',
     members: [
       { nodeId: 'n24', hostname: 'rig24', ok: true },
       { nodeId: 'n25', hostname: '', ok: false, error: 'node n24 is not an operator on node n25' },
@@ -470,5 +470,8 @@ test('a failed cluster stop names each member that stayed up and why', () => {
   assert.match(text, /teardown niekompletny/);
   assert.match(text, /n25: node n24 is not an operator on node n25/);
   assert.doesNotMatch(text, /rig24/);
-  assert.equal(mod.clusterStopFailure({ ok: false, members: [] }), 'stop klastra nieudany');
+  assert.equal(
+    mod.clusterStopFailure({ ok: false, members: [] }),
+    I18n.t('services.cluster_stop_failed'),
+  );
 });

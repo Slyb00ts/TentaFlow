@@ -1,8 +1,8 @@
 # =============================================================================
 # File:        .github/workflows/release.yml
-# Description: Builds the release artifacts for Linux x86_64 in two editions —
+# Description: Builds the release artifacts for Linux x86_64 in two editions -
 #              `full` (llama.cpp + whisper + vision on Vulkan) and `slim` (no
-#              local inference engine at all) — and publishes them on a v* tag.
+#              local inference engine at all) - and publishes them on a v* tag.
 #
 #              Every number and package in here was measured, not guessed:
 #              scripts/ci-local/ reproduces this job in a container held to the
@@ -15,7 +15,7 @@
 #              out Debian 12 (2.36), which install.sh claims to support.
 #
 #              macOS (Apple Silicon, Metal/MLX) builds in build-macos, `full`
-#              only — see that job for why there is no macOS slim. Windows
+#              only - see that job for why there is no macOS slim. Windows
 #              x86_64 (`slim`, `full-vulkan`, `full-cuda13`) builds in
 #              build-windows.yml, called below and also run on its own when a
 #              Windows build input changes.
@@ -41,7 +41,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # native-libs — built once, shared by every edition in the matrix. Cached on
+  # native-libs - built once, shared by every edition in the matrix. Cached on
   # the build scripts plus the pinned llama.cpp ref, because a cold build is
   # 45 minutes and nothing about it changes between editions.
   # ---------------------------------------------------------------------------
@@ -122,7 +122,7 @@ jobs:
           # though every package below lives in the Ubuntu archive. Retry, then
           # let the install be the step whose failure actually means something.
           sudo apt-get update || sudo apt-get update || sudo apt-get update || \
-            echo "::warning::apt-get update failed 3x — installing from existing lists"
+            echo "::warning::apt-get update failed 3x - installing from existing lists"
           sudo apt-get install -y \
             build-essential gcc-11 g++-11 ninja-build pkg-config \
             git curl wget ca-certificates unzip xz-utils \
@@ -132,7 +132,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           # zvec declares cmake_minimum_required(3.26) and its submodules break
-          # under cmake 4, so it needs [3.26, 4). Jammy ships 3.22 — too old —
+          # under cmake 4, so it needs [3.26, 4). Jammy ships 3.22 - too old -
           # and without this the build dies half-way through instead of running.
           pip3 install "cmake<4"
           cmake --version
@@ -250,7 +250,7 @@ jobs:
           esac
           FOUND=$(find native-libs/${{ matrix.platform }}/lib-static/llama-cpp -name "$WANT" | head -1)
           test -n "$FOUND" || {
-            echo "::error::$WANT nie powstal — backend ${{ matrix.backend }} nie zostal zbudowany"
+            echo "::error::$WANT nie powstal - backend ${{ matrix.backend }} nie zostal zbudowany"
             find native-libs/${{ matrix.platform }}/lib-static/llama-cpp -name 'libggml-*.a' || true
             exit 1
           }
@@ -263,7 +263,7 @@ jobs:
           retention-days: 7
 
   # ---------------------------------------------------------------------------
-  # build — one job per edition. Both link the same native-libs.
+  # build - one job per edition. Both link the same native-libs.
   # ---------------------------------------------------------------------------
   build:
     name: build (${{ matrix.platform }}, ${{ matrix.asset }})
@@ -412,9 +412,9 @@ jobs:
           # though every package below lives in the Ubuntu archive. Retry, then
           # let the install be the step whose failure actually means something.
           sudo apt-get update || sudo apt-get update || sudo apt-get update || \
-            echo "::warning::apt-get update failed 3x — installing from existing lists"
+            echo "::warning::apt-get update failed 3x - installing from existing lists"
           # The hosted image preinstalls LLVM's libunwind-14-dev, which Breaks
-          # Ubuntu's libunwind-dev — the exact package libgstreamer1.0-dev
+          # Ubuntu's libunwind-dev - the exact package libgstreamer1.0-dev
           # depends on, so the install dies with "held broken packages". LLVM's
           # unwinder is used by nothing we build; removing it is the way out.
           sudo apt-get remove -y libunwind-14-dev || true
@@ -430,7 +430,7 @@ jobs:
       - name: WASM toolchain
         run: |
           # Without these the dashboard glue (wasm_glue_bg.wasm) and every
-          # bundled addon are skipped by build.rs — with a warning, not an
+          # bundled addon are skipped by build.rs - with a warning, not an
           # error, so the release would ship a dashboard that cannot load.
           rustup target add wasm32-unknown-unknown wasm32-wasip1
           cargo install wasm-bindgen-cli --version "$(python3 scripts/workspace-version.py wasm-bindgen)" --locked
@@ -460,7 +460,7 @@ jobs:
       - name: Coding-agent bridge (fail fast, before an hour of Rust)
         run: |
           # tentaflow/build.rs builds this too and reuses this target dir, so it
-          # costs nothing to do first — and a broken bridge becomes a
+          # costs nothing to do first - and a broken bridge becomes a
           # three-minute failure instead of one found at packaging time. The
           # archive must carry the executable: a node installs a coding agent
           # with no Rust toolchain and no route to a crate registry, so it can
@@ -483,11 +483,11 @@ jobs:
                && sudo swapon "$SWAP_FILE"; then
               echo "added 32G of swap at $SWAP_FILE"
             else
-              echo "::warning::could not add swap — linking with what the image provides"
+              echo "::warning::could not add swap - linking with what the image provides"
               sudo rm -f "$SWAP_FILE" || true
             fi
           else
-            echo "::warning::only ${AVAIL_GB}G free — linking without extra swap"
+            echo "::warning::only ${AVAIL_GB}G free - linking without extra swap"
           fi
           echo "cores: $(nproc)"
           free -h
@@ -498,7 +498,7 @@ jobs:
         env:
           # whisper-rs-sys and llama-cpp-sys-2 each bundle a ggml copy, so the
           # linker sees multiple definitions of every quantize_* symbol. Taking
-          # the first is safe — they are binary-identical.
+          # the first is safe - they are binary-identical.
           RUSTFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"
         run: |
           df -h /
@@ -537,15 +537,15 @@ jobs:
           require "$OUT/tentaflow"
           require "native-libs/${{ matrix.platform }}/lib-dynamic/libzvec_c_api.so"
           # pdfium is a mandatory dependency loaded at runtime (bind_to_library),
-          # not a feature — document ingest needs it in both editions.
+          # not a feature - document ingest needs it in both editions.
           require "native-libs/${{ matrix.platform }}/lib-dynamic/libpdfium.so"
           require "scripts/install/tentaflow.service.in"
           require "LICENSE"
           require "README.md"
           # The meeting sidecar goes in BOTH editions. `slim` means no local
           # inference engine, not fewer features: core's meeting module is not
-          # feature-gated, the bot reaches models through FlowInvoke — which slim
-          # answers with cloud providers — and the binary needs nothing beyond
+          # feature-gated, the bot reaches models through FlowInvoke - which slim
+          # answers with cloud providers - and the binary needs nothing beyond
           # libc, so there is no technical reason to withhold it.
           require "$OUT/tentaflow-meeting"
           # The coding-agent bridge goes in BOTH editions for the same reason as
@@ -606,11 +606,11 @@ jobs:
             }
           done
           # A CUDA link in a portable build means the artifact cannot start on a
-          # machine without the NVIDIA stack — so the vulkan and slim variants
+          # machine without the NVIDIA stack - so the vulkan and slim variants
           # must have none, and the cuda ones must have it (checked above).
           if [ "${{ matrix.forbid_cuda }}" = "yes" ] \
              && readelf -d "$BIN" | grep -qE "libcud(art|a)|libcublas"; then
-            echo "::error::$BIN links CUDA — this variant must not"
+            echo "::error::$BIN links CUDA - this variant must not"
             exit 1
           fi
           # Core starts this per account from beside its own binary, and the node
@@ -628,7 +628,7 @@ jobs:
             tentaflow-*.tar.gz.sha256
 
   # ---------------------------------------------------------------------------
-  # build-macos — Apple Silicon, `full` only.
+  # build-macos - Apple Silicon, `full` only.
   #
   # There is no macOS `slim`: tentaflow/Cargo.toml pulls tentaflow-core with the
   # MLX features from a [target.'cfg(target_os = "macos")'] block, which applies
@@ -642,7 +642,7 @@ jobs:
     name: build (macos-full)
     # macos-26, not macos-14. Our Swift packages declare tools-version 6.1
     # (MLXBridge) and 6.2 (vendored MisakiSwift), and KokoroBridge/Misaki target
-    # .macOS(.v15) — an Xcode 15 runner cannot even parse those manifests, which
+    # .macOS(.v15) - an Xcode 15 runner cannot even parse those manifests, which
     # is why the first attempt produced a binary with no MLX bridge at all.
     runs-on: macos-26
     env:
@@ -674,7 +674,7 @@ jobs:
           SWIFT_VER=$(swift --version 2>&1 | sed -n 's/.*Swift version \([0-9][0-9.]*\).*/\1/p' | head -1)
           MIN=6.1
           if [ "$(printf '%s\n%s\n' "$MIN" "$SWIFT_VER" | sort -V | head -1)" != "$MIN" ]; then
-            echo "::error::Swift $SWIFT_VER < $MIN — MLXBridge/MisakiSwift nie zbuduja sie na tym runnerze"
+            echo "::error::Swift $SWIFT_VER < $MIN - MLXBridge/MisakiSwift nie zbuduja sie na tym runnerze"
             exit 1
           fi
 
@@ -682,7 +682,7 @@ jobs:
         run: |
           # Xcode 26 split the Metal compiler into a downloadable component.
           # Without it xcodebuild produces a BROKEN mlx.metallib and every MLX
-          # model returns gibberish — with no build error. Fail loudly instead.
+          # model returns gibberish - with no build error. Fail loudly instead.
           if ! xcrun --sdk macosx metal --version >/dev/null 2>&1; then
             xcodebuild -downloadComponent MetalToolchain
           fi
@@ -717,7 +717,7 @@ jobs:
       - name: Coding-agent bridge (fail fast, before three hours of Rust)
         run: |
           # Built by tentaflow/build.rs as well, and shipped in the archive
-          # instead of being compiled on the node — see the Linux job, which
+          # instead of being compiled on the node - see the Linux job, which
           # carries the same step for the same reason.
           cd tentaflow-containers/agents/native/coding-agent-bridge
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target-coding-agent-bridge" python3 "$GITHUB_WORKSPACE/scripts/cargo-build.py" build --release --locked
@@ -821,7 +821,7 @@ jobs:
             echo "::error::$BIN does not link libzvec_c_api.dylib"; exit 1;
           }
 
-          # The Swift bridges are NOT linked — core dlopens them (libloading,
+          # The Swift bridges are NOT linked - core dlopens them (libloading,
           # see stt/mlx_whisper.rs), so they never appear in the load commands.
           # What matters is that they are in the archive, are arm64, and carry an
           # @rpath install name so dlopen finds them beside the binary.
@@ -839,7 +839,7 @@ jobs:
           # The metallib bundle is what makes MLX compute correct results rather
           # than gibberish; the dylib alone is not enough.
           test -d "$STAGE/mlx-swift_Cmlx.bundle" || {
-            echo "::error::brak mlx-swift_Cmlx.bundle — MLX zwracalby bledne wyniki"; exit 1;
+            echo "::error::brak mlx-swift_Cmlx.bundle - MLX zwracalby bledne wyniki"; exit 1;
           }
 
       - uses: actions/upload-artifact@v4
@@ -850,7 +850,7 @@ jobs:
             tentaflow-*.tar.gz.sha256
 
   # ---------------------------------------------------------------------------
-  # verify — install the artifact the way a user will and prove the claims the
+  # verify - install the artifact the way a user will and prove the claims the
   # README makes: the service registers, autostarts, answers /health, and the
   # CLI reports it. A GitHub runner has real systemd, so this is the actual
   # install path, not a simulation of it. It gates publish: an archive that
@@ -866,7 +866,7 @@ jobs:
         include:
           # Only the variants a GPU-less runner can actually RUN. A CUDA build
           # installs fine and then fails to start for want of libcudart, which
-          # would report a packaging problem that is not one — those variants are
+          # would report a packaging problem that is not one - those variants are
           # verified by their NEEDED list at build time instead.
           - platform: linux-x86_64
             runner: ubuntu-22.04
@@ -951,7 +951,7 @@ jobs:
         with:
           # Only the release archives. Without a pattern this also pulled the
           # native-libs artifacts, and their manifest.toml was published as a
-          # release asset — a stray file next to the archives.
+          # release asset - a stray file next to the archives.
           pattern: tentaflow-*
           path: dist
           merge-multiple: true
@@ -1003,15 +1003,15 @@ jobs:
 
             | Archive | For |
             |---|---|
-            | `full-cuda13` | NVIDIA on CUDA 13.2 — needed for B300 (sm_103) and GB10 / DGX Spark (sm_121) |
-            | `full-cuda12` | NVIDIA on CUDA 12.8 — Turing through Blackwell (sm_75–sm_120) |
+            | `full-cuda13` | NVIDIA on CUDA 13.2 - needed for B300 (sm_103) and GB10 / DGX Spark (sm_121) |
+            | `full-cuda12` | NVIDIA on CUDA 12.8 - Turing through Blackwell (sm_75–sm_120) |
             | `full-vulkan` | AMD, Intel, or NVIDIA without the CUDA runtime installed |
             | `full-metal` | Apple Silicon (Metal / MLX) |
-            | `slim` | no local inference — gateway, mesh, flows, dashboard, cloud providers |
+            | `slim` | no local inference - gateway, mesh, flows, dashboard, cloud providers |
 
             Linux builds ship for `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`;
             macOS for `aarch64-apple-darwin`. Every archive has a `.sha256` next to it.
-            A Linux CUDA archive needs the CUDA runtime present — with the driver alone,
+            A Linux CUDA archive needs the CUDA runtime present - with the driver alone,
             take `full-vulkan`, which runs on NVIDIA too.
 
             ### Windows (x86_64)
@@ -1027,7 +1027,7 @@ jobs:
 
             ### Android (arm64-v8a)
 
-            `tentaflow-<tag>-android-arm64-v8a-debug.apk` — debug-signed, installed by
+            `tentaflow-<tag>-android-arm64-v8a-debug.apk` - debug-signed, installed by
             sideloading. A future properly signed build cannot upgrade it in place, so
             uninstall it before installing one.
 

@@ -258,7 +258,7 @@
         "vllm": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Provisioning vLLM dla tego presetu — self-kwantyzacja NVFP4 przed serwowaniem (llm-compressor).",
+          "description": "Provisioning vLLM dla tego presetu - self-kwantyzacja NVFP4 przed serwowaniem (llm-compressor).",
           "properties": {
             "quantize": {
               "type": "string",

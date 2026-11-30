@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: addons/rag/Cargo.toml
-# Opis: Crate addona RAG (WASM cdylib) — fundament ingestu: parse -> chunk ->
+# Opis: Crate addona RAG (WASM cdylib) - fundament ingestu: parse -> chunk ->
 #       embedding (alias rag-embeddings) -> vector upsert + zapis chunkow do SQL.
 # =============================================================================
 [package]

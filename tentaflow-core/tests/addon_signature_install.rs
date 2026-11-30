@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/addon_signature_install.rs
-// Purpose: Integration tests for F1c P2 — Ed25519 signature verify wired
+// Purpose: Integration tests for F1c P2 - Ed25519 signature verify wired
 //          into `addon::lifecycle::install`. Builds a complete addon
 //          directory on disk (manifest + ui bundle + dummy WASM), signs
 //          the bundle with a test key, and asserts:
@@ -52,7 +52,7 @@ fn trust(pool: &DbPool, pk: &str, label: &str) {
 
 /// Builds an addon directory tree:
 ///   <root>/manifest.toml
-///   <root>/addon.wasm     (empty file ok — install only checks existence + size)
+///   <root>/addon.wasm     (empty file ok - install only checks existence + size)
 ///   <root>/ui/panel.js    (the signed bundle)
 fn build_addon_dir(
     bundle_bytes: &[u8],
@@ -138,7 +138,7 @@ fn install_rejected_when_signature_is_invalid() {
     trust(&pool, &pk, "Real Publisher");
 
     let bundle = b"trusted-content";
-    // Signature is from a DIFFERENT key — must fail verify.
+    // Signature is from a DIFFERENT key - must fail verify.
     let bad_sig = sign_bundle(&sk_attacker, bundle);
     let addon = build_addon_dir(bundle, "bad-sig-addon", Some(&pk), Some(&bad_sig));
 
@@ -206,7 +206,7 @@ fn manifest_with_ui_component_but_no_publisher_block_is_rejected_at_parse_time()
 
 #[test]
 fn manifest_with_publisher_and_no_ui_components_parses_ok() {
-    // Publisher pre-declared but no UI bundles — allowed (addon may add
+    // Publisher pre-declared but no UI bundles - allowed (addon may add
     // signed UI components in a later version without rotating identity).
     let sk = keypair(7);
     let pk = pk_b64(&sk);

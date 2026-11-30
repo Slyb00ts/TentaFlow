@@ -1,14 +1,14 @@
 # Uniwersalne metadane wektorowe i filtr AST (v1)
 
 Warstwa, dzięki której addon zapisuje typowane metadane przy wektorach i filtruje
-wyniki k-NN **po naszemu** — niezależnie od tego, który backend (wbudowany
+wyniki k-NN **po naszemu** - niezależnie od tego, który backend (wbudowany
 **zvec** czy zewnętrzny **Milvus**) obsługuje dany namespace. Addon nigdy nie
 pisze składni konkretnego silnika; core tłumaczy uniwersalny model na natywną
 formę wybranego backendu.
 
 Model jest jednym źródłem prawdy współdzielonym przez hosta (Rust), Rust addon
 SDK oraz przyszłe SDK w Pythonie i C#. Typy są kodowane w **CBOR (minicbor)** ze
-stałymi tagami całkowitoliczbowymi — ten sam kształt bajtów odczyta każdy język.
+stałymi tagami całkowitoliczbowymi - ten sam kształt bajtów odczyta każdy język.
 
 ---
 
@@ -69,19 +69,19 @@ sparse     = true          # kolekcja dostaje dodatkowe pole sparse
 ```
 
 Flaga jest ustalana przy tworzeniu namespace (utrwalana w kolumnie
-`addon_vector_namespaces.sparse`, migracja v53) i nie podlega reconciliation —
+`addon_vector_namespaces.sparse`, migracja v53) i nie podlega reconciliation -
 zmiana `sparse` dla istniejącego namespace wymaga jego odtworzenia. Addon sam
-dostarcza wektor sparse (np. BM25/SPLADE) — core nie tokenizuje, tak jak nie
+dostarcza wektor sparse (np. BM25/SPLADE) - core nie tokenizuje, tak jak nie
 liczy embeddingu dense.
 
 Reguły:
 
-- `type` ∈ `{str, int, float, bool}` (walidowane przy instalacji — literówka
+- `type` ∈ `{str, int, float, bool}` (walidowane przy instalacji - literówka
   przerywa instalację).
 - `indexed` domyślnie `false`. Dla pól używanych w filtrach ustaw `true`.
 - Schemat jest utrwalany w kolumnie `addon_vector_namespaces.fields_json`
   (migracja v52) przy pierwszym użyciu namespace. Od tego momentu jest
-  autorytatywny — patrz [§7 Reconciliation](#7-reconciliation).
+  autorytatywny - patrz [§7 Reconciliation](#7-reconciliation).
 
 ---
 
@@ -90,9 +90,9 @@ Reguły:
 Definicje: `tentaflow-sdk-spec/src/protocol/vector_query.rs`. Wszystkie enumy
 kodują wariant jako **tag całkowitoliczbowy** (`#[n(N)]`); struktury z
 `#[cbor(map)]` kodują pola jako mapę o kluczach całkowitych. Te tagi są **częścią
-kontraktu wire** — implementacja w innym języku MUSI używać tych samych liczb.
+kontraktu wire** - implementacja w innym języku MUSI używać tych samych liczb.
 
-### 3.1 FieldType — typ pola (enum, tag = wariant)
+### 3.1 FieldType - typ pola (enum, tag = wariant)
 
 | Tag | Wariant |
 |-----|---------|
@@ -101,7 +101,7 @@ kontraktu wire** — implementacja w innym języku MUSI używać tych samych lic
 | 2   | `Float` |
 | 3   | `Bool`  |
 
-### 3.2 FieldValue — wartość pola (enum z jednym polem `#[n(0)]`)
+### 3.2 FieldValue - wartość pola (enum z jednym polem `#[n(0)]`)
 
 | Tag | Wariant | Ładunek `#[n(0)]` |
 |-----|---------|-------------------|
@@ -110,14 +110,14 @@ kontraktu wire** — implementacja w innym języku MUSI używać tych samych lic
 | 2   | `Float` | `f64`             |
 | 3   | `Bool`  | `bool`            |
 
-### 3.3 Field — nazwane pole (`#[cbor(map)]`)
+### 3.3 Field - nazwane pole (`#[cbor(map)]`)
 
 | Klucz | Pole    | Typ          |
 |-------|---------|--------------|
 | 0     | `name`  | `tstr`       |
 | 1     | `value` | `FieldValue` |
 
-### 3.4 FieldSpec — deklaracja pola w schemacie (`#[cbor(map)]`)
+### 3.4 FieldSpec - deklaracja pola w schemacie (`#[cbor(map)]`)
 
 | Klucz | Pole         | Typ         |
 |-------|--------------|-------------|
@@ -125,23 +125,23 @@ kontraktu wire** — implementacja w innym języku MUSI używać tych samych lic
 | 1     | `field_type` | `FieldType` |
 | 2     | `indexed`    | `bool`      |
 
-> `FieldSpec` jest po stronie hosta/manifestu — addon zwykle go nie wysyła
+> `FieldSpec` jest po stronie hosta/manifestu - addon zwykle go nie wysyła
 > (schemat pochodzi z manifestu). Jest tu dla kompletności kontraktu.
 
-### 3.5 Filter — drzewo filtra (enum)
+### 3.5 Filter - drzewo filtra (enum)
 
 Warianty porównań to `(field_name: tstr, value: FieldValue)`, czyli pola
 `#[n(0)]` i `#[n(1)]`. Operatory logiczne biorą listę/box pod `#[n(0)]`.
 
 | Tag | Wariant | Ładunek |
 |-----|---------|---------|
-| 0   | `Eq`    | `(tstr, FieldValue)` — `field = value` |
-| 1   | `Ne`    | `(tstr, FieldValue)` — `field != value` |
-| 2   | `Gt`    | `(tstr, FieldValue)` — `field > value` |
-| 3   | `Gte`   | `(tstr, FieldValue)` — `field >= value` |
-| 4   | `Lt`    | `(tstr, FieldValue)` — `field < value` |
-| 5   | `Lte`   | `(tstr, FieldValue)` — `field <= value` |
-| 6   | `In`    | `(tstr, array<FieldValue>)` — `field in [...]` |
+| 0   | `Eq`    | `(tstr, FieldValue)` - `field = value` |
+| 1   | `Ne`    | `(tstr, FieldValue)` - `field != value` |
+| 2   | `Gt`    | `(tstr, FieldValue)` - `field > value` |
+| 3   | `Gte`   | `(tstr, FieldValue)` - `field >= value` |
+| 4   | `Lt`    | `(tstr, FieldValue)` - `field < value` |
+| 5   | `Lte`   | `(tstr, FieldValue)` - `field <= value` |
+| 6   | `In`    | `(tstr, array<FieldValue>)` - `field in [...]` |
 | 7   | `And`   | `array<Filter>` |
 | 8   | `Or`    | `array<Filter>` |
 | 9   | `Not`   | `Filter` (jeden, zagnieżdżony) |
@@ -149,7 +149,7 @@ Warianty porównań to `(field_name: tstr, value: FieldValue)`, czyli pola
 `And`/`Or` z pustą listą oraz `In` z pustą listą są **odrzucane** przez core
 (`InvalidFilter`).
 
-### 3.6 SparseVector — wektor rzadki (`#[cbor(map)]`)
+### 3.6 SparseVector - wektor rzadki (`#[cbor(map)]`)
 
 | Klucz | Pole      | Typ          |
 |-------|-----------|--------------|
@@ -159,14 +159,14 @@ Warianty porównań to `(field_name: tstr, value: FieldValue)`, czyli pola
 `indices` i `values` muszą mieć równą długość. `indices[i]` to id termu/wymiaru,
 `values[i]` jego waga.
 
-### 3.7 Fusion — strategia fuzji hybrydowej (enum)
+### 3.7 Fusion - strategia fuzji hybrydowej (enum)
 
 | Tag | Wariant    | Ładunek |
 |-----|------------|---------|
-| 0   | `Rrf`      | `u32` — stała rankingowa (60 = konwencja) |
-| 1   | `Weighted` | `(f32, f32)` — `(waga_dense, waga_sparse)` |
+| 0   | `Rrf`      | `u32` - stała rankingowa (60 = konwencja) |
+| 1   | `Weighted` | `(f32, f32)` - `(waga_dense, waga_sparse)` |
 
-`Rrf` (Reciprocal Rank Fusion) to domyślna, odporna strategia — nie wymaga
+`Rrf` (Reciprocal Rank Fusion) to domyślna, odporna strategia - nie wymaga
 strojenia. `Weighted` sumuje znormalizowane score z wagami.
 
 ---
@@ -174,11 +174,11 @@ strojenia. `Weighted` sumuje znormalizowane score z wagami.
 ## 4. ABI host-funkcji wektorowych
 
 Ładunki: `tentaflow-sdk-spec/src/protocol/vector.rs`. Wektor jedzie po wire jako
-base64(little-endian f32) w polu `*_b64`. Nowe pola są `Option` — brak klucza w
+base64(little-endian f32) w polu `*_b64`. Nowe pola są `Option` - brak klucza w
 mapie dekoduje się do `None` (kompatybilność wstecz: starszy addon bez metadanych
 działa bez zmian).
 
-### 4.1 `vector_upsert_v1` — wejście `VectorUpsertInput`
+### 4.1 `vector_upsert_v1` - wejście `VectorUpsertInput`
 
 | Klucz | Pole         | Typ                  |
 |-------|--------------|----------------------|
@@ -188,7 +188,7 @@ działa bez zmian).
 | 3     | `fields`     | `Option<array<Field>>` |
 | 4     | `sparse`     | `Option<SparseVector>` (tylko gdy namespace ma `sparse = true`) |
 
-### 4.1a `vector_hybrid_search_v1` — wejście `VectorHybridSearchInput`
+### 4.1a `vector_hybrid_search_v1` - wejście `VectorHybridSearchInput`
 
 | Klucz | Pole            | Typ                   |
 |-------|-----------------|-----------------------|
@@ -203,7 +203,7 @@ działa bez zmian).
 
 Wyjście to ten sam `VectorSearchOutput` co przy `vector_search_v1`.
 
-### 4.2 `vector_search_v1` — wejście `VectorSearchInput`
+### 4.2 `vector_search_v1` - wejście `VectorSearchInput`
 
 | Klucz | Pole            | Typ                     |
 |-------|-----------------|-------------------------|
@@ -214,7 +214,7 @@ Wyjście to ten sam `VectorSearchOutput` co przy `vector_search_v1`.
 | 4     | `filter`        | `Option<Filter>`        |
 | 5     | `output_fields` | `Option<array<tstr>>`   |
 
-### 4.3 `vector_search_v1` — hit `VectorSearchHit`
+### 4.3 `vector_search_v1` - hit `VectorSearchHit`
 
 | Klucz | Pole     | Typ                    |
 |-------|----------|------------------------|
@@ -265,7 +265,7 @@ for h in hits {
 Brak metadanych / brak filtra: `vector_upsert(ns, id, &v, &[])`,
 `vector_search(ns, &q, k, None, None, &[])`.
 
-Hybryda (dense + sparse) — namespace z `sparse = true`:
+Hybryda (dense + sparse) - namespace z `sparse = true`:
 
 ```rust
 use tentaflow_addon_sdk::prelude::*;
@@ -305,7 +305,7 @@ def vec_b64(values):  # little-endian f32 -> bytes (potem base64 jak w ABI)
     import base64
     return base64.b64encode(struct.pack(f"<{len(values)}f", *values)).decode()
 
-# FieldValue: {tag: [payload]} — enum minicbor = 1-elementowa mapa {wariant: [pola]}
+# FieldValue: {tag: [payload]} - enum minicbor = 1-elementowa mapa {wariant: [pola]}
 def fv_str(s):   return {0: [s]}
 def fv_int(i):   return {1: [i]}
 def fv_float(f): return {2: [f]}
@@ -345,7 +345,7 @@ search = {
 > Wariant bez pól (gdyby istniał) to `{tag: []}`. Klucze opcjonalne (`gate`,
 > `filter`, `output_fields`, `fields`) po prostu pomija się, gdy `None`.
 
-Hybryda w Pythonie — `SparseVector` to mapa `{0: indices, 1: values}`, `Fusion`
+Hybryda w Pythonie - `SparseVector` to mapa `{0: indices, 1: values}`, `Fusion`
 to enum `{tag: [...]}`:
 
 ```python
@@ -408,18 +408,18 @@ Hit dekoduje się odwrotnie: `VectorSearchHit` to mapa `{0:ref_id, 1:score,
 Gdy nowy manifest deklaruje inny zestaw `fields`, `lifecycle::upgrade` uruchamia
 reconciliation dla każdego namespace, który ma już wiersz w DB (dla każdej org,
 w której addon jest zainstalowany). Schemat zapisany w `fields_json` jest
-autorytatywny — samo ponowne otwarcie namespace z innym zestawem pól **nie**
+autorytatywny - samo ponowne otwarcie namespace z innym zestawem pól **nie**
 przekształca kolekcji; robi to dopiero jawny krok reconciliation.
 
 Zachowanie zależne od backendu (`VectorBackend::reconcile_fields`):
 
-- **zvec (wbudowany, domyślny)** — DDL online w zvec działa tylko dla typów
+- **zvec (wbudowany, domyślny)** - DDL online w zvec działa tylko dla typów
   numerycznych, więc uniwersalną ścieżką jest **pełny rebuild kolekcji**:
   odczyt wszystkich dokumentów (wektor + metadane) → utworzenie nowej kolekcji z
   docelowym schematem → ponowny zapis (usunięte pola pomijane, dodane pozostają
   `NULL`) → atomowy swap katalogu. Działa dla każdego typu i każdej zmiany
   (dodanie / usunięcie / zmiana typu). Identyczny schemat = no-op.
-- **Milvus (zewnętrzny)** — dodanie pola jest online (`add_collection_field`,
+- **Milvus (zewnętrzny)** - dodanie pola jest online (`add_collection_field`,
   pole musi być `nullable`). Usunięcie pola ani zmiana typu **nie są** możliwe
   online w Milvus → reconciliation zwraca jasny błąd (admin musi odtworzyć
   kolekcję migracją). `upgrade` loguje ostrzeżenie i kończy się sukcesem; niespójny
@@ -445,7 +445,7 @@ różnica składniowa między backendami to operator równości:
 
 Bezpieczeństwo (wspólne dla obu backendów):
 
-- **Nazwy pól** muszą pasować do `^[A-Za-z_][A-Za-z0-9_]{0,63}$` — blokuje
+- **Nazwy pól** muszą pasować do `^[A-Za-z_][A-Za-z0-9_]{0,63}$` - blokuje
   wstrzyknięcie operatorów/cudzysłowów przez spreparowaną nazwę pola.
 - **Literały tekstowe** są escapowane (`\` → `\\`, `'` → `\'`).
 - **Float** musi być skończony (NaN/∞ → `InvalidFilter`).

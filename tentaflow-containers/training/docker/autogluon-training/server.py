@@ -38,7 +38,7 @@ from importlib.metadata import version as _pkg_version, PackageNotFoundError
 
 
 def _autogluon_version() -> str:
-    # AutoGluon to namespace package — nie ma `autogluon.__version__`;
+    # AutoGluon to namespace package - nie ma `autogluon.__version__`;
     # wersję czytamy z metadanych zainstalowanego `autogluon.tabular`.
     try:
         return _pkg_version("autogluon.tabular")
@@ -48,7 +48,7 @@ from autogluon.tabular import TabularPredictor
 
 app = FastAPI(title="TentaFlow AutoGluon Training", version="1.0.0")
 
-# Stały seed dla powtarzalności splitu holdout — ten sam zbiór testowy między
+# Stały seed dla powtarzalności splitu holdout - ten sam zbiór testowy między
 # uruchomieniami, żeby metryki leaderboardu dało się porównywać.
 RANDOM_STATE = 42
 
@@ -61,7 +61,7 @@ def _detect_num_gpus() -> int:
 
     torch jest tu zależnością tranzytywną AutoGluon; w wariancie CPU (bez kół
     CUDA) `torch.cuda.device_count()` zwraca 0. Każdy błąd importu/inicjalizacji
-    CUDA traktujemy jako 0 GPU — fallback na CPU musi być bezwzględny.
+    CUDA traktujemy jako 0 GPU - fallback na CPU musi być bezwzględny.
     """
     try:
         import torch
@@ -71,16 +71,16 @@ def _detect_num_gpus() -> int:
         return 0
 
 
-# Wykrywamy GPU raz na starcie procesu — liczba urządzeń nie zmienia się w trakcie
+# Wykrywamy GPU raz na starcie procesu - liczba urządzeń nie zmienia się w trakcie
 # życia serwera. AutoGluon GPU to w praktyce wyłącznie NVIDIA/CUDA.
 NUM_GPUS = _detect_num_gpus()
 
-# Stan jobów żyje w pamięci procesu — job to byt runtime, nie trwały artefakt.
+# Stan jobów żyje w pamięci procesu - job to byt runtime, nie trwały artefakt.
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()
 
 # Jeden trening naraz na proces. AutoGluon trenuje wiele modeli równolegle i
-# wysyca CPU/RAM — równoległe joby konkurowałyby o zasoby i wydłużały oba.
+# wysyca CPU/RAM - równoległe joby konkurowałyby o zasoby i wydłużały oba.
 _TRAIN_SLOT = threading.Semaphore(1)
 
 
@@ -90,7 +90,7 @@ class JobState:
     status: str = "running"  # running | succeeded | failed
     error: Optional[str] = None
     result: Optional[dict[str, Any]] = None
-    # Katalog tymczasowy modelu AutoGluon — kasowany po zakończeniu joba.
+    # Katalog tymczasowy modelu AutoGluon - kasowany po zakończeniu joba.
     model_dir: Optional[str] = field(default=None)
 
     def snapshot(self) -> dict[str, Any]:
@@ -148,14 +148,14 @@ def _build_result(
     """Liczy metryki NA HOLDOUCIE dla każdego modelu z leaderboardu.
 
     Metryki bierzemy z własnych predykcji per-model (predictor.predict z
-    model=<name>), nie z wewnętrznego score AutoGluon — dzięki temu kontrakt
+    model=<name>), nie z wewnętrznego score AutoGluon - dzięki temu kontrakt
     metryk (accuracy/f1_macro vs rmse/r2) jest jednoznaczny i porównywalny.
     """
     y_true = holdout_df[target_column]
     features = holdout_df.drop(columns=[target_column])
 
     leaderboard_df = predictor.leaderboard(holdout_df, silent=True)
-    # fit_time per model — czas trenowania danego modelu (gdy AutoGluon go poda).
+    # fit_time per model - czas trenowania danego modelu (gdy AutoGluon go poda).
     fit_times: dict[str, float] = {}
     if "fit_time" in leaderboard_df.columns:
         for _, row in leaderboard_df.iterrows():
@@ -188,7 +188,7 @@ def _build_result(
                 entry["r2"] = float(r2_score(y_true, preds))
         except Exception:  # noqa: BLE001
             # Pojedynczy model może nie dać się ewaluować (np. wymaga GPU); nie
-            # wywalamy całego leaderboardu — zostawiamy metryki jako null.
+            # wywalamy całego leaderboardu - zostawiamy metryki jako null.
             pass
         rows.append(entry)
 
@@ -249,13 +249,13 @@ def _train_worker(req: TrainTabularRequest, job_id: str) -> None:
             problem_type=problem_type,
             path=model_dir,
         )
-        # medium_quality = szybki preset (mniej modeli/baggingu) — trening mieści
+        # medium_quality = szybki preset (mniej modeli/baggingu) - trening mieści
         # się w time_limit i nadaje do interaktywnego „silnika best".
         fit_kwargs: dict[str, Any] = {
             "time_limit": req.time_limit_secs,
             "presets": "medium_quality",
         }
-        # num_gpus przekazujemy TYLKO gdy są GPU. Przy 0 nie podajemy klucza —
+        # num_gpus przekazujemy TYLKO gdy są GPU. Przy 0 nie podajemy klucza -
         # AutoGluon liczy na CPU (fallback gdy brak CUDA). Przy >0 AutoGluon sam
         # rozdystrybuuje GPU na modele wspierające akcelerację (GBM-y).
         if NUM_GPUS > 0:
@@ -278,7 +278,7 @@ def _train_worker(req: TrainTabularRequest, job_id: str) -> None:
             error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
         )
     finally:
-        # Artefakty modelu są niepotrzebne po policzeniu metryk — sprzątamy katalog
+        # Artefakty modelu są niepotrzebne po policzeniu metryk - sprzątamy katalog
         # tymczasowy, żeby nie zaśmiecać dysku kolejnymi treningami.
         if model_dir:
             shutil.rmtree(model_dir, ignore_errors=True)
@@ -317,7 +317,7 @@ def train_tabular(req: TrainTabularRequest) -> dict[str, Any]:
         )
         thread.start()
     except BaseException:
-        # Worker, który zwolniłby slot, nigdy nie ruszył — slot musi wrócić sam.
+        # Worker, który zwolniłby slot, nigdy nie ruszył - slot musi wrócić sam.
         _TRAIN_SLOT.release()
         raise
 

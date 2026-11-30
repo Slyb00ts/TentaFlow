@@ -1,26 +1,26 @@
 // =============================================================================
 // Plik: memory/state.rs
-// Opis: Stan serwisu w MemoryGuard — czy proces zyje, kiedy ostatnio go
+// Opis: Stan serwisu w MemoryGuard - czy proces zyje, kiedy ostatnio go
 //       uzywano, czy jest pinned (zawsze warm), czy paused (skip startupu).
 // =============================================================================
 
 use std::time::Instant;
 
-/// Przypisanie GPU dla serwisu — krytyczne dla MemoryGuard zeby decyzja
+/// Przypisanie GPU dla serwisu - krytyczne dla MemoryGuard zeby decyzja
 /// eviction byla per-karta, nie sumarycznie. User w deploy wizardzie mowi
 /// "uzyj GPU 0" lub "wszystkie", przy multi-GPU rig (np. 2x RTX 4090) jest
-/// to konieczne — inaczej guard widzi "wolne 28 GB sumarycznie" gdy karta 0
+/// to konieczne - inaczej guard widzi "wolne 28 GB sumarycznie" gdy karta 0
 /// ma 4 GB wolne a karta 1 ma 24 GB, i pakuje 30 GB model na karte 0 → OOM.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GpuAffinity {
     /// Single GPU. Indeks z kolejnosci wgpu (== CUDA_VISIBLE_DEVICES idx).
     Single(usize),
-    /// Multi-GPU tensor parallelism — model rozkladany na N kart. Pamiec
+    /// Multi-GPU tensor parallelism - model rozkladany na N kart. Pamiec
     /// szacowana na karte = vram_estimated_mb / indices.len().
     Multi(Vec<usize>),
     /// Wszystkie dostepne GPU (np. vllm tensor-parallel-size auto).
     All,
-    /// CPU only — embeddings male, niektore TTS. Nie wplywa na VRAM.
+    /// CPU only - embeddings male, niektore TTS. Nie wplywa na VRAM.
     Cpu,
 }
 
@@ -72,7 +72,7 @@ pub enum LoadState {
 pub struct ServiceMemState {
     pub service_name: String,
     pub state: LoadState,
-    /// Ostatni request do tego serwisu — bazowa heurystyka LRU.
+    /// Ostatni request do tego serwisu - bazowa heurystyka LRU.
     pub last_used: Instant,
     /// Pinned: nigdy nie evict, zawsze ladowany przy starcie tentaflow.
     /// Wartosc z DB `services.pinned`.
@@ -84,7 +84,7 @@ pub struct ServiceMemState {
     /// wszystkich kartach na ktorych serwis dziala).
     /// Ustawiany przy register (z model_preset metadata albo pomiar po-load).
     pub vram_estimated_mb: u64,
-    /// GPU affinity — na ktorej karcie/kartach serwis ma sie zaladowac.
+    /// GPU affinity - na ktorej karcie/kartach serwis ma sie zaladowac.
     /// MemoryGuard sprawdza budzet PER karta tylko dla tych z affinity,
     /// reszta gpu nie jest brana pod uwage.
     pub gpu_affinity: GpuAffinity,
@@ -93,7 +93,7 @@ pub struct ServiceMemState {
 impl ServiceMemState {
     /// VRAM zuzywane przez ten serwis na pojedynczej karcie. Dla single GPU
     /// = pelne vram_estimated_mb. Dla tensor-parallel multi-GPU = rownomiernie
-    /// podzielone (heurystyka — niektore frameworki niesymetrycznie pakuja
+    /// podzielone (heurystyka - niektore frameworki niesymetrycznie pakuja
     /// embeddings na rank 0, ale dla decyzji eviction wystarczajace).
     pub fn vram_per_gpu_mb(&self, total_gpus: usize) -> u64 {
         let n = self.gpu_affinity.gpu_count(total_gpus).max(1);

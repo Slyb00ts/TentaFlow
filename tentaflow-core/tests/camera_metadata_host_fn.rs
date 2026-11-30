@@ -1,11 +1,11 @@
 // =============================================================================
 // File: tests/camera_metadata_host_fn.rs
-// F2 P6.b — integration tests for the ONVIF analytics metadata host
+// F2 P6.b - integration tests for the ONVIF analytics metadata host
 // functions (subscribe / poll / unsubscribe), the v36 permission seed
 // migration, and the metadata pull supervisor refcount semantics.
 //
 // We avoid spinning up a WASM Store; the host-fn logic is exercised by:
-//   * `precheck_subscribe` — the `test_api` re-export of the permission /
+//   * `precheck_subscribe` - the `test_api` re-export of the permission /
 //     ownership / metadata_supported gate, fed real AddonState rows.
 //   * Direct manipulation of `metadata_bus` + `MetadataPullSupervisor`
 //     against publish / poll outputs.
@@ -73,7 +73,7 @@ fn make_state(
 }
 
 /// Insert a camera owned by `addon_id` with `metadata_supported = flag`.
-/// `camera_id` uniqueness is the test's responsibility — every test in this
+/// `camera_id` uniqueness is the test's responsibility - every test in this
 /// file generates a unique UUID-based id.
 fn insert_test_camera(
     db: &DbPool,
@@ -159,7 +159,7 @@ fn subscribe_cross_org_returns_not_found() {
     let db = make_db();
     let cam = unique_camera_id();
     insert_test_camera(&db, &cam, "addon-org-a", Some("org-a"), true);
-    // Same camera_id, different org context — must be invisible.
+    // Same camera_id, different org context - must be invisible.
     let state = make_state(
         &db,
         "addon-org-a",
@@ -175,7 +175,7 @@ fn subscribe_foreign_addon_returns_not_found() {
     let db = make_db();
     let cam = unique_camera_id();
     insert_test_camera(&db, &cam, "addon-owner", None, true);
-    // Same org, different addon — must be invisible.
+    // Same org, different addon - must be invisible.
     let state = make_state(
         &db,
         "addon-other",
@@ -260,11 +260,11 @@ async fn drop_active_subscription_removes_registry_entry() {
     );
     test_api::drop_active_subscription(&id);
     // Registry drop removes the ActiveSubscription wrapper. The bus row
-    // remains until an explicit unsubscribe — the host fn is the layer
+    // remains until an explicit unsubscribe - the host fn is the layer
     // that performs both. For this isolated test we only assert the
     // registry side observed the removal.
     let after = test_api::active_count();
-    let _ = after; // not asserted — concurrent tests may add entries.
+    let _ = after; // not asserted - concurrent tests may add entries.
 }
 
 // =============================================================================
@@ -344,7 +344,7 @@ fn migration_v36_idempotent_when_camera_metadata_already_present() {
 }
 
 // =============================================================================
-// Bus drain helpers — exercise apply_message via direct publish
+// Bus drain helpers - exercise apply_message via direct publish
 // =============================================================================
 
 #[tokio::test]
@@ -363,11 +363,11 @@ async fn poll_drain_returns_empty_on_timeout_for_idle_camera() {
 }
 
 // =============================================================================
-// Codex review P6.b fixes — concurrency / atomicity regressions
+// Codex review P6.b fixes - concurrency / atomicity regressions
 // =============================================================================
 
 /// Issue #2: two concurrent `drop_active_subscription` calls for the same id
-/// must not corrupt the registry — DashMap::remove is the single source of
+/// must not corrupt the registry - DashMap::remove is the single source of
 /// truth so exactly one wins; the loser is a silent no-op. The host fn uses
 /// the same primitive on its unsubscribe path so the supervisor refcount
 /// drops at most once per registered subscription.
@@ -394,7 +394,7 @@ async fn concurrent_drop_active_subscription_is_idempotent() {
 /// `camera_id`, the supervisor's per-camera lock serialises them so only one
 /// subscription is created on the device. We cannot prove that with a fake
 /// camera here (no SOAP server), but we CAN prove the public refcount path
-/// works correctly for serialised callers — the synthetic-task test inside
+/// works correctly for serialised callers - the synthetic-task test inside
 /// `metadata_supervisor.rs::tests` covers the lock semantics directly.
 #[tokio::test]
 async fn supervisor_subscribers_query_is_stable() {

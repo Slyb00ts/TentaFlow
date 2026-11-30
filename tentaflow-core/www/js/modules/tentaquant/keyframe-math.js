@@ -1,4 +1,4 @@
-// ===== File: modules/tentaquant/keyframe-math.js — exact frames between two state keyframes =====
+// ===== File: modules/tentaquant/keyframe-math.js - exact frames between two state keyframes =====
 //
 // Plan §13.6 promises an ANIMATION and not a slideshow: a run recorded on a
 // node sends one `StateKeyframe` per program step, and the browser has to draw
@@ -11,19 +11,19 @@
 // so the reduced quantities of the gate's own qubits follow from the 2x2 or
 // 4x4 matrix the keyframe carries, and every other qubit does not move at all.
 // The same argument holds for the amplitudes: a 1-qubit gate mixes only pairs
-// of indices differing in that qubit's bit, a 2-qubit gate only quadruples —
+// of indices differing in that qubit's bit, a 2-qubit gate only quadruples -
 // which is exactly what `top[].partners` carries.
 //
 // The interpolation runs BACKWARD from the frame it belongs to. A keyframe is
 // taken AFTER its gate and carries the pair matrix and the amplitude partners
 // of THAT gate, so the state at fraction `f` of the step is
-// `U^(f-1) rho(1) U^(f-1)†` — the frame before it does not have to carry
+// `U^(f-1) rho(1) U^(f-1)†` - the frame before it does not have to carry
 // anything about the gate that follows, and none of this needs a second frame.
 //
 // Everything here is pure: no DOM, no wasm, no clock. `U^t` is the principal
 // matrix power (`lambda^t = exp(i·t·arg lambda)`), so a rotation gate's power
 // is the same rotation with a scaled angle and `H^0.5` is half a turn around
-// the H axis — NOT the shortest path from |0> to |+>, which is a different
+// the H axis - NOT the shortest path from |0> to |+>, which is a different
 // state altogether (see the tests).
 
 import { purityFromVector } from '/js/components/tf-bloch-sphere.js';
@@ -34,7 +34,7 @@ const JACOBI_EPS = 1e-13;
 const RECONSTRUCT_EPS = 1e-8;
 
 // ---------------------------------------------------------------------------
-// Dense complex matrices — flat `[re, im, re, im, ...]`, row-major
+// Dense complex matrices - flat `[re, im, re, im, ...]`, row-major
 // ---------------------------------------------------------------------------
 
 /// The wire shape of a gate matrix (`Vec<[f64; 2]>`) as a flat array.
@@ -81,7 +81,7 @@ export function conjugateTranspose(a, n) {
   return out;
 }
 
-/// `U rho U†` — how every reduced density matrix here is moved.
+/// `U rho U†` - how every reduced density matrix here is moved.
 export function conjugateBy(u, rho, n) {
   return matmul(matmul(u, rho, n), conjugateTranspose(u, n), n);
 }
@@ -270,7 +270,7 @@ function spectralPower(vectors, phases, n, t) {
 // §13.6: "liczony raz per bramka").
 const DECOMPOSITIONS = new WeakMap();
 
-/// `U^t` of a keyframe gate, or null when the step has no matrix to raise —
+/// `U^t` of a keyframe gate, or null when the step has no matrix to raise -
 /// a measurement or a reset, which has no fractional form at all.
 export function gatePower(gate, t) {
   if (!gate || !Array.isArray(gate.matrix) || !gate.matrix.length) return null;
@@ -307,7 +307,7 @@ export function blochFromRho(rho) {
 }
 
 /// Partial trace of a 4x4 pair matrix. `keep` is 0 for the qubit that is the
-/// HIGH bit of the pair index and 1 for the low one — the convention
+/// HIGH bit of the pair index and 1 for the low one - the convention
 /// `analysis::reduced_density_matrix` and the gate matrices share
 /// (`qubits[0]` is the most significant bit).
 export function tracePair(rho, keep) {
@@ -471,7 +471,7 @@ function probsFromAmplitudes(amplitudes, numQubits) {
   return rows;
 }
 
-/// Basis label of an index, bit 0 rightmost — the same key the simulator's
+/// Basis label of an index, bit 0 rightmost - the same key the simulator's
 /// counts use (`sim::statevector::bitstring`).
 export function bitstring(index, numQubits) {
   const width = Math.max(1, Number(numQubits) || 0);
@@ -501,7 +501,7 @@ export function initialFrame(numQubits) {
 
 /// The full density matrix rho = |psi><psi| of a state vector, flat row-major
 /// `[re, im, ...]`. It is O(4^n) in both time and memory, which is why §13.6
-/// draws it only up to six qubits and pair matrices above that — the caller
+/// draws it only up to six qubits and pair matrices above that - the caller
 /// enforces the ceiling, this function does the arithmetic.
 export function densityFromAmplitudes(amplitudes, numQubits) {
   const n = Math.max(0, Number(numQubits) || 0);
@@ -523,7 +523,7 @@ export function densityFromAmplitudes(amplitudes, numQubits) {
   return { dim, rho };
 }
 
-/// A step with no fractional form — a measurement or a reset — drawn as the
+/// A step with no fractional form - a measurement or a reset - drawn as the
 /// collapse of §13.6: the branch that was not measured fades out, the measured
 /// one grows back to norm, and the spheres travel over the sphere rather than
 /// through it.
@@ -585,7 +585,7 @@ export function frameAt(frames, position) {
 }
 
 /// How many program steps the recording holds, and how many of them collapse
-/// the register — what the shot histogram fills with (§13.6: the histogram
+/// the register - what the shot histogram fills with (§13.6: the histogram
 /// fills at the measurement, not before it).
 export function measurementSteps(frames) {
   return (Array.isArray(frames) ? frames : [])

@@ -1,10 +1,10 @@
-// ===== File: events/store.rs — the run timeline: kinds, payloads and the writer =====
+// ===== File: events/store.rs - the run timeline: kinds, payloads and the writer =====
 //
 // Everything a run's UI shows about timing is a DIFFERENCE BETWEEN EVENTS in
 // this log (§2.7): TTFT is `request_started` → `first_token`, decoding is
 // `first_token` → `assistant_message`, a tool's duration is `tool_call` →
 // `tool_result` paired by `call_id`. `flow_executions` and `agent_runs` stay as
-// projections — cheap indexes over the same facts — and when they disagree with
+// projections - cheap indexes over the same facts - and when they disagree with
 // the timeline, the timeline wins (§2.4.3).
 //
 // Three properties are enforced here rather than left to callers.
@@ -14,7 +14,7 @@
 // The IMMEDIATE transaction is what makes concurrent writers safe: they QUEUE
 // on the busy handler and each comes out with a `seq` of its own, so nothing is
 // refused and nothing interleaves. `PRIMARY KEY (run_id, seq)` is the backstop
-// for a writer that allocated OUTSIDE its transaction — its snapshot is fresh,
+// for a writer that allocated OUTSIDE its transaction - its snapshot is fresh,
 // SQLite has nothing to complain about, and only the constraint stops it from
 // filing a second row under a `seq` that is already taken.
 //
@@ -24,7 +24,7 @@
 // written" therefore resolves by simply writing the event again (§2.4.2).
 //
 // **Redaction happens before the write** (invariant 3), through
-// `code_studio::redact` — the scrubber that already governs every audited
+// `code_studio::redact` - the scrubber that already governs every audited
 // string in this crate. There is deliberately no second redactor and no
 // function here that accepts an environment map: env blocks carry tickets and
 // provider keys in bulk and are never logged at all, redacted or not.
@@ -45,7 +45,7 @@ use crate::db::DbPool;
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin, FlowRequestMeta};
 
 /// Largest page ANY reader of `run_events` will return, whatever the caller
-/// asks for — `read_run` and the browse query share it, so no entry point can
+/// asks for - `read_run` and the browse query share it, so no entry point can
 /// turn a page request into a full dump of the log.
 pub const MAX_READ_LIMIT: usize = 1000;
 
@@ -69,7 +69,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    /// Stable wire spelling — persisted in `run_events.kind` and rendered by
+    /// Stable wire spelling - persisted in `run_events.kind` and rendered by
     /// the UI. Kept identical to the serde tag of the matching payload variant.
     pub fn slug(self) -> &'static str {
         match self {
@@ -127,8 +127,8 @@ pub struct BusRecordRef {
 /// self-describing for a reader holding only the JSON, and the tag cannot drift
 /// from the column because both come from the variant.
 ///
-/// Fields that the schema already carries as columns — `call_id`, `node_id`,
-/// `session_id` — are NOT repeated here. `tool` is named `name` because §2.7's
+/// Fields that the schema already carries as columns - `call_id`, `node_id`,
+/// `session_id` - are NOT repeated here. `tool` is named `name` because §2.7's
 /// tool-duration query reads it as `payload_json ->> '$.name'`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -153,7 +153,7 @@ pub enum EventPayload {
         /// string: the body is stored only for an organisation that asked for
         /// it, and an omission has to READ as an omission (invariant 6).
         body: ResponseBody,
-        /// Absent when the engine reported none — a missing count is a gap in
+        /// Absent when the engine reported none - a missing count is a gap in
         /// the log, never a fabricated zero (invariant 6).
         tokens: Option<u64>,
     },
@@ -225,7 +225,7 @@ pub enum EventPayload {
 ///
 /// One field, two variants, so the two states cannot both be half-set. Serde
 /// writes them as `{"text":"..."}` and `{"omitted":"not_enabled"}`, which is
-/// what makes the omission VISIBLE to a reader — an empty string would be
+/// what makes the omission VISIBLE to a reader - an empty string would be
 /// indistinguishable from a model that answered with nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -304,7 +304,7 @@ impl EventPayload {
     /// Which entries are mirrored into the main database's `audit_log` (§2.8).
     ///
     /// Only the opening of a run. That row answers the accountability question
-    /// — which actor, from which origin, against which model — and carries the
+    /// - which actor, from which origin, against which model - and carries the
     /// `correlation_id` that turns an audit entry into a link back to this
     /// point on the timeline (the column migration v129 added for exactly that).
     /// The rest of the log is DIAGNOSTIC: mirroring every token and tool result
@@ -323,7 +323,7 @@ impl EventPayload {
     /// Free text is everything a caller can put a credential into: a message,
     /// a tool argument, a result summary, an error message, and the `status`
     /// strings, which the engine copies from a node's own outcome. Left alone
-    /// are the fields that cannot carry one — `ok`, `turn` and the `kind` tag —
+    /// are the fields that cannot carry one - `ok`, `turn` and the `kind` tag -
     /// and the server-minted labels `step`, `stage`, `name` and the
     /// `RequestStarted` descriptors: scrubbing those would only add ways for a
     /// rule to eat a value the log exists to show.
@@ -363,7 +363,7 @@ impl EventPayload {
             // the arm that costs least to write is the one that would let a
             // variant added later carry free text past the scrubber without a
             // compiler error. Everything below has no field a credential fits
-            // in — server-minted labels, a turn number, or no body at all.
+            // in - server-minted labels, a turn number, or no body at all.
             payload @ (EventPayload::RequestStarted { .. }
             | EventPayload::FirstToken {}
             | EventPayload::StepStart { .. }
@@ -377,7 +377,7 @@ impl EventPayload {
 /// What a caller hands to `append`.
 ///
 /// `origin` and the actor are typed and come from a [`FlowActor`] built by an
-/// entry point after authorization — never from `envelope.meta`, which every
+/// entry point after authorization - never from `envelope.meta`, which every
 /// node including a WASM addon block can rewrite (invariant 1).
 #[derive(Debug, Clone)]
 pub struct RunEvent {
@@ -404,12 +404,12 @@ pub struct RunEvent {
     /// Tenant this run belongs to. Stored on the timeline row AND carried into
     /// the audit copy: retention terms are resolved per organisation, so a row
     /// that cannot name its tenant cannot be purged on that tenant's term
-    /// (§2.9). Server-minted like `origin` and the actor — it comes from
+    /// (§2.9). Server-minted like `origin` and the actor - it comes from
     /// `FlowRequestMeta.org_id`, which the entry points fill from
     /// `CallerContext.org_id` or from an already membership-checked project,
     /// never from `envelope.meta` (invariant 1).
     ///
-    /// `None` means no organisation was minted for this run — a camera,
+    /// `None` means no organisation was minted for this run - a camera,
     /// scheduler or maintenance trigger. It is written as NULL and NOT
     /// substituted with the default tenant: a guessed owner is a fabricated
     /// fact (invariant 6).
@@ -491,7 +491,7 @@ impl RunEvent {
 }
 
 /// Result of an append. `duplicate` tells a caller that its retry hit an
-/// already recorded event — not an error, and not a second entry.
+/// already recorded event - not an error, and not a second entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppendedEvent {
     pub seq: i64,
@@ -527,7 +527,7 @@ pub struct StoredEvent {
 /// Body of an audit-outbox row: everything `audit_log` needs, carrying the
 /// ALREADY REDACTED payload.
 ///
-/// Self-contained on purpose — see the schema comment in `db.rs`. The audit
+/// Self-contained on purpose - see the schema comment in `db.rs`. The audit
 /// copy must survive the retention sweep that removes the event it came from,
 /// so it may not reach back into `run_events` for anything.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -551,7 +551,7 @@ pub struct AuditEnvelope {
 ///
 /// IMMEDIATE, not the default deferred: `seq` is read and then written, and a
 /// deferred transaction that has already read cannot upgrade behind another
-/// writer — it fails with `SQLITE_BUSY` that no busy-timeout can resolve. Under
+/// writer - it fails with `SQLITE_BUSY` that no busy-timeout can resolve. Under
 /// IMMEDIATE two writers on two connections queue on the busy handler and come
 /// out with distinct `seq`; neither is refused. The `PRIMARY KEY` stays the
 /// backstop for any path that allocates `seq` outside its own transaction.
@@ -591,7 +591,7 @@ fn write_event(tx: &Transaction<'_>, event: RunEvent) -> Result<AppendedEvent> {
         }
     }
 
-    // The event is recorded either way — the timeline still has to say that an
+    // The event is recorded either way - the timeline still has to say that an
     // assistant message happened and when, which is what the decode-time metric
     // is a difference of. Only the BODY is subject to the Bus rule.
     let payload = match event.payload {
@@ -672,7 +672,7 @@ fn write_event(tx: &Transaction<'_>, event: RunEvent) -> Result<AppendedEvent> {
 
 /// The columns every reader of `run_events` selects, in the order
 /// [`read_stored_row`] expects them. One constant so the browse query and the
-/// per-run cursor cannot drift into different column orders — the kind of bug
+/// per-run cursor cannot drift into different column orders - the kind of bug
 /// that turns a `node_id` into a `call_id` silently.
 pub(super) const STORED_COLUMNS: &str = "run_id, seq, at_ms, kind, origin, actor_kind, actor_id, \
      actor_user_id, org_id, correlation_id, session_id, node_id, call_id, payload_json";
@@ -681,7 +681,7 @@ pub(super) const STORED_COLUMNS: &str = "run_id, seq, at_ms, kind, origin, actor
 ///
 /// Split from the parsing because `query_map` may only fail with a
 /// `rusqlite::Error`, while an unreadable kind or payload is OUR error with our
-/// message — and a row that cannot be parsed must name the run and seq it came
+/// message - and a row that cannot be parsed must name the run and seq it came
 /// from, which is only knowable after the columns are read.
 pub(super) type StoredRow = (
     String,
@@ -870,7 +870,7 @@ pub(crate) fn from_json<T: for<'de> Deserialize<'de>>(raw: &str) -> Result<T> {
     serde_json::from_str(raw).map_err(|e| anyhow!("json decode: {e}"))
 }
 
-/// Wall clock for `at_ms` — epoch milliseconds, the unit §2.3 stores.
+/// Wall clock for `at_ms` - epoch milliseconds, the unit §2.3 stores.
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -1020,17 +1020,17 @@ mod tests {
 
     /// Invariant 2, first half: the IMMEDIATE transaction the append path opens.
     ///
-    /// Two THREADS on two independent connections to the same file — going
+    /// Two THREADS on two independent connections to the same file - going
     /// through one `DbPool` would only demonstrate that a `Mutex` works. Every
     /// write must land on a `seq` of its own, and NONE may be refused: under
     /// IMMEDIATE the second writer queues on the busy handler and allocates
     /// after the first commits. A refusal here means the allocation no longer
-    /// happens inside the transaction — two writers then compute the same `seq`
+    /// happens inside the transaction - two writers then compute the same `seq`
     /// and one of them dies on the primary key.
     ///
     /// §2.11 stage 2 words the acceptance criterion as "a loud error, not an
-    /// interleave". Queuing is the stronger outcome of the two — no writer is
-    /// turned away and no timeline loses a row — so the assertion below pins
+    /// interleave". Queuing is the stronger outcome of the two - no writer is
+    /// turned away and no timeline loses a row - so the assertion below pins
     /// what the code actually guarantees.
     #[test]
     fn two_concurrent_writers_queue_and_never_share_a_seq() {
@@ -1078,7 +1078,7 @@ mod tests {
 
         assert!(
             refusals.is_empty(),
-            "a concurrent writer was refused instead of queued — the append path is not \
+            "a concurrent writer was refused instead of queued - the append path is not \
              allocating seq inside its IMMEDIATE transaction: {refusals:?}"
         );
         assert_eq!(
@@ -1126,7 +1126,7 @@ mod tests {
     ///
     /// A writer that allocates `seq` before opening its transaction sees a
     /// FRESH snapshot when it finally writes, so SQLite has no conflict to
-    /// report — a stale-but-plausible `seq` would simply land, and the run
+    /// report - a stale-but-plausible `seq` would simply land, and the run
     /// would carry two rows at the same point on its timeline. The primary key
     /// is the only thing standing there, and it is exercised here through a
     /// caller-owned deferred transaction, exactly the shape `append_in_tx`
@@ -1186,7 +1186,7 @@ mod tests {
         assert_eq!((rows, distinct), (1, 1), "the run kept two rows at one seq");
     }
 
-    /// §2.4.2 — a repeat under the same key is a no-op returning `duplicate`.
+    /// §2.4.2 - a repeat under the same key is a no-op returning `duplicate`.
     #[test]
     fn a_repeat_under_the_same_key_is_a_duplicate_and_writes_nothing() {
         let (_dir, pool) = events_db();
@@ -1228,7 +1228,7 @@ mod tests {
         assert!(!other.duplicate);
     }
 
-    /// An event with no natural key opts out of deduplication — a token or a
+    /// An event with no natural key opts out of deduplication - a token or a
     /// message is not a retryable effect and must not be collapsed.
     #[test]
     fn events_without_a_key_are_never_deduplicated() {
@@ -1243,7 +1243,7 @@ mod tests {
         assert_eq!(rows, 3);
     }
 
-    /// Invariant 3. Asserted against the COLUMN, read back off disk — an
+    /// Invariant 3. Asserted against the COLUMN, read back off disk - an
     /// assertion on the in-memory struct would prove only that a function was
     /// called, not that the file is clean.
     #[test]
@@ -1316,7 +1316,7 @@ mod tests {
             stored.contains(redact::REDACTED),
             "nothing was redacted at all: {stored}"
         );
-        // The surrounding text must survive — a scrubber that eats the whole
+        // The surrounding text must survive - a scrubber that eats the whole
         // line makes the log useless for the diagnosis it exists for.
         assert!(stored.contains("http_get"), "{stored}");
         assert!(stored.contains("internal.example.com"), "{stored}");
@@ -1362,7 +1362,7 @@ mod tests {
         assert_eq!(read_run(&pool, "r-1", 1, 100).unwrap().len(), 1);
     }
 
-    /// A service key must stay distinguishable from a key bound to a user —
+    /// A service key must stay distinguishable from a key bound to a user -
     /// §2.5 says the UI shows that gap explicitly rather than as an empty
     /// field, which it cannot do if the two collapse in storage.
     #[test]
@@ -1386,8 +1386,8 @@ mod tests {
     /// asserting the in-memory struct would prove a field exists, not that the
     /// file carries it.
     ///
-    /// The value is taken from `FlowRequestMeta` — server-minted at the entry
-    /// point (invariant 1) — and a run with no organisation stays NULL rather
+    /// The value is taken from `FlowRequestMeta` - server-minted at the entry
+    /// point (invariant 1) - and a run with no organisation stays NULL rather
     /// than borrowing the default tenant (invariant 6).
     #[test]
     fn the_tenant_is_stored_on_the_row_and_stays_null_when_there_is_none() {
@@ -1412,7 +1412,7 @@ mod tests {
 
         let conn = pool.read().unwrap();
 
-        // The reader surfaces it too — the browser filters by tenant. `read_run`
+        // The reader surfaces it too - the browser filters by tenant. `read_run`
         // takes a read guard of its OWN while this one is still held, which the
         // read pool makes possible; before it, both were the writer mutex and
         // the second one deadlocked.
@@ -1453,7 +1453,7 @@ mod tests {
     /// `events.db` is opened with a READ POOL, so `read()` hands out a
     /// connection of its own; the guard below is held for the whole append.
     /// With no pool `read()` returns the WRITER MUTEX, and this append would
-    /// wait for the reader to let go — which is exactly what `read_run` does
+    /// wait for the reader to let go - which is exactly what `read_run` does
     /// while it decodes up to 1000 payloads, and what the retention sweep does
     /// while it deletes per tenant.
     ///
@@ -1488,7 +1488,7 @@ mod tests {
         let seq = rx
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect(
-                "the append never finished while a read guard was held — the event log is \
+                "the append never finished while a read guard was held - the event log is \
                  back to one connection, where a read guard IS the writer mutex",
             )
             .expect("append");
@@ -1567,7 +1567,7 @@ mod tests {
         }
     }
 
-    /// Invariant 4, over EVERY table the event log actually holds — read out of
+    /// Invariant 4, over EVERY table the event log actually holds - read out of
     /// `sqlite_master`, so a table added to this file later is covered without
     /// anyone remembering to extend a list here. None of them may carry a core
     /// sync descriptor, and since the ledger only ever reads the tables it holds

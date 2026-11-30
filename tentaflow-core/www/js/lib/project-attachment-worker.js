@@ -1,4 +1,4 @@
-// ============ File: project-attachment-worker.js — Service Worker byte ranges backed by authorized binary reads ============
+// ============ File: project-attachment-worker.js - Service Worker byte ranges backed by authorized binary reads ============
 
 (() => {
   const CHUNK_BYTES = 512 * 1024;

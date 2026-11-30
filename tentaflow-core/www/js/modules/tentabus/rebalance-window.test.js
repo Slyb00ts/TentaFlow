@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/rebalance-window.test.js — the window "Rozłóż prowadzenie": preview, blocks, progress, partial result, plan_changed =====
+// ===== File: modules/tentabus/rebalance-window.test.js - the window "Rozłóż prowadzenie": preview, blocks, progress, partial result, plan_changed =====
 //
 // Runs the real window in happy-dom against fake plan/apply calls: the rows of
 // the preview, the topics that stay and why, the progress that follows the
@@ -63,7 +63,7 @@ function setup({ loadPlan, apply } = {}) {
 test('the preview lists each move with why, the topic that stays with its reason, and what changes', async () => {
   const w = setup();
   await tick();
-  assert.match(w.win._titleEl.textContent, /Rozłóż prowadzenie — instancja Produkcja/);
+  assert.match(w.win._titleEl.textContent, /Rozłóż prowadzenie - instancja Produkcja/);
   const rows = w.q('moves').rows;
   assert.equal(rows.length, 3);
   assert.equal(plain(rows[0].topic), 'przyjecia');

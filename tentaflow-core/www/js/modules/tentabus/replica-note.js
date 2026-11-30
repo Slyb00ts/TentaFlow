@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/replica-note.js — the note under a view that a copy on this node answered =====
+// ===== File: modules/tentabus/replica-note.js - the note under a view that a copy on this node answered =====
 //
 // A node that does not lead a topic answers reads (browse, unprocessed
 // messages, a group's state, the lag) from its own copy, which may trail the

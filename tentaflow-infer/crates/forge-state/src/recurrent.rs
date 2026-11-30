@@ -1,4 +1,4 @@
-// ===== File: recurrent.rs — where a sequence's recurrent state lives =====
+// ===== File: recurrent.rs - where a sequence's recurrent state lives =====
 //
 // A linear-attention layer carries state BETWEEN tokens: a convolution window
 // of the last few inputs, and a matrix that has absorbed everything the
@@ -8,7 +8,7 @@
 //
 // It lives here, next to the pages, for the reason the pages do. Speculation
 // proposes tokens that may be rejected, so whatever a step advanced must be
-// restorable — and a state hidden inside an executor is a state the step that
+// restorable - and a state hidden inside an executor is a state the step that
 // rolls back cannot reach. Two implementations of "where does this sequence's
 // state sit" is the arrangement where a fix lands in one of them.
 //
@@ -27,7 +27,7 @@ use forge_types::{ForgeError, MemKind, Result};
 pub struct RecurrentConfig {
     /// Sequences held at once.
     pub slots: usize,
-    /// Channels the causal convolution runs over — the whole mixed q|k|v
+    /// Channels the causal convolution runs over - the whole mixed q|k|v
     /// stream, one tap set per channel.
     pub conv_channels: usize,
     /// Width of the convolution. The window holds one sample FEWER, because
@@ -40,7 +40,7 @@ pub struct RecurrentConfig {
 }
 
 impl RecurrentConfig {
-    /// Bytes of convolution window per sequence — f16, like the activations
+    /// Bytes of convolution window per sequence - f16, like the activations
     /// that flow through it.
     pub fn conv_bytes(&self) -> usize {
         self.conv_channels * self.conv_taps.saturating_sub(1) * 2
@@ -49,7 +49,7 @@ impl RecurrentConfig {
     /// Bytes of state matrix per sequence.
     ///
     /// f32 and not f16, deliberately. This matrix is written every token and
-    /// read every token, so its rounding does not wash out — it compounds over
+    /// read every token, so its rounding does not wash out - it compounds over
     /// the whole sequence, which is exactly the error that shows up as a model
     /// slowly losing the thread rather than as a wrong number.
     pub fn state_bytes(&self) -> usize {
@@ -108,7 +108,7 @@ impl RecurrentState {
     ///
     /// The zeroing is not hygiene. An allocator hands back whatever was in
     /// those bytes, and a state matrix that starts at noise is a sequence that
-    /// begins mid-thought — fluent, and about nothing that was said.
+    /// begins mid-thought - fluent, and about nothing that was said.
     pub fn ensure(&mut self, device: &dyn Device, layer: usize) -> Result<&LayerState> {
         if !self.layers.contains_key(&layer) {
             let conv = device.alloc(
@@ -142,7 +142,7 @@ impl RecurrentState {
     /// Forgets what one sequence said in one layer.
     ///
     /// Called when a lane starts at position zero, which is the same signal the
-    /// paged cache uses to overwrite from the front — so a reused slot cannot
+    /// paged cache uses to overwrite from the front - so a reused slot cannot
     /// keep half of the previous conversation folded into its state.
     pub fn clear(&self, device: &dyn Device, layer: usize, slot: usize) -> Result<()> {
         let Some(held) = self.layers.get(&layer) else {

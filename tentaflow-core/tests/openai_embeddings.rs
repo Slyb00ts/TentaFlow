@@ -1,4 +1,4 @@
-// ===== File: tests/openai_embeddings.rs — /v1/embeddings gateway contract: request
+// ===== File: tests/openai_embeddings.rs - /v1/embeddings gateway contract: request
 // parsing (string / array / token ids / empty), vendor-field passthrough to an
 // OpenAI-compatible HTTP backend (wiremock), usage propagation, and the client-
 // facing wire encoding (`encoding_format` float vs base64). =====

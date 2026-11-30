@@ -1,9 +1,9 @@
 // =============================================================================
-// File: addon/app_db.rs — per-INSTANCE content database of a native app
+// File: addon/app_db.rs - per-INSTANCE content database of a native app
 //       (plan-01 §6). The main `tentaflow.db` is the platform layer (packages,
 //       instances, permissions, app registries the sync engine reads); an
 //       app's local content (benchmark runs, ML artifacts, workspace state)
-//       lives in `<instance data dir>/<native.db_file>` — never synced, no
+//       lives in `<instance data dir>/<native.db_file>` - never synced, no
 //       foreign keys outside itself, wiped with the instance on uninstall.
 //
 //       One registry for every native app: the file name comes from the
@@ -23,7 +23,7 @@ use tracing::{info, warn};
 use crate::db::DbPool;
 
 /// Brings the app's schema up to date on a freshly opened connection. Must be
-/// idempotent — it runs on every process-lifetime first open, not once per
+/// idempotent - it runs on every process-lifetime first open, not once per
 /// install (`native_init` reconcile re-runs it too).
 pub type Migrate = fn(&Connection) -> Result<()>;
 
@@ -35,7 +35,7 @@ fn registry() -> &'static DashMap<String, DbPool> {
 /// Pool of the instance's content database, opening it on first use. The
 /// file name is `[native] db_file` of the instance manifest stored in the
 /// `addons` row; an instance whose manifest declares no `db_file` is an error
-/// here — the app has no content database by its own declaration.
+/// here - the app has no content database by its own declaration.
 ///
 /// The directory is `data_dir_org` of the manifest and `org_id`: for a
 /// `singleton = true` package it is the one every lifecycle hook uses, not
@@ -65,9 +65,9 @@ pub fn open(main_db: &DbPool, org_id: &str, addon_id: &str, migrate: Migrate) ->
 ///
 /// A `singleton = true` package has ONE instance per node shared by every
 /// organisation on it (TentaNas: one `tentanas.db` per node), and the pool is
-/// registered under the instance id alone. Every lifecycle path — install,
+/// registered under the instance id alone. Every lifecycle path - install,
 /// `native_init` at boot and on reconcile, enable/disable, teardown and
-/// uninstall — resolves its data dir under `DEFAULT_ORG_ID`. A request path
+/// uninstall - resolves its data dir under `DEFAULT_ORG_ID`. A request path
 /// passes the ASKING organisation instead, so whenever the pool was not yet
 /// registered (a failed `native_init`) the first tenant to send a request
 /// decided which file became the node's database: a fresh, empty one under
@@ -87,8 +87,8 @@ fn data_dir_org<'a>(native: &crate::addon::AddonNativeSection, requesting_org: &
 }
 
 /// Pool for the (single enabled) instance of `package_id`. For code paths
-/// that did not go through `app_gate::require_app_permission` — background
-/// jobs, lifecycle hooks of other apps — and therefore hold no instance id.
+/// that did not go through `app_gate::require_app_permission` - background
+/// jobs, lifecycle hooks of other apps - and therefore hold no instance id.
 ///
 /// Routes through `app_gate::sole_enabled_instance`: on a `singleton = false`
 /// package with zero or more than one enabled instance, this fails loudly
@@ -97,7 +97,7 @@ fn data_dir_org<'a>(native: &crate::addon::AddonNativeSection, requesting_org: &
 /// change behaviour for every existing (singleton) caller: a disabled
 /// instance used to still open its content database here; now it returns an
 /// error naming the app as disabled instead. That tightening is intentional
-/// — disabling an app means stopping it, and a background job quietly
+/// - disabling an app means stopping it, and a background job quietly
 /// reading its content database while it is "off" is exactly the kind of
 /// access the disable flag exists to prevent. A disabled instance is
 /// reported distinctly from a never-installed one (`SoleInstanceError::
@@ -262,7 +262,7 @@ mod tests {
         assert_eq!(data_dir_org(&native_section(false), "org-b"), "org-b");
     }
 
-    /// Through `open` itself, with the pool NOT yet registered — the state a
+    /// Through `open` itself, with the pool NOT yet registered - the state a
     /// failed `native_init` leaves: org B asks first, and the file it gets is
     /// the lifecycle's one under `DEFAULT_ORG_ID`, the one org A then reads.
     #[test]

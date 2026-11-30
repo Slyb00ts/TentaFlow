@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-incident-notice.test.js — incident toast listener, its link to the run, and the "Needs attention" list filter ============
+// ============ File: flows-builder/process-incident-notice.test.js - incident toast listener, its link to the run, and the "Needs attention" list filter ============
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';

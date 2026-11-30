@@ -2,9 +2,9 @@
 // File: modules/tentanas/rdma-wire.test.js
 // Description: RDMA listeners (measured on rig11 2026-09-27) as a screen
 //       really receives them: hand-built CBOR replies decoded through the
-//       real wasm glue — "Nasłuch RDMA" with the devices it is bound on, a
+//       real wasm glue - "Nasłuch RDMA" with the devices it is bound on, a
 //       session's transport, an interface's RDMA device and the Environment
-//       row's per-device codes — and handed to the functions that word them.
+//       row's per-device codes - and handed to the functions that word them.
 //       Every new field is `#[serde(default)]`, so a glue built before them
 //       drops them silently while every stubbed test stays green; that is why
 //       this goes through the glue. Its own file: the wasm is initialised
@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;
@@ -121,7 +121,7 @@ test('a lost RDMA listener and an address without an RDMA device read as the ker
     config_preview: '',
     listen: [{ address: '192.168.11.11', port: 4420, transport: 'rdma', state: 'listener_lost', rdma_devices: [] }],
   });
-  assert.match(listenText(body.listen), /^Brak nasłuchu — konfiguracja jest w jądrze, ale nasłuchu RDMA nie ma/);
+  assert.match(listenText(body.listen), /^Brak nasłuchu - konfiguracja jest w jądrze, ale nasłuchu RDMA nie ma/);
   assert.match(listenText([{ ...body.listen[0], state: 'no_rdma_device' }]), /żadne urządzenie RDMA nie ma tego adresu/);
 });
 
@@ -167,7 +167,7 @@ test('an interface without an RDMA device is not offered RDMA, from the decoded 
   assert.deepEqual(transportOptions('nvmet', caps, 'storage0').map((t) => t.ok), [true, true, true]);
   assert.match(interfaceRdmaGap(caps, 'enp5s0'), /^Interfejs enp5s0 nie ma urządzenia RDMA/);
   assert.equal(interfaceRdmaGap(caps, 'enp4s0np0'), '');
-  assert.match(interfaceRdmaWarning(caps, 'enp4s0np0'), /rocep4s0 na interfejsie enp4s0np0 ma nieaktywne łącze — target zostanie zapisany/);
+  assert.match(interfaceRdmaWarning(caps, 'enp4s0np0'), /rocep4s0 na interfejsie enp4s0np0 ma nieaktywne łącze - target zostanie zapisany/);
   assert.equal(interfaceRdmaGap(caps, ''), '', 'every interface at once is not one card');
 });
 
@@ -195,7 +195,7 @@ test('the Environment RDMA row says per device whether its interface can carry a
   const row = featureDetail(body.environment.features[0], body.environment.featureReasons);
   assert.equal(
     row.text,
-    'rocep4s0 (enp4s0np0): łącze DOWN, brak adresu IPv4 — nie przyjmie portalu RDMA · m27rxe (enp5s0, 192.168.11.11): łącze ACTIVE — przyjmie portal RDMA · rpcrdma załadowany',
+    'rocep4s0 (enp4s0np0): łącze DOWN, brak adresu IPv4 - nie przyjmie portalu RDMA · m27rxe (enp5s0, 192.168.11.11): łącze ACTIVE - przyjmie portal RDMA · rpcrdma załadowany',
   );
   assert.equal(row.title, detail);
 });
@@ -203,5 +203,5 @@ test('the Environment RDMA row says per device whether its interface can carry a
 test('the refusal of an RDMA portal on an interface without an RDMA device is worded with its parameters', () => {
   const refusal = parseRefusal(new Error('protocol error BadRequest: refusal:target_rdma_no_device?interface=enp5s0&address=192.168.11.11 enp5s0 has no RDMA device, and the kernel refuses an RDMA listener on 192.168.11.11 (ENODEV)'));
   assert.deepEqual(refusal.params, { interface: 'enp5s0', address: '192.168.11.11' });
-  assert.equal(refusalWords(refusal), 'Interfejs enp5s0 nie ma urządzenia RDMA — jądro odrzuca nasłuch RDMA na adresie 192.168.11.11. Wybierz TCP albo interfejs z kartą RDMA.');
+  assert.equal(refusalWords(refusal), 'Interfejs enp5s0 nie ma urządzenia RDMA - jądro odrzuca nasłuch RDMA na adresie 192.168.11.11. Wybierz TCP albo interfejs z kartą RDMA.');
 });

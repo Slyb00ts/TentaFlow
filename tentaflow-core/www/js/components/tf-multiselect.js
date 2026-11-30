@@ -1,12 +1,14 @@
 // =============================================================================
 // File: tf-multiselect.js
-// Description: <tf-multiselect> — multi-select with chips display.
+// Description: <tf-multiselect> - multi-select with chips display.
 //   Attributes: placeholder, disabled, label, clearable, select-all,
 //   max-selections, no-search.
 //   Properties: .options (array of {value, label, icon, group, disabled});
 //   icon may be a string or a DOM Element. .value (array of selected values).
 //   Events: change (detail: {value: array of selected option values}).
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfMultiselect extends HTMLElement {
   static get observedAttributes() {
@@ -38,7 +40,7 @@ class TfMultiselect extends HTMLElement {
     if (!this._wrap) {
       this._build();
       // Options/value assigned before the element was connected could not
-      // render yet — materialize them now.
+      // render yet - materialize them now.
       if (this._options.length > 0) this._rebuildOptions();
     }
     this._updateTrigger();
@@ -105,7 +107,7 @@ class TfMultiselect extends HTMLElement {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'tf-multiselect-clear';
-    clearBtn.setAttribute('aria-label', 'Clear all selections');
+    clearBtn.setAttribute('aria-label', I18n.t('components.multiselect_clear_aria'));
     clearBtn.setAttribute('tabindex', '-1');
     clearBtn.textContent = '×';
     clearBtn.hidden = true;
@@ -186,7 +188,7 @@ class TfMultiselect extends HTMLElement {
     const search = document.createElement('input');
     search.type = 'text';
     search.className = 'tf-multiselect-search';
-    search.placeholder = 'Search...';
+    search.placeholder = I18n.t('components.search_placeholder');
     search.addEventListener('input', () => this._filterOptions(search.value));
     search.addEventListener('keydown', (e) => {
       if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', 'Escape', 'Tab'].includes(e.key)) {
@@ -316,7 +318,7 @@ class TfMultiselect extends HTMLElement {
         const iconEl = document.createElement('span');
         iconEl.className = 'tf-multiselect-option-icon';
         // Icons may arrive as ready DOM nodes (e.g. an SVG built by an icon
-        // renderer) — append them instead of stringifying.
+        // renderer) - append them instead of stringifying.
         if (opt.icon && typeof opt.icon === 'object' && opt.icon.nodeType === 1) {
           iconEl.appendChild(opt.icon);
         } else {
@@ -374,7 +376,7 @@ class TfMultiselect extends HTMLElement {
       const rm = document.createElement('button');
       rm.type = 'button';
       rm.className = 'tf-multiselect-chip-remove';
-      rm.setAttribute('aria-label', `Remove ${chipLabel.textContent}`);
+      rm.setAttribute('aria-label', I18n.t('components.remove_item', { label: chipLabel.textContent }));
       rm.setAttribute('tabindex', '-1');
       rm.textContent = '×';
       rm.disabled = disabled;
@@ -411,7 +413,7 @@ class TfMultiselect extends HTMLElement {
     const enabled = this._options.filter(o => !o.disabled);
     if (this.hasAttribute('disabled') || enabled.length === 0) {
       btn.disabled = true;
-      btn.textContent = 'Select all';
+      btn.textContent = I18n.t('components.select_all');
       btn.dataset.mode = 'noop';
       return;
     }
@@ -420,17 +422,17 @@ class TfMultiselect extends HTMLElement {
     const anySelected = enabled.some(o => this._selected.includes(o.value));
     if (allSelected) {
       btn.disabled = false;
-      btn.textContent = 'Clear all';
+      btn.textContent = I18n.t('components.clear_all');
       btn.dataset.mode = 'clear';
     } else if (max != null && enabled.length > max) {
-      // "Select all" cannot fit within max-selections — offer "Clear all"
+      // "Select all" cannot fit within max-selections - offer "Clear all"
       // when anything is selected, otherwise the button is a no-op.
       btn.disabled = !anySelected;
-      btn.textContent = anySelected ? 'Clear all' : 'Select all';
+      btn.textContent = anySelected ? I18n.t('components.clear_all') : I18n.t('components.select_all');
       btn.dataset.mode = anySelected ? 'clear' : 'noop';
     } else {
       btn.disabled = false;
-      btn.textContent = 'Select all';
+      btn.textContent = I18n.t('components.select_all');
       btn.dataset.mode = 'all';
     }
   }

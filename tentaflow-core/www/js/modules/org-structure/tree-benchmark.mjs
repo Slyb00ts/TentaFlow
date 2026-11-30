@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/org-structure/tree-benchmark.mjs
 // Description: Measures the organization chart on synthetic companies of 500 and
-//   2000 people with four levels expanded — the numbers that decide whether SVG
+//   2000 people with four levels expanded - the numbers that decide whether SVG
 //   is enough (plan §3.3: first render < 300 ms, pan and zoom at 60 fps).
 //   Not a test: run it by hand.
 //   From tentaflow-core/www:

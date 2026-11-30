@@ -49,7 +49,7 @@ function bindLabelAttr(btn, bindRef, ctx) {
 }
 
 // =============================================================================
-// LinkButton (0x0404) — link-styled button using <tf-button variant="ghost">
+// LinkButton (0x0404) - link-styled button using <tf-button variant="ghost">
 // =============================================================================
 
 export const LINK_BUTTON_TAG = 0x0404;
@@ -102,7 +102,7 @@ function renderLinkButton(component, ctx) {
 }
 
 // =============================================================================
-// Link (0x0405) — text link, no raw href, navigation via handlers
+// Link (0x0405) - text link, no raw href, navigation via handlers
 // =============================================================================
 
 export const LINK_TAG = 0x0405;
@@ -154,7 +154,7 @@ function renderLink(component, ctx) {
 }
 
 // =============================================================================
-// Fab (0x040C) — floating action button using <tf-button variant="primary">
+// Fab (0x040C) - floating action button using <tf-button variant="primary">
 // =============================================================================
 
 export const FAB_TAG = 0x040C;

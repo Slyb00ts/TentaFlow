@@ -1,14 +1,14 @@
 // =============================================================================
 // Plik: WhisperDecoder.swift
 // Opis: Greedy decoder Whispera. Nie implementuje (jeszcze) temperature
-//       fallback, beam search, ani word timestamps — celem MVP jest dzialajaca
+//       fallback, beam search, ani word timestamps - celem MVP jest dzialajaca
 //       transkrypcja PL/EN porownywalna jakosciowo z whisper.cpp na tym
 //       samym audio. Dodatki przyjda po pierwszej weryfikacji numerycznej.
 //
 //       Optymalizacje:
 //         - Cross-attention K/V z encodera liczone JEDEN raz (nie zaleza od
 //           pozycji w decoderze, tylko od audio).
-//         - Self-attention KV-cache budowany inkrementalnie — dla T-tego
+//         - Self-attention KV-cache budowany inkrementalnie - dla T-tego
 //           tokena podajemy do dekodera tylko ostatni token, a poprzednie
 //           K/V sa juz scache'owane w `WhisperDecoderState`.
 // =============================================================================
@@ -19,7 +19,7 @@ import MLX
 import MLXNN
 import MLXRandom
 
-/// Stan pojedynczej sesji dekodowania — trzyma KV-cache self-attention dla
+/// Stan pojedynczej sesji dekodowania - trzyma KV-cache self-attention dla
 /// kazdej warstwy oraz cross-attention K/V dla kazdej warstwy (cross liczone
 /// raz, kopia trzymana caly czas).
 public final class WhisperDecoderState {
@@ -43,7 +43,7 @@ public final class WhisperDecoderState {
         self.encoded = encoded
     }
 
-    /// Plytka kopia — wszystkie MLXArray to immutable referencje (nowy K/V
+    /// Plytka kopia - wszystkie MLXArray to immutable referencje (nowy K/V
     /// po `step()` jest osobnym tensorem dzieki `concatenated`), wiec
     /// kopiowanie struktury jest bezpieczne. Beam search uzywa tego do
     /// rozszczepienia stanu na N beamow bez duplikowania pamieci az do
@@ -83,9 +83,9 @@ public enum WhisperDecoder {
         crossV.reserveCapacity(nLayer)
         for block in model.decoder.blocks {
             guard let cross = block.crossAttn, let crossLn = block.crossAttnLn else {
-                fatalError("Decoder block bez cross-attention — niemozliwe dla Whispera")
+                fatalError("Decoder block bez cross-attention - niemozliwe dla Whispera")
             }
-            // crossAttnLn dziala na hidden state decodera — tutaj nas interesuje
+            // crossAttnLn dziala na hidden state decodera - tutaj nas interesuje
             // TYLKO transformacja encoder output przez key/value projection.
             // LayerNorm na xa nie jest stosowany (whisper.py robi to samo).
             _ = crossLn  // lint: zachowane dla parity z modelem
@@ -107,7 +107,7 @@ public enum WhisperDecoder {
         )
     }
 
-    /// Pojedynczy krok dekodera — przyjmuje JEDEN token (`tokenId`) i pozycje
+    /// Pojedynczy krok dekodera - przyjmuje JEDEN token (`tokenId`) i pozycje
     /// (offset wzgledem poczatku sekwencji), zwraca logits dla nastepnego tokena.
     /// Aktualizuje KV-cache w `state` in-place.
     public static func step(
@@ -148,7 +148,7 @@ public enum WhisperDecoder {
             state.selfK[idx] = kAll
             state.selfV[idx] = vAll
 
-            // Brak maski — q ma dlugosc 1, wiec w cache widzi tylko poprzednie
+            // Brak maski - q ma dlugosc 1, wiec w cache widzi tylko poprzednie
             // i samego siebie, co JEST poprawnym causal'em.
             let scale = 1.0 / sqrt(Float(headDim))
             let selfAttn = MLXFast.scaledDotProductAttention(
@@ -160,7 +160,7 @@ public enum WhisperDecoder {
 
             // --- Cross-attention z prekomputowanym K/V ---
             guard let cross = block.crossAttn, let crossLn = block.crossAttnLn else {
-                fatalError("Decoder block bez cross-attn — niemozliwe")
+                fatalError("Decoder block bez cross-attn - niemozliwe")
             }
             let xCrossLn = crossLn(x)
             let qC = cross.query(xCrossLn)
@@ -182,19 +182,19 @@ public enum WhisperDecoder {
         return logits.squeezed(axes: [0, 1])
     }
 
-    /// Wynik transkrypcji jednego okna — tokeny + offset czasowy w sekundach
+    /// Wynik transkrypcji jednego okna - tokeny + offset czasowy w sekundach
     /// gdzie konczy sie ostatni TIMESTAMP (lub `nil` gdy zaden timestamp nie
     /// pojawil sie) + statystyki jakosci do temperature fallback.
     public struct WindowResult {
         public let tokens: [Int]
         public let lastTimestampSeconds: Double?
         /// Sredni log-prob wybranego tokena (po log-softmax). Niskie wartosci
-        /// (< -1.0) sygnalizuja ze model byl niepewny — kandydat do retry.
+        /// (< -1.0) sygnalizuja ze model byl niepewny - kandydat do retry.
         public let avgLogprob: Double
         /// Wspolczynnik kompresji `tokens.count / zlib(text).count`. > 2.4
         /// = "in in in in" -> retry z wyzsza temperatura.
         public let compressionRatio: Double
-        /// Prawdopodobienstwo `<|nospeech|>` na pierwszej pozycji decodera —
+        /// Prawdopodobienstwo `<|nospeech|>` na pierwszej pozycji decodera -
         /// jezeli > 0.6 odrzucamy okno jako cisze.
         public let noSpeechProb: Double
     }
@@ -209,7 +209,7 @@ public enum WhisperDecoder {
     /// log-prob. Stop gdy WSZYSTKIE beamy uderzyly w `<|endoftext|>` lub
     /// osiagniety zostal `maxTokens`.
     ///
-    /// Whisper paper i mlx-examples uzywaja domyslnie `beam_size=5` — to
+    /// Whisper paper i mlx-examples uzywaja domyslnie `beam_size=5` - to
     /// najlepszy kompromis miedzy jakoscia a kosztem (~5x wolniej niz
     /// greedy, +1-2 pp na realnej mowie).
     public static func beamSearch(
@@ -228,7 +228,7 @@ public enum WhisperDecoder {
             var state: WhisperDecoderState
             var finished: Bool
             // logits do wybrania kolejnego tokena. Beamy ZAMKNIETE (finished)
-            // maja `nil` — nie sa juz rozwijane.
+            // maja `nil` - nie sa juz rozwijane.
             var lastLogits: MLXArray?
         }
         let initialState = prepare(model: model, mel: mel)
@@ -244,7 +244,7 @@ public enum WhisperDecoder {
                 noSpeechProb = Double(probs[tokenizer.noSpeechToken].item(Float.self))
             }
         }
-        // Wszystkie beamy startuja od tego samego stanu — dopiero pierwsza
+        // Wszystkie beamy startuja od tego samego stanu - dopiero pierwsza
         // ekspansja wytwarza beamSize gałęzi.
         var beams: [Beam] = [
             Beam(
@@ -273,7 +273,7 @@ public enum WhisperDecoder {
                 let nVocab = logProbs.dim(0)
                 let topK = min(beamSize, nVocab)
                 // Slice ostatnich K indeksow w odwrotnej kolejnosci (od
-                // najwiekszego). Skopiowanie do Swift Int — mlx-swift nie ma
+                // najwiekszego). Skopiowanie do Swift Int - mlx-swift nie ma
                 // gather po MLXArray na indeksach skalarnych.
                 let topIdxArr = sorted[(nVocab - topK) ..< nVocab]
                 eval(topIdxArr)
@@ -305,7 +305,7 @@ public enum WhisperDecoder {
             // Bezpiecznik na limit kontekstu decodera.
             if startSeq.count + stepIdx + 1 >= model.config.nTextCtx { break }
         }
-        // Wybor finalisty: najwyzszy score (po length-normalizacji prostej —
+        // Wybor finalisty: najwyzszy score (po length-normalizacji prostej -
         // dlugie ciagi maja nizszy log-prob, ale Whisper paper pozostawia
         // alpha=0 i polega na compression_ratio gating dla katastroficznych
         // przypadkow halucynacji).
@@ -352,7 +352,7 @@ public enum WhisperDecoder {
             lastLogits = step(model: model, state: state, tokenId: tok, position: i)
             // Po pierwszym kroku (po <|sot|>) dystrybucja na nastepny token
             // ma masowy udzial `<|nospeech|>` jezeli to bylo cicho. Mierzymy
-            // tu — odpowiada to whisper.py `decoding.detect_language()` /
+            // tu - odpowiada to whisper.py `decoding.detect_language()` /
             // `_get_no_speech_probs()`.
             if i == 0, let l = lastLogits {
                 eval(l)
@@ -439,7 +439,7 @@ public enum WhisperDecoder {
                 model: model, tokenizer: tokenizer, mel: mel,
                 language: language, temperature: t, maxTokens: maxTokens
             )
-            // Trzymamy ten z najlepszym avgLogprob — whisper.py wybor "fallback'u"
+            // Trzymamy ten z najlepszym avgLogprob - whisper.py wybor "fallback'u"
             // ma byc "least bad" jezeli zaden nie spelnia warunkow.
             if let b = best, result.avgLogprob > b.avgLogprob {
                 best = result
@@ -458,7 +458,7 @@ public enum WhisperDecoder {
     }
 
     /// `len(tokens_text_utf8) / len(zlib_compressed)`. Whisper.py uzywa
-    /// dokladnie tego — wyzszy wynik = wieksza redundancja = halucynacja
+    /// dokladnie tego - wyzszy wynik = wieksza redundancja = halucynacja
     /// "in in in in...". Implementacja: zwykly count UTF-8 bytes / count
     /// po `Compression.zlib`.
     private static func computeCompressionRatio(_ text: String) -> Double {

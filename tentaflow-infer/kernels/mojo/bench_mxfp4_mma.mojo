@@ -65,7 +65,7 @@ def mma_nvfp4_k64(
     c: SIMD[DType.float32, 4],
     sa: UInt32, sb: UInt32, bid: UInt16, tid: UInt16,
 ) -> _RegisterPackType[Float32, Float32, Float32, Float32]:
-    """Natywne NVFP4: blok 16 wartosci, skale ue4m3 — bez rekwantyzacji."""
+    """Natywne NVFP4: blok 16 wartosci, skale ue4m3 - bez rekwantyzacji."""
     return inlined_assembly[
         (
             "mma.sync.aligned.kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64.row.col.f32.e2m1.e2m1.f32.ue4m3"

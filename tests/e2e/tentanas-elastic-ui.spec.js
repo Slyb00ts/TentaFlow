@@ -238,7 +238,7 @@ test('Duży detal rozdziela znaną pojemność danych od nieznanego użycia cach
   await expect(page.locator('.nas-elastic-detail')).toBeVisible();
   await expect(page.locator('.nas-elastic-detail .kpi tf-stat-card').nth(0)).toContainText('3.6 TiB');
   await expect(page.locator('.nas-elastic-detail .kpi tf-stat-card').nth(3)).toContainText('931 GiB');
-  await expect(page.locator('.nas-elastic-detail .kpi tf-stat-card').nth(3)).toContainText('—');
+  await expect(page.locator('.nas-elastic-detail .kpi tf-stat-card').nth(3)).toContainText('-');
   await expect(page.locator('.nas-elastic-detail')).toContainText('/dev/vdb');
   await page.screenshot({ path: path.join(artifacts, 'elastic-known-data-unknown-cache-1440.png'), fullPage: true, animations: 'disabled' });
 });
@@ -449,8 +449,8 @@ test('SnapRAID scrub refused nie udaje pomiaru i pozwala na osobny jawny Sync', 
   await page.locator('.nas-snapraid-history summary').click();
   await expect(page.locator('.nas-snapraid-history details')).toHaveAttribute('open', '');
   await expect(page.locator('.nas-snapraid-history')).toContainText('Wykryto zmiany poza checkpointem');
-  await expect(page.locator('.nas-snapraid-history')).toContainText('— / — / —');
-  await expect(page.locator('.nas-snapraid > .stat-rows')).toContainText('Ostatni zakończony scrub—');
+  await expect(page.locator('.nas-snapraid-history')).toContainText('- / - / -');
+  await expect(page.locator('.nas-snapraid > .stat-rows')).toContainText('Ostatni zakończony scrub-');
   await expect(page.locator('.nas-snapraid [data-act="sync"]')).not.toHaveAttribute('disabled', '');
   expect(await page.evaluate(() => window.calls.filter((call) => call.kind.endsWith('SyncRequest')))).toEqual([]);
 });

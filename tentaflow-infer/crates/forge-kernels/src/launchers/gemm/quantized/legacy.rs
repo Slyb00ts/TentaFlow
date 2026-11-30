@@ -1,4 +1,4 @@
-// ===== File: legacy.rs — GGUF kwantyzacje blokowe: Q4_0, Q4_1, Q5_0, Q5_1 =====
+// ===== File: legacy.rs - GGUF kwantyzacje blokowe: Q4_0, Q4_1, Q5_0, Q5_1 =====
 use super::*;
 
 impl Kernels {

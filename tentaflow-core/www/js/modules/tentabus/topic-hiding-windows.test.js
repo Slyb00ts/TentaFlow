@@ -162,8 +162,8 @@ test('"Wszyscy": no directory question, and a rule for everyone that exists is s
   await tick();
   pick(again.querySelector('[data-role="direction"]'), 'write');
   pick(again.querySelector('[data-role="kind"]'), 'any');
-  assert.equal(again.querySelector('[data-role="pick-note"]').textContent, 'Zasada zapisu dla wszystkich już istnieje — zmienisz ją w jej wierszu.');
-  assert.match(again.querySelector('[data-role="impact"]').textContent, /Zasada zapisu dla wszystkich już istnieje — zmienisz ją w jej wierszu\./, 'the same sentence as under the switch, not the one about a person');
+  assert.equal(again.querySelector('[data-role="pick-note"]').textContent, 'Zasada zapisu dla wszystkich już istnieje - zmienisz ją w jej wierszu.');
+  assert.match(again.querySelector('[data-role="impact"]').textContent, /Zasada zapisu dla wszystkich już istnieje - zmienisz ją w jej wierszu\./, 'the same sentence as under the switch, not the one about a person');
   assert.ok(again.querySelector('[data-act="save"]').hasAttribute('disabled'));
 });
 
@@ -200,7 +200,7 @@ test('an HL7 topic: the dictionary\'s fields with their names, a typed address c
   assert.equal(sent[0].fields.includes('PID-19'), false);
   assert.equal(sent[0].fields.includes('PID-31'), true, 'a typed field stays visible');
   assert.equal(sent[0].fields.includes('PID-3'), true);
-  assert.equal(sent[0].fields.length, hl7.fields.length - 2 + 1, 'a reading rule lets through what the window lists and what was typed — nothing else');
+  assert.equal(sent[0].fields.length, hl7.fields.length - 2 + 1, 'a reading rule lets through what the window lists and what was typed - nothing else');
   assert.ok(['PID-1', 'PID-4', 'PID-20', 'NK1-6', 'IN1-9'].every((f) => !sent[0].fields.includes(f)), 'the unnamed positions are hidden, as the window says');
   assert.match(win.querySelector('[data-role="unlisted-note"]').textContent, /Pola, których nie ma na liście, też zostaną ukryte/);
 });
@@ -439,8 +439,8 @@ test('a rule that appeared since the window opened is refused by the server: the
   assert.equal(win.isConnected, false, 'a window left open on a rule that has moved on would only refuse again');
   assert.deepEqual(saved, [{
     tone: 'warning',
-    title: 'Nic nie zapisano — zasada zmieniła się w międzyczasie',
-    text: 'Ktoś zmienił, dodał albo usunął tę zasadę, zanim Twoja zmiana została zapisana, więc niczego nie nadpisaliśmy. Tabela pokazuje zasady tak, jak są teraz — jeśli nadal chcesz tej zmiany, wprowadź ją jeszcze raz.',
+    title: 'Nic nie zapisano - zasada zmieniła się w międzyczasie',
+    text: 'Ktoś zmienił, dodał albo usunął tę zasadę, zanim Twoja zmiana została zapisana, więc niczego nie nadpisaliśmy. Tabela pokazuje zasady tak, jak są teraz - jeśli nadal chcesz tej zmiany, wprowadź ją jeszcze raz.',
   }]);
   assert.ok(!JSON.stringify(saved).includes('spróbuj jeszcze raz'), 'no promise a second try in the same window could keep');
 });
@@ -495,7 +495,7 @@ test('with masking offered every reading row has four choices, the window explai
   assert.deepEqual(optionLabels(rowFor(win, 'pacjent')), ['Pokaż', 'Ukryj', 'Zamaskuj', 'Zahaszuj']);
   const note = win.querySelector('[data-role="actions-note"]');
   assert.equal(note.hidden, false);
-  assert.match(norm(note.textContent), /^Ukryj — Pole znika z wiadomości\.\s*Zamaskuj — Widać 3 ostatnie znaki, reszta to gwiazdki \(wartość krótsza niż 5 znaków jest zamaskowana w całości\), np\. \*{8}359\.\s*Zahaszuj — Zamiast wartości widać stały ciąg znaków: ta sama wartość daje zawsze ten sam hasz w całej organizacji, a wartości nie da się z niego odczytać\.\s*W JSON zamaskowane lub zahaszowane pole staje się tekstem/);
+  assert.match(norm(note.textContent), /^Ukryj - Pole znika z wiadomości\.\s*Zamaskuj - Widać 3 ostatnie znaki, reszta to gwiazdki \(wartość krótsza niż 5 znaków jest zamaskowana w całości\), np\. \*{8}359\.\s*Zahaszuj - Zamiast wartości widać stały ciąg znaków: ta sama wartość daje zawsze ten sam hasz w całej organizacji, a wartości nie da się z niego odczytać\.\s*W JSON zamaskowane lub zahaszowane pole staje się tekstem/);
   assert.deepEqual(extraRoles(win), ['extra-shown', 'extra-masked', 'extra-hashed']);
   assert.equal(norm(win.querySelector('[data-role="extra-masked"]').closest('.field').querySelector('label').textContent), 'Inne pola, które mają być widoczne jako maska');
   pick(rowFor(win, 'pacjent'), 'mask');
@@ -504,7 +504,7 @@ test('with masking offered every reading row has four choices, the window explai
   assert.equal(norm(win.querySelector('[data-role="impact"]').textContent),
     'Co się stanie po zapisaniu: Dla „Księgowość” znikną z wiadomości pola: powód wizyty (powod). '
     + 'Dla „Księgowość” pole dane pacjenta (pacjent) będzie widoczne tylko jako gwiazdki z 3 ostatnimi znakami. '
-    + 'Dla „Księgowość” zamiast wartości pola lekarz pojawi się hasz — stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji. '
+    + 'Dla „Księgowość” zamiast wartości pola lekarz pojawi się hasz - stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji. '
     + 'Pozostałe pola z listy bez zmian.');
   setTags(win, 'extra-masked', ['telefon']);
   setTags(win, 'extra-hashed', ['pesel']);
@@ -562,7 +562,7 @@ test('a writing rule has no masking: three choices, no explanation, no masked li
 test('the note names what a masked or hashed value becomes in the format of the topic', () => {
   const [json_, xml, hl7_] = ['json', 'xml', 'hl7v2'].map((f) => norm(actionsNoteHtml(MASKING_CAPS, f).replace(/<[^>]+>/g, ' ')));
   assert.match(json_, /W JSON zamaskowane lub zahaszowane pole staje się tekstem, np\. liczba 12345 daje „\*\*345”\. Wartość logiczna, obiekt i lista są maskowane jako „\*\*\*”\. Puste pole i null zostają bez zmian\.$/);
-  assert.match(xml, /W XML zamaskowany lub zahaszowany element traci atrybuty i elementy zagnieżdżone — zostaje sam tekst\./);
+  assert.match(xml, /W XML zamaskowany lub zahaszowany element traci atrybuty i elementy zagnieżdżone - zostaje sam tekst\./);
   assert.match(hl7_, /W HL7 v2 maska i hasz obejmują całe pole razem z jego komponentami/);
   assert.equal(actionsNoteHtml(['show', 'hide'], 'json'), '', 'nothing to explain while hiding is all there is');
   assert.equal(actionsNoteHtml([], 'json'), '');
@@ -579,7 +579,7 @@ test('"Zmień" of a masking rule reads each field back as it is and sends the ch
   assert.ok(win.querySelector('[data-act="save"]').hasAttribute('disabled'), 'nothing changed yet');
   pick(rowFor(win, 'pacjent'), 'hash');
   assert.equal(norm(win.querySelector('[data-role="impact"]').textContent),
-    'Co się stanie po zapisaniu: Dla „Księgowość” zamiast wartości pola dane pacjenta (pacjent) pojawi się hasz — stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji. Pozostałe pola z listy bez zmian.');
+    'Co się stanie po zapisaniu: Dla „Księgowość” zamiast wartości pola dane pacjenta (pacjent) pojawi się hasz - stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji. Pozostałe pola z listy bez zmian.');
   win.querySelector('[data-act="save"]').click();
   await tick();
   assert.deepEqual(sent, [{
@@ -591,7 +591,7 @@ test('"Zmień" of a masking rule reads each field back as it is and sends the ch
 test('the refusals of the server that concern masking are told in plain words', async () => {
   const { busRefusalText } = await import('./schemas.js');
   assert.equal(busRefusalText('protocol error BadRequest: bus.invalid_argument: masking and hashing apply to read rules only'),
-    'Zamaskować albo zahaszować można tylko pole w zasadzie odczytu — zasada zapisu może pole tylko dopuścić, wymagać albo zabronić.');
+    'Zamaskować albo zahaszować można tylko pole w zasadzie odczytu - zasada zapisu może pole tylko dopuścić, wymagać albo zabronić.');
   assert.equal(busRefusalText('bus.invalid_argument: masked_fields and hashed_fields must be subsets of fields'),
     'Zamaskowane i zahaszowane pole musi być też na liście pól, które zasada pokazuje.');
   assert.equal(busRefusalText('bus.invalid_argument: a field cannot be both masked and hashed'),
@@ -608,8 +608,8 @@ test('"Zmień": subject and direction fixed, the stored rule read back as hidden
   const [everyone, group] = policyRows(POLICIES);
   const { ctx, sent, saved } = addContext();
   const win = openHidingChange(group, ctx);
-  assert.equal(norm(win._titleEl.textContent), 'Zasada ukrywania danych — Rejestracja');
-  assert.equal(norm(win.querySelectorAll('.tb-explain-box')[0].textContent), 'RejestracjaGrupa · 5 osóbZasada należy do tej osoby, grupy lub addonu — tego się nie zmienia.', 'the line about what cannot change stands under "Dla kogo"');
+  assert.equal(norm(win._titleEl.textContent), 'Zasada ukrywania danych - Rejestracja');
+  assert.equal(norm(win.querySelectorAll('.tb-explain-box')[0].textContent), 'RejestracjaGrupa · 5 osóbZasada należy do tej osoby, grupy lub addonu - tego się nie zmienia.', 'the line about what cannot change stands under "Dla kogo"');
   assert.equal(norm(win.querySelectorAll('.tb-explain-box')[1].textContent), 'Odczyt');
   assert.deepEqual(['pacjent', 'lekarz', 'termin', 'powod'].map((f) => rowFor(win, f).value), ['show', 'show', 'show', 'hide']);
   assert.ok(win.querySelector('[data-act="save"]').hasAttribute('disabled'), 'nothing changed yet');
@@ -658,7 +658,7 @@ test('a rule that changed or vanished since "Zmień" opened is refused by the se
   assert.equal(win.isConnected, false);
   assert.equal(harness.saved.length, 1);
   assert.equal(harness.saved[0].tone, 'warning');
-  assert.equal(harness.saved[0].title, 'Nic nie zapisano — zasada zmieniła się w międzyczasie');
+  assert.equal(harness.saved[0].title, 'Nic nie zapisano - zasada zmieniła się w międzyczasie');
 });
 
 test('a window does not guess about the rule it started from: it sends what it was given, so the server alone decides', async () => {
@@ -685,20 +685,20 @@ test('"Usuń": what the rule does now, what follows, then one FieldPolicyDelete'
   const [everyone, group, addon] = rows;
   assert.equal(removeLead(addon, json), 'Zasada odczytu dla: Asystent lekarza. Ukrywa pola: termin.');
   assert.equal(removeLead(group, json), 'Zasada odczytu dla: Rejestracja. Ukrywa pola: powód wizyty (powod).');
-  assert.equal(removeLead(everyone, json), 'Zasada zapisu dla: Wszyscy — niedozwolone pola: powód wizyty (powod); wymagane pola: dane pacjenta (pacjent), termin.');
+  assert.equal(removeLead(everyone, json), 'Zasada zapisu dla: Wszyscy - niedozwolone pola: powód wizyty (powod); wymagane pola: dane pacjenta (pacjent), termin.');
   assert.equal(removeLead({ ...group, fields: ['lekarz'] }, typed), 'Zasada odczytu dla: Rejestracja. Zostawia widoczne tylko pola: lekarz.');
   const masking = { ...group, fields: ['lekarz', 'pacjent', 'termin'], maskedFields: ['pacjent'], hashedFields: ['lekarz'] };
   assert.equal(removeLead(masking, json), 'Zasada odczytu dla: Rejestracja. Ukrywa pola: powód wizyty (powod). Maskuje pola: dane pacjenta (pacjent). Haszuje pola: lekarz.');
   assert.equal(removeLead({ ...masking, fields: ['lekarz', 'pacjent', 'termin', 'powod'] }, json), 'Zasada odczytu dla: Rejestracja. Maskuje pola: dane pacjenta (pacjent). Haszuje pola: lekarz.');
   assert.equal(removeLead({ ...group, fields: ['id', 'pesel'], maskedFields: ['pesel'], hashedFields: [] }, typed), 'Zasada odczytu dla: Rejestracja. Zostawia widoczne tylko pola: id, pesel. Maskuje pola: pesel.');
-  assert.deepEqual(removeImpact(group, json, TOPIC, rows), ['Osoby z grupy „Rejestracja” w topiku wizyty będą czytać według zasady odczytu swojej innej grupy, a gdy jej nie mają — według zasady dla wszystkich; gdy nie ma żadnej, zobaczą całe wiadomości.']);
+  assert.deepEqual(removeImpact(group, json, TOPIC, rows), ['Osoby z grupy „Rejestracja” w topiku wizyty będą czytać według zasady odczytu swojej innej grupy, a gdy jej nie mają - według zasady dla wszystkich; gdy nie ma żadnej, zobaczą całe wiadomości.']);
   const person = { ...group, key: 'user:u-1:read', subjectType: 'user', subjectId: 'u-1', label: 'Jan Nowak' };
-  assert.deepEqual(removeImpact(person, json, TOPIC, rows), ['Dla użytkownika „Jan Nowak” w topiku wizyty zacznie obowiązywać zasada odczytu jednej z jego grup, a gdy żadna z nich jej nie ma — zasada dla wszystkich; gdy nie ma żadnej, zobaczy całe wiadomości.']);
+  assert.deepEqual(removeImpact(person, json, TOPIC, rows), ['Dla użytkownika „Jan Nowak” w topiku wizyty zacznie obowiązywać zasada odczytu jednej z jego grup, a gdy żadna z nich jej nie ma - zasada dla wszystkich; gdy nie ma żadnej, zobaczy całe wiadomości.']);
   assert.deepEqual(removeImpact(addon, json, TOPIC, rows), ['Addon „Asystent lekarza” w topiku wizyty będzie czytał według zasady dla wszystkich; gdy jej nie ma, zobaczy całe wiadomości.']);
   const groupWrite = { ...group, key: 'group:g-rej:write', direction: 'write' };
-  assert.deepEqual(removeImpact(groupWrite, json, TOPIC, rows), ['Wiadomości osób z grupy „Rejestracja” do topiku wizyty będą sprawdzane według zasady zapisu ich innej grupy, a gdy jej nie mają — według zasady dla wszystkich; gdy nie ma żadnej, nie będą sprawdzane wcale.']);
+  assert.deepEqual(removeImpact(groupWrite, json, TOPIC, rows), ['Wiadomości osób z grupy „Rejestracja” do topiku wizyty będą sprawdzane według zasady zapisu ich innej grupy, a gdy jej nie mają - według zasady dla wszystkich; gdy nie ma żadnej, nie będą sprawdzane wcale.']);
   assert.deepEqual(removeImpact({ ...addon, direction: 'write' }, json, TOPIC, rows), ['Wiadomości addonu „Asystent lekarza” do topiku wizyty będą sprawdzane według zasady dla wszystkich; gdy jej nie ma, nie będą sprawdzane wcale.']);
-  assert.deepEqual(removeImpact({ ...person, direction: 'write' }, json, TOPIC, rows), ['Wiadomości użytkownika „Jan Nowak” do topiku wizyty będą sprawdzane według zasady zapisu jednej z jego grup, a gdy żadna z nich jej nie ma — według zasady dla wszystkich; gdy nie ma żadnej, nie będą sprawdzane wcale.']);
+  assert.deepEqual(removeImpact({ ...person, direction: 'write' }, json, TOPIC, rows), ['Wiadomości użytkownika „Jan Nowak” do topiku wizyty będą sprawdzane według zasady zapisu jednej z jego grup, a gdy żadna z nich jej nie ma - według zasady dla wszystkich; gdy nie ma żadnej, nie będą sprawdzane wcale.']);
   assert.deepEqual(removeImpact(everyone, json, TOPIC, rows), ['Zapis do topiku wizyty przestanie być sprawdzany u każdego, kto nie ma własnej zasady zapisu.'], 'writing has no other rule to close the topic to keys');
   const anyRead = { ...everyone, key: 'any:*:read', direction: 'read' };
   assert.deepEqual(removeImpact(anyRead, json, TOPIC, [...rows, anyRead]), [
@@ -708,7 +708,7 @@ test('"Usuń": what the rule does now, what follows, then one FieldPolicyDelete'
 
   const { ctx, sent, saved } = addContext();
   const win = openHidingRemove(group, ctx);
-  assert.equal(norm(win._titleEl.textContent), 'Usuń zasadę ukrywania danych — Rejestracja');
+  assert.equal(norm(win._titleEl.textContent), 'Usuń zasadę ukrywania danych - Rejestracja');
   assert.equal(norm(win.querySelector('.tb-explain-box').textContent), 'Zasada odczytu dla: Rejestracja. Ukrywa pola: powód wizyty (powod).');
   assert.match(norm(win.querySelector('[data-role="impact"]').textContent), /^Co się stanie po usunięciu: Osoby z grupy „Rejestracja” w topiku wizyty/);
   win.querySelector('[data-act="go"]').click();
@@ -726,8 +726,8 @@ test('a removal of a rule that changed since the window opened is refused by the
   assert.equal(win.isConnected, false, 'a window left open on a rule that has moved on would only refuse again');
   assert.deepEqual(saved, [{
     tone: 'warning',
-    title: 'Nic nie zapisano — zasada zmieniła się w międzyczasie',
-    text: 'Ktoś zmienił, dodał albo usunął tę zasadę, zanim Twoja zmiana została zapisana, więc niczego nie nadpisaliśmy. Tabela pokazuje zasady tak, jak są teraz — jeśli nadal chcesz tej zmiany, wprowadź ją jeszcze raz.',
+    title: 'Nic nie zapisano - zasada zmieniła się w międzyczasie',
+    text: 'Ktoś zmienił, dodał albo usunął tę zasadę, zanim Twoja zmiana została zapisana, więc niczego nie nadpisaliśmy. Tabela pokazuje zasady tak, jak są teraz - jeśli nadal chcesz tej zmiany, wprowadź ją jeszcze raz.',
   }]);
 });
 
@@ -771,9 +771,9 @@ test('a binary topic: a row per field the server listed with its type, "Zamaskuj
   assert.deepEqual(optionLabels(seg), ['Pokaż', 'Ukryj', 'Zamaskuj', 'Zahaszuj']);
   assert.deepEqual([...seg.querySelectorAll('button')].map((b) => b.disabled), [false, false, true, true]);
   assert.equal(win.querySelector('[data-role="extras"]').children.length, 0, 'every field a rule may name is in the list');
-  assert.match(norm(win.querySelector('[data-role="source-note"]').textContent), /^Pola pochodzą ze wzoru zamowienie \(Avro\), wersja 3 — to pola najwyższego poziomu\.$/);
+  assert.match(norm(win.querySelector('[data-role="source-note"]').textContent), /^Pola pochodzą ze wzoru zamowienie \(Avro\), wersja 3 - to pola najwyższego poziomu\.$/);
   const note = norm(win.querySelector('[data-role="actions-note"]').textContent);
-  assert.match(note, /Ukryj — pole jest usuwane z wiadomości w całości/);
+  assert.match(note, /Ukryj - pole jest usuwane z wiadomości w całości/);
   assert.match(note, /„Zamaskuj” i „Zahaszuj” są niedostępne dla formatów binarnych\./);
   assert.match(note, /Odbiorca z tą zasadą dostaje wiadomość zakodowaną pod-schematem/);
   assert.match(win.querySelector('[data-role="unlisted-note"]').textContent, /Pole, które doda dopiero nowa wersja wzoru, też będzie ukryte/);
@@ -795,7 +795,7 @@ test('a binary writing rule explains what "set" means in Avro and warns, live, w
   pick(win.querySelector('[data-role="direction"]'), 'write');
   chooseSubject(win, 'group:g-ksieg');
   assert.deepEqual(optionLabels(rowFor(win, 'numer')), ['Dozwolone', 'Wymagane', 'Niedozwolone']);
-  assert.match(norm(win.querySelector('[data-role="actions-note"]').textContent), /^Pole Avro jest „ustawione”, gdy jego wartość różni się od wartości domyślnej wzoru \(a gdy domyślnej nie ma — od null\)\./);
+  assert.match(norm(win.querySelector('[data-role="actions-note"]').textContent), /^Pole Avro jest „ustawione”, gdy jego wartość różni się od wartości domyślnej wzoru \(a gdy domyślnej nie ma - od null\)\./);
   const warn = win.querySelector('[data-role="binary-warn"]');
   assert.equal(warn.hidden, true);
   pick(rowFor(win, 'uwagi'), 'forbid');
@@ -822,7 +822,7 @@ test('"Zmień" of a binary rule: a field the pattern lost is named and dropped, 
   assert.equal(rowFor(win, 'numer').value, 'show');
   assert.equal(rowFor(win, 'uwagi').value, 'hide');
   assert.equal(rowFor(win, 'klient').value, 'hide');
-  assert.match(norm(win.querySelector('[data-role="stale-note"]').textContent), /^Pole stare jest w zasadzie, ale wzór już go nie ma — przy zapisie zostanie usunięte\.$/);
+  assert.match(norm(win.querySelector('[data-role="stale-note"]').textContent), /^Pole stare jest w zasadzie, ale wzór już go nie ma - przy zapisie zostanie usunięte\.$/);
   pick(rowFor(win, 'klient'), 'show');
   win.querySelector('[data-act="save"]').click();
   await tick();

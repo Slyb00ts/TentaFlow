@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: modules/ml-studio.derive-targets.test.js
-// Opis: Testy jednostkowe funkcji `deriveTrainTargets` z ml-studio.js — wyprowadzanie
+// Opis: Testy jednostkowe funkcji `deriveTrainTargets` z ml-studio.js - wyprowadzanie
 //       celów treningu (detection zawsze, classifier dla atrybutu list/classifier
 //       o ≥2 wartościach, ocr dla atrybutu ocr). Funkcja nie jest eksportowana z
 //       modułu (moduł ciągnie zależności DOM), więc jej źródło jest wycinane z pliku
-//       przez dopasowanie nawiasów i ewaluowane w izolacji — testujemy REALNY kod.
+//       przez dopasowanie nawiasów i ewaluowane w izolacji - testujemy REALNY kod.
 // =============================================================================
 
 import { readFileSync } from 'node:fs';

@@ -1,4 +1,4 @@
-// ===== File: e2e_generation.rs — GPU integration test: generation API completeness (SPEC §8.1.2) =====
+// ===== File: e2e_generation.rs - GPU integration test: generation API completeness (SPEC §8.1.2) =====
 // Ignored by default: needs a CUDA GPU and the local Qwen3-0.6B Q8_0 GGUF at
 // test-models/gguf/qwen3-0.6b-q8_0.gguf. Proves the OpenAI generation-API
 // features: logit_bias (force / ban), min_tokens, echo, logprobs/top_logprobs

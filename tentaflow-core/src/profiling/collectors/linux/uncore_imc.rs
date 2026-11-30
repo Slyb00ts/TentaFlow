@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/uncore_imc.rs — RAM bandwidth via uncore counters.
+// File: collectors/linux/uncore_imc.rs - RAM bandwidth via uncore counters.
 // Wytwarza TimelineEvent::RamBandwidth z agregowanych liczników memory
 // controller'a. Odblokowuje mockup #09 sekcję "RAM bandwidth (uncore counters)".
 //

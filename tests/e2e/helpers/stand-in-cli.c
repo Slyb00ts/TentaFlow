@@ -7,7 +7,7 @@
  * sandbox, whose read roots are `system_read_roots()` plus the resolved parents
  * of the executables it finds on PATH. An interpreter (`python3`, `node`) is
  * found on PATH and gets its own directory as a read root, but NOT its standard
- * library — so a script never reaches `main`. A natively compiled executable
+ * library - so a script never reaches `main`. A natively compiled executable
  * has no such dependency: it is read from a directory that IS a read root.
  *
  * It is compiled by `stand-in-cli.js` and placed at the path the node's own
@@ -21,7 +21,7 @@
  *   codex login --device-auth   The device-code sign-in. Prints a verification
  *                               URL, waits for one line on stdin, writes the
  *                               credential the provider would have written and
- *                               exits 0 — which is the bridge's success signal.
+ *                               exits 0 - which is the bridge's success signal.
  *   codex login status          The authentication probe. Exits 0 only while
  *                               the credential it wrote is present and is a
  *                               non-empty JSON object.
@@ -147,7 +147,7 @@ static int credential_present(void) {
 #define THREAD_ID "stand-in-thread-1"
 
 /* The two lines a turn writes. The first is an assistant message delta, the
- * second the end of the turn with the status the product reads as success —
+ * second the end of the turn with the status the product reads as success -
  * `codex_turn_state` accepts `turn/completed` with `turn.status=completed` and
  * nothing else as a completed turn. */
 #define TURN_TEXT \
@@ -166,7 +166,7 @@ static int credential_present(void) {
  *
  * The console is the longer one: the account chip on a session's NOW-BAR is
  * painted from `loadRuns`, which `code-studio-session.js` runs on its own
- * cadence (`SIDE_POLL_TICKS`-th `TIMELINE_POLL_MS` tick, :134-135 — about ten
+ * cadence (`SIDE_POLL_TICKS`-th `TIMELINE_POLL_MS` tick, :134-135 - about ten
  * seconds), and the widget clears and hides the bar in its own `_render`
  * (`tf-agent-activity.js:507-514`) the moment no run is live. A turn shorter
  * than that interval ends before the label can be painted at all. A real CLI
@@ -197,7 +197,7 @@ static void notify(const char *method, const char *params) {
 
 /* The request's `id` as it arrived, so the answer carries the same integer. An
  * id this reader cannot find means the frame is malformed for our purposes and
- * is dropped — answering with a guessed id would resolve somebody else's call. */
+ * is dropped - answering with a guessed id would resolve somebody else's call. */
 static int frame_id(const char *line, char *out, size_t size) {
   const char *key = strstr(line, "\"id\"");
   if (key == NULL) return -1;
@@ -223,7 +223,7 @@ static int app_server(void) {
     if (method_key == NULL) continue;
     char id[32];
     int has_id = frame_id(line, id, sizeof(id)) == 0;
-    /* A notification is never answered — an answer to one would be a frame the
+    /* A notification is never answered - an answer to one would be a frame the
      * bridge's reader has no pending request for, and the product's own
      * `initialized` notification is exactly this shape. */
     if (!has_id) continue;

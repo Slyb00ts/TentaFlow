@@ -5,7 +5,7 @@
 #       modeli (page-elements, graphic-elements, table-structure) - konkretny model
 #       wybiera zmienna MODEL_REPO. Serwer laduje wagi .pth do sieci YOLOX i liczy
 #       inferencje BEZPOSREDNIO w PyTorch na GPU (custom API /detect). onnxruntime
-#       NIE jest instalowany — B300 (sm_103) nie ma kerneli onnxruntime-gpu,
+#       NIE jest instalowany - B300 (sm_103) nie ma kerneli onnxruntime-gpu,
 #       a torch cu130 wspiera sm_103.
 # Przykład: docker build -f vision/docker/nemotron-yolox/Dockerfile .
 # =============================================================================
@@ -20,13 +20,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 # torch cu130 serwuje inferencje YOLOX bezposrednio na GPU (wspiera sm_103/B300).
-# YOLOX dostarcza tylko definicje sieci do zaladowania wag .pth — server.py
+# YOLOX dostarcza tylko definicje sieci do zaladowania wag .pth - server.py
 # importuje wylacznie `yolox.exp`. Instalujemy go z `--no-deps`, zeby pominac
 # ciezkie zaleznosci treningowe (pycocotools/onnx/onnx-simplifier/tensorboard),
 # ktorych inferencja nie potrzebuje, a ktore i tak wymagaja kompilacji. Z importu
 # `yolox.exp` na top-levelu wynikaja tylko loguru + psutil + packaging + tabulate.
 # `--no-build-isolation`, bo setup.py YOLOX na Linuksie wymusza kompilacje op
-# FastCOCOEvalOp (CppExtension) i `assert TORCH_AVAILABLE` — w izolacji PEP 517
+# FastCOCOEvalOp (CppExtension) i `assert TORCH_AVAILABLE` - w izolacji PEP 517
 # torch jest niewidoczny i build pada; tu uzywamy torcha juz w /opt/venv, a
 # build-essential + ninja dostarczaja g++ do kompilacji op. Bez onnxruntime.
 # YOLOX kompiluje custom-op CUDA FastCOCOEvalOp (CppExtension) i bierze pod uwage

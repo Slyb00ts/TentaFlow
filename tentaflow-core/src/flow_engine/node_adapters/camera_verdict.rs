@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/camera_verdict.rs
-// Opis: camera_verdict node — deterministyczna decyzja ADR/UN z detekcji klatki.
+// Opis: camera_verdict node - deterministyczna decyzja ADR/UN z detekcji klatki.
 //       Czyta meta["detections"] (po wzbogaceniu przez vision_ocr/classify),
 //       ocenia czy klatka wymaga alarmu (uszkodzona/nieczytelna nalepka, brak
 //       czytelnej tablicy), i zapisuje meta["verdict"] = {decision, reason}.

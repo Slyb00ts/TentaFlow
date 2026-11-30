@@ -2,7 +2,7 @@
 # Plik: gen_qmv.py
 # Opis: Wektory wzorcowe dla kernela dequant-GEMV na wagach MLX affine.
 #       Wyrocznią jest złożenie `mx.dequantize` (sprawdzone już bit w bit)
-#       z mnożeniem w f32 — czyli definicja matematyczna operacji, a nie
+#       z mnożeniem w f32 - czyli definicja matematyczna operacji, a nie
 #       druga implementacja kernela.
 # Użycie: ./mlxenv/bin/python gen_qmv.py <katalog-checkpointu> <plik-wyjściowy>
 # =============================================================================
@@ -49,10 +49,10 @@ def main() -> int:
 
         # Dwie wyrocznie, bo jedna nie wystarcza do ustawienia progu.
         #
-        # y32 — ścieżka MLX: `dequantize` zwraca typ skal, czyli tutaj bf16,
+        # y32 - ścieżka MLX: `dequantize` zwraca typ skal, czyli tutaj bf16,
         #       więc waga jest ZAOKRĄGLONA do ośmiu bitów mantysy zanim wejdzie
         #       do mnożenia.
-        # y64 — prawda: wartość `q * skala + przesunięcie` liczona w f64 wprost
+        # y64 - prawda: wartość `q * skala + przesunięcie` liczona w f64 wprost
         #       z liczb całkowitych, bez tego zaokrąglenia.
         #
         # Kernel liczy w f32 bez zaokrąglania do bf16, więc porównanie go z y32

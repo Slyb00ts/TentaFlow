@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-tokenize public API: tokenization, streaming detok, stop matching, chat templates =====
+// ===== File: lib.rs - forge-tokenize public API: tokenization, streaming detok, stop matching, chat templates =====
 
 mod chat;
 mod gguf;

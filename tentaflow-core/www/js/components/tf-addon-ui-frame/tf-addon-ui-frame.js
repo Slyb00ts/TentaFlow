@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-addon-ui-frame.js
-// Description: <tf-addon-ui-frame> — renders a sandboxed iframe for an addon
+// Description: <tf-addon-ui-frame> - renders a sandboxed iframe for an addon
 //              UI bundle. Sandbox is locked to allow-scripts only (no popups,
 //              no same-origin). On load, posts a `ui.init` event into the
 //              iframe carrying permissions + theme so the addon bundle can
@@ -11,6 +11,8 @@
 //                      src-url="blob:..." permissions="alias.read,camera.read">
 //   </tf-addon-ui-frame>
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfAddonUiFrame extends HTMLElement {
   static get observedAttributes() {
@@ -23,7 +25,7 @@ class TfAddonUiFrame extends HTMLElement {
     this._iframe = null;
     this._statusEl = null;
     // Tracks the most recent blob: URL we loaded into the iframe so we can
-    // revoke it on attribute swap OR on disconnect — even when the element is
+    // revoke it on attribute swap OR on disconnect - even when the element is
     // removed directly via DOM (`element.remove()`) without going through the
     // host harness `unmount()` path.
     this._currentBlobUrl = null;
@@ -103,13 +105,13 @@ class TfAddonUiFrame extends HTMLElement {
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
     iframe.setAttribute('loading', 'eager');
-    iframe.setAttribute('title', `Addon UI: ${this.getAttribute('addon-id') || 'unknown'}`);
+    iframe.setAttribute('title', I18n.t('components.addon_frame_title', { addon: this.getAttribute('addon-id') || I18n.t('common.unknown') }));
     iframe.addEventListener('load', this._onLoad);
     iframe.addEventListener('error', this._onError);
 
     const status = document.createElement('div');
     status.className = 'tf-addon-frame-status';
-    status.textContent = 'Ładowanie addona…';
+    status.textContent = I18n.t('components.addon_frame_loading');
 
     shell.appendChild(iframe);
     shell.appendChild(status);
@@ -123,11 +125,11 @@ class TfAddonUiFrame extends HTMLElement {
   _applySrc() {
     const src = this.getAttribute('src-url') || '';
     if (!src) {
-      this._showStatus('Brak źródła bundla', 'error');
+      this._showStatus(I18n.t('components.addon_frame_no_source'), 'error');
       return;
     }
     if (this._iframe.src !== src) {
-      this._showStatus('Ładowanie addona…', 'info');
+      this._showStatus(I18n.t('components.addon_frame_loading'), 'info');
       this._iframe.src = src;
       if (src.startsWith('blob:')) {
         this._currentBlobUrl = src;
@@ -166,7 +168,7 @@ class TfAddonUiFrame extends HTMLElement {
   }
 
   _onError() {
-    this._showStatus('Błąd ładowania addona', 'error');
+    this._showStatus(I18n.t('components.addon_frame_load_error'), 'error');
   }
 
   _showStatus(text, kind) {

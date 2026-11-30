@@ -182,7 +182,7 @@ async fn create_pull_point_subscription_and_pull_event() {
         .expect("subscribe");
     assert_eq!(sub.reference_uri, sub_uri);
     // Termination 2026-05-17T10:30:00Z parses to a positive unix timestamp
-    // — the exact constant is asserted in the unit test; here we only
+    // - the exact constant is asserted in the unit test; here we only
     // verify the field is populated.
     assert!(sub.termination_time_unix > 0);
 

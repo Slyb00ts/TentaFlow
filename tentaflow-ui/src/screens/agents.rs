@@ -1,5 +1,5 @@
 // =============================================================================
-// Agents/Hosts — karty hostow z gauge CPU/RAM/GPU (jak web Hosts.js)
+// Agents/Hosts - karty hostow z gauge CPU/RAM/GPU (jak web Hosts.js)
 // =============================================================================
 
 use eframe::egui;
@@ -22,7 +22,7 @@ pub fn ui_with_wizard(root_ui: &mut egui::Ui, state: &SharedAppState, deploy_wiz
             let s = state.read().unwrap_or_else(|e| e.into_inner());
 
             if s.peers.is_empty() {
-                widgets::empty_table(ui, "Brak polaczonych hostow");
+                widgets::empty_table(ui, "Brak połączonych hostów");
                 return;
             }
 

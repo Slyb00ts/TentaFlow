@@ -15,7 +15,7 @@ const { jobAuthor } = await import('./format.js');
 
 // `startedBy` is always a user id or a system token, never a name that could
 // collide with a disk-id prefix, so `jobAuthor` uses the opaque rule alone
-// (never the disk rule) — an unresolved account's UUID is hidden, but a
+// (never the disk rule) - an unresolved account's UUID is hidden, but a
 // display name shaped like a disk id (this can't happen for a real account,
 // but the routing must not accidentally hide one if it ever did) stays text.
 test('jobAuthor hides an opaque id (UUID, long GUID, 64-hex) behind "nieznane konto", with no tooltip', () => {
@@ -52,7 +52,7 @@ function R(code, params = {}) {
 }
 
 // Every code the node can produce, read from the Rust source that produces
-// it — `coded_reason("…")` in tentanas/disks.rs (disk and advice codes) and
+// it - `coded_reason("…")` in tentanas/disks.rs (disk and advice codes) and
 // tentanas/pools.rs (pool codes, plus the per-kind scan codes picked by a
 // `match`). A code added there without a word here fails this test instead
 // of silently showing the bare grade on screen.
@@ -186,14 +186,14 @@ test('replacementAdviceText words the advice from its codes', () => {
     const out = replacementAdviceText(advice);
     assert.deepEqual(out, { known: true, text, title: advice.reason });
   }
-  // Who the generic words are for — a pool disk or an array disk — is the
+  // Who the generic words are for - a pool disk or an array disk - is the
   // caller's to say (n03 card, n04 box): no text of its own.
   const generic = { known: false, text: '' };
   // An advice kind this build does not know.
   assert.deepEqual(replacementAdviceText({ severity: 'retire_soon', reason: 'firmware recall', reasons: [R('smart_failed')] }), { ...generic, title: 'firmware recall' });
   // An older node: no codes at all.
   assert.deepEqual(replacementAdviceText({ severity: 'urgent', reason: 'critical for 3 days' }), { ...generic, title: 'critical for 3 days' });
-  // Codes this build has no word for — including a grade that is no grade.
+  // Codes this build has no word for - including a grade that is no grade.
   assert.deepEqual(
     replacementAdviceText({ severity: 'advice', reason: 'x', reasons: [R('spindle_stall'), R('unhealthy_for_days', { health: 'ok', days: '3' })] }),
     { ...generic, title: 'x' },
@@ -229,7 +229,7 @@ test('poolReasonsText words the pool card reason from its codes', () => {
 const { alertText, ALERT_CODES } = await import('./format.js');
 
 // Every alert code the node raises, read from the Rust raisers
-// (`AlertText::new("…")`) — a code added there without words here fails
+// (`AlertText::new("…")`) - a code added there without words here fails
 // this test instead of showing the generic "Alert węzła" on screen.
 function raisedAlertCodes() {
   const codes = new Set();
@@ -274,7 +274,7 @@ test('every alert code the node raises or documents has words in every locale', 
         for (const part of [text.title, text.detail]) {
           assert.doesNotMatch(part, /tentanas\.|\{|English/, `${code} in ${lang} is a real sentence: ${part}`);
         }
-        assert.ok(text.tooltip.startsWith('English title — English detail'), `the English is only the tooltip: ${text.tooltip}`);
+        assert.ok(text.tooltip.startsWith('English title - English detail'), `the English is only the tooltip: ${text.tooltip}`);
       }
     }
   } finally {
@@ -296,7 +296,7 @@ test('a disk health alert is worded from its grade, its name and its reason code
     title: 'Disk sde: critical', detail: 'ZFS reports this disk FAULTED; 3 reallocated sectors',
     reasons: [R('zfs_faulted'), R('reallocated', { count: '3' })],
   });
-  // Wave-4 critic M4: the mockups' form (n01:298, n02:315) — the name and
+  // Wave-4 critic M4: the mockups' form (n01:298, n02:315) - the name and
   // the first reason as a phrase, the rest as the detail; the grade is the
   // row's severity chip, not a word of the title.
   assert.deepEqual(alertText(live), {
@@ -306,7 +306,7 @@ test('a disk health alert is worded from its grade, its name and its reason code
     place: '',
     advice: '',
     copies: [],
-    tooltip: 'Disk sde: critical — ZFS reports this disk FAULTED; 3 reallocated sectors',
+    tooltip: 'Disk sde: critical - ZFS reports this disk FAULTED; 3 reallocated sectors',
     known: true,
     nodeText: false,
   });
@@ -352,9 +352,9 @@ test('a disk health alert is worded from its grade, its name and its reason code
 });
 
 // Wave-4 round-2 critic minor 4 and M-B: the tooltip and the "Treść węzła"
-// section are the node's own text, so every id in it is taken out — the
+// section are the node's own text, so every id in it is taken out - the
 // operation uuid in a helper's transfer path, a node id in a title or an
-// error — and a node id the caller's fleet knows reads as the node's name.
+// error - and a node id the caller's fleet knows reads as the node's name.
 test('the node text of an alert carries no id: a placeholder, or the node\'s name', () => {
   const uuid = '0191f2c0-4b1e-7c3a-9f2d-8ac41b5e9d70';
   const nodeId = '9f'.repeat(32);
@@ -372,18 +372,18 @@ test('the node text of an alert carries no id: a placeholder, or the node\'s nam
   });
   assert.doesNotMatch(alertText(parked).tooltip, /[0-9a-f]{32,}/i);
   const named = alertText(parked, { nameOf: (id) => (id === nodeId ? 'atlas' : '') });
-  assert.equal(named.tooltip, "a red-path operation on 'atlas' waits for a second admin — overwrites 1: nightly (from atlas)");
+  assert.equal(named.tooltip, "a red-path operation on 'atlas' waits for a second admin - overwrites 1: nightly (from atlas)");
   // The generic fallback's tooltip goes through the same filter.
   const old = { alertId: 'a1', severity: 'warning', subjectKind: 'approval', subjectId: uuid, title: `request ${uuid} waits`, detail: '' };
   assert.equal(alertText(old).tooltip, 'request [identyfikator] waits');
 });
 
 test('an unknown code, an old uncoded row or broken parameters fall back to a translated generic alert', () => {
-  const generic = { title: 'Alert węzła', detail: 'Pełny alert jest w treści węzła — ta wersja nie ma jego tłumaczenia', place: '', advice: '', copies: [], known: false, nodeText: true };
+  const generic = { title: 'Alert węzła', detail: 'Pełny alert jest w treści węzła - ta wersja nie ma jego tłumaczenia', place: '', advice: '', copies: [], known: false, nodeText: true };
   // A row from an older node: no code, no params, no reasons at all.
   const old = { alertId: 'a1', severity: 'warning', subjectKind: 'elastic-array', subjectId: 'media', title: 'Macierz wymaga interwencji', detail: 'x' };
-  assert.deepEqual(alertText(old), { ...generic, tooltip: 'Macierz wymaga interwencji — x' });
-  assert.deepEqual(alertText(A('pool_on_fire')), { ...generic, tooltip: 'English title — English detail' });
+  assert.deepEqual(alertText(old), { ...generic, tooltip: 'Macierz wymaga interwencji - x' });
+  assert.deepEqual(alertText(A('pool_on_fire')), { ...generic, tooltip: 'English title - English detail' });
   assert.equal(alertText(A('constructor')).known, false, 'a prototype name is not a code');
   // A number that is not one, a cause this build does not know.
   assert.equal(alertText(A('elastic_mover_settle_stopped', { array: 'media', runs: 'many' })).known, false);
@@ -397,7 +397,7 @@ test('the Elastic and approval alerts word their parameters, never the node text
   const stuck = alertText(A('elastic_cache_stuck', { array: 'media', oldest_secs: '32400', limit_secs: '28800', cause: 'unresolved_operation' }));
   assert.equal(stuck.title, 'Pliki zbyt długo czekają na cache macierzy media');
   // Wave-4 critic minor 2: the node cut the wait to one unit, and only that
-  // unit is worded — "9 h", not the "9 h 0 min" of a precision it threw away.
+  // unit is worded - "9 h", not the "9 h 0 min" of a precision it threw away.
   assert.match(stuck.detail, /czeka na dysku cache 9 h \(alarm po 8 h\)/);
   assert.match(stuck.detail, /nierozwiązana operacja/);
   assert.equal(fmtCoarseWait(3 * 86400), '3 d');
@@ -405,7 +405,7 @@ test('the Elastic and approval alerts word their parameters, never the node text
   assert.equal(fmtCoarseWait(3600), '1 h');
   assert.equal(fmtCoarseWait(50 * 60), '50 min');
 
-  // Wave-4 critic M2: WHERE the other version is, as a place — never the
+  // Wave-4 critic M2: WHERE the other version is, as a place - never the
   // helper's quarantine name, which carries the operation's uuid.
   const uuid = '01a0cf8c-5a61-7283-8410-924a0fceb01f';
   const conflict = alertText(A('elastic_conflict', { array: 'media', count: '3' }, {
@@ -419,7 +419,7 @@ test('the Elastic and approval alerts word their parameters, never the node text
     ],
   }));
   assert.equal(conflict.title, 'Macierz media: 3 pliki zachowane w dwóch wersjach');
-  assert.match(conflict.detail, /docs\/a\.odt: wersja widoczna \/mnt\/media\/docs\/a\.odt, druga — kopia w kwarantannie na dysku cache nvme2n1/);
+  assert.match(conflict.detail, /docs\/a\.odt: wersja widoczna \/mnt\/media\/docs\/a\.odt, druga - kopia w kwarantannie na dysku cache nvme2n1/);
   assert.match(conflict.detail, /foto\/b\.jpg: wersja widoczna \/mnt\/media\/foto\/b\.jpg, druga pod tą samą ścieżką na dysku danych d2/);
   assert.match(conflict.detail, /c\.txt: wersja widoczna \/mnt\/media\/c\.txt, druga na jednym z dysków macierzy$/);
   assert.doesNotMatch(conflict.detail, /quarantine-|d\.txt/, 'an old-shape line (a raw `kept` path) is left out, not printed');
@@ -430,15 +430,15 @@ test('the Elastic and approval alerts word their parameters, never the node text
   assert.equal(approval.title, 'Zniszczenie puli „tank” czeka na drugiego administratora');
   // Wave-4 critic minor 12: a config import whose node the fleet cannot name
   // arrives with no subject (dispatch `config_import_subject`) and names the
-  // operation alone — never the node's id.
+  // operation alone - never the node's id.
   const unnamed = alertText(A('approval_pending', { operation: 'config_import' }));
   assert.equal(unnamed.known, true);
   assert.equal(unnamed.title, "Import konfiguracji (nadpisujący) czeka na drugiego administratora");
   // An operation this build has no label for reads as the queue's generic one.
   assert.match(alertText(A('approval_pending', { operation: 'warp_drive', subject: 'tank' })).title, /^Operacja „tank”/);
 
-  // Wave-4 critic M3: the node's free text — the helper's note, a step's
-  // error, the kernel's refusal — is never the detail line. The line is a
+  // Wave-4 critic M3: the node's free text - the helper's note, a step's
+  // error, the kernel's refusal - is never the detail line. The line is a
   // translated sentence; the raw text is the tooltip (and the touch text).
   const raws = [
     ['elastic_needs_attention', { array: 'media', helper_detail: 'nazwa tymczasowa bez prefiksu transferu' }, 'nazwa tymczasowa bez prefiksu transferu'],
@@ -460,7 +460,7 @@ test('the Elastic and approval alerts word their parameters, never the node text
   assert.equal(alertText(A('elastic_needs_attention', { array: 'media' })).detail, 'Macierz wymaga interwencji; rezerwacje zachowane');
   assert.equal(alertText(A('elastic_needs_attention', { array: 'media' })).nodeText, false);
   // A raw text the node's own detail already carries is not said twice.
-  assert.equal(alertText(A('target_not_applied', { target: 'vm-a', error: 'busy' }, { detail: 'the kernel refused: busy' })).tooltip, 'English title — the kernel refused: busy');
+  assert.equal(alertText(A('target_not_applied', { target: 'vm-a', error: 'busy' }, { detail: 'the kernel refused: busy' })).tooltip, 'English title - the kernel refused: busy');
 
   // The node sweep alert says who can read the names only as far as it holds.
   const sweep = (alerted) => alertText(A('targets_sweep_failing', { count: '3', alerted: String(alerted), sweep_failed: 'false' })).detail;
@@ -505,7 +505,7 @@ function helperRefusalCodes() {
   return [...list.matchAll(/"([a-z0-9_]+)"/g)].map((m) => m[1]);
 }
 
-// A value for every placeholder the Polish words of a code need — the way
+// A value for every placeholder the Polish words of a code need - the way
 // the node sends them: a disk as its kernel name, the rest as plain values.
 function sampleParams(code) {
   const words = JSON.parse(readFileSync(join(WWW_ROOT, 'i18n', 'pl.json'), 'utf8')).tentanas.refusal[code] || '';
@@ -556,26 +556,26 @@ test('every refusal code the node sends is worded in every locale, an unknown on
   } finally {
     await I18n.setLanguage('pl');
   }
-  assert.equal(errMessage(new Error('refusal:approval_own_request')), 'Autor zgłoszenia nie może go zatwierdzić — potrzebny jest drugi administrator');
+  assert.equal(errMessage(new Error('refusal:approval_own_request')), 'Autor zgłoszenia nie może go zatwierdzić - potrzebny jest drugi administrator');
   // A code this build does not know, and a plain message, pass through as sent.
   assert.equal(errMessage(new Error('refusal:quota_exceeded')), 'refusal:quota_exceeded');
   assert.equal(errMessage(new Error('Macierz nie istnieje w tej instancji')), 'Macierz nie istnieje w tej instancji');
   // A lost node is worded whatever the forwarder wrote, and no 64-hex id is
   // ever passed through (critic wave 7, BLOCKER 1).
   const id = 'b'.repeat(64);
-  assert.equal(errMessage(new Error(`protocol error NodeUnreachable: node '${id}' did not answer: timeout`)), 'Węzeł nie odpowiada — utracono połączenie przez mesh');
-  assert.equal(errMessage(Object.assign(new Error(`node '${id}' did not answer`), { code: 'NodeUnreachable' })), 'Węzeł nie odpowiada — utracono połączenie przez mesh');
+  assert.equal(errMessage(new Error(`protocol error NodeUnreachable: node '${id}' did not answer: timeout`)), 'Węzeł nie odpowiada - utracono połączenie przez mesh');
+  assert.equal(errMessage(Object.assign(new Error(`node '${id}' did not answer`), { code: 'NodeUnreachable' })), 'Węzeł nie odpowiada - utracono połączenie przez mesh');
   const other = errMessage(new Error(`protocol error Internal: peer '${id}' closed the stream`));
   assert.ok(!other.includes(id), other);
   assert.match(other, /closed the stream/);
   // Where the word-by-word scrubber sees no id (glued to other text), the hex
   // backstop still takes it out.
-  for (const glued of [`peer_${id} gone`, `${id}—gone`]) {
+  for (const glued of [`peer_${id} gone`, `${id}-gone`]) {
     assert.ok(!errMessage(new Error(glued)).includes(id), glued);
   }
   assert.equal(errMessage(new Error(`peer '${id}' closed`), (x) => (x === id ? 'atlas' : '')), "peer 'atlas' closed", 'a known node reads as its name');
   assert.equal(errMessage('mesh timeout'), 'mesh timeout');
-  // A refusal code inside a longer message is not a refusal code — but the
+  // A refusal code inside a longer message is not a refusal code - but the
   // client's own `protocol error <Code>: ` wrapping is not "a longer message"
   // (the real wrapped error is produced by the client itself in
   // refusal-wire.test.js).
@@ -602,14 +602,14 @@ test('a coded refusal is worded with its parameters, the node sentence only as t
   assert.equal(errMessage(new Error('refusal:elastic_destroy_shared?array=media&shares=kadry%2C%20foto%20%26%20wideo x')),
     'Macierz media udostępnia udziały: kadry, foto & wideo. Usuń je przed rozwiązaniem macierzy');
   assert.equal(errMessage(new Error('refusal:elastic_disk_in_use?disk=sdq&owner=pool&owner_name=tank x')),
-    'Dysk sdq należy do puli ZFS tank — do macierzy można dodać tylko wolny dysk');
+    'Dysk sdq należy do puli ZFS tank - do macierzy można dodać tylko wolny dysk');
   assert.equal(errMessage(new Error('refusal:elastic_import_incomplete?matched=2&total=3&missing=1 x')),
-    'Macierz jest niekompletna: 2 z 3 dysków potwierdziło UUID z dziennika (brakuje: 1; użyte ponownie: —)');
+    'Macierz jest niekompletna: 2 z 3 dysków potwierdziło UUID z dziennika (brakuje: 1; użyte ponownie: -)');
   try {
     await I18n.setLanguage('de');
     assert.equal(errMessage(new Error(wire)), 'Datenträger Nr. 2 (Daten) ist bereits im Array media');
     assert.equal(errMessage(new Error('refusal:elastic_disk_larger_than_parity?disk=sdq x')),
-      'Datenträger sdq ist größer als die Parität des Arrays — die Parität würde ihn nicht vollständig abdecken');
+      'Datenträger sdq ist größer als die Parität des Arrays - die Parität würde ihn nicht vollständig abdecken');
   } finally {
     await I18n.setLanguage('pl');
   }
@@ -617,7 +617,7 @@ test('a coded refusal is worded with its parameters, the node sentence only as t
 
 test('a coded refusal the words cannot fill falls back to the node sentence, ids scrubbed, never to a raw key', () => {
   const id = 'wwn-0x5000c500a1b2c3d4';
-  // No disk parameter: the words need one, so the sentence is the text —
+  // No disk parameter: the words need one, so the sentence is the text -
   // with the id it should never have carried hidden.
   const unnamed = errMessage(new Error(`refusal:elastic_disk_member Disk ${id} is taken`));
   assert.ok(!unnamed.includes(id) && unnamed.startsWith('Disk '), unnamed);
@@ -631,7 +631,7 @@ test('a coded refusal the words cannot fill falls back to the node sentence, ids
   assert.equal(errMessage(new Error('refusal:quota_exceeded?n=3 Over the quota')), 'Over the quota');
   assert.equal(errMessage(new Error('refusal:quota_exceeded?n=3')), 'refusal:quota_exceeded?n=3');
   assert.equal(errDetail(new Error('plain failure')), '');
-  // No words and no sentence: the message as sent — ids still scrubbed
+  // No words and no sentence: the message as sent - ids still scrubbed
   // (critic wave 13, MINOR 3).
   const bare = errMessage(new Error(`refusal:quota_exceeded?disk=${encodeURIComponent(id)}`));
   assert.ok(!bare.includes('5000c500a1b2c3d4'), bare);
@@ -640,7 +640,7 @@ test('a coded refusal the words cannot fill falls back to the node sentence, ids
 // A screen from before wave 13: a PINNED COPY of its `errMessage` (HEAD
 // before wave 13, format.js), fed the new wire through the client's
 // wrapping. It knows only `^refusal:<code>$`, so it shows the whole message
-// through its scrubber — the code, the parameters and the node's sentence,
+// through its scrubber - the code, the parameters and the node's sentence,
 // which still reads.
 function preWave13ErrMessage(e) {
   const REFUSAL_OLD = /^refusal:([a-z0-9_]+)$/;
@@ -667,7 +667,7 @@ test('a screen from before wave 13 still shows the node sentence of a coded refu
 // self-test and the wipe refusals are coded too.
 test('the wave-15 refusals are worded from their codes and parameters', async () => {
   const channel = (reason) => errMessage(new Error(`protocol error NotAvailable: refusal:privilege_channel_unavailable${reason ? `?reason=${reason}` : ''} The system privilege channel is not available (x)`));
-  assert.equal(channel('sudo_rejected'), 'Kanał uprawnień systemowych nie jest dostępny (sudo odrzuciło hasło) — otwórz TentaNas na tym węźle i dokończ krok konfiguracji kanału, który pojawi się zamiast zakładek');
+  assert.equal(channel('sudo_rejected'), 'Kanał uprawnień systemowych nie jest dostępny (sudo odrzuciło hasło) - otwórz TentaNas na tym węźle i dokończ krok konfiguracji kanału, który pojawi się zamiast zakładek');
   assert.match(channel('not_configured'), /\(tryb uprawnień nie jest skonfigurowany\)/);
   // A reason this build does not know, or none, still reads as the words,
   // pointing at the node's text.
@@ -676,14 +676,14 @@ test('the wave-15 refusals are worded from their codes and parameters', async ()
   assert.equal(errDetail(new Error('refusal:privilege_channel_unavailable?reason=sudo_rejected The channel is down')), 'The channel is down');
   assert.equal(
     errMessage(new Error('refusal:helper_version_mismatch?installed=0.12.0&expected=0.17.3 The installed helper is version 0.12.0')),
-    'Zainstalowany helper ma wersję 0.12.0, a ten węzeł wymaga 0.17.3 — nic nie zostało uruchomione. Powtórz nadanie uprawnień systemowych (Środowisko → kanał uprawnień), aby zainstalować pasującą wersję helpera',
+    'Zainstalowany helper ma wersję 0.12.0, a ten węzeł wymaga 0.17.3 - nic nie zostało uruchomione. Powtórz nadanie uprawnień systemowych (Środowisko → kanał uprawnień), aby zainstalować pasującą wersję helpera',
   );
   assert.equal(errMessage(new Error('refusal:disk_wipe_confirm_mismatch?disk=sdc x')), 'Przepisana nazwa urządzenia nie zgadza się z sdc');
   try {
     await I18n.setLanguage('de');
     assert.match(channel('not_root'), /\(der Helper lief nicht als root\)/);
     assert.equal(errMessage(new Error('refusal:smart_self_test_running A SMART self-test is already running')),
-      'Auf diesem Datenträger läuft bereits ein SMART-Selbsttest — warten Sie, bis er endet; ein zweiter würde ihn abbrechen');
+      'Auf diesem Datenträger läuft bereits ein SMART-Selbsttest - warten Sie, bis er endet; ein zweiter würde ihn abbrechen');
   } finally {
     await I18n.setLanguage('pl');
   }
@@ -698,9 +698,9 @@ test('the wave-15 refusals are worded from their codes and parameters', async ()
 test('nodeTextTitle words a stored coded refusal and scrubs the rest', () => {
   assert.equal(
     nodeTextTitle('refusal:elastic_result_unconfirmed The SnapRAID result was not confirmed: A sync without parity'),
-    'Nie udało się potwierdzić wyniku przebiegu, więc macierz wymaga uwagi — The SnapRAID result was not confirmed: A sync without parity',
+    'Nie udało się potwierdzić wyniku przebiegu, więc macierz wymaga uwagi - The SnapRAID result was not confirmed: A sync without parity',
   );
-  assert.equal(nodeTextTitle('refusal:elastic_run_no_result'), 'Przebieg zakończył się bez wyniku — został zatrzymany albo przerwany, a macierz pozostała bez zmian');
+  assert.equal(nodeTextTitle('refusal:elastic_run_no_result'), 'Przebieg zakończył się bez wyniku - został zatrzymany albo przerwany, a macierz pozostała bez zmian');
   // No words in this build: the sentence, ids scrubbed; no sentence either:
   // the wire, scrubbed.
   const id = 'wwn-0x5000c500a1b2c3d4';
@@ -730,8 +730,8 @@ test('the sweep alert counts in English agree with their verb', async () => {
 });
 
 // Minor 8 of the release review: the held Sync alert says WHICH fault holds
-// it — counted scrub errors, or a fault the helper records with no counts (a
-// scrub whose log broke, a failed repair) — in every locale; a row raised
+// it - counted scrub errors, or a fault the helper records with no counts (a
+// scrub whose log broke, a failed repair) - in every locale; a row raised
 // before `cause` existed reads the scrub-errors text it always had.
 test('the held Sync alert words its cause in every locale', async () => {
   try {
@@ -822,16 +822,16 @@ test('a lost iSER listener alert nests no parentheses, in every language (critic
 // tooltip. An older helper's Polish sentence has no code and reads as sent.
 test('a helper refusal reads as its words; an older helper\'s sentence as it came', () => {
   const wipe = 'refusal:disk_wipe_mounted?disk=sdc /dev/sdc: the device is mounted (/mnt/x); unmount it and try again';
-  assert.equal(errMessage(new Error(wipe)), 'Dysk sdc jest zamontowany — odmontuj go i wyczyść ponownie');
+  assert.equal(errMessage(new Error(wipe)), 'Dysk sdc jest zamontowany - odmontuj go i wyczyść ponownie');
   assert.equal(errDetail(new Error(wipe)), '/dev/sdc: the device is mounted (/mnt/x); unmount it and try again');
-  const older = 'disk_wipe exited with 69: tentanas-helper: disk_wipe: /dev/sdc: urządzenie jest zamontowane (/mnt/x) — odmontuj je i powtórz';
+  const older = 'disk_wipe exited with 69: tentanas-helper: disk_wipe: /dev/sdc: urządzenie jest zamontowane (/mnt/x) - odmontuj je i powtórz';
   assert.equal(errMessage(new Error(older)), older);
   assert.equal(errDetail(new Error(older)), '');
 
   const fix = 'refusal:elastic_fix_recovered?recovered=313 313 blocks repaired';
-  assert.equal(nodeTextTitle(fix), 'Naprawiono 313 bloków — 313 blocks repaired');
+  assert.equal(nodeTextTitle(fix), 'Naprawiono 313 bloków - 313 blocks repaired');
   const nothing = 'refusal:elastic_fix_nothing_marked Nothing was repaired: parity has no marked errors';
-  assert.match(nodeTextTitle(nothing), /^Nic nie naprawiono: parity nie ma zaznaczonych błędów — uruchom scrub/);
+  assert.match(nodeTextTitle(nothing), /^Nic nie naprawiono: parity nie ma zaznaczonych błędów - uruchom scrub/);
 
   const coded = alertText(A('elastic_needs_attention', { array: 'media', helper_detail: 'refusal:elastic_disk_foreign_filesystem?disk=sdq The filesystem UUID or type does not match the journal' }));
   assert.doesNotMatch(coded.tooltip, /refusal:/, coded.tooltip);

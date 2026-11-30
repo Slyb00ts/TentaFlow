@@ -1,4 +1,4 @@
-// ===== File: examples/gpu_bench.rs — wgpu vs CPU state-vector timings and the 2^28 spike =====
+// ===== File: examples/gpu_bench.rs - wgpu vs CPU state-vector timings and the 2^28 spike =====
 //
 // Plan 16, Faza 0, spike D asks two things of the GPU backend: how long one
 // kernel takes on 2^28 amplitudes on Vulkan, and whether the result still
@@ -194,7 +194,7 @@ fn main() {
 /// through GPU-side reductions, which needs no host copy of a 4 GiB state.
 fn spike_d(args: &Args) {
     let spike = 28usize.min(args.max_qubits);
-    println!("## Spike D — one kernel on 2^{spike} amplitudes");
+    println!("## Spike D - one kernel on 2^{spike} amplitudes");
 
     let mut gpu = match WgpuBackend::new(spike) {
         Ok(gpu) => gpu,

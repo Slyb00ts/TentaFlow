@@ -8,9 +8,10 @@
 //   `stacking`: 'none'|'stacked'|'percent'
 //   `opacity`:  number 0..1 (fill-opacity poligonów)
 // Eventy: 'series-toggle', 'point-hover' (y = wartość oryginalna, nie
-// stackowana), 'range-select' — jak w tf-line-chart.
+// stackowana), 'range-select' - jak w tf-line-chart.
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import {
   SVG_NS, TfCartesianChart,
   computeDomains, scaleX, scaleY, applyNarrow, animateLineEnter,
@@ -28,10 +29,10 @@ class TfAreaChart extends TfCartesianChart {
   set opacity(value) { const n = Number(value); if (Number.isFinite(n)) this._opacity = n; this._requestRender(); }
 
   _hostClasses() { return ['tf-chart--area', `tf-chart--stacking-${this._stacking}`]; }
-  _ariaLabel() { return 'Area chart'; }
+  _ariaLabel() { return I18n.t('components.chart_area'); }
   _tooltipShowsTotal() { return this._stacking === 'stacked'; }
 
-  /// Stacked data — each point becomes {x, y0, y1, originalY} (baseline and
+  /// Stacked data - each point becomes {x, y0, y1, originalY} (baseline and
   /// top). Stacked: y0 = sum of previous series at this X. Percent: per-X
   /// total normalised to 100. Series are joined on unique X values.
   _buildStackedData(visible, seriesPoints) {
@@ -72,7 +73,7 @@ class TfAreaChart extends TfCartesianChart {
       for (let xi = 0; xi < allXs.length; xi++) {
         const x = allXs[xi];
         const v = lookup.get(x);
-        // Only positive values stack — zero adds no height, negatives would
+        // Only positive values stack - zero adds no height, negatives would
         // break the additive semantics (spec: positive-only).
         if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) {
           continue;

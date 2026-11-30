@@ -1,4 +1,4 @@
-// ===== File: chat.rs — HF-compatible chat templating (minijinja, pycompat, sandboxed) =====
+// ===== File: chat.rs - HF-compatible chat templating (minijinja, pycompat, sandboxed) =====
 //
 // Renders HF `chat_template` Jinja sources with the Python-isms real-world
 // templates rely on (`.strip()`, `.split()`, `namespace()`, `messages[::-1]`,
@@ -267,8 +267,8 @@ fn strftime_now(fmt: String) -> std::result::Result<Value, JinjaError> {
 
 /// Python string methods used by real HF chat templates. Implemented here
 /// (with the char-set arguments minijinja-contrib's pycompat lacks for
-/// strip/lstrip/rstrip) and delegating everything else — `.items()`,
-/// `.get()`, `.keys()`, `.upper()`, ... — to pycompat.
+/// strip/lstrip/rstrip) and delegating everything else - `.items()`,
+/// `.get()`, `.keys()`, `.upper()`, ... - to pycompat.
 fn unknown_method_callback(
     state: &State,
     value: &Value,

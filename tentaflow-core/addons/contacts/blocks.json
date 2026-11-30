@@ -1,7 +1,7 @@
 [
   {
     "type": "contacts.search_contacts",
-    "title": "Szukaj kontaktow",
+    "title": "Szukaj kontaktów",
     "category": "Contacts",
     "description": "Wyszukuje firmy i osoby w bazie Contacts.",
     "inputs": [
@@ -15,9 +15,9 @@
   },
   {
     "type": "contacts.find_or_create_company",
-    "title": "Znajdz lub utworz firme",
+    "title": "Znajdź lub utwórz firmę",
     "category": "Contacts",
-    "description": "Znajduje firme po NIP/REGON/nazwie albo tworzy ja, opcjonalnie z lookup online.",
+    "description": "Znajduje firmę po NIP/REGON/nazwie albo tworzy ją, opcjonalnie z lookup online.",
     "inputs": [
       { "name": "name", "type": "string", "required": false },
       { "name": "nip", "type": "string", "required": false },
@@ -30,9 +30,9 @@
   },
   {
     "type": "contacts.find_or_create_person",
-    "title": "Znajdz lub utworz osobe",
+    "title": "Znajdź lub utwórz osobę",
     "category": "Contacts",
-    "description": "Znajduje osobe po emailu/nazwie albo tworzy nowy rekord i opcjonalnie przypina do firmy.",
+    "description": "Znajduje osobę po emailu/nazwie albo tworzy nowy rekord i opcjonalnie przypina do firmy.",
     "inputs": [
       { "name": "full_name", "type": "string", "required": false },
       { "name": "email", "type": "string", "required": false },
@@ -45,7 +45,7 @@
   },
   {
     "type": "contacts.lookup_company_online",
-    "title": "Pobierz firme online",
+    "title": "Pobierz firmę online",
     "category": "Contacts",
     "description": "Pobiera aktualne dane firmy z Wykazu VAT MF bez cache.",
     "inputs": [

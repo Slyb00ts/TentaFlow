@@ -1,9 +1,9 @@
-// ===== File: modules/tentaquant/dashboard.js — Q02, the Pulpit tab of one laboratory =====
+// ===== File: modules/tentaquant/dashboard.js - Q02, the Pulpit tab of one laboratory =====
 //
 // The counters come from LabOverview and nothing else: projects the caller
 // owns, projects shared with them by name, projects published to the whole lab,
 // the week's runs split by outcome and the people the matrix admits. The two
-// lists under them — recent projects and recent runs — are the rows the screen
+// lists under them - recent projects and recent runs - are the rows the screen
 // already loaded, so the dashboard costs no request of its own.
 //
 // The mockup's approvals, devices, course and IBM-account cards belong to

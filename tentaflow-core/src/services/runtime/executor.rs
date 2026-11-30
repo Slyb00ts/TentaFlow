@@ -57,7 +57,7 @@ fn refuse_flow_target_as_service_account(ctx: &ExecutionContext) -> Result<(), E
 }
 
 /// Errors visible to the caller. Every variant maps onto a user-facing
-/// outcome — `model_capability_unsupported` from the resolver, transport
+/// outcome - `model_capability_unsupported` from the resolver, transport
 /// failures with the failing target's tag for diagnostics.
 #[derive(Debug, Error)]
 pub enum ExecutorError {
@@ -77,7 +77,7 @@ pub enum ExecutorError {
     TransportPendingCutover(&'static str),
     /// Resolver picked a Flow target but the dispatcher is not configured
     /// (DB-less router used by some test harnesses). This is a fatal
-    /// config issue, not a transient failure — surface it directly so the
+    /// config issue, not a transient failure - surface it directly so the
     /// fallback chain doesn't bury the real cause.
     #[error("flow dispatcher is not configured (DB-less router?)")]
     FlowDispatcherUnavailable,
@@ -97,7 +97,7 @@ pub enum ExecutorError {
     #[error("{}", crate::error::CoreError::SttServiceUnavailable)]
     SttServiceUnavailable,
     /// Real STT dispatch error from the runtime (engine failure, alias
-    /// missing, etc.). The caller should NOT re-dispatch — surface this
+    /// missing, etc.). The caller should NOT re-dispatch - surface this
     /// directly. Mirrors the chat/embeddings/TTS pattern of returning
     /// typed errors so HTTP layer maps them onto the right status code.
     #[error("STT backend error: {0}")]
@@ -194,7 +194,7 @@ impl ExecutorError {
     /// candidate cannot fix. Transient transport failures (HTTP 5xx,
     /// QUIC reconnect) keep iterating.
     ///
-    /// `TransportPendingCutover` is **not** classified as abort — see
+    /// `TransportPendingCutover` is **not** classified as abort - see
     /// `defer_transport_pending_cutover` for the dispatch loop's special
     /// handling. The variant must reach the caller so chat.rs/embeddings.rs
     /// can route through the legacy dispatch path, but only after every
@@ -222,7 +222,7 @@ enum ToolCallModeLookup {
     Failed,
 }
 
-/// RAG E1.2 — żądanie sparsowania obrazu strony dokumentu na markdown+bloki.
+/// RAG E1.2 - żądanie sparsowania obrazu strony dokumentu na markdown+bloki.
 /// Nieść surowe bajty obrazu (`image_bytes`) + ich `mime`; `model` to alias
 /// (domyślnie `rag-parse`) albo konkretna nazwa serwisu vision-parse. Pola
 /// Tożsamość callera trafia do flow-targetu przez `ExecutionContext::user`
@@ -236,7 +236,7 @@ pub struct DocumentParseRequest {
     pub flow_depth: u8,
 }
 
-/// RAG E1.2 — jeden blok layoutu zwrócony przez serwis parsujący. `bbox` to
+/// RAG E1.2 - jeden blok layoutu zwrócony przez serwis parsujący. `bbox` to
 /// `[x1, y1, x2, y2]` w pikselach oryginału; `confidence` puste gdy backend go
 /// nie raportuje. `page` 0-bazowy (zawsze 0 dla pojedynczego obrazu).
 #[derive(Debug, Clone, PartialEq)]
@@ -248,7 +248,7 @@ pub struct DocBlock {
     pub confidence: Option<f32>,
 }
 
-/// RAG E1.2 — odpowiedź parsera: pełny markdown strony + rozbicie na bloki.
+/// RAG E1.2 - odpowiedź parsera: pełny markdown strony + rozbicie na bloki.
 /// `usage` to opcjonalny licznik tokenów raportowany przez backend (vision
 /// parse services zwykle go nie zwracają → `None`).
 #[derive(Debug, Clone)]
@@ -258,36 +258,36 @@ pub struct DocumentParseResponse {
     pub usage: Option<crate::api::openai::types::Usage>,
 }
 
-/// RAG Partia 3 (prerequisite) — żądanie ingestu JEDNEGO dokumentu jako flow.
-/// Niesie surowe bajty pliku (PDF/xlsx/docx/obraz — pobrane przez host fn z
+/// RAG Partia 3 (prerequisite) - żądanie ingestu JEDNEGO dokumentu jako flow.
+/// Niesie surowe bajty pliku (PDF/xlsx/docx/obraz - pobrane przez host fn z
 /// per-instance document store), `mime`, nazwę flow `model` (`<model>:ingest`)
 /// oraz `options` (collection_id, graph toggle, parametry chunkingu) wstrzykiwane
 /// do flow.meta. `flow_depth` dziedziczy głębokość zagnieżdżenia (guard rekursji,
 /// jak `DocumentParseRequest`). To JEDYNA ścieżka wywołania flow-ingestu z
-/// binarnym dokumentem — Partia 3 podmieni `run_ingest_pipeline` na to wywołanie.
+/// binarnym dokumentem - Partia 3 podmieni `run_ingest_pipeline` na to wywołanie.
 #[derive(Debug, Clone)]
 pub struct IngestRequest {
     pub model: String,
     pub document_bytes: Vec<u8>,
     pub mime: String,
     pub options: serde_json::Map<String, serde_json::Value>,
-    /// Katalog dla NOWEJ przestrzeni wektorowej — patrz
+    /// Katalog dla NOWEJ przestrzeni wektorowej - patrz
     /// `ExecutionContext::vector_home`. Osobne pole, NIE klucz w `options`:
     /// `options` sa przepisywane wprost do `envelope.meta`, ktore addon moze
     /// nadpisac, a to jest sciezka tworzenia pliku indeksu na dysku.
     pub vector_home: Option<std::path::PathBuf>,
-    /// Katalog dla NOWEJ kolekcji grafowej — patrz
+    /// Katalog dla NOWEJ kolekcji grafowej - patrz
     /// `ExecutionContext::graph_home`. Osobne pole, NIE klucz w `options`, z tego
     /// samego powodu co `vector_home`.
     pub graph_home: Option<std::path::PathBuf>,
     /// Anulowanie przeprowadzone od wolajacego. `execute_ingest` buduje wlasne
     /// `FlowRequestMeta`, wiec bez tego pola flow dostawalby SWIEZY token i przebieg
-    /// bylby nieanulowalny — job zatrzymany przez uzytkownika dalej mielilby model.
+    /// bylby nieanulowalny - job zatrzymany przez uzytkownika dalej mielilby model.
     pub cancel_token: Option<tokio_util::sync::CancellationToken>,
     pub flow_depth: u8,
 }
 
-/// RAG Partia 3 — wynik flow-ingestu: markdown rekonstrukcji dokumentu + liczba
+/// RAG Partia 3 - wynik flow-ingestu: markdown rekonstrukcji dokumentu + liczba
 /// chunków zapisanych do indeksu wektorowego przez węzeł store flow. `page_count`
 /// = liczba stron (1 dla pojedynczego obrazu). Flow zwraca to jako
 /// `Json{markdown, chunks, page_count}` w finalnym envelope.
@@ -298,7 +298,7 @@ pub struct IngestResponse {
     pub page_count: u32,
 }
 
-/// PARTIA 0 — żądanie detekcji struktury dokumentu przez typed surface
+/// PARTIA 0 - żądanie detekcji struktury dokumentu przez typed surface
 /// `Documents` (`/v1/infer`). Niesie surowe bajty obrazu strony + `mime` + `task`
 /// (jeden z detektorów: page_elements / table_structure / graphic_elements / ocr).
 /// `flow_depth` dziedziczy głębokość zagnieżdżenia z caller-flow (guard rekursji,
@@ -312,7 +312,7 @@ pub struct DocumentInferRequest {
     pub flow_depth: u8,
 }
 
-/// PARTIA 0 — odpowiedź detektora: lista wykrytych regionów strony (layout boxes,
+/// PARTIA 0 - odpowiedź detektora: lista wykrytych regionów strony (layout boxes,
 /// komórki tabel, grafika, OCR spany). Reużywa typów drutu z `tentaflow_protocol`,
 /// bo ta sama struktura leci przez mesh (`ModelResult::Documents`).
 #[derive(Debug, Clone)]
@@ -323,19 +323,19 @@ pub struct DocumentInferResponse {
 /// Top-level orchestrator. Holds Arc references to every collaborator;
 /// no state of its own beyond a per-alias `StrategyState` map. The
 /// resolver already owns `LiveHandlesCache` for hydrating Local
-/// candidates — executor doesn't need a second handle here.
+/// candidates - executor doesn't need a second handle here.
 pub struct ModelRuntimeExecutor {
     catalog: Arc<CatalogProvider>,
     resolver: Arc<AliasResolver>,
     flow_dispatcher: Option<Arc<FlowDispatcher>>,
     local_inference: Arc<crate::inference::local::LocalInferenceHandler>,
-    /// SttRuntime slot — same `Arc<RwLock<Option<...>>>` as `Router.stt_runtime`
+    /// SttRuntime slot - same `Arc<RwLock<Option<...>>>` as `Router.stt_runtime`
     /// and `FlowDispatcher`'s SttRuntimeSlot. Shared instance so the
     /// `/v1/audio/transcriptions` handler, the flow STT adapter, and
     /// `executor.execute_stt` all dispatch through the same owner (D.3
     /// single STT path). `None` until `Router::start` plants the runtime.
     stt_runtime: Arc<parking_lot::RwLock<Option<Arc<crate::services::stt::SttRuntime>>>>,
-    /// Mesh transport slot — same `Arc<RwLock<Option<...>>>` as
+    /// Mesh transport slot - same `Arc<RwLock<Option<...>>>` as
     /// `Router.mesh_manager`. Wired by `Router::start` once the iroh
     /// endpoint is up. Used by R3b.7 to dispatch `MeshForward` candidates
     /// directly through the executor instead of returning
@@ -348,11 +348,11 @@ pub struct ModelRuntimeExecutor {
     /// can mutate per-key without serialising the whole map.
     strategy_state: Arc<dashmap::DashMap<String, Arc<StrategyState>>>,
     /// Lazy-load + memory guard dla embedded modeli (unpinned). Planted przez
-    /// `Router::start` (potrzebuje db+ports). `None` na nodach bez residency —
+    /// `Router::start` (potrzebuje db+ports). `None` na nodach bez residency -
     /// wtedy `ensure_resident` to no-op (model musi byc juz zaladowany jak dotad).
     model_residency:
         Arc<parking_lot::RwLock<Option<Arc<crate::services::model_residency::ModelResidency>>>>,
-    /// DbPool dla czyszczenia tekstu TTS (`clean_cache::clean` — substytucja z
+    /// DbPool dla czyszczenia tekstu TTS (`clean_cache::clean` - substytucja z
     /// `tts_cleaning_rules` + strip emoji/punktuacji). `None` w testach DB-less.
     db: Option<crate::db::DbPool>,
 }
@@ -405,7 +405,7 @@ impl ModelRuntimeExecutor {
     }
 
     /// Wspolne wymiary tozsamosci (writer + tenant + user) dla metryk modelu.
-    /// `node_id` to ZAWSZE lokalny wezel (single-writer per row — kazdy wezel
+    /// `node_id` to ZAWSZE lokalny wezel (single-writer per row - kazdy wezel
     /// zapisuje wlasne wiersze). `org`/`user` z `ctx`, z sentinelami jak reszta
     /// hot-path telemetrii (`org-default` / `__system__`).
     fn metric_identity(&self, ctx: &ExecutionContext) -> (String, String, String) {
@@ -425,7 +425,7 @@ impl ModelRuntimeExecutor {
 
     /// Metryki jednego OBSLUZONEGO LOKALNIE requestu (sukces). MeshForward i Flow
     /// sa POMIJANE: MeshForward realnie wykonuje zdalny wezel (jego executor
-    /// zapisuje metryke pod swoim `node_id` — brak double-count na koordynatorze),
+    /// zapisuje metryke pod swoim `node_id` - brak double-count na koordynatorze),
     /// a Flow ma wlasne wpiecie z bogatszym `perf` z `FlowExecutionOutcome`.
     fn record_served_metrics(
         &self,
@@ -455,7 +455,7 @@ impl ModelRuntimeExecutor {
                 backend,
                 model_id,
                 modality,
-                "backend returned no usage — request recorded without token counts (cost incomplete)"
+                "backend returned no usage - request recorded without token counts (cost incomplete)"
             );
         }
         let prompt_tokens = usage.map(|u| u.prompt_tokens as i64).unwrap_or(0);
@@ -567,7 +567,7 @@ impl ModelRuntimeExecutor {
     /// transport error so the caller knows what went wrong on the way.
     ///
     /// **ACL is the caller's responsibility.** This function does not
-    /// inspect `ctx.user` against the requested model — handlers must
+    /// inspect `ctx.user` against the requested model - handlers must
     /// gate access (model-level + per-flow ACL) before building the
     /// `ChatCompletionRequest`. Bypassing the handler-side check lets a
     /// user reach any model named in the catalog, which is a regression
@@ -653,7 +653,7 @@ impl ModelRuntimeExecutor {
                     return Err(e);
                 }
                 Err(ExecutorError::TransportPendingCutover(kind)) => {
-                    // Codex R3b.1 round 2 M1: don't short-circuit — later
+                    // Codex R3b.1 round 2 M1: don't short-circuit - later
                     // candidates (HTTP/Local) might serve the request.
                     // Remember the cutover so we can surface it iff every
                     // other candidate fails.
@@ -680,12 +680,12 @@ impl ModelRuntimeExecutor {
             }
         }
 
-        // Request zakonczony bledem po wyczerpaniu wszystkich kandydatow — jeden
+        // Request zakonczony bledem po wyczerpaniu wszystkich kandydatow - jeden
         // wpis error na koordynatorze (nie per-proba). Dla MeshForward NIE
         // zapisujemy error: jesli zdalny wezel dostal request, sam zapisal swoj
         // wiersz error pod swoim node_id (analogicznie do pomijania success dla
         // MeshForward). Jesli zdalny byl NIEOSIAGALNY (request nigdy nie dotarl),
-        // error nie zostanie policzony nigdzie — akceptujemy to jako mniejsze zlo
+        // error nie zostanie policzony nigdzie - akceptujemy to jako mniejsze zlo
         // niz inflacja error-rate podwojnym liczeniem.
         if last_kind != "mesh_forward" {
             self.record_error_metrics(ctx, &requested_model, last_kind, "chat");
@@ -703,12 +703,12 @@ impl ModelRuntimeExecutor {
     /// deferred do follow-up.
     ///
     /// **Fallback semantyka** (Codex M3): fallback miedzy kandydatami zachodzi
-    /// wylacznie podczas KONSTRUKCJI streamu — `dispatch_chat_stream` zwraca
+    /// wylacznie podczas KONSTRUKCJI streamu - `dispatch_chat_stream` zwraca
     /// `Result<ExecutorChunkStream>`. Bledy *pre-handoff* (transport reject,
     /// QUIC client missing, niewspierany backend) inicjuja kolejna proba.
     /// Jezeli stream zostal juz handoff'owany do callera (caller dostal
     /// `Ok(stream)`), kolejne wywolania `Stream::poll_next` ktore zwroca Err
-    /// **NIE** powoduja retry — chunki z pierwszego backendu mogly juz
+    /// **NIE** powoduja retry - chunki z pierwszego backendu mogly juz
     /// dotrzec do klienta SSE i podmiana streamu w polowie zlamalaby
     /// kontrakt OpenAI API (chunki z dwoch zrodel zmieszane). To zgodne z
     /// planem v7 R1.5g "no fallback after first chunk" interpretowane jako
@@ -760,7 +760,7 @@ impl ModelRuntimeExecutor {
             {
                 Ok(stream) => {
                     // One line per stream-chat answering "where did this
-                    // request ACTUALLY go" — requested model vs resolved
+                    // request ACTUALLY go" - requested model vs resolved
                     // target (alias fallbacks can silently swap a remote
                     // model for a local one and this is the only place that
                     // sees the final decision).
@@ -913,13 +913,13 @@ impl ModelRuntimeExecutor {
                     )))
                 }
                 BackendHandle::Http(client) => {
-                    // Wymuszamy `include_usage` upstream — bez niego vLLM/sglang
+                    // Wymuszamy `include_usage` upstream - bez niego vLLM/sglang
                     // nie emituje finalnego chunku z usage, więc nie znalibyśmy
                     // prompt/completion tokenów do wall-clockowego perf.
                     request.stream_options = Some(crate::api::openai::types::StreamOptions {
                         include_usage: true,
                     });
-                    // Zegar dispatchu sprzed wysłania HTTP — TTFT/total liczone od
+                    // Zegar dispatchu sprzed wysłania HTTP - TTFT/total liczone od
                     // realnego startu (wysłanie requestu + odbiór nagłówków), nie od
                     // spawnu wrappera, który następuje już po `await`.
                     let dispatch_at = std::time::Instant::now();
@@ -967,7 +967,7 @@ impl ModelRuntimeExecutor {
                         metadata: None,
                         session_id: None,
                     };
-                    // Zegar dispatchu sprzed wysłania QUIC — TTFT/total od realnego
+                    // Zegar dispatchu sprzed wysłania QUIC - TTFT/total od realnego
                     // startu requestu, nie od spawnu wrappera po `await`.
                     let dispatch_at = std::time::Instant::now();
                     let recorder = self.stream_recorder(target, ctx);
@@ -1210,7 +1210,7 @@ impl ModelRuntimeExecutor {
         &self,
         request: &'a ChatCompletionRequest,
     ) -> ResolveRequest<'a> {
-        // Audio enters chat through the dedicated `audio_input` field —
+        // Audio enters chat through the dedicated `audio_input` field -
         // `MessageContent::Parts` only carries text + image fragments
         // today, so we don't probe it for audio.
         let needs_audio = request.audio_input.is_some();
@@ -1225,7 +1225,7 @@ impl ModelRuntimeExecutor {
             )
         });
 
-        // Required modality slice — slot-allocate to keep the lifetime
+        // Required modality slice - slot-allocate to keep the lifetime
         // bound to the request. Empty when only text in / text out.
         let inputs: &'a [InputModality] = match (needs_audio, needs_image) {
             (true, true) => &[
@@ -1247,7 +1247,7 @@ impl ModelRuntimeExecutor {
     }
 
     /// Per-alias rotation state. New aliases get a fresh counter on first
-    /// dispatch — `entry().or_insert` is atomic on DashMap so concurrent
+    /// dispatch - `entry().or_insert` is atomic on DashMap so concurrent
     /// initialisation is safe.
     fn strategy_state_for(&self, alias: &str) -> Arc<StrategyState> {
         self.strategy_state
@@ -1299,7 +1299,7 @@ impl ModelRuntimeExecutor {
 
     /// Reads the optional top-level `tool_call_mode` key from the candidate
     /// service's `services.config_json` (same store the deploy wizard writes
-    /// — mirror of how `request_time_parameters` is persisted). Only Local
+    /// - mirror of how `request_time_parameters` is persisted). Only Local
     /// candidates have a local service row; mesh forwards resolve the mode
     /// on the owning node and flows never consult this.
     async fn explicit_tool_call_mode(
@@ -1348,7 +1348,7 @@ impl ModelRuntimeExecutor {
     /// validate `request.model` against their loaded models and would
     /// reject the alias; the embedded engine looks up the model by name
     /// in `LocalInferenceManager` and would miss the resolved one
-    /// otherwise. Flow targets keep the original name — the flow engine
+    /// otherwise. Flow targets keep the original name - the flow engine
     /// uses it as request context, not as a dispatch key.
     async fn dispatch_chat_blocking(
         &self,
@@ -1372,7 +1372,7 @@ impl ModelRuntimeExecutor {
         // into the system prompt BEFORE transport-specific dispatch (so the
         // section also crosses the QUIC/mesh message wire) and the completion
         // parsed for `<tool_call>` blocks afterwards. Flow targets keep the
-        // request untouched — flows compose their own tool wiring (phase 3).
+        // request untouched - flows compose their own tool wiring (phase 3).
         let prompt_tools = if matches!(target, ResolvedExecutionTarget::Flow { .. }) {
             None
         } else if request.tools.as_ref().is_some_and(|t| !t.is_empty())
@@ -1516,7 +1516,7 @@ impl ModelRuntimeExecutor {
                     .map_err(|e| ExecutorError::Internal(format!("flow recursion limit: {}", e)))?;
 
                 // Pair `enter_flow` with `leave_flow` on every exit path
-                // — a dispatcher failure must not leave the recursion
+                // - a dispatcher failure must not leave the recursion
                 // counter incremented, otherwise the next fallback
                 // candidate (or a sibling resolve in an inherited ctx)
                 // would falsely trip the depth limit.
@@ -1539,7 +1539,7 @@ impl ModelRuntimeExecutor {
                     )
                     .await
                     .map_err(|e| ExecutorError::Internal(format!("envelope seed: {e}")))?;
-                    // RAG E1.0 — przeprowadź tożsamość addona-callera do flow.
+                    // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
                     meta.addon_id = ctx.addon_id.clone();
                     meta.org_id = ctx.org_id.clone();
                     meta.nested_in_run = ctx.nested_in_run;
@@ -1575,7 +1575,7 @@ impl ModelRuntimeExecutor {
         Ok(response)
     }
 
-    /// R3b.7 — shared mesh forwarding for chat / embeddings / TTS / STT.
+    /// R3b.7 - shared mesh forwarding for chat / embeddings / TTS / STT.
     /// Bumps `ctx.hop_count` (rejecting loops at `MAX_HOP_COUNT`),
     /// requires the mesh manager slot to be wired (DB-less router or
     /// `--no-mesh` returns `TransportPendingCutover` so the caller can
@@ -1639,7 +1639,7 @@ impl ModelRuntimeExecutor {
     /// `TransportPendingCutover`; teraz buduje `ModelRequest::Completion`,
     /// wysyla przez `Arc<QuicClient>` z handle'u, mapuje response na
     /// `ChatCompletionResponse`. Logika lustro `chat.rs::route_to_quic_llm`
-    /// — PII cleaning idzie przez flow_engine `pii_filter` node, executor
+    /// - PII cleaning idzie przez flow_engine `pii_filter` node, executor
     /// pozostaje agnostic.
     async fn dispatch_chat_quic(
         handle: &Arc<crate::services::runtime::quic_handle::QuicServiceHandle>,
@@ -1737,16 +1737,16 @@ impl ModelRuntimeExecutor {
     }
 
     // =========================================================================
-    // R3b.1 — Embeddings dispatch
+    // R3b.1 - Embeddings dispatch
     // =========================================================================
 
-    /// Embeddings dispatch — mirrors `execute_chat`. Resolves the requested
+    /// Embeddings dispatch - mirrors `execute_chat`. Resolves the requested
     /// model through the catalog with `ServiceSurface::Embeddings`, ranks
     /// candidates per alias strategy, dispatches to the first that succeeds.
     /// `MeshForward` returns `TransportPendingCutover` until R3b.7 wires the
     /// mesh transport into the executor.
     ///
-    /// **ACL is the caller's responsibility** — mirror of `execute_chat`.
+    /// **ACL is the caller's responsibility** - mirror of `execute_chat`.
     pub async fn execute_embeddings(
         &self,
         request: EmbeddingRequest,
@@ -1757,7 +1757,7 @@ impl ModelRuntimeExecutor {
             let snapshot = self.catalog.snapshot();
             // OpenAI `/v1/embeddings` is text-in / vector-out. Constrain the
             // resolver so an image-only embedding service (e.g. CLIP-vision)
-            // cannot match a plain text request — keeps the same `Embeddings`
+            // cannot match a plain text request - keeps the same `Embeddings`
             // surface but filters by modality.
             let req = ResolveRequest {
                 requested_model: &request.model,
@@ -1863,7 +1863,7 @@ impl ModelRuntimeExecutor {
     /// (`/v1/infer`, `/v1/rerank`), które nie reserializują odpowiedzi do
     /// typowanej struktury, tylko potrzebują adresu docelowego serwisu. Cała
     /// logika katalogu/aliasów/ACL-modalności jest współdzielona z resztą
-    /// dispatchu — nie duplikujemy resolvera. Zwracamy `ResolvedExecutionTarget`,
+    /// dispatchu - nie duplikujemy resolvera. Zwracamy `ResolvedExecutionTarget`,
     /// bo to on niesie `service_id` (Local) albo `node_id` (MeshForward),
     /// których caller potrzebuje do wyciągnięcia `endpoint_url` ze snapshotu
     /// serwisów.
@@ -1930,7 +1930,7 @@ impl ModelRuntimeExecutor {
     }
 
     /// Per-target embeddings dispatch. Embedded backends route through
-    /// `LocalInferenceHandler::handle_embeddings` — engines that don't
+    /// `LocalInferenceHandler::handle_embeddings` - engines that don't
     /// implement embeddings (the trait default is `bail!`) surface their
     /// own error rather than this dispatcher hard-rejecting them.
     pub(crate) async fn dispatch_embeddings_blocking(
@@ -2019,7 +2019,7 @@ impl ModelRuntimeExecutor {
                                     embedding,
                                 })
                                 .collect();
-                            // Heuristic token count — embeddings backends do not
+                            // Heuristic token count - embeddings backends do not
                             // return usage stats over the wire; mirror of the
                             // legacy routing/embeddings.rs estimate.
                             let estimated = (text_count * 50) as u32;
@@ -2069,12 +2069,12 @@ impl ModelRuntimeExecutor {
                     ModelResult::Embeddings(result) => {
                         // Codex R3b.7 M2: cardinality guard. Peer that
                         // returns fewer/more vectors than the input batch
-                        // size is a wire contract violation — surface it
+                        // size is a wire contract violation - surface it
                         // instead of silently mis-aligning vectors with
                         // their input texts.
                         if result.embeddings.len() != text_count {
                             return Err(ExecutorError::Internal(format!(
-                                "mesh embeddings returned {} vectors for {} input(s) — cardinality mismatch",
+                                "mesh embeddings returned {} vectors for {} input(s) - cardinality mismatch",
                                 result.embeddings.len(),
                                 text_count
                             )));
@@ -2140,7 +2140,7 @@ impl ModelRuntimeExecutor {
                 // `enter_flow`), żeby self-referencyjny embeddings-flow narastał
                 // przez `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
-                // RAG E1.0 — przeprowadź tożsamość addona-callera do flow.
+                // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
                 meta.addon_id = ctx.addon_id.clone();
                 meta.org_id = ctx.org_id.clone();
                 meta.nested_in_run = ctx.nested_in_run;
@@ -2163,14 +2163,14 @@ impl ModelRuntimeExecutor {
     }
 
     // =========================================================================
-    // RAG C2 — Rerank dispatch (cross-encoder, /v1/rerank)
+    // RAG C2 - Rerank dispatch (cross-encoder, /v1/rerank)
     // =========================================================================
 
-    /// Rerank dispatch — mirrors `execute_embeddings`. Resolves the requested
+    /// Rerank dispatch - mirrors `execute_embeddings`. Resolves the requested
     /// model with `ServiceSurface::Rerank` (text in / text out), ranks the
     /// candidate list and tries each until one succeeds. Alias `rag-reranker`
     /// gets the SAME failover (candidates + availability + `alias_fallback_total`
-    /// metric + warn) as chat/embeddings — there is no second rerank path.
+    /// metric + warn) as chat/embeddings - there is no second rerank path.
     ///
     /// **ACL is the caller's responsibility.**
     pub async fn execute_rerank(
@@ -2331,7 +2331,7 @@ impl ModelRuntimeExecutor {
                 // `enter_flow`), żeby self-referencyjny rerank-flow narastał
                 // przez `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
-                // RAG E1.0 — przeprowadź tożsamość addona-callera do flow.
+                // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
                 meta.addon_id = ctx.addon_id.clone();
                 meta.org_id = ctx.org_id.clone();
                 meta.nested_in_run = ctx.nested_in_run;
@@ -2346,37 +2346,37 @@ impl ModelRuntimeExecutor {
     }
 
     // =========================================================================
-    // RAG E1.2 — Document parse dispatch (vision → markdown + bloki)
+    // RAG E1.2 - Document parse dispatch (vision → markdown + bloki)
     // =========================================================================
 
-    /// Document-parse dispatch — lustro `execute_rerank`. Resoluje żądany model
+    /// Document-parse dispatch - lustro `execute_rerank`. Resoluje żądany model
     /// przez `ServiceSurface::Documents` (input Image / output Text), rankuje
     /// kandydatów per alias-strategy i próbuje każdego aż któryś zadziała. Alias
     /// `rag-parse` dostaje TEN SAM failover (kandydaci + dostępność +
-    /// `alias_fallback_total` + warn) co rerank — to jeden punkt metryki
+    /// `alias_fallback_total` + warn) co rerank - to jeden punkt metryki
     /// fallbacku; nie ma drugiej ścieżki parsowania.
     ///
-    /// **ACL po stronie callera** — host fn `doc_parse_v1` bramkuje uprawnienie
+    /// **ACL po stronie callera** - host fn `doc_parse_v1` bramkuje uprawnienie
     /// `document.parse` zanim zbuduje request.
     pub async fn execute_documents(
         &self,
         request: DocumentParseRequest,
         ctx: &mut ExecutionContext,
     ) -> Result<DocumentParseResponse, ExecutorError> {
-        // RAG E1.4 — PDF wchodzi jako wielostronicowy dokument: rasteryzujemy go
+        // RAG E1.4 - PDF wchodzi jako wielostronicowy dokument: rasteryzujemy go
         // na obrazy stron i każdą stronę parsujemy istniejącą ścieżką vision,
         // po czym scalamy wyniki (markdown + bloki z poprawnymi numerami stron).
         if crate::services::document::is_pdf_mime(&request.mime) {
             return self.execute_documents_pdf(request, ctx).await;
         }
         // Vision-parse to model CHAT (VLM przez /v1/chat/completions, np.
-        // nemotron-parse — zgodnie z NVIDIA nv-ingest, które serwuje
+        // nemotron-parse - zgodnie z NVIDIA nv-ingest, które serwuje
         // nemoretriever-parse jako VLM na /v1/chat/completions z obrazem). Budujemy
         // vision-chat request (obraz strony jako image_url base64 + instrukcja) i
         // idziemy przez `execute_chat`: resolve Chat-surface, Local→HTTP
         // /v1/chat/completions, MeshForward→ModelPayload::Vision (obraz ZACHOWANY
-        // przez mesh — binarnie). Markdown = tekst odpowiedzi. Detektory
-        // YOLOX/table/OCR (`/v1/infer`) to osobna typed ścieżka Documents —
+        // przez mesh - binarnie). Markdown = tekst odpowiedzi. Detektory
+        // YOLOX/table/OCR (`/v1/infer`) to osobna typed ścieżka Documents -
         // patrz docs/RAG_INGEST_FLOW_PLAN.md.
         use crate::api::openai::types::{
             ChatCompletionRequest, ContentPart, ImageUrl, Message, MessageContent,
@@ -2436,20 +2436,20 @@ impl ModelRuntimeExecutor {
         })
     }
 
-    /// RAG Partia 3 (prerequisite) — uruchamia flow-ingest JEDNEGO dokumentu z
+    /// RAG Partia 3 (prerequisite) - uruchamia flow-ingest JEDNEGO dokumentu z
     /// BINARNYM payloadem. To JEDYNA ścieżka, która potrafi wywołać flow `rag:ingest`
-    /// z surowymi bajtami pliku (PDF/xlsx/docx/obraz) — dotąd addon mógł wołać flow
+    /// z surowymi bajtami pliku (PDF/xlsx/docx/obraz) - dotąd addon mógł wołać flow
     /// tylko przez `llm_generate`, które buduje wyłącznie tekstową wiadomość.
     ///
     /// Seeduje binarny envelope (`ingest_request_to_initial_envelope`: bajty →
     /// `ctx.blobs.put` → `FlowValue::Image`/`Other`), resolwuje flow po stałej
-    /// modality `"document"` (`<model>:ingest:document` — jeden flow niezależnie od
+    /// modality `"document"` (`<model>:ingest:document` - jeden flow niezależnie od
     /// typu pliku) przez `FlowDispatcher::try_dispatch_with_modality`, wykonuje go
     /// blocking i mapuje wynik na `IngestResponse`. Blob dokumentu jest kasowany po
     /// flow (także przy błędzie), żeby nie zostawiać osieroconych plików w trwałym
     /// store. Guard rekursji przez `enter_flow`/`leave_flow` (jak parse/embeddings).
     ///
-    /// **ACL po stronie callera** — host fn `ingest_invoke_v1` bramkuje uprawnienie
+    /// **ACL po stronie callera** - host fn `ingest_invoke_v1` bramkuje uprawnienie
     /// zanim zbuduje request. Tożsamość addona-callera przeprowadzana do flow.meta.
     pub async fn execute_ingest(
         &self,
@@ -2463,7 +2463,7 @@ impl ModelRuntimeExecutor {
 
         // Pseudo flow_id dla guardu rekursji: ingest nie resolwuje po flow_id
         // (jak parse/embeddings przez catalog), tylko po nazwie `<model>:ingest`.
-        // `enter_flow` potrzebuje stabilnego identyfikatora w stosie — używamy
+        // `enter_flow` potrzebuje stabilnego identyfikatora w stosie - używamy
         // nazwy modelu, by self-referencyjny ingest narastał `subflow_depth`.
         // Bramka wspolbieznosci PRZED wejsciem w guard rekursji: przepustka
         // trzymana jest przez caly przebieg flow i zwalnia sie przy drop, takze
@@ -2504,7 +2504,7 @@ impl ModelRuntimeExecutor {
             meta.record_to_event_log();
         }
 
-        // Blob dokumentu MUSI być skasowany po flow — `put` ląduje w trwałym
+        // Blob dokumentu MUSI być skasowany po flow - `put` ląduje w trwałym
         // `CompositeBlobStore`, więc bez `delete` każdy ingest zostawia osierocony
         // plik do grubego GC.
         let doc_blob_ref = match &initial.payload {
@@ -2530,12 +2530,12 @@ impl ModelRuntimeExecutor {
         flow_outcome_to_ingest_response(outcome)
     }
 
-    /// PARTIA 0 — typed-surface `Documents` detektor (`/v1/infer`). Lustro
+    /// PARTIA 0 - typed-surface `Documents` detektor (`/v1/infer`). Lustro
     /// `execute_rerank`: resoluje żądany model przez `ServiceSurface::Documents`
     /// (input Image / output Text), rankuje kandydatów per alias-strategy i próbuje
     /// każdego aż któryś zadziała. Local → HTTP `POST /v1/infer`; MeshForward →
-    /// `ModelPayload::Documents` (obraz ZACHOWANY przez mesh — binarnie, serde_bytes).
-    /// To NIE jest vision-parse (`execute_documents`, surface Chat) — to osobna,
+    /// `ModelPayload::Documents` (obraz ZACHOWANY przez mesh - binarnie, serde_bytes).
+    /// To NIE jest vision-parse (`execute_documents`, surface Chat) - to osobna,
     /// strukturalna ścieżka dla node-adapterów flow-ingestu RAG (PARTIA 2).
     pub async fn execute_document_infer(
         &self,
@@ -2623,7 +2623,7 @@ impl ModelRuntimeExecutor {
         })
     }
 
-    /// Per-target document-infer dispatch — lustro `dispatch_rerank_blocking`.
+    /// Per-target document-infer dispatch - lustro `dispatch_rerank_blocking`.
     /// Detektory struktury są serwowane przez zewnętrzne runtime'y (yolox/OCR przez
     /// `/v1/infer`), więc HTTP/mesh niosą request; embedded engines nie mają tej
     /// powierzchni i surface'ują błąd, żeby fallback szedł dalej.
@@ -2691,7 +2691,7 @@ impl ModelRuntimeExecutor {
         }
     }
 
-    /// FAZA 2 — typed-surface `CameraCv`: operacje CV na klatkach z kamer
+    /// FAZA 2 - typed-surface `CameraCv`: operacje CV na klatkach z kamer
     /// (detekcja / klasyfikacja stanu / OCR) przez executor. Lustro
     /// `execute_document_infer`: resoluje żądany model przez
     /// `ServiceSurface::CameraCv` (input Image), rankuje kandydatów per
@@ -2784,10 +2784,10 @@ impl ModelRuntimeExecutor {
         })
     }
 
-    /// Per-target camera-cv dispatch — lustro `dispatch_document_infer_blocking`.
+    /// Per-target camera-cv dispatch - lustro `dispatch_document_infer_blocking`.
     /// Embedded idzie zero-copy do `LocalCameraCvHandler` (dispatch po
     /// `engine_id`); HTTP/QUIC są architektonicznie zakazane (surowe piksele
-    /// nie idą przez REST — jedyne transporty to embedded i mesh); MeshForward
+    /// nie idą przez REST - jedyne transporty to embedded i mesh); MeshForward
     /// buduje `ModelPayload::CameraCv` (tu jedyne kopiowanie klatek + downscale
     /// klatek Detect do krawędzi detektora).
     async fn dispatch_camera_cv(
@@ -2808,7 +2808,7 @@ impl ModelRuntimeExecutor {
             ResolvedExecutionTarget::Local { handle, .. } => match handle {
                 BackendHandle::Embedded { engine_id, .. } => {
                     // `request.model` carries the RESOLVED model name (set from
-                    // the Local target above) — the dynamic `onnx-cv` engine
+                    // the Local target above) - the dynamic `onnx-cv` engine
                     // needs it to pick the registry row; fixed engines ignore it.
                     let CameraCvRequest { model, op } = request;
                     LocalCameraCvHandler::execute(engine_id, &model, op)
@@ -2836,7 +2836,7 @@ impl ModelRuntimeExecutor {
         }
     }
 
-    /// RAG E1.4 — ścieżka PDF: rasteryzuje dokument na obrazy stron (pdfium,
+    /// RAG E1.4 - ścieżka PDF: rasteryzuje dokument na obrazy stron (pdfium,
     /// bezwarunkowo), parsuje każdą stronę przez `execute_documents` (ten sam
     /// resolve→rank→failover co dla pojedynczego obrazu) i scala wyniki
     /// (`merge_page_responses`). Cap stron egzekwowany na poziomie rasteryzera
@@ -2860,7 +2860,7 @@ impl ModelRuntimeExecutor {
         use futures::StreamExt as _;
 
         // Współbieżność parsowania stron. Model parse (885M VLM) NIE wysyca GPU
-        // na pojedynczej stronie (util ~25% — bottleneck to narzut Pythona per
+        // na pojedynczej stronie (util ~25% - bottleneck to narzut Pythona per
         // token, nie compute), więc kilka stron równolegle wypełnia GPU i
         // wall-clock wielostronicowego dokumentu spada wielokrotnie. Kanał ma tę
         // samą pojemność, by producent (rasteryzer) trzymał strony gotowe dla
@@ -2872,7 +2872,7 @@ impl ModelRuntimeExecutor {
 
         let producer = tokio::task::spawn_blocking(move || {
             rasterize_pdf_streaming(&pdf_bytes, DEFAULT_RENDER_DPI, MAX_PDF_PAGES, |page| {
-                // `blocking_send` blokuje wątek producenta gdy kanał pełny —
+                // `blocking_send` blokuje wątek producenta gdy kanał pełny -
                 // to właśnie backpressure (producent nie renderuje stron na
                 // zapas). `Err` = konsument zamknął odbiornik → przerwij render.
                 tx.blocking_send(page).map_err(|_| SinkClosed)
@@ -2883,7 +2883,7 @@ impl ModelRuntimeExecutor {
         // Każda strona to NIEZALEŻNY dispatch: własny KLON ctx z resetem hopa
         // (enter_hop inkrementuje hop_count TRWALE; współdzielony ctx tripnąłby
         // MAX_HOP_COUNT po kilku stronach). Wyniki wracają NIEUPORZĄDKOWANE, więc
-        // niesiemy `page.index` i sortujemy przed merge — `merge_page_responses`
+        // niesiemy `page.index` i sortujemy przed merge - `merge_page_responses`
         // nadaje numery stron po kolejności w Vec.
         let base_hop = ctx.hop_count;
         let base_ctx = ctx.clone();
@@ -2904,7 +2904,7 @@ impl ModelRuntimeExecutor {
                         mime: "image/png".to_string(),
                         flow_depth,
                     };
-                    // `Box::pin` — rekurencyjna async fn (execute_documents wołane
+                    // `Box::pin` - rekurencyjna async fn (execute_documents wołane
                     // z execute_documents_pdf); bez tego typ future byłby
                     // nieskończenie zagnieżdżony.
                     let res = Box::pin(self.execute_documents(page_request, &mut page_ctx)).await;
@@ -2949,7 +2949,7 @@ impl ModelRuntimeExecutor {
             rasterize_result.map_err(|e| ExecutorError::Internal(format!("PDF rasterize: {e}")))?;
 
         // Dokument fail-uje TYLKO gdy żadna strona się nie sparsowała. Gdy choć
-        // jedna przeszła, scalamy co mamy — felerne strony zostały pominięte
+        // jedna przeszła, scalamy co mamy - felerne strony zostały pominięte
         // (raportujemy ile), zamiast tracić cały dokument przez jedną stronę.
         if page_responses.is_empty() {
             if let Some(e) = last_page_err {
@@ -2974,10 +2974,10 @@ impl ModelRuntimeExecutor {
     /// Per-target document-parse dispatch. Serwer obsługuje parsowanie przez
     /// zdalny serwis vision (HTTP `POST /parse`); QUIC sidecar nie ma jeszcze
     /// wpiętego kanału obrazu, a embedded (telefon, Burn) to gniazdo na
-    /// przyszłość — oba zwracają błąd, więc failover schodzi na zdalny backend
+    /// przyszłość - oba zwracają błąd, więc failover schodzi na zdalny backend
     /// zamiast blokować architekturę. Flow-target wykonuje documents-surface flow.
     ///
-    /// Not yet wired to `execute_documents` — `docs/RAG_INGEST_FLOW_PLAN.md`
+    /// Not yet wired to `execute_documents` - `docs/RAG_INGEST_FLOW_PLAN.md`
     /// (Sekwencja implementacji, krok 3: typed `/v1/infer` detektorów +
     /// mesh-forward sender) reuses this per-target dispatch once that step
     /// lands; until then it is exercised only by its own unit tests below.
@@ -3006,7 +3006,7 @@ impl ModelRuntimeExecutor {
                     Some(parser) => {
                         let img = request.image_bytes.clone();
                         let mime = request.mime.clone();
-                        // MLX liczy synchronicznie — poza tokio worker poolem.
+                        // MLX liczy synchronicznie - poza tokio worker poolem.
                         let markdown =
                             tokio::task::spawn_blocking(move || parser.parse(&img, &mime))
                                 .await
@@ -3028,13 +3028,13 @@ impl ModelRuntimeExecutor {
                     .parse_document(&request.model, &request.image_bytes, &request.mime)
                     .await
                     .map_err(|e| call_failed("", e)),
-                // Obraz przez QUIC nie ma jeszcze wpiętego payloadu — odkładamy
+                // Obraz przez QUIC nie ma jeszcze wpiętego payloadu - odkładamy
                 // do follow-up. Internal, żeby failover spróbował HTTP/Flow.
                 BackendHandle::Quic(_) => {
                     Err(ExecutorError::Internal("documents over QUIC TBD".into()))
                 }
             },
-            // Mesh-forward obrazu (cross-node parse) to osobny slice — na razie
+            // Mesh-forward obrazu (cross-node parse) to osobny slice - na razie
             // pending cutover, jak rerank.
             ResolvedExecutionTarget::MeshForward { .. } => {
                 Err(ExecutorError::TransportPendingCutover("mesh_forward"))
@@ -3070,12 +3070,12 @@ impl ModelRuntimeExecutor {
                 // `enter_flow`), żeby self-referencyjny parse-flow narastał przez
                 // `subflow_depth` zamiast resetować się do 0.
                 meta.flow_depth = ctx.flow_stack.len() as u8;
-                // RAG E1.0 — przeprowadź tożsamość addona-callera do flow.
+                // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
                 meta.addon_id = ctx.addon_id.clone();
                 meta.org_id = ctx.org_id.clone();
                 meta.nested_in_run = ctx.nested_in_run;
                 // Obraz strony wrzucony do BlobStore MUSI być skasowany po
-                // zakończeniu flow (także przy błędzie) — `put` ląduje w trwałym
+                // zakończeniu flow (także przy błędzie) - `put` ląduje w trwałym
                 // store (`CompositeBlobStore`), więc bez jawnego `delete` częste
                 // parse-as-flow zostawia osierocone obrazy do grubego GC.
                 let page_blob_ref = match &initial.payload {
@@ -3100,10 +3100,10 @@ impl ModelRuntimeExecutor {
     }
 
     // =========================================================================
-    // R3b.3 — TTS dispatch
+    // R3b.3 - TTS dispatch
     // =========================================================================
 
-    /// TTS dispatch — mirrors `execute_chat`/`execute_embeddings`. Resolves
+    /// TTS dispatch - mirrors `execute_chat`/`execute_embeddings`. Resolves
     /// the requested model with `ServiceSurface::Tts`, requires text input
     /// and audio output. Returns the audio bytes alongside the actual
     /// container/codec produced by the backend so the HTTP layer can set
@@ -3208,7 +3208,7 @@ impl ModelRuntimeExecutor {
     /// - `Local::Http(client)` → OpenAI-compatible POST `/v1/audio/speech`.
     /// - `Local::Quic(handle)` → `ModelRequest::Audio(TTS{...})`.
     /// - `MeshForward` → `TransportPendingCutover` (R3b.7).
-    /// - `Flow` → `Internal` — no surface for TTS-as-flow yet.
+    /// - `Flow` → `Internal` - no surface for TTS-as-flow yet.
     async fn dispatch_tts_blocking(
         &self,
         target: &ResolvedExecutionTarget,
@@ -3247,17 +3247,17 @@ impl ModelRuntimeExecutor {
                         }
                     }
                     // Codex R3b.3 H1: lookup by `engine_id` (manifest engine.id,
-                    // e.g. "apple-tts") — `model_name` like "zosia-pl" is the
+                    // e.g. "apple-tts") - `model_name` like "zosia-pl" is the
                     // voice preset and would miss the manager registration.
                     let engine_id_owned = engine_id.clone();
                     let model_name_owned = model_name.clone();
 
                     // Lazy-load + memory guard: dla unpinned embedded TTS zaladuj
                     // przez residency (evict innych rezydentnych + tracking +
-                    // idle-unload). Best-effort — przy bledzie self-heal blok
+                    // idle-unload). Best-effort - przy bledzie self-heal blok
                     // ponizej i tak zaladuje (zero regresji). Pinned / brak
                     // residency → no-op.
-                    // Bind clone do zmiennej PRZED await — inaczej temporary
+                    // Bind clone do zmiennej PRZED await - inaczej temporary
                     // guard parking_lot (`*mut`, !Send) zylby przez await
                     // (if-let temporary lifetime) i future przestawalby byc Send.
                     let tts_residency = self.model_residency.read().clone();
@@ -3295,7 +3295,7 @@ impl ModelRuntimeExecutor {
                     // Czysci tekst przed synteza: substytucja z `tts_cleaning_rules`
                     // (cache) + strip emoji/punktuacji. Robione TU (nie w
                     // node `tts_clean`) zeby kazda synteza TTS we flow czyscila
-                    // — niezaleznie czy flow ma osobny node tts_clean. Galaz
+                    // - niezaleznie czy flow ma osobny node tts_clean. Galaz
                     // tekstu (odpowiedz) idzie inna sciezka i NIE jest czyszczona.
                     let text = {
                         let raw = request.input.clone();
@@ -3329,7 +3329,7 @@ impl ModelRuntimeExecutor {
                             // Some embedded engines (apple-tts) honour
                             // per-voice presets through `speaker_id`; pre-R3b
                             // legacy passes 0 and lets the engine decide. We
-                            // mirror that — voice/preset selection by name
+                            // mirror that - voice/preset selection by name
                             // happens inside the engine via `engine_id`.
                             let _ = model_name_owned;
                             let out = guard.synthesize(
@@ -3471,7 +3471,7 @@ impl ModelRuntimeExecutor {
                     ctx.origin,
                     ctx.actor.clone(),
                 );
-                // RAG E1.0 — przeprowadź tożsamość addona-callera do flow.
+                // RAG E1.0 - przeprowadź tożsamość addona-callera do flow.
                 meta.addon_id = ctx.addon_id.clone();
                 meta.org_id = ctx.org_id.clone();
                 meta.nested_in_run = ctx.nested_in_run;
@@ -3486,11 +3486,11 @@ impl ModelRuntimeExecutor {
     }
 
     // =========================================================================
-    // R3b.5 — STT dispatch (thin delegate to SttRuntime)
+    // R3b.5 - STT dispatch (thin delegate to SttRuntime)
     // =========================================================================
 
     /// STT delegate. Resolver wybiera service po modelu (`build_stt_resolve_request`):
-    /// * `Local{service_id}` → `transcribe_for_service(service_id)` —
+    /// * `Local{service_id}` → `transcribe_for_service(service_id)` -
     ///   wybiera per-service backend (Http dla python-bundle wrapperow,
     ///   Local dla embedded whisper).
     /// * `MeshForward{node_id, service_id}` → forward STT request przez
@@ -3542,7 +3542,7 @@ impl ModelRuntimeExecutor {
                 let model = request.model.clone();
                 tracing::warn!(
                     requested_model = %model,
-                    "STT: model did not resolve to a catalog service — using a registered local STT service"
+                    "STT: model did not resolve to a catalog service - using a registered local STT service"
                 );
                 return runtime
                     .transcribe(request)
@@ -3613,7 +3613,7 @@ impl ModelRuntimeExecutor {
                 } => {
                     // Usługa "mesh" wskazująca na NASZ własny node (albo gdy mesh
                     // w ogóle nie jest podłączony = single-node lokalnie) jest de
-                    // facto lokalna — odpalamy ją przez service zamiast forwardować
+                    // facto lokalna - odpalamy ją przez service zamiast forwardować
                     // sam do siebie po mesh.
                     let is_local = match self.mesh_manager.read().clone() {
                         Some(m) => m.node_id() == node_id,
@@ -3718,7 +3718,7 @@ pub struct TtsExecutionResult {
 
 /// Pack `Vec<f32>` PCM samples (range -1.0..=1.0) into a WAV/PCM16 byte
 /// buffer with a 44-byte RIFF header. Used by embedded TTS engines whose
-/// output is normalised float — callers expecting raw bytes from the
+/// output is normalised float - callers expecting raw bytes from the
 /// `/v1/audio/speech` surface get a self-describing container.
 fn samples_to_wav_pcm16(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     let pcm16: Vec<i16> = samples
@@ -3875,7 +3875,7 @@ pub(crate) fn tts_request_to_initial_envelope(
 
 /// Konwertuje FlowExecutionOutcome (z TTS-as-flow) na `TtsExecutionResult`.
 /// Output flow musi mieć `payload = FlowValue::Audio { blob_ref, mime, .. }`;
-/// w przeciwnym wypadku zwracamy Internal — runtime check ostatniej deski
+/// w przeciwnym wypadku zwracamy Internal - runtime check ostatniej deski
 /// ratunku, bo R8 walidacja sama nie wymusza Audio-on-output (`output` adapter
 /// ma `input_port_type = Any`).
 pub(crate) async fn flow_outcome_to_tts_result(
@@ -3909,7 +3909,7 @@ fn tts_mime_to_format(mime: &str) -> Result<String, ExecutorError> {
         "audio/ogg" => "ogg",
         other => {
             return Err(ExecutorError::Internal(format!(
-                "tts flow output mime '{other}' nie ma mapowania format — \
+                "tts flow output mime '{other}' nie ma mapowania format - \
                  dodaj entry w tts_mime_to_format albo popraw flow"
             )));
         }
@@ -3929,7 +3929,7 @@ pub(crate) fn flow_outcome_to_embedding_response(
             .map_err(|e| ExecutorError::Internal(format!("{e}")))?;
     if response.data.len() != expected_count {
         return Err(ExecutorError::Internal(format!(
-            "flow returned {} embedding(s) for {} input(s) — cardinality mismatch",
+            "flow returned {} embedding(s) for {} input(s) - cardinality mismatch",
             response.data.len(),
             expected_count
         )));
@@ -3938,7 +3938,7 @@ pub(crate) fn flow_outcome_to_embedding_response(
 }
 
 /// Buduje `ModelRequest` (QUIC/mesh) z `RerankRequest`. Strip well-known
-/// router-side prefixu z modelu jak embeddings — silnik widzi gołą nazwę.
+/// router-side prefixu z modelu jak embeddings - silnik widzi gołą nazwę.
 fn rerank_model_request(request: &RerankRequest) -> tentaflow_protocol::ModelRequest {
     use tentaflow_protocol::*;
     let engine_model_name = request
@@ -3964,7 +3964,7 @@ fn rerank_model_request(request: &RerankRequest) -> tentaflow_protocol::ModelReq
 
 /// Embedded MLX reranker (jina-reranker-v3): liczy score'y in-process przez
 /// MLXBridge, zwraca posortowane malejąco (`top_n` honorowane). Poza feature
-/// `inference-mlx` embedded rerankera nie ma — błąd, żeby fallback chain szedł dalej.
+/// `inference-mlx` embedded rerankera nie ma - błąd, żeby fallback chain szedł dalej.
 /// In-process reranking: a llama.cpp cross-encoder GGUF registered for this
 /// engine, otherwise the MLX embedder slot on Apple.
 pub(crate) async fn embedded_rerank(
@@ -4053,7 +4053,7 @@ async fn llama_aux_embeddings(
 }
 
 /// Mapuje `ModelResult` (QUIC/mesh) na `RerankResponse`. Wynik z silnika niesie
-/// `index`/`relevance_score` — `document` ignorujemy (adapter ma własne teksty).
+/// `index`/`relevance_score` - `document` ignorujemy (adapter ma własne teksty).
 fn rerank_result_to_response(
     result: tentaflow_protocol::ModelResult,
 ) -> Result<RerankResponse, ExecutorError> {
@@ -4079,7 +4079,7 @@ fn rerank_result_to_response(
     }
 }
 
-/// PARTIA 0 — buduje `ModelRequest` (QUIC/mesh) z `DocumentInferRequest`.
+/// PARTIA 0 - buduje `ModelRequest` (QUIC/mesh) z `DocumentInferRequest`.
 /// Obraz leci binarnie w `image_bytes` (serde_bytes → CBOR byte-string).
 fn document_infer_model_request(
     request: &DocumentInferRequest,
@@ -4099,7 +4099,7 @@ fn document_infer_model_request(
     }
 }
 
-/// PARTIA 0 — mapuje `ModelResult` (QUIC/mesh) na `DocumentInferResponse`.
+/// PARTIA 0 - mapuje `ModelResult` (QUIC/mesh) na `DocumentInferResponse`.
 fn document_infer_result_to_response(
     result: tentaflow_protocol::ModelResult,
 ) -> Result<DocumentInferResponse, ExecutorError> {
@@ -4116,13 +4116,13 @@ fn document_infer_result_to_response(
     }
 }
 
-/// FAZA 2 — krawędź wejścia detektora RF-DETR (stretch-resize 560×560). Klatki
+/// FAZA 2 - krawędź wejścia detektora RF-DETR (stretch-resize 560×560). Klatki
 /// `Detect` większe niż ta krawędź są zmniejszane przed wysyłką przez mesh:
 /// detektor i tak przeskalowuje wejście, a batch 8 klatek 560×560 RGB24
 /// (~7.5 MB) mieści się w limicie ramki CBOR (16 MiB).
 const MESH_DETECT_EDGE: u32 = 560;
 
-/// FAZA 2 — kopiuje lokalną klatkę (`Arc`, zero-copy) do klatki drutu (`Vec`).
+/// FAZA 2 - kopiuje lokalną klatkę (`Arc`, zero-copy) do klatki drutu (`Vec`).
 fn camera_cv_frame_to_wire(frame: &CvFrameLocal) -> tentaflow_protocol::CvFrame {
     tentaflow_protocol::CvFrame {
         data: frame.data.to_vec(),
@@ -4132,7 +4132,7 @@ fn camera_cv_frame_to_wire(frame: &CvFrameLocal) -> tentaflow_protocol::CvFrame 
     }
 }
 
-/// FAZA 2 — klatka `Detect` na drut: większa niż [`MESH_DETECT_EDGE`] jest
+/// FAZA 2 - klatka `Detect` na drut: większa niż [`MESH_DETECT_EDGE`] jest
 /// najpierw zmniejszana (bilinear) do 560×560, mniejsza leci bez zmian.
 fn camera_cv_detect_frame_to_wire(
     frame: &CvFrameLocal,
@@ -4156,7 +4156,7 @@ fn camera_cv_detect_frame_to_wire(
     })
 }
 
-/// FAZA 2 — buduje `ModelRequest` (mesh) z lokalnej operacji CV. Tu następuje
+/// FAZA 2 - buduje `ModelRequest` (mesh) z lokalnej operacji CV. Tu następuje
 /// jedyne kopiowanie pikseli (`Arc` → `Vec`, serde_bytes → CBOR byte-string)
 /// oraz downscale klatek `Detect` do krawędzi detektora.
 fn camera_cv_model_request(
@@ -4192,7 +4192,7 @@ fn camera_cv_model_request(
     })
 }
 
-/// FAZA 2 — mapuje `ModelResult` (mesh) na wynik camera-cv.
+/// FAZA 2 - mapuje `ModelResult` (mesh) na wynik camera-cv.
 fn camera_cv_result_from_model(
     result: tentaflow_protocol::ModelResult,
 ) -> Result<tentaflow_protocol::CameraCvResult, ExecutorError> {
@@ -4210,7 +4210,7 @@ fn camera_cv_result_from_model(
 }
 
 /// Buduje seed envelope + meta dla rerank-as-flow path. Query na payload (Text),
-/// dokumenty + model + top_n w meta — flow-owy adapter rerankera czyta je stamtąd.
+/// dokumenty + model + top_n w meta - flow-owy adapter rerankera czyta je stamtąd.
 pub(crate) fn rerank_request_to_initial_envelope(
     request: &RerankRequest,
     user: Option<crate::auth::acl::UserContext>,
@@ -4252,7 +4252,7 @@ pub(crate) fn rerank_request_to_initial_envelope(
 }
 
 /// Konwertuje FlowExecutionOutcome (rerank-as-flow) na `RerankResponse`. Flow
-/// output to `Json{ranked:[{id,score,text}]}` — `id` (string) mapujemy z
+/// output to `Json{ranked:[{id,score,text}]}` - `id` (string) mapujemy z
 /// powrotem na oryginalny `index` przez parsowanie pozycji.
 pub(crate) fn flow_outcome_to_rerank_response(
     outcome: crate::flow_engine::envelope::FlowExecutionOutcome,
@@ -4287,8 +4287,8 @@ pub(crate) fn flow_outcome_to_rerank_response(
     Ok(RerankResponse { results })
 }
 
-/// RAG E1.2 — buduje seed envelope + meta dla document-parse-as-flow path.
-/// Obraz (binarny, potencjalnie duży) ląduje w BlobStore jak audio w STT —
+/// RAG E1.2 - buduje seed envelope + meta dla document-parse-as-flow path.
+/// Obraz (binarny, potencjalnie duży) ląduje w BlobStore jak audio w STT -
 /// payload nosi sentinel `FlowValue::Image{blob_ref}`, adapter parsera pobiera
 /// bajty z `ctx.blobs.get(&blob_ref)`. Nazwa modelu ląduje w `envelope.meta`.
 pub(crate) async fn document_request_to_initial_envelope(
@@ -4328,13 +4328,13 @@ pub(crate) async fn document_request_to_initial_envelope(
     Ok((env, meta))
 }
 
-/// RAG Partia 3 — buduje seed envelope + meta dla ingest-as-flow path. Dokument
+/// RAG Partia 3 - buduje seed envelope + meta dla ingest-as-flow path. Dokument
 /// (binarny, potencjalnie duży) ląduje w BlobStore jak obraz w parse/audio w STT:
 /// payload nosi sentinel `FlowValue::Image{blob_ref}` dla obrazów albo
 /// `FlowValue::Other{blob_ref}` dla generycznych plików (PDF/xlsx/docx), a węzeł
 /// parsera flow pobiera bajty z `ctx.blobs.get(&blob_ref)`. Nazwa flow ląduje w
 /// `parse_model`/`ingest_model`; `options` (collection_id, graph toggle, params)
-/// wsiąka do `envelope.meta` — to JEDYNE miejsce wstrzyknięcia opcji ingestu do
+/// wsiąka do `envelope.meta` - to JEDYNE miejsce wstrzyknięcia opcji ingestu do
 /// core'owego flow. Wzór: `document_request_to_initial_envelope`.
 pub(crate) async fn ingest_request_to_initial_envelope(
     request: &IngestRequest,
@@ -4373,7 +4373,7 @@ pub(crate) async fn ingest_request_to_initial_envelope(
         serde_json::Value::String(request.model.clone()),
     );
     // Opcje ingestu z addona (collection_id, graph_enabled, chunking) wstrzyknięte
-    // do flow.meta pod kluczami źródłowymi — węzły flow czytają je przez fallback
+    // do flow.meta pod kluczami źródłowymi - węzły flow czytają je przez fallback
     // `node.config -> envelope.meta`, jak parametry seedów query.
     for (key, value) in &request.options {
         env.meta.insert(key.clone(), value.clone());
@@ -4395,8 +4395,8 @@ pub(crate) async fn ingest_request_to_initial_envelope(
     Ok((env, meta))
 }
 
-/// RAG Partia 3 — konwertuje `FlowExecutionOutcome` (ingest-as-flow) na
-/// `IngestResponse`. Flow output to `Json{markdown, chunks, page_count}` — węzeł
+/// RAG Partia 3 - konwertuje `FlowExecutionOutcome` (ingest-as-flow) na
+/// `IngestResponse`. Flow output to `Json{markdown, chunks, page_count}` - węzeł
 /// store ingestu raportuje markdown rekonstrukcji + liczbę zapisanych chunków.
 /// Brakujące `chunks`/`page_count` dekoduje do 0/1 (tolerancja kształtu).
 pub(crate) fn flow_outcome_to_ingest_response(
@@ -4435,7 +4435,7 @@ pub(crate) fn flow_outcome_to_ingest_response(
     // Teksty chunków NIE wracają przez ABI: duży dokument przekroczyłby cap 8 MiB
     // (PayloadTooLarge) i addon oznaczyłby ingest jako failed mimo zapisanych
     // wektorów (niespójność). Addon czyta teksty chunków z przestrzeni wektorowej
-    // `passages` po `doc_id` (to samo źródło prawdy co cleanup/delete) — graf nie
+    // `passages` po `doc_id` (to samo źródło prawdy co cleanup/delete) - graf nie
     // potrzebuje ich z odpowiedzi.
     Ok(IngestResponse {
         markdown,
@@ -4444,8 +4444,8 @@ pub(crate) fn flow_outcome_to_ingest_response(
     })
 }
 
-/// RAG E1.2 — konwertuje `FlowExecutionOutcome` (parse-as-flow) na
-/// `DocumentParseResponse`. Flow output to `Json{markdown, blocks:[{...}]}` —
+/// RAG E1.2 - konwertuje `FlowExecutionOutcome` (parse-as-flow) na
+/// `DocumentParseResponse`. Flow output to `Json{markdown, blocks:[{...}]}` -
 /// czytamy markdown i bloki tak jak z serwisu HTTP. Brakujące `confidence`
 /// dekoduje się do `None`, brakujące `page` do 0.
 pub(crate) fn flow_outcome_to_document_response(
@@ -4476,7 +4476,7 @@ pub(crate) fn flow_outcome_to_document_response(
 /// Wspólny parser bloków z `serde_json` (używany przez ścieżkę HTTP serwisu i
 /// flow-target). Blok bez wymaganych pól (`class`/`text` jako string), ze złym
 /// `bbox` (musi być tablicą dokładnie 4 liczb) lub z `page` poza zakresem u32
-/// jest POMIJANY — nie wchodzi do wyniku jako pusty/uszkodzony wpis. Tolerancja
+/// jest POMIJANY - nie wchodzi do wyniku jako pusty/uszkodzony wpis. Tolerancja
 /// per-blok: jeden zły blok nie wywala całej odpowiedzi.
 pub(crate) fn parse_blocks_json(blocks: Option<&serde_json::Value>) -> Vec<DocBlock> {
     let Some(arr) = blocks.and_then(|b| b.as_array()) else {
@@ -4485,14 +4485,14 @@ pub(crate) fn parse_blocks_json(blocks: Option<&serde_json::Value>) -> Vec<DocBl
     let mut out = Vec::with_capacity(arr.len());
     for entry in arr {
         // Pola wymagane: `class` i `text` MUSZĄ być stringami. Brak/zły typ →
-        // pomiń cały blok (nie wpychaj pustego — to cicha korupcja wyniku).
+        // pomiń cały blok (nie wpychaj pustego - to cicha korupcja wyniku).
         let Some(class) = entry.get("class").and_then(|v| v.as_str()) else {
             continue;
         };
         let Some(text) = entry.get("text").and_then(|v| v.as_str()) else {
             continue;
         };
-        // `bbox` musi być tablicą DOKŁADNIE 4 liczb — inaczej pomiń blok
+        // `bbox` musi być tablicą DOKŁADNIE 4 liczb - inaczej pomiń blok
         // zamiast zerować/ucinać współrzędne.
         let Some(bbox_arr) = entry.get("bbox").and_then(|v| v.as_array()) else {
             continue;
@@ -4544,7 +4544,7 @@ pub(crate) fn parse_blocks_json(blocks: Option<&serde_json::Value>) -> Vec<DocBl
 /// Stage 3d-0b-4: buduje seed envelope + meta dla STT-as-flow path.
 /// Audio bytes lądują w BlobStore (sentinel BlobRef zostaje na payload),
 /// adapter STT pobiera bytes z `ctx.blobs.get(&blob_ref)` w execute().
-/// Pola `language` / `prompt` / `temperature` lądują w `envelope.meta` —
+/// Pola `language` / `prompt` / `temperature` lądują w `envelope.meta` -
 /// adapter może je czytać z fallback `node.config -> envelope.meta`.
 pub(crate) async fn stt_request_to_initial_envelope(
     request: &TranscriptionRequest,
@@ -4625,7 +4625,7 @@ fn mime_for_filename(filename: &str) -> String {
 
 /// Stage 3d-0b-4: konwertuje FlowExecutionOutcome na TranscriptionResponse.
 /// STT flow output to FlowValue::Text (transcript) z verbose polami w
-/// envelope.meta (segments / duration / speakers / detected_language) —
+/// envelope.meta (segments / duration / speakers / detected_language) -
 /// SttNodeAdapter zapisuje je gdy backend zwrócił verbose_json.
 pub(crate) fn flow_outcome_to_stt_response(
     outcome: crate::flow_engine::envelope::FlowExecutionOutcome,
@@ -4672,7 +4672,7 @@ pub(crate) fn flow_outcome_to_stt_response(
 
 /// Etap 3a: extract token usage z `ModelMetrics.detailed` gdy backend dostarczył
 /// `DetailedMetrics::Completion`. Inny wariant (np. Embeddings dla embeddings
-/// stream'a) lub brak `final_metrics` zwraca `None` — chunk wtedy bez `usage`,
+/// stream'a) lub brak `final_metrics` zwraca `None` - chunk wtedy bez `usage`,
 /// klient z `include_usage=true` widzi brak (warn'em wpisany w
 /// `apply_include_usage_split`).
 /// Pomiar perf dla strumieni z ZEWNĘTRZNYCH serwisów (Docker vLLM/sglang,
@@ -4681,15 +4681,15 @@ pub(crate) fn flow_outcome_to_stt_response(
 /// wewnętrznego czasu prefill, więc liczymy UCZCIWE wartości obserwowane po
 /// stronie klienta:
 ///   - TTFT = zegar ścienny od dispatchu do PIERWSZEGO tokena z treścią. Dla
-///     zdalnego serwisu to realna latencja (zawiera sieć + kolejkę serwera) — nie
+///     zdalnego serwisu to realna latencja (zawiera sieć + kolejkę serwera) - nie
 ///     zmyślamy wewnętrznego czasu prefill.
 ///   - decode tok/s = REALNE `completion_tokens` (z usage) / okno pierwszy→ostatni
 ///     token treści.
-///   - prefill tok/s = REALNE `prompt_tokens` (z usage) / TTFT — uczciwe
+///   - prefill tok/s = REALNE `prompt_tokens` (z usage) / TTFT - uczciwe
 ///     przybliżenie przepustowości prefill: tokeny promptu przetworzone w oknie do
 ///     pierwszego tokena.
 /// Gdy backend NIE zwraca realnych liczników w usage, NIE fabrykujemy ich z
-/// długości tekstu — pomijamy tok/s (0.0 → UI pokazuje brak zamiast bzdury).
+/// długości tekstu - pomijamy tok/s (0.0 → UI pokazuje brak zamiast bzdury).
 /// Perf doklejany jest do FINALNEGO chunku (tego, który niesie usage), żeby
 /// przeszedł istniejącą ścieżką (LlmStreamChunk.perf → FlowExecutionOutcome.perf
 /// → ChatStreamEnd).
@@ -4699,7 +4699,7 @@ struct ExternalPerfStream {
 
 impl ExternalPerfStream {
     /// `start` to znacznik DISPATCHU (sprzed wysłania requestu HTTP/QUIC), nie
-    /// moment spawnu tego wrappera — inaczej TTFT/total gubiłyby czas wysłania
+    /// moment spawnu tego wrappera - inaczej TTFT/total gubiłyby czas wysłania
     /// nagłówków i odbioru odpowiedzi serwera. Klient mierzy realną latencję.
     fn new(
         mut inner: ExecutorChunkStream,
@@ -4729,7 +4729,7 @@ impl ExternalPerfStream {
             loop {
                 tokio::select! {
                     // Anti-hang: gdy konsument porzuci `rx`, kończymy nawet jeśli
-                    // upstream (vLLM) stalluje — zwalniamy strumień HTTP/QUIC, nie
+                    // upstream (vLLM) stalluje - zwalniamy strumień HTTP/QUIC, nie
                     // wisimy w nieskończoność na `inner.next()`.
                     _ = tx.closed() => break,
                     item = inner.next() => {
@@ -4738,7 +4738,7 @@ impl ExternalPerfStream {
                                 // Reasoning tokens ARE decode work (GPU/energy), so
                                 // reasoning models (ds4, deepseek) that stream
                                 // `reasoning_content` before any visible `content` must
-                                // still mark TTFT / count as output — otherwise
+                                // still mark TTFT / count as output - otherwise
                                 // first_token_at never fires and decode_tps degenerates
                                 // to 0 for an entire chain-of-thought.
                                 let has_content = chunk.choices.iter().any(|c| {
@@ -4759,7 +4759,7 @@ impl ExternalPerfStream {
                                     last_token_at = Some(now);
                                 }
                                 // Finalny chunk to ten, który niesie usage (vLLM/sglang
-                                // usage-tail albo QUIC Done z final_metrics) — wtedy
+                                // usage-tail albo QUIC Done z final_metrics) - wtedy
                                 // doklejamy perf.
                                 if chunk.usage.is_some() {
                                     // An embedded engine measures its own perf and sends
@@ -4772,7 +4772,7 @@ impl ExternalPerfStream {
                                             chunk.usage.as_ref(),
                                         ));
                                     }
-                                    // Finalny chunk niesie usage + perf — jedyny punkt
+                                    // Finalny chunk niesie usage + perf - jedyny punkt
                                     // streamu gdzie oba wspolistnieja, wiec tu (raz)
                                     // stemplujemy metryke modelu.
                                     if !recorded {
@@ -4803,8 +4803,8 @@ impl ExternalPerfStream {
                     }
                 }
             }
-            // No usage chunk arrived. A clean EOF is still a success — the backend
-            // just never reported tokens — so it goes into `usage_missing_count`
+            // No usage chunk arrived. A clean EOF is still a success - the backend
+            // just never reported tokens - so it goes into `usage_missing_count`
             // rather than silently costing 0. An upstream error or a consumer drop
             // (`tx.closed()`) stays an error row so the error rate keeps catching
             // abandoned/broken streams. `recorded` keeps this exact-once.
@@ -4829,7 +4829,7 @@ impl ExternalPerfStream {
 
 /// Buduje GenPerf z realnych liczników usage + zegara ściennego klienta.
 /// Każda metryka jest albo realna/uczciwie przybliżona, albo pominięta (0.0)
-/// gdy brak danych — żadnych fabrykowanych estymat. Timestampy są stemplowane
+/// gdy brak danych - żadnych fabrykowanych estymat. Timestampy są stemplowane
 /// w tasku drenującym (przybycie chunku z serwisu), więc decode tok/s mierzy
 /// tempo generacji vLLM, nie tempo konsumpcji przeglądarki.
 fn build_external_perf(
@@ -4851,7 +4851,7 @@ fn build_external_perf(
 
     // decode tok/s = (completion_tokens-1) / okno (pierwszy→ostatni token).
     // Dla N tokenów jest N-1 interwałów między pierwszym a ostatnim, zgodnie z
-    // kontraktem GenPerf i local.rs (przy 1 tokenie decode_tps=0 — brak okna).
+    // kontraktem GenPerf i local.rs (przy 1 tokenie decode_tps=0 - brak okna).
     let decode_tps = match (first_token_at, last_token_at) {
         (Some(first), Some(last)) if completion_tokens > 0 => {
             let secs = last.duration_since(first).as_secs_f32();
@@ -4916,14 +4916,14 @@ fn extract_completion_usage(
 
 /// Jeden wspolny punkt liczenia fallbacku aliasu. `attempts` to numer proby,
 /// na ktorej dispatch sie powiodl (1 = primary). Gdy > 1, primary realnie padl
-/// i request zszedl na kandydata o pozycji `attempts - 1` — logujemy `warn!`
+/// i request zszedl na kandydata o pozycji `attempts - 1` - logujemy `warn!`
 /// tu, zeby /v1, flow i addon (wszystkie idace przez ten executor) raportowaly
 /// fallback przez ten sam mechanizm (anti-cicha-degradacja).
 ///
 /// `requested_is_alias` (tania flaga z resolvera, bez zapytania DB w petli)
 /// bramkuje metryke `alias_fallback_total{alias}`: liczymy ja WYLACZNIE gdy
 /// `requested_model` to faktyczny alias. Zwykly model z wieloma instancjami
-/// tez failuje miedzy kandydatami, ale jego nazwa nie jest aliasem — liczenie
+/// tez failuje miedzy kandydatami, ale jego nazwa nie jest aliasem - liczenie
 /// go pod etykieta aliasowa zaszumialoby metryke. Nie-aliasowy fallback nadal
 /// dostaje `warn!` (widocznosc degradacji), tylko bez inkrementu metryki.
 fn note_fallback(
@@ -4941,7 +4941,7 @@ fn note_fallback(
             is_alias = requested_is_alias,
             chain_position = attempts - 1,
             target_kind = target_tag,
-            "primary niedostepny — zszedlem na fallback"
+            "primary niedostepny - zszedlem na fallback"
         );
     }
 }
@@ -4962,7 +4962,7 @@ use crate::db::repository::MODEL_METRICS_HISTOGRAM_VERSION;
 /// Znormalizowane wejscie jednego zapisu metryk modelu. Grupuje wymiary +
 /// liczniki w jeden argument, zeby `bump_model_metric_row` nie mial dziesiatek
 /// parametrow (clippy `too_many_arguments`). Wszystkie pola sa juz policzone
-/// przez callera — ta warstwa tylko mapuje na struktury repozytorium.
+/// przez callera - ta warstwa tylko mapuje na struktury repozytorium.
 struct ModelMetricInput<'a> {
     node_id: &'a str,
     org_id: &'a str,
@@ -4979,11 +4979,11 @@ struct ModelMetricInput<'a> {
     total_tokens: i64,
     embedding_tokens: i64,
     e2e_latency_ms: i64,
-    /// Proba do histogramu TTFT — `Some` tylko dla realnego pomiaru (>0).
+    /// Proba do histogramu TTFT - `Some` tylko dla realnego pomiaru (>0).
     ttft_sample: Option<i64>,
-    /// Proba do histogramu decode tok/s — `Some` tylko dla realnego pomiaru (>0).
+    /// Proba do histogramu decode tok/s - `Some` tylko dla realnego pomiaru (>0).
     decode_tps_sample: Option<f64>,
-    /// Proba do histogramu e2e — `Some` tylko dla realnego pomiaru (>0).
+    /// Proba do histogramu e2e - `Some` tylko dla realnego pomiaru (>0).
     e2e_sample: Option<i64>,
     is_error: bool,
     /// Success recorded without backend `usage` (token counts unknown).
@@ -4991,16 +4991,16 @@ struct ModelMetricInput<'a> {
 }
 
 /// Jeden punkt zapisu do `model_metrics_rollup`. Zapis idzie przez
-/// `metrics_worker` (osobny watek tla + akumulator batchowy) — na hot-path
+/// `metrics_worker` (osobny watek tla + akumulator batchowy) - na hot-path
 /// zostaje tylko budowa owned wymiarow i oddanie bumpu przez non-blocking
 /// kanal, bez pisarza SQLite. Gdy worker nie jest zainicjowany (testy /
 /// bootstrap), bump wykonuje sie inline synchronicznie. Metryki nie moga
-/// wywrocic requestu — blad zapisu jest tylko logowany (`warn`). `hour_bucket`
+/// wywrocic requestu - blad zapisu jest tylko logowany (`warn`). `hour_bucket`
 /// liczony tutaj (RFC3339 przyciety do godziny), zeby kazdy caller mial
 /// identyczny format.
 fn bump_model_metric_row(db: &crate::db::DbPool, input: &ModelMetricInput<'_>) {
     use crate::services::runtime::metrics_worker::{ModelMetricsDimsOwned, RollupBump};
-    // Wymiary z `&str` do owned `String` — bump musi byc `'static`, bo moze
+    // Wymiary z `&str` do owned `String` - bump musi byc `'static`, bo moze
     // trafic na watek tla.
     let dims = ModelMetricsDimsOwned {
         node_id: input.node_id.to_string(),
@@ -5059,7 +5059,7 @@ fn bump_model_metric_row(db: &crate::db::DbPool, input: &ModelMetricInput<'_>) {
 /// Lekki uchwyt do zapisu metryk ze strumienia. `ExternalPerfStream` drenuje
 /// chunki w osobnym tasku (bez `ctx`/`target`), wiec wymiary klonujemy do prostych
 /// `String` przy budowie streamu i stemplujemy metryke na finalnym chunku (tym,
-/// ktory niesie `usage` + doklejony `perf`). Modalnosc zawsze `chat` — to jedyna
+/// ktory niesie `usage` + doklejony `perf`). Modalnosc zawsze `chat` - to jedyna
 /// sciezka streamujaca przez ten wrapper.
 #[derive(Clone)]
 struct StreamMetricsRecorder {
@@ -5112,7 +5112,7 @@ impl StreamMetricsRecorder {
             backend = %self.backend,
             model_id = %self.model_id,
             modality = "chat",
-            "stream ended without usage — request recorded without token counts (cost incomplete)"
+            "stream ended without usage - request recorded without token counts (cost incomplete)"
         );
         let e2e_ms = perf.total_ms as i64;
         bump_model_metric_row(
@@ -5142,7 +5142,7 @@ impl StreamMetricsRecorder {
 
     /// Wiersz BLEDU dla strumienia, ktory zakonczyl sie bez finalnego chunku
     /// usage przez upstream error albo drop konsumenta (`tx.closed()`). Bez
-    /// tokenow/perf — liczy sie wylacznie do error-rate. Rozroznienie "drop
+    /// tokenow/perf - liczy sie wylacznie do error-rate. Rozroznienie "drop
     /// konsumenta" vs "blad backendu" jest tu niepewne, wiec oba traktujemy
     /// jako error (lepsze niz gubienie porzuconych strumieni).
     fn record_error(&self) {
@@ -5196,7 +5196,7 @@ mod provenance_tests {
     use crate::auth::actor::ActorKind;
     use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
 
-    /// §2.5 — the shared `/v1` + addon envelope builders must NOT guess where a
+    /// §2.5 - the shared `/v1` + addon envelope builders must NOT guess where a
     /// request came from; they stamp exactly what the entry point handed them.
     #[test]
     fn embeddings_entry_stamps_the_caller_provenance() {
@@ -5219,7 +5219,7 @@ mod provenance_tests {
         assert_eq!(meta.actor_user_id.as_deref(), Some("u-1"));
     }
 
-    /// The SAME builder, reached from an addon host function, reports `addon` —
+    /// The SAME builder, reached from an addon host function, reports `addon` -
     /// which is the reason the two parameters exist instead of a default.
     #[test]
     fn rerank_entry_from_an_addon_stamps_addon_provenance() {
@@ -5278,7 +5278,7 @@ mod provenance_tests {
             "graph_home must never travel in envelope.meta: {:?}",
             env.meta.get("graph_home")
         );
-        // The toggle, by contrast, IS a meta key — it is a behaviour switch, not
+        // The toggle, by contrast, IS a meta key - it is a behaviour switch, not
         // a filesystem decision, so a node is allowed to read it from there.
         assert_eq!(
             env.meta.get("graph_enabled"),
@@ -5323,7 +5323,7 @@ mod tests {
     use std::time::Duration;
 
     /// Chunk 2: `bump_model_metric_row` mapuje `ModelMetricInput` na wiersz
-    /// `model_metrics_rollup` — sprawdzamy wymiary (model/backend/service_key),
+    /// `model_metrics_rollup` - sprawdzamy wymiary (model/backend/service_key),
     /// liczniki (sukces vs `is_error`), `embedding_tokens` dla modalnosci
     /// embedding oraz bramkowanie histogramow (perf `None` → zero probek).
     #[test]
@@ -5413,7 +5413,7 @@ mod tests {
         assert_eq!(row.error_count, 1);
 
         // Embedding: `embedding_tokens` == total_tokens dla modalnosci embedding
-        // (osobny kubelek — inny modality/model → nowy wiersz).
+        // (osobny kubelek - inny modality/model → nowy wiersz).
         bump_model_metric_row(
             &pool,
             &ModelMetricInput {
@@ -5500,13 +5500,13 @@ mod tests {
     #[test]
     fn fallback_chain_abort_classification_is_stable() {
         assert!(ExecutorError::FlowDispatcherUnavailable.aborts_fallback_chain());
-        // Codex R3b.1 round 2 M1: TransportPendingCutover does NOT abort —
+        // Codex R3b.1 round 2 M1: TransportPendingCutover does NOT abort -
         // we keep iterating later candidates (HTTP/Local may save the
         // request). The cutover error is preserved separately by the
         // dispatch loop and surfaced only if every other candidate fails.
         assert!(!ExecutorError::TransportPendingCutover("x").aborts_fallback_chain());
         // Codex R3b.5+6 H1: SttBackend errors must NOT trigger legacy
-        // fallback — that would re-dispatch the same expensive request.
+        // fallback - that would re-dispatch the same expensive request.
         assert!(ExecutorError::SttBackend("x".into()).aborts_fallback_chain());
         // Codex R3b.5+6 M2: SttRuntimeUnavailable is the **only** STT
         // failure where the caller may try the legacy path.
@@ -5743,7 +5743,7 @@ mod tests {
         let alias = "note-fallback-alias-test";
         let plain = "note-fallback-plain-model-test";
 
-        // Primary trafiony — zaden fallback, zero inkrementu nawet dla aliasu.
+        // Primary trafiony - zaden fallback, zero inkrementu nawet dla aliasu.
         note_fallback(alias, true, 1, "embedded");
         assert_eq!(alias_fallback_count(alias), 0);
 
@@ -5752,7 +5752,7 @@ mod tests {
         assert_eq!(alias_fallback_count(alias), 1);
 
         // Nie-aliasowy fallback (zwykly model z wieloma kandydatami) NIE
-        // inkrementuje metryki aliasowej — etykieta zostaje czysta.
+        // inkrementuje metryki aliasowej - etykieta zostaje czysta.
         note_fallback(plain, false, 2, "http");
         note_fallback(plain, false, 3, "embedded");
         assert_eq!(alias_fallback_count(plain), 0);
@@ -5837,7 +5837,7 @@ mod tests {
     /// z serwisu (eager-drain task), więc decode_tps odzwierciedla tempo generacji
     /// silnika, NIE tempo z jakim leniwy konsument (przeglądarka renderująca
     /// markdown) odczytuje strumień. Symulujemy serwis emitujący ~200 tok/s i
-    /// konsumenta odczytującego ~40 tok/s — decode_tps MUSI być bliskie tempu
+    /// konsumenta odczytującego ~40 tok/s - decode_tps MUSI być bliskie tempu
     /// emisji. Gdyby okno dekodowania szło w tempie poll konsumenta (stary, zły
     /// kod), decode_tps wyszłoby ~40. Multi-thread runtime jest KLUCZOWY: bez
     /// równoległości eager-drain task nie biegłby naprawdę obok wolnego konsumenta.
@@ -5896,7 +5896,7 @@ mod tests {
 
         let mut stream = ExternalPerfStream::new(inner, Instant::now(), None);
 
-        // Wolny konsument: 25ms na token (≈40 tok/s) — gdyby pomiar szedł w jego
+        // Wolny konsument: 25ms na token (≈40 tok/s) - gdyby pomiar szedł w jego
         // tempie, decode_tps spadłoby ~5x poniżej realnego tempa silnika.
         let mut captured_perf = None;
         while let Some(item) = stream.next().await {
@@ -5969,7 +5969,7 @@ mod tests {
 
     /// Embedded branch routes through `LocalInferenceHandler::handle_embeddings`
     /// (Codex R3b.1 fix #2). Without a loaded model the handler bails with a
-    /// "no model loaded" error — surfaced as `ExecutorError::Internal`. We
+    /// "no model loaded" error - surfaced as `ExecutorError::Internal`. We
     /// don't assert the message text (handler comment is Polish, may change),
     /// only the typed variant.
     #[tokio::test]
@@ -6144,7 +6144,7 @@ mod tests {
         assert_eq!(resp.data.len(), 2);
     }
 
-    /// Cardinality mismatch (1 wektor dla 3 inputów) zwraca Internal — silent
+    /// Cardinality mismatch (1 wektor dla 3 inputów) zwraca Internal - silent
     /// collapse byłby ukrytym misconfigiem flow.
     #[test]
     fn flow_outcome_cardinality_mismatch_returns_internal() {
@@ -6239,7 +6239,7 @@ mod tests {
     }
 
     /// `execute_rerank` for an unknown model surfaces the resolver error rather
-    /// than panicking — the empty catalog of `dummy_executor` has no rerank
+    /// than panicking - the empty catalog of `dummy_executor` has no rerank
     /// service, so resolution fails cleanly.
     #[tokio::test]
     async fn execute_rerank_unknown_model_surfaces_resolve_error() {
@@ -6484,7 +6484,7 @@ mod tests {
         assert!(matches!(err, ExecutorError::Internal(_)));
     }
 
-    /// `execute_camera_cv` dla nieznanego modelu surface'uje błąd resolvera —
+    /// `execute_camera_cv` dla nieznanego modelu surface'uje błąd resolvera -
     /// pusty katalog `dummy_executor` nie ma serwisu camera-cv.
     #[tokio::test]
     async fn execute_camera_cv_unknown_model_surfaces_resolve_error() {
@@ -6557,7 +6557,7 @@ mod tests {
         assert!(matches!(mode, tentaflow_protocol::CvOcrMode::Adr));
     }
 
-    /// RAG E1.4 — buduje `DocumentParseRequest` z realnym, minimalnym PDF
+    /// RAG E1.4 - buduje `DocumentParseRequest` z realnym, minimalnym PDF
     /// (jedna strona A4) i mime `application/pdf`.
     fn make_pdf_request(model: &str) -> DocumentParseRequest {
         let pdf = crate::services::document::rasterize::minimal_pdf(1);
@@ -6569,10 +6569,10 @@ mod tests {
         }
     }
 
-    /// RAG E1.4 — z feature `pdf` mime `application/pdf` wchodzi w ścieżkę
+    /// RAG E1.4 - z feature `pdf` mime `application/pdf` wchodzi w ścieżkę
     /// rasteryzacji (`execute_documents_pdf`): PDF jest renderowany do obrazów,
     /// a parse per-strona idzie przez resolver. Na pustym katalogu pierwsza
-    /// strona surface'uje `Resolve` (brak serwisu documents) — to dowód, że
+    /// strona surface'uje `Resolve` (brak serwisu documents) - to dowód, że
     /// rasteryzacja się powiodła (gdyby pdfium padł, dostalibyśmy `Internal`).
     #[tokio::test]
     async fn execute_documents_pdf_rasterizes_then_resolves_per_page() {
@@ -6600,7 +6600,7 @@ mod tests {
     }
 
     /// `execute_documents` dla aliasu `rag-parse` na pustym katalogu surface'uje
-    /// błąd resolvera (brak serwisu documents), nie panikuje — to ten sam
+    /// błąd resolvera (brak serwisu documents), nie panikuje - to ten sam
     /// failover-aware resolve co rerank `rag-reranker`.
     #[tokio::test]
     async fn execute_documents_unknown_alias_surfaces_resolve_error() {
@@ -6656,7 +6656,7 @@ mod tests {
     }
 
     /// `parse_blocks_json` POMIJA złe bloki (brak `class`/`text`, `bbox` ≠ 4
-    /// liczby, `page` poza u32), a dobre zostawia — walidacja-i-pomiń zamiast
+    /// liczby, `page` poza u32), a dobre zostawia - walidacja-i-pomiń zamiast
     /// cichej korupcji (puste pola / zerowany bbox / zawinięty page).
     #[test]
     fn parse_blocks_json_skips_malformed_keeps_valid() {
@@ -6792,7 +6792,7 @@ mod tests {
     }
 
     /// NaN / Inf in embedding payload break downstream cosine similarity
-    /// silently — reject at parse time so the operator sees a clear error.
+    /// silently - reject at parse time so the operator sees a clear error.
     #[test]
     fn flow_outcome_rejects_non_numeric_batch_entries() {
         let request = make_request("any");

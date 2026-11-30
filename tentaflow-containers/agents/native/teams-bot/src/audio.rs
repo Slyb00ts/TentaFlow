@@ -16,11 +16,11 @@ use tokio_tungstenite::tungstenite::Message;
 
 /// Domyslny port mostu WebSocket. Docker uzywa 9999 (1 sesja per kontener,
 /// brak kolizji). Native uruchamia wiele sesji w tym samym network namespace,
-/// wiec port jest dynamiczny — `MeetingManager` alokuje go z `port_pool`
+/// wiec port jest dynamiczny - `MeetingManager` alokuje go z `port_pool`
 /// i przekazuje przez env `TENTAFLOW_BRIDGE_PORT`.
 pub const DEFAULT_BRIDGE_PORT: u16 = 9999;
 
-/// Zwraca port mostu WS — env `TENTAFLOW_BRIDGE_PORT` ma priorytet.
+/// Zwraca port mostu WS - env `TENTAFLOW_BRIDGE_PORT` ma priorytet.
 pub fn bridge_port() -> u16 {
     std::env::var("TENTAFLOW_BRIDGE_PORT")
         .ok()
@@ -49,7 +49,7 @@ impl AudioCapture {
 }
 
 /// Wysylka probek PCM do Chromium (mic injection bota).
-/// Fire-and-forget: `send` jest sync i uzywa `try_send` — gdy bufor pelny,
+/// Fire-and-forget: `send` jest sync i uzywa `try_send` - gdy bufor pelny,
 /// ramka jest dropowana z ostrzezeniem (backpressure zamiast blokowania pipeline).
 pub struct AudioPlayback {
     tx: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>>,
@@ -70,13 +70,13 @@ impl AudioPlayback {
                 Ok(())
             }
             Err(mpsc::error::TrySendError::Closed(_)) => {
-                Err(anyhow!("AudioPlayback kanal zamkniety"))
+                Err(anyhow!("AudioPlayback kanał zamknięty"))
             }
         }
     }
 }
 
-/// Uruchamia most WebSocket — nasluchuje na BRIDGE_ADDR, obsluguje jedno
+/// Uruchamia most WebSocket - nasluchuje na BRIDGE_ADDR, obsluguje jedno
 /// polaczenie od wstrzyknietego JS (re-accept po rozlaczeniu).
 /// Zwraca AudioCapture i AudioPlayback ktore maja ten sam interfejs co poprzednia
 /// implementacja (zero zmian w main.rs pipeline).
@@ -84,7 +84,7 @@ pub async fn start_bridge() -> Result<(AudioCapture, AudioPlayback)> {
     start_bridge_on(bridge_port()).await
 }
 
-/// Wariant `start_bridge` z jawnym portem — uzywany w testach i przy
+/// Wariant `start_bridge` z jawnym portem - uzywany w testach i przy
 /// integracji z managerem ktory chce alokowac port samodzielnie.
 pub async fn start_bridge_on(port: u16) -> Result<(AudioCapture, AudioPlayback)> {
     let (capture_tx, capture_rx) = mpsc::channel::<Vec<i16>>(CAPTURE_BUFFER);
@@ -92,7 +92,7 @@ pub async fn start_bridge_on(port: u16) -> Result<(AudioCapture, AudioPlayback)>
 
     let addr = bridge_addr(port);
     let listener = TcpListener::bind(&addr).await
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie otworzyc {}: {}", addr, e))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się otworzyć {}: {}", addr, e))?;
     tracing::info!(addr = %addr, "Most audio WebSocket nasluchuje");
 
     let playback_slot_accept = Arc::clone(&playback_tx_slot);
@@ -139,10 +139,10 @@ async fn handle_bridge_connection(
     playback_slot: Arc<StdMutex<Option<mpsc::Sender<Vec<u8>>>>>,
 ) -> Result<()> {
     let ws_stream = tokio_tungstenite::accept_async(tcp).await
-        .map_err(|e| anyhow::anyhow!("Handshake WS blad: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Handshake WS błąd: {}", e))?;
     let (mut ws_sink, mut ws_stream) = ws_stream.split();
 
-    // Nowy kanal dla playback — wstaw do slotu
+    // Nowy kanal dla playback - wstaw do slotu
     let (pb_tx, mut pb_rx) = mpsc::channel::<Vec<u8>>(32);
     if let Ok(mut slot) = playback_slot.lock() {
         *slot = Some(pb_tx);
@@ -161,7 +161,7 @@ async fn handle_bridge_connection(
         }
     });
 
-    // Glowna petla — odbieraj ramki capture od JS
+    // Glowna petla - odbieraj ramki capture od JS
     let mut frame_count: u64 = 0;
     while let Some(msg) = ws_stream.next().await {
         let msg = match msg {

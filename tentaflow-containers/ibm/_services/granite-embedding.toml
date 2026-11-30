@@ -1,9 +1,9 @@
-# Manifest serwisu IBM Granite Embedding — modele embeddingow serwowane przez
+# Manifest serwisu IBM Granite Embedding - modele embeddingow serwowane przez
 # vLLM w trybie --runner pooling (dedykowany kontekst docker granite-embedding).
 
 [engine]
 id = "granite-embedding"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 provider = "ibm"
 category = "embeddings"
 name = "IBM Granite Embedding"

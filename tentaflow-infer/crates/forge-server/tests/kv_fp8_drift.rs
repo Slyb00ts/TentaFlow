@@ -1,5 +1,5 @@
-// ===== File: kv_fp8_drift.rs — GPU integration gate: FP8 KV cache vs f16 (greedy ids + logit drift) =====
-// Ignored by default: needs a CUDA GPU and local model files. Run serially —
+// ===== File: kv_fp8_drift.rs - GPU integration gate: FP8 KV cache vs f16 (greedy ids + logit drift) =====
+// Ignored by default: needs a CUDA GPU and local model files. Run serially -
 // each pass provisions its own multi-GiB VRAM pools:
 //   cargo test -p forge-server --release --test kv_fp8_drift -- --ignored --nocapture --test-threads=1
 // For each available model the test runs prefill + 16 greedy decode steps
@@ -250,7 +250,7 @@ fn fp8_kv_matches_f16_greedy() {
 #[ignore = "requires a CUDA GPU and local model files"]
 fn fp8_kv_range_at_long_context() {
     // The scale-free e4m3 store rides on post-norm K/V staying under ±448.
-    // Short prompts already show qwen3 (QK-norm) peaking at 416 — this gate
+    // Short prompts already show qwen3 (QK-norm) peaking at 416 - this gate
     // fills 4096 tokens of context and asserts the cache still has zero
     // saturated codes, on both a QK-norm model and a plain one.
     let models: [(&str, &str); 2] = [

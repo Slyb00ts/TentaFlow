@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# ===== File: llm/patches/glm53/patch_tilelang_gb10.py — TileLang DSA tile for GB10 =====
+# ===== File: llm/patches/glm53/patch_tilelang_gb10.py - TileLang DSA tile for GB10 =====
 # Retunes the TileLang sparse-attention tile so the DSA kernel can LAUNCH on
 # GB10 (DGX Spark, sm_121). Stock tile asks for 169_984 B of dynamic shared
 # memory; consumer/workstation Blackwell caps `shared_memory_per_block_optin`
 # at 101_376 B, so the launch fails outright. Datacenter Blackwell (B200/GB200)
-# and Hopper have the headroom and must NOT get this patch — it only costs
+# and Hopper have the headroom and must NOT get this patch - it only costs
 # throughput there. That is why it lives in the Spark-only image.
 #
 # Working tile on GB10: block_I=32, num_stages=1, threads=128. The three move
@@ -13,7 +13,7 @@
 #
 # Only `sparse_attention_fwd_kernel_v1` is retuned, and that is the whole story
 # for GLM-5.3-Flash: `tilelang_sparse_fwd` picks v1 exactly when `tail_dim == 0`
-# (NoPE), which is this model, and it never passes the tile arguments — so the
+# (NoPE), which is this model, and it never passes the tile arguments - so the
 # defaults patched here are what the kernel is traced with. `topk % block_I == 0`
 # still holds (index_topk 2048).
 #
@@ -37,7 +37,7 @@ def _sglang_root() -> Path:
     try:
         import sglang  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        raise SystemExit(f"nie znajduje pakietu sglang ({exc}) — podaj sciezke argumentem")
+        raise SystemExit(f"nie znajduje pakietu sglang ({exc}) - podaj sciezke argumentem")
     return Path(sglang.__file__).resolve().parent
 
 
@@ -56,7 +56,7 @@ occurrences = text.count(STOCK)
 if occurrences != 1:
     raise SystemExit(
         f"oczekiwano 1 wystapienia domyslnego kafelka w {path}, znaleziono {occurrences}\n"
-        f"upstream przesunal ten kod — przenies latke i zaktualizuj obraz bazowy"
+        f"upstream przesunal ten kod - przenies latke i zaktualizuj obraz bazowy"
     )
 
 path.write_text(text.replace(STOCK, GB10, 1))

@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/persist_turn.rs
-// Opis: PersistTurnNodeAdapter — durably writes the delta of the current
+// Opis: PersistTurnNodeAdapter - durably writes the delta of the current
 //       conversation turn (`context.messages[base..]`) to the conversation
 //       history store. `base` is `meta["history_base_len"]` set by the
 //       `conversation_history` read node (0 when absent), so only the live turn
 //       (user input + assistant reply + tool results, multimodal included) is
-//       persisted — never the replayed prefix. Idempotent: the store's
+//       persisted - never the replayed prefix. Idempotent: the store's
 //       UNIQUE(session_id, seq) makes a retried run a no-op. Sink-ish: the
 //       envelope passes through unchanged so downstream nodes are unaffected.
 // =============================================================================
@@ -81,7 +81,7 @@ impl NodeAdapter for PersistTurnNodeAdapter {
             // path put them there before they reached a message). Reading them
             // back via ctx.blobs and re-putting confirms the bytes are
             // retrievable from the durable store before we persist a row that
-            // points at them — a dangling payload_ref would be worse than a
+            // points at them - a dangling payload_ref would be worse than a
             // failed turn write. The serialized Parts content (written by the
             // store) keeps the full round-trip; payload_ref/payload_kind are the
             // queryable pointer columns.

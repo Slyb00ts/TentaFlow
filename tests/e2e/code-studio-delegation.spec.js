@@ -6,13 +6,13 @@
 //              Driven from the browser like the main harness spec. The model is
 //              scripted per ROLE (helpers/scripted-model.js) so the parent and
 //              the child can be told to do different things while hitting the
-//              same endpoint — otherwise one flat script would be consumed by
+//              same endpoint - otherwise one flat script would be consumed by
 //              whichever agent asked first.
 //
 //              Verified here:
 //                • core.agent_spawn starts a real child run bound to the same
 //                  Code Studio session (the binding travels in extra_meta and
-//                  cannot be redirected — run_manager.rs:616),
+//                  cannot be redirected - run_manager.rs:616),
 //                • core.agent_list lets the parent see what the child is doing,
 //                • core.agent_wait blocks until the child settles,
 //                • the child's work lands in the parent's worktree,
@@ -93,7 +93,7 @@ async function approvePending(page, { deadlineMs = 90_000 } = {}) {
   return decided;
 }
 
-test.describe('Code Studio — delegacja do subagentów i kreator agentów', () => {
+test.describe('Code Studio - delegacja do subagentów i kreator agentów', () => {
   test('przygotowanie: model, grant, workspace i sesja', async ({ page }) => {
     test.setTimeout(T(180_000));
     await loginAsAdmin(page, { port: PORT });
@@ -117,7 +117,7 @@ test.describe('Code Studio — delegacja do subagentów i kreator agentów', () 
       )?.status ?? 'missing';
     }, { timeout: 60_000 }).toMatch(/running|degraded/);
 
-    // Model onto every code agent — a fresh install leaves them NULL.
+    // Model onto every code agent - a fresh install leaves them NULL.
     // Model discovery runs on the supervisor's own cadence, so a service that
     // just turned `running` does not yet have its models in the catalogue.
     let modelName = '';
@@ -205,7 +205,7 @@ test.describe('Code Studio — delegacja do subagentów i kreator agentów', () 
       .flatMap((m) => m.tool_calls.map((t) => t.function?.name));
     console.log('[diag] tool calls seen by the loop:', JSON.stringify([...new Set(toolCalls)]));
     expect(toolCalls, 'agent_spawn never reached the loop').toContain('core.agent_spawn');
-    // The parent must OBSERVE its child — but which call it uses is its own
+    // The parent must OBSERVE its child - but which call it uses is its own
     // choice, not the harness's. `core.agent_list` enumerates children;
     // `core.agent_wait` blocks on the ones it already knows. The scripted model
     // did spawn → list → wait because that is what it was told to do; a real
@@ -252,7 +252,7 @@ test.describe('Code Studio — delegacja do subagentów i kreator agentów', () 
     expect(impl.tools ?? [], 'the implementer can delegate')
       .not.toContain('core.agent_spawn');
 
-    // The roster round-trips through upsert — otherwise editing an agent in the
+    // The roster round-trips through upsert - otherwise editing an agent in the
     // UI would silently drop the team.
     await api(page, 'agentsUpsertRequest', {
       agentJson: JSON.stringify({ ...full, allowed_agents: ['code-planner'] }),
@@ -274,7 +274,7 @@ test.describe('Code Studio — delegacja do subagentów i kreator agentów', () 
     const modelName = (models?.models ?? [])
       .map((m) => m.modelName)
       .find((n) => String(n).includes('harness-test'));
-    // The payload is `{ entries: [{key, value, isSecret}] }` (codec.js:1878) —
+    // The payload is `{ entries: [{key, value, isSecret}] }` (codec.js:1878) -
     // and it must NOT be swallowed: if the write fails the builder falls back to
     // the unresolvable "default" alias and the test would blame the builder.
     await api(page, 'settingsUpdateRequest', {

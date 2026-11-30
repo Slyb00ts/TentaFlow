@@ -1,7 +1,7 @@
-# DeepSeek V4 Flash 0731 — 2× DGX Spark, baseline
+# DeepSeek V4 Flash 0731 - 2× DGX Spark, baseline
 
 Punkt odniesienia zmierzony **przed** jakąkolwiek optymalizacją. Wszystkie
-późniejsze porównania muszą odtwarzać konfigurację z sekcji „Środowisko" — inaczej
+późniejsze porównania muszą odtwarzać konfigurację z sekcji „Środowisko" - inaczej
 porównują dwie różne konfiguracje, a nie dwie wersje kodu.
 
 Data: 2026-08-02. Mierzone przez publiczne API (`/v1/chat/completions`,
@@ -29,14 +29,14 @@ Argumenty startowe istotne dla wyniku:
 
 Trzy z nich są load-bearing, nie strojeniem:
 
-- **`num_speculative_tokens = 5`** — musi równać się `dspark_block_size` z
+- **`num_speculative_tokens = 5`** - musi równać się `dspark_block_size` z
   `config.json` checkpointu. vLLM odrzuca inne wartości wprost
   (`7 must be divisible by n_predict=5`). Karta modelu na HuggingFace podaje 7 i
   jest w tym punkcie błędna.
 - **`max-cudagraph-capture-size = 36`** = `max_num_seqs × (k+1)`. Musi być
   wielokrotnością `k+1`, inaczej po zaokrągleniu nie zostaje żaden prawidłowy
   rozmiar i silnik nie wstaje.
-- **`gpu_memory_utilization = 0.75`** — przy 0.90 pula KV wychodzi **ujemna**
+- **`gpu_memory_utilization = 0.75`** - przy 0.90 pula KV wychodzi **ujemna**
   (`Available KV cache memory: -25.07 GiB`) i silnik odmawia startu. Na pamięci
   unified capture CUDA-graph konkuruje z wagami o tę samą pulę.
 
@@ -71,12 +71,12 @@ Przepis referencyjny dla tej samej konfiguracji sprzętowej podaje **42 tok/s** 
 prozie i 76 na kodzie. Mamy 23–25. Hipotezy do sprawdzenia w fazie optymalizacji,
 w kolejności podejrzeń:
 
-1. **Język polski** — więcej tokenów na słowo i niższa akceptacja draftu niż na
+1. **Język polski** - więcej tokenów na słowo i niższa akceptacja draftu niż na
    angielskim. Ten sam przepis raportuje akceptację 0,338 dla prozy wobec 0,825
    dla kodu, więc wrażliwość na typ tekstu jest tu duża.
-2. **`max_num_seqs 6`** zamiast 12 — zejść trzeba było, żeby zmieścić capture
+2. **`max_num_seqs 6`** zamiast 12 - zejść trzeba było, żeby zmieścić capture
    przy `k=5`. Przepis notuje, że zejście do 2 kosztuje ~1/3 przepustowości.
-3. **`util 0.75`** zamiast zalecanych 0,78 — suwak w kreatorze ma krok 0,05.
+3. **`util 0.75`** zamiast zalecanych 0,78 - suwak w kreatorze ma krok 0,05.
 
 Pierwsza hipoteza jest sprawdzalna najtaniej: ten sam benchmark na promptach
 angielskich i na kodzie.

@@ -3,9 +3,11 @@
 // Description: Display-only rating (stars/hearts/circles symbols or numeric
 // text). Attributes: value, max, variant, precision, show-value. Absent
 // `value` renders the unknown state (em dash); a non-finite `value` renders
-// the invalid state (aria-invalid). No interactivity by design — the SDK
+// the invalid state (aria-invalid). No interactivity by design - the SDK
 // RatingDisplay component defines no handlers.
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const RATING_VARIANTS = new Set(['stars', 'hearts', 'circles', 'numeric']);
@@ -75,11 +77,11 @@ class TfRating extends HTMLElement {
     if (variant === 'numeric') {
       const txt = document.createElement('span');
       txt.classList.add('tf-rating__numeric');
-      txt.textContent = hasValue && !invalid ? `${formatted} / ${max}` : `— / ${max}`;
+      txt.textContent = hasValue && !invalid ? `${formatted} / ${max}` : `- / ${max}`;
       this.appendChild(txt);
-      const ariaText = invalid ? 'invalid rating'
-        : !hasValue ? `unknown of ${max}`
-        : `${formatted} of ${max}`;
+      const ariaText = invalid ? I18n.t('components.rating_invalid')
+        : !hasValue ? I18n.t('components.rating_unknown', { max })
+        : I18n.t('components.rating_value', { value: formatted, max });
       this.setAttribute('aria-label', ariaText);
       return;
     }
@@ -117,16 +119,16 @@ class TfRating extends HTMLElement {
       iconsRoot.appendChild(svg);
     }
 
-    const ariaText = invalid ? 'invalid rating'
-      : !hasValue ? `unknown of ${max}`
-      : `${display} of ${max}`;
+    const ariaText = invalid ? I18n.t('components.rating_invalid')
+      : !hasValue ? I18n.t('components.rating_unknown', { max })
+      : I18n.t('components.rating_value', { value: display, max });
     this.setAttribute('aria-label', ariaText);
 
     if (showValue) {
       const valueLabel = document.createElement('span');
       valueLabel.classList.add('tf-rating__value');
       valueLabel.textContent = !hasValue || invalid
-        ? '—'
+        ? '-'
         : (precision === 'decimal' ? clamped.toFixed(1) : String(display));
       this.appendChild(valueLabel);
     }

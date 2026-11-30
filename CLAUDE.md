@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 Guidance for Claude Code (claude.ai/code) working in this repo. This file holds **invariants,
-traps and rules** — not change history. Measurements, plans and phase reports live in `docs/`
+traps and rules** - not change history. Measurements, plans and phase reports live in `docs/`
 and `tentaflow-infer/docs/`.
 
 ## Build & Run
@@ -61,7 +61,7 @@ osobnym, aktywnym pakietem `tentaflow-teams-bot`.
   `pipefail\r`. `build-all.ps1` runs the same bash scripts, always through Git for Windows'
   `bin\bash.exe` (a bare `bash` is often WSL's `System32\bash.exe`).
 - `.ps1` files carry a UTF-8 BOM: PowerShell 5.1 reads BOM-less files as ANSI and an em dash
-  becomes a quote character. `build.ps1` is deliberately NOT an advanced script — with
+  becomes a quote character. `build.ps1` is deliberately NOT an advanced script - with
   `[CmdletBinding]` cargo's `-p` binds to `-PipelineVariable`.
 - MSVC comes from vswhere (VS 2022+, any edition), never from hard-coded paths. Pins are
   capped by their consumers, not by "newest": CUDA ≤ what `cudarc` knows (13.3), WASI SDK =
@@ -77,13 +77,13 @@ osobnym, aktywnym pakietem `tentaflow-teams-bot`.
   username longer than ~8 characters failed with LNK1104 on `intermediate.manifest`. The
   default lives in three places that must agree: `common.sh`, `windows.ps1`, `tentaflow-core/build.rs`.
 - `setup.ps1` pins `PKG_CONFIG` to the pkg-config-lite it installs. The first `pkg-config` on
-  PATH is often another one — GitHub's Windows image carries Strawberry Perl's, which answers
-  `--modversion a b c` with the first module only — and `gstreamer-sys` would use it.
+  PATH is often another one - GitHub's Windows image carries Strawberry Perl's, which answers
+  `--modversion a b c` with the first module only - and `gstreamer-sys` would use it.
 - The firewall self-check runs on its own thread: its UAC prompt waits for a human, and the
   listeners must not.
 - **Release archives** come from `.github/workflows/build-windows.yml` (called by
   `release.yml`, and run alone when a Windows build input changes on main), which runs the
-  developer scripts themselves — `setup.ps1` → `build-all.ps1` → `build.ps1` — so CI proves
+  developer scripts themselves - `setup.ps1` → `build-all.ps1` → `build.ps1` - so CI proves
   them. `full-cuda13` pairs the CUDA llama.cpp/whisper variant with `--features gpu-vulkan`
   and the CPU ONNX Runtime (`ONNXRUNTIME_GPU=0`, which `build-all.ps1` honours), like the Linux
   CUDA archives. The ZIP is staged by `scripts/release/stage-windows.py`: it closes the DLL
@@ -100,14 +100,14 @@ osobnym, aktywnym pakietem `tentaflow-teams-bot`.
   Windows cannot rename an entry over a directory, so installer AND `update.rs` swap the
   junction by two renames (`current` → `current.old`, `current.new` → `current`, rollback on
   failure) with the service stopped. The installer runs the GStreamer runtime installer from
-  `gstreamer.json` (checksum-verified, machine-wide — a virtual account cannot see a per-user
+  `gstreamer.json` (checksum-verified, machine-wide - a virtual account cannot see a per-user
   install). The service `TentaFlow` runs `tentaflow.exe --windows-service` (`windows_host.rs`:
   SCM dispatcher, Stop/Shutdown → graceful shutdown, logs to `data\logs`) as
-  `NT SERVICE\TentaFlow`, whose PATH is written to the service's own `Environment` value — the
+  `NT SERVICE\TentaFlow`, whose PATH is written to the service's own `Environment` value - the
   SCM keeps its boot-time environment, so a PATH added now reaches it only after a reboot.
   `%ProgramData%\TentaFlow` drops inherited ACLs (a new ProgramData directory lets every user
   read it and create files in it); only config and receipt stay readable to Users. Built-in
-  principals go by SID in scripts — their names are localized. `install.ps1` and
+  principals go by SID in scripts - their names are localized. `install.ps1` and
   `uninstall.ps1` are the exception to the BOM rule: they run as `irm … | iex`, and Windows
   PowerShell 5.1 reads a leading U+FEFF as part of the first command name, so they stay
   ASCII-only WITHOUT a BOM (`install-windows.yml` runs them exactly that way, in 5.1).
@@ -118,21 +118,21 @@ osobnym, aktywnym pakietem `tentaflow-teams-bot`.
 **Host telemetry on Windows.** `tentaflow-core/src/gpu_telemetry/` is the ONE source of GPU
 numbers there (DXGI for adapters, VRAM totals and LUIDs; PDH for dedicated usage and engine
 utilization, sampled at 1 Hz by a background thread), and node metrics, the service VRAM hint
-and the profiler's `windows.pdh.gpu` all read it — a profile and the dashboard cannot disagree
+and the profiler's `windows.pdh.gpu` all read it - a profile and the dashboard cannot disagree
 about one card. nvidia-smi stays the source for NVIDIA temperature/power/UUID, but per-process
 memory there is `[N/A]` under WDDM, so a row without a parsable number is DROPPED instead of
 counted as 0. Adapter utilization = the busiest engine (summed over processes), like Task
-Manager; a card is matched to a tool's row by NAME + ordinal, never by index — a positional
+Manager; a card is matched to a tool's row by NAME + ordinal, never by index - a positional
 match hands an iGPU the discrete card's numbers.
 
 - **Every PDH counter goes through `PdhAddEnglishCounterW`** (`pdh_sys::add_english_counter`)
   with a `(*)` instance and `instances_double`/`instances_large`. `PdhAddCounterW` and
   `PdhEnumObjectItemsW` take names in the UI language, so `\PhysicalDisk(…)` silently finds
-  nothing on a Polish or German Windows — the collector then reports no samples at all.
+  nothing on a Polish or German Windows - the collector then reports no samples at all.
   Wildcards also pick up disks and processes that appear mid-session.
 - **Interface details are per-platform.** Linux reads `/sys/class/net` + `ip route`; every other
   platform takes link state, MAC, medium, speed and gateway from `netdev` (already a dependency),
-  keyed by the name sysinfo reports — the friendly name on Windows, the BSD name on macOS.
+  keyed by the name sysinfo reports - the friendly name on Windows, the BSD name on macOS.
   Without it Windows showed every NIC as down with an empty MAC.
 
 **macOS trap.** macOS 26+ (Xcode 26) split the Metal compiler into a separate component.
@@ -150,13 +150,13 @@ Every iOS memory budget comes from ONE helper, `memory::process_memory()` (`TASK
 share the same footprint: the single "Apple GPU" that `enrich_ios_live` reports carries that
 ceiling as `vram_total_mb` and the whole footprint as `vram_used_mb`, so free = what a model
 may still add (MemoryGuard and the deploy wizard's MLX default size from it). `mlx_swift_bridge`
-caps `memory_budget_mb` at MLX's own share — the footprint its model load added — plus that
-headroom, never at the whole limit. `ram_total_mb` stays physical RAM — device info, never a
+caps `memory_budget_mb` at MLX's own share - the footprint its model load added - plus that
+headroom, never at the whole limit. `ram_total_mb` stays physical RAM - device info, never a
 budget. The
 app target signs with `TentaFlowAI.entitlements` (increased-memory-limit +
 extended-virtual-addressing); the App ID needs both capabilities.
 
-`tentaflow-core` features — default = `inference-whisper` + `camera` (GStreamer is mandatory
+`tentaflow-core` features - default = `inference-whisper` + `camera` (GStreamer is mandatory
 for the video pipeline). Key opt-ins:
 
 | Flag | Purpose |
@@ -175,7 +175,7 @@ for the video pipeline). Key opt-ins:
 
 `full` (default) is the historical set: cameras, vision, whisper, sherpa, Supertonic,
 diarization. `slim` is `--no-default-features`: gateway, mesh, flow engine, dashboard,
-addons and container management with NO local inference engine — for machines whose GPU
+addons and container management with NO local inference engine - for machines whose GPU
 (a weak integrated one) makes local inference pointless, where every native library is
 only install weight and another runtime dependency. `cargo tree` proves the split: slim
 pulls zero whisper/llama/sherpa crates.
@@ -192,9 +192,9 @@ Two invariants make this work:
   local-engine feature set) makes the service-manifest generator keep utility infra
   (`resource_kind = "infra"`), every cloud provider (anything with `[deploy.external]`) and
   every agent CLI engine (`category = "agents"` with `[deploy.native] runtime = "managed-cli"`)
-  — 26 entries instead of 97. A coding-agent CLI is not a model engine: it has no weights,
+  - 26 entries instead of 97. A coding-agent CLI is not a model engine: it has no weights,
   needs no GPU and downloads only the vendor binary, so the one edition whose whole point is
-  having no local inference engine still installs it — and the generator asserts those entries
+  having no local inference engine still installs it - and the generator asserts those entries
   survive the filter, because a silently trimmed catalog leaves account management with nothing
   to show. An engine reachable both remotely and locally (ollama) keeps
   only its external section: the local deploy would pull a model, which is the one thing
@@ -207,8 +207,8 @@ Two invariants make this work:
   and both release workflows stage the pair into the archive (Linux asserts it is executable,
   macOS also asserts arm64 and that it links no non-system dylib), so installing an engine needs
   neither a Rust toolchain nor a route to a crate registry. The runtime copies that executable
-  to `<cache>/coding-agents/bridge/<engine>/<native_source_hash>/server` (mode 0555) — outside
-  the version directory an update replaces — and the sandbox binds that copy.
+  to `<cache>/coding-agents/bridge/<engine>/<native_source_hash>/server` (mode 0555) - outside
+  the version directory an update replaces - and the sandbox binds that copy.
 
 Model runners (RF-DETR detector, vehicle detector, state classifier, plate OCR) live in
 `vision/runners.rs`, NOT under `services::camera_ingest`: they are shared by the camera
@@ -232,17 +232,17 @@ demand 2.39 and lock out Debian 12). `install.sh` refuses to install below that 
 
 Three pieces share ONE contract and must change together:
 
-- asset name `tentaflow-<tag>-<target>-<edition>.tar.gz` (+ `.sha256`) — produced by
+- asset name `tentaflow-<tag>-<target>-<edition>.tar.gz` (+ `.sha256`) - produced by
   release.yml, consumed by `install.sh` and `tentaflow/src/update.rs`;
 - layout `<prefix>/versions/<ver>` behind a `current` symlink, swapped by rename (never
-  unlink-then-link) — an update replaces the WHOLE version directory, because the binary and
+  unlink-then-link) - an update replaces the WHOLE version directory, because the binary and
   its bundled `libwhisper_tf.so` / `libzvec_c_api.so` are only valid together;
-- `install-receipt.json` (`receipt.rs`) — field names are the wire contract with the installer;
+- `install-receipt.json` (`receipt.rs`) - field names are the wire contract with the installer;
   renaming one silently degrades every installed binary to the no-receipt path.
 
 The config is written by `tentaflow init-config`, never composed in shell: `NodeConfig` has
 sections without `serde(default)`, so a partial TOML fails to parse. `--bind` pins all THREE
-listeners (openai_api, quic, health_check_bind) — the health endpoint answers without auth and
+listeners (openai_api, quic, health_check_bind) - the health endpoint answers without auth and
 must not stay on 0.0.0.0 when the API moved to loopback.
 
 The version resolver reads `/releases`, not `/releases/latest`, which hides pre-releases (every
@@ -250,7 +250,7 @@ tag so far is `-alpha`); a pre-release sorts BELOW the same version without one,
 would offer a downgrade. A missing or mismatched checksum is fatal in both paths.
 
 macOS (Apple Silicon) installs the same way but through launchd, and the daemon
-goes to `/Library/LaunchDaemons` — a LaunchAgent waits for a login, which a server
+goes to `/Library/LaunchDaemons` - a LaunchAgent waits for a login, which a server
 cannot depend on. Layout there is `/usr/local/{tentaflow,etc/tentaflow,var/tentaflow}`
 and the daemon runs as the installing user (`SUDO_USER`), because macOS has no
 service-account convention worth inventing. There is NO macOS slim edition: the MLX
@@ -283,7 +283,7 @@ nie wymaga `approved_by` wskazującego lokalny węzeł.
 
 Local verification without burning CI: `scripts/ci-local/native-libs-in-docker.sh`,
 `build-release-in-docker.sh`, and `test-install.sh <archive> [ubuntu:22.04|debian:12|fedora:41|archlinux|all]`,
-which runs the installer under real systemd — "starts with the system" cannot be tested without
+which runs the installer under real systemd - "starts with the system" cannot be tested without
 it. In CI the `verify` job does the same on the runner and gates `publish`.
 
 ## Configuration
@@ -291,16 +291,16 @@ it. In CI the `verify` job does the same on the runner and gates `publish`.
 `--config <toml>`. Sections: `[server]`, `[server.mtls]`, `[server.tls]`, `[protocols.quic]`,
 `[mesh]`, `[load_balancing]`, `[monitoring]`. Default HTTPS/QUIC port **8090**.
 
-`[server.mtls]` (optional) — Service-to-Core mTLS pinning for `/core/frame/pickup`.
+`[server.mtls]` (optional) - Service-to-Core mTLS pinning for `/core/frame/pickup`.
 Production: `pickup_required = true` + at least one `client_cert_fingerprints` (SHA-256 hex).
 
-`[server.tls]` (optional) — `extra_sans = [...]` added to the per-installation HTTPS
+`[server.tls]` (optional) - `extra_sans = [...]` added to the per-installation HTTPS
 certificate (`api/tls_identity.rs`): generated with rcgen into `<data>/tls/{cert,key}.pem`
 (EC P-256, CN = hostname, SANs = localhost + hostname + every local IP + extras), regenerated
 when a desired SAN is missing from the stored cert; when `<data>/tls` is unusable the node
 serves an in-memory certificate generated for that process only. `/v1/models` reports `supports_embeddings` and
 `supports_structured_output` per entry (the latter is true only for a LOCAL HTTP-transport
-chat service — embedded, QUIC, mesh-forwarded and flow paths drop `response_format`).
+chat service - embedded, QUIC, mesh-forwarded and flow paths drop `response_format`).
 `ChatCompletionRequest.extra` / `ResponseFormat.{json_schema,extra}` pass unknown vendor
 fields through to HTTP backends verbatim. `/v1/embeddings` accepts `input` as a string or array
 of strings only (token-id arrays → 400 `invalid_request_error`, no backend is token-in),
@@ -309,7 +309,7 @@ forwards `dimensions`/`user`/`EmbeddingRequest.extra` to HTTP backends (via
 to the backend and re-encodes at the edge per the client's `encoding_format`
 (`EmbeddingResponse::to_wire_json`); `response.model` echoes the requested id.
 
-## Transport architecture (2-tier) — every change must respect this split
+## Transport architecture (2-tier) - every change must respect this split
 
 ### Tier 1: Binary primary (default)
 WebTransport `/wt/api` + WebSocket `/ws/api` fallback, binary `MessageBody` (CBOR) protocol.
@@ -317,24 +317,24 @@ WebTransport `/wt/api` + WebSocket `/ws/api` fallback, binary `MessageBody` (CBO
 - **Addons ↔ Core** (wasmtime): host-function ABI via addon-sdk wrappers.
 - **Services in mesh ↔ Core**: QUIC tunnel (mesh control plane).
 
-### Tier 2: HTTP REST secondary — external integrations ONLY
-- `POST /v1/*` (OpenAI-compatible: chat/completions, audio, embeddings) — for EXTERNAL
+### Tier 2: HTTP REST secondary - external integrations ONLY
+- `POST /v1/*` (OpenAI-compatible: chat/completions, audio, embeddings) - for EXTERNAL
   apps using TentaFlow models. Auth: API key (`Authorization: Bearer`). NOT for the dashboard.
-- `POST /core/frame/pickup` — Service-to-Core (yolo/whisper inference). HMAC `X-Pickup-Token`
+- `POST /core/frame/pickup` - Service-to-Core (yolo/whisper inference). HMAC `X-Pickup-Token`
   (one-shot, 30 s TTL). Production REQUIRES mTLS client-cert pinning.
-- `GET /recordings/<ref>` / `GET /frames/<ref>` — signed-URL downloads (HMAC, TTL-bounded).
-- `GET /models/manifest/<bundle>` / `GET /models/file/<bundle>/<name>` — vision model-bundle
+- `GET /recordings/<ref>` / `GET /frames/<ref>` - signed-URL downloads (HMAC, TTL-bounded).
+- `GET /models/manifest/<bundle>` / `GET /models/file/<bundle>/<name>` - vision model-bundle
   sharing between instances. Auth: signed URL OR `Authorization: Bearer <api-key>` with an
-  explicit `('model_bundle', <bundle_ref>)` allow scope (default-DENY, general keys only) —
+  explicit `('model_bundle', <bundle_ref>)` allow scope (default-DENY, general keys only) -
   works between UNPAIRED instances.
-- `GET /project-studio/exports/<ref>` — Project Studio archive, signed-URL scope
+- `GET /project-studio/exports/<ref>` - Project Studio archive, signed-URL scope
   `ProjectStudioExport`.
 
 Security (both tiers): HMAC SHA-256 (constant-time via `subtle`), audit log per outcome,
 per-IP + global rate limit (429 + `Retry-After`), path-traversal containment, security
 headers (HSTS unconditional). Production TLS 1.3 only, AEAD ciphers only.
 
-NEVER enable `RUST_LOG=hyper=debug` in production without a query-string scrubber — HMAC
+NEVER enable `RUST_LOG=hyper=debug` in production without a query-string scrubber - HMAC
 tokens in `/recordings/<ref>?token=...` URLs would leak to logs via the request line.
 
 ## Browser protocol codec
@@ -365,7 +365,7 @@ project_knowledge, output, plus dynamic `addon.*` blocks. User-defined flows are
 (R1–R8) on save in `dispatch/handlers.rs`. `FlowDispatcher` resolves a flow per
 `{model}:{service_type}:{modality}` or falls back to a synthetic flow (`synthetic.rs`).
 
-Embedded streaming + tools does not work — a streaming LLM node runs WITHOUT tools.
+Embedded streaming + tools does not work - a streaming LLM node runs WITHOUT tools.
 
 ## Sync (decentralized data)
 
@@ -399,38 +399,38 @@ Core is the iroh CLIENT of the per-meeting `teams-bot` sidecar. `MeetingManager:
 registers a `QuicServiceHandle` (`iroh://<bot_endpoint_id>` + direct addr `127.0.0.1:<quic_port>`)
 under `meeting-bot-<session_id>` via `ServiceManager::register_meeting_bot`; the reconnect loop
 (`handles_cache::spawn_quic_reconnect_loop`) attaches `services/runtime/reverse_listener.rs`
-(`accept_bi` on the connection Core dialled) ONLY when the handle carries a `ReverseWiring` —
+(`accept_bi` on the connection Core dialled) ONLY when the handle carries a `ReverseWiring` -
 set only for engines whose manifest declares `reverse_requests = true` (teams-bot does). Any other
 service's `open_bi` is never accepted; per-service concurrency is capped
 (`DEFAULT_MAX_REVERSE_STREAMS`), frames by `tentaflow_transport::MAX_FRAME_SIZE`.
 
 The bot never picks models or flows: every speech segment is one `ModelPayload::FlowInvoke`
-(`stream=true`) served by `meeting/flow_turn.rs` — session looked up by `meeting_id`, the
+(`stream=true`) served by `meeting/flow_turn.rs` - session looked up by `meeting_id`, the
 `container_name` must equal the caller's service name (a bot cannot drive another meeting),
 pipeline (`stt_alias`/`llm_alias`/`tts_alias`/`flow_id`, migration 131, default flow
 `MEETING_BOT_FLOW_ID`) read from the session row. Raw PCM is wrapped into WAV for STT, the
 meeting context (active speaker, roster, last transcripts) is the trigger's `input_0`, meta
 follows the envelope contract (`output_audio`, `model`, `stt_model`, `tts_model`, `format=pcm`).
 Chunk order: `Transcript` (recorded + diarized BEFORE the first token), `TextDelta`, `AudioChunk`,
-`Done`. The first 32 bytes of text are held back for the `<NO_RESPONSE>` marker — on a hit the
+`Done`. The first 32 bytes of text are held back for the `<NO_RESPONSE>` marker - on a hit the
 execution is cancelled and nothing (no held audio) reaches the meeting. Only
 `SUMMARIZATION_ALIAS` still travels to the bot as env; `RESPOND_ENABLED=false` makes the bot send
 `respond=false` and Core returns the transcript only.
 
-A sidecar is NOT a trusted peer. Both reverse entry points take `caller: Option<&ReverseCaller>` —
+A sidecar is NOT a trusted peer. Both reverse entry points take `caller: Option<&ReverseCaller>` -
 `None` is mesh forwarding (trust-paired node, unchanged access), `Some` is a container. For a
 container the streaming path accepts ONLY `FlowInvoke`, and the unary path accepts only `Audio`,
 `Completion`, `PromptFetch` and `MeetingEvent`, each bound to a meeting the caller owns through
 the one gate `meeting/flow_turn.rs::lookup_owned_session` (`container_name == service_name`, not
 ended/leaving). Everything else (`Embeddings`, `Vision`, `Rerank`, `CameraCv`, `Documents`, …) is
-`Unauthorized` — Core is not an anonymous inference proxy. `Completion`/`PromptFetch` stay open
+`Unauthorized` - Core is not an anonymous inference proxy. `Completion`/`PromptFetch` stay open
 because the bot's summarizer uses them; that is why the bot puts `meeting_id` into
 `ModelRequest.metadata` for both.
 
 A broken reverse stream must stop the work: `run_flow_turn` arms a `DropGuard` on the request's
 `CancellationToken` (disarmed only when the stream ended by itself), so aborting the producer task
 cancels LLM + TTS instead of running to the 120 s turn deadline. Independently,
-`finalize_streaming_flow` cancels when `outbound_tx.send` fails — a dropped consumer never leaves a
+`finalize_streaming_flow` cancels when `outbound_tx.send` fails - a dropped consumer never leaves a
 flow grinding. Transcripts and answers are personal data: logs on these paths carry lengths,
 latencies and ids only, never the text.
 
@@ -458,10 +458,10 @@ manifest.toml + `migrations/*.sql`). `bundle_hash` includes migrations, so a sch
 forces reconciliation (a rebuilt bundled addon stays down until the new hash is approved).
 
 Host fn `http.request` is **fail-closed**: it needs an admin-approved `[[network_rule]]`
-(addon Network tab) — manifest declarations are NOT auto-approved, even with `required=true`.
+(addon Network tab) - manifest declarations are NOT auto-approved, even with `required=true`.
 `[[network_rule]].host` supports exact hosts, `*.domain` wildcards and `*`. Wildcards keep the
 declared port and stay behind the host SSRF guard (public destinations only); exact-host rules
-may target ANY address including private/LAN/loopback — that is the intended way to reach a
+may target ANY address including private/LAN/loopback - that is the intended way to reach a
 LAN service. Exact beats wildcard. `http.request` never follows redirects (the addon receives
 the raw 3xx).
 
@@ -471,7 +471,7 @@ catalog. Rust addons get typed UI catalog v1 bindings via `scripts/gen-rust.sh` 
 
 Tool/block registries live only in memory: at boot `register_installed_runtimes`
 restores tools and custom flow blocks from every ENABLED row in `addons` (aliases
-stay as the DB left them; instances start via auto-start) — a restart must not hide
+stay as the DB left them; instances start via auto-start) - a restart must not hide
 addon tools from agents. `call_tool`/`invoke_block` honor guest return code 3
 (`ABI_OUTPUT_BUFFER_TOO_SMALL`: required length on `out_len_ptr`) by reallocating the
 `on_request` output buffer and retrying, up to 8 MB; code 2 and other errors still fail.
@@ -494,7 +494,7 @@ key shapes are validated at manifest load; `bundled.rs` tests check the hook and
 Notable bundled addons: `eureka`, `company-lookup`, `contacts` (CRM source of truth), `memory`,
 `embeddings-chunker`, `notes` (SQLite source of truth + `graph_outbox` → Cozo `notes_kg` + zvec
 namespaces, hybrid RRF search), `deep-research` (thin facade over the web-research service).
-Protocol `SCHEMA_VERSION` 32 (`tentaflow-protocol/src/envelope.rs`) — old/new binaries reject
+Protocol `SCHEMA_VERSION` 32 (`tentaflow-protocol/src/envelope.rs`) - old/new binaries reject
 each other on handshake; rebuild all mesh nodes together.
 
 ### Web research
@@ -521,19 +521,19 @@ block scoring. Responses carry extraction method, char/word counts and `quality_
 `tentaflow-containers/tools/_services/*.toml` register infra services with a Docker and a
 native (`python-bundle`) deployment.
 
-- `searxng.toml` — public-web search; both variants enable JSON output for `web_research`.
+- `searxng.toml` - public-web search; both variants enable JSON output for `web_research`.
   Not available natively on iOS (it is a Python web app, not an embedded Rust engine).
-- `browser-renderer.toml` — Playwright Chromium for JS-heavy pages; exposes `/render`,
+- `browser-renderer.toml` - Playwright Chromium for JS-heavy pages; exposes `/render`,
   `/contexts`, `/health`, one persistent context per `user_id` (isolated cookies/storage),
   idle eviction by `BROWSER_RENDERER_CONTEXT_TTL_SECONDS`, cap
   `BROWSER_RENDERER_MAX_CONTEXTS`. It validates public URLs before navigation and aborts
   private/local subresource requests inside Playwright routing.
-- `test-runner` — see Project Studio below.
+- `test-runner` - see Project Studio below.
 
 LLM engine versions live in the container manifests: vLLM 0.34.0 on PyTorch 2.14.0 +
-torchvision 0.29.0 (cu130), SGLang 0.5.23 on PyTorch 2.14.1 + torchvision 0.29.1 (cu130 only —
+torchvision 0.29.0 (cu130), SGLang 0.5.23 on PyTorch 2.14.1 + torchvision 0.29.1 (cu130 only -
 no CUDA 12 wheels since 0.5.20; ROCm torch from `whl/rocm7.2`). ROCm vLLM variants install from
-the official ROCm wheel index, whose vLLM wheel pins its own torch build — so the shared vLLM
+the official ROCm wheel index, whose vLLM wheel pins its own torch build - so the shared vLLM
 `requirements.lock` pins no torch and only the cuda variant carries the torch triple. vLLM
 0.34 has no `--task`: pooling engines (embeddings, rerankers) launch with `--runner pooling`.
 DGX Spark builds vLLM 0.34.0 from source (`vllm-spark`). The DeepSeek DSpark variant
@@ -577,7 +577,7 @@ COCO) and is used whole.
 OCR trains on plate ROWS: an `ocr` attribute value `<kemler>/<UN>` (e.g. `99/3257`) labels the
 top and bottom row, cut with the same 6% gap as runtime (`SPLIT_MARGIN` in `vision/adr_ocr.rs`).
 Real rows are mixed with synthetics generated from the deployment's `adr-list.json`
-(`synthetic_per_epoch`, `real_repeat`). On success Core immediately calls `/export` — the
+(`synthetic_per_epoch`, `real_repeat`). On success Core immediately calls `/export` - the
 artifact is ONNX + alphabet, not a torch checkpoint, and the service rejects an export that
 diverges numerically from the model. `scripts/train-adr-ocr/` is only an eval harness.
 
@@ -585,10 +585,10 @@ Cancellation: `MlStudioTrainCancelRequest` (one variant for all tracks) → flag
 + service `POST /cancel/{job_id}`, and mesh command `MlTrainCancel` for remote training.
 RF-DETR and LLM cancel by killing the child process (`RFDETR.train()` is one blocking call);
 classifier and OCR cancel cooperatively per batch. A run orphaned by a Core restart is closed
-by `reconcile_orphan_local_run` — the `register_local_run` marker distinguishes "we supervise
+by `reconcile_orphan_local_run` - the `register_local_run` marker distinguishes "we supervise
 this" from "nobody watches this", with no time heuristics.
 
-## TentaNas — nawigacja targetów i aktualność operacji
+## TentaNas - nawigacja targetów i aktualność operacji
 
 - `tentaflow-core/www/js/modules/tentanas.js` używa jednej instancji ekranu:
   `drawNode()` tworzy nagłówek i zakładki, a `drawTab()` wybiera listę N12 albo
@@ -633,7 +633,7 @@ this" from "nobody watches this", with no time heuristics.
   dla rzeczywistych przepływów create/delete chronionego snapshotu; transport i sudo
   są fixture. Nie zastępować tej regresji wydłużaniem timeoutów ani retry.
 
-## TentaNas — kontrakt wykonania Elastic
+## TentaNas - kontrakt wykonania Elastic
 
 - A2.2: trwały service-mode zapisuje Hold przed globalnym RO i jawny Resume przed RW; zwykły Restore/startup nie konsumuje Hold, a Inspect rozdziela intent od niezależnego pomiaru RO/RW.
 - C1: helper 0.11 przechowuje pojedynczy opcjonalny `cache` (`ElasticDiskSpec`) i rolę Cache; migracja DB 11 rezerwuje data/parity/cache atomowo, zachowując aliasy i klucze obce. Create przyjmuje najwyżej jeden cache, a N08B/N11 pokazują cache osobno: jego pojemność nie wchodzi do sumy danych ani ochrony parity, zaś brak pomiaru pozostaje nieznany.
@@ -653,12 +653,12 @@ this" from "nobody watches this", with no time heuristics.
 - UI nie oferuje Anuluj dla jobów elastic_create/elastic_restore. Zatwierdzenie przechwytuje węzeł i konkretną tabelę przed dialogiem; sprawdza aktualność także po dialogu, w withSudo/remember i przed wysyłką. Detal i kreator odrzucają spóźnione callbacki obcego węzła/powierzchni.
 - Zakres: powyższe dotyczy pustych macierzy i odtwarzania montowań, nie ochrony danych użytkownika przez sync/scrub/fix, korupcji/utraty dysku, cache/mover ani ENOSPC na tych macierzach. Cache, mover, foldery/share'y, rozbudowa, sync/scrub/fix i usuwanie macierzy nie mają w tym przyroście przycisków. Dowody odbioru poszczególnych przebiegów (VM, joby, identyfikatory) żyją w `tests/infra/tentanas-vm/README.md` i raportach, nie w tym pliku.
 
-## TentaNas — prywatna VM do testów operacyjnych
+## TentaNas - prywatna VM do testów operacyjnych
 
 - A2.1: helper 0.9 i `elastic_namespace.rs` tworzą prywatne schema 2, zachowując publiczne schema 1 bez migracji/adopcji. Kotwica boot/PID/start/ns/binarka/SHA/FUSE; child zapisuje zamiar przed publikacją i kończy po ACK, parent tylko odczytuje journal. Wszystkie prywatne operacje sprawdzają namespace i hostową publikację, bez fallbacku; Restore bez mkfs, żywa kotwica może ponownie eksportować ten sam FUSE na pusty cel. Nie zamyka to A2/E2-09/movera, service-inhibit, crash, mmap ani restartu core/cgroup; szczegóły w README infrastruktury A2.1.
 - `guest_writer_gate_probe.py` mierzy A0 dla service-mode movera na małych plikach OS, bez formatowania dodatkowych dysków, transferu i unlink. Local: bypass potwierdzony, umount busy 16 jest odmową, nie sukcesem odmontowania. Global: held FD daje remount EBUSY; po close/unmap remount 0, wszystkie cztery tryby otwarcia trzech aliasów EROFS 30 przy superblock/statvfs RO. Direct backing write pozostaje możliwy, mmap ENODEV oznacza nieprzetestowany wariant. Pełne A0/E2-09 otwarte: następnie izolacja direct branch przed copy/unlink. Raw mountinfo rodzica/aktorów i tożsamości są utrwalane przed syscall; brak dowodu blokuje komendę. Python 3.13+ / `trackfd=False`, prywatny journal/lock. Szczegóły: `tests/infra/tentanas-vm/README.md`, sekcja sondy A0.
 - A1 `guest_branch_isolation_probe.py` / `test_guest_branch_isolation_probe.py`: prywatne branche na tmpfs ≤8 MiB i publikacja tylko FUSE. 14/14 tras direct/proc UID 1000 i userns odmówiło (open→setns, nie dowód samego syscalła setns); po held EBUSY global RO wszystkie otwarcia dają EROFS, root worker nadal zapisuje. Przyjęty zakres dotyczy tylko private-tmpfs/FUSE. Przypięty mergerfs celowo zachowany utrzymuje prywatny tmpfs, raw/pending trwałe. Mmap ENODEV nieprzetestowane; tmpfs volatile, bez crash/recovery, mkfs, copy/unlink i zmian produktu. Nie jest to odbiór całego E2-09 ani produkcyjnej architektury; brak retry/unmount/cleanup. Szczegóły w README infrastruktury.
-- `guest_cache_probe.py` to zamknięta sonda E2-03: preflight → nc → race → enospc, logiczny cache=data1 32 GiB/data=parity 40 GiB. Piny binarek i root-owned fixture, dokładne seriale/FS/mounty/opcje, trwały pending, ten sam boot oraz inode locka EX/NB odmawiają podmian i ponowień. Operator zapewnia 64 GiB wolnego hosta; sonda pilnuje 2 GiB OS i limitu fillera 32 GiB/20 minut. Zmierzona policy: poniżej 20 GiB wolnego bez obiektów odmowa EROFS zanim dojdzie do fizycznego zapisu; fizyczny filler/held write kończy się tylko ENOSPC/28; NC wyklucza automatyczny spill, a nierozstrzygnięty append bez errno nie staje się sukcesem relokacji. Ścieżkowy getattr/newest sprawia, że rozmiar/inode fstat unii są obserwacją; dowód zapisu opiera się na backing device/inode, rozmiarze, SHA i markerze — direct FD pozostaje ścisły. To trzy bazowe pomiary E2-03, nie produkcyjny cache/mover, inne warianty polityk ani przyjęta architektura E2-09; testy lokalne nie dowodzą FUSE ani produkcyjnego movera. Brak retry/reset/cleanup; podstawa źródłowa w README stanowiska.
+- `guest_cache_probe.py` to zamknięta sonda E2-03: preflight → nc → race → enospc, logiczny cache=data1 32 GiB/data=parity 40 GiB. Piny binarek i root-owned fixture, dokładne seriale/FS/mounty/opcje, trwały pending, ten sam boot oraz inode locka EX/NB odmawiają podmian i ponowień. Operator zapewnia 64 GiB wolnego hosta; sonda pilnuje 2 GiB OS i limitu fillera 32 GiB/20 minut. Zmierzona policy: poniżej 20 GiB wolnego bez obiektów odmowa EROFS zanim dojdzie do fizycznego zapisu; fizyczny filler/held write kończy się tylko ENOSPC/28; NC wyklucza automatyczny spill, a nierozstrzygnięty append bez errno nie staje się sukcesem relokacji. Ścieżkowy getattr/newest sprawia, że rozmiar/inode fstat unii są obserwacją; dowód zapisu opiera się na backing device/inode, rozmiarze, SHA i markerze - direct FD pozostaje ścisły. To trzy bazowe pomiary E2-03, nie produkcyjny cache/mover, inne warianty polityk ani przyjęta architektura E2-09; testy lokalne nie dowodzą FUSE ani produkcyjnego movera. Brak retry/reset/cleanup; podstawa źródłowa w README stanowiska.
 - Sonda E2-03 traktuje XFS `allocated` jako obserwację: odzyskanie spekulacyjnej prealokacji EOF nie zmienia dowodu treści.
 - Wersjonowany `readonly-elastic-audit.py` wymaga prywatnego kontraktu stanowiska i SHA bajtów: seed/create/postcreate rozdzielają bootstrap, tworzenie i zatwierdzoną specyfikację. Odczyt candidate wskazuje dokładnie jeden journal po osobnym powiązaniu job/array/operation; nie oznacza Ready ani nie aktualizuje zaufanego kontraktu. Pełny audyt porównuje spec/owner, rzeczywiste UUID/FS, mounty, config i opcje mergerfs.
 - `tests/infra/tentanas-vm/guest_e2_snapraid.py` zachowuje zamknięte fazy preflight/corpus/protect/verify bez Create/mkfs. Bieżący odbiór UI wybiera wyłącznie preflight/corpus/verify, nie CLI protect. Korpus wymaga osobnego przypiętego checkpointu pustej macierzy i tworzy trwały manifest losowych danych SHA/bytes/inode/device/mtime_ns; pending blokuje retry. Verify jest odczytem corpus_only również po legalnym restarcie, nie dowodem Sync/Scrub ani niezmienności content. Receipt/logi i baseline po ostatniej operacji trzeba odebrać osobno.
@@ -676,7 +676,7 @@ this" from "nobody watches this", with no time heuristics.
   open-iscsi są maskowane przed instalacją, alias `iscsi.service` musi być masked/not-found,
   a sonda wymaga braku iscsid, sesji, kontrolerów NVMe i modułów `target_core_mod`/`nvmet`.
   `storage`/`detach-data2` odmawiają block. Pozostawione urządzenia loop/iSCSI/NVMe łamią
-  następne inventory — skrypt pomiarowy sprząta po sobie.
+  następne inventory - skrypt pomiarowy sprząta po sobie.
 - Każde create zakłada nowy runtime mode 700 przez mktemp w `/mnt/d/repos`, poza Git.
   Wszystkie obrazy QCOW2, klucze, seed, QMP i stan procesu pozostają w nim.
   Nie dodawać hostowych dysków, backing/external data file, hostfs/passthrough,
@@ -782,7 +782,7 @@ this" from "nobody watches this", with no time heuristics.
   błędnie odrzucała przy `available=0` z powodu 16 MiB wewnętrznej rezerwy ext4;
   poprawiony guard wymaga `available==0` oraz bilansu
   `abs(before.free-after.free-allocated_bytes)<=2*chunk`, przy zachowaniu wszystkich
-  guardów errno/inode/payload — bez parsera sysfs i bez stałej rezerwy 16 MiB.
+  guardów errno/inode/payload - bez parsera sysfs i bez stałej rezerwy 16 MiB.
   Cleanup usuwa tylko własny plik; journal pozostaje pending z cleaned=true, bez
   completed/retry aż do potwierdzonego przebiegu.
 - Tożsamość FS/UUID całych dysków jest sondowana bez cache przez `blkid -p`,
@@ -791,7 +791,7 @@ this" from "nobody watches this", with no time heuristics.
   może oznaczać wykonany mkfs przy zerowym liczniku potwierdzonych formatów;
   nie usuwać go ani nie ponawiać prepare po częściowej fazie. Stanowisko i jego
   journal zachowuje się jako dowód, a nowy przebieg wymaga nowego pustego runtime.
-- Pomiar statvfs unii dwóch niezależnych FS sumuje ich pojemności — nie przenosić
+- Pomiar statvfs unii dwóch niezależnych FS sumuje ich pojemności - nie przenosić
   wniosków z testu jednej gałęzi/katalogów na wspólnym FS na ten przypadek.
   Identyfikacja wersji SnapRAID/mergerfs musi iść przez zainstalowany dpkg + SHA
   binarki, nie przez własne `--version` narzędzia (w tym środowisku zwraca
@@ -822,7 +822,7 @@ status: `docs/BPMN_PROCESS_PLAN.md` §10, `docs/BPMN_B3_PLAN.md`.
   parts that take an injected clock, id source and `SimulatedDelivery`; the production wrappers
   must stay behaviourally unchanged. Published versions of called processes are read from
   production ONCE at Start and pinned into the private DB. `ExecutionMode::RealExecution` is
-  deliberately refused (`SIMULATION_REAL_EXECUTION_UNSUPPORTED`) — the production executors are
+  deliberately refused (`SIMULATION_REAL_EXECUTION_UNSUPPORTED`) - the production executors are
   bound to the production DB; do not add it without an owner request.
 - Simulation limits have stable codes: scopes 32, repetition groups 32, occurrences 128,
   instances per call tree 8 (`SIMULATION_SCOPE_LIMIT`, `_REPETITION_LIMIT`, `_CALL_LIMIT`,
@@ -837,19 +837,19 @@ status: `docs/BPMN_PROCESS_PLAN.md` §10, `docs/BPMN_B3_PLAN.md`.
 ## Analytics (dashboard)
 
 `www/js/modules/analytics.js` + `www/css/analytics.css` (screen id `analytics`, nav `nav.analytics`) is
-the ONLY usage/metrics screen — it replaced `model-metrics.js` and `token-usage.js`. Tabs: overview /
+the ONLY usage/metrics screen - it replaced `model-metrics.js` and `token-usage.js`. Tabs: overview /
 users & groups / models / nodes & services / limits / billing; sticky filters (period + node + model)
 auto-reload; row click = drill-down in the same tab with a breadcrumb. Data comes ONLY from
 `model_metrics_rollup` (`ModelMetricsBody`); `token_usage_daily` is the AI-gateway enforcement source,
 not a UI source. Quota/lease editing stays on `TokenUsagePayload` (`TokenQuotaWire.used_tokens` is
 computed from the rollup). Wire rows carry Core-resolved names (`display_name`, `subtitle`,
-`member_count`, node `last_seen_at`; `group_by=group` is keyed by group id, `group_by=hour` exists) —
+`member_count`, node `last_seen_at`; `group_by=group` is keyed by group id, `group_by=hour` exists) -
 the UI never shows a bare UUID/64-hex as a title. `group_by=account` is a dimension of that same
 rollup (`account_id`, part of the hashed row id; the reserved key `(no account)` is gateway traffic,
 never an account) and its rows are decorated from `provider_accounts` like any other dimension. Node liveness = the later of
 `sync_nodes.last_seen_at` and `peer_persisted.last_seen_ms` (mirrored into `sync_nodes` by the peer
 registry writer); the local node is always "now". Numbers use `fmtCompact` (`12,4 tys / 121 mln`,
-exact value in `title`), billing always exact (`fmtExact`/`fmtCurrency`) — helpers in `www/js/utils.js`.
+exact value in `title`), billing always exact (`fmtExact`/`fmtCurrency`) - helpers in `www/js/utils.js`.
 Charts: `TfCartesianChart` (tooltip + crosshair on by default, one-time transform/opacity entry
 animation honouring `prefers-reduced-motion`, stacked rounded tops, `narrow` slicing, tone `accent`
 = `--tf-accent-3`). i18n namespace `analytics.*` must stay key-identical across all five locales.
@@ -858,7 +858,7 @@ E2E: `tests/e2e/analytics.spec.js` (fixture `tests/e2e/fixtures/analytics-seed.s
 Billing = `row_cost` in `dispatch/model_metrics.rs` over `DbModelPricing{prompt_per_1k,
 completion_per_1k, embedding_per_1k, audio_per_min, image_each}`. Completion tokens come 1:1 from the
 backend `usage` (streams force `stream_options.include_usage` upstream), so reasoning/thinking tokens
-are billed at the completion rate — Core never estimates tokens. A successful chat/embedding call
+are billed at the completion rate - Core never estimates tokens. A successful chat/embedding call
 without backend `usage` increments `model_metrics_rollup.usage_missing_count` (never for errors) and
 the UI shows "cost incomplete: N requests without token data" next to `missing_pricing`; a backend
 returning `usage: None` must be fixed at the backend (Codex parses `response.completed`). A
@@ -882,7 +882,7 @@ gated repos without persisting the token in the deployment config.
 
 ## Projekty (Project Studio)
 
-`tentaflow-core/src/project_studio/` — native core module (NOT a WASM addon). Registry
+`tentaflow-core/src/project_studio/` - native core module (NOT a WASM addon). Registry
 (projects, members, creator grants, chats, notifications, `project_schedule_hints`) in
 `<data>/projects.db`; per-project content in `<data>/projects/<id>/{project.db, files/<sha256>,
 vectors/}` behind a bounded pool cache (`project_db.rs`: LRU max 16 open pools + idle sweeper,
@@ -891,22 +891,22 @@ shutdown). UI `www/js/modules/project-studio.js`, apps-home tile `projekty` WITH
 `requiresPowerUser`.
 
 **Wire contract.** One `MessageBody::ProjectStudioBody(ProjectStudioPayload)`, currently 248
-variants — strictly append-only (ciborium tags by variant NAME: never rename or reorder; golden
-test `project_studio_wire_golden`). There is **no** 256-variant cap — that claim, still repeated
+variants - strictly append-only (ciborium tags by variant NAME: never rename or reorder; golden
+test `project_studio_wire_golden`). There is **no** 256-variant cap - that claim, still repeated
 in a few file headers, is wrong on both counts: the dependency is ciborium 0.2.2 (there is no
 0.8), and `MessageBody` ships well over 256 variants. Tags are NAMES, proved by
 `events::tests::message_body_is_tagged_by_variant_name`. So the binding rule is **never rename a
-variant** — a rename silently breaks every deployed peer while round-trip tests stay green.
+variant** - a rename silently breaks every deployed peer while round-trip tests stay green.
 A new feature still belongs in a NEW sub-enum, for readability, not for capacity. Struct FIELDS
-are append-only the same way — add with `#[serde(default)]` so peers that omit them still decode.
+are append-only the same way - add with `#[serde(default)]` so peers that omit them still decode.
 
 **Permissions.** Migration 119: `project_studio.read` (all roles) + `project_studio.admin`
 (org_admin). Creating a project needs a per-user grant (`project_creator_grants`); in-project
 roles owner/manager/editor/tester/viewer. Non-members get uniform NotFound (no existence leak);
-an archived project is read-only (`require_active`). Chats are private per user — every chat
+an archived project is read-only (`require_active`). Chats are private per user - every chat
 query is hard-filtered by `user_id`, with no admin bypass.
 
-**Knowledge.** Native ingest (`ingest.rs` — office/text/code via `services/document/extract`,
+**Knowledge.** Native ingest (`ingest.rs` - office/text/code via `services/document/extract`,
 PDF text layer via pdfium; scans/images are `skipped` until the vision pipeline is callable),
 `split_into_chunks`, embeddings through the `rag-embeddings` alias, vectors under scope
 `addon_id="ps-<project_id>"` namespace `passages` created AT the project directory
@@ -933,16 +933,16 @@ flows, not system flows: editable, never overwritten once edited (a row still eq
 `<id>-factory` version row follows a new binary's graph), restorable through
 `factory_flow_json`. The search loop is an inline gated region inside the search flow (entry
 `rag_query_seed` carries `loop_max_iterations`, `rag_judge` sets `loop_should_exit`); a region
-that stands BEFORE the stream producer is driven by `executor::run_region_before_producer` —
+that stands BEFORE the stream producer is driven by `executor::run_region_before_producer` -
 walking its members as plain nodes runs one round on the entry's output. Judge and answer are
 `agent` blocks (agents `rag-sedzia`, `rag-odpowiedz`) running the one-call harness flow
-"RAG — wywołanie agenta"; model order is agent model → `meta["project_model"]`
+"RAG - wywołanie agenta"; model order is agent model → `meta["project_model"]`
 (`PROJECT_MODEL_META`, stamped by the chat from the project setting, never `meta["model"]`,
 which routing fills with the flow's published name) → the flow's `model_fallback` alias.
 Passages reach the model as fenced DATA (prompt-injection guard); citations persist in
 `conversation_messages.citations_json`. `flows.is_system` (migration 118): system flows are
 non-editable/non-deletable via the protocol, and sync NEVER trusts the wire `is_system` flag
-(coerced to 0) — the local seed is the source of truth.
+(coerced to 0) - the local seed is the source of truth.
 
 **Knowledge graph at ingest** (`flow_engine/node_adapters/graph_extract.rs`, block
 `graph_extract`). Two agent steps when `entity_agent_id` is set (`rag-ekstraktor-encji` lists
@@ -954,7 +954,7 @@ edges passage→entity, so an entity without a fact still links a later document
 `min_fact_frequency` times in the collection is stored with `PENDING_PROPS` and stays invisible
 to `neighbors`/`export_edges`/the snapshot until `apply_frequency_gate` (run after every write)
 promotes it. The default is 1 (gate off): in a small collection the gate hid exactly the
-precisely named facts ("P2P — oparty jest na → iroh") and kept the generic ones; raise it for
+precisely named facts ("P2P - oparty jest na → iroh") and kept the generic ones; raise it for
 large corpora. Graph code and its tests compile only with `--features graph`, which a default
 `cargo test -p tentaflow-core --lib` does NOT enable.
 
@@ -978,9 +978,9 @@ loop round as soon as their inputs exist, and `rag_accumulate` (exempt from R4) 
 `rag_graph_facts` only reports its round under `META_GRAPH_ROUND`, `fuse_graph_round` keeps the
 totals across rounds and consumes that key.
 
-**Footnotes** (`project_studio/citations.rs`). The context numbers every fragment in one list —
-vector hits and the fragments the graph branch reached (`graph_round_citations`) alike — under a
-header whose only bracketed text is the label (`=== Fragment [F2] — plik: … ===`); a model
+**Footnotes** (`project_studio/citations.rs`). The context numbers every fragment in one list -
+vector hits and the fragments the graph branch reached (`graph_round_citations`) alike - under a
+header whose only bracketed text is the label (`=== Fragment [F2] - plik: … ===`); a model
 copies whatever else stands in brackets there as a "citation", and the label carries a letter
 because a bare number is also what a numbered list in the text looks like (a model cited `[6]`
 for list item 6 in a context of five fragments). The stored answer shows plain `[n]`. Before a chat answer is stored,
@@ -1005,7 +1005,7 @@ block's `rejected_notice` (`meta["rag_answer_rejected"]`, applied by the chat af
 check), an unreadable verdict changes nothing. The factory notice quotes the answer (`{answer}`) under
 a warning: replacing it outright refused every overview and summary question, where one detail
 without a fragment behind it is normal. A notice without `{answer}` is the strict mode. On saved answers it caught every wrong one and also
-rejected two correct ones of fourteen — the price of "right or says it does not know". These blocks
+rejected two correct ones of fourteen - the price of "right or says it does not know". These blocks
 run AFTER the stream: `executor::run_post_producer_nodes` runs every blocking node behind the
 producer (not `output`, not the stream chain) for a region producer and for a plain one alike, and
 the plain path adds the `meta` of the last of them to the outcome's envelope.
@@ -1021,14 +1021,14 @@ ports, so every block of a loop region runs every round.
 **Repair round** (the row of `repair_*` blocks behind `rag_answer_verdict`). A rejection of an
 answer no longer than the verdict block's `repair_max_answer_chars` leaves
 `meta["rag_rejected_reason"]` and a search query (the verifier's `query`, else the question); the
-`condition` behind it opens a second pass built from the SAME block types — seed, embeddings,
+`condition` behind it opens a second pass built from the SAME block types - seed, embeddings,
 vector, reranker, accumulate, finalize (its `retry_note` tells the model what was rejected),
 history, answer agent, check, verifier, verdict. The second `rag_answer_check` sees the earlier
 reason and stores its input as `meta["rag_answer_repaired"]`, which the chat settles and stores in
 place of the streamed text. A `condition` on `rag_overview_done` skips the whole check for an
 answer written from the file overview.
 
-**Flow runs on the Events log.** Every block reports start, end and input/output — members of a
+**Flow runs on the Events log.** Every block reports start, end and input/output - members of a
 loop round too, once per round (`execute_subdag`); the region's entry is the exception, its id
 already spans the region. A model call a block makes by itself (`graph_extract::ask`, used by
 `graph_conflicts` as well) is a step of its own, id `<block>/<what>#<n>`. A top-level ingest is
@@ -1052,8 +1052,8 @@ they call a model per batch and the 600 s block floor cut a 140-page document in
 **Fragments and their place** (`services/document/outline.rs`, block `chunk` with `context`).
 The outline is read from the text (title, chapter words, `Art. N` / `§ N`, numbered and lettered
 items that open a sub-list; quoted wording is content, with recovery when the extraction lost a
-closing quote). `outline::split` gives every provision — an article, or an item that opens
-a sub-list — a fragment of its own (plain items and lettered sub-items stay with it, a heading that
+closing quote). `outline::split` gives every provision - an article, or an item that opens
+a sub-list - a fragment of its own (plain items and lettered sub-items stay with it, a heading that
 only introduces its list goes with the first provision, a longer one is cut by sentences) and every
 fragment starts with one `# A › B › C` line. A fragment is named and embedded for what it starts
 with: two provisions sharing one hid the tax scale and the entry-into-force article from both the
@@ -1071,18 +1071,18 @@ ingest for facts that lack one (`has_ref`), so an upgrade backfills on the next 
 the walk with the entities of the matched facts ahead of exact entity names from the question;
 `rag_graph_facts` puts the matched facts first after checking each with `fact_in_use`. The
 vector store cannot be listed, so nothing removes a vector when its fact is discarded or its
-document deleted — the read that meets a stale vector deletes it.
+document deleted - the read that meets a stale vector deletes it.
 
-**Gemma prompt format** (`routing/chat_template.rs`) writes `<bos>` itself — the MLX tokenizer
+**Gemma prompt format** (`routing/chat_template.rs`) writes `<bos>` itself - the MLX tokenizer
 does not add it to an already formatted prompt, and a 12B without it reads a fraction of the
-input — and opens the answer with the empty reasoning channel when the model's own
+input - and opens the answer with the empty reasoning channel when the model's own
 `chat_template.jinja` does (`closed_thought`). The MLX bridge takes `repeat_penalty` from core
 (service `default_repeat_penalty`, 1.0 = off; a fixed penalty cut JSON lists short), masks the
 model's `suppress_tokens` and strips the `soc_token`…`eoc_token` channel from the answer. mlx-swift
 (PrismML fork) and mlx-swift-lm are pinned as a pair in FOUR places: `MLXBridge`, `KokoroBridge`,
 `vendor/MisakiSwift` and the iOS Xcode project.
 
-**Agent generation** (`generation.rs`) does NOT parse a "return JSON" answer — the agent writes
+**Agent generation** (`generation.rs`) does NOT parse a "return JSON" answer - the agent writes
 through a DURABLE SINK, builtin `core.project_case_save`. The target project/generation is not a
 tool parameter but a server-minted binding in `envelope.meta["ps_generation"]`, injected via
 `AgentRunManager::spawn` extra_meta, so the model can never redirect output elsewhere. Each case
@@ -1090,7 +1090,7 @@ is validated at save; a rejection is a `[TOOL_ERROR]` scoped to THAT case and th
 it. Terminal watcher via `await_run` (30 min budget) + lazy reconciliation after restart.
 
 **Manual testing.** Cases are versioned (`test_case_versions`, append-only) under optimistic
-locking — ONE conditional `UPDATE … WHERE current_version = expected`, so a stale editor loses
+locking - ONE conditional `UPDATE … WHERE current_version = expected`, so a stale editor loses
 instead of overwriting. A run SNAPSHOTS the case into `test_run_items`/`test_run_steps`, so a
 later edit never rewrites history; a pool item is claimed by a single atomic
 `UPDATE … RETURNING`.
@@ -1098,7 +1098,7 @@ later edit never rewrites history; a pool item is claimed by a single atomic
 **Automated testing.** Service `test-runner`
 (`tentaflow-containers/tools/{_services,docker,python}/test-runner`, FastAPI, port 8093,
 pytest/Playwright/Locust/httpx in killable subprocesses). The per-run host allowlist is enforced
-INSIDE PYTHON — `executor/sandbox_net.py` wraps `socket.getaddrinfo` plus connect/sendto before
+INSIDE PYTHON - `executor/sandbox_net.py` wraps `socket.getaddrinfo` plus connect/sendto before
 untrusted code is imported; the container itself runs `network_mode=bridge`. Core hardens it
 with `SandboxLimits::test_runner` → bollard `HostConfig` (read-only rootfs, two tmpfs,
 4 GiB / 2 CPU / 512 PID, `cap_drop: ALL`, `no-new-privileges`), applied only when
@@ -1110,11 +1110,11 @@ and report green), and a runner reporting `isolated: false` is refused unless an
 **Environments** (`environments.rs`) invert the `web_research` SSRF rule: a PUBLIC target is
 auto-approved, a private/LAN/loopback one queues for an admin. The class is computed over EVERY
 resolved address of EVERY allowlist host (one LAN entry makes the environment private; an
-unresolvable name counts as private) and is RE-CHECKED at submit (`recheck_private`) — DNS may
+unresolvable name counts as private) and is RE-CHECKED at submit (`recheck_private`) - DNS may
 move to 127.0.0.1 long after approval. The secret is SettingsCipher-encrypted, decrypted at
 exactly one place (the submission body, never logged) and scrubbed from stored artifacts.
 Sources: git clone via the system binary (a `repo_url` reaching a private address is a HARD
-refusal — code sources have no approval queue), ZIP (`enclosed_name`, symlink refusal,
+refusal - code sources have no approval queue), ZIP (`enclosed_name`, symlink refusal,
 entry/byte budgets enforced while writing) and OpenAPI parsed by our own generic `paths` walk
 (NOT `openapiv3`, which rejects a whole document over one non-conformant field).
 
@@ -1124,7 +1124,7 @@ registry `project_schedule_hints` (`next_run_at` per project, NULL = nothing pen
 query pick due projects, otherwise every tick would thrash the 16-pool LRU. A due schedule is
 claimed BEFORE firing by a conditional `UPDATE … WHERE next_run_at IS <stale value>`, and the
 tick also runs `auto_runs::reconcile_running`. Gate outcomes are not interchangeable: 'blocked'
-(missing/unapproved environment — an admin decision) and 'skipped' (previous run open, archived,
+(missing/unapproved environment - an admin decision) and 'skipped' (previous run open, archived,
 nothing executable, no runner) never advance the failure breaker; 5 consecutive 'error' outcomes
 set `auto_disabled` (resume is manual only).
 
@@ -1141,7 +1141,7 @@ both `secret_enc` columns, resets every environment to 'pending' and DISABLES ev
 The manifest carries per-file sha256, verified after extraction; import enforces
 `enclosed_name`, refuses symlinks, whitelists entry prefixes and caps entries/bytes. Vectors are
 moved verbatim ONLY when the `rag-embeddings` alias resolves to the SAME target model and the
-metric/dim/field fingerprint matches — otherwise the import re-indexes from archived blobs.
+metric/dim/field fingerprint matches - otherwise the import re-indexes from archived blobs.
 
 **UI conventions** pinned by `mockups/projekty-20260723/`: one toolbar row (searchbox + selects,
 primary action right-aligned via `.ps-toolbar-spacer`), a `.ps-table-footer` summary under every
@@ -1150,7 +1150,7 @@ KPI rows built from full `tf-stat-card`s in `.ps-kpi-grid`.
 
 ## Compliance Core
 
-`tentaflow-core/src/compliance/` — shared core layer for GDPR/RODO, AI audit, retention, ROPA,
+`tentaflow-core/src/compliance/` - shared core layer for GDPR/RODO, AI audit, retention, ROPA,
 DSAR, consents, DPIA, breach register. Migration `compliance_core_foundation` creates the
 canonical tables and seeds per-org defaults; UI-visible text uses `*_translations` fields
 validated by `json_valid` (seed must include at least `pl` + `en`). `compliance_ai_events` holds
@@ -1164,7 +1164,7 @@ also get `compliance.write`.
 
 ## Native libraries
 
-**Versions live in ONE file: `scripts/versions.env`** — every native library ref and its SHA-256
+**Versions live in ONE file: `scripts/versions.env`** - every native library ref and its SHA-256
 checksums, the NVIDIA runtime wheels, WASI SDK, GStreamer, CUDA toolkit, Vulkan SDK and the
 NativeAOT-LLVM compiler. bash reads it through `scripts/lib/versions.sh`, PowerShell through
 `scripts/lib/windows.ps1`, the C# addons through `tentaflow-core/addons/Directory.Build.props`.
@@ -1179,18 +1179,18 @@ sources with `--update` / `-Update`. Platform layout: `include/`, `lib-static/`,
 `manifest.toml`; static is preferred, dynamic libs are copied next to the binary by
 `tentaflow/build.rs`.
 
-- **Nothing under `native-libs/<platform>/` is committed** (Git LFS was abandoned — it exceeded
+- **Nothing under `native-libs/<platform>/` is committed** (Git LFS was abandoned - it exceeded
   limits and blocked push). Everyone builds locally; `.gitignore` keeps only `README.md`.
 - Downloaded sources go OUTSIDE the repo to `TENTAFLOW_NATIVE_CACHE` (default
-  `${XDG_CACHE_HOME:-$HOME/.cache}/tentaflow-native-libs`) — **not `/tmp`**: a RAM tmpfs
+  `${XDG_CACHE_HOME:-$HOME/.cache}/tentaflow-native-libs`) - **not `/tmp`**: a RAM tmpfs
   truncates extraction on small-RAM machines → CMake "Parse error … bad character".
 - llama.cpp: `LLAMA_CPP_REF` from `scripts/versions.env`, so everyone shares one prebuilt
   (`vendored` builds the old in-tree copy). Variant via `LLAMA_CPP_NATIVE_VARIANT` (default
   `multi` = cuda + vulkan + cpu on a Linux/Windows machine with a VISIBLE NVIDIA GPU, otherwise
-  vulkan + cpu). Apple is a separate branch entirely — macOS/iOS resolve to **metal** and nothing
+  vulkan + cpu). Apple is a separate branch entirely - macOS/iOS resolve to **metal** and nothing
   else, so none of the CUDA/Vulkan rules below apply there.
   **There is no HIP/ROCm build target anywhere in this repo**: NVIDIA runs on CUDA, AMD and Intel
-  run on the portable Vulkan backend. That is deliberate — CUDA and HIP ggml backends can NEVER
+  run on the portable Vulkan backend. That is deliberate - CUDA and HIP ggml backends can NEVER
   share one static object (same symbols, one `ggml_backend_cuda_reg`), so supporting both turned
   "which driver answered at build time" into a different artifact. A CUDA toolkit alone is NOT the
   signal either: a box that keeps `/opt/cuda` with no NVIDIA card in the slot builds vulkan. Force
@@ -1230,7 +1230,7 @@ Mechanism: Linux `-Wl,--version-script` with `{ global: <name>_*; local: *; }`; 
 `build-whisper-cpp.sh`.
 
 TRAP: deploy runs the binary with `LD_LIBRARY_PATH=target/<profile>`, which outranks the rpath
-to the vendor dir — `tentaflow/build.rs` MUST copy the fresh vendored `.so/.dylib` into
+to the vendor dir - `tentaflow/build.rs` MUST copy the fresh vendored `.so/.dylib` into
 `target/<profile>` (full copy, not a hardlink), or the stale copy shadows the new one.
 Verify: `nm -D --defined-only <so> | grep -ic protobuf` = 0.
 
@@ -1263,12 +1263,12 @@ Verify: `nm -D --defined-only tentaflow | grep -c _ZNSs` = 0, and one `libonnxru
 contract and the `native-libs` artifact mapping, so we can use upstream features (`mtp`,
 `ngram-simple`) that high-level bindings block. The crate has NO tokio dependency.
 
-- `llama_engine.rs` — continuous-batching engine (one model, one ctx, many sequence slots,
+- `llama_engine.rs` - continuous-batching engine (one model, one ctx, many sequence slots,
   per-slot anti-hang). `SpeculativeMode`: `Off`, `NgramSimple`, `Mtp { n_max }` (self-speculative
-  through the model's own MTP/NextN head — no duplicated weights; the scheduler creates a second
+  through the model's own MTP/NextN head - no duplicated weights; the scheduler creates a second
   `ctx_dft` on the same model and drives `common_speculative`). Both contexts live only in the
   scheduler thread. KV rollbacks of `ctx_dft` are load-bearing: to `base_pos` after `draft()` and
-  to the new free position after acceptance — without them M-RoPE rejects the batch. MTP only
+  to the new free position after acceptance - without them M-RoPE rejects the batch. MTP only
   pays off when the GPU is not saturated (a single or rare stream); with several parallel
   sequences the draft overhead outweighs the gain.
 - MTP traps: the model must be loaded with `LlamaLoadConfig.load_mtp` (llama.cpp skips the NextN
@@ -1279,13 +1279,13 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
 - Anti-hang contract: `submit_with_sink` takes a `Box<dyn EngineSink>` and the scheduler calls
   `sink.try_send` from its own thread (no thread per request). A `Full` token is deferred to the
   slot's `pending`, including the terminal token, and `release_slot` only frees the slot after
-  the tail drains — no blocking `send`. `EngineConfig.stream_stall_timeout` (deploy
+  the tail drains - no blocking `send`. `EngineConfig.stream_stall_timeout` (deploy
   `stream_stall_timeout_secs`, default 60 s) is a DELIVERY-PROGRESS deadline: a slot whose
   `pending` never shrinks (consumer alive but mute) is force-released with `FinishReason::Error`,
   so exhausting `queue_capacity` cannot silently wedge admission.
 - **Several embedded LLMs stay resident at once.** `InferenceManager` is a registry keyed by the
   model name the router resolves (preset id or repo), one engine instance per model, and
-  `LocalInferenceHandler` picks the engine by `request.model` — never "the active one": with a
+  `LocalInferenceHandler` picks the engine by `request.model` - never "the active one": with a
   single shared engine a second deploy replaced the first model while its name stayed routable,
   and requests for it were answered by the newcomer. Stop/eviction release one model by name
   (`embedded_llm_model_name` derives it from the service row). The MLX Swift bridge is one object
@@ -1296,14 +1296,14 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
   model's `memory_budget_mb` is its own: the bridge adds the weights of the other resident LLMs.
 - `inference/llamacpp.rs` (`LlamaCppEngine`) plugs the engine into core. The engine lives in
   `RwLock<Option<Arc<LlamaEngine>>>`; `generate`/`generate_stream` take a SHORT read lock, clone
-  the `Arc` and release it BEFORE `submit` — no lock is ever held during generation. Core
+  the `Arc` and release it BEFORE `submit` - no lock is ever held during generation. Core
   supplies `StreamSink`/`CollectSink` over `tokio::mpsc`. `StreamToken` carries real
   `finish_reason` + `error` + `prompt_tokens`, and `generate` measures `tokens_per_second` from
   the first token (TTFT). Deploy params → `EngineConfig`: `n_seq_max` from
   `n_parallel`/`max_concurrency` (default 8), `ctx_per_seq` = ctx_size, `n_batch` = batch_size,
   speculative from `speculative_method`/`num_speculative_tokens`/`size_ngram`/`size_mgram`.
 - The engine is generation-only, so `LlamaCppEngine::embeddings` uses a separate, lazily created
-  `LlamaRuntime` (context with `embeddings=true`). `LlamaRuntime` is ONLY the embeddings path —
+  `LlamaRuntime` (context with `embeddings=true`). `LlamaRuntime` is ONLY the embeddings path -
   it keeps `load`/`metadata`/`embeddings`/`tokenize`/`context` plus helpers shared with the
   engine. Full unification is deliberately deferred.
 - Smoke tests: `examples/llama_smoke.rs` (`--metadata-only` reads GGUF metadata and detects MTP
@@ -1313,12 +1313,12 @@ contract and the `native-libs` artifact mapping, so we can use upstream features
   `examples/whisper_smoke.rs`. Core integration test:
   `tentaflow-core/tests/llamacpp_engine_e2e.rs` (`#[ignore]`, env `TENTAFLOW_LLAMA_TEST_MODEL`).
 - `inference-whisper` is ALWAYS built on non-Apple platforms (Linux/Windows in
-  `tentaflow/Cargo.toml`, Android in `tentaflow-mobile/core/Cargo.toml`) — the `whisper` STT
+  `tentaflow/Cargo.toml`, Android in `tentaflow-mobile/core/Cargo.toml`) - the `whisper` STT
   engine must exist at runtime there, it is not opt-in. Apple (macOS/iOS) does NOT link
   whisper.cpp (STT goes through MLX-whisper / native Swift); wired per-target via a separate
   `[target.'cfg(...)'.dependencies]` block.
 - A llama.cpp deploy from a HuggingFace GGUF repo must name a single `.gguf`
-  (`config_json.model_file`) or a preset with `quantization` — the downloader must not pull
+  (`config_json.model_file`) or a preset with `quantization` - the downloader must not pull
   every quantization in the repo.
 
 ## tentaflow-infer (FORGE)
@@ -1338,18 +1338,18 @@ Kernel toolchain: `cd tentaflow-infer/kernels/mojo && pixi run mojo build_kernel
 env is gitignored; artifacts in `build/<arch>/` ARE committed). The builder compiles the kernel
 catalog in isolated Mojo units, splits a unit after a compiler offload error, stages PTX/cubins/
 manifest on the same filesystem and publishes the whole arch directory with an atomic
-`RENAME_EXCHANGE` — a late failure leaves the previous set untouched. PTX artifacts need
+`RENAME_EXCHANGE` - a late failure leaves the previous set untouched. PTX artifacts need
 `sm_80+`.
 
 **Direction.** A second layout (`docs/ARCHITEKTURA_DOCELOWA.md`) treats a model as a SEQUENCE OF
 OPERATIONS (`forge-graph`): `forge-model` emits `Op` and knows neither HAL nor kernels, and three
-executors compute the same contract — Metal, a host f32 oracle (runs without an accelerator) and
+executors compute the same contract - Metal, a host f32 oracle (runs without an accelerator) and
 `CudaExec`. Weight form and KV paging belong to the EXECUTOR, not the model. This is the only
 target path; `forge-engine` is to be rewritten onto it and disappear (order and measurement bar
 in §8 of that doc). Until the measurement matches, `forge-engine` stays in production.
 
 **Scope limits (do not overstate).** The HAL supports CUDA only. AMD/ROCm, Metal and native
-Blackwell FP4 instructions are NOT implemented — a capability fallback is not backend support.
+Blackwell FP4 instructions are NOT implemented - a capability fallback is not backend support.
 Mojo sources keep a split that allows future AMDGPU/Metal codegen, but neither backend is wired
 or tested. Everything below was verified only on CUDA / RTX 4090.
 
@@ -1425,7 +1425,7 @@ or tested. Everything below was verified only on CUDA / RTX 4090.
 - Target KV keeps a compact `global_layer -> kv_layer` map and allocates slabs only for
   `Attention` layers, so a hybrid model pays KV only for its attention layers; the separate MTP
   cache keeps a single-layer identity map.
-- DeltaNet D128 state uses the `ValueKey` layout, chosen once at pool creation — same byte size
+- DeltaNet D128 state uses the `ValueKey` layout, chosen once at pool creation - same byte size
   as `KeyValue`, and an incomplete artifact set or unsupported warp geometry selects the portable
   `KeyValue` before allocation.
 - `FORGE_MTP_DRAFT_HEAD=nvfp4` (optional) repacks the shared Q8_0 head into a separate NVFP4 GGUF
@@ -1442,11 +1442,11 @@ penalties launches no extra kernel and does no extra allocation or sync.
 
 - Code comments, variable/function names, commit messages: **English**. Commit format:
   `[type]: description`.
-- **NO AI / Claude attribution anywhere** — not in commits (`Co-Authored-By`), PR bodies, or code.
+- **NO AI / Claude attribution anywhere** - not in commits (`Co-Authored-By`), PR bodies, or code.
 - Rust: rustfmt defaults, `snake_case` fns, `PascalCase` types. JS/HTML/CSS: 2-space indent,
   `camelCase` JS, `kebab-case` CSS. C#: 4-space, `PascalCase` public, `_camelCase` private.
 
-## Code quality rules (MANDATORY — apply to every change)
+## Code quality rules (MANDATORY - apply to every change)
 
 Apply to humans AND every AI agent. No exceptions unless the user explicitly overrides a
 specific rule for a specific task.
@@ -1457,23 +1457,23 @@ specific rule for a specific task.
 2. **No backward-compat shims or fallbacks.** Change functions in place. No alias exports,
    deprecated wrappers, old-behavior feature flags, or `if let Some(old) ... else { new }` chains.
 3. **No versioned function names** (`process_request_v2`, `do_thing_new`). Edit in place;
-   update callers — that is the work. Git history is the version record.
+   update callers - that is the work. Git history is the version record.
 4. **Check for existing functions before writing new ones.** Grep likely names/signatures/call
    sites. If one almost fits, extend it (new param / enum variant) rather than fork a parallel.
-5. **Delete unused code as you go** — functions whose last caller you removed, unused imports,
+5. **Delete unused code as you go** - functions whose last caller you removed, unused imports,
    struct fields, CSS classes, i18n keys, SQL helpers. `cargo check` unused warnings are bugs.
 6. **Comments describe WHY, not WHAT.** English only. File headers stay
-   (`// ===== File: <name> — <purpose> =====`). Inline comments only for non-obvious intent
+   (`// ===== File: <name> - <purpose> =====`). Inline comments only for non-obvious intent
    (a workaround, an invariant, a perf trick). No `// CRITICAL:`, `// Fixed in this PR`,
-   `// Changed from X to Y` — git blame carries history.
-7. **Always use `tf-*` web components — never roll your own UI primitive.** 60+ components in
+   `// Changed from X to Y` - git blame carries history.
+7. **Always use `tf-*` web components - never roll your own UI primitive.** 60+ components in
    `tentaflow-core/www/js/components/` (tf-button, tf-input, tf-select, tf-toggle, tf-checkbox,
    tf-radio, tf-textarea, tf-modal, tf-window, tf-table, tf-tabs, tf-menu, tf-searchbox,
    tf-combobox, tf-datepicker, tf-file-input, tf-toast, tf-tooltip, tf-chip, …). Use them for
-   every primitive — zero raw `<button>`/`<input>`/`<select>`, hand-rolled modals, tab strips.
+   every primitive - zero raw `<button>`/`<input>`/`<select>`, hand-rolled modals, tab strips.
    Missing a feature → **extend the component**, don't fork. A pattern repeated in 2+ feature
-   modules → add a new `tf-*` component. (There IS a `tf-file-input` — use it instead of raw
-   `<input type="file">`.) Component styling lives in `css/controls.css` — it is the ONLY
+   modules → add a new `tf-*` component. (There IS a `tf-file-input` - use it instead of raw
+   `<input type="file">`.) Component styling lives in `css/controls.css` - it is the ONLY
    sheet adopted into shadow roots, so markup injected into a `tf-table` cell can never use a
    feature stylesheet's classes. `tf-table selectable="multi"` renders a checkbox in the first
    cell of every row and emits `row-select`; a plain row click stays `row-click` (open), and
@@ -1482,12 +1482,15 @@ specific rule for a specific task.
    default to `width:100%`, so a bar without it stacks every control on its own row.
 8. **Plural forms go through i18n, never string concatenation.** `{count|forma1|forma2|forma3}`
    in a translation picks the right form (Polish needs all three, other languages two), so
-   "1 przypadków" cannot happen. Every `project_studio` key exists in all five locales — the
+   "1 przypadków" cannot happen. Every `project_studio` key exists in all five locales - the
    parity check is a plain key-count comparison across `www/i18n/*.json`.
+
+9. **The em dash (U+2014) is banned - ALWAYS write a plain hyphen `-`.** Everywhere: UI texts and
+   translations, seeded data, prompts, error messages, comments, docs, commit messages, mockups.
 
 ## gstack & skill routing
 
-For web browsing use the `/browse` skill — never `mcp__claude-in-chrome__*`. Other gstack
+For web browsing use the `/browse` skill - never `mcp__claude-in-chrome__*`. Other gstack
 skills (if installed): `/qa`, `/qa-only`, `/review`, `/ship`, `/investigate`, `/design-review`,
 `/land-and-deploy`, `/canary`, `/benchmark`, `/codex`, `/cso`, `/careful`, `/freeze`, `/guard`.
 

@@ -1,4 +1,4 @@
-# ===== File: nvfp4.mojo — fused NVFP4 (compressed-tensors) dequant GEMV =====
+# ===== File: nvfp4.mojo - fused NVFP4 (compressed-tensors) dequant GEMV =====
 # Software path for GPUs without FP4 tensor cores (SPEC §4.2): dequantize
 # e2m1 codes + FP8-E4M3 block scales inside the dot product. Layout matches
 # forge-formats::nvfp4 (low nibble = even element, scales premultiplied by the
@@ -247,7 +247,7 @@ def gemv_nvfp4_gguf_wave_impl[OUT: DType](
     """`y[row] = dot(W[row], x)` z bloków GGUF NVFP4, JEDNA FALA NA WIERSZ.
 
     Wariant blokowy (`gemv_nvfp4_gguf_f16`) dawał jeden workgroup 256 wątków na
-    wiersz, a wiersz to zaledwie kilka kilobajtów — na każdy wątek wypadało
+    wiersz, a wiersz to zaledwie kilka kilobajtów - na każdy wątek wypadało
     kilkanaście bajtów, po czym redukcja przez CAŁY blok kosztowała tyle, co
     samo liczenie. Do tego wagi i aktywacje czytał BAJT PO BAJCIE.
 
@@ -263,7 +263,7 @@ def gemv_nvfp4_gguf_wave_impl[OUT: DType](
 
     # Para podblokow lezy w bloku obok siebie (bajty 4..19 i 20..35), wiec
     # jednym 16-bajtowym odczytem bierzemy dwa naraz. Dwa akumulatory trzymaja
-    # oba lancuchy niezalezne — VALU RDNA ma kilkutaktowa latencje wyniku.
+    # oba lancuchy niezalezne - VALU RDNA ma kilkutaktowa latencje wyniku.
     var pairs = n_cols // (2 * GROUP)
     var row_base = row * (n_cols // 64) * 36
     var acc0: Float32 = 0.0

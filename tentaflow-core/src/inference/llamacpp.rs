@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: inference/llamacpp.rs
 // Opis: Adapter llama.cpp dla lokalnej inferencji GGUF oparty o silnik continuous
-//       batching (LlamaEngine) z własnego wrappera TentaFlow — równoległe zapytania
+//       batching (LlamaEngine) z własnego wrappera TentaFlow - równoległe zapytania
 //       na jednym modelu/kontekście, streaming bez wątku-per-request (anty-hang).
 // Przykład: InferenceManager ładuje GGUF i wywołuje generate/generate_stream/
 //           embeddings przez ten adapter.
@@ -33,7 +33,7 @@ const DEFAULT_N_SEQ_MAX: u32 = 8;
 /// Okno kontekstu, gdy deploy nie narzuca wlasnego: tyle, ile model faktycznie
 /// potrafi, ograniczone tym samym pulapem co budzet odpowiedzi. Model bez
 /// zadeklarowanego kontekstu w naglowku dostaje pelny pulap, a nie zaniżoną
-/// stalą — o zawezeniu decyduje uzytkownik parametrem deployu, nie kod.
+/// stalą - o zawezeniu decyduje uzytkownik parametrem deployu, nie kod.
 fn resolve_full_context(context_train: u32) -> u32 {
     let ceiling = crate::inference::RESPONSE_TOKEN_CEILING;
     if context_train > 0 {
@@ -45,7 +45,7 @@ fn resolve_full_context(context_train: u32) -> u32 {
 
 // Stan jednego załadowanego modelu. `engine` to silnik continuous batching
 // (generation-only). `embed_runtime` to leniwie tworzona, osobna ścieżka
-// embeddingów (patrz niżej — silnik nie liczy embeddingów). Oba żyją tu, żeby
+// embeddingów (patrz niżej - silnik nie liczy embeddingów). Oba żyją tu, żeby
 // unload mógł je czysto zdropować.
 struct LoadedModel {
     engine: Arc<LlamaEngine>,
@@ -156,7 +156,7 @@ impl LlamaCppEngine {
     // Mapuje deploy params na tryb speculative silnika. MTP/ngram konfiguruje się
     // przez te same klucze co dotychczas (`speculative_method`,
     // `num_speculative_tokens`, `size_ngram`, `size_mgram`). Silnik sam wymusza
-    // n_rs_seq i zwróci błąd przy MTP bez głowy nextn — nie zgadujemy tu obecności
+    // n_rs_seq i zwróci błąd przy MTP bez głowy nextn - nie zgadujemy tu obecności
     // MTP, tylko przekładamy konfigurację.
     fn speculative_mode(deploy_params: &super::DeployParamsSnapshot) -> SpeculativeMode {
         match SpeculativeConfig::from_deploy_hash_map(&deploy_params.llamacpp) {
@@ -192,7 +192,7 @@ impl LlamaCppEngine {
             n_batch: load.batch_size.max(1),
             n_ubatch: read_u32("n_ubatch").unwrap_or(defaults.n_ubatch),
             n_gpu_layers: load.n_gpu_layers,
-            // main_gpu/tensor_split sparsowane już w LlamaLoadConfig — to jedyna
+            // main_gpu/tensor_split sparsowane już w LlamaLoadConfig - to jedyna
             // droga wyboru kart dla embedded llama.cpp (CUDA init raz na proces).
             main_gpu: load.main_gpu,
             tensor_split: load.tensor_split.clone(),
@@ -202,7 +202,7 @@ impl LlamaCppEngine {
                 .get("kv_unified")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(defaults.kv_unified),
-            // Silnik podbije n_rs_seq sam wg trybu speculative — zostawiamy 0.
+            // Silnik podbije n_rs_seq sam wg trybu speculative - zostawiamy 0.
             n_rs_seq: 0,
             speculative: Self::speculative_mode(deploy_params),
             queue_capacity: read_u32("queue_capacity")
@@ -262,7 +262,7 @@ impl LlamaCppEngine {
     }
 
     // Mapuje powód zakończenia silnika na rdzeniowy StopReason dla strumienia.
-    // Twardy błąd (FinishReason::Error) NIE trafia tu — jest obsługiwany osobno
+    // Twardy błąd (FinishReason::Error) NIE trafia tu - jest obsługiwany osobno
     // jako `error` w StreamToken. Pozostałe powody mapujemy na realny StopReason.
     fn finish_reason_opt(reason: Option<FinishReason>) -> Option<StopReason> {
         match reason {
@@ -291,12 +291,12 @@ impl InferenceEngine for LlamaCppEngine {
         let load = Self::load_config(deploy_params);
         let mut engine_config = Self::engine_config(deploy_params, &load);
 
-        // Metadane GGUF czytamy PRZED zaladowaniem wag — tani odczyt naglowka,
+        // Metadane GGUF czytamy PRZED zaladowaniem wag - tani odczyt naglowka,
         // ale to on rozstrzyga okno kontekstu. `ctx_size = 0` znaczy "tyle, ile
         // model potrafi", zeby zadna stala nie ucinala odpowiedzi ponizej
         // mozliwosci modelu.
         let gguf = tentaflow_wrappers::llama::inspect_gguf(&path)
-            .context("Nie udalo sie odczytac metadanych GGUF")?;
+            .context("Nie udało się odczytać metadanych GGUF")?;
         let context_train = gguf.context_length.unwrap_or(0) as u32;
         if engine_config.ctx_per_seq == 0 {
             engine_config.ctx_per_seq = resolve_full_context(context_train);
@@ -321,8 +321,8 @@ impl InferenceEngine for LlamaCppEngine {
         let cfg = engine_config.clone();
         let engine = tokio::task::spawn_blocking(move || LlamaEngine::load(&load_path, cfg))
             .await
-            .context("Blad w spawn_blocking podczas ladowania silnika")?
-            .context("Nie udalo sie zaladowac modelu do silnika llama.cpp")?;
+            .context("Błąd w spawn_blocking podczas ładowania silnika")?
+            .context("Nie udało się załadować modelu do silnika llama.cpp")?;
 
         let info = ModelInfo {
             name: gguf.name.clone(),
@@ -380,10 +380,10 @@ impl InferenceEngine for LlamaCppEngine {
 
     async fn generate(&self, params: GenerateParams) -> Result<GenerateResult> {
         // Krótki read-lock: klonujemy Arc<LlamaEngine> i NATYCHMIAST zwalniamy
-        // lock — generacja biegnie bez trzymania jakiegokolwiek locka (anty-hang).
+        // lock - generacja biegnie bez trzymania jakiegokolwiek locka (anty-hang).
         let engine = {
             let guard = self.state.read().await;
-            let loaded = guard.as_ref().context("Model nie jest zaladowany")?;
+            let loaded = guard.as_ref().context("Model nie jest załadowany")?;
             Arc::clone(&loaded.engine)
         };
 
@@ -392,7 +392,7 @@ impl InferenceEngine for LlamaCppEngine {
         let (tx, mut rx) = mpsc::channel::<WrapperStreamToken>(256);
         engine
             .submit_with_sink(request, Box::new(CollectSink { tx }))
-            .map_err(|e| anyhow::anyhow!("Silnik odrzucil request: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Silnik odrzucił request: {e}"))?;
 
         let mut text = String::new();
         let mut generated_tokens = 0_u32;
@@ -425,7 +425,7 @@ impl InferenceEngine for LlamaCppEngine {
         }
 
         if let Some(msg) = hard_error {
-            anyhow::bail!("Generacja llama.cpp nie powiodla sie: {msg}");
+            anyhow::bail!("Generacja llama.cpp nie powiodła się: {msg}");
         }
 
         let elapsed = start.elapsed();
@@ -437,7 +437,7 @@ impl InferenceEngine for LlamaCppEngine {
         } else {
             ttft.map(|t| t.duration_since(start).as_millis() as u64)
         };
-        // CR-004: tok/s liczymy od PIERWSZEGO tokena (TTFT), nie od startu — czas
+        // CR-004: tok/s liczymy od PIERWSZEGO tokena (TTFT), nie od startu - czas
         // prefillu/TTFT nie zaniża tempa dekodowania. Bez pierwszego tokena (0 lub 1
         // wygenerowany) tempo nie ma sensu → 0.0.
         let decode_secs = match ttft {
@@ -471,7 +471,7 @@ impl InferenceEngine for LlamaCppEngine {
             let guard = self.state.read().await;
             let loaded = guard
                 .as_ref()
-                .context("Model nie jest zaladowany — wywolaj load_model() najpierw")?;
+                .context("Model nie jest załadowany - wywołaj load_model() najpierw")?;
             Arc::clone(&loaded.engine)
         };
 
@@ -479,7 +479,7 @@ impl InferenceEngine for LlamaCppEngine {
         let request = Self::gen_request(&params);
         engine
             .submit_with_sink(request, Box::new(StreamSink { tx }))
-            .map_err(|e| anyhow::anyhow!("Silnik odrzucil request: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Silnik odrzucił request: {e}"))?;
 
         Ok(rx)
     }
@@ -487,12 +487,12 @@ impl InferenceEngine for LlamaCppEngine {
     async fn embeddings(&self, params: EmbeddingParams) -> Result<EmbeddingResult> {
         // Silnik continuous batching jest generation-only. Embeddingi liczymy
         // osobną, leniwie tworzoną ścieżką LlamaRuntime (kontekst z embeddings=true),
-        // obok silnika generacji — bez regresji wobec poprzedniej implementacji.
+        // obok silnika generacji - bez regresji wobec poprzedniej implementacji.
         // Pełną unifikację (jeden model, kontekst embeddingów w silniku) zostawiamy
         // na później; tu liczy się zero regresji.
         let (runtime, source) = {
             let guard = self.state.read().await;
-            let loaded = guard.as_ref().context("Model nie jest zaladowany")?;
+            let loaded = guard.as_ref().context("Model nie jest załadowany")?;
             let existing = loaded.embed_runtime.read().await.clone();
             (existing, loaded.embed_source.clone())
         };
@@ -504,12 +504,12 @@ impl InferenceEngine for LlamaCppEngine {
                 let (path, load) = source;
                 let built = tokio::task::spawn_blocking(move || LlamaRuntime::load(&path, load))
                     .await
-                    .context("Blad w spawn_blocking podczas ladowania runtime embeddingow")?
-                    .context("Nie udalo sie zaladowac runtime embeddingow")?;
+                    .context("Błąd w spawn_blocking podczas ładowania runtime embeddingów")?
+                    .context("Nie udało się załadować runtime embeddingów")?;
                 let built = Arc::new(built);
 
                 let guard = self.state.read().await;
-                let loaded = guard.as_ref().context("Model nie jest zaladowany")?;
+                let loaded = guard.as_ref().context("Model nie jest załadowany")?;
                 let mut slot = loaded.embed_runtime.write().await;
                 if let Some(existing) = slot.as_ref() {
                     Arc::clone(existing)
@@ -538,7 +538,7 @@ impl InferenceEngine for LlamaCppEngine {
             })
         })
         .await
-        .context("Blad w spawn_blocking podczas obliczania embeddingow")??;
+        .context("Błąd w spawn_blocking podczas obliczania embeddingów")??;
 
         Ok(result)
     }

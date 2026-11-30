@@ -193,7 +193,7 @@ test('an uneven spread names the idle node, the topics waiting for it and the co
   assert.match(plain(rows[0].leads), /^32 partycje/);
   assert.match(plain(rows[1].leads), /^0 partycji.*0 topików/);
   assert.match(rows[0].dev, /tb-warn-text/, 'the distance is flagged');
-  assert.match(plain(rows[1].away), /^4 topiki .*faktury, przyjecia, wizyty, wyniki — prowadzi je teraz Serwer A$/);
+  assert.match(plain(rows[1].away), /^4 topiki .*faktury, przyjecia, wizyty, wyniki - prowadzi je teraz Serwer A$/);
   const alert = body.querySelector('[data-role="balance-alert"] tf-alert');
   assert.equal(alert.getAttribute('tone'), 'warning');
   assert.equal(alert.getAttribute('title'), 'Serwer B odpowiada, ale nie prowadzi żadnego topiku.', 'without a known time the sentence says no "od ..."');
@@ -207,7 +207,7 @@ test('the warning says since when the node answers and when its topics can retur
   await tick();
   const alert = body.querySelector('[data-role="balance-alert"] tf-alert');
   assert.equal(alert.getAttribute('title'), 'Serwer B odpowiada od 3 min, ale nie prowadzi żadnego topiku.');
-  assert.equal(norm(alert.getAttribute('message')), '4 topiki wrócą na Serwer B same, gdy ich kopie będą tam zgodne nieprzerwanie przez 5 min — najwcześniej za ok. 2 min; kopie wizyty i wyniki jeszcze doganiają. Możesz też rozłożyć prowadzenie teraz.');
+  assert.equal(norm(alert.getAttribute('message')), '4 topiki wrócą na Serwer B same, gdy ich kopie będą tam zgodne nieprzerwanie przez 5 min - najwcześniej za ok. 2 min; kopie wizyty i wyniki jeszcze doganiają. Możesz też rozłożyć prowadzenie teraz.');
   const past = mountBalance({ perTopic: unevenTopics, reachableSince: new Map([['b', Date.now() - 9 * 60_000]]) });
   await tick();
   assert.doesNotMatch(past.body.querySelector('[data-role="balance-alert"] tf-alert').getAttribute('message'), /najwcześniej/, 'after 5 min there is nothing left to wait for');
@@ -222,7 +222,7 @@ test('with the automatic return off the warning says the topics stay until the s
   assert.equal(body.querySelector('[data-role="return"]').hasAttribute('checked'), false);
 });
 
-test('the spread button is the administrator\'s, and a disabled one says why — an older node included', async () => {
+test('the spread button is the administrator\'s, and a disabled one says why - an older node included', async () => {
   const ok = mountBalance();
   await tick();
   const button = ok.body.querySelector('[data-role="rebalance"]');
@@ -483,7 +483,7 @@ test('a node that does not answer is the first thing the warning says, and the c
   const down = mountBalance({ nodesList: [A, { ...B, reachable: false }], perTopic: lagging });
   await tick();
   const alert = down.body.querySelector('[data-role="balance-alert"] tf-alert');
-  assert.equal(alert.getAttribute('title'), 'Node Serwer B nie odpowiada — 2 topiki prowadzą inny node.');
+  assert.equal(alert.getAttribute('title'), 'Node Serwer B nie odpowiada - 2 topiki prowadzą inny node.');
   assert.doesNotMatch(alert.getAttribute('message'), /doganiają|Możesz też/);
   assert.match(alert.getAttribute('message'), /Prowadzenie wróci na Serwer B samo, gdy odpowie/);
   const up = mountBalance({ nodesList: pair, perTopic: lagging, reachableSince: new Map([['b', Date.now() - 600_000]]) });

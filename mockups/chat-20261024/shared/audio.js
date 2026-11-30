@@ -1,4 +1,4 @@
-// ===== File: audio.js — Audio mode demo: drives the real tf-face, the live transcript and the status line =====
+// ===== File: audio.js - Audio mode demo: drives the real tf-face, the live transcript and the status line =====
 (function () {
   'use strict';
 

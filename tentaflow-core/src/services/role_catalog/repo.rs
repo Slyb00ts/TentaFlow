@@ -1,4 +1,4 @@
-// ============ File: services/role_catalog/repo.rs — warstwa CRUD dla role_catalog ============
+// ============ File: services/role_catalog/repo.rs - warstwa CRUD dla role_catalog ============
 //
 // Pelny CRUD nad tabela `role_catalog` (migracja v41) z twarda walidacja:
 //   * slug w postaci `[a-z][a-z0-9_]*`, max 50 znakow,
@@ -7,7 +7,7 @@
 //   * ikona z zamknietej listy `ALLOWED_ICONS` (mod.rs),
 //   * `color_hint` w formacie `#rrggbb` lub `--<css-var>`.
 //
-// `update_role` patchuje tylko pola obecne w `RoleUpdateInput` — pola
+// `update_role` patchuje tylko pola obecne w `RoleUpdateInput` - pola
 // `Option<Option<String>>` (icon, color_hint) pozwalaja ustawic wartosc lub
 // jawnie wyzerowac kolumne na NULL. Audit log emitowany przez `audit.rs`.
 
@@ -214,7 +214,7 @@ const SELECT_COLUMNS: &str = "id, org_id, slug, kind, name_translations, \
 // -----------------------------------------------------------------------------
 
 /// Zwraca aktywne kody locale dla `org_id` (kolumna `code` w `platform_locales`).
-/// Zwraca `NoActiveLocales` gdy lista jest pusta — adminowi nie wolno tworzyc
+/// Zwraca `NoActiveLocales` gdy lista jest pusta - adminowi nie wolno tworzyc
 /// rol bez chocby jednego jezyka platformy.
 pub fn list_active_locale_codes(pool: &DbPool, org_id: &str) -> Result<Vec<String>> {
     let conn = pool.read().map_err(map_db)?;
@@ -241,7 +241,7 @@ pub fn list_active_locale_codes(pool: &DbPool, org_id: &str) -> Result<Vec<Strin
 /// Zwraca pelne wpisy `platform_locales` (kod + display_name + is_default) dla
 /// aktywnych locale danej organizacji. UI edytora rol uzywa tego do narysowania
 /// pickera jezykow oraz dopasowania `is_default` do "domyslnego" inputa.
-/// `NoActiveLocales` gdy lista jest pusta — analogicznie do
+/// `NoActiveLocales` gdy lista jest pusta - analogicznie do
 /// `list_active_locale_codes`.
 pub fn list_active_locales(pool: &DbPool, org_id: &str) -> Result<Vec<PlatformLocale>> {
     let conn = pool.read().map_err(map_db)?;
@@ -307,7 +307,7 @@ pub fn get_role_by_slug(pool: &DbPool, org_id: &str, slug: &str) -> Result<Role>
 ///
 /// Sortowanie: `slug ASC` jako deterministyczny porzadek (niezalezny od
 /// kolejnosci insertow seedu / migracji). `search` wykonuje LIKE po `slug`
-/// oraz po surowym JSONie `name_translations` — to uproszczenie wystarcza dla
+/// oraz po surowym JSONie `name_translations` - to uproszczenie wystarcza dla
 /// admin UI z paroma setkami rol; dla wiekszych zbiorow czesc tekstowa
 /// powinna byc przeniesiona do FTS5 w osobnej iteracji.
 pub fn list_roles(pool: &DbPool, org_id: &str, filter: RoleListFilter) -> Result<Vec<Role>> {
@@ -380,12 +380,12 @@ pub fn search_roles(pool: &DbPool, org_id: &str, query: &str, limit: usize) -> R
 /// Tworzy nowa role w katalogu.
 ///
 /// Bledy:
-///   * `InvalidSlug` — slug nie pasuje do regex / przekracza 50 znakow,
-///   * `SlugConflict` — slug juz istnieje w tej organizacji,
-///   * `NoActiveLocales` — `platform_locales` nie ma aktywnych wpisow dla `org_id`,
-///   * `MissingTranslations` / `EmptyTranslation` — niekompletne name_translations
+///   * `InvalidSlug` - slug nie pasuje do regex / przekracza 50 znakow,
+///   * `SlugConflict` - slug juz istnieje w tej organizacji,
+///   * `NoActiveLocales` - `platform_locales` nie ma aktywnych wpisow dla `org_id`,
+///   * `MissingTranslations` / `EmptyTranslation` - niekompletne name_translations
 ///     lub niepelne description_translations (jesli podane),
-///   * `UnknownIcon` / `InvalidColorHint` — wartosci spoza dozwolonych wzorcow.
+///   * `UnknownIcon` / `InvalidColorHint` - wartosci spoza dozwolonych wzorcow.
 pub fn create_role(pool: &DbPool, actor_user_id: &str, input: RoleCreateInput) -> Result<Role> {
     validate_slug(&input.slug)?;
 

@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/windows.js — the two window shapes every TentaBus change goes through =====
+// ===== File: modules/tentabus/windows.js - the two window shapes every TentaBus change goes through =====
 //
 // PROJEKT-SZCZEGOLOW.md: a change is made in a modal tf-window that says what
 // will happen before anyone confirms, and a refusal stays in the window where
@@ -40,12 +40,12 @@ export function windowEl({ title, icon, width, cls }) {
  * sync)` attaches their handlers and calls `sync()` on every change,
  * `draft(win)` = the values the controls hold now (or `null` when one is not
  * valid), `impact(draft)` = the "Co się stanie" sentences, `save(draft)` sends
- * it and may throw: the window stays open with the refusal —
+ * it and may throw: the window stays open with the refusal -
  * `errorHtml(err, draft)` when given (markup), else `describeError(err)` as
  * text. The refused draft cannot be sent again as it is: the refusal and the
  * locked button go as soon as the fields change. `onSaved(draft,
  * result)` runs after the window closed. `saveLabel`/`saveIcon` name the
- * action and `willHappen` the impact line; `current` is what is there now —
+ * action and `willHappen` the impact line; `current` is what is there now -
  * the save unlocks only once the draft differs from it. `problem(draft)`, when
  * given, names what the draft still lacks (nobody picked, no right set): the
  * sentence stands in for the impact and the save stays locked. "Popraw zaznaczone

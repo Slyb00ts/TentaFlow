@@ -3,7 +3,7 @@
 // Description: Unit tests for the two isolation cards of the Code Studio
 //       creation wizard. The node picker used to print the RUST probe's English
 //       sentence verbatim, so a Polish dashboard read "process isolation requires
-//       the current user's GUI launchd domain" — an untranslated internal string
+//       the current user's GUI launchd domain" - an untranslated internal string
 //       standing in for a message. The owner node now reports a CAUSE on
 //       `WorkspaceNodeInfo` and the picker chooses a localized sentence, with the
 //       raw text demoted to the tooltip. The container card carries the same
@@ -82,7 +82,7 @@ function build(names) {
 // One fake choice group per test: the three cards the wizard renders, plus the
 // `value` assignment `renderModes` finishes with. Both isolation modes sit on
 // the SAME fake row, because a node's two advertisements must be readable
-// together — that is how the picker paints them.
+// together - that is how the picker paints them.
 function paintCards(node, wzOverrides = {}, onApi = null) {
   const api = build(['nodeById', 'processSandboxNote', 'containerNote', 'containerFactKey', 'renderModes']);
   const card = () => ({ disabled: false, note: '', title: '' });
@@ -111,7 +111,7 @@ function paint(node, wzOverrides) {
 const RAW = "process isolation requires the current user's GUI launchd domain";
 
 // ---------------------------------------------------------------------------
-// processSandboxNote — the cause picks the sentence
+// processSandboxNote - the cause picks the sentence
 // ---------------------------------------------------------------------------
 
 test('processSandboxNote: the GUI-session cause gets its own explicit sentence', () => {
@@ -160,7 +160,7 @@ test('processSandboxNote: an unknown cause never falls back to the raw English r
 });
 
 // ---------------------------------------------------------------------------
-// renderModes — the card carries the sentence, the tooltip carries the probe
+// renderModes - the card carries the sentence, the tooltip carries the probe
 // ---------------------------------------------------------------------------
 
 test('renderModes: a local node without a GUI session blocks the card in the reader language', () => {
@@ -233,7 +233,7 @@ test('renderModes: a remote node that reported nothing is blocked as "the owner 
   assert.equal(card.title, '');
 });
 
-// A peer whose own probe says it CAN isolate a process is selectable — the
+// A peer whose own probe says it CAN isolate a process is selectable - the
 // defect this test pins is that every remote row used to arrive without a
 // value and was therefore read as a refusal.
 test('renderModes: a remote node that advertises support is selectable', () => {
@@ -283,7 +283,7 @@ test('renderModes: an available sandbox leaves the card enabled and silent', () 
 });
 
 // ---------------------------------------------------------------------------
-// The container card — the same tri-state, on the same row
+// The container card - the same tri-state, on the same row
 // ---------------------------------------------------------------------------
 
 test('containerFactKey: the node list says which of the three states it is in', () => {
@@ -298,7 +298,7 @@ test('containerNote: only a node that reported NO runtime is told to install one
   const api = build(['containerNote']);
   assert.equal(api.containerNote({ name: 'gpu-01' }, true), '', 'a working runtime needs no note');
   // The `false` sentence names the node; the `null` one does not, and the two
-  // must not collapse — "install Docker" is a claim about a node that spoke,
+  // must not collapse - "install Docker" is a claim about a node that spoke,
   // and a node that stayed silent never made it.
   assert.equal(api.containerNote({ name: 'gpu-01' }, false), 'mode_container_unavailable');
   assert.deepEqual(api.tCalls.at(-1), ['mode_container_unavailable', { node: 'gpu-01' }]);

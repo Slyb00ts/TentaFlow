@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/refusal.rs — a refusal the admin reads, as a code with
+// File: tentanas/refusal.rs - a refusal the admin reads, as a code with
 //       parameters (wave 13).
 //
 // A refusal crosses the wire as the WHOLE `ProtocolError.message` (and, when a
@@ -123,7 +123,7 @@ impl From<&Refusal> for ProtocolError {
     }
 }
 
-/// The wire form of a code, its parameters and a sentence — for a
+/// The wire form of a code, its parameters and a sentence - for a
 /// `Refusal`, and for one stored as data (a schedule's outcome) and sent
 /// again later.
 pub fn wire_form<'a>(code: &str, params: impl IntoIterator<Item = (&'a str, &'a str)>, text: &str) -> String {
@@ -222,7 +222,7 @@ fn encode(value: &str) -> String {
     out
 }
 
-/// The parts of a wire refusal — `(code, params, sentence)` — for tests and
+/// The parts of a wire refusal - `(code, params, sentence)` - for tests and
 /// for any Rust reader of a stored job error.
 pub fn parse(message: &str) -> Option<(String, Vec<(String, String)>, String)> {
     let rest = message.strip_prefix("refusal:")?;

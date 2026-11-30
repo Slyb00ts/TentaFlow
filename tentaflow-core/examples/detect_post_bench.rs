@@ -1,14 +1,14 @@
 // =============================================================================
-// File: examples/detect_post_bench.rs — RF-DETR host fill + decode micro-bench
+// File: examples/detect_post_bench.rs - RF-DETR host fill + decode micro-bench
 // =============================================================================
 //
 // CPU-only micro-bench for the two CPU-side stages of the detector hot path,
 // on a synthetic batch of 8 560×560 frames with the REAL head dims
 // (queries=300 from the exported graph, label_dim=18 = 17 classes +
 // background):
-//   (a) host tensor fill — `fill_frame` ×8 into the flat NCHW buffer, plus the
+//   (a) host tensor fill - `fill_frame` ×8 into the flat NCHW buffer, plus the
 //       ort `Value::from_array` construction cost on top,
-//   (b) `decode_detr_batch` — shared by the host-tensor AND device-tensor
+//   (b) `decode_detr_batch` - shared by the host-tensor AND device-tensor
 //       (NVDEC) paths, i.e. the only per-batch CPU decode cost in production.
 //
 // Each stage is timed against a BASELINE copy of the pre-optimization code and
@@ -32,12 +32,12 @@ const QUERIES: usize = 300;
 const LABEL_DIM: usize = 18; // 17 real classes + background slot
 const NUM_CLASSES: usize = 17;
 
-/// Per-channel ImageNet normalization — must mirror `detector_rfdetr::{MEAN,STD}`
+/// Per-channel ImageNet normalization - must mirror `detector_rfdetr::{MEAN,STD}`
 /// (private there) for the baseline copy below.
 const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
 const STD: [f32; 3] = [0.229, 0.224, 0.225];
 
-/// xorshift64* — deterministic synthetic data without pulling in `rand`.
+/// xorshift64* - deterministic synthetic data without pulling in `rand`.
 struct Rng(u64);
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -185,7 +185,7 @@ fn main() {
     let mut rng = Rng(0x5EED_CAFE_F00D_D00D);
 
     // ---- synthetic inputs -------------------------------------------------
-    // 8 pre-scaled 560×560 RGB frames (the fill fast path — production shape).
+    // 8 pre-scaled 560×560 RGB frames (the fill fast path - production shape).
     let frames: Vec<Vec<u8>> = (0..BATCH)
         .map(|_| (0..plane * 3).map(|_| (rng.next() >> 56) as u8).collect())
         .collect();

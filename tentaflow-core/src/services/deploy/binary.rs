@@ -1,4 +1,4 @@
-// ============ File: services/deploy/binary.rs — native-binary deploy strategy ============
+// ============ File: services/deploy/binary.rs - native-binary deploy strategy ============
 //
 // `runtime = "binary"` engines (sherpa-onnx, stable-diffusion-cpp, teams-bot)
 // are spawned as a child process bound to a freshly allocated TCP port. The
@@ -38,7 +38,7 @@ pub struct BinaryDeploy {
     /// Child handle is stored on `self` (not on `PreparedDeploy`) so it stays
     /// alive across the await boundary in `deploy()`. Rollback consumes it.
     child: Arc<std::sync::Mutex<Option<Child>>>,
-    /// Port z DB przy respawn — patrz `PythonBundleDeploy::preserved_port`.
+    /// Port z DB przy respawn - patrz `PythonBundleDeploy::preserved_port`.
     preserved_port: Option<u16>,
 }
 
@@ -127,7 +127,7 @@ impl DeployStrategy for BinaryDeploy {
         // On-demand engine: the native bundle is the deployable artifact and the
         // process is started per request by the subsystem that owns it
         // (teams-bot → `MeetingManager::start_session` spawns `tentaflow-meeting`
-        // per meeting). There is no server to spawn here — the startup-script
+        // per meeting). There is no server to spawn here - the startup-script
         // candidates below are builders for such a bundle, and running one as a
         // server would exit immediately and fail the deploy on the health probe.
         if self.manifest.engine.is_on_demand() {
@@ -144,7 +144,7 @@ impl DeployStrategy for BinaryDeploy {
                     "ready",
                     100,
                     &format!(
-                        "[binary] bundle {} ready; engine '{}' is on-demand — no process started, \
+                        "[binary] bundle {} ready; engine '{}' is on-demand - no process started, \
                          instances are launched per request",
                         root.display(),
                         self.manifest.engine.id
@@ -293,7 +293,7 @@ impl DeployStrategy for BinaryDeploy {
         cmd.stdin(std::process::Stdio::null());
         // NO kill_on_drop: a successful deploy drops this strategy object once
         // commit() returns, and kill_on_drop would then SIGKILL the engine we
-        // just launched — fatal for slow-loading engines (ds4 loads ~80 GB over
+        // just launched - fatal for slow-loading engines (ds4 loads ~80 GB over
         // ~minute, so the supervisor probe + respawn never let it stay up). The
         // process is tracked by PID in RuntimeHandle; failure/rollback paths
         // kill it explicitly via kill_child(). Mirrors python_bundle (detach +
@@ -366,7 +366,7 @@ impl DeployStrategy for BinaryDeploy {
             status_report_interval: Duration::from_secs(30),
             log_sink: self.log_sink.clone(),
             bearer,
-            // Brak hard timeoutu — process death (SIGSEGV / panic) flag'uje
+            // Brak hard timeoutu - process death (SIGSEGV / panic) flag'uje
             // jako Failed. Sherpa-onnx/teams-bot zwykle <10s ale duze
             // modele moga ladowac wiecej.
             max_wait: None,
@@ -565,7 +565,7 @@ fi
         std::fs::set_permissions(&path, perms).unwrap();
     }
 
-    /// `lifecycle = "on-demand"`: prepare must build nothing runnable — no
+    /// `lifecycle = "on-demand"`: prepare must build nothing runnable - no
     /// child process, no leased port, no endpoint to probe. The bundle dir here
     /// holds a `build.sh`, which the normal path would happily launch AS the
     /// server and then fail on the readiness probe when it exits.
@@ -613,7 +613,7 @@ fi
     #[cfg(unix)]
     #[tokio::test]
     async fn binary_spawn_health_check_succeeds() {
-        // Skip if no python3 — without it our fake server does nothing.
+        // Skip if no python3 - without it our fake server does nothing.
         if std::process::Command::new("python3")
             .arg("--version")
             .output()
@@ -626,7 +626,7 @@ fi
         write_fake_server(dir.path());
         let manifest = make_manifest("bin-spawn-ok", dir.path().to_str().unwrap());
         // Use 49800..49900 (private/dynamic range, free na typowych dev hostach)
-        // — 47000..47050 koliduje z wieloma lokalnymi serwisami (tentaflow itself).
+        // - 47000..47050 koliduje z wieloma lokalnymi serwisami (tentaflow itself).
         let ports = Arc::new(PortAllocator::new((49_800, 49_900), HashSet::new()).unwrap());
         let mut s = BinaryDeploy::new(manifest, serde_json::json!({}), ports, None, None);
         let prepared = s.prepare().await.expect("prepare succeeds");

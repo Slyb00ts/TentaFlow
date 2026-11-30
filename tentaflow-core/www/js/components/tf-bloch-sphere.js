@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-bloch-sphere.js
-// Description: <tf-bloch-sphere> — ONE qubit's Bloch sphere (plan §13.2, §13.6;
+// Description: <tf-bloch-sphere> - ONE qubit's Bloch sphere (plan §13.2, §13.6;
 //              mockups Q06/Q07/Q15). A host that shows a register lays a row of
 //              these out itself; the component never assumes it is alone.
 //
@@ -14,14 +14,14 @@
 //              a purity under `purity-threshold` also earns the "entangled"
 //              chip of §13.6. Between two states the arrow SLERPs along the
 //              rotation that took it there, which is the point of the evolution
-//              animation — a gate is a turn, not a jump.
+//              animation - a gate is a turn, not a jump.
 //
-//  Properties: vector [x, y, z] | Float64Array — assigning animates,
-//              purity  — explicit purity; derived from |r| when absent,
-//              trail   — array of past vectors; the component also records its
+//  Properties: vector [x, y, z] | Float64Array - assigning animates,
+//              purity  - explicit purity; derived from |r| when absent,
+//              trail   - array of past vectors; the component also records its
 //                        own last `trail-length` states,
 //              label, explain (a sentence under the sphere, §13.6 "Wyjaśnij"),
-//              labels  — i18n dict, English fallbacks only.
+//              labels  - i18n dict, English fallbacks only.
 //              The explain area also accepts light-DOM children marked
 //              slot="explain", which win over the `explain` string.
 //  Attributes: size, trail-length, purity-threshold, duration, animate="off",
@@ -286,7 +286,7 @@ class TfBlochSphere extends HTMLElement {
 
   get entangled() { return this.purity < this._threshold(); }
 
-  /// Clears the recorded trail — a new run starts from an empty history.
+  /// Clears the recorded trail - a new run starts from an empty history.
   clearTrail() {
     this._trail = [];
     this._render();
@@ -462,7 +462,7 @@ class TfBlochSphere extends HTMLElement {
 
   _ariaLabel(length, purity, entangled, ket) {
     const [x, y, z] = this._vector;
-    const head = `${this.label ? `${this.label} — ` : ''}${this._labels.sphere}`;
+    const head = `${this.label ? `${this.label} - ` : ''}${this._labels.sphere}`;
     const state = ket ? `, ${ket}` : '';
     const kind = entangled ? this._labels.entangled : (length < 0.995 ? this._labels.mixed : this._labels.pure);
     return `${head}${state}, x ${x.toFixed(2)}, y ${y.toFixed(2)}, z ${z.toFixed(2)}, `

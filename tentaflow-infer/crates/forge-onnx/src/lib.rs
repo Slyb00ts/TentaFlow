@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-onnx: ONNX subset loader + GPU executor =====
+// ===== File: lib.rs - forge-onnx: ONNX subset loader + GPU executor =====
 //
 // A real ONNX importer (SPEC §4.1, "ONNX subset, opset 17+"): parses the graph
 // protobuf into a small typed IR (nodes, edges, initializers, subgraphs) and

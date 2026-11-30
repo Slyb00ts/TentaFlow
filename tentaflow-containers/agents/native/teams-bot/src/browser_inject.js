@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: browser_inject.js
-// Opis: Wstrzykiwany do strony Teams skrypt — przechwytuje audio z elementow
+// Opis: Wstrzykiwany do strony Teams skrypt - przechwytuje audio z elementow
 //       <audio>/<video> przez captureStream() i wysyla PCM i16 mono 16kHz
 //       do Rust przez WebSocket. Takze: injekcja audio bota do Teams przez
 //       monkey-patch getUserMedia + MediaStreamTrackGenerator.
@@ -10,11 +10,11 @@
   'use strict';
 
   // Guard #1: uruchom TYLKO w top-frame (Teams ma kilkanascie iframe'ow,
-  // kazdy dostaje evaluate_on_new_document — wszystkie prócz top powinny byc ignorowane)
+  // kazdy dostaje evaluate_on_new_document - wszystkie prócz top powinny byc ignorowane)
   try {
     if (window.top !== window.self) return;
   } catch (_) {
-    // Cross-origin iframe — nie rob nic
+    // Cross-origin iframe - nie rob nic
     return;
   }
 
@@ -23,13 +23,13 @@
     return;
   }
 
-  // Guard #3: URL whitelist — pomijamy about:blank, chrome://, data: itp.
+  // Guard #3: URL whitelist - pomijamy about:blank, chrome://, data: itp.
   const href = (location && location.href) || '';
   if (!/^https?:\/\//i.test(href)) {
     return;
   }
 
-  // Obiekt-bridge (nie boolean) — trzyma flagi dostepnosci feature'ow dla Rusta
+  // Obiekt-bridge (nie boolean) - trzyma flagi dostepnosci feature'ow dla Rusta
   // oraz marker setupDone zeby ponowny evaluate_on_new_document nie dublowal
   // intervali/patchow.
   window.__tentaflowBridge = { setupDone: false };
@@ -38,7 +38,7 @@
 
   // Two interval pools. Audio bridge intervals (mic capture, roster scan,
   // active speaker) get torn down whenever the audio websocket disconnects
-  // because they push data through that socket — keeping them alive after
+  // because they push data through that socket - keeping them alive after
   // the bridge dies just produces noise. The video pipeline has nothing to
   // do with the audio websocket: the canvas captureStream feeds Teams
   // directly, so killing the draw loop on WS close left Teams holding the
@@ -78,13 +78,13 @@
   // Audio capture context (resample do 16kHz mono)
   let captureCtx = null;
   let scriptProcessor = null;
-  // UWAGA: NIE uzywamy WeakSet — potrzebujemy jawnej kontroli, zeby po
+  // UWAGA: NIE uzywamy WeakSet - potrzebujemy jawnej kontroli, zeby po
   // ended track zwolnic element i pozwolic go ponownie podlaczyc przy
   // renegocjacji RTCPeerConnection (Teams rotuje track'i gdy ktos dolacza/
   // opuszcza rozmowe).
   const capturedElements = new Set();
 
-  // Playback — MediaStreamTrackGenerator dla mic injection
+  // Playback - MediaStreamTrackGenerator dla mic injection
   let micGenerator = null;
   let micWriter = null;
   let micBaseTimestamp = 0;
@@ -119,7 +119,7 @@
       if (view.byteLength < 1) return;
       const msgType = view.getUint8(0);
       if (msgType === 0x01) {
-        // Skopiuj payload do osobnego, wyrownanego bufora — e.data offset 1
+        // Skopiuj payload do osobnego, wyrownanego bufora - e.data offset 1
         // nie jest zgodne z 2-byte alignment Int16Array
         const payloadLen = e.data.byteLength - 1;
         const aligned = new ArrayBuffer(payloadLen);
@@ -129,7 +129,7 @@
     };
 
     ws.onclose = () => {
-      console.warn('[tentaflow] WS zamkniety — czyszcze interwaly');
+      console.warn('[tentaflow] WS zamkniety - czyszcze interwaly');
       ws = null;
       cleanupTentaflow();
       scheduleReconnect();
@@ -150,7 +150,7 @@
   function sendCapturedPcm(i16) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     // Ramka: [0x02][PCM i16 LE]. Kopiujemy jako Uint8Array zeby uniknac
-    // RangeError — Int16Array wymaga offset wyrownany do 2 bajtow.
+    // RangeError - Int16Array wymaga offset wyrownany do 2 bajtow.
     const buf = new ArrayBuffer(1 + i16.byteLength);
     const u8 = new Uint8Array(buf);
     u8[0] = 0x02;
@@ -168,7 +168,7 @@
   function ensureCaptureContext() {
     if (captureCtx) return;
     // Uzywamy DOMYSLNEGO sample rate (44.1/48kHz na Chromium). Cross-rate
-    // createMediaStreamSource moze nie dzialac dobrze — pracujemy na natywnym
+    // createMediaStreamSource moze nie dzialac dobrze - pracujemy na natywnym
     // rate i downsamplowujemy w JS przed wyslaniem do Rust.
     captureCtx = new AudioContext();
     console.log('[tentaflow] AudioContext state:', captureCtx.state, 'sampleRate:', captureCtx.sampleRate);
@@ -181,15 +181,15 @@
       });
     }
 
-    // ScriptProcessor — bufor 2048 @ 44.1/48kHz ~= 42-46ms chunki
-    // Brak posredniego captureDest — remote streams lacza sie bezposrednio.
+    // ScriptProcessor - bufor 2048 @ 44.1/48kHz ~= 42-46ms chunki
+    // Brak posredniego captureDest - remote streams lacza sie bezposrednio.
     scriptProcessor = captureCtx.createScriptProcessor(2048, 1, 1);
     scriptProcessor.connect(captureCtx.destination);
 
     const srcRate = captureCtx.sampleRate;
     const downsampleRatio = srcRate / TARGET_RATE;
 
-    // Bufor akumulujacy probki — Rust VAD oczekuje chunków ~250ms
+    // Bufor akumulujacy probki - Rust VAD oczekuje chunków ~250ms
     // 250ms @ 16kHz = 4000 sampli (szybsza reakcja VAD)
     const CHUNK_SIZE = Math.floor(TARGET_RATE * 0.25);
     const sampleBuffer = new Int16Array(CHUNK_SIZE);
@@ -209,7 +209,7 @@
         if (bufferOffset >= CHUNK_SIZE) {
           sendCapturedPcm(sampleBuffer);
           bufferOffset = 0;
-          // Licznik chunkow z cisza — dla healthCheck auto-rebuild
+          // Licznik chunkow z cisza - dla healthCheck auto-rebuild
           if (lastMaxAbs < 0.0005) {
             silentChunkCount++;
           } else {
@@ -228,17 +228,17 @@
   }
 
   // Podlacza stream (z elementu lub RTCPeerConnection) bezposrednio do procesora.
-  // attachedSources: track.id -> { node, element? } — element jest przypisany
+  // attachedSources: track.id -> { node, element? } - element jest przypisany
   // gdy stream pochodzi z HTMLAudioElement, zeby po ended umiec go zdjac z
   // capturedElements i pozwolic ponownie podlaczyc.
   const attachedTracks = new Set();
   const attachedSources = new Map();
-  // knownStreams: wszystkie streamy z pc.ontrack — uzywane przez rebuild
+  // knownStreams: wszystkie streamy z pc.ontrack - uzywane przez rebuild
   // gdy healthCheck wykryje ze audio zamarlo. Klucz = track.id, wartosc =
-  // { stream, source: 'pc.ontrack', element? } — trzymamy tylko dopoki
+  // { stream, source: 'pc.ontrack', element? } - trzymamy tylko dopoki
   // track jest live.
   const knownStreams = new Map();
-  // Licznik chunkow z cisza — inkrementowany w onaudioprocess, sprawdzany
+  // Licznik chunkow z cisza - inkrementowany w onaudioprocess, sprawdzany
   // w healthCheck. > 20 (= 5s) -> force rebuild capture pipeline.
   let silentChunkCount = 0;
   function attachStream(stream, source, element) {
@@ -262,7 +262,7 @@
         track.addEventListener('mute', () => console.log('[tentaflow] track MUTE', source, track.id));
         track.addEventListener('unmute', () => console.log('[tentaflow] track UNMUTE', source, track.id));
         track.addEventListener('ended', () => {
-          console.log('[tentaflow] track ENDED', source, track.id, '— zwalniam element i wymuszam rescan');
+          console.log('[tentaflow] track ENDED', source, track.id, '- zwalniam element i wymuszam rescan');
           const entry = attachedSources.get(track.id);
           if (entry) {
             try { entry.node.disconnect(); } catch (_) {}
@@ -273,7 +273,7 @@
             attachedSources.delete(track.id);
           }
           attachedTracks.delete(track.id);
-          // Natychmiastowy rescan — Teams moze juz miec nowy track
+          // Natychmiastowy rescan - Teams moze juz miec nowy track
           setTimeout(scanAndAttach, 100);
           setTimeout(scanAndAttach, 500);
           setTimeout(scanAndAttach, 1500);
@@ -320,7 +320,7 @@
     attachStream(stream, 'element:' + el.tagName, el);
   }
 
-  // Hook RTCPeerConnection — lapie remote audio tracks od razu gdy Teams je otrzyma.
+  // Hook RTCPeerConnection - lapie remote audio tracks od razu gdy Teams je otrzyma.
   // To jest PRAWDZIWE zrodlo remote audio, a nie HTMLAudioElement (ktory moze byc
   // placeholder albo wyciszona kopia).
   function hookRTCPeerConnection() {
@@ -346,7 +346,7 @@
         if (track.kind !== 'audio') return;
         // Stworz dedykowany MediaStream tylko z tym trackiem
         const stream = new MediaStream([track]);
-        // Zapamietaj dla rebuild — usuwamy gdy track ended
+        // Zapamietaj dla rebuild - usuwamy gdy track ended
         knownStreams.set(track.id, stream);
         track.addEventListener('ended', () => { knownStreams.delete(track.id); });
         attachStream(stream, 'pc.ontrack');
@@ -372,7 +372,7 @@
     els.forEach(attachElementStream);
   }
 
-  // Force rebuild capture pipeline — gdy dzwiek zamarl mimo ze track jest live.
+  // Force rebuild capture pipeline - gdy dzwiek zamarl mimo ze track jest live.
   // Chromium nie zawsze emituje mute/ended event gdy MediaStreamSource przestaje
   // dostarczac data (np. po wewnetrznej renegocjacji transceivera). Jedyny
   // sposob naprawy: zniszcz AudioContext i odbuduj od zera z zapamietanymi
@@ -413,7 +413,7 @@
       }
       freshStreams.push({ trackId, stream });
     }
-    console.log('[tentaflow] rebuild — re-attach', freshStreams.length, 'streamow');
+    console.log('[tentaflow] rebuild - re-attach', freshStreams.length, 'streamow');
     freshStreams.forEach(({ stream }) => {
       attachStream(stream, 'rebuild:pc.ontrack');
     });
@@ -421,7 +421,7 @@
     scanAndAttach();
   }
 
-  // Health check co 2s — dwa scenariusze:
+  // Health check co 2s - dwa scenariusze:
   // 1. maxAbs cisza przez >20 chunkow (~5s) przy zywych trackach → rebuild
   // 2. Zadne attached sources, ale sa live elementy DOM → rescan (legacy)
   function healthCheck() {
@@ -445,13 +445,13 @@
     });
     if (attachedSources.size === 0 && liveElementTracks > 0) {
       console.log('[tentaflow] Health check: 0 podlaczone, ale', liveElementTracks,
-        'live element tracks — force rescan');
+        'live element tracks - force rescan');
       capturedElements.clear();
       scanAndAttach();
     }
   }
 
-  // MutationObserver — wykrywa nowe elementy audio/video dodawane dynamicznie
+  // MutationObserver - wykrywa nowe elementy audio/video dodawane dynamicznie
   // ORAZ zmiany atrybutow na istniejacych (srcObject moze byc podmieniony bez
   // usuniecia elementu, np. gdy Teams rotuje audio pipeline).
   function installObserver() {
@@ -470,15 +470,15 @@
     });
     obs.observe(document.documentElement, { childList: true, subtree: true });
 
-    // Re-scan co 1s — szybsza reakcja na podmiany srcObject (Teams renegocjacja).
+    // Re-scan co 1s - szybsza reakcja na podmiany srcObject (Teams renegocjacja).
     registerInterval(setInterval(scanAndAttach, 1000));
-    // Health check co 2s — jesli wszystkie sources umarly, force recover.
+    // Health check co 2s - jesli wszystkie sources umarly, force recover.
     registerInterval(setInterval(healthCheck, 2000));
   }
 
 
   // --------------------------------------------------------------------------
-  // Microphone injection — monkey-patch getUserMedia
+  // Microphone injection - monkey-patch getUserMedia
   // Ostroznie: Teams ma skomplikowany pipeline media, wszystko w try/catch
   // zeby blad w naszym patchu nie wywalil calego Teams.
   // --------------------------------------------------------------------------
@@ -487,11 +487,11 @@
     // MediaStreamTrackGenerator dostepny w Chromium 94+ tylko po wlaczeniu
     // --enable-experimental-web-platform-features
     if (typeof MediaStreamTrackGenerator === 'undefined') {
-      console.warn('[tentaflow] MediaStreamTrackGenerator niedostepny — mic injection wylaczone');
+      console.warn('[tentaflow] MediaStreamTrackGenerator niedostepny - mic injection wylaczone');
       return;
     }
     if (!navigator || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      console.warn('[tentaflow] navigator.mediaDevices niedostepne — mic injection wylaczone');
+      console.warn('[tentaflow] navigator.mediaDevices niedostepne - mic injection wylaczone');
       return;
     }
 
@@ -591,7 +591,7 @@
   // pipeline przez WS port 9999 (opcodes 0x03 / 0x04) zostal usuniety.
 
   // --------------------------------------------------------------------------
-  // Video injection — kamerka bota (avatar 1280x720 @ 30fps)
+  // Video injection - kamerka bota (avatar 1280x720 @ 30fps)
   // --------------------------------------------------------------------------
   let videoGenerator = null;
   let videoWriter = null;
@@ -605,11 +605,11 @@
     // "Your video stopped working" once a single write was still pending
     // when the next tick fired). HTMLCanvasElement.captureStream() owns the
     // frame timing internally, paces itself against compositor vsync, and
-    // never throws on backpressure — it just drops the frame. Battle-tested
+    // never throws on backpressure - it just drops the frame. Battle-tested
     // path that every webcam-replacement plugin uses.
     if (typeof HTMLCanvasElement === 'undefined' ||
         !HTMLCanvasElement.prototype.captureStream) {
-      console.warn('[tentaflow] canvas.captureStream niedostepny — video injection wylaczone');
+      console.warn('[tentaflow] canvas.captureStream niedostepny - video injection wylaczone');
       window.__tentaflowVideoAvailable = false;
       return;
     }
@@ -622,7 +622,7 @@
     const W = 1280, H = 720;
     // captureStream samples whatever the compositor draws for this canvas.
     // A canvas that is never attached to the document never gets composited,
-    // so the resulting MediaStreamTrack stays live-but-muted forever — that
+    // so the resulting MediaStreamTrack stays live-but-muted forever - that
     // is exactly the symptom we hit, Teams renders a black tile while the
     // track reports muted=true. Append the canvas off-screen at 1x1 so it
     // counts as part of the rendered tree without taking visible space.
@@ -635,7 +635,7 @@
     // i Teams renderowal czarny kafelek. Position:fixed daleko za viewport
     // chowa to przed user'em (i tak headless), ale layout zostaje 1280x720.
     // Canvas w viewport (left:0, top:0, 1280x720) zamiast off-screen.
-    // Bot leci w headless Chromium z Xvfb 1920x1080 — nikt nie patrzy na to
+    // Bot leci w headless Chromium z Xvfb 1920x1080 - nikt nie patrzy na to
     // okno (poza VNC do diagnostyki). Pelne layout + viewport zmuszaja
     // Chromium compositor do realnego renderowania frames; off-screen
     // (left:-99999px) lub 1x1 powodowaly captureStream sample'owal pusty
@@ -661,11 +661,11 @@
     // dropped.
     const ctx = canvas.getContext('2d', { alpha: false });
     try {
-      // PLAN B — MediaStreamTrackGenerator zamiast canvas.captureStream.
+      // PLAN B - MediaStreamTrackGenerator zamiast canvas.captureStream.
       // captureStream w headless Xvfb byl bug-prone: compositor nie pulled
       // backbuffer'a regularnie, manual mode (captureStream(0)+requestFrame)
       // konczyl track jako 'ended' po pierwszym replaceTrack. MediaStreamTrack
-      // Generator omija compositor calkowicie — my serializujemy canvas do
+      // Generator omija compositor calkowicie - my serializujemy canvas do
       // VideoFrame i piszemy do writable. Track zyje tak dlugo jak go
       // karmimy frame'ami. Backpressure: trzymamy referencje do ostatniego
       // pending write i skip'ujemy nowe gdy pending nadal nie zakonczony.
@@ -685,12 +685,12 @@
           value: () => Object.assign({}, patched),
         });
       } catch (_) {}
-      // Eksponuj na window — analogicznie do micGenerator. Post-join
+      // Eksponuj na window - analogicznie do micGenerator. Post-join
       // replaceTrack wymusza zeby Teams uzywal naszego canvas track
       // (a nie wbudowanego Chromium fake-input).
       window.__tentaflowVideoTrack = videoGenerator;
       // Writer dla MediaStreamTrackGenerator. Backpressure przez pending
-      // promise — jesli previous write nadal nie skonczyl, drop'ujemy nowe
+      // promise - jesli previous write nadal nie skonczyl, drop'ujemy nowe
       // frames (zamiast queueowac i blokowac draw loop).
       try {
         videoWriter = videoGenerator.writable.getWriter();
@@ -763,7 +763,7 @@
         console.warn('[tentaflow] video draw error:', e && e.message ? e.message : e);
       }
     };
-    // Video draw loop lives in its own pool — the audio bridge WS reconnect
+    // Video draw loop lives in its own pool - the audio bridge WS reconnect
     // pump used to wipe every interval (including this draw loop) on every
     // hiccup, so the canvas froze and Teams kept showing whatever was on
     // the framebuffer when the draw stopped (usually mostly empty = black
@@ -834,7 +834,7 @@
   // EARLY MediaStreamTrack.prototype.stop GUARD
   // ==========================================================================
   // Teams po replaceTrack(naszGeneratorTrack) wywoluje .stop() na tym track
-  // jako anti-spoofing — wynik widzielismy w videoWriter "Stream closed"
+  // jako anti-spoofing - wynik widzielismy w videoWriter "Stream closed"
   // od pierwszego write'a. Patch blokuje stop() na naszych singletonach
   // (window.__tentaflowMicGenerator, __tentaflowVideoTrack). Teams moze
   // wolac, my pomijamy i dalej pchamy frames przez writer.
@@ -932,7 +932,7 @@
   }
 
   // ==========================================================================
-  // EARLY HOOKS — SYNCHRONICZNE, jeszcze przed DOMContentLoaded
+  // EARLY HOOKS - SYNCHRONICZNE, jeszcze przed DOMContentLoaded
   // ==========================================================================
   // Teams' bundle moze zawolac getUserMedia / new RTCPeerConnection ZANIM
   // DOMContentLoaded fires. Jesli nasze override'y nie sa wtedy gotowe, Teams
@@ -954,7 +954,7 @@
 
   function bootstrap() {
     if (window.__tentaflowBridge && window.__tentaflowBridge.setupDone) {
-      console.log('[tentaflow] bootstrap juz wykonany — pomijam');
+      console.log('[tentaflow] bootstrap juz wykonany - pomijam');
       return;
     }
     // hookRTCPeerConnection + setupMicInjection juz odpalone w EARLY HOOKS
@@ -980,7 +980,7 @@
       console.warn('[tentaflow] install observer blad', e);
     }
     connectWs();
-    // Roster + active-speaker NIE leci juz przez WS — zasila je push CDP
+    // Roster + active-speaker NIE leci juz przez WS - zasila je push CDP
     // bridge nizej (installTentaflowDomBridge), ktory tez zasila Arcs w
     // main.rs uzywane do STT extra_meta. Jeden kanal, mniej duplikatu.
     try {
@@ -1017,7 +1017,7 @@
         const payload = Object.assign({ type: type }, data || {});
         window.__tentaflowEvent(JSON.stringify(payload));
       } catch (e) {
-        // Cicho — binding moze byc nieobecny w niektorych iframe'ach.
+        // Cicho - binding moze byc nieobecny w niektorych iframe'ach.
       }
     }
 
@@ -1047,7 +1047,7 @@
       for (const t of tids) {
         if (document.querySelector('[data-tid="' + t + '"]')) return true;
       }
-      // Phrase scan ograniczony do prejoin/lobby kontenerow — body.innerText
+      // Phrase scan ograniczony do prejoin/lobby kontenerow - body.innerText
       // serializuje setki KB i kosztuje 30-150ms. Tu querySelectorAll po
       // konkretnych prefixach wyciaga ~5-50 elementow.
       const candidates = document.querySelectorAll(
@@ -1064,7 +1064,7 @@
 
     function detectJoined() {
       // Najpierw NEGATYW: gdy widoczny prejoin lobby waiting "Hi, X. Someone
-      // will let you in shortly." albo device picker — to jeszcze nie call.
+      // will let you in shortly." albo device picker - to jeszcze nie call.
       // Teams light-meetings odpalalo tu fals positive bo audio.srcObject
       // zywil ostro przed faktycznym admittem.
       const prejoinMarkers = [
@@ -1080,7 +1080,7 @@
       }
       // Stage musi byc obecny i miec realne tiles. W call surface to kafelki
       // uczestnikow ze streamem; w prejoin sam stage moze byc renderowany
-      // bez tile'ow — wymagamy 2+ tiles zeby uniknac false positive.
+      // bez tile'ow - wymagamy 2+ tiles zeby uniknac false positive.
       const stage = document.querySelector('[data-tid="MixedStage-wrapper"]')
         || document.querySelector('[data-tid="stage-layouts-renderer"]');
       if (stage) {
@@ -1096,12 +1096,12 @@
       return false;
     }
 
-    // Speaker detection — kolejnosc selektorow ta sama co w istniejacej
+    // Speaker detection - kolejnosc selektorow ta sama co w istniejacej
     // getActiveSpeaker() (sendActiveSpeakerIfChanged przez WS), ktora byla
     // zwalidowana na realnym DOM Teams. Zwracamy {id, name}: id to data-tid
     // tile'a (lub null gdy znamy tylko nazwe), name to display name.
     function detectActiveSpeaker() {
-      // 1. Presenter — najpewniejszy sygnal dominujacego mowcy.
+      // 1. Presenter - najpewniejszy sygnal dominujacego mowcy.
       const presenter = document.querySelector('[data-is-presenter="true"]');
       if (presenter) {
         const label = presenter.getAttribute('aria-label') || presenter.textContent || '';
@@ -1109,7 +1109,7 @@
         const name = m && m[1] ? m[1].trim() : null;
         if (name) return { id: presenter.getAttribute('data-tid') || null, name: name };
       }
-      // 2. Klasa active-speaker / data-tid active-speaker — current dominant.
+      // 2. Klasa active-speaker / data-tid active-speaker - current dominant.
       const active = document.querySelector('.active-speaker, [data-tid="active-speaker"]');
       if (active) {
         const nameEl = active.querySelector('.ts-tooltip-trigger, [data-tid="participant-name"]');
@@ -1121,14 +1121,14 @@
         const m = label.match(/^(.+?)(?:,|$)/);
         if (m && m[1]) return { id: active.getAttribute('data-tid') || null, name: m[1].trim() };
       }
-      // 3. aria-label "X is speaking" — fallback gdy nie ma klasowych markerow.
+      // 3. aria-label "X is speaking" - fallback gdy nie ma klasowych markerow.
       const speakingEl = document.querySelector('[aria-label*="is speaking"]');
       if (speakingEl) {
         const label = speakingEl.getAttribute('aria-label') || '';
         const m = label.match(/^(.+?)\s+is speaking/i);
         if (m && m[1]) return { id: speakingEl.getAttribute('data-tid') || null, name: m[1].trim() };
       }
-      // 4. voice-level outline — Teams renderuje animowana ramke wokol kafelka
+      // 4. voice-level outline - Teams renderuje animowana ramke wokol kafelka
       // aktywnego mowcy (`data-tid="voice-level-stream-outline"` albo klasa
       // zawierajaca "voice-level"). Kafelek z taka ramka = aktywny speaker.
       // Wazne gdy starsza klasowa heurystyka (.active-speaker) nie zadziala
@@ -1147,7 +1147,7 @@
     }
 
     // Cache OffscreenCanvas per kafelek z kamera. Klucz = data-tid kafelka.
-    // Trzymamy canvas zeby nie alokowac go per klatka — drawImage + convertToBlob
+    // Trzymamy canvas zeby nie alokowac go per klatka - drawImage + convertToBlob
     // jest tani gdy wymiary sie nie zmieniaja.
     const videoCanvases = new Map(); // data-tid -> { canvas, ctx, w, h }
 
@@ -1156,7 +1156,7 @@
     // oraz dynamiczne `people-list-item*`. Deduplikacja po lower-case nazwie:
     // ten sam uczestnik widoczny w MixedStage + People to jeden wpis (in_stage
     // ∧ in_roster). Off-camera user, ktory NIE jest na scenie, ma in_stage=false
-    // — bez tego pkt 1 z requirementu (sidebar) by go gubil.
+    // - bez tego pkt 1 z requirementu (sidebar) by go gubil.
     function collectRosterEntries() {
       const byKey = new Map(); // lower-case name -> entry
       function pushTile(tile, fromStage, fromRoster) {
@@ -1167,7 +1167,7 @@
         const hasVideoAttr = streamType === 'Video' || streamType.indexOf('Video') !== -1;
         const hasAudioAttr = streamType === 'Audio' || streamType.indexOf('Audio') !== -1;
         // Realny `<video>` z aktywnym MediaStream uznajemy jako has_video
-        // niezaleznie od atrybutu — atrybut potrafi opozniac sie wzgledem
+        // niezaleznie od atrybutu - atrybut potrafi opozniac sie wzgledem
         // realnej negocjacji RTC.
         let hasLiveVideo = hasVideoAttr;
         if (!hasLiveVideo) {
@@ -1219,7 +1219,7 @@
     function captureFrames(now) {
       // Klatki dla kafelkow z aktywnym wideo. Bez zewnetrznych OffscreenCanvas
       // tainted issue: MediaStream z RTCPeerConnection nie ma origin per W3C
-      // spec — canvas nie jest tainted, drawImage + convertToBlob dziala bez
+      // spec - canvas nie jest tainted, drawImage + convertToBlob dziala bez
       // crossOrigin issues. Dlatego nie potrzebujemy CORS proxy.
       const seen = new Set();
       const tiles = document.querySelectorAll('[data-tid][data-stream-type="Video"]');
@@ -1261,7 +1261,7 @@
           if (!blob) return;
           return blob.arrayBuffer().then(function (buf) {
             const bytes = new Uint8Array(buf);
-            // btoa pracuje na binary string — chunked build, bez stack overflow
+            // btoa pracuje na binary string - chunked build, bez stack overflow
             // przy duzych tablicach (apply spread limit ~64k).
             let binary = '';
             const chunk = 0x8000;
@@ -1278,7 +1278,7 @@
           });
         }).catch(function () {});
       });
-      // Prune cache dla kafelkow ktore zniknely — bez tego canvasy zywa az
+      // Prune cache dla kafelkow ktore zniknely - bez tego canvasy zywa az
       // do unload strony.
       for (const tid of Array.from(videoCanvases.keys())) {
         if (!seen.has(tid)) videoCanvases.delete(tid);
@@ -1298,14 +1298,14 @@
         }
         // Snapshot rosteru: zamiast diff per-tile emit'ujemy całą aktualną
         // listę jednym eventem. Native dom_observer porównuje z poprzednim
-        // stanem znanym lokalnie, a router robi tylko broadcast — koszt
+        // stanem znanym lokalnie, a router robi tylko broadcast - koszt
         // sieciowy = 1 RT zamiast N.
         const entries = collectRosterEntries();
         const current = new Map();
         for (const e of entries) {
           current.set(e.id, e);
         }
-        // Skip jeśli stan rosteru się nie zmienił od poprzedniego scan'u —
+        // Skip jeśli stan rosteru się nie zmienił od poprzedniego scan'u -
         // unikamy zalewania routera identycznymi snapshotami przy idle Teams.
         let changed = current.size !== knownTiles.size;
         if (!changed) {
@@ -1363,7 +1363,7 @@
       schedule();
       // MutationObserver gubi zmiany w Shadow DOM oraz w React commit phase,
       // gdy mutacje są flushowane w microtasku przed pełnym attach observera
-      // — interval safety-net pokrywa edge cases (Teams light-meetings,
+      // - interval safety-net pokrywa edge cases (Teams light-meetings,
       // dynamiczny iframe roster) bez polegania na DOM mutations. 1500 ms
       // jest na tyle rzadkie, ze koszt CPU pojedynczego scanu jest pomijalny.
       safetyIntervalId = setInterval(scan, 1500);
@@ -1374,7 +1374,7 @@
         captureFrames(Date.now());
       }, captureMs);
     }
-    // Reset hook — jesli Rust kiedykolwiek zechce wymienic bridge w locie,
+    // Reset hook - jesli Rust kiedykolwiek zechce wymienic bridge w locie,
     // wywola __tentaflowDomBridgeReset() i poprzednie intervale przestana
     // zywic stary listener. Wczesniej brak cleanupu prowadzil do zombie
     // intervals przy hot-reloadzie skryptu.
@@ -1387,21 +1387,21 @@
     attach();
     console.log('[tentaflow] DOM event bridge zainstalowany (push via addBinding)');
 
-    // Active speaker via WebRTC audioLevel — deterministyczne i odporne na
+    // Active speaker via WebRTC audioLevel - deterministyczne i odporne na
     // zmiany DOM. Teams light-meetings ma obfuscowane klasy CSS-in-JS bez
     // markera "speaking", wiec polegamy na inbound-rtp audioLevel z
     // RTCPeerConnection.getStats().
     //
     // Hystereza + debounce: bez tego speaker oscyluje miedzy sylabami (level
     // spada do 0 w ulamkowych pauzach miedzy slowami).
-    //   * START_LEVEL — minimum zeby zaczac uznawac kogos za speakera
-    //   * HOLD_LEVEL — minimum zeby przedluzyc trwajacego speakera
-    //   * SILENCE_HOLD_MS — czas trzymania speakera mimo levelu < HOLD
+    //   * START_LEVEL - minimum zeby zaczac uznawac kogos za speakera
+    //   * HOLD_LEVEL - minimum zeby przedluzyc trwajacego speakera
+    //   * SILENCE_HOLD_MS - czas trzymania speakera mimo levelu < HOLD
     //
     // Adaptive sampling: 50ms (20Hz) gdy ktos mowi, 200ms (5Hz) w ciszy.
     // Chromium internal audioLevel stats aktualizuja sie co ~20ms; 50ms jest
     // blisko realnego limitu tej techniki gdy mamy aktywnego speakera. W idle
-    // wystarczy 5Hz zeby zalapac poczatek wypowiedzi w <=200ms — i tak czekamy
+    // wystarczy 5Hz zeby zalapac poczatek wypowiedzi w <=200ms - i tak czekamy
     // SILENCE_HOLD_MS=300 zanim uznamy ze ktos przestal mowic. SILENCE_HOLD_MS
     // dalej debounce'uje pauzy miedzy sylabami.
     const SPEAKER_START_LEVEL = 0.03;
@@ -1461,7 +1461,7 @@
         const now = Date.now();
         let nextSpeaker = lastBindingSpeaker;
         if (lastBindingSpeaker) {
-          // Trwajacy speaker — trzymamy az level spadnie ponizej HOLD na
+          // Trwajacy speaker - trzymamy az level spadnie ponizej HOLD na
           // dluzej niz SILENCE_HOLD_MS. To absorbuje pauzy miedzy sylabami.
           if (level >= SPEAKER_HOLD_LEVEL) {
             silenceSince = 0;
@@ -1473,7 +1473,7 @@
             }
           }
         } else {
-          // Nikt nie mowi — start dopiero przy levelu >= START.
+          // Nikt nie mowi - start dopiero przy levelu >= START.
           if (level >= SPEAKER_START_LEVEL) {
             nextSpeaker = findRemoteName();
             silenceSince = 0;
@@ -1487,7 +1487,7 @@
           });
         }
       } catch (_) {
-        // getStats moze rzucic gdy pc jest closed mid-poll — silent.
+        // getStats moze rzucic gdy pc jest closed mid-poll - silent.
       }
       // Aktywny speaker => szybkie 20Hz sampling, idle => 5Hz. setTimeout
       // recursion (zamiast setInterval) zeby zmieniac tempo bez recreate'a.

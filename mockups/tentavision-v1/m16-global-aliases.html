@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Services → Aliasy (M16)</title>
+<title>TentaFlow - Services → Aliasy (M16)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -177,7 +177,7 @@
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
 
-          <!-- INLINE EDIT — pokazany dla tentavision-yolo -->
+          <!-- INLINE EDIT - pokazany dla tentavision-yolo -->
           <div class="alias-edit-inline">
             <div class="flex justify-between align-center mb-md" style="margin-bottom:14px">
               <div class="title fw-700 flex align-center gap-sm"><svg class="icon"><use href="#i-edit"/></svg>Edytuj alias: <code class="mono">tentavision-yolo</code></div>
@@ -192,7 +192,7 @@
                   <option>yolo11s-detector (RTX 4060 Ti, node-gpu-B)</option>
                   <option>rf-detr-detector (RTX 4070, node-gpu-A) · eksperymentalny</option>
                   <option>yolo11n-cpu (CPU only, node-A) · 12 fps</option>
-                  <option>— pusty (alias istnieje, ale router odmawia) —</option>
+                  <option>- pusty (alias istnieje, ale router odmawia) -</option>
                 </select>
               </div>
               <div class="field">
@@ -287,7 +287,7 @@
               <div class="fallbacks">brak fallbacku</div>
             </div>
             <div><span class="strategy-pill">first_available</span></div>
-            <div class="text-xs text-3">—</div>
+            <div class="text-xs text-3">-</div>
             <div><span class="toggle on"></span></div>
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
@@ -310,7 +310,7 @@
             <div><span class="owner-pill addon"><svg class="icon"><use href="#i-puzzle"/></svg>tentavision</span></div>
             <div class="target-cell"><div class="primary">adaface-r100</div><div class="fallbacks">brak fallbacku</div></div>
             <div><span class="strategy-pill">first_available</span></div>
-            <div class="text-xs text-3">— (gated)</div>
+            <div class="text-xs text-3">- (gated)</div>
             <div><span class="toggle"></span></div>
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
@@ -318,9 +318,9 @@
           <div class="alias-tbl-row" style="border-left:3px solid var(--warning)">
             <div class="alias-name-cell">tentavision-reid</div>
             <div><span class="owner-pill addon"><svg class="icon"><use href="#i-puzzle"/></svg>tentavision</span></div>
-            <div class="target-cell"><div class="empty">— pusty target —</div><div class="fallbacks">addon utworzył pusty; admin musi przypisać</div></div>
+            <div class="target-cell"><div class="empty">- pusty target -</div><div class="fallbacks">addon utworzył pusty; admin musi przypisać</div></div>
             <div><span class="strategy-pill">first_available</span></div>
-            <div class="text-xs text-3">—</div>
+            <div class="text-xs text-3">-</div>
             <div><span class="toggle"></span></div>
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
@@ -362,9 +362,9 @@
           <div class="alias-tbl-row" style="border-left:3px solid var(--warning)">
             <div class="alias-name-cell">teams-vision-face</div>
             <div><span class="owner-pill addon"><svg class="icon"><use href="#i-puzzle"/></svg>teams-bot</span></div>
-            <div class="target-cell"><div class="empty">— pusty target —</div><div class="fallbacks">auto_bind po deployu SCRFD</div></div>
+            <div class="target-cell"><div class="empty">- pusty target -</div><div class="fallbacks">auto_bind po deployu SCRFD</div></div>
             <div><span class="strategy-pill">first_available</span></div>
-            <div class="text-xs text-3">—</div>
+            <div class="text-xs text-3">-</div>
             <div><span class="toggle on"></span></div>
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
@@ -372,9 +372,9 @@
           <div class="alias-tbl-row" style="border-left:3px solid var(--warning)">
             <div class="alias-name-cell">teams-vision-emotion</div>
             <div><span class="owner-pill addon"><svg class="icon"><use href="#i-puzzle"/></svg>teams-bot</span></div>
-            <div class="target-cell"><div class="empty">— pusty target —</div><div class="fallbacks">auto_bind po deployu HSEmotion</div></div>
+            <div class="target-cell"><div class="empty">- pusty target -</div><div class="fallbacks">auto_bind po deployu HSEmotion</div></div>
             <div><span class="strategy-pill">first_available</span></div>
-            <div class="text-xs text-3">—</div>
+            <div class="text-xs text-3">-</div>
             <div><span class="toggle on"></span></div>
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
@@ -405,7 +405,7 @@
             <div><span class="owner-pill manual"><svg class="icon"><use href="#i-users"/></svg>manual</span></div>
             <div class="target-cell"><div class="primary text-3">whisper-stt-small</div><div class="fallbacks">deprecated · używane przez 0 serwisów</div></div>
             <div><span class="strategy-pill">first_available</span></div>
-            <div class="text-xs text-3">—</div>
+            <div class="text-xs text-3">-</div>
             <div><span class="toggle"></span></div>
             <div><button class="icon-btn"><svg class="icon"><use href="#i-edit"/></svg></button></div>
           </div>
@@ -418,12 +418,12 @@
           <div class="text-xs text-2" style="line-height:1.7">
             <strong>Aliasy</strong> to nazwane wskaźniki na konkretne modele/serwisy w TentaFlow. Addon woła <code class="mono">service_call("tentavision-yolo", "detect", payload)</code> i nie wie nic o tym co jest pod spodem. Router rozwiązuje alias zgodnie ze strategią:
             <ul style="padding-left:22px;margin-top:8px;list-style:disc">
-              <li><code class="mono">first_available</code> — primary target; jeśli niedostępny → kolejny z fallback chain</li>
-              <li><code class="mono">round_robin</code> — load balancing po wszystkich aktywnych targetach</li>
-              <li><code class="mono">weighted</code> — dystrybucja wg wag (np. 80% primary / 20% test target dla canary deploy)</li>
+              <li><code class="mono">first_available</code> - primary target; jeśli niedostępny → kolejny z fallback chain</li>
+              <li><code class="mono">round_robin</code> - load balancing po wszystkich aktywnych targetach</li>
+              <li><code class="mono">weighted</code> - dystrybucja wg wag (np. 80% primary / 20% test target dla canary deploy)</li>
             </ul>
             <strong>Owner</strong> mówi kto utworzył alias: addon (przy aktywacji) lub manual (admin). Aliasy z owner=addon znikają gdy addon jest odinstalowany. Manual zostają.<br><br>
-            <strong>Pusty target</strong> oznacza że alias istnieje ale router odmawia — caller dostaje błąd. Addon może utworzyć alias z pustym targetem (jak teams-vision-*) — wypełnia się po deployu pasującego silnika (auto_bind) lub manualnie tu.
+            <strong>Pusty target</strong> oznacza że alias istnieje ale router odmawia - caller dostaje błąd. Addon może utworzyć alias z pustym targetem (jak teams-vision-*) - wypełnia się po deployu pasującego silnika (auto_bind) lub manualnie tu.
           </div>
         </section>
 

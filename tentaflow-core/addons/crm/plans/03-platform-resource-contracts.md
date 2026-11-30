@@ -1,12 +1,12 @@
-# 03 · Platform — Resource contracts (kontrakty między addonami)
+# 03 · Platform - Resource contracts (kontrakty między addonami)
 
 ## Cel
 
-Wzorzec **Resource Provider + View Contributions + Action Provider** dla komunikacji między addonami. Każdy addon **deklaruje** w manifeście co ma (resources, queries, actions, views, events, ai_tools) i czego potrzebuje (`needs`). Host trzyma rejestr i pośredniczy — addony nie widzą się bezpośrednio.
+Wzorzec **Resource Provider + View Contributions + Action Provider** dla komunikacji między addonami. Każdy addon **deklaruje** w manifeście co ma (resources, queries, actions, views, events, ai_tools) i czego potrzebuje (`needs`). Host trzyma rejestr i pośredniczy - addony nie widzą się bezpośrednio.
 
-Bez tego mechanizmu każda relacja deal↔contact↔invoice musiałaby być hardcoded w kodzie każdego addona. Z nim — nowy addon dodany jutro automatycznie wpina się w widoki kontaktu/deala bez zmian w istniejących.
+Bez tego mechanizmu każda relacja deal↔contact↔invoice musiałaby być hardcoded w kodzie każdego addona. Z nim - nowy addon dodany jutro automatycznie wpina się w widoki kontaktu/deala bez zmian w istniejących.
 
-Wzorce inspiracji: Salesforce AppExchange (resource model, ciężki), Notion blocks (kompozycja UI, ale problem z query), VS Code extensions (`contributes` w manifeście). Nasz model jest **lekki** — minimalny zestaw kontraktów do realnych potrzeb sprzedażowych.
+Wzorce inspiracji: Salesforce AppExchange (resource model, ciężki), Notion blocks (kompozycja UI, ale problem z query), VS Code extensions (`contributes` w manifeście). Nasz model jest **lekki** - minimalny zestaw kontraktów do realnych potrzeb sprzedażowych.
 
 ## Domeny i kontrakty
 
@@ -59,7 +59,7 @@ risk = "mutating"
 required_grants = ["crm.deal.write"]
 confirmation = "required"
 
-# UI contributions — addon zgłasza się że umie się wyrenderować w danym slocie
+# UI contributions - addon zgłasza się że umie się wyrenderować w danym slocie
 [[provides.views]]
 slot = "contact.detail.sidebar"
 panel_id = "crm.deals_for_contact"
@@ -85,7 +85,7 @@ query = "crm.deals_for_company"
 render = "table"
 order = 50  # priorytet renderowania (im niżej tym wcześniej)
 
-# Materialized summaries — co host trzyma w cache dla instant rendera
+# Materialized summaries - co host trzyma w cache dla instant rendera
 [[provides.summaries]]
 name = "crm.contact_deal_stats"
 key_type = "contact_id"
@@ -120,9 +120,9 @@ Każdy addon deklaruje swoje resources. Resource ma:
 - `url` (canonical link do otwarcia)
 - `owner_addon_instance` (np. `crm/main`)
 
-Inne addony nie wnikają w strukturę — operują na opaque `(type, id)` parach przez host fn.
+Inne addony nie wnikają w strukturę - operują na opaque `(type, id)` parach przez host fn.
 
-### View Contributions — sloty
+### View Contributions - sloty
 
 **Standardowe sloty** (zdefiniowane w core):
 
@@ -188,7 +188,7 @@ refresh_on = ["deal.created", "deal.stage_changed", "deal.won", "deal.lost"]
 
 Host:
 1. Subskrybuje events `crm.deal.*`
-2. Kiedy event przychodzi — woła `crm.compute_summary(key=contact_id)` w addonie
+2. Kiedy event przychodzi - woła `crm.compute_summary(key=contact_id)` w addonie
 3. Wynik trzyma w tabeli `materialized_summaries (provider_addon, name, key, value, updated_at)`
 4. Sidebar widoki pytają najpierw cache → jeśli starsze niż 60s → revalidate w tle
 
@@ -240,11 +240,11 @@ description = "Tworzy nowego deala. Wymaga contact_id, value_pln, stage."
 
 ### M12b-style addon Settings → Dostęp (już ma mockup w tentavision-v1)
 
-Reverse view: per addon — co addon używa (`needs`) i co wystawia (`provides`). Linki do P2 dla edycji grants.
+Reverse view: per addon - co addon używa (`needs`) i co wystawia (`provides`). Linki do P2 dla edycji grants.
 
 ### P2 Permissions matrix (już istnieje)
 
-Pokazuje per-instance grants (sekcja inter-addon — patrz [02](./02-platform-permissions.md)).
+Pokazuje per-instance grants (sekcja inter-addon - patrz [02](./02-platform-permissions.md)).
 
 ## Provided host fn (dostępne dla każdego addona)
 
@@ -254,11 +254,11 @@ Pokazuje per-instance grants (sekcja inter-addon — patrz [02](./02-platform-pe
 - `registry.describe(addon_instance) → ManifestSummary`
 
 **Views (rendering sidebars):**
-- `views.list_contributions(slot, context) → list<PanelContribution>` — lista panel-id pasujących do slota
-- `views.render(panel_id, context) → ViewModel` — woła addon-providera i zwraca view model (z cache jeśli summary istnieje)
+- `views.list_contributions(slot, context) → list<PanelContribution>` - lista panel-id pasujących do slota
+- `views.render(panel_id, context) → ViewModel` - woła addon-providera i zwraca view model (z cache jeśli summary istnieje)
 
 **Queries (read):**
-- `query.execute(addon_instance, query_name, input) → output` — pośrednik z auto-grant check
+- `query.execute(addon_instance, query_name, input) → output` - pośrednik z auto-grant check
 
 **Actions:**
 - `action.invoke(addon_instance, action_name, input, ctx: {confirmed: bool}) → output | ConfirmRequest`
@@ -266,12 +266,12 @@ Pokazuje per-instance grants (sekcja inter-addon — patrz [02](./02-platform-pe
   - User akceptuje → ponowne wywołanie z `confirmed=true`
 
 **Events:**
-- `events.publish(event_name, payload)` — addon publikuje
-- `events.subscribe(event_name, handler_addon)` — host routuje (deklaracja w manifeście)
+- `events.publish(event_name, payload)` - addon publikuje
+- `events.subscribe(event_name, handler_addon)` - host routuje (deklaracja w manifeście)
 
 **Summaries:**
 - `summary.get(addon_instance, summary_name, key) → value | null` (z cache)
-- `summary.invalidate(addon_instance, summary_name, key)` — wymusz refresh
+- `summary.invalidate(addon_instance, summary_name, key)` - wymusz refresh
 
 ## Permissions
 
@@ -282,25 +282,25 @@ Każdy host fn check'uje grants z [02](./02-platform-permissions.md):
 
 ## Implementation order
 
-1. **Manifest spec** — JSON schema dla `manifest.toml`. Walidator.
-2. **Registry** — load manifestów ze wszystkich zainstalowanych addonów, INSERT do `addon_registry`. Host fn `registry.*`.
-3. **Resource descriptors** — host fn `resource.describe(type, id)` zwracający canonical link + owner addon.
-4. **Query routing** — `query.execute` → call do addon-providera przez WASM host fn.
-5. **Event bus** — implementacja `events.publish/subscribe` na bazie istniejącego MessageBody.
-6. **View slots** — definicja standardowych slotów. UI shell wywołuje `views.list_contributions` w odpowiednich miejscach.
-7. **Materialized summaries** — schema + workers refreshujący on-event.
-8. **Action invoke + confirm flow** — host fn + UI confirm dialog (jeden generyczny komponent `tf-confirm-dialog`).
-9. **Per-instance grants** — `permission_rule_overrides` (z [02](./02-platform-permissions.md)) + UI w P2.
-10. **Telemetry** — czas każdego query/action, ile failuje, ile confirm canceled.
+1. **Manifest spec** - JSON schema dla `manifest.toml`. Walidator.
+2. **Registry** - load manifestów ze wszystkich zainstalowanych addonów, INSERT do `addon_registry`. Host fn `registry.*`.
+3. **Resource descriptors** - host fn `resource.describe(type, id)` zwracający canonical link + owner addon.
+4. **Query routing** - `query.execute` → call do addon-providera przez WASM host fn.
+5. **Event bus** - implementacja `events.publish/subscribe` na bazie istniejącego MessageBody.
+6. **View slots** - definicja standardowych slotów. UI shell wywołuje `views.list_contributions` w odpowiednich miejscach.
+7. **Materialized summaries** - schema + workers refreshujący on-event.
+8. **Action invoke + confirm flow** - host fn + UI confirm dialog (jeden generyczny komponent `tf-confirm-dialog`).
+9. **Per-instance grants** - `permission_rule_overrides` (z [02](./02-platform-permissions.md)) + UI w P2.
+10. **Telemetry** - czas każdego query/action, ile failuje, ile confirm canceled.
 
 ## Otwarte decyzje
 
-1. **Wersjonowanie kontraktów** — gdy crm/main v0.2 zmieni schema `crm.create_deal`, addony konsumujące (np. ai_broker) muszą się dowiedzieć. Rekomendacja: **manifest deklaruje `version` per query/action, konsumenci deklarują `min_version` w `needs`. Host odmawia połączenia jeśli mismatch**.
+1. **Wersjonowanie kontraktów** - gdy crm/main v0.2 zmieni schema `crm.create_deal`, addony konsumujące (np. ai_broker) muszą się dowiedzieć. Rekomendacja: **manifest deklaruje `version` per query/action, konsumenci deklarują `min_version` w `needs`. Host odmawia połączenia jeśli mismatch**.
 
-2. **Synchronous vs async actions** — `action.invoke` może długo trwać (np. promocja do realizacji = klon dużej liczby kosztów). Rekomendacja: **akcje &gt;1s muszą zwracać `JobId` zamiast wyniku, host subscribuje na event `action.completed`**. Synchroniczne dla &lt;1s.
+2. **Synchronous vs async actions** - `action.invoke` może długo trwać (np. promocja do realizacji = klon dużej liczby kosztów). Rekomendacja: **akcje &gt;1s muszą zwracać `JobId` zamiast wyniku, host subscribuje na event `action.completed`**. Synchroniczne dla &lt;1s.
 
-3. **Resource ownership transfer** — czy można przekazać `deal` z `crm/main` do innej instancji `crm/test`? Rekomendacja: **nie na MVP**, owner addon = stały. Multi-instance jest gdy dwie firmy w jednym TentaFlow.
+3. **Resource ownership transfer** - czy można przekazać `deal` z `crm/main` do innej instancji `crm/test`? Rekomendacja: **nie na MVP**, owner addon = stały. Multi-instance jest gdy dwie firmy w jednym TentaFlow.
 
-4. **Cross-addon transactions** — jeśli akcja A w crm woła akcję B w activity (np. create_deal → create_task), co jeśli B fail? Rekomendacja: **brak distributed transactions, B jest after-effect (event), eventual consistency**. UI pokazuje stan „częściowo wykonane" + retry.
+4. **Cross-addon transactions** - jeśli akcja A w crm woła akcję B w activity (np. create_deal → create_task), co jeśli B fail? Rekomendacja: **brak distributed transactions, B jest after-effect (event), eventual consistency**. UI pokazuje stan „częściowo wykonane" + retry.
 
-5. **Cache invalidation correctness** — summary może być nieaktualne między eventem a refreshem. Rekomendacja: **w sidebar pokazuj cache + spinner-pasek u góry jeśli `updated_at < event.timestamp`**. User widzi że ładuje się świeże.
+5. **Cache invalidation correctness** - summary może być nieaktualne między eventem a refreshem. Rekomendacja: **w sidebar pokazuj cache + spinner-pasek u góry jeśli `updated_at < event.timestamp`**. User widzi że ładuje się świeże.

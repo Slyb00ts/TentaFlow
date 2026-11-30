@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas-helper/src/main.rs — the root-side wrapper of the TentaNas
+// File: tentanas-helper/src/main.rs - the root-side wrapper of the TentaNas
 // privilege channel (mode A). sudoers lets the core user run this binary
 // without a password; the binary accepts ONE catalog command as a JSON line on
 // stdin, validates it against the compiled-in catalog, logs it to syslog and
@@ -14,7 +14,7 @@
 // child's stdin stays closed.
 //
 // A builtin entry (`Plan::Builtin`) is performed by this process instead of
-// being exec'd — see actions.rs for why a config write cannot be one command.
+// being exec'd - see actions.rs for why a config write cannot be one command.
 //
 // Exit codes: 0..=255 of the child when it ran; 64 usage, 65 bad command,
 // 66 tool missing, 67 not root, 68 spawn failure, 69 builtin action failed.
@@ -57,7 +57,7 @@ fn syslog(message: &str) {
 }
 
 // The wrapper is installed only on the NAS host (Linux); a build on another
-// platform — the workspace compiles every member — refuses to run instead of
+// platform - the workspace compiles every member - refuses to run instead of
 // pretending to execute anything.
 #[cfg(not(unix))]
 fn main() -> ExitCode {

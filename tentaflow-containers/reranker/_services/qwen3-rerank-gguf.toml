@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: reranker/_services/qwen3-rerank-gguf.toml
-# Opis: Reranker Qwen3 (GGUF / llama.cpp) — lekka sciezka rerankingu na slaby
+# Opis: Reranker Qwen3 (GGUF / llama.cpp) - lekka sciezka rerankingu na slaby
 #       sprzet: CPU, AMD, telefon. Qwen3-Reranker konwertuje sie oficjalnym
 #       convert_hf_to_gguf.py (ekstrakcja cls.output.weight) i dziala w MAINLINE
 #       llama.cpp przez `llama-server --reranking`. Apache-2.0. Docker buduje
@@ -37,7 +37,7 @@ feature_flag = "inference-llamacpp"
 
 [[model_preset]]
 id = "qwen3-reranker-0-6b-q5-k-m"
-display_name = "Qwen3 Reranker 0.6B — Q5_K_M"
+display_name = "Qwen3 Reranker 0.6B - Q5_K_M"
 repo = "Mungert/Qwen3-Reranker-0.6B-GGUF"
 quantization = "Q5_K_M"
 recommended = true

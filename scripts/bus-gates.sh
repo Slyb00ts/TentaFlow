@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Plik: bus-gates.sh
-# Opis: Uruchamia WSZYSTKIE bramki i benchmarki TentaBus w jednym miejscu —
+# Opis: Uruchamia WSZYSTKIE bramki i benchmarki TentaBus w jednym miejscu -
 #       funkcjonalne (cargo test/dotnet test/node --test) i wydajnosciowe
 #       (P1/P4/P5/P6/P7/P9/P10/P11/P12/P13/1M/dedup-300k), zwracajac
 #       niezerowy kod wyjscia gdy dowolna ZMIERZONA bramka progowa nie
 #       przejdzie. Kanoniczna lista pojedynczych komend (do odpalenia jednej
-#       bramki z osobna) zyje w SUM/tentabus/PLAN-APP-PLATFORM.md §9.2 —
+#       bramki z osobna) zyje w SUM/tentabus/PLAN-APP-PLATFORM.md §9.2 -
 #       ten skrypt jest kanonicznym sposobem odpalenia ICH WSZYSTKICH naraz
 #       (SUM/tentabus/OTWARTE-POZYCJE.md, "Bramki wydajnosci":
 #       `P11-P12-P1M-gate-commands-run-nothing`, `no-gate-builds-any-bench`,
 #       `P1-P4-P5-P10-P13-bench-in-no-gate-list`).
 #
 #       Bramka P11 jest ZNANA jako czerwona (ponizej progu 20 000 msg/s na
-#       tej klasie sprzetu — patrz PLAN-APP-PLATFORM.md §9.2) — ten skrypt
+#       tej klasie sprzetu - patrz PLAN-APP-PLATFORM.md §9.2) - ten skrypt
 #       raportuje to wiernie, nie probuje tego naprawiac ani ukrywac.
 #
 # Przyklad:
@@ -37,7 +37,7 @@ trap 'rm -rf "$LOG_DIR"' EXIT
 # Domyslnie `--release` (dosl. tekst komend w PLAN-APP-PLATFORM.md §9.2).
 # `release-fast` (opt-level 3, LTO off) zuzywa mniej RAM przy linkowaniu
 # (M1-WYNIKI: pelny --release/ThinLTO potrzebuje ~14,5 GiB na jednostke
-# kodogeneracji) — patrz CLAUDE.md, "macOS trap" i sekcja P11 w
+# kodogeneracji) - patrz CLAUDE.md, "macOS trap" i sekcja P11 w
 # PLAN-APP-PLATFORM.md dla historycznego kontekstu tego wyboru.
 BUS_GATES_PROFILE="${BUS_GATES_PROFILE:-release}"
 if [[ "$BUS_GATES_PROFILE" == "release" ]]; then
@@ -95,7 +95,7 @@ record() {
 
 # Regex of measured-number lines worth echoing to stdout for a performance
 # gate, whether it passed or failed. A gate suite whose whole subject is
-# throughput/latency must SHOW the numbers — "PASS" alone tells a reader
+# throughput/latency must SHOW the numbers - "PASS" alone tells a reader
 # nothing about how much headroom (or deficit) a run actually had, which is
 # exactly the gap that let "18,8k msg/s vs a 20k gate" sit recorded as a
 # green run for months (PLAN-APP-PLATFORM.md §9.2's own post-mortem).
@@ -103,7 +103,7 @@ PERF_NUMBER_PATTERN='msg/s|ops/s|MiB/s|p50|p99|verdict|PASS|FAIL|gate result|del
 
 # Runs a command, tees output to a per-gate log, records PASS/FAIL by exit
 # code. Used for gates that already assert their own threshold internally
-# (P11/P12/1M/bus_dedup_perf) — propagate the process exit code rather than
+# (P11/P12/1M/bus_dedup_perf) - propagate the process exit code rather than
 # re-implementing threshold parsing. `show_numbers` (2nd arg: 1/0) echoes
 # every `PERF_NUMBER_PATTERN` line from the log even on success.
 run_gate_by_exit_code() {
@@ -142,7 +142,7 @@ run_optional_gate() {
 }
 
 # Runs a command whose own exit code is always 0 (bench harnesses like
-# bus_replication.rs's P6/P7/P9 that only ever `eprintln!` a verdict —
+# bus_replication.rs's P6/P7/P9 that only ever `eprintln!` a verdict -
 # see that file's own module doc) and instead greps the captured log for a
 # clear PASS/FAIL verdict line per the task's explicit fallback.
 run_gate_by_output_verdict() {
@@ -155,7 +155,7 @@ run_gate_by_output_verdict() {
     local exit_code=$?
     if [[ $exit_code -ne 0 ]]; then
         record "$name" FAIL
-        echo "  process exited $exit_code — see log"
+        echo "  process exited $exit_code - see log"
     elif grep -Eq "$pattern" "$logfile"; then
         local verdicts
         verdicts=$(grep -E "$pattern" "$logfile")
@@ -164,7 +164,7 @@ run_gate_by_output_verdict() {
         else
             record "$name" PASS
         fi
-        # Print the full measured picture, not only the verdict lines — the
+        # Print the full measured picture, not only the verdict lines - the
         # raw msg/s / MiB/s / p99 numbers are what a report needs (see
         # `PERF_NUMBER_PATTERN`'s own comment).
         grep -E "$PERF_NUMBER_PATTERN" "$logfile" | sed 's/^/    /' || true
@@ -176,7 +176,7 @@ run_gate_by_output_verdict() {
 }
 
 # Finds the freshest built test/bench binary matching a name prefix under
-# $TARGET_DIR/deps — never hardcode the rustc-hash suffix (it changes on
+# $TARGET_DIR/deps - never hardcode the rustc-hash suffix (it changes on
 # every dependency-graph-affecting rebuild). `ls -t` (portable across BSD
 # and GNU `ls`, unlike `find -printf`/`stat -f` which differ per platform)
 # lists matches newest-first; the first regular, executable, non-`.d` one
@@ -193,12 +193,12 @@ newest_binary() {
 }
 
 echo "=========================================================================="
-echo " TentaBus gate suite — profile=$BUS_GATES_PROFILE  target_dir=$TARGET_DIR"
+echo " TentaBus gate suite - profile=$BUS_GATES_PROFILE  target_dir=$TARGET_DIR"
 echo "=========================================================================="
 
 # =============================================================================
 # 1. Functional / correctness suites (PLAN-APP-PLATFORM.md §9.2, non-
-#    performance block). No profile flag — matches the documented commands
+#    performance block). No profile flag - matches the documented commands
 #    verbatim.
 # =============================================================================
 if [[ "$BUS_GATES_SKIP_FUNCTIONAL" != "1" ]]; then
@@ -245,7 +245,7 @@ if [[ "$BUS_GATES_SKIP_FUNCTIONAL" != "1" ]]; then
 
     if command -v node >/dev/null 2>&1 && [[ -f "$ROOT/tentaflow-core/www/js/modules/tentabus.request-builders.test.js" ]]; then
         # `npm test`'s own script (tentaflow-core/www/package.json) runs
-        # `node --test` with paths relative to that directory — `cd` there
+        # `node --test` with paths relative to that directory - `cd` there
         # first rather than passing absolute paths, matching that exactly.
         run_gate_by_exit_code "functional: tentabus.request-builders.test.js" 0 \
             bash -c 'cd "$1" && node --test --import ./js/_test-register.js --test-reporter=spec js/modules/tentabus.request-builders.test.js' \
@@ -255,7 +255,7 @@ if [[ "$BUS_GATES_SKIP_FUNCTIONAL" != "1" ]]; then
         echo "  (missing: node, or the test file itself)"
     fi
 else
-    log "BUS_GATES_SKIP_FUNCTIONAL=1 — skipping functional/correctness suites"
+    log "BUS_GATES_SKIP_FUNCTIONAL=1 - skipping functional/correctness suites"
 fi
 
 # =============================================================================
@@ -284,8 +284,8 @@ run_gate_by_exit_code "perf: bus_full_path_1m" 1 \
 #    `cargo bench --no-run`, then the compiled binary is invoked DIRECTLY
 #    (PLAN-APP-PLATFORM.md §9.2's own note: no LC_RPATH on this bench
 #    binary, and wrapping the direct invocation in `sh -c` lets macOS SIP
-#    strip DYLD_* — so this script never does that). None of P6/P7/P9
-#    `assert!` internally (they only `eprintln!` a verdict — see
+#    strip DYLD_* - so this script never does that). None of P6/P7/P9
+#    `assert!` internally (they only `eprintln!` a verdict - see
 #    `gate_p6`/`gate_p7`/`gate_p9`'s own doc comments), so this uses the
 #    output-verdict fallback.
 # =============================================================================
@@ -306,13 +306,13 @@ if cargo bench -p tentaflow-core --no-run --bench bus_replication "${CARGO_PROFI
     fi
 else
     record "perf: P6/P7/P9 bus_replication" FAIL
-    echo "  compile failed — see $LOG_DIR/bus_replication_compile.log"
+    echo "  compile failed - see $LOG_DIR/bus_replication_compile.log"
     tail -n 30 "$LOG_DIR/bus_replication_compile.log" | sed 's/^/    /'
 fi
 
 # =============================================================================
 # 4. dedup-300k gate (bus_dedup_perf.rs, TentaBus 1C
-#    `dedup-300k-gate-unbenchmarked`) — replaces the abandoned fjall path in
+#    `dedup-300k-gate-unbenchmarked`) - replaces the abandoned fjall path in
 #    tentaflow-bus/benches/meta_perf.rs. Asserts internally
 #    (gate_dedup_300k's own `assert!`), so its exit code is authoritative.
 # =============================================================================
@@ -332,7 +332,7 @@ if cargo bench -p tentaflow-core --no-run --bench bus_dedup_perf "${CARGO_PROFIL
     fi
 else
     record "perf: dedup-300k bus_dedup_perf" FAIL
-    echo "  compile failed — see $LOG_DIR/bus_dedup_perf_compile.log"
+    echo "  compile failed - see $LOG_DIR/bus_dedup_perf_compile.log"
     tail -n 30 "$LOG_DIR/bus_dedup_perf_compile.log" | sed 's/^/    /'
 fi
 
@@ -343,7 +343,7 @@ fi
 #    plus tentaflow-bus's log_perf/device_ceiling/read_perf/meta_perf.
 #    Compiled by default (`--no-run`) to keep this script's default runtime
 #    bounded on a shared host; set BUS_GATES_RUN_ALL_BENCHES=1 to actually
-#    execute them (bus_path's P13 can run several minutes — see its own
+#    execute them (bus_path's P13 can run several minutes - see its own
 #    module doc and `TENTABUS_P13_TARGET_GIB` for the full 10 GiB scale).
 # =============================================================================
 echo ""
@@ -372,7 +372,7 @@ done
 # 6. Cross-process p99 publish->consume example (OTWARTE-POZYCJE.md
 #    `bus-e2e-bench-example-missing`). Compiled by default; run fully under
 #    BUS_GATES_RUN_ALL_BENCHES=1 (spawns two real child processes,
-#    publishes/consumes a few thousand records — bounded, but not
+#    publishes/consumes a few thousand records - bounded, but not
 #    instantaneous, hence gated the same way as the benches above).
 # =============================================================================
 echo ""
@@ -402,13 +402,13 @@ for i in "${!GATE_NAMES[@]}"; do
     printf "  %-8s  %s\n" "${GATE_STATUS[$i]}" "${GATE_NAMES[$i]}"
 done
 echo ""
-echo "  logs kept at: $LOG_DIR (removed when this script exits — copy anything"
+echo "  logs kept at: $LOG_DIR (removed when this script exits - copy anything"
 echo "  you want to keep before it does)"
 trap - EXIT
 
 if [[ $FAIL -ne 0 ]]; then
     echo ""
-    echo "[bus-gates] AT LEAST ONE GATE FAILED — see FAIL rows above."
+    echo "[bus-gates] AT LEAST ONE GATE FAILED - see FAIL rows above."
     rm -rf "$LOG_DIR"
     exit 1
 fi

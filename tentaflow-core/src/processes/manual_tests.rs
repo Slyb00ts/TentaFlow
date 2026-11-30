@@ -1,4 +1,4 @@
-// ============ File: manual_tests.rs — File-backed ManualTask acknowledgment behavior ============
+// ============ File: manual_tests.rs - File-backed ManualTask acknowledgment behavior ============
 
 use super::call_tests::transition_rows;
 use super::repository::{self, AcceptedInputRef};

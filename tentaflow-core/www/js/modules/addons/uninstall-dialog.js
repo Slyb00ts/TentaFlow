@@ -3,8 +3,8 @@
 // Description: The uninstall confirmation for an addon instance (admin). Opens
 //              a tf-window, fetches the side-effect-free teardown plan
 //              (AddonTeardownPlanRequest) and lists what the wipe removes and
-//              what it consciously keeps — as words and sizes, never as
-//              paths (an instance's paths carry its id) — and the instances
+//              what it consciously keeps - as words and sizes, never as
+//              paths (an instance's paths carry its id) - and the instances
 //              that depend on the package. The danger button unlocks only
 //              after the admin retypes the instance name; confirm sends
 //              AddonUninstallRequest. Shared by the card action and the detail
@@ -13,12 +13,12 @@
 //              An instance that lives on several nodes (n18a, MAJOR 22) gets a
 //              row per node, by its real name: its privilege mode (A/B), what
 //              the uninstall does THERE (each node's own plan, forwarded to
-//              it), the configuration backup it writes, and — once the admin
-//              confirmed — that node's own progress, result and error, worded.
+//              it), the configuration backup it writes, and - once the admin
+//              confirmed - that node's own progress, result and error, worded.
 //
 //              The confirm stays locked until EVERY node with work is known
 //              not to refuse (wave-9b critic, MAJOR 1): its own plan arrived
-//              and blocks nothing, or — for a node the mesh cannot reach — the
+//              and blocks nothing, or - for a node the mesh cannot reach - the
 //              blockers it last published are known and empty (the uninstall
 //              then runs when it returns). A node still loading, or whose plan
 //              is unknown, keeps it locked, with a "retry" on its row. The
@@ -59,7 +59,7 @@ const NOT_STARTED = /refusal:(teardown_[a-z_]+)/;
 // Localized label for a plan entry. A kind whose words interpolate counts
 // (`{n}`) needs them: without counts (an older node's plan, or a count the
 // node left out because it is zero) the `<kind>_plain` words are used, and
-// only a kind with no words at all shows the node's English description —
+// only a kind with no words at all shows the node's English description -
 // never a raw placeholder.
 function entryLabel(entry) {
   const key = `addon_uninstall.entries.${entry.kind}`;
@@ -107,7 +107,7 @@ function renderDependents(dependents) {
     </div>`;
 }
 
-/** A node as the screen names it: its name, or words — never its id. */
+/** A node as the screen names it: its name, or words - never its id. */
 function nodeName(node) {
   const name = String(node?.name || '').trim();
   return name || t('node_unnamed');
@@ -244,7 +244,7 @@ export function openUninstallDialog({ addonId, displayName, onDone }) {
 
   // A node with work, as this dialog knows it: `nodeHasWork`, and not a node
   // that answered that the instance is not installed there (critic wave 9b,
-  // MINOR 10) — such a node neither counts nor holds anything back. The node
+  // MINOR 10) - such a node neither counts nor holds anything back. The node
   // running the uninstall asks that peer again itself before it proceeds
   // (`teardown_preflight`, wave 11 round 2): this screen's reading is never
   // taken on trust. Should that check fail (the peer dropped off meanwhile),
@@ -252,7 +252,7 @@ export function openUninstallDialog({ addonId, displayName, onDone }) {
   const hasWork = (node) => nodeHasWork(node) && stateOfNode(node).planState !== 'absent';
 
   // The nodes "Odinstaluj na N węzłach" counts: with work, and known to have
-  // the instance — they reported a status for it, or their own plan came
+  // the instance - they reported a status for it, or their own plan came
   // back. A peer that never reported and has not answered yet is listed, not
   // counted.
   const countedNodes = () => nodes.filter((n) => hasWork(n) && (n.status !== 'unknown' || stateOfNode(n).planState === 'ok'));
@@ -292,8 +292,8 @@ export function openUninstallDialog({ addonId, displayName, onDone }) {
   // A peer that would hold the uninstall back can be passed by retyping its
   // name only when it cannot answer for itself: offline (unknown, or its
   // last published plan blocks) or its plan request failed. A CONNECTED peer
-  // that refuses now is resolved on that node — its arrays dissolved or
-  // moved — never acknowledged: its teardown would refuse for certain
+  // that refuses now is resolved on that node - its arrays dissolved or
+  // moved - never acknowledged: its teardown would refuse for certain
   // (wave-9b critic, round 3, MAJOR C; the node refuses it too).
   function ackable(node) {
     if (node.local || started) return false;
@@ -411,7 +411,7 @@ export function openUninstallDialog({ addonId, displayName, onDone }) {
   }
 
   // What the "state" cell says. Before the confirm it is a dash; after it,
-  // the node's own answer, worded — a phase code, a warning code — or, for a
+  // the node's own answer, worded - a phase code, a warning code - or, for a
   // node the mesh cannot reach, that the uninstall runs when it is back.
   function stateOf(node) {
     const s = stateOfNode(node);
@@ -518,10 +518,10 @@ export function openUninstallDialog({ addonId, displayName, onDone }) {
   // ----- after the confirm ---------------------------------------------------
 
   // Every mode-B node whose admin typed its password: armed right before the
-  // uninstall, on that node. A rejected password stops everything — nothing
-  // is removed anywhere — and is said on that node's row.
+  // uninstall, on that node. A rejected password stops everything - nothing
+  // is removed anywhere - and is said on that node's row.
   // The nodes this dialog handed a teardown password (MAJOR B, round 3). Each
-  // one is disarmed whenever the flow stops before the uninstall went out —
+  // one is disarmed whenever the flow stops before the uninstall went out -
   // the teardowns consume them otherwise.
   const armedNodes = [];
   async function disarmAll() {
@@ -656,8 +656,8 @@ export function openUninstallDialog({ addonId, displayName, onDone }) {
       const code = NOT_STARTED.exec(String(err?.message || ''))?.[1];
       const refusal = code ? worded('refusal', code) || t('error') : '';
       // Taken back ONLY when it is certain nothing went out: the node refused
-      // before replicating (its `refusal:` code). Any other failure — also
-      // one with no code, e.g. a deadline — may have come after the removal
+      // before replicating (its `refusal:` code). Any other failure - also
+      // one with no code, e.g. a deadline - may have come after the removal
       // replicated, and a disarm would then rob the peers' teardowns of the
       // password they need (critic round 3, C4). An unused password expires
       // on its node. (The node drops its own on a refusal.)

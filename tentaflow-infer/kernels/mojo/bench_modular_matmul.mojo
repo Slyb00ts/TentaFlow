@@ -1,4 +1,4 @@
-# ===== bench_modular_matmul.mojo — Modular ready-made bf16 GEMM TOPS on Ada =====
+# ===== bench_modular_matmul.mojo - Modular ready-made bf16 GEMM TOPS on Ada =====
 # Calls linalg _matmul_gpu (multistage cp.async pipeline + TensorCore + swizzle)
 # at the Mistral FFN shapes and reports achieved bf16 TFLOPS on the RTX 4090.
 from std.gpu.host import DeviceContext

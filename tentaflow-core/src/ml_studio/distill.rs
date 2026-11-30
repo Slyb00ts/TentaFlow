@@ -1,4 +1,4 @@
-// ===== File: ml_studio/distill.rs — generowanie datasetu destylacji =====
+// ===== File: ml_studio/distill.rs - generowanie datasetu destylacji =====
 //
 // Flow: zbierz PYTANIA (import istniejacego datasetu ALBO generacja modelem z
 // promptu usera) -> dla kazdego pytania odpytaj TEACHER model po ODPOWIEDZ ->
@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::routing::router::Router;
 use tentaflow_protocol::{MlStudioDistillGenerateRequest, MlStudioDistillQaPair};
 
-/// Stan postepu jednego zadania generowania (in-memory, ephemeral — reset przy
+/// Stan postepu jednego zadania generowania (in-memory, ephemeral - reset przy
 /// restarcie; niedokonczone zadanie trzeba wtedy uruchomic ponownie).
 #[derive(Clone)]
 pub struct DistillProgress {
@@ -51,8 +51,8 @@ pub fn spawn_distill_generation(
     user_id: String,
     req: MlStudioDistillGenerateRequest,
 ) -> anyhow::Result<String> {
-    // Pusty dataset od razu — UI ma id do pollingu; raw_data dopiszemy na koncu.
-    // POCHODZENIE (distill_meta): kto/czym/jak wygenerowal dane — inaczej po fakcie
+    // Pusty dataset od razu - UI ma id do pollingu; raw_data dopiszemy na koncu.
+    // POCHODZENIE (distill_meta): kto/czym/jak wygenerowal dane - inaczej po fakcie
     // nie wiadomo, jaki teacher/wariant/prompt stworzyl dataset. Pokazywane w GUI.
     let profile = serde_json::json!({
         "distill_status": "pending",
@@ -97,7 +97,7 @@ pub fn spawn_distill_generation(
                 p.status = "failed".to_string();
                 p.error = Some(format!("{e:#}"));
             });
-            // Persystujemy status "failed" do profile_json — inaczej dataset zostaje
+            // Persystujemy status "failed" do profile_json - inaczej dataset zostaje
             // "pending" w bazie i blokada edycji trzyma go na zawsze (mapa in-memory
             // znika po restarcie). Dzięki temu nieudany dataset da się ręcznie naprawić.
             let _ = super::repository::set_dataset_distill_status(&ds_id, "failed");
@@ -127,7 +127,7 @@ async fn run_generation(
         other => anyhow::bail!("nieznane question_source '{other}' (import|generate)"),
     };
     if questions.is_empty() {
-        anyhow::bail!("brak pytan do wygenerowania odpowiedzi");
+        anyhow::bail!("brak pytań do wygenerowania odpowiedzi");
     }
     set_progress(dataset_id, |p| {
         p.status = "answering".to_string();
@@ -135,7 +135,7 @@ async fn run_generation(
     });
 
     // 2. Wariant decyduje o kształcie danych: sft/kd -> (question, answer);
-    //    dpo -> (prompt, chosen, rejected) — teacher daje chosen, słabszy model rejected.
+    //    dpo -> (prompt, chosen, rejected) - teacher daje chosen, słabszy model rejected.
     let objective = req
         .objective
         .as_deref()
@@ -183,7 +183,7 @@ async fn run_generation(
                      uzasadnienia. To ma być gorsza odpowiedź.",
                 );
             // Odrzucona odpowiedź na TEN SAM prompt zadania (ans_prompt), tylko z
-            // meta-instrukcją „gorzej" — inaczej chosen/rejected/prompt byłyby
+            // meta-instrukcją „gorzej" - inaczej chosen/rejected/prompt byłyby
             // niespójne (rejected bez answer_instruction, prompt bez instrukcji).
             let rej_prompt = format!("{}\n\n{}", rej_instr, ans_prompt);
             let r =
@@ -214,7 +214,7 @@ async fn run_generation(
     }
 
     // 3. Zapis JSONL: SFT/KD -> {question, answer}; DPO -> {prompt, chosen, rejected}
-    //    (kształt wymagany przez trener DPO — server.py sprawdza te trzy pola).
+    //    (kształt wymagany przez trener DPO - server.py sprawdza te trzy pola).
     let mut jsonl = String::new();
     for pair in &pairs {
         let line = if is_dpo {
@@ -253,7 +253,7 @@ fn gather_questions_import(
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow::anyhow!("question_source=import wymaga source_dataset_id"))?;
     let dataset = super::repository::get_dataset(user_id, src_id)?
-        .ok_or_else(|| anyhow::anyhow!("dataset zrodlowy niedostepny"))?;
+        .ok_or_else(|| anyhow::anyhow!("dataset źródłowy niedostępny"))?;
     let raw = super::repository::get_dataset_raw(user_id, src_id)?;
     let field = req.question_field.as_deref().unwrap_or("");
     let kind = dataset.kind.to_ascii_lowercase();
@@ -283,7 +283,7 @@ fn gather_questions_import(
         return Ok(out);
     }
 
-    // JSONL/JSON (lub nieznany kind — probujemy JSONL): obiekt per linia.
+    // JSONL/JSON (lub nieznany kind - probujemy JSONL): obiekt per linia.
     let mut out = Vec::new();
     for line in raw.split(|&b| b == b'\n') {
         let line = line.trim_ascii();
@@ -333,8 +333,8 @@ async fn gather_questions_generated(
     let n = req.num_questions.unwrap_or(10).clamp(1, 500);
 
     let prompt = format!(
-        "{base_prompt}\n\nWypisz DOKLADNIE {n} pytan/instrukcji, jedno na linie, bez \
-         numeracji, bez komentarzy, bez pustych linii. Kazda linia to jedno pytanie."
+        "{base_prompt}\n\nWypisz DOKŁADNIE {n} pytań/instrukcji, jedno na linię, bez \
+         numeracji, bez komentarzy, bez pustych linii. Każda linia to jedno pytanie."
     );
     let raw = crate::ml_studio::infer::run_local_chat(router, model, &prompt, max_tokens, Some(attribution))
         .await

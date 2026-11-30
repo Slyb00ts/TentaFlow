@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/inference.rs — inference host-function ABI payloads
+// File: protocol/inference.rs - inference host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // LLM streaming host functions (`llm_generate_stream_next_v1`) and the STT
 // host function (`stt_transcribe_v1`). Shared verbatim by the core host
@@ -29,12 +29,12 @@ pub struct LlmStreamNextInput {
 
 /// Output of `llm_generate_stream_next`.
 ///
-/// * `chunks` — zero or more text deltas, in generation order. Empty with
+/// * `chunks` - zero or more text deltas, in generation order. Empty with
 ///   `finished == false` means the wait timed out (poll again).
-/// * `finished` — the stream ended; the callback_id is invalid afterwards.
-/// * `finish_reason` — populated on the final batch when the backend reported
+/// * `finished` - the stream ended; the callback_id is invalid afterwards.
+/// * `finish_reason` - populated on the final batch when the backend reported
 ///   one (`stop`, `length`, `error`, ...).
-/// * `error` — populated instead of further chunks when generation failed;
+/// * `error` - populated instead of further chunks when generation failed;
 ///   always accompanied by `finished == true`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -54,7 +54,7 @@ pub struct LlmStreamNextOutput {
 // -----------------------------------------------------------------------------
 
 /// Input for `stt_transcribe_v1`. `audio` carries the encoded audio inline
-/// (WAV/Opus/MP3 — anything the STT backend accepts); the host enforces the
+/// (WAV/Opus/MP3 - anything the STT backend accepts); the host enforces the
 /// `PayloadKind::AudioInline` ceiling (25 MiB) before copying. `model` empty /
 /// absent routes to the default local STT engine (same fallback as
 /// `/v1/audio/transcriptions` without a model).

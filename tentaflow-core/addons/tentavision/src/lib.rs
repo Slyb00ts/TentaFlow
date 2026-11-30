@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addons/tentavision/src/lib.rs
-// TentaVision addon — video surveillance with 14 panels, CBOR SDK.
+// TentaVision addon - video surveillance with 14 panels, CBOR SDK.
 // =============================================================================
 
 #![allow(clippy::too_many_lines, clippy::collapsible_else_if, dead_code)]
@@ -387,14 +387,14 @@ fn host_camera_analysis_flows() -> Result<Vec<(String, String)>, AbiError> {
 /// Lists every camera this addon can access: cameras it owns UNION cameras
 /// granted to it by another addon (cross-addon share). Each entry carries
 /// `owner_addon_id` + `access_level` ("owner" | "granted"). For granted cameras
-/// the `url` is redacted host-side — live view goes through the dashboard stream
+/// the `url` is redacted host-side - live view goes through the dashboard stream
 /// keyed by `camera_id`, so the url is not needed for display or streaming.
 fn host_list_accessible_cameras() -> Result<Vec<tentaflow_sdk_spec::CameraInfoOut>, AbiError> {
     let out: tentaflow_sdk_spec::CameraListOut = call_cbor_out(camera_list_accessible_v1)?;
     Ok(out.camera)
 }
 
-/// Detection zones held by CORE (`cameras.zones_json`) — the polygons the vision
+/// Detection zones held by CORE (`cameras.zones_json`) - the polygons the vision
 /// engine actually filters on. Normalized 0.0-1.0, JSON `[[[x,y],...],...]`.
 fn host_camera_zones_get(camera_id: &str) -> Result<String, AbiError> {
     let input = tentaflow_sdk_spec::CameraIdInput {
@@ -841,7 +841,7 @@ fn send_state_patches(pairs: Vec<(String, Value)>) {
 }
 
 // =============================================================================
-// Component construction helpers — typed structs from tentaflow-sdk-spec
+// Component construction helpers - typed structs from tentaflow-sdk-spec
 // =============================================================================
 
 fn lit(s: &str) -> BindRef {
@@ -1790,7 +1790,7 @@ fn select(label: &str, options: Vec<SelectOption>, field_id: &str) -> Component 
 fn wizard_input(label: &str, placeholder: &str, field: &str, password: bool) -> Component {
     use tentaflow_sdk_spec::protocol::ui::form::Input;
     // An empty placeholder literal (`Some(Text("")))`) is meaningless and some
-    // optional credential fields pass "" — encode it as absent rather than a
+    // optional credential fields pass "" - encode it as absent rather than a
     // zero-length literal so the field stays canonical.
     let placeholder_ref = if placeholder.is_empty() {
         None
@@ -2086,7 +2086,7 @@ impl CvPipelinesState {
 /// Ephemeral wizard progress. The OUTCOMES persist to the settings table /
 /// cameras table on finish; this struct only holds the in-flight selections so
 /// the user can move back and forth between steps before committing. None of it
-/// survives a panel close — a half-finished wizard restarts from step 0, which
+/// survives a panel close - a half-finished wizard restarts from step 0, which
 /// is the intended behaviour until `onboarding_completed` is written.
 struct OnboardingState {
     step: u8,
@@ -2094,7 +2094,7 @@ struct OnboardingState {
     /// under settings key `onboarding_role`.
     role: Option<String>,
     /// Chosen legal/AI-Act profile (key from LEGAL_PROFILES), persisted on finish
-    /// under settings key `legal_profile` — the SAME key the Settings tab uses.
+    /// under settings key `legal_profile` - the SAME key the Settings tab uses.
     legal_profile: Option<String>,
     /// First-camera draft. On finish a real camera row is inserted via
     /// db::insert_camera so it shows up in the Cameras tab.
@@ -2320,7 +2320,7 @@ impl ModelsState {
 /// this struct only holds the transient view state: which camera is selected,
 /// whether the add-zone form / add-rule form is open, the pending delete arming,
 /// and the bound draft fields for the two forms. The zone geometry itself is read
-/// from the database on every render — there is no in-memory zone cache.
+/// from the database on every render - there is no in-memory zone cache.
 struct ZonesState {
     selected_camera_id: Option<String>,
     zone_form_visible: bool,
@@ -2336,7 +2336,7 @@ struct ZonesState {
     rule_action: String,
     /// Still frame the polygons are drawn on, cached as a `data:` URI. Grabbing a
     /// snapshot is a host round-trip, so it happens on camera select / explicit
-    /// refresh — never on every render of the tab.
+    /// refresh - never on every render of the tab.
     frame_data_uri: String,
 }
 
@@ -2929,7 +2929,7 @@ fn handle_camera_alarm_event(payload: &JsonValue) {
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if camera_id.is_empty() {
-        log::warn("TentaVision: camera.alarm bez camera_id — pomijam");
+        log::warn("TentaVision: camera.alarm bez camera_id - pomijam");
         return;
     }
     let reason = payload
@@ -3026,7 +3026,7 @@ pub extern "C" fn on_request(
 
     // Each handler owns its own UI side effects: panel/tab navigation and modal
     // open re-send SlotContent, while reactive wizard actions emit StatePatch
-    // only. There is intentionally NO unconditional `render_panel` here — that
+    // only. There is intentionally NO unconditional `render_panel` here - that
     // global re-render was the source of the modal tearing down and inputs
     // losing focus on every wizard interaction.
 
@@ -3068,7 +3068,7 @@ fn write_guest_string(ptr: i32, cap: i32, s: &str) -> i32 {
 }
 
 // =============================================================================
-// Initial PanelShell — sent once on on_start
+// Initial PanelShell - sent once on on_start
 // =============================================================================
 
 fn send_initial_shell() {
@@ -3144,7 +3144,7 @@ fn build_shell_layout() -> Component {
 }
 
 // =============================================================================
-// Panel navigation — sends SlotContent for the "content" slot
+// Panel navigation - sends SlotContent for the "content" slot
 // =============================================================================
 
 fn render_panel(panel_id: &str) {
@@ -3171,7 +3171,7 @@ fn render_panel(panel_id: &str) {
     // Send "content" first so the host has the Modal (and thus the dynamic
     // body/footer slot containers) in the DOM before we push their content.
     // The cameras panel seeds its table rows via the slot's state_overlay so
-    // the Table mounts with rows already in the store snapshot — otherwise its
+    // the Table mounts with rows already in the store snapshot - otherwise its
     // first rebuild sees an empty rows_path and leaves the empty-state visible.
     if panel_id == "cameras" {
         let mut entries: Vec<StateEntry> = Vec::new();
@@ -3182,7 +3182,7 @@ fn render_panel(panel_id: &str) {
             });
         }
         // When the flow selector is open, preselect it with the camera's current
-        // analysis flow (read from core — the addon mirror has no flow id).
+        // analysis flow (read from core - the addon mirror has no flow id).
         if let Some(id) = with_state(|s| s.camera_flow_edit.clone()) {
             let current = host_camera_get(&id)
                 .ok()
@@ -3741,7 +3741,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
         }
         "live-refresh" => {
             // Re-renders the Live grid, which re-attempts a fresh snapshot per
-            // online tile — a manual refresh of the still frames, not a stream.
+            // online tile - a manual refresh of the still frames, not a stream.
             render_panel("live");
             json!({"ok":true})
         }
@@ -4036,7 +4036,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
                         s.zones.frame_data_uri = frame;
                         if !found {
                             s.error_message =
-                                Some("Brak zapisanej klatki z tej kamery — nagraj zdarzenie, aby uzyskać tło edytora.".into());
+                                Some("Brak zapisanej klatki z tej kamery - nagraj zdarzenie, aby uzyskać tło edytora.".into());
                         }
                     });
                     render_panel("zones");
@@ -4244,7 +4244,7 @@ fn handle_action(action: &str, params: &JsonValue) -> JsonValue {
             with_state(|s| {
                 s.clear_messages();
                 s.success_message =
-                    Some("Podpis HSM/TSA wymaga skonfigurowanego modułu — brak backendu.".into());
+                    Some("Podpis HSM/TSA wymaga skonfigurowanego modułu - brak backendu.".into());
             });
             render_panel("evidence");
             json!({"ok":true,"noop":true})
@@ -4384,7 +4384,7 @@ fn handle_wizard_prev() -> JsonValue {
 /// Commits the chosen source type (step 1) to backend state and patches the
 /// per-type config visibility flags. Resetting the per-type fields here keeps a
 /// switched type from carrying stale values into step 2's validation; the reset
-/// is mirrored into the store so the bound inputs clear too. Pure `StatePatch` —
+/// is mirrored into the store so the bound inputs clear too. Pure `StatePatch` -
 /// the RadioCardGroup highlight follows `wiz_src` and the config blocks toggle
 /// via `wiz_is_*` without rebuilding the body.
 fn handle_wizard_source_select(params: &JsonValue) -> JsonValue {
@@ -4438,7 +4438,7 @@ fn handle_wizard_source_select(params: &JsonValue) -> JsonValue {
 /// Commits a single typed wizard field to backend state on every input change,
 /// keyed by the `field` discriminator the renderer carries in `handler.params`.
 /// The value already lives in the store via the input's two-way `bind_path`, so
-/// this emits no `StatePatch` and no re-render — it only mirrors the value into
+/// this emits no `StatePatch` and no re-render - it only mirrors the value into
 /// backend state for step-3 testing and submit validation.
 fn handle_wizard_field_change(params: &JsonValue) -> JsonValue {
     let field = params.get("field").and_then(|v| v.as_str()).unwrap_or("");
@@ -4625,7 +4625,7 @@ fn handle_camera_add_submit(_params: &JsonValue) -> JsonValue {
         Err(msg) => return submit_fail(msg, "invalid credentials"),
     };
 
-    // Register the camera with the CORE ingest supervisor — THIS starts the
+    // Register the camera with the CORE ingest supervisor - THIS starts the
     // RTSP→fMP4 pipeline that feeds the live `camera:<id>` stream. Without it the
     // live tile has no producer and hangs on "Łączenie ze strumieniem…". The
     // core camera_id (cam_<uuid>) becomes the addon row id so the row, the live
@@ -4710,7 +4710,7 @@ fn camera_row_probe_target(c: &db::CameraRow) -> (String, String) {
 /// Re-probes every camera's reachability and persists the resulting online/offline
 /// status, then re-renders the Cameras tab. This is the truthful source of status
 /// for cameras added before liveness probing existed (and after a camera goes up
-/// or down). Sequential by design — at large fleet sizes this should move to the
+/// or down). Sequential by design - at large fleet sizes this should move to the
 /// core ingest supervisor's health, but for operator-driven refresh it is fine.
 fn handle_camera_refresh_status() -> JsonValue {
     with_state(|s| s.clear_messages());
@@ -4775,7 +4775,7 @@ fn handle_camera_refresh_status() -> JsonValue {
                 }
                 continue;
             }
-            // Core registration failed (e.g. needs credentials) — keep the row,
+            // Core registration failed (e.g. needs credentials) - keep the row,
             // just record reachability so the operator sees the real state.
         }
         let status = match camera_test_connection(&vendor, &url) {
@@ -4812,7 +4812,7 @@ fn handle_camera_remove(params: &JsonValue) -> JsonValue {
         });
         return json!({"ok":false,"error":"empty camera_id"});
     }
-    // Remove from the CORE first — this soft-deletes the platform row and
+    // Remove from the CORE first - this soft-deletes the platform row and
     // tears down the ingest pipeline. Deleting only the addon-local row would
     // orphan the core camera: gone from the list, but the supervisor keeps
     // (re)connecting to it forever. NotFound is tolerated so a locally
@@ -4989,7 +4989,7 @@ fn pipeline_stages_from_json(pipeline_json: &str) -> Result<Vec<StageDraft>, Str
 
 /// Serializes the editor drafts back into the pipeline JSON body. Only shape
 /// errors that would make the JSON unbuildable (empty ids, non-numeric fps /
-/// threshold) are caught here — the authoritative validation (stage refs,
+/// threshold) are caught here - the authoritative validation (stage refs,
 /// class patterns, alias existence) runs host-side on save.
 fn pipeline_json_from_draft(stages: &[StageDraft]) -> Result<String, String> {
     let mut out: Vec<JsonValue> = Vec::new();
@@ -5065,7 +5065,7 @@ fn pipeline_json_from_draft(stages: &[StageDraft]) -> Result<String, String> {
         .map_err(|e| alloc::format!("serializacja pipeline'u nie powiodła się: {}", e))
 }
 
-/// First detect stage id of the draft — the default parent for new crop stages.
+/// First detect stage id of the draft - the default parent for new crop stages.
 fn first_detect_stage_id(stages: &[StageDraft]) -> Option<String> {
     stages
         .iter()
@@ -5175,7 +5175,7 @@ fn handle_pipeline_edit(params: &JsonValue) -> JsonValue {
 }
 
 /// Opens the stage editor with a copy of an existing pipeline (saved as a new
-/// row on Zapisz — `editing_id = None` makes the host mint a fresh id).
+/// row on Zapisz - `editing_id = None` makes the host mint a fresh id).
 fn handle_pipeline_duplicate(params: &JsonValue) -> JsonValue {
     let id = params
         .get("pipeline_id")
@@ -6312,7 +6312,7 @@ fn handle_alarm_simulate() -> JsonValue {
 
 /// Runs ONVIF discovery. The discovered camera cards are a genuinely dynamic
 /// list (count + per-row click handlers), so this re-sends the `add_camera_body`
-/// fragment — the only wizard action besides modal open that does. The
+/// fragment - the only wizard action besides modal open that does. The
 /// discovery-section visibility flags are patched to match the new results.
 fn handle_discover_scan() -> JsonValue {
     with_state(|s| {
@@ -6457,7 +6457,7 @@ fn suggested_name_for_discovered(d: &DiscoveredCameraOut) -> String {
                 .map(|(h, _)| h)
                 .filter(|h| !h.is_empty())
                 .unwrap_or_else(|| d.address.clone());
-            alloc::format!("ONVIF — {}", host)
+            alloc::format!("ONVIF - {}", host)
         }
     }
 }
@@ -6546,7 +6546,7 @@ fn build_nav_tab_items(_active: &str) -> Vec<NavTab> {
 fn build_overview_content() -> Component {
     let messages = build_messages_section();
 
-    // KPI tiles — every number is computed from SQLite.
+    // KPI tiles - every number is computed from SQLite.
     let total_cams = db::count_cameras().unwrap_or(0);
     let online_cams = db::count_online_cameras().unwrap_or(0);
     let offline_cams = (total_cams - online_cams).max(0);
@@ -6611,7 +6611,7 @@ fn build_overview_content() -> Component {
         ],
     );
 
-    // Latest alarms — newest first, joined with the camera name.
+    // Latest alarms - newest first, joined with the camera name.
     let recent = db::list_recent_alarms(6).unwrap_or_default();
     let alarms_body = if recent.is_empty() {
         // No outer card: empty_state sits straight inside the section card body.
@@ -6664,7 +6664,7 @@ fn alarm_severity_label(severity: &str) -> &'static str {
 /// Alarms tab.
 fn format_alarm_time(ts: i64) -> String {
     if ts <= 0 {
-        return "—".into();
+        return "-".into();
     }
     let secs_in_day = ts.rem_euclid(86_400);
     let h = secs_in_day / 3600;
@@ -6689,7 +6689,7 @@ fn build_alarm_card(a: &db::AlarmRow) -> Component {
     } else if !a.camera_id.is_empty() {
         a.camera_id.clone()
     } else {
-        "—".into()
+        "-".into()
     };
     let variant = alarm_severity_variant(&a.severity);
 
@@ -6993,10 +6993,10 @@ fn live_grid_selector(current: u32) -> Component {
 /// via the SDK `VideoStream` component with a `camera:<id>` subscribe stream id:
 /// the dashboard renderer plays fMP4 over the binary protocol AND attaches the
 /// detection overlay (also binary) on top. OFFLINE cameras degrade honestly to a
-/// placeholder for THAT tile only — no stream, no fabricated frame, no overlay.
+/// placeholder for THAT tile only - no stream, no fabricated frame, no overlay.
 /// A camera shared into TentaVision by another addon (e.g. the go2 robot). It is
-/// NOT persisted in TentaVision's SQLite mirror — its lifecycle belongs to the
-/// owning addon — so it is merged into read-only surfaces at render time only.
+/// NOT persisted in TentaVision's SQLite mirror - its lifecycle belongs to the
+/// owning addon - so it is merged into read-only surfaces at render time only.
 struct SharedCamera {
     camera_id: String,
     display_name: String,
@@ -7048,7 +7048,7 @@ fn shared_camera_tile(c: &SharedCamera) -> Component {
     };
     if online {
         // Wideo wypelnia caly kafelek; nazwa + status + udostepnienie sa nalozone
-        // na obraz przez renderer LiveCameraTile — bez osobnego rzedu badge.
+        // na obraz przez renderer LiveCameraTile - bez osobnego rzedu badge.
         let label = alloc::format!("{} · {}", c.display_name, c.owner_addon_id);
         live_video_tile(&c.camera_id, &label, status_label)
     } else {
@@ -7056,7 +7056,7 @@ fn shared_camera_tile(c: &SharedCamera) -> Component {
             None,
             vec![empty_state(
                 &c.display_name,
-                Some("Offline — brak podglądu"),
+                Some("Offline - brak podglądu"),
                 Some("alert"),
             )],
         )
@@ -7082,7 +7082,7 @@ fn live_camera_tile(c: &db::CameraRow) -> Component {
             None,
             vec![empty_state(
                 &c.name,
-                Some("Offline — brak podglądu"),
+                Some("Offline - brak podglądu"),
                 Some("alert"),
             )],
         )
@@ -7093,7 +7093,7 @@ fn live_camera_tile(c: &db::CameraRow) -> Component {
 /// stream. The `camera:` prefix is the only subscribe scheme the core wires
 /// today (dispatch/stream.rs CAMERA_PREFIX); the dashboard renderer maps it to
 /// `<tf-video-stream>` (MSE over `streamSubscribeRequest`), attaches the binary
-/// detection overlay, and — being the specialised camera tile — draws the
+/// detection overlay, and - being the specialised camera tile - draws the
 /// name/status/timestamp overlays NAD wideo (jak mockup .video-tile). Wideo
 /// wypelnia caly kafelek, etykiety sa nalozone przez renderer, a nie osobnym
 /// rzedem badge nad obrazem. Dwuklik->fullscreen obsluguje tf-video-stream.
@@ -7128,7 +7128,7 @@ fn build_live_content() -> Component {
     };
 
     // Cameras shared into TentaVision by another addon (e.g. the go2 robot) are
-    // merged into the live grid read-only — they are viewable but not editable.
+    // merged into the live grid read-only - they are viewable but not editable.
     let shared = shared_cameras();
 
     if cameras.is_empty() && shared.is_empty() {
@@ -7175,7 +7175,7 @@ fn build_live_content() -> Component {
 }
 
 // =============================================================================
-// Recordings panel — browse + play per-vehicle event clips
+// Recordings panel - browse + play per-vehicle event clips
 // =============================================================================
 
 /// Rows for the recordings Table, seeded into the content slot's state_overlay
@@ -7188,7 +7188,7 @@ const RECORDING_URL_TTL_SECS: u64 = 3600;
 /// Max recordings pulled into the browse list at once. Every row now carries a
 /// thumbnail, and each thumbnail is a per-row signed-URL host call; 200 of those
 /// in one render exhausts the addon's wasm fuel budget (the render traps). 50 is
-/// a comfortable browse page well within budget — older clips are reached via the
+/// a comfortable browse page well within budget - older clips are reached via the
 /// date/plate/ADR search filters, not by dumping the whole history at once.
 const RECORDING_LIST_LIMIT: u32 = 50;
 
@@ -7198,7 +7198,7 @@ const RECORDING_LIST_LIMIT: u32 = 50;
 /// unreadable, votes}` and the older raw count-map `{"PL5657": 1972, ...}`.
 fn event_meta_winner_text(class_entry: Option<&JsonValue>) -> String {
     let Some(entry) = class_entry else {
-        return "—".to_string();
+        return "-".to_string();
     };
     // Pick the highest-count key from a `variant -> count` map, skipping the
     // structural keys of a winner object.
@@ -7239,25 +7239,25 @@ fn event_meta_winner_text(class_entry: Option<&JsonValue>) -> String {
                 }
             }
             // No `votes` object → treat the map itself as a raw count-map.
-            max_vote(map).unwrap_or_else(|| "—".to_string())
+            max_vote(map).unwrap_or_else(|| "-".to_string())
         }
         // A bare string winner (defensive; not emitted today).
         JsonValue::String(s) => {
             let s = s.trim();
             if s.is_empty() {
-                "—".to_string()
+                "-".to_string()
             } else {
                 s.to_string()
             }
         }
-        _ => "—".to_string(),
+        _ => "-".to_string(),
     }
 }
 
 /// Extracts the winner text for one OCR class from a parsed `event_meta` blob.
 fn recording_meta_text(meta: &Option<JsonValue>, class: &str) -> String {
     let Some(meta) = meta else {
-        return "—".to_string();
+        return "-".to_string();
     };
     event_meta_winner_text(meta.get("texts").and_then(|t| t.get(class)))
 }
@@ -7265,10 +7265,10 @@ fn recording_meta_text(meta: &Option<JsonValue>, class: &str) -> String {
 /// Renders the aggregated sticker states (`event_meta.stany`) as a compact
 /// `label: state, label: state` string. `stany` is the majority state per
 /// sticker label written by the event recorder (`{"nalepka_3": "czysta", …}`).
-/// Empty / missing → "—". Keys are already sorted (BTreeMap) so order is stable.
+/// Empty / missing → "-". Keys are already sorted (BTreeMap) so order is stable.
 fn recording_meta_stany(meta: &Option<JsonValue>) -> String {
     let Some(JsonValue::Object(map)) = meta.as_ref().and_then(|m| m.get("stany")) else {
-        return "—".to_string();
+        return "-".to_string();
     };
     let parts: Vec<String> = map
         .iter()
@@ -7282,7 +7282,7 @@ fn recording_meta_stany(meta: &Option<JsonValue>) -> String {
         })
         .collect();
     if parts.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         parts.join(", ")
     }
@@ -7291,7 +7291,7 @@ fn recording_meta_stany(meta: &Option<JsonValue>) -> String {
 /// Composes the single multi-line "Odczyty" cell for a recording: registration
 /// plate, ADR code and aggregated sticker states, one per line. Newlines render
 /// as line breaks via the `.tf-table td { white-space: pre-line }` rule. Empty
-/// fields collapse to "—" so every event shows all three read lines.
+/// fields collapse to "-" so every event shows all three read lines.
 fn recording_reads_text(plate: &str, adr: &str, stany: &str) -> String {
     alloc::format!("Rejestracja: {plate}\nADR: {adr}\nNalepki: {stany}")
 }
@@ -7306,7 +7306,7 @@ struct VehicleReads {
 
 /// Parses the per-truck breakdown from `event_meta.vehicles[]`, dropping the
 /// unassigned bucket (`vehicle_id == 0`). Empty when the blob predates the
-/// per-vehicle shape (old single-bag rows) — callers then fall back to the
+/// per-vehicle shape (old single-bag rows) - callers then fall back to the
 /// scalar columns + the whole-scene `event_meta` via `recording_meta_text`.
 /// Plate/ADR tolerate BOTH the gated-winner object and the raw count-map (via
 /// `event_meta_winner_text`); a per-vehicle `plate`/`adr` string field wins when
@@ -7322,7 +7322,7 @@ fn recording_meta_vehicles(meta: &Option<JsonValue>) -> Vec<VehicleReads> {
             .and_then(JsonValue::as_u64)
             .unwrap_or(0);
         if vehicle_id == 0 {
-            // Unassigned bucket — signs outside any truck; not a per-truck block.
+            // Unassigned bucket - signs outside any truck; not a per-truck block.
             continue;
         }
         // Prefer the direct `plate`/`adr` string field; else derive from
@@ -7348,7 +7348,7 @@ fn recording_meta_vehicles(meta: &Option<JsonValue>) -> Vec<VehicleReads> {
             });
         let stany = recording_stany_map(item.get("stany"));
         // Read-less buckets (a background car YOLO boxed but with no plate/ADR/
-        // sticker read) carry no information for the "Odczyty" column — skip them
+        // sticker read) carry no information for the "Odczyty" column - skip them
         // so the panel lists only trucks that actually read something.
         if plate.trim().is_empty() && adr.trim().is_empty() && stany.trim().is_empty() {
             continue;
@@ -7366,8 +7366,8 @@ fn recording_meta_vehicles(meta: &Option<JsonValue>) -> Vec<VehicleReads> {
 }
 
 /// Renders the "Odczyty" cell across one or more trucks. A SINGLE truck (or the
-/// old single-bag shape) renders exactly as before — no "Pojazd" prefix. Two or
-/// more trucks render one labelled block per truck ("Pojazd 1 — Rejestracja: … /
+/// old single-bag shape) renders exactly as before - no "Pojazd" prefix. Two or
+/// more trucks render one labelled block per truck ("Pojazd 1 - Rejestracja: … /
 /// ADR: … / Nalepki: …"), separated by a blank line.
 fn recording_reads_multi(vehicles: &[VehicleReads], fallback: &str) -> String {
     match vehicles.len() {
@@ -7380,7 +7380,7 @@ fn recording_reads_multi(vehicles: &[VehicleReads], fallback: &str) -> String {
             let mut blocks: Vec<String> = Vec::with_capacity(vehicles.len());
             for (i, v) in vehicles.iter().enumerate() {
                 blocks.push(alloc::format!(
-                    "Pojazd {} — Rejestracja: {}\nADR: {}\nNalepki: {}",
+                    "Pojazd {} - Rejestracja: {}\nADR: {}\nNalepki: {}",
                     i + 1,
                     dash(&v.plate),
                     dash(&v.adr),
@@ -7392,11 +7392,11 @@ fn recording_reads_multi(vehicles: &[VehicleReads], fallback: &str) -> String {
     }
 }
 
-/// "—" for an empty/blank string, else the trimmed string.
+/// "-" for an empty/blank string, else the trimmed string.
 fn dash(s: &str) -> String {
     let t = s.trim();
     if t.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         t.to_string()
     }
@@ -7404,10 +7404,10 @@ fn dash(s: &str) -> String {
 
 /// Renders one vehicle's `stany` object (`{"nalepka_3":"czysta", …}`) as a
 /// compact `label: state, …` string, mirroring `recording_meta_stany` but for a
-/// per-vehicle sub-object. Empty/missing → "—".
+/// per-vehicle sub-object. Empty/missing → "-".
 fn recording_stany_map(stany: Option<&JsonValue>) -> String {
     let Some(JsonValue::Object(map)) = stany else {
-        return "—".to_string();
+        return "-".to_string();
     };
     let parts: Vec<String> = map
         .iter()
@@ -7421,27 +7421,27 @@ fn recording_stany_map(stany: Option<&JsonValue>) -> String {
         })
         .collect();
     if parts.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         parts.join(", ")
     }
 }
 
-/// mm:ss for a duration in milliseconds. `None`/0 → "—".
+/// mm:ss for a duration in milliseconds. `None`/0 → "-".
 fn format_duration_ms(ms: Option<i64>) -> String {
     match ms {
         Some(ms) if ms > 0 => {
             let total = ms / 1000;
             alloc::format!("{}:{:02}", total / 60, total % 60)
         }
-        _ => "—".to_string(),
+        _ => "-".to_string(),
     }
 }
 
-/// Human file size in MB (one decimal). `<= 0` → "—".
+/// Human file size in MB (one decimal). `<= 0` → "-".
 fn format_size_mb(bytes: i64) -> String {
     if bytes <= 0 {
-        return "—".to_string();
+        return "-".to_string();
     }
     let mb = bytes as f64 / (1024.0 * 1024.0);
     alloc::format!("{:.1} MB", mb)
@@ -7453,7 +7453,7 @@ fn format_size_mb(bytes: i64) -> String {
 /// rather than surfacing an error in the list.
 /// Background still for the zone editor: the newest event thumbnail from that
 /// camera. Every recording is guaranteed a thumbnail, so this is a real frame in
-/// the camera's real framing — no snapshot round-trip and no image bytes crossing
+/// the camera's real framing - no snapshot round-trip and no image bytes crossing
 /// the wasm boundary (which would burn the addon's fuel budget).
 fn zone_frame_url(camera_id: &str) -> String {
     let search = RecordingSearch {
@@ -7481,9 +7481,9 @@ fn recording_thumb_url(thumb_ref: &Option<String>) -> String {
 
 /// One recordings Table row. `recording_ref` is the row key the "Odtwórz"
 /// action carries. The two operator-facing columns are:
-///   * `zdjecie` — a signed image URL of the single representative truck frame
+///   * `zdjecie` - a signed image URL of the single representative truck frame
 ///     (the event's best plate/ADR snapshot, carried in `plate_thumb_ref`);
-///   * `odczyty` — one multi-line cell combining the aggregated Rejestracja,
+///   * `odczyty` - one multi-line cell combining the aggregated Rejestracja,
 ///     ADR and Nalepki reads for the whole vehicle event.
 /// The plate/ADR winners prefer the indexed columns (used by search) and fall
 /// back to the `event_meta` blob for rows recorded before those columns existed.
@@ -7592,7 +7592,7 @@ fn build_recordings_table() -> Component {
         recording_table_column("kamera", "Kamera"),
         recording_table_column("czas_trwania", "Czas trwania"),
         recording_table_column_render("zdjecie", "Zdjęcie", ColumnRender::Image),
-        // Multi-line combined reads (Rejestracja / ADR / Nalepki). Not sortable —
+        // Multi-line combined reads (Rejestracja / ADR / Nalepki). Not sortable -
         // the cell is a composed multi-field block, not a single comparable key.
         recording_table_column_render("odczyty", "Odczyty", ColumnRender::Text),
         recording_table_column("rozmiar", "Rozmiar"),
@@ -7665,7 +7665,7 @@ fn build_recording_player_modal() -> Component {
 
 /// Body of the playback modal: the HTML5 video player pointed at the signed URL,
 /// the event metadata (plate/ADR/time/camera) beside it, and a close button. A
-/// URL-issue failure degrades to an honest alert — no fabricated player.
+/// URL-issue failure degrades to an honest alert - no fabricated player.
 fn build_recording_player_body(recording_ref: &str) -> Component {
     let url = match host_recording_get_url(recording_ref, RECORDING_URL_TTL_SECS) {
         Ok(u) => u.url,
@@ -7681,7 +7681,7 @@ fn build_recording_player_body(recording_ref: &str) -> Component {
     };
 
     // A non-`camera:` stream_id makes the SDK VideoStream renderer fall back to a
-    // plain <video src controls> element — exactly what a signed mp4 URL needs.
+    // plain <video src controls> element - exactly what a signed mp4 URL needs.
     let player = {
         use tentaflow_sdk_spec::protocol::ui::specialized::VideoStream;
         VideoStream {
@@ -7699,7 +7699,7 @@ fn build_recording_player_body(recording_ref: &str) -> Component {
     };
 
     // Metadata pulled from the corresponding list row (parsed the same way):
-    // the same combined reads as the list — Rejestracja / ADR / Nalepki.
+    // the same combined reads as the list - Rejestracja / ADR / Nalepki.
     let (camera_label, when, plate, adr, stany) = recording_playing_meta(recording_ref);
     let metadata = card(
         Some("Metadane zdarzenia"),
@@ -7721,7 +7721,7 @@ fn build_recording_player_body(recording_ref: &str) -> Component {
 
 /// Resolves the metadata shown beside the player for the currently-playing ref
 /// by re-reading the recording list (single row lookup by ref). Returns
-/// `(camera_label, when, plate, adr, stany)` with graceful fallbacks — the plate
+/// `(camera_label, when, plate, adr, stany)` with graceful fallbacks - the plate
 /// and ADR prefer the indexed winner columns (mirroring the list) and fall back
 /// to the `event_meta` blob.
 fn recording_playing_meta(recording_ref: &str) -> (String, String, String, String, String) {
@@ -7730,7 +7730,7 @@ fn recording_playing_meta(recording_ref: &str) -> (String, String, String, Strin
     let search = recordings_search_from_state();
     let items = host_recording_list(&search, RECORDING_LIST_LIMIT).unwrap_or_default();
     let Some(item) = items.iter().find(|i| i.recording_ref == recording_ref) else {
-        return ("—".into(), "—".into(), "—".into(), "—".into(), "—".into());
+        return ("-".into(), "-".into(), "-".into(), "-".into(), "-".into());
     };
     let owned = db::list_cameras().unwrap_or_default();
     let shared = shared_cameras();
@@ -7803,7 +7803,7 @@ fn recordings_search_from_state() -> RecordingSearch {
 }
 
 /// `true` when any of the date/plate/ADR search filters are active (the camera
-/// chip is surfaced separately) — drives the "Wyczyść" affordance visibility.
+/// chip is surfaced separately) - drives the "Wyczyść" affordance visibility.
 fn recordings_search_active() -> bool {
     with_state(|s| {
         !s.recordings_date_from.trim().is_empty()
@@ -8203,7 +8203,7 @@ fn camera_row_addr(c: &db::CameraRow) -> String {
         &c.rtsp_url
     };
     if addr.trim().is_empty() {
-        "\u{2014}".to_string()
+        "-".to_string()
     } else {
         redact_url_for_display(addr)
     }
@@ -8214,7 +8214,7 @@ fn camera_row_fps(c: &db::CameraRow) -> String {
     if c.fps > 0 {
         alloc::format!("{}", c.fps)
     } else {
-        "\u{2014}".to_string()
+        "-".to_string()
     }
 }
 
@@ -8255,12 +8255,12 @@ fn camera_status_cell(status: &str) -> Value {
 
 fn camera_table_row_value(c: &db::CameraRow) -> Value {
     let location = if c.location.trim().is_empty() {
-        "\u{2014}".to_string()
+        "-".to_string()
     } else {
         c.location.clone()
     };
     let detectors = if c.detectors.trim().is_empty() {
-        "\u{2014}".to_string()
+        "-".to_string()
     } else {
         c.detectors.clone()
     };
@@ -8389,7 +8389,7 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
 
     let mut options = vec![SelectOption {
         value: SelectValue::Text(String::new()),
-        label: lit("— bez flow (wbudowana analiza) —"),
+        label: lit("- bez flow (wbudowana analiza) -"),
         icon: None,
         disabled: false,
         group_id: None,
@@ -8412,7 +8412,7 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
             return card(
                 None,
                 vec![stack_v(vec![
-                    text_styled(&alloc::format!("Flow analizy — {}", name), "body_strong"),
+                    text_styled(&alloc::format!("Flow analizy - {}", name), "body_strong"),
                     alert(
                         &alloc::format!("Nie udało się pobrać listy flow: {}", abi_message(e)),
                         "critical",
@@ -8441,7 +8441,7 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
     card(
         None,
         vec![stack_v(vec![
-            text_styled(&alloc::format!("Flow analizy — {}", name), "body_strong"),
+            text_styled(&alloc::format!("Flow analizy - {}", name), "body_strong"),
             text("Wybrany flow uruchamia się na każdej detekcji z tej kamery."),
             selector,
             button("Zamknij", "camera-flow-cancel", "ghost"),
@@ -8450,7 +8450,7 @@ fn build_camera_flow_config(camera_id: &str, cameras: &[db::CameraRow]) -> Compo
 }
 
 // =============================================================================
-// CV pipeline UI — per-camera selector + pipeline manager / stage editor
+// CV pipeline UI - per-camera selector + pipeline manager / stage editor
 // =============================================================================
 
 /// Picker label for one pipeline (the seed default is marked inline).
@@ -8476,7 +8476,7 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
 
     let mut options = vec![SelectOption {
         value: SelectValue::Text(String::new()),
-        label: lit("— domyślny —"),
+        label: lit("- domyślny -"),
         icon: None,
         disabled: false,
         group_id: None,
@@ -8500,7 +8500,7 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
                 None,
                 vec![stack_v(vec![
                     text_styled(
-                        &alloc::format!("Pipeline analizy — {}", name),
+                        &alloc::format!("Pipeline analizy - {}", name),
                         "body_strong",
                     ),
                     alert(
@@ -8532,7 +8532,7 @@ fn build_camera_pipeline_config(camera_id: &str, cameras: &[db::CameraRow]) -> C
     )]));
 
     card(None, vec![stack_v(vec![
-        text_styled(&alloc::format!("Pipeline analizy — {}", name), "body_strong"),
+        text_styled(&alloc::format!("Pipeline analizy - {}", name), "body_strong"),
         text("Pipeline określa etapy analizy CV (detekcja, klasyfikacja, OCR) uruchamiane na obrazie z tej kamery."),
         selector,
         stack_h(vec![
@@ -8612,7 +8612,7 @@ fn plain_select_option(value: &str, label: &str) -> SelectOption {
 /// active) alias, plus the stage's current value when it is outside the grant
 /// list so an imported pipeline still shows its real alias instead of a blank.
 fn stage_model_options(current: &str, aliases: &[AvailableAlias]) -> Vec<SelectOption> {
-    let mut options = vec![plain_select_option("", "— wybierz model —")];
+    let mut options = vec![plain_select_option("", "- wybierz model -")];
     let mut seen_current = current.trim().is_empty();
     for a in aliases {
         if !a.is_usable() || !a.active {
@@ -8769,7 +8769,7 @@ fn build_pipeline_stage_card(
 
     card(
         Some(&alloc::format!(
-            "Etap {} — {}",
+            "Etap {} - {}",
             index + 1,
             if st.stage_id.trim().is_empty() {
                 "(bez ID)"
@@ -8859,7 +8859,7 @@ fn build_pipeline_manager() -> Component {
     let pending_remove = with_state(|s| s.cv_pipelines.pending_remove.clone());
     let mut children: Vec<Component> = Vec::new();
     if pipelines.is_empty() {
-        children.push(text("Brak pipeline'ów — utwórz pierwszy."));
+        children.push(text("Brak pipeline'ów - utwórz pierwszy."));
     }
     for p in &pipelines {
         let mut params = CborMap::default();
@@ -8957,7 +8957,7 @@ fn wiz_step_id(step: u8) -> String {
 
 /// Builds the per-step visibility / navigation patch pairs for `step`. Every
 /// step container and footer button reads one of these booleans through
-/// `with_visible`, so navigation is a pure `StatePatch` — no fragment rebuild.
+/// `with_visible`, so navigation is a pure `StatePatch` - no fragment rebuild.
 fn wizard_step_pairs(step: u8) -> Vec<(String, Value)> {
     let last = ADD_CAMERA_WIZARD_STEPS - 1;
     vec![
@@ -9138,7 +9138,7 @@ fn wizard_full_overlay() -> Vec<StateEntry> {
 fn build_add_camera_modal() -> Component {
     let step = with_state(|s| s.wizard_step);
     let title = alloc::format!(
-        "Dodaj kamerę \u{2014} krok {} z {}",
+        "Dodaj kamerę - krok {} z {}",
         step + 1,
         ADD_CAMERA_WIZARD_STEPS
     );
@@ -9214,7 +9214,7 @@ fn build_wizard_step_progress() -> Component {
 /// Builds the wizard navigation buttons for the `add_camera_footer` slot ONCE.
 /// All four buttons live in the DOM; Back/Next/Finish toggle visibility through
 /// store flags (`wiz_show_back/next/finish`) so navigation never rebuilds the
-/// footer. The Next label is intentionally generic — the step number lives in
+/// footer. The Next label is intentionally generic - the step number lives in
 /// the StepProgress, not the button text, so it needs no per-step patching.
 fn build_add_camera_footer() -> Component {
     let back = with_visible(
@@ -9230,7 +9230,7 @@ fn build_add_camera_footer() -> Component {
     stack_h(vec![back, cancel, next, finish])
 }
 
-/// Step 1 — source-type chooser as a store-bound `RadioCardGroup`. The pick is
+/// Step 1 - source-type chooser as a store-bound `RadioCardGroup`. The pick is
 /// written to `wiz_src` reactively (client highlight) and forwarded to the
 /// backend `wizard-source-select` action, which patches the per-type config
 /// visibility flags. No card is rebuilt on selection.
@@ -9308,7 +9308,7 @@ fn build_wizard_step_source_type() -> Component {
     ])
 }
 
-/// Step 2 — all five per-type config blocks present at once, each wrapped in a
+/// Step 2 - all five per-type config blocks present at once, each wrapped in a
 /// `with_visible` container bound to its `wiz_is_X` flag. Switching source type
 /// is a `StatePatch` that flips exactly one flag visible.
 fn build_wizard_step_config() -> Component {
@@ -9448,7 +9448,7 @@ fn build_config_rtsp() -> Component {
 }
 
 /// Blok konfiguracji MJPEG (HTTP). Adres strumienia multipart (np. Axis
-/// `/axis-cgi/mjpg/video.cgi`) + opcjonalne poświadczenia — host przekazuje je
+/// `/axis-cgi/mjpg/video.cgi`) + opcjonalne poświadczenia - host przekazuje je
 /// do souphttpsrc (`user-id`/`user-pw`), nie do URL-a.
 fn build_config_mjpeg() -> Component {
     let url_input = wizard_input(
@@ -9531,7 +9531,7 @@ fn build_config_file() -> Component {
     ])
 }
 
-/// Step 3 — connection probe. Spinner, success alert, error alert and idle
+/// Step 3 - connection probe. Spinner, success alert, error alert and idle
 /// empty-state all live in the DOM, toggled by `wiz_testing/test_ok/test_err/
 /// test_idle` flags; the result text is bound to `wiz_test_text`. Running the
 /// test is a `StatePatch`, never a rebuild. No fabricated preview frame.
@@ -9573,7 +9573,7 @@ fn build_wizard_step_test() -> Component {
     ])
 }
 
-/// Step 4 — camera metadata. All fields two-way bind their store keys; no preset
+/// Step 4 - camera metadata. All fields two-way bind their store keys; no preset
 /// values. The metadata name is pre-filled from a discovered camera on the
 /// step-2→3 transition via a `StatePatch`, not by rebuilding this fragment.
 fn build_wizard_step_metadata() -> Component {
@@ -9583,7 +9583,7 @@ fn build_wizard_step_metadata() -> Component {
         vec![
             SelectOption {
                 value: SelectValue::Text("A".into()),
-                label: lit("A — długa retencja"),
+                label: lit("A - długa retencja"),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9591,7 +9591,7 @@ fn build_wizard_step_metadata() -> Component {
             },
             SelectOption {
                 value: SelectValue::Text("B".into()),
-                label: lit("B — średnia retencja"),
+                label: lit("B - średnia retencja"),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9599,7 +9599,7 @@ fn build_wizard_step_metadata() -> Component {
             },
             SelectOption {
                 value: SelectValue::Text("C".into()),
-                label: lit("C — krótka retencja"),
+                label: lit("C - krótka retencja"),
                 icon: None,
                 disabled: false,
                 group_id: None,
@@ -9751,7 +9751,7 @@ fn build_alarms_content() -> Component {
         }
     };
 
-    // LEFT — status tabs (counts) + severity chips + the card feed.
+    // LEFT - status tabs (counts) + severity chips + the card feed.
     let total_count = db::count_alarms(false, "").unwrap_or(0);
     let closed_count = (total_count - open_count).max(0);
     let status_tabs = stack_h_gap(
@@ -9783,7 +9783,7 @@ fn build_alarms_content() -> Component {
     };
     let left = stack_v(vec![status_tabs, severity_chips, feed_body]);
 
-    // RIGHT — detail panel for the selected alarm (or a prompt to pick one).
+    // RIGHT - detail panel for the selected alarm (or a prompt to pick one).
     let detail = match selected_id
         .as_deref()
         .and_then(|id| db::get_alarm(id).ok().flatten())
@@ -9860,7 +9860,7 @@ fn build_alarm_feed_card(a: &db::AlarmRow, selected: bool) -> Component {
     } else if !a.camera_id.is_empty() {
         a.camera_id.clone()
     } else {
-        "—".into()
+        "-".into()
     };
     let sev_tone = alarm_severity_tone(&a.severity);
     let meta = stack_h_gap(
@@ -9962,7 +9962,7 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
         .collect();
     let timeline = stack_h_gap("xs", frames);
 
-    // Metadata table — straight from the persisted alarm row.
+    // Metadata table - straight from the persisted alarm row.
     let metadata = card(
         Some("Metadane"),
         vec![key_value(vec![
@@ -9975,7 +9975,7 @@ fn build_alarm_detail(a: &db::AlarmRow) -> Component {
         ])],
     );
 
-    // Decision workflow — buttons persist status + audit, note carries forward.
+    // Decision workflow - buttons persist status + audit, note carries forward.
     let mut confirm_p = CborMap::default();
     confirm_p
         .0
@@ -10028,7 +10028,7 @@ fn alarm_note_textarea() -> Component {
     let mut comp = Textarea {
         bind_path: StatePath::new(vec![PathSegment::Key("alarm_note".into())]),
         placeholder: Some(lit(
-            "np. dwie osoby, kłótnia w pobliżu wjazdu — wysłano patrol...",
+            "np. dwie osoby, kłótnia w pobliżu wjazdu - wysłano patrol...",
         )),
         label: Some(lit("Notatka operatora")),
         hint: None,
@@ -10074,7 +10074,7 @@ fn alarm_status_long(status: &str) -> &'static str {
 /// Decision summary for the metadata table: operator + time, or a dash.
 fn alarm_decision_note(a: &db::AlarmRow) -> String {
     if a.decided_at == 0 && a.decided_by.is_empty() {
-        return "—".into();
+        return "-".into();
     }
     let who = if a.decided_by.is_empty() {
         "operator".to_string()
@@ -10092,7 +10092,7 @@ fn short_id(id: &str) -> String {
 /// Unix ts → "YYYY-MM-DD HH:MM" (UTC), good enough for the detail metadata.
 fn format_alarm_datetime(ts: i64) -> String {
     if ts <= 0 {
-        return "—".into();
+        return "-".into();
     }
     let days = ts / 86_400;
     let (y, m, d) = civil_from_days(days);
@@ -10122,7 +10122,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 }
 
 // =============================================================================
-// Semantic event index — embeddings (llm_generate) + vector store (events ns)
+// Semantic event index - embeddings (llm_generate) + vector store (events ns)
 // =============================================================================
 
 /// Vector namespace declared in manifest.toml for semantic event search.
@@ -10131,7 +10131,7 @@ const EVENT_VECTOR_NS: &str = "events";
 /// jina-embeddings-v5-text-small model used by the embeddings-chunker addon.
 const EMBED_MODEL: &str = "jina-embeddings-v5-text-small";
 const EMBED_DIM: usize = 1024;
-/// Buffer for the llm_generate response — a 1024-dim f32 vector serialized as
+/// Buffer for the llm_generate response - a 1024-dim f32 vector serialized as
 /// JSON floats is well under this.
 const EMBED_RESP_BUF: usize = 262_144;
 
@@ -10238,7 +10238,7 @@ fn parse_embedding_response(resp: &str) -> Result<Vec<f32>, String> {
     Ok(out)
 }
 
-/// Base64(LE f32 bytes) — the wire encoding the vector host functions expect.
+/// Base64(LE f32 bytes) - the wire encoding the vector host functions expect.
 fn encode_vector_b64(vector: &[f32]) -> String {
     use base64::Engine;
     let mut raw = Vec::with_capacity(vector.len() * 4);
@@ -10322,7 +10322,7 @@ fn vector_store_available() -> bool {
 }
 
 // =============================================================================
-// Historical search (M6) — text+attribute REAL, image+plate honest placeholder
+// Historical search (M6) - text+attribute REAL, image+plate honest placeholder
 // =============================================================================
 
 /// Actor recorded in the audit log for search-query writes (D5 attribute search
@@ -10347,7 +10347,7 @@ const SEARCH_MODES: [(&str, &str, &str, &str); 4] = [
         "text",
         "Tekst (semantyczne)",
         "text",
-        "Embedding zdarzeń + vector store — opisz zdarzenie słowami",
+        "Embedding zdarzeń + vector store - opisz zdarzenie słowami",
     ),
     (
         "attribute",
@@ -10722,7 +10722,7 @@ fn build_search_filters(cameras: &[db::CameraRow]) -> Component {
             search_camera_select(cameras),
             heading(4, "Zakres czasu"),
             text_styled(
-                "Retencja klasy B = 14 dni — starsze klatki nie są indeksowane.",
+                "Retencja klasy B = 14 dni - starsze klatki nie są indeksowane.",
                 "caption",
             ),
             grid(
@@ -10741,7 +10741,7 @@ fn build_search_filters(cameras: &[db::CameraRow]) -> Component {
 fn build_search_query_form(mode: &str) -> Component {
     match mode {
         "attribute" => card(Some("Atrybuty zdarzenia"), vec![
-            text_styled("Strukturalne wyszukiwanie SQL po wadze, typie, kamerze i zakresie czasu — bez AI, zawsze dostępne.", "caption"),
+            text_styled("Strukturalne wyszukiwanie SQL po wadze, typie, kamerze i zakresie czasu - bez AI, zawsze dostępne.", "caption"),
             grid(2, vec![
                 search_attr_severity_select(),
                 search_query_input("Typ zdarzenia", "np. agresja, ADR, pojazd", mode, false),
@@ -10754,7 +10754,7 @@ fn build_search_query_form(mode: &str) -> Component {
         ]),
         "image" => card(Some("Podobieństwo do zdjęcia"), vec![
             text_styled("Upload obrazu referencyjnego → top-K najbardziej podobnych klatek.", "caption"),
-            empty_state("Przeciągnij zdjęcie lub kliknij, aby wybrać", Some("Wymaga pipeline'u wizyjnego (embedding klatek) — pole referencyjne."), Some("image")),
+            empty_state("Przeciągnij zdjęcie lub kliknij, aby wybrać", Some("Wymaga pipeline'u wizyjnego (embedding klatek) - pole referencyjne."), Some("image")),
             search_query_input("Opcjonalny opis referencji", "np. ta sama osoba co na zdjęciu z 14:32", mode, false),
         ]),
         "plate" => card(Some("Tablica rejestracyjna (ANPR)"), vec![
@@ -10767,7 +10767,7 @@ fn build_search_query_form(mode: &str) -> Component {
             ]),
         ]),
         _ => card(Some("Zapytanie semantyczne"), vec![
-            text_styled("Embedding zdarzenia (model embeddingów) + vector store — opisz zdarzenie słowami.", "caption"),
+            text_styled("Embedding zdarzenia (model embeddingów) + vector store - opisz zdarzenie słowami.", "caption"),
             search_query_input("Zapytanie semantyczne", "np. agresja przy wjeździe, nieczytelna tablica", mode, true),
             stack_h_gap("sm", vec![
                 chip_toned("embedding zdarzeń", "info"),
@@ -10781,7 +10781,7 @@ fn build_search_query_form(mode: &str) -> Component {
 /// Renders the results area from the last submit's outcome. Text-semantic and
 /// attribute modes produce REAL result cards; image/plate keep an honest
 /// placeholder (vision pipeline not wired); an unavailable embedding model gives
-/// an honest message — never fabricated hits.
+/// an honest message - never fabricated hits.
 fn build_search_results(outcome: &SearchOutcome, mode: &str) -> Component {
     match outcome {
         SearchOutcome::Empty => card(Some("Wyniki"), vec![empty_state(
@@ -10791,12 +10791,12 @@ fn build_search_results(outcome: &SearchOutcome, mode: &str) -> Component {
         )]),
         SearchOutcome::ModelUnavailable => card(Some("Wyniki"), vec![
             alert(
-                "Model embeddingów niedostępny — skonfiguruj go w Ustawieniach / deploy. Zapytanie zapisano w historii.",
+                "Model embeddingów niedostępny - skonfiguruj go w Ustawieniach / deploy. Zapytanie zapisano w historii.",
                 "warning",
             ),
             empty_state(
                 "Brak modelu embeddingów",
-                Some("Wyszukiwanie semantyczne wymaga wdrożonego modelu embeddingów (jina-embeddings-v5-text-small). Indeks wektorowy działa — uruchom model i ponów."),
+                Some("Wyszukiwanie semantyczne wymaga wdrożonego modelu embeddingów (jina-embeddings-v5-text-small). Indeks wektorowy działa - uruchom model i ponów."),
                 Some("search"),
             ),
         ]),
@@ -10891,7 +10891,7 @@ fn build_search_rodo_note() -> Component {
     card(None, vec![
         chip_toned_icon("Uwaga RODO", "warning", "alert"),
         text_styled(
-            "Każde wyszukanie po atrybutach osób (D5) jest zapisywane w audit log (operator, zapytanie, czas). Wyszukiwanie po twarzy (D4) wymaga aktywnego LegalGrant — zakładka Re-ID.",
+            "Każde wyszukanie po atrybutach osób (D5) jest zapisywane w audit log (operator, zapytanie, czas). Wyszukiwanie po twarzy (D4) wymaga aktywnego LegalGrant - zakładka Re-ID.",
             "caption",
         ),
     ])
@@ -11176,7 +11176,7 @@ fn parse_search_time(s: &str) -> i64 {
 }
 
 /// Days since the unix epoch for a civil (proleptic Gregorian) date. Howard
-/// Hinnant's algorithm — exact, no leap-year edge cases.
+/// Hinnant's algorithm - exact, no leap-year edge cases.
 fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = if y >= 0 { y } else { y - 399 } / 400;
@@ -11258,7 +11258,7 @@ fn handle_search_reindex() -> JsonValue {
     if !embedding_model_available() {
         with_state(|s| {
             s.error_message = Some(
-            "Model embeddingów niedostępny — skonfiguruj go w Ustawieniach / deploy. Indeksowanie pominięte.".into()
+            "Model embeddingów niedostępny - skonfiguruj go w Ustawieniach / deploy. Indeksowanie pominięte.".into()
         )
         });
         render_panel("search");
@@ -11374,7 +11374,7 @@ fn risk_badge(risk_class: &str) -> Component {
         _ => "info",
     };
     let label = if risk_class.is_empty() {
-        "—"
+        "-"
     } else {
         risk_class
     };
@@ -11412,9 +11412,9 @@ fn profile_flow_options() -> Vec<SelectOption> {
 
 fn profile_risk_options() -> Vec<SelectOption> {
     [
-        ("A", "A — bezosobowe / długa retencja"),
-        ("B", "B — średnie ryzyko"),
-        ("C", "C — wrażliwe / krótka retencja"),
+        ("A", "A - bezosobowe / długa retencja"),
+        ("B", "B - średnie ryzyko"),
+        ("C", "C - wrażliwe / krótka retencja"),
     ]
     .iter()
     .map(|(v, l)| SelectOption {
@@ -11490,18 +11490,18 @@ fn profile_risk_cell(risk: &str) -> Value {
         "A" => chip_cell("A", "ok"),
         "B" => chip_cell("B", "warn"),
         "C" => chip_cell("C", "err"),
-        other => chip_cell(if other.is_empty() { "—" } else { other }, "info"),
+        other => chip_cell(if other.is_empty() { "-" } else { other }, "info"),
     }
 }
 
 fn profile_table_row_value(p: &db::ProfileRow, camera_count: usize) -> Value {
     let flow = if p.flow_id.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         p.flow_id.clone()
     };
     let schedule = if p.schedule.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         p.schedule.clone()
     };
@@ -11626,10 +11626,10 @@ fn build_profile_builder(cameras: &[db::CameraRow]) -> Component {
     let left = card(Some("Flow przypisany do profilu"), vec![
         text("Lista Flow filtrowana do tych, które używają capabilities TentaVision (vision.detect, vision.ocr, video.recording)."),
         profile_select("Flow", profile_flow_options(), "profile_flow_id"),
-        heading(4, "Quick params — overrides do Flow inputs"),
+        heading(4, "Quick params - overrides do Flow inputs"),
         profile_slider("FPS sampling kamery", "profile_fps", 1.0, 15.0, 1.0),
         profile_slider("Min. próg detekcji", "profile_min_conf", 0.0, 1.0, 0.05),
-        text("Quick params zapisują się jako overrides do inputs Flow. Aby zmienić strukturę grafu — otwórz w FlowBuilder."),
+        text("Quick params zapisują się jako overrides do inputs Flow. Aby zmienić strukturę grafu - otwórz w FlowBuilder."),
     ]);
 
     // RIGHT: profile config + camera assignment.
@@ -11805,7 +11805,7 @@ fn profile_builder_overlay() -> Vec<StateEntry> {
 }
 
 // =============================================================================
-// Re-ID (D4) — hard legal gate
+// Re-ID (D4) - hard legal gate
 //
 // Person re-identification is high-risk AI under the EU AI Act (Annex III) and
 // real-time use in public spaces is prohibited (Art. 5) outside narrow law-
@@ -11828,7 +11828,7 @@ struct GateCondition {
     advance_action: &'static str,
     advance_label: &'static str,
     /// When false, an unsatisfied flag renders as "blocked" (red) rather than
-    /// "pending" (amber) — used to mirror the mockup's hard-blocked rows.
+    /// "pending" (amber) - used to mirror the mockup's hard-blocked rows.
     soft_pending: bool,
 }
 
@@ -11836,13 +11836,13 @@ const REID_CONDITIONS: &[GateCondition] = &[
     GateCondition {
         key: "reid_dpia_done", required: true,
         label: "DPIA wypełniona i podpisana przez DPO",
-        desc: "DPIA wymagana RODO art. 35 — ocena skutków dla ochrony danych musi być zatwierdzona przez Inspektora Ochrony Danych.",
+        desc: "DPIA wymagana RODO art. 35 - ocena skutków dla ochrony danych musi być zatwierdzona przez Inspektora Ochrony Danych.",
         advance_action: "reid-flag-set", advance_label: "Oznacz DPIA jako zatwierdzone",
         soft_pending: true,
     },
     GateCondition {
         key: "reid_fria_done", required: true,
-        label: "FRIA (Fundamental Rights Impact Assessment) — AI Act art. 27",
+        label: "FRIA (Fundamental Rights Impact Assessment) - AI Act art. 27",
         desc: "Ocena wpływu na prawa podstawowe wymagana dla systemów high-risk w sektorze publicznym.",
         advance_action: "reid-flag-set", advance_label: "Oznacz FRIA jako ukończoną",
         soft_pending: true,
@@ -11957,7 +11957,7 @@ fn build_reid_content() -> Component {
     };
 
     // Query button: enabled only when the gate is open. When enabled it does NOT
-    // run a search — there is no Re-ID inference engine — it surfaces an honest
+    // run a search - there is no Re-ID inference engine - it surfaces an honest
     // "requires runtime" notice.
     let query_btn = {
         let mut c = ButtonComp {
@@ -12031,7 +12031,7 @@ fn build_reid_content() -> Component {
     let mut checklist: Vec<Component> = REID_CONDITIONS.iter().map(reid_check_row).collect();
     let gate_summary = if open {
         alert(
-            "Wszystkie warunki spełnione — runtime Re-ID jest odblokowany.",
+            "Wszystkie warunki spełnione - runtime Re-ID jest odblokowany.",
             "success",
         )
     } else {
@@ -12065,7 +12065,7 @@ fn build_reid_content() -> Component {
     // Legal-reference box.
     let legal = card(Some("Podstawa prawna referencyjna"), vec![
         text_colored(
-            "EU AI Act 2024/1689 art. 5(1)(h) — zakaz real-time remote biometric ID w przestrzeniach publicznych dla ścigania, poza wyjątkami (poszukiwanie ofiar/zaginionych, zapobieżenie istotnemu zagrożeniu, ściganie sprawców poważnych przestępstw z autoryzacją organu sądowego). RODO art. 9 — przetwarzanie danych biometrycznych. EDPB Guidelines 3/2019 — wideo i biometria.",
+            "EU AI Act 2024/1689 art. 5(1)(h) - zakaz real-time remote biometric ID w przestrzeniach publicznych dla ścigania, poza wyjątkami (poszukiwanie ofiar/zaginionych, zapobieżenie istotnemu zagrożeniu, ściganie sprawców poważnych przestępstw z autoryzacją organu sądowego). RODO art. 9 - przetwarzanie danych biometrycznych. EDPB Guidelines 3/2019 - wideo i biometria.",
             "caption", "muted",
         ),
     ]);
@@ -12167,12 +12167,12 @@ fn handle_reid_legalgrant_request() -> JsonValue {
 }
 
 /// The query button is enabled only when the gate is open, but there is no Re-ID
-/// inference engine — this is an honest placeholder, not a faked search.
+/// inference engine - this is an honest placeholder, not a faked search.
 fn handle_reid_query() -> JsonValue {
     if !reid_gate_open() {
         with_state(|s| {
             s.clear_messages();
-            s.error_message = Some("Gate zablokowany — runtime odrzuca zapytanie.".into());
+            s.error_message = Some("Gate zablokowany - runtime odrzuca zapytanie.".into());
         });
         render_panel("reid");
         return json!({"ok":false});
@@ -12449,11 +12449,11 @@ fn model_runtime_options() -> Vec<SelectOption> {
 
 fn model_status_options() -> Vec<SelectOption> {
     [
-        ("active", "active — w użyciu"),
-        ("loaded", "loaded — w VRAM"),
-        ("loading", "loading — ładowanie"),
-        ("idle", "idle — bezczynny"),
-        ("error", "error — błąd"),
+        ("active", "active - w użyciu"),
+        ("loaded", "loaded - w VRAM"),
+        ("loading", "loading - ładowanie"),
+        ("idle", "idle - bezczynny"),
+        ("error", "error - błąd"),
     ]
     .iter()
     .map(|(v, l)| SelectOption {
@@ -12480,12 +12480,12 @@ fn model_status_cell(status: &str) -> Value {
 
 fn model_table_row_value(m: &db::ModelRow) -> Value {
     let runtime = if m.runtime.trim().is_empty() {
-        "\u{2014}".to_string()
+        "-".to_string()
     } else {
         m.runtime.clone()
     };
     let version = if m.version.trim().is_empty() {
-        "\u{2014}".to_string()
+        "-".to_string()
     } else {
         m.version.clone()
     };
@@ -12672,7 +12672,7 @@ fn parse_schedule(json: Option<&str>) -> Vec<Vec<String>> {
 fn zone_camera_selector(cameras: &[db::CameraRow], selected: Option<&str>) -> Component {
     let mut options: Vec<SelectOption> = vec![SelectOption {
         value: SelectValue::Text(String::new()),
-        label: lit("— wybierz kamerę —"),
+        label: lit("- wybierz kamerę -"),
         icon: None,
         disabled: false,
         group_id: None,
@@ -12740,7 +12740,7 @@ fn build_zones_content() -> Component {
     let zones = db::list_zones(&camera.id).unwrap_or_default();
 
     // --- Camera view + zone management (left/right grid, like the mockup) ---
-    // A static frame placeholder (no live VideoStream) — the live detection
+    // A static frame placeholder (no live VideoStream) - the live detection
     // socket belongs to the Live view tab; here we only configure zone geometry.
     let zone_summary = if zones.is_empty() {
         "Brak zdefiniowanych stref".to_string()
@@ -12771,10 +12771,10 @@ fn build_zones_content() -> Component {
         },
     )]));
     let detection_hint = if core_zone_count == 0 {
-        "Brak stref detekcji — analizowany jest CAŁY kadr. Narysuj wielokąt, aby ograniczyć detekcję.".to_string()
+        "Brak stref detekcji - analizowany jest CAŁY kadr. Narysuj wielokąt, aby ograniczyć detekcję.".to_string()
     } else {
         alloc::format!(
-            "{} stref(y) detekcji — pojazdy poza nimi są pomijane przez silnik analityki.",
+            "{} stref(y) detekcji - pojazdy poza nimi są pomijane przez silnik analityki.",
             core_zone_count
         )
     };
@@ -12878,7 +12878,7 @@ fn build_zones_table() -> Component {
 
 /// Add-zone form: name, kind (include/exclude/line) and the polygon coordinates
 /// as a JSON list of `[x, y]` points in 0–100 frame percentages. No fake drawing
-/// canvas — the coordinates are the real persisted geometry.
+/// canvas - the coordinates are the real persisted geometry.
 fn build_zone_form() -> Component {
     let fields = card(Some("Nowa strefa"), vec![
         zone_input("Nazwa", "np. Peron główny", "zone_name"),
@@ -12895,9 +12895,9 @@ fn build_zone_form() -> Component {
 
 fn zone_kind_options() -> Vec<SelectOption> {
     [
-        ("include", "include — obszar detekcji"),
-        ("exclude", "exclude — obszar ignorowany"),
-        ("line", "line — linia przekroczenia"),
+        ("include", "include - obszar detekcji"),
+        ("exclude", "exclude - obszar ignorowany"),
+        ("line", "line - linia przekroczenia"),
     ]
     .iter()
     .map(|(v, l)| SelectOption {
@@ -12993,7 +12993,7 @@ fn build_schedule_card(camera_id: &str) -> Component {
             let (label, tone) = match code {
                 "day" => ("dzień", "info"),
                 "night" => ("noc", "err"),
-                _ => ("—", "muted"),
+                _ => ("-", "muted"),
             };
             let mut params = CborMap::default();
             params
@@ -13075,7 +13075,7 @@ fn rule_table_row_value(r: &db::ZoneRow) -> Value {
         (
             Value::Text("expr".into()),
             Value::Text(if expr.is_empty() {
-                "\u{2014}".into()
+                "-".into()
             } else {
                 expr
             }),
@@ -13083,7 +13083,7 @@ fn rule_table_row_value(r: &db::ZoneRow) -> Value {
         (
             Value::Text("action".into()),
             Value::Text(if action.is_empty() {
-                "\u{2014}".into()
+                "-".into()
             } else {
                 action
             }),
@@ -13230,7 +13230,7 @@ fn handle_zone_field_change(params: &JsonValue) -> JsonValue {
 /// `[x, y]` numeric pairs; line needs ≥2, include/exclude need ≥3), persists it
 /// and writes a `zone_change` audit entry.
 /// Persists the polygons drawn in the ZoneEditor straight into core
-/// (`cameras.zones_json`) — the single set the vision engine gates detections on.
+/// (`cameras.zones_json`) - the single set the vision engine gates detections on.
 /// The host re-validates the JSON, so a malformed payload cannot silently switch
 /// the camera back to whole-frame analysis.
 fn handle_zone_editor_commit(params: &JsonValue) -> JsonValue {
@@ -13269,7 +13269,7 @@ fn handle_zone_editor_commit(params: &JsonValue) -> JsonValue {
             with_state(|s| {
                 s.clear_messages();
                 s.success_message = Some(if count == 0 {
-                    "Strefy wyczyszczone — analizowany jest cały kadr.".into()
+                    "Strefy wyczyszczone - analizowany jest cały kadr.".into()
                 } else {
                     alloc::format!("Zapisano {} stref(y) detekcji.", count)
                 });
@@ -13636,7 +13636,7 @@ fn build_audit_content() -> Component {
     ));
     let retention_section = card(None, retention_children);
 
-    // Hash-chain log — real rows, newest first, with optional substring filter.
+    // Hash-chain log - real rows, newest first, with optional substring filter.
     let entries = db::list_audit(200, &query, "", 0, 0).unwrap_or_default();
     let log_body = if entries.is_empty() {
         empty_state(
@@ -13662,12 +13662,12 @@ fn build_audit_content() -> Component {
     ])];
     log_children.push(log_body);
     log_children.push(text_styled(
-        "Każdy wpis łączy się hashem (FNV-1a) z poprzednim — append-only, edycja wiersza zrywa łańcuch.",
+        "Każdy wpis łączy się hashem (FNV-1a) z poprzednim - append-only, edycja wiersza zrywa łańcuch.",
         "caption",
     ));
     let log_section = card(None, log_children);
 
-    // Document generator (placeholders — render per mockup, no backend yet).
+    // Document generator (placeholders - render per mockup, no backend yet).
     let doc_section = card(
         None,
         vec![
@@ -13678,13 +13678,13 @@ fn build_audit_content() -> Component {
                     build_doc_card(
                         "DPIA",
                         "Data Protection Impact Assessment",
-                        "Szablon RODO art. 35 — deployment, detektory, retencja.",
+                        "Szablon RODO art. 35 - deployment, detektory, retencja.",
                         "dpia",
                     ),
                     build_doc_card(
                         "FRIA",
                         "Fundamental Rights Impact Assessment",
-                        "Szablon AI Act art. 27 — wymagany dla klasy C (high-risk).",
+                        "Szablon AI Act art. 27 - wymagany dla klasy C (high-risk).",
                         "fria",
                     ),
                     build_doc_card(
@@ -13845,7 +13845,7 @@ fn build_audit_row(e: &db::AuditRow, expanded: bool) -> Component {
         children.push(text_styled("Przed:", "overline"));
         children.push(text_styled(
             if e.before.is_empty() {
-                "—"
+                "-"
             } else {
                 &e.before
             },
@@ -13853,7 +13853,7 @@ fn build_audit_row(e: &db::AuditRow, expanded: bool) -> Component {
         ));
         children.push(text_styled("Po:", "overline"));
         children.push(text_styled(
-            if e.after.is_empty() { "—" } else { &e.after },
+            if e.after.is_empty() { "-" } else { &e.after },
             "code",
         ));
     }
@@ -13894,7 +13894,7 @@ fn audit_action_tone(action: &str) -> &'static str {
 /// like a generated id, otherwise the raw target.
 fn audit_target_label(e: &db::AuditRow) -> String {
     if e.target.is_empty() {
-        "—".into()
+        "-".into()
     } else if e.target.contains('-') {
         alloc::format!("cel: {}", short_id(&e.target))
     } else {
@@ -14050,7 +14050,7 @@ fn evidence_status_cell(signed_by: &str) -> Value {
 fn evidence_table_row_value(e: &db::EvidenceRow) -> Value {
     let incident = if e.alarm_message.trim().is_empty() {
         if e.alarm_id.trim().is_empty() {
-            "—".to_string()
+            "-".to_string()
         } else {
             short_id(&e.alarm_id)
         }
@@ -14058,12 +14058,12 @@ fn evidence_table_row_value(e: &db::EvidenceRow) -> Value {
         e.alarm_message.clone()
     };
     let camera = if e.camera_name.trim().is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         e.camera_name.clone()
     };
     let recipient = if e.signed_by.trim().is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         e.signed_by.clone()
     };
@@ -14103,7 +14103,7 @@ fn evidence_table_column(id: &str, header: &str, render: ColumnRender) -> TableC
     }
 }
 
-/// The evidence package Table — real rows seeded via PENDING_EVIDENCE_ROWS, with
+/// The evidence package Table - real rows seeded via PENDING_EVIDENCE_ROWS, with
 /// per-row Pobierz/Weryfikuj/Usuń actions wired to the dispatch handlers.
 fn build_evidence_table() -> Component {
     let columns = vec![
@@ -14141,7 +14141,7 @@ fn build_evidence_table() -> Component {
     .expect("Table")
 }
 
-/// The authorized-recipients Table — rows seeded via PENDING_RECIPIENT_ROWS,
+/// The authorized-recipients Table - rows seeded via PENDING_RECIPIENT_ROWS,
 /// with a per-row Usuń action keyed by recipient name.
 fn build_recipients_table() -> Component {
     let columns = vec![
@@ -14177,7 +14177,7 @@ fn build_recipients_table() -> Component {
 /// Maps a recipient to the bound recipients-Table row map.
 fn recipient_table_row_value(r: &EvidenceRecipient) -> Value {
     let key = if r.key.trim().is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         r.key.clone()
     };
@@ -14233,11 +14233,11 @@ fn build_evidence_package_form(
     alarms: &[db::AlarmRow],
     recipients: &[EvidenceRecipient],
 ) -> Component {
-    // Alarm options from the real alarm center — empty option first so the
+    // Alarm options from the real alarm center - empty option first so the
     // operator must consciously pick a source incident.
     let mut alarm_opts: Vec<SelectOption> = vec![SelectOption {
         value: SelectValue::Text("".into()),
-        label: lit("— wybierz alarm źródłowy —"),
+        label: lit("- wybierz alarm źródłowy -"),
         icon: None,
         disabled: false,
         group_id: None,
@@ -14266,7 +14266,7 @@ fn build_evidence_package_form(
 
     let mut recipient_opts: Vec<SelectOption> = vec![SelectOption {
         value: SelectValue::Text("".into()),
-        label: lit("— odbiorca (opcjonalnie) —"),
+        label: lit("- odbiorca (opcjonalnie) -"),
         icon: None,
         disabled: false,
         group_id: None,
@@ -14289,7 +14289,7 @@ fn build_evidence_package_form(
     ];
     if alarms.is_empty() {
         fields_children.push(text_styled(
-            "Brak alarmów źródłowych — wygeneruj alarm w Centrum alarmów, aby utworzyć paczkę.",
+            "Brak alarmów źródłowych - wygeneruj alarm w Centrum alarmów, aby utworzyć paczkę.",
             "caption",
         ));
     }
@@ -14341,7 +14341,7 @@ fn build_evidence_remove_confirm(evidence_id: &str, packages: &[db::EvidenceRow]
     let cancel_btn = button("Anuluj", "evidence-remove-cancel", "ghost");
     card(None, vec![stack_v(vec![
         text_styled(&alloc::format!("Usunąć paczkę dowodową \"{}\"?", label), "body_strong"),
-        text("Usuwa wyłącznie rekord metadanych — nie ma podpisanego artefaktu kryptograficznego do skasowania."),
+        text("Usuwa wyłącznie rekord metadanych - nie ma podpisanego artefaktu kryptograficznego do skasowania."),
         stack_h(vec![confirm_btn, cancel_btn]),
     ])])
 }
@@ -14369,7 +14369,7 @@ fn build_evidence_content() -> Component {
     ]);
     children.push(toolbar);
 
-    // Trust-chain header strip (placeholders per mockup — honest about the
+    // Trust-chain header strip (placeholders per mockup - honest about the
     // absence of a real HSM/TSA backend).
     children.push(card(None, vec![
         stack_h(vec![
@@ -14378,7 +14378,7 @@ fn build_evidence_content() -> Component {
         ]),
         text_styled(
             "Rekordy metadanych (kto/co/kiedy/odbiorca) są realne i trwałe. Podpis HSM (ed25519), \
-             znacznik czasu TSA (RFC 3161) i eksport plikowy wymagają skonfigurowanego modułu — brak backendu.",
+             znacznik czasu TSA (RFC 3161) i eksport plikowy wymagają skonfigurowanego modułu - brak backendu.",
             "caption",
         ),
     ]));
@@ -14452,7 +14452,7 @@ fn build_evidence_content() -> Component {
     if packages.is_empty() {
         packages_children.push(empty_state(
             "Brak paczek dowodowych",
-            Some("Utwórz pakiet dowodowy z alarmu źródłowego — rekord metadanych zostanie trwale zapisany."),
+            Some("Utwórz pakiet dowodowy z alarmu źródłowego - rekord metadanych zostanie trwale zapisany."),
             Some("package"),
         ));
     } else {
@@ -14543,7 +14543,7 @@ fn handle_evidence_create() -> JsonValue {
         render_panel("evidence");
         return json!({"ok":false,"error":"no alarm"});
     }
-    // The alarm must exist — never create evidence for a phantom incident.
+    // The alarm must exist - never create evidence for a phantom incident.
     match db::get_alarm(&alarm_id) {
         Ok(Some(_)) => {}
         Ok(None) => {
@@ -14769,7 +14769,7 @@ fn handle_evidence_recipient_remove(params: &JsonValue) -> JsonValue {
     }
 }
 
-/// The kind of a settings field — drives both the rendered control and how the
+/// The kind of a settings field - drives both the rendered control and how the
 /// stored "1"/"0" or free-text value is decoded back into the bound store key.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SettingKind {
@@ -14843,8 +14843,8 @@ const ANCHORING_MODES: &[(&str, &str)] = &[
 
 const LEGAL_PROFILES: &[(&str, &str)] = &[
     ("commercial_private", "Komercja prywatna (D4 zablokowany)"),
-    ("public_transport", "Transport publiczny — operator"),
-    ("airport_station", "Lotnisko / dworzec — operator"),
+    ("public_transport", "Transport publiczny - operator"),
+    ("airport_station", "Lotnisko / dworzec - operator"),
     (
         "authorized_services",
         "Służby uprawnione (wymaga manifestu)",
@@ -15271,7 +15271,7 @@ fn build_settings_content() -> Component {
         ],
     );
 
-    // Legal/AI-Act profile — distinct card with a guardrail note.
+    // Legal/AI-Act profile - distinct card with a guardrail note.
     let mut legal_children = vec![heading(3, "Profil prawny i AI Act")];
     for f in LEGAL_FIELDS {
         legal_children.push(settings_control(f));
@@ -15321,7 +15321,7 @@ const ONBOARDING_ROLES: &[(&str, &str, &str, &str)] = &[
     (
         "custom",
         "Custom / inne",
-        "Konfiguracja własna — wszystkie detektory dostępne wg profilu prawnego.",
+        "Konfiguracja własna - wszystkie detektory dostępne wg profilu prawnego.",
         "settings",
     ),
 ];
@@ -15351,7 +15351,7 @@ fn onboarding_role_label(key: &str) -> &str {
         .iter()
         .find(|(k, ..)| *k == key)
         .map(|(_, t, ..)| *t)
-        .unwrap_or("—")
+        .unwrap_or("-")
 }
 
 /// Looks up the display title for a stored legal-profile key (shared catalog).
@@ -15360,7 +15360,7 @@ fn legal_profile_label(key: &str) -> &str {
         .iter()
         .find(|(k, _)| *k == key)
         .map(|(_, l)| *l)
-        .unwrap_or("—")
+        .unwrap_or("-")
 }
 
 /// Looks up the display title for a stored preset key.
@@ -15369,7 +15369,7 @@ fn onboarding_preset_label(key: &str) -> &str {
         .iter()
         .find(|(k, ..)| *k == key)
         .map(|(_, t, ..)| *t)
-        .unwrap_or("—")
+        .unwrap_or("-")
 }
 
 /// True once the wizard has been finished (settings key `onboarding_completed`=1).
@@ -15560,10 +15560,10 @@ fn step_status(step: u8, idx: u8) -> &'static str {
     }
 }
 
-/// Step 1 — deployment role selection.
+/// Step 1 - deployment role selection.
 fn build_onboarding_step_role(selected: Option<&str>) -> Component {
     let mut children = vec![
-        heading(3, "Krok 1 — Rola wdrożenia"),
+        heading(3, "Krok 1 - Rola wdrożenia"),
         text_styled("Rola dobiera domyślne strefy, presety detektorów i sugerowany profil prawny. Możesz zmienić każdy element później.", "caption"),
     ];
     let mut options = Vec::new();
@@ -15584,10 +15584,10 @@ fn build_onboarding_step_role(selected: Option<&str>) -> Component {
     card(None, children)
 }
 
-/// Step 2 — legal/AI-Act profile selection (shared `legal_profile` key).
+/// Step 2 - legal/AI-Act profile selection (shared `legal_profile` key).
 fn build_onboarding_step_legal(selected: Option<&str>) -> Component {
     let mut children = vec![
-        heading(3, "Krok 2 — Profil prawny (RODO / AI Act)"),
+        heading(3, "Krok 2 - Profil prawny (RODO / AI Act)"),
         text_styled("Profil determinuje dostępność detektorów klasy C (twarz, re-ID), domyślne retencje i wymagane dokumenty (DPIA, FRIA). Runtime egzekwuje gate na podstawie tego wyboru. Zapisywany pod tym samym kluczem co Ustawienia.", "caption"),
     ];
     let mut options = Vec::new();
@@ -15619,11 +15619,11 @@ fn legal_profile_desc(key: &str) -> &'static str {
     }
 }
 
-/// Step 3 — first camera. Inputs commit to backend state; insert happens on finish.
+/// Step 3 - first camera. Inputs commit to backend state; insert happens on finish.
 fn build_onboarding_step_camera() -> Component {
     card(None, vec![
-        heading(3, "Krok 3 — Pierwsza kamera"),
-        text_styled("Dodaj pierwsze źródło wideo. Po zakończeniu kreatora utworzymy realny wpis kamery — pojawi się na zakładce Kamery.", "caption"),
+        heading(3, "Krok 3 - Pierwsza kamera"),
+        text_styled("Dodaj pierwsze źródło wideo. Po zakończeniu kreatora utworzymy realny wpis kamery - pojawi się na zakładce Kamery.", "caption"),
         onboarding_input("Nazwa kamery", "np. Brama główna", "camera_name"),
         onboarding_input("Adres RTSP", "rtsp://192.168.1.10:554/stream", "camera_url"),
         stack_h(vec![
@@ -15633,10 +15633,10 @@ fn build_onboarding_step_camera() -> Component {
     ])
 }
 
-/// Step 4 — detector presets + finish.
+/// Step 4 - detector presets + finish.
 fn build_onboarding_step_presets(selected: Option<&str>) -> Component {
     let mut children = vec![
-        heading(3, "Krok 4 — Presety detektorów"),
+        heading(3, "Krok 4 - Presety detektorów"),
         text_styled("Wybierz zestaw startowy detektorów. Dostępność klas zależy od wybranego profilu prawnego.", "caption"),
     ];
     let mut options = Vec::new();
@@ -15677,7 +15677,7 @@ fn build_onboarding_summary(messages: Component) -> Component {
         .flatten()
         .unwrap_or_default();
     let when = if at.trim().is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         format_alarm_datetime(at.trim().parse::<i64>().unwrap_or(0))
     };
@@ -15699,7 +15699,7 @@ fn build_onboarding_summary(messages: Component) -> Component {
     ]);
 
     let restart = card(None, vec![
-        text_styled("Możesz uruchomić kreator ponownie. Nie usuwa to istniejących kamer ani ustawień — pozwala przejść konfigurację od nowa.", "caption"),
+        text_styled("Możesz uruchomić kreator ponownie. Nie usuwa to istniejących kamer ani ustawień - pozwala przejść konfigurację od nowa.", "caption"),
         button("Uruchom ponownie", "onboarding-restart", "ghost"),
     ]);
 
@@ -15824,7 +15824,7 @@ fn handle_onboarding_finish() -> JsonValue {
         }
     }
 
-    // Real first-camera row — same path as the cameras wizard, so it appears on
+    // Real first-camera row - same path as the cameras wizard, so it appears on
     // the Cameras tab and survives reopen / restart.
     let new_cam = db::NewCamera {
         name: cam_name.clone(),
@@ -15882,7 +15882,7 @@ fn handle_onboarding_finish() -> JsonValue {
 }
 
 /// Clears the completed flag and restarts the wizard from step 0. Leaves existing
-/// cameras and settings intact — only re-opens the configuration flow.
+/// cameras and settings intact - only re-opens the configuration flow.
 fn handle_onboarding_restart() -> JsonValue {
     if let Err(e) = db::set_setting(KEY_ONBOARDING_COMPLETED, "0") {
         with_state(|s| s.error_message = Some(alloc::format!("Błąd: {}", abi_message(e))));
@@ -15904,7 +15904,7 @@ const BINDING_ACTOR: &str = "administrator";
 /// model/alias backs each capability. `method` is the capability the slot needs;
 /// the per-slot Select only lists available aliases whose declared methods
 /// include it (real type-filtering). `canonical_alias` is the addon-owned alias
-/// id that maps to this slot — used as the default suggestion and to label the
+/// id that maps to this slot - used as the default suggestion and to label the
 /// slot. `gated` marks slots that require a LegalGrant at call time.
 struct SlotDef {
     id: &'static str,
@@ -16016,11 +16016,11 @@ fn build_bindings_content() -> Component {
 
     let mut children = vec![messages, header];
 
-    // 1. Built-in storage API status — REAL capability probes.
+    // 1. Built-in storage API status - REAL capability probes.
     children.push(build_storage_status_card());
 
     // 2. Discovery: every alias the addon may consume, with grant chips. Real
-    //    data from alias_list_available — never a hardcoded list.
+    //    data from alias_list_available - never a hardcoded list.
     children.push(build_available_aliases_card(&available));
 
     // 3. Per-slot assignment: pick which granted model backs each function,
@@ -16057,15 +16057,15 @@ fn build_available_aliases_card(available: &[AvailableAlias]) -> Component {
 /// One discovery row: alias id + methods + resolved target + grant-status chip.
 fn build_available_alias_row(a: &AvailableAlias) -> Component {
     let methods = if a.methods.is_empty() {
-        "—".to_string()
+        "-".to_string()
     } else {
         a.methods.join(" · ")
     };
     let target = a
         .target_model
         .clone()
-        .unwrap_or_else(|| "— nie ustawiony —".to_string());
-    let visibility = a.visibility.clone().unwrap_or_else(|| "—".to_string());
+        .unwrap_or_else(|| "- nie ustawiony -".to_string());
+    let visibility = a.visibility.clone().unwrap_or_else(|| "-".to_string());
     let name_block = stack_v_gap(
         "xxs",
         vec![
@@ -16204,7 +16204,7 @@ fn build_slot_select(slot: &SlotDef, opts: &[&AvailableAlias], assigned: &str) -
 }
 
 /// Built-in storage API status panel. Every status is a REAL probe of the addon's
-/// own capabilities — never a hard-coded "ok".
+/// own capabilities - never a hard-coded "ok".
 fn build_storage_status_card() -> Component {
     // SQL: round-trip a trivial query through the host SQL bridge.
     let (sql_label, sql_tone, sql_sub) = match db::query("SELECT 1", &[]) {
@@ -16280,7 +16280,7 @@ fn build_storage_status_card() -> Component {
     card(
         None,
         vec![
-            heading(3, "Storage — wbudowane API TentaFlow"),
+            heading(3, "Storage - wbudowane API TentaFlow"),
             grid(
                 3,
                 vec![
@@ -16316,7 +16316,7 @@ fn bindings_overlay() -> Vec<StateEntry> {
     SLOTS
         .iter()
         .filter_map(|slot| {
-            // Only seed a slot that actually has usable options — otherwise the
+            // Only seed a slot that actually has usable options - otherwise the
             // Select is not rendered and the entry would be dead.
             let opts = slot_options(slot.method, &available);
             if opts.is_empty() {
@@ -16334,7 +16334,7 @@ fn bindings_overlay() -> Vec<StateEntry> {
 /// audit log. The assignment CHOICE persists regardless of whether a backing
 /// service is currently running (that is the real, durable part of a binding).
 /// The picked alias is validated against the slot's REAL usable options from the
-/// grant system — you cannot assign an alias you were not granted or whose
+/// grant system - you cannot assign an alias you were not granted or whose
 /// methods do not match the slot.
 fn handle_binding_target_change(params: &JsonValue) -> JsonValue {
     let slot_id = params

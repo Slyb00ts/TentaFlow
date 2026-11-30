@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: memory/guard.rs
-// Opis: MemoryGuard — globalny menedzer pamieci VRAM/RAM dla wszystkich
+// Opis: MemoryGuard - globalny menedzer pamieci VRAM/RAM dla wszystkich
 //       silnikow zarejestrowanych w systemie. Algorytm:
 //         1) Request → ensure_loaded(service)
 //         2) Jesli warm: touch last_used, return.
@@ -40,7 +40,7 @@ fn default_vram_budget_mb() -> u64 {
 struct Entry {
     state: RwLock<ServiceMemState>,
     engine: Arc<dyn LoadableEngine>,
-    /// Serializuje load/unload tego serwisu — zapobiega race gdy 2 requesty
+    /// Serializuje load/unload tego serwisu - zapobiega race gdy 2 requesty
     /// jednoczesnie probuja ensure_loaded.
     op_lock: Mutex<()>,
 }
@@ -50,7 +50,7 @@ pub struct MemoryGuard {
     /// 0 = unlimited (zawsze ladujemy bez eviction). Wartosc inna niz 0
     /// wlacza eviction gdy sumaryczne warm vram przekroczy budzet.
     total_vram_budget_mb: RwLock<u64>,
-    /// Globalny mutex dla decyzji eviction — zapobiega ze 2 requesty
+    /// Globalny mutex dla decyzji eviction - zapobiega ze 2 requesty
     /// jednoczesnie wybiora ten sam ofiarny service.
     eviction_lock: Mutex<()>,
 }
@@ -175,7 +175,7 @@ impl MemoryGuard {
     }
 
     /// Glowna metoda: wywolywana przed kazdym dispatch. Gdy service zaladowany
-    /// — touch last_used + return. Gdy nie — load z eviction jesli trzeba.
+    /// - touch last_used + return. Gdy nie - load z eviction jesli trzeba.
     pub async fn ensure_loaded(&self, service_name: &str) -> Result<()> {
         let entry = self.get_entry(service_name).ok_or_else(|| {
             anyhow!(
@@ -184,10 +184,10 @@ impl MemoryGuard {
             )
         })?;
 
-        // Paused — odrzucamy z jasnym bledem, nie ladujemy.
+        // Paused - odrzucamy z jasnym bledem, nie ladujemy.
         if entry.state.read().paused {
             return Err(anyhow!(
-                "service '{}' jest paused — uruchom go najpierw w GUI",
+                "service '{}' jest paused - uruchom go najpierw w GUI",
                 service_name
             ));
         }
@@ -201,10 +201,10 @@ impl MemoryGuard {
             }
         }
 
-        // Slow path — serializuj load tego service (op_lock).
+        // Slow path - serializuj load tego service (op_lock).
         let _op = entry.op_lock.lock().await;
 
-        // Re-check po nabyciu locka — moze inny task juz zaladowal.
+        // Re-check po nabyciu locka - moze inny task juz zaladowal.
         {
             let mut s = entry.state.write();
             if s.is_loaded() {
@@ -215,7 +215,7 @@ impl MemoryGuard {
         }
 
         // Per-GPU decyzja eviction. Sprawdzamy budzet TYLKO dla kart z
-        // affinity tego serwisu — multi-GPU rig moze miec wolne VRAM na karcie 1
+        // affinity tego serwisu - multi-GPU rig moze miec wolne VRAM na karcie 1
         // a pelne na karcie 0, a serwis pinowany na karcie 0 nie pomoze
         // sumarycznemu rachunkowi.
         let (affinity, needed_total) = {
@@ -223,7 +223,7 @@ impl MemoryGuard {
             (s.gpu_affinity.clone(), s.vram_estimated_mb)
         };
 
-        // Cpu — pomijamy VRAM check w ogole.
+        // Cpu - pomijamy VRAM check w ogole.
         if !matches!(affinity, GpuAffinity::Cpu) {
             let snapshots = crate::mesh::node_info_collector::vram_snapshot_per_gpu();
             let total_gpus = snapshots.len();
@@ -236,14 +236,14 @@ impl MemoryGuard {
             for &idx in &target_indices {
                 let snapshot = match snapshots.get(idx) {
                     Some(s) => s,
-                    None => continue, // brak GPU o tym indeksie — skip
+                    None => continue, // brak GPU o tym indeksie - skip
                 };
                 let warm_on_gpu = self.warm_vram_on_gpu(idx, total_gpus);
                 let conservative_used = snapshot.used_mb.max(warm_on_gpu);
                 let limit = snapshot.total_mb;
 
                 if limit == 0 {
-                    continue; // brak danych o karcie (ioreg nie zwrocil) — skip
+                    continue; // brak danych o karcie (ioreg nie zwrocil) - skip
                 }
 
                 if conservative_used + needed_per_gpu > limit {
@@ -267,7 +267,7 @@ impl MemoryGuard {
             }
         }
 
-        // Override TENTAFLOW_VRAM_BUDGET_MB — globalny hard cap (nadrzedny nad
+        // Override TENTAFLOW_VRAM_BUDGET_MB - globalny hard cap (nadrzedny nad
         // per-GPU). Uzyteczny na shared hostach gdzie nie chcemy wziac calego
         // GPU. Sprawdzane sumarycznie po affinity.
         let budget_override = self.budget_mb();
@@ -307,7 +307,7 @@ impl MemoryGuard {
     }
 
     /// Wymusza unload jesli dozwolone (nie pinned, nie paused). Bez wzgledu
-    /// na last_used — uzywane przy manualnym Pause z GUI.
+    /// na last_used - uzywane przy manualnym Pause z GUI.
     pub async fn force_unload(&self, service_name: &str) -> Result<()> {
         let entry = self
             .get_entry(service_name)
@@ -322,7 +322,7 @@ impl MemoryGuard {
         Ok(())
     }
 
-    /// Eviction NA KONKRETNEJ KARCIE — kandydaci to warm services ktorych
+    /// Eviction NA KONKRETNEJ KARCIE - kandydaci to warm services ktorych
     /// affinity covers `gpu_idx`. Zwolniony VRAM liczony jako vram_per_gpu na
     /// tej karcie (multi-GPU service uwalnia tylko swoja "doze" z tej karty).
     async fn evict_at_least_on_gpu(
@@ -363,10 +363,10 @@ impl MemoryGuard {
             }
             debug!(
                 service = %name, vram_mb = vram_on_gpu, gpu = gpu_idx,
-                "MemoryGuard: eviction kandydat na GPU {} — unload", gpu_idx
+                "MemoryGuard: eviction kandydat na GPU {} - unload", gpu_idx
             );
             // Unload zwalnia VRAM ze WSZYSTKICH kart na ktorych ten serwis byl,
-            // nie tylko tej. Akceptujemy — wzywany przez user jako koszt eviction.
+            // nie tylko tej. Akceptujemy - wzywany przez user jako koszt eviction.
             match entry.engine.unload().await {
                 Ok(()) => {
                     entry.state.write().state = LoadState::Cold;
@@ -378,7 +378,7 @@ impl MemoryGuard {
                 }
                 Err(e) => warn!(
                     service = %name, error = %e,
-                    "MemoryGuard: unload nieudany podczas eviction — pomijam"
+                    "MemoryGuard: unload nieudany podczas eviction - pomijam"
                 ),
             }
         }
@@ -398,7 +398,7 @@ impl MemoryGuard {
 
     /// Wybiera kandydatow do eviction wg LRU, pomija pinned i requesting.
     /// Unloaduje az suma freed >= needed_mb. Zwraca sume zwolnionego.
-    /// Sumaryczna wersja — uzywana TYLKO dla TENTAFLOW_VRAM_BUDGET_MB hard cap
+    /// Sumaryczna wersja - uzywana TYLKO dla TENTAFLOW_VRAM_BUDGET_MB hard cap
     /// (per-GPU eviction obsluguje normalny przypadek).
     async fn evict_at_least(&self, needed_mb: u64, requesting: &str) -> Result<u64> {
         if needed_mb == 0 {
@@ -435,7 +435,7 @@ impl MemoryGuard {
             }
             debug!(
                 service = %name, vram_mb = vram,
-                "MemoryGuard: eviction kandydat — unload"
+                "MemoryGuard: eviction kandydat - unload"
             );
             let unload_res = entry.engine.unload().await;
             match unload_res {
@@ -450,7 +450,7 @@ impl MemoryGuard {
                 Err(e) => {
                     warn!(
                         service = %name, error = %e,
-                        "MemoryGuard: unload nieudany podczas eviction — pomijam"
+                        "MemoryGuard: unload nieudany podczas eviction - pomijam"
                     );
                 }
             }
@@ -461,7 +461,7 @@ impl MemoryGuard {
                 requested_mb = needed_mb,
                 freed_mb = freed,
                 requesting,
-                "MemoryGuard: nie udalo sie zwolnic wystarczajaco — moze brakowac VRAM"
+                "MemoryGuard: nie udalo sie zwolnic wystarczajaco - moze brakowac VRAM"
             );
         }
         Ok(freed)

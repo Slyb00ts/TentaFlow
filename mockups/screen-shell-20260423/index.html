@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Screen Shell (tf-screen) — jednolity layout ekranów</title>
+<title>TentaFlow - Screen Shell (tf-screen) - jednolity layout ekranów</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -61,18 +61,18 @@ html, body {
 .section-note code { background: var(--bg-3); padding: 1px 6px; border-radius: 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--accent-2); }
 
 /* =========================================================================
-   TF-SCREEN — jednolity screen shell
+   TF-SCREEN - jednolity screen shell
    Struktura (DOM):
      <tf-screen>
-       [slot="breadcrumb"] (opcjonalny — pokazuje kontekst wejścia wgłąb)
+       [slot="breadcrumb"] (opcjonalny - pokazuje kontekst wejścia wgłąb)
        .tf-screen-header
          [back-btn]  .title-block (title + sub)   [slot="actions"]
-       [slot="toolbar"] (opcjonalny — search + filtry)
-       [slot="tabs"]    (opcjonalny — tf-tabs)
+       [slot="toolbar"] (opcjonalny - search + filtry)
+       [slot="tabs"]    (opcjonalny - tf-tabs)
        .tf-screen-body  (slot default)
    ========================================================================= */
 
-/* Viewport frame — symuluje .main container w dashboardzie */
+/* Viewport frame - symuluje .main container w dashboardzie */
 .viewport {
   background: var(--bg);
   border: 1px dashed var(--border);
@@ -104,7 +104,7 @@ html, body {
   min-height: 0;
 }
 
-/* Header — zawsze jest, nawet na detail. */
+/* Header - zawsze jest, nawet na detail. */
 .tf-screen-header {
   display: flex; align-items: center; gap: 14px;
   padding: 18px 24px;
@@ -145,7 +145,7 @@ html, body {
   display: flex; gap: 8px; flex-shrink: 0;
 }
 
-/* Toolbar — opcjonalny pas pod headerem */
+/* Toolbar - opcjonalny pas pod headerem */
 .tf-screen-toolbar {
   display: flex; align-items: center; gap: 10px;
   padding: 14px 24px;
@@ -155,7 +155,7 @@ html, body {
   flex-shrink: 0;
 }
 
-/* Tabs bar — opcjonalny */
+/* Tabs bar - opcjonalny */
 .tf-screen-tabs {
   display: flex;
   padding: 8px 24px 0;
@@ -185,7 +185,7 @@ html, body {
 }
 .tab.active .count { background: var(--accent-glow); color: var(--accent-2); }
 
-/* Breadcrumb (opcjonalny, nad headerem — pokazuje wejście wgłąb) */
+/* Breadcrumb (opcjonalny, nad headerem - pokazuje wejście wgłąb) */
 .tf-screen-breadcrumb {
   display: flex; align-items: center; gap: 6px;
   padding: 10px 24px;
@@ -204,7 +204,7 @@ html, body {
 .tf-screen-breadcrumb .sep { color: var(--text-3); opacity: 0.5; }
 .tf-screen-breadcrumb .current { color: var(--text); }
 
-/* Body — wypełnia resztę, scrolluje się jeśli content > viewport */
+/* Body - wypełnia resztę, scrolluje się jeśli content > viewport */
 .tf-screen-body {
   flex: 1;
   min-height: 0;
@@ -213,7 +213,7 @@ html, body {
 }
 .tf-screen-body.padded { padding: 24px; }
 
-/* Split body — aside + main (np. detail usera) */
+/* Split body - aside + main (np. detail usera) */
 .tf-screen-body.split {
   display: grid;
   grid-template-columns: 300px 1fr;
@@ -421,7 +421,7 @@ html, body {
 <body>
 
 <div class="intro">
-  <h1>tf-screen — jednolity shell dla wszystkich ekranów</h1>
+  <h1>tf-screen - jednolity shell dla wszystkich ekranów</h1>
   <p class="lead">
     Jeden component <code>&lt;tf-screen&gt;</code> zastępuje obecne rozbieżne wrappery
     (<code>.page</code>, <code>.mesh-shell</code>, <code>.clusters-shell</code>, <code>.addons-screen</code>,
@@ -436,10 +436,10 @@ html, body {
 <div class="grid">
 
   <!-- =================================================================
-       1. LIST SCREEN — przykład: Users list
+       1. LIST SCREEN - przykład: Users list
        ================================================================= -->
   <section>
-    <div class="section-title">1. List screen — header + toolbar + table</div>
+    <div class="section-title">1. List screen - header + toolbar + table</div>
     <div class="section-note">
       Standardowy widok listy (Users, Mesh nodes, Services, API Keys, Audit…).
       <code>tf-screen</code> z headerem, toolbarem (search + filtry) i table w body.
@@ -528,23 +528,23 @@ html, body {
     <div class="anatomy">
       <h4>DOM / API</h4>
       <ul>
-        <li><code>&lt;tf-screen&gt;</code> <span>— root, flex column, wypełnia .main</span></li>
-        <li><code>attr: title="Użytkownicy"</code> <span>— renderuje .title-block</span></li>
-        <li><code>attr: subtitle="..."</code> <span>— linia subtitle</span></li>
-        <li><code>attr: icon="users"</code> <span>— ikona przy tytule (ze sprite)</span></li>
-        <li><code>attr: count="8"</code> <span>— count-badge przy tytule</span></li>
-        <li><code>slot="actions"</code> <span>— przyciski po prawej</span></li>
-        <li><code>slot="toolbar"</code> <span>— search + filtry</span></li>
-        <li><code>slot default</code> <span>— content w body (table / grid)</span></li>
+        <li><code>&lt;tf-screen&gt;</code> <span>- root, flex column, wypełnia .main</span></li>
+        <li><code>attr: title="Użytkownicy"</code> <span>- renderuje .title-block</span></li>
+        <li><code>attr: subtitle="..."</code> <span>- linia subtitle</span></li>
+        <li><code>attr: icon="users"</code> <span>- ikona przy tytule (ze sprite)</span></li>
+        <li><code>attr: count="8"</code> <span>- count-badge przy tytule</span></li>
+        <li><code>slot="actions"</code> <span>- przyciski po prawej</span></li>
+        <li><code>slot="toolbar"</code> <span>- search + filtry</span></li>
+        <li><code>slot default</code> <span>- content w body (table / grid)</span></li>
       </ul>
     </div>
   </section>
 
   <!-- =================================================================
-       2. DETAIL SCREEN — z back-btn, split aside + main
+       2. DETAIL SCREEN - z back-btn, split aside + main
        ================================================================= -->
   <section>
-    <div class="section-title">2. Detail screen — back-btn + tabs + split body (aside + main)</div>
+    <div class="section-title">2. Detail screen - back-btn + tabs + split body (aside + main)</div>
     <div class="section-note">
       Widok detail (User detail, Cluster detail, Mesh node detail).
       <code>back-btn</code> po lewej headera → wraca do listy. Taby w osobnym pasie.
@@ -617,9 +617,9 @@ html, body {
             <div style="margin-bottom:14px;">
               <label style="font-size:10px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-2); display:block; margin-bottom:6px;">Rola</label>
               <select style="width:100%; background:var(--bg-input); border:1px solid var(--border); border-radius:var(--radius); padding:10px 12px; color:var(--text); font-family:inherit; font-size:13px;">
-                <option>User — czat, flowy, serwisy (consume)</option>
-                <option>Power User — User + Flow Builder, reguły, prompty</option>
-                <option>Admin — pełne zarządzanie: userzy, nody, deploye</option>
+                <option>User - czat, flowy, serwisy (consume)</option>
+                <option>Power User - User + Flow Builder, reguły, prompty</option>
+                <option>Admin - pełne zarządzanie: userzy, nody, deploye</option>
               </select>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
@@ -633,20 +633,20 @@ html, body {
     <div class="anatomy">
       <h4>DOM / API</h4>
       <ul>
-        <li><code>attr: back</code> <span>— renderuje back-btn; event <code>back</code> emitowany przy kliknięciu</span></li>
-        <li><code>slot="tabs"</code> <span>— <code>&lt;tf-tabs&gt;</code> w pasie pod headerem</span></li>
-        <li><code>attr: layout="split"</code> <span>— body jako grid aside + main</span></li>
-        <li><code>slot="aside"</code> <span>— zawartość lewej kolumny (avatar, stat-lines, akcje)</span></li>
-        <li><code>slot default</code> <span>— main content (form, perm-matrix itp.)</span></li>
+        <li><code>attr: back</code> <span>- renderuje back-btn; event <code>back</code> emitowany przy kliknięciu</span></li>
+        <li><code>slot="tabs"</code> <span>- <code>&lt;tf-tabs&gt;</code> w pasie pod headerem</span></li>
+        <li><code>attr: layout="split"</code> <span>- body jako grid aside + main</span></li>
+        <li><code>slot="aside"</code> <span>- zawartość lewej kolumny (avatar, stat-lines, akcje)</span></li>
+        <li><code>slot default</code> <span>- main content (form, perm-matrix itp.)</span></li>
       </ul>
     </div>
   </section>
 
   <!-- =================================================================
-       3. NESTED DETAIL — breadcrumb + tabs
+       3. NESTED DETAIL - breadcrumb + tabs
        ================================================================= -->
   <section>
-    <div class="section-title">3. Nested detail — breadcrumb pokazuje ścieżkę wgłąb</div>
+    <div class="section-title">3. Nested detail - breadcrumb pokazuje ścieżkę wgłąb</div>
     <div class="section-note">
       Sytuacja: z listy Mesh wszedłeś w node <code>node-alpha</code>, z niego w konkretny model
       <code>qwen3.5-0.8b</code>. Breadcrumb (opcjonalny pas nad headerem) pokazuje drogę powrotu,
@@ -699,7 +699,7 @@ html, body {
             </div>
           </div>
           <div style="font-size:12px; color:var(--text-3); line-height:1.6;">
-            Content ekranu idzie tutaj. Body scrolluje się niezależnie od headera/tabs/breadcrumb —
+            Content ekranu idzie tutaj. Body scrolluje się niezależnie od headera/tabs/breadcrumb -
             te są sticky na górze. Padding wbudowany przez <code>attr: padded</code> lub <code>slot</code>
             bez paddingu dla table/card-grid.
           </div>
@@ -709,18 +709,18 @@ html, body {
     <div class="anatomy">
       <h4>DOM / API</h4>
       <ul>
-        <li><code>slot="breadcrumb"</code> <span>— element nad headerem; lista linków</span></li>
-        <li><code>attr: padded</code> <span>— dodaje padding:24px do body (domyślnie brak, dla table)</span></li>
-        <li><code>Router event: back</code> <span>— wraca o jeden poziom; breadcrumb używa pełnej ścieżki</span></li>
+        <li><code>slot="breadcrumb"</code> <span>- element nad headerem; lista linków</span></li>
+        <li><code>attr: padded</code> <span>- dodaje padding:24px do body (domyślnie brak, dla table)</span></li>
+        <li><code>Router event: back</code> <span>- wraca o jeden poziom; breadcrumb używa pełnej ścieżki</span></li>
       </ul>
     </div>
   </section>
 
   <!-- =================================================================
-       4. CARD GRID — przykład: Clusters
+       4. CARD GRID - przykład: Clusters
        ================================================================= -->
   <section>
-    <div class="section-title">4. Card grid — ekran bez table, z siatką kafelków</div>
+    <div class="section-title">4. Card grid - ekran bez table, z siatką kafelków</div>
     <div class="section-note">
       Ten sam shell (<code>tf-screen</code>), ale body to grid kart zamiast tabeli.
       Używany w Clusters, Services, Addons.
@@ -766,7 +766,7 @@ html, body {
        5. Mapowanie: jak migrują obecne ekrany
        ================================================================= -->
   <section>
-    <div class="section-title">5. Plan migracji — które ekrany na co się mapują</div>
+    <div class="section-title">5. Plan migracji - które ekrany na co się mapują</div>
     <div class="section-note">
       Po akceptacji mockupu: zrobimy <code>tf-screen</code> jako custom element w
       <code>www/js/components/tf-screen.js</code>, a potem migrujemy moduły po kolei.
@@ -793,7 +793,7 @@ html, body {
           <tr><td><code style="font-family:'JetBrains Mono',monospace; color:var(--accent-2);">flows.js</code></td><td>brak</td><td>Dwa hosty</td><td>Otoczyć tf-screen, osobny tab dla execs</td></tr>
           <tr><td><code style="font-family:'JetBrains Mono',monospace; color:var(--accent-2);">audit.js</code></td><td>.page-header + .card</td><td>List z filtrami</td><td>Filtry → tf-screen-toolbar</td></tr>
           <tr><td><code style="font-family:'JetBrains Mono',monospace; color:var(--accent-2);">settings.js</code></td><td>.page-header + tabs</td><td>Tabs + body per tab</td><td>tabs w slocie, body jako slot default</td></tr>
-          <tr><td><code style="font-family:'JetBrains Mono',monospace; color:var(--accent-2);">apikeys.js</code></td><td>.content-header (!)</td><td>List + modal</td><td>Zunifikować header — teraz odstaje najbardziej</td></tr>
+          <tr><td><code style="font-family:'JetBrains Mono',monospace; color:var(--accent-2);">apikeys.js</code></td><td>.content-header (!)</td><td>List + modal</td><td>Zunifikować header - teraz odstaje najbardziej</td></tr>
         </tbody>
       </table>
     </div>

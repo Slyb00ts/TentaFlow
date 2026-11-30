@@ -1,4 +1,4 @@
-// ============ File: monitor_tests.rs — BPMN B4.1 monitor reader: access grounds, redaction, list filters, token view ============
+// ============ File: monitor_tests.rs - BPMN B4.1 monitor reader: access grounds, redaction, list filters, token view ============
 
 use serde_json::json;
 use tentaflow_protocol::processes::{

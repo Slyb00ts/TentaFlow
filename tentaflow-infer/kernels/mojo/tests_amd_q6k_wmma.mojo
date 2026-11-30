@@ -49,7 +49,7 @@ def run(ctx: DeviceContext, n_rows: Int, n_cols: Int, n_tokens: Int, tile: Int) 
     ctx.synchronize()
     for i in range(n_rows * sbs * SB_BYTES):
         wh[i] = UInt8(Int(random_si64(0, 255)))
-    # `d` male i dodatnie, skale w waskim zakresie ze znakiem — inaczej
+    # `d` male i dodatnie, skale w waskim zakresie ze znakiem - inaczej
     # referencja f32 i akumulacja f32 rozjezdzaja sie na samym zakresie, a nie
     # na kernelu.
     for r in range(n_rows):

@@ -4,8 +4,8 @@
 //       rendererze Rust/ESP na Tab5). Zestaw zawiera kontury MediaPipe (usta,
 //       oczy, brwi, owal, uproszczony nos) + pełny fill z FACEMESH_TESSELATION
 //       po filtrach holes (dziury oczu/ust/nosa) i stretch (krawędzie XOR
-//       ruchomy↔statyczny). Iris są pomijane — renderer na web nie rysuje
-//       źrenic. NIE EDYTOWAĆ RĘCZNIE — regeneruj przez `tools/face_export_web`.
+//       ruchomy↔statyczny). Iris są pomijane - renderer na web nie rysuje
+//       źrenic. NIE EDYTOWAĆ RĘCZNIE - regeneruj przez `tools/face_export_web`.
 // =============================================================================
 
 export const FACEMESH_CONTOURS = [

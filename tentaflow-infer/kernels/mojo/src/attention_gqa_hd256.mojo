@@ -16,7 +16,7 @@
 #
 # Kolejność akumulacji per głowica jest identyczna jak w wariancie rozdzielnym
 # (ten sam krok pozycji, ta sama redukcja międzywarpowa, ten sam układ
-# partiali), więc wynik jest BITOWO ten sam — i to jest bramka
+# partiali), więc wynik jest BITOWO ten sam - i to jest bramka
 # tego kernela, nie tolerancja numeryczna.
 #
 # `SPLITS` jest parametrem, bo siatka wariantu dzielonego idzie po głowicach KV,

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-sparkline-renderer.test.js
-// Opis: Testy Sparkline (0x0215) — chunk 3.3d-7.
+// Opis: Testy Sparkline (0x0215) - chunk 3.3d-7.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -113,7 +113,7 @@ test('Sparkline bar variant keeps fill=false, sets variant class + property', ()
   const spark = el.querySelector('tf-sparkline');
   assertEq(spark.fill, false);
   assertEq(spark.points.length, 5);
-  // The component variant property distinguishes bar from line — previously the
+  // The component variant property distinguishes bar from line - previously the
   // renderer only flipped a CSS class and both drew an identical line.
   assertEq(spark.variant, 'bar');
 });
@@ -306,7 +306,7 @@ test('Sparkline unknown field throws', () => {
 });
 
 // ============================================================================
-// Component draw — bar variant draws bars, line variant strokes a path
+// Component draw - bar variant draws bars, line variant strokes a path
 // ============================================================================
 
 // Recording 2D context stub: counts the calls that distinguish a bar chart
@@ -378,7 +378,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

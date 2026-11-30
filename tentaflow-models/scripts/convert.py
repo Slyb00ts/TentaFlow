@@ -4,10 +4,10 @@
 # Opis: Konwertuje surowe dane na format treningowy dla Qwen (chat + special tokens)
 #       i dla Llama Prompt Guard (text + label).
 # Uzycie:
-#   python3 convert.py                — wszystkie datasety
-#   python3 convert.py guard          — guard only
-#   python3 convert.py toolcalling    — toolcalling only
-#   python3 convert.py memory         — memory only
+#   python3 convert.py                - wszystkie datasety
+#   python3 convert.py guard          - guard only
+#   python3 convert.py toolcalling    - toolcalling only
+#   python3 convert.py memory         - memory only
 # =============================================================================
 import json
 import os

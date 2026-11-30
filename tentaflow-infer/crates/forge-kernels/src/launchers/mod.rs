@@ -1,4 +1,4 @@
-// ===== File: launchers.rs — typed launch wrappers over kernel artifacts =====
+// ===== File: launchers.rs - typed launch wrappers over kernel artifacts =====
 // Argument order and meaning must mirror the Mojo kernel signatures exactly
 // (kernels/mojo/src/*.mojo). Mojo `Int` marshals as a 64-bit scalar slot,
 // `Float32` as f32.
@@ -690,7 +690,7 @@ fn validate_attn_prefill_fa_f16_hd256(
 }
 
 /// Per-block logits slice of the sampling kernels (SAMPLE_CHUNK in
-/// sampling.mojo — staged in shared memory by topk_partial_f32).
+/// sampling.mojo - staged in shared memory by topk_partial_f32).
 const SAMPLE_CHUNK: usize = 4096;
 
 /// Largest top_k the GPU draw supports (MAX_TOPK in sampling.mojo).
@@ -941,7 +941,7 @@ struct Nvfp4GgufDispatch {
 /// Kafel GEMM na instrukcjach dot (karty bez jednostki macierzowej).
 ///
 /// Liczba wątków bloku NIE jest tu podawana ręcznie, tylko wyliczana z wymiarów
-/// kafla — kernel dzieli kafel BM x BN na wątki po TM x TN wyników, więc każda
+/// kafla - kernel dzieli kafel BM x BN na wątki po TM x TN wyników, więc każda
 /// inna wartość wysyła nadmiarowe wątki poza kafel w LDS. Wpisywana ręcznie
 /// rozjechała się z instancją kernela i dawała niedeterministyczne wyniki, które
 /// wyszły dopiero na bramce powtarzalności tokenów w `forge bench`.
@@ -998,7 +998,7 @@ fn nvfp4_gguf_dispatch(
         ));
     }
     // Rodzina `gemv_nvfp4_gguf_q8_1_b*` stała tu dla T=2-8 i jest STĄD USUNIĘTA.
-    // Kwantuje aktywację do q8_1, a pojedynczy token liczy w f16 — więc tokeny
+    // Kwantuje aktywację do q8_1, a pojedynczy token liczy w f16 - więc tokeny
     // sekwencji zależały od tego, czy akurat trafiła w parę, co dla serwera jest
     // nie do przyjęcia. Izolowany kernel był szybszy (63 us wobec 152 us przy
     // T=4), ale `prequant_q8_1` na każdą projekcję każdej warstwy zjada to z
@@ -1065,13 +1065,13 @@ fn nvfp4_gguf_dispatch(
         }
         _ if is_nvidia && warp_size == 32 => ("gemm_nvfp4_gguf_mma_f16_bm128", 128, 64, Some(256)),
         // Kafle WMMA (RDNA3+) liczą tę samą matematykę co kafle `mma`. Nie
-        // powielamy tu strojenia NVIDII (sync1/prefetch/bn128) — te warianty
+        // powielamy tu strojenia NVIDII (sync1/prefetch/bn128) - te warianty
         // istnieją tylko w rodzinie `mma`, a ich odpowiedniki trzeba osobno
         // zmierzyć, zanim zaczną cokolwiek wybierać.
         //
         // Podział na BM32 i BM256 jest ZMIERZONY, nie domyślny: wymuszenie
         // BM32 na prefillu 2048 tokenów Qwen3.6-27B NVFP4 dało 305,9 tok/s
-        // wobec 826,2 dla BM256. Duże BM amortyzuje dekwantyzację — każdy
+        // wobec 826,2 dla BM256. Duże BM amortyzuje dekwantyzację - każdy
         // rozpakowany element wagi jest reużyty przez BM wierszy tokenów.
         17..=32 if wmma_available => ("gemm_nvfp4_gguf_wmma_f16_bm32", 32, 64, Some(128)),
         // BN=128 czyta aktywacje `rows / 128` razy zamiast `rows / 64`; na
@@ -1168,11 +1168,11 @@ fn nvfp4_gguf_layout_dispatch(
 
 /// Czy backend uciągnie decode NVFP4 przez całkowitoliczbowy iloczyn dp4a.
 ///
-/// Warunkiem jest fala 32 i instrukcja iloczynu czterech bajtów — `dp4a` na
+/// Warunkiem jest fala 32 i instrukcja iloczynu czterech bajtów - `dp4a` na
 /// NVIDII, `v_dot4_i32_i8` na RDNA2 i `v_dot4_i32_iu8` na RDNA3+, wszystkie
 /// pod jednym helperem `dot4_i8`. Stał tu warunek `is_nvidia`, przez co AMD
 /// schodziło na wariant f16, który w izolacji mierzy 486 GB/s wobec 993 GB/s
-/// ścieżki int8 — konwersje f16->f32 w pętli, a nie pamięć, były wąskim gardłem.
+/// ścieżki int8 - konwersje f16->f32 w pętli, a nie pamięć, były wąskim gardłem.
 fn raw_nvfp4_dp4a_supported(warp_size: u32) -> bool {
     warp_size == 32
 }
@@ -1214,7 +1214,7 @@ const HYBRID_PREFILL_T128_SHARED: [&str; 4] = [
 
 /// Kafle na jednostce macierzowej. Ta sama matematyka, dwie rodziny instrukcji:
 /// `mma`/`ldmatrix` na NVIDII i WMMA na RDNA3+. Rozdzielone, bo to JEDYNA
-/// różnica między backendami w tej ścieżce — reszta kontraktu jest identyczna.
+/// różnica między backendami w tej ścieżce - reszta kontraktu jest identyczna.
 const HYBRID_PREFILL_T128_MATRIX_NVIDIA: [&str; 6] = [
     "gemm_nvfp4_gguf_f16_b3_nvidia",
     "gemm_nvfp4_gguf_f16_b4_nvidia",
@@ -1260,7 +1260,7 @@ pub enum DensePrefillLogitsKind {
 
 /// Wymagania SPRZĘTOWE równego dense prefillu, bez pytania o producenta.
 ///
-/// Kernele segmentowane zakładają falę 32 wątków i blok 256 — to jest cały
+/// Kernele segmentowane zakładają falę 32 wątków i blok 256 - to jest cały
 /// kontrakt. Wcześniej stał tu warunek „tylko NVIDIA", który wyłączał tę
 /// ścieżkę na Radeonach mimo obecności wszystkich potrzebnych artefaktów;
 /// resztę i tak sprawdza `dense_prefill_artifacts_capable`.
@@ -1284,7 +1284,7 @@ fn dense_prefill_artifacts_capable(
         return false;
     }
     // HD128 ma dwa równoważne kernele: FA (mma NVIDII) i przenośny kafel
-    // segmentowany. Wystarczy jeden z nich — wybór należy do miejsca wywołania.
+    // segmentowany. Wystarczy jeden z nich - wybór należy do miejsca wywołania.
     let attention = match head_dim {
         128 => {
             has("attn_prefill_fa_segmented_f16_hd128") || has("attn_prefill_segmented_f16_hd128")
@@ -1450,7 +1450,7 @@ pub struct Kernels {
     artifacts: KernelArtifacts,
     /// Codebook grid tables for the IQ formats, uploaded once at load
     /// (ggml iq2xs/iq2s/iq3s grids + ksigns; kernels take them as device
-    /// pointers — the constant-table trick llama.cpp's CUDA kernels use).
+    /// pointers - the constant-table trick llama.cpp's CUDA kernels use).
     iq_tables: IqTables,
     /// Grow-only q8_1 scratch for the i8mma prefill GEMM: the activation tile is
     /// quantized ONCE (`quantize_act_q8_1`) into `xq` (int8 [T,K]) + `xd`/`xsm`
@@ -1664,7 +1664,7 @@ struct Q4kNativeScratch {
 /// Grow-only scratch for the small-batch dp4a GEMV (`gemm_qk_dp4a_batch_at`):
 /// q8_1 codes + block-major scales/sums, always allocated for the full T=16
 /// batch ceiling so buffer addresses stay stable once the decode graphs are
-/// captured (no events — all users share the model stream's ordering).
+/// captured (no events - all users share the model stream's ordering).
 #[derive(Default)]
 pub(crate) struct QkBatchScratch {
     key: Option<(u64, usize, usize, usize)>,
@@ -1755,7 +1755,7 @@ impl Kernels {
             artifacts.has("attn_prefill_fa_f16_hd64") && artifacts.has("attn_prefill_fa_f16_hd128");
         // Flash-attention w Mojo stoi na `mma`, więc na architekturze bez
         // jednostki macierzowej nie ma go w katalogu. Domyślny wybór pyta o
-        // artefakt, a nie o producenta — brak kernela oznacza ścieżkę skalarną,
+        // artefakt, a nie o producenta - brak kernela oznacza ścieżkę skalarną,
         // która jest przenośna i bitowo referencyjna.
         let mojo_attn_available = artifacts.has("attn_prefill_fa_mojo_f16_hd64")
             && artifacts.has("attn_prefill_fa_mojo_f16_hd128");
@@ -1816,8 +1816,8 @@ mod nvfp4_gguf_dispatch_tests {
 
     /// Urzadzenie testowe albo `None`, gdy maszyna nie ma sterownika CUDA.
     ///
-    /// `catch_unwind`, nie sam wariant `Err`: bez biblioteki sterownika — czyli
-    /// na kazdym Macu — cudarc panikuje przy jej leniwym ladowaniu, wiec samo
+    /// `catch_unwind`, nie sam wariant `Err`: bez biblioteki sterownika - czyli
+    /// na kazdym Macu - cudarc panikuje przy jej leniwym ladowaniu, wiec samo
     /// dopasowanie `Err` nigdy nie dochodzilo do skutku i caly zestaw testow
     /// byl czerwony zamiast cichy.
     fn test_device(activations: usize) -> Option<std::sync::Arc<CudaDevice>> {
@@ -1885,7 +1885,7 @@ mod nvfp4_gguf_dispatch_tests {
         ));
         // Kształt spoza tablicy BN=256 (projekcja K/V) nie ma wariantu i musi
         // zostać odrzucony. `down` (4096, 11264) świadomie NIE jest już takim
-        // kształtem — to jemu BN=256 daje najwięcej.
+        // kształtem - to jemu BN=256 daje najwięcej.
         assert!(!fp8_modular_bn256_capable(
             Vendor::Nvidia,
             32,
@@ -2153,7 +2153,7 @@ mod nvfp4_gguf_dispatch_tests {
         .is_err());
     }
 
-    /// Wariant dzielony obowiązuje na KAŻDEJ karcie z falą 32 — przy jednej
+    /// Wariant dzielony obowiązuje na KAŻDEJ karcie z falą 32 - przy jednej
     /// sekwencji tylko on wysyca pamięć (siatka generycznego to
     /// `sekwencje * głowice`, czyli 16 grup roboczych). Odpada przy fali 64,
     /// za małym bloku i braku artefaktów.
@@ -2416,7 +2416,7 @@ mod nvfp4_gguf_dispatch_tests {
 
     /// Obie rodziny mają PEŁNY, ale RÓŻNY zestaw kafli macierzowych: NVIDIA na
     /// `mma`/`ldmatrix`, AMD na WMMA. Test pilnuje jednego i drugiego, a przy
-    /// okazji tego, że zestawy się nie mieszają — kernel NVIDII nie może
+    /// okazji tego, że zestawy się nie mieszają - kernel NVIDII nie może
     /// wystarczyć AMD ani odwrotnie.
     #[test]
     fn prefill_t128_wymaga_pelnego_zestawu_artefaktow_swojej_rodziny() {
@@ -2485,13 +2485,13 @@ mod nvfp4_gguf_dispatch_tests {
             Kernels::f16_out_f32_dispatch(32_000, 16, |_| false).0,
             "gemm_f16_out_f32"
         );
-        // Fala 32 i blok co najmniej 256 — u obu producentow.
+        // Fala 32 i blok co najmniej 256 - u obu producentow.
         assert!(dense_prefill_backend_capable(32, 1024));
         // Fala 64 (CDNA, stare GCN) nie spelnia kontraktu kerneli.
         assert!(!dense_prefill_backend_capable(64, 1024));
         assert!(!dense_prefill_backend_capable(32, 128));
         // HD128 ma dwa rownowazne kernele uwagi, wiec brak jednego z nich NIE
-        // wylacza dense prefillu — dopiero brak obu.
+        // wylacza dense prefillu - dopiero brak obu.
         for one_missing in [
             "attn_prefill_fa_segmented_f16_hd128",
             "attn_prefill_segmented_f16_hd128",
@@ -2643,7 +2643,7 @@ mod nvfp4_gguf_dispatch_tests {
     #[test]
     fn limit_artefaktow_prefill_przenosny_uzywa_wariantow_generic() {
         // Z kompletem kafli WMMA backend przenośny sięga tego samego T128 co
-        // NVIDIA — wcześniej był tu twardy sufit 16, bo kafle macierzowe
+        // NVIDIA - wcześniej był tu twardy sufit 16, bo kafle macierzowe
         // istniały wyłącznie w wariancie `mma`.
         assert_eq!(
             hybrid_prefill_nvfp4_artifact_chunk_limit(false, |_| true),
@@ -2669,7 +2669,7 @@ mod nvfp4_gguf_dispatch_tests {
                 expected
             );
         }
-        // Wariant `_nvidia` nie jest dla tego backendu — jego brak niczego nie
+        // Wariant `_nvidia` nie jest dla tego backendu - jego brak niczego nie
         // zmienia.
         assert_eq!(
             hybrid_prefill_nvfp4_artifact_chunk_limit(false, |name| {
@@ -2744,7 +2744,7 @@ mod nvfp4_gguf_dispatch_tests {
     }
 
     /// Scratch `prepare_q8_1` jest współdzielony i grow-only, więc testy, które
-    /// przez niego przechodzą, nie mogą lecieć równolegle — bez tej serializacji
+    /// przez niego przechodzą, nie mogą lecieć równolegle - bez tej serializacji
     /// nadpisywały sobie skwantyzowane aktywacje i wywracały kontrolę canary
     /// (reprodukowalne: równolegle 40/42, z `--test-threads=1` 42/42).
     static PREPARED_Q8_SCRATCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2809,7 +2809,7 @@ mod nvfp4_gguf_dispatch_tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         // `catch_unwind`, nie sam wariant `Err`: na maszynie bez biblioteki
-        // sterownika CUDA — czyli na kazdym Macu — cudarc panikuje przy jej
+        // sterownika CUDA - czyli na kazdym Macu - cudarc panikuje przy jej
         // leniwym ladowaniu, wiec ponizsze pomijanie nigdy nie dochodzilo do
         // skutku i caly zestaw testow byl czerwony zamiast cichy.
         let Some(device) = test_device(64 << 20) else {
@@ -2906,7 +2906,7 @@ mod nvfp4_gguf_dispatch_tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         // `catch_unwind`, nie sam wariant `Err`: na maszynie bez biblioteki
-        // sterownika CUDA — czyli na kazdym Macu — cudarc panikuje przy jej
+        // sterownika CUDA - czyli na kazdym Macu - cudarc panikuje przy jej
         // leniwym ladowaniu, wiec ponizsze pomijanie nigdy nie dochodzilo do
         // skutku i caly zestaw testow byl czerwony zamiast cichy.
         let Some(device) = test_device(64 << 20) else {

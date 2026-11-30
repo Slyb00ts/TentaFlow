@@ -1,9 +1,9 @@
-// ============ File: services/deploy/external.rs — deploy strategy for externally-managed daemons (Ollama, ...) ============
+// ============ File: services/deploy/external.rs - deploy strategy for externally-managed daemons (Ollama, ...) ============
 //
 // `runtime = "external"` means the daemon is owned by the user (installed and
 // started outside tentaflow). Our job is to probe it, persist a `services` row
 // pointing at its endpoint, and keep using it like any other engine. There is
-// no process to spawn and no port to allocate — rollback is a no-op because we
+// no process to spawn and no port to allocate - rollback is a no-op because we
 // did not start the daemon and must not stop it.
 
 use std::time::Duration;

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/live_metrics.rs
-// Opis: Globalny snapshot live-metrics routera — liczba trwajacych requestow
+// Opis: Globalny snapshot live-metrics routera - liczba trwajacych requestow
 //       i aktualny throughput tokenow/s (sliding window 10s). Uzywane przez
 //       mesh heartbeat do propagacji statystyk po calym mesh.
 // =============================================================================
@@ -27,7 +27,7 @@ fn window() -> &'static Mutex<TokensWindow> {
     })
 }
 
-/// Guard RAII — zwieksza licznik active przy tworzeniu, zmniejsza przy drop.
+/// Guard RAII - zwieksza licznik active przy tworzeniu, zmniejsza przy drop.
 pub struct ActiveRequestGuard;
 
 impl ActiveRequestGuard {

@@ -3,7 +3,7 @@
 // Description: Pure read-model of an `OrgStructureBody` structure answer: the
 //   numbers the org-structure screen draws. No DOM and no
 //   transport, so the rules (who counts as a person) are tested without a page. Wire fields are read in their snake_case
-//   spelling — the wasm decoder emits both spellings, and this module picks one.
+//   spelling - the wasm decoder emits both spellings, and this module picks one.
 // =============================================================================
 
 /** Stable identity of a person on the wire: a platform account or an external one. */

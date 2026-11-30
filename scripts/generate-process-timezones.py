@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ============ File: generate-process-timezones.py — reproduce the reviewed finite IANA offset dataset offline ============
+# ============ File: generate-process-timezones.py - reproduce the reviewed finite IANA offset dataset offline ============
 
 import argparse
 import hashlib

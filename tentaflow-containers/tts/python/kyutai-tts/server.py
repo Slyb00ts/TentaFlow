@@ -1,5 +1,5 @@
 """
-Kyutai Pocket TTS — server FastAPI z OpenAI-compatible /v1/audio/speech.
+Kyutai Pocket TTS - server FastAPI z OpenAI-compatible /v1/audio/speech.
 Maly model 100M, CPU only, EN/FR/DE/PT/IT/ES, voice cloning przez audio prompt.
 """
 import io
@@ -20,7 +20,7 @@ logging.basicConfig(level=logging.INFO)
 
 LANGUAGE = os.environ.get("POCKET_TTS_LANGUAGE", "english")
 DEFAULT_VOICE = os.environ.get("POCKET_TTS_DEFAULT_VOICE", "alba")
-# Wbudowane nazwy z README — caller moze tez podac sciezke do pliku audio
+# Wbudowane nazwy z README - caller moze tez podac sciezke do pliku audio
 # (lokalnie lub `hf://kyutai/tts-voices/...`).
 PREMADE_VOICES = ["alba", "marius", "javert", "jean", "fantine", "cosette",
                   "eponine", "azelma"]
@@ -65,7 +65,7 @@ def healthz():
     return {"status": "ok", "sample_rate": SAMPLE_RATE, "language": LANGUAGE}
 
 
-# OpenAI-compatible stub — Tentaflow deploy runner czeka na 200 z /v1/models
+# OpenAI-compatible stub - Tentaflow deploy runner czeka na 200 z /v1/models
 # zanim oznaczy serwis jako gotowy. Bez tego progress utyka na 86% / 404.
 @app.get("/v1/models")
 def list_models():

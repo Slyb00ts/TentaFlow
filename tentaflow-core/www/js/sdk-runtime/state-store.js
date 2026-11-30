@@ -7,7 +7,7 @@
 // ścieżkami z BindRef::Bound / BindSpec::Text / List itd.
 //
 // =============================================================================
-// Boundary contract — odpowiedzialność dispatcher'a (chunk 3.6)
+// Boundary contract - odpowiedzialność dispatcher'a (chunk 3.6)
 // =============================================================================
 // Wszystkie struktury spec'u używają `#[cbor(map)]` z integer keys
 // (`#[n(0)]`, `#[n(1)]`, ...). Dispatcher MUSI zrobić schema-driven
@@ -21,7 +21,7 @@
 //   - StateReset    { addon_id, panel_id, panel_epoch, new_revision }
 //   - StateEntry    { path, value }
 //   - PatchOp       { path, op: PatchOpKind }
-//   - StatePath     Array<PathSegment>  — bare CBOR array, BEZ wrappera
+//   - StatePath     Array<PathSegment>  - bare CBOR array, BEZ wrappera
 //   - PathSegment   { kind: 'key'|'index', value: string|u32 }
 //   - PatchOpKind   { kind: '<variant>', ...fields }   (tstr keys per spec)
 //
@@ -30,14 +30,14 @@
 //     JS-side. Dispatcher dekoduje CBOR int o szerokości >32 bitów jako
 //     BigInt; store akceptuje też safe-integer Number dla wygody testów.
 //   - u32 (PathSegment.index, insert_array.index, remove_array.index)
-//     pozostają jako JS Number — mieszczą się w safe range Number'a.
+//     pozostają jako JS Number - mieszczą się w safe range Number'a.
 //
 // Value:
 //   - Spec `Value::Map(Vec<(Value, Value)>)` ma arbitralne klucze. Store
 //     zakłada że state map'y mają tylko tstr keys, więc dispatcher MUSI
 //     odrzucić Value::Map z non-tstr keys (jako TypeMismatch) zanim
 //     trafi do store'a. `CborMap` (merge_map.value) ma tstr keys per
-//     spec — to bezpieczne.
+//     spec - to bezpieczne.
 //
 // Store nigdy nie widzi raw CBOR bajtów ani indexowanych map.
 // =============================================================================
@@ -80,12 +80,12 @@ const PENDING_EDIT_TTL_MS = 10_000;
 const ACKED_DISAGREEMENT_TTL_MS = 1_500;
 
 // Limity strukturalne do obrony przed DoS przez addon. Każde naruszenie
-// emituje `StructuralLimit` w PatchRejected (lub w wypadku snapshotu —
+// emituje `StructuralLimit` w PatchRejected (lub w wypadku snapshotu -
 // odrzucenie z console.warn).
 const MAX_SNAPSHOT_ENTRIES = 65_536;
 const MAX_ARRAY_LEN = 65_536;
 
-// Zarezerwowane root keys — pierwszy segment path nie może być żadnym
+// Zarezerwowane root keys - pierwszy segment path nie może być żadnym
 // z tych (spec §6.4 ServerLimits / dispatcher boundary). Naruszenie:
 // PathOutOfNamespace.
 const RESERVED_ROOT_KEYS = Object.freeze(new Set(['__system', '__user']));
@@ -110,7 +110,7 @@ function assertSegment(seg, ctx) {
       if (seg.value < 0n || seg.value > 0xFFFFFFFFn) {
         throw new TypeError(`${ctx}: PathSegment.index.value must be u32 integer`);
       }
-      // CBOR decoder may deliver the index as BigInt — normalize in place
+      // CBOR decoder may deliver the index as BigInt - normalize in place
       // so traversal uses a plain Number array index.
       seg.value = Number(seg.value);
     } else if (!Number.isInteger(seg.value) || seg.value < 0 || seg.value > 0xFFFFFFFF) {
@@ -121,10 +121,10 @@ function assertSegment(seg, ctx) {
   }
 }
 
-// Klucze map, których NIGDY nie zapisujemy do JS object'u — `__proto__`
+// Klucze map, których NIGDY nie zapisujemy do JS object'u - `__proto__`
 // w literalu obiektu nie modyfikuje prototypu null-prototype map'y, ale
 // trzymanie ich jako legalnych state keys i tak otwierałoby surface'y
-// w innych enginach. Odrzucamy je defensywnie z TypeMismatch — addon
+// w innych enginach. Odrzucamy je defensywnie z TypeMismatch - addon
 // wciąż widzi spójny błąd, a dispatcher dostaje wire-stable reject.
 const FORBIDDEN_MAP_KEYS = Object.freeze(
   new Set(['__proto__', 'prototype', 'constructor'])
@@ -132,7 +132,7 @@ const FORBIDDEN_MAP_KEYS = Object.freeze(
 
 // Deep clone głębokiej struktury (mapy + arrayE + skalary) zachowujący
 // null-prototype na każdej mapie. `structuredClone` regeneruje
-// `Object.prototype` na map'ach, co psuje nasz invariant — używamy
+// `Object.prototype` na map'ach, co psuje nasz invariant - używamy
 // własnego walker'a. BigInt, string, number, bool, null są kopiowane
 // by-value; Value::Bytes (Uint8Array) jest kopiowany jako nowa kopia
 // bufora, bo addony mogą oczekiwać że store nie współdzieli buforów.
@@ -155,7 +155,7 @@ function cloneStateValue(v) {
     for (const k of Object.keys(v)) out[k] = cloneStateValue(v[k]);
     return out;
   }
-  // Defensive: nieoczekiwany typ — zwracamy by-reference, ale to nie
+  // Defensive: nieoczekiwany typ - zwracamy by-reference, ale to nie
   // powinno się dziać po walidacji w writeAtPath.
   return v;
 }
@@ -180,7 +180,7 @@ function isStateMap(v) {
 }
 
 function normalizeStateValue(v, ctx) {
-  // Wire Value używa null jako brak — undefined nie istnieje na wire.
+  // Wire Value używa null jako brak - undefined nie istnieje na wire.
   if (v === undefined) {
     throw rejectError(
       PATCH_REJECT_REASON.TypeMismatch,
@@ -234,7 +234,7 @@ function assertPath(path, ctx) {
     throw new TypeError(`${ctx}: StatePath must be Array<PathSegment>`);
   }
   if (path.length > MAX_STATE_PATH_SEGMENTS) {
-    // `rejectError` z reason'em DepthExceeded — `applyPatch` przechwyci
+    // `rejectError` z reason'em DepthExceeded - `applyPatch` przechwyci
     // i wpisze do wire'owego PatchRejected. Caller spoza applyPatch
     // (np. subscribe()) zobaczy zwykły Error z `__patchRejectReason`,
     // co jest semantycznie informacyjne.
@@ -256,10 +256,10 @@ function assertPath(path, ctx) {
   }
 }
 
-/// Kanoniczny klucz stringowy z StatePath — używany do indeksowania
+/// Kanoniczny klucz stringowy z StatePath - używany do indeksowania
 /// subskrybentów i porównań prefiksów. Format: każdy segment zakodowany
 /// jako `k:<value>` lub `i:<value>`, połączone US (`\x1F`). Format ten
-/// nie wycieka na wire — ma sens tylko w pamięci JS.
+/// nie wycieka na wire - ma sens tylko w pamięci JS.
 function pathKey(path) {
   if (path.length === 0) return '';
   const parts = new Array(path.length);
@@ -428,7 +428,7 @@ export class StateStore {
     }
   }
 
-  /// Listener dla PatchRejected — addon dispatcher emituje to do backendu.
+  /// Listener dla PatchRejected - addon dispatcher emituje to do backendu.
   onPatchRejected(callback) {
     this._assertAlive();
     if (typeof callback !== 'function') {
@@ -452,7 +452,7 @@ export class StateStore {
     }
     const rev = this._toRev(state_revision, 'applySnapshot.state_revision');
     if (this._snapshotBuffer != null && this._snapshotBuffer.revision !== rev) {
-      // Sender bumped revision mid-stream — dropujemy bufor I bieżący chunk;
+      // Sender bumped revision mid-stream - dropujemy bufor I bieżący chunk;
       // czekamy na świeży snapshot dla nowej rewizji.
       // eslint-disable-next-line no-console
       console.warn(
@@ -471,7 +471,7 @@ export class StateStore {
       if (this._snapshotBuffer.entries.length > MAX_SNAPSHOT_ENTRIES) {
         // eslint-disable-next-line no-console
         console.warn(
-          '[state-store] applySnapshot: MAX_SNAPSHOT_ENTRIES exceeded — dropping buffer'
+          '[state-store] applySnapshot: MAX_SNAPSHOT_ENTRIES exceeded - dropping buffer'
         );
         this._snapshotBuffer = null;
         return false;
@@ -487,7 +487,7 @@ export class StateStore {
         writeAtPath(newRoot, ent.path, safeValue, /*createIntermediates=*/ true);
       }
     } catch (err) {
-      // Malformed snapshot — keep current root, abort.
+      // Malformed snapshot - keep current root, abort.
       // eslint-disable-next-line no-console
       console.warn('[state-store] applySnapshot: failed to build root:', err.message);
       this._snapshotBuffer = null;
@@ -504,7 +504,7 @@ export class StateStore {
       (container) => arrayLength(readAtPath(oldRoot, container)) !== arrayLength(readAtPath(newRoot, container))
     );
     // Po snapshotcie powiadamiamy wszystkich subskrybentów (cała ścieżka
-    // mogła się zmienić) — dispatchujemy single root-level notify.
+    // mogła się zmienić) - dispatchujemy single root-level notify.
     this._notifyRoot(oldRoot);
     return true;
   }
@@ -512,9 +512,9 @@ export class StateStore {
   /// Aplikuje `StatePatch` z §6.4 atomowo. Albo wszystkie operacje przejdą
   /// i revision skacze do `newRevision`, albo żadna i emitowany jest
   /// `PatchRejected` (0x0123) zgodny ze spec'em. `msgId` to identyfikator
-  /// wire'owy odrzucanego StatePatch — caller go zna z dispatcher'a.
+  /// wire'owy odrzucanego StatePatch - caller go zna z dispatcher'a.
   /// Stale `panelEpoch` jest dropowane bez emisji PatchRejected (spec nie
-  /// przewiduje EpochMismatch jako powodu — kontroluje to dispatcher).
+  /// przewiduje EpochMismatch jako powodu - kontroluje to dispatcher).
   applyPatch({ base_revision, new_revision, ops, panel_epoch, msg_id }) {
     this._assertAlive();
     if (!this._checkEpoch(panel_epoch, 'applyPatch')) return false;
@@ -532,7 +532,7 @@ export class StateStore {
       });
       return false;
     }
-    // Snapshot root (structuredClone) — atomowy rollback przy błędzie operacji.
+    // Snapshot root (structuredClone) - atomowy rollback przy błędzie operacji.
     const snapshot = cloneStateValue(this._root);
     const changedPaths = [];
     try {
@@ -545,7 +545,7 @@ export class StateStore {
         changedPaths.push(op.path);
       }
     } catch (err) {
-      // Rollback — restore root, emit PatchRejected.
+      // Rollback - restore root, emit PatchRejected.
       this._root = snapshot;
       const reason =
         err && err.__patchRejectReason
@@ -555,7 +555,7 @@ export class StateStore {
         rejected_msg_id,
         reason,
         // §6.4 PatchRejected.current_revision: Option<u64>. Dispatcher
-        // (CBOR encoder) musi emitować CBOR `null`, nie absent — explicite
+        // (CBOR encoder) musi emitować CBOR `null`, nie absent - explicite
         // ustawiamy null żeby JS-encoder nie pominął klucza.
         current_revision: null,
       });
@@ -567,8 +567,8 @@ export class StateStore {
     return true;
   }
 
-  /// `StateReset` z §6.4 (0x0122) — czyści cały stan, ustawia revision na
-  /// `new_revision`. Wymagane pole zgodnie ze spec — brak go to bug w
+  /// `StateReset` z §6.4 (0x0122) - czyści cały stan, ustawia revision na
+  /// `new_revision`. Wymagane pole zgodnie ze spec - brak go to bug w
   /// dispatcher'ze, nie tryb domyślny.
   applyReset({ panel_epoch, new_revision } = {}) {
     this._assertAlive();
@@ -588,7 +588,7 @@ export class StateStore {
     return true;
   }
 
-  /// Atomowy overlay (np. z `SlotContent.state_overlay`) — bez zmiany
+  /// Atomowy overlay (np. z `SlotContent.state_overlay`) - bez zmiany
   /// revision i bez weryfikacji baseRevision. Stosowane razem z
   /// SlotContent w jednym wire frame.
   applyOverlay(entries) {
@@ -664,7 +664,7 @@ export class StateStore {
       );
     }
     if (e !== this.panel_epoch) {
-      // Stale message for an old panel epoch — silently drop. Spec §6.4 nie
+      // Stale message for an old panel epoch - silently drop. Spec §6.4 nie
       // przewiduje EpochMismatch jako reason w PatchRejected; filtrowanie
       // po epoch należy do dispatcher'a, store jest tu defensywny.
       // eslint-disable-next-line no-console
@@ -697,7 +697,7 @@ export class StateStore {
 
   /// After a patch / overlay: edits under a written path learn the server's
   /// new value; an edit inside an array the write touched (the array itself
-  /// or an ancestor) is dropped — the index may now name another row.
+  /// or an ancestor) is dropped - the index may now name another row.
   _reconcileAfterWrites(changedPaths) {
     const touches = (path) => changedPaths.some((c) => isPrefixOf(c, path) || isPrefixOf(path, c));
     this._reconcilePending(
@@ -825,7 +825,7 @@ export class StateStore {
 }
 
 // =============================================================================
-// PatchOp dispatcher — mutuje in-place, rzuca Error z `__patchRejectReason`
+// PatchOp dispatcher - mutuje in-place, rzuca Error z `__patchRejectReason`
 // przy konfliktach typu / index out of bounds / nieznanej operacji.
 // =============================================================================
 
@@ -960,7 +960,7 @@ function incrementValue(current, delta) {
     typeof current === 'number' && Number.isSafeInteger(current);
   if (!currentIsBig && !currentIsSafeInt) {
     // Explicite odrzucamy stringi, booleany, floaty oraz unsafe Number-y
-    // — żaden inny typ nie ma sensu liczbowego dla increment.
+    // - żaden inny typ nie ma sensu liczbowego dla increment.
     throw rejectError(
       PATCH_REJECT_REASON.TypeMismatch,
       `increment expects BigInt or safe-integer Number at path, got ${describeType(current)}`
@@ -972,7 +972,7 @@ function incrementValue(current, delta) {
     return a + b;
   }
   // Oba operandy są Number. Promotujemy do BigInt, jeśli wynik wypadłby
-  // poza safe-integer range — żeby nie tracić cichą precyzję. i64 z wire'u
+  // poza safe-integer range - żeby nie tracić cichą precyzję. i64 z wire'u
   // może być spoza Number.MAX_SAFE_INTEGER.
   const sum = current + delta;
   if (!Number.isSafeInteger(sum)) {
@@ -987,7 +987,7 @@ function arrayLength(v) {
 
 /// Writes `value` at `path` only when the slot already has a home: the parent
 /// container exists with the right kind and an index names an existing
-/// element. Never creates intermediates or appends — a user edit must not
+/// element. Never creates intermediates or appends - a user edit must not
 /// invent rows or map entries the server does not have. Returns success.
 function writeExisting(root, path, value) {
   if (path.length === 0) return false;
@@ -1109,7 +1109,7 @@ function writeAtPath(root, path, value, createIntermediates) {
         );
       }
       if (seg.value > node.length) {
-        // Padding wymagałby wpisania nulli powyżej top — wymagamy ścisłej
+        // Padding wymagałby wpisania nulli powyżej top - wymagamy ścisłej
         // sekwencji indeksów (write-through dopuszczone wyłącznie na
         // pozycję ≤ length, by uniknąć DoS przez gigantyczny u32 index).
         throw rejectError(
@@ -1190,7 +1190,7 @@ function deleteAtPath(root, path) {
 }
 
 // =============================================================================
-// Eksport pomocniczy — używany przez testy i higher-level renderery.
+// Eksport pomocniczy - używany przez testy i higher-level renderery.
 // =============================================================================
 
 export {

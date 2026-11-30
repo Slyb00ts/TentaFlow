@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib/chat-metrics.js — decode speed and time-to-first-token of ONE chat
+// File: lib/chat-metrics.js - decode speed and time-to-first-token of ONE chat
 // conversation, measured from the deltas that conversation's own stream
 // delivers. Nothing here reads node-wide or model-wide counters: other users'
 // traffic must never move these numbers.
@@ -86,7 +86,7 @@ export class SessionMetrics {
     if (this.values.length > MAX_SAMPLES) this.values.shift();
   }
 
-  /** Forgets the newest `n` samples — the ones a cut-off answer contributed. */
+  /** Forgets the newest `n` samples - the ones a cut-off answer contributed. */
   drop(n) {
     if (n > 0) this.values.splice(Math.max(0, this.values.length - n), n);
   }
@@ -108,7 +108,7 @@ export class SessionMetrics {
 
   get count() { return this.values.length; }
 
-  /** null while there is nothing to show — the bar renders a dash then. */
+  /** null while there is nothing to show - the bar renders a dash then. */
   stats() {
     const v = this.values;
     if (v.length === 0) return null;

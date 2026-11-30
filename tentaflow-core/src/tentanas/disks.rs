@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/disks.rs — disk inventory, live I/O, SMART/NVMe health and
+// File: tentanas/disks.rs - disk inventory, live I/O, SMART/NVMe health and
 //       the sampler (plan-02 §5.4, tab "Dyski"). Sources, all JSON or /proc:
 //
 //       lsblk -J -b        identity, size, transport, partitions, mounts
@@ -39,12 +39,12 @@ const SMART_EVERY: Duration = Duration::from_secs(30 * 60);
 const PRUNE_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 const SUMMARY_EVERY: Duration = Duration::from_secs(60);
 /// A `wipefs` of one disk is a handful of small writes and a re-read, so the
-/// only way it takes minutes is a device that has stopped answering — which
+/// only way it takes minutes is a device that has stopped answering - which
 /// is precisely the case the timeout has to end rather than wait out.
 const WIPE_TIMEOUT: Duration = Duration::from_secs(180);
 /// Points of the per-row sparkline (one per tick → five minutes).
 const HISTORY_POINTS: usize = 60;
-/// Ticks the IOPS baseline of the Overview tile averages over — one hour.
+/// Ticks the IOPS baseline of the Overview tile averages over - one hour.
 /// It is a live indicator, not history, so it stays in the sampler's memory:
 /// the minute samples in `tentanas.db` carry throughput and latency, never
 /// per-direction operation rates.
@@ -56,8 +56,10 @@ const LSBLK_COLUMNS: &str =
     "NAME,PATH,TYPE,MODEL,SERIAL,WWN,SIZE,TRAN,ROTA,RM,REV,VENDOR,MOUNTPOINTS,FSTYPE,LABEL,UUID";
 
 /// Device name prefixes that are not physical disks (virtual, optical,
-/// arrays and volumes built ON disks — those belong to the pool views).
-const SKIP_PREFIXES: &[&str] = &["loop", "ram", "zram", "zd", "dm-", "sr", "fd", "md", "nbd", "drbd"];
+/// arrays and volumes built ON disks - those belong to the pool views).
+const SKIP_PREFIXES: &[&str] = &[
+    "loop", "ram", "zram", "zd", "dm-", "sr", "fd", "md", "nbd", "drbd",
+];
 
 /// Older util-linux emits every JSON value as a string; newer ones type them.
 fn json_str(v: &Value) -> Option<String> {
@@ -118,7 +120,7 @@ struct Usage {
     /// this says what, so the "used" role can name it instead of being a
     /// catch-all the reader cannot act on.
     fs_hint: Option<String>,
-    /// UUID of the very signature `fs_hint` names — the two are set together
+    /// UUID of the very signature `fs_hint` names - the two are set together
     /// and never separately, because a disk reporting one filesystem's type
     /// beside another's UUID is what an import would then adopt.
     fs_uuid: Option<String>,
@@ -213,7 +215,7 @@ pub fn disk_from_lsblk(node: &Value) -> Option<NasDisk> {
     let vendor = node.get("vendor").and_then(json_str);
     let model = node.get("model").and_then(json_str).unwrap_or_default();
     let model = match vendor {
-        // lsblk reports ATA disks with vendor "ATA" — the model already
+        // lsblk reports ATA disks with vendor "ATA" - the model already
         // names the maker there.
         Some(v) if !model.starts_with(&v) && v != "ATA" => format!("{v} {model}"),
         _ => model,
@@ -259,8 +261,8 @@ pub fn disk_from_lsblk(node: &Value) -> Option<NasDisk> {
         // it; `refresh_inventory` fills these from `zpool status`.
         vdev_role: String::new(),
         vdev_kind: String::new(),
-        // An Elastic Array leaves NO signature on its disks — the union is a
-        // mergerfs mount over ordinary per-disk filesystems — so lsblk cannot
+        // An Elastic Array leaves NO signature on its disks - the union is a
+        // mergerfs mount over ordinary per-disk filesystems - so lsblk cannot
         // see this either; `refresh_inventory` fills it from this node's own
         // array rows.
         array_role: String::new(),
@@ -278,7 +280,7 @@ pub fn disk_from_lsblk(node: &Value) -> Option<NasDisk> {
 // occupies the disk and what to do about it.
 //
 // NONE of these checks is a safety guarantee, and the code must not pretend
-// otherwise. `lsblk` — which is all `NasDisk` is built from — cannot see an
+// otherwise. `lsblk` - which is all `NasDisk` is built from - cannot see an
 // Elastic Array branch at all: the branches are mounted inside the union
 // process's own mount namespace and only the union is published to the host.
 // On a live node `grep -c xfs /proc/mounts` read 0 while nine branches were
@@ -291,7 +293,7 @@ pub fn disk_from_lsblk(node: &Value) -> Option<NasDisk> {
 /// protocol struct does not carry: whether the array is serving right now.
 ///
 /// Read from the node's journals (`0700 root`), which is the only place a
-/// dissolved array still exists — a dissolve keeps the journal so the array
+/// dissolved array still exists - a dissolve keeps the journal so the array
 /// import can take the array back, and the database row is gone.
 pub struct JournalClaim {
     pub claim: NasDiskWipeJournalClaim,
@@ -307,8 +309,8 @@ pub struct JournalClaim {
 pub const JOURNAL_OTHER_ORG: &str = "journal_other_org";
 
 /// The role a disk of ANOTHER organisation's live Elastic Array is shown
-/// under (`hide_other_org_array`). The disk inventory is the node's — every
-/// tenant's Disks tab reads the same lsblk scan and the same array rows — so
+/// under (`hide_other_org_array`). The disk inventory is the node's - every
+/// tenant's Disks tab reads the same lsblk scan and the same array rows - so
 /// the membership `apply_array_membership` fills in names every tenant's
 /// arrays. The disk stays visible (it is shared hardware, and hiding it would
 /// look like a free disk), but only as "in another organisation's array".
@@ -317,7 +319,7 @@ pub const ROLE_OTHER_ORG_ARRAY: &str = "other_org_array";
 /// Turns a disk of an Elastic Array that `own_arrays` (the asking
 /// organisation's array names) does not hold into a disk of "another
 /// organisation's array": no array name, no part in it, no branch filesystem,
-/// no mount path. Applied per request, on the copy that leaves the server —
+/// no mount path. Applied per request, on the copy that leaves the server -
 /// the shared inventory keeps the real membership, which the node's own
 /// checks (pool eligibility, array claims) need whoever asks.
 ///
@@ -389,7 +391,7 @@ pub fn hide_other_org_array(disk: &mut NasDisk, own_arrays: &std::collections::B
 /// Whether `path` may be shown to this caller: anything outside the Elastic
 /// branch root is shared hardware or a ZFS/mdraid mount, named by a label ON
 /// the disk rather than by an org, so it is always kept. A branch mount is
-/// kept only when its `<array>` segment is one of `own_arrays` — otherwise
+/// kept only when its `<array>` segment is one of `own_arrays` - otherwise
 /// it names another organisation's array and must go, exactly like
 /// `member_of` above.
 fn own_branch_mount(path: &str, own_arrays: &std::collections::BTreeSet<String>) -> bool {
@@ -404,13 +406,13 @@ fn refuse(code: &str, detail: String) -> NasDiskWipeRefusal {
 }
 
 /// The one refusal for a disk another organisation of this node holds, live
-/// or through its journal alike. It names no array — the caller may not know
-/// it — and says only what this organisation cannot do.
+/// or through its journal alike. It names no array - the caller may not know
+/// it - and says only what this organisation cannot do.
 fn refuse_other_org(name: &str) -> NasDiskWipeRefusal {
     refuse(
         JOURNAL_OTHER_ORG,
         format!(
-            "{name}: the disk belongs to an Elastic Array of another organisation on this node — \
+            "{name}: the disk belongs to an Elastic Array of another organisation on this node - \
              this organisation can neither clear nor adopt it"
         ),
     )
@@ -426,7 +428,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
         "system" => refusals.push(refuse(
             "system",
             format!(
-                "{name}: this is the node's system disk ({}) — no operation frees it; \
+                "{name}: this is the node's system disk ({}) - no operation frees it; \
                  move the system to another medium if this disk has to be free",
                 mounts()
             ),
@@ -434,7 +436,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
         "pool_member" => refusals.push(refuse(
             "zfs_pool",
             format!(
-                "{name}: the disk belongs to ZFS pool {} — destroy the pool or detach this disk \
+                "{name}: the disk belongs to ZFS pool {} - destroy the pool or detach this disk \
                  from it, then clear it again",
                 disk.member_of.as_deref().unwrap_or("?")
             ),
@@ -442,7 +444,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
         "array_member" if disk.array_role.is_empty() => refusals.push(refuse(
             "mdraid",
             format!(
-                "{name}: the disk is a member of mdraid array {} — stop the array \
+                "{name}: the disk is a member of mdraid array {} - stop the array \
                  (mdadm --stop) and clear the disk again",
                 disk.member_of.as_deref().unwrap_or("?")
             ),
@@ -454,7 +456,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
         "array_member" => refusals.push(refuse(
             "elastic_member",
             format!(
-                "{name}: the disk belongs to Elastic Array {} as {} — dissolve the array, then \
+                "{name}: the disk belongs to Elastic Array {} as {} - dissolve the array, then \
                  clear its disks",
                 disk.member_of.as_deref().unwrap_or("?"),
                 disk.array_role
@@ -465,12 +467,12 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
         // without the name the `elastic_member` sentence above would print.
         ROLE_OTHER_ORG_ARRAY => refusals.push(refuse_other_org(name)),
         // A LUN another target serves to this node (`mark_remote`). Clearing
-        // it from here erases the target's volume — possibly this node's own
-        // export reached over loopback — under the clients that use it.
+        // it from here erases the target's volume - possibly this node's own
+        // export reached over loopback - under the clients that use it.
         ROLE_REMOTE => refusals.push(refuse(
             ROLE_REMOTE,
             format!(
-                "{name}: this is a remote disk (iSCSI/NVMe-oF) this node sees as a client — \
+                "{name}: this is a remote disk (iSCSI/NVMe-oF) this node sees as a client - \
                  its data belongs to the target that exports it; log out of the target \
                  instead of clearing the disk"
             ),
@@ -478,7 +480,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
         "mounted" => refusals.push(refuse(
             "mounted",
             format!(
-                "{name}: the disk has a mounted filesystem ({}) — unmount it and clear it again",
+                "{name}: the disk has a mounted filesystem ({}) - unmount it and clear it again",
                 mounts()
             ),
         )),
@@ -487,19 +489,19 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
     // A mount the role did not already refuse. `role_of` reports 'system' or
     // 'mounted' for a disk with mountpoints, so this only fires for one the
     // inventory classified by a signature while something still has it
-    // mounted — and it is then the last legible warning before the kernel's.
+    // mounted - and it is then the last legible warning before the kernel's.
     if refusals.is_empty() && !disk.mountpoints.is_empty() {
         refusals.push(refuse(
             "mounted",
             format!(
-                "{name}: the disk has a mounted filesystem ({}) — unmount it and clear it again",
+                "{name}: the disk has a mounted filesystem ({}) - unmount it and clear it again",
                 mounts()
             ),
         ));
     }
     let claim = journal.and_then(|journal| match journal.serving {
         // Another tenant's array, served or dissolved alike: refused, and
-        // refused WITHOUT its name — the claim carries none by now
+        // refused WITHOUT its name - the claim carries none by now
         // (`journal_claim_of`). The owner's rule is that a tenant may not
         // destroy what it may not adopt, and it may not adopt this.
         _ if journal.claim.owner_kind == super::elastic::OWNER_KIND_OTHER_ORG_ON_NODE => {
@@ -515,7 +517,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
                 "journal_serving",
                 format!(
                     "{name}: the disk belongs to Elastic Array {}, which still serves its union on \
-                     this node — dissolve the array, then clear its disks",
+                     this node - dissolve the array, then clear its disks",
                     journal.claim.name
                 ),
             ));
@@ -525,7 +527,7 @@ pub fn plan_wipe(disk: &NasDisk, journal: Option<JournalClaim>) -> NasDiskWipePl
             refusals.push(refuse(
                 "journal_unknown",
                 format!(
-                    "{name}: whether Elastic Array {} is still served could not be read — \
+                    "{name}: whether Elastic Array {} is still served could not be read - \
                      an unknown state is not a free one; read the plan again when the node \
                      answers",
                     journal.claim.name
@@ -579,7 +581,7 @@ pub enum WipeRefusal {
 /// ever built: the plan request cannot reach it, which is what makes the plan
 /// read-only by construction rather than by review.
 ///
-/// `plan` must be the node's OWN plan, never one a client carried back — the
+/// `plan` must be the node's OWN plan, never one a client carried back - the
 /// device set moves, and a plan is a statement about the moment it was read.
 pub fn wipe_command(
     plan: &NasDiskWipePlan,
@@ -625,7 +627,7 @@ pub fn wipe_command(
             return Err(WipeRefusal::BadRequest(
                 Refusal::bad_request(
                     "disk_wipe_no_journal",
-                    "No Elastic Array journal reserves this disk — read the plan again",
+                    "No Elastic Array journal reserves this disk - read the plan again",
                 )
                 .wire(),
             ))
@@ -636,10 +638,10 @@ pub fn wipe_command(
                 Refusal::not_available(
                     "disk_wipe_journal_unacknowledged",
                     format!(
-                        "The journal of dissolved Elastic Array {} still reserves this disk — confirm \
+                    "The journal of dissolved Elastic Array {} still reserves this disk - confirm \
                          the loss of this array or bring it back with an array import",
-                        claim.name
-                    ),
+                    claim.name
+                ),
                 )
                 .param("array", &claim.name)
                 .wire(),
@@ -663,7 +665,7 @@ pub fn wipe_command(
 /// A job rather than a direct answer for two reasons that are not cosmetic:
 /// the step log IS the audit trail of the one operation in the product that
 /// erases a disk outside a create, and the Disks tab has to show the disk as
-/// `free` afterwards — which only a fresh inventory can say, and saying it
+/// `free` afterwards - which only a fresh inventory can say, and saying it
 /// here means the admin does not have to wait out a poll to learn whether the
 /// disk actually came back.
 pub async fn wipe_job(
@@ -684,7 +686,7 @@ pub async fn wipe_job(
     for step in &result.steps {
         h.log(step);
     }
-    // The signature's kind, place and label — a label is a name somebody
+    // The signature's kind, place and label - a label is a name somebody
     // chose. Its UUID is an id and is not written (owner decision
     // 2026-09-26: job logs carry no ids).
     for signature in &result.removed {
@@ -718,14 +720,14 @@ pub async fn wipe_job(
 /// renaming the disk between two boots.
 ///
 /// `current` is the instance asking. Whether the journal is somebody else's
-/// is decided HERE, against it — the dialog used to infer "foreign" from the
+/// is decided HERE, against it - the dialog used to infer "foreign" from the
 /// owner ids merely being filled in, which they always are, and so called
 /// this instance's own dissolved arrays another instance's.
 ///
 /// A journal of another organisation that lives on this node
 /// (`OWNER_KIND_OTHER_ORG_ON_NODE`, decided against `orgs_on_node`) is still
-/// returned — the disk IS claimed, and pretending otherwise would offer to
-/// erase another tenant's array — but as a claim that carries nothing but
+/// returned - the disk IS claimed, and pretending otherwise would offer to
+/// erase another tenant's array - but as a claim that carries nothing but
 /// that code: no array id, no name, no role, no member count, no ids.
 /// `plan_wipe` turns it into a refusal that names no array.
 pub fn journal_claim_of(
@@ -798,7 +800,7 @@ pub fn journal_claim_of(
 
 /// Kernel name → (vdev role, vdev kind) for every leaf of every imported
 /// pool. The Disks tab names the group a disk serves ("tank · RAIDZ2"), which
-/// only `zpool status` knows; reading it here — once per inventory refresh —
+/// only `zpool status` knows; reading it here - once per inventory refresh -
 /// keeps it off the tab's five-second poll, where it used to cost a full pool
 /// listing (datasets and snapshots included) per tick.
 ///
@@ -812,9 +814,9 @@ pub fn journal_claim_of(
 /// It is `None` when any pool could not be read: a
 /// leaf missing from a PARTIAL read is unknown, not healthy, and reading it
 /// as healthy would close a faulted disk's alert on one failed `zpool
-/// status` and re-raise it — with a new timestamp — on the next.
+/// status` and re-raise it - with a new timestamp - on the next.
 ///
-/// The third answer is the pools that ARE imported, name → GUID — what tells
+/// The third answer is the pools that ARE imported, name → GUID - what tells
 /// "this disk left every pool" from "its pool is not imported yet"
 /// (`awaiting_pool_import`), and what the node remembers as its pools
 /// (`store::remember_pools`).
@@ -860,7 +862,7 @@ async fn vdev_membership() -> (HashMap<String, (String, String)>, Option<HashMap
 /// `linux_raid_member` superblock and ZFS a `zfs_member` label, so lsblk alone
 /// can name those owners; an Elastic Array is a union mount over ordinary xfs
 /// or ext4 filesystems, one per branch, and nothing on the disk says which
-/// array it serves. Only this node's database knows — which is why the lookup
+/// array it serves. Only this node's database knows - which is why the lookup
 /// happens HERE, once per inventory refresh, and never on the tab's
 /// five-second poll, for the same reason `vdev_membership` is read here.
 ///
@@ -919,7 +921,7 @@ fn apply_membership(
 ///
 /// Without this the branches of an array fall through `role_of` to the
 /// catch-all `used` (or `mounted`), which is why a node with one array of 23
-/// disks showed "Zajęty · xfs" 23 times: true, and useless — the filesystem is
+/// disks showed "Zajęty · xfs" 23 times: true, and useless - the filesystem is
 /// an implementation detail of the union, and the thing the admin acts on is
 /// the array.
 fn apply_array_membership(d: &mut NasDisk, arrays: &HashMap<String, (String, String)>) {
@@ -983,8 +985,8 @@ pub const ROLE_REMOTE: &str = "remote";
 /// local controller.
 const NVME_FABRIC_TRANSPORTS: &[&str] = &["tcp", "rdma", "fc", "loop"];
 
-/// Whether `disk` is a LUN served by a target — this node's own export over
-/// loopback included — rather than a device in this machine, and over what.
+/// Whether `disk` is a LUN served by a target - this node's own export over
+/// loopback included - rather than a device in this machine, and over what.
 ///
 /// MEASURED on rig11 (MAJOR 27, 2026-09-26): an iSCSI login to a LIO fileio
 /// LUN appeared as `sdz`, model `LIO-ORG FILEIO`, no serial and no WWN, and
@@ -996,7 +998,7 @@ const NVME_FABRIC_TRANSPORTS: &[&str] = &["tcp", "rdma", "fc", "loop"];
 /// The transport is read from sysfs first, because the model string is the
 /// target's to choose (LIO and nvmet both let an admin rename it):
 ///   * iSCSI: lsblk's `TRAN=iscsi`, or the device path under an iSCSI host's
-///     session (`…/host7/session1/target7:0:0/7:0:0:0/block/sdz`) — the
+///     session (`…/host7/session1/target7:0:0/7:0:0:0/block/sdz`) - the
 ///     layout `scsi_transport_iscsi` creates, iSER included;
 ///   * NVMe: the controller's `transport` (`tcp`, `rdma`, `fc`, `loop`), read
 ///     from the namespace's controller, from every controller of its
@@ -1014,7 +1016,7 @@ pub fn remote_transport(sys_root: &Path, disk: &NasDisk) -> Option<&'static str>
     // MINOR 5): the model string is only a fallback for a device whose
     // transport this node could not read. A LIO LUN handed to a VM through
     // vhost-scsi reads `LIO-ORG` inside the guest and is that guest's LOCAL
-    // disk — its transport (virtio_scsi) says so, and it must stay a
+    // disk - its transport (virtio_scsi) says so, and it must stay a
     // candidate; the same for an nvmet-backed namespace behind a PCIe
     // controller.
     if name.starts_with("nvme") {
@@ -1247,14 +1249,14 @@ fn attr_value(doc: &Value, id: u64) -> Option<u64> {
 }
 
 /// Unrecovered errors of a SCSI disk, summed over the command classes it
-/// reported. They are disjoint event counts — a read that failed is not a write
-/// that failed — so the total is the disk's media-error count; `max` would hide
+/// reported. They are disjoint event counts - a read that failed is not a write
+/// that failed - so the total is the disk's media-error count; `max` would hide
 /// every class but the worst, and a bare "any of them is non-zero" would throw
 /// away the number the disk list and the minute samples show.
 ///
 /// smartctl emits only the classes the disk answered for: `verify` is absent on
 /// all ten SAS disks this was measured against, so no key may be assumed. A
-/// document that carries none of them returns None rather than 0 — "the disk
+/// document that carries none of them returns None rather than 0 - "the disk
 /// did not report it" is not "the disk reported none".
 fn scsi_uncorrected_errors(doc: &Value) -> Option<u64> {
     let log = doc.get("scsi_error_counter_log")?;
@@ -1325,7 +1327,7 @@ pub fn summarize_smart(doc: &Value) -> SmartSummary {
         // above is None for them. The grown defect list is the SCSI analogue of
         // reallocated sectors: blocks the drive reassigned after it left the
         // factory. The error counter log is the analogue of the ATA
-        // uncorrectable counts. `pending` and `crc_errors` stay unmapped — SCSI
+        // uncorrectable counts. `pending` and `crc_errors` stay unmapped - SCSI
         // exposes no honest equivalent of a pending-reallocation count or of the
         // SATA interface CRC counter.
         if s.reallocated.is_none() {
@@ -1349,7 +1351,7 @@ pub fn summarize_smart(doc: &Value) -> SmartSummary {
     // NVMe has no status block at all: it reports a running test in the header
     // of the self-test log itself. `current_self_test_operation.value` is the
     // operation code and 0 means none is running, and the percentage is emitted
-    // ONLY while one is — in `nvmeprint.cpp` the assignment
+    // ONLY while one is - in `nvmeprint.cpp` the assignment
     // `jref["current_self_test_completion_percent"]` sits inside
     // `if (self_test_log.current_operation & 0xf)`, under
     // `jref = jglb["nvme_self_test_log"]`. Verified against smartctl 7.5
@@ -1376,7 +1378,7 @@ pub fn summarize_smart(doc: &Value) -> SmartSummary {
     // now its self-test verdict reached NOTHING: a genuinely failed NVMe test
     // (result 5, 6 or 7) left `self_test_failed` false and `score_health`
     // never saw it. Reading the normalised entries covers both transports with
-    // one rule — and it is only safe because the mapping above now separates
+    // one rule - and it is only safe because the mapping above now separates
     // an abort from a failure. Without that, a test the controller merely
     // interrupted would mark the disk critical.
     //
@@ -1385,20 +1387,20 @@ pub fn summarize_smart(doc: &Value) -> SmartSummary {
     // not enough: a reserved NVMe code (Ah–Eh), an SPC code 3
     // ("unknown error, incomplete"), an SPC reserved code (8–14) and an entry
     // with no parseable result all normalise to "unknown", and any of them
-    // sitting on top was taken as THE verdict — showing a red "failed" row in
+    // sitting on top was taken as THE verdict - showing a red "failed" row in
     // the detail view while `score_health` still called the disk "ok". Listing
     // the verdicts rather than the non-verdicts also keeps a status added
     // later from silently counting as one.
     //
     // An ABORT is not one of them, and used to be. An abort says the run was
-    // stopped — the user's own command, a controller reset, a Format NVM, a
-    // sanitize — and says NOTHING about the medium, so reading it as "the last
+    // stopped - the user's own command, a controller reset, a Format NVM, a
+    // sanitize - and says NOTHING about the medium, so reading it as "the last
     // verdict" let a controller reset or a sanitize silently CLEAR a recorded
     // failure underneath it: the disk had failed a test, one reset later the
     // detail view was green and no alert was ever raised again. It is now
     // skipped exactly like "running" and "unknown", and the newest real verdict
-    // stands. The counter-argument — that a very old failure followed by
-    // aborts may be stale — does not hold: an abort is no evidence that the
+    // stands. The counter-argument - that a very old failure followed by
+    // aborts may be stale - does not hold: an abort is no evidence that the
     // medium improved, and the way to clear a stale failure is a test that
     // PASSES, which still clears it on the next poll. The two mistakes are not
     // symmetric either: a cleared real failure loses the alert on a dying
@@ -1535,7 +1537,7 @@ pub fn smart_self_tests(doc: &Value) -> Vec<NasSmartSelfTest> {
             // writer prints every slot it never set as a literal `null`. A
             // null is not a test: it used to fall through the match below into
             // "unknown" and become a phantom row with an empty kind and zero
-            // hours — which, sitting on top of the list, was then read as the
+            // hours - which, sitting on top of the list, was then read as the
             // disk's last verdict.
             let Some(r) = r.as_object() else {
                 continue;
@@ -1547,7 +1549,7 @@ pub fn smart_self_tests(doc: &Value) -> Vec<NasSmartSelfTest> {
             // 15 means the log slot holds NO result (NVMe Device Self-test Log,
             // Self-test Result field). The real producer drops those entries
             // before it writes JSON (`if (!op || res == 0xf) continue;`), so
-            // this arm is the spec, not the observed shape — kept because it
+            // this arm is the spec, not the observed shape - kept because it
             // costs nothing and reporting the absence of a test as a failure
             // is exactly the defect above.
             if result == Some(15) {
@@ -1563,7 +1565,7 @@ pub fn smart_self_tests(doc: &Value) -> Vec<NasSmartSelfTest> {
                 // An abort is not a failure, exactly as for ATA and SPC. Per
                 // the same field: 1 aborted by a self-test command, 2 by a
                 // controller reset, 3 by a namespace removal, 4 by a Format
-                // NVM, 8 for an unknown reason, 9 by a sanitize — none of
+                // NVM, 8 for an unknown reason, 9 by a sanitize - none of
                 // those says anything bad about the medium. Only 5 (fatal or
                 // unknown error), 6 (a failed segment, unidentified) and 7 (a
                 // failed segment, identified) are real failures.
@@ -1624,14 +1626,14 @@ pub fn smart_self_tests(doc: &Value) -> Vec<NasSmartSelfTest> {
 
 /// SMART's verdict on one disk (§5.4), graded against the SPEC legend of the
 /// Disks tab (n03 "Jak czytać zdrowie"): `ok` = no symptom in any source,
-/// `warning` ("Uwaga") = a symptom that needs watching or a decision — new
-/// reallocations and temperature are the legend's own examples — and
-/// `critical` ("Awaria") = "dysk FAULTED/UNAVAIL — wymagana wymiana", a disk
+/// `warning` ("Uwaga") = a symptom that needs watching or a decision - new
+/// reallocations and temperature are the legend's own examples - and
+/// `critical` ("Awaria") = "dysk FAULTED/UNAVAIL - wymagana wymiana", a disk
 /// that is out of service or must be replaced.
 ///
 /// A COUNTER IS A SYMPTOM, NOT A FAILURE. Before this, a disk with three new
-/// reallocations in a week — the SPEC's `sdd`, "+3 realokacje w 7 dni", drawn
-/// as "Uwaga" on n03, n04 and in the alert list — was shown as "Awaria", the
+/// reallocations in a week - the SPEC's `sdd`, "+3 realokacje w 7 dni", drawn
+/// as "Uwaga" on n03, n04 and in the alert list - was shown as "Awaria", the
 /// same red as a disk that is gone. The urgency of a MOVING count is not lost
 /// with the colour: it is `replacement_advice`'s `urgent` severity, which
 /// does not wait for the two-day threshold, and the reason still says
@@ -1639,22 +1641,22 @@ pub fn smart_self_tests(doc: &Value) -> Vec<NasSmartSelfTest> {
 ///
 /// Rules against the legend (owner decision 2026-09-21):
 /// - reallocated count growing against the week-old sample: was `critical`,
-///   now `warning` — the legend's example of "Uwaga";
-/// - temperature over the critical limit: was `critical`, now `warning` —
+///   now `warning` - the legend's example of "Uwaga";
+/// - temperature over the critical limit: was `critical`, now `warning` -
 ///   temperature is the legend's other example; the reason names the limit;
-/// - pending sectors: was `critical`, now `warning` — the SPEC's `sdd` passed
+/// - pending sectors: was `critical`, now `warning` - the SPEC's `sdd` passed
 ///   its long test "z uwagą: 2 pending sectors" and is "Uwaga";
-/// - media errors (NVMe / SCSI uncorrected): was `critical`, now `warning` —
+/// - media errors (NVMe / SCSI uncorrected): was `critical`, now `warning` -
 ///   the NVMe and SCSI counterpart of pending sectors;
-/// - wear >= 95 %: was `critical`, now `warning` — a worn-out SSD still
+/// - wear >= 95 %: was `critical`, now `warning` - a worn-out SSD still
 ///   serves; replacing it is a decision to plan, not an outage;
 /// - overall SMART FAILED and a failed self-test stay `critical`: they are the
 ///   drive's OWN verdict that it is failing, which is the "wymagana wymiana"
-///   of the legend's "Awaria" — and the pool wizard refuses a `critical` disk
+///   of the legend's "Awaria" - and the pool wizard refuses a `critical` disk
 ///   (`pool-wizard.js`), which is the only thing keeping such a free disk out
 ///   of a new pool;
 /// - static reallocated count, UDMA CRC errors, wear >= 85 %, temperature over
-///   the warning limit: `warning` before and after — they already matched.
+///   the warning limit: `warning` before and after - they already matched.
 ///
 /// FAULTED/UNAVAIL itself is not SMART's to know; `grade_disk_health` adds it
 /// from the pool's leaf state.
@@ -1743,13 +1745,13 @@ pub fn reason_param<'a>(reason: &'a NasHealthReason, key: &str) -> &'a str {
     reason.params.get(key).map_or("?", String::as_str)
 }
 
-/// The node's English sentence for one disk reason — what
+/// The node's English sentence for one disk reason - what
 /// `NasDisk::health_reason` and the disk's health alert carry.
 ///
 /// Word for word what `score_health` and `grade_disk_health` wrote before
 /// the codes existed. WHY it must not drift: the alert rows in `nas_alerts`
 /// still store this text (their own codes need a schema change), and an
-/// alert that is refreshed in place — same severity — would otherwise have
+/// alert that is refreshed in place - same severity - would otherwise have
 /// its detail reworded by nothing but an upgrade. The screens do not read it
 /// any more; they word the codes themselves.
 pub fn disk_reason_sentence(reason: &NasHealthReason) -> String {
@@ -1805,7 +1807,7 @@ pub struct DiskGrade {
 /// FAULTED and UNAVAIL are the legend's "Awaria": the pool no longer reads
 /// the disk, so whatever SMART says about the medium, the redundancy it
 /// provided is already spent. Every other leaf state (online, degraded,
-/// offline, removed, and `unknown` — a state word the parser does not
+/// offline, removed, and `unknown` - a state word the parser does not
 /// recognise) leaves SMART's verdict as it is: OFFLINE and REMOVED are an
 /// admin's act or a pulled disk, and an unreadable word is no evidence of a
 /// failure at all.
@@ -1872,7 +1874,7 @@ pub const ADVICE_AFTER_DAYS: i64 = 2;
 /// `None` when there is nothing to recommend.
 ///
 /// Two independent triggers, both from history this node already keeps:
-/// - the disk has been unhealthy for `ADVICE_AFTER_DAYS` — `warning_since` is
+/// - the disk has been unhealthy for `ADVICE_AFTER_DAYS` - `warning_since` is
 ///   when the open health alert was raised, which is exactly when the health
 ///   last changed for the worse;
 /// - the reallocated count GREW against the week-old sample. That one does not
@@ -1994,7 +1996,7 @@ pub fn advice_for(db: &DbPool, disk: &NasDisk, spares: &[NasDisk]) -> Option<Nas
 /// first. Empty on a healthy node, which is what the UI shows nothing for.
 pub fn advice(db: &DbPool, disks: &[NasDisk]) -> Vec<NasReplacementAdvice> {
     // `vdev_role`, NOT `role`: a hot spare is attached to the pool, so `role_of`
-    // calls it `pool_member` and has no "spare" verdict to give — the spares
+    // calls it `pool_member` and has no "spare" verdict to give - the spares
     // section of `zpool status` is what names it (pools.rs:107), and that lands
     // in `vdev_role`. Filtering on `role` matched nothing on every real node,
     // so "brak spare w puli" was advice this code could never not give.
@@ -2021,7 +2023,7 @@ struct Live {
     smart: SmartSummary,
     /// SMART's own verdict (`score_health`), kept apart from `disk.health`:
     /// the shown health is this raised by the pool's leaf state
-    /// (`grade_disk_health`), and the two are refreshed on different clocks —
+    /// (`grade_disk_health`), and the two are refreshed on different clocks -
     /// SMART every 30 minutes, the leaf state with every inventory pass.
     /// Recombining from the shown value would make a FAULTED verdict stick
     /// after the pool took the disk back.
@@ -2039,7 +2041,7 @@ struct Live {
     /// open by the previous process lifetime (a disk that was FAULTED, and has
     /// since left every pool) is graded `None` both before and after the
     /// first pass, so a leaf-state comparison never sees a change and the
-    /// alert would stay open until a SMART pass — never, on a node without a
+    /// alert would stay open until a SMART pass - never, on a node without a
     /// privilege channel.
     alert_settled: bool,
     /// Whether the last inventory pass held this disk's alert back because
@@ -2050,7 +2052,7 @@ struct Live {
 
 struct State {
     disks: BTreeMap<String, Live>,
-    /// Total IOPS of the node per tick, newest last — the last hour of it.
+    /// Total IOPS of the node per tick, newest last - the last hour of it.
     iops_hour: VecDeque<f64>,
     prev_stats: HashMap<String, DiskStats>,
     prev_stats_at: Option<Instant>,
@@ -2072,7 +2074,7 @@ struct State {
     /// of its disks settling in silence (`pool_import_alerts`).
     boot_held_pools: BTreeSet<String>,
     /// The pools the last complete inventory read saw imported, `None` until
-    /// one did: what the disable preview names (critic wave 9b, MINOR 3) —
+    /// one did: what the disable preview names (critic wave 9b, MINOR 3) -
     /// not the remembered `nas_known_pools`, which also holds a pool that
     /// was exported outside TentaNas.
     imported_pools: Option<BTreeSet<String>>,
@@ -2091,7 +2093,7 @@ fn state() -> &'static RwLock<State> {
 /// WHY: `refresh_inventory` is called by the sampler AND by dispatch (the
 /// wipe plan, array create/add, the journal scan, the wipe job). Two passes
 /// running at once grade under the state lock in one order and write their
-/// alerts, after releasing it, in the other — the older pass's FAULTED raise
+/// alerts, after releasing it, in the other - the older pass's FAULTED raise
 /// lands after the newer pass's resolve, and nothing re-writes it while the
 /// leaf state stays put. A tokio mutex, because a pass holds it across the
 /// `lsblk` and `zpool status` awaits: the read must not start before the
@@ -2189,7 +2191,7 @@ pub fn disk(disk_id: &str) -> Option<NasDisk> {
 }
 
 /// Device path of a known disk, for privileged commands (the catalog then
-/// validates it again — the id → path mapping is this node's own inventory,
+/// validates it again - the id → path mapping is this node's own inventory,
 /// never a caller-supplied path).
 /// The kernel name (`sdg`) behind a `disk_id` (`wwn-5000cca27dc7a4c6`), for
 /// the surfaces that must SHOW a disk rather than identify it. `disk()` would
@@ -2204,23 +2206,23 @@ pub fn disk_name(disk_id: &str) -> Option<String> {
 }
 
 // -----------------------------------------------------------------------------
-// Naming a disk to the admin — ONE rule for every surface
+// Naming a disk to the admin - ONE rule for every surface
 // -----------------------------------------------------------------------------
 //
 // THE RULE (alerts, SMART job subjects and Elastic member cells all go through
 // `shown_disk_name` / `pick_shown_name`):
 //
 //   1. A LIVE name when there is one: the kernel name the inventory holds for
-//      the `disk_id` right now, or — for an Elastic member the inventory does
+//      the `disk_id` right now, or - for an Elastic member the inventory does
 //      not hold yet (a core that has just started, a member whose id scheme
-//      changed) — the kernel name the helper observed for that member's
+//      changed) - the kernel name the helper observed for that member's
 //      device in the same read. Both are the device as it is NOW.
 //   2. Otherwise the LAST KNOWN name the database remembers, and always
 //      MARKED as last-known wherever it is shown ("last seen as sdq"). It is
 //      never presented as the current device: once a disk is gone the kernel
 //      may hand the same name to a different disk, and an unmarked `sdq`
 //      would point the admin at the wrong drive in the shelf.
-//   3. Otherwise no name — the surface says what the disk IS (its part in the
+//   3. Otherwise no name - the surface says what the disk IS (its part in the
 //      array, "a disk") and keeps the id in a tooltip. The id (`wwn-…`,
 //      `sn-…`, `dev-…`) is NEVER the visible text.
 //
@@ -2230,9 +2232,9 @@ pub fn disk_name(disk_id: &str) -> Option<String> {
 /// What `shown_disk_name` found, and how it may be presented.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShownDiskName {
-    /// The device as it is now — shown as-is.
+    /// The device as it is now - shown as-is.
     Live(String),
-    /// The name it was last seen under — shown only marked as last-known.
+    /// The name it was last seen under - shown only marked as last-known.
     LastKnown(String),
     /// Nothing to name it by; the id stays out of the text.
     Unknown,
@@ -2296,8 +2298,8 @@ fn stale(last: Option<Instant>, every: Duration) -> bool {
 /// One pass at a time (`health_gate`). A caller that finds a pass running
 /// WAITS and then runs its own, rather than skipping or sharing the running
 /// one's result: every dispatch caller reads `snapshot()`/`disk()` right
-/// after this returns and acts on it — the wipe plan, the disks picked for an
-/// Elastic create or add, the import candidates, the picture after a wipe —
+/// after this returns and acts on it - the wipe plan, the disks picked for an
+/// Elastic create or add, the import candidates, the picture after a wipe -
 /// so it needs a read that started after its own call, not one that may
 /// predate the wipe or the pool change it is about to judge.
 pub async fn refresh_inventory(db: &DbPool) -> Result<()> {
@@ -2331,14 +2333,14 @@ const BOOT_IMPORT_GRACE: Duration = Duration::from_secs(10 * 60);
 /// Whether a disk's alert must wait for its pool to be imported.
 ///
 /// THE BOOT CASE. After a reboot this process may start before the node has
-/// imported its pools. `zpool list` then answers with no pool at all — a
-/// complete, successful read — so a disk ZFS had FAULTED reads as "no leaf",
+/// imported its pools. `zpool list` then answers with no pool at all - a
+/// complete, successful read - so a disk ZFS had FAULTED reads as "no leaf",
 /// its first-sight settle closes the alert the previous process left open,
 /// and the pool's import a minute later raises it again as a NEW alert: a new
 /// timestamp, the acknowledgement lost, the replacement advice's clock
 /// restarted. The disk says otherwise: its `zfs_member` label names a pool
 /// (`role` 'pool_member', `member_of`), and a pool that is on the disk but
-/// not in `zpool list` is one this node has not imported YET — its leaf
+/// not in `zpool list` is one this node has not imported YET - its leaf
 /// state is unknown, not healthy.
 ///
 /// Only on first sight (`alert_settled` false: a restart, a hot-plug), only
@@ -2376,7 +2378,7 @@ struct PoolImportAlerts {
 /// were held for its import (`awaiting_pool_import`) and that is still not
 /// imported when the window closes used to leave nothing behind: its disks
 /// settled as "no leaf", and a FAULTED disk's alert closed in silence. Now
-/// the pool itself is alerted — "pool X was not imported" — for as long as
+/// the pool itself is alerted - "pool X was not imported" - for as long as
 /// it stays unimported and some disk still carries its label; its disks
 /// settle as before (a destroyed pool's leftover labels hold no disk alert
 /// for ever). A pool that imports, or whose disks no longer name it, drops
@@ -2416,7 +2418,7 @@ fn pool_import_alert_key(pool: &str) -> String {
 }
 
 /// Raises what `pool_import_alerts` found and resolves every open
-/// `pool_not_imported` whose pool imported or is named by no disk any more —
+/// `pool_not_imported` whose pool imported or is named by no disk any more -
 /// one a previous process raised included. A failed write is retried by the
 /// next pass, which computes the same answer.
 fn write_pool_import_alerts(
@@ -2465,7 +2467,7 @@ fn write_pool_import_alerts(
     }
 }
 
-/// The disks of an inventory read that the live state does not hold yet —
+/// The disks of an inventory read that the live state does not hold yet -
 /// the only ones whose persisted health has to be read (`inventory_pass`).
 fn first_seen<'a>(
     found: &'a [NasDisk],
@@ -2644,11 +2646,11 @@ where
 ///
 /// WHY stored rather than re-derived: grading the stored document again
 /// needs the reallocated sample of a week ago, and that sample moves on
-/// every minute — a restart a day after the read graded a different week and
+/// every minute - a restart a day after the read graded a different week and
 /// had to drop the codes whenever the answer differed, leaving the screen on
 /// the bare grade until the next SMART read. A row written before the column
 /// existed has '[]': the disk shows the translated grade with the stored
-/// sentence as its tooltip until its next SMART read — an honest gap, never
+/// sentence as its tooltip until its next SMART read - an honest gap, never
 /// a reason the node did not measure.
 fn live_from_persisted(mut d: NasDisk, row: Option<&store::DiskRow>) -> Live {
     let mut smart = SmartSummary::default();
@@ -2675,7 +2677,7 @@ fn live_from_persisted(mut d: NasDisk, row: Option<&store::DiskRow>) -> Live {
         smart,
         leaf_state: None,
         // The first pass that reads the pools settles the disk's alert
-        // against it, whatever the leaf state — `None` included.
+        // against it, whatever the leaf state - `None` included.
         alert_settled: false,
         awaiting_import: false,
     }
@@ -2701,7 +2703,7 @@ struct LeafRegrade {
 /// One inventory pass's regrade of one disk by its leaf state.
 ///
 /// `leaf_states` is `vdev_membership`'s second map: `None` when a pool could
-/// not be read, and then the last known leaf state stands — a failed `zpool
+/// not be read, and then the last known leaf state stands - a failed `zpool
 /// status` is no news about the disk, and treating it as "no leaf" would
 /// close a FAULTED disk's alert and re-raise it, with a new timestamp, on the
 /// next good read.
@@ -2714,7 +2716,7 @@ struct LeafRegrade {
 /// A disk whose alert is not settled (`Live::alert_settled`: first sight in
 /// this process, or a failed write) is returned even with its leaf state
 /// unchanged, so an alert the previous process left open is re-evaluated
-/// against the current grade — a disk that was FAULTED and has since left
+/// against the current grade - a disk that was FAULTED and has since left
 /// every pool reads `None` before and after. Not while the pools cannot be
 /// read: the disk then stays unsettled until a pass that can.
 fn regrade_leaf(
@@ -2784,8 +2786,8 @@ fn settle_leaf_alerts(db: &DbPool, regrades: Vec<LeafRegrade>) -> Vec<(LeafRegra
 /// WHY: the shown grade is not what the alert table holds after a restart (a
 /// disk seen for the first time has no shown grade of its own) or after a
 /// failed write. Taken from the row, an unchanged severity refreshes the row
-/// in place, so `warning_since` — and the replacement advice's two-day clock
-/// — is not restarted by every restart of the node; and a RISEN one (an open
+/// in place, so `warning_since` - and the replacement advice's two-day clock
+/// - is not restarted by every restart of the node; and a RISEN one (an open
 /// warning that is now critical) closes that row and raises a new one, with
 /// its own `raised_at` and no acknowledgement carried over from the milder
 /// condition. Refreshing it in place had kept the warning's timestamp and ack.
@@ -2819,13 +2821,13 @@ fn write_health_alert(
 /// - `pool`: the ZFS pool the disk serves and the layout of its group, the
 ///   n02 sub-line "tank · raidz2". Only a pool: an Elastic Array is an
 ///   organisation's, and a disk alert is node hardware every node admin
-///   reads — it never names an array;
+///   reads - it never names an array;
 /// - `advise_replacement`: the node's own replacement advice holds for the
 ///   disk (`replacement_advice`, the same verdict the advice list gives),
-///   the n01 suffix "— zaplanuj wymianę dysku". Never inferred by a screen.
+///   the n01 suffix "- zaplanuj wymianę dysku". Never inferred by a screen.
 ///   Only for a ZFS pool member: replacing an Elastic member is not offered
 ///   in this version, and n03/n04 word its advice as "watch this disk"
-///   (`replace_advice.array_*`) — the alert must not say otherwise.
+///   (`replace_advice.array_*`) - the alert must not say otherwise.
 #[derive(Debug, Default, Clone, PartialEq)]
 struct HealthAlertPlace {
     pool: Option<(String, String)>,
@@ -2833,7 +2835,7 @@ struct HealthAlertPlace {
 }
 
 /// `same_verdict`: the open alert already carries this grade, so its
-/// `raised_at` is how long the disk has been in it — the advice's two-day
+/// `raised_at` is how long the disk has been in it - the advice's two-day
 /// clock (`warning_since`). A changed grade is a fresh row: zero days.
 ///
 /// The advice's clock moves without a new read, so a disk crosses the two
@@ -2908,7 +2910,7 @@ fn tick_io() {
 
 /// Reads SMART of every disk through the broker and rescores health; raises
 /// or resolves the per-disk alert on transitions. Runs only when a
-/// privilege channel exists — otherwise `telemetry.smart_state` says why.
+/// privilege channel exists - otherwise `telemetry.smart_state` says why.
 pub async fn refresh_smart(db: &DbPool) -> Result<()> {
     if !broker::channel_available(db).await {
         let mut st = state().write();
@@ -2954,14 +2956,14 @@ pub async fn refresh_smart(db: &DbPool) -> Result<()> {
 }
 
 /// One disk's SMART read, applied: stored, graded into the live disk, and its
-/// health alert written. Returns nothing on purpose — no write failing here
+/// health alert written. Returns nothing on purpose - no write failing here
 /// may end the pass over the remaining disks.
 ///
 /// - A failed store is logged and the verdict still applied: it is a real
 ///   reading of the disk, and the next pass stores it again.
 /// - A failed alert write is logged and leaves the disk unsettled
-///   (`Live::alert_settled`), so the next inventory pass — seconds away, not
-///   the next SMART pass half an hour away — writes it from the open row.
+///   (`Live::alert_settled`), so the next inventory pass - seconds away, not
+///   the next SMART pass half an hour away - writes it from the open row.
 ///   The verdict itself is kept, unlike the inventory pass's rollback: it
 ///   is already in the stored row, and rolling it back in memory would show
 ///   a grade that neither the row nor the disk says.
@@ -3041,7 +3043,7 @@ pub async fn read_smart_document(
 }
 
 /// The exit-code bits that mean no document came back: bit 0 "command line did
-/// not parse", bit 1 "device open failed". Bit 2 is deliberately NOT here — it
+/// not parse", bit 1 "device open failed". Bit 2 is deliberately NOT here - it
 /// means "a SMART or other ATA command failed", which a SAS/SCSI disk reports
 /// routinely because the ATA-specific command does not apply to it, while still
 /// printing a complete SCSI document. Bits 3–7 are disk FINDINGS (failing,
@@ -3159,8 +3161,14 @@ fn sync_health_alert(
             // Named by THE rule (`shown_disk_name`). A disk that has LEFT the
             // inventory is exactly the one whose alert matters most: it is
             // titled by the name it was last seen under, said as such, and
-            // never by its id — which stays the alert's subject, not its text.
-            let text = health_alert_text(health, &shown_disk_name(db, disk_id, None), reason, reasons, place);
+            // never by its id - which stays the alert's subject, not its text.
+            let text = health_alert_text(
+                health,
+                &shown_disk_name(db, disk_id, None),
+                reason,
+                reasons,
+                place,
+            );
             store::raise_coded_alert(db, &key, health, "disk", disk_id, &text)?;
         }
         _ => store::resolve_alert(db, &key)?,
@@ -3283,7 +3291,7 @@ mod tests {
     use super::*;
 
     /// `score_health` with its reasons as the English sentence the alert and
-    /// the tooltip carry — what every grading test below was written against.
+    /// the tooltip carry - what every grading test below was written against.
     fn scored(s: &SmartSummary, kind: &str, week_ago: Option<i64>) -> (&'static str, String) {
         let (health, reasons) = score_health(s, kind, week_ago);
         (health, disk_reasons_text(&reasons))
@@ -3325,7 +3333,7 @@ mod tests {
     /// The shape the whole feature exists for: a disk left over from a
     /// DISSOLVED Elastic Array. It carries a bare `xfs` signature, belongs to
     /// no pool and to no array this node has a database row for, and therefore
-    /// reads as the catch-all `used` — which is exactly what makes it unusable
+    /// reads as the catch-all `used` - which is exactly what makes it unusable
     /// for a new pool and what three user-space guards once read as "free".
     fn used_disk() -> NasDisk {
         NasDisk {
@@ -3459,7 +3467,7 @@ mod tests {
 
     /// The owner's rule of 2026-09-22 on the wipe path: a disk that belongs
     /// to a journal of ANOTHER ORGANISATION THAT EXISTS ON THIS NODE is
-    /// refused — served, dissolved or unknown alike — and nothing about that
+    /// refused - served, dissolved or unknown alike - and nothing about that
     /// array reaches the plan: not its name, id, role, size or owner ids.
     #[test]
     fn a_disk_of_another_org_on_this_node_is_refused_and_its_array_name_is_not_sent() {
@@ -3490,13 +3498,13 @@ mod tests {
             assert!(plan.journal_claim.is_none(), "no claim to acknowledge, and none to read a name from");
             // What the plan says about the claim, as it would be serialised:
             // the array's name and id appear nowhere in it. (Only these two
-            // fields — the disk's own serial and WWN in this fixture contain
+            // fields - the disk's own serial and WWN in this fixture contain
             // the word too, and those are the disk's, not the array's.)
             let wire = serde_json::to_string(&(&plan.refusals, &plan.journal_claim)).unwrap();
             assert!(!wire.contains("produkt") && !wire.contains(&spec.array_id), "{wire}");
             assert!(serde_json::to_string(&plan).unwrap().find(&spec.array_id).is_none());
 
-            // Refused on the node, whatever the request acknowledges — the
+            // Refused on the node, whatever the request acknowledges - the
             // array's real name included, as a client that guessed it would.
             for ack in ["", "produkt"] {
                 assert!(
@@ -3533,7 +3541,7 @@ mod tests {
     /// A disk of ANOTHER organisation's live array on the Disks tab: the
     /// shared inventory names that array (`apply_array_membership` reads every
     /// tenant's rows) and lsblk reports its branch mount, so the copy a tenant
-    /// receives says only "another organisation's array" — no name, no part,
+    /// receives says only "another organisation's array" - no name, no part,
     /// no branch filesystem, no mount path.
     #[test]
     fn a_disk_of_another_organisations_live_array_reaches_the_tenant_without_the_array_name() {
@@ -3579,7 +3587,7 @@ mod tests {
     }
 
     /// A disk whose id has DRIFTED (N2): the inventory no longer recognises
-    /// it as an Elastic member at all — a WWN that stops reporting behind a
+    /// it as an Elastic member at all - a WWN that stops reporting behind a
     /// new HBA or USB bridge changes `disk_id`, so `array_membership` (keyed
     /// on `disk_id`) no longer matches it, and it falls through to plain
     /// `role = "mounted"`. Its mountpoint still spells another
@@ -3603,7 +3611,7 @@ mod tests {
             "{:?}", drifted.mountpoints);
         hide_other_org_array(&mut drifted, &own);
         assert!(drifted.mountpoints.is_empty(), "{:?}", drifted.mountpoints);
-        // Role is untouched — this disk was never recognised as a member —
+        // Role is untouched - this disk was never recognised as a member -
         // but the whole serialised disk must not carry the other org's name.
         assert_eq!(drifted.role, "mounted");
         let wire = serde_json::to_string(&drifted).unwrap();
@@ -3624,9 +3632,9 @@ mod tests {
     }
 
     /// The wipe plan of that disk refuses with the one "another organisation"
-    /// sentence — where the Elastic member arm would have printed
+    /// sentence - where the Elastic member arm would have printed
     /// "macierzy Elastic produkt" and the dialog "zamontowany w
-    /// /mnt/tentanas-branches/produkt/…" — and says it ONCE when the array's
+    /// /mnt/tentanas-branches/produkt/…" - and says it ONCE when the array's
     /// journal refuses the same disk as well. The whole plan is searched.
     #[test]
     fn the_wipe_plan_of_another_organisations_live_array_member_names_no_array() {
@@ -3661,7 +3669,7 @@ mod tests {
 
     /// The other half of the rule: a journal whose organisation this node has
     /// NO record of (disks moved in from another machine) is claimed exactly
-    /// as before — named, acknowledgeable and wipeable once acknowledged.
+    /// as before - named, acknowledgeable and wipeable once acknowledged.
     #[test]
     fn a_disk_of_an_org_unknown_to_this_node_keeps_its_claim_and_can_be_wiped() {
         let disk = used_disk();
@@ -3708,8 +3716,11 @@ mod tests {
         let tenant = tentanas_helper::elastic::ElasticOwner { org_id: "inna-org".into(), addon_id: spec.owner.addon_id.clone() };
         let other_tenant = journal_claim_of(&disk, &journals, &tenant, &no_orgs()).expect("dziennik");
         assert!(other_tenant.claim.owner_foreign);
-        assert_eq!(other_tenant.claim.owner_kind, crate::tentanas::elastic::OWNER_KIND_OTHER_INSTALLATION);
-        // And another tenant's ids stay on the node — not even a tooltip.
+        assert_eq!(
+            other_tenant.claim.owner_kind,
+            crate::tentanas::elastic::OWNER_KIND_OTHER_INSTALLATION
+        );
+        // And another tenant's ids stay on the node - not even a tooltip.
         assert_eq!(
             (other_tenant.claim.owner_org_id.as_str(), other_tenant.claim.owner_addon_id.as_str()),
             ("", "")
@@ -3972,7 +3983,7 @@ mod tests {
     /// `used` is the role every disk falls back to that is not system, not in a
     /// pool or array and not mounted, yet carries a filesystem signature. On the
     /// machine this was measured on it covers 23 of 29 disks, so on its own it
-    /// tells the reader nothing they can act on — it has to name the occupier.
+    /// tells the reader nothing they can act on - it has to name the occupier.
     #[test]
     fn a_disk_with_only_a_filesystem_signature_names_it() {
         let disks = disks_from_lsblk_json(LSBLK).unwrap();
@@ -3986,7 +3997,7 @@ mod tests {
     /// An lsblk document of a node whose Elastic Array `produkt` owns three
     /// disks. This is what the union really looks like from below: every
     /// branch carries its OWN xfs filesystem and nothing that names the array
-    /// — no `linux_raid_member`, no `zfs_member` — which is exactly why
+    /// - no `linux_raid_member`, no `zfs_member` - which is exactly why
     /// `role_of` alone cannot classify them. Deliberately separate from
     /// `LSBLK`, whose `disks.len()` and indexes other tests depend on.
     const LSBLK_ARRAY: &str = r#"{"blockdevices":[
@@ -4019,7 +4030,7 @@ mod tests {
 
     /// The defect: an Elastic Array leaves no signature on its disks, so every
     /// branch fell through `role_of` to the catch-all `used` and the chip read
-    /// "Zajęty · xfs" — 23 times on the node this was measured on. Membership
+    /// "Zajęty · xfs" - 23 times on the node this was measured on. Membership
     /// lives in this node's database, so it is applied after the scan, and
     /// each part of the array says which part it is: the admin's next move
     /// differs between data, cache (unprotected bytes) and parity (no data at
@@ -4104,7 +4115,7 @@ mod tests {
 
     /// The lookup itself, against a real database: an array created through
     /// the production intent must yield every one of its disks, keyed by the
-    /// stable `disk_id` the branch rows carry — never by kernel name, which
+    /// stable `disk_id` the branch rows carry - never by kernel name, which
     /// the rows do not even store (`BranchRow::name` is the slot, `d1`/`c1`).
     #[test]
     fn array_membership_reads_every_disk_of_every_recorded_array() {
@@ -4161,8 +4172,8 @@ mod tests {
     }
 
     /// NVMe self-test results are not a pass/fail pair. Collapsing everything
-    /// above 1 into "failed" made a disk whose test was merely interrupted —
-    /// or an empty log row — read as a failed self-test. Same defect class as
+    /// above 1 into "failed" made a disk whose test was merely interrupted -
+    /// or an empty log row - read as a failed self-test. Same defect class as
     /// the ATA and SPC arms, left behind for NVMe.
     ///
     /// EVERY code of every range appears here, not a representative of it, and
@@ -4201,11 +4212,11 @@ mod tests {
         assert_eq!(
             statuses,
             vec![
-                "passed",                                     // 0
-                "aborted", "aborted", "aborted", "aborted",   // 1, 2, 3, 4 — both ends
-                "failed", "failed", "failed",                 // 5, 6, 7 — both ends
-                "aborted", "aborted",                         // 8, 9 — both ends
-                "unknown", "unknown",                         // reserved Bh, and no result field
+                "passed", // 0
+                "aborted", "aborted", "aborted", "aborted", // 1, 2, 3, 4 - both ends
+                "failed", "failed", "failed", // 5, 6, 7 - both ends
+                "aborted", "aborted", // 8, 9 - both ends
+                "unknown", "unknown", // reserved Bh, and no result field
             ]
         );
         // The dropped rows are the LAST two of the table, so a phantom row
@@ -4218,7 +4229,7 @@ mod tests {
 
     /// The newest entry that carries a VERDICT is the disk's last verdict, and
     /// "unknown" is not one. A reserved NVMe code, an entry whose result field
-    /// cannot be read, an unset (null) log slot and — pre-existing on SCSI —
+    /// cannot be read, an unset (null) log slot and - pre-existing on SCSI -
     /// an SPC code 3 or a reserved 8–14 all normalise to "unknown", and any of
     /// them on top used to be taken as THE verdict: the detail view showed a
     /// red `failed` row while `self_test_failed` stayed false and
@@ -4259,7 +4270,7 @@ mod tests {
         let sparse = nvme(serde_json::json!([Value::Null, nvme_entry(6)]));
         assert!(sparse.self_test_failed, "a null slot is not even an entry");
 
-        // A real verdict on top still wins — the newest VERDICT is the verdict.
+        // A real verdict on top still wins - the newest VERDICT is the verdict.
         let cleared = nvme(serde_json::json!([
             nvme_entry(12),
             nvme_entry(0),
@@ -4299,7 +4310,7 @@ mod tests {
     /// disk that reported a failed segment still read as healthy.
     ///
     /// This test used to assert only the single-entry cases below, which read
-    /// the same under both abort contracts — an abort on its own has no verdict
+    /// the same under both abort contracts - an abort on its own has no verdict
     /// beneath it to clear. That is precisely how the defect survived: an abort
     /// counted as A VERDICT, so an abort STACKED on a failure cleared it. The
     /// stacked cases are now asserted here too.
@@ -4331,8 +4342,8 @@ mod tests {
 
     /// An abort is not a statement about the medium, so it is not a verdict:
     /// it must neither raise a failure nor CLEAR one recorded beneath it. It
-    /// used to clear one — "aborted" sat in the same list as "passed" and
-    /// "failed" — so a controller reset (NVMe result 2) or a sanitize (result
+    /// used to clear one - "aborted" sat in the same list as "passed" and
+    /// "failed" - so a controller reset (NVMe result 2) or a sanitize (result
     /// 9) silently turned a disk that had failed its self-test green again,
     /// and the alert was never raised a second time. Only a real verdict moves
     /// the answer, and the way to clear a stale failure is a test that PASSES.
@@ -4401,7 +4412,7 @@ mod tests {
     /// A real NVMe document with no self-test history at all. The health guard
     /// fires on `nvme_self_test_log` being present, so this is the path every
     /// NVMe disk on a fresh node takes: present log, no table, therefore no
-    /// verdict — and it must not read as a failure or panic.
+    /// verdict - and it must not read as a failure or panic.
     #[test]
     fn a_real_nvme_document_without_a_self_test_table_yields_no_verdict() {
         let doc: Value = serde_json::from_str(SMART_NVME).expect("fixture parses");
@@ -4467,8 +4478,8 @@ mod tests {
     }
 
     /// Owner decision 2026-09-21: a reallocated count that GREW in the last
-    /// week is "Uwaga", not "Awaria". The SPEC's sdd — three new reallocations
-    /// in seven days, 47°C, SMART passed — is `warning` with the growth named.
+    /// week is "Uwaga", not "Awaria". The SPEC's sdd - three new reallocations
+    /// in seven days, 47°C, SMART passed - is `warning` with the growth named.
     #[test]
     fn realloc_growth_grades_warning() {
         let sdd = SmartSummary {
@@ -4489,7 +4500,7 @@ mod tests {
         );
     }
 
-    /// A counter is a symptom — "Uwaga" — however high: pending sectors,
+    /// A counter is a symptom - "Uwaga" - however high: pending sectors,
     /// media errors, a temperature past the limit, a worn-out SSD. Only the
     /// drive's own verdict (overall FAILED, a failed self-test) is "Awaria",
     /// and it then carries the symptoms in the same sentence.
@@ -4523,7 +4534,7 @@ mod tests {
         assert_eq!(scored(&SmartSummary::default(), "hdd", None).0, "unknown");
     }
 
-    /// "Awaria" is a disk its pool reports FAULTED or UNAVAIL — whatever SMART
+    /// "Awaria" is a disk its pool reports FAULTED or UNAVAIL - whatever SMART
     /// says, since the pool no longer reads it. The SMART reason stays behind
     /// the pool's sentence, and no pool name is put into it.
     #[test]
@@ -4572,8 +4583,8 @@ mod tests {
     }
 
     /// Every symptom `score_health` can find reaches the wire as a code with
-    /// its numbers as parameters — in the same order as the sentence, the
-    /// drive's own verdict first — so a screen never has to parse English.
+    /// its numbers as parameters - in the same order as the sentence, the
+    /// drive's own verdict first - so a screen never has to parse English.
     #[test]
     fn every_smart_symptom_travels_as_a_code_with_its_numbers() {
         let failing = SmartSummary {
@@ -4603,8 +4614,13 @@ mod tests {
             ]
         );
         // The reallocated count without growth, and a temperature over the
-        // warning limit only — an SSD, whose limits are 65/75.
-        let warm = SmartSummary { passed: Some(true), temperature_c: Some(70), reallocated: Some(3), ..Default::default() };
+        // warning limit only - an SSD, whose limits are 65/75.
+        let warm = SmartSummary {
+            passed: Some(true),
+            temperature_c: Some(70),
+            reallocated: Some(3),
+            ..Default::default()
+        };
         let (health, reasons) = score_health(&warm, "ssd", Some(3));
         assert_eq!(health, "warning");
         assert_eq!(
@@ -4639,8 +4655,8 @@ mod tests {
     /// A restart shows the codes the last SMART read MEASURED: `store_smart`
     /// writes them beside the sentence, and the first inventory pass of a new
     /// process (an empty live state) seeds the disk from that row. The
-    /// week-old sample moved on since the read — which made the old
-    /// re-derivation drop the codes — and changes nothing now.
+    /// week-old sample moved on since the read - which made the old
+    /// re-derivation drop the codes - and changes nothing now.
     #[tokio::test]
     async fn a_restart_keeps_the_reason_codes_the_last_smart_read_stored() {
         let db = leaf_db(true);
@@ -4712,8 +4728,8 @@ mod tests {
     }
 
     /// A row stored before migration 21 has the sentence and '[]'. The disk
-    /// comes back with no codes — the screen shows the translated grade with
-    /// the sentence as its tooltip — and a FAULTED regrade on top of it still
+    /// comes back with no codes - the screen shows the translated grade with
+    /// the sentence as its tooltip - and a FAULTED regrade on top of it still
     /// leads with its own code.
     #[test]
     fn a_restart_over_a_row_without_codes_shows_no_codes_rather_than_guessed_ones() {
@@ -4776,7 +4792,7 @@ mod tests {
     /// critical, a failed pool read changes nothing (no flap to SMART's grade
     /// and back), a SMART pass in the middle does not lift the pool's
     /// verdict, and once the pool reads the disk again the grade is SMART's
-    /// LATEST verdict — kept apart the whole time — not the persisted one.
+    /// LATEST verdict - kept apart the whole time - not the persisted one.
     #[test]
     fn a_faulted_leaf_holds_through_a_failed_pool_read_and_recovers_to_the_smart_grade() {
         let mut live = restarted_live("warning", "3 reallocated sectors");
@@ -4818,7 +4834,7 @@ mod tests {
 
     /// Across a restart the alert moves from the severity of its OPEN row.
     /// The same severity refreshes that row in place, so its `raised_at` and
-    /// acknowledgement — the replacement advice's clock — survive the
+    /// acknowledgement - the replacement advice's clock - survive the
     /// restart; a RISEN severity is a new condition with its own timestamp
     /// and no acknowledgement carried over from the milder one.
     #[test]
@@ -4922,7 +4938,7 @@ mod tests {
     /// The previous process raised a critical alert for a FAULTED disk; the
     /// disk has since left every pool and SMART calls it healthy. Its leaf
     /// state is `None` before and after the restart, so no leaf change ever
-    /// closes that alert — only the first-sight settle does, once a pass can
+    /// closes that alert - only the first-sight settle does, once a pass can
     /// read the pools. A failed first-sight write is retried the same way.
     #[test]
     fn a_stale_open_alert_from_before_a_restart_is_settled_on_first_sight() {
@@ -5010,7 +5026,7 @@ mod tests {
     /// C1 (wave 6): after a boot this process can read `zpool list` before
     /// the node has imported its pools. The read succeeds and names no pool,
     /// so a FAULTED disk read as "no leaf" and the alert the previous process
-    /// left open was closed — then raised again, as a NEW alert, when the pool
+    /// left open was closed - then raised again, as a NEW alert, when the pool
     /// imported. The disk's label says which pool it belongs to; a pool on the
     /// disk and not in `zpool list` is not imported YET, and the alert waits
     /// for it: neither the inventory pass nor a SMART read in between closes
@@ -5048,7 +5064,7 @@ mod tests {
     /// The other side of the same rule: a disk this process has already
     /// settled follows its leaf (an export takes the pool away and the disk
     /// with it), and past the boot window a pool that never imported is gone
-    /// — a destroyed pool leaves its labels on the disks, and they must not
+    /// - a destroyed pool leaves its labels on the disks, and they must not
     /// hold an alert for ever.
     #[tokio::test]
     async fn only_a_first_sight_inside_the_boot_window_waits_for_an_import() {
@@ -5089,7 +5105,7 @@ mod tests {
 
     /// Owner decision 2026-09-26 (wave-6 MINOR 13): a pool whose disks were
     /// held for its import and that is still not imported when the boot
-    /// window closes raises "pool tank was not imported" — coded, critical —
+    /// window closes raises "pool tank was not imported" - coded, critical -
     /// instead of its FAULTED disk's alert closing in silence. The alert
     /// stands while the pool stays unimported and is resolved by the import.
     #[tokio::test]
@@ -5127,7 +5143,7 @@ mod tests {
 
     /// The other cases: a pool that imports inside the window raises
     /// nothing; a pool whose disks stop naming it (wiped) resolves the
-    /// alert; and a disk first seen after the window — no boot hold — raises
+    /// alert; and a disk first seen after the window - no boot hold - raises
     /// none. An alert a previous process left open is resolved by the import.
     #[tokio::test]
     async fn only_a_pool_held_through_the_whole_window_is_alerted_and_its_alert_follows_the_disks() {
@@ -5175,9 +5191,9 @@ mod tests {
     }
 
     /// Critic wave 9a, MAJOR 1: labels outlive their pool. Only a pool this
-    /// node has imported before is waited for and alerted about — not a pool
+    /// node has imported before is waited for and alerted about - not a pool
     /// TentaNas destroyed (its labels left on the disks) and not a foreign
-    /// disk's pool — and the record follows a destroy or export by TentaNas.
+    /// disk's pool - and the record follows a destroy or export by TentaNas.
     #[tokio::test]
     async fn only_a_pool_this_node_imported_before_is_alerted_as_missing() {
         let gate = tokio::sync::Mutex::new(());
@@ -5326,7 +5342,7 @@ mod tests {
 
     /// `refresh_smart` over two disks while the database refuses the writes
     /// (the stored verdict and the alert both): each disk still takes its new
-    /// verdict — the first failure ends nothing — and is left unsettled, so
+    /// verdict - the first failure ends nothing - and is left unsettled, so
     /// the next inventory pass writes both alerts once the database is back.
     #[test]
     fn a_failed_smart_alert_write_neither_ends_the_pass_nor_is_lost() {
@@ -5460,7 +5476,7 @@ mod tests {
     /// its week-old sample, under the health gate, and threw both away for
     /// any disk already live. Proven through the real pass: once the row can
     /// no longer be read at all, a pass over a disk it already holds still
-    /// succeeds, and a pass that meets a NEW disk fails on that very read —
+    /// succeeds, and a pass that meets a NEW disk fails on that very read -
     /// so the first half is not passing because the read was never broken.
     #[tokio::test]
     async fn an_inventory_pass_reads_the_persisted_health_only_of_a_disk_it_has_not_seen() {
@@ -5533,7 +5549,7 @@ mod tests {
     /// showed as "unknown" before the exit-code fix: `smartctl --json=c -x`
     /// exits 4 (bit 2 set, because an ATA-only command does not apply to a SCSI
     /// disk) and prints a complete document with no ATA attribute table in it.
-    /// Pinning the fixture to the capture keeps the SCSI field names honest —
+    /// Pinning the fixture to the capture keeps the SCSI field names honest -
     /// every key read below is a key the disk really emitted.
     #[test]
     fn smart_summary_for_scsi() {
@@ -5554,7 +5570,7 @@ mod tests {
         // report lives in `scsi_revision`.
         assert!(doc.get("firmware_version").is_none());
         assert_eq!(s.firmware.as_deref(), Some("0101"));
-        // Unrecovered errors, summed over the classes the disk reported — this
+        // Unrecovered errors, summed over the classes the disk reported - this
         // document carries `read` and `write` and no `verify` block.
         assert!(doc.pointer("/scsi_error_counter_log/verify").is_none());
         assert_eq!(s.media_errors, Some(0));
@@ -5596,7 +5612,7 @@ mod tests {
         assert_eq!(s.media_errors, Some(9));
         assert_eq!(scored(&s, "hdd", None), ("warning", "9 media errors".to_string()));
 
-        // `verify` absent — the shape of every disk in the fleet.
+        // `verify` absent - the shape of every disk in the fleet.
         let s = counted(serde_json::json!({
             "read": {"total_uncorrected_errors": 0},
             "write": {"total_uncorrected_errors": 0},
@@ -5628,7 +5644,7 @@ mod tests {
         };
         // EVERY code in each range appears, not a representative of it. A
         // mutation run narrowed `4..=7` to `4..=6` with the whole suite still
-        // green, because this test asserted 5 but never 4, 6 or 7 — so code 7,
+        // green, because this test asserted 5 but never 4, 6 or 7 - so code 7,
         // a real disk failure, could be silently dropped. Both ends of every
         // range are therefore spelled out below.
         let doc = serde_json::json!({
@@ -5646,22 +5662,22 @@ mod tests {
         });
         let statuses: Vec<String> = smart_self_tests(&doc).into_iter().map(|t| t.status).collect();
         // Both abort codes are covered: 1 is the user's command, 2 is a device
-        // reset. Code 3 is "unknown error, incomplete" and 8–14 are reserved —
+        // reset. Code 3 is "unknown error, incomplete" and 8–14 are reserved -
         // neither is a segment failure, and the self-test job fails the run on
         // "failed", so calling them one would report a healthy disk as broken.
         assert_eq!(
             statuses,
             [
                 "running", "aborted", "aborted", // 15, 1, 2
-                "failed", "failed", "failed", "failed", // 4, 5, 6, 7 — both ends
-                "unknown", "unknown", "unknown", // 3, 8, 14 — both ends of reserved
-                "passed", // 0
+                "failed", "failed", "failed", "failed", // 4, 5, 6, 7 - both ends
+                "unknown", "unknown", "unknown", // 3, 8, 14 - both ends of reserved
+                "passed",  // 0
             ]
         );
     }
 
     /// The self-test list reads the SCSI log, so the health score has to read it
-    /// too — otherwise a SAS disk shows a red "failed" row in the detail view
+    /// too - otherwise a SAS disk shows a red "failed" row in the detail view
     /// while `score_health` calls it "ok" and no alert is ever raised.
     #[test]
     fn a_failed_scsi_self_test_reaches_the_health_score() {
@@ -5692,7 +5708,7 @@ mod tests {
         );
         assert!(running.self_test_failed);
 
-        // A clean newest entry clears it — the last verdict is the one that counts.
+        // A clean newest entry clears it - the last verdict is the one that counts.
         let passed = doc(entry(0, "Completed"), entry(5, "Failed in first segment"));
         assert!(!passed.self_test_failed);
         assert_eq!(scored(&passed, "hdd", None).0, "ok");
@@ -5761,7 +5777,7 @@ mod tests {
     }
 
     /// With `--json` smartctl reports through stdout and leaves stderr empty by
-    /// design, so the failure text must come from the document — and must never
+    /// design, so the failure text must come from the document - and must never
     /// claim there was no output when output was there.
     #[test]
     fn a_failed_smart_read_reports_an_honest_reason() {
@@ -5811,7 +5827,7 @@ mod tests {
     }
 
     /// §5.10: the recommendation fires on a real history shape and stays quiet
-    /// on everything else — a disk that has been unhealthy long enough, or one
+    /// on everything else - a disk that has been unhealthy long enough, or one
     /// whose reallocation count is moving.
     #[test]
     fn a_disk_is_recommended_for_replacement_only_once_its_history_says_so() {
@@ -5862,8 +5878,8 @@ mod tests {
     }
 
     /// The advice travels as codes too: the growth, then the days the disk
-    /// has been unhealthy — from the first whole day, which the English
-    /// sentence only says from `ADVICE_AFTER_DAYS` — then the disk's own
+    /// has been unhealthy - from the first whole day, which the English
+    /// sentence only says from `ADVICE_AFTER_DAYS` - then the disk's own
     /// codes, without its "growing" when the growth part already says it.
     #[test]
     fn replacement_advice_carries_codes_without_repeating_the_growth() {
@@ -6019,7 +6035,7 @@ mod tests {
     /// A disk that has LEFT the live inventory is the one whose alert matters
     /// most, and its title used to fall back to the id (`Disk wwn-5000…`).
     /// The database keeps the row, so the title names the disk as it was last
-    /// seen — and says so, because the kernel may have given that name to
+    /// seen - and says so, because the kernel may have given that name to
     /// another disk since.
     #[test]
     fn a_health_alert_for_a_disk_gone_from_the_inventory_uses_its_last_known_name() {
@@ -6081,17 +6097,29 @@ mod tests {
         let never = || -> Option<String> { panic!("a live name must not consult the database") };
         assert_eq!(pick_shown_name(Some("sdg".into()), Some("sdh"), never), ShownDiskName::Live("sdg".into()));
         // The inventory does not hold it yet, the helper saw the device now.
-        assert_eq!(pick_shown_name(None, Some("sdh"), never), ShownDiskName::Live("sdh".into()));
-        assert_eq!(pick_shown_name(Some(String::new()), Some(" sdh "), never), ShownDiskName::Live("sdh".into()));
-        // Nothing live: the remembered name, as last-known — never as live.
-        assert_eq!(pick_shown_name(None, None, || Some("sdq".into())), ShownDiskName::LastKnown("sdq".into()));
-        assert_eq!(pick_shown_name(None, Some(""), || Some("sdq".into())), ShownDiskName::LastKnown("sdq".into()));
+        assert_eq!(
+            pick_shown_name(None, Some("sdh"), never),
+            ShownDiskName::Live("sdh".into())
+        );
+        assert_eq!(
+            pick_shown_name(Some(String::new()), Some(" sdh "), never),
+            ShownDiskName::Live("sdh".into())
+        );
+        // Nothing live: the remembered name, as last-known - never as live.
+        assert_eq!(
+            pick_shown_name(None, None, || Some("sdq".into())),
+            ShownDiskName::LastKnown("sdq".into())
+        );
+        assert_eq!(
+            pick_shown_name(None, Some(""), || Some("sdq".into())),
+            ShownDiskName::LastKnown("sdq".into())
+        );
         assert_eq!(pick_shown_name(None, None, || None), ShownDiskName::Unknown);
         assert_eq!(pick_shown_name(None, None, || Some("  ".into())), ShownDiskName::Unknown);
     }
 
-    /// n02 names a disk alert's pool ("tank · raidz2") and n01 adds "—
-    /// zaplanuj wymianę dysku" — both only from what the node put on the
+    /// n02 names a disk alert's pool ("tank · raidz2") and n01 adds "-
+    /// zaplanuj wymianę dysku" - both only from what the node put on the
     /// alert when it wrote it: the pool of a ZFS member (never an Elastic
     /// Array, which is an organisation's), and the node's own replacement
     /// advice, whose clock is the open row's age.
@@ -6166,7 +6194,7 @@ mod tests {
         assert!(array.params.values().all(|v| v != "media"), "{:?}", array.params);
 
         // An Elastic member whose own advice holds (three days in warning):
-        // still no "replace" on the alert — n03/n04 say "watch it", and
+        // still no "replace" on the alert - n03/n04 say "watch it", and
         // replacing an array member is not offered in this version.
         let member_warning = NasDisk { health: "warning".into(), ..member };
         write_health_alert(&db, id, "warning", "2 reallocated sectors", &[], Some(&member_warning)).expect("re-raise");
@@ -6316,7 +6344,7 @@ mod tests {
     fn a_known_transport_wins_over_the_model_string() {
         // Critic wave 12, MINOR 5: a LIO LUN handed to a VM through
         // vhost-scsi reads `LIO-ORG` inside the guest, where it is a LOCAL
-        // disk on a virtio_scsi host — and must stay a candidate.
+        // disk on a virtio_scsi host - and must stay a candidate.
         let sys = FakeSys::new();
         sys.block("sdb", "pci0000:00/0000:00:04.0/virtio1/host0/target0:0:1/0:0:1:0/block");
         sys.file(&sys.root().join("class/scsi_host/host0/proc_name"), "virtio_scsi\n");

@@ -1,4 +1,4 @@
-// ===== File: project_studio/tasks.rs — tasks / defects with comments (F2) =====
+// ===== File: project_studio/tasks.rs - tasks / defects with comments (F2) =====
 //
 // SQL layer for the task board: tasks and defects (severity-bearing) with a
 // per-project sequential `task_no`, cross-object links (`links_json`),

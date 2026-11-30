@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/org-structure/tree.js
 // Description: Turns an `OrgStructureBody` structure answer into the model the
-//   tf-org-tree component draws — one node per position (a card for its holder,
-//   or a vacancy), one entry per unit with its numbers — and answers the
+//   tf-org-tree component draws - one node per position (a card for its holder,
+//   or a vacancy), one entry per unit with its numbers - and answers the
 //   questions the Drzewo tab asks of it: which node is mine, what is the path
 //   from the root to a found person, who matches a search. Pure: no DOM, no
 //   transport, so every rule is tested without a page. Wire fields are read in
@@ -255,7 +255,7 @@ export function searchNodes(model, query) {
     .map(({ n }) => n.id);
 }
 
-/** Units near the top of the tree with the people under each — the legend under the chart. */
+/** Units near the top of the tree with the people under each - the legend under the chart. */
 export function legendUnits(model, limit = 8) {
   const byId = new Map(model.units.map((u) => [u.id, u]));
   const depthOf = (u) => {

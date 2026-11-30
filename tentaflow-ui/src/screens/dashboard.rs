@@ -1,5 +1,5 @@
 // =============================================================================
-// Dashboard — metryki w czasie rzeczywistym, wykres tokens/sec, tabela serwisow
+// Dashboard - metryki w czasie rzeczywistym, wykres tokens/sec, tabela serwisow
 // Odpowiada: web Dashboard.js
 // =============================================================================
 
@@ -38,7 +38,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState, theme: &Theme) {
                 );
                 widgets::metric_card(
                     ui,
-                    "Srednia latencja",
+                    "Średnia latencja",
                     &format!("{:.0}ms", m.avg_latency_ms),
                     Color32::from_rgb(14, 165, 233),
                 );
@@ -53,7 +53,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState, theme: &Theme) {
                 );
                 widgets::metric_card(
                     ui,
-                    "Suma zapytan",
+                    "Suma zapytań",
                     &m.total_requests.to_string(),
                     Color32::from_rgb(166, 173, 200),
                 );
@@ -65,7 +65,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState, theme: &Theme) {
                 );
                 widgets::metric_card(
                     ui,
-                    "Bledy",
+                    "Błędy",
                     &m.total_errors.to_string(),
                     if m.total_errors > 0 { theme.error } else { Color32::from_rgb(108, 112, 134) },
                 );
@@ -78,7 +78,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState, theme: &Theme) {
             drop(s);
 
             if history.is_empty() {
-                ui.label(RichText::new("Brak danych — oczekiwanie na metryki...").color(Color32::from_rgb(108, 112, 134)));
+                ui.label(RichText::new("Brak danych - oczekiwanie na metryki...").color(Color32::from_rgb(108, 112, 134)));
             } else {
                 let chart_width = ui.available_width().min(900.0);
                 widgets::sparkline_chart(ui, &history, theme.accent, Vec2::new(chart_width, 200.0));
@@ -86,11 +86,11 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState, theme: &Theme) {
 
             // ── Services table ──
             ui.add_space(16.0);
-            widgets::section_header(ui, "Przeglad serwisow");
+            widgets::section_header(ui, "Przegląd serwisów");
 
             let s = state.read().unwrap_or_else(|e| e.into_inner());
             if s.services.is_empty() {
-                widgets::empty_table(ui, "Brak zarejestrowanych serwisow");
+                widgets::empty_table(ui, "Brak zarejestrowanych serwisów");
             } else {
                 egui_extras::TableBuilder::new(ui)
                     .striped(true)
@@ -149,7 +149,7 @@ fn status_display(status: &crate::state::ServiceStatus) -> (Color32, &'static st
     match status {
         ServiceStatus::Running => (Color32::from_rgb(34, 197, 94), "Aktywny"),
         ServiceStatus::Stopped => (Color32::from_rgb(108, 112, 134), "Zatrzymany"),
-        ServiceStatus::Error => (Color32::from_rgb(239, 68, 68), "Blad"),
+        ServiceStatus::Error => (Color32::from_rgb(239, 68, 68), "Błąd"),
         ServiceStatus::Starting => (Color32::from_rgb(234, 179, 8), "Uruchamianie"),
     }
 }

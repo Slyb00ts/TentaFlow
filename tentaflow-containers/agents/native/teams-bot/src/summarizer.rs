@@ -20,7 +20,7 @@ use crate::quic_server::RouterClient;
 /// Pojedynczy wpis transkrypcji w bufferze.
 #[derive(Debug, Clone)]
 pub struct TranscriptEntry {
-    /// Unix epoch ms — moment w ktorym STT zwrocilo tekst.
+    /// Unix epoch ms - moment w ktorym STT zwrocilo tekst.
     pub timestamp_ms: i64,
     /// Etykieta mowcy ("Jan Kowalski" albo "SPEAKER_00" jesli brak diarization).
     pub speaker_name: String,
@@ -29,7 +29,7 @@ pub struct TranscriptEntry {
 }
 
 /// Rolling buffer wpisow transkrypcji. Przycina wpisy starsze niz
-/// `max_duration_ms` przy kazdym push — LLM zawsze widzi ostatnie N minut.
+/// `max_duration_ms` przy kazdym push - LLM zawsze widzi ostatnie N minut.
 pub struct TranscriptBuffer {
     entries: Vec<TranscriptEntry>,
     max_duration_ms: i64,
@@ -77,7 +77,7 @@ impl TranscriptBuffer {
         self.entries.len()
     }
 
-    /// Czysci wszystkie wpisy — wolane przy zmianie sesji spotkania, zeby
+    /// Czysci wszystkie wpisy - wolane przy zmianie sesji spotkania, zeby
     /// transkrypty starego meetingu nie trafily do promptu nowego.
     pub fn clear(&mut self) {
         self.entries.clear();
@@ -115,7 +115,7 @@ pub async fn run_summarizer_loop(
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()> {
     let mut ticker = interval(Duration::from_secs(interval_secs.max(1)));
-    // Pierwszy tick leci natychmiast — skip zeby czekac pelny interval przed pierwszym runem.
+    // Pierwszy tick leci natychmiast - skip zeby czekac pelny interval przed pierwszym runem.
     ticker.tick().await;
 
     info!(
@@ -137,23 +137,23 @@ pub async fn run_summarizer_loop(
             }
         }
 
-        // Snapshot bufferu pod lockiem — lock trzymany minimalnie, LLM call poza.
+        // Snapshot bufferu pod lockiem - lock trzymany minimalnie, LLM call poza.
         let transcript = {
             let buf = buffer.lock().await;
             if buf.len() < min_entries_threshold {
-                debug!(entries = buf.len(), "Za malo wpisow — pomijam tick");
+                debug!(entries = buf.len(), "Za malo wpisow - pomijam tick");
                 continue;
             }
             buf.format_for_llm()
         };
 
-        // Pobierz aktualny RouterClient — router moze byc miedzy rekonektami.
+        // Pobierz aktualny RouterClient - router moze byc miedzy rekonektami.
         let client = {
             let guard = router.lock().await;
             guard.as_ref().cloned()
         };
         let Some(client) = client else {
-            warn!("Summarizer: router client niedostepny — pomijam tick");
+            warn!("Summarizer: router client niedostepny - pomijam tick");
             continue;
         };
 
@@ -190,7 +190,7 @@ pub async fn run_summarizer_loop(
                 warn!(
                     model = %result.resolved_model,
                     preview = %preview,
-                    "Summarizer: LLM zwrocil nie-JSON albo niepoprawny schemat — skip"
+                    "Summarizer: LLM zwrocil nie-JSON albo niepoprawny schemat - skip"
                 );
                 continue;
             }
@@ -256,7 +256,7 @@ pub async fn run_summarizer_loop(
     Ok(())
 }
 
-/// Parsuje odpowiedz LLM. Probuje najpierw czysty JSON, a jesli sie nie udalo —
+/// Parsuje odpowiedz LLM. Probuje najpierw czysty JSON, a jesli sie nie udalo -
 /// szuka pierwszego `{` i ostatniego `}` (modele czasem opakowuja w markdown
 /// mimo instrukcji "return only JSON").
 fn parse_summary_json(raw: &str) -> Option<SummaryJson> {
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn buffer_prunes_entries_older_than_window() {
-        // Window 60s — najnowszy wpis 100_000 ms, wiec cutoff = 40_000 ms.
+        // Window 60s - najnowszy wpis 100_000 ms, wiec cutoff = 40_000 ms.
         let mut buf = TranscriptBuffer::new(60);
         buf.push(entry(10_000, "A", "stary"));
         buf.push(entry(30_000, "A", "tez stary"));

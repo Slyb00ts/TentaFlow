@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: 02-kreator-klucza.html
-     Opis: Kreator klucza API jako MODAL (tf-window) z wizardem — wskaźnik kroków
+     Opis: Kreator klucza API jako MODAL (tf-window) z wizardem - wskaźnik kroków
            1:1 z wizardem deploy serwisu (.wizard-step-indicator/.wizard-step-dot).
            Trzy stany: 1) typ klucza, 2) zakres (allowlista / dziedziczenie),
            3) jednorazowy token.
@@ -9,7 +9,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Dostęp i klucze API — Kreator klucza</title>
+<title>Dostęp i klucze API - Kreator klucza</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -29,11 +29,11 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></symbol>
 </defs></svg>
 
-<!-- ===================== KROK 1 — TYP KLUCZA ===================== -->
+<!-- ===================== KROK 1 - TYP KLUCZA ===================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">02a</span>
-    <h2>Kreator klucza — Krok 1: Typ klucza</h2>
+    <h2>Kreator klucza - Krok 1: Typ klucza</h2>
     <div class="desc">Modal (tf-window) nad przyciemnionym ekranem. Wskaźnik kroków identyczny jak w kreatorze deploy serwisu: aktywny indigo-glow, ukończony zielony-glow.</div>
   </div>
   <div class="screen-frame">
@@ -60,7 +60,7 @@
               <div class="radio"></div>
               <div class="mode-icon"><svg class="icon icon-lg"><use href="#i-users"/></svg></div>
               <h4>Klucz grupy</h4>
-              <p>Dziedziczy uprawnienia grupy. Dla integracji zespołowych — jeden klucz na rolę/zespół.</p>
+              <p>Dziedziczy uprawnienia grupy. Dla integracji zespołowych - jeden klucz na rolę/zespół.</p>
             </div>
             <div class="type-card general">
               <div class="radio"></div>
@@ -84,12 +84,12 @@
   </div>
 </section>
 
-<!-- ===================== KROK 2 — ZAKRES ===================== -->
+<!-- ===================== KROK 2 - ZAKRES ===================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">02b</span>
-    <h2>Kreator klucza — Krok 2: Zakres</h2>
-    <div class="desc">Dla klucza OGÓLNEGO: allowlista zasobów (model/flow/alias). Dla user/grupa: podgląd dziedziczonych uprawnień (read-only) — wariant w notce.</div>
+    <h2>Kreator klucza - Krok 2: Zakres</h2>
+    <div class="desc">Dla klucza OGÓLNEGO: allowlista zasobów (model/flow/alias). Dla user/grupa: podgląd dziedziczonych uprawnień (read-only) - wariant w notce.</div>
   </div>
   <div class="screen-frame">
     <div class="modal-backdrop">
@@ -124,7 +124,7 @@
           <div class="pick-row"><div class="chk"></div><div class="r-ico"><svg class="icon icon-sm"><use href="#i-link"/></svg></div><div class="r-info"><div class="r-name">emb-prod</div><div class="r-meta">alias → embeddings-gemma</div></div></div>
           <div class="alert info" style="margin-top:14px;margin-bottom:0">
             <svg class="icon"><use href="#i-info"/></svg>
-            <div><strong>Wariant user/grupa:</strong> ten krok nie pokazuje allowlisty — zamiast tego read-only podgląd uprawnień dziedziczonych od podmiotu (klucz ściśle je dziedziczy).</div>
+            <div><strong>Wariant user/grupa:</strong> ten krok nie pokazuje allowlisty - zamiast tego read-only podgląd uprawnień dziedziczonych od podmiotu (klucz ściśle je dziedziczy).</div>
           </div>
         </div>
         <div class="tf-window-footer">
@@ -138,11 +138,11 @@
   </div>
 </section>
 
-<!-- ===================== KROK 3 — TOKEN ===================== -->
+<!-- ===================== KROK 3 - TOKEN ===================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">02c</span>
-    <h2>Kreator klucza — Krok 3: Gotowe</h2>
+    <h2>Kreator klucza - Krok 3: Gotowe</h2>
     <div class="desc">Token pokazywany jednorazowo. W bazie trzymany jest tylko weryfikator HMAC-SHA256(org_pepper, token), nigdy sam token.</div>
   </div>
   <div class="screen-frame">
@@ -163,7 +163,7 @@
           </div>
           <div class="alert warn" style="margin-top:14px">
             <svg class="icon"><use href="#i-info"/></svg>
-            <div><strong>Pokazujemy token tylko raz.</strong> Skopiuj go teraz — nie da się go odzyskać. W bazie zapisany jest wyłącznie HMAC-SHA256(org_pepper, token).</div>
+            <div><strong>Pokazujemy token tylko raz.</strong> Skopiuj go teraz - nie da się go odzyskać. W bazie zapisany jest wyłącznie HMAC-SHA256(org_pepper, token).</div>
           </div>
           <div class="section-card" style="margin-bottom:0">
             <h3><svg class="icon icon-sm"><use href="#i-key"/></svg>Podsumowanie</h3>
@@ -179,7 +179,7 @@
         </div>
         <div class="tf-window-footer">
           <div class="spacer"></div>
-          <button class="btn btn-primary"><svg class="icon"><use href="#i-check"/></svg>Skopiowałem — zakończ</button>
+          <button class="btn btn-primary"><svg class="icon"><use href="#i-check"/></svg>Skopiowałem - zakończ</button>
         </div>
       </div>
     </div>

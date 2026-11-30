@@ -2,7 +2,7 @@
 // Plik: flow_engine/synthetic.rs
 // Opis: Buildery synthetic ad-hoc flow definitions dla Universal Flow Gateway
 //       (stage 3d). Używane przez FlowDispatcher gdy resolver::resolve_flow
-//       zwraca None — admin nie skonfigurował flow dla danego modelu, runtime
+//       zwraca None - admin nie skonfigurował flow dla danego modelu, runtime
 //       buduje minimalny trigger→capability→output, model wstawiany z requestu.
 //
 //       Synthetic flow nie idzie do DB, żyje wyłącznie w runtime.
@@ -14,7 +14,7 @@ use crate::flow_engine::types::{FlowDefinition, FlowEdge, FlowNode};
 
 /// Synthetic chat flow: trigger → llm(model) → pii_filter → output.
 /// `pii_filter` wstawiony domyślnie żeby utrzymać security parity po
-/// demolicji wire-layer middleware (Krok 6) — bez node'a synthetic flow
+/// demolicji wire-layer middleware (Krok 6) - bez node'a synthetic flow
 /// wypuściłby raw LLM output bez czyszczenia PII.
 pub fn synthetic_chat(model: &str) -> FlowDefinition {
     FlowDefinition {
@@ -29,10 +29,11 @@ pub fn synthetic_chat(model: &str) -> FlowDefinition {
             edge("t1", "l1", "text", "in"),
             edge("l1", "p1", "full", "in"),
             // Output ma 6 typed input portow (text/audio/image/video/embedding
-            // /other) — pii_filter zwraca Text wiec idziemy do `text`.
+            // /other) - pii_filter zwraca Text wiec idziemy do `text`.
             edge("p1", "o1", "full", "text"),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 
@@ -40,7 +41,7 @@ pub fn synthetic_chat(model: &str) -> FlowDefinition {
 /// Używany gdy request niesie obraz (modality="image") a admin nie skonfigurował
 /// dedykowanego flow. `vision_llm` konsumuje `FlowValue::Image` payload (trigger
 /// emituje go przez port `image`), dokleja prompt + obraz jako multimodal Parts
-/// i dispatchuje przez backend — bez tego image payload przeszedłby surowy do
+/// i dispatchuje przez backend - bez tego image payload przeszedłby surowy do
 /// output i serializował się jako blob ref zamiast odpowiedzi modelu.
 pub fn synthetic_vision(model: &str) -> FlowDefinition {
     FlowDefinition {
@@ -57,6 +58,7 @@ pub fn synthetic_vision(model: &str) -> FlowDefinition {
             edge("p1", "o1", "full", "text"),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 
@@ -80,6 +82,7 @@ pub fn synthetic_chat_stream(model: &str) -> FlowDefinition {
             edge("p1", "o1", "stream", "text"),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 
@@ -97,6 +100,7 @@ pub fn synthetic_tts(model: &str) -> FlowDefinition {
             edge("t2", "o1", "full", "audio"),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 
@@ -115,6 +119,7 @@ pub fn synthetic_stt(model: &str) -> FlowDefinition {
             edge("s1", "o1", "full", "text"),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 
@@ -132,6 +137,7 @@ pub fn synthetic_embeddings(model: &str) -> FlowDefinition {
             edge("e1", "o1", "full", "embedding"),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 

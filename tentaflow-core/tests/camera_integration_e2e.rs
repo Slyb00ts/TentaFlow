@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/camera_integration_e2e.rs — Camera M1.W6 Chunk D e2e WASM tests
+// File: tests/camera_integration_e2e.rs - Camera M1.W6 Chunk D e2e WASM tests
 // =============================================================================
 //
 // Drives the camera_* host functions through a real WASM guest
@@ -110,7 +110,7 @@ fn create_wasm_instance(
 }
 
 // =============================================================================
-// on_request marshaling — JSON in, JSON out (mirrors the sdk-showcase dispatcher)
+// on_request marshaling - JSON in, JSON out (mirrors the sdk-showcase dispatcher)
 // =============================================================================
 
 fn call_on_request(
@@ -217,7 +217,7 @@ fn fetch_audit_entries(db: &db::DbPool, action_prefix: &str) -> Vec<AuditEntry> 
 }
 
 // =============================================================================
-// Cross-test serialization — every test in this file touches the singleton
+// Cross-test serialization - every test in this file touches the singleton
 // supervisor; running them serially avoids cross-test interference even though
 // each one uses fresh camera_ids.
 // =============================================================================
@@ -239,7 +239,7 @@ async fn camera_addon_lifecycle_e2e() {
     let _g = lock();
     let Some(wasm) = load_wasm() else {
         panic!(
-            "sdk-showcase WASM missing — build with: \
+            "sdk-showcase WASM missing - build with: \
              cd addons/sdk-showcase && cargo build --target wasm32-wasip1 --release"
         );
     };
@@ -285,7 +285,7 @@ async fn camera_addon_lifecycle_e2e() {
 
     // Verify audit log: every lifecycle stage MUST land an ok entry with the
     // documented risk_class. The lifecycle visits camera.add (A), .health (B),
-    // .snapshot (A — Risk A even if the snapshot didn't fire), .remove (A).
+    // .snapshot (A - Risk A even if the snapshot didn't fire), .remove (A).
     //
     // The snapshot entry is present iff the addon actually called camera_snapshot.
     // The lifecycle tool always issues the call, so the snapshot audit row must
@@ -376,7 +376,7 @@ async fn camera_addon_path_traversal_blocked() {
     std::os::unix::fs::symlink(&target, &link).unwrap();
     #[cfg(not(unix))]
     {
-        eprintln!("symlinks unsupported on this platform — skipping");
+        eprintln!("symlinks unsupported on this platform - skipping");
         return;
     }
     let bad_url = link.to_string_lossy().into_owned();
@@ -391,7 +391,7 @@ async fn camera_addon_path_traversal_blocked() {
     assert_eq!(resp["ok"], serde_json::Value::Bool(true), "resp={resp}");
     assert_eq!(resp["rejected"], serde_json::Value::Bool(true));
     let abi_error = resp["abi_error"].as_i64().expect("abi_error");
-    // Any non-zero abi error code is acceptable — the contract is that the
+    // Any non-zero abi error code is acceptable - the contract is that the
     // host MUST refuse to register the camera.
     assert!(abi_error != 0, "abi_error must be non-zero");
 
@@ -489,7 +489,7 @@ async fn camera_addon_snapshot_inline_rgb24_after_warmup() {
         &wasm,
     );
 
-    // Drive run_lifecycle twice — the second pass usually finds a frame
+    // Drive run_lifecycle twice - the second pass usually finds a frame
     // already buffered in the fakefile session. The lifecycle itself is
     // already covered above; here we only assert snapshot bytes.
     let mut got_snapshot = false;
@@ -510,7 +510,7 @@ async fn camera_addon_snapshot_inline_rgb24_after_warmup() {
             got_snapshot = true;
             break;
         }
-        // No frame yet — give the pipeline time to push one through.
+        // No frame yet - give the pipeline time to push one through.
         std::thread::sleep(std::time::Duration::from_millis(500));
     }
     assert!(got_snapshot, "no snapshot frame observed after retries");

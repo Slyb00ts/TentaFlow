@@ -1,4 +1,4 @@
-// ============ tests/multi_tenant_isolation.rs — F2 P1.b integration tests ============
+// ============ tests/multi_tenant_isolation.rs - F2 P1.b integration tests ============
 //
 // Validates the org-scoped invariants introduced in P1.b:
 //
@@ -12,7 +12,7 @@
 //      silent allow.
 //
 // The wider org-scoped sweep (camera_list_v1 filtering, vector namespace
-// per-org files, policy_claims by org) is wider than P1.b — those host fns
+// per-org files, policy_claims by org) is wider than P1.b - those host fns
 // land their per-org filters during P1.c CLI / dashboard work. The
 // `audit_log_carries_org_id` test is the only end-to-end audit assertion
 // here; the host-fn fan-out is covered by per-fn unit tests added in P1.c.
@@ -122,7 +122,7 @@ fn per_org_sqlite_pools_back_distinct_files() {
             conn.execute("INSERT INTO marker(v) VALUES ('A')", [])
                 .unwrap();
         }
-        // Pool B is owned by a different org — same addon_id, different file.
+        // Pool B is owned by a different org - same addon_id, different file.
         let b_has_table: i64 = {
             let conn = pool_b.get().expect("b conn");
             conn.query_row(

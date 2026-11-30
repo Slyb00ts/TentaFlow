@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: stt/audio.rs
-// Opis: Dekoder audio — konwertuje WAV/MP3/OGG/surowe PCM na 16kHz mono f32,
+// Opis: Dekoder audio - konwertuje WAV/MP3/OGG/surowe PCM na 16kHz mono f32,
 //       format wymagany przez whisper.cpp.
 // =============================================================================
 
@@ -29,7 +29,7 @@ enum AudioFormat {
 /// Nierozpoznane dane traktuje jako surowe PCM 16-bit LE 16kHz mono.
 pub fn decode_to_pcm_f32(data: &[u8]) -> Result<Vec<f32>> {
     if data.len() < 4 {
-        bail!("Dane audio zbyt krotkie ({} bajtow)", data.len());
+        bail!("Dane audio zbyt krótkie ({} bajtów)", data.len());
     }
 
     if let Some(container) = undecoded_container(data) {
@@ -106,17 +106,17 @@ fn decode_symphonia(data: &[u8], format: &AudioFormat) -> Result<Vec<f32>> {
             FormatOptions::default(),
             MetadataOptions::default(),
         )
-        .context("Nie udalo sie rozpoznac formatu audio")?;
+        .context("Nie udało się rozpoznać formatu audio")?;
 
     let track = format_reader
         .default_track(TrackType::Audio)
-        .context("Brak sciezki audio w pliku")?;
+        .context("Brak ścieżki audio w pliku")?;
 
     let audio_params = track
         .codec_params
         .as_ref()
         .and_then(|cp| cp.audio())
-        .context("Sciezka nie zawiera parametrow audio")?;
+        .context("Ścieżka nie zawiera parametrów audio")?;
 
     let sample_rate = audio_params
         .sample_rate
@@ -132,7 +132,7 @@ fn decode_symphonia(data: &[u8], format: &AudioFormat) -> Result<Vec<f32>> {
 
     let mut decoder = symphonia::default::get_codecs()
         .make_audio_decoder(audio_params, &AudioDecoderOptions::default())
-        .context("Nie udalo sie utworzyc dekodera audio")?;
+        .context("Nie udało się utworzyć dekodera audio")?;
 
     let mut all_samples: Vec<f32> = Vec::new();
 
@@ -168,7 +168,7 @@ fn decode_symphonia(data: &[u8], format: &AudioFormat) -> Result<Vec<f32>> {
     }
 
     if all_samples.is_empty() {
-        bail!("Nie udalo sie zdekodowac zadnych sampli audio");
+        bail!("Nie udało się zdekodować żadnych sampli audio");
     }
 
     let mono = to_mono(&all_samples, channels);
@@ -185,7 +185,7 @@ fn decode_symphonia(data: &[u8], format: &AudioFormat) -> Result<Vec<f32>> {
 fn decode_raw_pcm16(data: &[u8]) -> Result<Vec<f32>> {
     if data.len() % 2 != 0 {
         bail!(
-            "Dane PCM maja nieparzysty rozmiar ({} bajtow), oczekiwano wielokrotnosci 2",
+            "Dane PCM mają nieparzysty rozmiar ({} bajtów), oczekiwano wielokrotności 2",
             data.len()
         );
     }
@@ -409,8 +409,8 @@ mod tests {
     #[test]
     fn test_decode_too_short_error() {
         let data = vec![0x00];
-        // 1 bajt — nieparzysty, ale fallback do raw PCM ktory wymaga parzystej dlugosci
-        // Ale najpierw sprawdzi dlugosc < 4 — blad
+        // 1 bajt - nieparzysty, ale fallback do raw PCM ktory wymaga parzystej dlugosci
+        // Ale najpierw sprawdzi dlugosc < 4 - blad
         assert!(decode_to_pcm_f32(&data).is_err());
     }
 }

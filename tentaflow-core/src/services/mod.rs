@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: services/mod.rs
-// Opis: Klienci serwisow zewnetrznych — TTS, embeddingi.
+// Opis: Klienci serwisow zewnetrznych - TTS, embeddingi.
 //       Eksportuje klientow QUIC/HTTP do komunikacji z silnikami AI.
 // =============================================================================
 
@@ -21,7 +21,7 @@ pub mod stt;
 pub mod teams_bot_bootstrap;
 pub mod tts;
 
-// Unified services refactor (Phase 1 — additive, runs alongside legacy code).
+// Unified services refactor (Phase 1 - additive, runs alongside legacy code).
 pub mod auto_detect;
 pub mod backend;
 pub mod bus_authorizer;
@@ -97,7 +97,7 @@ pub use tts::{TTSClient, TTSConfigCompat};
 //
 // Camera ingest, future media producers, and Service-to-Core consumers all
 // reach these through `frame_storage()` / `streaming_bus()`. Storage capacity
-// is fixed at 1024 frames — overridable later by config when we move past F1a.
+// is fixed at 1024 frames - overridable later by config when we move past F1a.
 
 use std::sync::{Arc, OnceLock};
 
@@ -118,7 +118,7 @@ static VECTOR_NAMESPACE_MANAGER: OnceLock<Arc<vector::NamespaceManager>> = OnceL
 static GRAPH_MANAGER: OnceLock<Arc<graph::GraphManager>> = OnceLock::new();
 
 /// Returns the process-wide vector namespace manager, initializing it lazily
-/// on first call. The DB pool is bound on first init — subsequent calls
+/// on first call. The DB pool is bound on first init - subsequent calls
 /// ignore the argument (a single shared catalog across the process).
 pub fn vector_namespace_manager(
     pool: &crate::db::DbPool,
@@ -127,7 +127,7 @@ pub fn vector_namespace_manager(
 }
 
 /// Zwraca proces-szeroki rejestr kolekcji grafowych (CozoDB), inicjalizowany
-/// leniwie przy pierwszym wywołaniu. Pula DB jest wiązana na pierwszym init —
+/// leniwie przy pierwszym wywołaniu. Pula DB jest wiązana na pierwszym init -
 /// kolejne wywołania ignorują argument (jeden współdzielony katalog w procesie),
 /// dokładnie jak `vector_namespace_manager`.
 #[cfg(feature = "graph")]
@@ -154,12 +154,12 @@ const KEY_WATCHER_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 ///
 /// Called from the key-storage watcher callback once the new bytes have been
 /// loaded into the in-memory issuer. If the mesh pipeline never registered
-/// a `BroadcastHook` (single-node deployment) this is a no-op. Any error —
-/// rate-limit, encoding, no trusted peers — is emitted to `audit_log` and
+/// a `BroadcastHook` (single-node deployment) this is a no-op. Any error -
+/// rate-limit, encoding, no trusted peers - is emitted to `audit_log` and
 /// otherwise swallowed: the rotation itself has already succeeded.
 fn trigger_mesh_broadcast_on_rotate(rotated_name: &'static str) {
     let Some(hook) = mesh_keys::broadcast_hook() else {
-        // No mesh in this process — nothing to broadcast to. Silent.
+        // No mesh in this process - nothing to broadcast to. Silent.
         return;
     };
     let iroh = hook.iroh.clone();
@@ -256,7 +256,7 @@ pub fn recording_url_issuer() -> &'static Arc<signed_urls::SignedUrlIssuer> {
     })
 }
 
-/// F2 P8.c — process-wide signing key for `/legal/<doc_id>` URLs. Same
+/// F2 P8.c - process-wide signing key for `/legal/<doc_id>` URLs. Same
 /// disk-backed rotation contract as the recording / frame issuers: the new
 /// bytes land via `tentaflow-cli keys rotate legal_url` and the watcher
 /// promotes them into the issuer's in-memory KeyState, leaving the previous

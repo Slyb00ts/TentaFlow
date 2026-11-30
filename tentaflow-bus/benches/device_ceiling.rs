@@ -1,4 +1,4 @@
-// ===== File: benches/device_ceiling.rs — raw sequential write ceiling (PLAN §5.4 item 2) =====
+// ===== File: benches/device_ceiling.rs - raw sequential write ceiling (PLAN §5.4 item 2) =====
 //
 // Bypasses the batch/segment/index machinery entirely: plain positional
 // writes + the same fsync policy as `log_perf.rs`, straight to a file. This
@@ -7,14 +7,14 @@
 //
 // A file that grows on every write (`write_all` extending it chunk by
 // chunk) pays the same journal/metadata-update cost `Segment::create_new`'s
-// preallocation exists to avoid — measuring the ceiling against a growing
+// preallocation exists to avoid - measuring the ceiling against a growing
 // file would make "engine / ceiling" land near 100% because numerator and
 // denominator hide the *same* cost, not because the engine is efficient.
 // This bench therefore measures a `preallocated` variant
 // (`F_PREALLOCATE`/`fallocate`, writes into the *middle* of the file at a
 // fixed offset so the file never grows during the timed loop at all)
-// alongside a `growing` variant, so the gap between the two — not either
-// number alone — is what "physics of the disk" actually means here. It
+// alongside a `growing` variant, so the gap between the two - not either
+// number alone - is what "physics of the disk" actually means here. It
 // also measures an `F_FULLFSYNC` variant on macOS (PLAN §5.3.6) alongside
 // the `fsync_data`/`sync_data` one, since `sync_data()` alone is not a
 // durability barrier on Apple platforms.
@@ -172,7 +172,7 @@ fn bench_device_ceiling(c: &mut Criterion) {
 
             // --- preallocated variant: F_PREALLOCATE/fallocate up front,
             // then every write in the timed loop lands at the *same* fixed
-            // offset (never extends the file) — isolates pure write+fsync
+            // offset (never extends the file) - isolates pure write+fsync
             // cost from the metadata/journal cost of growing a file. ---
             if chunk_size as u64 <= PREALLOC_TOTAL - MIDDLE_OFFSET {
                 let label =

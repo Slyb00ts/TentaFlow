@@ -1,4 +1,4 @@
-# Manifest serwisu Supertonic — wielojezyczny TTS przez ONNX Runtime, on-device.
+# Manifest serwisu Supertonic - wielojezyczny TTS przez ONNX Runtime, on-device.
 # Embedded przez crate `ort` (load-dynamic) za feature `inference-supertonic`.
 # Glos wybierany presetem (M1..M5 / F1..F5); jezyk jest per-request (nie preset).
 
@@ -7,7 +7,7 @@ id = "supertonic"
 category = "tts"
 resource_kind = "ai"
 name = "Supertonic"
-description_pl = "Wielojezyczny TTS (31 jezykow) przez ONNX Runtime, on-device. Pipeline flow-matching, sample rate 44.1 kHz."
+description_pl = "Wielojęzyczny TTS (31 języków) przez ONNX Runtime, on-device. Pipeline flow-matching, sample rate 44.1 kHz."
 description_en = "Multilingual TTS (31 languages) via ONNX Runtime, on-device. Flow-matching pipeline, 44.1 kHz sample rate."
 homepage = "https://huggingface.co/Supertone/supertonic-3"
 license = "Apache-2.0"
@@ -17,7 +17,7 @@ api = "openai-compatible"
 version = "3.0.0"
 
 [deploy.native]
-# Embedded: ONNX Runtime przez crate `ort` (feature load-dynamic — onnxruntime
+# Embedded: ONNX Runtime przez crate `ort` (feature load-dynamic - onnxruntime
 # dlopenowany runtime'em, bez kolizji z sherpa-onnx). Faza 1: desktop. iOS to
 # osobna faza (nieobslugiwany tutaj).
 platforms = ["linux", "macos", "windows"]

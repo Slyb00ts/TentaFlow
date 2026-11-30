@@ -22,7 +22,7 @@ Enum `Spacing` w `tentaflow-sdk-spec/src/protocol/ui/tokens.rs` (`Zero | Xxs | X
 | `xxl` | 32 | odstęp między dużymi blokami hero |
 
 Dwie wartości layoutowe nie są częścią enumu `Spacing` (są specyficzne dla
-układu strony, nie dla pojedynczej kontrolki) — `spacing.layout`:
+układu strony, nie dla pojedynczej kontrolki) - `spacing.layout`:
 
 | Token | px | Użycie |
 |---|---|---|
@@ -31,7 +31,7 @@ układu strony, nie dla pojedynczej kontrolki) — `spacing.layout`:
 
 ## Konwencje paddingu/gapu per klasa komponentu
 
-Te przypisania są normatywne dla nowego kodu — jeśli komponent nie pasuje do
+Te przypisania są normatywne dla nowego kodu - jeśli komponent nie pasuje do
 żadnej klasy poniżej, wybierz najbliższy poziom gęstości (`control.density` w
 tokens.json: `compact` 0.9× / `default` 1.0× / `comfortable` 1.15×), nie
 wartość ad-hoc.
@@ -61,7 +61,7 @@ wartość ad-hoc.
 
 `layout.grid.columns = 12`, `layout.grid.gutter = {spacing.lg}` = **16px**.
 Kolumny liczone są względem `content.max_width` (1440px) lub `content.narrow`
-(800px) w zależności od wariantu strony — nie względem pełnej szerokości
+(800px) w zależności od wariantu strony - nie względem pełnej szerokości
 viewportu, żeby treść nie rozciągała się w nieskończoność na bardzo szerokich
 monitorach.
 
@@ -75,14 +75,14 @@ monitorach.
 | `overlay` | 1000 | scrim pod modalem/drawerem |
 | `modal` | 1100 | `tf-modal`, `tf-window` |
 | `toast` | 1200 | `tf-toast` |
-| `tooltip` | 1300 | `tf-tooltip` — zawsze nad wszystkim, łącznie z modalem |
+| `tooltip` | 1300 | `tf-tooltip` - zawsze nad wszystkim, łącznie z modalem |
 
 Kolejność jest celowa: tooltip musi być czytelny nawet nad otwartym modalem
 (np. tooltip na przycisku wewnątrz dialogu), dlatego ma najwyższą wartość.
 
 Zastrzeżenie zweryfikowane w kodzie: dzisiejszy `style.css` używa `z-index` jako
 liczb ad-hoc (np. `50`, `90`, `100`, `200`, `10000`), niepowiązanych z tą skalą.
-Tabela powyżej to skala **docelowa** dla nowego kodu i dla natywnego renderera —
+Tabela powyżej to skala **docelowa** dla nowego kodu i dla natywnego renderera -
 nie opis obecnego stanu CSS. Nie dopisuj nowej strony z własną arbitralną
 wartością z-index; użyj skali z tokens.json, nawet jeśli otaczający, starszy CSS
 jeszcze jej nie stosuje.
@@ -103,11 +103,11 @@ Enum `Breakpoint` (`Xs | Sm | Md | Lg | Xl | Xxl`), mobile-first (`min-width`):
 Pełne zasady degradacji per ekran są w [responsive.md](responsive.md); ten
 dokument podaje tylko wartości progów.
 
-## Kompozycja bez wartości arbitralnych — przykłady
+## Kompozycja bez wartości arbitralnych - przykłady
 
 Ważne zastrzeżenie zweryfikowane w kodzie: `tokens.json → spacing` dziś **nie ma**
 pola `css` (w przeciwieństwie do `color`), a grep po `--spacing-` w
-`tentaflow-core/www/css/*.css` nie daje trafień — w CSS nie istnieje jeszcze
+`tentaflow-core/www/css/*.css` nie daje trafień - w CSS nie istnieje jeszcze
 zestaw zmiennych `--space-*`. Dopóki generator (`scripts/gen-design-tokens.py`,
 `design/MIGRATION.md`) nie wyprodukuje `www/css/tokens.css`, kompozycja "bez
 wartości arbitralnych" oznacza: użyj liczby z tabeli `Spacing` powyżej i opisz ją
@@ -124,23 +124,23 @@ istnieją realne zmienne CSS):
 
 ```css
 .my-panel {
-  padding: 16px;      /* Spacing::Lg — to jest karta */
-  margin-bottom: 24px; /* Spacing::Xl — odstęp sekcji */
-  gap: 12px;           /* Spacing::Md — grupa pól */
+  padding: 16px;      /* Spacing::Lg - to jest karta */
+  margin-bottom: 24px; /* Spacing::Xl - odstęp sekcji */
+  gap: 12px;           /* Spacing::Md - grupa pól */
 }
 ```
 
-W kodzie Rust (natywny renderer, protokół addonów) nie ma tego problemu — tam
+W kodzie Rust (natywny renderer, protokół addonów) nie ma tego problemu - tam
 zawsze pisz `Spacing::Lg`, nie `16`, bo enum jest już tam pierwszoklasowym typem.
 
-Jeśli żadna wartość ze skali nie pasuje — to sygnał, że układ jest źle
+Jeśli żadna wartość ze skali nie pasuje - to sygnał, że układ jest źle
 zdekomponowany (za dużo w jednym bloku), nie powód do dopisania nowego
 literalnego px. Zgłoś brakujący przypadek zamiast obchodzić skalę.
 
 ## Checklist dla autora strony
 
 - [ ] Każdy padding/margin/gap to wartość z `Spacing` (2/4/8/12/16/24/32px) albo
-      `layout.section`/`layout.page` (48/64px) — zero arbitralnych px.
+      `layout.section`/`layout.page` (48/64px) - zero arbitralnych px.
 - [ ] Padding kontrolki to `md`, padding karty to `lg`, gap sekcji to `xl`.
 - [ ] Układ strony mieści się w `content.max_width` (1440px) albo świadomie
       używa wariantu `content.narrow` (800px).

@@ -16,7 +16,7 @@
 //
 // Kanal: jeden `broadcast::Sender<DetectionsMessage>` per camera_id, tworzony
 // leniwie przy pierwszym `publish` lub `subscribe`. Backpressure: gdy odbiorca
-// nie nadaza, `broadcast` zwraca `Lagged` i odbiorca pomija zalegle ramki —
+// nie nadaza, `broadcast` zwraca `Lagged` i odbiorca pomija zalegle ramki -
 // detekcje sa "best-effort" (kolejna ramka i tak nadpisuje stan overlayu).
 
 use std::sync::OnceLock;
@@ -32,12 +32,12 @@ const DETECTION_BROADCAST_CAPACITY: usize = 64;
 /// Pojedyncza detekcja jednego obiektu na klatce.
 ///
 /// Pola odwzorowuja schemat JSON konsumowany przez frontend:
-///   * `klasa`  — nazwa klasy z naszego zbioru (np. "tablica_adr").
-///   * `bbox`   — [x, y, w, h] ZNORMALIZOWANE 0..1 wzgledem klatki; front
+///   * `klasa`  - nazwa klasy z naszego zbioru (np. "tablica_adr").
+///   * `bbox`   - [x, y, w, h] ZNORMALIZOWANE 0..1 wzgledem klatki; front
 ///     przeskaluje do rozmiaru elementu <video>.
-///   * `score`  — pewnosc detekcji 0..1.
-///   * `stan`   — lista cech stanu (np. ["uszkodzona"]); moze byc pusta.
-///   * `tekst`  — odczyt OCR albo `None` (serializowany jako `null`).
+///   * `score`  - pewnosc detekcji 0..1.
+///   * `stan`   - lista cech stanu (np. ["uszkodzona"]); moze byc pusta.
+///   * `tekst`  - odczyt OCR albo `None` (serializowany jako `null`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Detection {
     pub klasa: String,
@@ -47,14 +47,14 @@ pub struct Detection {
     pub stan: Vec<String>,
     #[serde(default)]
     pub tekst: Option<String>,
-    /// Mean OCR confidence (0..1) of the WINNING `tekst` — the vote's weighted
+    /// Mean OCR confidence (0..1) of the WINNING `tekst` - the vote's weighted
     /// winner confidence, not one raw frame. `None` when there is no OCR text
     /// (or the read was gated out as unreadable). Serialized as `null`; the
     /// `#[serde(default)]` keeps older CBOR/JSON without the field decodable.
     #[serde(default)]
     pub tekst_conf: Option<f32>,
     /// Snapshot ref (`snap_<uuid>`) of the FULL downscaled camera frame captured
-    /// at the moment this track's OCR read reached a new best confidence — the
+    /// at the moment this track's OCR read reached a new best confidence - the
     /// whole visible scene, NOT a crop. `None` when no thumbnail was captured for
     /// this frame's read. The event recorder promotes this ref into the
     /// `recordings.plate_thumb_ref`/`adr_thumb_ref` list thumbnail when the read
@@ -69,7 +69,7 @@ pub struct Detection {
     /// Stabilny identyfikator POJAZDU, na ktorym siedzi ten znak/tablica, nadany
     /// przez asocjacje (`assign_vehicle`) do stabilnego track_id trackera
     /// "vehicles". 0 = brak przypisania (znak poza jakimkolwiek pojazdem albo
-    /// model pojazdow niedostepny) — trzymany do overlayu, ale wykluczony z
+    /// model pojazdow niedostepny) - trzymany do overlayu, ale wykluczony z
     /// grupowania per-pojazd. Dla samych boxow pojazdow rowna sie ich track_id.
     /// `#[serde(default)]` zachowuje kompatybilnosc CBOR/JSON jak `track_id`.
     #[serde(default)]
@@ -99,7 +99,7 @@ pub struct Detection {
 /// compiled `DetectionsMessage`. The vehicle detector misses tankers that fill
 /// the frame, so the event recorder triggers on this motion signal (robust to
 /// lighting/flicker because it is directional, not brightness-based) OR on an
-/// in-zone detection — never on the unreliable vehicle box alone.
+/// in-zone detection - never on the unreliable vehicle box alone.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MotionSignal {
     /// Coherent directional motion is present in the zone this frame.
@@ -108,7 +108,7 @@ pub struct MotionSignal {
     pub dir_x: f32,
     /// Motion strength, 0.0..=1.0 (normalised median coherent displacement).
     pub magnitude: f32,
-    /// Normalised full-frame x (0.0..=1.0) of the moving mass — "entered left" vs
+    /// Normalised full-frame x (0.0..=1.0) of the moving mass - "entered left" vs
     /// "exited right".
     pub centroid_x: f32,
     /// Fraction of evaluated blocks agreeing on the dominant direction, 0.0..=1.0.
@@ -117,13 +117,13 @@ pub struct MotionSignal {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DetectionsMessage {
-    /// Staly dyskryminator typu wiadomosci — zawsze "detections".
+    /// Staly dyskryminator typu wiadomosci - zawsze "detections".
     #[serde(rename = "type")]
     pub msg_type: &'static str,
     pub camera_id: String,
     /// Znacznik czasu w milisekundach (unix epoch ms).
     pub ts_ms: u64,
-    /// PTS klatki w osi mediów (nanosekundy) — wspolna oś czasu z init-segmentem
+    /// PTS klatki w osi mediów (nanosekundy) - wspolna oś czasu z init-segmentem
     /// MSE (`mux_base_pts_ns`), pozwala klientowi kotwiczyc overlay dokladnie na
     /// klatce wideo, niezaleznie od zegara wall-clock.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,13 +133,13 @@ pub struct DetectionsMessage {
     pub proc_ms: u32,
     /// True tylko dla ramki FAZY 2 (cold): detekcje niosa ostateczne `vehicle_id`
     /// (asocjacja znak→pojazd) ORAZ wzbogacenie OCR/stan. FAZA 1 (hot overlay) i
-    /// ramki flow/stub maja `false` — overlay je rysuje, ale event recorder ich
+    /// ramki flow/stub maja `false` - overlay je rysuje, ale event recorder ich
     /// NIE bucketuje (inaczej co-klatkowe, niezstampowane detekcje zalewaja
     /// bucket `vehicle_id = 0`).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub enriched: bool,
     pub items: Vec<Detection>,
-    /// Directional zone motion for this frame. Internal to the recorder pipeline —
+    /// Directional zone motion for this frame. Internal to the recorder pipeline -
     /// the browser overlay does not need it, so it is skipped on the JSON wire.
     #[serde(skip)]
     pub motion: MotionSignal,
@@ -222,7 +222,7 @@ impl DetectionBus {
     }
 
     /// Zwraca istniejacego nadawce dla kamery albo tworzy nowego. Nadawca
-    /// zyje do konca procesu (lekki — pusty ring buffer gdy brak odbiorcow).
+    /// zyje do konca procesu (lekki - pusty ring buffer gdy brak odbiorcow).
     fn sender(&self, camera_id: &str) -> broadcast::Sender<DetectionsMessage> {
         if let Some(tx) = self.senders.get(camera_id) {
             return tx.clone();
@@ -264,11 +264,11 @@ pub fn publish_pose(msg: PoseMessage) {
 /// `ts_ms` to czas PRZECHWYCENIA klatki (unix epoch ms, wall-clock), NIE czas
 /// publikacji. Overlay w przegladarce kotwiczy `video.currentTime` (odtwarzanie
 /// w czasie rzeczywistym) do tego znacznika, wiec musi on odpowiadac klatce na
-/// ktorej wykonano detekcje — inaczej pudelka lądują na spóźnionej klatce
+/// ktorej wykonano detekcje - inaczej pudelka lądują na spóźnionej klatce
 /// (opóźnienie dekod+inferencja+publish).
 ///
 /// Gdy nikt nie subskrybuje danej kamery, wiadomosc jest po cichu pomijana
-/// (brak odbiorcow broadcast) — to zamierzone, nie blokuje producenta.
+/// (brak odbiorcow broadcast) - to zamierzone, nie blokuje producenta.
 pub fn publish_detections(
     camera_id: &str,
     ts_ms: u64,
@@ -293,12 +293,12 @@ pub fn publish_detections(
         items,
         motion,
     );
-    // `send` zwraca Err tylko gdy nie ma zadnych odbiorcow — ignorujemy.
+    // `send` zwraca Err tylko gdy nie ma zadnych odbiorcow - ignorujemy.
     let _ = detection_bus().sender(camera_id).send(msg);
 }
 
 // -----------------------------------------------------------------------------
-// Stub detekcji — tymczasowe rusztowanie do demonstracji overlayu BEZ modeli.
+// Stub detekcji - tymczasowe rusztowanie do demonstracji overlayu BEZ modeli.
 // Docelowo zrodlem detekcji bedzie realna inferencja wolajaca
 // `publish_detections`; ten task tylko wstrzykuje sztuczne, ruszajace sie ramki.
 // -----------------------------------------------------------------------------
@@ -316,11 +316,11 @@ const STUB_CLASSES: &[&str] = &[
 
 /// Uruchamia zadanie tla generujace sztuczne detekcje dla kamery co ~100 ms
 /// (10 fps): powoli przesuwajaca sie tablica ADR + nalepka ze zmiennym stanem.
-/// Zwraca uchwyt zadania — porzucenie go nie zatrzymuje petli (zadanie zyje do
+/// Zwraca uchwyt zadania - porzucenie go nie zatrzymuje petli (zadanie zyje do
 /// konca procesu albo do `abort()`); handler endpointu testowego trzyma uchwyt,
 /// zeby ponowny start nie mnozyl petli.
 ///
-/// To rusztowanie demo — usun gdy wepniesz realna inferencje.
+/// To rusztowanie demo - usun gdy wepniesz realna inferencje.
 pub fn spawn_detection_stub(camera_id: String) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(100));
@@ -387,7 +387,7 @@ pub fn spawn_detection_stub(camera_id: String) -> tokio::task::JoinHandle<()> {
             }
 
             // Stub nie ma realnej klatki, wiec brak naturalnego czasu
-            // przechwycenia — uzywamy biezacego czasu wall-clock lokalnie.
+            // przechwycenia - uzywamy biezacego czasu wall-clock lokalnie.
             let ts_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis() as u64)
@@ -461,7 +461,7 @@ mod tests {
         let items = v["items"].as_array().expect("items to tablica");
         assert_eq!(items.len(), 2);
 
-        // bbox/score sa f32 — porownujemy z tolerancja, bo f32->f64 w JSON nie
+        // bbox/score sa f32 - porownujemy z tolerancja, bo f32->f64 w JSON nie
         // odwzorowuje literalow f64 bit w bit.
         let approx = |actual: &serde_json::Value, expected: f64| {
             let got = actual.as_f64().expect("liczba");
@@ -521,7 +521,7 @@ mod tests {
 
     #[tokio::test]
     async fn publish_without_subscriber_is_noop() {
-        // Brak subskrybenta — publish nie panikuje i nie blokuje producenta.
+        // Brak subskrybenta - publish nie panikuje i nie blokuje producenta.
         publish_detections(
             "detbus-test-cam-ghost",
             0,

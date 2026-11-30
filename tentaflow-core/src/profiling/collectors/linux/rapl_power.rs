@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/rapl_power.rs — CPU package / core / DRAM power
+// File: collectors/linux/rapl_power.rs - CPU package / core / DRAM power
 // collector reading /sys/class/powercap/intel-rapl:* energy_uj counters at
 // 2 Hz. Probe returns Unavailable (with EPERM hint) on hosts where the kernel
 // restricts the counter to root: this is honest reporting; sudo is rarely a

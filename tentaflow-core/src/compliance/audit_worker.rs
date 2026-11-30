@@ -1,5 +1,5 @@
 // =============================================================================
-// Plik: compliance/audit_worker.rs — off-hot-path persistence for AI audit
+// Plik: compliance/audit_worker.rs - off-hot-path persistence for AI audit
 // =============================================================================
 // The compliance audit writes (event row + prompt payload at start, response
 // payload + tool calls + audit_log + token bump at finish) are SQLite writes
@@ -12,7 +12,7 @@
 // request flow always submits an event's `start` job before its `finish` job,
 // so the finish INSERT (which FK-references the event row) never runs before
 // the start INSERT. `submit` therefore BLOCKS when the queue is full instead of
-// running inline — an inline finish could otherwise overtake a still-queued
+// running inline - an inline finish could otherwise overtake a still-queued
 // start of the same event. If the worker thread is gone (channel closed) the
 // job runs inline as a last resort.
 //
@@ -50,7 +50,7 @@ pub fn audit_async_enabled() -> bool {
     ASYNC_ENABLED.load(Ordering::Relaxed)
 }
 
-/// Spawn the single worker thread. Idempotent — a second call is a no-op.
+/// Spawn the single worker thread. Idempotent - a second call is a no-op.
 /// Safe to call unconditionally at startup even when sync mode is selected;
 /// the worker simply never receives jobs then.
 pub fn init_audit_worker() {
@@ -58,7 +58,7 @@ pub fn init_audit_worker() {
         return;
     }
     let (tx, rx) = sync_channel::<AuditJob>(QUEUE_CAPACITY);
-    // Ignore the race where two callers init at once — the loser drops its tx,
+    // Ignore the race where two callers init at once - the loser drops its tx,
     // the receiver for that channel is dropped with it, and the winner's worker
     // is the live one.
     if SENDER.set(tx).is_err() {

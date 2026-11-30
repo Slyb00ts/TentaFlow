@@ -2,7 +2,7 @@
 // File: modules/org-structure/profile-cover.js
 // Description: The sections of the profile page that belong to the org
 //   structure (mockup g01, "Nieobecności i zastępstwa"): the person's absences
-//   (add, change, delete — their own, entered by hand), who covers them and
+//   (add, change, delete - their own, entered by hand), who covers them and
 //   whom they cover. Everything is read through `orgCoverRequest`, which the
 //   server already filtered by privacy; an absence has no reason to show.
 //   Deputies are set by administrators (docs §2.2): the button is drawn only
@@ -60,7 +60,7 @@ function deputyRowHtml({ deputy, phase }, side, canEdit) {
     <div class="org-cover-row" data-kind="deputy" data-id="${escapeAttr(deputy.id)}">
       <tf-avatar initials="${escapeAttr(initials(name))}" size="sm"></tf-avatar>
       <div class="org-cover-main">
-        <div class="org-cover-title">${escapeHtml(name || '—')}</div>
+        <div class="org-cover-title">${escapeHtml(name || '-')}</div>
         <div class="org-cover-meta">${escapeHtml(`${scopeLabel(deputy.scope)} · ${rangeLabel(deputy)}`)}</div>
       </div>
       <div class="org-cover-tags">${phaseChip(phase)}</div>
@@ -179,7 +179,7 @@ export async function mountProfileCover(host) {
       case 'absence-menu': {
         const absence = findAbsence(rowId);
         if (!absence) break;
-        const subject = `${rangeLabel(absence)} — ${ct(`kind_${absence.kind}`)}`;
+        const subject = `${rangeLabel(absence)} - ${ct(`kind_${absence.kind}`)}`;
         openActionMenu(button, [
           { label: ct('menu_edit'), icon: 'edit', run: () => actions.editAbsence(absence, { subject, anchor }) },
           { separator: true },

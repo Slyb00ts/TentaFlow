@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/embed_chunks.rs
-// Opis: EmbedChunksNodeAdapter — mostek chunk→store. Bierze listę chunków
+// Opis: EmbedChunksNodeAdapter - mostek chunk→store. Bierze listę chunków
 //       {index,text} z `chunk`, woła embeddings dispatcher (batch, jeden call
 //       na cały dokument) i dokłada `embedding:[f32]` do KAŻDEGO chunka,
 //       zachowując index+text. Wyjście pasuje wprost do `store.parse_chunks`.
 //       Input: in(Json {chunks:[{index,text}]}) → output: full(Json
-//       {chunks:[{index,text,embedding:[f32]}]}). Bez własnego HTTP — reużywa
+//       {chunks:[{index,text,embedding:[f32]}]}). Bez własnego HTTP - reużywa
 //       `ctx.embeddings` jak `embeddings.rs`.
 // =============================================================================
 
@@ -20,7 +20,7 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "embed_chunks";
 /// Domyślny alias modelu embeddingów ingestu RAG. Alias rozwiązuje failover
-/// dispatchera do realnego serwisu, więc — jak w innych węzłach ingestu — brak
+/// dispatchera do realnego serwisu, więc - jak w innych węzłach ingestu - brak
 /// konfiguracji NIE jest błędem (węzeł ma ustaloną rolę w flow).
 const DEFAULT_MODEL: &str = "rag-embeddings";
 
@@ -62,7 +62,7 @@ impl EmbedChunksNodeAdapter {
     }
 
     /// Parsuje wejściowe `{chunks:[{index,text}]}`. WALIDACJA-PRZED-WYWOŁANIEM:
-    /// wszystkie chunki sprawdzamy przed jednym batch-callem embeddingów — pusty
+    /// wszystkie chunki sprawdzamy przed jednym batch-callem embeddingów - pusty
     /// tekst chunka to błąd (wektor pustego tekstu nie ma sensu w retrievalu).
     fn parse_chunks(envelope: &FlowEnvelope) -> Result<Vec<InputChunk>> {
         let obj = match &envelope.payload {
@@ -144,7 +144,7 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
             .or_else(|| envelope.meta.get("dimensions").and_then(|v| v.as_u64()))
             .map(|n| n as u32);
 
-        // Jeden batch-call na cały dokument — dispatcher przyjmuje listę tekstów
+        // Jeden batch-call na cały dokument - dispatcher przyjmuje listę tekstów
         // i zwraca wektor per tekst (cardinality 1:1), więc nie potrzeba pętli
         // per-chunk z osobnym requestem.
         let texts: Vec<String> = chunks.iter().map(|c| c.text.clone()).collect();
@@ -158,7 +158,7 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
             flow_depth: ctx.subflow_depth,
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
         };
 
@@ -181,7 +181,7 @@ impl NodeAdapter for EmbedChunksNodeAdapter {
 
         ctx.usage_sink.record(&node.id, response.usage);
 
-        // Składamy z powrotem {index,text,embedding} w kolejności wejścia — store
+        // Składamy z powrotem {index,text,embedding} w kolejności wejścia - store
         // czyta `embedding` jako tablicę liczb (store.parse_chunks).
         let out_chunks: Vec<serde_json::Value> = chunks
             .into_iter()
@@ -295,7 +295,7 @@ mod tests {
         let emb0 = chunks[0]["embedding"].as_array().unwrap();
         assert_eq!(emb0.len(), 2);
         assert_eq!(emb0[0].as_f64(), Some(0.0));
-        // Drugi chunk dostaje swój wektor (i!=0) — dowód że nie nadpisujemy.
+        // Drugi chunk dostaje swój wektor (i!=0) - dowód że nie nadpisujemy.
         assert_eq!(chunks[1]["embedding"][0].as_f64(), Some(1.0));
         assert_eq!(
             out.meta.get("embedded_chunks").and_then(|v| v.as_u64()),

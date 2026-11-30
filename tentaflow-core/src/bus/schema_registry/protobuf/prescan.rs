@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/protobuf/prescan.rs — token-level pre-scan of a .proto text
+// File: bus/schema_registry/protobuf/prescan.rs - token-level pre-scan of a .proto text
 // =============================================================================
 // Runs on the schema text BEFORE `protobuf-parse` sees it and refuses what
 // would crash, overflow or stall the parser (see the header of the parent

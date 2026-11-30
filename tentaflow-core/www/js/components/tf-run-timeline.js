@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tf-run-timeline.js — multi-lane run timeline (model / messages / tools)
+// File: tf-run-timeline.js - multi-lane run timeline (model / messages / tools)
 // Description:
 //   <tf-run-timeline> plots one run as three lanes on a Canvas2D surface, with
 //   turn boundaries, a TTFT/decode split on the model band, a minimap of the
@@ -10,22 +10,22 @@
 //
 //   Three hosts share it: the global Zdarzenia browser, the Code Studio session
 //   tab and the agent run view. The ledger list and the record inspector are
-//   NOT part of the component — the host owns those and couples them through
+//   NOT part of the component - the host owns those and couples them through
 //   the events below plus highlight().
 //
 // Properties
 //   .records = [{
 //       id, run, seq, start, duration, lane, kind, origin, actor, actorKind,
 //       name, detail, turn, ttft, error, row }]
-//     run      — the run the record belongs to; a turn boundary is per run
-//     row      — sub-row of the messages lane for steps that overlap in time
+//     run      - the run the record belongs to; a turn boundary is per run
+//     row      - sub-row of the messages lane for steps that overlap in time
 //                (a block and the steps inside it, parallel branches)
-//     start    — ms on the run clock (0 = run start)
-//     duration — ms, or null/undefined for a record still IN FLIGHT. An
+//     start    - ms on the run clock (0 = run start)
+//     duration - ms, or null/undefined for a record still IN FLIGHT. An
 //                in-flight record is drawn as a start marker, never as a bar:
 //                the log has no end for it and inventing one would be a lie.
-//     lane     — 'model' | 'messages' | 'tools'
-//     ttft     — ms until the first token, or null when not applicable
+//     lane     - 'model' | 'messages' | 'tools'
+//     ttft     - ms until the first token, or null when not applicable
 //   .epoch    = ms since the Unix epoch matching start=0. Set it and the axis,
 //               the range chip and the tooltip show wall clock; leave it 0 and
 //               they show elapsed time. Nothing is guessed either way.
@@ -34,9 +34,9 @@
 //   .selected = record id | null
 //
 // Methods
-//   resetRange()   — back to the full extent of the data
-//   highlight(id)  — external hover source (a ledger row) marks a band
-//   destroy()      — detach observers and listeners
+//   resetRange()   - back to the full extent of the data
+//   highlight(id)  - external hover source (a ledger row) marks a band
+//   destroy()      - detach observers and listeners
 //
 //   Property setters and the methods above are silent: only a user gesture on
 //   the widget emits. That keeps a host that mirrors state back into the
@@ -91,9 +91,8 @@ const STEP_ROW_H = 8;
 const STEP_ROWS = 3;
 const STEP_H = 7;
 
-function ti(key, vars, fallback) {
-  const v = I18n.t(`run_timeline.${key}`, vars || null);
-  return v === `run_timeline.${key}` && fallback != null ? fallback : v;
+function ti(key, vars) {
+  return I18n.t(`run_timeline.${key}`, vars || null);
 }
 
 function clamp(v, lo, hi) {
@@ -106,7 +105,7 @@ function laneIndex(lane) {
 }
 
 // null/undefined means the record is still in flight. Number(null) is 0, so the
-// nullish check has to come first — otherwise an open record would silently
+// nullish check has to come first - otherwise an open record would silently
 // become a zero-length bar, which is exactly the fabricated time the log must
 // never show.
 function durationOf(r) {
@@ -346,7 +345,7 @@ export class TfRunTimeline extends HTMLElement {
     this._rangeChip.className = 'tf-rt__range';
     this._rangeChip.setAttribute('status', 'accent');
     this._rangeChip.setAttribute('clickable', '');
-    this._rangeChip.title = ti('range_reset', null, 'reset to full extent');
+    this._rangeChip.title = ti('range_reset');
     this._rangeChip.hidden = true;
     this._rangeChip.addEventListener('click', () => {
       this._range = null;
@@ -465,39 +464,38 @@ export class TfRunTimeline extends HTMLElement {
   // upgraded before I18n.init() has resolved, and a host may switch language
   // while the widget is mounted.
   _applyLabels() {
-    this._scaleCtl.title = ti('scale_hint', null,
-      'At real-time scale a 22 ms call next to a 4-minute build is invisible.');
+    this._scaleCtl.title = ti('scale_hint');
     const segs = this._scaleCtl.querySelectorAll('.tf-seg-opt');
-    const scaleText = [ti('scale_time', null, 'real time'), ti('scale_equal', null, 'equal spacing')];
+    const scaleText = [ti('scale_time'), ti('scale_equal')];
     segs.forEach((el, i) => { if (scaleText[i]) el.lastChild.textContent = scaleText[i]; });
 
     const lanes = this._laneLabels.querySelectorAll('span');
-    LANES.forEach((lane, i) => { lanes[i].textContent = ti(`lane_${lane}`, null, lane); });
+    LANES.forEach((lane, i) => { lanes[i].textContent = ti(`lane_${lane}`); });
 
-    this._empty.textContent = ti('empty', null, 'No events in this range');
-    this._rangeChip.title = ti('range_reset', null, 'back to the full extent');
+    this._empty.textContent = ti('empty');
+    this._rangeChip.title = ti('range_reset');
 
     const legendText = [
-      ti('legend_wait', null, 'waiting (TTFT)'),
-      ti('legend_decode', null, 'decoding'),
-      ti('legend_tool', null, 'tool'),
-      ti('legend_error', null, 'error'),
-      ti('legend_inflight', null, 'in flight (start only)'),
+      ti('legend_wait'),
+      ti('legend_decode'),
+      ti('legend_tool'),
+      ti('legend_error'),
+      ti('legend_inflight'),
     ];
     this._legend.querySelectorAll('.tf-rt__text').forEach((el, i) => { el.textContent = legendText[i]; });
 
     const hints = [
-      [ti('key_wheel', null, 'wheel'), ti('hint_zoom', null, 'zoom at the cursor')],
-      [ti('key_drag', null, 'drag'), ti('hint_brush', null, 'select a range')],
-      [ti('key_right', null, 'right button'), ti('hint_pan', null, 'pan')],
-      [ti('key_dblclick', null, 'double-click'), ti('hint_reset', null, 'full extent')],
+      [ti('key_wheel'), ti('hint_zoom')],
+      [ti('key_drag'), ti('hint_brush')],
+      [ti('key_right'), ti('hint_pan')],
+      [ti('key_dblclick'), ti('hint_reset')],
     ];
     const spans = this._hint.children;
     hints.forEach(([k, text], i) => {
       spans[i].querySelector('kbd').textContent = k;
       spans[i].querySelector('.tf-rt__text').textContent = text;
     });
-    spans[4].textContent = ti('hint_minimap', null, 'minimap below = whole run + view window');
+    spans[4].textContent = ti('hint_minimap');
   }
 
   // ---------------------------------------------------------------------------
@@ -519,7 +517,7 @@ export class TfRunTimeline extends HTMLElement {
 
   // Record → x/width in CSS px. The 'equal' branch drops the time axis on
   // purpose: at real-time scale a 22 ms call next to a 4-minute build is
-  // invisible, and equal widths make the axis non-linear — which is exactly
+  // invisible, and equal widths make the axis non-linear - which is exactly
   // why the scale is a toggle the user flips knowingly, never an automatism.
   _place(r, order, count, width) {
     if (this._scale === 'equal') {
@@ -798,7 +796,7 @@ export class TfRunTimeline extends HTMLElement {
     if (this._scale === 'equal') {
       const note = document.createElement('span');
       note.className = 'tf-rt__axis-note';
-      note.textContent = ti('axis_equal', null, 'equal spacing — the axis is not linear');
+      note.textContent = ti('axis_equal');
       this._axis.appendChild(note);
       return;
     }
@@ -828,7 +826,7 @@ export class TfRunTimeline extends HTMLElement {
     }
   }
 
-  // The minimap always draws the WHOLE dataset on a real-time axis — it is the
+  // The minimap always draws the WHOLE dataset on a real-time axis - it is the
   // frame of reference for the view window and must not follow the toggle.
   _renderMinimap() {
     const width = Math.max(1, this._minimap.clientWidth);
@@ -862,14 +860,14 @@ export class TfRunTimeline extends HTMLElement {
   }
 
   _renderChrome(count) {
-    this._countEl.textContent = ti('in_view', { count }, `${count} records in view`);
+    this._countEl.textContent = ti('in_view', { count });
     const full = this._isFullExtent();
     this._rangeChip.hidden = full;
     if (!full) {
       const { t0, t1 } = this.range;
       this._rangeChip.setAttribute(
         'label',
-        `${ti('range_label', null, 'range')}: ${this._fmtStamp(t0, (t1 - t0) / 4)}–${this._fmtStamp(t1, (t1 - t0) / 4)} ✕`,
+        `${ti('range_label')}: ${this._fmtStamp(t0, (t1 - t0) / 4)}–${this._fmtStamp(t1, (t1 - t0) / 4)} ✕`,
       );
     }
   }
@@ -1076,14 +1074,14 @@ export class TfRunTimeline extends HTMLElement {
     const dur = durationOf(r);
     const lines = [r.name || r.kind || r.id];
     lines.push(dur === null
-      ? ti('tip_inflight', null, 'in flight — no end recorded')
+      ? ti('tip_inflight')
       : this._fmtDuration(dur));
     const ttft = Number(r.ttft);
     if (dur !== null && Number.isFinite(ttft) && ttft > 0) {
-      lines.push(`${ti('tip_ttft', null, 'TTFT')} ${this._fmtDuration(ttft)} · ${ti('tip_decode', null, 'decoding')} ${this._fmtDuration(Math.max(0, dur - ttft))}`);
+      lines.push(`${ti('tip_ttft')} ${this._fmtDuration(ttft)} · ${ti('tip_decode')} ${this._fmtDuration(Math.max(0, dur - ttft))}`);
     }
     lines.push(this._fmtStamp(startOf(r), 1));
-    if (r.turn != null) lines.push(ti('tip_turn', { turn: r.turn }, `turn ${r.turn}`));
+    if (r.turn != null) lines.push(ti('tip_turn', { turn: r.turn }));
     this._tip.textContent = '';
     for (const line of lines) {
       const div = document.createElement('div');

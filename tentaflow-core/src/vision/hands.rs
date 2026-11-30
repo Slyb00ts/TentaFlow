@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/hands.rs — hand keypoints: MediaPipe palm detector + hand landmarks
+// File: vision/hands.rs - hand keypoints: MediaPipe palm detector + hand landmarks
 // =============================================================================
 //
 // Two MediaPipe models from the OpenCV zoo (Apache-2.0, pinned by sha256 in the
@@ -11,7 +11,7 @@
 //     up: 21 keypoints in crop pixels plus a presence score.
 //
 // The caller decides WHERE to look: a robot camera sees a person meters away,
-// where a hand is a few dozen pixels of a 1280-wide frame — the palm detector
+// where a hand is a few dozen pixels of a 1280-wide frame - the palm detector
 // on the whole frame (shrunk to 192) cannot find it. So detection runs on a
 // square region around a wrist the pose model found, and every coordinate is
 // mapped back to frame pixels here.
@@ -34,7 +34,7 @@ const PALM_NMS_IOU: f32 = 0.3;
 /// Hand presence the landmarker must report for a hand the palm detector just
 /// found; the upstream demo's value.
 const HAND_PRESENCE: f32 = 0.8;
-/// …and for a hand followed from the previous frame — MediaPipe's default
+/// …and for a hand followed from the previous frame - MediaPipe's default
 /// `min_tracking_confidence`. A swinging hand is motion-blurred; holding it to
 /// the detection bar drops it mid-wave.
 const TRACKING_PRESENCE: f32 = 0.5;
@@ -146,7 +146,7 @@ impl HandTracker {
     }
 
     /// Re-locates a hand seen on the previous frame from its landmarks alone,
-    /// without the palm detector — the MediaPipe tracking step. The crop is moved
+    /// without the palm detector - the MediaPipe tracking step. The crop is moved
     /// by the hand's last movement, so a fast swing stays inside it. `None` when
     /// the landmarker no longer sees a hand there (it moved too far, or left).
     pub fn track(&self, rgb: &[u8], w: u32, h: u32, previous: &Hand) -> Result<Option<Hand>> {
@@ -339,7 +339,7 @@ fn palm_outputs(out: &[Output]) -> Result<(Vec<f32>, Vec<f32>)> {
     }
 }
 
-/// Screen landmarks `[63]` and the presence score — the first `[1,1]` output in
+/// Screen landmarks `[63]` and the presence score - the first `[1,1]` output in
 /// graph order (the second one is handedness).
 fn landmark_outputs(out: &[Output]) -> Result<(&[f32], f32)> {
     let lm = out
@@ -424,13 +424,13 @@ fn hand_roi(palm: &Palm) -> Roi {
 }
 
 /// Landmarks MediaPipe frames a tracked hand by: wrist, thumb base joints and the
-/// lower two joints of every finger — fingertips are left out, they move too much.
+/// lower two joints of every finger - fingertips are left out, they move too much.
 const TRACKING_LANDMARKS: [usize; 12] = [0, 1, 2, 3, 5, 6, 9, 10, 13, 14, 17, 18];
 
 /// The landmarker's input region for the next frame, from this frame's hand
 /// (MediaPipe's landmarks-to-ROI step): rotate so the wrist points at the knuckle
 /// line, box the stable landmarks, shift 0.1 of the box toward the fingers and
-/// enlarge 2× into a square — enough margin for a hand moving between frames.
+/// enlarge 2× into a square - enough margin for a hand moving between frames.
 fn tracking_roi(hand: &Hand) -> Roi {
     let lm = &hand.landmarks;
     let wrist = lm[0];

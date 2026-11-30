@@ -13,7 +13,7 @@
 //              execute path the receiver uses; Remote → CBOR over the mesh.
 //          The mesh send is behind a small `RobotCommandSender` trait so the
 //          routing decision (local/remote/unknown + request building) is testable
-//          with a fake sender — no mesh, no robot, no second node required.
+//          with a fake sender - no mesh, no robot, no second node required.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -42,12 +42,12 @@ pub const DEFAULT_COMMAND_WINDOW_MS: u64 = 4_000;
 const STATUS_CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A robot advertised on the mesh: which logical robot exists and which node owns
-/// it (has the physical link + the enabled `[robot]` addon). Compact on purpose —
+/// it (has the physical link + the enabled `[robot]` addon). Compact on purpose -
 /// it carries only what a controller needs to resolve the owner, never any
 /// safety/secret detail (the owner re-clamps and re-authorizes locally).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AdvertisedRobot {
-    /// The owning addon instance id — the value a controller passes as `robot_id`.
+    /// The owning addon instance id - the value a controller passes as `robot_id`.
     pub robot_id: String,
     /// Package/base id of the owning addon (e.g. "go2"); informational + lets a
     /// controller address by base id when exactly one instance exists.
@@ -58,7 +58,7 @@ pub struct AdvertisedRobot {
     pub node_id: String,
     /// Owning organization (tenant) of the robot addon instance. A controller
     /// node must only fetch a remote robot's camera when ITS OWN org matches this
-    /// — `camera.read` + trusted-registry membership alone do not scope tenants.
+    /// - `camera.read` + trusted-registry membership alone do not scope tenants.
     /// Appended last for wire compat: an old peer's announce decodes with
     /// `org_id` defaulting to empty (`#[serde(default)]`, ciborium APPEND-AT-END
     /// rule), which the requester-side scope check treats as a non-match.
@@ -67,13 +67,13 @@ pub struct AdvertisedRobot {
     /// The owning node's NODE-LOCAL camera id for this robot's video feed, if it
     /// has one yet. Camera rows are never synced (they are node-local by design),
     /// so a controller node otherwise has no way to know which camera id maps to
-    /// a remote robot — carrying it here lets the dashboard tile request the
+    /// a remote robot - carrying it here lets the dashboard tile request the
     /// remote camera through the existing frame_proxy mechanism. `None` when the
     /// robot has not been granted a camera yet.
     pub camera_id: Option<String>,
     /// Connection/telemetry status string from the owning addon's `<pkg>.status`
     /// tool (e.g. "online"). Informational for any node browsing the mesh robot
-    /// catalog — ownership still gates on the online check, not this raw value.
+    /// catalog - ownership still gates on the online check, not this raw value.
     /// Appended for wire compat: an old peer's announce decodes with an empty
     /// status (`#[serde(default)]`, ciborium APPEND-AT-END rule).
     #[serde(default)]
@@ -92,11 +92,11 @@ pub struct AdvertisedRobot {
     /// capability-based control UI. Appended last for wire compat: an old peer's
     /// announce decodes with an empty vec (`#[serde(default)]`, ciborium
     /// APPEND-AT-END rule), and a robot addon that emits no `actions_meta` simply
-    /// advertises none — the UI then falls back to the flat capability chips.
+    /// advertises none - the UI then falls back to the flat capability chips.
     #[serde(default)]
     pub actions_meta: Vec<AdvertisedAction>,
     /// Structured runtime telemetry SNAPSHOT (gait / velocity / IMU / battery
-    /// detail) read at the advertisement cadence — NOT a high-rate stream. It is
+    /// detail) read at the advertisement cadence - NOT a high-rate stream. It is
     /// EXCLUDED from `robots_structurally_equal` so its per-tick jitter (imu, etc.)
     /// never drives an `Updated`-delta broadcast storm; the latest snapshot still
     /// rides along on any structural `Updated` and on the periodic full ANNOUNCE.
@@ -105,7 +105,7 @@ pub struct AdvertisedRobot {
     #[serde(default)]
     pub telemetry: Option<RobotTelemetrySnapshot>,
     /// SMALL LiDAR availability snapshot (enabled / available / point count /
-    /// resolution / origin / frame_seq / ts) — NOT the point cloud. Like
+    /// resolution / origin / frame_seq / ts) - NOT the point cloud. Like
     /// `telemetry` it is EXCLUDED from `robots_structurally_equal` so its per-frame
     /// `frame_seq`/`point_count` churn never drives an `Updated`-delta storm; the
     /// latest snapshot still rides any structural `Updated` and the periodic full
@@ -115,14 +115,14 @@ pub struct AdvertisedRobot {
     pub lidar: Option<RobotLidarSnapshot>,
     /// Operator setting: the robot reacts to people's gestures seen by its camera.
     /// A setting, not live data, so unlike `lidar` it IS part of
-    /// `robots_structurally_equal` — peers learn of a toggle with the next delta.
+    /// `robots_structurally_equal` - peers learn of a toggle with the next delta.
     /// Appended last (`#[serde(default)]`): an old peer decodes it as off.
     #[serde(default)]
     pub gestures_enabled: bool,
 }
 
 /// SMALL LiDAR availability snapshot mirrored from the owning addon's
-/// `status.lidar`. NEVER carries the point cloud — only enough for the UI and for
+/// `status.lidar`. NEVER carries the point cloud - only enough for the UI and for
 /// a future renderer to know a fresh frame exists (then pull it on demand).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct RobotLidarSnapshot {
@@ -202,7 +202,7 @@ pub struct RobotTelemetrySnapshot {
     #[serde(default)]
     pub joints: Vec<f64>,
     /// World pose (odom frame) from the robot's lidar odometry: position [x,y,z] m.
-    /// APPENDED for wire back-compat — keep new fields after this.
+    /// APPENDED for wire back-compat - keep new fields after this.
     #[serde(default)]
     pub pose_position: Vec<f64>,
     /// World orientation quaternion [x,y,z,w] paired with `pose_position`.
@@ -246,14 +246,14 @@ pub struct RobotsAnnouncePayload {
 }
 
 /// Pull request: a newly-connected peer asks for our complete owned-robot set.
-/// Mirrors `MeshServicesGetPayload` — the responder replies with a full snapshot
+/// Mirrors `MeshServicesGetPayload` - the responder replies with a full snapshot
 /// (`RobotsGetResponsePayload`), which the requester `replace_node`s.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RobotsGetPayload {
     pub from_node_id: String,
 }
 
-/// Response to a `RobotsGetPayload` — the full set of robots THIS node owns.
+/// Response to a `RobotsGetPayload` - the full set of robots THIS node owns.
 /// Mirrors `MeshServicesGetResponsePayload` (full snapshot, idempotent
 /// `replace_node`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,7 +262,7 @@ pub struct RobotsGetResponsePayload {
     pub robots: Vec<AdvertisedRobot>,
 }
 
-/// Push delta — emitted immediately after the local owned-robot set changes.
+/// Push delta - emitted immediately after the local owned-robot set changes.
 /// Mirrors `MeshServicesUpdatePayload`: the receiver applies `change` to that
 /// node's view via `MeshRobotRegistry::apply_change`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -282,18 +282,18 @@ pub enum RobotChange {
 }
 
 /// In-memory aggregator of robots advertised by every reachable mesh node plus
-/// the local node. Mirrors `MeshServicesRegistry` deliberately — its own
+/// the local node. Mirrors `MeshServicesRegistry` deliberately - its own
 /// isolated store, so robot advertisement never pollutes the inference-services
 /// catalog / routing. Readers (the resolver) operate purely on a merged snapshot.
 #[derive(Default)]
 pub struct MeshRobotRegistry {
     /// `node_id` → that node's advertised robots. The local node's own entry is
     /// kept here too (under the local node id) via `replace_local`. ONLINE robots
-    /// only — this is what the owner-resolver and peer pull-on-connect read.
+    /// only - this is what the owner-resolver and peer pull-on-connect read.
     by_node: RwLock<HashMap<String, Vec<AdvertisedRobot>>>,
     /// This node's configured-but-OFFLINE robots. Deliberately separate from
     /// `by_node`: it must NOT feed owner-resolution, control routing, or peer
-    /// gossip — only the local robots-list handler merges it in so the owner can
+    /// gossip - only the local robots-list handler merges it in so the owner can
     /// see and open a powered-down robot it owns.
     local_offline: RwLock<Vec<AdvertisedRobot>>,
 }
@@ -326,7 +326,7 @@ impl MeshRobotRegistry {
 
     /// Apply an incremental change to `node_id`'s advertised robots. Mirrors
     /// `MeshServicesRegistry::apply_change`: `Added`/`Updated` upsert by
-    /// `robot_id` (creating the node entry if absent — a delta may arrive before
+    /// `robot_id` (creating the node entry if absent - a delta may arrive before
     /// any full snapshot), `Removed` filters by `robot_id` and drops the node
     /// entry entirely once it holds no robots (so a node that lost its last robot
     /// stops resolving).
@@ -408,7 +408,7 @@ impl MeshRobotRegistry {
     }
 
     /// `(robot_id, camera_id)` of every robot THIS node owns that has gesture
-    /// reactions on and a camera — the work-list of the gesture engine. Only
+    /// reactions on and a camera - the work-list of the gesture engine. Only
     /// online robots are in the local entry, so an offline robot never reacts.
     pub fn local_gesture_robots(&self, local_node_id: &str) -> Vec<(String, String)> {
         self.local_robots(local_node_id)
@@ -426,7 +426,7 @@ impl MeshRobotRegistry {
         *self.local_offline.write() = robots;
     }
 
-    /// This node's configured-but-offline robots — merged ONLY into the local
+    /// This node's configured-but-offline robots - merged ONLY into the local
     /// robots-list handler so the owner can see/open a powered-down robot. Never
     /// used by the resolver, control routing, or peer gossip.
     pub fn local_offline(&self) -> Vec<AdvertisedRobot> {
@@ -460,7 +460,7 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
     // 10 s), so a read-only tool call per owned robot is acceptable.
     let addon_manager = dispatch_context().map(|c| c.addon_manager);
     let candidates = crate::mesh::command_executor::collect_local_robot_addons(db);
-    // ONLINE robots only ever enter the shared registry + peer broadcast — the
+    // ONLINE robots only ever enter the shared registry + peer broadcast - the
     // resolver and peer pull-on-connect must keep treating offline robots as
     // non-existent (a powered-down robot must NOT make this node win ownership).
     // Configured-but-offline robots go to a SEPARATE owner-local store
@@ -469,12 +469,12 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
     let mut offline: Vec<AdvertisedRobot> = Vec::new();
     for c in candidates {
         // Without a wired addon manager we cannot read the status tool, so we
-        // cannot prove the robot is connected — do not advertise it.
+        // cannot prove the robot is connected - do not advertise it.
         let Some(am) = addon_manager.as_ref() else {
             break;
         };
         let telemetry = read_robot_status(am, &c.addon_id, &c.package_id).await;
-        // Tenant of this robot — resolved the same way for online and offline
+        // Tenant of this robot - resolved the same way for online and offline
         // entries (see the online push below for the full rationale).
         let org_id = am
             .instance_org_id(&c.addon_id)
@@ -484,7 +484,7 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
             // Owner-local visibility: record the configured robot as offline so the
             // owner's OWN dashboard can see and open it while it is powered down
             // (status / detail review, auto-reconnect indicator). This goes to the
-            // SEPARATE owner-local store, never the shared registry — so it is
+            // SEPARATE owner-local store, never the shared registry - so it is
             // never gossiped to peers AND never wins owner-resolution / control
             // routing (which only consider online registry entries).
             let status = if telemetry.status.is_empty() {
@@ -521,7 +521,7 @@ pub async fn refresh_local_advertisement(db: &DbPool, local_node_id: &str) -> Ve
         // Tenant of this robot, read from the running addon instance's
         // `AddonState`. A service/boot-started instance has no user org context
         // (`instance_org_id` is None), and an unscoped install carries an empty
-        // org — both fall back to the default org so the robot is visible to the
+        // org - both fall back to the default org so the robot is visible to the
         // default-org session (the same org a membership-less-default session
         // resolves to). A real multi-org install keeps its explicit org.
         // (Resolved above for both online + offline entries.)
@@ -699,7 +699,7 @@ fn parse_status_telemetry(status: &serde_json::Value) -> RobotStatusTelemetry {
 /// result. Absence of the whole object → `None` (no LiDAR capability). Within it,
 /// each field is read independently; a missing scalar uses the safe absent value
 /// (false / 0 / `None` / empty) and is NEVER fabricated. The point cloud is never
-/// carried here — only availability metadata.
+/// carried here - only availability metadata.
 fn parse_lidar_snapshot(status: &serde_json::Value) -> Option<RobotLidarSnapshot> {
     let l = status.get("lidar")?;
     if !l.is_object() {
@@ -740,7 +740,7 @@ fn parse_lidar_snapshot(status: &serde_json::Value) -> Option<RobotLidarSnapshot
 /// PURE all-or-nothing read of a fixed-layout `[a, b, c, ...]` numeric sensor
 /// array (position, foot_force, quaternion, …). These arrays carry positional
 /// identity (e.g. `foot_force[0]` is a specific foot), so if ANY element is
-/// missing/null/non-numeric the WHOLE vector is dropped rather than compacted —
+/// missing/null/non-numeric the WHOLE vector is dropped rather than compacted -
 /// a compacted partial would shift indices and corrupt the per-position mapping.
 /// Empty when absent, not an array, or any element is non-numeric.
 fn parse_fixed_f64_array(v: Option<&serde_json::Value>) -> Vec<f64> {
@@ -760,7 +760,7 @@ fn parse_fixed_f64_array(v: Option<&serde_json::Value>) -> Vec<f64> {
 /// PURE extraction of the structured `telemetry` snapshot from a `status` result.
 /// Absence of the whole object → `None` (capability-absent). Within it, every
 /// field is read independently: a missing scalar stays `None`, a missing array
-/// stays empty — never an invented value. The IMU and battery sub-objects are
+/// stays empty - never an invented value. The IMU and battery sub-objects are
 /// likewise omitted entirely when neither carries any value.
 fn parse_telemetry_snapshot(status: &serde_json::Value) -> Option<RobotTelemetrySnapshot> {
     let t = status.get("telemetry")?;
@@ -1050,7 +1050,7 @@ pub fn local_gesture_cameras() -> Vec<(String, String)> {
 /// High-level entry used by the `robot_dispatch_v1` host function: build the real
 /// `MeshRobotSender` from the global context and run the shared router. Returns
 /// `None` only when the context is not wired yet (caller maps that to an ABI
-/// failure) — every robot-level outcome is a `Some(RobotControlResponse)`.
+/// failure) - every robot-level outcome is a `Some(RobotControlResponse)`.
 pub async fn dispatch_robot_action_global(
     action: RobotAction,
     robot_id: &str,
@@ -1077,7 +1077,7 @@ pub async fn dispatch_robot_action_global(
 
 /// Where a `robot_id` lives. `Local` → this node owns it; `Remote` → a single
 /// other node advertises it; `Unknown` → nobody advertises it, OR it is
-/// ambiguous (2+ different nodes advertise the same id — never guess).
+/// ambiguous (2+ different nodes advertise the same id - never guess).
 #[derive(Debug, Clone, PartialEq)]
 pub enum RobotOwner {
     Local,
@@ -1134,7 +1134,7 @@ pub fn select_robot_owner(
 /// Resolve the owner of `robot_id`. Ownership means PHYSICALLY CONNECTED, which
 /// is surfaced as an advertisement: a node only advertises a robot it can prove is
 /// online (see `refresh_local_advertisement`). So ownership is decided PURELY over
-/// the advertised registry via `select_robot_owner` — `Local` iff THIS node
+/// the advertised registry via `select_robot_owner` - `Local` iff THIS node
 /// advertises the robot online, never merely because the addon is installed (an
 /// installed-but-offline node must route control to whoever holds the link). An
 /// ambiguous match (2+ nodes advertise the same id) warns and returns `Unknown`.
@@ -1179,7 +1179,7 @@ fn now_ms() -> u64 {
 /// Build a fresh `RobotControlRequest`: a new `command_id` (uuid), `issued_at_ms`
 /// = now, an expiry window sized to the action (`Move` ≤ `MAX_MOVE_DURATION_MS`,
 /// others `DEFAULT_COMMAND_WINDOW_MS`), and the SENDER-side velocity clamp
-/// (`action.sanitized(MAX_VELOCITY)`) as defense-in-depth — the receiver clamps
+/// (`action.sanitized(MAX_VELOCITY)`) as defense-in-depth - the receiver clamps
 /// again to its own `[robot.safety]`. Returns `Err(RejectReason::Malformed)` if the
 /// action carries a non-finite numeric param (NaN/inf is rejected, never coerced),
 /// so a bad command is stopped at the sender too. Pure (apart from uuid/clock).
@@ -1227,7 +1227,7 @@ pub fn normalize_advertised_node_id(
 /// not advertise robots on behalf of another node id. Returns the registry key
 /// to use (the transport `from_node_id`) only when the self-claimed payload
 /// `from_node_id` matches it AND it is not our own echo; otherwise `None` (drop).
-/// PURE — mirrors the pipeline receive-handler guard for unit testing.
+/// PURE - mirrors the pipeline receive-handler guard for unit testing.
 pub fn bind_announce_sender<'a>(
     payload_from_node_id: &str,
     transport_from_node_id: &'a str,
@@ -1289,9 +1289,9 @@ impl RobotCommandSender for MeshRobotSender {
     ) -> anyhow::Result<RobotControlResponse> {
         // Outbound trust gate: never send a robot command to a node we no longer
         // trust. A stale/revoked owner entry (until the registry cleanup lands)
-        // must not receive a command — refuse before touching the wire.
+        // must not receive a command - refuse before touching the wire.
         if let Some(rejection) = gate_untrusted_send(self.mesh.is_trusted(node_id)) {
-            warn!(node = %node_id, "robot dispatch: target node untrusted — refusing send");
+            warn!(node = %node_id, "robot dispatch: target node untrusted - refusing send");
             return Ok(rejection);
         }
         let mut request_cbor = Vec::new();
@@ -1429,7 +1429,7 @@ fn note_manual_control(robot_id: &str) {
     manual_controls().insert(robot_id.to_string(), std::time::Instant::now());
 }
 
-/// True when an operator moved the robot within `window` — an automatic reaction
+/// True when an operator moved the robot within `window` - an automatic reaction
 /// (a gesture answer) must not cut into manual driving.
 pub fn manual_control_within(robot_id: &str, window: std::time::Duration) -> bool {
     manual_controls()
@@ -1770,7 +1770,7 @@ mod tests {
 
     #[test]
     fn announce_payload_cbor_roundtrip() {
-        // First robot carries a camera_id, second does not — the CBOR form must
+        // First robot carries a camera_id, second does not - the CBOR form must
         // round-trip both the Some and None cases of the field.
         let mut with_camera = ad("go2-garage", "go2", "node-b");
         with_camera.camera_id = Some("11111111-2222-4333-8444-555555555555".to_string());
@@ -2077,7 +2077,7 @@ mod tests {
     #[test]
     fn parse_status_lidar_partial_uses_safe_defaults() {
         // Only `enabled` reported (no frame yet): available=false, point_count=0,
-        // resolution/origin absent — never fabricated.
+        // resolution/origin absent - never fabricated.
         let status = serde_json::json!({
             "status": "online",
             "lidar": { "enabled": true }
@@ -2218,7 +2218,7 @@ mod tests {
     #[test]
     fn parse_status_telemetry_fixed_array_with_null_element_is_omitted() {
         // A fixed-layout sensor array (foot_force) carries one bad element. The
-        // WHOLE array must be dropped (left empty) rather than compacted — a
+        // WHOLE array must be dropped (left empty) rather than compacted - a
         // compacted [120,121,119] would shift indices and misattribute the force
         // to the wrong foot. position has a non-numeric element → also dropped.
         // imu.quaternion likewise. Valid scalar/array fields still parse.
@@ -2441,7 +2441,7 @@ mod tests {
     #[test]
     fn diff_advertised_no_change_is_empty() {
         let old = vec![ad("go2", "go2", "node-a"), ad("spot", "spot", "node-a")];
-        // Same set, different order — keyed diff must report nothing.
+        // Same set, different order - keyed diff must report nothing.
         let new = vec![ad("spot", "spot", "node-a"), ad("go2", "go2", "node-a")];
         assert!(diff_advertised(&old, &new).is_empty());
     }

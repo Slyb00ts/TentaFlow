@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/addons/bindings.js
 // Description: Bindings tab for addon detail. Shows the AI aliases owned by
-//              this addon (readonly — full management lives in M16
+//              this addon (readonly - full management lives in M16
 //              Services -> Aliases), a vector-backend picker (zvec default /
 //              Milvus with local service discovery + manual URL) backed by
 //              AddonVectorBody, plus four storage usage cards (KV, SQL,
@@ -54,7 +54,7 @@ async function loadVectorConfig() {
   }
 }
 
-// Statystyki storage addona (KV/SQL/Vector/Recording) — admin endpoint
+// Statystyki storage addona (KV/SQL/Vector/Recording) - admin endpoint
 // AddonStorageStatsRequest. SQL liczone z osobnego read-only polaczenia (nie
 // blokuje zywego addona), liczby wierszy z capem.
 async function loadStorageStats() {
@@ -69,7 +69,7 @@ async function loadStorageStats() {
 // Liczba z separatorem + sufiks "+" gdy capped.
 function fmtCount(n, capped = false) {
   const v = Number(n);
-  if (!Number.isFinite(v) || v < 0) return '—';
+  if (!Number.isFinite(v) || v < 0) return '-';
   return v.toLocaleString() + (capped ? '+' : '');
 }
 
@@ -77,7 +77,7 @@ function fmtCount(n, capped = false) {
 // owner_addon_id (see backend-todo in CHANGELOG). False positive risk:
 // alias 'teams-spy' would appear under addon 'teams' even if owned by
 // another addon. Admin should verify ownership via M16 Aliasy page.
-// This view is READ-ONLY — no destructive action possible on misattributed alias.
+// This view is READ-ONLY - no destructive action possible on misattributed alias.
 async function loadAliases() {
   try {
     const list = await ApiBinary.list('modelAliasListRequest', { arrayKey: 'aliases' });
@@ -200,7 +200,7 @@ function renderAliasesSection() {
 }
 
 // Sekcja wyboru vector backendu: zvec (domyslny, wbudowany) vs Milvus. Dla
-// Milvus — wybor lokalnego serwisu (discovery) albo reczny URL + sekrety.
+// Milvus - wybor lokalnego serwisu (discovery) albo reczny URL + sekrety.
 // Milvus jest wylaczony gdy build nie ma feature vector-milvus.
 function renderVectorBackendSection() {
   const v = vectorConfig;
@@ -219,12 +219,12 @@ function renderVectorBackendSection() {
   const milvusOk = !!v.milvusCompiled;
   // Tylko osiagalne serwisy sa wybieralne. Composite value `nodeId|serviceId`
   // (puste nodeId = lokalny). Zdalne serwisy proxujemy przez mesh (VectorOp),
-  // wiec Milvus jest dostepny nawet bez lokalnego feature — o ile jest serwis.
+  // wiec Milvus jest dostepny nawet bez lokalnego feature - o ile jest serwis.
   const allServices = Array.isArray(v.milvusServices) ? v.milvusServices : [];
   const services = allServices.filter((s) => s.reachable);
   // Milvus dostepny gdy: lokalny klient (feature) LUB widoczny osiagalny serwis.
   const milvusAvailable = milvusOk || services.length > 0;
-  // Reczny URL laczy sie bezposrednio — wymaga lokalnego feature.
+  // Reczny URL laczy sie bezposrednio - wymaga lokalnego feature.
   const manualAllowed = milvusOk;
   const backend = cfg.backend === 'milvus' && milvusAvailable ? 'milvus' : 'zvec';
   const source = cfg.milvusSource === 'manual' && manualAllowed
@@ -237,7 +237,7 @@ function renderVectorBackendSection() {
   const hasSecret = !!v.hasMilvusUser || !!v.hasMilvusPassword;
 
   // Ostrzezenie tylko gdy Milvus naprawde niedostepny (brak feature i brak
-  // widocznych serwisow). Gdy dostepny wylacznie zdalnie — dzialamy normalnie.
+  // widocznych serwisow). Gdy dostepny wylacznie zdalnie - dzialamy normalnie.
   const milvusWarn = milvusAvailable ? '' : `
     <div class="bindings-info bindings-info-warn">
       <svg class="icon"><use href="#i-info"/></svg>
@@ -337,7 +337,7 @@ async function saveVectorConfig() {
     const srcSel = root.querySelector('#vcfg-source')?.value || 'service_ref';
     payload.milvusSource = srcSel;
     if (srcSel === 'service_ref') {
-      // Composite `nodeId|serviceId` — rozbij na osobne pola wire.
+      // Composite `nodeId|serviceId` - rozbij na osobne pola wire.
       const key = root.querySelector('#vcfg-service')?.value || '';
       const sep = key.indexOf('|');
       const serviceId = sep >= 0 ? key.slice(sep + 1) : key;
@@ -355,7 +355,7 @@ async function saveVectorConfig() {
       }
       payload.manualUri = uri;
     }
-    // Pole edytowalne — wyslij zawsze (pusty string czysci nadpisanie).
+    // Pole edytowalne - wyslij zawsze (pusty string czysci nadpisanie).
     payload.collectionOverride = (root.querySelector('#vcfg-collection')?.value || '').trim();
     // Sekrety: domyslnie puste = "nie zmieniaj" (pomijamy). Checkbox "wyczyść"
     // jawnie wysyla pusty string = usuniecie zapisanego sekretu.
@@ -383,7 +383,7 @@ async function saveVectorConfig() {
 }
 
 // Jeden kafelek storage: tytul, glowna wartosc, podtytul, opcjonalny pasek
-// wypelnienia i chip-status. `unavailable` renderuje stan "—" + chip warn.
+// wypelnienia i chip-status. `unavailable` renderuje stan "-" + chip warn.
 function storageCard({ icon, title, subtitle, value, fillPct = null, chip = null }) {
   const bar = fillPct != null
     ? `<div class="bar-thin"><div class="fill" style="width:${Math.max(0, Math.min(100, fillPct))}%"></div></div>`
@@ -391,7 +391,7 @@ function storageCard({ icon, title, subtitle, value, fillPct = null, chip = null
   const foot = chip
     ? `<div class="card-foot"><tf-chip status="${escapeAttr(chip.status)}">${escapeHtml(chip.label)}</tf-chip></div>`
     : '';
-  const valCls = value === '—' ? 'v muted' : 'v';
+  const valCls = value === '-' ? 'v muted' : 'v';
   return `
     <div class="usage-card">
       <div class="h">
@@ -426,7 +426,7 @@ function renderStorageSection() {
   const kvCard = storageCard({
     icon: 'key',
     title: I18n.t('addon_bindings.storage_kv_title'),
-    value: `${fmtCount(kv.keys)} kluczy`,
+    value: I18n.t('addon_bindings.storage_kv_keys', { count: Number(kv.keys || 0), value: fmtCount(kv.keys) }),
     subtitle: kvLimitMb > 0 ? `${formatBytes(kv.bytes)} / ${kvLimitMb} MB` : formatBytes(kv.bytes),
     fillPct: kvFill,
   });
@@ -439,15 +439,15 @@ function renderStorageSection() {
     sqlCard = storageCard({
       icon: 'database',
       title: I18n.t('addon_bindings.storage_sql_title'),
-      value: '—',
+      value: '-',
       subtitle: I18n.t('addon_bindings.storage_sql_sub'),
-      chip: { status: 'info', label: 'Addon nie używa SQL' },
+      chip: { status: 'info', label: I18n.t('addon_bindings.storage_sql_unused') },
     });
   } else if (!sql.available) {
     sqlCard = storageCard({
       icon: 'database',
       title: I18n.t('addon_bindings.storage_sql_title'),
-      value: '—',
+      value: '-',
       subtitle: I18n.t('addon_bindings.storage_sql_sub'),
       chip: { status: 'warn', label: I18n.t('addon_bindings.stats_unavailable') },
     });
@@ -456,8 +456,8 @@ function renderStorageSection() {
     sqlCard = storageCard({
       icon: 'database',
       title: I18n.t('addon_bindings.storage_sql_title'),
-      value: sqlSize >= 0 ? formatBytes(sqlSize) : '—',
-      subtitle: `${tables.length} ${tables.length === 1 ? 'tabela' : 'tabel'}`,
+      value: sqlSize >= 0 ? formatBytes(sqlSize) : '-',
+      subtitle: I18n.t('addon_bindings.storage_tables_count', { count: tables.length }),
     });
   }
 
@@ -468,9 +468,9 @@ function renderStorageSection() {
     vecCard = storageCard({
       icon: 'cpu',
       title: I18n.t('addon_bindings.storage_vector_title'),
-      value: '—',
+      value: '-',
       subtitle: I18n.t('addon_bindings.storage_vector_sub'),
-      chip: { status: 'info', label: 'Niedostępne (build bez vector)' },
+      chip: { status: 'info', label: I18n.t('addon_bindings.storage_vector_unavailable') },
     });
   } else {
     const namespaces = Array.isArray(vec.namespaces) ? vec.namespaces : [];
@@ -478,8 +478,8 @@ function renderStorageSection() {
     vecCard = storageCard({
       icon: 'cpu',
       title: I18n.t('addon_bindings.storage_vector_title'),
-      value: `${fmtCount(totalVectors)} wekt.`,
-      subtitle: `${namespaces.length} namespace`,
+      value: I18n.t('addon_bindings.storage_vectors_short', { value: fmtCount(totalVectors) }),
+      subtitle: I18n.t('addon_bindings.storage_namespaces_count', { count: namespaces.length }),
     });
   }
 
@@ -490,15 +490,15 @@ function renderStorageSection() {
     recCard = storageCard({
       icon: 'record',
       title: I18n.t('addon_bindings.storage_recording_title'),
-      value: '—',
+      value: '-',
       subtitle: I18n.t('addon_bindings.storage_recording_sub'),
-      chip: { status: 'info', label: 'Niedostępne (build bez camera)' },
+      chip: { status: 'info', label: I18n.t('addon_bindings.storage_recording_unavailable') },
     });
   } else {
     recCard = storageCard({
       icon: 'record',
       title: I18n.t('addon_bindings.storage_recording_title'),
-      value: `${fmtCount(rec.segments)} segm. / ${fmtCount(rec.snapshots)} snap.`,
+      value: I18n.t('addon_bindings.storage_recording_counts', { segments: fmtCount(rec.segments), snapshots: fmtCount(rec.snapshots) }),
       subtitle: formatBytes(rec.bytes),
     });
   }
@@ -525,11 +525,11 @@ function renderStorageDetail(sql, vec) {
     const rows = tables.map((t) => `
       <tr>
         <td>${escapeHtml(t.name)}</td>
-        <td>${fmtCount(t.rows, !!(t.rowsCapped))} wierszy</td>
+        <td>${escapeHtml(I18n.t('addon_bindings.storage_rows_count', { count: Number(t.rows || 0), value: fmtCount(t.rows, !!(t.rowsCapped)) }))}</td>
       </tr>`).join('');
     blocks.push(`
       <div class="storage-detail">
-        <div class="storage-detail-title">Tabele SQL</div>
+        <div class="storage-detail-title">${escapeHtml(I18n.t('addon_bindings.storage_sql_tables'))}</div>
         <table class="tf-table"><tbody>${rows}</tbody></table>
       </div>`);
   }
@@ -538,12 +538,12 @@ function renderStorageDetail(sql, vec) {
     const rows = namespaces.map((n) => `
       <tr>
         <td>${escapeHtml(n.namespace)}</td>
-        <td>${fmtCount(n.count)} wekt.</td>
+        <td>${escapeHtml(I18n.t('addon_bindings.storage_vectors_short', { value: fmtCount(n.count) }))}</td>
         <td>dim ${escapeHtml(String(n.dim))} · ${escapeHtml(String(n.metric))}</td>
       </tr>`).join('');
     blocks.push(`
       <div class="storage-detail">
-        <div class="storage-detail-title">Namespace'y wektorowe</div>
+        <div class="storage-detail-title">${escapeHtml(I18n.t('addon_bindings.storage_vector_namespaces'))}</div>
         <table class="tf-table"><tbody>${rows}</tbody></table>
       </div>`);
   }

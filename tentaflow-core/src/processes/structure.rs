@@ -1,4 +1,4 @@
-// ============ File: structure.rs — allow-list structural projection of a pinned process model for non-owner readers ============
+// ============ File: structure.rs - allow-list structural projection of a pinned process model for non-owner readers ============
 
 use std::collections::BTreeMap;
 

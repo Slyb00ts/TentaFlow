@@ -115,7 +115,7 @@ pub extern "C" fn tentaflow_client_new(config: *const ClientConfig) -> *mut Tent
         }
     };
 
-    // Pole `ca_path` z C ABI jest ignorowane — iroh nie uzywa CA bundle.
+    // Pole `ca_path` z C ABI jest ignorowane - iroh nie uzywa CA bundle.
     // EndpointId jest wbudowany w URL `iroh://<hex>` albo w `router_url`.
     let _ = unsafe {
         if !config.ca_path.is_null() {

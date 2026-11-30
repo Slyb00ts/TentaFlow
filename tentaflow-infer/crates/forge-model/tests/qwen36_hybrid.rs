@@ -1,4 +1,4 @@
-// ===== File: qwen36_hybrid.rs — a hybrid mixture checkpoint, read before it is run =====
+// ===== File: qwen36_hybrid.rs - a hybrid mixture checkpoint, read before it is run =====
 //
 // Qwen3.6-35B-A3B is the second family this path meets and the first that is
 // not one kind of layer repeated: three of every four blocks mix tokens with a
@@ -81,7 +81,7 @@ fn the_hybrid_checkpoint_describes_itself() {
     assert_eq!(p.hidden_size, 2048);
     assert_eq!(p.n_heads, 16);
     assert_eq!(p.n_kv_heads, 2);
-    // Attention heads are 256 wide, so Q is 4096 — twice the residual stream —
+    // Attention heads are 256 wide, so Q is 4096 - twice the residual stream -
     // and the stored projection is twice THAT again, because it is gated.
     assert_eq!(p.head_dim, 256);
     assert!(p.attn_gated, "uwaga tej rodziny jest bramkowana");
@@ -193,13 +193,13 @@ fn the_hybrid_continues_a_factual_prompt() {
         "kontynuacja to jeden powtarzany token: {out:?}"
     );
 
-    // Ten sam prompt, tylko DŁUGI, i kontynuowany — a nie odłożony.
+    // Ten sam prompt, tylko DŁUGI, i kontynuowany - a nie odłożony.
     //
     // Mieszanka wybiera kernel po tym, ile wierszy wypada na eksperta, więc
     // krótki prompt nigdy nie wchodzi w kafel zgrupowany, który liczy prefill
     // szerokiego promptu. Poprzednia postać tego testu wgrywała 256 tokenów
     // WYŁĄCZNIE dla pomiaru przepustowości, po czym robiła `reset` i generowała
-    // z sześciu — więc wyjście kafla nie było sprawdzane przez nic. Kernel
+    // z sześciu - więc wyjście kafla nie było sprawdzane przez nic. Kernel
     // czytający trzy czwarte słów wagi spod przesuniętego adresu przechodził
     // wtedy CAŁY zestaw bramek, będąc o jedną czwartą szybszym; łapie go
     // dopiero to.
@@ -228,7 +228,7 @@ fn the_hybrid_continues_a_factual_prompt() {
 ///
 /// This is the check the English continuation cannot make. A recurrent state
 /// that decays too fast, a convolution window that does not advance, an expert
-/// chosen one apart — all of them still produce sentences, and this checkpoint's
+/// chosen one apart - all of them still produce sentences, and this checkpoint's
 /// greedy continuation of a factual prompt repeats itself either way.
 ///
 /// Slow, and the slowness is thirty recurrent layers walked one token at a time
@@ -299,7 +299,7 @@ fn the_hybrid_agrees_with_the_host_reference() {
     );
 
     // The same prompt one token at a time, which is below the threshold and so
-    // routes the OTHER way — including a shared expert folded per token rather
+    // routes the OTHER way - including a shared expert folded per token rather
     // than for the whole step. Two routes agreeing proves nothing by itself,
     // but the first has just been pinned to the f32 reference.
     gpu.reset(0).expect("reset");

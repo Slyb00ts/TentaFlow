@@ -2,13 +2,13 @@
 # Plik: gemm_wmma.mojo
 # Opis: Prefillowy GEMM Q8_0 na jednostkach macierzowych RDNA3 (WMMA 16x16x16).
 #       Y[T, rows] = X[T, cols] · W^T, akumulacja int32 w obrębie bloku
-#       kwantyzacji i skalowanie do f32 — ta sama matematyka co `gemm_q8_0_dot4`.
+#       kwantyzacji i skalowanie do f32 - ta sama matematyka co `gemm_q8_0_dot4`.
 # Przykład: gemm_q8_0_wmma_64x128 = gemm_q8_0_wmma_impl[4, 2, 4, DType.float16]
 # =============================================================================
 #
 # DLACZEGO OSOBNY KERNEL, A NIE WARIANT `gemm_dot`: tamten rozkład daje każdemu
 # wątkowi własny kafel TM x TN w rejestrach, bo bez jednostki macierzowej to
-# jedyny układ, w którym wątek ma dane na swój wynik. WMMA odwraca ten kontrakt —
+# jedyny układ, w którym wątek ma dane na swój wynik. WMMA odwraca ten kontrakt -
 # fragment jest własnością CAŁEJ fali, a wynik wraca rozrzucony po liniach.
 #
 # UKŁAD FRAGMENTÓW RDNA3 w trybie wave32 (zmierzony wyczerpująco na karcie,
@@ -51,7 +51,7 @@ def _row_frag_i8(
     rozmiar odczytu idzie za architektura, a nie za najszerszym wariantem.
 
     Payload bloku Q8_0 zaczyna sie dwa bajty za poczatkiem bloku, wiec odczyt
-    jest NIEWYROWNANY — stad jawne `alignment=1`.
+    jest NIEWYROWNANY - stad jawne `alignment=1`.
     """
     comptime if _accelerator_arch().startswith("amdgpu:gfx12"):
         var half = Int(thread_idx.x) % 32 // 16
@@ -88,7 +88,7 @@ def _wmma_q8_tile[
     var blocks = n_cols // QK
     var wq = w.bitcast[Int8]()
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -118,7 +118,7 @@ def _wmma_q8_tile[
             var wb = w_base[nt] + b * QBYTES
             var b_lo = _row_frag_i8(wq, wb + 2)
             var b_hi = _row_frag_i8(wq, wb + 2 + TILE)
-            # Skala wagi zależy tylko od `n`, czyli od linii — jedna na kafel N.
+            # Skala wagi zależy tylko od `n`, czyli od linii - jedna na kafel N.
             var dw = Float32(
                 (w + wb).bitcast[Float16]().load[width=1, alignment=1]()[0]
             )
@@ -162,7 +162,7 @@ def gemm_q8_0_wmma_impl[WAVES_M: Int, WAVES_N: Int, MTILE: Int, NTILE: Int, OUT:
     jest symetryczne. Wagi czytamy WPROST z bajtów GGUF, bez przepakowania.
 
     Fala liczy MTILE x NTILE kafli 16x16, więc jeden odczyt fragmentu A służy
-    NTILE kaflom, a jeden fragment B — MTILE kaflom. To jest jedyna dźwignia na
+    NTILE kaflom, a jeden fragment B - MTILE kaflom. To jest jedyna dźwignia na
     ruch globalny w tym kernelu: kafel 16x64 zmierzył się GORZEJ od kafla dot4
     128x128 przy dużym T właśnie dlatego, że jego FLOP/bajt (25,6) był 2,5x
     niższy. Kafel bloku (WAVES_M*MTILE*16) x (WAVES_N*NTILE*16) podnosi to
@@ -263,7 +263,7 @@ def gemm_q8_0_wmma_triplet_bm64(
 comptime gemm_q8_0_wmma_64x128 = gemm_q8_0_wmma_impl[2, 2, 2, 4, DType.float16]
 comptime gemm_q8_0_wmma_out_f32_64x128 = gemm_q8_0_wmma_impl[2, 2, 2, 4, DType.float32]
 # BM=128: kafel dla WYSOKICH macierzy (gate/up, rows=11264). Ruch wag to
-# `(T/BM) * rows * cols` bajtow, wiec podwojenie BM POLOWI ponowne czytanie wag —
+# `(T/BM) * rows * cols` bajtow, wiec podwojenie BM POLOWI ponowne czytanie wag -
 # przy 49 MB wag gate/up to ono, a nie moc obliczeniowa, decydowalo o przegranej
 # kafla BM=64 z `dot4` (27 wobec 37 TOPS na R9700).
 comptime gemm_q8_0_wmma_128x128 = gemm_q8_0_wmma_impl[4, 2, 2, 4, DType.float16]

@@ -1,6 +1,6 @@
 # Golden test GEMM-u FP8 na WMMA: wynik GPU wobec referencji liczonej na hoscie
-# z tych samych kodow e4m3. Kernel nie dekoduje niczego sam — mnozy kody przez
-# jednostke macierzowa i skaluje raz na koncu — wiec referencja musi dekodowac
+# z tych samych kodow e4m3. Kernel nie dekoduje niczego sam - mnozy kody przez
+# jednostke macierzowa i skaluje raz na koncu - wiec referencja musi dekodowac
 # e4m3 dokladnie tak samo, jak robi to sprzet.
 from std.gpu.host import DeviceContext
 from std.random import random_si64, seed
@@ -16,7 +16,7 @@ def e4m3_to_f32(code: UInt8) -> Float32:
     """Dekod e4m3 (OCP FP8): znak, cztery bity wykladnika, trzy mantysy.
 
     Wartosci subnormalne maja wykladnik zero i brak jedynki wiodacej. Kod
-    0x7F/0xFF to NaN — generator testu ich nie produkuje.
+    0x7F/0xFF to NaN - generator testu ich nie produkuje.
     """
     var sign: Float32 = -1.0 if (code & 0x80) != 0 else 1.0
     exponent = Int((code >> 3) & 0x0F)

@@ -9,7 +9,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Kreator fine-tuningu</title>
+<title>TentaFlow - ML Studio · Kreator fine-tuningu</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -75,7 +75,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Kreator fine-tuningu (model Guard)</h1>
+  <h1>ML Studio - Kreator fine-tuningu (model Guard)</h1>
   <p class="lead">
     Wizard odwzorowuje <strong>realny pipeline Guarda</strong> (skrypty <code>tentaflow-models/scripts/</code>):
     model bazowy → dane (upload lub generacja + augmentacja) → metoda (QLoRA/LoRA/DoRA/Full z auto-estymatą VRAM) →
@@ -85,7 +85,7 @@
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Wzór: Guard</h3>
-      <p>Klasyfikator bezpieczeństwa promptów — pierwszy realny przepływ dane → fine-tune → model.</p>
+      <p>Klasyfikator bezpieczeństwa promptów - pierwszy realny przepływ dane → fine-tune → model.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Auto-estymata VRAM</h3>
@@ -93,7 +93,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-tune"/></svg>Realne hiperparametry</h3>
-      <p>lr, batch, grad-accum, epoki, LoRA r/alpha — wartości z konfiguracji Guarda.</p>
+      <p>lr, batch, grad-accum, epoki, LoRA r/alpha - wartości z konfiguracji Guarda.</p>
     </div>
   </div>
 </div>
@@ -101,7 +101,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">F1</span>
-    <h2>Kreator fine-tuningu — Krok 3: Metoda treningu (aktywny)</h2>
+    <h2>Kreator fine-tuningu - Krok 3: Metoda treningu (aktywny)</h2>
     <div class="desc">Stepper 5 kroków · radio-card metod z VRAM · hiperparametry.</div>
   </div>
 
@@ -148,7 +148,7 @@
             <div class="s-line done"></div>
             <div class="step done"><div class="num"><svg class="icon icon-sm" style="stroke-width:3"><use href="#i-check"/></svg></div><div class="s-meta"><div class="s-label">Dane</div><div class="s-desc">Krok 2</div></div></div>
             <div class="s-line done"></div>
-            <div class="step active"><div class="num">3</div><div class="s-meta"><div class="s-label">Metoda</div><div class="s-desc">Krok 3 — aktywny</div></div></div>
+            <div class="step active"><div class="num">3</div><div class="s-meta"><div class="s-label">Metoda</div><div class="s-desc">Krok 3 - aktywny</div></div></div>
             <div class="s-line"></div>
             <div class="step"><div class="num">4</div><div class="s-meta"><div class="s-label">Zasoby</div><div class="s-desc">Krok 4</div></div></div>
             <div class="s-line"></div>
@@ -170,13 +170,13 @@
           </div>
 
           <!-- KROK 3 AKTYWNY: Metoda = dwie prostopadłe osie -->
-          <h3><svg class="icon"><use href="#i-tune"/></svg>Krok 3 — Metoda treningu</h3>
+          <h3><svg class="icon"><use href="#i-tune"/></svg>Krok 3 - Metoda treningu</h3>
           <p class="section-sub">
             Metoda to <strong>dwie niezależne osie, które się mnożą</strong>: <strong>algorytm/cel</strong> (ustalony przez format
             danych w kroku Dane) × <strong>parametryzacja</strong> (ile wag ruszamy). VRAM zależy od obu.
           </p>
 
-          <!-- Oś 1 — Algorytm/cel: potwierdzony wybór z kroku Dane -->
+          <!-- Oś 1 - Algorytm/cel: potwierdzony wybór z kroku Dane -->
           <div class="axis-sub">
             <div class="axis-label"><span class="axis-n">Oś 1</span>Algorytm treningu (cel)</div>
             <div class="objective-box">
@@ -186,9 +186,9 @@
             </div>
           </div>
 
-          <!-- Oś 2 — Parametryzacja: aktywny wybór -->
+          <!-- Oś 2 - Parametryzacja: aktywny wybór -->
           <div class="axis-sub">
-            <div class="axis-label"><span class="axis-n">Oś 2</span>Parametryzacja <span class="text-3" style="text-transform:none;letter-spacing:0;font-weight:400;">— auto-estymata VRAM dla Qwen3.5-0.8B, batch=8, seq=512</span></div>
+            <div class="axis-label"><span class="axis-n">Oś 2</span>Parametryzacja <span class="text-3" style="text-transform:none;letter-spacing:0;font-weight:400;">- auto-estymata VRAM dla Qwen3.5-0.8B, batch=8, seq=512</span></div>
             <div class="radio-card-grid" style="grid-template-columns:repeat(4,1fr);">
               <div class="radio-card selected">
                 <span class="rc-badge">domyślna</span>
@@ -217,7 +217,7 @@
           <!-- Iloczyn obu osi + estymata VRAM zależna od obu -->
           <div class="combo-box">
             <span class="combo-eq">SFT <span class="op">×</span> QLoRA</span>
-            <span class="text-xs text-3">cel × parametryzacja — kombinacja realizowalna; przy DPO doliczany jest ref model / druga odpowiedź.</span>
+            <span class="text-xs text-3">cel × parametryzacja - kombinacja realizowalna; przy DPO doliczany jest ref model / druga odpowiedź.</span>
             <div class="combo-vram">
               <div class="cv-val">~8 GB VRAM</div>
               <div class="cv-note">DPO: ~10–11 GB (+~30% za drugą odpowiedź / ref model)</div>
@@ -226,7 +226,7 @@
 
           <!-- Hiperparametry (realne wartości Guarda) -->
           <div class="section-card mt-md" style="background:var(--bg-input);margin-bottom:0;">
-            <h3><svg class="icon"><use href="#i-tune"/></svg>Hiperparametry <span class="text-3">— mapują się na flagi CLI train.py</span></h3>
+            <h3><svg class="icon"><use href="#i-tune"/></svg>Hiperparametry <span class="text-3">- mapują się na flagi CLI train.py</span></h3>
             <div class="grid-2" style="gap:24px;">
               <div>
                 <div class="slider-row"><span class="s-label">learning rate</span>
@@ -264,15 +264,15 @@ python train.py <span class="k">--objective</span> <span class="v">sft</span> <s
   <span class="k">--lora-r</span> 16 <span class="k">--lora-alpha</span> 32 <span class="k">--lora-dropout</span> 0.05 <span class="k">--max-seq</span> 512</div>
           </div>
 
-          <!-- Podgląd kroku 4 (Zasoby) — pokazuje co dalej -->
+          <!-- Podgląd kroku 4 (Zasoby) - pokazuje co dalej -->
           <div class="section-card mt-md step-block" style="margin-bottom:0;">
-            <h3><svg class="icon"><use href="#i-cpu"/></svg>Krok 4 (następny) — Zasoby</h3>
+            <h3><svg class="icon"><use href="#i-cpu"/></svg>Krok 4 (następny) - Zasoby</h3>
             <div class="grid-2">
               <div class="field"><label>Liczba GPU</label>
-                <select class="select"><option>1× RTX 4090 (24 GB)</option><option>2× RTX 4090 — DeepSpeed ZeRO-2</option><option>4× A100 — DeepSpeed ZeRO-3</option></select>
+                <select class="select"><option>1× RTX 4090 (24 GB)</option><option>2× RTX 4090 - DeepSpeed ZeRO-2</option><option>4× A100 - DeepSpeed ZeRO-3</option></select>
                 <span class="hint">Przy &gt;1 GPU włącza się DeepSpeed (flaga <code>--gpus N</code>).</span></div>
               <div class="field"><label>DeepSpeed ZeRO</label>
-                <select class="select" disabled><option>—(dla 1 GPU wyłączone)</option></select>
+                <select class="select" disabled><option>-(dla 1 GPU wyłączone)</option></select>
                 <span class="hint">Sharding optymalizatora/gradientów dla multi-GPU.</span></div>
             </div>
           </div>
@@ -289,7 +289,7 @@ python train.py <span class="k">--objective</span> <span class="v">sft</span> <s
 
         <!-- Skrót do podsumowania (Krok 5) jako osobna karta poglądowa -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-info"/></svg>Krok 5 (podgląd) — Podsumowanie i start</h3>
+          <h3><svg class="icon"><use href="#i-info"/></svg>Krok 5 (podgląd) - Podsumowanie i start</h3>
           <div class="grid-ml-2-1">
             <div>
               <div class="summary-line"><span class="sl-k">Model bazowy</span><span class="sl-v">Qwen3.5-0.8B</span></div>

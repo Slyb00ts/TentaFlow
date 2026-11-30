@@ -1,8 +1,8 @@
-// ===== File: cpu.rs — CPU backend: aligned host buffers, immediate "streams", reference/fallback device =====
+// ===== File: cpu.rs - CPU backend: aligned host buffers, immediate "streams", reference/fallback device =====
 //
 // The CPU backend exists as the always-available reference target. Kernels are
-// not launched through PTX here — higher layers call native host kernels
-// directly — so `load_module`/`launch`/graph capture report `Unsupported`
+// not launched through PTX here - higher layers call native host kernels
+// directly - so `load_module`/`launch`/graph capture report `Unsupported`
 // rather than pretending.
 
 use std::alloc::{alloc_zeroed, dealloc, Layout};
@@ -24,7 +24,7 @@ struct CpuBuffer {
     len: usize,
     kind: MemKind,
     /// `Some` dla własnej alokacji (zwalnianej przy Drop), `None` dla okna
-    /// wewnątrz innego bufora — wtedy pamięć trzyma `parent`.
+    /// wewnątrz innego bufora - wtedy pamięć trzyma `parent`.
     layout: Option<Layout>,
     #[allow(dead_code)]
     parent: Option<Arc<dyn BufferImpl>>,

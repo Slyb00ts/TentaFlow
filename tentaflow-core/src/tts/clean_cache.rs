@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: tts/clean_cache.rs
-// Opis: Cache regul czyszczenia TTS — laduje aktywne reguly z tabeli
+// Opis: Cache regul czyszczenia TTS - laduje aktywne reguly z tabeli
 //       `tts_cleaning_rules` raz przy pierwszym uzyciu, potem trzyma w pamieci
 //       wraz z pre-skompilowanymi regexami. Refresh wywoluje sie po kazdym
 //       CRUD na regulach (create/update/delete) zeby zmiana z dashboardu
 //       byla widoczna od razu, bez restartu serwera.
 //
-//       Dodatkowa, zawsze aktywna warstwa: emoji strip — niezalezna od bazy,
+//       Dodatkowa, zawsze aktywna warstwa: emoji strip - niezalezna od bazy,
 //       usuwa wszystkie znaki Unicode z blokow emoji/symbol/dingbat
 //       zanim aplikujemy reguly. Dzieki temu TTS nigdy nie probuje
 //       wymowic emoji (TTS Sherpa/Apple/Kokoro by zwykle wstawial cisze
@@ -52,7 +52,7 @@ fn compile(rules: Vec<DbTtsCleaningRule>) -> Vec<CompiledRule> {
                             rule_id = r.id,
                             pattern = %r.pattern,
                             error = %e,
-                            "TTS clean cache: niepoprawny regex — regula pomijana"
+                            "TTS clean cache: niepoprawny regex - regula pomijana"
                         );
                     })
                     .ok(),
@@ -70,7 +70,7 @@ fn compile(rules: Vec<DbTtsCleaningRule>) -> Vec<CompiledRule> {
 
 /// Wymusza ponowne zaladowanie regul z DB. Wolaj po kazdym CRUD na
 /// `tts_cleaning_rules` (Create/Update/Delete) zeby cache byl spojny z DB.
-/// Bezpiecznie wywolywalna z wielu watkow — bierze write lock raz na refresh.
+/// Bezpiecznie wywolywalna z wielu watkow - bierze write lock raz na refresh.
 pub fn refresh(db: &DbPool) {
     match repository::list_tts_cleaning_rules_active(db) {
         Ok(rules) => {
@@ -80,7 +80,7 @@ pub fn refresh(db: &DbPool) {
             tracing::debug!(rule_count = count, "TTS clean cache odswiezony");
         }
         Err(e) => {
-            tracing::warn!(error = %e, "TTS clean cache: refresh failed — zostawiam stary stan");
+            tracing::warn!(error = %e, "TTS clean cache: refresh failed - zostawiam stary stan");
         }
     }
 }
@@ -102,7 +102,7 @@ pub fn invalidate() {
 pub fn clean(text: &str, db: &DbPool) -> String {
     let mut out = strip_emoji(text);
 
-    // Lazy load — bez tego zadne reguly nie byloby aplikowane przy pierwszym
+    // Lazy load - bez tego zadne reguly nie byloby aplikowane przy pierwszym
     // strzale. Refresh ma write lock, wiec sprawdzamy stan w read lock i
     // uwalniamy przed wywolaniem refresh.
     if cache().read().is_none() {
@@ -125,15 +125,15 @@ pub fn clean(text: &str, db: &DbPool) -> String {
                 }
             }
             // `voice_assignment` nie jest regula czyszczenia tekstu (przypisuje
-            // glos po wzorcu, ta sama tabela) — pomijamy cicho, NIE jako blad.
+            // glos po wzorcu, ta sama tabela) - pomijamy cicho, NIE jako blad.
             "voice_assignment" => {}
             other => {
-                tracing::trace!(rule_type = other, "TTS clean: nieznany typ — pomijam");
+                tracing::trace!(rule_type = other, "TTS clean: nieznany typ - pomijam");
             }
         }
     }
 
-    // Strip ASCII/symbol punktuacji — PO regulach (zeby regex_remove/substytucja
+    // Strip ASCII/symbol punktuacji - PO regulach (zeby regex_remove/substytucja
     // mogly targetowac te znaki zanim znikna). Tylko dla TTS: usuwamy znaki
     // ktorych TTS nie wymawia sensownie; w tekscie odpowiedzi (inna galaz flow)
     // zostaja.
@@ -141,7 +141,7 @@ pub fn clean(text: &str, db: &DbPool) -> String {
 }
 
 /// Znaki usuwane przed TTS (Sherpa/Apple/Kokoro nie wymawiaja ich sensownie).
-/// NIE zawiera `.`,`,`,`?`,`!`,`-` — te niosa prozodie/intonacje.
+/// NIE zawiera `.`,`,`,`?`,`!`,`-` - te niosa prozodie/intonacje.
 const TTS_STRIP_CHARS: &[char] = &[
     ':', '*', '@', '#', '$', '%', '^', '&', '(', ')', '£', '`', '~', '<', '>', '/', '\\', '|', '{',
     '}', '[', ']', ';', '\'', '"', '§',
@@ -157,18 +157,18 @@ fn strip_tts_punctuation(s: &str) -> String {
     replaced.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Usuwa znaki Unicode z blokow emoji / symbol / dingbat — niezaleznie od
+/// Usuwa znaki Unicode z blokow emoji / symbol / dingbat - niezaleznie od
 /// regul z bazy. To wspolczesny TTS (Sherpa, Apple AVSpeech, Kokoro) zwykle
 /// nie umie z nimi nic sensownego zrobic; bez stripu wstawia cisze albo
 /// rozjeżdża sie prozodyjnie.
 ///
 /// Pokrywa:
-///   - U+1F300..U+1FAFF — Misc Pictographs, Emoticons, Transport, Symbols
-///   - U+2600..U+27BF   — Misc Symbols + Dingbats
-///   - U+1F1E6..U+1F1FF — Regional Indicator Symbols (flagi)
-///   - U+FE00..U+FE0F   — Variation Selectors (modyfikatory emoji)
-///   - U+E0100..U+E01EF — Variation Selectors Supplement
-///   - U+200D            — Zero Width Joiner (klejenie ZWJ-emoji sequences)
+///   - U+1F300..U+1FAFF - Misc Pictographs, Emoticons, Transport, Symbols
+///   - U+2600..U+27BF   - Misc Symbols + Dingbats
+///   - U+1F1E6..U+1F1FF - Regional Indicator Symbols (flagi)
+///   - U+FE00..U+FE0F   - Variation Selectors (modyfikatory emoji)
+///   - U+E0100..U+E01EF - Variation Selectors Supplement
+///   - U+200D            - Zero Width Joiner (klejenie ZWJ-emoji sequences)
 fn strip_emoji(s: &str) -> String {
     s.chars()
         .filter(|c| {
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn strip_emoji_usuwa_zwj_sequences() {
-        // 👨‍👩‍👧 (family) = 👨 ZWJ 👩 ZWJ 👧 — wszystkie 5 znakow w blokach emoji/ZWJ
+        // 👨‍👩‍👧 (family) = 👨 ZWJ 👩 ZWJ 👧 - wszystkie 5 znakow w blokach emoji/ZWJ
         let in_text = "Rodzina: 👨‍👩‍👧 dziecko";
         let out = strip_emoji(in_text);
         // Po stripie zostaje "Rodzina:  dziecko" (jednak ze spacjami w srodku)

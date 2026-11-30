@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- ===== File: TentaFlow.Sdk.Tests.csproj — host-run wire-compat tests ===== -->
+  <!-- ===== File: TentaFlow.Sdk.Tests.csproj - host-run wire-compat tests ===== -->
   <!-- Verifies the C# CBOR encoders byte-for-byte against golden vectors
        produced by the Rust tentaflow-sdk-spec encoders (golden/vectors.txt). -->
 

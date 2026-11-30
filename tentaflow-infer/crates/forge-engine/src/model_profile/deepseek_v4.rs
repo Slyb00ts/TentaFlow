@@ -1,7 +1,7 @@
-// ===== File: model_profile/deepseek_v4.rs — DeepSeek V4 =====
+// ===== File: model_profile/deepseek_v4.rs - DeepSeek V4 =====
 //
 // Model nie mieści się w VRAM pojedynczej karty i jest stronicowany z NVMe,
-// więc kontekst startowy trzymamy krótki — inaczej sama pula KV zjada budżet.
+// więc kontekst startowy trzymamy krótki - inaczej sama pula KV zjada budżet.
 use super::{ModelProfile, ProfileEntry};
 
 pub fn entries() -> Vec<ProfileEntry> {

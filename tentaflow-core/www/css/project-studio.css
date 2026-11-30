@@ -1,7 +1,7 @@
-/* ===== File: project-studio.css — Project Studio module: list, wizard, knowledge, chat, members, settings ===== */
+/* ===== File: project-studio.css - Project Studio module: list, wizard, knowledge, chat, members, settings ===== */
 
 /* Per the HTML spec `hidden` means "not rendered", but any display:flex/grid rule
-   in this file silently outranks it — that is how the bulk-action bar stayed on
+   in this file silently outranks it - that is how the bulk-action bar stayed on
    screen with nothing selected. Scoped to the module so other screens keep their
    own behaviour. */
 #ps-list-view [hidden],
@@ -10,7 +10,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * P01 — project list
+ * P01 - project list
  * ------------------------------------------------------------------------- */
 
 .ps-filters-row {
@@ -195,7 +195,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * Project shell — breadcrumb, header, tabs
+ * Project shell - breadcrumb, header, tabs
  * ------------------------------------------------------------------------- */
 
 .ps-project-crumbs {
@@ -254,13 +254,13 @@
 }
 
 /* ---------------------------------------------------------------------------
- * P03 — overview
+ * P03 - overview
  * ------------------------------------------------------------------------- */
 
 .ps-kpi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  /* Every KPI tile gets the height of the tallest one — cards differ by an
+  /* Every KPI tile gets the height of the tallest one - cards differ by an
      optional delta line, and a ragged grid reads as broken. */
   grid-auto-rows: 1fr;
   gap: 12px;
@@ -450,7 +450,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * W01 — knowledge sources
+ * W01 - knowledge sources
  * ------------------------------------------------------------------------- */
 
 .ps-source-row {
@@ -561,7 +561,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * W03 — knowledge search
+ * W03 - knowledge search
  * ------------------------------------------------------------------------- */
 
 .ps-kb-bar {
@@ -672,7 +672,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * W04 — source files
+ * W04 - source files
  * ------------------------------------------------------------------------- */
 
 .ps-files-toolbar {
@@ -738,7 +738,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * C01 — project chat. Layout, messages and composer are the Chat app's own
+ * C01 - project chat. Layout, messages and composer are the Chat app's own
  * classes (chat.css); only what is specific to a project chat lives here.
  * ------------------------------------------------------------------------- */
 
@@ -807,7 +807,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * X03 — members
+ * X03 - members
  * ------------------------------------------------------------------------- */
 
 .ps-members-toolbar {
@@ -944,7 +944,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * X04 — settings
+ * X04 - settings
  * ------------------------------------------------------------------------- */
 
 .ps-setting-row {
@@ -1506,7 +1506,7 @@
 }
 
 /* ---------------------------------------------------------------------------
- * F2 — tests module: shared toolbar, bulk bar, editors, runs, exec, reports
+ * F2 - tests module: shared toolbar, bulk bar, editors, runs, exec, reports
  * ------------------------------------------------------------------------- */
 
 .ps-tests-toolbar {
@@ -1519,7 +1519,7 @@
 
 /* tf-select and tf-searchbox are block/100% by default (correct inside forms).
    In a toolbar that makes every control claim a full line and pushes the rest
-   onto the next one — a five-row stack over a two-row table. Here they size to
+   onto the next one - a five-row stack over a two-row table. Here they size to
    content, the search box takes the slack, and actions ride to the right. */
 .ps-tests-toolbar tf-searchbox,
 .ps-members-toolbar tf-searchbox,
@@ -2979,7 +2979,7 @@
 /* ---- T13: run schedules ------------------------------------------------------ */
 
 /* tf-select is display:block/width:100% by default, which would take a whole
-   flex row each — the filters stay side by side. */
+   flex row each - the filters stay side by side. */
 .ps-sch-toolbar tf-select {
   width: auto;
   min-width: 150px;
@@ -3004,7 +3004,7 @@
 }
 
 /* Live syntax feedback under the frequency field. The next fire instants are
-   NEVER derived here — only the expression shape is checked. */
+   NEVER derived here - only the expression shape is checked. */
 .ps-sch-validation {
   min-height: 16px;
   margin: -4px 0 12px;
@@ -3407,7 +3407,7 @@
     background: #ffe4e4 !important;
   }
 
-  /* Report pickers are interactive controls — the printed page keeps the data. */
+  /* Report pickers are interactive controls - the printed page keeps the data. */
   .ps-perf-report-bar {
     display: none !important;
   }
@@ -3484,7 +3484,7 @@
   align-items: center;
 }
 
-/* Header meta chips read as sentences ("6 członków"), not as uppercase labels —
+/* Header meta chips read as sentences ("6 członków"), not as uppercase labels -
    the uppercase chip style belongs to statuses. */
 .ps-head-badges tf-chip .tf-chip {
   text-transform: none;

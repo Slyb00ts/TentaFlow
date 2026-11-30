@@ -1,6 +1,6 @@
 /* =============================================================================
    Plik: compat.css
-   Opis: Tymczasowy shim — definiuje klasy uzywane przez ekrany jeszcze nie
+   Opis: Tymczasowy shim - definiuje klasy uzywane przez ekrany jeszcze nie
          przepisane na klasy mockupu (.btn-sm, .badge-success, .data-table itp.)
          Po przepisaniu kazdego ekranu na klasy mockupu te shim'y mozna usunac.
    ============================================================================= */
@@ -117,7 +117,7 @@
   width: 100%; margin-top: 18px; justify-content: center;
 }
 
-/* Login form po migracji na tf-* — wymusza spacing i full-width submit */
+/* Login form po migracji na tf-* - wymusza spacing i full-width submit */
 #login-form {
   display: flex;
   flex-direction: column;
@@ -163,7 +163,7 @@
 .toast-info    { border-left-color: var(--info); }
 
 /* --- Modal overlay fullscreen ------------------------------------------- */
-/* Mockup ma .modal-wrap dla bloku kompozycyjnego (padding: 32px) — my uzywamy
+/* Mockup ma .modal-wrap dla bloku kompozycyjnego (padding: 32px) - my uzywamy
    go tez jako fullscreen overlay przez inline style.cssText = 'position: fixed;
    inset: 0; ...' w services modal deploy + confirm dialog. */
 

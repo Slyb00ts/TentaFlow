@@ -241,7 +241,7 @@ async fn await_landed_file(pull_dir: &std::path::Path, rec_ref: &str) -> anyhow:
 /// puller. Mirrors the containment guard of `api/recording.rs`: reject symlinks
 /// BEFORE canonicalize, then require the canonical path to live under
 /// `canonical(paths::recordings_dir())` AND traverse a `.tentaflow/recordings`
-/// pair. The DB path is NOT trusted blindly — a tampered `/etc/passwd` or a
+/// pair. The DB path is NOT trusted blindly - a tampered `/etc/passwd` or a
 /// planted blob outside the base is rejected. `max_bytes` caps a hostile/huge
 /// file. Returns the validated canonical path.
 pub async fn validate_local_recording_path(
@@ -278,7 +278,7 @@ pub async fn validate_local_recording_path(
 }
 
 /// True iff `canonical` lives under the canonical recordings base AND traverses a
-/// `.tentaflow/recordings` directory pair — identical to `api/recording.rs`.
+/// `.tentaflow/recordings` directory pair - identical to `api/recording.rs`.
 async fn path_within_recordings_base(canonical: &std::path::Path) -> bool {
     if let Ok(canonical_base) = tokio::fs::canonicalize(crate::paths::recordings_dir()).await {
         return canonical.starts_with(&canonical_base) && path_traverses_recordings_dir(canonical);

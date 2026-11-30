@@ -1,4 +1,4 @@
-// ============ File: tf-video-stream.test.js — Recorded native media mode preserves live-stream configuration boundaries ============
+// ============ File: tf-video-stream.test.js - Recorded native media mode preserves live-stream configuration boundaries ============
 
 import test, { beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -76,5 +76,5 @@ test('live configuration keeps muted autoplay and the existing no-MSE error with
   assert.equal(player.mediaElement.controls, false);
   assert.equal(player.mediaElement.preload, 'auto');
   assert.equal(player.mediaElement.getAttribute('src'), null);
-  assert.match(player.shadowRoot.textContent, /MediaSource Extensions/);
+  assert.equal(player.shadowRoot.textContent.includes(I18n.t('video_stream.mse_unsupported')), true);
 });

@@ -1,9 +1,9 @@
 // =============================================================================
 // File: lib/agent-activity-bridge.test.js
 // Description: Tests for the label dict `activityLabels()` hands
-//       <tf-agent-activity>. The bridge serves THREE hosts — the agent
+//       <tf-agent-activity>. The bridge serves THREE hosts - the agent
 //       playground (`agents.js`), the Project Studio generation panel
-//       (`project-studio.js`) and chat (`attachAgentActivity`) — and none of
+//       (`project-studio.js`) and chat (`attachAgentActivity`) - and none of
 //       them had a `run_status` map, so a run in `waiting_user` or `timed_out`
 //       read in English on an otherwise Polish screen while the widget's own
 //       default map said "waiting for user". These pin the real chain: the
@@ -50,8 +50,8 @@ const bridgeSource = readFileSync(join(here, 'agent-activity-bridge.js'), 'utf8'
 // The real `I18n.t` answers a key it cannot resolve with the key PATH, not with
 // `undefined`: `lookup()` returns a string or null, and `t` falls back to the
 // path (`i18n.js:131-135`). The stub reproduces that, so a key the bridge asks
-// for that no locale has surfaces here as `code_studio.run_status.foo` — the
-// literal text that would reach the screen — instead of being quietly covered by
+// for that no locale has surfaces here as `code_studio.run_status.foo` - the
+// literal text that would reach the screen - instead of being quietly covered by
 // the Polish fallback strings beside each key (which `||` never reaches in
 // production, for the same reason).
 function stubI18n(dict) {
@@ -73,7 +73,7 @@ function bridgeLabels(dict) {
 }
 
 // The shipped `activityStatusText`, with the shipped `activityLabels()` in scope
-// for its own default parameter — the two entry points a host calls are wired to
+// for its own default parameter - the two entry points a host calls are wired to
 // each other exactly as they ship.
 function bridgeStatus(dict) {
   return new Function('I18n', `
@@ -153,7 +153,7 @@ test('the bridge words every run status either run family can report', () => {
     for (const status of [...SESSION_STATES, ...AGENT_STATES]) {
       const word = labels.run_status[status];
       assert.equal(word, localeWord(dict, status), `${lang} ${status}`);
-      // A value that is still a dotted path is a key the locale never had —
+      // A value that is still a dotted path is a key the locale never had -
       // every word has to be a translation, not a lookup that failed.
       assert.ok(
         !word.includes('run_status'),
@@ -200,7 +200,7 @@ test('a bridge-hosted screen states a run status in the operator’s language', 
 
 test('a host map that words one run family keeps the widget’s word for the other', () => {
   // The bridge words the session family; a host that words only its own states
-  // (`agents.js` has the agent_runs set) must not blank the rest of the map —
+  // (`agents.js` has the agent_runs set) must not blank the rest of the map -
   // the widget documents exactly that fall-through.
   const el = mount({ run_status: { running: 'w toku' } });
   el.setRunInfo('r-1', { status: 'timed_out', startedAt: 1000, finishedAt: 2000 });
@@ -276,8 +276,8 @@ test('a dict without the spawn word states the count and never throws', () => {
     assert.equal(status({ kind: 'child_spawned', count: 3 }, { step_child_many: 7 }), 'sub-agent · 3');
     // Inputs a stream can actually carry: no event, no count, a count that is
     // not a number, a count that is not above one. Those take the single-child
-    // line, so only its contract is pinned here — a string, no `undefined`, no
-    // placeholder — not the spacing that branch already had.
+    // line, so only its contract is pinned here - a string, no `undefined`, no
+    // placeholder - not the spacing that branch already had.
     assert.equal(status(null), '');
     for (const ev of [
       { kind: 'child_spawned' },

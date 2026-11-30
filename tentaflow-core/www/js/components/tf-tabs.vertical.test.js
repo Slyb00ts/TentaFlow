@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-tabs.vertical.test.js
-// Description: tf-tabs orientation="vertical" — the section menu of a detail
+// Description: tf-tabs orientation="vertical" - the section menu of a detail
 // page: the tablist says it is vertical, Up/Down/Home/End move the focus along
 // it while Left/Right do nothing, a click selects and emits "change", the
 // strip never scrolls sideways and the moving indicator stays out of the way.

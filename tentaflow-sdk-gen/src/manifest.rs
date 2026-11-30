@@ -1,5 +1,5 @@
 // =============================================================================
-// File: manifest.rs — ManifestEnvelope + entry types + builder
+// File: manifest.rs - ManifestEnvelope + entry types + builder
 // =============================================================================
 
 use minicbor::{Decode, Decoder, Encode, Encoder};
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn manifest_bytes_pass_strict_canonical_validation() {
-        // The end-to-end smoke test for Krok 4a — the manifest we ship must
+        // The end-to-end smoke test for Krok 4a - the manifest we ship must
         // satisfy the canonical-CBOR validator we built for the host wire.
         let m = build_manifest();
         let bytes = minicbor::to_vec(&m).expect("encode");

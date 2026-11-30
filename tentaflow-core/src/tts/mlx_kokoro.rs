@@ -40,11 +40,11 @@ type FreeBufferFn = unsafe extern "C" fn(ptr: *mut f32);
 
 struct Bridge {
     // macOS trzyma `Library` zywa (dlopen libKokoroBridge.dylib). iOS nie ma
-    // dylib — Swift rejestruje wskazniki + context przy starcie
+    // dylib - Swift rejestruje wskazniki + context przy starcie
     // (tentaflow_register_kokoro), wiec tam _lib = None.
     _lib: Option<&'static Library>,
     load_fn: LoadModelFn,
-    /// Held for future Drop impl — Kokoro bridge owns model resources
+    /// Held for future Drop impl - Kokoro bridge owns model resources
     /// across the FFI boundary; releasing them on engine drop avoids
     /// leaking GPU memory between manager unregister cycles. Currently
     /// the bridge is `unsafe impl Sync` and lives for the process
@@ -88,7 +88,7 @@ fn locate_kokoro_dylib() -> Option<PathBuf> {
 #[cfg(not(target_os = "ios"))]
 fn open_bridge() -> Result<Bridge> {
     let path = locate_kokoro_dylib()
-        .context("Nie znaleziono libKokoroBridge.dylib — zbuduj projekt cargo build")?;
+        .context("Nie znaleziono libKokoroBridge.dylib - zbuduj projekt cargo build")?;
     crate::macos_ffi::ensure_kokoro_metallib_next_to(&path);
     info!("[mlx-kokoro] dlopen {}", path.display());
     // SAFETY: dylib z naszego repo.
@@ -117,7 +117,7 @@ fn open_bridge() -> Result<Bridge> {
     };
     let context = unsafe { get_ctx() };
     if context.is_null() {
-        anyhow::bail!("Kokoro_getContext zwrocil NULL");
+        anyhow::bail!("Kokoro_getContext zwrócił NULL");
     }
     Ok(Bridge {
         _lib: Some(lib),
@@ -135,8 +135,8 @@ fn open_bridge() -> Result<Bridge> {
 #[cfg(target_os = "ios")]
 fn open_bridge() -> Result<Bridge> {
     let reg = KOKORO_REG.get().context(
-        "Kokoro MLX nie zarejestrowany ze Swift — tentaflow_register_kokoro \
-         nie zostalo wywolane przy starcie aplikacji",
+        "Kokoro MLX nie zarejestrowany ze Swift - tentaflow_register_kokoro \
+         nie zostało wywołane przy starcie aplikacji",
     )?;
     Ok(Bridge {
         _lib: None,
@@ -166,7 +166,7 @@ unsafe impl Sync for KokoroRegistration {}
 static KOKORO_REG: std::sync::OnceLock<KokoroRegistration> = std::sync::OnceLock::new();
 
 /// Rejestruje wskazniki MLX Kokoro ze strony Swift (iOS). Swift sam tworzy
-/// context (engine) i podaje go tutaj — odpowiednik `Kokoro_getContext` z dylib.
+/// context (engine) i podaje go tutaj - odpowiednik `Kokoro_getContext` z dylib.
 #[cfg(target_os = "ios")]
 #[no_mangle]
 pub extern "C" fn tentaflow_register_kokoro(
@@ -309,7 +309,7 @@ impl TtsEngine for MlxKokoroEngine {
         let c_path = CString::new(path_str.clone()).context("CString load_model")?;
         let result = unsafe { load_fn(c_path.as_ptr(), ctx as *mut c_void) };
         if result < 0 {
-            anyhow::bail!("Kokoro_loadModel(.) zwrocil {}", result);
+            anyhow::bail!("Kokoro_loadModel(.) zwrócił {}", result);
         }
         let info = TtsModelInfo {
             name: model_dir
@@ -352,7 +352,7 @@ impl TtsEngine for MlxKokoroEngine {
             )
         };
         if buf.is_null() || out_n <= 0 {
-            anyhow::bail!("Kokoro synthesize zwrocil pusty bufor");
+            anyhow::bail!("Kokoro synthesize zwrócił pusty bufor");
         }
         let slice = unsafe { std::slice::from_raw_parts(buf, out_n as usize) };
         let samples = slice.to_vec();

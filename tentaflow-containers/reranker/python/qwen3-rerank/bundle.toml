@@ -15,7 +15,7 @@ pypi_package = "vllm==0.34.0"
 [launch]
 command = "python"
 # --runner pooling wlacza tryb cross-encoder vLLM (endpointy /v1/rerank + /v1/score).
-# Qwen3 Reranker wymaga --hf-overrides (Qwen3ForSequenceClassification) — Core
+# Qwen3 Reranker wymaga --hf-overrides (Qwen3ForSequenceClassification) - Core
 # dokleja go w argach dla tego presetu. --served-model-name = preset id.
 args = [
     "-m", "vllm.entrypoints.openai.api_server",

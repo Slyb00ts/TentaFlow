@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/payload.js — reading a record's bytes for the screen: text or hex, headers, a reference to an attached file =====
+// ===== File: modules/tentabus/payload.js - reading a record's bytes for the screen: text or hex, headers, a reference to an attached file =====
 //
 // Pure functions shared by the message preview and the unprocessed-message
 // list. A payload that is valid UTF-8 is shown as text; anything else as a

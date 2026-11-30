@@ -50,12 +50,12 @@ _MAX_ANNOTATIONS = 2_000_000
 _MAX_REAL_ROWS = 200_000
 # Górny limit pikseli obrazu (obrona przed decompression bomb w PIL/cv2).
 _MAX_IMAGE_PIXELS = 178_956_970
-# Najmniejszy sensowny wycinek tablicy — mniejszy nie ma z czego wyciąć wiersza.
+# Najmniejszy sensowny wycinek tablicy - mniejszy nie ma z czego wyciąć wiersza.
 _MIN_CROP_PX = 12
 # Nazwa atrybutu/klasy trafia do metadanych i logów; treść walidowana też po
-# stronie Rust — tu drugi bezpiecznik przed nietypowymi znakami.
+# stronie Rust - tu drugi bezpiecznik przed nietypowymi znakami.
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
-# Etykieta wiersza to wyłącznie cyfry (alfabet CRNN) — 1..8 znaków.
+# Etykieta wiersza to wyłącznie cyfry (alfabet CRNN) - 1..8 znaków.
 _LABEL_RE = re.compile(r"^[0-9]{1,8}$")
 # Podział wycinka na wiersze: ta sama przerwa wokół linii środkowej co w runtime
 # (`SPLIT_MARGIN` w `vision/adr_ocr.rs`). Trening MUSI widzieć wiersze tak samo
@@ -67,9 +67,9 @@ _VALID_STRIDE = 7
 
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()
-# Jeden trening naraz — model wysyca GPU; równoległe joby = OOM.
+# Jeden trening naraz - model wysyca GPU; równoległe joby = OOM.
 _TRAIN_SLOT = threading.Semaphore(1)
-# Eksport ONNX buduje model i alokuje GPU — dopuszczamy jeden naraz.
+# Eksport ONNX buduje model i alokuje GPU - dopuszczamy jeden naraz.
 _EXPORT_SLOT = threading.Semaphore(1)
 
 
@@ -96,7 +96,7 @@ class JobState:
     epoch: int = 0
     total_epochs: int = 0
     train_loss: Optional[float] = None
-    # Exact-match na WSTRZYMANYCH REALNYCH wierszach — to jest metryka, która
+    # Exact-match na WSTRZYMANYCH REALNYCH wierszach - to jest metryka, która
     # mówi cokolwiek o jakości na zdjęciach z drogi.
     val_exact_real: Optional[float] = None
     # Exact-match na świeżo wygenerowanych wierszach syntetycznych (kontrola, że
@@ -134,7 +134,7 @@ class Hyperparams(BaseModel):
     learning_rate: float = Field(default=1e-3, gt=0.0, le=1.0)
     # Liczba próbek syntetycznych na epokę (0 = tylko realne wiersze).
     synthetic_per_epoch: int = Field(default=20_000, ge=0, le=2_000_000)
-    # Ile razy realne wiersze powtarzamy w epoce — realnych etykiet jest z natury
+    # Ile razy realne wiersze powtarzamy w epoce - realnych etykiet jest z natury
     # mało, bez powtórzeń syntetyk by je zdominował.
     real_repeat: int = Field(default=8, ge=1, le=1000)
 
@@ -153,7 +153,7 @@ class TrainRequest(BaseModel):
     # Kategoria COCO, z której bierzemy wycinki ("" = wszystkie klasy).
     source_class: str = ""
     output_dir: str
-    # Katalog ADR wdrożenia (kemler/UN) — źródło etykiet syntetycznych.
+    # Katalog ADR wdrożenia (kemler/UN) - źródło etykiet syntetycznych.
     adr_pairs: list[AdrPair] = Field(default_factory=list)
     hyperparams: Hyperparams = Field(default_factory=Hyperparams)
 
@@ -195,7 +195,7 @@ def _sanitize_output_dir(output_dir: str) -> str:
 
 def _iter_coco_splits(dataset_dir: str):
     """(images_dir, coco_json) dla każdego podkatalogu z _annotations.coco.json
-    (train/, valid/, ...) oraz — gdy plik leży w korzeniu — dla samego dataset_dir."""
+    (train/, valid/, ...) oraz - gdy plik leży w korzeniu - dla samego dataset_dir."""
     root_json = os.path.join(dataset_dir, "_annotations.coco.json")
     if os.path.isfile(root_json):
         yield dataset_dir, root_json
@@ -226,7 +226,7 @@ def parse_label_rows(value: Any) -> list[str]:
     """Rozbija wartość atrybutu OCR na etykiety kolejnych WIERSZY tablicy.
 
     Tablica ADR ma dwa wiersze, a operator zapisuje odczyt jako `<kemler>/<UN>`
-    (np. "99/3257") — separatorem jest `/`. Wartość bez separatora to tablica
+    (np. "99/3257") - separatorem jest `/`. Wartość bez separatora to tablica
     jednowierszowa. Zwraca [] gdy którykolwiek człon nie jest samymi cyframi
     (alfabet CRNN to wyłącznie 0-9), bo wtedy nie wiemy, czego uczyć."""
     if not isinstance(value, str):
@@ -261,7 +261,7 @@ def split_rows(gray, rows_expected: int):
 def to_model_input(gray):
     """Wiersz → wejście CRNN: rozciągnięcie CAŁEGO wiersza do 32x128 (ten sam
     pełnowierszowy stretch, na którym trenuje ścieżka syntetyczna) i normalizacja
-    (p/255 - 0.5)/0.5. Runtime dokłada jeszcze opcjonalny content-trim wiersza —
+    (p/255 - 0.5)/0.5. Runtime dokłada jeszcze opcjonalny content-trim wiersza -
     to zabezpieczenie inferencji z własnym warunkiem rezygnacji, nie inna
     geometria, więc trening zostaje przy czystym stretchu."""
     import cv2
@@ -272,7 +272,7 @@ def to_model_input(gray):
 
 def _collect_real_rows(req: TrainRequest, job_id: str) -> dict[str, Any]:
     """Wczytuje splity COCO, bierze tylko obrazy ZATWIERDZONE przez człowieka
-    (`approved: true` — nieobejrzane predykcje auto-labela nie mogą uczyć modelu na
+    (`approved: true` - nieobejrzane predykcje auto-labela nie mogą uczyć modelu na
     jego własnych wyjściach; dataset bez tego pola nie przeszedł przez nasz edytor
     i idzie w całości), filtruje adnotacje po kategorii i atrybucie OCR, wycina
     bbox z PEŁNEJ rozdzielczości, dzieli na wiersze i paruje z członami etykiety.
@@ -319,7 +319,7 @@ def _collect_real_rows(req: TrainRequest, job_id: str) -> dict[str, Any]:
             if len(candidates) >= _MAX_REAL_ROWS:
                 print(
                     f"[collect_rows] job={job_id} osiągnięto limit wierszy "
-                    f"({_MAX_REAL_ROWS}) — pomijam pozostałe adnotacje",
+                    f"({_MAX_REAL_ROWS}) - pomijam pozostałe adnotacje",
                     flush=True,
                 )
                 break
@@ -343,7 +343,7 @@ def _collect_real_rows(req: TrainRequest, job_id: str) -> dict[str, Any]:
             if not bbox or len(bbox) != 4:
                 skipped_bad_label += 1
                 continue
-            # Tylko nazwa pliku — odcięcie komponentów ścieżki (path traversal).
+            # Tylko nazwa pliku - odcięcie komponentów ścieżki (path traversal).
             file_name = os.path.basename(im["file_name"])
             path = os.path.join(images_dir, file_name)
             if os.path.realpath(path) != os.path.join(os.path.realpath(images_dir), file_name):
@@ -407,14 +407,14 @@ def _collect_real_rows(req: TrainRequest, job_id: str) -> dict[str, Any]:
     }
     if not candidates and review_gate and images_approved == 0:
         raise ValueError(
-            f"brak zatwierdzonych obrazów (0 z {images_seen}) — zatwierdź adnotacje "
+            f"brak zatwierdzonych obrazów (0 z {images_seen}) - zatwierdź adnotacje "
             'przyciskiem „Zapisz i zatwierdź" w edytorze'
         )
     return {"train": train_rows, "valid": valid_rows, "stats": stats}
 
 
 def _greedy_decode(logits) -> list[str]:
-    """CTC greedy decode [B,T,C] → napisy (blank=0, kompresja powtórzeń) — ta sama
+    """CTC greedy decode [B,T,C] → napisy (blank=0, kompresja powtórzeń) - ta sama
     reguła co w runtime."""
     idx = logits.argmax(-1).cpu().numpy()
     out = []
@@ -458,7 +458,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
 
         if not real_train and hp.synthetic_per_epoch == 0:
             raise RuntimeError(
-                "brak realnych wierszy do treningu i wyłączone dane syntetyczne — "
+                "brak realnych wierszy do treningu i wyłączone dane syntetyczne - "
                 f"sprawdź atrybut '{req.attribute}' i klasę '{req.source_class}' "
                 "(wartość musi mieć format <kemler>/<UN>, same cyfry)"
             )
@@ -478,7 +478,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
 
         class RealRowDataset(Dataset):
             """Realne wiersze, powtórzone `repeat` razy, z tą samą augmentacją co
-            syntetyk — kilkaset ręcznych etykiet inaczej zostaje zapamiętane."""
+            syntetyk - kilkaset ręcznych etykiet inaczej zostaje zapamiętane."""
 
             def __init__(self, rows, repeat: int, augment: bool) -> None:
                 self.rows = rows
@@ -525,7 +525,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
         if hp.synthetic_per_epoch > 0:
             if not gen_synth.discover_fonts():
                 raise RuntimeError(
-                    "brak czcionek TrueType na tym węźle — dane syntetyczne nie mogą "
+                    "brak czcionek TrueType na tym węźle - dane syntetyczne nie mogą "
                     "powstać; zainstaluj np. dejavu-fonts/liberation-fonts albo ustaw "
                     "liczbę próbek syntetycznych na 0"
                 )
@@ -546,7 +546,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
         )
         if len(train_loader) == 0:
             raise RuntimeError(
-                "zbiór treningowy mniejszy niż jeden batch — zmniejsz rozmiar batcha "
+                "zbiór treningowy mniejszy niż jeden batch - zmniejsz rozmiar batcha "
                 "albo dodaj dane syntetyczne"
             )
         real_valid_loader = (
@@ -647,7 +647,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
             metric = val_real if val_real is not None else (val_synth or 0.0)
             if metric >= best_metric:
                 best_metric = metric
-                # Checkpoint zawiera WYŁĄCZNIE state_dict (tensory) — bezpieczny do
+                # Checkpoint zawiera WYŁĄCZNIE state_dict (tensory) - bezpieczny do
                 # load przez weights_only=True. Metadane obok, w sidecar-JSON.
                 torch.save({"model_state": model.state_dict()}, best_ckpt)
                 with open(_checkpoint_meta_path(best_ckpt), "w", encoding="utf-8") as f:
@@ -723,12 +723,12 @@ def train(req: TrainRequest) -> dict[str, Any]:
         _sanitize_output_dir(req.output_dir)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    # Brak czcionek wyklucza dane syntetyczne — mówimy o tym PRZED zajęciem slotu,
+    # Brak czcionek wyklucza dane syntetyczne - mówimy o tym PRZED zajęciem slotu,
     # zamiast wywalać joba po minucie zbierania wierszy.
     if req.hyperparams.synthetic_per_epoch > 0 and not gen_synth.discover_fonts():
         raise HTTPException(
             400,
-            "brak czcionek TrueType na tym węźle — zainstaluj np. dejavu-fonts albo "
+            "brak czcionek TrueType na tym węźle - zainstaluj np. dejavu-fonts albo "
             "ustaw liczbę próbek syntetycznych na 0",
         )
 
@@ -755,7 +755,7 @@ def status(job_id: str) -> dict[str, Any]:
 def cancel(job_id: str) -> dict[str, Any]:
     """Podnosi flagę anulowania; pętla treningu (i budowa wierszy) kończy job jako
     `cancelled` przy najbliższym batchu. Job już zakończony wraca z aktualnym
-    statusem i `cancelled: false` — anulowanie nie jest błędem wołającego."""
+    statusem i `cancelled: false` - anulowanie nie jest błędem wołającego."""
     with _JOBS_LOCK:
         st = _JOBS.get(job_id)
         if st is None:
@@ -804,7 +804,7 @@ def export(req: ExportRequest) -> dict[str, Any]:
         with open(alphabet_path, "w", encoding="utf-8") as f:
             f.write(ALPHABET + "\n")
 
-        # Kontrola liczbowa torch vs onnxruntime — eksport, który rozjeżdża się z
+        # Kontrola liczbowa torch vs onnxruntime - eksport, który rozjeżdża się z
         # modelem, jest gorszy od braku eksportu (runtime czytałby cicho bzdury).
         import onnxruntime as ort
 

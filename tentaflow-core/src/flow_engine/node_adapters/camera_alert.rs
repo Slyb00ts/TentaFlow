@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/camera_alert.rs
-// Opis: camera_alert node — gdy poprzedni verdict to "alarm", publikuje
+// Opis: camera_alert node - gdy poprzedni verdict to "alarm", publikuje
 //       strukturalny event "camera.alarm" na globalnym EventBusie. Zasubskrybowane
 //       addony (TentaVision) dostają go przez on_event i zapisują alarm w swojej
 //       bazie. Node jest core (stabilny node_type, seedowalny), a własność danych

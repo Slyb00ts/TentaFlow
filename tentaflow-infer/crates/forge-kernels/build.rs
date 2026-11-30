@@ -1,4 +1,4 @@
-// ===== File: build.rs — Dynamic kernel artifact embedding per available architecture =====
+// ===== File: build.rs - Dynamic kernel artifact embedding per available architecture =====
 //
 // For each GPU architecture with a complete manifest (all referenced artifacts exist),
 // generates Rust code to embed those artifacts. Missing architectures are silently omitted
@@ -107,7 +107,7 @@ fn main() {
         // Only embed if all artifacts exist
         if !all_exist {
             eprintln!(
-                "info: skipping architecture {} — incomplete artifact set",
+                "info: skipping architecture {} - incomplete artifact set",
                 arch
             );
             continue;

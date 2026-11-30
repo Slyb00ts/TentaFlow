@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow CRM — mockupy v1</title>
+<title>TentaFlow CRM - mockupy v1</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -12,7 +12,7 @@
   <h1>TentaFlow CRM v1</h1>
   <p class="subtitle">
     Pełny zestaw mockupów UI dla CRMa TentaFlow oraz powiązanych addonów (Contacts, Activity, Documents, Billing, Calendar).
-    Każdy addon jest <strong>aplikacją</strong> w sekcji „Moje aplikacje” lewego menu TentaFlow. Renderuje się w prawej części z własnymi pill-tabs u góry — nie zastępuje globalnego menu.
+    Każdy addon jest <strong>aplikacją</strong> w sekcji „Moje aplikacje” lewego menu TentaFlow. Renderuje się w prawej części z własnymi pill-tabs u góry - nie zastępuje globalnego menu.
     Wzajemna komunikacja idzie przez deklaratywne kontrakty Resource Provider + View Contributions, a AI ma osobny Tool Broker z autoryzacją per-grant i confirm dialogiem dla mutacji.
   </p>
 
@@ -20,7 +20,7 @@
     <div class="rules">
       <div class="rule">
         <h3>Filozofia</h3>
-        <p>Daily Sales Inbox jako główny ekran handlowca, nie kanban. AI jako cichy administrator (suggest / draft / act), nie chatbot. Ten sam silnik widgetów dla zarządu, dyrektora i handlowca — różne query, nie 3 osobne produkty.</p>
+        <p>Daily Sales Inbox jako główny ekran handlowca, nie kanban. AI jako cichy administrator (suggest / draft / act), nie chatbot. Ten sam silnik widgetów dla zarządu, dyrektora i handlowca - różne query, nie 3 osobne produkty.</p>
       </div>
       <div class="rule">
         <h3>Addon-as-App</h3>
@@ -33,7 +33,7 @@
     </div>
   </div>
 
-  <div class="section-title">CRM — rdzeń sprzedażowy</div>
+  <div class="section-title">CRM - rdzeń sprzedażowy</div>
   <div class="index-grid">
     <a class="index-card" href="c01-daily-inbox.html"><div class="id">C1</div><h3>Daily Sales Inbox (handlowiec)</h3><p>Główny ekran: „dziś 7 rzeczy do zrobienia”. Kolejka decyzji + jedno kliknięcie do next-action.</p></a>
     <a class="index-card" href="c02-pipeline.html"><div class="id">C2</div><h3>Pipeline kanban</h3><p>Drugorzędny widok dealów. Kolumny po fazach, kolory commit/stale, wartości po PLN.</p></a>
@@ -51,24 +51,24 @@
     <a class="index-card" href="c14-stages-settings.html"><div class="id">C14</div><h3>Stages settings</h3><p>Edytor pipeline'u. Fazy, prawdopodobieństwa, wymagane pola, automatyzacje.</p></a>
   </div>
 
-  <div class="section-title">Contacts — centralna baza encji</div>
+  <div class="section-title">Contacts - centralna baza encji</div>
   <div class="index-grid">
-    <a class="index-card" href="k01-contacts-list.html"><div class="id">K1</div><h3>Contacts — lista</h3><p>Firmy + osoby + grupy kapitałowe w jednym widoku. Smart lists, segmenty, masowe akcje.</p></a>
-    <a class="index-card" href="k02-person-detail.html"><div class="id">K2</div><h3>Osoba — detail z contributions</h3><p>Sekcje wpięte przez inne addony: Deale (CRM), Spotkania (Calendar), Maile (Email), Faktury (Billing). Pokazuje pattern.</p></a>
-    <a class="index-card" href="k03-company-detail.html"><div class="id">K3</div><h3>Firma — detail</h3><p>Hierarchia (grupa kapitałowa), osoby kontaktowe, pipeline na firmie, finanse, ryzyko.</p></a>
+    <a class="index-card" href="k01-contacts-list.html"><div class="id">K1</div><h3>Contacts - lista</h3><p>Firmy + osoby + grupy kapitałowe w jednym widoku. Smart lists, segmenty, masowe akcje.</p></a>
+    <a class="index-card" href="k02-person-detail.html"><div class="id">K2</div><h3>Osoba - detail z contributions</h3><p>Sekcje wpięte przez inne addony: Deale (CRM), Spotkania (Calendar), Maile (Email), Faktury (Billing). Pokazuje pattern.</p></a>
+    <a class="index-card" href="k03-company-detail.html"><div class="id">K3</div><h3>Firma - detail</h3><p>Hierarchia (grupa kapitałowa), osoby kontaktowe, pipeline na firmie, finanse, ryzyko.</p></a>
     <a class="index-card" href="k04-relationship-map.html"><div class="id">K4</div><h3>Mapa relacji</h3><p>Graf powiązań osób w firmie + decydenci + influencerzy. Single-context widok.</p></a>
   </div>
 
-  <div class="section-title">Activity / Documents / Billing / Calendar — wspierające</div>
+  <div class="section-title">Activity / Documents / Billing / Calendar - wspierające</div>
   <div class="index-grid">
     <a class="index-card" href="a01-activity-timeline.html"><div class="id">A1</div><h3>Activity timeline</h3><p>Wspólna warstwa zdarzeń: tasks, reminders, calendar events, timeline events. Karmi Daily Inbox.</p></a>
     <a class="index-card" href="d01-documents.html"><div class="id">D1</div><h3>Documents</h3><p>Pliki + metadane. Bez logiki finansowej (to billing). Renderer PDF kart akceptacji.</p></a>
-    <a class="index-card" href="b01-invoices.html"><div class="id">B1</div><h3>Billing — faktury sprzedaży</h3><p>Wystawione + zapłacone + przeterminowane. Numer faktury jako styk z KSeF.</p></a>
-    <a class="index-card" href="b02-cost-inbox.html"><div class="id">B2</div><h3>Billing — kosztorys (e-dokumenty)</h3><p>Inbox dokumentów kosztowych do rozksięgowania. Workflow akceptacji na deal.</p></a>
-    <a class="index-card" href="l01-calendar.html"><div class="id">L1</div><h3>Calendar — tydzień</h3><p>Sync spotkań + kontekst dealowy w evencie. Meeting assistant w widoku spotkania.</p></a>
+    <a class="index-card" href="b01-invoices.html"><div class="id">B1</div><h3>Billing - faktury sprzedaży</h3><p>Wystawione + zapłacone + przeterminowane. Numer faktury jako styk z KSeF.</p></a>
+    <a class="index-card" href="b02-cost-inbox.html"><div class="id">B2</div><h3>Billing - kosztorys (e-dokumenty)</h3><p>Inbox dokumentów kosztowych do rozksięgowania. Workflow akceptacji na deal.</p></a>
+    <a class="index-card" href="l01-calendar.html"><div class="id">L1</div><h3>Calendar - tydzień</h3><p>Sync spotkań + kontekst dealowy w evencie. Meeting assistant w widoku spotkania.</p></a>
   </div>
 
-  <div class="section-title">Platform — kontrakty addonów + AI</div>
+  <div class="section-title">Platform - kontrakty addonów + AI</div>
   <div class="index-grid">
     <a class="index-card" href="p01-app-switcher.html"><div class="id">P1</div><h3>App switcher (addon-as-app)</h3><p>Globalne przejście między CRM / Contacts / Activity / Billing / itd. Z preview ostatniej aktywności.</p></a>
     <a class="index-card" href="p02-permissions.html"><div class="id">P2</div><h3>Permissions matrix</h3><p>Per-instance grants między addonami. Kto kogo czyta/pisze. Audit kto kiedy zatwierdzał.</p></a>

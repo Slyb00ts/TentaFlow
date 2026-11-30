@@ -1,4 +1,4 @@
-// ===== File: iq_tables.rs — IQ-format codebook tables (extracted verbatim from ggml-common.h) =====
+// ===== File: iq_tables.rs - IQ-format codebook tables (extracted verbatim from ggml-common.h) =====
 //
 // Generated from the pinned llama.cpp checkout (ggml/src/ggml-common.h);
 // each uN entry packs 8/4 grid byte values little-endian, exactly as ggml

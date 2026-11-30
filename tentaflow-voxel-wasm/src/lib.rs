@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib.rs — browser WebGPU/WebGL voxel / occupancy-grid SLAM viewer
+// File: lib.rs - browser WebGPU/WebGL voxel / occupancy-grid SLAM viewer
 // Live 3D view of a robot's LiDAR cloud (~30-47k points/frame) drawn as instanced
 // voxel cubes (Z-up) colored by horizontal radial distance from the robot (red
 // near -> blue at the edges; the camera-depth overlay uses the same ramp), each cube outlined with a dark Minecraft-style edge,
@@ -8,8 +8,8 @@
 //
 // The Go2 voxel_map arrives ALREADY in a fixed odom world frame (the grid origin is
 // constant across frames; the robot moves through it). We therefore accumulate the
-// map as the UNION of occupied voxel cells across frames — quantized to the voxel
-// resolution — so a partial single-frame cloud grows into a full map as the robot
+// map as the UNION of occupied voxel cells across frames - quantized to the voxel
+// resolution - so a partial single-frame cloud grows into a full map as the robot
 // moves. The robot's world pose comes from a separate topic via `setRobotPose`.
 // =============================================================================
 
@@ -127,7 +127,7 @@ struct ModelUniforms {
 // Robot-mesh uniform: the shared view_proj, the link's world model matrix, and the
 // normal matrix used to transform vertex normals into world space. Go2 joints are
 // pure rotations + translations, so the model's upper-3×3 is orthonormal and can be
-// used directly as the normal matrix — we still pass it explicitly (as a mat4 whose
+// used directly as the normal matrix - we still pass it explicitly (as a mat4 whose
 // upper-3×3 is the rotation, translation column zeroed) so the shader never has to
 // reconstruct it. A mat4 keeps the std140 alignment trivial.
 #[repr(C)]
@@ -242,7 +242,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(cross(dpdx(in.world_pos), dpdy(in.world_pos)));
     let light_dir = normalize(vec3<f32>(0.4, 0.5, 0.85));
     // abs() so shading is independent of the derivative-normal sign (which flips
-    // with the backend's fragment-Y convention) — each face is relit by its angle
+    // with the backend's fragment-Y convention) - each face is relit by its angle
     // to the light, no dead black side.
     let diffuse = abs(dot(n, light_dir));
     let lit = 0.45 + 0.55 * diffuse; // ambient + diffuse
@@ -252,7 +252,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 
 // Shader for per-vertex-colored line geometry (the ground grid). Flat color, no
-// lighting — the grid is a wireframe overlay and the robot now has its own pipeline.
+// lighting - the grid is a wireframe overlay and the robot now has its own pipeline.
 const COLORED_SHADER_SRC: &str = r#"
 struct ModelUniforms {
     view_proj: mat4x4<f32>,
@@ -556,7 +556,7 @@ const ROBOT_NOSE_COLOR: [f32; 3] = [1.0, 0.85, 0.45];
 
 // URL of the decimated Go2 body glTF binary served by the dashboard. Authored in
 // the URDF base_link frame (Z-up, X-forward), real scale in meters, body at the
-// origin — the same convention as our odom Z-up frame, so no axis fixup is needed.
+// origin - the same convention as our odom Z-up frame, so no axis fixup is needed.
 // Used ONLY as the single-mesh fallback when the articulated URDF path fails.
 const GO2_MESH_URL: &str = "/assets/go2/go2_full.glb";
 
@@ -675,7 +675,7 @@ impl State {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f)
             | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-            // Surface lost/outdated (e.g. canvas resize race) — skip this frame;
+            // Surface lost/outdated (e.g. canvas resize race) - skip this frame;
             // the next configure/resize restores it.
             _ => return,
         };
@@ -753,7 +753,7 @@ impl State {
             // Robot on top so it reads as the focal point. Primary path: the
             // articulated per-link robot (each link drawn at its own world transform
             // computed from the live joint angles). Fallbacks, in order: the single
-            // pre-assembled Go2 mesh, then the box marker — so the robot is always
+            // pre-assembled Go2 mesh, then the box marker - so the robot is always
             // visible even if the URDF/mesh load failed.
             if self.robot_visible {
                 if !self.robot_links.is_empty() {
@@ -878,7 +878,7 @@ impl State {
     // Build the robot marker geometry (triangle list) in its local frame and
     // upload it. The marker is placed in world space via `robot_model`. The body is
     // centered on the local origin in ALL axes (Z spans -hz..+hz), because the pose
-    // topic's `z` is the robot BODY CENTER (~0.31 m above the floor) — anchoring the
+    // topic's `z` is the robot BODY CENTER (~0.31 m above the floor) - anchoring the
     // box on local z=0 would lift the whole marker by half its height.
     fn build_robot_geometry() -> Vec<SolidVertex> {
         let hx = ROBOT_BODY_X * 0.5;
@@ -900,7 +900,7 @@ impl State {
         ];
         // CCW faces (matches the cube pipeline's Ccw + back-cull).
         let faces: [[usize; 6]; 6] = [
-            [0, 2, 1, 0, 3, 2], // bottom (-Z) — wound so the outward normal is -Z
+            [0, 2, 1, 0, 3, 2], // bottom (-Z) - wound so the outward normal is -Z
             [4, 5, 6, 4, 6, 7], // top (+Z)
             [0, 1, 5, 0, 5, 4], // -Y
             [3, 7, 6, 3, 6, 2], // +Y
@@ -1206,7 +1206,7 @@ impl State {
     // the points into voxel cells, and `Instance` is exactly `[f32; 3]`, so the
     // incoming `[x,y,z,...]` slice IS the instance buffer. Upload it in ONE
     // `write_buffer` instead of rebuilding a HashMap + Vec per snapshot (the old path
-    // did ~N HashMap inserts + an N-element Vec copy every frame — the render stutter).
+    // did ~N HashMap inserts + an N-element Vec copy every frame - the render stutter).
     fn grow_buffer(buf: &mut wgpu::Buffer, cap: &mut u32, device: &wgpu::Device, n: u32, label: &str) {
         if n > *cap {
             let new_cap = n.next_power_of_two();
@@ -1315,7 +1315,7 @@ impl State {
         // The lidar map sets the distance scale both clouds share, so a colour means
         // the same distance in each. The camera cloud is replaced several times a
         // second and its far tail is noisy, so it drives the scale only while the
-        // map is empty — otherwise the whole map would shimmer with each frame.
+        // map is empty - otherwise the whole map would shimmer with each frame.
         let (mn, mx) = if self.map_has_bounds() {
             (self.accum_min, self.accum_max)
         } else {
@@ -1404,7 +1404,7 @@ pub async fn init_voxel_view(
     // wgpu 29 requires a display handle in the InstanceDescriptor even for a web
     // canvas: the `SurfaceTarget::Canvas` path supplies only the WINDOW handle
     // (`raw_display_handle: None`), so `create_surface` reads the display from the
-    // instance. The web has no real display — provide the zero-sized `WebDisplayHandle`.
+    // instance. The web has no real display - provide the zero-sized `WebDisplayHandle`.
     #[derive(Debug)]
     struct WebDisplay;
     impl wgpu::rwh::HasDisplayHandle for WebDisplay {
@@ -1587,7 +1587,7 @@ pub async fn init_voxel_view(
     // Overlay (camera-depth) pipeline: identical to the map pipeline but with a
     // LESS_EQUAL depth test. The overlay draws AFTER the map; when the camera cloud
     // is correctly calibrated it quantizes to the SAME voxel centers (equal depth),
-    // and a strict `Less` test would reject it — hiding the overlay exactly where
+    // and a strict `Less` test would reject it - hiding the overlay exactly where
     // alignment is good. `LessEqual` lets the overlay win at equal depth so it stays
     // visible on top.
     let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1974,7 +1974,7 @@ pub async fn init_voxel_view(
 
     // Primary path: load the URDF + per-link meshes and build the articulated robot.
     // On ANY failure (network, parse, no usable links) fall back to the single
-    // pre-assembled go2_full.glb, and if that also fails, the box marker — so the
+    // pre-assembled go2_full.glb, and if that also fails, the box marker - so the
     // robot is always visible.
     if !load_articulated_robot(&state).await {
         log::warn!("Go2 articulated load failed; falling back to single go2_full.glb mesh");
@@ -2184,7 +2184,7 @@ impl VoxelView {
     }
 
     /// Render the AUTHORITATIVE server scene map: a full REPLACE of the occupied set
-    /// with `points` (interleaved world XYZ, length = `count` * 3 — the
+    /// with `points` (interleaved world XYZ, length = `count` * 3 - the
     /// `decodeLidarFrame(...).points` of a `scene:<robot_id>` frame). Unlike
     /// `setPoints` (which UNIONs live frames), this drops the current set and renders
     /// exactly the server's deduplicated map, so the server stays the single source of
@@ -2204,7 +2204,7 @@ impl VoxelView {
         st.cells_dirty = false;
         // Authoritative replace reconciles the live-lidar union away: the scene buffer
         // now subsumes it, so restart the live accumulation from this snapshot. No
-        // flicker — the scene `instance_buffer` persists independently of the live one.
+        // flicker - the scene `instance_buffer` persists independently of the live one.
         st.cells.clear();
         st.cell_order.clear();
         st.live_instance_count = 0;
@@ -2232,7 +2232,7 @@ impl VoxelView {
         }
     }
 
-    /// Replace the OVERLAY cloud (camera-depth `scene-depth:<id>` snapshot) — a
+    /// Replace the OVERLAY cloud (camera-depth `scene-depth:<id>` snapshot) - a
     /// second cloud drawn over the lidar map with the same distance colormap. Like
     /// `setMapPoints` it is authoritative-replace. The colour scale, grid and first
     /// framing follow it only while the lidar map is empty, so the camera alone is
@@ -2644,7 +2644,7 @@ fn accumulate_node_colored(
                 continue;
             }
             // The Go2 meshes carry real per-primitive materials (black body/feet,
-            // light gray-blue legs/panels, white accents) — the authentic two-tone
+            // light gray-blue legs/panels, white accents) - the authentic two-tone
             // look. Use each primitive's assigned material base-color; only fall back
             // to the link scheme when a primitive has no material at all (gltf returns
             // the default white material with index None).
@@ -2779,7 +2779,7 @@ async fn load_articulated_robot(state: &Rc<RefCell<State>>) -> bool {
     };
 
     // Collect the unique mesh parts and the fallback color to use for each (decided
-    // by the FIRST link that references the part — body vs leg).
+    // by the FIRST link that references the part - body vs leg).
     let mut part_color: HashMap<String, [f32; 3]> = HashMap::new();
     for l in &urdf {
         if let Some(part) = &l.mesh_part {
@@ -2825,7 +2825,7 @@ async fn load_articulated_robot(state: &Rc<RefCell<State>>) -> bool {
 // Parse a binary glTF (.glb) byte buffer into a single merged flat-colored triangle
 // mesh: every primitive of every mesh is appended (positions transformed by its
 // node's world transform), indices are offset and concatenated. Materials and
-// textures are intentionally ignored — the body renders flat. Returns the merged
+// textures are intentionally ignored - the body renders flat. Returns the merged
 // (vertices, indices) or an error if the file has no usable triangle geometry.
 fn parse_glb_mesh(bytes: &[u8]) -> Result<(Vec<RobotVertex>, Vec<u32>), String> {
     // Gltf::from_slice parses the glb container and exposes its binary chunk as

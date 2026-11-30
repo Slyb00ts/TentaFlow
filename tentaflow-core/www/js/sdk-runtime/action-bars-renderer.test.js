@@ -308,7 +308,7 @@ test('FilterChips multi mode reflects selected_ids array', () => {
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('sel'), op: { kind: 'set', value: ['a', 'b'] } }],
   });
-  // The component re-renders chips on `.filters` assignment — re-query.
+  // The component re-renders chips on `.filters` assignment - re-query.
   chips = el.querySelectorAll('.tf-filter-chip');
   assert(chips[0].classList.contains('active'));
   assert(chips[1].classList.contains('active'));
@@ -388,7 +388,7 @@ test('FilterChips with count_path renders reactive count number', () => {
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('counts', 'a'), op: { kind: 'set', value: 99 } }],
   });
-  // Chips re-render on `.filters` assignment — re-query the count element.
+  // Chips re-render on `.filters` assignment - re-query the count element.
   assertEq(el.querySelector('.tf-filter-chip-count').textContent, '99');
 });
 
@@ -435,7 +435,7 @@ test('WizardFooter renders all 4 optional buttons + extra w odpowiednich slotach
   assertEq(el.querySelectorAll('.tf-wizard-footer__right tf-button').length, 2);
 });
 
-test('WizardFooter wszystkie 4 actions optional — empty extra_actions OK', () => {
+test('WizardFooter wszystkie 4 actions optional - empty extra_actions OK', () => {
   setup();
   const engine = makeEngine();
   const el = engine.render(
@@ -472,7 +472,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

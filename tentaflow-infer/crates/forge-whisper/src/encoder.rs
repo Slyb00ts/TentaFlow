@@ -1,7 +1,7 @@
-// ===== File: encoder.rs — Whisper audio encoder: conv stem + pre-norm transformer =====
+// ===== File: encoder.rs - Whisper audio encoder: conv stem + pre-norm transformer =====
 // mel [80, 3000] → conv1(gelu) → conv2(gelu, stride 2) → [d, 1500], then a
 // CPU transpose to [1500, d] that also folds in the (stored, sinusoidal)
-// positional embeddings — a 1.5 MB round trip per request, acceptable at v0
+// positional embeddings - a 1.5 MB round trip per request, acceptable at v0
 // and the obvious spot for a device transpose kernel later. Cross-attention
 // K/V for every decoder layer are precomputed here so the decode loop only
 // runs per-token work.

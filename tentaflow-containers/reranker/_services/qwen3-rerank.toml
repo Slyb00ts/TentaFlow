@@ -9,11 +9,11 @@
 
 [engine]
 id = "qwen3-rerank"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 provider = "tentaflow"
 category = "reranker"
 name = "Qwen3 Reranker"
-description_pl = "Reranker Qwen3 (cross-encoder) przez vLLM (--runner pooling). Apache-2.0. Ranguje pasaze wzgledem zapytania. GGUF: qwen3-rerank-gguf, Apple: qwen3-rerank-mlx."
+description_pl = "Reranker Qwen3 (cross-encoder) przez vLLM (--runner pooling). Apache-2.0. Ranguje pasaże względem zapytania. GGUF: qwen3-rerank-gguf, Apple: qwen3-rerank-mlx."
 description_en = "Qwen3 reranker (cross-encoder) via vLLM (--runner pooling). Apache-2.0. Ranks passages against a query. GGUF: qwen3-rerank-gguf, Apple: qwen3-rerank-mlx."
 homepage = "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B"
 license = "Apache-2.0"

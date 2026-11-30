@@ -3,7 +3,7 @@
 ## 1. Wstęp
 
 **Service Manifest** to plik `*.toml` opisujący jeden silnik wnioskowania (engine) udostępniany
-przez TentaFlow — np. vLLM, llama.cpp, sherpa-onnx. Manifest jest **single source of truth**:
+przez TentaFlow - np. vLLM, llama.cpp, sherpa-onnx. Manifest jest **single source of truth**:
 opisuje metadane silnika i tryby uruchamiania (Docker, native, external), a wszystkie warstwy
 (GUI, build pipeline, runtime) konsumują jego treść.
 
@@ -33,7 +33,7 @@ tentaflow-containers/
 ### Auto-discovery kategorii
 
 Dodanie pliku `*.toml` do `<category>/_services/` automatycznie sprawia, że kategoria pojawi się
-w GUI. **Pusta kategoria (brak plików `*.toml`) jest ukryta** — np. jeśli nikt nie doda
+w GUI. **Pusta kategoria (brak plików `*.toml`) jest ukryta** - np. jeśli nikt nie doda
 manifestu do `vision/_services/`, sekcja "Vision" nie pojawi się w wizardzie.
 
 ---
@@ -41,7 +41,7 @@ manifestu do `vision/_services/`, sekcja "Vision" nie pojawi się w wizardzie.
 ## 2. Anatomia pliku TOML
 
 ```toml
-# Sekcja [engine] — metadata silnika.
+# Sekcja [engine] - metadata silnika.
 [engine]
 id = "vllm"                                # REQUIRED: kebab-case [a-z0-9][a-z0-9_-]{0,63}
 category = "llm"                           # REQUIRED: enum (patrz tabela)
@@ -62,7 +62,7 @@ version = "0.6.3"                          # REQUIRED: wersja referencyjna
                                            # gdy agent potrzebuje modelu lub LLM
                                            # nie pobiera (embedded weights).
 
-# Sekcja [deploy.docker] — opcjonalna; jeśli obecna, w wizardzie pojawi się
+# Sekcja [deploy.docker] - opcjonalna; jeśli obecna, w wizardzie pojawi się
 # przycisk "Docker".
 [deploy.docker]
 context_path = "llm/docker/vllm"           # REQUIRED: ścieżka pod tentaflow-containers/
@@ -71,7 +71,7 @@ transport = "sidecar-quic"                 # REQUIRED: sidecar-quic | direct-htt
 download_image = "ghcr.io/.../vllm:latest" # OPTIONAL (Pro feature)
 download_size_mb = 8500                    # OPTIONAL
 
-# Sekcja [deploy.native] — opcjonalna; w wizardzie przycisk "Native".
+# Sekcja [deploy.native] - opcjonalna; w wizardzie przycisk "Native".
 # `runtime` decyduje o sposobie uruchomienia natywnego silnika.
 [deploy.native]
 platforms = ["linux", "macos", "windows"]  # REQUIRED
@@ -80,14 +80,14 @@ feature_flag = "inference-llamacpp"        # opcjonalne gdy runtime = embedded (
 # binary_path = "tts/native/sherpa-onnx"   # gdy runtime = binary | managed-cli
 # bundle_path = "llm/python/vllm"          # gdy runtime = python-bundle
 
-# Sekcja [deploy.external] — opcjonalna; w wizardzie przycisk "External".
+# Sekcja [deploy.external] - opcjonalna; w wizardzie przycisk "External".
 [deploy.external]
 platforms = ["linux", "macos", "windows"]
 detection_binary = "ollama"                # REQUIRED: nazwa binarki w PATH
 detection_endpoint = "http://localhost:11434"   # REQUIRED: URL do health check
 detection_health_path = "/api/tags"        # OPTIONAL, default "/"
 
-# Sekcja [[model_preset]] — 0 lub więcej rekomendowanych modeli.
+# Sekcja [[model_preset]] - 0 lub więcej rekomendowanych modeli.
 [[model_preset]]
 id = "qwen3.5-0.8b"                        # REQUIRED
 display_name = "Qwen 3.5 0.8B"             # REQUIRED
@@ -152,21 +152,21 @@ Manifest **musi mieć przynajmniej jedną** sekcję deploy: `[deploy.docker]`, `
 
 Dokładnie jedno z pól `context_path` albo `compose_path` musi być ustawione.
 
-#### `transport` — wybór ścieżki runtime
+#### `transport` - wybór ścieżki runtime
 
 Każdy `[deploy.docker]` musi zadeklarować, jak TentaFlow dociera do uruchomionego kontenera.
 Pole jest **wymagane** od Fazy 6 (build.rs odrzuca manifest bez niego).
 
-- **`sidecar-quic`** — TentaFlow odpala obok kontenera Rust-owy QUIC sidecar, który
+- **`sidecar-quic`** - TentaFlow odpala obok kontenera Rust-owy QUIC sidecar, który
   opakowuje HTTP API silnika w QUIC. Domyślny wybór dla silników mesh-routowanych
   (LLM-y typu `vllm` / `sglang` / `llama-cpp`, STT, TTS, embeddings). Mesh peer rozmawia
   z TentaFlow przez QUIC, TentaFlow → sidecar → kontener po HTTP.
-- **`direct-http`** — TentaFlow rozmawia HTTP-em bezpośrednio z portem zmapowanym do hosta,
+- **`direct-http`** - TentaFlow rozmawia HTTP-em bezpośrednio z portem zmapowanym do hosta,
   bez sidecara. Stosowane dla silników z własnym dashboard UI (np. `comfyui`), zewnętrznych
   daemonów we własnym formacie (np. `ollama`), webhook-botów (`teams-bot`) i stosów
   infra (`iroh-relay`).
 
-Wybór `transport` to decyzja architektoniczna na poziomie manifestu — runtime nie zmienia
+Wybór `transport` to decyzja architektoniczna na poziomie manifestu - runtime nie zmienia
 ścieżki dynamicznie. Migracja w drugą stronę = bump wersji silnika.
 
 ### 4.2. `[deploy.native]`
@@ -181,11 +181,11 @@ Wybór `transport` to decyzja architektoniczna na poziomie manifestu — runtime
 
 #### Co znaczy `runtime`
 
-- **`embedded`** — silnik wkompilowany bezpośrednio w binarkę `tentaflow` (np. `llama.cpp`,
+- **`embedded`** - silnik wkompilowany bezpośrednio w binarkę `tentaflow` (np. `llama.cpp`,
   `MLX`). Włączany Cargo featurem (`feature_flag`). Niewidoczny dla usera jako osobna binarka.
-- **`binary`** — natywna binarka kompilowana skryptem `binary_path/build.sh`, instalowana
+- **`binary`** - natywna binarka kompilowana skryptem `binary_path/build.sh`, instalowana
   jako sidecar (np. `sherpa-onnx`, `stable-diffusion-cpp`).
-- **`python-bundle`** — bundle Pythona (venv + `server.py`) zarządzany przez TentaFlow
+- **`python-bundle`** - bundle Pythona (venv + `server.py`) zarządzany przez TentaFlow
   (np. `vllm`, `xtts`).
 
 ### 4.3. `[deploy.external]`
@@ -224,8 +224,8 @@ z komunikatem wskazującym plik, sekcję i pole.
 |---|--------|
 | 1 | `engine.id` musi pasować do regex `^[a-z0-9][a-z0-9_-]{0,63}$` (chroni przed path-traversal/RCE). |
 | 2 | Manifest MUSI mieć przynajmniej jedną sekcję deploy (`[deploy.docker]`, `[deploy.native]` lub `[deploy.external]`). |
-| 3 | `deploy.native.runtime` musi być spójny z polami: `embedded` MOŻE mieć `feature_flag` (gating przez Cargo feature) ale nie musi (gdy gating jest przez `target_os` lub stałą zależność typu `tract-onnx`) — NIE MOŻE mieć `binary_path` ani `bundle_path`; `binary` ⇒ `binary_path` (i brak `feature_flag`/`bundle_path`); `python-bundle` ⇒ `bundle_path` (i brak `feature_flag`/`binary_path`). Tylko jedno z trzech pól. |
-| 4 | Ścieżki muszą istnieć na dysku — `deploy.docker.context_path`, `deploy.native.binary_path`, `deploy.native.bundle_path` (sprawdzane build-time, runtime nie ma dostępu do FS). |
+| 3 | `deploy.native.runtime` musi być spójny z polami: `embedded` MOŻE mieć `feature_flag` (gating przez Cargo feature) ale nie musi (gdy gating jest przez `target_os` lub stałą zależność typu `tract-onnx`) - NIE MOŻE mieć `binary_path` ani `bundle_path`; `binary` ⇒ `binary_path` (i brak `feature_flag`/`bundle_path`); `python-bundle` ⇒ `bundle_path` (i brak `feature_flag`/`binary_path`). Tylko jedno z trzech pól. |
+| 4 | Ścieżki muszą istnieć na dysku - `deploy.docker.context_path`, `deploy.native.binary_path`, `deploy.native.bundle_path` (sprawdzane build-time, runtime nie ma dostępu do FS). |
 | 5 | Każda sekcja `[deploy.docker]` MUSI deklarować `transport` z wartością `"sidecar-quic"` albo `"direct-http"`. Brak pola = błąd kompilacji z linkiem do manifestu i wskazówką jak go uzupełnić. |
 
 Dodatkowo build.rs egzekwuje **globalną unikalność `engine.id`** w obrębie całego repo.
@@ -234,17 +234,17 @@ Dodatkowo build.rs egzekwuje **globalną unikalność `engine.id`** w obrębie c
 
 ## 7. Jak dodać nowy silnik
 
-1. **Wybierz kategorię** — np. nowy silnik STT trafia do `tentaflow-containers/stt/`.
+1. **Wybierz kategorię** - np. nowy silnik STT trafia do `tentaflow-containers/stt/`.
 2. **Utwórz katalogi buildu** w zależności od planowanych trybów:
    - Docker: `<kategoria>/docker/<id>/Dockerfile`
    - Native binary: `<kategoria>/native/<id>/build.sh`
    - Python bundle: `<kategoria>/python/<id>/{bundle.toml, server.py}`
-   - Embedded: tylko Cargo feature w `tentaflow-core/Cargo.toml` — żadnego katalogu pod `tentaflow-containers/`.
-3. **Stwórz manifest** — `<kategoria>/_services/<id>.toml` zgodny z tym schema.
+   - Embedded: tylko Cargo feature w `tentaflow-core/Cargo.toml` - żadnego katalogu pod `tentaflow-containers/`.
+3. **Stwórz manifest** - `<kategoria>/_services/<id>.toml` zgodny z tym schema.
 4. **Uruchom `cargo build`** w `tentaflow-core/`. Build.rs sprawdzi 4 reguły i odmówi
    kompilacji przy błędzie. Po sukcesie w outpucie pojawi się
    `Manifest serwisow: zaladowano N silnikow z N plikow TOML`.
-5. **Sprawdź w GUI** — w katalogu usług powinien pojawić się nowy kafelek (kategoria
+5. **Sprawdź w GUI** - w katalogu usług powinien pojawić się nowy kafelek (kategoria
    automatycznie odsłonięta, jeśli była wcześniej pusta).
 
 ### Konwencje nazewnicze

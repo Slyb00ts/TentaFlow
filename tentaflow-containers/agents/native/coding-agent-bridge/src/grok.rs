@@ -1,4 +1,4 @@
-// ============ File: grok.rs — Grok Build ACP sessions over the supervised JSON-RPC transport. ============
+// ============ File: grok.rs - Grok Build ACP sessions over the supervised JSON-RPC transport. ============
 
 use crate::{
     process, push_event,

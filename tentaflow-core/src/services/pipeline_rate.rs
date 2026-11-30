@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/pipeline_rate.rs — per-stage throughput of live sensor paths.
+// File: services/pipeline_rate.rs - per-stage throughput of live sensor paths.
 // Purpose: when a robot's LiDAR shows 3 fps instead of 7, the only useful
 // question is WHERE the frames go missing: at the radio, in the addon tick, on
 // publish, or on the way to the browser. Each stage notes its events here and

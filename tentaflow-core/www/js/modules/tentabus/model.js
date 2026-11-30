@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/model.js — what the header, the main tabs and Przegląd show, derived from the wire answers =====
+// ===== File: modules/tentabus/model.js - what the header, the main tabs and Przegląd show, derived from the wire answers =====
 //
 // Pure functions: every number the shell and the overview print comes from
 // here, so the counters of the header card, the tab strip and the KPI tiles
@@ -46,7 +46,7 @@ export function instanceNodes(nodes, topicList) {
 
 /**
  * The counters shared by the header badges and the tab strip. A figure whose
- * source has not answered yet is `null` — the caller leaves it out rather
+ * source has not answered yet is `null` - the caller leaves it out rather
  * than printing a zero it does not know.
  */
 export function shellCounts({ stats, topicList, subjects, nodes }) {

@@ -9,12 +9,12 @@ Artefakt kernela jest inny w każdej rodzinie:
 
 | rodzina | artefakt | przenośność |
 |---|---|---|
-| NVIDIA | PTX (tekst) | **w górę** — sterownik kompiluje JIT, zestaw `sm_89` działa na `sm_121` |
-| AMD | HSACO (code object) | **żadna** — obraz jest związany z konkretnym ISA |
+| NVIDIA | PTX (tekst) | **w górę** - sterownik kompiluje JIT, zestaw `sm_89` działa na `sm_121` |
+| AMD | HSACO (code object) | **żadna** - obraz jest związany z konkretnym ISA |
 
 Stąd asymetria w `select_embedded_set` (`crates/forge-kernels/src/registry.rs`):
 NVIDIA dostaje najwyższy zestaw nie nowszy od karty, AMD wyłącznie dokładne
-dopasowanie. Cubiny (SASS) są wyjątkiem po stronie NVIDII — wymagają dokładnie
+dopasowanie. Cubiny (SASS) są wyjątkiem po stronie NVIDII - wymagają dokładnie
 `sm_89`, bo nie niosą przenośnego PTX.
 
 ## 1. Zbuduj katalog kerneli na tej karcie
@@ -51,7 +51,7 @@ rzecz: czy ten kernel MA działać na tej karcie.
 - **Ma działać, a nie działa** → to usterka portu, nie zasięg. Na czas bring-upu
   `FORGE_KERNEL_BUILD_PARTIAL=1` zapisuje takie kernele do
   `build/<arch>/unsupported.txt` i publikuje niepełny zestaw. Ta lista jest
-  BACKLOGIEM, nie stanem docelowym — port jest domknięty, gdy build przechodzi
+  BACKLOGIEM, nie stanem docelowym - port jest domknięty, gdy build przechodzi
   BEZ tej flagi.
 
 Nie zgaduj zasięgu z tego, że coś się nie kompiluje. To dwie różne rzeczy i
@@ -104,7 +104,7 @@ EmbeddedSet {
 },
 ```
 
-plus `const EMBEDDED_MANIFEST_GFX1201` obok pozostałych. To wszystko — reszta
+plus `const EMBEDDED_MANIFEST_GFX1201` obok pozostałych. To wszystko - reszta
 wyboru jest tabelaryczna.
 
 Dla NVIDII nowszej od `sm_89` **nie trzeba nic robić**: PTX dociera tam sam.
@@ -131,7 +131,7 @@ któregoś z zestawów zapala się od razu.
 
 ## 5. Czego NIE zakładać o nowej karcie
 
-Zmierzone na RX 7900 XT (RDNA3), gdy dokładaliśmy ją obok RX 6900 XT (RDNA2) —
+Zmierzone na RX 7900 XT (RDNA3), gdy dokładaliśmy ją obok RX 6900 XT (RDNA2) -
 oba punkty kosztowały pół dnia i żadnego nie dałoby się przewidzieć z papieru:
 
 - **Nowsza karta bywa WOLNIEJSZA w instrukcji, na której stoi silnik.** int8
@@ -141,7 +141,7 @@ oba punkty kosztowały pół dnia i żadnego nie dałoby się przewidzieć z pap
 - **Instrukcja może się złożyć i policzyć co innego.** Asembler przyjmuje
   `v_dot4_i32_i8` na gfx11 i wykonuje ją jako wariant BEZ ZNAKU: iloczyn
   `(-1,-2,-3,-4)·(4,3,2,1)` dawał 2540 zamiast −20, bez jednego ostrzeżenia.
-  Każdy mikrobenchmark instrukcji MUSI mieć przypadek z wartościami ujemnymi —
+  Każdy mikrobenchmark instrukcji MUSI mieć przypadek z wartościami ujemnymi -
   pomiar samej przepustowości przechodził przy zepsutej instrukcji.
 
 Dobra bramka na taki rozjazd: ten sam prompt na dwóch kartach musi dać

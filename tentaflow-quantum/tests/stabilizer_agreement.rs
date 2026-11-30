@@ -1,4 +1,4 @@
-// ===== File: tests/stabilizer_agreement.rs — the tableau must reproduce the state vector =====
+// ===== File: tests/stabilizer_agreement.rs - the tableau must reproduce the state vector =====
 
 mod common;
 

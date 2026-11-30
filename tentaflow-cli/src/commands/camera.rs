@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentaflow-cli/src/commands/camera.rs — Camera-related CLI subcommands.
+// File: tentaflow-cli/src/commands/camera.rs - Camera-related CLI subcommands.
 // Currently exposes `rotate-key`, which atomically re-encrypts every camera
 // credentials blob under a freshly generated AES-GCM master key. The previous
 // key is archived next to the live file so an operator can recover from a
@@ -65,23 +65,23 @@ fn rotate_key(
 
     if !key_path.exists() {
         anyhow::bail!(
-            "live cameras.key not found at {} — nothing to rotate (run the host once to generate)",
+            "live cameras.key not found at {} - nothing to rotate (run the host once to generate)",
             key_path.display()
         );
     }
 
-    // Step 1 — load old key.
+    // Step 1 - load old key.
     let old_cipher = CredentialsCipher::from_key_file(&key_path)
         .map_err(|e| anyhow::anyhow!("load current key: {e}"))?;
 
-    // Step 2 — generate new 32-byte key. We do NOT write it to the live
+    // Step 2 - generate new 32-byte key. We do NOT write it to the live
     // path yet; that happens atomically once the DB transaction commits.
     let mut new_key = [0u8; 32];
     use rand::Rng;
     rand::rng().fill_bytes(&mut new_key);
     let new_cipher = CredentialsCipher::from_raw_key(new_key);
 
-    // Step 3 — write the new key bytes to `*.key.staging`. While the file
+    // Step 3 - write the new key bytes to `*.key.staging`. While the file
     // sits at `.staging` the DB transaction has NOT committed yet; startup
     // recovery treats `.staging` as garbage and deletes it. The rename in
     // step 6 to `.key.new` is the durable commit marker proving "every DB
@@ -93,7 +93,7 @@ fn rotate_key(
     fsync_parent_dir(&staging_path)
         .map_err(|e| anyhow::anyhow!("fsync parent dir after .staging: {e}"))?;
 
-    // Step 4 — open DB and walk every row carrying an encrypted blob.
+    // Step 4 - open DB and walk every row carrying an encrypted blob.
     let pool = tentaflow_core::db::init(&db_path)
         .map_err(|e| {
             let _ = std::fs::remove_file(&staging_path);
@@ -117,7 +117,7 @@ fn rotate_key(
         re_encrypted.push((*id, new_blob));
     }
 
-    // Step 5 — commit DB transaction. From this point on every DB blob is
+    // Step 5 - commit DB transaction. From this point on every DB blob is
     // encrypted under `new_key`. A crash between here and step 6 still
     // leaves `.staging` on disk; recovery would discard it AND the DB would
     // be undecryptable. Step 6 closes that gap.
@@ -125,14 +125,14 @@ fn rotate_key(
         0
     } else {
         replace_camera_credentials_blobs(&pool, &re_encrypted).map_err(|e| {
-            // DB never committed — discard the staging key bytes so the
+            // DB never committed - discard the staging key bytes so the
             // next process start does not see a misleading commit marker.
             let _ = std::fs::remove_file(&staging_path);
             anyhow::anyhow!("bulk update: {e}")
         })?
     };
 
-    // Step 6 — atomically promote `.staging → .new`. The presence of `.new`
+    // Step 6 - atomically promote `.staging → .new`. The presence of `.new`
     // is the durable commit marker: it implies "DB is on this key". fsync
     // the parent dir so a crash immediately after this still preserves the
     // rename across reboot.
@@ -141,7 +141,7 @@ fn rotate_key(
     fsync_parent_dir(&new_path)
         .map_err(|e| anyhow::anyhow!("fsync parent dir after .new: {e}"))?;
 
-    // Step 7 — archive the old key (best-effort; DB is already migrated).
+    // Step 7 - archive the old key (best-effort; DB is already migrated).
     let archive_path = archive_path_for(&key_path);
     if let Err(e) = std::fs::copy(&key_path, &archive_path) {
         eprintln!(
@@ -150,7 +150,7 @@ fn rotate_key(
         );
     }
 
-    // Step 8 — atomically swap `.new` into the live path. A crash here is
+    // Step 8 - atomically swap `.new` into the live path. A crash here is
     // recovered on next start: `load_or_generate_at` sees `.new` next to a
     // (stale) live file and promotes it.
     std::fs::rename(&new_path, &key_path)

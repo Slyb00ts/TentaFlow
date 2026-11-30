@@ -41,7 +41,7 @@ function decode({ id, streamKey, bytes }) {
     return;
   }
   // `points` is a standalone Float32Array (the wasm decode does a bulk
-  // `Float32Array::from`, NOT a view into wasm memory) — its buffer is transferable.
+  // `Float32Array::from`, NOT a view into wasm memory) - its buffer is transferable.
   const points = f.points instanceof Float32Array ? f.points : null;
   self.postMessage(
     {

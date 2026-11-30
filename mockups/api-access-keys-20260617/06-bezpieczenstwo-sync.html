@@ -8,7 +8,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Dostęp i klucze API — Bezpieczeństwo i sync</title>
+<title>Dostęp i klucze API - Bezpieczeństwo i sync</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -92,7 +92,7 @@
           </div>
           <div class="pick-row">
             <div class="r-ico" style="color:var(--danger)"><svg class="icon"><use href="#i-x"/></svg></div>
-            <div class="r-info"><div class="r-name">3 · Brak / zły klucz = bezwzględne 401 <span class="status-pill accent" style="margin-left:6px">NOWE</span></div><div class="r-meta">Nigdy nie przepuszczamy anonima — usuwamy lukę „klucz bez ownera = anonim”</div></div>
+            <div class="r-info"><div class="r-name">3 · Brak / zły klucz = bezwzględne 401 <span class="status-pill accent" style="margin-left:6px">NOWE</span></div><div class="r-meta">Nigdy nie przepuszczamy anonima - usuwamy lukę „klucz bez ownera = anonim”</div></div>
           </div>
           <div class="pick-row">
             <div class="r-ico"><svg class="icon"><use href="#i-user"/></svg></div>
@@ -100,7 +100,7 @@
           </div>
           <div class="pick-row">
             <div class="r-ico"><svg class="icon"><use href="#i-shield"/></svg></div>
-            <div class="r-info"><div class="r-name">5 · Sprawdzenie per-żądanie (default-DENY)</div><div class="r-meta"><span class="mono">resource_permissions ∩ scope_klucza</span> — brak jawnego allow = <strong>403</strong></div></div>
+            <div class="r-info"><div class="r-name">5 · Sprawdzenie per-żądanie (default-DENY)</div><div class="r-meta"><span class="mono">resource_permissions ∩ scope_klucza</span> - brak jawnego allow = <strong>403</strong></div></div>
           </div>
           <div class="pick-row">
             <div class="r-ico"><svg class="icon"><use href="#i-audit"/></svg></div>
@@ -112,7 +112,7 @@
           <h3><svg class="icon icon-sm"><use href="#i-x"/></svg>Co blokujemy <span class="muted">· nie da się obejść bokiem</span></h3>
           <div class="alert danger">
             <svg class="icon"><use href="#i-x"/></svg>
-            <div><strong>Brak admin-bypass dla kluczy ogólnych.</strong> Klucz ogólny działa wyłącznie na swoją jawną allowlistę — uprawnienia admina właściciela go nie podbijają.</div>
+            <div><strong>Brak admin-bypass dla kluczy ogólnych.</strong> Klucz ogólny działa wyłącznie na swoją jawną allowlistę - uprawnienia admina właściciela go nie podbijają.</div>
           </div>
           <div class="alert info">
             <svg class="icon"><use href="#i-info"/></svg>
@@ -120,11 +120,11 @@
           </div>
           <div class="alert warn">
             <svg class="icon"><use href="#i-shield"/></svg>
-            <div><strong>Flow i alias też ACL-owane</strong> <span class="status-pill accent" style="margin-left:4px">NOWE</span> — dziś bywały default-allow; teraz domknięte. Alias respektuje też ACL targetu i fallbacku.</div>
+            <div><strong>Flow i alias też ACL-owane</strong> <span class="status-pill accent" style="margin-left:4px">NOWE</span> - dziś bywały default-allow; teraz domknięte. Alias respektuje też ACL targetu i fallbacku.</div>
           </div>
           <div class="alert info">
             <svg class="icon"><use href="#i-clock"/></svg>
-            <div><strong>Rate-limit per klucz</strong> (429 + <span class="mono">Retry-After</span>) oraz <strong>rewokacja natychmiastowa</strong> — zrewokowany klucz to 401 na każdym węźle od razu po sync.</div>
+            <div><strong>Rate-limit per klucz</strong> (429 + <span class="mono">Retry-After</span>) oraz <strong>rewokacja natychmiastowa</strong> - zrewokowany klucz to 401 na każdym węźle od razu po sync.</div>
           </div>
         </div>
 
@@ -163,7 +163,7 @@
 
         <div class="alert success">
           <svg class="icon"><use href="#i-check"/></svg>
-          <div>Uderzysz w /v1 na <strong>dowolnym węźle</strong> — ten sam klucz, ten sam wynik. Egzekwowanie default-DENY i scope jest identyczne na A, B i C.</div>
+          <div>Uderzysz w /v1 na <strong>dowolnym węźle</strong> - ten sam klucz, ten sam wynik. Egzekwowanie default-DENY i scope jest identyczne na A, B i C.</div>
         </div>
       </main>
     </div>

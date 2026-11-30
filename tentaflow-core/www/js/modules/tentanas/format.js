@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/format.js — labels, numbers and timestamps shared by the TentaNas screen shell and its pools/datasets/snapshots/tasks modules =====
+// ===== File: modules/tentanas/format.js - labels, numbers and timestamps shared by the TentaNas screen shell and its pools/datasets/snapshots/tasks modules =====
 //
 // Everything the sub-modules render goes through the same formatters so a
 // capacity, a timestamp or a health chip looks identical on the fleet grid,
@@ -16,14 +16,14 @@ export const T = (k, p) => I18n.t('tentanas.' + k, p);
 // `unarmed`. Every comparison tested only the latter, so a freshly installed
 // node read as a WORKING channel: no password was ever asked for, the header
 // badge said ok, and `elevation.short_unset` rendered as a raw key. One
-// spelling from here on — the i18n keys keep theirs.
+// spelling from here on - the i18n keys keep theirs.
 export const channelMode = (mode) => (!mode || mode === 'unset' ? 'unarmed' : mode);
 
-// The channel a node REALLY has right now, from its mode and — for mode B —
+// The channel a node REALLY has right now, from its mode and - for mode B -
 // until when its password is held (`NasNodeInfo::armed_until`,
 // `NasElevation::armed_until`). The mode alone called every mode-B node a
 // working channel, so a node whose password had expired read green and its
-// "Uzbrój…" was never offered (n16: "tryb B — nieuzbrojony"). A missing or
+// "Uzbrój…" was never offered (n16: "tryb B - nieuzbrojony"). A missing or
 // past instant is "not armed"; an older node that does not send the field
 // therefore reads as not armed, which asks for a password rather than
 // promising one is held. Answers 'helper' | 'interactive' |
@@ -62,7 +62,7 @@ export const sprite = (id) => `<svg class="icon"><use href="#i-${id}"/></svg>`;
 //
 // The owner's rule: the screen names a user by display name, a node by
 // hostname and a disk by its kernel name, and a machine id (UUID, 64-hex node
-// id, `wwn-…`) is never visible text — a tooltip at most. Every surface that
+// id, `wwn-…`) is never visible text - a tooltip at most. Every surface that
 // names a node or a job's author goes through these, so the fallback reads
 // the same wherever the name is missing.
 
@@ -72,7 +72,7 @@ export const sprite = (id) => `<svg class="icon"><use href="#i-${id}"/></svg>`;
 // that as the name. The id stays available as `node.nodeId` for a tooltip.
 export const nodeLabel = (node) => String(node?.nodeName || '').trim() || T('node.unnamed');
 
-// The node view's header subline is `nodeT` from node-phrase.js — see that
+// The node view's header subline is `nodeT` from node-phrase.js - see that
 // file for why a nameless node needs a whole sentence instead of the
 // template with `nodeLabel`'s fallback dropped in.
 
@@ -83,7 +83,7 @@ const SYSTEM_AUTHORS = new Set(['startup', 'scheduler']);
 
 // Who started a job, as `{ label }`. The node resolves a user id to the
 // account's display name (`dispatch::tentanas::display_names`) and passes an
-// id with no account behind it through unchanged — a deleted account, or one
+// id with no account behind it through unchanged - a deleted account, or one
 // that exists only on the node that forwarded the request. That UUID is not a
 // name: the label says the account is unknown here, and the id is not shown
 // at all, not even as a tooltip (owner's rule: no ids anywhere in the GUI).
@@ -93,7 +93,7 @@ export function jobAuthor(startedBy) {
   const by = String(startedBy || '').trim();
   if (SYSTEM_AUTHORS.has(by)) return { label: T('jobs.by_' + by) };
   if (isOpaqueId(by)) return { label: T('jobs.by_unknown_account') };
-  return { label: by || '—' };
+  return { label: by || '-' };
 }
 
 export const POLL_DISKS_MS = 5000;
@@ -118,13 +118,13 @@ export function parseServerTs(s) {
 
 export function fmtDate(s) {
   const d = parseServerTs(s);
-  if (!d) return '—';
+  if (!d) return '-';
   return d.toLocaleString(I18n.getLanguage(), { dateStyle: 'short', timeStyle: 'short' });
 }
 
 export function fmtAgo(s) {
   const d = parseServerTs(s);
-  if (!d) return '—';
+  if (!d) return '-';
   const secs = Math.max(0, Math.round((Date.now() - d.getTime()) / 1000));
   if (secs < 60) return T('ago_seconds', { n: secs });
   if (secs < 3600) return T('ago_minutes', { n: Math.round(secs / 60) });
@@ -136,7 +136,7 @@ export function fmtAgo(s) {
 // timestamps read as a plain date so a stale scheduler is visible.
 export function fmtIn(s) {
   const d = parseServerTs(s);
-  if (!d) return '—';
+  if (!d) return '-';
   const secs = Math.round((d.getTime() - Date.now()) / 1000);
   if (secs < 0) return fmtDate(s);
   if (secs < 60) return T('in_seconds', { n: secs });
@@ -183,23 +183,23 @@ export function fmtBytes(n) {
 }
 
 export function fmtOptionalBytes(n) {
-  return n == null || !Number.isFinite(Number(n)) || Number(n) < 0 ? '—' : fmtBytes(n);
+  return n == null || !Number.isFinite(Number(n)) || Number(n) < 0 ? '-' : fmtBytes(n);
 }
 
 // THE one rule for a job's Cancel button, used by every job renderer (the
 // shared running-job row in tasks.js, which n02 and n15 both draw).
 //
-// Cancel is offered only where cancelling really stops the work — an
+// Cancel is offered only where cancelling really stops the work - an
 // ALLOWLIST, so a new job kind starts without a button instead of with one
 // that lies. Cancelling a job drops its future (`jobs.rs`); what that leaves
 // running decides:
-// - `pool_scrub` — a guard issues `zpool scrub -s` on drop (`pools.rs`
+// - `pool_scrub` - a guard issues `zpool scrub -s` on drop (`pools.rs`
 //   StopScrubOnCancel): the scrub really stops.
 // - every `elastic_*` run carries an intent and the server refuses to cancel
 //   it at all, so the click could only ever error (A2).
-// - `smart_test` — the drive keeps testing; there is no abort command, and
+// - `smart_test` - the drive keeps testing; there is no abort command, and
 //   the job would read "cancelled" while the test runs on (A3).
-// - `disk_wipe` — the helper is already erasing; the server refuses it.
+// - `disk_wipe` - the helper is already erasing; the server refuses it.
 // - every other privileged job (TRIM, pool create/replace/add vdev, dataset
 //   destroy, share/target apply, config import, packages, helper
 //   provisioning) runs its command through the root helper, which the drop
@@ -218,7 +218,7 @@ export function fmtMBps(bps) {
 
 export function fmtRatio(r) {
   const v = Number(r);
-  return Number.isFinite(v) && v > 0 ? `${v.toFixed(2)}×` : '—';
+  return Number.isFinite(v) && v > 0 ? `${v.toFixed(2)}×` : '-';
 }
 
 export function pct(used, total) {
@@ -257,7 +257,7 @@ export function poolCrumbTail(nodeId, name) {
 // `healthReasons`, a replacement advice in `reasons`, a pool in
 // `healthReasons`. The sentence is composed here from i18n; the node's
 // English (`healthReason`, `advice.reason`) is never parsed and never shown
-// as text — only as a tooltip. A code this build does not know is left out
+// as text - only as a tooltip. A code this build does not know is left out
 // of the text, and when nothing is left the text is the translated grade.
 //
 // Every numeric parameter must read as a finite number, or the code counts as
@@ -349,7 +349,7 @@ export function diskReasonWord(reason) {
 
 // The short cause a problem chip carries (n03 row, n04 header, n06 member):
 // the FIRST reason, which is the one the disk is in that state for. null
-// when the first reason is not one this build can word — the chip then
+// when the first reason is not one this build can word - the chip then
 // shows the grade alone rather than skip to a lesser reason.
 export function firstDiskReasonWord(disk) {
   const first = Array.isArray(disk?.healthReasons) ? disk.healthReasons[0] : null;
@@ -369,7 +369,7 @@ export function diskReasonsText(disk) {
   return { text: words.length ? words.join('; ') : T('health.' + (disk?.health || 'unknown')), title };
 }
 
-// The chip label "Uwaga: realok. 0 → 3" — or the grade alone when the first
+// The chip label "Uwaga: realok. 0 → 3" - or the grade alone when the first
 // reason has no word here. `title` is the node's sentence, or null.
 export function diskHealthChipLabel(disk) {
   const health = healthChip(disk?.health);
@@ -391,7 +391,7 @@ export const ADVICE_KINDS = new Set(['urgent', 'advice']);
 // The advice is worded in whole phrases (`DISK_REASON_SENTENCES`), not in
 // the chip abbreviations: it is a sentence ("…: {reason}. {spare}."), and an
 // abbreviation ending in a period made it read "3 oczek. sekt.. Wymiana…".
-// `known: false` carries no text of its own — WHO the generic words are for
+// `known: false` carries no text of its own - WHO the generic words are for
 // (a pool disk, an Elastic Array disk) is the caller's to say.
 export function replacementAdviceText(advice) {
   const title = String(advice?.reason || '').trim();
@@ -433,7 +433,7 @@ const DISK_REASON_SENTENCES = new Map([
     : null)]],
 ]);
 
-// The codes the sentence dictionary words — for the test that holds it to
+// The codes the sentence dictionary words - for the test that holds it to
 // the chip dictionary, code for code.
 export const DISK_SENTENCE_CODES = [...DISK_REASON_SENTENCES.keys()];
 export const DISK_WORD_CODES = [...DISK_REASON_WORDS.keys()];
@@ -456,9 +456,9 @@ export function poolReasonsText(pool) {
 // `title` / `detail` are the tooltip only.
 //
 // The fallback is truthful rather than clever: an alert whose code this build
-// does not know — or one raised by an older node, which sends no code at
-// all — or whose parameters do not read as the code needs, is shown as a
-// translated generic alert that points at the node's own text — the tooltip
+// does not know - or one raised by an older node, which sends no code at
+// all - or whose parameters do not read as the code needs, is shown as a
+// translated generic alert that points at the node's own text - the tooltip
 // and the row's "Treść węzła" section. Nothing here parses the English.
 
 // A non-empty string parameter, or null.
@@ -511,7 +511,7 @@ function alertLines(reasons) {
 }
 
 // The other version of each conflicted file, for the row's deliberate "copy
-// path" control: `{ path, kept }` — `path` is the file's path in the array
+// path" control: `{ path, kept }` - `path` is the file's path in the array
 // (what the admin knows it by, the button's label), `kept` the node's path of
 // the other version (`kept_path`, elastic.rs `conflict_alert`). A quarantined
 // copy is named after its operation's uuid, so `kept` is never rendered: it
@@ -540,7 +540,7 @@ const CACHE_STUCK_CAUSES = new Set(['unresolved_operation', 'files_busy', 'sched
 
 // NODE FREE TEXT IS NEVER THE SENTENCE (wave-4 critic M3). A helper's journal
 // note, a failed step's error and the kernel's refusal are the node's own
-// words — Polish from the helper, English from configfs — and a French reader
+// words - Polish from the helper, English from configfs - and a French reader
 // must not get them as the detail line. The detail is a translated sentence
 // that says there is more; the raw text is returned as `raw` and goes to the
 // tooltip (and the row's touch-reachable node text), never to the line.
@@ -550,15 +550,15 @@ function unconfirmed(code) {
   return (p) => {
     const t = textParams(p, ['array', 'error']);
     // The error may be a coded refusal (a helper of 0.17.4 codes what an
-    // admin acts on): its words, then its sentence — never the raw wire.
+    // admin acts on): its words, then its sentence - never the raw wire.
     return t
       ? { title: T(`alerts.code.${code}.title`, { array: t.array }), detail: T(`alerts.code.${code}.detail`), raw: nodeTextTitle(t.error) }
       : null;
   };
 }
 
-// A target's kernel failure: the error is optional — the node leaves it out
-// when it names another organisation's target — and the detail says which.
+// A target's kernel failure: the error is optional - the node leaves it out
+// when it names another organisation's target - and the detail says which.
 function targetFailure(code) {
   return (p) => {
     const target = textParam(p, 'target');
@@ -573,8 +573,8 @@ function targetFailure(code) {
 }
 
 // A disk alert reads the way the mockups write it (n01:298, n02:315): the
-// disk's name and its FIRST reason as a sentence — "sdd: 3 nowe realokowane
-// sektory w 7 dni" — with the other reasons as the detail. The grade is the
+// disk's name and its FIRST reason as a sentence - "sdd: 3 nowe realokowane
+// sektory w 7 dni" - with the other reasons as the detail. The grade is the
 // row's severity chip, not a word in the title: "Uwaga" is the disk-health
 // vocabulary of n03/n04. With no reason this build can word, the title falls
 // back to the grade.
@@ -594,9 +594,9 @@ function diskAlertTitle(p, first) {
 }
 
 // What the node put on a disk alert beyond its grade (disks.rs
-// `HealthAlertPlace`): the ZFS pool the disk serves with its group's layout —
-// n02's sub-line "tank · RAIDZ2" — and whether the node advises replacing
-// it — n01's "— zaplanuj wymianę dysku". Neither is ever inferred here: a
+// `HealthAlertPlace`): the ZFS pool the disk serves with its group's layout -
+// n02's sub-line "tank · RAIDZ2" - and whether the node advises replacing
+// it - n01's "- zaplanuj wymianę dysku". Neither is ever inferred here: a
 // row raised by an older build, or a disk in no pool, simply has none.
 function diskAlertPlace(p) {
   const pool = textParam(p, 'pool');
@@ -620,7 +620,7 @@ const ALERT_WORDS = new Map([
   }],
   // `subject` is optional: a config import from an export the fleet has no
   // node name for arrives without one (dispatch `config_import_subject`),
-  // and is then the operation alone — never the node's id.
+  // and is then the operation alone - never the node's id.
   ['approval_pending', (p) => {
     const t = textParams(p, ['operation']);
     if (!t) return null;
@@ -768,7 +768,7 @@ const ALERT_WORDS = new Map([
     const parts = [];
     if (n.count > 0) {
       // Who can read the names: said only as far as it holds (targets.rs
-      // `node_sweep_detail`) — every organisation, some, or the log alone.
+      // `node_sweep_detail`) - every organisation, some, or the log alone.
       const who = n.alerted >= n.count ? T('alerts.code.targets_sweep_failing.who_all')
         : n.alerted > 0 ? T('alerts.code.targets_sweep_failing.who_some', { alerted: n.alerted })
           : T('alerts.code.targets_sweep_failing.who_none');
@@ -800,18 +800,18 @@ export function wordIdTokens(text) {
   return String(text ?? '').replace(ID_TOKENS, () => T('alerts.id_hidden'));
 }
 
-// The node's own sentence for the tooltip: title, then detail — and the raw
+// The node's own sentence for the tooltip: title, then detail - and the raw
 // text a composer kept off the line, when the node's detail does not already
 // carry it. The node's text names what it likes (a transfer path's operation
-// uuid, a by-id path, a node id), so every id in it is replaced — by the
-// node's name when `nameOf` knows it, else by a neutral word — before it is a
+// uuid, a by-id path, a node id), so every id in it is replaced - by the
+// node's name when `nameOf` knows it, else by a neutral word - before it is a
 // tooltip or the "Treść węzła" section (`scrubIds`, machine-id.js).
 function alertTooltip(alert, raw, nameOf) {
   const title = String(alert?.title || '').trim();
   const detail = String(alert?.detail || '').trim();
-  const base = title && detail ? `${title} — ${detail}` : title || detail;
+  const base = title && detail ? `${title} - ${detail}` : title || detail;
   const extra = String(raw || '').trim();
-  const text = !extra || base.includes(extra) ? base : base ? `${base} — ${extra}` : extra;
+  const text = !extra || base.includes(extra) ? base : base ? `${base} - ${extra}` : extra;
   return scrubIds(text, T('alerts.id_hidden'), nameOf);
 }
 
@@ -823,7 +823,7 @@ function alertTooltip(alert, raw, nameOf) {
 // false for the generic fallback (unknown code, no code, or parameters that
 // do not read). `nodeText` is true when the detail points at the node's own
 // text instead of saying it: a row must then also offer that text where a
-// `title` tooltip cannot be reached (a phone, a tablet) — see
+// `title` tooltip cannot be reached (a phone, a tablet) - see
 // `alertNodeTextHtml`.
 //
 // `nameOf(nodeId)` is the caller's fleet, for naming a node id the node's
@@ -848,7 +848,7 @@ export function alertText(alert, { nameOf } = {}) {
   return { title: T('alerts.untranslated_title'), detail: T('alerts.untranslated_detail'), place: '', advice: '', copies: [], tooltip, known: false, nodeText: Boolean(tooltip) };
 }
 
-// The codes this build words — for the test that holds the node's list to it.
+// The codes this build words - for the test that holds the node's list to it.
 export const ALERT_CODES = [...ALERT_WORDS.keys()];
 
 // zpool device/pool states: only 'online' is healthy, 'degraded' still
@@ -860,14 +860,14 @@ export function stateTone(state) {
 export function stateLabel(state) {
   const key = 'state.' + (state || 'unknown');
   const label = T(key);
-  return label === 'tentanas.' + key ? String(state || '—') : label;
+  return label === 'tentanas.' + key ? String(state || '-') : label;
 }
 
 export function stateChipHtml(state) {
   return `<tf-chip status="${stateTone(state)}" dot label="${escapeAttr(stateLabel(state))}"></tf-chip>`;
 }
 
-// The media-kind badge shown next to a disk name — n06's topology cells and
+// The media-kind badge shown next to a disk name - n06's topology cells and
 // n11's member rows both paint the same badge from the same wire spelling
 // ('hdd', 'ssd', 'nvme'), so they share one mapping instead of keeping two
 // copies in sync by hand. `[cssClass, label]`; an unknown kind renders no
@@ -879,7 +879,7 @@ export const KIND_BADGE = { hdd: ['', 'HDD'], ssd: ['', 'SSD'], nvme: ['nvme', '
 export function layoutLabel(layout) {
   const key = 'layout.' + (layout || 'unknown');
   const label = T(key);
-  return label === 'tentanas.' + key ? String(layout || '—') : label;
+  return label === 'tentanas.' + key ? String(layout || '-') : label;
 }
 
 // The NFS transport of a share or of one node's mount (§5.5a). RDMA is never
@@ -904,8 +904,8 @@ export function transportChipHtml(transport) {
 // way the node joins its sentence (" · ").
 //
 // '' when there are no reasons, or when any of them has no words in this
-// build: the caller then shows the node's own sentence as it came — truthful,
-// if not translated — rather than half a translation.
+// build: the caller then shows the node's own sentence as it came - truthful,
+// if not translated - rather than half a translation.
 export function wordReasons(reasons, words) {
   const list = Array.isArray(reasons) ? reasons : [];
   if (!list.length) return '';
@@ -922,7 +922,7 @@ export function wordReasons(reasons, words) {
 //
 // A node text can itself be a coded refusal (wave 15): a failed run's error
 // is stored as the array's state detail and as its history row's detail. It
-// then reads as the refusal's words, followed by the node's sentence — never
+// then reads as the refusal's words, followed by the node's sentence - never
 // as the raw `refusal:<code>?…` wire.
 export function nodeTextTitle(text) {
   const own = String(text || '').trim();
@@ -930,7 +930,7 @@ export function nodeTextTitle(text) {
   if (refusal) {
     const words = refusalWords(refusal);
     const sentence = refusal.text ? scrubText(refusal.text) : '';
-    if (words) return sentence ? `${words} — ${sentence}` : words;
+    if (words) return sentence ? `${words} - ${sentence}` : words;
     return sentence || scrubText(own);
   }
   return scrubIds(own, T('alerts.id_hidden'));
@@ -940,7 +940,7 @@ export function nodeTextTitle(text) {
 // `refusal:<code>` as the whole error message (`SHARE_USER_IN_USE_ELSEWHERE`
 // in tentanas/db.rs, `ApprovalError` in tentanas/approvals.rs). Worded here
 // from `refusal.<code>`; a code this build has no words for is shown as the
-// node sent it — truthful, if not pretty — rather than dropped.
+// node sent it - truthful, if not pretty - rather than dropped.
 //
 // Wave 13 (`tentanas/refusal.rs`) lets the code carry PARAMETERS and the
 // node's own English sentence:
@@ -971,7 +971,7 @@ export function errCode(e) {
 }
 
 // A long hex run is a node id (64 hex), a GUID written without dashes or a
-// digest — never words a reader needs, and the owner's rule keeps every id off
+// digest - never words a reader needs, and the owner's rule keeps every id off
 // the screen, a toast included.
 const HEX_ID = /[0-9a-f]{32,}/gi;
 
@@ -980,7 +980,7 @@ function scrubText(text, nameOf = () => '') {
   return scrubIds(wordIdTokens(String(text || '')), hidden, nameOf).replace(HEX_ID, (id) => String(nameOf(id) || '').trim() || hidden);
 }
 
-/** The coded refusal an error carries — `{ code, params, text }` — or null. */
+/** The coded refusal an error carries - `{ code, params, text }` - or null. */
 export function parseRefusal(e) {
   const message = (e && e.message) ? e.message : String(e ?? '');
   const m = REFUSAL.exec(message.trim().replace(WIRE_ERROR_PREFIX, ''));
@@ -1040,7 +1040,7 @@ function channelReasonWords(reason) {
 const REFUSAL_PARAMS = new Map([
   ['elastic_disk_in_use', (p) => ({ owner: diskOwnerWords(p.owner, p.owner_name) })],
   ['privilege_channel_unavailable', (p) => ({ why: channelReasonWords(p.reason) })],
-  ['elastic_import_incomplete', (p) => ({ reused: p.reused || '—' })],
+  ['elastic_import_incomplete', (p) => ({ reused: p.reused || '-' })],
 ]);
 
 const PLACEHOLDER = /\{([a-zA-Z0-9_]+)(?:\|[^}]*)?\}/g;
@@ -1073,12 +1073,12 @@ export function errMessage(e, nameOf = () => '') {
   if (!refusal) return scrubText(message, nameOf);
   const words = refusalWords(refusal);
   if (words) return words;
-  // No words in this build: the node's own sentence, ids scrubbed — or, with
+  // No words in this build: the node's own sentence, ids scrubbed - or, with
   // no sentence either, the message as it came.
   return scrubText(refusal.text || message, nameOf);
 }
 
-/** The node's own sentence behind a worded refusal, ids scrubbed — for a
+/** The node's own sentence behind a worded refusal, ids scrubbed - for a
  *  tooltip or a detail line only. '' when there is none, or when the
  *  sentence is already what `errMessage` shows. */
 export function errDetail(e, nameOf = () => '') {
@@ -1103,7 +1103,7 @@ export function jobKindLabel(kind, subject = '') {
   }
   const key = 'jobs.kind_' + String(kind || '');
   const label = T(key);
-  return label === 'tentanas.' + key ? String(kind || '—') : label;
+  return label === 'tentanas.' + key ? String(kind || '-') : label;
 }
 
 export function timeHm(h, m) {
@@ -1127,7 +1127,7 @@ export function fmtSchedule(s) {
 
 // The GFS "frequent" tier counts snapshots in units of the cadence
 // ("96 × 15 min", n10), so it needs the bare unit and not the "every …"
-// phrase. Calendar cadences keep their full form — they have no bare unit.
+// phrase. Calendar cadences keep their full form - they have no bare unit.
 export function fmtScheduleUnit(s) {
   const every = s && s.every;
   return SUB_DAILY.has(every) ? T('schedule.unit_' + every) : fmtSchedule(s);
@@ -1136,12 +1136,12 @@ export function fmtScheduleUnit(s) {
 // A ZFS pool leaf as a screen names it (n06 cells, device-action words, the
 // destroy dialog, the replace wizard, the Pools tab's spare shelf). A leaf
 // `zpool status` can no longer find arrives named by its GUID or by-id link
-// — an id, never text (owner's rule). So: the leaf's own kernel name; else
+// - an id, never text (owner's rule). So: the leaf's own kernel name; else
 // the kernel name the disk inventory has for it (`inv`); else the name the
 // node REMEMBERS for it (`lastKnownName`, pools.rs `last_known_leaf_name`),
 // marked as remembered; else "missing disk" with the leaf's 1-based
 // `position` in its group (0 when it has none). The id stays `d.name` for
-// every request — only the words change.
+// every request - only the words change.
 export function leafDisplayName(d, inv, position = 0) {
   if (!isDiskIdShape(d?.name)) return d.name;
   const kernelName = inv && inv.name && !isDiskIdShape(inv.name) ? inv.name : null;
@@ -1155,7 +1155,7 @@ export function leafDisplayName(d, inv, position = 0) {
  *  ("Wymień dysk {device}", "Nie wyciągaj dysku {device}"): "brak dysku
  *  (ostatnio sdk)" read "Wymień dysk brak dysku (ostatnio sdk)" there
  *  (critic wave 5, MINOR 9), so a leaf with no current name is named
- *  noun-free by its position — "nr 2 (ostatnio sdk)", "nr 2". A leaf with a
+ *  noun-free by its position - "nr 2 (ostatnio sdk)", "nr 2". A leaf with a
  *  name, or with no position to give, reads as `leafDisplayName` does. */
 export function leafEmbeddedName(d, inv, position = 0) {
   const shown = leafDisplayName(d, inv, position);

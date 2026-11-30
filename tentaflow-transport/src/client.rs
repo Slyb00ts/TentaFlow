@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tentaflow-transport/src/client.rs
-// Opis: `ServiceClient` — trzyma pojedyncze `iroh::Connection` z auto-reconnect.
+// Opis: `ServiceClient` - trzyma pojedyncze `iroh::Connection` z auto-reconnect.
 //       API: `request(ModelRequest) → ModelResponse` (unary) i `open_bi(req)`
 //       (streaming). Uzywany jednocześnie przez tentaflow-core (komunikacja z
 //       sidecarami) oraz tentaflow-client/native (komunikacja z nodem).
@@ -30,7 +30,7 @@ pub struct ServiceClientConfig {
     pub name: String,
     /// Docelowy `EndpointId` (32-bajtowy Ed25519 public key).
     pub endpoint_id: EndpointId,
-    /// ALPN — defaultowo `tentaflow-service/v1`.
+    /// ALPN - defaultowo `tentaflow-service/v1`.
     pub alpn: Vec<u8>,
     /// Timeout pojedynczego unary requestu.
     pub request_timeout: Duration,
@@ -38,9 +38,9 @@ pub struct ServiceClientConfig {
     pub auto_reconnect: bool,
     /// Interwal miedzy probami reconnect gdy polaczenia nie ma.
     pub reconnect_interval: Duration,
-    /// Jawne direct addresses (IP:port) — używane gdy peer nie jest discoverable
+    /// Jawne direct addresses (IP:port) - używane gdy peer nie jest discoverable
     /// przez LAN mDNS/DHT. Przykład: MeetingBot ephemeral kontener w bridge
-    /// network dockera — host podaje 127.0.0.1:<mapped_port>. Pusta lista =
+    /// network dockera - host podaje 127.0.0.1:<mapped_port>. Pusta lista =
     /// polegaj wyłącznie na discovery (domyślne dla zewnętrznych serwisów).
     pub direct_addrs: Vec<SocketAddr>,
 }
@@ -80,7 +80,7 @@ pub struct ServiceClient {
 
 impl ServiceClient {
     /// Binduje endpoint (albo przyjmuje istniejacy) i laczy sie z peerem.
-    /// Preferowana forma — owner endpointa tworzy go raz i re-uzywa dla wielu
+    /// Preferowana forma - owner endpointa tworzy go raz i re-uzywa dla wielu
     /// klientow, zeby oszczedzic socketow UDP.
     pub async fn connect(
         endpoint: Endpoint,
@@ -165,7 +165,7 @@ impl ServiceClient {
     }
 
     /// Otwiera bidi stream i wysyla pojedynczy `ModelRequest`. Zwraca pelny
-    /// send/recv — caller czyta kolejne ramki `ModelStreamChunk` do zamkniecia
+    /// send/recv - caller czyta kolejne ramki `ModelStreamChunk` do zamkniecia
     /// recv.
     pub async fn open_bi(
         &self,
@@ -211,7 +211,7 @@ impl ServiceClient {
         self.endpoint.close().await;
     }
 
-    /// Zatrzymuje klienta bez przejmowania ownership — uzywane przy dynamicznym
+    /// Zatrzymuje klienta bez przejmowania ownership - uzywane przy dynamicznym
     /// wyrejestrowaniu serwisu, zeby ubijac wewnetrzny keepalive/reconnect task.
     pub async fn shutdown(&self) {
         let _ = self.shutdown_tx.send(true);

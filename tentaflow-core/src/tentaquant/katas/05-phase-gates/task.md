@@ -1,5 +1,5 @@
 @@ pl
-Bramki Z, S i T tylko obracają fazę składowej |1⟩ — o π, π/2 i π/4 — i dlatego sam pomiar w bazie Z jej nie widzi.
+Bramki Z, S i T tylko obracają fazę składowej |1⟩ - o π, π/2 i π/4 - i dlatego sam pomiar w bazie Z jej nie widzi.
 
 Zbuduj bramkę S, czyli `diag(1, i)`, używając wyłącznie bramek T. Nie mierz kubitu: sprawdzana jest cała macierz unitarna (z dokładnością do fazy globalnej).
 

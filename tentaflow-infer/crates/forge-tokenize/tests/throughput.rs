@@ -1,4 +1,4 @@
-// ===== File: throughput.rs — tokenizer throughput on a real vocabulary =====
+// ===== File: throughput.rs - tokenizer throughput on a real vocabulary =====
 // Mierzy, ile tekstu na sekundę przepuszcza nasza ścieżka `encode`. Liczba jest
 // potrzebna, żeby ocenić, czy tokenizacja bywa wąskim gardłem wobec prefillu.
 use std::time::Instant;

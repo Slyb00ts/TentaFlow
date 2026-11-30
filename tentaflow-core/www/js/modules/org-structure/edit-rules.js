@@ -3,7 +3,7 @@
 // Description: The pure rules of the edit mode: what a drag or a menu may do to a
 //   position or a unit, before anything is sent. The server checks every one of
 //   these again (a cycle, a staff manager, a non-empty unit are typed refusals),
-//   so this module exists to say "no" — and why — at the moment of the drop and
+//   so this module exists to say "no" - and why - at the moment of the drop and
 //   to count who a move touches, not to be the authority. No DOM, no transport.
 // =============================================================================
 

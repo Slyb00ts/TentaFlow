@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/access_log.rs — the file access audit (plan-02 §5.10), i.e.
+// File: tentanas/access_log.rs - the file access audit (plan-02 §5.10), i.e.
 //       the "Dziennik dostępu" of the Tasks tab (n15).
 //
 //       An audited SMB share loads `vfs_full_audit`, so smbd writes ONE syslog
@@ -40,7 +40,7 @@ const READ_LIMIT: u32 = 5_000;
 
 /// How often the schedule loop collects. Once a minute would be fine for the
 /// view and wasteful for the channel, so the collector runs on its own slower
-/// cadence — an audit log is read to be reviewed, not watched live.
+/// cadence - an audit log is read to be reviewed, not watched live.
 const COLLECT_EVERY: Duration = Duration::from_secs(120);
 
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
@@ -66,7 +66,7 @@ pub fn group_ids() -> Vec<&'static str> {
 }
 
 /// The operations `groups` audit, deduplicated and in catalog order. An
-/// unknown group contributes nothing — the caller validates first.
+/// unknown group contributes nothing - the caller validates first.
 pub fn operations_of(groups: &[String]) -> Vec<&'static str> {
     OPERATION_GROUPS
         .iter()
@@ -91,7 +91,7 @@ pub fn validate(smb: &NasSmbOptions) -> Result<()> {
     }
     if smb.audit_groups.is_empty() {
         return Err(anyhow!(
-            "auditing is on but no operation group is selected — nothing would be audited"
+            "auditing is on but no operation group is selected - nothing would be audited"
         ));
     }
     if !smb.audit_success && !smb.audit_failure {
@@ -157,7 +157,7 @@ pub struct Parsed {
 ///
 /// A line looks like
 /// `2026-09-03T14:12:03+0200 helios smbd[1234]: smbd_audit: anna|10.0.0.4|projekty|openat|ok|dane.xlsx`
-/// — the timestamp of the journal, then smbd's own message: the pinned prefix
+/// - the timestamp of the journal, then smbd's own message: the pinned prefix
 /// (`SMB_AUDIT_PREFIX`: user, client, share), the operation, the result, and
 /// whatever arguments the operation logged. Anything else is skipped: the
 /// journal of smbd carries its ordinary log lines too, and those are not
@@ -304,7 +304,7 @@ pub async fn collect(
     let parsed = parse_journal(&out.stdout);
     let audited = audited_shares(db);
     // A share whose audit was switched off keeps whatever it already logged in
-    // the table, but its NEW lines are not collected — the toggle is what the
+    // the table, but its NEW lines are not collected - the toggle is what the
     // admin expects to stop the log growing.
     let keep: Vec<NasAccessEvent> = parsed
         .events
@@ -336,7 +336,7 @@ fn record_state(db: &DbPool, state: &str, detail: &str) {
 
 /// What the view shows above the table: which shares audit, which of them lose
 /// the audit on their RDMA path, how much history is kept and whether the last
-/// collection worked — for the ASKING organisation (migration 20): its own
+/// collection worked - for the ASKING organisation (migration 20): its own
 /// shares and its own line count. The collector's health is the node's one
 /// journal reader and names nobody, so it is the same for everyone.
 pub fn state_for_org(db: &DbPool, org_id: &str) -> NasAccessAuditState {
@@ -398,7 +398,7 @@ mod tests {
         }
     }
 
-    /// The generated lines are what the helper's allowlist accepts — the two
+    /// The generated lines are what the helper's allowlist accepts - the two
     /// ends of the channel agree on the vocabulary, checked here rather than
     /// discovered when a share refuses to apply.
     #[test]
@@ -502,7 +502,7 @@ mod tests {
             .any(|e| e.operation.contains("Permission")));
     }
 
-    /// The two shares the journal fixture logs, owned by `org-a` — a line is
+    /// The two shares the journal fixture logs, owned by `org-a` - a line is
     /// stamped with its share's owner when it is collected (migration 20).
     fn owned_shares(p: &DbPool) {
         for name in ["projekty", "archiwum"] {
@@ -690,8 +690,8 @@ mod tests {
         )
         .expect("share");
 
-        // Another organisation's audited share is on the node — the collector
-        // reads it (`audited_shares`) — but not in org A's state.
+        // Another organisation's audited share is on the node - the collector
+        // reads it (`audited_shares`) - but not in org A's state.
         store::upsert_share(
             &p,
             "org-b",

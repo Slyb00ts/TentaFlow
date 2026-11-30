@@ -61,7 +61,7 @@ python_cmd() {
 msvc_tool() {
   local cl
   cl="$(command -v cl.exe 2>/dev/null)" || {
-    echo "cl.exe is not on PATH — run scripts\\native-libs\\build-all.ps1, which loads the MSVC environment." >&2
+    echo "cl.exe is not on PATH - run scripts\\native-libs\\build-all.ps1, which loads the MSVC environment." >&2
     return 1
   }
   printf '%s/%s\n' "$(dirname "$cl")" "$1"
@@ -79,7 +79,7 @@ detect_platform() {
   case "$(uname -m | tr '[:upper:]' '[:lower:]')" in
     x86_64|amd64) arch="x86_64" ;;
     aarch64|arm64)
-      # Nazwa arch zalezy od OS — konsumenci (build.rs zvec/llama, setup.sh,
+      # Nazwa arch zalezy od OS - konsumenci (build.rs zvec/llama, setup.sh,
       # build-zvec.sh) oczekuja "linux-aarch64" ale "macos-arm64". Bez tego
       # rozroznienia producent pisal do native-libs/linux-arm64/, a build.rs
       # szukal w linux-aarch64/ → "missing libzvec_c_api.so" na ARM Linux.
@@ -162,7 +162,7 @@ detect_backends() {
       # not the signal: this repo is built on machines that keep /opt/cuda around
       # with no NVIDIA card in the slot.
       if [ -n "$NATIVE_NVCC" ] && ! nvidia_gpu_visible; then
-        echo "[native-libs] cuda toolkit found but no NVIDIA GPU is visible — building vulkan instead. Force it with LLAMA_CPP_BACKENDS=cuda." >&2
+        echo "[native-libs] cuda toolkit found but no NVIDIA GPU is visible - building vulkan instead. Force it with LLAMA_CPP_BACKENDS=cuda." >&2
         NATIVE_NVCC=""
       fi
       if [ -n "$NATIVE_NVCC" ]; then
@@ -195,7 +195,7 @@ detect_backends() {
 }
 
 # SHA256 pliku. macOS nie ma `sha256sum` (tam jest `shasum -a 256`), a suma
-# jest weryfikowana przy KAZDYM pobieranym prebuilcie — bez tego build na Apple
+# jest weryfikowana przy KAZDYM pobieranym prebuilcie - bez tego build na Apple
 # Silicon wywala sie na pdfium zaraz po llama.cpp.
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -203,7 +203,7 @@ sha256_of() {
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$1" | awk '{print $1}'
   else
-    echo "Brak sha256sum i shasum — nie moge zweryfikowac $1" >&2
+    echo "Brak sha256sum i shasum - nie moge zweryfikowac $1" >&2
     return 1
   fi
 }
@@ -222,7 +222,7 @@ require_cmd() {
 # Zapewnia, ze katalog istnieje i jest WLASNOSCIA biezacego usera. Jesli istnieje,
 # ale jest root-owned / niezapisywalny (np. po wczesniejszym sudo-buildzie albo
 # klonie repo jako root w /opt), odzyskuje wlasnosc przez `sudo chown`. Dzieki
-# temu kolejne user-owe mkdir/cp NIE padaja na "Permission denied" — niezaleznie
+# temu kolejne user-owe mkdir/cp NIE padaja na "Permission denied" - niezaleznie
 # od tego jak repo zostalo sklonowane (uniwersalnie). Bez tego buildy zostawialy
 # root-owned artefakty i nastepne uruchomienia jako user sie wywalaly.
 ensure_owned_dir() {
@@ -230,12 +230,12 @@ ensure_owned_dir() {
   if mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ]; then
     return 0
   fi
-  # Katalog jest root-owned / niezapisywalny. Odzyskujemy wlasnosc przez sudo —
+  # Katalog jest root-owned / niezapisywalny. Odzyskujemy wlasnosc przez sudo -
   # WIDOCZNIE (bez 2>/dev/null), zeby ewentualny prompt o haslo sie pokazal i
   # zeby blad sudo nie zostal po cichu polkniety (wczesniej dlatego "self-heal"
   # nie dzialal). Po probie weryfikujemy i failujemy GLOSNO z gotowa komenda.
   local owner; owner="$(id -un):$(id -gn)"
-  echo ">>> $dir nie jest zapisywalny (root-owned?) — odzyskuje wlasnosc dla $owner (sudo moze poprosic o haslo)..." >&2
+  echo ">>> $dir nie jest zapisywalny (root-owned?) - odzyskuje wlasnosc dla $owner (sudo moze poprosic o haslo)..." >&2
   if command -v sudo >/dev/null 2>&1; then
     sudo mkdir -p "$dir" || true
     sudo chown -R "$owner" "$dir" || true
@@ -248,7 +248,7 @@ ensure_owned_dir() {
 }
 
 # Cache buildu rozpakowuje wiele GB zrodel. Jesli laduje na tmpfs (np. /tmp w RAM)
-# albo zostalo <8 GB wolnego, ostrzegamy GLOSNO — bo brak miejsca objawia sie nie
+# albo zostalo <8 GB wolnego, ostrzegamy GLOSNO - bo brak miejsca objawia sie nie
 # jako "No space left", lecz jako urwane/wyzerowane pliki i pozniejszy "Parse error
 # ... bad character" w CMake, co jest mylace i trudne do zdiagnozowania.
 check_cache_space() {

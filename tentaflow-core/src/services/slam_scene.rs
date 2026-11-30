@@ -1,17 +1,17 @@
 // =============================================================================
 // File: services/slam_scene.rs
-// Purpose: SlamSceneManager — the server-side SHARED scene map. It folds every
+// Purpose: SlamSceneManager - the server-side SHARED scene map. It folds every
 //          robot's pre-fused, world-frame LiDAR frames (Go2 `voxel_map_compressed`,
 //          option B per UNIFIED_SLAM_ARCHITECTURE §15) into ONE persistent,
 //          deduplicated occupancy map per robot, and tracks the robot's GlobalPose
 //          from its `robot_pose` telemetry. This moves map accumulation from each
 //          browser client (ephemeral, per-tab) to the server (one source of truth,
-//          survives refresh, ready to stream to every viewer and — later — to merge
+//          survives refresh, ready to stream to every viewer and - later - to merge
 //          across robots into a single common map).
 //
 //          Sync, lock-light: `on_lidar_frame` runs at frame rate from the robot
 //          drain tick (the `lidar.publish` host-fn), so it must never block or take
-//          a global lock — state is a per-robot `parking_lot::Mutex`, never awaited.
+//          a global lock - state is a per-robot `parking_lot::Mutex`, never awaited.
 //          One `SlamService` per robot (keyed by robot_id == addon_id, same key the
 //          `LidarStreamHub` uses).
 // =============================================================================
@@ -32,7 +32,7 @@ use tentaflow_slam::{GeoAnchor, LioConfig, Pose, SealPolicy, SlamService};
 const DEFAULT_RESOLUTION_M: f32 = 0.05;
 
 /// Max poses kept in the per-robot history. At ~30–50 Hz telemetry this covers a few
-/// seconds — far longer than any camera-decode delay we look back through.
+/// seconds - far longer than any camera-decode delay we look back through.
 const POSE_HIST_MAX: usize = 256;
 
 /// Interpolate between two poses at `alpha ∈ [0,1]`: lerp the translation, normalized-
@@ -64,7 +64,7 @@ fn interpolate_pose(p0: &Pose, p1: &Pose, alpha: f64) -> Pose {
     if norm > 1e-9 {
         q = [q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm];
     } else {
-        q = q0; // degenerate (antipodal) — fall back to the start orientation
+        q = q0; // degenerate (antipodal) - fall back to the start orientation
     }
     Pose::from_parts(trans, q)
 }
@@ -79,10 +79,10 @@ struct RobotSlam {
     last_pose: Pose,
     /// Short timestamped pose history (`(recv_us, pose)`, host clock, oldest→newest).
     /// Lets a delayed sensor frame (camera decode lags the light pose telemetry) be
-    /// placed with the pose from ITS capture time instead of "latest" — without it a
+    /// placed with the pose from ITS capture time instead of "latest" - without it a
     /// rotating robot smears the depth cloud by the camera latency × angular velocity.
     pose_hist: VecDeque<(i64, Pose)>,
-    /// True once a real `robot_pose` has been adopted — until then the GlobalPose is
+    /// True once a real `robot_pose` has been adopted - until then the GlobalPose is
     /// at identity and must NOT be published as a confident fix.
     has_pose: bool,
     /// Latest GlobalPose (only set once `has_pose`).
@@ -93,7 +93,7 @@ struct RobotSlam {
     /// only when the voxel map's `revision` advances (a cell added/evicted), so a
     /// pre-fused sensor re-sending the same world cells does not churn it.
     generation: u64,
-    /// Last observed `SceneVoxelMap::revision` — drives the change-only `generation`.
+    /// Last observed `SceneVoxelMap::revision` - drives the change-only `generation`.
     last_revision: u64,
 }
 
@@ -210,7 +210,7 @@ impl SlamSceneManager {
     /// Mirror one canonical world-frame occupancy frame into the robot's shared scene
     /// map. Both real LiDAR (Go2 `voxel_map_compressed`) and synthetic camera-depth frames
     /// are PRE-FUSED sources that re-send their WHOLE current map every frame, so the scene
-    /// map is set to exactly this frame's cells (dedup per cell) — geometry the source
+    /// map is set to exactly this frame's cells (dedup per cell) - geometry the source
     /// dropped (a moved/removed object, or noisy depth that spread last frame) disappears
     /// here too, while a re-sent identical frame leaves the set unchanged so the push pump
     /// stays quiet on a static scene.
@@ -236,7 +236,7 @@ impl SlamSceneManager {
             .or_insert_with(|| Mutex::new(self.make_service(robot_id, resolution)));
         let mut slam = entry.lock();
         // If the service was seeded pose-first at the default grid and the real frame
-        // declares a different resolution, rebuild it on the sensor's true grid —
+        // declares a different resolution, rebuild it on the sensor's true grid -
         // safe because no geometry has accumulated yet (pose-first leaves the map
         // empty), so nothing is lost. The frame header is authoritative for a
         // pre-fused sensor; without this the map would dedup on the wrong grid.
@@ -286,7 +286,7 @@ impl SlamSceneManager {
         if position.iter().any(|v| !v.is_finite()) || quat_xyzw.iter().any(|v| !v.is_finite()) {
             return;
         }
-        // A zero quaternion cannot be normalized to a rotation — reject it.
+        // A zero quaternion cannot be normalized to a rotation - reject it.
         if quat_xyzw.iter().all(|&v| v == 0.0) {
             return;
         }
@@ -320,7 +320,7 @@ impl SlamSceneManager {
         }
     }
 
-    /// Pose at (host-clock) `target_us`, interpolated from the history — used to place
+    /// Pose at (host-clock) `target_us`, interpolated from the history - used to place
     /// a delayed sensor frame with the pose from its own capture time. Clamps to the
     /// ends; falls back to the latest pose when no history exists yet.
     pub fn scene_pose_at(&self, robot_id: &str, target_us: i64) -> Option<Pose> {
@@ -373,7 +373,7 @@ impl SlamSceneManager {
         slam.latest_global
     }
 
-    /// The robot's latest pose in the SCENE frame (metric, never WGS84) — the frame
+    /// The robot's latest pose in the SCENE frame (metric, never WGS84) - the frame
     /// the voxel map and `on_lidar_frame` points live in. Unlike [`Self::latest_pose`]
     /// (which reports WGS84 once geo-anchored), this is always scene-local, so the
     /// depth consumer can transform camera points into the map frame regardless of
@@ -438,7 +438,7 @@ impl SlamSceneManager {
         self.anchors.get(robot_id).map(|a| *a)
     }
 
-    /// All pinned anchors `(robot_id, anchor)` — the set the persistence layer writes.
+    /// All pinned anchors `(robot_id, anchor)` - the set the persistence layer writes.
     pub fn all_anchors(&self) -> Vec<(String, GeoAnchor)> {
         self.anchors
             .iter()
@@ -512,7 +512,7 @@ mod tests {
         assert!((snap.resolution - 0.05).abs() < 1e-6);
         // No pose adopted yet → no GlobalPose surfaced.
         assert!(snap.pose.is_none());
-        // A later frame that DROPS cells removes them — the map mirrors the latest frame,
+        // A later frame that DROPS cells removes them - the map mirrors the latest frame,
         // never an accumulation of stale geometry.
         mgr.on_lidar_frame(id, &frame(&[[2.0, 0.0, 0.0]], 0.05, 3));
         assert_eq!(
@@ -563,7 +563,7 @@ mod tests {
             "grid upgraded to sensor resolution"
         );
         // [0,0,0] and [0.04,0,0] share one cell on the 0.10 grid (both round to 0) but
-        // would be two cells on the stale 0.05 grid — so a single cell proves the upgrade.
+        // would be two cells on the stale 0.05 grid - so a single cell proves the upgrade.
         assert_eq!(mgr.cell_count(id), 1, "dedup uses the upgraded 0.10 grid");
         // The pose survived the rebuild.
         assert!(snap.pose.is_some());

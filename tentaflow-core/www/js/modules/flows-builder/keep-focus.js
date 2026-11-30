@@ -1,4 +1,4 @@
-// ============ File: flows-builder/keep-focus.js — rebuild a host and give focus back to the control that had it ============
+// ============ File: flows-builder/keep-focus.js - rebuild a host and give focus back to the control that had it ============
 
 // A control keeps focus across a redraw when it carries a `data-focus-key`; the
 // rebuilt control with the same key is found again and focused.

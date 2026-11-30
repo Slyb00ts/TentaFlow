@@ -1,7 +1,7 @@
 // =============================================================================
 // File: dispatch/legal_admin.rs
 // Purpose: Admin-side binary RPCs for RODO/GDPR legal documents (F2 P8.c):
-//          list, generate, revoke. Mirrors `dispatch::camera_admin` — single
+//          list, generate, revoke. Mirrors `dispatch::camera_admin` - single
 //          dispatch slot under `MessageBody::LegalAdminBody`, per-org rate
 //          limit on the expensive Generate path, permission gate via
 //          `legal.read` / `legal.write` from `OrgContext`. Generate hands the
@@ -33,7 +33,7 @@ use crate::services::rbac::OrgContext;
 const PERM_READ: &str = "legal.read";
 const PERM_WRITE: &str = "legal.write";
 
-/// Per-org rate limit on Generate. Burst 3, sustain 3/min — a dashboard
+/// Per-org rate limit on Generate. Burst 3, sustain 3/min - a dashboard
 /// operator clicking "Wygeneruj" four times in five seconds gets the fourth
 /// request denied with `RateLimited`, the first three go through. The window
 /// is generous enough for human operators, restrictive enough that a scripted
@@ -79,7 +79,7 @@ fn require_org<'a>(ctx: &'a HandlerContext) -> Result<&'a OrgContext, ProtocolEr
 }
 
 // =============================================================================
-// Public dispatch entry — single `LegalAdminBody` slot
+// Public dispatch entry - single `LegalAdminBody` slot
 // =============================================================================
 
 #[handler(variant = "LegalAdminBody", since = (1, 0))]
@@ -259,7 +259,7 @@ async fn legal_document_generate_v1(
     })?;
 
     // Best-effort: stash the nonce on the row for later forensics. A failure
-    // here is logged and otherwise swallowed — the document is already on
+    // here is logged and otherwise swallowed - the document is already on
     // disk and audited.
     let pool = ctx.state.db.clone();
     let doc_id_for_stash = output.doc_id.clone();

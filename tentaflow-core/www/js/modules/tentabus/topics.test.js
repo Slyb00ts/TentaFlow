@@ -3,9 +3,9 @@
 // Description: The Topiki list (T02): rows joined with the stats snapshot,
 // "Opóźnione" by the same thresholds as the overview alerts, the filter
 // counts and search, the footer totals of the rows shown, the second line
-// of each row, and the drawn states — list with row actions (the bin only
+// of each row, and the drawn states - list with row actions (the bin only
 // for an administrator, with a line saying who can delete), empty (T11) and
-// error (T12) — together with the moves the buttons ask the shell for.
+// error (T12) - together with the moves the buttons ask the shell for.
 // =============================================================================
 
 import './_test-setup.js';

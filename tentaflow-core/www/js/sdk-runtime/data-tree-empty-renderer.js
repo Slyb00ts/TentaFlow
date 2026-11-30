@@ -1,8 +1,8 @@
 // =============================================================================
 // File: sdk-runtime/data-tree-empty-renderer.js
-// Description: Renderers for Tree (0x0213) — uses the <tf-tree> web component
+// Description: Renderers for Tree (0x0213) - uses the <tf-tree> web component
 //              (nodes/expandedIds/selectedId properties, expand/collapse/select
-//              events bridged 1:1 to SDK events) — and EmptyCell (0x0214) as a
+//              events bridged 1:1 to SDK events) - and EmptyCell (0x0214) as a
 //              plain inline placeholder span. Keyboard nav and lazy_load live
 //              in <tf-tree>.
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/tables.rs.
@@ -61,7 +61,7 @@ function validateNode(node, ctx) {
 }
 
 // =============================================================================
-// Tree (0x0213) — uses <tf-tree> web component
+// Tree (0x0213) - uses <tf-tree> web component
 // =============================================================================
 
 export const TREE_TAG = 0x0213;
@@ -155,7 +155,7 @@ function renderTree(component, ctx) {
 }
 
 // =============================================================================
-// EmptyCell (0x0214) — plain inline <span> placeholder (table cell context,
+// EmptyCell (0x0214) - plain inline <span> placeholder (table cell context,
 //                       not a full empty-state panel)
 // =============================================================================
 
@@ -174,7 +174,7 @@ function renderEmptyCell(component, ctx) {
   el.classList.add(`tf-empty-cell--${variant}`);
   switch (variant) {
     case 'dash':    el.textContent = '–'; break;
-    case 'em_dash': el.textContent = '—'; break;
+    case 'em_dash': el.textContent = '-'; break;
     case 'n_a':
       el.textContent = 'N/A';
       el.setAttribute('aria-label', 'Not available');

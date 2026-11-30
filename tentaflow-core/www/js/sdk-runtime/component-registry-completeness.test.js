@@ -7,13 +7,13 @@
 //
 // The tag list is hardcoded from docs/ADDON_UI_COMPONENT_CATALOG_v1.md
 // (all 151 `### 0x....` component sections, catalog_version = 1). Tags without
-// a renderer must be listed in KNOWN_MISSING below — any other gap fails.
+// a renderer must be listed in KNOWN_MISSING below - any other gap fails.
 // =============================================================================
 
 import './_dom-test-harness.js';
 
 // component-renderer.js is imported (via bootstrap.js) before anything else
-// renderer-related, matching the production addon-app entry order — its
+// renderer-related, matching the production addon-app entry order - its
 // module body also registers SearchBox/ScrollContainer/Split directly.
 import { bootstrapSdkRuntime } from './bootstrap.js';
 import { lookupComponentRenderer } from './component-renderer.js';
@@ -234,7 +234,7 @@ if (missing.length > 0) {
 if (stale.length > 0) {
   // eslint-disable-next-line no-console
   console.log(
-    `STALE KNOWN_MISSING entries — renderer exists, remove from this list AND ` +
+    `STALE KNOWN_MISSING entries - renderer exists, remove from this list AND ` +
     `from catalog.rs RENDERER_NOT_IMPLEMENTED (${stale.length}):\n  ${stale.join('\n  ')}`
   );
 }

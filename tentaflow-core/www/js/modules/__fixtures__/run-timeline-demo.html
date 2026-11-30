@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>tf-run-timeline — fixture demo</title>
+<title>tf-run-timeline - fixture demo</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/controls.css">
@@ -52,7 +52,7 @@ tl.epoch = RUN_TIMELINE_EPOCH;
 tl.records = RUN_TIMELINE_RECORDS;
 
 const fmt = (r) => {
-  if (r.duration === null) return '—';
+  if (r.duration === null) return '-';
   if (r.duration >= 60000) return `${(r.duration / 60000).toFixed(1)} min`;
   if (r.duration >= 1000) return `${(r.duration / 1000).toFixed(2)} s`;
   return `${r.duration} ms`;

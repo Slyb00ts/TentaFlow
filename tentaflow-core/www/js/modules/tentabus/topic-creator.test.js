@@ -4,7 +4,7 @@
 // invalid, taken), content kinds from what the server reads, patterns offered
 // only when they fit the content and are not withdrawn, the copies sentence
 // from the server's own resolution, the create request (copies never sent),
-// and the window walked step by step — Dalej locked on a bad name, Wstecz,
+// and the window walked step by step - Dalej locked on a bad name, Wstecz,
 // the summary, a refused create keeping the window open, and the result.
 // =============================================================================
 
@@ -389,8 +389,8 @@ test('a kind other than JSON says a flow reads JSON only; switching back to JSON
   assert.equal(note.hidden, true);
 });
 
-// Step 3 names the node the instance will lead a new topic from: the least loaded one, or — while a node
-// is on an older version — says it will be chosen only after the update. One node says nothing.
+// Step 3 names the node the instance will lead a new topic from: the least loaded one, or - while a node
+// is on an older version - says it will be chosen only after the update. One node says nothing.
 const toSummary = (overrides) => {
   const { win } = open(overrides);
   typeName(win, 'skierowania');
@@ -401,10 +401,10 @@ const toSummary = (overrides) => {
 };
 
 test('step 3 says which node will lead the new topic', () => {
-  assert.match(toSummary({ leaderHint: { node: 'Serwer B', partitions: 17, older: false } }), /Node prowadzący dobierze instancja — node preferowany dla najmniejszej liczby partycji \(teraz Serwer B: 17 partycji\)/);
-  assert.match(toSummary({ leaderHint: { node: 'Serwer A', tied: ['Serwer A', 'Serwer B'], partitions: 4, older: false } }), /Node prowadzący dobierze instancja — jeden z nodów: Serwer A albo Serwer B \(każdy preferowany dla 4 partycji\)/);
-  assert.match(toSummary({ leaderHint: { node: 'Serwer B', partitions: 17, older: true } }), /Node prowadzący node, na którym powstaje topik — instancja dobierze go sama dopiero po aktualizacji wszystkich nodów/);
+  assert.match(toSummary({ leaderHint: { node: 'Serwer B', partitions: 17, older: false } }), /Node prowadzący dobierze instancja - node preferowany dla najmniejszej liczby partycji \(teraz Serwer B: 17 partycji\)/);
+  assert.match(toSummary({ leaderHint: { node: 'Serwer A', tied: ['Serwer A', 'Serwer B'], partitions: 4, older: false } }), /Node prowadzący dobierze instancja - jeden z nodów: Serwer A albo Serwer B \(każdy preferowany dla 4 partycji\)/);
+  assert.match(toSummary({ leaderHint: { node: 'Serwer B', partitions: 17, older: true } }), /Node prowadzący node, na którym powstaje topik - instancja dobierze go sama dopiero po aktualizacji wszystkich nodów/);
   // The first topic of an instance: the poll has not named the nodes yet, but the copies span several, so the row says how the node is chosen.
-  assert.match(toSummary({ leaderHint: null }), /Node prowadzący dobierze instancja — node preferowany dla najmniejszej liczby partycji(?! \()/);
+  assert.match(toSummary({ leaderHint: null }), /Node prowadzący dobierze instancja - node preferowany dla najmniejszej liczby partycji(?! \()/);
   assert.doesNotMatch(toSummary({ leaderHint: null, capabilities: { contentTypes: CONTENT, schemaTypes: ['json_schema'], defaultReplicationFactor: 1, nodeCount: 1 } }), /Node prowadzący/);
 });

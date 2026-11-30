@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/storage_admin.rs — Ustawienia → Magazyn danych.
+// File: services/storage_admin.rs - Ustawienia → Magazyn danych.
 // Overview kategorii (ścieżki + rozmiary + dysk), przeglądarka katalogów dla
 // pickera (drzewko + mkdir) i migracja danych:
 //   - kategorie live (models/containers/cache/blobs/recordings/addony/keys):
@@ -45,7 +45,7 @@ const MODEL_BOUND_CATEGORIES: [&str; 12] = [
     "video",
 ];
 
-/// Jedna migracja live na raz — dwie równoległe przenosiny mogłyby dotyczyć
+/// Jedna migracja live na raz - dwie równoległe przenosiny mogłyby dotyczyć
 /// zagnieżdżonych katalogów.
 static MIGRATION_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
@@ -513,12 +513,12 @@ async fn pause_dependents(
         .filter(|s| match cat {
             StorageCategory::Models => MODEL_BOUND_CATEGORIES.contains(&s.category.as_str()),
             // Cache: natywne bundle Pythona ruszają z venvów w cache, a
-            // kontenery Docker mają bind-mount vllm-cache — pauzujemy oba.
+            // kontenery Docker mają bind-mount vllm-cache - pauzujemy oba.
             StorageCategory::Cache => {
                 s.deploy_method == DeployMethod::NativePythonBundle
                     || MODEL_BOUND_CATEGORIES.contains(&s.category.as_str())
             }
-            // Containers: konteksty build — nic nie działa z tego katalogu.
+            // Containers: konteksty build - nic nie działa z tego katalogu.
             _ => false,
         })
         .collect();

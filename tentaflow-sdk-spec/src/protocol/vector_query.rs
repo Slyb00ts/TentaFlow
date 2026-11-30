@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/vector_query.rs — universal vector metadata + filter model
+// File: protocol/vector_query.rs - universal vector metadata + filter model
 // Purpose: backend-agnostic types that an addon uses to attach typed metadata to
 // vectors and to filter k-NN results. The core host translates these into the
 // native form of the selected backend (zvec / Milvus); the addon never writes
@@ -78,7 +78,7 @@ pub struct SparseVector {
 /// How a hybrid search fuses the dense and sparse result lists into one ranking.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 pub enum Fusion {
-    /// Reciprocal Rank Fusion — rank-only, no tuning. `k` is the rank constant
+    /// Reciprocal Rank Fusion - rank-only, no tuning. `k` is the rank constant
     /// (60 is the conventional default). Robust default for RAG.
     #[n(0)]
     Rrf(#[n(0)] u32),

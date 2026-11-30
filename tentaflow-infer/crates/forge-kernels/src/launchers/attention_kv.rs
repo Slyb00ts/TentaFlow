@@ -1,4 +1,4 @@
-// ===== File: attention_kv.rs — RoPE, zapisy cache'u K/V i ścieżka rot =====
+// ===== File: attention_kv.rs - RoPE, zapisy cache'u K/V i ścieżka rot =====
 use super::attention::ATTN_BLOCK;
 use super::*;
 
@@ -205,7 +205,7 @@ impl Kernels {
     }
 
     /// Rope obracające pary sąsiadujące `(2i, 2i+1)` na wycinku każdego wiersza.
-    /// `inverse` sprzęga obrót — tak rope wchodzi na wyjście uwagi.
+    /// `inverse` sprzęga obrót - tak rope wchodzi na wyjście uwagi.
     #[allow(clippy::too_many_arguments)]
     pub fn rope_interleaved_f16(
         &self,
@@ -246,7 +246,7 @@ impl Kernels {
     }
 
     /// Scatter the current token's K/V rows ([n_kv_heads, head_dim]) into the
-    /// paged cache at position seq_len[0]-1 (device-resident addressing —
+    /// paged cache at position seq_len[0]-1 (device-resident addressing -
     /// CUDA-graph-replay safe).
     #[allow(clippy::too_many_arguments)]
     pub fn kv_append_f16(
@@ -285,7 +285,7 @@ impl Kernels {
     /// RoPE on q and k, and the paged-cache k/v append in ONE launch. q/k/v
     /// are [heads, head_dim] rows addressed by byte offsets (sections of a
     /// fused qkv buffer or separate buffers). Position and page id come from
-    /// device buffers — CUDA-graph-replay safe. Bit-exact vs the separate
+    /// device buffers - CUDA-graph-replay safe. Bit-exact vs the separate
     /// rmsnorm/rope/kv_append chain (verified in test_kernels.mojo).
     #[allow(clippy::too_many_arguments)]
     pub fn qkv_post_f16(

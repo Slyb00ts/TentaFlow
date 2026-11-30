@@ -8,7 +8,7 @@
 //              deleting a package, and that both the packages (evidence table)
 //              and the recipients (settings JSON) survive a full panel reopen in
 //              a fresh, isolated context. The HSM/TSA signing controls are honest
-//              placeholders (metadata records are the real persisted part — no
+//              placeholders (metadata records are the real persisted part - no
 //              cryptographic artifact). Screenshots land in /tmp/tv/ for visual
 //              comparison to m11-evidence.html.
 // =============================================================================
@@ -96,11 +96,11 @@ async function clickButtonByText(page, text) {
   await btn.click();
 }
 
-// Opens the row kebab (⋯) menu of a given table (by 0-based index — the
+// Opens the row kebab (⋯) menu of a given table (by 0-based index - the
 // recipients table is 0, the packages table is 1) and clicks the matching item.
 async function clickRowAction(page, label, tableIndex = 1) {
   const table = page.locator('.addon-app-shell tf-table').nth(tableIndex);
-  const kebab = table.locator('tf-button[data-aria-label="Akcje wiersza"]').first();
+  const kebab = table.locator('tf-button[data-row-actions]').first();
   await expect(kebab).toBeVisible({ timeout: 10000 });
   await kebab.scrollIntoViewIfNeeded();
   await kebab.click();
@@ -155,7 +155,7 @@ async function addCameraViaWizard(page) {
     .toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Evidence — SQLite package CRUD + recipients persistence', () => {
+test.describe('TentaVision Evidence - SQLite package CRUD + recipients persistence', () => {
   test('empty states, add recipient, create package, delete, persist across reopen', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);

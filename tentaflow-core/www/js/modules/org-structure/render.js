@@ -99,7 +99,7 @@ const STACK_MAX = 274;
 
 /** The name line of a card: the holder (with "+N" for further holders) or the vacancy. */
 export function cardName(node, labels) {
-  if (node.vacant) return `— ${labels.vacancy} —`;
+  if (node.vacant) return `- ${labels.vacancy} -`;
   return node.extraHolders ? `${node.name} +${node.extraHolders}` : node.name;
 }
 
@@ -242,7 +242,7 @@ export function unitStats(unit, labels) {
 
 /**
  * Size of a unit frame: wide enough for its title and numbers (wrapped above a maximum), head row
- * on top, member tiles in a grid below — tiles as tall as their longest wrapped text needs.
+ * on top, member tiles in a grid below - tiles as tall as their longest wrapped text needs.
  */
 export function frameSize(unit, memberCount, m, labels) {
   const { s } = m;

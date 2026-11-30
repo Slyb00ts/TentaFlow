@@ -4,7 +4,7 @@
 # Opis: Liczy referencyjne aktywacje sciezki Q/KV uwagi DeepSeeka V4 na
 #       prawdziwych wagach i zrzuca je do pliku binarnego dla testu Rusta.
 #       RMSNorm, precompute_freqs_cis i apply_rotary_emb sa skopiowane
-#       DOSLOWNIE z inference/model.py — chodzi o oracle, nie o reinterpretacje.
+#       DOSLOWNIE z inference/model.py - chodzi o oracle, nie o reinterpretacje.
 # Przyklad: python tools/deepseek_v4_oracle.py /tmp/ds_layer2_qkv.bin
 #       potem: FORGE_DEEPSEEK_V4_ORACLE=/tmp/ds_layer2_qkv.bin cargo test
 #              -p forge-formats --test deepseek_v4_attention
@@ -165,7 +165,7 @@ def act_quant_inplace(x, block=64):
 
 def compressor_prefill(x, ratio, wkv_c, wgate_c, ape, norm_w, freqs_cis, head_dim, rope_dim, eps):
     """Sciezka prefill kompresora: bramkowany pooling po oknach `ratio` tokenow.
-    Dla ratio 4 okna sa Z ZAKLADKA — projekcje daja dwa razy szerszy wektor,
+    Dla ratio 4 okna sa Z ZAKLADKA - projekcje daja dwa razy szerszy wektor,
     ktorego pierwsza polowa opisuje okno przesuniete o jeden blok wstecz."""
     overlap = ratio == 4
     seqlen = x.size(1)
@@ -210,7 +210,7 @@ E2M1_VALUES = torch.tensor([0., .5, 1., 1.5, 2., 3., 4., 6.])
 
 def fp4_act_quant_inplace(x, block=32):
     """Symulacja kwantyzacji aktywacji do FP4 (E2M1) ze skala zaokraglona do
-    potegi dwojki — odpowiednik fp4_act_quant(..., inplace=True)."""
+    potegi dwojki - odpowiednik fp4_act_quant(..., inplace=True)."""
     shape = x.shape
     xg = x.reshape(-1, shape[-1] // block, block).float()
     amax = xg.abs().amax(-1, keepdim=True).clamp_min(6 * 2.0**-126)
@@ -225,7 +225,7 @@ def fp4_act_quant_inplace(x, block=32):
 
 def hadamard(x):
     """Szybka transformata Walsha-Hadamarda po ostatnim wymiarze, znormalizowana
-    przez 1/sqrt(n) — odpowiednik rotate_activation."""
+    przez 1/sqrt(n) - odpowiednik rotate_activation."""
     n = x.size(-1)
     assert n & (n - 1) == 0, n
     y = x.clone().float()
@@ -300,7 +300,7 @@ g = f"layers.{GATE_LAYER}.ffn.gate"
 gate_w = torch.from_numpy(load_matrix(f"{g}.weight").copy())
 gate_b = torch.from_numpy(load_vector(f"{g}.bias").copy()).float()
 
-# Wejscie bramki: strumien rezydualny po normie FFN — inny wzorzec niz x.
+# Wejscie bramki: strumien rezydualny po normie FFN - inny wzorzec niz x.
 gi = np.arange(SEQLEN * dim, dtype=np.int64)
 gx = ((gi * 40503 % 1999).astype(np.float32) / 999.5 - 1.0).reshape(SEQLEN, dim)
 gx_t = torch.from_numpy(gx)

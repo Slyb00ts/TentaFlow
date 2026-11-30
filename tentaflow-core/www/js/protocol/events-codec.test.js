@@ -2,7 +2,7 @@
 // File: protocol/events-codec.test.js
 // Description: The Zdarzenia screen's half of the wire, pinned at the codec.
 //       `MessageBody::EventsBody` is carried by ciborium's EXTERNALLY TAGGED
-//       encoding, which tags an enum by variant NAME — so a rename on either
+//       encoding, which tags an enum by variant NAME - so a rename on either
 //       side silently stops matching while both halves still compile. The two
 //       legs are proved here against the real wasm glue rather than a mock:
 //       a BrowseRequest is encoded and the literal names are looked for in the
@@ -23,20 +23,20 @@ import { requests } from './requests.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-// wasm_glue_bg.wasm is gitignored — tentaflow-core/build.rs produces it. Rather
+// wasm_glue_bg.wasm is gitignored - tentaflow-core/build.rs produces it. Rather
 // than fail every `npm test` on a tree that has not been built yet, the suite
 // names the missing artifact and skips; the reporter shows the reason, so a
 // skipped run is never mistaken for a passing one.
 const wasmPath = join(here, 'wasm_glue_bg.wasm');
 const skip = existsSync(wasmPath)
   ? false
-  : `${wasmPath} is absent — build tentaflow-core once to generate the glue`;
+  : `${wasmPath} is absent - build tentaflow-core once to generate the glue`;
 
 const wasm = skip ? null : await import('./wasm_glue.js');
 if (!skip) await wasm.default({ module_or_path: readFileSync(wasmPath) });
 
 // -----------------------------------------------------------------------------
-// Minimal CBOR writer — enough for the shapes serde emits for these structs.
+// Minimal CBOR writer - enough for the shapes serde emits for these structs.
 // -----------------------------------------------------------------------------
 
 function head(major, value) {
@@ -208,7 +208,7 @@ test('a RunResponse decodes with its timeline and paging seq', { skip }, () => {
 
 test("the screen's own call resolves through the codec facade", { skip }, async () => {
   // The wasm module above is already initialised, so codec.js's own init()
-  // returns it instead of fetching — the facade is exercised, not stubbed.
+  // returns it instead of fetching - the facade is exercised, not stubbed.
   const codec = await import('./codec.js');
   await codec.codecReady;
 

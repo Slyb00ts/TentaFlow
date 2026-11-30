@@ -1,14 +1,14 @@
 // =============================================================================
-// File: tests/security_fs_isolation.rs — F1a M2.W11 security suite §17.5
+// File: tests/security_fs_isolation.rs - F1a M2.W11 security suite §17.5
 // =============================================================================
 //
 // Per-addon storage isolation guarantees beyond the unit-level path-traversal
 // tests already in `addon::fs_sandbox::tests`.
 //
-// Scope (precise — earlier revisions overclaimed "storage write traversal"
+// Scope (precise - earlier revisions overclaimed "storage write traversal"
 // coverage that the host ABI does not actually expose):
 //   1. Two addons get distinct on-disk paths even when their IDs share a
-//      common prefix (regex collision attempt) — `addon_data_dir`.
+//      common prefix (regex collision attempt) - `addon_data_dir`.
 //   2. The per-addon SQLite pool is keyed by addon_id; opening pool A then
 //      writing through pool B never touches A's underlying file
 //      (`storage_sql::open_addon_db` keyed lookup).
@@ -17,14 +17,14 @@
 //      resolution happens.
 //   4. Closing pool B does not affect pool A (lifetime isolation).
 //   5. An attacker-controlled symlink inside addon A's directory that
-//      points at addon B's data dir cannot make B observe A's tables —
+//      points at addon B's data dir cannot make B observe A's tables -
 //      pool keying is purely by id, not by filesystem walk.
 //   6. SQL-bound parameters that look like filesystem paths
 //      (`../../etc/passwd`) are stored as plain text and cannot escape the
-//      per-addon SQLite file — defence-in-depth against an addon trying to
+//      per-addon SQLite file - defence-in-depth against an addon trying to
 //      smuggle path traversal through INSERT/SELECT payloads.
 //
-// Not in scope: host-side file IO traversal — F1a does not expose any
+// Not in scope: host-side file IO traversal - F1a does not expose any
 // file-path-taking host function to addons. `storage_get`/`storage_set` are
 // opaque KV writes keyed by string (no path component); `sql_query` /
 // `sql_exec` bind parameters into a per-addon SQLite file opened via
@@ -33,7 +33,7 @@
 // traversal tests.
 //
 // These tests run sequentially under a HOME env guard exposed via the
-// `fs_sandbox` test_home_lock — fs_sandbox itself does the same for its
+// `fs_sandbox` test_home_lock - fs_sandbox itself does the same for its
 // inline tests, so the lock is the right serialization primitive.
 
 #[cfg(unix)]
@@ -45,7 +45,7 @@ use tentaflow_core::addon::storage_sql;
 
 /// Same fixture as `fs_sandbox::tests::with_tmp_home`. Local copy because
 /// the upstream helper is `#[cfg(test)]` and not exported. The global
-/// mutex serializes HOME mutation across tests in this file — cargo runs
+/// mutex serializes HOME mutation across tests in this file - cargo runs
 /// tests in this binary in parallel by default and the storage_sql global
 /// pool registry shares state across them.
 static HOME_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -116,7 +116,7 @@ fn distinct_addon_pools_back_distinct_files() {
         };
         assert_eq!(
             b_has_table, 0,
-            "addon B must not observe addon A's table — cross-addon SQL leak"
+            "addon B must not observe addon A's table - cross-addon SQL leak"
         );
 
         // Sanity: A still sees the table.
@@ -183,7 +183,7 @@ fn db_path_is_strict_subpath_of_data_dir() {
 #[cfg(unix)]
 #[test]
 fn validate_addon_id_does_not_resolve_via_symlink() {
-    // The validator is purely lexical — it must reject any id that contains
+    // The validator is purely lexical - it must reject any id that contains
     // `/` regardless of what the filesystem says. Even on a host where
     // `~/.tentaflow/addons/legit/../etc/passwd` would resolve to /etc/passwd,
     // the id `legit/../etc` never reaches the path layer.
@@ -195,7 +195,7 @@ fn validate_addon_id_does_not_resolve_via_symlink() {
 // =============================================================================
 // 6. A symlink placed inside addon A's directory pointing at addon B's
 //    directory must not let addon B observe A's data via its own pool.
-//    (Defence in depth — pool lookup is by id, not by filesystem walk.)
+//    (Defence in depth - pool lookup is by id, not by filesystem walk.)
 // =============================================================================
 
 #[cfg(unix)]
@@ -239,7 +239,7 @@ fn symlink_between_addon_dirs_does_not_punch_through_pool_keying() {
 // =============================================================================
 // 7. SQL bound parameters cannot escape the per-addon SQLite file even when
 //    they LOOK like filesystem paths. This is the addon-facing equivalent of
-//    "storage write traversal" — addons can only get bytes into storage via
+//    "storage write traversal" - addons can only get bytes into storage via
 //    `storage_set` (opaque KV) or `sql_exec`/`sql_query` (bound params on a
 //    per-addon DB). Path-shaped strings are inert data, never resolved.
 // =============================================================================
@@ -251,7 +251,7 @@ fn sql_bound_parameters_with_path_shape_stay_inside_addon_db() {
         let pool_b = storage_sql::open_addon_db("org-default", "sql-iso-b").expect("B");
 
         // Addon A creates a table and inserts a traversal-shaped string.
-        // SQLite stores it verbatim — no path resolution happens because
+        // SQLite stores it verbatim - no path resolution happens because
         // the value goes through a bound parameter, not the file API.
         let traversal = "../../../../etc/passwd";
         {
@@ -267,7 +267,7 @@ fn sql_bound_parameters_with_path_shape_stay_inside_addon_db() {
             )
             .unwrap();
 
-            // Read it back through the same pool — bytes round-trip
+            // Read it back through the same pool - bytes round-trip
             // unchanged. This confirms SQLite treats the param as data.
             let (got_path, got_blob): (String, Vec<u8>) = conn
                 .query_row("SELECT path, blob FROM files LIMIT 1", [], |r| {
@@ -278,7 +278,7 @@ fn sql_bound_parameters_with_path_shape_stay_inside_addon_db() {
             assert_eq!(got_blob, b"sensitive");
         }
 
-        // Addon B's DB must not see A's table at all — keyed lookup means
+        // Addon B's DB must not see A's table at all - keyed lookup means
         // the SQLite file backing pool B is a different inode from A's.
         let b_sees_files: i64 = {
             let conn = pool_b.get().expect("B conn");
@@ -291,7 +291,7 @@ fn sql_bound_parameters_with_path_shape_stay_inside_addon_db() {
         };
         assert_eq!(
             b_sees_files, 0,
-            "addon B must not observe addon A's 'files' table — \
+            "addon B must not observe addon A's 'files' table - \
              SQL-level isolation breach"
         );
 

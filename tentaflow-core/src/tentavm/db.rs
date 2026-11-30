@@ -1,4 +1,4 @@
-// ===== File: tentavm/db.rs — the instance content database of TentaVM =====
+// ===== File: tentavm/db.rs - the instance content database of TentaVM =====
 //
 // `<instance data dir>/tentavm.db` is the NODE-LOCAL half of an environment
 // (plan §4.2). Nothing in this file may ever be added to
@@ -7,26 +7,26 @@
 // somebody has to remember.
 //
 // This file is the SCHEMA only: no row of these tables is written or read yet.
-// The list below is therefore the CONTRACT each table is created for — what
-// phase 1 will put in it and why it may not travel — not a description of code
+// The list below is therefore the CONTRACT each table is created for - what
+// phase 1 will put in it and why it may not travel - not a description of code
 // that exists:
 //
-//   * `vm_connector_secrets` — credentials of an external hypervisor, sealed
+//   * `vm_connector_secrets` - credentials of an external hypervisor, sealed
 //     with the PER-NODE SettingsCipher key. Replicated they would be
 //     undecryptable at the far end, so shipping them would only widen the
 //     attack surface. The one thing that DOES travel is the sealed envelope in
 //     `vm_connector_secret_grants` (main DB), addressed to one node's key.
-//   * `vm_connector_recipients` — the owner node's narrowing of who may be
+//   * `vm_connector_recipients` - the owner node's narrowing of who may be
 //     handed such an envelope. A decision about this node's secrets, taken on
 //     the node that holds them.
-//   * `vm_provisioning_inputs` — passwords and SSH material a machine needs
+//   * `vm_provisioning_inputs` - passwords and SSH material a machine needs
 //     exactly once, deleted after its first successful boot.
-//   * `vm_saga_steps` — the run state of ONE node's job. No other node can
+//   * `vm_saga_steps` - the run state of ONE node's job. No other node can
 //     resume, retry or compensate it; what a remote UI needs (`state`,
 //     `phase`, `progress_pct`, `error`) lives on the `vm_jobs` registry row.
-//   * `vm_probe_cache`, `vm_runtime_map`, `vm_host_settings` — what this node
+//   * `vm_probe_cache`, `vm_runtime_map`, `vm_host_settings` - what this node
 //     measured about itself and how it addresses its own hypervisor.
-//   * `vm_guest_events`, `vm_job_logs` — append-only histories kept off the
+//   * `vm_guest_events`, `vm_job_logs` - append-only histories kept off the
 //     ledger deliberately (plan §4.1): they are read by forwarding the request
 //     to the owner node, not by replicating every line to every node.
 //
@@ -34,7 +34,7 @@
 // `connector_id` are handles into the registry in the main database, resolved
 // by the callers.
 //
-// Console secrets (VNC passwords, Proxmox tickets) are absent by design — plan
+// Console secrets (VNC passwords, Proxmox tickets) are absent by design - plan
 // §4.2 keeps them in RAM only, and no schema step here may introduce them.
 
 use anyhow::Result;
@@ -208,7 +208,7 @@ mod tests {
     }
 
     /// Plan §4.2 keeps VNC passwords and Proxmox tickets in RAM only. This is
-    /// a NAMING guard on the schema — it catches a column created for such a
+    /// a NAMING guard on the schema - it catches a column created for such a
     /// secret, not a secret smuggled into `material_enc`; the real check (§4.2:
     /// "no SQLite table contains a VNC password or a ticket") needs the console
     /// path and belongs to phase 1.

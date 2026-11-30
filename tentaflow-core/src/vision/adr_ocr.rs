@@ -3,7 +3,7 @@
 // Opis: Nasz wytrenowany czytnik numerów ADR (mały CRNN, ~4 MB). Czyta
 //       pomarańczową planszę Kemler/UN: górny wiersz (kemler) i dolny (numer UN),
 //       z wyszukiwaniem orientacji (tablice VID bywają obrócone o ~90°).
-//       Backend inferencji wybierany cfg/feature — TAK SAMO jak `ocr_plate`:
+//       Backend inferencji wybierany cfg/feature - TAK SAMO jak `ocr_plate`:
 //         * `vision-ort` (ONNX Runtime, crate `ort`) → pula sesji ort
 //           (TensorRT→CUDA→CPU) na `adr_ocr.onnx`. OCR biegnie na GPU; forward NIE
 //           serializuje się na jednowątkowym egzekutorze CPU. To ścieżka produkcyjna.
@@ -16,7 +16,7 @@
 //           softmax-max po wybranych krokach,
 //         * split górny/dolny wiersz z 6% przerwą wokół linii środkowej,
 //         * orientation-search 0/90/180/270 z heurystyką długości,
-//         * `read_adr_batch`: cross-placard batch — wiersze WIELU tablic w
+//         * `read_adr_batch`: cross-placard batch - wiersze WIELU tablic w
 //           jednym forwardzie `[total_rows,1,32,128]` (ścieżka pojedyncza jest
 //           batchem o jednym elemencie, więc wyniki są identyczne).
 //       Numer UN dociągamy do katalogu przez `adr::snap_adr`. Ten silnik jest
@@ -49,7 +49,7 @@ const SPLIT_MARGIN: f32 = 0.06;
 // A row from `split_rows` still holds the full placard width: the dark metal
 // frame, the surrounding gray background AND the bright orange field with the
 // digits centered in it. A 2-digit top row ("99") therefore occupies only the
-// CENTER of that width — stretched to `IMG_W` the digits shrink and the empty
+// CENTER of that width - stretched to `IMG_W` the digits shrink and the empty
 // orange margins / frame get decoded as EXTRA digits ("99" -> "396"). Trimming
 // the row to the DARK digit content before the resize makes a 2-digit row fill
 // the frame like a 4-digit row already does. The bottom row ("3257") already
@@ -60,7 +60,7 @@ const SPLIT_MARGIN: f32 = 0.06;
 const ADR_TRIM_CONTENT_FRAC: f32 = 0.08;
 /// An ink run whose mean darkness reaches this fraction of the perpendicular
 /// dimension is a solid full-extent bar (placard frame / row divider), NOT a
-/// digit — digits never fill more than ~half of a row's height in one column.
+/// digit - digits never fill more than ~half of a row's height in one column.
 const ADR_TRIM_SOLID_FRAC: f32 = 0.60;
 /// Only solid runs whose center lies in the OUTER band of the axis are treated
 /// as frame/border bars and dropped; the digits sit centrally, so this never
@@ -69,7 +69,7 @@ const ADR_TRIM_OUTER_FRAC: f32 = 0.25;
 /// Padding added around the detected digit span, as a fraction of the digit
 /// band height (so the digits are not glued to the frame edge after cropping).
 const ADR_TRIM_PAD_FRAC: f32 = 0.10;
-/// Refuse to crop below this fraction of the original width — a single stray
+/// Refuse to crop below this fraction of the original width - a single stray
 /// dark pixel must not collapse the row.
 const ADR_TRIM_MIN_W_FRAC: f32 = 0.12;
 /// Refuse to crop below this fraction of the original height.
@@ -82,7 +82,7 @@ const ADR_TRIM_KEEP_H_FRAC: f32 = 0.95;
 
 /// Per-call row-trim override for the `adr_rowtrim_ab` A/B harness: `0` =
 /// follow `[vision] adr_row_trim`, `1` = forced OFF, `2` = forced ON. The
-/// production path never touches this — it stays at the settings value.
+/// production path never touches this - it stays at the settings value.
 static ROW_TRIM_OVERRIDE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 /// Bench-only programmatic override so the A/B harness can flip the row trim
@@ -95,7 +95,7 @@ pub fn set_row_trim_override(enabled: bool) {
 }
 
 /// Whether to content-trim each row before the 32×128 resize.
-/// `[vision] adr_row_trim` — default ON; `false` disables (A/B toggle).
+/// `[vision] adr_row_trim` - default ON; `false` disables (A/B toggle).
 fn adr_row_trim() -> bool {
     match ROW_TRIM_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
         1 => false,
@@ -124,7 +124,7 @@ const ALPHABET_FILE: &str = "adr_ocr_alphabet.txt";
 /// placard, so the max covers a full 16-placard batcher flush at the default
 /// 1 orientation (16 × 2 = 32 rows). Forwards larger than the max are chunked
 /// (`forward_batch_chunked`) so an input never falls outside the pinned TRT
-/// shape range — out-of-range inputs would force a slow engine rebuild.
+/// shape range - out-of-range inputs would force a slow engine rebuild.
 const ADR_ROWS_MAX_BATCH: usize = 32;
 #[cfg(feature = "vision-ort")]
 const ADR_ROWS_OPT_BATCH: usize = 16;
@@ -159,11 +159,11 @@ fn load_fixed_input(path: &Path) -> Result<Arc<Runnable>> {
 }
 
 pub struct AdrOcr {
-    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) — ścieżka ort (GPU).
+    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort (GPU).
     /// Wewnętrznie współbieżna, więc `read_adr`/`read_row` biorą `&self`.
     #[cfg(feature = "vision-ort")]
     pool: crate::vision::ort_common::SessionPool,
-    /// Model tract (pure Rust, CPU) — ścieżka fallback bez feature ort.
+    /// Model tract (pure Rust, CPU) - ścieżka fallback bez feature ort.
     #[cfg(not(feature = "vision-ort"))]
     model: Arc<Runnable>,
     /// Alfabet klas (bez blanku): klasa `v` (v≠0) mapuje na `alphabet[v-1]`.
@@ -196,7 +196,7 @@ impl AdrOcr {
         // ort+TensorRT path: session pool on `adr_ocr.onnx`. The NCHW input
         // [rows,1,32,128] has a VARIABLE batch (2×orientations rows per placard,
         // and `read_adr_batch` packs the rows of MANY placards), so pin a TRT
-        // profile over 1..=ADR_ROWS_MAX_BATCH — without it the TRT EP would
+        // profile over 1..=ADR_ROWS_MAX_BATCH - without it the TRT EP would
         // rebuild an engine on the first forward of EVERY new batch size. The
         // LSTM in the graph internally falls to the CUDA EP (still GPU).
         #[cfg(feature = "vision-ort")]
@@ -226,7 +226,7 @@ impl AdrOcr {
                 &dir.join("trt-cache-adr"),
                 trt_profile.as_ref(),
                 n,
-                // FP32 — fp16 corrupts Kemler/UN digit reads (30/1863 → 20/1066).
+                // FP32 - fp16 corrupts Kemler/UN digit reads (30/1863 → 20/1066).
                 crate::vision::ort_common::ocr_fp16(),
                 crate::vision::ort_common::EpChain::TensorRtFirst,
             )?;
@@ -254,7 +254,7 @@ impl AdrOcr {
     /// Batched forward: `data` = `n` sklejonych wejść `[1,32,128]` (row-major),
     /// zwraca `n` × `(logits, T, C)` z wyjścia `[n,T,C]`. ORT robi to JEDNYM
     /// wywołaniem sesji (model jest dynamic-batch), więc 8 orientacji ADR liczy się
-    /// jednym forwardem zamiast ośmiu — to główny zysk (8.3 ms → ~1.5 ms/tablicę).
+    /// jednym forwardem zamiast ośmiu - to główny zysk (8.3 ms → ~1.5 ms/tablicę).
     #[cfg(feature = "vision-ort")]
     fn forward_batch(&self, data: Vec<f32>, n: usize) -> Result<Vec<(Vec<f32>, usize, usize)>> {
         if n == 0 {
@@ -301,7 +301,7 @@ impl AdrOcr {
         })
     }
 
-    /// Forward pojedynczego wejścia `[1,1,32,128]` przez tract (CPU) — fallback.
+    /// Forward pojedynczego wejścia `[1,1,32,128]` przez tract (CPU) - fallback.
     #[cfg(not(feature = "vision-ort"))]
     fn forward_single(&self, data: Vec<f32>) -> Result<(Vec<f32>, usize, usize)> {
         let input: Tensor =
@@ -394,8 +394,8 @@ impl AdrOcr {
     /// podział na wiersze i odczyt góra(kemler)+dół(UN); score = `conf_kemler +
     /// conf_un`, +0.15 gdy `len(kemler)∈{2,3}`, +0.25 gdy `len(un)==4`. Zwraca
     /// `(kemler, un)` z najlepszej orientacji albo `None`, gdy nic sensownego
-    /// (oba wiersze puste) — wtedy `local_cv` schodzi na fallback PP-OCRv5.
-    /// The single-crop path IS a one-element batch — zero logic drift from
+    /// (oba wiersze puste) - wtedy `local_cv` schodzi na fallback PP-OCRv5.
+    /// The single-crop path IS a one-element batch - zero logic drift from
     /// [`Self::read_adr_batch`].
     pub fn read_adr(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Option<(String, String)> {
         self.read_adr_batch_refs(&[(crop_rgb, cw, ch)])
@@ -411,8 +411,8 @@ impl AdrOcr {
     /// profile). Result `i` corresponds to crop `i` and is identical to a
     /// per-crop `read_adr` call.
     /// Result `i` is `Some((kemler, un, confidence))` where `confidence` is the
-    /// mean CTC softmax-max (0..1) of the winning orientation's two rows — the
-    /// same scale as the plate OCR — so the temporal vote can gate a placard on
+    /// mean CTC softmax-max (0..1) of the winning orientation's two rows - the
+    /// same scale as the plate OCR - so the temporal vote can gate a placard on
     /// read confidence, not just count. `None` when nothing sensible was read.
     pub fn read_adr_batch(
         &self,
@@ -435,7 +435,7 @@ impl AdrOcr {
             return Vec::new();
         }
         // Orientation count from `adr_orientations()`: default 1 (upright only)
-        // — stationary cameras see the placard upright, so the 90/180/270
+        // - stationary cameras see the placard upright, so the 90/180/270
         // rotations are usually wasted forwards. `[vision] adr_orientations = 4`
         // enables the full search for feeds where VID placards come rotated.
         let orientations = adr_orientations();
@@ -443,7 +443,7 @@ impl AdrOcr {
         let mut batch: Vec<f32> = Vec::with_capacity(crops.len() * 2 * orientations * per);
         let mut next = 0usize;
         // Per crop: orientation slot map → batch positions (None = invalid crop
-        // or no rows at all — exactly the cases where the single-crop path used
+        // or no rows at all - exactly the cases where the single-crop path used
         // to bail out before the forward).
         let crop_slots: Vec<Option<Vec<(Option<usize>, Option<usize>)>>> = crops
             .iter()
@@ -482,7 +482,7 @@ impl AdrOcr {
                     if un.len() == 4 {
                         score += 0.25;
                     }
-                    // Mean confidence over the rows that actually decoded text —
+                    // Mean confidence over the rows that actually decoded text -
                     // an empty row contributes no confidence and no divisor.
                     let (mut cs, mut cn) = (0.0f32, 0u32);
                     if !kemler.is_empty() {
@@ -736,7 +736,7 @@ fn find_content_span(profile: &[usize], perp: usize) -> Option<(usize, usize)> {
 /// divider, surrounding background) with the bright orange field luma. Returns
 /// the cleaned `w*h` buffer, or `None` when it can't confidently locate a digit
 /// bbox smaller than the whole row (nothing found, already tight, or an
-/// implausibly small span) — the caller then keeps the original row unchanged.
+/// implausibly small span) - the caller then keeps the original row unchanged.
 fn trim_row_content(gray: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     let (wu, hu) = (w as usize, h as usize);
     if wu == 0 || hu == 0 || gray.len() < wu * hu {
@@ -769,7 +769,7 @@ fn trim_row_content(gray: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
     };
 
     // Horizontal (main gain) and vertical spans, each independently guarded so a
-    // missing/weak axis simply stays full — never a bogus crop.
+    // missing/weak axis simply stays full - never a bogus crop.
     let (mut x0, mut x1) = find_content_span(&col_dark, hu).unwrap_or((0, wu - 1));
     let (mut y0, mut y1) = find_content_span(&row_dark, wu).unwrap_or((0, hu - 1));
 
@@ -800,7 +800,7 @@ fn trim_row_content(gray: &[u8], w: u32, h: u32) -> Option<Vec<u8>> {
         y1 = hu - 1;
         chh = hu;
     }
-    // Pure no-op — let the caller resize the original slice without a copy.
+    // Pure no-op - let the caller resize the original slice without a copy.
     if cw == wu && chh == hu {
         return None;
     }
@@ -859,7 +859,7 @@ fn resize_gray(gray: &[u8], sw: u32, sh: u32, dw: u32, dh: u32) -> Result<Vec<u8
 }
 
 /// Obrót grayscale o 90° przeciwnie do wskazówek zegara (jak `np.rot90`, k=1).
-/// Dla wejścia `w`×`h` zwraca `(bufor, h, w)` — `out[i][j] = src[j][w-1-i]`.
+/// Dla wejścia `w`×`h` zwraca `(bufor, h, w)` - `out[i][j] = src[j][w-1-i]`.
 fn rot90_ccw(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
     let (wu, hu) = (w as usize, h as usize);
     let (new_w, new_h) = (hu, wu);
@@ -903,7 +903,7 @@ pub fn invalidate() {
 }
 
 /// Zwraca clone Arc-a do naszego silnika ADR OCR, ładując go leniwie z
-/// `vision_models_dir()`. `None`, gdy modelu jeszcze nie ma — caller schodzi
+/// `vision_models_dir()`. `None`, gdy modelu jeszcze nie ma - caller schodzi
 /// wtedy na fallback PP-OCRv5.
 pub fn get() -> Option<Arc<AdrOcr>> {
     let slot = ENGINE.get_or_init(|| Mutex::new(None));

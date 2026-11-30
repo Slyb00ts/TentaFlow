@@ -1,4 +1,4 @@
-// ===== File: cuda_w4a8.rs — in-tree W4A8 GEMM vs CPU int4xint8 golden =====
+// ===== File: cuda_w4a8.rs - in-tree W4A8 GEMM vs CPU int4xint8 golden =====
 // Proves the committed W4A8 cubin (kernels/cuda/w4a8_gemm.cu, QServe dense_kernel0)
 // runs correctly THROUGH FORGE's HAL with the Rust-side QServe packer
 // (forge_formats::w4a8). Independent CPU golden: C[m][n] = Sum_k (ascale[m]*a_i8)
@@ -17,8 +17,8 @@ use forge_types::{MemKind, Result};
 use half::f16;
 
 fn device() -> Option<Arc<CudaDevice>> {
-    // `catch_unwind`, nie sam wariant `Err`: bez biblioteki sterownika CUDA —
-    // czyli na kazdym Macu — cudarc panikuje przy jej leniwym ladowaniu, wiec
+    // `catch_unwind`, nie sam wariant `Err`: bez biblioteki sterownika CUDA -
+    // czyli na kazdym Macu - cudarc panikuje przy jej leniwym ladowaniu, wiec
     // ponizsze pomijanie nigdy nie dochodzilo do skutku.
     let created = std::panic::catch_unwind(|| {
         CudaDevice::new(

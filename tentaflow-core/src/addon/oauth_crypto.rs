@@ -3,7 +3,7 @@
 // Opis: Szyfrowanie AES-256-GCM dla sekretow OAuth addonow (client_secret,
 //       access_token, refresh_token). Master-key ladowany z modulu
 //       `oauth_master_key` (env / plik multiplatformowy). Format blob:
-//       nonce(12B) || ciphertext || tag(16B) — nonce losowy per operacja.
+//       nonce(12B) || ciphertext || tag(16B) - nonce losowy per operacja.
 // Przyklad:
 //   let key = ensure_master_key(&db)?;
 //   let blob = encrypt(&key, b"secret")?;
@@ -20,16 +20,16 @@ use anyhow::{Context, Result};
 pub const MASTER_KEY_SETTING: &str = "addon_oauth_master_key";
 
 /// Zwraca master-key OAuth. Pierwszy call dokonuje jednorazowej migracji z legacy
-/// settings (jesli istnieje) — re-encryptuje bloby i kasuje stary wpis.
+/// settings (jesli istnieje) - re-encryptuje bloby i kasuje stary wpis.
 pub fn ensure_master_key(db: &DbPool) -> Result<[u8; 32]> {
-    // Migracja legacy ⇒ nowy master-key (idempotentna — gdy legacy brak, no-op).
+    // Migracja legacy ⇒ nowy master-key (idempotentna - gdy legacy brak, no-op).
     migrate_legacy_if_present(db)?;
     oauth_master_key::load_or_init()
 }
 
 /// Szyfruje `plaintext` AES-256-GCM. Zwraca blob: nonce(12) || ciphertext || tag(16).
 pub fn encrypt(master_key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
-    let cipher = Aes256Gcm::new_from_slice(master_key).context("blad inicjalizacji AES-256-GCM")?;
+    let cipher = Aes256Gcm::new_from_slice(master_key).context("błąd inicjalizacji AES-256-GCM")?;
     let mut nonce_bytes = [0u8; 12];
     getrandom::fill(&mut nonce_bytes).expect("OS RNG fill_bytes");
     let nonce = Nonce::from_slice(&nonce_bytes);
@@ -44,7 +44,7 @@ pub fn encrypt(master_key: &[u8; 32], plaintext: &[u8]) -> Result<Vec<u8>> {
 
 /// Jednorazowa migracja: jesli w settings jest stary master-key, deszyfruje nim
 /// wszystkie bloby OAuth, szyfruje nowym (z `oauth_master_key`), zapisuje z powrotem
-/// i kasuje legacy setting. Idempotentna — nastepne wywolania sa no-op.
+/// i kasuje legacy setting. Idempotentna - nastepne wywolania sa no-op.
 fn migrate_legacy_if_present(db: &DbPool) -> Result<()> {
     use base64::Engine;
     let Some(b64) = repository::get_setting(db, MASTER_KEY_SETTING)? else {
@@ -54,7 +54,7 @@ fn migrate_legacy_if_present(db: &DbPool) -> Result<()> {
         .decode(b64.as_bytes())
         .context("legacy master-key: base64 decode")?;
     if raw.len() != 32 {
-        // Zepsuty — skasuj i polegaj na nowym zrodle.
+        // Zepsuty - skasuj i polegaj na nowym zrodle.
         repository::delete_setting(db, MASTER_KEY_SETTING)?;
         return Ok(());
     }
@@ -63,7 +63,7 @@ fn migrate_legacy_if_present(db: &DbPool) -> Result<()> {
 
     let new_key = oauth_master_key::load_or_init()?;
     if old_key == new_key {
-        // Nic do re-encryptowania — po prostu usun legacy setting.
+        // Nic do re-encryptowania - po prostu usun legacy setting.
         repository::delete_setting(db, MASTER_KEY_SETTING)?;
         return Ok(());
     }
@@ -118,9 +118,9 @@ fn migrate_legacy_if_present(db: &DbPool) -> Result<()> {
 /// Deszyfruje blob utworzony przez `encrypt`. Zwraca plaintext lub blad gdy auth tag nie pasuje.
 pub fn decrypt(master_key: &[u8; 32], blob: &[u8]) -> Result<Vec<u8>> {
     if blob.len() < 12 + 16 {
-        anyhow::bail!("blob za krotki ({} bajtow)", blob.len());
+        anyhow::bail!("blob za krótki ({} bajtów)", blob.len());
     }
-    let cipher = Aes256Gcm::new_from_slice(master_key).context("blad inicjalizacji AES-256-GCM")?;
+    let cipher = Aes256Gcm::new_from_slice(master_key).context("błąd inicjalizacji AES-256-GCM")?;
     let nonce = Nonce::from_slice(&blob[..12]);
     let plaintext = cipher
         .decrypt(nonce, &blob[12..])
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn test_decrypt_invalid_tag_fails() {
-        // Arrange — flipnij bit w ciphertext/tag, auth powinien zawiesc
+        // Arrange - flipnij bit w ciphertext/tag, auth powinien zawiesc
         let key = [9u8; 32];
         let mut blob = encrypt(&key, b"ciasne dane").unwrap();
         let last = blob.len() - 1;
@@ -174,11 +174,11 @@ mod tests {
         let key = [3u8; 32];
         let plaintext = b"idempotent input";
 
-        // Act — dwa szyfrowania tego samego tekstu
+        // Act - dwa szyfrowania tego samego tekstu
         let blob_a = encrypt(&key, plaintext).unwrap();
         let blob_b = encrypt(&key, plaintext).unwrap();
 
-        // Assert — nonce'y (pierwsze 12B) musza sie roznic
+        // Assert - nonce'y (pierwsze 12B) musza sie roznic
         assert_ne!(
             &blob_a[..12],
             &blob_b[..12],
@@ -196,11 +196,11 @@ mod tests {
         // Arrange
         let db = crate::db::init(std::path::Path::new(":memory:")).unwrap();
 
-        // Act — dwie ekstrakcje master-keya z tej samej DB
+        // Act - dwie ekstrakcje master-keya z tej samej DB
         let k1 = ensure_master_key(&db).unwrap();
         let k2 = ensure_master_key(&db).unwrap();
 
-        // Assert — drugi start dostaje ten sam klucz
+        // Assert - drugi start dostaje ten sam klucz
         assert_eq!(k1, k2, "master-key musi byc persistentny w settings");
         // Sanity: klucz nie jest zerowy
         assert_ne!(k1, [0u8; 32]);

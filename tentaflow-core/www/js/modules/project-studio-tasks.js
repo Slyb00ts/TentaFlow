@@ -1,4 +1,4 @@
-// ============ File: project-studio-tasks.js — Task catalogue and recorded-history presentation ============
+// ============ File: project-studio-tasks.js - Task catalogue and recorded-history presentation ============
 
 export const TASK_LINK_KINDS = ['related', 'duplicate', 'fs', 'ss', 'ff', 'sf'];
 const TASK_NOTIFICATION_KINDS = ['task_assigned', 'task_reassigned', 'task_unassigned', 'task_status_changed', 'task_mentioned', 'task_handed_over', 'task_handed_back'];

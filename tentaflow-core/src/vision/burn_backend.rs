@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/burn_backend.rs — compile-time Burn backend selection for vision
+// File: vision/burn_backend.rs - compile-time Burn backend selection for vision
 // =============================================================================
 //
 // One backend type for all camera-CV models, chosen by feature so the same
@@ -35,11 +35,11 @@ pub fn device() -> VisionDevice {
 /// natywny `Bool(Native)` na `Bool(U32)`.
 ///
 /// Backendy cubecl (wgpu/CUDA/…) NIE obsługują `bool_from_data` dla
-/// `Bool(Native)` — panikują z „Unsupported dtype for `bool_from_data`
+/// `Bool(Native)` - panikują z „Unsupported dtype for `bool_from_data`
 /// Bool(Native)”. Nowy graf RF-DETR zawiera stałą maskę (`Where`/`mask_fill`)
 /// eksportowaną właśnie jako `Bool(Native)`, przez co inferencja na GPU
 /// crashuje. Backend wgpu reprezentuje wartości logiczne jako `u32` (WGSL nie
-/// zna `u8` — `Bool(U8)` powoduje panic „U8 is not a valid WgpuElement” przy
+/// zna `u8` - `Bool(U8)` powoduje panic „U8 is not a valid WgpuElement” przy
 /// kompilacji shadera), więc konwertujemy do `Bool(U32)`, który jest zgodny
 /// zarówno z wgpu, jak i z CUDA. Konwersja jest bezstratna (0/1). Backend
 /// NdArray akceptuje wszystkie warianty.
@@ -123,7 +123,7 @@ type InferJob = Box<dyn FnOnce() + Send + 'static>;
 ///    work onto one thread removes that data race entirely.
 /// 2. burn-onnx emits each model as ONE multi-thousand-line `forward()`; unoptimized
 ///    (debug) builds give every intermediate tensor its own stack slot, overrunning a
-///    default thread stack — so this thread reserves 64 MB.
+///    default thread stack - so this thread reserves 64 MB.
 ///
 /// A panicking job is isolated with `catch_unwind` so one bad forward can't kill the
 /// executor (its oneshot sender drops → the caller observes `Err`).
@@ -166,8 +166,8 @@ where
 
 /// Run a model `forward()` under `catch_unwind`, turning a burn/GPU panic into an
 /// `Err`. Without this, a panic inside a forward unwinds through the caller's held
-/// model `Mutex` — poisoning it so every later `lock().unwrap()` panics too (a
-/// self-sustaining spam cascade) — and kills the inference thread.
+/// model `Mutex` - poisoning it so every later `lock().unwrap()` panics too (a
+/// self-sustaining spam cascade) - and kills the inference thread.
 pub fn guarded_forward<T>(label: &str, f: impl FnOnce() -> T) -> anyhow::Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).map_err(|p| {
         let msg = p

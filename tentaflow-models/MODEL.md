@@ -1,8 +1,8 @@
-# TentaFlow Qwen 3.5-0.8B — Orchestrator Model
+# TentaFlow Qwen 3.5-0.8B - Orchestrator Model
 
 ## Overview
 
-Fine-tuned Qwen/Qwen3.5-0.8B as AI orchestrator. NOT a general-purpose LLM — this model is a **conductor** that routes, plans, extracts, and validates. It never generates end-user responses. Runs locally on GPU (13ms) or CPU (700ms).
+Fine-tuned Qwen/Qwen3.5-0.8B as AI orchestrator. NOT a general-purpose LLM - this model is a **conductor** that routes, plans, extracts, and validates. It never generates end-user responses. Runs locally on GPU (13ms) or CPU (700ms).
 
 ## What Qwen does and does NOT do
 
@@ -67,7 +67,7 @@ tools model memory feedback  recall extract  plan
 
 | Task | When |
 |------|------|
-| `TEXT` | Simple answer — route directly to default LLM (standalone) |
+| `TEXT` | Simple answer - route directly to default LLM (standalone) |
 | `TOOLS` | Need to call external tool/addon |
 | `MODEL` | Need specific LLM (code model, image model, medical model) |
 | `MEMORY` | Store fact/decision/preference |
@@ -78,8 +78,8 @@ tools model memory feedback  recall extract  plan
 
 ### When PLAN vs direct execution
 
-- **Direct** (no PLAN): Simple single-action requests — "Send email to Kate", "Check calendar"
-- **PLAN**: Multi-step tasks — "Find the report, extract key numbers, and email summary to the team"
+- **Direct** (no PLAN): Simple single-action requests - "Send email to Kate", "Check calendar"
+- **PLAN**: Multi-step tasks - "Find the report, extract key numbers, and email summary to the team"
 
 ## Model Routing (`<|model|>`)
 
@@ -90,16 +90,16 @@ TentaFlow has multiple LLM models available, each with different strengths. Qwen
 ### Model registry (configured in TentaFlow UI)
 
 Each model has:
-- `alias` — unique name (e.g., "code-gen", "vision", "medical")
-- `category` — code, chat, image, audio, medical, legal, rag, embedding
-- `description` — what it's good at (SKILL.md equivalent, editable in UI)
-- `context_size` — max tokens
-- `speed` — fast/medium/slow
-- `cost` — free(local)/cheap/expensive
+- `alias` - unique name (e.g., "code-gen", "vision", "medical")
+- `category` - code, chat, image, audio, medical, legal, rag, embedding
+- `description` - what it's good at (SKILL.md equivalent, editable in UI)
+- `context_size` - max tokens
+- `speed` - fast/medium/slow
+- `cost` - free(local)/cheap/expensive
 
 ### Input/Output
 
-Qwen gets a FILTERED list of models — only those the current user has access to.
+Qwen gets a FILTERED list of models - only those the current user has access to.
 
 ```
 Input:
@@ -135,7 +135,7 @@ Output:
 List is pre-filtered by TentaFlow per user permissions:
 - Admin sees all models
 - Regular user sees only granted models
-- Qwen does NOT check permissions — it gets already filtered list
+- Qwen does NOT check permissions - it gets already filtered list
 - Same approach as tools (filtered by ToolDispatcher before reaching Qwen)
 
 ### Model fallback
@@ -200,11 +200,11 @@ Output:
 #ASK|question=Do którego klienta mam wysłać raport? Czy mam konkretny raport na myśli?
 ```
 
-Qwen asks BEFORE starting execution — better to ask than guess wrong.
+Qwen asks BEFORE starting execution - better to ask than guess wrong.
 
 ### Step references
 
-`{from_N}` — output of step N is passed as input to this step. Executor handles data flow.
+`{from_N}` - output of step N is passed as input to this step. Executor handles data flow.
 
 ## Self-Correction (`<|check|>`)
 
@@ -241,9 +241,9 @@ Result of step
 - After 3 failed retries
 - Error is too complex (logic error, not syntax)
 - Task requires reasoning Qwen can't do
-- Qwen outputs `ESCALATE` — explicitly admits it needs help
+- Qwen outputs `ESCALATE` - explicitly admits it needs help
 
-## Special Outputs — when Qwen can't proceed
+## Special Outputs - when Qwen can't proceed
 
 These outputs are used across ALL tasks when Qwen needs to signal a problem:
 
@@ -254,7 +254,7 @@ These outputs are used across ALL tasks when Qwen needs to signal a problem:
 | `#MISSING@tool\|param=?` | Tool found but required params unknown | `#MISSING@outlook.send_email\|to=?\|subject=?` |
 | `ESCALATE` | Qwen can't handle (from `<\|check\|>`) | Complex error after 3 retries |
 
-### Tools — unavailable
+### Tools - unavailable
 
 ```
 Input:
@@ -264,12 +264,12 @@ teams: send_message(to*,message*), list_chats()
 Wyślij maila do Kasi
 
 Output:
-#UNAVAILABLE|reason=No email tool available. You have access to Teams messaging — should I send a Teams message instead?
+#UNAVAILABLE|reason=No email tool available. You have access to Teams messaging - should I send a Teams message instead?
 ```
 
 Qwen suggests alternatives when possible.
 
-### Models — unavailable
+### Models - unavailable
 
 ```
 Input:
@@ -282,7 +282,7 @@ Output:
 #UNAVAILABLE|reason=No image generation model available for your account.
 ```
 
-### Plan — needs more info
+### Plan - needs more info
 
 ```
 Input:
@@ -297,7 +297,7 @@ Output:
 ## Full Pipeline Example
 
 ```
-User: "Nie, to jest źle — deadline to 15 kwietnia nie 30 marca.
+User: "Nie, to jest źle - deadline to 15 kwietnia nie 30 marca.
        Zaktualizuj to w Jira i wyślij info do zespołu na Slack."
 
 1. GUARD: <|guard|> → 0 (safe)
@@ -346,5 +346,5 @@ User: "Nie, to jest źle — deadline to 15 kwietnia nie 30 marca.
 # Output: output/qwen-all-lora-Q5_K_M.gguf (~551MB)
 ```
 
-Single GGUF file serves ALL tasks — differentiated by special tokens.
+Single GGUF file serves ALL tasks - differentiated by special tokens.
 Load once in llama.cpp → batched inference for parallel tasks.

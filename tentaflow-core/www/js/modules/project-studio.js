@@ -1,4 +1,4 @@
-// ===== File: project-studio.js — Project Studio ("Projekty"): list, wizard, knowledge, chat, members, settings, tests, tasks =====
+// ===== File: project-studio.js - Project Studio ("Projekty"): list, wizard, knowledge, chat, members, settings, tests, tasks =====
 //
 // Phase-1+2 surface over MessageBody::ProjectStudioBody (binary protocol only,
 // codec projectStudio* helpers). Screens: project list (P01), 3-step creation
@@ -125,7 +125,7 @@ const ENV_STATUS_CHIP = { pending: 'warn', approved: 'ok', rejected: 'err' };
 const PRIVATE_HOST_RE = /^(localhost|.*\.local|.*\.internal|.*\.lan|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|\[?::1\]?|\[?fc|\[?fd)/i;
 
 // Languages the runner contract knows. Only 'python' is executable today
-// (generation::CODE_LANGUAGES) — the rest is listed so the missing toolchain is
+// (generation::CODE_LANGUAGES) - the rest is listed so the missing toolchain is
 // visible instead of silently absent, exactly like the T03 mockup.
 const CODE_LANGUAGES = [
   { id: 'python', executable: true },
@@ -217,7 +217,7 @@ const state = {
   // Knowledge
   kbView: 'sources',
   sources: [],
-  // jobId -> { job, sourceId, log: [], unsub } — live ingest tracking; the
+  // jobId -> { job, sourceId, log: [], unsub } - live ingest tracking; the
   // 3 s status poll is the source of truth, the stream only feeds the log.
   jobs: new Map(),
   jobsPollTimer: null,
@@ -246,23 +246,23 @@ const state = {
   modelOptions: [],
   // Open tf-window cleanups (wizard, source, invite, delete, preview, prompt).
   wins: new Set(),
-  // F2 — tests module (T01–T14). `view` also carries drill-in sub-views
+  // F2 - tests module (T01–T14). `view` also carries drill-in sub-views
   // (case-editor, suite-editor, run-detail, exec, gen-detail) that map back
   // onto their parent segment in the sub-nav.
   f2: null,
-  // F2 — tasks module (Z01/Z02).
+  // F2 - tasks module (Z01/Z02).
   tasksView: null,
   taskTypes: [],
   localAttachments: new Map(),
-  // G02 — unread badge count (source of truth: NotificationsListRequest).
+  // G02 - unread badge count (source of truth: NotificationsListRequest).
   notifUnread: 0,
-  // F4 — X02 links tab ({ links, canManage, loaded }).
+  // F4 - X02 links tab ({ links, canManage, loaded }).
   connections: null,
-  // F4 — live export/import job: { jobId, kind, unsub, pollTimer, log }.
+  // F4 - live export/import job: { jobId, kind, unsub, pollTimer, log }.
   archiveJob: null,
 };
 
-// Fresh F2 state for every opened project — drill-in views, pollers and
+// Fresh F2 state for every opened project - drill-in views, pollers and
 // selections never leak between projects.
 function freshF2State() {
   return {
@@ -293,9 +293,9 @@ function freshF2State() {
     // `perfSuiteId` / `perfEndpoint` scope the F4 performance card only; the
     // toolbar suite filter still drives every other report.
     reports: { from: '', to: '', suiteId: '', perfSuiteId: '', perfEndpoint: '', loaded: false, data: {} },
-    // T13 — schedules; `serverTimezone` is the node zone the loop fires in.
+    // T13 - schedules; `serverTimezone` is the node zone the loop fires in.
     schedules: { rows: [], loaded: false, serverTimezone: '', kind: '', status: '', search: '' },
-    // F3 — environments (T12), runner discovery and the live automated run
+    // F3 - environments (T12), runner discovery and the live automated run
     // (T10/T11). `autoRun` owns its own stream + poll, torn down by
     // stopTestsLive() like every other live artifact of the tests tab.
     envs: { rows: [], loaded: false, type: '', status: '', filter: '' },
@@ -310,7 +310,7 @@ function freshTasksState() {
   return {
     rows: [], total: 0, page: 1,
     filters: { type: '', status: '', severity: '', mine: false, search: '', includeArchived: false },
-    // 'list' | 'board' — remembered per signed-in user and project.
+    // 'list' | 'board' - remembered per signed-in user and project.
     mode: 'list',
     // The board appends bounded pages and uses server totals for its counters.
     boardRows: [],
@@ -333,7 +333,7 @@ function writeTasksViewMode(id, mode) {
   try {
     window.localStorage.setItem(`${TASKS_VIEW_KEY}.${currentUserId()}.${id}`, mode);
   } catch {
-    /* storage unavailable — the mode simply does not survive a reload */
+    /* storage unavailable - the mode simply does not survive a reload */
   }
 }
 
@@ -354,7 +354,7 @@ function chatT(key, params) {
 const CHAT_MAX_CHARS = 24000;
 
 function formatTimestamp(value) {
-  if (!value) return '—';
+  if (!value) return '-';
   // SQLite datetime('now') yields "YYYY-MM-DD HH:MM:SS" in UTC, no zone marker.
   const iso = String(value).includes('T') ? String(value) : `${String(value).replace(' ', 'T')}Z`;
   const date = new Date(iso);
@@ -662,7 +662,7 @@ function openPromptWindow({ title, label, value = '', icon = 'edit' }) {
   });
 }
 
-// G01 — reusable danger confirmation window. `requireName` forces the operator
+// G01 - reusable danger confirmation window. `requireName` forces the operator
 // to retype the exact name before the destructive button unlocks. `extraHtml`
 // adds one decision to the same window (e.g. "also revoke ML access"); the
 // confirmation body is handed to `onConfirm` so it can read those controls.
@@ -730,7 +730,7 @@ function openDeleteWindow({ title, targetName, targetSub, targetIcon = 'folder',
 }
 
 // =============================================================================
-// P01 — project list
+// P01 - project list
 // =============================================================================
 
 async function loadProjects() {
@@ -891,7 +891,7 @@ function renderProjectTable(host, visible) {
         + `<div class="tf-table__cell-sub">${escapeHtml(p.description || '')}</div>`,
       status: chipCell(archived ? 'warn' : 'ok', t(archived ? 'status_archived' : 'status_active')),
       functions: `<tf-chip status="accent">${escapeHtml(accessSummary(p))}</tf-chip> ${functionChips(projectAccess(p).functions, state.catalogues.get(p?.projectId) || [])}`,
-      modules: modules.map((m) => t(`module_${m}`)).join(', ') || '—',
+      modules: modules.map((m) => t(`module_${m}`)).join(', ') || '-',
       members: Number(p.memberCount ?? 0),
       sources: `${p.sourcesReady ?? 0}/${p.sourceCount ?? 0}`,
       updated: formatTimestamp(p.updatedAt),
@@ -1077,7 +1077,7 @@ function openProjectPicker() {
 }
 
 function moduleChips(modules) {
-  return modules.length ? modules.map((id) => `<tf-chip status="info">${escapeHtml(t(`module_${id}`))}</tf-chip>`).join(' ') : '—';
+  return modules.length ? modules.map((id) => `<tf-chip status="info">${escapeHtml(t(`module_${id}`))}</tf-chip>`).join(' ') : '-';
 }
 
 function openSubprojectWindow(parent) {
@@ -1162,7 +1162,7 @@ function renderProjectInheritance(host, project) {
       const result = await ApiBinary.one('projectStudioProjectInheritancePreviewRequest', { projectId: project.projectId, inheritModules: host.querySelector('[data-inheritance-modules]').checked, inheritTaskTypes: host.querySelector('[data-inheritance-types]').checked });
       if (!host.isConnected || request !== generation) return;
       proposedModules = result.proposedModules;
-      const types = (rows) => rows.map((row) => `${escapeHtml(taskTypeLabel(row, t))}${row.active ? '' : ` (${escapeHtml(t('task_type_inactive'))})`}`).join(', ') || '—';
+      const types = (rows) => rows.map((row) => `${escapeHtml(taskTypeLabel(row, t))}${row.active ? '' : ` (${escapeHtml(t('task_type_inactive'))})`}`).join(', ') || '-';
       host.querySelector('[data-inheritance-diff]').innerHTML = `<div class="ps-inheritance-diff"><div><b>${escapeHtml(t('inheritance_diff_current'))}</b><div>${moduleChips(result.currentModules)}</div><p>${types(result.currentTaskTypes)}</p></div><div><b>${escapeHtml(t('inheritance_diff_proposed'))}</b><div>${moduleChips(result.proposedModules)}</div><p>${types(result.proposedTaskTypes)}</p></div></div><span class="ps-field-hint">${escapeHtml(t('inheritance_diff_hint'))}</span>`;
       save?.removeAttribute('disabled');
     } catch (error) { if (request === generation) showError(error); }
@@ -1292,7 +1292,7 @@ function openTaskTransferWindow(task, source = state.project, onSaved) {
   if (!source.access.isOwner || source.access.archived || source.access.ended || task.archivedAt) return;
   const destinations = state.projects.filter((project) => project.projectId !== source.projectId && project.access.isOwner && !project.access.archived && !project.access.ended && project.modules.includes('tasks'));
   const { body, foot, cleanup } = openWindow({ title: t('task_transfer'), subtitle: `${task.taskKey} · ${task.title}`, icon: 'branch', width: 760 });
-  body.innerHTML = `<tf-select data-transfer-destination label="${escapeAttr(t('task_transfer_destination'))}" value=""><option value="">—</option>${destinations.map((project) => `<option value="${escapeAttr(project.projectId)}">${escapeHtml([...projectAncestors(project, state.projects, state.breadcrumbs).map((row) => row.name), project.name].join(' / '))}</option>`).join('')}</tf-select><div data-transfer-preview></div><div class="ps-field-hint">${escapeHtml(t('task_transfer_alias_hint'))}</div><div data-form-error class="ps-form-error" hidden></div>`;
+  body.innerHTML = `<tf-select data-transfer-destination label="${escapeAttr(t('task_transfer_destination'))}" value=""><option value="">-</option>${destinations.map((project) => `<option value="${escapeAttr(project.projectId)}">${escapeHtml([...projectAncestors(project, state.projects, state.breadcrumbs).map((row) => row.name), project.name].join(' / '))}</option>`).join('')}</tf-select><div data-transfer-preview></div><div class="ps-field-hint">${escapeHtml(t('task_transfer_alias_hint'))}</div><div data-form-error class="ps-form-error" hidden></div>`;
   foot.innerHTML = `<div></div><div class="ps-footer-right"><tf-button variant="ghost" data-action="cancel">${escapeHtml(t('action_cancel'))}</tf-button><tf-button variant="primary" icon="branch" data-action="transfer" disabled>${escapeHtml(t('task_transfer'))}</tf-button></div>`;
   let version = 0;
   let preview = null;
@@ -1326,7 +1326,7 @@ function openTaskTransferWindow(task, source = state.project, onSaved) {
 }
 
 // =============================================================================
-// P02 — creation wizard (3 steps in a tf-window)
+// P02 - creation wizard (3 steps in a tf-window)
 // =============================================================================
 
 function openWizard() {
@@ -1641,7 +1641,7 @@ function openWizard() {
 }
 
 // =============================================================================
-// Project shell — header + module tabs
+// Project shell - header + module tabs
 // =============================================================================
 
 // `deep` (optional) jumps straight into a tab after opening; used by the
@@ -1892,7 +1892,7 @@ function projectId() {
 }
 
 // =============================================================================
-// P03 — overview (KPI + activity + quick actions)
+// P03 - overview (KPI + activity + quick actions)
 // =============================================================================
 
 // Tab counters mirror the mockup ("Wiedza 4", "Testy 128"). Sources and members
@@ -1966,7 +1966,7 @@ async function renderOverview() {
   const kv = (key) => Number(kpis?.[key] ?? 0);
   const hasTests = canArea('tests');
 
-  // The dashboard answers four questions — what do we have, how good is it,
+  // The dashboard answers four questions - what do we have, how good is it,
   // what is broken, is the knowledge ready. Every other counter lives next to
   // its own tab or section; a wall of raw numbers here reads as noise.
   const casesTotal = kv('casesTotal');
@@ -1980,7 +1980,7 @@ async function renderOverview() {
         delta="${escapeAttr(`${t('kpi_cases_approved_suffix', { count: casesApproved })} · ${t('kpi_suites', { count: suitesTotal })}`)}"
         delta-type="neutral"></tf-stat-card>` : '';
   const passCard = hasTests ? `
-      <tf-stat-card id="ps-kpi-pass" icon="check" label="${escapeAttr(t('kpi_pass_rate'))}" value="—"></tf-stat-card>` : '';
+      <tf-stat-card id="ps-kpi-pass" icon="check" label="${escapeAttr(t('kpi_pass_rate'))}" value="-"></tf-stat-card>` : '';
   const defectsCard = canArea('tasks') ? `
       <tf-stat-card id="ps-kpi-defects" icon="alert" label="${escapeAttr(t('kpi_defects'))}" value="${defectsOpen}"
         accent="${defectsOpen > 0 ? 'danger' : 'success'}"
@@ -2070,7 +2070,7 @@ async function renderOverview() {
 // Pass-rate and the two charts are derived from finished runs rather than from
 // OverviewKpis: the counters carry totals, while the dashboard needs the trend
 // and the last-run comparison. Failures here leave the cards in their empty
-// state — an overview must still render when reports are unavailable.
+// state - an overview must still render when reports are unavailable.
 async function loadOverviewCharts() {
   const pid = projectId();
   const decided = (r) => Number(r.passed ?? 0) + Number(r.failed ?? 0) + Number(r.blocked ?? 0);
@@ -2156,7 +2156,7 @@ async function loadOverviewCharts() {
   const line = trendHost.firstElementChild;
   line.height = 150;
   line.legend = { position: 'none' };
-  // Dates are labels, not numbers — without a category scale the axis renders a
+  // Dates are labels, not numbers - without a category scale the axis renders a
   // 0..1 numeric range and the points land off-chart.
   line.xAxis = { scale: 'category', min: null, max: null, ticks: null, format: null };
   line.yAxis = { scale: 'linear', min: 0, max: 100, ticks: 4, format: (v) => `${v}%` };
@@ -2257,7 +2257,7 @@ async function renderKnowledgeView() {
 }
 
 // =============================================================================
-// Knowledge graph — entities and relations extracted from the project's files
+// Knowledge graph - entities and relations extracted from the project's files
 // =============================================================================
 
 const GRAPH_VIEW_LIMIT = 2000;
@@ -2354,7 +2354,7 @@ async function renderKnowledgeGraph() {
 }
 
 // =============================================================================
-// W01 — sources list + live ingest
+// W01 - sources list + live ingest
 // =============================================================================
 
 async function loadSources() {
@@ -2553,7 +2553,7 @@ async function reingestSource(sourceId) {
   }
 }
 
-// W01 "Odśwież" — git fetch + delta re-index; the returned job is tracked like
+// W01 "Odśwież" - git fetch + delta re-index; the returned job is tracked like
 // any other ingest job.
 async function refreshGitSource(sourceId) {
   try {
@@ -2567,7 +2567,7 @@ async function refreshGitSource(sourceId) {
   }
 }
 
-// W02 — endpoint list parsed out of an OpenAPI/Swagger source.
+// W02 - endpoint list parsed out of an OpenAPI/Swagger source.
 async function openApiSpecEndpoints(sourceId) {
   const source = state.sources.find((s) => s?.sourceId === sourceId);
   let endpoints = [];
@@ -2762,7 +2762,7 @@ function stopAllJobTracking() {
 }
 
 // =============================================================================
-// W02 — add source window (documents upload + URL; other kinds announced)
+// W02 - add source window (documents upload + URL; other kinds announced)
 // =============================================================================
 
 function openSourceWindow() {
@@ -3134,7 +3134,7 @@ function openSourceEditWindow(source) {
 }
 
 // =============================================================================
-// W03 — knowledge-base search
+// W03 - knowledge-base search
 // =============================================================================
 
 function renderKbSearch() {
@@ -3172,7 +3172,7 @@ function renderKbSearch() {
 
   byId('ps-kb-run')?.addEventListener('click', () => runKbSearch());
   // tf-searchbox swallows Enter and emits its own "search" event, so the keydown
-  // handler alone never fired the query — pressing Enter looked like nothing
+  // handler alone never fired the query - pressing Enter looked like nothing
   // happened at all.
   byId('ps-kb-query')?.addEventListener('search', (e) => {
     state.kbQuery = String(e.detail?.value ?? '');
@@ -3180,7 +3180,7 @@ function renderKbSearch() {
   });
 
   renderKbResults();
-  // Source chips need the source list — lazy-load it when the operator lands
+  // Source chips need the source list - lazy-load it when the operator lands
   // straight on the search view.
   if (!state.sources.length) {
     loadSources().then(() => {
@@ -3275,7 +3275,7 @@ function renderKbResults() {
 }
 
 // =============================================================================
-// W04 — source files with pagination + preview
+// W04 - source files with pagination + preview
 // =============================================================================
 
 async function renderFilesView() {
@@ -3506,7 +3506,7 @@ function renderFilesTable() {
     path: f.path,
     status: { status: FILE_STATUS_CHIP[f.status] || 'info', label: t(`file_status_${f.status}`) },
     // Skip/error reason surfaces inline (skipped files carry it in `error`).
-    note: f.error || '—',
+    note: f.error || '-',
     size: formatBytes(Number(f.sizeBytes ?? 0)),
     chunks: f.chunkCount ?? 0,
     updated: formatTimestamp(f.updatedAt),
@@ -3605,7 +3605,7 @@ async function openFilePreview(fileId) {
 }
 
 // =============================================================================
-// C01 — project chat (private per user, streamed replies with citations)
+// C01 - project chat (private per user, streamed replies with citations)
 // =============================================================================
 
 async function renderChat() {
@@ -3640,7 +3640,7 @@ async function renderChat() {
               <tf-tooltip block align="start" side="bottom" delay="120">
                 <div class="chat-metric is-decode" id="ps-chat-decode" tabindex="0">
                   <div class="chat-metric__k">${sprite('gauge')}<span>${escapeHtml(chatT('metric_decode'))}</span><span class="lbl-full"> · ${escapeHtml(chatT('metric_scope'))}</span></div>
-                  <div class="chat-metric__v"><b id="ps-m-cur">—</b><small>${escapeHtml(chatT('perf_decode'))}</small></div>
+                  <div class="chat-metric__v"><b id="ps-m-cur">-</b><small>${escapeHtml(chatT('perf_decode'))}</small></div>
                   <div class="chat-metric__sub" id="ps-m-sub"></div>
                   <svg class="chat-metric__spark" id="ps-m-spark" viewBox="0 0 64 22" aria-hidden="true"></svg>
                 </div>
@@ -3648,7 +3648,7 @@ async function renderChat() {
               </tf-tooltip>
               <div class="chat-metric" id="chat-ttft" tabindex="0" title="${escapeAttr(chatT('metric_ttft_hint'))}">
                 <div class="chat-metric__k">${escapeHtml(chatT('perf_ttft'))}</div>
-                <div class="chat-metric__v"><b id="ps-m-ttft">—</b><small id="ps-m-ttft-unit" hidden>ms</small></div>
+                <div class="chat-metric__v"><b id="ps-m-ttft">-</b><small id="ps-m-ttft-unit" hidden>ms</small></div>
               </div>
               <div class="top-actions">
                 <div class="ps-chat-title" id="ps-chat-title"></div>
@@ -3952,7 +3952,7 @@ function updateChatMetrics() {
   const lang = I18n.getLanguage();
   const metrics = state.chatId ? state.chatMetrics.get(state.chatId) : null;
   const stats = metrics ? metrics.stats() : null;
-  byId('ps-m-cur').textContent = stats ? fmtRate(stats.cur, lang) : '—';
+  byId('ps-m-cur').textContent = stats ? fmtRate(stats.cur, lang) : '-';
   const sub = byId('ps-m-sub');
   sub.innerHTML = stats
     ? escapeHtml(chatT('metric_avg', { avg: fmtRate(stats.avg, lang), n: stats.n })).replaceAll('&lt;b&gt;', '<b>').replaceAll('&lt;/b&gt;', '</b>')
@@ -3962,7 +3962,7 @@ function updateChatMetrics() {
   const richTip = (key) => escapeHtml(chatT(key)).replaceAll('&lt;b&gt;', '<b>').replaceAll('&lt;/b&gt;', '</b>');
   tip.innerHTML = stats ? `<b>${escapeHtml(chatT('tip_title'))}</b> ${richTip('tip_body')}` : `<b>${escapeHtml(chatT('tip_title'))}</b> ${richTip('tip_empty')}`;
   hero.classList.toggle('has-data', !!stats);
-  byId('ps-m-ttft').textContent = metrics?.ttftMs ? String(metrics.ttftMs) : '—';
+  byId('ps-m-ttft').textContent = metrics?.ttftMs ? String(metrics.ttftMs) : '-';
   byId('ps-m-ttft-unit').hidden = !metrics?.ttftMs;
 }
 
@@ -4166,7 +4166,7 @@ function deleteCurrentChat() {
 }
 
 // =============================================================================
-// X03 — members
+// X03 - members
 // =============================================================================
 
 async function renderMembers() {
@@ -4244,7 +4244,7 @@ function permissionChipStatus(level) {
 }
 
 function permissionLetter(level) {
-  return ({ none: '—', read: 'R', write: 'W', admin: 'A' })[level] || '—';
+  return ({ none: '-', read: 'R', write: 'W', admin: 'A' })[level] || '-';
 }
 
 function areaLabel(area) {
@@ -4525,7 +4525,7 @@ function openInviteWindow() {
 }
 
 // =============================================================================
-// X04 — settings (basics, project agents, tags, danger zone)
+// X04 - settings (basics, project agents, tags, danger zone)
 // =============================================================================
 
 async function renderSettings() {
@@ -4928,7 +4928,7 @@ async function renderSettings() {
 }
 
 // =============================================================================
-// F2 — shared helpers (wire field access, chips, tags, members, attachments)
+// F2 - shared helpers (wire field access, chips, tags, members, attachments)
 // =============================================================================
 
 const F2_PAGE_SIZE = 25;
@@ -4995,7 +4995,7 @@ function watchChatLayout() {
   requestAnimationFrame(sizeChatLayout);
 }
 
-// One listener for the whole module — it no-ops whenever the chat is not open.
+// One listener for the whole module - it no-ops whenever the chat is not open.
 window.addEventListener('resize', () => sizeChatLayout());
 
 // Date only (no clock) for header stamps.
@@ -5220,7 +5220,7 @@ function toCsv(rows, columns) {
   }, new Set())];
   const quote = (v) => {
     let s = v == null ? '' : String(v);
-    // Spreadsheets execute cells starting with =, +, -, @ or tab as formulas —
+    // Spreadsheets execute cells starting with =, +, -, @ or tab as formulas -
     // prefix an apostrophe so exported user content stays inert.
     if (/^[=+\-@\t]/.test(s)) s = `'${s}`;
     return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
@@ -5245,7 +5245,7 @@ function attachmentRowHtml(att, index, { removable = false } = {}) {
 }
 
 // =============================================================================
-// F2 — tests tab shell (sub-nav: cases / suites / runs / generations / reports)
+// F2 - tests tab shell (sub-nav: cases / suites / runs / generations / reports)
 // =============================================================================
 
 const TESTS_SEGMENTS = ['cases', 'suites', 'runs', 'generations', 'environments', 'schedules', 'reports'];
@@ -5337,7 +5337,7 @@ function stopTestsLive() {
 }
 
 // =============================================================================
-// T01 — test cases list (filters, bulk actions, pagination, CSV import)
+// T01 - test cases list (filters, bulk actions, pagination, CSV import)
 // =============================================================================
 
 async function loadCasesPage() {
@@ -5486,17 +5486,17 @@ function renderCasesTable() {
           + `<div class="tf-table__cell-sub">${escapeHtml(shortId(caseId))}</div>`,
         kind: chipCell('info', t(`case_kind_${c.kind}`)),
         priority: chipCell(PRIORITY_CHIP[c.priority], t(`prio_${c.priority}`)),
-        tags: (c?.tagIds || []).map(tagNameById).filter(Boolean).join(', ') || '—',
+        tags: (c?.tagIds || []).map(tagNameById).filter(Boolean).join(', ') || '-',
         status: chipCell(CASE_STATUS_CHIP[c.status], t(`case_status_${c.status}`)),
         // A <use> reference cannot resolve document symbols from inside the
         // table's shadow root, so this column carries a label, not an icon.
-        author: c?.createdByName || '—',
+        author: c?.createdByName || '-',
         origin: c.origin === 'agent'
           ? chipCell('accent', t('origin_agent'))
           : chipCell('info', t('origin_user')),
         lastResult: lastResult
           ? chipCell(ITEM_STATUS_CHIP[lastResult], t(`item_status_${lastResult}`))
-          : chipCell('info', '—'),
+          : chipCell('info', '-'),
         updated: formatTimestamp(c?.updatedAt),
       };
     });
@@ -5563,10 +5563,10 @@ function renderCasesTable() {
 function taskLinkLabels(task) {
   try {
     const parsed = JSON.parse(task?.linksJson || '[]');
-    if (!Array.isArray(parsed) || !parsed.length) return '—';
-    return parsed.map((l) => l.label || l.id || '').filter(Boolean).join(', ') || '—';
+    if (!Array.isArray(parsed) || !parsed.length) return '-';
+    return parsed.map((l) => l.label || l.id || '').filter(Boolean).join(', ') || '-';
   } catch {
-    return '—';
+    return '-';
   }
 }
 
@@ -5776,7 +5776,7 @@ function openCsvImportWindow() {
 }
 
 // =============================================================================
-// T02 — manual case editor (steps, versions, attachments, optimistic locking)
+// T02 - manual case editor (steps, versions, attachments, optimistic locking)
 // =============================================================================
 
 // `kind` only matters for a NEW case: an existing one carries its own kind,
@@ -6188,7 +6188,7 @@ function renderCaseAttachments(editable) {
 }
 
 // =============================================================================
-// T03 — code case editor (tf-code-editor + AI assist + try run)
+// T03 - code case editor (tf-code-editor + AI assist + try run)
 // =============================================================================
 
 // Per-kind configuration block of a code case; the field set mirrors the
@@ -6257,12 +6257,12 @@ function codeCaseSectionsHtml(ed, editable) {
             const suffix = lang.executable
               ? (ready ? t('code_language_ready') : t('code_language_no_runner'))
               : t('code_language_unavailable');
-            return `<option value="${lang.id}" ${lang.id === ed.language ? 'selected' : ''} ${lang.executable ? '' : 'disabled'}>${escapeHtml(`${lang.id} — ${suffix}`)}</option>`;
+            return `<option value="${lang.id}" ${lang.id === ed.language ? 'selected' : ''} ${lang.executable ? '' : 'disabled'}>${escapeHtml(`${lang.id} - ${suffix}`)}</option>`;
           }).join('')}
         </tf-select>
         ${canArea('environments') ? `<tf-select id="ps-code-env" label="${escapeAttr(t('code_env_label'))}" value="${escapeAttr(ed.envId)}">
           <option value="">${escapeHtml(approved.length ? t('assign_choose') : t('code_env_missing'))}</option>
-          ${approved.map((env) => `<option value="${escapeAttr(env?.environmentId)}" ${env?.environmentId === ed.envId ? 'selected' : ''}>${escapeHtml(`${env.name} — ${env?.baseUrl}`)}</option>`).join('')}
+          ${approved.map((env) => `<option value="${escapeAttr(env?.environmentId)}" ${env?.environmentId === ed.envId ? 'selected' : ''}>${escapeHtml(`${env.name} - ${env?.baseUrl}`)}</option>`).join('')}
         </tf-select>` : ''}
         <span class="ps-toolbar-spacer"></span>
         ${canArea('tests', 'write') ? `
@@ -6582,7 +6582,7 @@ function stopCodeAssist() {
 
 // Two-column "current / proposed" view. The comparison base is the selection
 // when there was one (the agent then returns only that fragment), otherwise the
-// whole script — the same contract the server prompt states.
+// whole script - the same contract the server prompt states.
 function renderAssistProposal(ed, proposal) {
   const hostEl = byId('ps-ai-proposal');
   if (!hostEl) return;
@@ -6890,7 +6890,7 @@ async function restoreCaseVersion(ed, version) {
 }
 
 // =============================================================================
-// T04 — generation wizard (3 steps; F2 supports 'manual' only)
+// T04 - generation wizard (3 steps; F2 supports 'manual' only)
 // =============================================================================
 
 function openGenerationWindow() {
@@ -7013,7 +7013,7 @@ function openGenerationWindow() {
   const renderAgentSelect = () => {
     const sel = body.querySelector('#ps-gen-agent');
     if (!sel) return;
-    // The select is already connected — light-DOM options were consumed at
+    // The select is already connected - light-DOM options were consumed at
     // build time, so async option lists must go through setOptions().
     sel.setOptions([
       { value: '', label: t('gen_agent_default') },
@@ -7051,7 +7051,7 @@ function openGenerationWindow() {
       <div class="ps-gen-summary">
         <div><span>${escapeHtml(t('gen_summary_kind'))}</span><b>${escapeHtml(t(`case_kind_${gw.kind}`))}</b></div>
         <div><span>${escapeHtml(t('gen_summary_count'))}</span><b>${escapeHtml(gw.count || t('gen_count_auto'))}</b></div>
-        <div><span>${escapeHtml(t('gen_summary_sources'))}</span><b>${escapeHtml(names.join(', ') || '—')}</b></div>
+        <div><span>${escapeHtml(t('gen_summary_sources'))}</span><b>${escapeHtml(names.join(', ') || '-')}</b></div>
       </div>
     `;
   };
@@ -7158,7 +7158,7 @@ function openGenerationWindow() {
 }
 
 // =============================================================================
-// T05 — generations list + detail (live for the initiator, polling for others)
+// T05 - generations list + detail (live for the initiator, polling for others)
 // =============================================================================
 
 async function renderGenerationsView() {
@@ -7243,7 +7243,7 @@ function renderGenerationsTable() {
       + `<div class="tf-table__cell-sub">${escapeHtml(shortId(g?.genId))}</div>`,
     kind: chipCell(CASE_KIND_CHIP[g.kind] || 'info', t(`case_kind_${g.kind}`)),
     status: chipCell(GEN_STATUS_CHIP[g.status], t(`gen_status_${g.status}`)),
-    agent: g?.agentName || '—',
+    agent: g?.agentName || '-',
     progress: t('gens_progress', {
       generated: Number(g?.casesGenerated ?? 0),
       accepted: Number(g?.casesAccepted ?? 0),
@@ -7471,7 +7471,7 @@ async function reviewGeneration(mode) {
 }
 
 // Live view: the initiator subscribes to the agent-run event stream (run-scope
-// ACL admits only the run owner — run_events.rs:203); everyone else relies on
+// ACL admits only the run owner - run_events.rs:203); everyone else relies on
 // the 3 s GenerationGet poll, which stays the source of truth for both.
 function startGenLive(run, initiator) {
   const s = f2();
@@ -7539,7 +7539,7 @@ function startGenLive(run, initiator) {
 }
 
 // =============================================================================
-// T12 — test environments (list, editor window, admin approval queue)
+// T12 - test environments (list, editor window, admin approval queue)
 // =============================================================================
 
 function envAuthLabel(env) {
@@ -7708,17 +7708,17 @@ function buildEnvExpansion(env) {
     ${env?.isPrivateAddress ? `<div class="ps-banner-warn">${sprite('alert')}<span>${escapeHtml(t('env_private_address'))}</span></div>` : ''}
     ${reason ? `<div class="ps-banner-info">${sprite('info')}<span>${escapeHtml(t('env_reason_prefix', { reason }))}</span></div>` : ''}
     <div class="ps-case-info-list">
-      <div><span>${escapeHtml(t('env_requested_by'))}</span><b>${escapeHtml(env?.requestedByName || '—')}</b></div>
-      <div><span>${escapeHtml(t('env_decided_by'))}</span><b>${escapeHtml(env?.decidedByName || '—')}</b></div>
-      <div><span>${escapeHtml(t('env_decided_at'))}</span><b>${escapeHtml(env?.decidedAt ? formatTimestamp(env?.decidedAt) : '—')}</b></div>
-      <div><span>${escapeHtml(t('env_allowlist_label'))}</span><b>${escapeHtml(allowlist.join(', ') || '—')}</b></div>
+      <div><span>${escapeHtml(t('env_requested_by'))}</span><b>${escapeHtml(env?.requestedByName || '-')}</b></div>
+      <div><span>${escapeHtml(t('env_decided_by'))}</span><b>${escapeHtml(env?.decidedByName || '-')}</b></div>
+      <div><span>${escapeHtml(t('env_decided_at'))}</span><b>${escapeHtml(env?.decidedAt ? formatTimestamp(env?.decidedAt) : '-')}</b></div>
+      <div><span>${escapeHtml(t('env_allowlist_label'))}</span><b>${escapeHtml(allowlist.join(', ') || '-')}</b></div>
     </div>
     ${headers && headers !== '{}' ? `<div class="ps-code-block">${escapeHtml(headers)}</div>` : ''}
   `;
   return wrap;
 }
 
-// T12 window — create/edit. `secret` is input-only: left untouched it keeps the
+// T12 window - create/edit. `secret` is input-only: left untouched it keeps the
 // stored value (the wire sends null), emptied explicitly it clears it.
 function openEnvironmentWindow(env) {
   const editing = !!env;
@@ -7950,7 +7950,7 @@ async function renderEnvApprovalsView() {
             </div>
             <div class="ps-approval-justification">
               <span class="ps-field-label">${escapeHtml(t('env_justification_label'))}</span>
-              <p>${escapeHtml(item?.justification || '—')}</p>
+              <p>${escapeHtml(item?.justification || '-')}</p>
             </div>
             <div class="ps-approval-actions">
               <tf-input data-reject-reason label="${escapeAttr(t('env_reject_reason_label'))}"
@@ -7998,7 +7998,7 @@ async function renderEnvApprovalsView() {
 }
 
 // =============================================================================
-// T06 — suites (list + two-pane editor with explicit ordering)
+// T06 - suites (list + two-pane editor with explicit ordering)
 // =============================================================================
 
 async function renderSuitesView() {
@@ -8084,7 +8084,7 @@ function renderSuitesTable() {
         : chipCell('ok', t('suites_ok')),
       lastRun: lastRun
         ? `#${lastRun?.runNo} · ${t(`run_status_${lastRun.status}`)}`
-        : '—',
+        : '-',
       updated: formatTimestamp(suite?.updatedAt),
     };
   });
@@ -8144,7 +8144,7 @@ async function openSuiteEditor(suiteId) {
     loaded: !suiteId,
     name: '',
     description: '',
-    // Ordered [{ caseId, title, priority, status }] — array order = positions.
+    // Ordered [{ caseId, title, priority, status }] - array order = positions.
     cases: [],
     pool: [],
     poolFilter: '',
@@ -8457,7 +8457,7 @@ function renderSuiteMembers(editable) {
 }
 
 // =============================================================================
-// T07/T08 — test runs (list + creation window)
+// T07/T08 - test runs (list + creation window)
 // =============================================================================
 
 async function loadRunsPage() {
@@ -8645,7 +8645,7 @@ function deleteRun(run) {
   });
 }
 
-// T08 — new run window. `prefill` supports { suiteId, suiteName } (from the
+// T08 - new run window. `prefill` supports { suiteId, suiteName } (from the
 // suites list) and { fromFailedRunId, fromFailedLabel } (from run results).
 async function openRunWindow(prefill = {}) {
   if (!canArea('tests', 'write') || (prefill.runType && prefill.runType !== 'manual' && !canTryRun())) return;
@@ -8659,7 +8659,7 @@ async function openRunWindow(prefill = {}) {
   const rw = {
     name: prefill.name || '',
     // 'manual' keeps the F2 tester flow; 'auto'/'perf' submit to the test
-    // runner (RunStartAuto) — the server derives the final run_type from the
+    // runner (RunStartAuto) - the server derives the final run_type from the
     // selected case kinds, the choice here drives the form.
     runType: prefill.runType || 'manual',
     source: prefill.fromFailedRunId ? 'failed' : 'suite',
@@ -9073,14 +9073,14 @@ async function openRunWindow(prefill = {}) {
     rw.environmentId = approved.length === 1 ? approved[0]?.environmentId : '';
     body.querySelector('#ps-run-environment')?.setOptions([
       { value: '', label: approved.length ? t('assign_choose') : t('run_env_none') },
-      ...approved.map((env) => ({ value: env?.environmentId, label: `${env.name} — ${env?.baseUrl}` })),
+      ...approved.map((env) => ({ value: env?.environmentId, label: `${env.name} - ${env?.baseUrl}` })),
     ], rw.environmentId);
     await loadRunners();
     body.querySelector('#ps-run-runner')?.setOptions([
       { value: '', label: t('run_runner_auto') },
       ...(f2().runners || []).map((r) => ({
         value: r?.serviceId,
-        label: `${r?.displayName || r?.engineId} — ${runnerToolchainLabel(r)}`,
+        label: `${r?.displayName || r?.engineId} - ${runnerToolchainLabel(r)}`,
       })),
     ], '');
 
@@ -9090,7 +9090,7 @@ async function openRunWindow(prefill = {}) {
 }
 
 // =============================================================================
-// T11 — run detail (results, expandable items, my items, CSV export)
+// T11 - run detail (results, expandable items, my items, CSV export)
 // =============================================================================
 
 async function openRunDetail(runId) {
@@ -9299,7 +9299,7 @@ function renderRunItemsTable(rd) {
     status: chipCell(ITEM_STATUS_CHIP[it.status], t(`item_status_${it.status}`)),
     steps: `${Number(it?.stepsDone ?? 0)}/${Number(it?.stepsTotal ?? 0)}`,
     duration: formatDuration(Number(it?.durationSecs ?? 0)),
-    finished: it?.finishedAt ? formatTimestamp(it?.finishedAt) : '—',
+    finished: it?.finishedAt ? formatTimestamp(it?.finishedAt) : '-',
   }));
 }
 
@@ -9369,7 +9369,7 @@ function buildRunItemExpansion(item) {
 }
 
 // SQLite timestamps carry no zone marker but are UTC, so they must be parsed
-// the same way formatTimestamp does — otherwise a fresh run looks hours long.
+// the same way formatTimestamp does - otherwise a fresh run looks hours long.
 function parseTimestamp(value) {
   if (!value) return NaN;
   const raw = String(value);
@@ -9379,16 +9379,16 @@ function parseTimestamp(value) {
 // Wall-clock length of a run; a still-running run measures against "now".
 function runElapsed(run) {
   const started = parseTimestamp(run?.startedAt);
-  if (!Number.isFinite(started)) return '—';
+  if (!Number.isFinite(started)) return '-';
   const finishedRaw = run?.finishedAt;
   const end = finishedRaw ? parseTimestamp(finishedRaw) : Date.now();
-  if (!Number.isFinite(end) || end < started) return '—';
+  if (!Number.isFinite(end) || end < started) return '-';
   return formatDuration(Math.round((end - started) / 1000));
 }
 
 function formatDuration(secs) {
   const n = Number(secs) || 0;
-  if (n <= 0) return '—';
+  if (n <= 0) return '-';
   const m = Math.floor(n / 60);
   const sRest = n % 60;
   return m > 0 ? `${m}m ${sRest}s` : `${sRest}s`;
@@ -9429,7 +9429,7 @@ function exportRunCsv(rd) {
 }
 
 // =============================================================================
-// T10/T11 — automated + perf runs (live view, artifacts, perf metrics)
+// T10/T11 - automated + perf runs (live view, artifacts, perf metrics)
 // =============================================================================
 
 // Test-runner discovery is shared by the run window and the code editor; the
@@ -9525,7 +9525,7 @@ async function renderAutoRunView() {
         <div class="ps-detail-name">#${run?.runNo} ${escapeHtml(run.name)}</div>
         <div class="ps-detail-sub">
           ${escapeHtml(run?.suiteName || t('runs_adhoc'))} ·
-          ${escapeHtml(t('auto_env_prefix'))}: ${escapeHtml(run?.environmentName || '—')} ·
+          ${escapeHtml(t('auto_env_prefix'))}: ${escapeHtml(run?.environmentName || '-')} ·
           ${escapeHtml(run?.createdByName || '')} · ${escapeHtml(formatTimestamp(run?.startedAt))}
         </div>
       </div>
@@ -9861,7 +9861,7 @@ function startAutoRunLive(ar) {
           else ar.items.push(incoming);
           const table = byId('ps-auto-items-table');
           if (table) assignAutoItemRows(table, ar);
-          appendLog(`${incoming?.caseTitle} — ${t(`item_status_${incoming.status}`)}`);
+          appendLog(`${incoming?.caseTitle} - ${t(`item_status_${incoming.status}`)}`);
         } else if (kind === 'artifact' && body.artifact) {
           appendLog(`${t('auto_artifact_ready')}: ${body.artifact?.name}`);
         }
@@ -9945,7 +9945,7 @@ function exportAutoRunCsv(ar) {
 
 function formatMillis(ms) {
   const n = Number(ms) || 0;
-  if (n <= 0) return '—';
+  if (n <= 0) return '-';
   if (n < 1000) return `${Math.round(n)} ms`;
   const secs = n / 1000;
   if (secs < 60) return `${secs.toFixed(2)} s`;
@@ -9964,7 +9964,7 @@ function formatElapsed(secs) {
 }
 
 // =============================================================================
-// T09 — tester execution desk
+// T09 - tester execution desk
 // =============================================================================
 
 async function claimAndExec(runId, itemId) {
@@ -10214,7 +10214,7 @@ function renderExecSteps() {
       noteEl.value = step.note;
       noteEl.addEventListener('input', () => { step.note = String(noteEl.value ?? ''); });
       noteEl.addEventListener('change', () => {
-        // A pending fail/blocked verdict waits for the note — send it as soon
+        // A pending fail/blocked verdict waits for the note - send it as soon
         // as the tester provides one (verdicts persist immediately by design).
         if (step.pendingStatus && step.note.trim()) sendExecStep(i, step.pendingStatus);
       });
@@ -10377,7 +10377,7 @@ async function finishExecItem() {
 }
 
 // =============================================================================
-// T14 — reports (5 report kinds over the generic ReportQuery; CSV client-side)
+// T14 - reports (5 report kinds over the generic ReportQuery; CSV client-side)
 // =============================================================================
 
 const REPORT_KINDS = [
@@ -10482,7 +10482,7 @@ function reportSectionShell(kind, icon, chartId, extraActions = '') {
 }
 
 // The four headline numbers of the reports dashboard, derived from the report
-// rows already fetched — no extra round trip.
+// rows already fetched - no extra round trip.
 function renderReportKpis() {
   const host = byId('ps-reports-kpis');
   const rep = f2().reports;
@@ -10541,7 +10541,7 @@ function renderReportSections() {
     ${reportSectionShell('tester_activity', 'users', 'ps-rep-activity')}
   `;
   // renderReportSections may run twice on the same grid element (initial view
-  // + after "Generate") — wire the CSV delegate only once.
+  // + after "Generate") - wire the CSV delegate only once.
   if (!grid.dataset.csvWired) {
     grid.dataset.csvWired = '1';
     grid.addEventListener('click', (e) => {
@@ -10561,13 +10561,13 @@ function renderReportSections() {
     });
   }
 
-  // 1) Trend — pass-rate line over time.
+  // 1) Trend - pass-rate line over time.
   const trendHost = byId('ps-rep-trend');
   const trendRows = reportRows('runs_over_time', trendHost);
   if (trendRows) {
     const points = trendRows.map((row) => {
       const x = String(rowVal(row, ['date', 'day', 'bucket', 'label'], ''));
-      // Backend rows carry per-status counts only — derive the total here.
+      // Backend rows carry per-status counts only - derive the total here.
       const passed = Number(rowVal(row, ['passed'], 0));
       const total = ['passed', 'failed', 'blocked', 'skipped']
         .reduce((sum, key) => sum + Number(rowVal(row, [key], 0)), 0);
@@ -10584,7 +10584,7 @@ function renderReportSections() {
     trendHost.replaceChildren(chart);
   }
 
-  // 2) Results — stacked bar per suite/run bucket.
+  // 2) Results - stacked bar per suite/run bucket.
   const resultsHost = byId('ps-rep-results');
   const resultRows = reportRows('suite_pass_rate', resultsHost);
   if (resultRows) {
@@ -10594,7 +10594,7 @@ function renderReportSections() {
       { key: 'blocked', tone: 'warning' },
       { key: 'skipped', tone: 'muted' },
     ];
-    const catOf = (row) => String(rowVal(row, ['suite_name', 'suite', 'run_no', 'name', 'label', 'date'], '—'));
+    const catOf = (row) => String(rowVal(row, ['suite_name', 'suite', 'run_no', 'name', 'label', 'date'], '-'));
     const chart = document.createElement('tf-bar-chart');
     chart.height = 240;
     chart.stacking = 'stacked';
@@ -10627,7 +10627,7 @@ function renderReportSections() {
     `;
     const table = testersHost.querySelector('tf-table');
     table.rows = testerRows.map((row) => ({
-      tester: String(rowVal(row, ['tester_name', 'tester', 'display_name', 'name'], '—')),
+      tester: String(rowVal(row, ['tester_name', 'tester', 'display_name', 'name'], '-')),
       done: Number(rowVal(row, ['executed'], 0)),
       passed: Number(rowVal(row, ['passed'], 0)),
       failed: Number(rowVal(row, ['failed'], 0)),
@@ -10636,7 +10636,7 @@ function renderReportSections() {
     }));
   }
 
-  // 4) Source coverage — custom rows so uncovered sources can be highlighted.
+  // 4) Source coverage - custom rows so uncovered sources can be highlighted.
   const coverageHost = byId('ps-rep-coverage');
   const coverageRows = reportRows('source_coverage', coverageHost);
   if (coverageRows) {
@@ -10651,21 +10651,21 @@ function renderReportSections() {
         const approved = Number(rowVal(row, ['cases_approved'], 0));
         return `
           <div class="ps-coverage-row ${cases === 0 ? 'is-uncovered' : ''}">
-            <span class="ps-coverage-name">${escapeHtml(String(rowVal(row, ['source_name', 'source', 'name'], '—')))}</span>
+            <span class="ps-coverage-name">${escapeHtml(String(rowVal(row, ['source_name', 'source', 'name'], '-')))}</span>
             <span>${cases === 0 ? `<tf-chip status="err">${escapeHtml(t('report_uncovered'))}</tf-chip>` : cases}</span>
-            <span>${cases === 0 ? '—' : approved}</span>
+            <span>${cases === 0 ? '-' : approved}</span>
           </div>
         `;
       }).join('')}
     `;
   }
 
-  // 5) Defects — pie by severity.
+  // 5) Defects - pie by severity.
   const defectsHost = byId('ps-rep-defects');
   const defectRows = reportRows('defects', defectsHost);
   if (defectRows) {
     const tones = { low: 'info', medium: 'primary', high: 'warning', critical: 'critical' };
-    // Backend emits one row per (severity, status) pair — fold counts into a
+    // Backend emits one row per (severity, status) pair - fold counts into a
     // single slice per severity so the pie has no duplicate segments.
     const bySeverity = new Map();
     for (const row of defectRows) {
@@ -10714,7 +10714,7 @@ function reportRows(kind, hostEl) {
 }
 
 // =============================================================================
-// T14 (F4) — report 7: performance trend + run comparison
+// T14 (F4) - report 7: performance trend + run comparison
 // =============================================================================
 
 // perf_trend rows are one per (run, endpoint): {run_id, run_no, started_at,
@@ -10816,7 +10816,7 @@ function renderPerfReport() {
     </tf-table>
   `;
   tableHost.querySelector('tf-table').rows = latestRows.map((row) => ({
-    endpoint: String(rowVal(row, ['endpoint'], '—')),
+    endpoint: String(rowVal(row, ['endpoint'], '-')),
     p50: formatNum(rowVal(row, ['p50_ms'], 0)),
     p90: formatNum(rowVal(row, ['p90_ms'], 0)),
     p99: formatNum(rowVal(row, ['p99_ms'], 0)),
@@ -10923,11 +10923,11 @@ function openPerfCompareWindow() {
 }
 
 function renderPerfCompareTable(host, rows) {
-  const metric = (side, key) => (side && side[key] != null ? formatNum(side[key]) : '—');
+  const metric = (side, key) => (side && side[key] != null ? formatNum(side[key]) : '-');
   // A negative delta is faster, so "down" is the good direction here.
   const deltaCell = (delta, key) => {
     const value = delta && delta[key] != null ? Number(delta[key]) : null;
-    if (value === null || !Number.isFinite(value)) return '<span>—</span>';
+    if (value === null || !Number.isFinite(value)) return '<span>-</span>';
     const tone = value > 1 ? 'ps-delta-worse' : (value < -1 ? 'ps-delta-better' : 'ps-delta-flat');
     const sign = value > 0 ? '+' : '';
     return `<span class="${tone}">${escapeHtml(`${sign}${formatNum(value)}%`)}</span>`;
@@ -10960,7 +10960,7 @@ function renderPerfCompareTable(host, rows) {
           `;
           return `
             <tr class="${status ? `is-${escapeAttr(status)}` : ''}">
-              <td><div class="ps-compare-endpoint">${escapeHtml(String(rowVal(row, ['endpoint'], '—')))}</div>${badge}</td>
+              <td><div class="ps-compare-endpoint">${escapeHtml(String(rowVal(row, ['endpoint'], '-')))}</div>${badge}</td>
               ${cell('p50_ms')}${cell('p90_ms')}${cell('p99_ms')}${cell('rps')}
             </tr>
           `;
@@ -10971,7 +10971,7 @@ function renderPerfCompareTable(host, rows) {
 }
 
 // =============================================================================
-// T14 (F4) — report 8: tester activity
+// T14 (F4) - report 8: tester activity
 // =============================================================================
 
 function renderTesterActivityReport() {
@@ -10988,7 +10988,7 @@ function renderTesterActivityReport() {
     const userId = String(rowVal(row, ['user_id'], '')) || String(rowVal(row, ['display_name'], ''));
     const executed = Number(rowVal(row, ['executed'], 0));
     const entry = byTester.get(userId) || {
-      name: String(rowVal(row, ['display_name'], '') || '—'),
+      name: String(rowVal(row, ['display_name'], '') || '-'),
       executed: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, approvals: 0, durationSum: 0, durationDays: 0,
     };
     entry.executed += executed;
@@ -11044,13 +11044,13 @@ function renderTesterActivityReport() {
         executed: entry.executed,
         avg: formatDuration(entry.durationDays > 0 ? Math.round(entry.durationSum / entry.durationDays) : 0),
         approvals: entry.approvals,
-        passRate: graded > 0 ? `${Math.round((entry.passed / graded) * 1000) / 10}%` : '—',
+        passRate: graded > 0 ? `${Math.round((entry.passed / graded) * 1000) / 10}%` : '-',
       };
     });
 }
 
 // =============================================================================
-// Z01 — tasks & defects list
+// Z01 - tasks & defects list
 // =============================================================================
 
 function taskNoLabel(task) {
@@ -11314,11 +11314,11 @@ async function renderTasksTab() {
         type: chipCell(type === 'defect' ? 'err' : 'info', taskRowTypeName(task)),
         severity: task.severity
           ? chipCell(PRIORITY_CHIP[task.severity], t(`sev_${task.severity}`))
-          : chipCell('info', '—'),
+          : chipCell('info', '-'),
         priority: chipCell(PRIORITY_CHIP[task.priority], t(`prio_${task.priority}`)),
         status: task.archivedAt ? chipCell('warn', t('task_archived')) : task.resolution === 'not_pursued' ? chipCell('info', t('task_not_pursued')) : chipCell(TASK_STATUS_CHIP[task.status], t(`task_status_${task.status}`)),
-        assignee: task?.assignedToName || '—',
-        due: task?.dueDate || '—',
+        assignee: task?.assignedToName || '-',
+        due: task?.dueDate || '-',
         links: taskLinkLabels(task),
         comments: Number(task?.commentCount ?? 0),
       };
@@ -11363,11 +11363,11 @@ function renderTaskIndexState() {
 }
 
 // =============================================================================
-// Z02 — task / defect window (detail + comments)
+// Z02 - task / defect window (detail + comments)
 // =============================================================================
 
 // opts: { taskId } opens an existing task; without taskId the window is a
-// creation form ({ taskType?, links?, titlePrefill?, status? } — the tester
+// creation form ({ taskType?, links?, titlePrefill?, status? } - the tester
 // desk prefills defect links, the kanban prefills the column).
 function openAttachmentUsageWindow() {
   if (!(canArea('tasks') || canArea('board') || canArea('tests'))) return;
@@ -11593,7 +11593,7 @@ async function openTaskWindow(opts = {}) {
               ${TASK_STATUSES.map((status) => selectOpt(status, tw.status, t(`task_status_${status}`))).join('')}
             </tf-select>
             <tf-select id="ps-task-severity" label="${escapeAttr(t('task_severity_label'))}" value="${escapeAttr(tw.severity)}" ${mayEdit ? '' : 'disabled'}>
-              ${selectOpt('', tw.severity, '—')}${PRIORITIES.map((priority) => selectOpt(priority, tw.severity, t(`sev_${priority}`))).join('')}
+              ${selectOpt('', tw.severity, '-')}${PRIORITIES.map((priority) => selectOpt(priority, tw.severity, t(`sev_${priority}`))).join('')}
             </tf-select>
             <tf-select id="ps-task-priority" label="${escapeAttr(t('task_priority_label'))}" value="${escapeAttr(tw.priority)}" ${mayEdit ? '' : 'disabled'}>
               ${PRIORITIES.map((priority) => selectOpt(priority, tw.priority, t(`prio_${priority}`))).join('')}
@@ -11961,7 +11961,7 @@ function openTaskLinkWindow(sourceTaskId, onSaved) {
 }
 
 // =============================================================================
-// G02 — notification bell, panel and cross-project "my test work"
+// G02 - notification bell, panel and cross-project "my test work"
 // =============================================================================
 
 // The unsolicited SystemEvent listener survives module remounts by design and
@@ -11997,7 +11997,7 @@ async function refreshNotifBadge() {
     const resp = await ApiBinary.one('projectStudioNotificationsListRequest', { onlyUnread: true, limit: 1 });
     state.notifUnread = Number(resp?.unreadCount ?? 0);
   } catch {
-    // Backend not ready / offline — the badge simply stays as-is.
+    // Backend not ready / offline - the badge simply stays as-is.
     return;
   }
   updateBellBadges();
@@ -12013,7 +12013,7 @@ export function installNotifListener() {
       const text = taskNotificationText(body, t) ?? orgNotificationText(body, t);
       const title = text ? text.title : body.title || t('notif_title');
       const message = text ? text.body : body.body;
-      toast(`${title}${message ? ` — ${message}` : ''}`, 'info');
+      toast(`${title}${message ? ` - ${message}` : ''}`, 'info');
       refreshNotifBadge();
     });
   });
@@ -12250,7 +12250,7 @@ async function openMyWorkWindow() {
 }
 
 // =============================================================================
-// T13 — run schedules (list, editor window, trigger history)
+// T13 - run schedules (list, editor window, trigger history)
 // =============================================================================
 
 async function loadSchedules(force = false) {
@@ -12264,7 +12264,7 @@ async function loadSchedules(force = false) {
 }
 
 // A schedule bound to an environment that is not approved never fires, even
-// though its "enabled" switch is on — that state is the one worth shouting
+// though its "enabled" switch is on - that state is the one worth shouting
 // about, so it drives both the row accent and the result pill.
 function scheduleBlocked(row) {
   const runType = row?.runType;
@@ -12306,7 +12306,7 @@ function scheduleNextCell(row) {
   if (row?.autoDisabled) return `<span style="color:var(--danger)">${escapeHtml(t('sch_next_auto_disabled'))}</span>`;
   if (scheduleBlocked(row)) return `<span style="color:var(--warning)">${escapeHtml(t('sch_next_blocked'))}</span>`;
   const next = row?.nextRunAt;
-  if (!next) return `<span style="color:var(--text-3)">—</span>`;
+  if (!next) return `<span style="color:var(--text-3)">-</span>`;
   return `<span>${escapeHtml(formatTimestamp(next))}</span>`;
 }
 
@@ -12326,7 +12326,7 @@ function visibleSchedules() {
   });
 }
 
-// `reload` is false when only a client-side filter changed — the list is small
+// `reload` is false when only a client-side filter changed - the list is small
 // and already in memory, so a refetch per keystroke would be pure noise.
 async function renderSchedulesView(reload = true) {
   const host = byId('ps-tests-host');
@@ -12431,7 +12431,7 @@ async function renderSchedulesView(reload = true) {
 }
 
 // tf-table renders this cell inside its shadow root, where page-level CSS does
-// not reach — hence the inline layout and plain icon buttons instead of a
+// not reach - hence the inline layout and plain icon buttons instead of a
 // kebab tf-menu, whose absolute popup would have no positioned ancestor here.
 // `live` returns the schedule sitting at this table slot at call time; the cell
 // element can outlive the row it was built from, so handlers must re-read it.
@@ -12499,10 +12499,10 @@ function buildScheduleExpansion(row) {
         : `<span class="ps-field-hint">${escapeHtml(t('sch_preview_empty'))}</span>`}
     </div>
     <div class="ps-case-info-list">
-      <div><span>${escapeHtml(t('sch_info_timezone'))}</span><b>${escapeHtml(row?.timezone || f2().schedules.serverTimezone || '—')}</b></div>
+      <div><span>${escapeHtml(t('sch_info_timezone'))}</span><b>${escapeHtml(row?.timezone || f2().schedules.serverTimezone || '-')}</b></div>
       <div><span>${escapeHtml(t('sch_info_runner'))}</span><b>${escapeHtml(row?.runnerDisplayName || t('run_runner_auto'))}</b></div>
-      <div><span>${escapeHtml(t('sch_info_last_trigger'))}</span><b>${escapeHtml(row?.lastTriggerAt ? formatTimestamp(row?.lastTriggerAt) : '—')}</b></div>
-      <div><span>${escapeHtml(t('sch_info_created_by'))}</span><b>${escapeHtml(row?.createdByName || '—')}</b></div>
+      <div><span>${escapeHtml(t('sch_info_last_trigger'))}</span><b>${escapeHtml(row?.lastTriggerAt ? formatTimestamp(row?.lastTriggerAt) : '-')}</b></div>
+      <div><span>${escapeHtml(t('sch_info_created_by'))}</span><b>${escapeHtml(row?.createdByName || '-')}</b></div>
     </div>
   `;
   return wrap;
@@ -12522,7 +12522,7 @@ async function runScheduleNow(row) {
       if (runId) await openRunByType(runId, row?.runType);
       return;
     }
-    toast(t('sch_run_refused', { outcome: t(`sch_outcome_${outcome}`), reason: reason || '—' }), outcome === 'error' ? 'error' : 'info');
+    toast(t('sch_run_refused', { outcome: t(`sch_outcome_${outcome}`), reason: reason || '-' }), outcome === 'error' ? 'error' : 'info');
   } catch (err) {
     toast(`${t('sch_run_failed')}: ${err.message}`, 'error');
     return;
@@ -12589,8 +12589,8 @@ async function openScheduleRunsWindow(row) {
     fired: formatTimestamp(entry?.firedAt),
     scheduled: formatTimestamp(entry?.scheduledFor),
     outcome: chipCell(SCHEDULE_OUTCOME_CHIP[entry.outcome] || 'info', t(`sch_outcome_${entry.outcome}`)),
-    reason: entry.reason || '—',
-    run: Number(entry?.runNo ?? 0) > 0 ? `#${entry?.runNo}` : '—',
+    reason: entry.reason || '-',
+    run: Number(entry?.runNo ?? 0) > 0 ? `#${entry?.runNo}` : '-',
     actor: entry?.actorName || t('sch_actor_loop'),
   }));
   table.addEventListener('row-click', async (e) => {
@@ -12620,7 +12620,7 @@ function timezoneOptions(serverZone) {
 }
 
 // 'cron' is stored as a daily "minute hour * * *" expression but typed as HH:MM
-// (the T13 mockup) — these two helpers are the only place that conversion lives.
+// (the T13 mockup) - these two helpers are the only place that conversion lives.
 function cronToTime(expr) {
   const match = DAILY_CRON_RE.exec(String(expr || '').trim());
   if (!match) return '';
@@ -12651,7 +12651,7 @@ function intervalMinutes(expr) {
   return value * ({ m: 1, h: 60, d: 1440 })[match[2]];
 }
 
-// T13 window — create / edit. The whole definition travels in one ScheduleSave,
+// T13 window - create / edit. The whole definition travels in one ScheduleSave,
 // so every field on the form is written, including the cleared ones.
 function openScheduleWindow(schedule) {
   if (!canArea('tests', 'admin')) return;
@@ -13092,7 +13092,7 @@ function openScheduleWindow(schedule) {
     const approved = approvedEnvironments();
     body.querySelector('#ps-sch-env')?.setOptions([
       { value: '', label: approved.length ? t('assign_choose') : t('run_env_none') },
-      ...approved.map((env) => ({ value: env?.environmentId, label: `${env.name} — ${env?.baseUrl}` })),
+      ...approved.map((env) => ({ value: env?.environmentId, label: `${env.name} - ${env?.baseUrl}` })),
     ], sw.environmentId);
     syncEnvWarning();
     await loadRunners();
@@ -13100,14 +13100,14 @@ function openScheduleWindow(schedule) {
       { value: '', label: t('run_runner_auto') },
       ...(f2().runners || []).map((r) => ({
         value: r?.serviceId,
-        label: `${r?.displayName || r?.engineId} — ${runnerToolchainLabel(r)}`,
+        label: `${r?.displayName || r?.engineId} - ${runnerToolchainLabel(r)}`,
       })),
     ], sw.runnerServiceId);
   })();
 }
 
 // =============================================================================
-// X02 — ML Studio connections
+// X02 - ML Studio connections
 // =============================================================================
 
 function connections() {
@@ -13192,7 +13192,7 @@ function mlCardHtml(link) {
         <div class="ps-ml-heading">
           <div class="ps-ml-name">${escapeHtml(link?.label || (summary ? summary.name : link?.mlProjectId))}${statusChip}</div>
           <div class="ps-ml-desc">${escapeHtml(summary
-            ? t('ml_card_desc', { type: summary?.projectTypeLabel || summary?.projectType || '—' })
+            ? t('ml_card_desc', { type: summary?.projectTypeLabel || summary?.projectType || '-' })
             : t('ml_card_desc_unavailable'))}</div>
         </div>
         <div class="ps-card-menu-wrap">
@@ -13300,7 +13300,7 @@ async function syncMlLink(link) {
       removed: Number(outcome?.appliedRemove ?? 0),
       skipped: Number(outcome.skipped ?? 0),
     });
-    toast(errors.length ? `${summary} — ${errors.join('; ')}` : summary, errors.length ? 'error' : 'success');
+    toast(errors.length ? `${summary} - ${errors.join('; ')}` : summary, errors.length ? 'error' : 'success');
   } catch (err) {
     toast(`${t('ml_sync_failed')}: ${err.message}`, 'error');
   }
@@ -13589,9 +13589,9 @@ function openMlSettingsWindow(link) {
       hint="${escapeAttr(t('ml_label_hint'))}"></tf-input>
     <div class="ps-case-info-list">
       <div><span>${escapeHtml(t('ml_info_origin'))}</span><b>${escapeHtml(t(`ml_origin_${link?.origin}`))}</b></div>
-      <div><span>${escapeHtml(t('ml_info_created_by'))}</span><b>${escapeHtml(link?.createdByName || '—')}</b></div>
-      <div><span>${escapeHtml(t('ml_info_last_sync'))}</span><b>${escapeHtml(link?.lastSyncAt ? formatTimestamp(link?.lastSyncAt) : '—')}</b></div>
-      <div><span>${escapeHtml(t('ml_info_last_sync_result'))}</span><b>${escapeHtml(link?.lastSyncResult || '—')}</b></div>
+      <div><span>${escapeHtml(t('ml_info_created_by'))}</span><b>${escapeHtml(link?.createdByName || '-')}</b></div>
+      <div><span>${escapeHtml(t('ml_info_last_sync'))}</span><b>${escapeHtml(link?.lastSyncAt ? formatTimestamp(link?.lastSyncAt) : '-')}</b></div>
+      <div><span>${escapeHtml(t('ml_info_last_sync_result'))}</span><b>${escapeHtml(link?.lastSyncResult || '-')}</b></div>
     </div>
     <div class="ps-field">
       <span class="ps-field-label">${escapeHtml(t('ml_permission_project'))}</span>
@@ -13640,14 +13640,14 @@ function openMlSettingsWindow(link) {
 }
 
 // =============================================================================
-// Z01 (F4) — kanban task board
+// Z01 (F4) - kanban task board
 // =============================================================================
 
 function canMoveTask(task) {
   return !task.archivedAt && allowsArea(taskSourceProject(task)?.access, 'board', 'write');
 }
 
-// Card order is NOT persisted in F4 — the board sorts by priority and then by
+// Card order is NOT persisted in F4 - the board sorts by priority and then by
 // last change, so a reload always produces the same, explainable order.
 function boardSortedTasks(rows) {
   const rank = { critical: 0, high: 1, medium: 2, low: 3 };
@@ -13873,7 +13873,7 @@ function inventoryHtml(inventory, totalBytes) {
       ${cell('inv_files', `${Number(inventory.files ?? 0)} · ${formatBytes(Number(inventory?.bytesFiles ?? 0))}`)}
       ${cell('inv_run_artifacts', formatBytes(Number(inventory?.bytesRuns ?? 0)))}
       ${cell('inv_vectors', `${Number(inventory.vectors ?? 0)} · ${Number(inventory?.vectorDim ?? 0)}d`)}
-      ${cell('inv_embedding', inventory?.embeddingModel || inventory?.embeddingAlias || '—')}
+      ${cell('inv_embedding', inventory?.embeddingModel || inventory?.embeddingAlias || '-')}
       ${totalBytes != null ? cell('inv_total_bytes', formatBytes(Number(totalBytes))) : ''}
     </div>
   `;
@@ -13949,7 +13949,7 @@ function openExportWindow() {
     const pct = Number(status?.progressPct ?? 0);
     body.querySelector('#ps-exp-bar')?.setAttribute('value', String(pct));
     const phase = body.querySelector('[data-export-phase]');
-    if (phase) phase.textContent = t('export_phase', { phase: status.phase || '—', pct });
+    if (phase) phase.textContent = t('export_phase', { phase: status.phase || '-', pct });
     const state_ = String(status.status || '');
     if (state_ === 'running') return;
     const result = body.querySelector('[data-export-result]');
@@ -14022,7 +14022,7 @@ function openImportWindow() {
     width: 760,
   });
   // controls.css forces display:block on tf-progress-bar, which beats the
-  // [hidden] UA rule — the upload bar is toggled through its wrapper div.
+  // [hidden] UA rule - the upload bar is toggled through its wrapper div.
   const iw = { file: null, uploadId: '', preview: null, jobId: null, busy: false };
 
   const showError = (msg) => {
@@ -14133,7 +14133,7 @@ function openImportWindow() {
         ${sprite(reusable ? 'info' : 'alert')}
         <span>${escapeHtml(reusable
           ? t('import_vectors_reusable')
-          : t('import_vectors_reindex', { reason: preview?.vectorsReason || '—' }))}</span>
+          : t('import_vectors_reindex', { reason: preview?.vectorsReason || '-' }))}</span>
       </div>
       <div class="ps-banner-warn">${sprite('alert')}<span>${escapeHtml(t('import_env_warning'))}</span></div>
       <div class="ps-banner-warn">${sprite('alert')}<span>${escapeHtml(t('import_sources_warning'))}</span></div>
@@ -14157,7 +14157,7 @@ function openImportWindow() {
     };
     const treeTable = host.querySelector('[data-import-tree]');
     treeTable.rowKey = '_id';
-    treeTable.rows = preview.treeNodes.map((row) => ({ _id: row.projectId, name: nodePath(row), prefix: row.keyPrefix, visibility: row.isPrivate ? t('subproject_private') : '—', status: t(row.lifecycle === 'ended' ? 'status_ended' : 'status_active'), tasks: row.inventory.tasks }));
+    treeTable.rows = preview.treeNodes.map((row) => ({ _id: row.projectId, name: nodePath(row), prefix: row.keyPrefix, visibility: row.isPrivate ? t('subproject_private') : '-', status: t(row.lifecycle === 'ended' ? 'status_ended' : 'status_active'), tasks: row.inventory.tasks }));
     const detail = document.createElement('div'); treeTable.after(detail);
     treeTable.addEventListener('row-click', (event) => { const row = preview.treeNodes.find((node) => node.projectId === event.detail.row._id); detail.innerHTML = `<h3>${escapeHtml(row.name)}</h3>${inventoryHtml(row.inventory, null)}`; });
   };
@@ -14166,7 +14166,7 @@ function openImportWindow() {
     const pct = Number(status?.progressPct ?? 0);
     body.querySelector('#ps-imp-bar')?.setAttribute('value', String(pct));
     const phase = body.querySelector('[data-import-phase]');
-    if (phase) phase.textContent = t('import_phase', { phase: status.phase || '—', pct });
+    if (phase) phase.textContent = t('import_phase', { phase: status.phase || '-', pct });
     const state_ = String(status.status || '');
     if (state_ === 'running') return;
     iw.busy = false;
@@ -14220,7 +14220,7 @@ function openImportWindow() {
       btn.setAttribute('disabled', '');
       try {
         iw.uploadId = await uploadArchive();
-        // The preview reads ONLY the manifest — nothing is unpacked before the
+        // The preview reads ONLY the manifest - nothing is unpacked before the
         // operator confirms.
         iw.preview = await ApiBinary.one('projectStudioProjectImportPreviewRequest', { uploadId: iw.uploadId });
         renderPreview(iw.preview);

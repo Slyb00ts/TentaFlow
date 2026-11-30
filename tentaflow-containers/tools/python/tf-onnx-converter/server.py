@@ -1,5 +1,5 @@
 # =============================================================================
-# File: server.py — FastAPI facade of the TF→ONNX converter service (ROADMAP
+# File: server.py - FastAPI facade of the TF→ONNX converter service (ROADMAP
 # Z11). Wraps tf2onnx behind the same async start+poll HTTP contract Core
 # already uses for the PyTorch→ONNX LLM export
 # (POST /convert -> {conversion_id}, GET /convert_status/{id} -> status).
@@ -10,12 +10,12 @@
 # `POST /convert` never blocks on the actual work.
 #
 # Numeric-compatibility check: when the caller supplies `test_input_path` (a
-# `.npy` file holding a REAL sample input — never fabricated here, per the
+# `.npy` file holding a REAL sample input - never fabricated here, per the
 # "placeholder data gives false confidence" pitfall in ZADANIA.md Z11), the
 # job runs the ORIGINAL TensorFlow model and the CONVERTED ONNX model on that
 # same input and reports the measured `max_abs_diff`. Core decides pass/fail
 # against the caller's tolerance (`dispatch/model_conversion.rs::
-# evaluate_tolerance`) — this service only measures, never judges.
+# evaluate_tolerance`) - this service only measures, never judges.
 # =============================================================================
 
 from __future__ import annotations
@@ -47,7 +47,7 @@ class ConvertRequest(BaseModel):
     source_format: SourceFormat
     precision: Precision = "fp32"
     # Optional: path to a `.npy` file with ONE real sample input. Omitted =
-    # the numeric-compatibility check is skipped (max_abs_diff stays null) —
+    # the numeric-compatibility check is skipped (max_abs_diff stays null) -
     # NOT treated as a pass, the wizard must show "not validated" as its own
     # state rather than a silent green check.
     test_input_path: Optional[str] = None
@@ -91,7 +91,7 @@ class Job:
 
 class JobStore:
     """In-memory job table. One process per deploy, jobs are not expected to
-    survive a restart — the target `services.config_json` row Core writes on
+    survive a restart - the target `services.config_json` row Core writes on
     each poll is the durable record, this is only the in-flight cursor."""
 
     def __init__(self) -> None:
@@ -170,7 +170,7 @@ def _run_tf(tf_callable: Any, source_format: SourceFormat, x: np.ndarray) -> np.
     tensor = tf.constant(x)
     if source_format == "tensorflow_savedmodel":
         out = tf_callable(tensor)
-        # `serving_default` returns a dict of output tensors — the check
+        # `serving_default` returns a dict of output tensors - the check
         # compares the first one, matching the single-input/single-output
         # classifiers this track targets today (mirrors the OCR/ADR export
         # comparison in `train_ocr.rs`).
@@ -198,7 +198,7 @@ def _numeric_compat_check(
     if tf_out.shape != onnx_out.shape:
         raise ValueError(
             f"TF/ONNX output shape mismatch: {tf_out.shape} vs {onnx_out.shape} "
-            "— the conversion changed the model's output contract"
+            "- the conversion changed the model's output contract"
         )
     return float(np.max(np.abs(tf_out.astype(np.float64) - onnx_out.astype(np.float64))))
 
@@ -221,7 +221,7 @@ def _run_job(job_id: str, req: ConvertRequest) -> None:
             )
 
         JOBS.finish_ok(job_id, str(onnx_path), max_abs_diff)
-    except Exception as exc:  # noqa: BLE001 — reported to Core as `error`, never raised in-thread
+    except Exception as exc:  # noqa: BLE001 - reported to Core as `error`, never raised in-thread
         JOBS.finish_error(job_id, str(exc))
 
 
@@ -251,7 +251,7 @@ def convert_status(conversion_id: str) -> ConvertStatusResponse:
 @app.post("/validate", response_model=ValidateResponse)
 def validate(req: ValidateRequest) -> ValidateResponse:
     """Ad-hoc re-validation of an ALREADY converted ONNX file against a
-    (possibly different) real test input — used when the wizard lets a user
+    (possibly different) real test input - used when the wizard lets a user
     re-check compatibility without re-running the conversion itself."""
     if not Path(req.onnx_path).is_file():
         raise HTTPException(status_code=400, detail=f"onnx_path not found: {req.onnx_path}")

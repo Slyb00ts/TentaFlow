@@ -177,7 +177,7 @@ test('N14 mockup stopki przy tych samych szerokościach dialogu', async ({ page 
   await fs.writeFile(path.join(artifacts, 'n14-mockup-geometry.json'), JSON.stringify(measurements, null, 2));
 });
 
-async function openDetail(page, { admin = true, interfaces = null, protocol = 'nvmet', sessionsKnown = false, sessions = 0, deleteFailure = false, detail = 'portal 10.10.0.7 is not on storage1 any more — storage1 now has 10.10.0.9, and the address moved to bond0, which nobody picked for this target — nothing is exported on it, because this target is not in the kernel; the target stays as it is until an admin re-picks the interface', networkFailure = false } = {}) {
+async function openDetail(page, { admin = true, interfaces = null, protocol = 'nvmet', sessionsKnown = false, sessions = 0, deleteFailure = false, detail = 'portal 10.10.0.7 is not on storage1 any more - storage1 now has 10.10.0.9, and the address moved to bond0, which nobody picked for this target - nothing is exported on it, because this target is not in the kernel; the target stays as it is until an admin re-picks the interface', networkFailure = false } = {}) {
   await page.addInitScript(async ({ admin, interfaces, detail, networkFailure, protocol, sessionsKnown, sessions, deleteFailure }) => {
     if (document.readyState === 'loading') await new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
     localStorage.setItem('tentaflow_lang', 'pl');
@@ -259,12 +259,12 @@ test('dryf N19: faktyczny interfejs, jawny wybór i zapis dopiero po podsumowani
   await expect(page.getByTestId('portal_current_addresses')).toHaveText('10.10.0.9');
   await expect(page.getByTestId('portal_exposure')).toHaveText('Nie zmierzono');
   await expect(page.getByTestId('portal-drift-banner')).toContainText('nothing is exported');
-  await expect(page.locator('#nas-td-interfaces tr').filter({ hasText: '192.168.1.40' })).toContainText('LAN — współdzielony');
+  await expect(page.locator('#nas-td-interfaces tr').filter({ hasText: '192.168.1.40' })).toContainText('LAN - współdzielony');
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: path.join(artifacts, 'n19-detail-desktop.png'), animations: 'disabled' });
   const cards = page.locator('.nas-target-card');
   for (let i = 0; i < await cards.count(); i++) await cards.nth(i).screenshot({ path: path.join(artifacts, `n19-card-${i}.png`), animations: 'disabled' });
-  await expect(page.locator('.nas-target-detail tf-empty-state')).toContainText('Nie wiadomo — to nie znaczy zero');
+  await expect(page.locator('.nas-target-detail tf-empty-state')).toContainText('Nie wiadomo - to nie znaczy zero');
   await page.getByTestId('target-portal-card').screenshot({ path: path.join(artifacts, 'n19-detail-content.png'), animations: 'disabled' });
   await page.locator('#nas-td-preview').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(artifacts, 'n19-detail-bottom.png'), animations: 'disabled' });

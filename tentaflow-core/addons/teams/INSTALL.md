@@ -14,8 +14,8 @@ Wymaga konta administratora w Azure Active Directory (Entra ID) oraz w TentaFlow
 3. Wypelnij formularz:
    - **Name**: `TentaFlow Teams`
    - **Supported account types**: wybierz odpowiednio:
-     - *Single tenant* — tylko uzytkowniczy z Twojej organizacji
-     - *Multitenant* — uzytkowniczy z dowolnej organizacji Azure AD
+     - *Single tenant* - tylko uzytkowniczy z Twojej organizacji
+     - *Multitenant* - uzytkowniczy z dowolnej organizacji Azure AD
    - **Redirect URI**: wybierz **Web** i wpisz:
      ```
      https://<adres-tentaflow-ai>:8090/api/addons/teams/oauth/callback
@@ -43,7 +43,7 @@ Po rejestracji na stronie **Overview** znajdziesz:
 1. Przejdz do **Certificates & secrets** → **Client secrets** → **New client secret**
 2. Wpisz opis (np. `TentaFlow`) i ustaw wygasniecie (zalecane: 24 miesiace)
 3. Kliknij **Add**
-4. **NATYCHMIAST** skopiuj wartosc sekretu (pole **Value**) — nie bedzie mozna jej pozniej podejrzec
+4. **NATYCHMIAST** skopiuj wartosc sekretu (pole **Value**) - nie bedzie mozna jej pozniej podejrzec
 5. Wpisz ta wartosc w TentaFlow jako sekret `client_secret`
 
 ### 1.4 Skonfiguruj uprawnienia API (API Permissions)
@@ -53,7 +53,7 @@ Po rejestracji na stronie **Overview** znajdziesz:
 
 | Uprawnienie | Opis | Wymagane do |
 |-------------|------|-------------|
-| `User.Read` | Odczyt profilu zalogowanego uzytkownika | Podstawowe — zawsze wymagane |
+| `User.Read` | Odczyt profilu zalogowanego uzytkownika | Podstawowe - zawsze wymagane |
 | `Chat.ReadWrite` | Odczyt i wysylanie wiadomosci w czatach | Czaty Teams |
 | `ChannelMessage.Send` | Wysylanie wiadomosci do kanalow | Kanaly Teams |
 | `Calendars.Read` | Odczyt kalendarza | Kalendarz i spotkania |
@@ -62,7 +62,7 @@ Po rejestracji na stronie **Overview** znajdziesz:
 | `OnlineMeetings.ReadWrite` | Zarzadzanie spotkaniami | Bot na spotkaniach |
 | `offline_access` | Odswiezanie tokenu bez ponownego logowania | Dlugotrwale sesje |
 
-3. Kliknij **Grant admin consent for [Twoja organizacja]** — wymaga uprawnien administratora Azure AD
+3. Kliknij **Grant admin consent for [Twoja organizacja]** - wymaga uprawnien administratora Azure AD
 
 > **Uwaga**: Jesli nie masz uprawnien Global Admin, popros administratora organizacji
 > o wyrazenie zgody (Admin Consent). Bez tego uzytkownicy nie beda mogli sie autoryzowac.
@@ -146,7 +146,7 @@ Domyslnie uzywany jest `https://localhost:8090`.
 Kazdy uzytkownik TentaFlow musi jednorazowo autoryzowac swoje konto Microsoft:
 
 1. W zakladce **Ustawienia** addonu Teams kliknij przycisk **Zaloguj do Microsoft**
-2. Otworzy sie okno logowania Microsoft — zaloguj sie kontem organizacyjnym
+2. Otworzy sie okno logowania Microsoft - zaloguj sie kontem organizacyjnym
 3. Zaakceptuj wymagane uprawnienia
 4. Po powrocie na strone TentaFlow, tokeny zostana zapisane automatycznie
 
@@ -172,10 +172,10 @@ i grup w zakladce **Uprawnienia**:
 | `llm_access` | Korzystanie z modeli AI | RW (odczyt/zapis) |
 
 Uprawnienia ustawia sie per uzytkownik lub per grupa. Poziomy dostepu:
-- **Brak** — funkcja calkowicie wylaczona
-- **RO** — tylko odczyt
-- **RW** — odczyt i zapis
-- **RWD** — pelny dostep (odczyt, zapis, usuwanie)
+- **Brak** - funkcja calkowicie wylaczona
+- **RO** - tylko odczyt
+- **RW** - odczyt i zapis
+- **RWD** - pelny dostep (odczyt, zapis, usuwanie)
 
 ### 2.6 Limity zasobow (opcjonalnie)
 
@@ -281,8 +281,8 @@ Uzytkownik → TentaFlow Chat → LLM (tool calling) → Addon Teams (WASM)
 ```
 
 Addon dziala jako modul WASM w sandboxie TentaFlow:
-- **Izolacja** — addon nie ma dostepu do systemu plikow ani sieci poza dozwolonymi domenami
+- **Izolacja** - addon nie ma dostepu do systemu plikow ani sieci poza dozwolonymi domenami
   (`graph.microsoft.com`, `login.microsoftonline.com`)
-- **Sekrety** — tokeny OAuth sa szyfrowane AES-256-GCM, przechowywane per uzytkownik
-- **Audyt** — wszystkie operacje sa logowane w dzienniku audytu
-- **Limity** — administrator moze ograniczyc zuzycie zasobow (CPU, RAM, HTTP, tokeny LLM)
+- **Sekrety** - tokeny OAuth sa szyfrowane AES-256-GCM, przechowywane per uzytkownik
+- **Audyt** - wszystkie operacje sa logowane w dzienniku audytu
+- **Limity** - administrator moze ograniczyc zuzycie zasobow (CPU, RAM, HTTP, tokeny LLM)

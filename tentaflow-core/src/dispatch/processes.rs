@@ -1,4 +1,4 @@
-// ============ File: processes.rs — private BPMN authoring and current-participant process commands ============
+// ============ File: processes.rs - private BPMN authoring and current-participant process commands ============
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::processes::{

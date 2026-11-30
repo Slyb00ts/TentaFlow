@@ -2,7 +2,7 @@
 // Plik: routing/middleware.rs
 // Opis: Typy routingu i alias cache. Pre-R3b.8 plik trzymał także
 //       `BackendHandle` enum + `dispatch_with_fallback` + per-handle
-//       backend dispatch — to wszystko zniknęło razem z R3b.8 cutover na
+//       backend dispatch - to wszystko zniknęło razem z R3b.8 cutover na
 //       `ModelRuntimeExecutor`. Tu zostają tylko struktury wspólne dla
 //       routing path (RouteResult / RouteMetadata / ResolvedRoute) i
 //       alias cache reload.
@@ -17,7 +17,7 @@ use tracing::{debug, warn};
 // TYPY
 // ============================================================================
 
-/// Rozwiazana trasa — lista targetow i strategia wyboru. Po R3b.8 używane
+/// Rozwiazana trasa - lista targetow i strategia wyboru. Po R3b.8 używane
 /// głównie do logging / metrics, executor ma własny resolver
 /// (`AliasResolver`).
 pub struct ResolvedRoute {
@@ -25,7 +25,7 @@ pub struct ResolvedRoute {
     pub strategy: PoolStrategy,
 }
 
-/// Metadane trasy — serializowane do headera X-TentaFlow-Route
+/// Metadane trasy - serializowane do headera X-TentaFlow-Route
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RouteMetadata {
     pub served_by_node: String,
@@ -34,7 +34,7 @@ pub struct RouteMetadata {
     pub fallbacks_tried: u32,
     pub hop_count: u32,
     pub latency_ms: Option<f64>,
-    /// Etap 2: token usage z FlowExecutionOutcome / runtime response — emit
+    /// Etap 2: token usage z FlowExecutionOutcome / runtime response - emit
     /// jako `X-Tentaflow-{Prompt,Completion,Total}-Tokens` gdy klient prosi
     /// `X-Want-Trailers: true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -52,7 +52,7 @@ pub struct TokenUsageMetadata {
     pub total_tokens: u64,
 }
 
-/// Wynik routingu — odpowiedz + metadane trasy
+/// Wynik routingu - odpowiedz + metadane trasy
 pub struct RouteResult<T> {
     pub response: T,
     pub metadata: RouteMetadata,
@@ -112,7 +112,7 @@ fn parse_alias_fallback_targets(raw: Option<&str>, alias_name: &str) -> Vec<Stri
             warn!(
                 alias = %alias_name,
                 raw = %trimmed,
-                "fallback_targets nie jest poprawnym JSON array — pomijam: {}",
+                "fallback_targets nie jest poprawnym JSON array - pomijam: {}",
                 e
             );
             Vec::new()
@@ -121,7 +121,7 @@ fn parse_alias_fallback_targets(raw: Option<&str>, alias_name: &str) -> Vec<Stri
 }
 
 // ============================================================================
-// IMPL ROUTER — alias resolution + cache
+// IMPL ROUTER - alias resolution + cache
 // ============================================================================
 
 impl Router {
@@ -144,7 +144,7 @@ impl Router {
     }
 
     /// Rozwiazuje nazwe modelu na liste targetow i strategie. Po R3b.8
-    /// używane już tylko do logging / metrics — executor ma własny
+    /// używane już tylko do logging / metrics - executor ma własny
     /// resolver (`AliasResolver`) z modality-aware filtering.
     pub(crate) fn resolve_route(&self, model: &str) -> ResolvedRoute {
         let snap = self.service_manager.current_snapshot();
@@ -225,7 +225,7 @@ mod middleware_tests {
     use super::*;
 
     // ========================================================================
-    // parse_alias_fallback_targets — JSON list parsing
+    // parse_alias_fallback_targets - JSON list parsing
     // ========================================================================
 
     #[test]

@@ -41,7 +41,7 @@
   --tf-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.7), 0 8px 24px rgba(99, 102, 241, 0.15);
   --tf-shadow-xl: 0 40px 96px rgba(0, 0, 0, 0.78), 0 16px 40px rgba(99, 102, 241, 0.22);
 
-  /* real glow halo — cztery warstwy rozmycia, bez ostrego pierscienia */
+  /* real glow halo - cztery warstwy rozmycia, bez ostrego pierscienia */
   --tf-glow-accent:
     0 0 14px rgba(99, 102, 241, 0.55),
     0 0 28px rgba(99, 102, 241, 0.35),
@@ -86,7 +86,7 @@ tf-select[hidden] {
 /* Like the controls above, a textarea is a block: inline, it ignores vertical margins. */
 tf-textarea { display: block; }
 tf-textarea[hidden] { display: none; }
-/* Sloty tf-window (footer + actions) — auto-flex z gapem, bez koniecznosci
+/* Sloty tf-window (footer + actions) - auto-flex z gapem, bez koniecznosci
    inline-style w kazdym uzyciu. Wyrownanie pionowe + 10px gap miedzy
    przyciskami. */
 tf-window [slot="footer"],
@@ -190,7 +190,7 @@ tf-window [slot="footer"] {
   transform: translateY(-1px);
   box-shadow: 0 0 20px rgba(239, 68, 68, 0.3);
 }
-/* danger-outline: spojny z mockupem profiling-multi-source sekcja 02 — border
+/* danger-outline: spojny z mockupem profiling-multi-source sekcja 02 - border
    czerwony 0.4 alpha, transparent tlo, hover wypelnia ledwo widocznym czerwonym. */
 .tf-btn.tf-btn-danger-outline {
   background: transparent;
@@ -256,7 +256,7 @@ tf-window [slot="footer"] {
 .tf-btn-wrap { white-space: normal; }
 .tf-btn-wrap > span { min-width: 0; overflow-wrap: anywhere; }
 
-/* tones — tint only the text-only variants (ghost/outline/danger). Solid
+/* tones - tint only the text-only variants (ghost/outline/danger). Solid
    variants (primary/secondary/danger-solid/success) keep their own colour. */
 .tf-btn.tf-btn-ghost.tf-btn--tone-success,
 .tf-btn.tf-btn-outline.tf-btn--tone-success { color: var(--tf-success); }
@@ -421,7 +421,7 @@ tf-window [slot="footer"] {
 .tf-input-prefix { margin-right: 6px; }
 .tf-input-suffix { margin-left: 6px; }
 
-/* Stepper: [−][value][+] — the buttons sit at the field's edges and the value
+/* Stepper: [−][value][+] - the buttons sit at the field's edges and the value
    is centred between them. */
 .tf-input-wrap.tf-input-wrap-stepper { padding: 0; }
 .tf-input-wrap-stepper .tf-input { text-align: center; -moz-appearance: textfield; }
@@ -580,7 +580,7 @@ tf-searchbox[size="sm"] .tf-searchbox { height: 32px; }
 }
 .tf-select-wrap:focus-within::after { border-color: var(--tf-accent-1); }
 /* `prefix`/`dot`: a small caption (and state dot) inside the field, before the
-   chosen value — "● INSTANCJA Produkcja". Not interactive: clicks reach the
+   chosen value - "● INSTANCJA Produkcja". Not interactive: clicks reach the
    native select underneath. */
 .tf-select-prefix { display: none; }
 .tf-select-wrap--prefix > .tf-select-prefix {
@@ -790,7 +790,7 @@ tf-tabs {
   z-index: 1;
 }
 /* =============================================================================
-   tf-segmented — N-stanowy segmented control (np. Auto/Zezwól/Odmów).
+   tf-segmented - N-stanowy segmented control (np. Auto/Zezwól/Odmów).
    Variants per opcja: ok|warn|err|accent|info|neutral.
    ============================================================================= */
 .tf-segmented {
@@ -853,7 +853,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
 }
 .tf-segmented.tf-segmented-sm .tf-seg-opt { padding: 4px 10px; font-size: 10px; }
 /* size="md": sentence-case filled-pill variant for dense filter toolbars
-   (period / sub-view switches) — square-ish track, 11.5 px labels, solid
+   (period / sub-view switches) - square-ish track, 11.5 px labels, solid
    accent active option. */
 .tf-segmented.tf-segmented-md {
   padding: 2px;
@@ -884,7 +884,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
 }
 
 /* =============================================================================
-   .tf-scroll — spojny thin scrollbar (WebKit + Firefox).
+   .tf-scroll - spojny thin scrollbar (WebKit + Firefox).
    Uzywaj na dowolnym overflow-owym kontenerze zeby dostac ten sam wyglad co
    sidebar-nav / main content.
    ============================================================================= */
@@ -1053,7 +1053,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
   background: var(--tf-accent-glow);
   color: var(--tf-accent-2);
 }
-/* slidujacy pasek podkreslenia — wspolny dla calego zestawu */
+/* slidujacy pasek podkreslenia - wspolny dla calego zestawu */
 .tf-tabs-underline .tf-tab-underline-bar {
   position: absolute;
   left: 0;
@@ -1151,7 +1151,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
   background: var(--tf-bg-card);
   border: 1px solid var(--tf-border);
   border-radius: var(--tf-radius);
-  /* A table wider than its card scrolls inside the card — `overflow: hidden`
+  /* A table wider than its card scrolls inside the card - `overflow: hidden`
      clipped the trailing columns (the row-actions cell among them) with no way
      to reach them, which reads as a missing feature rather than a full table.
      Matches what the flush variant already does. */
@@ -1223,7 +1223,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
   text-align: right;
   white-space: nowrap;
 }
-/* A cell that must stay one line high — a duration or an initiator that would
+/* A cell that must stay one line high - a duration or an initiator that would
    otherwise wrap and leave the rows at uneven heights. */
 .tf-table th.nowrap,
 .tf-table td.nowrap {
@@ -1245,7 +1245,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
   .tf-table td { display: block; width: 100%; }
   .tf-table tr {
     /* Without this the padding is ADDED to width:100% and every card row
-       overflows its own table by 28px — enough to clip a right-aligned cell. */
+       overflows its own table by 28px - enough to clip a right-aligned cell. */
     box-sizing: border-box;
     padding: 12px 14px;
     border-bottom: 1px solid var(--tf-border);
@@ -1305,7 +1305,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
   }
 }
 
-/* tf-table variant/density modifiers — applied by tf-table.js to the real
+/* tf-table variant/density modifiers - applied by tf-table.js to the real
    shadow <table class="tf-table tf-table--variant-* tf-table--density-*">, so
    these descend into the table's own th/td/tbody (NOT a wrapper). */
 .tf-table--variant-striped tbody tr:nth-child(even) { background: var(--tf-bg-3); }
@@ -1320,7 +1320,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
 
 /* variant="flush": the table sits inside a host card that already draws the
    frame (head / footer around it), so the wrap loses its own chrome, rows are
-   clickable drill rows, and the layout NEVER collapses into mobile cards — the
+   clickable drill rows, and the layout NEVER collapses into mobile cards - the
    wrap scrolls horizontally inside the host card instead, so a wide table can
    not push the page wider than the viewport. */
 .tf-table-wrap--flush {
@@ -1356,7 +1356,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
 .tf-table--variant-flush td.num { font-family: inherit; white-space: nowrap; }
 .tf-table--variant-flush td.actions { padding-left: 0; }
 .tf-table--variant-flush tbody tr { cursor: pointer; }
-/* `narrow`: a percentage template that always sums to the card width — the
+/* `narrow`: a percentage template that always sums to the card width - the
    name column has no minimum (it ellipsises instead) and share bars shrink
    to 60px, so a three-column top list never overflows a ~280px card. */
 .tf-table--narrow th.fill,
@@ -1419,7 +1419,7 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
 }
 
 /* =============================================================================
-   tf-table-shell (Table 0x0211 SDK renderer) — light-DOM wrapper stacking the
+   tf-table-shell (Table 0x0211 SDK renderer) - light-DOM wrapper stacking the
    bulk-actions toolbar, the <tf-table> component, the empty state and the
    pagination footer. Distinct from .tf-table (the real <table>) on purpose:
    reusing that class here overrode the table's `display: table`.
@@ -1475,9 +1475,9 @@ tf-segmented .tf-segmented-label[hidden] { display: none; }
   font-size: 0.85em;
 }
 
-/* tf-table extras — sticky columns, expandable rows, select-all. tf-table.js
+/* tf-table extras - sticky columns, expandable rows, select-all. tf-table.js
    applies the functional sticky positioning inline (position/left/z-index);
-   these rules are visual polish only — the features work without them. */
+   these rules are visual polish only - the features work without them. */
 .tf-table__sticky-col { background: var(--tf-bg-card); }
 td.tf-table__sticky-col,
 th.tf-table__sticky-col { box-shadow: 1px 0 0 0 var(--tf-border); }
@@ -1510,9 +1510,9 @@ th.tf-table__sticky-col { box-shadow: 1px 0 0 0 var(--tf-border); }
   color: var(--tf-text-3);
 }
 /* =============================================================================
-   .tf-toolbar — one-row filter/action bar shared by feature screens.
+   .tf-toolbar - one-row filter/action bar shared by feature screens.
    tf-select/tf-input default to width:100%, so without this every control
-   claims its own row ("everything stacked") — the bar pins them to content
+   claims its own row ("everything stacked") - the bar pins them to content
    width and lets only the searchbox grow.
    ============================================================================= */
 .tf-toolbar {
@@ -1559,7 +1559,7 @@ td:has(> .tf-table__row-select) {
   font-size: 11px;
   color: var(--tf-text-3);
 }
-/* Machine identifiers — repository paths, refs, hashes — are scanned rather
+/* Machine identifiers - repository paths, refs, hashes - are scanned rather
    than read, and a proportional face makes two similar paths look alike. */
 .tf-table__cell--mono .tf-table__cell-title,
 .tf-table__cell--mono .tf-table__cell-sub {
@@ -1568,7 +1568,7 @@ td:has(> .tf-table__row-select) {
 .tf-table__cell--mono .tf-table__cell-title { font-size: 11.5px; }
 .tf-table__cell--mono .tf-table__cell-sub { font-size: 10.5px; }
 
-/* One horizontal line inside a composed cell — a title with a trailing badge.
+/* One horizontal line inside a composed cell - a title with a trailing badge.
    Lives here and not in a feature stylesheet because controls.css is the only
    sheet adopted into the tf-table shadow root. */
 .tf-table__cell-row {
@@ -1591,7 +1591,7 @@ td:has(> .tf-table__row-select) {
    appended into the tf-table shadow root, so the class has to live here; the
    cell right-aligns it, this only keeps the buttons apart. */
 .tf-table__row-actions { display: inline-flex; align-items: center; gap: 2px; }
-/* The one cell of a row that names the entity (share, dataset) — the mockups
+/* The one cell of a row that names the entity (share, dataset) - the mockups
    set it bold so the eye lands on the name before the state chip. */
 .tf-table__cell-title--strong { font-weight: 700; }
 
@@ -1618,7 +1618,7 @@ td:has(> .tf-table__row-select) {
 /* Monospace identifier sub-line (short ids, emails, model paths). */
 .tf-table__cell-sub--mono { font-family: var(--tf-font-mono, ui-monospace, monospace); font-size: 10.5px; }
 /* One-line cell for long free text (a prompt excerpt, an error reason).
-   `table-layout` is auto, so a `td` cannot be clamped directly — the injected
+   `table-layout` is auto, so a `td` cannot be clamped directly - the injected
    content carries its own box. Lives here because controls.css is the only
    sheet adopted into the tf-table shadow root. */
 .tf-table__cell-clamp {
@@ -1716,7 +1716,7 @@ td:has(> .tf-table__row-select) {
   white-space: nowrap;
 }
 tf-chip[data-sdk-chip] .tf-chip { text-transform: none; letter-spacing: normal; }
-/* variant="outline": sentence-case tinted pill with a 1px border — entity
+/* variant="outline": sentence-case tinted pill with a 1px border - entity
    facets and status labels that must read as words, not shouting tags. */
 .tf-chip.tf-chip--outline {
   font-size: 10.5px;
@@ -1808,12 +1808,12 @@ tf-chip[clickable]:focus-visible > .tf-chip {
   outline: 2px solid var(--tf-accent-1);
   outline-offset: 2px;
 }
-/* pending ma wlasna, wolniejsza pulsacje opacity — sygnalizuje "trwa operacja" */
+/* pending ma wlasna, wolniejsza pulsacje opacity - sygnalizuje "trwa operacja" */
 .tf-chip.pending .tf-chip-dot {
   animation: tf-chip-pending-pulse 1.2s ease-in-out infinite;
 }
 .tf-chip.pending .tf-chip-dot::after { animation: none; }
-/* recording — szybsza, mocniejsza pulsacja (REC). Krotszy okres niz default
+/* recording - szybsza, mocniejsza pulsacja (REC). Krotszy okres niz default
    sygnalizuje aktywne nagrywanie a nie zwykly status. */
 .tf-chip.recording .tf-chip-dot {
   animation: tf-chip-recording-pulse 1s ease-in-out infinite;
@@ -1873,7 +1873,7 @@ tf-chip[clickable]:focus-visible > .tf-chip {
   z-index: 100;
 }
 /* `compact`: a menu anchored to a table row hangs over the records the reader
-   is scanning, so it claims the least area that still reads — the 180px floor
+   is scanning, so it claims the least area that still reads - the 180px floor
    is a dialog-menu default, not a law. Pointer-only: the tighter item box is
    under the 44px touch target, so callers must not set it on a touch surface. */
 :host([compact]) .tf-menu {
@@ -1973,7 +1973,7 @@ tf-menu[compact] .tf-menu-item {
 /* Popup <tf-menu>: the `.open` class lives on the shadow-DOM panel, but the
    items are slotted light-DOM descendants, so `.tf-menu.open .tf-menu-item`
    cannot reach them (same reason as the inline workaround above) and they stay
-   opacity:0 — an open-but-empty menu. The host element carries the `open`
+   opacity:0 - an open-but-empty menu. The host element carries the `open`
    attribute, which IS a document-scope ancestor of the slotted items. */
 tf-menu[open] .tf-menu-item {
   opacity: 1;
@@ -2045,7 +2045,7 @@ tf-menu[open] .tf-menu-item.disabled {
   will-change: transform, width, height, filter;
   overflow: hidden;
 }
-/* Mobile — tf-window miesci sie w szerokosc ekranu (minus 16px margin),
+/* Mobile - tf-window miesci sie w szerokosc ekranu (minus 16px margin),
    wysokosc auto do wysokosci ekranu minus 16px, ze scrollem w body. Wciaz
    centered jako dialog. */
 @media (max-width: 640px) {
@@ -2060,13 +2060,13 @@ tf-menu[open] .tf-menu-item.disabled {
        form control of a wizard step under the footer. 8px top and bottom match
        the horizontal margins on this breakpoint. */
     max-height: calc(100dvh - 16px) !important;
-    /* Center vertically — tf-window uzywa top z JS, nadpisujemy auto + transform */
+    /* Center vertically - tf-window uzywa top z JS, nadpisujemy auto + transform */
     top: 50% !important;
     transform: translateY(-50%) !important;
   }
 
   /* Opt-in bottom sheet. A window carrying `sheet` docks to the bottom edge of
-     a phone instead of floating centred — the treatment the TentaQuant mockups
+     a phone instead of floating centred - the treatment the TentaQuant mockups
      ask for. It is an attribute and not the default because the rest of the
      dashboard's windows are centred dialogs, and a global switch would move
      every one of them. The entry has to animate `translate` (not `transform`):
@@ -2189,7 +2189,7 @@ tf-menu[open] .tf-menu-item.disabled {
 .tf-window-controls:hover .tf-window-control svg { opacity: 1; }
 /* The hidden glyph is a traffic-light idiom, and it only reads as one when the
    three lights stand together. A dialog renders `buttons="close"` alone, so the
-   red circle would be a lone dot that looks like an error marker — there the ×
+   red circle would be a lone dot that looks like an error marker - there the ×
    is permanent. Touch devices never hover, so they never get the glyph at all. */
 .tf-window-control:only-child svg { opacity: 1; }
 @media (hover: none) {
@@ -2262,7 +2262,7 @@ tf-menu[open] .tf-menu-item.disabled {
   /* Two cues that something is hidden below the footer. The thin scrollbar only
      reserves a gutter where the platform draws classic scrollbars; a phone gives
      it zero width and paints it only while the finger moves, so the shadow is
-     the cue that always survives — its `local` layer scrolls with the content
+     the cue that always survives - its `local` layer scrolls with the content
      and covers the fixed `scroll` layer once the body reaches its end. */
   scrollbar-width: thin;
   scrollbar-color: var(--tf-border-hover) transparent;
@@ -2449,7 +2449,7 @@ tf-menu[open] .tf-menu-item.disabled {
 }
 
 /* =============================================================================
-   Enhanced micro-interactions — hover glow, spring press, focus bloom
+   Enhanced micro-interactions - hover glow, spring press, focus bloom
    ============================================================================= */
 
 /* Buttons: hover lift + variant glow halos + spring press */
@@ -2507,7 +2507,7 @@ tf-menu[open] .tf-menu-item.disabled {
     0 0 56px rgba(239, 68, 68, 0.12) !important;
   animation: tf-input-error-glow-pulse 2s ease-in-out 1;
 }
-/* Wrapped inner control stays flat in every state — the wrap carries the ring.
+/* Wrapped inner control stays flat in every state - the wrap carries the ring.
    Placed after the glow rules so it wins on source order for equal specificity. */
 .tf-input-wrap .tf-input:focus,
 .tf-input-wrap .tf-input.tf-input-error:focus {
@@ -3057,7 +3057,7 @@ tf-contrib-tag {
    The base rule lives in style.css, which only reaches the light DOM. Components
    adopt controls.css into their shadow root, so an .icon rendered inside a table
    cell or any other shadow-rendered markup had NO size and expanded to the SVG
-   default (300x150) — single table rows grew to ~180px tall.
+   default (300x150) - single table rows grew to ~180px tall.
    ============================================================================= */
 .icon {
   width: 16px;
@@ -3071,7 +3071,7 @@ tf-contrib-tag {
 }
 
 /* A grid or flex row stretches the HOST, but the frame lives on the inner
-   .tf-stat-card — without height:100% each card shrinks to its own content and
+   .tf-stat-card - without height:100% each card shrinks to its own content and
    a row of cards ends up ragged whenever only some of them carry a delta line. */
 tf-stat-card { display: block; height: 100%; }
 
@@ -3417,7 +3417,7 @@ tf-badge { display: inline-flex; vertical-align: middle; }
 /* Status-dot badge variants (BadgeVariant::Dot / ::Pulse). The dot follows the
    badge tone (`color` carries the tone), so a Success badge shows a green dot
    and a Critical badge a red one. `pulse` (Badge.pulse=true, or the Pulse
-   variant) adds a soft expanding halo — a "live" status indicator. */
+   variant) adds a soft expanding halo - a "live" status indicator. */
 tf-badge[variant="dot"] .tf-badge {
   min-width: 8px;
   width: 8px;
@@ -4239,7 +4239,7 @@ tf-detail-header[compact] .tf-detail-badges { margin: 0; }
   box-sizing: border-box;
 }
 
-/* event block (day/week — absolutely positioned) */
+/* event block (day/week - absolutely positioned) */
 .tf-cal-event {
   padding: 3px 6px;
   border-radius: var(--tf-radius-sm);
@@ -4689,7 +4689,7 @@ tf-date-field .tf-input-wrap { position: relative; padding-right: 40px; }
 }
 
 /* =============================================================================
-   tf-chat-panel — embeddable side panel for addon chat
+   tf-chat-panel - embeddable side panel for addon chat
    ============================================================================= */
 tf-chat-panel { display: block; }
 .tf-chat-panel {
@@ -5484,7 +5484,7 @@ tf-skeleton {
 }
 
 /* =============================================================================
-   SDK theme tokens — bridge from --sdk-* to --tf-* design system.
+   SDK theme tokens - bridge from --sdk-* to --tf-* design system.
    Addons and motion utilities reference these aliases.
    ============================================================================= */
 :root {
@@ -5512,7 +5512,7 @@ tf-skeleton {
   --sdk-color-border: var(--tf-border);
   --sdk-color-border-hover: var(--tf-border-hover);
 
-  /* Spacing — keep values (no tf-* equivalent for all sizes) */
+  /* Spacing - keep values (no tf-* equivalent for all sizes) */
   --sdk-spacing-none: 0;
   --sdk-spacing-xxs: 2px;
   --sdk-spacing-xs: 6px;
@@ -5552,7 +5552,7 @@ tf-skeleton {
 
 /* =============================================================================
    SDK addon renderer styles (layout, text, overlays, forms)
-   Migrated from sdk-runtime-layout.css — same --tf-* design tokens.
+   Migrated from sdk-runtime-layout.css - same --tf-* design tokens.
    ============================================================================= */
 
 /* ---------- Spacing scale (semantic tokens) ---------- */
@@ -5661,7 +5661,7 @@ tf-skeleton {
 .tf-scroll-container--horizontal { overflow-x: auto; overflow-y: hidden; }
 .tf-scroll-container--both       { overflow: auto; }
 .tf-scroll-container__header { position: sticky; top: 0; z-index: 1; }
-/* Gap przełącza kontener w flex-kolumnę z odstępem między dziećmi —
+/* Gap przełącza kontener w flex-kolumnę z odstępem między dziećmi -
    inaczej goła lista (np. kolekcji) renderuje się bez żadnego gapu. */
 .tf-scroll-container--gap-zero,
 .tf-scroll-container--gap-xxs,
@@ -5774,7 +5774,7 @@ tf-skeleton {
 .tf-split--divider-none > .tf-split__divider { display: none; }
 
 /* Mobile: poziomy split (sidebar | workspace) nie mieści dwóch paneli na wąskim
-   ekranie — panele nachodzą i ściskają się. Stackujemy w pionie, pełną szerokością;
+   ekranie - panele nachodzą i ściskają się. Stackujemy w pionie, pełną szerokością;
    inline flex-basis/min-width/max-width (data-driven) nadpisujemy !important. */
 @media (max-width: 720px) {
   .tf-split--horizontal { flex-direction: column; }
@@ -5900,7 +5900,7 @@ tf-skeleton {
 .tf-box--margin-xl   { margin: var(--tf-space-xl); }
 .tf-box--margin-xxl  { margin: var(--tf-space-xxl); }
 
-/* ---------- Responsive visibility — applied by engine via data attrs ---------- */
+/* ---------- Responsive visibility - applied by engine via data attrs ---------- */
 [data-visibility-above="xs"]  { } /* always shown */
 [data-visibility-above="sm"]  { }
 [data-visibility-above="md"]  { }
@@ -5939,7 +5939,7 @@ tf-skeleton {
 
 /* =============================================================================
    tf-card (0x0106) + tf-section-card (0x0107) + tf-collapsible (0x010D)
-   + tf-accordion (0x010E)  — chunk 3.3a-3
+   + tf-accordion (0x010E)  - chunk 3.3a-3
    ============================================================================= */
 
 /* tf-card variant */
@@ -6144,7 +6144,7 @@ tf-skeleton {
 }
 
 /* =============================================================================
-   tf-nav-tabs (0x010C) — chunk 3.3a-4
+   tf-nav-tabs (0x010C) - chunk 3.3a-4
    ============================================================================= */
 .tf-nav-tabs {
   display: flex;
@@ -6196,7 +6196,7 @@ tf-skeleton {
 }
 
 /* =============================================================================
-   tf-pagination (0x0111) — chunk 3.3a-5.
+   tf-pagination (0x0111) - chunk 3.3a-5.
    Breadcrumb (0x0110) renders through the <tf-breadcrumb> web component
    (.tf-breadcrumb / .tf-breadcrumb-item / .tf-breadcrumb-sep CSS above); the
    old .tf-breadcrumb__* BEM styles were removed.
@@ -6244,7 +6244,7 @@ tf-skeleton {
 }
 
 /* =============================================================================
-   tf-button (0x0401) — chunk 3.3b-1
+   tf-button (0x0401) - chunk 3.3b-1
    ============================================================================= */
 /* Host <tf-button> is layout-neutral: the real, styled button is the inner
    .tf-btn. The host only provides inline-flex layout; variant/tone/size are
@@ -6255,7 +6255,7 @@ tf-skeleton {
 }
 
 /* =============================================================================
-   tf-link-button (0x0404) — chunk 3.3b-3
+   tf-link-button (0x0404) - chunk 3.3b-3
    ============================================================================= */
 /* Link-button host is layout-only; the inner ghost .tf-btn paints + carries
    tone. Underline modifiers target the real button. */
@@ -6267,7 +6267,7 @@ tf-skeleton {
 .tf-link-button__icon { width: 1em; height: 1em; flex: 0 0 auto; }
 
 /* =============================================================================
-   tf-link (0x0405) — chunk 3.3b-3
+   tf-link (0x0405) - chunk 3.3b-3
    ============================================================================= */
 /* Link host is layout-only; the inner ghost .tf-btn paints + carries tone.
    Underline modifiers target the real button. */
@@ -6279,11 +6279,11 @@ tf-skeleton {
 .tf-link__icon { width: 1em; height: 1em; flex: 0 0 auto; }
 
 /* =============================================================================
-   tf-fab (0x040C) — chunk 3.3b-3
+   tf-fab (0x040C) - chunk 3.3b-3
    ============================================================================= */
 /* Fab host is layout-only (shape, size, position); the inner .tf-btn-primary
    paints. The inner button is stretched to fill the host and made round. */
-/* A FAB is always its own intrinsic size — never stretch when it happens to be
+/* A FAB is always its own intrinsic size - never stretch when it happens to be
    a flex child of a stretch container. */
 .tf-fab { display: inline-flex; flex: 0 0 auto; align-self: flex-start; }
 .tf-fab .tf-btn {
@@ -6308,7 +6308,7 @@ tf-skeleton {
 .tf-fab--position-inline { position: relative; }
 
 /* =============================================================================
-   tf-button-group (0x0403) — chunk 3.3b-4
+   tf-button-group (0x0403) - chunk 3.3b-4
    ============================================================================= */
 .tf-button-group {
   display: inline-flex;
@@ -6348,7 +6348,7 @@ tf-skeleton {
 }
 
 /* =============================================================================
-   tf-menu / tf-menu-button (0x0406) + tf-menu-standalone (0x0407) — 3.3b-5
+   tf-menu / tf-menu-button (0x0406) + tf-menu-standalone (0x0407) - 3.3b-5
    ============================================================================= */
 .tf-menu-button {
   position: relative;
@@ -6388,7 +6388,7 @@ tf-skeleton {
 
 /* =============================================================================
    tf-action-bar (0x0408) + tf-segmented (0x0409) + tf-filter-chips (0x040A)
-   + tf-wizard-footer (0x040B) — chunk 3.3b-6
+   + tf-wizard-footer (0x040B) - chunk 3.3b-6
    ============================================================================= */
 .tf-action-bar {
   display: flex;
@@ -6469,7 +6469,7 @@ tf-skeleton {
 .tf-wizard-footer__right { margin-left: auto; }
 
 /* =============================================================================
-   tf-toggle (0x030A) + tf-checkbox (0x030B) + tf-radio (0x030C) — 3.3c-1
+   tf-toggle (0x030A) + tf-checkbox (0x030B) + tf-radio (0x030C) - 3.3c-1
    ============================================================================= */
 .tf-toggle-field {
   display: inline-flex;
@@ -6478,7 +6478,7 @@ tf-skeleton {
   cursor: pointer;
 }
 /* DOM order already encodes the label position (renderer appends the label
-   before/after the control) — reversing here made BOTH variants render
+   before/after the control) - reversing here made BOTH variants render
    label-first and the enum meaningless. */
 .tf-toggle--label-leading,
 .tf-toggle--label-trailing { flex-direction: row; }
@@ -6524,7 +6524,7 @@ tf-skeleton {
 .tf-radio__hint { font-size: 0.85em; color: var(--tf-text-3); }
 
 /* ============================================================================
-   tf-autocomplete (0x0306) — chunk 3.3c-3c.
+   tf-autocomplete (0x0306) - chunk 3.3c-3c.
    MultiSelect (0x0304) renders through the <tf-multiselect> web component
    (.tf-multiselect-* single-dash CSS above); the old .tf-multiselect__* BEM
    styles were removed.
@@ -6632,7 +6632,7 @@ tf-skeleton {
 }
 
 /* ============================================================================
-   tf-datepicker / tf-daterange / tf-timepicker / tf-datetimepicker — chunk 3.3c-4
+   tf-datepicker / tf-daterange / tf-timepicker / tf-datetimepicker - chunk 3.3c-4
    ============================================================================ */
 .tf-datepicker,
 .tf-daterange,
@@ -6815,7 +6815,7 @@ tf-skeleton {
 }
 
 /* ============================================================================
-   tf-file-input (0x0318) + tf-color-picker (0x0319) — chunk 3.3c-6
+   tf-file-input (0x0318) + tf-color-picker (0x0319) - chunk 3.3c-6
    ============================================================================ */
 .tf-file-input {
   display: flex;
@@ -6948,7 +6948,7 @@ tf-skeleton {
 }
 
 /* ============================================================================
-   tf-radio-group (0x030D) + tf-radio-card-group (0x030E) — chunk 3.3c-7
+   tf-radio-group (0x030D) + tf-radio-card-group (0x030E) - chunk 3.3c-7
    ============================================================================ */
 .tf-radio-group__label {
   font-size: 0.9em;
@@ -7090,7 +7090,7 @@ tf-skeleton {
 
 /* ============================================================================
    tf-form-field (0x031A) + tf-form-group (0x031B) + tf-form-section (0x031C) +
-   tf-form (0x031D) — chunk 3.3c-8
+   tf-form (0x031D) - chunk 3.3c-8
    ============================================================================ */
 .tf-form-field {
   display: flex;
@@ -7222,7 +7222,7 @@ tf-skeleton {
 
 /* ============================================================================
    tf-text (0x0201) / tf-heading (0x0202) / tf-paragraph (0x0203) /
-   tf-richtext (0x0204) / tf-monoblock (0x0205) / tf-codeblock (0x0206) — chunk 3.3d-1
+   tf-richtext (0x0204) / tf-monoblock (0x0205) / tf-codeblock (0x0206) - chunk 3.3d-1
    ============================================================================ */
 .tf-text { display: inline; font: inherit; }
 .tf-text--style-display    { font-size: 2.5rem; font-weight: 700; line-height: 1.1; }
@@ -7376,7 +7376,7 @@ tf-skeleton {
 
 /* ============================================================================
    tf-keyvalue (0x0207) / tf-stat-card (0x0208) / tf-stat (0x0209) /
-   tf-badge (0x020A) / tf-chip (0x020B) / tf-tag (0x020C) — chunk 3.3d-2
+   tf-badge (0x020A) / tf-chip (0x020B) / tf-tag (0x020C) - chunk 3.3d-2
    ============================================================================ */
 .tf-keyvalue { margin: 0; display: flex; flex-direction: column; gap: var(--tf-space-xs); }
 .tf-keyvalue--layout-horizontal .tf-keyvalue__row { display: flex; gap: var(--tf-space-md); align-items: baseline; }
@@ -7436,7 +7436,7 @@ tf-skeleton {
 
 /* ============================================================================
    tf-avatar (0x020D) + tf-avatar-group (0x020E) +
-   tf-bullet-list (0x020F) + tf-timeline (0x0210) — chunk 3.3d-3
+   tf-bullet-list (0x020F) + tf-timeline (0x0210) - chunk 3.3d-3
    ============================================================================ */
 .tf-avatar-block { position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: visible; }
 .tf-avatar--size-xs { width: 1.25em; height: 1.25em; font-size: 0.65em; }
@@ -7576,7 +7576,7 @@ tf-skeleton {
 .tf-timeline__description { font-size: 0.9em; color: var(--tf-text-3); }
 
 /* ============================================================================
-   tf-tree (0x0213) + tf-empty-cell (0x0214) — chunk 3.3d-4
+   tf-tree (0x0213) + tf-empty-cell (0x0214) - chunk 3.3d-4
    ============================================================================ */
 .tf-tree { font: inherit; }
 .tf-tree__root, .tf-tree__children { list-style: none; margin: 0; padding: 0; }
@@ -7625,7 +7625,7 @@ tf-skeleton {
 }
 
 /* ============================================================================
-   tf-empty-state (0x0003 — tymczasowo) — chunk 3.3d-5.
+   tf-empty-state (0x0003 - tymczasowo) - chunk 3.3d-5.
    List (0x0212) renders through the <tf-list> web component (.tf-list-item* CSS
    above); the old .tf-list__* BEM renderer styles were removed.
    ============================================================================ */
@@ -7633,14 +7633,14 @@ tf-skeleton {
 .tf-empty-state--variant-illustrated { padding: var(--tf-space-xl); }
 
 /* ============================================================================
-   tf-sparkline (0x0215) — chunk 3.3d-7
+   tf-sparkline (0x0215) - chunk 3.3d-7
    ============================================================================ */
 .tf-sparkline { vertical-align: middle; }
 .tf-sparkline__svg { display: block; }
 .tf-sparkline__line { fill: none; stroke: var(--tf-accent-1); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .tf-sparkline__area { fill: var(--tf-accent-glow); }
 .tf-sparkline__bar  { fill: var(--tf-accent-1); }
-/* Per-tone overrides — line dostaje TYLKO stroke (zachowuje fill: none),
+/* Per-tone overrides - line dostaje TYLKO stroke (zachowuje fill: none),
    bar i area dostaja fill. */
 .tf-sparkline--tone-neutral .tf-sparkline__line { stroke: var(--tf-text); }
 .tf-sparkline--tone-neutral .tf-sparkline__bar  { fill: var(--tf-text); }
@@ -7673,7 +7673,7 @@ tf-skeleton {
 .tf-sparkline__sep { color: var(--tf-text-3); }
 
 /* ============================================================================
-   tf-chart (LineChart 0x0216, shared chart infrastructure) — chunk 3.3d-8
+   tf-chart (LineChart 0x0216, shared chart infrastructure) - chunk 3.3d-8
    ============================================================================ */
 .tf-chart { display: block; font: inherit; }
 .tf-chart__layout { display: flex; height: 100%; }
@@ -7806,7 +7806,7 @@ tf-skeleton {
 .tf-chart__tooltip-name .tf-chart__legend-swatch { width: 8px; height: 8px; }
 .tf-chart__tooltip-value { color: var(--tf-text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
-/* Entry animations — transform / opacity / stroke-dashoffset only (compositor);
+/* Entry animations - transform / opacity / stroke-dashoffset only (compositor);
    the JS side never adds the --enter classes under prefers-reduced-motion. */
 @keyframes tf-chart-bar-grow {
   from { transform: scaleY(0); }
@@ -7840,7 +7840,7 @@ tf-skeleton {
 }
 
 /* ============================================================================
-   tf-chart--area (AreaChart 0x0218) — chunk 3.3d-9. Reuse tf-chart shared.
+   tf-chart--area (AreaChart 0x0218) - chunk 3.3d-9. Reuse tf-chart shared.
    ============================================================================ */
 .tf-chart__area { fill: var(--tf-accent-1); }
 .tf-chart__area--tone-neutral  { fill: var(--tf-text); }
@@ -7853,7 +7853,7 @@ tf-skeleton {
 .tf-chart__area--tone-muted    { fill: var(--tf-text-3); }
 
 /* ============================================================================
-   tf-chart--stream — sliding time window fed by push(); the series layer is
+   tf-chart--stream - sliding time window fed by push(); the series layer is
    translated by one sample per push, so it must not inherit the entry
    animations of the static charts on later frames.
    ============================================================================ */
@@ -7861,7 +7861,7 @@ tf-skeleton {
 .tf-chart--stream .tf-chart__series-line { stroke-width: 1.5; }
 
 /* ============================================================================
-   tf-chart--bar (BarChart 0x0217) + tf-stacked-bar (0x021A) — chunk 3.3d-10
+   tf-chart--bar (BarChart 0x0217) + tf-stacked-bar (0x021A) - chunk 3.3d-10
    ============================================================================ */
 .tf-chart__bar { fill: var(--tf-accent-1); }
 .tf-chart__bar--tone-neutral  { fill: var(--tf-text); }
@@ -7925,7 +7925,7 @@ tf-skeleton {
 .tf-stacked-bar__legend-value { color: var(--tf-text-3); font-variant-numeric: tabular-nums; }
 
 /* ============================================================================
-   tf-pie-chart (PieChart 0x0219) — chunk 3.3d-11
+   tf-pie-chart (PieChart 0x0219) - chunk 3.3d-11
    ============================================================================ */
 .tf-pie-chart { font: inherit; }
 .tf-pie-chart__layout { display: flex; height: 100%; gap: var(--tf-space-md); }
@@ -7993,7 +7993,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-heatmap (Heatmap 0x021B) + tf-gauge (Gauge 0x021C) — chunk 3.3d-12
+   tf-heatmap (Heatmap 0x021B) + tf-gauge (Gauge 0x021C) - chunk 3.3d-12
    ============================================================================= */
 
 .tf-heatmap { display: block; font: inherit; position: relative; }
@@ -8295,7 +8295,7 @@ tf-relation-graph {
 .tf-live-region--tone-muted    { color: var(--tf-text-3); }
 
 /* =============================================================================
-   tf-markdown (Markdown 0x0220) — chunk 3.3d-16
+   tf-markdown (Markdown 0x0220) - chunk 3.3d-16
    ============================================================================= */
 
 .tf-markdown { font: inherit; line-height: 1.6; }
@@ -8353,7 +8353,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Feedback Inline — Alert, Banner, Callout, Toast, Hint, OfflineBanner
+   Feedback Inline - Alert, Banner, Callout, Toast, Hint, OfflineBanner
    chunk 3.3e-1
    ============================================================================= */
 
@@ -8499,7 +8499,7 @@ tf-relation-graph {
 .tf-offline-banner__action:hover { background: rgba(220, 38, 38, 0.08); }
 
 /* =============================================================================
-   Skeleton (0x0506) — chunk 3.3e-2
+   Skeleton (0x0506) - chunk 3.3e-2
    ============================================================================= */
 
 .tf-skeleton--table_row {
@@ -8562,7 +8562,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Spinner (0x0507) — chunk 3.3e-2
+   Spinner (0x0507) - chunk 3.3e-2
    ============================================================================= */
 
 .tf-spinner {
@@ -8653,7 +8653,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   LoadingBar (0x0508) — chunk 3.3e-2
+   LoadingBar (0x0508) - chunk 3.3e-2
    ============================================================================= */
 
 .tf-loading-bar {
@@ -8694,7 +8694,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-modal (0x0509) — chunk 3.3e-3
+   tf-modal (0x0509) - chunk 3.3e-3
    ============================================================================= */
 .tf-modal {
   position: fixed;
@@ -8776,7 +8776,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-drawer (0x050A) — chunk 3.3e-3
+   tf-drawer (0x050A) - chunk 3.3e-3
    ============================================================================= */
 .tf-drawer {
   position: fixed;
@@ -8851,7 +8851,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-popover (0x050B) — chunk 3.3e-3
+   tf-popover (0x050B) - chunk 3.3e-3
    ============================================================================= */
 .tf-popover {
   position: absolute;
@@ -8894,7 +8894,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-sheet (0x050C) — chunk 3.3e-3
+   tf-sheet (0x050C) - chunk 3.3e-3
    ============================================================================= */
 .tf-sheet {
   position: fixed;
@@ -8952,7 +8952,7 @@ tf-relation-graph {
 .tf-sheet--detent-full   { max-height: 100vh; border-radius: 0; }
 
 /* =============================================================================
-   tf-gate-screen (0x050D) — chunk 3.3e-3
+   tf-gate-screen (0x050D) - chunk 3.3e-3
    ============================================================================= */
 .tf-gate-screen {
   display: flex;
@@ -8991,7 +8991,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-confirm-dialog (0x050E) — chunk 3.3e-3
+   tf-confirm-dialog (0x050E) - chunk 3.3e-3
    ============================================================================= */
 .tf-confirm-dialog {
   position: fixed;
@@ -9103,7 +9103,7 @@ tf-relation-graph {
 
 /* =============================================================================
    tf-page-header (0x0002) + tf-section-header (0x0004) + tf-toolbar (0x0005)
-   + tf-stat-group (0x000A) + tf-inspector (0x000C) — chunk 3.3f (page molecules).
+   + tf-stat-group (0x000A) + tf-inspector (0x000C) - chunk 3.3f (page molecules).
    Header (0x0001) renders through <tf-detail-header> (no .tf-header* CSS).
    ============================================================================= */
 
@@ -9252,7 +9252,7 @@ tf-relation-graph {
 /* =============================================================================
    tf-app-shell (0x0006) + tf-login-shell (0x0007) + tf-wizard-shell (0x000B)
    + tf-empty-state (0x0003) + tf-error-boundary (0x0008) + tf-welcome-hero
-   (0x0009) — chunk 3.3f (shell/empty molecules)
+   (0x0009) - chunk 3.3f (shell/empty molecules)
    ============================================================================= */
 
 /* --- AppShell (0x0006) --- */
@@ -9428,7 +9428,7 @@ tf-relation-graph {
 .tf-welcome-hero__actions { display: flex; gap: var(--tf-space-md); }
 
 /* =========================================================================
-   §8 Specialized components — chunk 3.3g
+   §8 Specialized components - chunk 3.3g
    ========================================================================= */
 
 /* --- VideoStream (0x0604) --- */
@@ -9436,7 +9436,7 @@ tf-relation-graph {
 .tf-video-stream__video { display: block; width: 100%; height: 100%; }
 
 /* --- LiveCameraTile (0x0605) --- */
-/* Wideo wypelnia CALY kafelek; etykiety sa nalozone (absolute) na obraz —
+/* Wideo wypelnia CALY kafelek; etykiety sa nalozone (absolute) na obraz -
    jak mockup .video-tile / .video-tile-overlay-top / -bottom. Kafelek jest
    blokiem 100% szerokosci komorki gridu, wysokosc wynika z aspect-ratio. */
 .tf-live-camera {
@@ -9449,7 +9449,7 @@ tf-relation-graph {
 /* Host tf-video-stream tez ma wypelnic kafelek. */
 .tf-live-camera__stream { position: absolute; inset: 0; width: 100%; height: 100%; }
 
-/* Nakladki: z-index 30 — NAD canvasem detekcji (z-index 20), pod niczym innym.
+/* Nakladki: z-index 30 - NAD canvasem detekcji (z-index 20), pod niczym innym.
    pointer-events none, zeby nie blokowac dblclick->fullscreen na wideo. */
 .tf-live-camera__overlay,
 .tf-live-camera__overlay-bottom {
@@ -9504,7 +9504,7 @@ tf-relation-graph {
   display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
 }
 
-/* Badge ms (czas obrobki backendu) — chip jak status, tlo fioletowo-szare. */
+/* Badge ms (czas obrobki backendu) - chip jak status, tlo fioletowo-szare. */
 .tf-live-camera__proc {
   display: inline-flex; align-items: center;
   padding: 2px 7px; border-radius: 4px;
@@ -9512,7 +9512,7 @@ tf-relation-graph {
   font-variant-numeric: tabular-nums;
   background: rgba(139,92,246,.85); color: #fff;
 }
-/* Badge fps (kliencki klatkaz wideo) — chip jak status, tlo niebieskie. */
+/* Badge fps (kliencki klatkaz wideo) - chip jak status, tlo niebieskie. */
 .tf-live-camera__vidfps {
   display: inline-flex; align-items: center;
   padding: 2px 7px; border-radius: 4px;
@@ -9701,19 +9701,19 @@ tf-relation-graph {
 .tf-log-viewer__msg { flex: 1; white-space: pre-wrap; word-break: break-word; }
 
 /* =============================================================================
-   SDK motion system — keyframes, animation utilities, micro-interactions.
+   SDK motion system - keyframes, animation utilities, micro-interactions.
    Migrated from sdk-motion.css. All animations respect prefers-reduced-motion.
    ============================================================================= */
 
 :root {
-  /* Duration — semantyczne, niezależne od konkretnej liczby ms */
+  /* Duration - semantyczne, niezależne od konkretnej liczby ms */
   --sdk-duration-instant: 0ms;
   --sdk-duration-fast: 150ms;       /* hover, button press, small state */
   --sdk-duration-normal: 250ms;     /* card / dropdown enter, state change */
   --sdk-duration-slow: 400ms;       /* page transitions, large enter */
   --sdk-duration-slower: 600ms;     /* hero / multi-step */
 
-  /* Easing — krzywe inspirowane Material Design 3 + Apple HIG */
+  /* Easing - krzywe inspirowane Material Design 3 + Apple HIG */
   --sdk-easing-standard: cubic-bezier(0.4, 0.0, 0.2, 1);
   --sdk-easing-decelerate: cubic-bezier(0.0, 0.0, 0.2, 1);
   --sdk-easing-accelerate: cubic-bezier(0.4, 0.0, 1, 1);
@@ -9724,7 +9724,7 @@ tf-relation-graph {
 /* =============================================================================
    Keyframes
    Uwaga: `sdk-spin`, `sdk-indet`, `sdk-shimmer` są zdefiniowane w sdk-theme.css
-   i celowo nie duplikujemy ich tutaj — używamy istniejących nazw.
+   i celowo nie duplikujemy ich tutaj - używamy istniejących nazw.
    ============================================================================= */
 
 @keyframes sdk-fade-in {
@@ -9795,7 +9795,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Utility classes — kompozycyjne, dodawane przez renderer
+   Utility classes - kompozycyjne, dodawane przez renderer
    ============================================================================= */
 
 .sdk-animate-fade-in { animation: sdk-fade-in var(--sdk-duration-normal) var(--sdk-easing-decelerate) both; }
@@ -9809,11 +9809,11 @@ tf-relation-graph {
 .sdk-animate-pulse { animation: sdk-pulse 1.5s ease-in-out infinite; }
 
 /* =============================================================================
-   Micro-interactions — hover / press dla primitivów akcji
+   Micro-interactions - hover / press dla primitivów akcji
    GPU-friendly: animujemy transform/box-shadow, nie width/height/margin.
    ============================================================================= */
 
-/* Card interactive (gdy ma on_click) — lift na hover, sklap na press */
+/* Card interactive (gdy ma on_click) - lift na hover, sklap na press */
 .sdk-card-interactive {
   cursor: pointer;
   transition:
@@ -9832,7 +9832,7 @@ tf-relation-graph {
   transition-duration: 60ms;
 }
 
-/* Button press scale (delikatne) — uzupełnia istniejące background transition */
+/* Button press scale (delikatne) - uzupełnia istniejące background transition */
 .sdk-button {
   transition:
     background var(--sdk-duration-fast) var(--sdk-easing-standard),
@@ -9858,7 +9858,7 @@ tf-relation-graph {
 .sdk-icon-button:hover:not(:disabled) { transform: scale(1.05); }
 .sdk-icon-button:active:not(:disabled) { transform: scale(0.95); transition-duration: 80ms; }
 
-/* Tabs — slide indicator i smooth highlight */
+/* Tabs - slide indicator i smooth highlight */
 .sdk-tab,
 .sdk-nav-tab,
 .sdk-sidebar-item {
@@ -9868,7 +9868,7 @@ tf-relation-graph {
     border-color var(--sdk-duration-fast) var(--sdk-easing-standard);
 }
 
-/* Radio card group — smooth selection + hover lift */
+/* Radio card group - smooth selection + hover lift */
 .sdk-radio-card {
   transition:
     transform var(--sdk-duration-fast) var(--sdk-easing-standard),
@@ -9887,7 +9887,7 @@ tf-relation-graph {
   box-shadow: var(--sdk-shadow-glow);
 }
 
-/* Toggle — switch transition jest już w sdk-theme.css, dodajemy delikatny press */
+/* Toggle - switch transition jest już w sdk-theme.css, dodajemy delikatny press */
 .sdk-toggle:active:not(:disabled) {
   transform: scale(0.97);
   transition: transform 80ms var(--sdk-easing-standard);
@@ -9903,7 +9903,7 @@ tf-relation-graph {
 .sdk-chip.clickable:hover { transform: translate3d(0, -1px, 0); }
 .sdk-chip.clickable:active { transform: scale(0.97); transition-duration: 80ms; }
 
-/* Lista — items klikalne dostają hover */
+/* Lista - items klikalne dostają hover */
 .sdk-list-item {
   transition:
     background var(--sdk-duration-fast) var(--sdk-easing-standard),
@@ -9914,7 +9914,7 @@ tf-relation-graph {
   transform: translate3d(2px, 0, 0);
 }
 
-/* Tabela — row hover i sort header */
+/* Tabela - row hover i sort header */
 .sdk-table tbody tr {
   transition: background var(--sdk-duration-fast) var(--sdk-easing-standard);
 }
@@ -9924,7 +9924,7 @@ tf-relation-graph {
 }
 .sdk-table-sortable:hover { background: var(--sdk-color-bg-surface); }
 
-/* Collapsible chevron rotate — ulepsza istniejące */
+/* Collapsible chevron rotate - ulepsza istniejące */
 .sdk-collapsible:not([hidden-body]) .sdk-collapsible-chevron {
   transform: rotate(0deg);
 }
@@ -9933,7 +9933,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Toast — slide-in z prawej, fade-out przy zniknięciu
+   Toast - slide-in z prawej, fade-out przy zniknięciu
    ============================================================================= */
 
 .sdk-toast {
@@ -9945,7 +9945,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Overlay — backdrop fade + content scale/slide
+   Overlay - backdrop fade + content scale/slide
    ============================================================================= */
 
 .sdk-overlay-backdrop {
@@ -9979,7 +9979,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Progress — smoother fill, używamy istniejących sdk-indet/sdk-shimmer keyframes
+   Progress - smoother fill, używamy istniejących sdk-indet/sdk-shimmer keyframes
    ============================================================================= */
 
 .sdk-progress-fill {
@@ -10007,7 +10007,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Stat — tabular-nums (animowane przez JS animateNumber)
+   Stat - tabular-nums (animowane przez JS animateNumber)
    ============================================================================= */
 
 .sdk-stat-value {
@@ -10016,7 +10016,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Avatar status dot — subtelne pulsowanie kropki online
+   Avatar status dot - subtelne pulsowanie kropki online
    ============================================================================= */
 
 .sdk-avatar-status.online {
@@ -10025,7 +10025,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Alarm feed — nowe itemy wchodzą z góry
+   Alarm feed - nowe itemy wchodzą z góry
    ============================================================================= */
 
 .sdk-alarm-item {
@@ -10036,7 +10036,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   Heatmap — cells dostają delay przez JS (cascadeHeatmapCells)
+   Heatmap - cells dostają delay przez JS (cascadeHeatmapCells)
    ============================================================================= */
 
 .sdk-heatmap-cell,
@@ -10045,7 +10045,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   prefers-reduced-motion — całkowite respektowanie preferencji systemowej
+   prefers-reduced-motion - całkowite respektowanie preferencji systemowej
    ============================================================================= */
 
 @media (prefers-reduced-motion: reduce) {
@@ -10060,7 +10060,7 @@ tf-relation-graph {
 }
 
 /* =============================================================================
-   tf-terminal — server-owned VT cell grid (Code Studio §7.9)
+   tf-terminal - server-owned VT cell grid (Code Studio §7.9)
    The component renders cells and sends keys; it never parses escape codes.
    ============================================================================= */
 
@@ -10076,7 +10076,7 @@ tf-terminal {
 
 .tf-terminal {
   /* Screen defaults and the 16 ANSI slots. Cells 16-255 and truecolor resolve
-     to a literal hex in JS — only these sixteen are themeable. */
+     to a literal hex in JS - only these sixteen are themeable. */
   --tf-term-bg: #05070f;
   --tf-term-fg: #cdd6f4;
   --tf-term-line: 1.55em;
@@ -10197,7 +10197,7 @@ tf-terminal {
   animation: tf-term-cursor-blink 1.1s steps(1) infinite;
 }
 .tf-terminal__cursor[hidden] { display: none; }
-/* Unfocused terminals show a hollow, still cursor — the caret is not the caller. */
+/* Unfocused terminals show a hollow, still cursor - the caret is not the caller. */
 .tf-terminal:not(.is-focused) .tf-terminal__cursor {
   animation: none;
   background: transparent;
@@ -10251,7 +10251,7 @@ tf-terminal {
 }
 
 /* =============================================================================
-   tf-diff — unified / side-by-side diff with per-hunk review (Code Studio §13.2)
+   tf-diff - unified / side-by-side diff with per-hunk review (Code Studio §13.2)
    ============================================================================= */
 
 tf-diff { display: block; }
@@ -10341,8 +10341,8 @@ tf-diff { display: block; }
 .tf-diff__state--conflicted { background: rgba(239, 68, 68, 0.24); color: var(--tf-danger); }
 
 /* A long code line scrolls sideways instead of being cut off. Chromium draws an
-   overlay scrollbar that stays invisible until it is dragged — and ignores both
-   `scrollbar-width` and `::-webkit-scrollbar` while doing so — so the edge has
+   overlay scrollbar that stays invisible until it is dragged - and ignores both
+   `scrollbar-width` and `::-webkit-scrollbar` while doing so - so the edge has
    to carry the whole signal itself: the two `local` layers ride the content and
    mask the fixed layers, which means an edge is marked only while content is
    still hidden behind it. The mark is a dark fade plus a bright rule right at
@@ -10443,7 +10443,7 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
 
 /* A phone has no room for two number columns: they claim 52 px of a 366 px body,
    which is a sixth of the code area. Below 480 px a unified body that carries
-   BOTH sides keeps the new one alone — that column still rises monotonically,
+   BOTH sides keeps the new one alone - that column still rises monotonically,
    while a single mixed column would run backwards wherever a deletion follows
    context. A deleted line has no line in the result, so its cell shows a minus
    instead of borrowing the old number. A body already narrowed to one side
@@ -10461,7 +10461,7 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
 }
 
 /* =============================================================================
-   tf-tree — status badge after the label (node.badge)
+   tf-tree - status badge after the label (node.badge)
    ============================================================================= */
 
 .tf-tree__badge {
@@ -10473,7 +10473,7 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
   font-weight: 700;
   line-height: 1.5;
   white-space: nowrap;
-  /* Untoned badges read as "changed" — the neutral case in a file tree. */
+  /* Untoned badges read as "changed" - the neutral case in a file tree. */
   background: rgba(245, 158, 11, 0.16);
   color: var(--tf-warning);
 }
@@ -10483,7 +10483,7 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
 .tf-tree__badge--c { background: rgba(239, 68, 68, 0.26); color: var(--tf-danger); }
 
 /* =============================================================================
-   tf-tab — unsaved-content dot (<tf-tab dirty>)
+   tf-tab - unsaved-content dot (<tf-tab dirty>)
    ============================================================================= */
 
 .tf-tab .tf-tab-dirty {
@@ -10495,7 +10495,7 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
 }
 
 /* =============================================================================
-   tf-chip — monospace variant (<tf-chip mono>)
+   tf-chip - monospace variant (<tf-chip mono>)
    Identifiers must not be upper-cased or letter-spaced: a branch name has to
    stay readable character by character and survive a copy.
    ============================================================================= */
@@ -10512,7 +10512,7 @@ tf-diff[wrap] .tf-diff__body { overflow-x: hidden; }
 tf-chip[tag] .tf-chip.tf-chip--outline { border-radius: 12px; padding: 2px 8px; }
 
 /* =============================================================================
-   tf-badge — "hot" tone: the only solid fill, for "waiting on you" counters
+   tf-badge - "hot" tone: the only solid fill, for "waiting on you" counters
    ============================================================================= */
 
 .tf-badge.hot {
@@ -10526,7 +10526,7 @@ tf-chip[tag] .tf-chip.tf-chip--outline { border-radius: 12px; padding: 2px 8px; 
 }
 
 /* =============================================================================
-   tf-table — <tf-column hide-below="…"> responsive column hiding
+   tf-table - <tf-column hide-below="…"> responsive column hiding
    The cells stay in the DOM (state survives); only their box collapses. The
    selectors carry a type so they outrank the <=720px card-view `.tf-table td`
    rule, which would otherwise re-show the cell as a block.
@@ -10562,7 +10562,7 @@ tf-chip[tag] .tf-chip.tf-chip--outline { border-radius: 12px; padding: 2px 8px; 
 }
 
 /* =============================================================================
-   tf-tabs variant="bar" — flat navigation strip
+   tf-tabs variant="bar" - flat navigation strip
    One shape behind three mockup strips: the scene tab bar, the dock tabs and the
    phone bottom navigation. They differ only by `layout`, `indicator` and
    `safe-area`; the moving 2px rule is the SAME FLIP indicator the other variants
@@ -10684,7 +10684,7 @@ tf-tabs[safe-area] {
 tf-tabs[safe-area] .tf-tab { min-height: 46px; }
 /* The bottom bar is the smallest type in the product and it is read at arm's
    length. At 9.5 px in `--tf-text-3` the labels measured 3.98:1 against the bar
-   — under the 4.5:1 floor — and short words blurred into each other ("Git" was
+   - under the 4.5:1 floor - and short words blurred into each other ("Git" was
    read back as "Oit"). 10.5 px in `--tf-text-2` measures 11:1 and the widest
    label still needs 44 px of a 64 px cell, so nothing has to be dropped. */
 tf-tabs[safe-area][layout="stacked"] .tf-tab {
@@ -10912,7 +10912,7 @@ tf-tab[nudge] > .tf-tab:not(.active) {
 tf-tab[nudge] > .tf-tab:not(.active):hover { color: var(--tf-warning); }
 
 /* =============================================================================
-   tf-choice-card / tf-choice-group — one option of an irreversible choice
+   tf-choice-card / tf-choice-group - one option of an irreversible choice
    The unavailable card keeps its note at full contrast: greying out the reason
    an option cannot be used is the one thing a blocked choice must not do.
    ============================================================================= */
@@ -11058,7 +11058,7 @@ tf-choice-card { display: block; min-width: 0; }
    tf-tab focus ring
    Keyboard navigation along a tablist is useless without one, and
    css/addon-app.css deliberately excludes tf-tabs descendants from the addon
-   shell's ring — so the component has to carry its own. Inset offset: tabs are
+   shell's ring - so the component has to carry its own. Inset offset: tabs are
    packed edge to edge, an outward ring would be clipped by the neighbour.
    ============================================================================= */
 
@@ -11069,7 +11069,7 @@ tf-choice-card { display: block; min-width: 0; }
 }
 
 /* =============================================================================
-   tf-option-row — one row of a list you pick from
+   tf-option-row - one row of a list you pick from
    =============================================================================
    The host is `display: contents` on purpose: the row replaces a bare <button>
    inside a strip, a sheet or a candidate list, and adding a wrapper box would
@@ -11110,13 +11110,13 @@ tf-option-row { display: contents; }
 .tf-option-row__sub[hidden] { display: none; }
 
 /* =============================================================================
-   tf-run-timeline — one run as three lanes (model / messages / tools)
+   tf-run-timeline - one run as three lanes (model / messages / tools)
    =============================================================================
    The colours are aliases, not a second palette: the wait hatch and the tool
    teal are the only two the dashboard tokens do not already name, and a host
    can retint the whole widget by overriding the aliases on the element. The
    band geometry (lane tops, band height, track height) is duplicated as
-   constants in tf-run-timeline.js — the canvas cannot read a CSS rule. */
+   constants in tf-run-timeline.js - the canvas cannot read a CSS rule. */
 
 tf-run-timeline {
   display: block;
@@ -11311,7 +11311,7 @@ tf-run-timeline {
 }
 
 /* ===========================================================================
-   TentaQuant components — tf-quantum-circuit / tf-bloch-sphere /
+   TentaQuant components - tf-quantum-circuit / tf-bloch-sphere /
    tf-mime-output. The canvas painters read these tokens through cssToken(),
    so a theme change moves the picture and the DOM layer together.
    =========================================================================== */
@@ -11408,7 +11408,7 @@ tf-run-timeline {
 }
 
 /* Each row is its own grid over the SAME template, so the columns line up
-   without `display: contents` — which browsers still drop out of the
+   without `display: contents` - which browsers still drop out of the
    accessibility tree, taking role="row" with it. */
 .tf-qc__row {
   display: grid;
@@ -12007,7 +12007,7 @@ tf-run-timeline {
 .tf-timeline__gate-label { fill: #fff; font-size: 9px; font-weight: 700; }
 .tf-timeline__hit { fill: transparent; cursor: pointer; }
 /* A column the playhead has passed keeps its colour; the one it is inside is
-   lifted, and the ones ahead recede — the strip is a progress bar too. */
+   lifted, and the ones ahead recede - the strip is a progress bar too. */
 .tf-timeline__col { opacity: .38; transition: opacity .12s linear; }
 .tf-timeline__col.is-done { opacity: 1; }
 .tf-timeline__col.is-now { opacity: 1; }
@@ -12037,7 +12037,7 @@ tf-run-timeline {
 }
 
 /* =============================================================================
-   tf-org-tree — organization chart (SVG). Rules inside the <svg> are by class:
+   tf-org-tree - organization chart (SVG). Rules inside the <svg> are by class:
    the chart re-renders its slice as markup strings, so nothing is styled inline.
    ============================================================================= */
 
@@ -12231,7 +12231,7 @@ tf-org-tree.tf-orgtree--settle .ot-cards { animation: ot-settle 0.22s ease-out; 
 }
 
 /* =============================================================================
-   tf-person-picker — searchable listbox of people and agents
+   tf-person-picker - searchable listbox of people and agents
    ============================================================================= */
 
 tf-person-picker {

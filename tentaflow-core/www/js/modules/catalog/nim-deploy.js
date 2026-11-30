@@ -10,7 +10,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 
 /// Otwiera modal deploy dla wybranego kontenera NIM (z `/api/nim/catalog`).
-/// `preselectedNode` (opcjonalnie) — node z mesh detail kontekstu.
+/// `preselectedNode` (opcjonalnie) - node z mesh detail kontekstu.
 export async function openNimDeployModal(container, preselectedNode = null) {
   const existing = document.getElementById('nim-deploy-modal');
   if (existing) existing.remove();
@@ -18,7 +18,7 @@ export async function openNimDeployModal(container, preselectedNode = null) {
   let nodes = [];
   try {
     const resp = await ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' });
-    // MeshNodeInfo proto nie ma `isTrusted` — uzywamy `source==="trusted"`.
+    // MeshNodeInfo proto nie ma `isTrusted` - uzywamy `source==="trusted"`.
     nodes = (resp || []).filter((n) => n.isLocal === true || n.source === 'trusted');
   } catch {
     // ignore
@@ -144,7 +144,7 @@ export async function openNimDeployModal(container, preselectedNode = null) {
       e.preventDefault();
       executeDeploy(container, overlay);
     }
-    // cancel — standardowe zamkniecie
+    // cancel - standardowe zamkniecie
   });
 
   overlay.addEventListener('close-request', () => {
@@ -265,7 +265,7 @@ async function executeDeploy(container, overlay) {
 }
 
 function handleDeployError(errMsg, container, overlay, resultEl) {
-  // EULA error — pokaz link do akceptacji + Retry
+  // EULA error - pokaz link do akceptacji + Retry
   const eulaIndicators = ['EULA', 'accept license', 'Get Container'];
   const isEula = eulaIndicators.some((ind) => errMsg.includes(ind));
   if (isEula && resultEl) {

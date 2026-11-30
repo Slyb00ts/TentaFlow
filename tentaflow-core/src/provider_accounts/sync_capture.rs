@@ -1,4 +1,4 @@
-// ===== File: provider_accounts/sync_capture.rs — account writes → Sync Ledger =====
+// ===== File: provider_accounts/sync_capture.rs - account writes → Sync Ledger =====
 //
 // Registering a table in `sync/core_registry.rs` only declares that it MAY
 // travel; a row reaches the outbox because a write captured it. This module is
@@ -66,7 +66,7 @@ struct AccountCaptureRow {
 
 /// Captures the account as it now stands: present → a full-row Insert (the
 /// receiver upserts it), gone → a Delete tombstone. Reading the row back
-/// instead of taking the caller's fields is deliberate — a status change, a
+/// instead of taking the caller's fields is deliberate - a status change, a
 /// rename and a login all replicate through ONE shape, so a peer never has to
 /// reconstruct a partial update.
 pub fn capture_account(tx: &rusqlite::Transaction<'_>, account_id: &str) -> Result<()> {
@@ -113,7 +113,7 @@ pub fn capture_account(tx: &rusqlite::Transaction<'_>, account_id: &str) -> Resu
             );
             fields.insert("credential_kind".to_string(), text(&row.credential_kind));
             // The provider identity travels because it is what makes two
-            // accounts of the same engine distinguishable — and because the
+            // accounts of the same engine distinguishable - and because the
             // materializer REFUSES a value that differs from a stored non-NULL
             // one (§C.4): a different identity under the same account id is a
             // mistake, never a rename.
@@ -146,7 +146,7 @@ pub fn capture_account(tx: &rusqlite::Transaction<'_>, account_id: &str) -> Resu
             fields.insert("created_at".to_string(), text(&row.created_at));
             // The material never travels on the ledger, so this mark is how a
             // node holding a copy of a CLEARED credential learns to drop it.
-            // The receiver takes the HIGHER of the two — a revocation is not
+            // The receiver takes the HIGHER of the two - a revocation is not
             // undone by an older row arriving late.
             fields.insert(
                 "credential_revoked_revision".to_string(),
@@ -154,7 +154,7 @@ pub fn capture_account(tx: &rusqlite::Transaction<'_>, account_id: &str) -> Resu
             );
             // The limit is an administrator's decision about the ACCOUNT, taken
             // once from any node, so it replicates with the row. What it is
-            // compared against — the open sessions — does not: those are this
+            // compared against - the open sessions - does not: those are this
             // node's runtime state.
             fields.insert(
                 "max_sessions".to_string(),
@@ -228,7 +228,7 @@ pub fn capture_grant(
 }
 
 /// Captures a runtime node as it now stands. The flag is an administrator's
-/// fleet-wide decision made from any node, which is why it replicates at all —
+/// fleet-wide decision made from any node, which is why it replicates at all -
 /// what a node MEASURED about itself does not.
 pub fn capture_runtime_node(tx: &rusqlite::Transaction<'_>, node_id: &str) -> Result<()> {
     let row = tx
@@ -275,7 +275,7 @@ pub fn capture_runtime_node(tx: &rusqlite::Transaction<'_>, node_id: &str) -> Re
 }
 
 /// Captures one cell of the node matrix. `install_state` is per-node truth
-/// reported by the node that owns the row — it replicates so N01 is a fleet
+/// reported by the node that owns the row - it replicates so N01 is a fleet
 /// view, and only the owning node writes its own rows (enforced in the handler,
 /// which is where the node's identity is known, not in the materializer).
 pub fn capture_runtime_engine(

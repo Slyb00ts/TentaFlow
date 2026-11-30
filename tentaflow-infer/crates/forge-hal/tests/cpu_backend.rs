@@ -1,4 +1,4 @@
-// ===== File: cpu_backend.rs — CPU backend contract tests (always run, no GPU required) =====
+// ===== File: cpu_backend.rs - CPU backend contract tests (always run, no GPU required) =====
 
 use forge_hal::cpu::CpuDevice;
 use forge_hal::{Device, LaunchArgs, LaunchConfig, Pool};

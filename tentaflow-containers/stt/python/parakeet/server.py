@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: server.py
-# Opis: Maly FastAPI wrapper na NVIDIA NeMo Parakeet — eksponuje
+# Opis: Maly FastAPI wrapper na NVIDIA NeMo Parakeet - eksponuje
 #       OpenAI-compatible /v1/audio/transcriptions (multipart file upload).
 #       Sidecar widzi to jako zwykly endpoint OpenAI i tlumaczy QUIC.
 # =============================================================================
@@ -77,7 +77,7 @@ async def transcribe(
     # Typed request-time overrides z BackendClient (multipart `data=<json>`).
     # Parakeet/NeMo nie wystawia per-request knobow (beam_size/itd. sa baked
     # w model checkpoint), wiec `overrides` na razie tylko logujemy dla
-    # observability — jak NeMo upstream doda parametry, podlinkujemy.
+    # observability - jak NeMo upstream doda parametry, podlinkujemy.
     if data:
         try:
             import json as _json

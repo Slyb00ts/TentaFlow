@@ -1,6 +1,6 @@
 /* =============================================================================
    File: css/chat-audio.css
-   Purpose: Audio mode of the Chat screen — the face stage (tf-face fills it),
+   Purpose: Audio mode of the Chat screen - the face stage (tf-face fills it),
             state pill, wave, control dock and the live transcript on the right.
             Layout follows the width of the screen (container chatcq, declared in
             chat.css): the transcript narrows, then disappears on a phone.

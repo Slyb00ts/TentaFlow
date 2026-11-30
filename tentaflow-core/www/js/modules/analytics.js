@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/analytics.js — unified "Analytics" admin screen: overview,
+// File: modules/analytics.js - unified "Analytics" admin screen: overview,
 // users & groups, models, nodes & services, token limits, billing. Reads the
 // mesh-wide model_metrics_rollup over the binary protocol; sticky filters
 // auto-reload every tab; row click drills into an entity in the same tab.
@@ -219,13 +219,13 @@ function moneyShort(v) {
   return new Intl.NumberFormat(lang(), { style: 'currency', currency: 'PLN', maximumFractionDigits: 0 }).format(num(v));
 }
 function pct(fraction, digits = 1) { return fmtPct(num(fraction), digits, lang()); }
-function ms(v) { return v == null ? '—' : fmtMs(Number(v), lang()); }
-function tokS(v) { return v == null ? '—' : `${fmtExact(Math.round(Number(v)), lang())} tok/s`; }
-function audio(v) { return num(v) > 0 ? fmtDuration(num(v), lang()) : '—'; }
+function ms(v) { return v == null ? '-' : fmtMs(Number(v), lang()); }
+function tokS(v) { return v == null ? '-' : `${fmtExact(Math.round(Number(v)), lang())} tok/s`; }
+function audio(v) { return num(v) > 0 ? fmtDuration(num(v), lang()) : '-'; }
 
 // Aggregated cost where part of the usage has no pricing: "~1 044 zł ⚠" with
 // the explanation in the tooltip; the card footer repeats it once. Usage
-// entirely without pricing is not "0 zł" but unknown: "—" + "brak cennika".
+// entirely without pricing is not "0 zł" but unknown: "-" + "brak cennika".
 // `usageMissing` = successful requests the backend reported no token counts
 // for: the cost is a lower bound, flagged the same way as missing pricing.
 function costCell(cost, missing, exactMode = false, usageMissing = 0) {
@@ -233,7 +233,7 @@ function costCell(cost, missing, exactMode = false, usageMissing = 0) {
   const gaps = num(usageMissing) > 0;
   if (!missing && !gaps) return escapeHtml(base);
   const hint = [missing ? T('missing_pricing_hint') : '', gaps ? T('usage_missing_note', { count: num(usageMissing) }) : ''].filter(Boolean).join(' · ');
-  if (missing && num(cost) === 0) return `<div class="tf-table__perf" title="${escapeAttr(hint)}"><b>—</b><span>${escapeHtml(T('missing_pricing'))}</span></div>`;
+  if (missing && num(cost) === 0) return `<div class="tf-table__perf" title="${escapeAttr(hint)}"><b>-</b><span>${escapeHtml(T('missing_pricing'))}</span></div>`;
   return `<span class="tf-table__partial" title="${escapeAttr(hint)}">~${escapeHtml(base)}<svg class="tf-table__warn-ico" aria-hidden="true"><use href="#i-alert"></use></svg></span>`;
 }
 // Footer hint shown once per card when any row carries a partial cost.
@@ -253,7 +253,7 @@ function compactCell(v, bold = false) {
 }
 
 // ---------------------------------------------------------------------------
-// Cell builders (controls.css classes only — they render inside tf-table).
+// Cell builders (controls.css classes only - they render inside tf-table).
 // ---------------------------------------------------------------------------
 
 function chip(status, label, dot = false) {
@@ -270,7 +270,7 @@ function tfChip(status, label, dot = false, dotTone = null) {
 const BACKEND_NAMES = { vllm: 'vLLM', llamacpp: 'llama.cpp', llama_cpp: 'llama.cpp', 'llama-cpp': 'llama.cpp', whisper: 'whisper', mlx: 'MLX', sglang: 'SGLang', http: 'HTTP', ollama: 'Ollama', sherpa: 'sherpa-onnx', embedded: 'embedded' };
 function backendLabel(id) {
   const key = String(id || '').toLowerCase();
-  return BACKEND_NAMES[key] || String(id || '—');
+  return BACKEND_NAMES[key] || String(id || '-');
 }
 // Backend chip with the engine detail when the catalog knows more than the
 // rollup id (engine id differing from the backend, e.g. vllm vs vllm-dspark).
@@ -328,7 +328,7 @@ function perfCell(main, sub) {
   return `<div class="tf-table__perf"><b>${escapeHtml(main)}</b>${sub ? `<span>${escapeHtml(sub)}</span>` : ''}</div>`;
 }
 
-// Error badges graded by rate: none = ok, < 1 % neutral, ≥ 1 % warn, ≥ 5 % err —
+// Error badges graded by rate: none = ok, < 1 % neutral, ≥ 1 % warn, ≥ 5 % err -
 // green is reserved for "no errors at all".
 function errorStatus(rate) {
   const r = num(rate);
@@ -385,7 +385,7 @@ function modelSub(r, withEngine = false) {
   const stt = num(r.audioMs) > 0 || isSttRow({ modelId: id, backend: '' });
   if (stt) return [engine, 'STT', num(r.audioMs) > 0 ? audio(r.audioMs) : ''].filter(Boolean).join(' · ');
   if (!withEngine) return r.displayName ? id : '';
-  return engine && engine !== '—' ? `${id} · ${engine}` : id;
+  return engine && engine !== '-' ? `${id} · ${engine}` : id;
 }
 function modelCell(id, display, sub) {
   const name = display || modelName(id);
@@ -413,7 +413,7 @@ function humanRole(role) {
 // Protocol layer (response cache per (request, payload) for the mount lifetime).
 // ---------------------------------------------------------------------------
 
-// Responses are reused across tabs for CACHE_TTL_MS — long enough to make tab
+// Responses are reused across tabs for CACHE_TTL_MS - long enough to make tab
 // switches instant, short enough that node liveness (120 s window) and lease
 // expiries stay truthful while the screen is open.
 const CACHE_TTL_MS = 60_000;
@@ -857,7 +857,7 @@ function onRowClick(id, handler) {
 // KPI card: tf-stat-card + optional sparkline child; the value counts up via
 // rAF (easeOutCubic) while the exact value sits in the title attribute.
 function kpiHtml({ id, icon, label, suffix, delta, deltaType, spark, chipSlot }) {
-  return `<tf-stat-card id="${escapeAttr(id)}" icon="${escapeAttr(icon)}" label="${escapeAttr(label)}" value="—"
+  return `<tf-stat-card id="${escapeAttr(id)}" icon="${escapeAttr(icon)}" label="${escapeAttr(label)}" value="-"
     ${suffix ? `suffix="${escapeAttr(suffix)}"` : ''}
     ${delta ? `delta="${escapeAttr(delta)}"` : ''}
     ${deltaType ? `delta-type="${escapeAttr(deltaType)}"` : ''}>${spark ? '<tf-sparkline class="an-kpi-spark"></tf-sparkline>' : ''}${chipSlot ? `<span class="an-kpi-chip" id="${escapeAttr(id)}-chip"></span>` : ''}</tf-stat-card>`;
@@ -920,7 +920,7 @@ function setSpark(cardId, points, color = 'accent') {
 }
 
 // Stacked prompt/completion bar chart over the zero-filled period buckets
-// (completion at the base, prompt on top — the mockup pairing).
+// (completion at the base, prompt on top - the mockup pairing).
 function mountTokenChart(hostId, bucketRows, height = 250) {
   const host = byId(hostId);
   if (!host) return;
@@ -1073,7 +1073,7 @@ async function renderOverview(panel, seq) {
     countUp(ttft, Math.round(num(g.ttftP50)), (v) => exact(Math.round(v)));
     ttft?.setAttribute('delta', `p90 ${ms(g.ttftP90)} · p99 ${ms(g.ttftP99)}`);
   } else {
-    ttft?.setAttribute('value', '—');
+    ttft?.setAttribute('value', '-');
     ttft?.setAttribute('delta', T('no_percentiles'));
   }
   const dec = byId('an-kpi-decode');
@@ -1081,7 +1081,7 @@ async function renderOverview(panel, seq) {
     countUp(dec, Math.round(num(g.decodeP50)), (v) => exact(Math.round(v)));
     dec?.setAttribute('delta', `p90 ${exact(Math.round(num(g.decodeP90)))} · p99 ${exact(Math.round(num(g.decodeP99)))}`);
   } else {
-    dec?.setAttribute('value', '—');
+    dec?.setAttribute('value', '-');
     dec?.setAttribute('delta', T('no_percentiles'));
   }
   const errCard = byId('an-kpi-errors');
@@ -1259,8 +1259,8 @@ async function renderModels(panel, seq) {
       name: modelCell(r.key, r.displayName, stt ? modelSub(r) : `${r.key} · ${engineOf(r.key)}`),
       total: compactCell(r.totalTokens, true),
       requests: compactCell(r.requestCount),
-      ttft: r.ttftP50 != null && !stt ? perfCell(ms(r.ttftP50), `p99 ${ms(r.ttftP99)}`) : perfCell('—', stt ? 'STT' : ''),
-      decode: r.decodeP50 != null && !stt ? perfCell(tokS(r.decodeP50), `p90 ${exact(Math.round(num(r.decodeP90)))}`) : perfCell('—', stt ? 'STT' : ''),
+      ttft: r.ttftP50 != null && !stt ? perfCell(ms(r.ttftP50), `p99 ${ms(r.ttftP99)}`) : perfCell('-', stt ? 'STT' : ''),
+      decode: r.decodeP50 != null && !stt ? perfCell(tokS(r.decodeP50), `p90 ${exact(Math.round(num(r.decodeP90)))}`) : perfCell('-', stt ? 'STT' : ''),
       errors: errorsChip(r.errorRate),
       cost: costCell(r.cost, r.missingPricing, false, usageMissing(r)),
       share: shareCell(num(r.totalTokens) / total, i),
@@ -1279,8 +1279,8 @@ async function renderModels(panel, seq) {
     node: nodeCell(r.nodeId, r.nodeDisplayName, r.nodeLastSeenAt),
     backend: backendChip(r),
     requests: compactCell(r.requestCount),
-    ttft: r.ttftP50 != null && !isSttRow(r) ? `${ms(r.ttftP50)} / ${ms(r.ttftP99)}` : '—',
-    decode: r.decodeP50 != null && !isSttRow(r) ? tokS(r.decodeP50) : '—',
+    ttft: r.ttftP50 != null && !isSttRow(r) ? `${ms(r.ttftP50)} / ${ms(r.ttftP99)}` : '-',
+    decode: r.decodeP50 != null && !isSttRow(r) ? tokS(r.decodeP50) : '-',
     errors: errorCountChip(r.errorCount, r.requestCount),
   })));
   setFoot('an-compare-card', escapeHtml(T('combos_count', { count: compare.length })), escapeHtml(T('compare_foot')));
@@ -1314,8 +1314,8 @@ function serviceRows(services) {
     backend: backendChip(s),
     model: entCell({ title: s.modelDisplayName || modelName(s.modelId) }),
     requests: compactCell(s.requestCount),
-    ttft: s.ttftP50 != null && !isSttRow(s) ? `${ms(s.ttftP50)} / ${ms(s.ttftP99)}` : '—',
-    decode: s.decodeP50 != null && !isSttRow(s) ? tokS(s.decodeP50) : '—',
+    ttft: s.ttftP50 != null && !isSttRow(s) ? `${ms(s.ttftP50)} / ${ms(s.ttftP99)}` : '-',
+    decode: s.decodeP50 != null && !isSttRow(s) ? tokS(s.decodeP50) : '-',
     errors: errorCountChip(s.errorCount, s.requestCount),
   }));
 }
@@ -1395,7 +1395,7 @@ async function renderNodes(panel, seq) {
 }
 
 // ---------------------------------------------------------------------------
-// Drill-down (user / group / model / node) — same tab, breadcrumb back.
+// Drill-down (user / group / model / node) - same tab, breadcrumb back.
 // ---------------------------------------------------------------------------
 
 function drillFilter() {
@@ -1447,7 +1447,7 @@ function breakdownRows(dim, rows, total) {
         ...base,
         name: nodeCell(r.key, r.displayName, r.lastSeenAt),
         ttft: ms(r.ttftP50),
-        decode: r.decodeP50 != null ? tokS(r.decodeP50) : '—',
+        decode: r.decodeP50 != null ? tokS(r.decodeP50) : '-',
         errors: errorCountChip(r.errorCount, r.requestCount),
       };
     }
@@ -1525,10 +1525,10 @@ async function renderDrill(panel, seq) {
         <div class="an-hero-meta" id="an-hero-chips"></div>
       </div>
       <div class="an-mini-kpis" id="an-mini-kpis">
-        <div class="an-mk"><b id="an-mk-tokens">—</b><span>${escapeHtml(T('mk_tokens'))}</span></div>
-        <div class="an-mk"><b id="an-mk-requests">—</b><span>${escapeHtml(T('mk_requests'))}</span></div>
-        <div class="an-mk"><b id="an-mk-cost">—</b><span>${escapeHtml(T('mk_cost'))}</span></div>
-        <div class="an-mk"><b id="an-mk-errors">—</b><span>${escapeHtml(T('mk_errors'))}</span></div>
+        <div class="an-mk"><b id="an-mk-tokens">-</b><span>${escapeHtml(T('mk_tokens'))}</span></div>
+        <div class="an-mk"><b id="an-mk-requests">-</b><span>${escapeHtml(T('mk_requests'))}</span></div>
+        <div class="an-mk"><b id="an-mk-cost">-</b><span>${escapeHtml(T('mk_cost'))}</span></div>
+        <div class="an-mk"><b id="an-mk-errors">-</b><span>${escapeHtml(T('mk_errors'))}</span></div>
       </div>
     </div></section>
     ${cardHtml({ id: 'an-drill-chart-card', title: activityTitle(), headExtra: legendHtml(), body: `<div class="an-c-body"><div id="an-drill-chart">${loadingHtml()}</div></div>`, foot: false, cls: 'an-d2' })}
@@ -1636,12 +1636,12 @@ async function renderDrill(panel, seq) {
       cost: costCell(p.row.cost, p.row.missingPricing, false, usageMissing(p.row)),
       trend: '',
     })));
-    // Sparklines are live elements — attach after the html cells are in place.
+    // Sparklines are live elements - attach after the html cells are in place.
     const trs = pTable.shadowRoot?.querySelectorAll('tbody tr') || [];
     trs.forEach((tr, i) => {
       const td = tr.querySelector('td:last-child');
       const pts = periodRows[i]?.trend || [];
-      if (td) td.replaceChildren(pts.some((v) => v > 0) ? sparkCell(pts) : document.createTextNode('—'));
+      if (td) td.replaceChildren(pts.some((v) => v > 0) ? sparkCell(pts) : document.createTextNode('-'));
     });
   }
   setFoot('an-periods', escapeHtml(T('periods_count', { count: periodRows.length })), partialHint(periodRows.some((p) => p.row.missingPricing), sumUsageMissing(periodRows.map((p) => p.row))).replace(/^ · /, ''));
@@ -1669,7 +1669,7 @@ function quotaStatus(q) {
 function quotaSubjectCell(q) {
   const scope = q.scopeType;
   if (scope === 'org') return `<div class="tf-table__cell-title"><b>${escapeHtml(T('whole_org'))}</b></div>`;
-  if (scope === 'model') return '<div class="tf-table__cell-title">—</div>';
+  if (scope === 'model') return '<div class="tf-table__cell-title">-</div>';
   const name = q.subjectDisplayName;
   const id = q.subjectId ?? '';
   let sub = q.subjectSubtitle ?? '';
@@ -1679,7 +1679,7 @@ function quotaSubjectCell(q) {
 }
 
 function subjectLabel(scopeType, subjectId) {
-  if (!subjectId) return '—';
+  if (!subjectId) return '-';
   if (scopeType === 'user') {
     const u = state.users.find((x) => x.id === subjectId);
     return u ? (u.displayName || u.username || u.email || shortId(subjectId)) : shortId(subjectId);
@@ -1722,7 +1722,7 @@ async function renderLimits(panel, seq) {
       { key: 'expires', label: T('col_expires'), num: true, w: '13%' },
     ]), cls: 'an-d3' })}`;
 
-  // Leases expire within seconds — always re-read the coordinator status here.
+  // Leases expire within seconds - always re-read the coordinator status here.
   state.cache.delete('tokenCoordinatorStatusRequest:{}');
   const [qResp, cResp] = await Promise.all([
     cached('tokenListQuotasRequest'),
@@ -2001,7 +2001,7 @@ function closeModal(modal) {
 }
 
 // ---------------------------------------------------------------------------
-// Tab: Billing — exact amounts, cost structure, pricing editor.
+// Tab: Billing - exact amounts, cost structure, pricing editor.
 // ---------------------------------------------------------------------------
 
 async function renderBilling(panel, seq) {
@@ -2069,7 +2069,7 @@ async function renderBilling(panel, seq) {
   setRows('an-struct-table', structRows.map((r, i) => (r.missingPricing
     ? {
       name: `<div class="tf-table__dim"><div class="tf-table__cell-title"><b>${escapeHtml(rowName(r))}</b></div><div class="tf-table__cell-sub">${escapeHtml(T('missing_pricing'))}</div></div>`,
-      cost: `<span class="tf-table__dim" title="${escapeAttr(T('missing_pricing_hint'))}">—</span>`,
+      cost: `<span class="tf-table__dim" title="${escapeAttr(T('missing_pricing_hint'))}">-</span>`,
       share: '',
     }
     : {
@@ -2096,14 +2096,14 @@ function renderPricing(pricing, modelRows) {
   for (const r of modelRows) if (!ids.has(String(r.key))) ids.set(String(r.key), null);
   const list = [...ids.entries()];
   // Rates that do not apply to a modality (audio for an LLM, tokens/images for
-  // STT) render as a disabled "—" instead of an editable 0,0000.
+  // STT) render as a disabled "-" instead of an editable 0,0000.
   const applies = (modelId, field) => {
     const stt = isSttRow({ modelId, backend: '' });
     return stt ? field === 'audio' : field !== 'audio';
   };
   const priceInput = (modelId, field, value) => (applies(modelId, field)
     ? `<span class="tf-table__price tf-table__price--suffix"><tf-input type="number" step="0.0001" min="0" suffix="zł" data-model="${escapeAttr(modelId)}" data-field="${field}" value="${escapeAttr(num(value).toFixed(4))}"></tf-input></span>`
-    : `<span class="tf-table__price tf-table__price--suffix"><tf-input type="text" disabled value="—" title="${escapeAttr(T('rate_not_applicable'))}"></tf-input></span>`);
+    : `<span class="tf-table__price tf-table__price--suffix"><tf-input type="text" disabled value="-" title="${escapeAttr(T('rate_not_applicable'))}"></tf-input></span>`);
   table.rowActions = (row, idx, currentRow) => {
     const live = () => currentRow?.() ?? row;
     const btn = document.createElement('tf-button');
@@ -2155,7 +2155,7 @@ async function savePricingRow(modelId) {
       return;
     }
     toast(T('pricing_saved'), 'success');
-    // Costs are derived from pricing — every cached summary is stale now.
+    // Costs are derived from pricing - every cached summary is stale now.
     state.cache = new Map();
     renderTab();
   } catch (err) {

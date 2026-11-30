@@ -8,7 +8,7 @@
 //         - resize bilinear przez nasz `vision::resize` (staloprzecinkowy Q8,
 //           SIMD AVX2 na x86_64 / NEON na ARM, fallback skalarny)
 //         - bezposrednio operujemy na buforze `Vec<f32>` zamiast tworzyc
-//           posrednie struktury — dla 640x640x3 to ~5 MB allocacji i kazda
+//           posrednie struktury - dla 640x640x3 to ~5 MB allocacji i kazda
 //           kopia jest droga w hot pathu meeting-bota
 // =============================================================================
 
@@ -109,7 +109,7 @@ pub enum FrameFit {
     /// Resized to the whole square (aspect ratio not kept).
     Stretch,
     /// Aspect-preserving resize into the top-left corner, the rest filled with
-    /// `pad` — how detectors such as YOLOX were trained. Near-edge objects that
+    /// `pad` - how detectors such as YOLOX were trained. Near-edge objects that
     /// a stretch distorts past the detection threshold stay detectable.
     Letterbox { pad: u8 },
 }

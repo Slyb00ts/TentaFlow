@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/rtsp.rs — RTSP camera connector (F1b P1.B)
+// File: services/camera_ingest/rtsp.rs - RTSP camera connector (F1b P1.B)
 // =============================================================================
 //
 // GStreamer pipeline:
@@ -9,7 +9,7 @@
 // Decoded RGB24 frames flow through the same `FrameMailbox` + `FrameStorage` +
 // `StreamingBus` plumbing as the fakefile path. On bus Error / Eos the
 // session-level supervisor tears the pipeline down and reconnects with
-// exponential backoff (capped) and ±20% jitter — internal rtspsrc retry is
+// exponential backoff (capped) and ±20% jitter - internal rtspsrc retry is
 // disabled so we control the policy at one layer only.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -81,7 +81,7 @@ pub fn redact_rtsp_url(url: &str) -> String {
 /// Redact any RTSP/HTTP credentials embedded inside a free-form string (e.g.
 /// a GStreamer error message that quoted the original location). Anchored on
 /// `rtsp://`, `rtsps://`, `http://` or `https://` followed by anything up to
-/// `@` — HTTP(S) covers the MJPEG connector's souphttpsrc location.
+/// `@` - HTTP(S) covers the MJPEG connector's souphttpsrc location.
 pub fn redact_url_in_text(text: &str) -> String {
     static RE: OnceLock<Regex> = OnceLock::new();
     let re = RE.get_or_init(|| {
@@ -126,7 +126,7 @@ pub fn validate_rtsp_url(url: &str) -> Result<()> {
     if url.is_empty() {
         return Err(CameraIngestError::InvalidUrl("empty".into()));
     }
-    // Accept rtsp:// and rtsps:// (TLS) — both are routed through rtspsrc.
+    // Accept rtsp:// and rtsps:// (TLS) - both are routed through rtspsrc.
     if !(url.starts_with("rtsp://") || url.starts_with("rtsps://")) {
         return Err(CameraIngestError::InvalidUrl(format!(
             "missing rtsp:// or rtsps:// scheme: {}",
@@ -149,14 +149,14 @@ pub fn validate_rtsp_url(url: &str) -> Result<()> {
 
 /// Pipeline plus the handles the session needs to attach an on-demand
 /// fMP4 mux branch (Branch B). `tee` is the always-present RTP fan-out and
-/// `rtp_filter_src_pad` is its sink-side reference — both are kept alive
+/// `rtp_filter_src_pad` is its sink-side reference - both are kept alive
 /// for the lifetime of the pipeline so the attach helper can request a new
 /// source pad and link a fresh mux branch without rebuilding from scratch.
 pub struct RtspPipelineHandles {
     pub pipeline: gst::Pipeline,
     pub tee: gst::Element,
     /// Post-`cudadownload` decode tee (raw NV12 in host memory) on the
-    /// GPU-resident NVDEC path — the attach point for the on-demand RGB branch
+    /// GPU-resident NVDEC path - the attach point for the on-demand RGB branch
     /// (Stage 3). `None` on every other path (crops are already RGB, so no
     /// on-demand convert is needed).
     ///
@@ -176,7 +176,7 @@ pub struct RtspPipelineHandles {
     /// path cannot work here: the build runs on the streaming thread after the
     /// pipeline is already PLAYING, so the failure never reaches the bus as an
     /// error and the session would otherwise perceive it only as "no frames".
-    /// The session polls this to demote a rung immediately — and, conversely,
+    /// The session polls this to demote a rung immediately - and, conversely,
     /// treats a warmup timeout WITHOUT this flag as a slow camera rather than as
     /// proof that the decode chain is broken.
     pub branch_build_error: Arc<Mutex<Option<String>>>,
@@ -188,7 +188,7 @@ pub struct RtspPipelineHandles {
 /// (nvhXdec → cudaconvert → cudadownload), a na CPU schodzi dopiero pełna
 /// klatka RGB. `NvdecCpuConvert` to wariant pośredni: sam DEKOD schodzi na GPU
 /// (nvhXdec → cudadownload), a konwersja kolorów NV12→RGB zostaje na CPU
-/// (videoconvert) — działa na nvcodec bez `cudaconvert`/`cudascale` (GStreamer
+/// (videoconvert) - działa na nvcodec bez `cudaconvert`/`cudascale` (GStreamer
 /// 1.24), gdzie pełny GPU-resident jest niedostępny, a mimo to zdejmuje z CPU
 /// najdroższy koszt (programowy dekod 4K H.264). Wybór i kaskadę fallbacków
 /// (GPU-resident → NvdecCpuConvert → CPU) obsługuje `run_rtsp_session`.
@@ -206,7 +206,7 @@ enum IngestPath {
 }
 
 impl IngestPath {
-    /// Krótka etykieta do logów — by od razu było widać, którą ścieżką poszedł
+    /// Krótka etykieta do logów - by od razu było widać, którą ścieżką poszedł
     /// ingest danej kamery.
     fn label(self) -> &'static str {
         match self {
@@ -227,7 +227,7 @@ impl IngestPath {
         }
     }
 
-    /// Record that this path produced a frame — unlocks it as an upgrade target.
+    /// Record that this path produced a frame - unlocks it as an upgrade target.
     fn mark_delivered(self) {
         PATH_EVER_DELIVERED[self.index()].store(true, Ordering::Relaxed);
     }
@@ -242,7 +242,7 @@ impl IngestPath {
 /// process", indexed by [`IngestPath::index`]. Process-wide on purpose: whether
 /// NVDEC can decode at all is a property of the build and the machine, not of one
 /// camera or one session, so the first camera to prove a path works clears it for
-/// everyone — and a path nothing has ever proven is never worth tearing down a
+/// everyone - and a path nothing has ever proven is never worth tearing down a
 /// healthy stream for.
 static PATH_EVER_DELIVERED: [AtomicBool; 4] = [
     AtomicBool::new(false),
@@ -269,7 +269,7 @@ fn nv12_gpu_detect_available() -> bool {
 /// Next ingest path to try after a hardware path fails to build/negotiate. The
 /// NV12 detect path degrades to the deployed NVDEC+CPU-convert path first (keeps
 /// GPU decode, drops only the GPU detect); every other hardware path degrades
-/// straight to CPU — the historical "always works" floor. A camera never goes
+/// straight to CPU - the historical "always works" floor. A camera never goes
 /// dark.
 fn degrade_ingest_path(p: IngestPath) -> IngestPath {
     match p {
@@ -283,7 +283,7 @@ fn degrade_ingest_path(p: IngestPath) -> IngestPath {
 /// GPU (CUDA / NVDEC) branch.
 ///
 /// The degrade ladders below fire on "died before the first frame", which is the
-/// right signal for a broken hardware chain — but a flaky camera fails the same
+/// right signal for a broken hardware chain - but a flaky camera fails the same
 /// way, and degrading on that permanently walks a perfectly healthy GPU pipeline
 /// down to CPU colour-convert and finally CPU decode (4K H.264 on cores), where
 /// it stays until the process restarts. Real negotiation faults still surface as
@@ -320,14 +320,14 @@ fn resolve_use_hw_decode(config: &CameraConfig) -> bool {
 /// Rozstrzyga ścieżkę ingestu NA STARCIE sesji, gdy operator nie wymusił
 /// dekodera programowego (`decoder_override = Some(Software)` → zawsze CPU).
 /// Preferencja od najwydajniejszej ścieżki w dół:
-///   1. `GpuResidentNvidia` — pełny łańcuch CUDA (`gpu_resident_available`:
+///   1. `GpuResidentNvidia` - pełny łańcuch CUDA (`gpu_resident_available`:
 ///      wymaga `cudaconvert`, obecny dopiero w nvcodec ≥1.26); dekod I
 ///      konwersja kolorów na GPU.
-///   2. `NvdecCpuConvert` — NVDEC + `cudadownload` (`nvdec_decode_available`,
+///   2. `NvdecCpuConvert` - NVDEC + `cudadownload` (`nvdec_decode_available`,
 ///      bez `cudaconvert`/`cudascale`); dekod na GPU, konwersja NV12→RGB na CPU.
 ///      To zdejmuje z CPU programowy dekod 4K H.264 tam, gdzie pełny
 ///      GPU-resident jest niedostępny (GStreamer 1.24).
-///   3. `Cpu` — decodebin → videoconvert; działa na każdej platformie.
+///   3. `Cpu` - decodebin → videoconvert; działa na każdej platformie.
 /// Kaskadę fallbacków w runtime (wariant nie zbuduje się / nie znegocjuje)
 /// obsługuje `run_rtsp_session`, stąd „na starcie".
 fn resolve_ingest_path(config: &CameraConfig) -> IngestPath {
@@ -351,21 +351,21 @@ fn resolve_ingest_path(config: &CameraConfig) -> IngestPath {
     }
 }
 
-/// Buduje i konfiguruje `rtspsrc` — wspólny początek obu wariantów pipeline'u
+/// Buduje i konfiguruje `rtspsrc` - wspólny początek obu wariantów pipeline'u
 /// (CPU i GPU-resident). Czyści `?enableSrtp`, dobiera maskę `protocols`
 /// (TLS dla rtsps://), wyłącza wewnętrzny retry (reconnect zarządzamy na
 /// poziomie sesji) i filtruje strumienie do samego wideo przez `select-stream`.
-/// Zwraca gotowy element — dynamic linking pada wideo robi
+/// Zwraca gotowy element - dynamic linking pada wideo robi
 /// `connect_rtspsrc_video_pad`.
 fn build_rtspsrc(url: &str, timeout_secs: u32) -> Result<gst::Element> {
     // Strip vendor-specific query parameters that ask the server to wrap RTP
     // in SRTP/SRTCP (e.g. UniFi Protect `?enableSrtp`). Our pipeline only
-    // handles plain RTP — rtspsrc honors the cipher suite advertised in SDP
+    // handles plain RTP - rtspsrc honors the cipher suite advertised in SDP
     // `a=crypto` but cannot decrypt SRTP without an explicit srtpdec branch.
     // rtsps:// already gives transport-layer TLS encryption, which is what
     // matters for confidentiality on the camera link. Leaving `?enableSrtp`
     // in the URL caused UniFi to wrap every RTP packet in SRTP, which the
-    // downstream rtph264depay/h264parse could not parse — pipeline failed
+    // downstream rtph264depay/h264parse could not parse - pipeline failed
     // with `not-negotiated (-4)` immediately after PLAY.
     let url_owned: String;
     let url: &str = if let Some(stripped) = url.split_once("?enableSrtp") {
@@ -377,14 +377,14 @@ fn build_rtspsrc(url: &str, timeout_secs: u32) -> Result<gst::Element> {
         url
     };
 
-    // `protocols` is GstRTSPLowerTrans (GFlags) — can't be set as raw u32.
+    // `protocols` is GstRTSPLowerTrans (GFlags) - can't be set as raw u32.
     // We pass through stringified flags which gst-rs parses via GFlags::from_str:
     //   - rtsp://  -> `[vision] rtsp_protocols`, default "udp+udp-mcast+tcp"
-    //     (patrz `default_rtsp_protocols` w `config/mod.rs` — tam jest źródło
+    //     (patrz `default_rtsp_protocols` w `config/mod.rs` - tam jest źródło
     //     prawdy i pomiar, dla którego UDP zostało domyślne: interleaved TCP
     //     zderzył się z backpressure startu naszego łańcucha tee i sesja nigdy
     //     nie wchodziła online). UDP z kolei potrafi umrzeć CICHO na trasowanych
-    //     sieciach (timeouty conntrack/NAT) przy zdrowym kanale kontrolnym TCP —
+    //     sieciach (timeouty conntrack/NAT) przy zdrowym kanale kontrolnym TCP -
     //     pilnuje tego watchdog stallu w trakcie sesji.
     //   - rtsps:// -> "tcp+tls" (TLS over TCP; udp-over-tls is rare)
     // Without `tls` in the mask, rtspsrc would silently fail on rtsps:// URLs.
@@ -401,7 +401,7 @@ fn build_rtspsrc(url: &str, timeout_secs: u32) -> Result<gst::Element> {
         .property("latency", 200u32)
         // rtspsrc timeout is in microseconds (GstClockTimeDiff).
         .property("timeout", (timeout_secs as u64).saturating_mul(1_000_000))
-        // Disable rtspsrc's internal retry — we manage reconnect at session level.
+        // Disable rtspsrc's internal retry - we manage reconnect at session level.
         .property("retry", 0u32)
         .property_from_str("protocols", protocols_str.as_str())
         .build()
@@ -424,7 +424,7 @@ fn build_rtspsrc(url: &str, timeout_secs: u32) -> Result<gst::Element> {
 
     // `select-stream` is emitted PRE-SETUP for every stream advertised in the
     // server SDP. Returning false tells rtspsrc to skip subscribing entirely
-    // for that stream — no RTP/RTCP traffic, no pad creation downstream. We
+    // for that stream - no RTP/RTCP traffic, no pad creation downstream. We
     // accept video only. Without this filter, rtspsrc creates dynamic pads
     // for audio streams (AAC + OPUS on UniFi Protect), nothing is linked to
     // those pads, and the next sample push fails with `not-linked (-1)` →
@@ -455,14 +455,14 @@ fn build_rtspsrc(url: &str, timeout_secs: u32) -> Result<gst::Element> {
 /// Podłącza dynamiczny pad wideo z `rtspsrc` do statycznego `sink` elementu
 /// `target` (w obu wariantach jest to RTP capsfilter przed `tee`). rtspsrc
 /// emituje `pad-added`, zanim caps RTP są znegocjowane, więc próbujemy zlinkować
-/// od razu, a gdy caps jeszcze nie ma — dowieszamy jednorazowy watcher
+/// od razu, a gdy caps jeszcze nie ma - dowieszamy jednorazowy watcher
 /// `notify::caps`. Linkujemy tylko pad `media=video`. Wspólne dla CPU i
 /// GPU-resident, bo oba mają identyczny front RTP.
 fn connect_rtspsrc_video_pad(rtspsrc: &gst::Element, target: &gst::Element) {
     let depay_weak = target.downgrade();
     let try_link =
         std::sync::Arc::new(move |src_pad: &gst::Pad| -> std::ops::ControlFlow<(), ()> {
-            // ControlFlow::Break = handled (linked, skipped, or impossible) — no
+            // ControlFlow::Break = handled (linked, skipped, or impossible) - no
             // need to keep watching. ControlFlow::Continue = caps not yet known.
             let Some(depay) = depay_weak.upgrade() else {
                 return std::ops::ControlFlow::Break(());
@@ -496,7 +496,7 @@ fn connect_rtspsrc_video_pad(rtspsrc: &gst::Element, target: &gst::Element) {
         if try_link_pad(src_pad).is_break() {
             return;
         }
-        // Caps not negotiated yet — re-try on every caps change. We rely on
+        // Caps not negotiated yet - re-try on every caps change. We rely on
         // the sink_pad.is_linked() check inside try_link to keep this
         // idempotent across multiple `notify::caps` emissions.
         let try_link_notify = try_link_pad.clone();
@@ -506,13 +506,13 @@ fn connect_rtspsrc_video_pad(rtspsrc: &gst::Element, target: &gst::Element) {
     });
 }
 
-/// Buduje RTP capsfilter + tee + queue branchu A — wspólny front fan-outu RTP
+/// Buduje RTP capsfilter + tee + queue branchu A - wspólny front fan-outu RTP
 /// dla obu wariantów. `tee` pozwala dowiesić Branch B (fMP4) bez przebudowy
 /// pipeline'u; `queue_a` odcina branch A (dekod) od branchu B. Zwraca elementy
 /// w kolejności linkowania; caller dodaje je do pipeline'u, linkuje
 /// `rtp_filter → tee → queue_a` i podpina ogon branchu A do `queue_a`.
 fn build_rtp_front() -> Result<(gst::Element, gst::Element, gst::Element)> {
-    // RTP input capsfilter — pins the branch to `application/x-rtp,
+    // RTP input capsfilter - pins the branch to `application/x-rtp,
     // media=video`. Without this, the downstream decoder may briefly see
     // ambiguous caps during rtspsrc setup and abort the pipeline with
     // `not-negotiated (-4)` before its first output pad is exposed.
@@ -532,13 +532,13 @@ fn build_rtp_front() -> Result<(gst::Element, gst::Element, gst::Element)> {
         .property("name", "rtp_tee")
         // allow-not-linked=true tolerates the gap between pipeline start and
         // first Branch B attach (and between Branch B detach and end of
-        // session) — without it tee would push to a vanished pad and trip
+        // session) - without it tee would push to a vanished pad and trip
         // `not-linked (-1)` immediately after request_pad release.
         .property("allow-not-linked", true)
         .build()
         .map_err(|e| CameraIngestError::PipelineBuild(format!("tee: {e}")))?;
 
-    // Kolejka gałęzi A — odcina fan-out RTP od latencji dekodu. NIE-leaky:
+    // Kolejka gałęzi A - odcina fan-out RTP od latencji dekodu. NIE-leaky:
     // bufory to surowe pakiety RTP (przed depay), więc zrzucenie któregoś
     // wycina fragment elementary stream i psuje access-unity aż do
     // najbliższego IDR (artefakty/przeskoki). Gubienie klatek odbywa się
@@ -552,10 +552,10 @@ fn build_rtp_front() -> Result<(gst::Element, gst::Element, gst::Element)> {
     Ok((rtp_filter, tee, queue_a))
 }
 
-/// Buduje kolejkę leaky=downstream na surowe klatki wideo — jedyne bezpieczne
+/// Buduje kolejkę leaky=downstream na surowe klatki wideo - jedyne bezpieczne
 /// miejsce gubienia przy spiętrzeniu (ZA dekoderem: drop zdekodowanej klatki
 /// nie psuje referencji strumienia, w przeciwieństwie do dropu pakietów RTP
-/// czy access-unitów przed dekoderem). Limit wyłącznie w buforach — surowa
+/// czy access-unitów przed dekoderem). Limit wyłącznie w buforach - surowa
 /// klatka 1080p RGB to ~6 MB, więc domyślny limit bajtowy kolejki (10 MB)
 /// zadziałałby już po 1 klatce; zerujemy limity bajtów i czasu.
 pub(super) fn build_raw_leaky_queue(name: &str) -> Result<gst::Element> {
@@ -573,7 +573,7 @@ pub(super) fn build_raw_leaky_queue(name: &str) -> Result<gst::Element> {
 }
 
 /// Buduje appsink z kontraktem ingestu (RGB24, max-buffers=1, drop=true) i
-/// instaluje callback ramki. Cienki wrapper na `build_appsink_crops` — zostaje,
+/// instaluje callback ramki. Cienki wrapper na `build_appsink_crops` - zostaje,
 /// bo konektor MJPEG i inne miejsca wołają go bezpośrednio.
 pub(super) fn build_appsink(
     camera_id: String,
@@ -584,7 +584,7 @@ pub(super) fn build_appsink(
 }
 
 /// Appsink gałęzi CROPS: pełna/1440p klatka RGB → mailbox (`LatestFrame`),
-/// FrameStorage, StreamingBus. Wspólny dla obu wariantów RTSP oraz MJPEG —
+/// FrameStorage, StreamingBus. Wspólny dla obu wariantów RTSP oraz MJPEG -
 /// kontrakt downstream jest niezależny od źródła i ścieżki dekodowania.
 pub(super) fn build_appsink_crops(
     camera_id: String,
@@ -610,7 +610,7 @@ pub(super) fn build_appsink_crops(
 }
 
 /// Crops appsink for the GPU-resident NV12 path (Stage 3): delivers RAW NV12 (no
-/// per-frame `videoconvert` — that full-4K NV12→RGB is the CPU cost Stage 3
+/// per-frame `videoconvert` - that full-4K NV12→RGB is the CPU cost Stage 3
 /// removes) into the mailbox only. Enrichment cuts crops from NV12; snapshots
 /// convert lazily; the RGB streaming/`FrameStorage` path is served by the
 /// on-demand RGB branch, only while a viewer is watching.
@@ -636,7 +636,7 @@ pub(super) fn build_appsink_crops_nv12(
 }
 
 /// Appsink gałęzi DETECT: GPU-skalowana klatka RGB 560×560 → mailbox slot
-/// detekcji (`put_detect`). Analizowy wyłącznie — NIE trafia do FrameStorage /
+/// detekcji (`put_detect`). Analizowy wyłącznie - NIE trafia do FrameStorage /
 /// StreamingBus / counters (to domena gałęzi crops).
 pub(super) fn build_appsink_detect(mailbox: Arc<FrameMailbox>) -> Result<gst::Element> {
     let appsink = gst::ElementFactory::make("appsink")
@@ -657,7 +657,7 @@ pub(super) fn build_appsink_detect(mailbox: Arc<FrameMailbox>) -> Result<gst::El
 
 /// Appsink gałęzi DETECT w wariancie GPU-resident: SUROWA klatka NV12 → mailbox
 /// slot detekcji (`put_detect`) z metadanymi NV12 (strides + colorimetry).
-/// Detektor robi YUV→RGB + resize na GPU (`detect_batch_gpu`) — brak
+/// Detektor robi YUV→RGB + resize na GPU (`detect_batch_gpu`) - brak
 /// videoconvert/resize na CPU. Analizowy wyłącznie (poza FrameStorage /
 /// StreamingBus / counters).
 pub(super) fn build_appsink_detect_nv12(mailbox: Arc<FrameMailbox>) -> Result<gst::Element> {
@@ -723,7 +723,7 @@ pub(super) fn attach_detect_branch_nv12(
 }
 
 /// Stage-4 zero-copy DETECT appsink: consumes NVDEC output IN DEVICE MEMORY
-/// (`video/x-raw(memory:CUDAMemory), format=NV12`) — no `cudadownload`. The
+/// (`video/x-raw(memory:CUDAMemory), format=NV12`) - no `cudadownload`. The
 /// callback maps the CUDA surface, runs the fused device preprocess, and hands
 /// the detector an owned device tensor (host-download fallback per frame on any
 /// map failure). Only built with the GPU inference features.
@@ -803,7 +803,7 @@ pub(super) fn attach_detect_branch_cuda(
 }
 
 /// Zero-copy CROPS appsink: consumes NVDEC output IN DEVICE MEMORY
-/// (`video/x-raw(memory:CUDAMemory), NV12`) off `tee_cuda` — no `cudadownload` on
+/// (`video/x-raw(memory:CUDAMemory), NV12`) off `tee_cuda` - no `cudadownload` on
 /// the per-frame path. The callback ([`install_frame_callback_crops_cuda`]) maps
 /// the CUDA surface and stores a device reference in the mailbox (host-download
 /// fallback per frame on map failure). Only built with the GPU inference features.
@@ -844,7 +844,7 @@ pub(super) fn build_appsink_crops_cuda(
 ///     → appsink_crops_cuda
 ///
 /// The queue caps at ONE buffer (leaky downstream) so the branch pins at most one
-/// extra decode surface (plus the mailbox's latest) — never starving the pool.
+/// extra decode surface (plus the mailbox's latest) - never starving the pool.
 /// Built before Playing (no `sync_state_with_parent`).
 #[cfg(all(
     any(target_os = "linux", target_os = "windows"),
@@ -941,12 +941,12 @@ pub(super) fn zerocopy_enabled() -> bool {
 ///   tee → queue(leaky) → cudaupload → cudaconvert → cudascale →
 ///     cudadownload → videoconvert → capsfilter(RGB, DIM×DIM) → appsink_detect
 ///
-/// Rozmiar 560 pinujemy WYŁĄCZNIE na końcowym capsfilterze RGB w pamięci hosta —
+/// Rozmiar 560 pinujemy WYŁĄCZNIE na końcowym capsfilterze RGB w pamięci hosta -
 /// jedynym elementem skalującym w łańcuchu jest `cudascale`, więc negocjacja
 /// caps przeciąga wymaganie rozmiaru w górę do niego (tak samo jak ogon
 /// GPU-resident pinuje tylko format RGB i pozwala `cudaconvert` negocjować).
 /// `cudaconvert` normalizuje natywny format dekodera (I420/NV12/RGBA) do postaci,
-/// którą `cudascale` obsługuje niezawodnie — lustro działającego ogona
+/// którą `cudascale` obsługuje niezawodnie - lustro działającego ogona
 /// GpuResidentNvidia. Budowane przed Playing, więc bez `sync_state_with_parent`.
 pub(super) fn attach_detect_branch(
     pipeline: &gst::Pipeline,
@@ -1018,7 +1018,7 @@ pub(super) fn attach_detect_branch(
 }
 
 /// Buduje `tee` (host raw video) rozgałęziający klatki dekodera na gałąź CROPS i
-/// gałąź DETECT. `allow-not-linked=true` — okna między linkowaniem gałęzi.
+/// gałąź DETECT. `allow-not-linked=true` - okna między linkowaniem gałęzi.
 pub(super) fn build_decode_tee(name: &str) -> Result<gst::Element> {
     gst::ElementFactory::make("tee")
         .property("name", name)
@@ -1067,7 +1067,7 @@ fn build_rtsp_pipeline(
         // NvdecNv12 and NvdecCpuConvert share the same builder; `nv12_detect`
         // switches the DETECT branch to raw NV12 (no videoconvert/resize) and
         // `zerocopy` (opt-in, Stage 4) further keeps the detect NV12 on the GPU
-        // (no `cudadownload` round-trip) — see `zerocopy_enabled`.
+        // (no `cudadownload` round-trip) - see `zerocopy_enabled`.
         IngestPath::NvdecNv12 => build_rtsp_pipeline_nvdec(
             camera_id,
             url,
@@ -1102,7 +1102,7 @@ fn build_rtsp_pipeline(
     }
 }
 
-/// Wariant CPU pipeline'u RTSP — `decodebin` autopluguje depay+parse+dekoder
+/// Wariant CPU pipeline'u RTSP - `decodebin` autopluguje depay+parse+dekoder
 /// wg kodeka strumienia, a `videoconvert` daje RGB na CPU. Zawsze działa
 /// (każda platforma). `rtspsrc`'s source pad is dynamic (it appears once SDP
 /// negotiation completes), so we register a `pad-added` handler that links it
@@ -1133,7 +1133,7 @@ fn build_rtsp_pipeline_cpu(
     // autoplugować dekoder sprzętowy (NVIDIA / VA-API / D3D11 / VideoToolbox /
     // MediaCodec) wykryty przez `decoder_detect`. Większość tych dekoderów
     // udostępnia jednak ramki w pamięci GPU (np. CUDAMemory NV12), której
-    // `videoconvert` (CPU) nie odczyta — wtedy pipeline wyłoży się na
+    // `videoconvert` (CPU) nie odczyta - wtedy pipeline wyłoży się na
     // `not-negotiated (-4)` przy żądaniu `format=RGB`. Dlatego HW jest
     // próbą „best effort": gdy negocjacja padnie, `run_rtsp_session`
     // przebudowuje pipeline z `use_hw_decode=false` (zawsze działający
@@ -1149,7 +1149,7 @@ fn build_rtsp_pipeline_cpu(
     );
     let (rtp_filter, tee, queue_a) = build_rtp_front()?;
 
-    // Kolejka leaky ZA dekoderem — jedyne miejsce gubienia klatek przy
+    // Kolejka leaky ZA dekoderem - jedyne miejsce gubienia klatek przy
     // spiętrzeniu (drop zdekodowanej klatki jest bezpieczny, patrz
     // `build_raw_leaky_queue`).
     let queue_dec = build_raw_leaky_queue("queue_decoded_a")?;
@@ -1280,7 +1280,7 @@ fn build_rtsp_pipeline_cpu(
         tee,
         decode_tee: None,
         decode_tee_is_cuda: false,
-        // No dynamically-built hardware branch on this path — nothing can fail
+        // No dynamically-built hardware branch on this path - nothing can fail
         // after PLAYING, so the session never has a definitive demote signal here.
         branch_build_error: Arc::new(Mutex::new(None)),
     })
@@ -1302,9 +1302,9 @@ fn build_rtsp_pipeline_cpu(
 /// nie da klatek i `run_rtsp_session` przełączy się na ścieżkę CPU.
 ///
 /// Wyjście jest identyczne jak w wariancie CPU (RGB, te same caps, ten sam
-/// appsink callback) — reszta systemu jest bez zmian. `cudaconvert` celuje w
+/// appsink callback) - reszta systemu jest bez zmian. `cudaconvert` celuje w
 /// RGBA na GPU (natywny format wyjścia NVDEC→CUDA), a końcowy `videoconvert`
-/// gwarantuje RGB nawet gdy `cudadownload` odda inny układ — to ostatnia
+/// gwarantuje RGB nawet gdy `cudadownload` odda inny układ - to ostatnia
 /// konwersja na CPU, dużo tańsza niż pełny dekod programowy.
 fn build_rtsp_pipeline_gpu_resident(
     camera_id: String,
@@ -1328,7 +1328,7 @@ fn build_rtsp_pipeline_gpu_resident(
     let cudadownload = gst::ElementFactory::make("cudadownload")
         .build()
         .map_err(|e| CameraIngestError::PipelineBuild(format!("cudadownload: {e}")))?;
-    // Kolejka leaky ZA dekoderem (po zejściu klatki do pamięci hosta) —
+    // Kolejka leaky ZA dekoderem (po zejściu klatki do pamięci hosta) -
     // jedyne bezpieczne miejsce gubienia przy spiętrzeniu, patrz
     // `build_raw_leaky_queue`.
     let queue_dec = build_raw_leaky_queue("queue_decoded_a")?;
@@ -1346,7 +1346,7 @@ fn build_rtsp_pipeline_gpu_resident(
 
     // Optional GPU detect tee inserted after `cudadownload` (host raw video).
     // The full frame is already in host memory here (crops need it), so the
-    // detect branch re-uploads it to CUDA for the 560 scale — cheaper than the
+    // detect branch re-uploads it to CUDA for the 560 scale - cheaper than the
     // detector's ~4 ms CPU resize of the full 4K frame.
     let decode_tee = if gpu_resize {
         Some(build_decode_tee("tee_decode")?)
@@ -1453,12 +1453,12 @@ fn build_rtsp_pipeline_gpu_resident(
             // Brak NVDEC dla tego kodeka (np. MJPEG) albo nieudany link: gałąź A
             // nie ruszy i pipeline nie da ani jednej klatki. Publikujemy powód,
             // żeby sesja zeszła o szczebel NATYCHMIAST zamiast czekać na koniec
-            // okna warmupu — ten błąd leci na wątku streamingu, więc nigdy nie
+            // okna warmupu - ten błąd leci na wątku streamingu, więc nigdy nie
             // trafi na bus.
             tracing::warn!(
                 encoding = %encoding,
                 error = %e,
-                "rtsp: nie udało się zbudować gałęzi NVDEC — sesja zejdzie o szczebel niżej"
+                "rtsp: nie udało się zbudować gałęzi NVDEC - sesja zejdzie o szczebel niżej"
             );
             *branch_build_error_cb.lock().unwrap() = Some(format!("NVDEC branch build: {e}"));
         }
@@ -1494,7 +1494,7 @@ fn build_rtsp_pipeline_gpu_resident(
     })
 }
 
-/// Wariant NvdecCpuConvert — dekod na GPU (NVDEC), konwersja kolorów na CPU.
+/// Wariant NvdecCpuConvert - dekod na GPU (NVDEC), konwersja kolorów na CPU.
 /// Pośredni między pełnym GPU-resident (wymaga `cudaconvert`/`cudascale`,
 /// obecnych dopiero w nvcodec GStreamer ≥1.26) a czystym CPU. Branch A:
 ///
@@ -1505,8 +1505,8 @@ fn build_rtsp_pipeline_gpu_resident(
 ///
 /// Kluczowa różnica względem GPU-resident: BRAK `cudaconvert` (konwersja NV12→RGB
 /// schodzi na CPU do `videoconvert`), więc pipeline zbuduje się na nvcodec bez
-/// `cudaconvert`/`cudascale`. Mimo to najdroższy koszt — programowy dekod 4K
-/// H.264 (~15-20% rdzenia na kamerę) — schodzi na NVDEC; na CPU zostaje tylko
+/// `cudaconvert`/`cudascale`. Mimo to najdroższy koszt - programowy dekod 4K
+/// H.264 (~15-20% rdzenia na kamerę) - schodzi na NVDEC; na CPU zostaje tylko
 /// dużo tańsza konwersja kolorów.
 ///
 /// `nvhXdec`/`rtphXdepay`/`hXparse` dobierane są w runtime wg `encoding-name`
@@ -1514,7 +1514,7 @@ fn build_rtsp_pipeline_gpu_resident(
 /// dynamicznie po negocjacji caps RTP (kodek znamy dopiero wtedy). Gdy kodek nie
 /// ma odpowiednika NVDEC (np. MJPEG), branch A się nie zbuduje, pipeline nie da
 /// klatek i `run_rtsp_session` przełączy się na ścieżkę CPU. Wyjście identyczne
-/// jak w wariantach CPU/GPU-resident (RGB, ten sam appsink callback) — reszta
+/// jak w wariantach CPU/GPU-resident (RGB, ten sam appsink callback) - reszta
 /// systemu jest bez zmian.
 ///
 /// `nv12_detect` selects the GPU-resident DETECT branch: instead of the RGB-560
@@ -1552,7 +1552,7 @@ fn build_rtsp_pipeline_nvdec(
     // robi już `videoconvert` na CPU (brak cudaconvert w tym wariancie).
     //
     // Zero-copy crops: NO always-on `cudadownload`/`queue_dec`/crops appsink here
-    // — the crops appsink reads DEVICE NV12 off `tee_cuda`, and the on-demand RGB
+    // - the crops appsink reads DEVICE NV12 off `tee_cuda`, and the on-demand RGB
     // display branch carries its own `cudadownload` (attached only while watched).
     let cudadownload = if zerocopy_crops {
         None
@@ -1563,7 +1563,7 @@ fn build_rtsp_pipeline_nvdec(
                 .map_err(|e| CameraIngestError::PipelineBuild(format!("cudadownload: {e}")))?,
         )
     };
-    // Kolejka leaky ZA dekoderem (po zejściu klatki do pamięci hosta) — jedyne
+    // Kolejka leaky ZA dekoderem (po zejściu klatki do pamięci hosta) - jedyne
     // bezpieczne miejsce gubienia przy spiętrzeniu, patrz `build_raw_leaky_queue`.
     let queue_dec = if zerocopy_crops {
         None
@@ -1571,10 +1571,10 @@ fn build_rtsp_pipeline_nvdec(
         Some(build_raw_leaky_queue("queue_decoded_a")?)
     };
     // Stage 3: on the GPU-resident NV12 path the crops appsink delivers RAW NV12
-    // (no per-frame `videoconvert` — the full-4K NV12→RGB was ~90% of a core per
+    // (no per-frame `videoconvert` - the full-4K NV12→RGB was ~90% of a core per
     // camera), and RGB is produced only on-demand by `attach_rgb_branch`. On the
     // NvdecCpuConvert path (nv12_detect=false) the crops tail stays
-    // `videoconvert → RGB` — byte-identical to before.
+    // `videoconvert → RGB` - byte-identical to before.
     let (convert, capsfilter) = if nv12_detect {
         (None, None)
     } else {
@@ -1610,13 +1610,13 @@ fn build_rtsp_pipeline_nvdec(
 
     // Opcjonalny tee po `cudadownload` (surowe wideo w pamięci hosta) na gałąź
     // CROPS + gałąź DETECT. Potrzebny gdy:
-    //   * `nv12_detect` — gałąź detekcji surowego NV12 (ścieżka GPU-resident),
-    //   * `gpu_resize`  — gałąź GPU-skalowania klatki detekcji do RGB 560
+    //   * `nv12_detect` - gałąź detekcji surowego NV12 (ścieżka GPU-resident),
+    //   * `gpu_resize`  - gałąź GPU-skalowania klatki detekcji do RGB 560
     //     (w praktyce false tutaj: `cuda_scale_available` wymaga
-    //     `cudaconvert`/`cudascale`, których brak — inaczej byłby GPU-resident).
+    //     `cudaconvert`/`cudascale`, których brak - inaczej byłby GPU-resident).
     // `nv12_detect` wygrywa nad `gpu_resize`: raw NV12 idzie prosto do detektora
     // (YUV→RGB + resize na GPU), więc RGB-560 tee jest zbędny.
-    // Zero-copy crops has no post-`cudadownload` host tee — display attaches its
+    // Zero-copy crops has no post-`cudadownload` host tee - display attaches its
     // own `cudadownload` off `tee_cuda` on demand.
     let decode_tee = if !zerocopy_crops && (nv12_detect || gpu_resize) {
         Some(build_decode_tee("tee_decode")?)
@@ -1626,7 +1626,7 @@ fn build_rtsp_pipeline_nvdec(
 
     // Stage 4: a CUDA-memory `tee` placed BEFORE `cudadownload`. One branch still
     // downloads to host (crops + on-demand RGB, unchanged); the other keeps the
-    // decoder's device NV12 and feeds the zero-copy detect appsink — no
+    // decoder's device NV12 and feeds the zero-copy detect appsink - no
     // GPU→CPU→GPU round-trip for detection. Only when `zerocopy`.
     let tee_cuda = if zerocopy {
         Some(build_decode_tee("tee_cuda")?)
@@ -1687,7 +1687,7 @@ fn build_rtsp_pipeline_nvdec(
         .link(&queue_a_sink)
         .map_err(|e| CameraIngestError::PipelineBuild(format!("tee → queue_a: {e:?}")))?;
     // Zero-copy: the decoder feeds `tee_cuda`; one src keeps device NV12 (detect)
-    // and — on the zero-copy CROPS path — a second src also keeps device NV12 for
+    // and - on the zero-copy CROPS path - a second src also keeps device NV12 for
     // the crops appsink (no per-frame `cudadownload`). Otherwise one src links to
     // `cudadownload` so the host crops/on-demand-RGB tail below is unchanged.
     if let Some(tc) = &tee_cuda {
@@ -1701,7 +1701,7 @@ fn build_rtsp_pipeline_nvdec(
         ))]
         {
             if zerocopy_crops {
-                // Crops read DEVICE NV12 off the CUDA tee — the full-4K download is
+                // Crops read DEVICE NV12 off the CUDA tee - the full-4K download is
                 // gone from the per-frame path (mailbox holds a device reference).
                 attach_crops_branch_cuda(
                     &pipeline,
@@ -1736,7 +1736,7 @@ fn build_rtsp_pipeline_nvdec(
         ))]
         attach_detect_branch_cuda(&pipeline, tc, mailbox.clone())?;
     }
-    // Host crops/display tail (only when NOT zero-copy crops — otherwise crops are
+    // Host crops/display tail (only when NOT zero-copy crops - otherwise crops are
     // on the CUDA tee above and there is no always-on `cudadownload`).
     if !zerocopy_crops {
         let cudadownload = cudadownload
@@ -1764,7 +1764,7 @@ fn build_rtsp_pipeline_nvdec(
                 CameraIngestError::PipelineBuild(format!("tee_decode → queue_dec: {e:?}"))
             })?;
             // DETECT branch: on zero-copy the detect is already wired to `tee_cuda`
-            // (device NV12, above); otherwise it hangs off the host tee — raw NV12
+            // (device NV12, above); otherwise it hangs off the host tee - raw NV12
             // straight to the detector when `nv12_detect`, else the RGB-560 branch.
             if zerocopy {
                 // Detect handled by the CUDA tee; host tee serves crops + RGB only.
@@ -1794,7 +1794,7 @@ fn build_rtsp_pipeline_nvdec(
         }
     }
 
-    // Dobudowa dekodera NVDEC po negocjacji RTP — identyczna mechanika jak w
+    // Dobudowa dekodera NVDEC po negocjacji RTP - identyczna mechanika jak w
     // wariancie GPU-resident, tylko wyjście dekodera wpinamy w `cudadownload`
     // (nie `cudaconvert`). Kodek (H264 vs H265) znamy dopiero po SETUP rtspsrc,
     // więc wieszamy watcher na src padzie queue_a.
@@ -1837,12 +1837,12 @@ fn build_rtsp_pipeline_nvdec(
             // Brak NVDEC dla tego kodeka (np. MJPEG) albo nieudany link: gałąź A
             // nie ruszy i pipeline nie da ani jednej klatki. Publikujemy powód,
             // żeby sesja zeszła o szczebel NATYCHMIAST zamiast czekać na koniec
-            // okna warmupu — ten błąd leci na wątku streamingu, więc nigdy nie
+            // okna warmupu - ten błąd leci na wątku streamingu, więc nigdy nie
             // trafi na bus.
             tracing::warn!(
                 encoding = %encoding,
                 error = %e,
-                "rtsp: nie udało się zbudować gałęzi NVDEC — sesja zejdzie o szczebel niżej"
+                "rtsp: nie udało się zbudować gałęzi NVDEC - sesja zejdzie o szczebel niżej"
             );
             *branch_build_error_cb.lock().unwrap() = Some(format!("NVDEC branch build: {e}"));
         }
@@ -1895,7 +1895,7 @@ fn build_rtsp_pipeline_nvdec(
 /// lub `cudadownload` w wariancie NvdecCpuConvert (od razu zejście do pamięci
 /// hosta, konwersja na CPU). Po dodaniu elementów podnosi ich stan do stanu
 /// pipeline'u (`sync_state_with_parent`), bo dokładamy je po starcie. Zwraca
-/// błąd dla kodeków bez odpowiednika NVDEC (np. MJPEG) — wtedy branch A nie
+/// błąd dla kodeków bez odpowiednika NVDEC (np. MJPEG) - wtedy branch A nie
 /// rusza i sesja schodzi na CPU.
 fn link_nvdec_branch(
     pipeline: &gst::Pipeline,
@@ -1916,8 +1916,8 @@ fn link_nvdec_branch(
         .map_err(|e| format!("{depay_name}: {e}"))?;
     // Re-inject SPS/PPS before every IDR (`config-interval=-1`). A live Axis RTP
     // stream sends codec parameters only periodically, and NVDEC is strict: it
-    // will not initialise its GPU decode session — and delivers ZERO frames while
-    // sitting in Playing — until it sees SPS/PPS. avdec_h264 (the CPU path)
+    // will not initialise its GPU decode session - and delivers ZERO frames while
+    // sitting in Playing - until it sees SPS/PPS. avdec_h264 (the CPU path)
     // tolerates their absence, which is why software decode worked and hardware
     // silently produced nothing. Branch B (mp4mux) already sets this on the same
     // stream and records fine; the decode branch simply never did.
@@ -1929,14 +1929,14 @@ fn link_nvdec_branch(
         .build()
         .map_err(|e| format!("{dec_name}: {e}"))?;
     // Pin NVDEC to CUDA device 0 so its output device pointer shares the same
-    // primary context ORT's CUDA/TRT provider runs on — required for the Stage-4
+    // primary context ORT's CUDA/TRT provider runs on - required for the Stage-4
     // zero-copy detect (a device pointer from another device fails validation and
     // falls back). Harmless on the download path. Guarded: skip if the decoder
     // build lacks the property.
     // Only set when actually settable NOW: on some nvcodec builds `cuda-device-id`
     // exists but is read-only or CONSTRUCT_ONLY (fixed at element creation), and
     // `set_property_from_str` PANICS on a non-writable prop. Skip silently otherwise
-    // — nvh264dec then uses its default device (0); a non-device-0 pointer just fails
+    // - nvh264dec then uses its default device (0); a non-device-0 pointer just fails
     // zero-copy validation and falls back to the download path, never crashing.
     if dec
         .find_property("cuda-device-id")
@@ -1956,8 +1956,8 @@ fn link_nvdec_branch(
     // depay+parse emit valid buffers (SPS/PPS present in codec_data) while
     // nvh264dec outputs nothing on the live Axis: it was being handed
     // `stream-format=avc`, where parameter sets live only in codec_data. Forcing
-    // `byte-stream` makes h264parse put SPS/PPS inline — and only then does the
-    // `config-interval=-1` above take effect (it is a no-op in AVC mode) — which is
+    // `byte-stream` makes h264parse put SPS/PPS inline - and only then does the
+    // `config-interval=-1` above take effect (it is a no-op in AVC mode) - which is
     // the format hardware decoders reliably initialise on for a mid-stream RTSP
     // join. Everything up to `parse` links normally; `parse → dec` carries the caps.
     let byte_stream_caps = gst::Caps::builder(if encoding.eq_ignore_ascii_case("H264") {
@@ -1972,7 +1972,7 @@ fn link_nvdec_branch(
     // camera: nvh264dec decodes the Axis feed at 28 fps into a fakesink but only
     // ~1.6 fps through the real tail (cudadownload → tee → queue → appsink),
     // because the 4K NV12 host download (24.9 MB/frame) cannot sustain real-time
-    // and backpressures the decoder into a pool-exhaustion stall — which then
+    // and backpressures the decoder into a pool-exhaustion stall - which then
     // propagates through the shared rtp_tee and stalls the whole ingest until the
     // warmup timeout demotes it to CPU. The existing leaky queue sits AFTER
     // cudadownload, so nothing decoupled the decoder from the download. This queue
@@ -1997,7 +1997,7 @@ fn link_nvdec_branch(
     // Diagnostic pad probes on each stage's src pad: log the FIRST buffer and its
     // caps at depay, parse and decoder. NVDEC decodes this Axis stream fine from a
     // file (1015 frames) yet delivers nothing live, so we need to see exactly
-    // where frames stop — if depay/parse emit but the decoder does not, the
+    // where frames stop - if depay/parse emit but the decoder does not, the
     // decoder is eating access units; if parse never emits, the fault is upstream.
     // Probes fire once (AtomicBool) and remove themselves, so there is no per-frame
     // cost past the first buffer.
@@ -2141,7 +2141,7 @@ pub(super) fn wire_mp4_appsink(
                 if let Some(pub_arc) = pub_weak.upgrade() {
                     pub_arc.push_chunk(bytes);
                 }
-                // No-op when publisher has been dropped — the session will
+                // No-op when publisher has been dropped - the session will
                 // soon receive DetachMp4Branch and tear this appsink down.
                 Ok(gst::FlowSuccess::Ok)
             })
@@ -2152,7 +2152,7 @@ pub(super) fn wire_mp4_appsink(
 
 /// Odstep klatek kluczowych (`key-int-max`) transkodera x264enc, skalowany do
 /// fps zrodla: keyframe co ~2 s osi czasu, w granicach 2..=120 klatek. Dolna
-/// granica jest w klatkach odpowiadajacych ~2 s przy 1 fps — granica w
+/// granica jest w klatkach odpowiadajacych ~2 s przy 1 fps - granica w
 /// wiekszej liczbie klatek wydluzalaby GOP w SEKUNDACH przy niskim fps (np.
 /// 10 klatek przy 1 fps = GOP 10 s), a klient przycina bufor MSE wzgledem
 /// currentTime i kasowalby keyframe aktywnego GOP (stall). MSE potrzebuje
@@ -2170,7 +2170,7 @@ fn install_base_pts_probe(pad: gst::Pad, publisher: &Arc<Mp4StreamPublisher>) {
             return gst::PadProbeReturn::Ok;
         };
         let Some(pts) = buffer.pts() else {
-            // Bufor bez PTS — czekamy na kolejny, nie odpinamy jeszcze probe.
+            // Bufor bez PTS - czekamy na kolejny, nie odpinamy jeszcze probe.
             return gst::PadProbeReturn::Ok;
         };
         if let Some(pub_arc) = pub_weak.upgrade() {
@@ -2199,7 +2199,7 @@ pub(super) fn install_branch_input_base_pts_probe(
 }
 
 /// Dowiesza wariant PODGLĄDU gałęzi B: zamiast passthroughu pełnego strumienia
-/// źródła (1080p, ~4-8 Mbit/s) transkodujemy do 720p/~1,5 Mbit/s —
+/// źródła (1080p, ~4-8 Mbit/s) transkodujemy do 720p/~1,5 Mbit/s -
 ///
 ///   tee → queue_b → rtph264depay → h264parse → avdec_h264 →
 ///     queue (leaky, gubienie całych klatek) → videoconvert → videoscale →
@@ -2209,14 +2209,14 @@ pub(super) fn install_branch_input_base_pts_probe(
 /// Kafelki Live view są małe (~600 px), więc pełna jakość marnuje pasmo WAN
 /// i głodzi WebSocket detekcji na tym samym łączu. Kontrakt publishera (init
 /// segment, fragmenty, baza PTS) jest identyczny jak w gałęzi pełnej jakości
-/// — reużywamy `wire_mp4_appsink`; bazę PTS zdejmuje jednak
+/// - reużywamy `wire_mp4_appsink`; bazę PTS zdejmuje jednak
 /// `install_branch_input_base_pts_probe` na WEJŚCIU gałęzi (oś detekcji),
 /// bo x264enc przesuwa timestampy za sobą o stały offset.
 /// Dekoder jest osobny od Branch A (własny avdec za tee), więc podgląd nie
 /// zakłóca ścieżki detekcji. Ta sama bramka kodeka co passthrough: H.264.
 /// Jedna próba wpięcia gałęzi B (fMP4) dla `publisher`. Wariant wybiera ścieżkę:
 /// MJPEG transkoduje JPEG→H.264, podgląd schodzi do 720p/1,5 Mbit/s (kafelki),
-/// a pojedynczy kafelek do 1080p/4 Mbit/s — przeglądarka nie dekoduje 4K w czasie
+/// a pojedynczy kafelek do 1080p/4 Mbit/s - przeglądarka nie dekoduje 4K w czasie
 /// rzeczywistym (≈5 fps i rozjechana oś czasu nakładki detekcji).
 fn try_attach_branch_b(
     pipeline: &gst::Pipeline,
@@ -2239,7 +2239,7 @@ fn try_attach_branch_b(
 /// popłynie pierwszy bufor, a subskrypcja z dashboardu trafia zwykle wcześniej:
 /// pipeline jest świeżo zbudowany, RTSP jeszcze się zestawia. Zabicie takiej
 /// subskrypcji czyni podgląd niemożliwym przez cały warmup (a przy flapującym
-/// transporcie — w praktyce zawsze), więc taki publisher czeka na wpięcie zamiast
+/// transporcie - w praktyce zawsze), więc taki publisher czeka na wpięcie zamiast
 /// dostać `mark_unsupported`. Pozostałe odmowy (obcy kodek, błąd budowy muxa) są
 /// trwałe i muszą kończyć subskrypcję natychmiast.
 fn attach_refusal_is_transient(reason: &str) -> bool {
@@ -2281,7 +2281,7 @@ fn attach_mp4_branch_preview(
     // Nazwy elementów MUSZĄ różnić się między wariantami: pełna jakość i podgląd
     // to dwie NIEZALEŻNE gałęzie na tym samym tee, a `gst_bin_add` odrzuca element
     // o nazwie już obecnej w binie. Wspólna nazwa dla obu wariantów sprawiała, że
-    // wpięcie drugiej gałęzi padało na `add_many` — kafelek pojedynczy nie działał,
+    // wpięcie drugiej gałęzi padało na `add_many` - kafelek pojedynczy nie działał,
     // gdy działał kafelek siatki (i odwrotnie). Sufiks jak w wariancie MJPEG.
     let name_suffix = if publisher.is_preview() {
         "_preview"
@@ -2296,7 +2296,7 @@ fn attach_mp4_branch_preview(
     } else {
         "full"
     };
-    // Kolejka przed dekoderem — NIE-leaky: bufory to surowe pakiety RTP, drop
+    // Kolejka przed dekoderem - NIE-leaky: bufory to surowe pakiety RTP, drop
     // psułby access-unity aż do najbliższego IDR. Gubienie przy spiętrzeniu
     // dopiero ZA dekoderem (queue_dec niżej), na pełnych klatkach.
     let queue_b = gst::ElementFactory::make("queue")
@@ -2330,9 +2330,9 @@ fn attach_mp4_branch_preview(
         .property("caps", &scale_caps)
         .build()
         .map_err(|e| format!("preview capsfilter build: {e}"))?;
-    // Transkoder CPU podglądu: zerolatency (bez B-ramek — live), veryfast
+    // Transkoder CPU podglądu: zerolatency (bez B-ramek - live), veryfast
     // (niski koszt CPU), 1,5 Mbit/s, keyframe co ~2 s (skalowane do fps
-    // źródła) — MSE potrzebuje regularnych punktów wejścia. Te same parametry
+    // źródła) - MSE potrzebuje regularnych punktów wejścia. Te same parametry
     // co transkoder MJPEG, tylko niższy bitrate pod kafelki Live view przez WAN.
     let enc = gst::ElementFactory::make("x264enc")
         .property("bitrate", bitrate)
@@ -2341,7 +2341,7 @@ fn attach_mp4_branch_preview(
         .map_err(|e| format!("x264enc build: {e}"))?;
     enc.set_property_from_str("tune", "zerolatency");
     enc.set_property_from_str("speed-preset", "veryfast");
-    // mp4mux wymaga AVC (NALU z prefiksem długości) — jak w gałęzi passthrough.
+    // mp4mux wymaga AVC (NALU z prefiksem długości) - jak w gałęzi passthrough.
     let parse_out = gst::ElementFactory::make("h264parse")
         .property_from_str("config-interval", "-1")
         .build()
@@ -2384,7 +2384,7 @@ fn attach_mp4_branch_preview(
     // usunąć. Trzy z nich mają nazwy stałe w obrębie wariantu
     // (`queue_branch_b{,_preview}`, `queue_decoded_b{,_preview}`,
     // `sink_mp4{,_preview}`), a `gst_bin_add` odrzuca
-    // element o nazwie już obecnej w binie — osierocona gałąź blokuje więc
+    // element o nazwie już obecnej w binie - osierocona gałąź blokuje więc
     // KAŻDĄ kolejną próbę wpięcia na `add_many`, trwale, aż do przebudowy
     // pipeline'u. Dlatego kroki fallible siedzą w jednym domknięciu i mają
     // JEDNO wspólne sprzątanie, którego nie da się pominąć przy kolejnej edycji.
@@ -2425,10 +2425,10 @@ fn attach_mp4_branch_preview(
 
     // Pad tee linkujemy DOPIERO po aktywacji całej gałęzi. Push tee w okno
     // między linkiem a aktywacją queue_b zwraca FLUSHING, a tee trwale
-    // oznacza taki pad jako usunięty i nigdy więcej do niego nie pcha —
+    // oznacza taki pad jako usunięty i nigdy więcej do niego nie pcha -
     // gałąź wygląda na wpiętą, ale mux nie dostaje ani bajta i init segment
     // nigdy nie powstaje.
-    // Gałąź jest już AKTYWNA w pipeline — przy błędzie tego kroku trzeba ją
+    // Gałąź jest już AKTYWNA w pipeline - przy błędzie tego kroku trzeba ją
     // rozebrać (Null + remove), inaczej kolejny attach wywali się na kolizji
     // stałych nazw elementów, a osierocone elementy dalej mieliłyby dane.
     let Some(tee_src_pad) = tee.request_pad_simple("src_%u") else {
@@ -2451,7 +2451,7 @@ fn attach_mp4_branch_preview(
     }
 
     // Jak w gałęzi passthrough: nowy widz wpina się w działający strumień, a
-    // avdec potrzebuje IDR, by zacząć dekodować — bez force-key-unit podgląd
+    // avdec potrzebuje IDR, by zacząć dekodować - bez force-key-unit podgląd
     // czekałby na najbliższy naturalny keyframe kamery (~2 s czarnego ekranu).
     let force_key_unit = gst_video::UpstreamForceKeyUnitEvent::builder()
         .all_headers(true)
@@ -2512,7 +2512,7 @@ pub(super) fn detach_mp4_branch(
 ///   `tee_decode → queue(leaky) → videoconvert(NV12→RGB) → capsfilter(RGB) → appsink`
 /// The appsink feeds `FrameStorage` + `StreamingBus` (the raw-frame consumers),
 /// so this single per-frame full videoconvert runs ONLY while a viewer is
-/// subscribed — steady state (no viewer) does zero full converts. Reuses
+/// subscribed - steady state (no viewer) does zero full converts. Reuses
 /// [`Mp4BranchState`] + [`detach_mp4_branch`] for teardown (same shape).
 fn attach_rgb_branch(
     pipeline: &gst::Pipeline,
@@ -2554,7 +2554,7 @@ fn attach_rgb_branch(
             .map_err(|e| format!("sync_state rgb branch element: {e}"))?;
     }
 
-    // Link the tee pad LAST (after the branch is active) — same rationale as
+    // Link the tee pad LAST (after the branch is active) - same rationale as
     // Branch B. On failure tear the just-activated branch down cleanly so a later
     // attach does not collide on the fixed element names.
     let queue_sink = queue
@@ -2591,7 +2591,7 @@ fn attach_rgb_branch(
 /// convert:
 ///   `tee_cuda → queue(leaky) → cudadownload → videoconvert(NV12→RGB)
 ///     → capsfilter(RGB) → appsink`
-/// The full 4K download therefore runs ONLY while a viewer is subscribed — steady
+/// The full 4K download therefore runs ONLY while a viewer is subscribed - steady
 /// state (no viewer) does zero downloads AND zero converts, which is the whole
 /// point of the zero-copy crops path. Reuses [`Mp4BranchState`] +
 /// [`detach_mp4_branch`] for teardown (same shape).
@@ -2669,7 +2669,7 @@ fn attach_rgb_branch_cuda(
 /// Zamyka strumień fMP4 aktywnej gałęzi B przy rozbiórce pipeline'u (reconnect,
 /// restart, stop). Protokół WS niesie `base_pts_ns` WYŁĄCZNIE w
 /// `StreamSubscribeResponse`, więc po rebuildzie pipeline'u nie da się dostarczyć
-/// świeżej bazy PTS już podłączonym subskrybentom — zamiast tego zamykamy ich
+/// świeżej bazy PTS już podłączonym subskrybentom - zamiast tego zamykamy ich
 /// strumień (`mark_unsupported` → odbiorcy broadcastu widzą `Closed`, warstwa WS
 /// wysyła `Closed(reason=source_unregistered)`), a frontend robi resubscribe:
 /// nowy attach gałęzi B da świeży init segment i świeżą bazę PTS w nowym
@@ -2682,7 +2682,7 @@ fn close_mp4_stream_on_teardown(
     if let Some(pub_) = publisher.as_ref().and_then(|w| w.upgrade()) {
         tracing::info!(
             camera_id = %cam_id,
-            "rtsp: pipeline rozebrany — zamykam strumień fMP4 gałęzi B; subskrybenci \
+            "rtsp: pipeline rozebrany - zamykam strumień fMP4 gałęzi B; subskrybenci \
              wykonają resubscribe i dostaną świeży init segment + bazę PTS"
         );
         pub_.mark_unsupported();
@@ -2713,8 +2713,8 @@ pub async fn run_rtsp_session(
     // preferuje GPU-resident NVIDIA (dekod + konwersja kolorów na GPU), gdy
     // sprzęt i elementy CUDA są obecne; inaczej CPU (decodebin). Po nieudanej
     // negocjacji GPU-resident (pipeline pada zanim wejdzie Online) schodzimy na
-    // CPU i zostajemy tam do końca życia sesji — „musi działać". MJPEG dekoduje
-    // zawsze na CPU (jpegdec) — ścieżki GPU/HW go nie dotyczą.
+    // CPU i zostajemy tam do końca życia sesji - „musi działać". MJPEG dekoduje
+    // zawsze na CPU (jpegdec) - ścieżki GPU/HW go nie dotyczą.
     let mut ingest_path = if is_mjpeg {
         IngestPath::Cpu
     } else {
@@ -2724,7 +2724,7 @@ pub async fn run_rtsp_session(
     // lower rung (a camera recovering from RTSP-session stress delivers its
     // first frames too slowly for the warmup window and lands on CPU decode),
     // one automatic upgrade reconnect is attempted after the stream has been
-    // stable for PATH_UPGRADE_AFTER — by then the camera is warm and the
+    // stable for PATH_UPGRADE_AFTER - by then the camera is warm and the
     // preferred-path warmup succeeds where the cold start didn't. Without this
     // a degraded session stays on software decode until an unrelated reconnect.
     let preferred_path = ingest_path;
@@ -2742,7 +2742,7 @@ pub async fn run_rtsp_session(
     // zdejmuje ~4 ms resize'u z detektora). Start wg `gpu_resize_enabled`
     // (elementy CUDA obecne + brak `[vision] gpu_resize = false`). Po
     // nieudanej negocjacji CUDA przy Playing schodzimy na pojedynczy appsink
-    // (detektor resize'uje na CPU) i zostajemy tam do końca sesji — „musi
+    // (detektor resize'uje na CPU) i zostajemy tam do końca sesji - „musi
     // działać". Dotyczy MJPEG i RTSP jednakowo (skalowanie działa też przy
     // dekodzie CPU).
     let mut gpu_resize = gpu_resize_enabled();
@@ -2753,10 +2753,10 @@ pub async fn run_rtsp_session(
         "rtsp: wybrana ścieżka ingestu (fallback na CPU przy błędzie negocjacji)"
     );
 
-    // Connection attempt counter — reset when we successfully reach Online.
+    // Connection attempt counter - reset when we successfully reach Online.
     let mut attempt: u32 = 0;
     let mut backoff = policy.initial_backoff;
-    // Sticky last failure reason — survives across health ticks while the
+    // Sticky last failure reason - survives across health ticks while the
     // pipeline is in pre-Online state. Cleared when first frame arrives.
     // Without this the UI sees `status_message = None` 99% of the time
     // because health ticks publish every second but failures publish once.
@@ -2782,7 +2782,7 @@ pub async fn run_rtsp_session(
         &counters,
         None,
     );
-    // Initial sticky reason — overwritten on first failure with the actual
+    // Initial sticky reason - overwritten on first failure with the actual
     // GStreamer error. Without this the UI sees an empty `Komunikat` between
     // T=0 (pipeline build) and T=warmup_deadline (first failure publish),
     // which can be 5–30 seconds while user thinks nothing is happening.
@@ -2849,13 +2849,13 @@ pub async fn run_rtsp_session(
             Err(e) => {
                 let reason = redact_url_in_text(&format!("build failed: {e}"));
                 // Fallback budowy: najpierw zdejmij gałąź GPU-resize (najświeższe
-                // ryzyko — element CUDA zniknął / caps), potem ewentualnie
+                // ryzyko - element CUDA zniknął / caps), potem ewentualnie
                 // GPU-resident → CPU. Rozbieramy stopniowo do „zawsze działa".
                 if gpu_resize {
                     tracing::warn!(
                         camera_id = %cam_id,
                         reason = %reason,
-                        "rtsp: budowa gałęzi GPU-resize nie powiodła się — wyłączam GPU-resize (CPU resize w detektorze)"
+                        "rtsp: budowa gałęzi GPU-resize nie powiodła się - wyłączam GPU-resize (CPU resize w detektorze)"
                     );
                     gpu_resize = false;
                     continue 'outer;
@@ -2877,7 +2877,7 @@ pub async fn run_rtsp_session(
                         reason = %reason,
                         path = ingest_path.label(),
                         next = next.label(),
-                        "rtsp: budowa pipeline GPU nie powiodła się — schodzę o szczebel niżej"
+                        "rtsp: budowa pipeline GPU nie powiodła się - schodzę o szczebel niżej"
                     );
                     ingest_path = next;
                     continue 'outer;
@@ -2901,7 +2901,7 @@ pub async fn run_rtsp_session(
         // On-demand RGB streaming branch (Stage 3): present only on the
         // GPU-resident NV12 crops path (`decode_tee` is `Some`). Attached in the
         // tick when a raw-frame subscriber appears, detached when the last one
-        // leaves — so the full NV12→RGB videoconvert runs ONLY while watched. Dies
+        // leaves - so the full NV12→RGB videoconvert runs ONLY while watched. Dies
         // with the pipeline on teardown/reconnect (no explicit teardown needed,
         // like Branch B's elements).
         let decode_tee = handles.decode_tee.clone();
@@ -2912,20 +2912,20 @@ pub async fn run_rtsp_session(
         // instead of on the bus.
         let branch_build_error = handles.branch_build_error.clone();
         let mut rgb_branch: Option<Mp4BranchState> = None;
-        // Branch B mux state — `Some` whenever a consumer is subscribed.
+        // Branch B mux state - `Some` whenever a consumer is subscribed.
         // Dwa niezależne sloty na tym samym tee: pełna jakość (passthrough,
         // klucz hubu `camera:<id>`) i podgląd (transkod 720p, klucz
-        // `camera:<id>#preview`) — dwóch subskrybentów z różnymi wariantami to
+        // `camera:<id>#preview`) - dwóch subskrybentów z różnymi wariantami to
         // dwóch publisherów i dwie gałęzie. Gałąź B NIE przeżywa rebuildu
         // pipeline'u: przy rozbiórce zamykamy strumień publishera
         // (`close_mp4_stream_on_teardown`), subskrybenci dostają
-        // `Closed(source_unregistered)` i robią resubscribe — świeży attach na
+        // `Closed(source_unregistered)` i robią resubscribe - świeży attach na
         // nowym pipeline daje nowy init segment i nową bazę PTS.
         let mut branch_b_full: Option<Mp4BranchState> = None;
         let mut branch_b_preview: Option<Mp4BranchState> = None;
         // Publisher, którego wpięcie odroczono do wynegocjowania caps na `tee`
         // (patrz `attach_refusal_is_transient`). `Weak`, bo porzucony przez hub
-        // publisher nie może się tu trzymać w nieskończoność — nieudane
+        // publisher nie może się tu trzymać w nieskończoność - nieudane
         // `upgrade()` JEST sygnałem, że subskrybent już odszedł.
         // Para: publisher czekający na wpięcie + moment zaparkowania (do wykrycia
         // czekania, które trwa podejrzanie długo).
@@ -2939,7 +2939,7 @@ pub async fn run_rtsp_session(
         )> = None;
         // Po tylu sekundach czekania na caps mówimy o tym GŁOŚNO. `tee` dostaje
         // caps od pierwszego bufora RTP, więc długie czekanie nie znaczy „zaraz
-        // będzie" tylko „kamera nie dostarcza ani jednego pakietu" — bez tego
+        // będzie" tylko „kamera nie dostarcza ani jednego pakietu" - bez tego
         // ostrzeżenia log pokazywał jedynie ciszę i ponawiane subskrypcje.
         const PENDING_ATTACH_STALL: Duration = Duration::from_secs(15);
         let mut pending_stall_logged = [false, false];
@@ -2958,14 +2958,14 @@ pub async fn run_rtsp_session(
             tracing::error!(camera_id = %cam_id, reason = %reason, "rtsp: set_state Playing failed");
             let _ = super::session::set_state_blocking(pipeline, gst::State::Null).await;
             // Gałąź GPU-resize padła przy przejściu do Playing (negocjacja caps
-            // cudascale) — najpierw ją zdejmujemy (bez backoffu). Detekcja dalej
+            // cudascale) - najpierw ją zdejmujemy (bez backoffu). Detekcja dalej
             // działa: mailbox `get_detect` zwraca wtedy klatkę crops i detektor
             // resize'uje na CPU. Rozbieramy najświeższe ryzyko przed dekoderem.
             if gpu_resize {
                 tracing::warn!(
                     camera_id = %cam_id,
                     reason = %reason,
-                    "rtsp: gałąź GPU-resize zawiodła przy starcie (set_state) — wyłączam GPU-resize (CPU resize w detektorze)"
+                    "rtsp: gałąź GPU-resize zawiodła przy starcie (set_state) - wyłączam GPU-resize (CPU resize w detektorze)"
                 );
                 gpu_resize = false;
                 streaming_bus().close_camera(&cam_id, &reason).await;
@@ -2973,7 +2973,7 @@ pub async fn run_rtsp_session(
                 continue 'outer;
             }
             // Ścieżka GPU (GPU-resident lub NVDEC) padła już przy przejściu do
-            // Playing — schodzimy o jeden szczebel (NvdecNv12 → NvdecCpuConvert
+            // Playing - schodzimy o jeden szczebel (NvdecNv12 → NvdecCpuConvert
             // → Cpu) bez backoffu.
             if matches!(
                 ingest_path,
@@ -2985,21 +2985,21 @@ pub async fn run_rtsp_session(
                     reason = %reason,
                     path = ingest_path.label(),
                     next = next.label(),
-                    "rtsp: ścieżka GPU zawiodła przy starcie (set_state) — schodzę o szczebel niżej"
+                    "rtsp: ścieżka GPU zawiodła przy starcie (set_state) - schodzę o szczebel niżej"
                 );
                 ingest_path = next;
                 streaming_bus().close_camera(&cam_id, &reason).await;
                 backoff = policy.initial_backoff;
                 continue 'outer;
             }
-            // Próba HW padła już przy przejściu do Playing — natychmiast
+            // Próba HW padła już przy przejściu do Playing - natychmiast
             // schodzimy na dekodowanie programowe (bez backoffu), zamiast
             // wpadać w pętlę reconnectów na niedziałającym dekoderze sprzętowym.
             if use_hw_decode {
                 tracing::warn!(
                     camera_id = %cam_id,
                     reason = %reason,
-                    "rtsp: dekodowanie sprzętowe zawiodło przy starcie (set_state) — przełączam na programowe (CPU)"
+                    "rtsp: dekodowanie sprzętowe zawiodło przy starcie (set_state) - przełączam na programowe (CPU)"
                 );
                 use_hw_decode = false;
                 streaming_bus().close_camera(&cam_id, &reason).await;
@@ -3008,7 +3008,7 @@ pub async fn run_rtsp_session(
             }
             streaming_bus().close_camera(&cam_id, &reason).await;
             // A pure state-set failure is recoverable in principle, but it
-            // usually means a misconfigured element — fall into the
+            // usually means a misconfigured element - fall into the
             // reconnect path so the operator's intervention (e.g. fixing
             // the URL) is observed without a process restart.
             attempt = attempt.saturating_add(1);
@@ -3053,7 +3053,7 @@ pub async fn run_rtsp_session(
         let mut last_total: u64 = base_total;
         let started_at = tokio::time::Instant::now();
         // `[vision] warmup_extra_secs` (default 20): grace past the connect
-        // timeout for FIRST frames before the path degrades a rung — a camera
+        // timeout for FIRST frames before the path degrades a rung - a camera
         // recovering from RTSP-session stress starts delivering slowly, and too
         // little patience here drops a healthy NVDEC path to software decode.
         let warmup_extra = crate::vision::settings::get().warmup_extra_secs as u64;
@@ -3098,7 +3098,7 @@ pub async fn run_rtsp_session(
                             return;
                         }
                         Some(SessionCommand::UpdateConfig(_)) => {
-                            // Hot reconfigure not yet implemented for RTSP —
+                            // Hot reconfigure not yet implemented for RTSP -
                             // operator must remove+re-add the camera.
                         }
                         Some(SessionCommand::SetPrivacy(_)) => {
@@ -3107,7 +3107,7 @@ pub async fn run_rtsp_session(
                         }
                         Some(SessionCommand::Restart(new_config)) => {
                             // Credentials rotation (or other supervisor-driven
-                            // restart) — swap config and rebuild the pipeline
+                            // restart) - swap config and rebuild the pipeline
                             // immediately. The new config carries the freshly
                             // encrypted credentials blob the rotate-v1 host
                             // function just persisted.
@@ -3165,11 +3165,11 @@ pub async fn run_rtsp_session(
                                 // Already attached for a previous subscriber.
                                 // The hub guarantees only one publisher per
                                 // stream id at a time, so this is a stray
-                                // signal — fail the new publisher cleanly.
+                                // signal - fail the new publisher cleanly.
                                 tracing::debug!(
                                     camera_id = %cam_id,
                                     preview,
-                                    "rtsp: attach_mp4_branch ignored — branch already active"
+                                    "rtsp: attach_mp4_branch ignored - branch already active"
                                 );
                                 publisher.mark_unsupported();
                             } else {
@@ -3180,7 +3180,7 @@ pub async fn run_rtsp_session(
                                             preview,
                                             "rtsp: branch B attached (fMP4 mux)"
                                         );
-                                        // Restart budżetu na init segment — liczy się
+                                        // Restart budżetu na init segment - liczy się
                                         // od wpięcia, nie od subskrypcji.
                                         publisher.mark_branch_attached();
                                         *slot = Some(state);
@@ -3192,7 +3192,7 @@ pub async fn run_rtsp_session(
                                         }
                                     }
                                     Err(reason) if attach_refusal_is_transient(&reason) => {
-                                        // Caps jeszcze nie ma — parkujemy publishera i
+                                        // Caps jeszcze nie ma - parkujemy publishera i
                                         // wpinamy go na najbliższym ticku (1 s), gdy
                                         // popłynie pierwszy bufor. Nowe żądanie zastępuje
                                         // stare: hub tworzy świeżego publishera przy każdym
@@ -3201,7 +3201,7 @@ pub async fn run_rtsp_session(
                                             camera_id = %cam_id,
                                             preview,
                                             reason = %reason,
-                                            "rtsp: branch B attach odroczone — czekam na caps"
+                                            "rtsp: branch B attach odroczone - czekam na caps"
                                         );
                                         let pending = if preview {
                                             &mut pending_attach_preview
@@ -3234,7 +3234,7 @@ pub async fn run_rtsp_session(
                             // Gdy publisher aktualnie wpiętej gałęzi tego wariantu
                             // wciąż żyje (hub/subskrybenci trzymają Arc), detach
                             // pochodzi od STAREGO publishera (np. Drop po zamknięciu
-                            // strumienia przy reconnectcie) — ignorujemy go, żeby
+                            // strumienia przy reconnectcie) - ignorujemy go, żeby
                             // nie zrywać świeżej gałęzi.
                             let (slot, slot_publisher) = if preview {
                                 (&mut branch_b_preview, &mut branch_b_preview_publisher)
@@ -3248,7 +3248,7 @@ pub async fn run_rtsp_session(
                                 tracing::debug!(
                                     camera_id = %cam_id,
                                     preview,
-                                    "rtsp: ignoruję przeterminowany DetachMp4Branch — \
+                                    "rtsp: ignoruję przeterminowany DetachMp4Branch - \
                                      aktualny publisher gałęzi B wciąż żyje"
                                 );
                             } else if let Some(state) = slot.take() {
@@ -3313,7 +3313,7 @@ pub async fn run_rtsp_session(
                     // pierwszym buforze, więc subskrypcja złożona w trakcie warmupu
                     // dowiązuje się dopiero tutaj. Bez tego kroku podgląd był
                     // nieosiągalny dla każdej subskrypcji, która trafiła w świeżo
-                    // zbudowany pipeline — a przy flapującym transporcie RTSP to
+                    // zbudowany pipeline - a przy flapującym transporcie RTSP to
                     // znaczyło: dla każdej.
                     for preview in [false, true] {
                         let (pending, slot) = if preview {
@@ -3324,7 +3324,7 @@ pub async fn run_rtsp_session(
                         let Some((weak, parked_at)) = pending.as_ref() else { continue };
                         let waiting = parked_at.elapsed();
                         let Some(publisher) = weak.upgrade() else {
-                            // Subskrybent odszedł (hub porzucił źródło) — nie ma
+                            // Subskrybent odszedł (hub porzucił źródło) - nie ma
                             // czego wpinać.
                             *pending = None;
                             continue;
@@ -3357,7 +3357,7 @@ pub async fn run_rtsp_session(
                                     branch_b_full_publisher = weak;
                                 }
                             }
-                            // Caps wciąż nie ma — czekamy dalej (kolejny tick). Gdy
+                            // Caps wciąż nie ma - czekamy dalej (kolejny tick). Gdy
                             // czekanie się przeciąga, mówimy o tym RAZ: `tee` bierze
                             // caps z pierwszego bufora RTP, więc to nie jest „zaraz
                             // będzie", tylko „kamera nie dostarcza ani pakietu".
@@ -3370,7 +3370,7 @@ pub async fn run_rtsp_session(
                                         preview,
                                         waiting_s = waiting.as_secs(),
                                         reason = %reason,
-                                        "rtsp: gałąź B czeka na caps — brak danych z kamery na tee"
+                                        "rtsp: gałąź B czeka na caps - brak danych z kamery na tee"
                                     );
                                 }
                             }
@@ -3445,7 +3445,7 @@ pub async fn run_rtsp_session(
                             online = true;
                             online_at = Some(tokio::time::Instant::now());
                             ingest_path.mark_delivered();
-                            // Successful connect — clear backoff state so the
+                            // Successful connect - clear backoff state so the
                             // next disconnect starts the schedule fresh.
                             attempt = 0;
                             backoff = policy.initial_backoff;
@@ -3454,7 +3454,7 @@ pub async fn run_rtsp_session(
                                 camera_id = %cam_id,
                                 total,
                                 path = ingest_path.label(),
-                                "rtsp: camera ONLINE — first frames flowing"
+                                "rtsp: camera ONLINE - first frames flowing"
                             );
                         } else if tokio::time::Instant::now() >= warmup_deadline {
                             break Some("no frames within warmup window".into());
@@ -3478,14 +3478,14 @@ pub async fn run_rtsp_session(
                         tracing::info!(
                             camera_id = %cam_id,
                             path = preferred_path.label(),
-                            "rtsp: stream stable on a degraded path — retrying the preferred path"
+                            "rtsp: stream stable on a degraded path - retrying the preferred path"
                         );
                         break Some("upgrading back to the preferred ingest path".into());
                     }
 
                     // Mid-session stall watchdog: a pipeline can stop delivering
                     // frames WITHOUT any bus error (camera stops sending RTP, a
-                    // branch wedges) — before this check the session stayed
+                    // branch wedges) - before this check the session stayed
                     // "ONLINE" with a black tile forever. 10 s without a frame on
                     // a continuous RTSP stream means dead: reconnect through the
                     // normal path (the warmup/degrade cascade takes it from there).
@@ -3499,9 +3499,9 @@ pub async fn run_rtsp_session(
                                 tracing::warn!(
                                     camera_id = %cam_id,
                                     stalled_for_s = now_unix.saturating_sub(t),
-                                    "rtsp: stream stalled (frames stopped) — reconnecting"
+                                    "rtsp: stream stalled (frames stopped) - reconnecting"
                                 );
-                                break Some("stream stalled — no frames for 10 s".into());
+                                break Some("stream stalled - no frames for 10 s".into());
                             }
                         }
                     }
@@ -3556,7 +3556,7 @@ pub async fn run_rtsp_session(
         // failure). On a restart we skip backoff entirely and reset the
         // attempt counter so the new credentials are tried immediately.
         let _ = super::session::set_state_blocking(pipeline, gst::State::Null).await;
-        // Gałęzie B (pełna jakość i podgląd) umierają razem z pipeline'em —
+        // Gałęzie B (pełna jakość i podgląd) umierają razem z pipeline'em -
         // zamknij strumienie publisherów, żeby subskrybenci WS dostali
         // `Closed(source_unregistered)` i zrobili resubscribe zamiast wisieć
         // na pustym strumieniu ze starą bazą PTS.
@@ -3573,19 +3573,19 @@ pub async fn run_rtsp_session(
             redact_url_in_text(&inner_reason.unwrap_or_else(|| "unknown pipeline failure".into()));
 
         // Fallback GPU-resize → CPU resize. Pipeline padł na busie ZANIM wszedł
-        // Online (brak ani jednej klatki) — gałąź detekcji negocjuje caps przy
+        // Online (brak ani jednej klatki) - gałąź detekcji negocjuje caps przy
         // prerollu (PAUSED→PLAYING), więc `not-negotiated` na `cudascale`/
         // `cudaupload` wywala pipeline zanim klatka crops dojdzie do appsinku.
         // Zdejmujemy gałąź GPU-resize PRZED fallbackami dekodera (jest w obu
-        // wariantach dekodowania — inaczej GPU-resident↔CPU wpadłyby w pętlę na
+        // wariantach dekodowania - inaczej GPU-resident↔CPU wpadłyby w pętlę na
         // tej samej wadliwej gałęzi). Detekcja dalej działa (CPU resize).
-        // Gdy klatki już poszły (`online`), to awaria sieciowa — zostawiamy
+        // Gdy klatki już poszły (`online`), to awaria sieciowa - zostawiamy
         // GPU-resize włączone.
         if gpu_resize && !online && !is_transport_failure(&reason) {
             tracing::warn!(
                 camera_id = %cam_id,
                 reason = %reason,
-                "rtsp: gałąź GPU-resize zawiodła na starcie — wyłączam GPU-resize (CPU resize w detektorze)"
+                "rtsp: gałąź GPU-resize zawiodła na starcie - wyłączam GPU-resize (CPU resize w detektorze)"
             );
             gpu_resize = false;
             streaming_bus().close_camera(&cam_id, &reason).await;
@@ -3597,13 +3597,13 @@ pub async fn run_rtsp_session(
         // gdy mamy DOWÓD, że łańcuch sprzętowy nie działa: błąd na busie (nieudana
         // negocjacja caps) albo nieudana budowa gałęzi (`branch_build_failed`).
         //
-        // Samo wygaśnięcie okna warmupu dowodem NIE jest — kamera wracająca po
+        // Samo wygaśnięcie okna warmupu dowodem NIE jest - kamera wracająca po
         // stresie sesji RTSP wygląda identycznie. Traktowanie timeoutu jak awarii
         // negocjacji zrzucało zdrową ścieżkę NVDEC na dekod programowy przy
         // PIERWSZYM wolnym starcie i już nigdy nie wracała: stąd 0 udanych prób
         // NVDEC przy 41 podejściach mimo w pełni sprawnego dekodera. Po timeoucie
         // wracamy tą SAMĄ ścieżką (z backoffem), a nie o szczebel niżej.
-        // A failed branch BUILD is conclusive on its own — no need to also rule out
+        // A failed branch BUILD is conclusive on its own - no need to also rule out
         // a transport fault, the branch was never going to carry frames.
         let hw_chain_broken = branch_build_failed || !is_transport_failure(&reason);
         if matches!(
@@ -3618,7 +3618,7 @@ pub async fn run_rtsp_session(
                 reason = %reason,
                 path = ingest_path.label(),
                 next = next.label(),
-                "rtsp: ścieżka GPU zawiodła na starcie — schodzę o szczebel niżej"
+                "rtsp: ścieżka GPU zawiodła na starcie - schodzę o szczebel niżej"
             );
             ingest_path = next;
             streaming_bus().close_camera(&cam_id, &reason).await;
@@ -3627,7 +3627,7 @@ pub async fn run_rtsp_session(
         }
 
         // Fallback HW → CPU. Pipeline z dekoderem sprzętowym padł, ZANIM
-        // zdążył wejść Online (brak ani jednej klatki) — to typowy objaw
+        // zdążył wejść Online (brak ani jednej klatki) - to typowy objaw
         // nieudanej negocjacji HW (np. ramki w pamięci GPU, których
         // `videoconvert` nie odczyta → `not-negotiated`). Przebudowujemy
         // natychmiast na dekodowanie programowe (bez backoffu, bez liczenia
@@ -3638,7 +3638,7 @@ pub async fn run_rtsp_session(
             tracing::warn!(
                 camera_id = %cam_id,
                 reason = %reason,
-                "rtsp: dekodowanie sprzętowe zawiodło na starcie — przełączam na programowe (CPU)"
+                "rtsp: dekodowanie sprzętowe zawiodło na starcie - przełączam na programowe (CPU)"
             );
             use_hw_decode = false;
             streaming_bus().close_camera(&cam_id, &reason).await;
@@ -3686,7 +3686,7 @@ pub async fn run_rtsp_session(
 /// Build the URL handed to GStreamer's `rtspsrc`. When the camera has an
 /// encrypted credentials blob attached, we decrypt it on demand and overlay
 /// `user:pass` into the URL right before the pipeline is wired. The
-/// resulting plaintext lives only on the stack of this helper — it never
+/// resulting plaintext lives only on the stack of this helper - it never
 /// touches the DB and never appears in logs (we route any error through
 /// `redact_url_in_text` at the call site so a malformed credential cannot
 /// leak via the status_message field).
@@ -3754,10 +3754,10 @@ async fn sleep_with_cancel(
                         publisher.mark_unsupported();
                     }
                     Some(SessionCommand::DetachMp4Branch { .. }) => {
-                        // Branch already absent (no pipeline) — no-op.
+                        // Branch already absent (no pipeline) - no-op.
                     }
                     Some(SessionCommand::SetPrivacy(_)) => {
-                        // Not a webrtc session — nothing to rebuild.
+                        // Not a webrtc session - nothing to rebuild.
                     }
                 }
             }
@@ -3786,7 +3786,7 @@ fn publish(
     });
 }
 
-/// Mirror of `session::drain_until_stop` — kept local because the helper in
+/// Mirror of `session::drain_until_stop` - kept local because the helper in
 /// session.rs is private and tightly coupled to its module. After a terminal
 /// failure we still service GetHealth / Snapshot so callers see a sensible
 /// status instead of timing out at the supervisor's outer 5s wrap.
@@ -3937,7 +3937,7 @@ mod tests {
     #[test]
     fn test_jitter_floor_at_100ms() {
         // Even with absurd negative jitter, the helper must never sleep less
-        // than 100ms — protects against tight reconnect loops.
+        // than 100ms - protects against tight reconnect loops.
         let mut rng = rand::rng();
         let base = Duration::from_millis(50);
         // 50ms ±200% would otherwise dip into negatives; floor kicks in.
@@ -3978,7 +3978,7 @@ mod tests {
     }
 
     /// Brak aktywnej gałęzi B (None) i martwy publisher (Weak bez silnych
-    /// referencji) — rozbiórka jest no-opem i nie może panikować.
+    /// referencji) - rozbiórka jest no-opem i nie może panikować.
     #[test]
     fn test_teardown_noop_without_active_publisher() {
         close_mp4_stream_on_teardown("cam_none", &None);
@@ -4028,7 +4028,7 @@ mod tests {
 
     #[test]
     fn validate_rtsp_url_error_does_not_leak_credentials() {
-        // rtsp:// with empty host is rejected — the formatted error must not
+        // rtsp:// with empty host is rejected - the formatted error must not
         // echo any credentials should the caller pass an oddly-shaped URL.
         let err = validate_rtsp_url("rtsp://").unwrap_err();
         let msg = err.to_string();
@@ -4062,7 +4062,7 @@ mod tests {
 
     #[test]
     fn forced_software_override_always_picks_cpu_path() {
-        // Operator wymusił dekoder programowy — ścieżka MUSI być CPU bez
+        // Operator wymusił dekoder programowy - ścieżka MUSI być CPU bez
         // względu na obecność sprzętu/elementów CUDA. Deterministyczne, bo
         // `Some(Software)` zwiera warunek `resolve_ingest_path` przed
         // odpytaniem runtime'u.

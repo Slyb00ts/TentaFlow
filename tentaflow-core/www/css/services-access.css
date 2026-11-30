@@ -1,5 +1,5 @@
 /* ============================================================================
- * services-access.css — access-control panels for the Services screen.
+ * services-access.css - access-control panels for the Services screen.
  * Drives M16b (alias visibility + consumers) and M8b (model visibility +
  * consumers). Rendered by js/modules/services/access.js, expanded under an
  * alias row (aliases tab) or model row (models tab).

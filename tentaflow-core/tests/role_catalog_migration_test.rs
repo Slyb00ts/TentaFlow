@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/role_catalog_migration_test.rs
-// Purpose: Weryfikuje migracje v40 (platform_locales) i v41 (role_catalog) —
+// Purpose: Weryfikuje migracje v40 (platform_locales) i v41 (role_catalog) -
 //          poprawnosc schematu, seed pl+en oraz seed 14 rol z kompletnymi
 //          tlumaczeniami i pracujace UNIQUE constraints.
 // =============================================================================
@@ -192,7 +192,7 @@ fn role_catalog_unique_slug_per_org_enforced() {
     let (_d, pool) = open();
     let conn = pool.write().unwrap();
 
-    // Probujemy zduplikowac slug — UNIQUE (org_id, slug) musi to zablokowac.
+    // Probujemy zduplikowac slug - UNIQUE (org_id, slug) musi to zablokowac.
     let res = conn.execute(
         "INSERT INTO role_catalog (id, org_id, slug, kind, name_translations, description_translations) \
          VALUES ('11111111-1111-4111-8111-111111111111', 'org-default', 'developer', 'technical', \

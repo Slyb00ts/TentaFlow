@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: sdk-runtime/form-range-numeric-renderer.js
-// Opis: Renderery numerycznych form controls — chunk 3.3c-5:
-//   - Slider        (0x030F) — single-handle (input type=range) + marks + show_value
-//   - RangeSlider   (0x0310) — two-handle z min_separation enforcement
-//   - SliderRow     (0x0311) — Slider z label + layout horizontal/compact
-//   - NumericInput  (0x0312) — input type=number + min/max/step/precision + format
-//   - CurrencyInput (0x0313) — NumericInput specialized z currency_code + show_symbol
+// Opis: Renderery numerycznych form controls - chunk 3.3c-5:
+//   - Slider        (0x030F) - single-handle (input type=range) + marks + show_value
+//   - RangeSlider   (0x0310) - two-handle z min_separation enforcement
+//   - SliderRow     (0x0311) - Slider z label + layout horizontal/compact
+//   - NumericInput  (0x0312) - input type=number + min/max/step/precision + format
+//   - CurrencyInput (0x0313) - NumericInput specialized z currency_code + show_symbol
 //
-// Wszystkie używają natywnych HTML5 inputs (range/number) — keyboard a11y
+// Wszystkie używają natywnych HTML5 inputs (range/number) - keyboard a11y
 // dostarcza browser. Emit'ują `change` z value (kind='f64') i `input` z
 // surowymi wartościami w trakcie przesuwania (Slider). Reactive bind_path
 // read-only; write-back chunk 3.6.
@@ -37,7 +37,7 @@ const VALUE_FORMAT_KINDS = new Set([
   'date', 'time', 'datetime', 'relative', 'plain',
 ]);
 
-/// Eager shape-check dla opcjonalnego ValueFormat — niezależnie od tego, czy
+/// Eager shape-check dla opcjonalnego ValueFormat - niezależnie od tego, czy
 /// renderer wykorzystuje go w danej ścieżce. Bez tej walidacji bind-resolver
 /// `formatValue` lazy-throw'a dopiero gdy badge jest renderowany, co
 /// pozwala niepoprawnym konfiguracjom przejść przez render.
@@ -150,7 +150,7 @@ function buildDatalist(marks, idPrefix, ctx) {
   return { id: dlId, el: dl };
 }
 
-/// Reactive disabled na <input> — natywny disabled attr działa dla range/number.
+/// Reactive disabled na <input> - natywny disabled attr działa dla range/number.
 function applyInputDisabledReactive(input, bindRef, ctx) {
   if (bindRef == null) return () => false;
   let active = false;
@@ -176,7 +176,7 @@ function applyNumericValueReactive(input, bindPath, ctx, min, max) {
     let v;
     try { v = ctx.store.read(bindPath); } catch { v = undefined; }
     if (typeof v !== 'number' || !Number.isFinite(v)) {
-      // Pusta wartość — pozostaw input pusty (number input akceptuje '').
+      // Pusta wartość - pozostaw input pusty (number input akceptuje '').
       if (document.activeElement !== input) input.value = '';
       return;
     }
@@ -295,7 +295,7 @@ function renderSlider(component, ctx) {
   // tf-slider emits input/change with detail.value (string). The inner native
   // range input's own events ALSO bubble to the tf-slider host, so both raw
   // events are stopped from reaching the wrapper and only the component
-  // CustomEvent (string detail.value) converts to f64 and re-emits — acting on
+  // CustomEvent (string detail.value) converts to f64 and re-emits - acting on
   // both would dispatch two SDK events per slider move.
   const onInput = (e) => {
     e.stopPropagation();
@@ -745,7 +745,7 @@ function renderCurrencyInput(component, ctx) {
     throw new TypeError('CurrencyInput.min must be <= max');
   }
 
-  // Currency-style format dla badge'a — Intl.NumberFormat.
+  // Currency-style format dla badge'a - Intl.NumberFormat.
   const fmtBadge = (val) => {
     if (!Number.isFinite(val)) return '';
     try {
@@ -851,7 +851,7 @@ function buildNumericUi({
     wrapper.appendChild(hint);
   }
 
-  // Locale-aware/currency badge — pokazuje sformatowaną wersję wartości
+  // Locale-aware/currency badge - pokazuje sformatowaną wersję wartości
   // pod input'em (read-only). Tylko gdy localeAware (NumericInput) lub
   // zawsze (CurrencyInput).
   const wantsBadge = localeAware || (extraSpec && extraSpec.fmtBadge);
@@ -899,7 +899,7 @@ function buildNumericUi({
       ));
       return;
     }
-    // Round na precision miejsc — defensywne; browser już clamp'uje wartość
+    // Round na precision miejsc - defensywne; browser już clamp'uje wartość
     // do step ale precision niezawsze.
     const factor = Math.pow(10, precision);
     const rounded = Math.round(v * factor) / factor;

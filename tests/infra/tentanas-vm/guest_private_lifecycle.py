@@ -1043,7 +1043,7 @@ def p_config(station):
     paths = p_paths(station)
     name = station['spec']['name']
     data = next(path for kind, _, _, path in role_paths(station) if kind == 'data')
-    lines = [f"# Managed by TentaNas — Elastic Array '{name}'. Do not edit: the app",
+    lines = [f"# Managed by TentaNas - Elastic Array '{name}'. Do not edit: the app",
              '# rewrites this file from tentanas.db on every change (plan-02 §3.4).',
              f'parity {paths["parity"]}', f'content {paths["content_system"]}',
              f'content {paths["content_parity"]}', f'data d1 {data}']

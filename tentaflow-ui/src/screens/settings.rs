@@ -1,5 +1,5 @@
 // =============================================================================
-// Settings — konfiguracja (jak web Settings.js z 5 sekcjami)
+// Settings - konfiguracja (jak web Settings.js z 5 sekcjami)
 // =============================================================================
 
 use eframe::egui;
@@ -13,13 +13,13 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
 
         egui::ScrollArea::vertical().show(ui, |ui| {
             // ── 1. Key-Value Settings ──
-            egui::CollapsingHeader::new(RichText::new("Ustawienia ogolne").size(16.0).strong())
+            egui::CollapsingHeader::new(RichText::new("Ustawienia ogólne").size(16.0).strong())
                 .default_open(true)
                 .show(ui, |ui| {
                     let s = state.read().unwrap_or_else(|e| e.into_inner());
 
                     if s.settings.is_empty() {
-                        ui.label("Brak ustawien");
+                        ui.label("Brak ustawień");
                     } else {
                         egui_extras::TableBuilder::new(ui)
                             .striped(true)
@@ -28,7 +28,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                             .column(egui_extras::Column::auto().at_least(150.0))
                             .header(22.0, |mut header| {
                                 header.col(|ui| { ui.strong("Klucz"); });
-                                header.col(|ui| { ui.strong("Wartosc"); });
+                                header.col(|ui| { ui.strong("Wartość"); });
                                 header.col(|ui| { ui.strong("Zmieniono"); });
                             })
                             .body(|mut body| {
@@ -53,7 +53,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             ui.add_space(12.0);
 
             // ── 2. Speaker Recognition ──
-            egui::CollapsingHeader::new(RichText::new("Rozpoznawanie mowcy").size(16.0).strong())
+            egui::CollapsingHeader::new(RichText::new("Rozpoznawanie mówcy").size(16.0).strong())
                 .default_open(false)
                 .show(ui, |ui| {
                     let mut high: f32 = ui.memory_mut(|m| {
@@ -77,19 +77,19 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                         *v
                     });
 
-                    ui.label("Prog wysokiej pewnosci:");
+                    ui.label("Próg wysokiej pewności:");
                     ui.add(egui::Slider::new(&mut high, 0.0..=1.0).step_by(0.01));
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("spk_high"), high));
 
-                    ui.label("Prog sredniej pewnosci:");
+                    ui.label("Próg średniej pewności:");
                     ui.add(egui::Slider::new(&mut medium, 0.0..=1.0).step_by(0.01));
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("spk_medium"), medium));
 
-                    ui.label("Prog zapisu glosu:");
+                    ui.label("Próg zapisu głosu:");
                     ui.add(egui::Slider::new(&mut enrollment, 0.0..=1.0).step_by(0.01));
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("spk_enroll"), enrollment));
 
-                    ui.label("Wymagane probki glosu:");
+                    ui.label("Wymagane próbki głosu:");
                     let mut s_f = samples as f32;
                     ui.add(egui::Slider::new(&mut s_f, 1.0..=20.0).step_by(1.0));
                     samples = s_f as u32;
@@ -123,13 +123,13 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                         *v
                     });
 
-                    ui.checkbox(&mut enabled, "Wlacz flow engine");
+                    ui.checkbox(&mut enabled, "Włącz flow engine");
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("flow_enabled"), enabled));
 
                     ui.checkbox(&mut debug, "Tryb debug");
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("flow_debug"), debug));
 
-                    ui.label("Domyslny timeout (ms):");
+                    ui.label("Domyślny timeout (ms):");
                     let mut t_f = timeout as f32;
                     ui.add(egui::Slider::new(&mut t_f, 1000.0..=120000.0).logarithmic(true));
                     timeout = t_f as u32;
@@ -252,7 +252,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                 UiCommand::SetSetting { key: "tls_key".to_string(), value: key.clone() },
                             );
                         }
-                        if ui.button("Dystrybuuj do agentow").clicked() {
+                        if ui.button("Dystrybuuj do agentów").clicked() {
                             // TODO
                         }
                     });

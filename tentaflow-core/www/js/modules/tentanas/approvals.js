@@ -1,9 +1,9 @@
-// ===== File: modules/tentanas/approvals.js — the "Oczekujące na zatwierdzenie" list of the Tasks tab (n15) and the dialogs of the four-eyes flow (plan-02 §5.10) =====
+// ===== File: modules/tentanas/approvals.js - the "Oczekujące na zatwierdzenie" list of the Tasks tab (n15) and the dialogs of the four-eyes flow (plan-02 §5.10) =====
 //
 // A red-path request answers with `{ approval }` instead of `{ job }` when the
 // node parked it: nothing ran, and the row below is what to watch. The list
 // shows every open request; the approve button is disabled on the caller's own
-// request, but that is a courtesy — the node refuses the author regardless, so
+// request, but that is a courtesy - the node refuses the author regardless, so
 // this module never has to be the last line of defence.
 //
 // The fleet switch lives in the card's head because it is the same decision the
@@ -23,7 +23,7 @@ import '/js/components/tf-window.js';
 
 // Every REACHABLE `OP_*` constant of `tentanas/approvals.rs`. A parked
 // operation missing from this list degrades to the generic "Operacja" label,
-// which tells the approving admin nothing about what they are approving — and
+// which tells the approving admin nothing about what they are approving - and
 // `elastic_fix` (a repair that overwrites blocks), `elastic_add_disk` (a disk
 // gets formatted) and `elastic_destroy` (an array stops serving) were all
 // missing, which is exactly the set where the label matters most.
@@ -63,7 +63,7 @@ function configImportItems(p) {
 const SCHEDULE_TASKS = new Set(['mover', 'sync', 'scrub']);
 
 // n18d's stop of a node's sharing (wave 10): which shares and targets stop,
-// BY NAME — the asking organisation's; another organisation's arrive only
+// BY NAME - the asking organisation's; another organisation's arrive only
 // counted (`sharing::stop_detail`) and are said as counts.
 const countParam = (v) => (/^\d+$/.test(String(v ?? '')) ? Number(v) : null);
 function sharingStopWords(p) {
@@ -85,7 +85,7 @@ const yesNo = (v) => (v === 'true' ? T('approvals.detail.yes') : v === 'false' ?
 const DETAIL_WORDS = new Map([
   ['pool_destroy', (p) => (p.pool ? T('approvals.detail.pool_destroy', { pool: p.pool }) : null)],
   ['share_delete', (p) => (p.share && p.path ? T('approvals.detail.share_delete', { share: p.share, path: p.path }) : null)],
-  ['target_delete', (p) => (p.target ? T('approvals.detail.target_delete', { target: p.target, sources: p.sources || '—' }) : null)],
+  ['target_delete', (p) => (p.target ? T('approvals.detail.target_delete', { target: p.target, sources: p.sources || '-' }) : null)],
   ['snapshot_release', (p) => {
     if (!p.snapshot) return null;
     // The author's reason is their own words, carried as written.
@@ -102,7 +102,7 @@ const DETAIL_WORDS = new Map([
   ['elastic_sync_over_fault', () => T('approvals.detail_elastic_sync_over_fault')],
   ['elastic_scrub', () => T('approvals.detail.elastic_scrub')],
   ['elastic_fix', (p) => {
-    // The disk by its kernel name, else by its number — never by the slot
+    // The disk by its kernel name, else by its number - never by the slot
     // the request keys it by.
     if (p.disk) return T('approvals.detail.elastic_fix', { disk: p.disk });
     return /^\d+$/.test(String(p.number || '')) ? T('approvals.detail.elastic_fix_number', { n: p.number }) : T('approvals.detail.elastic_fix_unnamed');
@@ -211,7 +211,7 @@ export function wireApprovals(screen, body, { onExecuted = null } = {}) {
           const detail = approvalDetail(a);
           return `<span class="tf-table__cell-title">${escapeHtml(operationLabel(a.operation))}</span><div class="tf-table__cell-sub"${detail.title ? ` title="${escapeAttr(detail.title)}"` : ''}>${escapeHtml(detail.text)}</div>`;
         })(),
-        subject: a.subject ? `<span class="tf-table__cell--mono">${escapeHtml(a.subject)}</span>` : '—',
+        subject: a.subject ? `<span class="tf-table__cell--mono">${escapeHtml(a.subject)}</span>` : '-',
         requested: `<span>${escapeHtml(fmtAgo(a.requestedAt))}</span><div class="tf-table__cell-sub">${escapeHtml(T('approvals.requested_by', { user: requester.label }))}</div>`,
         expires: `<span class="tf-table__cell--mono">${escapeHtml(a.status === 'pending' ? fmtIn(a.expiresAt) : fmtDate(a.expiresAt))}</span>`,
         status: `<tf-chip size="sm" dot status="${statusTone(a.status)}" label="${escapeAttr(T('approvals.status_' + a.status))}"></tf-chip>${
@@ -259,16 +259,16 @@ export function wireApprovals(screen, body, { onExecuted = null } = {}) {
     if (!s) { setText(el, ''); return; }
     const toggle = body.querySelector('#nas-approvals-enabled');
     // Assigning `checked` writes the attribute unconditionally, and tf-toggle
-    // re-renders in its attributeChangedCallback — so guard it.
+    // re-renders in its attributeChangedCallback - so guard it.
     if (toggle) setAttr(toggle, 'checked', Boolean(s.enabled));
     const ttl = body.querySelector('#nas-approvals-ttl');
     // Only while the admin is not mid-edit: a poll must not overwrite what is
-    // being typed — and only when the number actually moved.
+    // being typed - and only when the number actually moved.
     if (ttl && document.activeElement !== ttl && String(ttl.value) !== String(s.ttlHours)) ttl.value = String(s.ttlHours);
     const origin = s.byDefault
       ? T(s.enabled ? 'approvals.settings_default_on' : 'approvals.settings_default_off', { n: s.adminCount })
       : T('approvals.settings_admins', { n: s.adminCount });
-    // This line is the same sentence on almost every poll — the settings
+    // This line is the same sentence on almost every poll - the settings
     // change when an admin changes them, not every 30 s. Rewriting it
     // destroyed and recreated it for nothing, which is exactly the flicker
     // the mockups forbid ("nigdy pełne odświeżenie całości").
@@ -302,7 +302,7 @@ export function wireApprovals(screen, body, { onExecuted = null } = {}) {
     if (!isCurrent()) return;
     // A config import the fleet has no node name for arrives with no subject
     // (dispatch `config_import_subject`): the operation alone, never an id.
-    const detail = approval.subject ? `${operationLabel(approval.operation)} — ${approval.subject}` : operationLabel(approval.operation);
+    const detail = approval.subject ? `${operationLabel(approval.operation)} - ${approval.subject}` : operationLabel(approval.operation);
     const note = await askDecision(approve, detail);
     if (note === null || !isCurrent()) return;
     // Approving RUNS the operation, so it needs the approver's own sudo
@@ -414,7 +414,7 @@ export function reportParked(approval) {
       <div class="explain-box">${escapeHtml(T('approvals.parked_detail', { t: fmtIn(approval.expiresAt) }))}</div>
       <div class="stat-rows">
         <div class="sr"><span class="k">${escapeHtml(T('approvals.col_operation'))}</span><span class="v">${escapeHtml(operationLabel(approval.operation))}</span></div>
-        <div class="sr"><span class="k">${escapeHtml(T('approvals.col_subject'))}</span><span class="v">${escapeHtml(approval.subject || '—')}</span></div>
+        <div class="sr"><span class="k">${escapeHtml(T('approvals.col_subject'))}</span><span class="v">${escapeHtml(approval.subject || '-')}</span></div>
       </div>
     </div>
     <div slot="footer">

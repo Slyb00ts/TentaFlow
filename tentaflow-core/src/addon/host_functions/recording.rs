@@ -1,5 +1,5 @@
 // =============================================================================
-// File: recording.rs — Recording + frame_url host functions (M1.W8 F1a TentaVision)
+// File: recording.rs - Recording + frame_url host functions (M1.W8 F1a TentaVision)
 // =============================================================================
 //
 // 7 host functions that bridge addon-side WASM calls to the
@@ -13,7 +13,7 @@
 //   6. enforces output payload max before write_output_with_retry_semantics.
 //
 // F1a scope: PNG snapshots, MP4 segments from `file://` only. No automatic
-// retention — `recording_purge_v1` is manual. Signed URLs are multi-use
+// retention - `recording_purge_v1` is manual. Signed URLs are multi-use
 // HMAC-SHA256 with per-scope keys (frame: 60-600s, recording: 60-3600s).
 // HTTP handler that serves the bytes is Chunk D.
 
@@ -69,7 +69,7 @@ fn retention_class_valid(rc: &str) -> bool {
 
 // Strict format checkers: prefix + exactly one canonical UUIDv4 string. This
 // rules out path-traversal payloads ("snap_../../../etc/passwd") and any other
-// character outside `[0-9a-f-]` — letting downstream code interpolate the ref
+// character outside `[0-9a-f-]` - letting downstream code interpolate the ref
 // into URL paths and filesystem helpers without further escaping.
 fn validate_recording_ref(s: &str) -> Result<(), &'static str> {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -98,7 +98,7 @@ fn validate_frame_ref(s: &str) -> Result<(), &'static str> {
 }
 
 // =============================================================================
-// Helpers — audit + risk mapping + output estimation
+// Helpers - audit + risk mapping + output estimation
 // =============================================================================
 
 fn audit(
@@ -520,7 +520,7 @@ pub fn recording_stats_v1(
         );
         return AbiError::Permission.as_i32();
     }
-    // Empty payload is OK — `RecordingStatsInput` defaults to "no filter". A
+    // Empty payload is OK - `RecordingStatsInput` defaults to "no filter". A
     // negative `input_len` is always a protocol error and must surface as an
     // error rather than being silently re-interpreted as "no filter".
     if input_len < 0 {
@@ -608,7 +608,7 @@ pub fn recording_list_v1(
         );
         return AbiError::Permission.as_i32();
     }
-    // Empty payload is OK — `RecordingListInput` defaults to "all cameras". A
+    // Empty payload is OK - `RecordingListInput` defaults to "all cameras". A
     // negative length is always a protocol error, never "no filter".
     if input_len < 0 {
         audit(
@@ -729,7 +729,7 @@ pub fn frame_url_v1(
 }
 
 // =============================================================================
-// Pure-Rust cores — operate on decoded sdk-spec inputs and an explicit
+// Pure-Rust cores - operate on decoded sdk-spec inputs and an explicit
 // `AddonState`, returning a typed sdk-spec output or an ABI error code. The
 // permission gate lives in the host wrappers (and the test_api shim) before
 // decode; the cores assume permission was already granted.
@@ -969,8 +969,8 @@ fn save_segment_core(
         .unwrap_or_else(|| cam_row.retention_class.clone());
     let risk = risk_for_retention(&retention_class);
 
-    // Source URL is always the camera row's stored URL — never accepted from
-    // the addon — so an addon can't pivot recording into reading arbitrary
+    // Source URL is always the camera row's stored URL - never accepted from
+    // the addon - so an addon can't pivot recording into reading arbitrary
     // host files. F1a only supports `vendor='fake_file'`; reject anything else
     // before invoking the GStreamer pipeline.
     if cam_row.vendor != "fake_file" {
@@ -1126,7 +1126,7 @@ fn get_url_core(state: &AddonState, input: &RecordingGetUrlInput) -> CoreResult<
         "ok",
         None,
     );
-    // ref validated by `validate_recording_ref` — safe to interpolate into a
+    // ref validated by `validate_recording_ref` - safe to interpolate into a
     // URL path (only [a-f0-9-] plus the snap_/clip_ prefix).
     let url = format!(
         "/recordings/{}?{}",
@@ -1182,7 +1182,7 @@ fn get_stream_core(state: &AddonState, input: &RecordingRefInput) -> CoreResult<
         }
     };
     // Enforce the ServiceCall ceiling BEFORE reading the file, accounting for
-    // base64 expansion + CBOR envelope — addons calling get_stream on a
+    // base64 expansion + CBOR envelope - addons calling get_stream on a
     // multi-MB file shouldn't blow host RAM only to have the response rejected
     // after the read.
     match estimate_get_stream_output(row.file_size_bytes) {
@@ -1284,7 +1284,7 @@ fn purge_core(state: &AddonState, input: &RecordingRefInput) -> CoreResult<Purge
     };
     let file_path = std::path::PathBuf::from(&row.file_path);
     // Honest audit: if FS removal fails, do not soft-delete the DB row and do
-    // not claim success — the addon must be able to retry. `purge_recording`
+    // not claim success - the addon must be able to retry. `purge_recording`
     // already treats NotFound as Ok (idempotent), so a returned Err here means
     // a real I/O failure.
     if let Err(e) = run_async(purge_recording(&file_path)) {
@@ -1378,7 +1378,7 @@ fn list_core(state: &AddonState, input: &RecordingListInput) -> CoreResult<Recor
         input.limit.min(RECORDING_LIST_MAX)
     };
     // Date filters arrive as unix MILLISECONDS on the wire; `created_at` is unix
-    // SECONDS, so divide (floor `from`, ceil `to` conceptually — floor is fine as
+    // SECONDS, so divide (floor `from`, ceil `to` conceptually - floor is fine as
     // the wire value is a day boundary from the picker, seconds resolution).
     let created_from = input.date_from.map(|ms| ms / 1000);
     let created_to = input.date_to.map(|ms| ms / 1000);
@@ -1451,7 +1451,7 @@ fn frame_url_core(state: &AddonState, input: &FrameUrlInput) -> CoreResult<UrlOu
         }
     };
     // Ownership: the frame's `camera_id` must resolve to a camera owned by the
-    // calling addon. We swallow the DB row beyond ownership — the frame_url
+    // calling addon. We swallow the DB row beyond ownership - the frame_url
     // doesn't expose camera metadata.
     match get_camera_for_addon(
         &state.db,
@@ -1513,7 +1513,7 @@ fn frame_url_core(state: &AddonState, input: &FrameUrlInput) -> CoreResult<UrlOu
 }
 
 // =============================================================================
-// Test surface — sync entry points so integration tests can drive the host
+// Test surface - sync entry points so integration tests can drive the host
 // functions without standing up a wasmtime Store. Inputs are raw CBOR bytes
 // (the only allowed ABI format); outputs are raw CBOR bytes plus the ABI code.
 // =============================================================================

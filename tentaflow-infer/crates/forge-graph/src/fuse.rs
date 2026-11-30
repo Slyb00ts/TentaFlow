@@ -1,4 +1,4 @@
-// ===== File: fuse.rs — structural fusion of dense operations =====
+// ===== File: fuse.rs - structural fusion of dense operations =====
 use crate::{Act, Op};
 
 /// Rewrites adjacent dense operations into fused vocabulary operations.
@@ -145,7 +145,7 @@ mod tests {
     ///
     /// This is the FFN chain, and the fused form is a norm folded into the
     /// projection that reads it. Folding it into the gate would leave the up
-    /// projection reading a slot nobody wrote this step — stale activations
+    /// projection reading a slot nobody wrote this step - stale activations
     /// from the previous layer, which is fluent output for someone else's
     /// context rather than a failure. The consumer count is what refuses it,
     /// so it is the thing worth a test.

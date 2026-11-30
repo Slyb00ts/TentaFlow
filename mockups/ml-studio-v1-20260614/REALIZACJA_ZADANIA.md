@@ -1,4 +1,4 @@
-# ML Studio — realizacja: mapowanie mockup → zadanie (v2: moduł RDZENIA)
+# ML Studio - realizacja: mapowanie mockup → zadanie (v2: moduł RDZENIA)
 
 ML Studio to **natywny moduł rdzenia TentaFlow** (NIE addon WASM). Wzór: `src/scheduler/`, `src/compliance/`. Mockupy w tym katalogu = specyfikacja wizualna. Zasada: każdy commit produkcyjny (zero zaślepek). Każdy element weryfikowany przez codex (zgodność z mockupem + błędy).
 
@@ -8,10 +8,10 @@ ML Studio to **natywny moduł rdzenia TentaFlow** (NIE addon WASM). Wzór: `src/
 - **Protokół:** `MessageBody::MlStudioBody(MlStudioPayload)` w `tentaflow-protocol/src/message_body.rs` (wzór: `SchedulerPayload`). Binarny CBOR przez `/wt/api`+`/ws/api`. NIE REST.
 - **Handlery:** `tentaflow-core/src/dispatch/ml_studio.rs`, makra `#[handler(variant=...)] #[policy(UserSession)] #[observed]`.
 - **UI:** `tentaflow-core/www/js/modules/ml-studio.js` (wzór: `scheduler.js`), komponenty `tf-*`, klient protokołu binarnego. Rejestracja w nawigacji: `www/js/app.js` (registry/ADMIN_NAV) + router.
-- **SQLite — OSOBNY PLIK (wymóg użytkownika):** dedykowany `.runtime/data/ml_studio.db` z własnym poolem + własnym runnerem migracji (`src/ml_studio/db.rs`). To nowy precedens (platforma standardowo trzyma wszystko w `tentaflow.db`). Konsekwencja: `owner_user_id`/`org_id` to **referencje na poziomie aplikacji** (id z core), NIE SQL FK do `user_accounts`/`organizations` (te są w `tentaflow.db`). Tożsamość/RBAC z `HandlerContext` (sesja core).
+- **SQLite - OSOBNY PLIK (wymóg użytkownika):** dedykowany `.runtime/data/ml_studio.db` z własnym poolem + własnym runnerem migracji (`src/ml_studio/db.rs`). To nowy precedens (platforma standardowo trzyma wszystko w `tentaflow.db`). Konsekwencja: `owner_user_id`/`org_id` to **referencje na poziomie aplikacji** (id z core), NIE SQL FK do `user_accounts`/`organizations` (te są w `tentaflow.db`). Tożsamość/RBAC z `HandlerContext` (sesja core).
 - **Userzy z core:** zero tabeli `users` w `ml_studio.db`; aktor z `HandlerContext`, autoryzacja `#[policy(UserSession)]`.
 
-## Backend infra (moduły/serwisy core — bramkują slajdy UI)
+## Backend infra (moduły/serwisy core - bramkują slajdy UI)
 
 | ID | Zakres | Realizacja w core | Bramkuje |
 |---|---|---|---|
@@ -34,7 +34,7 @@ ML Studio to **natywny moduł rdzenia TentaFlow** (NIE addon WASM). Wzór: `src/
 
 | Slajd | Mockupy | Zależności | Opis |
 |---|---|---|---|
-| **S0** Fundament | (shell) | — | Moduł `src/ml_studio/` + osobny `ml_studio.db` (pool+migracje) + `MlStudioPayload` w protokole + `dispatch/ml_studio.rs` + `www/js/modules/ml-studio.js` + pozycja „ML Studio" w nawigacji. Migracje: projects, datasets, schemas, annotations, training_runs, models, metrics_history, lookup_dicts, service_models (owner_user_id/org_id jako TEXT, app-level). |
+| **S0** Fundament | (shell) | - | Moduł `src/ml_studio/` + osobny `ml_studio.db` (pool+migracje) + `MlStudioPayload` w protokole + `dispatch/ml_studio.rs` + `www/js/modules/ml-studio.js` + pozycja „ML Studio" w nawigacji. Migracje: projects, datasets, schemas, annotations, training_runs, models, metrics_history, lookup_dicts, service_models (owner_user_id/org_id jako TEXT, app-level). |
 | **S1** Projekty + router | p00, p01 | S0 | Handlery ProjectsList/Create/Detail; UI lista (karty/filtry/Nowy/KPI) + kreator nazwa→typ (router 6 typów). |
 | **S2** Tabular/Anomalie | t-dane..t04 | B1,B2,B5,C1,B3 | Profil danych, cel+auto-klasy, AutoML/anomalie (flow→B5), leaderboard, ewaluacja+deploy. |
 | **S3** Rozpoznawanie | a-dane,r01,r02,a-trening,a-ewaluacja,a-eksport | B1,B2,B3,B4,B5,C2,C3,C4 | Import zdjęć, schemat, anotacja+pre-label, trening vision, mAP/confusion, eksport. |
@@ -46,7 +46,7 @@ ML Studio to **natywny moduł rdzenia TentaFlow** (NIE addon WASM). Wzór: `src/
 
 ## Kolejność realizacji
 
-1. **S0** fundament (moduł+osobny db+protokół+UI shell+nawigacja) — działa: pusty moduł widoczny w dashboardzie.
+1. **S0** fundament (moduł+osobny db+protokół+UI shell+nawigacja) - działa: pusty moduł widoczny w dashboardzie.
 2. **S1** Projekty+router (tylko `ml_studio.db`, end-to-end).
 3. **C1–C4** komponenty tf-* (gdy pierwszy plaster ich wymaga).
 4. **B5+B1+B2** bundle + konektory + metrics.

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/elevation.rs — the privilege channel of one node (plan-02
+// File: tentanas/elevation.rs - the privilege channel of one node (plan-02
 //       §3.1). Two modes, chosen per node in the "Uprawnienia systemowe"
 //       wizard and stored in tentanas.db:
 //
@@ -30,7 +30,7 @@ use crate::profiling::elevation_runner::ElevationRunner;
 pub const SETTING_MODE: &str = "elevation_mode";
 pub const SETTING_TTL: &str = "elevation_ttl_secs";
 /// When mode A was provisioned and who ran it. Written by the provisioning
-/// job, cleared by the removal job — the Environment tab's "provisioned on
+/// job, cleared by the removal job - the Environment tab's "provisioned on
 /// … by …" line comes from here and from nowhere else.
 pub const SETTING_PROVISIONED_AT: &str = "elevation_provisioned_at";
 pub const SETTING_PROVISIONED_BY: &str = "elevation_provisioned_by";
@@ -94,7 +94,7 @@ struct Armed {
 }
 
 /// One slot per process: the app is a singleton and a node has one sudo
-/// identity, so a second admin arming replaces the first — same as typing a
+/// identity, so a second admin arming replaces the first - same as typing a
 /// password over someone else's shoulder in a shared shell.
 fn armed_slot() -> &'static Mutex<Option<Armed>> {
     static SLOT: Mutex<Option<Armed>> = Mutex::new(None);
@@ -244,7 +244,7 @@ async fn passwordless_helper_state(
     }
 }
 
-/// The user the core runs as — the one the sudoers line grants to.
+/// The user the core runs as - the one the sudoers line grants to.
 pub async fn core_user() -> String {
     if let Ok(user) = std::env::var("USER").or_else(|_| std::env::var("LOGNAME")) {
         if !user.is_empty() {

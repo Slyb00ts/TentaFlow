@@ -1,5 +1,5 @@
 // =============================================================================
-// File: inference/onnxruntime.rs — the ONNX Runtime already mapped into the process
+// File: inference/onnxruntime.rs - the ONNX Runtime already mapped into the process
 // =============================================================================
 //
 // On Linux sherpa-onnx links the shared ONNX Runtime (DT_NEEDED), so it is in

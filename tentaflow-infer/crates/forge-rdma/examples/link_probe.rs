@@ -1,4 +1,4 @@
-// ===== File: link_probe.rs — ile naprawde daje lacze miedzy Sparkami =====
+// ===== File: link_probe.rs - ile naprawde daje lacze miedzy Sparkami =====
 //
 // Podzial modelu na dwa wezly ma sens tylko wtedy, gdy koszt przeslania
 // aktywacji jest maly wobec czasu warstwy. `topology::tensor_parallel_viable`
@@ -6,9 +6,9 @@
 // a nie nazwy transportu.
 //
 // Mierzy dwie rzeczy, bo obie wchodza do tej decyzji:
-//   opoznienie  — polowa czasu tam i z powrotem dla malego zapisu; tyle kosztuje
+//   opoznienie  - polowa czasu tam i z powrotem dla malego zapisu; tyle kosztuje
 //                 kazda granica warstwy przy podziale tensorowym,
-//   przepustowosc — strumien duzych zapisow; tyle daje przeslanie aktywacji.
+//   przepustowosc - strumien duzych zapisow; tyle daje przeslanie aktywacji.
 //
 // Uruchomienie (najpierw strona nasluchujaca):
 //   spark-002$ link_probe --listen --bind 0.0.0.0:18515 --dev roceP2p1s0f0
@@ -46,14 +46,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Zwykle strony hosta: `ibv_reg_mr` je przyjmuje. Pule urzadzenia
-    // (`cuMemAlloc`) sa odrzucane — patrz naglowek `lib.rs`.
+    // (`cuMemAlloc`) sa odrzucane - patrz naglowek `lib.rs`.
     let mut buf = vec![0u8; BUF];
     let link = unsafe { Link::bind(&dev, port, buf.as_mut_ptr(), BUF, &addr, listen)? };
     println!("polaczone przez {dev} port {port}");
 
     // KAZDY kierunek ma wlasna skrzynke. Przy wspolnym offsecie obie strony
     // pisza pod ten sam adres i kasuja sobie licznik, a strona mierzaca czeka
-    // na komorke, ktora sama przed chwila ustawila — petla konczy sie od razu
+    // na komorke, ktora sama przed chwila ustawila - petla konczy sie od razu
     // i "opoznienie" wychodzi zerowe.
     const TO_B: u64 = 0;
     const TO_A: u64 = 4096;
@@ -64,7 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (inbox, outbox) = if listen { (TO_B, TO_A) } else { (TO_A, TO_B) };
 
     let base = buf.as_mut_ptr();
-    // Do skrzynki odbiorczej pisze sasiad przez DMA, wiec czytamy ja ulotnie —
+    // Do skrzynki odbiorczej pisze sasiad przez DMA, wiec czytamy ja ulotnie -
     // inaczej kompilator ma prawo podniesc odczyt ponad petle.
     let inbox_ptr = unsafe { base.add(inbox as usize) as *const u64 };
     let outbox_ptr = unsafe { base.add(outbox as usize) as *mut u64 };

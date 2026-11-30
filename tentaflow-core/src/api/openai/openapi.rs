@@ -8,11 +8,11 @@
 
 use serde_json::{json, Value};
 
-/// Wersja API raportowana w `info.version` — bierzemy z Cargo, zeby nie
+/// Wersja API raportowana w `info.version` - bierzemy z Cargo, zeby nie
 /// rozjezdzala sie z wydaniem binarki.
 const API_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Zbundlowany standalone Scalar — wstrzykniety w binarke, zeby /docs dzialalo
+/// Zbundlowany standalone Scalar - wstrzykniety w binarke, zeby /docs dzialalo
 /// offline bez zewnetrznego CDN (pelna samowystarczalnosc).
 const SCALAR_JS: &str = include_str!("../../../www/js/vendor/scalar.standalone.js");
 
@@ -46,7 +46,7 @@ pub fn docs_html() -> String {
 /// Buduje pelna specyfikacje OpenAPI 3.1 dla zewnetrznego REST API TentaFlow.
 ///
 /// Spec jest publiczna (serwowana bez auth), ale udokumentowane endpointy /v1/*
-/// nadal wymagaja `Authorization: Bearer <key>` — globalny `bearerAuth` jest
+/// nadal wymagaja `Authorization: Bearer <key>` - globalny `bearerAuth` jest
 /// nadpisywany pustym `security` tylko na publicznych/HMAC trasach.
 pub fn build_spec() -> Value {
     json!({
@@ -54,27 +54,27 @@ pub fn build_spec() -> Value {
         "info": {
             "title": "TentaFlow REST API",
             "version": API_VERSION,
-            "description": "Zewnetrzne, OpenAI-kompatybilne REST API TentaFlow dla aplikacji \
-                korzystajacych z modeli hostowanych na wezle. Uwierzytelnianie kluczem API \
+            "description": "Zewnętrzne, OpenAI-kompatybilne REST API TentaFlow dla aplikacji \
+                korzystających z modeli hostowanych na węźle. Uwierzytelnianie kluczem API \
                 (`Authorization: Bearer <key>`). Endpointy Service-to-Core oraz pobierania \
-                plikow uzywaja HMAC / podpisanych URL-i, nie klucza API. To NIE jest interfejs \
-                dashboardu — dashboard komunikuje sie binarnym protokolem (WebTransport/WebSocket)."
+                plików używają HMAC / podpisanych URL-i, nie klucza API. To NIE jest interfejs \
+                dashboardu - dashboard komunikuje się binarnym protokołem (WebTransport/WebSocket)."
         },
         "servers": [
-            { "url": "/", "description": "Ten wezel (relatywny URL — Try-it-out trafia w ten sam host)" }
+            { "url": "/", "description": "Ten węzeł (relatywny URL - Try-it-out trafia w ten sam host)" }
         ],
         "security": [ { "bearerAuth": [] } ],
         "tags": [
-            { "name": "Models", "description": "Lista modeli dostepnych dla klucza API." },
+            { "name": "Models", "description": "Lista modeli dostępnych dla klucza API." },
             { "name": "Chat", "description": "Chat completions (tekst i vision), blocking lub SSE streaming." },
-            { "name": "Anthropic (Messages API)", "description": "Zgodne z Anthropic Messages API (`POST /v1/messages` + `count_tokens`). Auth `x-api-key` + `anthropic-version`. Warstwa tlumaczaca ponad ta sama sciezka chatu — te same modele/ACL." },
-            { "name": "Embeddings", "description": "Generowanie wektorow embeddingow." },
-            { "name": "Reranking", "description": "Rerank dokumentow wzgledem zapytania (kontrakty Cohere/Jina oraz NVIDIA NeMo)." },
+            { "name": "Anthropic (Messages API)", "description": "Zgodne z Anthropic Messages API (`POST /v1/messages` + `count_tokens`). Auth `x-api-key` + `anthropic-version`. Warstwa tłumacząca ponad tą samą ścieżką chatu - te same modele/ACL." },
+            { "name": "Embeddings", "description": "Generowanie wektorów embeddingów." },
+            { "name": "Reranking", "description": "Rerank dokumentów względem zapytania (kontrakty Cohere/Jina oraz NVIDIA NeMo)." },
             { "name": "Vision", "description": "Wizyjny inference NVIDIA NIM (OCR, detekcja, poza, emocje)." },
-            { "name": "Images", "description": "Generowanie obrazow z promptu tekstowego." },
+            { "name": "Images", "description": "Generowanie obrazów z promptu tekstowego." },
             { "name": "Audio", "description": "Transkrypcja (STT) oraz synteza mowy (TTS), w tym streaming." },
-            { "name": "Health", "description": "Liveness/readiness — publiczne, bez auth." },
-            { "name": "Service-to-Core / signed downloads", "description": "Endpointy HMAC / podpisanych URL-i (nie uzywaja klucza API). Frame pickup w produkcji wymaga mTLS." }
+            { "name": "Health", "description": "Liveness/readiness - publiczne, bez auth." },
+            { "name": "Service-to-Core / signed downloads", "description": "Endpointy HMAC / podpisanych URL-i (nie używają klucza API). Frame pickup w produkcji wymaga mTLS." }
         ],
         "paths": build_paths(),
         "components": build_components()
@@ -113,11 +113,11 @@ fn build_paths() -> Value {
             "post": {
                 "tags": ["Chat"],
                 "summary": "Chat completions (tekst i vision)",
-                "description": "OpenAI-kompatybilny chat. `messages[].content` moze byc stringiem \
-                    albo tablica czesci: `{type:\"text\",text}` oraz `{type:\"image_url\",image_url:{url}}` \
-                    (vision — `url` to data-URI base64 lub publiczny URL). Gdy `stream:true`, odpowiedz \
+                "description": "OpenAI-kompatybilny chat. `messages[].content` może być stringiem \
+                    albo tablicą części: `{type:\"text\",text}` oraz `{type:\"image_url\",image_url:{url}}` \
+                    (vision - `url` to data-URI base64 lub publiczny URL). Gdy `stream:true`, odpowiedź \
                     jest strumieniem Server-Sent Events (`text/event-stream`) z chunkami \
-                    `chat.completion.chunk` zakonczonymi `data: [DONE]`.",
+                    `chat.completion.chunk` zakończonymi `data: [DONE]`.",
                 "operationId": "createChatCompletion",
                 "requestBody": {
                     "required": true,
@@ -137,7 +137,7 @@ fn build_paths() -> Value {
                                 }
                             },
                             "vision": {
-                                "summary": "Vision — obraz jako data-URI",
+                                "summary": "Vision - obraz jako data-URI",
                                 "value": {
                                     "model": "qwen3-vl",
                                     "messages": [
@@ -153,7 +153,7 @@ fn build_paths() -> Value {
                 },
                 "responses": {
                     "200": {
-                        "description": "Chat completion (JSON) lub strumien SSE gdy `stream:true`",
+                        "description": "Chat completion (JSON) lub strumień SSE gdy `stream:true`",
                         "content": {
                             "application/json": {
                                 "schema": { "$ref": "#/components/schemas/ChatCompletionResponse" },
@@ -164,7 +164,7 @@ fn build_paths() -> Value {
                                     "model": "qwen3-27b",
                                     "choices": [ {
                                         "index": 0,
-                                        "message": { "role": "assistant", "content": "Czesc!" },
+                                        "message": { "role": "assistant", "content": "Cześć!" },
                                         "finish_reason": "stop"
                                     } ],
                                     "usage": { "prompt_tokens": 21, "completion_tokens": 3, "total_tokens": 24 }
@@ -172,7 +172,7 @@ fn build_paths() -> Value {
                             },
                             "text/event-stream": {
                                 "schema": { "type": "string" },
-                                "example": "data: {\"id\":\"chatcmpl-abc\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Czesc\"}}]}\n\ndata: [DONE]\n\n"
+                                "example": "data: {\"id\":\"chatcmpl-abc\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Cześć\"}}]}\n\ndata: [DONE]\n\n"
                             }
                         }
                     },
@@ -183,8 +183,8 @@ fn build_paths() -> Value {
         "/v1/embeddings": {
             "post": {
                 "tags": ["Embeddings"],
-                "summary": "Generowanie embeddingow",
-                "description": "Zwraca wektory embeddingow dla pojedynczego stringa lub tablicy stringow. \
+                "summary": "Generowanie embeddingów",
+                "description": "Zwraca wektory embeddingów dla pojedynczego stringa lub tablicy stringów. \
                     Format zgodny z OpenAI `POST /v1/embeddings`.",
                 "operationId": "createEmbeddings",
                 "requestBody": {
@@ -196,7 +196,7 @@ fn build_paths() -> Value {
                 },
                 "responses": {
                     "200": {
-                        "description": "Lista embeddingow",
+                        "description": "Lista embeddingów",
                         "content": { "application/json": {
                             "schema": { "$ref": "#/components/schemas/EmbeddingsResponse" },
                             "example": {
@@ -217,10 +217,10 @@ fn build_paths() -> Value {
         "/v1/rerank": {
             "post": {
                 "tags": ["Reranking"],
-                "summary": "Rerank dokumentow (Cohere/Jina)",
-                "description": "Ocenia trafnosc kazdego dokumentu wzgledem zapytania i zwraca \
+                "summary": "Rerank dokumentów (Cohere/Jina)",
+                "description": "Ocenia trafność każdego dokumentu względem zapytania i zwraca \
                     posortowane wyniki. Kontrakt zgodny z Cohere/Jina `POST /v1/rerank`. \
-                    `top_n` ogranicza liczbe zwracanych wynikow, `return_documents` docza tresc dokumentu.",
+                    `top_n` ogranicza liczbę zwracanych wyników, `return_documents` dołącza treść dokumentu.",
                 "operationId": "rerank",
                 "requestBody": {
                     "required": true,
@@ -229,7 +229,7 @@ fn build_paths() -> Value {
                         "example": {
                             "model": "nemotron-rerank",
                             "query": "Jaka jest stolica Polski?",
-                            "documents": ["Warszawa to stolica Polski.", "Krakow to dawna stolica.", "Wisla to rzeka."],
+                            "documents": ["Warszawa to stolica Polski.", "Kraków to dawna stolica.", "Wisła to rzeka."],
                             "top_n": 2,
                             "return_documents": true
                         }
@@ -244,7 +244,7 @@ fn build_paths() -> Value {
                                 "model": "nemotron-rerank",
                                 "results": [
                                     { "index": 0, "relevance_score": 0.991, "document": "Warszawa to stolica Polski." },
-                                    { "index": 1, "relevance_score": 0.412, "document": "Krakow to dawna stolica." }
+                                    { "index": 1, "relevance_score": 0.412, "document": "Kraków to dawna stolica." }
                                 ]
                             }
                         } }
@@ -258,8 +258,8 @@ fn build_paths() -> Value {
                 "tags": ["Reranking"],
                 "summary": "Ranking pasaży (NVIDIA NeMo Retriever)",
                 "description": "Kontrakt NVIDIA NeMo Retriever: `query` (string lub `{text}`) + `passages` \
-                    (`[{text}]`). Zwraca surowe `logit` per pasaż. Core tlumaczy ten kontrakt na \
-                    wewnetrzny `/v1/rerank` serwisow vLLM. `truncate` steruje obcinaniem dlugich wejsc.",
+                    (`[{text}]`). Zwraca surowe `logit` per pasaż. Core tłumaczy ten kontrakt na \
+                    wewnętrzny `/v1/rerank` serwisów vLLM. `truncate` steruje obcinaniem długich wejść.",
                 "operationId": "ranking",
                 "requestBody": {
                     "required": true,
@@ -289,9 +289,9 @@ fn build_paths() -> Value {
             "post": {
                 "tags": ["Vision"],
                 "summary": "Wizyjny inference (NVIDIA NIM)",
-                "description": "Reverse-proxy do serwisow wizyjnych (OCR, detekcja obiektow, estymacja pozy, \
+                "description": "Reverse-proxy do serwisów wizyjnych (OCR, detekcja obiektów, estymacja pozy, \
                     rozpoznawanie emocji). Request: `{model,input:[{type:\"image_url\",url:\"data:image/...;base64,...\"}]}`. \
-                    Ksztalt odpowiedzi ZALEZY od typu modelu (oneOf ponizej). Wspolrzedne sa znormalizowane do 0..1.",
+                    Kształt odpowiedzi ZALEŻY od typu modelu (oneOf poniżej). Współrzędne są znormalizowane do 0..1.",
                 "operationId": "visionInfer",
                 "requestBody": {
                     "required": true,
@@ -305,12 +305,12 @@ fn build_paths() -> Value {
                 },
                 "responses": {
                     "200": {
-                        "description": "Wynik wizyjny — ksztalt zalezy od typu modelu",
+                        "description": "Wynik wizyjny - kształt zależy od typu modelu",
                         "content": { "application/json": {
                             "schema": { "$ref": "#/components/schemas/InferResponse" },
                             "examples": {
                                 "ocr": {
-                                    "summary": "OCR — wykryty tekst z bounding-boxami",
+                                    "summary": "OCR - wykryty tekst z bounding-boxami",
                                     "value": {
                                         "data": [ { "index": 0, "text_detections": [
                                             { "text_prediction": { "text": "Faktura", "confidence": 0.987 },
@@ -320,7 +320,7 @@ fn build_paths() -> Value {
                                     }
                                 },
                                 "detection": {
-                                    "summary": "Detekcja obiektow",
+                                    "summary": "Detekcja obiektów",
                                     "value": { "data": [ { "index": 0, "bounding_boxes": {
                                         "person": [ { "x_min": 0.12, "y_min": 0.20, "x_max": 0.48, "y_max": 0.91, "confidence": 0.95 } ]
                                     } } ] }
@@ -350,9 +350,9 @@ fn build_paths() -> Value {
         "/v1/images/generations": {
             "post": {
                 "tags": ["Images"],
-                "summary": "Generowanie obrazow",
+                "summary": "Generowanie obrazów",
                 "description": "Generuje obraz(y) z promptu tekstowego. `size` w formacie `WxH` (np. `1024x1024`). \
-                    Odpowiedz zawiera obrazy zakodowane base64 (`b64_json`).",
+                    Odpowiedź zawiera obrazy zakodowane base64 (`b64_json`).",
                 "operationId": "createImage",
                 "requestBody": {
                     "required": true,
@@ -391,7 +391,7 @@ fn build_paths() -> Value {
                         "description": "Rozpoznany tekst",
                         "content": { "application/json": {
                             "schema": { "$ref": "#/components/schemas/TranscriptionResponse" },
-                            "example": { "text": "Dzien dobry, jak moge pomoc?" }
+                            "example": { "text": "Dzień dobry, jak mogę pomóc?" }
                         } }
                     },
                     "401": { "$ref": "#/components/responses/Unauthorized" }
@@ -402,14 +402,14 @@ fn build_paths() -> Value {
             "post": {
                 "tags": ["Audio"],
                 "summary": "Synteza mowy (TTS)",
-                "description": "Generuje mowe z tekstu. Odpowiedz to binarne audio (np. `audio/mpeg`, `audio/wav`) \
+                "description": "Generuje mowę z tekstu. Odpowiedź to binarne audio (np. `audio/mpeg`, `audio/wav`) \
                     zgodnie z `response_format`.",
                 "operationId": "createSpeech",
                 "requestBody": {
                     "required": true,
                     "content": { "application/json": {
                         "schema": { "$ref": "#/components/schemas/SpeechRequest" },
-                        "example": { "model": "kokoro", "input": "Dzien dobry!", "voice": "af_heart", "response_format": "mp3" }
+                        "example": { "model": "kokoro", "input": "Dzień dobry!", "voice": "af_heart", "response_format": "mp3" }
                     } }
                 },
                 "responses": {
@@ -425,19 +425,19 @@ fn build_paths() -> Value {
             "post": {
                 "tags": ["Audio"],
                 "summary": "Streaming TTS (rozszerzenie TentaFlow)",
-                "description": "Rozszerzenie TentaFlow (NIE OpenAI). Zwraca audio jako chunked transfer — \
-                    kolejne fragmenty audio w miare syntezy. Body jak `/v1/audio/speech`.",
+                "description": "Rozszerzenie TentaFlow (NIE OpenAI). Zwraca audio jako chunked transfer - \
+                    kolejne fragmenty audio w miarę syntezy. Body jak `/v1/audio/speech`.",
                 "operationId": "createSpeechStream",
                 "requestBody": {
                     "required": true,
                     "content": { "application/json": {
                         "schema": { "$ref": "#/components/schemas/SpeechRequest" },
-                        "example": { "model": "kokoro", "input": "Dlugi tekst do streamowania...", "voice": "af_heart" }
+                        "example": { "model": "kokoro", "input": "Długi tekst do streamowania...", "voice": "af_heart" }
                     } }
                 },
                 "responses": {
                     "200": {
-                        "description": "Strumien audio (chunked)",
+                        "description": "Strumień audio (chunked)",
                         "content": { "audio/*": { "schema": { "type": "string", "format": "binary" } } }
                     },
                     "401": { "$ref": "#/components/responses/Unauthorized" }
@@ -449,7 +449,7 @@ fn build_paths() -> Value {
                 "tags": ["Audio"],
                 "summary": "Flow streaming TTS (rozszerzenie TentaFlow)",
                 "description": "Rozszerzenie TentaFlow (NIE OpenAI). Request leci przez flow engine w trybie \
-                    streaming — audio chunki per zdanie (flow z `tts_stream_bridge`) lub jednym chunkiem \
+                    streaming - audio chunki per zdanie (flow z `tts_stream_bridge`) lub jednym chunkiem \
                     (flow blocking). Body jak `/v1/audio/speech`.",
                 "operationId": "createSpeechFlowStream",
                 "requestBody": {
@@ -461,7 +461,7 @@ fn build_paths() -> Value {
                 },
                 "responses": {
                     "200": {
-                        "description": "Strumien audio (chunked, per zdanie)",
+                        "description": "Strumień audio (chunked, per zdanie)",
                         "content": { "audio/*": { "schema": { "type": "string", "format": "binary" } } }
                     },
                     "401": { "$ref": "#/components/responses/Unauthorized" }
@@ -472,11 +472,11 @@ fn build_paths() -> Value {
             "get": {
                 "tags": ["Health"],
                 "summary": "Liveness",
-                "description": "Sprawdzenie zywotnosci serwera. Publiczne — bez auth.",
+                "description": "Sprawdzenie żywotności serwera. Publiczne - bez auth.",
                 "operationId": "health",
                 "security": [],
                 "responses": {
-                    "200": { "description": "Serwer zyje", "content": { "application/json": {
+                    "200": { "description": "Serwer żyje", "content": { "application/json": {
                         "schema": { "$ref": "#/components/schemas/HealthStatus" },
                         "example": { "status": "ok" }
                     } } }
@@ -487,11 +487,11 @@ fn build_paths() -> Value {
             "get": {
                 "tags": ["Health"],
                 "summary": "Liveness (alias /v1)",
-                "description": "Alias `/health` pod prefiksem `/v1`. Publiczne — bez auth.",
+                "description": "Alias `/health` pod prefiksem `/v1`. Publiczne - bez auth.",
                 "operationId": "healthV1",
                 "security": [],
                 "responses": {
-                    "200": { "description": "Serwer zyje", "content": { "application/json": {
+                    "200": { "description": "Serwer żyje", "content": { "application/json": {
                         "schema": { "$ref": "#/components/schemas/HealthStatus" },
                         "example": { "status": "ok" }
                     } } }
@@ -503,14 +503,14 @@ fn build_paths() -> Value {
                 "tags": ["Health"],
                 "summary": "Readiness",
                 "description": "Zwraca 200 gdy co najmniej jeden backend jest zdrowy, w przeciwnym razie 503. \
-                    Publiczne — bez auth.",
+                    Publiczne - bez auth.",
                 "operationId": "ready",
                 "security": [],
                 "responses": {
                     "200": { "description": "Gotowy", "content": { "application/json": {
                         "schema": { "$ref": "#/components/schemas/HealthStatus" }
                     } } },
-                    "503": { "description": "Brak zdrowych backendow" }
+                    "503": { "description": "Brak zdrowych backendów" }
                 }
             }
         },
@@ -518,12 +518,12 @@ fn build_paths() -> Value {
             "get": {
                 "tags": ["Health"],
                 "summary": "Readiness (alias /v1)",
-                "description": "Alias `/ready` pod prefiksem `/v1`. Publiczne — bez auth.",
+                "description": "Alias `/ready` pod prefiksem `/v1`. Publiczne - bez auth.",
                 "operationId": "readyV1",
                 "security": [],
                 "responses": {
                     "200": { "description": "Gotowy" },
-                    "503": { "description": "Brak zdrowych backendow" }
+                    "503": { "description": "Brak zdrowych backendów" }
                 }
             }
         },
@@ -531,8 +531,8 @@ fn build_paths() -> Value {
             "post": {
                 "tags": ["Service-to-Core / signed downloads"],
                 "summary": "Frame pickup (Service-to-Core, HMAC)",
-                "description": "Sciezka Service-to-Core dla inference (yolo/whisper). Uwierzytelnianie NIE kluczem \
-                    API, lecz jednorazowym tokenem HMAC w naglowku `X-Pickup-Token` (TTL 30 s). W produkcji \
+                "description": "Ścieżka Service-to-Core dla inference (yolo/whisper). Uwierzytelnianie NIE kluczem \
+                    API, lecz jednorazowym tokenem HMAC w nagłówku `X-Pickup-Token` (TTL 30 s). W produkcji \
                     WYMAGANE jest pinowanie certyfikatu klienta mTLS. Body forwardowane verbatim do serwisu.",
                 "operationId": "framePickup",
                 "security": [ { "pickupToken": [] } ],
@@ -543,7 +543,7 @@ fn build_paths() -> Value {
                 ],
                 "responses": {
                     "200": { "description": "Bajty klatki / wynik inference" },
-                    "401": { "description": "Niepoprawny lub wygasly token / brak mTLS" }
+                    "401": { "description": "Niepoprawny lub wygasły token / brak mTLS" }
                 }
             }
         },
@@ -552,9 +552,9 @@ fn build_paths() -> Value {
                 "tags": ["Service-to-Core / signed downloads"],
                 "summary": "Pobranie klatki (podpisany URL)",
                 "description": "Pobranie pojedynczej klatki przez podpisany URL. Uwierzytelnianie tokenem HMAC \
-                    w query (`?token=...`), ograniczonym czasowo (TTL). NIE uzywa klucza API. \
-                    Uwaga: nie wlaczaj `RUST_LOG=hyper=debug` w produkcji bez scrubbera — token z URL-a \
-                    moze wyciec do logow.",
+                    w query (`?token=...`), ograniczonym czasowo (TTL). NIE używa klucza API. \
+                    Uwaga: nie włączaj `RUST_LOG=hyper=debug` w produkcji bez scrubbera - token z URL-a \
+                    może wyciec do logów.",
                 "operationId": "getFrame",
                 "security": [],
                 "parameters": [
@@ -566,7 +566,7 @@ fn build_paths() -> Value {
                 "responses": {
                     "200": { "description": "Bajty klatki (obraz)",
                         "content": { "image/*": { "schema": { "type": "string", "format": "binary" } } } },
-                    "403": { "description": "Niepoprawny lub wygasly token" }
+                    "403": { "description": "Niepoprawny lub wygasły token" }
                 }
             }
         },
@@ -575,7 +575,7 @@ fn build_paths() -> Value {
                 "tags": ["Service-to-Core / signed downloads"],
                 "summary": "Pobranie nagrania (podpisany URL)",
                 "description": "Pobranie nagrania przez podpisany URL. Uwierzytelnianie tokenem HMAC w query \
-                    (`?token=...`), ograniczonym czasowo (TTL). NIE uzywa klucza API.",
+                    (`?token=...`), ograniczonym czasowo (TTL). NIE używa klucza API.",
                 "operationId": "getRecording",
                 "security": [],
                 "parameters": [
@@ -587,12 +587,12 @@ fn build_paths() -> Value {
                 "responses": {
                     "200": { "description": "Bajty nagrania",
                         "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
-                    "403": { "description": "Niepoprawny lub wygasly token" }
+                    "403": { "description": "Niepoprawny lub wygasły token" }
                 }
             }
         }
     });
-    // Anthropic Messages API — osobne wywolanie `json!`, zeby nie przekroczyc
+    // Anthropic Messages API - osobne wywolanie `json!`, zeby nie przekroczyc
     // recursion_limit makra w jednym wyrazeniu (jak `build_infer_response_schema`).
     if let Value::Object(map) = &mut paths {
         if let Value::Object(anthropic) = build_anthropic_paths() {
@@ -609,18 +609,18 @@ fn build_anthropic_paths() -> Value {
             "post": {
                 "tags": ["Anthropic (Messages API)"],
                 "summary": "Anthropic Messages (tekst, vision, tool calling)",
-                "description": "Zgodne z Anthropic Messages API. Auth naglowkiem `x-api-key` \
-                    (+ `anthropic-version`). `messages[].content` to string albo lista blokow: \
+                "description": "Zgodne z Anthropic Messages API. Auth nagłówkiem `x-api-key` \
+                    (+ `anthropic-version`). `messages[].content` to string albo lista bloków: \
                     `{type:\"text\",text}`, `{type:\"image\",source:{type:\"base64\",media_type,data}}`, \
                     `{type:\"tool_use\",id,name,input}` oraz `{type:\"tool_result\",tool_use_id,content}`. \
-                    `system` jest top-level (string albo lista blokow text). `max_tokens` jest wymagane. \
-                    `tools[].input_schema` mapuje sie na OpenAI `function.parameters`, a `tool_choice` \
-                    `auto`/`any`/`none`/`tool` na `auto`/`required`/`none`/nazwana funkcje. \
-                    Gdy model wywola narzedzie, odpowiedz zawiera bloki `tool_use` i \
-                    `stop_reason: \"tool_use\"`. Gdy `stream:true`, odpowiedz to strumien SSE: \
+                    `system` jest top-level (string albo lista bloków text). `max_tokens` jest wymagane. \
+                    `tools[].input_schema` mapuje się na OpenAI `function.parameters`, a `tool_choice` \
+                    `auto`/`any`/`none`/`tool` na `auto`/`required`/`none`/nazwaną funkcję. \
+                    Gdy model wywoła narzędzie, odpowiedź zawiera bloki `tool_use` i \
+                    `stop_reason: \"tool_use\"`. Gdy `stream:true`, odpowiedź to strumień SSE: \
                     `message_start` -> (`content_block_start` -> `content_block_delta`* -> \
                     `content_block_stop`)* -> `message_delta` -> `message_stop`; bloki tekstowe \
-                    niosa `text_delta`, bloki `tool_use` — `input_json_delta`.",
+                    niosą `text_delta`, bloki `tool_use` - `input_json_delta`.",
                 "operationId": "createAnthropicMessage",
                 "security": [ { "apiKeyAuth": [] } ],
                 "parameters": [
@@ -644,7 +644,7 @@ fn build_anthropic_paths() -> Value {
                 },
                 "responses": {
                     "200": {
-                        "description": "Anthropic message (JSON) lub strumien SSE gdy `stream:true`",
+                        "description": "Anthropic message (JSON) lub strumień SSE gdy `stream:true`",
                         "content": {
                             "application/json": {
                                 "schema": { "$ref": "#/components/schemas/AnthropicMessagesResponse" },
@@ -652,7 +652,7 @@ fn build_anthropic_paths() -> Value {
                                     "id": "msg_0123456789abcdef",
                                     "type": "message",
                                     "role": "assistant",
-                                    "content": [ { "type": "text", "text": "Czesc!" } ],
+                                    "content": [ { "type": "text", "text": "Cześć!" } ],
                                     "model": "qwen3-27b",
                                     "stop_reason": "end_turn",
                                     "stop_sequence": null,
@@ -661,7 +661,7 @@ fn build_anthropic_paths() -> Value {
                             },
                             "text/event-stream": {
                                 "schema": { "type": "string" },
-                                "example": "event: message_start\ndata: {\"type\":\"message_start\",...}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Czesc\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                                "example": "event: message_start\ndata: {\"type\":\"message_start\",...}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Cześć\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
                             }
                         }
                     },
@@ -673,9 +673,9 @@ fn build_anthropic_paths() -> Value {
             "post": {
                 "tags": ["Anthropic (Messages API)"],
                 "summary": "Anthropic count_tokens",
-                "description": "Zwraca estymacje liczby tokenow wejsciowych dla podanych \
+                "description": "Zwraca estymację liczby tokenów wejściowych dla podanych \
                     `messages` (+ opcjonalnego `system` i `tools`). Bloki text, `tool_use` i \
-                    `tool_result` sa liczone, bloki image pomijane.",
+                    `tool_result` są liczone, bloki image pomijane.",
                 "operationId": "countAnthropicTokens",
                 "security": [ { "apiKeyAuth": [] } ],
                 "requestBody": {
@@ -690,7 +690,7 @@ fn build_anthropic_paths() -> Value {
                 },
                 "responses": {
                     "200": {
-                        "description": "Estymowana liczba tokenow wejsciowych",
+                        "description": "Estymowana liczba tokenów wejściowych",
                         "content": { "application/json": {
                             "schema": { "$ref": "#/components/schemas/AnthropicCountTokensResponse" },
                             "example": { "input_tokens": 8 }
@@ -710,8 +710,8 @@ fn build_components() -> Value {
             "bearerAuth": {
                 "type": "http",
                 "scheme": "bearer",
-                "description": "Klucz API w naglowku `Authorization: Bearer <key>` (alternatywnie `x-api-key`). \
-                    Wymagany dla wszystkich endpointow `/v1/*`."
+                "description": "Klucz API w nagłówku `Authorization: Bearer <key>` (alternatywnie `x-api-key`). \
+                    Wymagany dla wszystkich endpointów `/v1/*`."
             },
             "pickupToken": {
                 "type": "apiKey",
@@ -723,9 +723,9 @@ fn build_components() -> Value {
                 "type": "apiKey",
                 "in": "header",
                 "name": "x-api-key",
-                "description": "Klucz API w naglowku `x-api-key` (kontrakt Anthropic SDK). \
+                "description": "Klucz API w nagłówku `x-api-key` (kontrakt Anthropic SDK). \
                     Wymagany dla `/v1/messages` oraz `/v1/messages/count_tokens` \
-                    (obok naglowka `anthropic-version`)."
+                    (obok nagłówka `anthropic-version`)."
             }
         },
         "responses": {
@@ -794,7 +794,7 @@ fn build_schemas() -> Value {
                 "properties": {
                     "role": { "type": "string", "enum": ["system", "user", "assistant"] },
                     "content": {
-                        "description": "String albo tablica czesci (vision).",
+                        "description": "String albo tablica części (vision).",
                         "oneOf": [
                             { "type": "string" },
                             { "type": "array", "items": { "$ref": "#/components/schemas/ChatMessageContentPart" } }
@@ -811,7 +811,7 @@ fn build_schemas() -> Value {
                     "max_tokens": { "type": "integer" },
                     "temperature": { "type": "number" },
                     "top_p": { "type": "number" },
-                    "stream": { "type": "boolean", "description": "Gdy true — odpowiedz jako SSE." },
+                    "stream": { "type": "boolean", "description": "Gdy true - odpowiedź jako SSE." },
                     "stop": { "oneOf": [ { "type": "string" }, { "type": "array", "items": { "type": "string" } } ] }
                 },
                 "required": ["model", "messages"]
@@ -964,7 +964,7 @@ fn build_schemas() -> Value {
                 "required": ["model", "input"]
             }
     });
-    // Gleboko zagniezdzony schemat wizyjny — osobne wywolanie `json!`, zeby nie
+    // Gleboko zagniezdzony schemat wizyjny - osobne wywolanie `json!`, zeby nie
     // przekroczyc recursion_limit makra w jednym wyrazeniu.
     if let Value::Object(map) = &mut schemas {
         map.insert("InferResponse".to_string(), build_infer_response_schema());
@@ -975,7 +975,7 @@ fn build_schemas() -> Value {
     schemas
 }
 
-/// Schematy Anthropic Messages API — osobne wywolanie `json!` (recursion_limit).
+/// Schematy Anthropic Messages API - osobne wywolanie `json!` (recursion_limit).
 fn build_anthropic_schemas() -> Value {
     json!({
         "AnthropicContentBlock": {
@@ -992,13 +992,13 @@ fn build_anthropic_schemas() -> Value {
                         "data": { "type": "string", "description": "Obraz zakodowany base64." }
                     }, "required": ["type", "media_type", "data"] }
                 }, "required": ["type", "source"] },
-                { "type": "object", "description": "Wywolanie narzedzia w turze asystenta.", "properties": {
+                { "type": "object", "description": "Wywołanie narzędzia w turze asystenta.", "properties": {
                     "type": { "type": "string", "enum": ["tool_use"] },
                     "id": { "type": "string", "example": "toolu_0123" },
                     "name": { "type": "string" },
                     "input": { "type": "object" }
                 }, "required": ["type", "id", "name"] },
-                { "type": "object", "description": "Wynik narzedzia w turze uzytkownika.", "properties": {
+                { "type": "object", "description": "Wynik narzędzia w turze użytkownika.", "properties": {
                     "type": { "type": "string", "enum": ["tool_result"] },
                     "tool_use_id": { "type": "string" },
                     "content": { "oneOf": [
@@ -1006,7 +1006,7 @@ fn build_anthropic_schemas() -> Value {
                         { "type": "array", "items": { "$ref": "#/components/schemas/AnthropicContentBlock" } }
                     ] }
                 }, "required": ["type", "tool_use_id"] },
-                { "type": "object", "description": "Blok rozumowania odsylany w historii — pomijany przy tlumaczeniu.", "properties": {
+                { "type": "object", "description": "Blok rozumowania odsyłany w historii - pomijany przy tłumaczeniu.", "properties": {
                     "type": { "type": "string", "enum": ["thinking", "redacted_thinking"] },
                     "thinking": { "type": "string" }
                 }, "required": ["type"] }
@@ -1014,13 +1014,13 @@ fn build_anthropic_schemas() -> Value {
         },
         "AnthropicTool": {
             "type": "object",
-            "description": "Deklaracja narzedzia. `input_schema` odpowiada OpenAI \
-                `function.parameters`. Narzedzia serwerowe Anthropic (bez `input_schema`) \
-                sa pomijane — nie maja odpowiednika w OpenAI function calling.",
+            "description": "Deklaracja narzędzia. `input_schema` odpowiada OpenAI \
+                `function.parameters`. Narzędzia serwerowe Anthropic (bez `input_schema`) \
+                są pomijane - nie mają odpowiednika w OpenAI function calling.",
             "properties": {
                 "name": { "type": "string" },
                 "description": { "type": "string" },
-                "input_schema": { "type": "object", "description": "JSON Schema argumentow." }
+                "input_schema": { "type": "object", "description": "JSON Schema argumentów." }
             },
             "required": ["name"]
         },
@@ -1048,7 +1048,7 @@ fn build_anthropic_schemas() -> Value {
             "type": "object",
             "properties": {
                 "model": { "type": "string" },
-                "max_tokens": { "type": "integer", "description": "Wymagane — limit tokenow odpowiedzi." },
+                "max_tokens": { "type": "integer", "description": "Wymagane - limit tokenów odpowiedzi." },
                 "messages": { "type": "array", "items": { "$ref": "#/components/schemas/AnthropicMessage" } },
                 "system": { "oneOf": [
                     { "type": "string" },
@@ -1056,7 +1056,7 @@ fn build_anthropic_schemas() -> Value {
                 ], "description": "Systemowy prompt (top-level)." },
                 "temperature": { "type": "number" },
                 "top_p": { "type": "number" },
-                "top_k": { "type": "integer", "description": "Brak odpowiednika w sciezce chatu — pomijane." },
+                "top_k": { "type": "integer", "description": "Brak odpowiednika w ścieżce chatu - pomijane." },
                 "stop_sequences": { "type": "array", "items": { "type": "string" } },
                 "tools": { "type": "array", "items": { "$ref": "#/components/schemas/AnthropicTool" } },
                 "tool_choice": { "$ref": "#/components/schemas/AnthropicToolChoice" },
@@ -1117,7 +1117,7 @@ fn build_anthropic_schemas() -> Value {
 /// Schemat odpowiedzi wizyjnej `/v1/infer` (oneOf: OCR / detekcja / poza / emocje).
 fn build_infer_response_schema() -> Value {
     json!({
-        "description": "Ksztalt zalezy od typu modelu (OCR / detekcja / poza / emocje). Wspolrzedne 0..1.",
+        "description": "Kształt zależy od typu modelu (OCR / detekcja / poza / emocje). Współrzędne 0..1.",
         "oneOf": [
             { "title": "OCR", "type": "object", "properties": {
                 "data": { "type": "array", "items": { "type": "object", "properties": {

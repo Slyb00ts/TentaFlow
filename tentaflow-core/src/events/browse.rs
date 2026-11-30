@@ -1,8 +1,8 @@
-// ===== File: events/browse.rs — the cross-run query behind the Events browser =====
+// ===== File: events/browse.rs - the cross-run query behind the Events browser =====
 //
 // `store::read_run` answers "what happened in THIS run". The browser asks the
-// other question — "what happened on this node, newest first, narrowed to the
-// origins / actor / window I care about" — and that is a different query shape:
+// other question - "what happened on this node, newest first, narrowed to the
+// origins / actor / window I care about" - and that is a different query shape:
 // no run in hand, a variable set of predicates, and a page boundary that has to
 // survive a log which is appended to and swept while a person is reading it.
 //
@@ -13,13 +13,13 @@
 // second later silently repeats rows that new appends pushed down and skips the
 // ones that fell off. A cursor names a POSITION in the order, so it stays
 // correct under both. (2) SQLite implements OFFSET by producing and discarding
-// the skipped rows, so the cost of page N grows with N — on a diagnostic log
+// the skipped rows, so the cost of page N grows with N - on a diagnostic log
 // sized in millions of rows the deep pages are exactly the ones an investigator
 // scrolls to. The price is that there is no jump-to-page-17, which a timeline
 // browser does not offer anyway.
 //
 // The order is `at_ms DESC, run_id DESC, seq DESC`. `at_ms` alone is NOT a
-// total order — a burst of events shares a millisecond — so the cursor carries
+// total order - a burst of events shares a millisecond - so the cursor carries
 // the table's primary key as the tiebreaker; without it the rows sharing the
 // boundary millisecond are dropped or repeated.
 //
@@ -31,7 +31,7 @@
 //
 // Nothing here derives, pairs or totals anything: a page is the rows as stored.
 // A run that is still in flight has an opening event and no closing one, and
-// that is what the browser receives — the duration it does not have is not
+// that is what the browser receives - the duration it does not have is not
 // computed here (invariant 6).
 
 use anyhow::{anyhow, Result};
@@ -62,7 +62,7 @@ pub struct EventCursor {
 #[derive(Debug, Default)]
 pub struct EventFilter<'a> {
     /// `None` = no origin constraint. `Some(&[])` = every origin was deselected,
-    /// which matches NOTHING — deselecting everything must not show everything.
+    /// which matches NOTHING - deselecting everything must not show everything.
     pub origins: Option<&'a [FlowOrigin]>,
     /// Exact `actor_id`: a user uuid, an API key uid, an addon instance id or a
     /// system component id.
@@ -92,7 +92,7 @@ pub struct EventPage {
     pub events: Vec<StoredEvent>,
     /// `None` when the page came back short, which is the only evidence this
     /// query has that the result set ended. A page that filled exactly to the
-    /// limit yields a cursor even when nothing follows it — the next request
+    /// limit yields a cursor even when nothing follows it - the next request
     /// then comes back empty. Claiming "no more" without having looked would be
     /// asserting something the query never observed.
     pub next_cursor: Option<EventCursor>,
@@ -111,7 +111,7 @@ fn like_pattern(needle: &str) -> String {
 
 /// A page of events across runs, newest first.
 ///
-/// `limit` is clamped exactly as `store::read_run` clamps it — one ceiling for
+/// `limit` is clamped exactly as `store::read_run` clamps it - one ceiling for
 /// every reader of this table, so no caller can turn a browse into a full dump.
 pub fn browse(pool: &DbPool, filter: &EventFilter<'_>, limit: usize) -> Result<EventPage> {
     // An explicitly empty origin set is answered without touching the database:
@@ -240,7 +240,7 @@ mod tests {
         }
     }
 
-    /// Appends one event and returns nothing — every test below cares about
+    /// Appends one event and returns nothing - every test below cares about
     /// what comes back out, not about the `seq` going in.
     fn seed(
         pool: &DbPool,
@@ -292,7 +292,7 @@ mod tests {
 
     /// The whole reason paging is keyset. A page boundary is taken, the log is
     /// appended to (which is what a live node does between two clicks), and the
-    /// next page must continue exactly where the first ended — an OFFSET would
+    /// next page must continue exactly where the first ended - an OFFSET would
     /// re-serve the row the new appends pushed down.
     #[test]
     fn a_cursor_survives_appends_that_land_after_it() {
@@ -745,7 +745,7 @@ mod tests {
 
     /// Invariant 3: the browse query reads what the writer stored. An assistant
     /// body the writer omitted (a Bus run keeps none) must still read as an
-    /// omission here — there is no read path that recovers it.
+    /// omission here - there is no read path that recovers it.
     #[test]
     fn an_omitted_assistant_body_stays_omitted_on_the_browse_path() {
         let (_dir, pool) = events_db();

@@ -23,10 +23,10 @@ import java.nio.ByteOrder
  *
  * Każdą próbkę kodujemy DOKŁADNIE w binarnym layoutcie z `tentaflow-sdk-spec`
  * (little-endian) i przekazujemy przez [NativeLib.pushSensor]. Logika fuzji
- * (ESKF) i mapy żyje w rdzeniu — tu jest tylko przechwyt + kodowanie.
+ * (ESKF) i mapy żyje w rdzeniu - tu jest tylko przechwyt + kodowanie.
  *
  * Każdy czujnik startuje TYLKO gdy włączony przez [start] (toggle aplikacji) i gdy
- * system przyznał odpowiednie uprawnienie OS — brak uprawnienia = czujnik nie
+ * system przyznał odpowiednie uprawnienie OS - brak uprawnienia = czujnik nie
  * rusza (graceful degradation, dokładnie jak po stronie uprawnień addonu).
  */
 class SensorBridge(private val context: Context) : SensorEventListener {
@@ -191,7 +191,7 @@ class SensorBridge(private val context: Context) : SensorEventListener {
     /**
      * Koduje ramkę głębi jako kanoniczny LidarFrame (layout XYZ f32, world-frame).
      * Wywoływane przez [DepthCapture] po rzutowaniu obrazu głębi ARCore na chmurę
-     * punktów świata (transform przez pozę kamery — robione w DepthCapture, tu tylko
+     * punktów świata (transform przez pozę kamery - robione w DepthCapture, tu tylko
      * pakowanie). `worldXyz` = spłaszczone [x,y,z,x,y,z,...] w metrach.
      */
     /** Publikuje pozę urządzenia (AR world frame): pozycja [x,y,z] + kwaternion

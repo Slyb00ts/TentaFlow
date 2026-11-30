@@ -89,7 +89,7 @@ build_backend() {
     -B "$build"
     -DCMAKE_BUILD_TYPE=Release
     -DBUILD_SHARED_LIBS=OFF
-    # PIC wymagany — statyczne obiekty linkowane do binarki PIE (tentaflow).
+    # PIC wymagany - statyczne obiekty linkowane do binarki PIE (tentaflow).
     # Bez tego rust-lld zglasza R_X86_64_32 against local symbol (jak sherpa).
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     -DGGML_CCACHE=OFF
@@ -158,7 +158,7 @@ build_backend() {
     if [ -n "${CMAKE_CUDA_ARCHITECTURES:-}" ]; then
       cmake_args+=(-DCMAKE_CUDA_ARCHITECTURES="$CMAKE_CUDA_ARCHITECTURES")
     elif command -v nvidia-smi >/dev/null 2>&1; then
-      # `|| true` — martwe nvidia-smi (kod 6, "No devices were found") pod
+      # `|| true` - martwe nvidia-smi (kod 6, "No devices were found") pod
       # pipefail zabijałoby cały skrypt; walidacja numeryczna odsiewa komunikaty
       # błędów, żeby nie trafiły do CMAKE_CUDA_ARCHITECTURES.
       cuda_cc="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '. ' || true)"

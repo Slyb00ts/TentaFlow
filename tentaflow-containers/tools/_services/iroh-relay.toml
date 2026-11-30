@@ -2,7 +2,7 @@
 id = "iroh-relay"
 category = "tools"
 name = "iroh Relay"
-description_pl = "Self-hosted iroh relay and pkarr DNS stack for TentaFlow mesh."
+description_pl = "Samodzielnie hostowany przekaźnik iroh i stos DNS pkarr dla sieci mesh TentaFlow."
 description_en = "Self-hosted iroh relay and pkarr DNS stack for TentaFlow mesh."
 homepage = "https://www.iroh.computer/"
 license = "MIT"

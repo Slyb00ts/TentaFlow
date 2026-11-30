@@ -7,7 +7,7 @@
 // =============================================================================
 //
 // The account ROW, its grants and the runtime matrix are ordinary ledger
-// resources — they are metadata, and every node that renders the screens needs
+// resources - they are metadata, and every node that renders the screens needs
 // them. The material is not: it is a provider token whose blast radius is a paid
 // subscription, and `docs/agent-accounts-technical-design.md` binding correction
 // 13 keeps it off the ledger for the same reason `hf_token` was taken off it
@@ -46,7 +46,7 @@ fn local_node_id(security: &MeshSecurity) -> Result<String> {
 }
 
 /// Every credential this node may hand to `peer_node_id`, sealed for it. `None`
-/// when there is nothing that peer may receive — which is the ordinary answer
+/// when there is nothing that peer may receive - which is the ordinary answer
 /// for a node the administrator has not put in the account fleet.
 pub fn build_for_peer(
     security: &MeshSecurity,
@@ -208,12 +208,12 @@ fn adopt_entry(
     )? {
         crate::provider_accounts::CredentialWrite::Applied { revision } => Ok(Some(revision)),
         // A replay of what is already here, or two writers that minted one
-        // revision — the last of which `set_credential` has already audited and
+        // revision - the last of which `set_credential` has already audited and
         // answered by asking for a new sign-in.
         crate::provider_accounts::CredentialWrite::Unchanged { .. }
         | crate::provider_accounts::CredentialWrite::Conflict { .. } => Ok(None),
         // An older revision than this node holds. The home is the single
-        // refresher, so the newer material stays and the submission is dropped —
+        // refresher, so the newer material stays and the submission is dropped -
         // but dropping it in silence is how a lost rotation becomes invisible
         // from the node that dropped it: a satellite whose copy trails the home
         // mints `base + 1`, the home discards it, and the home's next fan-out
@@ -242,7 +242,7 @@ mod tests {
     use std::sync::Arc;
 
     /// A node with its own database, its own settings cipher and its own mesh
-    /// identity — which is what makes "re-encrypted for the receiving node" a
+    /// identity - which is what makes "re-encrypted for the receiving node" a
     /// measurement here rather than a claim.
     fn node(key: u8) -> MeshSecurity {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
@@ -342,7 +342,7 @@ mod tests {
 
     /// The whole point of the feature: a credential minted on the home node is
     /// readable on a receiving satellite, under that satellite's OWN key, at the
-    /// same revision — and the frame built for the satellite is worthless to a
+    /// same revision - and the frame built for the satellite is worthless to a
     /// node that is not in the account fleet.
     #[test]
     fn a_credential_reaches_a_receiving_node_and_no_other() {
@@ -474,13 +474,13 @@ mod tests {
         assert_eq!(material_on(&second, "acc-2"), None);
         assert_eq!(audit_reasons(&second, "acc-2"), vec!["not_home_node"]);
         // Towards the home node the same satellite MAY submit what its CLI
-        // rotated — that is how a rotation reaches the single refresher.
+        // rotated - that is how a rotation reaches the single refresher.
         assert!(build_for_peer(&first, &home_id).unwrap().is_some());
     }
 
     /// A satellite whose copy trails the home submits a LOWER revision than the
-    /// one the home already holds. The home keeps its own material — it is the
-    /// single refresher and that authority is the point — but it now says so in
+    /// one the home already holds. The home keeps its own material - it is the
+    /// single refresher and that authority is the point - but it now says so in
     /// the audit log, with the revision offered and the revision held, instead of
     /// dropping the submission in silence. Silence was the defect: the home's
     /// fan-out then overwrites the satellite's newer material with the older
@@ -629,7 +629,7 @@ mod tests {
     /// Taking a SATELLITE out of the account fleet takes the material off its
     /// disk: the flag is a gate, not a label, and a replicated credential
     /// already written there has to go on the next reconcile. The home node
-    /// cannot be taken out this way at all — `set_receives_accounts` refuses
+    /// cannot be taken out this way at all - `set_receives_accounts` refuses
     /// while a node is somebody's home, because there the purge would drop the
     /// copy every other node's is fanned out from.
     #[test]

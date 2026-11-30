@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/patch.rs — PatchOp + PatchOpKind (§6.4)
+// File: protocol/ui/patch.rs - PatchOp + PatchOpKind (§6.4)
 // Purpose: typed state mutation operations used both in StatePatch wire
 // messages and embedded in Handler.Backend.optimistic / Handler.Both.optimistic.
 // Tagged union schema lives in catalog §6.4 of ADDON_BINARY_PROTOCOL_v1.md.

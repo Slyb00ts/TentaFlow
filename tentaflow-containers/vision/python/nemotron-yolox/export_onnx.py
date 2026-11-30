@@ -3,7 +3,7 @@
 # Opis: OPCJONALNE narzedzie offline. Eksportuje wagi PyTorch .pth detektora
 #       YOLOX (NVIDIA NeMo Retriever) do pliku ONNX dla innych platform (np. CPU
 #       lub akceleratory bez wsparcia torch cu130). To NIE jest sciezka
-#       serwowania GPU — produkcyjna inferencja na GPU (CUDA cu130 / ROCm) idzie
+#       serwowania GPU - produkcyjna inferencja na GPU (CUDA cu130 / ROCm) idzie
 #       BEZPOSREDNIO w PyTorch przez server.py, bez onnxruntime (B300/sm_103 nie
 #       ma kerneli onnxruntime-gpu). Pobiera checkpoint z HF wskazany przez
 #       MODEL_REPO, buduje siec YOLOX o liczbie klas odczytanej z checkpointu i

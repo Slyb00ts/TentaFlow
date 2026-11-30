@@ -1,4 +1,4 @@
-// ===== File: k_quants.rs — direct Metal kernels for compact GGUF K-quants =====
+// ===== File: k_quants.rs - direct Metal kernels for compact GGUF K-quants =====
 
 use super::{
     OutDtype, QMG_BK, QMG_BM, QMG_BN, QMG_SG_M, QMG_SG_N, QMG_THREADS, QMM_ROWS_PER_GROUP,

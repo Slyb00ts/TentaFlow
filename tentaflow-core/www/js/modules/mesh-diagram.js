@@ -14,14 +14,14 @@ let listenerBound = null;
 let resetListener = null;
 // Trzymane referencje handlerow zoom/pan, zeby mozna je odpiac w destroyDiagram.
 let zoomPanCleanup = null;
-// Aktualna transformacja warstwy (inner) — wspolna dla SVG-lines i kafelkow nodow.
-// Persistuje miedzy rebindami (auto-refresh co 5s) — resetowana tylko przyciskiem.
+// Aktualna transformacja warstwy (inner) - wspolna dla SVG-lines i kafelkow nodow.
+// Persistuje miedzy rebindami (auto-refresh co 5s) - resetowana tylko przyciskiem.
 const view = { tx: 0, ty: 0, scale: 1 };
 let viewInitialized = false;
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 4;
 
-// Wymiary "world" SVG — stale. Musza byc zgodne z viewBox uzywanym w renderDiagram.
+// Wymiary "world" SVG - stale. Musza byc zgodne z viewBox uzywanym w renderDiagram.
 const WORLD_W = 900;
 const WORLD_H = 520;
 
@@ -73,7 +73,7 @@ export function renderDiagram(nodes) {
   placeCircular(onlinePeers, 200);
   placeCircular(offlinePeers, 250);
 
-  // Krawedzie — RYSUJEMY TYLKO miedzy zaufanymi (sparowanymi) nodami.
+  // Krawedzie - RYSUJEMY TYLKO miedzy zaufanymi (sparowanymi) nodami.
   // Discovered-but-not-paired pokazuja sie jako pojedyncze kropki bez krawedzi.
   // Wieloskok: hop (posredni) TEZ musi byc trusted, inaczej nie ma sparowanej sciezki.
   const isTrusted = (n) => n && (n.source === 'trusted' || n.isLocal || n.source === 'local');
@@ -147,7 +147,7 @@ export function renderDiagram(nodes) {
     const hostname = n.hostname || (n.nodeId ? n.nodeId.slice(0, 8) : I18n.t('mesh.unknown_host'));
     const ip = n.ip || '';
     const subLabel = isLocal ? I18n.t('mesh.you') : (online ? (ip || '') : I18n.t('mesh.offline'));
-    // Pozycja w world-coords zapisana w data-attr — applyTransform() przelicza na piksele.
+    // Pozycja w world-coords zapisana w data-attr - applyTransform() przelicza na piksele.
     // Inline left/top to fallback na wypadek gdyby JS nie zdazyl (uzywa procentow world).
     return `
       <div class="diag-node ${kind}"
@@ -191,7 +191,7 @@ export function bindDiagramEvents(hostEl, onNodeClick) {
   const inner = hostEl.querySelector('.mesh-diagram-inner');
   if (!diag || !inner) return;
 
-  // Przelicza viewBox SVG (wektor — ostro przy kazdym zoom) + pozycje pikselowe
+  // Przelicza viewBox SVG (wektor - ostro przy kazdym zoom) + pozycje pikselowe
   // nodow DOM. Zamiast CSS transform: scale() (ktory rasteryzuje layer i daje pikseloze).
   const applyTransform = () => {
     const svg = diag.querySelector('.diagram-lines');
@@ -207,7 +207,7 @@ export function bindDiagramEvents(hostEl, onNodeClick) {
     const vy = -view.ty * WORLD_H / (rect.height * view.scale);
     svg.setAttribute('viewBox', `${vx} ${vy} ${vw} ${vh}`);
     // preserveAspectRatio=none pozwala niezaleznie skalowac X/Y (zgodnie z tym
-    // jak liczymy pozycje nodow w pikselach — tez niezaleznie na osiach).
+    // jak liczymy pozycje nodow w pikselach - tez niezaleznie na osiach).
     svg.setAttribute('preserveAspectRatio', 'none');
 
     // Pozycje DOM nodow w pikselach ekranu.
@@ -224,12 +224,12 @@ export function bindDiagramEvents(hostEl, onNodeClick) {
       n.style.top = `${screenY}px`;
     });
 
-    // Skala fontu / kropki przez CSS var — tekst i dot rosna razem z zoomem.
+    // Skala fontu / kropki przez CSS var - tekst i dot rosna razem z zoomem.
     inner.style.setProperty('--tf-diag-scale', view.scale.toFixed(3));
   };
   applyTransform();
 
-  // Klik na wezel (detal) — musi byc przed pan, zeby pan go nie blokowal.
+  // Klik na wezel (detal) - musi byc przed pan, zeby pan go nie blokowal.
   listenerBound = (e) => {
     // Reset
     if (e.target.closest('[data-diag-reset]')) {
@@ -251,7 +251,7 @@ export function bindDiagramEvents(hostEl, onNodeClick) {
   };
   hostEl.addEventListener('click', listenerBound);
 
-  // Zoom wheel — centrum na kursorze.
+  // Zoom wheel - centrum na kursorze.
   const onWheel = (e) => {
     e.preventDefault();
     const rect = diag.getBoundingClientRect();
@@ -273,7 +273,7 @@ export function bindDiagramEvents(hostEl, onNodeClick) {
   let panStart = null;
   let dragMoved = 0;
   const onPointerDown = (e) => {
-    // Pomin gdy klik na wezel — pozwolimy pojsc do listenerBound.
+    // Pomin gdy klik na wezel - pozwolimy pojsc do listenerBound.
     if (e.target.closest('[data-node-detail]') || e.target.closest('[data-diag-reset]')) return;
     panning = true;
     dragMoved = 0;
@@ -331,7 +331,7 @@ export function bindDiagramEvents(hostEl, onNodeClick) {
   diag.addEventListener('touchend', onTouchEnd);
   diag.addEventListener('touchcancel', onTouchEnd);
 
-  // Resize okna — pxPerWorld sie zmienia, trzeba przeliczyc pozycje.
+  // Resize okna - pxPerWorld sie zmienia, trzeba przeliczyc pozycje.
   const onResize = () => applyTransform();
   window.addEventListener('resize', onResize);
 

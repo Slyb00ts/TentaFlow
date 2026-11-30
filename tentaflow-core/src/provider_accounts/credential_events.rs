@@ -1,10 +1,10 @@
-// ===== File: provider_accounts/credential_events.rs — what Core does when a bridge's credential moves =====
+// ===== File: provider_accounts/credential_events.rs - what Core does when a bridge's credential moves =====
 //
 // A bridge publishes two events about the account's canonical credential and
 // nothing else about it: `credential_changed {engine, sha256}` when the
 // account's own file moved to material that passed every gate, and
 // `credential_rejected {engine, reason, sha256}` when what it holds is not
-// usable. The material is never on either event — the bridge holds it, Core
+// usable. The material is never on either event - the bridge holds it, Core
 // asks for it over the authenticated loopback channel it already uses for
 // everything else.
 //
@@ -34,7 +34,7 @@ use crate::services::agent_runtime;
 /// loop: an event is about an ACCOUNT, and the loops that observe one (the
 /// delegation node, the `/v1` chat path) have a service row and a user, not a
 /// cipher and a node identity. A process that has not published its node state
-/// yet is not an error — it cannot have a running bridge either.
+/// yet is not an error - it cannot have a running bridge either.
 pub async fn observed_change(account_id: &str, engine_id: &str, sha256: &str) {
     let Some(state) = crate::code_studio::remote_proxy::node_state() else {
         return;
@@ -83,7 +83,7 @@ pub async fn credential_changed(
         );
         // The revision this node already holds is NOT reset: it is still
         // running on that credential, and claiming to hold nothing would make
-        // the next rotation mint a revision the store already has — a CAS
+        // the next rotation mint a revision the store already has - a CAS
         // conflict that moves the whole shared account to `needs_login`.
         let _ = store::set_node_error(db, account_id, node_id, &format!("{error:#}"));
     }
@@ -124,8 +124,8 @@ async fn adopt(
     // holds is what that rotation is.
     //
     // The node's own applied revision is only a floor. Using it as the base
-    // instead (which is what this did) meant that one failed adoption — which
-    // records no revision at all — made the NEXT rotation claim revision 1
+    // instead (which is what this did) meant that one failed adoption - which
+    // records no revision at all - made the NEXT rotation claim revision 1
     // against a store already past it: a conflict, and `needs_login` for every
     // user of a shared account, over a transient error.
     let base = stored.as_ref().map(|row| row.revision).unwrap_or(0).max(
@@ -148,7 +148,7 @@ async fn adopt(
             // every node still holding the previous one is now working with a
             // credential the provider has retired. On the home node this is the
             // fan-out; on a satellite it is the submission the home node applies
-            // the CAS to — both are the same frame, aimed at the peers the store
+            // the CAS to - both are the same frame, aimed at the peers the store
             // says may have it.
             super::credential_sync::publish_to_fleet();
             Ok(())
@@ -167,11 +167,11 @@ async fn adopt(
 /// Two of the four reasons say nothing about the account's stored credential.
 /// `stale_baseline` is about a sign-in's own login home moving under a probe,
 /// and `unsafe_credential_file` is one node finding the account's file
-/// unreadable — a link, a FIFO, an oversized file. Both leave the store's
+/// unreadable - a link, a FIFO, an oversized file. Both leave the store's
 /// credential intact and other nodes working. The other two mean the material
 /// could not be tied to this account's provider identity, and a repeat of one
 /// of those is the shape of an account whose stored credential no longer
-/// matches what the CLI is producing — the GUI has to say "sign in again"
+/// matches what the CLI is producing - the GUI has to say "sign in again"
 /// rather than keep showing an active account that fails every turn.
 pub fn credential_rejected(
     db: &DbPool,
@@ -270,7 +270,7 @@ mod tests {
     /// credential named a different provider account than this one's, and only
     /// a sign-in can say which identity the account is supposed to be. One is
     /// enough. A comparison that could not be made at all takes a second one
-    /// within the day — see `record_credential_rejection`.
+    /// within the day - see `record_credential_rejection`.
     #[test]
     fn one_identity_mismatch_asks_for_a_new_sign_in() {
         let db = crate::db::init(std::path::Path::new(":memory:")).expect("db");
@@ -302,7 +302,7 @@ mod tests {
     }
 
     /// A sign-in whose home moved under a probe, or a node that cannot read the
-    /// account's file, says nothing about the stored credential — which is
+    /// account's file, says nothing about the stored credential - which is
     /// still working.
     #[test]
     fn a_session_local_refusal_never_disables_the_account() {
@@ -330,8 +330,8 @@ mod tests {
 
     /// The refusal is filed under the exact action string every reader of the
     /// account's history queries. `record_credential_rejection` holds that
-    /// literal twice — once in the write, once in the query that counts this
-    /// account's earlier identity refusals — so a rename applied to both keeps
+    /// literal twice - once in the write, once in the query that counts this
+    /// account's earlier identity refusals - so a rename applied to both keeps
     /// the identity rule armed and every round-trip test green, while the row an
     /// operator (or any SQL that was not renamed with it) looks for silently
     /// changes name. The row is therefore pinned, not only the behaviour hanging
@@ -368,7 +368,7 @@ mod tests {
 
     /// The whole adoption, end to end against a bridge: the rotation becomes
     /// the next revision, the material the bridge holds is what the store
-    /// keeps, the audit row names no actor (nobody asked — the provider did
+    /// keeps, the audit row names no actor (nobody asked - the provider did
     /// it), and this node records that it holds the new revision.
     #[tokio::test]
     async fn a_rotation_becomes_the_next_revision_of_the_account() {
@@ -435,7 +435,7 @@ mod tests {
 
     /// One failed adoption must not poison the next one. The failure records an
     /// error WITHOUT resetting the revision this node holds, so the rotation
-    /// that follows claims the revision after the STORE's — not revision 1
+    /// that follows claims the revision after the STORE's - not revision 1
     /// against a store that is already past it, which conflicted and disabled
     /// the account for every user of it.
     #[tokio::test]

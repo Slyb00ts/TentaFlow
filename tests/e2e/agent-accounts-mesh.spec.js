@@ -5,7 +5,7 @@
 //              proves single-node behaviour; this one stands up a second node,
 //              pairs it over the real mesh (iroh LAN discovery + the PIN
 //              handshake), and asserts the fan-out against both nodes' OWN
-//              SQLite databases and the binary protocol — never against a
+//              SQLite databases and the binary protocol - never against a
 //              screen that merely looks right.
 //
 //              What is under test, per docs/agent-accounts-operations.md
@@ -22,7 +22,7 @@
 //              Two nodes are enough, and no vendor is ever contacted: every
 //              account here is an `api_key` account whose key an administrator
 //              pastes, and no bridge is installed on either node. That is also
-//              the honest limit of this suite — see the note on
+//              the honest limit of this suite - see the note on
 //              `provider_account_node_state` in the delivery test: an api_key
 //              credential delivered to a satellite with no bridge writes NO
 //              node-state row, so `applied_revision`/`runtime_state` are
@@ -102,7 +102,7 @@ function renderConfig(port) {
 }
 
 // =============================================================================
-// Each node's own state — read from the database that node is writing
+// Each node's own state - read from the database that node is writing
 // =============================================================================
 
 // A reader alongside a running instance: SQLite in WAL mode admits readers
@@ -159,7 +159,7 @@ function dbRuntimeNode(db, nodeId) {
 }
 
 /// `agent_runtime_nodes` for a node this installation never wrote a row about
-/// reads as NOT receiving — the store answers `false` for a missing row, which
+/// reads as NOT receiving - the store answers `false` for a missing row, which
 /// is what the sender's publish gate consults.
 function receivesAccounts(db, nodeId) {
   const row = dbRuntimeNode(db, nodeId);
@@ -237,12 +237,12 @@ async function api(page, action, payload) {
   }, [action, payload === undefined ? null : payload]);
 }
 
-/// The same call, but resolving to the protocol's refusal instead of throwing —
+/// The same call, but resolving to the protocol's refusal instead of throwing -
 /// an expected refusal is a result here, not an accident.
 ///
 /// Two things have to happen inside the page, and neither survives the
 /// Playwright boundary:
-///   * the catch itself — what crosses the boundary is re-thrown as a plain
+///   * the catch itself - what crosses the boundary is re-thrown as a plain
 ///     error;
 ///   * the code, because on the WebSocket transport a refused call is rejected
 ///     with `protocol error <Code>: <message>` and NO `code` property
@@ -333,7 +333,7 @@ async function toggleLocalReceives(page) {
  *
  * `peerDb`/`peerNodeId` also wait for the PEER's replica of the row. That
  * replica is what the fan-out gate on the SENDING side reads, so a test that
- * pastes a key straight after the switch would otherwise race the ledger — and
+ * pastes a key straight after the switch would otherwise race the ledger - and
  * a key meant to be the satellite's first would arrive after the home's own.
  */
 async function setLocalReceives(page, enabled, { peerDb, peerNodeId } = {}) {
@@ -412,7 +412,7 @@ async function openAccountWindow(page, name) {
 }
 
 /**
- * Pastes a key into an existing account — the operator gesture that both
+ * Pastes a key into an existing account - the operator gesture that both
  * rotates a credential and, on a different node, moves the home.
  */
 async function pasteKey(page, name, key) {
@@ -519,7 +519,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(aId, 'the dashboard node has no mesh identity').toHaveLength(64);
     expect(bId, 'the peer node has no mesh identity').toHaveLength(64);
 
-    // Discovery is the peer's OWN announcement — the catalog is built from the
+    // Discovery is the peer's OWN announcement - the catalog is built from the
     // peer store, so nothing below can pass without it.
     await poll(
       async () => {
@@ -656,7 +656,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
         .filter((line) => line.includes('ProviderCredentialsSync') || line.includes('rejected incoming frame'));
       throw new Error(
         `${error.message}\nnode B's log about that frame: ` +
-          (about.slice(-3).join(' | ') || '(nothing — the frame was never logged)'),
+          (about.slice(-3).join(' | ') || '(nothing - the frame was never logged)'),
       );
     }
 
@@ -710,7 +710,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 2) The gate — sender side: a node with the flag OFF is not in the
+  // 2) The gate - sender side: a node with the flag OFF is not in the
   //    publishable set at all, and the fleet sees the row disappear.
   // ---------------------------------------------------------------------------
   test('turning the receiving switch off is a fleet decision that stops the fan-out', async ({ browser }) => {
@@ -747,7 +747,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 2) The gate — receiver side: no materialization, the purge of what the
+  // 2) The gate - receiver side: no materialization, the purge of what the
   //    satellite already held, and the documented refusal for a sign-in.
   // ---------------------------------------------------------------------------
   test('a satellite that does not receive accounts never materializes one', async ({ browser }) => {
@@ -763,7 +763,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(onA.revision, 'the home minted revision 1 for it').toBe(1);
     expect(onA.material_sha256).toBe(sha256Hex(KEY3));
 
-    // The satellite DOES see the account — the ledger replicates it — and must
+    // The satellite DOES see the account - the ledger replicates it - and must
     // still never see the credential. A missing row is the proof; an absent
     // success would not be.
     await poll(async () => dbAccountByName(B_DB, ACC2), {
@@ -798,7 +798,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     // It takes a `provider_login` account to reach it: for a pasted-key account
     // the same handler refuses EARLIER with BadRequest ("authenticates with a
     // key, so there is nothing to sign in to"), so the fleet gate is never
-    // consulted — an account with no key at all is created for this one check.
+    // consulted - an account with no key at all is created for this one check.
     await createAccountThroughUi(pageA, { engine: ENGINE, name: ACC4 });
     const acc4 = dbAccountByName(A_DB, ACC4)?.account_id ?? '';
     expect(acc4, 'the sign-in account is not in node A\'s database').toBeTruthy();
@@ -824,9 +824,9 @@ test.describe('Agent accounts across two real mesh nodes', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 2b) The gate — the PASTE path. A pasted key is the `api_key` twin of a
+  // 2b) The gate - the PASTE path. A pasted key is the `api_key` twin of a
   //     sign-in: both write the credential onto THIS disk and both claim the
-  //     home, so the same node decision refuses both — and it refuses the paste
+  //     home, so the same node decision refuses both - and it refuses the paste
   //     BEFORE the write, which is what keeps the account from being homed on a
   //     node the fleet will purge it from.
   // ---------------------------------------------------------------------------
@@ -853,7 +853,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     await win.locator('[data-field="key"] input').fill(KEY5);
     await win.locator('tf-button[data-act="key-save"]').click();
 
-    // It says WHY they cannot have it, in their own language — the sentence the
+    // It says WHY they cannot have it, in their own language - the sentence the
     // sign-in refusal already answers with, because it is the same decision.
     const shown = await poll(
       async () => {
@@ -886,21 +886,21 @@ test.describe('Agent accounts across two real mesh nodes', () => {
   });
 
   // ---------------------------------------------------------------------------
-  // 2c) The gate — receiver side, "a gdyby ją dostał, odrzuca całą ramkę": the
+  // 2c) The gate - receiver side, "a gdyby ją dostał, odrzuca całą ramkę": the
   //     frame is built and the receiving node refuses it WHOLE.
   //
   //     The trigger is a DIVERGENCE INJECTION, not an operator path: a raw SQL
   //     write into node A's replica of the fleet flag makes A believe B receives
   //     accounts, so A builds and sends a frame B would otherwise never be sent.
   //     It is the only way to reach the receiver's refusal with two nodes, since
-  //     the sender's own gate is the thing that normally prevents it — and it is
+  //     the sender's own gate is the thing that normally prevents it - and it is
   //     removed again at the end of the test, leaving the replica describing the
   //     fleet as it really is.
   //
   //     It runs here, BEFORE any paste, because a paste makes this node an
   //     account's home and the operator's switch is then refused (test 6): this
   //     is the last point in the suite where the node can be outside the fleet
-  //     for real, and the real switch — not an injected replica — is what the
+  //     for real, and the real switch - not an injected replica - is what the
   //     receiver's refusal has to be shown against.
   // ---------------------------------------------------------------------------
   test('a frame a non-receiving node is sent anyway is refused whole', async ({ browser }) => {
@@ -960,8 +960,8 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(dbCredential(B_DB, acc2), 'precondition: the satellite holds nothing').toBeNull();
 
     // The operator pastes a DIFFERENT key on the satellite. The node gate has
-    // to be satisfied first — a paste homes the account here, and a node the
-    // fleet refuses to let hold the account may not become its home — and the
+    // to be satisfied first - a paste homes the account here, and a node the
+    // fleet refuses to let hold the account may not become its home - and the
     // switch is the operator's own decision on that node.
     //
     // Nothing pushes the home's material to it in the meantime: the fan-out runs
@@ -983,7 +983,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(claim?.home, 'the paste claims the home').toBe(bId);
 
     // The frame that write originates reaches the node that already holds
-    // revision 1 — which refuses it and says so, in the documented audit.
+    // revision 1 - which refuses it and says so, in the documented audit.
     const conflict = await poll(async () => auditDetails(A_DB, 'provider_account.credential_conflict', acc2).at(-1) ?? null, {
       timeoutMs: 120_000,
       what: 'the home to refuse the conflicting revision',
@@ -1033,8 +1033,8 @@ test.describe('Agent accounts across two real mesh nodes', () => {
 
     // This test needs the home's writes for the third account to stay its OWN,
     // and the node that pastes at the end of it to be a fleet member. The
-    // operator's switch is ON — the conflict test left it on, and a node that is
-    // some account's home can no longer be taken out of the fleet — so the
+    // operator's switch is ON - the conflict test left it on, and a node that is
+    // some account's home can no longer be taken out of the fleet - so the
     // narrow condition is built the way the receiver gate builds its trigger: a
     // raw write into node A's REPLICA of that flag, removed again before the
     // satellite pastes. Nothing on node B changes: its own row still says it
@@ -1060,7 +1060,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
       what: 'the third account row to reach node B',
     });
 
-    // Back in the replica before the paste — node B's own row never changed, so
+    // Back in the replica before the paste - node B's own row never changed, so
     // this only makes node A's copy describe the fleet as it really is. A switch
     // flipped back starts no push of its own: the home's writes for the third
     // account happened while the replica excluded this node, for itself alone.
@@ -1071,7 +1071,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(receivesAccounts(A_DB, bId), 'the replica is back in the fleet').toBe(true);
     expect(dbCredential(B_DB, acc3), 'nothing was fanned out to the satellite').toBeNull();
 
-    // So its own mint starts at 1 — below the home's 2.
+    // So its own mint starts at 1 - below the home's 2.
     await pasteKey(pageB, ACC3, KEY8);
     const satellite = await poll(async () => dbCredential(B_DB, acc3), {
       timeoutMs: 30_000,
@@ -1088,7 +1088,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(refused.revision, 'the offered revision is recorded').toBe(1);
     expect(refused.held_revision, 'the held revision is recorded').toBe(2);
 
-    // "Materiał wygrywa ten, który node macierzysty już ma" — the home is not
+    // "Materiał wygrywa ten, który node macierzysty już ma" - the home is not
     // rewritten by an older submission.
     const kept = dbCredential(A_DB, acc3);
     expect(kept.revision).toBe(2);
@@ -1109,12 +1109,12 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     const acc1Id = acc1;
     expect(dbAccount(A_DB, acc1Id)?.home_node_id, 'precondition: A is the home').toBe(aId);
 
-    // B takes the fleet flag back on — the operator's own decision, before the
+    // B takes the fleet flag back on - the operator's own decision, before the
     // credential is placed there.
     await setLocalReceives(pageB, true, { peerDb: A_DB, peerNodeId: bId });
 
     // The home rotates once more, so the satellite holds material it can also
-    // paste — the operator's key and the fleet's key are then the same string.
+    // paste - the operator's key and the fleet's key are then the same string.
     const beforeRev = dbCredential(A_DB, acc1).revision;
     await pasteKey(pageA, ACC1, KEY10);
     const homeRev = dbCredential(A_DB, acc1).revision;
@@ -1127,7 +1127,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(adopted.material_sha256).toBe(sha256Hex(KEY10));
 
     // The operator pastes the SAME key on the target node: no new material, so
-    // no new revision — and the account becomes home here.
+    // no new revision - and the account becomes home here.
     //
     // The frame above and the account row travel on two different channels (the
     // mesh frame carries the sealed material, the ledger carries `home_node_id`),
@@ -1152,7 +1152,7 @@ test.describe('Agent accounts across two real mesh nodes', () => {
     expect(moved.previous_home).toBe(aId);
     expect(moved.home).toBe(bId);
 
-    // The old home stops being it — through the ledger, in its own database.
+    // The old home stops being it - through the ledger, in its own database.
     await poll(async () => (dbAccount(A_DB, acc1)?.home_node_id === bId ? true : null), {
       timeoutMs: 120_000,
       what: 'node A to learn it is no longer the home',

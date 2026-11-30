@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: vad.rs
-// Opis: Voice Activity Detection — wrapper na tentaflow-voice::SileroVadStreaming
+// Opis: Voice Activity Detection - wrapper na tentaflow-voice::SileroVadStreaming
 //       z dodatkowa logika sledzenia Speech/Transition/Silence dla pipeline STT.
 //
 // Silero VAD oczekuje blokow 512 probek (32ms @ 16kHz). Chunki od JS moga miec
-// rozmiar 250ms (4000 probek) — dzielimy je na sub-windows i bierzemy max prob.
+// rozmiar 250ms (4000 probek) - dzielimy je na sub-windows i bierzemy max prob.
 // =============================================================================
 
 use anyhow::Result;
@@ -23,7 +23,7 @@ pub enum VadResult {
     Transition,
 }
 
-/// Detektor VAD — Silero ONNX (pure Rust, bez ort) + logika Speech/Transition
+/// Detektor VAD - Silero ONNX (pure Rust, bez ort) + logika Speech/Transition
 pub struct VadDetector {
     /// Silero VAD streaming inference (pure Rust forward pass)
     silero: Option<SileroVadStreaming>,
@@ -43,7 +43,7 @@ pub struct VadDetector {
     /// Czy poprzedni chunk byl mowa
     was_speech: bool,
 
-    /// Reusable buffer dla konwersji i16 → f32 — clear() zachowuje capacity,
+    /// Reusable buffer dla konwersji i16 → f32 - clear() zachowuje capacity,
     /// dzieki czemu unikamy realokacji per chunk audio (~4 alloc/s na sesje).
     f32_buf: Vec<f32>,
 
@@ -52,13 +52,13 @@ pub struct VadDetector {
     tail_buf: Vec<f32>,
 }
 
-/// Precomputed reciprocal — mnozenie ~3-5 cycles vs dzielenie ~10 cycles na f32.
+/// Precomputed reciprocal - mnozenie ~3-5 cycles vs dzielenie ~10 cycles na f32.
 const I16_TO_F32_SCALE: f32 = 1.0 / 32768.0;
 
 impl VadDetector {
     /// Tworzy nowy detektor VAD.
     ///
-    /// `model_path` — sciezka do silero_vad.onnx. Jesli None albo blad ladowania,
+    /// `model_path` - sciezka do silero_vad.onnx. Jesli None albo blad ladowania,
     /// fallback na prosty detektor RMS.
     pub fn new(
         model_path: Option<&str>,
@@ -75,12 +75,12 @@ impl VadDetector {
                     Some(m)
                 }
                 Err(e) => {
-                    tracing::warn!("Nie zaladowano Silero VAD: {} — fallback RMS", e);
+                    tracing::warn!("Nie zaladowano Silero VAD: {} - fallback RMS", e);
                     None
                 }
             }
         } else {
-            tracing::warn!("Brak sciezki do modelu Silero VAD — uzywam RMS fallback");
+            tracing::warn!("Brak sciezki do modelu Silero VAD - uzywam RMS fallback");
             None
         };
 
@@ -122,7 +122,7 @@ impl VadDetector {
         }
     }
 
-    /// Resetuje stan detektora — nowy meeting/utwor
+    /// Resetuje stan detektora - nowy meeting/utwor
     pub fn reset(&mut self) {
         self.silence_chunks = 0;
         self.was_speech = false;
@@ -135,7 +135,7 @@ impl VadDetector {
     /// (wymagany rozmiar Silero) i zwraca true jesli max prob > threshold.
     fn run_silero(&mut self, samples: &[i16]) -> bool {
         // Split-borrow: rozdzielamy pola zeby silero (&mut) i f32_buf (&) mogly
-        // wspolistniec — Rust nie pozwala na to przez self.silero.as_mut() + self.f32_buf.
+        // wspolistniec - Rust nie pozwala na to przez self.silero.as_mut() + self.f32_buf.
         let Self {
             silero,
             f32_buf,
@@ -173,7 +173,7 @@ impl VadDetector {
             }
         }
 
-        // Obsluga ogonka — jesli chunk nie jest wielokrotnoscia 512, dopad
+        // Obsluga ogonka - jesli chunk nie jest wielokrotnoscia 512, dopad
         // zerami ostatnie okno (tail_buf jest pre-alokowany na SILERO_WINDOW).
         let tail_len = f32_buf.len() % SILERO_WINDOW;
         if tail_len > 0 {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/environment.rs — what this node can do (plan-02 §3.3, tab
+// File: tentanas/environment.rs - what this node can do (plan-02 §3.3, tab
 //       "Środowisko"). Every probe is an unprivileged read: binaries on the
 //       known system paths, `/sys/module`, `/etc/os-release`, version output.
 //       The probe result is cached in tentanas.db so the tab answers at once;
@@ -23,7 +23,7 @@ use crate::db::DbPool;
 const TOOL_DIRS: &[&str] = &["/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"];
 
 /// One row of the feature table. `packages` per manager: what the install
-/// job asks for — the distro decides the dependencies.
+/// job asks for - the distro decides the dependencies.
 struct FeatureSpec {
     id: &'static str,
     binaries: &'static [&'static str],
@@ -99,7 +99,7 @@ const FEATURES: &[FeatureSpec] = &[
     // generic probe: this app writes configfs itself and its catalog has no
     // entry that runs `targetcli` or `nvmetcli` (there is a test pinning
     // that). Declaring those binaries here would make the probe LOOK for them
-    // — and, for the ones with a `--version`, run them — only for `refine` to
+    // - and, for the ones with a `--version`, run them - only for `refine` to
     // throw the answer away, while a node with a working LIO and no
     // `targetcli-fb` package read as "missing". No binaries, no packages: the
     // modules come with the kernel, which is the only thing worth asking.
@@ -134,7 +134,7 @@ const FEATURES: &[FeatureSpec] = &[
     //
     // No binary and no module of its own: the answer is a KERNEL BUILD option
     // (`CONFIG_NVME_TARGET_AUTH`) with no runtime probe an unprivileged
-    // process can make — `hosts/<nqn>/dhchap_key` only exists inside a host
+    // process can make - `hosts/<nqn>/dhchap_key` only exists inside a host
     // object, and creating one needs root. `targets::refine` fills the whole
     // row in from `dhchap_support`, which reads the kernel's own config.
     FeatureSpec {
@@ -161,7 +161,7 @@ const FEATURES: &[FeatureSpec] = &[
     },
     FeatureSpec {
         // The verdict of this row comes from `rdma::refine`, not from the
-        // generic binary/module probe — see the WHY there. What lives here is
+        // generic binary/module probe - see the WHY there. What lives here is
         // the row's identity and the packages the install button asks for:
         // `rdma-core` brings the userspace libraries and the udev rules that
         // make the kernel drivers expose usable devices.
@@ -180,7 +180,7 @@ const FEATURES: &[FeatureSpec] = &[
         // says nothing about whether this node may run the second SMB server
         // (§5.4b needs an RDMA interface that does NOT carry the default
         // gateway). The kernel module is in-tree, so only the tools are
-        // installable — `ksmbd-tools` is what every distro calls them.
+        // installable - `ksmbd-tools` is what every distro calls them.
         id: super::ksmbd::FEATURE_ID,
         binaries: super::ksmbd::TOOLS,
         kernel_module: Some(super::ksmbd::MODULE),
@@ -198,7 +198,7 @@ const FEATURES: &[FeatureSpec] = &[
     //
     // `fuse` is named as mergerfs' kernel module so the row can say when it is
     // not loaded. It is autoloaded on the first mount, so the note is
-    // informational and does not make the row "missing" — the binary is what
+    // informational and does not make the row "missing" - the binary is what
     // decides that.
     //
     // Package names are the ones the distributions use. On Arch both live in
@@ -230,7 +230,7 @@ const FEATURES: &[FeatureSpec] = &[
     // n16's "ZFS AnyRAID" row. Not a package: whether the pool feature
     // exists is a property of the OpenZFS build the `zfs` row already
     // installs, and the answer comes from `zpool upgrade -v` (`anyraid_refine`),
-    // never from a version number — a distribution may backport the feature
+    // never from a version number - a distribution may backport the feature
     // or build without it.
     FeatureSpec {
         id: ANYRAID_FEATURE_ID,
@@ -285,7 +285,7 @@ pub enum PoolFeatureListing {
 /// "Not listed" is only ever said about a COMPLETE table: the header, at
 /// least one feature and the closing legacy section must all be there, and
 /// every name line must look like a feature name. Anything else is
-/// `Unreadable` — a truncated document must never read as "this ZFS has no
+/// `Unreadable` - a truncated document must never read as "this ZFS has no
 /// AnyRAID". A name qualified with its GUID-style prefix
 /// (`org.openzfs:anyraid`) matches on the part after the colon.
 pub fn pool_feature_listed(text: &str, feature: &str) -> PoolFeatureListing {
@@ -348,8 +348,8 @@ pub fn pool_feature_listed(text: &str, feature: &str) -> PoolFeatureListing {
 /// command could not be run at all.
 ///
 /// The row is never "ok": this build has no AnyRAID creation, so a ZFS that
-/// knows the feature is `not_offered` — a grey chip, never a green OK (critic
-/// wave 9a, MINOR 8) — and the wizard keeps its card disabled with that
+/// knows the feature is `not_offered` - a grey chip, never a green OK (critic
+/// wave 9a, MINOR 8) - and the wizard keeps its card disabled with that
 /// sentence (owner decision 2026-09-26).
 fn anyraid_verdict(
     output: Option<(&str, &str)>,
@@ -477,7 +477,7 @@ async fn probe_version(binary_path: &str, feature_id: &str) -> Option<String> {
         "mdadm" => &["--version"],
         // MEASURED (2026-09-06): `snapraid --version` prints
         // `SnapRAID CLI v14.7 by Andrea Mazzoleni, https://www.snapraid.it`
-        // — the prefix is `SnapRAID CLI v`, not the `snapraid v…` this
+        // - the prefix is `SnapRAID CLI v`, not the `snapraid v…` this
         // comment used to assume. `extract_version` reads it correctly
         // because it takes the first dotted number of the first line and the
         // URL's dots carry no digits, and there is a test pinning both that
@@ -669,7 +669,7 @@ pub async fn probe(db: &DbPool) -> NasEnvironment {
             if spec.id == super::ksmbd::FEATURE_ID {
                 reasons = super::ksmbd::refine_coded(&mut feature);
             }
-            // "Present" is not "working" — see `elastic::probe_verdict`. A
+            // "Present" is not "working" - see `elastic::probe_verdict`. A
             // snapraid that segfaults answers `--version` happily and then
             // never reports a parity error, so the row would say ok over an
             // array that is not protected. Only a row the generic probe
@@ -697,8 +697,10 @@ pub async fn probe(db: &DbPool) -> NasEnvironment {
             }
             // §5.5 asks for the DH-HMAC-CHAP probe to be IN the Environment
             // tab, and the block rows must not be decided by `targetcli` /
-            // `nvmetcli` — this app never runs either. See `targets::refine`.
-            if spec.id == "iscsi" || spec.id == "nvmet" || spec.id == super::targets::DHCHAP_FEATURE_ID
+            // `nvmetcli` - this app never runs either. See `targets::refine`.
+            if spec.id == "iscsi"
+                || spec.id == "nvmet"
+                || spec.id == super::targets::DHCHAP_FEATURE_ID
             {
                 reasons = super::targets::refine_coded(&mut feature);
             }
@@ -766,7 +768,7 @@ mod tests {
         // MEASURED (2026-09-06): the real greeting of snapraid 14.7. The
         // shape this file used to assume (`snapraid v12.3 by …`) is asserted
         // beside it, so a change to the extractor cannot fix one and break
-        // the other — and the trailing URL must not be mistaken for a
+        // the other - and the trailing URL must not be mistaken for a
         // version, which is the one way this line could go wrong.
         assert_eq!(
             extract_version("SnapRAID CLI v14.7 by Andrea Mazzoleni, https://www.snapraid.it")
@@ -780,7 +782,7 @@ mod tests {
         assert_eq!(extract_version("mergerfs version: 2.40.2").as_deref(), Some("2.40.2"));
     }
 
-    /// The Elastic Array rows exist, are optional, and — for snapraid — are
+    /// The Elastic Array rows exist, are optional, and - for snapraid - are
     /// subject to the health probe rather than to the binary check alone.
     #[test]
     fn the_elastic_array_rows_are_probed_for_more_than_their_presence() {

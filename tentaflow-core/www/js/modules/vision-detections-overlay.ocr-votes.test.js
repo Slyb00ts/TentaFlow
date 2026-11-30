@@ -2,7 +2,7 @@
 // Plik: modules/vision-detections-overlay.ocr-votes.test.js
 // Opis: Testy jednostkowe głosowania OCR tablic z vision-detections-overlay.js
 //       (`zapiszGlosyOcr` + `zwyciezcaOcr`). Metody są częścią klasy ciągnącej
-//       DOM, więc — jak w ml-studio.derive-targets.test.js — ich źródło jest
+//       DOM, więc - jak w ml-studio.derive-targets.test.js - ich źródło jest
 //       wycinane z realnego pliku i ewaluowane w izolacji na atrapie `this`.
 //       Testujemy REALNY kod, nie kopię.
 // =============================================================================
@@ -43,7 +43,7 @@ function extractConst(src, name) {
 const OCR_MIN_SCORE = extractConst(source, 'OCR_MIN_SCORE');
 const TRACK_META_TTL_MS = extractConst(source, 'TRACK_META_TTL_MS');
 
-// Obie metody w jednym obiekcie — `zwyciezcaOcr` czyta to, co zapisał `zapiszGlosyOcr`.
+// Obie metody w jednym obiekcie - `zwyciezcaOcr` czyta to, co zapisał `zapiszGlosyOcr`.
 const factory = new Function(
   'OCR_MIN_SCORE',
   'TRACK_META_TTL_MS',
@@ -55,7 +55,7 @@ function makeOverlay() {
   return { ocrGlosy: new Map(), ...methods };
 }
 
-// Obie pewności NAD progiem — inaczej test sprawdzałby odsiew, a nie kolejność.
+// Obie pewności NAD progiem - inaczej test sprawdzałby odsiew, a nie kolejność.
 const CONF_LOW = OCR_MIN_SCORE + 0.05;
 const CONF_HIGH = Math.min(0.99, OCR_MIN_SCORE + 0.2);
 
@@ -67,7 +67,7 @@ test('odczyt powyżej progu wygrywa i nie rzuca wyjątkiem', () => {
   const o = makeOverlay();
   // Regresja: pętla głosowania odwoływała się do nieistniejącej zmiennej `score`
   // (miary nazywają się `conf`/`tekstConf`), więc KAŻDA ramka z odczytaną
-  // tablicą kończyła się `ReferenceError` w handlerze WS — a że rzut leciał
+  // tablicą kończyła się `ReferenceError` w handlerze WS - a że rzut leciał
   // przed zapisem ramki do bufora, overlay przestawał się aktualizować.
   o.zapiszGlosyOcr([plate('KR12345', { tekstConf: CONF_HIGH })]);
   assert.equal(o.zwyciezcaOcr(7), 'KR12345');

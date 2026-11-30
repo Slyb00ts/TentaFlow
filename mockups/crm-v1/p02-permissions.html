@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>Platform — Permissions matrix (P2)</title>
+<head><meta charset="UTF-8"><title>Platform - Permissions matrix (P2)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"></head>
 <body>
@@ -50,16 +50,16 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>Platform — Permissions matrix (P2)</h1>
+  <h1>Platform - Permissions matrix (P2)</h1>
   <p class="lead">
     <strong>Per-instance grants między addonami.</strong> Wzorzec z istniejącego TentaFlow (jak <code>uses_alias</code>, <code>uses_model</code>) rozszerzony na cały model Resource/View Contributions.
-    Nie ma „CRM ma dostęp do Contacts” — jest <code>crm/main</code> dostaje <code>contacts.read_basic</code>, <code>contacts.read_relations</code>, <code>contacts.write_activity</code>.
+    Nie ma „CRM ma dostęp do Contacts” - jest <code>crm/main</code> dostaje <code>contacts.read_basic</code>, <code>contacts.read_relations</code>, <code>contacts.write_activity</code>.
     Każdy grant audytowany, można cofnąć z efektem natychmiastowym.
   </p>
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">P2</span><h2>TentaFlow Settings — Addon permissions</h2><div class="desc">Macierz N×M addonów × capabilities. Tylko admin. Audit log na każdą zmianę.</div></div>
+<div class="screen-header"><span class="num">P2</span><h2>TentaFlow Settings - Addon permissions</h2><div class="desc">Macierz N×M addonów × capabilities. Tylko admin. Audit log na każdą zmianę.</div></div>
 
 <div class="screen-frame">
 <div class="tf-shell">
@@ -152,7 +152,7 @@
 <tr>
   <td><strong>contacts.read_basic</strong><div class="text-xs text-3">Czytanie podstawowych danych kontaktu</div></td>
   <td class="center"><span class="chip success" style="font-size:9px"><svg class="icon" style="width:9px;height:9px"><use href="#i-check"/></svg>granted</span></td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
@@ -162,17 +162,17 @@
 <tr>
   <td><strong>contacts.read_relations</strong><div class="text-xs text-3">Mapy relacji, hierarchia firm</div></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
-  <td class="center text-3">—</td>
-  <td class="center text-3"><span class="chip" style="font-size:9px">—</span></td>
-  <td class="center text-3"><span class="chip" style="font-size:9px">—</span></td>
-  <td class="center text-3"><span class="chip" style="font-size:9px">—</span></td>
-  <td class="center text-3"><span class="chip" style="font-size:9px">—</span></td>
-  <td class="center text-3"><span class="chip" style="font-size:9px">—</span></td>
+  <td class="center text-3">-</td>
+  <td class="center text-3"><span class="chip" style="font-size:9px">-</span></td>
+  <td class="center text-3"><span class="chip" style="font-size:9px">-</span></td>
+  <td class="center text-3"><span class="chip" style="font-size:9px">-</span></td>
+  <td class="center text-3"><span class="chip" style="font-size:9px">-</span></td>
+  <td class="center text-3"><span class="chip" style="font-size:9px">-</span></td>
 </tr>
 <tr>
   <td><strong>contacts.write_basic</strong><div class="text-xs text-3">Dodawanie/edycja kontaktów</div></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
@@ -183,7 +183,7 @@
 <tr><td colspan="8" style="background:var(--bg-3);font-size:10.5px;text-transform:uppercase;letter-spacing:0.08em;font-weight:800;color:var(--accent-2);padding:8px 14px;">crm (provider)</td></tr>
 <tr>
   <td><strong>crm.read_deals_for_contact</strong><div class="text-xs text-3">Lista dealów dla danego kontaktu</div></td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
@@ -193,7 +193,7 @@
 </tr>
 <tr>
   <td><strong>crm.deal.write</strong><div class="text-xs text-3">Zmiana danych deala (mutating)</div></td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center text-3">×</td>
   <td class="center"><span class="chip warning" style="font-size:9px">pending</span></td>
   <td class="center text-3">×</td>
@@ -209,7 +209,7 @@
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
 </tr>
@@ -219,7 +219,7 @@
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>
 </tr>
@@ -229,7 +229,7 @@
   <td><strong>activity.create_task</strong></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center text-3">×</td>
@@ -239,7 +239,7 @@
   <td><strong>activity.read_timeline</strong></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
-  <td class="center text-3">—</td>
+  <td class="center text-3">-</td>
   <td class="center"><span class="chip success" style="font-size:9px">granted</span></td>
   <td class="center text-3">×</td>
   <td class="center text-3">×</td>

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-choice-card.test.js
-// Description: Tests for <tf-choice-card> / <tf-choice-group> — the card that
+// Description: Tests for <tf-choice-card> / <tf-choice-group> - the card that
 // presents one option of an irreversible architectural choice. The states that
 // matter are the ones a wizard gets wrong: the consequence list, the exclusive
 // selection, and the UNAVAILABLE option that must still say what to install.
@@ -60,7 +60,7 @@ const CONTAINER = {
 };
 
 // ---------------------------------------------------------------------------
-// Card content — the mockup's mode-card, part by part
+// Card content - the mockup's mode-card, part by part
 // ---------------------------------------------------------------------------
 
 test('card: header carries icon, heading and the default pill', () => {
@@ -83,7 +83,7 @@ test('card: the description renders under the header', () => {
 test('card: the consequence list keeps a tone and a bold lead per line', () => {
   const card = mountCard(NATIVE, [
     { icon: 'check', tone: 'ok', text: 'Starts immediately, no container image' },
-    { icon: 'alert', tone: 'warn', lead: 'Code reaches the host', text: ' — no isolation' },
+    { icon: 'alert', tone: 'warn', lead: 'Code reaches the host', text: ' - no isolation' },
   ]);
   const items = [...card.querySelectorAll('.tf-choice-card__feature')];
   assert.equal(items.length, 2);
@@ -95,7 +95,7 @@ test('card: the consequence list keeps a tone and a bold lead per line', () => {
   assert.ok(items[1].classList.contains('tf-choice-card__feature--warn'));
   assert.equal(items[1].querySelector('b').textContent, 'Code reaches the host');
   assert.equal(items[1].querySelector('.tf-choice-card__feature-text').textContent,
-    'Code reaches the host — no isolation');
+    'Code reaches the host - no isolation');
 });
 
 test('card: empty and malformed features are dropped, not rendered blank', () => {
@@ -183,7 +183,7 @@ test('card: dropping the note removes it and the description link', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Group — exclusivity, keyboard, ARIA
+// Group - exclusivity, keyboard, ARIA
 // ---------------------------------------------------------------------------
 
 test('group: is a radiogroup whose cards are radios', () => {
@@ -333,7 +333,7 @@ test('css: the blocked card keeps its note at full contrast', () => {
   const block = dim.slice(0, dim.indexOf('}') + 1);
   assert.match(block, /opacity:\s*0\.45/);
   assert.equal(/tf-choice-card__note/.test(block), false,
-    'the note must NOT be in the dimmed set — it is the reason the card is blocked');
+    'the note must NOT be in the dimmed set - it is the reason the card is blocked');
 });
 
 test('css: every state the wizard needs has a rule', () => {

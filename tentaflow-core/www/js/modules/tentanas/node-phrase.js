@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/node-phrase.js — a sentence that names a node, for a named and a nameless node alike =====
+// ===== File: modules/tentanas/node-phrase.js - a sentence that names a node, for a named and a nameless node alike =====
 //
 // WHY a chooser and not `nodeLabel`. `nodeLabel` falls back to
 // "node.unnamed", which is itself a phrase with the noun in it ("Węzeł bez
@@ -9,7 +9,7 @@
 // sentence for a node with no name ("Pule na węźle bez nazwy"), and this
 // picks between the two.
 //
-// A template that only sets the name apart ("Hasło sudo — {node}") reads
+// A template that only sets the name apart ("Hasło sudo - {node}") reads
 // fine with the fallback label and keeps using `nodeLabel`.
 
 import { T } from '/js/modules/tentanas/format.js';
@@ -20,7 +20,7 @@ import { T } from '/js/modules/tentanas/format.js';
  *
  * A key with no dedicated `_unnamed` sibling falls back to the plain
  * "node.unnamed" phrase instead of leaking the raw
- * "tentanas.<key>_unnamed" string onto the screen — the header subline
+ * "tentanas.<key>_unnamed" string onto the screen - the header subline
  * (`nodeHeadSub` below) has no sibling key of its own because the bare
  * "Węzeł bez nazwy" is already the whole sentence it needs.
  */
@@ -33,7 +33,7 @@ export function nodeT(key, node, params = {}) {
 }
 
 // The node view's header subline: "węzeł {name}" for a named node, the bare
-// "Węzeł bez nazwy" for one with none — folding the fallback into the
+// "Węzeł bez nazwy" for one with none - folding the fallback into the
 // template would double the noun, same as every other phrase in this file.
 // This used to be its own copy of the same chooser, in format.js.
 // `node.head_sub_node` is the one template in this family that names its

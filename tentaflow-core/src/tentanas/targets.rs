@@ -1,12 +1,12 @@
 // =============================================================================
-// File: tentanas/targets.rs — block export: iSCSI targets and NVMe-oF
+// File: tentanas/targets.rs - block export: iSCSI targets and NVMe-oF
 //       subsystems (plan-02 §5.5, transports §5.5a, ALUA/ANA from the first
 //       version per research R8).
 //
 // Same shape as shares.rs: `tentanas.db` holds the DESIRED state, `apply`
 // rebuilds the whole node from it, and nothing is ever read back out of the
 // kernel to decide what should exist. The difference from the file protocols
-// is that configfs is EMPTY after a reboot, so `apply` is also the restore —
+// is that configfs is EMPTY after a reboot, so `apply` is also the restore -
 // §3.4 fixes this app as the only thing that recreates targets, with no
 // `targetcli saveconfig` and no `target.service` as a second source of truth.
 //
@@ -85,9 +85,9 @@ fn kconfig_verdict(text: &str, symbol: &str) -> Option<bool> {
 
 /// This kernel's build configuration, from whichever place it publishes it.
 ///
-/// `/proc/config.gz` (CONFIG_IKCONFIG_PROC) is the authoritative one — it comes
+/// `/proc/config.gz` (CONFIG_IKCONFIG_PROC) is the authoritative one - it comes
 /// from the running kernel rather than from a file some distribution may or may
-/// not install — so it is read FIRST and it is gzip, which is why `flate2` is
+/// not install - so it is read FIRST and it is gzip, which is why `flate2` is
 /// used here. Arch and its derivatives ship only this one; Debian and Fedora
 /// ship only `/boot/config-<release>`.
 fn kernel_config() -> Option<(String, String)> {
@@ -126,7 +126,7 @@ fn kernel_config() -> Option<(String, String)> {
 /// TRAP: there is no unprivileged RUNTIME probe for this. nvmet only grows
 /// `hosts/<nqn>/dhchap_key` INSIDE a host object, and creating one needs root,
 /// so a read-only check cannot see the attribute. The kernel's own build
-/// configuration is the honest source — and when the kernel publishes none at
+/// configuration is the honest source - and when the kernel publishes none at
 /// all, the answer is "unknown", which the UI shows as such instead of
 /// guessing that the feature is there.
 /// The Environment row id of the DH-HMAC-CHAP probe (n16, §5.5).
@@ -142,7 +142,7 @@ pub fn dhchap_support() -> (bool, CodedText) {
                     CodedText::new(
                         "dhchap_available",
                         &at,
-                        format!("CONFIG_NVME_TARGET_AUTH in {path} — DH-HMAC-CHAP available"),
+                        format!("CONFIG_NVME_TARGET_AUTH in {path} - DH-HMAC-CHAP available"),
                     ),
                 ),
                 Some(false) => (
@@ -169,7 +169,7 @@ pub fn dhchap_support() -> (bool, CodedText) {
                 "kernel_config_missing",
                 &[],
                 "this kernel publishes no configuration (no /proc/config.gz, no /boot/config-*), \
-                 so DH-HMAC-CHAP support cannot be confirmed — the wizard does not offer what it \
+                 so DH-HMAC-CHAP support cannot be confirmed - the wizard does not offer what it \
                  cannot confirm",
             ),
         ),
@@ -194,7 +194,7 @@ fn nvmet_rdma_module() -> bool {
 /// and the answer the root side gives ("these are the modules I loaded")
 /// cannot drift apart. Two copies of this list with nothing pinning them
 /// together is how a node ends up judged appliable on one module set while the
-/// apply loads another — round 3's cold-boot blocker, arriving by a different
+/// apply loads another - round 3's cold-boot blocker, arriving by a different
 /// door.
 pub fn modules_for(protocol: &str) -> &'static [&'static str] {
     block::modules_for(protocol)
@@ -212,8 +212,8 @@ pub fn modules_for(protocol: &str) -> &'static [&'static str] {
 /// the cold-boot case can be pinned by a test on any host.
 ///
 /// The second disjunct is the one that matters and the one that was missing:
-/// `can_serve(false, 0)` — "configfs is NOT there and every module this
-/// protocol needs exists in the kernel's tree" — is exactly a node that has
+/// `can_serve(false, 0)` - "configfs is NOT there and every module this
+/// protocol needs exists in the kernel's tree" - is exactly a node that has
 /// just rebooted, and it has to answer YES. Answering no closes a loop with no
 /// entrance, because the only thing that ever loads those modules is an apply,
 /// and an apply only reaches a target this answered yes for.
@@ -223,7 +223,7 @@ fn can_serve(configfs_present: bool, missing_modules: usize) -> bool {
 
 pub fn kernel_support(protocol: &str) -> (bool, CodedText) {
     // FIRST, before the configfs check: an unknown protocol used to fall
-    // through to LIO's tree, which exists on any node that ever served iSCSI —
+    // through to LIO's tree, which exists on any node that ever served iSCSI -
     // so "is `tentanas-nonsense` supported?" answered yes. An empty module
     // list would then also read as "nothing is missing" in `can_serve`.
     let modules = modules_for(protocol);
@@ -268,7 +268,7 @@ pub fn kernel_support(protocol: &str) -> (bool, CodedText) {
             "modules_missing",
             &[("modules", missing.join(", ")), ("protocol", protocol.to_string())],
             format!(
-                "this kernel has no {} — the {protocol} target is not built for it",
+                "this kernel has no {} - the {protocol} target is not built for it",
                 missing.join(", ")
             ),
         ),
@@ -279,7 +279,7 @@ pub fn kernel_support(protocol: &str) -> (bool, CodedText) {
 /// rows of the Environment tab (n16).
 ///
 /// WHY: the generic probe decides on a BINARY (`targetcli`, `nvmetcli`), and
-/// this app runs neither — it writes configfs itself, and the catalog has a
+/// this app runs neither - it writes configfs itself, and the catalog has a
 /// test pinning that no entry ever calls those tools. A node with a working LIO
 /// and no `targetcli-fb` package would otherwise read as "missing" and the
 /// wizard would demand a package §3.4 does not want. The kernel is the honest
@@ -305,8 +305,8 @@ pub fn refine_coded(feature: &mut FeatureState) -> Vec<tentaflow_protocol::tenta
 
     // DH-HMAC-CHAP is its own row (n16, §5.5), because it is its own
     // question: not "is nvmet here" but "can this kernel authenticate the
-    // hosts that connect to it". It has no module and no binary — the answer
-    // is a build option — so it never reads `kernel_support`.
+    // hosts that connect to it". It has no module and no binary - the answer
+    // is a build option - so it never reads `kernel_support`.
     //
     // `missing_module` is the status for "no" because that is the vocabulary
     // n16's chip understands, and it is honest: what is missing IS in the
@@ -359,16 +359,19 @@ pub const RDMA_NO_DEVICE: &str = "target_rdma_no_device";
 
 /// An RDMA transport (iSER, NVMe-oF over RDMA) on an address that no RDMA
 /// device holds, refused BEFORE anything is written: the kernel refuses it
-/// anyway — MEASURED on rig11 2026-09-27, the nvmet port link and the
-/// `iser = 1` write both fail with `ENODEV` — and it would do so after the
+/// anyway - MEASURED on rig11 2026-09-27, the nvmet port link and the
+/// `iser = 1` write both fail with `ENODEV` - and it would do so after the
 /// zvol and the TPG already exist. The every-interface portal (`0.0.0.0`)
 /// and an address the picker does not list are left to the other rules.
 ///
 /// "No RDMA device" is asked of the interface's `rdma_device`, which
 /// `interfaces` resolves through the stacking too: a VLAN over a RoCE NIC
 /// and a bond of RoCE NICs have one (`rdma::netdev_devices`, from the
-/// kernel's GID table — critic RDMA r2, MINOR 4), so they are not refused.
-pub fn rdma_portal_refusal(portal: &NasTargetPortal, interfaces: &[NasBlockInterface]) -> Option<super::refusal::Refusal> {
+/// kernel's GID table - critic RDMA r2, MINOR 4), so they are not refused.
+pub fn rdma_portal_refusal(
+    portal: &NasTargetPortal,
+    interfaces: &[NasBlockInterface],
+) -> Option<super::refusal::Refusal> {
     if !matches!(portal.transport.as_str(), "iser" | "rdma") || portal.address == "0.0.0.0" {
         return None;
     }
@@ -393,11 +396,11 @@ pub fn rdma_portal_refusal(portal: &NasTargetPortal, interfaces: &[NasBlockInter
 ///
 /// `shared` marks the one carrying the default route: that is the LAN, and a
 /// target without authentication on it is reachable from wherever the LAN
-/// reaches — which is the warning §5.5(c) asks for. It is computed here, from
+/// reaches - which is the warning §5.5(c) asks for. It is computed here, from
 /// the routing table, rather than guessed from a name.
 pub fn interfaces() -> Vec<NasBlockInterface> {
     // The device carrying each netdev, a VLAN or a bond on a RoCE NIC
-    // included (`rdma::netdev_devices`, critic RDMA r2 MINOR 4) — the map
+    // included (`rdma::netdev_devices`, critic RDMA r2 MINOR 4) - the map
     // the device list was built with, not a second sysfs walk (r3 MINOR 1),
     // and without `probe`'s `rpcrdma` module questions, which nothing here
     // asks.
@@ -444,7 +447,7 @@ pub fn interfaces() -> Vec<NasBlockInterface> {
 /// One function, because there used to be two and they disagreed. The drift
 /// check compared a portal against the LIST of an interface's addresses (so an
 /// alias was correctly not drift), while the update handler took the FIRST
-/// address of the first matching entry — and an interface carrying both
+/// address of the first matching entry - and an interface carrying both
 /// `10.10.0.9` (the one the target was bound to) and a newly added `10.10.0.5`
 /// would therefore pass the drift check and then be silently rewritten onto
 /// `10.10.0.5` by the next save, with `prune_iscsi` removing the live portal
@@ -463,7 +466,7 @@ pub fn bindable_addresses(interfaces: &[NasBlockInterface], name: &str) -> Vec<S
         .collect()
 }
 
-/// The address a NEW portal on this interface gets — the first bindable one,
+/// The address a NEW portal on this interface gets - the first bindable one,
 /// which is the one the picker shows next to the interface name. Used by the
 /// create path and by an explicit re-pick, and by nothing else: an existing
 /// portal keeps the address it was created with until somebody asks for it to
@@ -474,7 +477,7 @@ pub fn primary_address(interfaces: &[NasBlockInterface], name: &str) -> Option<S
 
 /// The interface of the node's default route, read from `/proc/net/route`:
 /// the destination of `00000000` with the gateway flag. Empty on a node with
-/// no default route, and on every platform that has no such file — where the
+/// no default route, and on every platform that has no such file - where the
 /// mutating half of this app is off anyway (§3.3).
 fn default_route_interface() -> Option<String> {
     parse_default_route(&std::fs::read_to_string("/proc/net/route").ok()?)
@@ -510,9 +513,9 @@ pub const OTHER_ORG_TARGET: &str = "a target of another organisation";
 pub const EXPORTED_BY_OTHER_ORG: &str = "*";
 
 /// Every target of the node as `org_id` may see it (migration 20): its own
-/// rows unchanged, every other organisation's row KEPT — its zvol is still
+/// rows unchanged, every other organisation's row KEPT - its zvol is still
 /// taken, its host NQNs still collide, its WWN is still a configfs object,
-/// and every check that answers those questions has to see it — but renamed
+/// and every check that answers those questions has to see it - but renamed
 /// to `OTHER_ORG_TARGET`, so no refusal and no volume list can say whose it
 /// is. A row with no known owner counts as another organisation's.
 pub fn seen_by(
@@ -531,7 +534,7 @@ pub fn seen_by(
         .collect()
 }
 
-/// The identifiers of every target NOT owned by `org_id` — name and WWN,
+/// The identifiers of every target NOT owned by `org_id` - name and WWN,
 /// what a configfs apply log line carries (`shares::scope_log`).
 pub fn foreign_target_markers(db: &DbPool, org_id: &str) -> Result<Vec<String>> {
     let owners = store::target_owners(db)?;
@@ -635,7 +638,7 @@ pub fn services() -> Vec<NasShareService> {
     ]
     .into_iter()
     .map(|(id, configfs)| {
-        // "Installed" is whether the KERNEL can serve it — the same question
+        // "Installed" is whether the KERNEL can serve it - the same question
         // `capabilities` answers, so the two halves of the UI cannot disagree.
         let (installed, detail) = kernel_support(id);
         // "Running" is whether the configfs tree is there: there is no daemon
@@ -671,7 +674,7 @@ pub fn name_valid(name: &str) -> bool {
 /// hostname, lowercased and filtered down to what an IQN's naming-authority
 /// string may hold.
 ///
-/// ONE function for both uses — `wwn_for` names the real object with it, and
+/// ONE function for both uses - `wwn_for` names the real object with it, and
 /// `capabilities` sends it to the wizard as `wwn_host`, so the step-3 preview
 /// prints the segment the node will actually use instead of guessing one from
 /// a fleet display label (which an admin can edit) or from the node id. Empty
@@ -703,15 +706,15 @@ pub enum Disposition {
     /// Make the kernel serve it.
     Apply,
     /// Take it out of the kernel. The admin disabled it, the backing volume is
-    /// gone, or the subsystem is not on this node at all — in every one of
+    /// gone, or the subsystem is not on this node at all - in every one of
     /// those a live export would be handing out something the row no longer
     /// describes.
     Remove,
     /// Report it and touch NOTHING: neither re-plumb it nor take it out.
     ///
     /// OWNER DECISION (2026-09-04), the portal-drift policy. Neither LIO nor
-    /// nvmet can bind a portal to an interface NAME — LIO's portal is
-    /// `<address>:<port>`, nvmet's is `addr_traddr` — so "portal on storage0"
+    /// nvmet can bind a portal to an interface NAME - LIO's portal is
+    /// `<address>:<port>`, nvmet's is `addr_traddr` - so "portal on storage0"
     /// only ever means "portal on the address storage0 had when it was
     /// picked". When that address moves, the app does not follow it: a block
     /// export that re-binds itself could surface on a network the admin never
@@ -745,8 +748,8 @@ pub fn target_state(
         // A row that ARRIVED disabled keeps the sentence it arrived with.
         //
         // The config import switches targets off for reasons the admin has to
-        // read — the secret is not in an export, the portal was "every
-        // interface" on somebody else's node — and writes them into exactly
+        // read - the secret is not in an export, the portal was "every
+        // interface" on somebody else's node - and writes them into exactly
         // this field. Blanking it here meant the very import that wrote the
         // sentence erased it on its next breath, leaving a grey chip and no
         // explanation anywhere but the job log.
@@ -754,7 +757,7 @@ pub fn target_state(
         // A target the admin STOPPED is the other case, and it does not keep
         // anything: its previous detail described a target that was running,
         // and leaving that under a stopped row is stale rather than useful.
-        // The two are told apart by what the row already says — an imported
+        // The two are told apart by what the row already says - an imported
         // row is written `disabled` with its reason, an active one is not.
         //
         // The carried sentence keeps the codes it arrived with, too.
@@ -783,14 +786,14 @@ pub fn target_state(
             CodedText::new(
                 "target_volume_missing",
                 &[],
-                "the backing volume does not exist — the target stays out of the kernel",
+                "the backing volume does not exist - the target stays out of the kernel",
             ),
             Disposition::Remove,
         );
     }
     // A portal bound to a named interface follows that interface's ADDRESS,
     // and neither kernel subsystem can bind a netdev (see NasTargetPortal).
-    // An address that moved is REPORTED — never re-bound, never torn out; see
+    // An address that moved is REPORTED - never re-bound, never torn out; see
     // `Disposition::Freeze` for why the owner chose that over following it.
     //
     // ALL of the interface's addresses count. A storage VLAN commonly lives on
@@ -805,8 +808,8 @@ pub fn target_state(
             continue;
         }
         // WHERE the address went matters more than that it went. If another
-        // interface of this node holds it now, the kernel is still serving —
-        // the portal is bound to the ADDRESS — and the export is reachable on
+        // interface of this node holds it now, the kernel is still serving -
+        // the portal is bound to the ADDRESS - and the export is reachable on
         // a NIC nobody picked for it, which is the case the owner's policy is
         // written against. The app still does not act on it (that would be the
         // automatic re-plumbing the decision rules out, and tearing a live
@@ -820,7 +823,7 @@ pub fn target_state(
             .map(|(name, _)| name.clone());
         // THREE cases, not two (wave-6 critic MAJOR 2): the interface holds
         // other addresses, it is THERE with none at all (link down, a DHCP
-        // lease lost — `interface_addresses` lists every interface), or it
+        // lease lost - `interface_addresses` lists every interface), or it
         // is gone from the node. Calling the second "gone" sends the admin
         // looking for a NIC that is plugged in.
         let (interface_state, on_the_interface) = match held {
@@ -834,15 +837,15 @@ pub fn target_state(
         // SERVING, so it is only made when the object is actually in the
         // kernel. After a reboot configfs is empty and the freeze keeps it
         // that way, so the address having moved means nothing is listening on
-        // it at all — telling an admin a raw disk is exposed on a NIC that
+        // it at all - telling an admin a raw disk is exposed on a NIC that
         // serves nothing is the same kind of lie as a measured zero.
         let where_now = match (&elsewhere, in_kernel) {
             (Some(name), true) => format!(
-                "the address moved to {name}, which nobody picked for this target — the export \
+                "the address moved to {name}, which nobody picked for this target - the export \
                  is reachable there"
             ),
             (Some(name), false) => format!(
-                "the address moved to {name}, which nobody picked for this target — nothing is \
+                "the address moved to {name}, which nobody picked for this target - nothing is \
                  exported on it, because this target is not in the kernel"
             ),
             (None, _) => "no interface of this node has that address".to_string(),
@@ -867,7 +870,7 @@ pub fn target_state(
                 "target_portal_moved",
                 &params,
                 format!(
-                    "portal {} is not on {} any more — {on_the_interface}, and {where_now}; the \
+                    "portal {} is not on {} any more - {on_the_interface}, and {where_now}; the \
                      target stays as it is until an admin re-picks the interface",
                     portal.address, portal.interface
                 ),
@@ -882,16 +885,16 @@ pub fn target_state(
         CodedText::new(
             "target_no_auth",
             &[],
-            "no authentication — the IQN/NQN allowlist is a filter, not a login",
+            "no authentication - the IQN/NQN allowlist is a filter, not a login",
         )
     } else {
         CodedText::default()
     };
     // "Active" is a claim about what this node is SERVING, so it is not made
     // about a target the node is not serving. A row can be judged appliable
-    // and not be in the kernel for perfectly ordinary reasons — it was saved
+    // and not be in the kernel for perfectly ordinary reasons - it was saved
     // seconds ago, the pool is still importing, the reconcile has not come
-    // round yet — and every one of them used to render as a green chip over an
+    // round yet - and every one of them used to render as a green chip over an
     // empty kernel, which is how a target lost to a transient could sit
     // "active" forever with nothing behind it.
     //
@@ -901,7 +904,7 @@ pub fn target_state(
         let detail = CodedText::new(
             "target_not_exported",
             &[],
-            "saved, but this node is not exporting it yet — the next reconcile applies it",
+            "saved, but this node is not exporting it yet - the next reconcile applies it",
         )
         .and(open);
         return ("pending", detail, Disposition::Apply);
@@ -965,7 +968,7 @@ fn open_refused_alert_key(target_id: &str) -> String {
 /// The warning that the allowlist's post-condition reset EVERY session of a
 /// target once (the TPG toggle, `block::SESSIONS_RESET_BY_TOGGLE`): the
 /// listed clients were dropped too, and reconnected by themselves. An event,
-/// not a state — each toggle closes the previous one and raises a new one,
+/// not a state - each toggle closes the previous one and raises a new one,
 /// which the admin acknowledges.
 fn sessions_reset_alert_key(target_id: &str) -> String {
     format!("target:{target_id}:toggled")
@@ -974,7 +977,7 @@ fn sessions_reset_alert_key(target_id: &str) -> String {
 /// Raises the alerts above on the helper's coded failures and closes them on
 /// the next apply of the target that went through. Raised AT ONCE, not after
 /// the sweep's three failures: a client the admin just excluded is still
-/// reading and writing the disk, or may log in again — or, when the TPG was
+/// reading and writing the disk, or may log in again - or, when the TPG was
 /// left disabled, nobody is served at all. `lines` is what the apply wrote to
 /// the job log, where a successful toggle says so.
 pub(crate) fn note_unresettable(db: &DbPool, target: &TargetRow, error: Option<&str>, lines: &[String]) {
@@ -993,9 +996,9 @@ pub(crate) fn note_unresettable(db: &DbPool, target: &TargetRow, error: Option<&
             &target.name,
             &store::AlertText::new(
                 "target_left_disabled",
-                format!("Target {}: left disabled — no client is served", target.name),
+                format!("Target {}: left disabled - no client is served", target.name),
                 "resetting the sessions of a client outside the new allowlist switched the target off, and \
-                 switching it on again failed twice — every client is cut off, the listed ones included; the \
+                 switching it on again failed twice - every client is cut off, the listed ones included; the \
                  node retries on its next apply"
                     .to_string(),
             )
@@ -1012,7 +1015,7 @@ pub(crate) fn note_unresettable(db: &DbPool, target: &TargetRow, error: Option<&
                 "target_session_not_reset",
                 format!("Target {}: a client outside the new allowlist is still connected", target.name),
                 "the allowlist is written, but a client that is not on it is still logged in and the \
-                 target's sessions could not be reset (the TPG enable toggle failed) — stop the target to \
+                 target's sessions could not be reset (the TPG enable toggle failed) - stop the target to \
                  cut every client off"
                     .to_string(),
             )
@@ -1042,7 +1045,7 @@ fn note_open_refused(db: &DbPool, target: &TargetRow, error: Option<&str>) {
                 "target_open_refused",
                 format!("Target {}: the kernel holds an allowlist this target's record does not", target.name),
                 "the target is recorded as open, but the kernel still holds an allowlist for it, and it is \
-                 never opened by accident — every apply of it is refused until an admin opens it on purpose \
+                 never opened by accident - every apply of it is refused until an admin opens it on purpose \
                  (\"Open for everyone\") or stops it"
                     .to_string(),
             )
@@ -1076,7 +1079,7 @@ fn note_sessions_reset(db: &DbPool, target: &TargetRow, error: Option<&str>, lin
                 "target_sessions_reset",
                 format!("Target {}: every session was reset once", target.name),
                 "a client outside the new allowlist was still logged in, so every session of the target was \
-                 reset once — the listed clients reconnect by themselves (about 2 s), the excluded one cannot"
+                 reset once - the listed clients reconnect by themselves (about 2 s), the excluded one cannot"
                     .to_string(),
             )
             .param("target", &target.name),
@@ -1105,7 +1108,7 @@ fn note_rebuild_failed(db: &DbPool, target: &TargetRow, error: Option<&str>) {
                 format!("Target {}: the old open target may still accept any client", target.name),
                 "the target was open and had to be rebuilt before its new allowlist could take effect; \
                  the rebuild stopped short and the target could not even be disabled, so the allowlist \
-                 is NOT in force and any client may still log in — stop the target"
+                 is NOT in force and any client may still log in - stop the target"
                     .to_string(),
             )
             .param("target", &target.name),
@@ -1123,8 +1126,8 @@ fn note_rebuild_failed(db: &DbPool, target: &TargetRow, error: Option<&str>) {
 ///
 /// This is "is the module loaded", not "can this node serve the protocol", and
 /// the difference decides whether anything comes back after a reboot. It is
-/// the right question for exactly one caller — `remove_one`, which must not
-/// try to take a target out of a tree that does not exist — and the WRONG
+/// the right question for exactly one caller - `remove_one`, which must not
+/// try to take a target out of a tree that does not exist - and the WRONG
 /// question for the verdict: see `kernel_can_serve`.
 fn configfs_present(protocol: &str) -> bool {
     let configfs = if protocol == "nvmet" {
@@ -1147,7 +1150,7 @@ fn configfs_present(protocol: &str) -> bool {
 /// `apply_one`, which only those rows reach. The modules load only once the
 /// modules are loaded, so after a reboot no target is ever restored, the
 /// restore loop reports success over an empty apply and stops trying, and the
-/// only way out is a hand-typed `modprobe` on the node — which is the exact
+/// only way out is a hand-typed `modprobe` on the node - which is the exact
 /// thing §5.5 promises never to need.
 ///
 /// `kernel_support` answers the question the verdict actually has: the tree is
@@ -1213,7 +1216,7 @@ fn secrets(cipher: &SettingsCipher, target: &TargetRow) -> Result<Secrets> {
     })
 }
 
-/// Credentials that are the right SHAPE and carry no information — what the
+/// Credentials that are the right SHAPE and carry no information - what the
 /// preview and the validation are run against, so neither needs a key and
 /// neither can leak one. `block::render` prints `***` for them anyway; the
 /// shape only has to get them past the catalog's rules, which differ per
@@ -1305,7 +1308,7 @@ fn iscsi_spec(target: &TargetRow, secrets: &Secrets) -> IscsiTargetSpec {
 /// TRAP that decides the shape of this function: nvmet keeps DH-HMAC-CHAP keys
 /// on the HOST object, which exists only because the NQN is on the allowlist.
 /// So a subsystem with authentication is always allowlisted, and one without
-/// an allowlist sets `attr_allow_any_host` — there is no third combination,
+/// an allowlist sets `attr_allow_any_host` - there is no third combination,
 /// and iSCSI's TPG-level CHAP has no counterpart. `validate_options` refuses
 /// the impossible one before a row is ever written.
 fn nvmet_spec(target: &TargetRow, secrets: &Secrets) -> NvmetSubsystemSpec {
@@ -1365,22 +1368,22 @@ pub fn preview(target: &TargetRow) -> Result<String> {
 /// The same, with the two configfs roots injected.
 ///
 /// They used to be hard-coded, which meant every `preview` test ran against
-/// the build machine's empty `/sys/kernel/config` — so the branch that decides
+/// the build machine's empty `/sys/kernel/config` - so the branch that decides
 /// what a SHARED host renders as, the one thing about this function that was
 /// wrong, was unreachable from any test.
 fn preview_in(target: &TargetRow, nvmet_root: &Path, iscsi_root: &Path) -> Result<String> {
     let secrets = placeholder_secrets(&target.protocol);
     // Observed the same way the wrapper observes before applying, so the
-    // preview shows the steps this node would REALLY take on the NEXT apply —
+    // preview shows the steps this node would REALLY take on the NEXT apply -
     // the writes it would skip because the kernel already holds them, and the
-    // objects it would REMOVE because the row no longer names them — rather
+    // objects it would REMOVE because the row no longer names them - rather
     // than a first-install plan. configfs is world-readable, so this needs no
     // privilege.
     let steps = if target.protocol == "nvmet" {
         let spec = nvmet_spec(target, &secrets);
         // NOTHING is adjusted here any more. The preview used to force every
         // shared host to `SharedAndAgrees`, which made `plan_nvmet` print
-        // "already holds exactly this key" — a claim about a 0600 attribute
+        // "already holds exactly this key" - a claim about a 0600 attribute
         // this process cannot read, on the one screen an admin opens when a
         // target is in `error`. The observation now reports what it could not
         // read (`hosts_unreadable`), the authority answers `SharedAndUnknown`,
@@ -1441,7 +1444,7 @@ pub fn validate_options(
 /// The same with `in_kernel` injected, for the reason `installed` is injected
 /// everywhere else in this file: the cross-target rule below turns on whether
 /// a sibling's configfs object EXISTS, and a build machine has no configfs at
-/// all — so without this seam the only test of that rule would be a test of
+/// all - so without this seam the only test of that rule would be a test of
 /// "nothing is ever in the kernel".
 fn validate_options_with(
     target: &TargetRow,
@@ -1487,7 +1490,7 @@ fn validate_options_with(
         // every interface is a deliberate decision the request has to carry.
         if portal.address == "0.0.0.0" && !confirm_all_interfaces {
             return Err(anyhow!(
-                "a portal on every interface (0.0.0.0) needs an explicit confirmation — \
+                "a portal on every interface (0.0.0.0) needs an explicit confirmation - \
                  pick a storage interface instead"
             ));
         }
@@ -1544,7 +1547,7 @@ fn validate_options_with(
                 // authenticates nobody, which is fine.
                 if !target.allowlisted() {
                     return Err(anyhow!(
-                        "nvmet keeps DH-HMAC-CHAP keys on the host objects of the NQN allowlist — \
+                        "nvmet keeps DH-HMAC-CHAP keys on the host objects of the NQN allowlist - \
                          an authenticated subsystem needs at least one allowed host NQN"
                     ));
                 }
@@ -1557,7 +1560,7 @@ fn validate_options_with(
     }
     if target.protocol == "nvmet" && target.port_groups.iter().any(|g| g.preferred) {
         return Err(anyhow!(
-            "NVMe ANA has no preferred-path flag — express the preference with the group state"
+            "NVMe ANA has no preferred-path flag - express the preference with the group state"
         ));
     }
     host_allowlist_conflict(target, siblings, in_kernel)?;
@@ -1573,7 +1576,7 @@ fn validate_options_with(
 }
 
 /// Every pair of nvmet rows in `targets` that cannot both be applied, one
-/// sentence per pair — for config import, which needs a WARNING rather than a
+/// sentence per pair - for config import, which needs a WARNING rather than a
 /// refusal.
 ///
 /// Three things separate this from `host_allowlist_conflict`, and each one was
@@ -1586,12 +1589,12 @@ fn validate_options_with(
 ///   * it does **not** exempt a keyless `dhchap` row. The save-time check must
 ///     (such a row cannot reach the kernel yet), but an EXPORT carries no
 ///     secrets at all (§5.8), so at import every authenticated row is keyless
-///     — exempting them made the import silent about exactly the pairs it
+///     - exempting them made the import silent about exactly the pairs it
 ///     exists to describe.
 ///   * it is **order-independent**. Asked per row against the rows already
 ///     written, the pair was announced only when the authenticated row
-///     happened to come second; in the other order — the one an export of that
-///     same pair produces — nothing was said. This walks the finished set.
+///     happened to come second; in the other order - the one an export of that
+///     same pair produces - nothing was said. This walks the finished set.
 ///
 /// Each pair is reported once, against the later row, and named by both.
 pub(crate) fn host_conflicts_in(targets: &[TargetRow]) -> Vec<(String, String)> {
@@ -1621,7 +1624,7 @@ pub(crate) fn host_conflicts_in(targets: &[TargetRow]) -> Vec<(String, String)> 
                 format!(
                     "shares host {shared} with '{}', which asks for different DH-HMAC-CHAP \
                      settings. nvmet keeps those on the host object, which is shared by the whole \
-                     node, so only one of these two targets can be applied — the other is refused \
+                     node, so only one of these two targets can be applied - the other is refused \
                      until they agree or one of them uses a different host NQN.",
                     other.name
                 ),
@@ -1638,7 +1641,7 @@ pub(crate) fn host_conflicts_in(targets: &[TargetRow]) -> Vec<(String, String)> 
 /// THE authority on an nvmet host object is `block::host_verdict`, and it must
 /// stay that way: the object is node-wide, it carries the DH-HMAC-CHAP
 /// settings, and the only source of truth about what is on it is the kernel.
-/// This is not a second authority — it is a strict SUBSET, and the subset
+/// This is not a second authority - it is a strict SUBSET, and the subset
 /// property is the entire reason a second check is allowed to exist at all.
 /// It is therefore stated here as a claim with its conditions, not as a
 /// slogan:
@@ -1656,7 +1659,7 @@ pub(crate) fn host_conflicts_in(targets: &[TargetRow]) -> Vec<(String, String)> 
 ///     object either. This check used to refuse the *other* target because of
 ///     it, with a message about an object that does not exist;
 ///   * one with the same `auth_method` as ours. The methods agreeing does not
-///     make the KEYS agree, but the core cannot compare keys — they are
+///     make the KEYS agree, but the core cannot compare keys - they are
 ///     ciphertext bound to each target's own id, so equal plaintexts are
 ///     unequal strings. That case belongs to the node and stays there.
 ///
@@ -1665,8 +1668,8 @@ pub(crate) fn host_conflicts_in(targets: &[TargetRow]) -> Vec<(String, String)> 
 /// and the other wants none.
 ///
 /// Comparison is case-insensitive. Not because a capital could otherwise hide
-/// a collision — the sibling rows already passed `validate_nqn`, and a row of
-/// our own with a capital fails a few lines below — but so that the message
+/// a collision - the sibling rows already passed `validate_nqn`, and a row of
+/// our own with a capital fails a few lines below - but so that the message
 /// the admin gets names the real problem instead of the alphabet.
 ///
 /// `in_kernel` is injected for the same reason `installed` is: this must be
@@ -1692,7 +1695,7 @@ fn host_allowlist_conflict(
             continue;
         }
         // A sibling that cannot put anything on the object cannot disagree
-        // with us about it — see the doc above for why each of these was a
+        // with us about it - see the doc above for why each of these was a
         // refusal the node would not have made.
         if !in_kernel(other) {
             continue;
@@ -1731,12 +1734,12 @@ fn host_allowlist_conflict(
 }
 
 // =============================================================================
-// evaluate — the unprivileged half, and the only thing that runs on a tick
+// evaluate - the unprivileged half, and the only thing that runs on a tick
 // =============================================================================
 
 /// Every interface of this node with the addresses it holds.
 ///
-/// One interface can carry SEVERAL IPv4 addresses — a storage VLAN often lives
+/// One interface can carry SEVERAL IPv4 addresses - a storage VLAN often lives
 /// on a secondary one, which is why the RDMA probe collects aliases too.
 /// Folding them into one address per name would make a portal bound to an
 /// alias look like it had drifted.
@@ -1754,7 +1757,7 @@ fn interface_addresses() -> BTreeMap<String, Vec<String>> {
 }
 
 /// Whether this node's kernel holds the configfs object of this target right
-/// now. An unprivileged `is_dir` — configfs is 0755.
+/// now. An unprivileged `is_dir` - configfs is 0755.
 fn object_in_kernel(target: &TargetRow) -> bool {
     let path = if target.protocol == "nvmet" {
         format!("{}/subsystems/{}", block::NVMET_CONFIGFS, target.wwn)
@@ -1768,7 +1771,7 @@ fn object_in_kernel(target: &TargetRow) -> bool {
 /// kernel and serving, left exactly as they are by the drift policy. The
 /// sharing stop refuses while one exists (critic wave 10, M3): it would have
 /// to take the export out, and neither a rollback nor the resume can put a
-/// frozen target back — re-applying it would bind an address that moved.
+/// frozen target back - re-applying it would bind an address that moved.
 pub fn frozen_targets(db: &DbPool) -> Result<Vec<TargetRow>> {
     let addresses = interface_addresses();
     Ok(frozen_among(store::list_targets(db)?, &kernel_can_serve, &addresses, &object_in_kernel, &|t| {
@@ -1778,7 +1781,7 @@ pub fn frozen_targets(db: &DbPool) -> Result<Vec<TargetRow>> {
 
 /// `frozen_targets` over given rows, with the host's facts injected. Only a
 /// target that is IN THE KERNEL counts (critic wave 10, R2-1): a drifted
-/// target configfs no longer holds — after a reboot — serves nothing, so
+/// target configfs no longer holds - after a reboot - serves nothing, so
 /// there is nothing a stop would take out and fail to put back.
 pub(crate) fn frozen_among(
     targets: Vec<TargetRow>,
@@ -1799,7 +1802,7 @@ pub fn in_kernel(target: &TargetRow) -> bool {
     object_in_kernel(target)
 }
 
-/// How many ENABLED targets this node's kernel still holds — what the
+/// How many ENABLED targets this node's kernel still holds - what the
 /// sharing stop reads back after its sweep (wave 10): a target still there
 /// is a client still holding a raw disk.
 pub fn enabled_in_kernel(db: &DbPool) -> Result<usize> {
@@ -1811,7 +1814,7 @@ pub fn enabled_in_kernel(db: &DbPool) -> Result<usize> {
 ///
 /// It touches NOTHING outside the database: the whole judgement is the node's
 /// interface list plus a `stat` of each backing device node plus a `stat` of
-/// the configfs object. No privilege, no helper, no `zfs` — which is why it
+/// the configfs object. No privilege, no helper, no `zfs` - which is why it
 /// can run on every tick of the restore loop, and why it must.
 ///
 /// `installed` is injected for the same reason `target_state` takes it: the
@@ -1831,7 +1834,7 @@ fn evaluate_rows(
     // function SWEEPS the retry memory on every judgement, so with a global
     // one any test that judged rows quietly emptied the set another test was
     // asserting against. That was the whole reason the three production entry
-    // points had no test — the seam is one parameter wide.
+    // points had no test - the seam is one parameter wide.
     retries: &RetryMemory,
     // The last tick's lost RDMA listeners (`LostListeners`), injected for
     // the same reason `retries` is.
@@ -1849,7 +1852,7 @@ fn evaluate_rows(
         // Asked of the DEVICE NODE, not of `zfs list`. A zvol the kernel can
         // open is a zvol that exists, and this cannot report "gone" because a
         // `zfs` invocation timed out, lost a race with an import, or vanished
-        // in an upgrade — which would otherwise tear every live target out of
+        // in an upgrade - which would otherwise tear every live target out of
         // the kernel and persist `error` in the database.
         let volume_exists = target
             .luns
@@ -1863,7 +1866,7 @@ fn evaluate_rows(
         let (state, mut detail) = judge_listeners(db, target, state, detail, lost, log);
         // The drift alert (§5.5, owner decision 2026-09-04). The admin who
         // picked an interface has to HEAR that the portal is no longer on it,
-        // and a state chip on a tab nobody is looking at is not hearing it —
+        // and a state chip on a tab nobody is looking at is not hearing it -
         // the export is silently unreachable until someone opens n12. The
         // alert closes itself when the address comes back, the same way a
         // disk health alert does.
@@ -1918,15 +1921,15 @@ fn evaluate_rows(
             store::set_target_state(db, &target.target_id, state, &detail, &detail.reasons)?;
         }
         // Since WHEN the backing volume has been missing. Recorded here
-        // because this is the one place that already asks — and recorded as a
+        // because this is the one place that already asks - and recorded as a
         // TIMESTAMP rather than a tick count so that judging the same row
         // twice in one tick (the sweep re-judges under the lock) cannot make
         // the answer arrive sooner. See `removal_is_due`.
         GraceClock::global().note(&target.target_id, volume_exists);
         disposition.insert(target.target_id.clone(), verdict);
         // Logged only when it CHANGED. `state_detail` is non-empty for every
-        // target without authentication — the most common configuration there
-        // is — so an unconditional line here was 4320 identical INFO lines a
+        // target without authentication - the most common configuration there
+        // is - so an unconditional line here was 4320 identical INFO lines a
         // day per such target, 43 000 on a ten-target node, burying every line
         // that meant something. `set_target_state` above is already gated this
         // way and so is `resolve_alert`; the log was the one that was not.
@@ -1961,8 +1964,8 @@ fn judge_listeners(
     // A lost RDMA listener (critic RDMA r1, MAJOR 2). configfs keeps
     // asking for it after the kernel dropped it (measured, R.5), so
     // nothing above can see it: only the CM table read by the tick does.
-    // An `active` target with one is NOT active — its iSER / NVMe-oF over
-    // RDMA initiators reach nothing — and its organisation hears it as an
+    // An `active` target with one is NOT active - its iSER / NVMe-oF over
+    // RDMA initiators reach nothing - and its organisation hears it as an
     // alert, closed again by the first tick that finds the listener back.
     // The verdict stays: the object is in the kernel, and re-applying it
     // would write the same `iser = 1` / port link and recreate nothing.
@@ -2013,13 +2016,13 @@ fn judge_listeners(
 /// `Path::exists` on `/dev/zvol/...` at one instant, and `sweep_removals` acts
 /// on it by cutting a client off from a raw disk mid-write. A udev link that
 /// has not appeared yet, a pool re-importing, a `zpool export` an admin is
-/// about to undo — all of them read exactly like "this volume is gone
+/// about to undo - all of them read exactly like "this volume is gone
 /// forever" to a single `stat`. The drift decision already says a live
 /// initiator must not lose its disk over a transient; a device node is the
 /// same kind of fact as an address.
 ///
 /// It does NOT delay the report. The row goes red and the detail says what
-/// happened on the very first judgement — only the privileged, destructive
+/// happened on the very first judgement - only the privileged, destructive
 /// half waits.
 ///
 /// NINETY SECONDS IS A JUDGEMENT, not a measurement. A udev link appears in
@@ -2027,7 +2030,7 @@ fn judge_listeners(
 /// nobody has measured either on the machines this runs on. The failure
 /// direction is what makes the guess acceptable: too short costs an
 /// interruption the apply sweep closes within twenty seconds, too long leaves
-/// a client with I/O errors instead of a disk that cleanly went away — and of
+/// a client with I/O errors instead of a disk that cleanly went away - and of
 /// those two, the second is the one that does not destroy anything.
 const VOLUME_GONE_GRACE: Duration = Duration::from_secs(90);
 
@@ -2037,12 +2040,12 @@ const VOLUME_GONE_GRACE: Duration = Duration::from_secs(90);
 /// half. Three things produce `Remove` and they do not deserve the same
 /// treatment:
 ///
-///   * `!enabled` — the admin pressed "stop". No confirmation needed; that IS
+///   * `!enabled` - the admin pressed "stop". No confirmation needed; that IS
 ///     the confirmation.
-///   * the kernel cannot serve the protocol — unreachable while the object is
+///   * the kernel cannot serve the protocol - unreachable while the object is
 ///     in configfs, since the tree being there is what `kernel_can_serve`
 ///     answers yes to.
-///   * the backing volume is gone — one `stat`, and the thing it triggers is
+///   * the backing volume is gone - one `stat`, and the thing it triggers is
 ///     taking a raw disk away from a client that is writing to it. This one
 ///     waits for `VOLUME_GONE_GRACE` of continuous absence.
 fn removal_is_due(target: &TargetRow) -> bool {
@@ -2054,7 +2057,7 @@ fn removal_is_due(target: &TargetRow) -> bool {
 /// The clock is a parameter for the reason `installed` and `in_kernel` are:
 /// the global one is process state, and `cargo test` runs tests in parallel.
 /// Three tests used to share it under the same target id, winding it backwards
-/// and clearing it wholesale — so the two tests guarding the previous round's
+/// and clearing it wholesale - so the two tests guarding the previous round's
 /// blocker fix could go either way depending on thread order, in both
 /// directions. A test that can pass while the code is broken is worse than no
 /// test, and these were the ones watching a client's disk.
@@ -2094,7 +2097,7 @@ impl GraceClock {
     }
 
     /// `or_insert_with`, never `insert`: judging the same row twice in one
-    /// tick — which the sweeps do, re-judging under the lock — must not bring
+    /// tick - which the sweeps do, re-judging under the lock - must not bring
     /// the deadline closer. That is why this is a timestamp and not a counter.
     fn note(&self, target_id: &str, volume_exists: bool) {
         let Ok(mut since) = self.0.lock() else {
@@ -2134,7 +2137,7 @@ impl GraceClock {
         let mut since = self.0.lock().expect("grace clock");
         let at = since
             .get_mut(target_id)
-            .unwrap_or_else(|| panic!("{target_id} has no mark to rewind — `note` did not record"));
+            .unwrap_or_else(|| panic!("{target_id} has no mark to rewind - `note` did not record"));
         *at = std::time::Instant::now() - by;
     }
 }
@@ -2160,12 +2163,12 @@ pub struct Evaluation {
 /// The tick version: judge every row, persist, alert, and touch no kernel.
 ///
 /// It deliberately does NOT take `apply_lock`. Taking it would make the
-/// judgement wait behind a running apply — and the judgement is what raises the
+/// judgement wait behind a running apply - and the judgement is what raises the
 /// drift alert, the one thing on this path that has to happen on a schedule
 /// rather than when a mutation finishes. The cost of not taking it is bounded
 /// and small: a judgement that races an apply can persist a `state_detail`
 /// computed a moment before that apply's own, and the next tick recomputes it
-/// twenty seconds later. Nothing downstream reads `state` to decide anything —
+/// twenty seconds later. Nothing downstream reads `state` to decide anything -
 /// every verdict comes from `Disposition`, and the sweeps re-judge under the
 /// lock precisely so that no ACTION rests on this reading.
 pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
@@ -2202,7 +2205,7 @@ pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
 ///
 /// WHY this exists next to `object_in_kernel`. The apply gate asks "is the
 /// object there", and `apply_plan` STOPS AT THE FIRST FAILED STEP while the
-/// object's own `mkdir` is one of the earliest steps in both plans — nvmet's
+/// object's own `mkdir` is one of the earliest steps in both plans - nvmet's
 /// is the very first. So a plan that dies on the portal, on a namespace or on
 /// `{tpg}/enable` leaves a directory that serves nothing, and a gate that only
 /// looks for the directory reads that as "done": green chip, no retry, no
@@ -2210,7 +2213,7 @@ pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
 ///
 /// Remembering the failure is the cheap half of the answer. The expensive half
 /// would be observing what the kernel is actually SERVING (`{tpg}/enable`,
-/// `{port}/subsystems/<nqn>`) — reads this app has never measured as
+/// `{port}/subsystems/<nqn>`) - reads this app has never measured as
 /// unprivileged, unlike the ones it already makes. This needs no new reading
 /// and closes the loop deterministically: whatever failed is retried under the
 /// same backoff until it stops failing.
@@ -2218,7 +2221,7 @@ pub fn evaluate(db: &DbPool) -> Result<Evaluation> {
 /// In-memory on purpose: after a restart nothing is remembered, and the
 /// one-shot restore re-applies every row anyway.
 /// The set itself. One instance per caller-supplied memory; `global()` is the
-/// process-wide one the tick and the sweeps share, and a test makes its own —
+/// process-wide one the tick and the sweeps share, and a test makes its own -
 /// exactly the shape `GraceClock` has, and for exactly the same reason. This
 /// is process state and `cargo test` runs tests in parallel: `evaluate_rows`
 /// calls `forget_missing` on every judgement, so a test asserting against the
@@ -2283,7 +2286,7 @@ const ELEVATION_ALERT_KEY: &str = "elevation:channel";
 /// 2026-09-04 (§3.4): a node without a provisioned channel does not count as
 /// ready to serve, and its absence is a FAULT rather than a neutral state.
 /// configfs is empty after every reboot and §3.4 forbids `target.service`, so
-/// on such a node exports do not come back until a human arms the channel —
+/// on such a node exports do not come back until a human arms the channel -
 /// for SMB an inconvenience, for a raw disk handed to a hypervisor a datastore
 /// with no disk.
 ///
@@ -2292,8 +2295,8 @@ const ELEVATION_ALERT_KEY: &str = "elevation:channel";
 ///   * there is block work waiting.
 ///
 /// The first version resolved only when the channel came back, so an admin who
-/// instead deleted the row the alert was about — or whose vanished zvol
-/// returned — kept a red alert about work that no longer exists, with no
+/// instead deleted the row the alert was about - or whose vanished zvol
+/// returned - kept a red alert about work that no longer exists, with no
 /// action that could clear it. Same shape as `RetryClock`'s "nothing pending
 /// is success".
 ///
@@ -2318,12 +2321,12 @@ fn channel_alert(
 
 /// The rows the removal sweep would act on, given a judgement.
 ///
-/// (Test note: `in_kernel` is injected for the same reason `installed` is —
+/// (Test note: `in_kernel` is injected for the same reason `installed` is -
 /// so the selection can be exercised on a host with no configfs at all,
 /// instead of a test rewriting the filter and agreeing with itself.)
 ///
 /// ONE function, called both by the gate that decides whether the tick reaches
-/// for the privilege channel and by the sweep that does the removing — so the
+/// for the privilege channel and by the sweep that does the removing - so the
 /// two can never disagree, and so a test can exercise the real selection
 /// instead of a copy of it. `in_kernel` is injected for the same reason
 /// `installed` is: the selection has to be testable on a host with no configfs
@@ -2331,11 +2334,11 @@ fn channel_alert(
 ///
 /// Three conditions, each carrying its own weight:
 ///   * the verdict is `Remove`. `Freeze` is a DIFFERENT variant and can never
-///     appear here — that is the property the owner's drift decision rests on,
+///     appear here - that is the property the owner's drift decision rests on,
 ///     and widening this to "not Apply" would quietly break it;
 ///   * the object is actually in the kernel, so a row that was never applied
 ///     is not swept forever;
-///   * the removal is DUE (`removal_is_due`) — a vanished volume waits out its
+///   * the removal is DUE (`removal_is_due`) - a vanished volume waits out its
 ///     grace period before a client loses a disk over it.
 fn rows_to_remove<'a>(
     targets: &'a [TargetRow],
@@ -2357,13 +2360,13 @@ fn rows_to_remove<'a>(
 /// The wording matters because the two are not the same question. "Not
 /// exporting" is what the gate WANTS to ask; "no directory" is what it can ask
 /// cheaply and without a reading this app has never measured as unprivileged.
-/// The gap between them — a plan that died after `mkdir` and before
-/// `{tpg}/enable` — is what the remembered failure covers.
+/// The gap between them - a plan that died after `mkdir` and before
+/// `{tpg}/enable` - is what the remembered failure covers.
 ///
 /// The missing half of the reconcile, and its absence was the blocker. Every
 /// path that puts something INTO the kernel used to be a mutation of that one
 /// row, a config import, or a one-shot restore whose latch closed on the first
-/// `Ok` — including an `Ok` that applied nothing because every row had been
+/// `Ok` - including an `Ok` that applied nothing because every row had been
 /// judged `Remove`. So: a zvol whose udev link had not appeared yet produced a
 /// green job and no target; a pool that came back after a `zpool export`
 /// produced a green row and no target; and a reboot where the pool imported
@@ -2371,7 +2374,7 @@ fn rows_to_remove<'a>(
 /// the kernel modules.
 ///
 /// `object_in_kernel` is an unprivileged `is_dir`, so asking this costs a
-/// `stat` per row — the same price the removal gate pays. What that saves is
+/// `stat` per row - the same price the removal gate pays. What that saves is
 /// the CATALOG invocation, not the sudo: the tick reaches these gates from
 /// inside `channel_available`, which runs `sudo -n -- tentanas-helper
 /// --version` on every tick whatever they answer.
@@ -2395,16 +2398,16 @@ fn rows_to_apply<'a>(
 /// not "is it frozen". It used to be only the second, and the gap was a green
 /// job for three different saves the kernel never heard:
 ///
-///   * FROZEN (portal drift) — `apply` skips the row on purpose, so the most
+///   * FROZEN (portal drift) - `apply` skips the row on purpose, so the most
 ///     likely reaction to a drift alert, taking an initiator off the allowlist
 ///     of the target the alert is about, got a green "saved" for a revocation
 ///     nothing performed. This was the original case.
-///   * judged `Apply`, not in the kernel — a target created on a zvol whose
+///   * judged `Apply`, not in the kernel - a target created on a zvol whose
 ///     udev link had not appeared yet is judged `Remove` at that instant,
 ///     applies nothing, and reports success for a target that does not exist.
 ///     The tick's apply sweep will pick it up within twenty seconds, but the
 ///     job that claimed to have made it must not claim that.
-///   * judged `Remove`, still in the kernel — "Stop target" where the removal
+///   * judged `Remove`, still in the kernel - "Stop target" where the removal
 ///     failed. The chip says stopped, the toast says stopped, and the client
 ///     keeps writing to a raw disk.
 ///
@@ -2438,7 +2441,7 @@ pub fn unapplied_reason(db: &DbPool, name: &str) -> Result<Option<String>> {
     Ok(match (verdict, in_kernel) {
         (Disposition::Freeze, _) => because("this target was left exactly as it is"),
         (Disposition::Apply, false) => {
-            because("this node is not exporting it yet — the next reconcile will try again")
+            because("this node is not exporting it yet - the next reconcile will try again")
         }
         (Disposition::Remove, true) => {
             because("it is still in this node's kernel and still serving clients")
@@ -2453,7 +2456,7 @@ pub fn unapplied_reason(db: &DbPool, name: &str) -> Result<Option<String>> {
 /// other's view of a NODE-WIDE resource. `observe_nvmet` picks the lowest free
 /// port index out of the directories that exist; two concurrent runs pick the
 /// SAME index, both `mkdir` it, and the second one's `addr_traddr` write lands
-/// on a port the first has already enabled by linking a subsystem into it —
+/// on a port the first has already enabled by linking a subsystem into it -
 /// which is -EACCES (measured: "Disable port '247' before changing attribute
 /// in nvmet_addr_traddr_store"), and `apply_plan` stops at the first failed
 /// step, leaving a subsystem with no port. Two admins saving two targets is
@@ -2480,8 +2483,8 @@ fn apply_lock() -> &'static tokio::sync::Mutex<()> {
 /// `scope` is what narrows a save to one row).
 ///
 /// WHY the scope exists (owner decision 2026-09-04): every mutation used to
-/// re-render every target on the node. Nothing about that was unsafe —
-/// re-applying a live target is measured not to drop a session — but it made
+/// re-render every target on the node. Nothing about that was unsafe -
+/// re-applying a live target is measured not to drop a session - but it made
 /// one edit write ~300 configfs attributes on a 20-target node, put twenty
 /// full plans in the job log of a single save so the lines that mattered could
 /// not be found, and gave two concurrent saves twenty chances at the port
@@ -2517,21 +2520,21 @@ pub async fn apply(
 /// can find it), `…/hosts/<host nqn>` of the other tenant's clients,
 /// `…/addr_traddr = <its portal>`. A denylist over that text leaks whatever
 /// the list forgot. Neither operation needs another tenant's rows re-applied
-/// — so it does not touch them, and there is nothing of theirs to filter:
+/// - so it does not touch them, and there is nothing of theirs to filter:
 ///
 ///   * the delete takes out ONE target through `remove`, which unlinks a
 ///     shared nvmet port or host object only when this target was the last
-///     one using it (`remove_nvmet`), and a LIO target owns its whole tree —
+///     one using it (`remove_nvmet`), and a LIO target owns its whole tree -
 ///     nothing another target serves changes, so nothing needs re-applying;
 ///   * the import creates only the importing organisation's rows;
 ///   * whatever of another organisation's IS out of step, the node's own
 ///     reconcile (`sweep_applies`/`sweep_removals` on every armed tick, the
 ///     restore after a reboot) puts right, unscoped, with its log in the node
-///     log — which is where a tenant's job log has no business reaching.
+///     log - which is where a tenant's job log has no business reaching.
 ///
 /// Orphans are foreign to everybody: their row is gone, their owner unknown,
 /// and their WWN and backstore embed the name they had. They are still
-/// swept here — the delete is where they come from — but the job does not
+/// swept here - the delete is where they come from - but the job does not
 /// mention them, not even as a count (wave-4 round-2 critic minor 3): "1
 /// leftover was taken out" tells the tenant that some delete failed on this
 /// node earlier, and nothing proves it was theirs. Their kernel lines, the
@@ -2539,7 +2542,7 @@ pub async fn apply(
 /// teardown error go to the node log. An orphan whose teardown FAILS does not
 /// fail the job either: the caller could not act on it.
 ///
-/// The other organisations' rows are not mentioned at all — not even as a
+/// The other organisations' rows are not mentioned at all - not even as a
 /// count (wave-4 critic M1): a tenant cannot learn how many targets other
 /// organisations have on this node any other way, and a count repeated in
 /// every delete's log would tell it that number over time.
@@ -2626,7 +2629,7 @@ async fn apply_for_org_with(
 }
 
 /// The part of one reconcile `org_id` may read: the log lines that name no
-/// other organisation's target, and — when anything failed — the error of its
+/// other organisation's target, and - when anything failed - the error of its
 /// OWN targets.
 ///
 /// A failure of the caller's own target whose TEXT mentions a foreign target
@@ -2639,8 +2642,8 @@ async fn apply_for_org_with(
 /// touches rows it read as `org_id`'s, under the lock that lists them. There
 /// used to be an "{n} other target(s) could not be reconciled" count for the
 /// rest, which could never be non-zero (wave-4 round-2 critic minor 7). The
-/// owner check stays as a guard against a failure it cannot name — a row
-/// deleted after that locked read no longer has an owner in `owners` — and
+/// owner check stays as a guard against a failure it cannot name - a row
+/// deleted after that locked read no longer has an owner in `owners` - and
 /// such a failure is said without a name, so the job never fails silently.
 fn scope_outcome(
     log: Vec<String>,
@@ -2684,8 +2687,8 @@ fn failure_error_visible(error: &str, markers: &[String]) -> bool {
     !super::shares::scope_log(vec![error.to_string()], markers).is_empty()
 }
 
-/// One target a reconcile could not bring to its verdict. Kept structured —
-/// not a pre-joined sentence — so every reader can decide which of them it
+/// One target a reconcile could not bring to its verdict. Kept structured -
+/// not a pre-joined sentence - so every reader can decide which of them it
 /// may name (`scope_outcome`, `report_target_failures`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TargetFailure {
@@ -2706,7 +2709,7 @@ impl TargetFailure {
 }
 
 /// The node-local sentence of several failures: `"{name}: {error}; …"`. For
-/// the node log and the unscoped `apply` only — never for a tenant.
+/// the node log and the unscoped `apply` only - never for a tenant.
 fn joined(failed: &[TargetFailure]) -> String {
     failed
         .iter()
@@ -2719,10 +2722,10 @@ fn joined(failed: &[TargetFailure]) -> String {
 /// node-wide whatever this says.
 #[derive(Debug, Clone, Copy)]
 enum Reach<'a> {
-    /// Every row, plus the orphan sweep: the restore — the SERVING side, which
+    /// Every row, plus the orphan sweep: the restore - the SERVING side, which
     /// has to put every organisation's targets back after a reboot.
     Node,
-    /// The rows `org_id` owns — all of them, or the one `target` names —
+    /// The rows `org_id` owns - all of them, or the one `target` names -
     /// and, when `target` is `None`, the orphan sweep with its kernel lines
     /// kept out of the returned log. See `apply_for_org`.
     Org {
@@ -2755,7 +2758,7 @@ struct Report {
 ///
 /// An enum and not a trait: there is one production executor, the test one
 /// exists only under `cfg(test)`, and a plain `match` keeps the futures of
-/// `apply_report` exactly as `Send` as they were — the jobs that await them
+/// `apply_report` exactly as `Send` as they were - the jobs that await them
 /// are spawned on the runtime.
 enum Executor {
     /// The privileged helper, through the broker.
@@ -2767,7 +2770,7 @@ enum Executor {
 }
 
 impl Executor {
-    /// Whether this node can serve `protocol` — the verdict's input.
+    /// Whether this node can serve `protocol` - the verdict's input.
     fn can_serve(&self, protocol: &str) -> bool {
         match self {
             Executor::Helper => kernel_can_serve(protocol),
@@ -2776,7 +2779,7 @@ impl Executor {
         }
     }
 
-    /// Whether the target's configfs object is there now — the removal gate.
+    /// Whether the target's configfs object is there now - the removal gate.
     fn in_kernel(&self, target: &TargetRow) -> bool {
         match self {
             Executor::Helper => object_in_kernel(target),
@@ -2841,7 +2844,7 @@ async fn apply_report(
     let mut targets = store::list_targets(db)?;
     // Read under the same lock as the rows, so the owner of every row this
     // run touches is the owner it had when it was listed. Only an
-    // organisation's reconcile needs it — and it needs it BEFORE the kernel
+    // organisation's reconcile needs it - and it needs it BEFORE the kernel
     // half, because "whose row is this" is what decides whether it is touched
     // at all. Unreadable means nothing is touched.
     let owners = match reach {
@@ -2855,7 +2858,7 @@ async fn apply_report(
         _ => true,
     };
     // The kernel half only ever touches the rows in reach. A target nobody
-    // changed is left exactly as it is — including a broken one, whose error
+    // changed is left exactly as it is - including a broken one, whose error
     // belongs to its own save and not to somebody else's.
     let in_reach = |target: &TargetRow| match reach {
         Reach::Node => true,
@@ -2865,8 +2868,8 @@ async fn apply_report(
     };
 
     // What to do with each row, keyed by target id. It cannot live on
-    // `TargetRow` — the row is the DESIRED state and this is a verdict about
-    // the node — and the two loops below need it after the judging loop ends.
+    // `TargetRow` - the row is the DESIRED state and this is a verdict about
+    // the node - and the two loops below need it after the judging loop ends.
     let mut judged = Vec::new();
     let disposition = evaluate_rows(
         db,
@@ -2877,7 +2880,7 @@ async fn apply_report(
         &mut judged,
     )?;
     // Every judging line is `"{name}: …"`. An organisation's job keeps the
-    // lines of ITS rows by that prefix — an allowlist, which a name it does
+    // lines of ITS rows by that prefix - an allowlist, which a name it does
     // not know cannot slip through (a name holds no ':' or ' ', `name_valid`).
     let mut log: Vec<String> = match reach {
         Reach::Org { .. } => {
@@ -2895,7 +2898,7 @@ async fn apply_report(
     };
     let mut report = Report::default();
 
-    // A frozen target is left ALONE — not removed, not re-applied — so both
+    // A frozen target is left ALONE - not removed, not re-applied - so both
     // loops below have to skip it. Reading the verdict rather than the state
     // is what keeps that promise: `error` alone would send it to the removal
     // loop with everything else that is not active.
@@ -2914,7 +2917,7 @@ async fn apply_report(
     // a raw disk.
     //
     // Through `enact_removals`, which is the ONLY way a row-judged removal
-    // reaches the kernel — so this path cannot drift away from the tick's the
+    // reaches the kernel - so this path cannot drift away from the tick's the
     // way it did when the grace period was added to one of them and not the
     // other. That is not hypothetical: this loop used to have its own
     // predicate, and the node-wide apply was then reached by the delete, the
@@ -2926,12 +2929,12 @@ async fn apply_report(
 
     // Orphans: an object this app created whose row is gone. It happens when a
     // delete removed the row and its job then failed (no channel, mode B with
-    // no password, a restart in between). Nothing else would ever take it out —
-    // `apply` iterates rows, and a row is exactly what an orphan lacks — so it
+    // no password, a restart in between). Nothing else would ever take it out -
+    // `apply` iterates rows, and a row is exactly what an orphan lacks - so it
     // would keep exporting until the next reboot, which is the orphan §5.8
     // forbids. Only names under this app's own WWN authority are touched.
     //
-    // Node-wide by definition — an orphan has no target id to be in scope of —
+    // Node-wide by definition - an orphan has no target id to be in scope of -
     // so it runs for the restore and for an organisation's delete or import,
     // never for a one-row save. For an organisation its lines are the helper's
     // teardown of an object that may have been ANOTHER organisation's target
@@ -2982,7 +2985,7 @@ async fn apply_report(
     //
     // NOT through `rows_to_apply`, and the difference is deliberate rather
     // than an oversight of the kind the removal side just had. `rows_to_apply`
-    // selects rows the node is NOT serving — the right question for a periodic
+    // selects rows the node is NOT serving - the right question for a periodic
     // sweep, whose whole job is to notice what is missing. `apply` is the
     // mutation path: re-rendering a target that IS live is precisely what a
     // wizard save has to do, and is measured to be safe. One condition, two
@@ -2992,7 +2995,7 @@ async fn apply_report(
         .filter(|t| in_reach(t) && verdict_of(t) == Disposition::Apply)
     {
         let outcome = executor.apply(db, cipher, target, explicit, &mut log).await;
-        // Remembered either way — see `RetryMemory`. A plan that died
+        // Remembered either way - see `RetryMemory`. A plan that died
         // halfway leaves the target's configfs directory behind, so the
         // "is it in the kernel" gate would read it as finished and never come
         // back to it.
@@ -3038,32 +3041,32 @@ async fn judge_off_runtime(db: &DbPool) -> Result<(Vec<TargetRow>, BTreeMap<Stri
 /// narrowing `apply` to one target made that worse: before, any edit of any
 /// target on the node swept the whole list. So at 03:00 a zvol's device node
 /// disappears, the tick judges the row `error` with "the target stays out of
-/// the kernel" — and the sentence is false. The target is still in configfs,
+/// the kernel" - and the sentence is false. The target is still in configfs,
 /// `{tpg}/enable` still reads 1, and the initiator gets I/O errors from a disk
 /// that is gone instead of a disk that cleanly went away. Plan §5.5 says a
 /// target whose backing volume is gone has to leave the kernel, and §5.8
 /// forbids orphans; the verdict existed, the executor did not.
 ///
-/// It runs the removal loop and nothing else — it never applies, so it cannot
+/// It runs the removal loop and nothing else - it never applies, so it cannot
 /// resurrect anything. `Disposition::Freeze` is skipped by `rows_to_remove`,
 /// which selects `Remove` and only `Remove`: a drifted portal is a different
 /// variant, and that is what keeps this from becoming the automatic teardown
 /// the owner's drift decision rules out.
 ///
 /// It DOES re-judge every row on the way in (`evaluate_rows` persists states
-/// and raises or resolves alerts as it goes) — deliberately, because acting on
+/// and raises or resolves alerts as it goes) - deliberately, because acting on
 /// the tick's judgement without re-taking it under the lock would mean
 /// removing a target a mutation resurrected a millisecond ago.
 ///
 /// The orphan sweep is deliberately NOT here. An orphan has no row and no
 /// verdict, its detection is a `read_dir` of two directories, and the full
-/// reconciles — the restore's `apply`, and the delete's and the
-/// import's `apply_for_org(None)` — are where it belongs. This is about rows
+/// reconciles - the restore's `apply`, and the delete's and the
+/// import's `apply_for_org(None)` - are where it belongs. This is about rows
 /// the node has already judged.
 ///
 /// Errors are RETURNED, not logged and forgotten: a removal the kernel refuses
 /// is a target still handing a client a raw disk, and the caller backs off and
-/// raises an alert about it — per target, to the target's organisation
+/// raises an alert about it - per target, to the target's organisation
 /// (`Sweep::failed`). `Err` is the sweep itself failing, which names no target.
 pub async fn sweep_removals(db: &DbPool, explicit: Option<&ElevationToken>) -> Result<Sweep> {
     let _guard = apply_lock().lock().await;
@@ -3086,7 +3089,7 @@ pub async fn sweep_removals(db: &DbPool, explicit: Option<&ElevationToken>) -> R
 
 /// What one periodic sweep did: its node-log lines and the targets it could
 /// not bring to their verdict. The failures stay structured because they go
-/// to DIFFERENT readers — each one to its own target's organisation — and a
+/// to DIFFERENT readers - each one to its own target's organisation - and a
 /// joined sentence (what this used to return as its `Err`) can only go to
 /// everybody or to nobody.
 #[derive(Debug, Default)]
@@ -3103,30 +3106,30 @@ pub struct Sweep {
 /// other one kept the old behaviour: round 5 gave `Remove` an executor on the
 /// tick and left `Apply` without one; round 6 fixed that and left the 90 s
 /// grace period living only in `sweep_removals`, so the removal loop inside
-/// `apply` — then reached by the delete, the config import and the one-shot
-/// restore, all node-wide — tore a live export out on the first missed `stat`. Each time
+/// `apply` - then reached by the delete, the config import and the one-shot
+/// restore, all node-wide - tore a live export out on the first missed `stat`. Each time
 /// the trigger was fixed and the shape was not.
 ///
 /// So the selection and the doing are the same function. A caller that wants to
 /// act on the `Remove` VERDICT cannot get the rows without also getting
-/// `rows_to_remove`'s three conditions — verdict, `in_kernel`, and
+/// `rows_to_remove`'s three conditions - verdict, `in_kernel`, and
 /// `removal_is_due`: `rows_to_remove` has exactly two callers, the gate in
 /// `evaluate` and this function, and this function has exactly two,
 /// `apply_report` (behind `apply` and `apply_for_org`) and `sweep_removals`.
 ///
 /// `remove_one` itself has three OTHER callers, none of which is acting on a
 /// verdict and none of which may be read as a way around this one:
-///   * the orphan loop in `apply_report` — a configfs object with no row at all, so
+///   * the orphan loop in `apply_report` - a configfs object with no row at all, so
 ///     there is no verdict to consult and a synthetic `TargetRow` is built
 ///     from the object's own name;
-///   * `remove()` — the admin deleted the target; the row is already out of
+///   * `remove()` - the admin deleted the target; the row is already out of
 ///     the database when the kernel side runs;
-///   * `remove_all()` — uninstall (§5.8), deliberately verdict-free and
+///   * `remove_all()` - uninstall (§5.8), deliberately verdict-free and
 ///     deliberately including `Freeze`d rows: the point is to leave nothing of
 ///     this app in the kernel, and a frozen row is still an export.
 ///
-/// `in_reach` narrows WHICH rows — one target for a save, one organisation's
-/// rows for its delete or import, every row for the node's own reconcile — and
+/// `in_reach` narrows WHICH rows - one target for a save, one organisation's
+/// rows for its delete or import, every row for the node's own reconcile - and
 /// never WHETHER the conditions apply. `executor` is who asks the kernel and
 /// who acts on it (`Executor`).
 ///
@@ -3169,13 +3172,13 @@ async fn enact_removals(
 }
 
 /// Puts into the kernel every row the node has judged `Apply` and is not
-/// exporting — the other half of the reconcile, and the one that was missing.
+/// exporting - the other half of the reconcile, and the one that was missing.
 ///
 /// Symmetric to `sweep_removals` in every way that matters: same lock, same
 /// re-judgement under it, same unprivileged gate (`rows_to_apply`), errors
 /// returned rather than swallowed. What it fixes is not a cosmetic asymmetry:
 /// while only removal ran on the tick, a target taken out of the kernel by a
-/// transient — a udev link that had not appeared, a pool briefly exported —
+/// transient - a udev link that had not appeared, a pool briefly exported -
 /// never came back, and the row said `active` the whole time.
 ///
 /// It applies rows the node ALREADY judged appliable, so it cannot smuggle
@@ -3215,7 +3218,7 @@ pub async fn sweep_applies(
 /// The block objects in the kernel that carry this app's WWN authority but no
 /// longer have a row: `(protocol, wwn)`.
 ///
-/// The authority prefix is what makes this safe — a target somebody made by
+/// The authority prefix is what makes this safe - a target somebody made by
 /// hand, or another tool's, never matches it and is never touched.
 pub fn orphans(rows: &[TargetRow]) -> Vec<(String, String)> {
     let (iscsi, nvmet) = orphan_dirs();
@@ -3226,7 +3229,7 @@ pub fn orphans(rows: &[TargetRow]) -> Vec<(String, String)> {
 /// nvmet's subsystem list.
 ///
 /// Named, rather than composed inline, because that composition was the one
-/// part of the orphan walk no test could reach — a typo in either string is
+/// part of the orphan walk no test could reach - a typo in either string is
 /// invisible on a developer machine with no configfs, and the walk would then
 /// silently find nothing forever.
 fn orphan_dirs() -> (String, String) {
@@ -3236,7 +3239,7 @@ fn orphan_dirs() -> (String, String) {
     )
 }
 
-/// The same, with the two directories injected — the way `installed` and
+/// The same, with the two directories injected - the way `installed` and
 /// `in_kernel` are injected, and for the same reason: the property that makes
 /// this safe is the AUTHORITY PREFIX check, and a test that cannot point the
 /// walk at a directory it built has to restate that check instead of running
@@ -3326,7 +3329,7 @@ async fn apply_one(
 /// Takes one target out of the kernel, and REPORTS whether it went.
 ///
 /// The Result is the point. A swallowed failure here means "Stop target" ends
-/// green, the chip reads "stopped", the toast says so — and the kernel is
+/// green, the chip reads "stopped", the toast says so - and the kernel is
 /// still handing that client a raw disk. That is the same class of lie
 /// `unapplied_reason` was written for, on the other side of the reconcile, so
 /// the error travels to whoever can act on it.
@@ -3358,13 +3361,13 @@ async fn remove_one(
     Ok(())
 }
 
-/// Takes ONE target out of the kernel — the delete path, which runs after the
+/// Takes ONE target out of the kernel - the delete path, which runs after the
 /// row is already gone from the database.
 /// Takes ONE target out of the kernel for the delete path, and says whether it
 /// went.
 ///
 /// The bool is the whole point. It used to answer only a log, and the caller
-/// had already dropped the database row — so a teardown the kernel refused
+/// had already dropped the database row - so a teardown the kernel refused
 /// produced a LIVE EXPORT the app no longer knew about: the client keeps its
 /// disk, the UI has nothing to press, and the only trace is a line in a job
 /// log nobody reads after a green job. That is §5.8's orphan, made by the
@@ -3444,7 +3447,7 @@ async fn run(
 }
 
 // =============================================================================
-// restore at startup — the whole reason there is no `targetcli saveconfig`
+// restore at startup - the whole reason there is no `targetcli saveconfig`
 // =============================================================================
 
 /// How often the restore loop looks at the privilege channel AND recomputes
@@ -3457,7 +3460,7 @@ const RESTORE_TICK: Duration = Duration::from_secs(20);
 /// off to.
 ///
 /// WHY there is a backoff at all: `apply` returns `Err` when ANY target failed,
-/// and the loop only marks itself restored on `Ok` — so one permanently broken
+/// and the loop only marks itself restored on `Ok` - so one permanently broken
 /// row (a secret encrypted with a key that is gone, a zvol that will never come
 /// back) turned the loop into an unbounded stream of privileged calls. Every
 /// tick meant a `modprobe` pair per target through the privilege channel plus a
@@ -3501,7 +3504,7 @@ const SWEEP_ALERT_RESTARTED: &str = "block targets on this node were not in the 
 /// `"{name}: {error}"` for every failing target of every organisation into
 /// this node-wide row, which every tenant lists. The new build only rewrites
 /// the row on a failing tick past the threshold or closes it on a settled
-/// one — and a mode-B node nobody has armed does neither, so the old names
+/// one - and a mode-B node nobody has armed does neither, so the old names
 /// would stay readable indefinitely. Rewriting it once at startup (not
 /// closing it: the condition may well still be true, and its `raised_at`
 /// should keep saying since when) removes them. It is also honest for a row
@@ -3566,7 +3569,7 @@ fn reconcile_alert_target(kind: SweepKind, key: &str) -> Option<&str> {
 /// `alerted` is how many of the `failing_targets` really got an alert their
 /// organisation can read on this tick (`report_target_failures`). The
 /// sentence used to say "each one's organisation has an alert naming it"
-/// whatever that number was — and it was not always true: the node alert
+/// whatever that number was - and it was not always true: the node alert
 /// goes up when EITHER sweep's clock reaches the threshold, while a sweep
 /// raises its per-target alerts only on its OWN clock, and a target with no
 /// owner, or an owners read that failed, gets no readable alert at all. The
@@ -3600,12 +3603,12 @@ fn node_sweep_detail(failing_targets: usize, alerted: usize, sweep_failed: bool)
 /// Owned: `subject_kind = 'target'` with the target's name as the subject is
 /// what `alert_owner_sql` stamps with the target's organisation, so the name
 /// reaches its owner and nobody else. The error text is cut to what that
-/// owner may read (`failure_detail`) — a helper refusing because of ANOTHER
+/// owner may read (`failure_detail`) - a helper refusing because of ANOTHER
 /// subsystem must not name it.
 ///
 /// `raise` is the clock's verdict (enough consecutive failures): below it the
 /// failing targets are neither raised nor closed. Every OTHER open alert of
-/// this sweep is closed — its target no longer fails, or no longer exists
+/// this sweep is closed - its target no longer fails, or no longer exists
 /// (a row deleted by an import has no `forget_alerts` call to close it).
 /// `failed` empty with `raise` false is "nothing pending": close them all.
 ///
@@ -3613,7 +3616,7 @@ fn node_sweep_detail(failing_targets: usize, alerted: usize, sweep_failed: bool)
 /// reconcile, and the next tick writes it again.
 ///
 /// Returns how many failing targets now have an open alert their own
-/// organisation can read — written without error, for a target with a known
+/// organisation can read - written without error, for a target with a known
 /// owner (`alert_owner_sql` stamps '' otherwise, which no tenant lists). The
 /// node alert's sentence is built from that number (`node_sweep_detail`).
 fn report_target_failures(db: &DbPool, kind: SweepKind, failed: &[TargetFailure], raise: bool) -> usize {
@@ -3693,7 +3696,7 @@ fn report_target_failures(db: &DbPool, kind: SweepKind, failed: &[TargetFailure]
 }
 
 /// How many consecutive failures before that alert goes up. One failure is a
-/// transient — the channel blinked, a job held the lock — and this is a
+/// transient - the channel blinked, a job held the lock - and this is a
 /// twenty-second tick.
 const SWEEP_ALERT_AFTER: u32 = 3;
 
@@ -3747,7 +3750,7 @@ fn stopped() -> &'static std::sync::atomic::AtomicBool {
     &FLAG
 }
 
-/// Stops the restore loop for good — the uninstall teardown, before it starts
+/// Stops the restore loop for good - the uninstall teardown, before it starts
 /// taking targets out of a kernel this loop would put them back into.
 pub fn stop() {
     stopped().store(true, std::sync::atomic::Ordering::Relaxed);
@@ -3759,16 +3762,16 @@ pub fn stop() {
 /// The two halves are deliberately separate. Applying needs the privilege
 /// channel and happens once (plus on every mutation); JUDGING needs nothing at
 /// all and happens on every tick, because a portal's address can move at any
-/// hour and the drift policy is a report, not a repair — see `evaluate_rows`.
+/// hour and the drift policy is a report, not a repair - see `evaluate_rows`.
 ///
 /// configfs is EMPTY after a reboot: no target serves anything until this
-/// runs. That is the deal §3.4 makes — TentaNas is the only thing that
+/// runs. That is the deal §3.4 makes - TentaNas is the only thing that
 /// restores a target, with no `targetcli saveconfig` and no `target.service`
 /// as a second source of truth, so there is nothing to drift against.
 ///
 /// It waits for the privilege channel rather than failing once. Mode A has the
 /// helper immediately; mode B can restore nothing until an admin arms a
-/// session, and then the targets come back on the next tick — which is exactly
+/// session, and then the targets come back on the next tick - which is exactly
 /// what the mode B screen promises. A channel that goes away and comes back
 /// (a mode B session expiring) arms the restore again, because a reboot in
 /// between is indistinguishable from here.
@@ -3815,7 +3818,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                 // or not the restore already ran: this is the periodic
                 // judgement the owner's portal-drift decision needs. A DHCP
                 // lease renewal moves an address at 03:00 and nobody is
-                // editing a target that night — without this the row stays
+                // editing a target that night - without this the row stays
                 // green and no alert is ever raised. It costs an interface
                 // enumeration and a handful of `stat` calls, needs no
                 // privilege, and deliberately does NOT touch the kernel:
@@ -3837,7 +3840,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                 }
                 // Off the async runtime too (critic RDMA r3, MINOR 1): the
                 // judgement is sysfs (the RDMA device list and its netdev
-                // map), `modules.dep`, `stat`s and SQLite — all blocking.
+                // map), `modules.dep`, `stat`s and SQLite - all blocking.
                 let judging = db.clone();
                 match tokio::task::spawn_blocking(move || evaluate(&judging)).await {
                     Ok(Ok(seen)) => {
@@ -3877,7 +3880,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                 // rather than a neutral state. configfs is empty after every
                 // reboot and §3.4 forbids `target.service`, so on such a node
                 // the exports do not come back until a human arms the channel
-                // — for SMB that is an inconvenience, for a raw disk handed to
+                // - for SMB that is an inconvenience, for a raw disk handed to
                 // a hypervisor it is a datastore with no disk.
                 //
                 // Raised only when there is something to serve: a node with no
@@ -3885,7 +3888,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                 // the moment the channel answers, so it cannot outlive what it
                 // reports.
                 // The decision is `channel_alert`, so it can be tested
-                // without a tick, a database or a privileged channel — the
+                // without a tick, a database or a privileged channel - the
                 // three things that kept the previous version untested.
                 match channel_alert(armed, &pending) {
                     Some((severity, subject, summary, detail)) => {
@@ -3905,7 +3908,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                 if armed {
                     // Wave 10: sharing stopped with the disable (n18d) comes
                     // back here once TentaNas is enabled again and a channel
-                    // answers — a mode-B node the moment an admin arms it.
+                    // answers - a mode-B node the moment an admin arms it.
                     // A cheap read when nothing is stopped.
                     if let Some(job) = super::sharing::resume_if_due(&main_db, &db).await {
                         tracing::info!("tentanas: sharing resumes on this node (job {})", job.job_id);
@@ -3918,7 +3921,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                     //
                     // NOTHING PENDING IS SUCCESS. The commonest way a failing
                     // reconcile stops failing is the admin deleting the row it
-                    // kept failing on — and then there is nothing to sweep, so
+                    // kept failing on - and then there is nothing to sweep, so
                     // a clock that only resets on a successful sweep would
                     // stay armed and its alert would stay open forever. It
                     // also keeps the failure count meaning CONSECUTIVE
@@ -3933,7 +3936,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                     let mut node_trouble: Vec<String> = Vec::new();
                     let mut failing_targets = 0usize;
                     // How many of those have an alert their organisation can
-                    // read — what the node alert's sentence may claim.
+                    // read - what the node alert's sentence may claim.
                     let mut alerted = 0usize;
                     if !pending.removals_pending {
                         remove_retry.succeeded();
@@ -4021,7 +4024,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                         }
                         // And after enough CONSECUTIVE failures, an ALERT. A
                         // target the kernel will not let go of is exactly what
-                        // an admin has to hear about — it is still serving a
+                        // an admin has to hear about - it is still serving a
                         // client a raw disk the node decided to stop serving.
                         // A `tracing::warn` in a log nobody opens is not
                         // hearing it.
@@ -4070,7 +4073,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                                 // Backing off, and SAYING so: an admin reading
                                 // the log has to be able to tell "retrying in
                                 // five minutes" from "gave up". The rows that
-                                // did apply stay applied — `apply` collects
+                                // did apply stay applied - `apply` collects
                                 // its errors rather than stopping at the first.
                                 tracing::warn!(
                                     "tentanas: targets not restored: {e} (retrying in {}s)",
@@ -4084,7 +4087,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
                 } else {
                     // A channel that went away and came back is
                     // indistinguishable from a reboot, so the restore is armed
-                    // again — and so is its first retry, at full speed.
+                    // again - and so is its first retry, at full speed.
                     restored = false;
                     retry_at = None;
                     retry_after = RESTORE_RETRY_MIN;
@@ -4102,7 +4105,7 @@ pub fn start_restore(main_db: DbPool, db: DbPool) {
 // =============================================================================
 
 /// How long a session read may take. It is a directory walk behind a `sudo`,
-/// on the path of a POLLED list — far shorter than an apply, and a node whose
+/// on the path of a POLLED list - far shorter than an apply, and a node whose
 /// channel is wedged must not hold the Sharing tab open waiting for it.
 const SESSIONS_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -4110,7 +4113,7 @@ const SESSIONS_TIMEOUT: Duration = Duration::from_secs(15);
 ///
 /// WHY there is a cache at all: `targets_list` sits behind PERM_READ and the
 /// Sharing tab POLLS it, so without this a user with nothing but the read
-/// permission would drive one privileged invocation per poll — each one
+/// permission would drive one privileged invocation per poll - each one
 /// counted in the node's "how often was the privilege channel used" audit that
 /// n16 shows as a trust measure, and each one a line in `authpriv`. A read
 /// that costs a sudo does not belong on a polling path at full rate. The
@@ -4130,14 +4133,14 @@ fn sessions_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, blo
 /// channel.
 ///
 /// OWNER DECISION (2026-09-04): read them where the kernel publishes them and
-/// say "this node cannot know" where it does not — never print a zero nobody
+/// say "this node cannot know" where it does not - never print a zero nobody
 /// measured. nvmet keeps its live associations in debugfs
 /// (`CONFIG_NVME_TARGET_DEBUGFS`, kernel 6.11+, mountpoint `0700 root:root`)
 /// and not in configfs, which is why this needs the channel at all while
 /// LIO's `dynamic_sessions` is an ordinary read.
 ///
 /// Never an `Err`: a node without the channel, without debugfs, or without the
-/// kernel option all mean the same thing to the caller — unknown — and each
+/// kernel option all mean the same thing to the caller - unknown - and each
 /// one carries its own sentence for the UI.
 pub async fn nvmet_sessions(db: &DbPool) -> block::NvmetSessions {
     nvmet_sessions_within(db, SESSIONS_CACHE).await
@@ -4167,7 +4170,7 @@ pub async fn nvmet_sessions_within(db: &DbPool, max_age: Duration) -> block::Nvm
 }
 
 thread_local! {
-    /// Privileged session reads made on this thread — how the dispatch tests
+    /// Privileged session reads made on this thread - how the dispatch tests
     /// prove that the fleet's light path does not pay one per poll. Per
     /// thread, so tests running in parallel cannot count each other's reads.
     pub(crate) static SESSION_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -4204,7 +4207,7 @@ async fn read_nvmet_sessions(db: &DbPool) -> block::NvmetSessions {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SessionReading {
     /// The initiator IQN / host NQN the session declared. Empty for an nvmet
-    /// controller the kernel has not named — shown as "unnamed", never by its
+    /// controller the kernel has not named - shown as "unnamed", never by its
     /// controller id.
     pub identity: String,
     pub address: String,
@@ -4219,7 +4222,7 @@ pub struct SessionReading {
 ///
 /// The second half of the pair is the whole point: `0` and "unknown" are
 /// different answers, and the delete dialog states its blast radius from this
-/// number — an NVMe-oF target reporting a confident zero while a host is
+/// number - an NVMe-oF target reporting a confident zero while a host is
 /// writing to it would understate exactly the thing the retype is there for.
 pub fn sessions_from(
     target: &TargetRow,
@@ -4229,7 +4232,7 @@ pub fn sessions_from(
     (readings.iter().map(|r| to_wire_session(target, r)).collect(), known)
 }
 
-/// `sessions_from` with the sampler's key kept — for the sampler and the
+/// `sessions_from` with the sampler's key kept - for the sampler and the
 /// "Rozłącz" reconnect check, never for the wire.
 pub fn readings_from(target: &TargetRow, nvmet: &block::NvmetSessions) -> (Vec<SessionReading>, bool) {
     if target.protocol != "nvmet" {
@@ -4248,7 +4251,7 @@ pub fn readings_from(target: &TargetRow, nvmet: &block::NvmetSessions) -> (Vec<S
                 .iter()
                 .map(|c| SessionReading {
                     // A controller the kernel named neither way is still a
-                    // session, so it is listed — without a name, and never by
+                    // session, so it is listed - without a name, and never by
                     // its controller id (no ids in the GUI).
                     identity: c.hostnqn.clone(),
                     address: c.host_traddr.clone(),
@@ -4269,8 +4272,8 @@ pub fn readings_from(target: &TargetRow, nvmet: &block::NvmetSessions) -> (Vec<S
 }
 
 /// The wire shape of one reading. `client` / `user` keep the meaning every
-/// other protocol here gives them — WHERE the session came from and WHO it
-/// says it is — and owner decision D2 applies on top: a target WITHOUT an
+/// other protocol here gives them - WHERE the session came from and WHO it
+/// says it is - and owner decision D2 applies on top: a target WITHOUT an
 /// allowlist shows no address and no state (iSCSI publishes none for a
 /// generated session, and the two protocols are shown alike).
 fn to_wire_session(target: &TargetRow, r: &SessionReading) -> NasShareSession {
@@ -4292,7 +4295,7 @@ fn to_wire_session(target: &TargetRow, r: &SessionReading) -> NasShareSession {
 
 /// What an iSCSI session runs over, from the transport word LIO prints after
 /// its address. MEASURED on rig11 (2026-09-27): a TCP login reads `TCP`, an
-/// iSER login reads `SCTP` — LIO has no SCTP, it prints that word for every
+/// iSER login reads `SCTP` - LIO has no SCTP, it prints that word for every
 /// connection that is not TCP. The only other non-TCP transport LIO has is
 /// the Chelsio offload (`np/…/cxgbit`), which this app never switches on, so
 /// on a portal whose transport is iSER the non-TCP word IS iSER; anywhere
@@ -4322,8 +4325,8 @@ fn nvmet_port_transport(root: &Path, port: &str) -> String {
 /// `dynamic_sessions` file. An unprivileged read of configfs.
 ///
 /// nvmet has no counterpart HERE: the controllers of a subsystem are not in
-/// configfs at all. They are read through the channel instead — see
-/// `nvmet_sessions` — and this function answers for iSCSI only.
+/// configfs at all. They are read through the channel instead - see
+/// `nvmet_sessions` - and this function answers for iSCSI only.
 pub fn sessions(target: &TargetRow) -> (Vec<NasShareSession>, bool) {
     let (readings, known) = iscsi_readings(target);
     (readings.iter().map(|r| to_wire_session(target, r)).collect(), known)
@@ -4338,7 +4341,7 @@ fn iscsi_readings_in(root: &Path, target: &TargetRow) -> (Vec<SessionReading>, b
         return (Vec::new(), true);
     }
     let tpg = root.join("iscsi").join(&target.wwn).join("tpgt_1");
-    // TRAP: `dynamic_sessions` lists ONLY generated ACLs —
+    // TRAP: `dynamic_sessions` lists ONLY generated ACLs -
     // `target_show_dynamic_sessions()` skips every `se_nacl` without
     // `dynamic_node_acl`. An allowlisted target has `generate_node_acls = 0`,
     // so all of its ACLs are static and that file is always empty: the
@@ -4352,7 +4355,7 @@ fn iscsi_readings_in(root: &Path, target: &TargetRow) -> (Vec<SessionReading>, b
     // same three-state the prune uses (`block::IscsiAclObserved::session`) and
     // for the same reason: an `info` this node could not read is not an ACL
     // with nobody on it. The number ends up in the delete dialog's blast
-    // radius, where understating it costs a client its disk mid-write — so an
+    // radius, where understating it costs a client its disk mid-write - so an
     // unreadable ACL makes the whole count unknown rather than lower.
     //
     // A target that is not in the kernel at all is a measured zero, not an
@@ -4367,7 +4370,7 @@ fn iscsi_readings_in(root: &Path, target: &TargetRow) -> (Vec<SessionReading>, b
             .into_iter()
             .map(|identity| SessionReading { identity, ..Default::default() })
             .collect(),
-        // Absent is fine — LIO only publishes it for a TPG with generated
+        // Absent is fine - LIO only publishes it for a TPG with generated
         // ACLs. Unreadable for any other reason is not.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(_) => {
@@ -4434,11 +4437,11 @@ fn iscsi_readings_in(root: &Path, target: &TargetRow) -> (Vec<SessionReading>, b
 /// Whether an ACL's `info` describes a live session.
 ///
 /// The sentinel lives in `tentanas_helper::block` next to the plan that uses
-/// it to decide whether an ACL may be removed — two copies of "the kernel says
+/// it to decide whether an ACL may be removed - two copies of "the kernel says
 /// this when nothing is connected" would be two places to get it wrong.
 pub use block::acl_info_connected;
 
-/// The names in a TPG's `dynamic_sessions` — `block::parse_dynamic_sessions`,
+/// The names in a TPG's `dynamic_sessions` - `block::parse_dynamic_sessions`,
 /// which strips the trailing NUL the kernel writes (MAJOR 27 F1).
 fn parse_dynamic_session_names(text: &str) -> Vec<String> {
     block::parse_dynamic_sessions(text)
@@ -4477,7 +4480,7 @@ pub fn sample_sessions(db: &DbPool, target: &TargetRow, readings: &[SessionReadi
 ///
 /// Part of every session key (critic wave 12, MAJOR 2): LIO's session ids and
 /// nvmet's controller ids are counters that start again after a reboot, so a
-/// host that had session 1 before it has session 1 after it — the same key,
+/// host that had session 1 before it has session 1 after it - the same key,
 /// and the sampler would have kept the pre-reboot start. With the boot id in
 /// the key a reboot always starts a new session. Empty where the file cannot
 /// be read, which only loses that one distinction.
@@ -4491,7 +4494,7 @@ fn boot_id() -> &'static str {
 }
 
 /// The sampler's key of one session: the boot id and the kernel's own number.
-/// An EMPTY raw key stays empty — a generated iSCSI session publishes no
+/// An EMPTY raw key stays empty - a generated iSCSI session publishes no
 /// number, so it has no session identity at all, and no duration is shown for
 /// it (`with_connected_at`).
 pub fn session_key(boot: &str, raw: &str) -> String {
@@ -4504,10 +4507,10 @@ pub fn session_key(boot: &str, raw: &str) -> String {
 
 /// Which INCARNATION of a configfs directory this is: its inode number.
 /// configfs gives every object it creates a fresh inode, so a TPG (or nvmet
-/// subsystem) removed and created again — a target stopped and started —
+/// subsystem) removed and created again - a target stopped and started -
 /// reads a different number, while the one that stays keeps its own.
-/// (Read from the kernel's configfs source — `configfs_new_inode` takes a
-/// new inode per item — not measured on rig11.) Empty where it cannot be
+/// (Read from the kernel's configfs source - `configfs_new_inode` takes a
+/// new inode per item - not measured on rig11.) Empty where it cannot be
 /// read, which only loses this one distinction.
 fn incarnation(dir: &Path) -> String {
     use std::os::unix::fs::MetadataExt;
@@ -4528,7 +4531,7 @@ pub fn with_incarnation(incarnation: &str, raw: &str) -> String {
 
 /// The iSCSI half of the sampler, on the reconcile tick (every 20 s): an
 /// unprivileged configfs read per target, so it runs whether or not the
-/// channel is armed. NVMe-oF is NOT sampled here — its sessions cost a
+/// channel is armed. NVMe-oF is NOT sampled here - its sessions cost a
 /// privileged read, and owner decision D3 samples them only while a target
 /// view is open (`sample_nvmet_if_due`).
 pub fn sample_iscsi_sessions(db: &DbPool) {
@@ -4579,7 +4582,7 @@ pub fn sample_nvmet_if_due(db: &DbPool, target: &TargetRow, readings: &[SessionR
 }
 
 /// Fills each session's `connected_at` from the sampler: the first sighting
-/// of THIS session (same key), which is an "at least" — the kernel keeps no
+/// of THIS session (same key), which is an "at least" - the kernel keeps no
 /// login time. A session with no key (a generated one on an open target, or a
 /// block whose id did not parse) has no identity to follow across readings,
 /// so it gets no duration at all rather than a guessed one.
@@ -4699,7 +4702,7 @@ pub struct TargetRdmaReading {
 /// table shows.
 ///
 /// BLOCKING (critic RDMA r1, MINOR 7): configfs and `/proc` reads, the
-/// sysfs device list and — only when a portal is RDMA — one netlink dump per
+/// sysfs device list and - only when a portal is RDMA - one netlink dump per
 /// RDMA device with a 2 s receive timeout. `target_get` runs it on
 /// `spawn_blocking`. The `rpcrdma` module scan of `rdma::probe` is not made:
 /// only the device list is needed here.
@@ -4812,7 +4815,7 @@ fn names_a_portal_of(target: &TargetRow, listen: &tentaflow_protocol::tentanas::
 /// the tick AND inside every sweep and apply, under the apply lock, and the
 /// reading is a netlink dump per RDMA device. The tick takes it once, off
 /// the async runtime (`refresh_lost_listeners` on `spawn_blocking`), and
-/// every judgement in between reads the same answer — a sweep judging the
+/// every judgement in between reads the same answer - a sweep judging the
 /// row without it would flip the state back to `active` and close the alert
 /// the tick just raised. The cost is staleness of at most one tick
 /// (`RESTORE_TICK`). A target judged anything but `active` (stopped,
@@ -4830,13 +4833,13 @@ fn names_a_portal_of(target: &TargetRow, listen: &tentaflow_protocol::tentanas::
 ///
 /// A READING OLDER THAN A KERNEL CHANGE IS DISCARDED (critic RDMA r2, MINOR
 /// 2). The refresh runs outside the apply lock, so a stop and a resume (or a
-/// portal re-applied elsewhere) can land while it reads, and its answer —
-/// "configfs asks, the CM table has nothing" — is then about a listener that
+/// portal re-applied elsewhere) can land while it reads, and its answer -
+/// "configfs asks, the CM table has nothing" - is then about a listener that
 /// no longer exists. Every kernel change of a target moves its generation
 /// (`KernelChange`, taken around every apply and removal under the apply
 /// lock; `forget`), a change IN FLIGHT makes it odd, and the refresh keeps
 /// its answer for a target only when that generation was even when it began
-/// and is the same when it merges. Otherwise the target keeps what it had —
+/// and is the same when it merges. Otherwise the target keeps what it had -
 /// nothing, after a stop. A portal edit is also covered by `of`, which only
 /// returns entries naming a portal the row still has.
 ///
@@ -4973,7 +4976,7 @@ impl Drop for KernelChange {
 /// One tick's reading: the lost RDMA listeners of every enabled target this
 /// node's kernel holds with an RDMA portal. No such target: no netlink at
 /// all. The target list or the CM table unreadable: `None`, "could not
-/// look", which keeps the previous reading (MINOR 1) — not "lost", and not
+/// look", which keeps the previous reading (MINOR 1) - not "lost", and not
 /// "found back" either.
 ///
 /// BLOCKING: one pass over the CM table (the device list plus one dump per
@@ -5012,7 +5015,7 @@ fn read_lost_listeners(db: &DbPool) -> Option<BTreeMap<String, ListenerReading>>
     )
 }
 
-/// The tick's refresh of `LostListeners`. Blocking — see `read_lost_listeners`.
+/// The tick's refresh of `LostListeners`. Blocking - see `read_lost_listeners`.
 /// The generations are taken BEFORE anything is read.
 pub fn refresh_lost_listeners(db: &DbPool) {
     let lost = LostListeners::global();
@@ -5059,8 +5062,8 @@ fn listener_alert_key(target_id: &str) -> String {
 ///
 /// - the RDMA CM connection of every queue is ACCEPTED before the Fabrics
 ///   Connect command on it names a subsystem (`nvmet_rdma_queue_connect`),
-///   so a host of ANY subsystem the port serves — and one about to be
-///   refused — holds ids there;
+///   so a host of ANY subsystem the port serves - and one about to be
+///   refused - holds ids there;
 /// - every enabled port also serves the DISCOVERY subsystem. A discovery
 ///   controller is an admin queue only: the host asks for no I/O queues and
 ///   the discovery subsystem has `max_qid = 0`, so it is exactly ONE id per
@@ -5071,9 +5074,9 @@ fn listener_alert_key(target_id: &str) -> String {
 ///   (`nvmet_port_del_ctrls`); its hosts then retry, and each attempt is one
 ///   admin-queue id the Fabrics Connect refuses.
 ///
-/// So the list is withheld (`shared_port`, the existing rule) when the port —
+/// So the list is withheld (`shared_port`, the existing rule) when the port -
 /// or another port the CM table cannot tell apart from it: the same service
-/// id on the same address or on `0.0.0.0` — is linked by another subsystem
+/// id on the same address or on `0.0.0.0` - is linked by another subsystem
 /// NOW, or is asked for by another target row of this node, stopped or not
 /// (a stopped target's hosts keep retrying). And a peer with ONE id is never
 /// listed: it is a discovery controller or a connect not (yet) accepted,
@@ -5201,7 +5204,7 @@ fn nvmet_overlapping_port_linked(portal: &NasTargetPortal, own: &Path, root: &Pa
 }
 
 /// Reads a configfs attribute: `Ok(None)` when it does not exist, `Err` when
-/// it exists and cannot be read — the two answers "Brak nasłuchu" and
+/// it exists and cannot be read - the two answers "Brak nasłuchu" and
 /// "Nie zmierzono" must not be confused.
 fn read_attr(path: &Path) -> std::result::Result<Option<String>, ()> {
     match std::fs::read_to_string(path) {
@@ -5256,7 +5259,7 @@ fn listen_states_in(
 /// iSCSI (§L.4, measured): `mkdir np/<ip>:<port>` starts the kernel listener
 /// at once, on a TPG that was never enabled, and `enable = 0` keeps it
 /// listening while refusing every login. So a LISTEN socket alone does not
-/// mean "accepting logins" — `enable` does.
+/// mean "accepting logins" - `enable` does.
 fn iscsi_listen_state(
     target: &TargetRow,
     portal: &NasTargetPortal,
@@ -5304,7 +5307,7 @@ fn rdma_not_configured(portal: &NasTargetPortal, rdma: &RdmaView) -> &'static st
 }
 
 /// The RDMA listener of a portal configfs asks for, from the kernel's CM
-/// table: listening on these devices, or `listener_lost` — MEASURED on rig11
+/// table: listening on these devices, or `listener_lost` - MEASURED on rig11
 /// (2026-09-27): after the RDMA device went away the port link and
 /// `iser = 1` stayed in configfs and the listener did not come back when the
 /// device did; only creating the portal again restored it.
@@ -5331,7 +5334,7 @@ fn rdma_listener(
 /// FROM THE KERNEL SOURCE, NOT MEASURED: the kernel keeps ONE listener per
 /// nvmet port and per iSCSI network portal (`iscsit_get_np` reuses an np of
 /// the same address, port and transport, counting its exports), and drops it
-/// only with the last user — an nvmet port with its last subsystem link, an
+/// only with the last user - an nvmet port with its last subsystem link, an
 /// np with its last portal group. Stopping and resuming ONE target of a
 /// shared one gives nothing back; every target on it has to be stopped
 /// before the resume recreates the listener (measured for the unshared case,
@@ -5345,7 +5348,7 @@ fn lost_state(shared: bool) -> &'static str {
 }
 
 /// Whether another portal group of the node asks for an iSER listener on
-/// this portal's `address:port` — the np this one shares.
+/// this portal's `address:port` - the np this one shares.
 fn iser_np_shared(target: &TargetRow, portal: &NasTargetPortal, root: &Path) -> bool {
     let np = format!("{}:{}", portal.address, portal.port);
     let Ok(wwns) = std::fs::read_dir(root.join("iscsi")) else { return false };
@@ -5473,8 +5476,8 @@ fn nvmet_listen_state(
 }
 
 /// nvmet over RDMA (RDMA listeners §R, measured): the same first-link /
-/// last-link rule as TCP — the `nvmet_rdma` listener appeared at the link
-/// (25 ms) and was gone at the unlink — and a link on an address no RDMA
+/// last-link rule as TCP - the `nvmet_rdma` listener appeared at the link
+/// (25 ms) and was gone at the unlink - and a link on an address no RDMA
 /// device holds is refused (`ENODEV`), so it never exists.
 fn nvmet_rdma_listen_state(
     target: &TargetRow,
@@ -5505,7 +5508,7 @@ fn nvmet_rdma_listen_state(
 // =============================================================================
 
 // Taking the LAST entry off an allowlist (owner decision 2026-09-29): the
-// target stays allowlisted (migration 30) and is then CLOSED to everybody —
+// target stays allowlisted (migration 30) and is then CLOSED to everybody -
 // `generate_node_acls = 0` / `attr_allow_any_host = 0` with nothing listed.
 // On iSCSI the removed client's session is dropped with its ACL; on NVMe-oF
 // a connected host keeps its access until it reconnects. Before migration
@@ -5578,7 +5581,7 @@ fn open_blocked_in(target: &TargetRow, iscsi_root: &Path, nvmet_root: &Path) -> 
 }
 
 /// The row a deliberate open leaves: no allowlist, no descriptions, the flag
-/// off and the confirmation on — the one state in which an apply may open a
+/// off and the confirmation on - the one state in which an apply may open a
 /// TPG the kernel holds an allowlist for (`iscsi_spec`, `nvmet_spec`).
 /// `Err` is the coded refusal.
 pub fn opened(target: &TargetRow, blocked: bool) -> std::result::Result<TargetRow, &'static str> {
@@ -5600,7 +5603,7 @@ pub const DESCRIPTION_INVALID: &str = "refusal:target_description_invalid";
 
 /// The "Opis" map a request may store (§4.1): trimmed, at most 80
 /// characters, no control characters, and every key on the same request's
-/// allowlist — a description for an unlisted initiator is REFUSED, not
+/// allowlist - a description for an unlisted initiator is REFUSED, not
 /// dropped silently. Empty entries fall away.
 pub fn clean_descriptions(
     initiators: &[String],
@@ -5654,7 +5657,7 @@ fn live_session_key_in(root: &Path, target: &TargetRow, initiator: &str) -> Opti
     }
 }
 
-/// The coded refusal of a "Rozłącz", before anything is spawned — the helper
+/// The coded refusal of a "Rozłącz", before anything is spawned - the helper
 /// checks the kernel-side half once more as root.
 pub fn session_reset_refusal(target: &TargetRow, initiator: &str, revoke: bool) -> Option<&'static str> {
     session_reset_refusal_in(Path::new(block::TARGET_CONFIGFS), target, initiator, revoke)
@@ -5670,7 +5673,7 @@ fn session_reset_refusal_in(root: &Path, target: &TargetRow, initiator: &str, re
     None
 }
 
-/// The refusals the ROW decides — everything but "is there a session", which
+/// The refusals the ROW decides - everything but "is there a session", which
 /// only the kernel knows and the helper checks once more as root. Asked again
 /// by the job on the row it re-read (MINOR 3).
 fn row_reset_refusal(target: &TargetRow, initiator: &str) -> Option<&'static str> {
@@ -5680,7 +5683,7 @@ fn row_reset_refusal(target: &TargetRow, initiator: &str) -> Option<&'static str
         // unmeasured (owner decision D4: hidden with the reason).
         return Some(RESET_NOT_ISCSI);
     }
-    // D2: no reset on a target without an allowlist — its sessions are
+    // D2: no reset on a target without an allowlist - its sessions are
     // generated ACLs, and a static mkdir+rmdir there is a client that logs
     // straight back in (L4, measured).
     if !target.initiators.iter().any(|i| i == initiator) {
@@ -5690,7 +5693,7 @@ fn row_reset_refusal(target: &TargetRow, initiator: &str) -> Option<&'static str
         return Some(RESET_NOT_SERVING);
     }
     // A WWN this app did not mint (a hand-edited import): the helper would
-    // refuse it anyway, uncoded — refused here, coded.
+    // refuse it anyway, uncoded - refused here, coded.
     if !target.wwn.starts_with(block::APP_IQN_PREFIX) {
         return Some(RESET_NOT_APP_TARGET);
     }
@@ -5725,8 +5728,8 @@ fn reset_detail(stderr: &str) -> &str {
 pub const RECONNECT_WAIT: Duration = Duration::from_secs(10);
 const RECONNECT_POLL: Duration = Duration::from_millis(100);
 
-/// Waits for a NEW session of `initiator` — a LIO Session ID other than
-/// `before`, in `LOGGED_IN` — and answers the job-log line.
+/// Waits for a NEW session of `initiator` - a LIO Session ID other than
+/// `before`, in `LOGGED_IN` - and answers the job-log line.
 pub async fn await_reconnect(target: &TargetRow, initiator: &str, before: &str) -> String {
     await_reconnect_in(Path::new(block::TARGET_CONFIGFS), target, initiator, before, RECONNECT_WAIT).await
 }
@@ -5752,7 +5755,7 @@ async fn await_reconnect_in(root: &Path, target: &TargetRow, initiator: &str, be
         }
         if started.elapsed() >= wait {
             return format!(
-                "{initiator}: the client did not reconnect within {} s — it keeps its access and \
+                "{initiator}: the client did not reconnect within {} s - it keeps its access and \
                  may still log in later",
                 wait.as_secs()
             );
@@ -5772,7 +5775,7 @@ async fn await_reconnect_in(root: &Path, target: &TargetRow, initiator: &str, be
 /// The row is READ AGAIN inside the job, under the apply lock (critic wave
 /// 12, MINOR 3): `requested` is the row as it was when the admin clicked, and
 /// a CHAP secret changed since would otherwise re-create the ACL with the OLD
-/// secret until the next apply — or an initiator revoked since would get its
+/// secret until the next apply - or an initiator revoked since would get its
 /// ACL back. The refusals are checked again on the fresh row, coded.
 pub async fn reset_session(
     db: &DbPool,
@@ -5800,7 +5803,14 @@ async fn reset_session_in(
     let guard = apply_lock().lock().await;
     let target = match store::target(db, org_id, &requested.target_id) {
         Ok(Some(row)) => row,
-        Ok(None) => return (log, Err(anyhow!("the target is gone — it was deleted since the request"))),
+        Ok(None) => {
+            return (
+                log,
+                Err(anyhow!(
+                    "the target is gone - it was deleted since the request"
+                )),
+            )
+        }
         Err(e) => return (log, Err(e)),
     };
     if let Some(code) = row_reset_refusal(&target, initiator) {
@@ -5814,7 +5824,7 @@ async fn reset_session_in(
         if let Some(code) = helper_refusal(&text) {
             return (log, Err(anyhow!("{code}")));
         }
-        // Any other `refused:` head was decided before a single write — there
+        // Any other `refused:` head was decided before a single write - there
         // is nothing to repair.
         if reset_detail(&text).starts_with("refused:") {
             return (log, Err(anyhow!("{text}")));
@@ -5824,7 +5834,7 @@ async fn reset_session_in(
         // (`reset_incomplete`), a channel timeout after the helper had started
         // writing, an error nobody foresaw. The apply is an idempotent
         // reconcile, so repairing a target that needed nothing costs a plan
-        // with no removals — and skipping it could leave a client logged in
+        // with no removals - and skipping it could leave a client logged in
         // through an ACL that maps no LUN until the next mutation.
         {
             log.push(format!("{}: re-applying the target so {initiator} keeps its access", target.name));
@@ -5862,7 +5872,7 @@ async fn reset_once(
     run(db, &command, Some(&document), explicit, log).await
 }
 
-/// Applies ONE target now under the apply lock — the repair after a reset
+/// Applies ONE target now under the apply lock - the repair after a reset
 /// that lost an initiator's access.
 async fn apply_one_now(
     db: &DbPool,
@@ -5957,7 +5967,7 @@ pub fn lun_for(
 /// request says it means to.
 ///
 ///   * no portals asked for       → the row keeps exactly what it has. That is
-///     every save that is not the wizard — pause/resume, the allowlist.
+///     every save that is not the wizard - pause/resume, the allowlist.
 ///   * `repick` → the address is re-derived from the node (`primary_address`),
 ///     which is the wizard's step 2 and the repair the drift alert asks for.
 ///     An interface with no bindable address is an error, not an empty string
@@ -5965,7 +5975,7 @@ pub fn lun_for(
 ///   * otherwise → each portal keeps the address the ROW holds for that
 ///     interface, so only the transport can change. An interface the row does
 ///     not already hold is a portal move without the intent, and it is refused
-///     rather than silently dropped — a save that reports success for a change
+///     rather than silently dropped - a save that reports success for a change
 ///     it discarded is the failure this whole path was fixed for.
 ///
 /// The request's own `address` field is never read in any branch: it comes
@@ -6002,7 +6012,7 @@ pub fn portals_for_update(
                 .ok_or_else(|| {
                     anyhow!(
                         "the portal of a target moves only in the wizard, where the admin is shown \
-                         which address it moves to — this request binds it to '{}' without \
+                         which address it moves to - this request binds it to '{}' without \
                          asking for it",
                         if p.interface.is_empty() {
                             "every interface"
@@ -6046,7 +6056,7 @@ mod tests {
     use super::*;
     use tentaflow_protocol::tentanas::NasTargetPortGroup;
 
-    /// A throwaway directory tree that cleans itself up on `Drop` — the same
+    /// A throwaway directory tree that cleans itself up on `Drop` - the same
     /// shape as `block.rs`'s, and here for the same reason: a test that
     /// removes its tree only after the last assertion leaves the tree behind
     /// whenever it fails, which is exactly when someone is looking.
@@ -6192,7 +6202,7 @@ mod tests {
             "{secured}"
         );
         // Mutual CHAP is the mutual PAIR and nothing else: LIO's
-        // `authenticate_target` is CONFIGFS_ATTR_RO — measured on a node, the
+        // `authenticate_target` is CONFIGFS_ATTR_RO - measured on a node, the
         // write fails with EACCES even as root, and the kernel raises the flag
         // itself once `userid_mutual`/`password_mutual` are in. A plan that
         // carried it could never be applied at all.
@@ -6259,7 +6269,7 @@ mod tests {
 
     #[test]
     fn the_allowlist_is_applied_as_a_filter_and_is_never_the_authentication() {
-        // An iSCSI target with an allowlist and no CHAP is legal — and the
+        // An iSCSI target with an allowlist and no CHAP is legal - and the
         // rendered configfs shows exactly what that is worth: the ACL exists,
         // its credentials are CLEARED with LIO's own sentinel, AuthMethod is
         // None. A filter, not a login.
@@ -6378,7 +6388,7 @@ mod tests {
         // `preview` is a two-line wrapper whose entire content is which roots
         // it hands `preview_in`. Every other preview test goes through the
         // wrapper against the build machine's real (empty) `/sys/kernel/config`
-        // and would pass just as well with a typo in either constant — an
+        // and would pass just as well with a typo in either constant - an
         // empty plan and no red anywhere. The one test with injected roots
         // calls `preview_in` and never sees them.
         assert_eq!(block::NVMET_CONFIGFS, "/sys/kernel/config/nvmet");
@@ -6409,7 +6419,7 @@ mod tests {
         // `dhchap_key` that `Protect` has chmodded to 0600.
         //
         // It used to force every shared host to "agrees", which made the plan
-        // state "already holds exactly this key" as a fact — on the one screen
+        // state "already holds exactly this key" as a fact - on the one screen
         // whose whole job is to explain a conflict, saying the opposite of it.
         //
         // Reachable at all only because the configfs roots are injected now;
@@ -6422,7 +6432,7 @@ mod tests {
         row.initiators = vec!["nqn.2014-08.org.nvmexpress:uuid:esx01".into()];
         let host = &row.initiators[0];
 
-        // Two subsystems link one host object — the ordinary §6.1 topology.
+        // Two subsystems link one host object - the ordinary §6.1 topology.
         let ours = tree.dir(&format!("subsystems/{}/allowed_hosts", row.wwn));
         let theirs = tree.dir("subsystems/nqn.2026-09.local.tentaflow:helios.vm-b/allowed_hosts");
         // The object as CONFIGFS presents one: all four attribute files
@@ -6488,7 +6498,7 @@ mod tests {
         // DATABASE can answer, asked before the zvol is created instead of
         // after.
         //
-        // Strict subset, and that is the property being asserted here — not
+        // Strict subset, and that is the property being asserted here - not
         // stated in a doc-comment and left unchecked, which is how it came to
         // be false in three different ways.
         let esx = "nqn.2014-08.org.nvmexpress:uuid:esx01";
@@ -6542,7 +6552,7 @@ mod tests {
         // the code used to break in three separate ways ----
 
         // (1) A sibling whose object is NOT in the kernel. Disabled, frozen,
-        // never applied — the node answers `Sole` and takes the save, so this
+        // never applied - the node answers `Sole` and takes the save, so this
         // must too. It used to refuse.
         assert!(
             check(&open, std::slice::from_ref(&authenticated), &|_| false).is_ok(),
@@ -6550,7 +6560,7 @@ mod tests {
         );
 
         // (2) An imported `dhchap` row with no secret yet (§5.8). The catalog
-        // refuses to render it, so it never creates a host object either — and
+        // refuses to render it, so it never creates a host object either - and
         // refusing the OTHER target because of it left the admin with a
         // message about an object that does not exist and no way out of it.
         let mut imported = authenticated.clone();
@@ -6563,14 +6573,14 @@ mod tests {
         assert!(check(&open, std::slice::from_ref(&authenticated), &live).is_err());
 
         // (3) Same method: the keys may still differ, and the core cannot
-        // tell — ciphertext is bound to each target id, so equal plaintexts
+        // tell - ciphertext is bound to each target id, so equal plaintexts
         // are unequal strings. That case belongs to the node.
         let mut same = open.clone();
         same.auth_method = "dhchap".into();
         same.auth_secret = "encb:two".into();
         assert!(check(&same, std::slice::from_ref(&authenticated), &live).is_ok());
 
-        // A different host NQN — no shared object at all:
+        // A different host NQN - no shared object at all:
         let mut elsewhere = open.clone();
         elsewhere.initiators = vec!["nqn.2014-08.org.nvmexpress:uuid:esx02".into()];
         assert!(check(&elsewhere, std::slice::from_ref(&authenticated), &live).is_ok());
@@ -6591,7 +6601,7 @@ mod tests {
         // host. §3.4 forbids `target.service`, so after a reboot nothing has
         // loaded `target_core_mod` and `/sys/kernel/config/target` is absent.
         // The verdict used to ask exactly that question, judge every row
-        // `Remove`, and skip the applying loop — which is the ONLY place
+        // `Remove`, and skip the applying loop - which is the ONLY place
         // `BlockModulesLoad` is ever called. The modules loaded only once the
         // modules were loaded, so nothing ever came back and the restore loop
         // reported success over an empty apply.
@@ -6609,7 +6619,7 @@ mod tests {
         );
 
         // The verdict against BOTH answers, on any host. Deriving the expected
-        // value from the same production call the code makes is a tautology —
+        // value from the same production call the code makes is a tautology -
         // it passes whatever `kernel_support` returns, including "no" for a
         // node that can serve perfectly well. So the predicate is injected with
         // each answer in turn and the verdict is asserted against a constant.
@@ -6634,19 +6644,19 @@ mod tests {
 
         // And the REAL predicate is what the callers pass. The injection is
         // why the cold-boot loop went unseen for a round, so the two have to
-        // agree on every input this test can produce — including the one that
+        // agree on every input this test can produce - including the one that
         // used to differ, a protocol whose configfs tree is absent.
         for protocol in ["iscsi", "nvmet", "not-a-protocol"] {
             assert_eq!(kernel_can_serve(protocol), kernel_support(protocol).0);
         }
         // A name that is not a block protocol is never "supported", whatever
-        // this host's configfs happens to contain — the check that stops an
+        // this host's configfs happens to contain - the check that stops an
         // empty module list reading as "nothing is missing".
         assert!(!kernel_can_serve("not-a-protocol"));
 
         // The one host-dependent implication worth stating: a tree that is
         // there is a node that can serve. On a host without it this says
-        // nothing, and that is fine — the decision itself is pinned above.
+        // nothing, and that is fine - the decision itself is pinned above.
         for protocol in ["iscsi", "nvmet"] {
             if configfs_present(protocol) {
                 let (support, detail) = kernel_support(protocol);
@@ -6683,7 +6693,7 @@ mod tests {
         assert_eq!((state, verdict), ("error", Disposition::Remove));
         assert!(detail.contains("backing volume"), "{detail}");
         // The kernel binds an ADDRESS, not a netdev, so an interface that
-        // moved is REPORTED — and reported is all it is (owner decision
+        // moved is REPORTED - and reported is all it is (owner decision
         // 2026-09-04): the target is neither re-bound onto whatever address
         // turned up nor torn out from under a client that is writing to it.
         let readdressed = node(&[("storage0", &["192.168.1.5"])]);
@@ -6715,7 +6725,7 @@ mod tests {
     #[test]
     fn a_save_moves_a_portal_only_when_the_request_asks_to_move_it() {
         // The rule the owner's drift decision rests on, tested where it lives
-        // rather than only in the handler that calls it — the handler needs a
+        // rather than only in the handler that calls it - the handler needs a
         // whole request context, which is why this branch had no test at all
         // and why the plan's description of it was unverifiable.
         let aliased = vec![
@@ -6732,7 +6742,7 @@ mod tests {
                 ..Default::default()
             },
         ];
-        // The row sits on the SECOND address — healthy, not drift.
+        // The row sits on the SECOND address - healthy, not drift.
         let stored = vec![portal_for("iscsi", "storage0", "10.10.0.9", "tcp")];
 
         // 1. Nothing asked for: the row keeps exactly what it has. This is
@@ -6750,7 +6760,7 @@ mod tests {
         );
         assert_eq!(changed[0].transport, "iser");
 
-        // 3. WITH the intent the address is re-derived from the node — the
+        // 3. WITH the intent the address is re-derived from the node - the
         //    wizard's re-pick, which is what the drift alert asks for.
         let moved = portals_for_update("iscsi", &stored, &asked, true, &aliased).expect("ok");
         assert_eq!(moved[0].address, "10.10.0.5");
@@ -6767,7 +6777,7 @@ mod tests {
         );
 
         // 5. And an interface with no address a portal can bind is an error
-        //    even WITH the intent — never an empty address, which would become
+        //    even WITH the intent - never an empty address, which would become
         //    a portal on nothing.
         let ipv6 = vec![NasBlockInterface {
             name: "lan0".into(),
@@ -6795,8 +6805,8 @@ mod tests {
         // portal against ALL of an interface's addresses (so a target bound to
         // a secondary one was correctly NOT drifting), while the update
         // handler took the FIRST address of the first matching entry. An
-        // interface holding both, saved for any reason at all — pause, resume,
-        // the allowlist — had its portal rewritten onto the sibling address,
+        // interface holding both, saved for any reason at all - pause, resume,
+        // the allowlist - had its portal rewritten onto the sibling address,
         // and the prune then `rmdir`-ed the live one underneath every
         // initiator logged in on it.
         let aliased = vec![
@@ -6814,7 +6824,7 @@ mod tests {
             },
             // IPv6 is listed for the picker and is not bindable by this slice,
             // so it is not one of the interface's addresses as far as a portal
-            // is concerned — an empty address would be a portal on nothing.
+            // is concerned - an empty address would be a portal on nothing.
             NasBlockInterface {
                 name: "lan0".into(),
                 address: "fe80::1".into(),
@@ -6834,7 +6844,7 @@ mod tests {
         assert_eq!(primary_address(&aliased, "lan0"), None);
 
         // The drift check and the picker now read the same list, so a target
-        // on the SECONDARY address is healthy — and stays on it, because
+        // on the SECONDARY address is healthy - and stays on it, because
         // nothing outside the wizard recomputes the address at all.
         let mut secondary = target("iscsi");
         secondary.portals[0].address = "10.10.0.9".into();
@@ -6846,7 +6856,7 @@ mod tests {
     #[test]
     fn a_portal_address_that_walked_to_another_nic_says_which_one() {
         // The dangerous shape of drift: the kernel binds an ADDRESS, so when
-        // the address itself migrates the export keeps serving — on an
+        // the address itself migrates the export keeps serving - on an
         // interface nobody picked for it, quite possibly the LAN. The app
         // still does not act (that is the owner's decision), so the sentence
         // is the whole safety net and it has to name the interface.
@@ -6884,7 +6894,7 @@ mod tests {
     }
 
     /// Wave-6 critic MAJOR 2: an interface that is THERE with no address
-    /// (link down, DHCP lease lost) is not an interface that is gone — the
+    /// (link down, DHCP lease lost) is not an interface that is gone - the
     /// two are separate codes, and neither sentence claims the other.
     #[test]
     fn an_interface_without_an_address_is_not_a_missing_interface() {
@@ -6993,7 +7003,7 @@ mod tests {
         assert_eq!(wwn_host("Helios_02.lan"), "helios02lan");
         assert_eq!(wwn_host("orion"), "orion");
         // Nothing an IQN may carry: empty, which `target_create` refuses and
-        // the wizard shows as a placeholder — never `iqn.…:.name`.
+        // the wizard shows as a placeholder - never `iqn.…:.name`.
         assert_eq!(wwn_host(""), "");
         assert_eq!(wwn_host("___..."), "");
         // The hyphen and digits survive; anything outside ASCII does not,
@@ -7001,7 +7011,7 @@ mod tests {
         assert_eq!(wwn_host("NAS-07"), "nas-07");
         assert_eq!(wwn_host("Łódź-nas"), "d-nas");
         // Whatever the hostname, the segment `wwn_for` publishes is exactly
-        // the one the wizard is sent — so the preview cannot disagree with
+        // the one the wizard is sent - so the preview cannot disagree with
         // the object the node creates.
         for host in ["Helios_02.lan", "orion", "NAS-07", "Łódź-nas", "a.b.c"] {
             let segment = wwn_host(host);
@@ -7172,7 +7182,7 @@ mod tests {
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].client, "iqn.1998-01.com.vmware:esx01");
         // NVMe-oF sessions do not live in configfs at all, so this reader has
-        // nothing to say about them — and says so as a MEASURED empty rather
+        // nothing to say about them - and says so as a MEASURED empty rather
         // than an unknown, because "not this protocol's business" is a fact
         // about the code and not about the node.
         assert_eq!(sessions(&target("nvmet")), (Vec::new(), true));
@@ -7221,7 +7231,7 @@ mod tests {
         assert!(row.detail.starts_with(kernel_detail.text.as_str()), "{}", row.detail);
 
         // §5.5: the DH-HMAC-CHAP probe lives in the Environment tab. n16 gives
-        // it its OWN row — an admin scanning the Status column for "can this
+        // it its OWN row - an admin scanning the Status column for "can this
         // kernel authenticate NVMe-oF hosts" has to find an answer there, not
         // a fragment in the middle of another row's detail string.
         let mut nvmet = FeatureState {
@@ -7271,7 +7281,7 @@ mod tests {
         let no = "# CONFIG_NVME_TARGET_AUTH is not set\n";
         assert_eq!(kconfig_verdict(no, "CONFIG_NVME_TARGET_AUTH"), Some(false));
         // A kernel config that never mentions the symbol is "unknown", not
-        // "off" — the two get different sentences.
+        // "off" - the two get different sentences.
         assert_eq!(
             kconfig_verdict("CONFIG_NVME_TARGET=m\n", "CONFIG_NVME_TARGET_AUTH"),
             None
@@ -7291,7 +7301,7 @@ mod tests {
         let (state, _, verdict) = target_state(&row, true, &|_| true, &aliased, true);
         assert_eq!((state, verdict), ("active", Disposition::Apply));
         // A genuinely different set is still drift, and names every address it
-        // did find — but drift FREEZES, so even here nothing is torn out.
+        // did find - but drift FREEZES, so even here nothing is torn out.
         let moved = node(&[("storage0", &["192.168.50.1"])]);
         let (state, detail, verdict) = target_state(&row, true, &|_| true, &moved, true);
         assert_eq!((state, verdict), ("error", Disposition::Freeze));
@@ -7306,7 +7316,7 @@ mod tests {
         // The two halves of the owner's decision, side by side, because the
         // difference is the whole point: BOTH are `error`, and only one of
         // them may reach `remove_one`. Keying the removal loop on the state
-        // string — the shape this replaced — would take a live export away
+        // string - the shape this replaced - would take a live export away
         // from a client mid-write because a DHCP lease moved an address.
         let row = target("iscsi");
         let drifted = target_state(
@@ -7340,14 +7350,14 @@ mod tests {
     fn the_periodic_evaluation_raises_and_resolves_the_drift_alert_without_touching_the_kernel() {
         // OWNER DECISION #1 is "report the drift and wait for an admin". Until
         // this ran on a tick, the ONLY thing that recomputed a target's state
-        // was a mutation — so a DHCP lease renewal at 03:00 moved the address,
+        // was a mutation - so a DHCP lease renewal at 03:00 moved the address,
         // the portal stopped answering, and the row stayed green until someone
         // happened to save an unrelated target. An alert that is raised only
         // while an admin is already working is not a report.
         //
         // What this pins: `evaluate_rows` persists the state, raises the alert
         // on the way in and resolves it on the way out, and does all of it
-        // from local reads — no helper, no channel, no `apply_one`.
+        // from local reads - no helper, no channel, no `apply_one`.
         let conn = rusqlite::Connection::open_in_memory().expect("db");
         super::super::db::migrate(&conn).expect("migrate");
         let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
@@ -7376,7 +7386,7 @@ mod tests {
             "{}",
             stored.state_detail
         );
-        // And raised on n02/n15, keyed on the target, named by the target — a
+        // And raised on n02/n15, keyed on the target, named by the target - a
         // bare UUID in the alert row is the one thing an admin cannot place.
         let open = store::list_alerts(&db, true).expect("alerts");
         assert_eq!(open.len(), 1, "{open:?}");
@@ -7400,7 +7410,7 @@ mod tests {
         assert_eq!(again.state_reasons, stored.state_reasons, "a later tick keeps the first instant");
 
         // The address comes back (here: the portal stops naming an interface,
-        // which is the deliberate 0.0.0.0 case) — the same tick closes it.
+        // which is the deliberate 0.0.0.0 case) - the same tick closes it.
         let mut fixed = vec![TargetRow {
             portals: vec![NasTargetPortal {
                 interface: String::new(),
@@ -7425,7 +7435,7 @@ mod tests {
 
     /// Wave 6 (migration 23): a row stored before the codes has its
     /// sentence and no codes, and a verdict that did not change is not
-    /// written again — so the codes themselves count as a change, and the
+    /// written again - so the codes themselves count as a change, and the
     /// next tick gives such a row its codes.
     #[test]
     fn the_next_evaluation_gives_a_row_stored_before_the_codes_its_codes() {
@@ -7458,7 +7468,7 @@ mod tests {
         //
         // (1) A `Remove` verdict needs an executor on the TICK. Before this,
         // the only things that took a target out of the kernel were a mutation
-        // of that same row and the one-shot restore — so at 03:00 a zvol's
+        // of that same row and the one-shot restore - so at 03:00 a zvol's
         // device node disappears, the row goes red saying "the target stays
         // out of the kernel", and the target keeps exporting a disk that is
         // gone until somebody happens to edit it.
@@ -7467,7 +7477,7 @@ mod tests {
         // decision that a live export is not torn down over a moved address,
         // and the sweep must not become the automatic teardown that decision
         // rules out. Today that holds because `Freeze` is a different variant
-        // from `Remove` — which is easy to break later by widening a filter to
+        // from `Remove` - which is easy to break later by widening a filter to
         // "not Apply", so the property is asserted, not assumed.
         let conn = rusqlite::Connection::open_in_memory().expect("db");
         super::super::db::migrate(&conn).expect("migrate");
@@ -7476,7 +7486,7 @@ mod tests {
         // A target whose backing device node is gone.
         let mut dead = target("iscsi");
         dead.luns[0].device_path = "/tentanas/no/such/device/node".to_string();
-        // A target whose portal address moved — healthy volume, frozen row.
+        // A target whose portal address moved - healthy volume, frozen row.
         let mut drifted = TargetRow {
             name: "vm-store-2".to_string(),
             target_id: "0191f2c0-0000-7000-8000-000000000002".to_string(),
@@ -7517,8 +7527,8 @@ mod tests {
         // Everything below calls the REAL selection, with `in_kernel` injected
         // the way `installed` is. The previous version of this test
         // reimplemented the filter, which meant widening `rows_to_remove` to
-        // "anything that is not Apply" — the one change that would sweep a
-        // frozen target — would have passed it green. A guard that agrees with
+        // "anything that is not Apply" - the one change that would sweep a
+        // frozen target - would have passed it green. A guard that agrees with
         // the code instead of exercising it is the failure mode this whole
         // slice has been fighting since round 2.
         let names = |rows: Vec<&TargetRow>| -> Vec<String> {
@@ -7528,8 +7538,8 @@ mod tests {
         let all_in_kernel = |_: &TargetRow| true;
         let never_retried = |_: &TargetRow| false;
         // This test's OWN clock, not the process-wide one. Three tests used to
-        // share the global map under the same target id — winding it backwards
-        // and then clearing it wholesale — so these assertions could go either
+        // share the global map under the same target id - winding it backwards
+        // and then clearing it wholesale - so these assertions could go either
         // way depending on which thread got there first. Including the way
         // where they pass over broken code.
         let clock = GraceClock::new();
@@ -7562,7 +7572,7 @@ mod tests {
             "a volume missing for one tick is not yet a reason to remove"
         );
 
-        // Once the absence has lasted, the dead one goes — and the frozen one
+        // Once the absence has lasted, the dead one goes - and the frozen one
         // still does not. That is the owner's drift decision, asserted through
         // the real selection rather than assumed from the enum.
         clock.rewind_for_test(&dead.target_id, VOLUME_GONE_GRACE + Duration::from_secs(1));
@@ -7594,8 +7604,8 @@ mod tests {
     #[test]
     fn a_target_that_arrived_disabled_keeps_the_reason_and_one_that_was_stopped_does_not() {
         // The config import switches a target off for reasons the admin has to
-        // read — no secret in an export, a portal that was "every interface"
-        // on somebody else's node — and writes them into `state_detail`. The
+        // read - no secret in an export, a portal that was "every interface"
+        // on somebody else's node - and writes them into `state_detail`. The
         // same import then reconciles, and the judgement used to blank the
         // field: the sentence existed for one instant and only in the job log.
         let mut imported = target("iscsi");
@@ -7615,7 +7625,7 @@ mod tests {
         let mut stopped = target("iscsi");
         stopped.enabled = false;
         stopped.state = "active".to_string();
-        stopped.state_detail = "no authentication — the IQN/NQN allowlist is a filter".to_string();
+        stopped.state_detail = "no authentication - the IQN/NQN allowlist is a filter".to_string();
         let (state, detail, _) = target_state(&stopped, true, &|_| true, &here(), true);
         assert_eq!(state, "disabled");
         assert!(
@@ -7630,7 +7640,7 @@ mod tests {
         // variables kept making that untrue in both directions: a counter that
         // never reset turned failures weeks apart into "three in a row", and a
         // clock that only reset on a successful SWEEP stayed armed forever
-        // when the admin deleted the row it kept failing on — because then
+        // when the admin deleted the row it kept failing on - because then
         // there is nothing to sweep and no success to record.
         let mut clock = RetryClock::new();
         let t0 = std::time::Instant::now();
@@ -7674,13 +7684,13 @@ mod tests {
         // the thing that decides whether the node reaches for the privilege
         // channel, and nothing called it. This calls the REAL function against
         // a real database, with the real `object_in_kernel` and
-        // `kernel_can_serve` — on any host, because what it asserts is the
+        // `kernel_can_serve` - on any host, because what it asserts is the
         // RELATIONSHIP between the rows and the two flags, not a host fact.
         let conn = rusqlite::Connection::open_in_memory().expect("db");
         super::super::db::migrate(&conn).expect("migrate");
         let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
 
-        // An empty node has nothing to judge and nothing to do — this is the
+        // An empty node has nothing to judge and nothing to do - this is the
         // ordinary tick on a node with no block targets, and it must not make
         // the loop reach for root.
         let quiet = evaluate(&db).expect("evaluate");
@@ -7747,7 +7757,7 @@ mod tests {
             .expect("applies")));
 
         // A row judged `Remove` whose object is NOT in the kernel is still
-        // nothing to do — and this is the assertion that would catch a sweep
+        // nothing to do - and this is the assertion that would catch a sweep
         // dropping the `in_kernel` half of its selection, which would send
         // every disabled target through the privilege channel on every tick.
         let mut off = target("iscsi");
@@ -7772,7 +7782,7 @@ mod tests {
         // that a sweep ever does anything. The positive path needs the
         // privileged channel and a real configfs, which is why the selection
         // was split out into `rows_to_remove`/`rows_to_apply` and tested
-        // directly — that is the half a unit test can own. The other half is
+        // directly - that is the half a unit test can own. The other half is
         // covered only by the kernel measurements.
     }
 
@@ -7781,7 +7791,7 @@ mod tests {
         // The removal half acts by cutting a client off from a raw disk
         // mid-write, and the evidence behind it is ONE `Path::exists` at one
         // instant. A udev link that has not appeared yet, a pool re-importing,
-        // a `zpool export` about to be undone — all three read exactly like
+        // a `zpool export` about to be undone - all three read exactly like
         // "gone forever" to that `stat`.
         //
         // Every assertion here is against THIS test's own clock and this
@@ -7800,7 +7810,7 @@ mod tests {
             "a volume missing for one tick is not a reason to cut a client off"
         );
 
-        // The clock is CONTINUOUS, not a counter — and this is the assertion
+        // The clock is CONTINUOUS, not a counter - and this is the assertion
         // that shows it. Wind the mark back to one second short of the grace
         // period, then judge the row twice more the way the sweeps do
         // (re-judging under the lock). If `note` overwrote the mark instead of
@@ -7823,7 +7833,7 @@ mod tests {
             "re-judging a row must not restart its countdown"
         );
 
-        // A volume that came BACK clears the mark outright — proven by the
+        // A volume that came BACK clears the mark outright - proven by the
         // rewind panicking if it did not, and by the row not being due after
         // the next sighting starts a fresh countdown.
         clock.note(&vanished.target_id, true);
@@ -7838,7 +7848,7 @@ mod tests {
             "and the countdown starts again"
         );
 
-        // The admin's own "stop" needs no waiting — that click IS the
+        // The admin's own "stop" needs no waiting - that click IS the
         // confirmation, and the grace period is about evidence, not about
         // slowing the admin down.
         let mut stopped = vanished.clone();
@@ -7846,7 +7856,7 @@ mod tests {
         assert!(removal_is_due_with(&stopped, &clock));
 
         // And a row whose volume is present is due whatever else made it
-        // `Remove` — with no mark on the clock at all.
+        // `Remove` - with no mark on the clock at all.
         let mut present = target("iscsi");
         present.target_id = "0191f2c0-0000-7000-8000-0000000000bb".to_string();
         present.luns[0].device_path = "/dev/null".to_string();
@@ -7854,7 +7864,7 @@ mod tests {
         assert_eq!(clock.waited(&present.target_id), None);
 
         // A row that left the database takes its countdown with it, so a new
-        // target reusing nothing of it starts clean — and, in the other
+        // target reusing nothing of it starts clean - and, in the other
         // direction, a row that is STILL there keeps its mark. Without the
         // second assertion `retain(|_, _| false)` passes this test, which
         // would throw away every countdown on every tick and make the grace
@@ -7870,14 +7880,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_session_cache_answers_unavailable_rather_than_zero_on_a_node_it_cannot_ask() {
-        // `nvmet_sessions` — the CACHE wrapper — had no test call site at all;
+        // `nvmet_sessions` - the CACHE wrapper - had no test call site at all;
         // only `read_nvmet_sessions`'s parsing was covered. The wrapper is
         // where the "unknown is not zero" rule survives or dies: a confident 0
         // here becomes the delete dialog's blast radius, which is the one
         // number that costs a client its disk mid-write.
         //
         // On this host there is no privilege channel, so the read fails and
-        // the answer must be UNAVAILABLE — not an empty list.
+        // the answer must be UNAVAILABLE - not an empty list.
         let conn = rusqlite::Connection::open_in_memory().expect("db");
         super::super::db::migrate(&conn).expect("migrate");
         let db: DbPool = std::sync::Arc::new(crate::db::Db::from_connection(conn));
@@ -7899,8 +7909,8 @@ mod tests {
 
     #[test]
     fn the_privilege_channel_alert_stands_only_while_both_halves_are_true() {
-        // The `elevation` alert is a CONJUNCTION — no channel AND work
-        // waiting — and either half clearing must clear it. The first version
+        // The `elevation` alert is a CONJUNCTION - no channel AND work
+        // waiting - and either half clearing must clear it. The first version
         // resolved only when the channel came back, so an admin who instead
         // deleted the row the alert was about kept a red alert about work that
         // no longer exists, with no action available that could clear it.
@@ -7931,7 +7941,7 @@ mod tests {
         assert_eq!(raised.0, "warning");
         assert_eq!(raised.1, "channel");
         assert!(raised.2.contains("not armed"), "{}", raised.2);
-        // The detail has to say what an admin can DO about it — an alert whose
+        // The detail has to say what an admin can DO about it - an alert whose
         // text names no action is one they learn to ignore.
         assert!(raised.3.contains("Environment"), "{}", raised.3);
         assert!(
@@ -7946,7 +7956,7 @@ mod tests {
         );
         assert!(
             channel_alert(false, &nothing).is_none(),
-            "and so does the work going away — the half that had no exit"
+            "and so does the work going away - the half that had no exit"
         );
         // A node with no block targets at all is not faulty for having no
         // channel, which is why this is not simply `!armed`.
@@ -7962,8 +7972,8 @@ mod tests {
         // The set could have been emptied, never filled, or never swept, and
         // the whole core suite stayed green.
         //
-        // The real bodies — `RetryMemory::note` / `pending` / `forget_missing`,
-        // which the two free functions are one-line delegations to — driven
+        // The real bodies - `RetryMemory::note` / `pending` / `forget_missing`,
+        // which the two free functions are one-line delegations to - driven
         // against an OWNED instance, the way `GraceClock` is. Then the free
         // functions themselves, against the global, which is now safe because
         // `evaluate_rows` takes its memory as a parameter and no other test
@@ -7982,7 +7992,7 @@ mod tests {
         assert!(memory.pending(&row), "a failed apply is remembered");
 
         // And the memory is what puts the row back into the apply selection
-        // even though the object IS in the kernel — the exact case the round-7
+        // even though the object IS in the kernel - the exact case the round-7
         // major described: the subsystem exists, so `!in_kernel` is false, and
         // without the retry the half-applied row would never be touched again.
         let targets = vec![row.clone()];
@@ -8051,8 +8061,8 @@ mod tests {
     fn a_save_on_a_frozen_target_reports_that_the_kernel_never_heard_it() {
         // The other half of the drift decision, and the half that had no test
         // at all until now: a frozen target is deliberately NOT applied, so
-        // the most likely reaction to a drift alert — taking an initiator off
-        // the allowlist of the target the alert is about — got a green
+        // the most likely reaction to a drift alert - taking an initiator off
+        // the allowlist of the target the alert is about - got a green
         // "saved" for a revocation that never reached the kernel.
         //
         // For two rounds this could not even be reached, because the update
@@ -8076,7 +8086,7 @@ mod tests {
 
         // A target with no drift is not automatically "applied" either. On
         // this host nothing is in configfs, so a row judged appliable is a row
-        // the node is NOT yet exporting — and the job that claimed to have
+        // the node is NOT yet exporting - and the job that claimed to have
         // created it must not report success for a target that does not exist.
         // That is the second of the three gaps: a zvol whose udev link has not
         // appeared yet produces exactly this shape.
@@ -8146,7 +8156,7 @@ mod tests {
     #[test]
     fn deleting_a_target_closes_the_drift_alert_it_left_behind() {
         // `apply` closes the alerts of the rows it iterates, and a deleted row
-        // is not one of them — so without the delete path calling this, an
+        // is not one of them - so without the delete path calling this, an
         // admin would keep a warning on n02/n15 pointing at a target that no
         // longer exists, with a drill-down to a row nobody can open.
         let conn = rusqlite::Connection::open_in_memory().expect("db");
@@ -8216,7 +8226,7 @@ mod tests {
     }
 
     /// The kernel half as the helper carries it out, with no kernel and no
-    /// privilege — `Executor::Rendering`.
+    /// privilege - `Executor::Rendering`.
     ///
     /// An APPLY is the target's REAL plan: `preview_in` against configfs roots
     /// that do not exist is `block::observe_*` + `block::plan_*` +
@@ -8232,7 +8242,7 @@ mod tests {
         pub(super) in_kernel: std::collections::BTreeSet<String>,
         /// Objects under this app's authority with no row behind them.
         pub(super) orphans: Vec<KernelObject>,
-        /// Every removal refuses, with the helper's own kind of sentence —
+        /// Every removal refuses, with the helper's own kind of sentence -
         /// which names the object and its backstore.
         pub(super) fail_removals: bool,
         /// `"apply <wwn>"` / `"remove <wwn>"`, in the order they happened.
@@ -8378,7 +8388,7 @@ mod tests {
             &["nqn.2014-08.org.nvmexpress:uuid:ksiegowosc-host"],
         );
         // The shape the dh-chap preview test renders: authentication puts the
-        // host objects — and their NQNs — into the plan.
+        // host objects - and their NQNs - into the plan.
         ksiegowosc.auth_method = "dhchap-bidi".into();
         ksiegowosc.auth_secret = "encb:one".into();
         ksiegowosc.auth_mutual_secret = "encb:two".into();
@@ -8421,8 +8431,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_node_wide_reconcile_still_serves_every_organisations_targets_and_its_plans_name_them() {
-        // The SERVING side — the restore's `apply` — must stay what it
+    async fn the_node_wide_reconcile_still_serves_every_organisations_targets_and_its_plans_name_them(
+    ) {
+        // The SERVING side - the restore's `apply` - must stay what it
         // was: every organisation's rows reach the kernel, due removals are
         // carried out, orphans are swept, and it is all in its (node) log.
         //
@@ -8475,7 +8486,7 @@ mod tests {
     #[tokio::test]
     async fn a_delete_or_import_job_log_carries_nothing_of_another_organisations_kernel_objects() {
         // Critic N1. The target delete and the config import both call
-        // `apply_for_org(.., None, org_id)` — this is that call, with the
+        // `apply_for_org(.., None, org_id)` - this is that call, with the
         // helper replaced by the real renderer. They used to re-apply EVERY
         // organisation's targets and filter the plan's text by name; the
         // backstore `tentanas_kadry_lun0`, the host NQN and the portal went
@@ -8531,8 +8542,8 @@ mod tests {
     async fn a_leftover_the_delete_cannot_remove_is_not_in_the_job_and_does_not_fail_it() {
         // The error half: the orphan's teardown fails with the helper's own
         // kind of sentence, which names the object and its backstore. Nothing
-        // proves the object was org-a's — it may be another organisation's
-        // old target — and org-a cannot act on it, so org-a's job does not
+        // proves the object was org-a's - it may be another organisation's
+        // old target - and org-a cannot act on it, so org-a's job does not
         // fail over it (wave-4 critic minor 10). Its error goes to the node
         // log only, and since wave-4 round-2 (critic minor 3) so does the
         // count: the job does not mention it at all.
@@ -8555,7 +8566,7 @@ mod tests {
     #[tokio::test]
     async fn a_one_target_save_never_touches_a_row_of_another_organisation() {
         // `Some(target_id)` is the wizard save: one row, and only while the
-        // caller owns it — an id of another organisation's target reaches
+        // caller owns it - an id of another organisation's target reaches
         // nothing, and no orphan is swept by a save.
         let (db, kernel) = crowded_node();
         let cipher = SettingsCipher::new(&[7u8; 32]);
@@ -8591,7 +8602,7 @@ mod tests {
         ghost.target_id = "t-without-a-row".into();
         ghost.name = "widmo".into();
         // A failing target nobody owns: its alert is written, and no tenant
-        // can list it — so it does not count.
+        // can list it - so it does not count.
         let raised = report_target_failures(
             &db,
             SweepKind::Remove,
@@ -8639,7 +8650,7 @@ mod tests {
 
         rewrite_stale_sweep_alert(&db);
         let after = store::list_alerts_for_org(&db, "org-a", true).expect("org-a");
-        assert_eq!(after.len(), 1, "still open — the condition may still hold");
+        assert_eq!(after.len(), 1, "still open - the condition may still hold");
         assert_eq!(after[0].alert_id, before[0].alert_id);
         assert_eq!(after[0].raised_at, before[0].raised_at, "since when is kept");
         assert_eq!(after[0].detail, SWEEP_ALERT_RESTARTED);
@@ -8651,7 +8662,7 @@ mod tests {
     #[test]
     fn a_saved_target_keeps_its_name_so_its_alert_subject_cannot_go_stale() {
         // Critic MINOR 7: a refreshed alert keeps its `subject_id` while its
-        // owner is looked up from the name passed now — harmless only as long
+        // owner is looked up from the name passed now - harmless only as long
         // as a target cannot be renamed. The name is the last component of
         // the IQN/NQN, and `upsert_target`'s conflict branch never writes it;
         // this pins that, so a rename feature has to come through here and
@@ -8801,7 +8812,7 @@ mod tests {
             ..Default::default()
         };
         // A subsystem the kernel knows about with nobody attached is a MEASURED
-        // zero — known, empty.
+        // zero - known, empty.
         seen.controllers.insert(nvme.wwn.clone(), Vec::new());
         let (list, known) = sessions_from(&nvme, &seen);
         assert!(list.is_empty() && known);
@@ -8819,7 +8830,7 @@ mod tests {
                     state: "ready".into(),
                 },
                 // A controller the kernel has not named yet is still a live
-                // association, so it is listed — without a name, and never by
+                // association, so it is listed - without a name, and never by
                 // its controller id (no ids in the GUI).
                 tentanas_helper::block::NvmetController {
                     cntlid: "2".into(),
@@ -8831,7 +8842,7 @@ mod tests {
         assert!(known);
         // The same split as every other protocol here: `client` is WHERE the
         // session came from (nvmet's measured `host_traddr`), `user` is the
-        // identity it declared. They are not interchangeable — the NQN is the
+        // identity it declared. They are not interchangeable - the NQN is the
         // client-declared half.
         assert_eq!(
             list.iter().map(|s| s.client.as_str()).collect::<Vec<_>>(),
@@ -8860,7 +8871,7 @@ mod tests {
         let (readings, _) = readings_from(&listed, &seen);
         assert_eq!(readings[0].key, session_key(boot_id(), "1@192.168.10.24"));
         // iSCSI never depends on any of this: LIO publishes its sessions in
-        // configfs, which any user can read — so a node that cannot read
+        // configfs, which any user can read - so a node that cannot read
         // debugfs still KNOWS an iSCSI target's session count. (Whether it
         // knows it in a given moment is `sessions`' own answer: an ACL whose
         // `info` will not read makes the count unknown there too, the same
@@ -8871,18 +8882,18 @@ mod tests {
     #[test]
     fn an_orphan_is_only_an_object_carrying_this_apps_own_authority() {
         // A delete whose job failed leaves the kernel object with no row.
-        // `apply` then removes it — so the property that keeps this safe is
+        // `apply` then removes it - so the property that keeps this safe is
         // that ONLY names under this app's own WWN authority are candidates.
         // A target somebody made by hand, or another tool's, is never touched.
         //
         // This calls `orphans_in`, the real walk, against directories the test
         // builds. The previous version restated the filter over a list of
         // strings, which meant deleting the authority check from the function
-        // would have left it green — and `orphans()` had no caller in any test
+        // would have left it green - and `orphans()` had no caller in any test
         // at all.
         // Cleaned up by `Drop` and tagged with the thread, so a panic in the
         // middle leaves nothing behind and two tests of this shape cannot
-        // collide — the previous version keyed only on the pid and swept up
+        // collide - the previous version keyed only on the pid and swept up
         // only if every assertion passed.
         let tree = TempTree::new("orphans");
         let iscsi = tree.dir("target/iscsi");
@@ -8932,7 +8943,7 @@ mod tests {
         assert!(!found.iter().any(|(_, n)| n.contains("vmware")));
         assert!(!found.iter().any(|(_, n)| n.contains("nvmexpress")));
 
-        // A directory that does not exist is not an error — a node that never
+        // A directory that does not exist is not an error - a node that never
         // served NVMe-oF has no `subsystems/` at all.
         let nowhere = iscsi.join("nie-ma-takiego-katalogu").display().to_string();
         let none = orphans_in(&nowhere, &nowhere, &rows);
@@ -8940,7 +8951,7 @@ mod tests {
 
         // And the WRAPPER, which had no caller in any test: it composes the
         // two configfs paths, and a typo in either is invisible everywhere
-        // else. Asserted as strings, then run — on a host with no configfs it
+        // else. Asserted as strings, then run - on a host with no configfs it
         // finds nothing, which is the only outcome this machine can produce
         // and is still an execution of the real function.
         let (iscsi_dir, nvmet_dir) = orphan_dirs();
@@ -8952,7 +8963,7 @@ mod tests {
     #[test]
     fn a_static_acl_session_counts_even_though_lio_leaves_it_out_of_dynamic_sessions() {
         // `dynamic_sessions` lists only GENERATED ACLs, and an allowlisted
-        // target has none — so the safer targets would have reported zero
+        // target has none - so the safer targets would have reported zero
         // sessions while clients were writing, and the delete dialog would have
         // understated its own blast radius.
         assert!(acl_info_connected(
@@ -8973,8 +8984,8 @@ mod tests {
         //
         // The consequences are asserted, not the predicate. Restating
         // `is_ipv4()` here agreed with every implementation that was any
-        // function of the address family — including one that dropped the row
-        // entirely — and on a host with only `lo` the loop ran zero times.
+        // function of the address family - including one that dropped the row
+        // entirely - and on a host with only `lo` the loop ran zero times.
         let listed = vec![
             NasBlockInterface {
                 name: "lan0".into(),
@@ -9004,7 +9015,7 @@ mod tests {
             refused.to_string().contains("a portal can bind"),
             "{refused}"
         );
-        // But it is NOT dropped from the list the picker renders — that is the
+        // But it is NOT dropped from the list the picker renders - that is the
         // difference between "you cannot pick this and here is why" and "your
         // node has no interfaces".
         assert_eq!(listed.iter().filter(|i| !i.supported).count(), 1);
@@ -9164,7 +9175,7 @@ mod tests {
     #[test]
     fn an_open_row_over_an_allowlisted_kernel_is_refused_by_the_helpers_plan() {
         // SECURITY (MAJOR 27 F2): the kernel-side backstop. (Emptying an
-        // allowlisted row's list CLOSES it since migration 30 — see
+        // allowlisted row's list CLOSES it since migration 30 - see
         // `an_allowlisted_row_emptied_by_hand_stays_closed`.)
         let one = vec!["iqn.1994-05.com.redhat:vmhost-01".to_string()];
 
@@ -9183,7 +9194,7 @@ mod tests {
         row.initiators = one.clone();
         let text = preview_in(&row, &tree.0, &tree.0).expect("the list kept");
         assert!(!text.contains("generate_node_acls = 1"), "{text}");
-        // nvmet: the same through `nvmet_spec` — an emptied host list is
+        // nvmet: the same through `nvmet_spec` - an emptied host list is
         // `allow_any_host`, refused over a subsystem that links a host.
         let mut nvme = target("nvmet");
         let host = "nqn.2014-08.org.nvmexpress:uuid:9f2c0000-0000-0000-0000-00000000a17b";
@@ -9433,8 +9444,14 @@ mod tests {
         assert_eq!(read(&row, &rxe_view(listening.clone()))[1], entry("iser", "target_disabled", &["m27rxe"]));
         write(&tree, &format!("{tpg}/enable"), b"1\n");
         // Measured E5: configfs still says `iser = 1`, the kernel has no
-        // listener — lost, never "listening".
-        assert_eq!(read(&row, &rxe_view(Ok(vec![cm("nvmet_rdma", "LISTEN", "192.168.11.11:4420")])))[1], entry("iser", "listener_lost", &[]));
+        // listener - lost, never "listening".
+        assert_eq!(
+            read(
+                &row,
+                &rxe_view(Ok(vec![cm("nvmet_rdma", "LISTEN", "192.168.11.11:4420")]))
+            )[1],
+            entry("iser", "listener_lost", &[])
+        );
         // A connected id is not a listener, and another port is not this one.
         assert_eq!(read(&row, &rxe_view(Ok(vec![cm("ib_isert", "CONNECT", "192.168.11.11:3260")])))[1].1, "listener_lost");
         assert_eq!(read(&row, &rxe_view(Ok(vec![cm("ib_isert", "LISTEN", "192.168.11.11:3261")])))[1].1, "listener_lost");
@@ -9480,7 +9497,7 @@ mod tests {
 
     /// Critic RDMA r1, MINOR 3: a lost listener other targets share does not
     /// come back when ONE target is stopped and resumed, and the state says
-    /// so — an nvmet port other subsystems link, an iSCSI np other portal
+    /// so - an nvmet port other subsystems link, an iSCSI np other portal
     /// groups ask iSER on (the kernel keeps one listener per port / np).
     #[test]
     fn a_lost_listener_other_targets_share_is_told_apart_from_one_that_is_its_own() {
@@ -9517,7 +9534,7 @@ mod tests {
 
     /// Critic RDMA r1, MINOR 8, as the states read it: a device whose own
     /// dump failed may hold the listener, so "not found" is "unknown" while
-    /// one is unread — and a listener found elsewhere is still found.
+    /// one is unread - and a listener found elsewhere is still found.
     #[test]
     fn an_unread_rdma_device_makes_a_missing_listener_unknown_never_lost() {
         let tree = TempTree::new("listen-unread");
@@ -9539,7 +9556,7 @@ mod tests {
     }
 
     /// Owner decision 2026-09-28: NVMe-oF over RDMA connections come from
-    /// the CM table as a count per peer address — only on a port this
+    /// the CM table as a count per peer address - only on a port this
     /// subsystem alone links (another organisation's hosts must not show),
     /// and "not measured" when the table could not be read.
     #[test]
@@ -9568,14 +9585,21 @@ mod tests {
         assert_eq!(peers(&rxe_view(Ok(ids.clone()))), (Vec::new(), ""));
         nvmet_port(&tree, "2711", "rdma", "192.168.11.11", 4420, &[&nvme.wwn]);
         // 192.168.11.22 holds ONE id: a discovery controller or a connect not
-        // accepted — nothing names this target (critic RDMA r2, MINOR 3).
-        assert_eq!(peers(&rxe_view(Ok(ids.clone()))), (vec![("192.168.11.21".to_string(), 3, 4420)], "measured"));
-        assert_eq!(peers(&rxe_view(Ok(Vec::new()))), (Vec::new(), "measured"), "a measured zero");
+        // accepted - nothing names this target (critic RDMA r2, MINOR 3).
+        assert_eq!(
+            peers(&rxe_view(Ok(ids.clone()))),
+            (vec![("192.168.11.21".to_string(), 3, 4420)], "measured")
+        );
+        assert_eq!(
+            peers(&rxe_view(Ok(Vec::new()))),
+            (Vec::new(), "measured"),
+            "a measured zero"
+        );
         assert_eq!(peers(&rxe_view(Err(()))), (Vec::new(), "unknown"));
         assert_eq!(peers_with(None, &rxe_view(Ok(ids.clone()))), (Vec::new(), "unknown"), "the target list unread");
 
-        // Another target row asking for the same port — stopped, so not
-        // linked, its hosts retrying — withholds the list; on `0.0.0.0` too.
+        // Another target row asking for the same port - stopped, so not
+        // linked, its hosts retrying - withholds the list; on `0.0.0.0` too.
         // One on another service id does not.
         let mut stopped = target("nvmet");
         stopped.target_id = "0191f2c0-0000-7000-8000-0000000000b2".into();
@@ -9723,9 +9747,9 @@ mod tests {
         }
     }
 
-    /// Critic RDMA r2, MINOR 1: "could not look" — the whole reading (the
+    /// Critic RDMA r2, MINOR 1: "could not look" - the whole reading (the
     /// target list or the CM table unreadable) or one portal's state
-    /// (`unknown`: a device whose dump failed) — keeps the previous lost
+    /// (`unknown`: a device whose dump failed) - keeps the previous lost
     /// listener. The alert is neither closed nor re-raised: same row, same
     /// `raised_at`, the admin's acknowledgement kept, the state stays `error`.
     #[test]
@@ -9793,7 +9817,7 @@ mod tests {
 
     /// Critic RDMA r2, MINOR 2: the tick's reading runs outside the apply
     /// lock. One that began before (or during) a kernel change of the target
-    /// — a stop, a resume, a re-apply — is dropped for that target, and the
+    /// - a stop, a resume, a re-apply - is dropped for that target, and the
     /// entry it had stays; one taken after is kept. A portal edited since
     /// the reading is not reported by its old address.
     #[test]
@@ -10009,8 +10033,8 @@ mod tests {
     }
 
     /// Critic wave 12, MAJOR 3: after "Rozłącz" the core re-applies the target
-    /// on EVERY failure that is not a coded refusal — a half-done drop, a lost
-    /// ACL, an error nobody foresaw — and on a refusal it touches nothing.
+    /// on EVERY failure that is not a coded refusal - a half-done drop, a lost
+    /// ACL, an error nobody foresaw - and on a refusal it touches nothing.
     #[tokio::test]
     async fn a_failed_reset_is_repaired_by_an_apply_unless_it_was_refused() {
         let cipher = SettingsCipher::new(&[7u8; 32]);
@@ -10079,7 +10103,7 @@ mod tests {
 
     /// Critic ACL-fix M-1: a rebuild of an open target that stopped short
     /// with the disable failed may leave the OLD open TPG serving anyone
-    /// behind the allowlist on screen — the critical alert goes up AT ONCE.
+    /// behind the allowlist on screen - the critical alert goes up AT ONCE.
     /// A rebuild that did disable the target raises nothing here.
     #[tokio::test]
     async fn a_rebuild_that_may_leave_the_open_target_serving_raises_the_alert_at_once() {
@@ -10121,8 +10145,8 @@ mod tests {
     // ----- wave 14: the allowlist flag, "Otwórz dla wszystkich", minors -----
 
     /// Owner decision 2026-09-29 (critic wave 12, MINOR 1): the ROW remembers
-    /// that a target is allowlisted. A list emptied by hand — the database
-    /// behind the app's back — is CLOSED, also after a reboot, when configfs
+    /// that a target is allowlisted. A list emptied by hand - the database
+    /// behind the app's back - is CLOSED, also after a reboot, when configfs
     /// holds nothing the helper's backstop could compare with.
     #[test]
     fn an_allowlisted_row_emptied_by_hand_stays_closed() {
@@ -10228,8 +10252,8 @@ mod tests {
     }
 
     /// Critic wave 12 R3-2 and MINOR 2: the helper's new coded failures raise
-    /// their own alerts at once — "left disabled" is NOT worded as "a client
-    /// is still connected" — and the next good apply closes them.
+    /// their own alerts at once - "left disabled" is NOT worded as "a client
+    /// is still connected" - and the next good apply closes them.
     #[tokio::test]
     async fn a_target_left_disabled_and_a_refused_open_raise_their_own_alerts() {
         let cipher = SettingsCipher::new(&[7u8; 32]);
@@ -10291,7 +10315,7 @@ mod tests {
     }
 
     /// Optional item of wave 12 round 3: a toggle that reset EVERY session of
-    /// a target is a warning alert, not only a job-log line — one per reset.
+    /// a target is a warning alert, not only a job-log line - one per reset.
     #[tokio::test]
     async fn a_toggle_that_reset_every_session_raises_a_warning_each_time() {
         let cipher = SettingsCipher::new(&[7u8; 32]);
@@ -10308,7 +10332,7 @@ mod tests {
         assert!(warnings(&db).is_empty(), "no toggle, no warning");
         channel.succeed_with(
             "iscsi_target_apply",
-            &format!("iqn.x: 1 client(s) not on the allowlist were still logged in (\"iqn.x:evil \"); {} — listed clients reconnect\n", block::SESSIONS_RESET_BY_TOGGLE),
+            &format!("iqn.x: 1 client(s) not on the allowlist were still logged in (\"iqn.x:evil \"); {} - listed clients reconnect\n", block::SESSIONS_RESET_BY_TOGGLE),
         );
         apply_one_now(&db, &cipher, &row, None).await.expect("applied");
         let first = warnings(&db);
@@ -10322,7 +10346,7 @@ mod tests {
     }
 
     /// Critic wave 12, MINOR 3: the reset is built from the row as it is when
-    /// the JOB runs, under the apply lock — not from the request's copy.
+    /// the JOB runs, under the apply lock - not from the request's copy.
     #[tokio::test]
     async fn a_reset_uses_the_row_as_it_is_when_the_job_runs() {
         let cipher = SettingsCipher::new(&[7u8; 32]);
@@ -10356,7 +10380,7 @@ mod tests {
     }
 
     /// Critic wave 12, MINOR 7: an nvmet port whose `addr_*` cannot be READ
-    /// may be this portal's port — "Nie zmierzono", never "not listening".
+    /// may be this portal's port - "Nie zmierzono", never "not listening".
     #[test]
     fn an_unreadable_nvmet_port_address_is_not_measured() {
         let tree = TempTree::new("nvmet-unreadable-port");
@@ -10375,9 +10399,9 @@ mod tests {
         assert_eq!(nvmet_listen_state(&row, &portal, &tree.0, Some(&sockets)), "not_listening");
     }
 
-    /// Critic wave 12, MINOR 10: names seen on an OPEN target are pruned —
+    /// Critic wave 12, MINOR 10: names seen on an OPEN target are pruned -
     /// off the list and idle for longer than `SEEN_OFF_LIST_DAYS`, and past
-    /// the newest `SEEN_OFF_LIST_CAP` — while a listed initiator's row, and
+    /// the newest `SEEN_OFF_LIST_CAP` - while a listed initiator's row, and
     /// any name with a session now, stays.
     #[test]
     fn names_seen_on_an_open_target_are_pruned_but_listed_ones_are_not() {

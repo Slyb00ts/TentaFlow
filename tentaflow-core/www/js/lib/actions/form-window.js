@@ -1,4 +1,4 @@
-// ===== File: lib/actions/form-window.js — the one modal every shared action window is built on =====
+// ===== File: lib/actions/form-window.js - the one modal every shared action window is built on =====
 //
 // A modal tf-window with the subject of the action, an optional note, the
 // caller's fields, an error line and Cancel / submit. What it guarantees for
@@ -30,7 +30,7 @@ const describeError = (err) => String(err?.message || '').trim() || t('error_gen
  * controllers (lib/actions/fields.js) checked before submit; `validate()` is an
  * extra check for controls that are not fields (it must mark its own errors and
  * answer whether all is fine). `collect()` builds what `onSubmit` receives.
- * `canSubmit()` keeps the submit button locked while it answers false — it is
+ * `canSubmit()` keeps the submit button locked while it answers false - it is
  * re-evaluated on every input or change inside the window.
  *
  * `onSubmit(values)` returns a promise. Its result may be `{ message, undo }`:

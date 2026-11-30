@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/vision_ocr.rs
-// Opis: vision_ocr node — reads plate text per detection. Iterates the frame's
+// Opis: vision_ocr node - reads plate text per detection. Iterates the frame's
 //       detections (meta["detections"]), crops each license-plate box and runs
 //       OCR on that crop via the VisionDispatcher, writing the result into the
 //       detection's `tekst`. Passes the frame Image through unchanged (+ enriched
@@ -84,7 +84,7 @@ impl NodeAdapter for VisionOcrNodeAdapter {
         let mut detections: Vec<Detection> = match out.meta.get("detections") {
             Some(v) => serde_json::from_value(v.clone())
                 .map_err(|e| anyhow!("vision_ocr: meta[detections] not a Detection list: {e}"))?,
-            None => return Ok(out), // No detections to enrich — pass through.
+            None => return Ok(out), // No detections to enrich - pass through.
         };
 
         // OCR each plate crop, writing the read text back into that detection.
@@ -103,7 +103,7 @@ impl NodeAdapter for VisionOcrNodeAdapter {
                     height: crop.height,
                     alias: alias.clone(),
                     caller_addon_id: None,
-                    // §2.5 — the run's stamp, from `ctx`.
+                    // §2.5 - the run's stamp, from `ctx`.
                     provenance: ctx.provenance(),
                 })
                 .await?;

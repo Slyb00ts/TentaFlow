@@ -163,7 +163,7 @@ test('ProgressBar label BindRef override standard %', () => {
   assertEq(el.querySelector('.tf-progress-bar-label').textContent, '3/6 plików');
 });
 
-test('ProgressBar value=NaN → aria-invalid + label —', () => {
+test('ProgressBar value=NaN → aria-invalid + label -', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({ entries: [{ path: PATH('v'), value: 10 }], state_revision: 0, truncated: false });
@@ -172,7 +172,7 @@ test('ProgressBar value=NaN → aria-invalid + label —', () => {
   document.body.appendChild(el);
   store.applyPatch({ base_revision: 0, new_revision: 1, ops: [{ path: PATH('v'), op: { kind: 'set', value: NaN } }] });
   assertEq(el.getAttribute('aria-invalid'), 'true');
-  assertEq(el.querySelector('.tf-progress-bar-label').textContent, '—');
+  assertEq(el.querySelector('.tf-progress-bar-label').textContent, '-');
 });
 
 test('ProgressBar odrzuca max<=0', () => {

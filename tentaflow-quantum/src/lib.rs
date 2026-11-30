@@ -1,4 +1,4 @@
-// ===== File: lib.rs — TentaQuant quantum front end, IR and simulators =====
+// ===== File: lib.rs - TentaQuant quantum front end, IR and simulators =====
 
 //! OpenQASM 3 front end, circuit IR and simulators for TentaQuant.
 //!

@@ -1,13 +1,13 @@
 // =============================================================================
 // File: sdk-runtime/form-multiselect-renderer.js
-// Description: MultiSelect (0x0304) renderer — renders through the
+// Description: MultiSelect (0x0304) renderer - renders through the
 // <tf-multiselect> web component (chips trigger + multiselectable listbox
 // popover, optional search/select-all/clear/max-selections handled by the
 // component).
 //
 // selected_path in the store is an ARRAY of selected values (each element is
 // either a SelectValue {kind, value} or a raw primitive). The renderer is
-// read-only — toggle/clear emits 'change' with
+// read-only - toggle/clear emits 'change' with
 // `{ value: SelectValue[], kind: 'array' }`; write-back is wired by chunk
 // 3.6. Component option values carry SDK option indices so the change
 // interceptor can map back to typed SelectValues.
@@ -121,7 +121,7 @@ function selectValueEquals(parsed, storeValue) {
 function isOptionSelected(parsed, storeArray) {
   if (!Array.isArray(storeArray)) return false;
   return storeArray.some((sv) => {
-    // Accept both `SelectValue` (tagged object) and raw values — a capable
+    // Accept both `SelectValue` (tagged object) and raw values - a capable
     // host may write either shape. Normalize to primitive comparison.
     if (sv && typeof sv === 'object' && 'kind' in sv && 'value' in sv) {
       return parsed.tag === sv.kind && selectValueEquals(parsed, sv.value);
@@ -291,7 +291,7 @@ function renderMultiSelect(component, ctx) {
 
   // Options feed: component option.value carries the SDK option index so the
   // change interceptor maps back to typed SelectValues. Labels, descriptions
-  // and group labels are BindRefs — re-feed the component on any change.
+  // and group labels are BindRefs - re-feed the component on any change.
   const buildComponentOptions = () => options.map((opt, idx) => {
     const labelText = resolveBindRef(opt.label, ctx.store);
     const out = {
@@ -346,7 +346,7 @@ function renderMultiSelect(component, ctx) {
   ctx.registerCleanup(ctx.store.subscribe(selectedPath, syncFromStore));
 
   // tf-multiselect 'change' carries {value: number[]} (option indices).
-  // Convert to the SDK `{ value: SelectValue[], kind: 'array' }` shape —
+  // Convert to the SDK `{ value: SelectValue[], kind: 'array' }` shape -
   // the raw event is blocked and a single synthetic event tagged
   // `__tfReemit` carries the converted payload to the dispatcher.
   const onChange = (e) => {
@@ -354,7 +354,7 @@ function renderMultiSelect(component, ctx) {
     e.stopImmediatePropagation();
     if (!e.detail || !Array.isArray(e.detail.value)) return;
     if (isDisabledFn()) {
-      // The component is read-only while disabled — discard the optimistic
+      // The component is read-only while disabled - discard the optimistic
       // component-side mutation and restore the store selection.
       syncFromStore();
       return;

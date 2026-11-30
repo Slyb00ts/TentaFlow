@@ -1,14 +1,14 @@
 // =============================================================================
-// File: bus/payload_format/xml.rs — XML payload field format (F1)
+// File: bus/payload_format/xml.rs - XML payload field format (F1)
 // =============================================================================
 // SUM/tentabus/POLITYKI-POL-FORMATY.md, phase F1: field addresses are the
-// LOCAL NAMES of the root element's DIRECT CHILDREN only — no nested dotted
+// LOCAL NAMES of the root element's DIRECT CHILDREN only - no nested dotted
 // paths (matches JSON's top-level-only granularity), no attribute
 // modeling, no namespace resolution (a prefixed name like `ns:tag` is
 // treated as the literal opaque string `"ns:tag"`, not resolved against a
-// declared namespace URI) — all explicitly out of scope for v1 per the
+// declared namespace URI) - all explicitly out of scope for v1 per the
 // phasing table. A repeated child element name (e.g. two `<item>` siblings)
-// collapses to ONE field address, same as JSON's single-object-key model —
+// collapses to ONE field address, same as JSON's single-object-key model -
 // there is no per-occurrence addressing in v1.
 //
 // `list_fields`/`project` both walk the document with a single depth
@@ -89,7 +89,7 @@ fn write_replaced<W: std::io::Write>(
     // element, a line break before the closing tag), not part of the value:
     // trimmed, so a mask does not reveal a tail of it and a hash of the same
     // value does not depend on the indentation. A value that really begins
-    // or ends with a space is therefore hashed without it — the one place
+    // or ends with a space is therefore hashed without it - the one place
     // XML differs from JSON, where the string is taken as it is.
     let value = done.text.trim_matches(is_xml_space);
     if !value.is_empty() {
@@ -174,7 +174,7 @@ impl PayloadFieldFormat for XmlFormat {
         let mut depth: u32 = 0;
         let mut saw_root = false;
         // `Some(d)`: we are inside a disallowed depth-1 child's subtree,
-        // opened while `depth == d` (always 1) — skip every event until an
+        // opened while `depth == d` (always 1) - skip every event until an
         // `End` brings `depth` back down to `d`.
         let mut skip_from: Option<u32> = None;
         // Set while inside a depth-1 child whose value the replacer takes.
@@ -266,7 +266,7 @@ impl PayloadFieldFormat for XmlFormat {
                     }
                 }
                 // Text/CDATA/Comment/PI/Decl/DocType: only meaningful inside
-                // an already-forwarded child's subtree (depth >= 2) — prolog
+                // an already-forwarded child's subtree (depth >= 2) - prolog
                 // content (depth 0) and insignificant text BETWEEN direct
                 // children (depth 1) are dropped, same as JSON's projection
                 // never preserving whitespace between object keys. Inside a
@@ -296,7 +296,7 @@ impl PayloadFieldFormat for XmlFormat {
     }
 
     fn empty_projection(&self) -> Bytes {
-        // Generic, schema-agnostic empty document — the original root's
+        // Generic, schema-agnostic empty document - the original root's
         // name is unknowable here (this method takes no payload), so this
         // mirrors JSON's `{}`: valid, empty, and independent of source
         // shape.
@@ -307,7 +307,7 @@ impl PayloadFieldFormat for XmlFormat {
         // Simplified XML `Name` check: first char a letter/underscore,
         // remaining chars letters/digits/`_`/`-`/`.`/`:` (`:` allowed since
         // a prefixed name like `ns:tag` is a valid literal field address in
-        // this format — see this module's header on namespaces).
+        // this format - see this module's header on namespaces).
         let mut chars = name.chars();
         let Some(first) = chars.next() else {
             return Err(FormatError("xml: field name must not be empty".to_string()));

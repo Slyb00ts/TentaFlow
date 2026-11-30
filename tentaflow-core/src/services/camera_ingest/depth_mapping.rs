@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/depth_mapping.rs — camera → metric depth → SLAM
+// File: services/camera_ingest/depth_mapping.rs - camera → metric depth → SLAM
 // =============================================================================
 //
 // Per-camera depth-mapping loop. For a camera with depth mapping enabled (and a
@@ -9,12 +9,12 @@
 // projects the metric depth map into a 3-D point cloud via pinhole intrinsics
 // derived from the camera's horizontal FOV, transforms the cloud into the robot's
 // SCENE frame using its latest pose, and folds it into the shared SLAM map
-// (`SlamSceneManager::on_lidar_frame`) — exactly the path a real LiDAR uses, so a
+// (`SlamSceneManager::on_lidar_frame`) - exactly the path a real LiDAR uses, so a
 // phone's photos build the same map as a robot's LiDAR.
 //
 // The loop is paced far slower than detection (depth inference is heavy) and is a
 // strict best-effort: a missing pose, no running depth service, a non-metric
-// model, or a transient HTTP error simply skips that tick — the camera session
+// model, or a transient HTTP error simply skips that tick - the camera session
 // and dashboard are never affected.
 
 #![cfg(feature = "camera")]
@@ -38,13 +38,13 @@ use tentaflow_slam::Pose;
 use crate::db::repository::DepthMappingConfig;
 use crate::services::slam_scene::SlamSceneManager;
 
-/// Voxel grid resolution (m) the depth cloud dedups into — matches the Go2 LiDAR
+/// Voxel grid resolution (m) the depth cloud dedups into - matches the Go2 LiDAR
 /// grid so a phone's map and a robot's map share one cell size.
 const MAP_RESOLUTION_M: f32 = 0.05;
 
 /// Drop depth samples beyond this range (m, AFTER scale). Monocular metric depth grows
 /// unreliable with range (error ∝ distance) and over-spreads under a pinhole model, so
-/// the far tail is the sprawling "garbage" — only the near structure is trustworthy.
+/// the far tail is the sprawling "garbage" - only the near structure is trustworthy.
 /// 3 m keeps the reliable bulk (Go2 indoor p50 ≈ 2.2 m after scale) and cuts the tail.
 const MAX_DEPTH_M: f32 = 3.0;
 
@@ -53,7 +53,7 @@ const MAX_DEPTH_M: f32 = 3.0;
 /// voxel grid dedups the rest anyway.
 const PIXEL_STRIDE: usize = 3;
 
-/// Set of cameras with depth mapping ON — the work-list the SINGLE central worker
+/// Set of cameras with depth mapping ON - the work-list the SINGLE central worker
 /// iterates each tick. One shared model + ONE GPU launch is amortized across ALL of
 /// them, so adding a camera/robot does NOT spin up another inference loop.
 fn active() -> &'static DashMap<String, ()> {
@@ -87,8 +87,8 @@ pub fn ensure_depth_mapping(camera_id: &str) {
         }
     };
     // Pre-load + autotune the native depth model ONCE, off the loop (the first GPU
-    // forward compiles kernels, ~20 s on wgpu). Doing it here — as soon as ANY camera
-    // enables depth mapping, before frames/pose flow — means the loop's first real
+    // forward compiles kernels, ~20 s on wgpu). Doing it here - as soon as ANY camera
+    // enables depth mapping, before frames/pose flow - means the loop's first real
     // frame is already fast instead of stalling on autotune.
     #[cfg(feature = "inference-vision-gpu")]
     {
@@ -114,7 +114,7 @@ pub fn ensure_depth_mapping(camera_id: &str) {
     let newly = active().insert(camera_id.to_string(), ()).is_none();
     if newly {
         info!(
-            "[depth_mapping] camera {} enabled (robot={} fov={:.0}) — {} active",
+            "[depth_mapping] camera {} enabled (robot={} fov={:.0}) - {} active",
             cfg.camera_id,
             cfg.robot_id,
             cfg.fov_deg,
@@ -155,9 +155,9 @@ struct Job {
 /// `[N,3,518,518]` launch amortized across all sources; HTTP: per-camera serial),
 /// and folds each resulting cloud into its robot's scene. Model-paced with
 /// frame-skip (always the latest frame, intermediates dropped). Exits when no camera
-/// is active — `ensure_depth_mapping` restarts it.
+/// is active - `ensure_depth_mapping` restarts it.
 async fn central_worker() {
-    // Native depth is in-process + fast (~30 ms/batch) — let the MODEL pace the loop,
+    // Native depth is in-process + fast (~30 ms/batch) - let the MODEL pace the loop,
     // not an artificial fps cap; a tight tick + `Skip` keeps each pass on the freshest
     // frames. The HTTP path is heavier/remote, so pace it slower.
     #[cfg(feature = "inference-vision-gpu")]
@@ -177,7 +177,7 @@ async fn central_worker() {
 
         let cams: Vec<String> = active().iter().map(|e| e.key().clone()).collect();
         if cams.is_empty() {
-            continue; // idle — stay alive so a re-enabled camera needs no restart race
+            continue; // idle - stay alive so a re-enabled camera needs no restart race
         }
 
         // Gather one job per camera that has a live config + pose + frame. Config is
@@ -194,11 +194,11 @@ async fn central_worker() {
                 continue;
             };
             // Grab the freshest frame WITH its capture timestamp, then place it with the
-            // pose from THAT time — not "latest". The camera (WebRTC decode) lags the
+            // pose from THAT time - not "latest". The camera (WebRTC decode) lags the
             // light pose telemetry, so using the latest pose smears the cloud by the
             // camera latency × angular velocity whenever the robot turns.
             // Depth needs the full-res crops frame; the detect frame (last) is
-            // ignored — it is the small 560 detector input.
+            // ignored - it is the small 560 detector input.
             let Some(crate::addon::host_functions::camera::RgbFrame {
                 rgb,
                 width: w,
@@ -238,10 +238,10 @@ async fn central_worker() {
         for (job, depth) in jobs.iter().zip(depths) {
             let Some(depth) = depth else { continue };
             if !depth.is_metric {
-                // A non-metric model can't build a metre-scaled map — drop this camera
+                // A non-metric model can't build a metre-scaled map - drop this camera
                 // from the work-list instead of burning a batch slot on it every tick.
                 warn!(
-                    "[depth_mapping] non-metric depth for {} — disabling its mapping (deploy a *-Metric-* model)",
+                    "[depth_mapping] non-metric depth for {} - disabling its mapping (deploy a *-Metric-* model)",
                     job.cfg.camera_id
                 );
                 active().remove(&job.cfg.camera_id);
@@ -292,7 +292,7 @@ struct DepthMap {
 }
 
 /// Metric depth for a BATCH of camera frames, in input order. GPU build: one
-/// `[N,3,518,518]` Burn forward (zero IPC) on a blocking thread — the whole point of
+/// `[N,3,518,518]` Burn forward (zero IPC) on a blocking thread - the whole point of
 /// batching is one GPU launch for all sources. A per-frame failure is `None` at that
 /// slot (the batch as a whole succeeds or all-`None`).
 #[cfg(feature = "inference-vision-gpu")]
@@ -300,7 +300,7 @@ async fn acquire_depth_batch(jobs: &[Job], _client: &reqwest::Client) -> Vec<Opt
     let inputs: Vec<(std::sync::Arc<[u8]>, u32, u32)> =
         jobs.iter().map(|j| (j.rgb.clone(), j.w, j.h)).collect();
     let n = inputs.len();
-    // Runs on a large-stack thread — the burn-generated forward overruns the default
+    // Runs on a large-stack thread - the burn-generated forward overruns the default
     // blocking-thread stack in debug builds. See `burn_backend::run_blocking`.
     let result = crate::vision::burn_backend::run_blocking(move || {
         let refs: Vec<(&[u8], u32, u32)> = inputs
@@ -551,7 +551,7 @@ fn backproject_to_scene(
         fx
     };
     // Mount-pitch rotation about the body LEFT (+Y) axis. Sign convention: NEGATIVE
-    // pitch tilts the forward +X ray DOWN (toward -Z) — the Go2 camera case — and
+    // pitch tilts the forward +X ray DOWN (toward -Z) - the Go2 camera case - and
     // positive tilts up. (Angle negated so the forward ray's bz = bx*sin(pitch).)
     let (sp, cp) = (-pitch_deg).to_radians().sin_cos();
 
@@ -608,7 +608,7 @@ fn encode_lidar_frame(points: &[f32], resolution: f32, seq: u32, timestamp_us: i
     out
 }
 
-/// Wall-clock microseconds for the frame timestamp. A clock read here is fine —
+/// Wall-clock microseconds for the frame timestamp. A clock read here is fine -
 /// this is a frame stamp, not a deterministic-replay value.
 fn depth_timestamp_us() -> i64 {
     std::time::SystemTime::now()

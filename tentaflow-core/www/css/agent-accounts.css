@@ -1,11 +1,11 @@
 /* ============================================================================
- * agent-accounts.css — agent provider accounts: the "Konta agentów" tab of the
+ * agent-accounts.css - agent provider accounts: the "Konta agentów" tab of the
  * Services screen (A01 + N01), the account window (A03/A04) and the "Aplikacje
  * agentowe" section of "Moje konta" (U01).
  *
  * Every control on those screens is a tf-* component; this sheet only lays the
  * components out. Anything rendered INSIDE a tf-table cell must use the shared
- * `tf-table__*` classes from controls.css instead — that is the only sheet
+ * `tf-table__*` classes from controls.css instead - that is the only sheet
  * adopted into a shadow root, so none of the rules below reach a cell.
  * ============================================================================ */
 
@@ -222,7 +222,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ---- U01 — "Aplikacje agentowe" ------------------------------------------- */
+/* ---- U01 - "Aplikacje agentowe" ------------------------------------------- */
 
 /* "Moje konta" is a plain block page, so its two section headings carry their
    own spacing instead of relying on a flex gap. */

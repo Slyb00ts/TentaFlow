@@ -3,7 +3,7 @@
 // Opis: Auto-detekcja i fallback download Chromium dla native teams-bota.
 //       1. Sprawdza systemowy Chromium (PATH + standardowe sciezki).
 //       2. Sprawdza cache <TENTAFLOW_HOME>/chromium/<platform>/.
-//       3. Jesli nie ma — pobiera Chrome for Testing z googleapis.
+//       3. Jesli nie ma - pobiera Chrome for Testing z googleapis.
 //       4. Na Linuksie sprawdza ldd dla brakujacych runtime libs i ostrzega.
 // =============================================================================
 
@@ -32,11 +32,11 @@ pub async fn ensure_chromium(log: &LogSink) -> Result<PathBuf> {
         return Ok(cached);
     }
 
-    log("chromium: brak na hoscie i w cache — pobieram Chrome for Testing");
+    log("chromium: brak na hoście i w cache - pobieram Chrome for Testing");
     download_chrome_for_testing(&cache_dir, log).await?;
     if !cached.is_file() {
         return Err(anyhow!(
-            "chromium: pobranie zakonczone, ale binarka nie istnieje pod {}",
+            "chromium: pobranie zakończone, ale binarka nie istnieje pod {}",
             cached.display()
         ));
     }
@@ -221,11 +221,11 @@ async fn download_chrome_for_testing(cache_dir: &Path, log: &LogSink) -> Result<
         .context("read chromium zip body")?;
 
     log(&format!(
-        "chromium: rozpakowuje {} bajtow do {}",
+        "chromium: rozpakowuję {} bajtów do {}",
         zip_bytes.len(),
         cache_dir.display()
     ));
-    // Zip extract to CPU + sync I/O — przenosimy do dedicated blocking threadu
+    // Zip extract to CPU + sync I/O - przenosimy do dedicated blocking threadu
     // zeby nie blokowal reactora tokio na czas rozpakowywania ~200MB archiwum.
     let dest = cache_dir.to_path_buf();
     let bytes_vec = zip_bytes.to_vec();
@@ -244,7 +244,7 @@ async fn download_chrome_for_testing(cache_dir: &Path, log: &LogSink) -> Result<
         }
     }
 
-    log("chromium: pobranie ukonczone");
+    log("chromium: pobranie ukończone");
     Ok(())
 }
 
@@ -299,11 +299,11 @@ fn check_runtime_libs(chrome: &Path, log: &LogSink) {
         return;
     }
     log(&format!(
-        "chromium: brakujace runtime libs ({}): {}",
+        "chromium: brakujące runtime libs ({}): {}",
         missing.len(),
         missing.join(", ")
     ));
-    log("chromium: doinstaluj zaleznosci, np.: \
+    log("chromium: doinstaluj zależności, np.: \
          apt-get install -y libnss3 libgbm1 libasound2 libdrm2 libatk-bridge2.0-0 \
          libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libxss1 libpango-1.0-0 \
          fonts-liberation");

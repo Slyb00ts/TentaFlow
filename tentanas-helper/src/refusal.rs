@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas-helper/src/refusal.rs — a refusal the admin reads, as the
+// File: tentanas-helper/src/refusal.rs - a refusal the admin reads, as the
 // helper words it (helper 0.17.4).
 //
 // The core's coded-refusal wire (`tentaflow-core` `tentanas/refusal.rs`):

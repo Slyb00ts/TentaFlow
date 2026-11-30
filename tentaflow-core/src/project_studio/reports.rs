@@ -1,4 +1,4 @@
-// ===== File: project_studio/reports.rs — aggregate SQL reports (F2, T14) =====
+// ===== File: project_studio/reports.rs - aggregate SQL reports (F2, T14) =====
 //
 // One generic entry point (`run_report`) serving the five F2 reports as
 // `rows_json` (schema per report, wire never changes for new report kinds).
@@ -56,7 +56,7 @@ fn validate_date(raw: &str) -> Result<Option<String>> {
 
 /// Executes one report and returns the serialized `rows_json`. Rows the
 /// caller resolves display names for (tester_stats, tester_activity) carry raw
-/// user ids — the dispatcher enriches them before sending.
+/// user ids - the dispatcher enriches them before sending.
 pub fn run_report(
     pool: &DbPool,
     report: &str,
@@ -171,7 +171,7 @@ fn suite_pass_rate(pool: &DbPool, suite_id: &str) -> Result<Vec<serde_json::Valu
         .map_err(Into::into)
 }
 
-/// Per-tester execution stats over finished items. `user_id` is raw — the
+/// Per-tester execution stats over finished items. `user_id` is raw - the
 /// dispatcher resolves display names.
 fn tester_stats(
     pool: &DbPool,
@@ -281,7 +281,7 @@ fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
-/// Report 7a — percentile trend of the completed performance runs, one row per
+/// Report 7a - percentile trend of the completed performance runs, one row per
 /// (run, endpoint).
 fn perf_trend(pool: &DbPool, suite_id: &str) -> Result<Vec<serde_json::Value>> {
     let filter: Option<&str> = if suite_id.is_empty() {
@@ -320,7 +320,7 @@ fn perf_trend(pool: &DbPool, suite_id: &str) -> Result<Vec<serde_json::Value>> {
     Ok(out)
 }
 
-/// Report 7b — endpoint-by-endpoint delta between exactly two runs. An endpoint
+/// Report 7b - endpoint-by-endpoint delta between exactly two runs. An endpoint
 /// present in only one of them is reported as 'added'/'removed' rather than
 /// compared against zeros, which would render as a meaningless -100%.
 fn perf_compare(pool: &DbPool, run_ids: &[String]) -> Result<Vec<serde_json::Value>> {
@@ -402,7 +402,7 @@ fn perf_compare(pool: &DbPool, run_ids: &[String]) -> Result<Vec<serde_json::Val
     Ok(out)
 }
 
-/// Report 8 — per-tester activity by DAY, with the case approvals the tester
+/// Report 8 - per-tester activity by DAY, with the case approvals the tester
 /// signed off in the same window (they come from the activity log, not from the
 /// run items, so a reviewer with no executions still shows up).
 fn tester_activity(
@@ -684,7 +684,7 @@ mod unit_tests {
     }
 
     /// tester_activity groups executions per (tester, day) and folds in case
-    /// approvals from the activity log — including a reviewer who executed
+    /// approvals from the activity log - including a reviewer who executed
     /// nothing that day.
     #[test]
     fn tester_activity_joins_executions_with_approvals() {

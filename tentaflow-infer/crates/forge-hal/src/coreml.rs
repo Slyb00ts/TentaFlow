@@ -85,7 +85,7 @@ pub enum ComputeUnits {
     CpuAndNeuralEngine,
     /// Wszystkie jednostki, wybór zostawiony planerowi CoreML.
     All,
-    /// Tylko CPU — punkt odniesienia.
+    /// Tylko CPU - punkt odniesienia.
     CpuOnly,
     /// CPU + GPU, bez ANE.
     CpuAndGpu,
@@ -126,7 +126,7 @@ impl IoShape {
 /// Załadowany model CoreML. Uchwyt jest zatrzymanym (ARC) obiektem `MLModel`.
 pub struct CoreMlModel(NonNull<c_void>);
 
-// SAFETY: Apple dokumentuje `MLModel` jako bezpieczny wielowątkowo — jeden
+// SAFETY: Apple dokumentuje `MLModel` jako bezpieczny wielowątkowo - jeden
 // obiekt może obsługiwać `prediction` z wielu wątków naraz, a ładowanie
 // i zwalnianie przez ARC nie zależy od wątku, który je wykonuje. Uchwyt nie
 // trzyma żadnego stanu poza wskaźnikiem, więc przeniesienie go między
@@ -214,7 +214,7 @@ impl CoreMlModel {
     ///
     /// Zwraca `Ok(true)`, gdy CoreML zapisał wynik bezpośrednio w `out`
     /// (ścieżka zero-copy), `Ok(false)`, gdy odrzucił podstawiony bufor i shim
-    /// musiał skopiować wynik — poprawność jest zachowana, ale wołający
+    /// musiał skopiować wynik - poprawność jest zachowana, ale wołający
     /// powinien to zalogować, bo kosztuje to przepustowość pamięci.
     ///
     /// # Safety
@@ -224,7 +224,7 @@ impl CoreMlModel {
     ///   których nikt inny nie pisze ani z nich nie czyta w trakcie wywołania;
     /// * `x` i `out` nie nakładają się;
     /// * oba wskaźniki są wyrównane do 2 bajtów (f16). Dla ścieżki ANE bez
-    ///   kopii w praktyce potrzebne jest wyrównanie do strony — bufory Metala
+    ///   kopii w praktyce potrzebne jest wyrównanie do strony - bufory Metala
     ///   `Shared` je mają.
     pub unsafe fn predict(
         &self,
@@ -284,7 +284,7 @@ impl CoreMlModel {
             0 => Ok(true),
             1 => {
                 tracing::warn!(
-                    "CoreML: {what} — outputBackings nie zostało uszanowane, wynik skopiowano"
+                    "CoreML: {what} - outputBackings nie zostało uszanowane, wynik skopiowano"
                 );
                 Ok(false)
             }
@@ -297,7 +297,7 @@ impl CoreMlModel {
     }
 }
 
-/// Opis kodu błędu shimu — tłumaczy liczbę na przyczynę, bo shim bez bufora
+/// Opis kodu błędu shimu - tłumaczy liczbę na przyczynę, bo shim bez bufora
 /// `err` (fc_model_shape) nie ma innego kanału.
 fn describe_code(code: c_int) -> &'static str {
     match code {

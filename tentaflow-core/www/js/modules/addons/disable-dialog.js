@@ -2,11 +2,11 @@
 // File: modules/addons/disable-dialog.js
 // Description: The confirmation before an addon instance is DISABLED (n18d).
 //              Generic platform code: it asks the answering node what
-//              disabling does there (AddonDisablePreviewRequest) — an app
+//              disabling does there (AddonDisablePreviewRequest) - an app
 //              supplies those consequences from its own real state through
 //              its `disable_consequences` provider (TentaNas: shares and
 //              targets that keep serving, schedules that stop or go on,
-//              arrays and pools that stay) — and words each one. An app with
+//              arrays and pools that stay) - and words each one. An app with
 //              no provider and no background work is disabled without a
 //              dialog, exactly as before.
 //
@@ -14,13 +14,13 @@
 //              nodes gets one row per node (wave 10, in the style of the
 //              uninstall table): the node's real name, its mode chip (A/B)
 //              and ITS OWN consequences, asked of that node (the preview
-//              forwarded to it) — loading, offline and failed each worded,
+//              forwarded to it) - loading, offline and failed each worded,
 //              never an id.
 //
 //              TentaNas also offers n18d's second action, "Wyłącz i zatrzymaj
 //              udostępnianie…": a four-eyes request for THIS node
 //              (`tentaNasSharingStopRequest`). Nothing is disabled when it is
-//              sent — the request parks, a second admin releases it, and only
+//              sent - the request parks, a second admin releases it, and only
 //              then does the node take its shares and targets out of service
 //              and disable TentaNas. The switch therefore stays on.
 // =============================================================================
@@ -87,7 +87,7 @@ function consequencesHtml(preview) {
     </div>`;
 }
 
-/** A node as the screen names it: its name, or words — never its id. */
+/** A node as the screen names it: its name, or words - never its id. */
 function nodeName(node) {
   const name = String(node?.name || '').trim();
   return name || tu('node_unnamed');
@@ -152,7 +152,7 @@ function servingCounts(preview) {
 /**
  * Resolves true when the admin confirmed the disable (or when there is
  * nothing to confirm: the app has no consequence provider and no background
- * work), false when the dialog was dismissed — and false after a stop-sharing
+ * work), false when the dialog was dismissed - and false after a stop-sharing
  * request was parked: nothing is disabled until a second admin releases it.
  */
 export async function confirmDisable({ addonId, displayName, packageId = '' }) {
@@ -253,7 +253,7 @@ export async function confirmDisable({ addonId, displayName, packageId = '' }) {
       setAttr(nodeChipEl, 'status', chip.status);
       setAttr(nodeChipEl, 'label', chip.label);
       // n18a/n18d: "tryb A" (the helper, unattended) or "tryb B" (a
-      // password) — known only from the node's own preview.
+      // password) - known only from the node's own preview.
       const privilege = s.state === 'ok' ? String(s.preview?.privilege || '') : '';
       const mode = row.querySelector('[data-role="mode-chip"]');
       if (privilege === 'helper' || privilege === 'password') {

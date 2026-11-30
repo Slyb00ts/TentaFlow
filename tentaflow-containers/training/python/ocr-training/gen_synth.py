@@ -3,7 +3,7 @@
 # Purpose: Synthetic single-row ADR digit sample generator (image + label) with
 #          aggressive augmentation to bridge the synthetic->real domain gap.
 #          The (kemler, UN) catalogue is INJECTED by the server from the training
-#          request (Core reads the deployment's adr-list.json) — this module never
+#          request (Core reads the deployment's adr-list.json) - this module never
 #          touches the filesystem for data, so the same code runs in a container
 #          without the vision model dir mounted.
 # Example: gen_synth.set_catalogue([("30", "1202"), ...]); img, text = make_sample()

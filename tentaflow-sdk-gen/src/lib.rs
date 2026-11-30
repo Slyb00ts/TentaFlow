@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentaflow-sdk-gen — codegen library
+// File: tentaflow-sdk-gen - codegen library
 // Purpose: build `catalog-manifest/v1.cbor` artifacts from the
 // `tentaflow-sdk-spec` registry and verify them via self-test.
 //

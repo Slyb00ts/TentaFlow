@@ -1,5 +1,5 @@
 // =============================================================================
-// Services — zarzadzanie serwisami AI (CRUD, status QUIC)
+// Services - zarzadzanie serwisami AI (CRUD, status QUIC)
 // Odpowiada: web Services.js
 // =============================================================================
 
@@ -22,7 +22,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             let s = state.read().unwrap_or_else(|e| e.into_inner());
 
             if s.services.is_empty() {
-                widgets::empty_table(ui, "Brak zarejestrowanych serwisow. Kliknij '+ Dodaj serwis' aby dodac.");
+                widgets::empty_table(ui, "Brak zarejestrowanych serwisów. Kliknij '+ Dodaj serwis' aby dodać.");
             } else {
                 egui_extras::TableBuilder::new(ui)
                     .striped(true)
@@ -58,7 +58,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                 row.col(|ui| {
                                     ui.horizontal(|ui| {
                                         ui.small_button("\u{270F}").on_hover_text("Edytuj");
-                                        if ui.small_button("\u{2716}").on_hover_text("Usun").clicked() {
+                                        if ui.small_button("\u{2716}").on_hover_text("Usuń").clicked() {
                                             state.read().unwrap_or_else(|e| e.into_inner()).send_command(
                                                 UiCommand::DeleteService(svc.id),
                                             );

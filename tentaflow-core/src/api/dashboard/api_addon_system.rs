@@ -36,10 +36,10 @@ fn get_addon_config_map(
 ) -> Result<std::collections::HashMap<String, String>> {
     let conn = pool
         .read()
-        .map_err(|e| anyhow::anyhow!("Blad blokady DB: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd blokady DB: {}", e))?;
     let mut stmt = conn
         .prepare("SELECT key, value FROM addon_config WHERE addon_id = ?1")
-        .map_err(|e| anyhow::anyhow!("Blad przygotowania zapytania: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd przygotowania zapytania: {}", e))?;
     let map: std::collections::HashMap<String, String> = stmt
         .query_map(rusqlite::params![addon_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -50,7 +50,7 @@ fn get_addon_config_map(
 }
 
 // =============================================================================
-// SSO Providers API — flow OAuth (login redirect + callback). Zarzadzanie
+// SSO Providers API - flow OAuth (login redirect + callback). Zarzadzanie
 // providerami (list/create/delete) odbywa sie przez binary protocol.
 // =============================================================================
 
@@ -87,7 +87,7 @@ fn sso_redirect_base_url(pool: &DbPool) -> Result<String> {
         .ok_or_else(|| anyhow::anyhow!("oauth_redirect_base_url is not configured"))
 }
 
-/// GET /api/sso/login/:provider_id — generuje auth URL i zwraca redirect
+/// GET /api/sso/login/:provider_id - generuje auth URL i zwraca redirect
 pub async fn handle_sso_login(
     pool: &DbPool,
     cipher: &crate::crypto::SecretsCipher,
@@ -104,7 +104,7 @@ pub async fn handle_sso_login(
     // Odszyfruj client_secret
     let client_secret = cipher
         .decrypt(&provider.client_secret_encrypted)
-        .map_err(|e| anyhow::anyhow!("Blad odszyfrowywania client_secret: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd odszyfrowywania client_secret: {}", e))?;
 
     let base_url = sso_redirect_base_url(pool)?;
 
@@ -113,14 +113,14 @@ pub async fn handle_sso_login(
     // Discovery
     let discovery = crate::auth::sso::discover(&config.discovery_url)
         .await
-        .map_err(|e| anyhow::anyhow!("Blad OIDC discovery: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd OIDC discovery: {}", e))?;
 
-    // Generuj state (anti-CSRF) — provider_id + losowy UUID + timestamp
+    // Generuj state (anti-CSRF) - provider_id + losowy UUID + timestamp
     let state = format!("{}:{}", provider_id, uuid::Uuid::new_v4());
 
     // Zapisz state z timestampem w ustawieniach (walidacja TTL przy callback)
     if sweep_sso_states(pool)? >= MAX_OUTSTANDING_SSO_STATES {
-        return Ok((429, json_error("Zbyt wiele rozpoczetych logowan SSO")));
+        return Ok((429, json_error("Zbyt wiele rozpoczętych logowań SSO")));
     }
     let state_value = format!("{}:{}", provider_id, chrono::Utc::now().timestamp());
     db::repository::set_setting(pool, &format!("sso_state:{}", state), &state_value)?;
@@ -137,7 +137,7 @@ pub async fn handle_sso_login(
     ))
 }
 
-/// GET /api/sso/callback?code=...&state=... — callback po zalogowaniu SSO.
+/// GET /api/sso/callback?code=...&state=... - callback po zalogowaniu SSO.
 /// Returns the dashboard URL the browser is redirected to.
 pub async fn handle_sso_callback(
     pool: &DbPool,
@@ -154,9 +154,9 @@ pub async fn handle_sso_callback(
     let state_key = format!("sso_state:{}", state);
     let state_value = db::repository::get_setting(pool, &state_key)?
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("Niepoprawny lub wygasniety state SSO"))?;
+        .ok_or_else(|| anyhow::anyhow!("Niepoprawny lub wygaśnięty state SSO"))?;
 
-    // Natychmiast usun zuzyty state (jednorazowe uzycie — zapobiega replay attack)
+    // Natychmiast usun zuzyty state (jednorazowe uzycie - zapobiega replay attack)
     let _ = db::repository::delete_setting(pool, &state_key);
 
     // Parsuj provider_id i timestamp z state_value (format: "provider_id:timestamp")
@@ -171,7 +171,7 @@ pub async fn handle_sso_callback(
         .and_then(|s| s.parse().ok())
         .ok_or_else(|| anyhow::anyhow!("Niepoprawny timestamp w state"))?;
     if chrono::Utc::now().timestamp() - issued_at > SSO_STATE_TTL_SECONDS {
-        return Err(anyhow::anyhow!("State SSO wygasniety"));
+        return Err(anyhow::anyhow!("State SSO wygaśnięty"));
     }
 
     let provider = db::repository::get_sso_provider(pool, provider_id)?
@@ -180,7 +180,7 @@ pub async fn handle_sso_callback(
     // Odszyfruj client_secret
     let client_secret = cipher
         .decrypt(&provider.client_secret_encrypted)
-        .map_err(|e| anyhow::anyhow!("Blad odszyfrowywania client_secret: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd odszyfrowywania client_secret: {}", e))?;
 
     let base_url = sso_redirect_base_url(pool)?;
 
@@ -189,7 +189,7 @@ pub async fn handle_sso_callback(
     // Discovery
     let discovery = crate::auth::sso::discover(&config.discovery_url)
         .await
-        .map_err(|e| anyhow::anyhow!("Blad OIDC discovery: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd OIDC discovery: {}", e))?;
 
     // Pelny flow: exchange code -> get user info -> find/create user -> JWT
     let result =
@@ -207,10 +207,10 @@ pub async fn handle_sso_callback(
 }
 
 // =============================================================================
-// Addon OAuth — osobny flow OAuth per addon (np. Teams -> Graph API)
+// Addon OAuth - osobny flow OAuth per addon (np. Teams -> Graph API)
 // =============================================================================
 
-/// GET /api/addons/:addon_id/oauth/login — generuje auth URL dla addonu
+/// GET /api/addons/:addon_id/oauth/login - generuje auth URL dla addonu
 /// Wymaga JWT (musimy wiedziec ktory uzytkownik sie loguje).
 /// Buduje auth URL z client_id z addon config, scopami z manifestu,
 /// redirect_uri z oauth_redirect_base_url + /api/addons/{addon_id}/oauth/callback.
@@ -232,7 +232,7 @@ pub async fn handle_addon_oauth_login(
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "https://localhost:8090".to_string());
 
-    // Pobierz konfiguracje addonu — client_id, tenant_id, scopes
+    // Pobierz konfiguracje addonu - client_id, tenant_id, scopes
     let config = get_addon_config_map(pool, addon_id)?;
     let client_id = config
         .get("client_id")
@@ -246,7 +246,7 @@ pub async fn handle_addon_oauth_login(
         .cloned()
         .unwrap_or_else(|| "common".to_string());
 
-    // Domyslne scopy per addon — Teams potrzebuje dodatkowych uprawnien Graph API
+    // Domyslne scopy per addon - Teams potrzebuje dodatkowych uprawnien Graph API
     let scopes = match addon_id {
         "teams" => "offline_access Chat.ReadWrite Calendars.Read Files.Read OnlineMeetings.ReadWrite User.Read",
         _ => "offline_access User.Read",
@@ -258,7 +258,7 @@ pub async fn handle_addon_oauth_login(
         addon_id
     );
 
-    // Generuj state (anti-CSRF) — addon_id + user_id + losowy UUID + timestamp
+    // Generuj state (anti-CSRF) - addon_id + user_id + losowy UUID + timestamp
     let state = format!("{}:{}:{}", addon_id, claims.user_id, uuid::Uuid::new_v4());
     let state_value = format!(
         "{}:{}:{}",
@@ -290,8 +290,8 @@ pub async fn handle_addon_oauth_login(
 }
 
 /// GET /api/addons/:addon_id/oauth/callback?code=xxx&state=yyy
-/// Callback OAuth per addon — wymienia code na tokeny, zapisuje do addon secrets per user.
-/// Nie wymaga JWT — user wraca z Microsoft redirect.
+/// Callback OAuth per addon - wymienia code na tokeny, zapisuje do addon secrets per user.
+/// Nie wymaga JWT - user wraca z Microsoft redirect.
 pub async fn handle_addon_oauth_callback(
     pool: &DbPool,
     cipher: &crate::crypto::SecretsCipher,
@@ -302,7 +302,7 @@ pub async fn handle_addon_oauth_callback(
     let addon_id = path
         .strip_prefix("/api/addons/")
         .and_then(|rest| rest.strip_suffix("/oauth/callback"))
-        .ok_or_else(|| anyhow::anyhow!("Niepoprawna sciezka callback"))?;
+        .ok_or_else(|| anyhow::anyhow!("Niepoprawna ścieżka callback"))?;
 
     let code = parse_query_opt_string(query, "code")
         .ok_or_else(|| anyhow::anyhow!("Brak parametru 'code' w callback"))?;
@@ -312,14 +312,14 @@ pub async fn handle_addon_oauth_callback(
     // Obsluga bledow od Microsoft
     if let Some(error) = parse_query_opt_string(query, "error") {
         let error_desc = parse_query_opt_string(query, "error_description").unwrap_or_default();
-        return Err(anyhow::anyhow!("Blad OAuth: {} — {}", error, error_desc));
+        return Err(anyhow::anyhow!("Błąd OAuth: {} - {}", error, error_desc));
     }
 
     // Zweryfikuj state (anti-CSRF)
     let state_key = format!("addon_oauth_state:{}", state);
     let state_value = db::repository::get_setting(pool, &state_key)?
         .filter(|v| !v.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("Niepoprawny lub wygasniety state OAuth"))?;
+        .ok_or_else(|| anyhow::anyhow!("Niepoprawny lub wygaśnięty state OAuth"))?;
 
     // Natychmiast usun zuzyty state (jednorazowe uzycie)
     let _ = db::repository::delete_setting(pool, &state_key);
@@ -335,7 +335,7 @@ pub async fn handle_addon_oauth_callback(
         .ok_or_else(|| anyhow::anyhow!("Niepoprawny user_id w state"))?;
 
     if *stored_addon_id != addon_id {
-        return Err(anyhow::anyhow!("Niezgodnosc addon_id w state"));
+        return Err(anyhow::anyhow!("Niezgodność addon_id w state"));
     }
 
     // Sprawdz TTL state (max 10 minut)
@@ -344,13 +344,13 @@ pub async fn handle_addon_oauth_callback(
             let now = chrono::Utc::now().timestamp();
             if now - ts > 600 {
                 return Err(anyhow::anyhow!(
-                    "State OAuth wygasniety (starszy niz 10 minut)"
+                    "State OAuth wygaśnięty (starszy niż 10 minut)"
                 ));
             }
         }
     }
 
-    // Pobierz konfiguracje addonu — client_id, client_secret, tenant_id
+    // Pobierz konfiguracje addonu - client_id, client_secret, tenant_id
     let config = get_addon_config_map(pool, addon_id)?;
     let client_id = config
         .get("client_id")
@@ -368,7 +368,7 @@ pub async fn handle_addon_oauth_callback(
     // sending it on would post our encrypted blob to the identity provider.
     let client_secret = cipher
         .decrypt(&client_secret_encrypted)
-        .map_err(|e| anyhow::anyhow!("Nie mozna odszyfrowac client_secret addonu: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie można odszyfrować client_secret addonu: {e}"))?;
 
     let tenant_id = config
         .get("tenant_id")
@@ -396,7 +396,7 @@ pub async fn handle_addon_oauth_callback(
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
-        .map_err(|e| anyhow::anyhow!("Blad tworzenia klienta HTTP: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd tworzenia klienta HTTP: {}", e))?;
 
     let params = [
         ("grant_type", "authorization_code"),
@@ -411,13 +411,13 @@ pub async fn handle_addon_oauth_callback(
         .form(&params)
         .send()
         .await
-        .map_err(|e| anyhow::anyhow!("Blad wymiany code na token: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd wymiany code na token: {}", e))?;
 
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         return Err(anyhow::anyhow!(
-            "Wymiana code na token zwrocila status {}: {}",
+            "Wymiana code na token zwróciła status {}: {}",
             status,
             body
         ));
@@ -426,7 +426,7 @@ pub async fn handle_addon_oauth_callback(
     let token_data: serde_json::Value = response
         .json()
         .await
-        .map_err(|e| anyhow::anyhow!("Blad parsowania odpowiedzi tokenowej: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd parsowania odpowiedzi tokenowej: {}", e))?;
 
     let access_token = token_data
         .get("access_token")
@@ -447,10 +447,10 @@ pub async fn handle_addon_oauth_callback(
     // Fail closed: a token that cannot be encrypted is not stored at all.
     let encrypted_access = cipher
         .encrypt(&access_token)
-        .map_err(|e| anyhow::anyhow!("Nie mozna zaszyfrowac access_token: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie można zaszyfrować access_token: {e}"))?;
     let encrypted_refresh = cipher
         .encrypt(&refresh_token)
-        .map_err(|e| anyhow::anyhow!("Nie mozna zaszyfrowac refresh_token: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie można zaszyfrować refresh_token: {e}"))?;
 
     // Zapisz tokeny do addon secrets per user
     db::repository::set_addon_secret(

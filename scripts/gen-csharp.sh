@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: gen-csharp.sh — regenerate the C# component catalog =====
+# ===== File: gen-csharp.sh - regenerate the C# component catalog =====
 # Emits tentaflow-sdk-dotnet/TentaFlow.Sdk/Components.g.cs from the
 # tentaflow-sdk-spec registry via the tentaflow-sdk-gen gen_csharp binary.
 set -euo pipefail

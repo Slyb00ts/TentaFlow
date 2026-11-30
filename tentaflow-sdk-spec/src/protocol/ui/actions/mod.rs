@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/action/mod.rs — §6 Action components (0x0401-0x040C)
+// File: protocol/ui/action/mod.rs - §6 Action components (0x0401-0x040C)
 // 12 typed: Button/IconButton/ButtonGroup/LinkButton/Link/MenuButton/Menu/
 // ActionBar/SegmentedControl/FilterChips/WizardFooter/Fab.
 // =============================================================================

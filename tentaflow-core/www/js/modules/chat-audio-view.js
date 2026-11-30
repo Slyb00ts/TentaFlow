@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/chat-audio-view.js — audio stage of the Chat screen: the face,
+// File: modules/chat-audio-view.js - audio stage of the Chat screen: the face,
 // the state pill, the wave, the control dock and the live transcript. Pure view:
 // the AudioPipeline and the stream subscriptions stay in chat.js, which feeds
 // this module state changes and playback events.

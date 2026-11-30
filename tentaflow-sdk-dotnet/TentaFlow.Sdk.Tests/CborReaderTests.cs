@@ -1,4 +1,4 @@
-// ===== File: CborReaderTests.cs — decoder hardening (strict UTF-8, bounded alloc) =====
+// ===== File: CborReaderTests.cs - decoder hardening (strict UTF-8, bounded alloc) =====
 
 #nullable enable
 

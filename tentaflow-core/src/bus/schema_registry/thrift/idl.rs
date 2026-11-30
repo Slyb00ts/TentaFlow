@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/thrift/idl.rs — Thrift IDL lexer, parser and resolver
+// File: bus/schema_registry/thrift/idl.rs - Thrift IDL lexer, parser and resolver
 // =============================================================================
 // Reads the supported IDL subset (see the header of the parent module) into a
 // `Compiled`. Total by construction: every dimension is counted and refused

@@ -4,6 +4,8 @@
 //       elements separated by a ">" delimiter. Supports href and current state.
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
+
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -42,7 +44,7 @@ class TfBreadcrumb extends HTMLElement {
   _build() {
     const nav = document.createElement('nav');
     nav.className = 'tf-breadcrumb';
-    nav.setAttribute('aria-label', 'Breadcrumb');
+    nav.setAttribute('aria-label', I18n.t('components.breadcrumb_aria'));
     this._nav = nav;
   }
 
@@ -54,7 +56,7 @@ class TfBreadcrumb extends HTMLElement {
     items.forEach((item, i) => {
       const href = item.getAttribute('href');
       const current = item.hasAttribute('current');
-      // Labels can carry arbitrary user/state text — escape before innerHTML.
+      // Labels can carry arbitrary user/state text - escape before innerHTML.
       const text = escapeHtml(item.textContent.trim());
 
       if (i > 0) {

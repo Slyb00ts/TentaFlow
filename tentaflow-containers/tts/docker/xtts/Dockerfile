@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: Kontener TTS z XTTS v2 (coqui) — voice cloning. Direct-http (no sidecar).
+# Opis: Kontener TTS z XTTS v2 (coqui) - voice cloning. Direct-http (no sidecar).
 # =============================================================================
 
 FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04

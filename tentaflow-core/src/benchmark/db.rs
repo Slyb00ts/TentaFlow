@@ -1,10 +1,10 @@
-// ===== File: benchmark/db.rs — Benchmark Studio content database: schema of the instance db (plan-01 §6) and its repository =====
+// ===== File: benchmark/db.rs - Benchmark Studio content database: schema of the instance db (plan-01 §6) and its repository =====
 //
 // Benchmark definitions, targets, runs and results live in the app INSTANCE
 // database (`<instance data dir>/benchmark.db`, opened through
 // `addon::app_db`), not in the main `tentaflow.db`: the content is local to
 // the node that ran it, is never synced, and disappears with the instance on
-// uninstall. The file has no foreign keys outside itself — `org_id` is a plain
+// uninstall. The file has no foreign keys outside itself - `org_id` is a plain
 // column because the instance directory is already org-scoped.
 
 use anyhow::Result;
@@ -21,12 +21,12 @@ use super::types::{
 /// Package id, also the label of the content db migrations in the log.
 const APP: &str = "benchmark-studio";
 
-/// v1 — `benchmark_results.target_id` has NO FK on purpose: targets may be
+/// v1 - `benchmark_results.target_id` has NO FK on purpose: targets may be
 /// edited/replaced between runs while historical results must stay intact,
 /// hence the `target_label` snapshot on each row. External API keys land in
 /// `api_key_enc` encrypted with the settings cipher. `api_type='local'` is a
 /// target measured in-process (embedded engine, QUIC sidecar, coding-agent
-/// bridge) — the only way to reach a backend without a dialable endpoint.
+/// bridge) - the only way to reach a backend without a dialable endpoint.
 /// `kind` records WHERE the target came from (picked from the service list vs
 /// typed by hand), `api_type` says how we talk to it.
 const SCHEMA_V1: &str = r#"
@@ -285,7 +285,7 @@ pub fn list_benchmarks(pool: &DbPool, org_id: &str) -> Result<Vec<BenchmarkListI
          FROM benchmark_runs WHERE benchmark_id = ?1
          ORDER BY started_at DESC LIMIT 1",
     )?;
-    // Model labels of the targets in insertion order — the chip on the list card.
+    // Model labels of the targets in insertion order - the chip on the list card.
     let mut model_stmt = conn.prepare(
         "SELECT COALESCE(NULLIF(model, ''), label) FROM benchmark_targets
          WHERE benchmark_id = ?1 ORDER BY rowid",
@@ -309,7 +309,7 @@ pub fn list_benchmarks(pool: &DbPool, org_id: &str) -> Result<Vec<BenchmarkListI
 }
 
 /// Returns a benchmark definition together with its targets, or `None`.
-/// Target `api_key_enc` stays encrypted — the runner decrypts at execution.
+/// Target `api_key_enc` stays encrypted - the runner decrypts at execution.
 pub fn get_benchmark(
     pool: &DbPool,
     org_id: &str,
@@ -612,8 +612,8 @@ mod tests {
         assert_eq!(applied, 1);
     }
 
-    /// An in-process benchmark target (`api_type='local'`) — embedded engine,
-    /// coding-agent bridge, sidecar — must pass the CHECK constraint; the two
+    /// An in-process benchmark target (`api_type='local'`) - embedded engine,
+    /// coding-agent bridge, sidecar - must pass the CHECK constraint; the two
     /// endpoint protocols keep working, and an unknown one is still rejected.
     #[test]
     fn schema_accepts_in_process_benchmark_target() {

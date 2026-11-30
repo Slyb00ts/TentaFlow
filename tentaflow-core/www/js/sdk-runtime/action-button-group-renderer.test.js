@@ -1,6 +1,6 @@
 // =============================================================================
 // File: sdk-runtime/action-button-group-renderer.test.js
-// Description: Tests for ButtonGroup (tag 0x0403) — wrapper div with tf-button
+// Description: Tests for ButtonGroup (tag 0x0403) - wrapper div with tf-button
 //              children rendered through the SDK Button renderer.
 // =============================================================================
 
@@ -99,7 +99,7 @@ test('ButtonGroup vertical attached=true', () => {
 test('ButtonGroup rejects non-Button child', () => {
   setup();
   const engine = makeEngine();
-  // IconButton (tag 0x0402) ≠ Button (0x0401) — spec wymusza Button TAG.
+  // IconButton (tag 0x0402) ≠ Button (0x0401) - spec wymusza Button TAG.
   const iconBtn = comp(ICON_BUTTON_TAG, [
     [0, { kind: 'named', name: 'star' }],
     [1, 'primary'], [2, 'neutral'], [3, 'md'], [4, 'Star it'],
@@ -195,7 +195,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

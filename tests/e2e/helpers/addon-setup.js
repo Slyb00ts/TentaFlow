@@ -52,7 +52,7 @@ async function installAddonInstance(page, { packageId, displayName, permissions 
  * Attaches console-error and pageerror collectors to a page. Returns the
  * shared array; entries are prefixed with the source kind.
  */
-// Environmental noise only — NOT app bugs. The test instance runs on a
+// Environmental noise only - NOT app bugs. The test instance runs on a
 // self-signed cert; the service-worker fetch ignores Playwright's
 // ignoreHTTPSErrors and logs an SSL error on registration.
 const IGNORED_CONSOLE = [
@@ -61,7 +61,7 @@ const IGNORED_CONSOLE = [
 
 function collectConsoleErrors(page) {
   const errors = [];
-  // Ring buffer of ALL console output — attached to failure diagnostics so
+  // Ring buffer of ALL console output - attached to failure diagnostics so
   // flaky runs carry the full client-side trace. Non-enumerable so
   // `expect(errors).toEqual([])` still treats the array as plain.
   Object.defineProperty(errors, 'fullLog', { value: [], enumerable: false });

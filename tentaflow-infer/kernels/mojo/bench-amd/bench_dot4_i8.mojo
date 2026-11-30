@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_dot4_i8.mojo
-# Opis: Sprawdza poprawność i mierzy pułap int8 `dot4_i8` na RDNA — dźwignię
+# Opis: Sprawdza poprawność i mierzy pułap int8 `dot4_i8` na RDNA - dźwignię
 #       prefillu na AMD.
 # Przykład: pixi run mojo run -I . bench-amd/bench_dot4_i8.mojo
 # =============================================================================
@@ -10,14 +10,14 @@ from std.time import perf_counter_ns
 from src.arch_dot import dot4_i8
 
 comptime ITERS = 20
-# Osiem niezaleznych lancuchow akumulacji — ponizej tego progu pomiar jest
+# Osiem niezaleznych lancuchow akumulacji - ponizej tego progu pomiar jest
 # ograniczony latencja VALU, nie przepustowoscia (przy 4 wychodzi dokladnie
 # polowa pulapu).
 comptime CHAINS = 8
 
 
 def dot4_exact(dst: UnsafePointer[Int32, MutAnyOrigin]):
-    """Przypadki brzegowe ze ZNAKIEM — sam pomiar przepustowości ich nie tknie.
+    """Przypadki brzegowe ze ZNAKIEM - sam pomiar przepustowości ich nie tknie.
 
     Bez ujemnego bajtu ten helper przechodził na RDNA3 mimo że instrukcja
     liczyła bez znaku, więc dodatnie wejścia niczego nie dowodzą.

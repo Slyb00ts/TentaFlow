@@ -1,4 +1,4 @@
-// === File: addon/ui/data_display.rs — data display primitives (Text/Heading/Badge/Chip/Tag/Avatar/Image/Stat/KeyValue/List/BulletList/Timeline/Table/MonoBlock/CodeBlock/EmptyState) ===
+// === File: addon/ui/data_display.rs - data display primitives (Text/Heading/Badge/Chip/Tag/Avatar/Image/Stat/KeyValue/List/BulletList/Timeline/Table/MonoBlock/CodeBlock/EmptyState) ===
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use super::theme::{Color, FontWeight, IconName, Radius, TextStyle};
 use super::UiComponent;
 
 // =============================================================================
-// DataDisplayComponent — sub-enum for read-only / informational primitives
+// DataDisplayComponent - sub-enum for read-only / informational primitives
 // =============================================================================
 
 /// Read-only primitives that present data to the user: typography, badges,
@@ -97,7 +97,7 @@ pub enum DataDisplayComponent {
     Stat {
         value: String,
         /// Optional small suffix appended after `value` (e.g. "/ 24" rendered
-        /// at ~0.5em, muted) — used for "22 / 24" style KPIs where only the
+        /// at ~0.5em, muted) - used for "22 / 24" style KPIs where only the
         /// total slice should fade visually.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value_suffix: Option<String>,
@@ -230,7 +230,7 @@ pub enum BadgeSize {
     Md,
 }
 
-/// Semantic chip kind — drives default tone/icon picked by the renderer.
+/// Semantic chip kind - drives default tone/icon picked by the renderer.
 /// Variants come from the UI audit (install wizard, ownership pills, etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -342,7 +342,7 @@ pub enum KeyValueDensity {
 }
 
 /// Row in a structured `List`. Distinct from `BulletList` which only holds
-/// bare strings — `ListItem` carries icon/title/subtitle/trailing/on_click.
+/// bare strings - `ListItem` carries icon/title/subtitle/trailing/on_click.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -391,7 +391,7 @@ pub enum BulletStyle {
 }
 
 /// Entry in a chronological `Timeline`. `timestamp` may be ISO 8601 or a
-/// pre-formatted relative string — renderer does not parse it.
+/// pre-formatted relative string - renderer does not parse it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimelineItem {
     pub timestamp: String,
@@ -443,7 +443,7 @@ pub struct TableRow {
 }
 
 /// Typed table cell. `Component` is the escape hatch for arbitrary UI inside
-/// a cell — overlays are rejected at validation time.
+/// a cell - overlays are rejected at validation time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cell", rename_all = "snake_case")]
 pub enum CellValue {
@@ -515,7 +515,7 @@ pub enum TableDensity {
 }
 
 /// One token in a `CodeBlock`. The renderer picks colours from the active
-/// theme based on `kind` — addon never sends hex.
+/// theme based on `kind` - addon never sends hex.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CodeSegment {
     pub text: String,

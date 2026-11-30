@@ -1,4 +1,4 @@
-// ============ File: signal_tests.rs — File-backed signal admission and recipient lifecycle ============
+// ============ File: signal_tests.rs - File-backed signal admission and recipient lifecycle ============
 
 use super::messages::{self, test_support::start_version};
 use super::repository;

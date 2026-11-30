@@ -118,6 +118,6 @@ async fn generate_and_stream_then_release() {
         .expect("unload_model powiodło się");
     assert!(
         engine.model_info().is_none(),
-        "po unload model_info() jest None — zasoby zwolnione"
+        "po unload model_info() jest None - zasoby zwolnione"
     );
 }

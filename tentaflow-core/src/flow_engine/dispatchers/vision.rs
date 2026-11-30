@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/vision.rs
-// Opis: VisionDispatcher — camera-CV primitives (OCR, state classify) for flow
+// Opis: VisionDispatcher - camera-CV primitives (OCR, state classify) for flow
 //       nodes. Mirrors the LLM/STT/TTS dispatcher pattern: a narrow trait the
 //       node adapters call, backed by the centralized Burn runners. The model is
 //       chosen via an alias (resolved + permission-gated by the impl), so flows
@@ -21,7 +21,7 @@ pub struct VisionOcrRequest {
     pub height: u32,
     pub alias: String,
     pub caller_addon_id: Option<String>,
-    /// §2.5 — server-minted provenance of the flow this call belongs to. No
+    /// §2.5 - server-minted provenance of the flow this call belongs to. No
     /// `Default`: a defaulted stamp is the silent `system` value the design
     /// forbids, so both request types lost their `Default` derive with it.
     pub provenance: CallProvenance,
@@ -35,7 +35,7 @@ pub struct VisionClassifyRequest {
     pub height: u32,
     pub alias: String,
     pub caller_addon_id: Option<String>,
-    /// §2.5 — server-minted provenance of the flow this call belongs to. No
+    /// §2.5 - server-minted provenance of the flow this call belongs to. No
     /// `Default`: a defaulted stamp is the silent `system` value the design
     /// forbids, so both request types lost their `Default` derive with it.
     pub provenance: CallProvenance,

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/telemetry.rs — FpsCounter/Stopwatch (catalog §8)
+// File: protocol/ui/specialized/telemetry.rs - FpsCounter/Stopwatch (catalog §8)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -26,7 +26,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x060E — FpsCounter
+// 0x060E - FpsCounter
 // -----------------------------------------------------------------------------
 
 /// Telemetry FPS overlay (catalog §8 0x060E).
@@ -72,7 +72,7 @@ impl FpsCounter {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0610 — Stopwatch
+// 0x0610 - Stopwatch
 // -----------------------------------------------------------------------------
 
 /// Live timer (catalog §8 0x0610).

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/pickup_tokens/store.rs — inflight DashMap with TTL cleanup
+// File: services/pickup_tokens/store.rs - inflight DashMap with TTL cleanup
 // =============================================================================
 //
 // Holds every issued PickupToken so we can enforce one-shot semantics
@@ -33,7 +33,7 @@ impl IssuedToken {
         }
     }
 
-    /// Atomic one-shot consume — first caller wins, subsequent callers see
+    /// Atomic one-shot consume - first caller wins, subsequent callers see
     /// `false` from `compare_exchange` and the verifier maps that to
     /// `AlreadyConsumed`.
     pub fn try_consume(&self) -> bool {

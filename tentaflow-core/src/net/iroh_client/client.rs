@@ -3,7 +3,7 @@
 // Opis: Cienki wrapper na `tentaflow_transport::ServiceClient`. Udostepnia API
 //       zgodne z dotychczasowym `QuicClient` (pole `url`, `endpoint_id_hex`,
 //       `auto_reconnect` itd.) zeby callery w `routing/*` i `services/*` dzialaly
-//       bez zmian — caly ruch do peera idzie przez wspolny iroh+CBOR kanal.
+//       bez zmian - caly ruch do peera idzie przez wspolny iroh+CBOR kanal.
 // =============================================================================
 
 use std::sync::{Arc, OnceLock};
@@ -28,7 +28,7 @@ use tentaflow_transport::{
 
 /// Konfiguracja klienta iroh dla pojedynczego serwisu TentaFlow.
 /// Pola `server_name`, `alpn`, `tls_ca`, `skip_tls_verify` zachowane dla
-/// kompatybilnosci — iroh autentykuje peerow po `EndpointId`, nie uzywa SNI
+/// kompatybilnosci - iroh autentykuje peerow po `EndpointId`, nie uzywa SNI
 /// ani zewnetrznego CA bundle.
 #[derive(Debug, Clone)]
 pub struct IrohServiceConfig {
@@ -45,7 +45,7 @@ pub struct IrohServiceConfig {
     pub skip_tls_verify: bool,
     /// Jawne direct addresses (jako stringi "ip:port") przekazywane do iroh
     /// `EndpointAddr` obok `EndpointId`. Używane gdy peer nie jest discoverable
-    /// przez LAN mDNS/DHT — np. MeetingBot ephemeral kontener w docker bridge
+    /// przez LAN mDNS/DHT - np. MeetingBot ephemeral kontener w docker bridge
     /// network, gdzie host łączy się pod `127.0.0.1:<mapped_quic_port>`. Pusta
     /// lista = polegaj na discovery (domyślne zachowanie dla reszty serwisów).
     pub direct_addrs: Vec<String>,
@@ -209,7 +209,7 @@ impl IrohServiceClient {
                         // Czytelny log zamiast cichego pointer-overrun.
                         tracing::error!(
                             error = %e,
-                            "read_frame::<ModelStreamChunk> fail — sprawdz czy peer \
+                            "read_frame::<ModelStreamChunk> fail - sprawdz czy peer \
                              rzeczywiscie wysyla strumien (stream=true) zamiast ModelResponse"
                         );
                         Err(map_transport_err(e))?;
@@ -257,7 +257,7 @@ impl IrohServiceClient {
         self.inner.shutdown().await;
     }
 
-    /// Zwraca wewnetrzny `ServiceClient` — do zaawansowanych uzyc (np. ensure_connection).
+    /// Zwraca wewnetrzny `ServiceClient` - do zaawansowanych uzyc (np. ensure_connection).
     pub fn inner(&self) -> Arc<ServiceClient> {
         Arc::clone(&self.inner)
     }
@@ -276,7 +276,7 @@ impl IrohServiceClient {
         _payload: Vec<u8>,
     ) -> Result<Vec<u8>, CoreError> {
         Err(CoreError::InternalError {
-            message: "legacy raw-bytes API nie jest wspierane — uzywaj `send_request`".into(),
+            message: "legacy raw-bytes API nie jest wspierane - używaj `send_request`".into(),
             source: None,
         })
     }

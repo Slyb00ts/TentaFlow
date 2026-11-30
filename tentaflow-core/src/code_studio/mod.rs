@@ -1,7 +1,7 @@
-// ===== File: code_studio/mod.rs — built-in Code Studio module (NOT an addon) =====
+// ===== File: code_studio/mod.rs - built-in Code Studio module (NOT an addon) =====
 //
 // A development environment for TentaFlow's own addons and other applications:
-// repositories, editor, terminal, git — driven by a multi-agent harness whose
+// repositories, editor, terminal, git - driven by a multi-agent harness whose
 // every step is a visible block in the Flow Builder. Codex and Claude Code are
 // one of its agents, not a separate world.
 //
@@ -9,7 +9,7 @@
 //
 //   registry (this crate's main DB, migration 125)
 //       WHAT exists and who may touch it. Travels through the Sync Ledger, so
-//       a workspace is visible from every node of the org — including the ones
+//       a workspace is visible from every node of the org - including the ones
 //       that cannot run it.
 //   content (the app instance's own `code_studio.db`, see `db.rs`)
 //       Key material, encrypted with the per-node SettingsCipher key, and the
@@ -59,7 +59,7 @@ pub mod workspace_db;
 /// The wire spelling of a process-sandbox refusal.
 ///
 /// The picker switches on the variant, never on the English prose a probe
-/// produces — a localized message cannot be recovered from a sentence, and
+/// produces - a localized message cannot be recovered from a sentence, and
 /// substring-matching one in the dashboard is how the wrong message ends up
 /// under the wrong node. ONE mapping, because two of them (the node picker and
 /// the mesh advertisement) would eventually disagree on a new cause.

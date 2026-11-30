@@ -1,10 +1,10 @@
-# TentaQuant — mockupy (2026-09-03) — kontrakt budowy
+# TentaQuant - mockupy (2026-09-03) - kontrakt budowy
 
 Zestaw ekranów dla aplikacji natywnej **TentaQuant** (laboratorium kwantowe, wiele instancji =
 wiele laboratoriów) opisanej w `docs/TENTAQUANT_PLAN.md` (§13 lista ekranów, §3.1 model
 projektu, §9.2 schemat, §18 decyzje). Kontrakt wizualny jest ten sam co
 `mockups/agenci-20260822/` (breadcrumb → detail-header → tabs-bar) i
-`mockups/projekty-20260723/shared/BUILD_CONTRACT.md`. TentaNas nie ma mockupów — jego realny
+`mockups/projekty-20260723/shared/BUILD_CONTRACT.md`. TentaNas nie ma mockupów - jego realny
 UI (`www/js/modules/tentanas.js`) używa tych samych prymitywów (`tf-breadcrumb`,
 `.tf-detail-header`, `tf-tabs variant="underline"`, `tf-stat-card`), więc ten kontrakt jest
 z nim zgodny.
@@ -13,7 +13,7 @@ Model własności projektu jest przeniesiony 1:1 z ML Studio
 (`mockups/ml-studio-v1-20260614/p00-projekty.html`, `p02-udostepnianie.html`): projekt należy
 do zakładającego, domyślnie jest prywatny, można go udostępnić wybranym osobom (Edytor /
 Przeglądający) albo całemu laboratorium do odczytu. Członkostwo w laboratorium NIE jest
-edytowane tutaj — pochodzi wyłącznie z matrycy uprawnień instancji w Addons (§10 planu).
+edytowane tutaj - pochodzi wyłącznie z matrycy uprawnień instancji w Addons (§10 planu).
 
 ## Pliki
 
@@ -37,7 +37,7 @@ mockups/tentaquant-20260903/
   q12-ustawienia.html        ← zakładka Ustawienia: Moje konto IBM · Konto laboratorium (pula s / 28 dni, zgody) · Limity osób · Kurs · Nody i izolacja · Dostęp (tylko odczyt, 6 uprawnień)
   q13-uruchom-na-qpu.html    ← okno „Uruchom na QPU” (backend IBM, konto własne / laboratorium, kosztorys w s QPU, zgoda tylko dla konta laboratorium) nad q07
   q14-nowe-laboratorium.html ← okno generycznego kreatora instancji (Addons) + kroki aplikacji z manifestu (nody GPU, deploy, test Bell) nad q01
-  q15-wynik-runu.html        ← pełnoekranowy widok runu: Ewolucja (animacja bramka po bramce) · Stan (Bloch, Q-sfera, amplitudy z fazą, macierz gęstości, mapa splątania) · Histogram (wąsy, nakładki, zbieżność) · Porównanie · Dane i eksport (pakiet naukowy) — plan §13.6
+  q15-wynik-runu.html        ← pełnoekranowy widok runu: Ewolucja (animacja bramka po bramce) · Stan (Bloch, Q-sfera, amplitudy z fazą, macierz gęstości, mapa splątania) · Histogram (wąsy, nakładki, zbieżność) · Porównanie · Dane i eksport (pakiet naukowy) - plan §13.6
   q16-wyniki-projektu.html   ← projekt → zakładka Wyniki: galeria miniatur, przypięte, porównanie zaznaczonych, stan pusty
 ```
 
@@ -48,7 +48,7 @@ mockups/tentaquant-20260903/
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — TentaQuant · <Nazwa ekranu> (Qxx)</title>
+<title>TentaFlow - TentaQuant · <Nazwa ekranu> (Qxx)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/tentaquant.css?v=1">
@@ -115,10 +115,10 @@ kreatora z `.stepper` ze styles.css: `.step > .n` + `.line`) z `window-head` / `
 </aside>
 ```
 
-Zalogowana jest **Anna Kowalska (AK)** — użytkowniczka z typowym zestawem `quant.read` +
+Zalogowana jest **Anna Kowalska (AK)** - użytkowniczka z typowym zestawem `quant.read` +
 `quant.run` + `quant.run.gpu` + `quant.run.qpu` i własnym (aktywnym) tokenem IBM: run z jej konta
 idzie bez zgody, run z konta laboratorium zawsze czeka na zgodę opiekuna. Ekran Q12 (Ustawienia) i
-Q14 (kreator instancji) pokazuje widok **Piotra Jarockiego (PJ)** — opiekun (`quant.instruct`) +
+Q14 (kreator instancji) pokazuje widok **Piotra Jarockiego (PJ)** - opiekun (`quant.instruct`) +
 `quant.admin`; wtedy user-chip w sidebarze to `PJ · Opiekun / PW · Katedra Informatyki`.
 
 ### Sprite ikon (wklejać cały, tuż po `<body>`)
@@ -243,7 +243,7 @@ Q14 (kreator instancji) pokazuje widok **Piotra Jarockiego (PJ)** — opiekun (`
 ```
 
 Na danym ekranie odpowiedni `.tab` ma klasę `active`. Zakładka **Ustawienia** widoczna tylko
-dla `quant.admin` (Anna jej NIE widzi — na Q02–Q11 zakładkę Ustawienia pominąć; na Q12 sidebar
+dla `quant.admin` (Anna jej NIE widzi - na Q02–Q11 zakładkę Ustawienia pominąć; na Q12 sidebar
 i user-chip są opiekuna/admina).
 
 Ekrany PROJEKTU (Q06, Q07) mają breadcrumb `TentaQuant › Laboratorium PW … › Grover 4-kubitowy`
@@ -252,19 +252,19 @@ nazwą projektu + chip własności (`chip accent` „Twój projekt · prywatny�
 „Udostępniony: 2 osoby”), `d-id` = `grover-4q · utworzono 2026-09-02 · zapis 14:02`, akcje:
 „Udostępnij” (→ Q05), „Uruchom” (primary), „⋯”. Pod nim `.tabs-bar` projektu:
 **Notatnik · Studio obwodów · Pliki · Runy projektu <count>** (aktywna wg ekranu). Bez zakładek
-laboratorium — poziom laboratorium jest w breadcrumb.
+laboratorium - poziom laboratorium jest w breadcrumb.
 
 ## Dane przykładowe (używać spójnie)
 
 - Laboratorium: **Kwanty R&D**, `lab-kwanty-rd`, opiekun + admin
   Piotr Jarocki (PJ), 42 osoby z `quant.read` (40 z `quant.run.qpu`), `quantum-python 1.0`
-  zdeployowane na `spark-01`. Laboratorium NIE ma właściciela — kafelek pokazuje nazwę, liczbę osób
+  zdeployowane na `spark-01`. Laboratorium NIE ma właściciela - kafelek pokazuje nazwę, liczbę osób
   z dostępem (z matrycy), moją rolę i ostatnią aktywność. Inne laboratoria na Q01: **Euvic R&D ·
   Optymalizacja QAOA** (`lab-euvic-qaoa`, 6 osób, Anna jest obserwatorem = read), **Sandbox
   lokalny** (`lab-local`, „tylko Ty”, zainstalowane lokalnie, bez konta IBM). Kafelek „+ Nowe laboratorium” prowadzi do Q14 (kreator instancji w
-  Addons — dla użytkownika bez uprawnienia do instalowania kafelek jest wyszarzony z podpowiedzią).
+  Addons - dla użytkownika bez uprawnienia do instalowania kafelek jest wyszarzony z podpowiedzią).
 - Użytkownicy: Anna Kowalska (AK, użytkowniczka, zalogowana), Marek Nowak (MN), Piotr Jarocki (PJ,
-  opiekun + admin), Kasia Wiśniewska (KW), Tomasz Zieliński (TZ), Ola Mazur (OM — BEZ `quant.read`
+  opiekun + admin), Kasia Wiśniewska (KW), Tomasz Zieliński (TZ), Ola Mazur (OM - BEZ `quant.read`
   → przy udostępnianiu ostrzeżenie „nie ma dostępu do laboratorium, udostępnienie uśpione”).
 - Projekty Anny: **Grover 4-kubitowy** (`grover-4q`, prywatny, notatnik + obwód, 14 runów),
   **QFT vs FFT** (`qft-vs-fft`, udostępniony MN jako Przeglądający, 31 runów), **VQE H₂**
@@ -314,9 +314,9 @@ laboratorium — poziom laboratorium jest w breadcrumb.
    `Core · spark-01 (T1)`, `Python · quantum-python (T2)`, `GPU · spark-01 GB10 (T3)`,
    `GPU · ws-amd RX 7900 XTX (T3, Vulkan)`, `GPU · mac-m3 (T3, Metal)`, `QPU · ibm_torino`,
    `QPU · ibm_kingston`. Domyślnie `auto` z prostą regułą (≤ 20 q T0, ≤ 28 q T1, powyżej T3 przy
-   `quant.run.gpu` i nodzie GPU online, Python z jądrem → T2, QPU nigdy) — UI pokazuje wynik, np.
+   `quant.run.gpu` i nodzie GPU online, Python z jądrem → T2, QPU nigdy) - UI pokazuje wynik, np.
    `auto → T1 · spark-01`; wybór QPU zawsze otwiera Q13.
-9. Prawa: przy QPU zawsze widać konto — własny token IBM (bez zgody) albo konto laboratorium
+9. Prawa: przy QPU zawsze widać konto - własny token IBM (bez zgody) albo konto laboratorium
    (chip `warning` „zgoda opiekuna”); Anna nie widzi zakładki Ustawienia (brak `quant.admin`).
    Udostępnianie projektu NIE nadaje dostępu do laboratorium (callout w Q05); Przeglądający
    uruchamia komórki tylko w przeglądarce (T0) bez zapisu wyników.
@@ -369,6 +369,6 @@ laboratorium — poziom laboratorium jest w breadcrumb.
 | Q09 | §13.1 ekran 7 (urządzenia), §6.3 backendy GPU, §8 broker QPU |
 | Q10 | §13.1 ekran 8 (przykłady CPU/GPU/QPU), §12 |
 | Q11 | §13.1 ekran 9 (kurs), §12 |
-| Q12 | §13.1 ekran 10 (ustawienia: konta IBM, limity, kurs, nody), §10 (matryca w Addons — tu tylko odczyt) |
+| Q12 | §13.1 ekran 10 (ustawienia: konta IBM, limity, kurs, nody), §10 (matryca w Addons - tu tylko odczyt) |
 | Q13 | §8.4 (kosztorys w s QPU, konto własne / laboratorium, zgoda) |
 | Q14 | §2.5 (generyczny kreator instancji + kroki aplikacji z manifestu, auto-deploy `quantum-python`) |

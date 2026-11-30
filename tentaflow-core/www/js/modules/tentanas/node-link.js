@@ -1,10 +1,10 @@
-// ===== File: modules/tentanas/node-link.js — the selected node stopped answering (n18c) =====
+// ===== File: modules/tentanas/node-link.js - the selected node stopped answering (n18c) =====
 //
 // A node the dashboard manages through the mesh can stop answering while the
 // browser's own socket to the platform is fine: the forwarding node answers
 // every request addressed to it with `NodeUnreachable` (dispatch/app_route.rs).
-// Before this module the screen then failed tile by tile — a toast per poll, a
-// "load failed" banner per tab — and nothing said the one fact that mattered:
+// Before this module the screen then failed tile by tile - a toast per poll, a
+// "load failed" banner per tab - and nothing said the one fact that mattered:
 // the NODE is gone, not the data, and its NAS keeps serving.
 //
 // n18c draws that as the shared connection overlay (connection-overlay.js,
@@ -14,13 +14,13 @@
 //
 // The overlay is a PROJECTION OF CONNECTIVITY: nothing is written anywhere. Its
 // other half is what the screen's requests do meanwhile. A request for the
-// lost node is not sent — it is PARKED and sent when the node answers again.
+// lost node is not sent - it is PARKED and sent when the node answers again.
 // The polls therefore stop on their own (each one awaits its parked request),
 // raise no toast per tick, and resume where they were once the probe gets an
 // answer: no tab is redrawn, each poll simply patches what it gets, as it
 // always does (owner's rule: incremental updates only). The request that
 // FAILED is not re-sent: it may have run on the node before the answer was
-// lost, so its caller gets an error — worded, never the transport's own,
+// lost, so its caller gets an error - worded, never the transport's own,
 // which names the node by its id (`lostNodeError`).
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -29,7 +29,7 @@ import { T, errMessage } from '/js/modules/tentanas/format.js';
 import { toast } from '/js/utils.js';
 import { nodeT } from '/js/modules/tentanas/node-phrase.js';
 
-// n18c: "próba 3 · backoff do 30 s" with a 7 s countdown — doubling from 2 s,
+// n18c: "próba 3 · backoff do 30 s" with a 7 s countdown - doubling from 2 s,
 // capped at 30 s so a long outage costs one probe per half minute.
 export const RETRY_BASE_MS = 2000;
 export const RETRY_MAX_MS = 30000;
@@ -41,7 +41,7 @@ export function retryDelayMs(attempt) {
 }
 
 /**
- * Whether an error says the ADDRESSED NODE did not answer — not that it
+ * Whether an error says the ADDRESSED NODE did not answer - not that it
  * answered with a refusal. The forwarding node answers with the protocol code
  * `NodeUnreachable`; the transport surfaces it either as `err.code` (the
  * shim) or in the message (`protocol error NodeUnreachable: …`).
@@ -55,12 +55,12 @@ export function isNodeUnreachable(err) {
 /**
  * Whether a failed probe was nevertheless ANSWERED: a protocol refusal
  * (`protocol error <Code>: …` or a `code` on the error) other than
- * `NodeUnreachable`. Only TRANSPORT loss keeps the node "unreachable" — a
+ * `NodeUnreachable`. Only TRANSPORT loss keeps the node "unreachable" - a
  * bare transport error (a closed socket, a timeout) carries no code. A node
  * that answers with an application error (its environment read failing, a
  * gate refusing) is not unreachable, and holding the whole screen blurred on
  * "unreachable" would misstate what is happening: the lost state ends and
- * the error is shown as an error (critic wave 9a, MINOR 9 — this replaces the
+ * the error is shown as an error (critic wave 9a, MINOR 9 - this replaces the
  * wave-8 rule that kept every code the forwarder can also send as "lost").
  */
 export function isNodeAnswer(err) {
@@ -78,7 +78,7 @@ const CHECK_ICON = '<polyline points="20 6 9 17 4 12"/>';
  * The error a caller gets for a request the lost node never answered: worded
  * with the node's NAME and keeping the code, so `errMessage` and every other
  * reader still know what happened. The transport's own error is never handed
- * on — its sentence is "node '<64-hex id>' did not answer", and a caller
+ * on - its sentence is "node '<64-hex id>' did not answer", and a caller
  * prints what it catches (a toast, a banner, a tab body).
  */
 export function lostNodeError(node) {
@@ -94,7 +94,7 @@ export function lostNodeError(node) {
  *
  * `send(node, fn)` wraps a request for `node`: it is sent at once while the
  * node answers, parked while it does not, and its failure with
- * `NodeUnreachable` raises the overlay (only for the node the screen shows —
+ * `NodeUnreachable` raises the overlay (only for the node the screen shows -
  * the fleet view lists an unreachable node as a row of its own).
  */
 export function createNodeLink(screen, { transport = ApiBinary, setTimer = setTimeout, clearTimer = clearTimeout, platformDown = isPlatformDown } = {}) {
@@ -169,8 +169,8 @@ export function createNodeLink(screen, { transport = ApiBinary, setTimer = setTi
   // The platform overlay outranks this one: "the daemon is gone" covers "one
   // node is gone", and the two never stack. A node lost while the platform
   // was down gets its card as soon as the platform is back (critic wave 7,
-  // MINOR 3) — from the platform's own "open", or at the latest from the next
-  // scheduled probe — never parked requests with nothing on screen.
+  // MINOR 3) - from the platform's own "open", or at the latest from the next
+  // scheduled probe - never parked requests with nothing on screen.
   function showUnlessPlatformDown() {
     if (lost && overlay && !overlay.isVisible() && !platformDown()) overlay.show();
   }
@@ -196,7 +196,7 @@ export function createNodeLink(screen, { transport = ApiBinary, setTimer = setTi
   // One cheap read, sent straight to the transport so it is never parked
   // behind itself. Only an ANSWER from the node means it is back: a success,
   // or a protocol refusal it sent (critic wave 7, MINOR 4). A transport
-  // failure — the platform socket down, a timeout — says nothing about the
+  // failure - the platform socket down, a timeout - says nothing about the
   // node, and releasing the parked requests into it would only fail them.
   // The probe waits at most `PROBE_TIMEOUT_MS`, so a connected but silent
   // node does not hold the card on "…" for the forwarder's 45 s.

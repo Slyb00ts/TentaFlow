@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/labels.rs — Badge/Chip/Tag (catalog §4)
+// File: protocol/ui/data/labels.rs - Badge/Chip/Tag (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -108,7 +108,7 @@ pub struct Chip {
     pub selected: Option<BindRef>,
     pub removable: bool,
     /// Leading status dot colored by this tone (independent of the chip
-    /// tone — e.g. a neutral chip with an entity-type colored dot).
+    /// tone - e.g. a neutral chip with an entity-type colored dot).
     pub dot: Option<Tone>,
 }
 

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/hl7v2_profile.rs — HL7 v2 message profile (F4 B5)
+// File: bus/schema_registry/hl7v2_profile.rs - HL7 v2 message profile (F4 B5)
 // =============================================================================
 // SUM/tentabus/PLAN-F4-REST.md §B.5. HL7 v2 has no machine-readable schema
 // language in common use, so a profile here is a small JSON document:

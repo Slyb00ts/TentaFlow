@@ -1,8 +1,8 @@
 // =============================================================================
-// Plik: services/runtime/metrics_worker.rs — batchowy zapis model_metrics_rollup
+// Plik: services/runtime/metrics_worker.rs - batchowy zapis model_metrics_rollup
 // =============================================================================
 // Zapis `model_metrics_rollup` byl jedynym synchronicznym DB-write na sciezce
-// requestu /v1 — bral globalny pisarz SQLite (mutex) i blokowal watek tokio per
+// requestu /v1 - bral globalny pisarz SQLite (mutex) i blokowal watek tokio per
 // zadanie. Ten worker przenosi zapis na JEDEN dedykowany watek OS i DODATKOWO
 // akumuluje inkrementacje w pamieci: flush co ~200 ms LUB po 512 jobach
 // (whichever first) wpisuje cala partie jako JEDNA transakcja pisarza. W tym
@@ -12,12 +12,12 @@
 //
 // W przeciwienstwie do `compliance::audit_worker` `submit_rollup_bump` NIGDY
 // nie blokuje: kolejka jest ograniczona, a przy pelnej job jest odrzucony.
-// Metryki to komutacyjne inkrementacje licznikow — kolejnosc i podzial na
+// Metryki to komutacyjne inkrementacje licznikow - kolejnosc i podzial na
 // transakcje sa bez znaczenia dla wyniku, wiec utrata pojedynczego bumpu przy
-// patologicznym przeciazeniu jest akceptowalna, a blokowanie watka requestu — nie.
+// patologicznym przeciazeniu jest akceptowalna, a blokowanie watka requestu - nie.
 //
 // Gdy worker nie jest zainicjowany (testy / bootstrap bez DB) bump wykonuje sie
-// inline na callerze — zachowanie zbiezne ze synchronicznym zapisem.
+// inline na callerze - zachowanie zbiezne ze synchronicznym zapisem.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,7 +31,7 @@ use crate::db::models::{
 };
 use crate::db::DbPool;
 
-/// Owned wymiary kubelka rollupu — wersja `ModelMetricsDims` na Stringach,
+/// Owned wymiary kubelka rollupu - wersja `ModelMetricsDims` na Stringach,
 /// przenoszalna miedzy watkami (kanal + akumulator).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelMetricsDimsOwned {
@@ -66,7 +66,7 @@ impl ModelMetricsDimsOwned {
 
 /// Jeden bump metryk zbudowany na sciezce requestu: owned wymiary + skopiowane
 /// liczniki. `db` sluzy TYLKO sciezce inline (worker nie zainicjowany / tryb
-/// sync / martwy kanal) — batchowy flush pisze do puli przekazanej przy
+/// sync / martwy kanal) - batchowy flush pisze do puli przekazanej przy
 /// `init_metrics_worker`, wiec wszystkie joby jednego workera musza dzielic
 /// jedna pule (w produkcji zawsze prawda; kazdy test spawnuje wlasny worker).
 #[derive(Debug)]
@@ -177,15 +177,15 @@ const QUEUE_CAPACITY: usize = 8192;
 /// delty do bazy.
 const FLUSH_WINDOW: Duration = Duration::from_millis(200);
 
-/// Prog jobow wymuszajacy flush przed uplywem okna (ochrona przy skoku ruchu —
+/// Prog jobow wymuszajacy flush przed uplywem okna (ochrona przy skoku ruchu -
 /// akumulator nie rosnie nieograniczonie miedzy timerami).
 const FLUSH_MAX_JOBS: usize = 512;
 
-/// Maksymalna liczba statementow w jednej transakcji flusha — wieksza partie
+/// Maksymalna liczba statementow w jednej transakcji flusha - wieksza partie
 /// dzielimy na kilka COMMIT-ow, zeby nie trzymac pisarza bezterminowo.
 const MAX_STATEMENTS_PER_TX: usize = 1000;
 
-/// Po tej liczbie KOLEJNYCH nieudanych flushow ta sama partia jest zrzucana —
+/// Po tej liczbie KOLEJNYCH nieudanych flushow ta sama partia jest zrzucana -
 /// bez tego trwale uszkodzona baza zatrzymywalaby akumulator na zawsze.
 const MAX_CONSECUTIVE_FLUSH_FAILURES: u32 = 3;
 
@@ -242,7 +242,7 @@ impl Accum {
 }
 
 impl RollupDelta {
-    /// Merge dwóch delt (add element-wise) — używany przy retencji, gdy część
+    /// Merge dwóch delt (add element-wise) - używany przy retencji, gdy część
     /// partii wraca do akumulatora, w którym zdążył już urosnąć nowy bump.
     fn merge_delta(&mut self, other: &RollupDelta) {
         self.counters.request_count += other.counters.request_count;
@@ -271,7 +271,7 @@ impl RollupDelta {
     }
 }
 
-/// Jeden wpis partii flusha — rollupy i delty zuzycia w jednej sekwencji, wiec
+/// Jeden wpis partii flusha - rollupy i delty zuzycia w jednej sekwencji, wiec
 /// chunking po `MAX_STATEMENTS_PER_TX` obejmuje oba rodzaje zapisow.
 enum BatchWrite {
     Rollup(String, RollupDelta),
@@ -285,7 +285,7 @@ enum BatchWrite {
 /// transakcjami po `MAX_STATEMENTS_PER_TX` statementow. Rollupy i delty zuzycia
 /// leca WSPOLNYM cyklem (pierwsze chunki mieszaja oba rodzaje), dzieki czemu
 /// enforcement widzi spojny obraz po jednym COMMIT-cie. Zwraca liczbe zapisanych
-/// statementow albo `Err(())` — wtedy rollupy wrociły do akumulatora, a delty
+/// statementow albo `Err(())` - wtedy rollupy wrociły do akumulatora, a delty
 /// zuzycia z NIEudanych chunków wrociły do cache'a (retencja); watermark delty
 /// jest przesuwany przy take, wiec ta sama delta nie moze byc zapisana dwukrotnie.
 /// Cache przekazywany jawnie: produkcja uzywa instancji globalnej, testy wlasnej.
@@ -364,7 +364,7 @@ fn flush_batch(
                 tracing::warn!(
                     chunk = chunk_idx,
                     error = %e,
-                    "metrics-worker: flush partii nieudany — retencja do nastepnego cyklu"
+                    "metrics-worker: flush partii nieudany - retencja do nastepnego cyklu"
                 );
                 first_failed_chunk = Some(chunk_idx);
                 break;
@@ -372,7 +372,7 @@ fn flush_batch(
         }
     }
 
-    // Delty z udanych chunków sa juz trwale zapisane — ewikcja niezaleznie od
+    // Delty z udanych chunków sa juz trwale zapisane - ewikcja niezaleznie od
     // losów dalszych chunków, zeby wpisy o zerowej delcie nie wisialy w mapie.
     if !committed_keys.is_empty() {
         cache.evict_persisted(committed_keys.iter());
@@ -399,7 +399,7 @@ fn flush_batch(
         } else {
             acc.restore(retained_rollups);
         }
-        // Delty zuzycia NIGDY nie sa zrzucane — retencja bez limitu do skutku.
+        // Delty zuzycia NIGDY nie sa zrzucane - retencja bez limitu do skutku.
         if !failed_usage.is_empty() {
             cache.restore_usage_delta(&failed_usage);
         }
@@ -410,7 +410,7 @@ fn flush_batch(
     Ok(writes.len())
 }
 
-/// Wynik jednej proby flusha — obserwowalnosc dla testow (watki nie moga byc
+/// Wynik jednej proby flusha - obserwowalnosc dla testow (watki nie moga byc
 /// joinowane deterministycznie, wiec worker raportuje przez kanal).
 #[derive(Debug, PartialEq)]
 enum FlushOutcome {
@@ -421,7 +421,7 @@ enum FlushOutcome {
 type FlushHook = Box<dyn FnMut(FlushOutcome) + Send>;
 
 /// Petla workera: recv z oknem 200 ms; prog jobow wymusza flush przed timerem.
-/// Kazda iteracja jest izolowana catch_unwind — panic w jednym cyklu nie moze
+/// Kazda iteracja jest izolowana catch_unwind - panic w jednym cyklu nie moze
 /// zabijac workera (ucichlyby wszystkie pozniejsze metryki).
 fn run_worker_loop(
     rx: Receiver<RollupBump>,
@@ -434,7 +434,7 @@ fn run_worker_loop(
     let mut acc = Accum::default();
     loop {
         let received = rx.recv_timeout(window);
-        // Flaga przed move do catch_unwind — po niej `received` juz nie zyje.
+        // Flaga przed move do catch_unwind - po niej `received` juz nie zyje.
         let disconnected = matches!(
             received,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
@@ -448,7 +448,7 @@ fn run_worker_loop(
                     Ok(0)
                 }
             }
-            // Timeout = deadline okna; Disconnected = koniec zycia kanalu —
+            // Timeout = deadline okna; Disconnected = koniec zycia kanalu -
             // ostatni flush przed wyjsciem.
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
             | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -483,7 +483,7 @@ fn run_worker_loop(
 
 /// Buduje lokalny kanal + watek drenujacy. Wydzielone z `init_metrics_worker`,
 /// zeby testy mogly sprawdzac zachowanie workera (progi, okno, retencja) bez
-/// dotykania globalnego `SENDER` — w przeciwnym razie rownolegle testy rollupow
+/// dotykania globalnego `SENDER` - w przeciwnym razie rownolegle testy rollupow
 /// w tym samym procesie przestalyby byc deterministyczne.
 fn spawn_worker(
     pool: DbPool,
@@ -500,7 +500,7 @@ fn spawn_worker(
     tx
 }
 
-/// Spawnuje pojedynczy watek pracujacy. Idempotentne — druga wywolka to no-op.
+/// Spawnuje pojedynczy watek pracujacy. Idempotentne - druga wywolka to no-op.
 /// Bezpieczne do wywolania bezwarunkowo po inicjalizacji DB; w trybie sync worker
 /// po prostu nigdy nie dostanie jobow.
 pub fn init_metrics_worker(pool: DbPool) {
@@ -514,7 +514,7 @@ pub fn init_metrics_worker(pool: DbPool) {
         FLUSH_MAX_JOBS,
         None,
     );
-    // Ignorujemy race, gdy dwoch callerzy inituje naraz — przegrany gubi swoj
+    // Ignorujemy race, gdy dwoch callerzy inituje naraz - przegrany gubi swoj
     // tx (z nim receiver), a watek zwyciezcy jest tym zywym.
     if SENDER.set(tx).is_err() {
         return;
@@ -523,7 +523,7 @@ pub fn init_metrics_worker(pool: DbPool) {
 
 /// Zapisuje jeden bump metryk. W trybie async bump trafia do watka tla przez
 /// `try_send`: przy pelnej kolejce jest odrzucony (warn), przy umarlym workerze
-/// (zamkniety kanal) — wykonywany inline jako ostatnia desperacja. W trybie sync
+/// (zamkniety kanal) - wykonywany inline jako ostatnia desperacja. W trybie sync
 /// albo gdy worker nie jest zainicjowany, bump idzie inline.
 pub fn submit_rollup_bump(bump: RollupBump) {
     if metrics_async_enabled() {
@@ -537,7 +537,7 @@ pub fn submit_rollup_bump(bump: RollupBump) {
                     tracing::warn!("metrics-worker: kolejka pelna, zrzucam bump metryk");
                     return;
                 }
-                // Worker juz nie zyje — kanal zwraca bump, wiec wykonujemy go inline.
+                // Worker juz nie zyje - kanal zwraca bump, wiec wykonujemy go inline.
                 Err(TrySendError::Disconnected(bump)) => {
                     tracing::warn!("metrics-worker: kanal martwy, bump inline");
                     apply_bump_inline(bump);
@@ -551,7 +551,7 @@ pub fn submit_rollup_bump(bump: RollupBump) {
 
 /// Sciezka inline: jeden bump = jedna transakcja przez `bump_model_metrics_rollup`.
 /// Uzywana w testach, przy bootstrapie bez workera i jako fallback za martwym
-/// kanalem — zachowanie zbiezne z poprzednim synchronicznym zapisem.
+/// kanalem - zachowanie zbiezne z poprzednim synchronicznym zapisem.
 fn apply_bump_inline(bump: RollupBump) {
     let dims = bump.dims.borrowed();
     if let Err(e) = crate::db::repository::bump_model_metrics_rollup(
@@ -626,14 +626,14 @@ mod tests {
         .expect("list rollup")
     }
 
-    /// Lokalny cache bez DB — testy petli workera nie zapisuja zadnego zuzycia,
+    /// Lokalny cache bez DB - testy petli workera nie zapisuja zadnego zuzycia,
     /// wiec nie dotykaja globalnej instancji (izolacja miedzy testami).
     fn no_db_cache() -> std::sync::Arc<crate::services::runtime::token_usage_cache::TokenUsageCache>
     {
         std::sync::Arc::new(crate::services::runtime::token_usage_cache::TokenUsageCache::new(None))
     }
 
-    /// Gdy worker nie jest zainicjowany (standard w testach — `SENDER` jest
+    /// Gdy worker nie jest zainicjowany (standard w testach - `SENDER` jest
     /// `None`) bump MUSI dzialac inline na callerze: testy rollupow czytaja baze
     /// od razu po submit i nie moga czekac na watek.
     #[test]
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(all[0].total_tokens, 15);
     }
 
-    /// Tryb sync wymusza inline — nawet przy zainicjowanym workerze bump nie
+    /// Tryb sync wymusza inline - nawet przy zainicjowanym workerze bump nie
     /// moze poleciec do kolejki.
     #[test]
     fn sync_mode_forces_inline_execution() {
@@ -723,12 +723,12 @@ mod tests {
         crate::db::init(path).expect("init db at path")
     }
 
-    /// Ograniczony kanal odrzuca (`Full`) zamiast blokowac nadawce — hot-path
+    /// Ograniczony kanal odrzuca (`Full`) zamiast blokowac nadawce - hot-path
     /// nigdy nie czeka na workerze.
     #[test]
     fn full_queue_drops_bump_instead_of_blocking() {
         let (tx, rx) = sync_channel::<RollupBump>(2);
-        // Receiver zyje, ale nie odbiera — bufor sie zapelnia i try_send pada.
+        // Receiver zyje, ale nie odbiera - bufor sie zapelnia i try_send pada.
         tx.send(bump(pool(), "n", "m", 0, 0)).expect("send 1");
         tx.send(bump(pool(), "n", "m", 0, 0)).expect("send 2");
         match tx.try_send(bump(pool(), "n", "m", 0, 0)) {
@@ -757,7 +757,7 @@ mod tests {
         );
 
         let written = flush_batch(&db, &mut acc, &no_db_cache()).expect("flush ok");
-        // Trzy bumpy tego samego kubelka mergeuja sie do JEDNEGO statementu —
+        // Trzy bumpy tego samego kubelka mergeuja sie do JEDNEGO statementu -
         // piszemy 2 upserty (chat + embedding), nie 4.
         assert_eq!(written, 2);
         let all = rows(&db);
@@ -878,7 +878,7 @@ mod tests {
         );
         assert!(flush_batch(&db, &mut acc, &no_db_cache()).is_err());
         assert!(acc.deltas.is_empty(), "po 3. porazce partia zrzucona");
-        // Licznik porazek zresetowany — nowy bump startuje od nowa.
+        // Licznik porazek zresetowany - nowy bump startuje od nowa.
         acc.push(bump(db.clone(), "node-A", "qwen-chat", 1, 0));
         assert!(flush_batch(&db, &mut acc, &no_db_cache()).is_err());
         assert_eq!(acc.deltas.len(), 1);

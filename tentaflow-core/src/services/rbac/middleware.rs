@@ -1,4 +1,4 @@
-// ============ File: services/rbac/middleware.rs — per-request OrgContext resolver ============
+// ============ File: services/rbac/middleware.rs - per-request OrgContext resolver ============
 //
 // `OrgContext` is the per-request snapshot of (user_id, org_id, role_id,
 // permissions) that handlers consume to scope their work. It is materialised
@@ -7,10 +7,10 @@
 // permission check inside a single request.
 //
 // Resolution rules:
-//   * `requested_org_id = Some(org)` — verify the user is a member of `org`,
+//   * `requested_org_id = Some(org)` - verify the user is a member of `org`,
 //     emit `NotMemberOfOrg` otherwise. This is the case for browser sessions
 //     that pin an org via `X-Org-Id` header (or the WS subprotocol payload).
-//   * `requested_org_id = None` — pick the user's first / default org. When
+//   * `requested_org_id = None` - pick the user's first / default org. When
 //     a user belongs to several orgs and does not pin one explicitly, the
 //     binding is non-deterministic from the caller's perspective; the
 //     dashboard is responsible for sending `X-Org-Id` once it knows which
@@ -32,7 +32,7 @@ pub struct OrgContext {
     pub org_id: String,
     pub role_id: String,
     /// Snapshot of the role's permission list captured at resolve time. Stays
-    /// stable for the duration of the request — a role grant change concurrent
+    /// stable for the duration of the request - a role grant change concurrent
     /// with an in-flight handler does not flip an Allow into a Deny mid-call.
     pub permissions: HashSet<String>,
 }
@@ -68,7 +68,7 @@ pub enum OrgContextError {
 /// `requested_org_id` carries the org pinned by the client (header /
 /// subprotocol). When it is `None`, the user's only / first membership is
 /// selected. Empty strings in `requested_org_id` are treated as malformed and
-/// rejected — a downstream caller that sees an empty header must surface
+/// rejected - a downstream caller that sees an empty header must surface
 /// `InvalidOrgHeader` rather than silently fall back to the default org.
 pub fn resolve_org_context(
     db: &DbPool,

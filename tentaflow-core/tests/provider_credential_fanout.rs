@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/provider_credential_fanout.rs — an agent-account credential
+// File: tests/provider_credential_fanout.rs - an agent-account credential
 //       travelling between real nodes
 // =============================================================================
 //
@@ -11,16 +11,16 @@
 // Two channels carry the feature and both are exercised here as they run in
 // production:
 //
-//   * the account ROW — a genuine `SyncOperation` minted from the writer's
+//   * the account ROW - a genuine `SyncOperation` minted from the writer's
 //     capture journal, signed, serialised to CBOR, decoded on the receiver and
 //     applied by `sync::core_materializer::apply_core_operation`;
-//   * the credential MATERIAL — a genuine `ProviderCredentialsSync` frame built
+//   * the credential MATERIAL - a genuine `ProviderCredentialsSync` frame built
 //     by `mesh::provider_credentials::build_for_peer`, sealed for exactly one
 //     peer, CBOR-encoded, decoded and ingested on the other side.
 //
 // What this test does NOT stand up, because other tests do: the iroh transport
 // and the ledger's own admission (hash chain, signature verification, outbox
-// targeting) — `tests/process_four_node_sync.rs` runs those against real child
+// targeting) - `tests/process_four_node_sync.rs` runs those against real child
 // processes. What is proved here is the decision layer: who is offered a
 // credential, who is refused, and what happens to a copy after a revocation.
 
@@ -135,7 +135,7 @@ impl Node {
     }
 }
 
-/// Makes `peer` a trusted, operator-grade node in `local`'s registry — the state
+/// Makes `peer` a trusted, operator-grade node in `local`'s registry - the state
 /// first-contact pairing leaves behind, and the precondition for every frame in
 /// this test.
 fn trust(local: &Node, peer: &Node) {
@@ -155,8 +155,8 @@ fn trust(local: &Node, peer: &Node) {
     .expect("profile");
 }
 
-/// The tables this test replicates. Everything else a paired fleet exchanges —
-/// the node registry, trust, identity — is set up directly on each node here,
+/// The tables this test replicates. Everything else a paired fleet exchanges -
+/// the node registry, trust, identity - is set up directly on each node here,
 /// because how THOSE rows travel is not what is being measured and each carries
 /// its own admission rules.
 const REPLICATED_TABLES: &[&str] = &[
@@ -168,7 +168,7 @@ const REPLICATED_TABLES: &[&str] = &[
 
 /// Drains everything `from` wrote into its capture journal, mints a real signed
 /// ledger operation for each, and applies it on every node in `to` after a CBOR
-/// round-trip — which is what the ledger does between two nodes.
+/// round-trip - which is what the ledger does between two nodes.
 fn replicate(from: &Node, to: &[&Node]) -> usize {
     drain_pending_core_captures_with(&from.db, 256, |capture| {
         if !REPLICATED_TABLES.contains(&capture.table_name.as_str()) {
@@ -252,8 +252,8 @@ fn deliver_credentials(from: &Node, to: &Node) -> Vec<provider_credentials::Adop
     provider_credentials::ingest(&to.security, &from.id, decoded).expect("ingest")
 }
 
-/// Waits for the reconcile the materializer starts when a revocation — or a
-/// withdrawn runtime flag — lands, because that is the production path: nothing
+/// Waits for the reconcile the materializer starts when a revocation - or a
+/// withdrawn runtime flag - lands, because that is the production path: nothing
 /// in the product calls the purge by hand.
 async fn wait_for_purge(node: &Node) {
     for _ in 0..100 {

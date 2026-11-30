@@ -1,4 +1,4 @@
-// ============ File: services/runtime/transport_client.rs — Transport-aware client glue for snapshot-driven routing ============
+// ============ File: services/runtime/transport_client.rs - Transport-aware client glue for snapshot-driven routing ============
 //
 // Builds a legacy `ServiceBackend` (and a ready-to-use `BackendClient`) from a
 // `ServiceEntry` materialised by the supervisor snapshot. Phase 8b-1 wires the
@@ -37,7 +37,7 @@ pub enum TransportClientError {
 /// Materialised view returned by `resolve_quic_client`. Contains the connected
 /// `QuicClient` ready to issue `send_request` / `send_request_stream`. The
 /// caller decides which payload variant to wrap (chat / embeddings / stt /
-/// tts / memory) — the helper is transport-agnostic.
+/// tts / memory) - the helper is transport-agnostic.
 pub struct ResolvedQuic {
     pub client: Arc<QuicClient>,
 }
@@ -89,7 +89,7 @@ pub fn resolve_http_client(
 
 /// Validates that an `Embedded` handle belongs to `local_node_id`. Cross-node
 /// embedded dispatch is rejected because embedded engines only run in-process
-/// — the request must be forwarded to the owning node before reaching the
+/// - the request must be forwarded to the owning node before reaching the
 /// dispatch helper.
 pub fn ensure_local_embedded(
     handle: &BackendHandle,
@@ -114,7 +114,7 @@ pub fn ensure_local_embedded(
 }
 
 /// Builds a `ServiceBackend` (legacy config struct) from a snapshot
-/// `ServiceEntry`. `Embedded` transport is rejected — embedded engines must be
+/// `ServiceEntry`. `Embedded` transport is rejected - embedded engines must be
 /// dispatched directly through `LocalInferenceManager` before reaching the
 /// HTTP/QUIC glue.
 pub fn entry_to_service_backend(
@@ -184,7 +184,7 @@ fn resolve_api_key(cfg: &HashMap<String, String>) -> Option<String> {
 /// `custom_headers_json`. Accepts either `{"H": "v"}` or `[["H","v"]]` and
 /// flattens both into the `Vec<(String, String)>` shape expected by
 /// `ConnectionType::OpenAIApi`. Malformed JSON yields an empty vec rather than
-/// failing the build — the snapshot fields are best-effort hints.
+/// failing the build - the snapshot fields are best-effort hints.
 fn parse_headers(maybe_json: Option<&String>) -> Vec<(String, String)> {
     let Some(s) = maybe_json else {
         return Vec::new();
@@ -242,7 +242,7 @@ pub fn pick_service<'a>(candidates: &[&'a ServiceEntry]) -> Option<&'a ServiceEn
 /// Builds a `BackendClient` from a snapshot `ServiceEntry`. `Embedded`
 /// transport returns `Err(UnsupportedTransport)`; `SidecarQuic` returns
 /// `Err(BackendInit)` because `BackendClient` only speaks OpenAI-compatible
-/// HTTP — the QUIC sidecar path is owned by `quic_*_services` in
+/// HTTP - the QUIC sidecar path is owned by `quic_*_services` in
 /// `ServiceManager`.
 #[allow(dead_code)]
 pub fn entry_to_backend_client(svc: &ServiceEntry) -> Result<BackendClient, TransportClientError> {
@@ -444,7 +444,7 @@ mod tests {
             }
         }
         let ratio_a = count_a as f64 / 2_000.0;
-        // Expected 30% with ±5pp tolerance — large N keeps flake risk negligible.
+        // Expected 30% with ±5pp tolerance - large N keeps flake risk negligible.
         assert!(
             (ratio_a - 0.30).abs() < 0.05,
             "ratio_a = {} (count_a={}, count_b={})",
@@ -528,7 +528,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolve_quic_client_reports_not_connected_when_loop_idle() {
-        // Build a QUIC handle with no reconnect loop attached — `get_client()`
+        // Build a QUIC handle with no reconnect loop attached - `get_client()`
         // returns None, so the helper must produce `QuicNotConnected`.
         let qcfg = crate::net::quic::QuicConfig {
             name: "test".into(),

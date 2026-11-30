@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addons/teams/src/lib.rs
-// Opis: Addon Microsoft Teams dla TentaFlow — pelna integracja z Microsoft
+// Opis: Addon Microsoft Teams dla TentaFlow - pelna integracja z Microsoft
 //       Graph API: wiadomosci, czaty, kanaly, kalendarz, pliki OneDrive,
 //       spotkania z botem AI (STT/TTS/LLM). Kompilowany do WASM (cdylib).
 // =============================================================================
@@ -8,7 +8,7 @@
 use tentaflow_addon_sdk::prelude::*;
 
 // =============================================================================
-// Stale — endpointy Microsoft Graph API
+// Stale - endpointy Microsoft Graph API
 // =============================================================================
 
 /// Bazowy URL Microsoft Graph API v1.0
@@ -48,7 +48,7 @@ const STORAGE_TRANSCRIPT_PREFIX: &str = "meeting_transcript:";
 const STORAGE_NOTES_PREFIX: &str = "meeting_notes:";
 
 // =============================================================================
-// Lifecycle hooks — eksporty WASM
+// Lifecycle hooks - eksporty WASM
 // =============================================================================
 
 /// Wywolywane przy instalacji addonu.
@@ -88,22 +88,22 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.send_message",
-        "Wysyla wiadomosc do uzytkownika lub kanalu Teams. Wymaga podania adresata (email lub ID kanalu) i tresci wiadomosci.",
+        "Wysyła wiadomość do użytkownika lub kanału Teams. Wymaga podania adresata (email lub ID kanału) i treści wiadomości.",
         json!({
             "type": "object",
             "required": ["to", "message"],
             "properties": {
                 "to": {
                     "type": "string",
-                    "description": "Email uzytkownika lub ID kanalu"
+                    "description": "Email użytkownika lub ID kanału"
                 },
                 "message": {
                     "type": "string",
-                    "description": "Tresc wiadomosci do wyslania"
+                    "description": "Treść wiadomości do wysłania"
                 },
                 "channel_id": {
                     "type": "string",
-                    "description": "ID kanalu (opcjonalnie — jesli wysylka na kanal)"
+                    "description": "ID kanału (opcjonalnie - jeśli wysyłka na kanał)"
                 }
             }
         }),
@@ -111,18 +111,18 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.list_messages",
-        "Pobiera ostatnie wiadomosci z czatu lub kanalu Teams.",
+        "Pobiera ostatnie wiadomości z czatu lub kanału Teams.",
         json!({
             "type": "object",
             "required": ["chat_id"],
             "properties": {
                 "chat_id": {
                     "type": "string",
-                    "description": "ID czatu lub kanalu"
+                    "description": "ID czatu lub kanału"
                 },
                 "limit": {
                     "type": "number",
-                    "description": "Ile wiadomosci pobrac (domyslnie 20)"
+                    "description": "Ile wiadomości pobrać (domyślnie 20)"
                 }
             }
         }),
@@ -130,7 +130,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.list_chats",
-        "Lista aktywnych czatow uzytkownika Teams.",
+        "Lista aktywnych czatów użytkownika Teams.",
         json!({
             "type": "object",
             "properties": {}
@@ -139,7 +139,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.list_channels",
-        "Lista kanalow w podanym teamie.",
+        "Lista kanałów w podanym teamie.",
         json!({
             "type": "object",
             "required": ["team_id"],
@@ -154,13 +154,13 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.get_calendar",
-        "Pobiera wydarzenia z kalendarza Microsoft na najblizsze dni.",
+        "Pobiera wydarzenia z kalendarza Microsoft na najbliższe dni.",
         json!({
             "type": "object",
             "properties": {
                 "days": {
                     "type": "number",
-                    "description": "Ile dni do przodu (domyslnie 7)"
+                    "description": "Ile dni do przodu (domyślnie 7)"
                 }
             }
         }),
@@ -168,13 +168,13 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.list_files",
-        "Lista plikow z OneDrive/SharePoint uzytkownika.",
+        "Lista plików z OneDrive/SharePoint użytkownika.",
         json!({
             "type": "object",
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Sciezka w OneDrive (domyslnie root)"
+                    "description": "Ścieżka w OneDrive (domyślnie root)"
                 }
             }
         }),
@@ -182,7 +182,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "teams.join_meeting",
-        "Dolacza bota AI do spotkania Teams. Bot moze transkrybowac i odpowiadac na pytania.",
+        "Dołącza bota AI do spotkania Teams. Bot może transkrybować i odpowiadać na pytania.",
         json!({
             "type": "object",
             "required": ["meeting_id"],
@@ -214,7 +214,7 @@ pub extern "C" fn on_start() -> i32 {
     // Subskrypcja eventow z Core
     // -------------------------------------------------------------------------
 
-    // Publikuj event rejestracji subskrypcji — Core przypisze eventy do addonu
+    // Publikuj event rejestracji subskrypcji - Core przypisze eventy do addonu
     let subscriptions = json!({
         "addon_id": "teams",
         "events": [
@@ -230,7 +230,7 @@ pub extern "C" fn on_start() -> i32 {
     }
 
     // -------------------------------------------------------------------------
-    // Panel UI — status addonu
+    // Panel UI - status addonu
     // -------------------------------------------------------------------------
 
     let panel = json!({
@@ -330,7 +330,7 @@ pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
 // Obsluga requestow (tool calls)
 // =============================================================================
 
-/// Glowny handler requestow z hosta — dispatchuje tool calls.
+/// Glowny handler requestow z hosta - dispatchuje tool calls.
 #[no_mangle]
 pub extern "C" fn on_request(
     input_ptr: i32,
@@ -344,7 +344,7 @@ pub extern "C" fn on_request(
     let request: Value = match serde_json::from_str(&input_json) {
         Ok(v) => v,
         Err(e) => {
-            let error = json!({"error": format!("Blad parsowania requestu: {}", e)});
+            let error = json!({"error": format!("Błąd parsowania requestu: {}", e)});
             return write_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
@@ -365,18 +365,18 @@ pub extern "C" fn on_request(
         "teams.list_files" => tool_list_files(&params),
         "teams.join_meeting" => tool_join_meeting(&params),
         "teams.get_meeting_notes" => tool_get_meeting_notes(&params),
-        _ => json!({"error": format!("Nieznane narzedzie: {}", tool_name)}),
+        _ => json!({"error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
-// Helpery — OAuth i Graph API
+// Helpery - OAuth i Graph API
 // =============================================================================
 
 /// Pobiera aktywny OAuth token z sekretow.
-/// Jesli token wygasl — probuje odswiezyc przez refresh token.
+/// Jesli token wygasl - probuje odswiezyc przez refresh token.
 /// Zwraca token lub komunikat bledu z instrukcja reautoryzacji.
 fn get_oauth_token() -> Result<String, Value> {
     // Pobierz aktualny token
@@ -384,13 +384,13 @@ fn get_oauth_token() -> Result<String, Value> {
         Ok(Some(t)) if !t.is_empty() => t,
         Ok(_) => {
             return Err(json!({
-                "error": "Brak tokenu OAuth. Zaloguj sie przez ustawienia addonu Teams (przycisk 'Zaloguj przez OAuth').",
+                "error": "Brak tokenu OAuth. Zaloguj się przez ustawienia addonu Teams (przycisk 'Zaloguj przez OAuth').",
                 "code": "AUTH_REQUIRED"
             }));
         }
         Err(e) => {
             return Err(json!({
-                "error": format!("Blad odczytu tokenu: {}", e),
+                "error": format!("Błąd odczytu tokenu: {}", e),
                 "code": "SECRET_ERROR"
             }));
         }
@@ -462,7 +462,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
         Ok(r) => r,
         Err(e) => {
             return Err(json!({
-                "error": format!("Blad HTTP przy odswiezaniu tokenu: {}", e),
+                "error": format!("Błąd HTTP przy odświeżaniu tokenu: {}", e),
                 "code": "HTTP_ERROR"
             }));
         }
@@ -474,7 +474,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
             response.status, response.body
         ));
         return Err(json!({
-            "error": "Nie udalo sie odswiezyc tokenu. Wymagana ponowna autoryzacja.",
+            "error": "Nie udało się odświeżyć tokenu. Wymagana ponowna autoryzacja.",
             "code": "AUTH_REQUIRED"
         }));
     }
@@ -484,7 +484,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
         Ok(v) => v,
         Err(e) => {
             return Err(json!({
-                "error": format!("Blad parsowania odpowiedzi tokenowej: {}", e),
+                "error": format!("Błąd parsowania odpowiedzi tokenowej: {}", e),
                 "code": "PARSE_ERROR"
             }));
         }
@@ -498,7 +498,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
 
     if new_access_token.is_empty() {
         return Err(json!({
-            "error": "Odpowiedz tokenowa nie zawiera access_token",
+            "error": "Odpowiedź tokenowa nie zawiera access_token",
             "code": "AUTH_ERROR"
         }));
     }
@@ -524,7 +524,7 @@ fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Val
     let token = get_oauth_token()?;
     let result = graph_request_with_token(method, endpoint, body, &token);
 
-    // Jesli 401 — probuj odswiezyc token i powtorz request
+    // Jesli 401 - probuj odswiezyc token i powtorz request
     if let Err(ref err) = result {
         if let Some(code) = err.get("code").and_then(|v| v.as_str()) {
             if code == "UNAUTHORIZED" {
@@ -565,7 +565,7 @@ fn graph_request_with_token(
         Ok(r) => r,
         Err(e) => {
             return Err(json!({
-                "error": format!("Blad HTTP: {}", e),
+                "error": format!("Błąd HTTP: {}", e),
                 "code": "HTTP_ERROR"
             }));
         }
@@ -573,7 +573,7 @@ fn graph_request_with_token(
 
     match response.status {
         200 | 201 | 202 | 204 => {
-            // 204 No Content — zwroc pusty obiekt
+            // 204 No Content - zwroc pusty obiekt
             if response.body.is_empty() {
                 return Ok(json!({"status": "ok"}));
             }
@@ -581,30 +581,30 @@ fn graph_request_with_token(
             match serde_json::from_str(&response.body) {
                 Ok(v) => Ok(v),
                 Err(e) => Err(json!({
-                    "error": format!("Blad parsowania odpowiedzi Graph API: {}", e),
+                    "error": format!("Błąd parsowania odpowiedzi Graph API: {}", e),
                     "code": "PARSE_ERROR",
                     "raw_body": response.body
                 })),
             }
         }
         401 => Err(json!({
-            "error": "Brak autoryzacji (401). Token mogl wygasnac.",
+            "error": "Brak autoryzacji (401). Token mógł wygasnąć.",
             "code": "UNAUTHORIZED"
         })),
         403 => Err(json!({
-            "error": "Brak uprawnien (403). Sprawdz uprawnienia aplikacji w Azure AD.",
+            "error": "Brak uprawnień (403). Sprawdź uprawnienia aplikacji w Azure AD.",
             "code": "FORBIDDEN"
         })),
         404 => Err(json!({
-            "error": "Zasob nie znaleziony (404).",
+            "error": "Zasób nie znaleziony (404).",
             "code": "NOT_FOUND"
         })),
         429 => Err(json!({
-            "error": "Zbyt wiele requestow (429). Sprobuj ponownie za chwile.",
+            "error": "Zbyt wiele requestów (429). Spróbuj ponownie za chwilę.",
             "code": "RATE_LIMITED"
         })),
         _ => Err(json!({
-            "error": format!("Blad Graph API, status: {}", response.status),
+            "error": format!("Błąd Graph API, status: {}", response.status),
             "code": "API_ERROR",
             "status": response.status,
             "body": response.body
@@ -613,30 +613,30 @@ fn graph_request_with_token(
 }
 
 // =============================================================================
-// Implementacje narzedzi — Wiadomosci
+// Implementacje narzedzi - Wiadomosci
 // =============================================================================
 
 /// Wysyla wiadomosc do uzytkownika (1:1 czat) lub kanalu Teams.
-/// Jesli podano channel_id — wysyla na kanal; w przeciwnym razie szuka/tworzy czat 1:1.
+/// Jesli podano channel_id - wysyla na kanal; w przeciwnym razie szuka/tworzy czat 1:1.
 fn tool_send_message(params: &Value) -> Value {
     let to = match params.get("to").and_then(|v| v.as_str()) {
         Some(v) => v,
-        None => return json!({"error": "Brak parametru 'to' (adresat wiadomosci)"}),
+        None => return json!({"error": "Brak parametru 'to' (adresat wiadomości)"}),
     };
 
     let message = match params.get("message").and_then(|v| v.as_str()) {
         Some(v) => v,
-        None => return json!({"error": "Brak parametru 'message' (tresc wiadomosci)"}),
+        None => return json!({"error": "Brak parametru 'message' (treść wiadomości)"}),
     };
 
     let channel_id = params.get("channel_id").and_then(|v| v.as_str());
 
-    // Jesli podano channel_id — wysylka na kanal
+    // Jesli podano channel_id - wysylka na kanal
     if let Some(ch_id) = channel_id {
         return send_channel_message(to, ch_id, message);
     }
 
-    // Wysylka 1:1 — znajdz lub utworz czat z uzytkownikiem
+    // Wysylka 1:1 - znajdz lub utworz czat z uzytkownikiem
     send_direct_message(to, message)
 }
 
@@ -705,7 +705,7 @@ fn send_direct_message(user_email: &str, message: &str) -> Value {
 
     let chat_id = match chat.get("id").and_then(|v| v.as_str()) {
         Some(id) => id.to_string(),
-        None => return json!({"error": "Nie udalo sie uzyskac ID czatu"}),
+        None => return json!({"error": "Nie udało się uzyskać ID czatu"}),
     };
 
     // Krok 2: Wyslij wiadomosc na czat
@@ -802,7 +802,7 @@ fn tool_list_messages(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Czaty i Kanaly
+// Implementacje narzedzi - Czaty i Kanaly
 // =============================================================================
 
 /// Lista aktywnych czatow uzytkownika.
@@ -896,7 +896,7 @@ fn tool_list_channels(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Kalendarz
+// Implementacje narzedzi - Kalendarz
 // =============================================================================
 
 /// Pobiera wydarzenia z kalendarza Microsoft na najblizsze N dni.
@@ -907,7 +907,7 @@ fn tool_get_calendar(params: &Value) -> Value {
         .unwrap_or(7)
         .min(90); // Ograniczenie do max 90 dni
 
-    // Zakres dat w formacie ISO 8601 — obliczony przez hosta
+    // Zakres dat w formacie ISO 8601 - obliczony przez hosta
     // UWAGA: W WASM nie mamy dostepu do zegara systemowego.
     // Uzywamy parametru $top i sortowania zamiast precyzyjnego zakresu dat.
     // W produkcji Core przekaze timestamp w kontekscie requestu.
@@ -922,7 +922,7 @@ fn tool_get_calendar(params: &Value) -> Value {
         days * 5 // Wiecej eventow zeby pokryc zakres
     );
 
-    // Probuj calendarView, jesli blad — uzyj events
+    // Probuj calendarView, jesli blad - uzyj events
     let response = match graph_request("GET", &endpoint, None) {
         Ok(r) => r,
         Err(_) => match graph_request("GET", &fallback_endpoint, None) {
@@ -973,7 +973,7 @@ fn tool_get_calendar(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Pliki (OneDrive/SharePoint)
+// Implementacje narzedzi - Pliki (OneDrive/SharePoint)
 // =============================================================================
 
 /// Lista plikow z OneDrive uzytkownika.
@@ -983,7 +983,7 @@ fn tool_list_files(params: &Value) -> Value {
         .and_then(|v| v.as_str())
         .unwrap_or("");
 
-    // Zbuduj endpoint — root lub podsciezka
+    // Zbuduj endpoint - root lub podsciezka
     let endpoint = if path.is_empty() || path == "/" {
         "/me/drive/root/children?$select=id,name,size,lastModifiedDateTime,file,folder,webUrl&$top=100".to_string()
     } else {
@@ -1038,7 +1038,7 @@ fn tool_list_files(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Spotkania (Meeting Bot)
+// Implementacje narzedzi - Spotkania (Meeting Bot)
 // =============================================================================
 
 /// Dolacza bota AI do spotkania Teams.
@@ -1050,7 +1050,7 @@ fn tool_list_files(params: &Value) -> Value {
 /// Flow:
 /// 1. Pobierz dane spotkania z Graph API
 /// 2. Zarejestruj uczestnictwo bota (wymaga Communications API)
-/// 3. Subskrybuj audio stream (wymaga ACS — Azure Communication Services)
+/// 3. Subskrybuj audio stream (wymaga ACS - Azure Communication Services)
 /// 4. Na kazdym audio_chunk → STT → transkrypcja
 /// 5. Na pytanie do bota → LLM → TTS → odpowiedz
 /// 6. Zapisuj transkrypcje do storage
@@ -1134,8 +1134,8 @@ fn tool_join_meeting(params: &Value) -> Value {
 
     // Powiadom uzytkownika
     notify(
-        "Teams — bot dolaczyl",
-        &format!("Bot '{}' dolaczyl do spotkania '{}'", bot_name, subject),
+        "Teams - bot dołączył",
+        &format!("Bot '{}' dołączył do spotkania '{}'", bot_name, subject),
     );
 
     json!({
@@ -1145,12 +1145,12 @@ fn tool_join_meeting(params: &Value) -> Value {
         "bot_name": bot_name,
         "join_url": join_url,
         "status": "joined",
-        "note": "Bot dolaczyl do spotkania. Transkrypcja zostanie zapisana automatycznie."
+        "note": "Bot dołączył do spotkania. Transkrypcja zostanie zapisana automatycznie."
     })
 }
 
 /// Pobiera notatki ze spotkania wygenerowane przez AI.
-/// Jesli notatki nie istnieja a jest transkrypcja — generuje je przez LLM.
+/// Jesli notatki nie istnieja a jest transkrypcja - generuje je przez LLM.
 fn tool_get_meeting_notes(params: &Value) -> Value {
     let meeting_id = match params.get("meeting_id").and_then(|v| v.as_str()) {
         Some(v) => v,
@@ -1162,7 +1162,7 @@ fn tool_get_meeting_notes(params: &Value) -> Value {
     // Sprawdz czy notatki juz istnieja
     match store_get(&notes_key) {
         Ok(Some(notes_json)) => {
-            // Notatki juz wygenerowane — zwroc je
+            // Notatki juz wygenerowane - zwroc je
             match serde_json::from_str::<Value>(&notes_json) {
                 Ok(notes) => return notes,
                 Err(_) => {
@@ -1174,11 +1174,11 @@ fn tool_get_meeting_notes(params: &Value) -> Value {
             }
         }
         Ok(None) => {
-            // Brak notatek — sprawdz czy jest transkrypcja i wygeneruj
+            // Brak notatek - sprawdz czy jest transkrypcja i wygeneruj
         }
         Err(e) => {
             return json!({
-                "error": format!("Blad odczytu notatek: {}", e)
+                "error": format!("Błąd odczytu notatek: {}", e)
             });
         }
     }
@@ -1190,20 +1190,20 @@ fn tool_get_meeting_notes(params: &Value) -> Value {
         Ok(Some(t)) => t,
         Ok(None) => {
             return json!({
-                "error": "Brak transkrypcji dla tego spotkania. Bot musial uczestniczyc w spotkaniu.",
+                "error": "Brak transkrypcji dla tego spotkania. Bot musiał uczestniczyć w spotkaniu.",
                 "meeting_id": meeting_id
             });
         }
         Err(e) => {
             return json!({
-                "error": format!("Blad odczytu transkrypcji: {}", e)
+                "error": format!("Błąd odczytu transkrypcji: {}", e)
             });
         }
     };
 
     // Wygeneruj notatki przez LLM
     let prompt = format!(
-        "Na podstawie ponizszej transkrypcji spotkania Teams wygeneruj zwiezle notatki w formacie:\n\
+        "Na podstawie poniższej transkrypcji spotkania Teams wygeneruj zwięzłe notatki w formacie:\n\
          1. Temat spotkania\n\
          2. Uczestnicy\n\
          3. Kluczowe punkty (lista)\n\
@@ -1217,7 +1217,7 @@ fn tool_get_meeting_notes(params: &Value) -> Value {
         Ok(notes) => notes,
         Err(e) => {
             return json!({
-                "error": format!("Blad generowania notatek przez LLM: {}", e),
+                "error": format!("Błąd generowania notatek przez LLM: {}", e),
                 "meeting_id": meeting_id,
                 "transcript_available": true
             });
@@ -1244,7 +1244,7 @@ fn tool_get_meeting_notes(params: &Value) -> Value {
 // =============================================================================
 
 /// Obsluguje event rozpoczecia spotkania.
-/// Jesli wlaczone auto-dolaczanie — automatycznie dolacza bota.
+/// Jesli wlaczone auto-dolaczanie - automatycznie dolacza bota.
 fn handle_meeting_started(payload: &Value) -> i32 {
     let meeting_id = payload
         .get("meeting_id")
@@ -1317,9 +1317,9 @@ fn handle_meeting_ended(payload: &Value) -> i32 {
             ));
         } else {
             notify(
-                "Teams — notatki gotowe",
+                "Teams - notatki gotowe",
                 &format!(
-                    "Notatki ze spotkania '{}' zostaly wygenerowane",
+                    "Notatki ze spotkania '{}' zostały wygenerowane",
                     meeting_id
                 ),
             );
@@ -1425,11 +1425,11 @@ fn handle_audio_chunk(payload: &Value) -> i32 {
 
         let text_lower = transcribed_text.to_lowercase();
         if text_lower.contains(&bot_name) || text_lower.contains("tentaflow") {
-            // Ktos zwrocil sie do bota — wygeneruj odpowiedz przez LLM
+            // Ktos zwrocil sie do bota - wygeneruj odpowiedz przez LLM
             let prompt = format!(
-                "Jestes botem AI o nazwie '{}' na spotkaniu Teams. \
-                 {} powiedzial: '{}'. \
-                 Odpowiedz krotko i na temat.",
+                "Jesteś botem AI o nazwie '{}' na spotkaniu Teams. \
+                 {} powiedział: '{}'. \
+                 Odpowiedz krótko i na temat.",
                 bot_name, speaker, transcribed_text
             );
 
@@ -1459,7 +1459,7 @@ fn handle_audio_chunk(payload: &Value) -> i32 {
 }
 
 // =============================================================================
-// Helpery — zapis odpowiedzi
+// Helpery - zapis odpowiedzi
 // =============================================================================
 
 /// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.

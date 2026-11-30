@@ -1,13 +1,13 @@
 // =============================================================================
 // File: modules/code-studio.list-cells.test.js
-// Description: Unit tests for the Code Studio workspace-list cells — `repoPath`,
+// Description: Unit tests for the Code Studio workspace-list cells - `repoPath`,
 //       `repoCell` and `nodeCell`. Two rules are pinned here because a reviewer
 //       caught the UI breaking both: a workspace WITHOUT a repository must not
 //       print a branch (it would name the branch of a thing that does not
 //       exist), and the node caption must only appear when it separates rows.
 //       The functions are not exported (the module pulls the whole dashboard in),
 //       so their source is cut out of the real file by brace matching and
-//       evaluated against stubs — the code under test is the shipped code.
+//       evaluated against stubs - the code under test is the shipped code.
 // =============================================================================
 
 import { test } from 'node:test';
@@ -54,7 +54,7 @@ const repoApi = build(['repoPath', 'repoCell']);
 const nodeApi = build(['nodeCell']);
 
 // ---------------------------------------------------------------------------
-// repoPath — what survives of a remote once the noise is gone
+// repoPath - what survives of a remote once the noise is gone
 // ---------------------------------------------------------------------------
 
 test('repoPath: an https remote loses its scheme and its .git suffix', () => {
@@ -79,7 +79,7 @@ test('repoPath: a remote without a suffix is left alone', () => {
 });
 
 // ---------------------------------------------------------------------------
-// repoCell — the branch belongs to a repository
+// repoCell - the branch belongs to a repository
 // ---------------------------------------------------------------------------
 
 test('repoCell: a workspace WITHOUT a repository prints no branch at all', () => {
@@ -116,7 +116,7 @@ test('repoCell: a repository without a branch prints one line, not an empty one'
 });
 
 // ---------------------------------------------------------------------------
-// nodeCell — a caption that repeats on every row is filler
+// nodeCell - a caption that repeats on every row is filler
 // ---------------------------------------------------------------------------
 
 test('nodeCell: one node in the mesh means the name carries the cell alone', () => {

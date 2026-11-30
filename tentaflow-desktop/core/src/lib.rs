@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: Biblioteka TentaFlow Desktop — eksportuje publiczna funkcje run()
+// Opis: Biblioteka TentaFlow Desktop - eksportuje publiczna funkcje run()
 //       umozliwiajaca uruchomienie aplikacji z platform-specific wrapperow.
 // =============================================================================
 
@@ -19,10 +19,10 @@ use tracing_subscriber::EnvFilter;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// TentaFlow Desktop — natywna aplikacja z tray icon i GUI
+/// TentaFlow Desktop - natywna aplikacja z tray icon i GUI
 #[derive(Parser, Debug)]
 #[command(name = "tentaflow-desktop")]
-#[command(version, about = "TentaFlow Desktop — lokalne AI z mesh networking")]
+#[command(version, about = "TentaFlow Desktop - lokalne AI z mesh networking")]
 struct Args {
     /// Uruchom bez GUI (tylko serwisy w tle + tray icon)
     #[arg(long, default_value_t = false)]
@@ -55,7 +55,7 @@ fn load_or_default_config(args: &Args) -> NodeConfig {
             warn!(
                 path = %args.config,
                 error = %e,
-                "Nie znaleziono pliku konfiguracji — uzywam domyslnej"
+                "Nie znaleziono pliku konfiguracji - uzywam domyslnej"
             );
             create_default_config(args.port)
         }
@@ -135,7 +135,7 @@ fn create_default_config(port: Option<u16>) -> NodeConfig {
     }
 }
 
-/// Uruchamia GUI (eframe/egui) — blokuje do zamkniecia okna.
+/// Uruchamia GUI (eframe/egui) - blokuje do zamkniecia okna.
 /// Opcjonalnie obsluguje zdarzenia tray icon w petli zdarzen winit.
 fn run_gui(
     state: SharedAppState,
@@ -151,7 +151,7 @@ fn run_gui(
         ..Default::default()
     };
 
-    // Tray event handling — przenosimy do TentaFlowApp
+    // Tray event handling - przenosimy do TentaFlowApp
     let tray_state = state.clone();
     let tray_quit = should_quit.clone();
 
@@ -167,7 +167,7 @@ fn run_gui(
             }))
         }),
     )
-    .map_err(|e| anyhow::anyhow!("Blad uruchomienia eframe: {}", e))?;
+    .map_err(|e| anyhow::anyhow!("Błąd uruchomienia eframe: {}", e))?;
 
     // Po zamknieciu okna sygnalizuj zakonczenie
     should_quit.store(true, Ordering::SeqCst);
@@ -231,7 +231,7 @@ impl eframe::App for TentaFlowAppWithTray {
     }
 }
 
-/// Petla obslugi tray icon — nasluchuje zdarzen menu
+/// Petla obslugi tray icon - nasluchuje zdarzen menu
 fn run_tray_loop(
     app_tray: tray::AppTray,
     state: SharedAppState,
@@ -250,7 +250,7 @@ fn run_tray_loop(
             match tray::handle_menu_event(&event, &app_tray.menu_ids) {
                 tray::TrayAction::OpenGui => {
                     info!("Otwieranie GUI...");
-                    // GUI jest juz uruchomione w osobnym watku — tutaj mozna
+                    // GUI jest juz uruchomione w osobnym watku - tutaj mozna
                     // wyslac sygnal do przywrocenia okna
                 }
                 tray::TrayAction::OpenDashboard => {
@@ -288,7 +288,7 @@ fn ctrlc_handler(should_quit: Arc<AtomicBool>) {
     });
 }
 
-/// Glowna funkcja uruchomieniowa — wywoływana z platform-specific wrapperow
+/// Glowna funkcja uruchomieniowa - wywoływana z platform-specific wrapperow
 pub fn run() -> Result<()> {
     let args = Args::parse();
 
@@ -337,7 +337,7 @@ pub fn run() -> Result<()> {
         ctrlc_handler(sq);
     }
 
-    // Tray icon — tworzony na glownym watku (wymagane przez macOS)
+    // Tray icon - tworzony na glownym watku (wymagane przez macOS)
     let app_tray = if !args.no_tray {
         match tray::create_tray(state.clone()) {
             Ok(t) => {
@@ -345,7 +345,7 @@ pub fn run() -> Result<()> {
                 Some(t)
             }
             Err(e) => {
-                warn!("Nie udalo sie utworzyc tray icon: {} — kontynuuje bez tray", e);
+                warn!("Nie udalo sie utworzyc tray icon: {} - kontynuuje bez tray", e);
                 None
             }
         }
@@ -361,7 +361,7 @@ pub fn run() -> Result<()> {
             error!("Blad GUI: {}", e);
         }
     } else {
-        info!("Tryb headless — nacisnij Ctrl+C aby zakonczyc");
+        info!("Tryb headless - nacisnij Ctrl+C aby zakonczyc");
         // W trybie headless obsluguj tray na glownym watku
         if let Some(tray) = app_tray {
             run_tray_loop(tray, state.clone(), should_quit.clone(), api_port);
@@ -375,13 +375,13 @@ pub fn run() -> Result<()> {
     // Sygnalizuj zakonczenie
     should_quit.store(true, Ordering::SeqCst);
 
-    // Graceful shutdown — z timeoutem zeby nie wisiec w nieskonczonosc
+    // Graceful shutdown - z timeoutem zeby nie wisiec w nieskonczonosc
     info!("Zamykanie aplikacji...");
     runtime.block_on(async {
         let shutdown_future = runtime::shutdown(service_handles);
         match tokio::time::timeout(std::time::Duration::from_secs(5), shutdown_future).await {
             Ok(_) => info!("Graceful shutdown zakonczony"),
-            Err(_) => warn!("Timeout graceful shutdown (5s) — wymuszam zamkniecie"),
+            Err(_) => warn!("Timeout graceful shutdown (5s) - wymuszam zamkniecie"),
         }
     });
 

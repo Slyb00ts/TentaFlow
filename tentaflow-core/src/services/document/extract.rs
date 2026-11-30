@@ -19,22 +19,22 @@ pub const CHUNK_SIZE_CHARS: usize = 2048;
 /// Domyślny overlap chunków w znakach.
 pub const CHUNK_OVERLAP_CHARS: usize = 200;
 
-/// Klasa źródła wyznaczona z mime + magic-bytes — wybiera ścieżkę ekstrakcji.
+/// Klasa źródła wyznaczona z mime + magic-bytes - wybiera ścieżkę ekstrakcji.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
-    /// PDF — rasteryzacja do obrazów stron (vision-parse downstream).
+    /// PDF - rasteryzacja do obrazów stron (vision-parse downstream).
     Pdf,
-    /// Obraz (PNG/JPEG/WEBP/…) — vision-parse bezpośrednio.
+    /// Obraz (PNG/JPEG/WEBP/…) - vision-parse bezpośrednio.
     Image,
-    /// Arkusz XLSX — calamine → tabele markdown.
+    /// Arkusz XLSX - calamine → tabele markdown.
     Xlsx,
-    /// Dokument DOCX — quick-xml nad word/document.xml.
+    /// Dokument DOCX - quick-xml nad word/document.xml.
     Docx,
-    /// Prezentacja PPTX — quick-xml nad ppt/slides/slideN.xml.
+    /// Prezentacja PPTX - quick-xml nad ppt/slides/slideN.xml.
     Pptx,
-    /// Tekst wprost (UTF-8) — text/*, application/json.
+    /// Tekst wprost (UTF-8) - text/*, application/json.
     Text,
-    /// Nierozpoznany typ — node routera kieruje na port `unknown`.
+    /// Nierozpoznany typ - node routera kieruje na port `unknown`.
     Unknown,
 }
 
@@ -66,7 +66,7 @@ fn base_mime(mime: &str) -> String {
 /// OOXML (xlsx/docx/pptx) to ZIP-y; gdy klient wyśle generyczny mime
 /// (`application/zip`/`octet-stream`), rozpoznajemy konkretny format po
 /// zawartości archiwum (obecność `xl/`, `word/`, `ppt/`). To magic-bytes na
-/// poziomie struktury ZIP — pewniejsze niż sam mime, który bywa zgubiony.
+/// poziomie struktury ZIP - pewniejsze niż sam mime, który bywa zgubiony.
 fn ooxml_kind_from_zip(bytes: &[u8]) -> Option<SourceKind> {
     // Szybki filtr: ZIP zaczyna się od "PK\x03\x04" (albo pustego/spanned wariantu).
     if bytes.len() < 4 || &bytes[0..2] != b"PK" {
@@ -145,7 +145,7 @@ pub fn classify_source(mime: &str, bytes: &[u8]) -> SourceKind {
 }
 
 /// Escapuje treść komórki tabeli markdown: `|` rozwala kolumny, znaki nowej
-/// linii — wiersz; oba zamieniamy na bezpieczne odpowiedniki.
+/// linii - wiersz; oba zamieniamy na bezpieczne odpowiedniki.
 fn md_table_cell_escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('|', "\\|")
@@ -227,7 +227,7 @@ fn render_gfm_table(out: &mut String, rows: &[Vec<String>], max_cols: usize) {
 
 /// XLSX → markdown: każdy arkusz jako `## <nazwa>` + tabela GFM. Pierwszy wiersz
 /// arkusza = nagłówek. Puste arkusze pomijamy. Liczby przechodzą dokładnie jako
-/// komórki tabeli (parser, nie OCR) — kluczowe dla danych liczbowych.
+/// komórki tabeli (parser, nie OCR) - kluczowe dla danych liczbowych.
 pub fn xlsx_to_markdown(bytes: &[u8]) -> Result<String, String> {
     use calamine::{Reader, Xlsx};
 
@@ -350,7 +350,7 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
     fn heading_from_pstyle(e: &quick_xml::events::BytesStart) -> Option<u8> {
         for attr in e.attributes().flatten() {
             if local_name(attr.key.as_ref()) == b"val" {
-                // `normalized_value` is `unescape_value`'s replacement — same
+                // `normalized_value` is `unescape_value`'s replacement - same
                 // recursion depth (1) and predefined-entity resolver, just an
                 // explicit XML version instead of an implicit one.
                 if let Ok(val) = attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
@@ -472,7 +472,7 @@ pub fn docx_to_markdown(bytes: &[u8]) -> Result<String, String> {
 /// PPTX → markdown: każdy slajd jako `## Slajd N` + akapity z `a:t` (DrawingML).
 /// PPTX to ZIP z `ppt/slides/slideN.xml`; sortujemy slajdy po numerze N, by
 /// kolejność odpowiadała prezentacji. Tekst z każdego `a:p` (akapit) trafia w
-/// osobnej linii — to wystarcza do ingestu RAG (chunking i tak skleja).
+/// osobnej linii - to wystarcza do ingestu RAG (chunking i tak skleja).
 pub fn pptx_to_markdown(bytes: &[u8]) -> Result<String, String> {
     use quick_xml::events::Event;
     use quick_xml::Reader as XmlReader;
@@ -541,7 +541,7 @@ pub fn pptx_to_markdown(bytes: &[u8]) -> Result<String, String> {
                 }
                 Ok(Event::End(e)) => match local_name(e.name().as_ref()) {
                     b"t" => in_text = false,
-                    // `a:p` = akapit DrawingML — kończy linię tekstu slajdu.
+                    // `a:p` = akapit DrawingML - kończy linię tekstu slajdu.
                     b"p" => {
                         let line = para.trim();
                         if !line.is_empty() {

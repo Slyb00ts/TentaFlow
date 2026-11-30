@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/mod.rs — camera ingest public surface
+// File: services/camera_ingest/mod.rs - camera ingest public surface
 // =============================================================================
 //
 // F1a M1.W6 camera ingest layer. Only the `fake_file` vendor (mp4 replay
@@ -10,7 +10,7 @@ pub mod credentials;
 pub mod decoder_detect;
 pub mod error;
 pub mod fakefile;
-/// Zero-copy NVDEC CUDA-buffer map (Stage 4) — device NV12 detect without a
+/// Zero-copy NVDEC CUDA-buffer map (Stage 4) - device NV12 detect without a
 /// GPU→CPU→GPU round-trip. Only meaningful with the GPU inference features (they
 /// link cudart and provide the device-tensor detect path).
 #[cfg(all(
@@ -24,7 +24,7 @@ pub mod local;
 pub mod metadata_bus;
 pub mod metadata_supervisor;
 pub mod mjpeg;
-/// Lighting-robust directional motion estimator (ZNCC block flow) — the event
+/// Lighting-robust directional motion estimator (ZNCC block flow) - the event
 /// recorder's trigger, since the vehicle detector misses tankers that fill frame.
 pub mod motion;
 pub mod onvif_discovery;
@@ -91,13 +91,13 @@ mod integration_tests {
     #[tokio::test]
     async fn test_duplicate_add_cleans_up() {
         // After a duplicate add the registry must contain exactly one entry
-        // and the second (orphaned) session must have been stopped — we
+        // and the second (orphaned) session must have been stopped - we
         // exercise the supervisor::add_camera cleanup path.
         let sup = start_supervisor().await.expect("supervisor");
         let url = match sample_path() {
             Some(p) => p.to_string_lossy().into_owned(),
             None => {
-                eprintln!("skipping — sample mp4 missing");
+                eprintln!("skipping - sample mp4 missing");
                 return;
             }
         };
@@ -135,7 +135,7 @@ mod integration_tests {
                     // resolution. The test still asserts the duplicate
                     // semantics indirectly via direct map manipulation
                     // is out of scope, so just bail out here.
-                    eprintln!("skipping — sample mp4 missing");
+                    eprintln!("skipping - sample mp4 missing");
                     return;
                 }
             },
@@ -185,11 +185,11 @@ mod integration_tests {
     }
 
     #[tokio::test]
-    #[ignore = "long — verifies EOS replay loop"]
+    #[ignore = "long - verifies EOS replay loop"]
     async fn test_fakefile_replay_after_eos() {
         // Sample is 5 min @ 30 fps = ~9000 frames. We wait long enough to
         // confirm at least one replay cycle without sitting through the full
-        // 5-minute duration. Use a 30 s window — well under the duration —
+        // 5-minute duration. Use a 30 s window - well under the duration -
         // and assert frames flowed continuously.
         let Some(path) = sample_path() else {
             panic!("sample_traffic.mp4 missing");

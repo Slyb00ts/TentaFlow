@@ -135,7 +135,7 @@ test('renders the share table with fleet chips, filters by protocol and searches
   assert.deepEqual([...filter.querySelectorAll('option')].map((o) => o.textContent), ['Wszystkie 2', 'SMB 1', 'NFS 1', 'iSCSI 0', 'NVMe-oF 0']);
 
   const table = body.querySelector('#nas-sh-table');
-  // n12:182 — the trailing actions column carries a visible header.
+  // n12:182 - the trailing actions column carries a visible header.
   assert.equal(table.getAttribute('actions-label'), 'Akcje');
   assert.equal(table.shadowRoot.querySelector('thead th.tf-table__actions-col').textContent, 'Akcje');
   assert.deepEqual(table.rows.map((r) => r._share.name), ['dokumenty', 'media'], 'sorted by name');
@@ -287,7 +287,7 @@ test('an SMB Direct share is chipped with what the RDMA path costs, in the list 
 
 test('a node that refused to start SMB Direct warns on an otherwise active share', async () => {
   // The reconcile refusal of §5.4b: Samba keeps exporting the share, so the
-  // state stays active — but the option that did not take effect must not
+  // state stays active - but the option that did not take effect must not
   // look the same as one that did.
   const refused = share({
     shareId: 'sh-5', name: 'modele', sourcePath: '/tank/modele',
@@ -351,7 +351,7 @@ test('the Sharing tab carries both n12 tables and the five segments switch betwe
 
 // n12 polls every 5 s. The mount hint, the explain box and the block-services
 // note were rewritten on every one of those polls, and the two counts were
-// re-set as attributes — which re-renders a tf-chip even when the value is
+// re-set as attributes - which re-renders a tf-chip even when the value is
 // identical to the one already showing.
 test('an unchanged poll leaves the hint lines and the block-services note alone', async () => {
   const services = [{ protocol: 'nvmet', installed: false, running: false, version: '', configPath: '', detail: 'brak modułu nvmet' }];

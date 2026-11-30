@@ -1,6 +1,6 @@
-// ===== File: host_vs_mlx.rs — the reference executor against the same oracle =====
+// ===== File: host_vs_mlx.rs - the reference executor against the same oracle =====
 //
-// The same `Dense`, the same checkpoint, the same recorded mlx-lm logits — and
+// The same `Dense`, the same checkpoint, the same recorded mlx-lm logits - and
 // an executor that shares NOTHING with the GPU one but the contract between
 // them. That is the whole test: if the model description were secretly written
 // for Metal, this could not produce the same tokens.
@@ -37,7 +37,7 @@ fn the_host_reference_decodes_the_same_tokens_as_mlx_lm() {
 
     // Dwa kroki, nie pięć jak na GPU: pierwszy nie dotyka cache'u, drugi już
     // czyta to, co pierwszy zapisał, więc para rozdziela błąd arytmetyki od
-    // błędu cache'u — a każdy kolejny kosztowałby kolejne dziesiątki sekund,
+    // błędu cache'u - a każdy kolejny kosztowałby kolejne dziesiątki sekund,
     // nie odpowiadając na nowe pytanie.
     for (step, &token) in oracle.tokens.iter().take(2).enumerate() {
         let t = std::time::Instant::now();
@@ -77,7 +77,7 @@ fn the_host_reference_decodes_the_same_tokens_as_mlx_lm() {
         // Metalowa daje 2,71% w pierwszym kroku i 1,21% w drugim, bo pierwszy
         // token nie ma kontekstu i logity są prawie płaskie. Wzorzec liczy
         // wszystko w f32, więc jego odległość od półprecyzyjnej wyroczni jest
-        // INNA, a nie mniejsza — stąd pasmo dwukrotnie szersze. Rozjazd formuły
+        // INNA, a nie mniejsza - stąd pasmo dwukrotnie szersze. Rozjazd formuły
         // i tak wychodzi wcześniej, na tokenie.
         assert!(
             err < 0.05,
@@ -91,7 +91,7 @@ fn the_host_reference_decodes_the_same_tokens_as_mlx_lm() {
 /// Ta sama waga, przeczytana przez wzorzec i przez formułę afiniczną wprost.
 ///
 /// Wzorzec jest oracle'em dla kerneli, więc sam potrzebuje czegoś, wobec czego
-/// jest sprawdzalny — inaczej „zgadza się z wzorcem" znaczy tylko tyle, że dwa
+/// jest sprawdzalny - inaczej „zgadza się z wzorcem" znaczy tylko tyle, że dwa
 /// pliki niosą ten sam błąd.
 #[test]
 fn the_reference_refuses_a_weight_it_was_not_set_up_for() {
@@ -121,7 +121,7 @@ fn the_reference_refuses_a_weight_it_was_not_set_up_for() {
     .expect("wzorzec");
 
     // Skale w bf16 wobec wykonawcy nastawionego na f16. Te same bajty, inne
-    // liczby — dokładnie ta pomyłka dawała wcześniej płynny, zły tekst.
+    // liczby - dokładnie ta pomyłka dawała wcześniej płynny, zły tekst.
     let mut t = AffineTriple::new_f16(8, 64, 32);
     t.param_dtype = DType::BF16;
     assert!(

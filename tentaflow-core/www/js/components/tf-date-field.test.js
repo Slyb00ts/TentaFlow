@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-date-field.test.js
-// Description: The date field — the day shown in the UI language's format, ISO
+// Description: The date field - the day shown in the UI language's format, ISO
 //   in `value`, events only for whole days, validation of typed text and range,
 //   the calendar popup (open, pick, Escape) and the Intl-driven calendar.
 // =============================================================================

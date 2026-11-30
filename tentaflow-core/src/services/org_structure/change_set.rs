@@ -32,7 +32,7 @@
 //! is also why approval is split in two: `check_approvable` refuses early, with
 //! a typed error, and `mark_applied_in` records `applied` INSIDE the transaction
 //! of the batch (`Batch::with_transaction`), so the operations and the state
-//! change commit together or not at all — a crash cannot leave a structure that
+//! change commit together or not at all - a crash cannot leave a structure that
 //! changed under a reorganization that still reads `pending`.
 //!
 //! Every write is captured for replication (the table is one of the nine the

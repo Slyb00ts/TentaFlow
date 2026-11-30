@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;

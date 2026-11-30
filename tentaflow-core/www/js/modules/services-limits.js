@@ -1,4 +1,4 @@
-// ===== File: modules/services-limits.js — the "Limity" section of the service edit window =====
+// ===== File: modules/services-limits.js - the "Limity" section of the service edit window =====
 //
 // Two limits of the requests to a service: how many may run at once on the node
 // (`max_concurrent`) and how long one waits for a free slot (`timeout_ms`). They

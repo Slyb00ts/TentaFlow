@@ -1,4 +1,4 @@
-// ============ File: repetition_capacity_tests.rs — file-backed repetition byte admission regressions ============
+// ============ File: repetition_capacity_tests.rs - file-backed repetition byte admission regressions ============
 
 use std::collections::{BTreeMap, BTreeSet};
 

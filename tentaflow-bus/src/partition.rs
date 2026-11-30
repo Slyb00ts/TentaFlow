@@ -1,12 +1,12 @@
-// ===== File: partition.rs — single-writer partition, monotonic offsets, readers =====
+// ===== File: partition.rs - single-writer partition, monotonic offsets, readers =====
 //
 // PLAN.md §5.3.4/§2.2: exactly one writer per partition, fed by a bounded
 // `std::sync::mpsc::sync_channel`; a full channel returns `Throttled`
 // instead of growing a buffer. Producers only ever `try_send`, and the
-// writer thread waits with `recv`/`recv_timeout` — the timeout is what
+// writer thread waits with `recv`/`recv_timeout` - the timeout is what
 // drives `Durability::FsyncInterval`'s fsync (see `writer_loop`). None of
-// that needs a Tokio `Runtime`, so this whole module — including the
-// dedicated writer thread — stays synchronous by default;
+// that needs a Tokio `Runtime`, so this whole module - including the
+// dedicated writer thread - stays synchronous by default;
 // `append_batch_async` is the async twin for callers already running on a
 // Tokio worker thread, where `append_batch`'s `resp_rx.blocking_recv()`
 // would panic.
@@ -15,20 +15,20 @@
 // with `BatchBuilder` carries a placeholder `base_offset`, and the writer
 // patches that one 8-byte header field in place before the append. This is
 // safe *because* the batch CRC only covers the body (PLAN §2.3: "crc32c nad
-// body"), never the header — patching the header cannot invalidate it.
+// body"), never the header - patching the header cannot invalidate it.
 //
 // Group commit: the writer thread drains the channel up to a small
 // job/byte budget before performing any I/O, does one positional write per
 // job, then exactly one fsync covering the whole group, then acks every job
-// in the group. Per-producer durability is unchanged — under the per-batch
+// in the group. Per-producer durability is unchanged - under the per-batch
 // policies a producer's `oneshot` only resolves once the fsync covering
-// *its* batch has completed — but N batches now share one fsync instead of
+// *its* batch has completed - but N batches now share one fsync instead of
 // paying for N, which is what keeps a single-fsync-per-append cost from
 // becoming the throughput ceiling under concurrent producers.
 // `Durability::FsyncInterval` never fsyncs inside a group at all: its
 // producers are acked before the fsync by definition (the `standard`
 // class's bounded loss window), so the fsync runs from the writer's own
-// timer instead — see `writer_loop`.
+// timer instead - see `writer_loop`.
 //
 // A group's fsync only ever covers the *currently active* segment, so a
 // failure that follows a roll partway through the same group needs two
@@ -45,9 +45,9 @@
 // solve partial-group publishing, `process_group` poisons the partition
 // (`BusError::PartitionPoisoned`, see `append_batch`'s doc) whenever this
 // straddling case is detected: every following append is refused until the
-// directory is reopened, and `Partition::open`'s crash recovery — which
+// directory is reopened, and `Partition::open`'s crash recovery - which
 // only re-validates the tail of the *last* segment and trusts every sealed
-// segment's own already-written `.oidx`/`.tidx` — naturally resumes from
+// segment's own already-written `.oidx`/`.tidx` - naturally resumes from
 // the last group that finished publishing, forgetting the unpublished
 // batch rather than risking two batches sharing one offset.
 //
@@ -55,7 +55,7 @@
 // set, `WriterCommand`: `Append`/`AppendReplicated` (grouped and
 // group-committed exactly as before, via the internal `AppendJob`/
 // `AppendKind`), plus `Truncate` and `PersistMeta`. Routing every one of
-// these through the same channel is not an implementation convenience —
+// these through the same channel is not an implementation convenience -
 // it is *the* mechanism that keeps `truncate_to_offset` from racing group
 // commit (PLAN-M2 §4.2 M2-R3): a `Truncate` command can only ever be
 // processed strictly before or strictly after any given `Append`, never
@@ -68,7 +68,7 @@
 // role, wave 1 agents RL/RF) stops that auto-advance so `high_watermark`
 // only ever moves via an explicit `set_high_watermark` call driven by ISR
 // acknowledgement. `partition.meta` (`meta.rs`) persists `high_watermark`/
-// `leader_epoch` so both survive a restart — see `Partition::open`'s doc
+// `leader_epoch` so both survive a restart - see `Partition::open`'s doc
 // for the exact fallback when the file does not exist (M1 partitions).
 
 use std::fs::{File, OpenOptions};
@@ -113,7 +113,7 @@ const GROUP_COMMIT_MAX_BYTES: usize = 8 * 1024 * 1024;
 /// The writer's own opportunistic `partition.meta` persistence cadence
 /// (PLAN-M2 §1a: "co `hw_persist_interval` (500 ms, kadencja heartbeatu)").
 /// Applied only when `high_watermark` has actually changed since the last
-/// persist and only right after the writer thread has done other work —
+/// persist and only right after the writer thread has done other work -
 /// see `writer_loop`'s doc on why an idle writer needs no separate timer.
 const META_PERSIST_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -122,12 +122,12 @@ const META_PERSIST_INTERVAL: Duration = Duration::from_millis(500);
 pub enum Durability {
     /// No explicit fsync; rely on the OS to flush eventually.
     Os,
-    /// fsync (`fdatasync`-equivalent) after every group — the default in
+    /// fsync (`fdatasync`-equivalent) after every group - the default in
     /// Prod. On Apple platforms this pushes data to the drive's cache, not
     /// necessarily the platter/NAND itself.
     FsyncBatch,
     /// Like `FsyncBatch`, but on macOS/iOS uses `fcntl(F_FULLFSYNC)` to
-    /// force the drive to flush its own write cache — the stronger
+    /// force the drive to flush its own write cache - the stronger
     /// durability barrier PLAN §5.3.6 calls out, falling back to the same
     /// behavior as `FsyncBatch` on every other platform.
     FsyncBatchFull,
@@ -135,7 +135,7 @@ pub enum Durability {
     /// write is fsynced at most this long after it landed (plus the fsync
     /// itself and, if the writer is mid-group at the deadline, that group),
     /// including the last writes before the partition goes quiet. Producers
-    /// are acked before that fsync — PLAN §5.3.5's `standard` class loss
+    /// are acked before that fsync - PLAN §5.3.5's `standard` class loss
     /// window. A failed timer fsync poisons the partition
     /// (`BusError::PartitionPoisoned`): the writes it covered were already
     /// acknowledged and cannot be rolled back.
@@ -148,7 +148,7 @@ pub enum Durability {
 /// partition nobody ever hands to a `ReplicationCoordinator` (RF=1).
 ///
 /// Invariant that holds under *either* mode: `high_watermark` never
-/// decreases and never exceeds `log_end_offset` — `set_high_watermark`
+/// decreases and never exceeds `log_end_offset` - `set_high_watermark`
 /// enforces both unconditionally, regardless of tracking mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HwTracking {
@@ -158,10 +158,10 @@ pub enum HwTracking {
     /// The writer thread never advances `high_watermark` on its own;
     /// only an explicit `Partition::set_high_watermark` call does. Set by
     /// a `ReplicationCoordinator` once this partition has a real leader or
-    /// follower role — a leader drives it from ISR acknowledgement, a
+    /// follower role - a leader drives it from ISR acknowledgement, a
     /// follower drives it from the leader's `hw` field on incoming
     /// frames. `Partition::append_replicated` never advances
-    /// `high_watermark` either way (see its own doc) — a follower's own
+    /// `high_watermark` either way (see its own doc) - a follower's own
     /// append landing is not by itself evidence of quorum.
     Manual,
 }
@@ -173,13 +173,13 @@ pub struct AppendResult {
     pub file_pos: u64,
 }
 
-/// One batch's exact on-disk bytes (header + body, verbatim — the same
+/// One batch's exact on-disk bytes (header + body, verbatim - the same
 /// buffer `PartitionReader::fetch_raw_from_offset` read off the segment
 /// file with zero re-encoding), plus the header fields a replication
 /// feeder needs without decoding `bytes` itself. `next_offset` is what
 /// `Partition::append_replicated`'s `expected_base_offset` argument (or,
 /// on the wire, `ReplBatchHeader::base_offset`, PLAN-M2 §1b) must equal
-/// for the *following* batch — i.e. this batch's own
+/// for the *following* batch - i.e. this batch's own
 /// `base_offset + record_count`.
 #[derive(Debug, Clone)]
 pub struct RawBatch {
@@ -191,7 +191,7 @@ pub struct RawBatch {
 
 /// One sealed (rolled, immutable) segment's retention-relevant facts,
 /// returned by `Partition::sealed_segments` (M1 retention.rs, PLAN §2.5).
-/// Age is deliberately NOT tracked here — the caller derives it from
+/// Age is deliberately NOT tracked here - the caller derives it from
 /// `log_path`'s filesystem mtime, since a rolled segment is never written
 /// to again and its mtime is exactly the time its last batch landed.
 #[derive(Debug, Clone)]
@@ -214,7 +214,7 @@ enum WriterCommand {
     },
     /// Follower-side append (`Partition::append_replicated`): `batch` is
     /// written to disk exactly as received, with no `patch_base_offset`
-    /// call — see `append_one`'s `AppendKind::Replicated` handling for the
+    /// call - see `append_one`'s `AppendKind::Replicated` handling for the
     /// `header.base_offset`/`leader_epoch` checks this relies on instead.
     AppendReplicated {
         batch: Bytes,
@@ -223,7 +223,7 @@ enum WriterCommand {
         resp: oneshot::Sender<Result<AppendResult>>,
     },
     /// `resp` is a plain `std::sync::mpsc::SyncSender`, not tokio's
-    /// `oneshot::Sender` — `Truncate`/`PersistMeta` have no async twin in
+    /// `oneshot::Sender` - `Truncate`/`PersistMeta` have no async twin in
     /// the frozen contract, so their callers (`Partition::
     /// truncate_to_offset`/`flush_meta`, and `set_leader_epoch` through
     /// the latter) may be running on a Tokio task with no way to `.await`
@@ -261,7 +261,7 @@ enum FenceOp {
     CloseLeaderWrites,
 }
 
-/// What kind of append `append_one` is performing — the one place the
+/// What kind of append `append_one` is performing - the one place the
 /// "patch the placeholder header" (`Append`) and "write the bytes as
 /// received" (`Replicated`, zero-copy) paths diverge.
 enum AppendKind {
@@ -280,7 +280,7 @@ enum AppendKind {
 }
 
 /// One `Append`/`AppendReplicated` command, converted out of
-/// `WriterCommand` at the point it is drained into a group — everything
+/// `WriterCommand` at the point it is drained into a group - everything
 /// `process_group`/`append_one` need, independent of which of the two wire
 /// commands it started life as.
 struct AppendJob {
@@ -291,7 +291,7 @@ struct AppendJob {
 /// Read-side view of one segment, shared between the writer thread (which
 /// updates `len` and appends to the index `Arc`s) and every `PartitionReader`
 /// (which only ever reads them). No data is duplicated between the writer's
-/// own `OffsetIndex`/`TimeIndex` and this descriptor — both hold clones of
+/// own `OffsetIndex`/`TimeIndex` and this descriptor - both hold clones of
 /// the same `Arc<RwLock<Vec<_>>>`. Held behind `Arc` so a reader can
 /// snapshot the segment list with a cheap refcount-bump clone instead of
 /// holding `PartitionState::segments`'s lock across file I/O.
@@ -305,8 +305,8 @@ struct SegmentDescriptor {
     /// `PartitionReader` (they all share the same underlying
     /// `PartitionState`/segment list). Opened once per segment for the
     /// partition's lifetime instead of once per `fetch_from_offset` call
-    /// per segment. The writer thread never touches this —
-    /// it holds its own `Segment` with its own fd — so "readers never
+    /// per segment. The writer thread never touches this -
+    /// it holds its own `Segment` with its own fd - so "readers never
     /// touch the writer" still holds; this is readers sharing a fd among
     /// themselves.
     reader_fd: Mutex<Option<Arc<File>>>,
@@ -334,24 +334,24 @@ struct PartitionState {
     /// `log_end_offset` so a leader can gate visibility on ISR
     /// acknowledgement (wave 1, agent RL) rather than on the local fsync
     /// alone. The writer thread (`process_group`) advances it to
-    /// `log_end_offset` on every successful append by default — the same
-    /// "everything durable is immediately visible" behavior M0/M1 had —
+    /// `log_end_offset` on every successful append by default - the same
+    /// "everything durable is immediately visible" behavior M0/M1 had -
     /// so a partition nobody calls `set_high_watermark` on (RF=1, no
     /// `ReplicationCoordinator`) stays bit-for-bit identical to M1.
     high_watermark: AtomicU64,
     /// M2 (PLAN-M2 §1a): `false` (`HwTracking::FollowLeo`) until a
     /// `ReplicationCoordinator` calls `Partition::set_hw_tracking(Manual)`.
     /// `process_group`'s publish step only auto-advances `high_watermark`
-    /// to `log_end_offset` while this is `false` — see `HwTracking`'s doc.
+    /// to `log_end_offset` while this is `false` - see `HwTracking`'s doc.
     hw_manual: AtomicBool,
     /// M2 (PLAN-M2 §1a): the epoch of the leader this partition currently
     /// recognizes. `0` until a `ReplicationCoordinator` calls
-    /// `set_leader_epoch`. Persisted to `partition.meta` — see
+    /// `set_leader_epoch`. Persisted to `partition.meta` - see
     /// `Partition::flush_meta`/`meta.rs`.
     leader_epoch: AtomicU32,
     /// The epoch every record was first written in (`epochs.rs`): a local
     /// append takes `leader_epoch`, a replicated one the epoch the leader
-    /// says the record was written in — never the term of a leader that
+    /// says the record was written in - never the term of a leader that
     /// merely accepted or re-fed it. Only the writer thread changes it, and
     /// always persisted first (see `epochs.rs` for the ordering).
     epochs: RwLock<EpochTable>,
@@ -370,7 +370,7 @@ struct PartitionState {
     /// installed and never opens) and closes them once when stopped
     /// (`Partition::close_leader_writes`, on the writer thread, so no write
     /// it admitted lands after the close returns). `append_batch_as_leader`
-    /// lands only while one is open — the epoch number alone cannot tell two
+    /// lands only while one is open - the epoch number alone cannot tell two
     /// leaders of one epoch apart. A count, not a flag: a promotion
     /// switch-over opens the new handle before it stops the old one, and
     /// that stop must not close the new handle's writes.
@@ -401,11 +401,11 @@ struct PartitionState {
     /// Set once by a group-commit fsync failure that straddled a segment
     /// roll (see `BusError::PartitionPoisoned`). Checked by every
     /// operation that reads or advances committed state, alongside
-    /// `poisoned` — kept as a separate flag because the cause (and the
+    /// `poisoned` - kept as a separate flag because the cause (and the
     /// caller-facing error) is different: the writer thread here is not
     /// panicking, it is refusing to risk reusing an offset.
     fsync_poisoned: AtomicBool,
-    /// Completed fsyncs of the active segment by the writer — per group
+    /// Completed fsyncs of the active segment by the writer - per group
     /// under the per-batch policies, per timer tick under `FsyncInterval`.
     /// Observability only (`Partition::fsync_count`).
     fsync_count: AtomicU64,
@@ -446,7 +446,7 @@ fn list_segment_base_offsets(dir: &Path) -> Result<Vec<u64>> {
 
 /// Rewrites the batch's `base_offset` header field (bytes 4..12) in place.
 /// Safe without touching the CRC, which only covers the body. Falls back to
-/// copying if this buffer is unexpectedly shared (refcount > 1) — the
+/// copying if this buffer is unexpectedly shared (refcount > 1) - the
 /// intended call site always hands over a batch nobody else has cloned yet.
 fn patch_base_offset(batch: Bytes, base_offset: u64) -> Bytes {
     let mut mutable = match batch.try_into_mut() {
@@ -463,7 +463,7 @@ struct WriterHandles {
     active_time_index: TimeIndex,
 }
 
-/// `Segment::create_new`'s `prealloc_bytes` argument for a given policy —
+/// `Segment::create_new`'s `prealloc_bytes` argument for a given policy -
 /// `0` (no preallocation) unless `RollPolicy::preallocate` opts back in,
 /// which `Segment::create_new` already treats as "skip preallocation
 /// entirely" (M1-R2 decision 5, `RollPolicy::preallocate`'s doc).
@@ -478,7 +478,7 @@ fn prealloc_bytes(roll_policy: &RollPolicy) -> u64 {
 /// `Partition::open`'s check of one sealed segment: it must begin where the
 /// previous segment ended (`expected_start`, when known), and its first
 /// batch must carry the offset the segment is named after. Either mismatch
-/// refuses the open — see `BusError::SegmentOffsetMismatch`.
+/// refuses the open - see `BusError::SegmentOffsetMismatch`.
 fn check_segment_start(
     seg: &Segment,
     dir: &Path,
@@ -507,13 +507,13 @@ fn check_segment_start(
     Ok(())
 }
 
-/// Seals the active segment and opens the next one at `next_base_offset` —
+/// Seals the active segment and opens the next one at `next_base_offset` -
 /// the offset of the batch about to be appended, i.e. the writer's group
 /// cursor. NOT `state.log_end_offset`: that is published only after the
 /// whole group lands (`process_group`), so a roll partway through a group
 /// read a stale value and named the new segment after an offset the
 /// previous segment still holds. A reader's floor lookup then picked the new
-/// segment for those offsets and returned a later batch — replication feeds
+/// segment for those offsets and returned a later batch - replication feeds
 /// failed their `OffsetInvariant` check on every reconnect (the pipelined
 /// P7 stall) and a consumer fetch at those offsets skipped records.
 fn roll(
@@ -524,7 +524,7 @@ fn roll(
     next_base_offset: u64,
 ) -> Result<()> {
     // Seal the outgoing segment durably regardless of the durability policy
-    // — a segment boundary is a natural, infrequent point to pay for fsync
+    // - a segment boundary is a natural, infrequent point to pay for fsync
     // even under `Durability::Os`. Also reclaims any unused preallocated
     // tail so a segment that rolled early does not permanently occupy
     // `max_bytes` on disk.
@@ -553,7 +553,7 @@ fn roll(
     // Best-effort (PLAN-M2 §1a: persisted "przy roll()"): a roll is
     // infrequent enough to afford this, and it keeps `partition.meta`
     // reasonably fresh without waiting for the writer's own 500 ms
-    // cadence. Never fails the roll itself — a stale-but-still-safe
+    // cadence. Never fails the roll itself - a stale-but-still-safe
     // previously-persisted `hw` (never higher than what was ever true) is
     // no worse than what every other restart-durability gap in this
     // module already tolerates (`Partition::open`'s doc).
@@ -571,7 +571,7 @@ fn roll(
 /// them to `partition.meta` (`meta.rs`). Called only from the writer
 /// thread (directly by `roll()` and the writer's own shutdown/periodic
 /// paths, or indirectly via `WriterCommand::PersistMeta`) so two writers
-/// can never race the same tmp path — see `meta.rs`'s doc.
+/// can never race the same tmp path - see `meta.rs`'s doc.
 fn persist_meta_now(dir: &Path, state: &PartitionState) -> Result<()> {
     let meta = crate::meta::PartitionMeta {
         high_watermark: state.high_watermark.load(Ordering::Acquire),
@@ -585,7 +585,7 @@ fn persist_meta_now(dir: &Path, state: &PartitionState) -> Result<()> {
 }
 
 /// Before an append acts: whatever an earlier failed write left only in
-/// memory — the epoch table, `partition.meta` — goes to disk first, or the
+/// memory - the epoch table, `partition.meta` - goes to disk first, or the
 /// append fails. An append must not build on state a restart would lose.
 fn persist_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
     rewrite_epochs_if_dirty(dir, state)?;
@@ -596,11 +596,11 @@ fn persist_if_dirty(dir: &Path, state: &PartitionState) -> Result<()> {
 }
 
 /// One job's outcome after its positional write and index updates, but
-/// before the group's fsync/publish step — everything needed to finish
+/// before the group's fsync/publish step - everything needed to finish
 /// publishing it once the group's durability barrier has been decided.
 struct Landed {
     desc: Arc<SegmentDescriptor>,
-    /// This job's active-segment length immediately before its append —
+    /// This job's active-segment length immediately before its append -
     /// the value `process_group` rolls the segment back to if the group's
     /// fsync subsequently fails.
     pos_before: u64,
@@ -610,19 +610,19 @@ struct Landed {
     /// `true` for `AppendKind::Replicated` (M2, PLAN-M2 §1a): a follower's
     /// own append landing is not evidence of quorum, so `process_group`'s
     /// publish step must never let this job advance `high_watermark`,
-    /// regardless of `HwTracking` mode — only an explicit
+    /// regardless of `HwTracking` mode - only an explicit
     /// `set_high_watermark` call (driven by the leader's own `hw`) may.
     skip_hw: bool,
 }
 
 /// Appends one batch: rolls the segment if needed, decodes+patches the
 /// header, writes it, and updates both sparse indexes. Does *not* fsync or
-/// publish anything visible to readers — that is the group's job, done once
+/// publish anything visible to readers - that is the group's job, done once
 /// for every job landed in this call (see `process_group`).
 ///
 /// `base_offset` is passed in rather than read from
 /// `state.log_end_offset` because group commit defers publishing that
-/// atomic until *after* the whole group has been appended and fsynced —
+/// atomic until *after* the whole group has been appended and fsynced -
 /// if every job in a group re-read the same not-yet-advanced shared
 /// counter, every job after the first would be
 /// assigned the same offset as the first, silently colliding. The caller
@@ -634,7 +634,7 @@ struct Landed {
 /// the batch is written exactly as received (`patch_base_offset` is never
 /// called), after independently verifying its own header's `base_offset`
 /// against `base_offset` (`OffsetMismatch`) and its `leader_epoch` against
-/// this partition's own (`LeaderEpochStale`) — the authoritative check for
+/// this partition's own (`LeaderEpochStale`) - the authoritative check for
 /// a replicated append; `Partition::append_replicated`'s pre-check against
 /// `log_end_offset` before ever submitting to this thread is a fast-fail
 /// convenience only, not a substitute for this one, which runs against
@@ -718,7 +718,7 @@ fn append_one(
                 });
             }
             // Zero-copy: `batch` is written verbatim, no
-            // `patch_base_offset` call — its header already carries the
+            // `patch_base_offset` call - its header already carries the
             // exact `base_offset` the leader assigned, just verified above.
             (header, batch, true, Some(record_epoch))
         }
@@ -741,7 +741,7 @@ fn append_one(
     let pos_before = handles.active_segment.len();
     let file_pos = handles.active_segment.append(&patched)?;
 
-    // `base_offset` must never be behind the active segment's own base —
+    // `base_offset` must never be behind the active segment's own base -
     // that would mean the whole partition's offset bookkeeping is already
     // corrupt. Turned into a hard error instead of a panicking or
     // silently-wrapping subtraction.
@@ -763,7 +763,7 @@ fn append_one(
 
     // If either index write fails (e.g. ENOSPC) after the segment append
     // already landed on disk, roll the segment's logical length back to
-    // where it was before this job — `log_end_offset` was never advanced
+    // where it was before this job - `log_end_offset` was never advanced
     // for this job, so a retry with the same batch lands at the same file
     // position and physically overwrites the orphaned bytes instead of
     // leaving a gap the offset index does not know about.
@@ -812,7 +812,7 @@ fn append_one(
 /// (the lowest `pos_before` among jobs on the active segment, since that
 /// segment's durability genuinely depends on the fsync that just failed),
 /// and whether any job landed on a segment already rolled away earlier in
-/// this same group — that segment's bytes are independently durable
+/// this same group - that segment's bytes are independently durable
 /// (`roll()` fsyncs the outgoing segment before this ever runs), but this
 /// group cannot safely publish that job's offset either way, so the caller
 /// must poison the partition instead of risking that offset getting reused.
@@ -917,7 +917,7 @@ fn settle_interval_fsync(
 /// job's visible state (segment length, then high watermark, in exactly
 /// that order) and acks every job.
 ///
-/// Returns `true` if this group's fsync failure straddled a segment roll —
+/// Returns `true` if this group's fsync failure straddled a segment roll -
 /// i.e. the group appended to a segment, rolled it, and then failed to
 /// fsync the new active segment while jobs from the rolled-away segment
 /// were also part of this group. The caller must stop this writer thread
@@ -938,13 +938,13 @@ fn process_group(
     for job in jobs {
         // Metrics (PLAN §8.4): wall duration of one append attempt,
         // success or failure, feeding the `tentaflow_bus_append_p99_us`
-        // reservoir. Only runs here — once per job actually drained off
-        // the writer channel — so an idle writer records nothing.
+        // reservoir. Only runs here - once per job actually drained off
+        // the writer channel - so an idle writer records nothing.
         let append_start = Instant::now();
         let outcome = append_one(dir, roll_policy, state, handles, job.kind, cursor);
         crate::metrics::record_append_us(append_start.elapsed().as_micros() as u64);
         if let Ok(l) = &outcome {
-            // Only a successful append consumes an offset — a job that
+            // Only a successful append consumes an offset - a job that
             // failed (e.g. a malformed header) leaves `cursor` where it
             // was so the *next* job in this group (or the next group) is
             // assigned the offset the failed job never got to keep.
@@ -955,9 +955,9 @@ fn process_group(
 
     let any_ok = landed.iter().any(|(_, r)| r.is_ok());
     // Metrics (PLAN §8.4): each branch below records `fsync_us` only when
-    // it actually calls `fsync`/`fsync_full` — `Durability::Os` never
+    // it actually calls `fsync`/`fsync_full` - `Durability::Os` never
     // fsyncs, and `FsyncInterval` fsyncs from `writer_loop`'s timer, not
-    // here — so the `tentaflow_bus_fsync_p99_us` reservoir stays empty on a
+    // here - so the `tentaflow_bus_fsync_p99_us` reservoir stays empty on a
     // durability policy that never runs an fsync.
     let fsync_err: Option<String> = if any_ok {
         match durability {
@@ -986,7 +986,7 @@ fn process_group(
 
         // Every job in this group that landed on the segment which is
         // *currently* active is about to be reported to its producer as
-        // failed below — roll the segment's logical length back to the
+        // failed below - roll the segment's logical length back to the
         // earliest of those jobs' `pos_before` (same discipline as
         // `append_one`'s index-error branches) so those bytes are not
         // recoverable as valid log content after a restart: without this,
@@ -1005,7 +1005,7 @@ fn process_group(
         // jobs still `Ok` once this whole `if` finishes, and every `Ok`
         // entry here is about to become `Err`). Left as-is, the *next*
         // append would read the stale `log_end_offset` and reuse that
-        // job's offset for different bytes on a different segment —
+        // job's offset for different bytes on a different segment -
         // exactly the same-`base_offset`-twice corruption `Landed`'s doc
         // above the caller warns about. There is no safe way to finish
         // publishing only part of this group after the fact from here, so
@@ -1045,7 +1045,7 @@ fn process_group(
 
     // Before any caller hears back: an entry for a new epoch whose record
     // never landed (a failed job, a rolled-back group) must be gone by then.
-    // A claim the log already carried stays when nothing landed over it — a
+    // A claim the log already carried stays when nothing landed over it - a
     // refused job must not take back what this replica told its leader.
     let log_end = landed
         .iter()
@@ -1060,7 +1060,7 @@ fn process_group(
         let result = outcome.map(|l| {
             // Segment length is published *before* the high watermark: a
             // reader gates on `high_watermark()` first, then reads up to
-            // `desc.len` — publishing in the other order would let a reader
+            // `desc.len` - publishing in the other order would let a reader
             // observe `high_watermark() > from_offset` for an instant
             // before the corresponding bytes were visible, which
             // `fetch_from_offset`'s "always returns at least one batch"
@@ -1069,9 +1069,9 @@ fn process_group(
             state.log_end_offset.store(l.next_offset, Ordering::Release);
             // M2 (PLAN-M2 §1a): `high_watermark` only auto-tracks
             // `log_end_offset` (`fetch_max`, never decreases) while this
-            // partition is in `HwTracking::FollowLeo` (the default — a
+            // partition is in `HwTracking::FollowLeo` (the default - a
             // partition with no active `ReplicationCoordinator`, RF=1,
-            // stays exactly `hw == leo`, M1 behavior unchanged) — and
+            // stays exactly `hw == leo`, M1 behavior unchanged) - and
             // never for a replicated job regardless of tracking mode
             // (`skip_hw`, see `Landed`'s doc: a follower's own append
             // landing is not evidence of quorum). Once a
@@ -1089,7 +1089,7 @@ fn process_group(
                     .fetch_max(l.next_offset, Ordering::AcqRel);
             }
             // Published regardless of `HwTracking`/`skip_hw`: `subscribe_leo`
-            // tracks `log_end_offset`, not `high_watermark` — see its own
+            // tracks `log_end_offset`, not `high_watermark` - see its own
             // doc. This send happens strictly after the `log_end_offset`
             // store above and strictly after this group's durability
             // decision, so a receiver that observes this change is
@@ -1106,9 +1106,9 @@ fn process_group(
     straddled_poison
 }
 
-/// Drops epoch entries at or past `log_end` — left by a failed or
+/// Drops epoch entries at or past `log_end` - left by a failed or
 /// rolled-back append (`append_one` writes a new epoch's entry before its
-/// record) or by a cut that ended below its target — then puts back `claim`,
+/// record) or by a cut that ended below its target - then puts back `claim`,
 /// the claim at `log_end` the log carried before a group that landed
 /// nothing. On disk too when possible; `Partition::open` trims whatever a
 /// failed write leaves.
@@ -1164,7 +1164,7 @@ fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Resu
             // the caller looked means the log no longer ends where the leader
             // said its term begins, and a newer Hello or leadership stamped
             // since means what was fed up to `at` may be another leader's
-            // chain — only the term the partition recognizes right now may
+            // chain - only the term the partition recognizes right now may
             // name it.
             if state.log_end_offset.load(Ordering::Acquire) != at
                 || epoch != state.leader_epoch.load(Ordering::Acquire)
@@ -1192,7 +1192,7 @@ fn handle_fence_command(dir: &Path, state: &PartitionState, op: FenceOp) -> Resu
 /// truncate_to_file_pos`. `boundary` always came from a real segment
 /// (bounded by `RollPolicy::max_bytes`, itself validated `<= u32::MAX` by
 /// `Partition::open`), so this only fails if that invariant is somehow
-/// violated — turned into a hard error rather than a silent truncating
+/// violated - turned into a hard error rather than a silent truncating
 /// cast, the same discipline `append_one` uses for `file_pos`/
 /// `offset_delta`.
 fn truncate_boundary_len_u32(boundary: &segment::TruncateBoundary) -> Result<u32> {
@@ -1226,12 +1226,12 @@ fn truncate_boundary_delta_u32(
 }
 
 /// Executes `WriterCommand::Truncate` (M2, PLAN-M2 §1a) on the writer
-/// thread — serialized against every append by construction (M2-R3), since
+/// thread - serialized against every append by construction (M2-R3), since
 /// both travel the same channel. Refuses to discard anything at or below
 /// `high_watermark` (`TruncateBelowHighWatermark`: those records may
 /// already be visible to a consumer). Otherwise finds the batch boundary
 /// at or before `to_offset` (which may land inside the still-open active
-/// segment, or inside an already-sealed one — `segment::
+/// segment, or inside an already-sealed one - `segment::
 /// scan_truncate_boundary`'s doc on why a straddling batch is dropped
 /// whole), deletes every segment entirely past that boundary, and
 /// truncates the boundary segment itself, promoting it to the new active
@@ -1262,11 +1262,11 @@ fn truncate(
     }
     let leo = state.log_end_offset.load(Ordering::Acquire);
     if to_offset >= leo {
-        // Nothing to discard — the request is already satisfied.
+        // Nothing to discard - the request is already satisfied.
         return Ok(leo);
     }
     // The epoch table first (`epochs.rs`): a crash after this but before the
-    // cut leaves it describing fewer records than the log — an older last
+    // cut leaves it describing fewer records than the log - an older last
     // epoch, never one whose records are gone. A failed write refuses the
     // truncate instead of cutting under a table that would overstate.
     let trimmed = state.epochs.read().truncated_to(to_offset);
@@ -1282,8 +1282,8 @@ fn truncate(
     let target_base = segments[target_idx].base_offset;
     let target_was_active = target_idx == segments.len() - 1;
 
-    // Delete every segment strictly after the target one — file, both
-    // index siblings, and the live descriptor — highest `base_offset`
+    // Delete every segment strictly after the target one - file, both
+    // index siblings, and the live descriptor - highest `base_offset`
     // first, so a crash mid-loop never leaves a higher-numbered segment
     // on disk whose predecessor is already gone. This always includes the
     // *previous* active segment whenever `target_idx` lands on an
@@ -1326,7 +1326,7 @@ fn truncate(
         boundary.new_next_offset
     } else {
         // `target_idx` was a sealed (read-only) segment until now; every
-        // segment after it — including the old active one — was just
+        // segment after it - including the old active one - was just
         // deleted above. Reopen it for writing and rebuild fresh index
         // handles to promote it to the new active segment.
         let mut reopened = Segment::reopen_for_write(dir, target_base)?;
@@ -1385,7 +1385,7 @@ fn truncate(
     trim_epochs_to(dir, state, new_leo, None);
 
     // Rare and critical, like a leader-epoch change (PLAN-M2 §1a: "fix leo
-    // + index + watch, persist meta") — persisted synchronously rather
+    // + index + watch, persist meta") - persisted synchronously rather
     // than waiting for the writer's periodic cadence so a crash right
     // after a truncate cannot resurrect the discarded tail on reopen.
     if let Err(e) = persist_meta_now(dir, state) {
@@ -1447,7 +1447,7 @@ fn run_append_group(
         // directory is reopened. Every already-checked-in producer in this
         // last group has already been acked with the result
         // `process_group` decided (success, `FsyncFailed`, or the
-        // survivors of the rollback) — new callers get `PartitionPoisoned`
+        // survivors of the rollback) - new callers get `PartitionPoisoned`
         // from `append_batch`/`append_batch_async` before ever reaching
         // this channel.
         Ok(true) => LoopControl::Stop,
@@ -1457,7 +1457,7 @@ fn run_append_group(
 
 /// Drains up to the group-commit budget from `rx` into `jobs`, but only
 /// while the next queued command is itself an append (`Append` or
-/// `AppendReplicated` — both group-commit together below). A `Truncate`/
+/// `AppendReplicated` - both group-commit together below). A `Truncate`/
 /// `PersistMeta` command pulled off the channel by `try_recv` while
 /// looking for more appends is handed back via the returned `Option`
 /// instead of being silently dropped or reordered behind appends that
@@ -1530,7 +1530,7 @@ fn handle_truncate_command(
 }
 
 /// Persists `partition.meta` and, on success, refreshes the writer's own
-/// `last_meta_flush`/`last_persisted_hw` bookkeeping — shared between the
+/// `last_meta_flush`/`last_persisted_hw` bookkeeping - shared between the
 /// explicit `WriterCommand::PersistMeta` handler and the periodic
 /// piggyback at the bottom of `writer_loop`'s main loop.
 fn persist_meta_and_track(
@@ -1550,7 +1550,7 @@ fn persist_meta_and_track(
 
 /// Drives the partition's single writer thread. Every `WriterCommand`
 /// (`Append`/`AppendReplicated`/`Truncate`/`PersistMeta`) passes through
-/// this one channel and is handled here — the single point that serializes
+/// this one channel and is handled here - the single point that serializes
 /// `truncate_to_offset` against group commit (PLAN-M2 §4.2 M2-R3) and every
 /// `partition.meta` write against every other one (`meta.rs`'s doc).
 ///
@@ -1560,7 +1560,7 @@ fn persist_meta_and_track(
 /// `next_writer_command` below) has no in-flight `high_watermark` change to
 /// miss, because every way `high_watermark` can change in this build
 /// (`AppendReplicated`/`Truncate` applying a leader's frames, or a direct
-/// `flush_meta`/`PersistMeta` call) itself keeps this thread busy — there
+/// `flush_meta`/`PersistMeta` call) itself keeps this thread busy - there
 /// is no code path that advances `high_watermark` without also sending
 /// this thread a command.
 ///
@@ -1665,7 +1665,7 @@ fn writer_loop(
 
         // A non-append command `drain_append_group` pulled off the channel
         // while looking for more appends must still be handled this same
-        // iteration — it was already removed from the channel and cannot
+        // iteration - it was already removed from the channel and cannot
         // be put back.
         if let Some(cmd) = pending_control {
             let control = match cmd {
@@ -1712,7 +1712,7 @@ fn writer_loop(
     }
 
     // Best-effort: persist whatever `high_watermark`/`leader_epoch` this
-    // partition last knew (PLAN-M2 §1a: persisted "przy ... Drop" — every
+    // partition last knew (PLAN-M2 §1a: persisted "przy ... Drop" - every
     // shutdown path, including the panicked and fsync-poisoned ones,
     // `break`s down to here), then fsync so a clean shutdown leaves data
     // durable even under `Durability::Os`.
@@ -1735,7 +1735,7 @@ fn writer_loop(
 
 /// Next command for the writer, or `None` once the channel is closed or an
 /// interval fsync failed. Waits no longer than the `FsyncInterval` deadline
-/// of the oldest unsynced write and runs that fsync when it comes due —
+/// of the oldest unsynced write and runs that fsync when it comes due -
 /// checked BEFORE receiving, so a writer kept busy by back-to-back commands
 /// still fsyncs on time (a zero-timeout receive would hand it the next
 /// command instead).
@@ -1813,8 +1813,8 @@ impl Drop for PartitionInner {
             // (not this one) blocks on it and reports back over a
             // `recv_timeout`-bounded channel. If the writer thread is
             // genuinely wedged, both it and this watcher leak rather than
-            // making `Drop` — and therefore every caller dropping their
-            // last handle — hang indefinitely. `_lock` (below, dropped
+            // making `Drop` - and therefore every caller dropping their
+            // last handle - hang indefinitely. `_lock` (below, dropped
             // right after this method returns) is released either way, so
             // a fresh `Partition::open` on the same directory can proceed
             // even while a wedged writer thread is still leaked in the
@@ -1856,19 +1856,19 @@ fn send_writer_command_blocking(
 
 /// Runs `wait` (send `cmd` to the writer thread, then block on `resp_rx`
 /// for its reply) either directly or wrapped in `tokio::task::
-/// block_in_place`, depending on what — if anything — is currently driving
+/// block_in_place`, depending on what - if anything - is currently driving
 /// this thread.
 ///
 /// This is the fix for a real bug (not a hypothetical one):
 /// `Partition::truncate_to_offset`/`flush_meta`/`set_leader_epoch` are sync
 /// fns with no async twin in the frozen contract (PLAN-M2 §1a), so a
-/// caller already running on a Tokio task — `bus::replication::follower`'s
-/// `Truncate`/`Hello` handling, in particular — has no way to avoid
+/// caller already running on a Tokio task - `bus::replication::follower`'s
+/// `Truncate`/`Hello` handling, in particular - has no way to avoid
 /// calling them directly from async code. The previous implementation
 /// waited via tokio's own `oneshot::Receiver::blocking_recv()`
 /// (and `Sender::blocking_send()` for the send half), both of which panic
 /// with "Cannot block the current thread from within a runtime" the moment
-/// they detect *any* current Tokio runtime — current-thread flavor
+/// they detect *any* current Tokio runtime - current-thread flavor
 /// included, not just multi-thread. The reply channel here is a plain
 /// `std::sync::mpsc::SyncSender`/`Receiver` instead: neither has any
 /// awareness of Tokio at all, so blocking on `Receiver::recv()` never
@@ -1878,23 +1878,23 @@ fn send_writer_command_blocking(
 /// - No current Tokio runtime (a plain thread, e.g. most producers): block
 ///   directly. Nothing to be considerate of.
 /// - A `current_thread` runtime (`#[tokio::test]`'s default flavor):
-///   `block_in_place` is unavailable here — tokio documents it as a hard
+///   `block_in_place` is unavailable here - tokio documents it as a hard
 ///   panic on this flavor, since a `current_thread` runtime has exactly one
 ///   worker thread and nowhere to move other queued tasks to. Block
 ///   directly; the wait is bounded by the writer thread's own
 ///   responsiveness (an independent OS thread making progress the whole
 ///   time), so this stalls that runtime's other tasks for a short, bounded
-///   window rather than risking a panic or a deadlock — an accepted
+///   window rather than risking a panic or a deadlock - an accepted
 ///   tradeoff for a rare, control-path-only API with no async twin.
 /// - A `multi_thread` runtime: wrap the wait in `block_in_place`, so Tokio
 ///   moves this worker's other queued tasks to a different worker instead
-///   of stalling them for the wait's duration — multi-thread runtimes have
+///   of stalling them for the wait's duration - multi-thread runtimes have
 ///   somewhere else to put that work, so there is no reason not to ask for
 ///   it.
 ///
 /// Never uses `Handle::block_on` (which panics identically to
 /// `blocking_recv` when called from within a runtime, and for the same
-/// reason) — only `block_in_place`, which is the API tokio provides
+/// reason) - only `block_in_place`, which is the API tokio provides
 /// specifically to permit this pattern.
 fn send_and_wait_via_writer_thread<T>(wait: impl FnOnce() -> Result<T>) -> Result<T> {
     match tokio::runtime::Handle::try_current() {
@@ -2026,7 +2026,7 @@ impl Partition {
                 // Safe by construction: `Segment::open_active_with_recovery`
                 // only accepts batches whose `base_offset` continues the
                 // chain starting at `last_base`, so this subtraction cannot
-                // underflow — `checked_sub` here turns a violated invariant
+                // underflow - `checked_sub` here turns a violated invariant
                 // into a clean error instead of a panic or a wrapped `as u32`.
                 let offset_delta_u64 = rb.header.base_offset.checked_sub(last_base).ok_or(
                     BusError::OffsetChainCorrupt {
@@ -2063,12 +2063,12 @@ impl Partition {
             }));
 
             // If the active segment's tail scan recovered nothing (it was
-            // rolled just before a crash and never received a batch — the
+            // rolled just before a crash and never received a batch - the
             // segment file exists, empty, its own base_offset *is* its
             // filename), the only trustworthy source for the resulting
             // `log_end_offset` is that filename itself. The previous
             // fallback here read the *previous* sealed segment's `.oidx`
-            // tail — but `.oidx` is never fsynced (`index.rs` writes go
+            // tail - but `.oidx` is never fsynced (`index.rs` writes go
             // through plain `write_all`), so its last entry can be stale
             // after a crash and could report an offset *behind*
             // `last_base`, underflowing every subsequent offset-delta
@@ -2086,19 +2086,19 @@ impl Partition {
             active_time_index = tidx;
         }
 
-        // `partition.meta` (M2, PLAN-M2 §1a / `meta.rs`): a missing file —
+        // `partition.meta` (M2, PLAN-M2 §1a / `meta.rs`): a missing file -
         // every partition written by M1, and a brand-new one before its
-        // first roll/leader-epoch-change/persist — opens with `hw = leo`,
+        // first roll/leader-epoch-change/persist - opens with `hw = leo`,
         // both the correct M1-compatibility fallback ("brak pliku → hw =
         // leo") and the correct steady state for a partition nobody ever
         // calls `set_high_watermark` on. A *present* file's `high_watermark`
         // is clamped to the freshly-recovered `log_end_offset` (never the
         // other way around): `log_end_offset` just came from this scan, the
         // only source of truth for it, so a persisted `hw` that somehow
-        // exceeds it (should not happen — `set_high_watermark` itself
+        // exceeds it (should not happen - `set_high_watermark` itself
         // clamps to `leo` before every persist) still cannot make
         // `high_watermark` exceed `log_end_offset` on open. `leo_hint` is
-        // never read into `log_end_offset` at all — see `meta.rs`'s doc.
+        // never read into `log_end_offset` at all - see `meta.rs`'s doc.
         let persisted_meta = crate::meta::read_meta(&dir);
         let initial_hw = match persisted_meta {
             Some(m) => m.high_watermark.min(log_end_offset),
@@ -2106,7 +2106,7 @@ impl Partition {
         };
         let initial_leader_epoch = persisted_meta.map(|m| m.leader_epoch).unwrap_or(0);
         // A file (or none) from before the committed offset existed says
-        // nothing about what a majority holds — `hw` does not, under
+        // nothing about what a majority holds - `hw` does not, under
         // `acks=leader` it is the leader's own log end. Zero only makes the
         // next leader re-feed more; anything higher could refuse a legitimate
         // reconciliation for good.
@@ -2231,9 +2231,9 @@ impl Partition {
     }
 
     /// Submits one already-built batch to the single writer. Blocks the
-    /// calling *thread* (not just the async task — see `append_batch_async`
+    /// calling *thread* (not just the async task - see `append_batch_async`
     /// for a Tokio-friendly version) until the writer durably (per the
-    /// configured `Durability`) appends it and reports back — never blocks
+    /// configured `Durability`) appends it and reports back - never blocks
     /// on a full channel, returning `Throttled` instead (PLAN §5.3.7). The
     /// returned `Throttled` carries the batch back so a retrying caller
     /// does not have to keep its own clone.
@@ -2244,7 +2244,7 @@ impl Partition {
     /// fsyncs the outgoing segment), but nothing safe can publish their
     /// offset after the fact, and leaving the partition open would let the
     /// *next* append reuse that unpublished offset for different bytes.
-    /// Every append fails this way until the directory is reopened —
+    /// Every append fails this way until the directory is reopened -
     /// `Partition::open`'s crash recovery only re-validates the tail of the
     /// last segment, so it naturally forgets the unpublished batch and
     /// resumes cleanly from the last group that was fully published.
@@ -2257,7 +2257,7 @@ impl Partition {
     /// recognizes that term, and its records are recorded as written in it.
     /// A newer leader's `Hello` or a step-down that raised the partition's
     /// epoch between the admission and this append refuses it with
-    /// `BusError::LeaderEpochStale` — otherwise it would sit in a log that
+    /// `BusError::LeaderEpochStale` - otherwise it would sit in a log that
     /// now belongs to another term, stamped as if it did.
     pub fn append_batch_as_leader(&self, batch: Bytes, epoch: u32) -> Result<AppendResult> {
         self.append_blocking(batch, Some(epoch))
@@ -2302,7 +2302,7 @@ impl Partition {
     /// still non-blocking and throttles exactly like the
     /// sync path, but waiting for the writer's ack goes through the
     /// `oneshot::Receiver` future instead of `blocking_recv()`, so this is
-    /// safe to call from a Tokio task without `spawn_blocking` — unlike
+    /// safe to call from a Tokio task without `spawn_blocking` - unlike
     /// `append_batch`, whose `blocking_recv()` panics if driven directly on
     /// a runtime worker thread.
     pub async fn append_batch_async(&self, batch: Bytes) -> Result<AppendResult> {
@@ -2342,7 +2342,7 @@ impl Partition {
         self.inner.state.log_end_offset.load(Ordering::Acquire)
     }
 
-    /// How many fsyncs of the active segment the writer has completed —
+    /// How many fsyncs of the active segment the writer has completed -
     /// one per group under the per-batch policies, one per timer tick under
     /// `Durability::FsyncInterval`. An fsync counted after an append was
     /// acknowledged covers that append.
@@ -2360,7 +2360,7 @@ impl Partition {
 
     /// The offset up to which records are visible to consumers (PLAN-M2
     /// §1a). Backed by its own atomic rather than aliasing
-    /// `log_end_offset` — see `PartitionState::high_watermark`'s doc for
+    /// `log_end_offset` - see `PartitionState::high_watermark`'s doc for
     /// how it stays equal to `log_end_offset` when no
     /// `ReplicationCoordinator` is active (RF=1, M1 behavior unchanged).
     pub fn high_watermark(&self) -> u64 {
@@ -2372,7 +2372,7 @@ impl Partition {
     /// regresses). Returns the value actually in effect after the call
     /// (which may be lower than `hw` if it was clamped, or unchanged if
     /// `hw` was already at or ahead of it). Works under either
-    /// `HwTracking` mode — this call itself is always the caller's
+    /// `HwTracking` mode - this call itself is always the caller's
     /// explicit request, distinct from the writer thread's own
     /// `FollowLeo` auto-advance (`process_group`).
     pub fn set_high_watermark(&self, hw: u64) -> u64 {
@@ -2384,7 +2384,7 @@ impl Partition {
             .fetch_max(clamped, Ordering::AcqRel);
         // Postcondition, hard: `hw <= log_end_offset` on return. A no-op in
         // steady state, and it closes the one interleaving
-        // `truncate_to_offset_for_leader_authority` opens — a still-live
+        // `truncate_to_offset_for_leader_authority` opens - a still-live
         // stream from the superseded leader that read `leo` BEFORE the
         // truncate and lands its `fetch_max` AFTER it would otherwise put the
         // phantom watermark straight back.
@@ -2395,7 +2395,7 @@ impl Partition {
         self.inner.state.high_watermark.load(Ordering::Acquire)
     }
 
-    /// Switches how `high_watermark` is advanced (M2, PLAN-M2 §1a — see
+    /// Switches how `high_watermark` is advanced (M2, PLAN-M2 §1a - see
     /// `HwTracking`'s doc). A `ReplicationCoordinator` calls this with
     /// `Manual` once this partition has a real leader/follower role, and
     /// never switches back to `FollowLeo` for the lifetime of that role.
@@ -2406,7 +2406,7 @@ impl Partition {
             .store(mode == HwTracking::Manual, Ordering::Release);
     }
 
-    /// The current `HwTracking` mode — `FollowLeo` until a
+    /// The current `HwTracking` mode - `FollowLeo` until a
     /// `ReplicationCoordinator` calls `set_hw_tracking(Manual)`.
     pub fn hw_tracking(&self) -> HwTracking {
         if self.inner.state.hw_manual.load(Ordering::Acquire) {
@@ -2423,13 +2423,13 @@ impl Partition {
     }
 
     /// The epoch this log's last record was written in, or of the claim it
-    /// ends in (`epochs.rs`) — what elections rank logs by; `0` for a log
+    /// ends in (`epochs.rs`) - what elections rank logs by; `0` for a log
     /// with no recorded epoch.
     pub fn log_epoch(&self) -> u32 {
         self.inner.state.epochs.read().last_epoch()
     }
 
-    /// The epoch of this log's last record — `log_epoch` without a claim
+    /// The epoch of this log's last record - `log_epoch` without a claim
     /// (`epochs.rs`); `0` for an empty log. Two logs whose last records
     /// share an epoch agree up to the shorter one's end, which is what a
     /// leader reconciling a follower's log compares.
@@ -2473,7 +2473,7 @@ impl Partition {
     }
 
     /// The offset below which every record is on a majority of the replica
-    /// set — see `PartitionState::committed_offset`.
+    /// set - see `PartitionState::committed_offset`.
     pub fn committed_offset(&self) -> u64 {
         self.inner.state.committed_offset.load(Ordering::Acquire)
     }
@@ -2499,7 +2499,7 @@ impl Partition {
     /// EL) learns immediately that it lost a race rather than believing its
     /// stale epoch was accepted. Epoch changes are rare (one per failover),
     /// so this persists meta immediately rather than waiting for the next
-    /// periodic flush — `flush_meta`'s doc explains what "persist" means in
+    /// periodic flush - `flush_meta`'s doc explains what "persist" means in
     /// this build.
     ///
     /// Compared and raised on the writer thread, like the raise a leader
@@ -2511,8 +2511,8 @@ impl Partition {
     }
 
     /// A leader handle of this partition is live: leader writes are open
-    /// until every handle that opened them has closed them. Until then — and
-    /// after — `append_batch_as_leader` refuses with
+    /// until every handle that opened them has closed them. Until then - and
+    /// after - `append_batch_as_leader` refuses with
     /// `BusError::LeaderWritesClosed`.
     pub fn open_leader_writes(&self) {
         self.inner
@@ -2523,7 +2523,7 @@ impl Partition {
 
     /// A leader handle stopped; call exactly once per `open_leader_writes`.
     /// When it was the last one, no write admitted as leader lands once this
-    /// returns, whatever its epoch — a leader fenced by an equal-epoch claim
+    /// returns, whatever its epoch - a leader fenced by an equal-epoch claim
     /// keeps its epoch number, so that alone cannot stop it.
     pub fn close_leader_writes(&self) -> Result<()> {
         self.fence(FenceOp::CloseLeaderWrites)
@@ -2553,7 +2553,7 @@ impl Partition {
     /// `expected_base_offset` and the batch's own header carries that same
     /// offset, so unlike `append_batch` this call must not silently land at
     /// a different position, and unlike `append_batch` it never
-    /// re-serializes the batch — no `patch_base_offset` call, `batch` is
+    /// re-serializes the batch - no `patch_base_offset` call, `batch` is
     /// written to disk exactly as received.
     ///
     /// `check_replicated_preconditions` is a fast-fail check against this
@@ -2562,7 +2562,7 @@ impl Partition {
     /// (against the batch's own `header.base_offset` and the writer's
     /// actual cursor at the moment this command is processed) runs inside
     /// `append_one` on the writer thread itself, which is what actually
-    /// decides `OffsetMismatch`/`LeaderEpochStale` under concurrency — see
+    /// decides `OffsetMismatch`/`LeaderEpochStale` under concurrency - see
     /// its doc. `high_watermark` is left untouched either way (`Landed::
     /// skip_hw`): a follower's own append landing is not evidence of
     /// quorum.
@@ -2600,7 +2600,7 @@ impl Partition {
             .map_err(|_| BusError::WriterClosed)?
     }
 
-    /// Async twin of `append_replicated` — see `append_batch_async` for why
+    /// Async twin of `append_replicated` - see `append_batch_async` for why
     /// the sync/async split exists.
     pub async fn append_replicated_async(
         &self,
@@ -2637,7 +2637,7 @@ impl Partition {
     /// Shared precondition check for both `append_replicated` variants:
     /// the offset the leader assigned must be exactly this partition's
     /// current `log_end_offset` (a gap or overlap means a frame was lost
-    /// or reordered — `OffsetMismatch`), and the leader's epoch must not be
+    /// or reordered - `OffsetMismatch`), and the leader's epoch must not be
     /// older than the one this partition already recognizes
     /// (`LeaderEpochStale`). Also checks `poisoned`/`fsync_poisoned` up
     /// front, matching `append_batch`'s guards, since both `append_replicated`
@@ -2678,12 +2678,12 @@ impl Partition {
     /// promoted past a former leader's un-replicated tail, or an old
     /// leader rejoining after a failover, discards offsets beyond the new
     /// leader's chain. Always refuses to truncate below `high_watermark`
-    /// (`TruncateBelowHighWatermark`) — those records may already be
+    /// (`TruncateBelowHighWatermark`) - those records may already be
     /// visible to a consumer. Returns the resulting `log_end_offset`
     /// (unchanged if `to_offset` was already `>= log_end_offset`).
     ///
-    /// Executed as `WriterCommand::Truncate` on the writer thread — see
-    /// `truncate`'s doc — so it can never race a concurrent group commit
+    /// Executed as `WriterCommand::Truncate` on the writer thread - see
+    /// `truncate`'s doc - so it can never race a concurrent group commit
     /// (PLAN-M2 §4.2 M2-R3). The check here against the currently-visible
     /// `high_watermark` is a fast-fail convenience only: `hw` never
     /// decreases (K-M2-1), so the writer's own re-check can only ever be
@@ -2691,7 +2691,7 @@ impl Partition {
     ///
     /// Synchronous with no async twin (frozen contract): callers already
     /// on a Tokio task (`bus::replication::follower`) call this directly,
-    /// so the wait for the writer's reply is runtime-aware — see
+    /// so the wait for the writer's reply is runtime-aware - see
     /// `send_and_wait_via_writer_thread`'s doc for exactly what that means
     /// and why it never panics.
     pub fn truncate_to_offset(&self, to_offset: u64) -> Result<u64> {
@@ -2739,8 +2739,8 @@ impl Partition {
     /// because this call is the moment the replica adopts a DIFFERENT lineage:
     ///
     /// (a) A follower's `high_watermark` is replication bookkeeping, not a
-    ///     read contract. Consumption is leader-only — `bus::check_leader_role`
-    ///     refuses `open_consumer`/`fetch`/`commit` on any non-Leader role —
+    ///     read contract. Consumption is leader-only - `bus::check_leader_role`
+    ///     refuses `open_consumer`/`fetch`/`commit` on any non-Leader role -
     ///     so no consumer's position is retracted. Read-only admin views
     ///     (`peek`, `peek_runs`, the DLQ list) do run on a follower, but they
     ///     stop at `min(high_watermark, committed_offset)`, which this call
@@ -2757,7 +2757,7 @@ impl Partition {
     ///     log_end_offset)`, so a crash between the segment work and the meta
     ///     flush still reopens at the lower watermark.
     ///
-    /// Leader-side callers must never use this — a leader lowering its own
+    /// Leader-side callers must never use this - a leader lowering its own
     /// `hw` really would un-commit acknowledged data.
     pub fn truncate_to_offset_for_leader_authority(&self, to_offset: u64) -> Result<u64> {
         if self.inner.state.detached.load(Ordering::Acquire) {
@@ -2785,12 +2785,12 @@ impl Partition {
         })
     }
 
-    /// Subscribes to `log_end_offset` changes without polling — the
+    /// Subscribes to `log_end_offset` changes without polling - the
     /// replication feeder (wave 1, agent RL) `select!`s on this instead of
     /// spinning on `log_end_offset()`. Published by the writer thread right
     /// after `log_end_offset` itself (see `process_group`), so a change
     /// observed here always has its bytes already durable (post-fsync) and
-    /// visible to readers — a leader driven by this watch can never ship
+    /// visible to readers - a leader driven by this watch can never ship
     /// bytes that could still be rolled back by a later fsync failure in
     /// the same group.
     pub fn subscribe_leo(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -2798,7 +2798,7 @@ impl Partition {
     }
 
     /// Persists `high_watermark`/`leader_epoch` to `partition.meta`
-    /// (`meta.rs`) immediately, via `WriterCommand::PersistMeta` — routed
+    /// (`meta.rs`) immediately, via `WriterCommand::PersistMeta` - routed
     /// through the writer thread (like every other `partition.meta` write:
     /// `roll()`, the writer's own shutdown/periodic paths) so concurrent
     /// callers can never race the same tmp path. A no-op for an already-
@@ -2806,7 +2806,7 @@ impl Partition {
     /// directory may be about to disappear).
     ///
     /// Synchronous with no async twin (`set_leader_epoch` calls this
-    /// directly for the same reason) — see `truncate_to_offset`'s doc and
+    /// directly for the same reason) - see `truncate_to_offset`'s doc and
     /// `send_and_wait_via_writer_thread`'s for why calling this from a
     /// Tokio task is safe.
     pub fn flush_meta(&self) -> Result<()> {
@@ -2843,7 +2843,7 @@ impl Partition {
             .unwrap_or(0)
     }
 
-    /// Every rolled (immutable) segment, oldest first — the active segment
+    /// Every rolled (immutable) segment, oldest first - the active segment
     /// (still receiving writes) is deliberately excluded. Retention (PLAN
     /// §2.5 "usuwanie CAŁYCH zamkniętych segmentów") only ever inspects and
     /// deletes from this list, so a delete can never race the writer's own
@@ -2862,13 +2862,13 @@ impl Partition {
     }
 
     /// The still-growing active segment's current on-disk (logical) length
-    /// in bytes — the byte-count counterpart to `sealed_segments()`, which
+    /// in bytes - the byte-count counterpart to `sealed_segments()`, which
     /// deliberately excludes it. A caller wanting this partition's total
     /// log size on disk needs `sealed_segments().iter().map(|s| s.len).sum::<u64>()
     /// + active_segment_len()`; `sealed_segments()` alone is only a lower
     /// bound (`SealedSegmentInfo`'s doc used to warn about exactly this: a
     /// partition below its first roll always reported `0` even with real
-    /// data on disk — M1-R2 review N-6). Reads the same live `AtomicU64`
+    /// data on disk - M1-R2 review N-6). Reads the same live `AtomicU64`
     /// the writer thread publishes after every append
     /// (`process_group`), so this is always up to date, never a stale
     /// snapshot from partition-open time. `0` for a not-yet-existent
@@ -2934,9 +2934,9 @@ impl Partition {
     /// topic or organization has been deleted, and the caller (`BusService`
     /// in tentaflow-core) is about to `remove_dir_all` the partition's
     /// directory out from under any handle that has not yet noticed. Clears
-    /// the segment list — which holds every descriptor, active segment
+    /// the segment list - which holds every descriptor, active segment
     /// included, so this also drops the last reference readers use to reach
-    /// the active segment's file — under the same write lock every other
+    /// the active segment's file - under the same write lock every other
     /// segment-list mutation uses, then sets `detached` so every later
     /// `fetch_from_offset`/`fetch_from_timestamp`/`append_batch`/
     /// `append_batch_async`/`delete_sealed_segment` call on this handle (and
@@ -2945,7 +2945,7 @@ impl Partition {
     /// instead of racing the deletion for a raw ENOENT. Idempotent: calling
     /// it again is a no-op (the list is already empty).
     ///
-    /// Does not stop the writer thread or release the directory lock — the
+    /// Does not stop the writer thread or release the directory lock - the
     /// caller is expected to drop every `Partition`/`PartitionReader` handle
     /// right after this call, which does both (see `Drop for
     /// PartitionInner`).
@@ -2955,7 +2955,7 @@ impl Partition {
     }
 
     /// A non-owning reference to this partition's shared writer/flock state
-    /// (`Arc::downgrade` under the hood) — does not keep the writer thread
+    /// (`Arc::downgrade` under the hood) - does not keep the writer thread
     /// or the directory lock alive by itself. Lets a registry track every
     /// `Partition` clone a long-lived caller (a `ConsumerHandle`) is
     /// holding WITHOUT that registry itself becoming a second owner: a
@@ -2980,7 +2980,7 @@ pub struct WeakPartition {
 
 impl WeakPartition {
     /// Recovers a strong `Partition` clone, or `None` if every strong owner
-    /// (every `Partition`/`ConsumerHandle` clone) has already dropped —
+    /// (every `Partition`/`ConsumerHandle` clone) has already dropped -
     /// meaning the writer thread has exited and the directory flock is
     /// already released, so there is nothing left to `detach()`.
     pub fn upgrade(&self) -> Option<Partition> {
@@ -3016,7 +3016,7 @@ impl ReadBuf {
     /// `pos + BATCH_HEADER_LEN <= seg_len`) with as few syscalls as the
     /// batch size allows: one `pread` of up to `READAHEAD_BYTES` covers
     /// header *and* body for any batch that fits in that window (the
-    /// common case — PLAN's default `batch_max_bytes` is 1 MiB); a batch
+    /// common case - PLAN's default `batch_max_bytes` is 1 MiB); a batch
     /// larger than the readahead window falls back to a second, exact-size
     /// `pread` for the remainder, still without ever re-reading the header
     /// bytes already in hand.
@@ -3051,7 +3051,7 @@ impl ReadBuf {
 }
 
 impl PartitionReader {
-    /// See `Partition::high_watermark` — `fetch_from_offset` bounds reads
+    /// See `Partition::high_watermark` - `fetch_from_offset` bounds reads
     /// on this, not on `log_end_offset`, so it now gates consumer
     /// visibility on the same atomic a `ReplicationCoordinator` (wave 1)
     /// drives via `Partition::set_high_watermark`.
@@ -3059,7 +3059,7 @@ impl PartitionReader {
         self.state.high_watermark.load(Ordering::Acquire)
     }
 
-    /// See `Partition::log_end_offset` — reachable from a standalone reader
+    /// See `Partition::log_end_offset` - reachable from a standalone reader
     /// handle like `high_watermark`/`earliest_offset` above. Only
     /// `fetch_raw_to_end_of_log` needs it: that read's bound is this value
     /// rather than the high watermark.
@@ -3069,7 +3069,7 @@ impl PartitionReader {
 
     /// `true` once `Partition::detach()` has run on this partition (the
     /// owning topic/org has been deleted/purged). `high_watermark`/
-    /// `earliest_offset` do NOT check this themselves — both are simple,
+    /// `earliest_offset` do NOT check this themselves - both are simple,
     /// infallible reads of `PartitionState` with no `Result` to return a
     /// "gone" signal through, and changing that is a breaking API change
     /// this crate is not making for M1. A caller that needs to distinguish
@@ -3080,7 +3080,7 @@ impl PartitionReader {
         self.state.detached.load(Ordering::Acquire)
     }
 
-    /// See `Partition::earliest_offset` — same value, reachable from a
+    /// See `Partition::earliest_offset` - same value, reachable from a
     /// standalone reader handle (e.g. a `ConsumerHandle`) that never kept
     /// the `Partition` itself around.
     pub fn earliest_offset(&self) -> u64 {
@@ -3099,7 +3099,7 @@ impl PartitionReader {
     ///
     /// Returns *whole* batches: the sparse `.oidx` only gives a floor
     /// position, so the first returned batch may start at an
-    /// offset before `from_offset` — the same semantics Kafka's fetch API
+    /// offset before `from_offset` - the same semantics Kafka's fetch API
     /// has. A caller that needs an exact starting record should iterate the
     /// first batch through `BatchView::records_from(from_offset)` rather
     /// than assuming every record in the result is `>= from_offset`.
@@ -3127,7 +3127,7 @@ impl PartitionReader {
         }
 
         // Snapshot the segment list (cheap: a `Vec` of `Arc` clones) and
-        // drop the lock immediately — holding `segments.read()` across the
+        // drop the lock immediately - holding `segments.read()` across the
         // I/O below would make `roll()`'s write-lock acquisition (and thus
         // every future append) wait on however long this fetch's disk I/O
         // takes. Re-taken (see the ENOENT retry below) if retention
@@ -3155,7 +3155,7 @@ impl PartitionReader {
         // sealed segments, so the current oldest surviving segment's
         // `base_offset` is the hard floor of what any reader can serve. A
         // request below that floor is a genuine gap for the caller, not
-        // something to paper over by starting later than asked — Kafka
+        // something to paper over by starting later than asked - Kafka
         // reports the same situation as `OffsetOutOfRangeException`.
         let earliest = segments.first().map(|s| s.base_offset).unwrap_or(0);
         if from_offset < earliest {
@@ -3180,8 +3180,8 @@ impl PartitionReader {
         // this reader's snapshot and its first `reader_file()` open only
         // ever needs one refresh (retention only ever removes segments, it
         // never re-adds one this reader could still miss); a segment that
-        // is *still* missing after that refresh is not a transient race —
-        // something outside normal retention removed the file — and must
+        // is *still* missing after that refresh is not a transient race -
+        // something outside normal retention removed the file - and must
         // fail loudly instead of looping forever re-reading the same stale
         // descriptor.
         let mut resnapshotted = false;
@@ -3205,7 +3205,7 @@ impl PartitionReader {
                 {
                     // This reader snapshotted the segment list before
                     // retention unlinked this segment's log file and
-                    // dropped its descriptor from `state.segments` — the
+                    // dropped its descriptor from `state.segments` - the
                     // descriptor we are holding is already stale. Take a
                     // fresh snapshot (once) and resume from `want_offset`
                     // instead of surfacing a spurious I/O error for a
@@ -3229,7 +3229,7 @@ impl PartitionReader {
                 // above) once `resnapshotted` is already `true`: a segment
                 // still listed but missing on disk *after* one refresh is
                 // not the benign delete-vs-snapshot race, it is a genuine
-                // inconsistency between `state.segments` and disk — surface
+                // inconsistency between `state.segments` and disk - surface
                 // it as a plain I/O error instead of retrying indefinitely.
                 Err(e) => return Err(e),
             };
@@ -3241,7 +3241,7 @@ impl PartitionReader {
                 let header = BatchHeader::decode(&raw[..BATCH_HEADER_LEN])?;
                 if header.next_offset() <= want_offset {
                     // The index floor landed on/before a batch that ends
-                    // before the requested offset — keep scanning forward.
+                    // before the requested offset - keep scanning forward.
                     pos += total;
                     continue;
                 }
@@ -3272,7 +3272,7 @@ impl PartitionReader {
 
     /// Zero-copy twin of `fetch_from_offset`: same bounds
     /// (`high_watermark`), same `OffsetOutOfRange`/`PartitionDetached`
-    /// behavior, same "always returns at least one whole batch" contract —
+    /// behavior, same "always returns at least one whole batch" contract -
     /// but returns each batch's exact on-disk bytes (`RawBatch::bytes`)
     /// instead of a parsed `BatchView`. Exists for the replication leader
     /// feeder (`bus/replication/leader.rs`, PLAN-M2 §1b): it forwards
@@ -3306,7 +3306,7 @@ impl PartitionReader {
     /// committed, because the follower's ACK of them is what moves
     /// `high_watermark` at all (PLAN-M2 §4.1). Read through the consumer bound,
     /// a leader whose partition sits in `HwTracking::Manual` asks for batches
-    /// below `hw == 0`, is handed none, so nothing is ACKed, so `hw` stays 0 —
+    /// below `hw == 0`, is handed none, so nothing is ACKed, so `hw` stays 0 -
     /// the loop closes over itself and an `acks=quorum` topic replicates nothing
     /// that was ever published.
     ///
@@ -3334,14 +3334,14 @@ impl PartitionReader {
         self.fetch_raw_from_offset_with_snapshot(segments, from_offset, max_bytes)
     }
 
-    /// Core of `fetch_raw_from_offset` — structurally identical to
+    /// Core of `fetch_raw_from_offset` - structurally identical to
     /// `fetch_from_offset_with_snapshot` (same segment-list snapshot, same
     /// index-floor-then-scan search, same bounded ENOENT-retry-on-
     /// retention-race, deliberately kept in lockstep with it rather than
     /// factored into one generic function: the two outputs' construction
-    /// diverges at exactly one point — `BatchView::parse` vs. building a
+    /// diverges at exactly one point - `BatchView::parse` vs. building a
     /// `RawBatch` straight from the already-decoded `header` and the raw
-    /// buffer `ReadBuf::read_batch` already produced — and a shared core
+    /// buffer `ReadBuf::read_batch` already produced - and a shared core
     /// parameterized over that one difference read worse than the two
     /// bodies side by side for a loop this deeply nested already).
     fn fetch_raw_from_offset_with_snapshot(
@@ -3438,7 +3438,7 @@ impl PartitionReader {
 
     /// Seeks to the first batch whose `base_timestamp_ms >= from_ts_ms`
     /// (using the time index's floor entry as a cheap starting point, then
-    /// scanning forward — the same two-step search Kafka's time index
+    /// scanning forward - the same two-step search Kafka's time index
     /// uses), then reads forward from there like `fetch_from_offset`.
     /// Consumers: the `read_perf` bench (P3 fan-out by time) and the planned
     /// "seek to timestamp" action of the consumer-group UI (M3a).
@@ -3513,7 +3513,7 @@ mod tests {
     }
 
     /// Like `one_record_batch`, but with a *real* `base_offset` baked into
-    /// the header instead of the usual placeholder — `append_replicated`'s
+    /// the header instead of the usual placeholder - `append_replicated`'s
     /// zero-copy path (PLAN-M2 §1a) never patches this field, so a test
     /// exercising it must build a batch whose header already carries the
     /// offset the writer is expected to land it at.
@@ -3715,8 +3715,8 @@ mod tests {
         assert!(matches!(err, BusError::SegmentNotDeletable { .. }));
     }
 
-    /// `active_segment_len` — the byte-count counterpart to
-    /// `sealed_segments()` — must reflect real appended bytes even before
+    /// `active_segment_len` - the byte-count counterpart to
+    /// `sealed_segments()` - must reflect real appended bytes even before
     /// any segment has rolled (M1-R2 review N-6: `size_bytes` was
     /// structurally always `0` below the first roll because only sealed
     /// segments were summed).
@@ -3733,7 +3733,7 @@ mod tests {
         assert_eq!(part.active_segment_len(), batch_len);
         assert!(
             part.sealed_segments().is_empty(),
-            "still nothing sealed — the active segment stays excluded from sealed_segments()"
+            "still nothing sealed - the active segment stays excluded from sealed_segments()"
         );
 
         part.append_batch(one_record_batch(0, 32)).unwrap();
@@ -3742,7 +3742,7 @@ mod tests {
 
     /// A directory created under the OLD default `RollPolicy` (1 GiB,
     /// preallocated) must still open and recover correctly under the NEW
-    /// default (256 MiB, no preallocation) — recovery rescans the active
+    /// default (256 MiB, no preallocation) - recovery rescans the active
     /// segment's actual batch content (`Segment::open_active_with_recovery`)
     /// and truncates away any unused preallocated tail; it never trusts the
     /// file's on-disk length, so it does not care that the file was
@@ -3761,9 +3761,9 @@ mod tests {
             part.append_batch(one_record_batch(1_000, 16)).unwrap();
             part.append_batch(one_record_batch(1_010, 16)).unwrap();
         }
-        // The segment file's logical length (`Metadata::len`) is tiny —
+        // The segment file's logical length (`Metadata::len`) is tiny -
         // preallocation (`F_PREALLOCATE`/`fallocate`) reserves disk EXTENTS
-        // without moving `st_size` on the platforms this crate supports —
+        // without moving `st_size` on the platforms this crate supports -
         // but the blocks actually reserved on disk cover the full 1 GiB,
         // exactly the "27 GiB preallocated for 2500 small records" disk
         // usage the R2 critique measured via `stat`/`du`.
@@ -3800,8 +3800,8 @@ mod tests {
     }
 
     /// Once retention has deleted the sealed segment holding a given
-    /// offset, fetching that offset must report `OffsetOutOfRange` — never
-    /// silently rebase to whatever is now the oldest surviving segment —
+    /// offset, fetching that offset must report `OffsetOutOfRange` - never
+    /// silently rebase to whatever is now the oldest surviving segment -
     /// while offsets still covered by surviving segments keep working.
     #[test]
     fn fetch_from_deleted_offset_range_returns_offset_out_of_range() {
@@ -3985,7 +3985,7 @@ mod tests {
         assert_eq!(r.base_offset, 2);
     }
 
-    /// A crash immediately after a segment roll — the new active segment
+    /// A crash immediately after a segment roll - the new active segment
     /// exists but is completely empty, so its own tail scan recovers
     /// nothing. `log_end_offset` must come back as that segment's own base
     /// offset (its filename), not from the previous segment's
@@ -4035,7 +4035,7 @@ mod tests {
     /// Backpressure smoke test: many threads hammer a partition with a
     /// deliberately tiny channel. We do not assert `Throttled` actually
     /// fires (that depends on scheduling/disk speed and would make the
-    /// test flaky) — what must hold unconditionally is that every attempt
+    /// test flaky) - what must hold unconditionally is that every attempt
     /// resolves to either success or `Throttled` (never panics/deadlocks),
     /// and that the final log has exactly as many records as attempts that
     /// reported success, with no gaps.
@@ -4106,7 +4106,7 @@ mod tests {
                 let hw = reader.high_watermark();
                 if hw > last_seen_hw {
                     // The contract: everything up to (not including) `hw`
-                    // must be fetchable right now, in this exact instant —
+                    // must be fetchable right now, in this exact instant -
                     // not "eventually consistent" a moment later.
                     let batches = reader
                         .fetch_from_offset(last_seen_hw, 4 * 1024 * 1024)
@@ -4158,7 +4158,7 @@ mod tests {
         );
     }
 
-    /// A deterministic `Throttled` path — capacity 1, `FsyncBatch`
+    /// A deterministic `Throttled` path - capacity 1, `FsyncBatch`
     /// durability (so the writer thread is genuinely busy on disk I/O, not
     /// just instantaneously free again), one thread holding the channel's
     /// only slot via a job that has not been drained yet.
@@ -4171,7 +4171,7 @@ mod tests {
         // durability) to widen the race window past microseconds: with
         // `channel_capacity == 1`, at most one producer can have a job
         // *queued* while the writer thread is busy inside one group's fsync
-        // — every other concurrently-racing producer during that window
+        // - every other concurrently-racing producer during that window
         // must observe `Throttled`, not just "might". Releasing many
         // threads at once via a `Barrier` (rather than relying on OS
         // thread-spawn scheduling jitter) makes the contention itself
@@ -4231,7 +4231,7 @@ mod tests {
         );
     }
 
-    /// Polls a future exactly once with a no-op waker — enough to exercise
+    /// Polls a future exactly once with a no-op waker - enough to exercise
     /// `append_batch_async`'s synchronous early-return checks
     /// (detached/poisoned) without pulling a Tokio runtime into this crate's
     /// dev-dependencies just for one test (the crate only depends on
@@ -4334,7 +4334,7 @@ mod tests {
 
     /// A `PartitionReader` shares `PartitionState` through its
     /// own `Arc`, independent of `PartitionInner` (writer thread + directory
-    /// lock) — dropping every `Partition` handle must stop the writer
+    /// lock) - dropping every `Partition` handle must stop the writer
     /// thread and release the lock (so the directory can be reopened) while
     /// leaving reads already-published data through a surviving
     /// `PartitionReader` fully working.
@@ -4388,7 +4388,7 @@ mod tests {
             "no strong owner left, so upgrade must fail"
         );
 
-        // The directory's flock was released — a fresh `Partition::open` on
+        // The directory's flock was released - a fresh `Partition::open` on
         // the same path succeeds.
         let reopened =
             Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
@@ -4397,7 +4397,7 @@ mod tests {
 
     /// Calling `detach()` through a `WeakPartition::upgrade()`'d clone must
     /// be visible to every OTHER clone and to readers opened from any of
-    /// them — proving a registry that only ever holds `WeakPartition`s can
+    /// them - proving a registry that only ever holds `WeakPartition`s can
     /// still force-close a partition a live caller (e.g. a `ConsumerHandle`)
     /// is holding its own strong clone of.
     #[test]
@@ -4454,7 +4454,7 @@ mod tests {
 
     /// Consequence level: once a partition is
     /// `fsync_poisoned` (which `process_group` sets internally when
-    /// `plan_fsync_failure_response` reports a straddle — exercised
+    /// `plan_fsync_failure_response` reports a straddle - exercised
     /// directly here since this crate has no hook to force a genuine fsync
     /// syscall failure), every further append must fail with
     /// `PartitionPoisoned` and stay that way until the directory is
@@ -4545,7 +4545,7 @@ mod tests {
             part.sealed_segments()
                 .iter()
                 .any(|s| s.base_offset % PER_BURST != 0),
-            "no segment boundary fell inside a burst — the scenario was not exercised"
+            "no segment boundary fell inside a burst - the scenario was not exercised"
         );
         for segment in part.sealed_segments() {
             let first = reader
@@ -4560,7 +4560,7 @@ mod tests {
     /// `Durability::FsyncInterval` (the `standard` class): the last write
     /// before a partition goes quiet must still be fsynced within the
     /// interval. Nothing is appended after it, so only the writer's own
-    /// timer can cover it — the write path used to fsync solely on the next
+    /// timer can cover it - the write path used to fsync solely on the next
     /// append, leaving a quiet partition's tail unsynced indefinitely. The
     /// second write proves the timer re-arms after it has fired once.
     #[test]
@@ -4593,7 +4593,7 @@ mod tests {
         }
     }
 
-    /// A writer that never goes idle must still fsync on the interval — the
+    /// A writer that never goes idle must still fsync on the interval - the
     /// deadline is checked before every receive, not only when a receive
     /// times out. Back-to-back appends never let a receive time out, so a
     /// writer that only fsynced on a timeout would fsync zero times here.
@@ -4624,8 +4624,8 @@ mod tests {
         }
     }
 
-    /// A failed interval fsync cannot be rolled back — the writes it covered
-    /// were already acknowledged — so it must poison the partition exactly
+    /// A failed interval fsync cannot be rolled back - the writes it covered
+    /// were already acknowledged - so it must poison the partition exactly
     /// like the append path's unrecoverable fsync failure, and stop the
     /// writer thread: nothing more may be appended on top of a tail that may
     /// not be on disk.
@@ -4680,8 +4680,8 @@ mod tests {
         assert!(!part.inner.writer_thread.as_ref().unwrap().is_finished());
     }
 
-    /// A segment whose name does not match its first batch — what the
-    /// pre-fix mid-group roll wrote — must refuse to open, not be cut back:
+    /// A segment whose name does not match its first batch - what the
+    /// pre-fix mid-group roll wrote - must refuse to open, not be cut back:
     /// the cut would drop acknowledged records and later reuse their
     /// offsets. Covers the active segment (named below the previous
     /// segment's end) and a sealed one in the middle of the log.
@@ -4729,7 +4729,7 @@ mod tests {
     }
 
     /// `partition.meta` can hold a high watermark above what the log still
-    /// has after a crash — the persisted value outlived a tail that never
+    /// has after a crash - the persisted value outlived a tail that never
     /// reached the disk (e.g. a failed interval fsync, then a restart).
     /// Recovery must clamp it to the recovered log end, or consumers would
     /// be told records exist that the log cannot serve.
@@ -4808,7 +4808,7 @@ mod tests {
 
     /// M2 task 5 (PLAN-M2 §1a): `subscribe_leo` must only notify a
     /// receiver AFTER the corresponding bytes are durable (post-fsync) and
-    /// visible to readers — a replication feeder driven by this watch must
+    /// visible to readers - a replication feeder driven by this watch must
     /// never be able to ship bytes a later fsync failure in the same group
     /// could still roll back. Runs a live writer concurrently under
     /// `FsyncBatch` (real fsync I/O) so the assertion exercises the actual
@@ -4879,7 +4879,7 @@ mod tests {
     /// Both the fast pre-check (against the caller-supplied
     /// `expected_base_offset`) and the writer's own authoritative check
     /// (against the batch's real `header.base_offset`, decoded fresh from
-    /// the zero-copy bytes) must independently reject a mismatch — every
+    /// the zero-copy bytes) must independently reject a mismatch - every
     /// batch here carries its *real* base_offset (`one_record_batch_at`),
     /// unlike the placeholder every other test batch uses, because
     /// `append_replicated` never patches it.
@@ -4931,8 +4931,8 @@ mod tests {
 
     /// M2 task 4 (PLAN-M2 §1a): the zero-copy path must write the exact
     /// same bytes `append_batch` would have written for an identical batch
-    /// — compared byte-for-byte at the segment-file level, not just
-    /// through the decoded view — and the result must still decode
+    /// - compared byte-for-byte at the segment-file level, not just
+    /// through the decoded view - and the result must still decode
     /// correctly through the normal read path.
     #[test]
     fn append_replicated_is_zero_copy_and_byte_identical_to_the_leaders_segment() {
@@ -4945,7 +4945,7 @@ mod tests {
         )
         .unwrap();
         // base_offset 0 is already correct for the first append, so
-        // `append_batch`'s patch is a no-op — these exact bytes are what a
+        // `append_batch`'s patch is a no-op - these exact bytes are what a
         // real leader would have put on the wire for a follower.
         let wire_bytes = one_record_batch(12_345, 64);
         let leader_result = leader.append_batch(wire_bytes.clone()).unwrap();
@@ -4974,7 +4974,7 @@ mod tests {
         );
 
         // `append_replicated` never advances `high_watermark` (`skip_hw`)
-        // — a follower's own append landing is not evidence of quorum —
+        // - a follower's own append landing is not evidence of quorum -
         // so raise it explicitly here the way a real follower would from
         // the leader's heartbeat/ack frames, before reading it back.
         assert_eq!(follower.high_watermark(), 0);
@@ -4994,7 +4994,7 @@ mod tests {
     /// every `RawBatch::bytes` must be the exact on-disk slice (no
     /// re-encoding), and feeding those bytes straight into a follower's
     /// `Partition::append_replicated` must land byte-identical segment
-    /// files — the whole point of returning raw bytes instead of a parsed
+    /// files - the whole point of returning raw bytes instead of a parsed
     /// `BatchView` here.
     #[test]
     fn fetch_raw_from_offset_returns_exact_bytes_and_replicates_byte_identically() {
@@ -5015,7 +5015,7 @@ mod tests {
         let raw_batches = reader.fetch_raw_from_offset(0, 1024 * 1024).unwrap();
         assert_eq!(raw_batches.len(), 5);
 
-        // Bounded by `high_watermark`, same as `fetch_from_offset` — this
+        // Bounded by `high_watermark`, same as `fetch_from_offset` - this
         // partition never left `HwTracking::FollowLeo`, so hw == leo == 5.
         assert!(reader.fetch_raw_from_offset(5, 1024).unwrap().is_empty());
 
@@ -5042,7 +5042,7 @@ mod tests {
         );
 
         // Feed the raw bytes straight into a follower via
-        // `append_replicated` — no decode/re-encode step in between.
+        // `append_replicated` - no decode/re-encode step in between.
         let follower_dir = temp_dir("partition-fetch-raw-follower");
         let follower = Partition::open(
             &follower_dir,
@@ -5153,7 +5153,7 @@ mod tests {
     }
 
     /// A partition never driven by a `ReplicationCoordinator` stays in
-    /// `HwTracking::FollowLeo`, where `hw` always equals `leo` — so every
+    /// `HwTracking::FollowLeo`, where `hw` always equals `leo` - so every
     /// truncate test below first switches to `Manual` *before* appending
     /// anything, holding `hw` at 0 while `leo` advances, to reproduce the
     /// real scenario `truncate_to_offset` exists for: a leader/follower
@@ -5267,8 +5267,8 @@ mod tests {
 
     /// A newer leader's raise lands while a write admitted one term earlier
     /// is between reading the partition's epoch and raising it to its own
-    /// (widened here to 200 ms). The raise must not be lost — a write
-    /// stamping its term would lower the newer epoch, on disk too — so it
+    /// (widened here to 200 ms). The raise must not be lost - a write
+    /// stamping its term would lower the newer epoch, on disk too - so it
     /// waits its turn on the writer thread and is refused nothing.
     #[test]
     fn a_racing_leader_write_never_lowers_a_newer_epoch() {
@@ -5331,7 +5331,7 @@ mod tests {
     }
 
     /// M2: an epoch table left dirty by a failed trim is written before the
-    /// next append acts, and that append fails when it still cannot be —
+    /// next append acts, and that append fails when it still cannot be -
     /// it must not build on a table a restart would lose.
     #[cfg(unix)]
     #[test]
@@ -5352,7 +5352,7 @@ mod tests {
 
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
         let cut = part.truncate_to_offset_for_leader_authority(3);
-        // A record of epoch 1 — the table's last epoch after the cut — needs
+        // A record of epoch 1 - the table's last epoch after the cut - needs
         // no new entry: only the pending rewrite can refuse it.
         let refused = part.append_replicated(one_record_batch_at(2, 2, 8), 2, 2, 1);
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -5366,7 +5366,7 @@ mod tests {
     }
 
     /// L4: a leader write raised the epoch in memory but could not persist
-    /// it. The next write of that same epoch — which has nothing to raise —
+    /// it. The next write of that same epoch - which has nothing to raise -
     /// persists it before acting, instead of leaving disk behind until some
     /// unrelated flush.
     #[cfg(unix)]
@@ -5520,7 +5520,7 @@ mod tests {
     }
 
     /// X3: the epoch table is trimmed on disk BEFORE records are cut. When
-    /// that write fails the truncate is refused and nothing is cut — the
+    /// that write fails the truncate is refused and nothing is cut - the
     /// other order left a cut log under a table naming the gone epoch.
     #[cfg(unix)]
     #[test]
@@ -5578,7 +5578,7 @@ mod tests {
     /// An append that crashed between its epoch entry and its record leaves
     /// an entry exactly at the recovered log end. It names the chain of the
     /// leader whose record was about to land, over this very prefix, so a
-    /// reopen keeps it as a claim — and the first record at its offset
+    /// reopen keeps it as a claim - and the first record at its offset
     /// replaces it.
     #[test]
     fn reopening_keeps_a_crash_left_entry_at_the_log_end_as_a_claim() {
@@ -5628,7 +5628,7 @@ mod tests {
 
     /// X2: an `acks=leader` leader's `hw` is its own log end, unreplicated
     /// tail included. Upgraded from a file without a committed offset, that
-    /// `hw` must not become one — the next leader's reconciling truncate of
+    /// `hw` must not become one - the next leader's reconciling truncate of
     /// the tail would be refused as below-committed, forever.
     #[test]
     fn an_upgraded_acks_leader_log_can_still_be_reconciled() {
@@ -5723,7 +5723,7 @@ mod tests {
 
         // Target offset 3 lands inside segment base=2 (offsets 2,3):
         // batch 2 (next_offset=3) is kept, batch 3 (next_offset=4) is
-        // dropped — segment 4 (the old active one) is deleted whole.
+        // dropped - segment 4 (the old active one) is deleted whole.
         let new_leo = part.truncate_to_offset(3).unwrap();
         assert_eq!(new_leo, 3);
         assert_eq!(part.log_end_offset(), 3);
@@ -5748,7 +5748,7 @@ mod tests {
     }
 
     /// After a truncate, the writer resumes exactly at the new
-    /// `log_end_offset` — no gap, and the appended batch is readable back.
+    /// `log_end_offset` - no gap, and the appended batch is readable back.
     #[test]
     fn append_after_truncate_continues_from_the_new_leo() {
         let dir = temp_dir("partition-truncate-then-append");
@@ -5772,7 +5772,7 @@ mod tests {
 
     /// A truncate that crosses a sealed segment boundary, followed by a
     /// clean shutdown and reopen, must recover to exactly the
-    /// post-truncate state — not resurrect the deleted segment's data, and
+    /// post-truncate state - not resurrect the deleted segment's data, and
     /// not lose the `high_watermark`/`leader_epoch` persisted by the
     /// truncate itself (`truncate`'s own `persist_meta_now` call).
     #[test]
@@ -5791,7 +5791,7 @@ mod tests {
             }
             part.set_high_watermark(2);
             assert_eq!(part.truncate_to_offset(3).unwrap(), 3);
-            // `truncate` persists meta synchronously — dropping right after
+            // `truncate` persists meta synchronously - dropping right after
             // still exercises the writer's own best-effort shutdown persist
             // for the *same* (unchanged) values.
         }
@@ -5830,13 +5830,13 @@ mod tests {
     }
 
     /// A1/A2 (PLAN-M2 §4.1): opening a directory that has no
-    /// `partition.meta` at all — exactly what every M1 partition looks
-    /// like, since that file did not exist until this crate added it —
+    /// `partition.meta` at all - exactly what every M1 partition looks
+    /// like, since that file did not exist until this crate added it -
     /// must fall back to `hw = leo`, not `hw = 0`. The directory here is
     /// built with real segments/data through the current (M2) engine and
     /// then has its `partition.meta` removed by hand, since this build's
     /// own writer thread persists that file on every clean shutdown
-    /// (`writer_loop`'s doc) — the removal is what stands in for "a
+    /// (`writer_loop`'s doc) - the removal is what stands in for "a
     /// directory an M1 binary wrote and never touched again".
     #[test]
     fn open_on_a_directory_without_partition_meta_falls_back_to_hw_equals_leo() {
@@ -5859,11 +5859,11 @@ mod tests {
 
     // ===== Runtime-safety regression: sync writer API called from inside a
     // Tokio task (bus::replication::follower's exact call shape) must never
-    // panic with "Cannot block the current thread from within a runtime" —
+    // panic with "Cannot block the current thread from within a runtime" -
     // see `send_and_wait_via_writer_thread`'s doc for the fix. =====
 
     /// Exercises `set_leader_epoch`/`flush_meta`/`truncate_to_offset` from
-    /// inside an `async fn` body driven by a `multi_thread` runtime — the
+    /// inside an `async fn` body driven by a `multi_thread` runtime - the
     /// `block_in_place` path in `send_and_wait_via_writer_thread`. Before
     /// the fix, this reproduced the coordinator-reported panic exactly
     /// (tokio's `blocking_send`/`blocking_recv` on the old `oneshot`-based
@@ -5872,7 +5872,7 @@ mod tests {
     async fn sync_writer_api_is_runtime_safe_on_a_multi_thread_runtime() {
         let dir = temp_dir("partition-runtime-safe-mt");
         let part = Partition::open(&dir, RollPolicy::default(), Durability::FsyncBatch, 8).unwrap();
-        // `append_batch_async` (not `append_batch`) to seed the partition —
+        // `append_batch_async` (not `append_batch`) to seed the partition -
         // the sync `append_batch` has no async-twin exemption in this fix
         // (it is not one of the three functions the coordinator reported
         // panicking, since `bus::replication::follower` always uses
@@ -5896,13 +5896,13 @@ mod tests {
     /// Same three calls, but under the `current_thread` flavor
     /// (`#[tokio::test]`'s default without `flavor = "multi_thread"`).
     /// `block_in_place` panics outright on this flavor (tokio's own
-    /// documented restriction — a `current_thread` runtime has exactly one
+    /// documented restriction - a `current_thread` runtime has exactly one
     /// worker and nowhere to move other queued tasks to), so
     /// `send_and_wait_via_writer_thread` takes the plain-blocking branch
     /// here instead: the wait is bounded by the writer thread's own
     /// responsiveness (an independent OS thread, always making progress),
     /// so this briefly stalls the runtime's single worker rather than
-    /// panicking or deadlocking — the accepted tradeoff documented on
+    /// panicking or deadlocking - the accepted tradeoff documented on
     /// `send_and_wait_via_writer_thread` for a control-path API with no
     /// async twin.
     #[tokio::test]

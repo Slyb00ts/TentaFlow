@@ -1,4 +1,4 @@
-// ===== File: lib/flow-executions.js — the execution history table of a flow (Flows → history) =====
+// ===== File: lib/flow-executions.js - the execution history table of a flow (Flows → history) =====
 //
 // The table lives here, apart from `modules/flows.js`, so it can be checked
 // without the flow builder. Each run shows the correlation id of its chain
@@ -19,7 +19,7 @@ function execStatus(status) {
 
 function correlationCell(execution) {
   const id = execution.correlationId;
-  if (!id) return '—';
+  if (!id) return '-';
   return `<code style="font-size:11px;" title="${escapeAttr(id)}">${escapeHtml(shortCorrelation(id))}</code>`;
 }
 
@@ -36,7 +36,7 @@ export function executionRowsHtml(executions) {
       <td><tf-chip status="${execStatus(e.status)}">${escapeHtml(e.status)}</tf-chip></td>
       <td class="exec-correlation">${correlationCell(e)}</td>
       <td style="font-size:12px;color:var(--text-3);">${formatDate(e.startedAtEpoch)}</td>
-      <td style="font-size:12px;color:var(--text-3);">${e.completedAtEpoch ? formatDate(e.completedAtEpoch) : '—'}</td>
+      <td style="font-size:12px;color:var(--text-3);">${e.completedAtEpoch ? formatDate(e.completedAtEpoch) : '-'}</td>
       <td>${timelineCell(e)}</td>
     </tr>`).join('');
 }

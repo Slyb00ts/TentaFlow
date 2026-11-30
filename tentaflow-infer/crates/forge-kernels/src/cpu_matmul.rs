@@ -1,4 +1,4 @@
-// ===== File: cpu_matmul.rs — the CPU's share of a prefill matrix product =====
+// ===== File: cpu_matmul.rs - the CPU's share of a prefill matrix product =====
 //
 // Lives with the kernels because it IS one: the same product, computed by the
 // other unit on the same chip. Which unit runs a piece of work is exactly the
@@ -13,7 +13,7 @@
 // gave 3,02 (docs/pomiary/eks-a7-cpu-gpu-wspolbieznie-m4.md).
 //
 // DECODE MUST NEVER COME HERE. It runs at 86% of the bandwidth ceiling, the
-// memory is shared, and adding compute cost 14% — 20,9 down to 17,9 tok/s in
+// memory is shared, and adding compute cost 14% - 20,9 down to 17,9 tok/s in
 // the same measurement. The caller decides, and the registry entry says so.
 //
 // The weights are NOT duplicated. Accelerate cannot read our 4-bit affine
@@ -23,8 +23,8 @@
 //
 // The unpacking here MIRRORS `qmg_affine_4bit_source`: nibbles LSB-first inside
 // each u32, scale and bias per (row, group) in bf16, value = nibble * scale +
-// bias. It is not bit-identical — the GPU rounds the multiply-add to half and
-// this does it in f32 — which is why the gate compares against the GPU path
+// bias. It is not bit-identical - the GPU rounds the multiply-add to half and
+// this does it in f32 - which is why the gate compares against the GPU path
 // with a tolerance rather than for equality.
 
 use std::ffi::c_void;
@@ -42,7 +42,7 @@ pub struct CpuMatmul {
 }
 
 /// What the CPU half needs to find its inputs. Raw pointers because they come
-/// from Metal buffers the GPU is reading at the same moment — shared memory,
+/// from Metal buffers the GPU is reading at the same moment - shared memory,
 /// no copy, and the disjointness that makes it safe is in `run`'s contract.
 pub struct Operands<'a> {
     pub packed: &'a [u32],
@@ -95,8 +95,8 @@ impl CpuMatmul {
 
     /// Unpacks rows `[row0, row0 + count)` of the weight into the scratch.
     ///
-    /// Depends on NOTHING the GPU produces — the weights are uploaded once at
-    /// load and never written again — so the caller is free to run this before
+    /// Depends on NOTHING the GPU produces - the weights are uploaded once at
+    /// load and never written again - so the caller is free to run this before
     /// waiting for the activations, in the window where the CPU would otherwise
     /// be watching the GPU work.
     pub fn unpack(&mut self, op: &Operands<'_>, row0: usize, count: usize) {
@@ -408,7 +408,7 @@ struct DequantJob {
     tiles: usize,
 }
 
-/// bf16 is the top half of an f32, so widening is a shift — no table, no branch.
+/// bf16 is the top half of an f32, so widening is a shift - no table, no branch.
 #[inline(always)]
 fn bf16(bits: u16) -> f32 {
     f32::from_bits(u32::from(bits) << 16)
@@ -447,7 +447,7 @@ extern "C" fn dequant_tile(ctx: *mut c_void, tile: usize) {
             let bi = scalar(unsafe { *job.biases.add(grow + g) }, job.param_dtype);
 
             // Sixteen values ARE the whole alphabet of a 4-bit weight, and a
-            // group shares one scale and one bias — so the group's values are
+            // group shares one scale and one bias - so the group's values are
             // built once and then only read, instead of a multiply, an add and
             // a rounding to half per element.
             let mut lut = [0u16; 64];
@@ -585,7 +585,7 @@ unsafe fn fill_group6(
 /// The same thing, sixteen nibbles at a time.
 ///
 /// A table lookup is what `vqtbl1q_u8` does natively, and the alphabet is
-/// exactly sixteen entries — the width the instruction indexes. Two tables,
+/// exactly sixteen entries - the width the instruction indexes. Two tables,
 /// one per byte of the half, then the halves are woven back together. Measured
 /// 2,66x against the scalar loop and bit-identical over 13 million elements.
 ///
@@ -610,7 +610,7 @@ unsafe fn fill_group_neon(dst: *mut u16, src: *const u8, lut: &[u16; 16], group:
         // SAFETY: `group / 2` bytes exist, so 16 bytes per step of 32 values do.
         let bytes = unsafe { vld1q_u8(src.add(step * 16)) };
         // Nibble 2k of the group lives in the low half of byte k, 2k+1 in the
-        // high half — so the two halves are gathered separately and interleaved.
+        // high half - so the two halves are gathered separately and interleaved.
         let (even, odd) = unsafe { (vandq_u8(bytes, vdupq_n_u8(0x0F)), vshrq_n_u8(bytes, 4)) };
         let (e_lo, e_hi) = unsafe { (vqtbl1q_u8(tlo, even), vqtbl1q_u8(thi, even)) };
         let (o_lo, o_hi) = unsafe { (vqtbl1q_u8(tlo, odd), vqtbl1q_u8(thi, odd)) };
@@ -725,7 +725,7 @@ mod tests {
     #[test]
     fn bf16_widens_by_shifting() {
         // 0x3F80 to 1,0 w bf16. Gdyby to poszło przez złą połowę słowa, wagi
-        // byłyby ciche i błędne — a wyjście wciąż wyglądałoby jak tekst.
+        // byłyby ciche i błędne - a wyjście wciąż wyglądałoby jak tekst.
         assert_eq!(bf16(0x3F80), 1.0);
         assert_eq!(bf16(0x4000), 2.0);
         assert_eq!(bf16(0xBF80), -1.0);
@@ -934,7 +934,7 @@ mod tests {
         }
     }
 
-    /// Dwie implementacje tego samego muszą dawać ten sam bit — inaczej wynik
+    /// Dwie implementacje tego samego muszą dawać ten sam bit - inaczej wynik
     /// zależałby od tego, na czym się akurat kompiluje.
     #[cfg(target_arch = "aarch64")]
     #[test]

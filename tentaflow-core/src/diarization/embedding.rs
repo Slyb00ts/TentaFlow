@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: diarization/embedding.rs
-// Opis: Wrapper na tentaflow_voice::WeSpeaker — pure Rust speaker embedding
+// Opis: Wrapper na tentaflow_voice::WeSpeaker - pure Rust speaker embedding
 //       extraction. Zastepuje wczesniejsza implementacje przez ort.
 // =============================================================================
 
@@ -11,7 +11,7 @@ use tentaflow_voice::WeSpeaker;
 /// Re-export cosine similarity z tentaflow-voice
 pub use tentaflow_voice::cosine_similarity;
 
-/// Speaker embedding extractor — pure Rust WeSpeaker ECAPA-TDNN forward pass.
+/// Speaker embedding extractor - pure Rust WeSpeaker ECAPA-TDNN forward pass.
 pub struct EmbeddingExtractor {
     model: WeSpeaker,
 }

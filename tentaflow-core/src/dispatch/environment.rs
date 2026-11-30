@@ -1,12 +1,12 @@
 // =============================================================================
-// File: dispatch/environment.rs — node environment identity + manual
+// File: dispatch/environment.rs - node environment identity + manual
 //       config-bundle pull (ROADMAP Z12)
 // =============================================================================
 //
 // Two families of operation behind `MessageBody::EnvironmentPromotionBody`:
 //
 //   1. The node's OWN environment identity (`GetKind`/`SetKind`,
-//      `SetStrictIsolation`) — `SetKind` toward Prod is fail-closed on
+//      `SetStrictIsolation`) - `SetKind` toward Prod is fail-closed on
 //      `confirm_environment_name == "PROD"`, validated HERE, not merely by a
 //      disabled button in the UI (ZADANIA.md Z12 pitfall #8).
 //   2. The manual config-bundle pull wizard (`ExportBundle`/
@@ -16,7 +16,7 @@
 //      Completed). `ImportApply` toward a HIGHER-ranked environment (in
 //      particular Prod) is fail-closed on `confirm_environment_name`
 //      matching the target environment's name, independently of `SetKind`'s
-//      own gate (pitfall #6) — two separate fields on two separate requests,
+//      own gate (pitfall #6) - two separate fields on two separate requests,
 //      never one reused for both.
 //
 // Pending pulls are held in-process (a fetched-but-not-yet-applied bundle is
@@ -61,7 +61,7 @@ struct PendingPull {
     donor_node_id: String,
     bundle: ConfigBundle,
     // File-transport import carries a `source_environment` the CLIENT wrote
-    // into the archive it uploaded — nothing here vouches for it the way a
+    // into the archive it uploaded - nothing here vouches for it the way a
     // trust-paired QUIC donor's own `ConfigBundleExport` response does
     // (P2-4). `true` for `ImportFromFileRequest`, `false` for `PullStart`.
     from_file: bool,
@@ -89,7 +89,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Sweeps TTL-expired pulls, then — if still at/over capacity — evicts the
+/// Sweeps TTL-expired pulls, then - if still at/over capacity - evicts the
 /// single oldest surviving entry to make room. Called on every insert so the
 /// map never grows past `PENDING_PULL_MAX_ENTRIES` regardless of poll
 /// traffic on `PullStatus`/`ImportPreviewDiff` (which only read, never sweep).
@@ -110,12 +110,12 @@ fn insert_pending_pull(pull_id: String, pending: PendingPull) {
 }
 
 // =============================================================================
-// Own environment identity — GetKind / SetKind / SetStrictIsolation
+// Own environment identity - GetKind / SetKind / SetStrictIsolation
 // =============================================================================
 
 /// PLAN-M2 §1b fencing point 4 (`SUM/tentabus/PLAN-M2.md`): a `SetKind`
 /// environment switch must evict this node from every bus replica set it
-/// belongs to under its OLD environment identity — the same fencing
+/// belongs to under its OLD environment identity - the same fencing
 /// principle `invalidate_environment_cache` already applies to publish/
 /// consume (a stale cached identity must not keep serving decisions for an
 /// environment the node no longer declares), here applied to replication.
@@ -123,15 +123,15 @@ fn insert_pending_pull(pull_id: String, pending: PendingPull) {
 /// `coordinator` is threaded in by the caller rather than resolved here:
 /// there is no `bus::global()` singleton anymore (per-instance registry,
 /// `bus::running_instances()`), so a single coordinator parameter would not
-/// make sense — the call site below iterates every running instance and
+/// make sense - the call site below iterates every running instance and
 /// passes each one's own `BusService::replication()` (the public getter on
 /// `bus/mod.rs`) in turn. This function's own logic (eviction + one audit
 /// entry) stays independent of how the caller obtained the coordinator.
 ///
-/// `None` (no coordinator wired — M1 behavior, or wave-2 wiring not landed
+/// `None` (no coordinator wired - M1 behavior, or wave-2 wiring not landed
 /// yet) is a no-op, matching every `ReplicationCoordinator` call site's
 /// "`None` means unchanged M1 behavior" convention (`bus/mod.rs`'s doc on
-/// `set_replication`). A coordinator error is logged and swallowed — a
+/// `set_replication`). A coordinator error is logged and swallowed - a
 /// `SetKind` must not fail because bus replication eviction failed, the
 /// same "best effort, never block the primary action" posture
 /// `invalidate_environment_cache`'s own call site takes.
@@ -214,7 +214,7 @@ pub fn environment_set_kind(
         }
     };
 
-    // Fail-closed server-side gate (pitfall #8) — a disabled UI button is UX
+    // Fail-closed server-side gate (pitfall #8) - a disabled UI button is UX
     // only, never the actual guarantee. `SetKind` carries its OWN
     // `confirm_environment_name`, independent of `ImportApply`'s.
     if payload.new_kind == NodeEnvironment::Prod
@@ -227,7 +227,7 @@ pub fn environment_set_kind(
 
     // Ledger FIRST, settings SECOND (P1-5): `settings.node_environment` is the
     // canonical source of truth, so it must only ever advance to a value the
-    // ledger has ALREADY committed to — never the other way around. Flipping
+    // ledger has ALREADY committed to - never the other way around. Flipping
     // settings first (the previous order) left a window where a
     // `switch_node_environment` failure stranded settings pointing at the new
     // environment while the ledger (and every admission/outbox/resolver
@@ -240,12 +240,12 @@ pub fn environment_set_kind(
     // TentaBus Z12 fencing (SUM/tentabus/PLAN.md §4.4 pt.1): `BusService`
     // caches the node's environment (`publish`/`open_consumer`'s hot paths
     // must not re-read `settings.node_environment` from SQLite on every
-    // call) — a `SetKind` that lands after the cache was primed must
+    // call) - a `SetKind` that lands after the cache was primed must
     // invalidate it immediately, or every open `ConsumerHandle` and the
     // service itself keep enforcing fencing against the STALE environment
     // until this node restarts. plan-app-platform §7 W4 finding 6:
     // iterates EVERY running instance (`bus::running_instances()`), not
-    // `bus::global()` — with two instances enabled, `global()` returns
+    // `bus::global()` - with two instances enabled, `global()` returns
     // `None` (its own §7 W4 finding 3 fix: it only ever resolves the
     // single-instance shim), so a node-environment change would silently
     // stop invalidating either engine's cache the moment a second instance
@@ -257,7 +257,7 @@ pub fn environment_set_kind(
     // PLAN-M2 §1b fencing point 4 (`SUM/tentabus/PLAN-M2.md`): a `SetKind`
     // must also evict this node from every bus replica set it belongs to
     // under its OLD environment identity, for EVERY running instance (same
-    // finding 6 fix as above — was `bus::global()`, single-instance only).
+    // finding 6 fix as above - was `bus::global()`, single-instance only).
     // `replication()` returning `None` (no coordinator ever wired, i.e.
     // RF=1/M1 behavior) is a no-op inside
     // `evict_node_from_replica_sets_on_environment_change`.
@@ -271,7 +271,7 @@ pub fn environment_set_kind(
         );
     }
 
-    // Immediate rebuild (P2-8) — the catalog stamps `trusted_nodes.environment`
+    // Immediate rebuild (P2-8) - the catalog stamps `trusted_nodes.environment`
     // vs the LOCAL environment at snapshot-build time (`build_service_model_
     // entries`), so a stale snapshot after a `SetKind` would keep serving the
     // pre-switch instance set until the next unrelated rebuild trigger fired
@@ -342,7 +342,7 @@ pub fn environment_set_strict_isolation(
 }
 
 // =============================================================================
-// Config bundle — file transport (export local, import a previously
+// Config bundle - file transport (export local, import a previously
 // downloaded/received archive).
 // =============================================================================
 
@@ -375,7 +375,7 @@ pub fn environment_export_bundle(
 }
 
 /// File-transport import: stores the uploaded bundle as a pending pull (the
-/// local node as its own "donor" label — file transport carries no live
+/// local node as its own "donor" label - file transport carries no live
 /// donor node id), ready for `ImportPreviewDiff`/`ImportApply` exactly like a
 /// QUIC pull.
 #[handler(variant = "EnvironmentImportFromFileRequest", since = (1, 0))]
@@ -418,7 +418,7 @@ pub fn environment_import_from_file(
 }
 
 // =============================================================================
-// Config bundle — QUIC pull wizard (donor select -> start -> poll).
+// Config bundle - QUIC pull wizard (donor select -> start -> poll).
 // =============================================================================
 
 #[handler(variant = "EnvironmentPullDonorListRequest", since = (1, 0))]
@@ -449,7 +449,7 @@ pub fn environment_pull_donor_list(
                     };
                     // Fail-closed (P1-2): a peer whose environment is unknown
                     // (no active `trusted_nodes` row, or a NULL pre-Z12 row)
-                    // never appears as a pull donor candidate — showing it as
+                    // never appears as a pull donor candidate - showing it as
                     // "prod" by default would let an operator pull config from
                     // a peer whose real environment nobody actually confirmed.
                     let environment =
@@ -699,16 +699,16 @@ pub fn environment_import_apply(
     let from_environment = pending.bundle.source_environment;
     let to_environment = env_settings::get_node_environment(&ctx.state.db);
 
-    // Fail-closed server-side gate (D-Z12.8 / pitfall #6) — a promotion
+    // Fail-closed server-side gate (D-Z12.8 / pitfall #6) - a promotion
     // upward (in particular anything landing on Prod) requires the target
     // environment's name typed EXACTLY, independently of whether the client
-    // ever showed the warning modal. Own field, own gate — NOT the same one
+    // ever showed the warning modal. Own field, own gate - NOT the same one
     // `SetKind` uses (pitfall #6).
     //
     // File-transport import is additionally gated whenever the LOCAL
     // (target) environment is Prod, regardless of rank (P2-4): `from_
     // environment` for a file bundle is whatever the uploaded archive
-    // itself claims — nobody vouches for it the way a trust-paired QUIC
+    // itself claims - nobody vouches for it the way a trust-paired QUIC
     // donor's own signed `ConfigBundleExport` response does, so a bundle
     // that lies about being "prod" (same rank as the local node, so the
     // rank check above would not fire) must not bypass confirmation.
@@ -758,7 +758,7 @@ pub fn environment_import_apply(
             &json!({
                 "from_environment": from_environment.as_str(),
                 // File-transport `from_environment` is a self-reported claim
-                // in the uploaded archive (P2-4) — flagged so an auditor
+                // in the uploaded archive (P2-4) - flagged so an auditor
                 // never conflates it with the QUIC path's donor-attested
                 // value.
                 "from_environment_unverified": from_file,
@@ -792,7 +792,7 @@ mod tests {
 
     /// `environment_set_kind` calls `sync::runtime::switch_node_environment`,
     /// which needs the process-global `SYNC_RUNTIME` singleton
-    /// (`sync::runtime::init`) — production always has one (booted at
+    /// (`sync::runtime::init`) - production always has one (booted at
     /// startup), but a bare `HandlerContext` fixture does not. `init` is
     /// idempotent (a second call in the same process returns the existing
     /// runtime), so this is safe to call from every test in this module;
@@ -800,7 +800,7 @@ mod tests {
     ///
     /// Environment (unlike `AppState::for_test()`'s own fresh per-test
     /// SQLite pool) lives in ONE Fjall ledger shared by the WHOLE test
-    /// binary — `resolver.rs`'s environment-fencing tests read the exact
+    /// binary - `resolver.rs`'s environment-fencing tests read the exact
     /// same `sync::runtime::core_environment()` (ROADMAP Z12, P2-11).
     /// Without serialization, two tests in different modules that both flip
     /// it (this module's `SetKind` tests do, on purpose) can interleave and
@@ -835,7 +835,7 @@ mod tests {
                     .expect("mesh security"),
             );
             // Retry with backoff on a transient lock instead of failing
-            // outright — up to ~30s, matching the other Fjall-init fixtures
+            // outright - up to ~30s, matching the other Fjall-init fixtures
             // in the test binary (`resolver.rs`, `dispatch/mod.rs`).
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
@@ -900,7 +900,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // SetKind — server-side confirmation gate (D-Z12.9, pitfall #8).
+    // SetKind - server-side confirmation gate (D-Z12.9, pitfall #8).
     // -------------------------------------------------------------------
 
     #[tokio::test]
@@ -1004,7 +1004,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // ImportApply — server-side confirmation gate for upward promotion
+    // ImportApply - server-side confirmation gate for upward promotion
     // (D-Z12.8, pitfall #6), independent of `SetKind`'s own gate.
     // -------------------------------------------------------------------
 
@@ -1013,7 +1013,7 @@ mod tests {
     /// bundle is exported from a SEPARATE seeded DB standing in for the
     /// remote node, matching the real cross-node shape of a pull.
     /// `donor_environment` sets the DONOR's declared environment (defaults to
-    /// `Prod` when left unset by the caller's own DB) — the caller controls
+    /// `Prod` when left unset by the caller's own DB) - the caller controls
     /// it explicitly so tests can construct a genuine upward-vs-downward
     /// promotion relative to the RECEIVER's environment.
     async fn start_file_pull_from(
@@ -1021,7 +1021,7 @@ mod tests {
         donor_flow_id: &str,
         donor_environment: NodeEnvironment,
     ) -> String {
-        // A structurally valid minimal flow (one trigger -> one output) —
+        // A structurally valid minimal flow (one trigger -> one output) -
         // `apply_bundle` runs it through the SAME R1-R8 validation a manual
         // flow save does, so an empty `{}` body would be (correctly) rejected
         // before ever reaching the diff/apply assertions this fixture exists
@@ -1213,7 +1213,7 @@ mod tests {
         assert!(capture.changed_fields.contains_key("service_type"));
     }
 
-    /// Same-rank pull (donor Dev -> receiver Dev — NOT an upward promotion,
+    /// Same-rank pull (donor Dev -> receiver Dev - NOT an upward promotion,
     /// and NOT landing on Prod) must apply without any confirmation field.
     #[tokio::test]
     async fn import_apply_same_rank_does_not_require_confirmation() {
@@ -1236,7 +1236,7 @@ mod tests {
     }
 
     /// P2-4: a file-transport bundle's `from_environment` is a self-reported
-    /// claim in the uploaded archive, never attested by a trust-paired peer —
+    /// claim in the uploaded archive, never attested by a trust-paired peer -
     /// so importing INTO Prod always requires confirmation, even when the
     /// bundle claims to already be "prod" itself (same rank, which the plain
     /// upward-promotion check above would NOT catch on its own).
@@ -1268,7 +1268,7 @@ mod tests {
     }
 
     /// `ImportPreviewDiffResponse` counts must be consistent with what
-    /// `ImportApply` actually imports for the SAME selection — the UI's
+    /// `ImportApply` actually imports for the SAME selection - the UI's
     /// warning-modal numbers must never diverge from the operation it gates.
     #[tokio::test]
     async fn preview_diff_counts_match_apply_result() {
@@ -1331,12 +1331,12 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // TentaBus M2 (SUM/tentabus/PLAN-M2.md §1b pt.4) —
+    // TentaBus M2 (SUM/tentabus/PLAN-M2.md §1b pt.4) -
     // `evict_node_from_replica_sets_on_environment_change`. No dispatch
     // harness needed for this one: it is a plain function taking an
     // `Option<Arc<dyn ReplicationCoordinator>>`, so a mock coordinator
     // exercises it directly without going through `SetKind`'s full
-    // handler (which cannot supply a real coordinator yet — see the
+    // handler (which cannot supply a real coordinator yet - see the
     // function's own doc for why).
     // -------------------------------------------------------------------
 

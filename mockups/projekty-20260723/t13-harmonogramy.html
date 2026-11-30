@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Harmonogramy (T13)</title>
+<title>TentaFlow - Projekty · Harmonogramy (T13)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* T13 — drobiazgi ekranowe (reszta z shared) */
+  /* T13 - drobiazgi ekranowe (reszta z shared) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
@@ -149,7 +149,7 @@
 
 
 <!-- =========================================================================
-     T13a — Harmonogramy: lista (widok z danymi)
+     T13a - Harmonogramy: lista (widok z danymi)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -280,7 +280,7 @@
             </thead>
             <tbody>
 
-              <!-- Nightly smoke API — codziennie, passed -->
+              <!-- Nightly smoke API - codziennie, passed -->
               <tr>
                 <td class="c-name">
                   <div class="sch-name">
@@ -309,11 +309,11 @@
                 </td>
               </tr>
 
-              <!-- Regresja UI co 6h — interwał, partial -->
+              <!-- Regresja UI co 6h - interwał, partial -->
               <tr>
                 <td class="c-name">
                   <div class="sch-name">
-                    <div class="tt"><svg class="icon" style="color:var(--accent-2)"><use href="#i-calendar"/></svg>Regresja UI — co 6 h</div>
+                    <div class="tt"><svg class="icon" style="color:var(--accent-2)"><use href="#i-calendar"/></svg>Regresja UI - co 6 h</div>
                     <div class="sub">
                       <span><svg class="icon"><use href="#i-layers"/></svg>Pełna regresja UI · 60 przypadków</span>
                       <span><svg class="icon"><use href="#i-server"/></svg>Staging</span>
@@ -331,7 +331,7 @@
                 </td>
               </tr>
 
-              <!-- Bezpieczeństwo logowania — codziennie, passed -->
+              <!-- Bezpieczeństwo logowania - codziennie, passed -->
               <tr>
                 <td class="c-name">
                   <div class="sch-name">
@@ -353,7 +353,7 @@
                 </td>
               </tr>
 
-              <!-- Regresja checkout (prod-like) — codziennie, BLOCKED: środowisko oczekuje -->
+              <!-- Regresja checkout (prod-like) - codziennie, BLOCKED: środowisko oczekuje -->
               <tr class="blocked">
                 <td class="c-name">
                   <div class="sch-name">
@@ -375,11 +375,11 @@
                 </td>
               </tr>
 
-              <!-- Wydajność zamówień — interwał, wyłączony -->
+              <!-- Wydajność zamówień - interwał, wyłączony -->
               <tr class="off">
                 <td class="c-name">
                   <div class="sch-name">
-                    <div class="tt"><svg class="icon" style="color:var(--text-3)"><use href="#i-calendar"/></svg>Wydajność zamówień — co 12 h</div>
+                    <div class="tt"><svg class="icon" style="color:var(--text-3)"><use href="#i-calendar"/></svg>Wydajność zamówień - co 12 h</div>
                     <div class="sub">
                       <span><svg class="icon"><use href="#i-layers"/></svg>Wydajność zamówień · 4 endpointy</span>
                       <span><svg class="icon"><use href="#i-server"/></svg>Staging API</span>
@@ -387,7 +387,7 @@
                   </div>
                 </td>
                 <td><span class="mode"><svg class="icon"><use href="#i-refresh"/></svg>interwał <span class="mono">12h</span></span></td>
-                <td><div class="next">— <span class="rel">harmonogram wyłączony</span></div></td>
+                <td><div class="next">- <span class="rel">harmonogram wyłączony</span></div></td>
                 <td><span class="status-pill idle">wyłączony</span></td>
                 <td class="c-toggle"><span class="toggle" title="Wyłączony"></span></td>
                 <td class="c-act">
@@ -403,7 +403,7 @@
 
         <div class="table-foot">
           <span>Pokazano <b class="text-2">5</b> z <b class="text-2">5</b> harmonogramów · <b class="text-2">3</b> aktywne · <b class="text-2">1</b> zablokowany</span>
-          <span><svg class="icon" style="width:12px;height:12px;vertical-align:-2px;color:var(--text-3)"><use href="#i-history"/></svg> Ostatnie wyzwolenie: dziś 12:00 (Regresja UI — co 6 h)</span>
+          <span><svg class="icon" style="width:12px;height:12px;vertical-align:-2px;color:var(--text-3)"><use href="#i-history"/></svg> Ostatnie wyzwolenie: dziś 12:00 (Regresja UI - co 6 h)</span>
         </div>
 
         <!-- Info: jak działają harmonogramy -->
@@ -412,9 +412,9 @@
             <div class="title"><svg class="icon"><use href="#i-clock"/></svg>Jak działają harmonogramy</div>
           </div>
           <div class="grid-3">
-            <div class="text-sm text-2"><b class="text-2" style="color:var(--text)">Interwał</b> — przebieg startuje co zadany odstęp od poprzedniego uruchomienia (np. <span class="mono">30m</span>, <span class="mono">6h</span>, <span class="mono">1d</span>).</div>
-            <div class="text-sm text-2"><b class="text-2" style="color:var(--text)">Codziennie</b> — przebieg rusza o stałej godzinie <span class="mono">HH:MM</span> w strefie Europe/Warsaw.</div>
-            <div class="text-sm text-2"><b class="text-2" style="color:var(--text)">Blokada</b> — harmonogram na środowisku oczekującym zatwierdzenia jest wstrzymywany do czasu decyzji admina.</div>
+            <div class="text-sm text-2"><b class="text-2" style="color:var(--text)">Interwał</b> - przebieg startuje co zadany odstęp od poprzedniego uruchomienia (np. <span class="mono">30m</span>, <span class="mono">6h</span>, <span class="mono">1d</span>).</div>
+            <div class="text-sm text-2"><b class="text-2" style="color:var(--text)">Codziennie</b> - przebieg rusza o stałej godzinie <span class="mono">HH:MM</span> w strefie Europe/Warsaw.</div>
+            <div class="text-sm text-2"><b class="text-2" style="color:var(--text)">Blokada</b> - harmonogram na środowisku oczekującym zatwierdzenia jest wstrzymywany do czasu decyzji admina.</div>
           </div>
         </div>
 
@@ -425,12 +425,12 @@
 
 
 <!-- =========================================================================
-     T13b — OKNO „Nowy harmonogram" (tryb interwał) nad listą harmonogramów
+     T13b - OKNO „Nowy harmonogram" (tryb interwał) nad listą harmonogramów
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T13b</span>
-    <h2>Nowy harmonogram — tryb interwał</h2>
+    <h2>Nowy harmonogram - tryb interwał</h2>
     <div class="desc">Okno tworzenia harmonogramu nad listą (T13a). Wybierasz zestaw, środowisko, tryb i specyfikację częstotliwości. Dla trybu interwał podajesz odstęp w formacie N + jednostka (m/h/d).</div>
   </div>
   <div class="screen-frame">
@@ -547,7 +547,7 @@
                 <td class="c-act"><div class="row-menu"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></div></td>
               </tr>
               <tr>
-                <td class="c-name"><div class="sch-name"><div class="tt"><svg class="icon" style="color:var(--accent-2)"><use href="#i-calendar"/></svg>Regresja UI — co 6 h</div><div class="sub"><span><svg class="icon"><use href="#i-layers"/></svg>Pełna regresja UI · 60 przypadków</span><span><svg class="icon"><use href="#i-server"/></svg>Staging</span></div></div></td>
+                <td class="c-name"><div class="sch-name"><div class="tt"><svg class="icon" style="color:var(--accent-2)"><use href="#i-calendar"/></svg>Regresja UI - co 6 h</div><div class="sub"><span><svg class="icon"><use href="#i-layers"/></svg>Pełna regresja UI · 60 przypadków</span><span><svg class="icon"><use href="#i-server"/></svg>Staging</span></div></div></td>
                 <td><span class="mode"><svg class="icon"><use href="#i-refresh"/></svg>interwał <span class="mono">6h</span></span></td>
                 <td><div class="next">dziś 18:00<span class="rel">za 3 h 22 min</span></div></td>
                 <td><span class="status-pill warn">partial</span></td>
@@ -573,7 +573,7 @@
 
           <div class="field">
             <label>Nazwa harmonogramu</label>
-            <input class="input" placeholder="np. Nightly smoke API" value="Regresja checkout — co 4 h">
+            <input class="input" placeholder="np. Nightly smoke API" value="Regresja checkout - co 4 h">
             <div class="hint">Zostanie użyta na liście oraz w powiadomieniach o zakończeniu przebiegu.</div>
           </div>
 
@@ -581,11 +581,11 @@
             <div class="field" style="margin-bottom:0;">
               <label>Zestaw testów</label>
               <select class="select">
-                <option selected>Regresja checkout — 20 przypadków</option>
-                <option>Smoke API — 48 przypadków</option>
-                <option>Pełna regresja UI — 60 przypadków</option>
-                <option>Bezpieczeństwo logowania — 22 przypadki</option>
-                <option>Wydajność zamówień — 4 endpointy</option>
+                <option selected>Regresja checkout - 20 przypadków</option>
+                <option>Smoke API - 48 przypadków</option>
+                <option>Pełna regresja UI - 60 przypadków</option>
+                <option>Bezpieczeństwo logowania - 22 przypadki</option>
+                <option>Wydajność zamówień - 4 endpointy</option>
               </select>
               <div class="hint">Harmonogram uruchamia część automatyczną zestawu; przypadki manualne są pomijane (uruchomisz je ręcznie z zakładki Przebiegi).</div>
             </div>
@@ -607,13 +607,13 @@
               <button class="active"><svg class="icon"><use href="#i-refresh"/></svg>Interwał</button>
               <button><svg class="icon"><use href="#i-clock"/></svg>Codziennie</button>
             </div>
-            <div class="hint">Interwał — przebieg co zadany odstęp. Codziennie — o stałej godzinie.</div>
+            <div class="hint">Interwał - przebieg co zadany odstęp. Codziennie - o stałej godzinie.</div>
           </div>
 
           <div class="field">
             <label>Częstotliwość (interwał)</label>
             <input class="input mono" style="max-width:200px;" value="4h">
-            <div class="hint ok"><svg class="icon"><use href="#i-check-circle"/></svg>Poprawny interwał — co 4 godziny. Dozwolone jednostki: <span class="mono">m</span> (minuty), <span class="mono">h</span> (godziny), <span class="mono">d</span> (dni). Minimalny odstęp: <span class="mono">5m</span>.</div>
+            <div class="hint ok"><svg class="icon"><use href="#i-check-circle"/></svg>Poprawny interwał - co 4 godziny. Dozwolone jednostki: <span class="mono">m</span> (minuty), <span class="mono">h</span> (godziny), <span class="mono">d</span> (dni). Minimalny odstęp: <span class="mono">5m</span>.</div>
             <div class="next-preview">
               <span class="np"><svg class="icon"><use href="#i-clock"/></svg>Najbliższe: dziś 16:00</span>
               <span class="np"><svg class="icon"><use href="#i-clock"/></svg>dziś 20:00</span>
@@ -635,13 +635,13 @@
 
 
 <!-- =========================================================================
-     T13c — OKNO „Nowy harmonogram" (tryb codziennie) z walidacją godziny
+     T13c - OKNO „Nowy harmonogram" (tryb codziennie) z walidacją godziny
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T13c</span>
-    <h2>Nowy harmonogram — tryb codziennie (walidacja)</h2>
-    <div class="desc">To samo okno w trybie „Codziennie”. Godzinę podaje się w formacie HH:MM — pokazano stan błędu walidacji, gdy wartość jest poza zakresem. Przycisk zapisu jest zablokowany do czasu poprawnej godziny.</div>
+    <h2>Nowy harmonogram - tryb codziennie (walidacja)</h2>
+    <div class="desc">To samo okno w trybie „Codziennie”. Godzinę podaje się w formacie HH:MM - pokazano stan błędu walidacji, gdy wartość jest poza zakresem. Przycisk zapisu jest zablokowany do czasu poprawnej godziny.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -783,10 +783,10 @@
             <div class="field" style="margin-bottom:0;">
               <label>Zestaw testów</label>
               <select class="select">
-                <option selected>Pełna regresja UI — 60 przypadków</option>
-                <option>Regresja checkout — 20 przypadków</option>
-                <option>Smoke API — 48 przypadków</option>
-                <option>Bezpieczeństwo logowania — 22 przypadki</option>
+                <option selected>Pełna regresja UI - 60 przypadków</option>
+                <option>Regresja checkout - 20 przypadków</option>
+                <option>Smoke API - 48 przypadków</option>
+                <option>Bezpieczeństwo logowania - 22 przypadki</option>
               </select>
               <div class="hint">Harmonogram uruchamia cały zestaw.</div>
             </div>
@@ -808,13 +808,13 @@
               <button><svg class="icon"><use href="#i-refresh"/></svg>Interwał</button>
               <button class="active"><svg class="icon"><use href="#i-clock"/></svg>Codziennie</button>
             </div>
-            <div class="hint">Interwał — przebieg co zadany odstęp. Codziennie — o stałej godzinie.</div>
+            <div class="hint">Interwał - przebieg co zadany odstęp. Codziennie - o stałej godzinie.</div>
           </div>
 
           <div class="field">
             <label>Godzina uruchomienia (HH:MM)</label>
             <input class="input mono err" style="max-width:200px;" value="25:70">
-            <div class="hint err"><svg class="icon"><use href="#i-x-circle"/></svg>Nieprawidłowa godzina — użyj formatu <span class="mono">HH:MM</span> w zakresie <span class="mono">00:00–23:59</span> (strefa Europe/Warsaw).</div>
+            <div class="hint err"><svg class="icon"><use href="#i-x-circle"/></svg>Nieprawidłowa godzina - użyj formatu <span class="mono">HH:MM</span> w zakresie <span class="mono">00:00–23:59</span> (strefa Europe/Warsaw).</div>
           </div>
 
         </div>

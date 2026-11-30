@@ -1,4 +1,4 @@
-// ===== File: model/mtp.rs — natywne MTP/NextN: propozycja, weryfikacja, catch-up =====
+// ===== File: model/mtp.rs - natywne MTP/NextN: propozycja, weryfikacja, catch-up =====
 use super::*;
 
 impl Model {
@@ -626,11 +626,11 @@ impl Model {
         )?;
         // Projekcja eh_proj to zwykły GEMM `[t, 2h] x [h, 2h]ᵀ`. Kernel
         // `mtp_project_joined_q8_f16` bierze siatkę `(h/8, n_tokens)`, czyli
-        // CZYTA CAŁĄ MACIERZ WAG NA KAŻDY TOKEN — dla promptu 4096 to 137,6 ms
+        // CZYTA CAŁĄ MACIERZ WAG NA KAŻDY TOKEN - dla promptu 4096 to 137,6 ms
         // zamiast jednego przejścia. Wsadowa ścieżka Q8_0 czyta wagi raz.
         // Kolejność redukcji jest inna niż w wariancie sekwencyjnym, ale to
         // PROPOSER: target i tak weryfikuje każdy token, więc wyjście się nie
-        // zmienia — zmienić się może wyłącznie akceptacja.
+        // zmienia - zmienić się może wyłącznie akceptacja.
         self.gemm(&pb.h, &layer.eh_proj, &hv.q_full, t, stream)?;
 
         self.kernels.rmsnorm_f16(
@@ -1004,7 +1004,7 @@ impl Model {
         // Zwykły GEMM `[t, 2h] x [h, 2h]ᵀ`. `mtp_project_joined_q8_f16` bierze
         // siatkę `(h/8, n_tokens)`, czyli CZYTA CAŁĄ MACIERZ WAG NA KAŻDY TOKEN.
         // Kolejność redukcji jest inna niż w wariancie sekwencyjnym, ale to
-        // PROPOSER — target weryfikuje każdy token, więc wyjście się nie zmienia.
+        // PROPOSER - target weryfikuje każdy token, więc wyjście się nie zmienia.
         self.gemm(&arena.h, &layer.eh_proj, &arena.q_full, t, &self.stream)?;
         self.kernels.rmsnorm_f16(
             &arena.x,

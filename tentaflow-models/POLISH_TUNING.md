@@ -1,4 +1,4 @@
-# TentaFlow — Fine-Tuning Języka Polskiego (Polish Language Adaptation)
+# TentaFlow - Fine-Tuning Języka Polskiego (Polish Language Adaptation)
 
 Niniejszy przewodnik opisuje architekturę, pipeline danych, techniki SOTA zapobiegające katastrofalnemu zapominaniu (Catastrophic Forgetting) oraz procedury ewaluacji modeli wielojęzycznych (np. **Qwen 27B**, **Spark-X2.5**) w TentaFlow.
 
@@ -64,7 +64,7 @@ tentaflow-models/
 
 ---
 
-## 3. Krok 0 — Pomiar Baseline (Stan Wyjściowy Przed Treningiem)
+## 3. Krok 0 - Pomiar Baseline (Stan Wyjściowy Przed Treningiem)
 
 Zanim uruchomicie jakikolwiek trening, zmierzcie aktualny poziom modelu (np. Qwen 27B lub Spark-X2.5), aby mieć punkt odniesienia.
 

@@ -366,7 +366,7 @@ test('MultiSelect show_select_all=true renders the "Select all" button', () => {
   }))));
   const btn = el.querySelector('.tf-multiselect-select-all');
   assertEq(btn.hidden, false);
-  assertEq(btn.textContent, 'Select all');
+  assertEq(btn.textContent, 'components.select_all');
 });
 
 test('MultiSelect "Select all" emits change with all enabled options', () => {
@@ -396,7 +396,7 @@ test('MultiSelect "Select all" → "Clear all" once everything is selected', () 
     3: { kind: 'literal', value: 'L' },
   }))));
   const btn = el.querySelector('.tf-multiselect-select-all');
-  assertEq(btn.textContent, 'Clear all');
+  assertEq(btn.textContent, 'components.clear_all');
   let got = null;
   el.addEventListener('change', (e) => { got = e.detail; });
   btn.click();
@@ -511,7 +511,7 @@ test('MultiSelect disabled disables nested clear + chip-remove buttons', () => {
   }))));
   assertEq(el.querySelector('.tf-multiselect-clear').disabled, true);
   assertEq(el.querySelector('.tf-multiselect-chip-remove').disabled, true);
-  // Flip OFF — buttons are enabled again.
+  // Flip OFF - buttons are enabled again.
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('lock'), op: { kind: 'set', value: false } }],
@@ -667,7 +667,7 @@ test('MultiSelect raw component change never reaches listeners (only SDK shape)'
   el.addEventListener('change', (e) => { shapes.push(e.detail); });
   el.querySelector('.tf-multiselect-trigger').click();
   mousedownOn(el.querySelector('.tf-multiselect-option'));
-  // Exactly ONE event in the SDK shape — never the raw {value: [idx]}.
+  // Exactly ONE event in the SDK shape - never the raw {value: [idx]}.
   assertEq(shapes, [{ value: [{ kind: 'tstr', value: 'a' }], kind: 'array' }]);
 });
 
@@ -694,7 +694,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

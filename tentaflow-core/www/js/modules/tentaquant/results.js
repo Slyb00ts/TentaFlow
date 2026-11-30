@@ -1,27 +1,27 @@
-// ===== File: modules/tentaquant/results.js — the project's "Wyniki" gallery (Q16) =====
+// ===== File: modules/tentaquant/results.js - the project's "Wyniki" gallery (Q16) =====
 //
 // A run has two homes (plan §13.6): the laboratory's Runy table, and this
-// gallery. The gallery is the one a person comes back to — it is a wall of
+// gallery. The gallery is the one a person comes back to - it is a wall of
 // PICTURES, so a result is recognised before it is read.
 //
 // Every thumbnail is drawn HERE, in the browser, from `runs.tile_json`: a
-// handful of numbers written once when the run closed (`RunTile` — the kind,
+// handful of numbers written once when the run closed (`RunTile` - the kind,
 // the heaviest counts, a convergence series or a short row of Bloch vectors).
 // That is decision §18.27 and it is load-bearing: a server-drawn thumbnail
 // would mean reading a state vector back off disk per tile and an image
 // endpoint to serve it, and neither exists. A run with no tile is still listed
-// — with the reason in its place, never with a fake picture.
+// - with the reason in its place, never with a fake picture.
 //
 // The gallery selects and compares: up to `COMPARE_MAX` runs travel to the run
 // view's Porównanie tab, which is the only screen that draws them together.
 //
 // The mockup's toolbar also offers "Eksportuj zaznaczone"; this toolbar does
 // not. `RunExport` is per-run and the wire has no bulk variant, so the button
-// could only fire N exports and hand back N archives — a different feature
+// could only fire N exports and hand back N archives - a different feature
 // with a different result, wearing the name of the one the mockup promises.
 // The empty state likewise offers two of the mockup's three starts: the third
 // ("Zacznij od przykładu") opens the examples catalogue, which this build does
-// not have — the same reason `dash.start_hint` says so on the dashboard.
+// not have - the same reason `dash.start_hint` says so on the dashboard.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { T, sprite, fmtDate, parseServerTs, shortId } from '/js/modules/tentaquant/format.js';
@@ -33,7 +33,7 @@ import '/js/components/tf-empty-state.js';
 import '/js/components/tf-searchbox.js';
 import '/js/components/tf-select.js';
 
-/// Runs one comparison may hold — `RUN_COMPARE_MAX` on the wire.
+/// Runs one comparison may hold - `RUN_COMPARE_MAX` on the wire.
 export const COMPARE_MAX = 8;
 
 /// The three tile shapes of Q16, as `RunTile::kind` names them.
@@ -42,7 +42,7 @@ export const TILE_KINDS = ['histogram', 'convergence', 'state'];
 const PERIODS = { all: 0, day: 1, week: 7, month: 30 };
 
 // ---------------------------------------------------------------------------
-// The tile — pure
+// The tile - pure
 // ---------------------------------------------------------------------------
 
 /// `runs.tile_json` as the gallery reads it, or null. The column carries the
@@ -84,7 +84,7 @@ export function seriesPoints(series, width, height) {
 }
 
 /// The tile picture as SVG markup. It is a string because a gallery repaints
-/// dozens of these at once and the tiles carry no behaviour of their own —
+/// dozens of these at once and the tiles carry no behaviour of their own -
 /// every value in it is a number this function computed, so there is nothing
 /// to escape but the bitstrings, which are drawn as bars and never as text.
 export function tileSvg(tile) {
@@ -124,7 +124,7 @@ export function tileSvg(tile) {
 const svg = (body) => `<svg class="rt-svg" viewBox="0 0 160 80" preserveAspectRatio="none" aria-hidden="true">${body}</svg>`;
 
 // ---------------------------------------------------------------------------
-// Filtering — pure
+// Filtering - pure
 // ---------------------------------------------------------------------------
 
 export function resultFilterState(patch = {}) {
@@ -156,7 +156,7 @@ export function filterResults(runs, filters = {}, { now = Date.now(), projectNam
 }
 
 /// A run's headline in the gallery. A run carries no title of its own, so it is
-/// named by what it computed — the same rule `RunComparison::label` follows.
+/// named by what it computed - the same rule `RunComparison::label` follows.
 export function resultTitle(run) {
   const metrics = run.metrics || {};
   const qubits = Number(metrics.qubits) || 0;
@@ -237,7 +237,7 @@ export function drawResults(screen, host) {
     host.querySelector(`[data-act="${act}"]`)?.addEventListener('click', () => screen.selectProjectTab(tab));
   }
   // The gallery redraws itself on every filter change, and the host OUTLIVES
-  // those redraws — so the delegated listener is attached exactly once, or a
+  // those redraws - so the delegated listener is attached exactly once, or a
   // session of typing in the searchbox would open one run per keystroke.
   if (!host.dataset.tqResults) {
     host.dataset.tqResults = '1';

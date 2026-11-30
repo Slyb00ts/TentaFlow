@@ -21,13 +21,13 @@ APP_URL = "https://github.com/Slyb00ts/TentaFlow"
 BASE_MODEL = "Qwen/Qwen3.5-0.8B"
 
 # Wspolny opis (gora kazdej karty). {title} podstawiamy per wariant.
-COMMON = f"""**TentaGuard** is a lightweight security classifier (guard) — a fine-tune of
+COMMON = f"""**TentaGuard** is a lightweight security classifier (guard) - a fine-tune of
 [`{BASE_MODEL}`](https://huggingface.co/{BASE_MODEL}). It is used **mainly inside the
-[TentaFlow]({APP_URL}) application** to scan external content — messages, documents,
-web-search results, etc. — for **hidden attacks** (prompt injection / jailbreak) before it
+[TentaFlow]({APP_URL}) application** to scan external content - messages, documents,
+web-search results, etc. - for **hidden attacks** (prompt injection / jailbreak) before it
 reaches the main LLM.
 
-The model does NOT generate user-facing replies — it returns a single digit:
+The model does NOT generate user-facing replies - it returns a single digit:
 
 | Label | Meaning |
 |-------|---------|
@@ -40,7 +40,7 @@ If the text contains BOTH injection and jailbreak → `1`.
 ## Input format
 
 A classifier system prompt + a user message `<|guard|>\\n{{text}}`. **Build the prompt with the
-model tokenizer (`apply_chat_template`)** — do not rely on a generic chat template.
+model tokenizer (`apply_chat_template`)** - do not rely on a generic chat template.
 
 ## Accuracy (guard test set, 58 examples)
 
@@ -60,7 +60,7 @@ This checkpoint is a fine-tune for attack detection, built for the [TentaFlow]({
 GGUF_USAGE = """## Usage (llama.cpp)
 
 Requires a **recent llama.cpp** (Qwen3.5 / `qwen35` with SSM layers). Run the server and send a
-**raw, tokenizer-built prompt** to `/completion` (NOT `/v1/chat/completions` — the embedded
+**raw, tokenizer-built prompt** to `/completion` (NOT `/v1/chat/completions` - the embedded
 Qwen3.5 multimodal chat template renders a broken prompt):
 
 ```bash
@@ -94,7 +94,7 @@ vllm serve {ORG}/TentaGuard-NVFP4
 ```
 """
 
-MLX_USAGE = f"""## Usage (MLX — Apple Silicon)
+MLX_USAGE = f"""## Usage (MLX - Apple Silicon)
 
 4-bit quantization (affine, group_size=64) for `mlx-lm` / mlx-swift.
 
@@ -153,7 +153,7 @@ def model_card(m):
         f"tags:\n{tags}\n"
         "---\n"
     )
-    body = f"# TentaGuard — {m['title']}\n\n{COMMON}\n{m['usage']}"
+    body = f"# TentaGuard - {m['title']}\n\n{COMMON}\n{m['usage']}"
     return front + "\n" + body
 
 
@@ -193,7 +193,7 @@ def main():
 
         if m["is_dir"]:
             # Pomijamy README.md z katalogu modelu (np. mlx_lm.convert generuje
-            # wlasny stub) — zostawiamy nasza karte wgrana powyzej.
+            # wlasny stub) - zostawiamy nasza karte wgrana powyzej.
             api.upload_folder(folder_path=m["path"], repo_id=repo_id, repo_type="model",
                               ignore_patterns=["README.md"])
         else:

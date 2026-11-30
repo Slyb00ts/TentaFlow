@@ -1,4 +1,4 @@
-// ===== File: affine.rs — every 4-bit format that is really the same formula =====
+// ===== File: affine.rs - every 4-bit format that is really the same formula =====
 //
 // MLX affine, GGML Q4_1 and GGML Q4_K all compute the SAME thing:
 //
@@ -7,7 +7,7 @@
 // per block of weights. They differ only in how many weights share a scale, how
 // the nibbles are ordered inside the bytes, and whether the two parameters are
 // stored side by side or hoisted into a super-block. None of that is a
-// different arithmetic — it is a different filing system for identical numbers.
+// different arithmetic - it is a different filing system for identical numbers.
 //
 // So a reader that already knows one of them knows all of them, provided
 // something converts the filing. That is this file. Metal kernels want three
@@ -24,7 +24,7 @@ use forge_types::{DType, ForgeError, QuantKind, Result};
 /// coarsest block Q4_1 and Q4_K can be cut into without splitting one of their
 /// own sub-blocks.
 ///
-/// NOT a property of the triple — a source whose blocks are already affine
+/// NOT a property of the triple - a source whose blocks are already affine
 /// keeps its own group, because re-cutting it would be work for nothing.
 pub const GGML_AFFINE_GROUP: usize = 32;
 
@@ -37,7 +37,7 @@ pub const GGML_AFFINE_GROUP: usize = 32;
 pub struct AffineTriple {
     /// Low four bits of each weight, eight per word, least significant first.
     pub packed: Vec<u32>,
-    /// Bits four and five, sixteen per word — empty when `bits` is four.
+    /// Bits four and five, sixteen per word - empty when `bits` is four.
     ///
     /// Split rather than interleaved because a six-bit field straddles word
     /// boundaries and the extraction is what limits decode (EKS-A8). Two loads
@@ -98,7 +98,7 @@ impl AffineTriple {
         self.packed[at / 8] |= u32::from(nibble & 0xF) << ((at % 8) * 4);
     }
 
-    /// Only valid while `param_dtype` is f16 — the GGML sources' case.
+    /// Only valid while `param_dtype` is f16 - the GGML sources' case.
     #[inline]
     pub fn set_params_f16(&mut self, row: usize, group: usize, scale: f32, bias: f32) {
         let at = (row * (self.cols / self.group) + group) * 2;
@@ -110,7 +110,7 @@ impl AffineTriple {
 /// Rewrites a fetched tensor into the triple, when its format is one of the
 /// affine ones.
 ///
-/// `Unsupported` for anything else — including Q6_K, which is affine too but
+/// `Unsupported` for anything else - including Q6_K, which is affine too but
 /// six-bit, so it does not fit a nibble.
 pub fn to_affine_triple(
     data: &[u8],
@@ -137,15 +137,15 @@ pub fn to_affine_triple(
 ///
 /// llama.cpp liczy RoPE na przeplatanych parach, HF obraca połówki wektora, a
 /// konwerter GGUF-a przestawia wiersze tak, żeby pasowały do tego pierwszego.
-/// Kernel, który obraca połówki, musi to cofnąć — RAZ, przy ładowaniu.
+/// Kernel, który obraca połówki, musi to cofnąć - RAZ, przy ładowaniu.
 ///
 /// Nie objawia się awarią: bez tego model generuje płynny, całkowicie inny
 /// tekst. Warunkiem jest `ModelDescriptor::rope_interleaved()` po stronie
 /// architektury i `TensorSource::stores_original_rope_order()` po stronie
-/// źródła — jedno bez drugiego nakłada permutację nie tam, gdzie trzeba.
+/// źródła - jedno bez drugiego nakłada permutację nie tam, gdzie trzeba.
 ///
 /// Działa na BAJTACH źródła, a nie na postaci przepisanej, bo to jest ta
-/// postać, którą widzą wszyscy wykonawcy — jeden ją potem rozkłada na trzy
+/// postać, którą widzą wszyscy wykonawcy - jeden ją potem rozkłada na trzy
 /// tablice, drugi zostawia bloki tak, jak leżą. Wiersz dowolnego formatu
 /// blokowego GGUF-a jest ciągłym zakresem bajtów, więc przestawienie wierszy
 /// nie musi wiedzieć, który to format; musi tylko wiedzieć, że wiersze są
@@ -193,7 +193,7 @@ pub fn permute_rope_rows(data: &mut [u8], rows: usize, head_dim: usize) -> Resul
 /// halves come out as ordinary weights that ordinary projections multiply,
 /// instead of an operation that exists to take a tensor apart.
 ///
-/// Works on the source's bytes for the same reason `permute_rope_rows` does —
+/// Works on the source's bytes for the same reason `permute_rope_rows` does -
 /// every GGUF block format keeps a row as one contiguous byte range, so this
 /// need not know which format it is holding, only that the rows are equal.
 pub fn split_head_interleaved(
@@ -237,7 +237,7 @@ const Q6_K_ELEMS: usize = 256;
 pub const Q6_K_GROUP: usize = 16;
 
 /// Q6_K: `y = d * sc * (q - 32)` with `q` six bits and one `sc` per sixteen
-/// weights — affine again, with the offset folded into the bias. The awkward
+/// weights - affine again, with the offset folded into the bias. The awkward
 /// part is only the filing: four weights share a byte of high bits, and the
 /// four quarters of a 128-block are interleaved rather than consecutive.
 fn from_q6_k(data: &[u8], rows: usize, cols: usize) -> Result<AffineTriple> {
@@ -294,7 +294,7 @@ fn f16_le(b: &[u8]) -> f32 {
 }
 
 /// Q4_1: one block of 32 carries `d`, `m` and sixteen bytes. The first sixteen
-/// weights are the LOW nibbles, the next sixteen the HIGH ones — the two halves
+/// weights are the LOW nibbles, the next sixteen the HIGH ones - the two halves
 /// interleave in the byte, not in the sequence.
 fn from_q4_1(data: &[u8], rows: usize, cols: usize) -> Result<AffineTriple> {
     let blocks = rows * cols / GGML_AFFINE_GROUP;
@@ -323,7 +323,7 @@ fn from_q4_1(data: &[u8], rows: usize, cols: usize) -> Result<AffineTriple> {
 
 /// Q4_K: a super-block of 256 holds `d`, `dmin` and eight six-bit (scale, min)
 /// pairs, one per sub-block of 32. Each sub-block is then plain affine with
-/// `scale = d*sc` and `bias = -dmin*m` — which is the whole reason this
+/// `scale = d*sc` and `bias = -dmin*m` - which is the whole reason this
 /// conversion exists and loses nothing.
 fn from_q4_k(data: &[u8], rows: usize, cols: usize) -> Result<AffineTriple> {
     if !cols.is_multiple_of(Q4_K_ELEMS) {
@@ -395,7 +395,7 @@ mod tests {
     /// Through the DECODER rather than by comparing bytes, because equal bytes
     /// would also be produced by a split that took the right ranges from the
     /// wrong heads. The interleave is per head, so the failure that matters is
-    /// picking up head `h`'s gate as head `h+1`'s query — same bytes, same
+    /// picking up head `h`'s gate as head `h+1`'s query - same bytes, same
     /// count, different model.
     #[test]
     fn a_gated_projection_splits_into_the_rows_it_decodes_to() {
@@ -457,7 +457,7 @@ mod tests {
         out
     }
 
-    /// Konwersja jest PRZEPISANIEM, nie przekwantowaniem — więc porównanie z
+    /// Konwersja jest PRZEPISANIEM, nie przekwantowaniem - więc porównanie z
     /// dekoderem wzorcowym idzie na dokładność f16 skal, a nie na tolerancję
     /// dobraną pod wynik.
     fn agrees(quant: QuantKind, data: &[u8], rows: usize, cols: usize) {
@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_format_that_is_not_affine_is_refused() {
-        // Q8_0 to skala bez przesunięcia, a Q5_K piąty bit trzyma inaczej —
+        // Q8_0 to skala bez przesunięcia, a Q5_K piąty bit trzyma inaczej -
         // żadne z nich nie jest tą formą i cicha konwersja psułaby wagi.
         assert!(!is_affine(QuantKind::Q8_0));
         assert!(to_affine_triple(&[0u8; 210], QuantKind::Q5K, 1, 256).is_err());

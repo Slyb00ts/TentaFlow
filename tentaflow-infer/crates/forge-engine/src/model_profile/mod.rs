@@ -1,12 +1,12 @@
-// ===== File: model_profile/mod.rs — domyślne ustawienia per model =====
+// ===== File: model_profile/mod.rs - domyślne ustawienia per model =====
 //
 // Cel: `forge run <model> "<prompt>"` ma dawać SENSOWNY wynik bez flag. Bez tego
 // domyślna temperatura 0,7 i wyłączony szablon czatu potrafią zamienić poprawny
-// model w bełkot — i tak właśnie zmyliły pomiar tego modelu 2026-07-28.
+// model w bełkot - i tak właśnie zmyliły pomiar tego modelu 2026-07-28.
 //
 // Każda rodzina modeli ma swój plik obok tego. Trzyma wyłącznie USTAWIENIA
 // URUCHOMIENIOWE (sampling, szablon czatu, kontekst); mapa tensorów i kernele
-// zostają tam, gdzie były — w `forge-formats/arch/*.ron` i w katalogu kerneli.
+// zostają tam, gdzie były - w `forge-formats/arch/*.ron` i w katalogu kerneli.
 //
 // Rozstrzyganie: najpierw dopasowanie po nazwie modelu (najbardziej
 // szczegółowe), potem po architekturze GGUF, na końcu ostrożny profil ogólny.
@@ -20,7 +20,7 @@ mod qwen3;
 mod qwen35;
 mod muse_glimmer;
 
-/// Czym model się przedstawia. Pochodzi z metadanych GGUF, a nie z nazwy pliku —
+/// Czym model się przedstawia. Pochodzi z metadanych GGUF, a nie z nazwy pliku -
 /// plik bywa przemianowany, metadane nie.
 #[derive(Clone, Debug, Default)]
 pub struct ModelIdentity {
@@ -135,7 +135,7 @@ pub fn resolve(identity: &ModelIdentity) -> ModelProfile {
 }
 
 /// Odczytuje tożsamość modelu z metadanych GGUF. Katalog safetensors nie nosi
-/// tych pól, więc opada na nazwę katalogu — jedyne, czym się tam przedstawia.
+/// tych pól, więc opada na nazwę katalogu - jedyne, czym się tam przedstawia.
 pub fn identify(path: &std::path::Path) -> ModelIdentity {
     if path.is_dir() {
         return ModelIdentity {
@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn nazwa_wygrywa_z_sama_architektura() {
         // Bielik i Mistral mają tę samą architekturę GGUF `llama`, a różne
-        // profile — dopasowanie po nazwie musi je rozdzielić.
+        // profile - dopasowanie po nazwie musi je rozdzielić.
         let bielik = resolve(&id("llama", "minitron-Bielik-7B-v3.0"));
         let mistral = resolve(&id("llama", "Mistral-7B-Instruct-v0.3"));
         assert_eq!(bielik.label, "bielik");

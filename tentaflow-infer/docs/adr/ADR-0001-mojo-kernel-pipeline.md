@@ -18,7 +18,7 @@ Mojo 1.0 beta syntax notes (differs from most published examples):
 
 ## Decision
 
-1. Kernel sources live in `kernels/mojo/src/` — one file per op family,
+1. Kernel sources live in `kernels/mojo/src/` - one file per op family,
    compile-time parameterized (dtype, quant, tile, arch capability).
 2. `kernels/mojo/build_kernels.mojo` (driver run via `pixi run mojo`) compiles
    every (kernel, specialization) pair and dumps PTX per target arch into
@@ -40,5 +40,5 @@ Mojo 1.0 beta syntax notes (differs from most published examples):
   PTX + JSON, versioned and reproducible.
 - Kernel ABI = plain C pointer/scalar params; golden tests compare Mojo-kernel
   output vs CPU reference dequant/math from `forge-formats`.
-- Nightly Mojo breakage cannot take down the runtime — regenerated artifacts
+- Nightly Mojo breakage cannot take down the runtime - regenerated artifacts
   are committed, and the previous PTX keeps working.

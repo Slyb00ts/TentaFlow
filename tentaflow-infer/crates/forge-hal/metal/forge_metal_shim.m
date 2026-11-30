@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: forge_metal_shim.m
-// Opis: Cienki shim C nad Metalem — odpowiednik forge_hip_shim.c po stronie
+// Opis: Cienki shim C nad Metalem - odpowiednik forge_hip_shim.c po stronie
 //       Apple. Rust nie mówi po Objective-C, a wciąganie całego drzewa bindingów
 //       kosztowałoby więcej niż te sto linii.
 //
 //       Dwa rozstrzygnięcia wynikają wprost z pomiaru EKS-A3
 //       (docs/pomiary/eks-a1-a3-apple-m4.md):
 //       * dyspozycja wewnątrz command buffera kosztuje 0,61 us, a osobny
-//         command buffer 19,6 us — dlatego shim wystawia bufor poleceń jako
+//         command buffer 19,6 us - dlatego shim wystawia bufor poleceń jako
 //         obiekt o własnym cyklu życia, do którego dokłada się wiele dyspozycji,
 //         a nie funkcję „uruchom kernel";
 //       * pamięć jest unified, więc bufory powstają jako `Shared` i oddają
@@ -114,7 +114,7 @@ void *fm_cmdbuf_new(void *queue) {
 
 /// Jedna dyspozycja dokładana do OTWARTEGO bufora poleceń.
 ///
-/// Argument o numerze i trafia na indeks i — bufor przez `setBuffer`, skalar
+/// Argument o numerze i trafia na indeks i - bufor przez `setBuffer`, skalar
 /// przez `setBytes`. Skalary idą zawsze ośmioma bajtami: shader czyta tyle,
 /// ile deklaruje jego typ, a nadmiar na little-endian nie zmienia wartości.
 void fm_dispatch(void *cmdbuf,

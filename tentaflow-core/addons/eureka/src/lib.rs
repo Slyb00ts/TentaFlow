@@ -72,7 +72,7 @@ pub extern "C" fn on_request(
         "retry_failed" => handle_retry_failed(&params),
         "recent" => handle_recent(&params),
         "stats" => handle_stats(),
-        _ => json!({"ok": false, "error": format!("Nieznane narzedzie: {}", tool_name)}),
+        _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
@@ -446,7 +446,7 @@ fn fetch_and_store_entry(id: i64) -> FetchResult {
     }) {
         Ok(response) => response,
         Err(e) => {
-            let message = format!("HTTP blad dla id={}: {}", id, e);
+            let message = format!("HTTP błąd dla id={}: {}", id, e);
             let _ = record_fetch_status(id, "error", None, &message);
             return FetchResult::Failed(FetchError { message });
         }
@@ -457,7 +457,7 @@ fn fetch_and_store_entry(id: i64) -> FetchResult {
         return FetchResult::Missing;
     }
     if response.status < 200 || response.status >= 300 {
-        let message = format!("Eureka zwrocila HTTP {} dla id={}", response.status, id);
+        let message = format!("Eureka zwróciła HTTP {} dla id={}", response.status, id);
         let _ = record_fetch_status(id, "error", Some(response.status as i64), &message);
         return FetchResult::Failed(FetchError { message });
     }
@@ -477,7 +477,7 @@ fn fetch_and_store_entry(id: i64) -> FetchResult {
             FetchResult::Stored(entry.to_json())
         }
         Err(e) => {
-            let message = format!("Blad zapisu SQLite dla id={}: {:?}", id, e);
+            let message = format!("Błąd zapisu SQLite dla id={}: {:?}", id, e);
             let _ = record_fetch_status(id, "error", Some(response.status as i64), &message);
             FetchResult::Failed(FetchError { message })
         }
@@ -725,7 +725,7 @@ fn required_id(params: &Value) -> Result<i64, String> {
                 .and_then(Value::as_str)
                 .and_then(|v| v.parse().ok())
         })
-        .ok_or_else(|| "Parametr id jest wymagany i musi byc liczba dodatnia".to_string())?;
+        .ok_or_else(|| "Parametr id jest wymagany i musi być liczbą dodatnią".to_string())?;
     if (DEFAULT_START_ID..=MAX_ENTRY_ID).contains(&id) {
         Ok(id)
     } else {
@@ -792,7 +792,7 @@ fn sql_i64(row: &SqlRow, index: usize) -> i64 {
 }
 
 fn sql_error(operation: &str, error: AbiError) -> Value {
-    json!({"ok": false, "error": format!("Blad SQLite w {}: {:?}", operation, error)})
+    json!({"ok": false, "error": format!("Błąd SQLite w {}: {:?}", operation, error)})
 }
 
 fn clamp_i64(value: i64, min: i64, max: i64) -> i64 {

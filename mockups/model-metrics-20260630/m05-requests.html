@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Statystyki · Eksplorator zapytań (M5)</title>
+<title>TentaFlow - Statystyki · Eksplorator zapytań (M5)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -91,7 +91,7 @@
   <div class="screen-header">
     <span class="num">M5</span>
     <h2>Eksplorator zapytań</h2>
-    <div class="desc">Drill-down request-level: każde zapytanie z jego fazami (admission → prefill → 1. token → decode). Queue oddzielony od prefillu — koniec przekłamanych liczb z czatu.</div>
+    <div class="desc">Drill-down request-level: każde zapytanie z jego fazami (admission → prefill → 1. token → decode). Queue oddzielony od prefillu - koniec przekłamanych liczb z czatu.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -125,7 +125,7 @@
 
         <div class="note-card section-card">
           <svg class="icon"><use href="#i-info"/></svg>
-          <div>Szczegóły pojedynczych zapytań są <strong>lokalne na nodzie-właścicielu</strong> (<code>compliance_ai_events</code>). Zapytania z innych nodów pobierane <strong>on-demand przez mesh</strong> — w przeciwieństwie do zagregowanego <code>model_metrics_rollup</code>, który każdy node ma w całości lokalnie.</div>
+          <div>Szczegóły pojedynczych zapytań są <strong>lokalne na nodzie-właścicielu</strong> (<code>compliance_ai_events</code>). Zapytania z innych nodów pobierane <strong>on-demand przez mesh</strong> - w przeciwieństwie do zagregowanego <code>model_metrics_rollup</code>, który każdy node ma w całości lokalnie.</div>
         </div>
 
         <div class="filterbar">
@@ -234,11 +234,11 @@
 
                         <div class="tl-marker">
                           <span class="pin"></span>
-                          <span><b>Admission / queue</b> 40 ms — czas w kolejce slotów silnika, <b>zanim</b> ruszył prefill.</span>
+                          <span><b>Admission / queue</b> 40 ms - czas w kolejce slotów silnika, <b>zanim</b> ruszył prefill.</span>
                         </div>
                         <div class="tl-marker">
                           <span class="pin" style="background:var(--info);box-shadow:0 0 7px var(--info)"></span>
-                          <span><b>Pierwszy token (TTFT) = 220 ms</b> — suma queue (40) + prefill (180). Liczona ze strumienia silnika, nie z wall-clocku Core.</span>
+                          <span><b>Pierwszy token (TTFT) = 220 ms</b> - suma queue (40) + prefill (180). Liczona ze strumienia silnika, nie z wall-clocku Core.</span>
                         </div>
 
                         <div class="mini-kpis">
@@ -256,7 +256,7 @@
                         </div>
 
                         <div class="callout">
-                          <strong>Queue jest oddzielony od prefillu.</strong> W czacie TTFT raportował wcześniej całą wartość 220 ms jako „prefill", maskując 40 ms admission. Tu fazy są rozdzielone — wolny prefill (model) odróżnisz od zatkanej kolejki slotów (obciążenie).
+                          <strong>Queue jest oddzielony od prefillu.</strong> W czacie TTFT raportował wcześniej całą wartość 220 ms jako „prefill", maskując 40 ms admission. Tu fazy są rozdzielone - wolny prefill (model) odróżnisz od zatkanej kolejki slotów (obciążenie).
                         </div>
                       </div>
                     </div>
@@ -275,14 +275,14 @@
                 <td><span class="caret">▸</span></td>
                 <td class="t-time">14:31:30</td>
                 <td>kasia</td><td>Qwen3.6-4B</td><td>phone-piotr</td><td>llama.cpp</td>
-                <td class="num">256</td><td class="num u-dim">—</td><td class="num u-dim">—</td><td class="num u-dim">—</td><td class="num">30 000</td>
+                <td class="num">256</td><td class="num u-dim">-</td><td class="num u-dim">-</td><td class="num u-dim">-</td><td class="num">30 000</td>
                 <td><span class="status-pill err">timeout</span></td>
               </tr>
               <tr class="req-row">
                 <td><span class="caret">▸</span></td>
                 <td class="t-time">14:31:01</td>
                 <td>bot-meeting</td><td>bge-m3</td><td>rig24</td><td>vLLM <span class="u-dim">(embed)</span></td>
-                <td class="num">480</td><td class="num u-dim">—</td><td class="num u-dim">—</td><td class="num u-dim">—</td><td class="num">95</td>
+                <td class="num">480</td><td class="num u-dim">-</td><td class="num u-dim">-</td><td class="num u-dim">-</td><td class="num">95</td>
                 <td><span class="status-pill ok">sukces</span></td>
               </tr>
               <tr class="req-row">
@@ -324,7 +324,7 @@
                 <td><span class="caret">▸</span></td>
                 <td class="t-time">14:29:36</td>
                 <td>tomek</td><td>Qwen3.6-27B</td><td>rig24</td><td>vLLM</td>
-                <td class="num">900</td><td class="num u-dim">—</td><td class="num u-dim">—</td><td class="num u-dim">—</td><td class="num">1 200</td>
+                <td class="num">900</td><td class="num u-dim">-</td><td class="num u-dim">-</td><td class="num u-dim">-</td><td class="num">1 200</td>
                 <td><span class="status-pill err">kontekst &gt; limit</span></td>
               </tr>
               <tr class="req-row">

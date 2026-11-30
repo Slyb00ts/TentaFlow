@@ -1,4 +1,4 @@
-// ===== File: praca.js — small shared interactions for the projekty-praca mockups =====
+// ===== File: praca.js - small shared interactions for the projekty-praca mockups =====
 // Everything is optional sugar: every screen must read correctly with JS disabled.
 (function () {
   var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -46,7 +46,7 @@
     var ind = '<span class="sp-ind" style="width:' + (n.lvl * 16) + 'px"></span>';
     var ico = n.lvl === 0 ? 'i-folder' : (n.group ? 'i-sitemap' : 'i-layers');
     var late = n.late ? '<span class="sp-late">' + n.late + ' po SLA</span>' : '';
-    var lock = n.closed ? '<span class="sp-closed" title="Podprojekt prywatny — widzą go tylko jawni członkowie"><svg class="icon"><use href="#i-lock"/></svg></span>' : '';
+    var lock = n.closed ? '<span class="sp-closed" title="Podprojekt prywatny - widzą go tylko jawni członkowie"><svg class="icon"><use href="#i-lock"/></svg></span>' : '';
     var t = n.href === '#' ? ' title="Ekran spoza tego zestawu mockupów"' : '';
     return '<a class="sp-row' + (n.group ? ' group' : '') + (n.id === current ? ' current' : '') + '" href="' + n.href + '"' + t + '>' + ind +
       '<svg class="icon"><use href="#' + ico + '"/></svg><span class="sp-name">' + n.name + (n.note ? '<small>' + n.note + '</small>' : '') + '</span>' + lock +

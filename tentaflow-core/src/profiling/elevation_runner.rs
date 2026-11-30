@@ -1,5 +1,5 @@
 // =============================================================================
-// File: profiling/elevation_runner.rs — single source of truth for spawning
+// File: profiling/elevation_runner.rs - single source of truth for spawning
 // elevated commands (sudo on POSIX, UAC on Windows). Collectors call into
 // this helper instead of building their own `Command::new("sudo")` so password
 // handling, kind validation and headless detection live in one place.
@@ -41,7 +41,7 @@ fn kind_label(k: ElevationKind) -> &'static str {
     }
 }
 
-/// One-stop helper for elevated subprocesses. All methods are static — there is
+/// One-stop helper for elevated subprocesses. All methods are static - there is
 /// no shared state; the elevation token is supplied per call.
 pub struct ElevationRunner;
 
@@ -110,7 +110,7 @@ impl ElevationRunner {
     /// Spawn `program` under `sudo -S`, feeding the token's password via stdin
     /// once and immediately closing it. The returned `Child` has `stdin` set to
     /// `Stdio::null()` for the caller's perspective (we already consumed it).
-    /// Stdout / stderr are inherited piped — the caller can rebind via the
+    /// Stdout / stderr are inherited piped - the caller can rebind via the
     /// returned child's handles before calling `wait`.
     pub async fn spawn_sudo(
         token: &ElevationToken,
@@ -221,7 +221,7 @@ impl ElevationRunner {
         Ok(child.id())
     }
 
-    /// Stub for non-Windows callers — uniform API surface.
+    /// Stub for non-Windows callers - uniform API surface.
     #[cfg(not(target_os = "windows"))]
     pub fn spawn_admin(_program: &str, _args: &[&str]) -> Result<u32, ElevationError> {
         Err(ElevationError::Other(

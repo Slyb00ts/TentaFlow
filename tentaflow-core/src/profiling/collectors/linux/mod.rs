@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/linux/mod.rs — Linux no-priv profile collectors (CPU util,
+// File: collectors/linux/mod.rs - Linux no-priv profile collectors (CPU util,
 // RAM, disk I/O, RAPL power, nvidia-smi GPU). Each submodule pairs a
 // ProfileCollector with a CollectorParser. Polling-based collectors run on a
 // dedicated std::thread; the nvidia-smi collector wraps a child process.

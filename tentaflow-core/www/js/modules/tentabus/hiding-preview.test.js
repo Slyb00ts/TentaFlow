@@ -217,7 +217,7 @@ test('the window opens on the newest message of the busiest partition and warns 
   closeAll();
   const { win, asked } = open();
   await tick();
-  assert.equal(norm(win._titleEl.textContent), 'Podgląd, jak widzi… — wizyty');
+  assert.equal(norm(win._titleEl.textContent), 'Podgląd, jak widzi… - wizyty');
   assert.match(norm(win.querySelector('.tb-audit-banner').textContent), /^Ten podgląd zapisuje się w dzienniku audytu\. Zapisujemy, kto oglądał, kiedy, którą wiadomość i jako kto\./);
   assert.match(win.querySelector('.tb-audit-banner').textContent, /Dostępny tylko dla administratora topiku\./);
   assert.deepEqual(asked, [{ kind: 'group', query: '' }]);

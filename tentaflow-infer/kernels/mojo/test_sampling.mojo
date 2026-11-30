@@ -1,4 +1,4 @@
-# ===== File: test_sampling.mojo — on-GPU numeric checks for sampling kernels =====
+# ===== File: test_sampling.mojo - on-GPU numeric checks for sampling kernels =====
 # Gates: argmax bit-match vs a sequential CPU scan (ties -> lowest index),
 # repetition-penalty math, top-k membership of every sampled id across 10k
 # fixed-seed draws, and per-(seed, step) determinism.
@@ -157,7 +157,7 @@ def main() raises:
                 distinct += 1
                 last = tok
     if distinct < 2:
-        raise Error("10k draws produced a single token — draw is not sampling")
+        raise Error("10k draws produced a single token - draw is not sampling")
     print("topk membership ok over", N_DRAWS, "draws")
 
     # --- determinism: same (seed, step) reproduces the same token ---

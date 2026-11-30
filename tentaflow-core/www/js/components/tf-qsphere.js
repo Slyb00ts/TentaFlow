@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-qsphere.js
-// Description: <tf-qsphere> — the Q-sphere of plan §13.6 (mockup Q15 "Stan"):
+// Description: <tf-qsphere> - the Q-sphere of plan §13.6 (mockup Q15 "Stan"):
 //              every basis state of the register is ONE point on a sphere,
 //              placed by its Hamming weight (|0…0⟩ at the north pole, |1…1⟩ at
 //              the south), sized by its probability and coloured by its phase.
@@ -10,13 +10,13 @@
 //              columns is unreadable past four qubits; the sphere stays legible
 //              because the empty states simply are not drawn.
 //
-//              Rendered as SVG rather than on a canvas — unlike a Bloch sphere
+//              Rendered as SVG rather than on a canvas - unlike a Bloch sphere
 //              this picture has one MARK PER STATE, and a mark is a thing a
 //              pointer hovers, a title describes and a screen reader reaches.
 //              Drag to orbit; the projection is `tf-bloch-sphere`'s own camera,
 //              so the two pictures on the same screen turn the same way.
 //
-//  Properties: state — {amplitudes|top, numQubits}, labels — i18n dict.
+//  Properties: state - {amplitudes|top, numQubits}, labels - i18n dict.
 //  Attributes: size (px, default 180), max-states (default 64), yaw, pitch.
 //  Events    : "orbit" detail {yaw, pitch} while the user turns the sphere.
 //
@@ -43,7 +43,7 @@ const DEFAULT_LABELS = {
 };
 
 // ---------------------------------------------------------------------------
-// Layout — pure
+// Layout - pure
 // ---------------------------------------------------------------------------
 
 export function hammingWeight(index) {
@@ -296,7 +296,7 @@ class TfQsphere extends HTMLElement {
       .map((p) => `|${p.key}⟩ ${(p.probability * 100).toFixed(1)}%`).join(', ')}`);
   }
 
-  /// The equator, drawn as the ellipse the camera makes of it — the horizon
+  /// The equator, drawn as the ellipse the camera makes of it - the horizon
   /// line that tells the eye which way the sphere is turned.
   _ring(half, radius, yaw, pitch) {
     const path = document.createElementNS(SVG_NS, 'path');

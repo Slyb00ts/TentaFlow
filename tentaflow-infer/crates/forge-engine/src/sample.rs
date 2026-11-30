@@ -1,4 +1,4 @@
-// ===== File: sample.rs — CPU sampling over f32 logits =====
+// ===== File: sample.rs - CPU sampling over f32 logits =====
 // v0 samples on the host (one small vector per step); the GPU sampling kernel
 // replaces this on the scheduler chunk without changing the interface.
 
@@ -210,7 +210,7 @@ pub fn compute_logprob(logits: &[f32], sampled: u32, top_n: usize) -> TokenLogpr
     }
 }
 
-/// xorshift64* — deterministic per-request stream, no rand dependency.
+/// xorshift64* - deterministic per-request stream, no rand dependency.
 pub struct Rng(u64);
 
 impl Rng {
@@ -356,7 +356,7 @@ impl Sampler {
 /// Per-sequence state for on-GPU sampling: the sanitized params, the
 /// deterministic (seed, step) counter the draw kernel hashes, and the
 /// distinct-token list feeding the repetition-penalty kernel. The logits
-/// themselves never leave the device — `Model::sample_last_logits` reads
+/// themselves never leave the device - `Model::sample_last_logits` reads
 /// back only the 8-byte result.
 pub struct GpuSampler {
     params: SamplingParams,
@@ -460,7 +460,7 @@ impl GpuSampler {
     /// Snapshot this sequence's params for one batched decode step, advancing
     /// the deterministic draw counter exactly like `sample_last_logits`.
     /// Greedy (temperature <= 0) collapses to `k = 1`, which the batched
-    /// top-k kernel resolves to the argmax (ties to the lowest id) — bit-exact
+    /// top-k kernel resolves to the argmax (ties to the lowest id) - bit-exact
     /// against the single-row greedy sampler.
     pub fn batch_params(&mut self, vocab: usize) -> SeqSampleParams {
         let p = &self.params;

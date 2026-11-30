@@ -8,7 +8,7 @@
 //          the answering node's own.
 //
 //          Append-only, and a rename is the one change that breaks every
-//          deployed peer while the round-trip tests stay green — ciborium tags
+//          deployed peer while the round-trip tests stay green - ciborium tags
 //          by NAME. A field added later MUST carry `#[serde(default)]`.
 // Example: MessageBody::SlaBody(SlaPayload::PolicyListRequest { org_id: None })
 // =============================================================================

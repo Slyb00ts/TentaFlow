@@ -1,4 +1,4 @@
-// ============ File: services/vector/milvus_backend.rs — external Milvus backend ============
+// ============ File: services/vector/milvus_backend.rs - external Milvus backend ============
 //
 // `VectorBackend` over an external Milvus server via the official gRPC client.
 // Selectable per addon (admin deploys Milvus + picks it in addon settings); the
@@ -100,7 +100,7 @@ fn value_column(field: &Field) -> FieldColumn {
 type MilvusResult<T> = std::result::Result<T, milvus::error::Error>;
 
 /// Map a Milvus scalar cell to our universal `FieldValue`. Returns `None` for
-/// NULL or for types that have no universal counterpart (vectors, arrays, …) —
+/// NULL or for types that have no universal counterpart (vectors, arrays, …) -
 /// those are simply omitted from the returned field set.
 fn value_to_field_value(v: &Value) -> Option<FieldValue> {
     match v {
@@ -353,7 +353,7 @@ impl VectorBackend for MilvusBackend {
             }
             // No explicit flush: Milvus persists via its own WAL (durable once the
             // RPC returns), and flushing per-write seals tiny segments that then
-            // need re-indexing before they are searchable — hurting latency.
+            // need re-indexing before they are searchable - hurting latency.
             client.upsert(coll, cols, None::<UpsertOptions>).await?;
             Ok::<(), milvus::error::Error>(())
         })
@@ -537,7 +537,7 @@ impl VectorBackend for MilvusBackend {
                 None => {
                     return Err(VectorError::Backend(format!(
                         "external Milvus collection '{}' cannot drop field '{}': Milvus does not \
-                         support online field removal — recreate the collection via an admin \
+                         support online field removal - recreate the collection via an admin \
                          migration",
                         self.collection, s.name
                     )))
@@ -545,7 +545,7 @@ impl VectorBackend for MilvusBackend {
                 Some(dt) if dt != s.field_type => {
                     return Err(VectorError::Backend(format!(
                         "external Milvus collection '{}' cannot change the type of field '{}': \
-                         Milvus does not support online type changes — recreate the collection \
+                         Milvus does not support online type changes - recreate the collection \
                          via an admin migration",
                         self.collection, s.name
                     )))

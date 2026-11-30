@@ -1,12 +1,12 @@
 // =============================================================================
-// File: tests/streaming_pickup_e2e.rs — M1.W7 Chunk D end-to-end pickup flow
+// File: tests/streaming_pickup_e2e.rs - M1.W7 Chunk D end-to-end pickup flow
 // =============================================================================
 //
 // Full HTTP roundtrip over the loopback for the Service-to-Core pickup API:
 //
 //   1. Driver inserts a synthetic frame into a `FrameStorage` and mints a
 //      `PickupToken` (this stands in for the addon-side `service_call_v1`
-//      path — Chunk C already covered that wiring; here we exercise the
+//      path - Chunk C already covered that wiring; here we exercise the
 //      bytes-leaving-the-process surface).
 //   2. Driver POSTs to a mock yolo backend with the rewritten payload
 //      (`frame_ref` + `pickup_token` + `service_id` + `request_id`).
@@ -21,7 +21,7 @@
 //
 // We use `hyper::server::conn::http1` directly (no axum dep) and `reqwest`
 // (already in `[dev-dependencies]` for other tests via the main dep). The
-// mock yolo is a second hyper server on a separate ephemeral port — this
+// mock yolo is a second hyper server on a separate ephemeral port - this
 // keeps the test honest about cross-process header propagation.
 
 use std::convert::Infallible;
@@ -96,7 +96,7 @@ fn frame_pickup_log_count(db: &DbPool, result_kind: &str) -> i64 {
 
 /// Spawn a hyper http1 server that exposes `/core/frame/pickup` backed by the
 /// real `handle_pickup` pure function. We keep this isolated from the dashboard
-/// server (which depends on Router/ServiceManager/JWT) — the goal is to prove
+/// server (which depends on Router/ServiceManager/JWT) - the goal is to prove
 /// the wire-level contract, not the auth surround.
 async fn spawn_core_pickup_server() -> CoreEnv {
     spawn_core_pickup_server_with(Duration::from_secs(30), [7u8; 32]).await
@@ -359,7 +359,7 @@ async fn yolo_handler(
 
     // Echo the first 16 bytes of the body back to the driver so the test can
     // assert end-to-end that the bytes leaving the LRU on the core side are
-    // exactly the bytes the receiving service observes — no truncation, no
+    // exactly the bytes the receiving service observes - no truncation, no
     // corruption, no header/body swap.
     let echo_prefix_len = bytes.len().min(16);
     let echo_prefix: Vec<u8> = bytes[..echo_prefix_len].to_vec();
@@ -381,7 +381,7 @@ async fn yolo_handler(
 }
 
 // -----------------------------------------------------------------------------
-// Driver helper — simulates the addon's `service_call_v1` mint + dispatch
+// Driver helper - simulates the addon's `service_call_v1` mint + dispatch
 // -----------------------------------------------------------------------------
 
 struct DispatchInput {
@@ -434,7 +434,7 @@ async fn drive_dispatch(
 // over loopback HTTP through a mock yolo back into core's /core/frame/pickup,
 // bytes survive the roundtrip, frame_pickup_log is written). It does NOT
 // exercise the addon-side `service_call_v1` (router lookup, rate limit,
-// alias_calls audit, QUIC) — those are covered by unit tests around
+// alias_calls audit, QUIC) - those are covered by unit tests around
 // `maybe_inject_pickup_token` / `log_alias_call` in
 // `host_functions/service.rs` and by the `pickup_core_model` bench. Full
 // WASM-guest → service_call_v1 → mock-yolo e2e is queued for M2.W11.
@@ -479,7 +479,7 @@ async fn test_e2e_pickup_wire_returns_bbox() {
     assert_eq!(body["pixel_format"].as_str().unwrap(), "rgb24");
     assert_eq!(body["bboxes"][0]["class"].as_str().unwrap(), "person");
     // Byte-content verification: mock yolo echoes back the first 16 bytes of
-    // the body it received from /core/frame/pickup — must match the sentinel
+    // the body it received from /core/frame/pickup - must match the sentinel
     // pattern we wrote into the LRU before the dispatch.
     let echo: Vec<u8> = body["echo_prefix"]
         .as_array()
@@ -571,7 +571,7 @@ async fn test_e2e_ttl_expired_returns_410() {
         .expect("send");
     assert_eq!(resp.status().as_u16(), 410);
     assert_eq!(frame_pickup_log_count(&core.db, "token_expired"), 1);
-    // Frame remains in storage — expiry does not consume the LRU entry.
+    // Frame remains in storage - expiry does not consume the LRU entry.
     assert_eq!(core.storage.len(), 1);
 }
 
@@ -589,7 +589,7 @@ async fn test_e2e_cross_service_rejected_on_wire() {
     let wire = token.wire();
 
     // Driver lies in the wire payload: token bound to "yolo-svc" but the JSON
-    // sent to yolo says "ocr-svc" — yolo forwards that header verbatim, and
+    // sent to yolo says "ocr-svc" - yolo forwards that header verbatim, and
     // core rejects on the header-cross-check path with HTTP 403.
     let resp = drive_dispatch(
         &yolo,
@@ -628,7 +628,7 @@ async fn test_e2e_cross_service_rejected_on_wire() {
 async fn test_e2e_missing_pickup_token_header_returns_400() {
     let core = spawn_core_pickup_server().await;
 
-    // Skip the yolo hop here — we are testing core's wire-level header
+    // Skip the yolo hop here - we are testing core's wire-level header
     // validation, not the addon-side dispatch. Hit /core/frame/pickup
     // directly with the token header omitted.
     let resp = reqwest::Client::new()

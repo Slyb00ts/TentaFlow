@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS addons (
 CREATE INDEX IF NOT EXISTS idx_addons_status ON addons(status);
 
 -- =========================================================
--- Addon: plik WASM (osobna tabela — duzy BLOB)
+-- Addon: plik WASM (osobna tabela - duzy BLOB)
 -- =========================================================
 CREATE TABLE IF NOT EXISTS addon_wasm (
     addon_id TEXT PRIMARY KEY REFERENCES addons(addon_id) ON DELETE CASCADE,
@@ -416,10 +416,10 @@ Nowe pliki w `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/`:
 src/
 ├── addon/                          # <-- NOWY MODUL GLOWNY
 │   ├── mod.rs                      # Eksport publiczny
-│   ├── manager.rs                  # AddonManager — lifecycle, install/uninstall/upgrade
+│   ├── manager.rs                  # AddonManager - lifecycle, install/uninstall/upgrade
 │   ├── registry.rs                 # Rejestr addonow w DB, manifest parser
 │   ├── manifest.rs                 # Parsowanie manifest.toml, walidacja
-│   ├── instance.rs                 # AddonInstance — lifecycle per instancja
+│   ├── instance.rs                 # AddonInstance - lifecycle per instancja
 │   ├── instance_pool.rs            # Pre-warmed WASM instance pool
 │   ├── wasm_runtime.rs             # Wasmtime Engine, Linker, Store setup
 │   ├── host_functions/             # Host functions (Core API dla addonow)
@@ -434,10 +434,10 @@ src/
 │   │   ├── secrets.rs              # get_secret, set_secret
 │   │   ├── log.rs                  # info, warn, error
 │   │   └── timer.rs                # set_interval, set_timeout
-│   ├── permissions.rs              # PermissionChecker — sprawdzanie uprawnien
+│   ├── permissions.rs              # PermissionChecker - sprawdzanie uprawnien
 │   ├── tools.rs                    # Rejestracja addon tools w LLM
 │   ├── flow_integration.rs         # Integracja bloczków addonow z flow engine
-│   └── ui_framework.rs             # Deklaratywny UI — model komponentow
+│   └── ui_framework.rs             # Deklaratywny UI - model komponentow
 │
 ├── auth/                           # <-- NOWY MODUL
 │   ├── mod.rs
@@ -447,29 +447,29 @@ src/
 │
 ├── events/                         # <-- NOWY MODUL
 │   ├── mod.rs
-│   ├── bus.rs                      # EventBus — publish/subscribe in-process
+│   ├── bus.rs                      # EventBus - publish/subscribe in-process
 │   ├── types.rs                    # Event enum, EventFilter, EventPayload
 │   └── dispatcher.rs              # Dispatch eventow do addonow (WASM call)
 │
 ├── audit/                          # <-- NOWY MODUL
 │   ├── mod.rs
-│   ├── logger.rs                   # AuditLogger — logowanie operacji
+│   ├── logger.rs                   # AuditLogger - logowanie operacji
 │   ├── retention.rs                # Rotacja logow (background task)
 │   └── query.rs                    # Wyszukiwanie/filtrowanie logow
 │
 ├── mesh/
-│   ├── crdt.rs                     # ISTNIEJACY — rozszerzamy CrdtOperation
-│   ├── crdt_store.rs               # ISTNIEJACY — rozszerzamy apply_to_db
+│   ├── crdt.rs                     # ISTNIEJACY - rozszerzamy CrdtOperation
+│   ├── crdt_store.rs               # ISTNIEJACY - rozszerzamy apply_to_db
 │   └── addon_sync.rs               # <-- NOWY: sync plikow .wasm przez mesh
 │
 ├── db/
-│   ├── migrations.rs               # ISTNIEJACY — dodajemy migracje 14-21
-│   └── models.rs                   # ISTNIEJACY — dodajemy nowe struktury
+│   ├── migrations.rs               # ISTNIEJACY - dodajemy migracje 14-21
+│   └── models.rs                   # ISTNIEJACY - dodajemy nowe struktury
 │
 └── flow_engine/
     ├── adapters/
     │   └── addon_block.rs           # <-- NOWY: adapter do wywolywania bloczków addonow
-    └── types.rs                     # ISTNIEJACY — rozszerzamy FlowNode
+    └── types.rs                     # ISTNIEJACY - rozszerzamy FlowNode
 ```
 
 Nowy crate SDK:
@@ -527,7 +527,7 @@ Jesli bufor za maly: zwraca wymagany rozmiar (addon realokuje i ponawia).
 ### 3.1 LLM API
 
 ```rust
-// Generowanie tekstu (synchroniczne — blokuje guest)
+// Generowanie tekstu (synchroniczne - blokuje guest)
 // prompt_ptr/len: wskaznik do UTF-8 stringa z promptem
 // model_ptr/len: opcjonalna nazwa modelu (0,0 = domyslny)
 // options_ptr/len: JSON z opcjami {temperature, max_tokens, ...}
@@ -541,7 +541,7 @@ fn llm_generate(
     out_len_ptr: i32,
 ) -> i32;
 
-// Generowanie strumieniowe — callback-based
+// Generowanie strumieniowe - callback-based
 // Rejestruje callback_id; Core wywola guest export `on_stream_chunk(callback_id, chunk_ptr, chunk_len)`
 // Zwraca callback_id (>0) lub blad (<0)
 fn llm_generate_stream(
@@ -636,7 +636,7 @@ fn ui_show_modal(
     ui_json_ptr: i32, ui_json_len: i32,
 ) -> i32;  // modal_id
 
-// Aktualizuj widget (partial update — tylko zmieniony fragment)
+// Aktualizuj widget (partial update - tylko zmieniony fragment)
 fn ui_update_widget(
     widget_id_ptr: i32, widget_id_len: i32,
     properties_json_ptr: i32, properties_json_len: i32,
@@ -824,11 +824,11 @@ Implementacja:
 ### 5.1 Hierarchia sprawdzania
 
 ```
-1. Admin bypass — user w grupie "admins" ma pelne uprawnienia
-2. Explicit deny — jawne odmowienie (granted=0) zawsze wygrywa
-3. User grant — uprawnienie per user (najwyzszy priorytet po deny)
-4. Group grant — uprawnienie per group (user dziedziczy z grup)
-5. Default deny — brak wpisu = brak uprawnienia
+1. Admin bypass - user w grupie "admins" ma pelne uprawnienia
+2. Explicit deny - jawne odmowienie (granted=0) zawsze wygrywa
+3. User grant - uprawnienie per user (najwyzszy priorytet po deny)
+4. Group grant - uprawnienie per group (user dziedziczy z grup)
+5. Default deny - brak wpisu = brak uprawnienia
 ```
 
 ### 5.2 Algorytm sprawdzania
@@ -966,7 +966,7 @@ pub enum CrdtOperation {
         clock: LamportClock,
     },
 
-    // === NOWE: Addon secrets (sync — juz szyfrowane) ===
+    // === NOWE: Addon secrets (sync - juz szyfrowane) ===
     UpsertAddonSecret {
         addon_id: String,
         user_id: Option<i64>,
@@ -996,23 +996,23 @@ pub enum CrdtOperation {
 | addons (metadane) | TAK | Kazdy node musi znac liste addonow |
 | addon_wasm (blobs) | WARUNKOWO | Sync jesli platforma targetu pasuje do noda |
 | addon_granted_permissions | TAK | Uprawnienia musza byc spojne |
-| addon_secrets | TAK | Juz szyfrowane — bezpiecznie sync |
+| addon_secrets | TAK | Juz szyfrowane - bezpiecznie sync |
 | addon_resource_limits | TAK | Limity musza byc spojne |
-| addon_instances | NIE | Runtime state — per host |
+| addon_instances | NIE | Runtime state - per host |
 | addon_storage | NIE | Sandbox per node |
-| addon_event_subscriptions | NIE | Runtime state — per host |
+| addon_event_subscriptions | NIE | Runtime state - per host |
 | audit_log | NIE | Per host (za duzo danych) |
 | addon_migrations | NIE | Per host |
 
 ### 6.3 Sync plikow WASM
 
-Osobny mechanizm (nie przez CRDT — pliki za duze):
+Osobny mechanizm (nie przez CRDT - pliki za duze):
 
 ```
 1. Node A instaluje addon -> CrdtOperation::UpsertAddon z wasm_hash_sha256
 2. Node B odbiera UpsertAddon, sprawdza czy ma plik .wasm o tym hashu
-3. Jesli NIE — sprawdza platform target (czy addon jest dla tego noda)
-4. Jesli TAK — wysyla QUIC request GET_ADDON_WASM {addon_id, hash} do dowolnego peera
+3. Jesli NIE - sprawdza platform target (czy addon jest dla tego noda)
+4. Jesli TAK - wysyla QUIC request GET_ADDON_WASM {addon_id, hash} do dowolnego peera
 5. Peer odpowiada strumieniem bajtow
 6. Node B weryfikuje SHA-256, zapisuje do addon_wasm
 7. Node B uruchamia migracje addonu i on_install()
@@ -1047,7 +1047,7 @@ strip = true
 ```rust
 // =============================================================================
 // Plik: lib.rs
-// Opis: Szablon addonu TentaFlow.AI — Hello World
+// Opis: Szablon addonu TentaFlow.AI - Hello World
 // =============================================================================
 
 use tentaflow_addon_sdk::prelude::*;
@@ -1241,7 +1241,7 @@ Core renderuje komponenty na aktualnym backendzie:
 ```
 Addon JSON ──► UIComponentTree ──► Backend Renderer
                                    ├── HTML/CSS (Dashboard www)
-                                   ├── WKWebView (iOS) — ten sam HTML
+                                   ├── WKWebView (iOS) - ten sam HTML
                                    └── [przyszlosc] WGPU (egui)
 ```
 
@@ -1256,14 +1256,14 @@ HTML renderer: mapowanie 1:1 na `<div>`, `<button>`, `<input>`, `<table>` z CSS 
 id = "tentaflow.teams"
 name = "Microsoft Teams"
 version = "1.0.0"
-description = "Integracja z Microsoft Teams — wiadomosci, pliki, kalendarz, bot na spotkaniach"
+description = "Integracja z Microsoft Teams - wiadomosci, pliki, kalendarz, bot na spotkaniach"
 author = "TentaFlow.AI"
 license = "MIT"
 min_core_version = "0.5.0"
 
 [platforms]
 targets = ["linux_x86_64", "linux_aarch64", "macos_x86_64", "macos_aarch64", "windows_x86_64"]
-# Pominiete: "android", "ios" — Teams bot wymaga stabilnej sieci
+# Pominiete: "android", "ios" - Teams bot wymaga stabilnej sieci
 
 [permissions]
 # Kazde uprawnienie z powodem (wyswietlanym adminowi)
@@ -1590,7 +1590,7 @@ pub enum AuditDetails {
 
 ## 13. Kolejnosc implementacji (fazy)
 
-### Faza 1: Fundament — Users, Groups, Permissions, DB
+### Faza 1: Fundament - Users, Groups, Permissions, DB
 
 | ID | Zadanie | Zlozonosc | Zaleznosci | Agent |
 |----|---------|-----------|------------|-------|
@@ -1618,7 +1618,7 @@ pub enum AuditDetails {
 | 2.7 | Host functions: secrets API (AES-256-GCM) | M | 2.1 | programista-rust |
 | 2.8 | Host functions: HTTP API (proxy z audit) | M | 2.1 | programista-rust |
 | 2.9 | Host functions: timer API | M | 2.1 | programista-rust |
-| 2.10 | AddonManager — install, uninstall, start, stop | L | 2.1, 2.2 | programista-rust |
+| 2.10 | AddonManager - install, uninstall, start, stop | L | 2.1, 2.2 | programista-rust |
 | 2.11 | Manifest parser (TOML) | M | - | programista-rust |
 | 2.12 | Resource limits enforcement (CPU, RAM per instance) | L | 2.2 | programista-rust |
 | 2.13 | Crash isolation (catch panic in WASM) | M | 2.1 | programista-rust |
@@ -1762,11 +1762,11 @@ Faza 5 (SSO) moze startowac jeszcze w trakcie Fazy 3.
 
 ## Istotne pliki referencyjne
 
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/db/migrations.rs` — istniejace migracje (13), dodajemy 14-21
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/db/models.rs` — istniejace modele DB, rozszerzamy
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/mesh/crdt.rs` — CrdtOperation enum do rozszerzenia
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/mesh/crdt_store.rs` — apply_to_db do rozszerzenia
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/mesh/pipeline.rs` — mesh pipeline (dodajemy addon sync)
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/flow_engine/types.rs` — FlowNode do rozszerzenia
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/routing/router.rs` — Router (addon tools rejestrowane tu)
-- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/Cargo.toml` — dodajemy wasmtime dependency
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/db/migrations.rs` - istniejace migracje (13), dodajemy 14-21
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/db/models.rs` - istniejace modele DB, rozszerzamy
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/mesh/crdt.rs` - CrdtOperation enum do rozszerzenia
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/mesh/crdt_store.rs` - apply_to_db do rozszerzenia
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/mesh/pipeline.rs` - mesh pipeline (dodajemy addon sync)
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/flow_engine/types.rs` - FlowNode do rozszerzenia
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/src/routing/router.rs` - Router (addon tools rejestrowane tu)
+- `/Users/critix/repos/dotnet/nextapp/TentaFlow.Core/Cargo.toml` - dodajemy wasmtime dependency

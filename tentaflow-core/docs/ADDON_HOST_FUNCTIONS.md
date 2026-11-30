@@ -1,4 +1,4 @@
-# Host Functions — Dokumentacja ABI addonow WASM
+# Host Functions - Dokumentacja ABI addonow WASM
 
 Addony TentaFlow dzialaja jako moduly WASM (WebAssembly) uruchamiane w sandboxie.
 Komunikacja z hostem (Core) odbywa sie wylacznie przez zdefiniowane host functions.
@@ -11,10 +11,10 @@ Dokumentacja zasad ACL i synchronizacji czesciowej dla autorow addonow jest w
 
 ## Konwencje ABI
 
-- Parametry tekstowe: `(ptr: i32, len: i32)` — wskaznik i dlugosc UTF-8 w pamieci guest
-- Bufor wyjsciowy: `(out_ptr: i32, out_capacity: i32, out_len_ptr: i32)` — wskaznik, pojemnosc, oraz wskaznik na u32 LE z faktycznym rozmiarem
+- Parametry tekstowe: `(ptr: i32, len: i32)` - wskaznik i dlugosc UTF-8 w pamieci guest
+- Bufor wyjsciowy: `(out_ptr: i32, out_capacity: i32, out_len_ptr: i32)` - wskaznik, pojemnosc, oraz wskaznik na u32 LE z faktycznym rozmiarem
 - Zwracana wartosc `i32`: kod statusu (0 = sukces, !=0 = blad)
-- Zwracana wartosc `i64` (packed): `(status << 32) | data_length` — status w gornych 32 bitach, dlugosc danych w dolnych
+- Zwracana wartosc `i64` (packed): `(status << 32) | data_length` - status w gornych 32 bitach, dlugosc danych w dolnych
 
 ### Limity payloadu (`PayloadKind`)
 
@@ -23,11 +23,11 @@ Kazda host function ktora przyjmuje payload od addona MUSI sprawdzic rozmiar prz
 | Kategoria | Max | Uzycie |
 |-----------|-----|--------|
 | `ServiceCall` | 8 MB | `service_call(alias, method, payload)` |
-| `SqlCombined` | 4 MB | `sql_exec/query` — query + params zlozone |
+| `SqlCombined` | 4 MB | `sql_exec/query` - query + params zlozone |
 | `VectorItem` | 1 MB | `vector_upsert` per item |
-| `UiRender` | 2 MB | `ui_render` — drzewo komponentow |
-| `Secret` | 64 KB | `secret_set/get` — wartosc |
-| `BusBatch` | 8 MB | `bus_publish_v1` input / `bus_consume_next_v1` output — do 1000 rekordow na wywolanie |
+| `UiRender` | 2 MB | `ui_render` - drzewo komponentow |
+| `Secret` | 64 KB | `secret_set/get` - wartosc |
+| `BusBatch` | 8 MB | `bus_publish_v1` input / `bus_consume_next_v1` output - do 1000 rekordow na wywolanie |
 
 ### out_cap retry pattern
 
@@ -77,7 +77,7 @@ Przekroczenie → `ABI_ERR_TIMEOUT` (4).
 
 ## Globalne kody bledow ABI
 
-Wartosci dodatnie (1..24) wprowadzone w F1a (M0.W2) sa kanoniczne dla nowych host functions (SQL, Alias, Camera, Streaming, Recording). Pre-F1a host functions (`storage_*`, `http_*`, `llm_*`, `ui_*`, `events_*`, `secret_*`) uzywaja starych stalych ujemnych (`ABI_ERR_PERMISSION = -1`, ...) — zachowanych dla wstecznej kompatybilnosci. Mapowanie jest jednoznaczne po znaku wartosci.
+Wartosci dodatnie (1..24) wprowadzone w F1a (M0.W2) sa kanoniczne dla nowych host functions (SQL, Alias, Camera, Streaming, Recording). Pre-F1a host functions (`storage_*`, `http_*`, `llm_*`, `ui_*`, `events_*`, `secret_*`) uzywaja starych stalych ujemnych (`ABI_ERR_PERMISSION = -1`, ...) - zachowanych dla wstecznej kompatybilnosci. Mapowanie jest jednoznaczne po znaku wartosci.
 
 | Kod | Stala (F1a) | Opis |
 |-----|-------------|------|
@@ -103,7 +103,7 @@ Wartosci dodatnie (1..24) wprowadzone w F1a (M0.W2) sa kanoniczne dla nowych hos
 | 19 | `ABI_ERR_RECORDING_PURGED` | Nagranie wyczyszczone (retention) |
 | 20 | `ABI_ERR_RECORDING_TIME_OUT_OF_RING` | Timestamp poza zakresem ring-buffera |
 | 21 | `ABI_ERR_PAYLOAD_TOO_LARGE` | Payload przekroczyl limit wielkosci |
-| 22 | `ABI_ERR_GATE_NOT_SATISFIED` | Gate niespelniony — operacja zablokowana |
+| 22 | `ABI_ERR_GATE_NOT_SATISFIED` | Gate niespelniony - operacja zablokowana |
 | 23 | `ABI_ERR_FRAME_TOKEN_INVALID` | PickupToken/FrameToken nieprawidlowy lub wygasly |
 | 24 | `ABI_ERR_FRAME_PURGED` | Frame zostal wyczyszczony |
 
@@ -135,7 +135,7 @@ Addon moze zadeklarowac wymagana wersje SDK rdzenia:
 sdk_version = ">=0.2.0, <1.0"  # semver VersionReq
 ```
 
-Pole jest opcjonalne — brak deklaracji = zakladamy kompatybilnosc.
+Pole jest opcjonalne - brak deklaracji = zakladamy kompatybilnosc.
 
 ### Mechanizm rejekcji
 
@@ -150,20 +150,20 @@ Dodanie nowej host function lub nowego pola manifestu nie wymaga bumpu (addony n
 
 ---
 
-## Audit log — risk_class
+## Audit log - risk_class
 
 Wpisy `audit_log` od F1a maja kolumne `risk_class` klasyfikujaca operacje wg RODO. Indeks partial `idx_audit_risk_class` (WHERE risk_class IN ('B','C')) umozliwia szybkie kwerendy zgodnosciowe.
 
 | Klasa | Kiedy uzyc |
 |-------|------------|
 | `A` | Operacje administracyjne / techniczne bez danych osobowych (start/stop, config) |
-| `B` | Operacje na danych osobowych zwyklych (RODO art. 6 — kontakty, identyfikatory) |
-| `C` | Dane wrazliwe / biometryczne / decyzje automatyczne (RODO art. 9, art. 22 — rozpoznanie twarzy, ADR) |
-| `unclassified` | Backward compat — wpisy sprzed F1a; domyslna wartosc kolumny |
+| `B` | Operacje na danych osobowych zwyklych (RODO art. 6 - kontakty, identyfikatory) |
+| `C` | Dane wrazliwe / biometryczne / decyzje automatyczne (RODO art. 9, art. 22 - rozpoznanie twarzy, ADR) |
+| `unclassified` | Backward compat - wpisy sprzed F1a; domyslna wartosc kolumny |
 
-Preferowane API host-side: `audit_log_with_risk(state, action, resource_type, resource_id, risk_class, related_claim_id, request_id, result, error_message)`. Stara funkcja `audit_log(...)` deleguje z `RiskClass::Unclassified` — istniejacy kod nie wymaga zmian.
+Preferowane API host-side: `audit_log_with_risk(state, action, resource_type, resource_id, risk_class, related_claim_id, request_id, result, error_message)`. Stara funkcja `audit_log(...)` deleguje z `RiskClass::Unclassified` - istniejacy kod nie wymaga zmian.
 
-`related_claim_id` (powiazany claim, F2) i `request_id` (korelacja wielu wpisow w obrebie jednego service_call) sa opcjonalne — przekazuj `None` gdy nie dotycza.
+`related_claim_id` (powiazany claim, F2) i `request_id` (korelacja wielu wpisow w obrebie jednego service_call) sa opcjonalne - przekazuj `None` gdy nie dotycza.
 
 ---
 
@@ -183,7 +183,7 @@ Pobiera wartosc powiazana z kluczem.
 | `key_len` | `i32` | Dlugosc klucza w bajtach |
 | `out_ptr` | `i32` | Wskaznik na bufor wyjsciowy |
 | `out_capacity` | `i32` | Pojemnosc bufora wyjsciowego |
-| `out_len_ptr` | `i32` | Wskaznik na 4 bajty — zostanie zapisana dlugosc wyniku (LE) |
+| `out_len_ptr` | `i32` | Wskaznik na 4 bajty - zostanie zapisana dlugosc wyniku (LE) |
 
 **Zwraca:** `ABI_OK` (0) przy sukcesie, `ABI_ERR_NOT_FOUND` (-3) jesli klucz nie istnieje.
 
@@ -229,7 +229,7 @@ Wykonuje request HTTP.
 | `method_ptr/len` | `i32` | Metoda HTTP (GET, POST, PUT, DELETE) |
 | `url_ptr/len` | `i32` | URL docelowy |
 | `headers_ptr/len` | `i32` | Naglowki jako JSON object `{"key": "value"}` |
-| `body_ptr/len` | `i32` | Body requestu (bajty, moze byc puste — len=0) |
+| `body_ptr/len` | `i32` | Body requestu (bajty, moze byc puste - len=0) |
 | `out_ptr/capacity` | `i32` | Bufor na odpowiedz JSON |
 
 **Zwraca:** packed `i64` = `(status << 32) | response_length`
@@ -272,7 +272,7 @@ Zapisuje zaszyfrowany sekret.
 
 **Bezpieczenstwo:**
 - Sekrety szyfrowane AES-256-GCM z unikalnym kluczem per addon per user
-- Klucze szyfrujace nigdy nie opuszczaja Core — addon otrzymuje tylko odszyfrowane dane
+- Klucze szyfrujace nigdy nie opuszczaja Core - addon otrzymuje tylko odszyfrowane dane
 - Sekrety usuwane przy deinstalacji addonu
 
 ---
@@ -310,7 +310,7 @@ Komunikacja miedzy addonami i z systemem przez event bus (pub/sub).
 
 ### `event_subscribe(topic_ptr, topic_len) -> i32`
 
-Subskrybuje topic — eventy beda dostarczane do `on_event()`.
+Subskrybuje topic - eventy beda dostarczane do `on_event()`.
 
 | Parametr | Typ | Opis |
 |----------|-----|------|
@@ -330,10 +330,10 @@ Publikuje event na topic.
 **Zwraca:** `ABI_OK` (0) przy sukcesie.
 
 **Topiki systemowe (tylko subskrypcja):**
-- `chat.message` — nowa wiadomosc w czacie
-- `chat.response` — odpowiedz LLM
-- `user.login` / `user.logout` — sesja uzytkownika
-- `addon.installed` / `addon.uninstalled` — cykl zycia addonow
+- `chat.message` - nowa wiadomosc w czacie
+- `chat.response` - odpowiedz LLM
+- `user.login` / `user.logout` - sesja uzytkownika
+- `addon.installed` / `addon.uninstalled` - cykl zycia addonow
 
 ---
 
@@ -403,7 +403,7 @@ Sprawdza czy uzytkownik ma dane uprawnienie.
 Read-only katalog organizacji wolajacej instancji: uzytkownicy, grupy, role
 RBAC i sama organizacja. Przeznaczony pod UI udostepniania (wybor osoby /
 grupy / organizacji). Wszystkie cztery funkcje sa output-only (bez payloadu
-wejsciowego) — zakres wyznacza host z `AddonState` instancji (`org_id`,
+wejsciowego) - zakres wyznacza host z `AddonState` instancji (`org_id`,
 domyslnie `org-default` dla instancji systemowych). Struktury CBOR pochodza
 z `tentaflow-sdk-spec::directory`. Audit log per outcome, risk class B.
 
@@ -417,11 +417,11 @@ Pola credentiali (`password_hash`, `sso_*`) nigdy nie przekraczaja ABI.
 
 **Wyjscie** (CBOR `DirectoryUsersOutput`):
 `{users: [{id, username, display_name, email?, groups: [group_id], is_active}]}`
-— `groups` niesie ID grup (`user_groups.id`), nie nazwy.
+- `groups` niesie ID grup (`user_groups.id`), nie nazwy.
 
 ### `directory_groups_v1(out_ptr, out_cap, out_len_ptr) -> i32`
 
-Grupy uzytkownikow. `user_groups` nie ma kolumny org — grupy sa globalne
+Grupy uzytkownikow. `user_groups` nie ma kolumny org - grupy sa globalne
 dla platformy; scoping org wyraza `member_count`, ktory liczy WYLACZNIE
 aktywnych uzytkownikow bedacych czlonkami organizacji wolajacego.
 
@@ -476,29 +476,29 @@ Generuje tekst za pomoca modelu LLM.
 - Model musi byc dostepny i skonfigurowany w systemie
 
 **System prompt:** opcjonalne pole `options.system` (string) ustawia wiadomosc roli
-`system` przed promptem uzytkownika — zamiast `[user]` request zawiera `[system, user]`.
+`system` przed promptem uzytkownika - zamiast `[user]` request zawiera `[system, user]`.
 Pusty / bialy string jest ignorowany (dotychczasowe zachowanie), a system prompt jest
 przycinany do 8192 znakow. Dotyczy zarowno `llm_generate`, jak i strumienia.
 
-### LLM streaming — `llm_generate_stream_start` / `llm_generate_stream_next` / `llm_generate_stream_cancel`
+### LLM streaming - `llm_generate_stream_start` / `llm_generate_stream_next` / `llm_generate_stream_cancel`
 
 Strumieniowe generowanie tekstu. `start` uruchamia pump-task konsumujacy router
 streaming (ta sama sciezka co `route_chat_completion_stream`, przez compliance
 `AiGatewayContext`) do kolejki per-strumien; addon odbiera PARTIE fragmentow.
 
 - `llm_generate_stream_start(prompt_ptr, prompt_len, model_ptr, model_len, options_ptr, options_len) -> i32`
-  — zwraca `callback_id > 0` albo ujemny kod bledu (`-1` brak `llm`, `-4`
+  - zwraca `callback_id > 0` albo ujemny kod bledu (`-1` brak `llm`, `-4`
   rate-limit, `-11` przekroczona kwota rownoleglych strumieni). `options` to JSON
-  `{temperature, max_tokens, top_p, system}` (`system` — patrz wyzej).
+  `{temperature, max_tokens, top_p, system}` (`system` - patrz wyzej).
 - `llm_generate_stream_next(in_ptr, in_len, out_ptr, out_cap, out_len_ptr) -> i32`
-  — wejscie CBOR `LlmStreamNextInput {callback_id, timeout_ms}` (timeout clampowany
+  - wejscie CBOR `LlmStreamNextInput {callback_id, timeout_ms}` (timeout clampowany
   do 30 s, dotyczy PIERWSZEGO fragmentu partii), wyjscie CBOR `LlmStreamNextOutput
   {chunks: [tekst...], finished: bool, finish_reason?, error?}`. Batch: jeden call
   zwraca WSZYSTKO co czeka w kolejce (nie 1 token). Pusta partia + `finished=false`
   = timeout, polluj dalej. Po `finished=true` `callback_id` jest niewazny.
   Uprawnienie `llm` jest rewalidowane przy KAZDYM `next` (cofniecie w trakcie
   blokuje kolejne pobrania).
-- `llm_generate_stream_cancel(callback_id) -> i32` — anuluje strumien, zwalnia slot
+- `llm_generate_stream_cancel(callback_id) -> i32` - anuluje strumien, zwalnia slot
   i ubija pump-task (drop strumienia backendu anuluje generacje).
 
 **Limity / zywotnosc:** max 4 rownolegle strumienie per addon; strumien bez `next`
@@ -519,7 +519,7 @@ Transkrybuje pojedyncze audio inline.
 | Pole wejscia (CBOR `SttTranscribeInput`) | Typ | Opis |
 |------------------------------------------|-----|------|
 | `audio` | `bytes` | Bajty audio (WAV/Opus/MP3...), max 25 MiB (`PayloadKind::AudioInline`) |
-| `mime` | `tstr` | Typ MIME (np. `audio/wav`) — okresla rozszerzenie pliku dla backendu |
+| `mime` | `tstr` | Typ MIME (np. `audio/wav`) - okresla rozszerzenie pliku dla backendu |
 | `sample_rate` | `u32?` | Informacyjnie |
 | `model` | `tstr?` | Pusty/brak = domyslny lokalny silnik (whisper) |
 | `language` | `tstr?` | ISO-639-1 (np. `pl`), pomija auto-detekcje |
@@ -537,7 +537,7 @@ model, language, prompt })`.
 
 ## 9. Network API (proxy TCP/UDP)
 
-Proxy sieciowe — addon nie laczy sie bezposrednio z siecia. Core proxy waliduje reguly,
+Proxy sieciowe - addon nie laczy sie bezposrednio z siecia. Core proxy waliduje reguly,
 zatwierdzenia, sprawdza DNS/IP (SSRF) i loguje kazda operacje.
 
 **Wymagane uprawnienie:** `network`
@@ -562,7 +562,7 @@ Nawiazuje polaczenie TCP/UDP wedlug reguly z manifestu.
 3. Znajdz regule w manifescie addonu
 4. Sprawdz zatwierdzenie reguly w DB (`approved=1`)
 5. Sprawdz limit polaczen (max 10 per instancja)
-6. DNS resolve + walidacja IP (SSRF — blokowanie adresow prywatnych)
+6. DNS resolve + walidacja IP (SSRF - blokowanie adresow prywatnych)
 7. Nawiaz polaczenie TCP/UDP z timeoutami
 8. Zapisz w ConnectionManager, zwroc conn_id
 
@@ -588,7 +588,7 @@ Odbiera dane z aktywnego polaczenia.
 
 **Zwraca:** packed `i64` = `(status << 32) | bytes_read`
 
-Timeout odczytu (60s) nie jest bledem krytycznym — zwraca 0 bajtow.
+Timeout odczytu (60s) nie jest bledem krytycznym - zwraca 0 bajtow.
 
 ### `net_close(conn_id) -> i32`
 
@@ -617,21 +617,21 @@ Zamyka aktywne polaczenie. Usuniecie z ConnectionManager powoduje drop socketu.
 
 ### Ochrona SSRF
 
-Walidacja IP przy kazdym polaczeniu — blokowane adresy:
+Walidacja IP przy kazdym polaczeniu - blokowane adresy:
 - Loopback: `127.0.0.0/8`, `::1`
 - Prywatne RFC 1918: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`
 - Link-local: `169.254.0.0/16`, `fe80::/10`
 - Metadata chmurowe: `169.254.169.254`
 - Unique local IPv6: `fd00::/8`
-- IPv4-mapped IPv6: `::ffff:x.x.x.x` — sprawdzany wewnetrzny adres IPv4
+- IPv4-mapped IPv6: `::ffff:x.x.x.x` - sprawdzany wewnetrzny adres IPv4
 
 ---
 
-## Manifest — kompletny format
+## Manifest - kompletny format
 
 Manifest addonu (`manifest.toml`) definiuje metadane, uprawnienia, narzedzia, reguly sieciowe i konfiguracje.
 
-### `[addon]` — metadane addonu
+### `[addon]` - metadane addonu
 
 ```toml
 [addon]
@@ -645,24 +645,24 @@ min_core_version = "0.1.0"         # Minimalna wersja Core
 wasm_file = "addon.wasm"           # Sciezka do pliku WASM (domyslnie "addon.wasm")
 ```
 
-### `[platforms]` — obsługiwane platformy
+### `[platforms]` - obsługiwane platformy
 
 ```toml
 [platforms]
 targets = ["linux_x86_64", "linux_aarch64", "macos_x86_64", "macos_aarch64", "windows_x86_64", "android", "ios"]
 ```
 
-### `[permissions]` — uprawnienia systemowe
+### `[permissions]` - uprawnienia systemowe
 
 ```toml
 [permissions]
-# Wymagane — bez nich addon nie zadziala
+# Wymagane - bez nich addon nie zadziala
 [[permissions.required]]
 type = "storage"        # Typ uprawnienia
 access = "rw"           # Poziom dostepu
 reason = "Przechowywanie stanu"  # Uzasadnienie dla admina
 
-# Opcjonalne — admin moze przyznac lub odmowic
+# Opcjonalne - admin moze przyznac lub odmowic
 [[permissions.optional]]
 type = "http"
 resource = "*"          # Wzorzec zasobu (opcjonalny)
@@ -675,7 +675,7 @@ reason = "Wykonywanie requestow HTTP"
 `audio`, `audio_capture`, `audio_play`, `tts`, `stt`, `camera`, `notifications`,
 `background`, `secrets`, `user_info`, `timer`, `addon_communicate`, `log`, `network`
 
-### `[[addon_permissions]]` — granularne uprawnienia deklarowane przez addon
+### `[[addon_permissions]]` - granularne uprawnienia deklarowane przez addon
 
 ```toml
 [[addon_permissions]]
@@ -685,7 +685,7 @@ description = "Pozwala addonowi zarzadzac uzytkownikami"
 category = "admin"
 ```
 
-### `[config_schema]` — schemat konfiguracji (JSON Schema)
+### `[config_schema]` - schemat konfiguracji (JSON Schema)
 
 ```toml
 [config_schema]
@@ -695,7 +695,7 @@ properties.language = { type = "string", title = "Jezyk", enum = ["pl", "en"], d
 properties.max_results = { type = "integer", title = "Maks. wynikow", default = 10, minimum = 1, maximum = 100 }
 ```
 
-### `[tools]` — narzedzia LLM (tool calling)
+### `[tools]` - narzedzia LLM (tool calling)
 
 ```toml
 [tools]
@@ -705,7 +705,7 @@ description = "Wyszukuje dane w zewnetrznym serwisie"
 parameters = '{"type":"object","properties":{"query":{"type":"string","description":"Fraza wyszukiwania"}},"required":["query"]}'
 ```
 
-### `[[network_rules]]` — reguly sieciowe TCP/UDP
+### `[[network_rules]]` - reguly sieciowe TCP/UDP
 
 ```toml
 [[network_rules]]
@@ -728,7 +728,7 @@ required = false            # false = addon dziala bez tej reguly
 **Wazne:** Kazda regula wymaga zatwierdzenia admina (`approved=1`) przed uzyciem.
 Niezatwierdzone reguly zwracaja `ABI_ERR_NETWORK_RULE_NOT_APPROVED` (-9) przy probie polaczenia.
 
-### `[resources]` — limity zasobow
+### `[resources]` - limity zasobow
 
 ```toml
 [resources]
@@ -739,7 +739,7 @@ storage_mb = 10             # Limit storage w MB
 rate_limit_rps = 10         # Limit requestow per sekunde
 ```
 
-### `[lifecycle]` — timeouty cyklu zycia
+### `[lifecycle]` - timeouty cyklu zycia
 
 ```toml
 [lifecycle]
@@ -748,7 +748,7 @@ start_timeout_ms = 5000     # Timeout on_start()
 stop_timeout_ms = 3000      # Timeout on_stop()
 ```
 
-### `[ui]` — deklaracja paneli UI
+### `[ui]` - deklaracja paneli UI
 
 ```toml
 [ui]
@@ -758,7 +758,7 @@ has_dashboard_widget = false    # Addon ma widget na dashboardzie
 
 ---
 
-## Przyklad — kompletny manifest
+## Przyklad - kompletny manifest
 
 ```toml
 [addon]
@@ -832,7 +832,7 @@ has_dashboard_widget = true
 
 ## 10. Nowe API w F1a (planowane do implementacji)
 
-Sekcja informacyjna — pelna dokumentacja per API zostanie dodana wraz z
+Sekcja informacyjna - pelna dokumentacja per API zostanie dodana wraz z
 implementacja w odpowiednich tygodniach planu F1a. Zarys w
 `notes/tentavision-plan.md` §6 (ABI kontrakty).
 
@@ -843,7 +843,7 @@ implementacja w odpowiednich tygodniach planu F1a. Zarys w
 | **Camera** | `camera_add_v1`, `camera_list_v1`, `camera_get_v1`, `camera_snapshot_v1`, `camera_discover_v1`, `camera_test_connection_v1`, `camera_health_v1`, `camera_credentials_rotate_v1`, `camera_remove_v1`, `camera_update_v1` | M0.W2 stub, M2 pelne |
 | **Streaming** | `stream_subscribe_v1`, `stream_next_v1`, `stream_close_v1` | M0.W2 stub, M2 pelne |
 | **Recording** | `recording_save_segment_v1`, `recording_save_snapshot_v1`, `recording_get_url_v1`, `recording_stats_v1`, `frame_url_v1` | M0.W2 stub, M2 pelne (basic) |
-| **service_call (extended)** | `service_call_v1(alias, method, payload)` — istniejace `service_call` rozszerzone o parametr `method` | M0.W2 stub, M2 pelne |
+| **service_call (extended)** | `service_call_v1(alias, method, payload)` - istniejace `service_call` rozszerzone o parametr `method` | M0.W2 stub, M2 pelne |
 | **Vector** | `vector_upsert_v1`, `vector_search_v1`, `vector_delete_v1` | F1c P3 (see section 16) |
 | **Claims/Gates** | `claim_add_v1`, `claim_check_v1`, `claim_revoke_v1`, `gate_check_v1`, `gate_enforce_v1` | F2 |
 | **Flow** | `flow_invoke_v1`, `flow_status_v1`, `flow_list_v1`, `flow_get_v1` | F2 |
@@ -864,13 +864,13 @@ manifestu: `docs/ADDON_MANIFEST.md`. Testy: `tests/addon_manifest_parsing.rs`.
 
 ---
 
-## 11. SQL API (F1a M1.W4 — zaimplementowane)
+## 11. SQL API (F1a M1.W4 - zaimplementowane)
 
 Per-addon SQLite. Kazdy addon dostaje wlasny plik bazy `~/.tentaflow/addons/<addon_id>/data.db`
 z WAL mode, `foreign_keys=ON`, `synchronous=NORMAL`, `busy_timeout=5s`. Izolacja
 przez FS sandbox (`addon/fs_sandbox.rs`) + walidacje `addon_id` regex
 `^[a-z0-9][a-z0-9-]{0,63}$`. DDL (CREATE/ALTER/DROP/VACUUM/PRAGMA itp.) jest
-zablokowane w runtime — schemat zmienia sie wylacznie przez migracje z bundle
+zablokowane w runtime - schemat zmienia sie wylacznie przez migracje z bundle
 addona.
 
 ### Wymagania manifestu
@@ -935,7 +935,7 @@ wylacznie przez migrations, ktore sa wersjonowane przez hash.
 
 ### SQL injection protection
 
-Wszystkie parametry sa bindowane przez `rusqlite::params_from_iter` — nigdy
+Wszystkie parametry sa bindowane przez `rusqlite::params_from_iter` - nigdy
 string concat. Wartosc `"'; DROP TABLE x;--"` jako parametr zostanie zapisana
 literalnie do TEXT kolumny, bez interpretacji jako SQL.
 
@@ -953,7 +953,7 @@ literalnie do TEXT kolumny, bez interpretacji jako SQL.
 
 Deklaracja `encryption = "at-rest"` w manifescie jest akceptowana w F1a, ale
 NIE wymusza szyfrowania (SQLCipher integration planowane w F8). Runtime
-loguje warning przy install. Addon dziala normalnie — plik `data.db` jest
+loguje warning przy install. Addon dziala normalnie - plik `data.db` jest
 plain SQLite.
 
 ### sql_exec_v1
@@ -970,7 +970,7 @@ sql_exec_v1(
 ) -> i32
 ```
 
-Input `params_json` — JSON array (pusty `[]` = brak parametrow). Wartosci:
+Input `params_json` - JSON array (pusty `[]` = brak parametrow). Wartosci:
 
 | JSON | SQLite |
 |------|--------|
@@ -1107,7 +1107,7 @@ Kazde wywolanie SQL host function pisze do `audit_log` przez `audit_log_with_ris
 ## 12. Aliases (readonly)
 
 Readonly query metadanych aliasow AI w globalnej tabeli `model_aliases`.
-Addon **nie tworzy ani nie deaktywuje** aliasow przez ABI w runtime —
+Addon **nie tworzy ani nie deaktywuje** aliasow przez ABI w runtime -
 zarzadzanie cyklem zycia aliasow nalezy do core (lifecycle hooks):
 
 - **install** → `install_manifest_aliases` czyta `[[alias]]` z manifestu i
@@ -1127,7 +1127,7 @@ Permission wymagana przez ponizsze host functions: `alias.read`
 
 Zwraca metadane aliasu jako TOML. **Pola statystyczne**
 (`last_used_target`, `last_used_at`, `calls_24h`, `fallback_calls_24h`) sa
-stripowane gdy caller nie jest ownerem aliasu — chroni przed wyciekiem
+stripowane gdy caller nie jest ownerem aliasu - chroni przed wyciekiem
 wzorcow uzycia miedzy addonami.
 
 | Parametr | Typ | Opis |
@@ -1154,10 +1154,10 @@ fallback_calls_24h = 3
 ```
 
 **Errors:**
-- `ABI_OK` (0) — sukces
-- `ABI_ERR_PERMISSION` (1) — brak `alias.read`
-- `ABI_ERR_NOT_FOUND` (2) — alias nie istnieje
-- `ABI_ERR_OUTPUT_BUFFER_TOO_SMALL` (6) — `out_cap` za maly (`*out_len_ptr` ma wymagany rozmiar)
+- `ABI_OK` (0) - sukces
+- `ABI_ERR_PERMISSION` (1) - brak `alias.read`
+- `ABI_ERR_NOT_FOUND` (2) - alias nie istnieje
+- `ABI_ERR_OUTPUT_BUFFER_TOO_SMALL` (6) - `out_cap` za maly (`*out_len_ptr` ma wymagany rozmiar)
 
 ### `alias_list_owned_v1(out_ptr, out_cap, out_len_ptr) -> i32`
 
@@ -1166,7 +1166,7 @@ TOML array `AliasInfo` (z pelnymi statystykami, bo zawsze owner).
 
 **Errors:**
 - `ABI_OK` (0)
-- `ABI_ERR_PERMISSION` (1) — brak `alias.read`
+- `ABI_ERR_PERMISSION` (1) - brak `alias.read`
 - `ABI_ERR_OUTPUT_BUFFER_TOO_SMALL` (6)
 
 ### SDK API (Rust)
@@ -1178,7 +1178,7 @@ pub fn alias_get(id: &str) -> Result<AliasInfo, AbiError>;
 pub fn alias_list_owned() -> Result<Vec<AliasInfo>, AbiError>;
 ```
 
-### Przyklad — addon sprawdza w `on_tick` czy jego alias jest aktywny
+### Przyklad - addon sprawdza w `on_tick` czy jego alias jest aktywny
 
 Admin moze w panelu M16 deaktywowac alias mimo ze addon jest zainstalowany.
 Addon powinien wykrywac taki stan i graceful-fallback:
@@ -1187,11 +1187,11 @@ Addon powinien wykrywac taki stan i graceful-fallback:
 fn on_tick(_ts: i64) -> i32 {
     match alias_get("teams-stt") {
         Ok(info) if info.is_active => {
-            // alias dostepny — normalna sciezka
+            // alias dostepny - normalna sciezka
             run_stt_pipeline();
         }
         Ok(_) => {
-            log_warn("alias 'teams-stt' jest nieaktywny — pomijam tick STT");
+            log_warn("alias 'teams-stt' jest nieaktywny - pomijam tick STT");
         }
         Err(AbiError::NotFound) => {
             // wariant defensywny: alias zostal usuniety przez admina (M16)
@@ -1203,14 +1203,14 @@ fn on_tick(_ts: i64) -> i32 {
 }
 ```
 
-## 13. Camera API (F1a M1.W6 — TentaVision)
+## 13. Camera API (F1a M1.W6 - TentaVision)
 
 Camera ingest layer dla addonow video (TentaVision). Wszystkie host functions
 sa gated za cargo feature `camera`, ktore wciaga zalezosci GStreamer. Payload
 input/output to TOML (nie JSON).
 
 **Scope F1a:** wylacznie vendor `fake_file` (mp4 loop via GStreamer
-`filesrc`). RTSP, ONVIF discovery i rotacja credentialow przyjda w F1b/F1c —
+`filesrc`). RTSP, ONVIF discovery i rotacja credentialow przyjda w F1b/F1c -
 host functions sa zaimplementowane juz teraz jako noop zeby stabilizowac
 ABI dla SDK.
 
@@ -1224,7 +1224,7 @@ ABI dla SDK.
 
 **Ownership guard:** wszystkie operacje (read i write) sa zakreslone do
 kamer nalezacych do wywolujacego addona (`owner_addon_id = caller.addon_id`).
-Cudzy `camera_id` zwraca `NotFound` — nie `Permission` — zeby nie wyciekac
+Cudzy `camera_id` zwraca `NotFound` - nie `Permission` - zeby nie wyciekac
 przez side-channel istnienia kamer innych addonow.
 
 ### Sygnatury ABI
@@ -1242,7 +1242,7 @@ camera_test_connection_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -
 camera_credentials_rotate_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
 ```
 
-### Schematy TOML — `camera_add`
+### Schematy TOML - `camera_add`
 
 Input:
 ```toml
@@ -1264,11 +1264,11 @@ status = "starting"
 
 Bledy: `CameraVendorUnsupported` (vendor poza whitelist), `Operation`
 (target_fps poza zakresem, pusty display_name, niewlasciwy retention_class,
-zly TOML), `Permission`, `Conflict` (kolizja na partial unique index —
+zly TOML), `Permission`, `Conflict` (kolizja na partial unique index -
 zazwyczaj wewnetrzny rollback rozwiazuje), `CameraUnreachable`
 (file_not_found / symlink na ścieżce).
 
-### Schematy TOML — `camera_list` / `camera_get`
+### Schematy TOML - `camera_list` / `camera_get`
 
 `camera_list` (bez wejscia) zwraca:
 ```toml
@@ -1295,11 +1295,11 @@ Runtime metryki (`status`, `fps_actual`, `last_frame_at`, `status_message`)
 pochodza z supervisora; gdy session nie zyje (np. po restarcie hosta),
 fallback na wartosci z DB.
 
-### Schematy TOML — `camera_update`
+### Schematy TOML - `camera_update`
 
 ```toml
 camera_id = "cam_xyz"
-# Wszystkie ponizsze pola opcjonalne — pomin pole zeby zostawic bez zmian.
+# Wszystkie ponizsze pola opcjonalne - pomin pole zeby zostawic bez zmian.
 display_name = "Front gate v2"
 target_fps = 25
 resolution_width = 1920
@@ -1308,11 +1308,11 @@ retention_class = "B"
 profile = "high_quality"
 ```
 
-`vendor` i `url` NIE mogą byc updateowane — zmiana wymaga `camera_remove` +
-`camera_add`. F1a: runtime config supervisora nie jest rebuiltowany —
+`vendor` i `url` NIE mogą byc updateowane - zmiana wymaga `camera_remove` +
+`camera_add`. F1a: runtime config supervisora nie jest rebuiltowany -
 nowy target_fps wchodzi po remove+add. Bledy jak w `camera_add`.
 
-### Schematy TOML — `camera_remove`
+### Schematy TOML - `camera_remove`
 
 Input:
 ```toml
@@ -1325,7 +1325,7 @@ removed = true
 Soft-delete (stamps `removed_at`). Re-add tego samego `camera_id` jest
 dozwolony (partial unique index na `camera_id WHERE removed_at IS NULL`).
 
-### Schematy TOML — `camera_snapshot`
+### Schematy TOML - `camera_snapshot`
 
 Input:
 ```toml
@@ -1346,7 +1346,7 @@ F1a: inline base64. Limit `PayloadKind::ServiceCall` = 8 MB. 1280x720 RGB24
 przekroczy limit → `PayloadTooLarge`. F1c wprowadzi `SnapshotRef` z M1.W7
 LRU frame storage.
 
-### Schematy TOML — `camera_health`
+### Schematy TOML - `camera_health`
 
 Input:
 ```toml
@@ -1363,7 +1363,7 @@ frames_total = 12345
 frames_dropped = 0
 ```
 
-### Schematy TOML — `camera_discover`
+### Schematy TOML - `camera_discover`
 
 Brak inputu. F1a output:
 ```toml
@@ -1371,7 +1371,7 @@ discovered = []
 ```
 F1b doda RTSP + ONVIF probe.
 
-### Schematy TOML — `camera_test_connection`
+### Schematy TOML - `camera_test_connection`
 
 Input:
 ```toml
@@ -1386,7 +1386,7 @@ message = "fake_file path readable"
 Albo `ok = false` z `message` opisujacym przyczyne (symlink, brak pliku,
 nieprawidlowy URL).
 
-### Schematy TOML — `camera_credentials_rotate`
+### Schematy TOML - `camera_credentials_rotate`
 
 Input:
 ```toml
@@ -1399,7 +1399,7 @@ rotated = false
 reason = "f1a_noop_fake_file_has_no_credentials"
 ```
 
-### Przyklad — addon dodaje kamere i co tick odswieża metryki
+### Przyklad - addon dodaje kamere i co tick odswieża metryki
 
 ```rust
 use tentaflow_addon_sdk::prelude::*;
@@ -1433,7 +1433,7 @@ fn on_tick(_ts: i64) -> i32 {
 ```
 
 
-## 14. Streaming + Service-to-Core API (F1a M1.W7 — TentaVision)
+## 14. Streaming + Service-to-Core API (F1a M1.W7 - TentaVision)
 
 Wymaga `--features camera` w kompilacji core. Trzy host functions dla addona
 plus jeden Service-to-Core HTTP endpoint dla mikroserwisow AI.
@@ -1466,7 +1466,7 @@ camera_supervisor  →  FrameStorage LRU (frame_<uuid>)
 | Input TOML | `target = "camera:<camera_id>"` + opcjonalnie `[filter] max_fps skip_frames` |
 | Output TOML | `stream_id = "stream_<uuid>"` |
 
-Ownership enforced — addon moze subscribe TYLKO do wlasnych kamer. Cross-addon
+Ownership enforced - addon moze subscribe TYLKO do wlasnych kamer. Cross-addon
 subscribe zwraca `NotFound` (zapobiega enumeracji cudzych camera_id).
 
 ### `stream_next_v1`
@@ -1478,7 +1478,7 @@ subscribe zwraca `NotFound` (zapobiega enumeracji cudzych camera_id).
 | Input TOML | `stream_id = "stream_<uuid>"` + `timeout_ms = <0..5000>` |
 | Output TOML | `type = "frame" \| "drop" \| "camera_offline" \| "timeout"` + pola zalezne |
 
-Frame bytes NIE sa inline w odpowiedzi — addon dostaje `frame_ref` + metadata.
+Frame bytes NIE sa inline w odpowiedzi - addon dostaje `frame_ref` + metadata.
 Zeby przekazac ramke do service uzyj `service_call_v1` z `frame_ref` w
 payloadzie (core wystawi `PickupToken` automatycznie).
 
@@ -1502,7 +1502,7 @@ count = 12
 type = "camera_offline"
 reason = "removed"
 
-# Timeout — brak ramki w timeout_ms
+# Timeout - brak ramki w timeout_ms
 type = "timeout"
 ```
 
@@ -1518,7 +1518,7 @@ type = "timeout"
 Drop slot → channel closes → kolejny `stream_next` z tym `stream_id` zwraca
 `StreamNotFound`.
 
-### PickupToken — security model
+### PickupToken - security model
 
 ```
 PickupToken wire = base64(json({raw_ref, service_id, request_id, expiry_unix_ms, one_shot})).base64(HMAC-SHA256(signing_key, payload_b64))
@@ -1527,25 +1527,25 @@ PickupToken wire = base64(json({raw_ref, service_id, request_id, expiry_unix_ms,
 - **Signing key:** 32B random z `OsRng`, generowany przy starcie procesu.
   Restart procesu invaliduje wszystkie outstanding tokeny (akceptowalne, TTL 30s).
 - **TTL:** 30s default (DEFAULT_TTL w `services/pickup_tokens/mod.rs`).
-- **One-shot:** `AtomicBool::compare_exchange(false, true)` — pierwszy
+- **One-shot:** `AtomicBool::compare_exchange(false, true)` - pierwszy
   pickup wygrywa, drugi dostaje 403 `unauthorized` (replay detected).
 - **Cross-service:** payload zawiera `service_id`; pickup wymaga
-  `X-Service-Id == payload.service_id` — token wystawiony dla service A
+  `X-Service-Id == payload.service_id` - token wystawiony dla service A
   zwroci 403 jezeli probowac uzyc dla service B.
-- **Constant-time HMAC verify** przez `subtle::ConstantTimeEq` — bez timing leaks.
+- **Constant-time HMAC verify** przez `subtle::ConstantTimeEq` - bez timing leaks.
 - **Inflight DashMap** sweep co 60s, retention 2× TTL.
 
 ### Service-to-Core HTTP API
 
-`POST /core/frame/pickup` — bez JWT, bez Origin check (CSRF exempt). Service
+`POST /core/frame/pickup` - bez JWT, bez Origin check (CSRF exempt). Service
 autoryzuje sie wylacznie przez token.
 
 | Header request | Opis |
 |----------------|------|
 | `X-Pickup-Token` | Wire token (payload_b64.signature_b64) |
-| `X-Frame-Raw-Ref` | `frame_<uuid>` — musi rownac sie `payload.raw_ref` |
-| `X-Service-Id` | Recipient service id — musi rownac sie `payload.service_id` |
-| `X-Request-Id` | UUID — musi rownac sie `payload.request_id` |
+| `X-Frame-Raw-Ref` | `frame_<uuid>` - musi rownac sie `payload.raw_ref` |
+| `X-Service-Id` | Recipient service id - musi rownac sie `payload.service_id` |
+| `X-Request-Id` | UUID - musi rownac sie `payload.request_id` |
 
 | Status | Opis | `frame_pickup_log.result` |
 |--------|------|---------------------------|
@@ -1596,7 +1596,7 @@ fn process_camera(camera_id: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## 15. Recording API + frame_url (F1a M1.W8 — TentaVision)
+## 15. Recording API + frame_url (F1a M1.W8 - TentaVision)
 
 7 host functions zarzadzaja trwalymi nagraniami (PNG snapshot, MP4 segment) plus
 multi-use signed URL-ami do raw frames z LRU. Wszystkie wywolania chronione sa
@@ -1617,7 +1617,7 @@ otrzyma "missing import" przy instancjonowaniu.
 | `frame_url_v1` | `recording.read` | B |
 
 `audit_log_with_risk` wpisuje klase ryzyka rownego `retention_class` rekordu
-(`A`/`B`/`C`/`Unclassified`) — niezalezna kopia jest zapisana w wierszu
+(`A`/`B`/`C`/`Unclassified`) - niezalezna kopia jest zapisana w wierszu
 `recordings.retention_class`, wiec audit chain zachowuje sie nawet jesli
 kamera zostanie pozniej zmodyfikowana.
 
@@ -1626,7 +1626,7 @@ kamera zostanie pozniej zmodyfikowana.
 - Tylko snapshot PNG (RGB24 → `image::codecs::png`).
 - Segmenty MP4 przez GStreamer `x264enc tune=zerolatency` + `mp4mux` z
   `file://` source (np. fakefile loop). RTSP live tap dochodzi w F1b.
-- Brak automatycznej retencji — wszystkie nagrania trzeba czyscic recznie przez
+- Brak automatycznej retencji - wszystkie nagrania trzeba czyscic recznie przez
   `recording_purge_v1`.
 - `recording_get_stream_v1` zwraca bajty inline (base64 w TOML) z hard-cap 8 MiB.
   Dla wiekszych artefaktow trzeba uzyc `recording_get_url_v1` + HTTP handler
@@ -1671,7 +1671,7 @@ created_at = 1715789000
 
 **Logika:**
 1. ownership: `cameras WHERE camera_id=? AND owner_addon_id=AddonState.id`,
-2. `frame_storage().get(...)` — peek, brak remove,
+2. `frame_storage().get(...)` - peek, brak remove,
 3. weryfikacja `frame.metadata.camera_id == camera_id` (defense-in-depth),
 4. `save_snapshot_rgb24(...)` → PNG na dysku,
 5. `INSERT INTO recordings` z `kind='snapshot'` + retention,
@@ -1687,11 +1687,11 @@ retention_class = "C"                         # opcjonalne
 ```
 
 `source_url` jest **wyprowadzane host-side** z wiersza `cameras.url` dla
-`camera_id` przypisanego do wolajacego addona — addon nigdy nie podaje go
+`camera_id` przypisanego do wolajacego addona - addon nigdy nie podaje go
 sam, co eliminuje wektor czytania dowolnych plikow hosta przez segment.
 W F1a akceptujemy wylacznie `vendor='fake_file'`. Plik segmentu jest zawsze
 najpierw zapisywany do `<final>.mp4.tmp` i atomowo (`rename`) promowany do
-`<final>.mp4` dopiero po pomyslnej finalizacji `mp4mux` — niepelnych mp4
+`<final>.mp4` dopiero po pomyslnej finalizacji `mp4mux` - niepelnych mp4
 nie ma na dysku.
 
 **Output:** identyczny `SavedRecordingOut` jak snapshot, z `duration_ms`
@@ -1767,7 +1767,7 @@ expires_unix_ms = ...
 **Logika:** weryfikacja ze frame istnieje (peek przez `frame_storage.get`,
 brak remove), nastepnie weryfikacja ownership posrednio: `cameras WHERE
 camera_id = frame.metadata.camera_id AND owner_addon_id = AddonState.id`. URL
-jest multi-use az do `exp` — addon moze pobrac frame wiele razy w obrebie TTL.
+jest multi-use az do `exp` - addon moze pobrac frame wiele razy w obrebie TTL.
 
 ### SDK example (Rust addon)
 
@@ -1801,7 +1801,7 @@ fn capture_and_share(camera_id: &str) -> Result<(), Box<dyn std::error::Error>> 
 }
 ```
 
-## 16. Vector API (F1c P3 — TentaVision)
+## 16. Vector API (F1c P3 - TentaVision)
 
 Embedded HNSW per-addon per-namespace vector indexes backed by
 [`usearch`](https://github.com/unum-cloud/usearch) with mmap on-disk
@@ -1820,7 +1820,7 @@ Required permissions:
 | `vector.write` | `vector_upsert_v1`, `vector_delete_v1` |
 
 Every namespace must be declared in the addon manifest under
-`[[vector_namespace]]` — dim + metric + optional gate are pinned at
+`[[vector_namespace]]` - dim + metric + optional gate are pinned at
 install time, addons cannot create ad-hoc namespaces at runtime.
 
 ```toml
@@ -1829,7 +1829,7 @@ name = "faces"
 dimensions = 512
 distance = "cosine"      # cosine | euclidean | dot
 data_class = "B"
-gate = "d4-historical"   # optional — when present, vector_search MUST
+gate = "d4-historical"   # optional - when present, vector_search MUST
                          # carry a non-empty gate_claim_id
 ```
 
@@ -1837,7 +1837,7 @@ gate = "d4-historical"   # optional — when present, vector_search MUST
 
 All three calls use TOML for input and output. Vector payloads
 (`vector_b64`, `query_b64`) are base64-encoded little-endian f32 bytes
-— a 512-dim vector encodes to ~2.7 KB, well within the `VectorItem`
+- a 512-dim vector encodes to ~2.7 KB, well within the `VectorItem`
 1 MiB payload limit.
 
 ### `vector_upsert_v1(input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32`
@@ -1884,7 +1884,7 @@ ref_id = 42
 score = 0.0731
 ```
 
-`k` is capped at 1000. `score` is the raw metric distance — lower means
+`k` is capped at 1000. `score` is the raw metric distance - lower means
 closer for cosine/euclidean; for `dot` it is `1 - dot product`. Risk
 class B; audited as `vector.search`. Returns `GateNotSatisfied` (code
 22) when the namespace declares a gate and the claim id is missing or
@@ -1914,11 +1914,11 @@ Risk class B; audited as `vector.delete`.
 ```rust
 use tentaflow_addon_sdk::prelude::*;
 
-// Upsert — returns the namespace count after the write.
+// Upsert - returns the namespace count after the write.
 let embedding: [f32; 512] = compute_face_embedding(&frame);
 let count = vector_upsert("faces", 17, &embedding)?;
 
-// Search — gate_claim_id is None when the namespace declares no gate.
+// Search - gate_claim_id is None when the namespace declares no gate.
 let hits: Vec<VectorHit> = vector_search("faces", &embedding, 10, None)?;
 for h in &hits {
     log_info(&format!("ref={} distance={:.4}", h.ref_id, h.score));
@@ -1938,13 +1938,13 @@ let removed = vector_delete("faces", 17)?;
 | `Permission` | 1 | Missing `vector.read` / `vector.write` |
 | `NotFound` | 2 | Namespace not declared in manifest, or `vector_delete`/`vector_search` against a namespace that has never been written |
 | `Operation` | 5 | Invalid payload, bad b64, dim mismatch, invalid namespace name, k=0 or k>1000 |
-| `OutputBufferTooSmall` | 6 | `out_cap` retry — `out_len_ptr` holds the required size |
+| `OutputBufferTooSmall` | 6 | `out_cap` retry - `out_len_ptr` holds the required size |
 | `QuotaExceeded` | 11 | Per-addon namespace count > 10 or total vectors > 1 000 000 |
 | `PayloadTooLarge` | 21 | Input > 1 MiB or output > 1 MiB |
 | `GateNotSatisfied` | 22 | Namespace declares a gate; `gate_claim_id` missing or empty |
 
 
-## 17. Policy / Gate API (F1c P4 — TentaVision)
+## 17. Policy / Gate API (F1c P4 - TentaVision)
 
 Addon-facing API for verifying DPIA / FRIA / legal-grant / consent claims
 issued by an administrator. Used to gate D4 face re-identification and any
@@ -1962,7 +1962,7 @@ Input TOML:
 ```toml
 gate_id = "d4-historical"            # id of [[gate]] declared in manifest
 claim_id = "claim-dpia-faces-2026"   # the claim issued via `tentaflow-cli policy issue`
-resource_scope = "faces"             # optional — vector namespace / alias id
+resource_scope = "faces"             # optional - vector namespace / alias id
 ```
 
 Output TOML:
@@ -1989,9 +1989,9 @@ reason = "claim revoked: claim-x (reason: audit fail)"
 ```
 
 Errors:
-- `AbiError::Permission` (1) — addon lacks `policy.read`.
-- `AbiError::NotFound` (2) — `gate_id` not declared in manifest.
-- `AbiError::Operation` (5) — malformed TOML input.
+- `AbiError::Permission` (1) - addon lacks `policy.read`.
+- `AbiError::NotFound` (2) - `gate_id` not declared in manifest.
+- `AbiError::Operation` (5) - malformed TOML input.
 
 ### 17.2 Implicit enforcement in vector_search_v1
 
@@ -2000,18 +2000,18 @@ denies with `AbiError::GateNotSatisfied` (22) unless the addon passes
 `gate_claim_id = "<claim>"` AND the engine accepts it. Denial reason
 codes (in audit `details`):
 
-- `gate_claim_id_missing` — namespace gated but no claim passed.
-- `gate_not_declared_in_manifest` — manifest gate id missing (should
+- `gate_claim_id_missing` - namespace gated but no claim passed.
+- `gate_not_declared_in_manifest` - manifest gate id missing (should
   not happen post-install).
-- `claim_not_found` — claim id not in `policy_claims`.
-- `claim_revoked` — claim was revoked via `tentaflow-cli policy revoke`.
-- `claim_outside_validity` — `valid_from..valid_until` does not contain
+- `claim_not_found` - claim id not in `policy_claims`.
+- `claim_revoked` - claim was revoked via `tentaflow-cli policy revoke`.
+- `claim_outside_validity` - `valid_from..valid_until` does not contain
   current UTC time.
-- `claim_type_mismatch` — claim's `claim_type` does not match the gate's
+- `claim_type_mismatch` - claim's `claim_type` does not match the gate's
   required type.
-- `claim_scope_mismatch` — claim was narrowed to a different addon /
+- `claim_scope_mismatch` - claim was narrowed to a different addon /
   namespace.
-- `missing_required_signer` — no signer with a required role.
+- `missing_required_signer` - no signer with a required role.
 
 ### 17.3 SDK wrappers
 
@@ -2026,7 +2026,7 @@ let result = tentaflow_sdk::gate_check_scoped(
     "d4-historical", "claim-dpia-faces-2026", Some("faces"))?;
 ```
 
-A `valid=false` return is NOT an `AbiError` — the addon explicitly
+A `valid=false` return is NOT an `AbiError` - the addon explicitly
 asked for an inspection and may decide to surface the denial to the
 operator (e.g. as a UI toast) before retrying with a different claim.
 
@@ -2042,13 +2042,13 @@ Every call emits one audit row:
 
 ### 17.5 Issuance (admin only)
 
-Claims are issued via `tentaflow-cli policy issue` — there is no
+Claims are issued via `tentaflow-cli policy issue` - there is no
 addon-side ABI for creating, revoking, or signing claims. See
 `docs/POLICY_CLAIMS.md` (forthcoming) or the F1c implementation note
 `notes/tentavision-f1c-implementation.md` Phase 4 for the full CLI
 surface.
 
-## 18. Bus API (M3b — TentaBus addon host functions, PLAN §6.4)
+## 18. Bus API (M3b - TentaBus addon host functions, PLAN §6.4)
 
 Five host functions bridging `tentaflow-bus`'s topic/partition log to
 addons: one batch-publish call and a handle+batch consume quartet
@@ -2056,12 +2056,12 @@ addons: one batch-publish call and a handle+batch consume quartet
 "nigdy per komunikat" discipline as the Streaming API (§14): the WASM
 boundary costs ~1-5us per crossing, so every call here carries a BATCH,
 never a single message. Wire format is CBOR (`tentaflow-sdk-spec::
-protocol::bus`), not the TOML shown below — TOML is used only as a
+protocol::bus`), not the TOML shown below - TOML is used only as a
 readable illustration of the shape, same convention §14/§17 use.
 
 ### Wybor instancji TentaBus
 
-TentaBus nie jest singletonem — organizacja moze miec wiecej niz jedna
+TentaBus nie jest singletonem - organizacja moze miec wiecej niz jedna
 zainstalowana instancje. Id instancji ma ksztalt `tentabus-<8 malych
 znakow hex>` (`bus::instance::BusInstanceId::parse`). Dlatego
 `bus_publish_v1` i `bus_consume_open_v1` przyjmuja opcjonalne
@@ -2073,25 +2073,25 @@ Rozstrzyganie robi `host_functions/bus.rs::resolve_bus_instance`:
 
 | `instance_id` | Zachowanie |
 |---------------|------------|
-| podane | `BusInstanceId::parse`, potem `app_gate::instance_enabled` — id o zlym ksztalcie, niezainstalowane albo wylaczone konczy sie `Operation` (5) |
-| pominiete | `app_gate::sole_enabled_instance` — sukces TYLKO gdy dokladnie jedna instancja jest wlaczona |
+| podane | `BusInstanceId::parse`, potem `app_gate::instance_enabled` - id o zlym ksztalcie, niezainstalowane albo wylaczone konczy sie `Operation` (5) |
+| pominiete | `app_gate::sole_enabled_instance` - sukces TYLKO gdy dokladnie jedna instancja jest wlaczona |
 
 Gdy `instance_id` jest pominiete, a wlaczonych instancji jest zero
 (`SoleInstanceError::None`/`Disabled`), wiecej niz jedna (`Ambiguous(n)`)
-albo samo zapytanie o liste instancji zawiodlo (`Lookup`) — host NIE
+albo samo zapytanie o liste instancji zawiodlo (`Lookup`) - host NIE
 zgaduje i zwraca `Operation` (5). Ten sam kod dostaje wywolanie
 wskazujace instancje wlaczona, ktorej silnik nie jest uruchomiony
 (`bus::instance()` zwraca `None`).
 
 Przy niejednoznacznosci host loguje `bus: {n} enabled TentaBus instances
-— set instance_id`, ale addon dostaje sam kod `Operation` (5) — nazwy
+- set instance_id`, ale addon dostaje sam kod `Operation` (5) - nazwy
 instancji NIE przechodza przez ABI. Addon, ktory ma dzialac w
 organizacji z wieloma instancjami, musi wiec znac `instance_id` z
 wlasnej konfiguracji; nie da sie go wyciagnac z odpowiedzi hosta.
 
 Pole jest `#[cbor(default)]` (`tentaflow-sdk-spec::protocol::bus`), wiec
 payload z SDK sprzed jego wprowadzenia dekoduje sie do `None`, czyli na
-sciezke `sole_enabled_instance` — stary addon dziala bez zmian, dopoki
+sciezke `sole_enabled_instance` - stary addon dziala bez zmian, dopoki
 wlaczona jest dokladnie jedna instancja.
 
 Nierozstrzygnieta instancja jest audytowana jako `result = "error"`,
@@ -2100,7 +2100,7 @@ uprawnienia, wiec brak uprawnienia nadal wygrywa i daje `Permission` (1).
 
 Zatrzymanie instancji zamyka jej konsumentow: `bus::native` wola
 `close_consumers_for_instance`, ktore usuwa z rejestru hosta wylacznie
-wpisy tej instancji — konsumenci pozostalych instancji zyja dalej.
+wpisy tej instancji - konsumenci pozostalych instancji zyja dalej.
 
 ### `bus_publish_v1`
 
@@ -2108,14 +2108,14 @@ wpisy tej instancji — konsumenci pozostalych instancji zyja dalej.
 |------|---------|
 | Permission | `bus.publish`, resource = `topic` |
 | Risk | B |
-| Input | `topic`, `records: [{key?, headers?, payload}]` (do 1000 rekordow / 8 MB — `PayloadKind::BusBatch`), `create_if_missing?`, `instance_id?` (patrz "Wybor instancji TentaBus") |
-| Output | `published = <u32>` (`PublishResult::accepted`, zsumowane po wszystkich partycjach), `schema_rejected = <u32>` (`PublishResult::schema_rejected` — rekordy odrzucone przez walidacje schematu i przekierowane do `__dlq.<topic>` przy `validation = dlq`, PLAN-F3 §4.5; `0` dla tematu bez schematu; liczy tylko rekordy, ktorych kopie zapisano w DLQ), `schema_dropped = <u32>` (`PublishResult::schema_dropped` — rekordy odrzucone przez walidacje, ktorych kopii nie udalo sie zapisac w DLQ: utracone, ani opublikowane, ani w DLQ) |
+| Input | `topic`, `records: [{key?, headers?, payload}]` (do 1000 rekordow / 8 MB - `PayloadKind::BusBatch`), `create_if_missing?`, `instance_id?` (patrz "Wybor instancji TentaBus") |
+| Output | `published = <u32>` (`PublishResult::accepted`, zsumowane po wszystkich partycjach), `schema_rejected = <u32>` (`PublishResult::schema_rejected` - rekordy odrzucone przez walidacje schematu i przekierowane do `__dlq.<topic>` przy `validation = dlq`, PLAN-F3 §4.5; `0` dla tematu bez schematu; liczy tylko rekordy, ktorych kopie zapisano w DLQ), `schema_dropped = <u32>` (`PublishResult::schema_dropped` - rekordy odrzucone przez walidacje, ktorych kopii nie udalo sie zapisac w DLQ: utracone, ani opublikowane, ani w DLQ) |
 
 ```toml
 topic = "orders.created"
 create_if_missing = false
 [[records]]
-key = "order-1"          # bstr — surowe bajty, nie string
+key = "order-1"          # bstr - surowe bajty, nie string
 payload = "..."          # bstr
 [[records.headers]]
 name = "content-type"
@@ -2128,19 +2128,19 @@ Korelacja (TB-02): naglowek rekordu `correlation-id` (ASCII
 w ktorym dziala blok addonu (`invoke_block` przekazuje je z kontekstu flow);
 poza przebiegiem host nadaje kazdemu rekordowi wlasne id (UUID v7).
 Konsument, ktory publikuje dalej rekord przeczytany z tematu, musi odeslac
-wartosc `tf.correlation_id` jako `correlation-id` — broker usuwa kazdy
+wartosc `tf.correlation_id` jako `correlation-id` - broker usuwa kazdy
 naglowek `tf.*` przysłany przez wolajacego.
 
-Audytowane KAZDE wywolanie (`ok`/`denied`/`error`) — to jest granica
+Audytowane KAZDE wywolanie (`ok`/`denied`/`error`) - to jest granica
 "open"-owa dla publish (nie ma osobnego `bus_publish_open`), nie
 per-rekord w srodku batcha. Bledy: `NotFound` (2, temat nie istnieje i
 `create_if_missing=false`), `Permission` (1), `PayloadTooLarge` (21,
 >1000 rekordow lub >8 MB), `QuotaExceeded` (11), `Backpressure` (17,
 throttling producenta, a tez partycja, ktora w tej chwili nie ma lidera
 mogacego przyjac zapis: trwajaca elekcja, za malo replik w ISR, brak
-przypisania — nic nie zapisano, mozna powtorzyc po chwili), `Timeout` (4,
+przypisania - nic nie zapisano, mozna powtorzyc po chwili), `Timeout` (4,
 zapis MOGL trafic do logu: wyslany do lidera na innym wezle bez odpowiedzi
-albo repliki nie potwierdzily go w czasie — nie powtarzac bez klucza
+albo repliki nie potwierdzily go w czasie - nie powtarzac bez klucza
 idempotencji tematu lub tozsamosci producenta, bo powtorka moze zapisac
 rekordy drugi raz), `Operation` (5, `instance_id` nierozstrzygniety).
 
@@ -2151,7 +2151,7 @@ lidera (TB-04); addon nie musi wiedziec, ktory wezel prowadzi temat.
 
 | Pole | Wartosc |
 |------|---------|
-| Permission | `bus.subscribe`, resource = kazdy z `topics` (fail-closed — jeden odmowiony temat blokuje caly `open`) |
+| Permission | `bus.subscribe`, resource = kazdy z `topics` (fail-closed - jeden odmowiony temat blokuje caly `open`) |
 | Risk | B |
 | Input | `topics: [string]`, `group`, `commit_mode?` (`"auto_after_success"` domyslnie \| `"explicit"` \| `"at_most_once"`), `instance_id?` (patrz "Wybor instancji TentaBus") |
 | Output | `consumer_id = "busc_<uuid>"` |
@@ -2160,14 +2160,14 @@ Otwiera `ConsumerHandle` (jedna `bus_groups` DB row per grupa/temat,
 offset cursor) i rejestruje go w per-addon rejestrze hosta. Limity:
 8 rownoleglych konsumentow na addon, 128 globalnie
 (`AbiError::QuotaExceeded`). Idle-reaper zamyka konsumenta bez
-`next`/`commit` przez 300s — crashniety addon nie zostawia trwale
+`next`/`commit` przez 300s - crashniety addon nie zostawia trwale
 otwartego cursora. `Operation` (5) gdy `instance_id` nie da sie
 rozstrzygnac.
 
 Konsument addonu NIE jest przekazywany do lidera (TB-04, P7): jego uchwyt
 zyje na jednym wezle. `open` na wezle, ktory nie prowadzi tematu, odmawia
-kodem `NoAvailableTarget` (3) — nie `Backpressure`, bo powtorzenie tego samego
-wywolania na tym wezle nic nie zmieni — a wiersz audytu `bus.consume.open`
+kodem `NoAvailableTarget` (3) - nie `Backpressure`, bo powtorzenie tego samego
+wywolania na tym wezle nic nie zmieni - a wiersz audytu `bus.consume.open`
 (`error`) nazywa wezel lidera (`leader_node_id=...`; "not known yet" gdy
 przypisanie jeszcze nie dotarlo). Addon z konsumentem dziala na wezle lidera
 tematu albo ponawia `open` po zmianie przypisania.
@@ -2176,21 +2176,21 @@ tematu albo ponawia `open` po zmianie przypisania.
 
 | Pole | Wartosc |
 |------|---------|
-| Permission | `bus.subscribe`, resource = kazdy temat konsumenta — sprawdzane PONOWNIE na kazdym wywolaniu, nie tylko przy `open` |
+| Permission | `bus.subscribe`, resource = kazdy temat konsumenta - sprawdzane PONOWNIE na kazdym wywolaniu, nie tylko przy `open` |
 | Risk | B |
 | Input | `consumer_id`, `max_records` (clamp 1..1000), `max_wait_ms` (clamp 0..5000) |
 | Output | `kind = "batch" \| "empty"` + `records: [{topic, partition, offset, timestamp_ms, key?, headers?, payload}]` |
 
-`fetch` jest ograniczony bajtami, nie liczba rekordow — zwrocona liczba
+`fetch` jest ograniczony bajtami, nie liczba rekordow - zwrocona liczba
 rekordow moze byc wieksza lub mniejsza niz `max_records`, nigdy nie
 zakladac dokladnego dopasowania. `kind = "empty"` (pusty `records`)
-oznacza ze okno long-poll uplynelo bez nowych danych — normalny wynik,
+oznacza ze okno long-poll uplynelo bez nowych danych - normalny wynik,
 NIE blad, addon ma po prostu zapytac ponownie.
 
-**NIE audytowane na sukces** — ani `batch`, ani `empty` (PLAN §8.2:
+**NIE audytowane na sukces** - ani `batch`, ani `empty` (PLAN §8.2:
 zakaz audytu per-wiadomosc/per-batch dla busa). Odmowa uprawnienia
 (gdy `bus.subscribe` zostal cofniety w trakcie sesji) JEST audytowana
-za kazdym razem — to jest test bezpieczenstwa bramki P12 ("brak
+za kazdym razem - to jest test bezpieczenstwa bramki P12 ("brak
 uprawnienia = odmowa na `open` i na kazdym `next`").
 
 Uchwyt zyje na wezle, na ktorym zostal otwarty (konsument addonu nie jest
@@ -2218,14 +2218,14 @@ NIE audytowane na sukces (per-batch, ten sam hot-path co `next`).
 
 | Pole | Wartosc |
 |------|---------|
-| Permission | `bus.subscribe` (bez resource — plaska kontrola, symetrycznie z `stream_close_v1`) |
+| Permission | `bus.subscribe` (bez resource - plaska kontrola, symetrycznie z `stream_close_v1`) |
 | Risk | B |
 | Input | `consumer_id` |
 | Output | `closed = true` |
 
 Usuwa konsumenta z rejestru hosta. Kolejne `next`/`commit` z tym samym
 `consumer_id` zwracaja `NotFound` (2). Audytowane zawsze (`ok` na
-zamkniecie, `denied` gdy `consumer_id` juz nie istnieje — terminalne
+zamkniecie, `denied` gdy `consumer_id` juz nie istnieje - terminalne
 zdarzenie cyklu zycia handle'a, ta sama konwencja co `stream_close_v1`).
 
 ### SDK wrappers
@@ -2237,10 +2237,10 @@ let record = tentaflow_sdk::BusRecord {
     payload: b"{}".to_vec(),
 };
 
-// Dokladnie jedna wlaczona instancja — host rozstrzyga ja sam.
+// Dokladnie jedna wlaczona instancja - host rozstrzyga ja sam.
 let published = tentaflow_sdk::bus_publish("orders.created", &[record.clone()], false)?;
 
-// Wiecej niz jedna wlaczona instancja — trzeba ja nazwac, inaczej
+// Wiecej niz jedna wlaczona instancja - trzeba ja nazwac, inaczej
 // `Operation` (5). `bus_publish_on` zwraca pelny `BusPublishOutcome`
 // (`published`, `schema_rejected`, `schema_dropped`), tak jak `bus_publish_ex`.
 let outcome = tentaflow_sdk::bus_publish_on(

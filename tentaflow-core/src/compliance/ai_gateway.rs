@@ -25,7 +25,7 @@ use super::repository::{
 /// Procesowy przelacznik egzekwowania limitow tokenow, ustawiany raz na
 /// starcie z `config.token_metrics.enabled`. Dzieki temu liczne miejsca
 /// tworzace `AiGateway` (routing, flow, agenci) nie musza przenosic calego
-/// NodeConfig — odczytuja flage jednym wywolaniem.
+/// NodeConfig - odczytuja flage jednym wywolaniem.
 static TOKEN_QUOTA_ENABLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
 
@@ -53,7 +53,7 @@ pub struct AiGatewayContext {
     /// Agent definition driving this call (Harness §3.1). Set by the
     /// gateway-aware LlmDispatcherImpl from flow variables the harness writes.
     pub agent_id: Option<String>,
-    /// Agent run this call belongs to — the correlation key that stitches every
+    /// Agent run this call belongs to - the correlation key that stitches every
     /// `compliance_ai_events` row of one harness run together (§3.4).
     pub agent_run_id: Option<String>,
     /// Cross-event correlation key for a single user turn (§3.4). The routing
@@ -61,11 +61,11 @@ pub struct AiGatewayContext {
     /// `llm` events copy that value here so all rows of one turn share it. When
     /// `None`, a started event becomes its own anchor (its `request_id`).
     pub correlation_id: Option<String>,
-    /// RAG E2.0 — wąski, allowlistowany kanał przeniesienia opcji wywołania z
+    /// RAG E2.0 - wąski, allowlistowany kanał przeniesienia opcji wywołania z
     /// addona (host-fn `llm_generate`) do `envelope.meta` flow. Routing kopiuje
     /// te pary do `initial.meta`, a węzeł `vector` czyta z nich filtr po
     /// kolekcji (`collection_id`) i rozmiar retrievalu (`top_k`). Wypełniany
-    /// WYŁĄCZNIE przez `llm_generate` z allowlisty kluczy — nie przepuszczamy
+    /// WYŁĄCZNIE przez `llm_generate` z allowlisty kluczy - nie przepuszczamy
     /// dowolnych opcji. Pusty dla /v1 user / kamera / agent. To NIE jest dane
     /// audytowe (nie trafia do `compliance_ai_events`), tylko plumbing flow,
     /// który podróżuje tą samą, już-wpiętą ścieżką co addon_id/org_id.
@@ -114,7 +114,7 @@ pub struct AiEventHandle {
     quota_enabled: bool,
 }
 
-/// One EXECUTED tool call (HARNESS_PLAN §3.1) — the real outcome of running
+/// One EXECUTED tool call (HARNESS_PLAN §3.1) - the real outcome of running
 /// a tool, as opposed to the model's request rows written at finish. Payloads
 /// are hashed by the repository; only hashes reach the table.
 #[derive(Debug, Clone)]
@@ -219,7 +219,7 @@ impl AiGateway {
     ) -> Result<AiEventHandle> {
         // Tozsamosc wyliczamy poza write-lockiem: helper egzekwujacy limity oraz
         // bump zuzycia wolaja repository fns biorace ten sam writer mutex (acquire),
-        // ktory nie jest reentrantny — trzymanie go tutaj zakleszczyloby proces.
+        // ktory nie jest reentrantny - trzymanie go tutaj zakleszczyloby proces.
         let org_id = {
             let conn = self.db.read().map_err(|_| anyhow!("blokada DB zatruta"))?;
             resolve_org_id(&conn, user, context)?
@@ -305,7 +305,7 @@ impl AiGateway {
     }
 
     /// Egzekwuje aktywne limity tokenow przed startem wywolania. Domyslnie
-    /// fail-open na bledach infrastruktury (DB) — tylko realne przekroczenie
+    /// fail-open na bledach infrastruktury (DB) - tylko realne przekroczenie
     /// limitu blokuje request; z `strict_quota_reads` nieczytelny limit tez
     /// odmawia. Wszystkie odczyty repozytorium biora wlasny krotki lock, wiec
     /// helper NIE moze byc wolany z trzymanym write-lockiem.
@@ -317,7 +317,7 @@ impl AiGateway {
                 Err(anyhow::Error::new(error))
             }
             Err(QuotaFailure::Unreadable(error)) => {
-                tracing::warn!(error = %error, "odczyt limitow tokenow nieudany — przepuszczam request");
+                tracing::warn!(error = %error, "odczyt limitow tokenow nieudany - przepuszczam request");
                 Ok(())
             }
         }
@@ -403,11 +403,11 @@ impl AiGateway {
     }
 
     /// Records one EXECUTED tool call against the latest `compliance_ai_events`
-    /// row of an agent run (the LLM call that requested it — same
+    /// row of an agent run (the LLM call that requested it - same
     /// `agent_run_id`). The tool_exec block calls this after running each tool;
     /// it pairs the model-issued call id with the real execution status, output
     /// hash and timing (§3.10). Returns `Ok(None)` when the run has no event yet
-    /// (audit then no-ops — never blocks the tool loop).
+    /// (audit then no-ops - never blocks the tool loop).
     pub fn record_run_tool_execution(
         db: &DbPool,
         agent_run_id: &str,
@@ -457,7 +457,7 @@ impl AiEventHandle {
 
     /// Records the result of one executed tool call into
     /// `compliance_ai_tool_calls`. Called by the tool loop right after the
-    /// tool returns — pairs the model-issued call id with the real status,
+    /// tool returns - pairs the model-issued call id with the real status,
     /// output hash and timing. Returns the row's UUID `tool_call_id`.
     pub fn record_tool_execution(&self, execution: &ToolExecution<'_>) -> Result<String> {
         let conn = self.db.write().map_err(|_| anyhow!("DB lock poisoned"))?;
@@ -695,9 +695,9 @@ fn response_tool_calls(response: &ChatCompletionResponse) -> Vec<&ToolCall> {
         .collect()
 }
 
-/// Runs an audit write either inline (sync mode — the error propagates to the
+/// Runs an audit write either inline (sync mode - the error propagates to the
 /// caller, preserving the "prompt persisted before dispatch" guarantee) or on
-/// the async worker (default — the error is logged, never blocks the request).
+/// the async worker (default - the error is logged, never blocks the request).
 fn dispatch_write(work: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
     if audit_worker::audit_async_enabled() {
         audit_worker::submit(Box::new(move || {
@@ -714,7 +714,7 @@ fn dispatch_write(work: impl FnOnce() -> Result<()> + Send + 'static) -> Result<
 /// Token-usage accounting for one finished call. The increment goes to the
 /// in-memory `token_usage_cache` (the metrics worker flushes deltas batched), so
 /// this never takes a SQLite writer lock. No-op when quota is disabled, usage is
-/// absent, or the event has no resolved model (a flow/session-level row —
+/// absent, or the event has no resolved model (a flow/session-level row -
 /// per-node LLM events own the attribution, so bumping here would mis-attribute
 /// and double-count).
 fn bump_token_usage_for(
@@ -1174,7 +1174,7 @@ pub(crate) mod tests {
             .expect("record ok");
         assert!(row.is_some(), "a run with events must record");
 
-        // Scope the read lock so it is released before the next gateway call —
+        // Scope the read lock so it is released before the next gateway call -
         // record_run_tool_execution re-acquires the same Mutex.
         {
             let conn = db.read().expect("db lock");

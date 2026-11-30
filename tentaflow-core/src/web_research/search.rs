@@ -381,8 +381,8 @@ fn dedupe_results(results: Vec<SearchResult>) -> Vec<SearchResult> {
 
 fn parse_duckduckgo_results(html: &str, limit: usize) -> Result<Vec<SearchResult>> {
     // Wylacznie kotwice wynikow (`class="result__a"`). Dopasowanie dowolnego
-    // <a href> zamienialo strone anty-botowa DuckDuckGo — dzis odpowiada 202 bez
-    // ani jednego wyniku — w "udane" wyszukanie pelne linkow nawigacyjnych, wiec
+    // <a href> zamienialo strone anty-botowa DuckDuckGo - dzis odpowiada 202 bez
+    // ani jednego wyniku - w "udane" wyszukanie pelne linkow nawigacyjnych, wiec
     // model nigdy nie dowiadywal sie, ze szukanie padlo, i powtarzal je w kolko.
     // Atrybuty czytamy z calego taga, bo ich kolejnosc nie jest gwarantowana.
     let anchor_re = Regex::new(r#"(?is)<a\b([^>]*)>(.*?)</a>"#)
@@ -437,7 +437,7 @@ fn parse_duckduckgo_results(html: &str, limit: usize) -> Result<Vec<SearchResult
 
     if results.is_empty() {
         return Err(WebResearchError::SearchProvider(
-            "duckduckgo returned no results — the endpoint is blocking automated \
+            "duckduckgo returned no results - the endpoint is blocking automated \
              queries or changed its markup"
                 .to_string(),
         ));

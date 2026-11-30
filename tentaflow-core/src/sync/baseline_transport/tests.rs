@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: sync/baseline_transport/tests.rs
 // Opis: Testy maszyny stanow transportu baseline-adopt. Joiner i donor biegna
-//       jednoczesnie nad in-memory duplex strumieniem (`DuplexFrameStream`) — bez
-//       prawdziwej sieci — wiec cala sekwencja (elect -> ack -> header -> chunki
+//       jednoczesnie nad in-memory duplex strumieniem (`DuplexFrameStream`) - bez
+//       prawdziwej sieci - wiec cala sekwencja (elect -> ack -> header -> chunki
 //       -> import) jest realnie przetestowana. Pokrywa: happy-path do Completed
 //       po obu stronach, mismatch w BaselineAck, oraz uszkodzony chunk.
 // =============================================================================
@@ -20,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 // Fake stream (in-memory duplex)
 // =============================================================================
 
-/// `FrameStream` nad tokio `DuplexStream` — ten sam len-prefixed CBOR wire format
+/// `FrameStream` nad tokio `DuplexStream` - ten sam len-prefixed CBOR wire format
 /// co iroh, ale w pamieci. Pozwala uruchomic joiner i donor jako dwa taski bez
 /// gniazd.
 struct DuplexFrameStream {
@@ -86,7 +86,7 @@ fn test_cipher() -> Arc<SettingsCipher> {
     Arc::new(SettingsCipher::new(&[7u8; 32]))
 }
 
-/// Goly pool z wyczyszczonymi seedami platformowymi — single-org fixture.
+/// Goly pool z wyczyszczonymi seedami platformowymi - single-org fixture.
 fn new_pool() -> DbPool {
     let pool = db::init(std::path::Path::new(":memory:")).expect("init test DB");
     {
@@ -201,7 +201,7 @@ fn insert_trusted_node(pool: &DbPool, node_id: &str, public_key_hex: &str) {
 
 /// Buduje `MeshSecurity` dawcy z `peer_node_id` juz w `trusted_nodes`. Zwraca
 /// `(security, donor_node_id)`. `donor_node_id` to ed25519 hex tozsamosci dawcy.
-/// Stampuje `peer_node_id`'s environment as `prod` — real pairing always does
+/// Stampuje `peer_node_id`'s environment as `prod` - real pairing always does
 /// this (`MeshSecurity::confirm_pairing`, P1-2), and `run_donor_session`'s
 /// environment fence (N4) fails closed on an unstamped peer, so every OTHER
 /// happy-path test that goes through this helper needs it. Tests that
@@ -251,7 +251,7 @@ async fn happy_path_joiner_and_donor_reach_completed() {
 
     let (security, donor_node_id) = donor_security(donor_pool, &joiner_node_id, &joiner_pubkey);
 
-    // Joiner musi wyjsc jako joiner — wymuszamy relacje przez wybor node_id.
+    // Joiner musi wyjsc jako joiner - wymuszamy relacje przez wybor node_id.
     // decide_roles: nizszy node_id jest dawca. donor_node_id pochodzi z losowego
     // klucza; wymuszamy by joiner_node_id > donor_node_id nie jest gwarantowane,
     // wiec nadpisujemy local id dawcy nizszym, a joinera wyzszym poprzez fakt, ze
@@ -341,7 +341,7 @@ async fn happy_path_joiner_and_donor_reach_completed() {
 
 /// Pomocniczy re-roll: generuje tozsamosci do skutku tak, by `donor_node_id` byl
 /// leksykograficznie nizszy (dawca). Wywolywany gdy pierwszy losowy klucz wyszedl
-/// odwrotnie — gwarantuje deterministyczny przebieg happy-path bez petli w tescie
+/// odwrotnie - gwarantuje deterministyczny przebieg happy-path bez petli w tescie
 /// glownym.
 async fn reroll_happy_path() {
     // Generuj joiner key, potem donor security do skutku az donor < joiner.
@@ -536,7 +536,7 @@ async fn joiner_aborts_on_ack_role_mismatch() {
         "expected role mismatch error, got: {err}"
     );
 
-    // Joiner NIE zaimportowal — wlasna org nietknieta, brak org dawcy.
+    // Joiner NIE zaimportowal - wlasna org nietknieta, brak org dawcy.
     let conn = joiner_pool.read().unwrap();
     let has_joiner_org: bool = conn
         .query_row(
@@ -617,7 +617,7 @@ async fn joiner_detects_corrupted_chunk() {
             write_frame(&mut fake_donor, &header, "header")
                 .await
                 .unwrap();
-            // Uszkadzamy bajt w pierwszym chunku ZACHOWUJAC content_hash — joiner
+            // Uszkadzamy bajt w pierwszym chunku ZACHOWUJAC content_hash - joiner
             // wykryje to przez per-chunk hash przy skladaniu.
             if let Some(b) = chunks[0].bytes.first_mut() {
                 *b ^= 0xFF;
@@ -711,7 +711,7 @@ async fn joiner_rejects_header_over_hard_cap_without_buffering() {
         "expected local hard cap rejection, got: {err}"
     );
 
-    // Joiner imported nothing — own org untouched, donor org absent.
+    // Joiner imported nothing - own org untouched, donor org absent.
     let conn = joiner_pool.read().unwrap();
     let has_joiner_org: bool = conn
         .query_row(
@@ -738,11 +738,11 @@ async fn joiner_aborts_when_stream_overshoots_declared_total() {
 
     // Header declares a tiny total (1 chunk worth) but the donor streams a SECOND
     // chunk. The joiner must abort the moment the running byte count passes the
-    // declared total — before it buffers the overshoot — proving memory is bounded
+    // declared total - before it buffers the overshoot - proving memory is bounded
     // during reception, not only at reassembly.
     let chunk_bytes = vec![0xABu8; 4 * 1024];
     // Declare a total between one and two chunks so the receive loop keeps reading
-    // after the first chunk and then overshoots on the second — exercising the
+    // after the first chunk and then overshoots on the second - exercising the
     // in-loop byte-count abort (memory bounded during reception), not reassembly.
     let declared_total = chunk_bytes.len() as u64 + 1;
     let chunk_hash = *blake3::hash(&chunk_bytes).as_bytes();
@@ -788,7 +788,7 @@ async fn joiner_aborts_when_stream_overshoots_declared_total() {
                 .await
                 .unwrap();
             let _ack: BaselineChunkAck = read_frame(&mut fake_donor, "chunk_ack").await.unwrap();
-            // Second chunk overshoots — joiner must NACK and abort.
+            // Second chunk overshoots - joiner must NACK and abort.
             write_frame(&mut fake_donor, &chunk1, "chunk")
                 .await
                 .unwrap();
@@ -863,7 +863,7 @@ async fn donor_rejects_untrusted_peer() {
 }
 
 /// ROADMAP Z12, N4/N6(c) delta-review regression: a TRUSTED requester
-/// declaring a DIFFERENT environment than the donor must still be refused —
+/// declaring a DIFFERENT environment than the donor must still be refused -
 /// a baseline carries a full org snapshot with DECRYPTED secrets, so
 /// cross-environment donation is never legal, `strict` or not (unlike
 /// pairing, which only warns without `strict`).
@@ -925,7 +925,7 @@ async fn donor_rejects_cross_environment_requester() {
 
 /// ROADMAP Z12, N4/N6(c) delta-review regression: a trusted peer with NO
 /// recorded environment (pre-Z12 trust row, `NULL`) must fail closed exactly
-/// like a confirmed cross-environment requester — the donor never treats
+/// like a confirmed cross-environment requester - the donor never treats
 /// "unknown" as "same environment".
 #[tokio::test]
 async fn donor_rejects_unstamped_environment_requester() {
@@ -934,7 +934,7 @@ async fn donor_rejects_unstamped_environment_requester() {
     seed_donor_org(&donor_pool);
     let (security, donor_node_id) =
         donor_security(donor_pool.clone(), &joiner_node_id, &joiner_pubkey);
-    // `donor_security` stamps `prod` by default (matching real pairing) —
+    // `donor_security` stamps `prod` by default (matching real pairing) -
     // clear it back to NULL here to simulate a peer trust-paired before the
     // `environment` column existed.
     {
@@ -988,7 +988,7 @@ async fn donor_rejects_unstamped_environment_requester() {
 
 /// Epoch reconcile can make the EMPTIER node's epoch the winner, so the fuller
 /// node dials it for a baseline. Content election refuses that donation, and the
-/// refusal must tell the caller to adopt from the requester — otherwise each
+/// refusal must tell the caller to adopt from the requester - otherwise each
 /// node points at the other as the donor and the mesh never converges.
 #[tokio::test]
 async fn donor_hands_the_role_to_a_fuller_requester() {

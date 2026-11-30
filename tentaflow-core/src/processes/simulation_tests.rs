@@ -1,4 +1,4 @@
-// ============ File: simulation_tests.rs — deterministic simulation store regressions ============
+// ============ File: simulation_tests.rs - deterministic simulation store regressions ============
 
 use super::model::starter_model;
 use super::repository::{IoObservedValue, ProcessActor};

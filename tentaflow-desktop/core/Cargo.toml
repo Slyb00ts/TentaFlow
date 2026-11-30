@@ -2,7 +2,7 @@
 name = "tentaflow-desktop-core"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow Desktop — natywna aplikacja z tray icon i GUI"
+description = "TentaFlow Desktop - natywna aplikacja z tray icon i GUI"
 
 [lib]
 name = "tentaflow_desktop_core"

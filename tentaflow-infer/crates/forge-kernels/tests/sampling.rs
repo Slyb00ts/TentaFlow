@@ -1,4 +1,4 @@
-// ===== File: sampling.rs — GPU sampling launchers vs CPU references =====
+// ===== File: sampling.rs - GPU sampling launchers vs CPU references =====
 // Covers the launcher-computed grid geometry on a realistic vocab: greedy
 // argmax bit-match (ties -> lowest index), repetition-penalty math, top-k
 // membership of every draw across 10k fixed seeds, and per-(seed, step)
@@ -398,7 +398,7 @@ fn topk_draws_stay_in_topk_set_and_replay_deterministically() {
         first.get_or_insert(id);
         distinct.insert(id);
     }
-    assert!(distinct.len() > 1, "10k draws never varied — not sampling");
+    assert!(distinct.len() > 1, "10k draws never varied - not sampling");
 
     // Same (seed, step) must reproduce the same token.
     kernels

@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: eks_a10_ane.swift
-// Opis: EKS-A10 faza 0 — trzy sondy rozstrzygające przed implementacją ANE
+// Opis: EKS-A10 faza 0 - trzy sondy rozstrzygające przed implementacją ANE
 //       w Rust: (0.1) kodowanie 4-bit blokowe grupa 64 (jak MLX affine) przez
-//       constexpr_blockwise_shift_scale wobec int4 per-channel — plan i TFLOPS
+//       constexpr_blockwise_shift_scale wobec int4 per-channel - plan i TFLOPS
 //       przeplatane; (0.2) jeden mlpackage multifunction T256/T512/T1024 na
-//       wspólnych wagach — rozmiar, ładowanie zimne/ciepłe, pamięć, TFLOPS
+//       wspólnych wagach - rozmiar, ładowanie zimne/ciepłe, pamięć, TFLOPS
 //       funkcji wobec osobnych modeli; (0.3) wyjście z krokiem (outputBackings
-//       na buforze szerszym niż wynik) — czy CoreML pisze in-place, czy kopiuje.
+//       na buforze szerszym niż wynik) - czy CoreML pisze in-place, czy kopiuje.
 // Przykład: ./run.sh a10 /sciezka/do/modeli_a10 [plan|ffn|numeric|multi|multimem|multimem-rev|strided|all]
 //           (modele generuje eks_a9_gen.py --a10)
 // =============================================================================
@@ -84,7 +84,7 @@ func footprintMiB() -> Double {
     return Double(info.phys_footprint) / 1048576.0
 }
 
-/// Pamięć systemowa: vm_stat (strony 16 KiB) — wolne, wired, kompresor; oraz RSS aned.
+/// Pamięć systemowa: vm_stat (strony 16 KiB) - wolne, wired, kompresor; oraz RSS aned.
 struct SysMem {
     var freeMiB = 0.0, wiredMiB = 0.0, compressorMiB = 0.0, anedRssMiB = 0.0, procMiB = 0.0
     static func now() -> SysMem {
@@ -256,7 +256,7 @@ func computePlanSummary(_ name: String, function: String = "main") -> String {
 
 // --------------------------------------------------------------- nagłówek
 
-print("# EKS-A10 faza 0 — blockwise / multifunction / wyjście z krokiem (pomiar lokalny)")
+print("# EKS-A10 faza 0 - blockwise / multifunction / wyjście z krokiem (pomiar lokalny)")
 print("")
 let osv = ProcessInfo.processInfo.operatingSystemVersionString
 print("maszyna: Apple M1, \(osv), CoreML przez Swift, katalog modeli `\(modelsDir.lastPathComponent)`, sekcja `\(section)`")
@@ -320,7 +320,7 @@ if want("probe") {
                     let t0 = nowNs()
                     for _ in 0..<5 { _ = try predict(m, input) }
                     let us = Double(nowNs() - t0) / 1e3 / 5
-                    print(String(format: "| %@ | %@ | %.1f | %.0f (orientacyjnie) | — | — | %.2f | %.1f%% |", n, short,
+                    print(String(format: "| %@ | %@ | %.1f | %.0f (orientacyjnie) | - | - | %.2f | %.1f%% |", n, short,
                                  dirSizeMiB(modelURL(n)), us, tflops(t, us), res[0].us / us * 100))
                 }
             }
@@ -485,7 +485,7 @@ if want("multi") {
                  dirSizeMiB(modelsDir.appendingPathComponent(multiName + ".mlpackage")), dirSizeMiB(modelURL(multiName))))
     print("")
     print("Ładowanie: `MLModel(contentsOf:configuration:)` z `functionName`. Cache ANE tego procesu:")
-    print("`\(e5CacheURL.path)` — jeśli rośnie po ładowaniu, to ładowanie było zimne (kompilacja w aned).")
+    print("`\(e5CacheURL.path)` - jeśli rośnie po ładowaniu, to ładowanie było zimne (kompilacja w aned).")
     print("")
     print("| model | funkcja | ładowanie [ms] | cache ANE przed → po [MiB] | 1. predict [µs] | ponowne ładowanie w procesie [ms] |")
     print("|---|---|--:|---|--:|--:|")
@@ -531,7 +531,7 @@ if want("multi") {
                 let multi = try loadModel(multiName, function: "T\(t)")
                 let input = try makeInput(rows: t, x: x)
                 let res = try measureInterleaved([{ _ = try predict(sep, input) }, { _ = try predict(multi, input) }])
-                print(String(format: "| %d | osobny model | **%.0f** | %.1f%% | %@ | %.2f | — |", t, res[0].us, res[0].spread,
+                print(String(format: "| %d | osobny model | **%.0f** | %.1f%% | %@ | %.2f | - |", t, res[0].us, res[0].spread,
                              validMark(res[0].spread), tflops(t, res[0].us)))
                 print(String(format: "| %d | multifunction T%d | **%.0f** | %.1f%% | %@ | %.2f | %+.1f%% |", t, t, res[1].us,
                              res[1].spread, validMark(res[1].spread), tflops(t, res[1].us), (res[1].us / res[0].us - 1) * 100))
@@ -643,7 +643,7 @@ if want("strided") {
 
                 var bodies: [() throws -> Void] = [{ _ = try predict(model, input, options: optsC) }]
                 var labels = ["(a2) kontigualne + outputBackings"]
-                var flags = [(accepted: "tak", inPlace: contigInPlace ? "tak" : "NIE", same: "—", untouched: "—")]
+                var flags = [(accepted: "tak", inPlace: contigInPlace ? "tak" : "NIE", same: "-", untouched: "-")]
 
                 // (a2) + ręczna kopia wierszy do bufora szerokiego (alternatywa, gdy krok nie działa).
                 bodies.append {
@@ -653,7 +653,7 @@ if want("strided") {
                     }
                 }
                 labels.append("(a2) + memcpy \(t) wierszy do [T,\(rowsTotal)]")
-                flags.append(("tak", "—", "—", "—"))
+                flags.append(("tak", "-", "-", "-"))
 
                 for colOffset in [0, 4096] {
                     fillSentinel()
@@ -661,7 +661,7 @@ if want("strided") {
                                                    strides: [NSNumber(value: rowsTotal), 1], deallocator: nil)
                     let opts = MLPredictionOptions()
                     opts.outputBackings = ["y": strided]
-                    var accepted = "tak", inPlace = "—", same = "—", untouched = "—"
+                    var accepted = "tak", inPlace = "-", same = "-", untouched = "-"
                     do {
                         let out = try predict(model, input, options: opts).featureValue(for: "y")!.multiArrayValue!
                         inPlace = (out.dataPointer == pw! + colOffset * 2) ? "tak" : "NIE (CoreML dał własny bufor)"
@@ -672,7 +672,7 @@ if want("strided") {
                             // Czy wynik w ogóle trafił do naszego bufora?
                             var anyWritten = false
                             for i in 0..<(t * rowsTotal) where wideBits[i] != sentinel.bitPattern { anyWritten = true; break }
-                            same += anyWritten ? " (bufor zapisany, ale inaczej)" : " (bufor nietknięty — wynik tylko w zwróconej tablicy)"
+                            same += anyWritten ? " (bufor zapisany, ale inaczej)" : " (bufor nietknięty - wynik tylko w zwróconej tablicy)"
                             // Sprawdź zwróconą tablicę wobec (a2).
                             let pr = out.dataPointer.bindMemory(to: UInt16.self, capacity: 1)
                             var retSame = true

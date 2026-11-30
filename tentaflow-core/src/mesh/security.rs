@@ -4,7 +4,7 @@
 //       prywatny szyfrowany SettingsCipher), X25519 jako drugi klucz uzywany
 //       przy pairing handshake. Trzyma zbior zaufanych peerow (`trusted_keys`),
 //       tagi revoke oraz wpisy rate limit PIN. Calosc szyfrowania transportu
-//       jest obowiazkiem iroh TLS — ten modul nie wrapuje payloadow AEAD.
+//       jest obowiazkiem iroh TLS - ten modul nie wrapuje payloadow AEAD.
 // =============================================================================
 
 use std::collections::HashSet;
@@ -51,28 +51,28 @@ pub struct MeshSecurity {
     signing_key: SigningKey,
     /// Klucz publiczny tego noda (Ed25519).
     pub verifying_key: VerifyingKey,
-    /// Klucz prywatny X25519 — wykorzystywany w pairing handshake do
+    /// Klucz prywatny X25519 - wykorzystywany w pairing handshake do
     /// wyprowadzenia wspolnego sekretu uzywanego jako material dla `pin_proof`.
     x25519_secret: StaticSecret,
     /// Klucz publiczny X25519 (do wymiany w pairingu).
     x25519_public: X25519PublicKey,
     /// Zaufane nody: node_id -> klucz publiczny Ed25519.
-    /// DashMap — per-shard lock, is_trusted() i verify() nie konkuruja.
+    /// DashMap - per-shard lock, is_trusted() i verify() nie konkuruja.
     trusted_keys: DashMap<String, VerifyingKey>,
-    /// Snapshot zaufanych `node_id` jako `Arc<HashSet>` — odbudowywany przy
+    /// Snapshot zaufanych `node_id` jako `Arc<HashSet>` - odbudowywany przy
     /// kazdej zmianie trusted_keys. ArcSwap = zero-lock reads.
     trusted_node_ids: ArcSwap<HashSet<String>>,
     /// Aktywnie cofniete zaufanie: `node_id` -> `revoked_at` (UTC
-    /// `%Y-%m-%d %H:%M:%S`) — wypelniane przez `revoke_trust`.
+    /// `%Y-%m-%d %H:%M:%S`) - wypelniane przez `revoke_trust`.
     revoked_nodes: DashMap<String, String>,
-    /// Nody w trakcie revoke/unpair — synchronicznie ustawiane przed async
+    /// Nody w trakcie revoke/unpair - synchronicznie ustawiane przed async
     /// broadcastem TrustRevoked.
     revoking_nodes: DashMap<String, ()>,
     /// PIN attempts per transport identity: (count, window start).
     pin_attempts: DashMap<String, (u32, Instant)>,
     /// PIN attempts across all identities: (count, window start).
     pin_global_budget: Mutex<(u32, Instant)>,
-    /// Aktywne zaproszenie QR — (pin, expiry). Jeden naraz, rotowany co 60s.
+    /// Aktywne zaproszenie QR - (pin, expiry). Jeden naraz, rotowany co 60s.
     /// Mutex bo to jeden globalny slot; contention znikoma (co 50s refresh).
     invite: Mutex<Option<(String, Instant)>>,
     /// Pool bazy danych.
@@ -134,11 +134,11 @@ impl MeshSecurity {
         let signing_key = if let Some(stored) = ed_raw {
             let hex_str = settings_cipher
                 .decrypt(&stored)
-                .context("Blad deszyfrowania klucza Ed25519")?;
-            let bytes = hex::decode(&hex_str).context("Nieprawidlowy hex klucza Ed25519")?;
+                .context("Błąd deszyfrowania klucza Ed25519")?;
+            let bytes = hex::decode(&hex_str).context("Nieprawidłowy hex klucza Ed25519")?;
             let key_bytes: [u8; 32] = bytes
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("Klucz Ed25519 ma niepoprawna dlugosc"))?;
+                .map_err(|_| anyhow::anyhow!("Klucz Ed25519 ma niepoprawną długość"))?;
             SigningKey::from_bytes(&key_bytes)
         } else {
             let key = crate::crypto::generate_signing_key()?;
@@ -153,16 +153,17 @@ impl MeshSecurity {
         let x25519_secret = if let Some(stored) = x_raw {
             let hex_str = settings_cipher
                 .decrypt(&stored)
-                .context("Blad deszyfrowania klucza X25519")?;
-            let bytes = hex::decode(&hex_str).context("Nieprawidlowy hex klucza X25519")?;
+                .context("Błąd deszyfrowania klucza X25519")?;
+            let bytes = hex::decode(&hex_str).context("Nieprawidłowy hex klucza X25519")?;
             let key_bytes: [u8; 32] = bytes
                 .try_into()
-                .map_err(|_| anyhow::anyhow!("Klucz X25519 ma niepoprawna dlugosc"))?;
+                .map_err(|_| anyhow::anyhow!("Klucz X25519 ma niepoprawną długość"))?;
             StaticSecret::from(key_bytes)
         } else {
             let mut seed = zeroize::Zeroizing::new([0u8; 32]);
-            getrandom::fill(seed.as_mut())
-                .map_err(|error| anyhow::anyhow!("Nie udalo sie wylosowac klucza X25519: {error}"))?;
+            getrandom::fill(seed.as_mut()).map_err(|error| {
+                anyhow::anyhow!("Nie udało się wylosować klucza X25519: {error}")
+            })?;
             let secret = StaticSecret::from(*seed);
             let hex_str = hex::encode(secret.to_bytes());
             db::repository::set_setting_secure(
@@ -179,7 +180,7 @@ impl MeshSecurity {
     }
 
     /// Szyfr `settings` tego noda. Cross-node deploy (`handle_service_deploy_remote`)
-    /// musi rozwiazac WLASNY `hf_token` z secure setting — token nigdy nie jest
+    /// musi rozwiazac WLASNY `hf_token` z secure setting - token nigdy nie jest
     /// forwardowany przez mesh, kazdy node uzywa swojego.
     pub fn settings_cipher(&self) -> &Arc<crate::crypto::SettingsCipher> {
         &self.settings_cipher
@@ -211,10 +212,10 @@ impl MeshSecurity {
     /// `net::iroh::pairing::validate_public_key_shape`.
     fn validate_identity_binding(node_id: &str, public_key_hex: &str) -> Result<()> {
         if node_id.len() != 64 || !node_id.chars().all(|c| c.is_ascii_hexdigit()) {
-            bail!("node_id musi miec 64 znaki hex");
+            bail!("node_id musi mieć 64 znaki hex");
         }
         if !public_key_hex.starts_with(node_id) {
-            bail!("Ed25519 czesc klucza publicznego nie zgadza sie z node_id");
+            bail!("Ed25519 część klucza publicznego nie zgadza się z node_id");
         }
         Ok(())
     }
@@ -240,16 +241,16 @@ impl MeshSecurity {
         } else {
             hex_str
         };
-        let bytes = hex::decode(ed_hex).context("Nieprawidlowy hex klucza publicznego")?;
+        let bytes = hex::decode(ed_hex).context("Nieprawidłowy hex klucza publicznego")?;
         let key_bytes: [u8; 32] = bytes
             .try_into()
-            .map_err(|_| anyhow::anyhow!("Klucz publiczny ma niepoprawna dlugosc"))?;
+            .map_err(|_| anyhow::anyhow!("Klucz publiczny ma niepoprawną długość"))?;
         VerifyingKey::from_bytes(&key_bytes)
-            .map_err(|e| anyhow::anyhow!("Nieprawidlowy klucz Ed25519: {}", e))
+            .map_err(|e| anyhow::anyhow!("Nieprawidłowy klucz Ed25519: {}", e))
     }
 
     /// Odbudowuje snapshot `trusted_node_ids` po modyfikacji `trusted_keys`.
-    /// ArcSwap::store jest atomowy — readers widza spojny snapshot.
+    /// ArcSwap::store jest atomowy - readers widza spojny snapshot.
     fn rebuild_trusted_snapshot(&self) {
         let trusted_set: HashSet<String> =
             self.trusted_keys.iter().map(|e| e.key().clone()).collect();
@@ -274,7 +275,7 @@ impl MeshSecurity {
     }
 
     /// Czy node jest zaufany? Sprawdza rowniez flage revoking.
-    /// Dwa DashMap contains_key — kazdy na swoim shardzie, zero read-lock
+    /// Dwa DashMap contains_key - kazdy na swoim shardzie, zero read-lock
     /// contention z zapisami innych node_id.
     pub fn is_trusted(&self, node_id: &str) -> bool {
         if self.revoking_nodes.contains_key(node_id) {
@@ -283,7 +284,7 @@ impl MeshSecurity {
         self.trusted_keys.contains_key(node_id)
     }
 
-    /// Snapshot zaufanych node_id — ArcSwap::load_full, zero lockow.
+    /// Snapshot zaufanych node_id - ArcSwap::load_full, zero lockow.
     pub fn trusted_node_ids_snapshot(&self) -> Arc<HashSet<String>> {
         self.trusted_node_ids.load_full()
     }
@@ -299,7 +300,7 @@ impl MeshSecurity {
     }
 
     /// Generuje (lub odswieza) QR invite PIN. Zwraca (pin, seconds_to_expiry).
-    /// Expires po 60s — klient powinien co 50s odswiezac.
+    /// Expires po 60s - klient powinien co 50s odswiezac.
     pub fn generate_invite_pin(&self) -> (String, u32) {
         let pin = Self::generate_pin();
         let expiry = Instant::now() + Duration::from_secs(60);
@@ -308,7 +309,7 @@ impl MeshSecurity {
     }
 
     /// Zwraca aktualny invite PIN (jesli wciaz wazny). Do sprawdzenia przez
-    /// `handle_pairing_request` — jesli przychodzacy PIN matchuje, auto-confirm.
+    /// `handle_pairing_request` - jesli przychodzacy PIN matchuje, auto-confirm.
     pub fn peek_invite_pin(&self) -> Option<String> {
         let guard = self.invite.lock();
         let (pin, expiry) = guard.as_ref()?;
@@ -319,7 +320,7 @@ impl MeshSecurity {
         }
     }
 
-    /// Skonsumuj invite PIN jesli matchuje — zapobiega reuse.
+    /// Skonsumuj invite PIN jesli matchuje - zapobiega reuse.
     pub fn consume_invite_pin(&self, candidate: &str) -> bool {
         let mut guard = self.invite.lock();
         let matches = guard
@@ -332,13 +333,13 @@ impl MeshSecurity {
         matches
     }
 
-    /// Backward-compat: stary `initiate_pairing` — generuje losowy PIN.
+    /// Backward-compat: stary `initiate_pairing` - generuje losowy PIN.
     pub fn initiate_pairing(&self, remote_node_id: &str) -> Result<String> {
         self.initiate_pairing_with_pin(remote_node_id, "")
     }
 
     /// Zapisuje zaproszenie z lokalnej strony (wygenerowany PIN) i zwraca go
-    /// do wyswietlenia w UI. Gdy `pin_hint` niepusty — uzywamy go zamiast
+    /// do wyswietlenia w UI. Gdy `pin_hint` niepusty - uzywamy go zamiast
     /// generowac nowy (flow QR scan: drugi nod ma PIN z QR invite).
     pub fn initiate_pairing_with_pin(
         &self,
@@ -347,7 +348,7 @@ impl MeshSecurity {
     ) -> Result<String> {
         let pending_count = db::repository::list_pending_pairings(&self.db)?;
         if pending_count.len() > 10 {
-            bail!("Zbyt wiele oczekujacych parowan (max 10). Usun lub zatwierdz istniejace.");
+            bail!("Zbyt wiele oczekujących parowań (max 10). Usuń lub zatwierdź istniejące.");
         }
 
         if self.is_revoked(remote_node_id) {
@@ -377,7 +378,7 @@ impl MeshSecurity {
 
         info!(
             remote_node_id = %remote_node_id,
-            "Rozpoczeto parowanie — PIN wygenerowany (wazny 60s)"
+            "Rozpoczeto parowanie - PIN wygenerowany (wazny 60s)"
         );
 
         Ok(pin)
@@ -386,7 +387,7 @@ impl MeshSecurity {
     /// Odbiera zadanie parowania od zdalnego noda i zapisuje jego klucz publiczny
     /// jako pending do czasu wprowadzenia PIN-u przez uzytkownika. `environment`
     /// is the peer's OWN declared environment as carried on the pairing
-    /// request (ROADMAP Z12, P1-2) — persisted alongside the pending pubkey so
+    /// request (ROADMAP Z12, P1-2) - persisted alongside the pending pubkey so
     /// a LATER manual confirm (`mesh::admin_ops::confirm_pairing`, which has
     /// no direct access to the original request) can still pass it into
     /// `confirm_pairing` below, the single place that stamps
@@ -427,17 +428,17 @@ impl MeshSecurity {
 
         info!(
             remote_node_id = %remote_node_id,
-            "Otrzymano zadanie parowania — PIN i klucz publiczny zapisane"
+            "Otrzymano zadanie parowania - PIN i klucz publiczny zapisane"
         );
 
         Ok(())
     }
 
     /// Potwierdza parowanie: zapisuje klucz publiczny do `trusted_nodes`.
-    /// Nie wyprowadza shared secret — transport iroh zapewnia szyfrowanie TLS.
+    /// Nie wyprowadza shared secret - transport iroh zapewnia szyfrowanie TLS.
     ///
     /// `environment` is the REMOTE node's declared environment (ROADMAP Z12,
-    /// P1-2) and is stamped into `trusted_nodes.environment` HERE — the single
+    /// P1-2) and is stamped into `trusted_nodes.environment` HERE - the single
     /// place every confirm path (iroh first-contact auto-confirm, the
     /// initiator trusting a `Confirm` response, the admin manually approving
     /// a pending pairing, and a receiver's `PairingConfirm` reaching the
@@ -454,21 +455,21 @@ impl MeshSecurity {
     ) -> Result<()> {
         let pending =
             db::repository::get_pending_pairing(&self.db, remote_node_id)?.ok_or_else(|| {
-                anyhow::anyhow!("Brak oczekujacego parowania z nodem {}", remote_node_id)
+                anyhow::anyhow!("Brak oczekującego parowania z nodem {}", remote_node_id)
             })?;
 
         let expires =
             chrono::NaiveDateTime::parse_from_str(&pending.expires_at, "%Y-%m-%d %H:%M:%S")
-                .context("Blad parsowania daty wygasniecia")?;
+                .context("Błąd parsowania daty wygaśnięcia")?;
         let now = chrono::Utc::now().naive_utc();
         if now > expires {
             db::repository::delete_pending_pairing(&self.db, remote_node_id)?;
-            bail!("Parowanie wygaslo — wygeneruj nowy PIN");
+            bail!("Parowanie wygasło - wygeneruj nowy PIN");
         }
 
         if remote_public_key_hex.len() != PUBLIC_KEY_HEX_LEN {
             bail!(
-                "Nieprawidlowa dlugosc klucza publicznego: {} (oczekiwano {})",
+                "Nieprawidłowa długość klucza publicznego: {} (oczekiwano {})",
                 remote_public_key_hex.len(),
                 PUBLIC_KEY_HEX_LEN
             );
@@ -535,7 +536,7 @@ impl MeshSecurity {
             remote_node_id = %remote_node_id,
             hostname = %hostname,
             environment = %environment,
-            "Parowanie zatwierdzone — node jest teraz zaufany"
+            "Parowanie zatwierdzone - node jest teraz zaufany"
         );
 
         Ok(())
@@ -544,7 +545,7 @@ impl MeshSecurity {
     /// Environment the peer declared on its still-pending pairing request
     /// (`receive_pairing_request`), read back by a LATER manual confirm that
     /// has no direct access to the original request/response. `None` when no
-    /// request was ever recorded for this peer (or it already expired) — the
+    /// request was ever recorded for this peer (or it already expired) - the
     /// caller falls back to `NodeEnvironment::default()` (Prod), matching the
     /// same conservative default used everywhere else for a value nobody
     /// declared.
@@ -558,7 +559,7 @@ impl MeshSecurity {
             .and_then(|v| tentaflow_protocol::environment::NodeEnvironment::parse(&v))
     }
 
-    /// Odrzuca parowanie — czysci pending wpis.
+    /// Odrzuca parowanie - czysci pending wpis.
     pub fn reject_pairing(&self, remote_node_id: &str) -> Result<()> {
         db::repository::delete_pending_pairing(&self.db, remote_node_id)?;
         info!(remote_node_id = %remote_node_id, "Parowanie odrzucone");
@@ -579,7 +580,7 @@ impl MeshSecurity {
         let bytes = hex::decode(remote_x25519_pub_hex).context("hex X25519")?;
         let key_bytes: [u8; 32] = bytes
             .try_into()
-            .map_err(|_| anyhow::anyhow!("X25519 pub musi miec 32 bajty"))?;
+            .map_err(|_| anyhow::anyhow!("X25519 pub musi mieć 32 bajty"))?;
         let remote_pub = X25519PublicKey::from(key_bytes);
         let shared = self.x25519_secret.diffie_hellman(&remote_pub);
 
@@ -692,7 +693,7 @@ impl MeshSecurity {
     // Trust management
     // =========================================================================
 
-    /// Cofniecie zaufania — usuniecie z `trusted_nodes` i zapis do `revoked_nodes`.
+    /// Cofniecie zaufania - usuniecie z `trusted_nodes` i zapis do `revoked_nodes`.
     /// `revoked_at` is the fleet-wide revocation time when the revocation was
     /// propagated by a peer; `None` for a revocation that originates here.
     /// Returns the stored timestamp so the caller can propagate it unchanged.
@@ -706,7 +707,7 @@ impl MeshSecurity {
     }
 
     /// Persists a locally originated revocation WITHOUT dropping the trusted
-    /// key yet — the admin flow still needs the key to deliver the signed
+    /// key yet - the admin flow still needs the key to deliver the signed
     /// TrustRevoked notification, and removes it with `unpair` afterwards.
     pub fn record_revocation(&self, node_id: &str) -> Result<String> {
         self.record_revocation_at(node_id, None)
@@ -743,7 +744,7 @@ impl MeshSecurity {
         )
     }
 
-    /// Unpair bez revoke — usun z trusted_nodes, nie dodawaj do revoked.
+    /// Unpair bez revoke - usun z trusted_nodes, nie dodawaj do revoked.
     pub fn unpair(&self, node_id: &str) -> Result<()> {
         db::repository::remove_trusted_node(&self.db, node_id)?;
         self.trusted_keys.remove(node_id);
@@ -767,7 +768,7 @@ impl MeshSecurity {
         self.revoking_nodes.remove(node_id);
     }
 
-    /// Revokowane nody jako `(node_id, revoked_at)` — do synchronizacji przy reconnect.
+    /// Revokowane nody jako `(node_id, revoked_at)` - do synchronizacji przy reconnect.
     pub fn get_revoked_nodes(&self) -> Vec<(String, String)> {
         self.revoked_nodes
             .iter()
@@ -779,7 +780,7 @@ impl MeshSecurity {
     pub fn admin_retrust(&self, node_id: &str) -> Result<()> {
         self.revoked_nodes.remove(node_id);
         db::repository::remove_revoked_node(&self.db, node_id)?;
-        info!(node_id = %node_id, "Admin re-trust — usunieto z revoked");
+        info!(node_id = %node_id, "Admin re-trust - usunieto z revoked");
         Ok(())
     }
 
@@ -794,7 +795,7 @@ impl MeshSecurity {
 
     /// Reference to the node's Ed25519 signing key. Used by the UFP/2 mesh
     /// codec to sign outgoing envelopes via `sdk_spec::frame::sign_envelope`.
-    /// Crate-internal only — never exposed across the FFI boundary.
+    /// Crate-internal only - never exposed across the FFI boundary.
     pub(crate) fn signing_key(&self) -> &SigningKey {
         &self.signing_key
     }
@@ -825,7 +826,7 @@ impl MeshSecurity {
 
         let sig_arr: [u8; 64] = signature_bytes
             .try_into()
-            .map_err(|_| anyhow::anyhow!("Niepoprawna dlugosc podpisu (oczekiwano 64 bajty)"))?;
+            .map_err(|_| anyhow::anyhow!("Niepoprawna długość podpisu (oczekiwano 64 bajty)"))?;
         let sig = Signature::from_bytes(&sig_arr);
 
         Ok(key.verify(data, &sig).is_ok())
@@ -876,21 +877,21 @@ impl MeshSecurity {
         // Transitive trust must not resurrect a revoked node: a peer that has
         // not seen the revocation yet would otherwise re-add it with its next
         // sync. The one legitimate case is a re-pairing approved elsewhere in
-        // the fleet AFTER the revocation — its `approved_at` outranks it, and
+        // the fleet AFTER the revocation - its `approved_at` outranks it, and
         // the revocation is lifted so the node propagates normally again.
         if let Some(revoked_at) = self.revoked_nodes.get(node_id).map(|e| e.value().clone()) {
             let approved_after_revocation = origin_approved_at
                 .map(Self::clamp_wire_timestamp)
                 .is_some_and(|approved_at| approved_at > revoked_at);
             if !approved_after_revocation {
-                bail!("node {} is revoked — mesh sync cannot re-trust it", node_id);
+                bail!("node {} is revoked - mesh sync cannot re-trust it", node_id);
             }
             self.admin_retrust(node_id)?;
         }
 
         if public_key_hex.len() != PUBLIC_KEY_HEX_LEN {
             bail!(
-                "Nieprawidlowa dlugosc klucza publicznego: {} (oczekiwano {})",
+                "Nieprawidłowa długość klucza publicznego: {} (oczekiwano {})",
                 public_key_hex.len(),
                 PUBLIC_KEY_HEX_LEN
             );
@@ -902,7 +903,7 @@ impl MeshSecurity {
         Self::validate_identity_binding(node_id, public_key_hex)?;
 
         // VULN-M16: przyszly origin_approved_at sprawialby, ze trust expiry
-        // (max(last_seen, approved_at)) nigdy nie wygasa — clamp do "teraz".
+        // (max(last_seen, approved_at)) nigdy nie wygasa - clamp do "teraz".
         let approved_at_safe = origin_approved_at.map(Self::clamp_wire_timestamp);
 
         let vk = Self::parse_verifying_key(public_key_hex)?;
@@ -934,11 +935,11 @@ impl MeshSecurity {
     }
 
     /// VULN-M1: Zwraca PIN oczekujacego parowania TYLKO gdy to MY je
-    /// zainicjowalismy (`direction = "outgoing"` — PIN wygenerowany lokalnie
+    /// zainicjowalismy (`direction = "outgoing"` - PIN wygenerowany lokalnie
     /// i wyswietlony naszemu uzytkownikowi). Pending "incoming" tworzy sama
     /// ramka PairingRequest od obcego noda, wiec jego PIN nie moze
     /// autoryzowac PairingConfirm (samoparowanie z PIN-em atakujacego).
-    /// Pusty PIN jest odrzucany — nigdy nie pomija weryfikacji.
+    /// Pusty PIN jest odrzucany - nigdy nie pomija weryfikacji.
     pub fn get_pending_outgoing_pin(&self, remote_node_id: &str) -> Result<Option<String>> {
         let pairing = db::repository::get_pending_pairing(&self.db, remote_node_id)?;
         Ok(pairing
@@ -1001,7 +1002,7 @@ impl MeshSecurity {
 }
 
 /// `settings` key holding the environment a peer declared on a still-pending
-/// pairing request (ROADMAP Z12, P1-2) — see `receive_pairing_request` /
+/// pairing request (ROADMAP Z12, P1-2) - see `receive_pairing_request` /
 /// `pending_pairing_environment`.
 fn pending_pairing_environment_key(remote_node_id: &str) -> String {
     format!("pending_pairing_env:{}", remote_node_id)
@@ -1025,7 +1026,7 @@ mod tests {
     }
 
     /// Losowy klucz node'a w formacie wire: Ed25519 (64 hex) + X25519 (64 hex).
-    /// Ed25519 czesc musi byc poprawnym punktem krzywej — losowy hex,
+    /// Ed25519 czesc musi byc poprawnym punktem krzywej - losowy hex,
     /// np. "ab".repeat(64), dekoduje sie tylko w ~polowie przypadkow.
     fn random_node_key_hex() -> String {
         let mut seed = [0u8; 32];
@@ -1142,7 +1143,7 @@ mod tests {
         let pool = setup_test_db();
         let sec = MeshSecurity::new(pool.clone(), test_settings_cipher()).unwrap();
 
-        // Outgoing: PIN wygenerowany lokalnie — autoryzuje Confirm.
+        // Outgoing: PIN wygenerowany lokalnie - autoryzuje Confirm.
         sec.initiate_pairing_with_pin("node-a", "123456").unwrap();
         assert_eq!(
             sec.get_pending_outgoing_pin("node-a").unwrap().as_deref(),
@@ -1159,7 +1160,7 @@ mod tests {
         .unwrap();
         assert_eq!(sec.get_pending_outgoing_pin("node-b").unwrap(), None);
 
-        // Pusty PIN — nigdy nie pomija weryfikacji.
+        // Pusty PIN - nigdy nie pomija weryfikacji.
         db::repository::create_pending_pairing(
             &pool,
             "node-d",
@@ -1185,7 +1186,7 @@ mod tests {
         sec.add_trusted_key(&node_id, &pubkey, "host", None).unwrap();
         assert!(sec.is_trusted(&node_id));
 
-        // Mismatch: klucz nie zaczyna sie od node_id — reject, brak zaufania.
+        // Mismatch: klucz nie zaczyna sie od node_id - reject, brak zaufania.
         let other_pubkey = random_node_key_hex();
         let wrong_node_id = "ef".repeat(32);
         assert!(sec
@@ -1193,13 +1194,13 @@ mod tests {
             .is_err());
         assert!(!sec.is_trusted(&wrong_node_id));
 
-        // node_id niehex / zla dlugosc — reject.
+        // node_id niehex / zla dlugosc - reject.
         assert!(sec.add_trusted_key("zz", &pubkey, "host", None).is_err());
         assert!(sec.add_trusted_key("gg".repeat(32).as_str(), &pubkey, "host", None).is_err());
     }
 
     /// VULN-M16: przyszly origin_approved_at (z wire) jest clampowany do
-    /// "teraz" — inaczej trust expiry (max(last_seen, approved_at)) nigdy
+    /// "teraz" - inaczej trust expiry (max(last_seen, approved_at)) nigdy
     /// nie wygasa.
     #[test]
     fn add_trusted_key_clampuje_przyszly_approved_at() {
@@ -1220,7 +1221,7 @@ mod tests {
             .unwrap();
         drop(conn);
         assert_ne!(stored, "2099-01-01 00:00:00");
-        // Format datetime('now') — sparsowalny i <= teraz.
+        // Format datetime('now') - sparsowalny i <= teraz.
         let parsed = chrono::NaiveDateTime::parse_from_str(&stored, "%Y-%m-%d %H:%M:%S")
             .expect("approved_at po clampie w formacie DB");
         assert!(parsed <= chrono::Utc::now().naive_utc());

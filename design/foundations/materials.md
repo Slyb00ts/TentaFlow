@@ -1,6 +1,6 @@
 # Materiały: powierzchnie i „płynne szkło"
 
-Ten dokument opisuje **materiały powierzchni** — z czego „zrobione" są panele i
+Ten dokument opisuje **materiały powierzchni** - z czego „zrobione" są panele i
 kontrolki. Do dziś TentaFlow miał jeden materiał: matowa powierzchnia (`bg.card`,
 `bg.elevated`) z cieniem. Wersja 2.0 dodaje **szkło** w stylu Apple Liquid Glass
 (WWDC 2025, iOS 26 / macOS Tahoe): półprzezroczysty materiał, który załamuje treść
@@ -19,7 +19,7 @@ Wartości: `tokens.json → material.glass`. Implementacja natywna: TentaEngine
 | **Glass / Flat** | `material.glass.flat` | półprzezroczysty prostokąt + obwódka 1 px + gradient odbłysku, **bez** próbkowania tła | fallback: ograniczona przezroczystość, przekroczony budżet, brak backendu |
 
 Materiał to właściwość kontenera (`GlassPanel`, `FloatingBar`, `Button.material`),
-nie osobny komponent — ten sam przycisk może być matowy w formularzu i szklany nad
+nie osobny komponent - ten sam przycisk może być matowy w formularzu i szklany nad
 mapą.
 
 ## 2. Anatomia szkła
@@ -44,16 +44,16 @@ Parametry (`material.glass.regular`): `blur_px 24`, `ior 1.15`, `thickness_px 6`
 
 - **Ruch elementu** (scroll, drag, animacja): tło pod szkłem się zmienia → szkło
   przelicza się w każdej klatce ruchu; po zatrzymaniu wynik jest cache'owany (0 kosztu).
-- **Ruch urządzenia**: `LightDir` z IMU (telefon, tablet, Tab5 — BMI270) z filtrem
+- **Ruch urządzenia**: `LightDir` z IMU (telefon, tablet, Tab5 - BMI270) z filtrem
   low-pass 6 Hz i wzmocnieniem 0.8; na desktopie z pozycji wskaźnika (0.3); na
-  urządzeniach bez czujnika — stałe światło z góry-lewa (`rest_azimuth 300°`,
+  urządzeniach bez czujnika - stałe światło z góry-lewa (`rest_azimuth 300°`,
   `rest_elevation 55°`). Zmiana światła aktualizuje **tylko** obwódkę i odbłysk,
-  nie soczewkowanie — to trzyma koszt niski.
+  nie soczewkowanie - to trzyma koszt niski.
 - **Adaptacja do treści**: średnia luminancja tła > `0.45` → wariant „ciemne szkło"
   (`tint_dark`), inaczej „jasne" (`tint_light`); zapobiega nieczytelnym etykietom
   na jasnym zdjęciu.
 - **Morfing**: dwa kształty łączą się `smin` z promieniem 12 px sterowanym sprężyną
-  `motion.spring.gentle` — pasek zakładek zwija się do kółka przy scrollu, dwa
+  `motion.spring.gentle` - pasek zakładek zwija się do kółka przy scrollu, dwa
   przyciski „zlewają się" w jeden segmentowany, popover wyrasta z przycisku.
 - **Reduced transparency / reduced motion**: `Flat` z tintem 0.9; morfing → skok.
 
@@ -67,7 +67,7 @@ Parametry (`material.glass.regular`): `blur_px 24`, `ior 1.15`, `thickness_px 6`
 | nakładki: toast, popover, command palette, sheet | wszystko, co użytkownik czyta „na raz" na gęstym tle |
 
 Zasada: **szkło jest ozdobą i wskazówką „to pływa nad treścią", nie nośnikiem
-informacji**. Etykieta na szkle ma spełniać kontrast AA na najgorszym możliwym tle —
+informacji**. Etykieta na szkle ma spełniać kontrast AA na najgorszym możliwym tle -
 jeśli nie da się tego zagwarantować (zdjęcia użytkownika), użyj `Tinted` lub `Flat`.
 Maksymalnie **3 poziomy** szkła jedno na drugim (`max_levels`); w praktyce dwa.
 
@@ -85,17 +85,17 @@ Maksymalnie **3 poziomy** szkła jedno na drugim (`max_levels`); w praktyce dwa.
 Liczby dla P4 są **szacunkami** do czasu pomiaru na płytce (TentaEngine U0-005/
 U4-006); szacunek kosztu paska 720×96 to ~10–13 ms na klatkę przeliczenia.
 **Szkło nad przewijaną treścią pozostaje pełne podczas scrolla** (decyzja
-właściciela 14.09.2026) — na P4 oznacza to, że scroll pod szklanym paskiem jest
+właściciela 14.09.2026) - na P4 oznacza to, że scroll pod szklanym paskiem jest
 klatką ~30 fps, a nie 60; projektując ekran P4 z paskiem szkła nad listą przyjmij
 tę płynność. Po przekroczeniu budżetu pola w klatce silnik degraduje **najniżej
-położone** szkło do `Flat` (nie odmawia renderu). Autor strony nie liczy budżetu —
+położone** szkło do `Flat` (nie odmawia renderu). Autor strony nie liczy budżetu -
 projektuje wg tabeli „gdzie wolno" i ufa degradacji; ale nie planuje ekranów, które
 zależą od szkła, żeby być zrozumiałe.
 
 ## 6. HTML dziś (przybliżenie)
 
 W dashboardzie HTML szkło można przybliżyć tylko `backdrop-filter: blur()` +
-półprzezroczyste tło + `inset box-shadow` jako obwódka — bez soczewkowania,
+półprzezroczyste tło + `inset box-shadow` jako obwódka - bez soczewkowania,
 dyspersji i światła od ruchu. Klasa pomocnicza (do dodania w P0 `tokens.css`):
 
 ```css
@@ -112,7 +112,7 @@ dyspersji i światła od ruchu. Klasa pomocnicza (do dodania w P0 `tokens.css`):
 ```
 
 Pełny efekt (refrakcja, odbłysk od IMU, morfing) jest celem natywnego silnika
-i jednym z powodów jego budowy — HTML nie jest w stanie go dać wydajnie.
+i jednym z powodów jego budowy - HTML nie jest w stanie go dać wydajnie.
 
 ## 7. Checklist dla autora strony
 

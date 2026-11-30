@@ -1,4 +1,4 @@
-// ===== File: Abi.cs — host-function ABI error codes and exception type =====
+// ===== File: Abi.cs - host-function ABI error codes and exception type =====
 // Two conventions coexist on the host:
 //  - legacy host functions (storage, http, llm, ui, events, secrets, log)
 //    return negative codes from host_functions/mod.rs (ABI_ERR_*);

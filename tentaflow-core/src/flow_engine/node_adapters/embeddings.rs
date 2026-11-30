@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/embeddings.rs
-// Opis: EmbeddingsNodeAdapter — wektoryzacja tekstu z payload. Single-input
+// Opis: EmbeddingsNodeAdapter - wektoryzacja tekstu z payload. Single-input
 //       (Text) → FlowValue::Embedding. Wsparcie batch (JSON tablica tekstów
 //       w payload albo w artifacts['inputs']) zostaje na stage 2 razem z
 //       Many cardinality.
@@ -42,7 +42,7 @@ impl EmbeddingsNodeAdapter {
             return Ok(m.to_string());
         }
         Err(anyhow!(
-            "embeddings adapter: no model — node config 'model' nor envelope.meta['embeddings_model']"
+            "embeddings adapter: no model - node config 'model' nor envelope.meta['embeddings_model']"
         ))
     }
 
@@ -92,7 +92,7 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
         let envelope = &input.envelope;
 
         let model = Self::pick_model(node, envelope)?;
-        // Stage 3d-0b-3-fix: batch path — envelope.meta["embeddings_inputs"]
+        // Stage 3d-0b-3-fix: batch path - envelope.meta["embeddings_inputs"]
         // (JSON array) seedowane przez embeddings_request_to_initial_envelope
         // dla EmbeddingInput::Multiple. Single-input fallback do payload.
         let inputs: Vec<String> = match envelope
@@ -149,7 +149,7 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
             user,
             extra,
             flow_depth: ctx.subflow_depth,
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
         };
 
@@ -169,11 +169,11 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
         ctx.usage_sink.record(&node.id, response.usage);
 
         let mut out: FlowEnvelope = (**envelope).clone();
-        // RAG E2.1 — zachowaj ORYGINALNY tekst zapytania w meta ZANIM payload
+        // RAG E2.1 - zachowaj ORYGINALNY tekst zapytania w meta ZANIM payload
         // zostanie zamieniony na Embedding. Po tym węźle tekst pytania ginie
         // (payload = wektor), a reranker (vector→reranker→combine) potrzebuje go
         // jako `query` do cross-encodera. Meta propaguje się przez vector→reranker
-        // (każdy klonuje envelope bazowy). Stash tylko dla single-input path —
+        // (każdy klonuje envelope bazowy). Stash tylko dla single-input path -
         // batch embeddingów nie ma jednego "query text".
         if batch_count == 1 {
             if let FlowValue::Text(t) = &envelope.payload {
@@ -186,7 +186,7 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
             }
         }
         if batch_count > 1 || response.vectors.len() > 1 {
-            // Batch payload — Json shape akceptowany przez
+            // Batch payload - Json shape akceptowany przez
             // converter::flow_outcome_to_embedding_response::parse_embedding_batch.
             let arr: Vec<serde_json::Value> = response
                 .vectors
@@ -202,7 +202,7 @@ impl NodeAdapter for EmbeddingsNodeAdapter {
                 .collect();
             out.payload = FlowValue::Json(serde_json::json!({ "embeddings": arr }));
         } else {
-            // Single-vector legacy path — payload Embedding bezpośrednio.
+            // Single-vector legacy path - payload Embedding bezpośrednio.
             out.payload = FlowValue::Embedding(response.vectors.into_iter().next().unwrap());
         }
         Ok(out)
@@ -341,7 +341,7 @@ mod tests {
     }
 
     /// Stage 3d-0b-3-fix: batch embeddings przez envelope.meta["embeddings_inputs"].
-    /// FakeEmbeddings zwraca jeden wektor per input — adapter musi sklejać
+    /// FakeEmbeddings zwraca jeden wektor per input - adapter musi sklejać
     /// w FlowValue::Json {embeddings:[...]} zamiast pojedynczego Embedding.
     struct FakeBatchEmbeddings {
         last_inputs: Mutex<Vec<String>>,
@@ -354,7 +354,7 @@ mod tests {
             req: crate::flow_engine::dispatchers::EmbeddingsRequest,
         ) -> Result<EmbeddingsResponse> {
             *self.last_inputs.lock().unwrap() = req.inputs.clone();
-            // 1 wektor per input — symuluje normalny backend.
+            // 1 wektor per input - symuluje normalny backend.
             let vectors: Vec<Vec<f32>> = req
                 .inputs
                 .iter()
@@ -409,7 +409,7 @@ mod tests {
         }
     }
 
-    /// RAG E2.1 — single-input embeddings stashuje ORYGINALNY tekst zapytania do
+    /// RAG E2.1 - single-input embeddings stashuje ORYGINALNY tekst zapytania do
     /// meta["rag_query_text"] PRZED zamianą payloadu na Embedding, żeby reranker
     /// (downstream) miał query mimo że payload to już wektor.
     #[tokio::test]

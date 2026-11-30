@@ -48,7 +48,7 @@ def attn_decode_split_gqa4_f16_hd128(
     `block_idx.y` numeruje GRUPĘ, nie głowicę KV, więc stosunek GQA nie musi
     równać się GROUP: przy 8:1 dwie grupy dzielą jeden strumień K/V i każda
     czyta go raz, zamiast ośmiu odczytów po jednym na głowicę Q. Nowe K/V
-    zapisuje każda grupa tą samą wartością — dokładnie tak, jak już robią to
+    zapisuje każda grupa tą samą wartością - dokładnie tak, jak już robią to
     bloki kolejnych splitów."""
     seq = Int(block_idx.x)
     qh0 = Int(block_idx.y) * GROUP

@@ -59,7 +59,7 @@ const fixtures = (extra = {}) => ({ tentaNasJobsListRequest: { jobs }, tentaNasS
 const scheduleRows = (body) => [...body.querySelectorAll('#nas-sched-list .job-row')];
 // Every toast shown, as `{ kind, text }`. utils.js keeps its container in a
 // module variable, and a `screen.dispose()` in an earlier test empties the
-// body — so the container can be detached and a DOM query would find
+// body - so the container can be detached and a DOM query would find
 // nothing. Recording the append itself sees every toast wherever it lands.
 const toasts = [];
 {
@@ -96,7 +96,7 @@ test('splits running jobs from history and paints the protection rows and the sc
   const rows = scheduleRows(body);
   assert.equal(rows.length, 4, 'scrub, trim, snapshot and the folded SMART pair');
   assert.equal(body.querySelector('#nas-sched-count').getAttribute('label'), '4');
-  assert.deepEqual(rows.map((r) => r.querySelector('.job-name').textContent), ['Scrub puli tank', 'TRIM puli fast', 'Snapshoty tank/home', 'Testy SMART — wszystkie dyski']);
+  assert.deepEqual(rows.map((r) => r.querySelector('.job-name').textContent), ['Scrub puli tank', 'TRIM puli fast', 'Snapshoty tank/home', 'Testy SMART - wszystkie dyski']);
   assert.match(rows[0].querySelector('.job-sub').textContent, /ostatni: .* · OK/);
   assert.match(rows[1].querySelector('.job-sub').textContent, /jeszcze nie uruchomiony/);
   assert.match(rows[2].querySelector('.job-sub').textContent, /retencja GFS: .* · 12 snapshotów/);
@@ -129,7 +129,7 @@ test('a viewer sees the toggles disabled and no run/edit actions', async () => {
 // The owner's rule: a machine id is never shown as a name. The node sends an
 // EMPTY `nodeName` when its hostname is unknown (it used to send its 64-hex
 // id); the "node" column of the job history must fall back to the Polish
-// "Węzeł bez nazwy" label — through `nodeLabel` — and the id is neither
+// "Węzeł bez nazwy" label - through `nodeLabel` - and the id is neither
 // visible text nor a `title=` tooltip (no ids anywhere in the GUI).
 test('the job history node column falls back to "Node bez nazwy" for an unnamed node, with no id even as a tooltip', async () => {
   const screen = fakeScreen(fixtures());
@@ -149,7 +149,7 @@ test('the job history node column falls back to "Node bez nazwy" for an unnamed 
 
 // Same rule for who started a job: `jobAuthor` translates the system authors
 // and turns an unresolvable UUID into "nieznane konto", with the id nowhere. The running-jobs strip used to print `j.startedBy` raw, so an
-// account the server could not resolve leaked its UUID into the open here —
+// account the server could not resolve leaked its UUID into the open here -
 // even though the finished-jobs history and the job-log modal already went
 // through `jobAuthor`.
 test('a running job started by an unresolved account shows "nieznane konto" and never its id', async () => {
@@ -168,8 +168,8 @@ test('a running job started by an unresolved account shows "nieznane konto" and 
 
 // A SMART job is spawned on the disk id; the node names it. A name the node
 // only remembers (the disk has left its inventory) is marked as last-known,
-// and an id that still reached the row reads "nieznany dysk" — never the id,
-// not even as a tooltip — in the running list and in the history alike.
+// and an id that still reached the row reads "nieznany dysk" - never the id,
+// not even as a tooltip - in the running list and in the history alike.
 test('a job subject is marked when last-known and never shows a disk id', async () => {
   const wwn = 'wwn-0x5000cca27dc7a4c6';
   const list = [
@@ -202,7 +202,7 @@ test('a job subject is marked when last-known and never shows a disk id', async 
 
 // Only a SMART test's subject can BE a disk id (`disk_id`); every other
 // job kind's subject is a pool/dataset/share name, and a real one can take
-// the exact same shape as a disk id — a pool named `usb-backup`, a share
+// the exact same shape as a disk id - a pool named `usb-backup`, a share
 // `dev-backups`, a target `pci-store`, a dataset `2024`, `sn-archive`,
 // `mmc-media`. Routing every kind through the disk rule (the old single
 // `isMachineId`) hid all of those as if they were ids; only `smart_test`
@@ -217,8 +217,8 @@ test('a pool/share/target/dataset name is never hidden as an id, even in a disk-
   }
 });
 
-// The same by-id shape IS a disk id when the job is a SMART test — hidden,
-// the subject reading "nieznany dysk" — but stays a visible name for every
+// The same by-id shape IS a disk id when the job is a SMART test - hidden,
+// the subject reading "nieznany dysk" - but stays a visible name for every
 // other kind, because that kind's subject is never a disk id.
 test('a wwn- shaped subject is hidden for a SMART test, but shown for every other job kind', () => {
   const wwn = 'wwn-0x5000c500a1b2c3d4';
@@ -227,7 +227,7 @@ test('a wwn- shaped subject is hidden for a SMART test, but shown for every othe
 });
 
 // Critic wave 5, MINOR 10: "nieznany dysk" / "ostatnio sdk" are words, not
-// a device name — the row sets them in the normal face, a real name in mono.
+// a device name - the row sets them in the normal face, a real name in mono.
 test('a worded job subject is not set in monospace; a real name is', () => {
   const row = (j) => { const el = document.createElement('div'); el.innerHTML = jobRowSkeleton(j); return el.querySelector('.job-name span'); };
   const unknown = row({ jobId: 'j1', kind: 'smart_test', subject: 'wwn-0x5000c500a1b2c3d4', status: 'running' });
@@ -240,7 +240,7 @@ test('a worded job subject is not set in monospace; a real name is', () => {
 });
 
 // Opaque ids (UUID, a long-enough digit-run GUID, a 64-hex id) are never a
-// name a human chose, so every job kind hides them — this is the part of
+// name a human chose, so every job kind hides them - this is the part of
 // the old behaviour that must survive the split.
 test('an opaque id is hidden for every job kind, not only smart_test', () => {
   const uuid = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
@@ -483,7 +483,7 @@ test('n15 lists the Elastic cadences and the mover toggle never overwrites its r
   const sent = screen.calls.find((c) => c.kind === 'tentaNasElasticMoverScheduleSetRequest').payload;
   assert.deepEqual(sent, { name: 'media', enabled: false, schedule: hourly });
   // The rules are ABSENT, not zero. A `0` would be stored as a decision to
-  // move everything and never trigger — settings the admin never made.
+  // move everything and never trigger - settings the admin never made.
   assert.equal('minAgeSecs' in sent, false);
   assert.equal('cacheMinFreePct' in sent, false);
   assert.equal('coupledSync' in sent, false);
@@ -507,7 +507,7 @@ test('editing the mover row opens on the array real rules, not on defaults', asy
   click(scheduleRows(body)[0].querySelector('[data-act="edit"]'));
   await flush();
   await flush();
-  // The cadence row carries no rules, so the dialog fetches the array first —
+  // The cadence row carries no rules, so the dialog fetches the array first -
   // otherwise saving would write defaults over the admin's settings.
   assert.ok(screen.calls.some((c) => c.kind === 'tentaNasElasticArrayGetRequest'), 'array fetched');
   const win = document.querySelector('tf-window.nas-mover-schedule');
@@ -525,7 +525,7 @@ test('editing the mover row opens on the array real rules, not on defaults', asy
 
 // MAJOR 13 (critic n11-n19, n15): a running job's progress and elapsed-time
 // text tick on almost every 3 s poll, and the old `patchHtml` rebuilt the
-// WHOLE joined string whenever any of that moved — tearing down every row's
+// WHOLE joined string whenever any of that moved - tearing down every row's
 // Cancel button, not just the row that actually changed.
 test('a running job whose progress moves keeps its own row and Cancel button; only the bar and text repaint', async () => {
   const runningV1 = [{ jobId: 'j1', kind: 'pool_scrub', subject: 'tank', status: 'running', startedBy: 'admin', startedAt: '2026-09-02 08:00:00', finishedAt: null, progressPct: 10, log: [] }];
@@ -628,8 +628,8 @@ test('the SMART protection row shows the real failure when the wire ever carries
 });
 
 // Wave 9b: "SMART all disks" is ONE job on the node with a line per disk.
-// The per-disk rules — go on past a refused disk, stop at the first
-// privilege error without replaying the password — are the node's now
+// The per-disk rules - go on past a refused disk, stop at the first
+// privilege error without replaying the password - are the node's now
 // (`jobs::smart_self_test_batch`, tested there); the screen shows each line
 // by name with its own worded state, and a refused credential ends the one
 // request with the one error.
@@ -694,11 +694,11 @@ test('a finished batch reads "N/M OK" in the history and names the disks that di
   await flush();
   const row = body.querySelector('#nas-jobs-table').rows.find((r) => r._job.jobId === 'job-h');
   assert.match(row.result, /label="1\/2 OK"/);
-  // n15: "SMART short — wszystkie · 18/18 OK" — the test kind in the label,
+  // n15: "SMART short - wszystkie · 18/18 OK" - the test kind in the label,
   // "all disks" as the subject, never the list of every kernel name.
   assert.match(row.task, /SMART short/);
-  assert.match(row.task, /— wszystkie dyski/);
-  assert.match(row.result, /sdb: nie przeszedł — dysk nie przeszedł testu: Completed: read failure/);
+  assert.match(row.task, /- wszystkie dyski/);
+  assert.match(row.result, /sdb: nie przeszedł - dysk nie przeszedł testu: Completed: read failure/);
   assert.doesNotMatch(row.result, /did not pass on/, 'the node\'s English summary is not the text');
   screen.dispose();
 });
@@ -755,7 +755,7 @@ test('an unchanged poll leaves the running jobs, the schedules and the strip alo
 // own `runningJobSkeleton`/`paintRunningJob` because tentanas.js was
 // off-limits, while n02 kept a second copy (`jobRowHtml`/`wireJobRows`).
 // `jobRowSkeleton`/`paintJobRow` are now exported from here and imported by
-// tentanas.js — this proves the tab's own running-jobs row IS that shared
+// tentanas.js - this proves the tab's own running-jobs row IS that shared
 // implementation, not a look-alike copy, by building the very same job
 // through it directly and comparing the result to what the tab painted.
 test('n15\'s running-jobs row is the shared job-row implementation n02 also imports from here', async () => {
@@ -793,7 +793,7 @@ test('n15\'s running-jobs row is the shared job-row implementation n02 also impo
 // EVERY poll, running or not. In happy-dom (unlike a spec-compliant
 // `DOMTokenList.toggle`, which is a no-op when the token already matches),
 // that unconditionally rewrites the `class` attribute and fires a mutation
-// record even when nothing changed — verified directly against happy-dom's
+// record even when nothing changed - verified directly against happy-dom's
 // own `classList.toggle`, which does mutate on a redundant call. `setClass`
 // (dom-patch.js) checks `classList.contains` first and skips the call
 // entirely when the state already matches, so an unchanged poll should
@@ -905,7 +905,7 @@ test('scheduleOutcome maps every stored shape and never returns a raw key', () =
 
 // Critic wave 13, MAJOR 1: a scheduled run the node refused IN CODE
 // (`elastic_operation_unresolved` on a busy array) has its tooltip worded in
-// the reader's language — never the raw `refusal:…` wire.
+// the reader's language - never the raw `refusal:…` wire.
 test('a scheduled run refused in code is worded in the tooltip, never shown as the wire', () => {
   const coded = scheduleOutcome({
     lastOutcome: 'start_failed',
@@ -921,7 +921,7 @@ test('a scheduled run refused in code is worded in the tooltip, never shown as t
     scheduleOutcome({ lastOutcome: 'start_failed', lastDetail: wire }),
     scheduleOutcome(`failed to start: ${wire}`),
   ]) {
-    assert.equal(outcome.title, 'Macierz ma nierozstrzygniętą operację — rozwiąż ją, zanim zaczniesz następną');
+    assert.equal(outcome.title, 'Macierz ma nierozstrzygniętą operację - rozwiąż ją, zanim zaczniesz następną');
   }
   // A code this build cannot word leaves the node's sentence, never the code.
   const unknown = scheduleOutcome({ lastOutcome: 'start_failed', lastReason: 'refusal:quota_exceeded?n=3', lastDetail: 'Over the quota' });
@@ -932,9 +932,9 @@ test('a scheduled run refused in code is worded in the tooltip, never shown as t
 // n15 (critic-round2-wave2 MINOR 9): the scheduler stores `pominięto: <why>`
 // when it declines a Sync slot because parity errors await a repair
 // (`elastic::scheduled_sync_blocker`). That is neither a run nor a failure,
-// and it used to render as no outcome at all — the row read like a normal run.
+// and it used to render as no outcome at all - the row read like a normal run.
 test('a skipped scheduled Sync reads as skipped, with the reason only in the tooltip', async () => {
-  const why = 'scrub zgłosił 3 błędów, których nic jeszcze nie naprawiło — uruchom naprawę z parity';
+  const why = 'scrub zgłosił 3 błędów, których nic jeszcze nie naprawiło - uruchom naprawę z parity';
   const outcome = scheduleOutcome(`pominięto: ${why}`);
   assert.deepEqual(outcome, { label: 'pominięto', failed: false, skipped: true, title: why });
   // Every stored shape carries the same fields.
@@ -1012,8 +1012,8 @@ test('a named job still running is re-read on the schedules poll, a finished one
 // Wave 6 B: a node of this build sends the outcome structured, with the
 // started job's status read on the node. The row says it without asking for
 // any job by id, follows the status the next poll brings in place (the row
-// and its toggle are the same nodes), and the refusal's sentence — ids
-// scrubbed — is only the tooltip.
+// and its toggle are the same nodes), and the refusal's sentence - ids
+// scrubbed - is only the tooltip.
 test('a structured outcome is shown from the row itself, with no job looked up by id', async () => {
   const structured = (status) => ({ ...schedules, rows: [
     { ...schedules.rows[0], lastRunAt: '2026-08-30 02:00:00', lastResult: `started job ${UUID_B}`, lastOutcome: 'started', lastJobStatus: status },
@@ -1143,7 +1143,7 @@ test('a changed schedule patches only its own protection row, in place', async (
 
 // Minor 8 of the release review: a scheduled Sync the node skipped over a
 // parity fault records a CODE, and the row says why in the reader's
-// language — the older stored sentence stays a tooltip.
+// language - the older stored sentence stays a tooltip.
 test('a coded skip reason is the row text, translated, and never a code', async () => {
   const sched = { ...elasticSchedules, rows: [
     elasticSchedules.rows[0],
@@ -1241,8 +1241,8 @@ test('every disk-line code and state of a multi-disk job is worded in every loca
   }
 });
 
-// Wave 10 (n18d): the sharing stop is one job with a line per STEP —
-// SMB/NFS shares, iSCSI/NVMe-oF targets, the disable — each worded, with
+// Wave 10 (n18d): the sharing stop is one job with a line per STEP -
+// SMB/NFS shares, iSCSI/NVMe-oF targets, the disable - each worded, with
 // its coded reason; a failure shows which step, and the steps after it read
 // skipped.
 test('a sharing stop shows its steps as worded lines, and the history names the step that failed', async () => {
@@ -1274,10 +1274,10 @@ test('a sharing stop shows its steps as worded lines, and the history names the 
   assert.equal(lines[2].querySelector('[data-role="name"]').textContent, 'Wyłączenie TentaNas');
   const row = body.querySelector('#nas-jobs-table').rows.find((r) => r._job.jobId === 'job-f');
   // Critic wave 10, M4: a partial rollback is said as such, and what did
-  // not come back is named — the asking organisation's by name, another's
+  // not come back is named - the asking organisation's by name, another's
   // counted.
   assert.match(row.result, /nie wszystko udało się przywrócić/);
-  assert.match(row.result, /Targety iSCSI\/NVMe-oF: nie przeszedł — 1 nadal w jądrze; nie przywrócono: projekty, 1 target innych organizacji · Wyłączenie TentaNas: pominięty/);
+  assert.match(row.result, /Targety iSCSI\/NVMe-oF: nie przeszedł - 1 nadal w jądrze; nie przywrócono: projekty, 1 target innych organizacji · Wyłączenie TentaNas: pominięty/);
   assert.doesNotMatch(body.textContent + row.result, /tentanas\.|shares_stopped|targets_left|rollback_partial|refusal:|\{rows\}/, 'no raw key, code or placeholder');
   screen.dispose();
 });

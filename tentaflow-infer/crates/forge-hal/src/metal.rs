@@ -1,4 +1,4 @@
-// ===== File: metal.rs — Metal backend: unified-memory buffers, batched command buffers =====
+// ===== File: metal.rs - Metal backend: unified-memory buffers, batched command buffers =====
 //
 // The layer between the Objective-C shim and the rest of FORGE. Two properties
 // are deliberate and both come from measurement, not taste
@@ -9,7 +9,7 @@
 //     gigabytes for nothing when a model loads.
 //   * A command buffer is an object with a lifetime, not a hidden detail of
 //     "launch a kernel". One dispatch inside an open buffer costs 0.61 us,
-//     a buffer of its own costs 19.6 us and a host round trip ~94 us — so the
+//     a buffer of its own costs 19.6 us and a host round trip ~94 us - so the
 //     API makes batching the easy thing and the round trip explicit.
 //
 // The `Device` trait implementation builds on this and is the next step; what
@@ -279,7 +279,7 @@ pub struct MetalCommandBuffer {
 }
 
 impl MetalCommandBuffer {
-    /// Number of dispatches encoded so far — the quantity EKS-A3 prices, so it
+    /// Number of dispatches encoded so far - the quantity EKS-A3 prices, so it
     /// is observable rather than guessed at.
     pub fn dispatch_count(&self) -> u32 {
         self.dispatches
@@ -300,7 +300,7 @@ impl MetalCommandBuffer {
     /// order the kernels declare `[[buffer(n)]]` in.
     ///
     /// The second grid dimension exists for kernels that tile two independent
-    /// axes at once — a batched matmul tiles output rows and tokens — where
+    /// axes at once - a batched matmul tiles output rows and tokens - where
     /// folding them into one index would make the kernel divide to get them back.
     pub fn dispatch_2d(
         &mut self,

@@ -1,10 +1,10 @@
 // =============================================================================
-// File: tests/system_call_permission.rs — CR-006 system-call permission path
+// File: tests/system_call_permission.rs - CR-006 system-call permission path
 // =============================================================================
 //
 // Regression coverage for the robot-advertisement break: a core-internal
 // trusted read (e.g. the `<pkg>.status` refresh loop) runs as a GENUINE system
-// call — the worker's `AddonState` carries `user_id = None` +
+// call - the worker's `AddonState` carries `user_id = None` +
 // `is_system_call = true`, so `check_permission` grants the addon's DECLARED
 // permissions WITHOUT a per-user grant (CR-006 bypass).
 //
@@ -96,7 +96,7 @@ fn system_call_does_not_grant_undeclared_permission() {
 #[test]
 fn non_system_call_with_ungranted_user_is_rejected() {
     let db = fresh_db();
-    // Same declared permission, but a real principal with NO per-user grant —
+    // Same declared permission, but a real principal with NO per-user grant -
     // exactly the worker state that broke robot advertisement when the status
     // refresh was acquired as a fake "system" user instead of a system call.
     let state = make_state(
@@ -115,7 +115,7 @@ fn non_system_call_with_ungranted_user_is_rejected() {
 #[test]
 fn user_id_none_without_system_flag_is_rejected() {
     let db = fresh_db();
-    // Defense-in-depth: missing principal alone must NOT grant — only the
+    // Defense-in-depth: missing principal alone must NOT grant - only the
     // explicit `is_system_call = true` flag opens the CR-006 path.
     let state = make_state(db, "robot-go2", vec!["sql.read".to_string()], None, false);
     assert!(

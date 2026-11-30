@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: lib/patch.js
-// Opis: Wrapper na morphdom — inkrementalne aktualizacje DOM bez blysniecia.
+// Opis: Wrapper na morphdom - inkrementalne aktualizacje DOM bez blysniecia.
 //       Uzywane przy auto-refresh (services, mesh, dashboard) zamiast
 //       `el.innerHTML = nowyHtml` ktory powoduje pelny reflow + utrate fokusu
 //       na inputach + restart animacji.
 //
 //       API:
-//         patchInner(target, newInnerHTML, opts?)  — morph children elementu
-//         patchOuter(target, newHtml, opts?)       — morph sam element
+//         patchInner(target, newInnerHTML, opts?)  - morph children elementu
+//         patchOuter(target, newHtml, opts?)       - morph sam element
 //
 //       opts:
 //         preserveFocus: zachowaj aktywny input (default true)
@@ -26,7 +26,7 @@ export function patchInner(target, newInnerHTML, opts = {}) {
   if (!target) return;
   const tmp = document.createElement(target.tagName);
   tmp.innerHTML = newInnerHTML;
-  // Skopiuj atrybuty "placeholder" container'a — zeby jego same atrybuty zostaly
+  // Skopiuj atrybuty "placeholder" container'a - zeby jego same atrybuty zostaly
   for (const attr of target.attributes) {
     tmp.setAttribute(attr.name, attr.value);
   }
@@ -55,7 +55,7 @@ export function patchOuter(target, newHtml, opts = {}) {
 // Komponenty tf-* (Web Components) same zarzadzaja wnetrznym DOM. Morphdom
 // domyslnie schodzi w nie i konfliktuje z renderingiem komponentu (np. usuwa
 // wewnetrzny <button class="tf-btn"> wstawiony przez tf-button i zostawia
-// goly tekst). Blokujemy zejscie w dzieci custom elementow — atrybuty sa
+// goly tekst). Blokujemy zejscie w dzieci custom elementow - atrybuty sa
 // nadal reconcile'owane, wiec `attributeChangedCallback` lapie zmiany.
 function defaultOnBeforeElChildrenUpdated(fromEl) {
   const tag = fromEl.tagName;
@@ -66,7 +66,7 @@ function defaultOnBeforeElChildrenUpdated(fromEl) {
 }
 
 function defaultGetNodeKey(node) {
-  // Uzywamy data-key albo data-id — stabilna identyfikacja wierszy tabeli,
+  // Uzywamy data-key albo data-id - stabilna identyfikacja wierszy tabeli,
   // kart itp. Pozwala morphdom na reorder bez rerender.
   if (node.nodeType !== 1) return undefined;
   return node.getAttribute?.('data-key')
@@ -84,14 +84,14 @@ function defaultOnBeforeElUpdated(fromEl, toEl, opts) {
   // Skip jesli nic sie nie zmienilo (szybka sciezka)
   if (fromEl.isEqualNode(toEl)) return false;
 
-  // Zachowaj focus — nie rusz aktywnego inputu
+  // Zachowaj focus - nie rusz aktywnego inputu
   if ((opts.preserveFocus !== false) && fromEl === document.activeElement) {
     // Update tylko atrybutow, nie value/innerHTML
     const skipVal = fromEl.value;
     return true; // pozwol morphdom zaktualizowac atrybuty
       // ale wartosc inputa nie jest changeowana jesli isEqualNode odrzucilby - wartosci sa domyslnie
       // zarzadzane przez atrybut value ktory morphdom kopiuje, wiec musimy zachowac fromEl.value
-      // Robie to po patchu — tu tylko powiedzmy nie resetuj
+      // Robie to po patchu - tu tylko powiedzmy nie resetuj
       // (morphdom domyslnie NIE nadpisuje value property)
     ;
   }

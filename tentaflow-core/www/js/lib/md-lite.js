@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib/md-lite.js — minimal markdown renderer for the dashboard.
+// File: lib/md-lite.js - minimal markdown renderer for the dashboard.
 // Supports: <think>...</think> blocks, code fences (```lang[:filename]),
 // inline `code`, **bold**, *italic*, ATX headings (# .. ######), bullet and
 // numbered lists, paragraphs, line breaks.
@@ -66,20 +66,20 @@ function withPlaceholders(text, kind, makeReplacement) {
 }
 
 function applyInlineMarkdown(escapedHtml) {
-  // Inline code first — greedy fence avoidance not needed because we ran
-  // fence extraction earlier. Backticks are already escaped to &#x60;? No —
+  // Inline code first - greedy fence avoidance not needed because we ran
+  // fence extraction earlier. Backticks are already escaped to &#x60;? No -
   // escapeHtml leaves backticks alone, so we can match them directly.
   let out = escapedHtml.replace(/`([^`\n]+)`/g, (_m, code) => `<code class="inline">${code}</code>`);
-  // Bold (**x**) — non-greedy, must not span newlines.
+  // Bold (**x**) - non-greedy, must not span newlines.
   out = out.replace(/\*\*([^*\n][^\n]*?)\*\*/g, (_m, inner) => `<strong>${inner}</strong>`);
-  // Italic (*x*) — single asterisk, must not start with whitespace.
+  // Italic (*x*) - single asterisk, must not start with whitespace.
   out = out.replace(/(^|[^*])\*([^*\s][^*\n]*?)\*(?!\*)/g, (_m, pre, inner) => `${pre}<em>${inner}</em>`);
   return out;
 }
 
 // Line-level block markup. Inline rules already ran, so a line that markdown
 // turned into <em>/<strong> starts with '<' and can no longer be mistaken for a
-// bullet — which is why these run after applyInlineMarkdown, not before.
+// bullet - which is why these run after applyInlineMarkdown, not before.
 const HEADING_RE = /^(#{1,6})\s+(\S.*)$/;
 const BULLET_RE = /^[-*+]\s+(\S.*)$/;
 const NUMBERED_RE = /^(\d{1,9})[.)]\s+(\S.*)$/;
@@ -149,11 +149,11 @@ function paragraphize(escapedHtml) {
 }
 
 /// Render a markdown-flavored string as sanitized HTML.
-///   `opts.streaming` — domyslny stan otwarcia <think> bloku, gdy chat nie
+///   `opts.streaming` - domyslny stan otwarcia <think> bloku, gdy chat nie
 ///                      utrwala wyboru usera.
-///   `opts.thinkKeyPrefix` — prefix do `data-think-key`; chat passuje msg.id,
+///   `opts.thinkKeyPrefix` - prefix do `data-think-key`; chat passuje msg.id,
 ///                           kazdy blok dostaje `${prefix}-${idx}`.
-///   `opts.getThinkOpen(key)` — funkcja czytajaca persisted stan; gdy zwroci
+///   `opts.getThinkOpen(key)` - funkcja czytajaca persisted stan; gdy zwroci
 ///                              undefined, fallback do `streaming` defaultu.
 export function renderMarkdown(text, opts = {}) {
   if (!text) return '';
@@ -167,7 +167,7 @@ export function renderMarkdown(text, opts = {}) {
   //    b) implicit-open: model zaczyna reasoning bez tagu otwierajacego
   //       (Gemini / niektore Qwen reasoning trybow), ale konczy </think>.
   //       Wtedy traktujemy caly prefix do pierwszego </think> jako thinking.
-  //    c) streaming bez tagu zamykajacego (jeszcze nie doszedl) — zostawiamy
+  //    c) streaming bez tagu zamykajacego (jeszcze nie doszedl) - zostawiamy
   //       jak jest, blok pojawi sie dopiero po dotarciu </think>.
   let preprocessed = text;
   const closingMatch = preprocessed.match(/<\/think(?:ing)?>/i);

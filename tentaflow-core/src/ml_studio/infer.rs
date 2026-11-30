@@ -1,9 +1,9 @@
-// ===== File: ml_studio/infer.rs — lokalna inferencja wdrożonego modelu FT =====
+// ===== File: ml_studio/infer.rs - lokalna inferencja wdrożonego modelu FT =====
 //
 // Wspólna ścieżka dla zapytań do modelu FT wdrożonego jako lokalny silnik
 // (`/v1` alias). Używa jej zarówno handler A (model lokalny), jak i executor
 // mesh na B (model wdrożony na B, zlecenie z A komendą `MlChat`). Wołanie idzie
-// PROSTO przez `Router::route_chat_completion` — bez REST i bez klucza API
+// PROSTO przez `Router::route_chat_completion` - bez REST i bez klucza API
 // (wywołanie wewnętrzne, `user=None`).
 
 use std::sync::Arc;
@@ -52,7 +52,7 @@ pub async fn run_local_chat(
         extra: Default::default(),
     };
 
-    // Odpytanie modelu to SUROWA inferencja LLM — BEZ flow. `route_chat_completion`
+    // Odpytanie modelu to SUROWA inferencja LLM - BEZ flow. `route_chat_completion`
     // opakowuje request we flow (Default Chat), a tego nie chcemy przy zwykłym
     // odpytaniu modelu (i tak działa cross-node: gdy model żyje na innym węźle,
     // executor kieruje raw-inference do tego węzła, który NIE wykonuje flow).
@@ -61,7 +61,7 @@ pub async fn run_local_chat(
         .read()
         .clone()
         .ok_or_else(|| anyhow::anyhow!("runtime executor niedostępny"))?;
-    // §2.5 — ML Studio evaluation / distillation drives the model itself; the
+    // §2.5 - ML Studio evaluation / distillation drives the model itself; the
     // request is internal core work, not a call any user or key made directly.
     let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
         None,

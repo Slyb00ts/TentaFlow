@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: index.html
-     Opis: Spis mockupów "Magazyn danych" — jeden spójny root danych węzła,
+     Opis: Spis mockupów "Magazyn danych" - jeden spójny root danych węzła,
            każdy katalog sterowany z ustawień (drzewko zamiast wpisywania
            ścieżki), migracja danych na żywo bez restartu aplikacji.
      ============================================================================= -->
@@ -9,26 +9,26 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — Magazyn danych — mockupy</title>
+<title>TentaFlow - Magazyn danych - mockupy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
 <body>
 <div class="index-page">
-  <h1>Magazyn danych — ścieżki katalogów i migracja</h1>
+  <h1>Magazyn danych - ścieżki katalogów i migracja</h1>
   <p class="subtitle">
     Ustawienia <strong>Magazyn danych</strong>: wszystkie katalogi danych węzła (modele, baza, cache, kontenery,
-    sync, blob-y, dane addonów, klucze) w jednym miejscu, każdy sterowany osobno. Zamiast wpisywania ścieżki —
+    sync, blob-y, dane addonów, klucze) w jednym miejscu, każdy sterowany osobno. Zamiast wpisywania ścieżki -
     okno z drzewkiem katalogów i tworzeniem nowych folderów. Zmiana katalogu z danymi pyta o migrację:
     usługi zależne są wstrzymywane, dane <strong>przenoszone</strong> (nie kopiowane) i wszystko wznawia się
-    na nowej lokalizacji — <strong>bez restartu aplikacji</strong>.
+    na nowej lokalizacji - <strong>bez restartu aplikacji</strong>.
   </p>
 
   <div class="v2-note">
-    <strong>Trzy zasady.</strong> (1) <strong>Spójność</strong> — koniec z rozjazdem <code>~/.tentaflow</code> vs
+    <strong>Trzy zasady.</strong> (1) <strong>Spójność</strong> - koniec z rozjazdem <code>~/.tentaflow</code> vs
     <code>.runtime</code>: wszystkie dane podlegają tym ustawieniom, jeden root + jawne wyjątki per katalog.
-    (2) <strong>Wybór z drzewka</strong> — żadnego wpisywania ścieżek ręcznie; drzewko pokazuje wolne miejsce i
-    pozwala utworzyć nowy katalog. (3) <strong>Migracja live</strong> — move, nie kopia; stop → przenieś →
+    (2) <strong>Wybór z drzewka</strong> - żadnego wpisywania ścieżek ręcznie; drzewko pokazuje wolne miejsce i
+    pozwala utworzyć nowy katalog. (3) <strong>Migracja live</strong> - move, nie kopia; stop → przenieś →
     przełącz → wznów, aplikacja działa cały czas.
   </div>
 

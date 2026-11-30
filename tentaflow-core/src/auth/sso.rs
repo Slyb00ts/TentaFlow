@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: auth/sso.rs
-// Opis: Uniwersalny klient OIDC — discovery, auth URL, wymiana code na token,
+// Opis: Uniwersalny klient OIDC - discovery, auth URL, wymiana code na token,
 //       pobranie user info, pelny flow SSO callback z tworzeniem uzytkownika.
 // =============================================================================
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::db::models::SsoProvider;
 use crate::db::{self, DbPool};
 
-/// Konfiguracja OIDC providera (pochodzi z DB — SsoProvider)
+/// Konfiguracja OIDC providera (pochodzi z DB - SsoProvider)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OidcConfig {
     pub provider_id: i64,
@@ -59,7 +59,7 @@ pub struct OidcUserInfo {
     pub preferred_username: Option<String>,
 }
 
-/// Wynik SSO callback — uzytkownik + token JWT
+/// Wynik SSO callback - uzytkownik + token JWT
 #[derive(Debug, Serialize)]
 pub struct SsoCallbackResult {
     pub token: String,
@@ -95,7 +95,7 @@ pub async fn discover(discovery_url: &str) -> Result<OidcDiscovery> {
 
     if !response.status().is_success() {
         return Err(anyhow::anyhow!(
-            "OIDC discovery zwrocil status {}: {}",
+            "OIDC discovery zwrócił status {}: {}",
             response.status(),
             url
         ));
@@ -164,7 +164,7 @@ pub async fn exchange_code(
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         return Err(anyhow::anyhow!(
-            "Wymiana code na token zwrocila status {}: {}",
+            "Wymiana code na token zwróciła status {}: {}",
             status,
             body
         ));
@@ -182,7 +182,7 @@ pub async fn exchange_code(
 pub async fn get_user_info(discovery: &OidcDiscovery, access_token: &str) -> Result<OidcUserInfo> {
     if discovery.userinfo_endpoint.is_empty() {
         return Err(anyhow::anyhow!(
-            "Provider OIDC nie udostepnia userinfo endpoint"
+            "Provider OIDC nie udostępnia userinfo endpoint"
         ));
     }
 
@@ -202,7 +202,7 @@ pub async fn get_user_info(discovery: &OidcDiscovery, access_token: &str) -> Res
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
         return Err(anyhow::anyhow!(
-            "Userinfo zwrocil status {}: {}",
+            "Userinfo zwrócił status {}: {}",
             status,
             body
         ));
@@ -270,7 +270,7 @@ pub async fn handle_sso_callback(
     let existing_user = db::repository::get_user_account_by_sso(db, provider_name, subject)?;
 
     let (user_id, username, is_new_user) = if let Some(user) = existing_user {
-        // Uzytkownik juz istnieje — aktualizuj last_login
+        // Uzytkownik juz istnieje - aktualizuj last_login
         let _ = db::repository::update_user_account_last_login(db, &user.id);
         (user.id, user.username, false)
     } else if config.auto_create_users {
@@ -308,7 +308,7 @@ pub async fn handle_sso_callback(
         (user_id, username, true)
     } else {
         return Err(anyhow::anyhow!(
-            "Uzytkownik SSO nie istnieje i automatyczne tworzenie kont jest wylaczone \
+            "Użytkownik SSO nie istnieje i automatyczne tworzenie kont jest wyłączone \
              (provider={}, sub={})",
             provider_name,
             subject
@@ -370,7 +370,7 @@ fn determine_username(user_info: &OidcUserInfo) -> String {
     sanitize_username(&user_info.sub)
 }
 
-/// Oczyszcza nazwe uzytkownika — dopuszcza tylko znaki alfanumeryczne, myslnik i podkreslenie
+/// Oczyszcza nazwe uzytkownika - dopuszcza tylko znaki alfanumeryczne, myslnik i podkreslenie
 fn sanitize_username(input: &str) -> String {
     input
         .chars()

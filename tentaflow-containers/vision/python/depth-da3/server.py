@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: server.py
 # Opis: Serwer FastAPI dla Depth Anything 3 (DA3). DA3 NIE działa przez
-#       transformers — używa własnego pakietu `depth_anything_3` i API
+#       transformers - używa własnego pakietu `depth_anything_3` i API
 #       `DepthAnything3.from_pretrained(MODEL).inference([sciezka_obrazu])`. Model
 #       wybiera env MODEL (repo HF z presetu). `inference` przyjmuje listę ŚCIEŻEK
 #       do plików, więc dekodujemy data-URL do pliku tymczasowego. Wystawia
@@ -29,7 +29,7 @@ from depth_anything_3.api import DepthAnything3
 # Repo HF wybierane przez deploy (preset → env MODEL). Domyślnie DA3 Large (relatywny).
 MODEL = os.environ.get("MODEL", "depth-anything/DA3-LARGE")
 # DA3NESTED-* zwraca głębię wprost w metrach; pozostałe DA3-* są względne.
-# (DA3METRIC-* wymagałby konwersji z ogniskową — nieobsługiwany tutaj.)
+# (DA3METRIC-* wymagałby konwersji z ogniskową - nieobsługiwany tutaj.)
 IS_METRIC = "nested" in MODEL.lower()
 
 _DATA_URL_RE = re.compile(r"^data:[^;,]*(;base64)?,(?P<payload>.*)$", re.DOTALL)
@@ -48,7 +48,7 @@ class InputImage(BaseModel):
 
 
 class DepthRequest(BaseModel):
-    # `model` opcjonalne — serwis już uruchomiony z konkretnym MODEL (jak w /v1/*).
+    # `model` opcjonalne - serwis już uruchomiony z konkretnym MODEL (jak w /v1/*).
     model: str | None = None
     input: list[InputImage]
 
@@ -72,7 +72,7 @@ def _ensure_model() -> None:
             model.eval()
             _state["model"] = model
             _state["device"] = device
-        except Exception as exc:  # noqa: BLE001 — zapamiętaj błąd, zgłoś w /v1/depth
+        except Exception as exc:  # noqa: BLE001 - zapamiętaj błąd, zgłoś w /v1/depth
             _state["error"] = str(exc)
             raise
 
@@ -109,7 +109,7 @@ def _decode_to_tempfile(url: str) -> str:
 def health() -> dict:
     # READINESS, not liveness: TentaFlow's deploy probe treats any 2xx as "ready",
     # so we must return non-2xx until the model is actually loaded (otherwise the
-    # service is marked Running while /v1/depth still 503s) — or on a load failure.
+    # service is marked Running while /v1/depth still 503s) - or on a load failure.
     if _state["model"] is None:
         detail = _state["error"] or "loading"
         raise HTTPException(status_code=503, detail=f"not ready: {detail}")
@@ -121,7 +121,7 @@ def depth(req: DepthRequest) -> dict:
     if _state["model"] is None:
         if _state["error"]:
             raise HTTPException(status_code=503, detail=f"Model load failed: {_state['error']}")
-        raise HTTPException(status_code=503, detail="Model jeszcze się ładuje — spróbuj ponownie.")
+        raise HTTPException(status_code=503, detail="Model jeszcze się ładuje - spróbuj ponownie.")
     if not req.input:
         raise HTTPException(status_code=400, detail="Brak obrazów w 'input'.")
     model = _state["model"]
@@ -130,7 +130,7 @@ def depth(req: DepthRequest) -> dict:
         path = _decode_to_tempfile(item.url)
         try:
             # Każdy obraz osobno (lista 1-elementowa), żeby zachować semantykę
-            # monocular per-obraz — DA3 łączyłby wiele zdjęć jako multi-view.
+            # monocular per-obraz - DA3 łączyłby wiele zdjęć jako multi-view.
             with torch.no_grad():
                 prediction = model.inference([path])
         except Exception as exc:  # noqa: BLE001

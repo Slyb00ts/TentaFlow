@@ -123,7 +123,7 @@ const BASE_NORMALS = (() => {
 
 // Removes the rigid head motion (rotation + translation) baked into one raw
 // blendshape delta. The capture frames behind face-data.js had different head
-// poses, so every raw delta carries a whole-head transform — animating any
+// poses, so every raw delta carries a whole-head transform - animating any
 // weight (blink, speech visemes) rocks the entire skull. A trimmed Kabsch fit
 // (orthogonal Procrustes with IRLS halving: each round keeps the half of the
 // vertex set with the smallest rigid-fit residual, which converges on the
@@ -1007,7 +1007,7 @@ class TfFace extends HTMLElement {
   _computeTintColor() {
     const s = this._state;
 
-    // Shake override — white → red
+    // Shake override - white → red
     if (s.shakeT0 !== null) {
       const t = s.phase - s.shakeT0;
       const D = s.shakeDuration;

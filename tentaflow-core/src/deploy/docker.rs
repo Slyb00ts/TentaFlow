@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: deploy/docker.rs
-// Opis: Operacje Docker przez bollard — build obrazu z embedowanego kontekstu,
+// Opis: Operacje Docker przez bollard - build obrazu z embedowanego kontekstu,
 //       run kontenera, status, stop. Aktywne tylko z feature `docker`.
 // =============================================================================
 
@@ -12,7 +12,7 @@ use std::path::Path;
 use super::bundle;
 
 /// Hard limits of a container executing UNTRUSTED code (the Project Studio
-/// test runner). Bollard's default `HostConfig` constrains nothing — a
+/// test runner). Bollard's default `HostConfig` constrains nothing - a
 /// container running agent-authored tests would get the whole host RAM, full
 /// capabilities and a writable rootfs.
 ///
@@ -22,7 +22,7 @@ use super::bundle;
 /// service, because per-run container orchestration needs its own lifecycle
 /// (build/mount/cleanup) outside the scope of this change. Network allowlist
 /// enforcement already runs on the Python side (`executor/sandbox_net.py` plus
-/// Playwright routing), so the network boundary does not disappear — only the
+/// Playwright routing), so the network boundary does not disappear - only the
 /// place where it is enforced.
 #[derive(Debug, Clone)]
 pub struct SandboxLimits {
@@ -44,7 +44,7 @@ pub struct SandboxLimits {
 
 impl SandboxLimits {
     /// Test-runner profile: 4 GiB RAM, 2 cores, 512 processes, read-only
-    /// rootfs, no extra capabilities and writes confined to two tmpfs mounts —
+    /// rootfs, no extra capabilities and writes confined to two tmpfs mounts -
     /// `/tmp` (1 GiB, noexec) and the run work tree `/var/lib/tentaflow`
     /// (2 GiB), which holds the generated scripts, pytest reports, Playwright
     /// traces and screenshots of every concurrent run.
@@ -65,7 +65,7 @@ impl SandboxLimits {
     }
 
     /// Code Studio session profile (§7.2): 8 GiB RAM, 4 cores, 1024 processes,
-    /// a read-only rootfs and a 2 GiB `/tmp` — a build toolchain needs far more
+    /// a read-only rootfs and a 2 GiB `/tmp` - a build toolchain needs far more
     /// room than a test run, and everything it writes goes either into the
     /// worktree mount or into that tmpfs.
     ///
@@ -73,13 +73,13 @@ impl SandboxLimits {
     /// values: `"none"` for `network_access = none` (no route at all, so the
     /// only way out is the git shim socket) and the name of the workspace's
     /// INTERNAL egress network for `network_access = gateway`. The default
-    /// bridge is never one of them — it would mean unfiltered internet under a
+    /// bridge is never one of them - it would mean unfiltered internet under a
     /// profile that claims to be filtered.
     ///
     /// Two of the requirements of §7.2 are not `HostConfig` fields and are
     /// therefore enforced where the container is created (`code_studio::
     /// sandbox`): the non-root user the process runs as, and the absence of any
-    /// docker-socket bind — a mounted socket is a root shell on the host, which
+    /// docker-socket bind - a mounted socket is a root shell on the host, which
     /// would make every limit here decoration.
     pub fn code_session(network_mode: impl Into<String>) -> Self {
         Self {
@@ -98,7 +98,7 @@ impl SandboxLimits {
 #[derive(Debug, Clone)]
 pub struct DeployRequest {
     /// Sciezka kontekstu wzgledem `tentaflow-containers/` w bundle, np.
-    /// "llm/docker/vllm" — `build_image` dokleja prefix i ladowa Dockerfile
+    /// "llm/docker/vllm" - `build_image` dokleja prefix i ladowa Dockerfile
     /// z `tentaflow-containers/<container>/Dockerfile`. Historycznie pole
     /// nazywalo sie "container" gdy struktura byla plaska (`llm-vllm/`),
     /// po reorganizacji do category-based layoutu jest to context_path.
@@ -121,13 +121,13 @@ pub struct DeployRequest {
 }
 
 /// Buduje obraz Docker z embedowanego kontekstu i uruchamia kontener.
-/// Gdy obraz `image_tag` juz istnieje lokalnie, build jest pomijany — chroni
+/// Gdy obraz `image_tag` juz istnieje lokalnie, build jest pomijany - chroni
 /// to przed podwojnym buildem, gdy caller (np. `deploy::runner`) zbudowal go
 /// wczesniej przez CLI z BuildKitem (bollard nie wspiera `--mount=type=cache`
 /// z Dockerfile'i a takie mounty dziala tylko z BuildKit'em).
 pub async fn deploy(req: &DeployRequest) -> Result<String> {
     let docker = Docker::connect_with_local_defaults().context(
-        "nie mozna polaczyc z Docker daemon (sprawdz czy dziala i uzytkownik ma uprawnienia)",
+        "nie można połączyć z Docker daemon (sprawdź czy działa i użytkownik ma uprawnienia)",
     )?;
 
     let image_tag = req
@@ -144,7 +144,7 @@ pub async fn deploy(req: &DeployRequest) -> Result<String> {
     run_container(&docker, req, &image_tag).await
 }
 
-/// `docker inspect <tag>` przez bollard — true gdy obraz istnieje lokalnie.
+/// `docker inspect <tag>` przez bollard - true gdy obraz istnieje lokalnie.
 async fn image_exists(docker: &Docker, tag: &str) -> Result<bool> {
     match docker.inspect_image(tag).await {
         Ok(_) => Ok(true),
@@ -212,7 +212,7 @@ pub fn apply_sandbox_limits(host_config: &mut bollard::models::HostConfig, limit
     host_config.security_opt = Some(vec!["no-new-privileges".to_string()]);
     host_config.readonly_rootfs = Some(limits.readonly_rootfs);
     if limits.readonly_rootfs {
-        // A read-only rootfs needs a writable /tmp — `noexec` prevents running
+        // A read-only rootfs needs a writable /tmp - `noexec` prevents running
         // a downloaded binary from there, `nosuid` blocks setuid.
         let mut tmpfs = HashMap::new();
         tmpfs.insert(

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/global_pose.rs — canonical global-pose output frame.
+// File: protocol/global_pose.rs - canonical global-pose output frame.
 // Purpose: the SINGLE output of the localization engine (UNIFIED_SLAM_ARCHITECTURE
 // §2): a device's pose with honest uncertainty, in a FIXED little-endian binary
 // layout (no JSON, like the LiDAR frame). `state` says how global the fix is:
@@ -13,11 +13,11 @@
 pub const GLOBAL_POSE_VERSION: u8 = 1;
 
 /// How global the fix is (the `state` byte).
-pub const POSE_STATE_LOST: u8 = 0; // unobservable — position meaningless, trust covariance
-pub const POSE_STATE_SCENE_LOCAL: u8 = 1; // metric, NOT georeferenced — position = scene metres
-pub const POSE_STATE_GLOBAL: u8 = 2; // georeferenced — position = WGS84 lat/lon/alt
+pub const POSE_STATE_LOST: u8 = 0; // unobservable - position meaningless, trust covariance
+pub const POSE_STATE_SCENE_LOCAL: u8 = 1; // metric, NOT georeferenced - position = scene metres
+pub const POSE_STATE_GLOBAL: u8 = 2; // georeferenced - position = WGS84 lat/lon/alt
 
-/// `source` bitmask bits — which sensors/processes contributed to this fix.
+/// `source` bitmask bits - which sensors/processes contributed to this fix.
 pub const POSE_SRC_LIDAR: u8 = 1 << 0;
 pub const POSE_SRC_VISION: u8 = 1 << 1;
 pub const POSE_SRC_IMU: u8 = 1 << 2;
@@ -41,7 +41,7 @@ pub struct GlobalPoseFrame {
     pub position: [f64; 3],
     /// Orientation in the scene frame as a unit quaternion `[x, y, z, w]`.
     pub quat_xyzw: [f64; 4],
-    /// Diagonal covariance `[σ²x, σ²y, σ²z, σ²roll, σ²pitch, σ²yaw]` — the honest
+    /// Diagonal covariance `[σ²x, σ²y, σ²z, σ²roll, σ²pitch, σ²yaw]` - the honest
     /// uncertainty (large / `Lost` ⇒ do not trust the position).
     pub cov_diag: [f32; 6],
 }

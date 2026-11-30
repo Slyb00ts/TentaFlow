@@ -1,12 +1,12 @@
-// ===== File: robots.js — Robots core app (mesh robot list + tabbed detail) =====
+// ===== File: robots.js - Robots core app (mesh robot list + tabbed detail) =====
 // Talks to Core over the binary protocol via MessageBody::RobotsBody:
 //   RobotsListRequest / RobotControlRequest / RobotCameraShareRequest.
-// Two in-module views (no app.js route — state lives here):
-//   LIST   — one card per robot advertised in the mesh (status, KPIs, an always-
+// Two in-module views (no app.js route - state lives here):
+//   LIST   - one card per robot advertised in the mesh (status, KPIs, an always-
 //            present E-stop + a few quick controls routed through the SAME
 //            capability dispatch as the full surface, capability chips and a
 //            "Szczegóły" button that opens the detail).
-//   DETAIL — a single robot in tabs (Przegląd / Kamera / LiDAR 3D / Sterowanie /
+//   DETAIL - a single robot in tabs (Przegląd / Kamera / LiDAR 3D / Sterowanie /
 //            Informacje / Log): live camera, live LiDAR (data-path + wgpu voxel
 //            view), the full CAPABILITY-DRIVEN control surface generated from the
 //            robot's advertised `actions_meta` (label / risk / param schema), live
@@ -17,13 +17,14 @@
 // actions write values into FIXED p1..p4 slots BY NAME and refuse to send if a
 // required param is missing (no slot shifting). An always-present E-stop is
 // independent of the advertised metadata and stays clickable even when the robot
-// reads offline — safety must never depend on status metadata. The server remains
+// reads offline - safety must never depend on status metadata. The server remains
 // the real safety gate. The list/detail auto-refresh so mesh discovery state and
 // live telemetry stay visible. tf-* components only; results surface via tf-toast.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
+import { I18n } from '/js/i18n.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-badge.js';
 import '/js/components/tf-chip.js';
@@ -55,17 +56,17 @@ const LIDAR_FPS_WINDOW_MS = 2000;
 // addon, Core and browser share one wall clock, so the value is real; across
 // machines (or with clock skew) it can be negative or absurdly large. Anything
 // outside [0, 30 s] is treated as unmeasurable skew and dropped from the average
-// rather than poisoning it — the cadence/decode numbers stay valid regardless.
+// rather than poisoning it - the cadence/decode numbers stay valid regardless.
 const LIDAR_E2E_MAX_MS = 30000;
 
-// A frame older than this reads as "stale" — at 5 fps a healthy stream lands a
+// A frame older than this reads as "stale" - at 5 fps a healthy stream lands a
 // new frame every ~200 ms, so 1.5 s without one means the source went quiet. A
 // periodic staleness sweep flips the badge even when frames simply stop arriving.
 const LIDAR_STALE_AFTER_MS = 1500;
 
 // Cadence of the freshness sweep that re-renders the open detail's LiDAR status so
 // the badge can flip to "nieaktualne" when frames stop (no push would otherwise
-// re-render). NOT a poll — it carries no network traffic.
+// re-render). NOT a poll - it carries no network traffic.
 const LIDAR_STALE_SWEEP_MS = 500;
 
 // After the server ends a lidar stream because the subscriber lagged, wait this
@@ -158,7 +159,7 @@ let mapOpen = false;
 // (union), instead of the single-robot detail render.
 let sharedMapMode = false;
 
-// Per-detail live LiDAR state. At most ONE entry exists — for the open detail's
+// Per-detail live LiDAR state. At most ONE entry exists - for the open detail's
 // robot, ONLY while LiDAR is enabled AND the robot is online. Adding/removing it
 // owns the single subscription lifecycle: every start has a matching close, so no
 // subscription leaks on unmount / back / offline / toggle-off.
@@ -193,7 +194,7 @@ let voxelInitToken = 0;
 let detailLog = [];
 
 // =============================================================================
-// Gamepad (browser controller) tuning + mapping — all in one place
+// Gamepad (browser controller) tuning + mapping - all in one place
 // =============================================================================
 //
 // Hardware target is an 8BitDo Arcade Stick: the big lever is DIGITAL (8-way
@@ -202,7 +203,7 @@ let detailLog = [];
 // standard-gamepad d-pad buttons 12–15. We read BOTH and OR them together.
 
 // Axis deadzone: a digital lever reports ~±1 when pushed and ~0 at rest, but
-// loose centering / drift can leave small non-zero values — anything under this
+// loose centering / drift can leave small non-zero values - anything under this
 // magnitude counts as neutral.
 const PAD_AXIS_DEADZONE = 0.3;
 
@@ -225,22 +226,22 @@ const PAD_SPEED_DEFAULT = 0.3;
 const PAD_SPEED_FLOOR = 0.12;
 const PAD_RAMP_TIME_MS = 1000;
 
-// Standard-gamepad button indices we ACT on. These are defaults — this unit's real
+// Standard-gamepad button indices we ACT on. These are defaults - this unit's real
 // indices are unknown until we read the live raw readout, so they live here as the
 // single place to change. E-STOP has priority over every other mapped button. The
 // e-stop index deliberately sits OUTSIDE 0–7 (the user-assigned block): it is a
 // best-effort guess for this stick (the on-screen E-STOP always works regardless).
 const PAD_BUTTONS = {
-  lookDown: 0,    // INDEX 0 — pitch the body DOWN (tap nudges, hold ramps)
-  sit: 1,         // INDEX 1 — sit (prefer `sit`, else `stand_down`)
-  lookUp: 2,      // INDEX 2 — pitch the body UP (tap nudges, hold ramps)
-  standUp: 3,     // INDEX 3 — stand up (`stand_up` / `recovery_stand` / `balance_stand`)
-  speedUp: 4,     // INDEX 4 — increase max speed by PAD_SPEED_STEP
-  hello: 5,       // INDEX 5 — hello wave
-  speedDown: 6,   // INDEX 6 — decrease max speed by PAD_SPEED_STEP
-  frontJump: 7,   // INDEX 7 — front jump, dispatched DIRECTLY (no confirm dialog)
-  estop: 8,       // INDEX 8 (OUTSIDE 0–7) — emergency stop (priority, best-effort)
-  resetEstop: 9,  // INDEX 9 — clear e-stop (exit emergency stop)
+  lookDown: 0,    // INDEX 0 - pitch the body DOWN (tap nudges, hold ramps)
+  sit: 1,         // INDEX 1 - sit (prefer `sit`, else `stand_down`)
+  lookUp: 2,      // INDEX 2 - pitch the body UP (tap nudges, hold ramps)
+  standUp: 3,     // INDEX 3 - stand up (`stand_up` / `recovery_stand` / `balance_stand`)
+  speedUp: 4,     // INDEX 4 - increase max speed by PAD_SPEED_STEP
+  hello: 5,       // INDEX 5 - hello wave
+  speedDown: 6,   // INDEX 6 - decrease max speed by PAD_SPEED_STEP
+  frontJump: 7,   // INDEX 7 - front jump, dispatched DIRECTLY (no confirm dialog)
+  estop: 8,       // INDEX 8 (OUTSIDE 0–7) - emergency stop (priority, best-effort)
+  resetEstop: 9,  // INDEX 9 - clear e-stop (exit emergency stop)
 };
 
 // Body-pitch (look up/down) tuning, used by buttons 0/2. The accumulator persists
@@ -288,7 +289,7 @@ let padMaxSpeed = PAD_SPEED_DEFAULT;
 let padPitch = 0;
 
 const RobotsScreen = {
-  get title() { return 'Roboty'; },
+  get title() { return I18n.t('robots.title'); },
 
   render() {
     // A single host the active view renders into so the poll can swap LIST↔DETAIL
@@ -432,18 +433,20 @@ function statusTone(status) {
   return 'info';
 }
 
+const STATUS_LABEL_KEYS = {
+  online: 'robots.status_online',
+  offline: 'robots.status_offline',
+  connecting: 'robots.status_connecting',
+  pairing: 'robots.status_pairing',
+  busy: 'robots.status_busy',
+  error: 'robots.status_error',
+  lost: 'robots.status_lost',
+};
+
 function statusLabel(status) {
   const s = String(status || '').toLowerCase();
-  const map = {
-    online: 'online',
-    offline: 'offline',
-    connecting: 'łączenie',
-    pairing: 'parowanie',
-    busy: 'zajęty',
-    error: 'błąd',
-    lost: 'utracony',
-  };
-  return map[s] || (status || '—');
+  const key = STATUS_LABEL_KEYS[s];
+  return key ? I18n.t(key) : (status || '-');
 }
 
 // A robot is controllable unless its status reads as offline/lost/error.
@@ -452,7 +455,7 @@ function isControllable(status) {
   return s !== 'offline' && s !== 'lost' && s !== 'error';
 }
 
-// "Gotowy" (ready) is only true when the robot is actually connected — NOT while
+// "Gotowy" (ready) is only true when the robot is actually connected - NOT while
 // it is still connecting/pairing (those are controllable-ish but not ready).
 function isOnlineStatus(status) {
   const s = String(status || '').toLowerCase();
@@ -480,7 +483,7 @@ async function loadRobots({ showSpinner }) {
     if (showSpinner) {
       robots = [];
       renderError(err);
-      toast(`Roboty: ${err.message}`, 'error');
+      toast(I18n.t('robots.labelled', { label: I18n.t('robots.title'), text: err.message }), 'error');
     }
   } finally {
     inFlightRefresh = false;
@@ -528,11 +531,11 @@ function renderError(err) {
   host.innerHTML = '';
   const empty = document.createElement('tf-empty-state');
   empty.setAttribute('icon', 'alert');
-  empty.setAttribute('title', 'Nie udało się wczytać robotów');
-  empty.setAttribute('message', err.message || 'Błąd protokołu Roboty.');
+  empty.setAttribute('title', I18n.t('robots.load_error_title'));
+  empty.setAttribute('message', err.message || I18n.t('robots.load_error_message'));
   const retry = document.createElement('tf-button');
   retry.setAttribute('variant', 'primary');
-  retry.textContent = 'Spróbuj ponownie';
+  retry.textContent = I18n.t('robots.retry');
   retry.addEventListener('click', () => loadRobots({ showSpinner: true }));
   empty.appendChild(retry);
   host.appendChild(empty);
@@ -615,7 +618,7 @@ function stopDetailMediaFit() {
 }
 
 // =============================================================================
-// SHARED MAP view ("Mapa scen") — the combined real-world map of ALL robots.
+// SHARED MAP view ("Mapa scen") - the combined real-world map of ALL robots.
 // Each robot's accumulated scene map + camera-depth cloud (and live lidar as a
 // fallback when its scene is still empty) are fanned into ONE wgpu voxel view.
 // =============================================================================
@@ -644,16 +647,16 @@ function renderSharedMap() {
     root.innerHTML = `
       <div class="robots-map" id="robots-map">
         <div class="robots-map-toolbar">
-          <tf-button variant="ghost" icon="arrow-left" id="robots-map-back">Roboty</tf-button>
-          <h1>${sprite('globe-grid')} Wspólna mapa scen</h1>
-          <tf-badge tone="success" value="na żywo"></tf-badge>
+          <tf-button variant="ghost" icon="arrow-left" id="robots-map-back">${escapeHtml(I18n.t('robots.title'))}</tf-button>
+          <h1>${sprite('globe-grid')} ${escapeHtml(I18n.t('robots.map_title'))}</h1>
+          <tf-badge tone="success" value="${escapeAttr(I18n.t('robots.live'))}"></tf-badge>
           <span class="robots-map-spacer"></span>
         </div>
         <div class="robots-map-grid">
           <div class="robots-map-side" data-field="map-side"></div>
           <div class="robots-tile robots-tile-lidar robots-map-scene" data-field="map-scene">
             <div class="robots-voxel" data-field="voxel">
-              <div class="robots-voxel-ph" data-voxel-ph>renderer się uruchamia…</div>
+              <div class="robots-voxel-ph" data-voxel-ph>${escapeHtml(I18n.t('robots.renderer_starting'))}</div>
             </div>
           </div>
         </div>
@@ -667,7 +670,7 @@ function renderSharedMap() {
   }
 
   // Each poll: subscribe EVERY robot's clouds (scene + camera-depth + live lidar)
-  // into the shared view — idempotent, so robots that appear later are picked up.
+  // into the shared view - idempotent, so robots that appear later are picked up.
   // sharedMapMode makes the chunk handlers union across all robots.
   if (sharedMapMode) {
     const present = new Set();
@@ -717,40 +720,40 @@ function renderMapSidePanel() {
     .join('');
   // Aggregate occupied-cell counts across robots as a coarse "coverage" proxy.
   // Live render metrics: actual voxel counts the GPU renders (from the renderer),
-  // FPS (main-thread rAF), and decode/upload cost — so the bottleneck is visible.
+  // FPS (main-thread rAF), and decode/upload cost - so the bottleneck is visible.
   const mapN = voxelView?.mapPointCount ? voxelView.mapPointCount() : 0;
   const ovN = voxelView?.overlayPointCount ? voxelView.overlayPointCount() : 0;
-  const fmt = (n) => Number(n || 0).toLocaleString('pl-PL');
+  const fmt = (n) => Number(n || 0).toLocaleString(I18n.getLanguage());
   const fpsTone = perfStats.fps >= 50 ? 'success' : perfStats.fps >= 25 ? 'warning' : 'danger';
   side.innerHTML = `
     <div class="robots-map-card">
-      <h3>Sceny i roboty</h3>
-      <div class="robots-map-tree">${rows || '<span class="robots-map-muted">Brak robotów</span>'}</div>
+      <h3>${escapeHtml(I18n.t('robots.map_scenes_robots'))}</h3>
+      <div class="robots-map-tree">${rows || `<span class="robots-map-muted">${escapeHtml(I18n.t('robots.map_no_robots'))}</span>`}</div>
     </div>
     <div class="robots-map-card">
-      <h3>Render</h3>
+      <h3>${escapeHtml(I18n.t('robots.map_render'))}</h3>
       <dl class="robots-map-kv">
         <dt>FPS</dt><dd><tf-badge tone="${fpsTone}" value="${perfStats.fps}"></tf-badge></dd>
-        <dt>LiDAR voxele</dt><dd>${fmt(mapN)}</dd>
-        <dt>Kamera voxele</dt><dd>${fmt(ovN)}</dd>
-        <dt>Razem na GPU</dt><dd>${fmt(mapN + ovN)}</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_lidar_voxels'))}</dt><dd>${fmt(mapN)}</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_camera_voxels'))}</dt><dd>${fmt(ovN)}</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_gpu_total'))}</dt><dd>${fmt(mapN + ovN)}</dd>
         <dt>Decode</dt><dd>${perfStats.decodeMs.toFixed(1)} ms</dd>
         <dt>Upload</dt><dd>${perfStats.uploadMs.toFixed(2)} ms</dd>
       </dl>
     </div>
     <div class="robots-map-card">
-      <h3>Scena</h3>
+      <h3>${escapeHtml(I18n.t('robots.map_scene'))}</h3>
       <dl class="robots-map-kv">
-        <dt>Roboty</dt><dd>${robots.length}</dd>
-        <dt>Georef</dt><dd>lokalna (brak GPS)</dd>
-        <dt>Aktualizacja</dt><dd>na żywo</dd>
+        <dt>${escapeHtml(I18n.t('robots.title'))}</dt><dd>${robots.length}</dd>
+        <dt>Georef</dt><dd>${escapeHtml(I18n.t('robots.map_georef_local'))}</dd>
+        <dt>${escapeHtml(I18n.t('robots.map_update'))}</dt><dd>${escapeHtml(I18n.t('robots.live'))}</dd>
       </dl>
     </div>
     <div class="robots-map-card">
-      <h3>Warstwy</h3>
+      <h3>${escapeHtml(I18n.t('robots.map_layers'))}</h3>
       <div class="robots-map-legend">
-        <span class="robots-map-leg">LiDAR + głębia z kamery</span>
-        <span class="robots-map-leg"><i class="dot range"></i>blisko → daleko od robota</span>
+        <span class="robots-map-leg">${escapeHtml(I18n.t('robots.map_layer_lidar_depth'))}</span>
+        <span class="robots-map-leg"><i class="dot range"></i>${escapeHtml(I18n.t('robots.map_layer_range'))}</span>
       </div>
     </div>`;
 }
@@ -780,7 +783,7 @@ function renderSharedClouds() {
 
 // Sample `[points, count]` parts into ONE capped packed buffer and hand it to `fn`.
 // Strides during the copy so the full (possibly millions-of-points) union is NEVER
-// materialized — that big intermediate alloc could itself OOM the browser.
+// materialized - that big intermediate alloc could itself OOM the browser.
 function unionInto(fn, parts) {
   let total = 0;
   for (const [, n] of parts) total += n;
@@ -790,7 +793,7 @@ function unionInto(fn, parts) {
   }
   const stride = total > MAX_RENDER_POINTS ? Math.ceil(total / MAX_RENDER_POINTS) : 1;
 
-  // Fast path: a single cloud within the render cap (the common 1-robot case) — hand
+  // Fast path: a single cloud within the render cap (the common 1-robot case) - hand
   // its Float32Array straight to the renderer, no per-frame copy/downsample at all.
   if (stride === 1 && parts.length === 1) {
     const [pts, n] = parts[0];
@@ -840,12 +843,12 @@ function renderList() {
     root.innerHTML = `
       <div class="page-header">
         <div>
-          <h1>${sprite('cpu')} Roboty</h1>
-          <div class="sub" id="robots-sub">Roboty wykryte w sieci mesh — status, podgląd i sterowanie</div>
+          <h1>${sprite('cpu')} ${escapeHtml(I18n.t('robots.title'))}</h1>
+          <div class="sub" id="robots-sub">${escapeHtml(I18n.t('robots.subtitle'))}</div>
         </div>
         <div class="actions">
-          <tf-button variant="secondary" icon="globe-grid" id="robots-open-map">Wspólna mapa</tf-button>
-          <tf-button variant="ghost" icon="refresh" id="robots-refresh">Odśwież</tf-button>
+          <tf-button variant="secondary" icon="globe-grid" id="robots-open-map">${escapeHtml(I18n.t('robots.open_map'))}</tf-button>
+          <tf-button variant="ghost" icon="refresh" id="robots-refresh">${escapeHtml(I18n.t('robots.refresh'))}</tf-button>
         </div>
       </div>
       <div id="robots-list" class="robots-grid"></div>`;
@@ -857,8 +860,8 @@ function renderList() {
   const sub = byId('robots-sub');
   if (sub) {
     sub.textContent = robots.length
-      ? `${robots.length} ${plural(robots.length, 'robot', 'roboty', 'robotów')} w sieci mesh`
-      : 'Roboty wykryte w sieci mesh — status, podgląd i sterowanie';
+      ? I18n.t('robots.subtitle_count', { count: robots.length })
+      : I18n.t('robots.subtitle');
   }
 
   if (!robots.length) {
@@ -866,8 +869,8 @@ function renderList() {
     cardEls = new Map();
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'cpu');
-    empty.setAttribute('title', 'Brak robotów w sieci mesh');
-    empty.setAttribute('message', 'Sparuj robota lub dołącz node, który nim steruje — pojawi się tu po wykryciu przez mesh.');
+    empty.setAttribute('title', I18n.t('robots.empty_title'));
+    empty.setAttribute('message', I18n.t('robots.empty_message'));
     host.appendChild(empty);
     return;
   }
@@ -907,7 +910,7 @@ function buildCard(r) {
   const el = tmp.firstElementChild;
   const id = robotId(r);
 
-  // E-stop is rendered as static markup (always present) — bind it once.
+  // E-stop is rendered as static markup (always present) - bind it once.
   el.querySelectorAll('[data-control="estop"]').forEach((btn) => {
     btn.addEventListener('click', () => handleControl(id, 'estop', btn));
   });
@@ -927,27 +930,27 @@ function cardMarkup(r) {
         <tf-badge data-field="status" tone="${statusTone(status)}" value="${escapeAttr(statusLabel(status))}"></tf-badge>
         <span class="robots-card-title">${escapeHtml(robotKind(r))}</span>
         <span class="robots-card-spacer"></span>
-        <span class="robots-card-id">${escapeHtml(id || '(bez id)')}</span>
+        <span class="robots-card-id">${escapeHtml(id || I18n.t('robots.no_id'))}</span>
       </div>
 
       <div class="robots-kpis">
-        <div class="robots-kpi"><div class="robots-kpi-l">Bateria</div><div class="robots-kpi-v" data-kpi="battery">—</div></div>
-        <div class="robots-kpi"><div class="robots-kpi-l">RTT</div><div class="robots-kpi-v" data-kpi="rtt">—</div></div>
-        <div class="robots-kpi"><div class="robots-kpi-l">Status</div><div class="robots-kpi-v robots-kpi-status" data-kpi="status">—</div></div>
+        <div class="robots-kpi"><div class="robots-kpi-l">${escapeHtml(I18n.t('robots.battery'))}</div><div class="robots-kpi-v" data-kpi="battery">-</div></div>
+        <div class="robots-kpi"><div class="robots-kpi-l">RTT</div><div class="robots-kpi-v" data-kpi="rtt">-</div></div>
+        <div class="robots-kpi"><div class="robots-kpi-l">${escapeHtml(I18n.t('common.status'))}</div><div class="robots-kpi-v robots-kpi-status" data-kpi="status">-</div></div>
       </div>
 
       <div class="robots-card-ctl" data-field="quick"></div>
 
       <div class="robots-card-foot">
         <span class="robots-caps" data-field="caps"></span>
-        <tf-button variant="ghost" size="sm" icon="chevron-right" data-open-detail>Szczegóły</tf-button>
+        <tf-button variant="ghost" size="sm" icon="chevron-right" data-open-detail>${escapeHtml(I18n.t('common.details'))}</tf-button>
       </div>
     </article>`;
 }
 
 // Quick controls on the list card: an always-present E-stop, Start (stand_up if
 // advertised, else a generic resume), Hello (if advertised) and a 4-way dpad
-// (forward/back/left/right) — ALL routed through the same handleControl()
+// (forward/back/left/right) - ALL routed through the same handleControl()
 // capability dispatch as the full surface. Rebuilt only when the advertised
 // action signature changes.
 function buildCardQuickControls(el, r) {
@@ -963,7 +966,7 @@ function buildCardQuickControls(el, r) {
   const controllable = meta.filter((a) => !NON_CONTROL_KINDS.has(a.kind) && !actionReadOnly(a));
   const byKind = (k) => controllable.find((a) => a.kind === k);
 
-  // E-STOP — always present, never disabled (safety independent of metadata).
+  // E-STOP - always present, never disabled (safety independent of metadata).
   const estop = document.createElement('tf-button');
   estop.setAttribute('variant', 'danger');
   estop.setAttribute('size', 'sm');
@@ -973,20 +976,20 @@ function buildCardQuickControls(el, r) {
   estop.addEventListener('click', () => handleControl(id, 'estop', estop));
   host.appendChild(estop);
 
-  // Start / stand up — only when advertised (and only parameterless variants on
+  // Start / stand up - only when advertised (and only parameterless variants on
   // the card; the full parametered surface lives in the detail).
   const stand = byKind('stand_up') || byKind('recovery_stand') || byKind('balance_stand');
   if (stand && actionParams(stand).length === 0) {
-    host.appendChild(quickButton(id, stand, 'play', 'Start'));
+    host.appendChild(quickButton(id, stand, 'play', I18n.t('robots.action_start')));
   }
 
-  // Hello — a friendly wave, when advertised.
+  // Hello - a friendly wave, when advertised.
   const hello = byKind('hello');
   if (hello && actionParams(hello).length === 0) {
     host.appendChild(quickButton(id, hello, 'sparkle', hello.label || 'Hello'));
   }
 
-  // 4-way dpad — only when "move" is advertised. Spacer-grid layout via CSS.
+  // 4-way dpad - only when "move" is advertised. Spacer-grid layout via CSS.
   const move = byKind('move');
   if (move) host.appendChild(buildDpad(id, move));
 }
@@ -1006,17 +1009,17 @@ function quickButton(id, a, icon, label) {
 }
 
 // Compact 4-way directional pad (forward/back/left/right at MOVE_SPEED) sending
-// "move" through handleControl — the SAME dispatch the full surface uses.
+// "move" through handleControl - the SAME dispatch the full surface uses.
 function buildDpad(id, move) {
   const wrap = document.createElement('div');
   wrap.className = 'robots-dpad';
   const cells = [
-    { label: 'Obrót L', text: '↺', vx: 0, vy: 0, vyaw: YAW_SPEED },
-    { label: 'Przód', icon: 'arrow', vx: MOVE_SPEED, vy: 0, vyaw: 0 },
-    { label: 'Obrót P', text: '↻', vx: 0, vy: 0, vyaw: -YAW_SPEED },
-    { label: 'Lewo', icon: 'arrow', vx: 0, vy: MOVE_SPEED, vyaw: 0 },
-    { label: 'Tył', icon: 'arrow', vx: -MOVE_SPEED, vy: 0, vyaw: 0 },
-    { label: 'Prawo', icon: 'arrow', vx: 0, vy: -MOVE_SPEED, vyaw: 0 },
+    { label: I18n.t('robots.dir_turn_left'), text: '↺', vx: 0, vy: 0, vyaw: YAW_SPEED },
+    { label: I18n.t('robots.dir_forward'), icon: 'arrow', vx: MOVE_SPEED, vy: 0, vyaw: 0 },
+    { label: I18n.t('robots.dir_turn_right'), text: '↻', vx: 0, vy: 0, vyaw: -YAW_SPEED },
+    { label: I18n.t('robots.dir_left'), icon: 'arrow', vx: 0, vy: MOVE_SPEED, vyaw: 0 },
+    { label: I18n.t('robots.dir_back'), icon: 'arrow', vx: -MOVE_SPEED, vy: 0, vyaw: 0 },
+    { label: I18n.t('robots.dir_right'), icon: 'arrow', vx: 0, vy: -MOVE_SPEED, vyaw: 0 },
   ];
   for (const c of cells) {
     const btn = document.createElement('tf-button');
@@ -1051,7 +1054,7 @@ function updateCard(el, r) {
   const statusKpi = el.querySelector('[data-kpi="status"]');
   if (statusKpi) {
     const ready = isOnlineStatus(status);
-    statusKpi.textContent = ready ? 'Gotowy' : statusLabel(status);
+    statusKpi.textContent = ready ? I18n.t('robots.ready') : statusLabel(status);
     statusKpi.dataset.tone = statusTone(status);
   }
 
@@ -1075,7 +1078,7 @@ function updateCard(el, r) {
 function setKpi(el, name, raw, format) {
   const node = el.querySelector(`[data-kpi="${name}"]`);
   if (!node) return;
-  node.innerHTML = raw == null ? '—' : format(raw);
+  node.innerHTML = raw == null ? '-' : format(raw);
 }
 
 // Capability chips (camera / lidar / auto-reconnect) for the card footer.
@@ -1083,7 +1086,7 @@ function updateCaps(el, r) {
   const host = el.querySelector('[data-field="caps"]');
   if (!host) return;
   const caps = [];
-  if (cameraId(r)) caps.push('kamera');
+  if (cameraId(r)) caps.push(I18n.t('robots.cap_camera'));
   if (lidar(r)) caps.push('lidar');
   const offline = !isControllable(r.status || '');
   host.innerHTML = '';
@@ -1098,7 +1101,7 @@ function updateCaps(el, r) {
     const re = document.createElement('tf-chip');
     re.setAttribute('variant', 'tag');
     re.setAttribute('tone', 'warning');
-    re.setAttribute('label', 'auto-reconnect');
+    re.setAttribute('label', I18n.t('robots.conn_reconnect'));
     host.appendChild(re);
   }
 }
@@ -1108,12 +1111,12 @@ function updateCaps(el, r) {
 // =============================================================================
 
 const DETAIL_TABS = [
-  { id: 'overview', label: 'Przegląd', icon: 'dashboard' },
-  { id: 'camera', label: 'Kamera', icon: 'eye' },
-  { id: 'lidar', label: 'LiDAR 3D', icon: 'globe-grid' },
-  { id: 'control', label: 'Sterowanie', icon: 'grid-2x2' },
-  { id: 'info', label: 'Informacje', icon: 'list' },
-  { id: 'log', label: 'Log', icon: 'code' },
+  { id: 'overview', labelKey: 'robots.tab_overview', icon: 'dashboard' },
+  { id: 'camera', labelKey: 'robots.camera', icon: 'eye' },
+  { id: 'lidar', labelKey: 'robots.tab_lidar', icon: 'globe-grid' },
+  { id: 'control', labelKey: 'robots.tab_control', icon: 'grid-2x2' },
+  { id: 'info', labelKey: 'robots.tab_info', icon: 'list' },
+  { id: 'log', labelKey: 'robots.tab_log', icon: 'code' },
 ];
 
 // Builds the detail shell once per selected robot, then keeps it updated in place
@@ -1171,25 +1174,25 @@ function detailMarkup(r) {
   return `
     <div id="robots-detail" class="robots-detail">
       <div class="robots-detail-toolbar">
-        <tf-button variant="ghost" size="sm" icon="chevron-left" data-detail-back>Roboty</tf-button>
+        <tf-button variant="ghost" size="sm" icon="chevron-left" data-detail-back>${escapeHtml(I18n.t('robots.title'))}</tf-button>
         <h1 class="robots-detail-name">${escapeHtml(robotKind(r))}</h1>
         <tf-badge data-field="status" tone="${statusTone(status)}" value="${escapeAttr(statusLabel(status))}"></tf-badge>
         <span class="robots-detail-id" data-field="idline">${escapeHtml(idLine)}</span>
         <span class="robots-detail-spacer"></span>
-        <span class="robots-detail-conn" data-field="conn">połączenie auto</span>
+        <span class="robots-detail-conn" data-field="conn">${escapeHtml(I18n.t('robots.conn_auto'))}</span>
       </div>
 
       <div class="robots-detail-kpis">
-        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('zap')} Bateria</div><div class="robots-dkpi-v" data-dkpi="battery">—</div><div class="robots-dkpi-d" data-dkpi="battery-sub">—</div></div>
-        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('bolt')} RTT</div><div class="robots-dkpi-v" data-dkpi="rtt">—</div><div class="robots-dkpi-d" data-dkpi="rtt-sub">—</div></div>
-        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('globe-grid')} LiDAR</div><div class="robots-dkpi-v" data-dkpi="lidar">—</div><div class="robots-dkpi-d" data-dkpi="lidar-sub">—</div></div>
-        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('cpu')} Tryb</div><div class="robots-dkpi-v robots-dkpi-mode" data-dkpi="mode">—</div><div class="robots-dkpi-d" data-dkpi="mode-sub">—</div></div>
+        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('zap')} ${escapeHtml(I18n.t('robots.battery'))}</div><div class="robots-dkpi-v" data-dkpi="battery">-</div><div class="robots-dkpi-d" data-dkpi="battery-sub">-</div></div>
+        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('bolt')} RTT</div><div class="robots-dkpi-v" data-dkpi="rtt">-</div><div class="robots-dkpi-d" data-dkpi="rtt-sub">-</div></div>
+        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('globe-grid')} LiDAR</div><div class="robots-dkpi-v" data-dkpi="lidar">-</div><div class="robots-dkpi-d" data-dkpi="lidar-sub">-</div></div>
+        <div class="robots-dkpi"><div class="robots-dkpi-l">${sprite('cpu')} ${escapeHtml(I18n.t('robots.mode'))}</div><div class="robots-dkpi-v robots-dkpi-mode" data-dkpi="mode">-</div><div class="robots-dkpi-d" data-dkpi="mode-sub">-</div></div>
       </div>
 
       <div class="robots-detail-actions" data-field="actionrow"></div>
 
       <tf-tabs variant="underline" value="overview">
-        ${DETAIL_TABS.map((t) => `<tf-tab id="${t.id}" icon="${t.icon}" label="${escapeAttr(t.label)}"></tf-tab>`).join('')}
+        ${DETAIL_TABS.map((t) => `<tf-tab id="${t.id}" icon="${t.icon}" label="${escapeAttr(I18n.t(t.labelKey))}"></tf-tab>`).join('')}
       </tf-tabs>
 
       <div class="robots-detail-panel" data-field="panel"></div>
@@ -1224,8 +1227,8 @@ function bindDetailActionRow(shell, id) {
     reset.setAttribute('variant', 'outline');
     reset.setAttribute('icon', 'refresh');
     reset.dataset.control = 'reset_estop';
-    reset.textContent = 'Reset e-stop';
-    reset.addEventListener('click', () => handleControl(id, 'reset_estop', reset, null, 'Reset e-stop'));
+    reset.textContent = I18n.t('robots.action_reset_estop');
+    reset.addEventListener('click', () => handleControl(id, 'reset_estop', reset, null, I18n.t('robots.action_reset_estop')));
     host.appendChild(reset);
   }
 
@@ -1235,8 +1238,8 @@ function bindDetailActionRow(shell, id) {
     b.setAttribute('variant', 'primary');
     b.setAttribute('icon', 'play');
     b.dataset.control = stand.kind;
-    b.textContent = 'Start / Wstań';
-    b.addEventListener('click', () => handleControl(id, stand.kind, b, null, 'Start / Wstań', isHighRisk(stand)));
+    b.textContent = I18n.t('robots.action_stand_up');
+    b.addEventListener('click', () => handleControl(id, stand.kind, b, null, I18n.t('robots.action_stand_up'), isHighRisk(stand)));
     host.appendChild(b);
   }
 
@@ -1246,8 +1249,8 @@ function bindDetailActionRow(shell, id) {
     b.setAttribute('variant', 'secondary');
     b.setAttribute('icon', 'pause');
     b.dataset.control = lie.kind;
-    b.textContent = lie.label || 'Połóż się';
-    b.addEventListener('click', () => handleControl(id, lie.kind, b, null, lie.label || 'Połóż się', isHighRisk(lie)));
+    b.textContent = lie.label || I18n.t('robots.action_lie_down');
+    b.addEventListener('click', () => handleControl(id, lie.kind, b, null, lie.label || I18n.t('robots.action_lie_down'), isHighRisk(lie)));
     host.appendChild(b);
   }
 
@@ -1281,12 +1284,12 @@ function updateDetailHeader(shell, r) {
 
   const conn = shell.querySelector('[data-field="conn"]');
   if (conn) {
-    conn.textContent = offline ? 'auto-reconnect' : 'połączenie auto';
+    conn.textContent = offline ? I18n.t('robots.conn_reconnect') : I18n.t('robots.conn_auto');
     conn.dataset.state = offline ? 'reconnect' : 'live';
   }
 
   const battery = batteryPercent(r);
-  setDkpi(shell, 'battery', battery == null ? '—' : `${Math.round(Number(battery))} <span class="robots-dkpi-u">%</span>`);
+  setDkpi(shell, 'battery', battery == null ? '-' : `${Math.round(Number(battery))} <span class="robots-dkpi-u">%</span>`);
   const t = telemetry(r);
   const bat = t && t.battery ? t.battery : null;
   const volt = bat ? telNum(bat, 'voltage', 'voltage') : null;
@@ -1294,34 +1297,34 @@ function updateDetailHeader(shell, r) {
   setDkpi(shell, 'battery-sub',
     volt != null || curr != null
       ? [volt != null ? `${volt.toFixed(1)} V` : null, curr != null ? `${curr.toFixed(1)} A` : null].filter(Boolean).join(' · ')
-      : '—');
+      : '-');
 
   const rtt = rttMs(r);
-  setDkpi(shell, 'rtt', rtt == null ? '—' : `${Math.round(Number(rtt))} <span class="robots-dkpi-u">ms</span>`);
-  setDkpi(shell, 'rtt-sub', offline ? 'offline' : 'stabilne');
+  setDkpi(shell, 'rtt', rtt == null ? '-' : `${Math.round(Number(rtt))} <span class="robots-dkpi-u">ms</span>`);
+  setDkpi(shell, 'rtt-sub', escapeHtml(offline ? I18n.t('robots.status_offline') : I18n.t('robots.rtt_stable')));
 
   // LiDAR KPI: live kl/s + points + decode when a frame is flowing, else snapshot.
   const live = lidarLive.get(robotId(r));
   if (live && live.lastFrameAtMs) {
     const fps = computeLidarFps(live);
     const timing = computeLidarTiming(live);
-    setDkpi(shell, 'lidar', `${fps.toFixed(1)} <span class="robots-dkpi-u">kl/s</span>`);
+    setDkpi(shell, 'lidar', `${fps.toFixed(1)} <span class="robots-dkpi-u">${escapeHtml(I18n.t('robots.unit_fps'))}</span>`);
     setDkpi(shell, 'lidar-sub',
-      `${live.lastPointCount} pkt · ${timing.decodeMs.toFixed(1)} ms`);
+      `${escapeHtml(I18n.t('robots.points_short', { count: live.lastPointCount }))} · ${timing.decodeMs.toFixed(1)} ms`);
   } else {
     const l = lidar(r);
     const pts = l ? Number(l.pointCount ?? 0) : 0;
-    setDkpi(shell, 'lidar', l ? (lidarEnabled(r) ? '…' : 'wył.') : '—');
-    setDkpi(shell, 'lidar-sub', l && pts > 0 ? `${pts} pkt` : (l ? 'oczekiwanie' : 'brak'));
+    setDkpi(shell, 'lidar', l ? (lidarEnabled(r) ? '…' : escapeHtml(I18n.t('robots.lidar_off_short'))) : '-');
+    setDkpi(shell, 'lidar-sub', escapeHtml(l && pts > 0 ? I18n.t('robots.points_short', { count: pts }) : (l ? I18n.t('robots.lidar_waiting') : I18n.t('robots.none'))));
   }
 
   const modeEl = shell.querySelector('[data-dkpi="mode"]');
   if (modeEl) {
     const ready = isOnlineStatus(status);
-    modeEl.textContent = ready ? 'Gotowy' : statusLabel(status);
+    modeEl.textContent = ready ? I18n.t('robots.ready') : statusLabel(status);
     modeEl.dataset.tone = statusTone(status);
   }
-  setDkpi(shell, 'mode-sub', isOnlineStatus(status) ? 'e-stop zwolniony' : '—');
+  setDkpi(shell, 'mode-sub', isOnlineStatus(status) ? escapeHtml(I18n.t('robots.estop_released')) : '-');
 
   // Keep the action row in sync with capability changes (signature compare).
   const arHost = shell.querySelector('[data-field="actionrow"]');
@@ -1362,7 +1365,7 @@ function renderDetailPanel(shell, tabId) {
   if (tabId !== 'overview' && tabId !== 'lidar') disposeVoxel();
 
   // The gamepad loop runs at the DETAIL level (every tab), NOT just Sterowanie, so
-  // switching tabs must NOT stop it — it is started in openDetail and stopped only
+  // switching tabs must NOT stop it - it is started in openDetail and stopped only
   // in closeDetail / unmount. The Pad UI/readout live in the Sterowanie tab; the
   // readout only updates when that section is present in the DOM.
 
@@ -1376,7 +1379,7 @@ function renderDetailPanel(shell, tabId) {
         <div class="robots-overview-side">
           <div class="robots-section" data-field="telemetry"></div>
           <div class="robots-section">
-            <div class="robots-section-head"><h3>Szybkie sterowanie</h3></div>
+            <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.quick_control'))}</h3></div>
             <div class="robots-controls" data-field="quickmove"></div>
           </div>
         </div>
@@ -1402,7 +1405,7 @@ function renderDetailPanel(shell, tabId) {
 
   if (tabId === 'control') {
     panel.innerHTML = `<div class="robots-section">
-        <div class="robots-section-head"><h3>Pełne sterowanie</h3></div>
+        <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.full_control'))}</h3></div>
         <div class="robots-controls" data-field="controls"></div>
       </div>
       <div class="robots-section" data-field="pad-section"></div>`;
@@ -1416,7 +1419,7 @@ function renderDetailPanel(shell, tabId) {
       <div class="robots-panels">
         <div class="robots-section" data-field="telemetry-full"></div>
         <div class="robots-section">
-          <div class="robots-section-head"><h3>Model 3D — stawy na żywo</h3></div>
+          <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.model_3d'))}</h3></div>
           <div class="robots-robot3d" data-field="robot3d"></div>
         </div>
         <div class="robots-section" data-field="geo-anchor"></div>
@@ -1429,7 +1432,7 @@ function renderDetailPanel(shell, tabId) {
 
   if (tabId === 'log') {
     panel.innerHTML = `<div class="robots-section">
-        <div class="robots-section-head"><h3>Dziennik zdarzeń</h3></div>
+        <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.event_log'))}</h3></div>
         <div class="robots-log" data-field="log"></div>
       </div>`;
     renderLog(panel.querySelector('[data-field="log"]'));
@@ -1445,19 +1448,19 @@ function buildGeoAnchor(el, r) {
   if (!el) return;
   const id = robotId(r);
   el.innerHTML = `
-    <div class="robots-section-head"><h3>Pozycja w świecie (geo-anchor)</h3></div>
-    <p class="robots-geo-hint">Przypnij początek mapy do rzeczywistych współrzędnych. Kierunek = azymut osi +X sceny (° od północy, zgodnie z ruchem wskazówek).</p>
+    <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.geo_title'))}</h3></div>
+    <p class="robots-geo-hint">${escapeHtml(I18n.t('robots.geo_hint'))}</p>
     <div class="robots-geo-form">
-      <tf-input type="number" label="Szerokość (lat °)" data-geo="lat" placeholder="52.2297"></tf-input>
-      <tf-input type="number" label="Długość (lon °)" data-geo="lon" placeholder="21.0122"></tf-input>
-      <tf-input type="number" label="Wysokość (m)" data-geo="alt" placeholder="118.5"></tf-input>
-      <tf-input type="number" label="Kierunek (°)" data-geo="heading" placeholder="0"></tf-input>
+      <tf-input type="number" label="${escapeAttr(I18n.t('robots.geo_lat'))}" data-geo="lat" placeholder="52.2297"></tf-input>
+      <tf-input type="number" label="${escapeAttr(I18n.t('robots.geo_lon'))}" data-geo="lon" placeholder="21.0122"></tf-input>
+      <tf-input type="number" label="${escapeAttr(I18n.t('robots.geo_alt'))}" data-geo="alt" placeholder="118.5"></tf-input>
+      <tf-input type="number" label="${escapeAttr(I18n.t('robots.geo_heading'))}" data-geo="heading" placeholder="0"></tf-input>
     </div>
     <div class="robots-geo-actions">
-      <tf-button variant="primary" size="sm" data-geo-set>Ustaw kotwicę</tf-button>
-      <tf-button variant="ghost" size="sm" data-geo-clear>Wyczyść</tf-button>
+      <tf-button variant="primary" size="sm" data-geo-set>${escapeHtml(I18n.t('robots.geo_set'))}</tf-button>
+      <tf-button variant="ghost" size="sm" data-geo-clear>${escapeHtml(I18n.t('robots.geo_clear'))}</tf-button>
     </div>
-    <div class="robots-geo-readout" data-geo-readout>—</div>`;
+    <div class="robots-geo-readout" data-geo-readout>-</div>`;
 
   const readout = el.querySelector('[data-geo-readout]');
   const val = (k) => {
@@ -1466,7 +1469,7 @@ function buildGeoAnchor(el, r) {
   };
   const applyResp = (resp) => {
     if (!resp || !resp.ok) {
-      readout.textContent = `Błąd: ${resp?.error || 'nieznany'}`;
+      readout.textContent = I18n.t('robots.error_with_reason', { error: resp?.error || I18n.t('robots.unknown_error') });
       return;
     }
     if (resp.anchored) {
@@ -1476,34 +1479,34 @@ function buildGeoAnchor(el, r) {
       }
     }
     if (resp.poseLat != null && resp.poseLon != null) {
-      readout.textContent = `Pozycja: ${resp.poseLat.toFixed(6)}, ${resp.poseLon.toFixed(6)}`
-        + (resp.poseAlt != null ? ` · ${resp.poseAlt.toFixed(1)} m n.p.m.` : '');
+      readout.textContent = I18n.t('robots.geo_position', { lat: resp.poseLat.toFixed(6), lon: resp.poseLon.toFixed(6) })
+        + (resp.poseAlt != null ? ` · ${I18n.t('robots.geo_altitude', { alt: resp.poseAlt.toFixed(1) })}` : '');
     } else if (resp.anchored) {
-      readout.textContent = 'Kotwica ustawiona — czekam na pozycję robota…';
+      readout.textContent = I18n.t('robots.geo_anchor_waiting');
     } else {
-      readout.textContent = 'Brak kotwicy — pozycja lokalna (metry sceny).';
+      readout.textContent = I18n.t('robots.geo_no_anchor');
     }
   };
 
   // Seed from the server's current anchor + live position.
   ApiBinary.action('robotGeoAnchorGetRequest', { robotId: id }).then(applyResp).catch(() => {
-    readout.textContent = 'Nie udało się odczytać kotwicy.';
+    readout.textContent = I18n.t('robots.geo_read_failed');
   });
 
   el.querySelector('[data-geo-set]')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
     const lat = val('lat'); const lon = val('lon'); const alt = val('alt'); const heading = val('heading');
     if (lat == null || lon == null || alt == null || heading == null) {
-      toast('Podaj lat, lon, wysokość i kierunek', 'error');
+      toast(I18n.t('robots.geo_fields_required'), 'error');
       return;
     }
     btn.setAttribute('loading', '');
     try {
       const resp = await ApiBinary.action('robotGeoAnchorSetRequest', { robotId: id, lat, lon, alt, heading });
       applyResp(resp);
-      toast(resp.ok ? 'Kotwica ustawiona' : `Błąd: ${resp.error || 'nieznany'}`, resp.ok ? 'success' : 'error');
+      toast(resp.ok ? I18n.t('robots.geo_anchor_set') : I18n.t('robots.error_with_reason', { error: resp.error || I18n.t('robots.unknown_error') }), resp.ok ? 'success' : 'error');
     } catch (err) {
-      toast(`Błąd: ${err.message}`, 'error');
+      toast(I18n.t('robots.error_with_reason', { error: err.message }), 'error');
     } finally {
       btn.removeAttribute('loading');
     }
@@ -1521,16 +1524,16 @@ function buildGeoAnchor(el, r) {
         if (inp) inp.value = '';
       }
       applyResp(resp);
-      toast('Kotwica wyczyszczona', 'success');
+      toast(I18n.t('robots.geo_anchor_cleared'), 'success');
     } catch (err) {
-      toast(`Błąd: ${err.message}`, 'error');
+      toast(I18n.t('robots.error_with_reason', { error: err.message }), 'error');
     } finally {
       btn.removeAttribute('loading');
     }
   });
 }
 
-// Refreshes the open panel in place from the latest poll — never rebuilds the
+// Refreshes the open panel in place from the latest poll - never rebuilds the
 // persistent live nodes (camera / voxel / robot-view), only their fed data and
 // the surrounding telemetry/controls/log.
 function updateDetailPanel(shell, r) {
@@ -1590,7 +1593,7 @@ function refreshOfflineDisable(panel, r) {
 // from the detail's measured media height (see fitDetailMedia); `fit="contain"`
 // keeps the whole frame visible and letterboxes instead of cropping.
 /// Drop every camera tile's detections overlay (stream subscription + rAF loop)
-/// — a screen unmount must not leave them running on a detached element.
+/// - a screen unmount must not leave them running on a detached element.
 function destroyDetectionOverlays() {
   document.querySelectorAll('[data-field="camera-tile"]').forEach((host) => {
     host._detectionsOverlay?.destroy();
@@ -1611,16 +1614,16 @@ function mountCameraTile(host, r) {
   host.dataset.cam = String(cam ?? '');
   if (!cam) {
     host.classList.add('robots-tile-empty');
-    host.innerHTML = `<div class="robots-tile-ph">Brak kamery</div>`;
+    host.innerHTML = `<div class="robots-tile-ph">${escapeHtml(I18n.t('robots.no_camera'))}</div>`;
     return;
   }
   host.classList.remove('robots-tile-empty');
   host.innerHTML = `
-    <div class="robots-tile-top"><span class="robots-tile-title">Kamera</span><span class="robots-tile-rec">● na żywo</span><span class="robots-speed-badge" data-speed-badge>—</span></div>
+    <div class="robots-tile-top"><span class="robots-tile-title">${escapeHtml(I18n.t('robots.camera'))}</span><span class="robots-tile-rec">● ${escapeHtml(I18n.t('robots.live'))}</span><span class="robots-speed-badge" data-speed-badge>-</span></div>
     <tf-video-stream stream-id="camera:${escapeAttr(cam)}" label="${escapeAttr(id)}" fit="contain"></tf-video-stream>
     <div class="robots-tile-bottom robots-camera-bar">
-      <tf-button variant="outline" size="sm" icon="image" data-share-camera="${escapeAttr(cam)}" data-robot="${escapeAttr(id)}">Dodaj do TentaVision</tf-button>
-      <span class="robots-toggle-opt" title="Machanie ręką → robot macha, serce z dłoni → robot robi serce"><tf-toggle data-gestures-toggle></tf-toggle><span class="robots-lidar-label">Gesty</span></span>
+      <tf-button variant="outline" size="sm" icon="image" data-share-camera="${escapeAttr(cam)}" data-robot="${escapeAttr(id)}">${escapeHtml(I18n.t('robots.share_camera'))}</tf-button>
+      <span class="robots-toggle-opt" title="${escapeAttr(I18n.t('robots.gestures_hint'))}"><tf-toggle data-gestures-toggle></tf-toggle><span class="robots-lidar-label">${escapeHtml(I18n.t('robots.gestures'))}</span></span>
     </div>`;
   host.querySelector('[data-share-camera]')?.addEventListener('click', (e) => {
     const btn = e.currentTarget;
@@ -1647,7 +1650,7 @@ function mountCameraTile(host, r) {
 }
 
 // Keyed camera reconcile across polls: rebuild the tile (and its live MSE element)
-// ONLY when the camera id actually changed — a steady camera keeps the same
+// ONLY when the camera id actually changed - a steady camera keeps the same
 // <tf-video-stream> playing, mirroring the list's old keyed reconcile.
 function reconcileCameraTile(host, r) {
   if (!host) return;
@@ -1692,18 +1695,19 @@ async function handleGesturesToggle(id, on, toggle) {
       vx: 0, vy: 0, vyaw: 0, p1: 0, p2: 0, p3: 0, p4: 0,
     });
     if (resp.ok) {
-      pushLog('success', `Reakcje na gesty ${on ? 'włączone' : 'wyłączone'}`);
-      toast(`Gesty ${on ? 'włączone' : 'wyłączone'} ✓`, 'success');
+      pushLog('success', on ? I18n.t('robots.log_gestures_on') : I18n.t('robots.log_gestures_off'));
+      toast(`${on ? I18n.t('robots.gestures_on') : I18n.t('robots.gestures_off')} ✓`, 'success');
     } else {
       clearPendingToggle('gestures', id);
-      const reason = resp.rejected ? `odrzucono — ${resp.rejected}` : `błąd — ${resp.error || 'nieznany'}`;
-      pushLog('error', `Gesty: ${reason}`);
-      toast(`Gesty: ${reason}`, 'error');
+      const message = labelled(I18n.t('robots.gestures'), failureReason(resp));
+      pushLog('error', message);
+      toast(message, 'error');
     }
   } catch (err) {
     clearPendingToggle('gestures', id);
-    pushLog('error', `Gesty: ${err.message}`);
-    toast(`Gesty: ${err.message}`, 'error');
+    const message = labelled(I18n.t('robots.gestures'), err.message);
+    pushLog('error', message);
+    toast(message, 'error');
   } finally {
     delete toggle.dataset.busy;
     refreshGesturesUi(id);
@@ -1727,24 +1731,24 @@ function mountLidarTile(host, r) {
     disposeVoxel();
     host.dataset.hasLidar = '';
     host.classList.add('robots-tile-empty');
-    host.innerHTML = `<div class="robots-tile-ph">Robot nie zgłasza LiDAR-u</div>`;
+    host.innerHTML = `<div class="robots-tile-ph">${escapeHtml(I18n.t('robots.no_lidar'))}</div>`;
     return;
   }
   host.dataset.hasLidar = '1';
   host.classList.remove('robots-tile-empty');
   host.innerHTML = `
     <div class="robots-tile-top">
-      <span class="robots-tile-title">Widok 3D — LiDAR i kamera</span>
-      <span class="robots-tile-rec" data-lidar-rec>● —</span>
-      <span class="robots-speed-badge" data-speed-badge>—</span>
+      <span class="robots-tile-title">${escapeHtml(I18n.t('robots.view_3d'))}</span>
+      <span class="robots-tile-rec" data-lidar-rec>● -</span>
+      <span class="robots-speed-badge" data-speed-badge>-</span>
     </div>
     <div class="robots-voxel" data-field="voxel">
-      <div class="robots-voxel-ph" data-voxel-ph>renderer się uruchamia…</div>
+      <div class="robots-voxel-ph" data-voxel-ph>${escapeHtml(I18n.t('robots.renderer_starting'))}</div>
     </div>
     <div class="robots-tile-bottom robots-lidar-bar">
       <span class="robots-toggle-opt"><tf-toggle data-lidar-toggle></tf-toggle><span class="robots-lidar-label">LiDAR</span></span>
-      <span class="robots-toggle-opt"><tf-toggle data-depth-toggle></tf-toggle><span class="robots-lidar-label">Głębia z kamery</span></span>
-      <span class="robots-lidar-status" data-lidar-status>—</span>
+      <span class="robots-toggle-opt"><tf-toggle data-depth-toggle></tf-toggle><span class="robots-lidar-label">${escapeHtml(I18n.t('robots.camera_depth'))}</span></span>
+      <span class="robots-lidar-status" data-lidar-status>-</span>
     </div>
     <div class="robots-lidar-diag" data-lidar-diag hidden></div>`;
 
@@ -1826,14 +1830,14 @@ function renderLidarStatus(host, { enabled, available, offline, snapshotPoints, 
   if (!status) return;
 
   if (!enabled) {
-    status.textContent = 'wyłączony';
-    if (rec) { rec.textContent = '● off'; rec.dataset.tone = 'muted'; }
+    status.textContent = I18n.t('robots.lidar_disabled');
+    if (rec) { rec.textContent = `● ${I18n.t('robots.rec_off')}`; rec.dataset.tone = 'muted'; }
     if (diag) diag.hidden = true;
     return;
   }
   if (offline) {
-    status.textContent = 'robot offline';
-    if (rec) { rec.textContent = '● offline'; rec.dataset.tone = 'warning'; }
+    status.textContent = I18n.t('robots.robot_offline');
+    if (rec) { rec.textContent = `● ${I18n.t('robots.status_offline')}`; rec.dataset.tone = 'warning'; }
     if (diag) diag.hidden = true;
     return;
   }
@@ -1852,19 +1856,19 @@ function renderLidarStatus(host, { enabled, available, offline, snapshotPoints, 
     const ageMs = performance.now() - live.lastFrameAtMs;
     const stale = ageMs > LIDAR_STALE_AFTER_MS;
     status.textContent =
-      `${points} ${plural(points, 'punkt', 'punkty', 'punktów')}  ·  ${fps.toFixed(1)} kl./s${res}`;
+      `${I18n.t('robots.points', { count: points })}  ·  ${I18n.t('robots.frames_per_second', { fps: fps.toFixed(1) })}${res}`;
     if (rec) {
-      rec.textContent = stale ? '● nieaktualne' : `● ${fps.toFixed(0)} Hz`;
+      rec.textContent = stale ? `● ${I18n.t('robots.rec_stale')}` : `● ${fps.toFixed(0)} Hz`;
       rec.dataset.tone = stale ? 'warning' : 'live';
     }
     if (diag) {
       const t = computeLidarTiming(live);
       if (t.deliveredHz > 0) {
-        const e2e = t.e2eMs == null ? 'n/d' : `${t.e2eMs.toFixed(0)} ms`;
+        const e2e = t.e2eMs == null ? I18n.t('robots.not_available') : `${t.e2eMs.toFixed(0)} ms`;
         const hop = (v) => (v == null ? '–' : v.toFixed(0));
         diag.hidden = false;
         diag.textContent =
-          `dostarczanie ${t.deliveredHz.toFixed(1)} Hz  ·  dekodowanie ${t.decodeMs.toFixed(2)} ms  ·  opóźnienie ${e2e}`
+          I18n.t('robots.lidar_diag', { hz: t.deliveredHz.toFixed(1), decode: t.decodeMs.toFixed(2), delay: e2e })
           + `  ·  host/net/decode ${hop(t.hostMs)}/${hop(t.netMs)}/${t.decodeMs.toFixed(1)} ms`;
       } else {
         diag.hidden = true;
@@ -1876,15 +1880,15 @@ function renderLidarStatus(host, { enabled, available, offline, snapshotPoints, 
 
   if (available && snapshotPoints > 0) {
     status.textContent =
-      `${snapshotPoints} ${plural(snapshotPoints, 'punkt', 'punkty', 'punktów')}${res}`;
+      `${I18n.t('robots.points', { count: snapshotPoints })}${res}`;
   } else {
-    status.textContent = 'aktywny, oczekiwanie na dane…';
+    status.textContent = I18n.t('robots.lidar_active_waiting');
   }
-  if (rec) { rec.textContent = '● łączenie'; rec.dataset.tone = 'info'; }
+  if (rec) { rec.textContent = `● ${I18n.t('robots.status_connecting')}`; rec.dataset.tone = 'info'; }
 }
 
 // Lazily initializes the wgpu voxel renderer over the tile's canvas container. The
-// glue module may not exist yet (sibling renderer not built) — a failed import
+// glue module may not exist yet (sibling renderer not built) - a failed import
 // degrades to a "renderer niedostępny" placeholder instead of throwing. A new
 // init invalidates any older in-flight init via voxelInitToken.
 // Push the robot's world pose (from telemetry, odom frame) into the voxel view so
@@ -2005,7 +2009,7 @@ async function ensureVoxel(container) {
     canvas.remove();
     if (ph) {
       ph.hidden = false;
-      ph.textContent = 'renderer niedostępny';
+      ph.textContent = I18n.t('robots.renderer_unavailable');
     }
     console.warn('[robots] voxel renderer unavailable:', err?.message ?? err);
   }
@@ -2040,7 +2044,7 @@ function disposeVoxel() {
 }
 
 // =============================================================================
-// Capability-driven control surface (full — Sterowanie tab)
+// Capability-driven control surface (full - Sterowanie tab)
 // =============================================================================
 
 // Renders the capability-driven controls grouped Ruch / Pozy / Akcje / Akrobacje.
@@ -2065,21 +2069,21 @@ function buildControls(host, r) {
 
   const parametered = controllable.filter((a) => a.kind !== 'move' && actionParams(a).length > 0);
   if (parametered.length) {
-    host.appendChild(buildGroup('Pozy', parametered.map((a) => buildParameteredControl(id, a))));
+    host.appendChild(buildGroup(I18n.t('robots.group_poses'), parametered.map((a) => buildParameteredControl(id, a))));
   }
 
   const simple = controllable.filter(
     (a) => a.kind !== 'move' && actionParams(a).length === 0 && !isHighRisk(a),
   );
   if (simple.length) {
-    host.appendChild(buildGroup('Akcje', simple.map((a) => buildSimpleButton(id, a))));
+    host.appendChild(buildGroup(I18n.t('robots.group_actions'), simple.map((a) => buildSimpleButton(id, a))));
   }
 
   const acrobatic = controllable.filter(
     (a) => a.kind !== 'move' && actionParams(a).length === 0 && isHighRisk(a),
   );
   if (acrobatic.length) {
-    host.appendChild(buildGroup('Akrobacje — wymagają potwierdzenia', acrobatic.map((a) => buildSimpleButton(id, a))));
+    host.appendChild(buildGroup(I18n.t('robots.group_acrobatics'), acrobatic.map((a) => buildSimpleButton(id, a))));
   }
 
   if (meta.some((a) => a.kind === 'obstacle_avoid_on')) {
@@ -2089,7 +2093,7 @@ function buildControls(host, r) {
   if (!host.children.length) {
     const ph = document.createElement('div');
     ph.className = 'robots-controls-empty';
-    ph.textContent = 'Robot nie zgłasza żadnych sterowalnych akcji.';
+    ph.textContent = I18n.t('robots.no_actions');
     host.appendChild(ph);
   }
 }
@@ -2102,14 +2106,13 @@ function buildObstacleAvoidGroup(id) {
   const wrap = document.createElement('div');
   wrap.className = 'robots-control-group';
   wrap.innerHTML = `
-    <div class="robots-control-group-title">Omijanie przeszkód</div>
+    <div class="robots-control-group-title">${escapeHtml(I18n.t('robots.obstacle_avoid'))}</div>
     <div class="robots-pad-bar">
       <tf-toggle data-obstacle-avoid-toggle></tf-toggle>
-      <span class="robots-pad-label">Autonomiczne omijanie przeszkód</span>
+      <span class="robots-pad-label">${escapeHtml(I18n.t('robots.obstacle_avoid_label'))}</span>
     </div>
     <div class="robots-pad-hint">
-      Wyłącz, aby robot mógł się obracać; włączone = robot sam unika przeszkód
-      (może blokować skręt).
+      ${escapeHtml(I18n.t('robots.obstacle_avoid_hint'))}
     </div>`;
   const toggle = wrap.querySelector('[data-obstacle-avoid-toggle]');
   toggle.addEventListener('change', (e) => {
@@ -2144,21 +2147,20 @@ async function handleObstacleAvoidToggle(id, on, toggle) {
     });
     if (resp.ok) {
       setObstacleAvoidToggle(toggle, on);
-      pushLog('success', `Omijanie przeszkód ${on ? 'włączone' : 'wyłączone'}`);
-      toast(`Omijanie przeszkód ${on ? 'włączone' : 'wyłączone'} ✓`, 'success');
-    } else if (resp.rejected) {
-      setObstacleAvoidToggle(toggle, prev);
-      pushLog('error', `Omijanie przeszkód odrzucone: ${resp.rejected}`);
-      toast(`Omijanie przeszkód: odrzucono — ${resp.rejected}`, 'error');
+      const message = on ? I18n.t('robots.obstacle_avoid_on') : I18n.t('robots.obstacle_avoid_off');
+      pushLog('success', message);
+      toast(`${message} ✓`, 'success');
     } else {
       setObstacleAvoidToggle(toggle, prev);
-      pushLog('error', `Omijanie przeszkód błąd: ${resp.error || 'nieznany'}`);
-      toast(`Omijanie przeszkód: błąd — ${resp.error || 'nieznany'}`, 'error');
+      const message = labelled(I18n.t('robots.obstacle_avoid'), failureReason(resp));
+      pushLog('error', message);
+      toast(message, 'error');
     }
   } catch (err) {
     setObstacleAvoidToggle(toggle, prev);
-    pushLog('error', `Omijanie przeszkód: ${err.message}`);
-    toast(`Omijanie przeszkód: ${err.message}`, 'error');
+    const message = labelled(I18n.t('robots.obstacle_avoid'), err.message);
+    pushLog('error', message);
+    toast(message, 'error');
   } finally {
     toggle.removeAttribute('disabled');
   }
@@ -2173,15 +2175,15 @@ function buildQuickMove(host, id, r) {
   if (!move) {
     const ph = document.createElement('div');
     ph.className = 'robots-controls-empty';
-    ph.textContent = 'Brak sterowania ruchem.';
+    ph.textContent = I18n.t('robots.no_move_control');
     host.appendChild(ph);
     return;
   }
   const dirs = [
-    { label: 'Naprzód', vx: MOVE_SPEED, vy: 0, vyaw: 0 },
-    { label: 'Tył', vx: -MOVE_SPEED, vy: 0, vyaw: 0 },
-    { label: 'Obrót L', vx: 0, vy: 0, vyaw: YAW_SPEED },
-    { label: 'Obrót P', vx: 0, vy: 0, vyaw: -YAW_SPEED },
+    { label: I18n.t('robots.dir_forward'), vx: MOVE_SPEED, vy: 0, vyaw: 0 },
+    { label: I18n.t('robots.dir_back'), vx: -MOVE_SPEED, vy: 0, vyaw: 0 },
+    { label: I18n.t('robots.dir_turn_left'), vx: 0, vy: 0, vyaw: YAW_SPEED },
+    { label: I18n.t('robots.dir_turn_right'), vx: 0, vy: 0, vyaw: -YAW_SPEED },
   ];
   const row = document.createElement('div');
   row.className = 'robots-controls-row';
@@ -2230,12 +2232,12 @@ function buildGroup(title, nodes) {
 // vx/vy/vyaw. Reuses the driver's own ±MOVE_SPEED magnitudes.
 function buildMoveGroup(id, move) {
   const dirs = [
-    { label: 'Przód', icon: 'arrow', vx: MOVE_SPEED, vy: 0, vyaw: 0 },
-    { label: 'Tył', icon: 'arrow', vx: -MOVE_SPEED, vy: 0, vyaw: 0 },
-    { label: 'Lewo', icon: 'arrow', vx: 0, vy: MOVE_SPEED, vyaw: 0 },
-    { label: 'Prawo', icon: 'arrow', vx: 0, vy: -MOVE_SPEED, vyaw: 0 },
-    { label: 'Obrót L', icon: 'rotate', vx: 0, vy: 0, vyaw: YAW_SPEED },
-    { label: 'Obrót P', icon: 'rotate', vx: 0, vy: 0, vyaw: -YAW_SPEED },
+    { label: I18n.t('robots.dir_forward'), icon: 'arrow', vx: MOVE_SPEED, vy: 0, vyaw: 0 },
+    { label: I18n.t('robots.dir_back'), icon: 'arrow', vx: -MOVE_SPEED, vy: 0, vyaw: 0 },
+    { label: I18n.t('robots.dir_left'), icon: 'arrow', vx: 0, vy: MOVE_SPEED, vyaw: 0 },
+    { label: I18n.t('robots.dir_right'), icon: 'arrow', vx: 0, vy: -MOVE_SPEED, vyaw: 0 },
+    { label: I18n.t('robots.dir_turn_left'), icon: 'rotate', vx: 0, vy: 0, vyaw: YAW_SPEED },
+    { label: I18n.t('robots.dir_turn_right'), icon: 'rotate', vx: 0, vy: 0, vyaw: -YAW_SPEED },
   ];
   const nodes = dirs.map((d) => {
     const btn = document.createElement('tf-button');
@@ -2245,11 +2247,11 @@ function buildMoveGroup(id, move) {
     btn.dataset.control = 'move';
     btn.textContent = d.label;
     btn.addEventListener('click', () =>
-      handleControl(id, 'move', btn, { vx: d.vx, vy: d.vy, vyaw: d.vyaw }, move.label || 'Ruch'),
+      handleControl(id, 'move', btn, { vx: d.vx, vy: d.vy, vyaw: d.vyaw }, move.label || I18n.t('robots.group_move')),
     );
     return btn;
   });
-  return buildGroup(move.label || 'Ruch', nodes);
+  return buildGroup(move.label || I18n.t('robots.group_move'), nodes);
 }
 
 // Simple parameterless action button. High-risk / acrobatic actions get the danger
@@ -2292,12 +2294,12 @@ function buildParameteredControl(id, a) {
 
   if (a.kind === 'speed_level') {
     const sel = document.createElement('tf-select');
-    sel.setAttribute('label', 'Poziom');
+    sel.setAttribute('label', I18n.t('robots.param_level'));
     sel.setOptions(
       [
-        { value: '-1', label: 'Wolno' },
-        { value: '0', label: 'Normalnie' },
-        { value: '1', label: 'Szybko' },
+        { value: '-1', label: I18n.t('robots.speed_slow') },
+        { value: '0', label: I18n.t('robots.speed_normal') },
+        { value: '1', label: I18n.t('robots.speed_fast') },
       ],
       '0',
     );
@@ -2338,7 +2340,7 @@ function buildParameteredControl(id, a) {
   if (missingRequired.length) {
     refuseControl(wrap, send, a.kind, missingRequired);
   } else if (ambiguous) {
-    refuseControl(wrap, send, a.kind, null, 'Niejednoznaczne parametry akcji');
+    refuseControl(wrap, send, a.kind, null, I18n.t('robots.params_ambiguous'));
   } else {
     send.addEventListener('click', () => {
       const payload = {};
@@ -2364,7 +2366,7 @@ function refuseControl(wrap, send, kind, missing, customMsg) {
   err.className = 'robots-param-error';
   err.textContent =
     customMsg ||
-    `Brak wymaganych parametrów (${(missing || []).join(', ')}) — akcji „${kind}" nie można wysłać`;
+    I18n.t('robots.params_missing', { params: (missing || []).join(', '), kind });
   wrap.appendChild(err);
 }
 
@@ -2373,7 +2375,7 @@ function makeSendButton(label) {
   send.setAttribute('variant', 'primary');
   send.setAttribute('size', 'sm');
   send.setAttribute('icon', 'check');
-  send.textContent = `Wyślij (${label})`;
+  send.textContent = I18n.t('robots.send_named', { label });
   return send;
 }
 
@@ -2381,7 +2383,7 @@ function makeSendButton(label) {
 // comes from the documented PARAM_SLOTS map (by name, never by index) so a missing
 // param leaves its slot empty instead of shifting later params. For an unknown kind
 // (no documented map) slots are assigned in the meta's declared param order WITHOUT
-// compaction gaps — beyond p4 the param is left unmapped so the caller refuses as
+// compaction gaps - beyond p4 the param is left unmapped so the caller refuses as
 // ambiguous rather than dropping it silently. Returns a Map<name, "pN">.
 function slotsForKind(kind, params) {
   const known = PARAM_SLOTS[kind];
@@ -2401,16 +2403,9 @@ function slotsForKind(kind, params) {
 }
 
 function paramLabel(name) {
-  const map = {
-    roll: 'Roll',
-    pitch: 'Pitch',
-    yaw: 'Yaw',
-    height: 'Wysokość',
-    vx: 'vx',
-    vy: 'vy',
-    vyaw: 'vyaw',
-    level: 'Poziom',
-  };
+  if (name === 'height') return I18n.t('robots.param_height');
+  if (name === 'level') return I18n.t('robots.param_level');
+  const map = { roll: 'Roll', pitch: 'Pitch', yaw: 'Yaw' };
   return map[name] || name;
 }
 
@@ -2424,11 +2419,11 @@ function updateTelemetry(host, r) {
   if (!host) return;
   const rows = telemetryRows(r);
   if (!rows.length) {
-    host.innerHTML = `<div class="robots-section-head"><h3>Telemetria</h3></div><div class="robots-controls-empty">Brak telemetrii.</div>`;
+    host.innerHTML = `<div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.telemetry'))}</h3></div><div class="robots-controls-empty">${escapeHtml(I18n.t('robots.telemetry_empty'))}</div>`;
     return;
   }
   host.innerHTML = `
-    <div class="robots-section-head"><h3>Telemetria</h3></div>
+    <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.telemetry'))}</h3></div>
     <dl class="robots-kv">${rows.join('')}</dl>`;
 }
 
@@ -2437,11 +2432,11 @@ function updateTelemetryFull(host, r) {
   if (!host) return;
   const rows = telemetryRows(r);
   if (!rows.length) {
-    host.innerHTML = `<div class="robots-section-head"><h3>Telemetria</h3></div><div class="robots-controls-empty">Robot nie raportuje telemetrii.</div>`;
+    host.innerHTML = `<div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.telemetry'))}</h3></div><div class="robots-controls-empty">${escapeHtml(I18n.t('robots.telemetry_not_reported'))}</div>`;
     return;
   }
   host.innerHTML = `
-    <div class="robots-section-head"><h3>Telemetria</h3></div>
+    <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.telemetry'))}</h3></div>
     <dl class="robots-kv">${rows.join('')}</dl>`;
 }
 
@@ -2453,10 +2448,10 @@ function telemetryRows(r) {
   const rows = [];
   const mode = telNum(t, 'mode', 'mode');
   const gait = telNum(t, 'gaitType', 'gait_type');
-  if (mode != null) rows.push(kvRow('Tryb', String(Math.round(mode))));
-  if (gait != null) rows.push(kvRow('Chód', String(Math.round(gait))));
+  if (mode != null) rows.push(kvRow(I18n.t('robots.mode'), String(Math.round(mode))));
+  if (gait != null) rows.push(kvRow(I18n.t('robots.tel_gait'), String(Math.round(gait))));
   const bh = telNum(t, 'bodyHeight', 'body_height');
-  if (bh != null) rows.push(kvRow('Wys. ciała', `${bh.toFixed(2)} m`));
+  if (bh != null) rows.push(kvRow(I18n.t('robots.tel_body_height'), `${bh.toFixed(2)} m`));
 
   const vx = telNum(t, 'vx', 'vx');
   const vy = telNum(t, 'vy', 'vy');
@@ -2466,7 +2461,7 @@ function telemetryRows(r) {
     if (vx != null) parts.push(`vx ${vx.toFixed(2)}`);
     if (vy != null) parts.push(`vy ${vy.toFixed(2)}`);
     if (vyaw != null) parts.push(`yaw ${vyaw.toFixed(2)}`);
-    rows.push(kvRow('Prędkość', parts.join('  ·  ')));
+    rows.push(kvRow(I18n.t('robots.tel_velocity'), parts.join('  ·  ')));
   }
 
   const imu = t.imu || null;
@@ -2479,16 +2474,16 @@ function telemetryRows(r) {
       if (roll != null) parts.push(`${roll.toFixed(1)}°`);
       if (pitch != null) parts.push(`${pitch.toFixed(1)}°`);
       if (yaw != null) parts.push(`${yaw.toFixed(1)}°`);
-      rows.push(kvRow('Orientacja (RPY)', parts.join(' / ')));
+      rows.push(kvRow(I18n.t('robots.tel_orientation'), parts.join(' / ')));
     }
     const imuTemp = telNum(imu, 'temperature', 'temperature');
-    if (imuTemp != null) rows.push(kvRow('Temp. IMU', `${imuTemp.toFixed(0)} °C`));
+    if (imuTemp != null) rows.push(kvRow(I18n.t('robots.tel_imu_temp'), `${imuTemp.toFixed(0)} °C`));
   }
 
   const foot = Array.isArray(t.footForce) ? t.footForce : [];
   if (foot.length) {
-    const vals = foot.map((f) => (Number.isFinite(Number(f)) ? Math.round(Number(f)) : '—'));
-    rows.push(kvRow('Siły stóp (FL/FR/RL/RR)', vals.join('  ·  ')));
+    const vals = foot.map((f) => (Number.isFinite(Number(f)) ? Math.round(Number(f)) : '-'));
+    rows.push(kvRow(I18n.t('robots.tel_foot_force'), vals.join('  ·  ')));
   }
 
   const bat = t.battery || null;
@@ -2497,10 +2492,10 @@ function telemetryRows(r) {
     const volt = telNum(bat, 'voltage', 'voltage');
     const curr = telNum(bat, 'current', 'current');
     const temp = telNum(bat, 'temperature', 'temperature');
-    if (soc != null) rows.push(kvRow('Bateria SOC', `${Math.round(soc)} %`));
-    if (volt != null) rows.push(kvRow('Napięcie', `${volt.toFixed(1)} V`));
-    if (curr != null) rows.push(kvRow('Prąd', `${curr.toFixed(1)} A`));
-    if (temp != null) rows.push(kvRow('Temp. baterii', `${temp.toFixed(0)} °C`));
+    if (soc != null) rows.push(kvRow(I18n.t('robots.tel_battery_soc'), `${Math.round(soc)} %`));
+    if (volt != null) rows.push(kvRow(I18n.t('robots.tel_voltage'), `${volt.toFixed(1)} V`));
+    if (curr != null) rows.push(kvRow(I18n.t('robots.tel_current'), `${curr.toFixed(1)} A`));
+    if (temp != null) rows.push(kvRow(I18n.t('robots.tel_battery_temp'), `${temp.toFixed(0)} °C`));
   }
 
   return rows;
@@ -2762,7 +2757,7 @@ function onDepthSceneChunk(id, live, body) {
 // Hard ceiling on points pushed to the wgpu renderer in ONE call. The accumulated
 // camera-depth map can grow to millions of voxels; feeding that raw (×union of
 // several robots) exhausts the wasm renderer's linear memory and OOMs it mid robot-
-// model load. Downsample by stride above this — visually equivalent for a dense map.
+// model load. Downsample by stride above this - visually equivalent for a dense map.
 const MAX_RENDER_POINTS = 300000;
 function capPoints(pts, count) {
   const n = count | 0;
@@ -2822,7 +2817,7 @@ function renderOverlay(id, live) {
 function handleDepthToggle(id, on) {
   const live = lidarLive.get(id);
   if (!live) {
-    // No live scene subscription to overlay onto — reset the control so it can't
+    // No live scene subscription to overlay onto - reset the control so it can't
     // sit visually "on" with nothing behind it.
     const t = byId('robots-detail')?.querySelector('[data-depth-toggle]');
     if (t) t.removeAttribute('checked');
@@ -2884,7 +2879,7 @@ function openDepthSceneSubscription(id, live) {
     })
     .catch((err) => {
       console.warn('[robots] depth-scene subscribe failed:', err?.message ?? err);
-      // Only the CURRENT attempt may reset shared state — a stale promise that
+      // Only the CURRENT attempt may reset shared state - a stale promise that
       // rejects after an off/on toggle must not clobber the newer subscription.
       if (!pending.disposed) resetDepthOverlay(id, live);
     });
@@ -2912,7 +2907,7 @@ function ensureLidarWorker() {
     if (!pend) return;
     lidarDecodePending.delete(d.id);
     lidarDecodeBusy.delete(pend.streamKey);
-    // Render the just-decoded frame — it is the freshest DECODED data available.
+    // Render the just-decoded frame - it is the freshest DECODED data available.
     // (Intermediate frames that arrived while the worker was busy were already
     // dropped BEFORE decode in `decodeFrameAsync`, so this never renders stale work
     // and a continuous producer can't starve the render: every decode is shown.)
@@ -3106,7 +3101,7 @@ function stopRobotLidar(id) {
 
 // Tears down a single live entry: cancels a pending re-subscribe and fires the
 // subscription handle (which emits the StreamCloseRequest on the original
-// correlation id — the only id the server's close handler can cancel by).
+// correlation id - the only id the server's close handler can cancel by).
 function closeLidarSubscription(id, live) {
   live.closed = true;
   live.lidarOn = false;
@@ -3135,7 +3130,7 @@ function sweepLidarStaleness() {
 }
 
 // Re-renders the open detail's LiDAR status + KPI from current live state, without
-// a full poll — driven by the PUSH handler and the staleness sweep.
+// a full poll - driven by the PUSH handler and the staleness sweep.
 function refreshLidarUi(id) {
   if (id !== selectedRobotId) return;
   const shell = byId('robots-detail');
@@ -3162,22 +3157,20 @@ async function handleLidarToggle(id, on, toggle) {
       vx: 0, vy: 0, vyaw: 0, p1: 0, p2: 0, p3: 0, p4: 0,
     });
     if (resp.ok) {
-      pushLog('success', `LiDAR ${on ? 'włączony' : 'wyłączony'}`);
-      toast(`LiDAR ${on ? 'włączony' : 'wyłączony'} ✓`, 'success');
+      const message = on ? I18n.t('robots.lidar_on') : I18n.t('robots.lidar_off');
+      pushLog('success', message);
+      toast(`${message} ✓`, 'success');
     } else {
       clearPendingToggle('lidar', id);
-      if (resp.rejected) {
-        pushLog('error', `LiDAR odrzucony: ${resp.rejected}`);
-        toast(`LiDAR: odrzucono — ${resp.rejected}`, 'error');
-      } else {
-        pushLog('error', `LiDAR błąd: ${resp.error || 'nieznany'}`);
-        toast(`LiDAR: błąd — ${resp.error || 'nieznany'}`, 'error');
-      }
+      const message = labelled('LiDAR', failureReason(resp));
+      pushLog('error', message);
+      toast(message, 'error');
     }
   } catch (err) {
     clearPendingToggle('lidar', id);
-    pushLog('error', `LiDAR: ${err.message}`);
-    toast(`LiDAR: ${err.message}`, 'error');
+    const message = labelled('LiDAR', err.message);
+    pushLog('error', message);
+    toast(message, 'error');
   } finally {
     toggle.removeAttribute('disabled');
     applyLidarChoice(id);
@@ -3206,7 +3199,7 @@ function applyLidarChoice(id) {
 }
 
 // =============================================================================
-// Gamepad (browser controller) — Pad / Kontroler section in the Sterowanie tab
+// Gamepad (browser controller) - Pad / Kontroler section in the Sterowanie tab
 // =============================================================================
 
 // Builds the "Pad / Kontroler" UI: an enable toggle (ON by default), a continuous
@@ -3219,52 +3212,48 @@ function buildPadSection(host, r) {
   if (!host) return;
   const id = robotId(r);
   host.innerHTML = `
-    <div class="robots-section-head"><h3>Pad / Kontroler</h3></div>
+    <div class="robots-section-head"><h3>${escapeHtml(I18n.t('robots.pad_title'))}</h3></div>
     <div class="robots-pad">
       <div class="robots-pad-bar">
         <tf-toggle data-pad-toggle></tf-toggle>
-        <span class="robots-pad-label">Sterowanie padem</span>
+        <span class="robots-pad-label">${escapeHtml(I18n.t('robots.pad_control'))}</span>
         <span class="robots-pad-spacer"></span>
         <div class="robots-pad-speed">
-          <span class="robots-pad-speed-lbl">Maks. prędkość</span>
-          <tf-button variant="outline" size="sm" data-pad-speed-down aria-label="Zmniejsz prędkość">−</tf-button>
-          <span class="robots-pad-speed-val" data-pad-speed-val>—</span>
-          <tf-button variant="outline" size="sm" icon="plus" data-pad-speed-up aria-label="Zwiększ prędkość"></tf-button>
+          <span class="robots-pad-speed-lbl">${escapeHtml(I18n.t('robots.pad_max_speed'))}</span>
+          <tf-button variant="outline" size="sm" data-pad-speed-down aria-label="${escapeAttr(I18n.t('robots.pad_speed_down'))}">−</tf-button>
+          <span class="robots-pad-speed-val" data-pad-speed-val>-</span>
+          <tf-button variant="outline" size="sm" icon="plus" data-pad-speed-up aria-label="${escapeAttr(I18n.t('robots.pad_speed_up'))}"></tf-button>
         </div>
       </div>
       <div class="robots-pad-hint">
-        Ruch: góra/dół = przód/tył, lewo/prawo = obrót. Przytrzymanie kierunku
-        płynnie rozpędza robota (rampa do maks. prędkości). Mapa przycisków padu:
+        ${escapeHtml(I18n.t('robots.pad_hint_intro'))}
         <ul class="robots-pad-map">
-          <li><b>0</b> — patrz w dół (tap = krok, przytrzymanie = płynnie)</li>
-          <li><b>1</b> — usiądź</li>
-          <li><b>2</b> — patrz w górę (tap = krok, przytrzymanie = płynnie)</li>
-          <li><b>3</b> — wstań</li>
-          <li><b>4</b> — szybciej (+${PAD_SPEED_STEP.toFixed(1)} m/s)</li>
-          <li><b>5</b> — Hello</li>
-          <li><b>6</b> — wolniej (−${PAD_SPEED_STEP.toFixed(1)} m/s)</li>
-          <li><b>7</b> — Front Jump (od razu, bez potwierdzenia)</li>
-          <li><b>${PAD_BUTTONS.estop}</b> — E-STOP (zgadywany dla tego pada; przycisk
-            E-STOP na ekranie działa zawsze, niezależnie od mapowania)</li>
-          <li><b>${PAD_BUTTONS.resetEstop}</b> — wyjście z E-STOP (reset)</li>
+          <li><b>0</b> - ${escapeHtml(I18n.t('robots.pad_btn_look_down'))}</li>
+          <li><b>1</b> - ${escapeHtml(I18n.t('robots.pad_btn_sit'))}</li>
+          <li><b>2</b> - ${escapeHtml(I18n.t('robots.pad_btn_look_up'))}</li>
+          <li><b>3</b> - ${escapeHtml(I18n.t('robots.pad_btn_stand'))}</li>
+          <li><b>4</b> - ${escapeHtml(I18n.t('robots.pad_btn_faster', { step: PAD_SPEED_STEP.toFixed(1) }))}</li>
+          <li><b>5</b> - Hello</li>
+          <li><b>6</b> - ${escapeHtml(I18n.t('robots.pad_btn_slower', { step: PAD_SPEED_STEP.toFixed(1) }))}</li>
+          <li><b>7</b> - ${escapeHtml(I18n.t('robots.pad_btn_front_jump'))}</li>
+          <li><b>${PAD_BUTTONS.estop}</b> - ${escapeHtml(I18n.t('robots.pad_btn_estop'))}</li>
+          <li><b>${PAD_BUTTONS.resetEstop}</b> - ${escapeHtml(I18n.t('robots.pad_btn_reset_estop'))}</li>
         </ul>
-        Patrzenie (pochylenie) jest niezależne od jazdy — po puszczeniu przycisku
-        robot pozostaje w danym pochyleniu; aby wrócić do poziomu, naciśnij przeciwny
-        kierunek.
+        ${escapeHtml(I18n.t('robots.pad_hint_outro'))}
       </div>
       <div class="robots-pad-readout" data-pad-readout>
         <div class="robots-pad-conn" data-pad-conn>
-          Brak pada — naciśnij dowolny przycisk, aby wykryć pada.
+          ${escapeHtml(I18n.t('robots.pad_not_detected'))}
         </div>
         <dl class="robots-kv robots-pad-kv">
-          <dt>Urządzenie</dt><dd data-pad-rd-id>—</dd>
-          <dt>Stan</dt><dd data-pad-rd-armed>—</dd>
-          <dt>Kierunek</dt><dd data-pad-rd-dir>—</dd>
-          <dt>Maks. prędkość</dt><dd data-pad-rd-max>—</dd>
-          <dt>Prędkość (rampa)</dt><dd data-pad-rd-speed>—</dd>
-          <dt>Pochylenie</dt><dd data-pad-rd-pitch>—</dd>
-          <dt>Osie</dt><dd data-pad-rd-axes>—</dd>
-          <dt>Wciśnięte przyciski</dt><dd data-pad-rd-buttons>—</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_device'))}</dt><dd data-pad-rd-id>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_state'))}</dt><dd data-pad-rd-armed>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_direction'))}</dt><dd data-pad-rd-dir>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_max_speed'))}</dt><dd data-pad-rd-max>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_ramp_speed'))}</dt><dd data-pad-rd-speed>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_pitch'))}</dt><dd data-pad-rd-pitch>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_axes'))}</dt><dd data-pad-rd-axes>-</dd>
+          <dt>${escapeHtml(I18n.t('robots.pad_rd_buttons'))}</dt><dd data-pad-rd-buttons>-</dd>
         </dl>
       </div>
     </div>`;
@@ -3442,7 +3431,7 @@ function padTick() {
     // handlePadButtons and no other action / move may run the same frame.
     const estopped = handlePadButtons(pad, r);
     if (!estopped) {
-      // Look (euler) and drive (move) are independent commands — both may run.
+      // Look (euler) and drive (move) are independent commands - both may run.
       handlePadLook(pad, dt);
       handlePadMovement(pad);
     } else {
@@ -3560,10 +3549,10 @@ function handlePadButtons(pad, r) {
   const meta = actionsMeta(r).filter((a) => !actionReadOnly(a));
   const byKind = (k) => meta.find((a) => a.kind === k);
 
-  // E-STOP — priority, always works (independent of advertised metadata). Cut
+  // E-STOP - priority, always works (independent of advertised metadata). Cut
   // motion at once and consume the whole tick. We dispatch the safety stop only on
   // the rising edge (no per-frame e-stop spam), but suppress ALL movement / other
-  // actions for as long as the e-stop input stays pressed — a held panic button
+  // actions for as long as the e-stop input stays pressed - a held panic button
   // must never let a non-zero move slip through on a later frame.
   if (pressed.has('estop')) {
     if (!padState.lastMoveZero) {
@@ -3709,11 +3698,11 @@ function sendPadStop(id) {
 }
 
 // Body-pitch sent DIRECTLY (no toast/log/confirm) via the Go2 `euler` command.
-// Euler param slots: p1 = roll, p2 = pitch, p3 = yaw — so pitch goes in p2. Sent
+// Euler param slots: p1 = roll, p2 = pitch, p3 = yaw - so pitch goes in p2. Sent
 // at the move cadence; the caller rate-limits + only calls on an actual change.
 // lastSentPitch is advanced ONLY when the request resolves ok, so a failed/rejected
 // euler stays "unsent" and is retried on a later tick (the loop may have been torn
-// down by then — guard padState before writing).
+// down by then - guard padState before writing).
 function sendPadEuler(id, pitch) {
   if (!id) return;
   ApiBinary.action('robotControlRequest', {
@@ -3760,18 +3749,18 @@ function renderPadReadout() {
 
   if (conn) {
     if (!on) {
-      conn.textContent = 'Sterowanie padem wyłączone.';
+      conn.textContent = I18n.t('robots.pad_disabled');
       conn.dataset.state = 'off';
     } else if (connected) {
-      conn.textContent = '● Pad podłączony';
+      conn.textContent = `● ${I18n.t('robots.pad_connected')}`;
       conn.dataset.state = 'live';
     } else {
-      conn.textContent = 'Brak pada — naciśnij dowolny przycisk, aby wykryć pada.';
+      conn.textContent = I18n.t('robots.pad_not_detected');
       conn.dataset.state = 'wait';
     }
   }
 
-  if (idEl) idEl.textContent = padState && padState.padId ? padState.padId : '—';
+  if (idEl) idEl.textContent = padState && padState.padId ? padState.padId : '-';
 
   if (maxEl) maxEl.textContent = `${padMaxSpeed.toFixed(2)} m/s`;
 
@@ -3783,7 +3772,7 @@ function renderPadReadout() {
       const speed = floor + (cap - floor) * held;
       speedEl.textContent = `${speed.toFixed(2)} m/s (${Math.round(held * 100)} %)`;
     } else {
-      speedEl.textContent = 'neutralnie';
+      speedEl.textContent = I18n.t('robots.pad_neutral');
     }
   }
 
@@ -3793,7 +3782,7 @@ function renderPadReadout() {
     const axes = (padState && padState.lastAxes) || [];
     axesEl.textContent = axes.length
       ? axes.map((v, i) => `[${i}] ${Number(v).toFixed(3)}`).join('   ')
-      : '—';
+      : '-';
   }
 
   if (buttonsEl) {
@@ -3801,7 +3790,7 @@ function renderPadReadout() {
     const downIdx = btns
       .map((v, i) => (v > 0.5 ? i : -1))
       .filter((i) => i >= 0);
-    buttonsEl.textContent = downIdx.length ? downIdx.join(', ') : '—';
+    buttonsEl.textContent = downIdx.length ? downIdx.join(', ') : '-';
   }
 
   // Surface the EXACT arm gate `padTick` uses, so a silently-disarmed pad (input
@@ -3810,28 +3799,28 @@ function renderPadReadout() {
   const dirEl = section.querySelector('[data-pad-rd-dir]');
   const pad = firstGamepad();
   let reason;
-  if (!on) reason = 'sterowanie padem wyłączone';
-  else if (!pad) reason = 'brak pada';
-  else if (!selectedRobotId) reason = 'brak otwartego robota';
-  else if (!padState || padState.robotId !== selectedRobotId) reason = 'pad przypięty do innego robota';
+  if (!on) reason = I18n.t('robots.pad_reason_disabled');
+  else if (!pad) reason = I18n.t('robots.pad_reason_no_pad');
+  else if (!selectedRobotId) reason = I18n.t('robots.pad_reason_no_robot');
+  else if (!padState || padState.robotId !== selectedRobotId) reason = I18n.t('robots.pad_reason_other_robot');
   else {
     const r = findRobot(padState.robotId);
-    if (!r) reason = 'robot nieznany';
-    else if (!isControllable(r.status || '')) reason = `niesterowalny (${r.status || '?'})`;
+    if (!r) reason = I18n.t('robots.pad_reason_unknown_robot');
+    else if (!isControllable(r.status || '')) reason = I18n.t('robots.pad_reason_not_controllable', { status: r.status || '?' });
     else reason = null;
   }
   const armed = reason === null;
   if (armedEl) {
-    armedEl.textContent = armed ? '● uzbrojony' : `○ ${reason}`;
+    armedEl.textContent = armed ? `● ${I18n.t('robots.pad_armed')}` : `○ ${reason}`;
     armedEl.dataset.state = armed ? 'live' : 'off';
   }
   if (dirEl) {
     if (pad) {
       const { fwd, turn } = readPadDirection(pad);
       const word = (v, pos, neg) => (v > 0 ? pos : v < 0 ? neg : '0');
-      dirEl.textContent = `przód/tył ${word(fwd, '+1 przód', '-1 tył')} · obrót ${word(turn, '+1 lewo', '-1 prawo')}`;
+      dirEl.textContent = I18n.t('robots.pad_dir_readout', { drive: word(fwd, I18n.t('robots.pad_dir_forward'), I18n.t('robots.pad_dir_back')), turn: word(turn, I18n.t('robots.pad_dir_left'), I18n.t('robots.pad_dir_right')) });
     } else {
-      dirEl.textContent = '—';
+      dirEl.textContent = '-';
     }
   }
 }
@@ -3843,12 +3832,12 @@ function renderPadReadout() {
 // Owner node ids are endpoint-id hex; show a short prefix.
 function shortNode(nodeId) {
   const s = String(nodeId || '');
-  return s.length > 12 ? `${s.slice(0, 12)}…` : (s || '—');
+  return s.length > 12 ? `${s.slice(0, 12)}…` : (s || '-');
 }
 
 // Sends a control action. `params` carries optional vx/vy/vyaw (move) and p1..p4
 // (parametered kinds). `requireConfirm` gates high-risk / acrobatic actions behind
-// a modal — they are NEVER sent on a single click.
+// a modal - they are NEVER sent on a single click.
 async function handleControl(id, kind, btn, params, label, requireConfirm = false) {
   if (!id || !kind) return;
 
@@ -3859,6 +3848,7 @@ async function handleControl(id, kind, btn, params, label, requireConfirm = fals
 
   btn.setAttribute('loading', '');
   const name = label || kind;
+  const robotName = I18n.t('robots.robot_named', { id: shortNode(id) });
   try {
     const resp = await ApiBinary.action('robotControlRequest', {
       robotId: id,
@@ -3871,21 +3861,17 @@ async function handleControl(id, kind, btn, params, label, requireConfirm = fals
       p3: Number(params?.p3 ?? 0),
       p4: Number(params?.p4 ?? 0),
     });
-    const rejected = resp.rejected;
-    const error = resp.error;
     if (resp.ok) {
       pushLog('success', `${name} ✓`);
-      toast(`Robot ${shortNode(id)}: ${name} ✓`, 'success');
-    } else if (rejected) {
-      pushLog('error', `${name}: odrzucono — ${rejected}`);
-      toast(`Robot ${shortNode(id)}: odrzucono — ${rejected}`, 'error');
+      toast(`${labelled(robotName, name)} ✓`, 'success');
     } else {
-      pushLog('error', `${name}: błąd — ${error || 'nieznany'}`);
-      toast(`Robot ${shortNode(id)}: błąd — ${error || 'nieznany'}`, 'error');
+      const reason = failureReason(resp);
+      pushLog('error', labelled(name, reason));
+      toast(labelled(robotName, reason), 'error');
     }
   } catch (err) {
-    pushLog('error', `${name}: ${err.message}`);
-    toast(`Robot ${shortNode(id)}: ${err.message}`, 'error');
+    pushLog('error', labelled(name, err.message));
+    toast(labelled(robotName, err.message), 'error');
   } finally {
     btn.removeAttribute('loading');
   }
@@ -3897,11 +3883,11 @@ async function tfConfirmAcrobatic(label) {
   const choice = await window.customElements
     .get('tf-modal')
     .open({
-      title: 'Potwierdź akcję wysokiego ryzyka',
-      body: `„${label}" to akcja akrobatyczna / wysokiego ryzyka. Upewnij się, że robot ma wolną przestrzeń. Potwierdzić wykonanie?`,
+      title: I18n.t('robots.confirm_risk_title'),
+      body: I18n.t('robots.confirm_risk_body', { label }),
       actions: [
-        { label: 'Anuluj', value: false },
-        { label: 'Wykonaj', value: true, primary: true },
+        { label: I18n.t('common.cancel'), value: false },
+        { label: I18n.t('robots.confirm_execute'), value: true, primary: true },
       ],
     });
   return choice === true;
@@ -3916,15 +3902,17 @@ async function handleShareCamera(id, cam, btn) {
       cameraId: cam,
     });
     if (resp.ok) {
-      pushLog('success', 'Kamera dodana do TentaVision');
-      toast(resp.note || 'Kamera dodana do TentaVision ✓', 'success');
+      pushLog('success', I18n.t('robots.camera_shared'));
+      toast(resp.note || `${I18n.t('robots.camera_shared')} ✓`, 'success');
     } else {
-      pushLog('error', `Udostępnienie kamery: ${resp.error || 'nieznany'}`);
-      toast(`Udostępnienie kamery: błąd — ${resp.error || 'nieznany'}`, 'error');
+      const message = labelled(I18n.t('robots.camera_share'), failureReason(resp));
+      pushLog('error', message);
+      toast(message, 'error');
     }
   } catch (err) {
-    pushLog('error', `Udostępnienie kamery: ${err.message}`);
-    toast(`Udostępnienie kamery: ${err.message}`, 'error');
+    const message = labelled(I18n.t('robots.camera_share'), err.message);
+    pushLog('error', message);
+    toast(message, 'error');
   } finally {
     btn.removeAttribute('loading');
   }
@@ -3947,14 +3935,14 @@ function pushLog(level, text) {
 function renderLog(host) {
   if (!host) return;
   if (!detailLog.length) {
-    host.innerHTML = '<div class="robots-controls-empty">Brak zdarzeń — wyślij polecenie, aby zobaczyć tu jego wynik.</div>';
+    host.innerHTML = `<div class="robots-controls-empty">${escapeHtml(I18n.t('robots.log_empty'))}</div>`;
     return;
   }
   const rows = detailLog
     .slice()
     .reverse()
     .map((e) => {
-      const time = new Date(e.atMs).toLocaleTimeString('pl-PL', { hour12: false });
+      const time = new Date(e.atMs).toLocaleTimeString(I18n.getLanguage(), { hour12: false });
       return `<div class="robots-log-row robots-log-${escapeAttr(e.level)}">
           <span class="robots-log-time">${escapeHtml(time)}</span>
           <span class="robots-log-text">${escapeHtml(e.text)}</span>
@@ -3964,12 +3952,15 @@ function renderLog(host) {
   host.innerHTML = rows;
 }
 
-function plural(n, one, few, many) {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (n === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
-  return many;
+function labelled(label, text) {
+  return I18n.t('robots.labelled', { label, text });
+}
+
+// Words a refused or failed control response the same way in the log and in the toast.
+function failureReason(resp) {
+  return resp.rejected
+    ? I18n.t('robots.reason_rejected', { reason: resp.rejected })
+    : I18n.t('robots.reason_error', { error: resp.error || I18n.t('robots.unknown_error') });
 }
 
 export default RobotsScreen;

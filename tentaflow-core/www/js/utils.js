@@ -13,15 +13,15 @@ export function escapeHtml(s) {
     .replaceAll("'", '&#39;');
 }
 
-/// Dla wartosci w atrybutach HTML — ten sam escape co escapeHtml, alias dla czytelnosci.
+/// Dla wartosci w atrybutach HTML - ten sam escape co escapeHtml, alias dla czytelnosci.
 export function escapeAttr(s) {
   return escapeHtml(s);
 }
 
 export function formatDate(epochSeconds) {
-  if (!epochSeconds) return '—';
+  if (!epochSeconds) return '-';
   const d = new Date(Number(epochSeconds) * 1000);
-  if (isNaN(d.getTime())) return '—';
+  if (isNaN(d.getTime())) return '-';
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
@@ -39,9 +39,9 @@ const RELATIVE_UNITS = [
 ];
 
 export function formatRelative(epochSeconds) {
-  if (!epochSeconds) return '—';
+  if (!epochSeconds) return '-';
   const seconds = Number(epochSeconds);
-  if (!Number.isFinite(seconds)) return '—';
+  if (!Number.isFinite(seconds)) return '-';
   const diffSec = Math.floor(Date.now() / 1000) - seconds;
   const abs = Math.abs(diffSec);
   const [unit, size] = RELATIVE_UNITS.find(([, , limit]) => abs < limit);
@@ -91,7 +91,7 @@ function ensureToastContainer() {
   return toastContainer;
 }
 
-// Dedupe: identyczne komunikaty w oknie 6s sa mergowane — istniejacy toast
+// Dedupe: identyczne komunikaty w oknie 6s sa mergowane - istniejacy toast
 // dostaje odnowiony timer oraz licznik "× N" zamiast tworzyc nowy. Bez tego
 // przy rozlaczeniu serwera dostajemy sciane 50+ toastow "Failed to fetch".
 const activeToasts = new Map(); // key = `${kind}|${message}` → { el, count, hideTimer, removeTimer }
@@ -232,7 +232,7 @@ export async function apiDelete(path) {
 
 /// Formatuje bajty jako "12.3 MB" / "456 KB" / "8.2 GB".
 export function formatBytes(bytes) {
-  if (bytes == null) return '—';
+  if (bytes == null) return '-';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   let v = Math.abs(bytes);
@@ -245,7 +245,7 @@ export function formatBytes(bytes) {
 
 /// Formatuje MB jako czytelna wartosc: "2.1 GB" / "512 MB".
 export function formatMb(mb) {
-  if (mb == null) return '—';
+  if (mb == null) return '-';
   if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`;
   return `${Math.round(mb)} MB`;
 }
@@ -282,8 +282,8 @@ export function createEchoGuard(windowMs = 1500) {
 // ---------------------------------------------------------------------------
 // Number formatting (analytics). utils.js deliberately does NOT import
 // `I18n` from /js/i18n.js: that module pulls in the binary protocol codec
-// (WASM glue) and would make every consumer of utils.js — and its unit
-// tests — depend on it. The current UI language is read from the DOM/storage
+// (WASM glue) and would make every consumer of utils.js - and its unit
+// tests - depend on it. The current UI language is read from the DOM/storage
 // instead (i18n.js keeps `document.documentElement.lang` and
 // `localStorage.tentaflow_lang` in sync with its own state).
 // ---------------------------------------------------------------------------
@@ -329,7 +329,7 @@ function compactUnit(lang, scale) {
 /// Intl compact output.
 export function fmtCompact(n, lang) {
   const value = Number(n);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   const locale = resolveLang(lang);
   const abs = Math.abs(value);
   if (abs < 1e4) {
@@ -355,21 +355,21 @@ export function fmtCompact(n, lang) {
 /// Exact integer with locale thousands separators ("52 108 440").
 export function fmtExact(n, lang) {
   const value = Number(n);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   return new Intl.NumberFormat(resolveLang(lang), { useGrouping: 'always', maximumFractionDigits: 0 }).format(value);
 }
 
 /// Currency amount in the locale's format ("1 044,18 zł").
 export function fmtCurrency(n, currency = 'PLN', lang) {
   const value = Number(n);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   return new Intl.NumberFormat(resolveLang(lang), { style: 'currency', currency, useGrouping: 'always' }).format(value);
 }
 
 /// Fraction (0..1) as a percentage string ("0,08%" for fmtPct(0.0008, 2)).
 export function fmtPct(fraction, digits = 1, lang) {
   const value = Number(fraction);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   const text = (value * 100).toLocaleString(resolveLang(lang), {
     maximumFractionDigits: digits,
     minimumFractionDigits: 0,
@@ -380,7 +380,7 @@ export function fmtPct(fraction, digits = 1, lang) {
 /// Latency: "204 ms" below one second, otherwise seconds with one decimal ("1,4 s").
 export function fmtMs(ms, lang) {
   const value = Number(ms);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   const locale = resolveLang(lang);
   if (Math.abs(value) < 1000) {
     return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value)} ms`;
@@ -391,7 +391,7 @@ export function fmtMs(ms, lang) {
 /// Duration (audio length etc.): "4,1 h" / "12 min" / "40 s".
 export function fmtDuration(ms, lang) {
   const value = Number(ms);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   const locale = resolveLang(lang);
   const abs = Math.abs(value);
   if (abs >= 3600e3) {

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — Zdarzenia · mockupy (index)</title>
+<title>TentaFlow - Zdarzenia · mockupy (index)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/zdarzenia.css?v=1">
@@ -11,20 +11,20 @@
 <body>
 
 <div style="max-width:900px;margin:0 auto;padding:40px 24px">
-  <h1 style="font-size:26px;margin-bottom:6px">Śledzenie zdarzeń — mockupy do akceptacji</h1>
+  <h1 style="font-size:26px;margin-bottom:6px">Śledzenie zdarzeń - mockupy do akceptacji</h1>
   <p style="color:var(--text-2);margin-bottom:8px">
     Jedno miejsce, w którym dla każdego wywołania AI widać <strong>skąd przyszło</strong> i
-    <strong>kto je wywołał</strong>. Wzorzec interakcji: Trajectory z DeepSeek Harness — trzy tory,
+    <strong>kto je wywołał</strong>. Wzorzec interakcji: Trajectory z DeepSeek Harness - trzy tory,
     granice tur, pasmo asystenta rozcięte na oczekiwanie i dekodowanie.
   </p>
   <p style="color:var(--text-3);font-size:13px;margin-bottom:26px">
-    Plan: <code>docs/PLAN_SLEDZENIE_ZDARZEN.md</code>. Mockupy są statyczne — pokazują układ i
+    Plan: <code>docs/PLAN_SLEDZENIE_ZDARZEN.md</code>. Mockupy są statyczne - pokazują układ i
     hierarchię informacji, nie działają.
   </p>
 
   <div style="display:grid;gap:12px">
     <a href="z01-przegladarka.html" style="display:block;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-card);color:var(--text);text-decoration:none">
-      <strong>Z01 · Przeglądarka zdarzeń — DZIAŁAJĄCY PROTOTYP</strong>
+      <strong>Z01 · Przeglądarka zdarzeń - DZIAŁAJĄCY PROTOTYP</strong>
       <div style="color:var(--text-2);font-size:13px;margin-top:4px">
         Ten jeden klika się naprawdę: kółko zoomuje, przeciągnięcie zaznacza zakres, prawy przycisk
         przesuwa, dwuklik wraca do całości. Najechanie na wiersz podświetla pasmo na osi i odwrotnie.
@@ -42,7 +42,7 @@
     <a href="z03-code-studio.html" style="display:block;padding:16px;border:1px solid var(--border);border-radius:var(--radius);background:var(--bg-card);color:var(--text);text-decoration:none">
       <strong>Z03 · Oś czasu w sesji Code Studio</strong>
       <div style="color:var(--text-2);font-size:13px;margin-top:4px">
-        Ten sam materiał jako zakładka przy sesji, zawężony do jej przebiegu — bez przechodzenia do
+        Ten sam materiał jako zakładka przy sesji, zawężony do jej przebiegu - bez przechodzenia do
         osobnego modułu.
       </div>
     </a>
@@ -55,38 +55,38 @@
   <ol style="color:var(--text-2);font-size:13.5px;line-height:1.75;padding-left:20px">
     <li><strong>Nawigacja → Zarządzanie → Zdarzenia</strong> (widoczne na Z01/Z02). Sąsiaduje z
       „Dziennikiem audytu”, bo to ta sama rodzina pytań: audyt mówi <em>co się stało</em>, zdarzenia
-      mówią <em>jak przebiegło</em>. Zakres zależy od uprawnień — admin widzi wszystko, zwykły
+      mówią <em>jak przebiegło</em>. Zakres zależy od uprawnień - admin widzi wszystko, zwykły
       użytkownik swoje przebiegi.</li>
-    <li><strong>Z konkretnego przebiegu</strong> — zakładka „Oś czasu” obok Konsoli, Plików, Zmian i
+    <li><strong>Z konkretnego przebiegu</strong> - zakładka „Oś czasu” obok Konsoli, Plików, Zmian i
       Gita w sesji Code Studio (Z03). Analogicznie przy przebiegu agenta i przy czacie projektu.
       Bez wychodzenia do osobnego modułu.</li>
-    <li><strong>Z dziennika audytu</strong> — wpis ma <code>correlation_id</code>, więc dostaje
+    <li><strong>Z dziennika audytu</strong> - wpis ma <code>correlation_id</code>, więc dostaje
       odsyłacz „pokaż przebieg”, który otwiera oś czasu dokładnie w tym miejscu. To domyka pętlę:
       z formalnego zapisu wchodzisz w diagnostykę.</li>
   </ol>
   <p style="color:var(--text-3);font-size:12.5px;margin-top:10px">
-    Wejście nr 3 wymaga, żeby <code>correlation_id</code> był stemplowany w obu miejscach — jest to
+    Wejście nr 3 wymaga, żeby <code>correlation_id</code> był stemplowany w obu miejscach - jest to
     warunek Etapu 1 w planie, nie dodatek na później.
   </p>
 
   <h2 style="font-size:16px;margin:28px 0 8px">Decyzje do akceptacji</h2>
   <ul style="color:var(--text-2);font-size:13.5px;line-height:1.8;padding-left:20px">
-    <li><strong>Pochodzenie ma własny kolor</strong> i jest pierwszym filtrem — zakładam, że to
+    <li><strong>Pochodzenie ma własny kolor</strong> i jest pierwszym filtrem - zakładam, że to
       wymiar, po którym najczęściej się szuka.</li>
     <li><strong>Pasmo modelu rozcięte na dwie części.</strong> „Model myślał 8 s” nie mówi, czy
       czekał, czy pisał; rozbicie mówi.</li>
     <li><strong>Rejestr grupowany turami</strong>, nie płaska lista. Tura jest jednostką, w której
       człowiek myśli o przebiegu.</li>
-    <li><strong>Równoległe narzędzia jako osobne pasma</strong> w tym samym torze — inaczej
+    <li><strong>Równoległe narzędzia jako osobne pasma</strong> w tym samym torze - inaczej
       zrównoleglenia nie widać.</li>
     <li><strong>Bez fabrykowania czasu.</strong> Rekord w locie dostaje znacznik startu, nie
       zmyślony pasek.</li>
     <li><strong>Dwie skale zamiast jednej.</strong> W czasie rzeczywistym wywołanie 22 ms obok
-      builda 4 min jest niewidoczne. „Równe odstępy” dają każdemu rekordowi tę samą szerokość —
+      builda 4 min jest niewidoczne. „Równe odstępy” dają każdemu rekordowi tę samą szerokość -
       oś przestaje być liniowa, więc to <em>jawny przełącznik</em>, nigdy automat.</li>
     <li><strong>Minimapa pokazuje całość i okno widoku.</strong> Przy zoomie trzeba wiedzieć, gdzie
-      się jest — inaczej powiększenie gubi kontekst.</li>
-    <li><strong>Powiązanie klucza API z użytkownikiem jest widoczne od razu</strong> — na liście
+      się jest - inaczej powiększenie gubi kontekst.</li>
+    <li><strong>Powiązanie klucza API z użytkownikiem jest widoczne od razu</strong> - na liście
       aktorów i w inspektorze, z rozróżnieniem „powiązany” / „klucz serwisowy bez usera”.</li>
   </ul>
 </div>

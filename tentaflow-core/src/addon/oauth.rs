@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/oauth.rs
-// Opis: OAuth 2.0 (+ PKCE) engine dla addonow — build authorize URL,
+// Opis: OAuth 2.0 (+ PKCE) engine dla addonow - build authorize URL,
 //       exchange code→tokeny, refresh, revoke, fetch userinfo. Providerzy
 //       tokensz/userinfo: microsoft (Graph), google (userinfo), github (/user).
 //       Wspiera dowolnego providera OIDC przez `authorize_url/token_url/revoke_url`
@@ -27,9 +27,9 @@ pub struct OAuthTokens {
 pub enum OAuthError {
     #[error("konfiguracja OAuth niekompletna: {0}")]
     BadConfig(String),
-    #[error("blad HTTP: {0}")]
+    #[error("błąd HTTP: {0}")]
     Http(#[from] reqwest::Error),
-    #[error("provider zwrocil blad: {0}")]
+    #[error("provider zwrócił błąd: {0}")]
     Provider(String),
     #[error("nieparsowalne userinfo: {0}")]
     UserInfo(String),
@@ -55,7 +55,7 @@ pub fn code_challenge_from_verifier(verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
 }
 
-/// Wspolny klient HTTP dla OAuth calls — twarde timeouty zapobiegaja hang na
+/// Wspolny klient HTTP dla OAuth calls - twarde timeouty zapobiegaja hang na
 /// wolnym/nieresponsywnym providerze (10s total, 5s connect).
 fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
@@ -403,7 +403,7 @@ mod tests {
         // Act
         let url = build_authorize_url(&cfg, &decl, "s-RAND", Some("CH-XYZ"));
 
-        // Assert — wszystkie wymagane parametry obecne
+        // Assert - wszystkie wymagane parametry obecne
         assert!(url.contains("client_id=CID-ABC"), "client_id: {}", url);
         assert!(url.contains("state=s-RAND"), "state: {}", url);
         // Scopes rozdzielone po enkodowaniu (przecinek → spacja → %20)
@@ -445,7 +445,7 @@ mod tests {
         // Act
         let challenge = code_challenge_from_verifier(&verifier);
 
-        // Assert — rucznie policzone sha256+base64url (bez padding) musi sie zgadzac
+        // Assert - rucznie policzone sha256+base64url (bez padding) musi sie zgadzac
         use base64::Engine;
         let expected = base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(Sha256::digest(verifier.as_bytes()));

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: examples/adr_probe.rs — real-image ADR OCR probe (our CRNN + snap)
+// File: examples/adr_probe.rs - real-image ADR OCR probe (our CRNN + snap)
 // =============================================================================
 //
 // Verifies the ADR reading path end-to-end on REAL cropped ADR plates using OUR

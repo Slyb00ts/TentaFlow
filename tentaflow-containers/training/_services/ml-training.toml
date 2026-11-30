@@ -1,7 +1,7 @@
-# Manifest serwisu ML Training — serwer fine-tuningu LLM oparty o Hugging Face
+# Manifest serwisu ML Training - serwer fine-tuningu LLM oparty o Hugging Face
 # (transformers + peft + trl). Realne SFT / LoRA / QLoRA / DPO sterowane przez
 # REST API (POST /train). Model bazowy jest parametrem JOBA, nie wybierany przy
-# deployu — dlatego requires_model = false. Presety ponizej to tylko podpowiedzi
+# deployu - dlatego requires_model = false. Presety ponizej to tylko podpowiedzi
 # dobrych modeli bazowych do fine-tune, podawane potem w polu `base_model`.
 
 [engine]

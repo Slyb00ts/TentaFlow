@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: dispatch/state.rs
-// Opis: AppState — kontener wszystkich shared resources do ktorych handlery
+// Opis: AppState - kontener wszystkich shared resources do ktorych handlery
 //       potrzebuja dostepu (DB, Router, MeshPeerStore, settings cipher itd).
 //       Konstruowany raz w binarce, wstrzykiwany do HandlerContext przy
 //       kazdym dispatchu.
@@ -35,7 +35,7 @@ pub struct AppState {
     pub local_node_id: Arc<str>,
     pub mesh_security: Option<Arc<crate::mesh::security::MeshSecurity>>,
     pub permission_checker: Option<Arc<crate::addon::permissions::PermissionChecker>>,
-    /// AddonManager — udostępnia ui_panels cache dla Apps menu.
+    /// AddonManager - udostępnia ui_panels cache dla Apps menu.
     /// None w testach które nie ładują WASM.
     pub addon_manager: Option<Arc<crate::addon::AddonManager>>,
     pub license: Arc<dyn LicenseChecker>,
@@ -65,16 +65,16 @@ pub struct AppState {
     pub live_handles: Arc<LiveHandlesCache>,
     /// Per-WS-connection UI panel session state (Faza 6 Krok 4).
     pub ui_sessions: Arc<SessionRegistry>,
-    /// §3.11 C — ephemeral execution progress fan-out. Per-scope tokio
+    /// §3.11 C - ephemeral execution progress fan-out. Per-scope tokio
     /// broadcast (session / run id). The flow executor publishes via a
     /// `BrokerProgressSink` (injected per request on `FlowRequestMeta`);
     /// phase-3 wire handlers (`AgentsPayload::RunEventsSubscribe`) subscribe.
-    /// Events are ephemeral — durable record stays in `run_log`.
+    /// Events are ephemeral - durable record stays in `run_log`.
     pub progress_broker: Arc<crate::flow_engine::progress_broker::ProgressBroker>,
     /// Private BPMN simulation databases. Each handler takes one database for
     /// its operation and re-authenticates the pinned source against `db`.
     pub simulation_registry: Arc<crate::processes::simulation::SimulationRegistry>,
-    /// §3.6 — background agent runs. Process-global registry + concurrency
+    /// §3.6 - background agent runs. Process-global registry + concurrency
     /// governor for `core.agent_spawn/wait/list/cancel`. A clone of the global
     /// instance installed at startup (`agent_run_manager_init_global`). `None`
     /// only in tests / headless deploys that never wired the FlowDispatcher;
@@ -83,9 +83,9 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// Test fixture — tempfile SQLite + minimalne real components.
+    /// Test fixture - tempfile SQLite + minimalne real components.
     /// Wylacznie do uzytku w testach (unit + integration). Production NIGDY
-    /// nie wola for_test — produkcja konstruuje AppState ze swoich realnych
+    /// nie wola for_test - produkcja konstruuje AppState ze swoich realnych
     /// resources w handle_request (server.rs).
     pub fn for_test() -> Arc<Self> {
         use std::path::PathBuf;
@@ -96,7 +96,7 @@ impl AppState {
         std::mem::forget(tmp); // keep file alive for test duration
         let db = crate::db::init(&path).expect("test DB init");
 
-        // Test cipher key — 32 bajty zer (test only).
+        // Test cipher key - 32 bajty zer (test only).
         let cipher_hex = "0".repeat(64);
         let cipher = Arc::new(SecretsCipher::new(&cipher_hex).expect("test cipher"));
         let settings_cipher = Arc::new(SettingsCipher::new(&[0u8; 32]));
@@ -109,7 +109,7 @@ impl AppState {
 
         let meeting_manager =
             crate::meeting::MeetingManager::new(db.clone(), Some(service_manager.clone()));
-        // A real checker over the test DB — the app gate fails closed without
+        // A real checker over the test DB - the app gate fails closed without
         // one, so tests exercising gated app families need it.
         let permission_checker = Arc::new(crate::addon::permissions::PermissionChecker::new(
             db.clone(),

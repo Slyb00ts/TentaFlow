@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/stat.rs — KeyValue/StatCard/Stat (catalog §4)
+// File: protocol/ui/data/stat.rs - KeyValue/StatCard/Stat (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;

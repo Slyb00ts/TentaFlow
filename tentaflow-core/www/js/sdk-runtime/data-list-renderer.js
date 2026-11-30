@@ -1,6 +1,6 @@
 // =============================================================================
 // File: sdk-runtime/data-list-renderer.js
-// Description: Renderer for Data Display List (0x0212) — uses <tf-list> web
+// Description: Renderer for Data Display List (0x0212) - uses <tf-list> web
 // component. Items come from `items_path` (StatePath -> Array). Each item
 // should have at least `id` (string). Click handler emits `item_click` with
 // `{ item_id, item_index, action_id? }`.
@@ -94,7 +94,7 @@ function itemToTfListItem(item, index) {
 }
 
 // =============================================================================
-// List (0x0212) — uses <tf-list> web component
+// List (0x0212) - uses <tf-list> web component
 // =============================================================================
 
 export const LIST_TAG = 0x0212;

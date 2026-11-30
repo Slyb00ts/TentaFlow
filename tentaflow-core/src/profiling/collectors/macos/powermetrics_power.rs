@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 // =============================================================================
-// File: collectors/macos/powermetrics_power.rs — macOS CPU/DRAM/ANE/SoC power
+// File: collectors/macos/powermetrics_power.rs - macOS CPU/DRAM/ANE/SoC power
 // collector backed by `sudo powermetrics --samplers cpu_power -i 500 -n 0
 // --format plist`. Parses the streaming plist frames, extracts per-domain
 // power readings in watts and persists them to `power.csv`.
@@ -179,7 +179,7 @@ fn find_csv(raw: &RawCapture) -> Option<PathBuf> {
 }
 
 // =============================================================================
-// Plist sample parsing — module-level so it is reachable from tests.
+// Plist sample parsing - module-level so it is reachable from tests.
 // =============================================================================
 
 /// One extracted reading from a powermetrics plist frame.
@@ -201,7 +201,7 @@ fn extract_f64(v: &plist::Value, path: &[&str]) -> Option<f64> {
 }
 
 /// Convert one parsed plist frame into the readings we surface as
-/// `PowerSample` events. We intentionally skip GPU here — the GPU collector
+/// `PowerSample` events. We intentionally skip GPU here - the GPU collector
 /// owns that domain to avoid duplicate events when both samplers are active.
 ///
 /// Field name landscape:
@@ -288,7 +288,7 @@ mod macos_impl {
         if let Some(mut stdin) = child.stdin.take() {
             if let Some(token) = ctx.elevation.as_ref() {
                 if token.kind() == ElevationKind::Sudo {
-                    // Best-effort write — failure means sudo will prompt again
+                    // Best-effort write - failure means sudo will prompt again
                     // on the TTY; we still return the child and let the reader
                     // surface the error path through stop().
                     let _ = stdin.write_all(token.as_secret_bytes());
@@ -429,7 +429,7 @@ mod macos_impl {
 
         fn stop(self: Box<Self>) -> Result<RawCapture, CollectorError> {
             self.stop_flag.store(true, Ordering::Relaxed);
-            // Need to use SIGTERM via sudo when we spawned through sudo —
+            // Need to use SIGTERM via sudo when we spawned through sudo -
             // direct SIGTERM is rejected because the child's effective uid is
             // root. We send SIGTERM via `sudo -n kill` as a best effort, then
             // fall back to killing the launching `sudo` shim.
@@ -645,7 +645,7 @@ mod tests {
 </plist>"#;
         let v = plist::Value::from_reader(std::io::Cursor::new(xml)).unwrap();
         let readings = extract_power_readings(&v);
-        // Must NOT contain GPU — that is the gpu collector's responsibility.
+        // Must NOT contain GPU - that is the gpu collector's responsibility.
         assert!(readings
             .iter()
             .all(|r| !matches!(r.domain, PowerDomain::Gpu(_))));

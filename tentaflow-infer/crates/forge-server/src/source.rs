@@ -211,7 +211,7 @@ pub fn load_tokenizer_gguf(gguf: &Gguf) -> Result<TokenizerBundle> {
 }
 
 /// Read only the architecture descriptor (dims, arch name) of a model path,
-/// without loading weights — used to size GPU pools before device creation.
+/// without loading weights - used to size GPU pools before device creation.
 pub fn read_descriptor(path: &Path) -> Result<ModelDescriptor> {
     if path.is_dir() {
         let cfg = HfConfig::load(path.join("config.json")).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -376,7 +376,7 @@ pub fn load_model(device: Arc<dyn Device>, path: &Path, cfg: ModelConfig) -> Res
 }
 
 /// Jak `load_model`, ale model jest rozłożony na `devices` jako podział
-/// tensor-parallel. Tokenizer i szablon są jedne — dotyczą modelu, nie rangi.
+/// tensor-parallel. Tokenizer i szablon są jedne - dotyczą modelu, nie rangi.
 pub fn load_model_tp(
     devices: &[Arc<dyn Device>],
     path: &Path,

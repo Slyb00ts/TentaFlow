@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: Kontener TTS sherpa-onnx (modele VITS Piper) — direct-http (bez
+# Opis: Kontener TTS sherpa-onnx (modele VITS Piper) - direct-http (bez
 #       sidecara). Python FastAPI (server.py) wystawia /audio/speech; model VITS
 #       pobierany w runtime z repo HF (env MODEL). Upstream sherpa-onnx nie ma
 #       gotowego binarnego serwera HTTP TTS, wiec uzywamy pip-owego wrappera.

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/wrappers.rs — FormField/FormGroup/FormSection/Form + FormValidator (catalog §5)
+// File: protocol/ui/form/wrappers.rs - FormField/FormGroup/FormSection/Form + FormValidator (catalog §5)
 // =============================================================================
 
 use minicbor::{Decode, Decoder, Encode, Encoder};
@@ -29,7 +29,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// FormValidator — discriminated union (catalog §5 0x031D)
+// FormValidator - discriminated union (catalog §5 0x031D)
 // -----------------------------------------------------------------------------
 
 /// Form-level cross-field validator (catalog §5 `FormValidator`).
@@ -288,7 +288,7 @@ impl<'b, C> Decode<'b, C> for FormValidator {
 }
 
 // -----------------------------------------------------------------------------
-// 0x031A — FormField
+// 0x031A - FormField
 // -----------------------------------------------------------------------------
 
 /// Wrapper for any form input with label/hint/error (catalog §5 0x031A).
@@ -352,7 +352,7 @@ impl FormField {
 }
 
 // -----------------------------------------------------------------------------
-// 0x031B — FormGroup
+// 0x031B - FormGroup
 // -----------------------------------------------------------------------------
 
 /// Group of FormFields with optional collapsible header (catalog §5 0x031B).
@@ -418,7 +418,7 @@ impl FormGroup {
 }
 
 // -----------------------------------------------------------------------------
-// 0x031C — FormSection
+// 0x031C - FormSection
 // -----------------------------------------------------------------------------
 
 /// Form section with divider and heavier heading (catalog §5 0x031C).
@@ -477,7 +477,7 @@ impl FormSection {
 }
 
 // -----------------------------------------------------------------------------
-// 0x031D — Form
+// 0x031D - Form
 // -----------------------------------------------------------------------------
 
 /// Explicit form container with submit scope (catalog §5 0x031D).

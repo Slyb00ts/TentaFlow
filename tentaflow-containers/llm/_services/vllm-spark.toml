@@ -1,18 +1,18 @@
-# Manifest serwisu vLLM-Spark — vLLM 0.34.0 zbudowany ze zrodel pod
+# Manifest serwisu vLLM-Spark - vLLM 0.34.0 zbudowany ze zrodel pod
 # NVIDIA DGX Spark / GB10 Grace Blackwell (sm_121, aarch64). Osobny silnik
 # od `vllm.toml` bo PyPI wheels vllm/torch sm_120 max crashuja na sm_121
 # (FP8 / Mamba / NVFP4 kernels). Build from source na chwile obecna jest jedyna
-# droga zeby dostac dzialajacy build na Sparku — patrz `vllm-spark/Dockerfile`
+# droga zeby dostac dzialajacy build na Sparku - patrz `vllm-spark/Dockerfile`
 # i `python/vllm-spark/bundle.toml`. The build uses TORCH_CUDA_ARCH_LIST=12.0
 # (CUDA >= 13 vLLM filters 12.1/12.1a and builds the 12.x family target);
 # runtime keeps 12.1a.
 
 [engine]
 id = "vllm-spark"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 category = "llm"
 name = "vLLM (DGX Spark)"
-description_pl = "vLLM 0.34.0 budowane ze zrodel pod DGX Spark (GB10, sm_121a). Dlugi pierwszy build."
+description_pl = "vLLM 0.34.0 budowane ze źródeł pod DGX Spark (GB10, sm_121a). Długi pierwszy build."
 description_en = "vLLM 0.34.0 built from source for DGX Spark (GB10, sm_121a). Slow first build."
 homepage = "https://github.com/vllm-project/vllm"
 license = "Apache-2.0"
@@ -20,9 +20,9 @@ icon = "vllm"
 default_port = 8000
 api = "openai-compatible"
 version = "0.34.0"
-# Silnik widoczny TYLKO na Sparku — manifest-store filtruje po polu engine.dgx_spark.
+# Silnik widoczny TYLKO na Sparku - manifest-store filtruje po polu engine.dgx_spark.
 dgx_spark = true
-# Multi-node tensor-parallel deploy supported — the unified deploy wizard offers
+# Multi-node tensor-parallel deploy supported - the unified deploy wizard offers
 # this engine when the deploy target is a cluster.
 cluster_capable = true
 
@@ -48,9 +48,9 @@ display_name = "Llama 3.1 8B Instruct"
 repo = "meta-llama/Meta-Llama-3.1-8B-Instruct"
 
 # Gemma 4 31B z parowaniem do speculatora dflash. Ten preset jest punktem
-# testowym speculative decoding na DGX Spark — `RedHatAI/...-speculator.dflash`
+# testowym speculative decoding na DGX Spark - `RedHatAI/...-speculator.dflash`
 # jest oficjalnym drafterem od Red Hat AI dla Gemma 4 31B Instruct.
-# `vLLM walidacja na sm_121 — pending wg dokumentu RedHatAI`. Wizard
+# `vLLM walidacja na sm_121 - pending wg dokumentu RedHatAI`. Wizard
 # pre-fillsuje pole speculatora, ale toggle jest user-opt-in.
 [[model_preset]]
 id = "gemma-4-31b-it"
@@ -60,7 +60,7 @@ speculator_repo = "RedHatAI/gemma-4-31B-it-speculator.dflash"
 speculator_method = "dflash"
 speculator_num_tokens = 8
 
-# Bielik PL Minitron 7B NVFP4 + draft 1.5B — gotowy bloczek turnkey (TentaFlow),
+# Bielik PL Minitron 7B NVFP4 + draft 1.5B - gotowy bloczek turnkey (TentaFlow),
 # wariant DGX Spark (vLLM budowany ze zrodel dla sm_121). featured = wlasny
 # kafelek; speculative (draft_model) wlacza sie automatycznie dla featured.
 [[model_preset]]
@@ -75,8 +75,8 @@ featured = true
 
 # Gemma 4 NVFP4 na DGX Spark. sm_121 nie ma tcgen05 (natywny fp4), wiec deploy
 # wymusza Marlin GEMM + eager (patrz spark_nvfp4_env / spark_baseline_args w
-# services/deploy) — bez tego CUTLASS fp4 sie sypie. 12B dense mie sci sie luzno na
-# jednym Sparku; 31B dense jest bandwidth-bound (~7 tok/s single) — praktycznie
+# services/deploy) - bez tego CUTLASS fp4 sie sypie. 12B dense mie sci sie luzno na
+# jednym Sparku; 31B dense jest bandwidth-bound (~7 tok/s single) - praktycznie
 # wymaga klastra 2x Spark (TP=2, Ray dokladany automatycznie przez distributed.rs).
 [[model_preset]]
 id = "gemma-4-12b-it-nvfp4"

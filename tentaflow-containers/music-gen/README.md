@@ -1,6 +1,6 @@
 # Music Generation
 
-Generowanie muzyki i audio — MusicGen, AudioLDM, voice cloning.
+Generowanie muzyki i audio - MusicGen, AudioLDM, voice cloning.
 
 ## Status: PUSTE
 
@@ -9,9 +9,9 @@ pusta sekcja z napisem "Wkrotce".
 
 ## Struktura
 
-- `_services/*.toml` — manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
-- `docker/<engine>/` — kontenery Docker (do dodania)
-- `python/<engine>/` — bundle Python (do dodania)
+- `_services/*.toml` - manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
+- `docker/<engine>/` - kontenery Docker (do dodania)
+- `python/<engine>/` - bundle Python (do dodania)
 
 ## Jak dodac pierwszy silnik
 
@@ -22,10 +22,10 @@ pusta sekcja z napisem "Wkrotce".
 
 ## Kandydaci do dodania (przyszle)
 
-- MusicGen — Meta foundation music generation
-- AudioLDM2 — text-to-audio diffusion
-- Bark — Suno text-to-speech/audio
-- OpenVoice — voice cloning od MyShell
-- Stable Audio Open — Stability AI audio generation
-- RVC — Real-time voice conversion
-- Suno Bark — multi-purpose audio generation
+- MusicGen - Meta foundation music generation
+- AudioLDM2 - text-to-audio diffusion
+- Bark - Suno text-to-speech/audio
+- OpenVoice - voice cloning od MyShell
+- Stable Audio Open - Stability AI audio generation
+- RVC - Real-time voice conversion
+- Suno Bark - multi-purpose audio generation

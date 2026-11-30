@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/flow_e2e_simple.rs — minimal Source→Threshold→Sink integration
+// File: tests/flow_e2e_simple.rs - minimal Source→Threshold→Sink integration
 // =============================================================================
 //
 // Drives a complete `flow_invoke`-equivalent path: register a compiled flow

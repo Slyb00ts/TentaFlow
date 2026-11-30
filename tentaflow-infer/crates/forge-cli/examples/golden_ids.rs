@@ -1,4 +1,4 @@
-// ===== File: golden_ids.rs — greedy token-id dump for bit-exactness gating =====
+// ===== File: golden_ids.rs - greedy token-id dump for bit-exactness gating =====
 // Usage: golden_ids <model> <prompt> <max_tokens> [prefill_chunk]
 // Drives Model::prefill_chunk + Model::step directly (no stream decoder, so
 // no ids are hidden by empty text pieces), then replays the same greedy

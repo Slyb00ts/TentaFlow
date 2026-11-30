@@ -30,8 +30,8 @@ const FIXTURE_PATH = '/js/modules/__fixtures__/profile-report.json';
 
 // Próg powyżej którego frame uznajemy za realnie szybszy/wolniejszy w B.
 // Liczone jako (sampleShareB - sampleShareA) / max(A,B). Dwa progi:
-// - DELTA_FRAME — barwienie diff-flamegraph
-// - DELTA_KPI   — barwienie pigułek delty w KPI grid
+// - DELTA_FRAME - barwienie diff-flamegraph
+// - DELTA_KPI   - barwienie pigułek delty w KPI grid
 const DELTA_FRAME = 0.10; // 10%
 const DELTA_KPI = 0.05;   // 5%
 
@@ -40,7 +40,7 @@ function fixtureMode() {
 }
 
 // Równoległe pobranie dwóch raportów. Compare = client-side diff,
-// backend nie ma dedykowanego endpointu — używamy istniejącego profilingReport.
+// backend nie ma dedykowanego endpointu - używamy istniejącego profilingReport.
 async function loadTwoReports({ nodeId, sessionA, sessionB }) {
   const fetchOne = async (sid) => {
     if (fixtureMode()) {
@@ -184,7 +184,7 @@ function bindShell(container) {
 }
 
 // =============================================================================
-// Header — tytuł + akcja Back.
+// Header - tytuł + akcja Back.
 // =============================================================================
 
 function renderHeader(ctx) {
@@ -218,7 +218,7 @@ function sessionLabel(report) {
 }
 
 // =============================================================================
-// Summary grid — dwie karty side-by-side z KPI i deltami (mockup s13).
+// Summary grid - dwie karty side-by-side z KPI i deltami (mockup s13).
 // =============================================================================
 
 function renderSummaryGrid(ctx) {
@@ -275,22 +275,22 @@ function buildSummaryTiles(self, other, repSelf, repOther) {
   const tiles = [];
   tiles.push({
     label: ti('profiling.compare.kpi_cpu_avg', null, 'CPU avg'),
-    value: Number.isFinite(cpuVal) ? `${cpuVal.toFixed(0)}%` : '—',
+    value: Number.isFinite(cpuVal) ? `${cpuVal.toFixed(0)}%` : '-',
     deltaHtml: other ? deltaPctPill(other.cpu.avgUtil, cpuVal, { suffix: 'pp', lowerIsBetter: true }) : '',
   });
   if (gpu0) {
     const otherGpu0 = other ? other.gpu.get(0) : null;
     tiles.push({
       label: ti('profiling.compare.kpi_gpu0_sm_peak', null, 'GPU0 SM peak'),
-      value: Number.isFinite(gpu0.peakCompute) ? `${gpu0.peakCompute.toFixed(0)}%` : '—',
+      value: Number.isFinite(gpu0.peakCompute) ? `${gpu0.peakCompute.toFixed(0)}%` : '-',
       deltaHtml: otherGpu0 ? deltaPctPill(otherGpu0.peakCompute, gpu0.peakCompute, { suffix: 'pp', lowerIsBetter: false }) : '',
     });
   } else {
-    tiles.push({ label: ti('profiling.compare.kpi_gpu0_sm_peak', null, 'GPU0 SM peak'), value: '—', deltaHtml: '' });
+    tiles.push({ label: ti('profiling.compare.kpi_gpu0_sm_peak', null, 'GPU0 SM peak'), value: '-', deltaHtml: '' });
   }
   tiles.push({
     label: ti('profiling.compare.kpi_power_avg', null, 'Power avg'),
-    value: Number.isFinite(pwrVal) ? formatPower(pwrVal) : '—',
+    value: Number.isFinite(pwrVal) ? formatPower(pwrVal) : '-',
     deltaHtml: other ? deltaAbsPill(other.power.avgW, pwrVal, ' W', 0, true) : '',
   });
   const otherNs = repOther ? (repOther.duration_ns || 0) : 0;
@@ -359,7 +359,7 @@ function countSources(report) {
 }
 
 // =============================================================================
-// Differential flamegraph — własny SVG renderer.
+// Differential flamegraph - własny SVG renderer.
 // =============================================================================
 
 function renderDifferentialFlamegraph(ctx) {
@@ -509,7 +509,7 @@ function aggregateSamples(report) {
       const fr = frames[frameId];
       if (!fr) continue;
       const nameId = typeof fr === 'object' ? fr.name_id : fr;
-      const name = (typeof nameId === 'number' ? names[nameId] : null) || '—';
+      const name = (typeof nameId === 'number' ? names[nameId] : null) || '-';
       const depth = stack.length - 1 - i; // root ma depth 0
       const key = `${depth}${name}`;
       const cur = byKey.get(key) || { samples: 0 };
@@ -525,7 +525,7 @@ function aggregateSamples(report) {
       if (cat !== 'CpuSample' && cat !== 0) continue;
       const payload = ev.payload && (ev.payload.CpuSample || ev.payload);
       if (!payload) continue;
-      const nm = (typeof payload.name_id === 'number' ? names[payload.name_id] : null) || '—';
+      const nm = (typeof payload.name_id === 'number' ? names[payload.name_id] : null) || '-';
       const samples = Number(payload.pct) || 1;
       totalSamples += samples;
       const key = `0${nm}`;
@@ -538,14 +538,14 @@ function aggregateSamples(report) {
 }
 
 // =============================================================================
-// Meta-table — informacje o obu sesjach (sources, durations, timestamps).
+// Meta-table - informacje o obu sesjach (sources, durations, timestamps).
 // =============================================================================
 
 function renderMetaTable(ctx) {
   const a = ctx.a.report;
   const b = ctx.b.report;
   const rows = [
-    { label: ti('profiling.compare.meta_session_id', null, 'Session ID'), a: (a.session_id || '').slice(0, 16) || '—', b: (b.session_id || '').slice(0, 16) || '—', mono: true },
+    { label: ti('profiling.compare.meta_session_id', null, 'Session ID'), a: (a.session_id || '').slice(0, 16) || '-', b: (b.session_id || '').slice(0, 16) || '-', mono: true },
     { label: ti('profiling.compare.meta_started', null, 'Started at'), a: formatDateTime(a.t0_wallclock_unix_ns), b: formatDateTime(b.t0_wallclock_unix_ns) },
     { label: ti('profiling.compare.meta_duration', null, 'Duration'), a: formatDurationNs(a.duration_ns), b: formatDurationNs(b.duration_ns) },
     { label: ti('profiling.compare.meta_source_kinds', null, 'Source kinds'), a: String(countSources(a)), b: String(countSources(b)) },

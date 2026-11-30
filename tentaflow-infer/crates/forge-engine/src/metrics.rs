@@ -1,4 +1,4 @@
-// ===== File: metrics.rs — engine observability counters/gauges/histograms (SPEC §8.3) =====
+// ===== File: metrics.rs - engine observability counters/gauges/histograms (SPEC §8.3) =====
 // Real state the scheduler already computes, exported as atomics so the HTTP
 // layer can render a Prometheus exposition without touching the worker thread.
 // Every value here is written by the engine worker from genuine events (token
@@ -115,7 +115,7 @@ pub struct EngineMetrics {
     pub hybrid_prefill_b2_scratch_bytes: AtomicU64,
     /// Kroki dekodowania wykonane wspólnym forwardem hybrydy.
     pub hybrid_decode_batch_steps_total: AtomicU64,
-    /// Linie obsłużone przez te kroki — iloraz daje realną szerokość grupy.
+    /// Linie obsłużone przez te kroki - iloraz daje realną szerokość grupy.
     pub hybrid_decode_batch_lanes_total: AtomicU64,
     /// Wspólne weryfikacje dwóch pełnych draftów routera MTP+n-gram.
     pub mtp_ngram_b2_steps_total: AtomicU64,

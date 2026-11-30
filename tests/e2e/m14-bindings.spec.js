@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/m14-bindings.spec.js
-// Description: UI e2e tests for M14 — Bindings tab in addon detail. Covers
+// Description: UI e2e tests for M14 - Bindings tab in addon detail. Covers
 //              tab rendering (storage cards + alias list), heuristic warning
 //              banner, and the "Manage in M16" navigation link.
 // =============================================================================
@@ -48,7 +48,7 @@ test.afterAll(async () => {
   await new Promise((r) => setTimeout(r, 1500));
 });
 
-test.describe('M14 — Addon detail > Bindings', () => {
+test.describe('M14 - Addon detail > Bindings', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page, { port: PORT });
     await page.goto(`${baseUrl(PORT)}/#/addons`);

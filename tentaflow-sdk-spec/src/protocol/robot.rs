@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/robot.rs — robot_dispatch.* host-function ABI payloads
+// File: protocol/robot.rs - robot_dispatch.* host-function ABI payloads
 // Wire contract for an addon that does NOT own a robot locally to route a typed,
 // allowlisted control action to the node that physically owns it. The host turns
 // `RobotActionWire` into the core `mesh::robot_control::RobotAction` and runs the

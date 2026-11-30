@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: WhisperModel.swift
-// Opis: Architektura Whispera w mlx-swift — port `whisper.py` z
+// Opis: Architektura Whispera w mlx-swift - port `whisper.py` z
 //       ml-explore/mlx-examples 1:1, zeby klucze wag w safetensors zgadzaly
 //       sie bez mappingu. Module hierarchy:
 //
@@ -26,7 +26,7 @@
 //             │   └── mlp_ln: LayerNorm
 //             └── ln: LayerNorm
 //
-//       Forward i KV-cache zgodne z layoutem whisper.py — w step 1 piszemy
+//       Forward i KV-cache zgodne z layoutem whisper.py - w step 1 piszemy
 //       sam graf obliczeniowy, peTle dekodujaca przyjdzie w step 3.
 // =============================================================================
 
@@ -35,7 +35,7 @@ import MLX
 import MLXNN
 
 /// Sinusoidalne embeddingi pozycyjne dla encodera audio. Whisper trzyma je
-/// jako bufor (nie parametr uczony) — generowane przy starcie zgodnie z
+/// jako bufor (nie parametr uczony) - generowane przy starcie zgodnie z
 /// `sinusoids()` z whisper.py. `length=1500` dla wszystkich rozmiarow.
 private func sinusoids(length: Int, channels: Int, maxTimescale: Float = 10_000.0) -> MLXArray {
     precondition(channels % 2 == 0, "channels musi byc parzyste dla sinusoid")
@@ -51,10 +51,10 @@ private func sinusoids(length: Int, channels: Int, maxTimescale: Float = 10_000.
 /// Multi-head attention w stylu Whispera. Rozni sie od `MLXNN.MultiHeadAttention`
 /// trzema rzeczami:
 ///   1. nazwy projekcji (`query`/`key`/`value`/`out` zamiast `*_proj`),
-///   2. `key` jest bez biasu (Whisper specific — patrz Python whisper.py),
+///   2. `key` jest bez biasu (Whisper specific - patrz Python whisper.py),
 ///   3. obsluguje cross-attention (kv z innego wejscia) i KV-cache w jednym call.
 /// Te trzy rzeczy razem powoduja, ze nie da sie uzyc gotowego MHA z mlx-swift
-/// bez przemapowywania wag — wlasna implementacja jest prostsza.
+/// bez przemapowywania wag - wlasna implementacja jest prostsza.
 public final class WhisperAttention: Module {
     public let nHead: Int
 
@@ -72,7 +72,7 @@ public final class WhisperAttention: Module {
     }
 
     /// Forward attention. `xa` != nil → cross-attention (k,v z encoder output).
-    /// `mask` opcjonalny — uzywany tylko dla self-attention w decoderze
+    /// `mask` opcjonalny - uzywany tylko dla self-attention w decoderze
     /// (causal mask). Step 1: bez KV-cache, czysta wersja referencyjna.
     public func callAsFunction(
         _ x: MLXArray,
@@ -96,7 +96,7 @@ public final class WhisperAttention: Module {
         let vH = v.reshaped(nBatch, nCtxKV, nHead, headDim).transposed(0, 2, 1, 3)
 
         // scaled_dot_product_attention z mlx-swift dziala szybciej (Metal kernel)
-        // niz recznie zrobione qk^T / softmax / v — i zaakceptuje opcjonalna
+        // niz recznie zrobione qk^T / softmax / v - i zaakceptuje opcjonalna
         // mask: (1, 1, nCtxQ, nCtxKV) z -inf w pozycjach do zamaskowania.
         let attn = MLXFast.scaledDotProductAttention(
             queries: qH, keys: kH, values: vH,
@@ -188,7 +188,7 @@ public final class AudioEncoder: Module {
             ResidualAttentionBlock(nState: nState, nHead: nHead, crossAttention: false)
         }
         self._lnPost.wrappedValue = LayerNorm(dimensions: nState)
-        // Sinusoidy obliczone raz przy init — zgodnie z whisper.py NIE laduja
+        // Sinusoidy obliczone raz przy init - zgodnie z whisper.py NIE laduja
         // sie z safetensors, sa traktowane jako bufor (nie parametr).
         self.positionalEmbedding = sinusoids(length: nCtx, channels: nState)
     }
@@ -197,7 +197,7 @@ public final class AudioEncoder: Module {
     /// przy hop 10 ms; po dwoch warstwach Conv1d (druga ze stride=2) wychodzi
     /// `(B, n_state, n_audio_ctx=1500)` ktore transpozycjonujemy na (B, T, C).
     public func callAsFunction(_ mel: MLXArray) -> MLXArray {
-        // mlx-swift Conv1d oczekuje wejscia `(B, T, C_in)` — mel wchodzi jako
+        // mlx-swift Conv1d oczekuje wejscia `(B, T, C_in)` - mel wchodzi jako
         // `(B, n_mels, T)`, wiec transpozycjonujemy na `(B, T, n_mels)` przed
         // konwolucja. To samo robi Pythonowy `whisper.py` w `mx.swapaxes`.
         var x = mel.transposed(0, 2, 1)
@@ -241,13 +241,13 @@ public final class TextDecoder: Module {
     }
 
     /// Forward. `tokens` o ksztalcie `(B, T)`; `xa` to encoder output
-    /// `(B, n_audio_ctx, n_state)`. Zwraca logits `(B, T, n_vocab)` — Whisper
+    /// `(B, n_audio_ctx, n_state)`. Zwraca logits `(B, T, n_vocab)` - Whisper
     /// dzieli wagi `token_embedding` z projekcja wyjsciowa przez `as_strided`
     /// w Pythonie, w Swifcie zrobimy to samo przez `tokenEmbedding.asLinear`.
     public func callAsFunction(_ tokens: MLXArray, xa: MLXArray) -> MLXArray {
         let nCtxQ = tokens.dim(1)
         var x = tokenEmbedding(tokens) + positionalEmbedding[0 ..< nCtxQ]
-        // Mask trzeba przyciac do biezacego nCtxQ — full mask jest (nTextCtx, nTextCtx).
+        // Mask trzeba przyciac do biezacego nCtxQ - full mask jest (nTextCtx, nTextCtx).
         let activeMask = mask[0 ..< nCtxQ, 0 ..< nCtxQ]
         for block in blocks {
             x = block(x, xa: xa, mask: activeMask)

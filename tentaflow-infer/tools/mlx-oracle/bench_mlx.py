@@ -5,7 +5,7 @@
 #       nie z działającym programem.
 #
 #       Mierzone osobno: przetworzenie promptu (prefill) i generowanie (decode),
-#       bo to dwa różne ograniczenia — pierwsze obliczeniowe, drugie pamięciowe —
+#       bo to dwa różne ograniczenia - pierwsze obliczeniowe, drugie pamięciowe -
 #       i jedna liczba na oba nie mówi nic.
 # Użycie: ./.venv/bin/python bench_mlx.py <katalog-checkpointu> [liczba-tokenów]
 # =============================================================================

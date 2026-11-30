@@ -8,7 +8,7 @@
 #
 # The bootstrap URL points at the repository, not at a release asset: a tag with
 # an -alpha/-beta/-rc suffix is published as a pre-release, and GitHub's
-# `releases/latest` skips those — the installer would fetch itself from a stale
+# `releases/latest` skips those - the installer would fetch itself from a stale
 # release, or fail outright on a repository that has only pre-releases.
 #
 # Layout (Linux; macOS uses /usr/local/{tentaflow,etc,var} and launchd):
@@ -36,7 +36,7 @@ set -eu
 REPO="Slyb00ts/TentaFlow"
 VERSION="${TENTAFLOW_VERSION:-latest}"
 EDITION="${TENTAFLOW_EDITION:-}"
-# vulkan | cuda12 | cuda13 | metal | none — decides WHICH archive is fetched.
+# vulkan | cuda12 | cuda13 | metal | none - decides WHICH archive is fetched.
 VARIANT="${TENTAFLOW_VARIANT:-}"
 # `explicit` protects a user's own choice from the CUDA-runtime fallback.
 VARIANT_SOURCE=auto
@@ -68,7 +68,7 @@ case "$(uname -s)/$(uname -m)" in
   Linux/x86_64)   OS=linux; TARGET="x86_64-unknown-linux-gnu" ;;
   Linux/aarch64)  OS=linux; TARGET="aarch64-unknown-linux-gnu" ;;
   Darwin/arm64)   OS=macos; TARGET="aarch64-apple-darwin" ;;
-  Darwin/x86_64)  die "No build for Intel Macs yet — only Apple Silicon is built." ;;
+  Darwin/x86_64)  die "No build for Intel Macs yet - only Apple Silicon is built." ;;
   *) die "Unsupported platform: $(uname -s) $(uname -m)." ;;
 esac
 # macOS has no /etc or /var/lib for third-party software and no system-wide
@@ -122,7 +122,7 @@ detect_pm() {
 }
 
 pm_install() {
-  [ "$SKIP_DEPS" = "1" ] && { warn "TENTAFLOW_SKIP_DEPS=1 — skipping: $*"; return 0; }
+  [ "$SKIP_DEPS" = "1" ] && { warn "TENTAFLOW_SKIP_DEPS=1 - skipping: $*"; return 0; }
   case "$PM" in
     apt)
       $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
@@ -137,8 +137,8 @@ pm_install() {
             else
               brew install "$@"
             fi ;;
-    none)   warn "No Homebrew — install it (https://brew.sh) or add these by hand: $*"; return 1 ;;
-    *)      warn "Unknown package manager — install these by hand: $*"; return 1 ;;
+    none)   warn "No Homebrew - install it (https://brew.sh) or add these by hand: $*"; return 1 ;;
+    *)      warn "Unknown package manager - install these by hand: $*"; return 1 ;;
   esac
 }
 
@@ -159,12 +159,12 @@ check_libc_floor() {
   if [ "$OS" = "macos" ]; then
     # 15.0, not 14: KokoroBridge and the vendored MisakiSwift declare
     # .macOS(.v15), so the dylibs we ship refuse to load below it and the MLX
-    # engines — the whole point of the macOS edition — would be missing.
+    # engines - the whole point of the macOS edition - would be missing.
     macver=$(sw_vers -productVersion 2>/dev/null || echo "")
     case "$macver" in
       [0-9]*) version_ge "$macver" "$MIN_MACOS" \
                 || die "This Mac runs macOS $macver; the package needs $MIN_MACOS or newer." ;;
-      *) warn "Could not read the macOS version — skipping the compatibility check." ;;
+      *) warn "Could not read the macOS version - skipping the compatibility check." ;;
     esac
     ok "Compatible: macOS $macver"
     return 0
@@ -172,7 +172,7 @@ check_libc_floor() {
   glibc=$(ldd --version 2>/dev/null | head -1 | awk '{print $NF}')
   case "$glibc" in
     [0-9]*) ;;
-    *) warn "Could not read the glibc version — skipping the compatibility check."; return 0 ;;
+    *) warn "Could not read the glibc version - skipping the compatibility check."; return 0 ;;
   esac
   version_ge "$glibc" "$MIN_GLIBC" || die \
 "This system has glibc $glibc; the package is built against glibc >= $MIN_GLIBC.
@@ -183,13 +183,13 @@ check_libc_floor() {
   # it defines is what the binary can demand.
   libcxx=$(ldconfig -p 2>/dev/null | awk '/libstdc\+\+\.so\.6/ {print $NF; exit}')
   [ -n "$libcxx" ] && [ -r "$libcxx" ] || {
-    warn "libstdc++.so.6 not found — skipping the C++ ABI check."
+    warn "libstdc++.so.6 not found - skipping the C++ ABI check."
     return 0
   }
   # grep -ao, not strings: binutils is not installed everywhere, grep is.
   have=$(grep -ao 'GLIBCXX_[0-9][0-9.]*' "$libcxx" 2>/dev/null \
     | sed 's/^GLIBCXX_//; s/\.$//' | sort -V | tail -1)
-  [ -n "$have" ] || { warn "Could not read GLIBCXX from $libcxx — skipping."; return 0; }
+  [ -n "$have" ] || { warn "Could not read GLIBCXX from $libcxx - skipping."; return 0; }
   version_ge "$have" "$MIN_GLIBCXX" || die \
 "This system has libstdc++ with GLIBCXX_$have; the package needs GLIBCXX_$MIN_GLIBCXX.
    Install a newer libstdc++ (gcc >= 12) or build TentaFlow from source."
@@ -201,7 +201,7 @@ check_libc_floor() {
 # =============================================================================
 # Hardware detection PROPOSES; the user decides. Reading the GPU is not enough:
 # an integrated GB10 on a DGX Spark is a real CUDA target and a Strix Halo is a
-# real Vulkan one, while the integrated chip in a thin laptop is neither — and
+# real Vulkan one, while the integrated chip in a thin laptop is neither - and
 # unified memory means VRAM size does not separate them either.
 # Which CUDA line a card needs. CUDA 13 dropped everything below sm_75 and is
 # the only one that knows sm_103 (B300) and sm_121 (GB10 / DGX Spark); 12.8
@@ -237,7 +237,7 @@ detect_edition() {
     PROPOSED_VARIANT="$(cuda_variant_for_gpu)"
     [ -n "$PROPOSED_VARIANT" ] || PROPOSED_VARIANT=vulkan
   elif [ -e /sys/class/drm/card0 ]; then
-    GPU_DESC="GPU present (AMD/Intel — Vulkan path)"
+    GPU_DESC="GPU present (AMD/Intel - Vulkan path)"
     PROPOSED=full
     PROPOSED_VARIANT=vulkan
   else
@@ -268,11 +268,11 @@ choose_edition() {
   {
     printf '\n  Wykryto: %s\n\n' "$GPU_DESC"
     if [ "$OS" = "macos" ]; then
-      printf '  full  — lokalne silniki Metal/MLX, gateway i dashboard.\n'
+      printf '  full  - lokalne silniki Metal/MLX, gateway i dashboard.\n'
       printf '  macOS obsługuje wyłącznie full; pakiet slim nie jest dostępny.\n\n'
     else
-      printf '  full  — llama.cpp, whisper, vision, TTS i lokalne silniki.\n'
-      printf '  slim  — gateway, mesh, flows i dashboard, bez lokalnych silników.\n'
+      printf '  full  - llama.cpp, whisper, vision, TTS i lokalne silniki.\n'
+      printf '  slim  - gateway, mesh, flows i dashboard, bez lokalnych silników.\n'
       printf '          Zachowuje dostawców chmurowych i kontenery narzędziowe.\n\n'
       printf '  Propozycja sprzętowa: %s (wariant: %s). Wybór należy do Ciebie.\n' "$PROPOSED" "$PROPOSED_VARIANT"
     fi
@@ -324,7 +324,7 @@ choose_variant() {
 check_cuda_runtime() {
   case "$VARIANT" in cuda*) ;; *) return 0 ;; esac
   command -v nvidia-smi >/dev/null 2>&1 || \
-    warn "No nvidia-smi — the $VARIANT variant needs the NVIDIA driver."
+    warn "No nvidia-smi - the $VARIANT variant needs the NVIDIA driver."
   missing=""
   for lib in libcudart.so libcublas.so; do
     ldconfig -p 2>/dev/null | grep -q "$lib" || missing="$missing $lib"
@@ -373,11 +373,11 @@ install_runtime_deps() {
              vulkan-icd-loader || warn "Some packages failed to install." ;;
       zypper) pm_install gstreamer gstreamer-plugins-base gstreamer-plugins-good \
              libvulkan1 || warn "Some packages failed to install." ;;
-      # macOS needs no Vulkan loader (inference is Metal/MLX) — only GStreamer,
+      # macOS needs no Vulkan loader (inference is Metal/MLX) - only GStreamer,
       # which the camera pipeline links against.
       brew) pm_install gstreamer || warn "Installing GStreamer through brew failed." ;;
-      none) warn "No Homebrew — install GStreamer by hand (brew install gstreamer)." ;;
-      *) warn "Unknown package manager — install GStreamer with its plugins and the Vulkan loader by hand." ;;
+      none) warn "No Homebrew - install GStreamer by hand (brew install gstreamer)." ;;
+      *) warn "Unknown package manager - install GStreamer with its plugins and the Vulkan loader by hand." ;;
     esac
   fi
 
@@ -391,7 +391,7 @@ install_runtime_deps() {
       curl -fsSL https://get.docker.com | $SUDO sh || warn "Installing Docker failed."
       $SUDO systemctl enable --now docker 2>/dev/null || true
     else
-      warn "Docker is not installed — container engines will be unavailable."
+      warn "Docker is not installed - container engines will be unavailable."
       warn "The installer does NOT add it without consent: re-run with TENTAFLOW_WITH_DOCKER=1."
     fi
   fi
@@ -415,14 +415,14 @@ verify_sha256() {
   archive="$1"; sumfile="$2"
   if command -v sha256sum >/dev/null 2>&1; then
     ( cd "$(dirname "$archive")" && sha256sum -c "$(basename "$sumfile")" >/dev/null ) \
-      || die "Checksum mismatch — aborting."
+      || die "Checksum mismatch - aborting."
   elif command -v shasum >/dev/null 2>&1; then
     ( cd "$(dirname "$archive")" && shasum -a 256 -c "$(basename "$sumfile")" >/dev/null ) \
-      || die "Checksum mismatch — aborting."
+      || die "Checksum mismatch - aborting."
   else
     # Silently skipping verification in a `curl | sh` installer is how a
     # tampered archive gets installed, so this is fatal rather than a warning.
-    die "Neither sha256sum nor shasum — cannot verify the archive."
+    die "Neither sha256sum nor shasum - cannot verify the archive."
   fi
   ok "Checksum OK"
 }
@@ -450,7 +450,7 @@ download_archive() {
   fi
 
   # A checksum file names the archive it was made from, which is never the
-  # temp name we just wrote — rewrite the name, keep the digest.
+  # temp name we just wrote - rewrite the name, keep the digest.
   if [ -f "$ARCHIVE.sha256" ]; then
     digest=$(awk '{print $1; exit}' "$ARCHIVE.sha256")
     printf '%s  %s\n' "$digest" "$(basename "$ARCHIVE")" > "$ARCHIVE.sha256"
@@ -530,7 +530,7 @@ create_service_user() {
     log "Creating the system user $SERVICE_USER"
     $SUDO useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$SERVICE_USER" \
       || $SUDO useradd --system --home-dir "$DATA_DIR" --shell /sbin/nologin "$SERVICE_USER" \
-      || warn "Could not create the user — the service would run as root."
+      || warn "Could not create the user - the service would run as root."
   fi
   for grp in docker video render; do
     getent group "$grp" >/dev/null 2>&1 && $SUDO usermod -aG "$grp" "$SERVICE_USER" 2>/dev/null || true
@@ -586,7 +586,7 @@ register_service() {
     register_launchd
     return
   fi
-  command -v systemctl >/dev/null 2>&1 || { warn "No systemd — start it by hand: tentaflow"; return; }
+  command -v systemctl >/dev/null 2>&1 || { warn "No systemd - start it by hand: tentaflow"; return; }
 
   template="$PREFIX/current/tentaflow.service.in"
   [ -f "$template" ] || die "No unit template in the archive: $template"
@@ -605,7 +605,7 @@ register_service() {
     systemctl --user enable --now tentaflow.service
     # Without lingering the service stops at logout, which is not what
     # "starts with the system" means to anyone.
-    loginctl enable-linger "$(id -un)" 2>/dev/null || warn "loginctl enable-linger failed — the service will stop at logout."
+    loginctl enable-linger "$(id -un)" 2>/dev/null || warn "loginctl enable-linger failed - the service will stop at logout."
     ok "Service registered (systemd --user)"
   else
     printf '%s\n' "$unit_body" | $SUDO tee /etc/systemd/system/tentaflow.service >/dev/null
@@ -806,9 +806,9 @@ else
 fi
 printf "  config:    %s\n" "$CONFIG"
 echo ""
-echo "  ${C_BOLD}First login: admin / admin${C_RESET} — change the password right after signing in."
+echo "  ${C_BOLD}First login: admin / admin${C_RESET} - change the password right after signing in."
 if [ "${BIND%%:*}" = "0.0.0.0" ]; then
-  warn "The server listens on every interface with the default password — change it NOW."
+  warn "The server listens on every interface with the default password - change it NOW."
   warn "The certificate is self-signed; for a domain name set [server.tls].extra_sans in $CONFIG."
 fi
 echo ""

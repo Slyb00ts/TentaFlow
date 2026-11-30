@@ -6,10 +6,10 @@ Dokończ i przetestuj na rzeczywistym Linuxie sandbox procesowy dla Code Studio 
 
 Przed pracą przeczytaj `AGENTS.md` oraz:
 
-- `docs/agent-accounts-operations.md` — aktualne działanie, uprawnienia i ograniczenia.
-- `docs/process-sandbox-validation.md` — wykonane testy; pierwsza próba SRT jest historyczna, bieżący runner nie używa SRT.
-- `docs/provider-cli-contracts.md` — rzeczywiste kontrakty CLI i ograniczenia logowania.
-- `docs/agent-accounts-code-studio-plan.md` — plan docelowy; część analityczna opisuje stan sprzed implementacji.
+- `docs/agent-accounts-operations.md` - aktualne działanie, uprawnienia i ograniczenia.
+- `docs/process-sandbox-validation.md` - wykonane testy; pierwsza próba SRT jest historyczna, bieżący runner nie używa SRT.
+- `docs/provider-cli-contracts.md` - rzeczywiste kontrakty CLI i ograniczenia logowania.
+- `docs/agent-accounts-code-studio-plan.md` - plan docelowy; część analityczna opisuje stan sprzed implementacji.
 
 ## Co już istnieje
 

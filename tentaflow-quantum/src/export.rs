@@ -1,4 +1,4 @@
-// ===== File: export.rs — Qiskit-Python rendering of a circuit =====
+// ===== File: export.rs - Qiskit-Python rendering of a circuit =====
 //
 // Canonical OpenQASM 3 lives in `Circuit::to_qasm3`; this module covers the
 // second textual target of plan 6.1. QIR and vendor dialects are produced by the

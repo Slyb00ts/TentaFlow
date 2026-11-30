@@ -3,7 +3,7 @@
 # Plik: scripts/cleanup-targets.sh
 # Opis: Usuwa per-crate `target/` foldery z kazdego sub-crate'a w repo. Po
 #       ustawieniu `target-dir = "target_shared"` w .cargo/config.toml caly
-#       build idzie do jednego wspoldzielonego katalogu — stare per-crate
+#       build idzie do jednego wspoldzielonego katalogu - stare per-crate
 #       target/ to czysty waste (typowo ~200 GB lacznie).
 #       Runtime data zyje teraz w `.runtime/`, wiec usuniecie target/ jest
 #       bezpieczne dla bazy danych i kluczy HMAC.
@@ -25,7 +25,7 @@ mapfile -t TARGETS < <(find . -maxdepth 3 -name target -type d \
     -prune)
 
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    echo "Brak per-crate target/ folderow — repo juz uzywa wylacznie target_shared/."
+    echo "Brak per-crate target/ folderow - repo juz uzywa wylacznie target_shared/."
     exit 0
 fi
 

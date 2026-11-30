@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tests/addon_manifest_parsing.rs
-// Opis: Testy parsera manifest.toml dla rozszerzen F1a — sekcje [storage],
+// Opis: Testy parsera manifest.toml dla rozszerzen F1a - sekcje [storage],
 //       [[alias]], [[gate]], [[vector_namespace]], [[flow_template]],
 //       [[ui_component]], [gpu] oraz pole [addon].sdk_version.
 //       Uruchomienie: cargo test --test addon_manifest_parsing
@@ -9,7 +9,7 @@
 use tentaflow_core::addon::lifecycle::parse_manifest_toml;
 
 // =============================================================================
-// Minimalny manifest — backward compat
+// Minimalny manifest - backward compat
 // =============================================================================
 
 #[test]
@@ -614,7 +614,7 @@ risk = "critical"
 }
 
 // =============================================================================
-// Strict signature regex — Ed25519 = 64 bajty → base64 z paddingiem = 88 znakow.
+// Strict signature regex - Ed25519 = 64 bajty → base64 z paddingiem = 88 znakow.
 // =============================================================================
 
 #[test]
@@ -640,7 +640,7 @@ risk = "low"
 
 #[test]
 fn test_signature_wrong_padding_err() {
-    // 86 znakow bez paddingu — wymagamy `==`.
+    // 86 znakow bez paddingu - wymagamy `==`.
     let sig_no_pad: String = "A".repeat(86);
     let toml = format!(
         r#"
@@ -840,7 +840,7 @@ required_claims = [
 }
 
 // =============================================================================
-// Backward compatibility — istniejace addony
+// Backward compatibility - istniejace addony
 // =============================================================================
 
 #[test]
@@ -949,7 +949,7 @@ path = "f1b.json"
 }
 
 // =============================================================================
-// F2 P3 — [runtime] section (per-addon concurrency / rate-limit overrides)
+// F2 P3 - [runtime] section (per-addon concurrency / rate-limit overrides)
 // =============================================================================
 
 #[test]
@@ -1003,7 +1003,7 @@ wasm_file = "a.wasm"
 
 #[test]
 fn manifest_runtime_section_zero_means_no_override() {
-    // `0` is the documented "remove the override" sentinel — addons that
+    // `0` is the documented "remove the override" sentinel - addons that
     // want the system default re-anchor by writing `0`, not by deleting
     // the section.
     let toml = r#"

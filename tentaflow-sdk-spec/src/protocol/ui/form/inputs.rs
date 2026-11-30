@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/inputs.rs — text/numeric input components (catalog §5)
+// File: protocol/ui/form/inputs.rs - text/numeric input components (catalog §5)
 // Input/Textarea/SearchBox/TagInput/MentionInput/NumericInput/CurrencyInput.
 // =============================================================================
 
@@ -32,7 +32,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0301 — Input
+// 0x0301 - Input
 // -----------------------------------------------------------------------------
 
 /// Single-line text input (catalog §5 0x0301). Handlers: input/change/submit/focus/blur.
@@ -195,7 +195,7 @@ impl Input {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0302 — Textarea
+// 0x0302 - Textarea
 // -----------------------------------------------------------------------------
 
 /// Multi-line text input (catalog §5 0x0302).
@@ -327,7 +327,7 @@ impl Textarea {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0307 — SearchBox
+// 0x0307 - SearchBox
 // -----------------------------------------------------------------------------
 
 /// Specialised search input for toolbars (catalog §5 0x0307).
@@ -392,7 +392,7 @@ impl SearchBox {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0308 — TagInput
+// 0x0308 - TagInput
 // -----------------------------------------------------------------------------
 
 /// Multiple values displayed as chips inside input (catalog §5 0x0308).
@@ -456,7 +456,7 @@ impl TagInput {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0309 — MentionInput
+// 0x0309 - MentionInput
 // -----------------------------------------------------------------------------
 
 /// Textarea with @-mention autocomplete trigger (catalog §5 0x0309).
@@ -516,7 +516,7 @@ impl MentionInput {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0312 — NumericInput
+// 0x0312 - NumericInput
 // -----------------------------------------------------------------------------
 
 /// Number input with spinners (catalog §5 0x0312).
@@ -607,7 +607,7 @@ impl NumericInput {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0313 — CurrencyInput
+// 0x0313 - CurrencyInput
 // -----------------------------------------------------------------------------
 
 /// NumericInput specialised for currency (catalog §5 0x0313).

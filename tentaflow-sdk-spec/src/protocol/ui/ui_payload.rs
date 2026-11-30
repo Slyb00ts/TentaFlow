@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/ui_payload.rs — UI channel payload union + Batch (§6.1, §6.8)
+// File: protocol/ui/ui_payload.rs - UI channel payload union + Batch (§6.1, §6.8)
 // Purpose: discriminated union over all 19 UI-channel wire messages keyed by
 // the §6.1 tag table (6 panel + 4 slot + 4 state + Action/ActionAck +
 // Command + Event + Batch), plus Batch which carries a Vec<BatchMember> that
@@ -197,7 +197,7 @@ impl<'b, C> Decode<'b, C> for UiPayload {
 }
 
 /// `Batch` (0x0160). Bidirectional. Members share the outer envelope's
-/// metadata (msg_id, correlation_id, ts_ms, session_id, flags, …) — no
+/// metadata (msg_id, correlation_id, ts_ms, session_id, flags, …) - no
 /// per-member overrides. `members` MUST NOT contain another Batch.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Batch {
@@ -206,7 +206,7 @@ pub struct Batch {
 }
 
 /// Member of a Batch (§6.8). `tag` is the §6.1 wire tag, `body` is the
-/// matching typed UiPayload variant — nesting Batch inside Batch is rejected.
+/// matching typed UiPayload variant - nesting Batch inside Batch is rejected.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BatchMember {
     pub tag: UiTag,
@@ -246,7 +246,7 @@ impl<C> Encode<C> for Batch {
         e.str("members")?;
         e.array(self.members.len() as u64)?;
         for m in &self.members {
-            // Each member encoded inline as [tag, body] — same shape as UiPayload.
+            // Each member encoded inline as [tag, body] - same shape as UiPayload.
             e.array(2)?;
             e.u16(m.tag.as_u16())?;
             // Encode just the body (NOT wrapped in [tag, body] again).
@@ -511,7 +511,7 @@ mod tests {
     #[test]
     fn nested_batch_rejected_on_decode() {
         // Hand-craft `{atomic: false, members: [[0x0160, {atomic:false,members:[]}]]}`
-        // — a Batch whose only member is itself a Batch. Decode MUST reject.
+        // - a Batch whose only member is itself a Batch. Decode MUST reject.
         let mut body = Vec::new();
         let mut e = minicbor::Encoder::new(&mut body);
         e.map(2).unwrap();

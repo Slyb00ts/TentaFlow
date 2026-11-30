@@ -1,4 +1,4 @@
-// ===== File: moe.rs — the mixture block on CUDA =====
+// ===== File: moe.rs - the mixture block on CUDA =====
 //
 // Split out of the executor rather than folded into it, because it is the one
 // part with a memory model of its own: a pointer table per expert stack, a
@@ -8,7 +8,7 @@
 // The block runs two ways and the width of the step decides which. At one row
 // there is nothing to group: the token picks `top_k` experts and each is one
 // matrix-vector product, read straight out of the stack by a kernel that takes
-// the expert id on device. At prompt width that shape is a disaster — every
+// the expert id on device. At prompt width that shape is a disaster - every
 // token launching `3·top_k` kernels means a 512-token prompt launching twelve
 // thousand of them PER LAYER, each one reading a whole expert's weights for a
 // single row. So a prompt REORDERS instead: selections are grouped by expert,
@@ -96,13 +96,13 @@ impl CudaExec {
 
     /// The per-expert base addresses a `_gidx` kernel indexes.
     ///
-    /// These kernels do not take the stack — they take a TABLE OF POINTERS and
+    /// These kernels do not take the stack - they take a TABLE OF POINTERS and
     /// dereference `table[ids[sel]]`. Handing them the weight instead reads its
     /// bytes as addresses, which is an illegal access rather than a wrong
     /// number, and that is the one mercy in it.
     ///
     /// Here the table is degenerate: every entry points into one contiguous
-    /// stack. That is deliberate rather than a shortcut — the indirection is
+    /// stack. That is deliberate rather than a shortcut - the indirection is
     /// exactly what lets an expert's bytes live somewhere else later, so
     /// residency becomes a rewrite of this table and not a change to any
     /// kernel call.
@@ -130,7 +130,7 @@ impl CudaExec {
     /// Puts the grouped activation into four-bit form, when the stack that will
     /// read it is in four-bit form too.
     ///
-    /// Nothing happens for any other format — the block-scaled instruction takes
+    /// Nothing happens for any other format - the block-scaled instruction takes
     /// FOUR BITS ON BOTH SIDES, so this pass exists for exactly the stacks that
     /// can use it, and asking the weight is how it knows.
     fn quantize_grouped(
@@ -160,14 +160,14 @@ impl CudaExec {
     /// One projection of every expert over its own block of grouped rows.
     ///
     /// Two shapes, and which one is faster is a property of the FORMAT rather
-    /// than of the model — measured, because the two answers are opposite. The
+    /// than of the model - measured, because the two answers are opposite. The
     /// int8 tiles want one grid spanning every expert (7,6× on Qwen3-30B); the
     /// f16 MXFP4 tile wanted a launch per expert (1,3× on Qwen3.6-35B), because
     /// it dequantizes to f16 and is limited by memory. What that comparison was
     /// really measuring is that neither shape had a matrix unit under it: the
     /// per-expert launch covers eight blocks, and thirty thousand of those per
     /// prompt left the card idle. MXFP4 IS four-bit block-scaled data, so it
-    /// goes to the four-bit matrix unit and takes the grouped shape with it —
+    /// goes to the four-bit matrix unit and takes the grouped shape with it -
     /// reading the SAME bytes, assembled into fragments as the tile is staged.
     #[allow(clippy::too_many_arguments)]
     /// One projection of every expert on the four-bit matrix unit, or `false`
@@ -407,7 +407,7 @@ impl CudaExec {
         // selections, so a flip is reported rather than absorbed.
         // Two launches and not one, because the two halves have opposite
         // shapes. The projection is `experts x hidden` against the step's rows
-        // — an ordinary multiply, and at decode a million bytes of router
+        // - an ordinary multiply, and at decode a million bytes of router
         // weight that one block per token would push through a single
         // multiprocessor. The selection genuinely is one block per token.
         if rows == 1 {
@@ -472,8 +472,8 @@ impl CudaExec {
 
     /// Every selection read by id on device, all of them in one launch each.
     ///
-    /// The step is too narrow to group — every expert is chosen once or twice,
-    /// so sorting would hand a handful of rows to a tile built for hundreds —
+    /// The step is too narrow to group - every expert is chosen once or twice,
+    /// so sorting would hand a handful of rows to a tile built for hundreds -
     /// but it is not too narrow to BATCH. The kernels are the single-row ones
     /// either way; what changes is that the selection comes from the grid
     /// instead of from a launch parameter, so a layer costs five kernels rather
@@ -558,7 +558,7 @@ impl CudaExec {
             &self.stream,
         )?;
         // Every selection sits at its own row here, in the router's order, so
-        // the slot table IS the identity over selections — no reorder happened
+        // the slot table IS the identity over selections - no reorder happened
         // to invert.
         self.kernels.moe_combine_f16(
             self.buf(out),
@@ -575,8 +575,8 @@ impl CudaExec {
 
     /// Every expert once, over the block of rows that chose it.
     ///
-    /// The selections come back to the host — the one synchronize in this path
-    /// — because the row count of each expert's block is the grid of its
+    /// The selections come back to the host - the one synchronize in this path
+    /// - because the row count of each expert's block is the grid of its
     /// launch, and a grid is not something a kernel can be told on device. What
     /// crosses is `rows·top_k` integers, and what it buys is a launch count
     /// bounded by the number of experts instead of by the number of tokens.
@@ -601,7 +601,7 @@ impl CudaExec {
         // Explicitly, and not because a copy is a barrier: the HAL's streams
         // are non-blocking, so a host read runs on the legacy stream and would
         // happily return whatever stood in the buffer BEFORE the router wrote
-        // it — the previous layer's selections, which route fluently.
+        // it - the previous layer's selections, which route fluently.
         self.stream.synchronize()?;
         let mut ids = vec![0i32; selections];
         self.device
@@ -643,8 +643,8 @@ impl CudaExec {
         //
         // The STRIDE is the narrowest tile among those three, because a tile
         // covers its own width from `tile_first` and does not loop past it. The
-        // three projections of one layer need not share a format — Q4_K_M puts
-        // six bits on `ffn_down` and four on the other two — so the table has to
+        // three projections of one layer need not share a format - Q4_K_M puts
+        // six bits on `ffn_down` and four on the other two - so the table has to
         // fit the narrowest of them or the widest one drops rows.
         let stride = self
             .kernels
@@ -707,7 +707,7 @@ impl CudaExec {
             )?;
         }
         // The activation is elementwise, so the whole grouped block goes at
-        // once — it does not care which expert produced which row.
+        // once - it does not care which expert produced which row.
         self.kernels.glu_mul_f16(
             FfnActivation::SiLU,
             &moe.grouped_gate,

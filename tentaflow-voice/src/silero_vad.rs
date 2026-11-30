@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: silero_vad.rs
-// Opis: Silero VAD — pure Rust forward pass bez ort.
+// Opis: Silero VAD - pure Rust forward pass bez ort.
 //
 // Architektura (widoczna z inspekcji silero_vad.onnx):
 //   1. STFT jako Conv1d: forward_basis_buffer [258, 1, 256]
 //      258 = 2*129 (real+imag), kernel=256, stride=?, padding=?
-//   2. Encoder — 4× (Conv1d + ReLU):
+//   2. Encoder - 4× (Conv1d + ReLU):
 //      encoder.0: [128, 129, 3]
 //      encoder.1: [64, 128, 3]
 //      encoder.2: [64, 64, 3]
@@ -31,11 +31,11 @@ const STFT_WINDOW: usize = 256;
 const STFT_FFT_BINS: usize = 129; // 256/2 + 1
 const HIDDEN_SIZE: usize = 128;
 
-/// Prefix tensorow dla 16kHz branch — Silero VAD ma If node wybierajacy
+/// Prefix tensorow dla 16kHz branch - Silero VAD ma If node wybierajacy
 /// miedzy 8kHz i 16kHz pipeline. Inspekcja pokazuje prefix "If_0_then_branch/..."
 const TENSOR_PREFIX: &str = "If_0_then_branch/If_0_then_branch__Inline_0__";
 
-/// Silero VAD — pure Rust forward pass
+/// Silero VAD - pure Rust forward pass
 pub struct SileroVad {
     // STFT jako Conv1d [258, 1, 256]
     stft_weight: Vec<f32>,
@@ -66,13 +66,13 @@ impl SileroVad {
         let weights = OnnxWeights::load(path)?;
         tracing::info!("Silero VAD: {} tensorow zaladowanych", weights.len());
 
-        // Pobierz STFT basis (Conv1d 258x1x256 — imag+real bins)
+        // Pobierz STFT basis (Conv1d 258x1x256 - imag+real bins)
         let stft_name = format!("{}stft.forward_basis_buffer", TENSOR_PREFIX);
         let stft_t = weights.get(&stft_name)?;
         stft_t.expect_shape(&[258, 1, 256])?;
         let stft_weight = stft_t.data.clone();
 
-        // Encoder: 4 warstwy — stride per warstwa wynika z dump_graph:
+        // Encoder: 4 warstwy - stride per warstwa wynika z dump_graph:
         // enc0: stride=1, enc1: stride=2, enc2: stride=2, enc3: stride=1
         let encoder = [
             load_encoder_layer(&weights, 0, 128, 129, 1)?,
@@ -81,7 +81,7 @@ impl SileroVad {
             load_encoder_layer(&weights, 3, 128, 64, 1)?,
         ];
 
-        // LSTM — official Silero VAD uzywa natywnego ONNX LSTM operatora.
+        // LSTM - official Silero VAD uzywa natywnego ONNX LSTM operatora.
         // Wagi sa wynikami Unsqueeze nodes (Constants):
         //   /Unsqueeze_7 = W [1, 4*H, in]   - input weights
         //   /Unsqueeze_8 = R [1, 4*H, H]    - recurrence weights
@@ -149,7 +149,7 @@ impl SileroVad {
     pub fn forward(&mut self, samples: &[f32], state: &mut LstmState) -> VoiceResult<f32> {
         if samples.len() != CHUNK_SIZE {
             return Err(VoiceError::InvalidInput(format!(
-                "Silero VAD: oczekuje {} probek, dostal {}",
+                "Silero VAD: oczekuje {} próbek, dostał {}",
                 CHUNK_SIZE,
                 samples.len()
             )));
@@ -216,7 +216,7 @@ impl SileroVad {
         }
 
         // --- KROK 4: Decoder output (linear projection + sigmoid) ---
-        // decoder_conv: [1, 128, 1] — to jest matvec na state.h
+        // decoder_conv: [1, 128, 1] - to jest matvec na state.h
         let mut logit = [0.0_f32; 1];
         linear_bias(
             &self.decoder_conv_weight,
@@ -305,7 +305,7 @@ impl SileroVadStreaming {
         })
     }
 
-    /// Przetwarza 512 probek — state jest utrzymywany miedzy wywolaniami
+    /// Przetwarza 512 probek - state jest utrzymywany miedzy wywolaniami
     pub fn predict(&mut self, samples: &[f32]) -> VoiceResult<f32> {
         self.model.forward(samples, &mut self.state)
     }

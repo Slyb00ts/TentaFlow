@@ -1,12 +1,12 @@
 // =============================================================================
-// File: dispatch/robot_cloud.rs — robot vendor cloud account handler
+// File: dispatch/robot_cloud.rs - robot vendor cloud account handler
 // =============================================================================
 //
 // `MessageBody::RobotCloudBody` lets an admin sign into a robot vendor account
 // from the addon install form or the addon settings and get back what a LAN
 // connection needs: serial, per-device key and, when the robot answers LAN
 // discovery on this node, its current IP. The password is used for one login
-// and dropped; nothing here persists it, the access token or the keys — the
+// and dropped; nothing here persists it, the access token or the keys - the
 // admin decides what to save through the ordinary install/config paths.
 
 use std::net::Ipv4Addr;
@@ -153,7 +153,7 @@ fn discovery_interfaces() -> Vec<Ipv4Addr> {
         .collect()
 }
 
-// `#[handler]` registers the family name, which no frame carries —
+// `#[handler]` registers the family name, which no frame carries -
 // `variant_name_of` reports the concrete request variant, so it needs its own
 // registry entry pointing at the same dispatch wrapper.
 ::inventory::submit! {

@@ -1,5 +1,5 @@
 # =============================================================================
-# MoveNet Lightning — ultra-fast single-person body pose estimation.
+# MoveNet Lightning - ultra-fast single-person body pose estimation.
 # Embedded native: ONNX model downloaded on deploy and executed with tract-onnx.
 # =============================================================================
 
@@ -7,7 +7,7 @@
 id = "movenet-lightning"
 category = "vision"
 name = "MoveNet Lightning"
-description_pl = "Ultraszybka estymacja pozy jednej osoby: 17 punktow COCO. Dobry wybor dla kamery na telefonie."
+description_pl = "Ultraszybka estymacja pozy jednej osoby: 17 punktów COCO. Dobry wybór dla kamery na telefonie."
 description_en = "Ultra-fast single-person pose estimation: 17 COCO keypoints. A strong fit for phone camera preview."
 homepage = "https://www.tensorflow.org/lite/examples/pose_estimation/overview"
 license = "Apache-2.0"

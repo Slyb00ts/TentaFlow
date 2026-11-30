@@ -3,7 +3,7 @@
 // Description: Streaming HTTP download with progress reporting. Used by deploy
 //              strategies (vision) and startup bootstrap (audio) to fetch ONNX
 //              models from their upstream sources (HuggingFace, GitHub releases)
-//              into the shared `paths::models_root()` cache. Idempotent —
+//              into the shared `paths::models_root()` cache. Idempotent -
 //              skips download when destination already exists with non-zero size.
 // =============================================================================
 
@@ -18,7 +18,7 @@ use reqwest::Client;
 /// `total_bytes` may be 0 if Content-Length header is missing.
 pub type ProgressFn = Box<dyn Fn(u64, u64, &str) + Send + Sync>;
 
-/// Streaming download with progress callback. Idempotent — returns Ok(false)
+/// Streaming download with progress callback. Idempotent - returns Ok(false)
 /// when destination exists with non-zero size; Ok(true) when download succeeded.
 /// Writes to `<dest>.partial` and renames atomically on success.
 pub async fn download_with_progress(

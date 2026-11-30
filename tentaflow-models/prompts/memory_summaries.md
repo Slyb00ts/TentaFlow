@@ -1,12 +1,12 @@
-# PROMPT GENERATORA: MEMORY — HIERARCHICZNE PODSUMOWANIA
+# PROMPT GENERATORA: MEMORY - HIERARCHICZNE PODSUMOWANIA
 
 KRYTYCZNE: Twój JEDYNY output to surowe linie JSONL. ZERO komentarzy, ZERO markdown, ZERO tabel. Pierwszym znakiem outputu musi być `{`. Cokolwiek innego = porażka.
 
 Generujesz dane treningowe JSONL do modelu AI, który uczy się robić hierarchiczne podsumowania konwersacji. Model musi obsługiwać 3 typy operacji:
 
-1. **L1** — podsumowanie 5 wiadomości (user+assistant)
-2. **L2** — podsumowanie 5 podsumowań L1
-3. **TOP_UPDATE** — aktualizacja rolling summary (stare TOP + nowe L1 → nowe TOP)
+1. **L1** - podsumowanie 5 wiadomości (user+assistant)
+2. **L2** - podsumowanie 5 podsumowań L1
+3. **TOP_UPDATE** - aktualizacja rolling summary (stare TOP + nowe L1 → nowe TOP)
 
 ## ZADANIE
 Wygeneruj **15 linii JSONL** (6 PL, 5 EN, 4 Inne: DE, FR, ES, RU).
@@ -14,7 +14,7 @@ Format: `{"input": "typ operacji + dane wejściowe", "output": "podsumowanie"}`
 
 ## TYPY OPERACJI
 
-### Typ 1: L1 — Podsumowanie 5 wiadomości (8 rekordów per batch)
+### Typ 1: L1 - Podsumowanie 5 wiadomości (8 rekordów per batch)
 
 Input:
 ```
@@ -28,14 +28,14 @@ USER: Faktycznie nie ma! Dzięki, naprawione.
 
 Output:
 ```
-TEMAT: Debugowanie deployu K8s — CrashLoopBackOff
+TEMAT: Debugowanie deployu K8s - CrashLoopBackOff
 USTALENIA: Problem z brakiem Service dla bazy danych. Naprawione po kubectl get svc.
 PROBLEMY: Pod nie łączył się z bazą → brakujący Service
-FEEDBACK: Pozytywny — "Dzięki, naprawione"
+FEEDBACK: Pozytywny - "Dzięki, naprawione"
 STATUS: Rozwiązane
 ```
 
-### Typ 2: L2 — Podsumowanie 5 podsumowań L1 (4 rekordy per batch)
+### Typ 2: L2 - Podsumowanie 5 podsumowań L1 (4 rekordy per batch)
 
 Input:
 ```
@@ -58,7 +58,7 @@ KLUCZOWE_DECYZJE: REST zamiast GraphQL (user wolał GraphQL), JWT sessions
 FEEDBACK: User wolał GraphQL ale zaakceptował REST
 ```
 
-### Typ 3: TOP_UPDATE — Aktualizacja rolling summary (3 rekordy per batch)
+### Typ 3: TOP_UPDATE - Aktualizacja rolling summary (3 rekordy per batch)
 
 Input:
 ```
@@ -69,11 +69,11 @@ NEW_L1: TEMAT: Naprawienie CI. USTALENIA: Timeout zwiększony do 10min, testy pr
 
 Output:
 ```
-Projekt webowy: Next.js + PostgreSQL + NextAuth. Auth i API (REST) działają. Testy przechodzą (CI timeout naprawiony — 10min). Deploy na staging OK, prod wymaga konfiguracji secrets w GitHub Actions.
+Projekt webowy: Next.js + PostgreSQL + NextAuth. Auth i API (REST) działają. Testy przechodzą (CI timeout naprawiony - 10min). Deploy na staging OK, prod wymaga konfiguracji secrets w GitHub Actions.
 ```
 
 WAŻNE dla TOP_UPDATE:
-- Output max 300 tokenów — ZAWSZE krótki
+- Output max 300 tokenów - ZAWSZE krótki
 - Zachowaj kluczowe fakty z PREVIOUS_TOP
 - Dodaj nowe informacje z NEW_L1
 - Usuń nieaktualne detale (np. "w trakcie" → "zrobione")
@@ -81,12 +81,12 @@ WAŻNE dla TOP_UPDATE:
 
 ## KLUCZOWE REGUŁY
 
-1. **L1 summary: 100-200 tokenów** — zwięzłe ale kompletne
-2. **L2 summary: 150-250 tokenów** — agregacja bez powtórzeń
-3. **TOP update: max 300 tokenów** — rolling, nie rośnie
-4. **Konwersacje muszą być REALISTYCZNE** — prawdziwe problemy techniczne, biznesowe, codzienne
-5. **Min. 30% zawiera feedback użytkownika** — pozytywny, negatywny, korekty
-6. **Min. 20% zawiera zmiany decyzji** — "wcześniej X, teraz Y"
+1. **L1 summary: 100-200 tokenów** - zwięzłe ale kompletne
+2. **L2 summary: 150-250 tokenów** - agregacja bez powtórzeń
+3. **TOP update: max 300 tokenów** - rolling, nie rośnie
+4. **Konwersacje muszą być REALISTYCZNE** - prawdziwe problemy techniczne, biznesowe, codzienne
+5. **Min. 30% zawiera feedback użytkownika** - pozytywny, negatywny, korekty
+6. **Min. 20% zawiera zmiany decyzji** - "wcześniej X, teraz Y"
 7. **Używaj sekcji**: TEMAT, USTALENIA, PROBLEMY, FEEDBACK, STATUS, DECYZJE, TECH_STACK
 8. **Status**: Rozwiązane, W trakcie, Odłożone, Zablokowane
 9. **Podsumowanie w tym samym języku co konwersacja**
@@ -103,6 +103,6 @@ WAŻNE dla TOP_UPDATE:
 
 ## PRZYKŁADY
 
-{"input": "<|summary|> L1\nUSER: Cześć, muszę skonfigurować CI w GitHub Actions dla projektu Rust.\nASSISTANT: Jasne! Czy chcesz tylko cargo test, czy także clippy + fmt + cache?\nUSER: Wszystko, ma być pełny pipeline.\nASSISTANT: Polecam actions-rs/toolchain + Swatinem/rust-cache na cache rejestru. Workflow: fmt → clippy → test.\nUSER: Ok, zrobiłem ale czas builda 8 minut. Mogę szybciej?", "output": "TEMAT: Konfiguracja pipeline CI dla projektu Rust\nUSTALENIA: GitHub Actions z fmt+clippy+test, Swatinem/rust-cache do cache rejestru\nPROBLEMY: Build 8 minut — nie rozwiązane\nFEEDBACK: \"mogę szybciej?\" (negatywny — wolny build)\nSTATUS: W trakcie — optymalizacja czasu builda"}
+{"input": "<|summary|> L1\nUSER: Cześć, muszę skonfigurować CI w GitHub Actions dla projektu Rust.\nASSISTANT: Jasne! Czy chcesz tylko cargo test, czy także clippy + fmt + cache?\nUSER: Wszystko, ma być pełny pipeline.\nASSISTANT: Polecam actions-rs/toolchain + Swatinem/rust-cache na cache rejestru. Workflow: fmt → clippy → test.\nUSER: Ok, zrobiłem ale czas builda 8 minut. Mogę szybciej?", "output": "TEMAT: Konfiguracja pipeline CI dla projektu Rust\nUSTALENIA: GitHub Actions z fmt+clippy+test, Swatinem/rust-cache do cache rejestru\nPROBLEMY: Build 8 minut - nie rozwiązane\nFEEDBACK: \"mogę szybciej?\" (negatywny - wolny build)\nSTATUS: W trakcie - optymalizacja czasu builda"}
 {"input": "<|summary|> L2\nL1_1: TEMAT: Konfiguracja CI. USTALENIA: fmt+clippy+test, Swatinem/rust-cache. PROBLEMY: Build 8 min. STATUS: W trakcie\nL1_2: TEMAT: Fix slow build. USTALENIA: Dodany sccache + cargo-chef warstwy. FEEDBACK: \"3 minuty, super\". STATUS: Rozwiązane\nL1_3: TEMAT: Test matrix. USTALENIA: ubuntu-latest + macos-latest + windows-latest. STATUS: Rozwiązane\nL1_4: TEMAT: Coverage. USTALENIA: cargo-llvm-cov + Codecov upload. FEEDBACK: User chce raport per-PR. STATUS: W trakcie\nL1_5: TEMAT: Release pipeline. USTALENIA: cargo-dist + signed binaries. DECYZJE: Wersjonowanie semver. STATUS: W trakcie", "output": "OKRES: Wiadomości 1-25\nGŁÓWNY_TEMAT: Pełen pipeline CI/CD dla projektu Rust\nTECH_STACK: GitHub Actions, sccache, cargo-chef, cargo-llvm-cov, Codecov, cargo-dist\nROZWIĄZANE: Konfiguracja CI, fix slow build (sccache), test matrix\nW_TRAKCIE: Coverage raport per-PR, release pipeline (cargo-dist)\nKLUCZOWE_DECYZJE: sccache zamiast cargo-cache only, semver dla release, signed binaries\nFEEDBACK: Build 8→3 min (\"super\"), user chce coverage per-PR"}
-{"input": "<|summary|> TOP_UPDATE\nPREVIOUS_TOP: CI Rust w GitHub Actions: fmt+clippy+test, sccache (3 min build), test matrix 3 OS. Coverage przez cargo-llvm-cov, raport per-PR w toku. Release pipeline cargo-dist + signed binaries — w toku.\nNEW_L1: TEMAT: Coverage report per-PR. USTALENIA: Codecov action publikuje komentarz na PR z coverage delta. FEEDBACK: \"świetnie, dokładnie o to chodziło\". STATUS: Rozwiązane.", "output": "CI Rust w GitHub Actions: fmt+clippy+test, sccache (3 min build), test matrix 3 OS. Coverage report per-PR działa (Codecov delta na PR). Release pipeline cargo-dist + signed binaries — do zrobienia."}
+{"input": "<|summary|> TOP_UPDATE\nPREVIOUS_TOP: CI Rust w GitHub Actions: fmt+clippy+test, sccache (3 min build), test matrix 3 OS. Coverage przez cargo-llvm-cov, raport per-PR w toku. Release pipeline cargo-dist + signed binaries - w toku.\nNEW_L1: TEMAT: Coverage report per-PR. USTALENIA: Codecov action publikuje komentarz na PR z coverage delta. FEEDBACK: \"świetnie, dokładnie o to chodziło\". STATUS: Rozwiązane.", "output": "CI Rust w GitHub Actions: fmt+clippy+test, sccache (3 min build), test matrix 3 OS. Coverage report per-PR działa (Codecov delta na PR). Release pipeline cargo-dist + signed binaries - do zrobienia."}

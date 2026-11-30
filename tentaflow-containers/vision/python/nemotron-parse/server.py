@@ -57,7 +57,7 @@ def _require_cuda() -> None:
     if not torch.cuda.is_available():
         raise HTTPException(
             status_code=503,
-            detail="Nemotron-Parse wymaga CUDA — brak dostepnego GPU.",
+            detail="Nemotron-Parse wymaga CUDA - brak dostepnego GPU.",
         )
 
 
@@ -73,7 +73,7 @@ def _ensure_model() -> None:
         _require_cuda()
         # UWAGA: model NemotronParse (custom trust_remote_code) NIE wspiera
         # `attn_implementation`, a `torch.compile(reduce-overhead)` (CUDA graphs)
-        # NIE jest thread-safe — współbieżne generate() w jednym workerze (wątki
+        # NIE jest thread-safe - współbieżne generate() w jednym workerze (wątki
         # FastAPI) dzielą stan grafu → race → PUSTE/uszkodzone wyjście. Oba
         # próbowane i ODRZUCONE: bez zysku (direct call 15.7s tak czy tak), a
         # compile psuł concurrency. Skalowanie idzie przez WIELE WORKERÓW
@@ -91,7 +91,7 @@ def _ensure_model() -> None:
         _state["model"] = model
 
 
-# Model ladowany w WATKU TLA przy starcie — synchroniczne ladowanie w handlerze
+# Model ladowany w WATKU TLA przy starcie - synchroniczne ladowanie w handlerze
 # blokowaloby event-loop uvicorna, przez co /health przestawal odpowiadac i
 # supervisor Core ubijal+restartowal proces w petli (zwlaszcza dla wiekszych
 # modeli). W tle /health odpowiada od razu, a /v1/chat/completions zwraca 503 do
@@ -114,7 +114,7 @@ def _decode_data_url(url: str) -> bytes:
 def _decode_image(raw: bytes) -> Image.Image:
     try:
         return Image.open(io.BytesIO(raw)).convert("RGB")
-    except Exception as exc:  # noqa: BLE001 — zwracamy czytelny blad klientowi
+    except Exception as exc:  # noqa: BLE001 - zwracamy czytelny blad klientowi
         raise HTTPException(status_code=400, detail=f"Nieprawidlowy obraz: {exc}")
 
 

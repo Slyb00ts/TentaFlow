@@ -1,4 +1,4 @@
-// ===== File: sync/tentavm_registry.rs — the TentaVM registry on the ledger ====
+// ===== File: sync/tentavm_registry.rs - the TentaVM registry on the ledger ====
 //
 // The eighteen `vm_*` tables of plan §4.1 replicate through Core Sync, and this
 // module is BOTH directions of that: the capture a local write emits, and the
@@ -18,7 +18,7 @@
 // concept written down in several places in different words. A column added to
 // `vm_hosts` by a later migration (the capacity columns of step 7 are exactly
 // that) travels, materializes and re-seeds without anyone remembering to add it
-// to a list — and `registry_capture_states_every_column` fails if that ever
+// to a list - and `registry_capture_states_every_column` fails if that ever
 // stops being true.
 //
 // AUTHORIZATION is plan §6.1 and is the part that is NOT generic: who may write
@@ -27,7 +27,7 @@
 // same four rules to every table:
 //
 //   * an Insert on a NEW key must come from the node it names as owner;
-//   * an Insert on an EXISTING key is an Update — the owner of the row that is
+//   * an Insert on an EXISTING key is an Update - the owner of the row that is
 //     already there wins, so an upsert can never take a row over;
 //   * an Update or a Delete must come from the owner, or carry the next epoch;
 //   * a satellite (a disk, a NIC, a snapshot, a membership) has no owner column
@@ -35,7 +35,7 @@
 //
 // LWW stays what §6.1 says it is: an ORDER over the owner's own writes, never an
 // authorization. A peer that does not own a row cannot even reach the version
-// slot — `apply_core_operation` stamps it only after this arm returns Ok, and
+// slot - `apply_core_operation` stamps it only after this arm returns Ok, and
 // the transaction is rolled back when it does not.
 
 use rusqlite::OptionalExtension;
@@ -53,7 +53,7 @@ pub enum OwnerRule {
     /// The row names its owner itself, in `owner_node_id`. `vm_hosts` and
     /// `vm_connectors` also carry `owner_epoch`, which is what makes a transfer
     /// distinguishable from a takeover; `vm_jobs` does not, because a job is
-    /// never handed over — a migration job that outlives its node is finished by
+    /// never handed over - a migration job that outlives its node is finished by
     /// nobody and re-created instead.
     Own,
     /// The row has no owner of its own: it belongs to the row named by
@@ -74,7 +74,7 @@ pub enum OwnerRule {
     /// `vm_instance_settings`, `vm_host_grants`) or the org-wide image catalog.
     ///
     /// Phase 0 has no way to check "the author is an administrator of this
-    /// environment" — that needs the user signature of step 15, and
+    /// environment" - that needs the user signature of step 15, and
     /// `user_identity_keys` holds no key material yet. What the mesh DOES have
     /// is the operator list, which is exactly the answer plan §6.1 gives for the
     /// same question about `node_user_assignments`: the nodes that act for the
@@ -87,7 +87,7 @@ pub enum OwnerRule {
 /// DDL constrains to a fixed set.
 ///
 /// The enum lists are checked against the CHECK constraints of the migration by
-/// `declared_enums_match_the_schema`, so this is not a second source of truth —
+/// `declared_enums_match_the_schema`, so this is not a second source of truth -
 /// it is a readable copy the test keeps honest. Their point is the message: a
 /// value the DDL forbids is refused here with a sentence naming the column,
 /// instead of reaching SQLite and turning into a terminal conflict carrying raw
@@ -167,7 +167,7 @@ pub const TENTAVM_REGISTRY_TABLES: &[RegistryTable] = &[
             ("role", &["view", "deploy", "manage"]),
             // Step 6: a grant an administrator typed into the H06 matrix versus
             // one COMPUTED from an approved access request. The distinction is
-            // load-bearing, not descriptive — the matrix refuses to edit a
+            // load-bearing, not descriptive - the matrix refuses to edit a
             // computed row, and a rejection arriving later removes one.
             ("source", &["grant_editor", "access_request"]),
         ],
@@ -249,8 +249,8 @@ pub const TENTAVM_REGISTRY_TABLES: &[RegistryTable] = &[
     },
     // Both access-request tables are `Own`: the requester's node owns the
     // request, the deciding node owns its decision. That is the only choice the
-    // §6.1 first-insert rule can actually CHECK — the author must be the node it
-    // names as owner — and "the node that runs the environment" is not a thing:
+    // §6.1 first-insert rule can actually CHECK - the author must be the node it
+    // names as owner - and "the node that runs the environment" is not a thing:
     // an environment is installed on every node of the fleet.
     //
     // Both rows are immutable after their first insert (`refuse_rewrite`), so
@@ -325,10 +325,10 @@ enum Verdict {
 }
 
 // =============================================================================
-// Apply — an operation from the wire
+// Apply - an operation from the wire
 // =============================================================================
 
-/// What one applied operation did, and — separately — whether its author was
+/// What one applied operation did, and - separately - whether its author was
 /// allowed to do it.
 ///
 /// The two are not the same question and conflating them costs the registry its
@@ -337,7 +337,7 @@ enum Verdict {
 /// the hundred), and an operation that changes no rows may equally be one this
 /// node refused. Only the first may move the row's position in the LWW order.
 /// Reporting a bare row count let a peer with no title pin the order of
-/// somebody else's row knowing only its resource id — and for a host of kind
+/// somebody else's row knowing only its resource id - and for a host of kind
 /// `node` that id IS the public node id.
 pub struct Applied {
     rows: usize,
@@ -352,8 +352,8 @@ impl Applied {
 
     /// Whether the author had a title. The fields behind these two are PRIVATE
     /// on purpose: `pub` fields let any caller write the pair by literal, and a
-    /// literal is exactly how the invariant these two express — "refused means
-    /// rows = 0" — gets built wrong. Making the constructors `pub(crate)` did
+    /// literal is exactly how the invariant these two express - "refused means
+    /// rows = 0" - gets built wrong. Making the constructors `pub(crate)` did
     /// not help and the report that said it did was wrong: visibility of a
     /// function has no bearing on struct-literal syntax, the fields do.
     pub(crate) fn authorized(&self) -> bool {
@@ -392,7 +392,7 @@ pub fn apply(
 
     // The identity a row claims must be the identity its content builds. Without
     // this an operation could carry a made-up `resource_id`, land under it, and
-    // then be ordered against — and looked up by — a key nothing else uses.
+    // then be ordered against - and looked up by - a key nothing else uses.
     let derived = registry_resource_id(&key_values);
     if operation.body.resource_id != derived {
         return Err(SyncLedgerError::Runtime(format!(
@@ -406,14 +406,14 @@ pub fn apply(
     // reset `reseed_core_state_from_current_rows` restates EVERY row this node
     // knows, most of them owned by other nodes and already agreed on by the
     // receiver. Refusing those would fill every inbox with deferrals that
-    // escalate into terminal conflicts about rows nobody was changing — the
+    // escalate into terminal conflicts about rows nobody was changing - the
     // regression step 5 hit on `sync_nodes` and fixed the same way.
     let changes_nothing =
         operation_changes_nothing(tx, descriptor.table_name, &keys, &key_values, operation)?;
 
     match authorize(tx, table, descriptor, operation, &keys, &key_values) {
         Ok(Verdict::Write) => {}
-        // An ignored operation was not authorized — it was set aside. A stale
+        // An ignored operation was not authorized - it was set aside. A stale
         // epoch and a delete of a row this node does not have are both "no
         // title exercised here", so neither may pin the order.
         Ok(Verdict::Ignore) => return Ok(Applied::refused()),
@@ -452,7 +452,7 @@ pub fn apply(
     // has: without this the rule would hold on the node where somebody clicked
     // and nowhere else, which is precisely the split the append-only design
     // exists to prevent. It is also what lets a rejection arriving AFTER an
-    // approval take the grant away — the fold simply returns a different
+    // approval take the grant away - the fold simply returns a different
     // answer and the projection follows it.
     if let (Some(request), true) = (&decided_request, rows > 0) {
         reproject(tx, request)?;
@@ -461,7 +461,7 @@ pub fn apply(
 }
 
 /// The request row a decision names, or a DEFERRAL when it has not been
-/// materialized here yet — it may be behind this operation in the inbox, and
+/// materialized here yet - it may be behind this operation in the inbox, and
 /// applying the decision without it would leave one the fold can never find.
 fn request_of_decision(
     tx: &rusqlite::Transaction<'_>,
@@ -483,7 +483,7 @@ fn request_of_decision(
 /// W3, the half that only exists on the WRITE side: a decision made after the
 /// request's term had passed is REFUSED, on every node.
 ///
-/// The comparison is `decided_at` against `expires_at` — the moment the
+/// The comparison is `decided_at` against `expires_at` - the moment the
 /// decision was MADE, not the moment this node happened to apply it. Judging by
 /// arrival would refuse a perfectly good decision on a node that was offline for
 /// a week, and would accept a stale one on a node that was fast.
@@ -491,7 +491,7 @@ fn request_of_decision(
 /// Without this, the handler's own expiry gate protects only the node somebody
 /// clicked on: a peer running a patched client could mint a decision on a
 /// request forgotten a month ago and every other node would write the grant.
-/// Terminal — no later operation makes a passed term unpassed.
+/// Terminal - no later operation makes a passed term unpassed.
 fn check_decision_term(
     request: &crate::tentavm::access::StoredRequest,
     operation: &SyncOperation,
@@ -513,7 +513,7 @@ fn check_decision_term(
 /// every other node replays the same one and computes the same grant; minting an
 /// operation for it would multiply one decision into N grant writes racing each
 /// other in the ledger. The projection is local precisely because the fold is
-/// deterministic — that is the whole point of computing the grant rather than
+/// deterministic - that is the whole point of computing the grant rather than
 /// sending it.
 fn reproject(
     tx: &rusqlite::Transaction<'_>,
@@ -534,7 +534,7 @@ fn reproject(
 }
 
 /// Which node this installation is, read inside the apply transaction rather
-/// than from the process-global sync runtime — the same reason
+/// than from the process-global sync runtime - the same reason
 /// `core_materializer::local_node_id` gives: a unit test never initializes the
 /// global, so a rule written against it silently evaporates.
 fn local_node_id_of(tx: &rusqlite::Transaction<'_>) -> LedgerResult<String> {
@@ -557,10 +557,10 @@ fn local_node_id_of(tx: &rusqlite::Transaction<'_>) -> LedgerResult<String> {
 /// left to change: the whole convergence argument (`tentavm::access`) rests on
 /// the set of rows only ever growing. Without this the OWNER of a row could
 /// still rewrite its `reason` after an administrator had read it, or delete a
-/// decision that lost — which is the audit rewriting itself.
+/// decision that lost - which is the audit rewriting itself.
 ///
 /// Terminal, not deferrable: no later operation makes a rewrite acceptable.
-/// A pure RESTATEMENT never reaches here — `apply` returns on
+/// A pure RESTATEMENT never reaches here - `apply` returns on
 /// `operation_changes_nothing` above, which is what keeps a baseline reseed
 /// from turning every stored request into a conflict.
 fn check_append_only(
@@ -596,7 +596,7 @@ fn check_append_only(
 ///
 /// `apply` already checks that the resource id matches the KEY COLUMNS, which
 /// stops a row landing under a name nothing else uses. It does not stop a peer
-/// choosing the key itself — and for these two tables the key is the identity
+/// choosing the key itself - and for these two tables the key is the identity
 /// the whole path is ordered and looked up by, so a made-up one would let a peer
 /// file a request "from" somebody else under an id of its own choosing, or
 /// attach a decision to a request that does not describe it.
@@ -662,8 +662,8 @@ fn check_enum_columns(
 
 /// `vm_hosts` has a CHECK the enum lists cannot express: a `node` host names a
 /// node and no connector, a `connector_host` names a connector and no node. It
-/// is load-bearing — it is what stops a connector host from claiming a mesh node
-/// id — and it has to be evaluated on the row as it will STAND, not on the
+/// is load-bearing - it is what stops a connector host from claiming a mesh node
+/// id - and it has to be evaluated on the row as it will STAND, not on the
 /// fields the operation happens to carry, because an update states only some of
 /// them.
 fn check_host_discriminator(
@@ -742,7 +742,7 @@ fn where_clause(keys: &[&str]) -> String {
 
 /// Reads the ownership of one row, following `OwnerRule` until it reaches a
 /// table that names an owner. `Ok(None)` means the row this rule points at is
-/// not here — a missing parent, or a row that does not exist yet.
+/// not here - a missing parent, or a row that does not exist yet.
 fn ownership_of(
     tx: &rusqlite::Transaction<'_>,
     kind: Kind,
@@ -852,7 +852,7 @@ fn row_exists(
 /// A refusal is DEFERRABLE whenever the operation that would make it legal can
 /// still be behind this one in the inbox (the host it belongs to, the machine it
 /// hangs off, the epoch it skips). It is terminal when no later operation could
-/// make it legal — a first insert naming somebody else as owner never becomes
+/// make it legal - a first insert naming somebody else as owner never becomes
 /// acceptable, however long it waits.
 fn authorize(
     tx: &rusqlite::Transaction<'_>,
@@ -869,7 +869,7 @@ fn authorize(
         match operation.body.action {
             // Nothing to remove, so there is nothing to authorize: the row's
             // absence is not a fact a peer's word should create. The
-            // delete-before-insert race this gives up does not exist — the
+            // delete-before-insert race this gives up does not exist - the
             // ledger delivers one author's operations in order, and two authors
             // never both own the same row.
             //
@@ -962,7 +962,7 @@ fn authorize(
 
 /// Plan §6.1, first insert: the author has to be the owner it names, the epoch
 /// has to start at zero, and a host of kind `node` has to be the node writing
-/// it. All three are terminal — no later operation makes them true.
+/// it. All three are terminal - no later operation makes them true.
 fn authorize_first_insert(
     tx: &rusqlite::Transaction<'_>,
     table: &RegistryTable,
@@ -999,7 +999,7 @@ fn authorize_first_insert(
                         "node '{actor}' may not publish the host row of node '{node_id}'"
                     )));
                 }
-                // And its id IS that node id (plan §4.1) — minting a second
+                // And its id IS that node id (plan §4.1) - minting a second
                 // identifier would only add a mapping nothing can resolve from a
                 // job or a grant. Said here rather than left to the partial
                 // unique index, which would answer with raw constraint text and
@@ -1071,7 +1071,7 @@ fn authorize_against_owner(
     }
     // Whether it is an ordinary write or the epoch bump that hands the row over,
     // the author must be the node that owns it TODAY. Plan §6.1 also allows the
-    // target of a valid transfer to write the bump — phase 0 has no transfer
+    // target of a valid transfer to write the bump - phase 0 has no transfer
     // record to check that against (no `ConnectorTransferOwnerRequest`, no jti
     // table, §6.2 is phase 1), and accepting an epoch bump from anybody would BE
     // the takeover the epoch exists to prevent. So the arm that exists is the one
@@ -1122,7 +1122,7 @@ fn authorize_organization(
 ///
 /// Presence is the statement: a column the operation does not name keeps the
 /// value the row has, and takes the schema default on a genuinely new row. The
-/// alternative — substituting a default for an unnamed column — is what turned
+/// alternative - substituting a default for an unnamed column - is what turned
 /// an `Insert` about one field into a silent reset of every other one on
 /// `sync_nodes`, and it would do worse here, where the unnamed columns include
 /// `owner_node_id`.
@@ -1198,7 +1198,7 @@ fn write_row(
     };
 
     // Plan §6.1: an Insert on an existing key IS an update. Writing it as one
-    // rather than as an upsert is not a style choice — an upsert re-states the
+    // rather than as an upsert is not a style choice - an upsert re-states the
     // whole row to SQLite, so an operation that names three columns of a row
     // that already has fifteen would fail NOT NULL on the twelve it never meant
     // to touch.
@@ -1274,14 +1274,14 @@ fn field_to_sql(value: &FieldValue) -> LedgerResult<rusqlite::types::Value> {
 }
 
 // =============================================================================
-// Capture — a local write leaving for the mesh
+// Capture - a local write leaving for the mesh
 // =============================================================================
 
 /// Ledger scope of every TentaVM capture: the DEFAULT organization, not the
 /// row's own `org_id`. `ensure_default_core_sync_policies` seeds policies under
 /// the default org only, so a capture minted anywhere else would resolve to zero
 /// targets and sit in the outbox forever. The row's real `org_id` travels as a
-/// field, and that is what the receiver writes — the same arrangement Code
+/// field, and that is what the receiver writes - the same arrangement Code
 /// Studio, Flow Builder and RBAC use.
 const CAPTURE_ORG_ID: &str = crate::services::org::DEFAULT_ORG_ID;
 
@@ -1441,7 +1441,7 @@ mod tests {
     }
 
     /// A core-sync operation about one TentaVM row, shaped the way
-    /// `runtime::build_core_operation` shapes it — `capture_id` included, because
+    /// `runtime::build_core_operation` shapes it - `capture_id` included, because
     /// that field rides on every real operation and is a column of no table.
     ///
     /// `wall` matters: these resources are LWW-ordered, so two operations about
@@ -1573,7 +1573,7 @@ mod tests {
         assert_eq!(rows, 1, "the owner publishes its own host row");
     }
 
-    /// The same insert, without asserting that it won the LWW order — for the
+    /// The same insert, without asserting that it won the LWW order - for the
     /// one test that is about losing it.
     fn seed_host_at_any_clock(db: &DbPool, owner: &str, wall: i64) -> usize {
         apply(
@@ -1647,7 +1647,7 @@ mod tests {
     /// The descriptor's key is the row's replicated identity, and `apply` builds
     /// both the resource id and the WHERE clause from it. If it disagreed with
     /// the PRIMARY KEY the migration created, two different rows would converge
-    /// onto one resource — or one row onto none.
+    /// onto one resource - or one row onto none.
     #[test]
     fn registry_primary_keys_match_the_schema() {
         let db = make_db();
@@ -1683,7 +1683,7 @@ mod tests {
 
     /// The enum lists are a readable copy of the DDL's CHECK constraints, kept
     /// so a forbidden value is refused by name instead of by raw SQL text. This
-    /// is what stops the copy from becoming a second, drifting truth — in both
+    /// is what stops the copy from becoming a second, drifting truth - in both
     /// directions: a value the DDL drops and a CHECK nobody copied.
     #[test]
     fn declared_enums_match_the_schema() {
@@ -1765,7 +1765,7 @@ mod tests {
 
     /// A capture states the row, all of it, read back from the table. That is
     /// what makes the capacity columns of migration 141 replicate without a line
-    /// of code naming them — and what makes the next column do the same.
+    /// of code naming them - and what makes the next column do the same.
     #[test]
     fn a_capture_states_every_column_of_the_row() {
         let db = make_db();
@@ -1849,7 +1849,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // Ownership — plan §6.1
+    // Ownership - plan §6.1
     // ---------------------------------------------------------------------
 
     /// Plan §15, "pierwszy insert z cudzym właścicielem → odrzucony". Terminal:
@@ -1857,7 +1857,7 @@ mod tests {
     ///
     /// Two tables, and the second one is the point. On a `node` host the
     /// foreign-owner rule is shadowed by the node-id rule, which refuses the
-    /// same operation for its own reason — a mutation removing the owner check
+    /// same operation for its own reason - a mutation removing the owner check
     /// left this test green until it also asserted WHICH rule spoke and asked
     /// the same question of a table that has no second rule.
     #[test]
@@ -1920,7 +1920,7 @@ mod tests {
 
     /// The id of a `node` host IS the node id (plan §4.1). A row that keyed
     /// itself differently would occupy a resource id nothing resolves to, and
-    /// the partial unique index would then refuse the real row — as raw
+    /// the partial unique index would then refuse the real row - as raw
     /// constraint text, on a second node, later.
     #[test]
     fn a_node_host_is_keyed_by_the_node_id() {
@@ -2000,7 +2000,7 @@ mod tests {
     }
 
     /// Plan §6.1: "stara epoka = ignorowana". An operation minted before a
-    /// transfer is about a past the row has left — dropped, not refused, because
+    /// transfer is about a past the row has left - dropped, not refused, because
     /// refusing it would fill the inbox with conflicts about settled history.
     #[test]
     fn a_stale_epoch_is_ignored_not_refused() {
@@ -2242,7 +2242,7 @@ mod tests {
 
         // The other direction, and it is the one only the STATED side catches:
         // node-a owns the disk it is moving, so the current parent answers to
-        // the author — and the machine it is pushed onto does not. A mutation
+        // the author - and the machine it is pushed onto does not. A mutation
         // that checked only the current parent left the case above green.
         let push = apply(
             &db,
@@ -2263,7 +2263,7 @@ mod tests {
     }
 
     /// Environment policy has no node owner. Phase 0 checks the one thing the
-    /// mesh can check — that the author acts for the organization — and defers
+    /// mesh can check - that the author acts for the organization - and defers
     /// otherwise, because the promotion may be queued behind this write.
     #[test]
     fn environment_policy_rows_come_from_operator_nodes_only() {
@@ -2327,7 +2327,7 @@ mod tests {
         apply(&db, &pool("node-op", 2_000)).expect("an operator declares the shared pool");
     }
 
-    /// The twin of the rule above, on a row that already EXISTS — and until
+    /// The twin of the rule above, on a row that already EXISTS - and until
     /// this test it was unguarded.
     ///
     /// `authorize` reaches the `None if nullable` arm twice: once through
@@ -2335,8 +2335,8 @@ mod tests {
     /// the existing-row path, which nothing exercised. The measurement that
     /// named it (U3 of `07-rejestr-krytyk-r2.md`) was a mutation: deleting the
     /// `?` from `authorize_organization(...)?` in that second arm left 47 of 47
-    /// green. A shared pool or network — the plan's "pula wspólna", the only
-    /// rows in this registry with no parent and no owner — could therefore be
+    /// green. A shared pool or network - the plan's "pula wspólna", the only
+    /// rows in this registry with no parent and no owner - could therefore be
     /// REWRITTEN or DELETED by any trusted peer, however the fleet had voted on
     /// its operator list.
     ///
@@ -2370,7 +2370,7 @@ mod tests {
             .expect("an operator declares the shared pool");
 
         // From here the row EXISTS, so every operation below takes the second
-        // arm — the one the mutation showed was decorative.
+        // arm - the one the mutation showed was decorative.
         for (action, what) in [
             (ActionType::Update, "rewrite"),
             (ActionType::Insert, "upsert over"),
@@ -2387,7 +2387,7 @@ mod tests {
             );
         }
 
-        // And the row is untouched — a refusal that still wrote would be worse
+        // And the row is untouched - a refusal that still wrote would be worse
         // than no rule at all.
         assert_eq!(
             scalar(&db, "SELECT display_name FROM vm_storage_pools WHERE id = 'pool-shared'"),
@@ -2398,7 +2398,7 @@ mod tests {
     /// The reseed problem, in one test. After a baseline reset every node
     /// restates every row it holds, most of them owned by somebody else. Those
     /// restatements ask for nothing, so they must be IGNORED rather than refused
-    /// — a refusal becomes a deferral, a deferral becomes a terminal conflict,
+    /// - a refusal becomes a deferral, a deferral becomes a terminal conflict,
     /// and one reset would poison every inbox with rows nobody was changing.
     #[test]
     fn a_restatement_of_an_agreed_row_is_ignored_not_refused() {
@@ -2437,7 +2437,7 @@ mod tests {
     }
 
     /// A value the DDL forbids is refused by name. Letting it reach SQLite would
-    /// turn it into a terminal conflict carrying raw constraint text — unreadable
+    /// turn it into a terminal conflict carrying raw constraint text - unreadable
     /// for the operator and a schema leak on the wire.
     #[test]
     fn an_out_of_set_value_never_reaches_the_sql_check() {
@@ -2499,8 +2499,8 @@ mod tests {
     /// The POSITIVE half of the same rule, and the half that had no guard at
     /// all until a critic measured its absence.
     ///
-    /// An authorized operation that changes no rows — a restatement of what the
-    /// row already holds, which every reseed produces by the hundred — MUST
+    /// An authorized operation that changes no rows - a restatement of what the
+    /// row already holds, which every reseed produces by the hundred - MUST
     /// take its place in the order. Otherwise a slower node's older edit
     /// arrives afterwards and wins, which is the whole failure LWW exists to
     /// prevent (step 5 closed exactly this for `sync_nodes`).
@@ -2508,9 +2508,9 @@ mod tests {
     /// Why this test exists at all: the round that fixed the negative half
     /// rewrote two tests that asserted the old behaviour, and the rewrite
     /// removed the ONLY place in the tree measuring that TentaVM rows are
-    /// ordered by LWW in the first place. Three separate mutations — "a no-op
+    /// ordered by LWW in the first place. Three separate mutations - "a no-op
     /// stops stamping", "nothing TentaVM ever stamps", and one the implementer
-    /// had already caught once — all went green across 279 tests of `sync::`.
+    /// had already caught once - all went green across 279 tests of `sync::`.
     /// The report claiming "a change of assertion, not a weakening" was
     /// measurably wrong in this one dimension.
     #[test]
@@ -2554,7 +2554,7 @@ mod tests {
         );
 
         // An edit NEWER than the restatement but OLDER than the last one below
-        // must also land — and this step is what separates "a restatement takes
+        // must also land - and this step is what separates "a restatement takes
         // its place" from "any accepted write takes its place". Without it the
         // test passes even when nothing but a restatement is ever stamped,
         // which a critic measured on the first version of this test.
@@ -2617,7 +2617,7 @@ mod tests {
     /// author with the owner: the first asks for exactly what the row already
     /// says (so the refusal is swallowed as "asking for nothing"), the second
     /// carries a stale epoch (so §6.1's "stara epoka = ignorowana" fires
-    /// first). A stranger needs no privilege to build either — for a host of
+    /// first). A stranger needs no privilege to build either - for a host of
     /// kind `node` the resource id is the public node id.
     #[test]
     fn an_unauthorized_operation_does_not_pin_the_order() {
@@ -2671,8 +2671,8 @@ mod tests {
     ///
     /// And it does not take a place in the LWW order either. It used to: the
     /// materializer stamped every operation it accepted, so a stranger sending
-    /// a delete of a row that does not exist yet — with a clock from the future
-    /// — pinned the slot, and the real owner's later insert was then dropped as
+    /// a delete of a row that does not exist yet - with a clock from the future
+    /// - pinned the slot, and the real owner's later insert was then dropped as
     /// stale. The resource id of a host of kind `node` is the public node id,
     /// so knowing what to aim at took no privilege at all. An operation the
     /// ownership rules refused now reports that fact separately from its row
@@ -2698,8 +2698,8 @@ mod tests {
         assert_eq!(rows, 0);
         assert_eq!(scalar(&db, "SELECT id FROM vm_hosts"), None);
         // Measured, not assumed: the refused operation left the slot alone, so
-        // the owner's own insert — at an ordinary clock, a million years behind
-        // the hostile one — still lands.
+        // the owner's own insert - at an ordinary clock, a million years behind
+        // the hostile one - still lands.
         seed_host_at_any_clock(&db, "node-a", 1_000);
         assert_eq!(
             scalar(&db, "SELECT id FROM vm_hosts").as_deref(),
@@ -2744,7 +2744,7 @@ mod tests {
         //
         // The price, named rather than hidden by this fixture's
         // `make_operator`: a node that owns an orphan but holds no operator
-        // title cannot sweep it either, and gets `DeferredOrdering` — which is
+        // title cannot sweep it either, and gets `DeferredOrdering` - which is
         // the right shape (the operation waits for the author to be listed
         // rather than failing terminally), but it IS a narrowing of the branch
         // whose whole purpose was not to block cleanup. Nothing deletes
@@ -2780,7 +2780,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Step 6 — access-request convergence (W1, S2, S3, S8, S11)
+    // Step 6 - access-request convergence (W1, S2, S3, S8, S11)
     // =========================================================================
 
     const AR_INSTANCE: &str = "vm-inst";
@@ -2895,14 +2895,14 @@ mod tests {
     ///
     /// Two administrators decide the SAME request at once and disagree. The two
     /// operations are delivered to two nodes in OPPOSITE orders, through
-    /// `apply_core_operation` — the real materializer, not a helper — and both
+    /// `apply_core_operation` - the real materializer, not a helper - and both
     /// nodes must end with the same state and the same `vm_host_grants`.
     ///
     /// This is what a mutable `state` column under LWW cannot do: one node would
     /// keep `approved` with a grant written and the other `rejected` with none,
     /// permanently, because a terminal state does not regress and nothing
     /// reconciles the two. Here the state is a fold over an append-only set, so
-    /// order cannot matter — and this test is the measurement of that claim
+    /// order cannot matter - and this test is the measurement of that claim
     /// rather than the claim itself.
     #[test]
     fn two_administrators_deciding_at_once_converge_in_either_order() {
@@ -3002,7 +3002,7 @@ mod tests {
             "the approval projects a grant, tagged as computed and tied to its request"
         );
 
-        // And a rejection arriving AFTERWARDS takes it away — the property that
+        // And a rejection arriving AFTERWARDS takes it away - the property that
         // only exists because the grant is a function of the set.
         apply(
             &db,
@@ -3039,12 +3039,12 @@ mod tests {
             conn.query_row("SELECT COUNT(*) FROM vm_access_requests", [], |r| r.get(0))
                 .expect("count")
         };
-        assert_eq!(count, 2, "same instant, same user, same host — two rows");
+        assert_eq!(count, 2, "same instant, same user, same host - two rows");
     }
 
     /// W4.1 in its strongest form: the audit is not rewritable because there is
     /// nothing on these rows to rewrite. Both tables are append-only, and the
-    /// OWNER is refused too — which is the case a §6.1 ownership rule alone
+    /// OWNER is refused too - which is the case a §6.1 ownership rule alone
     /// would let through.
     #[test]
     fn an_access_request_row_is_append_only_even_for_its_owner() {
@@ -3083,7 +3083,7 @@ mod tests {
         let db = make_db();
         make_operator(&db, "node-req");
         let mut forged = request_op("node-req", "1000.0.node-req", 1_000);
-        // Same declared id, different content — the shape a peer would use to
+        // Same declared id, different content - the shape a peer would use to
         // file a request "from" somebody else under an id of its choosing.
         forged
             .body
@@ -3103,8 +3103,8 @@ mod tests {
     /// protects the node somebody clicked on; this protects every other node
     /// from a decision minted on a request whose term had already passed.
     ///
-    /// Judged by `decided_at` against `expires_at` — the moment the decision was
-    /// MADE — so a node that was offline for a week still accepts a decision
+    /// Judged by `decided_at` against `expires_at` - the moment the decision was
+    /// MADE - so a node that was offline for a week still accepts a decision
     /// that was valid when it was taken.
     #[test]
     fn a_decision_taken_after_the_term_is_refused_by_every_node() {

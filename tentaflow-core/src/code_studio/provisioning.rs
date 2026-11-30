@@ -1,10 +1,10 @@
-// ===== File: code_studio/provisioning.rs — building a workspace as a resumable saga =====
+// ===== File: code_studio/provisioning.rs - building a workspace as a resumable saga =====
 //
 // Creating a workspace touches four places that cannot be updated atomically:
 // the registry row, the directory tree, the node-local vault and a git
 // repository fetched over the network. A crash halfway through must therefore
 // leave something honest behind, and the honest answer is `error` with a
-// resumable step list — never an `active` workspace that is missing its clone.
+// resumable step list - never an `active` workspace that is missing its clone.
 //
 // Every step is idempotent and identified by `(workspace_id, step)` in
 // `code_workspace_saga_steps`, so a resume skips what is already `done` and
@@ -15,7 +15,7 @@
 //
 // One decision worth naming: for an empty repository the saga makes an initial
 // EMPTY COMMIT. A fresh `git init` has no HEAD, so `git worktree add` fails and
-// `base_commit` would be undefined — which would break the compare-and-swap on
+// `base_commit` would be undefined - which would break the compare-and-swap on
 // the branch ref and the "commit is built from the accepted blobs of a known
 // base tree" rule. With the empty commit, "every workspace has a base_commit"
 // holds without exceptions.
@@ -226,7 +226,7 @@ fn repository_step(
     // A clone is the one step able to fill a disk in a single call, and how big
     // a remote really is cannot be known before the objects land. So the
     // reservation is checked against what ACTUALLY arrived, and a repository
-    // that does not fit fails the step — which compensates by removing `repo/`
+    // that does not fit fails the step - which compensates by removing `repo/`
     // rather than leaving an over-quota workspace marked active.
     let result = result.and_then(|outcome| {
         super::fs::WorkspaceQuota::new(&workspace.id, workspace.quota_disk_bytes)
@@ -249,7 +249,7 @@ fn repository_step(
         Err(error) => {
             // Compensate: a half-written `repo/` would make a resumed clone
             // fail on a non-empty target, so it is removed and the step is
-            // marked compensated — which a resume treats as "redo", unlike a
+            // marked compensated - which a resume treats as "redo", unlike a
             // plain failure that may still hold a partial effect to inspect.
             let detail = failure_detail(&error);
             if let Ok(dir) = paths::repo_dir(&workspace.id) {
@@ -273,9 +273,9 @@ fn repository_step(
 
 /// The reason a step failed, made safe to keep.
 ///
-/// Every one of these strings is PERSISTED — `code_workspaces.status_detail`
+/// Every one of these strings is PERSISTED - `code_workspaces.status_detail`
 /// in the synced registry and `code_workspace_saga_steps.detail` in the
-/// content DB — and travels to the dashboard and to every workspace member.
+/// content DB - and travels to the dashboard and to every workspace member.
 /// A clone failure carries git's own diagnostic, and git quotes the full
 /// remote URL in an authentication message, so the detail column is a
 /// credential sink unless it is scrubbed here (§13.4).
@@ -313,7 +313,7 @@ where
 
 /// Reconciles workspaces this node owns that were left mid-provisioning by a
 /// restart. A `provisioning` row with no live saga is not going to finish by
-/// itself, so it is moved to `error` with an explicit reason — the user gets a
+/// itself, so it is moved to `error` with an explicit reason - the user gets a
 /// "retry", not a workspace stuck in a spinner forever.
 pub fn reconcile_interrupted(db: &DbPool, node_id: &str) -> Result<usize> {
     let mut touched = 0;

@@ -36,8 +36,8 @@ def gemm_f16_ceiling_impl[
     """Kafel identyczny z `gemm_q4_k_wmma_impl`, ale wagi sa JUZ f16.
 
     Rozni sie wylacznie etapem stagowania: zamiast rozpakowac superblok Q4_K,
-    kopiuje szesnascie gotowych wartosci. Wszystko inne — geometria, LDS,
-    bariery, kolejnosc WMMA — jest to samo, wiec roznica czasu to koszt
+    kopiuje szesnascie gotowych wartosci. Wszystko inne - geometria, LDS,
+    bariery, kolejnosc WMMA - jest to samo, wiec roznica czasu to koszt
     dekwantyzacji.
     """
     comptime BM = WAVES_M * MTILE * TILE
@@ -118,7 +118,7 @@ def gemm_f16_lds_a_impl[
     """Ten sam kafel, ale AKTYWACJE tez ida przez LDS.
 
     Fragment `a` WMMA wymaga, zeby linia niosla 16 kolejnych kolumn SWOJEGO
-    wiersza — czyli przy czytaniu wprost z pamieci globalnej szesnascie linii
+    wiersza - czyli przy czytaniu wprost z pamieci globalnej szesnascie linii
     siega adresow odleglych o `n_cols * 2` bajtow (10 KB dla 27B). To jest 32
     osobne transakcje na fale zamiast osmiu. Tutaj kafel aktywacji wchodzi do
     LDS odczytem SKOALESCOWANYM (sasiednie watki czytaja sasiednie 32 B), a
@@ -243,7 +243,7 @@ def gemm_f16_pipelined_impl[
     ZANIM policza sie mnozenia kroku `sub`.
 
     W wariancie podstawowym kazdy podkrok najpierw laduje `MTILE` fragmentow z
-    pamieci globalnej, a dopiero potem liczy — czyli opoznienie odczytu lezy na
+    pamieci globalnej, a dopiero potem liczy - czyli opoznienie odczytu lezy na
     sciezce krytycznej za kazdym razem. Tutaj odczyt nastepnego podkroku jest
     wystawiony przed mnozeniami biezacego i chowa sie za nimi.
     """

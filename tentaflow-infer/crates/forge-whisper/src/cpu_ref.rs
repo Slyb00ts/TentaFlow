@@ -1,4 +1,4 @@
-// ===== File: cpu_ref.rs — host reference encoder, the oracle for every backend =====
+// ===== File: cpu_ref.rs - host reference encoder, the oracle for every backend =====
 //
 // A straight f32 implementation of the Whisper audio encoder, deliberately
 // written for clarity rather than speed. Its job is to be the thing a GPU
@@ -9,7 +9,7 @@
 // Follows the reference formulation exactly, including the two places where a
 // plausible-looking variant would be wrong:
 //   * attention scales BOTH q and k by (head_dim)^-0.25 rather than dividing
-//     the product once — the result is the same in exact arithmetic and is not
+//     the product once - the result is the same in exact arithmetic and is not
 //     the same in f16;
 //   * GELU is the exact erf form, not the tanh approximation.
 

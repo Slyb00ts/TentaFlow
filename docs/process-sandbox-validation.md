@@ -33,8 +33,8 @@ Test trzeba uruchomić poza ograniczeniami zewnętrznego sandboxa narzędzia, ż
 | Bezpośrednie TCP do działającego listenera localhost | Zablokowane |
 | `kill(pid, 0)` wobec własnego testowego procesu poza sandboxem | Zablokowane |
 | Codex `--version` w prywatnym profilu | Przechodzi |
-| Odczyt istniejącego hardlinku w projekcie do pliku drugiego użytkownika | **Dozwolony — wymaganie niespełnione** |
-| Zapis przez ten hardlink | **Dozwolony — wymaganie niespełnione** |
+| Odczyt istniejącego hardlinku w projekcie do pliku drugiego użytkownika | **Dozwolony - wymaganie niespełnione** |
+| Zapis przez ten hardlink | **Dozwolony - wymaganie niespełnione** |
 
 Hardlink udostępnia ten sam obiekt plikowy pod dozwoloną nazwą. Ograniczenie ścieżek nie rozpoznaje pochodzenia zawartości. Potrzebny jest kontrakt dopuszczania katalogów i przeciwdziałania zmianom aliasów podczas sesji. Ostrożny skan `st_nlink > 1` może odrzucić również prawidłowe hardlinki wewnętrzne; to świadomy koszt konserwatywnej polityki, a nie pełne rozwiązanie wyścigów. Zaufanie do administratora przy rejestracji katalogu nie usuwa ryzyka jego późniejszej modyfikacji przez inne procesy hosta.
 
@@ -102,19 +102,19 @@ Wyniki na macOS ARM64 z 2026-09-06:
 
 | Zakres | Wynik |
 |---|---|
-| Core `code_studio` — katalogi, granty, sesje, sandbox, PTY, cleanup | 565 testów przeszło, 0 pominiętych |
-| Core `delegate_cli` — również Stop podczas tworzenia sesji i odrzucenie spóźnionego startu | 19 testów przeszło, 0 pominiętych |
-| Core `coding_agent` — autoryzacja i profile kont | 9 testów przeszło |
-| Wdrożenie konta — trwały UUID, blokada OS i ponowienie po nieudanym przygotowaniu | 1 test przeszedł |
-| Repozytorium usług — również zwolnienie zakończonej blokady wdrożenia | 9 testów przeszło |
-| Migracje Core — świeża baza, klucze obce, mapowanie identyfikatorów | 35 testów przeszło |
-| Zmiana hasła początkowego — blokada operacji i sprawdzenie bieżącego hasła | 1 test przeszedł |
+| Core `code_studio` - katalogi, granty, sesje, sandbox, PTY, cleanup | 565 testów przeszło, 0 pominiętych |
+| Core `delegate_cli` - również Stop podczas tworzenia sesji i odrzucenie spóźnionego startu | 19 testów przeszło, 0 pominiętych |
+| Core `coding_agent` - autoryzacja i profile kont | 9 testów przeszło |
+| Wdrożenie konta - trwały UUID, blokada OS i ponowienie po nieudanym przygotowaniu | 1 test przeszedł |
+| Repozytorium usług - również zwolnienie zakończonej blokady wdrożenia | 9 testów przeszło |
+| Migracje Core - świeża baza, klucze obce, mapowanie identyfikatorów | 35 testów przeszło |
+| Zmiana hasła początkowego - blokada operacji i sprawdzenie bieżącego hasła | 1 test przeszedł |
 | Tożsamość TLS / instalator CLI / proxy kont | Odpowiednio 6 / 3 / 3 testy przeszły |
-| Supervisor — odtworzenie gatewaya po restarcie oraz blokada spóźnionej kontroli zdrowia | 2 testy przeszły |
-| Rejestr nodów — trwałe adresy, scalanie, unieważnianie i granice partii | 32 testy przeszły |
+| Supervisor - odtworzenie gatewaya po restarcie oraz blokada spóźnionej kontroli zdrowia | 2 testy przeszły |
+| Rejestr nodów - trwałe adresy, scalanie, unieważnianie i granice partii | 32 testy przeszły |
 | Parowanie i porządkowanie kontaktów | 10 testów przeszło |
 | Odkrycie odrębnego noda na tym samym IP | 1 test przeszedł |
-| Bridge — profile, protokoły, procesy, sandbox | 68 testów przeszło; 4 próby wymagające jawnych ścieżek do CLI uruchamiano oddzielnie |
+| Bridge - profile, protokoły, procesy, sandbox | 68 testów przeszło; 4 próby wymagające jawnych ścieżek do CLI uruchamiano oddzielnie |
 
 Wiersz bridge’a zmierzono ponownie na macOS ARM64 2026-09-20. Pozostałe wiersze tabeli są wynikami z 2026-09-06.
 

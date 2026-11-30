@@ -1,4 +1,4 @@
-// ============ File: project-studio-tasks.test.js — Catalogue, parent choice and historical attachment presentation ============
+// ============ File: project-studio-tasks.test.js - Catalogue, parent choice and historical attachment presentation ============
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,4 +1,4 @@
-// ===== File: tentanas/mod.rs — TentaNas, the storage application (plan-02) =====
+// ===== File: tentanas/mod.rs - TentaNas, the storage application (plan-02) =====
 //
 // A native app on the app platform: one global instance, every node runs its
 // own copy against its own disks and its own `tentanas.db`. The dashboard
@@ -80,7 +80,7 @@ use crate::db::DbPool;
 pub const PACKAGE_ID: &str = "tentanas";
 
 /// A sentence the node says in two forms: codes with parameters, which a
-/// screen words in the reader's language, and the node's own text — what the
+/// screen words in the reader's language, and the node's own text - what the
 /// log, the database and a tooltip carry. The pattern `store::AlertText`
 /// follows for alerts, for the state details and the parked requests that
 /// are not alerts (wave 6).
@@ -191,7 +191,7 @@ pub fn open_db(main_db: &DbPool, org_id: &str, addon_id: &str) -> Result<DbPool>
 /// Whether the node's unattended loops (schedules, mount reconcile) may act.
 ///
 /// §5.8: disabling the app hides the tile and closes the API, but it must NOT
-/// cut production storage — services keep serving and the schedules keep
+/// cut production storage - services keep serving and the schedules keep
 /// running. Schedules run unattended, which only mode A can do, so a disabled
 /// instance keeps its loops alive exactly while the passwordless channel
 /// exists. An uninstalled instance stops them for good.
@@ -204,7 +204,7 @@ pub fn instance_should_run(main_db: &DbPool, db: &DbPool) -> bool {
 }
 
 /// Native init hook: schema, orphaned jobs, the sampler and the two loops.
-/// Idempotent — reconcile calls it again on every boot and enable.
+/// Idempotent - reconcile calls it again on every boot and enable.
 pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
     let pool = open_db(ctx.db, ctx.org_id, ctx.addon_id)?;
     if crate::addon::native_apps::console_only_node() {
@@ -237,7 +237,7 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
     });
     scheduler::start(ctx.db.clone(), pool.clone());
     // configfs is empty after a reboot, so this is what puts the block targets
-    // back — the only thing that does (§3.4, §5.5).
+    // back - the only thing that does (§3.4, §5.5).
     targets::start_restore(ctx.db.clone(), pool.clone());
     fleet_mounts::start(ctx.db.clone(), ctx.addon_id.to_string(), pool);
     tracing::info!(
@@ -248,7 +248,7 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
     Ok(())
 }
 
-/// Native enable hook (wave 10): TentaNas was switched on — by the admin
+/// Native enable hook (wave 10): TentaNas was switched on - by the admin
 /// here, by a replicated enable, or at start as an enabled instance. When
 /// this node's sharing was stopped with the disable (n18d "Wyłącz i zatrzymaj
 /// udostępnianie…"), it is brought back now (`sharing::resume_if_due`): the
@@ -351,7 +351,7 @@ fn config_teardown_entries(present: &dyn Fn(&str) -> bool) -> Vec<TeardownEntry>
 
 /// Teardown plan (§5.8): every step of the uninstall as one row, with the
 /// `removed` flag the dialog reads. The keystore, the configuration backup and
-/// — above all — the pools and their data are KEPT; the helper + sudoers line
+/// - above all - the pools and their data are KEPT; the helper + sudoers line
 /// are listed as left behind because removing them needs a fresh sudo password
 /// the Environment tab collects through `ElevationRemoveRequest`. Pure: the
 /// uninstall dialog calls it on every open.
@@ -398,7 +398,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
     if let Some(block) = db.as_ref().and_then(teardown_blocker) {
         entries.push(block);
     }
-    // The pools are exported, never destroyed — the whole point of §5.8. The
+    // The pools are exported, never destroyed - the whole point of §5.8. The
     // row exists so the dialog can say so out loud.
     entries.push(TeardownEntry {
         path: tentanas_helper::MOUNT_ROOT.into(),
@@ -462,7 +462,10 @@ fn teardown_blocker(db: &DbPool) -> Option<TeardownEntry> {
     Some(TeardownEntry {
         path: tentanas_helper::MOUNT_ROOT.into(),
         kind: "tentanas_elastic_arrays",
-        description: format!("{arrays} Elastic Array(s) under this instance's supervision — dissolve them first").into(),
+        description: format!(
+            "{arrays} Elastic Array(s) under this instance's supervision - dissolve them first"
+        )
+        .into(),
         removed: false,
         blocks: true,
         count_vars,
@@ -472,7 +475,7 @@ fn teardown_blocker(db: &DbPool) -> Option<TeardownEntry> {
 /// Publishes what this node's teardown would refuse (the platform's
 /// `record_teardown_blocks`), so an uninstall started on another node is
 /// refused before it replicates while this one is offline. A node whose
-/// database cannot be read publishes nothing new — the last record stands.
+/// database cannot be read publishes nothing new - the last record stands.
 pub fn publish_teardown_blocks(main_db: &DbPool, addon_id: &str, db: &DbPool) {
     if db::elastic_array_owners(db).is_err() {
         return;
@@ -531,8 +534,8 @@ const TEARDOWN_ARM_SECS: u64 = 15 * 60;
 
 /// The mode-B teardown password (n18a), held for ONE purpose (wave-9b critic,
 /// round 2, MAJOR B): only `native_teardown` of the same instance takes it,
-/// and taking it consumes it. It is NOT the node's armed elevation slot —
-/// no other privileged request, no schedule and no loop can use it — and
+/// and taking it consumes it. It is NOT the node's armed elevation slot -
+/// no other privileged request, no schedule and no loop can use it - and
 /// arming it never changes the node's stored privilege mode.
 pub(crate) mod teardown_hold {
     use std::sync::{Arc, Mutex, OnceLock};
@@ -554,7 +557,7 @@ pub(crate) mod teardown_hold {
     /// Holds `token` for the teardown of `addon_id`, replacing any earlier one.
     /// The password is dropped (and zeroised) when it expires, not only on
     /// the next access (critic wave 9b round 3, C3): a reaper wakes at the
-    /// expiry and drops whatever has expired by then — a newer `put` with a
+    /// expiry and drops whatever has expired by then - a newer `put` with a
     /// later expiry is left alone.
     pub fn put(addon_id: &str, token: Arc<ElevationToken>, ttl: Duration) {
         *slot().lock().unwrap_or_else(|p| p.into_inner()) =
@@ -575,7 +578,7 @@ pub(crate) mod teardown_hold {
         }
     }
 
-    /// Takes the token for `addon_id` — once. An expired one, or one held
+    /// Takes the token for `addon_id` - once. An expired one, or one held
     /// for another instance, is not handed out (an expired one is dropped).
     pub fn take(addon_id: &str) -> Option<Arc<ElevationToken>> {
         let mut guard = slot().lock().unwrap_or_else(|p| p.into_inner());
@@ -608,7 +611,7 @@ pub(crate) mod teardown_hold {
 }
 
 /// Holds the admin's sudo password for THIS instance's teardown (n18a, mode
-/// B): validated by sudo first, then kept in `teardown_hold` — consumed by
+/// B): validated by sudo first, then kept in `teardown_hold` - consumed by
 /// `native_teardown`, dropped by `native_disarm_teardown` or after
 /// `TEARDOWN_ARM_SECS`. The node's elevation mode and its armed slot are not
 /// touched. Returns until when (RFC 3339).
@@ -637,12 +640,12 @@ pub fn native_disarm_teardown(ctx: &NativeAppContext) {
 /// the pools cleanly, and write the configuration backup outside the instance
 /// directory the platform is about to remove.
 pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
-    // Taken FIRST, whatever follows: every way out of this hook — a refusal,
-    // an unreadable database, the end — drops the password with `hold`
+    // Taken FIRST, whatever follows: every way out of this hook - a refusal,
+    // an unreadable database, the end - drops the password with `hold`
     // (wave-9b critic, round 2, MAJOR B).
     let hold = teardown_hold::take(ctx.addon_id);
     // A console started no loop, mounted nothing and holds no pool or share,
-    // so there is nothing to stop, export or back up — and no helper to ask.
+    // so there is nothing to stop, export or back up - and no helper to ask.
     if crate::addon::native_apps::console_only_node() {
         crate::addon::app_db::close(ctx.addon_id);
         return Ok(());
@@ -688,8 +691,8 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
 }
 
 /// The privileged half of the teardown. Each step reports itself to the
-/// uninstall dialog (`teardown_status::phase`), and what it could not do —
-/// pools left imported, a backup not written — is reported as a warning, so
+/// uninstall dialog (`teardown_status::phase`), and what it could not do -
+/// pools left imported, a backup not written - is reported as a warning, so
 /// the node's row does not read a plain "done" over pools that stayed.
 async fn teardown_steps(
     db: &DbPool,
@@ -734,7 +737,7 @@ async fn teardown_steps(
         }
     }
 
-    // §5.8 step 3: a clean export leaves the pools importable by anything —
+    // §5.8 step 3: a clean export leaves the pools importable by anything -
     // a fresh TentaNas, TrueNAS or a plain `zpool import`. Without a privilege
     // channel nothing is done at all: half-exported pools would be worse than
     // pools that are simply still imported.
@@ -767,7 +770,7 @@ async fn teardown_steps(
         }
     } else {
         tracing::warn!(
-            "tentanas teardown: no privilege channel — the pools stay imported and mounted"
+            "tentanas teardown: no privilege channel - the pools stay imported and mounted"
         );
         if !db::known_pools(db).unwrap_or_default().is_empty() {
             teardown_status::warn(addon_id, "tentanas_pools_not_exported");
@@ -835,7 +838,7 @@ fn disable_consequences_of(
     let targets = db::list_targets(&db)?;
     let exported = |protocol: &str| targets.iter().filter(|t| t.enabled && t.protocol == protocol).count() as i64;
     // configfs is empty after a reboot and only the restore loop puts the
-    // targets back (`targets::start_restore`) — which runs only while the
+    // targets back (`targets::start_restore`) - which runs only while the
     // instance should run.
     let targets_kind = |iscsi: bool| match (iscsi, helper) {
         (true, true) => "tentanas_iscsi_targets_continue",
@@ -1067,7 +1070,7 @@ mod tests {
 
     /// n18d: what disabling does on this node comes from the node's real
     /// state, and it depends on the privilege channel exactly as
-    /// `instance_should_run` does — mode B stops the schedules and leaves
+    /// `instance_should_run` does - mode B stops the schedules and leaves
     /// the targets to the next reboot, mode A keeps both. The asking
     /// organisation's arrays are named, another organisation's only counted.
     #[test]
@@ -1159,7 +1162,7 @@ mod tests {
     static HOLD_SLOT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// MAJOR B of round 2: the teardown password is held for ONE instance's
-    /// teardown, taken once, dropped on demand, and gone when it expires —
+    /// teardown, taken once, dropped on demand, and gone when it expires -
     /// and it is not the node's armed slot, so nothing else can use it.
     #[test]
     fn the_teardown_password_is_one_shot_and_bound_to_its_instance() {
@@ -1185,7 +1188,7 @@ mod tests {
     }
 
     /// Critic wave 9b round 3, C3: an expired password is dropped at its
-    /// expiry by the reaper, with no access to the slot in between — the
+    /// expiry by the reaper, with no access to the slot in between - the
     /// last reference to the token is gone.
     #[tokio::test]
     async fn an_expired_teardown_password_is_dropped_without_another_access() {
@@ -1206,7 +1209,7 @@ mod tests {
         assert!(gone.is_ok(), "the reaper dropped the expired password");
     }
 
-    /// Every way out of the teardown hook drops the password — here the
+    /// Every way out of the teardown hook drops the password - here the
     /// earliest one (the instance database cannot be opened), which returns
     /// before any privileged step (critic: the refusing path skipped it).
     #[test]

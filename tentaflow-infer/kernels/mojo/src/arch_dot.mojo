@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: arch_dot.mojo
-# Opis: Jedno źródło prymitywów zależnych od architektury GPU — iloczynów
+# Opis: Jedno źródło prymitywów zależnych od architektury GPU - iloczynów
 #       skalarnych dot (int8, f16) i dekodowania float8. Kernele wołają wyłącznie
 #       te helpery, więc rodziny przenoszą się na nowe karty bez dotykania ich
 #       pętli wewnętrznych.
@@ -19,13 +19,13 @@ def dot4_i8(a: Int32, b: Int32, c: Int32) -> Int32:
 
     Jedna instrukcja sprzętowa na każdej rodzinie: `dp4a.s32.s32` na sm_61+,
     `v_dot4_i32_i8` na RDNA2 i `v_dot4_i32_iu8` z `neg_lo` na RDNA3+. Kolejność
-    akumulacji jest identyczna, więc wynik jest bitowo ten sam — instrukcje
+    akumulacji jest identyczna, więc wynik jest bitowo ten sam - instrukcje
     liczą int32 dokładnie.
 
     PUŁAPKA RDNA3: asembler PRZYJMUJE `v_dot4_i32_i8` na gfx11, ale wykonuje ją
     jako `v_dot4_i32_iu8` z domyślnie wyzerowanymi `neg_lo`, czyli traktuje oba
     argumenty jako BEZ ZNAKU. Kernel się kompiluje, uruchamia i liczy śmieci na
-    każdym ujemnym bajcie — zmierzone na karcie: (-1,-2,-3,-4)·(4,3,2,1) dawało
+    każdym ujemnym bajcie - zmierzone na karcie: (-1,-2,-3,-4)·(4,3,2,1) dawało
     2540 zamiast -20. Bity `neg_lo:[1,1]` przywracają interpretację ze znakiem.
     """
     # `_accelerator_arch()` opisuje akcelerator, dla którego kernel jest właśnie
@@ -52,7 +52,7 @@ def dot4_i8(a: Int32, b: Int32, c: Int32) -> Int32:
 def dot2_f16(a: SIMD[DType.float16, 2], b: SIMD[DType.float16, 2], c: Float32) -> Float32:
     """c + a[0]*b[0] + a[1]*b[1] z akumulacją w f32.
 
-    Na RDNA2+ to jedna instrukcja `v_dot2_f32_f16` — dwa MAC-i f16 na takt na
+    Na RDNA2+ to jedna instrukcja `v_dot2_f32_f16` - dwa MAC-i f16 na takt na
     linię wektorową, czyli dwukrotność `v_fma_f32`. To odpowiednik `dot4_i8` dla
     f16 i jedyny sposób, żeby GEMM f16 bez jednostki macierzowej trafił w pułap
     karty zamiast w połowę. Na NVIDII (gdzie f16 idzie przez tensor core) helper
@@ -77,7 +77,7 @@ def f8e4m3_to_f32(b: UInt8) -> Float32:
     a f32 bias 127, więc normalne wartości to przesunięcie o 120 i mantysa
     przesunięta o 20 bitów. Wartości subnormalne (wykładnik zerowy) to
     `mant * 2^-9`. Kody NaN (0x7F/0xFF) nie występują w skalach NVFP4 i nie są
-    tu odwzorowywane — dekodują się jako skończona liczba, tak samo jak w
+    tu odwzorowywane - dekodują się jako skończona liczba, tak samo jak w
     dotychczasowej ścieżce.
     """
     comptime if not _accelerator_arch().startswith("amdgpu"):
@@ -99,7 +99,7 @@ def f8e4m3x2_to_f16x2(lo: UInt8, hi: UInt8) -> SIMD[DType.float16, 2]:
     NVIDIA robi to jedną instrukcją. NA POZOSTAŁYCH ARCHITEKTURACH TA
     INSTRUKCJA MILCZY: `inlined_assembly` z treścią PTX przechodzi przez build
     (kompilator zgłasza tylko `unknown asm constraint`), a kernel dostaje
-    ŚMIECI — zamiast 1,5 wychodziło 1,1e-44. Dlatego wariant przenośny jest
+    ŚMIECI - zamiast 1,5 wychodziło 1,1e-44. Dlatego wariant przenośny jest
     tu obowiązkowy, a nie opcjonalny.
     """
     comptime if _accelerator_arch().startswith("amdgpu"):
@@ -121,7 +121,7 @@ def f8e4m3x2_to_f16x2(lo: UInt8, hi: UInt8) -> SIMD[DType.float16, 2]:
 def nvfp4_codes8(packed: SIMD[DType.uint8, 4]) -> SIMD[DType.int8, 8]:
     """Rozpakowuje osiem wartości e2m1 do PODWOJONYCH kodów całkowitych.
 
-    Wartości e2m1 to 0, +-0.5, +-1, +-1.5, +-2, +-3, +-4, +-6 — same wielokrotności
+    Wartości e2m1 to 0, +-0.5, +-1, +-1.5, +-2, +-3, +-4, +-6 - same wielokrotności
     0,5, więc po przemnożeniu przez 2 są całkowite (0..12) i mieszczą się w int8.
     Dzięki temu NVFP4 wchodzi na `v_dot4_i32_i8` BEZ straty dokładności; korektę
     o czynnik 2 pochłania skala grupy. Bajt niesie kolumnę parzystą w młodszym

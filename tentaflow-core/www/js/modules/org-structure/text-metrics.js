@@ -3,7 +3,7 @@
 // Description: Width of a piece of text and its wrapping into lines, for the
 //   org chart. SVG has no text layout, so cards are sized from the text they
 //   hold: measured with a canvas in the browser (the real font), estimated where
-//   there is no canvas (tests). Nothing is ever cut with an ellipsis — text
+//   there is no canvas (tests). Nothing is ever cut with an ellipsis - text
 //   that does not fit on one line wraps.
 // =============================================================================
 

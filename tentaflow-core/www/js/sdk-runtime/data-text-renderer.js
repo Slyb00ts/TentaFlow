@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: sdk-runtime/data-text-renderer.js
-// Opis: Renderery komponentów tekstowych §4 Data Display — chunk 3.3d-1:
-//   - Text       (0x0201) — single-string z TextStyle + tone + align + max_lines
-//   - Heading    (0x0202) — semantic <h1>..<h6> z level + tone + align
-//   - Paragraph  (0x0203) — multi-line z markdown subset (bold/italic/code/link)
-//   - RichText   (0x0204) — markdown z allowed_blocks/marks
-//   - MonoBlock  (0x0205) — preformatted text + word_wrap + copyable
-//   - CodeBlock  (0x0206) — syntax-highlighted code (visual hint przez classę
+// Opis: Renderery komponentów tekstowych §4 Data Display - chunk 3.3d-1:
+//   - Text       (0x0201) - single-string z TextStyle + tone + align + max_lines
+//   - Heading    (0x0202) - semantic <h1>..<h6> z level + tone + align
+//   - Paragraph  (0x0203) - multi-line z markdown subset (bold/italic/code/link)
+//   - RichText   (0x0204) - markdown z allowed_blocks/marks
+//   - MonoBlock  (0x0205) - preformatted text + word_wrap + copyable
+//   - CodeBlock  (0x0206) - syntax-highlighted code (visual hint przez classę
 //                            tf-codeblock--lang-X; pełne kolorowanie po stronie
 //                            CSS theme'u lub późniejszego highlightera)
 //
@@ -22,6 +22,7 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { I18n } from '../i18n.js';
 
 // =============================================================================
 // Walidatory
@@ -41,9 +42,9 @@ const VALUE_FORMAT_KINDS = new Set([
   'number', 'currency', 'percent', 'bytes', 'duration',
   'date', 'time', 'datetime', 'relative', 'plain',
 ]);
-// Safe link schemes — https only per spec security model (NavigateExternal).
+// Safe link schemes - https only per spec security model (NavigateExternal).
 const SAFE_LINK_RE = /^https:\/\/[^\s<>"']+$/;
-// Valid language ident dla CodeBlock — [a-z0-9_-]+ length 1..=32.
+// Valid language ident dla CodeBlock - [a-z0-9_-]+ length 1..=32.
 const LANGUAGE_RE = /^[a-z0-9_-]{1,32}$/;
 
 function requireEnum(v, set, ctx) {
@@ -99,7 +100,7 @@ function assertValueFormat(fmt, ctx, locale) {
   if (typeof fmt.kind !== 'string' || !VALUE_FORMAT_KINDS.has(fmt.kind)) {
     throw new TypeError(`${ctx}: ValueFormat.kind invalid: ${fmt.kind}`);
   }
-  // Eager probe — wywołaj formatValue z sample wartością odpowiednią dla
+  // Eager probe - wywołaj formatValue z sample wartością odpowiednią dla
   // wariantu. bind-resolver waliduje variant-specific fields (decimals,
   // currency.code, bytes.base etc.) dopiero przy format-call; bez probe'a
   // niepoprawny `{ kind: 'currency' }` bez `code` przeszedłby przez render
@@ -110,7 +111,7 @@ function assertValueFormat(fmt, ctx, locale) {
   try {
     formatValue(probe, fmt, locale);
   } catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat — ${err && err.message ? err.message : err}`);
+    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
   }
 }
 
@@ -134,7 +135,7 @@ function applyReactiveText(element, bindRef, ctx, valueFormat) {
 }
 
 // =============================================================================
-// Markdown subset parsing (SAFE — DOM tree construction)
+// Markdown subset parsing (SAFE - DOM tree construction)
 // =============================================================================
 
 /// Parser inline marks: **bold**, _italic_, `code`, [text](https://url).
@@ -164,7 +165,7 @@ function parseInlineMarks(text, allowedMarks) {
         continue;
       }
     }
-    // _italic_ — wymaga word-boundary po stronie open (nie wpośrodku snake_case).
+    // _italic_ - wymaga word-boundary po stronie open (nie wpośrodku snake_case).
     if (allowItalic && ch === '_') {
       const before = i === 0 ? '' : text[i - 1];
       if (!/[A-Za-z0-9_]/.test(before)) {
@@ -214,7 +215,7 @@ function parseInlineMarks(text, allowedMarks) {
   return out;
 }
 
-/// Renderuje listę inline-mark segmentów do DocumentFragment. SAFE —
+/// Renderuje listę inline-mark segmentów do DocumentFragment. SAFE -
 /// wszystkie wartości przez textContent.
 function renderInlineMarks(segments) {
   const frag = document.createDocumentFragment();
@@ -357,7 +358,7 @@ function renderText(component, ctx) {
   }
   const format = ctx.readField(component.fields, 6);
   assertValueFormat(format, 'Text.format', ctx.locale);
-  // streaming: Option<BindRef> — while the bound flag is truthy the renderer
+  // streaming: Option<BindRef> - while the bound flag is truthy the renderer
   // shows a semantic blinking caret (`.sdk-text--streaming`), so the addon
   // declares "this text is mid-stream" instead of animating its own cursor.
   const streaming = ctx.readField(component.fields, 7);
@@ -563,15 +564,15 @@ function renderMonoBlock(component, ctx) {
     const btn = document.createElement('button');
     btn.setAttribute('type', 'button');
     btn.classList.add('tf-monoblock__copy');
-    btn.setAttribute('aria-label', 'Copy to clipboard');
-    btn.textContent = 'Copy';
+    btn.setAttribute('aria-label', I18n.t('sdk_runtime.copy_aria'));
+    btn.textContent = I18n.t('common.copy');
     const onClick = async (e) => {
       e.preventDefault();
       try {
         if (globalThis.navigator && globalThis.navigator.clipboard) {
           await globalThis.navigator.clipboard.writeText(pre.textContent);
-          btn.textContent = 'Copied';
-          setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+          btn.textContent = I18n.t('common.copied');
+          setTimeout(() => { btn.textContent = I18n.t('common.copy'); }, 1500);
         }
       } catch {}
     };
@@ -669,16 +670,16 @@ function renderCodeBlock(component, ctx) {
     const btn = document.createElement('button');
     btn.setAttribute('type', 'button');
     btn.classList.add('tf-codeblock__copy');
-    btn.setAttribute('aria-label', 'Copy code to clipboard');
-    btn.textContent = 'Copy';
+    btn.setAttribute('aria-label', I18n.t('sdk_runtime.copy_code_aria'));
+    btn.textContent = I18n.t('common.copy');
     const onClick = async (e) => {
       e.preventDefault();
       try {
         if (globalThis.navigator && globalThis.navigator.clipboard) {
           const raw = resolveBindRef(content, ctx.store);
           await globalThis.navigator.clipboard.writeText(raw == null ? '' : String(raw));
-          btn.textContent = 'Copied';
-          setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
+          btn.textContent = I18n.t('common.copied');
+          setTimeout(() => { btn.textContent = I18n.t('common.copy'); }, 1500);
         }
       } catch {}
     };

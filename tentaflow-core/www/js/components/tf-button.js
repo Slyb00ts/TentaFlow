@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tf-button.js
-// Opis: Komponent <tf-button> — renderuje standardowy button z klasami .tf-btn.
+// Opis: Komponent <tf-button> - renderuje standardowy button z klasami .tf-btn.
 //       Light DOM (bez Shadow DOM) zeby controls.css obslugiwal style.
 //       Atrybuty: variant, tone, size, icon, disabled, full-width, wrap.
 //       The host is `role="none"`, and a presentational role is dropped by browsers
@@ -129,7 +129,7 @@ class TfButton extends HTMLElement {
       return;
     }
     // przenosimy slot content do wnetrza <button>, zachowujac HTML
-    // jesli podano atrybut "label" — ma pierwszenstwo nad slotem
+    // jesli podano atrybut "label" - ma pierwszenstwo nad slotem
     const labelAttr = this.getAttribute('label');
     const innerHtml = labelAttr !== null ? escapeHtml(labelAttr) : this.innerHTML;
     this.innerHTML = '';
@@ -165,7 +165,7 @@ class TfButton extends HTMLElement {
       : '';
     let body = typeof text === 'string' ? text : '';
     // Jesli brak atrybutu icon, ale tresc zaczyna sie od <svg>, traktujemy go
-    // jak ikone — dzieki temu oba elementy (svg + span) sa flex-children .tf-btn
+    // jak ikone - dzieki temu oba elementy (svg + span) sa flex-children .tf-btn
     // i dostaja automatyczny gap: 8px.
     if (!iconSvg && body) {
       const m = body.match(/^\s*(<svg[\s\S]*?<\/svg>)([\s\S]*)$/i);
@@ -174,7 +174,7 @@ class TfButton extends HTMLElement {
         body = m[2];
       }
     }
-    // Detekcja koncowego <svg> — ikona po tekscie (np. strzalka "Dalej →").
+    // Detekcja koncowego <svg> - ikona po tekscie (np. strzalka "Dalej →").
     let trailSvg = '';
     if (body) {
       const mEnd = body.match(/^([\s\S]*?)(<svg[\s\S]*?<\/svg>)\s*$/i);
@@ -183,7 +183,7 @@ class TfButton extends HTMLElement {
         trailSvg = mEnd[2];
       }
     }
-    // Atrybut "trailing-icon" wygrywa nad wykrytym koncowym <svg> w tresci —
+    // Atrybut "trailing-icon" wygrywa nad wykrytym koncowym <svg> w tresci -
     // emitujemy ikone ze spritu po tekscie (np. strzalka, check).
     const trailingIcon = safeIconName(this.getAttribute('trailing-icon'));
     if (trailingIcon) {
@@ -199,7 +199,7 @@ class TfButton extends HTMLElement {
     const size = this.getAttribute('size') || 'md';
     const icon = this.getAttribute('icon');
 
-    // aktualizacja tekstu przez atrybut "label" — przerenderowanie contentu
+    // aktualizacja tekstu przez atrybut "label" - przerenderowanie contentu
     if (this.hasAttribute('label')) {
       this._btn.innerHTML = this._renderContent(escapeHtml(this.getAttribute('label')));
     }

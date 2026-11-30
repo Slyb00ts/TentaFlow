@@ -1,4 +1,4 @@
-# Code Harness — graf harnessu
+# Code Harness - graf harnessu
 
 Konwencja jak w `docs/target-agent-flow.mmd`. Źródło: `docs/code-harness-flow.mmd`.
 Ekrany: `mockups/code-studio-20260814/f01-flow-builder.html` (oba warianty).
@@ -16,13 +16,13 @@ flowchart TD
     TRIG["trigger"]:::io
     CH["conversation_history"]:::exist
     WC["workspace_context (NOWY)"]:::new
-    AC["agent_context — agent sesji + JEGO model"]:::exist
+    AC["agent_context - agent sesji + JEGO model"]:::exist
     TRIG --> CH --> WC --> AC --> CC
 
-    subgraph REGION["LOOP REGION 'code_turn' — agent wola NARZEDZIE albo AGENTA"]
+    subgraph REGION["LOOP REGION 'code_turn' - agent wola NARZEDZIE albo AGENTA"]
         direction TB
         CC["compact_context"]:::exist
-        LLM["llm(tools) — model z definicji agenta"]:::exist
+        LLM["llm(tools) - model z definicji agenta"]:::exist
         TE["tool_exec"]:::change
         CC --> LLM --> TE
         TE -. "loop_back" .-> CC
@@ -31,17 +31,17 @@ flowchart TD
     subgraph TOOLS["Narzedzia (core.*)"]
         direction TB
         T1["fs_read / fs_edit / fs_grep"]:::exist
-        T2["exec — cargo test, build"]:::exist
+        T2["exec - cargo test, build"]:::exist
         T3["git_commit / git_push / git_merge"]:::exist
-        T4["ask_user — pytanie do operatora"]:::exist
+        T4["ask_user - pytanie do operatora"]:::exist
     end
 
     subgraph AGENTS["Agenci (core.agent_spawn)"]
         direction TB
-        A1["code-reviewer — wlasny model, tylko odczyt"]:::agent
-        A2["code-tester — profil cow"]:::agent
-        A3["code-committer — specjalista od gita"]:::agent
-        A4["claude-code / codex — agent typu CLI"]:::agent
+        A1["code-reviewer - wlasny model, tylko odczyt"]:::agent
+        A2["code-tester - profil cow"]:::agent
+        A3["code-committer - specjalista od gita"]:::agent
+        A4["claude-code / codex - agent typu CLI"]:::agent
     end
 
     TE --> TOOLS
@@ -61,7 +61,7 @@ flowchart TD
     TE -. "gdy chcesz GWARANCJI zamiast decyzji modelu" .-> FORCE
     FORCE -. .-> PT
 
-    PEP{{"PEP — bramki sa polityka, nie topologia<br/>git_commit: wymaga ZAAKCEPTOWANEGO patch setu<br/>git_push / git_merge: pytaja ZAWSZE<br/>fs_write / exec: wg trybu autonomii"}}:::store
+    PEP{{"PEP - bramki sa polityka, nie topologia<br/>git_commit: wymaga ZAAKCEPTOWANEGO patch setu<br/>git_push / git_merge: pytaja ZAWSZE<br/>fs_write / exec: wg trybu autonomii"}}:::store
     T3 -. "kazde wywolanie" .-> PEP
     T2 -. .-> PEP
 
@@ -77,7 +77,7 @@ i skillami, wołani przez `core.agent_spawn`: reviewer tylko do odczytu, tester 
 committer wyspecjalizowany w gicie, agent typu CLI dla Claude Code i Codeksa.
 
 **Commit jest narzędziem, nie blokiem grafu.** W Claude Code to zwykłe wywołanie gita i tutaj jest
-tak samo. Wcześniejsze wersje tego dokumentu robiły z commitu, przeglądu i testów osobne węzły —
+tak samo. Wcześniejsze wersje tego dokumentu robiły z commitu, przeglądu i testów osobne węzły -
 to był ten sam błąd co wyciąganie testów poza pętlę.
 
 ## Bramki są polityką, nie topologią
@@ -86,7 +86,7 @@ Bezpieczeństwo nie bierze się z odebrania agentowi narzędzia, tylko z PEP:
 
 `git_commit` przechodzi dopiero, gdy istnieje **zaakceptowany patch set**. Wywołanie bez niego
 pokazuje diff do przeglądu i czeka. Commit i tak powstaje z zaakceptowanych blobów, więc nie da się
-zacommitować niczego innego niż to, co człowiek zatwierdził — niezależnie od tego, kto wywołał
+zacommitować niczego innego niż to, co człowiek zatwierdził - niezależnie od tego, kto wywołał
 narzędzie.
 
 `git_push` i `git_merge` pytają **zawsze**, niezależnie od trybu autonomii i bez możliwości zapisania
@@ -95,7 +95,7 @@ zgody „na zawsze".
 ## Dwa warianty, wybierane per flow
 
 **Agent decyduje** (domyślny, 9 bloków). O tym, czy uruchomić testy, poprosić o przegląd i wypchnąć
-zmiany, decyduje agent główny — z kontekstu rozmowy. „Popraw i wypchnij" kończy się pushem;
+zmiany, decyduje agent główny - z kontekstu rozmowy. „Popraw i wypchnij" kończy się pushem;
 „zobacz tylko, co jest nie tak" nie dotyka gita. Tak działa Claude Code.
 
 **Wymuszony łańcuch** (wariant zespołowy). Za regionem stoją bloki `spawn` z konkretnymi agentami,
@@ -103,4 +103,4 @@ więc przegląd, testy i commit wykonają się **zawsze**, niezależnie od decyz
 główny nie poprawi się przed pokazaniem wyniku, bo łańcuch rusza zaraz po jego turze.
 
 Mieszanie jest normalne i chyba najczęstsze: wymuszone testy i przegląd, ale git zostawiony
-agentowi — bo tylko on wie z rozmowy, czy w ogóle chciałeś cokolwiek wypychać.
+agentowi - bo tylko on wie z rozmowy, czy w ogóle chciałeś cokolwiek wypychać.

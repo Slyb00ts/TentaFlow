@@ -120,7 +120,7 @@ async function addCamera(page, name, rtsp) {
     .toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Alarms — SQLite read + decision workflow + persistence + audit', () => {
+test.describe('TentaVision Alarms - SQLite read + decision workflow + persistence + audit', () => {
   test('empty state, simulate alarm, decide, persist across reopen', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);

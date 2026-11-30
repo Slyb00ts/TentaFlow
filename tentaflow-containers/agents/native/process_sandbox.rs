@@ -1,4 +1,4 @@
-// ============ File: process_sandbox.rs — native filesystem and process confinement ============
+// ============ File: process_sandbox.rs - native filesystem and process confinement ============
 
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ mod linux_sandbox_net;
 /// installed at all is the gap between "start the node from a desktop session"
 /// and "this machine will never do it". The cause therefore travels as a
 /// variant, while `Display` keeps the exact sentences the probes used to bail
-/// with — every log line and every `to_string()` still reads as before.
+/// with - every log line and every `to_string()` still reads as before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxUnavailable {
     /// No `/usr/bin/sandbox-exec` (macOS) and no `/usr/bin/bwrap` (Linux).
@@ -27,7 +27,7 @@ pub enum SandboxUnavailable {
     /// `bwrap` is installed but the kernel refuses it the unprivileged user
     /// namespace it confines with. Ubuntu 23.10+ ships
     /// `kernel.apparmor_restrict_unprivileged_userns=1`, which denies it to any
-    /// program without an AppArmor profile granting `userns` — the binary being
+    /// program without an AppArmor profile granting `userns` - the binary being
     /// present said nothing about whether it could run.
     UserNamespacesDenied,
     /// The macOS supervisor entry point never ran in this process, so nothing
@@ -124,7 +124,14 @@ fn bwrap_can_unshare() -> bool {
         }
     }
     let answer = std::process::Command::new(BWRAP)
-        .args(["--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "/bin/true"])
+        .args([
+            "--unshare-all",
+            "--die-with-parent",
+            "--ro-bind",
+            "/",
+            "/",
+            "/bin/true",
+        ])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -140,7 +147,7 @@ fn bwrap_can_unshare() -> bool {
 /// process that was SIGKILLed, and "is anything still using it" cannot be
 /// answered by looking at the directory: a relay that has created its directory
 /// but not yet bound its socket looks exactly like a dead one. Time heuristics
-/// are no better — a slow start is not a death.
+/// are no better - a slow start is not a death.
 ///
 /// So ownership is an exclusive `flock`, and ONE ordering makes the sweep's
 /// question answerable without ever guessing:
@@ -152,7 +159,7 @@ fn bwrap_can_unshare() -> bool {
 /// The invariant that follows is the whole design: **a directory has carried a
 /// swept name only since an instant at which its lock was already held.** A
 /// crash before step 3 therefore leaves a staging name, which is out of the
-/// sweep's scope by construction — so the sweep never has to reason about a
+/// sweep's scope by construction - so the sweep never has to reason about a
 /// half-built root, and a concurrent claim is invisible to it until it is
 /// already locked. The cost of that guarantee is that an interrupted claim
 /// leaks one empty staging directory, which is the OS tmp cleanup's to reclaim;
@@ -205,7 +212,7 @@ mod private_root {
         /// Removes roots of `prefix` left behind by a process that died without
         /// dropping them. Only this euid's directories are considered, only
         /// those carrying the published name, and only those whose lock is free
-        /// — so a live claim, bound or not, survives.
+        /// - so a live claim, bound or not, survives.
         pub fn sweep(prefix: &str) {
             let parent = std::env::temp_dir();
             let Ok(entries) = std::fs::read_dir(&parent) else {
@@ -222,7 +229,7 @@ mod private_root {
                     continue;
                 }
                 // A published root of this build always has a lock file, so the
-                // absence of one means this is not a root this build produced —
+                // absence of one means this is not a root this build produced -
                 // a directory from an earlier build, or someone else's naming
                 // collision. Leaving it is the only answer that cannot delete
                 // live state; the OS tmp cleanup reclaims it.
@@ -389,8 +396,8 @@ pub fn process_birthtime(pid: i32) -> Result<(u64, u64)> {
 }
 
 /// The first thing every binary that can host a sandbox does: this process may
-/// have been started as one of the sandbox's own helpers — the macOS supervisor
-/// or the Linux in-namespace proxy forwarder — rather than as the application.
+/// have been started as one of the sandbox's own helpers - the macOS supervisor
+/// or the Linux in-namespace proxy forwarder - rather than as the application.
 /// `Some(code)` means the helper ran and the caller must exit with that code.
 pub fn maybe_run_sandbox_entrypoint() -> Option<i32> {
     #[cfg(target_os = "macos")]
@@ -495,7 +502,7 @@ pub struct ProxyEndpoint {
 impl ProxyEndpoint {
     /// Names the endpoint for a process that did not open the transport: the
     /// bridge is told the loopback address by the component that owns the
-    /// proxy, plus — where the sandbox has no route to the host — the path of
+    /// proxy, plus - where the sandbox has no route to the host - the path of
     /// the unix socket that component opened for it.
     pub fn from_parts(address: std::net::SocketAddr, socket: Option<PathBuf>) -> Result<Self> {
         validate_proxy_address(address)?;
@@ -598,7 +605,7 @@ impl ProxyTransport {
 ///
 /// It is the single thing a session's sandbox reaches outside its own profile:
 /// the instance's HOME, history, caches, tmp and engine configuration stay
-/// private, while the credential file is the ACCOUNT's one file — a refresh
+/// private, while the credential file is the ACCOUNT's one file - a refresh
 /// token that rotates on use cannot live in per-instance copies, because the
 /// copies would rotate apart and all but the last would be retired at the
 /// provider.
@@ -704,7 +711,7 @@ pub struct ProcessSandbox {
 impl ProcessSandbox {
     /// Where this policy's supervisor keeps its state, on a platform that has
     /// one. Linux tears a sandbox down through the pid namespace, so the answer
-    /// there is `None` — and the bridge, which never asks, is why this is
+    /// there is `None` - and the bridge, which never asks, is why this is
     /// unused on a Linux build of THIS file. Core calls it on both platforms.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn supervisor_root(&self) -> Option<&Path> {
@@ -765,7 +772,7 @@ impl ProcessSandbox {
     /// The source is checked before anything is mounted or linked: a regular file
     /// reached without a symbolic link in any component, outside every grant this
     /// sandbox already makes, and inside a real directory. The destination must
-    /// be inside the private profile — it is the profile that is disposable, and
+    /// be inside the private profile - it is the profile that is disposable, and
     /// a destination anywhere else would be a grant nobody asked for.
     pub fn with_credential(mut self, exposure: CredentialExposure) -> Result<Self> {
         let source = exposure.source();
@@ -821,25 +828,19 @@ impl ProcessSandbox {
         #[cfg(target_os = "linux")]
         // Linux confines by namespaces and bind mounts, so a `bwrap` that can
         // create them is the whole requirement and there is no supervisor,
-        // coalition or window server to probe — those `None`s carry that
+        // coalition or window server to probe - those `None`s carry that
         // absence, they are not a check passed.
         return {
             let binary = Path::new(BWRAP).is_file();
-            classify(
-                binary,
-                binary.then(bwrap_can_unshare),
-                None,
-                None,
-                None,
-            )
+            classify(binary, binary.then(bwrap_can_unshare), None, None, None)
         };
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         return Err(SandboxUnavailable::NoSandboxBinary);
     }
 
     /// Drops the cached namespace probe, so the next `check_available` measures
-    /// again. Called after something changed the answer on purpose — installing
-    /// the AppArmor profile — instead of waiting out the cache.
+    /// again. Called after something changed the answer on purpose - installing
+    /// the AppArmor profile - instead of waiting out the cache.
     pub fn forget_availability_probe() {
         #[cfg(target_os = "linux")]
         {
@@ -953,7 +954,7 @@ impl ProcessSandbox {
             // source: the policy has to allow THAT path, and the ancestors are
             // what the lookup walks through. The link itself is covered by the
             // private root's rules, the source's siblings and the rest of the
-            // account's directory are not — they are not named here at all.
+            // account's directory are not - they are not named here at all.
             for ancestor in credential.source().ancestors() {
                 profile.push_str(&format!(
                     "(allow file-read-metadata (literal {}))\n",
@@ -1290,7 +1291,7 @@ mod tests {
                 Some(true),
                 Err(SandboxUnavailable::MissingCoalition),
             ),
-            // The GUI cause the plan names — a node started over SSH, with a
+            // The GUI cause the plan names - a node started over SSH, with a
             // working supervisor and a coalition of its own.
             (
                 true,
@@ -1335,8 +1336,8 @@ mod tests {
         );
     }
 
-    /// Every `.to_string()` consumer — the node picker's diagnostic, the deploy
-    /// refusal, the installer log — reads these sentences, so the cause split
+    /// Every `.to_string()` consumer - the node picker's diagnostic, the deploy
+    /// refusal, the installer log - reads these sentences, so the cause split
     /// must not have reworded any of them.
     #[test]
     fn every_cause_keeps_the_sentence_its_callers_already_print() {
@@ -1582,7 +1583,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(10);
             let daemon_file = workspace.join("daemon.pid");
             // The daemon opens the file BEFORE it prints its pid into it, so the
-            // file's existence is not the pid being there yet — an existence test
+            // file's existence is not the pid being there yet - an existence test
             // followed by a read races the write it is waiting for. The READ is
             // what the deadline is for: an absent file and one that is still
             // empty are the same answer, "not written yet".
@@ -1824,9 +1825,7 @@ mod tests {
         // probe starts bwrap for real, so a host denying unprivileged
         // namespaces refuses the policy before there is an argv to inspect.
         if let Some(reason) = unprivileged_netns_denial() {
-            eprintln!(
-                "SKIP linux_sandbox_carries_its_proxy_without_sharing_the_network: {reason}"
-            );
+            eprintln!("SKIP linux_sandbox_carries_its_proxy_without_sharing_the_network: {reason}");
             return;
         }
         let root = tempfile::tempdir().unwrap();
@@ -2034,7 +2033,7 @@ mod tests {
 
     /// Relays are opened per sandbox run, so opening one while another is
     /// starting is ordinary. The sweep that each `open` runs must not touch a
-    /// live relay — including one that has not bound its socket yet, which is
+    /// live relay - including one that has not bound its socket yet, which is
     /// what a filesystem or connect-based sweep could not tell from a dead one.
     #[test]
     #[cfg(target_os = "linux")]
@@ -2238,7 +2237,7 @@ mod tests {
                 "SKIP real_linux_sandbox_only_reaches_its_proxy: {reason}. \
                  This host denies unprivileged user/network namespaces \
                  (kernel.apparmor_restrict_unprivileged_userns=1), so the \
-                 sandbox under test cannot start at all — nothing is asserted."
+                 sandbox under test cannot start at all - nothing is asserted."
             );
             return;
         }

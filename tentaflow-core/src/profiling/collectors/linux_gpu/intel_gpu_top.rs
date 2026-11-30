@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux_gpu/intel_gpu_top.rs — Intel GPU sampler that spawns
+// File: collectors/linux_gpu/intel_gpu_top.rs - Intel GPU sampler that spawns
 // `intel_gpu_top -J -s 1000` (streaming JSON, 1 s sampling) and tees one row
 // per sample into a CSV artifact. Each row carries `engines.Render/3D/0.busy`
 // as `compute_pct`. Memory and per-kernel data are not exposed by
@@ -278,7 +278,7 @@ fn reader_loop(
 
     // intel_gpu_top -J emits a stream of JSON objects pretty-printed across
     // multiple lines. We accumulate text and try to parse whenever brace depth
-    // returns to zero — robust to whitespace and to the leading "[" some
+    // returns to zero - robust to whitespace and to the leading "[" some
     // versions emit when wrapping the stream as a JSON array.
     let mut buf = String::new();
     let mut depth: i32 = 0;
@@ -328,7 +328,7 @@ fn reader_loop(
 /// Returns `None` if the document is malformed or lacks the expected key path.
 ///
 /// Field path: `engines."Render/3D/0".busy` (newer builds) or
-/// `engines.Render.busy` (older builds — best-effort fallback).
+/// `engines.Render.busy` (older builds - best-effort fallback).
 fn parse_intel_gpu_top_sample(text: &str) -> Option<f32> {
     // Strip optional leading `,` (intel_gpu_top wraps samples as JSON array).
     let trimmed = text.trim_start_matches(|c: char| c == ',' || c.is_whitespace());

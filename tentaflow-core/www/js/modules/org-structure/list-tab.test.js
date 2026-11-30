@@ -114,7 +114,7 @@ const toastUndo = () => [...document.querySelectorAll('tf-toast tf-button')].pop
 test('the table has a row per holder and per vacancy, with the manager above each', async () => {
   await mount();
   assert.deepEqual(table().rows.map((r) => [r.person.value, r.reportsTo]), [
-    ['Anna Nowak', '—'],
+    ['Anna Nowak', '-'],
     [I18n.t('org_structure.vacancy'), 'Anna Nowak'],
     ['Jan Zawisza', 'Anna Nowak'],
     ['Ola Kowal', 'Anna Nowak'],

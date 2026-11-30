@@ -1,9 +1,9 @@
-// ===== File: tier.rs — KV-cache tiering: VRAM pages spill to pinned RAM and NVMe in chunks =====
+// ===== File: tier.rs - KV-cache tiering: VRAM pages spill to pinned RAM and NVMe in chunks =====
 // SPEC §5.4: the spill unit is a contiguous multi-MB chunk per (sequence,
 // layer-group; one group spanning all layers), never page-by-page to disk.
 // Chunk layout: for each layer l, one contiguous run per spillable REGION
 // (K/V slabs for f16/fp8; packed codes + scales for the rotational store), so
-// a single layer's data is a handful of contiguous slices — the streamed
+// a single layer's data is a handful of contiguous slices - the streamed
 // attention path restores per layer with one copy per (chunk, region). The
 // NVMe file reuses freed extents (chunks are size-quantized, so an exact-size
 // free list keeps the file bounded by the peak working set); pinned-RAM chunks
@@ -109,7 +109,7 @@ pub struct TierManager {
     device: Arc<dyn Device>,
     /// Global indices of the layers whose KV is spilled/restored/staged. Dense
     /// and rotational models list every layer (`0..n_layers`); the hybrid
-    /// `qwen35moe` path lists ONLY its attention layers — the DeltaNet layers
+    /// `qwen35moe` path lists ONLY its attention layers - the DeltaNet layers
     /// keep a resident recurrent state that is never paged. Chunks pack these
     /// layers by their position in this list (the "compact" index), so a
     /// hybrid chunk holds ~10 attention layers, not all 41.
@@ -399,7 +399,7 @@ impl TierManager {
     }
 
     /// Demote warm chunks to the NVMe file (FIFO) until under the RAM budget.
-    /// In `Ram` mode exhaustion is a hard error — there is nowhere to demote.
+    /// In `Ram` mode exhaustion is a hard error - there is nowhere to demote.
     /// File extents freed by earlier restores are reused before growing.
     fn enforce_ram_budget(&mut self) -> Result<()> {
         while self.ram_used > self.cfg.ram_budget_bytes {

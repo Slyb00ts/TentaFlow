@@ -1,4 +1,4 @@
-// ============ File: project-studio-access.js — Project Studio UI projections of authoritative server access ============
+// ============ File: project-studio-access.js - Project Studio UI projections of authoritative server access ============
 
 export const PROJECT_AREAS = ['tasks', 'board', 'sprints', 'roadmap', 'modules', 'changelog', 'releases', 'tests', 'environments', 'repos', 'knowledge', 'docs', 'chat', 'security', 'security.confidential', 'settings'];
 export const PERMISSION_LEVELS = ['none', 'read', 'write', 'admin'];

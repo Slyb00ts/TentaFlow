@@ -4,7 +4,7 @@
 //
 // To jest brakujacy klocek tensor parallel dla FFN. `gate`/`up` dziela sie po
 // wierszach (kazda karta dostaje swoj kawalek wymiaru posredniego), a `down`
-// po kolumnach zjada dokladnie ten kawalek — dzieki temu na cala warstwe FFN
+// po kolumnach zjada dokladnie ten kawalek - dzieki temu na cala warstwe FFN
 // przypada JEDNA wymiana, a nie dwie.
 use forge_engine::cluster::Cluster;
 use forge_engine::multi_gpu::{DeviceCapability, WorkKind};
@@ -13,7 +13,7 @@ use forge_hal::{Pool, PoolSizes};
 use forge_types::{MemKind, QuantKind};
 use std::time::Instant;
 
-/// Zapis f32 jako f16 bez zewnetrznej zaleznosci — probe ma byc samowystarczalny.
+/// Zapis f32 jako f16 bez zewnetrznej zaleznosci - probe ma byc samowystarczalny.
 fn f16_bytes(value: f32) -> [u8; 2] {
     let bits = value.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
@@ -190,7 +190,7 @@ fn main() {
         r.len()
     );
     // Karty sumuja swoje zakresy osobno, wiec kolejnosc dodawania f32 jest inna
-    // niz na jednej karcie — zgodnosc jest NUMERYCZNA, nie bitowa. Miara to
+    // niz na jednej karcie - zgodnosc jest NUMERYCZNA, nie bitowa. Miara to
     // wzgledne L2 calego wektora, bo pojedyncze pola bliskie zeru daja wysoka
     // roznice wzgledna przy zaniedbywalnej bezwzglednej (tu 2,1e-4 przy
     // 3,1e-5 bezwzglednej).
@@ -226,7 +226,7 @@ fn main() {
         whole_time = whole_time.min(t1.elapsed().as_secs_f64());
     }
     // UWAGA: te 0,87x to NIE jest werdykt o tensor parallel. Pojedyncza
-    // macierz nie ma z czego oplacic wymiany — redukcja kosztuje ~11 us przy
+    // macierz nie ma z czego oplacic wymiany - redukcja kosztuje ~11 us przy
     // 44 us liczenia. Zysk pojawia sie na CALEJ warstwie, gdzie `gate`/`up`
     // licza sie rownolegle po wierszach, a wymiana jest tylko JEDNA na warstwe:
     // `tp_layer_probe` mierzy tam 1,25x dla samego FFN.

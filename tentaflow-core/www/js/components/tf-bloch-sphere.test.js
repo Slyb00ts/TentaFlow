@@ -1,8 +1,8 @@
 // =============================================================================
 // File: components/tf-bloch-sphere.test.js
 // Description: <tf-bloch-sphere> is a picture, so what is tested is the maths
-// behind it — the slerp that makes a gate look like a turn, purity, the camera
-// projection — plus the parts a screen reader and a keyboard actually reach.
+// behind it - the slerp that makes a gate look like a turn, purity, the camera
+// projection - plus the parts a screen reader and a keyboard actually reach.
 // =============================================================================
 
 import '../sdk-runtime/_dom-test-harness.js';

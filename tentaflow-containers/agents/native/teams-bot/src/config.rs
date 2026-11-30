@@ -25,17 +25,17 @@ pub struct MeetingConfig {
     /// Sciezka do pliku z Ed25519 secret key (32 bajty raw). None = ephemeral.
     pub secret_key_path: Option<String>,
 
-    /// Ed25519 secret key w formacie hex (64 znaki) — priorytet nad secret_key_path.
+    /// Ed25519 secret key w formacie hex (64 znaki) - priorytet nad secret_key_path.
     /// Uzywany przez MeetingManager ktory generuje klucz i przekazuje env-em do kontenera.
     pub secret_key_hex: Option<String>,
 
     /// Stały klucz sesji/meeting_id przekazywany przez host. Uzywany do dopasowania
-    /// sesji w `meeting_sessions` tworzonej przez MeetingManager — router zapisze
+    /// sesji w `meeting_sessions` tworzonej przez MeetingManager - router zapisze
     /// transkrypty pod tym kluczem. None = bot wygeneruje uuid przy kazdym join.
     pub meeting_id_override: Option<String>,
 
     /// Wlacza LAN mDNS discovery. Domyslnie false bo teams-bot jest serwerem
-    /// QUIC do ktorego host laczy sie po znanym endpoint_id + porcie — nie
+    /// QUIC do ktorego host laczy sie po znanym endpoint_id + porcie - nie
     /// potrzebuje byc discoverable, a mDNS broadcast na docker bridge powodowal
     /// ze host widzial go jako kandydata do parowania w mesh.
     #[serde(default)]
@@ -69,7 +69,7 @@ pub struct MeetingConfig {
     #[serde(default = "default_chunk_duration")]
     pub chunk_duration_ms: u32,
 
-    /// Prog ciszy w milisekundach — po tym czasie VAD uznaje koniec wypowiedzi
+    /// Prog ciszy w milisekundach - po tym czasie VAD uznaje koniec wypowiedzi
     #[serde(default = "default_silence_threshold")]
     pub silence_threshold_ms: u32,
 
@@ -91,7 +91,7 @@ pub struct MeetingConfig {
     pub summarization_interval_sec: u64,
 
     /// Ile minut historii transkrypcji trzymamy w rolling bufferze. Starsze wpisy
-    /// sa odrzucane. LLM dostaje okno z ostatnich N minut — bez tego dlugie
+    /// sa odrzucane. LLM dostaje okno z ostatnich N minut - bez tego dlugie
     /// spotkania dawalyby context overflow.
     #[serde(default = "default_transcript_buffer_minutes")]
     pub transcript_buffer_minutes: u64,
@@ -102,7 +102,7 @@ pub struct MeetingConfig {
     pub summarization_min_entries: usize,
 
     /// Jezyk prompta transcription_summarization (pl/en/de/es/fr). Dopasowany
-    /// do seeda w DB — patrz tentaflow-core/src/db/seed.rs.
+    /// do seeda w DB - patrz tentaflow-core/src/db/seed.rs.
     #[serde(default = "default_meeting_language")]
     pub meeting_language: String,
 }
@@ -152,7 +152,7 @@ fn default_meeting_language() -> String {
 }
 
 /// Fallback path to the Silero VAD model when `VAD_MODEL_PATH` is absent.
-/// Only the container mount point — Core always passes the explicit path
+/// Only the container mount point - Core always passes the explicit path
 /// (manifest `[[required_asset]].env_var`). None means the VadDetector runs
 /// on the RMS fallback.
 fn default_vad_model_path() -> Option<String> {
@@ -167,7 +167,7 @@ impl MeetingConfig {
     pub fn load(path: &Path) -> Result<Self> {
         if path.exists() {
             let content = std::fs::read_to_string(path)
-                .with_context(|| format!("Nie mozna odczytac pliku konfiguracji: {}", path.display()))?;
+                .with_context(|| format!("Nie można odczytać pliku konfiguracji: {}", path.display()))?;
 
             // Pusty plik / specjalny `/dev/null` -> traktuj jak brak konfigu i
             // uzyj env-owej sciezki. Native subprocess bota wskazuje na pusty
@@ -178,7 +178,7 @@ impl MeetingConfig {
             }
 
             let mut config: MeetingConfig = toml::from_str(&content)
-                .with_context(|| format!("Bledny format TOML w: {}", path.display()))?;
+                .with_context(|| format!("Błędny format TOML w: {}", path.display()))?;
 
             config.validate()?;
             Ok(config)
@@ -243,11 +243,11 @@ impl MeetingConfig {
 
     /// Walidacja poprawnosci konfiguracji.
     fn validate(&mut self) -> Result<()> {
-        // meeting_url moze byc pusty — kontener startuje bez spotkania,
+        // meeting_url moze byc pusty - kontener startuje bez spotkania,
         // URL podaje sie pozniej komenda join przez QUIC
 
         if self.chunk_duration_ms < 100 || self.chunk_duration_ms > 5000 {
-            anyhow::bail!("chunk_duration_ms musi byc w zakresie 100-5000");
+            anyhow::bail!("chunk_duration_ms musi być w zakresie 100-5000");
         }
 
         Ok(())
@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn parse_missing_meeting_url_fails() {
-        // Brak wymaganego pola meeting_url — serde powinno zwrocic blad
+        // Brak wymaganego pola meeting_url - serde powinno zwrocic blad
         let toml_str = r#"
             auth_cookies_path = "/tmp/cookies.json"
         "#;
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn parse_missing_auth_cookies_path_fails() {
-        // Brak wymaganego pola auth_cookies_path — serde powinno zwrocic blad
+        // Brak wymaganego pola auth_cookies_path - serde powinno zwrocic blad
         let toml_str = r#"
             meeting_url = "https://teams.microsoft.com/l/meetup-join/test"
         "#;
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn validate_accepts_empty_meeting_url() {
-        // Pusty meeting_url jest OK — kontener startuje bez spotkania, czeka na join
+        // Pusty meeting_url jest OK - kontener startuje bez spotkania, czeka na join
         let toml_str = r#"
             meeting_url = ""
             auth_cookies_path = "/tmp/cookies.json"
@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn parse_ignores_unknown_fields() {
-        // TOML z nieznanymi polami — serde powinno je zignorowac (deny_unknown_fields nie jest ustawione)
+        // TOML z nieznanymi polami - serde powinno je zignorowac (deny_unknown_fields nie jest ustawione)
         let toml_str = r#"
             meeting_url = "https://teams.microsoft.com/l/meetup-join/test"
             auth_cookies_path = "/tmp/cookies.json"

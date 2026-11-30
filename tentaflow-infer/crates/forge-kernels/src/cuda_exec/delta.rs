@@ -1,14 +1,14 @@
-// ===== File: delta.rs — the recurrent mixer on CUDA =====
+// ===== File: delta.rs - the recurrent mixer on CUDA =====
 //
 // Split out for the same reason the mixture was: it is the one other part with
 // a memory model of its own. Nine intermediate buffers that no other operation
-// names, and a state that outlives the step — every token folds itself into a
+// names, and a state that outlives the step - every token folds itself into a
 // matrix that the next token reads.
 //
 // The FOLD here is genuinely sequential and not a shortcut. A recurrence cannot
 // be widened the way a projection can: token t+1 reads the matrix token t wrote.
 // What can be widened is everything AROUND it, and that turned out to be almost
-// all of it — see `op_delta_net`.
+// all of it - see `op_delta_net`.
 
 use super::{CudaExec, Quantized};
 use crate::DeltaStateLayout;
@@ -32,7 +32,7 @@ pub(super) struct DeltaScratch {
     alpha: DevBuffer,
     beta_raw: DevBuffer,
     /// Query, key and value of ONE CHUNK, convolved, normalized and repeated to
-    /// cover the value heads — everything the fold reads.
+    /// cover the value heads - everything the fold reads.
     q32: DevBuffer,
     k32: DevBuffer,
     v: DevBuffer,
@@ -47,7 +47,7 @@ pub(super) struct DeltaScratch {
     o: DevBuffer,
     /// Its gated normalization, for EVERY row. The output projection that
     /// reads it is stateless, so keeping every row lets it run once over the
-    /// weights instead of once per token — which at this width is the
+    /// weights instead of once per token - which at this width is the
     /// difference between reading nine megabytes and reading them `tokens`
     /// times.
     normed: DevBuffer,
@@ -108,15 +108,15 @@ impl CudaExec {
     /// One projection of every row of the step, straight into a scratch slot.
     ///
     /// Not `matmul`, because that writes an `Act` and these four outputs are
-    /// not activations the vocabulary names — they are this operation's
+    /// not activations the vocabulary names - they are this operation's
     /// insides. Same kernels and the same format table, though; a recurrent
     /// layer's projections are quantized like every other.
     ///
-    /// And unlike every other, they do NOT quantize the ACTIVATION — neither to
+    /// And unlike every other, they do NOT quantize the ACTIVATION - neither to
     /// e4m3 for a prompt nor to int8 for a step, which is why this is not
-    /// `gemv_decode`. Both halves of both were measured. Neither buys anything —
+    /// `gemv_decode`. Both halves of both were measured. Neither buys anything -
     /// e4m3 gave 69 tok/s against 68, int8 48,7 against 48,8, because what costs
-    /// here is the sequential fold and not these four multiplications — and both
+    /// here is the sequential fold and not these four multiplications - and both
     /// cost accuracy: e4m3 took the reference comparison from 0,545% of logit
     /// spread to 2,931% with a genuine swap in the leading five, int8 took the
     /// step-by-step one from 0,443% to 0,573%. A recurrence composes its input
@@ -190,7 +190,7 @@ impl CudaExec {
         // kolumnę wartości w rejestrach linii i rozkłada głowicę na trzydzieści
         // dwa bloki zamiast na dwa, więc krok generacji ma czym zakryć opóźnienie
         // pamięci: zmierzone 65 us wobec 6 us na warstwę. Układ jest własnością
-        // WYKONAWCY — poza tym skanem nikt tu w macierz nie zagląda.
+        // WYKONAWCY - poza tym skanem nikt tu w macierz nie zagląda.
         let value_key =
             self.kernels.preferred_delta_state_layout(d_state) == DeltaStateLayout::ValueKey;
 
@@ -239,7 +239,7 @@ impl CudaExec {
 
                 // Everything between the two projections except the fold is a
                 // function of ONE token, so it does not have to be walked token
-                // by token — and walking it was what a prompt actually cost
+                // by token - and walking it was what a prompt actually cost
                 // here. The convolution, both head norms, the repeat and both
                 // gates come out of one launch for the whole chunk.
                 self.kernels.deltanet_prepare_f16(
@@ -271,7 +271,7 @@ impl CudaExec {
                     &self.stream,
                 )?;
                 // The checkpoint of the chunk's last token IS the window the
-                // next chunk starts from — same layout, so it is a copy and not
+                // next chunk starts from - same layout, so it is a copy and not
                 // a recomputation. It has to happen after the prepare and
                 // before the next one, which the stream already guarantees.
                 self.device.copy(
@@ -282,7 +282,7 @@ impl CudaExec {
                     checkpoint_bytes,
                     &self.stream,
                 )?;
-                // The fold, and only the fold, is sequential — and it is
+                // The fold, and only the fold, is sequential - and it is
                 // sequential INSIDE one launch, which is the difference between
                 // a kernel per token and a kernel per chunk.
                 // Długi kawałek dostaje wariant TRWAŁY, który przypisuje osnowie
@@ -353,7 +353,7 @@ impl CudaExec {
         // ONE pass over the output weights for the whole step. Everything above
         // is sequential because it carries state; this is not, and leaving it
         // inside the loop made a prompt read the same nine megabytes once per
-        // token — per layer.
+        // token - per layer.
         self.project(out_w, self.buf(out), &s.normed, rows)?;
         Ok(())
     }

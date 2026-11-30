@@ -1,4 +1,4 @@
-// ===== File: skills/mod.rs — Skills curator (Harness §3.2 grouping/umbrella
+// ===== File: skills/mod.rs - Skills curator (Harness §3.2 grouping/umbrella
 // mechanism). Report-then-apply collection maintenance: an auxiliary LLM proposes
 // merge / umbrella / archive actions over the skill index, an admin approves a
 // subset, apply mutates the `skills` table with a reversible pre-apply snapshot. =====

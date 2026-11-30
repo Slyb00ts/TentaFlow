@@ -1,10 +1,10 @@
 // =============================================================================
 // File: components/tf-code-editor.tokenizers.test.js
-// Description: Tests for the tf-code-editor tokenizer bank — the six languages
+// Description: Tests for the tf-code-editor tokenizer bank - the six languages
 // added for Code Studio (Rust, C#, HTML, CSS, shell, TOML) plus regressions for
 // the seven that shipped before. `tokenizeLine` is module-private (the module
 // pulls DOM-only dependencies), so its real source region is sliced out of the
-// component file and evaluated in isolation — the code under test is the code
+// component file and evaluated in isolation - the code under test is the code
 // that ships.
 // =============================================================================
 
@@ -69,7 +69,7 @@ function clsOf(doc, text) {
   return hit ? hit.cls : null;
 }
 
-// Every token must be a forward, non-overlapping range — the renderer paints
+// Every token must be a forward, non-overlapping range - the renderer paints
 // them in order and silently drops anything that goes backwards.
 function assertOrdered(doc, label) {
   for (const { line, toks } of doc) {

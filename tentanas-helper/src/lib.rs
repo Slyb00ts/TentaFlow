@@ -1,9 +1,9 @@
 // =============================================================================
-// File: tentanas-helper/src/lib.rs — the TentaNas privilege-channel catalog.
+// File: tentanas-helper/src/lib.rs - the TentaNas privilege-channel catalog.
 //
 // Every privileged system command TentaNas can run is one variant of
 // `HelperCommand`. The variant resolves to an absolute program path plus an
-// argv it builds itself — there is no shell and no string interpolation, and
+// argv it builds itself - there is no shell and no string interpolation, and
 // the validation rules live HERE, compiled into both sides of the channel:
 //
 //   * core (tentaflow-core::tentanas::broker) serializes a command as one JSON
@@ -16,7 +16,7 @@
 // tentanas-helper", the attack surface of the channel is exactly this file.
 // Keep it narrow: no generic "run program", no self-update, no mount outside
 // paths the catalog owns. `VERSION` must match between core and the installed
-// wrapper — a mismatch is fail-closed on both ends.
+// wrapper - a mismatch is fail-closed on both ends.
 //
 // Two shapes of entry, both validated here (`Plan`):
 //
@@ -26,7 +26,7 @@
 //            service config is validate → temp file → atomic rename → reload →
 //            verify → roll back, which is not one exec and must not be split
 //            into several sudo calls that could stop half-way. Builtins
-//            therefore ALWAYS cross the channel as a helper invocation — with
+//            therefore ALWAYS cross the channel as a helper invocation - with
 //            `sudo -n` in mode A and `sudo -S <shipped helper>` in mode B.
 // =============================================================================
 
@@ -37,7 +37,7 @@ use serde::{Deserialize, Serialize};
 
 /// One line to the system log from anywhere in this library. The wrapper
 /// binary logs every command the same way; facts that no bounded journal field
-/// may drop — an evicted skip-set entry, say — are written here as well, where
+/// may drop - an evicted skip-set entry, say - are written here as well, where
 /// nothing rotates them away but the system's own log policy.
 #[cfg(target_os = "linux")]
 pub(crate) fn syslog_notice(message: &str) {
@@ -67,7 +67,7 @@ pub(crate) fn syslog_notice(_message: &str) {}
 
 // The executing side of the channel (the root wrapper: builtins, configfs,
 // the elastic executor) needs POSIX file APIs and only ever runs on the NAS
-// host. The catalog — types, validation, plans — compiles everywhere, because
+// host. The catalog - types, validation, plans - compiles everywhere, because
 // core links it on every platform it builds for (Windows included).
 #[cfg(unix)]
 pub mod actions;
@@ -97,7 +97,7 @@ pub enum SelfTestKind {
 }
 
 /// What `zpool scrub` is asked to do. Resume resolves to the same argv as
-/// Start — OpenZFS resumes a paused scrub when `zpool scrub` is issued again.
+/// Start - OpenZFS resumes a paused scrub when `zpool scrub` is issued again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ScrubAction {
@@ -343,7 +343,7 @@ pub enum HelperCommand {
     /// their new state. It names the
     /// operation id of THE fault the admin confirmed, and the helper admits
     /// the Sync only while that is the recorded cause (`fault_unacknowledged`
-    /// otherwise) — a request queued over one fault acknowledges no newer
+    /// otherwise) - a request queued over one fault acknowledges no newer
     /// one. Nothing but an admin's confirm may set it, and a scheduler never
     /// does. Absent means no acknowledgement.
     ElasticSync {
@@ -361,7 +361,7 @@ pub enum HelperCommand {
     ElasticFix { array_id: String, owner: elastic::ElasticOwner, operation_id: String, disk: String },
     /// One more data disk, on a LIVE array. The union is never taken down.
     ElasticAddDisk { array_id: String, owner: elastic::ElasticOwner, operation_id: String, disk: elastic::ElasticDiskSpec },
-    /// Undoes an unfinished add of `disk` — only while the disk provably never
+    /// Undoes an unfinished add of `disk` - only while the disk provably never
     /// joined the share. Removes the last data slot, and erases nothing but
     /// the filesystem this add gave the disk.
     ElasticAddDiskAbort { array_id: String, owner: elastic::ElasticOwner, operation_id: String, disk: elastic::ElasticDiskSpec },
@@ -420,7 +420,7 @@ pub enum HelperCommand {
     /// It carries the disk's IDENTITY beside the device path and re-resolves
     /// the two against this node's own inventory, because a device name is
     /// not an identity: a kernel rename between reboots is how a wipe reaches
-    /// a disk nobody meant. `bytes` is part of that identity — a disk that
+    /// a disk nobody meant. `bytes` is part of that identity - a disk that
     /// came back with a different size is a different disk.
     ///
     /// `release_journal` is the array_id of the Elastic Array whose kept
@@ -433,7 +433,7 @@ pub enum HelperCommand {
     /// The last gate before anything is written is an exclusive open of the
     /// block device. The kernel refuses it whenever the device carries a
     /// filesystem mounted in ANY mount namespace, which is the only check
-    /// that sees an Elastic Array branch — those live in the union process's
+    /// that sees an Elastic Array branch - those live in the union process's
     /// private namespace and are invisible to `lsblk` and to `/proc/mounts`
     /// on the host. There is no force flag: that refusal is the answer.
     DiskWipe {
@@ -480,7 +480,7 @@ pub enum HelperCommand {
         pool: String,
         action: ScrubAction,
     },
-    /// `zpool trim [-c|-s] <pool>` — hands the free space back to the SSDs
+    /// `zpool trim [-c|-s] <pool>` - hands the free space back to the SSDs
     /// (plan-02 §5.10, research R7). Whole-pool only: ZFS accepts a device
     /// list, and a catalog that took one would need to allowlist device paths
     /// for an operation nothing in the app trims per-device.
@@ -494,14 +494,14 @@ pub enum HelperCommand {
     },
     /// `zpool import` with no pool: lists what the host can see.
     ZpoolImportScan {},
-    /// Import by GUID — names collide across nodes, GUIDs do not.
+    /// Import by GUID - names collide across nodes, GUIDs do not.
     ZpoolImport {
         guid: String,
         /// Empty = keep the pool's own name.
         new_name: String,
         force: bool,
     },
-    /// `zpool add <pool> <vdev>` — grows the pool by one top-level vdev.
+    /// `zpool add <pool> <vdev>` - grows the pool by one top-level vdev.
     ZpoolAdd {
         pool: String,
         vdev: VdevSpec,
@@ -565,7 +565,7 @@ pub enum HelperCommand {
     },
     /// Destroys a dataset or a snapshot; `recursive` adds `-r`. `deferred`
     /// adds `-d` and is snapshot-only: it is how a PROTECTED snapshot is
-    /// deleted — the destruction is recorded and happens the moment the hold
+    /// deleted - the destruction is recorded and happens the moment the hold
     /// goes away, instead of failing on the hold or destroying data now.
     ZfsDestroy {
         name: String,
@@ -585,7 +585,7 @@ pub enum HelperCommand {
         snapshot: String,
         recursive: bool,
     },
-    /// `zfs hold [-r] tentanas:protected <snapshot>` — a protected snapshot
+    /// `zfs hold [-r] tentanas:protected <snapshot>` - a protected snapshot
     /// (plan-02 §5.10). The tag is not an argument: there is exactly one hold
     /// this app owns, and a caller that could name the tag could release
     /// somebody else's.
@@ -593,7 +593,7 @@ pub enum HelperCommand {
         snapshot: String,
         recursive: bool,
     },
-    /// `zfs release [-r] tentanas:protected <snapshot>` — the counterpart, and
+    /// `zfs release [-r] tentanas:protected <snapshot>` - the counterpart, and
     /// the ONLY way protection ever comes off. Core builds it in exactly one
     /// place: the executor of an approved four-eyes request (§5.10). The
     /// catalog still has no `zfs destroy -R`, which would take a held snapshot
@@ -603,7 +603,7 @@ pub enum HelperCommand {
         recursive: bool,
     },
     /// `destroy_newer` adds `-r`, which destroys the snapshots taken after
-    /// the target — the UI lists them and retype-gates the request.
+    /// the target - the UI lists them and retype-gates the request.
     ZfsRollback {
         snapshot: String,
         destroy_newer: bool,
@@ -632,7 +632,7 @@ pub enum HelperCommand {
     /// it does not exist yet. Nothing else in `smb.conf` is touched.
     SmbIncludeEnsure {},
     /// Builtin: removes exactly the marker block again and unlinks the
-    /// app-owned include file — the uninstall counterpart of the above.
+    /// app-owned include file - the uninstall counterpart of the above.
     SmbIncludeRemove {},
     /// Builtin: replaces `/etc/samba/tentanas.conf` with the content on stdin.
     /// Validates the document against the parameter allowlist, writes a
@@ -651,7 +651,7 @@ pub enum HelperCommand {
     /// cannot explain.
     NfsRdmaSet {},
     /// Builtin: removes the app-owned nfs.conf drop-in and closes the RDMA
-    /// listener again — used both when the last share drops the transport and
+    /// listener again - used both when the last share drops the transport and
     /// by the uninstall. There is no "write rdma=n" shape: `[nfsd] rdma`
     /// defaults to off, so a file saying so would be a footprint that changes
     /// nothing.
@@ -672,12 +672,12 @@ pub enum HelperCommand {
     /// the daemon refuses it.
     ///
     /// TRAP: `ksmbd.control --reload` only re-reads shares and users.
-    /// ksmbd.conf(5) states that a change to a GLOBAL parameter — which
-    /// `interfaces` and `bind interfaces only` are — takes effect only after
+    /// ksmbd.conf(5) states that a change to a GLOBAL parameter - which
+    /// `interfaces` and `bind interfaces only` are - takes effect only after
     /// restarting ksmbd.mountd, so the builtin restarts when the `[global]`
     /// section changed and reloads when only shares did.
     KsmbdConfigWrite {},
-    /// Builtin: shuts ksmbd down and removes the app-owned config again — the
+    /// Builtin: shuts ksmbd down and removes the app-owned config again - the
     /// teardown counterpart, and what runs when the last share drops SMB
     /// Direct or the exposure guard refuses the node's RDMA interface.
     KsmbdConfigClear {},
@@ -701,7 +701,7 @@ pub enum HelperCommand {
         guests: bool,
     },
     /// Builtin: mounts another node's share under `/mnt/tentanas/<name>`.
-    /// Always NFS — see `tentanas/fleet_mounts.rs` for why. `transport` is
+    /// Always NFS - see `tentanas/fleet_mounts.rs` for why. `transport` is
     /// decided by the mounting node from what the source published.
     FleetMount {
         source: String,
@@ -722,7 +722,7 @@ pub enum HelperCommand {
     /// --show-cursor --lines=<limit> [--after-cursor=<cursor>]`: the syslog
     /// lines `vfs_full_audit` wrote, which only root may read.
     ///
-    /// The identifier is NOT an argument — the same reason `ZfsHold` does not
+    /// The identifier is NOT an argument - the same reason `ZfsHold` does not
     /// take its tag: a caller that could name the unit could read any service's
     /// log through the channel. `cursor` is journald's own opaque position, so
     /// a collection continues EXACTLY where the last one stopped instead of
@@ -760,7 +760,7 @@ pub enum HelperCommand {
     /// mounted, so `/sys/kernel/config/{target,nvmet}` exist.
     ///
     /// WHY this is ours to do: in a normal installation `target.service`
-    /// (targetcli-fb) or `nvmet.service` loads these modules — and §3.4
+    /// (targetcli-fb) or `nvmet.service` loads these modules - and §3.4
     /// forbids enabling either, because they would restore a configuration
     /// from a second source of truth. So nothing else on the node loads them,
     /// and without this a fresh node has no `/sys/kernel/config/target` at all
@@ -771,7 +771,7 @@ pub enum HelperCommand {
     /// does not get the other's modules loaded.
     BlockModulesLoad { protocol: String },
     /// Builtin: makes the kernel serve ONE iSCSI target exactly as described
-    /// by the `block::IscsiTargetSpec` on stdin — backstores, LUNs, ALUA port
+    /// by the `block::IscsiTargetSpec` on stdin - backstores, LUNs, ALUA port
     /// groups, the initiator allowlist, the portals and CHAP.
     ///
     /// The spec travels on stdin and not as arguments because the CHAP secrets
@@ -783,11 +783,11 @@ pub enum HelperCommand {
     /// kernel interface it drives is a directory tree, and this writes it.
     IscsiTargetApply {},
     /// Builtin: takes one app-created iSCSI target, its ACLs, portals, LUNs
-    /// and backstores back out of configfs. Only the named target — a
+    /// and backstores back out of configfs. Only the named target - a
     /// hand-made target on the same node is left alone.
     IscsiTargetRemove { iqn: String },
     /// Builtin: "Rozłącz" for ONE allowlisted initiator of one app-created
-    /// iSCSI target — a session RESET (MAJOR 27, L1 measured on rig11): the
+    /// iSCSI target - a session RESET (MAJOR 27, L1 measured on rig11): the
     /// initiator's ACL and its mapped LUNs are removed, which drops the
     /// session within ~50 ms, and re-created at once exactly as the apply
     /// would (`block::plan_session_reset`). The client logs back in by itself
@@ -797,7 +797,7 @@ pub enum HelperCommand {
     /// The `block::IscsiTargetSpec` travels on stdin for the same reason as
     /// `IscsiTargetApply {}`: re-creating the ACL writes its CHAP secrets, and
     /// a secret never becomes an argv word. The only argument is the
-    /// initiator IQN — a name the admin reads on the screen. No session id,
+    /// initiator IQN - a name the admin reads on the screen. No session id,
     /// ISID or TSIH crosses the channel: the helper finds the session itself.
     ///
     /// Refused before any write, with a stable `refused:<code>` head the core
@@ -813,7 +813,7 @@ pub enum HelperCommand {
     /// object shared with another subsystem stays: both are node-wide objects,
     /// not properties of the subsystem being removed.
     NvmetSubsystemRemove { nqn: String },
-    /// Builtin: READ-ONLY — reports the controllers attached to this node's
+    /// Builtin: READ-ONLY - reports the controllers attached to this node's
     /// nvmet subsystems, from `/sys/kernel/debug/nvmet`.
     ///
     /// WHY this needs the channel at all: configfs describes what a subsystem
@@ -835,7 +835,7 @@ pub enum HelperCommand {
     /// builtin because a runtime write without the drop-in (or the reverse)
     /// would leave the node with a limit the UI does not describe.
     ArcLimitSet { max_bytes: u64 },
-    /// Builtin: removes the app-owned modprobe drop-in again — the uninstall
+    /// Builtin: removes the app-owned modprobe drop-in again - the uninstall
     /// counterpart. The running module keeps its current value until the next
     /// boot; lowering it back is the kernel's default, not ours to guess.
     ArcLimitClear {},
@@ -906,7 +906,7 @@ const ZPOOL: &[&str] = &["/usr/sbin/zpool", "/usr/bin/zpool", "/sbin/zpool"];
 const ZFS: &[&str] = &["/usr/sbin/zfs", "/usr/bin/zfs", "/sbin/zfs"];
 
 /// The one user hold this app places on a snapshot it protects. Public so
-/// core and its tests name the same tag the wrapper builds the argv from —
+/// core and its tests name the same tag the wrapper builds the argv from -
 /// and so a reader of the catalog can see there is no command that drops it.
 pub const PROTECTED_HOLD_TAG: &str = "tentanas:protected";
 const SMBSTATUS: &[&str] = &["/usr/bin/smbstatus", "/usr/sbin/smbstatus", "/sbin/smbstatus"];
@@ -917,7 +917,7 @@ const APPARMOR_PARSER: &[&str] = &["/usr/sbin/apparmor_parser", "/sbin/apparmor_
 /// it, in the directory the AppArmor service loads at boot.
 pub const BWRAP_APPARMOR_PATH: &str = "/etc/apparmor.d/bwrap";
 /// The ABI the profile declares. The `userns` rule exists from AppArmor 4 on,
-/// which is also the first release that restricts unprivileged namespaces — a
+/// which is also the first release that restricts unprivileged namespaces - a
 /// host without it has nothing to lift.
 const APPARMOR_ABI_4: &str = "/etc/apparmor.d/abi/4.0";
 /// The whole profile. Unconfined apart from naming the program, so it grants
@@ -937,7 +937,7 @@ pub const MOUNT_ROOT: &str = "/mnt/";
 // ----- files and identities the share layer owns ---------------------------------
 
 /// The distribution's own Samba config. The channel only ever adds or removes
-/// the marker block below in it — every other line belongs to the admin.
+/// the marker block below in it - every other line belongs to the admin.
 pub const SMB_CONF_PATH: &str = "/etc/samba/smb.conf";
 /// The file the app OWNS: every share section it generates lives here and
 /// nothing else does, so a rewrite can never lose a hand-written share.
@@ -953,8 +953,8 @@ pub const NFS_CONF_PATH: &str = "/etc/nfs.conf.d/tentanas.conf";
 // ----- the second SMB backend: ksmbd on RDMA only (§5.4b) --------------------------
 
 /// ksmbd's configuration file. The WHOLE file is ours: ksmbd exists on a
-/// TentaNas node for exactly one reason — serving SMB Direct on the RDMA
-/// interfaces — and nothing else configures it.
+/// TentaNas node for exactly one reason - serving SMB Direct on the RDMA
+/// interfaces - and nothing else configures it.
 pub const KSMBD_CONF_PATH: &str = "/etc/ksmbd/ksmbd.conf";
 /// ksmbd keeps its own password database, so a share account has to be written
 /// once per backend from the same password (`KsmbdUserSet` next to
@@ -989,7 +989,7 @@ pub const AUDIT_RULES_PATH: &str = "/etc/audit/rules.d/tentanas.rules";
 /// app means `ausearch -k` finds exactly our events and the teardown can
 /// recognise them; the share name goes into the rule's own key suffix.
 pub const AUDIT_RULE_KEY: &str = "tentanas";
-/// The syslog identifier `vfs_full_audit` writes under — smbd's own. Fixed,
+/// The syslog identifier `vfs_full_audit` writes under - smbd's own. Fixed,
 /// never an argument: see `SmbAuditRead`.
 pub const SMB_AUDIT_IDENTIFIER: &str = "smbd";
 /// The marker `vfs_full_audit` starts every line with.
@@ -1000,7 +1000,7 @@ pub const SMB_AUDIT_MAX_LINES: u32 = 20_000;
 /// The ONE `full_audit:prefix` the app generates: user, client address, share.
 /// The parser that turns a syslog line back into a row counts on exactly these
 /// three fields in exactly this order, so the value is pinned here and the
-/// root-side validation refuses any other — a share configured with a
+/// root-side validation refuses any other - a share configured with a
 /// different prefix would produce rows attributed to the wrong share.
 pub const SMB_AUDIT_PREFIX: &str = "%u|%I|%S";
 
@@ -1042,7 +1042,7 @@ pub const FLEET_MOUNT_ROOT: &str = "/mnt/tentanas/";
 // ----- the ARC limit ---------------------------------------------------------------
 
 /// The running module's ARC cap. Writable as root, effective immediately, gone
-/// after a reboot — hence the drop-in below.
+/// after a reboot - hence the drop-in below.
 pub const ARC_MAX_SYSFS_PATH: &str = "/sys/module/zfs/parameters/zfs_arc_max";
 /// The drop-in the app OWNS in full. A separate file (not `zfs.conf`) so a
 /// rewrite can never lose a line the admin put there, and so the uninstall can
@@ -1061,7 +1061,7 @@ pub const ARC_MAX_RAM_PERCENT: u64 = 90;
 /// core so the "what will be written" preview and the write cannot drift.
 pub fn arc_modprobe_file(max_bytes: u64) -> String {
     format!(
-        "# Managed by TentaFlow TentaNas — this whole file belongs to the app.\n\
+        "# Managed by TentaFlow TentaNas - this whole file belongs to the app.\n\
          # It is rewritten when the ARC limit changes and removed on uninstall.\n\
          options zfs zfs_arc_max={max_bytes}\n"
     )
@@ -1089,7 +1089,7 @@ pub fn validate_arc_max(max_bytes: u64, ram_bytes: u64) -> Result<(), CatalogErr
 }
 
 /// `MemTotal` of this host in bytes, 0 when `/proc/meminfo` cannot be read.
-/// The catalog needs it to bound the ARC limit on the root side too — core's
+/// The catalog needs it to bound the ARC limit on the root side too - core's
 /// check is a convenience, this one is the rule.
 pub fn meminfo_total_bytes() -> u64 {
     std::fs::read_to_string("/proc/meminfo")
@@ -1106,7 +1106,7 @@ pub fn meminfo_total_bytes() -> u64 {
 
 /// Block devices the catalog accepts: whole disks only, by kernel name.
 /// Partitions, device-mapper, loop and anything with a path component are
-/// refused — the channel is for physical disks.
+/// refused - the channel is for physical disks.
 pub fn validate_device(device: &str) -> Result<(), CatalogError> {
     let Some(name) = device.strip_prefix("/dev/") else {
         return Err(CatalogError::InvalidArgument(format!(
@@ -1126,7 +1126,7 @@ pub fn validate_device(device: &str) -> Result<(), CatalogError> {
     }
 }
 
-/// `sdX..`, `vdX..`, `hdX..` (letters only), `nvmeXnY`, `mmcblkX` — the
+/// `sdX..`, `vdX..`, `hdX..` (letters only), `nvmeXnY`, `mmcblkX` - the
 /// shapes `lsblk` reports for disks. Digits after `sd*` mean a partition.
 fn whole_disk_name(name: &str) -> bool {
     if let Some(rest) = name
@@ -1194,7 +1194,7 @@ pub fn validate_share_name(name: &str) -> Result<(), CatalogError> {
 }
 
 /// A journald cursor as `--show-cursor` prints it: `s=…;i=…;b=…;m=…;t=…;x=…`.
-/// It is an opaque position, so the catalog does not parse its parts — it only
+/// It is an opaque position, so the catalog does not parse its parts - it only
 /// refuses anything that is not the alphabet journald uses, which is what keeps
 /// a cursor from carrying a second journalctl argument into the argv.
 pub fn validate_journal_cursor(cursor: &str) -> Result<(), CatalogError> {
@@ -1209,7 +1209,7 @@ pub fn validate_journal_cursor(cursor: &str) -> Result<(), CatalogError> {
     }
 }
 
-/// A share user: `^[a-z_][a-z0-9_-]{0,31}$` — the portable shape `useradd`
+/// A share user: `^[a-z_][a-z0-9_-]{0,31}$` - the portable shape `useradd`
 /// accepts, so the account the helper creates is never a surprise.
 pub fn validate_share_user(name: &str) -> Result<(), CatalogError> {
     let ok = (1..=32).contains(&name.len())
@@ -1245,7 +1245,7 @@ pub fn validate_share_path(path: &str) -> Result<(), CatalogError> {
     }
 }
 
-/// `/mnt/tentanas/<share>` and nothing else — the only place the channel is
+/// `/mnt/tentanas/<share>` and nothing else - the only place the channel is
 /// willing to mount a remote filesystem or to remove a directory.
 pub fn validate_fleet_mountpoint(path: &str) -> Result<(), CatalogError> {
     let Some(name) = path.strip_prefix(FLEET_MOUNT_ROOT) else {
@@ -1311,7 +1311,7 @@ pub fn validate_nfs_network(value: &str) -> Result<(), CatalogError> {
 /// Every option listed here is a BARE FLAG. The options that carry a value are
 /// in `validate_export_option` instead, each with the rule that checks the
 /// value: a value is as much a part of the line the kernel will act on as the
-/// name is, and nothing downstream reads it — `exportfs` has no dry run.
+/// name is, and nothing downstream reads it - `exportfs` has no dry run.
 const EXPORT_OPTIONS: &[&str] = &[
     "rw",
     "ro",
@@ -1335,7 +1335,7 @@ const EXPORT_OPTIONS: &[&str] = &[
 /// the array's own id, which is a UUID, so a UUID is the only shape accepted
 /// here: `exportfs` would also take a small decimal number, but nothing in
 /// this app writes one, and an allowance nobody exercises is an allowance
-/// nobody checks. Case-insensitive hex in 8-4-4-4-12 groups — no braces, no
+/// nobody checks. Case-insensitive hex in 8-4-4-4-12 groups - no braces, no
 /// `urn:uuid:` prefix, no `0x`, which is also what keeps a path, a comma or a
 /// shell character out of the option list.
 fn validate_fsid(value: &str) -> Result<(), CatalogError> {
@@ -1408,11 +1408,11 @@ pub fn validate_export_line(line: &str) -> Result<(), CatalogError> {
 /// Shared with core so the preview and the write cannot drift.
 ///
 /// One `-w <path> -p rwa -k tentanas-<share>` per export: a WATCH, never a
-/// syscall rule — a syscall rule is global and would audit the whole host,
+/// syscall rule - a syscall rule is global and would audit the whole host,
 /// which is the noise the UI already warns about at a hundredth of the scale.
 pub fn audit_rules_file(exports: &[(String, String)]) -> String {
     let mut out = String::from(
-        "# Managed by TentaFlow TentaNas — this whole file belongs to the app.\n\
+        "# Managed by TentaFlow TentaNas - this whole file belongs to the app.\n\
          # One watch per NFS export whose share turned \"Audit access\" on.\n\
          # The events land in the HOST's audit log (ausearch -k tentanas), not\n\
          # in the app's access log: NFS has no per-export audit module.\n",
@@ -1469,7 +1469,7 @@ pub fn validate_audit_rules(text: &str) -> Result<(), CatalogError> {
 /// exists exactly while the transport is on; TCP-only is its absence.
 pub fn nfs_conf_file() -> String {
     format!(
-        "# Managed by TentaFlow TentaNas — this whole file belongs to the app.\n\
+        "# Managed by TentaFlow TentaNas - this whole file belongs to the app.\n\
          # It is written when a share turns the RDMA transport on and removed\n\
          # when the last one drops it or the app is uninstalled.\n\
          [nfsd]\n\
@@ -1608,7 +1608,7 @@ const SMB_VFS_OBJECTS: &[&str] = &[
 ];
 
 /// The whole app-owned include file: section headers and allowlisted
-/// `key = value` lines only. Values may not contain a newline (they cannot —
+/// `key = value` lines only. Values may not contain a newline (they cannot -
 /// lines are split first) nor the `;`/`#` that would start a trailing comment
 /// smbd reads differently than we generated it.
 ///
@@ -1654,7 +1654,7 @@ pub fn validate_smb_config(text: &str) -> Result<(), CatalogError> {
             )));
         }
         // Nothing in the parameter allowlists hands a value to a shell, so
-        // shell metacharacters are not the boundary here — `shadow:snapprefix`
+        // shell metacharacters are not the boundary here - `shadow:snapprefix`
         // is a regex and legitimately needs `^…$`.
         if !value_is_plain(value) {
             return Err(invalid(format!("value of '{key}' contains a reserved character")));
@@ -1715,7 +1715,7 @@ const KSMBD_GLOBAL_PARAMETERS: &[&str] = &[
 /// Share parameters of the app-owned ksmbd config. Deliberately much shorter
 /// than the Samba list: ksmbd's only VFS modules are `acl_xattr` and
 /// `streams_xattr`, so there is no shadow_copy2, no recycle and no audit
-/// module to name here — which is exactly what the UI says the RDMA path
+/// module to name here - which is exactly what the UI says the RDMA path
 /// loses (§5.4b).
 const KSMBD_PARAMETERS: &[&str] = &[
     "path",
@@ -1734,7 +1734,7 @@ const KSMBD_PARAMETERS: &[&str] = &[
 
 /// The whole app-owned `/etc/ksmbd/ksmbd.conf`. ksmbd-tools ship no dry-run
 /// parser (`ksmbd.addshare` edits the file, it does not check one), so this
-/// IS the validation the write path relies on — hence the same shape of
+/// IS the validation the write path relies on - hence the same shape of
 /// allowlist as the Samba one rather than trust in our own generator.
 pub fn validate_ksmbd_config(text: &str) -> Result<(), CatalogError> {
     if text.len() > 512 * 1024 {
@@ -1850,7 +1850,7 @@ pub fn validate_pool_name(name: &str) -> Result<(), CatalogError> {
     Ok(())
 }
 
-/// `pool[/child…]` — the pool part is validated as a pool name, every
+/// `pool[/child…]` - the pool part is validated as a pool name, every
 /// further component as a plain component. Snapshots are NOT accepted here.
 pub fn validate_dataset_name(name: &str) -> Result<(), CatalogError> {
     if name.is_empty() || name.len() > 1024 {
@@ -1882,7 +1882,7 @@ pub fn validate_snapshot_name(name: &str) -> Result<(), CatalogError> {
     Ok(())
 }
 
-/// Accepts either shape — `zfs destroy` and `zfs get` take both.
+/// Accepts either shape - `zfs destroy` and `zfs get` take both.
 pub fn validate_dataset_or_snapshot(name: &str) -> Result<(), CatalogError> {
     if name.contains('@') {
         validate_snapshot_name(name)
@@ -1969,14 +1969,14 @@ const COMPRESSION_VALUES: &[&str] = &[
 
 /// Powers of two ZFS accepts as a record or volume block size, in both the
 /// suffixed spelling `zfs set` prints and the exact byte count `zfs list -p`
-/// reports — the UI round-trips whichever form it was shown.
+/// reports - the UI round-trips whichever form it was shown.
 const BLOCK_SIZES: &[&str] = &[
     "512", "1K", "2K", "4K", "8K", "16K", "32K", "64K", "128K", "256K", "512K", "1M", "2M", "4M",
     "8M", "16M", "1024", "2048", "4096", "8192", "16384", "32768", "65536", "131072", "262144",
     "524288", "1048576", "2097152", "4194304", "8388608", "16777216",
 ];
 
-/// Pool properties the channel may write. `ashift` is deliberately absent —
+/// Pool properties the channel may write. `ashift` is deliberately absent -
 /// it is fixed at creation and `zpool set` cannot change it anyway.
 const POOL_PROPERTIES: &[(&str, Shape)] = &[
     ("autotrim", Shape::Toggle),
@@ -2015,7 +2015,7 @@ const DATASET_PROPERTIES: &[(&str, Shape)] = &[
     ("copies", Shape::Choice(&["1", "2", "3"])),
 ];
 
-/// `1234`, `10G`, `1.5T` — the forms `zfs set` parses.
+/// `1234`, `10G`, `1.5T` - the forms `zfs set` parses.
 fn size_ok(value: &str) -> bool {
     if value.is_empty() || value.len() > 24 {
         return false;
@@ -2094,7 +2094,7 @@ pub fn validate_dataset_property(name: &str, value: &str) -> Result<(), CatalogE
 const MAX_VDEVS: usize = 64;
 const MAX_LEAVES: usize = 256;
 
-/// One top-level vdev on its own — what `zpool add` accepts.
+/// One top-level vdev on its own - what `zpool add` accepts.
 fn validate_vdev(vdev: &VdevSpec, seen: &mut Vec<String>) -> Result<(), CatalogError> {
     if !vdev.role.allows(vdev.kind) {
         return Err(invalid(format!(
@@ -2258,7 +2258,7 @@ impl HelperCommand {
     }
 
     /// Argument rules of the builtin entries. Their tools are looked up when
-    /// the action runs, not here — a validation failure must read the same on
+    /// the action runs, not here - a validation failure must read the same on
     /// a node without Samba as on one with it.
     fn validate_builtin(&self) -> Result<(), CatalogError> {
         if self.guards_storage() { return self.resolve_exec().map(|_| ()); }
@@ -2760,7 +2760,7 @@ impl HelperCommand {
                 validate_dataset_name(name)?;
                 if !name.contains('/') {
                     return Err(invalid(format!(
-                        "'{name}' is a pool root — create it with zpool create"
+                        "'{name}' is a pool root - create it with zpool create"
                     )));
                 }
                 let mut args = vec!["create".to_string()];
@@ -2802,12 +2802,12 @@ impl HelperCommand {
                 validate_dataset_or_snapshot(name)?;
                 if !name.contains('/') && !name.contains('@') {
                     return Err(invalid(format!(
-                        "'{name}' is a pool root — destroy it with zpool destroy"
+                        "'{name}' is a pool root - destroy it with zpool destroy"
                     )));
                 }
                 if *deferred && !name.contains('@') {
                     return Err(invalid(format!(
-                        "'{name}' is not a snapshot — deferred destroy exists only for snapshots"
+                        "'{name}' is not a snapshot - deferred destroy exists only for snapshots"
                     )));
                 }
                 let mut args = vec!["destroy".to_string()];
@@ -3013,7 +3013,7 @@ impl HelperCommand {
 
     /// Whether the command expects a raw payload on stdin: key material for
     /// the three `keylocation=prompt` operations, a service config document
-    /// for the three writers, a share password for the two user setters — the
+    /// for the three writers, a share password for the two user setters - the
     /// same password reaches both SMB backends and is never an argv word. For every
     /// other command the wrapper leaves stdin closed, so no catalog entry can
     /// be fed extra input.
@@ -3044,7 +3044,7 @@ impl HelperCommand {
         line
     }
 
-    /// The entry's name on the wire — the `cmd` tag the wrapper matches on.
+    /// The entry's name on the wire - the `cmd` tag the wrapper matches on.
     /// Read back from the serialized form so the listing and the pipe can
     /// never disagree about what an entry is called.
     pub fn variant_name(&self) -> String {
@@ -3058,7 +3058,7 @@ impl HelperCommand {
             .expect("catalog command serializes with its `cmd` tag")
     }
 
-    /// What the entry runs and what it is for — the two facts the Environment
+    /// What the entry runs and what it is for - the two facts the Environment
     /// tab shows in "what the helper may do". Exhaustive on purpose: a new
     /// catalog entry does not compile until it is described here, so the
     /// listing cannot silently fall behind the catalog.
@@ -3127,7 +3127,7 @@ impl HelperCommand {
             ),
             Self::ZfsRelease { .. } => (
                 "zfs",
-                "Take the tentanas:protected hold off — only an approved four-eyes request reaches this.",
+                "Take the tentanas:protected hold off - only an approved four-eyes request reaches this.",
             ),
             Self::ZfsRollback { .. } => ("zfs", "Roll a dataset back to one of its snapshots."),
             Self::ZfsClone { .. } => ("zfs", "Clone a snapshot into a new dataset."),
@@ -3213,7 +3213,7 @@ impl HelperCommand {
             Self::BwrapProfileLoad {} => ("apparmor_parser", "Load the bwrap AppArmor profile into the kernel."),
             Self::BlockModulesLoad { .. } => (
                 "builtin",
-                "Load the kernel target modules (LIO / nvmet) and mount configfs — nothing else on the node does it.",
+                "Load the kernel target modules (LIO / nvmet) and mount configfs - nothing else on the node does it.",
             ),
             Self::IscsiTargetApply {} => (
                 "builtin",
@@ -3256,7 +3256,7 @@ pub struct CatalogEntry {
     pub needs_stdin: bool,
 }
 
-/// One instance of every catalog variant. The arguments are placeholders — the
+/// One instance of every catalog variant. The arguments are placeholders - the
 /// listing only reads each entry's name, tool, description and stdin contract,
 /// never resolves or runs it. `every_catalog_variant_is_listed` keeps this in
 /// step with the enum.
@@ -3581,7 +3581,7 @@ mod tests {
         assert!(HelperCommand::ElasticSync { array_id: array_id.clone(), operation_id: operation_id.clone(), acknowledge_parity_fault: None,
             owner: elastic::ElasticOwner { org_id: "".into(), addon_id: "nas-owned".into() } }.plan().is_err());
         // The acknowledgement travels, and an older core's command without
-        // the field reads as NOT acknowledged — never the other way round.
+        // the field reads as NOT acknowledged - never the other way round.
         let acknowledged = HelperCommand::ElasticSync {
             array_id: array_id.clone(),
             owner: owner.clone(),
@@ -3731,8 +3731,8 @@ mod tests {
     }
 
     /// Owner decision (wave 7): `zpool detach` of the disk a hot spare
-    /// replaced. Both names are validated like `zpool offline`'s — no option,
-    /// no path outside /dev, no pool keyword — before the tool is looked up.
+    /// replaced. Both names are validated like `zpool offline`'s - no option,
+    /// no path outside /dev, no pool keyword - before the tool is looked up.
     #[test]
     fn zpool_detach_validates_the_pool_and_the_leaf() {
         let detach = |pool: &str, device: &str| HelperCommand::ZpoolDetach { pool: pool.into(), device: device.into() };
@@ -3881,8 +3881,8 @@ mod tests {
     }
 
     /// plan-02 §5.10: the catalog is the enforcement point. It can place the
-    /// protection and take it off, but the release is a SINGLE narrow entry —
-    /// exactly one release command, always on the app's own tag — and there is
+    /// protection and take it off, but the release is a SINGLE narrow entry -
+    /// exactly one release command, always on the app's own tag - and there is
     /// still no `zpool/zfs destroy -R`, which would take a held snapshot down
     /// with the dataset around it and so route around the approval.
     #[test]
@@ -4279,8 +4279,8 @@ mod tests {
     }
 
     /// The NFS half of §5.10: auditd watches on the export paths. The rules
-    /// file is the most dangerous document the channel carries — a syscall
-    /// rule would audit the whole host — so the parser accepts one shape only.
+    /// file is the most dangerous document the channel carries - a syscall
+    /// rule would audit the whole host - so the parser accepts one shape only.
     #[test]
     fn the_audit_rules_file_accepts_only_watches_on_our_own_paths() {
         let file = audit_rules_file(&[
@@ -4322,7 +4322,7 @@ mod tests {
     }
 
     /// The journal read is the only way core sees an audit line, and the unit
-    /// it reads is compiled in — a cursor may not smuggle a second argument.
+    /// it reads is compiled in - a cursor may not smuggle a second argument.
     #[test]
     fn the_audit_read_pins_the_identifier_and_bounds_the_cursor() {
         let plan = HelperCommand::SmbAuditRead {
@@ -4501,7 +4501,7 @@ mod tests {
     fn the_nfs_drop_in_says_exactly_which_transport_the_server_adds() {
         assert_eq!(
             nfs_conf_file(),
-            "# Managed by TentaFlow TentaNas — this whole file belongs to the app.\n\
+            "# Managed by TentaFlow TentaNas - this whole file belongs to the app.\n\
              # It is written when a share turns the RDMA transport on and removed\n\
              # when the last one drops it or the app is uninstalled.\n\
              [nfsd]\n\
@@ -4572,7 +4572,7 @@ mod tests {
 
     #[test]
     fn the_block_target_entries_are_builtins_and_only_the_two_appliers_take_stdin() {
-        // The spec — CHAP and DH-HMAC-CHAP secrets included — travels on stdin
+        // The spec - CHAP and DH-HMAC-CHAP secrets included - travels on stdin
         // so it never becomes an argv word visible in `ps` or the audit line.
         for apply in [
             HelperCommand::IscsiTargetApply {},
@@ -4785,7 +4785,7 @@ mod tests {
     ///
     /// `describe` and `validate_builtin` are exhaustive matches, so the
     /// compiler holds those two. `builtin_label` ends in `_ => None` and
-    /// `catalog_examples` is a hand-written list — so a new Elastic variant
+    /// `catalog_examples` is a hand-written list - so a new Elastic variant
     /// missing from either would compile, and would then be routed to the
     /// EXEC channel: the wrapper would look for a program named after it,
     /// fail to find one, and the array operation would surface as a missing
@@ -4795,7 +4795,7 @@ mod tests {
     /// `elastic_replace_disk` passed all five checks above and still died at
     /// the wrapper, because `run` ends in `other => Err("… is not a builtin")`
     /// and the variant was never listed there. So the dispatch itself is
-    /// checked here, by reading its source rather than by calling it — calling
+    /// checked here, by reading its source rather than by calling it - calling
     /// it would format disks. A textual check is weaker than the compiler, but
     /// it is exactly as strong as the defect requires: a variant absent from
     /// `run` cannot appear in `run`'s text.
@@ -4835,7 +4835,7 @@ mod tests {
             );
             // `validate_builtin` is reached through `plan()`, which is what the
             // wrapper actually calls. The example specs are placeholders, so
-            // the verdict is not asserted — only that the command resolves to
+            // the verdict is not asserted - only that the command resolves to
             // its OWN builtin rather than to an exec entry.
             match example.plan() {
                 Ok(Plan::Builtin(label)) => assert_eq!(label, name.as_str()),
@@ -4867,7 +4867,7 @@ mod tests {
     ///
     /// It reached the wrapper before and died with "is not a builtin", which
     /// reads like a packaging fault, after the core had already written an
-    /// operation row and a job row — and only a succeeded `fix` cleared that
+    /// operation row and a job row - and only a succeeded `fix` cleared that
     /// row, so the click cost the array every later Sync, Scrub, mover run and
     /// disk addition. The core now refuses the request before it writes
     /// anything; this is the backstop for an older core, and it must not touch

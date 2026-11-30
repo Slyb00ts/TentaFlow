@@ -152,7 +152,7 @@ test('pause and resume wait on a node that does not lead the topic, and say whic
   };
   const away = actionsOf('aplikacja-lekarza').querySelector('[data-act="pause"]');
   assert.equal(away.hasAttribute('disabled'), true);
-  assert.equal(away.title, 'Ten topik prowadzi node Serwer B — odbiorcę wstrzymasz i wznowisz tam.');
+  assert.equal(away.title, 'Ten topik prowadzi node Serwer B - odbiorcę wstrzymasz i wznowisz tam.');
   away.click();
   assert.deepEqual(moves, []);
   const home = actionsOf('system-rozliczen').querySelector('[data-act="resume"]');

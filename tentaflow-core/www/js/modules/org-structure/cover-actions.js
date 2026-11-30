@@ -4,7 +4,7 @@
 //   sections and the person menu of the Lista tab): each action opens a window
 //   of the shared action module and turns its answer into real org writes.
 //   A person adds, changes and deletes their OWN absences; everything else
-//   (deputies, other people's absences) is `org.admin` — the server decides,
+//   (deputies, other people's absences) is `org.admin` - the server decides,
 //   this module only does not offer what it would refuse.
 //
 //   The window talks in the LAST day of an absence (inclusive); the wire end is

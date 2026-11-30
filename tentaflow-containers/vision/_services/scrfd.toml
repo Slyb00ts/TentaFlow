@@ -1,5 +1,5 @@
 # =============================================================================
-# Manifest serwisu SCRFD — detekcja twarzy (InsightFace).
+# Manifest serwisu SCRFD - detekcja twarzy (InsightFace).
 # Lekki (~3 MB), niska latencja, MIT license. Embedded native przez tract-onnx.
 # =============================================================================
 

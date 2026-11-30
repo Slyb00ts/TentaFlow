@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/playwright.config.js
-// Description: Playwright config — mesh-pairing tests plus M14/M15/M16 UI
+// Description: Playwright config - mesh-pairing tests plus M14/M15/M16 UI
 //              e2e tests. Each suite runs as a separate project so failures
 //              are isolated and binary spawning does not conflict.
 // =============================================================================

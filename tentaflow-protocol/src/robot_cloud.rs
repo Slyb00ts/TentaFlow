@@ -1,6 +1,6 @@
 // =============================================================================
 // File: robot_cloud.rs
-// Purpose: Binary CBOR protocol for robot vendor cloud accounts — the admin
+// Purpose: Binary CBOR protocol for robot vendor cloud accounts - the admin
 //          signs into the vendor account (Unitree today) from the addon install
 //          form or its settings, and Core returns the robots bound to it with
 //          what a LAN connection needs: serial, per-device key and, when the
@@ -11,7 +11,7 @@
 //          stays out of observation logs.
 //
 //          Append-only, and a rename is the one change that breaks every
-//          deployed peer while the round-trip tests stay green — ciborium tags
+//          deployed peer while the round-trip tests stay green - ciborium tags
 //          by NAME. A field added later MUST carry `#[serde(default)]`.
 // Example: MessageBody::RobotCloudBody(RobotCloudPayload::DevicesRequest {
 //              provider: "unitree".into(), region: "global".into(),

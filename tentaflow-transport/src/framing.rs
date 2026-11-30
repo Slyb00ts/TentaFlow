@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tentaflow-transport/src/framing.rs
-// Opis: Framing bidi streamow iroh — `[u32 big-endian length][CBOR payload]`.
+// Opis: Framing bidi streamow iroh - `[u32 big-endian length][CBOR payload]`.
 //       Uzywane symetrycznie w obu kierunkach. Limit 16 MiB chroni przed OOM
 //       przy uszkodzonej glowie ramki.
 // =============================================================================

@@ -1,10 +1,10 @@
 // =============================================================================
-// File: eskf.rs — Error-State Kalman Filter localization engine (positioning P-A).
-// Purpose: the lightweight fusion profile of UNIVERSAL_POSITIONING_PLAN §7 — fuse a
+// File: eskf.rs - Error-State Kalman Filter localization engine (positioning P-A).
+// Purpose: the lightweight fusion profile of UNIVERSAL_POSITIONING_PLAN §7 - fuse a
 // high-rate IMU (relative motion backbone) with drift-free absolute fixes (GNSS, and
 // altitude from a barometer) into ONE probabilistic state, emitting a canonical
 // `GlobalPose` with honest covariance + a source bitmask. Heterogeneous by design: an
-// absent sensor is just a missing update, never a crash — the estimate simply widens.
+// absent sensor is just a missing update, never a crash - the estimate simply widens.
 //
 // 15-state ESKF (Sola, "Quaternion kinematics for the error-state KF"):
 //   nominal: position p, velocity v (ENU m, m/s), orientation q (body→nav), accel
@@ -12,7 +12,7 @@
 // Nav frame = local ENU anchored at the FIRST GNSS fix (geo.rs converts fixes ↔ ENU
 // and the ENU pose ↔ WGS84). Before any fix the engine is scene-local (metric ENU,
 // arbitrary origin) and reports `SceneLocal`; once anchored it reports `Global`.
-// Pure Rust, no device deps — off-device testable on synthetic trajectories.
+// Pure Rust, no device deps - off-device testable on synthetic trajectories.
 // =============================================================================
 
 use nalgebra::{Matrix3, SMatrix, SVector, UnitQuaternion, Vector3};
@@ -162,7 +162,7 @@ impl EskfEngine {
 
     /// IMU predict step. `dt` is derived from consecutive sample timestamps; the first
     /// sample only seeds the clock (no integration). Non-finite samples are dropped.
-    /// Returns `true` iff the state was actually advanced (a prediction ran) — callers
+    /// Returns `true` iff the state was actually advanced (a prediction ran) - callers
     /// must not publish a pose for a dropped/seed-only sample.
     pub fn ingest_imu(&mut self, s: &ImuSample) -> bool {
         if !s.is_finite() {
@@ -250,7 +250,7 @@ impl EskfEngine {
         let dx: Vec15 = k * residual;
         self.inject(&dx);
         let i_kh = Mat15::identity() - k * h;
-        // Joseph: P = (I-KH)P(I-KH)ᵀ + K R Kᵀ — stays symmetric positive-definite.
+        // Joseph: P = (I-KH)P(I-KH)ᵀ + K R Kᵀ - stays symmetric positive-definite.
         self.cov = i_kh * self.cov * i_kh.transpose() + k * r * k.transpose();
     }
 
@@ -444,7 +444,7 @@ mod tests {
             e.ingest_imu(&imu(k * 10_000, LEVEL_ACCEL, [0.0; 3])); // 100 Hz, 0.5 s
         }
         assert!(e.cov[(IP, IP)] > p0, "unanchored prediction widens position covariance");
-        // A level static device stays put (gravity cancels) — position near zero.
+        // A level static device stays put (gravity cancels) - position near zero.
         assert!(e.position_enu().iter().all(|c| c.abs() < 0.5));
     }
 

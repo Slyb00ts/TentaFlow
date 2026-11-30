@@ -1,5 +1,5 @@
 // =============================================================================
-// File: carve.rs — folding one device frame into the scene's occupancy.
+// File: carve.rs - folding one device frame into the scene's occupancy.
 // Purpose: turn "the sensor saw this" into evidence about the building
 // (docs/SHARED_MAP_PLAN.md §3.2). Two halves that must stay together: the
 // points say where a surface IS, and the space the beam crossed to get there
@@ -10,7 +10,7 @@
 //   * `Odom` (Go2's `voxel_map_compressed`): the points arrive in the robot's
 //     own odometry frame, so the placement alone puts them in the scene. The
 //     pose is needed only to know WHERE the robot was, i.e. to carve and to draw
-//     its marker — so a frame without a fresh pose still contributes surfaces,
+//     its marker - so a frame without a fresh pose still contributes surfaces,
 //     it just cannot take anything away.
 //   * `Sensor` (phone, depth camera): the points are in the sensor's frame, so
 //     without a pose from the same instant they cannot be placed at all and the
@@ -109,7 +109,7 @@ pub struct CarveStats {
 
 /// Per-device carving state that outlives one frame. The window strategy needs
 /// the PREVIOUS window to know what disappeared, so this is the memory between
-/// two frames of the same session — not scene state, and dropped with the
+/// two frames of the same session - not scene state, and dropped with the
 /// session.
 #[derive(Debug, Clone, Default)]
 pub struct DeviceCarveState {
@@ -218,7 +218,7 @@ pub fn fold_frame(
 
 /// Amanatides–Woo traversal from the sensor to one measured point. Only cells
 /// that already hold geometry are touched, and the walk stops at the first cell
-/// this same frame reported as a surface — beyond that the beam was blocked, so
+/// this same frame reported as a surface - beyond that the beam was blocked, so
 /// what lies behind was not observed at all.
 #[allow(clippy::too_many_arguments)]
 fn carve_ray(
@@ -421,8 +421,8 @@ mod tests {
         }
     }
 
-    /// Sensor-frame points without a pose are refused. The alternative — using
-    /// the last known pose — is how a corridor gets smeared across a room.
+    /// Sensor-frame points without a pose are refused. The alternative - using
+    /// the last known pose - is how a corridor gets smeared across a room.
     #[test]
     fn a_depth_frame_without_a_pose_is_refused() {
         let mut g = grid();

@@ -9,7 +9,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow ML Studio — Mockupy v2</title>
+<title>TentaFlow ML Studio - Mockupy v2</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -34,11 +34,11 @@
   <p class="subtitle">
     Projekt-centryczny moduł ML: zaczynasz od <strong>Projektów</strong>, tworzysz nowy kreatorem (typ determinuje
     resztę), a wewnątrz projektu konfigurujesz schemat, oznaczasz dane i trenujesz. Wizardy pokazują KAŻDY krok
-    z realnymi polami i pomocą kontekstową — widać JAK zbudować rzeczy od zera, nie tylko stan końcowy.
+    z realnymi polami i pomocą kontekstową - widać JAK zbudować rzeczy od zera, nie tylko stan końcowy.
   </p>
 
   <div class="v2-note">
-    <strong>v2 — projekt-centryczny.</strong> Start = Projekty. Każdy z 6 typów projektu ma pełną ścieżkę
+    <strong>v2 - projekt-centryczny.</strong> Start = Projekty. Każdy z 6 typów projektu ma pełną ścieżkę
     od kreatora do wdrożonego modelu. Globalne (cross-project) są tylko dwa: <strong>Rejestr modeli</strong>
     i <strong>Biblioteka zasobów</strong>.
   </div>
@@ -86,14 +86,14 @@
   <div class="index-grid">
     <a class="index-card" href="f00-model.html"><div class="id">F0</div><h3>Model bazowy</h3><p>Krok 1: wybór modelu bazowego (Qwen3.5-0.8B / Llama-Guard / własny HF repo), pobranie wymaga hf_token.</p></a>
     <a class="index-card" href="f-dane.html"><div class="id">F·D</div><h3>Dane</h3><p>Krok 2: upload lub generacja danych + augmentacja zero-width, split train/eval, format (text, label).</p></a>
-    <a class="index-card" href="f01-kreator-finetune.html"><div class="id">F1</div><h3>Metoda treningu</h3><p>Krok 3: <strong>dwie prostopadłe osie</strong> — algorytm/cel (SFT/DPO) × parametryzacja (QLoRA/LoRA/DoRA/Full) z auto-estymatą VRAM i hiperparametrami.</p></a>
+    <a class="index-card" href="f01-kreator-finetune.html"><div class="id">F1</div><h3>Metoda treningu</h3><p>Krok 3: <strong>dwie prostopadłe osie</strong> - algorytm/cel (SFT/DPO) × parametryzacja (QLoRA/LoRA/DoRA/Full) z auto-estymatą VRAM i hiperparametrami.</p></a>
     <a class="index-card" href="f02-trening-live.html"><div class="id">F2</div><h3>Trening na żywo</h3><p>Live wykres loss+eval, pasek epoki/kroków, metryki, gauge VRAM, logi mono, Anuluj / Wznów, checkpointy.</p></a>
     <a class="index-card" href="f03-eksport-deploy.html"><div class="id">F3</div><h3>Eksport + deploy</h3><p>Formaty (GGUF / NVFP4 / MLX / ONNX / HF), benchmark wariantów vs baseline Claude (per-class P/R/F1, tok/s), deploy + TOML.</p></a>
   </div>
 
   <!-- 4. PROJEKT: ML TABELARYCZNE + ANOMALIE -->
   <div class="grp-title">4 · Projekt: ML tabelaryczne + anomalie<span class="ln"></span></div>
-  <div class="grp-note">Zastępuje stary <strong>m04</strong> — pełne pochodzenie kolumn i klas (źródło danych → role pól → cel → silnik).</div>
+  <div class="grp-note">Zastępuje stary <strong>m04</strong> - pełne pochodzenie kolumn i klas (źródło danych → role pól → cel → silnik).</div>
   <div class="index-grid">
     <a class="index-card" href="t-dane.html"><div class="id">T·D</div><h3>Dane (profil)</h3><p>Źródło tabelaryczne (xlsx/parquet/DB), profil kolumn z typami i mapowanie pól → role. Pochodzenie każdej kolumny.</p></a>
     <a class="index-card" href="t01-cel.html"><div class="id">T1</div><h3>Cel zadania</h3><p>Wybór celu: klasyfikacja / regresja / wykrywanie anomalii; kolumna celu i metryka z profilu danych.</p></a>
@@ -117,7 +117,7 @@
     <a class="index-card" href="d01-para.html"><div class="id">D1</div><h3>Para nauczyciel→uczeń</h3><p>Wybór modelu nauczyciela (Qwen3.6-27B) i ucznia, cel destylacji.</p></a>
     <a class="index-card" href="d02-prompty.html"><div class="id">D2</div><h3>Prompty / zbiór</h3><p>Zbiór promptów do generacji odpowiedzi nauczyciela, podgląd i augmentacja.</p></a>
     <a class="index-card" href="d03-trening.html"><div class="id">D3</div><h3>Trening ucznia</h3><p>Trening na odpowiedziach nauczyciela (live loss, VRAM, checkpointy).</p></a>
-    <a class="index-card" href="d04-porownanie.html"><div class="id">D4</div><h3>Porównanie</h3><p>Uczeń vs nauczyciel: jakość, tok/s, rozmiar, koszt — zysk z destylacji.</p></a>
+    <a class="index-card" href="d04-porownanie.html"><div class="id">D4</div><h3>Porównanie</h3><p>Uczeń vs nauczyciel: jakość, tok/s, rozmiar, koszt - zysk z destylacji.</p></a>
   </div>
 
   <!-- 7. PROJEKT: FINE-TUNING VISION/AUDIO/OBRAZ -->
@@ -131,19 +131,19 @@
   </div>
 
   <!-- 8. ARCHIWUM v1 -->
-  <div class="grp-title">8 · Archiwum v1 (NIE wzorzec — referencja)<span class="ln"></span></div>
+  <div class="grp-title">8 · Archiwum v1 (NIE wzorzec - referencja)<span class="ln"></span></div>
   <div class="grp-note">
     Stare ekrany <strong>zastąpione</strong> przez powyższe ścieżki projektowe. Zostawione <strong>tylko do porównania</strong>:
     m01 → Przegląd projektu, m02 → Dane projektu, m03 → R2, m04 → flow T1–T4, m05 → F1–F3, m06 → joby projektowe, m07 → Rejestr modeli.
     Docelowy system ich NIE zawiera.
   </div>
   <div class="index-grid">
-    <a class="index-card archive" href="m01-overview.html"><div class="id">M1 · arch.</div><h3>Przegląd (v1)</h3><p>Globalny pulpit KPI — zastąpiony przez Przegląd projektu (projekt-centryczny).</p></a>
-    <a class="index-card archive" href="m02-dane.html"><div class="id">M2 · arch.</div><h3>Dane i połączenia (v1)</h3><p>Drag-drop i mapowanie pól bez kontekstu projektu — przeniesione do zakładek danych projektu.</p></a>
-    <a class="index-card archive" href="m03-anotacja.html"><div class="id">M3 · arch.</div><h3>Studio anotacji (v1)</h3><p>Wcześniejsza anotacja — zastąpiona przez R2 (inny, projektowy model danych).</p></a>
-    <a class="index-card archive" href="m04-trenuj.html"><div class="id">M4 · arch.</div><h3>Trenuj/silniki (v1)</h3><p>Wrzucał w gotowy stan bez pochodzenia danych — rozbity na flow T1–T4.</p></a>
-    <a class="index-card archive" href="m05-finetuning.html"><div class="id">M5 · arch.</div><h3>Fine-tuning (v1)</h3><p>Nieprojektowy fine-tuning — rozwinięty w F1 + F2 + F3 oraz ścieżki vision/destylacja.</p></a>
-    <a class="index-card archive" href="m06-joby.html"><div class="id">M6 · arch.</div><h3>Joby i treningi (v1)</h3><p>Tabela jobów bez projektu — docelowo joby są projekt-aware (zakładka w projekcie).</p></a>
+    <a class="index-card archive" href="m01-overview.html"><div class="id">M1 · arch.</div><h3>Przegląd (v1)</h3><p>Globalny pulpit KPI - zastąpiony przez Przegląd projektu (projekt-centryczny).</p></a>
+    <a class="index-card archive" href="m02-dane.html"><div class="id">M2 · arch.</div><h3>Dane i połączenia (v1)</h3><p>Drag-drop i mapowanie pól bez kontekstu projektu - przeniesione do zakładek danych projektu.</p></a>
+    <a class="index-card archive" href="m03-anotacja.html"><div class="id">M3 · arch.</div><h3>Studio anotacji (v1)</h3><p>Wcześniejsza anotacja - zastąpiona przez R2 (inny, projektowy model danych).</p></a>
+    <a class="index-card archive" href="m04-trenuj.html"><div class="id">M4 · arch.</div><h3>Trenuj/silniki (v1)</h3><p>Wrzucał w gotowy stan bez pochodzenia danych - rozbity na flow T1–T4.</p></a>
+    <a class="index-card archive" href="m05-finetuning.html"><div class="id">M5 · arch.</div><h3>Fine-tuning (v1)</h3><p>Nieprojektowy fine-tuning - rozwinięty w F1 + F2 + F3 oraz ścieżki vision/destylacja.</p></a>
+    <a class="index-card archive" href="m06-joby.html"><div class="id">M6 · arch.</div><h3>Joby i treningi (v1)</h3><p>Tabela jobów bez projektu - docelowo joby są projekt-aware (zakładka w projekcie).</p></a>
   </div>
 
 </div>

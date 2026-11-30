@@ -1,10 +1,10 @@
-// ============ File: legal/types.rs — RODO document variant + DTOs ============
+// ============ File: legal/types.rs - RODO document variant + DTOs ============
 //
 // Variant taxonomy mirrors the three RODO/GDPR document templates the
 // generator emits:
-//   * `short`    — one-pager summary for end-user consent UI
-//   * `standard` — full information clause, default for production deploys
-//   * `full`     — extended legal pack including DPO contact + SCC clauses
+//   * `short`    - one-pager summary for end-user consent UI
+//   * `standard` - full information clause, default for production deploys
+//   * `full`     - extended legal pack including DPO contact + SCC clauses
 //
 // String form is stable and lands in the DB CHECK constraint
 // (`legal_documents.variant`) and on the wire (signed URL references), so it
@@ -32,7 +32,7 @@ impl RodoVariant {
     }
 
     /// Parse the canonical lowercase form. Returns `None` for any other
-    /// input — callers translate that into a typed error at the boundary.
+    /// input - callers translate that into a typed error at the boundary.
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
             "short" => Some(RodoVariant::Short),

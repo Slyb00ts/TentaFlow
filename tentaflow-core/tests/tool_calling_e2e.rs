@@ -1,4 +1,4 @@
-// ===== File: tests/tool_calling_e2e.rs — phase-1 tool-calling outcome: prompt-mode
+// ===== File: tests/tool_calling_e2e.rs - phase-1 tool-calling outcome: prompt-mode
 // post-processing extracts and coerces <tool_call> blocks (unit level, no model), and
 // a real GGUF model called through ModelRuntimeExecutor::execute_chat with one tool
 // spec produces a parsed tool_call (ignored e2e, env TENTAFLOW_LLAMA_TEST_MODEL). =====
@@ -8,7 +8,7 @@ use tentaflow_core::api::openai::types::{
 };
 use tentaflow_core::services::runtime::tool_calling;
 
-/// Tool spec shaped like the bundled `memory.memory_store` addon tool —
+/// Tool spec shaped like the bundled `memory.memory_store` addon tool -
 /// one required string and one integer the model tends to emit as a string.
 fn memory_store_tool() -> Tool {
     Tool {
@@ -154,7 +154,7 @@ mod llamacpp_prompt_mode {
         s
     }
 
-    /// Embedded llama.cpp service row — the engine_id is deliberately not a
+    /// Embedded llama.cpp service row - the engine_id is deliberately not a
     /// known manifest id so the catalog derives surfaces from the "llm"
     /// category fallback (deterministic Chat surface, text-only modalities).
     fn service_info() -> ServiceInfo {

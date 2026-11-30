@@ -13,7 +13,7 @@ import { followClient } from '/js/protocol/follow-client.js';
 
 let installed = false;
 
-// Rate-limit — jeden toast per (kategoria, id, status) co 10s. Zapobiega spamowi
+// Rate-limit - jeden toast per (kategoria, id, status) co 10s. Zapobiega spamowi
 // gdy peer flickeruje (multi-path iroh) albo deploy ma burst statusow.
 const lastToastAt = new Map();
 const TOAST_COOLDOWN_MS = 10_000;
@@ -24,7 +24,7 @@ function shouldToast(kind, id, status) {
   const last = lastToastAt.get(key) || 0;
   if (now - last < TOAST_COOLDOWN_MS) return false;
   lastToastAt.set(key, now);
-  // GC — usun stare entries > 60s
+  // GC - usun stare entries > 60s
   for (const [k, t] of lastToastAt) {
     if (now - t > 60_000) lastToastAt.delete(k);
   }
@@ -52,7 +52,7 @@ function handleServiceStatus(ev) {
   if (status === 'connected' && shouldToast('svc', name, status)) {
     toast(I18n.t('system_events.service_connected', { name, type }), 'success');
   } else if (status === 'disconnected' && shouldToast('svc', name, status)) {
-    const msg = ev.message ? ` — ${ev.message}` : '';
+    const msg = ev.message ? ` - ${ev.message}` : '';
     toast(I18n.t('system_events.service_disconnected', { name, type }) + msg, 'warn');
   }
   window.dispatchEvent(new CustomEvent('tf:service-status', { detail: ev }));

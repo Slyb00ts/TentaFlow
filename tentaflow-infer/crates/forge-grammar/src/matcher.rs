@@ -1,11 +1,11 @@
-// ===== File: matcher.rs — per-sequence grammar state + token-mask logic =====
+// ===== File: matcher.rs - per-sequence grammar state + token-mask logic =====
 // Holds one sequence's live parse state (the nondeterministic stack set plus
 // any incomplete trailing UTF-8 bytes) and turns it into a vocab mask: a token
 // is allowed iff appending its bytes keeps the grammar satisfiable. Byte
 // fragments that leave an incomplete UTF-8 scalar are allowed only when some
 // accepted codepoint can still complete them, so the constraint stays sound
 // for multi-byte / byte-fallback tokens. Allowed-token sets are cached per
-// parse state (the perf-critical bit — decode revisits few distinct states).
+// parse state (the perf-critical bit - decode revisits few distinct states).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};

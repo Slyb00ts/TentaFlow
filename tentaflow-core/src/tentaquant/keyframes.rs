@@ -1,4 +1,4 @@
-// ===== File: tentaquant/keyframes.rs — the recorded evolution of a run =====
+// ===== File: tentaquant/keyframes.rs - the recorded evolution of a run =====
 //
 // A T1 run may record one [`StateKeyframe`] per gate (plan §13.6, "record
 // evolution"): Bloch vectors, purity, the reduced density matrices of the
@@ -8,9 +8,9 @@
 // and the partner amplitudes and not just a picture of the state.
 //
 // Two consumers, one producer:
-//   * live — each frame goes out on the run stream as it is computed, so the
+//   * live - each frame goes out on the run stream as it is computed, so the
 //     run view animates while the run is still executing;
-//   * afterwards — the whole series is stored as ONE CBOR artifact in the
+//   * afterwards - the whole series is stored as ONE CBOR artifact in the
 //     lab's content store and `runs.keyframes_sha256` points at it, so a
 //     reader who never held the stream replays the same evolution.
 //
@@ -84,7 +84,7 @@ pub fn to_wire(frame: &Keyframe) -> StateKeyframe {
 }
 
 /// Keyframe budget of one run, from the options the caller sent. Unknown pair
-/// selections fall back to the gate's own qubits — the default of plan §13.6,
+/// selections fall back to the gate's own qubits - the default of plan §13.6,
 /// and the only selection whose cost does not grow with the register.
 pub fn options(top_k: u32, probs_top: u32, pairs: &str) -> KeyframeOptions {
     KeyframeOptions {

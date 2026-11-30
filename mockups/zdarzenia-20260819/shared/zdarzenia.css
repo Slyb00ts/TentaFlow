@@ -1,5 +1,5 @@
 /* =============================================================================
-   Przeglądarka zdarzeń — oś czasu, rejestr, inspektor.
+   Przeglądarka zdarzeń - oś czasu, rejestr, inspektor.
    Wzorzec interakcji: Trajectory z DeepSeek Harness (trzy tory, granice tur,
    pasmo asystenta rozcięte na TTFT i dekodowanie).
    ============================================================================= */
@@ -20,7 +20,7 @@
 .ev-chip[data-on] { border-color: var(--accent-1); color: var(--text); background: var(--accent-glow); }
 .ev-chip .dot { width: 7px; height: 7px; border-radius: 50%; }
 
-/* Pochodzenie ma własny kolor — to pierwszy wymiar, po którym się czyta. */
+/* Pochodzenie ma własny kolor - to pierwszy wymiar, po którym się czyta. */
 .o-code    { background: #60a5fa; }
 .o-api     { background: #f59e0b; }
 .o-addon   { background: #a78bfa; }

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/nvidia_nsys_parser.rs — Parser that converts the raw nsys
+// File: collectors/nvidia_nsys_parser.rs - Parser that converts the raw nsys
 // `.nsys-rep` artifact into normalized `TimelineEvent`s. We export the report
 // to SQLite via `nsys export --type sqlite` and stream raw rows from the
 // per-event tables (kernels, CUDA runtime, memcpy, NVTX, GPU metrics).
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn parser_handles_missing_session_info() {
-        // No TARGET_INFO_SESSION_START_TIME, no ANALYSIS_DETAILS — the
+        // No TARGET_INFO_SESSION_START_TIME, no ANALYSIS_DETAILS - the
         // fallback uses MIN(start) of any present table; for an empty DB
         // it returns 0 and parsing succeeds.
         let conn = Connection::open_in_memory().unwrap();

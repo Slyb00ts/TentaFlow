@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
 # Plik: eks_a10_probe_gen.py
-# Opis: Sondy kodowania wag dla EKS-A10 faza 0 — buduje przy T=512 kilkanaście
+# Opis: Sondy kodowania wag dla EKS-A10 faza 0 - buduje przy T=512 kilkanaście
 #       wariantów kompresji (grupy różnej wielkości i osi, offset f16/uint4,
 #       LUT per-grupa, int8 z grupą, matmul zamiast linear, rozbicie K na kawałki,
 #       re-kodowanie wag MLX do int8/int4 per-channel) i dopisuje ich nazwy do
@@ -36,7 +36,7 @@ def bw(w, name, group, offset=True, axis=1):
     return mb.constexpr_blockwise_shift_scale(**kw)
 
 def lut_group(w, name, group=64):
-    """LUT 4-bit per grupa 64 wzdłuż K: lut[n, g, :] = f16(q*scale+bias) — bit-exact wobec MLX."""
+    """LUT 4-bit per grupa 64 wzdłuż K: lut[n, g, :] = f16(q*scale+bias) - bit-exact wobec MLX."""
     q, sc, b = g.quantize_affine_group(w, group)
     rows, k = w.shape
     qs = np.arange(16, dtype=np.float32)
@@ -98,7 +98,7 @@ def prog_generic(wconst, split=None, matmul=False):
     return prog
 
 def pc_split(w, name):
-    """per-channel z offsetem f16 dla kawałka [N, 64] — składnik wariantu split64."""
+    """per-channel z offsetem f16 dla kawałka [N, 64] - składnik wariantu split64."""
     q, sc, b = g.quantize_affine_group(w, w.shape[1])
     off = (-b.astype(np.float32) / sc.astype(np.float32)).astype(np.float16)
     return mb.constexpr_blockwise_shift_scale(data=q.astype(np_uint4_dtype), scale=sc, offset=off, name=name)

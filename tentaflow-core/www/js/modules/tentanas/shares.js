@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/shares.js — the Sharing tab (n12): SMB/NFS shares with per-node fleet mount status, pause / resume, share detail and delete =====
+// ===== File: modules/tentanas/shares.js - the Sharing tab (n12): SMB/NFS shares with per-node fleet mount status, pause / resume, share detail and delete =====
 //
 // One list request feeds the tab: the shares of this node with the mount
 // status every other node reported, plus the share users the wizard edits.
@@ -28,12 +28,12 @@ const MOUNT_TONE = { source: 'ok', mounted: 'ok', pending: 'warn', error: 'err',
 export const mountStateTone = (state) => MOUNT_TONE[state] || 'info';
 
 /**
- * "zamontowany · RDMA" — a mounted node names the transport it actually got
+ * "zamontowany · RDMA" - a mounted node names the transport it actually got
  * (§5.5a), every other state has none to name. An older node that reported a
  * mount before the field existed keeps the plain label.
  */
 export const mountStateLabel = (state, transport = '') => {
-  const label = MOUNT_TONE[state] ? T('shares.mount_' + state) : state || '—';
+  const label = MOUNT_TONE[state] ? T('shares.mount_' + state) : state || '-';
   if (state !== 'mounted' || (transport !== 'rdma' && transport !== 'tcp')) return label;
   return `${label} · ${transportLabel(transport === 'rdma')}`;
 };
@@ -43,7 +43,7 @@ export const protocolChipHtml = (protocol) => `<tf-chip size="sm" status="${prot
 /**
  * "SMB Direct: bez audytu" (§5.4b). The chip names the transport AND what it
  * costs in the same breath, because the RDMA path is served by ksmbd, which
- * has no access audit — a share can look identical in the list and be
+ * has no access audit - a share can look identical in the list and be
  * unauditable over one of its two addresses.
  */
 export const smbDirectChipHtml = (share) => (share.smb?.smbDirect
@@ -122,7 +122,7 @@ export async function drawShares(screen, body) {
       state.shares = (list.shares || []).slice().sort((a, b) => a.name.localeCompare(b.name));
       state.users = list.users || [];
       // The wire carries FLEET_MOUNT_ROOT verbatim and that constant ENDS in a
-      // slash (tentanas-helper/src/lib.rs:866) — load-bearing there, because the
+      // slash (tentanas-helper/src/lib.rs:866) - load-bearing there, because the
       // helper validates mountpoints with strip_prefix() on it. Every render
       // site here appends "/<name>", so passing it through unchanged printed
       // /mnt/tentanas//<name>. Normalize once, at the boundary.
@@ -247,7 +247,7 @@ export async function drawShares(screen, body) {
       return;
     }
     // One host, one writer: every branch above patches `list`, so the table
-    // shell is written — and wired — exactly once, and the rows that follow
+    // shell is written - and wired - exactly once, and the rows that follow
     // are handed to the table that is already on screen.
     const shell = `
         <tf-table id="nas-sh-table" actions-label="${escapeAttr(I18n.t('common.actions'))}" empty-message="${escapeAttr(T('shares.none_match'))}">
@@ -285,7 +285,7 @@ export async function drawShares(screen, body) {
 
 /**
  * "Zatrzymaj udostępnianie": the share keeps its options and its fleet
- * mounts configuration, only `enabled` flips — the same update the wizard
+ * mounts configuration, only `enabled` flips - the same update the wizard
  * sends, so resuming later restores exactly what was there.
  */
 export async function setShareEnabled(screen, share, enabled, onDone) {
@@ -305,7 +305,7 @@ export async function setShareEnabled(screen, share, enabled, onDone) {
 // it as codes (`shares::share_state`, `NasShare::state_reasons`) beside its
 // own English sentence. An SMB Direct refusal carries the node's ksmbd
 // reasons after its own code, worded as the Environment row words them. A
-// row judged before the codes — or an older node — has only the sentence,
+// row judged before the codes - or an older node - has only the sentence,
 // shown with its ids taken out (critic wave 5, MINOR 14); the sentence is
 // the tooltip of the words.
 const SHARE_STATE_WORDS = new Map([
@@ -329,7 +329,7 @@ function shareRow(s) {
   const detail = shareStateText(s);
   const titled = (inner) => (detail.title || detail.text ? `<span title="${escapeAttr(detail.title || detail.text)}">${inner}</span>` : inner);
   // An ACTIVE share with a detail is a warning the node reported while
-  // applying — today only the SMB Direct refusal of §5.4b. It gets its own
+  // applying - today only the SMB Direct refusal of §5.4b. It gets its own
   // chip: an option the admin turned on that did not take effect must never
   // read the same as one that did.
   const stateChip = s.state === 'error'
@@ -404,7 +404,7 @@ export function openShareDetail(screen, shareId, { mountRoot = '/mnt/tentanas', 
           <div class="sr"><span class="k">${escapeHtml(T('shares.col_source'))}</span><span class="v mono">${escapeHtml(s.sourcePath)}${s.dataset ? ` <tf-chip size="sm" status="info" label="${escapeAttr(s.dataset)}"></tf-chip>` : ''}</span></div>
           <div class="sr"><span class="k">${escapeHtml(T('shares.fleet_path'))}</span><span class="v mono">${escapeHtml(s.fleetMount ? `${mountRoot}/${s.name}` : T('shares.fleet_off'))}</span></div>
           ${access.map(([k, v]) => `<div class="sr"><span class="k">${escapeHtml(k)}</span><span class="v">${v}</span></div>`).join('')}
-          <div class="sr"><span class="k">${escapeHtml(T('shares.created'))}</span><span class="v">${escapeHtml(s.createdAt ? fmtAgo(s.createdAt) : '—')}</span></div>
+          <div class="sr"><span class="k">${escapeHtml(T('shares.created'))}</span><span class="v">${escapeHtml(s.createdAt ? fmtAgo(s.createdAt) : '-')}</span></div>
         </div>
         <div class="section-card-head">
           <div class="title">${sprite('network')} ${escapeHtml(T('shares.fleet_title'))}</div>
@@ -433,8 +433,8 @@ export function openShareDetail(screen, shareId, { mountRoot = '/mnt/tentanas', 
     if (table) {
       table.rows = state.sessions.map((x) => ({
         client: `<span class="tf-table__cell--mono">${escapeHtml(x.client)}</span>`,
-        user: x.user || '—',
-        since: x.connectedAt ? fmtAgo(x.connectedAt) : '—',
+        user: x.user || '-',
+        since: x.connectedAt ? fmtAgo(x.connectedAt) : '-',
       }));
     }
     win.querySelector('[data-act="refresh-mounts"]')?.addEventListener('click', async () => {
@@ -495,7 +495,7 @@ function smbAccessRows(smb) {
   ];
 }
 
-/// "sukces + odmowa · zapisy, uprawnienia" — what the share actually audits,
+/// "sukces + odmowa · zapisy, uprawnienia" - what the share actually audits,
 /// read from the same three fields the node turns into the config lines.
 export function auditSummary(smb) {
   const results = [
@@ -519,7 +519,7 @@ function nfsAccessRows(nfs) {
       `${T('wizard_share.async_writes')}: ${onOff(nfs.asyncWrites)}`,
     ].join(' · '))],
     // An audited export gets auditd watches, and its events go to the HOST's
-    // audit log, not to the app's access log (§5.10) — said here so nobody
+    // audit log, not to the app's access log (§5.10) - said here so nobody
     // looks for them in "Dziennik dostępu".
     [T('wizard_share.audit'), nfs.audit
       ? `<tf-chip size="sm" status="ok" label="${escapeAttr(T('shares.audit_auditd'))}"></tf-chip><div class="tf-table__cell-sub">${escapeHtml(T('shares.audit_auditd_note'))}</div>`

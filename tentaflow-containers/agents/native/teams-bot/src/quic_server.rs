@@ -4,7 +4,7 @@
 //       wysyla `ModelRequest` w length-prefixed CBOR; kontener odpowiada
 //       `ModelResponse` albo strumieniuje `ModelStreamChunk`. Z tego samego
 //       `Connection` kontener moze inicjowac `accept_bi → open_bi` w odwrotna
-//       strone — `RouterClient` wysyla tury flow i eventy spotkania do routera.
+//       strone - `RouterClient` wysyla tury flow i eventy spotkania do routera.
 // =============================================================================
 
 use std::net::SocketAddr;
@@ -21,7 +21,7 @@ use tentaflow_transport::{
 use tokio::sync::{mpsc, oneshot, watch};
 use tracing::{debug, error, info, warn};
 
-/// Komenda sterujaca spotkaniem — wysylana z iroh do glownej petli w main.rs
+/// Komenda sterujaca spotkaniem - wysylana z iroh do glownej petli w main.rs
 pub enum MeetingCommand {
     JoinMeeting {
         meeting_url: String,
@@ -46,7 +46,7 @@ pub struct RouterClient {
     current_meeting_id: Arc<parking_lot::Mutex<Option<String>>>,
 }
 
-/// Wynik wywolania `RouterClient::chat_completion` — text + rozwiazana nazwa
+/// Wynik wywolania `RouterClient::chat_completion` - text + rozwiazana nazwa
 /// modelu (po alias resolution po stronie routera).
 pub struct ChatCompletionResult {
     pub content: String,
@@ -90,7 +90,7 @@ impl RouterClient {
         read_frame::<ModelResponse>(&mut recv)
             .await
             .map_err(|e| anyhow::anyhow!("read ModelResponse: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("router zamknal stream bez odpowiedzi"))
+            .ok_or_else(|| anyhow::anyhow!("router zamknął stream bez odpowiedzi"))
     }
 
     /// Wysyla chat.completions request przez router. Router rozwiazuje alias
@@ -142,14 +142,14 @@ impl RouterClient {
                 content: c.text,
                 resolved_model: c.model,
             }),
-            ModelResult::Error(e) => anyhow::bail!("chat_completion blad: {}", e.message),
+            ModelResult::Error(e) => anyhow::bail!("chat_completion błąd: {}", e.message),
             _ => anyhow::bail!("Nieoczekiwany typ odpowiedzi chat_completion"),
         }
     }
 
     /// Pobiera treść promptu z DB routera po `prompt_id` + język. Router robi
     /// fallback na `pl` jeśli wariant w żądanym języku nie istnieje.
-    /// Zwraca treść promptu (pole `content`) — `name` i `resolved_language`
+    /// Zwraca treść promptu (pole `content`) - `name` i `resolved_language`
     /// są ignorowane, bo bot potrzebuje tylko treści do system message.
     pub async fn fetch_prompt(&self, prompt_id: &str, language: &str) -> Result<String> {
         // Core accepts a sidecar request only when it names the meeting this
@@ -172,7 +172,7 @@ impl RouterClient {
         let response = self.send_request(&request).await?;
         match response.result {
             ModelResult::PromptFetched(p) => Ok(p.content),
-            ModelResult::Error(e) => anyhow::bail!("PromptFetch blad: {}", e.message),
+            ModelResult::Error(e) => anyhow::bail!("PromptFetch błąd: {}", e.message),
             _ => anyhow::bail!("Nieoczekiwany typ odpowiedzi PromptFetch"),
         }
     }
@@ -200,7 +200,7 @@ impl RouterClient {
 
         let response = self.send_request(&request).await?;
         match response.result {
-            ModelResult::Error(e) => anyhow::bail!("MeetingEvent blad: {}", e.message),
+            ModelResult::Error(e) => anyhow::bail!("MeetingEvent błąd: {}", e.message),
             _ => Ok(()),
         }
     }
@@ -285,7 +285,7 @@ impl RouterClient {
                 StreamChunkType::AudioChunk(pcm) => on_audio(pcm)?,
                 StreamChunkType::Done { .. } => return Ok(()),
                 StreamChunkType::Error(err) => {
-                    anyhow::bail!("flow turn blad: {}", err.message);
+                    anyhow::bail!("flow turn błąd: {}", err.message);
                 }
                 other => {
                     debug!("flow turn: nieoczekiwany typ chunka: {:?}", other);
@@ -317,7 +317,7 @@ impl Default for ContainerTransportConfig {
     }
 }
 
-/// Slot na aktywną stronę Chromium — dzielony między main loopem (ustawia po
+/// Slot na aktywną stronę Chromium - dzielony między main loopem (ustawia po
 /// join, czyści po leave) a handlerami QUIC (czytają przy
 /// `ModelPayload::Browser`). `chromiumoxide::Page` jest tanią Arc-kopią, więc
 /// trzymanie jej tutaj nie rywalizuje z main loopem.
@@ -376,7 +376,7 @@ impl MeetingQuicServer {
         };
         let bind_addr: SocketAddr = format!("0.0.0.0:{}", self.config.port)
             .parse()
-            .context("Nieprawidlowy bind addr")?;
+            .context("Nieprawidłowy bind addr")?;
 
         let endpoint = build_server_endpoint(ServerEndpointConfig {
             secret_key,
@@ -450,7 +450,7 @@ impl MeetingQuicServer {
     ) {
         let remote = connection.remote_id();
 
-        // Zapisz RouterClient — to samo polaczenie sluzy do przyjmowania
+        // Zapisz RouterClient - to samo polaczenie sluzy do przyjmowania
         // requestow (accept_bi) i do wysylania requestow (open_bi).
         let client = Arc::new(RouterClient::new(connection.clone()));
         {
@@ -483,7 +483,7 @@ impl MeetingQuicServer {
         info!(remote = %remote.fmt_short(), "RouterClient usuniety");
     }
 
-    /// Obsluguje pojedynczy bidi stream — odczytuje `ModelRequest`, dispatch,
+    /// Obsluguje pojedynczy bidi stream - odczytuje `ModelRequest`, dispatch,
     /// odsyla `ModelResponse` albo strumieniuje `ModelStreamChunk`.
     async fn handle_stream(
         mut send: iroh::endpoint::SendStream,
@@ -495,7 +495,7 @@ impl MeetingQuicServer {
         let request: ModelRequest = read_frame(&mut recv)
             .await
             .map_err(|e| anyhow::anyhow!("read ModelRequest: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("peer zamknal stream bez requestu"))?;
+            .ok_or_else(|| anyhow::anyhow!("peer zamknął stream bez requestu"))?;
 
         debug!(
             request_id = %request.request_id,
@@ -524,7 +524,7 @@ impl MeetingQuicServer {
         Ok(())
     }
 
-    /// Obsluguje `ModelPayload::Browser` — screenshot albo snapshot DOM aktywnej
+    /// Obsluguje `ModelPayload::Browser` - screenshot albo snapshot DOM aktywnej
     /// strony Chromium. Brak aktywnej strony, timeout CDP albo blad evaluate
     /// mapuja sie na `BrowserResult::Error` (tunnel dashboard↔bot zostaje).
     async fn process_browser(
@@ -535,7 +535,7 @@ impl MeetingQuicServer {
         use std::time::Duration;
         use tokio::time::timeout;
 
-        // Krotki timeout na samo pozyczenie strony — main loop robi swap tylko
+        // Krotki timeout na samo pozyczenie strony - main loop robi swap tylko
         // przy join/leave, wiec zwykle to non-blocking; 1s zabezpiecza przed
         // deadlockiem gdyby main loop trzymal slot dluzej.
         let guard = match timeout(Duration::from_secs(1), page_slot.lock()).await {
@@ -546,7 +546,7 @@ impl MeetingQuicServer {
             return browser_error(request_id, "no active page");
         };
 
-        // Klonujemy handle (Page = Arc) i dropujemy guard przed dlugimi await —
+        // Klonujemy handle (Page = Arc) i dropujemy guard przed dlugimi await -
         // nie blokujemy join/leave podczas screenshotu full_page.
         let page = page.clone();
         drop(guard);
@@ -640,14 +640,14 @@ impl MeetingQuicServer {
             return Some(error_resp(
                 &request.request_id,
                 ErrorType::InternalError,
-                "Kanal komend zamkniety",
+                "Kanał komend zamknięty",
             ));
         }
 
         let result_text = match tokio::time::timeout(std::time::Duration::from_secs(300), response_rx).await {
             Ok(Ok(text)) => text,
-            Ok(Err(_)) => "Blad: kanal odpowiedzi zamkniety".to_string(),
-            Err(_) => "Blad: timeout oczekiwania na wykonanie komendy".to_string(),
+            Ok(Err(_)) => "Błąd: kanał odpowiedzi zamknięty".to_string(),
+            Err(_) => "Błąd: timeout oczekiwania na wykonanie komendy".to_string(),
         };
 
         Some(ModelResponse {
@@ -673,7 +673,7 @@ impl MeetingQuicServer {
         match &request.payload {
             ModelPayload::Completion(payload) => {
                 let response_text = format!(
-                    "Meeting bot kontener — odebrano completion request: {} wiadomosci",
+                    "Meeting bot kontener - odebrano completion request: {} wiadomości",
                     payload.messages.len()
                 );
                 ModelResponse {
@@ -716,18 +716,18 @@ impl MeetingQuicServer {
                 _ => error_resp(
                     &request.request_id,
                     ErrorType::InvalidRequest,
-                    "Meeting bot nie obsluguje tej operacji audio",
+                    "Meeting bot nie obsługuje tej operacji audio",
                 ),
             },
             _ => error_resp(
                 &request.request_id,
                 ErrorType::InvalidRequest,
-                "Meeting bot nie obsluguje tego typu requestu",
+                "Meeting bot nie obsługuje tego typu requestu",
             ),
         }
     }
 
-    /// Streaming — wysyla chunki transkrypcji na zywo przez length-prefixed CBOR.
+    /// Streaming - wysyla chunki transkrypcji na zywo przez length-prefixed CBOR.
     async fn handle_streaming_request(
         request: &ModelRequest,
         send: &mut iroh::endpoint::SendStream,
@@ -763,14 +763,14 @@ impl MeetingQuicServer {
 }
 
 /// Laduje Ed25519 `SecretKey` z pliku albo generuje nowy (i zapisuje, jesli
-/// `path` podana). Brak `path` = ephemeral — po restarcie nowy `EndpointId`.
+/// `path` podana). Brak `path` = ephemeral - po restarcie nowy `EndpointId`.
 /// Dekoduje Ed25519 secret key z 64-znakowego hex. Używany gdy env
 /// `BOT_SECRET_KEY_HEX` jest ustawione (np. kontener odpalony z MeetingManagera).
 fn load_secret_key_from_hex(hex: &str) -> Result<SecretKey> {
     let trimmed = hex.trim();
     if trimmed.len() != 64 {
         anyhow::bail!(
-            "BOT_SECRET_KEY_HEX ma {} znakow, wymagane 64 (32 bajty hex)",
+            "BOT_SECRET_KEY_HEX ma {} znaków, wymagane 64 (32 bajty hex)",
             trimmed.len()
         );
     }
@@ -783,7 +783,7 @@ fn load_secret_key_from_hex(hex: &str) -> Result<SecretKey> {
 
 fn load_or_generate_secret_key(path: Option<&str>) -> Result<SecretKey> {
     let Some(path) = path else {
-        warn!("Brak secret_key_path — generuje ephemeral key");
+        warn!("Brak secret_key_path - generuje ephemeral key");
         return Ok(SecretKey::generate());
     };
 
@@ -793,7 +793,7 @@ fn load_or_generate_secret_key(path: Option<&str>) -> Result<SecretKey> {
             .with_context(|| format!("wczytanie klucza z {}", path.display()))?;
         if bytes.len() != 32 {
             anyhow::bail!(
-                "plik klucza {} ma {} bajtow, wymagane 32",
+                "plik klucza {} ma {} bajtów, wymagane 32",
                 path.display(),
                 bytes.len()
             );

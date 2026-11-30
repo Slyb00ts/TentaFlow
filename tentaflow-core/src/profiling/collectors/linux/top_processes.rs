@@ -1,12 +1,12 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/top_processes.rs — Per-process RSS + IO sampler
+// File: collectors/linux/top_processes.rs - Per-process RSS + IO sampler
 // /proc/[pid]/status (RSS/VSZ) + /proc/[pid]/io (read/write bytes). Generuje
 // EventPayload::ProcessRssSample i ProcessIoSample. Odblokowuje mockup #09
 // "Top processes by RSS" + mockup #10 "Top processes by IO". No-sudo, no-eBPF.
 //
 // Sampling raz na sekundę (procesy się nie zmieniają tak szybko jak CPU util).
-// Top 25 by RSS — cap zeby nie spuchnac eventow przy 1000+ procesach.
+// Top 25 by RSS - cap zeby nie spuchnac eventow przy 1000+ procesach.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -273,7 +273,7 @@ fn read_one_pid(pid: u32) -> Option<ProcSnapshot> {
         }
     }
     // /proc/[pid]/io moze byc niedostepne (kernel without CONFIG_TASK_IO_ACCOUNTING
-    // albo permission denied dla obcych userów). Zwracamy 0 zamiast skip — RSS
+    // albo permission denied dla obcych userów). Zwracamy 0 zamiast skip - RSS
     // jest podstawowym sygnalem.
     let (read_bytes, write_bytes) = read_pid_io(pid).unwrap_or((0, 0));
     Some(ProcSnapshot {

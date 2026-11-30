@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/vision_parse_pages.rs
-// Opis: VisionParsePagesNodeAdapter — batch-owy wariant `vision_parse` dla całej
+// Opis: VisionParsePagesNodeAdapter - batch-owy wariant `vision_parse` dla całej
 //       gałęzi PDF bez fan-out. Wejście: Json{pages:[blob_refs]} z
 //       `pdf_rasterize`; wyjście: Json{pages:[{index,markdown}]} wprost
 //       konsumowalne przez `document_merge`. Każdą stronę parsuje TĄ SAMĄ
-//       ścieżką vision-chat co `vision_parse` (`parse_image_to_markdown`) —
+//       ścieżką vision-chat co `vision_parse` (`parse_image_to_markdown`) -
 //       zero duplikacji modelu/HTTP. Cardinality 1:1: lista stron jako JEDEN
 //       envelope.
 // =============================================================================
@@ -63,7 +63,7 @@ impl NodeAdapter for VisionParsePagesNodeAdapter {
         // Konfiguracja taka jak single `vision_parse` (model/max_tokens/tryb).
         let reader = VisionParseNodeAdapter::reader(node)?;
 
-        // Iterujemy strony sekwencyjnie — jeden envelope, brak fan-out. Każda
+        // Iterujemy strony sekwencyjnie - jeden envelope, brak fan-out. Każda
         // strona to osobny vision-chat (wspólny `parse_image_to_markdown`).
         let mut out_pages: Vec<serde_json::Value> = Vec::with_capacity(pages.len());
         for page in pages {
@@ -113,7 +113,7 @@ mod tests {
         }
     }
 
-    /// LLM stub zwracający stały markdown per call — dowód że batch woła
+    /// LLM stub zwracający stały markdown per call - dowód że batch woła
     /// vision-chat raz na stronę i składa listę pages.
     struct FakeVlm;
     #[async_trait]

@@ -1,7 +1,7 @@
-// ===== File: deepseek_v4_gate_gpu.rs — bramka MoE DeepSeeka V4 na GPU =====
+// ===== File: deepseek_v4_gate_gpu.rs - bramka MoE DeepSeeka V4 na GPU =====
 //
 // Bramka ma trzy szczegóły, z których każdy przy pomyłce pozwala modelowi dalej
-// generować tekst — tylko gorszy, bez jednego komunikatu:
+// generować tekst - tylko gorszy, bez jednego komunikatu:
 //
 //  1. bias wchodzi WYŁĄCZNIE do rankingu top-k, a nie do wag,
 //  2. wynik to `sqrt(softplus(logit))`, nie softmax ani sigmoid,
@@ -199,7 +199,7 @@ fn gate_matches_the_reference_implementation() {
         assert_eq!(got, want, "token {token}: inny zestaw ekspertów");
 
         // Wagi porównujemy po ekspercie, bo kolejność wyboru może się różnić
-        // przy remisach, a suma i przypisanie — nie.
+        // przy remisach, a suma i przypisanie - nie.
         for (j, expert) in got_ids[span.clone()].iter().enumerate() {
             let at = oracle.indices[span.clone()]
                 .iter()

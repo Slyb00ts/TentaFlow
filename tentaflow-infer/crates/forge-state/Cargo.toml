@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-state: paged KV cache and the radix prefix tree =====
+# ===== File: Cargo.toml - forge-state: paged KV cache and the radix prefix tree =====
 [package]
 name = "forge-state"
 version.workspace = true

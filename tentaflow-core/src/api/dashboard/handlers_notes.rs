@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/dashboard/handlers_notes.rs — Per-user Notes CRUD handlers.
+// File: api/dashboard/handlers_notes.rs - Per-user Notes CRUD handlers.
 // =============================================================================
 
 use tentaflow_macros::{handler, observed, policy};
@@ -29,7 +29,7 @@ fn current_user_id(ctx: &HandlerContext) -> Option<String> {
     }
 }
 
-/// Audit stub for Notes writes. Logs action + note_id only — never the title
+/// Audit stub for Notes writes. Logs action + note_id only - never the title
 /// or body content, to avoid leaking private text into the audit stream.
 fn audit(ctx: &HandlerContext, action: &str, note_id: Option<i64>) {
     let user_id = current_user_id(ctx);

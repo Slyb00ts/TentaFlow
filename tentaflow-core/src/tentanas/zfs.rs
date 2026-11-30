@@ -1,9 +1,9 @@
 // =============================================================================
-// File: tentanas/zfs.rs — the ZFS layer's shared plumbing (plan-02 §5.2).
+// File: tentanas/zfs.rs - the ZFS layer's shared plumbing (plan-02 §5.2).
 //
 //       Reads run UNPRIVILEGED: `zpool list/status/iostat` and `zfs list/get`
 //       answer any user, so the pools view works on a node whose privilege
-//       channel is not armed — only mutations and `zpool import` (the scan
+//       channel is not armed - only mutations and `zpool import` (the scan
 //       opens every disk) go through the broker's catalog.
 //
 //       Everything here is text parsing of the `-H -p` machine formats:
@@ -19,7 +19,7 @@ use std::time::Duration;
 use super::broker::{self, BrokerError};
 
 /// Where the distributions put the two binaries. A node without them answers
-/// `ToolMissing`, which the dispatcher maps to `NotAvailable` — the UI then
+/// `ToolMissing`, which the dispatcher maps to `NotAvailable` - the UI then
 /// points at the Environment tab instead of showing an empty pool list.
 const TOOL_DIRS: &[&str] = &[
     "/usr/sbin",
@@ -101,7 +101,7 @@ pub fn bool_field(raw: &str) -> bool {
 
 /// A byte count as `zpool status` prints it: a plain integer under `-p`, or a
 /// suffixed value (`1.23T`, `512B`, `0B`) on the versions that keep the human
-/// form in the scan line. Binary units — ZFS reports powers of 1024.
+/// form in the scan line. Binary units - ZFS reports powers of 1024.
 pub fn parse_bytes(text: &str) -> Option<u64> {
     let t = text.trim().trim_end_matches('B');
     if t.is_empty() {
@@ -125,7 +125,7 @@ pub fn parse_bytes(text: &str) -> Option<u64> {
     number.trim().parse::<f64>().ok().map(|v| (v * scale) as u64)
 }
 
-/// `HH:MM:SS` or `N days HH:MM:SS` — the two shapes of a scan duration/ETA.
+/// `HH:MM:SS` or `N days HH:MM:SS` - the two shapes of a scan duration/ETA.
 pub fn parse_duration_secs(text: &str) -> Option<u64> {
     let text = text.trim();
     let (days, clock) = match text.split_once("days") {
@@ -144,7 +144,7 @@ pub fn parse_duration_secs(text: &str) -> Option<u64> {
 }
 
 /// A `zpool status` timestamp (`Tue Sep  1 03:12:34 2026`) read as the node's
-/// local time — that is what ZFS prints — and normalized to UTC RFC 3339.
+/// local time - that is what ZFS prints - and normalized to UTC RFC 3339.
 pub fn parse_status_time(text: &str) -> Option<String> {
     use chrono::TimeZone;
     let naive = chrono::NaiveDateTime::parse_from_str(text.trim(), "%a %b %e %H:%M:%S %Y").ok()?;
@@ -221,7 +221,7 @@ pub fn kernel_name_of(vdev_path: &str) -> String {
 /// WHY no basename fallback here: a pool built on `/dev/sdb` shows its
 /// whole-disk leaf as `/dev/sdb1`. When that disk dies and a new, blank disk
 /// is enumerated as `sdb`, `/dev/sdb1` no longer exists, and the basename
-/// `sdb1` folds back to `sdb` — the NEW disk. Binding on that guess pinned the
+/// `sdb1` folds back to `sdb` - the NEW disk. Binding on that guess pinned the
 /// dead leaf's FAULTED/UNAVAIL state (an "Awaria" grade, an alert, a pool
 /// wizard refusal) and its pool membership on a disk that never was a member.
 /// A leaf whose node is gone has no disk in the inventory to describe anyway.
@@ -317,7 +317,7 @@ mod tests {
     }
 
     /// A dead whole-disk leaf is printed as its partition (`/dev/sdb1`). Once
-    /// that node is gone, its basename folds back to `sdb` — which a NEW disk
+    /// that node is gone, its basename folds back to `sdb` - which a NEW disk
     /// may be called now. The display name keeps the guess; the binding name
     /// refuses it, so the dead leaf's state is never pinned on the new disk.
     #[test]

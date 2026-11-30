@@ -54,7 +54,7 @@ const OVERLAY_SEMANTICS = new Set(['modal', 'drawer', 'sheet', 'popover']);
 // addon/host_functions/ui.rs) is: an overlay slot is declared in PanelShell
 // with overlay semantics + Hidden visibility so it passes Rust slot-ownership,
 // but its real DOM container is produced dynamically by the overlay renderer.
-// Such slots MUST NOT get a static container nor a static registerSlot — the
+// Such slots MUST NOT get a static container nor a static registerSlot - the
 // dynamic container is auto-registered by SlotManager.observe() and SlotContent
 // is buffered until then.
 //
@@ -342,7 +342,7 @@ function handlePanelShell(decoded) {
   }
 
   // Tear down a previous SlotManager (and its MutationObserver) before
-  // rebuilding the shell — handlePanelShell can run again on panel-navigate.
+  // rebuilding the shell - handlePanelShell can run again on panel-navigate.
   if (s.slotManager) s.slotManager.destroy();
 
   // Create SlotManager and register declared slots
@@ -364,7 +364,7 @@ function handlePanelShell(decoded) {
 
       let slotEl = shell.querySelector(`[data-slot-id="${slotDecl.id}"]`);
       // If layout didn't render a slot placeholder, create one and append
-      // to the shell. This is the normal case — the layout contains nav
+      // to the shell. This is the normal case - the layout contains nav
       // chrome, and slots hold the panel content below it.
       if (!slotEl) {
         slotEl = document.createElement('div');
@@ -437,7 +437,7 @@ function handlePanelReset(decoded) {
 // CBOR-decoded handler params may contain BigInt (I64 wire values) which
 // JSON.stringify rejects with a TypeError. Serialize them as a Number when
 // exactly representable (safe-integer range) and as a decimal string
-// otherwise — the addon side parses both forms.
+// otherwise - the addon side parses both forms.
 function stringifyWithBigInt(value) {
   return JSON.stringify(value, (_key, v) => {
     if (typeof v !== 'bigint') return v;
@@ -449,7 +449,7 @@ function stringifyWithBigInt(value) {
 
 // Sends a UiAction and awaits its ActionAck on the request's own correlation
 // id. A failed action (failure ack or protocol error such as an epoch
-// mismatch) drops exactly the optimistic edits it made — a newer edit of the
+// mismatch) drops exactly the optimistic edits it made - a newer edit of the
 // same control keeps its own token. A lost connection proves nothing about the
 // action, so it leaves the edits to the store's expiry.
 async function sendAction(addonId, panelId, panelEpoch, actionId, params, editTokens = []) {

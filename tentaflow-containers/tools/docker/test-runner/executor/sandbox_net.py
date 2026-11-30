@@ -1,5 +1,5 @@
 # =============================================================================
-# File: executor/sandbox_net.py — process-wide network allowlist guard.
+# File: executor/sandbox_net.py - process-wide network allowlist guard.
 # Installed inside every test subprocess BEFORE untrusted code is imported:
 # wraps socket.getaddrinfo plus socket.socket connect/connect_ex/sendto so any
 # egress to a host outside the run allowlist raises HostNotAllowed. An empty
@@ -85,7 +85,7 @@ def _check_sockaddr(address) -> None:
 
 
 def _guarded_getaddrinfo(host, port, *args, **kwargs):
-    # host=None/"" means a local bind (wildcard), not egress — let it through.
+    # host=None/"" means a local bind (wildcard), not egress - let it through.
     if _guard is not None and host not in (None, "", b""):
         _guard.check(host)
     return _originals["getaddrinfo"](host, port, *args, **kwargs)
@@ -102,7 +102,7 @@ def _guarded_connect_ex(self, address):
 
 
 def _guarded_sendto(self, *args):
-    # sendto(data[, flags], address) — the address is always the last argument.
+    # sendto(data[, flags], address) - the address is always the last argument.
     if len(args) >= 2:
         _check_sockaddr(args[-1])
     return _originals["sendto"](self, *args)
@@ -112,7 +112,7 @@ def install_socket_guard(allowlist: Optional[Iterable[str]] = None) -> None:
     """Install (or re-arm) the guard. When ``allowlist`` is None it is read
     from TF_HOST_ALLOWLIST / TF_NET_BLOCK_ALL. Wrapping happens once; a second
     call only swaps the active allowlist, so it is safe under gevent
-    monkey-patching (locust) — the originals captured are whatever the process
+    monkey-patching (locust) - the originals captured are whatever the process
     currently uses for socket I/O."""
     global _guard
     if not _originals:

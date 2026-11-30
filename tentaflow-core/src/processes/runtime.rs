@@ -1,4 +1,4 @@
-// ============ File: runtime.rs — durable process token transitions and worker lifetime ============
+// ============ File: runtime.rs - durable process token transitions and worker lifetime ============
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};

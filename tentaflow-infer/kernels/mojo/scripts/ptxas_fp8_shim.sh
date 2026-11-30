@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== ptxas_fp8_shim.sh — external ptxas wrapper that lifts PTX ISA .version =====
+# ===== ptxas_fp8_shim.sh - external ptxas wrapper that lifts PTX ISA .version =====
 # Mojo's embedded NVPTX assembler emits `.version 8.1` for sm_89, which ptxas
 # rejects for fp8 (e4m3) mma (needs >= 8.4). Point MODULAR_NVPTX_COMPILER_PATH at
 # this script: it rewrites the `.version` line of the input .ptx to 8.4 (only when

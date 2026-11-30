@@ -1,4 +1,4 @@
-// ===== File: envinv.rs — inventory of FORGE_* environment variables =====
+// ===== File: envinv.rs - inventory of FORGE_* environment variables =====
 //
 // Input for the configuration contract: every variable is classified by what it
 // actually does, because only one of the three classes has to disappear.
@@ -112,7 +112,7 @@ pub fn run(root: &Path, write_report: bool) -> std::io::Result<()> {
     out.push_str(
         "Podstawa pod kontrakt konfiguracji (`PLAN_NAPRAWY.md` §4.5). Klasa rozstrzyga, dokąd\n\
          zmienna trafia: przełącznik ścieżki do `forge.toml`, oprzyrządowanie do flagi CLI,\n\
-         hak testowy do atrybutu testu. **Do zera musi zejść wyłącznie pierwsza klasa** — i to\n\
+         hak testowy do atrybutu testu. **Do zera musi zejść wyłącznie pierwsza klasa** - i to\n\
          ona jest mierzona bramką `env` w `cargo xtask lint`.\n\n",
     );
     out.push_str(&format!(

@@ -1,6 +1,6 @@
 // =============================================================================
-// File: protocol/stream.rs — stream-channel typed wire messages (§7)
-// Purpose: long-running operations — LLM token streaming, file upload/download,
+// File: protocol/stream.rs - stream-channel typed wire messages (§7)
+// Purpose: long-running operations - LLM token streaming, file upload/download,
 // video frame previews, search-results pagination. Per-stream credit pool
 // (32 chunks default) lives in the host validator; this module only defines
 // the typed wire shapes.

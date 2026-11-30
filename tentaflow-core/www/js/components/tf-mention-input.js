@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-mention-input.js
-// Description: <tf-mention-input> — textarea with an @-style mention trigger.
+// Description: <tf-mention-input> - textarea with an @-style mention trigger.
 //   Typing one of the configured trigger characters opens a suggestion popover
 //   fed by the host; selecting a suggestion inserts the trigger + label at the
 //   caret. The component owns caret/popover mechanics and emits search/mention

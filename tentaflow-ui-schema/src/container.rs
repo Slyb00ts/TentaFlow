@@ -1,4 +1,4 @@
-// === File: addon/ui/container.rs — container components (Card/Section/Tabs/NavTabs/Toolbar/Sidebar/Window/Drawer/Popover/Breadcrumb/Pagination/Collapsible/Tooltip) ===
+// === File: addon/ui/container.rs - container components (Card/Section/Tabs/NavTabs/Toolbar/Sidebar/Window/Drawer/Popover/Breadcrumb/Pagination/Collapsible/Tooltip) ===
 
 use serde::{Deserialize, Serialize};
 
@@ -6,14 +6,14 @@ use super::theme::{IconName, Radius, Shadow, Spacing};
 use super::UiComponent;
 
 // =============================================================================
-// ContainerComponent — sub-enum dla kontenerów
+// ContainerComponent - sub-enum dla kontenerów
 // =============================================================================
 
 /// Kontenery: powierzchnie z tytułem/akcjami (Card), nawigacja (Tabs/NavTabs/
 /// Sidebar/Toolbar/Breadcrumb), warstwy overlay (Window/Drawer/Popover) oraz
 /// pomocnicze (Collapsible/Tooltip/Pagination/Section). Wariant `Window`,
 /// `Drawer` i `Popover` MUSI być umieszczony w `PanelTree::overlays`, nie
-/// w `root` — walidacja w `mod.rs` to wymusza.
+/// w `root` - walidacja w `mod.rs` to wymusza.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContainerComponent {
@@ -37,7 +37,7 @@ pub enum ContainerComponent {
         children: Vec<UiComponent>,
     },
 
-    /// Wariant `Card` przeznaczony do zagnieżdżenia wewnątrz innej karty —
+    /// Wariant `Card` przeznaczony do zagnieżdżenia wewnątrz innej karty -
     /// bez własnego shadow/radius, żeby nie tworzyć "karty w karcie" wizualnie.
     /// `accent` (opcjonalne) maluje lewą wstążkę w kolorze semantycznym
     /// (np. severity dla wiersza alarmu).
@@ -51,7 +51,7 @@ pub enum ContainerComponent {
         children: Vec<UiComponent>,
     },
 
-    /// Semantyczna sekcja z opcjonalnym nagłówkiem. Bez własnego tła —
+    /// Semantyczna sekcja z opcjonalnym nagłówkiem. Bez własnego tła -
     /// służy tylko do logicznego grupowania w drzewie a11y/SEO.
     Section {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,7 +67,7 @@ pub enum ContainerComponent {
         active_id: Option<String>,
     },
 
-    /// Zakładki nawigacyjne — każdy klik wywołuje `panel_navigate(panel_id)`.
+    /// Zakładki nawigacyjne - każdy klik wywołuje `panel_navigate(panel_id)`.
     /// `active_id` MUSI istnieć w `items[].id`.
     NavTabs {
         items: Vec<NavTabItem>,
@@ -97,7 +97,7 @@ pub enum ContainerComponent {
         active_id: String,
     },
 
-    /// Rozwijany blok — renderowany z chevronem; zmiana stanu jest lokalna
+    /// Rozwijany blok - renderowany z chevronem; zmiana stanu jest lokalna
     /// po stronie renderera (nie wymaga akcji addonu).
     Collapsible {
         title: String,
@@ -115,7 +115,7 @@ pub enum ContainerComponent {
         placement: TooltipPlacement,
     },
 
-    /// Modal — wariant overlay. NIGDY nie umieszczaj w `root[]`; tylko
+    /// Modal - wariant overlay. NIGDY nie umieszczaj w `root[]`; tylko
     /// w `PanelTree::overlays[].content`. Renderer pokazuje backdrop i
     /// (jeśli `dismissable=true`) X w prawym górnym rogu.
     Window {
@@ -131,7 +131,7 @@ pub enum ContainerComponent {
         footer: Vec<UiComponent>,
     },
 
-    /// Panel wysuwany z brzegu ekranu — wariant overlay. Zasady jak `Window`.
+    /// Panel wysuwany z brzegu ekranu - wariant overlay. Zasady jak `Window`.
     Drawer {
         title: String,
         #[serde(default)]
@@ -146,7 +146,7 @@ pub enum ContainerComponent {
     },
 
     /// Mały overlay zakotwiczony do elementu o id `target_id` (np. context
-    /// menu, picker). Wariant overlay — tylko w `overlays[].content`.
+    /// menu, picker). Wariant overlay - tylko w `overlays[].content`.
     Popover {
         target_id: String,
         #[serde(default)]
@@ -203,7 +203,7 @@ pub struct TabItem {
     pub children: Vec<UiComponent>,
 }
 
-/// Pojedyncza zakładka nawigacyjna — klik wywołuje `panel_navigate(panel_id)`.
+/// Pojedyncza zakładka nawigacyjna - klik wywołuje `panel_navigate(panel_id)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NavTabItem {
     pub id: String,
@@ -212,7 +212,7 @@ pub struct NavTabItem {
     pub icon: Option<IconName>,
     pub panel_id: String,
     /// Optional count badge rendered next to the label (e.g. "24" for camera
-    /// count). Display-only — does not affect navigation behaviour.
+    /// count). Display-only - does not affect navigation behaviour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<String>,
     /// When `true` the tab renders with a lock glyph and is non-interactive
@@ -233,7 +233,7 @@ pub struct Breadcrumb {
     pub items: Vec<BreadcrumbItem>,
 }
 
-/// Pozycja w breadcrumbie. `panel_id == None` oznacza "current page" — nie
+/// Pozycja w breadcrumbie. `panel_id == None` oznacza "current page" - nie
 /// rendrowane jako link.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BreadcrumbItem {
@@ -242,7 +242,7 @@ pub struct BreadcrumbItem {
     pub panel_id: Option<String>,
 }
 
-/// Sekcja sidebara — opcjonalny nagłówek + lista itemów.
+/// Sekcja sidebara - opcjonalny nagłówek + lista itemów.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SidebarSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -264,7 +264,7 @@ pub struct SidebarItem {
     pub panel_id: Option<String>,
 }
 
-/// Gęstość paska toolbar — wpływa na padding i wysokość elementu.
+/// Gęstość paska toolbar - wpływa na padding i wysokość elementu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Density {
@@ -312,7 +312,7 @@ pub enum TooltipPlacement {
 // Walidacja
 // =============================================================================
 
-/// Format `panel_id` — lowercase ASCII + dashes + cyfry, 1..=64 znaków.
+/// Format `panel_id` - lowercase ASCII + dashes + cyfry, 1..=64 znaków.
 /// Statyczne, nie echo'uje wartości w błędach.
 pub(crate) fn validate_panel_id(id: &str) -> Result<(), &'static str> {
     if id.is_empty() || id.len() > 64 {
@@ -501,7 +501,7 @@ pub fn validate_and_normalize(
     }
 }
 
-/// Czy wariant kontenera jest typu "overlay" — tj. musi siedzieć w
+/// Czy wariant kontenera jest typu "overlay" - tj. musi siedzieć w
 /// `PanelTree::overlays[].content`, nie w `root[]`. Używane przez walidator
 /// w `mod.rs`.
 pub(crate) fn is_overlay_kind(c: &ContainerComponent) -> bool {

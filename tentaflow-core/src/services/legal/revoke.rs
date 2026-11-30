@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/legal/revoke.rs — F2 P8.c soft-delete + audit emit for RODO PDFs
+// File: services/legal/revoke.rs - F2 P8.c soft-delete + audit emit for RODO PDFs
 // =============================================================================
 //
 // Two responsibilities:
@@ -18,19 +18,19 @@ use crate::db::DbPool;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RevokeError {
-    /// `(doc_id, org_id)` does not resolve to a row. Collapsed shape — a caller
+    /// `(doc_id, org_id)` does not resolve to a row. Collapsed shape - a caller
     /// from org A passing the id of an org B row gets the same error as a
     /// genuinely missing id (org isolation invariant).
     #[error("document not found")]
     NotFound,
     /// Caller is not a member of the target org. Distinct from `NotFound` only
-    /// at the call site — the dispatch layer maps both to the same RPC error
+    /// at the call site - the dispatch layer maps both to the same RPC error
     /// code so probing cannot tell them apart.
     #[error("user not a member of organization")]
     UserNotMember,
     /// The row already carries a `revoked_at` timestamp. Surfaced as a typed
     /// error so the caller can pick its HTTP/RPC mapping (409 vs 200), but no
-    /// audit row is emitted at this layer — the original revoke already has
+    /// audit row is emitted at this layer - the original revoke already has
     /// its `legal.revoke` row in the chain.
     #[error("document already revoked")]
     AlreadyRevoked,
@@ -40,7 +40,7 @@ pub enum RevokeError {
 
 /// Soft-delete + audit emit. The membership check, `revoke()` SQL UPDATE, and
 /// audit insert run under a single DB lock acquired by the caller (sync entry
-/// point) — keeps the (revoke, audit) pair linearizable and ensures the audit
+/// point) - keeps the (revoke, audit) pair linearizable and ensures the audit
 /// chain stays consistent.
 pub fn revoke(
     conn: &Connection,
@@ -85,7 +85,7 @@ pub fn revoke(
 }
 
 /// Async wrapper for use from Tokio handlers. Mirrors
-/// `rodo_generator::generate_async` — same blocking-pool offload + poisoned-
+/// `rodo_generator::generate_async` - same blocking-pool offload + poisoned-
 /// mutex error shape so callers can treat the two surfaces uniformly.
 pub async fn revoke_async(
     db: DbPool,
@@ -318,7 +318,7 @@ mod tests {
             "second revoke must not emit a duplicate audit row"
         );
 
-        // Original revoked_at timestamp preserved — the second call did not
+        // Original revoked_at timestamp preserved - the second call did not
         // overwrite the row.
         let row = get_by_id(&conn, &id, ORG).unwrap().unwrap();
         assert_eq!(row.revoked_at, Some(42));

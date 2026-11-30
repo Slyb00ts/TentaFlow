@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: kyutai-tts TTS server — direct-http (no sidecar). uvicorn server.py
+# Opis: kyutai-tts TTS server - direct-http (no sidecar). uvicorn server.py
 #       nasluchuje na 0.0.0.0:${PORT}.
 # =============================================================================
 

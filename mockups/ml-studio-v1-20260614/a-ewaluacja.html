@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: a-ewaluacja.html — Ewaluacja (vision) dla projektu Rozpoznawanie:
+     Plik: a-ewaluacja.html - Ewaluacja (vision) dla projektu Rozpoznawanie:
            metryki mAP/precision/recall na zbiorze val, macierz pomyłek 5 klas,
            tabela per-klasa i podgląd predykcji (TP + FP) na zbiorze walidacyjnym.
      ============================================================================= -->
@@ -8,7 +8,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Ewaluacja (vision)</title>
+<title>TentaFlow - ML Studio · Ewaluacja (vision)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -67,9 +67,9 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Ewaluacja modelu (vision) na zbiorze val</h1>
+  <h1>ML Studio - Ewaluacja modelu (vision) na zbiorze val</h1>
   <p class="lead">
-    Po treningu RF-DETR mierzymy jakość na <strong>zbiorze walidacyjnym (37 zdjęć)</strong> — tych samych, które
+    Po treningu RF-DETR mierzymy jakość na <strong>zbiorze walidacyjnym (37 zdjęć)</strong> - tych samych, które
     odłożył krok Dane. Metryki <strong>mAP@50, mAP@50-95, precision, recall</strong>, <strong>macierz pomyłek</strong>
     między 5 klasami, rozbicie <strong>per-klasa</strong> i <strong>podgląd predykcji</strong> z ramkami (poprawne TP
     oraz jeden błąd FP). Liczba instancji per klasa pochodzi z anotacji val.
@@ -77,11 +77,11 @@
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-check"/></svg>Metryki z val</h3>
-      <p>Wszystkie liczby liczone na 37 zdjęciach walidacyjnych — pochodzenie z kroku Dane.</p>
+      <p>Wszystkie liczby liczone na 37 zdjęciach walidacyjnych - pochodzenie z kroku Dane.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-grid"/></svg>Macierz pomyłek</h3>
-      <p>Co z czym model myli — przekątna to trafienia, poza nią pomyłki klas.</p>
+      <p>Co z czym model myli - przekątna to trafienia, poza nią pomyłki klas.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-image"/></svg>Podgląd predykcji</h3>
@@ -93,7 +93,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">A3</span>
-    <h2>Ewaluacja (vision) — mAP@50 0.88, macierz 5 klas, podgląd predykcji</h2>
+    <h2>Ewaluacja (vision) - mAP@50 0.88, macierz 5 klas, podgląd predykcji</h2>
     <div class="desc">Metryki · macierz pomyłek · per-klasa · TP/FP na val.</div>
   </div>
 
@@ -181,7 +181,7 @@
               </div>
             </div>
             <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--danger)"><use href="#i-info"/></svg>
-              Główna pomyłka: <strong>nalepka → znak_srodowiskowy</strong> (3 przypadki) — wizualnie podobne, kandydat do dosyntetyzowania danych.</p>
+              Główna pomyłka: <strong>nalepka → znak_srodowiskowy</strong> (3 przypadki) - wizualnie podobne, kandydat do dosyntetyzowania danych.</p>
           </div>
 
           <!-- Tabela per-klasa -->
@@ -201,7 +201,7 @@
               </tbody>
             </table>
             <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
-              <strong>znak_srodowiskowy</strong> najsłabszy (AP 0.79, 20 instancji) — najmniej danych, warto dobrać więcej zdjęć.</p>
+              <strong>znak_srodowiskowy</strong> najsłabszy (AP 0.79, 20 instancji) - najmniej danych, warto dobrać więcej zdjęć.</p>
           </div>
         </div>
 

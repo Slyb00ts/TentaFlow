@@ -1,7 +1,7 @@
 // =============================================================================
 // File: sdk-runtime/feedback-overlay-renderer.test.js
 // Description: Tests for Modal (0x0509), Drawer (0x050A), Popover (0x050B),
-// Sheet (0x050C), GateScreen (0x050D), ConfirmationDialog (0x050E) —
+// Sheet (0x050C), GateScreen (0x050D), ConfirmationDialog (0x050E) -
 // chunk 3.3e-3. Dialog overlays render through the <tf-modal> web component,
 // which is imported after the DOM harness so elements upgrade for real
 // ESC/backdrop/close behavior.

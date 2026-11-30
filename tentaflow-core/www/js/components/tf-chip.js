@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tf-chip.js
-// Opis: Komponent <tf-chip status="..." dot> — status pill.
+// Opis: Komponent <tf-chip status="..." dot> - status pill.
 //       Wspierane statusy: ok | warn | err | info | accent |
 //       online | offline | pending | recording (node / capture states) |
 //       scope-chat | scope-deploy | scope-mesh-read | scope-mesh-admin |
@@ -12,7 +12,7 @@
 //       `variant="tag"` + `tone` + `size` renders a static tag (.tf-tag--*
 //       classes) instead of the status pill.
 //       `icon="<sprite-id>"` puts a 12px leading glyph before the label and
-//       `mono` switches the chip to the monospace face with normal casing —
+//       `mono` switches the chip to the monospace face with normal casing -
 //       the pair used for machine-readable context (branch name, mode, profile)
 //       that must stay legible character by character.
 //       `variant="outline"` keeps the status pill but renders it sentence-case
@@ -21,6 +21,8 @@
 //           <tf-chip mono icon="branch">cs/piotr/9f2a1c4b</tf-chip>
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
+
 const STATUS_CLASSES = new Set([
   'ok', 'warn', 'err', 'info', 'accent', 'neutral',
   'online', 'offline', 'pending', 'recording',
@@ -28,7 +30,7 @@ const STATUS_CLASSES = new Set([
   'scope-mesh-admin', 'scope-trace', 'scope-license',
 ]);
 
-// Tones for the `dot-tone` attribute — dot color independent of chip status.
+// Tones for the `dot-tone` attribute - dot color independent of chip status.
 const DOT_TONES = new Set([
   'neutral', 'primary', 'success', 'warning', 'critical', 'info', 'muted',
 ]);
@@ -101,7 +103,7 @@ class TfChip extends HTMLElement {
     span.textContent = '';
 
     if ((this.getAttribute('variant') || '') === 'tag') {
-      // Static read-only tag variant — reuses .tf-tag styling, label only.
+      // Static read-only tag variant - reuses .tf-tag styling, label only.
       const tone = (this.getAttribute('tone') || '').toLowerCase();
       const size = (this.getAttribute('size') || '').toLowerCase();
       const cls = ['tf-tag'];
@@ -121,7 +123,7 @@ class TfChip extends HTMLElement {
     if ((this.getAttribute('variant') || '') === 'outline') cls.push('tf-chip--outline');
     if (STATUS_CLASSES.has(status)) cls.push(status);
     else cls.push('info');
-    // Tryb klikalny — chip moze pelnic role filtra/togglera. Klasy 'clickable'
+    // Tryb klikalny - chip moze pelnic role filtra/togglera. Klasy 'clickable'
     // i 'active' sa stylowane przez controls.css lub CSS modulu uzywajacego.
     if (this.hasAttribute('clickable')) cls.push('clickable');
     if (this.hasAttribute('active')) cls.push('active');
@@ -149,7 +151,7 @@ class TfChip extends HTMLElement {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'tf-chip__remove';
-      btn.setAttribute('aria-label', 'Remove');
+      btn.setAttribute('aria-label', I18n.t('components.remove'));
       btn.textContent = '×';
       span.appendChild(btn);
     }

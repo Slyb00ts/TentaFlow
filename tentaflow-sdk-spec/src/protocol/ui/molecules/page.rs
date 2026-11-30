@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/molecules/page.rs — Header / PageHeader / SectionHeader (catalog §2)
+// File: protocol/ui/molecules/page.rs - Header / PageHeader / SectionHeader (catalog §2)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -48,7 +48,7 @@ pub struct Header {
     pub status_badge: Option<InlineBadge>,
     pub subtitle: Option<BindRef>,
     pub meta_chips: Vec<InlineChip>,
-    /// `ComponentRef<Button>` — host validates each entry's `tag` matches
+    /// `ComponentRef<Button>` - host validates each entry's `tag` matches
     /// the Button tag (0x0401).
     pub actions: Vec<Component>,
     pub density: Density,

@@ -1,8 +1,8 @@
-// ===== File: graph.rs — one decode step, recorded once and replayed =====
+// ===== File: graph.rs - one decode step, recorded once and replayed =====
 //
 // A decode step of this model is about 860 launches, and the profiler measured
 // 29 295 gaps between them over 32 tokens: median 2,24 us, p99 3,01 us, and a
-// flat distribution — no synchronization, just the cost of telling the driver
+// flat distribution - no synchronization, just the cost of telling the driver
 // about a kernel, paid once per kernel. That was 15,7% of decode wall time.
 //
 // The step is the same 860 launches every token. Same buffers, same grids, same
@@ -17,8 +17,8 @@
 //     one-token step; a prompt chunk is never recorded, because its token count
 //     and half its grids differ per chunk.
 //   * Nothing may allocate or synchronize inside the recording. The FIRST step
-//     of a shape therefore runs plainly — it is the one that builds expert
-//     tables, mixture scratch and packed weight forms — and the second is the
+//     of a shape therefore runs plainly - it is the one that builds expert
+//     tables, mixture scratch and packed weight forms - and the second is the
 //     one recorded.
 //   * Grids may not depend on how long the context has grown. They do not: the
 //     decode attention takes its lengths and its page table from device
@@ -34,7 +34,7 @@ impl CudaExec {
     pub(super) fn run_whole_step(&self, ops: &[Op]) -> Result<()> {
         let Some((tokens, step)) = embed_of(ops) else {
             // A step that does not begin by embedding is not one of ours to
-            // record — it still has to run.
+            // record - it still has to run.
             return ops.iter().try_for_each(|op| self.run(op));
         };
         self.admit(step)?;
@@ -43,7 +43,7 @@ impl CudaExec {
         // A lane at position zero is a sequence STARTING, and a starting
         // sequence gives back its pages and zeroes whatever a recurrent mixer
         // folded for the slot's previous occupant. That is a different sequence
-        // of operations from the one that repeats — recording it would clear
+        // of operations from the one that repeats - recording it would clear
         // the state every token, and replaying the ordinary one in its place
         // would never clear it at all. So it is neither recorded nor replayed.
         let repeats = step.tokens() == 1 && step.lanes().iter().all(|l| l.pos != 0);
@@ -80,8 +80,8 @@ impl CudaExec {
 
     /// How many decode steps are currently recorded.
     ///
-    /// The invariant behind `forget_graphs` is STRUCTURAL — a recording must
-    /// not name a buffer the executor has released — and the damage from
+    /// The invariant behind `forget_graphs` is STRUCTURAL - a recording must
+    /// not name a buffer the executor has released - and the damage from
     /// breaking it is latent: the released region stays mapped, so a stale
     /// recording reads and writes its own now-unowned scratch and answers
     /// correctly until something else is handed that memory. There is no token
@@ -95,7 +95,7 @@ impl CudaExec {
     /// A recording NAMES the buffers it launches over, so it outlives them only
     /// as a set of dangling addresses. The scratch a mixture or a recurrent
     /// mixer keeps is allocated for the widest step seen so far and REPLACED
-    /// when a wider one arrives, which is exactly that case — so replacing it
+    /// when a wider one arrives, which is exactly that case - so replacing it
     /// is where the recordings have to go.
     pub(super) fn forget_graphs(&self) {
         self.graphs.borrow_mut().clear();

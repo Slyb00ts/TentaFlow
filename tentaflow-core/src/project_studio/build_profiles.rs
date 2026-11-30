@@ -1,9 +1,9 @@
-// ===== File: project_studio/build_profiles.rs — build/test recipes for code sources (F3) =====
+// ===== File: project_studio/build_profiles.rs - build/test recipes for code sources (F3) =====
 //
 // One profile per git/zip source (`source_id` is UNIQUE): the toolchain plus
 // the install/test commands a unit-test item executes inside the sandbox. The
 // commands are arbitrary shell, so the runner refuses to execute them unless it
-// reports `isolated: true` — see `executor/build_profile.py`.
+// reports `isolated: true` - see `executor/build_profile.py`.
 //
 // `detect_toolchain` reads the ingested file list of a source (never the
 // filesystem) and proposes a starting recipe, so the UI can offer a filled form
@@ -160,7 +160,7 @@ pub struct ProposedProfile {
 }
 
 /// Proposes a build recipe from the source's ingested paths. The SHALLOWEST
-/// manifest wins — a repo root `package.json` beats one under `examples/`.
+/// manifest wins - a repo root `package.json` beats one under `examples/`.
 pub fn detect_toolchain(paths: &[String]) -> Option<ProposedProfile> {
     // (file name, toolchain, base image, install, test)
     const MARKERS: &[(&str, &str, &str, &str, &str)] = &[

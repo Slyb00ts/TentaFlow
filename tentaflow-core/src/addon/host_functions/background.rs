@@ -1,12 +1,12 @@
-// ===== File: addon/host_functions/background.rs — run one of the addon's own tools in the background =====
+// ===== File: addon/host_functions/background.rs - run one of the addon's own tools in the background =====
 //
 // ABI: (tool_ptr, tool_len, params_json_ptr, params_json_len) -> i32
-//   ABI_OK              — the run started; it reports through the addon's own state
-//   ABI_ERR_RATE_LIMIT  — that tool is still running from an earlier request
-//   ABI_ERR_OPERATION   — bad arguments, or this process cannot run background work
+//   ABI_OK              - the run started; it reports through the addon's own state
+//   ABI_ERR_RATE_LIMIT  - that tool is still running from an earlier request
+//   ABI_ERR_OPERATION   - bad arguments, or this process cannot run background work
 //
 // Only the calling addon's own tools: the run is a system call into code the
-// addon could already execute itself, so no permission is involved — what it
+// addon could already execute itself, so no permission is involved - what it
 // gains is a thread that is not its service tick (see `addon::background`).
 
 use super::{audit_log, get_memory, read_guest_string, AddonState, WasmCaller, ABI_ERR_OPERATION, ABI_ERR_RATE_LIMIT, ABI_OK};

@@ -17,7 +17,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// Zmienna srodowiskowa z master-keyem w base64 — jesli ustawiona, bierze priorytet.
+/// Zmienna srodowiskowa z master-keyem w base64 - jesli ustawiona, bierze priorytet.
 /// Uzywane w Docker/k8s/systemd EnvironmentFile (sekret zarzadzany przez orkiestratora).
 const ENV_VAR: &str = "TENTAFLOW_OAUTH_KEY";
 
@@ -36,7 +36,7 @@ pub fn load_or_init() -> Result<[u8; 32]> {
             .map_err(|e| anyhow!("{} base64 decode failed: {}", ENV_VAR, e))?;
         if bytes.len() != 32 {
             bail!(
-                "{} musi miec 32 bajty po base64 decode (aktualnie {})",
+                "{} musi mieć 32 bajty po base64 decode (aktualnie {})",
                 ENV_VAR,
                 bytes.len()
             );
@@ -53,7 +53,7 @@ pub fn load_or_init() -> Result<[u8; 32]> {
         let raw = fs::read(&path)?;
         if raw.len() != 32 {
             bail!(
-                "Plik {} uszkodzony — nieprawidlowy rozmiar (oczekiwano 32B, jest {}B)",
+                "Plik {} uszkodzony - nieprawidłowy rozmiar (oczekiwano 32B, jest {}B)",
                 path.display(),
                 raw.len()
             );
@@ -121,7 +121,7 @@ fn key_file_path() -> Result<PathBuf> {
     #[cfg(any(target_os = "ios", target_os = "android"))]
     {
         let dir = std::env::var("TENTAFLOW_DATA_DIR")
-            .map_err(|_| anyhow!("TENTAFLOW_DATA_DIR musi byc ustawione na mobile"))?;
+            .map_err(|_| anyhow!("TENTAFLOW_DATA_DIR musi być ustawione na mobile"))?;
         Ok(PathBuf::from(dir).join(KEY_FILE))
     }
     #[cfg(not(any(
@@ -133,7 +133,7 @@ fn key_file_path() -> Result<PathBuf> {
     )))]
     {
         let dir = std::env::var("TENTAFLOW_DATA_DIR")
-            .map_err(|_| anyhow!("TENTAFLOW_DATA_DIR musi byc ustawione na tej platformie"))?;
+            .map_err(|_| anyhow!("TENTAFLOW_DATA_DIR musi być ustawione na tej platformie"))?;
         Ok(PathBuf::from(dir).join(KEY_FILE))
     }
 }
@@ -183,7 +183,7 @@ fn is_containerized() -> bool {
     }
 }
 
-/// Pobiera stabilny identyfikator "powiazania" z maszyna — uzywany jako XOR-mask dla
+/// Pobiera stabilny identyfikator "powiazania" z maszyna - uzywany jako XOR-mask dla
 /// pliku. W kontenerze `/etc/machine-id` nie jest wiarygodny, wiec uzywamy HOSTNAME.
 fn machine_binding_id() -> Vec<u8> {
     if is_containerized() {
@@ -292,7 +292,7 @@ fn verify_permissions(path: &Path) -> Result<()> {
 fn save_new_key(path: &Path, raw: &[u8; 32]) -> Result<()> {
     let parent = path
         .parent()
-        .ok_or_else(|| anyhow!("Nieprawidlowa sciezka (brak parent)"))?;
+        .ok_or_else(|| anyhow!("Nieprawidłowa ścieżka (brak parent)"))?;
     fs::create_dir_all(parent)?;
     let bound = xor_with_binding(raw);
 

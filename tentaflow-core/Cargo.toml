@@ -2,7 +2,7 @@
 name = "tentaflow-core"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow Core — wspolna biblioteka dla Router, Desktop i Mobile"
+description = "TentaFlow Core - wspolna biblioteka dla Router, Desktop i Mobile"
 
 [features]
 # Vision (camera CV) is NOT optional: the analysis engine, its pipeline and the
@@ -13,23 +13,23 @@ default = ["camera", "inference-vision-gpu", "inference-supertonic"]
 docker = ["dep:bollard"]
 inference-llamacpp = ["dep:tentaflow-wrappers", "tentaflow-wrappers/llama"]
 inference-whisper = ["dep:tentaflow-wrappers", "tentaflow-wrappers/whisper"]
-# sherpa-onnx jako embedded TTS — C API sherpa-onnx (+ onnxruntime) przez
+# sherpa-onnx jako embedded TTS - C API sherpa-onnx (+ onnxruntime) przez
 # sherpa-rs-sys. Niezalezny linker space (nie kolizja z ggml).
 inference-sherpa = ["dep:sherpa-rs-sys"]
 # MLX inference przez Swift bridge (mlx-swift / MLXLLM). Wymagane macOS + Xcode
-# — build.rs w tentaflow/ buduje libMLXBridge.dylib przez xcodebuild. Aktywne
+# - build.rs w tentaflow/ buduje libMLXBridge.dylib przez xcodebuild. Aktywne
 # na desktop macOS i iOS. Stary `inference-mlx` (oparty o mlx-rs / mlx-models)
-# zostal usuniety bo Rust port ma bug w 4-bit forward pass — Bielik / Qwen
+# zostal usuniety bo Rust port ma bug w 4-bit forward pass - Bielik / Qwen
 # generowaly losowe tokeny.
 inference-mlx = []
-# MLX Whisper przez Swift bridge — laduje libMLXBridge.dylib runtime'em (dlopen)
+# MLX Whisper przez Swift bridge - laduje libMLXBridge.dylib runtime'em (dlopen)
 # i wola `MLXWhisper_*` z naszego portu whisper.py do mlx-swift. Aktywne tylko
 # na macOS / iOS gdzie dylib istnieje.
 inference-mlx-whisper = ["dep:libloading"]
 # Apple AVSpeechSynthesizer TTS jest ZAWSZE skompilowany na macOS/iOS
 # (target gate w lib.rs i tts/mod.rs, plus required libloading w sekcji
 # `[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]`).
-# Brak feature flag — uzytkownik nie ma jak go wylaczyc i nie powinien.
+# Brak feature flag - uzytkownik nie ma jak go wylaczyc i nie powinien.
 # Kokoro 82M TTS przez mlx-swift port. macOS/iOS only.
 inference-mlx-kokoro = ["dep:libloading"]
 # Supertonic TTS przez ONNX Runtime (crate `ort`). Desktop: Linux/macOS/Windows.
@@ -46,7 +46,7 @@ vision-ort = ["dep:ort", "dep:ndarray", "dep:rand_distr", "dep:unicode-normaliza
 inference-vision-gpu = ["vision-wgpu"]
 # Camera-CV via Burn. `vision-burn` pulls Burn + the vendored models; a backend
 # feature picks the runtime (defaults to wgpu when neither cuda nor metal is set).
-# AMD and Intel GPUs run on the wgpu/Vulkan path — there is no HIP/ROCm backend.
+# AMD and Intel GPUs run on the wgpu/Vulkan path - there is no HIP/ROCm backend.
 vision-burn = ["dep:burn", "dep:burn-store", "burn/std"]
 vision-wgpu = ["vision-burn", "burn/wgpu", "burn/ndarray"]
 vision-cuda = ["vision-burn", "burn/cuda", "vision-ort", "vision-cuda-preprocess"]
@@ -64,7 +64,7 @@ test-support = []
 # so `tests/addon_dotnet_e2e.rs` can prove a .NET `wasm32-wasip1` module
 # instantiates under the wasmi interpreter with the production WASI shim.
 wasmi-runtime-test = ["dep:wasmi"]
-# Camera ingest (M1.W6) — GStreamer 1.x based pipeline for RTSP/file/V4L2/MIPI
+# Camera ingest (M1.W6) - GStreamer 1.x based pipeline for RTSP/file/V4L2/MIPI
 # inputs. Optional because GStreamer pulls a large dynamic-library surface
 # (gst-plugins-base, -good, -bad). Default builds stay slim; enable
 # `--features camera` for Router/Desktop where camera ingest is needed.
@@ -75,23 +75,23 @@ gpu-cuda = ["inference-llamacpp", "inference-vision-gpu", "vision-cuda", "vision
 gpu-vulkan = ["inference-llamacpp", "inference-vision-gpu"]
 gpu-metal = ["inference-llamacpp"]
 # External Milvus backend (gRPC) selectable per addon alongside the embedded zvec.
-# The embedded zvec engine itself is NOT a feature — it is a mandatory dependency
+# The embedded zvec engine itself is NOT a feature - it is a mandatory dependency
 # on every platform (see below), so this only gates the optional Milvus client.
 vector-milvus = ["dep:milvus-sdk-rust"]
-# CozoDB embedded graph engine (services/graph). Opt-in — NOT in the default
+# CozoDB embedded graph engine (services/graph). Opt-in - NOT in the default
 # set. Native (server/desktop/mobile) persistent backend is `sled` (pure-Rust
-# embedded KV, zero native deps and — crucially — no `links="sqlite3"` collision
+# embedded KV, zero native deps and - crucially - no `links="sqlite3"` collision
 # with our bundled `rusqlite`; cozo's own sqlite backend can't coexist with
 # rusqlite, see services/graph/backend.rs). sled is marked *Experimental* in Cozo
-# and is NOT a wasm backend — on wasm32 the engine uses `mem` only (sled pulls
+# and is NOT a wasm backend - on wasm32 the engine uses `mem` only (sled pulls
 # fs2/libc/mmap, which don't compile to wasm; browser persistence is deferred).
 # `mem` is always available (tests + wasm). `graph-rocksdb` adds the RocksDB
-# backend for large server graphs (pulls C++); its absence is NOT an error — the
+# backend for large server graphs (pulls C++); its absence is NOT an error - the
 # engine falls back to sled on native, `mem` on wasm. NOTE: Cozo ignores the sled
 # `options` string, so sled's 1 GiB default cache per DB can't be tuned through
 # Cozo; GraphManager bounds memory by capping concurrently-open handles (LRU).
 # `graph` only activates the optional `cozo` dependency; the persistent backend
-# (`storage-sled`) is pulled per-TARGET below, NOT by this feature — wasm32 gets
+# (`storage-sled`) is pulled per-TARGET below, NOT by this feature - wasm32 gets
 # cozo WITHOUT sled (mem-only), every other target gets sled. Forcing
 # `cozo/storage-sled` here would break wasm builds (sled pulls fs2/libc/mmap)
 # (runda 2 codex bug #1).
@@ -114,7 +114,7 @@ tentaflow-quantum = { workspace = true }
 # same crate `tentaflow-quantum` stores them in, so the conversion is a read.
 num-complex = { workspace = true }
 
-# UFP/2 protocol primitives (Faza 6 Krok 4c — replacing CBOR mesh + frontend
+# UFP/2 protocol primitives (Faza 6 Krok 4c - replacing CBOR mesh + frontend
 # wire formats with the unified CBOR envelope). Currently consumed by the
 # mesh::ufp2 submodule for heartbeat (4c2.1); further migrations land in
 # subsequent chunks.
@@ -144,7 +144,7 @@ bytes = { workspace = true }
 # no std `frame`/io needed, so it also matches the wasm decoder's feature set.
 lz4_flex = { workspace = true, features = ["safe-encode", "safe-decode"] }
 
-# Networking — iroh (QUIC-based p2p z relay fallback, LAN mDNS, DHT discovery).
+# Networking - iroh (QUIC-based p2p z relay fallback, LAN mDNS, DHT discovery).
 # Wspolny transport+framing udostepnia tentaflow-transport, uzywany takze przez
 # tentaflow-client/native i tentaflow-containers/sidecar.
 iroh = { workspace = true, features = ["portmapper", "tls-ring"] }
@@ -160,7 +160,7 @@ pin-project-lite = { workspace = true }
 # HTTP
 reqwest = { workspace = true, features = ["json", "stream", "rustls", "multipart", "blocking", "form"] }
 # Klient HTTP czysto synchroniczny (bez własnego runtime tokio) dla handlerów
-# treningu działających na workerze tokio — `reqwest::blocking` panikuje tam
+# treningu działających na workerze tokio - `reqwest::blocking` panikuje tam
 # ("Cannot drop a runtime in a context where blocking is not allowed").
 ureq = { workspace = true, features = ["json", "rustls"] }
 readability = { workspace = true }
@@ -173,7 +173,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_bytes = { workspace = true }
 serde_json = { workspace = true, default-features = true }
 
-# CEL expression engine (flow variables / io-mapping / condition / loop / map —
+# CEL expression engine (flow variables / io-mapping / condition / loop / map -
 # HARNESS_PLAN §3.12). Crate "cel" is the renamed continuation of
 # "cel-interpreter" (cel-rust project; cel-interpreter stopped at 0.10).
 # Default features kept minimal: no regex/chrono extension functions; "json"
@@ -186,17 +186,17 @@ ciborium = { workspace = true }
 rusqlite = { workspace = true, features = ["bundled", "blob", "backup"] }
 fjall = { workspace = true }
 
-# TentaBus (M0 log engine, standalone crate — no workspace, path dep per
+# TentaBus (M0 log engine, standalone crate - no workspace, path dep per
 # PLAN.md §5.4/§9 M1). Consumed by `bus/` for topic partitions.
 tentaflow-bus = { workspace = true }
 # TentaBus dedup.rs plan B store (M0-WYNIKI.md verdict: fjall measured at
-# 12% of the 300k ops/s per-record dedup target, own mmap store instead —
+# 12% of the 300k ops/s per-record dedup target, own mmap store instead -
 # offsets/producer sequences stay on fjall, only per-record dedup moves).
 # Same version tentaflow-bus already pins for its (currently unused)
 # `mmap-read` feature.
 memmap2 = { workspace = true }
 # Per-addon SQLite connection pool (F1a §6.5 M1.W4). r2d2_sqlite 0.34 jest
-# zgodne z rusqlite 0.39 — sprawdzone manualnie. Pool size + timeouts
+# zgodne z rusqlite 0.39 - sprawdzone manualnie. Pool size + timeouts
 # konfigurowane w addon/storage_sql.rs.
 r2d2 = { workspace = true }
 r2d2_sqlite = { workspace = true }
@@ -210,11 +210,11 @@ calamine = { workspace = true, default-features = true }
 encoding_rs = { workspace = true }
 rust_xlsxwriter = { workspace = true }
 
-# Klasyczny ML on-device — smartcore to czysty Rust (drzewa cargo: num/rand,
+# Klasyczny ML on-device - smartcore to czysty Rust (drzewa cargo: num/rand,
 # zero C/Python/sys), wiec kompiluje sie tak samo na Androidzie jak na desktopie.
 # default-features = [] (puste): wyłącza ndarray-bindings/serde/datasets/js, ktorych
 # tabularny trener nie potrzebuje. Drzewo decyzyjne + las losowy z jawnym seedem
-# (with_seed) dla deterministycznych wynikow — RNG nie zalezy od std thread_rng.
+# (with_seed) dla deterministycznych wynikow - RNG nie zalezy od std thread_rng.
 smartcore = { workspace = true }
 
 # Crypto
@@ -241,9 +241,9 @@ shlex = { workspace = true }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 
-# Vision inference — pure Rust ONNX runtime (tract). Zawsze wkompilowany dla
+# Vision inference - pure Rust ONNX runtime (tract). Zawsze wkompilowany dla
 # wszystkich platform (linux/macos/windows/ios/android), bez ABI-hellu z ort.
-# Uzywany do YOLOv8-face / SCRFD / MiVOLO v2 / HSEmotion / EmoNet — modele
+# Uzywany do YOLOv8-face / SCRFD / MiVOLO v2 / HSEmotion / EmoNet - modele
 # embedowane w binarce przez build.rs::embed_vision_models. Latencja CPU
 # ~10-30 ms/twarz na M1; akceptowalnie szybko, jednolicie cross-platform.
 tract-onnx = { workspace = true }
@@ -254,12 +254,12 @@ flate2 = { workspace = true, default-features = true }
 tar = { workspace = true }
 tempfile = { workspace = true }
 
-# Vector storage — embedded zvec engine (safe wrapper over the vendored C API).
+# Vector storage - embedded zvec engine (safe wrapper over the vendored C API).
 # Mandatory on every platform (NOT a feature): desktop links zvec's self-contained
 # shared lib, mobile links the static archive. The native artifact must be present
 # for the target (scripts/build-zvec.sh / setup.sh build + vendor it).
 tentaflow-zvec = { workspace = true }
-# External vector DB — official Milvus gRPC client (pure Rust). Only pulled in
+# External vector DB - official Milvus gRPC client (pure Rust). Only pulled in
 # when the `vector-milvus` feature is enabled. Pinned to a git rev: the published
 # 0.1.0 predates the query/flush/stats API this backend uses.
 milvus-sdk-rust = { workspace = true, optional = true }
@@ -297,7 +297,7 @@ semver = { workspace = true }
 # Multipart form data parsing
 multer = { workspace = true }
 
-# Legal document rendering — Handlebars for template rendering + genpdf for
+# Legal document rendering - Handlebars for template rendering + genpdf for
 # PDF output (F2 P8.b RODO generator). genpdf bundles a PDF layout engine on
 # top of printpdf so we get paragraphs / pagination without writing low-level
 # text positioning code. DejaVu fonts are vendored under assets/fonts/dejavu/
@@ -308,15 +308,15 @@ genpdf = { workspace = true }
 # Docker (optional)
 bollard = { workspace = true, optional = true }
 
-# RAG E1.4 — rasteryzacja PDF. BEZWARUNKOWE (PDF musi działać na każdym
-# urządzeniu). Dynamiczne ładowanie libpdfium w runtime (bind_to_library) —
+# RAG E1.4 - rasteryzacja PDF. BEZWARUNKOWE (PDF musi działać na każdym
+# urządzeniu). Dynamiczne ładowanie libpdfium w runtime (bind_to_library) -
 # brak feature `static` => bez bindgen/clang przy buildzie, więc kompiluje się
 # na każdym targecie (w tym mobile); libpdfium dostarcza native-libs per-platforma.
 # Features: `pdfium_latest` (najnowsze ABI), `image_025` (zgodne z `image` 0.25),
 # `thread_safe` (mutex wokół FFI).
 pdfium-render = { workspace = true, features = ["pdfium_latest", "image_025", "thread_safe"] }
 
-# Camera ingest — GStreamer 1.x Rust bindings (optional, feature `camera`).
+# Camera ingest - GStreamer 1.x Rust bindings (optional, feature `camera`).
 # Version 0.23 chosen over plan's 0.21: 0.21 is from 2024 and lacks fixes
 # for GStreamer 1.24+; 0.23 targets GStreamer 1.22/1.24/1.26 which matches
 # our system (1.28). 0.25 also exists but landed too recently for stable
@@ -325,19 +325,19 @@ gstreamer = { workspace = true, optional = true }
 gstreamer-app = { workspace = true, optional = true }
 gstreamer-video = { workspace = true, optional = true }
 
-# Inference — llama.cpp (optional)
+# Inference - llama.cpp (optional)
 tentaflow-wrappers = { workspace = true, optional = true }
 
-# Generic WebRTC channel for robot/device transport. Always compiled — webrtc is
+# Generic WebRTC channel for robot/device transport. Always compiled - webrtc is
 # core transport (robot/camera), not an opt-in feature, on every platform.
 tentaflow-hardware = { workspace = true, default-features = true }
 
-# STT — Whisper (optional)
+# STT - Whisper (optional)
 # dlopen: libMLXBridge.dylib (inference-mlx-*), libgstcuda for the NVDEC stream
 # wait of the zero-copy map (vision-ort).
 libloading = { workspace = true, optional = true }
 sherpa-rs-sys = { workspace = true, optional = true }
-# Supertonic TTS i wizja — ONNX Runtime przez `ort` z `load-dynamic`: runtime
+# Supertonic TTS i wizja - ONNX Runtime przez `ort` z `load-dynamic`: runtime
 # (ONNXRUNTIME_REF z scripts/versions.env) jest w native-libs/<platform>/
 # lib-dynamic i ladowany po sciezce (vision/ort_common.rs, tts/supertonic.rs).
 # `api-24` requires ORT >= 1.24. Off Linux sherpa-onnx keeps its own static
@@ -345,10 +345,10 @@ sherpa-rs-sys = { workspace = true, optional = true }
 ort = { workspace = true, features = ["load-dynamic", "tls-rustls", "ndarray", "std", "api-24"], optional = true }
 ndarray = { workspace = true, optional = true }
 # MPMC job channel feeding each pooled ort session's dedicated OS thread (see
-# vision::ort_common::SessionPool) — its Sender is Sync, so the shared pool stays
+# vision::ort_common::SessionPool) - its Sender is Sync, so the shared pool stays
 # Send+Sync while many callers submit forwards concurrently.
 crossbeam-channel = { workspace = true, optional = true }
-# Burn — camera-CV inference backend (replaces ort for vision). Architectures
+# Burn - camera-CV inference backend (replaces ort for vision). Architectures
 # are vendored under src/vision/generated/ (build-time ONNX→Burn codegen); the
 # backend is picked per platform via the `vision-*` features. Weights = runtime .bpk.
 # default-features = false drops burn-dataset (pulls rusqlite/libsqlite3-sys that
@@ -361,11 +361,11 @@ rand_distr = { workspace = true, optional = true }
 unicode-normalization = { workspace = true, optional = true }
 symphonia = { workspace = true, features = ["mp3", "ogg", "vorbis", "pcm", "wav"] }
 
-# Speaker diarization — pure Rust forward pass przez tentaflow-voice
+# Speaker diarization - pure Rust forward pass przez tentaflow-voice
 # Cross-platform (Linux/macOS/Windows/iOS/Android), bez ort/onnxruntime ABI hell
 tentaflow-voice = { workspace = true, optional = true }
 
-# Embedded static files — generowane przez build.rs (bez include_dir!)
+# Embedded static files - generowane przez build.rs (bez include_dir!)
 # MIME detection jest w build.rs
 
 # Mesh
@@ -373,7 +373,7 @@ hostname = { workspace = true }
 sysinfo = { workspace = true }
 num_cpus = { workspace = true }
 which = { workspace = true }
-# python-build-standalone dystrybuuje archiwa .tar.zst (domyslnie) — zstd dekoder
+# python-build-standalone dystrybuuje archiwa .tar.zst (domyslnie) - zstd dekoder
 zstd = { workspace = true }
 zip = { workspace = true, default-features = true }
 # Parser YAML dla opisow API (OpenAPI/Swagger) w zrodlach wiedzy `api_spec`.
@@ -395,7 +395,7 @@ x509-parser = { workspace = true }
 # (tts/mlx_kokoro.rs). Oba klienty współdzielą backend rustls.
 hf-hub = { workspace = true, features = ["tokio", "ureq", "rustls-tls"] }
 
-# Hub — wyszukiwanie i magazyn modeli
+# Hub - wyszukiwanie i magazyn modeli
 urlencoding = { workspace = true }
 url = { workspace = true }
 dirs = { workspace = true }
@@ -404,7 +404,7 @@ subtle = { workspace = true }
 # Enumeracja interfejsow sieciowych (IPv4-only advertise/bind dla iroh mesh)
 netdev = { workspace = true }
 
-# WASM runtime — wasmtime na Desktop/Router, wasmi na Mobile (iOS/Android)
+# WASM runtime - wasmtime na Desktop/Router, wasmi na Mobile (iOS/Android)
 # Target-specific dependencies ponizej
 
 [target.'cfg(unix)'.dependencies]
@@ -423,7 +423,7 @@ plist = { workspace = true }
 # libloading jest required na macOS/iOS, bo apple-tts (AVSpeechSynthesizer
 # przez libMLXBridge.dylib) jest ZAWSZE skompilowany na tych targetach,
 # bez feature flag. Inne featury (mlx-whisper, mlx-kokoro) tez go uzywaja
-# pod feature flag — ten wpis zapewnia ze libloading jest dostepny niezaleznie.
+# pod feature flag - ten wpis zapewnia ze libloading jest dostepny niezaleznie.
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 libloading = { workspace = true }
 
@@ -446,11 +446,11 @@ wasmi = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 wasmi = { workspace = true }
 
-# Embedded graph database (services/graph) — only pulled in by the `graph`
+# Embedded graph database (services/graph) - only pulled in by the `graph`
 # feature (`optional = true` + `dep:cozo`). The persistent `sled` backend is
 # gated PER-TARGET (runda 2 codex bug #1): every non-wasm target gets
 # `storage-sled` (pure-Rust embedded KV, no `links="sqlite3"` collision with our
-# bundled rusqlite); wasm32 gets cozo WITHOUT sled (mem-only — sled pulls
+# bundled rusqlite); wasm32 gets cozo WITHOUT sled (mem-only - sled pulls
 # fs2/libc/mmap which don't compile to wasm). RocksDB stays an additive opt-in via
 # the `graph-rocksdb` feature (server only, non-wasm).
 #
@@ -550,14 +550,14 @@ name = "onnx_cv_trt"
 harness = false
 required-features = ["inference-supertonic"]
 
-# TentaBus M1 full-service-path gates (PLAN §5.1-5.4: P1, P4, P5, P10, P13) —
+# TentaBus M1 full-service-path gates (PLAN §5.1-5.4: P1, P4, P5, P10, P13) -
 # drives `bus::BusService`, not the bare `tentaflow-bus` engine (that is
 # tentaflow-bus/benches/{log_perf,device_ceiling}.rs, M0's own benches).
 [[bench]]
 name = "bus_path"
 harness = false
 
-# TentaBus M2 (SUM/tentabus/PLAN-M2.md §1g / PLAN.md §5.2: P6, P7, P9) —
+# TentaBus M2 (SUM/tentabus/PLAN-M2.md §1g / PLAN.md §5.2: P6, P7, P9) -
 # replication gates over an in-memory duplex transport (three real
 # `BusService`+`ReplicationManager` instances). See the bench file's own
 # module doc for methodology and the one upstream-bug workaround it needs.
@@ -567,7 +567,7 @@ harness = false
 
 # TentaBus 1C (SUM/tentabus/OTWARTE-POZYCJE.md `dedup-300k-gate-unbenchmarked`):
 # the >=300k ops/s layer-2 per-record dedup gate against the REAL production
-# store, `bus::dedup::MmapDedupStore` — not the abandoned fjall path that
+# store, `bus::dedup::MmapDedupStore` - not the abandoned fjall path that
 # `tentaflow-bus/benches/meta_perf.rs` used to benchmark for this workload.
 [[bench]]
 name = "bus_dedup_perf"
@@ -589,7 +589,7 @@ required-features = ["inference-vision-gpu", "inference-supertonic", "camera"]
 name = "adr_probe"
 required-features = ["inference-vision-gpu"]
 
-# Harness FAZY 1 — probe inferencji RF-DETR przez `ort` (ONNX Runtime) z CUDA EP.
+# Harness FAZY 1 - probe inferencji RF-DETR przez `ort` (ONNX Runtime) z CUDA EP.
 [[example]]
 name = "ort_cuda_probe"
 required-features = ["inference-supertonic"]
@@ -656,7 +656,7 @@ name = "bus_correlation_chain"
 required-features = ["test-support"]
 
 # ort-backed state classifier + plate OCR: load pool + run one forward on a real
-# model. `#[ignore]`, env-gated (`TENTAFLOW_VISION_ORT_TEST=<home dir>`) — needs
+# model. `#[ignore]`, env-gated (`TENTAFLOW_VISION_ORT_TEST=<home dir>`) - needs
 # the ort dylib + provisioned model files (falls back to CPU EP without a GPU).
 [[test]]
 name = "vision_ort_runners_e2e"

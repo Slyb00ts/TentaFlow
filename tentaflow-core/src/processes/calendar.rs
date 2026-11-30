@@ -1,4 +1,4 @@
-// ============ File: calendar.rs — verified private calendar pins and real UTC working-time arithmetic ============
+// ============ File: calendar.rs - verified private calendar pins and real UTC working-time arithmetic ============
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::OnceLock;

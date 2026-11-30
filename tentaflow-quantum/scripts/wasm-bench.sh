@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: scripts/wasm-bench.sh — build the browser glue and run the spike B harness =====
+# ===== File: scripts/wasm-bench.sh - build the browser glue and run the spike B harness =====
 #
 # Produces exactly what tentaflow-core/build.rs produces (cargo build for
 # wasm32-unknown-unknown with feature `wasm`, then wasm-bindgen --target web)

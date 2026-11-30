@@ -1,4 +1,4 @@
-// ===== File: examples/dump_flows.rs — diagnostic: run migrations+seed on a DB
+// ===== File: examples/dump_flows.rs - diagnostic: run migrations+seed on a DB
 // path and print the resulting flow list (id tail, name, node/edge counts).
 // Usage: cargo run --example dump_flows -- <db_path> =====
 

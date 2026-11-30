@@ -1,7 +1,7 @@
-# ===== File: test_dp4a.mojo — correctness of the int8-activation dp4a GEMV variants =====
+# ===== File: test_dp4a.mojo - correctness of the int8-activation dp4a GEMV variants =====
 # Two contracts:
 #   1. Accuracy: the dp4a kernels quantize activations to q8_1 (int8), so
-#      they are NOT bit-exact vs the f16-x kernels — the plain dp4a GEMVs
+#      they are NOT bit-exact vs the f16-x kernels - the plain dp4a GEMVs
 #      must agree with gemv_*_f16_v2 within a small relative tolerance.
 #   2. Consistency WITHIN the dp4a path: per-segment quantization is
 #      deterministic, so the fused variants (norm / norm_silu / residual)

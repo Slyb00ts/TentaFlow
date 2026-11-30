@@ -35,17 +35,17 @@ for arg in "$@"; do
             echo "Uzycie: ./scripts/retrain.sh [task] [--fresh]"
             echo ""
             echo "Tasks:"
-            echo "  all            — Qwen ze WSZYSTKIM (domyslne)"
-            echo "  guard          — Qwen TYLKO guard (osobny model: qwen-guard)"
-            echo "  orchestrator   — Qwen BEZ guard (osobny model: qwen-orchestrator)"
-            echo "  intent         — Qwen intent only"
-            echo "  model          — Qwen model router only"
-            echo "  plan           — Qwen planowanie only"
-            echo "  check          — Qwen walidacja only"
-            echo "  toolcalling    — Qwen tool calling only"
-            echo "  memory         — Qwen memory only"
-            echo "  llama-guard    — Llama-Prompt-Guard-2-86M na guard (short only)"
-            echo "  batch          — Trenuj 8 modeli testowych (guard low/med/high + llama + all x4 metody)"
+            echo "  all            - Qwen ze WSZYSTKIM (domyslne)"
+            echo "  guard          - Qwen TYLKO guard (osobny model: qwen-guard)"
+            echo "  orchestrator   - Qwen BEZ guard (osobny model: qwen-orchestrator)"
+            echo "  intent         - Qwen intent only"
+            echo "  model          - Qwen model router only"
+            echo "  plan           - Qwen planowanie only"
+            echo "  check          - Qwen walidacja only"
+            echo "  toolcalling    - Qwen tool calling only"
+            echo "  memory         - Qwen memory only"
+            echo "  llama-guard    - Llama-Prompt-Guard-2-86M na guard (short only)"
+            echo "  batch          - Trenuj 8 modeli testowych (guard low/med/high + llama + all x4 metody)"
             echo ""
             echo "Strategie 2-modelowe:"
             echo "  ./scripts/retrain.sh guard --fresh            # guard QLoRA"
@@ -59,22 +59,22 @@ for arg in "$@"; do
             echo "  ./scripts/retrain.sh --fresh              # jeden model: qwen-all"
             echo ""
             echo "Metody treningu:"
-            echo "  qlora        — 4-bit + LoRA adapter (domyslna, ~8GB VRAM)"
-            echo "  lora         — BF16 + LoRA adapter (~16GB VRAM)"
-            echo "  dora         — BF16 + DoRA adapter (~18GB VRAM)"
-            echo "  full         — pelny fine-tune calego modelu (~24GB VRAM)"
+            echo "  qlora        - 4-bit + LoRA adapter (domyslna, ~8GB VRAM)"
+            echo "  lora         - BF16 + LoRA adapter (~16GB VRAM)"
+            echo "  dora         - BF16 + DoRA adapter (~18GB VRAM)"
+            echo "  full         - pelny fine-tune calego modelu (~24GB VRAM)"
             echo ""
             echo "Opcje:"
-            echo "  --fresh      — trening od zera (usun stara LoRA)"
+            echo "  --fresh      - trening od zera (usun stara LoRA)"
             echo "               Bez --fresh: kontynuuj z ostatniego checkpointu"
-            echo "  --gpus=N     — ile GPU uzyc (domyslnie: 1, >1 = DeepSpeed)"
-            echo "  --fraction=N — Frakcja danych treningowych (0.0-1.0, domyslnie 1.0)"
-            echo "  --balance    — Zrownowaz datasety (cap do mediany)"
+            echo "  --gpus=N     - ile GPU uzyc (domyslnie: 1, >1 = DeepSpeed)"
+            echo "  --fraction=N - Frakcja danych treningowych (0.0-1.0, domyslnie 1.0)"
+            echo "  --balance    - Zrownowaz datasety (cap do mediany)"
             echo ""
             echo "Wynikowe modele (output/):"
-            echo "  qwen-all-*           — jeden model ze wszystkim"
-            echo "  qwen-guard-*         — tylko guard"
-            echo "  qwen-orchestrator-*  — wszystko bez guard"
+            echo "  qwen-all-*           - jeden model ze wszystkim"
+            echo "  qwen-guard-*         - tylko guard"
+            echo "  qwen-orchestrator-*  - wszystko bez guard"
             exit 0
             ;;
         *) TASK="$arg" ;;
@@ -110,9 +110,9 @@ merge_and_export() {
         return 0
     fi
 
-    # Merge (pomijamy dla full fine-tune — model juz jest kompletny)
+    # Merge (pomijamy dla full fine-tune - model juz jest kompletny)
     if [ "$method" = "full" ]; then
-        echo "  Full fine-tune — model juz jest kompletny, pomijam merge."
+        echo "  Full fine-tune - model juz jest kompletny, pomijam merge."
         merged_dir="$lora_dir"
     else
         echo "  Merge LoRA/DoRA z bazowym modelem..."
@@ -131,7 +131,7 @@ model.save_pretrained('$merged_dir')
 tokenizer.save_pretrained('$merged_dir')
 print('Merge OK: $merged_dir')
 "
-        # Merge zapisuje zagniezdzony multimodalny checkpoint — splaszcz do
+        # Merge zapisuje zagniezdzony multimodalny checkpoint - splaszcz do
         # plaskiego tekstowego CausalLM (full FT splaszczyl juz train.py).
         echo "  Splaszczanie do tekstowego CausalLM..."
         python3 "$SCRIPT_DIR/flatten_guard.py" "$merged_dir" "$merged_dir"
@@ -154,7 +154,7 @@ print('Merge OK: $merged_dir')
 }
 
 # =============================================================================
-# Tryb batch: 8 modeli — rownolegle na osobnych GPU (1 GPU per model)
+# Tryb batch: 8 modeli - rownolegle na osobnych GPU (1 GPU per model)
 # =============================================================================
 if [ "$TASK" = "batch" ]; then
     echo "=========================================="
@@ -163,14 +163,14 @@ if [ "$TASK" = "batch" ]; then
 
     BATCH_QUANT="Q5_K_M"
 
-    # Konwersja danych — raz na poczatku (wszystkie)
+    # Konwersja danych - raz na poczatku (wszystkie)
     echo ""
     echo "[BATCH] Konwersja danych..."
     python3 "$SCRIPT_DIR/convert.py"
 
     # --- 1-4. Guard modele ROWNOLEGLE ---
     echo ""
-    echo "[1-4/8] Guard modele — rownolegle (1 GPU per model)..."
+    echo "[1-4/8] Guard modele - rownolegle (1 GPU per model)..."
 
     GUARD_PIDS=()
     GUARD_NAMES=()
@@ -245,14 +245,14 @@ if [ "$TASK" = "batch" ]; then
             if wait "${GUARD_PIDS[$i]}"; then
                 echo "  OK: ${GUARD_NAMES[$i]}"
             else
-                echo "  BLAD: ${GUARD_NAMES[$i]} — sprawdz output/${GUARD_NAMES[$i]}.log"
+                echo "  BLAD: ${GUARD_NAMES[$i]} - sprawdz output/${GUARD_NAMES[$i]}.log"
             fi
         done
     fi
 
     # --- 5-8. Qwen all (balanced) z 4 metodami ROWNOLEGLE ---
     echo ""
-    echo "[5-8/8] Qwen all — 4 metody rownolegle (1 GPU per model)..."
+    echo "[5-8/8] Qwen all - 4 metody rownolegle (1 GPU per model)..."
 
     ALL_PIDS=()
     ALL_NAMES=()
@@ -284,7 +284,7 @@ if [ "$TASK" = "batch" ]; then
             if wait "${ALL_PIDS[$i]}"; then
                 echo "  OK: ${ALL_NAMES[$i]}"
             else
-                echo "  BLAD: ${ALL_NAMES[$i]} — sprawdz output/${ALL_NAMES[$i]}.log"
+                echo "  BLAD: ${ALL_NAMES[$i]} - sprawdz output/${ALL_NAMES[$i]}.log"
             fi
         done
     fi

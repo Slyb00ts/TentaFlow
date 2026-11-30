@@ -7,14 +7,14 @@
 // consumers never duplicate that DSP code.
 // =============================================================================
 
-// AudioWorklet processor — emits Float32 frames from the mic. Inlined as a Blob
+// AudioWorklet processor - emits Float32 frames from the mic. Inlined as a Blob
 // so the module is self-contained (no extra file to serve).
 export const PCM_WORKLET_SRC = `
 class PcmCollectorProcessor extends AudioWorkletProcessor {
   process(inputs) {
     const input = inputs[0];
     if (input && input[0]) {
-      // Copy — the process() buffer is reused; postMessage structured-clones,
+      // Copy - the process() buffer is reused; postMessage structured-clones,
       // so slice() avoids a race with the next frame.
       this.port.postMessage(input[0].slice(0));
     }
@@ -49,7 +49,7 @@ function writeStr(view, offset, str) {
 
 /// Float32 [-1..1] → 16-bit PCM little-endian + WAV header. Result is a
 /// Uint8Array ready to upload as 'audio/wav'. Linear-interpolation resampling
-/// from the AudioContext rate (typically 48 kHz) to 16 kHz — adequate for
+/// from the AudioContext rate (typically 48 kHz) to 16 kHz - adequate for
 /// speech (STT is tolerant; not HQ audio) and avoids Safari's rate-mix errors.
 export function floatToWav(float32, srcSampleRate, dstSampleRate = 16000) {
   const ratio = srcSampleRate / dstSampleRate;
@@ -152,7 +152,7 @@ export async function openMicSource({ onFrame } = {}) {
 
   sourceNode.connect(workletNode);
   sourceNode.connect(analyser);
-  // A leaf node with no output is not ticked in some browsers — route the
+  // A leaf node with no output is not ticked in some browsers - route the
   // worklet through a gain=0 sink so process() keeps firing without feedback.
   const muteGain = audioCtx.createGain();
   muteGain.gain.value = 0;

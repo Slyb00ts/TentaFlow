@@ -1,4 +1,4 @@
-// ===== File: processes/tool_host.rs — addon tool access for BPMN Service tasks =====
+// ===== File: processes/tool_host.rs - addon tool access for BPMN Service tasks =====
 
 use anyhow::Result;
 use serde_json::{json, Value};

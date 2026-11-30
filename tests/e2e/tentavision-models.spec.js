@@ -94,7 +94,7 @@ async function clickButtonByText(page, text) {
 // Opens the first row's kebab (⋯) action menu and clicks the item whose label
 // matches. tf-table row_actions render as a per-row tf-menu with tf-menu-item.
 async function clickRowAction(page, label) {
-  const kebab = page.locator('.addon-app-shell tf-table tf-button[data-aria-label="Akcje wiersza"]').first();
+  const kebab = page.locator('.addon-app-shell tf-table tf-button[data-row-actions]').first();
   await expect(kebab).toBeVisible({ timeout: 10000 });
   await kebab.scrollIntoViewIfNeeded();
   await kebab.click();
@@ -125,7 +125,7 @@ async function addModel(page, m) {
     .toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Models — SQLite CRUD + VRAM budget + persistence', () => {
+test.describe('TentaVision Models - SQLite CRUD + VRAM budget + persistence', () => {
   test('empty state, add models, VRAM bar, delete, edit budget, persist', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);
@@ -159,7 +159,7 @@ test.describe('TentaVision Models — SQLite CRUD + VRAM budget + persistence', 
     await expect(page.locator('.addon-app-shell').getByText(/4096\s*MB/).first())
       .toBeVisible({ timeout: 10000 });
 
-    // --- Delete model B (first row — rows sort by name, so PP-OCRv5 precedes
+    // --- Delete model B (first row - rows sort by name, so PP-OCRv5 precedes
     // YOLO11m) via the row kebab menu, proving the delete path. ---
     await clickRowAction(page, 'Usuń');
     // Confirm bar -> explicit Usuń button.

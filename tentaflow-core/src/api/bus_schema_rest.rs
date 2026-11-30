@@ -1,11 +1,11 @@
 // =============================================================================
-// File: api/bus_schema_rest.rs — REST surface of the TentaBus schema registry
+// File: api/bus_schema_rest.rs - REST surface of the TentaBus schema registry
 //       for external producers (F3-REST)
 // =============================================================================
 //
 // SUM/tentabus/PLAN-F4-REST.md §A. Seven routes under
 // `/v1/bus/instances/{instance_id}/schemas/subjects...`, each with a mandatory
-// `?org_id=`, all thin wrappers over `bus::schema_registry::registry` — the same
+// `?org_id=`, all thin wrappers over `bus::schema_registry::registry` - the same
 // functions the dashboard's WS handlers (`dispatch/bus.rs`) call, so a REST
 // registration and a dashboard one are indistinguishable afterwards.
 //
@@ -13,7 +13,7 @@
 // `resource_permissions` allow row on
 // `('bus_schema_registry', composite_resource_id([instance_id, org_id]))` for
 // the route's action. Read (the four GETs) and write (register, compatibility,
-// delete) are separate rows and neither implies the other — a key that may
+// delete) are separate rows and neither implies the other - a key that may
 // publish schemas cannot read them back unless it was also given `read`
 // (owner decision 23.09). A user- or group-bound key is refused outright: the
 // registry is org-wide configuration, and such a key would otherwise act with
@@ -27,12 +27,12 @@
 // instances exist.
 //
 // Field policies and the subschemas derived from them are deliberately absent
-// here — they are dashboard-only (owner decision F3-REST).
+// here - they are dashboard-only (owner decision F3-REST).
 //
 // Audit: every write request leaves one `audit_log` row whatever its outcome,
 // under the action names the WS handlers already use (`bus.schema.register`,
 // `bus.schema.compatibility.set`, `bus.schema.deprecate`, `bus.schema.delete`).
-// A read leaves a row only when it was refused (`bus.schema.read`) — reading a
+// A read leaves a row only when it was refused (`bus.schema.read`) - reading a
 // schema is routine traffic, a refused read is a signal. Schema text is never
 // logged.
 //
@@ -130,7 +130,7 @@ impl SchemaRoute {
         }
     }
 
-    /// Audit action — the WS handlers' names for the writes. `deprecate_only`
+    /// Audit action - the WS handlers' names for the writes. `deprecate_only`
     /// is only known once the query parsed; a delete refused before that is
     /// recorded as the delete it asked to be.
     fn audit_action(&self, deprecate_only: bool) -> &'static str {
@@ -374,7 +374,7 @@ where
     };
     facts.org_id = Some(org_id.clone());
 
-    // Shape only — no DB read — so the scope check below runs on an id that
+    // Shape only - no DB read - so the scope check below runs on an id that
     // could name a real instance.
     if let Err(e) = BusInstanceId::parse(instance) {
         facts.reason = Some("invalid_instance_id".to_string());
@@ -408,7 +408,7 @@ where
     }
 
     // Registry rows live in the platform DB, but they are only this node's to
-    // serve while it runs the instance — the same availability rule, and the
+    // serve while it runs the instance - the same availability rule, and the
     // same 404/503 answers, as the records REST.
     let (instance_id, svc) = match resolve_engine(db, Some(instance)) {
         Ok((id, svc)) => (id, svc),
@@ -486,7 +486,7 @@ enum BodyError {
 }
 
 /// Refuses an over-cap body twice: from `Content-Length` before a byte is
-/// read, and — for a body that declared no length or a false one — while
+/// read, and - for a body that declared no length or a false one - while
 /// collecting, via `Limited`, which stops at the cap instead of buffering an
 /// unbounded stream and measuring it afterwards.
 async fn read_capped_body<B>(req: Request<B>) -> Result<Bytes, BodyError>

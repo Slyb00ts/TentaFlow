@@ -3,7 +3,7 @@
 // Description: Combobox (0x0305) + Autocomplete (0x0306) renderers. Both
 // render through the <tf-combobox> web component (input + filtering popover).
 // Combobox feeds the component a static options array (local filter, or a
-// debounced remote 'search' emit); Autocomplete is thin — only a debounced
+// debounced remote 'search' emit); Autocomplete is thin - only a debounced
 // 'search' emit, results are rendered by the host through a separate
 // slot/Component.
 //
@@ -237,7 +237,7 @@ function renderCombobox(component, ctx) {
   const options = optionsRaw.map((o, i) => parseSelectOption(o, `Combobox.options[${i}]`));
   const placeholderBind = ctx.readField(component.fields, 2);
   const labelBind = ctx.readField(component.fields, 3);
-  // §5 0x0305: searchable always true — enforced on decode host-side; the
+  // §5 0x0305: searchable always true - enforced on decode host-side; the
   // same value is required here for wire consistency.
   const searchable = requireBool(ctx.readField(component.fields, 4), 'Combobox.searchable');
   if (!searchable) {
@@ -295,7 +295,7 @@ function renderCombobox(component, ctx) {
 
   // Options feed: component option.value carries the SDK option index, so the
   // change interceptor can map back to the typed SelectValue. Labels,
-  // descriptions and group labels are BindRefs — re-feed on any change.
+  // descriptions and group labels are BindRefs - re-feed on any change.
   const buildComponentOptions = () => options.map((opt, idx) => {
     const labelText = resolveBindRef(opt.label, ctx.store);
     const out = {
@@ -339,7 +339,7 @@ function renderCombobox(component, ctx) {
 
   // Store → input text: the label of the matching option, otherwise the raw
   // store string (free_input). Sync goes through the component `value`
-  // property — it never overwrites the input while it has focus, which
+  // property - it never overwrites the input while it has focus, which
   // protects in-progress typing.
   const syncFromStore = () => {
     const sel = findSelectedIdx();
@@ -371,12 +371,12 @@ function renderCombobox(component, ctx) {
   // tf-combobox 'change' carries {value, label} where value is the option
   // index (option commit), null (clear) or raw text with free=true
   // (free-input commit). Convert to the SDK SelectValue shape before the
-  // dispatcher sees it — the raw event is blocked and a single synthetic
+  // dispatcher sees it - the raw event is blocked and a single synthetic
   // event tagged `__tfReemit` carries the converted payload.
   const onChange = (e) => {
     if (e.__tfReemit) return;
     e.stopImmediatePropagation();
-    // Native 'change' from the inner text input bubbles through too — it has
+    // Native 'change' from the inner text input bubbles through too - it has
     // no detail and is not a commit; swallow it.
     if (!e.detail || typeof e.detail !== 'object') return;
     if (isDisabledFn()) return;
@@ -404,7 +404,7 @@ function renderCombobox(component, ctx) {
   ctx.registerCleanup(() => el.removeEventListener('change', onChange));
 
   // tf-combobox 'input' {query} drives the remote-search debounce. The raw
-  // event is blocked — the Combobox schema exposes no 'input' handler.
+  // event is blocked - the Combobox schema exposes no 'input' handler.
   const onInput = (e) => {
     if (e.__tfReemit) return;
     e.stopImmediatePropagation();
@@ -412,7 +412,7 @@ function renderCombobox(component, ctx) {
     if (isDisabledFn()) return;
     const q = e.detail.query;
     if (q.length < minSearchChars) {
-      // Below the threshold — cancel any scheduled remote search so a stale
+      // Below the threshold - cancel any scheduled remote search so a stale
       // query never fires after the debounce.
       if (remoteDebounce) {
         clearTimeout(remoteDebounce);
@@ -461,7 +461,7 @@ function renderAutocomplete(component, ctx) {
   const placeholderBind = ctx.readField(component.fields, 5);
   const labelBind = ctx.readField(component.fields, 6);
 
-  // Autocomplete is the same input primitive — a tf-combobox with no local
+  // Autocomplete is the same input primitive - a tf-combobox with no local
   // options. Results are rendered by the host through a separate slot, so the
   // component popover never opens.
   const el = document.createElement('tf-combobox');
@@ -469,7 +469,7 @@ function renderAutocomplete(component, ctx) {
   el.setAttribute('free-input', '');
   el.setAttribute('min-chars', String(minSearchChars));
   if (resultTemplateId) {
-    // Host hint — which slot displays the results. The renderer does not
+    // Host hint - which slot displays the results. The renderer does not
     // display results internally; the host re-renders the listbox through a
     // slot and links it via aria-controls (the slot id is exposed as a
     // data-attribute so the host can reach it without extra spec).
@@ -481,7 +481,7 @@ function renderAutocomplete(component, ctx) {
   applyPlaceholderReactive(el, placeholderBind, ctx);
 
   // Reactive value sync from the store (one-way read) via the component
-  // `value` property — it skips the inner write while the input has focus.
+  // `value` property - it skips the inner write while the input has focus.
   const apply = () => {
     let v;
     try { v = ctx.store.read(bindPath); } catch { v = undefined; }
@@ -548,7 +548,7 @@ function renderAutocomplete(component, ctx) {
   el.addEventListener('change', onChange);
   ctx.registerCleanup(() => el.removeEventListener('change', onChange));
 
-  // Focus events do not bubble, but focusin/focusout do — translate them to
+  // Focus events do not bubble, but focusin/focusout do - translate them to
   // the SDK 'focus'/'blur' events on the host element.
   const onFocusIn = () => {
     el.dispatchEvent(

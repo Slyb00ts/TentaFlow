@@ -12,7 +12,7 @@
 // nie wywracal sie na braku `main`.
 #[cfg(not(feature = "inference-mlx-whisper"))]
 fn main() {
-    eprintln!("mlx_whisper_e2e wymaga feature inference-mlx-whisper — pomijam");
+    eprintln!("mlx_whisper_e2e wymaga feature inference-mlx-whisper - pomijam");
 }
 
 #[cfg(feature = "inference-mlx-whisper")]

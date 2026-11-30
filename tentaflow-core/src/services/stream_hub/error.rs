@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/stream_hub/error.rs — StreamHubError variants
+// File: services/stream_hub/error.rs - StreamHubError variants
 // =============================================================================
 
 /// Errors produced by the stream hub. Reason strings are static so callers can

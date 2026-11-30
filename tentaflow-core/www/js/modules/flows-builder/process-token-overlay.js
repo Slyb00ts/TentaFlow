@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-token-overlay.js — token view of one process run turned into a canvas overlay and a polling feed ============
+// ============ File: flows-builder/process-token-overlay.js - token view of one process run turned into a canvas overlay and a polling feed ============
 
 export const POLL_INTERVAL_MS = 3000;
 

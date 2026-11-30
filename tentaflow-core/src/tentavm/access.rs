@@ -1,4 +1,4 @@
-// ===== File: tentavm/access.rs — "Poproś administratora" (P00), the store ====
+// ===== File: tentavm/access.rs - "Poproś administratora" (P00), the store ====
 //
 // One design decision drives every line here, so it goes first:
 //
@@ -19,7 +19,7 @@
 //     Bogdan rejects on node B; both rows reach both nodes in whatever order,
 //     both nodes fold `rejected`. With a mutable `state` column under LWW, A
 //     would keep `approved` with a grant written and B `rejected` with none,
-//     permanently — a split of the authorization itself.
+//     permanently - a split of the authorization itself.
 //   * NO CLOCK DECIDES ANYTHING. "Earliest decision wins" and "highest HLC
 //     wins" both read a timestamp a peer supplies, and the HLC skew ceiling is
 //     an open problem (step 17): a node with a clock from the past would win
@@ -80,7 +80,7 @@ pub fn request_id(
     ])
 }
 
-/// One monotonic, node-unique stamp per write — the sync HLC, rendered.
+/// One monotonic, node-unique stamp per write - the sync HLC, rendered.
 ///
 /// This is what W5 asks a key component to be: "a value independent of the
 /// state the node sees". A per-node `attempt` counter is not (two nodes compute
@@ -103,7 +103,7 @@ pub fn decision_id(request_id: &str, decided_by: &str, decided_seq: &str) -> Str
 /// z hashem planu pokazanego użytkownikowi").
 ///
 /// The stored row is immutable, so this cannot catch a requester editing the
-/// text — nothing can, there is no edit. What it catches is the other case: an
+/// text - nothing can, there is no edit. What it catches is the other case: an
 /// administrator deciding from a list their node had not yet replicated, where
 /// the row they READ and the row they are deciding about differ.
 pub fn content_digest(request: &StoredRequest) -> String {
@@ -155,11 +155,11 @@ pub struct Folded {
 /// The fold, and the only definition of what a request's state IS.
 ///
 /// `now` is passed in rather than read here so the caller can fold "as of the
-/// moment of a decision" — which is exactly what the expiry gate needs: a
+/// moment of a decision" - which is exactly what the expiry gate needs: a
 /// decision is judged against the term as it stood when it was MADE, not when
 /// it happened to be applied on some slow node.
 pub fn fold(request: &StoredRequest, decisions: &[StoredDecision], now: &str) -> Folded {
-    // Rejection wins, so scanning for one first is not an optimization — it is
+    // Rejection wins, so scanning for one first is not an optimization - it is
     // the rule. Among several rejections (or several approvals) the winner is
     // the lexicographically smallest `decided_at`, which is a total order every
     // node computes from the same data; it decides only WHICH rejection is
@@ -340,7 +340,7 @@ pub fn project_grants(
     Ok(Some(key))
 }
 
-/// The caller's most recent request in this environment, folded — the value
+/// The caller's most recent request in this environment, folded - the value
 /// `VmSummary.access_request` carries. "Most recent by `requested_at`", in
 /// whatever state, because P00 has to draw the refusal and the expiry as well
 /// as the wait.
@@ -382,8 +382,8 @@ pub fn latest_for_user(
 }
 
 /// The display name of a subject, or its id when the account is gone. A grant
-/// and a request both outlive the account they name — the columns deliberately
-/// have no foreign key — so an empty label would hide a live row.
+/// and a request both outlive the account they name - the columns deliberately
+/// have no foreign key - so an empty label would hide a live row.
 pub fn subject_label(conn: &rusqlite::Connection, user_id: &str) -> String {
     conn.query_row(
         "SELECT COALESCE(NULLIF(display_name, ''), username) FROM user_accounts WHERE id = ?1",
@@ -434,9 +434,9 @@ impl std::error::Error for AlreadyOpen {}
 /// Idempotence is a check HERE and not a partial unique index, and the reason is
 /// worth stating rather than hiding: "open" means "no decision row and the term
 /// has not passed", which lives in a second table, and SQLite cannot index that.
-/// So two nodes filing at the same instant produce two rows. That is harmless —
+/// So two nodes filing at the same instant produce two rows. That is harmless -
 /// both are the same person asking for the same thing, both converge on every
-/// node, and an administrator deciding either leaves the other to expire — and
+/// node, and an administrator deciding either leaves the other to expire - and
 /// it is better said out loud than promised by a constraint that cannot hold it.
 #[allow(clippy::too_many_arguments)]
 pub fn file(

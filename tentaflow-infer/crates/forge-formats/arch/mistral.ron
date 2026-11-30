@@ -1,4 +1,4 @@
-// ===== File: mistral.ron — Mistral tensor-role map (GGUF converts Mistral to the llama arch) =====
+// ===== File: mistral.ron - Mistral tensor-role map (GGUF converts Mistral to the llama arch) =====
 (
     name: "mistral",
     gguf_arch: "llama",

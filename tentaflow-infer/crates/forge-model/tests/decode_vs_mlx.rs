@@ -1,4 +1,4 @@
-// ===== File: decode_vs_mlx.rs — the whole decode loop against mlx-lm =====
+// ===== File: decode_vs_mlx.rs - the whole decode loop against mlx-lm =====
 //
 // Bielik-7B, four-bit, on this machine's GPU: five tokens fed one at a time,
 // logits compared against mlx-lm after EACH of them.
@@ -6,7 +6,7 @@
 // Per step, not just at the end, for the same reason the FFN test compares
 // stage by stage. A drift that accumulates through forty layers and a KV cache
 // looks exactly like an arithmetic error until you can see which step it starts
-// on — and the first step exercises no cache at all, so a cache bug and a maths
+// on - and the first step exercises no cache at all, so a cache bug and a maths
 // bug separate themselves immediately.
 //
 // Fixture: tools/mlx-oracle/gen_logits.py
@@ -21,7 +21,7 @@ use forge_model::dense::{Dense, Feed};
 /// Slot cache'u tych testów. Jedna sekwencja, więc zawsze ten sam.
 const SLOT: usize = 0;
 
-/// Model plus wykonawca. To jedyne miejsce w teście, które wie, co liczy —
+/// Model plus wykonawca. To jedyne miejsce w teście, które wie, co liczy -
 /// `Dense` dostaje wykonawcę jako wytwórnię i nigdy nie pyta, czym on jest.
 fn open(device: std::sync::Arc<MetalDevice>, path: &std::path::Path) -> Dense<MetalExec> {
     Dense::load(path, |spec| MetalExec::new(device, spec)).expect("wczytanie modelu")
@@ -73,7 +73,7 @@ fn decode_loop_matches_mlx_lm_step_by_step() {
 
         // Pierwsze trzy w tej samej kolejności. Czwarte i piąte bywają
         // remisem co do trzeciego miejsca po przecinku i wymaganie od nich
-        // kolejności robiłoby z testu loterię — ale ZBIÓR piątki musi się zgadzać.
+        // kolejności robiłoby z testu loterię - ale ZBIÓR piątki musi się zgadzać.
         assert_eq!(
             ours[..3],
             theirs[..3],
@@ -186,11 +186,11 @@ fn hidden_state_tracks_mlx_at_every_depth() {
         // Ten model ma „masywne aktywacje": kilka kanałów niesie wartości o rząd
         // wielkości większe od reszty, więc sama norma jest nimi zdominowana i
         // zgadza się nawet wtedy, gdy treść już się rozjeżdża. Próg jest tu
-        // szeroki celowo — to jest wskaźnik lokalizujący, a nie bramka
+        // szeroki celowo - to jest wskaźnik lokalizujący, a nie bramka
         // poprawności; tą jest zgodność tokenów w teście wyżej.
         assert!(
             rel < 0.10,
-            "po {layers} warstwach norma odbiega o {:.1}% — pierwsza taka \
+            "po {layers} warstwach norma odbiega o {:.1}% - pierwsza taka \
              głębokość wskazuje warstwę, w której coś jest nie tak",
             rel * 100.0
         );

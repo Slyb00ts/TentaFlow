@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/windows/pdh_cpu_util.rs — Windows PDH CPU utilization &
+// File: collectors/windows/pdh_cpu_util.rs - Windows PDH CPU utilization &
 // frequency collector at 2 Hz. Counters:
 //   \Processor(N)\% Processor Time
 //   \Processor Information(0,N)\Processor Frequency
@@ -94,7 +94,7 @@ impl ProfileCollector for WindowsPdhCpuUtilCollector {
     }
 }
 
-/// Live PDH CPU sampler. Cross-platform skeleton — the join handle and the
+/// Live PDH CPU sampler. Cross-platform skeleton - the join handle and the
 /// PDH-specific bits live inside `windows_impl` on Windows hosts; on other
 /// hosts the struct is unreachable because `start` errors out before it is
 /// constructed.

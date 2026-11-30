@@ -1,6 +1,6 @@
 // =============================================================================
-// File: protocol/ui/command.rs — Command discriminated union (§6.6)
-// Purpose: typed side-effects shipped from addon to frontend — modals,
+// File: protocol/ui/command.rs - Command discriminated union (§6.6)
+// Purpose: typed side-effects shipped from addon to frontend - modals,
 // toasts, navigation, focus/scroll, copy, download, confirm, form helpers,
 // toast dismissal. Used both as wire message 0x0140 body and as a member of
 // PanelShell.initial_commands.

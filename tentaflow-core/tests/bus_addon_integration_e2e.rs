@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/bus_addon_integration_e2e.rs — M3b bus_* addon e2e WASM tests
+// File: tests/bus_addon_integration_e2e.rs - M3b bus_* addon e2e WASM tests
 // =============================================================================
 //
 // Drives the `bus_publish_v1` / `bus_consume_open/next/commit/close_v1` host
@@ -13,7 +13,7 @@
 //   - "run_bus_close"          bus_consume_close_v1
 //
 // Unlike camera, the bus host functions go through the process-global
-// `bus::global()` singleton (see `bus.rs`'s own file doc — no injection
+// `bus::global()` singleton (see `bus.rs`'s own file doc - no injection
 // point), so this file initializes it ONCE via `shared_env()` and every test
 // shares that same `BusService` + db, exactly like
 // `bus_flow_chain_p11_gate.rs` initializes it per-process. Tests use unique
@@ -53,7 +53,7 @@ const PERM_BUS_PUBLISH: &str = "bus.publish";
 const PERM_BUS_SUBSCRIBE: &str = "bus.subscribe";
 
 // =============================================================================
-// Process-global bus singleton — one per test binary, shared by every test
+// Process-global bus singleton - one per test binary, shared by every test
 // =============================================================================
 
 struct AllowAllAuthorizer;
@@ -86,7 +86,7 @@ struct SharedEnv {
 }
 
 /// Initializes `bus::global()` exactly once for the whole test process and
-/// hands out the shared db every `AddonState` in this file must reference —
+/// hands out the shared db every `AddonState` in this file must reference -
 /// `bus::init` itself is idempotent (returns the already-initialized service
 /// on a second call), but the db/bus_dir arguments of a second call would be
 /// silently discarded, so every test must funnel through this one shared db
@@ -94,7 +94,7 @@ struct SharedEnv {
 
 /// The bus host functions resolve their `BusService` through the platform's
 /// app gate (`app_gate::sole_enabled_instance`), which reads the `addons`
-/// table — so a fixture that only starts a `BusService` is refused with
+/// table - so a fixture that only starts a `BusService` is refused with
 /// `AbiError::Operation`. Registering the instance is what the real install
 /// does; without it these tests exercise nothing but the refusal.
 fn register_bus_instance(db: &db::DbPool, instance_id: &str) {
@@ -114,7 +114,7 @@ fn shared_env() -> &'static SharedEnv {
         let db = db::init(Path::new(":memory:")).expect("init db");
         register_bus_instance(&db, "tentabus-00000001");
         // PLAN §7.2: `create_if_missing` is only an opt-in under the org's
-        // `bus.autocreate` ceiling, which defaults to off outside Dev — and a
+        // `bus.autocreate` ceiling, which defaults to off outside Dev - and a
         // fresh `:memory:` db declares no environment at all, i.e. Prod. The
         // publish tests below rely on auto-creation, so this fixture enables
         // it explicitly rather than depending on an environment default.
@@ -188,7 +188,7 @@ fn create_test_store(engine: &wasmtime::Engine, state: AddonState) -> wasmtime::
     store.epoch_deadline_trap();
     // `create_engine()` starts a global 10ms epoch ticker, and this deadline
     // is set ONCE for the store's whole lifetime (never refreshed per-call
-    // the way the production `set_call_epoch_deadline` does) — a small
+    // the way the production `set_call_epoch_deadline` does) - a small
     // deadline like the camera tests' `100` (≈1s cumulative) traps a store
     // that lives across real fsync-backed publishes and a multi-second
     // consume long-poll. Match production's non-timeout-testing default
@@ -215,7 +215,7 @@ fn create_wasm_instance(
 }
 
 // =============================================================================
-// on_request marshaling — JSON in, JSON out (mirrors camera_integration_e2e.rs)
+// on_request marshaling - JSON in, JSON out (mirrors camera_integration_e2e.rs)
 // =============================================================================
 
 fn call_on_request(
@@ -243,7 +243,7 @@ fn call_on_request(
     memory.data_mut(&mut *store)[input_ptr as usize..input_ptr as usize + request_bytes.len()]
         .copy_from_slice(&request_bytes);
 
-    // 16 MiB output buffer — generous headroom over BusBatch's own 8 MiB cap.
+    // 16 MiB output buffer - generous headroom over BusBatch's own 8 MiB cap.
     let out_cap: i32 = 16 * 1024 * 1024;
     let out_ptr = alloc_fn
         .call(&mut *store, out_cap)
@@ -318,7 +318,7 @@ fn fetch_audit_entries(db: &db::DbPool, action_prefix: &str) -> Vec<AuditEntry> 
 }
 
 // =============================================================================
-// Cross-test serialization — every test in this file touches the shared bus
+// Cross-test serialization - every test in this file touches the shared bus
 // singleton and consumer registry; running them serially avoids interference
 // even though each uses its own topic/group names.
 // =============================================================================
@@ -340,7 +340,7 @@ async fn bus_addon_publish_consume_roundtrip() {
     let _g = lock();
     let Some(wasm) = load_wasm() else {
         panic!(
-            "sdk-showcase WASM missing — build with: \
+            "sdk-showcase WASM missing - build with: \
              cd addons/sdk-showcase && cargo build --target wasm32-wasip1 --release"
         );
     };
@@ -417,7 +417,7 @@ async fn bus_addon_publish_consume_roundtrip() {
     // PLAN §8.2: publish/open/close audit on success; next/commit must NOT
     // (per-message audit logging on the bus's hot path is forbidden). Only
     // check for the ABSENCE of a success-result entry, not the absence of
-    // any entry with that action — this file shares one audit_log/addon_id
+    // any entry with that action - this file shares one audit_log/addon_id
     // across every test in the process (see `shared_env()`), and a sibling
     // test's `bus.consume.next` DENIAL is legitimately audited and would
     // otherwise be misread as a violation here.
@@ -441,11 +441,11 @@ async fn bus_addon_publish_consume_roundtrip() {
 }
 
 /// PLAN §6.4's security gate, verbatim: a missing `bus.subscribe` permission
-/// must deny "na `open` i na kazdym `next`" — not just at handle-creation
+/// must deny "na `open` i na kazdym `next`" - not just at handle-creation
 /// time. Simulates a malicious/compromised addon instance by opening a
 /// consumer from a LEGIT instance, then driving `next` on that same
 /// `consumer_id` from a SECOND instance sharing the same `addon_id` (the
-/// registry's key) but carrying an empty permission set — the host must
+/// registry's key) but carrying an empty permission set - the host must
 /// re-check permission fresh on every call, not trust anything cached from
 /// `open` time.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -526,7 +526,7 @@ async fn bus_addon_malicious_denied_on_open_and_next() {
         "resp={evil_next}"
     );
 
-    // The legit instance's handle must be unaffected — it can still close it.
+    // The legit instance's handle must be unaffected - it can still close it.
     let close_resp = call_on_request(
         &mut store_legit,
         &instance_legit,
@@ -557,7 +557,7 @@ async fn bus_addon_malicious_denied_on_open_and_next() {
 }
 
 /// No cross-org leak: a topic published under org A must be invisible (not
-/// merely permission-denied — genuinely not found) to a consumer opened
+/// merely permission-denied - genuinely not found) to a consumer opened
 /// under a DIFFERENT org, same addon. Mirrors the M2
 /// `multi_tenant_org_isolation_full.rs` pattern (insert under org A, assert
 /// invisible from org B) but through the WASM addon boundary this time.

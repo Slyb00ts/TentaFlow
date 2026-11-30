@@ -34,7 +34,7 @@ test('lists what is lost and keeps the danger button locked until the exact name
   await flush();
   const lost = [...win.querySelectorAll('.loss-list:not([data-role]) li')].map((li) => li.textContent);
   assert.equal(lost.length, 3, 'two datasets plus the snapshot count');
-  assert.match(lost[0], /tank\/media — 2\.0 TiB/);
+  assert.match(lost[0], /tank\/media - 2\.0 TiB/);
   assert.match(lost[2], /12 snapshotów/);
   assert.match(win.querySelector('.explain-box').textContent, /3 dyskach RAIDZ1 \(sda, sdb, sdc\)/);
   assert.match(win.querySelector('.wizard-warning.danger').textContent, /NIEODWRACALNA/);
@@ -68,7 +68,7 @@ test('the pool root is the subject of the modal, not a loss row, and the overflo
   const win = openPoolDestroyDialog(screen, pool, many, () => {});
   await flush();
   const lost = [...win.querySelectorAll('.loss-list:not([data-role]) li')].map((li) => li.textContent);
-  assert.ok(!lost.some((l) => /\btank\b —/.test(l)), 'the pool root is not listed as its own child');
+  assert.ok(!lost.some((l) => /\btank\b -/.test(l)), 'the pool root is not listed as its own child');
   assert.equal(lost.length, 10, '8 children + the overflow row + the snapshot row');
   assert.match(lost[8], /i 1 więcej/, 'only the 9th child overflows');
   win.remove();
@@ -157,19 +157,19 @@ test('the loss list names every share and block target that lives on the pool', 
   await flush();
   await flush();
   const row = (name) => win.querySelector(`[data-dataset="${name}"]`).textContent;
-  assert.equal(row('tank/media'), 'tank/media — 2.0 TiB · share SMB „projekty” przestanie działać na 3 węzłach floty', 'one line, as n17a');
-  assert.equal(row('tank/home'), 'tank/home — 1.0 TiB');
+  assert.equal(row('tank/media'), 'tank/media - 2.0 TiB · share SMB „projekty” przestanie działać na 3 węzłach floty', 'one line, as n17a');
+  assert.equal(row('tank/home'), 'tank/home - 1.0 TiB');
   const deps = [...win.querySelectorAll('[data-role="dependents"] li')].map((li) => li.textContent);
   assert.deepEqual(deps, [
-    '/tank/home/backups — share NFS „backups” przestanie działać',
-    'tank/vm-store — target iSCSI „vm-store” przestanie działać (2 initiatory)',
+    '/tank/home/backups - share NFS „backups” przestanie działać',
+    'tank/vm-store - target iSCSI „vm-store” przestanie działać (2 initiatory)',
     'Wymienione są udziały i targety tej organizacji; innych organizacji na tym węźle ta lista nie pokazuje.',
   ]);
   win.remove();
   screen.dispose();
 });
 
-// A list that cannot be read is said to be unchecked — never passed off as
+// A list that cannot be read is said to be unchecked - never passed off as
 // "nothing depends on this pool".
 test('a shares or targets list that cannot be read is named as unchecked', async () => {
   const screen = fakeScreen({ tentaNasTargetsListRequest: { targets: [] } });
@@ -177,7 +177,7 @@ test('a shares or targets list that cannot be read is named as unchecked', async
   await flush();
   await flush();
   const deps = [...win.querySelectorAll('[data-role="dependents"] li')];
-  assert.equal(deps[0].textContent, 'Nie udało się sprawdzić, które udziały leżą na tej puli — lista poniżej może być niepełna.');
+  assert.equal(deps[0].textContent, 'Nie udało się sprawdzić, które udziały leżą na tej puli - lista poniżej może być niepełna.');
   assert.ok(deps[0].classList.contains('warn'));
   assert.equal(deps.filter((li) => /targety korzystają/.test(li.textContent)).length, 0, 'the targets list was read');
   win.remove();

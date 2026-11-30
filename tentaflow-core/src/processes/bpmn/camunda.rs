@@ -1,4 +1,4 @@
-// ===== File: processes/bpmn/camunda.rs — tolerant import of Camunda 7 BPMN XML =====
+// ===== File: processes/bpmn/camunda.rs - tolerant import of Camunda 7 BPMN XML =====
 //
 // The strict importer refuses a document at the first thing it does not know.
 // A Camunda document is full of such things, so this reader works in three
@@ -2668,7 +2668,7 @@ fn written_names(node: &ProcessNode, names: &mut BTreeSet<String>) {
     }
 }
 
-/// `base`, or `base_2`, `base_3`, ... — the first not in `taken`.
+/// `base`, or `base_2`, `base_3`, ... - the first not in `taken`.
 fn free_name(base: &str, taken: &BTreeSet<String>) -> String {
     if !taken.contains(base) {
         return base.to_string();

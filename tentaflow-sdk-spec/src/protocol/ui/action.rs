@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/action.rs — Action + ActionAck (§6.5)
+// File: protocol/ui/action.rs - Action + ActionAck (§6.5)
 // Purpose: typed user-action submission and ack reply. Action carries an
 // idempotency client_action_id; ActionAck carries a status discriminated union
 // covering ok / rejected / permission_denied / rate_limited / validation_failed
@@ -95,7 +95,7 @@ pub struct Action {
 pub struct FieldError {
     #[n(0)]
     pub field_id: String,
-    /// Raw u16 — addon-defined error codes may live outside the §16 whitelist.
+    /// Raw u16 - addon-defined error codes may live outside the §16 whitelist.
     #[n(1)]
     pub error_code: u16,
     #[n(2)]

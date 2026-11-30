@@ -1,12 +1,12 @@
 // =============================================================================
-// File: bus/schema_registry/xsd.rs — XSD subset validator (F4 B4)
+// File: bus/schema_registry/xsd.rs - XSD subset validator (F4 B4)
 // =============================================================================
 // SUM/tentabus/PLAN-F4-REST.md §B.4 and DECYZJE-2026-09-22 (XSD row): no
 // maintained pure-Rust XSD validator exists and libxml2 would be a native
 // dependency, so this is a HAND-WRITTEN SUBSET on `quick-xml` (already a
 // dependency) and `regex` (already a dependency). As with `json_schema`,
 // anything outside the subset is REJECTED at `compile` (registration) time
-// with a message naming the construct — never silently ignored.
+// with a message naming the construct - never silently ignored.
 //
 // Supported subset
 //   - One schema document. Top level: `element` (the permitted document
@@ -62,9 +62,9 @@
 // hostile pattern cannot cause catastrophic backtracking or unmetered work.
 //
 // Resource bounds are structural. One meter (`Budget`) is charged by every
-// expensive primitive BEFORE it runs — `SimpleType::check` (value length per
+// expensive primitive BEFORE it runs - `SimpleType::check` (value length per
 // pattern, enumeration lookup), enumeration intersection, NFA
-// closure/step, attribute processing, compile work — and `check` cannot be
+// closure/step, attribute processing, compile work - and `check` cannot be
 // called without one. Validation (`MAX_VALIDATION_STEPS`), comparison
 // (`MAX_COMPAT_WORK`) and compilation (`MAX_COMPILE_WORK`) each own a budget;
 // running out is `LimitExceeded`, never a verdict. On top of that, static caps
@@ -78,7 +78,7 @@
 // step budget (a document that exceeds it, or nests deeper than the limit, is
 // `LimitExceeded`: the check gave up, the document is not known invalid). Violation
 // messages are PATH + CONSTRAINT only: never element text, attribute values
-// or a pattern's text — they reach audit rows, warn logs and DLQ headers.
+// or a pattern's text - they reach audit rows, warn logs and DLQ headers.
 //
 // `derive_subschema` works on the parsed declarations: it removes the
 // declarations of the root's DIRECT CHILD elements that the field policy does

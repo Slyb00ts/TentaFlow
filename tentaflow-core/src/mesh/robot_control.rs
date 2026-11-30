@@ -1,10 +1,10 @@
 // =============================================================================
 // File: mesh/robot_control.rs
-// Purpose: Cross-node robot control — the typed, allowlisted action model plus
+// Purpose: Cross-node robot control - the typed, allowlisted action model plus
 //          the PURE safety logic (velocity/duration clamp, expiry validation,
 //          idempotency dedup, per-action permission mapping) shared by the mesh
 //          RobotControl command path. Deliberately I/O-free and vendor-agnostic:
-//          there is NO generic "call any addon tool" escape hatch — the only
+//          there is NO generic "call any addon tool" escape hatch - the only
 //          remote-control surface is the `RobotAction` allowlist. The receiver
 //          wiring (command_executor) and the go2 tool mapping live in later
 //          sub-chunks; this module is fully unit-testable without a robot or a
@@ -21,7 +21,7 @@ use serde_json::json;
 pub const MAX_VELOCITY: f64 = 1.0;
 
 /// A `Move` may stay in effect at most this long before the robot must be
-/// re-commanded — "set velocity until deadline", never open-ended.
+/// re-commanded - "set velocity until deadline", never open-ended.
 pub const MAX_MOVE_DURATION_MS: u64 = 2000;
 
 /// How long a processed command id is remembered for duplicate suppression.
@@ -104,13 +104,13 @@ pub enum RobotAction {
     FrontPounce,
     /// Read-only telemetry/status snapshot.
     Status,
-    /// Enable the LiDAR sensor (subscribe to the voxel map). Data-path only — does
+    /// Enable the LiDAR sensor (subscribe to the voxel map). Data-path only - does
     /// NOT move hardware, but it is an actuator toggle so it needs `robot.command`.
     LidarOn,
     /// Disable the LiDAR sensor.
     LidarOff,
     /// Enable on-board obstacle avoidance. When active the robot autonomously
-    /// avoids obstacles and may refuse manual turns — an actuator toggle, so it
+    /// avoids obstacles and may refuse manual turns - an actuator toggle, so it
     /// needs `robot.command`.
     ObstacleAvoidOn,
     /// Disable on-board obstacle avoidance (manual-driving default).
@@ -154,7 +154,7 @@ impl RobotAction {
     /// → p1 = height; foot_raise_height → p1 = height; speed_level → p1 = level;
     /// pose → p1/p2/p3/p4 = roll/pitch/yaw/height). An unknown `kind` returns
     /// `None` so every caller refuses it identically. Raw values are NOT clamped
-    /// here — `sanitized()` is the single clamp point.
+    /// here - `sanitized()` is the single clamp point.
     #[allow(clippy::too_many_arguments)]
     pub fn from_kind_params(
         kind: &str,
@@ -246,7 +246,7 @@ impl RobotAction {
         )
     }
 
-    /// Audit-safe label: the action NAME only — never the `Move` velocity values
+    /// Audit-safe label: the action NAME only - never the `Move` velocity values
     /// (codex: no raw movement payloads in logs).
     pub fn audit_label(&self) -> &'static str {
         match self {
@@ -297,7 +297,7 @@ impl RobotAction {
 
     /// Return a safety-clamped copy, or `Err(RejectReason::Malformed)` if ANY
     /// numeric param is non-finite (NaN / ±inf). NaN/inf are REJECTED, never
-    /// coerced — coercing infinity would let a CBOR/mesh/browser sender command
+    /// coerced - coercing infinity would let a CBOR/mesh/browser sender command
     /// max tilt/height/speed by sending infinity. Finite-but-out-of-range values
     /// are clamped to the documented safety envelope (clamping in-range motion is
     /// the intended behavior). Non-numeric actions are returned unchanged.
@@ -375,12 +375,12 @@ impl RobotAction {
 
     /// The ONLY action→addon bridge. Maps a (sanitized) `RobotAction` to a
     /// concrete go2 addon invocation: either a tool call or a flow block. This
-    /// is an explicit allowlist — there is no free-form "call any tool" path, so
+    /// is an explicit allowlist - there is no free-form "call any tool" path, so
     /// a trusted-peer command can never be turned into arbitrary addon execution.
     /// Pure: builds the params shape only, performs no I/O.
     ///
     /// `Move` becomes the `go2.move` flow block with a FlowEnvelope-shaped
-    /// `variables` map (each axis a `{kind:"json",data:<f64>}` FlowValue) — the
+    /// `variables` map (each axis a `{kind:"json",data:<f64>}` FlowValue) - the
     /// exact shape the go2 block decoder reads (`block_num` → `variables[key]`).
     /// Every other action is a stateless tool call with empty params.
     pub fn to_go2_call(&self) -> Go2Call {
@@ -499,16 +499,16 @@ pub fn clamp_velocity(v: f64, cap: f64) -> f64 {
 }
 
 /// A cross-node robot control command. `command_id` is the idempotency token; the
-/// receiver must verify trust + permission + timing again — never trust the
+/// receiver must verify trust + permission + timing again - never trust the
 /// caller's gate alone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RobotControlRequest {
     /// Logical robot id (the owning addon's robot), e.g. "go2".
     pub robot_id: String,
-    /// Org the command is issued in — the receiver re-checks `actor_user_id`'s
+    /// Org the command is issued in - the receiver re-checks `actor_user_id`'s
     /// permission in THIS org (never trusts the caller's gate).
     pub org_id: String,
-    /// Unique per logical command — drives duplicate suppression.
+    /// Unique per logical command - drives duplicate suppression.
     pub command_id: String,
     /// The acting user on the originating node (for authz + audit).
     pub actor_user_id: String,
@@ -649,7 +649,7 @@ impl IdempotencyCache {
     }
 
     /// Return a prior response for this command if still within the TTL. E-stop-
-    /// class actions NEVER consult the cache — even if a stop reuses a command_id
+    /// class actions NEVER consult the cache - even if a stop reuses a command_id
     /// previously seen for another action, it must still execute.
     pub fn get(
         &self,
@@ -724,7 +724,7 @@ pub struct RobotExecutionPlan {
 /// reason to reject. Deny-by-default: an unresolved addon → `UnknownRobot`, a
 /// failed authz → `PermissionDenied`. Sanitization (velocity clamp to the
 /// addon's safety ceiling) happens HERE so the plan the handler runs is already
-/// safe. No I/O — the handler does resolution + authz lookups and feeds them in,
+/// safe. No I/O - the handler does resolution + authz lookups and feeds them in,
 /// then just runs the returned plan.
 pub fn plan_execution(
     req: &RobotControlRequest,
@@ -747,7 +747,7 @@ pub fn plan_execution(
 /// raw addon result into a `RobotControlResponse`. The ONE local-execute
 /// implementation shared by the mesh RECEIVER (`command_executor::handle_robot_control`,
 /// for forwarded commands) and the SENDER (`robot_dispatch::dispatch_robot_action`,
-/// when the owning robot is local) — neither side reimplements the dispatch.
+/// when the owning robot is local) - neither side reimplements the dispatch.
 ///
 /// Synchronous: `call_tool` / `invoke_block` are blocking wasmtime calls, so both
 /// callers wrap this in `spawn_blocking`. `read_only` selects whether a successful
@@ -1340,7 +1340,7 @@ mod tests {
     #[test]
     fn estop_never_served_from_cache_even_on_id_collision() {
         // A Move recorded under a command_id; a later Estop reusing that exact key
-        // must NOT receive the cached Move response — it must execute.
+        // must NOT receive the cached Move response - it must execute.
         let mut cache = IdempotencyCache::new();
         let mv = move_req("shared-id", 0.3, 0, 1_000);
         let key = IdemKey::from_request("nodeB", &mv);

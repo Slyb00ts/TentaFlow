@@ -2,7 +2,7 @@
 // File: modules/tentanas/elastic-import.test.js
 // Description: The Elastic Array import dialog against a fake screen: the scan
 // is a separate explicit action (it needs sudo), each candidate shows the
-// filesystem, the disk counts, the journal owner and — when it is incomplete —
+// filesystem, the disk counts, the journal owner and - when it is incomplete -
 // exactly which disks are missing or reused, adopting needs the array name
 // retyped, and a re-scan patches only the row whose data changed. Runs under
 // happy-dom.
@@ -84,7 +84,7 @@ test('the scan is a separate action and its result names the owner, the counts a
   const media = row(win, MEDIA);
   assert.match(media.textContent, /Elastic · xfs/);
   assert.match(media.textContent, /dane: 2 · parity: 1 · cache: 0/);
-  // Whose array this is — in words. The owner ids are neither text nor a tooltip.
+  // Whose array this is - in words. The owner ids are neither text nor a tooltip.
   assert.match(media.textContent, /Właściciel w dzienniku: instancja „NAS Pracownia” tej organizacji/, 'whose array this is');
   assert.doesNotMatch(media.textContent, /orgtentanas-rig11|addontentanas/);
   assert.doesNotMatch(media.innerHTML, /orgtentanas-rig11|addontentanas/, 'not even as a tooltip');
@@ -111,7 +111,7 @@ test('the scan is a separate action and its result names the owner, the counts a
 // A journal the node cannot load is not hidden from the scan: it is listed as
 // unreadable with the node's own reason, and nothing offers to adopt it.
 test('an unreadable journal is listed with its reason and cannot be adopted', async () => {
-  // Nothing could be read, so the node sends no name — the journal's file
+  // Nothing could be read, so the node sends no name - the journal's file
   // name is the array's UUID, and a UUID is not a name.
   const unreadable = candidate({
     arrayId: ARCHIVE,
@@ -184,7 +184,7 @@ test('adopting needs the array name retyped and sends the array id it was scanne
   await flush();
   const confirm = lastWindow();
   assert.ok(confirm !== win, 'the adoption asks in its own dialog');
-  // Re-owning somebody else's storage has to be said out loud — naming the
+  // Re-owning somebody else's storage has to be said out loud - naming the
   // owner the way the node names it, not by its ids.
   assert.match(confirm.querySelector('.wizard-warning.danger').textContent, /instancja „NAS Pracownia” tej organizacji/);
   assert.doesNotMatch(confirm.textContent, /orgtentanas-rig11|addontentanas/);
@@ -264,7 +264,7 @@ test('a re-scan keeps the node of every row whose data did not change', async ()
 });
 
 // The members that stop an adoption arrive as DATA and are worded here, by
-// the same helper the Elastic detail screen names its members with — so an
+// the same helper the Elastic detail screen names its members with - so an
 // English UI reads English, a reused disk goes by its kernel name, and a
 // missing one by its part in the array plus the serial on the drive.
 test('missing and reused members are worded in the UI language from structured data', async () => {

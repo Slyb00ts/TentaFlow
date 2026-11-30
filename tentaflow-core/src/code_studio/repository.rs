@@ -1,11 +1,11 @@
-// ===== File: code_studio/repository.rs — CRUD over the Code Studio registry =====
+// ===== File: code_studio/repository.rs - CRUD over the Code Studio registry =====
 //
 // The registry lives in the main database (migration 125) and is carried by the
 // Sync Ledger, so a workspace is visible from every node of the org. Only its
 // OWNER node can run it; the others show it and say so.
 //
 // Two invariants this module enforces rather than documents:
-//   1. a workspace never exists without its owner membership — both rows are
+//   1. a workspace never exists without its owner membership - both rows are
 //      written in ONE transaction;
 //   2. a non-member gets `Ok(None)`, never a distinguishable error, so the
 //      existence of someone else's workspace does not leak.
@@ -38,7 +38,7 @@ const WORKSPACE_COLS: &str = "id, org_id, owner_user_id, name, slug, node_id, ex
 /// Programs a new workspace may run under `core.exec` without asking anyone.
 ///
 /// Without a seed the table starts empty, and an empty allowlist makes the
-/// `autonomous` mode ask about `pwd` — a mode that asks about everything is a
+/// `autonomous` mode ask about `pwd` - a mode that asks about everything is a
 /// mode nobody uses. The line is drawn where Codex draws it (`is_safe_command`)
 /// and then pulled TIGHTER, because our grant grammar and its check are not the
 /// same shape: `pep::Target::Program` names argv[0] and nothing else, so a
@@ -48,12 +48,12 @@ const WORKSPACE_COLS: &str = "id, org_id, owner_user_id, name, slug, node_id, ex
 ///
 /// Everything Codex admits conditionally is therefore absent, and each absence
 /// is an argument that cannot be checked:
-///   * `git` — safe for `status|log|diff|show|branch`, and a seeded `git` would
+///   * `git` - safe for `status|log|diff|show|branch`, and a seeded `git` would
 ///     equally cover `git push`. Git belongs to the broker anyway (§11.1);
-///   * `find` — `-exec`, `-delete` and `-fprintf` execute and write;
-///   * `rg` — `--pre` runs a command per match;
-///   * `base64` — `-o` writes a file;
-///   * `sed` — safe only in the exact shape `sed -n <N,M>p`.
+///   * `find` - `-exec`, `-delete` and `-fprintf` execute and write;
+///   * `rg` - `--pre` runs a command per match;
+///   * `base64` - `-o` writes a file;
+///   * `sed` - safe only in the exact shape `sed -n <N,M>p`.
 ///
 /// `cd` is absent for a different reason: `core.exec` runs an argv through
 /// `execve`, where `cd` is a shell builtin and not a program. A command's
@@ -61,7 +61,7 @@ const WORKSPACE_COLS: &str = "id, org_id, owner_user_id, name, slug, node_id, ex
 ///
 /// Nothing here writes, and nothing here opens a socket. An operator who wants
 /// more adds it as a standing grant from the workspace's permission list
-/// (`add_allowlist_entry`), which is the same table this seeds — so widening is
+/// (`add_allowlist_entry`), which is the same table this seeds - so widening is
 /// a recorded, revocable admin decision rather than an edit to this list.
 const DEFAULT_EXEC_ALLOWLIST: &[&str] = &[
     "cat", "cut", "echo", "expr", "false", "grep", "head", "id", "ls", "nl", "numfmt", "paste",
@@ -215,7 +215,7 @@ pub fn lookup_workspace_names(db: &DbPool, ids: &[String]) -> Result<HashMap<Str
 }
 
 /// Returns the workspace only when the caller is a member. A non-member gets
-/// `None` — the same answer as "does not exist", so probing ids reveals
+/// `None` - the same answer as "does not exist", so probing ids reveals
 /// nothing.
 pub fn get_workspace_for_member(
     db: &DbPool,
@@ -403,7 +403,7 @@ pub fn upsert_member(
     Ok(())
 }
 
-/// Removes a member. The last owner cannot be removed — a workspace without an
+/// Removes a member. The last owner cannot be removed - a workspace without an
 /// owner would be unreachable for everyone, including an administrator.
 pub fn remove_member(db: &DbPool, workspace_id: &str, user_id: &str) -> Result<()> {
     let mut conn = db.write().map_err(write_err)?;
@@ -534,9 +534,9 @@ pub fn set_settings(
     // The registry column DECLARES the allowance; the node holding the bytes
     // enforces the RESERVATION, and the filesystem layer reads only the latter
     // (§13.5, `workspace_db::disk_quota`). Refreshing it at the next session
-    // open would leave the old number enforced until then — a raised quota that
+    // open would leave the old number enforced until then - a raised quota that
     // does not take effect and a lowered one that is not applied are both wrong
-    // — so the declaration and the reservation move together.
+    // - so the declaration and the reservation move together.
     //
     // A node that does not host this workspace has no reservation to refresh:
     // `workspace_db::open` refuses a directory that was never provisioned, and
@@ -573,7 +573,7 @@ pub fn set_repo_auth(
 }
 
 /// Adds a standing `always` grant. Identity is the (workspace, capability,
-/// pattern) triple — the table's AUTOINCREMENT `id` is node-local and plays no
+/// pattern) triple - the table's AUTOINCREMENT `id` is node-local and plays no
 /// part in either the lookup or the replication.
 pub fn add_allowlist_entry(
     db: &DbPool,
@@ -889,7 +889,7 @@ mod tests {
     }
 
     /// Latest core capture for a resource, as (action, fields). Empty means the
-    /// write never reached the outbox — the registry would be node-local again.
+    /// write never reached the outbox - the registry would be node-local again.
     fn latest_capture(
         db: &DbPool,
         resource_type: &str,
@@ -929,7 +929,7 @@ mod tests {
         let (action, fields) =
             latest_capture(&db, "core.code_workspace", "ws-1").expect("workspace capture");
         assert_eq!(action, "insert");
-        // The owner node travels with the row — that is what makes `is_local`
+        // The owner node travels with the row - that is what makes `is_local`
         // answerable on a node that did not create the workspace.
         assert_eq!(text_field(&fields, "node_id").as_deref(), Some("dev-ryzen"));
         assert_eq!(text_field(&fields, "org_id").as_deref(), Some("org-1"));
@@ -1110,7 +1110,7 @@ mod tests {
     /// §13.5: the registry DECLARES the allowance, the owner node RESERVES it,
     /// and the filesystem layer enforces only the reservation. A change that
     /// stopped at the registry left the old number in force until somebody
-    /// opened a session — so a raised quota did not raise anything, and the
+    /// opened a session - so a raised quota did not raise anything, and the
     /// operator had no way to tell.
     #[test]
     fn a_changed_quota_reaches_the_reservation_that_actually_enforces_it() {

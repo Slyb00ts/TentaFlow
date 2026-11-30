@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/rebalance-window.js — "Rozłóż prowadzenie": the window that spreads topic leadership between nodes (TB-04) =====
+// ===== File: modules/tentabus/rebalance-window.js - "Rozłóż prowadzenie": the window that spreads topic leadership between nodes (TB-04) =====
 //
 // Three steps in one window, built once and painted in place:
 //   - preview: the moves the plan would make (topic, partitions, from → to,

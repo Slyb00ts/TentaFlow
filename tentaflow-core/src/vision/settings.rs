@@ -1,9 +1,9 @@
 // =============================================================================
-// File: vision/settings.rs — process-wide vision runtime settings
+// File: vision/settings.rs - process-wide vision runtime settings
 // =============================================================================
 //
 // The `[vision]` section of the config TOML is the ONLY operator mechanism for
-// tuning the vision/camera-CV runtime — there are deliberately NO environment
+// tuning the vision/camera-CV runtime - there are deliberately NO environment
 // variables. The parsed `VisionConfig` is frozen here once per process:
 //   * the core initializes it from `NodeConfig` right after the config loads,
 //   * a `vision-worker` process initializes it from the serialized
@@ -25,7 +25,7 @@ static SETTINGS: OnceLock<VisionConfig> = OnceLock::new();
 pub fn init(cfg: VisionConfig) -> anyhow::Result<()> {
     SETTINGS.set(cfg).map_err(|_| {
         anyhow::anyhow!(
-            "vision settings already frozen — vision::settings::init must run before any \
+            "vision settings already frozen - vision::settings::init must run before any \
              vision component reads them"
         )
     })

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-line-chart-renderer.js
-// Opis: Renderer LineChart (0x0216) — mapper na komponent <tf-line-chart>.
+// Opis: Renderer LineChart (0x0216) - mapper na komponent <tf-line-chart>.
 // Waliduje CBOR FieldMap (series/axes/legend/tooltip/zoom/brush/height),
 // resolves BindRefy (nazwy serii) i dane z store, ustawia properties
 // komponentu i mostkuje eventy komponentu na eventy SDK (series_toggle,

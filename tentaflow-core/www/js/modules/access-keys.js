@@ -53,14 +53,6 @@ const TENTABUS_PACKAGE_ID = 'tentabus';
 
 const NEXT_MODE = { allow: 'deny', deny: 'inherit', inherit: 'allow' };
 
-// `vars` feeds I18n's `{name}` and `{count|a|b|c}` forms; the Polish fallback
-// only ever shows when a bundle lacks the key, so it substitutes plain `{name}`.
-function t(key, fallback, vars = null) {
-  const v = I18n.t(key, vars);
-  if (v !== key || fallback == null) return v;
-  return vars ? fallback.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : fallback;
-}
-
 const AccessKeysScreen = {
   render() {
     return shellHtml();
@@ -92,14 +84,14 @@ function shellHtml() {
     <div class="tf-screen access-keys-screen">
       <div class="page-header">
         <div>
-          <h1><svg class="icon icon-lg"><use href="#i-key"/></svg>${escapeHtml(t('access_keys.title', 'Dostęp i klucze API'))}</h1>
-          <div class="sub">${escapeHtml(t('access_keys.subtitle', 'Zewnętrzne /v1 — default-DENY, klucze i uprawnienia synchronizowane przez mesh'))}</div>
+          <h1><svg class="icon icon-lg"><use href="#i-key"/></svg>${escapeHtml(I18n.t('access_keys.title'))}</h1>
+          <div class="sub">${escapeHtml(I18n.t('access_keys.subtitle'))}</div>
         </div>
       </div>
       <div class="tf-tabs-bar" id="ak-tabs">
-        <button class="tf-tab-btn" data-tab="keys"><svg class="icon icon-sm"><use href="#i-key"/></svg>${escapeHtml(t('access_keys.tab_keys', 'Klucze'))}</button>
-        <button class="tf-tab-btn" data-tab="matrix"><svg class="icon icon-sm"><use href="#i-shield"/></svg>${escapeHtml(t('access_keys.tab_matrix', 'Macierz dostępu'))}</button>
-        <button class="tf-tab-btn" data-tab="byresource"><svg class="icon icon-sm"><use href="#i-model"/></svg>${escapeHtml(t('access_keys.tab_by_resource', 'Wg zasobu'))}</button>
+        <button class="tf-tab-btn" data-tab="keys"><svg class="icon icon-sm"><use href="#i-key"/></svg>${escapeHtml(I18n.t('access_keys.tab_keys'))}</button>
+        <button class="tf-tab-btn" data-tab="matrix"><svg class="icon icon-sm"><use href="#i-shield"/></svg>${escapeHtml(I18n.t('access_keys.tab_matrix'))}</button>
+        <button class="tf-tab-btn" data-tab="byresource"><svg class="icon icon-sm"><use href="#i-model"/></svg>${escapeHtml(I18n.t('access_keys.tab_by_resource'))}</button>
       </div>
       <div id="ak-body" class="access-keys-body"></div>
     </div>`;
@@ -167,7 +159,7 @@ async function loadSubjectsAndResources() {
   users = Array.isArray(u) ? u : [];
   if (keys.length === 0) await loadKeys();
   // model_bundle = fixed camera-CV bundles + published vision-registry models
-  // — the same refs the /models endpoints can serve.
+  // - the same refs the /models endpoints can serve.
   const bundleStatic = modelBundleScopeResources(t);
   const bundleRegistry = (Array.isArray(visionModels) ? visionModels : [])
     .map((m) => String(m.modelName ?? ''))
@@ -177,7 +169,7 @@ async function loadSubjectsAndResources() {
     model: (models || []).map((m) => ({ id: String(m.id || ''), name: String(m.id || '') })),
     // Only flows published as a model are callable via /v1, and the resource
     // id must be the published model name (what the catalog + authorizer key
-    // on) — NOT the flow UUID. A grant on the UUID would never match a request
+    // on) - NOT the flow UUID. A grant on the UUID would never match a request
     // that comes in under the published name.
     flow: (flows || [])
       .filter((f) => f.publishedModelName)
@@ -185,7 +177,7 @@ async function loadSubjectsAndResources() {
     alias: (aliases || []).map((a) => ({ id: String(a.alias || a.id || ''), name: String(a.alias || a.id || '') })),
     model_bundle: [...bundleStatic, ...bundleRegistry],
     // ml_studio_export scopes a general key to ONE project's export archive
-    // download — the resource id is the ML Studio project id (v4 UUID).
+    // download - the resource id is the ML Studio project id (v4 UUID).
     ml_studio_export: (Array.isArray(mlProjects) ? mlProjects : [])
       .map((p) => ({ id: String(p.projectId ?? ''), name: String(p.name || p.projectId || '') }))
       .filter((p) => p.id),
@@ -207,9 +199,9 @@ function allResourceColumns() {
 // ---------------------------------------------------------------------------
 function typeChip(keyType) {
   const map = {
-    user: ['user', t('access_keys.chip_user', 'User')],
-    group: ['users', t('access_keys.chip_group', 'Grupa')],
-    general: ['key', t('access_keys.chip_general', 'Ogólny')],
+    user: ['user', I18n.t('access_keys.chip_user')],
+    group: ['users', I18n.t('access_keys.chip_group')],
+    general: ['key', I18n.t('access_keys.chip_general')],
   };
   const [icon, label] = map[keyType] || ['key', keyType];
   return `<span class="tf-chip ak-type-${escapeAttr(keyType)}"><svg class="icon icon-xs"><use href="#i-${icon}"/></svg>${escapeHtml(label)}</span>`;
@@ -218,18 +210,18 @@ function typeChip(keyType) {
 function renderKeysTab(body) {
   if (!body?.isConnected) return;
   const rows = keys.length === 0
-    ? `<tr><td colspan="6"><div class="empty-big" style="padding:24px;">${escapeHtml(t('access_keys.empty', 'Brak kluczy API'))}</div></td></tr>`
+    ? `<tr><td colspan="6"><div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('access_keys.empty'))}</div></td></tr>`
     : keys.map((k) => {
-        const subject = k.subjectLabel || k.subjectId || (k.keyType === 'general' ? '—' : '');
+        const subject = k.subjectLabel || k.subjectId || (k.keyType === 'general' ? '-' : '');
         const scope = k.keyType === 'general'
-          ? escapeHtml(t('access_keys.resources_count', '{count} zasobów', { count: Number(k.scopeCount || 0) }))
-          : escapeHtml(t('access_keys.inherits', 'dziedziczy'));
+          ? escapeHtml(I18n.t('access_keys.resources_count', { count: Number(k.scopeCount || 0) }))
+          : escapeHtml(I18n.t('access_keys.inherits'));
         const status = k.isActive === false
-          ? `<span class="tf-chip danger">${escapeHtml(t('access_keys.revoked', 'zrewokowany'))}</span>`
-          : `<span class="tf-chip success">${escapeHtml(t('access_keys.active', 'aktywny'))}</span>`;
-        const last = k.lastUsedAtEpoch ? new Date(Number(k.lastUsedAtEpoch) * 1000).toLocaleString() : '—';
+          ? `<span class="tf-chip danger">${escapeHtml(I18n.t('access_keys.revoked'))}</span>`
+          : `<span class="tf-chip success">${escapeHtml(I18n.t('access_keys.active'))}</span>`;
+        const last = k.lastUsedAtEpoch ? new Date(Number(k.lastUsedAtEpoch) * 1000).toLocaleString() : '-';
         const scopeBtn = k.keyType === 'general'
-          ? `<tf-button size="sm" variant="ghost" icon="shield" data-scope="${escapeAttr(k.keyId)}">${escapeHtml(t('access_keys.scope', 'Zakres'))}</tf-button>`
+          ? `<tf-button size="sm" variant="ghost" icon="shield" data-scope="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.scope'))}</tf-button>`
           : '';
         return `<tr>
           <td><div class="strong">${escapeHtml(k.name)}</div><div class="cell-sub mono">${escapeHtml(k.keyId)}</div></td>
@@ -239,8 +231,8 @@ function renderKeysTab(body) {
           <td>${escapeHtml(last)}</td>
           <td style="text-align:right;white-space:nowrap">
             ${scopeBtn}
-            <tf-button size="sm" variant="ghost" icon="refresh" data-rotate="${escapeAttr(k.keyId)}">${escapeHtml(t('access_keys.rotate', 'Rotuj'))}</tf-button>
-            <tf-button size="sm" variant="danger" icon="trash" data-revoke="${escapeAttr(k.keyId)}" aria-label="${escapeAttr(t('access_keys.revoke_label', 'Zrewokuj klucz {name}', { name: k.name }))}" title="${escapeAttr(t('access_keys.revoke_label', 'Zrewokuj klucz {name}', { name: k.name }))}"></tf-button>
+            <tf-button size="sm" variant="ghost" icon="refresh" data-rotate="${escapeAttr(k.keyId)}">${escapeHtml(I18n.t('access_keys.rotate'))}</tf-button>
+            <tf-button size="sm" variant="danger" icon="trash" data-revoke="${escapeAttr(k.keyId)}" aria-label="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}" title="${escapeAttr(I18n.t('access_keys.revoke_label', { name: k.name }))}"></tf-button>
           </td>
         </tr>`;
       }).join('');
@@ -248,17 +240,17 @@ function renderKeysTab(body) {
   body.innerHTML = `
     <div class="tf-section-card">
       <div class="ak-toolbar">
-        <div class="ak-info">${escapeHtml(t('access_keys.deny_hint', 'Default-DENY: klucz widzi i wywołuje tylko jawnie nadane zasoby. Synchronizowane na wszystkie nody.'))}</div>
-        <tf-button variant="ghost" size="sm" icon="refresh" id="ak-refresh">${escapeHtml(t('access_keys.refresh', 'Odśwież'))}</tf-button>
-        <tf-button variant="primary" size="sm" icon="plus" id="ak-create">${escapeHtml(t('access_keys.new_key', 'Nowy klucz'))}</tf-button>
+        <div class="ak-info">${escapeHtml(I18n.t('access_keys.deny_hint'))}</div>
+        <tf-button variant="ghost" size="sm" icon="refresh" id="ak-refresh">${escapeHtml(I18n.t('access_keys.refresh'))}</tf-button>
+        <tf-button variant="primary" size="sm" icon="plus" id="ak-create">${escapeHtml(I18n.t('access_keys.new_key'))}</tf-button>
       </div>
       <table class="tf-table">
         <thead><tr>
-          <th>${escapeHtml(t('access_keys.col_name', 'Nazwa / prefiks'))}</th>
-          <th>${escapeHtml(t('access_keys.col_type', 'Typ'))}</th>
-          <th>${escapeHtml(t('access_keys.col_subject', 'Podmiot / zakres'))}</th>
-          <th>${escapeHtml(t('access_keys.col_status', 'Status'))}</th>
-          <th>${escapeHtml(t('access_keys.col_last_used', 'Ostatnie użycie'))}</th>
+          <th>${escapeHtml(I18n.t('access_keys.col_name'))}</th>
+          <th>${escapeHtml(I18n.t('access_keys.col_type'))}</th>
+          <th>${escapeHtml(I18n.t('access_keys.col_subject'))}</th>
+          <th>${escapeHtml(I18n.t('access_keys.col_status'))}</th>
+          <th>${escapeHtml(I18n.t('access_keys.col_last_used'))}</th>
           <th></th>
         </tr></thead>
         <tbody>${rows}</tbody>
@@ -286,9 +278,9 @@ async function revokeKey(keyId, body) {
     // A general key can be the service account of bus_consume flows; the
     // question names them first, because revoking silently stops their reading.
     message = await revokeConfirmMessage(keyId, {
-      baseMessage: t('access_keys.revoke_confirm', 'Zrewokować ten klucz? Przestanie działać natychmiast.'),
+      baseMessage: I18n.t('access_keys.revoke_confirm'),
       loadUsage: (keyUid) => ApiBinary.list('serviceAccountUsageRequest', { payload: { keyUid }, arrayKey: 'flows' }),
-      t: (key, vars) => t(key, null, vars),
+      t: (key, vars) => I18n.t(key, vars),
     });
   } finally {
     revokeLookups.delete(keyId);
@@ -297,18 +289,18 @@ async function revokeKey(keyId, body) {
   if (!window.confirm(message)) return;
   try {
     await ApiBinary.action('apiKeyRevokeRequest', { keyId });
-    toast(t('access_keys.revoked_ok', 'Klucz zrewokowany'), 'success');
+    toast(I18n.t('access_keys.revoked_ok'), 'success');
     await loadKeys();
     renderKeysTab(body);
-  } catch (e) { toast(e.message || 'error', 'error'); }
+  } catch (e) { toast(e.message || I18n.t('common.error'), 'error'); }
 }
 
 async function rotateKey(keyUid) {
-  if (!window.confirm(t('access_keys.rotate_confirm', 'Wygenerować nowy token? Stary przestanie działać.'))) return;
+  if (!window.confirm(I18n.t('access_keys.rotate_confirm'))) return;
   try {
     const resp = await ApiBinary.action('apiKeyRotateRequest', { keyUid });
     showToken(resp.token);
-  } catch (e) { toast(e.message || 'error', 'error'); }
+  } catch (e) { toast(e.message || I18n.t('common.error'), 'error'); }
 }
 
 // ---------------------------------------------------------------------------
@@ -326,12 +318,12 @@ function stepIndicator(step) {
 
 function openCreateWizard(body) {
   // `busScopes`: schema-registry grants chosen in step 2, one entry per
-  // (instance, organisation, action) — read and write are separate grants.
+  // (instance, organisation, action) - read and write are separate grants.
   const state = { step: 1, keyType: 'user', name: '', subjectId: '', scope: new Set(), busScopes: [] };
-  const selectedText = () => t('access_keys.selected_count', '{count} zaznaczone', { count: state.scope.size + state.busScopes.length });
+  const selectedText = () => I18n.t('access_keys.selected_count', { count: state.scope.size + state.busScopes.length });
   let busSection = null;
   const win = document.createElement('tf-window');
-  win.setAttribute('title', t('access_keys.new_key_title', 'Nowy klucz API'));
+  win.setAttribute('title', I18n.t('access_keys.new_key_title'));
   win.setAttribute('width', '720');
   document.body.appendChild(win);
 
@@ -342,21 +334,21 @@ function openCreateWizard(body) {
       win.innerHTML = `
         <div class="ak-wizard">
           ${stepIndicator(1)}
-          <h4 class="wizard-step-title">${escapeHtml(t('access_keys.wiz_pick_type', 'Wybierz typ klucza'))}</h4>
+          <h4 class="wizard-step-title">${escapeHtml(I18n.t('access_keys.wiz_pick_type'))}</h4>
           <div class="ak-type-grid">
-            ${typeCard('user', 'user', t('access_keys.type_user', 'Klucz użytkownika'), t('access_keys.type_user_desc', 'Dziedziczy uprawnienia usera i jego grup.'), state.keyType)}
-            ${typeCard('group', 'users', t('access_keys.type_group', 'Klucz grupy'), t('access_keys.type_group_desc', 'Dziedziczy uprawnienia grupy.'), state.keyType)}
-            ${typeCard('general', 'key', t('access_keys.type_general', 'Klucz ogólny'), t('access_keys.type_general_desc', 'Własna jawna allowlista (default-DENY).'), state.keyType)}
+            ${typeCard('user', 'user', I18n.t('access_keys.type_user'), I18n.t('access_keys.type_user_desc'), state.keyType)}
+            ${typeCard('group', 'users', I18n.t('access_keys.type_group'), I18n.t('access_keys.type_group_desc'), state.keyType)}
+            ${typeCard('general', 'key', I18n.t('access_keys.type_general'), I18n.t('access_keys.type_general_desc'), state.keyType)}
           </div>
           <div class="ak-form-row">
-            <label>${escapeHtml(t('access_keys.name_label', 'Nazwa klucza'))}</label>
-            <tf-input id="ak-name" value="${escapeAttr(state.name)}" placeholder="${escapeAttr(t('access_keys.name_placeholder', 'np. CI Pipeline'))}"></tf-input>
+            <label>${escapeHtml(I18n.t('access_keys.name_label'))}</label>
+            <tf-input id="ak-name" value="${escapeAttr(state.name)}" placeholder="${escapeAttr(I18n.t('access_keys.name_placeholder'))}"></tf-input>
           </div>
         </div>
         <div slot="footer" class="ak-wizard-footer">
-          <tf-button variant="ghost" id="ak-cancel">${escapeHtml(t('common.cancel', 'Anuluj'))}</tf-button>
+          <tf-button variant="ghost" id="ak-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
           <span style="flex:1"></span>
-          <tf-button variant="primary" id="ak-next">${escapeHtml(t('common.next', 'Dalej'))}</tf-button>
+          <tf-button variant="primary" id="ak-next">${escapeHtml(I18n.t('common.next'))}</tf-button>
         </div>`;
       win.querySelectorAll('.ak-type-card').forEach((c) => c.addEventListener('click', () => {
         state.keyType = c.dataset.type;
@@ -365,7 +357,7 @@ function openCreateWizard(body) {
       win.querySelector('#ak-cancel').addEventListener('click', close);
       win.querySelector('#ak-next').addEventListener('click', async () => {
         state.name = win.querySelector('#ak-name')?.value?.trim() || '';
-        if (!state.name) { toast(t('access_keys.name_required', 'Podaj nazwę'), 'error'); return; }
+        if (!state.name) { toast(I18n.t('access_keys.name_required'), 'error'); return; }
         state.step = 2; await renderStep();
       });
     } else if (state.step === 2) {
@@ -377,20 +369,20 @@ function openCreateWizard(body) {
             <tf-checkbox ${state.scope.has(`${r.type}:${r.id}`) ? 'checked' : ''}></tf-checkbox>
             <span class="ak-pick-name">${escapeHtml(r.name)}</span>
             <span class="ak-pick-meta">${escapeHtml(r.type)}</span>
-          </label>`).join('') || `<div class="empty-big">${escapeHtml(t('access_keys.no_resources', 'Brak zasobów'))}</div>`;
+          </label>`).join('') || `<div class="empty-big">${escapeHtml(I18n.t('access_keys.no_resources'))}</div>`;
         win.innerHTML = `
           <div class="ak-wizard">
             ${stepIndicator(2)}
-            <h4 class="wizard-step-title">${escapeHtml(t('access_keys.wiz_pick_scope', 'Zaznacz dostępne zasoby'))}</h4>
-            <div class="ak-deny-note">${escapeHtml(t('access_keys.deny_note', 'Default-DENY: bez zaznaczenia każde /v1 zwróci 403.'))}</div>
+            <h4 class="wizard-step-title">${escapeHtml(I18n.t('access_keys.wiz_pick_scope'))}</h4>
+            <div class="ak-deny-note">${escapeHtml(I18n.t('access_keys.deny_note'))}</div>
             <div class="ak-pick-list">${rowsHtml}</div>
             ${busSchemaSectionHtml()}
           </div>
           <div slot="footer" class="ak-wizard-footer">
-            <tf-button variant="ghost" id="ak-back">${escapeHtml(t('common.back', 'Wstecz'))}</tf-button>
+            <tf-button variant="ghost" id="ak-back">${escapeHtml(I18n.t('common.back'))}</tf-button>
             <span style="flex:1"></span>
             <span class="ak-pick-count" id="ak-count">${escapeHtml(selectedText())}</span>
-            <tf-button variant="primary" id="ak-create-btn">${escapeHtml(t('access_keys.create_btn', 'Utwórz'))}</tf-button>
+            <tf-button variant="primary" id="ak-create-btn">${escapeHtml(I18n.t('access_keys.create_btn'))}</tf-button>
           </div>`;
         const refreshCount = () => {
           const count = win.querySelector('#ak-count');
@@ -413,25 +405,25 @@ function openCreateWizard(body) {
         win.innerHTML = `
           <div class="ak-wizard">
             ${stepIndicator(2)}
-            <h4 class="wizard-step-title">${escapeHtml(state.keyType === 'user' ? t('access_keys.wiz_pick_user', 'Wybierz użytkownika') : t('access_keys.wiz_pick_group', 'Wybierz grupę'))}</h4>
-            <div class="ak-deny-note info">${escapeHtml(t('access_keys.inherit_note', 'Klucz ściśle dziedziczy efektywne uprawnienia podmiotu.'))}</div>
-            <div class="ak-deny-note info" id="ak-bus-user-note">${escapeHtml(t('access_keys.bus_schema_user_key_note', 'Wzorów wiadomości nie da się dodać do tego klucza. Do nich potrzebny jest klucz ogólny.'))}</div>
+            <h4 class="wizard-step-title">${escapeHtml(state.keyType === 'user' ? I18n.t('access_keys.wiz_pick_user') : I18n.t('access_keys.wiz_pick_group'))}</h4>
+            <div class="ak-deny-note info">${escapeHtml(I18n.t('access_keys.inherit_note'))}</div>
+            <div class="ak-deny-note info" id="ak-bus-user-note">${escapeHtml(I18n.t('access_keys.bus_schema_user_key_note'))}</div>
             <div class="ak-form-row">
-              <label>${escapeHtml(state.keyType === 'user' ? t('access_keys.col_user', 'Użytkownik') : t('access_keys.col_group', 'Grupa'))}</label>
-              <tf-select id="ak-subject"><option value="">—</option>${opts}</tf-select>
+              <label>${escapeHtml(state.keyType === 'user' ? I18n.t('access_keys.col_user') : I18n.t('access_keys.col_group'))}</label>
+              <tf-select id="ak-subject"><option value="">-</option>${opts}</tf-select>
             </div>
           </div>
           <div slot="footer" class="ak-wizard-footer">
-            <tf-button variant="ghost" id="ak-back">${escapeHtml(t('common.back', 'Wstecz'))}</tf-button>
+            <tf-button variant="ghost" id="ak-back">${escapeHtml(I18n.t('common.back'))}</tf-button>
             <span style="flex:1"></span>
-            <tf-button variant="primary" id="ak-create-btn">${escapeHtml(t('access_keys.create_btn', 'Utwórz'))}</tf-button>
+            <tf-button variant="primary" id="ak-create-btn">${escapeHtml(I18n.t('access_keys.create_btn'))}</tf-button>
           </div>`;
       }
       win.querySelector('#ak-back').addEventListener('click', async () => { state.step = 1; await renderStep(); });
       win.querySelector('#ak-create-btn').addEventListener('click', async () => {
         if (state.keyType !== 'general') {
           state.subjectId = win.querySelector('#ak-subject')?.value || '';
-          if (!state.subjectId) { toast(t('access_keys.subject_required', 'Wybierz podmiot'), 'error'); return; }
+          if (!state.subjectId) { toast(I18n.t('access_keys.subject_required'), 'error'); return; }
         } else if (busSection) {
           // A complete pick the admin forgot to add is taken as meant; a
           // half-made one stops the creation instead of silently vanishing.
@@ -466,42 +458,42 @@ function openCreateWizard(body) {
       w.innerHTML = `
         <div class="ak-wizard">
           ${stepIndicator(3)}
-          <h4 class="wizard-step-title">${escapeHtml(t('access_keys.wiz_token', 'Skopiuj token teraz'))}</h4>
+          <h4 class="wizard-step-title">${escapeHtml(I18n.t('access_keys.wiz_token'))}</h4>
           <div class="ak-token-box">
             <code class="ak-token" id="ak-token">${escapeHtml(resp.token)}</code>
-            <tf-button size="sm" variant="ghost" icon="copy" id="ak-copy">${escapeHtml(t('access_keys.copy', 'Kopiuj'))}</tf-button>
+            <tf-button size="sm" variant="ghost" icon="copy" id="ak-copy">${escapeHtml(I18n.t('access_keys.copy'))}</tf-button>
           </div>
-          <div class="ak-deny-note warn">${escapeHtml(t('access_keys.token_once', 'Token pokazujemy raz. W bazie trzymany jest tylko HMAC.'))}</div>
+          <div class="ak-deny-note warn">${escapeHtml(I18n.t('access_keys.token_once'))}</div>
         </div>
         <div slot="footer" class="ak-wizard-footer">
           <span style="flex:1"></span>
-          <tf-button variant="primary" id="ak-done">${escapeHtml(t('access_keys.done', 'Zakończ'))}</tf-button>
+          <tf-button variant="primary" id="ak-done">${escapeHtml(I18n.t('access_keys.done'))}</tf-button>
         </div>`;
       w.querySelector('#ak-copy').addEventListener('click', () => {
         navigator.clipboard?.writeText(resp.token);
-        toast(t('access_keys.copied', 'Skopiowano'), 'success');
+        toast(I18n.t('access_keys.copied'), 'success');
       });
       w.querySelector('#ak-done').addEventListener('click', async () => { w.remove(); await loadKeys(); renderKeysTab(body); });
-    } catch (e) { toast(e.message || 'error', 'error'); }
+    } catch (e) { toast(e.message || I18n.t('common.error'), 'error'); }
   };
 
   renderStep();
 }
 
 // ---------------------------------------------------------------------------
-// "Wzory wiadomości" — schema registry REST grants (general keys only)
+// "Wzory wiadomości" - schema registry REST grants (general keys only)
 // ---------------------------------------------------------------------------
 function busSchemaUnknownNames() {
   return {
-    instance: t('access_keys.bus_schema_unknown_instance', 'Usunięty TentaBus'),
-    org: t('access_keys.bus_schema_unknown_org', 'Usunięta organizacja'),
+    instance: I18n.t('access_keys.bus_schema_unknown_instance'),
+    org: I18n.t('access_keys.bus_schema_unknown_org'),
   };
 }
 
 function busSchemaActionLabel(action) {
   return action === 'write'
-    ? t('access_keys.bus_schema_write', 'Zapisywanie')
-    : t('access_keys.bus_schema_read', 'Czytanie');
+    ? I18n.t('access_keys.bus_schema_write')
+    : I18n.t('access_keys.bus_schema_read');
 }
 
 function busSchemaNames(scopeIds) {
@@ -515,7 +507,7 @@ function busSchemaScopeLabel(scopeId) {
 
 function busSchemaChipsHtml(busScopes) {
   if (busScopes.length === 0) {
-    return `<div class="ak-bus-empty">${escapeHtml(t('access_keys.bus_schema_empty', 'Ten klucz nie ma jeszcze dostępu do wzorów wiadomości.'))}</div>`;
+    return `<div class="ak-bus-empty">${escapeHtml(I18n.t('access_keys.bus_schema_empty'))}</div>`;
   }
   return busScopes.map((b, i) => {
     const label = `${busSchemaScopeLabel(busSchemaScopeId(b.instanceId, b.orgId))} · ${busSchemaActionLabel(b.action)}`;
@@ -524,25 +516,25 @@ function busSchemaChipsHtml(busScopes) {
 }
 
 function busSchemaSectionHtml() {
-  const title = `<h5 class="ak-section-title">${escapeHtml(t('access_keys.bus_schema_title', 'Wzory wiadomości'))}</h5>`;
+  const title = `<h5 class="ak-section-title">${escapeHtml(I18n.t('access_keys.bus_schema_title'))}</h5>`;
   const hint = `<div class="ak-deny-note info">
-    <div>${escapeHtml(t('access_keys.bus_schema_hint', 'Pozwól innemu programowi czytać albo dodawać wzory wiadomości w TentaBusie.'))}</div>
-    <div>${escapeHtml(t('access_keys.bus_schema_records_note', 'Do wysyłania wiadomości na topiki potrzebny jest osobny klucz użytkownika.'))}</div>
+    <div>${escapeHtml(I18n.t('access_keys.bus_schema_hint'))}</div>
+    <div>${escapeHtml(I18n.t('access_keys.bus_schema_records_note'))}</div>
   </div>`;
   if (busInstances.length === 0 || orgs.length === 0) {
     const missing = busInstances.length === 0
-      ? t('access_keys.bus_schema_no_instances', 'Nie ma jeszcze żadnego TentaBusa.')
-      : t('access_keys.bus_schema_no_orgs', 'Nie ma jeszcze żadnej organizacji.');
+      ? I18n.t('access_keys.bus_schema_no_instances')
+      : I18n.t('access_keys.bus_schema_no_orgs');
     return `<div class="ak-bus-section">${title}<div class="ak-bus-empty">${escapeHtml(missing)}</div></div>`;
   }
   const instanceOpts = busInstances
     .map((i) => `<option value="${escapeAttr(i.addonId)}">${escapeHtml(i.title)}</option>`).join('');
   const orgOpts = orgs
     .map((o) => `<option value="${escapeAttr(o.orgId)}">${escapeHtml(o.name)}</option>`).join('');
-  const action = (id, labelKey, labelFallback, descKey, descFallback) => `
+  const action = (id, labelKey, descKey) => `
     <div class="ak-bus-action">
-      <tf-checkbox id="${id}" label="${escapeAttr(t(labelKey, labelFallback))}"></tf-checkbox>
-      <div class="ak-bus-action-desc">${escapeHtml(t(descKey, descFallback))}</div>
+      <tf-checkbox id="${id}" label="${escapeAttr(I18n.t(labelKey))}"></tf-checkbox>
+      <div class="ak-bus-action-desc">${escapeHtml(I18n.t(descKey))}</div>
     </div>`;
   // The chosen grants sit above the picker, so a new chip appears where the
   // admin is already looking instead of below the fold.
@@ -551,18 +543,18 @@ function busSchemaSectionHtml() {
     ${hint}
     <div class="ak-bus-chips" id="ak-bus-chips">${busSchemaChipsHtml([])}</div>
     <div class="tf-toolbar ak-bus-pickers">
-      <tf-select id="ak-bus-instance" aria-label="${escapeAttr(t('access_keys.bus_schema_instance', 'TentaBus'))}">
-        <option value="">${escapeHtml(t('access_keys.bus_schema_pick_instance', 'Wybierz TentaBus'))}</option>${instanceOpts}
+      <tf-select id="ak-bus-instance" aria-label="${escapeAttr(I18n.t('access_keys.bus_schema_instance'))}">
+        <option value="">${escapeHtml(I18n.t('access_keys.bus_schema_pick_instance'))}</option>${instanceOpts}
       </tf-select>
-      <tf-select id="ak-bus-org" aria-label="${escapeAttr(t('access_keys.bus_schema_org', 'Organizacja'))}">
-        <option value="">${escapeHtml(t('access_keys.bus_schema_pick_org', 'Wybierz organizację'))}</option>${orgOpts}
+      <tf-select id="ak-bus-org" aria-label="${escapeAttr(I18n.t('access_keys.bus_schema_org'))}">
+        <option value="">${escapeHtml(I18n.t('access_keys.bus_schema_pick_org'))}</option>${orgOpts}
       </tf-select>
     </div>
-    <div class="ak-bus-actions" role="group" aria-label="${escapeAttr(t('access_keys.bus_schema_actions', 'Co program może robić'))}">
-      ${action('ak-bus-read', 'access_keys.bus_schema_read', 'Czytanie', 'access_keys.bus_schema_read_desc', 'Program widzi wzory.')}
-      ${action('ak-bus-write', 'access_keys.bus_schema_write', 'Zapisywanie', 'access_keys.bus_schema_write_desc', 'Program może dodawać nowe wzory i wersje, ale bez Czytania ich nie zobaczy.')}
+    <div class="ak-bus-actions" role="group" aria-label="${escapeAttr(I18n.t('access_keys.bus_schema_actions'))}">
+      ${action('ak-bus-read', 'access_keys.bus_schema_read', 'access_keys.bus_schema_read_desc')}
+      ${action('ak-bus-write', 'access_keys.bus_schema_write', 'access_keys.bus_schema_write_desc')}
     </div>
-    <tf-button size="sm" variant="secondary" icon="plus" id="ak-bus-add">${escapeHtml(t('access_keys.bus_schema_add', 'Dodaj'))}</tf-button>
+    <tf-button size="sm" variant="secondary" icon="plus" id="ak-bus-add">${escapeHtml(I18n.t('access_keys.bus_schema_add'))}</tf-button>
   </div>`;
 }
 
@@ -594,8 +586,8 @@ function bindBusSchemaSection(root, busScopes, onChange) {
   });
   // `null` when the pick is complete, otherwise the message saying what is missing.
   const incomplete = ({ instanceId, orgId, actions }) => {
-    if (!instanceId || !orgId) return t('access_keys.bus_schema_pick_both', 'Wybierz TentaBus i organizację.');
-    if (actions.length === 0) return t('access_keys.bus_schema_pick_action', 'Zaznacz czytanie, zapisywanie albo oba.');
+    if (!instanceId || !orgId) return I18n.t('access_keys.bus_schema_pick_both');
+    if (actions.length === 0) return I18n.t('access_keys.bus_schema_pick_action');
     return null;
   };
   const add = ({ instanceId, orgId, actions }) => {
@@ -626,7 +618,7 @@ function bindBusSchemaSection(root, busScopes, onChange) {
       if (untouched) return { ok: true };
       const problem = incomplete(current);
       if (problem) {
-        return { ok: false, message: t('access_keys.bus_schema_pending_incomplete', 'Wybór wzorów wiadomości nie jest skończony: {reason} Albo wyczyść ten wybór.', { reason: problem }) };
+        return { ok: false, message: I18n.t('access_keys.bus_schema_pending_incomplete', { reason: problem }) };
       }
       add(current);
       return { ok: true };
@@ -670,18 +662,18 @@ function typeCard(type, icon, title, desc, active) {
 
 function showToken(token) {
   const win = document.createElement('tf-window');
-  win.setAttribute('title', t('access_keys.token_title', 'Nowy token'));
+  win.setAttribute('title', I18n.t('access_keys.token_title'));
   win.setAttribute('width', '640');
   win.innerHTML = `
     <div class="ak-wizard">
       <div class="ak-token-box"><code class="ak-token">${escapeHtml(token)}</code>
-        <tf-button size="sm" variant="ghost" icon="copy" id="ak-copy2">${escapeHtml(t('access_keys.copy', 'Kopiuj'))}</tf-button></div>
-      <div class="ak-deny-note warn">${escapeHtml(t('access_keys.token_once', 'Token pokazujemy raz. W bazie trzymany jest tylko HMAC.'))}</div>
+        <tf-button size="sm" variant="ghost" icon="copy" id="ak-copy2">${escapeHtml(I18n.t('access_keys.copy'))}</tf-button></div>
+      <div class="ak-deny-note warn">${escapeHtml(I18n.t('access_keys.token_once'))}</div>
     </div>
     <div slot="footer" class="ak-wizard-footer"><span style="flex:1"></span>
-      <tf-button variant="primary" id="ak-done2">${escapeHtml(t('access_keys.done', 'Zakończ'))}</tf-button></div>`;
+      <tf-button variant="primary" id="ak-done2">${escapeHtml(I18n.t('access_keys.done'))}</tf-button></div>`;
   document.body.appendChild(win);
-  win.querySelector('#ak-copy2').addEventListener('click', () => { navigator.clipboard?.writeText(token); toast(t('access_keys.copied', 'Skopiowano'), 'success'); });
+  win.querySelector('#ak-copy2').addEventListener('click', () => { navigator.clipboard?.writeText(token); toast(I18n.t('access_keys.copied'), 'success'); });
   win.querySelector('#ak-done2').addEventListener('click', () => win.remove());
 }
 
@@ -689,18 +681,18 @@ function showToken(token) {
 // Tab: Macierz dostępu (addon-style perm-matrix)
 // ---------------------------------------------------------------------------
 async function renderMatrixTab(body) {
-  body.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(t('common.loading', 'Ładowanie...'))}</div>`;
+  body.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
   await loadSubjectsAndResources();
   if (activeTab !== 'matrix' || !body.isConnected) return; // tab switch or navigation during the load
   body.innerHTML = `
     <div class="tf-section-card">
       <div class="subtabs" id="ak-msub">
-        <div class="subtab ${matrixSubtab === 'group' ? 'active' : ''}" data-sub="group">${escapeHtml(t('access_keys.per_group', 'Per grupa'))}</div>
-        <div class="subtab ${matrixSubtab === 'user' ? 'active' : ''}" data-sub="user">${escapeHtml(t('access_keys.per_user', 'Per user'))}</div>
-        <div class="subtab ${matrixSubtab === 'api_key' ? 'active' : ''}" data-sub="api_key">${escapeHtml(t('access_keys.per_key', 'Per klucz'))}</div>
-        <div class="subtab ${matrixSubtab === 'default' ? 'active' : ''}" data-sub="default">${escapeHtml(t('access_keys.defaults', 'Domyślne'))}</div>
+        <div class="subtab ${matrixSubtab === 'group' ? 'active' : ''}" data-sub="group">${escapeHtml(I18n.t('access_keys.per_group'))}</div>
+        <div class="subtab ${matrixSubtab === 'user' ? 'active' : ''}" data-sub="user">${escapeHtml(I18n.t('access_keys.per_user'))}</div>
+        <div class="subtab ${matrixSubtab === 'api_key' ? 'active' : ''}" data-sub="api_key">${escapeHtml(I18n.t('access_keys.per_key'))}</div>
+        <div class="subtab ${matrixSubtab === 'default' ? 'active' : ''}" data-sub="default">${escapeHtml(I18n.t('access_keys.defaults'))}</div>
       </div>
-      <div class="ak-resolution">${escapeHtml(t('access_keys.resolution', 'Kolejność: admin → deny usera → allow usera → deny grupy → allow grupy → Domyślne. Na /v1 Domyślne = DENY.'))}</div>
+      <div class="ak-resolution">${escapeHtml(I18n.t('access_keys.resolution'))}</div>
       <div id="ak-matrix" style="overflow:auto;"></div>
       ${legend()}
     </div>`;
@@ -713,16 +705,16 @@ async function renderMatrixTab(body) {
 
 function legend() {
   return `<div class="legend">
-    <div class="li"><span class="dot allow"></span>${escapeHtml(t('access_keys.legend_allow', 'allow — dozwolone'))}</div>
-    <div class="li"><span class="dot deny"></span>${escapeHtml(t('access_keys.legend_deny', 'deny — zablokowane'))}</div>
-    <div class="li"><span class="dot inherit"></span>${escapeHtml(t('access_keys.legend_inherit', 'dziedzicz'))}</div>
+    <div class="li"><span class="dot allow"></span>${escapeHtml(I18n.t('access_keys.legend_allow'))}</div>
+    <div class="li"><span class="dot deny"></span>${escapeHtml(I18n.t('access_keys.legend_deny'))}</div>
+    <div class="li"><span class="dot inherit"></span>${escapeHtml(I18n.t('access_keys.legend_inherit'))}</div>
   </div>`;
 }
 
 async function subjectRows() {
   if (matrixSubtab === 'group') return groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: `${g.memberCount ?? 0}` }));
   if (matrixSubtab === 'user') return users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.displayName || u.id, meta: u.role || '' }));
-  if (matrixSubtab === 'api_key') return keys.filter((k) => k.keyType === 'general').map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, meta: t('access_keys.meta_general_key', 'klucz ogólny') }));
+  if (matrixSubtab === 'api_key') return keys.filter((k) => k.keyType === 'general').map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, meta: I18n.t('access_keys.meta_general_key') }));
   return [];
 }
 
@@ -751,22 +743,22 @@ async function loadSubjectLevels(subjectType, subjectId) {
 
 // Grouped header: the top row names each resource group (Modele / Flow /
 // Aliasy ... spanning its columns), the next row the resources. Schema-registry
-// columns need one more level — "instance · organisation" above its
-// Czytanie / Zapisywanie pair — so when they are present every other resource
+// columns need one more level - "instance · organisation" above its
+// Czytanie / Zapisywanie pair - so when they are present every other resource
 // name spans the two lower rows. The first column is pinned (see
 // access-keys.css) so the key name stays readable while the grid scrolls.
 function matrixHead(firstLabel, busCols = []) {
   const groups = [
-    { label: t('access_keys.models', 'Modele'), icon: 'model', items: resources.model.map((r) => ({ ...r, type: 'model' })) },
+    { label: I18n.t('access_keys.models'), icon: 'model', items: resources.model.map((r) => ({ ...r, type: 'model' })) },
     { label: 'Flow', icon: 'flow', items: resources.flow.map((r) => ({ ...r, type: 'flow' })) },
-    { label: t('access_keys.aliases', 'Aliasy'), icon: 'link', items: resources.alias.map((r) => ({ ...r, type: 'alias' })) },
-    { label: t('access_keys.model_bundles', 'Bundle modeli'), icon: 'eye', items: resources.model_bundle.map((r) => ({ ...r, type: 'model_bundle' })) },
-    { label: t('access_keys.ml_studio_projects', 'Projekty ML Studio'), icon: 'model', items: resources.ml_studio_export.map((r) => ({ ...r, type: 'ml_studio_export' })) },
+    { label: I18n.t('access_keys.aliases'), icon: 'link', items: resources.alias.map((r) => ({ ...r, type: 'alias' })) },
+    { label: I18n.t('access_keys.model_bundles'), icon: 'eye', items: resources.model_bundle.map((r) => ({ ...r, type: 'model_bundle' })) },
+    { label: I18n.t('access_keys.ml_studio_projects'), icon: 'model', items: resources.ml_studio_export.map((r) => ({ ...r, type: 'ml_studio_export' })) },
   ].filter((g) => g.items.length > 0);
   const hasBus = busCols.length > 0;
   const rows = hasBus ? 3 : 2;
   const top = groups.map((g) => `<th class="grp" colspan="${g.items.length}"><svg class="icon"><use href="#i-${g.icon}"/></svg> ${escapeHtml(g.label)}</th>`).join('')
-    + (hasBus ? `<th class="grp ak-bus-grp" colspan="${busCols.length}"><svg class="icon"><use href="#i-flow"/></svg> ${escapeHtml(t('access_keys.bus_schema_title', 'Wzory wiadomości'))}</th>` : '');
+    + (hasBus ? `<th class="grp ak-bus-grp" colspan="${busCols.length}"><svg class="icon"><use href="#i-flow"/></svg> ${escapeHtml(I18n.t('access_keys.bus_schema_title'))}</th>` : '');
   const names = groups.flatMap((g) => g.items)
     .map((c) => `<th class="func"${hasBus ? ' rowspan="2"' : ''} title="${escapeAttr(c.title || c.name)}">${escapeHtml(c.name)}</th>`).join('');
   // Consecutive columns of one scope share the "instance · organisation" cell.
@@ -785,19 +777,19 @@ function matrixHead(firstLabel, busCols = []) {
 async function renderMatrixGrid(grid) {
   const cols = allResourceColumns();
   if (matrixSubtab === 'default') {
-    grid.innerHTML = `<table class="perm-matrix ak-matrix"><thead>${matrixHead(t('access_keys.defaults', 'Domyślne'))}</thead>
-      <tbody><tr class="row-default"><td class="ak-subject-col"><div class="group-name">${escapeHtml(t('access_keys.default_v1', 'Domyślne (/v1)'))}</div><div class="group-meta">${escapeHtml(t('access_keys.default_meta', 'fallback = DENY'))}</div></td>
+    grid.innerHTML = `<table class="perm-matrix ak-matrix"><thead>${matrixHead(I18n.t('access_keys.defaults'))}</thead>
+      <tbody><tr class="row-default"><td class="ak-subject-col"><div class="group-name">${escapeHtml(I18n.t('access_keys.default_v1'))}</div><div class="group-meta">${escapeHtml(I18n.t('access_keys.default_meta'))}</div></td>
       ${cols.map(() => `<td class="func"><button class="perm-btn deny" disabled><svg class="icon"><use href="#i-x"/></svg></button></td>`).join('')}</tr></tbody></table>`;
     return;
   }
   const subjects = await subjectRows();
-  if (subjects.length === 0) { grid.innerHTML = `<div class="empty-big">${escapeHtml(t('access_keys.no_subjects', 'Brak podmiotów'))}</div>`; return; }
+  if (subjects.length === 0) { grid.innerHTML = `<div class="empty-big">${escapeHtml(I18n.t('access_keys.no_subjects'))}</div>`; return; }
   const levels = await Promise.all(subjects.map((s) => loadSubjectLevels(s.subjectType, s.subjectId)));
-  // Schema registry grants exist for general keys only — users and groups
+  // Schema registry grants exist for general keys only - users and groups
   // never reach that REST surface, so their rows get no such columns.
   const busCols = matrixSubtab === 'api_key' ? busSchemaColumns(levels) : [];
   const allCols = [...cols, ...busCols];
-  const head = matrixHead(t('access_keys.subject', 'Podmiot'), busCols);
+  const head = matrixHead(I18n.t('access_keys.subject'), busCols);
   const rowsHtml = subjects.map((s, i) => {
     const lv = levels[i];
     const cells = allCols.map((c) => {
@@ -817,15 +809,15 @@ async function renderMatrixGrid(grid) {
 }
 
 function modeLabel(mode) {
-  if (mode === 'allow') return t('access_keys.legend_allow', 'allow — dozwolone');
-  if (mode === 'deny') return t('access_keys.legend_deny', 'deny — zablokowane');
-  return t('access_keys.legend_inherit', 'dziedzicz');
+  if (mode === 'allow') return I18n.t('access_keys.legend_allow');
+  if (mode === 'deny') return I18n.t('access_keys.legend_deny');
+  return I18n.t('access_keys.legend_inherit');
 }
 
-// Accessible name of a matrix cell: who, what, and the current state — the
+// Accessible name of a matrix cell: who, what, and the current state - the
 // cell itself only shows a tick, a cross or a dash.
 function cellLabel(subject, col, mode) {
-  return t('access_keys.cell_label', '{subject} — {resource}: {state}', {
+  return I18n.t('access_keys.cell_label', {
     subject: subject.label,
     resource: col.title || col.name,
     state: modeLabel(mode),
@@ -834,7 +826,7 @@ function cellLabel(subject, col, mode) {
 
 function cellBtn(mode, subject, col) {
   const m = ['allow', 'deny', 'inherit'].includes(mode) ? mode : 'inherit';
-  const inner = m === 'allow' ? '<svg class="icon"><use href="#i-check"/></svg>' : m === 'deny' ? '<svg class="icon"><use href="#i-x"/></svg>' : '—';
+  const inner = m === 'allow' ? '<svg class="icon"><use href="#i-check"/></svg>' : m === 'deny' ? '<svg class="icon"><use href="#i-x"/></svg>' : '-';
   const action = col.action ? ` data-action="${escapeAttr(col.action)}"` : '';
   const label = escapeAttr(cellLabel(subject, col, m));
   return `<button class="perm-btn ${m}" type="button" aria-label="${label}" title="${label}" data-subject-type="${escapeAttr(subject.subjectType)}" data-subject-id="${escapeAttr(subject.subjectId)}" data-subject-label="${escapeAttr(subject.label)}" data-col-label="${escapeAttr(col.title || col.name)}" data-rtype="${escapeAttr(col.type)}" data-rid="${escapeAttr(col.id)}"${action} data-mode="${m}">${inner}</button>`;
@@ -842,7 +834,7 @@ function cellBtn(mode, subject, col) {
 
 function paintCell(btn, mode) {
   btn.classList.remove('allow', 'deny', 'inherit'); btn.classList.add(mode); btn.dataset.mode = mode;
-  btn.innerHTML = mode === 'allow' ? '<svg class="icon"><use href="#i-check"/></svg>' : mode === 'deny' ? '<svg class="icon"><use href="#i-x"/></svg>' : '—';
+  btn.innerHTML = mode === 'allow' ? '<svg class="icon"><use href="#i-check"/></svg>' : mode === 'deny' ? '<svg class="icon"><use href="#i-x"/></svg>' : '-';
   const label = cellLabel({ label: btn.dataset.subjectLabel }, { name: btn.dataset.colLabel }, mode);
   btn.setAttribute('aria-label', label);
   btn.title = label;
@@ -866,10 +858,10 @@ async function cycleCell(btn, grid) {
     } else {
       await ApiBinary.action('iamSetPermissionRequest', { resourceType, resourceId, subjectType, subjectId, accessLevel: next });
     }
-    toast(t('access_keys.saved', 'Zapisano'), 'success');
+    toast(I18n.t('access_keys.saved'), 'success');
   } catch (e) {
     paintCell(btn, cur);
-    toast(e.message || 'error', 'error');
+    toast(e.message || I18n.t('common.error'), 'error');
   }
 }
 
@@ -883,7 +875,7 @@ function openScopeEditor(keyUid) {
 }
 
 // ---------------------------------------------------------------------------
-// Tab: Wg zasobu (transpose — pick a resource, see subjects)
+// Tab: Wg zasobu (transpose - pick a resource, see subjects)
 // ---------------------------------------------------------------------------
 // Schema-registry scopes as pickable resources: one entry per known instance ×
 // organisation, named, never shown by id.
@@ -894,7 +886,7 @@ function busSchemaResourceOptions() {
 }
 
 async function renderByResourceTab(body) {
-  body.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(t('common.loading', 'Ładowanie...'))}</div>`;
+  body.innerHTML = `<div class="empty-big" style="padding:24px;">${escapeHtml(I18n.t('common.loading'))}</div>`;
   await loadSubjectsAndResources();
   if (activeTab !== 'byresource' || !body.isConnected) return; // tab switch or navigation during the load
   const cols = resourceView === BUS_SCHEMA_REGISTRY ? busSchemaResourceOptions() : (resources[resourceView] || []);
@@ -903,14 +895,14 @@ async function renderByResourceTab(body) {
   body.innerHTML = `
     <div class="tf-section-card">
       <div class="subtabs" id="ak-rsub">
-        ${sub('model', t('access_keys.models', 'Modele'))}
+        ${sub('model', I18n.t('access_keys.models'))}
         ${sub('flow', 'Flow')}
-        ${sub('alias', t('access_keys.aliases', 'Aliasy'))}
-        ${sub('model_bundle', t('access_keys.model_bundles', 'Bundle modeli'))}
-        ${sub('ml_studio_export', t('access_keys.ml_studio_projects', 'Projekty ML Studio'))}
-        ${sub(BUS_SCHEMA_REGISTRY, t('access_keys.bus_schema_title', 'Wzory wiadomości'))}
+        ${sub('alias', I18n.t('access_keys.aliases'))}
+        ${sub('model_bundle', I18n.t('access_keys.model_bundles'))}
+        ${sub('ml_studio_export', I18n.t('access_keys.ml_studio_projects'))}
+        ${sub(BUS_SCHEMA_REGISTRY, I18n.t('access_keys.bus_schema_title'))}
       </div>
-      <div class="ak-form-row"><label>${escapeHtml(t('access_keys.resource', 'Zasób'))}</label><tf-select id="ak-resource"><option value="">—</option>${opts}</tf-select></div>
+      <div class="ak-form-row"><label>${escapeHtml(I18n.t('access_keys.resource'))}</label><tf-select id="ak-resource"><option value="">-</option>${opts}</tf-select></div>
       <div id="ak-rmatrix"></div>
       ${legend()}
     </div>`;
@@ -923,14 +915,14 @@ async function renderByResourceTab(body) {
 }
 
 async function renderResourceMatrix(grid, rtype, rid, resourceName) {
-  if (!rid) { grid.innerHTML = `<div class="empty-big">${escapeHtml(t('access_keys.pick_resource', 'Wybierz zasób'))}</div>`; return; }
+  if (!rid) { grid.innerHTML = `<div class="empty-big">${escapeHtml(I18n.t('access_keys.pick_resource'))}</div>`; return; }
   const generalKeys = keys.filter((k) => k.keyType === 'general')
-    .map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, meta: t('access_keys.meta_key', 'klucz') }));
+    .map((k) => ({ subjectType: 'api_key', subjectId: k.keyId, label: k.name, meta: I18n.t('access_keys.meta_key') }));
   // Only general keys can hold a schema-registry grant; users and groups
   // never reach that REST surface.
   const subjects = rtype === BUS_SCHEMA_REGISTRY ? generalKeys : [
-    ...groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: t('access_keys.meta_group', 'grupa') })),
-    ...users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.id, meta: t('access_keys.meta_user', 'user') })),
+    ...groups.map((g) => ({ subjectType: 'group', subjectId: g.id, label: g.name, meta: I18n.t('access_keys.meta_group') })),
+    ...users.map((u) => ({ subjectType: 'user', subjectId: u.id, label: u.username || u.id, meta: I18n.t('access_keys.meta_user') })),
     ...generalKeys,
   ];
   const cols = rtype === BUS_SCHEMA_REGISTRY
@@ -944,7 +936,7 @@ async function renderResourceMatrix(grid, rtype, rid, resourceName) {
   }).join('');
   const heads = cols.map((c) => `<th class="func" title="${escapeAttr(c.title)}">${escapeHtml(c.name)}</th>`).join('');
   const defaults = cols.map(() => '<td class="func"><button class="perm-btn deny" type="button" disabled><svg class="icon"><use href="#i-x"/></svg></button></td>').join('');
-  grid.innerHTML = `<table class="perm-matrix ak-matrix"><thead><tr><th class="ak-subject-col">${escapeHtml(t('access_keys.subject', 'Podmiot'))}</th>${heads}</tr></thead>
-    <tbody>${rows}<tr class="row-default"><td class="ak-subject-col"><div class="group-name">${escapeHtml(t('access_keys.default_v1', 'Domyślne (/v1)'))}</div></td>${defaults}</tr></tbody></table>`;
+  grid.innerHTML = `<table class="perm-matrix ak-matrix"><thead><tr><th class="ak-subject-col">${escapeHtml(I18n.t('access_keys.subject'))}</th>${heads}</tr></thead>
+    <tbody>${rows}<tr class="row-default"><td class="ak-subject-col"><div class="group-name">${escapeHtml(I18n.t('access_keys.default_v1'))}</div></td>${defaults}</tr></tbody></table>`;
   grid.querySelectorAll('.perm-btn[data-subject-id]').forEach((btn) => btn.addEventListener('click', () => cycleCell(btn, grid)));
 }

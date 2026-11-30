@@ -1,4 +1,4 @@
-// ===== File: moe_ffn.rs — the mixture block, against the formula =====
+// ===== File: moe_ffn.rs - the mixture block, against the formula =====
 //
 // `Op::MoeFfn` is one operation covering five: the router multiply, the softmax
 // over all experts, the top-k selection with its renormalization, the SwiGLU of
@@ -31,12 +31,12 @@ const INTER: usize = 512;
 const EXPERTS: usize = 4;
 const TOP_K: usize = 2;
 /// Deliberately NOT `INTER`. The always-on expert states its own width through
-/// its stacks, and the shape's `inter` only bounds the scratch — a path reading
+/// its stacks, and the shape's `inter` only bounds the scratch - a path reading
 /// the width from the shape would address twice every row here. Still a
 /// multiple of 256, because that is the block a Q6_K row is read in.
 const SH_INTER: usize = 256;
 
-/// Gate and up are Q4_K, down is Q6_K — the exact pairing Qwen3-MoE ships and
+/// Gate and up are Q4_K, down is Q6_K - the exact pairing Qwen3-MoE ships and
 /// the only one the device-indexed kernels cover.
 const GATE_QUANT: QuantKind = QuantKind::Q4K;
 const DOWN_QUANT: QuantKind = QuantKind::Q6K;
@@ -131,8 +131,8 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let mut next = noise(0x2545_F491_4F6C_DD1D);
-    // Small on purpose. Three multiplies compound — gate and up are linear in
-    // x, the SwiGLU is quadratic in it, the down projection makes it cubic — so
+    // Small on purpose. Three multiplies compound - gate and up are linear in
+    // x, the SwiGLU is quadratic in it, the down projection makes it cubic - so
     // an activation of the usual size drives the block's output past what f16
     // holds and the device path returns infinities. That is the magnitude of
     // the fixture, not of the executor, and `expected` asserts the range so it
@@ -141,7 +141,7 @@ fn fixture() -> Fixture {
         .map(|_| (next() as f32 / 255.0 - 0.5) * 0.002)
         .collect();
     // Router logits well separated on purpose. The executors do not agree on
-    // its precision — the kernel wants f16 and the reference keeps f32 — so a
+    // its precision - the kernel wants f16 and the reference keeps f32 - so a
     // near-tie would flip WHICH expert computes, and this test is about the
     // block rather than about that. The flip itself is asserted against on the
     // real checkpoint, where the logits are what they are.
@@ -182,7 +182,7 @@ fn shared_gate(f: &Fixture, x: &[f32]) -> f32 {
 /// The formula, spelled out over the decoded stacks.
 ///
 /// `shared` chooses whether the always-on expert contributes, and `gated`
-/// whether its per-token sigmoid is applied — the second is the trap: dropping
+/// whether its per-token sigmoid is applied - the second is the trap: dropping
 /// it means weight 1.0, which is a different model that still answers.
 fn expected(f: &Fixture, x: &[f32], shared: bool, gated: bool) -> Vec<f32> {
     let decode = |bytes: &[u8], quant: QuantKind, rows: usize, cols: usize| {
@@ -268,7 +268,7 @@ fn expected(f: &Fixture, x: &[f32], shared: bool, gated: bool) -> Vec<f32> {
 ///
 /// Above the width at which the executor stops routing token by token and
 /// reorders the whole step by expert. That route existed for a while with no
-/// hermetic gate at all — a single token never reaches it — so a kernel that
+/// hermetic gate at all - a single token never reaches it - so a kernel that
 /// multiplied the wrong expert's rows only showed up on a 30B checkpoint, as a
 /// NaN with nothing small to bisect.
 const WIDE_TOKENS: u32 = 24;
@@ -428,17 +428,17 @@ fn the_mixture_block_matches_the_formula_on_both_executors() {
     let peak = want.iter().fold(0.0f32, |m, v| m.max(v.abs()));
     assert!(
         peak > 1e-3,
-        "wzorzec dał same zera — ten test by nic nie sprawdził"
+        "wzorzec dał same zera - ten test by nic nie sprawdził"
     );
     // f16 stops at 65504, and the device path carries this slot in f16.
     assert!(
         peak < 1e4,
-        "wzorzec sięga {peak}, czyli poza zakres f16 — mierzyłoby się przepełnienie fikstury"
+        "wzorzec sięga {peak}, czyli poza zakres f16 - mierzyłoby się przepełnienie fikstury"
     );
 
     // Three things this fixture must be able to TELL APART, checked before
     // anything computes. Without them the comparison below would pass for a
-    // path that skipped the shared expert, or applied it ungated — both of
+    // path that skipped the shared expert, or applied it ungated - both of
     // which answer fluently.
     let routed_only = expected(&f, x, false, true);
     let ungated = expected(&f, x, true, false);
@@ -493,7 +493,7 @@ fn the_mixture_block_matches_the_formula_on_both_executors() {
     }
     eprintln!("krok szeroki: {WIDE_TOKENS} tokenów zgodnych z wzorcem");
 
-    // And the mixture WITHOUT a shared expert still computes — the same op,
+    // And the mixture WITHOUT a shared expert still computes - the same op,
     // the same weights, the branch a checkpoint like Qwen3-30B-A3B takes.
     let bare = run(&mut host, &f, token, false);
     assert!(

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/key_storage.rs — persistent 32-byte HMAC keys on disk.
+// File: services/key_storage.rs - persistent 32-byte HMAC keys on disk.
 // =============================================================================
 //
 // Single source of truth for any non-AES key the host needs to keep around
@@ -47,7 +47,7 @@ pub enum KeyStorageError {
 
 /// Holds a 32-byte key together with the name it was loaded under. The name
 /// is kept so rotation tooling can map back to the on-disk path without the
-/// caller having to remember it. `Debug` redacts the bytes — the name is
+/// caller having to remember it. `Debug` redacts the bytes - the name is
 /// the only safe-to-log field.
 #[derive(Clone)]
 pub struct PersistentKey {
@@ -86,7 +86,7 @@ impl PersistentKey {
         })
     }
 
-    /// Construct from raw bytes — used by rotation tooling after writing a
+    /// Construct from raw bytes - used by rotation tooling after writing a
     /// fresh file and by tests that need a deterministic key.
     pub fn from_raw(name: &str, bytes: [u8; KEY_LEN]) -> Result<Self, KeyStorageError> {
         validate_name(name)?;
@@ -107,7 +107,7 @@ impl PersistentKey {
 
 impl std::fmt::Debug for PersistentKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Redact the raw bytes — only the name is safe to log.
+        // Redact the raw bytes - only the name is safe to log.
         f.debug_struct("PersistentKey")
             .field("name", &self.name)
             .field("bytes", &"<redacted 32 bytes>")
@@ -118,7 +118,7 @@ impl std::fmt::Debug for PersistentKey {
 /// Resolve the on-disk path for `<name>.key`. Honours
 /// `TENTAFLOW_KEY_<NAME>` env override; otherwise resolves to
 /// `<keys_dir>/<name>.key` (respektuje `keys_dir` z Ustawien → Magazyn
-/// danych — sciezka liczona przy kazdym wywolaniu, wiec migracja katalogu
+/// danych - sciezka liczona przy kazdym wywolaniu, wiec migracja katalogu
 /// kluczy dziala bez restartu).
 pub fn key_path(name: &str) -> Result<PathBuf, KeyStorageError> {
     validate_name(name)?;
@@ -163,7 +163,7 @@ fn read_key_file(path: &PathBuf) -> Result<[u8; KEY_LEN], KeyStorageError> {
                         target: "tentaflow::key_storage",
                         path = %path.display(),
                         mode = format!("{:o}", mode),
-                        "key file mode is not 0600 — forcing 0600"
+                        "key file mode is not 0600 - forcing 0600"
                     );
                     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
                 }
@@ -208,7 +208,7 @@ fn generate_key_file(path: &PathBuf) -> Result<(), KeyStorageError> {
     tracing::info!(
         target: "tentaflow::key_storage",
         path = %path.display(),
-        "generated new persistent key — back this file up!"
+        "generated new persistent key - back this file up!"
     );
     Ok(())
 }
@@ -216,8 +216,8 @@ fn generate_key_file(path: &PathBuf) -> Result<(), KeyStorageError> {
 /// Persist `bytes` to `path` with mode 0600 on Unix. The mode is enforced
 /// twice: at `open()` via `OpenOptions::mode` (covers the create case) and
 /// again via `set_permissions()` after the write (covers the case where a
-/// pre-existing file at the same path was created with a wider mode — e.g.
-/// a stale `.new` left by an interrupted rotation — since `O_TRUNC` keeps
+/// pre-existing file at the same path was created with a wider mode - e.g.
+/// a stale `.new` left by an interrupted rotation - since `O_TRUNC` keeps
 /// the existing inode's mode bits).
 pub fn write_key_bytes(path: &PathBuf, bytes: &[u8; KEY_LEN]) -> Result<(), KeyStorageError> {
     use std::io::Write;
@@ -266,14 +266,14 @@ pub fn fsync_parent_dir(path: &PathBuf) -> Result<(), KeyStorageError> {
 ///    (first-generate aborted).
 /// 2. If no `.new` exists, nothing to recover.
 /// 3. If `.new` is present but NOT exactly 32 bytes (truncated, corrupt,
-///    oversized) — discard it. We never promote a malformed key over a
+///    oversized) - discard it. We never promote a malformed key over a
 ///    valid live file.
 /// 4. If both live and `.new` are present and both are valid 32-byte
-///    files — keep live, leave `.new` for the operator/CLI to retry.
+///    files - keep live, leave `.new` for the operator/CLI to retry.
 ///    Live is the authoritative key that running issuers signed with;
 ///    silently promoting `.new` would invalidate every signature minted
 ///    before the crash without an explicit operator action.
-/// 5. If live is missing or invalid AND `.new` is valid — promote `.new`
+/// 5. If live is missing or invalid AND `.new` is valid - promote `.new`
 ///    to live and force mode 0600.
 fn recover_interrupted_rotation(path: &PathBuf) -> Result<(), KeyStorageError> {
     let new_path = path.with_extension("key.new");
@@ -303,7 +303,7 @@ fn recover_interrupted_rotation(path: &PathBuf) -> Result<(), KeyStorageError> {
             target: "tentaflow::key_storage",
             new = %new_path.display(),
             got = new_bytes.len(),
-            "interrupted rotation: .new is not 32 bytes — discarding, live key untouched"
+            "interrupted rotation: .new is not 32 bytes - discarding, live key untouched"
         );
         let _ = std::fs::remove_file(&new_path);
         return Ok(());
@@ -322,7 +322,7 @@ fn recover_interrupted_rotation(path: &PathBuf) -> Result<(), KeyStorageError> {
             target: "tentaflow::key_storage",
             new = %new_path.display(),
             live = %path.display(),
-            "interrupted rotation: both live and .new are valid — keeping live, leaving .new for operator retry"
+            "interrupted rotation: both live and .new are valid - keeping live, leaving .new for operator retry"
         );
         return Ok(());
     }
@@ -348,14 +348,14 @@ fn recover_interrupted_rotation(path: &PathBuf) -> Result<(), KeyStorageError> {
 /// whenever the bytes on disk change. Used by the per-process issuer
 /// singletons (pickup_token, frame_url, recording_url) so that
 /// `tentaflow-cli keys rotate <name>` takes effect inside a running host
-/// without a restart — the previous-key window then engages exactly as the
+/// without a restart - the previous-key window then engages exactly as the
 /// design intends.
 ///
 /// Polling (every `poll_interval`, default 5 s) is preferred over SIGHUP
 /// because it works uniformly on Linux/macOS/Windows, survives the case
 /// where the CLI runs as a different uid than the host, and has no startup
 /// race against signal handler installation. The CPU cost is one stat()
-/// per file per 5 s — negligible.
+/// per file per 5 s - negligible.
 pub mod watcher {
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime};
@@ -369,7 +369,7 @@ pub mod watcher {
     /// rotate cannot kill the watcher loop.
     ///
     /// Sciezka jest RE-RESOLVOWANA przy kazdym ticku z `initial_path` /
-    /// `key_path(name)` — po migracji katalogu kluczy (Magazyn danych)
+    /// `key_path(name)` - po migracji katalogu kluczy (Magazyn danych)
     /// watcher automatycznie sledzi plik w nowej lokalizacji.
     pub fn spawn_key_watcher<F>(
         name: &'static str,
@@ -380,7 +380,7 @@ pub mod watcher {
         F: Fn(&[u8; KEY_LEN], &[u8; KEY_LEN]) + Send + Sync + 'static,
     {
         if tokio::runtime::Handle::try_current().is_err() {
-            // No runtime — typical for unit tests that build an issuer
+            // No runtime - typical for unit tests that build an issuer
             // without an async context. The host always runs under tokio.
             return;
         }
@@ -416,7 +416,7 @@ pub mod watcher {
                             name = %name,
                             path = %path.display(),
                             error = %e,
-                            "key file inaccessible — will retry"
+                            "key file inaccessible - will retry"
                         );
                         continue;
                     }
@@ -454,7 +454,7 @@ pub mod watcher {
                                 tracing::info!(
                                     target: "tentaflow::key_storage::watcher",
                                     name = %name,
-                                    "key rotated on disk — reloaded into running issuer"
+                                    "key rotated on disk - reloaded into running issuer"
                                 );
                             }
                         }
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn test_recover_oversized_new_keeps_live() {
-        // .new oversized (64 bytes) — same as too-short: discard, keep live.
+        // .new oversized (64 bytes) - same as too-short: discard, keep live.
         let td = TempDir::new().unwrap();
         let live = td.path().join("pickup_token.key");
         let new_path = td.path().join("pickup_token.key.new");
@@ -605,7 +605,7 @@ mod tests {
         // Write a valid 32-byte key with a world-readable mode.
         std::fs::write(&path, &[0x42u8; KEY_LEN]).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        // Load — read_key_file must narrow the mode to 0600.
+        // Load - read_key_file must narrow the mode to 0600.
         let _ = PersistentKey::load_or_generate_at("pickup_token", &path).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "load must force 0600, got {mode:o}");
@@ -723,7 +723,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_watcher_ignores_touch_with_same_bytes() {
-        // mtime moves but bytes don't change — callback must not fire.
+        // mtime moves but bytes don't change - callback must not fire.
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::sync::Arc as StdArc;
 
@@ -744,7 +744,7 @@ mod tests {
         );
 
         tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-        // Rewrite identical bytes — mtime changes, content does not.
+        // Rewrite identical bytes - mtime changes, content does not.
         write_key_bytes(&path, &[0x55u8; KEY_LEN]).unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
 

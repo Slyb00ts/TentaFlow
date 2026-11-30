@@ -98,7 +98,7 @@ pub extern "C" fn on_stop() -> i32 {
     0
 }
 
-/// Panel reopen handler — the host assigns a fresh epoch and resets the
+/// Panel reopen handler - the host assigns a fresh epoch and resets the
 /// expected state revision to 0 on every PanelOpen, so the addon must adopt
 /// the new epoch, restart its own revision counter and re-register the shell.
 #[no_mangle]
@@ -126,7 +126,7 @@ pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
     0
 }
 
-/// Background service tick — increments the persisted tick counter and pushes
+/// Background service tick - increments the persisted tick counter and pushes
 /// a StatePatch so the bound Text in the Live tab updates reactively.
 #[no_mangle]
 pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
@@ -142,7 +142,7 @@ pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
 }
 
 // =============================================================================
-// on_request — tool / UI action / flow block dispatcher
+// on_request - tool / UI action / flow block dispatcher
 // =============================================================================
 
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
@@ -208,13 +208,13 @@ pub extern "C" fn on_request(
 // Basic host-function tools (echo / storage / permissions / log / fuel)
 // =============================================================================
 
-/// Echo — returns the provided text.
+/// Echo - returns the provided text.
 fn handle_echo(params: &Value) -> Value {
     let text = params["text"].as_str().unwrap_or("empty");
     json!({"ok": true, "data": {"echo": text}})
 }
 
-/// Storage round-trip — writes a value and reads it back.
+/// Storage round-trip - writes a value and reads it back.
 fn handle_test_storage(params: &Value) -> Value {
     let key = params["key"].as_str().unwrap_or("test_key");
     let value = params["value"].as_str().unwrap_or("test_value");
@@ -240,7 +240,7 @@ fn handle_test_storage(params: &Value) -> Value {
     }
 }
 
-/// Permission probe — storage requires the storage permission, so a successful
+/// Permission probe - storage requires the storage permission, so a successful
 /// store_set proves the grant.
 fn handle_test_permissions(params: &Value) -> Value {
     let perm = params["permission"].as_str().unwrap_or("test_read");
@@ -264,7 +264,7 @@ fn handle_test_log() -> Value {
     json!({"ok": true, "data": {"logged": true}})
 }
 
-/// Infinite loop — must be stopped by fuel metering. black_box prevents the
+/// Infinite loop - must be stopped by fuel metering. black_box prevents the
 /// compiler from optimising the loop away.
 fn handle_test_crash() -> Value {
     let mut i: u64 = 0;
@@ -279,16 +279,16 @@ fn handle_test_crash() -> Value {
 }
 
 // =============================================================================
-// SQL suite — repeatable host-function scenario over the per-addon SQLite
+// SQL suite - repeatable host-function scenario over the per-addon SQLite
 // =============================================================================
 
 /// Full SQL host-function scenario:
 ///   1. DELETE cleanup (repeatable runs against the UNIQUE name column)
 ///   2. sql_exec INSERT with bind params (SQL injection protection)
-///   3. sql_query SELECT — returns the inserted rows
-///   4. sql_query_one SELECT with WHERE — first row or null
-///   5. sql_transaction batch INSERT + UPDATE — atomic
-///   6. DDL probe via sql_exec — must fail with AbiError::Permission
+///   3. sql_query SELECT - returns the inserted rows
+///   4. sql_query_one SELECT with WHERE - first row or null
+///   5. sql_transaction batch INSERT + UPDATE - atomic
+///   6. DDL probe via sql_exec - must fail with AbiError::Permission
 fn run_sql_suite() -> Value {
     let cleanup = match sql_exec("DELETE FROM items", &[]) {
         Ok(res) => json!({"ok": true, "rows_affected": res.rows_affected}),
@@ -379,7 +379,7 @@ fn run_sql_suite() -> Value {
 }
 
 // =============================================================================
-// Vector suite — upsert / search / delete in the 'showcase' namespace
+// Vector suite - upsert / search / delete in the 'showcase' namespace
 // =============================================================================
 
 fn run_vector_suite() -> Value {
@@ -428,7 +428,7 @@ fn run_vector_suite() -> Value {
 }
 
 // =============================================================================
-// Camera tools — camera_* / stream_* / recording_* host functions
+// Camera tools - camera_* / stream_* / recording_* host functions
 // =============================================================================
 
 fn camera_spec(display_name: &str, url: String) -> CameraAddSpec {
@@ -472,7 +472,7 @@ fn run_lifecycle(params: &Value) -> Value {
         }
     };
 
-    // Snapshot may return Operation when no frame has arrived yet — treated
+    // Snapshot may return Operation when no frame has arrived yet - treated
     // as a soft failure (still a valid lifecycle path).
     let snap_result = camera_snapshot(&camera_id);
     let (snap_ok, snap_len, snap_width, snap_height, snap_abi) = match &snap_result {
@@ -500,7 +500,7 @@ fn run_lifecycle(params: &Value) -> Value {
     })
 }
 
-/// camera_add with a hostile URL — the host MUST reject any
+/// camera_add with a hostile URL - the host MUST reject any
 /// non-regular-file resolution.
 fn run_path_traversal(params: &Value) -> Value {
     let bad_url = match params.get("bad_url").and_then(|v| v.as_str()) {
@@ -557,17 +557,17 @@ fn run_no_write_probe(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Bus tools (M3b — bus_publish_v1 / bus_consume_open/next/commit/close_v1)
+// Bus tools (M3b - bus_publish_v1 / bus_consume_open/next/commit/close_v1)
 //
 // Every tool surfaces a Permission denial the same way `run_no_write_probe`
 // does ({"ok": true, "granted": false, "abi_error": ...}) rather than
-// treating it as a hard failure — the malicious-addon security test drives
+// treating it as a hard failure - the malicious-addon security test drives
 // these tools with a deliberately-incomplete `AddonState.permissions` and
 // asserts on `granted`, not on a WASM trap.
 // =============================================================================
 
 /// Publishes `count` records of `size` bytes each to `topic` in ONE
-/// `bus_publish_v1` call — the P12 throughput gate loops calling this tool
+/// `bus_publish_v1` call - the P12 throughput gate loops calling this tool
 /// (one WASM boundary crossing per batch, matching PLAN §6.4's "nigdy per
 /// komunikat" discipline).
 fn run_bus_publish_batch(params: &Value) -> Value {
@@ -627,7 +627,7 @@ fn run_bus_open(params: &Value) -> Value {
 }
 
 /// Polls one batch. Re-checks `bus.subscribe` on the host side EVERY call
-/// (PLAN §6.4's security gate) — the org-isolation/permission-revocation
+/// (PLAN §6.4's security gate) - the org-isolation/permission-revocation
 /// tests drive this tool with a `consumer_id` opened by a DIFFERENT
 /// `AddonState` (same addon_id, different permissions/org_id) to prove the
 /// host, not the addon, enforces the boundary.
@@ -881,7 +881,7 @@ fn run_frame_url_basic(params: &Value) -> Value {
 // Flow block
 // =============================================================================
 
-/// Flow block 'uppercase' — takes the Text payload, returns it uppercased
+/// Flow block 'uppercase' - takes the Text payload, returns it uppercased
 /// inside a flow envelope.
 fn handle_flow_block(block_type: &str, params: &Value) -> Value {
     match block_type {
@@ -994,7 +994,7 @@ fn patch_demo_result(text: &str) {
 }
 
 // =============================================================================
-// CBOR UI — panel shell, tabs, slot content
+// CBOR UI - panel shell, tabs, slot content
 // =============================================================================
 
 fn send_ui(payload: &UiPayload) -> i32 {
@@ -1202,7 +1202,7 @@ fn action_button(id: &str, label: &str, action_id: &str, variant: ButtonVariant)
     button
 }
 
-/// Live state demo — reactive counter (StatePatch on increment), background
+/// Live state demo - reactive counter (StatePatch on increment), background
 /// tick counter and refresh.
 fn live_tab() -> Component {
     Stack {
@@ -1228,7 +1228,7 @@ fn live_tab() -> Component {
     .expect("Stack encode")
 }
 
-/// SQL / KV / Vector demo — buttons run the storage suites and the bound
+/// SQL / KV / Vector demo - buttons run the storage suites and the bound
 /// result text is updated through StatePatch.
 fn storage_tab() -> Component {
     Stack {
@@ -1294,7 +1294,7 @@ fn write_tick_counter(v: u64) {
 }
 
 // =============================================================================
-// Response helper — writes the JSON response into the output buffer
+// Response helper - writes the JSON response into the output buffer
 // =============================================================================
 
 fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, value: &Value) -> i32 {

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/mesh.js
-// Opis: Widok Mesh — sekcje (ten node / sparowane / oczekujace), kafelki z
+// Opis: Widok Mesh - sekcje (ten node / sparowane / oczekujace), kafelki z
 //       ring-gauges (CPU/RAM/VRAM-sum/GPU-avg), meta rows (modele, aktywne
 //       req/tok-s, RTT), auto-refresh 5s. Zakladki Lista/Diagram (tf-tabs).
 //       Pair flow na tf-window. Chipy statusow nodow na tf-chip.
@@ -46,7 +46,7 @@ const MeshScreen = {
   render() {
     // Naglowek + tabs w stylu Users (tf-screen + tf-detail-header). Liczba
     // nodow renderowana jest dynamicznie w updateSubheader/renderHeaderBadges,
-    // w pierwszym przebiegu render() pokazujemy 0 — zostanie nadpisane po
+    // w pierwszym przebiegu render() pokazujemy 0 - zostanie nadpisane po
     // loadData(). Dla local card uzywamy `i-network` (i-mesh-admin nie istnieje
     // w sprite). Dla tabow `i-management` (lista) i `i-cluster` (diagram).
     return `
@@ -66,7 +66,7 @@ const MeshScreen = {
           <div class="d-actions">
             <span class="mesh-config-pull-wrap" id="mesh-config-pull-wrap" hidden>
               <tf-button variant="secondary" icon="download" id="btn-config-pull">${escapeHtml(I18n.t('mesh.pull_wizard.title'))}</tf-button>
-              <tf-chip variant="accent" size="sm">${escapeHtml(I18n.t('common.new_badge') || 'NOWE')}</tf-chip>
+              <tf-chip variant="accent" size="sm">${escapeHtml(I18n.t('common.new_badge'))}</tf-chip>
             </span>
             <tf-button variant="primary" icon="plus" id="btn-pair-new">${escapeHtml(I18n.t('mesh.pair_new'))}</tf-button>
           </div>
@@ -123,7 +123,7 @@ const MeshScreen = {
       run: async () => {
         refreshTickCount += 1;
         await loadData();
-        // Relay status probujemy co ~30 s (co 6. tick z 5 s loop) — backend i tak
+        // Relay status probujemy co ~30 s (co 6. tick z 5 s loop) - backend i tak
         // cache'uje wynik probe co 30 s, czesciej nic nie da.
         if (refreshTickCount % 6 === 0) {
           await loadRelayHealth();
@@ -164,7 +164,7 @@ async function loadData() {
     pending = Array.isArray(pendingResp) ? pendingResp : [];
     unifiedModels = Array.isArray(unifiedResp) ? unifiedResp : [];
     // Merge: backend populuje node.models tylko co ~30s (ModelsSync broadcast).
-    // Local service registry is fresh immediately — pull catalogListRequest
+    // Local service registry is fresh immediately - pull catalogListRequest
     // and graft missing models onto each node row (deduped by id).
     mergeUnifiedModelsIntoNodes();
     updateSubheader();
@@ -219,12 +219,12 @@ function renderHeaderBadges() {
   }
   const parts = [];
 
-  // Chip statusu relay-a — kolor zalezny od `status`. Pokazuje nazwe hosta z
+  // Chip statusu relay-a - kolor zalezny od `status`. Pokazuje nazwe hosta z
   // URL-a (zwart) + RTT gdy connected/degraded.
   const status = String(relayHealth.status || 'unknown').toLowerCase();
   if (status !== 'unknown') {
     const url = String(relayHealth.url || '');
-    const host_ = relayHostname(url) || '—';
+    const host_ = relayHostname(url) || '-';
     const rttMs = Number(relayHealth.rttMs ?? 0);
     let chipStatus = 'info';
     let label = '';
@@ -246,7 +246,7 @@ function renderHeaderBadges() {
     parts.push(`<tf-chip status="${chipStatus}"${withDot ? ' dot' : ''}>${label}</tf-chip>`);
   }
 
-  // Bind addr (jak naprawde slucha iroh) — info chip, bez kropki.
+  // Bind addr (jak naprawde slucha iroh) - info chip, bez kropki.
   const bind = String(relayHealth.bindAddrActual || '');
   if (bind) {
     const addrOnly = bind.replace(/:\d+$/, '');
@@ -329,7 +329,7 @@ function renderActiveTab() {
 
 const ENV_ORDER = ['dev', 'test', 'prod'];
 
-/// The LOCAL node's own declared environment (ROADMAP Z12) — `null` when the
+/// The LOCAL node's own declared environment (ROADMAP Z12) - `null` when the
 /// node list has not carried it yet (un-upgraded backend). Every cross-env
 /// comparison in this module falls back to "unknown" (never same-env) when
 /// either side is `null`, matching the server's fail-closed rule (P1-2).
@@ -339,7 +339,7 @@ function localEnvironment() {
 }
 
 /// True when `env` is known AND differs from the local node's own
-/// environment — drives the cross-env warning chip on trusted/pending/
+/// environment - drives the cross-env warning chip on trusted/pending/
 /// discovered cards (Luka ii).
 function isCrossEnvironment(env) {
   const local = localEnvironment();
@@ -387,7 +387,7 @@ function renderListSections() {
 
 function renderSection(title, list, kind, count = null) {
   const countBadge = count != null ? `<span class="section-count">${count}</span>` : '';
-  // Sekcja "This node" ma jeden node — full-width tile zamiast jednej z 2
+  // Sekcja "This node" ma jeden node - full-width tile zamiast jednej z 2
   // kolumn w 2-column grid (mockup pokazywal mainpc na pelnej szerokosci
   // i to dawalo "centralna karta z gauges + connectivity panes").
   const gridMod = kind === 'local' ? ' mesh-grid--single' : '';
@@ -399,7 +399,7 @@ function renderSection(title, list, kind, count = null) {
   `;
 }
 
-/// "Sparowane" grouped per environment (ROADMAP Z12, Luka ii) — Dev/Test/Prod
+/// "Sparowane" grouped per environment (ROADMAP Z12, Luka ii) - Dev/Test/Prod
 /// sub-groups, each with an `env-sidebar-badge` header (same badge used in
 /// the sidebar footer and the config-pull donor list, D1). A trusted node
 /// with an unknown environment (pre-Z12 peer, NULL `trusted_nodes.
@@ -441,9 +441,9 @@ function renderPendingSection(list) {
 function renderDiscoveredCard(node) {
   const nodeId = node.nodeId || '';
   const fpRaw = nodeId ? nodeId.slice(0, 12) : '';
-  const shortFp = fpRaw ? fpRaw.match(/.{1,2}/g).join(':') : '—';
+  const shortFp = fpRaw ? fpRaw.match(/.{1,2}/g).join(':') : '-';
   const hostname = node.hostname || (nodeId ? nodeId.slice(0, 12) : I18n.t('mesh.unknown_host'));
-  const ip = node.ip || (node.ip_addresses && node.ip_addresses[0]) || '—';
+  const ip = node.ip || (node.ip_addresses && node.ip_addresses[0]) || '-';
   const details = [
     escapeHtml(String(ip)),
     escapeHtml(I18n.t('mesh.discovered_via_mdns')),
@@ -485,7 +485,7 @@ function renderPendingCard(pairing) {
         </div>
       </div>
       <div class="mesh-card-meta">
-        <div class="meta-item"><span><strong>${escapeHtml(I18n.t('mesh.fingerprint'))}:</strong> <code>${escapeHtml(shortId || '—')}</code></span></div>
+        <div class="meta-item"><span><strong>${escapeHtml(I18n.t('mesh.fingerprint'))}:</strong> <code>${escapeHtml(shortId || '-')}</code></span></div>
       </div>
     </div>
   `;
@@ -517,7 +517,7 @@ function renderNodeCard(node, kind) {
     statusChip = `<tf-chip status="offline" dot>${escapeHtml(I18n.t('mesh.offline'))}</tf-chip>`;
   }
 
-  // Relay chip — jesli routed przez inny node. Pokazuje 'via <hostname>' inline,
+  // Relay chip - jesli routed przez inny node. Pokazuje 'via <hostname>' inline,
   // a tooltip daje pelny opis (hopsLabel + 'via' + nazwa).
   let relayChip = '';
   const route = node.route;
@@ -530,8 +530,8 @@ function renderNodeCard(node, kind) {
     relayChip = `<tf-chip status="info" title="${escapeAttr(hopsLabel + ' · ' + viaLabel)}">${escapeHtml(hopsLabel)} · ${escapeHtml(viaLabel)}</tf-chip>`;
   }
 
-  // Details row — IP + (uptime | RTT) + protocol
-  const ip = node.ip || (node.ip_addresses && node.ip_addresses[0]) || '—';
+  // Details row - IP + (uptime | RTT) + protocol
+  const ip = node.ip || (node.ip_addresses && node.ip_addresses[0]) || '-';
   const detailBits = [escapeHtml(String(ip))];
   if (node.os_info) detailBits.push(escapeHtml(node.os_info));
   if (kind === 'local' && node.docker_version) {
@@ -541,7 +541,7 @@ function renderNodeCard(node, kind) {
   // Gauges: CPU / RAM / VRAM-sum / GPU-avg
   const gauges = offlineClass ? '' : buildGauges(node);
 
-  // Sekcja transportu/konektywnosci — local dostaje 2-pane (bind + relay),
+  // Sekcja transportu/konektywnosci - local dostaje 2-pane (bind + relay),
   // peery dostaja `net-conn-row` (transport, adres, RTT). Offline peery dostaja
   // ten sam row ale w wariancie "no path"/"unreachable".
   let connectivityHtml = '';
@@ -587,7 +587,7 @@ function renderNodeCard(node, kind) {
 }
 
 /// Admin-only strip on a node card: the device kind the node reports and the
-/// operator flag the organization decided. Hidden for everyone else — the
+/// operator flag the organization decided. Hidden for everyone else - the
 /// handler refuses a non-admin anyway, so showing dead controls would only
 /// invite the click.
 ///
@@ -624,21 +624,21 @@ function renderRegistryRow(node, kind) {
 
 // ---- Connectivity (local 2-pane + per-peer transport row) -----------------
 
-/// 2-pane panel "Mesh bind | Relay" — pokazywany TYLKO dla karty `local`.
+/// 2-pane panel "Mesh bind | Relay" - pokazywany TYLKO dla karty `local`.
 /// Pobiera dane z relayHealth (bindAddrActual, status relay-a, RTT, last
-/// reachable). Hostname interfejsu nie jest dostepny w protokole — pomijamy
+/// reachable). Hostname interfejsu nie jest dostepny w protokole - pomijamy
 /// (mockup pokazywal `enp1s0np0` ale to opcjonalne).
 function renderLocalConnectivity(node) {
   const bind = String(relayHealth?.bindAddrActual || '');
   const fallbackBind = (() => {
     if (bind) return bind;
     const ip = node.ip || (node.ip_addresses && node.ip_addresses[0]) || '';
-    return ip ? `${ip}` : '—';
+    return ip ? `${ip}` : '-';
   })();
 
   const relayStatus = String(relayHealth?.status || 'unknown').toLowerCase();
   const relayUrl = String(relayHealth?.url || '');
-  const relayHost = relayHostname(relayUrl) || relayUrl || '—';
+  const relayHost = relayHostname(relayUrl) || relayUrl || '-';
   const rttMs = Number(relayHealth?.rttMs ?? 0);
   const lastSuccess = Number(relayHealth?.lastSuccessUnixSecs ?? 0);
 
@@ -748,7 +748,7 @@ function renderTransportRow(node, online) {
 }
 
 function formatRelativeSecs(epochSecs) {
-  if (!epochSecs) return '—';
+  if (!epochSecs) return '-';
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - Number(epochSecs));
   if (diff < 60) return `${diff} s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
@@ -774,17 +774,17 @@ function buildGauges(node) {
   // CPU
   const cpuPct = pctOr(node.cpuUsagePercent, null);
   const cpuSub = node.cpuCount ? `${node.cpuCount} cores` : '';
-  g.push(renderRing('CPU', cpuPct != null ? `${cpuPct}` : '—', cpuPct != null ? `${cpuPct}%` : '—', cpuSub, cpuPct));
+  g.push(renderRing('CPU', cpuPct != null ? `${cpuPct}` : '-', cpuPct != null ? `${cpuPct}%` : '-', cpuSub, cpuPct));
 
   // RAM
   if (node.ramUsedMb != null && node.ramTotalMb) {
     const pct = Math.round((node.ramUsedMb / node.ramTotalMb) * 100);
     g.push(renderRing('RAM', formatMb(node.ramUsedMb), '', `${formatMb(node.ramUsedMb)} / ${formatMb(node.ramTotalMb)}`, pct));
   } else {
-    g.push(renderRing('RAM', '—', '', '', null));
+    g.push(renderRing('RAM', '-', '', '', null));
   }
 
-  // VRAM — suma z wszystkich GPU
+  // VRAM - suma z wszystkich GPU
   const gpus = Array.isArray(node.gpus) ? node.gpus : [];
   if (gpus.length > 0) {
     const vramUsed = gpus.reduce((s, x) => s + (x.vramUsedMb || 0), 0);
@@ -797,14 +797,14 @@ function buildGauges(node) {
       const sub = `${formatMb(vramUsed)} / ${formatMb(vramTotal)}${gpuLabel ? ' · ' + gpuLabel : ''}`;
       g.push(renderRing('VRAM', formatMb(vramUsed), '', sub, pct));
     } else {
-      g.push(renderRing('VRAM', '—', '', I18n.t('mesh.no_gpu'), null));
+      g.push(renderRing('VRAM', '-', '', I18n.t('mesh.no_gpu'), null));
     }
-    // GPU util — srednia po wszystkich kartach
+    // GPU util - srednia po wszystkich kartach
     const avgUsage = gpus.length > 0 ? Math.round(gpus.reduce((s, x) => s + (x.utilizationPercent || 0), 0) / gpus.length) : null;
-    g.push(renderRing(I18n.t('mesh.gpu_util'), avgUsage != null ? `${avgUsage}` : '—', avgUsage != null ? `${avgUsage}%` : '', gpus.length > 1 ? I18n.t('mesh.gpu_avg_of', { count: gpus.length }) : '', avgUsage));
+    g.push(renderRing(I18n.t('mesh.gpu_util'), avgUsage != null ? `${avgUsage}` : '-', avgUsage != null ? `${avgUsage}%` : '', gpus.length > 1 ? I18n.t('mesh.gpu_avg_of', { count: gpus.length }) : '', avgUsage));
   } else {
-    g.push(renderRing('VRAM', '—', '', I18n.t('mesh.no_gpu'), null));
-    g.push(renderRing(I18n.t('mesh.gpu_util'), '—', '', I18n.t('mesh.no_gpu'), null));
+    g.push(renderRing('VRAM', '-', '', I18n.t('mesh.no_gpu'), null));
+    g.push(renderRing(I18n.t('mesh.gpu_util'), '-', '', I18n.t('mesh.no_gpu'), null));
   }
 
   return `<div class="gauges">${g.join('')}</div>`;
@@ -840,7 +840,7 @@ function buildMeta(node) {
     parts.push(`<div class="meta-item meta-muted"><span><strong>${escapeHtml(I18n.t('mesh.models'))}:</strong> ${escapeHtml(I18n.t('mesh.no_models'))}</span></div>`);
   }
 
-  // Aktywne — req + tok/s
+  // Aktywne - req + tok/s
   const active = node.active_requests ?? 0;
   const tps = node.tokens_per_sec ?? 0;
   const tpsLabel = tps > 0 ? ` · ${tps.toFixed(0)} tok/s` : '';
@@ -891,7 +891,7 @@ function pctOr(value, fallback) {
 
 // ---- Click handlers -------------------------------------------------------
 
-/// `change` from the admin strip. Sent as one field per event — the request
+/// `change` from the admin strip. Sent as one field per event - the request
 /// carries only what moved, so an untouched control never travels as an
 /// authority statement (see `MeshNodeProfileSetRequest`).
 async function handleRegistryChange(e) {
@@ -910,7 +910,7 @@ async function handleRegistryChange(e) {
       // depends on this node being on the operator list, because that is the
       // only provenance the materializer accepts for a registry write. Saying
       // "saved" flatly would be a half-truth on a node nobody has vouched for
-      // yet — the admin would keep clicking and keep seeing nothing move.
+      // yet - the admin would keep clicking and keep seeing nothing move.
       const local = nodes.find((n) => n.isLocal);
       const key = local && local.operator ? 'mesh.node_profile_saved' : 'mesh.node_profile_saved_local_only';
       toast(I18n.t(key), local && local.operator ? 'success' : 'info');
@@ -1057,14 +1057,14 @@ function openPairModal() {
               <span>${escapeHtml(I18n.t('mesh.pair_qr_hex_label'))}</span>
               <button type="button" class="pair-copy-btn" data-copy="hex">${escapeHtml(I18n.t('common.copy'))}</button>
             </div>
-            <div class="pair-cred-value" id="pair-invite-hex">—</div>
+            <div class="pair-cred-value" id="pair-invite-hex">-</div>
           </div>
           <div class="pair-cred-block">
             <div class="pair-cred-label">
               <span>${escapeHtml(I18n.t('mesh.pair_qr_pin_label'))}</span>
               <button type="button" class="pair-copy-btn" data-copy="pin">${escapeHtml(I18n.t('common.copy'))}</button>
             </div>
-            <div class="pair-cred-value pin" id="pair-invite-pin">—</div>
+            <div class="pair-cred-value pin" id="pair-invite-pin">-</div>
           </div>
           <div class="pair-pin-timer">
             <div class="ring"></div>
@@ -1094,7 +1094,7 @@ function openPairModal() {
     onSubmit: async (winEl) => {
       const activeTab = winEl.querySelector('#pair-tabs-nav')?.value || 'qr';
       if (activeTab === 'qr') {
-        // Na zakladce QR submit ma label "Odśwież PIN" — regeneruje invite
+        // Na zakladce QR submit ma label "Odśwież PIN" - regeneruje invite
         // (backend daje swiezy PIN+countdown). Pairing inicjuje DRUGI nod
         // po zeskanowaniu kodu, wiec my zostajemy z otwartym oknem (return
         // false = okno nie zamyka sie).
@@ -1141,15 +1141,15 @@ function openPairModal() {
       const remoteHostname = parsed?.host || '';
       const remotePublicKey = parsed?.publicKey || '';
       // Otwieramy progress-dialog od razu zamiast zostawiac user-a ze starym
-      // modalem i awaita — submit wykonuje sie w tle a kroki przewijaja sie
+      // modalem i awaita - submit wykonuje sie w tle a kroki przewijaja sie
       // wizualnie. Dla flow z PIN-em (invite aktywny u odbiorcy) konczy sie
-      // auto-confirm; bez PIN lub z nieaktywnym — status 'pending' i banner
+      // auto-confirm; bez PIN lub z nieaktywnym - status 'pending' i banner
       // informujacy ze wyslane czeka na akceptacje.
       const result = await runPairProgress({
         target: { hostname: remoteHostname || I18n.t('mesh.unknown_host'), nodeId: idHex },
         submit: async () => {
           // Pairing robi w backendzie do 3 retry x 25s = ~67s + bufor pauz.
-          // Default RPC timeout = 30s — za malo, RPC pada przed ostatnim
+          // Default RPC timeout = 30s - za malo, RPC pada przed ostatnim
           // retry. Podbijamy do 90s zeby 3. proba zdazyla sie zakonczyc.
           const resp = await ApiBinary.action('meshPairingStartRequest', {
             remoteAddress: idHex,
@@ -1176,7 +1176,7 @@ function openPairModal() {
         }
         return true;
       }
-      // cancelled / error — nie zamykamy outer dialogu wpisz-ID-PIN,
+      // cancelled / error - nie zamykamy outer dialogu wpisz-ID-PIN,
       // wiadomosc blędu jest juz na progress window.
       return false;
     },
@@ -1192,7 +1192,7 @@ async function wireUpPairTabs(winEl) {
   const panels = winEl.querySelectorAll('.pair-tab-panel');
   // Submit button label zalezy od aktywnej zakladki: na QR pairing inicjuje
   // DRUGI nod (tu juz mamy invite gotowe), wiec zamiast "Paruj" pokazujemy
-  // "Odśwież PIN" — uzycie buttona regeneruje invite (poll fetch w
+  // "Odśwież PIN" - uzycie buttona regeneruje invite (poll fetch w
   // wireUpInviteRefresh poll). Na ID natomiast button rzeczywiscie wysyla
   // pairing request, wiec label = "Paruj".
   const submitBtn = winEl.querySelector('tf-button[data-action="pair"]');
@@ -1200,8 +1200,8 @@ async function wireUpPairTabs(winEl) {
     if (!submitBtn) return;
     const label =
       tab === 'qr'
-        ? I18n.t('mesh.pair_qr_refresh_pin') || 'Odśwież PIN'
-        : I18n.t('mesh.pair') || 'Paruj';
+        ? I18n.t('mesh.pair_qr_refresh_pin')
+        : I18n.t('mesh.pair');
     submitBtn.setAttribute('label', label);
   };
   const applyTabState = (tab) => {
@@ -1248,15 +1248,15 @@ async function wireUpPairTabs(winEl) {
       const which = btn.dataset.copy;
       const src = winEl.querySelector(which === 'hex' ? '#pair-invite-hex' : '#pair-invite-pin');
       const txt = (src?.textContent || '').replace(/\s/g, '');
-      if (!txt || txt === '—') return;
+      if (!txt || txt === '-') return;
       try { await navigator.clipboard.writeText(txt); } catch { /* ignore */ }
       const orig = btn.textContent;
-      btn.textContent = I18n.t('common.copied') || 'OK';
+      btn.textContent = I18n.t('common.copied');
       setTimeout(() => { btn.textContent = orig; }, 1200);
     });
   });
 
-  // Przycisk "Zeskanuj kamerą" na zakladce "Wpisz ID" — pokazujemy TYLKO gdy
+  // Przycisk "Zeskanuj kamerą" na zakladce "Wpisz ID" - pokazujemy TYLKO gdy
   // urzadzenie wspiera BarcodeDetector (telefon / tablet / nowoczesny laptop
   // z kamera). Kliknicie otwiera fullscreen overlay z kamera, po odczycie
   // QR auto-parse + submit.
@@ -1330,7 +1330,7 @@ async function wireUpPairTabs(winEl) {
       const hexEl = winEl.querySelector('#pair-invite-hex');
       const pinEl = winEl.querySelector('#pair-invite-pin');
       if (hexEl) hexEl.textContent = hex;
-      if (pinEl) pinEl.textContent = pin ? pin.replace(/(\d{3})(\d{3})/, '$1 $2') : '—';
+      if (pinEl) pinEl.textContent = pin ? pin.replace(/(\d{3})(\d{3})/, '$1 $2') : '-';
       if (QR && hex) {
         // QR trzyma TYLKO identity + relay (relay-first). Adresy bezposrednie
         // sa pomijane: przy kilkunastu kartach sieciowych/dockerach payload
@@ -1346,7 +1346,7 @@ async function wireUpPairTabs(winEl) {
         if (publicKey) qs.set('pk', publicKey);
         if (relayUrl) qs.set('relay', relayUrl);
         const payload = `tentaflow-pair://${hex}?${qs.toString()}`;
-        // Zmienna addresses zostaje nieuzywana — poza QR moze byc wyswietlona
+        // Zmienna addresses zostaje nieuzywana - poza QR moze byc wyswietlona
         // w UI (lista "adresy tego noda") dla troubleshootingu LAN-only.
         void addresses;
         const svg = await QR.renderQrSvg(payload, { size: 220, errorCorrectionLevel: 'M' });
@@ -1360,14 +1360,14 @@ async function wireUpPairTabs(winEl) {
   await refresh();
 
   // Wystaw refresh jako property okna zeby submit button "Odśwież PIN" mogl
-  // wywolac to samo co tick countdown — bez wymyslania osobnego flow.
+  // wywolac to samo co tick countdown - bez wymyslania osobnego flow.
   let remaining = 50;
   winEl._refreshInvite = async () => {
     remaining = 50;
     await refresh();
   };
 
-  // Countdown — co sekunde. Odswiezamy identity co 50s (server TTL=60s).
+  // Countdown - co sekunde. Odswiezamy identity co 50s (server TTL=60s).
   const countdownEl = winEl.querySelector('#pair-invite-countdown');
   const iv = setInterval(async () => {
     if (!winEl.isConnected) { clearInterval(iv); return; }
@@ -1381,7 +1381,7 @@ async function wireUpPairTabs(winEl) {
 }
 
 function openPinModal(nodeId) {
-  // Skrot dla discovered card — od razu inicjuje parowanie i pokazuje PIN.
+  // Skrot dla discovered card - od razu inicjuje parowanie i pokazuje PIN.
   // Nic do wpisania: backend generuje PIN, uzytkownik przekazuje drugiemu nodowi.
   (async () => {
     try {
@@ -1404,7 +1404,7 @@ async function parseManualPairTarget(raw) {
     const parsed = qrScanner.parsePairUri(raw);
     if (parsed) return parsed;
   } catch (_e) {
-    // Ignorujemy — ponizej idzie fallback do czystego hex.
+    // Ignorujemy - ponizej idzie fallback do czystego hex.
   }
   const idHex = raw.trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(idHex)) return null;
@@ -1459,11 +1459,11 @@ function openPinDisplayModal(targetNodeId, pin) {
   const win = createPairWindow({
     title: I18n.t('mesh.pair_pin_display_title'),
     bodyHtml,
-    submitLabel: I18n.t('common.close') || 'Zamknij',
+    submitLabel: I18n.t('common.close'),
     submitAction: 'close',
     onSubmit: async () => true,
   });
-  // Odliczanie 60s — po wygasnieciu PIN przestaje byc wazny (backend cleanup).
+  // Odliczanie 60s - po wygasnieciu PIN przestaje byc wazny (backend cleanup).
   let remaining = 60;
   const iv = setInterval(() => {
     remaining -= 1;
@@ -1471,7 +1471,7 @@ function openPinDisplayModal(targetNodeId, pin) {
     if (el) el.textContent = String(remaining);
     if (remaining <= 0 || !el) clearInterval(iv);
   }, 1000);
-  // Poll — po sparowaniu inicjator usuwa outgoing pending entry. Kiedy nasz
+  // Poll - po sparowaniu inicjator usuwa outgoing pending entry. Kiedy nasz
   // entry znika (albo node pojawia sie jako trusted), zamykamy modal automatycznie.
   const pollIv = setInterval(async () => {
     if (!win.isConnected) {
@@ -1492,13 +1492,13 @@ function openPinDisplayModal(targetNodeId, pin) {
         renderActiveTab();
       }
     } catch (_e) {
-      // sil — poll probuje ponownie
+      // sil - poll probuje ponownie
     }
   }, 2000);
 }
 
 function openConfirmPinModal(nodeId) {
-  // PIN dla incoming pairing confirm — OTP-style 6 cell input.
+  // PIN dla incoming pairing confirm - OTP-style 6 cell input.
   const bodyHtml = `
     <div class="pair-pin-hint">${escapeHtml(I18n.t('mesh.confirm_pin_hint'))}</div>
     <tf-pin-input id="confirm-pin-input" length="6" group-size="3" autofocus></tf-pin-input>

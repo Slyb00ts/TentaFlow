@@ -11,7 +11,7 @@
 id = "nemotron-page-elements"
 category = "vision"
 name = "Nemotron Page Elements"
-description_pl = "Detektor elementow strony dokumentu (YOLOX, NeMo Retriever). Wykrywa bloki ukladu do ekstrakcji. Wagi .pth -> ONNX przy deployu."
+description_pl = "Detektor elementów strony dokumentu (YOLOX, NeMo Retriever). Wykrywa bloki układu do ekstrakcji. Wagi .pth -> ONNX przy deployu."
 description_en = "Document page-element detector (YOLOX, NeMo Retriever). Detects layout blocks for extraction. .pth -> ONNX export at deploy."
 homepage = "https://huggingface.co/nvidia/nemotron-page-elements-v3"
 license = "Apache-2.0"

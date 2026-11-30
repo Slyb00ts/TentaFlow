@@ -2,7 +2,7 @@
 // Plik: tts/piper_tokens.rs
 // Opis: Piper `.onnx.json` (phoneme_id_map) -> sherpa `tokens.txt` conversion
 //       plus self-healing of cached tokens.txt missing the space token. Pure
-//       file I/O — no native sherpa-onnx dependency, so it compiles (and is
+//       file I/O - no native sherpa-onnx dependency, so it compiles (and is
 //       tested) without the `inference-sherpa` feature.
 // =============================================================================
 
@@ -11,14 +11,14 @@ use std::path::Path;
 use tracing::info;
 
 /// Converts Piper `.onnx.json` -> sherpa `tokens.txt`. Piper format:
-/// `phoneme_id_map: { "<phoneme>": [<id>, ...] }` — sherpa uses the first ID
+/// `phoneme_id_map: { "<phoneme>": [<id>, ...] }` - sherpa uses the first ID
 /// of the array. sherpa-onnx `ReadTokens` special-cases the space token: a
 /// line where only the ID remains after whitespace skipping parses as token
 /// " ", so the " " phoneme is emitted like any other (the writer produces the
 /// line "  <id>", which round-trips through that parser). Without the " "
 /// entry sherpa drops every inter-word space and `token2id.at(' ')` after a
 /// '.' phoneme throws std::out_of_range, truncating synthesis. OTHER
-/// whitespace-only phonemes (tab/newline/NBSP) are still skipped — the line
+/// whitespace-only phonemes (tab/newline/NBSP) are still skipped - the line
 /// format cannot represent them unambiguously.
 pub fn generate_tokens_from_piper_json(json_path: &Path, out_path: &Path) -> Result<()> {
     let bytes =
@@ -41,7 +41,7 @@ pub fn generate_tokens_from_piper_json(json_path: &Path, out_path: &Path) -> Res
             .and_then(|x| x.as_i64())
             .ok_or_else(|| {
                 anyhow!(
-                    "phoneme_id_map['{}'] nie jest tablica intow w {}",
+                    "phoneme_id_map['{}'] nie jest tablicą intów w {}",
                     phoneme,
                     json_path.display()
                 )
@@ -73,7 +73,7 @@ pub fn heal_missing_space_token(tokens_path: &Path, json_path: &Path) -> Result<
         return Ok(false);
     }
     info!(
-        "[sherpa-onnx] {} nie ma tokena spacji — regeneruje z {}",
+        "[sherpa-onnx] {} nie ma tokena spacji - regeneruje z {}",
         tokens_path.display(),
         json_path.display()
     );
@@ -108,7 +108,7 @@ mod tests {
     fn generate_tokens_emits_space_phoneme_and_skips_other_whitespace() {
         let dir = tempfile::tempdir().unwrap();
         let json = dir.path().join("voice.onnx.json");
-        // "\t" in the raw string is a JSON escape — parses to a TAB phoneme.
+        // "\t" in the raw string is a JSON escape - parses to a TAB phoneme.
         std::fs::write(
             &json,
             r#"{"phoneme_id_map":{"!":[4],"_":[0]," ":[3],"\t":[9]}}"#,
@@ -130,7 +130,7 @@ mod tests {
         let json = dir.path().join("voice.onnx.json");
         std::fs::write(&json, r#"{"phoneme_id_map":{"_":[0]," ":[3],"!":[4]}}"#).unwrap();
         let tokens = dir.path().join("tokens.txt");
-        // tokens.txt from an older build — no space line.
+        // tokens.txt from an older build - no space line.
         std::fs::write(&tokens, "_ 0\n! 4\n").unwrap();
 
         let healed = heal_missing_space_token(&tokens, &json).unwrap();
@@ -148,7 +148,7 @@ mod tests {
         let json_without_space = dir.path().join("b.onnx.json");
         std::fs::write(&json_without_space, r#"{"phoneme_id_map":{"_":[0]}}"#).unwrap();
 
-        // Sentinel content differs from generator output — detects any rewrite.
+        // Sentinel content differs from generator output - detects any rewrite.
         let tokens = dir.path().join("tokens.txt");
         std::fs::write(&tokens, "custom 7\n  3\n").unwrap();
         assert!(!heal_missing_space_token(&tokens, &json_with_space).unwrap());

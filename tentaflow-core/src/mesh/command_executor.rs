@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/command_executor.rs
-// Opis: Executor komend mesh — wykonuje komendy zarzadzania otrzymane od
+// Opis: Executor komend mesh - wykonuje komendy zarzadzania otrzymane od
 //       zdalnych nodow. Sprawdza trust przed wykonaniem.
 // =============================================================================
 
@@ -25,7 +25,7 @@ pub struct ServiceActionContext {
     pub db: DbPool,
     pub port_allocator: Arc<PortAllocator>,
     pub iroh: Arc<crate::mesh::iroh_manager::IrohMeshManager>,
-    /// Router inferencji tego węzła — używany przez `MlChat`, by odpalić model
+    /// Router inferencji tego węzła - używany przez `MlChat`, by odpalić model
     /// FT wdrożony lokalnie (na tym węźle) na zlecenie innego węzła mesh.
     pub router: Arc<crate::routing::router::Router>,
     /// Owning robot-control addons live here; the `RobotControl` handler resolves
@@ -33,7 +33,7 @@ pub struct ServiceActionContext {
     pub addon_manager: Arc<crate::addon::AddonManager>,
 }
 
-/// Odpowiedz na komende mesh — mapowana 1:1 na MeshMessage::MeshCommandResponse
+/// Odpowiedz na komende mesh - mapowana 1:1 na MeshMessage::MeshCommandResponse
 pub struct CommandResponse {
     pub ok: bool,
     pub payload: MeshCommandResponsePayload,
@@ -59,7 +59,7 @@ impl CommandResponse {
         self
     }
 
-    /// Pomocniczy konstruktor bledu — payload Empty + komunikat.
+    /// Pomocniczy konstruktor bledu - payload Empty + komunikat.
     fn fail(error: impl Into<String>) -> Self {
         Self {
             ok: false,
@@ -76,7 +76,7 @@ const MAX_CONTAINER_LOG_LINES: u32 = 10_000;
 const MAX_PROFILING_SESSION_BYTES: u64 = 256 * 1024 * 1024;
 const PEER_COMMANDS_PER_MINUTE: u32 = 1200;
 
-/// Executor komend mesh — weryfikuje trust i wykonuje komendy od zdalnych nodow.
+/// Executor komend mesh - weryfikuje trust i wykonuje komendy od zdalnych nodow.
 ///
 /// `local_node_id` jest uzywane przez handlery profilowania do lokalizacji
 /// sesji w storage (`<HOME>/profiling/<local_node_id>/<session>/`).
@@ -199,7 +199,7 @@ impl MeshCommandExecutor {
             // Trust is also what keeps a Code Studio stream open. A peer that
             // reaches us without it must not keep a live stream on the other
             // side of the connection, and it must not keep verification keys
-            // in our pool either (§12.2 — closing states the reason).
+            // in our pool either (§12.2 - closing states the reason).
             crate::code_studio::mesh_stream::hub().close_for_node(
                 from_node_id,
                 crate::code_studio::mesh_stream::REASON_TRUST_LOST,
@@ -265,7 +265,7 @@ impl MeshCommandExecutor {
                 mut sudo_password,
                 mtu,
             } => {
-                // Blokujaca operacja sudo — przenies na oddzielny watek
+                // Blokujaca operacja sudo - przenies na oddzielny watek
                 let iface = interface.clone();
                 let ip = ipv4.clone();
                 let mask = netmask.clone();
@@ -289,7 +289,7 @@ impl MeshCommandExecutor {
                 match result {
                     Ok(Ok(output)) => CommandResponse::ok(MeshCommandResponsePayload::Text(output)),
                     Ok(Err(e)) => CommandResponse::fail(e.to_string()),
-                    Err(e) => CommandResponse::fail(format!("Blad watku: {}", e)),
+                    Err(e) => CommandResponse::fail(format!("Błąd wątku: {}", e)),
                 }
             }
 
@@ -303,7 +303,7 @@ impl MeshCommandExecutor {
                             .flatten();
                     // Donor-side gate (P2-6): `environment_isolation=strict`
                     // means this node refuses to export config to a peer
-                    // outside its own environment — mirrors the pairing
+                    // outside its own environment - mirrors the pairing
                     // handshake's `strict` rejection (`net::iroh::pairing::
                     // verify_request`), applied here to the donor role
                     // specifically because a config bundle is the one
@@ -326,7 +326,7 @@ impl MeshCommandExecutor {
                             Some(&self.local_node_id),
                         );
                         return CommandResponse::fail(format!(
-                            "environment isolation is strict on this node ('{}') — refusing config \
+                            "environment isolation is strict on this node ('{}') - refusing config \
                              bundle export to peer '{}' (environment '{}')",
                             local_environment,
                             from_node_id,
@@ -381,7 +381,7 @@ impl MeshCommandExecutor {
             },
 
             MeshCommandType::RoceProbe => {
-                // Enumeracja RoCE/RDMA kart noda — czysto lokalne czytanie /sys.
+                // Enumeracja RoCE/RDMA kart noda - czysto lokalne czytanie /sys.
                 let interfaces = crate::mesh::roce_config::enumerate_roce_interfaces();
                 CommandResponse::ok(MeshCommandResponsePayload::RoceInterfaceList(interfaces))
             }
@@ -469,7 +469,7 @@ impl MeshCommandExecutor {
                             });
                         }
 
-                        // Zwroc OBA porty — klient sprobuje RDMA, jesli fail uzyje TCP
+                        // Zwroc OBA porty - klient sprobuje RDMA, jesli fail uzyje TCP
                         CommandResponse::ok(
                             MeshCommandResponsePayload::BandwidthProbeServerStarted {
                                 tcp_port,
@@ -991,7 +991,7 @@ impl MeshCommandExecutor {
             let file_path = match row {
                 Ok(Ok(Some(r))) => r.file_path,
                 Ok(Ok(None)) => {
-                    warn!(recording = %rec_ref, "recordings pull: unknown ref — skipping");
+                    warn!(recording = %rec_ref, "recordings pull: unknown ref - skipping");
                     continue;
                 }
                 Ok(Err(e)) => {
@@ -1043,12 +1043,12 @@ impl MeshCommandExecutor {
 
     /// Autoryzacja komendy P0 cluster-deploy (EnsureModelLocal / ModelPresentLocal /
     /// PushModelToPeer). Rekord deploymentu (`cluster_deployments`) zyje WYLACZNIE w
-    /// DB koordynatora — NIGDY nie jest synchronizowany przez mesh, wiec odbiorca nie
+    /// DB koordynatora - NIGDY nie jest synchronizowany przez mesh, wiec odbiorca nie
     /// moze rozwiazac `deployment_cluster_id` lokalnie. Zamiast tego dowiazujemy do
     /// SYNCHRONIZOWANEJ przynaleznosci klastra (`cluster_members`, replikowana przez
     /// `MESH_MSG_ROUTING_SYNC`): nadawca komendy (koordynator/head deployu) ORAZ TEN
     /// wezel musza byc czlonkami jednego wspolnego klastra. To zamienia „dowolny
-    /// zaufany peer" w „peer, ktory dzieli z nami klaster" — najsilniejsze wiazanie
+    /// zaufany peer" w „peer, ktory dzieli z nami klaster" - najsilniejsze wiazanie
     /// weryfikowalne po stronie odbiorcy. `deployment_cluster_id` jest logowany do
     /// korelacji z deployem. Zwraca `cluster_id` wspolnego klastra.
     fn authorize_cluster_deploy_peer(
@@ -1057,9 +1057,9 @@ impl MeshCommandExecutor {
         deployment_cluster_id: &str,
     ) -> Result<String, String> {
         let all = crate::db::repository::list_all_cluster_members(&self.security.db)
-            .map_err(|e| format!("odczyt czlonkow klastra: {e}"))?;
+            .map_err(|e| format!("odczyt członków klastra: {e}"))?;
         // Koordynator (nadawca) moze orkiestrowac deploy z wezla SPOZA compute-clustra
-        // (trigger z dowolnego zaufanego admin-node) — jego node_id nie musi byc w
+        // (trigger z dowolnego zaufanego admin-node) - jego node_id nie musi byc w
         // `cluster_members`. Zaufanie nadawcy jest juz wymuszone przez warstwe mesh
         // (komenda nie dotarlaby do execute od niesparowanego peera). Po stronie
         // odbiorcy weryfikujemy to, co ma sens: TEN wezel jest czlonkiem klastra
@@ -1101,7 +1101,7 @@ impl MeshCommandExecutor {
 
     /// P0 cluster deploy (odbiorca = head zdalny): upewnia się, że model jest w
     /// lokalnym cache HF; pobiera go jeśli brak. `HF_TOKEN` bierzemy z WŁASNEGO
-    /// secure setting tego węzła — token nigdy nie leci przez mesh.
+    /// secure setting tego węzła - token nigdy nie leci przez mesh.
     async fn handle_ensure_model_local(
         &self,
         from_node_id: &str,
@@ -1158,11 +1158,11 @@ impl MeshCommandExecutor {
         if !self.security.is_trusted(&target_node_id) {
             return CommandResponse::fail(format!("target {} nie jest zaufany", target_node_id));
         }
-        // Cel transferu musi nalezec do TEGO SAMEGO klastra co nadawca — nie pozwalamy
+        // Cel transferu musi nalezec do TEGO SAMEGO klastra co nadawca - nie pozwalamy
         // pchnac modelu do dowolnego zaufanego wezla poza deployem.
         if !self.node_in_cluster(&target_node_id, &cluster_id) {
             return CommandResponse::fail(format!(
-                "target {} nie jest czlonkiem klastra {}",
+                "target {} nie jest członkiem klastra {}",
                 target_node_id, cluster_id
             ));
         }
@@ -1345,7 +1345,7 @@ impl MeshCommandExecutor {
     }
 
     /// Owner side: anuluje trening zlecony tu przez mesh. Ten sam router rejestrów
-    /// co status — jeden `run_id` istnieje w dokładnie jednym z nich.
+    /// co status - jeden `run_id` istnieje w dokładnie jednym z nich.
     async fn handle_ml_train_cancel(&self, run_id: String) -> CommandResponse {
         let res = if crate::ml_studio::train_llm::is_llm_mesh_job(&run_id) {
             crate::ml_studio::train_llm::mesh_train_cancel_llm(&run_id).await
@@ -1445,7 +1445,7 @@ impl MeshCommandExecutor {
 
     /// Execute one forwarded app-family dashboard request (plan §3.1). The
     /// proxy module verifies the assertion, rebuilds the actor's context from
-    /// LOCAL state and runs the ordinary dispatch pipeline — this fn is only
+    /// LOCAL state and runs the ordinary dispatch pipeline - this fn is only
     /// the mesh plumbing around it.
     async fn handle_app_route_op(
         &self,
@@ -1478,7 +1478,7 @@ impl MeshCommandExecutor {
     }
 
     /// Answer another node's permission-freshness probe (§12.1) from THIS
-    /// node's live database — the whole value of the probe is that it sees a
+    /// node's live database - the whole value of the probe is that it sees a
     /// revocation made a moment ago, so nothing here may be cached.
     async fn handle_code_studio_permission_probe(
         &self,
@@ -1508,8 +1508,8 @@ impl MeshCommandExecutor {
 
     /// Serve one consumer read of a Code Studio stream (§12.2).
     ///
-    /// The assertion decides WHO is reading — trust in the peer node is not an
-    /// answer to that question (§12.1) — and the hub then only serves the
+    /// The assertion decides WHO is reading - trust in the peer node is not an
+    /// answer to that question (§12.1) - and the hub then only serves the
     /// stream opened for exactly that person on exactly that node. Everything
     /// else, including another user of the same trusted node naming a session
     /// id, gets the answer a stream that does not exist produces.
@@ -1611,7 +1611,7 @@ impl MeshCommandExecutor {
     /// action and dispatches it to the local robot addon. A pre-execution refusal
     /// (expired / future-dated / unknown robot / permission denied / duplicate) is
     /// returned as a SUCCESSFUL `RobotControlResult` carrying a `rejected`
-    /// response — only a missing context / undecodable request is a transport
+    /// response - only a missing context / undecodable request is a transport
     /// fail. Move payloads are never logged (no raw movement values in audit).
     async fn handle_robot_control(
         &self,
@@ -1830,7 +1830,7 @@ impl MeshCommandExecutor {
         // Czlonek AKTYWNEGO klastra TP: usuniecie workera z listy serwisow
         // zabija rank calego distributed-deploymentu serwujacego na innym nodzie.
         // Legalna sciezka = stop deploymentu klastra (teardown kasuje wiersze sam).
-        // Osierocony wiersz (deployment juz nie istnieje/nie zyje) przechodzi —
+        // Osierocony wiersz (deployment juz nie istnieje/nie zyje) przechodzi -
         // user musi moc posprzatac wraki z listy.
         if crate::services::deploy::distributed::service_is_distributed_member(&svc.config_json)
             && crate::services::deploy::distributed::distributed_member_deployment_active(
@@ -1840,7 +1840,7 @@ impl MeshCommandExecutor {
             .await
         {
             return CommandResponse::fail(
-                "serwis jest czlonkiem AKTYWNEGO deploymentu klastra — zatrzymaj deployment klastra zamiast kasowac pojedynczy wiersz",
+                "serwis jest członkiem AKTYWNEGO deploymentu klastra - zatrzymaj deployment klastra zamiast kasować pojedynczy wiersz",
             );
         }
         // Best-effort runtime stop, then drop the row regardless.
@@ -1881,7 +1881,7 @@ impl MeshCommandExecutor {
     /// `services.config_json`, opcjonalnie restartuje serwis (tak samo jak
     /// lokalny `service_update` handler). Zwraca `ServiceActionResult`
     /// (success/error tekst); pełen `ServiceUpdateResponse` z restarted
-    /// flag nie idzie przez mesh — caller widzi ack i `push_service_updated`
+    /// flag nie idzie przez mesh - caller widzi ack i `push_service_updated`
     /// event przekazuje stan przez normalny snapshot push.
     #[allow(clippy::too_many_arguments)]
     async fn handle_service_update_remote(
@@ -1941,7 +1941,7 @@ impl MeshCommandExecutor {
         let new_config_json = applied.config_json.clone();
         let restarted = applied.restart_wanted(restart_after_save);
 
-        // Optional restart — stop running runtime + spawn detached respawn
+        // Optional restart - stop running runtime + spawn detached respawn
         // (mirror lokalnego handler'a żeby UX był identyczny).
         if restarted {
             let ports = actions.port_allocator.clone();
@@ -2309,7 +2309,7 @@ impl MeshCommandExecutor {
         let log_sender = crate::deploy::log_bus::sender_for(&slug);
         let db_clone = actions.db.clone();
         // Token HF rozwiazujemy z secure setting TEGO noda (odbiorcy) wewnatrz
-        // deploy() — nigdy nie jest forwardowany przez mesh.
+        // deploy() - nigdy nie jest forwardowany przez mesh.
         let settings_cipher_task = self.security.settings_cipher().clone();
         let port_alloc = actions.port_allocator.clone();
         let job_task = job.clone();
@@ -2626,11 +2626,11 @@ impl MeshCommandExecutor {
                 let key_path = dir.join("key.pem");
 
                 if let Err(e) = tokio::fs::write(&cert_path, cert_pem).await {
-                    return CommandResponse::fail(format!("Blad zapisu cert.pem: {}", e));
+                    return CommandResponse::fail(format!("Błąd zapisu cert.pem: {}", e));
                 }
 
                 if let Err(e) = tokio::fs::write(&key_path, key_pem).await {
-                    return CommandResponse::fail(format!("Blad zapisu key.pem: {}", e));
+                    return CommandResponse::fail(format!("Błąd zapisu key.pem: {}", e));
                 }
 
                 info!(dir = %dir.display(), "Certyfikaty zapisane");
@@ -2644,20 +2644,20 @@ impl MeshCommandExecutor {
         }
     }
 
-    /// Waliduje sciezke docelowa — rozwiazuje symlinki przez canonicalize,
+    /// Waliduje sciezke docelowa - rozwiazuje symlinki przez canonicalize,
     /// sprawdza Path::starts_with() po komponentach sciezki
     fn validate_target_dir(&self, target_dir: &str) -> Result<PathBuf, String> {
         let expanded = if target_dir.starts_with("~/") {
             match dirs::home_dir() {
                 Some(home) => home.join(&target_dir[2..]),
-                None => return Err("Nie udalo sie ustalic katalogu domowego".to_string()),
+                None => return Err("Nie udało się ustalić katalogu domowego".to_string()),
             }
         } else {
             PathBuf::from(target_dir)
         };
 
         // Znajdz najdluzszy istniejacy prefix sciezki i canonicalize go,
-        // potem dolacz reszte — to rozwiazuje symlinki bez wymagania istnienia katalogu
+        // potem dolacz reszte - to rozwiazuje symlinki bez wymagania istnienia katalogu
         let canonical = Self::safe_canonicalize(&expanded)?;
 
         let home_tentaflow = dirs::home_dir().map(|h| h.join(".tentaflow"));
@@ -2680,14 +2680,14 @@ impl MeshCommandExecutor {
 
         if !is_allowed {
             return Err(format!(
-                "Sciezka '{}' poza dozwolonym katalogiem (~/.tentaflow/ lub data dir)",
+                "Ścieżka '{}' poza dozwolonym katalogiem (~/.tentaflow/ lub data dir)",
                 target_dir
             ));
         }
 
         // Utworz katalog dopiero PO walidacji
         std::fs::create_dir_all(&canonical)
-            .map_err(|e| format!("Nie mozna utworzyc katalogu: {}", e))?;
+            .map_err(|e| format!("Nie można utworzyć katalogu: {}", e))?;
 
         Ok(canonical)
     }
@@ -2717,7 +2717,7 @@ impl MeshCommandExecutor {
         }
 
         let base = std::fs::canonicalize(&existing)
-            .map_err(|e| format!("Nie mozna rozwiazac sciezki: {}", e))?;
+            .map_err(|e| format!("Nie można rozwiązać ścieżki: {}", e))?;
 
         let mut result = base;
         for part in suffix_parts.into_iter().rev() {
@@ -2728,7 +2728,7 @@ impl MeshCommandExecutor {
     }
 
     // -------------------------------------------------------------------------
-    // Multi-source profiling handlery — wykonywane na nodzie odbierajacym
+    // Multi-source profiling handlery - wykonywane na nodzie odbierajacym
     // komende mesh. Lokalny dispatch w `mesh_write_handlers.rs::handle_profiling_local`
     // zawiera te sama logike (z dodatkowym audit log + auth) wolana przy local
     // node_id. Tu obslugujemy peer-side, gdzie auth juz przeszlo przez `is_trusted`.
@@ -2960,7 +2960,7 @@ impl MeshCommandExecutor {
     }
 
     // -------------------------------------------------------------------------
-    // Docker handlery (bollard) — operacje na lokalnym daemonie Docker
+    // Docker handlery (bollard) - operacje na lokalnym daemonie Docker
     // wykonywane na zlecenie zaufanego peera. Polaczenie nawiazywane on-demand,
     // tym samym kanalem co `deploy/docker.rs` (unix socket / npipe).
     // -------------------------------------------------------------------------
@@ -2968,10 +2968,10 @@ impl MeshCommandExecutor {
     #[cfg(feature = "docker")]
     async fn connect_docker() -> Result<bollard::Docker, String> {
         bollard::Docker::connect_with_local_defaults()
-            .map_err(|e| format!("Polaczenie z Docker daemon nieudane: {}", e))
+            .map_err(|e| format!("Połączenie z Docker daemon nieudane: {}", e))
     }
 
-    /// Walidacja identyfikatora kontenera — Docker akceptuje hex (12/64 znakow)
+    /// Walidacja identyfikatora kontenera - Docker akceptuje hex (12/64 znakow)
     /// albo nazwy `[a-zA-Z0-9][a-zA-Z0-9_.-]+`. Odrzucamy puste, znaki kontrolne
     /// i typowe wektory injection (slash, dwukropek, spacja).
     fn validate_container_id(id: &str) -> Result<(), String> {
@@ -2979,7 +2979,7 @@ impl MeshCommandExecutor {
             return Err("container_id pusty".to_string());
         }
         if id.len() > 128 {
-            return Err("container_id za dlugi".to_string());
+            return Err("container_id za długi".to_string());
         }
         let ok = id
             .chars()
@@ -3080,7 +3080,7 @@ impl MeshCommandExecutor {
                         logs.push('\n');
                     }
                     Err(e) => {
-                        // Partial logs are still diagnostic gold — return what we
+                        // Partial logs are still diagnostic gold - return what we
                         // have instead of failing the whole fetch.
                         if logs.is_empty() {
                             return CommandResponse::fail(format!("logs: {}", e));
@@ -3326,12 +3326,12 @@ pub(crate) fn collect_local_robot_addons(db: &DbPool) -> Vec<RobotAddonCandidate
 /// Pure selection: pick the robot addon instance for `robot_id` from the set of
 /// enabled `[robot] controls_robot=true` candidates. Precise + unambiguous:
 ///
-/// 1. EXACT addon-instance-id match (`addon_id == robot_id`) wins — the sender is
+/// 1. EXACT addon-instance-id match (`addon_id == robot_id`) wins - the sender is
 ///    expected to pass the concrete instance id, so this is unambiguous even with
 ///    several go2-* instances installed.
 /// 2. Otherwise fall back to base/package-id match, but ONLY if exactly one
 ///    candidate matches. If 2+ match, return `None` (UnknownRobot) rather than
-///    silently picking one — actuating the wrong robot would be unsafe.
+///    silently picking one - actuating the wrong robot would be unsafe.
 ///
 /// Returns the resolved addon, plus a flag set when the package-id fallback was
 /// abandoned due to ambiguity (so the caller can `warn!`).
@@ -3467,7 +3467,7 @@ mod tests {
         }
     }
 
-    /// Niezaufany peer dostaje `ok=false` z opisem bledu — wszystkie komendy
+    /// Niezaufany peer dostaje `ok=false` z opisem bledu - wszystkie komendy
     /// (lacznie z profiling) sa odrzucane na samym wejsciu, niezaleznie od ich
     /// payloadu.
     #[tokio::test]
@@ -3601,7 +3601,7 @@ mod tests {
 
     /// Mirrors `dispatch::handlers::resolve_deploy_method`'s own refusal: a
     /// managed-CLI coding agent is never deployed as a `services` row, local
-    /// OR remote — this is the mesh-side entry `handle_service_deploy_remote`
+    /// OR remote - this is the mesh-side entry `handle_service_deploy_remote`
     /// consults before it would otherwise resolve a `DeployMethod`.
     #[test]
     fn resolve_deploy_method_refuses_a_managed_cli_agent() {

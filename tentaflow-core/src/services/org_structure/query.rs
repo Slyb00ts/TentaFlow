@@ -657,7 +657,7 @@ pub fn structure_as_of(
     structure_in(&conn, org_id, at)
 }
 
-/// `structure_as_of` on a connection the caller already holds — the import
+/// `structure_as_of` on a connection the caller already holds - the import
 /// previews the structure its still uncommitted transaction would leave.
 pub(super) fn structure_in(
     conn: &Connection,

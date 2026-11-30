@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/benchmark-studio.js
-// Opis: Benchmark Studio — benchmarki wydajnosci LLM (jak llama-bench) dla
+// Opis: Benchmark Studio - benchmarki wydajnosci LLM (jak llama-bench) dla
 //       serwisow mesh i zewnetrznych API. Zywe dane przez binarny protokol
 //       (BenchmarkBody). Szesc ekranow: lista, kreator (targety + testy),
 //       run live (streaming), wyniki, porownanie. Wykresy inline SVG (zero-lib).
@@ -20,7 +20,7 @@ import '/js/components/tf-table.js';
 
 const T = (key, params) => I18n.t(`benchmark.${key}`, params);
 
-// Paleta serii — deterministycznie przypisywana per etykieta targetu.
+// Paleta serii - deterministycznie przypisywana per etykieta targetu.
 const SERIE_COLORS = [
   'var(--serie-0)', 'var(--serie-1)', 'var(--serie-2)',
   'var(--serie-3)', 'var(--serie-4)', 'var(--serie-5)',
@@ -66,24 +66,24 @@ function lang() { return I18n.getLanguage(); }
 function fmtInt(n) { return Number(n || 0).toLocaleString(lang()); }
 
 function fmtNum(v, digits = 1) {
-  if (v == null || Number.isNaN(v)) return '—';
+  if (v == null || Number.isNaN(v)) return '-';
   return Number(v).toLocaleString(lang(), { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
 // mean ± σ (jak llama-bench). Zwraca HTML z wyszarzona sigma.
 function fmtStat(mean, sigma, digits = 1) {
-  if (mean == null) return '—';
+  if (mean == null) return '-';
   const m = fmtNum(mean, digits);
   if (sigma == null) return escapeHtml(m);
   return `${escapeHtml(m)} <span class="sigma">±${escapeHtml(fmtNum(sigma, digits))}</span>`;
 }
 
 function fmtMsInt(v) {
-  if (v == null) return '—';
+  if (v == null) return '-';
   return fmtInt(Math.round(v));
 }
 
-// Znaczniki z backendu (started_at/finished_at) to SQLite `datetime('now')` —
+// Znaczniki z backendu (started_at/finished_at) to SQLite `datetime('now')` -
 // naive UTC "YYYY-MM-DD HH:MM:SS" BEZ strefy. Date.parse traktuje taki format
 // jak LOCAL, co w strefie != UTC dawalo elapsed przesuniety o offset (np. +2h w
 // CEST -> licznik startowal od ~120:00). Normalizujemy: brak jawnej strefy =>
@@ -97,10 +97,10 @@ function parseServerTs(s) {
 
 // Skrocony czas trwania z dwoch znacznikow.
 function fmtDuration(startIso, endIso) {
-  if (!startIso) return '—';
+  if (!startIso) return '-';
   const start = parseServerTs(startIso);
   const end = endIso ? parseServerTs(endIso) : Date.now();
-  if (Number.isNaN(start) || Number.isNaN(end)) return '—';
+  if (Number.isNaN(start) || Number.isNaN(end)) return '-';
   const secs = Math.max(0, Math.round((end - start) / 1000));
   const m = Math.floor(secs / 60);
   const s = secs % 60;
@@ -116,7 +116,7 @@ function fmtClock(ms) {
 
 // Skrocona data ISO → YYYY-MM-DD HH:MM (lokalnie).
 function fmtDate(iso) {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const t = parseServerTs(iso);
   if (Number.isNaN(t)) return escapeHtml(iso);
   const d = new Date(t);
@@ -173,7 +173,7 @@ const BenchmarkStudioScreen = {
 
 function root() { return byId('bench-root'); }
 
-// Breadcrumb — segmenty {label, onClick?}.
+// Breadcrumb - segmenty {label, onClick?}.
 function crumbsHtml(segments) {
   return `<nav class="bench-crumbs">${segments.map((s, i) => {
     const last = i === segments.length - 1;
@@ -193,7 +193,7 @@ function wireCrumbs(segments) {
 }
 
 // ---------------------------------------------------------------------------
-// M1 — Lista benchmarkow.
+// M1 - Lista benchmarkow.
 // ---------------------------------------------------------------------------
 
 async function goList() {
@@ -340,7 +340,7 @@ async function loadRecentRuns() {
   table.rows = runs.map((r) => ({
     _run: r,
     run: r.id.slice(0, 8),
-    benchmark: r.benchmarkName || '—',
+    benchmark: r.benchmarkName || '-',
     started: fmtDate(r.startedAt),
     duration: r.status === 'running' ? T('in_progress') : fmtDuration(r.startedAt, r.finishedAt),
     status: `<span class="status-pill ${statusPillClass(r.status)}">${escapeHtml(r.status)}</span>`,
@@ -354,7 +354,7 @@ async function loadRecentRuns() {
 }
 
 // ---------------------------------------------------------------------------
-// M2/M3 — Kreator (targety + testy).
+// M2/M3 - Kreator (targety + testy).
 // ---------------------------------------------------------------------------
 
 function defaultConfig() {
@@ -377,7 +377,7 @@ async function goWizard(benchmarkId) {
   // Wczytaj serwisy mesh do kolumny targetow. Kryterium to POWIERZCHNIA CZATU,
   // nie kategoria ani obecnosc endpointu: silnik wbudowany (llama.cpp/MLX), most
   // coding-agenta i sidecar QUIC nie maja adresu HTTP, a mimo to sa mierzalne
-  // przez runtime executor. Odpada dopiero serwis bez modelu czatowego — m.in.
+  // przez runtime executor. Odpada dopiero serwis bez modelu czatowego - m.in.
   // headless worker klastra TP, ktory ma nazwe head'a, ale nie serwuje inferencji.
   try {
     const [services, nodes] = await Promise.all([
@@ -515,7 +515,7 @@ function renderWizardTargets() {
   byId('bench-name')?.addEventListener('input', (e) => { d.name = e.target.value; });
   byId('wiz-cancel')?.addEventListener('click', goList);
   byId('ext-add')?.addEventListener('click', addExternalTarget);
-  // Target in-process adresuje sama nazwa modelu — host/port/klucz nie maja
+  // Target in-process adresuje sama nazwa modelu - host/port/klucz nie maja
   // wtedy zadnego odbiorcy, wiec znikaja zamiast mylic formularz.
   byId('ext-api-type')?.addEventListener('change', (e) => {
     const local = (e.detail?.value || byId('ext-api-type')?.value) === 'local';
@@ -554,7 +554,7 @@ function renderWizardTargets() {
 }
 
 // Kategorie uzywane jako fallback, gdy anonsujacy node nie przyslal powierzchni
-// (peer bez manifestu tego silnika — patrz snapshot_builder).
+// (peer bez manifestu tego silnika - patrz snapshot_builder).
 const CHAT_FALLBACK_CATEGORIES = ['llm', 'agents'];
 
 // Modele serwisu obslugujace czat. `serviceSurfaces` liczy anonsujacy node z
@@ -572,7 +572,7 @@ function serviceChatModels(s) {
 }
 
 // Served model names z serwisu (ServiceModelEntry.model_name → modelName po
-// decode). To jest OpenAI `model` dla `/v1/chat/completions` — dla vLLM MUSI
+// decode). To jest OpenAI `model` dla `/v1/chat/completions` - dla vLLM MUSI
 // byc alias serwowany przez serwis, NIE engineId (typu `vllm`).
 function serviceModelNames(s) {
   return serviceChatModels(s).map((m) => m.modelName);
@@ -586,7 +586,7 @@ function defaultServiceModel(s) {
 }
 
 // Protokol pomiaru dla serwisu. Bezposredni HTTP tylko dla wlasnego, lokalnego
-// serwisu z endpointem OpenAI — wtedy mierzymy SAM silnik, bez narzutu core.
+// serwisu z endpointem OpenAI - wtedy mierzymy SAM silnik, bez narzutu core.
 // Reszta (embedded, QUIC, agent_rpc, cloud z kluczem w serwisie, model cudzego
 // node'a, ktorego endpoint jest adresem PETLI ZWROTNEJ tamtego hosta) idzie
 // przez runtime executor: ta sama metoda stemplowania czasu, zero HTTP z zewnatrz.
@@ -611,7 +611,7 @@ function meshTargetRowHtml(s) {
   const online = (s.status || '').toLowerCase() === 'running' || (s.status || '').toLowerCase() === 'online';
   const modelNames = serviceModelNames(s);
   const apiType = serviceApiType(s);
-  // Zatrzymany serwis nie ma czego mierzyc — silnik wbudowany nie ma wtedy
+  // Zatrzymany serwis nie ma czego mierzyc - silnik wbudowany nie ma wtedy
   // zaladowanego modelu, a kontener nie odpowiada.
   const disabled = !online;
   const name = s.displayName || s.engineId || serviceRef;
@@ -820,7 +820,7 @@ function testCardHtml(scenario, icon, on, params, estimate) {
     </div>`;
 }
 
-// Wlacz/wylacz scenariusz — ustawia/kasuje blok w configu (domyslne wartosci).
+// Wlacz/wylacz scenariusz - ustawia/kasuje blok w configu (domyslne wartosci).
 function applyScenarioToggle(scenario, on) {
   const cfg = state.draft.config;
   if (!on) { cfg[scenario] = null; return; }
@@ -932,7 +932,7 @@ async function saveBenchmark(thenRun) {
 }
 
 // ---------------------------------------------------------------------------
-// M4 — Run live (streaming).
+// M4 - Run live (streaming).
 // ---------------------------------------------------------------------------
 
 function teardownRun() {
@@ -989,7 +989,7 @@ async function openRun(runId, benchmarkId, benchmarkName) {
       appendRunLog(`[stream error] ${err?.message || ''}`);
     }
   } else {
-    // Run juz zakonczony — pokaz wynik od razu.
+    // Run juz zakonczony - pokaz wynik od razu.
     finalizeRun(state.runStatus);
   }
 }
@@ -1177,7 +1177,7 @@ function renderMatrix(rows) {
 }
 
 // ---------------------------------------------------------------------------
-// M5 — Wyniki runu.
+// M5 - Wyniki runu.
 // ---------------------------------------------------------------------------
 
 async function openResults(runId, benchmarkId, benchmarkName) {
@@ -1276,7 +1276,7 @@ function renderResults(rows, status) {
 
 function resultsSubtitle(status, rows) {
   const total = rows.reduce((s, r) => s + Number(r.requests || 0), 0);
-  const dur = status ? fmtDuration(status.startedAt, status.finishedAt) : '—';
+  const dur = status ? fmtDuration(status.startedAt, status.finishedAt) : '-';
   const targets = new Set(rows.map((r) => r.targetLabel)).size;
   const scenarios = new Set(rows.map((r) => r.scenario)).size;
   return T('results_subtitle', { date: fmtDate(status?.startedAt), dur, targets, scenarios, requests: total });
@@ -1302,13 +1302,13 @@ function renderResultsTable(host, rows, { partial }) {
     };
     const body = group.map((r, i) => {
       const errPct = r.requests ? (r.errors / r.requests) * 100 : 0;
-      const p = [r.p50Ms, r.p90Ms, r.p99Ms].map((v) => v == null ? '—' : fmtMsInt(v)).join(' / ');
+      const p = [r.p50Ms, r.p90Ms, r.p99Ms].map((v) => v == null ? '-' : fmtMsInt(v)).join(' / ');
       return `<tr>
         <td><span class="serie-dot" style="background:${colorMap.get(r.targetLabel)}"></span><strong>${escapeHtml(r.targetLabel)}</strong></td>
         <td>${escapeHtml(scenarioLabel(scn))}</td>
         <td class="mono">${escapeHtml(variantText(r))}</td>
         <td class="num-r mono ${best.ttft === i ? 'best' : ''}">${fmtStat(r.ttftMsMean, r.ttftMsSigma, 0)}</td>
-        <td class="num-r mono ${best.prefill === i ? 'best' : ''}">${r.prefillTpsMean == null ? '—' : escapeHtml(fmtNum(r.prefillTpsMean, 0))}</td>
+        <td class="num-r mono ${best.prefill === i ? 'best' : ''}">${r.prefillTpsMean == null ? '-' : escapeHtml(fmtNum(r.prefillTpsMean, 0))}</td>
         <td class="num-r mono ${best.decode === i ? 'best' : ''}">${fmtStat(r.decodeTpsMean, r.decodeTpsSigma, 1)}</td>
         <td class="num-r mono ${best.p50 === i ? 'best' : ''}">${escapeHtml(p)}</td>
         <td class="num-r mono">${escapeHtml(fmtNum(errPct, 1))}</td>
@@ -1452,7 +1452,7 @@ function renderLatencyChart(host, rows, colorMap) {
   host.innerHTML = `<svg class="chart-svg chart-h-sm" viewBox="0 0 960 190" preserveAspectRatio="none">${axis}${content}</svg>`;
 }
 
-// Wykres 4: stabilnosc — decode t/s w czasie (per minuta, scenariusz sustained).
+// Wykres 4: stabilnosc - decode t/s w czasie (per minuta, scenariusz sustained).
 function renderStabilityChart(host, rows, colorMap) {
   const su = rows.filter((r) => r.scenario === 'sustained');
   if (!su.length) { chartEmpty(host, T('no_data')); return; }
@@ -1477,7 +1477,7 @@ function renderStabilityChart(host, rows, colorMap) {
 }
 
 // ---------------------------------------------------------------------------
-// M6 — Porownanie runow.
+// M6 - Porownanie runow.
 // ---------------------------------------------------------------------------
 
 async function goCompare(benchmarkId, benchmarkName, preselectRunId) {
@@ -1621,11 +1621,11 @@ async function loadCompare(runA, runB, runs) {
 function renderCompareTable(host, deltas) {
   if (!host) return;
   const body = deltas.map((d) => {
-    const pctTxt = d.pct == null ? '—' : `${d.pct > 0 ? '+' : ''}${fmtNum(d.pct, 1)}%`;
+    const pctTxt = d.pct == null ? '-' : `${d.pct > 0 ? '+' : ''}${fmtNum(d.pct, 1)}%`;
     return `<tr>
       <td>${escapeHtml(d.m.label)} <span class="text-3">(${escapeHtml(d.m.unit)})</span></td>
-      <td class="num-r mono">${d.a == null ? '—' : escapeHtml(fmtNum(d.a, d.m.unit === 'ms' ? 0 : 1))}</td>
-      <td class="num-r mono">${d.b == null ? '—' : escapeHtml(fmtNum(d.b, d.m.unit === 'ms' ? 0 : 1))}</td>
+      <td class="num-r mono">${d.a == null ? '-' : escapeHtml(fmtNum(d.a, d.m.unit === 'ms' ? 0 : 1))}</td>
+      <td class="num-r mono">${d.b == null ? '-' : escapeHtml(fmtNum(d.b, d.m.unit === 'ms' ? 0 : 1))}</td>
       <td class="num-r"><span class="delta-val ${d.cls}">${escapeHtml(pctTxt)}</span></td>
     </tr>`;
   }).join('');

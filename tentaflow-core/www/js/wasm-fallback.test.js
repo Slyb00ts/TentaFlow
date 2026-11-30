@@ -1,5 +1,5 @@
 // =============================================================================
-// File: wasm-fallback.test.js — the wasm2js twin must decode like the wasm
+// File: wasm-fallback.test.js - the wasm2js twin must decode like the wasm
 // =============================================================================
 // Runs the real protocol glue with the WebAssembly global removed, which is the
 // state of a WKWebView under iOS Lockdown Mode. The twin is a build artefact
@@ -15,7 +15,7 @@ const glueUrl = new URL('./protocol/wasm_glue.js', import.meta.url);
 const twinUrl = new URL('./protocol/wasm_glue_asm.js', import.meta.url);
 const skip = existsSync(fileURLToPath(twinUrl))
   ? false
-  : `${fileURLToPath(twinUrl)} is absent — build tentaflow-core with wasm2js installed`;
+  : `${fileURLToPath(twinUrl)} is absent - build tentaflow-core with wasm2js installed`;
 
 test('glue initialises and decodes without a WebAssembly global', { skip }, async () => {
   const native = globalThis.WebAssembly;

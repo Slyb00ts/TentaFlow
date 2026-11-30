@@ -1,4 +1,4 @@
-// ===== File: hf.rs — `forge pull`: download models from the HuggingFace Hub =====
+// ===== File: hf.rs - `forge pull`: download models from the HuggingFace Hub =====
 // Resolves an HF repo to its files via the Hub tree API, downloads a single
 // GGUF (explicit or auto-selected) or a full safetensors snapshot directory,
 // resumes partial downloads via HTTP Range, and verifies size / LFS sha256.
@@ -145,12 +145,12 @@ fn parse_next_link(header: &str) -> Option<String> {
 fn auth_hint(status: u16, repo: &str, action: &str) -> Result<()> {
     match status {
         401 => bail!(
-            "{action} for {repo}: HTTP 401 Unauthorized. This repo needs authentication — \
+            "{action} for {repo}: HTTP 401 Unauthorized. This repo needs authentication - \
              pass --token <hf_token> or set HF_TOKEN (create one at \
              https://huggingface.co/settings/tokens)."
         ),
         403 => bail!(
-            "{action} for {repo}: HTTP 403 Forbidden. This is a gated/private repo — accept its \
+            "{action} for {repo}: HTTP 403 Forbidden. This is a gated/private repo - accept its \
              license at https://huggingface.co/{repo} and use a --token / HF_TOKEN that has access."
         ),
         _ => Ok(()),
@@ -242,7 +242,7 @@ async fn download_file(client: &reqwest::Client, f: &RemoteFile<'_>, dest: &Path
     }
 
     // If we asked for a range but the server ignored it (200 not 206), it will
-    // resend from byte 0 — restart the part file rather than corrupt it.
+    // resend from byte 0 - restart the part file rather than corrupt it.
     let resuming = resume_from > 0 && status == reqwest::StatusCode::PARTIAL_CONTENT;
     if resume_from > 0 && !resuming {
         resume_from = 0;
@@ -338,7 +338,7 @@ fn print_progress(label: &str, done: u64, total: u64, start: Instant) {
     std::io::stderr().flush().ok();
 }
 
-/// Streaming sha256 of a file (weights are multi-GB — never buffer whole).
+/// Streaming sha256 of a file (weights are multi-GB - never buffer whole).
 async fn sha256_file(path: &Path) -> Result<String> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || -> Result<String> {
@@ -472,12 +472,12 @@ pub async fn pull(
         .collect();
     if !wanted.iter().any(|e| e.path.ends_with(".safetensors")) {
         bail!(
-            "{repo}@{revision} has no .safetensors weights and no .gguf files — unsupported repo \
+            "{repo}@{revision} has no .safetensors weights and no .gguf files - unsupported repo \
              layout for the FORGE loader"
         );
     }
     if !wanted.iter().any(|e| e.path == "config.json") {
-        bail!("{repo}@{revision} snapshot has no config.json — cannot be loaded by FORGE");
+        bail!("{repo}@{revision} snapshot has no config.json - cannot be loaded by FORGE");
     }
     eprintln!("downloading snapshot: {} files", wanted.len());
     for entry in &wanted {

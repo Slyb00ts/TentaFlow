@@ -12,7 +12,7 @@ mod audio_ring;
 
 use audio_ring::PrepadRing;
 
-const PREPAD: usize = 4000; // 250ms @ 16 kHz — wartosc PREPAD_SAMPLES w main.rs
+const PREPAD: usize = 4000; // 250ms @ 16 kHz - wartosc PREPAD_SAMPLES w main.rs
 const CHUNK: usize = 1024; // typowy rozmiar chunka WS audio z bota
 
 fn make_chunk() -> Vec<i16> {

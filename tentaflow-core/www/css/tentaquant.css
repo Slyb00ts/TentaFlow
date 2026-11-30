@@ -1,5 +1,5 @@
 /* =============================================================================
- * TentaQuant screen — laboratory list (Q01), laboratory dashboard (Q02),
+ * TentaQuant screen - laboratory list (Q01), laboratory dashboard (Q02),
  * projects (Q03), one project with its notebook (Q06) and circuit Studio (Q07),
  * plus the windows (Q04, Q05). Everything is scoped under
  * `.tq-root` (or `.tq-modal`, since a tf-window lives outside the screen) so
@@ -55,7 +55,7 @@
 .tq-root .tier.t0 { color: var(--tq-browser); border-color: color-mix(in srgb, var(--tq-browser) 35%, transparent); background: color-mix(in srgb, var(--tq-browser) 10%, transparent); }
 .tq-root .tier.t1 { color: var(--tq-core); border-color: color-mix(in srgb, var(--tq-core) 35%, transparent); background: color-mix(in srgb, var(--tq-core) 10%, transparent); }
 /* A tier the laboratory cannot reach right now keeps its identity but loses its
-   colour — greying it out entirely made "no node ready" look like "no such tier". */
+   colour - greying it out entirely made "no node ready" look like "no such tier". */
 .tq-root .tier.off { color: var(--text-3); border-color: var(--border); background: transparent; }
 
 /* ----- Laboratory / project cards --------------------------------------- */
@@ -196,8 +196,8 @@
 .tq-modal .tq-candidate:hover, .tq-modal .tq-candidate:focus-visible { border-color: var(--accent-1); }
 .tq-modal .tq-candidate > tf-button { margin-left: auto; flex-shrink: 0; }
 .tq-modal .tq-candidate-meta { min-width: 0; }
-/* Somebody the laboratory does not admit stays selectable — the share is stored
-   dormant — so the row is marked, never disabled. */
+/* Somebody the laboratory does not admit stays selectable - the share is stored
+   dormant - so the row is marked, never disabled. */
 .tq-modal .tq-candidate.is-outside { border-color: color-mix(in srgb, var(--warning) 45%, var(--border)); }
 .tq-modal .tq-candidate-warning {
   display: flex; align-items: flex-start; gap: 5px; margin-top: 3px;

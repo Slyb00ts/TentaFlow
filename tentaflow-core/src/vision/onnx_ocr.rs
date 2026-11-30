@@ -1,19 +1,19 @@
 // =============================================================================
 // Plik: vision/onnx_ocr.rs
 // Opis: OcrRunner oparty o PaddleOCR PP-OCRv5 (klasyczny pipeline det -> cls ->
-//       rec). Backend inferencji wybierany cfg/feature — TAK SAMO jak
+//       rec). Backend inferencji wybierany cfg/feature - TAK SAMO jak
 //       `ocr_plate`/`classifier_stan`/`adr_ocr`:
 //         * `vision-ort` (ONNX Runtime, crate `ort`) → pula sesji ort
 //           (TensorRT→CUDA→CPU) osobno per model (det/rec/cls). OCR biegnie na
 //           GPU; forward NIE serializuje się na jednowątkowym egzekutorze CPU. To
-//           ścieżka produkcyjna — WSZYSTKIE modele vision idą wtedy na GPU.
+//           ścieżka produkcyjna - WSZYSTKIE modele vision idą wtedy na GPU.
 //         * inaczej → `tract-onnx` (pure Rust, CPU) na tych samych plikach ONNX.
 //       Cross-platform na nie-Apple (Linux/Windows); na macOS/iOS OCR pokrywa
 //       apple-ocr (Vision). Modele i slownik znakow sa pobierane deploy-time do
 //       `vision_models_dir()` (mechanizm `ensure_onnx_ocr_bundle`).
 //
 //       Pipeline (referencja: PaddleOCR `tools/infer/predict_system.py`),
-//       IDENTYCZNY dla obu backendów — zmienia się tylko warstwa inferencji:
+//       IDENTYCZNY dla obu backendów - zmienia się tylko warstwa inferencji:
 //         1. Detekcja DB: obraz -> mapa prawdopodobienstwa tekstu -> kontury ->
 //            obroty/wycinki linii tekstu (quad boxes).
 //         2. Klasyfikacja kata (opcjonalna): wycinek 0/180 stopni -> ewentualny
@@ -48,7 +48,7 @@ type Runnable = RunnableModel<TypedFact, Box<dyn TypedOp>>;
 /// Backend-specific per-model inference handle. Under `vision-ort` it is
 /// an ort `SessionPool` (TensorRT→CUDA→CPU, GPU); otherwise a tract `Runnable`
 /// (pure Rust, CPU). The whole orchestration (`detect`/`maybe_rotate`/`recognize`)
-/// is backend-agnostic — only the `*_forward` helpers differ per backend.
+/// is backend-agnostic - only the `*_forward` helpers differ per backend.
 #[cfg(feature = "vision-ort")]
 type OcrModel = crate::vision::ort_common::SessionPool;
 #[cfg(not(feature = "vision-ort"))]
@@ -69,7 +69,7 @@ fn ppocr_pool_size() -> usize {
 /// wymiarem batcha (`DynamicDimension.0`). Gdy ustawimy konkretne wejscie
 /// `[1,3,H,W]`, analizator HIR tracta probuje zunifikowac WYLICZONY ksztalt
 /// wyjscia pierwszego konwolutu (`1,16,...`) z zapisanym w `value_info`
-/// (`DynamicDimension.0,16,...`) i pada na `Conv.0 ConvHir` — symboliczny batch
+/// (`DynamicDimension.0,16,...`) i pada na `Conv.0 ConvHir` - symboliczny batch
 /// nie unifikuje sie z `1`. Czyscimy wiec wszystkie fakty wyjsc posrednich
 /// (kasujac symboliczne podpowiedzi z `value_info`) i pozwalamy tractowi
 /// wywnioskowac ksztalty wylacznie z konkretnego wejscia.
@@ -99,7 +99,7 @@ fn load_fixed_input(path: &Path, h: u32, w: u32) -> Result<Arc<Runnable>> {
     Ok(model.into_optimized()?.into_runnable()?)
 }
 
-/// Nazwy plikow bundla PP-OCRv5 w `vision_models_dir()`. `cls` jest opcjonalny —
+/// Nazwy plikow bundla PP-OCRv5 w `vision_models_dir()`. `cls` jest opcjonalny -
 /// bez niego pomijamy korekte kata. `dict` jest wymagany dla dekodowania rec.
 const DET_FILE: &str = "ppocrv5_det.onnx";
 const REC_FILE: &str = "ppocrv5_rec.onnx";
@@ -137,7 +137,7 @@ const CLS_INPUT_W: u32 = 192;
 const CLS_THRESH: f32 = 0.9;
 
 /// Wykryta linia tekstu w pikselach oryginalu (osiowo-rownolegle bbox po
-/// post-processingu DB). Quad jest aproksymowany prostokatem — PP-OCRv5 mobile
+/// post-processingu DB). Quad jest aproksymowany prostokatem - PP-OCRv5 mobile
 /// na typowych dokumentach/tablicach ma niewielki skos, a rec i tak skaluje
 /// wycinek do staloprzecinkowego pasa.
 #[derive(Debug, Clone, Copy)]
@@ -149,7 +149,7 @@ struct TextBox {
 }
 
 struct DetSession {
-    /// Sesja detekcji: pula ort (GPU) albo tract `Runnable` (CPU) — patrz [`OcrModel`].
+    /// Sesja detekcji: pula ort (GPU) albo tract `Runnable` (CPU) - patrz [`OcrModel`].
     model: Arc<OcrModel>,
     /// Statyczny rozmiar wejscia wyznaczony z `DET_LIMIT_SIDE`.
     input_side: u32,
@@ -161,7 +161,7 @@ pub struct OnnxOcrEngine {
     cls_path: Option<PathBuf>,
     dict: Vec<String>,
     // Sesje budowane leniwie przy pierwszym `read`, potem wspoldzielone przez
-    // `Arc`. `Mutex<Option<...>>` zamiast OnceCell — get_or_try_init nie jest
+    // `Arc`. `Mutex<Option<...>>` zamiast OnceCell - get_or_try_init nie jest
     // stabilne na std::OnceLock, a budowa sesji moze sie nie powiesc (I/O).
     det: Mutex<Option<Arc<DetSession>>>,
     rec: Mutex<Option<Arc<OcrModel>>>,
@@ -170,7 +170,7 @@ pub struct OnnxOcrEngine {
 
 impl OnnxOcrEngine {
     /// Buduje silnik na podstawie plikow bundla z `vision_models_dir()`. Sesje
-    /// NIE sa jeszcze tworzone — laduja sie leniwie przy pierwszym `read`.
+    /// NIE sa jeszcze tworzone - laduja sie leniwie przy pierwszym `read`.
     /// Slownik znakow jest wczytywany od razu (maly plik, walidacja
     /// kompletnosci bundla zanim deploy oznaczy usluge RUNNING).
     pub fn from_dir(dir: &Path) -> Result<Self> {
@@ -192,7 +192,7 @@ impl OnnxOcrEngine {
             ));
         }
         let dict = load_dictionary(&dict_path)
-            .with_context(|| format!("onnx-ocr: slownik {}", dict_path.display()))?;
+            .with_context(|| format!("onnx-ocr: słownik {}", dict_path.display()))?;
 
         Ok(Self {
             det_path,
@@ -205,7 +205,7 @@ impl OnnxOcrEngine {
         })
     }
 
-    /// Katalog bundla (rodzic plików ONNX) — baza dla per-model engine-cache TRT.
+    /// Katalog bundla (rodzic plików ONNX) - baza dla per-model engine-cache TRT.
     #[cfg(feature = "vision-ort")]
     fn model_dir(&self) -> &Path {
         self.det_path.parent().unwrap_or_else(|| Path::new("."))
@@ -227,7 +227,7 @@ impl OnnxOcrEngine {
     }
 
     /// Ort: pula sesji na `ppocrv5_det.onnx`. Wejscie jest STALE `[1,3,side,side]`
-    /// (batch 1, ustalony bok z `DET_LIMIT_SIDE`), wiec bez profilu TRT (`None`) —
+    /// (batch 1, ustalony bok z `DET_LIMIT_SIDE`), wiec bez profilu TRT (`None`) -
     /// TensorRT buduje JEDEN engine dla tego kształtu leniwie na pierwszym forward
     /// (jeden engine per distinct shape). OCR zostaje w FP32 (`ocr_fp16()`).
     #[cfg(feature = "vision-ort")]
@@ -333,7 +333,7 @@ impl OnnxOcrEngine {
         let expected = width as usize * height as usize * 3;
         if rgb.len() < expected {
             return Err(anyhow!(
-                "onnx-ocr: bufor RGB za maly ({} < {}x{}x3={})",
+                "onnx-ocr: bufor RGB za mały ({} < {}x{}x3={})",
                 rgb.len(),
                 width,
                 height,
@@ -395,7 +395,7 @@ impl OnnxOcrEngine {
         let side = det.input_side;
         let (ow, oh) = img.dimensions();
 
-        // Skala zachowujaca aspekt do kwadratu `side x side` (bez paddingu —
+        // Skala zachowujaca aspekt do kwadratu `side x side` (bez paddingu -
         // dopelniamy zerami do pelnego kwadratu, mapa wyjsciowa ma ten sam
         // rozmiar co wejscie dla DB PP-OCRv5).
         let scale = (side as f32 / ow as f32).min(side as f32 / oh as f32);
@@ -408,10 +408,10 @@ impl OnnxOcrEngine {
         // ImageNet. Padding (poza nw x nh) zostaje zerem.
         let nchw = det_input_nchw(&resized, side);
         let prob = self.det_forward(&det, nchw, side)?;
-        // DB zwraca (1,1,side,side) — mapa prawdopodobienstwa.
+        // DB zwraca (1,1,side,side) - mapa prawdopodobienstwa.
         if prob.len() < (side * side) as usize {
             return Err(anyhow!(
-                "onnx-ocr: det output ma {} elementow, oczekiwano {}",
+                "onnx-ocr: det output ma {} elementów, oczekiwano {}",
                 prob.len(),
                 side * side
             ));
@@ -463,7 +463,7 @@ impl OnnxOcrEngine {
             let outputs = session
                 .run(ort::inputs! { input_name => value })
                 .map_err(|e| anyhow!("onnx-ocr: det session.run: {e}"))?;
-            // DB emituje (1,1,side,side) — bierzemy płaski slice mapy.
+            // DB emituje (1,1,side,side) - bierzemy płaski slice mapy.
             let (_shape, prob) = outputs[output_name.as_str()]
                 .try_extract_tensor::<f32>()
                 .map_err(|e| anyhow!("onnx-ocr: det extract prob: {e}"))?;
@@ -623,7 +623,7 @@ impl OnnxOcrEngine {
             // PP-OCRv5 rec: (1, T, C) gdzie C = liczba klas (slownik + blank na 0).
             if shape.len() != 3 {
                 return Err(anyhow!(
-                    "onnx-ocr: rec output ksztalt {shape:?}, oczekiwano (1,T,C)"
+                    "onnx-ocr: rec output kształt {shape:?}, oczekiwano (1,T,C)"
                 ));
             }
             Ok((data.to_vec(), shape[1] as usize, shape[2] as usize))
@@ -647,7 +647,7 @@ impl OnnxOcrEngine {
         let shape = out.shape().to_vec();
         if shape.len() != 3 {
             return Err(anyhow!(
-                "onnx-ocr: rec output ksztalt {:?}, oczekiwano (1,T,C)",
+                "onnx-ocr: rec output kształt {:?}, oczekiwano (1,T,C)",
                 shape
             ));
         }
@@ -683,7 +683,7 @@ fn load_dictionary(path: &Path) -> Result<Vec<String>> {
         std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     let mut chars: Vec<String> = content.lines().map(|l| l.to_string()).collect();
     if chars.is_empty() {
-        return Err(anyhow!("slownik pusty"));
+        return Err(anyhow!("słownik pusty"));
     }
     // PaddleOCR dolacza znak spacji na koncu (use_space_char=true).
     chars.push(" ".to_string());
@@ -870,7 +870,7 @@ fn extract_boxes(prob: &[f32], w: u32, h: u32) -> Vec<TextBox> {
     boxes
 }
 
-/// Globalna instancja silnika OCR — leniwie tworzona przy rejestracji, dzielona
+/// Globalna instancja silnika OCR - leniwie tworzona przy rejestracji, dzielona
 /// przez `Arc` z VisionDispatcherem. `OnceLock` zeby kolejne deploye tego samego
 /// serwisu nie re-budowaly sesji.
 static ENGINE: OnceLock<Arc<OnnxOcrEngine>> = OnceLock::new();

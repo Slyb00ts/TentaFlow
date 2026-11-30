@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Edit Service modal + wizard krok Advanced (uzupełniony)</title>
+<title>TentaFlow - Edit Service modal + wizard krok Advanced (uzupełniony)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -120,7 +120,7 @@ code, .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
 .adv-kpi.danger .k-value { color: var(--danger); }
 .adv-kpi.accent .k-value { color: var(--accent-2); }
 
-/* VRAM bar (segmentowany — weights+kv+act+free) */
+/* VRAM bar (segmentowany - weights+kv+act+free) */
 .adv-vram-bar-wrap { margin-top: 8px; }
 .adv-vram-head {
   display: flex; justify-content: space-between; align-items: center;
@@ -360,10 +360,10 @@ tf-toggle { display: inline-block; }
 <div class="intro">
   <h1>Edit Service modal + wizard krok Advanced (z external GPU info)</h1>
   <p class="lead">
-    <strong>Stan A</strong>: krok <code>Advanced</code> deploy wizardu — <em>wszystko co już jest</em>
+    <strong>Stan A</strong>: krok <code>Advanced</code> deploy wizardu - <em>wszystko co już jest</em>
     (summary, VRAM calculator z 5 KPI, tryb Auto/Manual z recommended
     args, speculative decoding) plus <strong>nowy mały panel "External GPU usage"</strong> pokazujący
-    co już zajmuje GPU (sunshine, chrome) — refresh co 2 s z <code>nvidia-smi --query-compute-apps</code>.
+    co już zajmuje GPU (sunshine, chrome) - refresh co 2 s z <code>nvidia-smi --query-compute-apps</code>.
     <strong>Stan B</strong>: nowy modal Edit Service (po deploy) który reużywa tej samej sekcji VRAM/Mode/Spec.
   </p>
 </div>
@@ -371,7 +371,7 @@ tf-toggle { display: inline-block; }
 <div class="grid">
 
   <!-- =========================================================== -->
-  <!-- STAN A: Wizard krok Advanced — pełen layout + nowy External -->
+  <!-- STAN A: Wizard krok Advanced - pełen layout + nowy External -->
   <!-- =========================================================== -->
   <section>
     <div class="section-title">Stan A · Wizard krok Advanced (auto mode) z dorzuconym External GPU usage</div>
@@ -527,7 +527,7 @@ tf-toggle { display: inline-block; }
           </div>
           <div class="adv-hint" style="margin-top: 8px;">
             Drafter musi być kompatybilny z modelem (np. ten sam tokenizer / wytrenowany pod target).
-            Brak parowania — startup vLLM zakończy się błędem. Zysk do 2× szybszy decode bez utraty jakości.
+            Brak parowania - startup vLLM zakończy się błędem. Zysk do 2× szybszy decode bez utraty jakości.
           </div>
         </div>
       </div>
@@ -543,10 +543,10 @@ tf-toggle { display: inline-block; }
 
 
   <!-- =========================================================== -->
-  <!-- STAN B: Edit Service modal — reuse tych samych komponentów  -->
+  <!-- STAN B: Edit Service modal - reuse tych samych komponentów  -->
   <!-- =========================================================== -->
   <section>
-    <div class="section-title">Stan B · Edit Service modal — reużywa Advanced sekcji + dodaje Model picker</div>
+    <div class="section-title">Stan B · Edit Service modal - reużywa Advanced sekcji + dodaje Model picker</div>
     <div class="modal-shell">
       <div class="modal-head">
         <div class="dot warn"></div>
@@ -729,7 +729,7 @@ tf-toggle { display: inline-block; }
                 <span class="ctx-chip exceeds">512k</span>
                 <span class="ctx-chip exceeds">1M</span>
               </div>
-              <div class="adv-hint">Live KV estimate: 14.6 GB (przekracza dostępny VRAM — zmniejsz lub zwiększ utilization).</div>
+              <div class="adv-hint">Live KV estimate: 14.6 GB (przekracza dostępny VRAM - zmniejsz lub zwiększ utilization).</div>
             </div>
 
             <div class="adv-row-2">

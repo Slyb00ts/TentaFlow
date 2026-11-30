@@ -1,5 +1,5 @@
 # =============================================================================
-# Manifest serwisu YOLOv8-face — detekcja twarzy w obrazie.
+# Manifest serwisu YOLOv8-face - detekcja twarzy w obrazie.
 # Embedded native: model ONNX wkompilowany w binarke przez build.rs,
 # inference przez tract-onnx (pure Rust, wszystkie platformy).
 # =============================================================================
@@ -8,7 +8,7 @@
 id = "yolov8-face"
 category = "vision"
 name = "YOLOv8 Face"
-description_pl = "Detekcja twarzy w obrazie. Lekki model ~12 MB, wykrywa twarze + 5 keypointow (oczy, nos, usta)."
+description_pl = "Detekcja twarzy w obrazie. Lekki model ~12 MB, wykrywa twarze + 5 keypointów (oczy, nos, usta)."
 description_en = "Face detection. Lightweight ~12 MB model, returns faces + 5 keypoints (eyes, nose, mouth)."
 homepage = "https://github.com/akanametov/yolov8-face"
 license = "AGPL-3.0"

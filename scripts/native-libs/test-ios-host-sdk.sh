@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ============ File: test-ios-host-sdk.sh — Verify macOS code generation during iOS cross-compilation. ============
+# ============ File: test-ios-host-sdk.sh - Verify macOS code generation during iOS cross-compilation. ============
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"

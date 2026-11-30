@@ -1,4 +1,4 @@
-// ============ File: simulation_schema.rs — connection-local simulation metadata and trace schema ============
+// ============ File: simulation_schema.rs - connection-local simulation metadata and trace schema ============
 
 use anyhow::{bail, ensure, Context, Result};
 use rusqlite::Connection;

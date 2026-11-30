@@ -130,7 +130,7 @@ test('the topology tab carries properties and the danger zone, and no invented a
   screen.dispose();
 });
 
-test('a topology cell follows n06:223 — media badge, temperature, state chip only when degraded', async () => {
+test('a topology cell follows n06:223 - media badge, temperature, state chip only when degraded', async () => {
   const screen = makeScreen();
   const body = mount();
   await drawPoolDetail(screen, body);
@@ -323,8 +323,8 @@ test('a poll that only moves the IO numbers leaves the topology pane standing', 
   screen.dispose();
 });
 
-// A log or special vdev on a spinning disk buys nothing — a SLOG exists to cut
-// write latency, a special vdev to serve metadata — and neither can be removed
+// A log or special vdev on a spinning disk buys nothing - a SLOG exists to cut
+// write latency, a special vdev to serve metadata - and neither can be removed
 // from a raidz pool afterwards. The dialog offered both roles against any free
 // disk, which is the opposite of what `pool.hint_special` promises.
 const pickDisk = (win, diskId, checked) => {
@@ -390,8 +390,8 @@ function liveScreen(live, { disks } = {}) {
 }
 
 // B1 (critic n01-n10): a running scrub moved `progressPct` / `etaSecs` on
-// every 5 s poll, and the whole topology pane — every vdev cell, every
-// button, the live chart, the properties table and the danger zone — was
+// every 5 s poll, and the whole topology pane - every vdev cell, every
+// button, the live chart, the properties table and the danger zone - was
 // re-parsed from one joined string each time.
 test('a running scrub moves its percentage in place: cells, buttons, chart and properties keep their nodes', async () => {
   let progressPct = 42;
@@ -501,7 +501,7 @@ test('a disk SMART warns about shows the warning tone inside an ONLINE leaf, and
   assert.equal(chip.getAttribute('status'), 'warn', 'a status tf-chip accepts (its allowlist has no "warning")');
   assert.ok(chip.querySelector('.tf-chip.warn'), 'and the component really renders it as warn, not the neutral fallback');
   // M5 / backlog M1: the chip shows the translated grade and the first
-  // reason worded from its code, like the n03/n04 chips — never the server's
+  // reason worded from its code, like the n03/n04 chips - never the server's
   // English SMART text, which goes in `title=` only, for support.
   assert.equal(chip.getAttribute('label'), 'Uwaga: 8 realok.', 'the chip names the grade and the reason in the reader\'s language');
   assert.equal(chip.getAttribute('title'), '8 reallocated sectors; 54°C', 'the server reason lives in the title only');
@@ -517,8 +517,8 @@ test('a disk SMART warns about shows the warning tone inside an ONLINE leaf, and
   noReasons = false;
 
   // n06's hot disk (sdf, 54°C): a warning whose only reason is temperature,
-  // exactly as the node sends it, is the dot and nothing else — no chip, no
-  // border — with the temperature in the sub-line.
+  // exactly as the node sends it, is the dot and nothing else - no chip, no
+  // border - with the temperature in the sub-line.
   hotOnly = true;
   await screen.poll();
   assert.ok(dot().classList.contains('warn'), 'the dot says it is warm');
@@ -539,7 +539,7 @@ test('a disk SMART warns about shows the warning tone inside an ONLINE leaf, and
 // MAJOR 20 / M16 (critic n11-n19): the replace wizard did `win.innerHTML =`
 // on every 1.5 s tick (the log lost its scroll position), and it stayed on
 // step 2 for the whole resilver because it looked at the scan only after the
-// job — which spans the resilver — had finished.
+// job - which spans the resilver - had finished.
 test('the replace wizard patches its tick in place and reaches step 3 while the job is still resilvering', async () => {
   const realSetTimeout = globalThis.setTimeout;
   const realNow = Date.now;
@@ -578,7 +578,7 @@ test('the replace wizard patches its tick in place and reaches step 3 while the 
     assert.equal(win.querySelector('.install-step-body tf-progress-bar') === bar, true, 'the bar is the same node');
     assert.equal(bar.getAttribute('value'), '30', 'and shows the new progress');
     assert.equal(win.querySelector('.install-step-body .job-log') === log, true, 'the log is the same node');
-    assert.equal(log.firstChild === firstText, true, 'the text already on screen is untouched — the tail is appended');
+    assert.equal(log.firstChild === firstText, true, 'the text already on screen is untouched - the tail is appended');
     assert.match(log.textContent, /resilver started$/);
     assert.equal(win.querySelector('[data-wizard-cancel]') === cancel, true, 'the footer buttons survive the tick');
     assert.equal([...win.querySelectorAll('.install-step')].every((el, i) => el === rail[i]), true, 'the step rail survives the tick');
@@ -646,7 +646,7 @@ test('the replace wizard asks for the job every tick but for the pool only every
 // ---------------------------------------------------------------------------
 // Machine-identifier hard rule (critic M4): a bare-leaf vdev's `id` is the
 // leaf's own path (often a by-id serial/WWN path), never a name zpool made
-// up — the old `cache-0` fixture hid this because it happened to read like a
+// up - the old `cache-0` fixture hid this because it happened to read like a
 // harmless label.
 // ---------------------------------------------------------------------------
 
@@ -676,13 +676,13 @@ test('a bare-leaf vdev header names its role, never the by-id path zpool prints 
   assert.equal(spareLabel.getAttribute('title'), null, 'the id is not even a tooltip');
   assert.equal(label('nvme-eui.0000000000000001').textContent, 'Cache (L2ARC) 1', 'an ordinal tells apart two bare vdevs of the same role');
   assert.equal(label('nvme-eui.0000000000000002').textContent, 'Cache (L2ARC) 2');
-  // MINOR 10: the role already names the bare leaf in the mono span above —
+  // MINOR 10: the role already names the bare leaf in the mono span above -
   // `vg-type` must not repeat it, only the layout ("Pojedynczy dysk").
   assert.equal(vgType('wwn-0x5000c500a1b2c3d4'), 'Pojedynczy dysk', 'vg-type shows only the layout for a bare leaf, not "Zapasowy" again');
   assert.ok(!vgType('wwn-0x5000c500a1b2c3d4').includes('Zapasowy'), 'the role is not repeated in the header');
   assert.equal(vgType('nvme-eui.0000000000000001'), 'Pojedynczy dysk', 'same for a bare cache leaf');
   assert.ok(!vgType('nvme-eui.0000000000000001').includes('Cache'), 'the role is not repeated in the header');
-  // A composite (non-bare) vdev still carries its role in vg-type — only a
+  // A composite (non-bare) vdev still carries its role in vg-type - only a
   // bare leaf's own role, already shown in the mono label, is dropped here.
   assert.equal(vgType('raidz1-0'), 'RAIDZ1', 'a data vdev never had the role prefix (unaffected by MINOR 10)');
   screen.dispose();
@@ -691,7 +691,7 @@ test('a bare-leaf vdev header names its role, never the by-id path zpool prints 
 // ---------------------------------------------------------------------------
 // A missing leaf (M4): `zpool status` can no longer resolve the device and
 // prints its numeric GUID instead. `leaf()` (tentaflow-core/src/tentanas/
-// pools.rs) keeps that GUID verbatim in `name` — it must never reach the
+// pools.rs) keeps that GUID verbatim in `name` - it must never reach the
 // screen as visible text, in the cell or in the replace wizard.
 //
 // The node names such a leaf by what it remembers (`lastKnownName`, from
@@ -747,7 +747,7 @@ test('a missing leaf is named by the disk the node remembers, marked as remember
 // MAJOR 3: a REMOVED or FAULTED leaf whose by-id symlink is gone. `zpool`
 // still prints it BY PATH, but `kernel_name_of` cannot canonicalise it
 // (zfs.rs:209-219), and `strip_partition_suffix` only folds the kernel's
-// own naming schemes, never a by-id name (zfs.rs:226-229) — the core keeps
+// own naming schemes, never a by-id name (zfs.rs:226-229) - the core keeps
 // the by-id basename verbatim, e.g. `wwn-0x…-part1` or `ata-…-part1`. That
 // is a machine identifier exactly like the GUID shape, so it must never
 // reach the cell as text either.
@@ -804,7 +804,7 @@ test('the replace wizard never shows a by-id leaf\'s raw path: window title and 
 });
 
 // Critic wave 5, MINOR 9: a sentence that already says "disk" names a leaf
-// with no current name without the noun again — "Wymień dysk nr 3 (ostatnio
+// with no current name without the noun again - "Wymień dysk nr 3 (ostatnio
 // sdk)", never "Wymień dysk brak dysku (ostatnio sdk)".
 test('the replace wizard names a missing leaf noun-free inside its own sentences', async () => {
   const guid = '12156453278383891134';
@@ -890,8 +890,8 @@ test('a device-mapper kernel name is a disk, a device-mapper by-id link is an id
   }
   for (const id of [
     'dm-name-luks-root', 'dm-uuid-CRYPT-LUKS2-abc', 'wwn-0x5000c500a1b2c3d4-part1', 'ata-WDC_WD80-part1', '12837465019283746501',
-    // MAJOR 3 residual (MINOR C): a bare partition-UUID leaf name — how
-    // TrueNAS builds its pools — plus the by-id/by-path prefixes the
+    // MAJOR 3 residual (MINOR C): a bare partition-UUID leaf name - how
+    // TrueNAS builds its pools - plus the by-id/by-path prefixes the
     // original `BY_ID_NAME_RE` missed.
     '4fa78b34-9e2a-4c1d-8f3a-1b2c3d4e5f6a',
     'virtio-serial-0',
@@ -950,7 +950,7 @@ test('a missing leaf is named, not printed by its id, in the clear toast and the
 });
 
 // Owner decision (wave 5, d): a replace onto a hot spare leaves the old leaf
-// in the pool's spare group until `zpool detach` — the result must not say the
+// in the pool's spare group until `zpool detach` - the result must not say the
 // disk "can be pulled"; since wave 7 it points to "Odłącz stary dysk". A replace onto a
 // free disk detaches the old leaf itself, and there it can.
 test('the replace result says a disk can be pulled only when the old leaf really left the pool', async () => {
@@ -1011,7 +1011,7 @@ test('the offline confirm names a leaf by its shown name, never by its by-id nam
 });
 
 // Owner decision (wave 7): the disk a hot spare replaced gets "Odłącz stary
-// dysk" — only where the node marked it `detachable` — with a confirm that
+// dysk" - only where the node marked it `detachable` - with a confirm that
 // names it as its cell does, and a PoolDetachRequest naming the leaf.
 test('only the leaf the node marks detachable offers "Odłącz stary dysk", confirmed by its name', async () => {
   const { TfWindow } = await import('/js/components/tf-window.js');

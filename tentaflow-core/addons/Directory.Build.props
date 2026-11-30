@@ -1,6 +1,6 @@
 <Project>
 
-  <!-- ===== File: Directory.Build.props — NativeAOT-LLVM compiler shared by every C# addon ===== -->
+  <!-- ===== File: Directory.Build.props - NativeAOT-LLVM compiler shared by every C# addon ===== -->
   <!-- The compiler version lives in scripts/versions.env (one place for every
        toolchain pin); it is read here instead of being repeated per csproj.
        The host package follows the machine that compiles

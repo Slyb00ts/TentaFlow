@@ -24,10 +24,10 @@ platforms = ["linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64"]
 backend = "cuda"
 # B300/sm_103 wymaga torch cu130 (cu124/torch 2.4 nie ma kerneli sm_103); spojne z Dockerfile.
 extra_index = "https://download.pytorch.org/whl/cu130"
-# Od coqui-tts 0.27.4 PyTorch nie jest pulled jako runtime dep — musimy
+# Od coqui-tts 0.27.4 PyTorch nie jest pulled jako runtime dep - musimy
 # zainstalowac go sami. coqui-tts 0.27.4 pinuje torch>=2.2 bez gornej granicy,
 # wiec 2.11 jest OK. transformers force-pinowany nizej (isin_mps_friendly).
-# torchcodec: od torch 2.9 coqui-tts (TTS) wymaga go do audio IO — bez niego
+# torchcodec: od torch 2.9 coqui-tts (TTS) wymaga go do audio IO - bez niego
 # `from TTS.api import TTS` rzuca ImportError. Wymaga ffmpeg libs na hoscie.
 extras = ["torch==2.11.0", "torchaudio==2.11.0", "torchcodec"]
 # Coqui-TTS 0.27.4 wymaga transformers >=4.50, co przy main install

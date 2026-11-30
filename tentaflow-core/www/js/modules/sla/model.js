@@ -1,4 +1,4 @@
-// ===== File: modules/sla/model.js — SLA policy wording, coded-error mapping and view models (pure, no DOM) =====
+// ===== File: modules/sla/model.js - SLA policy wording, coded-error mapping and view models (pure, no DOM) =====
 //
 // Every function here turns wire data (`SlaBody` responses, `FlowSummary.slaBrief`,
 // `BusConsumerStatus`) into the words the screens print, so the same sentence
@@ -35,7 +35,7 @@ export const editorField = (wireField) => EDITOR_FIELD[wireField] ?? wireField;
 /** "30 s", "10 min", "2 h", "500 ms": the shortest exact form of a duration. */
 export function durationText(ms) {
   const value = Number(ms);
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   if (value >= 3_600_000 && value % 3_600_000 === 0) return T('dur_h', { value: num(value / 3_600_000) });
   if (value >= 120_000 && value % 60_000 === 0) return T('dur_min', { value: num(value / 60_000) });
   if (value >= 1000 && value % 1000 === 0) return T('dur_s', { value: num(value / 1000) });
@@ -50,7 +50,7 @@ export const windowShort = (secs) => (CALL_WINDOWS.includes(secs) ? T(`window_sh
 /** "14:11" or, with seconds, "14:11:00" in the reader's locale. */
 export function clockText(epochMs, withSeconds = false) {
   const at = new Date(Number(epochMs));
-  if (!Number.isFinite(at.getTime())) return '—';
+  if (!Number.isFinite(at.getTime())) return '-';
   return new Intl.DateTimeFormat(I18n.getLanguage(), {
     hour: '2-digit', minute: '2-digit', ...(withSeconds ? { second: '2-digit' } : {}), hour12: false,
   }).format(at);
@@ -94,7 +94,7 @@ export function thresholdsText(spec) {
   if (spec.latencyP95Ms != null) parts.push(T('threshold_p95', { value: num(spec.latencyP95Ms) }));
   if (spec.errorRatePct != null) parts.push(T('threshold_errors', { value: num(spec.errorRatePct) }));
   return {
-    main: parts.length ? parts.join(' · ') : '—',
+    main: parts.length ? parts.join(' · ') : '-',
     sub: spec.timeoutMs == null ? '' : T('timeout_detail', { value: durationText(spec.timeoutMs) }),
   };
 }
@@ -246,7 +246,7 @@ export function slaView(flow, policies, status = null) {
 // "Stan SLA" of the execution history: one row per node
 // ---------------------------------------------------------------------------
 
-const DASH = '—';
+const DASH = '-';
 
 /** "3,1 %" for a rate the evaluator measured (one decimal at most). */
 export const percentText = (value) => (value == null ? DASH : `${formatPercent(Number(value))} %`);

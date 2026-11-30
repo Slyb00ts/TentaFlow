@@ -1,9 +1,11 @@
 // =============================================================================
 // File: tf-color-input.js
-// Description: <tf-color-input> — color picker with swatch preview.
+// Description: <tf-color-input> - color picker with swatch preview.
 //   Attributes: value (hex), label, disabled.
 //   Events: change (detail: {value}).
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfColorInput extends HTMLElement {
   static get observedAttributes() {
@@ -54,7 +56,7 @@ class TfColorInput extends HTMLElement {
     const swatch = document.createElement('button');
     swatch.type = 'button';
     swatch.className = 'tf-color-swatch';
-    swatch.setAttribute('aria-label', 'Pick color');
+    swatch.setAttribute('aria-label', I18n.t('components.color_pick'));
     swatch.addEventListener('click', () => {
       if (this.hasAttribute('disabled')) return;
       this._input.click();

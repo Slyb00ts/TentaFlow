@@ -1,18 +1,18 @@
 // =============================================================================
-// File: tentanas/keystore.rs — the encryption keys of native-ZFS datasets.
+// File: tentanas/keystore.rs - the encryption keys of native-ZFS datasets.
 //
 // WHY THIS IS NOT IN tentanas.db: uninstalling the app removes the whole
 // instance data dir (`lifecycle::uninstall_instance` calls `remove_dir_all`
 // on it), and the app database lives inside it. A key stored there would die
-// with the uninstall while the encrypted dataset — which the teardown
-// deliberately never touches (§5.8) — survives on the disks, permanently
+// with the uninstall while the encrypted dataset - which the teardown
+// deliberately never touches (§5.8) - survives on the disks, permanently
 // unreadable. So the keystore is a file OUTSIDE the data dir, under the
 // TentaFlow home next to the master key that protects it, and the teardown
 // plan lists it as consciously KEPT. Removing it is a separate, explicit act.
 //
 // Content: 32 random bytes per encryption root, kept as the 64 hex characters
 // `keyformat=hex` expects, encrypted with `SettingsCipher::encrypt_bound` and
-// bound to the dataset name — a key row moved to another dataset fails to
+// bound to the dataset name - a key row moved to another dataset fails to
 // decrypt instead of unlocking something it was never meant to. The plaintext
 // exists only inside a `Zeroizing` buffer on its way to the helper's stdin.
 // =============================================================================
@@ -102,7 +102,7 @@ pub fn generate() -> Zeroizing<Vec<u8>> {
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 /// Stores the key of a new encryption root. Called only after the dataset was
-/// created successfully — a key without its dataset is noise, a dataset
+/// created successfully - a key without its dataset is noise, a dataset
 /// without its key is a lockout.
 pub fn put(cipher: &SettingsCipher, addon_id: &str, dataset: &str, key: &[u8]) -> Result<()> {
     let plaintext = Zeroizing::new(String::from_utf8(key.to_vec())?);
@@ -132,7 +132,7 @@ pub fn get(cipher: &SettingsCipher, addon_id: &str, dataset: &str) -> Result<Opt
 }
 
 /// Drops the keys of a destroyed dataset and, with `subtree`, of everything
-/// that lived under it — a key whose dataset is gone can only be dead weight.
+/// that lived under it - a key whose dataset is gone can only be dead weight.
 /// Never called by the uninstall: an uninstalled app's datasets are still on
 /// the disks and still need their keys.
 pub fn forget(addon_id: &str, dataset: &str, subtree: bool) -> Result<usize> {

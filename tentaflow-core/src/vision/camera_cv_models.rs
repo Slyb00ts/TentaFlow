@@ -1,23 +1,23 @@
 // =============================================================================
-// File: vision/camera_cv_models.rs — camera-CV model bundle download (ADR PoC)
+// File: vision/camera_cv_models.rs - camera-CV model bundle download (ADR PoC)
 // =============================================================================
 //
 // The always-on camera analysis pipeline (RF-DETR detector + state classifier +
 // plate OCR) is exposed as three installable `vision` services so the models are
-// installable from the catalog and visible to other mesh nodes — like any other
+// installable from the catalog and visible to other mesh nodes - like any other
 // engine. The runners in `vision/{detector_rfdetr,classifier_stan,ocr_plate}.rs`
 // load lazily from `vision_models_dir()`, so the only deploy-time work is making
 // sure the model files land there.
 //
 // Each bundle mixes three kinds of files:
-//   * our own binary weights (`*.onnx`, ONNX external `*.onnx.data`, `*.bpk`) —
+//   * our own binary weights (`*.onnx`, ONNX external `*.onnx.data`, `*.bpk`) -
 //     large, downloaded from the release URL declared in the manifest's
 //     `[[model_preset]] repo`,
-//   * third-party upstream weights (YOLOX-tiny, YuNet) — fetched from the
+//   * third-party upstream weights (YOLOX-tiny, YuNet) - fetched from the
 //     project's own release URL and pinned by sha256 in this file: the bytes
 //     we run are exactly the bytes whose license and behaviour we checked, and
 //     a moved or re-uploaded upstream file fails the deploy instead of loading,
-//   * sidecar configs (`*-classes.json`, `*-config.json`) — tiny and stable, so
+//   * sidecar configs (`*-classes.json`, `*-config.json`) - tiny and stable, so
 //     they are embedded in the binary and written out verbatim. This keeps the
 //     pipeline working even when the release server only hosts the weights.
 //
@@ -38,7 +38,7 @@ use crate::services::model_download::{download_with_progress, ProgressFn};
 /// One file in a camera-CV bundle. `remote` set → downloaded: from `upstream`
 /// when pinned, otherwise from `<base>/<name>`; `embedded` set → written from
 /// the binary-embedded bytes (config sidecars). `ort_only` marks artifacts (the
-/// ORT `.onnx` graphs) that ONLY the `vision-ort` build loads — a pure-Burn
+/// ORT `.onnx` graphs) that ONLY the `vision-ort` build loads - a pure-Burn
 /// deploy must not require them.
 struct CvFile {
     name: &'static str,
@@ -69,7 +69,7 @@ enum BundleHost {
     GpuPrivacyPath,
     /// The Burn GPU vision pipeline (camera analysis, depth).
     GpuVision,
-    /// tract on the CPU — any build with cameras.
+    /// tract on the CPU - any build with cameras.
     Cpu,
 }
 
@@ -178,7 +178,7 @@ const BUNDLES: &[CvBundle] = &[
             },
             CvFile {
                 // ONNX graph for the ORT/TensorRT session pool. Only the vision-ort
-                // build loads it — `ort_only` keeps it out of a pure-Burn
+                // build loads it - `ort_only` keeps it out of a pure-Burn
                 // deploy's required set (see `CvBundle::effective_files`).
                 name: "rfdetr-base.onnx",
                 remote: true,
@@ -271,7 +271,7 @@ const BUNDLES: &[CvBundle] = &[
                 upstream: None,
             },
             CvFile {
-                // Alfabet klas ADR OCR (`0123456789`) — mały i stabilny, więc
+                // Alfabet klas ADR OCR (`0123456789`) - mały i stabilny, więc
                 // wbudowany w binarkę i zapisywany verbatim, jak sidecar-konfigi.
                 name: "adr_ocr_alphabet.txt",
                 remote: false,
@@ -318,7 +318,7 @@ const BUNDLES: &[CvBundle] = &[
     },
 ];
 
-/// True when this build can run the pipeline that uses `engine_id`'s models —
+/// True when this build can run the pipeline that uses `engine_id`'s models -
 /// only then is installing them any use. `false` for a non camera-CV engine.
 pub fn bundle_runs_on_this_host(engine_id: &str) -> bool {
     bundle(engine_id).is_some_and(|b| match b.runs_on {
@@ -347,9 +347,9 @@ pub fn bundle_file_names(engine_id: &str) -> Option<Vec<&'static str>> {
 }
 
 /// PP-OCRv5 (onnx-ocr) bundle: `(nazwa, wymagany, opcjonalny_absolutny_url)`.
-/// Gdy `abs_url` = `Some`, plik leci z tego URL-a zamiast `<base_url>/<name>` —
+/// Gdy `abs_url` = `Some`, plik leci z tego URL-a zamiast `<base_url>/<name>` -
 /// dict PP-OCRv5 trzymamy z kanonicznego repo PaddleOCR (modele det/rec hostuja
-/// repo ONNX bez slownika). `cls` opcjonalny (404 nie przerywa deployu — silnik
+/// repo ONNX bez slownika). `cls` opcjonalny (404 nie przerywa deployu - silnik
 /// pomija korekte kata), `det`/`rec`/`dict` wymagane.
 const ONNX_OCR_FILES: &[(&str, bool, Option<&str>)] = &[
     ("ppocrv5_det.onnx", true, None),
@@ -364,7 +364,7 @@ const ONNX_OCR_FILES: &[(&str, bool, Option<&str>)] = &[
 
 /// Materializuje bundle PP-OCRv5 (onnx-ocr) do `vision_models_dir()`: pobiera
 /// det/rec/cls/dict z `<base_url>/<file>`. `base_url` to manifestowy
-/// `[[model_preset]] repo` (URL katalogu z plikami). Idempotentne — istniejace
+/// `[[model_preset]] repo` (URL katalogu z plikami). Idempotentne - istniejace
 /// pliki sa pomijane. Opcjonalny `cls` ktorego brak na serwerze (404) jest
 /// tolerowany; brak wymaganego pliku to blad.
 pub async fn ensure_onnx_ocr_bundle(base_url: &str, log_sink: Option<&LogSink>) -> Result<()> {
@@ -374,7 +374,7 @@ pub async fn ensure_onnx_ocr_bundle(base_url: &str, log_sink: Option<&LogSink>) 
     let base = base_url.trim_end_matches('/');
     if base.is_empty() || !base.starts_with("http") {
         return Err(anyhow!(
-            "onnx-ocr: brak URL bundla (manifest model_preset.repo musi byc URL-em http(s) do katalogu z plikami PP-OCRv5)"
+            "onnx-ocr: brak URL bundla (manifest model_preset.repo musi być URL-em http(s) do katalogu z plikami PP-OCRv5)"
         ));
     }
 
@@ -403,7 +403,7 @@ pub async fn ensure_onnx_ocr_bundle(base_url: &str, log_sink: Option<&LogSink>) 
                 }
                 if let Some(s) = log_sink {
                     s.info(&format!(
-                        "onnx-ocr: opcjonalny {} niedostepny ({}) — pomijam korekte kata",
+                        "onnx-ocr: opcjonalny {} niedostępny ({}) - pomijam korektę kąta",
                         name, e
                     ));
                 }
@@ -498,7 +498,7 @@ fn progress_for_sink(sink: LogSink, label: String) -> ProgressFn {
 /// `vision_bundle_base_url` setting, then the engine manifest's
 /// `[[model_preset]] repo`. Each may be a plain release directory
 /// (`<base>/<name>`) or a TentaFlow `/models/manifest/` URL. One resolver for
-/// every install path — the deploy wizard and an addon's settings must pull
+/// every install path - the deploy wizard and an addon's settings must pull
 /// from the same place, or the same engine installs differently depending on
 /// which button was pressed.
 pub fn resolve_bundle_base_url(
@@ -531,13 +531,13 @@ pub fn resolve_bundle_base_url(
 /// Materializes the camera-CV bundle for `engine_id` into `vision_models_dir()`:
 /// downloads the weights and writes the embedded config sidecars. `base_url`
 /// is either the manifest `[[model_preset]] repo` (a release-dir URL serving
-/// `<base>/<name>`) or — when the admin set `vision_bundle_base_url` — a
+/// `<base>/<name>`) or - when the admin set `vision_bundle_base_url` - a
 /// TentaFlow manifest URL containing `/models/manifest/`, in which case the
 /// files are pulled through per-file signed URLs with sha256 verification.
 /// `api_key` (manifest mode only) authenticates against an UNPAIRED serving
 /// instance: it is sent as `Authorization: Bearer` on the manifest GET and on
 /// every per-file GET (the serving node returns token-less file urls for
-/// API-key manifests). Idempotent — files already present on disk are left
+/// API-key manifests). Idempotent - files already present on disk are left
 /// untouched.
 pub async fn ensure_bundle(
     engine_id: &str,
@@ -571,7 +571,7 @@ pub async fn ensure_bundle(
 
     if base_url.contains("/models/manifest/") {
         // Manifest mode carries per-file sha256 hashes, so EVERY required
-        // file is verified against the manifest — already-present files with
+        // file is verified against the manifest - already-present files with
         // a mismatched hash are deleted and re-downloaded. Deploy-time only,
         // so the extra hashing cost is acceptable.
         let required: Vec<&'static CvFile> =
@@ -591,7 +591,7 @@ pub async fn ensure_bundle(
             if file_ok(&dest) && !sha256_matches(&dest, pin.sha256).await? {
                 if let Some(s) = log_sink {
                     s.info(&format!(
-                        "vision: {} on disk mismatches its pinned sha256 — re-downloading",
+                        "vision: {} on disk mismatches its pinned sha256 - re-downloading",
                         f.name
                     ));
                 }
@@ -635,7 +635,7 @@ pub async fn ensure_bundle(
                 let _ = std::fs::remove_file(&dest);
                 forget_hub_copy(&url);
                 return Err(anyhow!(
-                    "camera-CV '{}': {} from {} does not match its pinned sha256 {} — \
+                    "camera-CV '{}': {} from {} does not match its pinned sha256 {} - \
                      file deleted, deploy aborted",
                     engine_id,
                     name,
@@ -661,7 +661,7 @@ async fn sha256_matches(path: &Path, expected: &str) -> Result<bool> {
     Ok(actual == expected)
 }
 
-/// Ceiling for the manifest JSON body — the manifest lists at most a few
+/// Ceiling for the manifest JSON body - the manifest lists at most a few
 /// hundred entries, so anything past this is a misdirected URL, not a bundle.
 const MANIFEST_BODY_LIMIT: u64 = 4 * 1024 * 1024;
 
@@ -712,7 +712,7 @@ fn allow_invalid_bundle_tls() -> bool {
 /// PINNED to them, closing the DNS-rebind window between this check and connect.
 ///
 /// Trust model: this is an admin/PowerUser deploy-time feature with an
-/// explicitly pasted URL — the admin chose the host. We still default-deny
+/// explicitly pasted URL - the admin chose the host. We still default-deny
 /// loopback/private/link-local so a hostile manifest host (or a rebinding DNS
 /// record) cannot steer the Bearer key at an internal service without an
 /// explicit `vision_bundle_allow_private_hosts` opt-in (e.g. intra-LAN
@@ -747,7 +747,7 @@ fn vet_bundle_host(base: &reqwest::Url) -> Result<Vec<SocketAddr>> {
 
 /// Resolve the on-disk destination for a manifest entry `name` and assert it
 /// stays directly inside `vision_models_dir()`. `validate_file_name` already
-/// rejects separators and `..`, so `name` cannot traverse — this canonicalizes
+/// rejects separators and `..`, so `name` cannot traverse - this canonicalizes
 /// the parent and compares it to the models dir anyway, matching the
 /// O_NOFOLLOW/containment posture of the `/models/file` endpoint (defense in
 /// depth against a future allowlist gap).
@@ -810,7 +810,7 @@ pub(crate) async fn read_capped_manifest_body(response: reqwest::Response) -> Re
         }
         None => {
             return Err(anyhow!(
-                "bundle manifest has no Content-Length — refusing to buffer an unbounded body"
+                "bundle manifest has no Content-Length - refusing to buffer an unbounded body"
             ))
         }
     }
@@ -865,7 +865,7 @@ pub(crate) fn redact_query_strings(msg: &str) -> String {
 /// manifest sha256 (delete + fail on mismatch).
 ///
 /// TLS posture matches `download_with_progress` (default reqwest trust roots,
-/// no insecure bypass) — the serving instance must present a certificate the
+/// no insecure bypass) - the serving instance must present a certificate the
 /// pulling node trusts.
 async fn download_from_bundle_manifest(
     engine_id: &str,
@@ -878,7 +878,7 @@ async fn download_from_bundle_manifest(
         .map_err(|e| anyhow!("vision_bundle_base_url is not a valid URL: {}", e))?;
 
     // Bearer key for unpaired-instance pulls. It only ever accompanies
-    // requests to the manifest origin — `resolve_manifest_file_url` pins every
+    // requests to the manifest origin - `resolve_manifest_file_url` pins every
     // file url to that exact scheme/host/port, so the key cannot leak to a
     // third-party host via a hostile manifest.
     let bearer = api_key.map(str::trim).filter(|k| !k.is_empty());
@@ -894,7 +894,7 @@ async fn download_from_bundle_manifest(
         s.phase("downloading-vision", "Fetching model bundle manifest");
     }
     // reqwest error Display embeds the request URL (incl. the token in the
-    // query string) — redact before surfacing to deploy logs.
+    // query string) - redact before surfacing to deploy logs.
     let mut manifest_request = client.get(base.clone());
     if let Some(key) = bearer {
         manifest_request =
@@ -908,7 +908,7 @@ async fn download_from_bundle_manifest(
     })?;
     if response.status().is_redirection() {
         return Err(anyhow!(
-            "bundle manifest responded with a redirect ({}) — redirects are not followed",
+            "bundle manifest responded with a redirect ({}) - redirects are not followed",
             response.status()
         ));
     }
@@ -971,7 +971,7 @@ async fn download_from_bundle_manifest(
             .map_err(|why| anyhow!("manifest entry '{}': {}", name, why))?;
 
         let dest = contained_model_dest(&dir, name)?;
-        // Verify files already on disk against the manifest hash — a stale or
+        // Verify files already on disk against the manifest hash - a stale or
         // corrupted local copy is deleted and re-downloaded.
         if file_ok(&dest) {
             let actual_sha = crate::api::model_bundle::sha256_file_hex(&dest)
@@ -982,7 +982,7 @@ async fn download_from_bundle_manifest(
             }
             if let Some(s) = log_sink {
                 s.info(&format!(
-                    "vision: {} on disk mismatches the bundle manifest — re-downloading",
+                    "vision: {} on disk mismatches the bundle manifest - re-downloading",
                     name
                 ));
             }
@@ -1007,7 +1007,7 @@ async fn download_from_bundle_manifest(
         if actual_sha != expected_sha {
             let _ = std::fs::remove_file(&dest);
             return Err(anyhow!(
-                "camera-CV '{}': sha256 mismatch for '{}' (expected {}, got {}) — \
+                "camera-CV '{}': sha256 mismatch for '{}' (expected {}, got {}) - \
                  file deleted, deploy aborted",
                 engine_id,
                 name,
@@ -1041,7 +1041,7 @@ fn resolve_manifest_file_url(
         || file_url.host_str() != base.host_str()
         || file_url.port_or_known_default() != base.port_or_known_default()
     {
-        return Err("url resolves off the manifest origin — rejected".to_string());
+        return Err("url resolves off the manifest origin - rejected".to_string());
     }
     Ok(file_url)
 }
@@ -1078,7 +1078,7 @@ async fn download_signed_file(
         .map_err(|e| anyhow!("GET {}: {}", label, redact_query_strings(&e.to_string())))?;
     if response.status().is_redirection() {
         return Err(anyhow!(
-            "download {} responded with a redirect ({}) — redirects are not followed",
+            "download {} responded with a redirect ({}) - redirects are not followed",
             label,
             response.status()
         ));
@@ -1121,7 +1121,7 @@ async fn download_signed_file(
             drop(file);
             let _ = std::fs::remove_file(&partial);
             return Err(anyhow!(
-                "download {} exceeded the {} byte ceiling mid-stream — partial deleted",
+                "download {} exceeded the {} byte ceiling mid-stream - partial deleted",
                 label,
                 max_bytes
             ));
@@ -1156,7 +1156,7 @@ async fn download_signed_file(
 /// compromised serving node must not be able to bounce the pull (with its
 /// Bearer key) to an arbitrary destination. Pinning the resolved address closes
 /// the DNS-rebind window between the SSRF check and connect.
-/// `total_timeout` bounds the WHOLE request incl. body — right for small manifests
+/// `total_timeout` bounds the WHOLE request incl. body - right for small manifests
 /// and model files, but WRONG for multi-GB archives: a slow-but-steady 10 GB pull
 /// legitimately outlasts any fixed cap and would be killed mid-stream. Such callers
 /// pass `None` and enforce a no-progress (stall) timeout on the body instead, so a
@@ -1216,7 +1216,7 @@ pub async fn fetch_custom_manifest_json(
         .map_err(|e| anyhow!("GET manifestu: {}", redact_query_strings(&e.to_string())))?;
     if response.status().is_redirection() {
         return Err(anyhow!(
-            "manifest odpowiedział przekierowaniem ({}) — przekierowania nie są śledzone",
+            "manifest odpowiedział przekierowaniem ({}) - przekierowania nie są śledzone",
             response.status()
         ));
     }
@@ -1231,7 +1231,7 @@ pub async fn fetch_custom_manifest_json(
 }
 
 /// Registry metadata + sha-verified on-disk files after a successful custom
-/// import — everything the caller needs to insert the `vision_models` row.
+/// import - everything the caller needs to insert the `vision_models` row.
 pub struct CustomImport {
     pub model_name: String,
     pub op: String,
@@ -1240,7 +1240,7 @@ pub struct CustomImport {
     pub preprocess_json: String,
     pub output_contract: String,
     pub default_threshold: Option<f64>,
-    /// Files written into `vision_models_dir()` — the caller removes them if
+    /// Files written into `vision_models_dir()` - the caller removes them if
     /// the registry insert is refused (so a failed import leaves no orphans).
     pub written_files: Vec<PathBuf>,
 }
@@ -1293,7 +1293,7 @@ pub async fn import_custom_model(
 
     // The `files[].name` fields come from an UNTRUSTED remote manifest and are
     // written to disk BEFORE the registry validates `file_name`, and a hostile
-    // server can match any sha256 — so containment must not lean on the hash.
+    // server can match any sha256 - so containment must not lean on the hash.
     // Gate every entry against the shared server-side allowlist AND the exact
     // expected set: the model's own `file_name` plus its one allowed ONNX
     // external-data sidecar (`<file_name>.data`, mirroring the `/models/file`
@@ -1409,7 +1409,7 @@ pub async fn import_custom_model(
         if actual_sha != expected_sha {
             cleanup(&written_files);
             return Err(anyhow!(
-                "sha256 niezgodny dla '{}' (oczekiwano {}, jest {}) — import przerwany",
+                "sha256 niezgodny dla '{}' (oczekiwano {}, jest {}) - import przerwany",
                 name,
                 expected_sha,
                 actual_sha

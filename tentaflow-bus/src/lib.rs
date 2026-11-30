@@ -1,8 +1,8 @@
-// ===== File: lib.rs — TentaBus M0: segmented append-only log engine =====
+// ===== File: lib.rs - TentaBus M0: segmented append-only log engine =====
 //
 // Prototype scope only (PLAN.md §5.4 "M0", §9 "M0"): the batch wire format,
 // segment files with crash recovery, sparse offset/time indexes, and a
-// single-writer partition with independent pull-based readers — exactly
+// single-writer partition with independent pull-based readers - exactly
 // enough for the benchmark harness in `benches/` to measure append and read
 // throughput. Everything else on the TentaBus roadmap (a `TopicLog` layer
 // spanning multiple partitions, retention, consumer groups, dedup,

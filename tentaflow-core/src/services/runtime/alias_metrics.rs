@@ -2,7 +2,7 @@
 // File: services/runtime/alias_metrics.rs
 // Licznik fallbackow aliasow dla JEDNEGO wspolnego punktu liczenia. Executor
 // (`ModelRuntimeExecutor`) inkrementuje `alias_fallback_total{alias}` ilekroc
-// realnie wybral kandydata o pozycji > 0 w lancuchu — niezaleznie od tego, czy
+// realnie wybral kandydata o pozycji > 0 w lancuchu - niezaleznie od tego, czy
 // request przyszedl z `/v1`, flow czy addona (wszystkie trzy failuja przez ten
 // sam executor). Repo nie ma frameworka metryk z etykietami (router trzyma
 // tylko stale pola atomowe), wiec utrzymujemy dedykowana mape lock-free.

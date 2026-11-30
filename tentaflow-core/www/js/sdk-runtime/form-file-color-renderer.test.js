@@ -496,7 +496,7 @@ test('ColorPicker unknown field throws', () => {
   ])));
 });
 
-test('ColorPicker never emits a public "change" — bind-write goes via tf-bind-write', () => {
+test('ColorPicker never emits a public "change" - bind-write goes via tf-bind-write', () => {
   setup();
   const engine = makeEngine();
   const el = engine.render(comp(COLOR_PICKER_TAG, [
@@ -559,7 +559,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

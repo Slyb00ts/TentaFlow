@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-command-palette.js
-// Description: <tf-command-palette> — global search overlay (Cmd+K / Ctrl+K)
+// Description: <tf-command-palette> - global search overlay (Cmd+K / Ctrl+K)
 //              with grouped results, keyboard navigation, and search filtering.
 //              Light DOM, singleton pattern via static open()/close().
 // Example:
@@ -8,6 +8,8 @@
 //   pal.items = [{id:'1', group:'Navigation', title:'Dashboard', shortcut:'G D'}];
 //   TfCommandPalette.open();
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfCommandPalette extends HTMLElement {
   constructor() {
@@ -64,7 +66,7 @@ class TfCommandPalette extends HTMLElement {
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
           <circle cx="7" cy="7" r="4.5"/><path d="M11 11l3 3"/>
         </svg>
-        <input type="text" placeholder="Szukaj..." autocomplete="off" spellcheck="false" />
+        <input type="text" placeholder="${this._esc(I18n.t('components.search_placeholder'))}" autocomplete="off" spellcheck="false" />
       </div>
       <div class="tf-cmd-results"></div>
     </div>`;
@@ -84,6 +86,7 @@ class TfCommandPalette extends HTMLElement {
     this._filtered = [...this._items];
     this._container.style.display = '';
     this._input.value = '';
+    this._input.placeholder = I18n.t('components.search_placeholder');
     this._renderResults();
     requestAnimationFrame(() => {
       this._container.classList.add('open');
@@ -188,7 +191,7 @@ class TfCommandPalette extends HTMLElement {
     }
 
     if (!this._filtered.length) {
-      html = '<div class="tf-cmd-empty">Brak wynikow</div>';
+      html = `<div class="tf-cmd-empty">${this._esc(I18n.t('components.command_palette_empty'))}</div>`;
     }
 
     this._resultsCont.innerHTML = html;

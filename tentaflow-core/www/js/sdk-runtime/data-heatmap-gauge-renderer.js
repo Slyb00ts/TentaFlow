@@ -19,7 +19,7 @@ import {
 } from './data-chart-shared.js';
 
 // =============================================================================
-// Heatmap (0x021B) — uses <tf-heatmap> web component
+// Heatmap (0x021B) - uses <tf-heatmap> web component
 // =============================================================================
 
 export const HEATMAP_TAG = 0x021B;
@@ -255,7 +255,7 @@ function renderHeatmap(component, ctx) {
 }
 
 // =============================================================================
-// Gauge (0x021C) — uses <tf-gauge> web component
+// Gauge (0x021C) - uses <tf-gauge> web component
 // =============================================================================
 
 export const GAUGE_TAG = 0x021C;
@@ -302,7 +302,7 @@ function renderGauge(component, ctx) {
   const sizePx = requireU16(ctx.readField(component.fields, 7), 'Gauge.size_px');
   if (sizePx === 0) throw new TypeError('Gauge.size_px must be > 0');
 
-  // <tf-gauge> web component — renderer only maps validated fields onto it.
+  // <tf-gauge> web component - renderer only maps validated fields onto it.
   const el = document.createElement('tf-gauge');
   el.setAttribute('min', String(min));
   el.setAttribute('max', String(max));

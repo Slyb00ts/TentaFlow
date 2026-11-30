@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/consume_forward.rs — forwarding a stateless read to
+// File: bus/replication/consume_forward.rs - forwarding a stateless read to
 //       the topic's leader (TB-04 K3)
 // =============================================================================
 //

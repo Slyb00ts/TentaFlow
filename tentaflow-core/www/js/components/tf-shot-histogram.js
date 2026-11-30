@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-shot-histogram.js
-// Description: <tf-shot-histogram> — the measured distribution of a run
+// Description: <tf-shot-histogram> - the measured distribution of a run
 //              (plan §13.6; mockup Q15 "Histogram" and "Porównanie"): one group
 //              of bars per bitstring, one bar per SERIES, 95 % Wilson whiskers
 //              on every series that counted shots, and a logarithmic scale for
@@ -10,7 +10,7 @@
 //              counts, probabilities, shots}`. `counts` is a map keyed by
 //              bitstring; a series that carries exact probabilities instead
 //              (the ideal distribution of the same circuit) has no shot total,
-//              and therefore no whiskers — an error bar drawn on an exact
+//              and therefore no whiskers - an error bar drawn on an exact
 //              number would be a lie about where it came from.
 //
 //              The axis is the union of the series, heaviest first, capped at
@@ -18,13 +18,13 @@
 //              Hellinger fidelity) are computed over the FULL distributions by
 //              the pure helpers here, never over the drawn window.
 //
-//  Properties: series — the distributions, labels — i18n dict.
+//  Properties: series - the distributions, labels - i18n dict.
 //  Attributes: max-bars (default 16), log, whiskers="off", height.
 //
 // Example: hist.series = [{id: 'measured', label: 'QPU', counts, shots: 1024}];
 // =============================================================================
 
-/// z for a two-sided 95 % interval — the interval plan §13.6 names.
+/// z for a two-sided 95 % interval - the interval plan §13.6 names.
 export const WILSON_Z = 1.959963984540054;
 
 const DEFAULT_MAX_BARS = 16;
@@ -40,7 +40,7 @@ const DEFAULT_LABELS = {
 };
 
 // ---------------------------------------------------------------------------
-// Distributions — pure, and the only place these numbers are computed
+// Distributions - pure, and the only place these numbers are computed
 // ---------------------------------------------------------------------------
 
 /// One series as a probability map, whatever shape it arrived in. Counts are
@@ -99,8 +99,8 @@ export function histogramAxis(list, limit = DEFAULT_MAX_BARS) {
 
 /// Wilson score interval of `successes` out of `total` at `z` sigma. It is the
 /// interval §13.6 asks for because the textbook normal interval collapses to
-/// zero width exactly where a quantum histogram spends most of its bars —
-/// p̂ = 0 and p̂ = 1 — and would draw a certainty the shots do not support.
+/// zero width exactly where a quantum histogram spends most of its bars -
+/// p̂ = 0 and p̂ = 1 - and would draw a certainty the shots do not support.
 export function wilsonInterval(successes, total, z = WILSON_Z) {
   const n = Math.max(0, Number(total) || 0);
   const k = Math.max(0, Math.min(n, Number(successes) || 0));
@@ -124,7 +124,7 @@ export function totalVariationDistance(a, b) {
   return sum / 2;
 }
 
-/// Hellinger fidelity (Σ√(p·q))² — 1 for identical distributions, 0 for
+/// Hellinger fidelity (Σ√(p·q))² - 1 for identical distributions, 0 for
 /// disjoint ones. The same definition the node uses for `RunComparison`.
 export function hellingerFidelity(a, b) {
   const left = a instanceof Map ? a : new Map(Object.entries(a || {}));

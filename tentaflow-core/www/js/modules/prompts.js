@@ -67,7 +67,7 @@ async function showDetail(promptId) {
         </div>
         <div class="form-row"><span class="label">${escapeHtml(I18n.t('prompts.category_label'))}</span><div>${escapeHtml(d.category)}</div></div>
         <div class="form-row"><span class="label">${escapeHtml(I18n.t('prompts.vars_label'))}</span>
-          <div>${d.variables.map((v) => `<tf-chip status="accent">${escapeHtml(v)}</tf-chip>`).join(' ') || '—'}</div></div>
+          <div>${d.variables.map((v) => `<tf-chip status="accent">${escapeHtml(v)}</tf-chip>`).join(' ') || '-'}</div></div>
         <div class="form-row"><span class="label">${escapeHtml(I18n.t('prompts.content_label'))}</span>
           <pre style="background: var(--color-bg); padding: var(--space-3); border-radius: var(--radius-md); border: 1px solid var(--color-border); white-space: pre-wrap;">${escapeHtml(d.template)}</pre>
         </div>

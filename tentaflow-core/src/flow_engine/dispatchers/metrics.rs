@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/metrics.rs
-// Opis: MetricsSink — narrow trait dla metrics emit z adapter pipeline.
+// Opis: MetricsSink - narrow trait dla metrics emit z adapter pipeline.
 //       Stage 1: tylko trait + NoopMetrics. Realna integracja z
 //       Per-node latency jest liczona przez wewnetrzna telemetrie runtime.
 // =============================================================================

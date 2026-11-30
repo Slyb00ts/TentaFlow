@@ -2,7 +2,7 @@
 // =============================================================================
 // File: tests/milvus_backend.rs
 // Purpose: Live integration test for the external Milvus backend. Ignored by
-//          default — requires a running Milvus (set MILVUS_URL, defaults to
+//          default - requires a running Milvus (set MILVUS_URL, defaults to
 //          http://localhost:19530). Run with:
 //            cargo test --features vector-milvus --test milvus_backend -- --ignored
 // =============================================================================
@@ -24,7 +24,7 @@ fn search_until_nonempty(
     k: usize,
 ) -> Vec<tentaflow_core::services::vector::SearchHit> {
     // Freshly-inserted rows become searchable after a short consistency delay,
-    // and the client surfaces "no results" as an Err — retry on both.
+    // and the client surfaces "no results" as an Err - retry on both.
     for _ in 0..40 {
         if let Ok(hits) = be.search(q, k, None, &[]) {
             if !hits.is_empty() {
@@ -242,7 +242,7 @@ fn namespace_manager_routes_to_milvus_per_addon_config() {
     let pool = tentaflow_core::db::init(&dir.path().join("test.db")).expect("init db");
     {
         let conn = pool.write().unwrap();
-        // Structured `__vector_config` (manual external Milvus) — the format the
+        // Structured `__vector_config` (manual external Milvus) - the format the
         // backend picker persists and NamespaceManager reads.
         let cfg = format!(
             r#"{{"backend":"milvus","milvus_source":"manual","manual_uri":"{}"}}"#,

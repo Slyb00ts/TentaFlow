@@ -1,11 +1,11 @@
-// ===== File: code_studio/models.rs — row types and enums of the Code Studio registry =====
+// ===== File: code_studio/models.rs - row types and enums of the Code Studio registry =====
 //
 // Plain records mirroring the SQLite rows of migration 125, plus the small
 // lattices the authorization gates compare against. Every enum here is parsed
 // from and rendered to the exact strings the table CHECK constraints allow, so
 // a value that round-trips through the database cannot become unknown.
 
-/// Workspace member role. Ordered lattice: viewer < editor < owner — a gate
+/// Workspace member role. Ordered lattice: viewer < editor < owner - a gate
 /// requiring `Editor` accepts editor and owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum WorkspaceRole {
@@ -38,7 +38,7 @@ impl WorkspaceRole {
 /// `ProcessSandbox` uses the native OS confinement mechanism; `Container`
 /// uses a container runtime. `TrustedNative` deliberately provides no host
 /// isolation and runs with the TentaFlow service user rights. The
-/// mode is immutable after creation — everything downstream (mount profiles,
+/// mode is immutable after creation - everything downstream (mount profiles,
 /// autonomy ceiling, egress enforcement) is derived from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecMode {
@@ -167,7 +167,7 @@ impl WorkspaceStatus {
 }
 
 /// Outcome of one provisioning step. `Compensated` is distinct from `Failed`:
-/// it means the step ran, failed, and its effect was undone — so a resume must
+/// it means the step ran, failed, and its effect was undone - so a resume must
 /// redo it, while a `Failed` step may still hold a partial effect to inspect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SagaStepStatus {

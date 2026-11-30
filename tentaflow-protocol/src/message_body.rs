@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: message_body.rs
 // Opis: Bootstrap 10 wariantow MessageBody (bootstrap). MessageBody to tresc
-//       envelope'u — CBOR-serializowana osobno i trzymana jako Vec<u8> w polu
+//       envelope'u - CBOR-serializowana osobno i trzymana jako Vec<u8> w polu
 //       Envelope.body. Dzieki temu policy check dziala na envelope bez tykania
 //       body, a dispatcher decoduje dopiero po przejsciu auth.
 // Przyklad:
@@ -13,7 +13,7 @@
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 
 // =============================================================================
-// Pomocnicze typy (bootstrap — docelowo rozpisane per-archetype)
+// Pomocnicze typy (bootstrap - docelowo rozpisane per-archetype)
 // =============================================================================
 
 /// Wide model view sourced from `model_registry` joined with the parent
@@ -22,21 +22,21 @@ use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct ModelSummary {
     /// Stable model identifier used for dispatch (alias key). Equal to the
-    /// row's `model_name` — keeps backward compat with existing call sites
+    /// row's `model_name` - keeps backward compat with existing call sites
     /// that match by `id`.
     pub id: String,
-    /// `model_registry.model_name` — the canonical model handle.
+    /// `model_registry.model_name` - the canonical model handle.
     pub model_name: String,
     /// User-friendly label (defaults to `model_name` when null in DB).
     pub display_name: String,
     /// Coarse bucket derived from `capabilities` ("llm" / "tts" / "stt" /
     /// "embedding" / ...). Kept for chat-side filtering.
     pub category: String,
-    /// `services.engine_id` — engine implementation (vllm / mlx / llama-cpp).
+    /// `services.engine_id` - engine implementation (vllm / mlx / llama-cpp).
     pub engine_id: String,
-    /// `services.id` — disambiguates the same `model_name` across instances.
+    /// `services.id` - disambiguates the same `model_name` across instances.
     pub service_id: i64,
-    /// Owning mesh node — endpoint-id hex of the node that hosts this model's
+    /// Owning mesh node - endpoint-id hex of the node that hosts this model's
     /// service. Equal to the local node when the model is hosted here; for
     /// rows aggregated from `MeshServicesRegistry` carries the remote node id.
     pub node_id: String,
@@ -58,7 +58,7 @@ pub struct ModelSummary {
 }
 
 // =============================================================================
-// Services — runtime view of deployed services + grouped models. The whole
+// Services - runtime view of deployed services + grouped models. The whole
 // surface is packed into `ServicePayload`, so one feature reads as one
 // `MessageBody` slot (same shape as `DeploymentPayload` / `MeetingPayload`).
 // =============================================================================
@@ -75,7 +75,7 @@ pub struct ServiceModelEntry {
     /// Powierzchnie usługi (`chat`/`documents`/`embeddings`/…) policzone przez
     /// anonsujący node z JEGO manifestu (`effective_service_surfaces`). Peer
     /// może NIE mieć manifestu tego silnika (np. zdalny model na innym zestawie
-    /// kontenerów), a `category` typu `vision` nie mapuje się na ServiceSurface —
+    /// kontenerów), a `category` typu `vision` nie mapuje się na ServiceSurface -
     /// dlatego anonsujemy surfaces WPROST, by zdalny model był resolwowalny
     /// (np. nemotron-parse: category=vision, surface=chat). `#[serde(default)]`
     /// zachowuje kompat ze starszymi peerami, którzy tego pola nie wysyłają.
@@ -85,13 +85,13 @@ pub struct ServiceModelEntry {
 
 /// Runtime view of one deployed service. Aggregates the `services` row with
 /// its attached `model_registry` rows. Niesie tez `request_time_parameters`
-/// — typed mape wartosci ktore BackendClient materializuje przy kazdym
+/// - typed mape wartosci ktore BackendClient materializuje przy kazdym
 /// requestcie (Ollama options, python wrapper extra fields, whisper/mlx
 /// deploy defaults z opcjonalnym per-request override).
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ServiceInfo {
     pub id: i64,
-    /// Owning mesh node — endpoint-id hex. Same as the local node when the row
+    /// Owning mesh node - endpoint-id hex. Same as the local node when the row
     /// originates from this process; populated from the announcement payload
     /// for snapshots received over mesh sync (see `MeshServicesRegistry`).
     pub node_id: String,
@@ -117,7 +117,7 @@ pub struct ServiceInfo {
     pub last_deploy_id: String,
     pub deployment_progress_pct: i32,
     /// Krótki user-friendly opis aktualnej fazy startu (np.
-    /// "warming up — alive 30s, waiting for /v1/models"). Aktualizowany
+    /// "warming up - alive 30s, waiting for /v1/models"). Aktualizowany
     /// przez supervisor heartbeat co 5s podczas Starting. Frontend
     /// pokazuje obok status chipa, zeby user widzial PROGRES (vLLM
     /// cold start ~3 min). NULL gdy serwis Running albo nic do
@@ -129,7 +129,7 @@ pub struct ServiceInfo {
     pub usage_updated_at: Option<String>,
     pub models: Vec<ServiceModelEntry>,
     /// True gdy hash drzewa źródeł bundla zapisany przy deployu różni się od
-    /// aktualnego hashu z manifestu — Core wykrył nowszą wersję wbudowanego
+    /// aktualnego hashu z manifestu - Core wykrył nowszą wersję wbudowanego
     /// bundla (docker/native). `#[serde(default)]` zachowuje kompatybilnosc ze
     /// starszymi peerami mesh, ktorzy tego pola nie wysylaja.
     #[serde(default)]
@@ -167,7 +167,7 @@ pub struct ServiceInfo {
     /// zwyklych serwisow. `#[serde(default)]` dla kompatybilnosci mesh.
     #[serde(default)]
     pub cluster_deployment_id: String,
-    /// Node that coordinated the cluster deployment of this member row — the
+    /// Node that coordinated the cluster deployment of this member row - the
     /// one holding its `cluster_deployments` record. A stop issued on any
     /// other node is sent there. Empty for ordinary services and for members
     /// deployed before the coordinator was recorded.
@@ -282,20 +282,20 @@ pub struct ServicePauseResponse {
     pub error: Option<String>,
 }
 
-/// Edycja istniejącego serwisu (po deploy). Pola opcjonalne — backend
+/// Edycja istniejącego serwisu (po deploy). Pola opcjonalne - backend
 /// aktualizuje tylko te które są `Some(_)`. `restart_after_save=true`
 /// wymusza stop+respawn z nowym configiem (vLLM model reload ~30–180s).
 ///
 /// Typed parameters (max_model_len, max_num_seqs, kv_cache_dtype itd.)
 /// są materializowane do `services.config_json` jako manifest schema
-/// parameters — backend regeneruje `vllm_args` ze schema bindings, więc
+/// parameters - backend regeneruje `vllm_args` ze schema bindings, więc
 /// klient może wysłać albo typed pola albo `vllm_args` raw (power user).
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct ServiceUpdateRequest {
     pub service_id: i64,
-    /// See `ServiceDeleteRequest::node_id` — None = local node.
+    /// See `ServiceDeleteRequest::node_id` - None = local node.
     pub node_id: Option<String>,
-    /// HF repo — switch model bez delete+create. `model_preset_id` ma
+    /// HF repo - switch model bez delete+create. `model_preset_id` ma
     /// wyższy priorytet gdy oba podane.
     pub model_repo: Option<String>,
     pub model_preset_id: Option<String>,
@@ -310,7 +310,7 @@ pub struct ServiceUpdateRequest {
     /// Power user: surowe `vllm_args`. Gdy ustawione, nadpisuje typed
     /// pola powyżej (backend honoruje 1:1, brak walidacji).
     pub vllm_args_override: Option<String>,
-    /// Pinned/paused flagi — pomija jeśli `None`.
+    /// Pinned/paused flagi - pomija jeśli `None`.
     pub pinned: Option<bool>,
     pub paused: Option<bool>,
     /// Most requests in flight to the service (1..=1024). `None` leaves it
@@ -345,7 +345,7 @@ pub struct ServiceVramHintRequest {
     pub gpu_index: Option<u32>,
     /// `None` = local node. Mesh forward gdy wybrano peer.
     pub node_id: Option<String>,
-    /// Service ID dla którego liczymy hint (excluded z external — własne
+    /// Service ID dla którego liczymy hint (excluded z external - własne
     /// procesy serwisu nie liczą się jako "external"). `None` = nowy
     /// deploy, brak wykluczeń.
     pub exclude_service_id: Option<i64>,
@@ -379,7 +379,7 @@ pub struct GpuProcessInfo {
 }
 
 /// Lista presetów modelu z manifestu silnika. Edit modal wywołuje to po
-/// zmianie dropdown'a "Preset z manifestu" — backend zwraca dokładnie te
+/// zmianie dropdown'a "Preset z manifestu" - backend zwraca dokładnie te
 /// `[[model_preset]]` które są zadeklarowane w `<engine>.toml` (single
 /// source of truth, build.rs generuje z TOML do `services_generated.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -392,7 +392,7 @@ pub struct ServiceEnginePresetsResponse {
     pub presets: Vec<ServicePresetInfo>,
 }
 
-/// Pojedynczy preset z manifestu — frontend renderuje jako preset-card
+/// Pojedynczy preset z manifestu - frontend renderuje jako preset-card
 /// w Edit modal lub deploy wizard. `repo` to HF repository, `quantization`
 /// pochodzi z manifestu (auto/awq/gptq/nvfp4/...). Pełen VRAM estimate
 /// liczony jest osobno przez `DeployVllmRecommendRequest` po wyborze.
@@ -431,7 +431,7 @@ pub struct ServiceModelCatalogResponse {
     pub error: Option<String>,
 }
 
-/// Request: persist the admin's model selection for a service — model_registry
+/// Request: persist the admin's model selection for a service - model_registry
 /// is upserted to exactly this set (rows inserted/removed to match).
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct ServiceModelSelectionRequest {
@@ -500,7 +500,7 @@ pub struct ServiceOauthPollResponse {
 }
 
 /// Inner enum bundling every services-screen RPC pair into a single MessageBody
-/// slot — `MessageBody::ServiceBody`. Pattern mirrors `DeploymentPayload`.
+/// slot - `MessageBody::ServiceBody`. Pattern mirrors `DeploymentPayload`.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub enum ServicePayload {
     ReqList(ServiceListRequest),
@@ -534,7 +534,7 @@ pub enum ServicePayload {
 // =============================================================================
 
 /// Ustabilizowane kody bledu dla `ProtocolError.code`. Dodatkowe (numeryczne)
-/// mozna zawsze dorzucic — klient powinien obslugiwac nieznane graceful.
+/// mozna zawsze dorzucic - klient powinien obslugiwac nieznane graceful.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum ProtocolErrorCode {
     /// Malformed frame, failed bytecheck, wrong schema version.
@@ -572,7 +572,7 @@ pub enum ProtocolErrorCode {
 pub struct ProtocolError {
     /// Kod ustabilizowany.
     pub code: ProtocolErrorCode,
-    /// Human-readable message (en, dla klienta — lokalizacja po stronie GUI).
+    /// Human-readable message (en, dla klienta - lokalizacja po stronie GUI).
     pub message: String,
     /// Opcjonalny trace_id do korelacji z logami serwera.
     pub trace_id: Option<String>,
@@ -646,7 +646,7 @@ pub struct ResourceRef {
     /// 'topic' | 'bus_schema_registry'.
     pub resource_type: String,
     pub resource_id: String,
-    /// 'read' | 'write' for `bus_schema_registry` (each its own grant — write
+    /// 'read' | 'write' for `bus_schema_registry` (each its own grant - write
     /// never implies read); absent for every other type, whose grants carry no
     /// action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -742,7 +742,7 @@ pub struct ChatStreamRequest {
     pub messages: Vec<ChatMessage>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
-    /// Flow wybrany przez usera w UI czatu — gdy ustawiony, backend odpala
+    /// Flow wybrany przez usera w UI czatu - gdy ustawiony, backend odpala
     /// KONKRETNY flow po ID zamiast syntetycznego. Brak = syntetyczny
     /// "Default Chat". `#[serde(default)]` zachowuje kompatybilnosc ze
     /// starszymi peerami.
@@ -750,7 +750,7 @@ pub struct ChatStreamRequest {
     pub flow_id: Option<String>,
     /// Konwersacja UI = sesja flow. Bez tego węzły `conversation_history` /
     /// `memory` w wybranym flow nie mają klucza sesji i twardo failują
-    /// ("no session_id"). `#[serde(default)]` — starsi peerzy wysyłają None.
+    /// ("no session_id"). `#[serde(default)]` - starsi peerzy wysyłają None.
     #[serde(default)]
     pub session_id: Option<String>,
 }
@@ -783,10 +783,10 @@ pub struct ChatStreamEnd {
 }
 
 // =============================================================================
-// Universal multimodal flow invoke — most binarny klient → flow engine. Niesie
+// Universal multimodal flow invoke - most binarny klient → flow engine. Niesie
 // ZBIÓR typowanych wejść (audio, tekst, pliki…); flow odpowiada strumieniem
 // przeplatanych chunków (tekst + audio + …). Zastępuje REST /v1/audio/* dla
-// dashboardu. Bajty inline (hybryda: małe inline, duże przez blob upload — TODO).
+// dashboardu. Bajty inline (hybryda: małe inline, duże przez blob upload - TODO).
 // =============================================================================
 
 /// Jedno typowane wejście do flow. Pierwsze niepuste staje się payloadem
@@ -818,10 +818,10 @@ pub enum FlowInputValue {
 
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct FlowInvokeRequest {
-    /// Gdy ustawione — odpal KONKRETNY flow po ID (wybrany przez usera). Ma
+    /// Gdy ustawione - odpal KONKRETNY flow po ID (wybrany przez usera). Ma
     /// priorytet nad model/service_type (np. audio chat uruchamia wybrany flow).
     pub flow_id: Option<String>,
-    /// Nazwa modelu — używana do rozwiązania flow przez model/service_type gdy
+    /// Nazwa modelu - używana do rozwiązania flow przez model/service_type gdy
     /// `flow_id` nie jest podany.
     pub model: String,
     /// Service type dla rozwiązania flow gdy brak `flow_id`: "chat"/"tts"/"stt".
@@ -844,7 +844,7 @@ pub struct FlowInvokeRequest {
     pub tts_model: Option<String>,
 }
 
-/// Pojedynczy chunk odpowiedzi flow — odwzorowanie `EnvelopeDelta`. Klient
+/// Pojedynczy chunk odpowiedzi flow - odwzorowanie `EnvelopeDelta`. Klient
 /// składa tekst do bąbla, audio do kolejki odtwarzania, media do renderu.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub enum FlowInvokeChunk {
@@ -890,7 +890,7 @@ pub struct FlowInvokeEnd {
 }
 
 // =============================================================================
-// Models — szczegoly modelu (R-ONE), instalacja/odinstalacja (W-ACTION)
+// Models - szczegoly modelu (R-ONE), instalacja/odinstalacja (W-ACTION)
 // migration-map #218-#227
 // =============================================================================
 
@@ -919,7 +919,7 @@ pub struct ModelInstallRequest {
 }
 
 // =============================================================================
-// Hub — HuggingFace integration (R-LIST + R-STREAM dla download progress)
+// Hub - HuggingFace integration (R-LIST + R-STREAM dla download progress)
 // migration-map #81-#86
 // =============================================================================
 
@@ -954,7 +954,7 @@ pub struct HubDownloadProgress {
 }
 
 // =============================================================================
-// Flows — workflow CRUD + executions (migration-map #65-#80)
+// Flows - workflow CRUD + executions (migration-map #65-#80)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -965,16 +965,16 @@ pub struct FlowSummary {
     pub created_at_epoch: u64,
     pub updated_at_epoch: u64,
     pub enabled: bool,
-    /// `flows.is_default` — the chat UI preselects this flow on first load
+    /// `flows.is_default` - the chat UI preselects this flow on first load
     /// instead of the synthetic no-flow chat.
     #[serde(default)]
     pub is_default: bool,
     /// When set, the flow is exposed as a model under this id (`/v1/models`,
     /// catalog). It is the name external clients call and the resource id the
-    /// access-key wizard must grant — the flow's own UUID is not callable.
+    /// access-key wizard must grant - the flow's own UUID is not callable.
     #[serde(default)]
     pub published_model_name: Option<String>,
-    /// `flows.is_system` — platform-seeded flow; the server rejects user
+    /// `flows.is_system` - platform-seeded flow; the server rejects user
     /// edit/delete/status changes, so the UI can hide those actions.
     #[serde(default)]
     pub is_system: bool,
@@ -1036,7 +1036,7 @@ pub struct BusConsumerStatus {
 }
 
 /// One entry of the Flow Builder's service-account picker: an active general
-/// API key, by uid and name only — never a token, verifier or rights.
+/// API key, by uid and name only - never a token, verifier or rights.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct ServiceAccountOption {
     pub key_id: String,
@@ -1061,12 +1061,12 @@ pub struct FlowDetail {
     pub id: String,
     pub name: String,
     pub description: Option<String>,
-    /// JSON DAG definition (zachowane jako string — parsowane przez flow_engine).
+    /// JSON DAG definition (zachowane jako string - parsowane przez flow_engine).
     pub graph_json: String,
     pub enabled: bool,
     /// Raw flow status column: "active" | "draft" | "decoded" itp.
     pub status: String,
-    /// `flows.is_system` — platform-seeded flow; the server rejects user
+    /// `flows.is_system` - platform-seeded flow; the server rejects user
     /// edit/delete/status changes, so the UI can hide those actions.
     #[serde(default)]
     pub is_system: bool,
@@ -1088,7 +1088,7 @@ pub struct FlowCreateRequest {
     /// When `Some`, expose this flow as a model with the given id through
     /// the catalog (`/v1/models`, mesh `catalog.list`, GUI). The handler
     /// validates the name against active aliases and other published flows
-    /// before writing — collisions return a domain error instead of being
+    /// before writing - collisions return a domain error instead of being
     /// silently accepted (D.19).
     pub published_model_name: Option<String>,
 }
@@ -1114,7 +1114,7 @@ pub struct FlowExecutionSummary {
 }
 
 // =============================================================================
-// Prompts — prompt templates (migration-map #265-#269)
+// Prompts - prompt templates (migration-map #265-#269)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1136,7 +1136,7 @@ pub struct PromptDetail {
 }
 
 // =============================================================================
-// Registries — Docker/Conda registries (migration-map #275-#279)
+// Registries - Docker/Conda registries (migration-map #275-#279)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1149,7 +1149,7 @@ pub struct RegistrySummary {
 }
 
 // =============================================================================
-// Audit logs — read-only event stream (event-push archetype)
+// Audit logs - read-only event stream (event-push archetype)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1164,7 +1164,7 @@ pub struct AuditEvent {
 
 // ----- Audit log screen (Admin only) -----
 
-/// Optional filters for audit log list/export — all fields nullable.
+/// Optional filters for audit log list/export - all fields nullable.
 #[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AuditLogFilters {
     pub user_id: Option<String>,
@@ -1449,7 +1449,7 @@ pub struct MlStudioTrainingRunsListResponse {
 }
 
 /// Statystyki GPU odczytane z `nvidia-smi` (pierwsza karta). Gdy `nvidia-smi`
-/// niedostępny — wszystkie pola zerowe, `name` puste (bez błędu handlera).
+/// niedostępny - wszystkie pola zerowe, `name` puste (bez błędu handlera).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct GpuStats {
     pub name: String,
@@ -1677,7 +1677,7 @@ pub struct MlStudioDatasetProfileResponse {
     pub profile: TableProfile,
 }
 
-/// Podglad/edycja zawartosci datasetu. Wiersze to surowe linie JSONL (generyczne —
+/// Podglad/edycja zawartosci datasetu. Wiersze to surowe linie JSONL (generyczne -
 /// dziala dla {question,answer}, {prompt,chosen,rejected} i innych ksztaltow).
 /// GUI parsuje/buduje JSON per wiersz; zapis nadpisuje raw_data datasetu.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -1695,11 +1695,11 @@ pub struct MlStudioDatasetRowsResponse {
     pub total: u32,
     /// Surowe linie JSONL (do `total` albo do limitu).
     pub rows: Vec<String>,
-    /// Pochodzenie (JSON `distill_meta` z profile_json): czym/jak wygenerowano —
+    /// Pochodzenie (JSON `distill_meta` z profile_json): czym/jak wygenerowano -
     /// teacher, wariant, prompt, źródło pytań. None dla datasetów spoza destylacji.
     #[serde(default)]
     pub meta: Option<String>,
-    /// Dataset w trakcie generacji (distill_status=pending) — GUI blokuje edycję/zapis.
+    /// Dataset w trakcie generacji (distill_status=pending) - GUI blokuje edycję/zapis.
     #[serde(default)]
     pub pending: bool,
 }
@@ -1707,7 +1707,7 @@ pub struct MlStudioDatasetRowsResponse {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioDatasetRowsSaveRequest {
     pub dataset_id: String,
-    /// Pelny zestaw wierszy (linie JSONL) — nadpisuje raw_data datasetu.
+    /// Pelny zestaw wierszy (linie JSONL) - nadpisuje raw_data datasetu.
     pub rows: Vec<String>,
 }
 
@@ -1915,10 +1915,10 @@ pub struct MlStudioFtTrainStatusResponse {
     pub sync_rate_bps: u64,
 }
 
-// ----- Recognition (RF-DETR detekcja obiektów) — trening na COCO -----
+// ----- Recognition (RF-DETR detekcja obiektów) - trening na COCO -----
 
 /// Rejestracja datasetu COCO przez ŚCIEŻKĘ do katalogu na serwerze (a nie
-/// upload bajtów) — zbiory detekcji to dziesiątki/setki MB obrazów, ponad limit
+/// upload bajtów) - zbiory detekcji to dziesiątki/setki MB obrazów, ponad limit
 /// ramki WS (~0.9 MB). Katalog musi mieć splity z `_annotations.coco.json`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioRecogDatasetRegisterRequest {
@@ -2006,7 +2006,7 @@ pub struct MlStudioRecogBuildStatusResponse {
 /// (edytowalny punkt startowy). Praca jest CIĘŻKA (dekodowanie + inferencja per
 /// obraz), więc job leci ASYNCHRONICZNIE: odpowiedź wraca natychmiast z `job_id`,
 /// a UI odpytuje postęp przez `MlStudioRecogAutolabelStatusRequest`. `mode`:
-/// "only_empty" (tylko obrazy bez adnotacji — ręczne poprawki nietknięte) lub
+/// "only_empty" (tylko obrazy bez adnotacji - ręczne poprawki nietknięte) lub
 /// "overwrite" (zastąp wszystkie adnotacje).
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioRecogAutolabelRequest {
@@ -2046,7 +2046,7 @@ pub struct MlStudioRecogAutolabelStatusResponse {
 
 /// Detekcja na obrazie wytrenowanym modelem recognition. `image_b64` to małe
 /// zdjęcie (limit ramki WS ~0.9MB). Odpowiedź niesie detekcje jako JSON
-/// (`detections_json`: [{class_id,class_name,score,bbox_xyxy}]) — bez osobnych
+/// (`detections_json`: [{class_id,class_name,score,bbox_xyxy}]) - bez osobnych
 /// struktur per-detekcja w warstwie wasm.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioRecogDetectRequest {
@@ -2184,7 +2184,7 @@ pub struct VisionImportManifestFile {
     pub sha256: String,
 }
 
-/// Registry model metadata carried by a single-model remote manifest — enough
+/// Registry model metadata carried by a single-model remote manifest - enough
 /// for the wizard to preview the model before importing it.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct VisionImportManifestModel {
@@ -2237,7 +2237,7 @@ pub struct VisionImportModelResponse {
 }
 
 /// One variant carrying the whole custom-import family (fetch + import). New
-/// variants ALWAYS appended at the END — ciborium encodes by index.
+/// variants ALWAYS appended at the END - ciborium encodes by index.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub enum VisionImportPayload {
     FetchManifestRequest(VisionImportFetchManifestRequest),
@@ -2406,7 +2406,7 @@ pub struct MlStudioGenericTrainStatusResponse {
     pub stage: String,
 }
 
-/// Anulowanie TRWAJĄCEGO treningu ML Studio — jeden wariant dla wszystkich torów
+/// Anulowanie TRWAJĄCEGO treningu ML Studio - jeden wariant dla wszystkich torów
 /// (detekcja, klasyfikator, OCR, LLM), bo run zna swój tor po `config_json`.
 /// Handler woła `/cancel` serwisu treningowego (lokalnie albo przez mesh na węźle
 /// treningowym) i podnosi flagę anulowania, którą widzą pętle nadzoru Core.
@@ -2427,7 +2427,7 @@ pub struct MlStudioTrainCancelResponse {
 /// Hiperparametry treningu czytnika OCR (CRNN + CTC) na wierszach tablic.
 /// `synthetic_per_epoch` to liczba próbek syntetycznych generowanych na epokę
 /// (0 = trening wyłącznie na realnych wierszach), `real_repeat` ile razy realne
-/// wiersze są powtarzane w epoce — realnych etykiet jest z natury mało, więc bez
+/// wiersze są powtarzane w epoce - realnych etykiet jest z natury mało, więc bez
 /// powtórzeń syntetyk by je zdominował.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioOcrHyperparams {
@@ -2534,7 +2534,7 @@ pub struct MlStudioFtChatResponse {
 // ----- Recognition: schema editor (opaque JSON owned by the frontend) -----
 
 /// Reads the project's recognition schema as an OPAQUE JSON string. Core never
-/// parses the internal shape — it persists and returns whatever the frontend
+/// parses the internal shape - it persists and returns whatever the frontend
 /// stored. Empty/none-stored projects get `"{}"`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MlStudioSchemaGetRequest {
@@ -2612,7 +2612,7 @@ pub struct MlStudioServiceModelsListResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Destylacja — generowanie datasetu par (question, answer). Zrodlo pytan:
+// Destylacja - generowanie datasetu par (question, answer). Zrodlo pytan:
 // import wgranego datasetu ALBO generacja modelem z promptu usera; teacher
 // (dowolny wybrany model) generuje odpowiedzi referencyjne. Wynik -> dataset.
 // ---------------------------------------------------------------------------
@@ -2638,7 +2638,7 @@ pub struct MlStudioDistillGenerateRequest {
     pub question_model: Option<String>,
     #[serde(default)]
     pub num_questions: Option<u32>,
-    /// Teacher — model generujacy ODPOWIEDZI (alias/model wybrany w GUI; dowolny
+    /// Teacher - model generujacy ODPOWIEDZI (alias/model wybrany w GUI; dowolny
     /// tentaflow lub external). Odpowiedzi to etykiety treningowe ucznia.
     pub teacher_model: String,
     /// Instrukcja dla teachera (jak ma odpowiadac); doklejana przed pytaniem.
@@ -2652,7 +2652,7 @@ pub struct MlStudioDistillGenerateRequest {
     /// (question, answer); "dpo" -> trojki (prompt, chosen, rejected). Domyslnie sft.
     #[serde(default)]
     pub objective: Option<String>,
-    /// DPO: model generujacy ODRZUCONA (gorsza) odpowiedz — zwykle slabszy/bazowy
+    /// DPO: model generujacy ODRZUCONA (gorsza) odpowiedz - zwykle slabszy/bazowy
     /// albo teacher z instrukcja "odpowiedz gorzej". Wymagany dla objective=dpo.
     #[serde(default)]
     pub rejected_model: Option<String>,
@@ -2695,7 +2695,7 @@ pub struct MlStudioDistillGenerateStatusResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Project export/import — pakowanie całego projektu ML Studio (datasety, klasy,
+// Project export/import - pakowanie całego projektu ML Studio (datasety, klasy,
 // opcjonalnie modele i historia) do archiwum i odtwarzanie po stronie klienta.
 // ---------------------------------------------------------------------------
 
@@ -3098,7 +3098,7 @@ pub enum MlStudioPayload {
     LookupDictDeleteResponse(MlStudioLookupDictDeleteResponse),
     ServiceModelsListRequest(MlStudioServiceModelsListRequest),
     ServiceModelsListResponse(MlStudioServiceModelsListResponse),
-    // NOWE warianty ZAWSZE na końcu — ciborium serializuje indeks wariantu, więc
+    // NOWE warianty ZAWSZE na końcu - ciborium serializuje indeks wariantu, więc
     // wstawienie w środku przesunęłoby dyskryminatory i zepsuło wire compat.
     DatasetRowsRequest(MlStudioDatasetRowsRequest),
     DatasetRowsResponse(MlStudioDatasetRowsResponse),
@@ -3185,7 +3185,7 @@ pub struct RobotActionParam {
 
 /// Rich descriptor of ONE advertised robot control: enough for a capability-driven
 /// UI to render the right widget (button / bounded inputs / dpad), gate high-risk
-/// acrobatics behind a confirmation, and label it — without hardcoding any action
+/// acrobatics behind a confirmation, and label it - without hardcoding any action
 /// list. Projected verbatim from the owning addon's `actions_meta`.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct RobotActionMeta {
@@ -3273,11 +3273,11 @@ pub struct RobotTelemetrySnapshot {
     pub battery: Option<RobotBatterySnapshot>,
     /// Leg joint angles in radians, Go2 order FR/FL/RR/RL × hip/thigh/calf
     /// (empty when absent). Drives the dashboard robot animation. APPENDED LAST for
-    /// wire back-compat (ciborium positional fields — new fields go at the end).
+    /// wire back-compat (ciborium positional fields - new fields go at the end).
     #[serde(default)]
     pub joints: Vec<f64>,
     /// World pose (odom frame) from lidar odometry: position [x,y,z] meters.
-    /// APPENDED for wire back-compat — keep new fields after this.
+    /// APPENDED for wire back-compat - keep new fields after this.
     #[serde(default)]
     pub pose_position: Vec<f64>,
     /// World orientation quaternion [x,y,z,w] paired with `pose_position`.
@@ -3285,7 +3285,7 @@ pub struct RobotTelemetrySnapshot {
     pub pose_orientation: Vec<f64>,
 }
 
-/// SMALL LiDAR availability snapshot — NEVER the point cloud (which would be far
+/// SMALL LiDAR availability snapshot - NEVER the point cloud (which would be far
 /// too large to advertise every ~10 s). It carries only enough for the UI to show
 /// "LiDAR active, N points" and for a future renderer to know a fresh frame exists
 /// (then pull it on demand via the `lidar_frame` action). Every field is plain so
@@ -3333,13 +3333,13 @@ pub struct RobotEntry {
     /// Rich capability descriptors driving the capability-based control UI.
     /// Appended last for CBOR back-compat: an older owner that advertises no
     /// `actions_meta` decodes with an empty vec (`#[serde(default)]`,
-    /// ciborium APPEND-AT-END rule) — the UI then falls back to plain chips.
+    /// ciborium APPEND-AT-END rule) - the UI then falls back to plain chips.
     #[serde(default)]
     pub actions_meta: Vec<RobotActionMeta>,
     /// Structured runtime telemetry snapshot (gait / velocity / IMU / battery
     /// detail). Appended last for CBOR back-compat: an older owner that reports
     /// no telemetry decodes with `None` (`#[serde(default)]`, ciborium
-    /// APPEND-AT-END rule) — the UI then renders no telemetry panel.
+    /// APPEND-AT-END rule) - the UI then renders no telemetry panel.
     #[serde(default)]
     pub telemetry: Option<RobotTelemetrySnapshot>,
     /// SMALL LiDAR availability snapshot (no point cloud). Appended last for CBOR
@@ -3377,8 +3377,8 @@ pub struct RobotControlResponse {
     pub rejected: Option<String>,
     pub error: Option<String>,
     /// Optional JSON result payload for read-only actions that return data (e.g.
-    /// `lidar_frame` returns small availability metadata — enabled/available/
-    /// point_count/frame_seq — never the cloud, which flows as binary L1 frames
+    /// `lidar_frame` returns small availability metadata - enabled/available/
+    /// point_count/frame_seq - never the cloud, which flows as binary L1 frames
     /// through the host LidarStreamHub). Appended last for CBOR back-compat: an
     /// older peer decodes it as `None`
     /// (`#[serde(default)]`, ciborium APPEND-AT-END rule). Action-class commands
@@ -3565,7 +3565,7 @@ pub struct SkillsHubRejectResponse {
     pub rejected: bool,
 }
 
-// Skills curator (Harness plan §3.2 — grouping/umbrella). A review pass proposes
+// Skills curator (Harness plan §3.2 - grouping/umbrella). A review pass proposes
 // merge/umbrella/archive actions (no autonomous mutation); the response carries a
 // structured proposal JSON + a snapshot id. Apply executes an admin-approved subset
 // against the live snapshot; rollback restores the captured pre-apply rows. All
@@ -3638,7 +3638,7 @@ pub enum SkillsPayload {
 //
 // CRUD over the `agents` table plus read-only views over runtime `agent_runs`
 // and a pickable tool catalog. All collection payloads carry pre-serialized
-// JSON (`*_json`) just like SkillsBody — the DB rows are too wide and too
+// JSON (`*_json`) just like SkillsBody - the DB rows are too wide and too
 // evolution-prone to mirror field-by-field on the wire, and the dashboard
 // parses them straight into its editor model. Run control (spawn/wait/cancel)
 // and the RunEvents push channel are phase 6 and deliberately absent here.
@@ -3770,7 +3770,7 @@ pub struct AgentRunCancelResponse {
 //
 // The dashboard subscribes to a scope (the chat session id, or one run id) and
 // receives ephemeral `AgentRunEvent` frames over the existing WS/WT stream
-// channel — the same mechanism chat streaming already uses. Events are NOT
+// channel - the same mechanism chat streaming already uses. Events are NOT
 // persisted (durable record is `run_log`); on reconnect the UI reconciles from
 // `RunDetail` and re-subscribes. ACL: a session scope is always the caller's
 // own session; a run scope must resolve to the caller's principal or an admin.
@@ -3814,7 +3814,7 @@ pub struct AgentRunEvent {
     pub node_type: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub status: String,
-    /// Identyfikator wywolania narzedzia — paruje `tool_call_started` z
+    /// Identyfikator wywolania narzedzia - paruje `tool_call_started` z
     /// `tool_call_finished`, gdy kilka wywolan tej samej nazwy leci rownolegle.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub call_id: String,
@@ -3913,7 +3913,7 @@ pub enum AgentsPayload {
 }
 
 // =============================================================================
-// Sync conflict manager — admin-only conflict review and resolution.
+// Sync conflict manager - admin-only conflict review and resolution.
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -3979,7 +3979,7 @@ pub enum SyncConflictPayload {
 }
 
 // =============================================================================
-// Sync storage pressure — admin-only disk and ledger storage report.
+// Sync storage pressure - admin-only disk and ledger storage report.
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4024,7 +4024,7 @@ pub enum SyncStoragePayload {
 }
 
 // =============================================================================
-// Portainer — Docker container ops (migration-map #248-#259)
+// Portainer - Docker container ops (migration-map #248-#259)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4047,7 +4047,7 @@ pub struct ContainerLogChunk {
 }
 
 /// Wszystkie operacje Portainer/Docker spakowane w jeden slot `MessageBody`.
-/// Wzorzec „1 slot per feature" — wszystkie req/res/stream-chunk pod jedna
+/// Wzorzec „1 slot per feature" - wszystkie req/res/stream-chunk pod jedna
 /// dyskryminanta.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum ContainerPayload {
@@ -4070,7 +4070,7 @@ pub enum ContainerPayload {
 }
 
 // =============================================================================
-// Voice profiles — speaker enrollment (migration-map #325-#332)
+// Voice profiles - speaker enrollment (migration-map #325-#332)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4082,7 +4082,7 @@ pub struct VoiceProfileSummary {
 }
 
 // =============================================================================
-// TTS rules — text→speech routing rules (migration-map #316-#319)
+// TTS rules - text→speech routing rules (migration-map #316-#319)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4090,7 +4090,7 @@ pub struct TtsRule {
     pub id: String,
     /// Wzorzec do dopasowania w tekscie (substring).
     pub pattern: String,
-    /// Tekst zamiennika — `pattern` zamieniany na to przed TTS. Historyczna
+    /// Tekst zamiennika - `pattern` zamieniany na to przed TTS. Historyczna
     /// nazwa pola (`voice_id`); funkcjonalnie to ZAMIENNIK substytucji TTS, nie
     /// glos. UI pokazuje jako "Zamiennik".
     pub voice_id: String,
@@ -4098,7 +4098,7 @@ pub struct TtsRule {
 }
 
 // =============================================================================
-// PII rules — personally-identifiable-info redaction (migration-map #239-#242)
+// PII rules - personally-identifiable-info redaction (migration-map #239-#242)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4112,7 +4112,7 @@ pub struct PiiRule {
 }
 
 // =============================================================================
-// Teams-bot wake words — slowa aktywujace odpowiedz bota
+// Teams-bot wake words - slowa aktywujace odpowiedz bota
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4123,7 +4123,7 @@ pub struct WakeWord {
     pub created_at: String,
 }
 
-/// Sub-action `WakeWordRequest` — list/create/toggle/delete.
+/// Sub-action `WakeWordRequest` - list/create/toggle/delete.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum WakeWordOp {
     List,
@@ -4133,7 +4133,7 @@ pub enum WakeWordOp {
 }
 
 // =============================================================================
-// Fast-path patterns — bypass routing for known prompts (migration-map #61-#64)
+// Fast-path patterns - bypass routing for known prompts (migration-map #61-#64)
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4156,11 +4156,11 @@ pub struct MeshTrustRevokedEvent {
     pub revoked_node_id: [u8; 32],
     /// Powod cofniecia (audit trail).
     pub reason: String,
-    /// Unix epoch — kiedy nastapilo cofniecie.
+    /// Unix epoch - kiedy nastapilo cofniecie.
     pub revoked_at_epoch: u64,
 }
 
-/// Sync trusted_keys po pairing — node A wysyla swoja liste do noda B
+/// Sync trusted_keys po pairing - node A wysyla swoja liste do noda B
 /// zeby B widzial peerow A's mesh (mesh discriminant 0x24).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshTrustedKeysSyncEvent {
@@ -4170,7 +4170,7 @@ pub struct MeshTrustedKeysSyncEvent {
     pub epoch: u32,
 }
 
-/// Inner-enum pack — wszystkie trust eventy w jednym slocie MessageBody.
+/// Inner-enum pack - wszystkie trust eventy w jednym slocie MessageBody.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum MeshTrustEventPayload {
     /// Broadcast cofniecia trust (mesh discriminant 0x23).
@@ -4233,7 +4233,7 @@ pub struct MeshNodeGpuInfo {
     pub power_limit_w: Option<f32>,
     #[serde(default)]
     pub fan_speed_percent: Option<u8>,
-    /// Maximum PCIe link generation / lane width — the slot/board capability.
+    /// Maximum PCIe link generation / lane width - the slot/board capability.
     #[serde(default)]
     pub pcie_link_gen: Option<u8>,
     #[serde(default)]
@@ -4326,9 +4326,9 @@ pub struct MeshConnectionInfo {
     pub address: Option<String>,
     pub relay_url: Option<String>,
     pub paths: Vec<MeshConnectionPathInfo>,
-    /// Unix epoch ms — moment ostatniej zmiany stanu (`state`).
+    /// Unix epoch ms - moment ostatniej zmiany stanu (`state`).
     pub since_ms: i64,
-    /// Unix epoch ms — ostatni heartbeat aplikacyjny od peera. 0 gdy brak.
+    /// Unix epoch ms - ostatni heartbeat aplikacyjny od peera. 0 gdy brak.
     pub last_app_heartbeat_ms: i64,
 }
 
@@ -4355,7 +4355,7 @@ pub struct MeshNodeInfo {
     pub route: Option<MeshNodeRoute>,
     pub platform: String,
     pub connection: Option<MeshConnectionInfo>,
-    /// Czy `nsys` (NVIDIA Nsight Systems) jest dostepny na nodzie — wymagany do
+    /// Czy `nsys` (NVIDIA Nsight Systems) jest dostepny na nodzie - wymagany do
     /// uruchomienia sesji profilowania GPU.
     pub nsys_available: bool,
     /// Wykryta wersja `nsys` (np. "2024.5.1"); pusty string gdy niedostepny.
@@ -4376,7 +4376,7 @@ pub struct MeshNodeInfo {
     /// administrator, replicated, and independent of `node_kind`.
     #[serde(default)]
     pub operator: bool,
-    /// Declared environment (Dev/Test/Prod, ROADMAP Z12) — `None` for
+    /// Declared environment (Dev/Test/Prod, ROADMAP Z12) - `None` for
     /// "unknown" (a `discovered` node before it is trust-paired, or a
     /// pre-Z12 trusted peer whose `trusted_nodes.environment` row is still
     /// NULL). Drives the mesh.js grouping-by-environment and the cross-env
@@ -4411,7 +4411,7 @@ pub struct MeshPendingPair {
     pub state: String,
     pub pin: Option<String>,
     /// Environment the remote peer declared on its still-pending pairing
-    /// request (ROADMAP Z12), when known — `None` before any request has
+    /// request (ROADMAP Z12), when known - `None` before any request has
     /// arrived for this pairing (e.g. an outgoing pairing awaiting the
     /// remote's response). `#[serde(default)]` decodes an un-upgraded
     /// response as `None`.
@@ -4458,7 +4458,7 @@ pub struct MeshTrustedNode {
     pub hostname: Option<String>,
     pub trusted_since_epoch: i64,
     /// Declared environment (ROADMAP Z12), mirrors `MeshNodeInfo::environment`
-    /// — `None` for a pre-Z12 trusted row whose environment nobody stamped
+    /// - `None` for a pre-Z12 trusted row whose environment nobody stamped
     /// yet. `#[serde(default)]` decodes an un-upgraded response as `None`.
     #[serde(default)]
     pub environment: Option<crate::environment::NodeEnvironment>,
@@ -4472,7 +4472,7 @@ pub struct MeshTrustedListResponse {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshPairingStartRequest {
     pub remote_address: String,
-    /// Opcjonalny PIN z QR — gdy podany, initiate uzywa go zamiast generowac
+    /// Opcjonalny PIN z QR - gdy podany, initiate uzywa go zamiast generowac
     /// losowy. Pozwala nodowi B (skanujacemu) uzyc invite PIN-u nodu A, co
     /// triggeruje auto-confirm po stronie A bez user-interakcji.
     pub pin_hint: String,
@@ -4483,7 +4483,7 @@ pub struct MeshPairingStartRequest {
     pub remote_addresses: Vec<String>,
     /// Relay URL zdalnego noda, jesli byl znany przy inicjacji.
     pub remote_relay_url: String,
-    /// Hostname zdalnego noda — tylko hint diagnostyczny/UI.
+    /// Hostname zdalnego noda - tylko hint diagnostyczny/UI.
     pub remote_hostname: String,
 }
 
@@ -4600,7 +4600,7 @@ pub struct MeshNodeNetworkConfigResponse {
 
 /// Lokalnie znane podsumowanie baseline'u kandydata. Pelne liczby dawcy poznaje
 /// sie dopiero z naglowka transferu (`BaselineHeader`), wiec dla listy to pole
-/// jest opcjonalne — `None` gdy lokalnie nic nie wiadomo o zawartosci dawcy.
+/// jest opcjonalne - `None` gdy lokalnie nic nie wiadomo o zawartosci dawcy.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BaselineDonorSummary {
     pub org_name: String,
@@ -4610,7 +4610,7 @@ pub struct BaselineDonorSummary {
 }
 
 /// Kandydat na dawce baseline'u: zaufany sparowany peer. `trusted` jest zawsze
-/// `true` na wyjsciu (filtrujemy nie-zaufanych po stronie hosta) — pole zostaje,
+/// `true` na wyjsciu (filtrujemy nie-zaufanych po stronie hosta) - pole zostaje,
 /// by frontend mogl jawnie pokazac status zaufania bez zgadywania.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BaselineDonorCandidate {
@@ -4739,7 +4739,7 @@ pub struct NetworkConfig {
     pub excluded_interfaces: Vec<String>,
 }
 
-/// Snapshot zdrowia relay iroh — co backend wie o aktualnym stanie polaczenia
+/// Snapshot zdrowia relay iroh - co backend wie o aktualnym stanie polaczenia
 /// z konfigurowanym serwerem relay + faktyczny adres bind iroh endpointu.
 /// `rtt_ms == 0` gdy relay unreachable; `last_success_unix_secs == 0` gdy nigdy
 /// nie udalo sie zpingowac. `status` jest jedna z czterech wartosci:
@@ -4754,11 +4754,11 @@ pub struct RelayHealthInfo {
     pub status: String,
     /// Realny adres bind iroh endpointu (np. "192.168.0.93:8090" lub
     /// "0.0.0.0:8090" gdy fallback z custom IP). To jest to co iroh REALNIE
-    /// zbindowal, nie zadanie z DB — dzieki temu GUI moze pokazac fallback.
+    /// zbindowal, nie zadanie z DB - dzieki temu GUI moze pokazac fallback.
     pub bind_addr_actual: String,
 }
 
-/// Skonsolidowany payload dla Mesh & Network settings — 6 logicznych variantow
+/// Skonsolidowany payload dla Mesh & Network settings - 6 logicznych variantow
 /// (interfaces list req/res, config get req/res, config update req/res) zajmuje
 /// 1 slot w `MessageBody`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -4794,7 +4794,7 @@ pub struct DashboardSnapshot {
 }
 
 // =============================================================================
-// Clusters — full CRUD + member ops + probe streaming
+// Clusters - full CRUD + member ops + probe streaming
 // =============================================================================
 
 /// Cluster summary returned by list/detail endpoints. Aggregates derived in
@@ -4805,7 +4805,7 @@ pub struct ClusterInfo {
     pub name: String,
     pub description: Option<String>,
     pub strategy: String,
-    /// "active" | "inactive" — derived from members_online count.
+    /// "active" | "inactive" - derived from members_online count.
     pub status: String,
     pub members_count: u32,
     pub members_online: u32,
@@ -4829,14 +4829,14 @@ pub struct ClusterMember {
     pub node_id: String,
     /// Peer hostname or node_id fallback.
     pub hostname: String,
-    /// "online" | "offline" — from peer_store.
+    /// "online" | "offline" - from peer_store.
     pub status: String,
     pub interface_type: Option<String>,
     pub interface_speed_mbps: Option<u32>,
     /// Unix epoch seconds when member joined the cluster.
     pub joined_at: i64,
     /// Comma-separated RoCE device list for distributed deploy (`NCCL_IB_HCA`),
-    /// e.g. "rocep1s0f0,roceP2p1s0f0" — BOTH twins of the QSFP port. Empty until
+    /// e.g. "rocep1s0f0,roceP2p1s0f0" - BOTH twins of the QSFP port. Empty until
     /// the cluster RDMA auto-config has run on this member.
     #[serde(default)]
     pub rdma_devices: Option<String>,
@@ -4964,7 +4964,7 @@ pub struct ClusterAddMemberRequest {
     pub interface_speed_mbps: Option<u32>,
     /// Netdev interconnectu wskazany RECZNIE przez admina (np. `enp1s0f0np0`).
     /// `None` = zostaw wybor automatowi z testu polaczen. Dla istniejacego
-    /// czlonka to zmiana karty — handler robi UPSERT, nie duplikat.
+    /// czlonka to zmiana karty - handler robi UPSERT, nie duplikat.
     #[serde(default)]
     pub interface_name: Option<String>,
     /// Adres IPv4 tej karty, uzywany jako adres interconnectu klastra.
@@ -5028,7 +5028,7 @@ pub struct ClusterProbeStreamEnd {
     pub total_pairs: u32,
     pub successful: u32,
     pub failed: u32,
-    /// Slowest selected link across all pairs (Mbps) — the cluster bottleneck.
+    /// Slowest selected link across all pairs (Mbps) - the cluster bottleneck.
     #[serde(default)]
     pub bottleneck_mbps: Option<u32>,
     /// "optimal" | "partial" | "no_connections" from the assignment algorithm.
@@ -5040,7 +5040,7 @@ pub struct ClusterProbeStreamEnd {
 }
 
 // =============================================================================
-// Cluster RDMA auto-config — detect RoCE twins, assign IPs + MTU over mesh
+// Cluster RDMA auto-config - detect RoCE twins, assign IPs + MTU over mesh
 // =============================================================================
 
 /// Admin action triggered from cluster-detail: detect each member's RoCE "twin"
@@ -5094,7 +5094,7 @@ pub struct ClusterRdmaConfigureResponse {
 }
 
 // =============================================================================
-// Cluster distributed deploy — ONE model split across N members (vLLM TP=N)
+// Cluster distributed deploy - ONE model split across N members (vLLM TP=N)
 // orchestrated over the mesh using each member's D1 RoCE config.
 // =============================================================================
 
@@ -5136,7 +5136,7 @@ pub struct ClusterDeployRequest {
     #[serde(default)]
     pub config_json: Option<String>,
     /// Bounded wait for the member CONTAINER to come up (image build + container
-    /// start) BEFORE the Ray-GCS/serve clocks start — a slow first image build
+    /// start) BEFORE the Ray-GCS/serve clocks start - a slow first image build
     /// extends THIS phase, not the GCS phase (default 600 s).
     #[serde(default)]
     pub build_timeout_secs: Option<u32>,
@@ -5145,7 +5145,7 @@ pub struct ClusterDeployRequest {
     #[serde(default)]
     pub gcs_timeout_secs: Option<u32>,
     /// Bounded wait for the full cluster to serve `/v1/models` after the workers
-    /// joined (default 600 s — a 31B model can take a few minutes to load).
+    /// joined (default 600 s - a 31B model can take a few minutes to load).
     #[serde(default)]
     pub ready_timeout_secs: Option<u32>,
     /// Optional per-model pricing captured at deploy time (persisted to
@@ -5202,10 +5202,10 @@ pub struct ClusterDeployStopResponse {
 }
 
 // =============================================================================
-// Flows phase 3 — partial update, node template palette, version history
+// Flows phase 3 - partial update, node template palette, version history
 // =============================================================================
 
-/// Partial update — fields left `None` keep their existing server-side value.
+/// Partial update - fields left `None` keep their existing server-side value.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct FlowUpdateRequest {
     pub flow_id: String,
@@ -5243,7 +5243,7 @@ pub struct FlowNodeTemplate {
     pub default_config: String,
     pub icon: Option<String>,
     /// Dostepne porty wejsciowe adaptera dla tego typu node'a. Pusta lista
-    /// oznacza "nieznany adapter" — GUI powinno odradzac wiazania takich nodow.
+    /// oznacza "nieznany adapter" - GUI powinno odradzac wiazania takich nodow.
     pub input_ports: Vec<String>,
     /// Dostepne porty wyjsciowe adaptera. LLM: ["stream","full"], wiekszosc
     /// innych: ["full"]. Pusta lista = nieznany adapter.
@@ -5261,7 +5261,7 @@ pub struct FlowNodeTemplate {
     /// minimum?, maximum?, format?, dynamic_enum?}}, "required":[...],
     /// "order":[...]}`. `dynamic_enum` (rozszerzenie tentaflow): mowi GUI
     /// zeby wczytac liste z runtime registry zamiast statycznego enum
-    /// — `{"source":"models","category":"stt"|"tts"|"llm"|"embeddings"}`.
+    /// - `{"source":"models","category":"stt"|"tts"|"llm"|"embeddings"}`.
     pub params_schema: String,
 }
 
@@ -5341,7 +5341,7 @@ pub struct FlowFactoryRestoreRequest {
 // ----- SSO / TLS / NGC -----
 
 /// Pojedynczy wpis providera SSO dla listy admina. `client_secret` nie jest
-/// zwracany do GUI — jedynie pola nie-sekretne. `default_group_id` jest opcjonalny
+/// zwracany do GUI - jedynie pola nie-sekretne. `default_group_id` jest opcjonalny
 /// (Option) bo provider moze nie mapowac uzytkownikow do grupy domyslnej.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct SsoProviderEntry {
@@ -5408,7 +5408,7 @@ pub struct NgcStatusResponse {
 }
 
 // =============================================================================
-// Models / aliases / catalog (FAZA 2 + FAZA 5 — REST -> binary)
+// Models / aliases / catalog (FAZA 2 + FAZA 5 - REST -> binary)
 // =============================================================================
 
 /// One node hosting a service model. Reused inside `CatalogEntryKind::ServiceModel`.
@@ -5442,7 +5442,7 @@ pub enum CatalogEntryKindWire {
     Alias {
         target: String,
         fallback_targets: Vec<String>,
-        /// "first_available" | "round_robin" — open string per D.11.
+        /// "first_available" | "round_robin" - open string per D.11.
         strategy: String,
     },
 }
@@ -5474,7 +5474,7 @@ pub struct CatalogEntryWire {
     pub input_modalities: Vec<String>,
     pub output_modalities: Vec<String>,
     /// Poziomy rozumowania wspierane przez model. `#[serde(default)]`, bo wezel
-    /// ze starsza binarka wysle wpis bez tego pola — dekoder musi to znosic.
+    /// ze starsza binarka wysle wpis bez tego pola - dekoder musi to znosic.
     #[serde(default)]
     pub reasoning_levels: Vec<String>,
     pub diagnostic: Option<CatalogDiagnosticWire>,
@@ -5619,7 +5619,7 @@ pub struct DeployVllmRecommendRequest {
     #[serde(default)]
     pub gguf_file: Option<String>,
     /// Silnik deploymentu (`vllm` lub `llama-cpp`). Decyduje, ktorym modelem
-    /// fizycznym liczony jest VRAM. Opcjonalne dla kompatybilnosci wire — None
+    /// fizycznym liczony jest VRAM. Opcjonalne dla kompatybilnosci wire - None
     /// (oraz wykryty GGUF) mapuje na domyslny vLLM/llama.cpp w handlerze.
     #[serde(default)]
     pub engine: Option<String>,
@@ -5627,11 +5627,11 @@ pub struct DeployVllmRecommendRequest {
     /// V=q4_0). None → rowny K/V. Wire-additive, wiec `#[serde(default)]`.
     #[serde(default)]
     pub kv_cache_dtype_v: Option<String>,
-    /// Limit `--max-num-batched-tokens` (vLLM) — driver szczytu aktywacji w
+    /// Limit `--max-num-batched-tokens` (vLLM) - driver szczytu aktywacji w
     /// modelu puli KV. None → handler wylicza default z max_model_len.
     #[serde(default)]
     pub max_num_batched_tokens: Option<u64>,
-    /// Metoda deployu (`docker` / `native`) — rozstrzyga baze komendy w
+    /// Metoda deployu (`docker` / `native`) - rozstrzyga baze komendy w
     /// podgladzie (`launch_command`). None → docker. Wire-additive.
     #[serde(default)]
     pub deploy_method: Option<String>,
@@ -5676,7 +5676,7 @@ pub struct DeployVllmVramEstimate {
     pub fits_total: bool,
     pub warnings: Vec<String>,
     /// Rozmiar puli KV (vLLM: util*VRAM - wagi - aktywacje) w GB. To pula
-    /// resztkowa, nie skladnik wymagany — UI pokazuje "pula KV X GiB".
+    /// resztkowa, nie skladnik wymagany - UI pokazuje "pula KV X GiB".
     #[serde(default)]
     pub kv_pool_gb: f64,
     /// Ile tokenow miesci pula KV (`kv_pool_bytes / kv_per_token_per_gpu`).
@@ -5734,13 +5734,13 @@ pub struct DeployVllmRecommendResponse {
 }
 
 // =============================================================================
-// F1a §6.6 — model / alias access control (visibility + consumer grants +
+// F1a §6.6 - model / alias access control (visibility + consumer grants +
 // per-addon `uses_*` declarations). Wire contract for the admin Access UI.
 // =============================================================================
 
 /// One consumer grant row in the access timeline (alias or model). `revoked_at`
 /// = None ⇒ the grant is currently active; a value marks an admin-revoked
-/// grant kept as a tombstone. Timestamps are Unix seconds (u64 — JS BigInt
+/// grant kept as a tombstone. Timestamps are Unix seconds (u64 - JS BigInt
 /// validators tolerate them).
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct AccessConsumerEntry {
@@ -5884,7 +5884,7 @@ pub struct AddonAccessDecisionRequest {
 /// ports). The deploy wizard pre-fills the editable port field with it.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct SuggestServicePortRequest {
-    /// Deploy method the wizard is targeting ("docker", "native", …) — purely
+    /// Deploy method the wizard is targeting ("docker", "native", …) - purely
     /// informational for now; the suggestion comes from the shared allocator.
     pub deploy_method: String,
 }
@@ -5940,7 +5940,7 @@ pub struct ServiceManifestDeployResponse {
 }
 
 /// Request: redeploy in-place lokalnego serwisu (Admin). Reużywa zapisanego
-/// `config_json` z wiersza DB — zero ponownego wyboru parametrów przez usera.
+/// `config_json` z wiersza DB - zero ponownego wyboru parametrów przez usera.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct ServiceRedeployRequest {
     pub service_id: i64,
@@ -5958,14 +5958,14 @@ pub struct ServiceRedeployResponse {
 }
 
 // =============================================================================
-// MessageBody — wszystkie warianty
+// MessageBody - wszystkie warianty
 // =============================================================================
 
 /// Enum wariantow tresci. Bootstrap (#29) zawieral 10; #36 dokladuje 10 kolejnych
 /// pokrywajacych wszystkie 7 archetypow (R-ONE, R-LIST, R-STREAM, W-CREATE,
 /// W-UPDATE, W-DELETE, W-ACTION). Dla kazdego variantu MUSI istniec wpis w
 // =============================================================================
-// Addons — list/detail/toggle/install/uninstall/reload + config + logs + tools
+// Addons - list/detail/toggle/install/uninstall/reload + config + logs + tools
 // + resources + network rules + visibility + permissions + OAuth (migration 38).
 // =============================================================================
 
@@ -5996,7 +5996,7 @@ pub struct AddonInfo {
     /// True gdy w katalogu jest nowsza wersja pakietu niz `package_version`.
     pub update_available: bool,
     /// Native `background_on_disable`: the app keeps system-level activity
-    /// (shares, schedules) running while disabled — the toggle says so.
+    /// (shares, schedules) running while disabled - the toggle says so.
     pub background_on_disable: bool,
 }
 
@@ -6009,7 +6009,7 @@ pub struct AddonsListResponse {
 // Multi-instance addons: katalog pakietow + operacje na instancjach.
 // =============================================================================
 
-/// Jeden pakiet (szablon) w katalogu — zagregowany po package_id ze wszystkich
+/// Jeden pakiet (szablon) w katalogu - zagregowany po package_id ze wszystkich
 /// wersji w `addon_packages`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AddonPackageInfo {
@@ -6034,7 +6034,7 @@ pub struct AddonPackageInfo {
     /// the install fail server-side.
     #[serde(default)]
     pub singleton: bool,
-    /// `[robot.cloud_account] provider` — the vendor account the install form
+    /// `[robot.cloud_account] provider` - the vendor account the install form
     /// can sign into to fill the connection params (e.g. "unitree").
     #[serde(default)]
     pub cloud_account_provider: Option<String>,
@@ -6100,7 +6100,7 @@ pub struct AddonInstanceInstallRequest {
     pub config: Vec<(String, String)>,
 }
 
-/// Wspolna odpowiedz dla install/duplicate — zwraca addon_id nowej instancji.
+/// Wspolna odpowiedz dla install/duplicate - zwraca addon_id nowej instancji.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AddonInstanceInstallResponse {
     pub ok: bool,
@@ -6195,7 +6195,7 @@ pub enum AddonInstancePayload {
 }
 
 // =============================================================================
-// Storage stats addona (zakladka Powiazania) — KV / SQL / Vector / Recording.
+// Storage stats addona (zakladka Powiazania) - KV / SQL / Vector / Recording.
 // =============================================================================
 
 /// Statystyki KV store (tabela `addon_storage`).
@@ -6212,7 +6212,7 @@ pub struct AddonKvStats {
 pub struct AddonSqlTable {
     pub name: String,
     /// Liczba wierszy. Liczona z capem (LIMIT) zeby nie skanowac ogromnych tabel
-    /// — gdy `rows_capped=true`, `rows` to dolna granica (np. "100000+").
+    /// - gdy `rows_capped=true`, `rows` to dolna granica (np. "100000+").
     pub rows: i64,
     pub rows_capped: bool,
 }
@@ -6311,7 +6311,7 @@ pub struct AddonMilvusService {
     pub display_name: String,
     pub endpoint: String,
     /// Czy ten node moze realnie polaczyc sie z tym serwisem (lokalny => tak;
-    /// zdalny => tylko gdy ma osiagalny advertised_endpoint — patrz C-2).
+    /// zdalny => tylko gdy ma osiagalny advertised_endpoint - patrz C-2).
     pub reachable: bool,
 }
 
@@ -6386,7 +6386,7 @@ pub struct AppEntryWire {
     /// Instance id (permissions/config/visibility are keyed by it).
     pub addon_id: String,
     pub package_id: String,
-    /// "native" | "wasm" — decides how `target` is interpreted.
+    /// "native" | "wasm" - decides how `target` is interpreted.
     pub kind: String,
     /// Literal title: instance display_name, falling back to the manifest.
     pub title: String,
@@ -6401,13 +6401,13 @@ pub struct AppEntryWire {
     pub enabled: bool,
     /// native: frontend Router screen id; wasm: entry panel id for addon-app.
     pub target: String,
-    /// Permission ids from the app's catalog granted to THIS caller — UX-only
+    /// Permission ids from the app's catalog granted to THIS caller - UX-only
     /// hints (hide actions); the server-side gate stays the authority.
     pub permissions: Vec<String>,
 }
 
 /// Multiplex Apps menu endpoints in a single `MessageBody` slot, so the whole
-/// family reads as one feature. Panel get / UI action removed in chunk 4.2 —
+/// family reads as one feature. Panel get / UI action removed in chunk 4.2 -
 /// addon UI now goes through the CBOR channel (`ui_render_cbor`).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum AddonUiPayload {
@@ -6533,14 +6533,14 @@ pub struct AddonUninstallRequest {
     /// Peers the admin chose to proceed without (wave-9b critic, MAJOR A): a
     /// node that never published what its teardown would refuse, or whose
     /// last published plan refuses, and that the admin declares lost for
-    /// this app — each confirmed by retyping the node's NAME. Appended,
+    /// this app - each confirmed by retyping the node's NAME. Appended,
     /// `#[serde(default)]`.
     #[serde(default)]
     pub acknowledged_nodes: Vec<AddonUninstallAck>,
 }
 
 /// One node the uninstall proceeds without: `confirm_name` is the node's name
-/// retyped (or `LOST` for a node without a name — its id is never shown).
+/// retyped (or `LOST` for a node without a name - its id is never shown).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Default)]
 pub struct AddonUninstallAck {
     pub node_id: String,
@@ -6548,7 +6548,7 @@ pub struct AddonUninstallAck {
 }
 
 /// Drops the teardown password an earlier `AddonTeardownArmRequest` handed
-/// the answering node — sent by the dialog whenever the flow stops before
+/// the answering node - sent by the dialog whenever the flow stops before
 /// the uninstall (another node refused its password, the node refused the
 /// uninstall, the dialog was closed). Answers `AddonTeardownArmResponse`
 /// with an empty `armed_until`.
@@ -6575,7 +6575,7 @@ pub struct AddonTeardownEntry {
     pub size_bytes: u64,
     /// Named counts for the dashboard's `addon_uninstall.entries.<kind>` i18n
     /// template (W6-i18n-teardown). `#[serde(default)]` so an older peer
-    /// omitting this field still decodes — appended, not inserted, per
+    /// omitting this field still decodes - appended, not inserted, per
     /// `MessageBody`'s append-only struct-field contract. Empty for every
     /// `kind` that has no per-instance counts to render.
     #[serde(default)]
@@ -6651,7 +6651,7 @@ pub struct AddonTeardownStatusResponse {
     pub addon_id: String,
     /// 'installed' (the removal has not reached this node yet) | 'running' |
     /// 'done' | 'failed' | 'absent' (no instance here and no record of a
-    /// teardown in this process — e.g. the node restarted since).
+    /// teardown in this process - e.g. the node restarted since).
     pub state: String,
     /// The step running now (or the step that failed): a stable code the
     /// dashboard words (`addon_uninstall.phases.<code>`).
@@ -6673,7 +6673,7 @@ pub struct AddonDisableConsequence {
     pub effect: String,
     #[serde(default)]
     pub count_vars: std::collections::BTreeMap<String, i64>,
-    /// Real names the sentence lists (arrays, pools) — never ids.
+    /// Real names the sentence lists (arrays, pools) - never ids.
     #[serde(default)]
     pub names: Vec<String>,
 }
@@ -6691,10 +6691,10 @@ pub struct AddonDisablePreviewResponse {
     pub node_name: String,
     /// The manifest declares work that goes on while the app is disabled.
     pub background_on_disable: bool,
-    /// Empty when the app supplies no consequence provider — the dashboard
+    /// Empty when the app supplies no consequence provider - the dashboard
     /// then disables without a dialog, as before.
     pub consequences: Vec<AddonDisableConsequence>,
-    /// Every node the (fleet-wide) disable reaches, this one first, by name —
+    /// Every node the (fleet-wide) disable reaches, this one first, by name -
     /// the same list the uninstall dialog gets (`AddonTeardownNode`). The
     /// dialog asks each node for its own consequences (the request forwarded
     /// to it). Empty from an older node: the dialog then shows this node's
@@ -6803,7 +6803,7 @@ pub struct AddonRequirement {
 
 /// Install one engine an addon declares as required (`[[requires.vision_engine]]`)
 /// straight from that addon's settings. The addon id is part of the request so
-/// the handler installs only what THAT addon needs — the settings screen is
+/// the handler installs only what THAT addon needs - the settings screen is
 /// not a general model installer.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AddonRequirementInstallRequest {
@@ -6833,7 +6833,7 @@ pub struct AddonConfigSetResponse {
     #[serde(default)]
     pub pending_network_hosts: Vec<String>,
     /// Running cameras the saved privacy options were applied to (the pipeline
-    /// was rebuilt). `0` when the addon owns no running camera — the options
+    /// was rebuilt). `0` when the addon owns no running camera - the options
     /// then take effect when its robot connects again.
     #[serde(default)]
     pub privacy_cameras_applied: u32,
@@ -7126,7 +7126,7 @@ pub struct AddonPermissionChangedEvent {
     pub permission_id: Option<String>,
 }
 
-/// Konfiguracja OAuth per (addon, provider) — bez sekretow.
+/// Konfiguracja OAuth per (addon, provider) - bez sekretow.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AddonOAuthConfigRow {
     pub addon_id: String,
@@ -7282,7 +7282,7 @@ pub struct MyOAuthEntry {
     pub expires_at_epoch: i64,
 }
 
-/// Unit request (bez pol) — jawna struct aby trzymac Body(T) pattern.
+/// Unit request (bez pol) - jawna struct aby trzymac Body(T) pattern.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MyOAuthAccountsListRequest;
 
@@ -7292,7 +7292,7 @@ pub struct MyOAuthAccountsListResponse {
 }
 
 // =============================================================================
-// Deployments — real build/run pipeline with streaming progress + log tail.
+// Deployments - real build/run pipeline with streaming progress + log tail.
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -7370,7 +7370,7 @@ pub struct DeploymentStreamEnd {
     pub duration_ms: i64,
 }
 
-/// System events — push-only, wysylane przez serwer jako unsolicited frames.
+/// System events - push-only, wysylane przez serwer jako unsolicited frames.
 /// Jeden wariant `MessageBody::SystemEventBody` oszczedza sloty dla kazdego
 /// typu eventu (service status, mesh peer status, cokolwiek dalej).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -7393,7 +7393,7 @@ pub enum SystemEventPayload {
         message: String,
     },
     /// Personal notification push (Project Studio). Variant appended at the
-    /// END — SystemEventPayload is append-only on the wire like every other
+    /// END - SystemEventPayload is append-only on the wire like every other
     /// enum. Unlike the broadcast variants above, this one is PRIVATE:
     /// ws_binary forwards it only to connections authenticated as `user_id`.
     /// The badge/list source of truth stays NotificationsListRequest; this
@@ -7415,7 +7415,7 @@ pub enum SystemEventPayload {
 /// tak samo jak ChatStream.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum DeploymentPayload {
-    /// Start deploymentu — odpowiednik starego top-level
+    /// Start deploymentu - odpowiednik starego top-level
     /// `ServiceManifestDeployRequestBody`, przeniesiony tu pod jedna
     /// `DeploymentBody` zamiast dwoch osobnych top-level Req/Res.
     ReqStart(ServiceManifestDeployRequest),
@@ -7584,7 +7584,7 @@ pub struct MeetingSettingsUpdateResponse {
 // -----------------------------------------------------------------------------
 
 /// Jedno podsumowanie sesji z `meeting_summaries`. Protokolowa forma bez
-/// content_hash — dedup jest szczegolem DB i nie jedzie po wire.
+/// content_hash - dedup jest szczegolem DB i nie jedzie po wire.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingSummaryItem {
     pub id: i64,
@@ -7653,7 +7653,7 @@ pub struct MeetingTranscriptExportResponse {
 }
 
 // =============================================================================
-// Meeting VNC tunnel — same-node websockify bridge through dashboard WSS.
+// Meeting VNC tunnel - same-node websockify bridge through dashboard WSS.
 // =============================================================================
 //
 // Phase A: frontend opens `VncTunnelOpenRequest{session_id}` as a subscription.
@@ -7737,7 +7737,7 @@ pub enum VncTunnelPayload {
 }
 
 // =============================================================================
-// Meeting Browser Capture — jednorazowe zapytania do teams-bot po screenshot
+// Meeting Browser Capture - jednorazowe zapytania do teams-bot po screenshot
 // albo snapshot DOM aktywnej strony Chromium. Dashboard pyta przez WSS,
 // handler otwiera bistream do bota i dostaje `BrowserResult` w `ModelResponse`.
 // =============================================================================
@@ -7844,7 +7844,7 @@ pub struct TranslateResponse {
     pub tokens_used: i32,
 }
 
-// Skonsolidowane w `TranslatePayload` — 1 slot w `MessageBody` zamiast 2.
+// Skonsolidowane w `TranslatePayload` - 1 slot w `MessageBody` zamiast 2.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum TranslatePayload {
     Req(TranslateRequest),
@@ -7852,7 +7852,7 @@ pub enum TranslatePayload {
 }
 
 // =============================================================================
-// Users list (Admin only) — rozszerzone metadane konta z last_login.
+// Users list (Admin only) - rozszerzone metadane konta z last_login.
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -7892,7 +7892,7 @@ pub struct PermissionEntry {
     pub subject_type: String,
     pub subject_id: String,
     pub access_level: String,
-    /// 'read' | 'write' | 'admin' | '*' — `'*'` is the action-blind grant every
+    /// 'read' | 'write' | 'admin' | '*' - `'*'` is the action-blind grant every
     /// resource type other than `topic` and `bus_schema_registry` stores.
     #[serde(default)]
     pub action: String,
@@ -7906,7 +7906,7 @@ pub struct OrganizationInfo {
     pub name: String,
 }
 
-/// Inner-enum pack dla calego Identity & Access Management —
+/// Inner-enum pack dla calego Identity & Access Management -
 /// users + groups + resource permissions. Jeden slot w MessageBody (IamBody).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum IamPayload {
@@ -8023,7 +8023,7 @@ pub enum IamPayload {
 /// na fragmenty `seq` (0..total_chunks) o wspólnym `upload_id` i wysyła je tu.
 /// Core akumuluje fragmenty per `(org_usera, addon_id, upload_id)` i po ostatnim
 /// fragmencie finalizuje content-addressed blob w document store instancji
-/// `addon_id` — DOKŁADNIE tam, skąd addon czyta przez `document_get`. `org_id`
+/// `addon_id` - DOKŁADNIE tam, skąd addon czyta przez `document_get`. `org_id`
 /// NIE jest polem requestu: serwer bierze org z uwierzytelnionej sesji i waliduje
 /// własność `addon_id` (izolacja multi-tenant), więc klient nie może wskazać
 /// cudzego store.
@@ -8038,7 +8038,7 @@ pub struct AddonDocumentUploadChunkRequest {
     /// Zaufany marker źródła uploadu ustawiany WYŁĄCZNIE przez renderer po stronie
     /// hosta (dashboard SDK-runtime), NIE przez guest addon. Wartość
     /// `"audio_capture"` znaczy, że bajty pochodzą z mikrofonu (komponent
-    /// `AudioCapture`) — host bramkuje takie uploady na uprawnieniu
+    /// `AudioCapture`) - host bramkuje takie uploady na uprawnieniu
     /// `audio.capture`. Zwykły upload plików (FileInput) zostawia to puste i NIE
     /// wymaga tego uprawnienia (wybór pliku audio to nie przechwycenie mikrofonu).
     /// Addon nie może podrobić tej wartości: nie kontroluje wywołania kanału
@@ -8046,7 +8046,7 @@ pub struct AddonDocumentUploadChunkRequest {
     #[serde(default)]
     pub source: String,
     /// Surowe bajty fragmentu. `serde_bytes` wymusza w ciborium kodowanie jako CBOR
-    /// byte-string (length-prefixed, zero narzutu per-bajt) — goły `Vec<u8>` przez
+    /// byte-string (length-prefixed, zero narzutu per-bajt) - goły `Vec<u8>` przez
     /// serde+ciborium dałby array-of-integers (~2× rozmiar), co zabiło wydajność
     /// przy LIDAR. Dla uploadu plików (do setek MiB) to różnica krytyczna.
     #[serde(with = "serde_bytes")]
@@ -8060,7 +8060,7 @@ pub const UPLOAD_SOURCE_AUDIO_CAPTURE: &str = "audio_capture";
 
 /// Odpowiedź na fragment uploadu dokumentu addona. Dla fragmentów pośrednich
 /// `doc_ref` jest `None` i zwracamy postęp; po ostatnim fragmencie `doc_ref`
-/// zawiera id bloba (doc_id) w document store instancji — addon przekazuje go do
+/// zawiera id bloba (doc_id) w document store instancji - addon przekazuje go do
 /// `ingest_document`/`document_get`.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct AddonDocumentUploadChunkResponse {
@@ -8086,7 +8086,7 @@ pub enum AddonDocumentPayload {
 ///
 /// WIRE INVARIANT: ciborium tags enum variants by NAME, not by index (proved by
 /// `events::tests::message_body_is_tagged_by_variant_name`). There is no
-/// variant cap and no ordering requirement — but RENAMING a variant silently
+/// variant cap and no ordering requirement - but RENAMING a variant silently
 /// breaks every deployed peer while round-trip tests stay green, so a variant's
 /// name is permanent. Struct fields are append-only the same way: add them with
 /// `#[serde(default)]` so peers that omit them still decode.
@@ -8101,7 +8101,7 @@ pub enum MessageBody {
         client_version: u16,
     },
     /// Serwer -> klient: potwierdzenie (accepted=false => disconnect).
-    /// `asset_build_hash` to zbiorczy SHA-256 frontu serwera — front porownuje
+    /// `asset_build_hash` to zbiorczy SHA-256 frontu serwera - front porownuje
     /// z wlasnym przy KAZDYM (re)connect i przy roznicy proponuje reload
     /// (nieaktualny front po aktualizacji backendu/addonu). Rozne od
     /// `server_version`: hash lapie zmiany JS/CSS/panelu bez zmiany protokolu.
@@ -8192,7 +8192,7 @@ pub enum MessageBody {
     MeshPairInitRequestBody(MeshPairInitRequest),
     MeshPairInitResponseBody(MeshPairInitResponse),
 
-    // ---- Mesh trust events (broadcast / sync) — skonsolidowane w jeden slot ----
+    // ---- Mesh trust events (broadcast / sync) - skonsolidowane w jeden slot ----
     MeshTrustEventBody(MeshTrustEventPayload),
 
     // ---- Mesh extended (read-only + admin actions) ----
@@ -8253,7 +8253,7 @@ pub enum MessageBody {
         registries: Vec<RegistrySummary>,
     },
 
-    // ---- Audit (event push — server -> client) ----
+    // ---- Audit (event push - server -> client) ----
     AuditEventBody(AuditEvent),
 
     // ----- Audit log -----
@@ -8283,7 +8283,7 @@ pub enum MessageBody {
     SyncStorageBody(SyncStoragePayload),
 
     // ---- Portainer (R-LIST + R-STREAM dla logs) ----
-    // Wzorzec „1 slot per feature" — wszystkie operacje Container w jednym
+    // Wzorzec „1 slot per feature" - wszystkie operacje Container w jednym
     // wariancie MessageBody. Patrz `ContainerPayload`.
     ContainerBody(ContainerPayload),
 
@@ -8308,7 +8308,7 @@ pub enum MessageBody {
     TtsRuleDeleteResponse {
         deleted: bool,
     },
-    // Podglad TTS — synteza tekstu (po czyszczeniu/substytucji) do audio,
+    // Podglad TTS - synteza tekstu (po czyszczeniu/substytucji) do audio,
     // zeby admin uslyszal jak regula wyjdzie. Binary CBOR (jak cala reszta).
     TtsPreviewRequest {
         text: String,
@@ -8398,7 +8398,7 @@ pub enum MessageBody {
     FlowVersionRestoreRequestBody(FlowVersionRestoreRequest),
     FlowVersionRestoreResponseBody(FlowVersionRestoreResponse),
 
-    // ---- SSO / TLS / NGC (FAZA 4 — REST -> binary) ----
+    // ---- SSO / TLS / NGC (FAZA 4 - REST -> binary) ----
     SsoProvidersListRequest,
     SsoProvidersListResponseBody(SsoProvidersListResponse),
     SsoProviderCreateRequestBody(SsoProviderCreateRequest),
@@ -8440,7 +8440,7 @@ pub enum MessageBody {
     },
 
     // ---- Mesh & Network settings (enumeracja NIC + bind/advertise rules) ----
-    // Skonsolidowane w `NetworkPayload` — 1 slot w enum.
+    // Skonsolidowane w `NetworkPayload` - 1 slot w enum.
     NetworkBody(NetworkPayload),
 
     // ---- Dashboard (R-LIST + subscription candidate) ----
@@ -8492,7 +8492,7 @@ pub enum MessageBody {
     // ---- Addons: list / detail / toggle / lifecycle ----
     AddonsListRequest,
     AddonsListResponseBody(AddonsListResponse),
-    // v14: Apps menu + UI v2 — multiplex w 1 slocie (vide IamBody/ServicePayload).
+    // v14: Apps menu + UI v2 - multiplex w 1 slocie (vide IamBody/ServicePayload).
     AddonUiBody(AddonUiPayload),
     AddonDetailRequestBody(AddonDetailRequest),
     AddonDetailResponseBody(AddonDetailResponse),
@@ -8587,7 +8587,7 @@ pub enum MessageBody {
     // ---- Meeting live broadcast (unsolicited push, correlation_id=0) ----
     // Pushowany z writer task w ws_binary po każdym sukcesie
     // `persist_meeting_event`. Filtr ownership (owner_user_id) stosowany
-    // server-side — frame wychodzi tylko do właściciela sesji.
+    // server-side - frame wychodzi tylko do właściciela sesji.
     MeetingLiveEventBody(crate::types::MeetingLiveEvent),
 
     // ---- Deployments (single-variant, req+res+stream w inner enum) ----
@@ -8595,11 +8595,11 @@ pub enum MessageBody {
 
     // ---- Services view (single-slot, every req+res packed into ServicePayload).
     // Powers the GUI Services tab + chat model picker. Multi-node aggregation
-    // is handled in a later step (Krok N5) — N2 returns local-only data.
+    // is handled in a later step (Krok N5) - N2 returns local-only data.
     ServiceBody(ServicePayload),
 
     // ---- System events (single-variant, push-only unsolicited w inner enum) ----
-    // Oszczedza sloty variantowe — dla wszystkich server-push eventow systemowych
+    // Oszczedza sloty variantowe - dla wszystkich server-push eventow systemowych
     // (service status, mesh peer status, deployment progress summary itd.).
     SystemEventBody(SystemEventPayload),
 
@@ -8623,7 +8623,7 @@ pub enum MessageBody {
     // ---- Rerank inference (single-slot, req+res w inner enum) ----
     // Natywny odpowiednik REST `/v1/rerank` / `/v1/ranking` dla Tier 1
     // (dashboard / addony przez protokol binarny). Request i response dziela
-    // jeden slot — patrz VisionBody jako wzor inner-enum pack.
+    // jeden slot - patrz VisionBody jako wzor inner-enum pack.
     RerankBody(crate::types::RerankExchange),
 
     // ---- Camera admin RPCs (F2 P7.a) ----
@@ -8642,7 +8642,7 @@ pub enum MessageBody {
     ComplianceAdminBody(crate::compliance::ComplianceAdminPayload),
 
     // ---- Role catalog (administrowany katalog rol biznesowych, multi-tenant, i18n) ----
-    // Wzorzec „1 slot per feature" — wszystkie req/res w `RoleCatalogPayload`.
+    // Wzorzec „1 slot per feature" - wszystkie req/res w `RoleCatalogPayload`.
     RoleCatalogBody(crate::types::RoleCatalogPayload),
 
     // ---- Binary stream pub/sub (Chunk B) ----
@@ -8686,7 +8686,7 @@ pub enum MessageBody {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<String>,
     },
-    /// Removes one scope entry for a general key — only that action's row when
+    /// Removes one scope entry for a general key - only that action's row when
     /// `action` is given (`bus_schema_registry`), every row otherwise.
     ApiKeyScopeClearRequest {
         key_uid: String,
@@ -8743,7 +8743,7 @@ pub enum MessageBody {
     // ----- Custom vision-model import (deploy wizard "Własny" tab) -----
     // Dopisane na KOŃCU enuma (ciborium koduje warianty po indeksie liczbowym).
     // JEDEN wariant na całą rodzinę (fetch-manifest + import) w
-    // `VisionImportPayload` — Core pobiera zdalny manifest przez klucz API i
+    // `VisionImportPayload` - Core pobiera zdalny manifest przez klucz API i
     // importuje pojedynczy model wizyjny do lokalnego rejestru.
     VisionImportBody(VisionImportPayload),
 
@@ -8798,7 +8798,7 @@ pub enum MessageBody {
     //
     // plan-app-platform §3.1/§7 W7: carries `bus::BusEnvelope` (instance_id +
     // payload), not a bare `BusPayload`, since TentaBus stopped being a
-    // process-global singleton — an unaddressed bus request has no meaning
+    // process-global singleton - an unaddressed bus request has no meaning
     // once an org can run several isolated instances. Both directions use
     // the SAME envelope: `dispatch::bus::bus_dispatch` echoes the request's
     // `instance_id` back on the response. This is a BREAKING wire change for
@@ -8821,7 +8821,7 @@ pub enum MessageBody {
     // Appended at the END of the enum (ciborium tags by variant NAME). ONE
     // variant for the whole family (request+response) in `TentaQuantPayload`;
     // the lab a request means travels as `instance_id` INSIDE the payload,
-    // because the package is multi-instance — the first one that is.
+    // because the package is multi-instance - the first one that is.
     TentaQuantBody(crate::tentaquant::TentaQuantPayload),
     // ----- Agent provider accounts (docs/agent-accounts-technical-design.md) -----
     // Appended at the END of the enum (ciborium tags by variant NAME). ONE
@@ -8841,7 +8841,7 @@ pub enum MessageBody {
     // Appended at the END of the enum (ciborium tags by variant NAME). ONE
     // variant for the family in `MapPayload`: the places an organization
     // manages, the reconstructions inside them and which device writes into
-    // which scene. Geometry never travels here — it goes over the `map:`
+    // which scene. Geometry never travels here - it goes over the `map:`
     // stream and the mesh chunk pull.
     MapBody(crate::map::MapPayload),
     // ----- Organizational structure (units, positions, lines, assignments) -----
@@ -9285,7 +9285,7 @@ mod tests {
 
     #[test]
     fn ml_studio_classifier_train_start_request_default_target_node() {
-        // `target_node_id` ma #[serde(default)] — CBOR bez tego pola musi się
+        // `target_node_id` ma #[serde(default)] - CBOR bez tego pola musi się
         // zdekodować do pustego stringa (trening lokalny).
         let req = MlStudioClassifierTrainStartRequest {
             project_id: "p".to_string(),
@@ -9443,7 +9443,7 @@ mod tests {
         };
         let bytes = crate::cbor::encode(&body).expect("encode");
         // Truncate aggressively (first quarter) zeby na pewno odciac CBOR
-        // root pointer — half-bytes po RAG-removal cleanup'ie jest na tyle
+        // root pointer - half-bytes po RAG-removal cleanup'ie jest na tyle
         // krotki ze przypadkowo parsuje sie jako valid prefix dla maléjszego
         // payloadu. 1/4 jest gwarantowanie nizej niz pointer table.
         let quarter = &bytes[..bytes.len() / 4];
@@ -10058,7 +10058,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------------
-    // RoleCatalogBody — round-trip dla wszystkich wariantow RoleCatalogPayload.
+    // RoleCatalogBody - round-trip dla wszystkich wariantow RoleCatalogPayload.
     // -------------------------------------------------------------------------
 
     fn sample_role_summary() -> crate::types::RoleCatalogSummary {
@@ -10284,7 +10284,7 @@ mod tests {
     #[test]
     fn test_role_catalog_translations_vec_ordering_preserved() {
         // Kolejnosc par w Vec<(String, String)> musi byc stabilna po round-trip
-        // — zalezy od tego deterministyczne porownywanie po stronie repo i UI.
+        // - zalezy od tego deterministyczne porownywanie po stronie repo i UI.
         let translations = vec![
             ("pl".to_string(), "A".to_string()),
             ("en".to_string(), "B".to_string()),
@@ -10886,11 +10886,11 @@ mod tests {
         ciborium::ser::into_writer(&payload, &mut buf).expect("encode");
 
         // Array-of-1000 zakodowałby się jako major type 4 z prefiksem 0x99 0x03 0xE8
-        // (array, długość 1000) — taki ciąg NIE może wystąpić.
+        // (array, długość 1000) - taki ciąg NIE może wystąpić.
         let array_1000_prefix = [0x99u8, 0x03, 0xE8];
         assert!(
             !buf.windows(3).any(|w| w == array_1000_prefix),
-            "bytes zakodowane jako CBOR array-of-integers (regresja LIDAR) — brak serde_bytes?"
+            "bytes zakodowane jako CBOR array-of-integers (regresja LIDAR) - brak serde_bytes?"
         );
 
         // Byte-string długości 1000 ma prefiks 0x59 0x03 0xE8 (major type 2, u16 len).

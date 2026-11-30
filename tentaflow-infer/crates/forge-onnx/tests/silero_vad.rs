@@ -1,4 +1,4 @@
-// ===== File: silero_vad.rs — numeric gate: forge-onnx GPU output vs onnxruntime =====
+// ===== File: silero_vad.rs - numeric gate: forge-onnx GPU output vs onnxruntime =====
 //
 // Loads the staged Silero VAD ONNX model, runs it on the RTX 4090 through
 // forge-onnx's hybrid CPU/GPU interpreter, and asserts the speech probability

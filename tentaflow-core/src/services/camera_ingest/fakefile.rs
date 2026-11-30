@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/fakefile.rs — GStreamer-backed FakeFile connector
+// File: services/camera_ingest/fakefile.rs - GStreamer-backed FakeFile connector
 // =============================================================================
 //
 // Builds a GStreamer pipeline of the form:
@@ -25,21 +25,21 @@ use super::error::{CameraIngestError, Result};
 use crate::services::frame_storage::{FrameMetadata, FramePixelFormat, StoredFrame};
 use crate::services::{frame_storage, streaming_bus};
 
-/// Single-slot latest-frame mailbox. New frames overwrite older ones — we are
+/// Single-slot latest-frame mailbox. New frames overwrite older ones - we are
 /// deliberately discarding frames a slow consumer would otherwise buffer.
 #[derive(Debug, Clone)]
 pub struct LatestFrame {
     pub width: u32,
     pub height: u32,
     pub timestamp_unix_ms: u64,
-    /// PTS klatki w osi mediów (nanosekundy) — propagowany z appsink do detekcji.
+    /// PTS klatki w osi mediów (nanosekundy) - propagowany z appsink do detekcji.
     pub pts_ns: Option<u64>,
     pub data: Arc<[u8]>,
     /// Pixel layout of `data`. `Rgb24` (tightly-packed, stride `width*3`) for
     /// every non-NVDEC producer (the historical default). `Nv12` ONLY on the
     /// GPU-resident NVDEC path (Stage 3): `data` holds packed `[Y | UV]` planes
     /// so enrichment crops are cut with [`crop_nv12`] and the full 4K NV12→RGB
-    /// `videoconvert` never runs on the analysis hot path. Additive — every
+    /// `videoconvert` never runs on the analysis hot path. Additive - every
     /// consumer that needs RGB (snapshots, streaming) converts on demand.
     pub format: DetectFrameFormat,
     /// Zero-copy CROPS path (`[vision] zerocopy_crops`) ONLY: a DEVICE reference
@@ -50,7 +50,7 @@ pub struct LatestFrame {
     /// ([`DeviceCropsFrame::crop_detection_rgb`]); snapshots / on-demand display
     /// download the full frame lazily ([`DeviceCropsFrame::download_full_nv12`]).
     ///
-    /// LIFETIME: the mailbox holds only the LATEST device frame — `put` replaces
+    /// LIFETIME: the mailbox holds only the LATEST device frame - `put` replaces
     /// the previous, dropping its `gst::Sample` and returning that surface to the
     /// decoder pool, so at most ONE surface is pinned per camera by the mailbox.
     /// A consumer that wants the frame maps it on demand while its `Sample` is
@@ -63,12 +63,12 @@ pub struct LatestFrame {
 /// its `gst::Sample` (which ref-holds ONE surface out of the decoder's finite
 /// pool), plus the frame geometry + YUV→RGB coefficients needed to crop/convert
 /// on demand WITHOUT re-reading the caps. Cheaply clonable (the `Sample` is
-/// refcounted) — a clone extends the surface's lifetime, so a cold-path event
+/// refcounted) - a clone extends the surface's lifetime, so a cold-path event
 /// that holds a clone can still map it even after the mailbox moved on.
 ///
 /// SURFACE-POOL BOUND: the mailbox holds ≤1 (latest); a cold enrichment event in
 /// flight holds ≤1 more (in-flight) plus ≤1 pending per camera. So a single
-/// camera pins at most ~3 decode surfaces — far under a decoder pool — and every
+/// camera pins at most ~3 decode surfaces - far under a decoder pool - and every
 /// clone drops its ref as soon as the consumer finishes, releasing the surface.
 #[derive(Clone)]
 pub struct DeviceCropsFrame {
@@ -109,10 +109,10 @@ impl DeviceCropsFrame {
     /// Downloads the FULL NV12 frame to host ON DEMAND (snapshot / on-demand
     /// display / analysis-flow image blob) as packed `[Y | UV]` + its NV12 format
     /// tag. Uses the readable GstMemory map, which for a `GstCudaMemory` copies
-    /// device→host — so this is the same host frame the per-frame download path
+    /// device→host - so this is the same host frame the per-frame download path
     /// would have produced, but paid ONLY when a frame is actually consumed as a
     /// whole (never per stream frame). `None` if the buffer can't be mapped
-    /// (surface gone / non-2-plane) — the caller then has no host frame.
+    /// (surface gone / non-2-plane) - the caller then has no host frame.
     pub fn download_full_nv12(&self) -> Option<(Arc<[u8]>, DetectFrameFormat)> {
         let caps = self.sample.caps()?;
         let info = gst_video::VideoInfo::from_caps(caps).ok()?;
@@ -153,7 +153,7 @@ impl DeviceCropsFrame {
     /// only the (even-snapped, clamped) crop sub-rectangle to host
     /// ([`crate::vision::gpu_preprocess::download_nv12_crop_rect`]) and runs the
     /// SAME host [`crop_nv12`] on it at origin `(0, 0)`, so the RGB24 result is
-    /// bit-identical to cropping the full host frame — but only the crop's bytes
+    /// bit-identical to cropping the full host frame - but only the crop's bytes
     /// (~KB) cross the bus, never the 4K frame. Returns `(rgb, cw, ch)` with the
     /// possibly even-snapped dims, matching [`crop_nv12`]'s contract. `None` on
     /// map / download failure (caller falls back).
@@ -201,14 +201,14 @@ impl DeviceCropsFrame {
 /// `vision::detector_rfdetr::RESOLUTION` (560) so the pre-scaled frame hits the
 /// detector's `fill_frame` copy fast-path. Duplicated (not referenced) because
 /// `detector_rfdetr` lives behind `inference-vision-gpu` while camera ingest is
-/// behind `camera` — a direct reference would break camera-only builds.
+/// behind `camera` - a direct reference would break camera-only builds.
 pub(super) const DETECT_RESIZE_DIM: u32 = 560;
 
 /// Pixel layout of a [`DetectFrame`]. The detect frame is analysis-only input;
 /// its format is INDEPENDENT of the crops/display frame (always RGB24).
-///   * `Rgb24` — tightly-packed RGB24 (stride `width*3`): the GPU-scaled 560×560
+///   * `Rgb24` - tightly-packed RGB24 (stride `width*3`): the GPU-scaled 560×560
 ///     frame or the crops frame the detector CPU-resizes (historical default).
-///   * `Nv12` — raw NVDEC output (4:2:0): a Y plane at `y_offset` (stride
+///   * `Nv12` - raw NVDEC output (4:2:0): a Y plane at `y_offset` (stride
 ///     `y_stride`) followed by an interleaved UV plane at `uv_offset` (stride
 ///     `uv_stride`) inside `DetectFrame::data`. `kr`/`kb`/`full_range` are the
 ///     YUV→RGB coefficients read from the frame colorimetry (default BT.709
@@ -276,7 +276,7 @@ pub struct FrameMailbox {
     inner: Mutex<Option<LatestFrame>>,
     // Optional second slot: the GPU-scaled 560×560 detect frame. Latest-wins,
     // independent of the crops slot. Both slots are fed by callbacks off the
-    // SAME post-decode tee, so they are near-synchronized — a live overlay does
+    // SAME post-decode tee, so they are near-synchronized - a live overlay does
     // not need PTS-exact pairing, only latest-of-each.
     detect: Mutex<Option<DetectFrame>>,
 }
@@ -301,7 +301,7 @@ impl FrameMailbox {
 
     /// Latest detect frame if the detect branch is active; otherwise falls back
     /// to the full-res crops frame so detection ALWAYS has an input (the
-    /// detector then CPU-resizes it — slower, but correct). Returns `None` only
+    /// detector then CPU-resizes it - slower, but correct). Returns `None` only
     /// when no frame of any kind has landed yet.
     pub fn get_detect(&self) -> Option<DetectFrame> {
         if let Some(d) = self.detect.lock().clone() {
@@ -408,7 +408,7 @@ fn check_no_symlinks_in_path(path: &Path) -> Result<()> {
                 }
             }
             Err(_) => {
-                // Non-existent intermediate component — leaf-existence check
+                // Non-existent intermediate component - leaf-existence check
                 // in the caller will report FileNotFound consistently.
                 return Ok(());
             }
@@ -444,7 +444,7 @@ pub fn build_pipeline(
     // WITHOUT a live camera. Default off → the exact single-appsink RGB pipeline.
     if nv12_detect_bench_enabled() {
         // Full NV12 mode (Stage 3, `--nv12`): the CROPS appsink also delivers raw
-        // NV12 (no `videoconvert` — that full-frame NV12→RGB convert is the CPU
+        // NV12 (no `videoconvert` - that full-frame NV12→RGB convert is the CPU
         // cost Stage 3 removes), so BOTH detect and enrichment run NV12 end to
         // end. Detect-only mode (`--nv12-detect`, Stage 1) keeps the RGB crops
         // branch so the Stage-1 regression stays byte-identical.
@@ -470,7 +470,7 @@ pub fn build_pipeline(
             counters.clone(),
         )?;
         // Full mode: swap the crops `sink` callback to the NV12 (mailbox-only)
-        // one — `build_pipeline_from_description` installed the RGB callback.
+        // one - `build_pipeline_from_description` installed the RGB callback.
         if full {
             let crops_sink = built
                 .pipeline
@@ -494,7 +494,7 @@ pub fn build_pipeline(
         return Ok(built);
     }
 
-    // Use parse_launch — concise, exactly mirrors the documented recipe and
+    // Use parse_launch - concise, exactly mirrors the documented recipe and
     // returns a single Element we downcast to Pipeline.
     let desc = format!(
         "filesrc location=\"{loc}\" ! decodebin ! videoconvert ! video/x-raw,format=RGB ! appsink name=sink emit-signals=false sync=true max-buffers=1 drop=true"
@@ -504,7 +504,7 @@ pub fn build_pipeline(
 
 /// Bench-only NV12 gates for the fakefile connector, flipped programmatically
 /// by `pipeline_bench` via [`set_nv12_bench_mode`] BEFORE any camera pipeline
-/// builds. Both default off — production behavior is unchanged.
+/// builds. Both default off - production behavior is unchanged.
 static NV12_DETECT_BENCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static NV12_FULL_BENCH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -519,7 +519,7 @@ pub fn set_nv12_bench_mode(detect: bool, full: bool) {
 
 /// Whether the fakefile connector should emit a raw-NV12 detect frame (Stage-1
 /// bench gate, [`set_nv12_bench_mode`]); default off. Also requires the ort GPU
-/// detect features — without them nothing consumes NV12 detect frames, so we
+/// detect features - without them nothing consumes NV12 detect frames, so we
 /// never produce one.
 pub fn nv12_detect_bench_enabled() -> bool {
     cfg!(all(
@@ -636,7 +636,7 @@ pub(crate) fn install_frame_callback(
 }
 
 /// Wire the new-sample callback onto the detect appsink (RGB 560×560). Stores
-/// the GPU-scaled frame into the mailbox's detect slot only — the detect frame
+/// the GPU-scaled frame into the mailbox's detect slot only - the detect frame
 /// is analysis input, NOT a preview/storage frame, so it deliberately skips
 /// FrameStorage / StreamingBus / counters (those belong to the crops branch).
 pub(crate) fn install_detect_frame_callback(
@@ -722,7 +722,7 @@ pub(crate) fn install_rgb_stream_callback(appsink: &gst_app::AppSink, camera_id:
 /// the GPU via `detect_batch_gpu`. Y and UV planes are packed contiguously into
 /// one `Arc<[u8]>` ([Y | UV]) preserving each plane's stride, and the YUV→RGB
 /// coefficients are read from the frame colorimetry (default BT.709 limited when
-/// absent/unknown — the usual H.264 camera decode). Detect-slot only: no
+/// absent/unknown - the usual H.264 camera decode). Detect-slot only: no
 /// FrameStorage / StreamingBus / counters (those belong to the crops branch).
 pub(crate) fn install_detect_frame_callback_nv12(
     appsink: &gst_app::AppSink,
@@ -802,7 +802,7 @@ pub(crate) fn install_detect_frame_callback_nv12(
 /// VERIFY: with `[vision] zerocopy_verify = true`, after the device preprocess it
 /// ALSO downloads the NV12 and runs the download preprocess, asserting the two
 /// device tensors are element-identical (same kernel, same pixels) on the first
-/// few frames — the correctness gate for the zero-copy path.
+/// few frames - the correctness gate for the zero-copy path.
 #[cfg(all(
     any(target_os = "linux", target_os = "windows"),
     feature = "inference-vision-gpu",
@@ -816,7 +816,7 @@ pub(crate) fn install_detect_frame_callback_cuda(
     use crate::vision::gpu_preprocess::{
         preprocess_nv12_device_gpu, ColorCoeffs, Nv12DevicePlanes,
     };
-    // RF-DETR detect input side + ImageNet normalization — must match the
+    // RF-DETR detect input side + ImageNet normalization - must match the
     // detector's `detect_batch_gpu` preprocess so device and download paths agree.
     const S: usize = DETECT_RESIZE_DIM as usize;
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
@@ -918,7 +918,7 @@ pub(crate) fn install_detect_frame_callback_cuda(
 /// device) buffer to host (GstCudaMemory's readable map copies device→host),
 /// pack `[Y | UV]`, and store a normal NV12 detect frame (`device: None`, the
 /// detector runs the download preprocess). Identical to the deployed NV12 detect
-/// callback — this is the guaranteed no-regress path.
+/// callback - this is the guaranteed no-regress path.
 #[cfg(all(
     any(target_os = "linux", target_os = "windows"),
     feature = "inference-vision-gpu",
@@ -963,7 +963,7 @@ fn download_nv12_detect(
     Ok(gst::FlowSuccess::Ok)
 }
 
-/// Logs the first zero-copy fallback (once) at warn, quieter afterwards — a
+/// Logs the first zero-copy fallback (once) at warn, quieter afterwards - a
 /// camera silently degrading to the download path should be visible but not spammy.
 #[cfg(all(
     any(target_os = "linux", target_os = "windows"),
@@ -1077,7 +1077,7 @@ fn verify_zerocopy(
 
 /// Wire the new-sample callback onto a raw-NV12 CROPS appsink (Stage 3,
 /// GPU-resident path). Unlike [`install_frame_callback`] this keeps the frame in
-/// NV12 (no CPU `videoconvert` to RGB — that full-4K convert per frame is the
+/// NV12 (no CPU `videoconvert` to RGB - that full-4K convert per frame is the
 /// bottleneck Stage 3 removes) and feeds ONLY the mailbox: the analysis loop cuts
 /// enrichment crops from NV12 ([`crop_nv12`]) and snapshots convert lazily. It
 /// deliberately skips `FrameStorage`/`StreamingBus` (those RGB consumers are fed
@@ -1177,7 +1177,7 @@ pub fn zerocopy_crops_enabled() -> bool {
 /// memory (`video/x-raw(memory:CUDAMemory), NV12`, off `tee_cuda` BEFORE
 /// `cudadownload`). This validates the surface maps as device-0 NV12, then stores
 /// a [`DeviceCropsFrame`] (ref-holding the `gst::Sample`) in the mailbox with an
-/// EMPTY `data` — the full 4K NV12 is NEVER downloaded on the per-frame path.
+/// EMPTY `data` - the full 4K NV12 is NEVER downloaded on the per-frame path.
 /// Enrichment cuts small crops off the device surface, snapshots/display download
 /// on demand.
 ///
@@ -1230,7 +1230,7 @@ pub(crate) fn install_frame_callback_crops_cuda(
                         height: info.height(),
                         timestamp_unix_ms: ts_ms,
                         pts_ns,
-                        // No host copy — device consumers map the `Sample`.
+                        // No host copy - device consumers map the `Sample`.
                         data: Arc::from(&[][..]),
                         format: DetectFrameFormat::Nv12 {
                             y_stride: 0,
@@ -1391,7 +1391,7 @@ pub fn crop_nv12(
 
 /// Convert a whole packed NV12 frame to tightly-packed RGB24: snapshots, the
 /// analysis-flow image blob, and every frame the gesture and depth engines read.
-/// Row bands convert on all cores at once — a 1080p frame is ~2 M pixels, and on
+/// Row bands convert on all cores at once - a 1080p frame is ~2 M pixels, and on
 /// one core the conversion alone would cap those engines' frame rate.
 pub fn nv12_frame_to_rgb24(
     data: &[u8],
@@ -1492,7 +1492,7 @@ mod tests {
         // on-disk path. Use the sample mp4 if available; otherwise skip.
         let p = std::path::PathBuf::from("assets/test/sample_traffic.mp4");
         if !p.exists() {
-            eprintln!("skipping — sample mp4 missing");
+            eprintln!("skipping - sample mp4 missing");
             return;
         }
         let url = format!("file://{}", p.canonicalize().unwrap().to_string_lossy());

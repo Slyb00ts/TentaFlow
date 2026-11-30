@@ -1,4 +1,4 @@
-// ============ File: services/policy/mod.rs — F1c P4 policy/claims engine ============
+// ============ File: services/policy/mod.rs - F1c P4 policy/claims engine ============
 //
 // Verifies DPIA / FRIA / legal-grant / consent claims issued by an admin
 // against the requirements declared by an addon manifest `[[gate]]` block.

@@ -2,7 +2,7 @@
 // File: sdk-runtime/specialized-media-renderer.js
 // Description: Renderers for specialized media/IO components: VideoStream
 // (0x0604), LiveCameraTile (0x0605), MapView (0x0606), CodeEditor (0x0607),
-// Terminal (0x0608), Audio (0x0609), IFrame (0x060A) — chunk 3.3g.
+// Terminal (0x0608), Audio (0x0609), IFrame (0x060A) - chunk 3.3g.
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/specialized/{media,text_io,map,iframe}.rs.
 // =============================================================================
@@ -20,10 +20,10 @@ import { parseDimensionToken, parseAspectRatio } from './data-specialised-render
 
 // tf-video-stream is registered globally by the app component bundle; the
 // renderer creates it via document.createElement (same pattern as tf-input in
-// form-text-renderer) — no import here so the node test harness can load.
+// form-text-renderer) - no import here so the node test harness can load.
 
 // A `camera:<id>` stream_id is a live subscribe ref served over the binary
-// protocol via tf-video-stream (MSE) — NOT a media URL. It's the only subscribe
+// protocol via tf-video-stream (MSE) - NOT a media URL. It's the only subscribe
 // scheme the core wires today (dispatch/stream.rs CAMERA_PREFIX); every other
 // value stays on the plain <video src> path.
 function isSubscribeStreamId(v) {
@@ -32,8 +32,8 @@ function isSubscribeStreamId(v) {
 
 // Wpina nakladke detekcji na zywo nad kafelek tf-video-stream. Z `camera:<id>`
 // wyciagamy camera_id i otwieramy BINARNY strumien detekcji (ApiBinary.subscribe
-// 'cameraDetectionsSubscribeRequest') — zero REST, zero raw WebSocket. Modul
-// ladujemy dynamicznie (import()) — node-owy harness testowy nie ma DOM canvasa,
+// 'cameraDetectionsSubscribeRequest') - zero REST, zero raw WebSocket. Modul
+// ladujemy dynamicznie (import()) - node-owy harness testowy nie ma DOM canvasa,
 // a renderer musi sie w nim ladowac. Cleanup zwalnia overlay (binarny unsubscribe
 // + rAF cancel) gdy kafelek znika z DOM.
 function attachLiveDetections(wrapper, tile, readStreamId, ctx) {
@@ -182,7 +182,7 @@ function renderLiveCameraTile(component, ctx) {
   let detOverlayHost = null;
 
   // Zywy strumien subskrypcji (camera:<id>) idzie przez tf-video-stream (MSE nad
-  // binarnym streamSubscribeRequest) — dokladnie jak w renderVideoStream — i
+  // binarnym streamSubscribeRequest) - dokladnie jak w renderVideoStream - i
   // dostaje binarna nakladke detekcji (canvas). Wypelnia caly kafelek. Surowy
   // URL (media plik) zostaje na prostej sciezce <video src>, bez subskrypcji.
   if (isSubscribeStreamId(resolveBindRef(streamIdBind, ctx.store))) {
@@ -192,7 +192,7 @@ function renderLiveCameraTile(component, ctx) {
     tile.style.width = '100%';
     tile.style.height = '100%';
     tile.style.setProperty('--tf-video-stream-height', '100%');
-    // Kafelek Live view jest maly (~600 px) — subskrybuj wariant podgladu
+    // Kafelek Live view jest maly (~600 px) - subskrybuj wariant podgladu
     // 720p/~1,5 Mbit/s zamiast pelnego strumienia zrodla (1080p, 4-8 Mbit/s):
     // 2+ kamery w pelnej jakosci saturuja lacze WAN i glodza WS detekcji.
     tile.setAttribute('preview', '');
@@ -252,18 +252,18 @@ function renderLiveCameraTile(component, ctx) {
     overlay.appendChild(title);
 
     // Grupa badge'y po prawej stronie naglowka. Kolejnosc od lewej: ms, fps,
-    // status (ONLINE) — badge metryk poprzedzaja istniejacy chip statusu.
+    // status (ONLINE) - badge metryk poprzedzaja istniejacy chip statusu.
     const badges = document.createElement('div');
     badges.classList.add('tf-live-camera__badges');
 
     // Badge ms: calosciowy czas obrobki ramki (backend). Wartosc czytamy z
-    // nakladki detekcji (host.__detOverlay.lastProcMs); gdy brak — myslnik.
+    // nakladki detekcji (host.__detOverlay.lastProcMs); gdy brak - myslnik.
     const procEl = document.createElement('span');
     procEl.classList.add('tf-live-camera__proc');
     const applyProc = () => {
       const overlayObj = detOverlayHost && detOverlayHost.__detOverlay;
       const ms = overlayObj ? overlayObj.lastProcMs : null;
-      procEl.textContent = (ms == null || !Number.isFinite(ms)) ? '—' : `${Math.round(ms)} ms`;
+      procEl.textContent = (ms == null || !Number.isFinite(ms)) ? '-' : `${Math.round(ms)} ms`;
     };
     applyProc();
     if (typeof window !== 'undefined' && typeof window.setInterval === 'function') {
@@ -274,14 +274,14 @@ function renderLiveCameraTile(component, ctx) {
 
     // Badge fps: realny klatkaz odtwarzanego wideo. Pomiar WYGLADZONY srednia
     // kroczaca z okna ~4s (liczymy przyrost KUMULATYWNEJ liczby klatek miedzy
-    // najstarsza a najnowsza probka w oknie), zamiast chwilowej delty z 1s —
+    // najstarsza a najnowsza probka w oknie), zamiast chwilowej delty z 1s -
     // dzieki temu wartosc nie skacze 0<->40. Zrodlo klatek:
-    // getVideoPlaybackQuality().totalVideoFrames, a gdy API brak — kumulatywny
+    // getVideoPlaybackQuality().totalVideoFrames, a gdy API brak - kumulatywny
     // licznik requestVideoFrameCallback. Gdy w oknie chwilowo brak nowych klatek,
     // trzymamy ostatnia sensowna wartosc przez HOLD_MS (nie migamy zerem).
     const vidFpsEl = document.createElement('span');
     vidFpsEl.classList.add('tf-live-camera__vidfps');
-    vidFpsEl.textContent = '— fps';
+    vidFpsEl.textContent = '- fps';
     {
       // Dlugosc okna sredniej kroczacej i minimalny rozstaw probek, zanim
       // pokazemy pierwszy pomiar. HOLD_MS: jak dlugo trzymac ostatnia wartosc
@@ -291,7 +291,7 @@ function renderLiveCameraTile(component, ctx) {
       const HOLD_MS = 2500;
       const SAMPLE_MS = 500;
 
-      // Probki { t, frames } — `frames` to KUMULATYWNA liczba klatek w chwili t.
+      // Probki { t, frames } - `frames` to KUMULATYWNA liczba klatek w chwili t.
       let probki = [];
       let ostatniaFps = null;
       let ostatniaFpsAt = 0;
@@ -315,7 +315,7 @@ function renderLiveCameraTile(component, ctx) {
           const q = v.getVideoPlaybackQuality();
           if (q && Number.isFinite(q.totalVideoFrames)) return q.totalVideoFrames;
         }
-        // Fallback rVFC — uruchom pompe raz na wlasciwym elemencie video.
+        // Fallback rVFC - uruchom pompe raz na wlasciwym elemencie video.
         if (rvfcVideo !== v) {
           if (rvfcVideo && rvfcHandle != null && typeof rvfcVideo.cancelVideoFrameCallback === 'function') {
             rvfcVideo.cancelVideoFrameCallback(rvfcHandle);
@@ -329,9 +329,9 @@ function renderLiveCameraTile(component, ctx) {
       const sampleFps = () => {
         const v = resolveVideoEl();
         const now = performance.now();
-        if (!v) { probki = []; vidFpsEl.textContent = '— fps'; return; }
+        if (!v) { probki = []; vidFpsEl.textContent = '- fps'; return; }
         const frames = kumulatywneKlatki(v);
-        if (!Number.isFinite(frames)) { vidFpsEl.textContent = '— fps'; return; }
+        if (!Number.isFinite(frames)) { vidFpsEl.textContent = '- fps'; return; }
 
         probki.push({ t: now, frames });
         // Utrzymuj tylko probki z okna ~WIN_MS (zawsze min. 2 do policzenia delty).
@@ -339,7 +339,7 @@ function renderLiveCameraTile(component, ctx) {
 
         const pierwsza = probki[0];
         const span = now - pierwsza.t;
-        if (span < MIN_SPAN_MS) return; // za malo danych — trzymaj "— fps"
+        if (span < MIN_SPAN_MS) return; // za malo danych - trzymaj "- fps"
 
         const df = frames - pierwsza.frames;
         const fps = df > 0 ? Math.round(df / (span / 1000)) : 0;

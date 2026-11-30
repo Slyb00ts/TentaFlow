@@ -23,7 +23,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         silence_llama_logs();
     }
 
-    // Scenariusze regresji z review (CR-001) — uruchamiane zamiast zwykłego biegu:
+    // Scenariusze regresji z review (CR-001) - uruchamiane zamiast zwykłego biegu:
     //  --drop-mid       (a) konsument porzuca Receiver w połowie → slot zwolniony,
     //                       inflight wraca do 0;
     //  --silent-consumer(b) konsument nigdy nie czyta i nie dropuje → po
@@ -202,7 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if args.slow_consumer {
         // Dowód anty-hangu: szybkie requesty współbieżne ze slotem wolnego
-        // konsumenta muszą skończyć przed nim — czyli scheduler ich nie blokował.
+        // konsumenta muszą skończyć przed nim - czyli scheduler ich nie blokował.
         // Przy #requestów > #slotów porównujemy TYLKO pierwszą falę (requesty z
         // małym ttft, uruchomione razem z wolnym), bo kolejne fale czekają na
         // zwolnienie slotu i naturalnie kończą później (kolejkowanie, nie blokada).
@@ -229,7 +229,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if fast_max < slow.elapsed {
                 println!("anty-hang POTWIERDZONY: szybkie requesty NIE były blokowane przez wolnego konsumenta");
             } else {
-                println!("UWAGA: szybkie requesty nie skończyły przed wolnym — sprawdź konfigurację");
+                println!("UWAGA: szybkie requesty nie skończyły przed wolnym - sprawdź konfigurację");
             }
         }
     }
@@ -303,7 +303,7 @@ fn scenario_drop_mid(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
             received += 1;
         }
         if received >= 5 {
-            // Porzucamy strumień (Receiver) w połowie — drop zamyka kanał.
+            // Porzucamy strumień (Receiver) w połowie - drop zamyka kanał.
             break;
         }
     }
@@ -313,7 +313,7 @@ fn scenario_drop_mid(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let inflight = wait_inflight_zero(&engine, Duration::from_secs(30));
     println!("inflight po porzuceniu: {inflight}");
     if inflight != 0 {
-        return Err(format!("(a) FAIL: inflight={inflight} (oczekiwano 0 — wyciek slotu)").into());
+        return Err(format!("(a) FAIL: inflight={inflight} (oczekiwano 0 - wyciek slotu)").into());
     }
     println!("(a) OK: slot zwolniony, inflight=0");
     Ok(())
@@ -330,7 +330,7 @@ fn scenario_silent_consumer(args: &Args) -> Result<(), Box<dyn std::error::Error
     )?);
 
     // Niemy konsument: trzymamy Receiver żywy (nie dropujemy), ale NIGDY z niego
-    // nie czytamy — kanał szybko się zapełnia i pozostaje pełny w nieskończoność.
+    // nie czytamy - kanał szybko się zapełnia i pozostaje pełny w nieskończoność.
     let silent_request = GenRequest {
         prompt: "Wymień dziesięć języków programowania z krótkim opisem każdego.".to_string(),
         system_prompt: None,
@@ -342,7 +342,7 @@ fn scenario_silent_consumer(args: &Args) -> Result<(), Box<dyn std::error::Error
     };
     let silent_stream = engine.submit(silent_request)?;
 
-    // Równoległy normalny konsument w osobnym wątku — musi się zakończyć poprawnie.
+    // Równoległy normalny konsument w osobnym wątku - musi się zakończyć poprawnie.
     let engine_for_fast = Arc::clone(&engine);
     let fast = std::thread::spawn(move || -> (bool, u32) {
         let request = GenRequest {
@@ -375,14 +375,14 @@ fn scenario_silent_consumer(args: &Args) -> Result<(), Box<dyn std::error::Error
     let (fast_ok, fast_tokens) = fast.join().map_err(|_| "wątek szybkiego konsumenta panikował")?;
     println!("równoległy normalny request: ok={fast_ok} tokens={fast_tokens}");
 
-    // Po timeout (3s) niemy slot powinien zostać zwolniony — inflight wraca do 0
+    // Po timeout (3s) niemy slot powinien zostać zwolniony - inflight wraca do 0
     // gdy go odczytamy (deferred-finish odda Error gdy znów czytamy) ALBO slot
     // zostanie wymuszenie zwolniony. Sprawdzamy zarówno inflight, jak i to, że
     // odczytany finał niemego strumienia (po wznowieniu czytania) niesie Error.
     let inflight = wait_inflight_zero(&engine, Duration::from_secs(20));
     println!("inflight po stall timeout: {inflight}");
 
-    // Wznawiamy czytanie niemego strumienia — drenujemy zaległości; jeśli slot
+    // Wznawiamy czytanie niemego strumienia - drenujemy zaległości; jeśli slot
     // został zwolniony przez stall, finał (jeśli dotarł) jest Error, a kanał się
     // zamyka. Akceptujemy też brak finału (slot zwolniony, sink dropowany).
     let mut silent_finish: Option<FinishReason> = None;
@@ -470,7 +470,7 @@ fn scenario_queue_overflow(args: &Args) -> Result<(), Box<dyn std::error::Error>
         return Err("(c) FAIL: nie wszystkie requesty zakończyły się poprawnie".into());
     }
     if inflight != 0 {
-        return Err(format!("(c) FAIL: inflight={inflight} (oczekiwano 0 — wyciek slotu)").into());
+        return Err(format!("(c) FAIL: inflight={inflight} (oczekiwano 0 - wyciek slotu)").into());
     }
     println!("(c) OK: wszystkie {total} requestów zakończone, inflight=0");
     Ok(())

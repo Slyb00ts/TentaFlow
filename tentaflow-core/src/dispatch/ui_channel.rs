@@ -16,7 +16,7 @@ use super::HandlerContext;
 
 /// Runs a blocking section (synchronous WASM addon call) without starving the
 /// async runtime. On a multi-threaded tokio worker it yields via
-/// `block_in_place` — other tasks migrate to a replacement worker, so one cold
+/// `block_in_place` - other tasks migrate to a replacement worker, so one cold
 /// addon start / `on_panel_open` no longer parks a worker and stalls unrelated
 /// requests. Off-runtime (unit tests) or on a current-thread runtime it runs
 /// inline (block_in_place would panic there).
@@ -153,7 +153,7 @@ fn handle_panel_open(
         // opens / other requests are not starved while it runs.
         run_blocking(|| -> Result<(), ProtocolError> {
             if addon_mgr.has_running_instance(&panel_open.addon_id) {
-                // Addon already running — call on_panel_open on existing instance.
+                // Addon already running - call on_panel_open on existing instance.
                 // If the addon doesn't export on_panel_open (legacy), fall back
                 // to stop+start.
                 let has_handler = addon_mgr
@@ -209,7 +209,7 @@ fn handle_panel_open(
                     Ok(has_export) => {
                         // No on_panel_open export means the addon can only have
                         // rendered during on_start; if it also registered no
-                        // shell, the panel would be blank — fail the open rather
+                        // shell, the panel would be blank - fail the open rather
                         // than return success with nothing to paint.
                         if !has_export {
                             let sl = ctx.state.ui_sessions.get_or_create(ctx.connection_id);
@@ -373,7 +373,7 @@ fn cbor_map_to_json(map: &tentaflow_sdk_spec::protocol::control::CborMap) -> ser
 
 /// Builds the addon tool params for a UI action, injecting the HOST-validated
 /// `panel_epoch` under the reserved key `__panel_epoch`. WASM instances are pooled /
-/// reused, so the addon's static panel-epoch can be stale/foreign — the addon MUST adopt
+/// reused, so the addon's static panel-epoch can be stale/foreign - the addon MUST adopt
 /// the action's epoch as the source of truth (per-panel field keying + emitting
 /// StatePatch/SlotContent with the correct epoch, else the host rejects them as stale).
 /// The epoch is validated before this call (ownership.panel_epoch == action.panel_epoch),
@@ -444,7 +444,7 @@ fn handle_action(
     let params_json = action_params_with_epoch(&action.params, action.panel_epoch);
     tracing::info!(tool = %tool_name, params = %params_json, "UI action calling addon tool");
 
-    // call_tool runs the addon's WASM synchronously — off-load from the async
+    // call_tool runs the addon's WASM synchronously - off-load from the async
     // worker so a slow tool doesn't stall other requests on this runtime.
     let call_result =
         run_blocking(|| addon_mgr.call_tool(&action.addon_id, &tool_name, params_json, &user_id));
@@ -805,7 +805,7 @@ mod tests {
         use tentaflow_sdk_spec::protocol::control::CborMap;
         use tentaflow_sdk_spec::protocol::value::Value as SV;
 
-        // params nioslo wlasne pole (field) — wstrzykniety epoch nie nadpisuje go.
+        // params nioslo wlasne pole (field) - wstrzykniety epoch nie nadpisuje go.
         let params = CborMap(vec![("field".into(), SV::Text("chat_question".into()))]);
         let out = action_params_with_epoch(&params, 7);
         assert_eq!(

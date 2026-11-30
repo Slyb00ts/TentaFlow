@@ -1,5 +1,5 @@
 /* =============================================================================
-   maps.css — Shared map screen (sites, scenes, devices).
+   maps.css - Shared map screen (sites, scenes, devices).
    Layout only: every control is a tf-* component styled by controls.css, so
    this sheet carries the page scaffolding and the two banner kinds the map
    windows need (a destructive warning and a server-refusal box).
@@ -79,7 +79,7 @@
   color: var(--tf-text);
 }
 
-/* The server's own refusal text — never a paraphrase, so it must stay readable
+/* The server's own refusal text - never a paraphrase, so it must stay readable
    even when it is a long sentence. */
 .maps-error {
   background: color-mix(in srgb, var(--tf-danger) 12%, transparent);

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/action-link-fab-renderer.test.js
-// Opis: Testy LinkButton (0x0404) + Link (0x0405) + Fab (0x040C) — chunk 3.3b-3.
+// Opis: Testy LinkButton (0x0404) + Link (0x0405) + Fab (0x040C) - chunk 3.3b-3.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -426,7 +426,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

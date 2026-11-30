@@ -26,7 +26,7 @@ public final class KokoroBridgeEngine: @unchecked Sendable {
     private var modelDir: URL?
 
     private init() {
-        // Limit cache GPU jak w MLXBridge — 256 MB powinno zmiescic Kokoro
+        // Limit cache GPU jak w MLXBridge - 256 MB powinno zmiescic Kokoro
         // 82M (bf16 = ~165 MB) plus aktywacje.
         MLX.GPU.set(cacheLimit: 256 * 1024 * 1024)
     }
@@ -35,7 +35,7 @@ public final class KokoroBridgeEngine: @unchecked Sendable {
     public func loadModel(path: String) -> Bool {
         let dir = URL(filePath: path)
         let fm = FileManager.default
-        // Przejrzyj typowe nazwy plikow z wagami — repo MLX uzywa
+        // Przejrzyj typowe nazwy plikow z wagami - repo MLX uzywa
         // `kokoro-v1_0.safetensors`, ale fallback dla starszych snapshotow.
         let weightCandidates = ["kokoro-v1_0.safetensors", "kokoro-v1.safetensors", "model.safetensors"]
         let weightsURL = weightCandidates
@@ -51,7 +51,7 @@ public final class KokoroBridgeEngine: @unchecked Sendable {
         self.modelDir = dir
 
         // Laduj wszystkie voices z `voices/*.safetensors`. Kazdy plik to
-        // jeden tensor stylu — laduje sie jako pojedynczy array.
+        // jeden tensor stylu - laduje sie jako pojedynczy array.
         let voicesDir = dir.appendingPathComponent("voices")
         if let entries = try? fm.contentsOfDirectory(atPath: voicesDir.path) {
             for fname in entries where fname.hasSuffix(".safetensors") {
@@ -90,7 +90,7 @@ public final class KokoroBridgeEngine: @unchecked Sendable {
         if let v = voices[voiceName] {
             voice = v
         } else if let v = voices.first?.value {
-            print("[Kokoro] brak glosu '\(voiceName)' — uzywam pierwszy dostepny")
+            print("[Kokoro] brak glosu '\(voiceName)' - uzywam pierwszy dostepny")
             voice = v
         } else {
             print("[Kokoro] brak voices w cache")

@@ -8,7 +8,7 @@
 //   The table shows only what the structure holds per row: who, on which
 //   position, in which unit, under whom, since when. The origin of a field
 //   (manual / import) is written to the audit trail, not to the structure, so
-//   there is no "source" column — a column the data cannot back would lie.
+//   there is no "source" column - a column the data cannot back would lie.
 // =============================================================================
 
 import { subjectKey } from '/js/modules/org-structure/model.js';
@@ -78,7 +78,7 @@ export function listRows(view, t) {
     const who = holders.get(parent.positionId) ?? [];
     return who.length
       ? who.map((a) => a.displayName || t('unknown_person')).join(', ')
-      : `${parent.name} — ${t('vacancy')}`;
+      : `${parent.name} - ${t('vacancy')}`;
   };
 
   const rows = [];
@@ -169,14 +169,14 @@ export function menuItems(row, { isAdmin }) {
 }
 
 /**
- * Where a person can be moved to: the vacant positions, in any unit — the own unit too, a team can have
+ * Where a person can be moved to: the vacant positions, in any unit - the own unit too, a team can have
  * more than one seat to fill. A position belongs to one unit for good, so a move is an assignment change:
  * the person leaves this position and takes a vacant one.
  */
 export function moveTargets(rows) {
   return rows
     .filter((r) => r.vacant)
-    .map((r) => ({ id: r.positionId, unitId: r.unitId, label: `${r.unitName} — ${r.positionName}` }));
+    .map((r) => ({ id: r.positionId, unitId: r.unitId, label: `${r.unitName} - ${r.positionName}` }));
 }
 
 /**

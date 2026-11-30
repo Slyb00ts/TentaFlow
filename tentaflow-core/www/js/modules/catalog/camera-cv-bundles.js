@@ -2,7 +2,7 @@
 // File: modules/catalog/camera-cv-bundles.js
 // Purpose: Shared list of shareable vision model-bundle refs for the /models
 //   endpoints. Mirrors the backend source of truth (`BUNDLES` in
-//   src/vision/camera_cv_models.rs + the `vision-all` pseudo-bundle) — keep in
+//   src/vision/camera_cv_models.rs + the `vision-all` pseudo-bundle) - keep in
 //   sync when a new camera-CV engine bundle is added there.
 // =============================================================================
 
@@ -18,7 +18,7 @@ export const CAMERA_CV_BUNDLE_IDS = [
   'privacy-cv',
 ];
 
-/// True when the deploy wizard should offer the "Custom" bundle-source tab —
+/// True when the deploy wizard should offer the "Custom" bundle-source tab -
 /// the engine's weights are pulled as a camera-CV bundle at deploy time.
 export function isCameraCvEngineId(engineId) {
   return CAMERA_CV_BUNDLE_IDS.includes(String(engineId || '').toLowerCase());

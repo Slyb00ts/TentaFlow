@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/pools.js — the Pools tab (n05): pool cards with capacity, protection and scrub state, the free-disk and spare shelf, and the two import dialogs (ZFS pool, Elastic Array) =====
+// ===== File: modules/tentanas/pools.js - the Pools tab (n05): pool cards with capacity, protection and scrub state, the free-disk and spare shelf, and the two import dialogs (ZFS pool, Elastic Array) =====
 //
 // One card per pool answers the three questions an admin asks at a glance:
 // is it healthy, how full is it, when was it last scrubbed. Everything
@@ -190,11 +190,11 @@ function renderPools(screen, body, state) {
     // Keyed by pool/array name rather than one joined string (B3): each
     // card's own skeleton (icon, name, buttons, `tf-menu`) is built ONCE per
     // key by `poolCardSkeletonHtml`/`elasticCardSkeletonHtml` and never
-    // re-parsed after that — `paintPoolCard`/`paintElasticCard` below write
+    // re-parsed after that - `paintPoolCard`/`paintElasticCard` below write
     // the values that move on their own between polls (scrub %, "za N min",
     // capacity, used bytes, last sync, state) into it in place, so a poll
     // that only ticks such a value never touches a sibling card, its buttons
-    // or an open `tf-menu`. This holds for BOTH kinds of card — an Elastic
+    // or an open `tf-menu`. This holds for BOTH kinds of card - an Elastic
     // Array card used to be the one exception, still built as one baked
     // string by `elasticCardHtml` and never repainted after (M2,
     // critic-round2-wave1-2026-09-22.md). The "still loading" line rides the
@@ -209,7 +209,7 @@ function renderPools(screen, body, state) {
     ]);
     // Pool cards are always the first `state.pools.length` children and array
     // cards the next `state.arrays.length`, in the same order they were
-    // given — `patchKeyedList` places survivors and newcomers in item order,
+    // given - `patchKeyedList` places survivors and newcomers in item order,
     // with the loading line, if any, following both.
     state.pools.forEach((p, i) => paintPoolCard(list.children[i], p));
     state.arrays.forEach((a, i) => paintElasticCard(list.children[state.pools.length + i], a, { admin: screen.isAdmin, syncBusy: state.syncBusy.has(a.name) }));
@@ -262,7 +262,7 @@ function renderPools(screen, body, state) {
   ]);
 }
 
-/** "6×8 TB + special vdev (mirror) + SLOG + hot-spare · odporność: 2 dyski" — the one-line topology under the pool name. */
+/** "6×8 TB + special vdev (mirror) + SLOG + hot-spare · odporność: 2 dyski" - the one-line topology under the pool name. */
 export function poolDescription(p) {
   const vdevs = p.vdevs || [];
   const dataDisks = vdevs.filter((v) => v.role === 'data').flatMap((v) => v.disks || []);
@@ -277,7 +277,7 @@ export function poolDescription(p) {
   return topo ? `${topo} · ${T('pools.desc_tolerance', { n: p.faultTolerance })}` : T('pools.desc_tolerance', { n: p.faultTolerance });
 }
 
-/** "6 danych + 2 special + spare" — the Dyski row of the card. */
+/** "6 danych + 2 special + spare" - the Dyski row of the card. */
 function disksRowText(p) {
   const vdevs = p.vdevs || [];
   const count = (role) => vdevs.filter((v) => v.role === role).reduce((a, v) => a + (v.disks || []).length, 0);
@@ -295,7 +295,7 @@ function disksRowText(p) {
 // Stable per-pool skeleton: icon, name, the slots every chip lives in, the
 // action buttons and the `tf-menu`. Nothing here bakes in a value that moves
 // on its own between polls (scrub %, "za N min", capacity, the scan
-// percentage) — those are written into this same markup afterwards by
+// percentage) - those are written into this same markup afterwards by
 // `paintPoolCard`, so a poll that only changes such a value never re-parses
 // this string and the card's buttons/menu stay the exact nodes an admin is
 // looking at, or has a menu open on (B3).
@@ -344,7 +344,7 @@ function poolCardSkeletonHtml(p) {
 // Writes everything that DOES move into a skeleton `patchKeyedList` just kept
 // or just built: the capacity split, the health/layout/scan chips, the
 // scrub row and the scan-status action button. Called once per poll for
-// every pool, on the SAME element for as long as that pool exists — an open
+// every pool, on the SAME element for as long as that pool exists - an open
 // `tf-menu` (its own element, never rebuilt below) survives every one of
 // these calls, and so do the "Szczegoly"/scan-action/"..." buttons.
 function paintPoolCard(card, p) {
@@ -392,7 +392,7 @@ function paintPoolCard(card, p) {
 
   // The scan-status button (Skanuj teraz/Wstrzymaj/Wznow) is its own keyed
   // slot: fixed per KIND of button, so it stays the same node while the scan
-  // stays in that state and only swaps when the state itself does — never on
+  // stays in that state and only swaps when the state itself does - never on
   // the percentage moving.
   const scanAction = scan.status === 'running'
     ? { key: 'pause', html: `<tf-button size="sm" variant="ghost" icon="pause" data-act="pause">${escapeHtml(T('pool.scrub_pause'))}</tf-button>` }
@@ -431,7 +431,7 @@ function paintPoolCard(card, p) {
   setText(card.querySelector('[data-f="v-parity"]'), fmtBytes(parity));
 
   setText(card.querySelector('[data-f="disks"]'), disksRowText(p));
-  // A small leaf with no buttons or menu of its own — `patchHtml` here writes
+  // A small leaf with no buttons or menu of its own - `patchHtml` here writes
   // only the "date · errors"/"never" text, exactly as `setText` would if the
   // errors count did not need its own conditional class.
   patchHtml(card.querySelector('[data-f="last-scrub"]'), p.lastScrubAt
@@ -620,10 +620,10 @@ export function openImportDialog(screen, onDone) {
 
 // One member that stops an adoption, in words. The node sends the member as
 // data (slot, role, parity level, kernel name, serial) and the words are the
-// Elastic detail screen's own — `memberName`, so "dysk danych 2" is spelled
+// Elastic detail screen's own - `memberName`, so "dysk danych 2" is spelled
 // in ONE place for both screens and follows the admin's language. A reused
 // member is here and goes by its kernel name; a missing one has none, so it
-// is its part in the array plus the serial printed on the drive — a physical
+// is its part in the array plus the serial printed on the drive - a physical
 // label the admin reads off the disk in the shelf, which is the only way to
 // find it.
 function importMemberLabel(member) {
@@ -675,7 +675,7 @@ export function openElasticImportDialog(screen, onDone) {
 
   // The journal owner is worded by `journalOwnerPhrase` from the node's code:
   // this instance, another instance of this organisation (by name when the
-  // node gave one), or "another installation" — never another tenant's name
+  // node gave one), or "another installation" - never another tenant's name
   // or ids, which the node does not send. The adoption request does not need
   // the ids either (it names the array and the retyped name), and no id is
   // shown, not even as a tooltip (owner's rule): the array is its name, the

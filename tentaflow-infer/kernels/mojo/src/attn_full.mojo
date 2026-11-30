@@ -1,4 +1,4 @@
-# ===== File: attn_full.mojo — full (non-paged) attention: encoder self-attn, prefill =====
+# ===== File: attn_full.mojo - full (non-paged) attention: encoder self-attn, prefill =====
 # Contiguous K/V variant of the flash-decode kernel: one block per (query
 # position, q-head), warps stride over key positions with online softmax and a
 # lane-distributed accumulator. `causal` masks future positions, so the same

@@ -23,13 +23,13 @@ class TfCanvas extends HTMLElement {
     this._throttleMs = 0;
     this._lastPointerTs = 0;
     this._canvas = null;
-    // Cache obiektów Image — klucz: signed URL, wartość: HTMLImageElement.
+    // Cache obiektów Image - klucz: signed URL, wartość: HTMLImageElement.
     // Trzymamy je w komponencie (nie globalnie), bo cykl życia jest powiązany
     // z DOM-em; przy detachu cały komponent znika z GC.
     this._imageCache = new Map();
     // RAF throttling redraw-a po async swapach (image load / resolve).
     this._redrawScheduled = false;
-    // Numer wersji commands — używamy do anulowania nieaktualnych pre-resolve'ów,
+    // Numer wersji commands - używamy do anulowania nieaktualnych pre-resolve'ów,
     // gdyby setter `commands` strzelił w trakcie poprzedniego pre-resolve passa.
     this._commandsVersion = 0;
     this._onKeyDown = this._onKeyDown.bind(this);
@@ -143,7 +143,7 @@ class TfCanvas extends HTMLElement {
       }),
     );
 
-    // Jeśli commands zmieniły się w trakcie pre-resolve — porzucamy wynik;
+    // Jeśli commands zmieniły się w trakcie pre-resolve - porzucamy wynik;
     // świeższy setter wystartuje nowy pass.
     if (version !== this._commandsVersion) return;
 
@@ -157,7 +157,7 @@ class TfCanvas extends HTMLElement {
       img.decoding = 'async';
       img.onload = () => this._requestRedraw();
       img.onerror = () => {
-        // Niepowodzenie ładowania traktujemy jak placeholder — usuwamy z cache,
+        // Niepowodzenie ładowania traktujemy jak placeholder - usuwamy z cache,
         // żeby kolejny render mógł spróbować ponownie (np. po wygaśnięciu URL-a).
         this._imageCache.delete(r.url);
         this._requestRedraw();
@@ -303,7 +303,7 @@ function drawImageCommand(ctx, cmd, imageCache) {
       ctx.globalAlpha = prevAlpha;
       return;
     }
-    // Obraz jeszcze nie załadowany — rysujemy placeholder; redraw odpali się
+    // Obraz jeszcze nie załadowany - rysujemy placeholder; redraw odpali się
     // z `onload` w pre-resolve passie.
     drawImagePlaceholder(ctx, x, y, w, h);
     ctx.globalAlpha = prevAlpha;
@@ -324,7 +324,7 @@ function drawImagePlaceholder(ctx, x, y, w, h) {
   ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   ctx.setLineDash([]);
 
-  // Glyph "image" — prosty piktogram (góra + okrąg + trójkąty), uniwersalny
+  // Glyph "image" - prosty piktogram (góra + okrąg + trójkąty), uniwersalny
   // jak ikona w SVG sprite. Nie ładujemy tu SVG-ka, bo wymagałby async
   // i drugi kanał renderu; rysujemy ścieżkę natywnie w kontekście 2d.
   const cx = x + w / 2;

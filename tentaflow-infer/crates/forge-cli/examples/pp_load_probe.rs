@@ -1,6 +1,6 @@
 // Sprawdza, ze podzial warstw dziala NA SPRZECIE: dwa etapy tego samego modelu
 // wczytane rownoczesnie na dwie rozne karty, kazdy tylko ze swoimi warstwami.
-// To jest warunek pipeline parallel — model wiekszy od jednej karty ma sie
+// To jest warunek pipeline parallel - model wiekszy od jednej karty ma sie
 // zmiescic na kilku.
 use forge_engine::model::{Model, ModelConfig};
 use forge_hal::{gpu, PoolSizes};

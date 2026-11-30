@@ -2,7 +2,7 @@
 # Plik: bench_decode_qwen35.mojo
 # Opis: Pasmo kazdego kernela GEMV kroku dekodowania Qwen3.6-27B Q4_K_M na
 #       DOKLADNYCH ksztaltach tego checkpointu, plus sweep liczby blokow
-#       roboczych przy stalej liczbie bajtow — zeby rozstrzygnac, czy kernele
+#       roboczych przy stalej liczbie bajtow - zeby rozstrzygnac, czy kernele
 #       stojace na ~450-570 GB/s ogranicza siatka, czy uklad odczytu.
 # Przyklad: pixi run mojo run -I . bench-amd/bench_decode_qwen35.mojo
 # =============================================================================

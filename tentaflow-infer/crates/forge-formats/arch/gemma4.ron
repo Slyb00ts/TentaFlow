@@ -1,8 +1,8 @@
-// ===== File: gemma4.ron — Gemma 4 tensor-role map (GGUF + HF naming) =====
+// ===== File: gemma4.ron - Gemma 4 tensor-role map (GGUF + HF naming) =====
 //
 // Rodzina Gemma dokłada do bloku dwie normy „sandwich” (po uwadze i po FFN,
 // przed rezydualem) oraz skalar mnożący wyjście warstwy. Nie ma osobnego
-// `output.weight` — głowa logitów jest wiązana z tablicą embeddingów.
+// `output.weight` - głowa logitów jest wiązana z tablicą embeddingów.
 (
     name: "gemma4",
     gguf_arch: "gemma4",
@@ -18,7 +18,7 @@
         (role: AttnNorm, gguf: "blk.{layer}.attn_norm.weight", hf: "model.layers.{layer}.input_layernorm.weight", per_layer: true, required: true),
         (role: AttnQ, gguf: "blk.{layer}.attn_q.weight", hf: "model.layers.{layer}.self_attn.q_proj.weight", per_layer: true, required: true),
         (role: AttnK, gguf: "blk.{layer}.attn_k.weight", hf: "model.layers.{layer}.self_attn.k_proj.weight", per_layer: true, required: true),
-        // Warstwy GLOBALNE (co 6., indeks % 6 == 5) NIE MAJĄ projekcji V —
+        // Warstwy GLOBALNE (co 6., indeks % 6 == 5) NIE MAJĄ projekcji V -
         // sprawdzone na `google/gemma-4-12B-it-qat-q4_0-gguf`: brak jej w
         // warstwach 5, 11, 17, 23, 29, 35, 41, 47, a `attn_q` jest tam szerokie
         // 8192 (16 głowic x 512) przy `attn_k` 512 (jedna głowica). Dlatego rola

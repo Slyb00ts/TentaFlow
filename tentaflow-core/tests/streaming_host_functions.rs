@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/streaming_host_functions.rs — stream_subscribe/next/close (M1.W7)
+// File: tests/streaming_host_functions.rs - stream_subscribe/next/close (M1.W7)
 // =============================================================================
 //
 // Drives the streaming host-function surface without standing up a wasmtime

@@ -1,4 +1,4 @@
-// ===== File: stage_metrics.rs — per-camera analysis stage timings for the ingest log =====
+// ===== File: stage_metrics.rs - per-camera analysis stage timings for the ingest log =====
 //
 // `detect_ms` and `enrich_ms` are measured on every analysed frame in
 // `vision_analysis` but were never surfaced anywhere: no log line, no health
@@ -7,7 +7,7 @@
 // different task, so the two meet here.
 //
 // Deliberately lossy: a running sum plus a sample count per camera, drained by the
-// reader. Losing a sample to a race costs nothing — this feeds an operator log
+// reader. Losing a sample to a race costs nothing - this feeds an operator log
 // line, not billing.
 
 use std::collections::HashMap;
@@ -52,7 +52,7 @@ pub fn record(camera_id: &str, detect_ms: u32, enrich_ms: u32) {
 }
 
 /// Mean detect/enrich milliseconds since the previous drain, and the sample count
-/// they were averaged over. `None` when no frame was analysed in the window — the
+/// they were averaged over. `None` when no frame was analysed in the window - the
 /// caller then knows the analysis path is idle rather than fast.
 pub fn drain_mean(camera_id: &str) -> Option<(u32, u32, u64)> {
     let e = entry(camera_id);

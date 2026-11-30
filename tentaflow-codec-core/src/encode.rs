@@ -1,4 +1,4 @@
-// ===== File: tentaflow-codec-core/src/encode.rs — JSON request → CBOR body bytes, driven by the wire schema =====
+// ===== File: tentaflow-codec-core/src/encode.rs - JSON request → CBOR body bytes, driven by the wire schema =====
 //
 // The browser builds a request as JSON (snake_case wire names) and needs the CBOR a
 // server decodes into its typed `MessageBody`. Going through a typed `Deserialize`

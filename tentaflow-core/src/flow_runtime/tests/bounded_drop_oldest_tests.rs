@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/tests/bounded_drop_oldest_tests.rs — channel primitive
+// File: flow_runtime/tests/bounded_drop_oldest_tests.rs - channel primitive
 // =============================================================================
 
 use std::sync::Arc;

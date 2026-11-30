@@ -3,7 +3,7 @@
 // Opis: Embedowany bundle kontenerow (wbudowany przez build.rs jako tar.gz).
 //       extract_to(target) rozpakowuje tentaflow-containers/ oraz wspolne
 //       crate'y Rust wymagane przez wybrane Dockerfile do podanego katalogu
-//       — typowo tmpdir w trakcie deployu.
+//       - typowo tmpdir w trakcie deployu.
 // =============================================================================
 
 use anyhow::{Context, Result};
@@ -35,11 +35,11 @@ pub fn is_embedded() -> bool {
 pub fn extract_to(target: &Path) -> Result<()> {
     if CONTAINER_BUNDLE.is_empty() {
         anyhow::bail!(
-            "Bundle kontenerow jest pusty — build.rs nie spakowal go (sprawdz logi cargo build)"
+            "Bundle kontenerów jest pusty - build.rs nie spakował go (sprawdź logi cargo build)"
         );
     }
     std::fs::create_dir_all(target)
-        .with_context(|| format!("nie mozna utworzyc {}", target.display()))?;
+        .with_context(|| format!("nie można utworzyć {}", target.display()))?;
 
     let decoder = flate2::read::GzDecoder::new(CONTAINER_BUNDLE);
     let mut archive = tar::Archive::new(decoder);
@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn extract_to_tmpdir_works() {
         if CONTAINER_BUNDLE.is_empty() {
-            return; // build bez bundle — pomijamy
+            return; // build bez bundle - pomijamy
         }
         let dir = tempfile::tempdir().unwrap();
         extract_to(dir.path()).expect("extract");

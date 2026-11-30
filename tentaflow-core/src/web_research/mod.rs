@@ -41,7 +41,7 @@ pub fn execute_with_local_services(
 }
 
 /// Runs a request with the database in hand, so reads can use a local Browser
-/// Renderer. Shared by every db-aware entry point — a second copy of this match
+/// Renderer. Shared by every db-aware entry point - a second copy of this match
 /// is how the addon path ended up on the renderer-blind reader.
 fn dispatch_with_db(request: WebResearchRequest, db: &DbPool) -> Result<WebResearchResponse> {
     match request {
@@ -65,7 +65,7 @@ pub fn execute_with_local_searxng(
     }
     // Hands the db onward instead of dropping it. This entry resolved the local
     // searxng from the database and then called the db-less `execute`, which
-    // cannot reach the Browser Renderer — so every read on this path took the
+    // cannot reach the Browser Renderer - so every read on this path took the
     // static reader even with a renderer running next to it, and a JS-built page
     // came back as "no readable text found in html". The renderer was reachable
     // only from an entry point nothing on the addon path ever took.
@@ -103,7 +103,7 @@ pub fn resolve_local_searxng_provider(db: &DbPool) -> Result<SearchProviderConfi
 /// Every local SearXNG worth trying, best candidate first. A caller that can
 /// retry uses this instead of `resolve_local_searxng_provider`, because the
 /// service registry can hold a row that still says `running` after its container
-/// is gone — and that stale row would otherwise be the only one ever tried.
+/// is gone - and that stale row would otherwise be the only one ever tried.
 pub fn resolve_local_searxng_providers(db: &DbPool) -> Vec<SearchProviderConfig> {
     resolve_local_service_endpoints(db, "searxng")
         .into_iter()
@@ -140,7 +140,7 @@ fn resolve_local_service_endpoint(
 /// Ordering matters and status alone is not enough to pick a winner: nothing
 /// reconciles a service row when its container disappears, so a dead instance
 /// keeps `status = Running` with a live-looking endpoint. Handing back only the
-/// first match let such a row shadow a healthy instance deployed next to it —
+/// first match let such a row shadow a healthy instance deployed next to it -
 /// every search then failed against a port nothing listened on. Returning the
 /// whole list lets the caller fail over, and the newest-first order means a fresh
 /// deploy is tried before a stale leftover.

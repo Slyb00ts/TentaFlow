@@ -1,14 +1,14 @@
-# 12 · Addon — Documents
+# 12 · Addon - Documents
 
 **Mockup:** [D1 Documents](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/d01-documents.html)
 
 ## Cel
 
-Pliki + metadane + AI auto-tagging + **renderer PDF** dla wewnętrznych szablonów (głównie karty akceptacji budżetu — patrz CRM plan).
+Pliki + metadane + AI auto-tagging + **renderer PDF** dla wewnętrznych szablonów (głównie karty akceptacji budżetu - patrz CRM plan).
 
 **NIE jest** to:
 - Billing (faktury → osobny addon, [13](./13-addon-billing.md))
-- Komunikator / chat — to nie miejsce na inline conversations
+- Komunikator / chat - to nie miejsce na inline conversations
 
 Documents = single source of truth dla plików: oferty PDF, harmonogramy XLS, NDA, karty akceptacji, transkrypcje, załączniki z maili.
 
@@ -31,7 +31,7 @@ Documents = single source of truth dla plików: oferty PDF, harmonogramy XLS, ND
 | `is_active` | BOOL | Soft delete |
 | `is_signed` | BOOL | Czy podpisany cyfrowo |
 
-### `file_links` (M:N — plik ↔ wiele zasobów)
+### `file_links` (M:N - plik ↔ wiele zasobów)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -68,7 +68,7 @@ Plik może być powiązany z wieloma zasobami (np. ta sama oferta podpięta i do
 | `field_schema` | JSONB | Pola wymagane: deal_id, client_name, budget_pln, items[], approver_name |
 | `created_at`, `updated_at` | | |
 
-### `file_access_log` (RODO — kto kiedy otwierał wrażliwe pliki)
+### `file_access_log` (RODO - kto kiedy otwierał wrażliwe pliki)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -93,9 +93,9 @@ uploaded → AI auto-tagging (background job) → metadata extracted
 
 ## UI surfaces
 
-### D1 — Documents lista
+### D1 - Documents lista
 
-**Sidebar:** foldery (logiczne, nie fizyczne — to filtry):
+**Sidebar:** foldery (logiczne, nie fizyczne - to filtry):
 - Wszystkie
 - Oferty (auto: files z metadata `document_type = offer`)
 - Umowy
@@ -131,7 +131,7 @@ uploaded → AI auto-tagging (background job) → metadata extracted
 
 ## Renderer PDF (kluczowa funkcja dla CRM)
 
-Wbudowany generator PDF z szablonów. Engine: **Typst** (rekomendacja — precyzyjny layout, czytelny syntax, mały overhead) jako default. Alternatywa: `html_to_pdf` (Chromium headless) — bardziej elastyczna ale ciężka.
+Wbudowany generator PDF z szablonów. Engine: **Typst** (rekomendacja - precyzyjny layout, czytelny syntax, mały overhead) jako default. Alternatywa: `html_to_pdf` (Chromium headless) - bardziej elastyczna ale ciężka.
 
 **Workflow generowania:**
 
@@ -145,10 +145,10 @@ Wbudowany generator PDF z szablonów. Engine: **Typst** (rekomendacja — precyz
 ```
 
 **Szablony preinstalowane (seed):**
-- `acceptance_card_v3` — karta akceptacji budżetu (z C9 mockupu)
-- `offer_template_basic` — szablon oferty (jeśli chcemy generator ofert)
-- `schedule_template` — harmonogram wdrożenia
-- `nda_template` — NDA do podpisu
+- `acceptance_card_v3` - karta akceptacji budżetu (z C9 mockupu)
+- `offer_template_basic` - szablon oferty (jeśli chcemy generator ofert)
+- `schedule_template` - harmonogram wdrożenia
+- `nda_template` - NDA do podpisu
 
 **Field schema dla `acceptance_card_v3`:**
 ```json
@@ -177,19 +177,19 @@ Wbudowany generator PDF z szablonów. Engine: **Typst** (rekomendacja — precyz
 
 **Queries:**
 - `documents.list(filter)`
-- `documents.get_file(id)` — z signed-URL do download
-- `documents.list_for_resource(linked_resource)` — wszystkie pliki dla deala/contact/company
-- `documents.search(query)` — fuzzy po nazwie + full-text po OCR'owanej treści
+- `documents.get_file(id)` - z signed-URL do download
+- `documents.list_for_resource(linked_resource)` - wszystkie pliki dla deala/contact/company
+- `documents.search(query)` - fuzzy po nazwie + full-text po OCR'owanej treści
 
 **Actions:**
 - `documents.upload(file_bytes, name, mime_type, linked_resources?)`
 - `documents.link_to_resource(file_id, linked_resource, relation)`
 - `documents.unlink(file_id, linked_resource)`
 - `documents.update_metadata(file_id, metadata)`
-- `documents.delete(file_id)` — soft
-- `documents.render_from_template(template_slug, field_values) → file_id` — **kluczowa dla CRM**
-- `documents.sign_file(file_id, signature_data)` — digital signature (PAdES standard)
-- `documents.enable_tracking(file_id)` — włącza tracking otwierań
+- `documents.delete(file_id)` - soft
+- `documents.render_from_template(template_slug, field_values) → file_id` - **kluczowa dla CRM**
+- `documents.sign_file(file_id, signature_data)` - digital signature (PAdES standard)
+- `documents.enable_tracking(file_id)` - włącza tracking otwierań
 
 **Views:**
 - contribution dla `*.detail.sidebar` → sekcja „Dokumenty"
@@ -202,11 +202,11 @@ Wbudowany generator PDF z szablonów. Engine: **Typst** (rekomendacja — precyz
 - `documents.rendered_from_template`
 
 **AI Tools:**
-- `documents.extract_metadata(file_id)` — read, AI extrakcja typu/dat/wartości z PDF
-- `documents.suggest_links(file_id)` — read, AI proponuje powiązanie do deal/contact (np. „ten PDF wygląda jak oferta dla mBank")
-- `documents.summarize(file_id)` — read, streszczenie zawartości
-- `documents.find_similar(file_id)` — read, znajduje podobne pliki (dedup)
-- `documents.compare(file_id_a, file_id_b)` — read, porównanie wersji
+- `documents.extract_metadata(file_id)` - read, AI extrakcja typu/dat/wartości z PDF
+- `documents.suggest_links(file_id)` - read, AI proponuje powiązanie do deal/contact (np. „ten PDF wygląda jak oferta dla mBank")
+- `documents.summarize(file_id)` - read, streszczenie zawartości
+- `documents.find_similar(file_id)` - read, znajduje podobne pliki (dedup)
+- `documents.compare(file_id_a, file_id_b)` - read, porównanie wersji
 
 ## Consumed contracts
 
@@ -223,17 +223,17 @@ publish_event = []  # documents publikuje też do timeline (np. „dodano plik X
 
 ## Permissions
 
-- **Read pliku** — visibility z linked_resource (jeśli user widzi deala, widzi też jego pliki)
-- **Upload** — wszyscy zalogowani
-- **Delete** — autor + admin
-- **Sign** — `flag: can_sign_documents` (rzadko)
-- **Confidential files** (tag) — wymaga explicit grant per user
+- **Read pliku** - visibility z linked_resource (jeśli user widzi deala, widzi też jego pliki)
+- **Upload** - wszyscy zalogowani
+- **Delete** - autor + admin
+- **Sign** - `flag: can_sign_documents` (rzadko)
+- **Confidential files** (tag) - wymaga explicit grant per user
 
 ## Migracja z IntrApp
 
 IntrApp miał:
 - `Files` (pliki PDF + bytea content)
-- `ProjectAttributes.AcceptanceCardBytes` (PDF embed bytea — coś okropnego)
+- `ProjectAttributes.AcceptanceCardBytes` (PDF embed bytea - coś okropnego)
 - `ProjectAttributes.AcceptanceCardId` → FK do Files
 
 Mapowanie:
@@ -247,25 +247,25 @@ Mapowanie:
 2. Storage adapter (initially local filesystem, S3 jako opcja).
 3. Host fn upload + get + list + link.
 4. UI D1 (read-only lista + modal viewer).
-5. UI D1 — upload (drag-drop) + linking + bulk actions.
+5. UI D1 - upload (drag-drop) + linking + bulk actions.
 6. Templates table + seed templates (Typst).
-7. PDF renderer (Typst integration) — `documents.render_from_template`.
+7. PDF renderer (Typst integration) - `documents.render_from_template`.
 8. View contributions dla sidebars w CRM/Contacts/Billing.
 9. AI tools (extract_metadata, suggest_links, summarize).
-10. Tracking otwierań (email tracking — przez signed URLs).
-11. Signed files (PAdES — opcj. v2).
+10. Tracking otwierań (email tracking - przez signed URLs).
+11. Signed files (PAdES - opcj. v2).
 12. Migracja z IntrApp.
 
 ## Otwarte decyzje
 
-1. **Typst vs HTML→PDF** — Typst (mniejszy, szybszy, deterministyczny) vs Chromium (większy, bardziej elastyczny, można reuse'ować CSS z UI). Rekomendacja: **Typst dla 3 wbudowanych templatek (karta akceptacji etc), HTML→PDF opcjonalnie dla custom templatów stworzonych przez addony**.
+1. **Typst vs HTML→PDF** - Typst (mniejszy, szybszy, deterministyczny) vs Chromium (większy, bardziej elastyczny, można reuse'ować CSS z UI). Rekomendacja: **Typst dla 3 wbudowanych templatek (karta akceptacji etc), HTML→PDF opcjonalnie dla custom templatów stworzonych przez addony**.
 
-2. **Storage backend domyślny** — local FS, S3, Azure? Rekomendacja: **local FS dla self-hosted MVP, S3 jako pluggable adapter v2**.
+2. **Storage backend domyślny** - local FS, S3, Azure? Rekomendacja: **local FS dla self-hosted MVP, S3 jako pluggable adapter v2**.
 
-3. **Dedup po hash** — automatyczne (jeden storage_key dla wielu file records z tym samym hash)? Rekomendacja: **tak — oszczędność storage, ale czasem ten sam plik chce mieć dwie różne metadata** (np. oferta v1 dla mBank vs oferta v1 dla PKO, ten sam plik źródłowy). Rozwiązanie: storage dedupowany, ale `files` records osobne.
+3. **Dedup po hash** - automatyczne (jeden storage_key dla wielu file records z tym samym hash)? Rekomendacja: **tak - oszczędność storage, ale czasem ten sam plik chce mieć dwie różne metadata** (np. oferta v1 dla mBank vs oferta v1 dla PKO, ten sam plik źródłowy). Rozwiązanie: storage dedupowany, ale `files` records osobne.
 
-4. **Wersjonowanie plików** — czy oferta v1, v2, v3 to 3 osobne records czy jeden z historią? Rekomendacja: **3 osobne records z tagiem `version_chain_id`** wspólnym — można pokazać historię w UI.
+4. **Wersjonowanie plików** - czy oferta v1, v2, v3 to 3 osobne records czy jeden z historią? Rekomendacja: **3 osobne records z tagiem `version_chain_id`** wspólnym - można pokazać historię w UI.
 
-5. **OCR dla scanów** — czy automatycznie OCR'ować PDFy z obrazem (skany kart akceptacji wracające z drukarki)? Rekomendacja: **tak, integration z `tesseract` lub external service**. Wynik trafia do `file_metadata` jako ocr_text dla full-text search.
+5. **OCR dla scanów** - czy automatycznie OCR'ować PDFy z obrazem (skany kart akceptacji wracające z drukarki)? Rekomendacja: **tak, integration z `tesseract` lub external service**. Wynik trafia do `file_metadata` jako ocr_text dla full-text search.
 
-6. **Rich preview vs prosty download** — czy embed PDF viewer (PDF.js) czy tylko download? Rekomendacja: **PDF viewer inline dla PDF/obrazów, download dla XLS/DOCX**.
+6. **Rich preview vs prosty download** - czy embed PDF viewer (PDF.js) czy tylko download? Rekomendacja: **PDF viewer inline dla PDF/obrazów, download dla XLS/DOCX**.

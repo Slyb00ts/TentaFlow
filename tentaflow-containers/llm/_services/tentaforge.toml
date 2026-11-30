@@ -1,4 +1,4 @@
-# TentaForge service manifest — a native Rust inference engine with its own GPU
+# TentaForge service manifest - a native Rust inference engine with its own GPU
 # backends: AMD RDNA4 over the kernel's KFD interface (no ROCm), NVIDIA through
 # the driver's own library (no CUDA toolkit), the Apple GPU and the CPU.
 #
@@ -114,7 +114,7 @@ bindings = [
 
 [[model_preset]]
 id = "tentaforge-qwen3-8-27b-mxfp4"
-display_name = "Qwen 3.8 27B — MXFP4 (AMD RDNA4, ~17 GB)"
+display_name = "Qwen 3.8 27B - MXFP4 (AMD RDNA4, ~17 GB)"
 repo = "qwen3.8-27b-mxfp4"
 quantization = "MXFP4"
 recommended = true

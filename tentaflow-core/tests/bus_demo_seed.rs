@@ -1,7 +1,7 @@
 //! Temporary, ignored-by-default seed/wipe harness for TentaBus's
 //! consumer-group and DLQ UI screens (M04), rewritten for the multi-instance
 //! TentaBus platform (SUM/tentabus/PLAN-APP-PLATFORM.md). Not part of the
-//! test suite run by CI — both tests are `#[ignore]`d and must be invoked
+//! test suite run by CI - both tests are `#[ignore]`d and must be invoked
 //! by name.
 //!
 //! This file exists purely so a UI critic (or a Playwright suite) can click
@@ -12,7 +12,7 @@
 //! ## Why two real instances, on real disk paths
 //! Earlier versions of this harness seeded exactly ONE instance under a
 //! hardcoded id (`tentabus-00000001`), against an in-memory per-instance
-//! `local_db`, and derived its bus log root as `<home>/bus` — none of which
+//! `local_db`, and derived its bus log root as `<home>/bus` - none of which
 //! matches how a real TentaBus instance is provisioned
 //! (`bus::native::native_on_enable`: a real, per-instance on-disk SQLite db
 //! opened via `bus::native::open_db`, and a log root at
@@ -21,10 +21,10 @@
 //! (`addon::lifecycle::install_instance` + `db::repository::
 //! set_addon_enabled`) to mint two REAL, distinct instance ids and real
 //! on-disk state, then starts each instance's engine (`bus::init_instance`)
-//! against exactly those real paths — matching the conventions
+//! against exactly those real paths - matching the conventions
 //! `tests/tentabus_two_instances.rs` (the W10 acceptance test) established.
 //! `AllowAllAuthorizer` is still used for the harness's OWN writes below (it
-//! is not driving the dashboard, so RBAC is irrelevant to what it does) —
+//! is not driving the dashboard, so RBAC is irrelevant to what it does) -
 //! but `grant_full_access` also grants the `admin` actor real `bus.read`/
 //! `bus.write`/`bus.admin` permissions on both instances, since every bus
 //! permission defaults to deny and a LATER real server process (e.g. one a
@@ -33,7 +33,7 @@
 //!
 //! ## STOP THE APP FIRST
 //! Bus partition directories are `flock`-ed by the running process and the
-//! per-instance SQLite dbs are opened WAL/exclusive by it — this harness
+//! per-instance SQLite dbs are opened WAL/exclusive by it - this harness
 //! must run against a stopped app's `.runtime/` (or scratch home), never a
 //! live one. It stops its own two engines (`bus::stop_instance`) before
 //! `seed_demo_data`/`wipe_demo_data` return, releasing every flock it took,
@@ -63,7 +63,7 @@
 //! `tests/e2e/tentabus-ui.spec.js` drives the dashboard against it.
 //! `TENTABUS_SEED_DB` is the main sqlite database file (may be a fresh,
 //! already-migrated db, e.g. one produced by booting the real binary once
-//! and stopping it — see `tests/e2e/analytics.spec.js`'s own two-phase
+//! and stopping it - see `tests/e2e/analytics.spec.js`'s own two-phase
 //! "boot once to migrate, seed offline, boot again" pattern, which a
 //! TentaBus Playwright fixture follows the same way). `TENTABUS_SEED_HOME`
 //! is the `TENTAFLOW_HOME` the harness (and later the real server reading
@@ -84,7 +84,7 @@
 //!   2. Run this harness's `seed_demo_data` (via `execFileSync('cargo', […],
 //!      { env: { TENTABUS_SEED_DB: db, TENTABUS_SEED_HOME: home, … } })`)
 //!      against that SAME `db`/`home` pair.
-//!   3. `startBinary({ port, db, home, keepDb: true })` again — the two
+//!   3. `startBinary({ port, db, home, keepDb: true })` again - the two
 //!      seeded instances are `is_enabled = true` in the db this harness
 //!      just wrote, so the real server's own boot-time native-instance pass
 //!      (`AddonManager::start_installed_native_instances`) starts their
@@ -126,13 +126,13 @@ const ATTEMPTS_ONLY_RECORD_COUNT: u64 = 3;
 const SCHEMA_ERROR_MESSAGE: &str = "schema validation failed: missing field 'unit'";
 
 /// The package this harness provisions instances of, and the version its
-/// bundled manifest ships (`bus/app-manifest.toml`) — matches the literal
+/// bundled manifest ships (`bus/app-manifest.toml`) - matches the literal
 /// `bundled::install_native_packages` reads into the catalog, same as
 /// `tests/tentabus_two_instances.rs`'s own `"1.0.0"`.
 const PACKAGE_VERSION: &str = "1.0.0";
 
 /// Two real TentaBus instances, each with its own topics/records/consumer
-/// groups/DLQ — genuinely separate on-disk state (own per-instance db, own
+/// groups/DLQ - genuinely separate on-disk state (own per-instance db, own
 /// `<data dir>/log/` segments), not one instance's data seeded twice.
 /// `lab.results`/`orders.created` are deliberately the SAME topic names in
 /// both instances: that is exactly the multi-instance isolation the wider
@@ -170,7 +170,7 @@ const INSTANCE_SPECS: [InstanceSpec; 2] = [
 
 /// Allow-all authorizer for the harness's OWN writes below: the app's real
 /// RBAC re-applies once a real server restarts and reopens the bus against
-/// the same on-disk state this harness writes — only the data on disk
+/// the same on-disk state this harness writes - only the data on disk
 /// matters here, not who is allowed to touch it while this harness runs.
 struct AllowAllAuthorizer;
 
@@ -203,13 +203,13 @@ fn seed_db_path() -> PathBuf {
     PathBuf::from(env::var("TENTABUS_SEED_DB").expect(
         "TENTABUS_SEED_DB must point at the target tentaflow.db \
          (e.g. <repo>/.runtime/data/tentaflow.db, or a scratch db a Playwright \
-         fixture created) — see this file's header for usage",
+         fixture created) - see this file's header for usage",
     ))
 }
 
 /// `TENTAFLOW_HOME` this harness (and, later, the real server reading the
 /// same state) resolves every per-instance data directory under. Defaults
-/// to `<db's grandparent>`, i.e. `<home>` for `<home>/data/tentaflow.db` —
+/// to `<db's grandparent>`, i.e. `<home>` for `<home>/data/tentaflow.db` -
 /// matches the app's default layout (`paths.rs`'s own module doc) without
 /// this crate needing to depend on `paths` itself.
 fn seed_home(db_path: &Path) -> PathBuf {
@@ -237,14 +237,14 @@ fn call_ctx(instance_id: &BusInstanceId) -> BusCallContext {
     }
 }
 
-/// Opens the target main db (runs the crate's normal migrations — a no-op
+/// Opens the target main db (runs the crate's normal migrations - a no-op
 /// on an already-migrated db) and points every `fs_sandbox`/`paths` call
-/// this process makes at `TENTABUS_SEED_HOME` — same mechanism
+/// this process makes at `TENTABUS_SEED_HOME` - same mechanism
 /// `tests/tentabus_two_instances.rs` uses (`std::env::set_var`) to make a
 /// single process address one specific home instead of the developer's
 /// real `.runtime/`. Also reconciles the native package catalog
 /// (`bundled::install_native_packages`) so `tentabus` v1.0.0 exists to
-/// install instances of — a no-op if a prior run (or a real server boot)
+/// install instances of - a no-op if a prior run (or a real server boot)
 /// already did this against the same db.
 fn open_platform() -> DbPool {
     let db_path = seed_db_path();
@@ -292,7 +292,7 @@ fn ensure_instance(db: &DbPool, display_name: &str) -> BusInstanceId {
     BusInstanceId::parse(&addon_id).expect("valid instance id")
 }
 
-/// Grants `bus.read`/`bus.write`/`bus.admin` to `ACTOR` on one instance —
+/// Grants `bus.read`/`bus.write`/`bus.admin` to `ACTOR` on one instance -
 /// every bus permission defaults to `deny` (`bus/app-manifest.toml`, owner
 /// decision 03.09.2026), so a later real server's dashboard session needs
 /// this row to actually see what this harness seeded (the harness's own
@@ -308,7 +308,7 @@ fn grant_full_access(db: &DbPool, addon_id: &str) {
 /// Starts (or reattaches to) `instance_id`'s engine against its REAL
 /// on-disk state: the per-instance SQLite db `bus::native::open_db` opens
 /// (same call `native_on_enable` makes) and the real `<data dir>/log/`
-/// bus directory (`fs_sandbox::addon_data_dir(...).join("log")`) — the
+/// bus directory (`fs_sandbox::addon_data_dir(...).join("log")`) - the
 /// same two paths a real `native_on_enable` uses, so a real server booting
 /// later against this same home finds exactly the state this harness left.
 /// Also returns the instance's own local db, where the lag history lives.
@@ -378,7 +378,7 @@ fn seed_headers() -> Vec<(String, Bytes)> {
     vec![("source".to_string(), Bytes::from_static(b"seed"))]
 }
 
-/// Creates `name` (with `opts`) unless it already exists — the harness's
+/// Creates `name` (with `opts`) unless it already exists - the harness's
 /// idempotency knob (re-running `seed_demo_data` without `wipe_demo_data`
 /// first is a no-op per topic, not an error). Returns whether the topic was
 /// freshly created (i.e. whether the caller should go on to publish/seed
@@ -395,7 +395,7 @@ fn ensure_topic(
         .is_some()
     {
         println!(
-            "seed: topic '{name}' already exists on '{}' — skipping",
+            "seed: topic '{name}' already exists on '{}' - skipping",
             svc.instance_id()
         );
         return false;
@@ -441,12 +441,12 @@ fn by_partition(records: Vec<FetchedRecordMeta>) -> BTreeMap<u32, Vec<FetchedRec
     map
 }
 
-/// Read-only record count for one partition — `peek`'s `high_watermark` is
+/// Read-only record count for one partition - `peek`'s `high_watermark` is
 /// computed from the SAME partition snapshot as its `records` field but is
 /// never truncated by `PEEK_MAX_RECORDS`/`PEEK_MAX_BYTES`, so a `max_records
 /// = 1` call is enough to learn the true total without pulling the whole
 /// partition through the (100-record-capped) peek path. Used only for the
-/// summary — safe to call on every run, seeded or not.
+/// summary - safe to call on every run, seeded or not.
 fn partition_high_watermark(
     svc: &BusService,
     ctx: &BusCallContext,
@@ -473,7 +473,7 @@ fn group_lag(
 }
 
 /// Seeds one instance's full demo scenario (lab.results + DLQ, orders.created
-/// + a caught-up notifier group) — the per-instance body of `seed_demo_data`,
+/// + a caught-up notifier group) - the per-instance body of `seed_demo_data`,
 /// run once per `InstanceSpec`.
 fn seed_instance(svc: &BusService, db: &DbPool, ctx: &BusCallContext, spec: &InstanceSpec) {
     // ---- lab.results (keyed records, ~LAB_KEY_COUNT * LAB_RECORDS_PER_KEY) --
@@ -604,7 +604,7 @@ fn seed_instance(svc: &BusService, db: &DbPool, ctx: &BusCallContext, spec: &Ins
         assert!(
             headroom >= needed,
             "partition {dlq_partition} only has {headroom} uncommitted records, need \
-             {needed} for the DLQ/attempts scenario — grow the spec's lab record count"
+             {needed} for the DLQ/attempts scenario - grow the spec's lab record count"
         );
 
         let mut offset = committed;
@@ -678,7 +678,7 @@ fn seed_instance(svc: &BusService, db: &DbPool, ctx: &BusCallContext, spec: &Ins
         );
     } else {
         println!(
-            "seed[{}]: 'lab.results' already existed — skipping billing/DLQ scenario",
+            "seed[{}]: 'lab.results' already existed - skipping billing/DLQ scenario",
             svc.instance_id()
         );
     }
@@ -719,7 +719,7 @@ fn seed_instance(svc: &BusService, db: &DbPool, ctx: &BusCallContext, spec: &Ins
         );
     } else {
         println!(
-            "seed[{}]: 'orders.created' already existed — skipping notifier scenario",
+            "seed[{}]: 'orders.created' already existed - skipping notifier scenario",
             svc.instance_id()
         );
     }
@@ -805,7 +805,7 @@ fn wipe_demo_data() {
             .find(|(_, _, name)| name == spec.display_name)
         else {
             println!(
-                "wipe: instance '{}' is not installed — nothing to wipe",
+                "wipe: instance '{}' is not installed - nothing to wipe",
                 spec.display_name
             );
             continue;
@@ -819,14 +819,14 @@ fn wipe_demo_data() {
         lifecycle::uninstall_instance(&addon_id, &db)
             .unwrap_or_else(|e| panic!("uninstall_instance('{addon_id}') failed: {e}"));
         println!(
-            "wipe: uninstalled instance '{}' ({addon_id}) — data dir and all rows removed",
+            "wipe: uninstalled instance '{}' ({addon_id}) - data dir and all rows removed",
             spec.display_name
         );
     }
 }
 
 // =============================================================================
-// "Przychodnia Zdrowie" — the TentaBus UI mockup world in small scale
+// "Przychodnia Zdrowie" - the TentaBus UI mockup world in small scale
 // (`seed_clinic_data`). Every figure the Przegląd tab derives is produced by
 // the real engine: lag from real commits, unprocessed messages from real
 // delivery failures, a paused group through `pause_group`. The only thing
@@ -835,7 +835,7 @@ fn wipe_demo_data() {
 // the moment of seeding. The server's sampler takes its first sample one
 // `lag_history::SAMPLE_INTERVAL` after the instance starts; a flat sample
 // (nobody consumes) continues the rising run, but two samples further apart
-// than `lag_history::MAX_SAMPLE_GAP_MS` (3 min) do not form one run — the
+// than `lag_history::MAX_SAMPLE_GAP_MS` (3 min) do not form one run - the
 // node knows nothing about the lag in between. So the server has to be
 // booted right after seeding (the e2e rig does), or "rośnie od" rightly
 // starts over.
@@ -990,9 +990,9 @@ fn seed_clinic_production(svc: &BusService, local_db: &DbPool, db: &DbPool, ctx:
     let existing = repository::bus_schema_subject_get(db, &instance, &ctx.org_id, VISIT_SCHEMA)
         .expect("read pattern wizyta");
     if existing.is_some() {
-        println!("seed[clinic]: pattern '{VISIT_SCHEMA}' already exists — skipping");
+        println!("seed[clinic]: pattern '{VISIT_SCHEMA}' already exists - skipping");
     } else {
-        // Patterns record their author by user id — the page shows the
+        // Patterns record their author by user id - the page shows the
         // person's name, so the seed writes the real id of the admin account.
         let author = repository::get_user_account_by_username(db, ACTOR)
             .expect("read the admin account")

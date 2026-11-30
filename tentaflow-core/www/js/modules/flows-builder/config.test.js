@@ -1,6 +1,6 @@
 // =============================================================================
 // File: modules/flows-builder/config.test.js
-// Description: Unit tests for `FlowConfig._renderField` in config.js — the
+// Description: Unit tests for `FlowConfig._renderField` in config.js - the
 //       generic node-config-form renderer. Before this change a JSON-schema
 //       `type: "object"` field (e.g. bus_publish's `headers`, an object of
 //       string -> CEL string) had no arm and silently fell through to the
@@ -8,7 +8,7 @@
 //       edited. This pins the new 'object' arm: it must render
 //       <tf-keyvalue-editor>, not the string fallback, and it must still
 //       leave the existing boolean/enum/number/textarea/string arms alone.
-//       `_renderField` is a class method (not exported — the module pulls in
+//       `_renderField` is a class method (not exported - the module pulls in
 //       the whole flow builder), so its real source is cut out of the shipped
 //       file by brace matching and evaluated against stubs, same convention
 //       as ml-studio.derive-targets.test.js / code-studio.list-cells.test.js.
@@ -25,7 +25,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(join(here, 'config.js'), 'utf8');
 
 // Cuts a class method's source by locating its exact signature and balancing
-// braces from the opening `{` of its body — same technique the other
+// braces from the opening `{` of its body - same technique the other
 // `*.test.js` files in this repo use for a top-level `function`, adapted for
 // a method (no `function` keyword to anchor on).
 function cutMethod(src, signature) {
@@ -110,7 +110,7 @@ test('_renderField: a plain string still falls back to <tf-input>', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The node a binding writes to is the node the panel showed when it bound —
+// The node a binding writes to is the node the panel showed when it bound -
 // selecting another block while a field still has focus fires that field's
 // `change` on the way out, and the edit belongs to the block being left.
 // ---------------------------------------------------------------------------

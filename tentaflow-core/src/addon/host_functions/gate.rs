@@ -1,4 +1,4 @@
-// ============ File: addon/host_functions/gate.rs — F1c P4 gate_check_v1 ============
+// ============ File: addon/host_functions/gate.rs - F1c P4 gate_check_v1 ============
 //
 // Addon-facing API for verifying a policy claim *before* the addon attempts
 // the gated operation. Useful when the addon wants to short-circuit an
@@ -11,7 +11,7 @@
 //             signers = [{role, user}, ...], reason = "..." (when invalid) }
 //
 // Requires `policy.read` permission.
-// Risk class B — read-only inspection of a regulated policy artifact.
+// Risk class B - read-only inspection of a regulated policy artifact.
 
 use tentaflow_sdk_spec::{GateCheckInput, GateCheckOutput, GateSignerOut};
 
@@ -72,7 +72,7 @@ pub fn required_signer_roles_for_gate(gate: &GateSpec) -> Vec<String> {
 
 /// Pulls the dominant claim type required by the gate. When multiple
 /// `required_claims` are listed, the engine prefers the first non-"approval"
-/// type (the artifact type — e.g. "dpia", "consent") so the engine can match
+/// type (the artifact type - e.g. "dpia", "consent") so the engine can match
 /// against `policy_claims.claim_type`. Falls back to the first declared type
 /// or to "dpia" when the gate has none.
 pub fn primary_claim_type_for_gate(gate: &GateSpec) -> String {
@@ -134,7 +134,7 @@ pub fn policy_error_to_reason(err: &PolicyError) -> (&'static str, String) {
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
 ///
 /// Returns AbiError::Ok on success. The CBOR body always carries `valid`
-/// (true / false) — a false outcome is NOT mapped to AbiError::GateNotSatisfied
+/// (true / false) - a false outcome is NOT mapped to AbiError::GateNotSatisfied
 /// because the addon explicitly asked for an inspection. Hard ABI errors
 /// (permission missing, gate id not in manifest, payload malformed) still
 /// return the matching AbiError code so the SDK wrapper can distinguish

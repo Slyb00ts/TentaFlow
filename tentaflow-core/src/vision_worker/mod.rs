@@ -1,8 +1,8 @@
-// ===== File: vision_worker/mod.rs — slim vision worker process runtime =====
+// ===== File: vision_worker/mod.rs - slim vision worker process runtime =====
 //
 // docs/VISION_WORKER_SHARDING.md: the `tentaflow vision-worker` subcommand
 // boots THIS runtime instead of the full router. It carries only what the
-// vision path needs — logging (set up by main.rs), shared paths, a strictly
+// vision path needs - logging (set up by main.rs), shared paths, a strictly
 // READ-ONLY SQLite pool, GStreamer, the vision singletons, a LOCAL-ONLY
 // ModelRuntimeExecutor and (Stage B) the camera runtime executing the core's
 // AssignCamera/RemoveCamera/Stream* link commands. There is deliberately NO
@@ -41,7 +41,7 @@ const OUTBOUND_QUEUE: usize = 512;
 /// How long the worker waits for the core's HelloAck.
 const HELLO_ACK_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Link connect retry budget — the core binds the socket before spawning us,
+/// Link connect retry budget - the core binds the socket before spawning us,
 /// but a respawn can race a listener restart.
 const CONNECT_ATTEMPTS: u32 = 10;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(500);
@@ -56,15 +56,15 @@ pub struct VisionWorkerConfig {
     pub link_path: PathBuf,
     /// Hex auth token for the link Hello (one per incarnation).
     pub token: String,
-    /// Core SQLite file — opened strictly read-only.
+    /// Core SQLite file - opened strictly read-only.
     pub db_path: PathBuf,
 }
 
 /// Entry point of the worker process (called by main.rs inside its own tokio
 /// runtime). Returns when the core sends `Shutdown`, the link closes, or a
-/// termination signal arrives — after draining the vision analysis engine.
+/// termination signal arrives - after draining the vision analysis engine.
 pub async fn run_vision_worker(cfg: VisionWorkerConfig) -> Result<()> {
-    // GPU pin FIRST — before anything can resolve the process-wide vision GPU
+    // GPU pin FIRST - before anything can resolve the process-wide vision GPU
     // set. Programmatic init (no environment): a late pin fails loudly.
     #[cfg(feature = "vision-ort")]
     crate::vision::ort_common::init_vision_gpu_set(&[cfg.gpu]).context("pin vision GPU set")?;
@@ -78,17 +78,17 @@ pub async fn run_vision_worker(cfg: VisionWorkerConfig) -> Result<()> {
         crate::paths::tentaflow_home().display()
     );
 
-    // Strictly READ-ONLY DB — the core stays the only SQLite writer (WAL).
+    // Strictly READ-ONLY DB - the core stays the only SQLite writer (WAL).
     let db = crate::db::init_read_only(&cfg.db_path).context("open read-only db")?;
 
     // Apply operator-configured install locations exactly like the core does
-    // at boot — vision model files / containers may live outside the default
+    // at boot - vision model files / containers may live outside the default
     // portable home layout.
     crate::paths::load_path_overrides(|key| {
         crate::db::repository::get_setting(&db, key).ok().flatten()
     });
 
-    // GStreamer — the ingest pipelines arrive with Stage B camera assignment,
+    // GStreamer - the ingest pipelines arrive with Stage B camera assignment,
     // but init is cheap, idempotent and pulls the same plugin environment the
     // core uses, so a broken GStreamer install surfaces at worker boot.
     crate::services::camera_ingest::fakefile::ensure_gst_initialized()
@@ -122,7 +122,7 @@ pub async fn run_vision_worker(cfg: VisionWorkerConfig) -> Result<()> {
                     );
                 }
                 None => warn!(
-                    "[vision-worker {worker_id}] detector load failed — analysis disabled for \
+                    "[vision-worker {worker_id}] detector load failed - analysis disabled for \
                      this process (see earlier [vision_analysis] error)"
                 ),
             }
@@ -157,7 +157,7 @@ pub async fn run_vision_worker(cfg: VisionWorkerConfig) -> Result<()> {
     // Single writer task owns the write half; every producer (heartbeat,
     // detections flush, health reports, stream pumps) shares one bounded
     // queue. Data producers use `try_send`, so link backpressure surfaces as
-    // dropped frames / cut pumps — never as a stalled engine.
+    // dropped frames / cut pumps - never as a stalled engine.
     let (out_tx, mut out_rx) = mpsc::channel::<LinkFrame>(OUTBOUND_QUEUE);
     let writer = tokio::spawn(async move {
         while let Some(frame) = out_rx.recv().await {
@@ -197,7 +197,7 @@ pub async fn run_vision_worker(cfg: VisionWorkerConfig) -> Result<()> {
         .await
         .context("start worker camera runtime")?;
 
-    // Wait for Shutdown over the link, link close, or a termination signal —
+    // Wait for Shutdown over the link, link close, or a termination signal -
     // whichever comes first ends the process the same way: drain, then exit.
     let reason: &'static str = {
         use tokio::signal::unix::{signal, SignalKind};
@@ -221,7 +221,7 @@ pub async fn run_vision_worker(cfg: VisionWorkerConfig) -> Result<()> {
     };
 
     info!(
-        "[vision-worker {}] stopping ({reason}) — draining cameras + vision analysis",
+        "[vision-worker {}] stopping ({reason}) - draining cameras + vision analysis",
         cfg.worker_id
     );
     heartbeat.abort();
@@ -273,9 +273,9 @@ fn build_local_executor(
         .context("build local services snapshot")?;
 
     // Hydrate handles for backends that need no network setup and no secrets:
-    // Embedded (in-process engines — the camera-CV path) and plain HttpDirect
+    // Embedded (in-process engines - the camera-CV path) and plain HttpDirect
     // (local engine servers). SidecarQuic needs supervisor-owned reconnect
-    // loops and ExternalHttp needs decrypted provider credentials — both stay
+    // loops and ExternalHttp needs decrypted provider credentials - both stay
     // core-only; their aliases resolve on the core, not in a worker.
     let handles = Arc::new(LiveHandlesCache::new());
     for svc in &services {

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: screens/deploy_wizard.rs
-// Opis: Wizard wdrazania LLM w egui — 5 krokow: silnik, model, parametry,
+// Opis: Wizard wdrazania LLM w egui - 5 krokow: silnik, model, parametry,
 //       podglad, deploy. Odpowiednik webowego LLMDeployWizard.js.
 // =============================================================================
 
@@ -79,7 +79,7 @@ impl DeployWizardState {
     }
 }
 
-/// Renderuj wizard jako okno overlay — wywolyane z app.rs
+/// Renderuj wizard jako okno overlay - wywolyane z app.rs
 pub fn ui(ctx: &egui::Context, wizard: &mut Option<DeployWizardState>) {
     let Some(wiz) = wizard.as_mut() else {
         return;
@@ -121,7 +121,7 @@ pub fn ui(ctx: &egui::Context, wizard: &mut Option<DeployWizardState>) {
                         1 => "Silnik",
                         2 => "Model",
                         3 => "Parametry",
-                        4 => "Podglad",
+                        4 => "Podgląd",
                         5 => "Deploy",
                         _ => "",
                     };
@@ -320,7 +320,7 @@ fn render_step_model(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
     ui.separator();
     ui.add_space(4.0);
 
-    ui.label("Lub wpisz wlasny HuggingFace repo:");
+    ui.label("Lub wpisz własny HuggingFace repo:");
     let resp = ui.text_edit_singleline(&mut wiz.custom_model);
     if resp.changed() && !wiz.custom_model.is_empty() {
         wiz.selected_model = Some(wiz.custom_model.clone());
@@ -329,7 +329,7 @@ fn render_step_model(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
 
 /// Krok 3: Parametry
 fn render_step_params(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
-    ui.label(RichText::new("Parametry wdrozenia:").strong());
+    ui.label(RichText::new("Parametry wdrożenia:").strong());
     ui.add_space(8.0);
 
     egui::Grid::new("deploy_params_grid")
@@ -363,7 +363,7 @@ fn render_step_params(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
 
 /// Krok 4: Podglad
 fn render_step_preview(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
-    ui.label(RichText::new("Podglad konfiguracji:").strong());
+    ui.label(RichText::new("Podgląd konfiguracji:").strong());
     ui.add_space(4.0);
 
     let engine_name = wiz.selected_engine.as_deref().unwrap_or("-");
@@ -426,12 +426,12 @@ fn render_step_preview(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
 
 /// Krok 5: Deploy
 fn render_step_deploy(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
-    ui.label(RichText::new("Wdrazanie:").strong());
+    ui.label(RichText::new("Wdrażanie:").strong());
     ui.add_space(4.0);
 
     if wiz.is_deploying {
         ui.spinner();
-        ui.label("Wdrazanie w toku...");
+        ui.label("Wdrażanie w toku...");
     }
 
     // Logi
@@ -451,7 +451,7 @@ fn render_step_deploy(ui: &mut egui::Ui, wiz: &mut DeployWizardState) {
             }
         });
     } else {
-        ui.label("Kliknij Deploy aby rozpoczac wdrazanie.");
+        ui.label("Kliknij Deploy aby rozpocząć wdrażanie.");
 
         // Podsumowanie
         let engine = wiz.selected_engine.as_deref().unwrap_or("-");
@@ -486,7 +486,7 @@ fn generate_preview(wiz: &mut DeployWizardState) {
                 model, wiz.port, wiz.port
             ),
             "mlx" => format!(
-                "# MLX (natywny in-process — Apple Silicon Metal GPU)\n# Model ladowany przez InferenceManager (Swift bridge: libMLXBridge.dylib + mlx-swift)\n# Zero overhead — brak osobnego procesu\n#\n# Model: {}\n# Port: {} (OpenAI API endpoint)",
+                "# MLX (natywny in-process - Apple Silicon Metal GPU)\n# Model ładowany przez InferenceManager (Swift bridge: libMLXBridge.dylib + mlx-swift)\n# Zero overhead - brak osobnego procesu\n#\n# Model: {}\n# Port: {} (OpenAI API endpoint)",
                 model, wiz.port
             ),
             "llamacpp" => format!(

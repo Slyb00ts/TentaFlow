@@ -2,7 +2,7 @@
 // File: sdk-runtime/molecule-page-renderer.test.js
 // Description: Tests for Header (0x0001 → <tf-detail-header>),
 // PageHeader (0x0002), SectionHeader (0x0004), Toolbar (0x0005),
-// StatGroup (0x000A), Inspector (0x000C) — chunk 3.3f.
+// StatGroup (0x000A), Inspector (0x000C) - chunk 3.3f.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -24,7 +24,7 @@ import { STAT_CARD_TAG } from './data-stat-labels-renderer.js';
 // breaks `class X extends HTMLElement`. Restore the raw constructor before
 // loading web components (dynamic import runs after the harness).
 globalThis.HTMLElement = harnessWindow.HTMLElement;
-// happy-dom exposes observers on the window object only — bridge for tf-tabs.
+// happy-dom exposes observers on the window object only - bridge for tf-tabs.
 globalThis.ResizeObserver = harnessWindow.ResizeObserver;
 // Keep rAF inert so tf-tabs skips its layout passes (no real layout in Node).
 globalThis.requestAnimationFrame = () => 0;
@@ -90,7 +90,7 @@ function mount(el) {
 }
 
 // ============================================================================
-// Header (0x0001) — <tf-detail-header>
+// Header (0x0001) - <tf-detail-header>
 // ============================================================================
 
 test('Header renders <tf-detail-header> with icon slot, title, density', () => {

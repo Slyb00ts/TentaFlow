@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# ===== File: llm/patches/glm53/patch_dflash_capture.py — DFLASH aux capture for GLM-5.3 =====
+# ===== File: llm/patches/glm53/patch_dflash_capture.py - DFLASH aux capture for GLM-5.3 =====
 # Lets a DFlash2 drafter attach to GLM-5.3-Flash. Three edits, all modelled on
-# `deepseek_v4.py` IN THE SAME TREE — the other mHC model that already feeds a
-# speculative drafter — so the semantics are sglang's own, not invented here.
+# `deepseek_v4.py` IN THE SAME TREE - the other mHC model that already feeds a
+# speculative drafter - so the semantics are sglang's own, not invented here.
 #
 # 1. `set_dflash_layers_to_capture`. sglang looks the hook up by name and
 #    otherwise refuses to start. `+1` is load-bearing and is NOT a copy of the
@@ -15,22 +15,22 @@
 # 2. A None `residual`. The capture site assumes it is always set; in a hybrid
 #    stack a layer that folded the residual in leaves it None, and the capture
 #    then dies on `unsupported operand type(s) for +: 'Tensor' and 'NoneType'`.
-#    When it is None the hidden state ALREADY IS the full stream — the same case
+#    When it is None the hidden state ALREADY IS the full stream - the same case
 #    the model handles explicitly at its final norm.
 #
 # 3. mHC contraction, the reason a drafter could not attach at all. GLM-5.3 runs
 #    `hc_mult`(=4) parallel residual streams, so a captured layer is
 #    `[tokens, hc_mult*hidden]` (16384) while the drafter's `fc` wants `hidden`
-#    (4096) per captured layer — it fails with a feature-dim mismatch of exactly
+#    (4096) per captured layer - it fails with a feature-dim mismatch of exactly
 #    hc_mult. deepseek_v4 contracts its own mHC capture with `completed.mean(dim=1)`
 #    over a `[tokens, hc_mult, hidden]` tensor; here the stream axis is flattened
 #    (see the `hc_attn_pre` docstring: `[s, hc_mult*hidden]`), and it is
-#    stream-major — deepseek_v4 produces the same flat form with `flatten(1)` —
+#    stream-major - deepseek_v4 produces the same flat form with `flatten(1)` -
 #    so `view(-1, hc_mult, hidden)` is its exact inverse.
 #
 # Correctness is checkable at runtime and cannot corrupt output: speculative
 # decoding verifies exactly, so a wrong contraction costs ACCEPTANCE, never
-# tokens. Watch `accept len` / `accept rate` in the serve log — a mis-contracted
+# tokens. Watch `accept len` / `accept rate` in the serve log - a mis-contracted
 # capture collapses acceptance toward zero instead of degrading quietly.
 #
 # Idempotent per edit; a missing or ambiguous anchor is a hard error.
@@ -113,7 +113,7 @@ def _sglang_root() -> Path:
     try:
         import sglang  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        raise SystemExit(f"nie znajduje pakietu sglang ({exc}) — podaj sciezke argumentem")
+        raise SystemExit(f"nie znajduje pakietu sglang ({exc}) - podaj sciezke argumentem")
     return Path(sglang.__file__).resolve().parent
 
 
@@ -129,7 +129,7 @@ else:
     if hits != 1:
         raise SystemExit(
             f"oczekiwano 1 wystapienia settera eagle3 w {path}, znaleziono {hits}\n"
-            f"upstream przesunal ten kod — przenies latke i zaktualizuj obraz bazowy"
+            f"upstream przesunal ten kod - przenies latke i zaktualizuj obraz bazowy"
         )
     text = text.replace(ANCHOR, ADDITION + ANCHOR, 1)
     notes.append("* set_dflash_layers_to_capture dodane")
@@ -141,7 +141,7 @@ else:
     if hits != 1:
         raise SystemExit(
             f"oczekiwano 1 wystapienia inicjalizacji layers_to_capture w {path}, znaleziono {hits}\n"
-            f"upstream przesunal ten kod — przenies latke i zaktualizuj obraz bazowy"
+            f"upstream przesunal ten kod - przenies latke i zaktualizuj obraz bazowy"
         )
     text = text.replace(INIT_ANCHOR, INIT_ADDITION, 1)
     notes.append("* mnoznik mHC zapamietany przy inicjalizacji")
@@ -153,7 +153,7 @@ else:
     if hits != 1:
         raise SystemExit(
             f"oczekiwano 1 wystapienia miejsca przechwytywania w {path}, znaleziono {hits}\n"
-            f"upstream przesunal ten kod — przenies latke i zaktualizuj obraz bazowy"
+            f"upstream przesunal ten kod - przenies latke i zaktualizuj obraz bazowy"
         )
     text = text.replace(CAPTURE_STOCK, CAPTURE_FIXED, 1)
     notes.append("* kontrakcja mHC + odpornosc na pusty residual")

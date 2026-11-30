@@ -1,4 +1,4 @@
-// ===== File: akcje.js — shared actions for the projekty-praca mockups =====
+// ===== File: akcje.js - shared actions for the projekty-praca mockups =====
 // One mechanism for every screen:
 //   * "⋯" buttons open a menu chosen by type: data-menu on the button, or the nearest [data-menu]
 //     ancestor, or <body data-menu>. The subject (what the menu acts on) comes from data-subject
@@ -50,7 +50,7 @@
     'verify-item': [it('Przypisz po potwierdzeniu…', 'i-user-plus', 'assign'), it('Przekaż innej osobie do oceny…', 'i-send', 'handover'),
       it('Oznacz jako duplikat…', 'i-copy', 'move:duplicates'), SEP, it('Odrzuć z powodem…', 'i-x-circle', 'delete', { danger: true })],
     'today-item': [it('Otwórz', 'i-external', 'link:a03-zadanie.html'), it('Odłóż na jutro', 'i-clock', 'toast:Odłożono na jutro'), it('Przekaż…', 'i-send', 'handover'),
-      SEP, it('Usuń z „Na dziś”', 'i-x', 'toast:Usunięto z listy „Na dziś” — zadanie zostaje')],
+      SEP, it('Usuń z „Na dziś”', 'i-x', 'toast:Usunięto z listy „Na dziś” - zadanie zostaje')],
     comment: [it('Edytuj komentarz', 'i-edit', 'edit'), SEP, it('Usuń komentarz', 'i-trash', 'delete', { danger: true })],
     attachment: [it('Pobierz', 'i-download', 'toast:Pobieranie rozpoczęte'), it('Zmień nazwę…', 'i-edit', 'edit'), SEP, it('Usuń załącznik', 'i-trash', 'delete', { danger: true })],
     link: [it('Otwórz', 'i-external', 'link:a03-zadanie.html'), it('Zmień typ powiązania…', 'i-edit', 'edit:link'), SEP, it('Usuń powiązanie', 'i-trash', 'delete', { danger: true })],
@@ -61,7 +61,7 @@
     subproject: [it('Otwórz', 'i-external', 'link:a07-tablica-utrzymanie.html'), it('Ustawienia podprojektu', 'i-settings', 'link:d09-podprojekty.html'),
       it('Zmień PM podprojektu…', 'i-user-plus', 'assign'), it('Przenieś pod inny projekt…', 'i-move', 'move:projects'), it('Eksportuj (z podprojektami)', 'i-download', 'toast:Eksport podprojektu przygotowywany'), SEP,
       it('Zakończ podprojekt…', 'i-flag', 'link:d11-zakoncz-podprojekt.html'), it('Usuń', 'i-trash', 'delete', { danger: true, disabled: 'Najpierw zakończ podprojekt' })],
-    'subproject-ended': [it('Otwórz (tylko odczyt)', 'i-eye', 'toast:Archiwum otwarte tylko do odczytu'), it('Wznów', 'i-refresh', 'toast:Podprojekt wznowiony — znów aktywny'),
+    'subproject-ended': [it('Otwórz (tylko odczyt)', 'i-eye', 'toast:Archiwum otwarte tylko do odczytu'), it('Wznów', 'i-refresh', 'toast:Podprojekt wznowiony - znów aktywny'),
       it('Eksportuj dla klienta', 'i-download', 'toast:Eksport dla klienta przygotowywany'), SEP, it('Usuń na stałe…', 'i-trash', 'delete', { danger: true })],
     sprint: [it('Edytuj sprint…', 'i-edit', 'edit'), it('Zamknij sprint…', 'i-flag', 'edit:close-sprint'), SEP, it('Usuń sprint', 'i-trash', 'delete', { danger: true })],
     version: [it('Edytuj wersję…', 'i-edit', 'edit'), it('Zmień odpowiedzialnego za wydanie…', 'i-user-plus', 'assign'), it('Przekaż wydanie…', 'i-send', 'handover'), SEP,
@@ -69,7 +69,7 @@
     'version-row': [it('Otwórz zadanie', 'i-external', 'link:a03-zadanie.html'), it('Przesuń do wersji…', 'i-package', 'move:versions'), it('Przypisz…', 'i-user-plus', 'assign'), SEP,
       it('Usuń z wersji', 'i-x', 'toast:Zadanie usunięte z wersji 2.5.0')],
     'gate-item': [it('Przypisz osobę…', 'i-user-plus', 'assign'), it('Oznacz jako spełnione', 'i-check', 'toast:Pozycja checklisty spełniona')],
-    'changelog-line': [it('Edytuj zdanie', 'i-edit', 'edit'), it('Pokaż źródła', 'i-link', 'toast:Źródła: NA-224, MR !482'), SEP, it('Pomiń w changelogu', 'i-x', 'toast:Zdanie pominięte — zadanie zostaje w wersji')],
+    'changelog-line': [it('Edytuj zdanie', 'i-edit', 'edit'), it('Pokaż źródła', 'i-link', 'toast:Źródła: NA-224, MR !482'), SEP, it('Pomiń w changelogu', 'i-x', 'toast:Zdanie pominięte - zadanie zostaje w wersji')],
     'time-row': [it('Edytuj wpisy…', 'i-edit', 'edit'), it('Przenieś na inne zadanie…', 'i-move', 'move:tasks'), SEP, it('Usuń wpisy', 'i-trash', 'delete', { danger: true })],
     'daily-item': [it('Edytuj notatkę', 'i-edit', 'edit'), it('Zgłoś blokadę…', 'i-lock', 'edit:block'), it('Przekaż…', 'i-send', 'handover'), SEP, it('Usuń', 'i-trash', 'delete', { danger: true })],
     'roadmap-item': [it('Edytuj pozycję…', 'i-edit', 'edit'), it('Zmień właściciela…', 'i-user-plus', 'assign'), it('Przekaż właścicielstwo…', 'i-send', 'handover'),
@@ -93,29 +93,29 @@
     requirement: [it('Popraw…', 'i-edit', 'edit'), it('Pokaż cytat w dokumencie', 'i-eye', 'toast:Otworzono dokument w miejscu cytatu'), SEP, it('Odrzuć', 'i-x-circle', 'delete', { danger: true })],
     member: [it('Edytuj funkcje…', 'i-edit', 'edit'), it('Przekaż administrację projektu…', 'i-send', 'handover'), it('Zastępstwa osoby', 'i-calendar', 'link:g01-profil.html'), SEP,
       it('Usuń z projektu i przekaż pracę…', 'i-user-x', 'link:f07-do-przekazania.html', { danger: true })],
-    'agent-member': [it('Edytuj konfigurację…', 'i-edit', 'edit'), it('Wstrzymaj agenta', 'i-pause', 'toast:Agent wstrzymany — jego kroki czekają na człowieka'),
+    'agent-member': [it('Edytuj konfigurację…', 'i-edit', 'edit'), it('Wstrzymaj agenta', 'i-pause', 'toast:Agent wstrzymany - jego kroki czekają na człowieka'),
       it('Przekaż jego zadania człowiekowi…', 'i-send', 'handover'), SEP, it('Usuń z projektu', 'i-trash', 'delete', { danger: true })],
     'temp-account': [it('Przedłuż dostęp…', 'i-clock', 'edit:extend'), it('Dodaj funkcję…', 'i-plus', 'edit'), SEP, it('Odbierz dostęp teraz', 'i-user-x', 'delete', { danger: true })],
     module: [it('Edytuj moduł…', 'i-edit', 'edit'), it('Zmień głównego developera…', 'i-user-plus', 'assign'), it('Zmień głównego testera…', 'i-user-plus', 'assign'),
       it('Zastępcy…', 'i-users', 'assign'), it('Dodaj ścieżkę repo…', 'i-folder', 'edit:path'), SEP, it('Archiwizuj moduł', 'i-history', 'archive')],
     'sla-policy': [it('Edytuj politykę…', 'i-edit', 'edit'), it('Ustaw jako domyślną', 'i-check', 'toast:Polityka ustawiona jako domyślna dla błędów'), SEP,
-      it('Archiwizuj', 'i-history', 'archive', { disabled: 'Używana przez 38 otwartych zadań — najpierw przepnij je na inną politykę' })],
+      it('Archiwizuj', 'i-history', 'archive', { disabled: 'Używana przez 38 otwartych zadań - najpierw przepnij je na inną politykę' })],
     'day-off': [it('Edytuj…', 'i-edit', 'edit'), SEP, it('Usuń dzień wolny', 'i-trash', 'delete', { danger: true })],
     env: [it('Przedłuż o 3 dni', 'i-clock', 'toast:Środowisko przedłużone do 05.10'), it('Przekaż innej osobie…', 'i-send', 'handover'), SEP,
       it('Zatrzymaj i usuń', 'i-trash', 'delete', { danger: true })],
     'env-template': [it('Edytuj szablon…', 'i-edit', 'edit'), it('Duplikuj', 'i-copy', 'toast:Utworzono kopię szablonu'), SEP, it('Usuń szablon', 'i-trash', 'delete', { danger: true })],
-    repo: [it('Tryb integracji…', 'i-settings', 'edit'), it('Sprawdź webhook', 'i-refresh', 'toast:Webhook odpowiada — 200 OK'), SEP, it('Odłącz repozytorium', 'i-trash', 'delete', { danger: true })],
+    repo: [it('Tryb integracji…', 'i-settings', 'edit'), it('Sprawdź webhook', 'i-refresh', 'toast:Webhook odpowiada - 200 OK'), SEP, it('Odłącz repozytorium', 'i-trash', 'delete', { danger: true })],
     'git-account': [it('Powiąż ręcznie z osobą…', 'i-user-plus', 'assign'), SEP, it('Odłącz konto', 'i-trash', 'delete', { danger: true })],
     'wf-step': [it('Zmień, kogo przydzielić…', 'i-user-plus', 'assign'), it('Zastępstwo w kroku…', 'i-users', 'edit:step-deputy'), SEP, it('Usuń krok', 'i-trash', 'delete', { danger: true })],
     'task-type': [it('Edytuj typ…', 'i-edit', 'edit'), it('Zmień workflow typu…', 'i-branch', 'edit'), SEP,
-      it('Archiwizuj typ', 'i-history', 'archive', { disabled: 'Typ ma otwarte zadania — najpierw zmień ich typ' })],
+      it('Archiwizuj typ', 'i-history', 'archive', { disabled: 'Typ ma otwarte zadania - najpierw zmień ich typ' })],
     finding: [it('Przypisz…', 'i-user-plus', 'assign'), it('Przekaż do triage…', 'i-send', 'handover'), it('Utwórz zadanie bezpieczeństwa', 'i-plus', 'toast:Utworzono zadanie NA-240 (poufne)'),
       it('Oznacz jako fałszywy alarm…', 'i-x-circle', 'edit:false-positive'), it('Wniosek o wyjątek…', 'i-scale', 'link:e08-wyjatki-obowiazki.html')],
     psirt: [it('Zmień prowadzącego…', 'i-user-plus', 'assign'), it('Przekaż sprawę…', 'i-send', 'handover'), it('Edytuj sprawę…', 'i-edit', 'edit'), SEP,
       it('Zamknij sprawę…', 'i-flag', 'archive')],
     contact: [it('Edytuj kontakt…', 'i-edit', 'edit'), SEP, it('Usuń z listy', 'i-trash', 'delete', { danger: true })],
     pentest: [it('Edytuj zlecenie…', 'i-edit', 'edit'), it('Zmień nadzorującego…', 'i-user-plus', 'assign'), SEP, it('Anuluj zlecenie', 'i-x-circle', 'archive')],
-    'pentest-finding': [it('Przypisz developera…', 'i-user-plus', 'assign'), it('Zaplanuj retest…', 'i-calendar', 'edit:retest'), it('Oznacz jako naprawione', 'i-check', 'toast:Oznaczono — czeka na retest'), SEP,
+    'pentest-finding': [it('Przypisz developera…', 'i-user-plus', 'assign'), it('Zaplanuj retest…', 'i-calendar', 'edit:retest'), it('Oznacz jako naprawione', 'i-check', 'toast:Oznaczono - czeka na retest'), SEP,
       it('Odrzuć z powodem…', 'i-x-circle', 'delete', { danger: true })],
     tester: [it('Przedłuż dostęp…', 'i-clock', 'edit:extend'), SEP, it('Odbierz dostęp teraz', 'i-user-x', 'delete', { danger: true })],
     'sbom-comp': [it('Edytuj wpis…', 'i-edit', 'edit'), SEP, it('Usuń z manifestu', 'i-trash', 'delete', { danger: true })],
@@ -155,7 +155,7 @@
     allocation: [F('Wymiar', 'select:25%|50%|60%|80%|100%'), F('Od', 'date', '2026-10-12'), F('Do', 'date', '2026-11-20'), F('Uwagi', 'area', '')],
     demand: [F('Funkcja', 'select:Tester|Programista|Wdrożeniowiec|Projektant UI'), F('Wymiar', 'select:25%|50%|100%'), F('Od', 'date', '2026-10-19'), F('Do', 'date', '2026-11-27')],
     'knowledge-file': [F('Nazwa', 'text', '@subject')],
-    question: [F('Treść pytania', 'area', '@subject'), F('Do kogo', 'text', 'zamawiający — dział IT')],
+    question: [F('Treść pytania', 'area', '@subject'), F('Do kogo', 'text', 'zamawiający - dział IT')],
     answer: [F('Odpowiedź zamawiającego', 'area', ''), F('Data odpowiedzi', 'date', '2026-09-29'), F('Źródło', 'text', 'e-mail / protokół spotkania')],
     requirement: [F('Treść wymagania', 'area', '@subject'), F('Siła', 'select:MUSI|POWINNO|MOŻE')],
     comment: [F('Treść', 'area', '@subject'), F('Uwaga', 'text', 'zmiana zostaje w historii komentarza')],
@@ -168,11 +168,11 @@
     'sla-policy': [F('Nazwa', 'text', '@subject'), F('Podstawa czasu', 'select:robocza|kalendarzowa'), F('Krytyczny (h)', 'number', '24'), F('Istotny (h)', 'number', '48'), F('Mało istotny (h)', 'number', '72')],
     'day-off': [F('Data', 'date', '2026-12-24'), F('Nazwa', 'text', '@subject')],
     env: [F('Wygasa', 'date', '2026-10-05')], 'env-template': [F('Nazwa', 'text', '@subject'), F('Sterownik', 'select:Docker|Podman|Jenkins|stały adres')],
-    repo: [F('Tryb', 'select:A — webhook|B — odpytywanie|C — CI wysyła wyniki'), F('Gałąź główna', 'text', 'master')],
+    repo: [F('Tryb', 'select:A - webhook|B - odpytywanie|C - CI wysyła wyniki'), F('Gałąź główna', 'text', 'master')],
     'step-deputy': [F('Gdy wykonawca jest nieobecny', 'select:zastępstwo z profilu|zastępca modułu|PM projektu|czekaj')],
     'task-type': [F('Nazwa', 'text', '@subject'), F('Workflow', 'select:Wytwarzanie z UI i security|Utrzymanie klienta|Prosty'), F('Polityka SLA', 'select:SLA robocze|SLA kalendarzowe|bez SLA')],
-    'false-positive': [F('Uzasadnienie', 'area', 'np. kod nieosiągalny — biblioteka tylko w testach'), F('Dowód', 'text', 'link do analizy / przebiegu')],
-    psirt: [F('Tytuł sprawy', 'text', '@subject'), F('Wersje dotknięte', 'text', '2.4.x, 2.5.0'), F('Aktywnie wykorzystywana', 'select:nie|tak — zegar CRA 24 h')],
+    'false-positive': [F('Uzasadnienie', 'area', 'np. kod nieosiągalny - biblioteka tylko w testach'), F('Dowód', 'text', 'link do analizy / przebiegu')],
+    psirt: [F('Tytuł sprawy', 'text', '@subject'), F('Wersje dotknięte', 'text', '2.4.x, 2.5.0'), F('Aktywnie wykorzystywana', 'select:nie|tak - zegar CRA 24 h')],
     contact: [F('Klient', 'text', '@subject'), F('Osoba kontaktowa', 'text', ''), F('E-mail', 'text', '')],
     pentest: [F('Zakres', 'area', 'NextApp 2.5.0-rc2 · środowisko test-2.5.0-rc2'), F('Od', 'date', '2026-10-05'), F('Do', 'date', '2026-10-16')],
     retest: [F('Data retestu', 'date', '2026-10-20'), F('Tester', 'person', '')],
@@ -190,7 +190,7 @@
     'daily-item': [F('Notatka', 'area', '@subject')], block: [F('Powód blokady', 'area', ''), F('Czeka na', 'text', 'NA-220 / osoba / klient')],
     'changelog-line': [F('Zdanie dla użytkownika', 'area', '@subject')],
     'new-case': [F('Tytuł sprawy', 'text', ''), F('Źródło zgłoszenia', 'select:zgłoszenie badacza|klient|skaner|pentest|własne wykrycie'), F('Wersje dotknięte', 'text', ''),
-      F('Aktywnie wykorzystywana', 'select:nie wiadomo|nie|tak — zegar CRA 24 h'), F('Prowadzi', 'person', '')],
+      F('Aktywnie wykorzystywana', 'select:nie wiadomo|nie|tak - zegar CRA 24 h'), F('Prowadzi', 'person', '')],
     'cra-field': [F('Treść pola', 'area', '@subject'), F('Uwaga', 'text', 'zmiana zostaje w historii szkicu; wysyłka nadal ręczna przez portal ENISA')],
     'new-pentest': [F('Nazwa zlecenia', 'text', 'PT-2026-03'), F('Zakres', 'area', ''), F('Od', 'date', ''), F('Do', 'date', ''), F('Nadzorujący', 'person', '')],
     'new-obligation': [F('Nazwa', 'text', ''), F('Cykl', 'select:co miesiąc|co kwartał|co rok'), F('Pierwszy termin', 'date', ''), F('Właściciel', 'person', ''),
@@ -199,7 +199,7 @@
     'new-position': [F('Nazwa stanowiska', 'text', ''), F('Jednostka', 'select:Dział Realizacji|Zespół Produktu NextApp|Zespół Wdrożeń|Zespół Utrzymania|Dział Bezpieczeństwa|Zespół Jakości'),
       F('Raportuje do', 'text', ''), F('Osoba', 'person', ''), F('Część etatu', 'select:1,0|0,75|0,5|0,25'), F('Od', 'date', '2026-10-01')],
     'function-catalog': [F('Nazwa funkcji', 'text', ''), F('Skrót na karcie', 'text', ''), F('Domyślny poziom w macierzy', 'select:czyta|edytuje|zarządza'),
-      F('Istniejące funkcje', 'area', 'PM · Programista · Tester · Release manager · Projektant UI · Security · Wdrożeniowiec — zmiana nazwy nie zmienia uprawnień')],
+      F('Istniejące funkcje', 'area', 'PM · Programista · Tester · Release manager · Projektant UI · Security · Wdrożeniowiec - zmiana nazwy nie zmienia uprawnień')],
     'version-row': [], 'gate-item': []
   };
 
@@ -210,15 +210,15 @@
     module: 'Moduł znika z list wyboru; zadania zachowują przypisanie do niego w historii.',
     exception: 'Wyjątek wygasa dziś. Znalezisko wraca do pulpitu jako otwarte.',
     unit: 'Jednostka zostanie zlikwidowana od wybranej daty. Osoby bez innej jednostki trafią na listę „Do przekazania”.',
-    reorganization: 'Reorganizacja zostaje wycofana — zaplanowane zmiany nie wejdą w życie. Historia i wersja robocza zostają.',
-    'legal-hold': 'Blokada zostaje zdjęta. Dane wracają pod zwykłe okresy retencji — najbliższe usunięcie według polityki.',
+    reorganization: 'Reorganizacja zostaje wycofana - zaplanowane zmiany nie wejdą w życie. Historia i wersja robocza zostają.',
+    'legal-hold': 'Blokada zostaje zdjęta. Dane wracają pod zwykłe okresy retencji - najbliższe usunięcie według polityki.',
     psirt: 'Sprawa zostaje zamknięta. Zegar CRA musi być zakończony raportem końcowym; sprawa zostaje poufna w archiwum.',
     pentest: 'Zlecenie zostaje anulowane. Konta testerów wygasają od razu, zebrane znaleziska zostają.',
     'privacy-request': 'Żądanie zostaje zamknięte.',
     default: 'Pozycja przechodzi do archiwum i znika z bieżących widoków. Historia zostaje.'
   };
   var DELETE_TEXT = {
-    task: 'Usunięcie jest dostępne tylko dla zadań bez historii pracy (bez commitów, czasu i przejść). To zadanie ma historię — użyj „Archiwizuj”.',
+    task: 'Usunięcie jest dostępne tylko dla zadań bez historii pracy (bez commitów, czasu i przejść). To zadanie ma historię - użyj „Archiwizuj”.',
     'verify-item': 'Zgłoszenie automatu zostanie odrzucone z podanym powodem. Agent nie zgłosi ponownie tego samego wystąpienia.',
     'temp-account': 'Dostęp wygaśnie natychmiast. Wpisy i znaleziska osoby zostają.',
     tester: 'Dostęp testera wygaśnie natychmiast. Jego znaleziska zostają w zleceniu.',
@@ -346,7 +346,7 @@
       '<label class="ak-check"><input type="checkbox" checked> Powiadom (czat + e-mail)</label></div>',
       { label: 'Przekaż' }, function (b) {
         var ta = b.querySelector('textarea');
-        if (!ta.value.trim()) { ta.classList.add('ak-err'); ta.placeholder = 'Napisz choć jedno zdanie — bez tego przejmujący zaczyna od zera.'; ta.focus(); return false; }
+        if (!ta.value.trim()) { ta.classList.add('ak-err'); ta.placeholder = 'Napisz choć jedno zdanie - bez tego przejmujący zaczyna od zera.'; ta.focus(); return false; }
         toast('Przekazano: ' + chosen(b));
       });
     wireSearch(bd);
@@ -369,7 +369,7 @@
     var opts = TARGETS[kind] || [];
     openWin(label.replace('…', '') + ': ' + subject, 'i-move',
       '<div class="ak-people">' + opts.map(function (o, i) { return '<label class="ak-person"><input type="radio" name="ak-p" value="' + esc(o) + '"' + (i === 0 ? ' checked' : '') + '><span class="ak-pn"><b>' + esc(o) + '</b></span></label>'; }).join('') + '</div>' +
-      (kind === 'projects' ? '<div class="ak-note">Zadanie dostanie klucz docelowego projektu. Stary klucz zostaje jako alias — commity i linki dalej działają. Typy i SLA przełączą się na tamtejsze.</div>' : ''),
+      (kind === 'projects' ? '<div class="ak-note">Zadanie dostanie klucz docelowego projektu. Stary klucz zostaje jako alias - commity i linki dalej działają. Typy i SLA przełączą się na tamtejsze.</div>' : ''),
       { label: 'Przenieś' }, function (b) { toast('Przeniesiono do: ' + chosen(b)); });
   }
   function confirmAct(type, subject, label, del) {

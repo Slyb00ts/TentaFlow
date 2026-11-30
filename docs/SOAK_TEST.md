@@ -1,4 +1,4 @@
-# Soak test — TentaFlow / TentaVision F1a (M3.W14)
+# Soak test - TentaFlow / TentaVision F1a (M3.W14)
 
 This document describes how to run, monitor, and accept the 24-hour soak test
 for the TentaVision F1a release. The same infra runs 1h smoke and 4h burn-in
@@ -9,8 +9,8 @@ profiles by changing one argument.
 Per `notes/tentavision-f1a-implementation.md` M3.W14:
 
 - **RSS growth < 5% / 24h** (after warm-up samples dropped)
-- **FD count steady** — no monotonic growth after warm-up
-- **DB pool** — never exhausted (peak `db_pool_in_use` strictly under pool cap)
+- **FD count steady** - no monotonic growth after warm-up
+- **DB pool** - never exhausted (peak `db_pool_in_use` strictly under pool cap)
 - **Zero critical errors** in `logs/tentaflow.log`
 
 `scripts/soak/analyze.py` checks the first three automatically. Log review for
@@ -30,15 +30,15 @@ criticals is manual.
    tentaflow-core/assets/test/sample_traffic.mp4
    ```
 
-3. **System tools** — `bash`, `ps`, `python3` (>= 3.9).
+3. **System tools** - `bash`, `ps`, `python3` (>= 3.9).
 
-4. **Config** — `tests/e2e/config-soak.toml` (provided). Uses isolated DB at
+4. **Config** - `tests/e2e/config-soak.toml` (provided). Uses isolated DB at
    `/tmp/tentaflow-soak.db` to avoid collisions.
 
-5. **Memory leak deep-dive (optional)** — requires a dhat-enabled rebuild:
+5. **Memory leak deep-dive (optional)** - requires a dhat-enabled rebuild:
 
    ```bash
-   # NOT YET WIRED in Cargo.toml — adding `dhat` requires a code change.
+   # NOT YET WIRED in Cargo.toml - adding `dhat` requires a code change.
    # When wired: (cd tentaflow && cargo build --release --features dhat-heap)
    ```
 
@@ -79,7 +79,7 @@ yet implemented**, so `scripts/soak/seed_cameras.py` currently runs in
 placeholder mode and writes a reminder note.
 
 For a real 24h acceptance run, seed cameras manually before starting the
-sampling loop (or right after warm-up — sampling tolerates this):
+sampling loop (or right after warm-up - sampling tolerates this):
 
 1. Open `https://127.0.0.1:18099/` in a browser.
 2. Login as `admin` / `soak-test-2026` (credentials from `config-soak.toml`).
@@ -211,7 +211,7 @@ restarts:
 
 All three files are 32 raw bytes, mode 0600. They are generated on first
 host start with `getrandom`; the operator should back them up alongside
-`cameras.key` — losing them does not corrupt anything (the host
+`cameras.key` - losing them does not corrupt anything (the host
 regenerates on next start) but does invalidate every outstanding URL and
 pickup token.
 
@@ -234,7 +234,7 @@ Each command:
 Crash recovery: on the next host start, `PersistentKey::load_or_generate`
 promotes any leftover `.key.new` (commit marker survived) and discards any
 leftover `.key.staging` (commit marker never written). The host must be
-restarted after rotation for the new key to be used for signing — running
+restarted after rotation for the new key to be used for signing - running
 issuers keep the previous key as a verify-only secondary for `max_ttl + 5
 s` so a rotation does not invalidate tokens that are already in flight.
 
@@ -275,7 +275,7 @@ Soak monitoring:
   frame_pickup_log WHERE source_node_id IS NOT NULL GROUP BY result;`
   should show `ok` dominant and the failure modes negligible.
 - A sustained `upstream_unavailable` rate above ~1 % usually means the
-  mesh stream between the two nodes is flapping — inspect
+  mesh stream between the two nodes is flapping - inspect
   `mesh_relay_health` and the iroh connection events.
 - The `replay` row should be near-zero on a healthy soak; non-zero means
   either a buggy client retrying after a 200, or a real replay attempt.
@@ -308,8 +308,8 @@ What to do during / after a soak:
 
 ## Troubleshooting
 
-- **`tentaflow died during warm-up`** — see `logs/tentaflow.log`. Usually a
+- **`tentaflow died during warm-up`** - see `logs/tentaflow.log`. Usually a
   port conflict (something already on 18099) or a missing migration.
-- **FD count climbs steadily** — that is the signal this test is designed to
+- **FD count climbs steadily** - that is the signal this test is designed to
   catch. Inspect `lsof -p <pid>` mid-run; correlate growth with camera/stream
   lifecycle.

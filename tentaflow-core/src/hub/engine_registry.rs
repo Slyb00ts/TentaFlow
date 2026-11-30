@@ -86,7 +86,7 @@ static ENGINES: &[EngineDefinition] = &[
     EngineDefinition {
         id: "ds4",
         name: "DeepSeek V4 (ds4)",
-        description: "antirez/ds4 — DeepSeek V4 Flash/Pro dedicated C engine (Metal/CUDA/ROCm), MoE SSD streaming, MTP speculative decoding",
+        description: "antirez/ds4 - DeepSeek V4 Flash/Pro dedicated C engine (Metal/CUDA/ROCm), MoE SSD streaming, MTP speculative decoding",
         supported_platforms: &[Platform::Linux, Platform::MacOS],
         model_format: "gguf",
         hf_filter_tags: &["deepseek", "gguf"],
@@ -108,7 +108,7 @@ static ENGINES: &[EngineDefinition] = &[
     EngineDefinition {
         id: "tensorrt-llm",
         name: "TensorRT-LLM",
-        description: "NVIDIA TensorRT-LLM — optimized GPU inference with FP8/INT4 quantization",
+        description: "NVIDIA TensorRT-LLM - optimized GPU inference with FP8/INT4 quantization",
         supported_platforms: &[Platform::Linux],
         model_format: "safetensors",
         hf_filter_tags: &["text-generation", "tensorrt"],
@@ -119,7 +119,7 @@ static ENGINES: &[EngineDefinition] = &[
     EngineDefinition {
         id: "whisper",
         name: "Whisper",
-        description: "OpenAI Whisper large-v3-turbo via whisper.cpp — on-device speech recognition",
+        description: "OpenAI Whisper large-v3-turbo via whisper.cpp - on-device speech recognition",
         supported_platforms: &[Platform::Linux, Platform::MacOS, Platform::Windows, Platform::IOS, Platform::Android],
         model_format: "ggml",
         hf_filter_tags: &[],
@@ -130,7 +130,7 @@ static ENGINES: &[EngineDefinition] = &[
     EngineDefinition {
         id: "faster-whisper",
         name: "Faster Whisper",
-        description: "CTranslate2-based Whisper — GPU-accelerated Docker container",
+        description: "CTranslate2-based Whisper - GPU-accelerated Docker container",
         supported_platforms: &[Platform::Linux, Platform::Windows],
         model_format: "ct2",
         hf_filter_tags: &[],

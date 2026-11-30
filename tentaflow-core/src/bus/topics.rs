@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus/topics.rs — TentaBus M1: topic lifecycle, config, on-disk layout
+// File: bus/topics.rs - TentaBus M1: topic lifecycle, config, on-disk layout
 // =============================================================================
 //
 // Config surface and defaults follow PLAN.md §7.1 verbatim. Persistence is
-// SQLite (`bus_topics`, migration v141 — owned by the parallel DB/RBAC
+// SQLite (`bus_topics`, migration v141 - owned by the parallel DB/RBAC
 // agent, tor D per PLAN.md §9.1). COORDINATION: this file assumes that
 // table exists with the shape `DbBusTopic`/the SQL in
 // `db/repository.rs`'s `bus_topic_*` functions describe; it does not create
@@ -22,7 +22,7 @@ use super::schema_registry::SchemaType;
 use super::BusServiceError;
 
 /// Moves whenever a topic row changes under this node without passing
-/// through its own `BusService` — a create, update or delete another node
+/// through its own `BusService` - a create, update or delete another node
 /// made, applied by `sync::core_materializer`. `BusService::topic_config`
 /// keeps a cached config only while this is still the value it read before
 /// loading that config, so a setting changed on one node reaches every node
@@ -43,12 +43,12 @@ pub fn bump_config_generation() {
 
 /// PLAN §7.1 `name`: `^[a-z0-9]([a-z0-9.\-]{1,126})$`. Internal topics
 /// (`__dlq.<topic>`, `__bus.metrics`) deliberately fall outside this and use
-/// `validate_internal_topic_name` instead — the leading `__` is a reserved
+/// `validate_internal_topic_name` instead - the leading `__` is a reserved
 /// namespace normal `create_topic` callers can never reach.
 pub const RESERVED_PREFIX: &str = "__";
 
 /// PLAN §8.4/M4: broker-owned internal topic carrying 1-second
-/// `BusMetricsRollup` snapshots — dogfooding source for a future ClickHouse
+/// `BusMetricsRollup` snapshots - dogfooding source for a future ClickHouse
 /// sink. Created lazily by `BusService::publish_metrics_rollup` the same way
 /// `dlq::dlq_topic_name` topics are, via `create_internal_topic`.
 pub const METRICS_TOPIC_NAME: &str = "__bus.metrics";
@@ -68,7 +68,7 @@ fn is_name_char(b: u8) -> bool {
 /// unconditionally to build a source topic's DLQ topic name. Kept as its
 /// own constant (rather than importing `dlq::DLQ_TOPIC_PREFIX` and taking
 /// its `.len()`) so this file's length budget below does not depend on
-/// `dlq.rs` staying internally consistent with itself — if that prefix
+/// `dlq.rs` staying internally consistent with itself - if that prefix
 /// ever changes, `dlq_topic_name`'s own invariant doc comment is the place
 /// that must change together with this literal.
 const DLQ_PREFIX_LEN: usize = 6; // "__dlq.".len()
@@ -78,7 +78,7 @@ const DLQ_PREFIX_LEN: usize = 6; // "__dlq.".len()
 /// `__bus.metrics`).
 ///
 /// Also rejects a name that would leave no room for the
-/// `__dlq.` prefix its own DLQ topic needs — without this, a 122+ byte
+/// `__dlq.` prefix its own DLQ topic needs - without this, a 122+ byte
 /// name passes here but `dlq_topic_name(name)` produces a >127-byte
 /// internal name that `validate_internal_topic_name` then rejects, so
 /// `note_delivery_failure` would fail with `InvalidTopicName` at the exact
@@ -153,7 +153,7 @@ fn validate_name_shape(name: &str) -> Result<(), BusServiceError> {
 }
 
 /// Longest an `org_id` may be. Not from PLAN §7.1's topic table (`org_id`
-/// is not a topic setting) — chosen to match the topic-name ceiling since
+/// is not a topic setting) - chosen to match the topic-name ceiling since
 /// `org_id` is just another path-segment identifier flowing through the
 /// same on-disk layout (`topic_dir`, `partition_dir`).
 pub const MAX_ORG_ID_LEN: usize = 64;
@@ -170,8 +170,8 @@ pub const MAX_ORG_ID_LEN: usize = 64;
 ///
 /// Same character class and length bound as a topic name
 /// (`is_name_char`/`MAX_TOPIC_NAME_LEN`, tightened to `MAX_ORG_ID_LEN`
-/// here), plus an explicit ban on a leading `_` — not just `_meta` itself,
-/// so any future `_`-prefixed reserved directory is covered too — even
+/// here), plus an explicit ban on a leading `_` - not just `_meta` itself,
+/// so any future `_`-prefixed reserved directory is covered too - even
 /// though that charset already excludes `_` outright (this is the
 /// specific-reason check a caller sees instead of the generic charset one).
 /// The charset itself already rules out `/` (path separators) entirely;
@@ -222,7 +222,7 @@ pub const DEFAULT_CONTENT_TYPE: &str = "application/octet-stream";
 // ---- PLAN §7.1 range table --------------------------------------
 //
 // `partitions` is validated separately (at construction, its rule differs
-// on update — grow-only) and `replication_factor` is silently clamped
+// on update - grow-only) and `replication_factor` is silently clamped
 // rather than rejected; every other numeric setting below is rejected
 // outright when out of range. This matters beyond input hygiene:
 // `max_delivery_attempts = 0` would send every failure straight to the
@@ -286,8 +286,8 @@ pub fn sanitize_description(description: &str) -> String {
 
 /// Validates every numeric setting in PLAN §7.1's range table except
 /// `partitions` (checked separately, at construction, because its rule
-/// differs on update — grow-only) and `replication_factor` (silently
-/// clamped rather than rejected — decision predates this task, left
+/// differs on update - grow-only) and `replication_factor` (silently
+/// clamped rather than rejected - decision predates this task, left
 /// unchanged). Called after defaulting/merging in both `from_options` and
 /// `apply_options`, so an out-of-range value is rejected identically
 /// whether it arrived at creation or via a later update.
@@ -368,16 +368,16 @@ fn validate_ranges(cfg: &TopicConfig) -> Result<(), BusServiceError> {
 
 /// Validates `idempotency_key`: the field is a CEL expression per PLAN
 /// §3.1, evaluated against each record's body on the publish path
-/// (`BusService::publish`'s layer-2 dedup block —
+/// (`BusService::publish`'s layer-2 dedup block -
 /// `idempotency-key-cel`/`C9`, SUM/tentabus/DECYZJE-2026-09-22.md). Only
 /// SYNTAX is checked here, via `flow_engine::expr::validate_syntax` (parse
-/// only, no scope) — the same guard `evaluate`/`evaluate_bool` run before
+/// only, no scope) - the same guard `evaluate`/`evaluate_bool` run before
 /// executing an expression, so a malformed CEL string is rejected at BIND
 /// time instead of failing every publish later. A syntactically valid
 /// expression that references a field absent from a given record, or
 /// evaluates to something that cannot be used as a key (null, an object, an
 /// array), is a per-record RUNTIME failure the publish path reports as
-/// `BusServiceError::DedupKeyRequired` — CEL is dynamically typed, so that
+/// `BusServiceError::DedupKeyRequired` - CEL is dynamically typed, so that
 /// class of error is unavoidably runtime-only and cannot be caught here.
 fn reject_idempotency_key(opts: &TopicOptions) -> Result<(), BusServiceError> {
     if let Some(expr) = &opts.idempotency_key {
@@ -392,14 +392,14 @@ fn reject_idempotency_key(opts: &TopicOptions) -> Result<(), BusServiceError> {
 
 /// Fail-closed rejection of `delivery = fire_and_forget`. PLAN §3.1 defines
 /// the mode as skipping offset tracking, ACKs and DLQ; nothing in this build
-/// does any of that — `publish`/`open_consumer`/`fetch`/`commit`/
+/// does any of that - `publish`/`open_consumer`/`fetch`/`commit`/
 /// `note_delivery_failure` never read `TopicConfig::delivery`, so the topic
 /// pays for and receives full at-least-once machinery whatever the field
 /// says. Honoring it is not a local branch either: every consumer path opens
 /// a SHORT-LIVED `ConsumerHandle` and re-seeds its cursor from the durable
 /// `committed_offset` (`bus::reactor` opens a fresh one per poll cycle,
 /// `dispatch::bus` one per request), so a consumer that tracks no offsets
-/// has nothing to resume from between calls — the mode needs consumer
+/// has nothing to resume from between calls - the mode needs consumer
 /// session state that does not exist. Until it does, accepting the value
 /// only lets an operator configure a guarantee the broker does not give,
 /// the same trap `reject_idempotency_key` above exists to close.
@@ -450,11 +450,11 @@ impl DeliveryMode {
 /// Fail-closed rejection of `cleanup_policy = compact`
 /// (`C9-cleanup-policy-compact`, SUM/tentabus/DECYZJE-2026-09-22.md): real
 /// per-key compaction is a distinct M5 engine (`CleanupPolicy::Compact`'s own
-/// doc) that `retention.rs::sweep_partition` does not implement — it deletes
+/// doc) that `retention.rs::sweep_partition` does not implement - it deletes
 /// whole sealed segments regardless of the stored policy, so a topic
 /// configured with `compact` silently behaves like `delete`. Until the M5
 /// engine exists, accepting the value only lets an operator configure a
-/// guarantee (no-loss compaction by key) the broker never gives — the same
+/// guarantee (no-loss compaction by key) the broker never gives - the same
 /// class of trap `reject_idempotency_key`/`reject_fire_and_forget` close
 /// above. Deserialization is deliberately untouched: a row persisted before
 /// this rejection (or migrated by v167's rewrite-to-`delete`, for any row a
@@ -474,7 +474,7 @@ fn reject_cleanup_compact(opts: &TopicOptions) -> Result<(), BusServiceError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CleanupPolicy {
     Delete,
-    /// M5 per PLAN §2.5 — the variant and its `parse`/`as_str` stay so a row
+    /// M5 per PLAN §2.5 - the variant and its `parse`/`as_str` stay so a row
     /// written before `reject_cleanup_compact` existed still deserializes,
     /// but `create_topic`/`update_topic` refuse to accept it from a caller
     /// (`C9-cleanup-policy-compact`): it is not implemented by
@@ -547,7 +547,7 @@ impl Acks {
         }
     }
     /// PLAN §7.1: `quorum` when `replication_factor >= 3`, else `leader`
-    /// (the only sensible value for RF<3 — replication itself is M2 scope,
+    /// (the only sensible value for RF<3 - replication itself is M2 scope,
     /// but the default is decided here so a topic created in M1 already
     /// carries the right value for when M2 wires ack-gating).
     pub fn default_for_rf(replication_factor: u32) -> Self {
@@ -569,7 +569,7 @@ pub const MIN_FSYNC_INTERVAL_MS: u32 = 1;
 pub const MAX_FSYNC_INTERVAL_MS: u32 = 1_000;
 
 /// Interval `DurabilityClass::Standard` resolves to in Prod/Test (owner
-/// decision B) — also what every DLQ topic resolves to in Test/Prod, since
+/// decision B) - also what every DLQ topic resolves to in Test/Prod, since
 /// `dlq.rs::dlq_topic_options` pins every DLQ to this same `Standard` class
 /// regardless of its source topic's own class (see that function's doc for
 /// why).
@@ -585,7 +585,7 @@ pub enum DurabilityPolicy {
     FsyncBatchFull,
     /// Writer thread fsyncs at most once per `ms` (`tentaflow_bus::
     /// Durability::FsyncInterval`, see `to_engine`) instead of after every
-    /// group — an ACK still returns as soon as the write itself lands, not
+    /// group - an ACK still returns as soon as the write itself lands, not
     /// after that fsync. Owner decision B's `DurabilityClass::Standard`
     /// policy in Prod/Test (`STANDARD_FSYNC_INTERVAL_MS` = 50) and the
     /// fixed policy every DLQ topic gets (`dlq.rs`). Wire form
@@ -598,7 +598,7 @@ pub enum DurabilityPolicy {
 
 impl DurabilityPolicy {
     /// Wire/DB string form. Owned `String` (not `&'static str`) because
-    /// `FsyncInterval`'s `ms` is dynamic — every other variant still
+    /// `FsyncInterval`'s `ms` is dynamic - every other variant still
     /// allocates nothing but a fixed literal.
     pub fn to_wire_string(self) -> String {
         match self {
@@ -635,11 +635,11 @@ impl DurabilityPolicy {
 /// (owner decision B). `TopicOptions::durability_class` is the friendly
 /// knob most callers should set; `TopicOptions::durability` remains the
 /// advanced escape hatch and, when both are given, wins outright (see
-/// `TopicConfig::from_options`/`apply_options`) — a caller who names an
+/// `TopicConfig::from_options`/`apply_options`) - a caller who names an
 /// exact policy presumably means it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DurabilityClass {
-    /// Interval fsync (Prod/Test) or OS-flush (Dev) — the default.
+    /// Interval fsync (Prod/Test) or OS-flush (Dev) - the default.
     Standard,
     /// The strongest policy this node can offer in every environment
     /// (`FsyncBatchFull`), for topics whose data cannot tolerate the
@@ -707,14 +707,14 @@ impl CompressionPolicy {
 
 /// Full per-topic configuration (PLAN §7.1's table, one field each). `name`
 /// and `org_id` are immutable after creation; everything else can be
-/// changed via `update_topic` (partitions may only increase — enforced by
+/// changed via `update_topic` (partitions may only increase - enforced by
 /// `TopicConfig::apply_options`).
 #[derive(Debug, Clone)]
 pub struct TopicConfig {
     /// plan-app-platform §1.4/W3: the TentaBus instance this topic belongs
     /// to. See `db::repository::DbBusTopic::instance_id`'s doc for the
     /// type-choice rationale (`String` here too, matching every other id on
-    /// this struct — `BusInstanceId::parse` is the trust boundary at the
+    /// this struct - `BusInstanceId::parse` is the trust boundary at the
     /// dispatch layer, not this config type).
     pub instance_id: String,
     pub name: String,
@@ -723,7 +723,7 @@ pub struct TopicConfig {
     pub retention_ms: i64,
     pub retention_bytes_per_partition: i64,
     /// Read starting M5's compaction engine (`CleanupPolicy::Compact`'s own
-    /// doc) — M1's `retention.rs` only ever deletes whole sealed segments
+    /// doc) - M1's `retention.rs` only ever deletes whole sealed segments
     /// regardless of this value; `compact` is accepted and persisted today
     /// so a topic never needs a config migration to opt in once M5 lands.
     pub cleanup_policy: CleanupPolicy,
@@ -731,7 +731,7 @@ pub struct TopicConfig {
     /// `FireAndForget`: both reject the value outright (see
     /// `reject_fire_and_forget` for why the mode is refused rather than
     /// silently ignored). It can still READ back as `FireAndForget` on a
-    /// row persisted before that rejection existed — `delivery: None` means
+    /// row persisted before that rejection existed - `delivery: None` means
     /// "leave unchanged", so an update touching any other field keeps the
     /// stored value, and only an update that re-sends `fire_and_forget` is
     /// rejected. Nothing on the publish or consume path reads this field:
@@ -743,14 +743,14 @@ pub struct TopicConfig {
     /// territory (out of this task's file ownership), so `create_topic`/
     /// `update_topic` fail closed and REJECT any attempt to set this field
     /// (`reject_idempotency_key`) until that evaluator
-    /// exists — no real caller can produce a `Some` here today. `bus::mod`'s
+    /// exists - no real caller can produce a `Some` here today. `bus::mod`'s
     /// `publish()` still HAS a working dedup path keyed on this field
     /// (using each record's `key` bytes directly, a documented placeholder
     /// for the eventual CEL result), reachable only by constructing a
-    /// `TopicConfig` directly, e.g. via the `#[cfg(test)]` helper below —
+    /// `TopicConfig` directly, e.g. via the `#[cfg(test)]` helper below -
     /// that is deliberate: it lets the dedup mechanics be exercised now
     /// without the semantics-changing bug the placeholder would cause if
-    /// it were reachable through the public admin API — substituting the
+    /// it were reachable through the public admin API - substituting the
     /// record's PARTITIONING key for the idempotency key would silently
     /// drop every record after the first one sharing that key within the
     /// dedup window.
@@ -760,33 +760,33 @@ pub struct TopicConfig {
     pub retry_backoff_ms: u32,
     /// F3 (SUM/tentabus/PLAN-F3.md §3): the SUBJECT NAME of a registered
     /// `bus::schema_registry` entry. `Some(non-empty)` after `create_topic`/
-    /// `update_topic` only when `apply_schema_binding_guard` accepted it —
+    /// `update_topic` only when `apply_schema_binding_guard` accepted it -
     /// subject must exist, not be deprecated when newly bound, and its type must match this
     /// topic's resolved `PayloadFormat`. `Some("")`/`None` means "no schema
     /// bound"; a call that clears it also forces `validation` to `Off` (see
     /// `apply_schema_binding_guard`'s doc). Pre-F3 rows may carry arbitrary
     /// free text here (validation was never wired, so nothing ever checked
-    /// it) — the guard only fires on a call that EXPLICITLY touches
+    /// it) - the guard only fires on a call that EXPLICITLY touches
     /// `schema_id`/`validation`, so such a row is left alone by an unrelated
     /// update (legacy tolerance, PLAN-F3 §3 rule 5).
     pub schema_id: Option<String>,
     /// F3: `warn`/`dlq` gate `BusService::publish` on the bound
     /// `schema_id` subject's compiled validator (`bus::schema_registry`,
     /// `publish`'s schema-validation block). `Off` (the default, and every
-    /// pre-F3 row's value) is not evaluated at all — zero cost beyond the
+    /// pre-F3 row's value) is not evaluated at all - zero cost beyond the
     /// enum comparison (`apply_schema_binding_guard` checks that a bound
     /// subject exists before a non-`Off` mode is accepted).
     pub validation: ValidationMode,
     pub content_type: String,
     /// PLAN §7.1 default is `min(3, healthy nodes in the same environment)`
-    /// — meaningless in M1, which has no mesh/replication at all (M2
+    /// - meaningless in M1, which has no mesh/replication at all (M2
     /// scope). `from_options` defaults this to a hard `1` instead: M2 must
     /// treat that as the correct floor for a single-node deployment and
     /// wire the real `min(3, healthy nodes)` logic in ADDITION to it, not
     /// "fix" this back down to 1 thinking it was a placeholder bug.
     pub replication_factor: u32,
     /// Read starting M2's replication (`acks` gates when `high_watermark`
-    /// advances past a leader-only append, PLAN §4.2) — M1 has no
+    /// advances past a leader-only append, PLAN §4.2) - M1 has no
     /// replication at all, so every batch's `high_watermark` already equals
     /// `log_end_offset` regardless of this value.
     pub acks: Acks,
@@ -795,17 +795,17 @@ pub struct TopicConfig {
     /// (`DurabilityClass::resolve`) IN THIS PROCESS; `None` when
     /// `durability` is an explicit override that bypassed class resolution
     /// entirely. Read via `durability_class()`/`durability_explicit()`
-    /// below — those two accessors are what every caller outside this
+    /// below - those two accessors are what every caller outside this
     /// struct's own `from_options`/`apply_options` should use, not this
     /// field directly.
     ///
     /// PERSISTED, as the nullable `bus_topics.durability_class` column
-    /// (folded into the `BUS_TOPICS` DDL by plan-app-platform §1.4/W3 —
+    /// (folded into the `BUS_TOPICS` DDL by plan-app-platform §1.4/W3 -
     /// the separate v143 ALTER step is gone, the column is not). It has to
     /// be: `durability_explicit()` below is exactly `is_none()`, and the
     /// derivation table only maps a class TO a policy, never back. Drop the
-    /// column and every row read after a restart — or materialized from
-    /// another node's write — claims to be an explicit admin override.
+    /// column and every row read after a restart - or materialized from
+    /// another node's write - claims to be an explicit admin override.
     pub durability_class: Option<DurabilityClass>,
     pub max_inline_bytes: usize,
     pub compression: CompressionPolicy,
@@ -854,18 +854,18 @@ pub struct TopicOptions {
     /// Defaults to `Standard` (owner decision B).
     pub durability_class: Option<DurabilityClass>,
     /// Wire sentinel `durability: "auto"` (`dispatch/bus.rs`'s
-    /// `topic_options_from_wire` — never itself a valid `DurabilityPolicy`
+    /// `topic_options_from_wire` - never itself a valid `DurabilityPolicy`
     /// string, so it is stripped out of `durability` above and turned into
     /// this flag instead). On `update_topic`, clears whatever explicit
     /// override is currently stored and resolves the policy from
     /// `durability_class` above (if also given in the SAME call) or
     /// otherwise from this topic's current EFFECTIVE class
-    /// (`TopicConfig::durability_class()` — stored if present, else
+    /// (`TopicConfig::durability_class()` - stored if present, else
     /// derived). A no-op on `create_topic`: a brand-new topic has no prior
     /// explicit override to clear, so it behaves exactly like leaving both
     /// `durability`/`durability_class` unset (falls through to the
     /// `Standard` default). Distinct from leaving every durability field
-    /// unset, which is a true no-op update — this is the caller
+    /// unset, which is a true no-op update - this is the caller
     /// explicitly asking "stop overriding, go back to whatever my class
     /// says", which needs its own signal since `Option::None` already
     /// means "leave unchanged" everywhere else in this struct.
@@ -874,7 +874,7 @@ pub struct TopicOptions {
     pub compression: Option<CompressionPolicy>,
     /// `Some("")` clears the description on update.
     pub description: Option<String>,
-    /// The creating caller, stamped by `BusService` from its call context —
+    /// The creating caller, stamped by `BusService` from its call context -
     /// never taken from a client. Read only on create: an update never
     /// changes who created the topic.
     pub created_by: Option<String>,
@@ -899,7 +899,7 @@ impl TopicConfig {
         }
         let replication_factor = opts.replication_factor.unwrap_or(1).clamp(1, 7);
         // Owner decision B: an explicit `durability` always wins (and, v143,
-        // leaves `durability_class` unset — no class was resolved to reach
+        // leaves `durability_class` unset - no class was resolved to reach
         // it); otherwise resolve `durability_class` (defaulting to
         // `Standard`) against `environment` via `DurabilityClass::resolve`'s
         // table and persist which class produced it.
@@ -1015,7 +1015,7 @@ impl TopicConfig {
             self.acks = v;
         }
         // Owner decision B (v143): an explicit `durability` wins outright
-        // and clears the stored class — this update is no longer
+        // and clears the stored class - this update is no longer
         // class-derived. Otherwise, EITHER a `durability_class` given in
         // the SAME call OR the `durability_reset_to_class` wire sentinel
         // (`durability: "auto"`) resolves against this topic's own
@@ -1025,7 +1025,7 @@ impl TopicConfig {
         // resolves to, not leave a stale explicit policy from an earlier
         // update in place. When only the reset sentinel is given (no class
         // in this same call), the EFFECTIVE class already in force
-        // (`durability_class()` — stored if present, else derived from the
+        // (`durability_class()` - stored if present, else derived from the
         // current policy family) is what gets re-resolved and persisted.
         if let Some(v) = opts.durability {
             self.durability = v;
@@ -1059,7 +1059,7 @@ impl TopicConfig {
     /// Coarse durability class this topic's `durability` currently reflects
     /// (owner decision B). Returns the in-process `durability_class` field
     /// when this `TopicConfig` still carries it (freshly built by
-    /// `from_options`/`apply_options` in this same process — see that
+    /// `from_options`/`apply_options` in this same process - see that
     /// field's doc for why it is never persisted); for any row reloaded
     /// from storage, or a genuine explicit override, it falls back to
     /// policy-family derivation: `Os`/`FsyncInterval` map to `Standard`,
@@ -1085,7 +1085,7 @@ impl TopicConfig {
         self.durability_class.unwrap_or(derived)
     }
 
-    /// `true` iff `durability` is an explicit override — i.e. this
+    /// `true` iff `durability` is an explicit override - i.e. this
     /// in-process `TopicConfig` carries no class (`durability_class` field
     /// is `None`). Always `true` for a `TopicConfig` reloaded from storage
     /// (that field's doc explains why it is never persisted), whether or
@@ -1204,31 +1204,31 @@ pub fn partition_dir(
 // ---- SUM/tentabus/PLAN-F3.md §3: schema binding guards -----------------
 
 /// Fires ONLY when this call explicitly sets `schema_id` or `validation`
-/// (`schema_id_touched`/`validation_touched` — i.e. `TopicOptions.schema_id`/
+/// (`schema_id_touched`/`validation_touched` - i.e. `TopicOptions.schema_id`/
 /// `.validation` was `Some(_)`), matching PLAN-F3 §3 rule 5's legacy
-/// tolerance: an update that leaves both untouched — including every pre-F3
-/// row carrying free-text `schema_id` with `validation=off` — is completely
+/// tolerance: an update that leaves both untouched - including every pre-F3
+/// row carrying free-text `schema_id` with `validation=off` - is completely
 /// unaffected, no lookup, no cost.
 ///
 /// `old_schema_id` is the topic's `schema_id` BEFORE this call's options
-/// were merged into `cfg` — `None` for `create_topic` (no prior row).
+/// were merged into `cfg` - `None` for `create_topic` (no prior row).
 ///
 /// Rules enforced once triggered (PLAN-F3 §3 rules 1-3; rule 4, the
 /// content_type-while-bound guard, is unconditional and lives directly in
 /// `update_topic` next to the pre-existing field-policy content_type guard
-/// it mirrors — it is not gated by "touched" at all, same as that one):
+/// it mirrors - it is not gated by "touched" at all, same as that one):
 ///   1. An explicit non-empty `schema_id` must name a subject that exists
-///      for this org (and, when the binding CHANGES, is not deprecated —
+///      for this org (and, when the binding CHANGES, is not deprecated -
 ///      owner decision 23.09: a deprecated subject cannot be chosen anew,
 ///      while a topic already bound to it keeps it, validation mode edits
-///      included) — but ONLY when the binding is
+///      included) - but ONLY when the binding is
 ///      actually CHANGING (`cfg.schema_id` after merge differs from
 ///      `old_schema_id`) or enforcement is actually being requested
 ///      (`cfg.validation != Off`). A UI that always echoes back the
 ///      currently-selected `validation` value on every unrelated edit
 ///      (e.g. a retention change) must not turn "schema_id unchanged,
 ///      validation staying Off" into a hard failure just because a pre-F3
-///      topic's free-text `schema_id` was never a registered subject —
+///      topic's free-text `schema_id` was never a registered subject -
 ///      that combination is exactly the legacy tolerance this guard exists
 ///      to preserve, and it can only be told apart from a real re-binding
 ///      by comparing against the OLD value, not by "was the field present
@@ -1238,7 +1238,7 @@ pub fn partition_dir(
 ///      `json_schema` only on `Json`, `xsd` only on `Xml`,
 ///      `hl7v2_profile` only on `Hl7V2`. `avro`/`protobuf`/`thrift` bind on
 ///      ANY format (they carry their own encoding).
-///   3. `validation != Off` requires a bound, non-empty `schema_id` —
+///   3. `validation != Off` requires a bound, non-empty `schema_id` -
 ///      rejected otherwise. An explicit
 ///      clear (`schema_id: Some("")`) instead SILENTLY forces `validation`
 ///      back to `Off` rather than erroring, even if this same call did not
@@ -1259,7 +1259,7 @@ fn apply_schema_binding_guard(
     let Some(subject_name) = effective_subject else {
         if schema_id_touched {
             // Explicit clear: no bound subject left, so no validation can
-            // ever run against it — force, don't reject.
+            // ever run against it - force, don't reject.
             cfg.validation = ValidationMode::Off;
             return Ok(());
         }
@@ -1274,11 +1274,11 @@ fn apply_schema_binding_guard(
     };
 
     // Review finding #6: a broker-internal `__`-reserved topic (in
-    // practice, always `__dlq.<topic>` — nothing else auto-creates one)
+    // practice, always `__dlq.<topic>` - nothing else auto-creates one)
     // must never carry a schema binding. `validate_user_topic_name`
     // already keeps `create_topic` from ever reaching a `__`-prefixed name,
     // but `update_topic` operates on topics that already exist, including
-    // internal ones `ensure_dlq_topic` created — without this check an
+    // internal ones `ensure_dlq_topic` created - without this check an
     // admin could bind a schema straight onto a DLQ topic, and a
     // subsequent `dlq`-mode violation on that DLQ's OWN source topic would
     // recurse into `__dlq.__dlq.<topic>` the moment this same guard's
@@ -1299,7 +1299,7 @@ fn apply_schema_binding_guard(
     if !binding_changed && !enforcement_requested {
         // Same binding as before (or none at all pre-existed on create,
         // which is impossible here since `subject_name` is `Some`), and
-        // validation stays Off — a legacy free-text `schema_id` this build
+        // validation stays Off - a legacy free-text `schema_id` this build
         // cannot resolve is tolerated rather than rejected.
         return Ok(());
     }
@@ -1487,7 +1487,7 @@ pub fn update_topic(
     cfg.apply_options(opts)?;
     // SUM/tentabus/POLITYKI-POL-FORMATY.md (F0): a field policy is
     // validated/projected against the payload format `content_type`
-    // resolves to (`bus::field_policies`/`bus::payload_format`) — changing
+    // resolves to (`bus::field_policies`/`bus::payload_format`) - changing
     // it out from under an existing policy would silently start
     // interpreting the SAME policy against a different wire format
     // without anyone re-reviewing it. Reject rather than reinterpret;
@@ -1505,18 +1505,18 @@ pub fn update_topic(
     }
     // SUM/tentabus/PLAN-F3.md §3 rule 4: same "reinterpret without review"
     // hazard as the field-policy guard just above, for a bound schema
-    // subject instead of a field policy — a `json_schema` validator (and,
+    // subject instead of a field policy - a `json_schema` validator (and,
     // once F4 lands, a binary codec) is compiled/interpreted against a
     // SPECIFIC wire format. Unconditional (not gated by
     // `schema_id_touched`/`validation_touched`): unbinding the schema first
     // is the explicit, auditable path, exactly like field policies.
     // Review finding #3: this guard used to fire on ANY non-empty
     // `schema_id`, including a pre-F3 topic's free-text value that was
-    // never a registered subject (nothing ever checked it — validation was
+    // never a registered subject (nothing ever checked it - validation was
     // never wired). That made `content_type` permanently unchangeable on
     // every legacy row carrying such a string, with no way to "unbind" a
     // binding that was never real. Gate on the subject actually
-    // RESOLVING — only a genuinely registered subject can be
+    // RESOLVING - only a genuinely registered subject can be
     // "reinterpreted against a different payload format" by a content_type
     // change; an unresolved free-text string has nothing to reinterpret.
     if cfg.content_type != old_content_type {
@@ -1643,7 +1643,7 @@ pub fn list_topics(
 /// it directly instead. What still needs this escape hatch is
 /// `apply_schema_binding_guard`, specifically: a topic shaped like a
 /// pre-F3 row, carrying a free-text `schema_id` that was never validated
-/// against the registry (that guard did not exist yet) — `create_topic`
+/// against the registry (that guard did not exist yet) - `create_topic`
 /// itself has no way to produce that shape, since the guard runs on every
 /// call. plan-app-platform §7 W4: takes `instance_id` as a parameter rather
 /// than stamping the shared placeholder, so a caller exercising a specific
@@ -1752,7 +1752,7 @@ mod tests {
         // Owner decision B changed the Prod/Test default: an unset
         // `durability`/`durability_class` now resolves through
         // `DurabilityClass::Standard` (the default class) rather than
-        // going straight to `FsyncBatchFull` — Prod gets
+        // going straight to `FsyncBatchFull` - Prod gets
         // `FsyncInterval{ms: 50}` instead, trading the strongest
         // per-group barrier for a bounded-staleness interval fsync that
         // still never blocks an ACK on the fsync itself. `FsyncBatchFull`
@@ -1909,7 +1909,7 @@ mod tests {
 
     // ---- v143: persisted `durability_class` / `durability_explicit` ----
 
-    /// An explicit `durability` at creation stores NO class — the topic is
+    /// An explicit `durability` at creation stores NO class - the topic is
     /// explicit from the start.
     #[test]
     fn explicit_durability_on_create_leaves_no_stored_class() {
@@ -1958,7 +1958,7 @@ mod tests {
     /// `durability` in the same call) must actually change the persisted
     /// policy, not silently no-op. Previously reproducible only because the
     /// UI's advanced field happened to prefill an explicit `durability`
-    /// that then "won" and blocked the downgrade — this test exercises the
+    /// that then "won" and blocked the downgrade - this test exercises the
     /// backend contract directly, independent of that UI bug.
     #[test]
     fn class_only_update_actually_downgrades_critical_to_standard() {
@@ -2051,7 +2051,7 @@ mod tests {
         assert_eq!(cfg.durability_class(), DurabilityClass::Critical);
         // Critical resolves to FsyncBatchFull in every environment, so the
         // wire value is unchanged here but is now class-derived, not
-        // explicit — verified by `durability_explicit()` above, not by a
+        // explicit - verified by `durability_explicit()` above, not by a
         // policy change (see the next test for a case where the policy
         // itself also changes).
         assert_eq!(cfg.durability, DurabilityPolicy::FsyncBatchFull);
@@ -2091,7 +2091,7 @@ mod tests {
         );
     }
 
-    /// Leaving every durability field unset on update is a true no-op —
+    /// Leaving every durability field unset on update is a true no-op -
     /// `durability_reset_to_class: false` (the default) must not itself
     /// trigger any resolution.
     #[test]
@@ -2119,8 +2119,8 @@ mod tests {
 
     /// `dlq::dlq_topic_options`'s pinned `Standard` class resolves through
     /// the SAME per-environment table as any other Standard topic once it
-    /// reaches `TopicConfig::from_options` — Test/Prod get the fixed
-    /// interval policy, Dev gets `Os` — and stays class-derived
+    /// reaches `TopicConfig::from_options` - Test/Prod get the fixed
+    /// interval policy, Dev gets `Os` - and stays class-derived
     /// (`durability_explicit() == false`), not an explicit override. Lives
     /// here (not `dlq.rs`) because `from_options` is private to this
     /// module.
@@ -2308,7 +2308,7 @@ mod tests {
     #[test]
     fn dedup_window_out_of_range_rejected_boundary_accepted() {
         // Negative/zero would otherwise make every record look `Fresh`
-        // forever (dedup silently disabled) — the specific example.
+        // forever (dedup silently disabled) - the specific example.
         assert!(build(TopicOptions {
             dedup_window_ms: Some(-1),
             ..Default::default()
@@ -2339,7 +2339,7 @@ mod tests {
     #[test]
     fn max_delivery_attempts_out_of_range_rejected_boundary_accepted() {
         // 0 would otherwise send every failure straight to the DLQ on the
-        // very first delivery attempt — the specific example.
+        // very first delivery attempt - the specific example.
         assert!(build(TopicOptions {
             max_delivery_attempts: Some(0),
             ..Default::default()
@@ -2445,7 +2445,7 @@ mod tests {
 
     #[test]
     fn update_topic_idempotency_key_none_is_a_no_op() {
-        // `None` means "leave unchanged" on update — must NOT be rejected,
+        // `None` means "leave unchanged" on update - must NOT be rejected,
         // regardless of the expression's validity.
         assert!(reject_idempotency_key(&TopicOptions::default()).is_ok());
     }
@@ -2565,7 +2565,7 @@ mod tests {
     /// The rejection is a write-boundary check only. A row persisted before
     /// it must still LOAD, or every read of that topic's config would start
     /// failing (`TopicConfig::try_from`'s `bad(...)`) instead of the topic
-    /// simply being served at-least-once — and an edit that does not touch
+    /// simply being served at-least-once - and an edit that does not touch
     /// `delivery` must still go through, or an operator would be locked out
     /// of a legacy topic they could edit before this change.
     #[test]
@@ -2768,7 +2768,7 @@ mod tests {
         assert!(validate_org_id("_anything").is_err());
     }
 
-    /// `bus_dir.join(org_id)` must never be able to escape `bus_dir` —
+    /// `bus_dir.join(org_id)` must never be able to escape `bus_dir` -
     /// neither via a path separator nor via a bare `..` component, which
     /// is expressible using only characters `is_name_char` otherwise
     /// allows (two literal dots).
@@ -2920,7 +2920,7 @@ mod tests {
     }
 
     /// The author is written at creation from the options `BusService`
-    /// fills in, and no update — even one that names someone else — moves it.
+    /// fills in, and no update - even one that names someone else - moves it.
     #[test]
     fn topic_author_is_set_at_creation_and_never_by_an_update() {
         let db = delivery_test_db();

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/robot_joints.rs — canonical live joint state for robot animation.
+// File: protocol/robot_joints.rs - canonical live joint state for robot animation.
 // Purpose: the per-frame articulated pose of a robot (UNIFIED_SLAM_ARCHITECTURE
 // §15). A device addon parses its vendor state (e.g. Go2 `rt/lf/lowstate`
 // `motor_state[i].q`) into THIS fixed little-endian frame; the generic renderer
@@ -12,7 +12,7 @@
 pub const ROBOT_JOINTS_VERSION: u8 = 1;
 /// Fixed header length; the body is `joint_count * 4` little-endian f32 after it.
 pub const ROBOT_JOINTS_HEADER_LEN: usize = 12;
-/// Upper bound on joints (header field is a u8) — also a sanity cap on decode.
+/// Upper bound on joints (header field is a u8) - also a sanity cap on decode.
 pub const ROBOT_JOINTS_MAX: usize = 255;
 
 /// Parsed joint-state frame. Angles are radians, ordered to match the robot's joint
@@ -27,7 +27,7 @@ pub struct RobotJointsFrame {
 
 impl RobotJointsFrame {
     /// Serialize to the fixed header + packed f32 body. Panics only if `angles`
-    /// exceeds `ROBOT_JOINTS_MAX` (a programming error — the count is a u8).
+    /// exceeds `ROBOT_JOINTS_MAX` (a programming error - the count is a u8).
     pub fn encode(&self) -> Vec<u8> {
         assert!(self.angles.len() <= ROBOT_JOINTS_MAX, "too many joints");
         let mut b = Vec::with_capacity(ROBOT_JOINTS_HEADER_LEN + self.angles.len() * 4);

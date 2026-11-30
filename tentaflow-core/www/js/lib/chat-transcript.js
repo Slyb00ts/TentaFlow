@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib/chat-transcript.js — timing of the live audio transcript: which
+// File: lib/chat-transcript.js - timing of the live audio transcript: which
 // sentence is spoken now and when each of its words starts. Pure functions, so
 // the maths is testable without an AudioContext.
 // =============================================================================

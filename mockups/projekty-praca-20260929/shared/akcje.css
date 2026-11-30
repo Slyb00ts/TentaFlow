@@ -1,4 +1,4 @@
-/* ===== File: akcje.css — shared "⋯" menus and action windows (akcje.js) ===== */
+/* ===== File: akcje.css - shared "⋯" menus and action windows (akcje.js) ===== */
 .ak-menu { position: absolute; z-index: 200; width: 260px; background: var(--bg-2); border: 1px solid var(--border-hover); border-radius: var(--radius);
   box-shadow: var(--shadow-lg); padding: 4px; animation: akIn .14s ease; }
 @keyframes akIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

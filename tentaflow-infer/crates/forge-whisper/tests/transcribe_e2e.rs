@@ -1,4 +1,4 @@
-// ===== File: transcribe_e2e.rs — GPU end-to-end transcription of test-models/jfk.wav =====
+// ===== File: transcribe_e2e.rs - GPU end-to-end transcription of test-models/jfk.wav =====
 // Requires a CUDA device plus the whisper-base snapshot in test-models/, so
 // it is #[ignore]d by default: `cargo test -p forge-whisper -- --ignored`.
 

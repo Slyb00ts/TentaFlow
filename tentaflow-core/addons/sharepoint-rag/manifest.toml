@@ -250,5 +250,5 @@ required = false
 [[tool.parameter]]
 name = "force"
 param_type = "boolean"
-description = "Force full reindex (default: false — incremental only)."
+description = "Force full reindex (default: false - incremental only)."
 required = false

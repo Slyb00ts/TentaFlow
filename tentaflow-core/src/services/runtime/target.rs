@@ -1,6 +1,6 @@
 // =============================================================================
 // File: services/runtime/target.rs
-// Resolved dispatch target — what the runtime actually has to do once a
+// Resolved dispatch target - what the runtime actually has to do once a
 // model name is fully resolved through aliases. Distinct from
 // `BackendHandle` (transport detail of a local service) because the
 // resolver must also express "forward across mesh" and "execute as flow",
@@ -23,7 +23,7 @@ pub enum ResolvedExecutionTarget {
         /// Original model name as seen by the client. Carried through so
         /// telemetry can report the requested id, not just the handle.
         model_name: String,
-        /// Lokalny service_id z `services` tabeli — uzywany przez
+        /// Lokalny service_id z `services` tabeli - uzywany przez
         /// `SttRuntime::transcribe_for_service` zeby wybrac per-service
         /// backend (Local/Http) zarejestrowany przy deployu.
         service_id: i64,
@@ -32,7 +32,7 @@ pub enum ResolvedExecutionTarget {
     /// Forward the request to a peer that owns the model. The executor
     /// bumps `ctx.hop_count` (rejecting loops) and dispatches over mesh
     /// QUIC. `service_id` lives in the **target node's** SQLite namespace
-    /// — never confuse with a local id.
+    /// - never confuse with a local id.
     MeshForward {
         node_id: String,
         service_id: i64,
@@ -79,7 +79,7 @@ impl std::fmt::Debug for ResolvedExecutionTarget {
 }
 
 impl ResolvedExecutionTarget {
-    /// Stable telemetry tag — slotted into `RouteMetadata.backend_type` so
+    /// Stable telemetry tag - slotted into `RouteMetadata.backend_type` so
     /// dashboards can chart dispatch outcomes without inspecting handles.
     pub fn telemetry_tag(&self) -> &'static str {
         match self {
@@ -93,7 +93,7 @@ impl ResolvedExecutionTarget {
         }
     }
 
-    /// Quick liveness check — local handles consult `BackendHandle::is_alive`,
+    /// Quick liveness check - local handles consult `BackendHandle::is_alive`,
     /// mesh forwards always count as live (the actual connectivity check
     /// happens when the executor tries to forward), flows are live iff the
     /// flow row exists (the resolver already verified that).

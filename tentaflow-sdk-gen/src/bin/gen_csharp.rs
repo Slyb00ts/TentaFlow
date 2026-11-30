@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bin/gen_csharp.rs — emit C# SDK source to stdout
+// File: bin/gen_csharp.rs - emit C# SDK source to stdout
 //
 // Usage:
 //   tentaflow-sdk-gen-csharp > Components.g.cs

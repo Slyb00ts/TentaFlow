@@ -1,15 +1,15 @@
 // =============================================================================
-// File: services/model_residency.rs — lazy-load + memory guard dla embedded
+// File: services/model_residency.rs - lazy-load + memory guard dla embedded
 // =============================================================================
 // Zarzadza rezydencja UNPINNED modeli embedded (LLM/STT/TTS) w pamieci:
-//   * lazy-load na pierwsze zadanie (`ensure_loaded`) — reuse `deploy::respawn`
+//   * lazy-load na pierwsze zadanie (`ensure_loaded`) - reuse `deploy::respawn`
 //     (cala logika download/load/register z configu serwisu, bez forka),
-//   * single-resident eviction — przed zaladowaniem nowego modelu wyladowuje
+//   * single-resident eviction - przed zaladowaniem nowego modelu wyladowuje
 //     pozostale rezydentne (telefon trzyma max jeden duzy model naraz),
-//   * idle-unload — watek w tle zwalnia modele bezczynne > `idle_timeout`,
+//   * idle-unload - watek w tle zwalnia modele bezczynne > `idle_timeout`,
 //   * `unload_all` dla memory guard (ostrzezenie o niskiej pamieci iOS/Android).
 //
-// PINNED serwisy NIE sa zarzadzane tutaj — laduje je supervisor przy boocie i
+// PINNED serwisy NIE sa zarzadzane tutaj - laduje je supervisor przy boocie i
 // zostaja rezydentne (zachowanie desktop/serwer). Residency dotyczy wylacznie
 // unpinned (domyslne na mobile, opt-in gdzie indziej).
 // =============================================================================
@@ -28,18 +28,18 @@ use crate::services_repo::{models, services};
 
 /// Jeden rezydentny unpinned model.
 struct Resident {
-    /// Kebab kategoria serwisu ("llm"/"stt"/"tts") — wybiera manager do unload.
+    /// Kebab kategoria serwisu ("llm"/"stt"/"tts") - wybiera manager do unload.
     category: String,
     /// Klucz silnika w managerze TTS / etykieta (np. "sherpa-onnx").
     engine_id: String,
-    /// Ostatnie uzycie — baza dla idle-unload.
+    /// Ostatnie uzycie - baza dla idle-unload.
     last_used: Instant,
 }
 
 pub struct ModelResidency {
     db: DbPool,
     ports: Arc<PortAllocator>,
-    /// Szyfr `settings` — `respawn()` wymaga go do rozwiazania HF_TOKEN. Residency
+    /// Szyfr `settings` - `respawn()` wymaga go do rozwiazania HF_TOKEN. Residency
     /// laduje tylko embedded (lokalne, bez pobierania z HF), wiec w praktyce token
     /// jest tu None, ale `respawn()` ma jeden kontrakt dla wszystkich sciezek.
     settings_cipher: Arc<crate::crypto::SettingsCipher>,
@@ -109,14 +109,14 @@ impl ModelResidency {
         };
 
         // Residency dotyczy tylko embedded in-process. HTTP/Docker/QUIC zyja
-        // jako procesy/kontenery — nimi nie zarzadzamy. Pinned embedded laduje
+        // jako procesy/kontenery - nimi nie zarzadzamy. Pinned embedded laduje
         // supervisor; jesli pinned nie jest zaladowany, dispatch zglosi blad
-        // (zachowanie jak dotad) — nie ladujemy go tu, zeby nie dublowac.
+        // (zachowanie jak dotad) - nie ladujemy go tu, zeby nie dublowac.
         if svc.deploy_method != DeployMethod::NativeEmbedded || svc.pinned {
             return Ok(());
         }
 
-        // Eviction category-aware (NIE blanket single-resident — to thrashowalo
+        // Eviction category-aware (NIE blanket single-resident - to thrashowalo
         // streaming audio-chat: LLM streamuje gdy TTS syntezuje rownolegle, wiec
         // load TTS wypieral LLM w polowie generacji → przeladowania → OOM).
         // TTS (sherpa/kokoro, 60-300 MB) WSPOLISTNIEJE z LLM: load TTS nie wypiera
@@ -236,7 +236,7 @@ fn coexists(category: &str) -> bool {
 }
 
 // =============================================================================
-// Memory guard hook — globalny dostep dla reaktywnego unloadu (iOS/Android
+// Memory guard hook - globalny dostep dla reaktywnego unloadu (iOS/Android
 // memory warning wolany z natywnego watku, poza runtime tokio).
 // =============================================================================
 
@@ -262,7 +262,7 @@ pub fn trigger_memory_unload() {
         let res = res.clone();
         handle.spawn(async move {
             res.unload_all().await;
-            warn!("model_residency: memory guard — wyladowano unpinned modele");
+            warn!("model_residency: memory guard - wyladowano unpinned modele");
         });
     } else {
         warn!("model_residency: memory guard wywolany ale residency nie zarejestrowane");
@@ -273,7 +273,7 @@ pub fn trigger_memory_unload() {
 ///
 /// Jedyne miejsce, ktore zna komplet kategorii z modelem do zwolnienia. Sciezka
 /// zatrzymania serwisu trzymala kiedys wlasna kopie tej listy i brakowalo w niej
-/// `llm` — zatrzymany serwis LLM zostawial wagi w pamieci. Druga lista nie
+/// `llm` - zatrzymany serwis LLM zostawial wagi w pamieci. Druga lista nie
 /// zostala uzupelniona, tylko usunieta: dwa recznie utrzymywane spisy rozjada
 /// sie znowu przy nastepnej kategorii, a jedno miejsce nie ma z czym sie
 /// rozjechac.
@@ -294,7 +294,7 @@ pub(crate) async fn unload_engine(category: &str, engine_id: &str, llm_model: Op
     // Wyczerpujace dopasowanie jest tu strazikiem, nie stylem: nowy wariant
     // `Category` NIE SKOMPILUJE sie, dopoki autor nie rozstrzygnie, czy jego
     // silnik trzyma model w procesie. Poprzednia wersja dopasowywala stringi z
-    // gałęzią `_`, wiec brakujaca kategoria byla cicha — tak wlasnie `llm`
+    // gałęzią `_`, wiec brakujaca kategoria byla cicha - tak wlasnie `llm`
     // wypadl ze sciezki zatrzymania serwisu i zatrzymany model zostawal w
     // pamieci.
     match parsed {

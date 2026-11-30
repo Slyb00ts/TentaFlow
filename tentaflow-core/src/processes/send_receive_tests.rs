@@ -1,4 +1,4 @@
-// ============ File: send_receive_tests.rs — File-backed SendTask admission and ReceiveTask delivery ============
+// ============ File: send_receive_tests.rs - File-backed SendTask admission and ReceiveTask delivery ============
 
 use super::messages::{self, test_support::*};
 use super::repository::{self, MessageSelection};

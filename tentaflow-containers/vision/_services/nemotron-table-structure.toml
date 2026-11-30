@@ -11,7 +11,7 @@
 id = "nemotron-table-structure"
 category = "vision"
 name = "Nemotron Table Structure"
-description_pl = "Detektor struktury tabel (YOLOX, NeMo Retriever). Wykrywa wiersze/kolumny/komorki do rekonstrukcji tabel. Wagi .pth -> ONNX przy deployu."
+description_pl = "Detektor struktury tabel (YOLOX, NeMo Retriever). Wykrywa wiersze/kolumny/komórki do rekonstrukcji tabel. Wagi .pth -> ONNX przy deployu."
 description_en = "Table-structure detector (YOLOX, NeMo Retriever). Detects rows/columns/cells to reconstruct tables. .pth -> ONNX export at deploy."
 homepage = "https://huggingface.co/nvidia/nemotron-table-structure-v1"
 license = "Apache-2.0"

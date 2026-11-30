@@ -1,4 +1,4 @@
-// ============ File: services/rbac/permissions.rs — cached per-(user, org) permission matrix ============
+// ============ File: services/rbac/permissions.rs - cached per-(user, org) permission matrix ============
 //
 // Lookup pattern:
 //   1. `has_permission(db, user_id, org_id, perm)` checks the in-memory cache.
@@ -10,7 +10,7 @@
 //      decision after a role change.
 //
 // The cache is process-global (`PermissionMatrix::global()`) so dispatch and
-// host-fn paths share the same view. There is no TTL — invalidation is
+// host-fn paths share the same view. There is no TTL - invalidation is
 // explicit. `invalidate_all()` is provided for the cold-start path (e.g.
 // after a roles preseed change in a migration).
 
@@ -94,7 +94,7 @@ impl PermissionMatrix {
         // between the cache miss and the DB load. A racing invalidate bumps
         // `generation`; in that case we drop the stale set and let the next
         // reader re-load. Decision (granted/not) for THIS call still uses
-        // the snapshot we just read — the new check is whether to cache it.
+        // the snapshot we just read - the new check is whether to cache it.
         if self.generation.load(Ordering::Acquire) == gen_before {
             w.insert(key, set);
         }
@@ -141,22 +141,22 @@ impl PermissionMatrix {
         self.inner.write().clear();
         // Role preseed rewrites change which permissions a given (user, org)
         // pair holds, which can flip a gate decision. The gate-check cache
-        // has no reverse index by role — flush everything.
+        // has no reverse index by role - flush everything.
         crate::services::policy::GateCheckCache::global().invalidate_all();
     }
 
-    /// Number of cached entries — only useful for assertions in tests.
+    /// Number of cached entries - only useful for assertions in tests.
     #[cfg(test)]
     pub(crate) fn cache_len(&self) -> usize {
         self.inner.read().len()
     }
 
-    /// Snapshot of the monotonic invalidation counter — bumped by every
+    /// Snapshot of the monotonic invalidation counter - bumped by every
     /// `invalidate`/`invalidate_all` call, i.e. on every role/membership
     /// change anywhere in the process, not just for one (user, org) pair.
     /// Used by `services::bus_authorizer::RbacBusAuthorizer::generation` as
     /// (part of) the value `BusAuthorizer::generation` exposes to
-    /// `bus::ConsumerHandle` — a coarser signal than the per-pair cache
+    /// `bus::ConsumerHandle` - a coarser signal than the per-pair cache
     /// entry, but a false-positive re-check (this bumped for an unrelated
     /// user/org) is harmless, while a false negative (a real bus.read/
     /// write/admin change this counter misses) is exactly what would let a
@@ -280,7 +280,7 @@ mod tests {
             .has_permission(&pool, "u-3", &org_id, "org.admin")
             .unwrap());
         assert_eq!(m.cache_len(), 1);
-        // Second read does not insert a second entry — same key.
+        // Second read does not insert a second entry - same key.
         assert!(m
             .has_permission(&pool, "u-3", &org_id, "camera.read")
             .unwrap());
@@ -360,7 +360,7 @@ mod tests {
         m.invalidate("u-race", &org_id);
         assert!(m.generation.load(Ordering::Acquire) > gen_before);
 
-        // Step 3: A finalizes — generation moved, so the insert must be
+        // Step 3: A finalizes - generation moved, so the insert must be
         // skipped. We reproduce the exact body of `has_permission` here.
         {
             let mut w = m.inner.write();

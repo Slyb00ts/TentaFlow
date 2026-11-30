@@ -1,8 +1,8 @@
 // =============================================================================
 // File: tests/e2e/code-studio-live-progress.spec.js
 // Description: A program built and then changed in Code Studio over two turns,
-//              through the WHOLE pinned harness — orchestrator, planner, critic,
-//              implementer, tester, critic, review — while checking what the
+//              through the WHOLE pinned harness - orchestrator, planner, critic,
+//              implementer, tester, critic, review - while checking what the
 //              operator sees DURING the turn, not only after it.
 //
 //              The model is scripted but slow: every answer "thinks" for a few
@@ -34,7 +34,7 @@ const WORKSPACE = `snake-${Date.now().toString(36)}`;
 const THINK_MS = 4_000;
 const TURN_TIMEOUT = 5 * 60_000;
 
-const GAME_V1 = `"""Logika gry Snake — bez grafiki, żeby dało się ją testować."""
+const GAME_V1 = `"""Logika gry Snake - bez grafiki, żeby dało się ją testować."""
 from dataclasses import dataclass, field
 
 DIRS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
@@ -126,11 +126,11 @@ def test_score_counts_food():
 if __name__ == "__main__":`,
 );
 
-const ANSWER_1 = 'Gotowe: snake.py z logiką gry i test_snake.py — 3 testy przechodzą.';
+const ANSWER_1 = 'Gotowe: snake.py z logiką gry i test_snake.py - 3 testy przechodzą.';
 const ANSWER_2 = 'Dodałem punkty (10 za jedzenie) i poziomy co 50 punktów; 4 testy przechodzą.';
 
 /// The `blob_id` the agent read for `path`, copied from the fs_read result the
-/// harness fed back — exactly what a real model does.
+/// harness fed back - exactly what a real model does.
 function readBlobId(request, path) {
   for (const m of [...(request?.messages ?? [])].reverse()) {
     if (m.role !== 'tool') continue;
@@ -144,13 +144,13 @@ function readBlobId(request, path) {
 
 function orchestratorSteps() {
   return [
-    // Turn 1 — create.
+    // Turn 1 - create.
     tool('core.workspace_info', {}),
     tool('core.fs_write', { path: 'snake.py', content: GAME_V1, expected_blob_id: '' }),
     tool('core.fs_write', { path: 'test_snake.py', content: TESTS_V1, expected_blob_id: '' }),
     tool('core.exec', { argv: ['python3', 'test_snake.py'] }),
     say(ANSWER_1),
-    // Turn 2 — change what turn 1 wrote.
+    // Turn 2 - change what turn 1 wrote.
     tool('core.fs_read', { path: 'snake.py' }),
     tool('core.fs_write', (req) => ({
       path: 'snake.py', content: GAME_V2, expected_blob_id: readBlobId(req, 'snake.py'),
@@ -177,16 +177,16 @@ function pipelineScripts() {
         say('Plan: jedno zadanie.'),
       ],
     },
-    { match: 'Jesteś krytykiem', repeat: true, steps: [say('Sprawdziłem — BEZ UWAG.')] },
+    { match: 'Jesteś krytykiem', repeat: true, steps: [say('Sprawdziłem - BEZ UWAG.')] },
     {
       match: 'Piszesz kod',
       steps: [
         tool('core.task_list', {}),
         tool('core.task_update', { ordinal: 1, status: 'done' }),
-        say('Zadanie zrobione w turze orkiestratora — odhaczyłem je.'),
+        say('Zadanie zrobione w turze orkiestratora - odhaczyłem je.'),
         tool('core.task_list', {}),
         tool('core.task_update', { ordinal: 1, status: 'done' }),
-        say('Zadanie zrobione w turze orkiestratora — odhaczyłem je.'),
+        say('Zadanie zrobione w turze orkiestratora - odhaczyłem je.'),
       ],
     },
     {
@@ -291,7 +291,7 @@ async function assertVisibleWhileRunning(page, turn, firstTool) {
   const early = secondsOf(await nowLine(page));
   await page.waitForTimeout(2_200);
   const later = await nowLine(page);
-  // Either the clock moved, or the turn moved on to a tool — both show life.
+  // Either the clock moved, or the turn moved on to a tool - both show life.
   if (/myśli…|thinking…/.test(later)) {
     expect(secondsOf(later), `the clock froze: "${later}"`).toBeGreaterThan(early);
   }
@@ -305,7 +305,7 @@ async function assertVisibleWhileRunning(page, turn, firstTool) {
 }
 
 /// When the agent asks for consent, the operator must still see the
-/// conversation the question is about — the card may not eat the stream.
+/// conversation the question is about - the card may not eat the stream.
 async function assertConversationVisibleWhileAsking(page) {
   const card = page.locator('#cs-session-view [data-answer]:not([hidden])');
   await expect(card, 'no consent card was raised for the write').toBeVisible({ timeout: 3 * THINK_MS });
@@ -316,7 +316,7 @@ async function assertConversationVisibleWhileAsking(page) {
     .toBeGreaterThanOrEqual(0.2 * viewport.height);
 }
 
-test.describe('Code Studio — program budowany w dwóch turach, widoczny na żywo', () => {
+test.describe('Code Studio - program budowany w dwóch turach, widoczny na żywo', () => {
   test('przygotowanie: model i workspace', async ({ page }) => {
     await loginAsAdmin(page, { port: PORT });
     await ensureNativeApp(page, 'code-studio');
@@ -358,7 +358,7 @@ test.describe('Code Studio — program budowany w dwóch turach, widoczny na ży
       .toHaveText(/accepted|zaakceptowan/i, { timeout: 15_000 });
     // The tests really ran: python's stdout came back through core.exec.
     expect(await execOutputOnScreen(page)).toContain('wszystkie testy przeszły (3)');
-    // What the agent answered is on screen — not only that its run ended.
+    // What the agent answered is on screen - not only that its run ended.
     await expect(view.getByText(ANSWER_1, { exact: false }).first()).toBeVisible({ timeout: 15_000 });
     expect(await readWorktreeFile(page, scope(), 'snake.py')).toBe(GAME_V1);
     expect(await readWorktreeFile(page, scope(), 'test_snake.py')).toBe(TESTS_V1);

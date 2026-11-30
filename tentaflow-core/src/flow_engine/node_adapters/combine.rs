@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/combine.rs
-// Opis: CombineNodeAdapter — fan-in node. Konsumuje N incoming edges z
+// Opis: CombineNodeAdapter - fan-in node. Konsumuje N incoming edges z
 //       roznych branchy flow, czeka az wszystkie wygeneruja envelope, laczy
 //       ich tekstowa reprezentacje w jeden output (FlowValue::Text). Zwolniony
 //       z R4 (1-input-edge) w validation.rs.
 //
 //       Metadane (session_id w envelope.meta + ctx.session_id, conversation
-//       history, system_prompts) bierze z pierwszego inputu — wszystkie
+//       history, system_prompts) bierze z pierwszego inputu - wszystkie
 //       branche zaczynaja od tego samego triggera, wiec metadane sa zwykle
 //       identyczne. Payload nadpisany na zlepiony tekst, artifacts z
 //       pierwszego inputu zachowane. Variables z wszystkich live branchy
@@ -47,7 +47,7 @@ impl NodeAdapter for CombineNodeAdapter {
 
     fn input_ports(&self) -> Vec<PortSpec> {
         // Combine akceptuje wszystko (text, json, audio z pre-text bridge,
-        // image z OCR itd.) — kazdy input mapowany na text representation
+        // image z OCR itd.) - kazdy input mapowany na text representation
         // przez `flow_value_to_text`.
         vec![PortSpec::new("in", FlowDataType::Any)]
     }
@@ -81,7 +81,7 @@ impl NodeAdapter for CombineNodeAdapter {
         let mut sorted: Vec<&NodeInput> = inputs.iter().collect();
         sorted.sort_by(|a, b| a.from_node_id.cmp(&b.from_node_id));
 
-        // Puste czlony odfiltrowane — inaczej audio (renderowane do "") albo
+        // Puste czlony odfiltrowane - inaczej audio (renderowane do "") albo
         // Empty payload zostawialy wiszace separatory w prompcie LLM.
         let parts: Vec<String> = sorted
             .iter()
@@ -90,14 +90,14 @@ impl NodeAdapter for CombineNodeAdapter {
             .collect();
         let joined = parts.join(separator);
 
-        // Bierzemy envelope z pierwszego (po sortowaniu) brancha jako baze —
+        // Bierzemy envelope z pierwszego (po sortowaniu) brancha jako baze -
         // niesie session_id w meta, conversation context, artifacts. Pozostali
         // branche maja zwykle te same metadane (wspolny trigger), wiec ich
         // meta nie laczymy zeby uniknac konfliktu duplikatow.
         let mut out = (*sorted[0].envelope).clone();
         out.payload = FlowValue::Text(joined);
         // Variables z wszystkich live branchy scalane per-key polityka (§3.12).
-        // Skipped poprzednicy nie maja outputu, wiec build_inputs ich pomija —
+        // Skipped poprzednicy nie maja outputu, wiec build_inputs ich pomija -
         // tu sa tylko zywe wejscia. Bez wejsc lub w liniowym flow (1 wejscie)
         // to passthrough variables pierwszego brancha. Deterministyczna
         // kolejnosc po from_node_id zachowana przez `sorted`.
@@ -116,7 +116,7 @@ impl NodeAdapter for CombineNodeAdapter {
 /// Text representation of one incoming envelope. A textual payload wins;
 /// otherwise the text travels in the trigger's multimodal seed artifacts
 /// (`input_{n}`, e.g. payload=Audio with the typed message in `input_0`), so
-/// the first textual one in key order is used — without it the message would
+/// the first textual one in key order is used - without it the message would
 /// vanish because Audio renders to "". Blob placeholders stay the last resort.
 fn envelope_text(env: &FlowEnvelope) -> String {
     if is_textual(&env.payload) {
@@ -147,7 +147,7 @@ fn flow_value_to_text(v: &FlowValue) -> String {
         FlowValue::Empty => String::new(),
         FlowValue::Text(s) => s.clone(),
         FlowValue::Json(j) => j.to_string(),
-        // Audio NIE jest inline'owane do tekstu — w pipeline audio→tekst zawsze
+        // Audio NIE jest inline'owane do tekstu - w pipeline audio→tekst zawsze
         // idzie przez STT, a surowy placeholder "<audio: ...>" w prompcie LLM to
         // smiec (text LLM nic z nim nie zrobi). Zwracamy "" → combine je odfiltruje.
         FlowValue::Audio { .. } => String::new(),
@@ -458,7 +458,7 @@ mod tests {
     #[tokio::test]
     async fn combine_last_wins_policy_resolves_conflict() {
         let adapter = CombineNodeAdapter::new();
-        // Sorted by from_node_id: a then b — b wins.
+        // Sorted by from_node_id: a then b - b wins.
         let inputs = vec![
             input_with_vars("a", "full", &[("k", FlowValue::Text("one".into()))]),
             input_with_vars("b", "full", &[("k", FlowValue::Text("two".into()))]),

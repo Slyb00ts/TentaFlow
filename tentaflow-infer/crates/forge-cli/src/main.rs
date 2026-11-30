@@ -1,4 +1,4 @@
-// ===== File: main.rs — `forge` CLI: serve an OpenAI API, run one-shot generation, benchmark =====
+// ===== File: main.rs - `forge` CLI: serve an OpenAI API, run one-shot generation, benchmark =====
 
 mod bench;
 mod config;
@@ -59,7 +59,7 @@ enum Command {
         #[arg(long)]
         dir: Option<PathBuf>,
     },
-    /// Report what each visible device can actually do — the facts kernel
+    /// Report what each visible device can actually do - the facts kernel
     /// selection is allowed to depend on.
     Caps,
     /// Serve an OpenAI-compatible HTTP API for one model.
@@ -85,7 +85,7 @@ enum Command {
         /// Prompt tokens one sequence may prefill per scheduler iteration
         /// (larger = better TTFT and throughput, smaller = better decode ITL
         /// of the other active sequences during a long prefill; measured C=16
-        /// p1024 sweet spot is 1024 — 628 tok/s vs 606 @512 and 499 @256).
+        /// p1024 sweet spot is 1024 - 628 tok/s vs 606 @512 and 499 @256).
         #[arg(long, default_value_t = config::DEFAULT_PREFILL_CHUNK)]
         prefill_chunk: usize,
         /// KV cache pages (32 tokens each) shared by all sequences. Raised to
@@ -100,7 +100,7 @@ enum Command {
         #[arg(long, default_value_t = 0.0)]
         weights_pool_gb: f64,
         /// Wagi, które nie mieszczą się w VRAM, trafiają do pamięci przypiętej
-        /// hosta — GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
+        /// hosta - GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
         /// Budżet w GiB; 0 wyłącza, więc brak miejsca w VRAM jest błędem.
         #[arg(long = "weight-host-gb", default_value_t = 0.0)]
         weight_host_gb: f64,
@@ -120,7 +120,7 @@ enum Command {
         #[arg(long)]
         embed_model: Option<PathBuf>,
         /// KV cache mode: f16 | fp8 | rot4 | rot3 (fp8 halves KV bytes; rot4/rot3
-        /// are rotational low-bit — rot4 recommended, rot3 lossier).
+        /// are rotational low-bit - rot4 recommended, rot3 lossier).
         #[arg(long = "kv-cache", default_value = "f16")]
         kv_cache: String,
         /// Rot modes: most-recent tokens kept at f16 fidelity (SPEC default 128).
@@ -195,7 +195,7 @@ enum Command {
         #[arg(long = "weights-pool-gb", default_value_t = 0.0)]
         weights_pool_gb: f64,
         /// Wagi, które nie mieszczą się w VRAM, trafiają do pamięci przypiętej
-        /// hosta — GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
+        /// hosta - GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
         /// Budżet w GiB; 0 wyłącza, więc brak miejsca w VRAM jest błędem.
         #[arg(long = "weight-host-gb", default_value_t = 0.0)]
         weight_host_gb: f64,
@@ -236,7 +236,7 @@ enum Command {
         #[arg(long = "weights-pool-gb", default_value_t = 0.0)]
         weights_pool_gb: f64,
         /// Wagi, które nie mieszczą się w VRAM, trafiają do pamięci przypiętej
-        /// hosta — GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
+        /// hosta - GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
         /// Budżet w GiB; 0 wyłącza, więc brak miejsca w VRAM jest błędem.
         #[arg(long = "weight-host-gb", default_value_t = 0.0)]
         weight_host_gb: f64,
@@ -246,7 +246,7 @@ enum Command {
         #[arg(long = "weight-spill-dir")]
         weight_spill_dir: Option<std::path::PathBuf>,
         /// KV cache mode: f16 | fp8 | rot4 | rot3 (fp8 halves KV bytes; rot4/rot3
-        /// are rotational low-bit — rot4 recommended, rot3 lossier).
+        /// are rotational low-bit - rot4 recommended, rot3 lossier).
         #[arg(long = "kv-cache", default_value = "f16")]
         kv_cache: String,
         /// Rot modes: most-recent tokens kept at f16 fidelity (SPEC default 128).
@@ -359,7 +359,7 @@ enum Command {
         #[arg(long = "weights-pool-gb", default_value_t = 0.0)]
         weights_pool_gb: f64,
         /// Wagi, które nie mieszczą się w VRAM, trafiają do pamięci przypiętej
-        /// hosta — GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
+        /// hosta - GPU czyta je wprost przez PCIe (~28 GB/s zamiast ~500 GB/s).
         /// Budżet w GiB; 0 wyłącza, więc brak miejsca w VRAM jest błędem.
         #[arg(long = "weight-host-gb", default_value_t = 0.0)]
         weight_host_gb: f64,
@@ -369,7 +369,7 @@ enum Command {
         #[arg(long = "weight-spill-dir")]
         weight_spill_dir: Option<std::path::PathBuf>,
         /// KV cache mode: f16 | fp8 | rot4 | rot3 (fp8 halves KV bytes; rot4/rot3
-        /// are rotational low-bit — rot4 recommended, rot3 lossier).
+        /// are rotational low-bit - rot4 recommended, rot3 lossier).
         #[arg(long = "kv-cache", default_value = "f16")]
         kv_cache: String,
         /// Rot modes: most-recent tokens kept at f16 fidelity (SPEC default 128).
@@ -832,7 +832,7 @@ fn enable_tp_ffn_with(
         return Ok(());
     }
     // Karta wspierająca trzyma WYŁĄCZNIE fragmenty FFN i garść buforów roboczych
-    // — żadnego KV, bo uwaga zostaje na karcie modelu. Domyślna pula z
+    // - żadnego KV, bo uwaga zostaje na karcie modelu. Domyślna pula z
     // `--weights-pool-gb 0` to jeden gibibajt, czyli mniej niż połowa FFN
     // dwudziestosiedmiomiliardowego modelu, więc bez tego podział kończy się
     // brakiem pamięci przy pierwszej warstwie.
@@ -1099,7 +1099,7 @@ fn pool_reserve_bytes(kv_bytes: usize, activation_bytes: usize) -> Result<usize>
 }
 
 /// Baza plus część rosnąca z liczbą linii: verifier i prefill trzymają bufory na
-/// sekwencję, a stała nie zależała od niczego — przy 32 liniach brakowało pamięci.
+/// sekwencję, a stała nie zależała od niczego - przy 32 liniach brakowało pamięci.
 /// Pierścień nie zwalnia, więc podłoga rośnie do 1/32 wolnej pamięci karty.
 fn activation_pool_bytes(hybrid: bool, max_active: usize, free_vram: usize) -> usize {
     (if hybrid { 9usize << 27 } else { 1usize << 30 }).max(free_vram / 32)
@@ -1167,7 +1167,7 @@ fn load_for_serve(
         0
     };
     // Clamp the requested weights pool so weights + KV + activations always fit
-    // free VRAM — a large --ctx grows KV and must not OOM the pool arenas.
+    // free VRAM - a large --ctx grows KV and must not OOM the pool arenas.
     let pools = |ordinal: usize| -> Result<PoolSizes> {
         let free = gpu::free_vram(ordinal).context("query free VRAM")?;
         let activations = activation_pool_bytes(desc.params.ssm.is_some(), max_active, free);
@@ -1289,7 +1289,7 @@ fn host_offload_headroom() -> usize {
 
 /// Dobiera budżet RAM i katalog zrzutu, gdy wagi nie mieszczą się w VRAM.
 /// Jawne `--weight-host-gb` / `--weight-spill-dir` mają pierwszeństwo i nie są
-/// ruszane — automat działa tylko tam, gdzie użytkownik nic nie podał.
+/// ruszane - automat działa tylko tam, gdzie użytkownik nic nie podał.
 fn resolve_offload(
     path: &Path,
     vram_weights_pool: usize,
@@ -1320,7 +1320,7 @@ fn resolve_offload(
         None => Some(default_spill_dir()?),
     };
     eprintln!(
-        "wagi {} MiB nie mieszczą się w puli VRAM {} MiB — RAM {} MiB{}",
+        "wagi {} MiB nie mieszczą się w puli VRAM {} MiB - RAM {} MiB{}",
         needed >> 20,
         vram_weights_pool >> 20,
         host >> 20,
@@ -1332,7 +1332,7 @@ fn resolve_offload(
     Ok((host, spill))
 }
 
-/// Katalog zrzutu wag na dysku. Trafia do cache użytkownika, nie do `/tmp` —
+/// Katalog zrzutu wag na dysku. Trafia do cache użytkownika, nie do `/tmp` -
 /// `/tmp` bywa tmpfs w RAM, więc zrzut „na dysk" zjadłby tę samą pamięć.
 fn default_spill_dir() -> Result<std::path::PathBuf> {
     let base = std::env::var_os("XDG_CACHE_HOME")
@@ -1385,7 +1385,7 @@ fn load_auto(
     // cale wagi, a strony KV zapelniaja sie dopiero wraz z dlugoscia sekwencji,
     // wiec oddanie rezydentnych wag za wiekszy kontekst jest zawsze zla
     // zamiana: Qwen3.6-27B na karcie 20 GiB schodzil tak do 1,6 GiB w VRAM i
-    // czytal 89% wag przez PCIe. Kontekst podany recznie zostaje nietkniety —
+    // czytal 89% wag przez PCIe. Kontekst podany recznie zostaje nietkniety -
     // to wybor uzytkownika.
     let mut max_seq_len = max_seq_len;
     let mut ctx_pages = ctx_pages;
@@ -1413,7 +1413,7 @@ fn load_auto(
         if max_seq_len < full_seq_len {
             eprintln!(
                 "kontekst zmniejszony z {full_seq_len} do {max_seq_len} tokenow, zeby wagi \
-                 ({} MiB) zostaly w VRAM — podaj --ctx, zeby wymusic wiekszy",
+                 ({} MiB) zostaly w VRAM - podaj --ctx, zeby wymusic wiekszy",
                 needed >> 20
             );
         }
@@ -1430,7 +1430,7 @@ fn load_auto(
     let hal_kv = layout.bytes;
     // Podział na rangi: każda karta dostaje pule liczone z WŁASNEJ wolnej
     // pamięci, bo trzyma swój fragment wag i swój fragment KV. Karty otwierają
-    // się tutaj, a dostęp P2P nad nimi dopiero po zbudowaniu modeli — inaczej
+    // się tutaj, a dostęp P2P nad nimi dopiero po zbudowaniu modeli - inaczej
     // każda karta płaciłaby drugim kompletem pul.
     let pools = |ordinal: usize| -> Result<PoolSizes> {
         let weights = if weights_pool_gb > 0.0 {
@@ -1451,7 +1451,7 @@ fn load_auto(
     };
     let config = |weights: usize| -> Result<ModelConfig> {
         // Wagi, które nie mieszczą się w puli VRAM, mają zjechać do RAM, a potem
-        // na NVMe — automatycznie. Bez tego model większy od karty kończy się
+        // na NVMe - automatycznie. Bez tego model większy od karty kończy się
         // błędem pamięci, mimo że w maszynie jest i RAM, i dysk.
         let (weight_host_budget, weight_spill_dir) =
             resolve_offload(path, weights, weight_host_gb, weight_spill_dir.clone())?;
@@ -1673,7 +1673,7 @@ fn cmd_onnx_run(model_path: &Path, samples: usize, sr: i64, signal: &str) -> Res
         .all(|n| inputs.iter().any(|i| i == n));
     if !is_vad {
         println!(
-            "\nparsed {} nodes; no Silero VAD input signature (input/state/sr) — \
+            "\nparsed {} nodes; no Silero VAD input signature (input/state/sr) - \
              pass such a model to run it on the GPU.",
             model.graph.node.len()
         );
@@ -2010,7 +2010,7 @@ fn cmd_run(
 ) -> Result<()> {
     // Ustawienia domyślne bierze profil modelu; flagi CLI je nadpisują. Bez tego
     // `forge run <model> "<prompt>"` losowałby przy temperaturze 0,7 i podawał
-    // surowy prompt modelowi instrukcyjnemu — jedno i drugie wygląda jak awaria
+    // surowy prompt modelowi instrukcyjnemu - jedno i drugie wygląda jak awaria
     // modelu, a jest tylko złym ustawieniem domyślnym.
     let profile =
         forge_engine::model_profile::resolve(&forge_engine::model_profile::identify(model_path));
@@ -2139,12 +2139,12 @@ fn cmd_run(
 ///
 /// Wątek trzyma model i zasoby urządzenia. Bez dołączenia go proces wychodzi w
 /// chwili, gdy on jeszcze je zwalnia, a sterownik GPU jest już w trakcie własnej
-/// rozbiórki — na ROCm kończy się to uszkodzeniem sterty hosta.
+/// rozbiórki - na ROCm kończy się to uszkodzeniem sterty hosta.
 fn shutdown_engine(engine: EngineHandle) -> Result<()> {
     engine.shutdown().map_err(|e| anyhow::anyhow!(e))
 }
 
-/// Held-out passage for the perplexity gate — deliberately DISTINCT from the
+/// Held-out passage for the perplexity gate - deliberately DISTINCT from the
 /// W4A8 calibration text, so the score measures generalization, not overfit to
 /// calibration statistics.
 const PPL_HELDOUT_TEXT: &str = "\
@@ -2300,7 +2300,7 @@ impl KvPoolProbe<'_> {
 }
 
 /// Zgłasza operatorowi, że szybki prefill FP8 wypadł WYŁĄCZNIE przez budżet
-/// puli wag — wcześniej ten przypadek był nieodróżnialny od braku wsparcia
+/// puli wag - wcześniej ten przypadek był nieodróżnialny od braku wsparcia
 /// sprzętowego i cicho zostawiał serwer na wolniejszym prefillu NVFP4.
 fn report_fp8_pool_shortfall(
     label: &str,
@@ -2324,14 +2324,14 @@ fn report_fp8_pool_shortfall(
     );
     eprintln!(
         "{label}: paczki FP8 wymagają {:.2} GiB, pula wag ma {:.2} GiB (brakuje {:.2} GiB) \
-         — prefill zostaje na wolniejszej ścieżce; {remedy}",
+         - prefill zostaje na wolniejszej ścieżce; {remedy}",
         gib(required),
         gib(available),
         gib(deficit)
     );
 }
 
-/// `auto_gguf_fp8` (serve, run, bench — everything except `ppl`, which is a
+/// `auto_gguf_fp8` (serve, run, bench - everything except `ppl`, which is a
 /// quality gate documented to run exactly the GEMM `FORGE_GEMM` names): with
 /// FORGE_GEMM unset, a dense GGUF model on
 /// an fp8-native device whose projection shapes all have committed Modular fp8
@@ -2603,11 +2603,11 @@ fn cmd_bench(
         } = outcome;
         // Prefill mierzy się po PEŁNYM promptcie. Trafienie w cache prefiksów
         // przelicza tylko rozbieżny ogon, a czas nadal dzielilibyśmy przez całą
-        // długość promptu — stąd zawyżone tok/s (zmierzone 44 537 zamiast 14 775
+        // długość promptu - stąd zawyżone tok/s (zmierzone 44 537 zamiast 14 775
         // na Mistralu-7B Q4_K_M). Dlatego to błąd, nie ostrzeżenie.
         if cache_read_tokens != 0 {
             bail!(
-                "cache prefiksów obsłużył {cache_read_tokens} z {prompt_len} tokenów promptu w powtórzeniu {rep}; przepustowość prefillu byłaby zawyżona — uruchom benchmark z --prefix-cache off"
+                "cache prefiksów obsłużył {cache_read_tokens} z {prompt_len} tokenów promptu w powtórzeniu {rep}; przepustowość prefillu byłaby zawyżona - uruchom benchmark z --prefix-cache off"
             );
         }
         let run_sha256 = bench::sha256_ids(&generated_ids);

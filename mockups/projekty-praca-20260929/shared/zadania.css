@@ -1,9 +1,9 @@
 /* =============================================================================
-   Zadania — style przeniesione 1:1 z mockups/projekty-20260723/z01-zadania.html (oryginalny
+   Zadania - style przeniesione 1:1 z mockups/projekty-20260723/z01-zadania.html (oryginalny
    wygląd listy i tablicy). Nowe ekrany Zadań używają tych samych klas.
    ============================================================================= */
 
-  /* Z01 — drobiazgi ekranowe (reszta z shared) */
+  /* Z01 - drobiazgi ekranowe (reszta z shared) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
@@ -79,7 +79,7 @@
   .kc-head .kc-add:hover { color: var(--accent-2); border-color: var(--accent-1); }
   .kc-head .kc-add .icon { width: 13px; height: 13px; }
 
-  /* karta kanban — nagłówek z typem + menu, meta */
+  /* karta kanban - nagłówek z typem + menu, meta */
   .kanban-card.crit { border-left: 3px solid var(--danger); }
   .kanban-card .kk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .kanban-card .kk-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }

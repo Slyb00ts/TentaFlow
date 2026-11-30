@@ -1,9 +1,9 @@
 // =============================================================================
-// File: ui_v1/mod.rs — typed UI catalog v1 client (canonical CBOR over
+// File: ui_v1/mod.rs - typed UI catalog v1 client (canonical CBOR over
 // the `ui_render_cbor` host function)
 //
 // Rust addons build panels from the typed catalog structs re-exported in
-// [`components_g`] (generated — see ./scripts/gen-rust.sh), wrap them in a
+// [`components_g`] (generated - see ./scripts/gen-rust.sh), wrap them in a
 // spec `UiPayload` (PanelShell / SlotContent / StatePatch / …) and send the
 // canonical CBOR bytes to the host with [`render`]. Encoding goes through
 // `tentaflow-sdk-spec`'s own minicbor encoders, so the wire bytes are

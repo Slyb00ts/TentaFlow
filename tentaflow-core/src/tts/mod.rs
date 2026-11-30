@@ -1,20 +1,20 @@
 // =============================================================================
 // Plik: tts/mod.rs
-// Opis: Embedded TTS engines — wkompilowane bezposrednio w binarke przez
+// Opis: Embedded TTS engines - wkompilowane bezposrednio w binarke przez
 //       Cargo features. Symetria do `inference/` (LLM) i `stt/` (Whisper).
 //
 //       Aktualnie wspierane:
 //         - `inference-sherpa` (sherpa-onnx VITS Piper)
-//         - apple-tts (AVSpeechSynthesizer, ZAWSZE na macOS/iOS — bez feature flag)
+//         - apple-tts (AVSpeechSynthesizer, ZAWSZE na macOS/iOS - bez feature flag)
 //         - `inference-mlx-kokoro` (Kokoro 82M przez mlx-swift, macOS/iOS)
 // =============================================================================
 
 /// Cache regul czyszczenia TTS (emoji strip + reguly z `tts_cleaning_rules`).
-/// Modul niezalezny od backendu — uzywany przez routing/tts.rs przed dispatch
+/// Modul niezalezny od backendu - uzywany przez routing/tts.rs przed dispatch
 /// oraz przez flow_engine adapter `tts_clean`.
 pub mod clean_cache;
 
-// Pure file I/O (Piper phoneme map -> sherpa tokens.txt) — kept outside the
+// Pure file I/O (Piper phoneme map -> sherpa tokens.txt) - kept outside the
 // `inference-sherpa` gate so the logic and its tests build without linking
 // the native sherpa-onnx library.
 pub mod piper_tokens;
@@ -22,7 +22,7 @@ pub mod piper_tokens;
 #[cfg(feature = "inference-sherpa")]
 pub mod sherpa;
 
-// Apple TTS jest ZAWSZE skompilowany na macOS/iOS — bez feature flag.
+// Apple TTS jest ZAWSZE skompilowany na macOS/iOS - bez feature flag.
 // AVSpeechSynthesizer to systemowy silnik, nie wymaga zewnetrznych deps,
 // uzytkownik nie ma jak go wylaczyc i nie powinien.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -94,7 +94,7 @@ pub trait TtsEngine: Send + Sync {
 }
 
 // =============================================================================
-// TtsManager — analog SttManager. Trzyma zarejestrowane engine'y po nazwie i
+// TtsManager - analog SttManager. Trzyma zarejestrowane engine'y po nazwie i
 // pozwala routerowi syntezowac przez wybrany backend.
 // =============================================================================
 
@@ -137,7 +137,7 @@ impl TtsManager {
     }
 
     /// Wybiera silnik po `engine_id` i wykonuje synteze. Jezeli silnik nie
-    /// jest zarejestrowany, zwraca blad — caller (router) moze wtedy
+    /// jest zarejestrowany, zwraca blad - caller (router) moze wtedy
     /// fallbackowac na zewnetrzny QUIC TTS sidecar.
     pub fn synthesize(
         &self,
@@ -165,7 +165,7 @@ impl Default for TtsManager {
 }
 
 /// Laduje embedded silnik TTS do `shared_tts_manager()` pod kluczem
-/// `engine_id` (== manifest `engine.id`) — tego samego klucza uzywa
+/// `engine_id` (== manifest `engine.id`) - tego samego klucza uzywa
 /// `ModelRuntimeExecutor::execute_tts` w `synthesize`. Idempotentne: gdy
 /// silnik juz zarejestrowany, no-op (tani read-check przed pobraniem modelu).
 ///
@@ -175,7 +175,7 @@ impl Default for TtsManager {
 /// apple-tts to logiczny voice id (glosy systemowe, bez pobierania).
 // Gdy build nie ma zadnego embedded TTS engine (brak inference-sherpa /
 // inference-mlx-kokoro i nie macOS/iOS), `match` ma tylko arm `other =>
-// bail!`, ktory diverguje — caly load-body jest wtedy legalnie martwy, a
+// bail!`, ktory diverguje - caly load-body jest wtedy legalnie martwy, a
 // `model_repo` nieuzywany. Allow zawezony dokladnie do tego configu.
 #[cfg_attr(
     not(any(
@@ -210,7 +210,7 @@ pub async fn ensure_embedded_engine_loaded(
                 .await
                 .with_context(|| format!("prepare sherpa model '{model_repo}'"))?;
             let mut e = sherpa::SherpaTtsEngine::new();
-            // Wielogłosowe repo (np. WitoldG/polish_piper_models) — wybierz voice
+            // Wielogłosowe repo (np. WitoldG/polish_piper_models) - wybierz voice
             // pasujacy do presetu, inaczej `load_model` bierze pierwszy z dysku.
             e.set_voice_hint(voice_hint);
             <sherpa::SherpaTtsEngine as TtsEngine>::load_model(&mut e, &dir)
@@ -235,7 +235,7 @@ pub async fn ensure_embedded_engine_loaded(
                 .await
                 .with_context(|| format!("prepare supertonic model '{model_repo}'"))?;
             let mut e = supertonic::SupertonicTtsEngine::new();
-            // Voice preset (M1/F2/...) z presetu deployu — bez podpowiedzi
+            // Voice preset (M1/F2/...) z presetu deployu - bez podpowiedzi
             // silnik bierze pierwszy dostepny voice_style z dysku.
             e.set_voice_hint(voice_hint);
             <supertonic::SupertonicTtsEngine as TtsEngine>::load_model(&mut e, &dir)
@@ -254,14 +254,14 @@ pub async fn ensure_embedded_engine_loaded(
             Box::new(e)
         }
         other => anyhow::bail!(
-            "embedded TTS engine '{other}' nie jest dostepny w tym buildzie \
-             (brak loadera lub wymaganego feature flag — np. inference-sherpa)"
+            "embedded TTS engine '{other}' nie jest dostępny w tym buildzie \
+             (brak loadera lub wymaganego feature flag - np. inference-sherpa)"
         ),
     };
 
     let mgr = shared_tts_manager();
     let mut guard = mgr.write().await;
-    // Double-check pod write lockiem — inny task mogl zarejestrowac w trakcie
+    // Double-check pod write lockiem - inny task mogl zarejestrowac w trakcie
     // pobierania/ladowania modelu.
     if !guard.has(engine_id) {
         guard.register(engine_id.to_string(), engine);

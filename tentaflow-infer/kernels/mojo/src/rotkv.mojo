@@ -1,8 +1,8 @@
-# ===== File: rotkv.mojo — rotational low-bit KV cache: pack + dual-region decode attention =====
+# ===== File: rotkv.mojo - rotational low-bit KV cache: pack + dual-region decode attention =====
 # Production kernels for the `rot4`/`rot3` KV cache modes (SPEC.md §5.5). Builds
 # on the committed rotquant.mojo core (Walsh-Hadamard rotation R = H/sqrt(d),
 # orthogonal AND self-inverse) so K is stored ROTATED+quantized and only q is
-# rotated at read time — (R·q)·(R·k) = q·k. V is stored rotated+quantized and
+# rotated at read time - (R·q)·(R·k) = q·k. V is stored rotated+quantized and
 # the attention output accumulator is inverse-rotated once per (seq,head) at the
 # end (R self-inverse). Codes are packed densely (4-bit: 2/byte; 3-bit: 8 codes
 # per 3 bytes) with one f16 amax scale per (token, head).
@@ -11,7 +11,7 @@
 # token is packed into the low-bit store AND its ROTATED f16 vector is written to
 # a small per-layer residual ring (`ring_slots` most-recent positions). Decode
 # attention reads the ring (higher-fidelity rotated f16) for the recent window
-# and the packed store for everything older — a single online-softmax pass in
+# and the packed store for everything older - a single online-softmax pass in
 # rotated space, so the ring merge needs no separate accumulator. The ring is
 # stored ROTATED, exactly like the packed store after dequant, so both regions
 # feed one rotated accumulator that is inverse-rotated once at the end.
@@ -162,7 +162,7 @@ def _pack_vec_ring[head_dim: Int, bits: Int](
 # `start` of a densely packed low-bit vector, returned as an f32 SIMD fragment
 # (rotated space). One lane owns the run [start, start+epl); with the contiguous
 # lane layout (start = lane*epl) 4-bit reads epl/2 bytes (2 codes each) and 3-bit
-# reads one 3-byte group (8 codes) and shifts out its slice — a group of codes
+# reads one 3-byte group (8 codes) and shifts out its slice - a group of codes
 # per load, never a byte read per element. `scale` is the vector's f16 amax
 # scale. Requires start even (4-bit) and the run within one 8-code group (3-bit),
 # both guaranteed by start = lane*(head_dim/32) for head_dim in {64,128,256}.
@@ -205,7 +205,7 @@ def _unpack_frag[bits: Int, epl: Int](
 # position-independent so the whole rot decode step can be CUDA-graph captured
 # and replayed across tokens. Grid (T, n_kv_heads); thread 0 of each block owns
 # one (token, head) vector. Used by both the prefill append and the decode
-# eviction path — the residual window keeps the recent tokens at f16 while the
+# eviction path - the residual window keeps the recent tokens at f16 while the
 # packed store holds the full history for reclaim.
 # ---------------------------------------------------------------------------
 def kv_pack_rot[head_dim: Int, bits: Int](
@@ -505,7 +505,7 @@ def attn_decode_combine_rot[head_dim: Int](
 
 # ---------------------------------------------------------------------------
 # attn_prefill_rot: causal prefill attention for a chunk of T query tokens over
-# the packed rotational store (older-region only — the ring's recent window
+# the packed rotational store (older-region only - the ring's recent window
 # would be overwritten within a chunk, so prefill reads the full-history packed
 # store, matching the committed prompt fidelity). Query token `tok` attends
 # positions 0..base_pos+tok. Grid (T, n_q_heads); block 32 (one warp per query,

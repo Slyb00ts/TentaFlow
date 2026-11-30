@@ -2,7 +2,7 @@
 // File: sdk-runtime/specialized-media-renderer.test.js
 // Description: Tests for VideoStream (0x0604), LiveCameraTile (0x0605),
 // MapView (0x0606), CodeEditor (0x0607), Terminal (0x0608), Audio (0x0609),
-// IFrame (0x060A) — chunk 3.3g.
+// IFrame (0x060A) - chunk 3.3g.
 // =============================================================================
 
 import './_dom-test-harness.js';

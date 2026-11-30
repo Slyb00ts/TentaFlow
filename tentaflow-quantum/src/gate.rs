@@ -1,4 +1,4 @@
-// ===== File: gate.rs — the supported gate set, its matrices and algebraic operations =====
+// ===== File: gate.rs - the supported gate set, its matrices and algebraic operations =====
 
 use num_complex::Complex64;
 use serde::{Deserialize, Serialize};

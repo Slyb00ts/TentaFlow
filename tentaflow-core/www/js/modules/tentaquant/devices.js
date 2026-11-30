@@ -1,15 +1,15 @@
-// ===== File: modules/tentaquant/devices.js — Q09, the Urządzenia tab of one laboratory =====
+// ===== File: modules/tentaquant/devices.js - Q09, the Urządzenia tab of one laboratory =====
 //
 // The tab says where a circuit can be computed TODAY, and it says only what
 // `Target::List` answers: the browser (T0) and Core on each node of the fleet
 // (T1), with the qubit ceiling the laboratory's settings give each of them, the
-// precision and — when a target is refused — the server's own sentence for why.
+// precision and - when a target is refused - the server's own sentence for why.
 // The memory a state vector needs at the ceiling is derived from those two
 // numbers (`stateMemoryBytes`), never typed in.
 //
 // The second half is the `device="auto"` rule of plan §5.3 asked live: the
 // rule is evaluated by Core (`Target::Resolve`), so this view only puts the
-// question and prints the answer — the same one a run started from the Studio
+// question and prints the answer - the same one a run started from the Studio
 // or an SDK call would get.
 //
 // What the mockup shows and this does NOT build: GPU, Python and QPU tiers, the
@@ -46,7 +46,7 @@ export function probeState(patch = {}) {
 // ---------------------------------------------------------------------------
 
 /// A width typed into the control, held to what the rule can be asked: a whole
-/// number from 1 to [`PROBE_MAX_QUBITS`]. Anything else is the previous value —
+/// number from 1 to [`PROBE_MAX_QUBITS`]. Anything else is the previous value -
 /// half-typed input must not send a question about 0 qubits.
 export function clampProbeQubits(value, fallback) {
   const n = Math.trunc(Number(value));
@@ -66,8 +66,8 @@ export function probeRequest(state) {
 const PRECISION_LABEL = { single: 'f32', double: 'f64' };
 
 /// The cards of the target list: the browser first, then Core on each node with
-/// the node answering this request ahead of the rest. Each card is plain data —
-/// a title, who it is, whether it takes a run and why not — so the markup below
+/// the node answering this request ahead of the rest. Each card is plain data -
+/// a title, who it is, whether it takes a run and why not - so the markup below
 /// has nothing left to decide.
 export function deviceCards(list) {
   const targets = (list?.targets || []).slice();
@@ -132,7 +132,7 @@ function kpiHtml(totals) {
     <tf-stat-card label="${escapeAttr(T('devices.kpi_available'))}" icon="chip"
       value="${escapeAttr(T('devices.kpi_available_value', { n: totals.available, total: totals.total }))}"></tf-stat-card>
     <tf-stat-card label="${escapeAttr(T('devices.kpi_widest'))}" icon="atom"
-      value="${escapeAttr(totals.widest > 0 ? T('devices.qubits_value', { n: totals.widest }) : '—')}"></tf-stat-card>
+      value="${escapeAttr(totals.widest > 0 ? T('devices.qubits_value', { n: totals.widest }) : '-')}"></tf-stat-card>
     <tf-stat-card label="${escapeAttr(T('devices.kpi_nodes'))}" icon="cluster"
       value="${totals.nodes}"></tf-stat-card>
   </div>`;

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/vision_classify.rs
-// Opis: vision_classify node — multi-label condition tags per detection.
+// Opis: vision_classify node - multi-label condition tags per detection.
 //       Iterates the frame's detections (meta["detections"]), crops each
 //       placard/label/sign box and classifies that crop via the VisionDispatcher,
 //       writing the tags into the detection's `stan`. Passes the frame Image
@@ -94,7 +94,7 @@ impl NodeAdapter for VisionClassifyNodeAdapter {
             Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
                 anyhow!("vision_classify: meta[detections] not a Detection list: {e}")
             })?,
-            None => return Ok(out), // No detections to enrich — pass through.
+            None => return Ok(out), // No detections to enrich - pass through.
         };
 
         for det in detections.iter_mut() {
@@ -112,7 +112,7 @@ impl NodeAdapter for VisionClassifyNodeAdapter {
                     height: crop.height,
                     alias: alias.clone(),
                     caller_addon_id: None,
-                    // §2.5 — the run's stamp, from `ctx`.
+                    // §2.5 - the run's stamp, from `ctx`.
                     provenance: ctx.provenance(),
                 })
                 .await?;

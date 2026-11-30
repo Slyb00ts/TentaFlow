@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/org-structure/history-asof.js
 // Description: The "Stan na" control of the Drzewo tab: the chart can show the
-//   structure on another day — a planned one included — with what differs from
+//   structure on another day - a planned one included - with what differs from
 //   today marked on the cards (new, changed). It is the tree tab's own chart fed
 //   another day's answer, exactly as the edit mode feeds it its effective day; the
 //   marks are written on the model by the tab's `decorate` hook. While a day other

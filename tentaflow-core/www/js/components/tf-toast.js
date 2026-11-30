@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-toast.js
-// Description: <tf-toast> — temporary notification popup. Use the static method
+// Description: <tf-toast> - temporary notification popup. Use the static method
 //              TfToast.show({tone, title, message, duration}) to create toasts
 //              that auto-remove after a configurable duration.
 // Example: TfToast.show({ tone: 'success', title: 'Saved', message: 'Changes applied.' });

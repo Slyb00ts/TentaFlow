@@ -7,7 +7,7 @@
 //   - sparkline draw (stroke-dashoffset z policzoną długością ścieżki),
 //   - heatmap cascade (delay per cell),
 //   - animowane usuwanie elementów (leaving class + remove po klatce).
-// Wszystkie funkcje respektują prefers-reduced-motion — w trybie reduce skaczą
+// Wszystkie funkcje respektują prefers-reduced-motion - w trybie reduce skaczą
 // natychmiast do stanu finalnego, bez animacji.
 // =============================================================================
 
@@ -113,7 +113,7 @@ export function parseStatValue(text) {
 }
 
 /**
- * Stagger enter — dla każdego dziecka kontenera ustawia animation-delay i klasę
+ * Stagger enter - dla każdego dziecka kontenera ustawia animation-delay i klasę
  * sdk-animate-slide-in-up. Zwraca Promise rozwiązujący się po wszystkich
  * animacjach (z grubsza, plus baseDuration).
  */
@@ -132,7 +132,7 @@ export function staggerEnter(container, selector = ':scope > *', delayMs = 40, b
 }
 
 /**
- * Sparkline draw — liczy długość ścieżki SVG i ustawia stroke-dasharray /
+ * Sparkline draw - liczy długość ścieżki SVG i ustawia stroke-dasharray /
  * dashoffset tak by animacja sdk-sparkline-draw poprawnie pokryła całą krzywą
  * niezależnie od jej kształtu.
  */
@@ -155,7 +155,7 @@ export function animateSparklinePath(pathEl) {
 }
 
 /**
- * Cascade enter dla komórek heatmapy — każda komórka dostaje delay = idx * step.
+ * Cascade enter dla komórek heatmapy - każda komórka dostaje delay = idx * step.
  */
 export function cascadeHeatmapCells(cells, delayPerCell = 4) {
   if (!cells) return;

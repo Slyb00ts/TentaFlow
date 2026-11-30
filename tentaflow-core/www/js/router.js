@@ -5,6 +5,7 @@
 // =============================================================================
 
 import { escapeHtml } from '/js/utils.js';
+import { I18n } from '/js/i18n.js';
 
 const screens = new Map();
 let currentId = null;
@@ -64,7 +65,7 @@ export const Router = {
 
   /// Mounts a screen. Answers whether the navigation HAPPENED: the screen being
   /// left may refuse it (see `canUnmount`), and a caller that moved something
-  /// else — a tab strip, the address bar — has to put its own state back.
+  /// else - a tab strip, the address bar - has to put its own state back.
   async navigate(id, params = null) {
     const screen = screens.get(id);
     if (!screen) {
@@ -73,16 +74,16 @@ export const Router = {
     }
 
     // Zamknij osierocone overlaye (tf-window/tf-modal wizardy dopinane do
-    // <body>, poza #main) — inaczej modal „przecieka" na kolejny widok i blokuje
+    // <body>, poza #main) - inaczej modal „przecieka" na kolejny widok i blokuje
     // klikanie. Robimy to per-nawigacja, centralnie, zamiast w każdym module.
     closeStrayOverlays();
 
-    // A screen may hold work that exists nowhere else — the TentaQuant notebook
-    // keeps its cells in the view object until a save lands — and `unmount` is
+    // A screen may hold work that exists nowhere else - the TentaQuant notebook
+    // keeps its cells in the view object until a save lands - and `unmount` is
     // told, not asked. `canUnmount` is where a screen ASKS, before anything is
     // torn down; a false answer leaves the current view mounted and untouched.
     // Re-mounting the SAME screen with the SAME parameters is not leaving it,
-    // and it is not the user's move either — the shell repaints itself that way
+    // and it is not the user's move either - the shell repaints itself that way
     // after a language change, having already emptied #main, so a refusal there
     // would strand the user on a blank page. Two instances of one native app do
     // differ, though: switching laboratories leaves the notebook behind.
@@ -98,7 +99,7 @@ export const Router = {
       if (!allowed) return false;
     }
 
-    // Odpiecie poprzedniego — wspieramy oba style (`unmount` lub `cleanup`),
+    // Odpiecie poprzedniego - wspieramy oba style (`unmount` lub `cleanup`),
     // bo niektore widoki drill-down (np. mesh-detail) trzymaja interval'y i
     // sluchacze niezalezne od render/mount.
     if (currentScreen) {
@@ -118,10 +119,10 @@ export const Router = {
     // survive a reload. Without this the hash was decoration: `init()` always
     // opened the dashboard and nothing listened for a change, so refreshing
     // mid-task threw the user back to the start. `replaceState` keeps the back
-    // button meaningful — one entry per navigation, not per repaint.
+    // button meaningful - one entry per navigation, not per repaint.
     this.replaceParams(params);
 
-    // Sidebar active — drill-down views (params != null) are not sidebar items, so
+    // Sidebar active - drill-down views (params != null) are not sidebar items, so
     // the highlight stays where it was. A screen that IS an item and merely takes
     // parameters (a tab, a deep link) still moves it onto itself.
     const ownItem = params && !params.instance
@@ -146,27 +147,27 @@ export const Router = {
     const content = document.getElementById('main');
     if (!content) return true;
 
-    // Tryb 1: screen.show(params) — kontroluje render i lifecycle samodzielnie
+    // Tryb 1: screen.show(params) - kontroluje render i lifecycle samodzielnie
     // (uzywany przez mesh-detail i profile-report). Nie wymaga render/mount.
     if (typeof screen.show === 'function') {
       try {
         await screen.show(params || {});
       } catch (e) {
         console.error(`[router] show ${id} failed`, e);
-        content.innerHTML = `<div style="padding:32px;"><h3 style="color:var(--danger);">Błąd ładowania widoku</h3><pre style="color:var(--text-2);font-family:monospace;">${escapeHtml(e.message)}</pre></div>`;
+        content.innerHTML = `<div style="padding:32px;"><h3 style="color:var(--danger);">${escapeHtml(I18n.t('router.load_error'))}</h3><pre style="color:var(--text-2);font-family:monospace;">${escapeHtml(e.message)}</pre></div>`;
       }
       return true;
     }
 
-    // Tryb 2: render() + mount() — standardowe ekrany sidebar.
-    content.innerHTML = '<div style="padding:48px;text-align:center;color:var(--text-3);">Ładowanie…</div>';
+    // Tryb 2: render() + mount() - standardowe ekrany sidebar.
+    content.innerHTML = `<div style="padding:48px;text-align:center;color:var(--text-3);">${escapeHtml(I18n.t('common.loading'))}</div>`;
     try {
       const html = await screen.render(params || {});
       content.innerHTML = html;
       if (screen.mount) await screen.mount(params || {});
     } catch (e) {
       console.error(`[router] render ${id} failed`, e);
-      content.innerHTML = `<div style="padding:32px;"><h3 style="color:var(--danger);">Błąd ładowania widoku</h3><pre style="color:var(--text-2);font-family:monospace;">${escapeHtml(e.message)}</pre></div>`;
+      content.innerHTML = `<div style="padding:32px;"><h3 style="color:var(--danger);">${escapeHtml(I18n.t('router.load_error'))}</h3><pre style="color:var(--text-2);font-family:monospace;">${escapeHtml(e.message)}</pre></div>`;
     }
     return true;
   },
@@ -222,7 +223,7 @@ export const Router = {
       if (next.id === currentId && paramsKey(next.params) === paramsKey(currentParams)) return;
       const moved = await this.navigate(next.id, next.params);
       // A refused navigation leaves the OLD screen mounted, so the address bar
-      // has to name it again — otherwise the URL promises a view nobody is on.
+      // has to name it again - otherwise the URL promises a view nobody is on.
       // `oldURL` is the only reliable source: a screen may have rewritten the
       // hash itself (deep links inside one view) since the router last wrote it.
       if (!moved && ev.oldURL) window.history.replaceState(null, '', ev.oldURL);

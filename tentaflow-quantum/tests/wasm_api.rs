@@ -1,4 +1,4 @@
-// ===== File: tests/wasm_api.rs — browser-surface behaviour only wasm can assert =====
+// ===== File: tests/wasm_api.rs - browser-surface behaviour only wasm can assert =====
 //
 // `tests/wasm_parity.rs` pins the NUMBERS the simulator produces; this file pins
 // the wasm-bindgen layer around them, which exists only under the `wasm` feature
@@ -50,7 +50,7 @@ fn close(got: f64, want: f64, what: &str) {
 }
 
 /// `h; s` makes (|0> + i|1>)/sqrt(2), whose two amplitudes have their weight in
-/// DIFFERENT components — the only shape that can tell an interleaved
+/// DIFFERENT components - the only shape that can tell an interleaved
 /// `[re, im, re, im]` from a transposed `[re, re, im, im]` or a swapped pair.
 #[wasm_bindgen_test]
 fn amplitudes_cross_as_interleaved_real_then_imaginary() {

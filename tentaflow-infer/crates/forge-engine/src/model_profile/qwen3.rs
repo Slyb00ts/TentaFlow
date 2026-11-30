@@ -1,4 +1,4 @@
-// ===== File: model_profile/qwen3.rs — Qwen3 (gęsty i MoE) =====
+// ===== File: model_profile/qwen3.rs - Qwen3 (gęsty i MoE) =====
 use super::{ModelProfile, ProfileEntry};
 
 pub fn entries() -> Vec<ProfileEntry> {

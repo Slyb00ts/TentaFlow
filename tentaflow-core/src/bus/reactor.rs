@@ -1,4 +1,4 @@
-// ===== File: bus/reactor.rs — BusReactor: turns fetched TentaBus records into
+// ===== File: bus/reactor.rs - BusReactor: turns fetched TentaBus records into
 // REACTIVE flow runs (PLAN.md §6.3, M3a). Structurally mirrors `agents::
 // subagent_reactor` (cached subscription registry, `ReactorFlowDispatch`
 // reuse, `AbortOnDropHandle` lifetime, `init_global`), but the EVENT SOURCE is
@@ -6,14 +6,14 @@
 // `broadcast::Receiver`, while `ConsumerHandle::fetch` is a blocking, pull-
 // based long-poll with no equivalent notification hook (see its own doc).
 // So instead of one shared subscriber, this reactor runs one dedicated
-// background poll loop PER (flow_id, subscription) — a supervisor task
+// background poll loop PER (flow_id, subscription) - a supervisor task
 // (`reconcile`) periodically rescans the active flow set for `bus_consume`
 // entries and starts/stops per-subscription tasks to match.
 //
 // No dedup window (unlike `subagent_reactor`): a broadcast ring can replay or
 // lag-skip the SAME event, but a poll cycle only ever fetches records AFTER
 // its handle's cursor, so there is no duplicate-event source to guard against
-// here — redelivery on failure is the intended at-least-once behavior, not a
+// here - redelivery on failure is the intended at-least-once behavior, not a
 // bug this reactor works around.
 //
 // A `ConsumerHandle` is kept across cycles (`ConsumerSlot`) only while the
@@ -46,21 +46,21 @@
 //
 // `commit_mode` interaction (`bus::groups::CommitMode`): `AutoAfterSuccess`
 // (the default) is this reactor committing after a successful dispatch, or
-// per `on_error` on a failed one — exactly what its doc names this call site
+// per `on_error` on a failed one - exactly what its doc names this call site
 // for. `AtMostOnce` already commits INSIDE `fetch()` itself before dispatch
 // even runs, so this reactor never commits again for it (doing so risks
 // "offset behind what's already committed", which `commit()` rejects
-// outright) — data is gone on failure regardless of `on_error`; only the DLQ
+// outright) - data is gone on failure regardless of `on_error`; only the DLQ
 // side-effect of `Dlq` still runs (harmlessly degrading to
 // `DlqOutcome::SentToDlqOffsetMismatch`, per `note_delivery_failure`'s own
 // mismatch guard) for operator visibility. `Explicit` never reaches this
 // reactor at all: no flow node commits offsets, so an `Explicit` subscription
-// could only redeliver the same batch every cycle forever —
+// could only redeliver the same batch every cycle forever -
 // `ConsumeConfig::from_config` rejects the value outright and
 // `build_subscriptions` skips the flow with a warning rather than starting a
 // silent redelivery loop. The flow-save path runs that same parse
 // (`FlowDispatcher::validate_flow`), so a flow choosing it is refused before
-// it can be stored — the skip here only catches rows that bypassed that
+// it can be stored - the skip here only catches rows that bypassed that
 // check.
 //
 // `batch_size` vs `fetch`'s bounds: the reactor calls
@@ -80,7 +80,7 @@
 // identity: a node without a service account, or whose key is missing,
 // disabled, user-bound or lacks the read right, is REFUSED (see
 // `ConsumerStatus`) and consumes nothing. The key consumes under its own
-// `k:<uid>.<group>` namespace (`ConsumeConfig::effective_group`) — the only
+// `k:<uid>.<group>` namespace (`ConsumeConfig::effective_group`) - the only
 // one the authorizer lets a key use. `org_id` comes from `bus_consume`'s own
 // config field (`DbFlow` carries no org scope, so a subscription cannot
 // otherwise address an org-scoped topic; see `bus_consume.rs::ConsumeConfig::
@@ -142,13 +142,13 @@
 // Multi-instance (plan-app-platform §3.5): `ConsumeConfig::instance_id`
 // (REQUIRED, no fallback) names which running `BusService` a subscription
 // reads from. `subscription_loop` resolves it via `bus::instance(&config.
-// instance_id)`, never `bus::global()` — the single-instance shim derives its
+// instance_id)`, never `bus::global()` - the single-instance shim derives its
 // answer from "exactly one instance is running", so with instance A the only
 // one up, a subscription configured for a DIFFERENT (disabled/not-yet-
 // started) instance B would silently start consuming A's records through
 // `bus::global()`. `bus::instance()` looks up the SPECIFIC id instead, so a
 // subscription for an instance that is not running gets `None` and backs off
-// — it can never resolve to a different instance's engine. `reconcile` also
+// - it can never resolve to a different instance's engine. `reconcile` also
 // stops (and refuses to start) a subscription whose instance is not enabled,
 // via `dispatch::app_gate::instance_enabled`, so disabling an instance stops
 // its flow consumers within one `RECONCILE_INTERVAL` even when no flow
@@ -197,7 +197,7 @@ const FETCH_MAX_BYTES: usize = 8 * 1024 * 1024;
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Backoff before a subscription loop retries after `open_consumer`/`fetch`
-/// itself errors (bus not initialized yet, transient auth/DB hiccup) — avoids
+/// itself errors (bus not initialized yet, transient auth/DB hiccup) - avoids
 /// a tight error loop hammering the same failure.
 const ERROR_BACKOFF: Duration = Duration::from_secs(2);
 
@@ -569,7 +569,7 @@ struct SubscriptionScan {
 }
 
 /// Cached set of subscriptions, rebuilt only when the active-flow signature
-/// changes — same shape and reason as `subagent_reactor::SubscriptionRegistry`.
+/// changes - same shape and reason as `subagent_reactor::SubscriptionRegistry`.
 struct SubscriptionRegistry {
     db: DbPool,
     signature: Option<String>,
@@ -630,7 +630,7 @@ impl SubscriptionRegistry {
 /// The four flow-save handlers run this SAME parse before storing anything
 /// (`dispatch::handlers::validate_flow_json_str` ->
 /// `FlowDispatcher::validate_flow` -> `validate_bus_consume_configs`), so a
-/// flow that still reaches here malformed is one that bypassed that check —
+/// flow that still reaches here malformed is one that bypassed that check -
 /// e.g. a row written straight through `repository::create_flow` (integration
 /// fixtures do exactly that), or a row stored before the check existed. For
 /// those the status is the operator's signal: the flow stays
@@ -681,7 +681,7 @@ struct RunningSubscription {
 }
 
 /// Owns the cached registry and the set of currently running per-subscription
-/// tasks. `reconcile` is the only thing that mutates `running` — called by
+/// tasks. `reconcile` is the only thing that mutates `running` - called by
 /// `start`'s supervisor loop on a fixed interval.
 struct BusReactor {
     registry: SubscriptionRegistry,
@@ -714,12 +714,12 @@ impl BusReactor {
 
     /// Starts newly-added or changed subscriptions, stops removed or changed
     /// ones (dropping a `RunningSubscription` aborts its task via
-    /// `AbortOnDropHandle`) — a changed config gets a fresh task rather than
+    /// `AbortOnDropHandle`) - a changed config gets a fresh task rather than
     /// an in-place update since any in-flight retry/backoff state is tied to
     /// the old subscription anyway. A re-save (version bump) restarts too,
     /// which is what lets a halted subscription run again. Also stops (and
     /// refuses to start) a subscription whose `instance_id` is no longer
-    /// enabled — an instance being disabled/uninstalled is not a flow-config
+    /// enabled - an instance being disabled/uninstalled is not a flow-config
     /// change, so it would never otherwise be caught by the `wanted !=
     /// running` comparison; this makes disabling an instance stop its flow
     /// consumers within one `RECONCILE_INTERVAL` (plan-app-platform §3.5).
@@ -756,7 +756,7 @@ impl BusReactor {
         // deployment share a handful of instance ids, so per-subscription
         // lookups ask the same `get_instance_of_package` question over and
         // over every `RECONCILE_INTERVAL`. Built fresh every call (no
-        // cross-cycle cache) — a cached answer surviving between cycles
+        // cross-cycle cache) - a cached answer surviving between cycles
         // would delay noticing a disable past the one-`RECONCILE_INTERVAL`
         // guarantee §3.5 asks for.
         let mut enabled: HashMap<BusInstanceId, bool> = HashMap::new();
@@ -844,7 +844,7 @@ impl BusReactor {
     }
 }
 
-/// `dispatch::app_gate::instance_enabled` scoped to the TentaBus package —
+/// `dispatch::app_gate::instance_enabled` scoped to the TentaBus package -
 /// the small wrapper keeps `reconcile` from repeating `BusInstanceId::
 /// PACKAGE_ID` at both call sites.
 fn instance_enabled(db: &DbPool, id: &BusInstanceId) -> bool {
@@ -862,7 +862,7 @@ fn spawn_subscription(
 }
 
 /// Groups records by `(topic, partition)`, keeping the highest offset seen for
-/// each — the argument `ConsumerHandle::commit` wants is the NEXT offset to
+/// each - the argument `ConsumerHandle::commit` wants is the NEXT offset to
 /// read from, hence `+ 1`.
 fn end_offsets(records: &[FetchedRecordMeta]) -> Vec<(TopicPartition, u64)> {
     let mut max: HashMap<(String, u32), u64> = HashMap::new();
@@ -931,7 +931,7 @@ fn apply_correlation_meta(env: &mut FlowEnvelope, corr: &BatchCorrelation) {
 /// decoded record's JSON for `batch_size == 1` (matching `bus_consume`'s own
 /// `active_output_ports`, which activates "message" for a non-array Json
 /// payload), a JSON array for a larger batch (activating "batch"). `meta`
-/// carries delivery metadata directly as scalar keys — ports in this flow
+/// carries delivery metadata directly as scalar keys - ports in this flow
 /// engine only gate which OUTGOING EDGES are followed, they do not select
 /// sub-values of the envelope, so downstream nodes read `meta.bus_*` off the
 /// same envelope regardless of which port routed them there.
@@ -1589,7 +1589,7 @@ impl CycleCtx<'_> {
         match self.config.on_error {
             OnError::Halt => {
                 tracing::warn!(
-                    "bus reactor: flow '{flow_id}' halted ({reason:?}): {message} — an operator \
+                    "bus reactor: flow '{flow_id}' halted ({reason:?}): {message} - an operator \
                      must fix and republish the flow to resume"
                 );
                 if !self.at_most_once() {
@@ -1653,7 +1653,7 @@ impl CycleCtx<'_> {
 
 /// One full poll cycle for a subscription: reuses the kept `ConsumerHandle`
 /// (or opens one), fetches, and either dispatches the decoded records reactively or routes a
-/// failure through `on_error` — see this module's doc for the full design.
+/// failure through `on_error` - see this module's doc for the full design.
 /// Takes `svc` as a parameter (rather than resolving `config.instance_id`
 /// itself, which `subscription_loop` does before calling this) so it is
 /// directly testable against a locally-constructed `BusService`, without
@@ -2012,7 +2012,7 @@ async fn run_cycle_in(
         }
     }
     // `AtMostOnce` already committed inside `fetch()`; `Explicit` cannot reach
-    // here — `ConsumeConfig::from_config` rejects it, so `build_subscriptions`
+    // here - `ConsumeConfig::from_config` rejects it, so `build_subscriptions`
     // never builds such a subscription. See this module's doc.
     //
     // The handle's cursor is past everything fetched. It may stay only when
@@ -2064,8 +2064,8 @@ fn restore_slot(
 /// refusal (the supervisor restarts a refused one once its pre-start check
 /// passes again).
 ///
-/// Resolves through `bus::instance(&config.instance_id)` — the SPECIFIC
-/// instance this subscription was configured for — never `bus::global()`.
+/// Resolves through `bus::instance(&config.instance_id)` - the SPECIFIC
+/// instance this subscription was configured for - never `bus::global()`.
 /// `bus::global()` is a single-instance compatibility shim that answers from
 /// "exactly one instance is running" regardless of which one; with instance A
 /// the only engine up, it would silently hand a subscription configured for
@@ -2151,12 +2151,12 @@ pub fn start(
 
 /// plan-app-platform §9 (risk R8): every ACTIVE flow's `bus_consume`/
 /// `bus_publish`/`bus_transform` node whose config has no `instance_id` at
-/// all (empty/missing — a pre-migration flow, since `instance_id` is now
+/// all (empty/missing - a pre-migration flow, since `instance_id` is now
 /// REQUIRED with no fallback). Pure and DB-free like `build_subscriptions`,
 /// which it deliberately does not replace: `build_subscriptions` already
 /// skips a malformed `bus_consume` with its OWN per-reconcile-cycle warning,
 /// so re-scanning for it here would be duplicate noise on every
-/// `RECONCILE_INTERVAL` — this instead runs ONCE (from `init_global`) to
+/// `RECONCILE_INTERVAL` - this instead runs ONCE (from `init_global`) to
 /// name every affected flow up front, including `bus_publish`/`bus_transform`
 /// nodes `build_subscriptions` never looks at (it only parses `bus_consume`
 /// entries).
@@ -2213,7 +2213,7 @@ fn flows_missing_service_account(flows: &[(String, String)]) -> Vec<String> {
 }
 
 /// Fetches every active flow and logs `flows_missing_instance_id`'s findings,
-/// one warning line per (flow, node) — the migration aid that makes
+/// one warning line per (flow, node) - the migration aid that makes
 /// `instance_id` going from absent to required survivable: never auto-fills
 /// a value (an instance has no sensible default, see `ConsumeConfig::
 /// instance_id`'s doc), only names what an operator must fix.
@@ -2232,37 +2232,37 @@ fn log_flows_missing_instance_id(db: &DbPool) {
         .collect();
     for flow_id in flows_missing_service_account(&active) {
         tracing::warn!(
-            "bus reactor: flow '{flow_id}' has a bus_consume entry with no 'service_account' — \
+            "bus reactor: flow '{flow_id}' has a bus_consume entry with no 'service_account' - \
              it reads nothing until an operator picks a general API key for it and saves the flow"
         );
     }
     for (flow_id, node_id, node_type) in flows_missing_instance_id(&active) {
         tracing::warn!(
             "bus reactor: flow '{flow_id}' node '{node_id}' (type '{node_type}') has no \
-             'instance_id' — this field is REQUIRED (plan-app-platform §3.3); the flow will \
+             'instance_id' - this field is REQUIRED (plan-app-platform §3.3); the flow will \
              fail at save/consume/publish time until it is set to an installed TentaBus \
              instance"
         );
     }
 }
 
-/// Process-global handle keeping the reactor alive for the process lifetime —
+/// Process-global handle keeping the reactor alive for the process lifetime -
 /// same shape as `subagent_reactor::init_global`.
 static GLOBAL: std::sync::OnceLock<AbortOnDropHandle<()>> = std::sync::OnceLock::new();
 
 /// Installs the process-global bus reactor backed by the live FlowDispatcher.
 /// Idempotent: a second call is ignored. Call once at startup after the
 /// FlowDispatcher exists (an individual instance's engine may still
-/// initialize later — each subscription loop tolerates `bus::instance(&config
+/// initialize later - each subscription loop tolerates `bus::instance(&config
 /// .instance_id)` being `None` yet, per `subscription_loop`'s first check).
-/// The reactor itself stays a single process-global — it is a *flow*
+/// The reactor itself stays a single process-global - it is a *flow*
 /// reactor, not a bus component, and multiplexes across instances by config
 /// (plan-app-platform §3.5). Also runs the ONE-TIME `instance_id` migration
-/// scan (`log_flows_missing_instance_id`) — `init_global`'s own
+/// scan (`log_flows_missing_instance_id`) - `init_global`'s own
 /// twice-is-a-no-op guard makes that scan run exactly once per process too.
 pub fn init_global(db: DbPool, dispatcher: &Arc<crate::flow_engine::dispatcher::FlowDispatcher>) {
     if GLOBAL.get().is_some() {
-        tracing::warn!("bus reactor: init_global called twice — ignoring second call");
+        tracing::warn!("bus reactor: init_global called twice - ignoring second call");
         return;
     }
     log_flows_missing_instance_id(&db);
@@ -2285,7 +2285,7 @@ mod tests {
     use std::sync::Mutex;
     use tokio::sync::mpsc;
 
-    /// Permissive `BusAuthorizer` for tests — mirrors `bus::mod`'s own
+    /// Permissive `BusAuthorizer` for tests - mirrors `bus::mod`'s own
     /// private test-only `AllowAllAuthorizer`, duplicated here since that one
     /// is private to `bus::mod`'s test module.
     struct AllowAllAuthorizer;
@@ -2321,7 +2321,7 @@ mod tests {
     /// Inserts a minimal `addons` row for a TentaBus instance, the shape
     /// `dispatch::app_gate::instance_enabled` reads (`addon_id`/`package_id`/
     /// `is_enabled`). Lighter than `app_gate::test_support::install_app_
-    /// instance` (which needs a full `Arc<AppState>` + permission checker) —
+    /// instance` (which needs a full `Arc<AppState>` + permission checker) -
     /// `reconcile`'s instance-enabled check only ever queries this table.
     fn install_bus_instance(pool: &DbPool, addon_id: &str, enabled: bool) {
         let conn = pool.write().expect("db lock");
@@ -2445,7 +2445,7 @@ mod tests {
     /// plan-app-platform §3.3/§3.5: a `bus_consume` node with no `instance_id`
     /// at all (a pre-migration hand-edited row, since save-time validation
     /// now rejects this) is a malformed config like a missing `topic`/
-    /// `group` — `build_subscriptions` skips it with a warning, it does not
+    /// `group` - `build_subscriptions` skips it with a warning, it does not
     /// fall back to any default instance.
     #[test]
     fn build_subscriptions_skips_missing_instance_id() {
@@ -2467,8 +2467,8 @@ mod tests {
     }
 
     /// plan-app-platform §9 (R8): the startup migration scan finds a
-    /// `bus_consume` node with an empty `instance_id`, and — unlike
-    /// `build_subscriptions` — also finds `bus_publish`/`bus_transform`
+    /// `bus_consume` node with an empty `instance_id`, and - unlike
+    /// `build_subscriptions` - also finds `bus_publish`/`bus_transform`
     /// nodes it never parses.
     #[test]
     fn flows_missing_instance_id_finds_every_bus_node_type() {
@@ -2600,7 +2600,7 @@ mod tests {
         assert!(env.meta.get("bus_offset").is_none());
     }
 
-    /// No-op `ReactorFlowDispatch` for `reconcile` tests — they only care
+    /// No-op `ReactorFlowDispatch` for `reconcile` tests - they only care
     /// about which tasks are running, never about a dispatch outcome.
     struct NoopDispatch;
     #[async_trait]
@@ -2773,7 +2773,7 @@ mod tests {
     }
 
     /// A fresh `BusService` in its own temp dir, with a permissive
-    /// authorizer — never touches the process-wide `bus::global()` singleton
+    /// authorizer - never touches the process-wide `bus::global()` singleton
     /// every other test in this crate's binary also shares (see
     /// `dispatch::bus::tests::bus_fixture`'s own doc for why that singleton
     /// is a shared-state hazard across test modules).
@@ -2933,7 +2933,7 @@ mod tests {
     /// only `run_cycle`'s tests ever see directly. Needed to test
     /// `subscription_loop`'s ACTUAL resolution path (`bus::instance(&config.
     /// instance_id)`), which `run_cycle`'s own tests bypass by taking `svc` as
-    /// a parameter. Caller must `bus::stop_instance(&id)` when done — see
+    /// a parameter. Caller must `bus::stop_instance(&id)` when done - see
     /// `bus::mod`'s own registry tests for the same convention and the reason
     /// (a real process-global `static`, shared with every other `#[cfg(test)]`
     /// module in this crate's `--lib` binary).
@@ -2972,7 +2972,7 @@ mod tests {
     }
 
     /// Runs a blocking `BusService`/`ConsumerHandle` call off the async
-    /// runtime — every direct call in this test file must go through this
+    /// runtime - every direct call in this test file must go through this
     /// (see this module's own BLOCKING doc, and `bus::mod`'s: `publish`
     /// panics if called directly from a Tokio worker thread via its internal
     /// `blocking_recv`).
@@ -3104,7 +3104,7 @@ mod tests {
     }
 
     /// `on_error: halt` stops the cycle immediately after a failed dispatch,
-    /// without committing — the same record is still there for a next cycle
+    /// without committing - the same record is still there for a next cycle
     /// (which the caller, per `subscription_loop`, never issues once halted).
     #[tokio::test]
     async fn run_cycle_halts_without_committing_on_error_halt() {
@@ -3144,7 +3144,7 @@ mod tests {
     /// `on_error: dlq` (the default) sends the failed record to the topic's
     /// DLQ and, since nothing else has committed past it yet, advances the
     /// source offset too (`note_delivery_failure`'s own `committed == offset`
-    /// auto-advance) — so the source is not redelivered either. The topic is
+    /// auto-advance) - so the source is not redelivered either. The topic is
     /// created with `max_delivery_attempts: 1` so a single failure escalates
     /// straight to the DLQ instead of retrying.
     #[tokio::test]
@@ -3480,7 +3480,7 @@ mod tests {
     }
 
     /// F4 B7 review R1 P2-2: the flow reads through the reader's field-policy
-    /// rule (masked and hashed), but the DLQ keeps the record AS PUBLISHED —
+    /// rule (masked and hashed), but the DLQ keeps the record AS PUBLISHED -
     /// otherwise "retry" would republish `*************111` and a hash as the
     /// card and the name.
     #[tokio::test]
@@ -3590,18 +3590,18 @@ mod tests {
     /// This reproduces the actual bug exactly: before the fix,
     /// `subscription_loop` resolved `crate::bus::global()`, a single-instance
     /// compatibility shim that answers "the" bus service whenever exactly one
-    /// instance is running — regardless of which instance the subscription
+    /// instance is running - regardless of which instance the subscription
     /// was configured for. With A registered and B never started (disabled/
     /// uninstalled/not-yet-started), the OLD code would silently hand this
     /// B-targeted subscription A's `BusService` and dispatch A's data through
     /// a flow an operator scoped to B. The fix resolves `bus::instance(&config
-    /// .instance_id)` — the SPECIFIC id — so an unavailable target instance
+    /// .instance_id)` - the SPECIFIC id - so an unavailable target instance
     /// backs off instead of ever touching a different instance's engine.
     #[tokio::test]
     async fn subscription_never_resolves_a_different_instance_than_configured() {
         let id_a = BusInstanceId::parse("tentabus-8b000006").expect("valid instance id");
         let id_b =
-            BusInstanceId::parse("tentabus-8b000007").expect("valid instance id — never started");
+            BusInstanceId::parse("tentabus-8b000007").expect("valid instance id - never started");
 
         let (_dir_a, svc_a) = registry_bus_service(id_a.clone());
         let ctx_a = test_ctx_for(&id_a, "org-default");
@@ -3610,7 +3610,7 @@ mod tests {
 
         let scripted = Arc::new(ScriptedDispatch::new());
         let dispatch: Arc<dyn ReactorFlowDispatch> = scripted.clone();
-        // instance B is intentionally NEVER registered — A is the only
+        // instance B is intentionally NEVER registered - A is the only
         // engine running on this node, exactly the condition that made the
         // old `bus::global()` shim answer for it.
         let config = ConsumeConfig::from_config(&json!({

@@ -1,4 +1,4 @@
-// ============ File: services/transport.rs — runtime transport variants for unified services ============
+// ============ File: services/transport.rs - runtime transport variants for unified services ============
 
 use anyhow::{anyhow, Result};
 

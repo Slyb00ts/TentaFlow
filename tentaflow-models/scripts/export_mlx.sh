@@ -2,7 +2,7 @@
 # =============================================================================
 # Plik: export_mlx.sh
 # Opis: Konwersja modelu HF (full fine-tune) do formatu MLX 4-bit (affine)
-#       dla Apple Silicon / mlx-swift. Swiadomie NIE uzywa nvfp4 — na Apple nie
+#       dla Apple Silicon / mlx-swift. Swiadomie NIE uzywa nvfp4 - na Apple nie
 #       ma sprzetowej akceleracji FP4, a implementacja nvfp4 w MLX klipuje skale
 #       (signed E4M3 zamiast UE4M3, patrz ml-explore/mlx#2962). Affine 4-bit jest
 #       dojrzaly i daje lepsza/rownorzedna jakosc przy tym samym rozmiarze.

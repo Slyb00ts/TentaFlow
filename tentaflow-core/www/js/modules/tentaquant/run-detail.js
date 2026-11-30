@@ -1,17 +1,17 @@
-// ===== File: modules/tentaquant/run-detail.js — one run, under the Q08 table =====
+// ===== File: modules/tentaquant/run-detail.js - one run, under the Q08 table =====
 //
 // What a run row cannot say in seven columns: the parameters it ran with, the
 // event line from the two timestamps it actually has, its outputs drawn by
 // `tf-mime-output`, and the artifacts as downloads through the signed URL
-// `Run::Artifact` mints (scope `TentaQuantArtifact`, one URL per click — the
+// `Run::Artifact` mints (scope `TentaQuantArtifact`, one URL per click - the
 // token is spent by the browser following it, so nothing here re-fetches it).
 //
 // A run that is still going STREAMS into this view: the same `RunSubscribe`
 // session the Studio uses folds outputs and the final row in as they arrive, so
 // "Otwórz run" during a live run is a live view and not a stale snapshot.
 //
-// Everything §13.6 asks of a RESULT — the evolution, the state views, the
-// histogram with its overlays, the comparison and the scientific package — is
+// Everything §13.6 asks of a RESULT - the evolution, the state views, the
+// histogram with its overlays, the comparison and the scientific package - is
 // the full-screen run view (`run-view.js`), which this panel opens with
 // "Otwórz wynik". This one stays what it always was: the row's own facts.
 
@@ -31,8 +31,8 @@ import '/js/components/tf-alert.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-chip.js';
 
-/// The recorded evolution has no renderer — it is a CBOR blob in the content
-/// store — so it is the one artifact mime `tf-mime-output` deliberately does
+/// The recorded evolution has no renderer - it is a CBOR blob in the content
+/// store - so it is the one artifact mime `tf-mime-output` deliberately does
 /// not export a constant for, and it is named here, next to its download.
 const KEYFRAMES_MIME = 'application/x-tentaquant-keyframes+cbor';
 
@@ -57,7 +57,7 @@ export function artifactFileName(run, artifact) {
 }
 
 /// Where the run ran, in one line. A target this build does not know keeps its
-/// wire name — the same answer `headerHtml` gives — instead of being filed
+/// wire name - the same answer `headerHtml` gives - instead of being filed
 /// under a tier the row never claimed.
 export function targetText(run, nodes) {
   const tier = runTier(run);
@@ -66,7 +66,7 @@ export function targetText(run, nodes) {
 }
 
 /// The parameter rows of the detail. Every value comes off the row or its
-/// metrics — nothing here is inferred, so a field the run does not carry is
+/// metrics - nothing here is inferred, so a field the run does not carry is
 /// simply absent instead of being drawn as an em dash with a promise behind it.
 export function detailRows(run, { projectName, nodes } = {}) {
   const metrics = run.metrics || {};
@@ -189,8 +189,8 @@ class RunDetailView {
     this.disposed = false;
     // ONE listener for the life of the view: `render` replaces the panel's
     // contents on every stream frame, and a listener added there would fire
-    // once per frame that had passed. The host OUTLIVES the view — the table
-    // opens every run into the same panel — so the listener is taken off it
+    // once per frame that had passed. The host OUTLIVES the view - the table
+    // opens every run into the same panel - so the listener is taken off it
     // again in `dispose`, or a session of clicking through runs would leave one
     // dead view (and the DOM it closed over) attached per row opened.
     this.onHostClick = (event) => this.onClick(event);

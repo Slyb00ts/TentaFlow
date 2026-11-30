@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/hiding-preview.js — "Podgląd, jak widzi…": a real message as one subject would read it =====
+// ===== File: modules/tentabus/hiding-preview.js - "Podgląd, jak widzi…": a real message as one subject would read it =====
 //
 // The administrator picks who (a person, a group, an addon or "Wszyscy") and
 // which message (partition and number; it opens on the newest message of the
@@ -40,7 +40,7 @@ const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}
 
 const PAYLOAD_BYTES = 4096;
 
-/** "grupa Księgowość", "addon Asystent lekarza", "wszyscy" — the subject as the sentences name it (one template per kind, so every language declines it its own way). */
+/** "grupa Księgowość", "addon Asystent lekarza", "wszyscy" - the subject as the sentences name it (one template per kind, so every language declines it its own way). */
 export function whoPhrase(subject) {
   if (subject.subjectType === 'any') return T('hiding.preview.who_any');
   return T(`hiding.preview.who_${subject.subjectType}`, { name: subject.label });
@@ -209,7 +209,7 @@ export function openHidingPreview(ctx) {
       <div class="tb-preview-controls">
         <tf-select data-role="partition" label="${escapeAttr(T('topics.preview.partition_label'))}"></tf-select>
         <tf-input data-role="offset" type="number" inputmode="numeric" min="0" label="${escapeAttr(T('hiding.preview.number_label'))}"></tf-input>
-        <div class="tb-preview-range"><div class="k">${escapeHtml(T('topics.preview.range_label'))}</div><div class="v" data-role="range">—</div></div>
+        <div class="tb-preview-range"><div class="k">${escapeHtml(T('topics.preview.range_label'))}</div><div class="v" data-role="range">-</div></div>
       </div>
       <div data-role="result" aria-live="polite"></div>
       <div class="tb-window-error" role="alert" data-role="error" hidden>${sprite('alert')}<div data-role="error-text"></div></div>

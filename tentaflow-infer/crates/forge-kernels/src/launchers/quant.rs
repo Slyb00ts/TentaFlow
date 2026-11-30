@@ -1,4 +1,4 @@
-// ===== File: quant.rs — pakowanie wag i kwantyzacja aktywacji =====
+// ===== File: quant.rs - pakowanie wag i kwantyzacja aktywacji =====
 use super::*;
 
 impl Kernels {
@@ -10,7 +10,7 @@ impl Kernels {
     ///
     /// Warianty batchowe (`_b2`..`_b16`) są przenośne, ale kafle dla T>=32 stoją
     /// na `ldmatrix`/`mma` NVIDII i na AMD ich po prostu nie ma. To jest jedno
-    /// źródło tej odpowiedzi — pyta o nią i launcher, i dobór chunka prefillu,
+    /// źródło tej odpowiedzi - pyta o nią i launcher, i dobór chunka prefillu,
     /// żeby silnik nie wybierał ścieżki, której backend nie uruchomi.
     pub fn prepared_q8_tiled_capable(&self) -> bool {
         let caps = self.device.caps();
@@ -679,7 +679,7 @@ impl Kernels {
     /// Quantize a small decode batch (T<=16) to q8_1 in the dedicated
     /// `qk_batch` scratch and return the guard. The scratch is always sized
     /// for the T=16 ceiling so buffer addresses stay stable once the decode
-    /// graphs are captured (no events — all users share the model stream's
+    /// graphs are captured (no events - all users share the model stream's
     /// ordering).
     pub(crate) fn qk_batch_quantize(
         &self,
@@ -747,7 +747,7 @@ impl Kernels {
     /// the GPU: one 256-thread block per output row computes the row absmax
     /// over on-the-fly dequantized values and encodes `x * 448/absmax`.
     /// Bit-identical to the CPU `pack_fp8_host` path (golden-gated). `fmt`:
-    /// the GGUF quant of `w` — Q4_K, Q6_K or Q8_0.
+    /// the GGUF quant of `w` - Q4_K, Q6_K or Q8_0.
     #[allow(clippy::too_many_arguments)]
     pub fn pack_gguf_fp8(
         &self,

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/operators/mod.rs — operator dispatch + shared helpers
+// File: flow_runtime/operators/mod.rs - operator dispatch + shared helpers
 // =============================================================================
 //
 // Each operator lives in its own submodule and exposes `pub async fn run(...)`
@@ -247,7 +247,7 @@ pub async fn next_record(
 }
 
 /// Emits an `audit_log` row with `action = "flow.op.<name>.<outcome>"`. Best
-/// effort — a failed insert is logged at `warn` and dropped.
+/// effort - a failed insert is logged at `warn` and dropped.
 pub fn emit_op_audit(
     db: &DbPool,
     addon_id: &str,

@@ -3,7 +3,7 @@
 //! All of it is `org.admin`: a plan names people and moves before anybody is
 //! told. The operations are the ordinary write requests of `BatchRequest`,
 //! stored as JSON in the change set and run through the batch machinery
-//! (batch.rs) — a dry run to validate and preview, and the real run, together
+//! (batch.rs) - a dry run to validate and preview, and the real run, together
 //! with the state change, on approval. Nothing here executes an operation
 //! itself, so what a reorganization does is exactly what the same list saved
 //! from the edit mode would do.

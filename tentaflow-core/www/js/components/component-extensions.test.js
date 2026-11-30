@@ -1,7 +1,7 @@
 // =============================================================================
 // File: components/component-extensions.test.js
 // Description: Tests for the additive extensions the feature modules needed
-// from shared components — tf-tree node badges, the tf-tab dirty dot, the
+// from shared components - tf-tree node badges, the tf-tab dirty dot, the
 // tf-chip mono variant, the tf-badge "hot" tone, tf-column hide-below, the
 // three tf-agent-activity gaps (level attribute, child_spawned parenting,
 // cards=off) and tf-select.setOptions replacing BOTH option lists.
@@ -44,7 +44,7 @@ if (typeof globalThis.ResizeObserver !== 'function') {
 }
 if (typeof globalThis.Document === 'undefined' && window.Document) globalThis.Document = window.Document;
 // tf-table adopts /css/controls.css on build; there is no server under Node, so
-// the fetch is answered with an empty sheet — the adopt path then completes
+// the fetch is answered with an empty sheet - the adopt path then completes
 // instead of leaving a rejected promise behind every table test.
 globalThis.fetch = () => Promise.resolve({ ok: true, text: () => Promise.resolve('') });
 process.on('unhandledRejection', () => {});
@@ -138,7 +138,7 @@ test('tf-textarea: readonly keeps a long value focusable and separate from disab
 });
 
 // ---------------------------------------------------------------------------
-// 1. tf-tree — node.badge
+// 1. tf-tree - node.badge
 // ---------------------------------------------------------------------------
 
 test('tf-tree: the badge renders AFTER the label, not before it', () => {
@@ -206,7 +206,7 @@ test('tf-tree: an empty or nullish badge renders nothing', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 2. tf-tab — dirty dot
+// 2. tf-tab - dirty dot
 // ---------------------------------------------------------------------------
 
 function tabs(spec) {
@@ -257,7 +257,7 @@ test('tf-tab: dirty coexists with the count pill, dot first', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 3. tf-chip — mono + leading icon
+// 3. tf-chip - mono + leading icon
 // ---------------------------------------------------------------------------
 
 test('tf-chip: mono adds the modifier class without dropping the status class', () => {
@@ -309,7 +309,7 @@ test('tf-chip: an unsafe icon name is rejected (no markup injection)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 4. tf-badge — hot tone
+// 4. tf-badge - hot tone
 // ---------------------------------------------------------------------------
 
 test('tf-badge: the hot tone is accepted', () => {
@@ -340,7 +340,7 @@ test('tf-badge: the hot tone has a solid amber rule with dark text in controls.c
 });
 
 // ---------------------------------------------------------------------------
-// 5. tf-column — hide-below
+// 5. tf-column - hide-below
 // ---------------------------------------------------------------------------
 
 function table(columns, rows, attrs = {}) {
@@ -378,7 +378,7 @@ test('tf-column: the cells stay in the DOM so the table keeps its state', () => 
     [{ key: 'name', label: 'Nazwa' }, { key: 'node', label: 'Wezel', 'hide-below': '900' }],
     [{ name: 'a', node: 'x' }, { name: 'b', node: 'y' }],
   );
-  // Column count is identical with and without hide-below — nothing is dropped.
+  // Column count is identical with and without hide-below - nothing is dropped.
   assert.equal(headerCells(t).length, 2);
   assert.equal(bodyCells(t).length, 2);
   assert.equal(bodyCells(t)[1].textContent, 'x');
@@ -438,7 +438,7 @@ test('tf-table: actions-label names the trailing actions column', () => {
   t.rowActions = () => document.createElement('span');
   const before = headerCells(t).at(-1);
   assert.equal(before.textContent, '');
-  assert.equal(before.getAttribute('aria-label'), 'Akcje');
+  assert.equal(before.getAttribute('aria-label'), 'common.actions');
 
   t.setAttribute('actions-label', 'Akcje');
   const after = headerCells(t).at(-1);
@@ -449,18 +449,18 @@ test('tf-table: actions-label names the trailing actions column', () => {
 });
 
 // ---------------------------------------------------------------------------
-// tf-table — the actions cell is not rebuilt on every render
+// tf-table - the actions cell is not rebuilt on every render
 // ---------------------------------------------------------------------------
 //
 // `_updateRowCells` recycles the <tr> but called `_writeActionsCell`
 // unconditionally, and that did `td.replaceChildren(el)` with a freshly built
 // element every time. On a polled screen every action button in every row was
-// therefore destroyed and recreated on a poll that moved nothing — a click
+// therefore destroyed and recreated on a poll that moved nothing - a click
 // target vanishing out from under the cursor mid-gesture.
 //
 // A guard on object identity cannot fix it: each poll builds brand-new row
 // objects from fresh API data, so `row === lastRow` is never true.
-// `rowActionsKey` let the host declare a signature instead — but that is an
+// `rowActionsKey` let the host declare a signature instead - but that is an
 // opt-in PROMISE: the caller lists the fields its markup and handlers read, and
 // one left off the list silently leaves a kept element working on stale data.
 // Measured: 42 rowActions call sites, exactly one of which supplied a key.
@@ -468,12 +468,12 @@ test('tf-table: actions-label names the trailing actions column', () => {
 // So the staleness is made impossible rather than guarded. The builder receives
 // a third argument, `currentRow()`, resolving the row in THIS slot at CALL
 // time; handlers read through it instead of closing over the row they were
-// built from. A rebuild producing identical markup can then be discarded — an
+// built from. A rebuild producing identical markup can then be discarded - an
 // element whose handlers resolve the current row is already correct for
 // whatever row now sits there. `rowActionsKey` survives as an optional fast
 // path that skips the build itself.
 //
-// Elements are compared by `===` and the result asserted as a BOOLEAN — see the
+// Elements are compared by `===` and the result asserted as a BOOLEAN - see the
 // note on `absent` in modules/tentanas.test.js for why a failing element
 // comparison must never reach assert's differ.
 
@@ -496,7 +496,7 @@ test('tf-table: an unchanged actions signature keeps the very same element', () 
   assert.ok(el, 'the actions cell is filled on the first render');
   assert.equal(built, 1, 'built once');
 
-  // A brand-new row OBJECT carrying identical values — what every poll hands in.
+  // A brand-new row OBJECT carrying identical values - what every poll hands in.
   t.rows = [{ a: '1', id: 'r1', v: 1 }];
   assert.equal(built, 1, 'the builder is not called again for an unchanged row');
   assert.equal(bodyCells(t).at(-1).firstChild === el, true, 'and the node is the same one');
@@ -512,7 +512,7 @@ test('tf-table: a new rowActions builder replaces the cells the old one produced
   };
   assert.equal(bodyCells(t).at(-1).firstChild.dataset.from, 'A');
 
-  // Swapping the builder is how a host rewires handlers against new state — an
+  // Swapping the builder is how a host rewires handlers against new state - an
   // `isAdmin` that just changed, a fresh permission check. The cached signature
   // describes the ROW, not which builder made the element, so without
   // invalidating it the old element and its stale closure would live forever.
@@ -528,7 +528,7 @@ test('tf-table: a signature that is neither a string nor a number keeps rebuildi
   const t = table([{ key: 'a', label: 'A' }], [{ a: '1', id: 'r1' }]);
   let built = 0;
   // A builder that returns nothing usable must count as "no signature" and NOT
-  // as a match — otherwise every such cell would freeze on its first element.
+  // as a match - otherwise every such cell would freeze on its first element.
   t.rowActionsKey = () => undefined;
   t.rowActions = () => {
     built += 1;
@@ -582,7 +582,7 @@ test('tf-table: a signature that omits the row identity can no longer strand a h
   // Exactly the hazard rowActionsKey put on the caller: <tr> 0 is recycled but
   // now shows a DIFFERENT logical row, and a key that left the identity out
   // reads as "unchanged", so the builder never runs again. That used to strand
-  // the handler on the row it was built for — a delete button quietly pointing
+  // the handler on the row it was built for - a delete button quietly pointing
   // at the wrong record. Reading through currentRow() makes the bad key
   // harmless: the kept element still acts on the row that is actually there.
   const t = table([{ key: 'a', label: 'A' }], [{ a: '1', id: 'r1', v: 1 }]);
@@ -604,7 +604,7 @@ test('tf-table: a signature that omits the row identity can no longer strand a h
 });
 
 test('tf-table: with no signature at all, a no-op poll still touches no node', () => {
-  // The default path — 41 of the 42 rowActions call sites declare no signature.
+  // The default path - 41 of the 42 rowActions call sites declare no signature.
   // The builder still RUNS on every render (the guard is on the DOM write, not
   // on the call), but an identical result is discarded and the element the user
   // may be reaching for is left exactly where it is.
@@ -613,8 +613,8 @@ test('tf-table: with no signature at all, a no-op poll still touches no node', (
   // Three parameters: only a builder that asked for the live row may have its
   // element kept. The zero-parameter shape this test first used is
   // indistinguishable from a rest-parameter builder that CAN read the row, so
-  // tf-table no longer trusts it. The point of the test — no SIGNATURE, yet an
-  // identical result is discarded — is unchanged.
+  // tf-table no longer trusts it. The point of the test - no SIGNATURE, yet an
+  // identical result is discarded - is unchanged.
   t.rowActions = (row, idx, currentRow) => { built += 1; return document.createElement('span'); };
   const el = bodyCells(t).at(-1).firstChild;
   assert.ok(el, 'the actions cell is filled on the first render');
@@ -626,7 +626,7 @@ test('tf-table: with no signature at all, a no-op poll still touches no node', (
 });
 
 test('tf-table: a kept actions element acts on the row that is in its slot NOW', () => {
-  // Markup identical for every row — the case a markup comparison alone cannot
+  // Markup identical for every row - the case a markup comparison alone cannot
   // tell apart, and the one a kebab menu really produces. A filter then drops
   // r1, so r2 slides into slot 0 underneath the very same element.
   const t = table([{ key: 'a', label: 'A' }], [{ a: '1', id: 'r1' }, { a: '2', id: 'r2' }]);
@@ -656,7 +656,7 @@ test('tf-table: a kept actions element reads the row object a poll just replaced
   };
   const el = bodyCells(t).at(-1).firstChild;
 
-  // Equal VALUES, brand-new object — what every poll hands in, and what object
+  // Equal VALUES, brand-new object - what every poll hands in, and what object
   // identity can never distinguish from the row before it.
   const polled = { a: '1', id: 'r1', n: 1 };
   t.rows = [polled];
@@ -667,7 +667,7 @@ test('tf-table: a kept actions element reads the row object a poll just replaced
 
 test('tf-table: a kept actions element follows a sort that moved another row into its slot', () => {
   // currentRow() has to resolve through the SORTED view, the same one
-  // _renderTbody wrote from — reading the unsorted `.rows` by index would hand
+  // _renderTbody wrote from - reading the unsorted `.rows` by index would hand
   // the handler a different record than the one its own <tr> displays.
   const t = table(
     [{ key: 'a', label: 'A', sortable: '' }],
@@ -705,7 +705,7 @@ test('tf-table: an actions element whose markup moved IS replaced', () => {
 });
 
 test('tf-table: a new builder replaces the element even when the markup is identical', () => {
-  // How a host rewires handlers against state that just moved — an `isAdmin`
+  // How a host rewires handlers against state that just moved - an `isAdmin`
   // flipping, a fresh permission check. The markup can be identical while the
   // closure is not, so the markup comparison alone must NOT keep the old node.
   const t = table([{ key: 'a', label: 'A' }], [{ a: '1', id: 'r1' }]);
@@ -822,7 +822,7 @@ test('tf-agent-activity: child_spawned sets the parent and the tree is deeper th
   assert.equal(rows.length, 2, 'both runs are in the tree');
   const depths = rows.map((r) => r.getAttribute('style'));
   assert.ok(depths.some((s) => /--depth:\s*0/.test(s)), 'a root at depth 0');
-  assert.ok(depths.some((s) => /--depth:\s*1/.test(s)), 'a child at depth 1 — the tree is nested');
+  assert.ok(depths.some((s) => /--depth:\s*1/.test(s)), 'a child at depth 1 - the tree is nested');
 
   const kidRow = rows.find((r) => r.dataset.run === 'kid');
   assert.ok(/--depth:\s*1/.test(kidRow.getAttribute('style')), 'the SPAWNED run is the nested one');
@@ -969,7 +969,7 @@ test('tf-agent-activity: the end of a run settles it, and a new conversation sta
 });
 
 // ---------------------------------------------------------------------------
-// 7. tf-select / tf-button — light DOM written AFTER the upgrade
+// 7. tf-select / tf-button - light DOM written AFTER the upgrade
 // ---------------------------------------------------------------------------
 
 test('tf-select: options assigned after the upgrade end up inside the select', async () => {
@@ -1138,7 +1138,7 @@ test('apps-home + app.js: both icon whitelists stay in sync', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 8. tf-filter-chips — the scroll signal
+// 8. tf-filter-chips - the scroll signal
 // ---------------------------------------------------------------------------
 
 test('tf-filter-chips: a scrolling row publishes its overflow side', async () => {
@@ -1146,7 +1146,7 @@ test('tf-filter-chips: a scrolling row publishes its overflow side', async () =>
   const chips = mount(new TfFilterChips(), { scroll: '' });
   chips.filters = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }];
   const box = chips.querySelector('.tf-filter-chips');
-  // Under a zero-layout DOM nothing overflows, so the honest answer is "none" —
+  // Under a zero-layout DOM nothing overflows, so the honest answer is "none" -
   // what is pinned here is that the state is PUBLISHED at all.
   assert.equal(box.getAttribute('data-overflow'), 'none');
 });
@@ -1178,7 +1178,7 @@ test('tf-filter-chips: controls.css fades the side that actually has more', () =
   }
 });
 
-// A poll chain hands the same filters back every few seconds — TentaNas
+// A poll chain hands the same filters back every few seconds - TentaNas
 // rebuilds its disk bar every 5 s because the counts live in the chip labels.
 // Rewriting innerHTML there destroys and recreates every button: the one under
 // the cursor loses its hover and :active styling mid-press, and a click landing
@@ -1215,7 +1215,7 @@ test('tf-filter-chips: the guard does not freeze the selection a click makes', a
 });
 
 // disconnectedCallback drops the ResizeObserver, but connectedCallback only
-// built one when there was no container yet — and a re-attached element still
+// built one when there was no container yet - and a re-attached element still
 // has its container, because it moved with the element. A bar that is detached
 // and put back (a tab switch that re-parents its toolbar) therefore never
 // regained overflow tracking, and its edge fade froze on whatever the last
@@ -1238,19 +1238,19 @@ test('tf-filter-chips: a re-attached bar regains its overflow tracking', async (
 });
 
 // ---------------------------------------------------------------------------
-// 9. tf-menu — the compact panel for a row-anchored menu
+// 9. tf-menu - the compact panel for a row-anchored menu
 // ---------------------------------------------------------------------------
 
 test('tf-menu: compact drops the dialog min-width and tightens the item box', () => {
   const css = readFileSync(join(WWW_ROOT, 'css', 'controls.css'), 'utf8');
   assert.match(css, /:host\(\[compact\]\) \.tf-menu \{[^}]*min-width: 0/);
   assert.match(css, /tf-menu\[compact\] \.tf-menu-item \{[^}]*padding: 6px 10px/);
-  // The default panel keeps its floor — compact is opt-in, not a global shrink.
+  // The default panel keeps its floor - compact is opt-in, not a global shrink.
   assert.match(css, /\.tf-menu \{[^}]*min-width: 180px/);
 });
 
 // ---------------------------------------------------------------------------
-// 10. tf-window — the close control sits top-right
+// 10. tf-window - the close control sits top-right
 // ---------------------------------------------------------------------------
 
 test('tf-window: the controls group is the LAST header child', async () => {
@@ -1298,7 +1298,7 @@ test('tf-window: controls.css spaces the group from the title on its left', () =
 });
 
 // ---------------------------------------------------------------------------
-// 11. tf-slider — aria-label reaches the input a screen reader focuses
+// 11. tf-slider - aria-label reaches the input a screen reader focuses
 // ---------------------------------------------------------------------------
 
 test('tf-slider: aria-label is forwarded to the inner range input', async () => {
@@ -1326,14 +1326,14 @@ test('tf-slider: the pre-existing value/track behaviour is unchanged', async () 
 });
 
 // ---------------------------------------------------------------------------
-// 12. tf-window — the opt-in bottom sheet on phones
+// 12. tf-window - the opt-in bottom sheet on phones
 // ---------------------------------------------------------------------------
 
 test('tf-window: the `sheet` variant docks to the bottom edge below 640px', () => {
   const css = readFileSync(join(WWW_ROOT, 'css', 'controls.css'), 'utf8');
   const idx = css.indexOf(':host([sheet]) .tf-window {');
   assert.ok(idx > 0, 'the sheet rule exists');
-  // It must live inside the phone breakpoint — on a desktop a window stays a
+  // It must live inside the phone breakpoint - on a desktop a window stays a
   // floating dialog.
   const openIdx = css.lastIndexOf('@media (max-width: 640px)', idx);
   assert.ok(openIdx > 0 && openIdx < idx, 'the sheet rule sits in the 640px media query');
@@ -1341,14 +1341,14 @@ test('tf-window: the `sheet` variant docks to the bottom edge below 640px', () =
   assert.match(rule, /bottom:\s*0\s*!important/);
   assert.match(rule, /top:\s*auto\s*!important/);
   // The centred phone rule pins `transform` with !important, which outranks an
-  // animation — so the entry animates `translate` instead.
+  // animation - so the entry animates `translate` instead.
   assert.match(rule, /transform:\s*none\s*!important/);
   const frames = css.indexOf('@keyframes tf-window-sheet-up');
   assert.ok(frames > 0, 'the slide-up keyframes exist');
   assert.match(css.slice(frames, frames + 160), /translate:\s*0\s*24px/);
 });
 
-test('tf-window: the sheet is opt-in — a plain window keeps the centred phone treatment', () => {
+test('tf-window: the sheet is opt-in - a plain window keeps the centred phone treatment', () => {
   const css = readFileSync(join(WWW_ROOT, 'css', 'controls.css'), 'utf8');
   // The centred rule is the one immediately above the sheet variant.
   const sheetIdx = css.indexOf(':host([sheet]) .tf-window {');
@@ -1358,7 +1358,7 @@ test('tf-window: the sheet is opt-in — a plain window keeps the centred phone 
 });
 
 // ---------------------------------------------------------------------------
-// 13. tf-select — setOptions replaces the light-DOM options too
+// 13. tf-select - setOptions replaces the light-DOM options too
 // ---------------------------------------------------------------------------
 
 test('tf-select: setOptions drops markup options that were not adopted yet', async () => {
@@ -1399,7 +1399,7 @@ test('tf-select: markup options still reach the select when nothing replaces the
 test('tf-table: a builder that never asked for the live row keeps being rebuilt', () => {
   const t = table([{ key: 'a', label: 'A' }], [{ a: '1', id: 'r1' }]);
   let built = 0;
-  // Two declared parameters — the shape every caller had before the accessor.
+  // Two declared parameters - the shape every caller had before the accessor.
   t.rowActions = (row, idx) => {
     built += 1;
     const b = document.createElement('button');

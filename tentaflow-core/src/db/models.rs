@@ -48,7 +48,7 @@ pub struct DbPrompt {
     pub is_active: bool,
     pub version: i64,
     /// Kod jezyka ISO 639-1 (pl, en, de, es, fr). Ten sam `prompt_id` moze
-    /// wystapic w wielu jezykach — runtime lookup wybiera wariant po lokalu.
+    /// wystapic w wielu jezykach - runtime lookup wybiera wariant po lokalu.
     pub language: String,
     /// 1 = prompt seedowany (is_system), moze byc nadpisywany przy kolejnych
     /// uruchomieniach. 0 = prompt edytowany/utworzony przez uzytkownika,
@@ -153,7 +153,7 @@ pub struct DbCluster {
     pub timeout_ms: i64,
 }
 
-/// Klaster z agregatami liczonymi w jednym SELECT JOIN — uzywany do
+/// Klaster z agregatami liczonymi w jednym SELECT JOIN - uzywany do
 /// `ClusterListResponse` aby uniknac N+1 query na liczbe czlonkow.
 #[derive(Debug, Clone)]
 pub struct DbClusterWithCounts {
@@ -231,7 +231,7 @@ pub struct DbFlow {
     /// catalog (`/v1/models`, mesh `catalog.list`, GUI). Uniqueness is
     /// enforced in domain logic against aliases and service model names.
     pub published_model_name: Option<String>,
-    /// Platform-seeded flow — user handlers reject edit/delete/status changes.
+    /// Platform-seeded flow - user handlers reject edit/delete/status changes.
     /// Only platform seeding may set this; `FlowParams` deliberately has no
     /// counterpart so the user create/update paths can never flip it.
     pub is_system: bool,
@@ -320,7 +320,7 @@ pub struct DbFlowVersion {
     pub status: Option<String>,
     pub created_at: String,
     pub created_by: Option<String>,
-    /// Pelna tresc flow_json — pomijana w liscie (tylko w szczegolach)
+    /// Pelna tresc flow_json - pomijana w liscie (tylko w szczegolach)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow_json: Option<String>,
 }
@@ -338,7 +338,7 @@ pub struct DbFlowExecution {
     pub execution_log: Option<String>,
     pub total_latency_ms: Option<i64>,
     pub total_tokens: Option<i64>,
-    /// §2.5 — server-minted provenance, stamped at insert from
+    /// §2.5 - server-minted provenance, stamped at insert from
     /// `ExecutionContext`. Reading it back is what lets this table answer
     /// "from where and who" without a second table (§2.11 stage 1). `None`
     /// only on rows written before migration v135.
@@ -348,7 +348,7 @@ pub struct DbFlowExecution {
     pub actor_user_id: Option<String>,
     pub correlation_id: Option<String>,
     /// Domain-specific metadata about what the run analyzed (exam type,
-    /// patient pseudonym, ...), stored as opaque JSON — migration v139. `None`
+    /// patient pseudonym, ...), stored as opaque JSON - migration v139. `None`
     /// until finalization writes it (see `flow_engine::executor::persist_execution`)
     /// and on every row written before v139.
     pub result_metadata_json: Option<String>,
@@ -357,7 +357,7 @@ pub struct DbFlowExecution {
 /// Parameters of a new `flow_executions` row.
 ///
 /// The provenance five are `&str`, not `Option`, because the executor reads
-/// them off `ExecutionContext` where both are enum-backed and always present —
+/// them off `ExecutionContext` where both are enum-backed and always present -
 /// a NULL `origin` on a new row would be indistinguishable from the honestly
 /// unattributed pre-v135 population.
 ///
@@ -422,7 +422,7 @@ pub struct FlowParams<'a> {
     pub actor_user_id: Option<&'a str>,
 }
 
-/// Skill — markdown instruction for the LLM from the Skills registry (Harness §3.2)
+/// Skill - markdown instruction for the LLM from the Skills registry (Harness §3.2)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbSkill {
     pub id: String,
@@ -478,7 +478,7 @@ pub struct SkillListFilter<'a> {
 }
 
 /// One pre-apply snapshot of a skill captured before the curator mutates it
-/// (Harness §3.2 — reversible apply). `existed=false` records a skill that the
+/// (Harness §3.2 - reversible apply). `existed=false` records a skill that the
 /// apply step is about to CREATE (umbrella target): rollback then deletes it. For
 /// an existing skill every field carries the verbatim pre-apply value so rollback
 /// restores the row exactly. `files_json` is the JSON-encoded reference-file set.
@@ -498,7 +498,7 @@ pub struct DbCuratorSnapshotRow {
     pub files_json: String,
 }
 
-/// Header of a curator snapshot — the proposal it was taken for plus its
+/// Header of a curator snapshot - the proposal it was taken for plus its
 /// lifecycle (`open` → `applied` → `rolled_back`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbCuratorSnapshot {
@@ -511,7 +511,7 @@ pub struct DbCuratorSnapshot {
     pub rolled_back_at: Option<String>,
 }
 
-/// Agent — a harness definition from the Agents registry (Harness §3.3).
+/// Agent - a harness definition from the Agents registry (Harness §3.3).
 /// Replicates fleet-wide like skills/flows; `name` is soft-unique (no UNIQUE).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbAgent {
@@ -573,7 +573,7 @@ pub struct AgentParams<'a> {
     pub on_child_complete: &'a str,
     pub allowed_agents_json: Option<&'a str>,
     /// See `DbAgent::runtime_json`. `agents::LLM_RUNTIME_JSON` is what a caller
-    /// with no runtime of its own passes — the shape is required rather than
+    /// with no runtime of its own passes - the shape is required rather than
     /// optional so a save path cannot forget it and silently reset an agent's
     /// CLI binding to the default.
     pub runtime_json: &'a str,
@@ -587,7 +587,7 @@ pub struct AgentListFilter {
     pub routable: Option<bool>,
 }
 
-/// Agent run — RUNTIME state, one row per harness execution (Harness §3.3).
+/// Agent run - RUNTIME state, one row per harness execution (Harness §3.3).
 /// NOT a sync resource (like `flow_executions`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbAgentRun {
@@ -613,7 +613,7 @@ pub struct DbAgentRun {
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
     pub created_at: String,
-    /// §2.5 — provenance of the request that started this run, persisted so a
+    /// §2.5 - provenance of the request that started this run, persisted so a
     /// continuation or a reactive flow can rebuild the principal VERBATIM
     /// instead of deriving one from `user_id` (which turns an API key into a
     /// user). Wire spellings from `FlowOrigin::as_str` / `ActorKind::as_str`.
@@ -622,7 +622,7 @@ pub struct DbAgentRun {
     /// backfill: a row written before the stamp existed says "unknown", and
     /// reading that as a `String` would either fail the whole row or invent a
     /// value. Every row written since carries both (`NewAgentRun` takes `&str`),
-    /// so `None` marks exactly the pre-migration population — and
+    /// so `None` marks exactly the pre-migration population - and
     /// `AgentPrincipal::from_run_row` refuses it rather than guessing.
     pub origin: Option<String>,
     pub actor_kind: Option<String>,
@@ -644,7 +644,7 @@ pub struct NewAgentRun<'a> {
     pub user_id: Option<&'a str>,
     pub org_id: Option<&'a str>,
     pub prompt: &'a str,
-    /// §2.5 — see `DbAgentRun`. Written at insert so the row answers "where
+    /// §2.5 - see `DbAgentRun`. Written at insert so the row answers "where
     /// from and who" without any later derivation.
     pub origin: &'a str,
     pub actor_kind: &'a str,
@@ -916,7 +916,7 @@ pub struct ModelMetricsDims<'a> {
 ///
 ///   * such a row is NEVER priced from `model_pricing`. The CLI is paid for by a
 ///     subscription or the provider's own key, while `model_pricing` rates
-///     describe a model this node serves — pricing the same model name from them
+///     describe a model this node serves - pricing the same model name from them
 ///     would present a guess as a measurement. The cost of such a turn is
 ///     UNKNOWN, not zero (`dispatch::model_metrics`).
 ///   * the `cost_usd` the provider quoted itself stays in `session_runs` in the
@@ -930,7 +930,7 @@ pub struct ModelMetricsCounters {
     pub request_count: i64,
     pub success_count: i64,
     pub error_count: i64,
-    /// Successes without backend `usage` — a subset of `success_count`.
+    /// Successes without backend `usage` - a subset of `success_count`.
     pub usage_missing_count: i64,
 }
 
@@ -1206,7 +1206,7 @@ pub struct SsoProvider {
 }
 
 // =============================================================================
-// Modele mesh security — zaufane nody i parowania
+// Modele mesh security - zaufane nody i parowania
 // =============================================================================
 
 /// Zaufany node w mesh (klucz publiczny Ed25519)
@@ -1222,7 +1222,7 @@ pub struct TrustedNode {
     pub last_addresses: String,
     /// Environment declared by the peer at pairing handshake time (ROADMAP
     /// Z12), `dev`/`test`/`prod`. `None` for a peer trust-paired before this
-    /// column existed — callers treat that as `NodeEnvironment::default()`
+    /// column existed - callers treat that as `NodeEnvironment::default()`
     /// (Prod), never as "same environment as local".
     pub environment: Option<String>,
 }
@@ -1409,7 +1409,7 @@ pub struct AuditLogFilters {
 }
 
 // =============================================================================
-// Voice Profile — profil glosowy osoby zapamietany do bulletproof rozpoznawania
+// Voice Profile - profil glosowy osoby zapamietany do bulletproof rozpoznawania
 // =============================================================================
 
 /// Profil glosowy z bazy
@@ -1417,13 +1417,13 @@ pub struct AuditLogFilters {
 pub struct DbVoiceProfile {
     pub id: i64,
     /// Display name (computed z first/last/nickname lub podany explicit).
-    /// Unikalny — sluzy jako main lookup key dla prostych wyszukiwan.
+    /// Unikalny - sluzy jako main lookup key dla prostych wyszukiwan.
     pub name: String,
-    /// Imie — wymagane, NOT NULL w DB.
+    /// Imie - wymagane, NOT NULL w DB.
     pub first_name: String,
-    /// Nazwisko — opcjonalne.
+    /// Nazwisko - opcjonalne.
     pub last_name: Option<String>,
-    /// Nick (pseudonim) — opcjonalny.
+    /// Nick (pseudonim) - opcjonalny.
     pub nickname: Option<String>,
     /// L2-znormalizowany centroid [192 × f32] = 768 bajtow
     pub centroid: Vec<u8>,
@@ -1478,7 +1478,7 @@ pub struct NewVoiceProfileSample<'a> {
 }
 
 /// Podsumowanie sesji wygenerowane przez LLM po zakończonym meetingu. Jedna
-/// sesja moze miec wiele rekordów (regeneracje, roznice modeli) — kolejność
+/// sesja moze miec wiele rekordów (regeneracje, roznice modeli) - kolejność
 /// po `created_at DESC`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbMeetingSummary {
@@ -1492,7 +1492,7 @@ pub struct DbMeetingSummary {
 
 /// Pojedynczy action item wyekstrahowany z transkryptu. `content_hash` sluzy
 /// deduplikacji w obrębie sesji (ta sama para owner+task generowana wielokrotnie
-/// przez LLM nie tworzy duplikatów — zamiast tego aktualizujemy deadline).
+/// przez LLM nie tworzy duplikatów - zamiast tego aktualizujemy deadline).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DbMeetingActionItem {
     pub id: i64,
@@ -1512,7 +1512,7 @@ pub struct DbVoiceTempSpeaker {
     pub id: i64,
     pub meeting_id: String,
     pub temp_label: String,
-    /// JSON array of base64-encoded f32 arrays — elastyczne dopisywanie embeddingow
+    /// JSON array of base64-encoded f32 arrays - elastyczne dopisywanie embeddingow
     pub embeddings_blob: Vec<u8>,
     pub sample_count: i64,
     pub total_duration_ms: i64,

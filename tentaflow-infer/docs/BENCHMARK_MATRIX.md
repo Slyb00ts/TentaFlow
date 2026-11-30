@@ -1,10 +1,10 @@
-# FORGE Benchmark Matrix — RTX 4090
+# FORGE Benchmark Matrix - RTX 4090
 
 **Date:** 2026-07-20
 **GPU:** NVIDIA GeForce RTX 4090, 24564 MiB, driver 610.43.02, CUDA 13.3 (nvcc V13.3.33)
 **FORGE build:** `target_shared/release/forge` (this working tree)
 **llama.cpp (Mistral, Bielik ref-only):** commit `112c781` (`llama-bench`, `llama-batched-bench`, CUDA arch 89)
-**llama.cpp (Qwen3.6):** `origin/master` commit `178a6c44` (build `1536`) — required to load the Qwen3.6 hybrid GDN GGUF (see below)
+**llama.cpp (Qwen3.6):** `origin/master` commit `178a6c44` (build `1536`) - required to load the Qwen3.6 hybrid GDN GGUF (see below)
 **vLLM:** `vllm/vllm-openai:latest`, version **0.25.1**
 **Methodology note:** every number below is copied from a command that was actually run on this box.
 Raw logs live in `scratch/bench2/` (outside the repo tree).
@@ -17,7 +17,7 @@ Single-stream columns: **pp** = prefill tok/s, **tg** = decode tok/s.
 Concurrency columns: **aggregate decode tok/s** across N concurrent sequences (fixed prompt ≈512 tok,
 128 generated tok/seq). llama.cpp uses `llama-batched-bench` `S_TG t/s`; FORGE and vLLM use a concurrent
 OpenAI client firing N simultaneous `/v1/completions` (aggregate output tok/s, prefill deduped by prefix
-cache so the figure is decode-dominated — directly comparable to `S_TG`).
+cache so the figure is decode-dominated - directly comparable to `S_TG`).
 
 | Model | Engine | pp t/s | tg t/s | agg@1 | agg@4 | agg@8 | agg@16 | agg@32 |
 |-------|--------|-------:|-------:|------:|------:|------:|-------:|-------:|
@@ -35,7 +35,7 @@ cache so the figure is decode-dominated — directly comparable to `S_TG`).
 ³ Qwen3.6 single-stream prefill was measured at **pp2048** (not 4096): a 4096-token single-shot prefill of
   the 22 GB model OOMs FORGE on 24 GB (FORGE `bench` does not chunk prefill). Both engines use pp2048/tg512.
   FORGE Qwen tg measured at 2048-ctx.
-⁴ FORGE `serve` OOMs on Qwen3.6 at **any** setting on 24 GB — a fixed ~150 MB graph allocation cannot fit
+⁴ FORGE `serve` OOMs on Qwen3.6 at **any** setting on 24 GB - a fixed ~150 MB graph allocation cannot fit
   alongside the 22 GB of weights. FORGE Qwen concurrency (N≥4) is infeasible on this card; agg@1 = the
   single-stream decode number.
 ⁵ llama.cpp Qwen3.6 concurrency is bounded by 24 GB VRAM: 20.74 GiB of weights + the hybrid GDN
@@ -45,7 +45,7 @@ cache so the figure is decode-dominated — directly comparable to `S_TG`).
 
 ## Raw command outputs
 
-### 1. Mistral-7B Q4_K_M — FORGE vs llama.cpp
+### 1. Mistral-7B Q4_K_M - FORGE vs llama.cpp
 
 **FORGE single-stream** (`forge bench --prompt-tokens 4096 --tokens 512 --prefix-cache off --reps 5`):
 ```
@@ -82,13 +82,13 @@ N=32 agg 166.19 t/s  wall 24.647s
 Aggregate is **flat**: per-sequence throughput falls as 166/N. Reproduced with `--batch-min 12` (default)
 and with distinct (non-cached) prompts (N=16 → 89.6 t/s, worse). GPU sat at 100% util throughout.
 
-### 2. Bielik-7B — FORGE (NVFP4) vs vLLM (FP8)
+### 2. Bielik-7B - FORGE (NVFP4) vs vLLM (FP8)
 
 > **QUANT CAVEAT (loud):** FORGE runs **TentaFlow NVFP4** (software FP4 dequant). vLLM cannot load the
-> TentaFlow NVFP4 weights, so vLLM runs a **different quant** — `speakleash/Bielik-Minitron-7B-v3.0-Instruct-FP8-Dynamic`
+> TentaFlow NVFP4 weights, so vLLM runs a **different quant** - `speakleash/Bielik-Minitron-7B-v3.0-Instruct-FP8-Dynamic`
 > (compressed-tensors FP8, hardware FP8 tensor cores). These are **not bit-identical weights**; the vLLM
 > column is a reference point for the engine, not a like-for-like quant comparison. FP8 also has a hardware
-> fast path on Ada that software NVFP4 does not — this flatters vLLM's prefill in particular.
+> fast path on Ada that software NVFP4 does not - this flatters vLLM's prefill in particular.
 
 **FORGE single-stream** (`forge bench --prompt-tokens 4096 --tokens 512 --prefix-cache off --reps 5`):
 ```
@@ -121,9 +121,9 @@ N=8  agg 144.01 t/s  wall 7.111s
 N=16 agg 144.07 t/s  wall 14.215s
 N=32 agg 143.94 t/s  wall 28.456s
 ```
-Same flat pattern as Mistral — confirms it is architectural, not model-specific.
+Same flat pattern as Mistral - confirms it is architectural, not model-specific.
 
-### 3. Qwen3.6-35B-A3B (hybrid MoE + Gated-DeltaNet) — FORGE vs llama.cpp
+### 3. Qwen3.6-35B-A3B (hybrid MoE + Gated-DeltaNet) - FORGE vs llama.cpp
 
 **llama.cpp load blocker & resolution.** The local `~/llama.cpp` (commit 112c781) fails to load the GGUF:
 ```
@@ -150,7 +150,7 @@ single-shot prefill of the 22 GB model OOMs on 24 GB.)
 | qwen35moe 35B.A3B Q4_K - Medium | 20.74 GiB | 35.51 B | CUDA | 99 |  tg512 |  207.90 ± 0.30  |
 ```
 
-**llama.cpp concurrency** (`llama-batched-bench`, master; N≥8 OOMs — 20.74 GiB weights + GDN rs-cache + KV > 24 GB):
+**llama.cpp concurrency** (`llama-batched-bench`, master; N≥8 OOMs - 20.74 GiB weights + GDN rs-cache + KV > 24 GB):
 ```
 |  PP |  TG | B | N_KV |  T_PP s | S_PP t/s |  T_TG s | S_TG t/s |    T s |  S t/s |
 | 512 | 128 | 1 |  640 |   0.147 |  3476.96 |   0.628 |   203.83 |  0.775 | 825.56 |
@@ -169,18 +169,18 @@ agg@1 = single-stream decode 44.7 t/s.
 
 - **Single-stream, FORGE wins where it is tuned.** On Mistral-7B FORGE prefill (11103 t/s) is **1.49×**
   llama.cpp (7473) and decode is a hair faster like-for-like (177 vs 169 from short context; 150 at a
-  4096-ctx). FORGE's fused single-sequence path is genuinely excellent — that is the case it is built for.
+  4096-ctx). FORGE's fused single-sequence path is genuinely excellent - that is the case it is built for.
 - **Concurrency is where FORGE loses badly.** FORGE's server does **not** batch-scale: aggregate decode is
-  **flat** at ~166 t/s (Mistral) / ~144 t/s (Bielik) from N=1 to N=32 — per-user throughput just divides by
+  **flat** at ~166 t/s (Mistral) / ~144 t/s (Bielik) from N=1 to N=32 - per-user throughput just divides by
   N. llama.cpp scales Mistral to **2562 t/s** (14.5×) and vLLM scales Bielik to **2430 t/s** (27×). So under
   concurrency llama.cpp is ~15× and vLLM ~17× FORGE's aggregate. Reproduced across two models, two
-  `--batch-min` settings, and cached vs distinct prompts, with the GPU pinned at 100% — this is
+  `--batch-min` settings, and cached vs distinct prompts, with the GPU pinned at 100% - this is
   architectural (the batched decode path is not amortizing weight reads across the batch), not a tuning
   artifact. Note: the referenced `batched_bielik.rs` is a **golden-ids correctness** test (B=1 and B=4), not
   a throughput benchmark; it does not demonstrate the "~36×" aggregate scaling, and I could not reproduce
   any aggregate scaling through the server.
 - **Bielik vs vLLM (quant-mismatched).** Single-stream, FORGE NVFP4 decode (130 t/s @4096-ctx) is **1.5×**
-  vLLM FP8 (85 t/s) — FORGE is the better single-user engine. But vLLM's FP8 hardware path gives it ~3.3×
+  vLLM FP8 (85 t/s) - FORGE is the better single-user engine. But vLLM's FP8 hardware path gives it ~3.3×
   FORGE's prefill (14478 vs 4389, software FP4 dequant is the culprit), and vLLM's continuous batching wins
   aggregate throughput outright. **Caveat: different quant (NVFP4 vs FP8-dynamic), so this is an engine
   reference, not a weights-identical result.** No `--enforce-eager` was needed; vLLM ran with CUDA graphs.
@@ -192,7 +192,7 @@ agg@1 = single-stream decode 44.7 t/s.
   both, but FORGE's single-stream MoE numbers are far behind.
 - **Fairness caveats, collected:** (1) Bielik is a quant mismatch (NVFP4 vs FP8). (2) Concurrency metric is
   aggregate decode tok/s; llama uses `S_TG` (decode-only), FORGE/vLLM use client wall time with prefix
-  caching on identical prompts (decode-dominated) — comparable but not identical instrumentation. (3) tg
+  caching on identical prompts (decode-dominated) - comparable but not identical instrumentation. (3) tg
   context length differs by pair (footnotes ¹²³); values are matched within each pair where possible.
   (4) Qwen uses pp2048 not pp4096 because 4096 OOMs FORGE. (5) llama-bench is warm by design; FORGE uses
   `--reps 5` warm best-of-N (rep 1 discarded). (6) No `--enforce-eager` was required anywhere.

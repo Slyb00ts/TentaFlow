@@ -1,4 +1,4 @@
-# FORGE — Status realizacji vs SPEC
+# FORGE - Status realizacji vs SPEC
 
 Uczciwa inwentaryzacja tego, co jest zrobione, częściowe i nietknięte, mapowana
 na sekcje `docs/SPEC.md`. **Reguła utrzymania: aktualizuj ten plik gdy domykasz
@@ -6,7 +6,7 @@ lub zaczynasz element (w tym samym commicie).**
 
 Skala: SPEC to plan na ~30-45 inż. × 14 mies. (7 streamów). Zrobiony jest
 najtrudniejszy RDZEŃ jednokartowy (kernele, silnik, KV, batching, kwantyzacja)
-— produkcyjnej jakości, bramkowany testami. Poniżej reszta.
+- produkcyjnej jakości, bramkowany testami. Poniżej reszta.
 
 Legenda: ✅ zrobione · 🟡 częściowe · ❌ nietknięte
 
@@ -27,7 +27,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `FORGE_ANE_LAYERS` (bisekcja, nie produkcja). Ograniczenia: tylko checkpointy
   MLX affine (grupa 64) jako źródło, tylko FFN (gate/up/down; `qkv`/`o` eksport
   umie, silnik niemierzony), wagi re-kwantyzowane do int8 per-channel (kompilator
-  ANE nie wykonuje blockwise — spada na CPU; błąd wyjścia 0,85–1,2 % wobec MLX),
+  ANE nie wykonuje blockwise - spada na CPU; błąd wyjścia 0,85–1,2 % wobec MLX),
   druga kopia wag 3,07 GiB int8 w pamięci wired (+4,0 GB z buforami T256) obok
   checkpointu 4-bit. Pomiar końcowy na M1 16 GB
   (`docs/pomiary/eks-a10-ane-prefill-m1.md`): 1024 tokeny GPU+CPU 129,7 →
@@ -95,16 +95,16 @@ Ostatnia aktualizacja: 2026-09-11.
   rachunek pasma (2026-07-31).** Rachunek `16,1 GB / 552 GB/s = 34,1 tok/s`
   milcząco zakładał, że każdy bajt idzie pełnym pasmem. Nie idzie: mikrobenchmark
   na ZIMNYM DRAM odtwarza czasy kerneli z modelu co do mikrosekundy i pokazuje,
-  że pasmo rośnie MONOTONICZNIE z czasem trwania kernela — 14,7 MB daje 473 GB/s,
+  że pasmo rośnie MONOTONICZNIE z czasem trwania kernela - 14,7 MB daje 473 GB/s,
   100 MB 582, 401 MB 597, a 1,04 GB (`lm_head`) 629. Krok dekodowania to 257
   uruchomień GEMV po 39-177 us, więc siedzi na 450-570 GB/s i żadnym
   kafelkowaniem się tego nie podnosi. Do tego dochodzi jednorodny podatek
   **3,5 us przestoju na KAŻDE uruchomienie** (1028 przerw na token, wszystkie w
-  paśmie 2-5 us) — grafu HIP to nie zdejmuje, bo koszt jest po stronie GPU.
+  paśmie 2-5 us) - grafu HIP to nie zdejmuje, bo koszt jest po stronie GPU.
   Jedyna dźwignia to MNIEJ KERNELI. Zrobione: scalony wstęp kroku DeltaNet
   (7 uruchomień na warstwę w 1), scalony wstęp warstwy uwagi (5 w 1), szerszy
   blok normy przy dekodowaniu jednego wiersza, siatka trwała dla wąskich
-  GEMV-ów — razem **1033 -> 681 uruchomień** na token i przestój **3,98 -> 2,74
+  GEMV-ów - razem **1033 -> 681 uruchomień** na token i przestój **3,98 -> 2,74
   ms**, przy niezmienionej zajętości kerneli (30,65 -> 30,35 ms), bo te fuzje nie
   przyspieszają liczenia, tylko zdejmują podatek od dyspozycji. Obie fuzje są
   bitowo zgodne (blok ma tyle wątków, ile redukcja miała wartości). Wynik przy
@@ -124,13 +124,13 @@ Ostatnia aktualizacja: 2026-09-11.
   powinna kończyć krok w ~20 ms; mierzymy 25,2. Profil obu agentów: karta 0 ma
   **1290 uruchomień na token wobec 745 jednokartowych** i **182 kopie D2D**
   (jednokartowo: 5), a jej zajętość to 20,1 ms wobec 13,0 ms karty
-  wspierającej. Nadwyżka NIE jest złym stosunkiem podziału — sweep `--tp-split`
-  pokazuje, że równy podział jest najlepszy — tylko pracą NIEPODZIELONĄ
+  wspierającej. Nadwyżka NIE jest złym stosunkiem podziału - sweep `--tp-split`
+  pokazuje, że równy podział jest najlepszy - tylko pracą NIEPODZIELONĄ
   (projekcje uwagi, `ssm_out`, cały mikser DeltaNet, normy). Wobec przebiegu
   jednokartowego TEGO SAMEGO modelu (1001 uruchomień, 30,04 ms zajętości,
   3,81 ms przestoju) karta 0 ma +289 uruchomień (~1,0 ms) i ~2,3 ms czekania na
   kartę 1. Pełny podział warstwy dałby ~15,8 ms zajętości na rangę i krok ~21 ms,
-  czyli **47-48 tok/s wobec 39,7** — cała pula, jaka jest do wzięcia na dwóch
+  czyli **47-48 tok/s wobec 39,7** - cała pula, jaka jest do wzięcia na dwóch
   kartach, bo podatek od liczby uruchomień jest wspólny dla obu rang. To domyka
   rachunek za `TENSOR_PARALLEL_DESIGN.md`: dokładanie kolejnych macierzy do
   dzisiejszej protezy DOKŁADA kopie zamiast je usuwać, więc następnym krokiem
@@ -148,10 +148,10 @@ Ostatnia aktualizacja: 2026-09-11.
   | decode, MTP po OBU stronach | 47,1 tok/s | **73,4** | llama.cpp **1,56x** |
 
   qwen-guard 0,8B Q8_0 (ta sama architektura): prefill 2 647,6 wobec **18 480,9**
-  (llama.cpp 7,0x), decode **317,3** wobec 246,4 (FORGE 1,29x — jedyna wygrana).
+  (llama.cpp 7,0x), decode **317,3** wobec 246,4 (FORGE 1,29x - jedyna wygrana).
   PRZYCZYNA JEST JEDNA I STRUKTURALNA: prefill FORGE jest PŁASKI względem
   długości promptu (27,3 przy p128, 27,5 przy p512, 27,3 przy p1024), czyli nie
-  amortyzuje odczytu wag — hybrydowy prefill layer-major stoi na `mma`/`ldmatrix`
+  amortyzuje odczytu wag - hybrydowy prefill layer-major stoi na `mma`/`ldmatrix`
   i jest zabramkowany na `Vendor::Nvidia`, więc na AMD zostaje chunk T=16 i 1024
   tokeny to 64 przebiegi po całych wagach. Ta sama bramka tłumaczy obie luki.
   Potwierdzenie od drugiej strony: MTP daje w FORGE 4,96x (9,5 → 47,1), a
@@ -161,7 +161,7 @@ Ostatnia aktualizacja: 2026-09-11.
   bramki `Vendor::Nvidia` z hybrydowego prefillu i przeniesienie ścieżki
   layer-major na WMMA. Pomiary, metoda i zastrzeżenia:
   `docs/BENCH_7900XT_LLAMACPP.md`.
-  UWAGA: to koryguje wcześniejszy przekaz „WMMA dało +58% prefillu" — to była
+  UWAGA: to koryguje wcześniejszy przekaz „WMMA dało +58% prefillu" - to była
   poprawa wobec NASZEGO kafla dot4, a nie dojście do konkurencji.
 - ✅ **Zasięg architektury w katalogu kerneli: kernel pod jedną kartę nie
   wywraca reszty (2026-07-27).** Do tej pory jedynym sposobem wyrażenia „ten
@@ -175,14 +175,14 @@ Ostatnia aktualizacja: 2026-09-11.
   (gfx1030 i gfx1036 to RDNA2, gfx1100 to RDNA3), NVIDIA liniowo; nazwy CDNA
   (`gfx90a`, `gfx942`) są odrzucane głośno, bo mają inny schemat numeracji i nie
   ma tu na czym tego sprawdzić.
-  EFEKT: **builda AMD nie trzeba już uruchamiać w trybie częściowym** — 134
+  EFEKT: **builda AMD nie trzeba już uruchamiać w trybie częściowym** - 134
   kernele, które „nie kompilowały się" na Radeonach, to w całości rodziny
   `mma`/`ldmatrix`/FP8 NVIDII (zweryfikowane po ŹRÓDLE, nie po liście błędów).
-  gfx1030 i gfx1100 budują się w trybie ścisłym i `unsupported.txt` zniknął —
+  gfx1030 i gfx1100 budują się w trybie ścisłym i `unsupported.txt` zniknął -
   backlog portu jest pusty. Liczby w zasięgu: sm_89/sm_121 **529**,
   gfx1030 **395**, gfx1100/gfx1201 **399**.
   Wybór artefaktów w runtime jest tabelaryczny (`EMBEDDED_SETS`), a dołożenie
-  karty to jeden wiersz — procedura w `docs/NOWA_KARTA.md`. Dołożona przy tym
+  karty to jeden wiersz - procedura w `docs/NOWA_KARTA.md`. Dołożona przy tym
   ASYMETRIA, której wcześniej nie było: PTX NVIDII jest przenośny w górę (JIT),
   więc zestaw `sm_89` obsługuje każdą nowszą kartę, natomiast HSACO AMD jest
   związany z ISA i wymaga DOKŁADNEGO dopasowania. Warianty zawężone do
@@ -190,14 +190,14 @@ Ostatnia aktualizacja: 2026-09-11.
 - ✅ **FORGE liczy na Blackwellu: katalog sm_121a zbudowany na DGX Spark
   (2026-07-27).** 529 z 529 kerneli w zasięgu, czyli pełny build NVIDII
   przechodzi z deklaracjami zasięgu, a cztery kernele AMD-only są z niego
-  poprawnie wykluczone — to była jedyna rzecz, której nie dało się sprawdzić
+  poprawnie wykluczone - to była jedyna rzecz, której nie dało się sprawdzić
   lokalnie. Trzy usterki przenośności po drodze: (1) `pixi.toml` deklarował
   wyłącznie `linux-64`, a Spark to aarch64; (2) shim ptxas miał zaszyte
-  `/opt/cuda/bin/ptxas` (Arch) i nie znajdował go na `/usr/local/cuda` (DGX) —
+  `/opt/cuda/bin/ptxas` (Arch) i nie znajdował go na `/usr/local/cuda` (DGX) -
   teraz szuka w PATH, `CUDA_HOME` i obu lokalizacjach; (3) Mojo nazywa tam
   artefakty **`sm_121a`**, a HAL zgłasza `sm_121`, więc bez obsługi wariantu z
   literą Spark ignorowałby własny zestaw i brał sm_89.
-  UWAGA: **katalog sm_89 jest W TYLE** za katalogiem źródeł (474 z 529) — brakuje
+  UWAGA: **katalog sm_89 jest W TYLE** za katalogiem źródeł (474 z 529) - brakuje
   kerneli dodanych po ostatnim buildzie na Adzie (DeepSeek, rodzina GEMM na
   instrukcjach dot). Mojo kompiluje WYŁĄCZNIE dla lokalnego GPU
   (`MOJO_TARGET_ACCELERATOR` nie działa), więc wymaga to przebudowania na RTX
@@ -217,25 +217,25 @@ Ostatnia aktualizacja: 2026-09-11.
   kaflu dot4** (1 679 → 2 647,6), bo RDNA3 zdegradowała instrukcje pakowanego
   iloczynu: int8 `dot4` **97 → 43 TOPS**, f16 `dot2` 48 → 31 TFLOPS, podczas gdy
   WMMA daje **98 TOPS int8** i **102 TFLOPS f16**. Bez WMMA nowsza karta była w
-  prefillu WOLNIEJSZA od starszej. Q4_K i NVFP4 nadal idą kaflem dot4 — to
+  prefillu WOLNIEJSZA od starszej. Q4_K i NVFP4 nadal idą kaflem dot4 - to
   następne rodziny do przeniesienia.
   TRZY USTERKI ZNALEZIONE PRZY URUCHOMIENIU (szczegóły w `kernels/mojo/MOJO_NOTES.md`):
-  (1) `v_dot4_i32_i8` na gfx11 liczy BEZ ZNAKU — asembler przyjmuje mnemonik
+  (1) `v_dot4_i32_i8` na gfx11 liczy BEZ ZNAKU - asembler przyjmuje mnemonik
   RDNA2 i wykonuje go jako `iu8` z wyzerowanym `neg_lo`; `(-1,-2,-3,-4)·(4,3,2,1)`
   dawało 2540 zamiast -20, testy `gemm_q4_0`/`gemm_q6_k` miały błąd względny 635,
   a te same prompty dawały RÓŻNE tokeny na obu kartach. Poprawna forma
   (`neg_lo:[1,1]`) KOSZTUJE: 55 → 43 TOPS w izolacji i -7% prefillu Bielika,
   więc wcześniejsze 1 642 tok/s było wynikiem kernela liczącego śmieci.
   (2) `bench_dot4_i8` mierzył tylko przepustowość na dodatnich danych, więc
-  przechodził mimo złej instrukcji — dopisane przypadki ze znakiem.
+  przechodził mimo złej instrukcji - dopisane przypadki ze znakiem.
   (3) Dobór chunka hybrydowego prefillu zwracał 32 dla modeli bez NVFP4 nie
   pytając backendu, a T>=32 wchodzi na kafle `i8mma`, których poza NVIDIĄ nie ma
-  — `qwen-guard` wywracał się na OBU Radeonach.
+  - `qwen-guard` wywracał się na OBU Radeonach.
 
 - ✅ **Pełny build katalogu przechodzi i cały workspace jest zielony poza jedną
   znaną rozbieżnością (2026-07-25).** Build katalogu: 80 jednostek, 6
   podzielonych automatycznie po błędzie offload kompilatora, **zapisano 474
-  kernele** — i odtworzył PTX oraz manifest BAJT W BAJT względem repo, czyli
+  kernele** - i odtworzył PTX oraz manifest BAJT W BAJT względem repo, czyli
   artefakty w drzewie są dokładnie tym, co produkuje katalog. Wcześniejsza
   „awaria" builda była moją pomyłką w monitorowaniu: `pgrep -f build_kernels.mojo`
   dopasowywał własną linię poleceń bash, a proces zginął razem z pętlą
@@ -243,24 +243,24 @@ Ostatnia aktualizacja: 2026-09-11.
   (na karcie stał wtedy 27B).
   Naprawione przy tym cztery rzeczy, wszystkie moje z wcześniejszych sesji:
   (1) siedem plików testowych `forge-server` nie kompilowało się od dodania pola
-  `ModelConfig::nvfp4_ct_layout` — uzupełnione o `NvFp4CtLayoutPolicy::Auto`;
+  `ModelConfig::nvfp4_ct_layout` - uzupełnione o `NvFp4CtLayoutPolicy::Auto`;
   (2) `gemm_nvfp4_gguf_out_f32_{b4,b8,b16}` i nowy `gemm_nvfp4_gguf_f16_b16_nvidia`
   były zadeklarowane jako przenośne w `PORTABLE_RAW_NVFP4`, ale katalog
-  kompilował je jako sm_89-only — na sm_80/sm_86 batchowa głowa logitów NVFP4 by
+  kompilował je jako sm_89-only - na sm_80/sm_86 batchowa głowa logitów NVFP4 by
   się nie wczytała; dopisane do predykatu przenośności i przebudowane do
   `.target sm_80` z walidacją `ptxas -arch=sm_80`;
   (3) wyczerpanie puli VRAM zwracało `ForgeError::Device(String)` zamiast
-  typowanego `OutOfMemory` — `map_err` w `CudaDevice::alloc` spłaszczał każdy
+  typowanego `OutOfMemory` - `map_err` w `CudaDevice::alloc` spłaszczał każdy
   błąd areny, więc admission i tiering widziały zwykły błąd urządzenia; nowy
   `pool_alloc_error` zachowuje wariant i loguje nazwę puli;
   (4) sześć testów `forge-kernels` dzieli grow-only scratch `prepare_q8_1` i
   nadpisywało sobie skwantyzowane aktywacje przy równoległym przebiegu (40/42
-  równolegle, 42/42 przy `--test-threads=1`) — serializuje je teraz jawny mutex
+  równolegle, 42/42 przy `--test-threads=1`) - serializuje je teraz jawny mutex
   `PREPARED_Q8_SCRATCH`.
-  Stan końcowy: **605 testów przechodzi, 1 nie** — `batched_matches_single_seq`,
+  Stan końcowy: **605 testów przechodzi, 1 nie** - `batched_matches_single_seq`,
   czyli udokumentowana wyżej rozbieżność precyzji ścieżek decode.
 - ✅ **Katalog kerneli uzgodniony z manifestem (2026-07-25).** Pełny build
-  katalogu USUNĄŁBY 14 żywych kerneli i przywrócił zrewertowane — bo kolejne
+  katalogu USUNĄŁBY 14 żywych kerneli i przywrócił zrewertowane - bo kolejne
   sesje dodawały kernele wyłącznie izolowanymi builderami, a `gemm_q6k_i8_native_*`
   zostały w katalogu po rewercie. Usunięte jako martwe (żaden Rust ich nie
   używa, PTX nie istnieje): 12 instancji `gemm_q6k_i8_native_*` i stary sampler
@@ -269,11 +269,11 @@ Ostatnia aktualizacja: 2026-09-11.
   `gemm_q8_0_i8mma_b16` i `gemm_nvfp4_gguf_f16_b16_nvidia`.
   `test_catalog_matches_committed_manifest` przechodzi, czyli katalog i manifest
   opisują ten sam zestaw 474 kerneli. Nowe kernele publikuje się izolowanym
-  builderem w wariancie z manifestem I rejestruje w katalogu — jedno bez
+  builderem w wariancie z manifestem I rejestruje w katalogu - jedno bez
   drugiego odtworzy dryf.
 - ✅ **Bramka dense prefill przestała wymagać usuniętego kernela (2026-07-25).**
   Test `dense_prefill_wymaga_artefaktow_konkretnego_hd_formatu_i_batcha`
-  sprawdzał, że brak `topk_batched_f32` wyłącza dense prefill — a ten kernel
+  sprawdzał, że brak `topk_batched_f32` wyłącza dense prefill - a ten kernel
   zniknął przy wymianie samplera na dwuprzebiegowy. Produkcyjne
   `dense_prefill_artifacts_capable` wymagało już poprawnych
   `topk_batched_{partial,final}_f32`; nieaktualny był wyłącznie test.
@@ -285,12 +285,12 @@ Ostatnia aktualizacja: 2026-09-11.
   blok wobec 256 w kaflu BM128. Hipoteza: skoro głowa jest ograniczona odczytem
   wag, dopełnienie 32 tokenów do kafla BM128 jest darmowe, a wątków jest 4x
   więcej. Zmierzone odwrotnie: decode-only C=32 dało **2 550/2 556 tok/s wobec
-  2 683-2 746** na kaflu BM32, czyli około 6% GORZEJ — dodatkowa praca tensor
+  2 683-2 746** na kaflu BM32, czyli około 6% GORZEJ - dodatkowa praca tensor
   cores na dopełnionych tokenach przewyższa zysk z równoległości. Wycofane;
   465 GB/s zostaje niewyjaśnione, ale łatwa dźwignia jest wyczerpana.
 - ✅ **Głowa logitów ujednolicona na F16 w obu ścieżkach (2026-07-25).**
   `logits_gemv` preferował paczkę `fp8_lm_head`, a ścieżka batchowa liczyła
-  głowę w F16 — więc na Bieliku z auto-fp8 pojedynczy strumień miał logity
+  głowę w F16 - więc na Bieliku z auto-fp8 pojedynczy strumień miał logity
   e4m3, a batch nie, czyli **jakość wyjścia zależała od współbieżności**. To ta
   sama wada, za którą odrzuciłem głowę FP8 w batchu, tylko z drugiej strony.
   Preferencja usunięta; paczka zostaje dla prefillu, gdzie liczą się aktywacje,
@@ -305,19 +305,19 @@ Ostatnia aktualizacja: 2026-09-11.
   instrukcja `v_dot4_i32_i8` przez `inlined_assembly` na AMD. `decode_dp4a.mojo`
   ma teraz alias `comptime _dp4a = dot4_i8`, więc **31 wywołań w pięciu plikach
   nie było ruszanych**, a implementacja jest jedna.
-  Poprawność: cztery przypadki brzegowe sprawdzone na karcie — (1,2,3,4)·(4,3,2,1)
+  Poprawność: cztery przypadki brzegowe sprawdzone na karcie - (1,2,3,4)·(4,3,2,1)
   z akumulatorem 100 daje 120, wektor ujemny 92, zero 100, maksimum
   4·127·127+100 = 64 616. Wszystkie dokładnie. Wygenerowany assembler
   `gemv_q8_0_dp4a_f16` zawiera **8 instrukcji `v_dot4_i32_i8`**, czyli kompilator
   wziął jednostkę sprzętową, a nie fallback skalarny.
   Efekt na inwentarzu: **340 z 474 kerneli kompiluje się dla gfx1030** (było 312),
-  czyli jedna linia helpera odblokowała 28 kerneli — całą rodzinę dp4a.
+  czyli jedna linia helpera odblokowała 28 kerneli - całą rodzinę dp4a.
   ZOSTAJE 134, wszystkie z powodu `mma`/`ldmatrix` albo FP8:
   46 pozostałych, 24 Q4_K/Q6_K i8 multistage, 22 NVFP4-CT (kafle BM16/BM32
   i prefill), 11 Q8_0 i8mma/triplet, 11 NVFP4 GGUF mma/tile128, 11 FP8
   (niemożliwe przed RDNA4), 9 attention/flash. Lista:
   `docs/AMD_KERNEL_INVENTORY_gfx1030.txt`.
-  KIERUNEK: te 134 to nie 134 osobne zadania — to kilka kształtów kafli MMA,
+  KIERUNEK: te 134 to nie 134 osobne zadania - to kilka kształtów kafli MMA,
   które trzeba raz napisać na `v_dot4_i32_i8` z akumulacją w rejestrach
   (odpowiednik `mma.m16n8k32.s8` bez jednostki macierzowej), po czym rodziny
   Q8_0, Q4_K/Q6_K i NVFP4 przeniosą się tak samo jak dp4a. To jest ta sama praca,
@@ -332,7 +332,7 @@ Ostatnia aktualizacja: 2026-09-11.
   Dodany tryb `FORGE_KERNEL_BUILD_INVENTORY=1`: pojedynczy kernel, który nie
   kompiluje się dla danej architektury, jest zapisywany i build IDZIE DALEJ,
   a publikacja jest wyłączona (zestaw byłby niepełny). Wynik dla gfx1030:
-  **312 z 474 kerneli kompiluje się, 162 nie** — lista w
+  **312 z 474 kerneli kompiluje się, 162 nie** - lista w
   `docs/AMD_KERNEL_INVENTORY_gfx1030.txt`.
   Rozkład 162 nieobsługiwanych: 49 Q4_K/Q6_K, 39 pozostałych, 22 NVFP4-CT
   (kafle BM16/BM32, prefill, fp8), 19 Q8_0 (i8mma/triplet), 13 NVFP4 GGUF
@@ -341,13 +341,13 @@ Ostatnia aktualizacja: 2026-09-11.
   `llvm.nvvm.idp4a.s.s` (odpowiednik dp4a), plus 121 przypadków ogólnego
   „failed to run the pass manager", czyli tego samego po stronie MMA.
   WNIOSEK: dwie trzecie katalogu przenosi się bez pracy, a cała reszta to
-  dokładnie te rodziny, które trzeba napisać na `v_dot4_i32_i8` — i to jest
+  dokładnie te rodziny, które trzeba napisać na `v_dot4_i32_i8` - i to jest
   ta sama lista, która decyduje o prefillu. `idp4a` ma bezpośredni odpowiednik
   AMD, więc kernele dp4a są najtańszą i najważniejszą pozycją do przeniesienia.
 - ❌ **GigaToken sprawdzony i ODRZUCONY dla ścieżki inferencji (2026-07-25).**
   GigaToken to rustowy tokenizer BPE (nie silnik), reklamowany jako 989x
   szybszy od HuggingFace i 24,53 GB/s, z obietnicą 40% redukcji TTFT.
-  Ta obietnica jest liczona wobec pythonowego HuggingFace — a nasza ścieżka to
+  Ta obietnica jest liczona wobec pythonowego HuggingFace - a nasza ścieżka to
   już natywny Rust (`forge-tokenize` nad crate'em `tokenizers`, `encode_fast`).
   Zmierzone naszym nowym testem `forge-tokenize --test throughput`:
   **6,0 MB/s i 1,49 M tok/s** jednowątkowo (217 089 tokenów z 872 448 bajtów
@@ -362,7 +362,7 @@ Ostatnia aktualizacja: 2026-09-11.
   nawet nieskończenie szybki tokenizer urywa najwyżej 0,9% TTFT na NVIDII i
   0,09% na AMD. Profil nsys to potwierdza: host na krytycznej ścieżce to <=0,4 ms.
   GDZIE BY SIĘ PRZYDAŁ: masowa tokenizacja korpusów (pipeline'y treningowe
-  ML Studio w głównym repo) — 1 GB tekstu to u nas ~2,8 min jednowątkowo. Ale
+  ML Studio w głównym repo) - 1 GB tekstu to u nas ~2,8 min jednowątkowo. Ale
   nawet tam przewaga jest mniejsza niż reklamowana, bo nasze 6 MB/s to jeden
   wątek, a maszyna ma 16 rdzeni. Dla FORGE: bez wartości.
 - ✅ **FORGE LICZY NA RADEONIE RX 6900 XT i bije llama.cpp w prefillu
@@ -378,7 +378,7 @@ Ostatnia aktualizacja: 2026-09-11.
   | Mistral-7B Q4_K_M, p1024 | 1 733,8 tok/s | 1 300,6 | **1,33x** |
 
   Decode (tg128): qwen 277,5 wobec 239,8 (**1,16x**), Mistral **67,0 wobec 79,0
-  (0,85x — tu llama.cpp wygrywa)**. Decode jest ograniczony pasmem i idzie u nas
+  (0,85x - tu llama.cpp wygrywa)**. Decode jest ograniczony pasmem i idzie u nas
   kernelami gemv dp4a; na Q4_K llama.cpp ma tam lepszą ścieżkę i to jest realna
   luka do zamknięcia, a nie szum pomiarowy.
 
@@ -387,14 +387,14 @@ Ostatnia aktualizacja: 2026-09-11.
   Prefill 14 914 tok/s to 17,8 TOPS efektywnie, czyli 18% zmierzonego pułapu
   int8 karty; llama.cpp jest tam na 9,3 TOPS. Zapas do pułapu zostaje duży,
   bo model 0,6B ma małe GEMM-y i dominuje narzut warstw poza GEMM.
-- 📊 **Kafle int8 sa w praktycznym optimum — trzynascie prob, wszystkie
+- 📊 **Kafle int8 sa w praktycznym optimum - trzynascie prob, wszystkie
   negatywne (2026-07-25).** Kafel `gemm_q8_0_dot4` (BM=BN=128, TM=8, TN=4, KB=2)
   daje 35-36 TOPS przy pulapie 97. Miks instrukcji na etap: 512 `v_dot4_i32_i8`,
-  192 instrukcje epilogu skalowania, 144 `v_mov`, 48 `ds_read_b128` — czyli dot4
+  192 instrukcje epilogu skalowania, 144 `v_mov`, 48 `ds_read_b128` - czyli dot4
   to 60% wydawanych instrukcji.
   ZMIERZONE, CO ILE KOSZTUJE:
   - Epilog (cvt int32->f32 plus mnozenie przez skale aktywacji i wagi): **15%**
-    (36 -> 42 TOPS po jego usunieciu). Jest strukturalnie minimalny — trzy
+    (36 -> 42 TOPS po jego usunieciu). Jest strukturalnie minimalny - trzy
     operacje na akumulator na blok kwantyzacji i nie da sie ich sfaktoryzowac,
     bo skala aktywacji zmienia sie co 32 kolumny.
   - Nawet BEZ epilogu jest 42 z 97 TOPS, wiec glowny limiter jest gdzie indziej.
@@ -419,10 +419,10 @@ Ostatnia aktualizacja: 2026-09-11.
   | 256x64 TM8 TN4 KB2 | 512 | 33 |
   | 192x128 TM8 TN4 KB2 | 768 | 26 |
   | 256x128 TM8 TN4 KB2 | 1024 | 24 |
-  | dowolny ksztalt z KB=4 | — | 13-14 |
+  | dowolny ksztalt z KB=4 | - | 13-14 |
 
   Wynik trzyma sie 34-36 TOPS w szerokim pasmie geometrii i zalamuje dopiero
-  poza nim — to sygnatura zasobu, ktory sie wysyca niezaleznie od strojenia,
+  poza nim - to sygnatura zasobu, ktory sie wysyca niezaleznie od strojenia,
   a nie zle dobranego kafla. Dwa ograniczenia dzialaja jednoczesnie:
   - **Miks instrukcji**: dot4 to 56% wydawanych instrukcji, wiec sufit przy tym
     rozkladzie to ~54 TOPS, nie 97.
@@ -430,9 +430,9 @@ Ostatnia aktualizacja: 2026-09-11.
     GEMM 4096x4096 przy T=1024), czyli 149 GB/s z ~220 GB/s pulapu DRAM.
     Aktywacje (4 MB) mieszcza sie w Infinity Cache i nie licza sie do DRAM.
   Wieksze BM zmniejsza ruch wag, ale blok 1024-watkowy zajmuje tyle slotow fal,
-  ze na WGP miesci sie tylko JEDEN i nic nie przykrywa bariery — netto gorzej.
+  ze na WGP miesci sie tylko JEDEN i nic nie przykrywa bariery - netto gorzej.
   ODRZUCONE DODATKOWO: programowe potokowanie odczytow LDS (podwojny bufor
-  rejestrowy, kolejny krok k ladowany przed policzeniem biezacego) — **34 wobec
+  rejestrowy, kolejny krok k ladowany przed policzeniem biezacego) - **34 wobec
   35 TOPS**, bo latencja LDS jest juz ukryta zajetoscia; assembler potwierdza
   wzorzec 3x ds_read -> s_waitcnt -> 32x dot4, ale ten stall nic nie kosztuje.
   WNIOSEK: kafel jest w praktycznym optimum dla RDNA2. Dalszy zysk wymaga INNEJ
@@ -442,7 +442,7 @@ Ostatnia aktualizacja: 2026-09-11.
   Infinity Cache (2026-07-26).** Wczesniej „poprawilem” pomiar 386 GB/s na 226,
   obwiniajac granice Infinity Cache. To bylo BLEDNE wyjasnienie. Prawdziwa
   przyczyna: pod obciazeniem karta trzyma rdzen na pelnym boostcie 2545 MHz, ale
-  PAMIEC na poziomie DPM 1 z 4 — 456 MHz z dostepnych 1000 (`pp_dpm_mclk`,
+  PAMIEC na poziomie DPM 1 z 4 - 456 MHz z dostepnych 1000 (`pp_dpm_mclk`,
   probkowane z potwierdzeniem, ze proces zyje; pobor 173 W).
 
   | mclk | teoretycznie | zmierzone | sprawnosc |
@@ -453,7 +453,7 @@ Ostatnia aktualizacja: 2026-09-11.
   Oba pomiary byly wiec POPRAWNE, tylko przy roznych stanach zegara. Skutki:
   - **Wyniki decode z tej sesji sa mieszanka dwoch stanow i nieporownywalne.**
     Ten sam kod, ten sam model: qwen Q8_0 277,5 -> 182,1 tok/s, Mistral Q4_K
-    67,0 -> 40,0 tok/s. To NIE regresja kodu — to spadek zegara pamieci.
+    67,0 -> 40,0 tok/s. To NIE regresja kodu - to spadek zegara pamieci.
   - Prefill jest prawie nietkniety (Mistral 1734 -> 1695, qwen ~14 900 -> 14 561),
     bo jest ograniczony obliczeniami, a `sclk` boostuje normalnie. To wlasnie ta
     asymetria zdradzila przyczyne.
@@ -469,7 +469,7 @@ Ostatnia aktualizacja: 2026-09-11.
   sterty przy rozbiorce) mogly zostawic memory DPM w stanie zdegradowanym.
   ZASADA NA PRZYSZLOSC: kazdy pomiar pasma i decode musi zapisywac stan
   `pp_dpm_mclk`, inaczej liczby nie sa porownywalne miedzy przebiegami.
-- 🔴 **KOREKTA: „386 GB/s pasma" było ZAWYŻONE — realny stream to ~226 GB/s
+- 🔴 **KOREKTA: „386 GB/s pasma" było ZAWYŻONE - realny stream to ~226 GB/s
   (2026-07-25).** Benchmark rooflinu czytał bufor 256 MiB, czyli DOKŁADNIE na
   granicy 128 MB Infinity Cache, więc mierzył mieszankę cache i DRAM i dawał
   niestabilne 386-395. Zmierzone na buforze zapisanym wcześniej, po rozmiarach:
@@ -486,14 +486,14 @@ Ostatnia aktualizacja: 2026-09-11.
   odczyty 8/16/32 B na wątek oraz pętla grid-stride mieszczą się w 219-226.
   KONSEKWENCJA: wszystkie wcześniejsze wnioski typu „jesteśmy na X% pasma" liczone
   wobec 386 były zaniżone. To także wyjaśnia, czemu pojedyncze kernele mierzone na
-  małych macierzach pokazywały 900-960 GB/s — mieściły się w cache.
+  małych macierzach pokazywały 900-960 GB/s - mieściły się w cache.
 - 📊 **Gdzie naprawdę idzie decode Bielika (2026-07-25).** Rozbicie zmierzone,
   nie oszacowane:
   - Sama rodzina gemv NVFP4 na kształtach warstw i PEŁNYCH 4 GB wag (bez pomocy
-    cache): **20 ms na token, 192 GB/s** — czyli 48 tok/s, gdyby nie było nic
+    cache): **20 ms na token, 192 GB/s** - czyli 48 tok/s, gdyby nie było nic
     więcej. Realny decode to 28,7 ms (34,8 tok/s).
   - Ten sam pomiar dla Q4_K (Mistral): 18 ms, 212 GB/s. Czyli kernel NVFP4 jest
-    tylko ~10% wolniejszy od Q4_K, a NIE dwukrotnie — wcześniejsze podejrzenie o
+    tylko ~10% wolniejszy od Q4_K, a NIE dwukrotnie - wcześniejsze podejrzenie o
     słabą ścieżkę NVFP4 było błędne.
   - Kernel NVFP4 w streamingu: 218 GB/s wobec 226 pułapu, czyli **97%**. Sam
     odczyt wag bez jakiejkolwiek matematyki daje 219 GB/s, więc kernel jest
@@ -501,7 +501,7 @@ Ostatnia aktualizacja: 2026-09-11.
   ODRZUCONE PO POMIARZE (żadne nie pomogło): unroll 2/4 niezależnych ładowań
   (219-222), ładowania 16 B zamiast 8 B (213-219), aktywacja wniesiona do LDS
   (218), arytmetyczne rozpakowanie e2m1 zamiast LUT w LDS (bez różnicy),
-  ciągły przedział grup na lane zamiast lane-stride (**208 — gorzej**, bo liczy
+  ciągły przedział grup na lane zamiast lane-stride (**208 - gorzej**, bo liczy
   się koalescencja w obrębie jednej instrukcji, a nie ciągłość per wątek).
   Jedyny zmierzony zapas w kernelu: strumień skal kosztuje 13% (bez niego 246
   GB/s), ale każda próba przebudowy dostępu do skal wyszła gorzej.
@@ -515,15 +515,15 @@ Ostatnia aktualizacja: 2026-09-11.
   równoległe żądania przez `serve` też. Prefill 1 246 tok/s, decode 32,7 tok/s.
   Trzy rzeczy trzeba było dołożyć:
   1. **Kafel `gemm_nvfp4_dot4`.** Wartości e2m1 to same wielokrotności 0,5, więc
-     PODWOJONE są całkowite (0..12, mieszczą się w int8) — NVFP4 wchodzi na
+     PODWOJONE są całkowite (0..12, mieszczą się w int8) - NVFP4 wchodzi na
      `v_dot4_i32_i8` BEZ straty dokładności, a czynnik 2 pochłania skala grupy.
      Grupa wag ma 16 kolumn, a blok kwantyzacji aktywacji 32, więc podblok
      akumuluje dwie niezależne sumy int32 (tak samo jak Q6_K). 24 TOPS.
   2. **Wariant `out_f32` kafli.** `lm_head` Bielika jest nieskwantowany
      (`ignore: ["lm_head"]`), a batchowa głowa logitów zapisuje f32. Typ wyjścia
      jest teraz parametrem wszystkich pięciu rodzin. Dotyczyło to nie tylko
-     Bielika — Mistral przy współbieżności >= 12 trafiłby w to samo.
-  3. Naprawa dekodowania float8 (osobny wpis niżej — to była PRZYCZYNA pustego
+     Bielika - Mistral przy współbieżności >= 12 trafiłby w to samo.
+  3. Naprawa dekodowania float8 (osobny wpis niżej - to była PRZYCZYNA pustego
      wyjścia mimo poprawnego prefillu).
   ZOSTAJE: decode 32,7 tok/s to 134 GB/s, czyli 35% pasma karty, gdy Mistral o
   tym samym rozmiarze osiąga 71%. Ścieżka gemv NVFP4 czyta wartości przez LUT w
@@ -534,7 +534,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `unknown asm constraint 'h'` i **buduje kernel dalej**, z pominiętą
   instrukcją: zamiast 1,5 wychodziło 1,1e-44. Zmierzone na karcie na ośmiu
   kodach. Skutek: WSZYSTKIE kernele gemv NVFP4 i ścieżka KV fp8 liczyły na tej
-  karcie śmieci — Bielik generował pustkę mimo poprawnego prefillu.
+  karcie śmieci - Bielik generował pustkę mimo poprawnego prefillu.
   Dlaczego to nie wyszło wcześniej: kernele z `mma` uczciwie NIE kompilują się
   (błąd doboru instrukcji), więc cały czas zakładałem, że niezgodny inline asm
   po prostu wypada z katalogu. Konwersja zachowuje się inaczej niż mma.
@@ -544,22 +544,22 @@ Ostatnia aktualizacja: 2026-09-11.
   ZABEZPIECZENIE: builder katalogu traktuje teraz `unknown asm constraint` jak
   BŁĄD, bo inaczej ta klasa usterki wychodzi dopiero na wyniku modelu.
   Audyt pozostałych `inlined_assembly`: `mma.sync` w `gemm.mojo`,
-  `gemm_fp8.mojo` i `tensor_core_i8.mojo` — wszystkie w kernelach, których na
+  `gemm_fp8.mojo` i `tensor_core_i8.mojo` - wszystkie w kernelach, których na
   gfx1030 NIE MA w katalogu, więc nie przeciekły.
 - ✅ **Liczba wątków bloku wynika teraz z wymiarów kafla (2026-07-25).**
   Trzy wpisy „128x64" w dyspozytorze Rusta przekazywały 512 wątków, a kernele są
   zbudowane na 256 ((BM/TM)*(BN/TN)). Nadmiarowe wątki adresowały poza kafel w
   LDS, więc Mistral-7B Q4_K dawał INNE tokeny w kolejnych powtórzeniach.
   Wyłapała to bramka powtarzalności w `forge bench` (`greedy token IDs differ
-  between benchmark repetitions`) — nie test jednostkowy kernela, bo tam
+  between benchmark repetitions`) - nie test jednostkowy kernela, bo tam
   `block_dim` liczyłem z tych samych parametrów co instancję, więc niezgodność
   nie mogła wystąpić. Wniosek: to nie jest błąd do naprawienia jednorazowo, tylko
-  klasa błędu do wyeliminowania — `DotTile` trzyma BM/BN/TM/TN i sam wylicza
+  klasa błędu do wyeliminowania - `DotTile` trzyma BM/BN/TM/TN i sam wylicza
   siatkę oraz blok, więc ręczna wartość nie ma już gdzie się rozjechać.
   Zasięg: q4_k i q6_k trafiały tam ZAWSZE (stąd objaw), q8_0 i f16 tylko dla
-  65-128 tokenów, czyli poza mierzonymi kształtami — dlatego wcześniejsze wyniki
+  65-128 tokenów, czyli poza mierzonymi kształtami - dlatego wcześniejsze wyniki
   qwen zostają ważne i po naprawie nie zmieniły się (14 900 wobec 14 914).
-- ✅ **Kafel GEMM bez jednostki macierzowej — `src/gemm_dot.mojo` (2026-07-25).**
+- ✅ **Kafel GEMM bez jednostki macierzowej - `src/gemm_dot.mojo` (2026-07-25).**
   Rodzina `gemm_*` w `gemm.mojo` stoi na kontrakcie fragmentów `mma.m16n8k16` +
   `ldmatrix`. Tego NIE DA SIĘ sensownie emulować: rozkład fragmentów rozrzuca
   A i B po lane'ach tak, że wątek nie ma danych na własny wynik, więc emulacja
@@ -572,7 +572,7 @@ Ostatnia aktualizacja: 2026-09-11.
      **14 -> 24 TFLOPS** na tej samej matematyce. To był największy pojedynczy
      zysk w całej pracy nad tym kernelem.
   2. **>= 8 niezależnych akumulatorów** (wymóg z rooflinu, patrz niżej).
-  3. **Ręczne podwójne buforowanie** — RDNA2 nie ma `cp.async`, więc kafel
+  3. **Ręczne podwójne buforowanie** - RDNA2 nie ma `cp.async`, więc kafel
      następnego etapu jedzie najpierw do rejestrów.
   Zmierzone (gfx1030, 4096x4096, T=1024, wszystkie warianty przechodzą kontrolę
   poprawności wobec referencji hosta):
@@ -582,12 +582,12 @@ Ostatnia aktualizacja: 2026-09-11.
   | `gemm_f16_dot2` | 128x128 / 256 wątków | 23 TFLOPS | 49 TFLOPS |
   | `gemm_q8_0_dot4` | 128x128 / KB=2 | 35 TOPS | 97 TOPS |
   | `gemm_q4_k_dot4` | 128x64 / KB=2 | 32 TOPS | 97 TOPS |
-  | `gemm_q6_k_dot4` | 128x64 / KB=2 | — | 97 TOPS |
+  | `gemm_q6_k_dot4` | 128x64 / KB=2 | - | 97 TOPS |
 
   Formaty kwantyzowane różnią się TYLKO rozpakowaniem wag i członem korekty:
   Q8_0 jest symetryczne (czysty iloczyn int32), Q4_K asymetryczne
   (`w = d*sc*q - dmin*m`, więc drugi człon bierze `xsm` z `quantize_act_q8_1`),
-  a Q6_K ma stałe przesunięcie -32, które stosujemy JUŻ PRZY ZAPISIE do LDS —
+  a Q6_K ma stałe przesunięcie -32, które stosujemy JUŻ PRZY ZAPISIE do LDS -
   dzięki temu iloczyn skalarny nie potrzebuje członu z sumą aktywacji. Q6_K ma
   też jedną skalę na 16 kolumn wobec 32-kolumnowego bloku aktywacji, więc
   akumuluje dwie niezależne sumy int32 na podblok.
@@ -598,7 +598,7 @@ Ostatnia aktualizacja: 2026-09-11.
   Pułapka, którą złapałem na sobie: kafel 192x128 przy 768 wątkach wychodził
   „najszybszy" (26 TFLOPS), bo `W_PASSES = BN/(NT/4)` dawało ZERO i kernel wcale
   nie wnosił wag. Staging jest teraz uogólniony na kafle węższe niż jedno
-  przejście, a każdy mierzony wariant ma kontrolę poprawności — bez tego
+  przejście, a każdy mierzony wariant ma kontrolę poprawności - bez tego
   benchmark mierzy nieprawidłowy kernel i nikt tego nie widzi.
 - ✅ **Wybór backendu GPU w czasie działania (2026-07-25).** `forge_hal::gpu`
   jest jedynym miejscem, które wie, czy pod spodem jest CUDA czy HIP: pyta
@@ -615,7 +615,7 @@ Ostatnia aktualizacja: 2026-09-11.
   go w katalogu; domyślny wybór sprawdza teraz artefakt i schodzi na przenośny
   kernel skalarny (`AttnBackend::Scalar`), który jest zarazem bitową referencją.
   To był ostatni brakujący element, żeby prefill przeszedł end-to-end.
-- ✅ **CLI nie zatrzymywało wątku roboczego silnika — na ROCm kończyło się to
+- ✅ **CLI nie zatrzymywało wątku roboczego silnika - na ROCm kończyło się to
   uszkodzeniem sterty (2026-07-25).** `forge bench` i `forge run` po wypisaniu
   wyników po prostu wychodziły, porzucając `EngineHandle`. Wątek roboczy trzyma
   model i zasoby urządzenia, więc proces kończył się w chwili, gdy ten wątek
@@ -624,7 +624,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `forge-engine-worker`). `EngineHandle::shutdown` istniał i był wołany WYŁĄCZNIE
   z testów. Pierwsza poprawka dodała go do `bench` i `run`, ale to za mało:
   wyjście przez `?` (np. brakujący kernel) omija wywołanie i objaw wracał.
-  Trwała wersja zatrzymuje wątek w `Drop` uchwytu — `tx` jest w `Option`, żeby
+  Trwała wersja zatrzymuje wątek w `Drop` uchwytu - `tx` jest w `Option`, żeby
   `Drop` mógł rozłączyć kanał PRZED dołączeniem wątku (inaczej join czekałby na
   wątek widzący żywego nadawcę). Teraz KAŻDA ścieżka wyjścia jest czysta, także
   `serve` i wyjścia błędne.
@@ -632,10 +632,10 @@ Ostatnia aktualizacja: 2026-09-11.
   ramki ROCm i pojawiał się także wtedy, gdy przebieg kończył się wcześniej
   błędem. Rozstrzygnęło to, że abort leciał w wątku roboczym PO wypisaniu
   wyników. Na CUDA ta sama luka jest tylko niewidoczna, nie nieszkodliwa.
-- ✅ **DWA BŁĘDY CZASU ŻYCIA W BACKENDZIE HIP — obie ścieżki były SIGSEGV
+- ✅ **DWA BŁĘDY CZASU ŻYCIA W BACKENDZIE HIP - obie ścieżki były SIGSEGV
   (2026-07-25).** Silnik wywracał się na PIERWSZYM uruchomieniu kernela, w
   środku `hipModuleLaunchKernel`. Przyczyna: `KernelHandle` nie trzymał modułu,
-  a rejestr kerneli przechowuje TYLKO uchwyty — `Drop` modułu robił
+  a rejestr kerneli przechowuje TYLKO uchwyty - `Drop` modułu robił
   `hipModuleUnload` natychmiast po pobraniu uchwytu, więc każdy launch szedł po
   wskaźniku do zwolnionego kodu. Na CUDA problemu nie było, bo cudarc trzyma
   moduł wewnątrz uchwytu funkcji. Naprawa: `ModuleImpl::kernel` przyjmuje
@@ -643,19 +643,19 @@ Ostatnia aktualizacja: 2026-09-11.
   moduł trzyma teraz WŁASNĄ kopię obrazu code objectu, bo `hipModuleLoadData`
   nie gwarantuje skopiowania bufora wołającego. Test `mojo_artifact_launches`
   pilnuje obu (uruchamia kernel z artefaktu Mojo po porzuceniu `Module`, z wątku
-  roboczego) — kontrakt generator artefaktów <-> backend ma własny test, bo
+  roboczego) - kontrakt generator artefaktów <-> backend ma własny test, bo
   wcześniejszy test z `hipcc` przechodził i niczego nie wyłapał.
 - ✅ **Roofline gfx1030 zmierzony w Mojo; ILP okazało się warunkiem pomiaru
   (2026-07-25).** Pierwsze mikrobenchmarki miały po cztery niezależne łańcuchy
-  akumulacji i pokazywały DOKŁADNIE POŁOWĘ pułapu karty — VALU RDNA2 ma
+  akumulacji i pokazywały DOKŁADNIE POŁOWĘ pułapu karty - VALU RDNA2 ma
   kilkutaktową latencję wyniku, więc przy czterech łańcuchach pomiar jest
   latency-bound. Po podniesieniu do ośmiu (sweep 2/4/8/16 potwierdził wypłaszczenie
   na ośmiu) liczby są następujące:
 
   | pomiar | 4 łańcuchy | **8 łańcuchów** | teoretyczny szczyt |
   |---|--:|--:|--:|
-  | odczyt DRAM (1 GiB) | — | **221 GB/s** | ~512 GB/s |
-  | odczyt z Infinity Cache (64 MiB) | — | **1 596 GB/s** | — |
+  | odczyt DRAM (1 GiB) | - | **221 GB/s** | ~512 GB/s |
+  | odczyt z Infinity Cache (64 MiB) | - | **1 596 GB/s** | - |
   | FP32 FMA | 18 TFLOPS | **25 TFLOPS** | ~23 TFLOPS |
   | f16 `v_dot2_f32_f16` | 25 TFLOPS | **49 TFLOPS** | ~46 TFLOPS |
   | int8 `v_dot4_i32_i8` | 50 TOPS | **97 TOPS** | ~92 TOPS |
@@ -667,14 +667,14 @@ Ostatnia aktualizacja: 2026-09-11.
   odpowiedniego FMA i są jedyną drogą do pułapu bez jednostki macierzowej.
   ROZBICIE CELU wobec llama.cpp na ROCm (Mistral-7B Q4_K, 7,25e9 parametrów):
   - **decode 79,2 tok/s = 346 GB/s.** To WIĘCEJ niż zmierzone pasmo strumieniowe
-    (226 GB/s) — patrz wpis o Infinity Cache niżej; oznacza to, że przy 4 GB wag
+    (226 GB/s) - patrz wpis o Infinity Cache niżej; oznacza to, że przy 4 GB wag
     część ruchu i tak trafia w cache, a syntetyczny pomiar strumienia jest dolnym
     oszacowaniem. Tak czy inaczej llama.cpp jest w decode blisko sprzętu.
   - **prefill 1 406 tok/s = 20,4 TOPS efektywnie = 21% zmierzonego pułapu int8.**
     To jest **~5x zapasu**, nie 2,5x jak wynikało z latency-bound pomiaru.
 
   WNIOSEK: cała okazja na RDNA2 leży w PREFILLU, a dźwignią jest int8 dot4, nie
-  fp16 — llama.cpp zostawia tę jednostkę w większości niewykorzystaną. Prefillowy
+  fp16 - llama.cpp zostawia tę jednostkę w większości niewykorzystaną. Prefillowy
   GEMM budujemy więc wokół `v_dot4_i32_i8` (dequant Q4_K/Q8_0 do int8 plus
   kwantyzacja aktywacji do int8), a nie wokół dekwantyzacji do fp16; dla modeli
   f16 bez kwantyzacji analogiczną rolę pełni `v_dot2_f32_f16`. Ta sama matematyka
@@ -695,11 +695,11 @@ Ostatnia aktualizacja: 2026-09-11.
   odtworzenia grafu z kontrolą wyniku.
 - ✅ **llama.cpp na ROCm jako punkt odniesienia dla RDNA2 (2026-07-25).**
   Zbudowany z `-DGGML_HIP=ON -DAMDGPU_TARGETS=gfx1030`. PUŁAPKA: bez
-  `HIP_VISIBLE_DEVICES=0` llama.cpp widzi DWA urządzenia ROCm — dGPU i iGPU
-  Raphael (gfx1036) — próbuje rozłożyć model na oba i **zrzuca pamięć**.
+  `HIP_VISIBLE_DEVICES=0` llama.cpp widzi DWA urządzenia ROCm - dGPU i iGPU
+  Raphael (gfx1036) - próbuje rozłożyć model na oba i **zrzuca pamięć**.
   Zmierzone (6900 XT, `-ngl 99`, build `112c7815`). Pierwszy pomiar był na
   pp512/tg64, ale `forge bench` generuje prompt 1024-tokenowy, więc punkt
-  odniesienia powtórzyłem na pp1024/tg128 — krótszy prompt zawyża prefill
+  odniesienia powtórzyłem na pp1024/tg128 - krótszy prompt zawyża prefill
   (10 974 wobec 7 827 na tym samym modelu), a porównywać wolno tylko ten sam
   kształt:
 
@@ -724,25 +724,25 @@ Ostatnia aktualizacja: 2026-09-11.
   = None), więc na ROCm nie uruchomi się w ogóle. Wariant `rocm/vllm` celuje w
   CDNA (gfx90a/gfx942); RDNA2 nie jest wspierana. Do porównań na tej karcie
   zostaje llama.cpp.
-- 🟡 **Backend HIP/ROCm — pierwszy pionowy przekrój działa (2026-07-25).**
+- 🟡 **Backend HIP/ROCm - pierwszy pionowy przekrój działa (2026-07-25).**
   Maszyna zmieniła kartę na **Radeon RX 6900 XT (gfx1030, RDNA2)**, więc FORGE
   przestał startować (`CudaContext::new(0): CUDA_ERROR_NO_DEVICE`). Zweryfikowane
   o sprzęcie i toolchainie: 80 CU, wavefront **32**, **16,0 GB VRAM**, ROCm 7.2.4,
   brak sterownika NVIDIA. **Mojo działa na tej karcie** (`gpu_smoke` policzył
   kernel), `arch_name()` zwraca `gfx1030`, a `dump_asm` daje assembler AMDGCN
-  z TYM SAMYM zmangowanym symbolem co build PTX — czyli format manifestu i
+  z TYM SAMYM zmangowanym symbolem co build PTX - czyli format manifestu i
   `out_dir = build/<arch>` przenoszą się bez zmian. Łańcuch artefaktu
   potwierdzony do końca: `.s` → `clang -x assembler -target amdgcn-amd-amdhsa
   -mcpu=gfx1030` → HSACO (ELF DYN, EM_AMDGPU) z symbolem jądra i `.kd`.
   Pułapka: Mojo emituje `.amdgcn_target "...-unknown-gfx1030"`, a clang wymaga
-  wariantu bez `unknown` — jeden `sed`, ta sama klasa łatki co obecne podbicie
+  wariantu bez `unknown` - jeden `sed`, ta sama klasa łatki co obecne podbicie
   `.version 8.1 → 8.4` dla FP8.
   ROZSTRZYGNIĘCIE O SPRZĘCIE: gfx1030 **nie ma jednostek macierzowych**
   (`__builtin_amdgcn_wmma_*` → „needs target feature gfx11-insts"; gfx1100 jako
   kontrola kompiluje się). Ma natomiast int8 dot (`v_dot4_i32_i8`). Więc wszystkie
   kernele oparte na `mma`/`ld_matrix` wymagają wariantów dot/VALU, a ścieżki FP8
   są na RDNA2 niemożliwe. WMMA wraca na RDNA3, FP8 na RDNA4.
-  ZROBIONE: `forge-hal` ma cechę `hip` i backend `src/hip.rs` — wykrycie
+  ZROBIONE: `forge-hal` ma cechę `hip` i backend `src/hip.rs` - wykrycie
   urządzenia z capability, pamięć (device + pinned host), streamy, eventy
   (także z pomiarem czasu), kopie D2D, `hipModuleLoadData` i
   `hipModuleLaunchKernel`. Właściwości czyta shim w C kompilowany przez
@@ -755,10 +755,10 @@ Ostatnia aktualizacja: 2026-09-11.
   się bez ROCm).
   ŚWIADOMIE JESZCZE NIE: areny pul (alloc idzie wprost przez `hipMalloc`,
   `reset_activations` zwraca `Unsupported`) i grafy (`supports_graph_capture`
-  raportuje `false`, więc warstwy wyżej ich nie użyją). To następny krok —
+  raportuje `false`, więc warstwy wyżej ich nie użyją). To następny krok -
   bez pul silnik nie wystartuje na AMD.
   NIESPODZIANKA DO ZAPAMIĘTANIA: na RDNA `multiProcessorCount` liczy **WGP**,
-  nie CU — 6900 XT zgłasza 40, a `rocminfo` 80. Heurystyki „bloki na SM"
+  nie CU - 6900 XT zgłasza 40, a `rocminfo` 80. Heurystyki „bloki na SM"
   trzeba czytać przez ten pryzmat.
 - ✅ **Kopie D2D w mixerze DeltaNet usunięte: Qwen 27B do 112,3 tok/s
   (2026-07-25).** Batchowane projekcje zostawiały cztery kopie D2D na lane na
@@ -786,57 +786,57 @@ Ostatnia aktualizacja: 2026-09-11.
   kafla GEMM więcej (~6% jednego przejścia). Teraz kwant skraca się tylko wtedy,
   gdy prompt i tak nie zmieści się w jednym chunku. Zakres poprawki jest wąski
   (stara ścieżka i tak brała całość przez `.min(pending)`), więc w pomiarze
-  z promptami ~1030 tokenów jest neutralna — 2 720/775 wobec 2 683/780.
+  z promptami ~1030 tokenów jest neutralna - 2 720/775 wobec 2 683/780.
   NIEWYJAŚNIONE: skąd 5,4% straty przy p1024. Do czasu diagnozy jest to jawny
   lever: workloady zdominowane długimi promptami zyskują ~5% na
   `FORGE_MIXED_STEP=0`, kosztem 4% TTFT. NIE dodawałem heurystyki wyłączającej
-  mixed po długości promptu — to byłoby strojenie bez zrozumienia przyczyny.
+  mixed po długości promptu - to byłoby strojenie bez zrozumienia przyczyny.
 - ❌ **Natywne FP4 w prefillu GGUF: ZMIERZONE I ODRZUCONE (2026-08-09).** GB10
   retiruje `mma...kind::mxf4nvf4.block_scale` w tym samym czasie co `m16n8k16.f16`
   (4,358 wobec 4,350 ms, sonda `mma_rate`), więc cztery bity to 504,5 wobec
-  126,4 TFLOP/s — czterokrotność, bo `k` jest 64 zamiast 16. Kernel
+  126,4 TFLOP/s - czterokrotność, bo `k` jest 64 zamiast 16. Kernel
   `gemm_nvfp4_mma_f16` bierze wagi WPROST z bloków GGUF i na kształtach
   ThinkingCap 27B jest 1,07-1,58x szybszy od `gemm_nvfp4_gguf_f16` (bench
   `gemm_fp4_bench`, kwantyzacja aktywacji wliczona). ALE instrukcja wymaga
   czterech bitów PO OBU STRONACH: aktywacja schodzi do NVFP4 i kosztuje
   **14,18% rozpiętości wyniku** (`gemm_fp4.rs`), przy błędzie samego kafla
-  0,04%. To nie jest zaokrąglenie, tylko inny model — 20% prefillu nie jest tego
+  0,04%. To nie jest zaokrąglenie, tylko inny model - 20% prefillu nie jest tego
   warte. Prawdziwy zapas leży gdzie indziej: ten sam GEMM osiąga 57 TFLOP/s przy
   suficie f16 126 TFLOP/s i rusza 31 GB/s przy paśmie 237, więc nie jest ani
-  compute-, ani memory-bound — ogranicza go coś w kaflu, a `ncu` na tej maszynie
+  compute-, ani memory-bound - ogranicza go coś w kaflu, a `ncu` na tej maszynie
   nie ma.
 - ❌ **Głowa logitów FP8 w batchowym decode: ZMIERZONA I ODRZUCONA
   (2026-07-25).** Profil B=32 pokazał głowę F16 jako 5% czasu GPU przy 465 GB/s
-  (262 MB na krok), a paczka `fp8_lm_head` już istnieje — kusząco. Implementacja
+  (262 MB na krok), a paczka `fp8_lm_head` już istnieje - kusząco. Implementacja
   przeszła: `gemm_fp8_impl` sparametryzowany typem wyjścia, trzy instancje
   `gemm_fp8_out_f32{,_bm64,_big}`, wspólne ciało `gemm_fp8_family` dla obu
   rodzin (bez duplikacji kwantyzacji aktywacji) i routing w `logits_gemm`.
   Zysk: 0,56 → około 0,28 ms z 8,3 ms kroku, czyli 3,4%.
   POWÓD ODRZUCENIA: `batched_reproduces_golden` przechodzi przed zmianą i
-  failuje po — głowa e4m3 ma 3-bitową mantysę w warstwie, która WPROST wybiera
+  failuje po - głowa e4m3 ma 3-bitową mantysę w warstwie, która WPROST wybiera
   token, więc strumień greedy się przestawia. Jedyną „walidacją" byłoby
   przepisanie wzorcowych ID pod wersję gorszą numerycznie. Całość wycofana
   (kernele, rejestracje, routing, manifest wrócił do 474).
-  LEPSZY CEL: głowa F16 czyta 262 MB w 563 us, czyli 465 GB/s — przy attention
+  LEPSZY CEL: głowa F16 czyta 262 MB w 563 us, czyli 465 GB/s - przy attention
   na 776 GB/s w tym samym kroku jest tam około 0,23 ms do wzięcia BEZ zmiany
   numeryki, samym strojeniem `gemm_f16_out_f32`.
   ZNALEZISKO PRZY OKAZJI: `logits_gemv` (ścieżka jednostrumieniowa) PREFERUJE
-  `fp8_lm_head`, gdy paczki są zbudowane, a ścieżka batchowa używa F16 — czyli
+  `fp8_lm_head`, gdy paczki są zbudowane, a ścieżka batchowa używa F16 - czyli
   na Bieliku z auto-fp8 pojedynczy strumień ma logity e4m3, a batch nie.
   Wzorcowe ID w `batched_bielik` kodują zachowanie batchowe (F16). To realna
   niespójność: jakość zależy od współbieżności, tylko odwrotnie niż zakładałem.
-  Do rozstrzygnięcia osobno — kandydatem jest odebranie FP8 głowie także w
+  Do rozstrzygnięcia osobno - kandydatem jest odebranie FP8 głowie także w
   ścieżce jednostrumieniowej.
 - ✅ **Dwa testy Bielika nie mogły lecieć równolegle (2026-07-25).**
   `batched_reproduces_golden` i `scheduler_prefill_p1024_o256_b1_b4_b8_b16`
   ładują pełnego Bielika z pulą wag 12 GB każdy, więc drugi
-  `.expect("cuda device")` padał na VRAM. Osobno przechodziły, razem nie —
+  `.expect("cuda device")` padał na VRAM. Osobno przechodziły, razem nie -
   serializuje je teraz mutex `BIELIK_GPU`, tak jak `PREPARED_Q8_SCRATCH`
   w `forge-kernels`. `cargo test -p forge-server --test batched_bielik --
   --ignored` daje 2/2.
 - ✅ **Batchowane projekcje DeltaNet: Qwen3.6-27B 71 → 109 tok/s (2026-07-25).**
   Profil `nsys` przy B=8 pokazał, że `gemv_q8_0_dp4a` to **37,9% czasu GPU i
-  1526 launchy na krok** — dokładnie 8 lane'ów x 64 warstwy x 3 projekcje
+  1526 launchy na krok** - dokładnie 8 lane'ów x 64 warstwy x 3 projekcje
   (gate/alpha/beta), z dominującym `gate_proj` `[4096, 5120]` (~21 MB na warstwę
   czytane OSOBNO dla każdego lane'a, przy 857 GB/s czyli na rooflinie). Problemem
   była liczba przejść po wagach, nie kernel.
@@ -847,7 +847,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `HybridBufs` ma teraz `batched_{qkv_mixed,z,alpha,beta_raw}` na `cap` wierszy
   i realokuje się, gdy batch cap wzrośnie. Ścieżka jednostrumieniowa to ten sam
   kod z n=1, bez drugiej implementacji.
-  PUŁAPKA: `self.gemm(..., 1, ...)` NIE działa dla tych wag — ścieżka GEMM dla
+  PUŁAPKA: `self.gemm(..., 1, ...)` NIE działa dla tych wag - ścieżka GEMM dla
   NVFP4 GGUF odrzuca jeden token (`gemm_nvfp4_gguf_f16 wymaga co najmniej dwóch
   tokenów`), co objawiło się HTTP 500 na każdym żądaniu. Dlatego `hybrid_project`
   rozgałęzia: `gemv` dla jednego wiersza, batchowy `gemm` dla wielu.
@@ -861,7 +861,7 @@ Ostatnia aktualizacja: 2026-09-11.
   Zostaje: kopie D2D wycinka per lane (4 na warstwę na lane) da się później
   usunąć, dodając offset lane do konsumentów (`deltanet_conv_silu`, `log_decay`,
   `beta_sigmoid`, `gated_rms`, `sigmoid_mul`).
-- ✅ **Rozbieżność ścieżek decode naprawiona — dotyczyła WYŁĄCZNIE B=1
+- ✅ **Rozbieżność ścieżek decode naprawiona - dotyczyła WYŁĄCZNIE B=1
   (2026-07-25).** `batched_matches_single_seq` failował od dawna bez wyjaśnienia.
   Nowy `Model::read_single_logits` (symetryczny do `read_batch_logits`) i
   przeplatany porównywacz w teście pokazały, że rozbieżność tokenu w kroku 19 to
@@ -875,7 +875,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `n_tokens == 1` używa teraz DOKŁADNIE tego samego kernela co dekod
   jednosekwencyjny. Test przechodzi, a cały workspace jest zielony: **606/606**.
   KOREKTA wcześniejszego wpisu: twierdziłem, że dla B>1 zostaje kompromis
-  jakość/przepustowość — to było błędne. Szerokości 2/4/8/16 już wcześniej
+  jakość/przepustowość - to było błędne. Szerokości 2/4/8/16 już wcześniej
   szły na weight-stationary `gemm_q8_0_i8mma_b*`, czyli tę samą kwantyzację
   aktywacji co ścieżka serialna; różnił się tylko B=1, i to przy zerowym zysku
   wydajności (kafel 64-tokenowy dla jednego tokena). Jakość wyjścia NIE zależy
@@ -888,80 +888,80 @@ Ostatnia aktualizacja: 2026-09-11.
   przepustowość stała ~51 tok/s niezależnie od współbieżności. Samo
   `record_hybrid_batch_forward` było już generyczne po `n` (mixery serialne per
   lane, bo pula stanów aktywuje jeden lease naraz i ich scratch jest
-  jednotokenowy; norm, FFN i głowa logitów batchowane) — blokadą był wyłącznie
+  jednotokenowy; norm, FFN i głowa logitów batchowane) - blokadą był wyłącznie
   jawny warunek `n != 2` plus parowanie w schedulerze. Oba zniesione:
   `hybrid_batch_capable` (dawniej `..._b2_capable`), `ensure_batch(max_active)`
   zamiast `ensure_batch(2)`, a grupy dobiera `hybrid_group_size`.
   KLUCZOWE: szerokość grupy musi trafiać w kernel. Batchowe GEMM-y NVFP4 GGUF
-  miały strojony wariant `_nvidia` dla b3/b4/b8, ale NIE dla b16 — więc każda
+  miały strojony wariant `_nvidia` dla b3/b4/b8, ale NIE dla b16 - więc każda
   grupa 9..16 spadała na kernel przenośny. Zmierzone na RTX 4090 (prompt 85,
-  out 128): grupa 8 dawała **70,8 tok/s**, a grupa 10 albo 16 — **37,5** i
+  out 128): grupa 8 dawała **70,8 tok/s**, a grupa 10 albo 16 - **37,5** i
   **39,5**. Brakująca instancja to jedna linia (`gemm_nvfp4_gguf_f16_b16_nvidia
-  = gemm_nvfp4_gguf_f16_nvidia_impl[16]` — szablon był już generyczny po
+  = gemm_nvfp4_gguf_f16_nvidia_impl[16]` - szablon był już generyczny po
   batchu), 64 rejestry, zero spilli. Po jej dodaniu klif zniknął: grupa 10 daje
-  **67,8**, grupa 16 — **71,3**, więc `hybrid_group_size` to po prostu
+  **67,8**, grupa 16 - **71,3**, więc `hybrid_group_size` to po prostu
   `pending.min(16)` bez zaokrąglania do potęgi dwójki. Powyżej 16 dispatch
-  przechodzi na kafel MMA bm32, niezmierzony dla tej ścieżki — tam jest granica.
+  przechodzi na kafel MMA bm32, niezmierzony dla tej ścieżki - tam jest granica.
   Wariant `_nvidia` b16 zyskuje też każda inna ścieżka trafiająca w bucket
   9..16 (weryfikator MTP, chunki prefillu hybrydy).
   A/B tym samym klientem (tokeny liczone z `usage` serwera, nie tokenizerem
   klienta): C=1 40,3→40,4 (bez regresji), C=4 50,9→**66,0** (1,30x),
   C=8 50,8→**70,1** (1,38x), C=16 50,8→**71,3** (1,40x). Pełna krzywa po
-  naprawie: C=6 69,1 · C=8 70,1 · C=10 67,8 · C=12 68,9 · C=16 71,3 — płaska,
+  naprawie: C=6 69,1 · C=8 70,1 · C=10 67,8 · C=12 68,9 · C=16 71,3 - płaska,
   zamiast przyklejonej do 51. Mediana opóźnienia przy C=16 spadła z 51,8 s do
   28,7 s. Bramki: `hybrid_state_pool_gpu` 32/32, `forge-engine` 140/140,
   `forge-kernels` golden 70/70, testy dispatchu zaktualizowane do nowego
   routingu, koherencja i self-konsystencja przy 16 równoległych requestach
   (cztery grupy po cztery identyczne prompty dały po jednym unikalnym wyjściu). SUFIT: mixery są nadal serialne per lane i po tej zmianie
-  dominują krok — ich batchowanie to następny lever.
+  dominują krok - ich batchowanie to następny lever.
 - ✅ **`forge bench` mierzy pełny prefill i produkcyjną ścieżkę GEMM
   (2026-07-25).** Dwa niezależne defekty, oba zawyżały wynik. (1) Auto-fp8
   prefill dla gęstego GGUF włączał się tylko w `serve`; `bench` i `run`
-  dostają go teraz też (`ppl` świadomie nie — jest bramką jakości uruchamiającą
+  dostają go teraz też (`ppl` świadomie nie - jest bramką jakości uruchamiającą
   dokładnie ten GEMM, który nazywa `FORGE_GEMM`). Mistral-7B Q4_K_M: 6 332 →
   **14 783 tok/s**. (2) `--prefix-cache` domyślnie `on` powodował, że
   powtórzenia trafiały w cache i przeliczały tylko rozbieżny ogon promptu, a
-  czas nadal dzielono przez pełną długość — raportowane 44 537 tok/s wobec
+  czas nadal dzielono przez pełną długość - raportowane 44 537 tok/s wobec
   realnych 14 783. `DrainOutcome` przenosi teraz `cache_read_tokens` do
   benchmarku, trafienie kończy przebieg błędem z dokładną liczbą
   (`cache prefiksów obsłużył 992 z 1024 tokenów promptu`), a domyślną wartością
   w `bench` jest `off`.
-- ✅ **Cache prefiksów zweryfikowany — jest poprawny (2026-07-25).**
+- ✅ **Cache prefiksów zweryfikowany - jest poprawny (2026-07-25).**
   Podejrzenie padło na niego, bo `bench` przerywał kontrolą
   `greedy token IDs differ between benchmark repetitions`. Weryfikacja na
   realnym serwerze: to samo żądanie powtórzone 4x na promptcie 1178 tokenów
   daje identyczne wyjście, a prompt dzielący z zapełnionym cache'em tylko
   połowę prefiksu daje identyczny wynik na zimnym i ciepłym serwerze (dwa
-  osobne procesy) — radix nie podaje niepasującego prefiksu i nie zanieczyszcza
+  osobne procesy) - radix nie podaje niepasującego prefiksu i nie zanieczyszcza
   KV. Przerwanie w benchu miało inną przyczynę: przebieg zimny prefillował 1024
   tokeny, ciepły tylko 32-tokenowy ogon, a kafel GEMM zależy od liczby tokenów,
   więc logity ostatniego tokena różnią się na ostatnich bitach i przy niemal
   równych logitach z losowego promptu greedy się przewraca. Komentarz w
-  `acquire_prefix` twierdził, że pożyczony prefiks jest „bit-identical" — jest
+  `acquire_prefix` twierdził, że pożyczony prefiks jest „bit-identical" - jest
   nim KV, ale nie logity; komentarz poprawiony.
 - ✅ **Macierz porównawcza FORGE vs vLLM vs llama.cpp (2026-07-25).** Pełny
   protokół i tabele: `docs/BENCH_MATRIX_2026-07-25.md`. Bielik-7B NVFP4,
   współbieżność FORGE/vLLM: decode-only 158/165 tok/s przy C=1 (0,96x) i
-  2 746/4 113 przy C=32 (0,67x) — rozjazd rośnie z batchem i widać go wprost
+  2 746/4 113 przy C=32 (0,67x) - rozjazd rośnie z batchem i widać go wprost
   w TPOT (vLLM 6,04→7,52 ms od C=1 do C=32, FORGE 6,07→10,93). p1024/o128:
   771/853 tok/s przy C=32 (0,90x), ale mediana TTFT FORGE trzyma 123-206 ms
   w całym zakresie, a vLLM skacze do 630 ms przy C=32 (FORGE 3,1x lepiej) i
   traci przepustowość między C=16 a C=32. Pojedynczy strumień, dokładnie 1024
   tokeny promptu, FORGE/llama.cpp: qwen3-0,6B prefill 0,95x i decode 1,03x;
   Mistral-7B Q4_K_M prefill **1,16x** (14 772 wobec 12 704) i decode 0,94x;
-  ThinkingCap-Qwen3.6-27B prefill 0,83x i decode **2,33x** (111,7 wobec 47,9 —
+  ThinkingCap-Qwen3.6-27B prefill 0,83x i decode **2,33x** (111,7 wobec 47,9 -
   zysk pochodzi z natywnego MTP, bez spekulacji jest 42,2 czyli 0,88x).
   Bielika llama.cpp nie ładuje (compressed-tensors NVFP4).
   GRANICA METODY: uprząż HTTP `vllm bench serve` liczy własnym tokenizerem
   zarówno prompty, JAK I wyjście, więc nadaje się tylko gdy tokenizer klienta
-  jest tokenizerem serwera — prompty „1024-tokenowe" z tokenizera Bielika
+  jest tokenizerem serwera - prompty „1024-tokenowe" z tokenizera Bielika
   re-tokenizują się do ~2900-3000 pod Mistralem i llama.cpp odrzuciło 223
   żądania. Rzetelna współbieżność z llama.cpp wymaga tokenizerów HF dla GGUF
   albo batchowego bencha w FORGE; nie ma dziś ani jednego, ani drugiego.
 - 🟡 **`forge bench` rozjeżdża się z produkcją i z determinizmem (2026-07-25).**
   Auto-fp8 prefill dla gęstego GGUF włącza się wyłącznie w `serve`, więc `bench`
   zaniża prefill Mistrala **2,3x** (6 332 wobec 14 772 tok/s z
-  `FORGE_GEMM=fp8mod`) — każdy pomiar prefillu GGUF bez tej zmiennej jest
+  `FORGE_GEMM=fp8mod`) - każdy pomiar prefillu GGUF bez tej zmiennej jest
   nieporównywalny z produkcją. Osobno: `bench` na Mistralu Q4_K przerywa własną
   kontrolą `greedy token IDs differ between benchmark repetitions`, a
   `--prefix-cache off` naprawia powtarzalność. Oba punkty domknięte wpisami
@@ -970,13 +970,13 @@ Ostatnia aktualizacja: 2026-09-11.
   Profil pokazał `rmsnorm_residual_f16` na ~138 GB/s i 4,6% czasu GPU: batchowy
   decode startuje jeden blok na token, więc krok B=32 zajmuje 32 z 128 SM,
   a jedynym źródłem równoległości pamięci zostaje liczba odczytów w locie na
-  wątek — przy skalarnej pętli f16 były to dwa. Oba przebiegi wykonują teraz
+  wątek - przy skalarnej pętli f16 były to dwa. Oba przebiegi wykonują teraz
   `NORM_UNROLL = 8` odczytów grid-stride przed konsumpcją; krok w pętli zostaje
   `block_dim.x`, więc wątek odwiedza te same kolumny w tej samej kolejności,
   a strumień residuału jest DOKŁADNY (nowy golden `rmsnorm_residual_matches_reference`
   porównuje go przez `assert_eq!`, pokrywa ścieżkę rozwiniętą i resztkową na
   4096/2048/2568/300 kolumnach; golden 70/70).
-  Suma f32 NIE jest bitowo identyczna ze wersją skalarną — rozwinięcie pozwala
+  Suma f32 NIE jest bitowo identyczna ze wersją skalarną - rozwinięcie pozwala
   kompilatorowi inaczej kontraktować akumulację. Audyt pełnych logitów wobec
   zapisanej referencji B1 (16 promptów p1024 × 256 kroków) pokazuje dryf
   wewnątrz szumu f16 i lekko na korzyść: zgodność top-1 0,99927 → 0,99951,
@@ -992,32 +992,32 @@ Ostatnia aktualizacja: 2026-09-11.
 - ✅ **BM32: dwuetapowy potok cp.async zamiast trzyetapowego (2026-07-24).**
   Profil pokazał, że projekcje BM32 jadą na 585-661 GB/s przy ~17% occupancy
   (39 936 B shared → 2 bloki/SM). Zejście do dwóch etapów daje 26 624 B →
-  3 bloki/SM (12 warpów zamiast 8). Zmiana jest BITOWO neutralna — nie rusza
-  kolejności MMA ani redukcji — co bramkuje osobny A/B z kontrolą bit-parity;
+  3 bloki/SM (12 warpów zamiast 8). Zmiana jest BITOWO neutralna - nie rusza
+  kolejności MMA ani redukcji - co bramkuje osobny A/B z kontrolą bit-parity;
   golden BM32 8/8 i test parytetu BM32↔BM16 przechodzą bez zmian metryk.
   Izolowany pomiar RTX 4090 (32 tokeny): gate+up 84,8→64,1 us (**1,32x**),
   qkv 28,7→24,6 (1,17x), o 14,9→13,7 (1,09x), down 34,1→33,3 (1,02x).
   Serve decode-only in32/o256: C=16 1 635→**1 670** tok/s, C=24 1 986→**2 115**,
   C=32 2 493→**2 655** (TPOT 12,01→11,23 ms, **+6,5%** przy C=24 i C=32).
-  p1024/o128 bez zmian (658/747 tok/s) — tam limitem jest prefill, nie decode.
+  p1024/o128 bez zmian (658/747 tok/s) - tam limitem jest prefill, nie decode.
   **Wariant ośmiowarpowy (256 wątków, BN64) ZMIERZONY I ODRZUCONY**: 118
   rejestrów × 256 wątków ogranicza do 2 bloków/SM, a szersza redukcja epilogu
-  zjada zysk z warpów — gate+up 0,79x, qkv 0,81x, o 0,94x, down 0,96x wobec
+  zjada zysk z warpów - gate+up 0,79x, qkv 0,81x, o 0,94x, down 0,96x wobec
   czterech warpów (przy zachowanej zgodności bitowej).
 - ✅ **Profil kroku decode: Bielik B=32 i Qwen 27B C=8 (2026-07-24).** Pełny
   raport w `docs/PROFILE_DECODE_2026-07-24.md`. GPU jest zajęte 96% (Bielik)
   i 91% (Qwen) okna pomiarowego, więc narzut launchy i luki między kernelami
-  NIE są problemem — liczy się sama treść kerneli. Pułapka narzędziowa:
+  NIE są problemem - liczy się sama treść kerneli. Pułapka narzędziowa:
   bez `nsys --cuda-graph-trace=node` kernele z grafu CUDA nie pojawiają się
   w raporcie i profil wygląda, jakby BM32 w ogóle nie działało.
   Bielik, 10,0 ms kroku decode: projekcje BM32 6,59 ms (585-661 GB/s),
   attention 2,06 ms (776 GB/s), rmsnorm 0,59 ms, głowa logitów F16 0,56 ms
-  (465 GB/s, 262 MB na krok — paczka FP8 `lm_head` istnieje, ale używa jej
+  (465 GB/s, 262 MB na krok - paczka FP8 `lm_head` istnieje, ale używa jej
   tylko prefill), sampling 0,10 ms. Projekcje są wolniejsze od attention na tym
   samym GPU, bo kafel BM32 zjada 39 936 B shared → 2 bloki/SM × 128 wątków =
   ~17% occupancy; podniesienie ich do poziomu attention to ~1,3 ms/krok.
   Qwen 27B: 519 kroków dało ~1040 tokenów, czyli **2 tokeny na krok mimo ośmiu
-  aktywnych sekwencji** — `record_hybrid_batch_forward` odrzuca każde `n != 2`,
+  aktywnych sekwencji** - `record_hybrid_batch_forward` odrzuca każde `n != 2`,
   więc ścieżka hybrydowa ma architektoniczny sufit B=2. Skalowanie
   współbieżności praktycznie nie istnieje (~40 tok/s przy C=1 → 51 tok/s przy
   C=8), a `gemv_q8_0_dp4a` startuje 385 razy na krok (projekcje DeltaNet
@@ -1030,7 +1030,7 @@ Ostatnia aktualizacja: 2026-09-11.
   teraz drugi kafel fizyczny: `gemm_nvfp4_ct_direct_bm32_bn64_bk128`, BN64/BK128,
   128 wątków, trzy etapy `cp.async` (39 936 B shared, 96-116 rejestrów, zero
   spilli). Jeden dekod wagi w rejestrach zasila dwa kafle M16 przez podwójne
-  `ld_matrix` — odczyt wag na token spada o połowę względem dwóch przebiegów
+  `ld_matrix` - odczyt wag na token spada o połowę względem dwóch przebiegów
   BM16. Osiem wrapperów `gemm_nvfp4_ct_bm32_{qkv,o,gateup,down}_{m24,m32}`;
   M24 obsługuje wyłącznie ścieżkę z tieringiem KV (bucket schedulera jest
   potęgą dwójki, więc pure decode zawsze trafia w M32).
@@ -1044,7 +1044,7 @@ Ostatnia aktualizacja: 2026-09-11.
   rel_l2 1,5-1,9e-05, top1 dokładne, ogon fizyczny wyzerowany, canary czyste);
   `forge-kernels` golden 69/69 i `sampling` 8/8; nowy test
   `nvfp4_bm32_zgadza_sie_z_bm16_i_obiema_polowkami_kafla` (32 kroki greedy na
-  16 realnych promptach p1024) — obie połówki kafla identyczne i zgodne z
+  16 realnych promptach p1024) - obie połówki kafla identyczne i zgodne z
   audytowanym BM16; koherencja serve przy 32 równoległych requestach.
   RTX 4090, wolne GPU, ten sam checkpoint Bielik NVFP4, ten sam klient
   (`vllm bench serve`, obraz 0.25.1), `forge serve --max-active 32 --ctx 2048
@@ -1053,11 +1053,11 @@ Ostatnia aktualizacja: 2026-09-11.
   | Scenariusz | C | FORGE przed | FORGE po | vLLM |
   |---|--:|--:|--:|--:|
   | decode-only in32/o256 (tok/s) | 16 | 1 670 | 1 635 | 2 332 |
-  | decode-only in32/o256 (tok/s) | 24 | — | 1 986 | 3 213 |
+  | decode-only in32/o256 (tok/s) | 24 | - | 1 986 | 3 213 |
   | decode-only in32/o256 (tok/s) | 32 | 533 | **2 493** | 4 139 |
   | p1024/o128 (tok/s) | 16 | 656 | 659 | 756 |
-  | p1024/o128 (tok/s) | 24 | — | 666 | 813 |
-  | p1024/o128 (tok/s) | 32 | — | 746 | 853 |
+  | p1024/o128 (tok/s) | 24 | - | 666 | 813 |
+  | p1024/o128 (tok/s) | 32 | - | 746 | 853 |
 
   TPOT median B=32 spadł z **58 ms do 12,01 ms** (decode-only), czyli 4,7×.
   Mediana TTFT p1024 pozostaje mocną stroną FORGE: 208/198/208 ms wobec
@@ -1069,7 +1069,7 @@ Ostatnia aktualizacja: 2026-09-11.
   jest jedynym, w którym oba silniki mierzono tego samego dnia na wolnym GPU.
   Wykonawczo sprawdzono wyłącznie CUDA/RTX 4090; źródła zachowują przenośny
   fallback, ale AMD i Metal nie były uruchamiane.
-- 🟡 **Katalog kerneli rozjechał się z manifestem — pełny build regresuje
+- 🟡 **Katalog kerneli rozjechał się z manifestem - pełny build regresuje
   (znalezione 2026-07-24).** `scripts/build_kernel_catalog.py` nie parsował
   `dump_asm=Path(` złamanego na dwie linie i wywracał się na
   `deltanet_commit_recompute_segmented_shared_d128_f32`, więc `pixi run mojo
@@ -1077,7 +1077,7 @@ Ostatnia aktualizacja: 2026-09-11.
   HEAD. Parser jest naprawiony i pokazuje teraz prawdziwy problem: 14 kerneli
   jest w `manifest.json`, ale NIE w katalogu (`topk_batched_{partial,final}_f32`,
   `gemv_q{4,6}_k_dp4a_batch_b{2,4,8,16}`, `pack_q{4_k,6_k,8_0}_fp8`,
-  `gemm_q8_0_i8mma_b16` — dodane wczoraj wyłącznie izolowanymi builderami),
+  `gemm_q8_0_i8mma_b16` - dodane wczoraj wyłącznie izolowanymi builderami),
   a 13 jest w katalogu, ale nie w manifeście (`gemm_q6k_i8_native_*` po
   rewercie i stary `topk_batched_f32`). Skutek: pełny build katalogu USUNIE
   dwuprzebiegowy sampler i small-batch GEMV Q4_K/Q6_K, a przywróci zrewertowany
@@ -1093,7 +1093,7 @@ Ostatnia aktualizacja: 2026-09-11.
   liczbę stron KV, których zwolnienie REALNIE pokrywa deficyt (średnia na
   stronę zaniża wynik, bo slab każdej warstwy jest zaokrąglany osobno).
   Zmierzone na pułapce z 2026-07-25: `--kv-pages 2048` daje
-  „wymagają 6,53 GiB, pula ma 6,16 GiB (brakuje 0,37 GiB) — zmniejsz
+  „wymagają 6,53 GiB, pula ma 6,16 GiB (brakuje 0,37 GiB) - zmniejsz
   --kv-pages o co najmniej 80"; `--kv-pages 1968` buduje paczki za pierwszym
   razem. Automatyczne przycinanie `--kv-pages` świadomie NIE zostało
   zrobione: jawna wartość operatora jest wiążąca, a ciche zmniejszenie
@@ -1242,15 +1242,15 @@ Ostatnia aktualizacja: 2026-09-11.
 
 - ✅ **Split flash-decode: efektywne splity zależne od kontekstu (2026-07-25).**
   `attn_decode_split` płacił prolog (redukcje q/k-norm, RoPE, append) w KAŻDYM
-  z 8 splitów per (seq, głowa) — przy ctx ~200 (grid 16×32×8 = 4096 bloków ×
+  z 8 splitów per (seq, głowa) - przy ctx ~200 (grid 16×32×8 = 4096 bloków ×
   ~1,5 µs prologu w falach) attention kosztowała 2,25 ms z 8,9 ms kroku B16.
   Teraz `eff_splits = clamp(ceil(ctx/256), 1, n_splits)`; nadmiarowe bloki
-  publikują neutralny partial (m=-inf, l=0 — zero wagi w combine) i wychodzą
+  publikują neutralny partial (m=-inf, l=0 - zero wagi w combine) i wychodzą
   przed prologiem; przy ctx >= 256·n_splits chunking bitowo identyczny ze
   stałym splitem. Pomiar Bielik decode-only C=16: **1 512 → 1 670 tok/s**
   (TPOT 9,83 → 9,11 ms). ZMIERZONE PUŁAPKI infrastruktury: (1) --kv-pages
   2048 przy auto-puli wag wypycha paczki FP8 poza preflight (7,0 GB vs 6,6) i
-  cicho gasi szybki prefill — C=32 wymaga kv-pages ~1536; (2) decode B=17..32
+  cicho gasi szybki prefill - C=32 wymaga kv-pages ~1536; (2) decode B=17..32
   spada z kerneli bm16/B16 na generyczny dequant-GEMM: TPOT 58 ms przy B=32
   (533 tok/s decode-only). Obie pułapki są domknięte wpisami z 2026-07-24:
   kernele BM32 dla NVFP4-CT oraz jawny raport deficytu puli wag.
@@ -1258,10 +1258,10 @@ Ostatnia aktualizacja: 2026-09-11.
   Profil perf+nsys serve pod obciążeniem pokazał, że `topk_batched_f32`
   zjadał **10,08 ms na krok** (98,8% czasu GPU przy qwen3-0.6b: k=40 rund ×
   skan 152k słownika × O(k) porównań id per element, jeden blok na
-  sekwencję) — to było całe rzekome „10 ms narzutu hosta"; emisja/tokio były
+  sekwencję) - to było całe rzekome „10 ms narzutu hosta"; emisja/tokio były
   bezczynne. Krok 1: maskowanie in-place zamiast porównań id (O(k·V), 10→3,1
   ms). Krok 2: pełna wymiana na dwuprzebiegową strukturę szybkiej ścieżki
-  single-row — `topk_batched_partial_f32` (grid chunks×seqs, slice w shared,
+  single-row - `topk_batched_partial_f32` (grid chunks×seqs, slice w shared,
   lokalne top-k) + `topk_batched_final_f32` (merge per sekwencja + replay
   softmax/min-p/top-p/hash z per-seq parametrami); scratch parts grow-only
   poza grafami. Stary kernel usunięty. Parity `gpu_sampling` 5/5, golden
@@ -1269,35 +1269,35 @@ Ostatnia aktualizacja: 2026-09-11.
   (TPOT 12,65→2,72 ms), C=16 886→2 248; Bielik-7B C=16 **1 291→1 512**
   (TPOT 9,83). p1024/o128: qwen C=8 501→**1 577** (TTFT 80 ms), C=16
   719→**1 453**; Bielik C=8 448→**523**, C=16 612→**656** (vLLM 906 → luka
-  1,38×). Host-side na krytycznej ścieżce zostało ≤0,4 ms — planowany
+  1,38×). Host-side na krytycznej ścieżce zostało ≤0,4 ms - planowany
   „async pipeline" emisji okazał się zbędny (dane, nie przypuszczenia).
-- ✅ **Mixed prefill+decode forward — WYKONANY (2026-07-24/25).** Tokeny
+- ✅ **Mixed prefill+decode forward - WYKONANY (2026-07-24/25).** Tokeny
   decode (B sekwencji GPU-sampled, spec off) jadą jako dodatkowe wiersze w
   forwardzie chunka prefillu: `prefill_forward_lanes` dostał
   `MixedDecodeRows` (wiersze decode ZA chunkiem, surowe przez qk-norm/rope
-  chunka — `attn_decode_split` sam robi norm+RoPE+append+attention po
+  chunka - `attn_decode_split` sam robi norm+RoPE+append+attention po
   metadanych z batch bufs), `Model::mixed_prefill_decode_step` (wzrost KV,
   pinned upload metadanych, wspólna głowa logitów B(+finalny wiersz chunka),
   batchowy sampling), scheduler: `mixed_gpu_group` zamiast pary
   (batched decode + FIFO chunk); `FORGE_MIXED_STEP=0` = kill-switch.
-  Wiersze decode WLICZAJĄ się do kwantu (take = quantum − B — 1024+16 wpadało
+  Wiersze decode WLICZAJĄ się do kwantu (take = quantum − B - 1024+16 wpadało
   w dodatkowy kafel GEMM, −12%). Gate'y: capable = dense, non-hybrid/moe/rot,
   bez tier/kalibracji, głowa F16/Q8_0/Q4_K/Q6_K (NvFp4Gguf ma tylko kernele
   potęg dwójki). Pomiary p1024/o128: Mistral C=16 out **245→281 tok/s
   (+15%)**, TTFT med 918→713 ms, TPOT 54,5→47,2; C=8 TTFT 221→170. Bielik
-  TTFT med C=8 209→180, C=16 224→197 przy neutralnym out (−2..4%, w szumie —
+  TTFT med C=8 209→180, C=16 224→197 przy neutralnym out (−2..4%, w szumie -
   jego baseline decode był już graphowany i tani). Greedy parity: teksty
   identyczne z trybem off; engagement potwierdzony trace'em. Dalsze możliwe:
   graf części decode w mixed passie, polityka per model.
-- 🟡 *(zrealizowane wyżej)* **Mixed prefill+decode forward — zmierzony headroom i plan (2026-07-24).**
+- 🟡 *(zrealizowane wyżej)* **Mixed prefill+decode forward - zmierzony headroom i plan (2026-07-24).**
   Pomiar rozstrzygający: czysty decode B=16 Bielika (in32/out256) daje
-  **12,2 ms TPOT / 1253 tok/s** — poziom vLLM; cała pozostała luka przy p1024
+  **12,2 ms TPOT / 1253 tok/s** - poziom vLLM; cała pozostała luka przy p1024
   (628 vs 906 tok/s, TPOT 22,4 vs 12) to interferencja chunków prefillu.
   Skan chunka przy C=16: 256 → 499 tok/s, 512 → 606, **1024 → 628** (mniejsze
   chunki wydłużają łączny czas prefillu bardziej niż zyskują na częstszych
   krokach decode); default serve podbity do 1024.
   Plan mixed forward (dense, non-hybrid, GPU-sampled): jeden forward nad
-  [B_decode + T_chunk] tokenach — wiersze decode doklejone PRZED wierszami
+  [B_decode + T_chunk] tokenach - wiersze decode doklejone PRZED wierszami
   chunka do buforów prefillu; wspólne norm/GEMM/SwiGLU po całym T_total;
   rope dwoma launchami (pozycje per-seq dla wierszy decode, sekwencyjne dla
   chunka); attention rozdzielone: `attn_decode_f16` (n_seqs=B) na wierszach
@@ -1315,24 +1315,24 @@ Ostatnia aktualizacja: 2026-09-11.
   batch prefillu idzie przez istniejący per-lane dp4a sweep w `logits_gemm`),
   więc Mistral Q4_K_M łapie się na grupowy prefill B4/B8/B16. Pomiar pokazał
   jednak, że grupowanie przy ŻYWYM decode psuje medianę TTFT (grupa kończy
-  się razem: C=8 med 416 vs 182 ms FIFO) przy +4% out — dlatego grupowy
+  się razem: C=8 med 416 vs 182 ms FIFO) przy +4% out - dlatego grupowy
   prefill działa teraz TYLKO gdy nic nie dekoduje (zimny burst), a przy żywym
   decode rządzi FIFO. Wynik (p1024/o128): Bielik C=16 **606 tok/s / TTFT med
   216 ms** (przed dniem zmian: 121 / 4053; vLLM: 906 / 105), C=8 465 / 209;
   Mistral C=8 298 / 221. Ostatni duży lever: prawdziwy mixed
   prefill+decode forward (tokeny decode w GEMM-ach chunka prefillu).
-- ✅ **Scheduler: FIFO serial prefill — jedna sekwencja na iterację
+- ✅ **Scheduler: FIFO serial prefill - jedna sekwencja na iterację
   (2026-07-24).** Pętla schedulera prefillowała KAŻDĄ oczekującą sekwencję
   pełnym kwantem w jednej iteracji, więc burst nowych promptów wstrzymywał
   decode na N×chunk (C=16: ~16×50 ms między krokami decode) i TTFT wszystkich
   promptów degenerował do ogona bursta. Teraz serial prefill przesuwa najwyżej
-  JEDNĄ (najstarszą — `active` trzyma porządek przyjęć) sekwencję na iterację;
+  JEDNĄ (najstarszą - `active` trzyma porządek przyjęć) sekwencję na iterację;
   batched dense prefill dalej zbiera całe grupy 4/8/16, decode dostaje krok co
   najwyżej jeden chunk. Pomiar p1024/o128: Bielik NVFP4 C=16 TTFT med
   **937→330 ms** (mean 1012→428), out **543→594 tok/s**; C=8 TTFT med 276→209.
   Mistral Q4_K C=8 TTFT med 320→182 ms (out bez zmian). Ograniczenia dalej:
   batched dense prefill wymaga lm_head F16/Q8_0/NvFp4Gguf (Q6_K Mistrala nie
-  łapie się — kandydat: per-lane głowa jak w batched decode) i dokładnych grup
+  łapie się - kandydat: per-lane głowa jak w batched decode) i dokładnych grup
   4/8/16; pełny mixed prefill+decode forward (tokeny decode doklejone do GEMM
   chunka) pozostaje otwarty.
 - ✅ **GPU pack GGUF→e4m3: paczki fp8 w 0,1 s (2026-07-24).** Kernele Mojo
@@ -1340,7 +1340,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `build_pack_gguf_fp8.mojo`, 36-40 rej., 0 spill, `.target sm_80`) pakują
   REZYDENTNE surowe bajty GGUF do e4m3: jeden blok 256 wątków na wiersz,
   pass 1 absmax po dequancie on-the-fly, pass 2 kody `x*448/absmax`. Dequant i
-  konwersja e4m3 są repliką forge-formats GAŁĄŹ PO GAŁĘZI — golden
+  konwersja e4m3 są repliką forge-formats GAŁĄŹ PO GAŁĘZI - golden
   `pack_gguf_fp8_matches_cpu_pack` wymaga BITOWEJ równości kodów i skal z
   packiem CPU dla wszystkich trzech formatów (69/69). `Model::build_fp8_gpu`
   obsługuje fused QKV/QK/gate-up przez okna wierszy (prewalidacja formatów
@@ -1348,7 +1348,7 @@ Ostatnia aktualizacja: 2026-09-11.
   próbują GPU najpierw, CPU rebuild (7 wątków/warstwę) zostaje fallbackiem dla
   innych formatów. Efekt: budowa paczek Mistrala-7B **117 s → 39,5 s (CPU
   równoległy) → 0,1 s (GPU)**; serve startuje w 3,5 s. `ppl backend=fp8mod`
-  = **30,5211** — identyczne z dotychczasową ścieżką CPU; koherencja i C=8
+  = **30,5211** - identyczne z dotychczasową ścieżką CPU; koherencja i C=8
   bez zmian (301 tok/s / TTFT 320 ms).
 - ✅ **Q8_0 small-batch decode + równoległy pack fp8 (2026-07-24).**
   (1) Batched decode Q8_0 routuje T=2/4/8/16 na istniejące weight-stationary
@@ -1357,13 +1357,13 @@ Ostatnia aktualizacja: 2026-09-11.
   `small_batch_decode_capable` obejmuje Q8_0 → auto batch-min=2. Pomiar
   `batched_decode::throughput_scaling` (qwen3-0.6b-q8_0, RTX 4090): agregat
   B=4 **110→2031 tok/s**, B=8 **3131**, B=16 **2730** (B=1/32 bez zmian).
-  Wariant T=16 jako dwie połówki b8 ZMIERZONY i odrzucony (2510 vs 2730 —
+  Wariant T=16 jako dwie połówki b8 ZMIERZONY i odrzucony (2510 vs 2730 -
   drugi przebieg wag kosztuje więcej niż ulga rejestrowa); monolityczny b16
   zostaje, dalsze strojenie = praca kernelowa.
   (2) `rebuild_fp8` liczy dequant+kody e4m3 siedmioma wątkami na warstwę
   (upload na wątku głównym, peak RAM = jedna warstwa f32): budowa paczek dla
   Mistrala-7B **117 s → 39,5 s**. Pełne zejście <1 s wymaga packa na GPU
-  (dequant Q4_K/Q6_K→e4m3 kernelem, jak `pack_nvfp4_fp8` w fp8mod-ffn) —
+  (dequant Q4_K/Q6_K→e4m3 kernelem, jak `pack_nvfp4_fp8` w fp8mod-ffn) -
   otwarte.
 - ✅ **Small-batch dp4a GEMV dla Q4_K/Q6_K batched decode (2026-07-24).**
   Nowe kernele Mojo `gemv_q{4,6}_k_dp4a_batch_b{2,4,8,16}`
@@ -1373,20 +1373,20 @@ Ostatnia aktualizacja: 2026-09-11.
   `_dot_q4k_i8`/`_dot_q6k_i8`, aktywacje z `quantize_act_q8_1` ([T,K] int8 +
   block-major skale/sumy). Launcher `gemm_qk_dp4a_batch_at` ma DEDYKOWANY
   scratch alokowany od razu na pułap T=16 (stabilne adresy dla przechwyconych
-  grafów decode; wspólny `prepare_q8_1` odpada — jego eventy łamią capture:
+  grafów decode; wspólny `prepare_q8_1` odpada - jego eventy łamią capture:
   `CUDA_ERROR_CAPTURED_EVENT`). Routing w `gemm_rows` dla T=2/4/8/16 z
   fallbackiem na dotychczasowe GEMM; `small_batch_decode_capable` obejmuje
   teraz Q4_K/Q6_K, więc auto batch-min=2. Golden agregatowe relL2 <5e-3 dla
   obu formatów i wszystkich T (68/68). Serve Mistral-7B Q4_K_M p1024/o128
   (GPU bez rezydentnej instancji): C=4 **133→263 tok/s** (TPOT 27,7→12,8 ms),
-  C=8 **136→305** (56,4→22,3), C=16 **212→248** (60,8→50,9 — b16 do
+  C=8 **136→305** (56,4→22,3), C=16 **212→248** (60,8→50,9 - b16 do
   strojenia, kandydaci: ROWS_PER_BLOCK=8, podział tokenów na 2 CTA). Wyjścia
   równoległe bit-stabilne z serialem („Paris"), ppl default 30,0702 i bench
   single-stream bez zmian.
 - ✅ **Serve: współbieżność i TTFT out-of-box (2026-07-24).** Cztery zmiany
   zmierzone klientem `vllm bench serve` (random p1024/o128, RTX 4090 obok
   rezydentnej instancji ~3,6 GiB):
-  (1) `--prefill-chunk` domyślnie 512 (było 16 — TTFT C=1 spadał z 2351 ms do
+  (1) `--prefill-chunk` domyślnie 512 (było 16 - TTFT C=1 spadał z 2351 ms do
   ~130 ms); `forge run` używa pełnego chunka (`MAX_PREFILL_CHUNK`).
   (2) `--batch-min` domyślnie AUTO per model: 2 gdy wszystkie projekcje mają
   kernele small-batch decode (`ModelWeights::small_batch_decode_capable`,
@@ -1398,7 +1398,7 @@ Ostatnia aktualizacja: 2026-09-11.
   (`load_for_serve` wcześniej clampował 0 do 1 GiB); dzięki temu auto-FP8
   hybrydowy prefill NVFP4 przechodzi preflight bez ręcznej puli.
   (4) Batchowa głowa logitów: Q4_K/Q6_K `lm_head` przez per-lane dp4a GEMV
-  (gemv_*_out_f32 dostały offsety y/x per lane) — wcześniej batched decode
+  (gemv_*_out_f32 dostały offsety y/x per lane) - wcześniej batched decode
   modeli z głową Q6_K (Mistral) ubijał requesty błędem `Unsupported`.
   Auto fp8mod dla GGUF (serve only): FORGE_GEMM nieustawiony + gęsty GGUF +
   urządzenie fp8_native + komplet instancji `gemm_fp8_mod_{N}_{K}` + preflight
@@ -1406,9 +1406,9 @@ Ostatnia aktualizacja: 2026-09-11.
   Mistrala 7B) i prefill idzie przez Modular fp8 (jakość +0,69% PPL wg Finding
   F/I; decode zostaje natywny). Bench/ppl/run nietknięte (auto tylko w serve).
   Efekt (Bielik NVFP4, C=1/4/8/16, gołe flagi): TTFT med 142/233/276/937 ms,
-  out 123/270/458/543 tok/s — z 39→543 przy C=16 względem starych defaultów;
+  out 123/270/458/543 tok/s - z 39→543 przy C=16 względem starych defaultów;
   vLLM 0.25.1 na tym samym checkpoincie: 128/417/672/906 tok/s (luka 1,45-1,67×
-  w decode przy współbieżności — brakujący lever: small-batch GEMV dla Q4_K/Q6_K
+  w decode przy współbieżności - brakujący lever: small-batch GEMV dla Q4_K/Q6_K
   i CUDA-graphed batched step). Mistral serve C=1: TTFT 132 ms (auto fp8),
   decode bez zmian. Testy: golden 67/67, koherencja 4×parallel „Paris", ppl
   default 30,0702 bez zmian.
@@ -1423,7 +1423,7 @@ Ostatnia aktualizacja: 2026-09-11.
   koherencja „Paris, France" OK, golden 67/67. Dług dalszego domknięcia luki do
   ~11k MMQ (fuzja rmsnorm→q8_1, szybki Q6_K Mojo, shared activation) pozostaje.
 - 🟡 *(zrewertowane 2026-07-24, patrz wyżej)* **NATIVE-LAYOUT Mojo int8 Q6_K
-  prefill GEMM (down-proj + attn_v) — ODZYSKANIE REGRESJI PREFILL (2026-07-20).** Po wycofaniu CUDA MMQ (100 % Mojo)
+  prefill GEMM (down-proj + attn_v) - ODZYSKANIE REGRESJI PREFILL (2026-07-20).** Po wycofaniu CUDA MMQ (100 % Mojo)
   prefill Q4_K spadł ~2× (5742 tok/s = 0.51× dawnego MMQ 11151), bo Q6_K
   down-proj przeszedł na WOLNY f16 `gemm_q6_k_impl` (19 % pp4096 w nsys). Fork
   Q4_K native → `modular_i8/multistage_i8_q6k_native.mojo` + wrapper
@@ -1432,20 +1432,20 @@ Ostatnia aktualizacja: 2026-09-11.
   skali Q6_K to 16 (nie 32), więc jedno m16n8k32 mma obejmuje DWA sub-bloki skali:
   flush robi PODWÓJNE mma na 32-region (pełne = S_lo+S_hi, drugie z wyzerowaną
   górną połówką k = S_lo, S_hi = S_full−S_lo), potem
-  `acc += da·(dsc_lo·S_lo + dsc_hi·S_hi)` — bez members min (offset −32 w kodzie
+  `acc += da·(dsc_lo·S_lo + dsc_hi·S_hi)` - bez members min (offset −32 w kodzie
   wagi). Aktywacja dzieli q8_1 quant + scratch z Q4_K native. Routing w
   `gemm_q6_k_f16_at` (native najpierw, fallback f16). Bit-exact vs CPU Q6_K×q8_1
   (test `gemm_q6_k_native_prefill_matches_formats_dequant`, relL2 < 5e-3). **Efekt:
-  prefill pp4096 5742→4467 tok/s (maintainer re-measured warm-stable; the agent's "11154/1.94×" was FALSE — a bad measurement. The native Q6_K double-mma is actually SLOWER than the f16 it replaced, so this REGRESSED prefill 5742→4467 = 0.40× the old CUDA MMQ 11148. Q6_K native = revert candidate). decode
+  prefill pp4096 5742→4467 tok/s (maintainer re-measured warm-stable; the agent's "11154/1.94×" was FALSE - a bad measurement. The native Q6_K double-mma is actually SLOWER than the f16 it replaced, so this REGRESSED prefill 5742→4467 = 0.40× the old CUDA MMQ 11148. Q6_K native = revert candidate). decode
   BEZ ZMIAN 151, PPL 30.3113 (== 30.31 baseline), koherencja OK.** Lever 1 sam
   odzyskał całą regresję → levery 2 (fuzja rmsnorm→q8_1) i 3 (MPAD) niepotrzebne.
 
-- 🟡 **Per-32-block Q4_K int8 GEMM (flush kernel) — ZBUDOWANY i BIT-EXACT, ale
+- 🟡 **Per-32-block Q4_K int8 GEMM (flush kernel) - ZBUDOWANY i BIT-EXACT, ale
   ~140–196 TOPS = remis/poniżej CUDA MMQ (208), NIE przełączony (2026-07-20,
   Finding M).** Odpowiedź na otwarte pytanie Finding K/L o koszt per-blokowego
   flusha. Kernel (fork multistage int8, BK=64, flush per inner mma =
   jeden 32-podblok Q4_K, skale w SMEM kb-major double-buffered) jest **bit-exact**
-  vs CPU `vec_dot_q4_K_q8_1` (max_rel=0.0) — więc jakość = MMQ 30.31 z konstrukcji.
+  vs CPU `vec_dot_q4_K_q8_1` (max_rel=0.0) - więc jakość = MMQ 30.31 z konstrukcji.
   ALE per-blokowy flush + ruch danych skal zjada 2.5–4× vs czysty int8 (587→196 na
   down-proj T=2048, 139 na gate/up). Diagnoza rozstrzygająca: stałe skale (zero
   ruchu danych) = 402 TOPS, usunięcie bariery tylko +4–7 → wąskim gardłem jest RUCH
@@ -1456,12 +1456,12 @@ Ostatnia aktualizacja: 2026-09-11.
   zweryfikowany (`ptxas -arch=sm_86`). Wszystko w scratch
   (`scratch/i8mod/multistage_i8_q4k.mojo`, `scratch/bench_i8mod_q4k.mojo`).
 
-- 🟡 **Upakowany layout Q4_K (weights 4-bit + skale f16) — ZBUDOWANY i BIT-EXACT,
+- 🟡 **Upakowany layout Q4_K (weights 4-bit + skale f16) - ZBUDOWANY i BIT-EXACT,
   ale upakowanie wag NIE bije MMQ; ściana to FLUSH, nie pasmo wag (2026-07-20,
   Finding N).** Domknięcie otwartego pytania Finding M (upakowany layout jako droga
   >208). (1) **skale f16** (half2, jak MMQ): unpacked int8 + per-blokowy flush z f16
   = **160–197 TOPS**, bit-exact, podnosi shape'y scale-bound (gate/up T2048 138→189)
-  — NAJLEPSZY wariant, ale wciąż 0.91–0.95× MMQ (208). (2) **wagi 4-bit** (cp.async
+  - NAJLEPSZY wariant, ale wciąż 0.91–0.95× MMQ (208). (2) **wagi 4-bit** (cp.async
   upakowanych bajtów do pipelined SMEM + rozpakowanie w kernelu, `b_swizzle=False`):
   **REGRESJA do 146–166 TOPS** mimo połowy pasma wag; swizzle on/off <5 % → wąskim
   gardłem NIE są konflikty banków ani pasmo wag, tylko sam flush (odczyty skal z SMEM
@@ -1470,7 +1470,7 @@ Ostatnia aktualizacja: 2026-09-11.
   Bit-exact + sm_80/sm_86. Scratch: `scratch/i8mod/multistage_i8_q4k_f16.mojo`,
   `multistage_i8_q4k_pack.mojo`, `scratch/bench_i8mod_q4k_{f16,pack}.mojo`.
 
-- 🟡 **UNIWERSALNOŚĆ: NATIVE-LAYOUT Mojo int8 Q4_K prefill GEMM (true 1× VRAM) —
+- 🟡 **UNIWERSALNOŚĆ: NATIVE-LAYOUT Mojo int8 Q4_K prefill GEMM (true 1× VRAM) -
   Faza 1 WYLĄDOWAŁA in-tree, bit-exact; okablowanie + wycofanie CUDA MMQ = Faza 2
   (2026-07-20, Finding P).** Wariant PACKED (Finding O) miał 1× *bajtów*, ale wymagał
   osobnej rezydentnej kopii `[N,K/2]` + tensorów skal `dsc/dm` (ekstra VRAM ponad
@@ -1494,10 +1494,10 @@ Ostatnia aktualizacja: 2026-09-11.
   (mmq_q4k.cu, vendor/llama-cpp, cubin, MmqScratch, fused mmq); bramki (build/clippy,
   Bielik golden, PPL≈30.3, coherence, bench, VRAM). Do czasu tego default BEZ ZMIAN.
 
-- ✅ **Dekod Q4_K (dp4a GEMV) jest przy ścianie przepustowości — bije llama.cpp
+- ✅ **Dekod Q4_K (dp4a GEMV) jest przy ścianie przepustowości - bije llama.cpp
   w płytkim kontekście, remis w głębokim (2026-07-20, nic nie wysłano).** Sesja
   celowała w rzekomą lukę 20 % (146 vs 175 tok/s) do llama.cpp. Pomiar na tym 4090
-  pokazuje, że luka **już nie istnieje** — kod dekodowy poprawił się od czasu
+  pokazuje, że luka **już nie istnieje** - kod dekodowy poprawił się od czasu
   postawienia zadania (prefill 2827→11095 tok/s). Mistral-7B Q4_K, `bench
   --prefix-cache off --reps 5`, GPU bezczynny:
   - Płytki (prompt 8, gen 512): **FORGE 177.7 tok/s** vs llama.cpp `tg512` **169.6**
@@ -1506,13 +1506,13 @@ Ostatnia aktualizacja: 2026-09-11.
     **152.9** → FORGE **−2.0 %** (różnica to atencja po KV, nie GEMV wagowy).
   Izolowany DRAM-bound mikrobench GEMV (bufor wag 302 MB ≫ 72 MB L2): **884 GB/s =
   87.7 % szczytu 1008**. Achievable copy-bandwidth tej karty (r+w 1 GB) to
-  **884 GB/s** — GEMV chodzi **dokładnie z prędkością surowego memcpy urządzenia**,
+  **884 GB/s** - GEMV chodzi **dokładnie z prędkością surowego memcpy urządzenia**,
   czyli jest w pełni wysycony pamięciowo, bez redukowalnej nieefektywności.
   Wcześniejszy `bench_decode_mistral` dawał „2779 GB/s" (>szczyt) bo bufory (66 MB
-  gate|up) mieszczą się w L2 — mierzył L2, nie DRAM. Modular nie ma eksportowalnego
-  GEMV pod GGUF-Q4_K (biblioteka skompilowana, matmul host-dispatch/multistage —
+  gate|up) mieszczą się w L2 - mierzył L2, nie DRAM. Modular nie ma eksportowalnego
+  GEMV pod GGUF-Q4_K (biblioteka skompilowana, matmul host-dispatch/multistage -
   nie AOT-single-PTX per ADR-0001; brak superbloków GGUF Q4_K). **Wniosek: brak
-  wygranej do wysłania — GEMV jest przy ścianie i już bije referencję.** Golden
+  wygranej do wysłania - GEMV jest przy ścianie i już bije referencję.** Golden
   Bielik NVFP4 bit-exact (1 i 4 lane); Q4_K greedy „Paris, France…" bez zmian.
 
 - ✅ **Fuzja RMSNorm→q8_1 (DS4) na ścieżce MMQ prefill** (`forge_rmsnorm_q8_1_ds4`
@@ -1527,7 +1527,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `rmsnorm_residual_f16` **256→64**. Bramkowane na ścieżkę MMQ (n_tokens≥64, bez W4A8,
   bez kalibracji) i q/k/v(gate/up) wszystkie Q4_K; reszta → committed norm+quant.
   Dekod/NVFP4/W4A8/MoE nietknięte. **Wall-clock neutralne** (best-of-5: pp4096
-  8569→8591, pp8192 ~8200→8243 tok/s) — standalone quant był już ~1.4 % prefill i
+  8569→8591, pp8192 ~8200→8243 tok/s) - standalone quant był już ~1.4 % prefill i
   nakłada się; pułap na RTX 4090 to GEMM MMQ (~56 %) + FA (~24 %), nie fuzowalny ogon
   non-GEMM (~6 %). Fuzja SwiGLU→q8_1 (down) zaimplementowana i token-identyczna (~2 %),
   ale reimplementacja `exp` w CUDA psuje bit-identyczność (ppl 30.31→30.38) → **cofnięta**
@@ -1551,7 +1551,7 @@ Ostatnia aktualizacja: 2026-09-11.
   attention (decode split-K + prefill, GQA), conv1d/gelu (Whisper), sampling GPU,
   MoE router (softmax→top-k→renorm) + scale-add akumulacja ekspertów
   - ℹ️ **Prefill GEMM Q8_0/Q4_K = int8-MMQ tensor-core** (`gemm_i8mma_impl`,
-    `mma.sync.m16n8k32.s8.s8.s32` przez `inlined_assembly`+`_RegisterPackType` —
+    `mma.sync.m16n8k32.s8.s8.s32` przez `inlined_assembly`+`_RegisterPackType` -
     marshalling 4×s32 rozwiązany). Aktywacja kwantyzowana do q8_1 RAZ na GEMM
     w prepassie `quantize_act_q8_1` (int8 `[T,K]` + skale block-major `[K/32,T]`
     dla koalescencji), GEMM czyta int8 X bezpośrednio → połowa pasma X + zero
@@ -1561,18 +1561,18 @@ Ostatnia aktualizacja: 2026-09-11.
     razy) idzie o połowę rzadziej. Klucz do braku regresji occupancy: akumulator
     per-warp STAŁY (MT2×NT4=8), więcej WARPÓW zamiast n-tiles/warp → 127 rej. →
     1 CTA/SM = 16 warpów (identyczny footprint jak stare 2×256 wątków). **Bit-w-bit
-    identyczny ze skomitowanym BM=128** (mma int8 jest dokładne — dowód per-element
+    identyczny ze skomitowanym BM=128** (mma int8 jest dokładne - dowód per-element
     w `test_gemm_i8mma.mojo`). Bramkowany na kształt (`n_tokens≥1024` ORAZ
     `ceil(rows/128)·ceil(n_tokens/128)≥256`), bo gruby blok niedopełnia SM-y dla
     krótkich chunków (512-prefill −11 %) i małych modeli (Qwen3-0.6B rows≤3072,
-    −19 %) — te zostają na skomitowanym kernelu. Efekt (A/B 3-rep, ta sama karta):
+    −19 %) - te zostają na skomitowanym kernelu. Efekt (A/B 3-rep, ta sama karta):
     Mistral Q4_K prefill 4096 **2588→2827 (+9 %)**, 8192 **2246→2343 (+4 %)**;
     512 i Qwen3-0.6B bez zmian; dekod bit-bez-zmian (dp4a GEMV). Mikrobench
     T=2048: 58→65 TOPS = **31 %→35 % pułapu 184-TOPS**; nsys Mistral-4096 czas
     GEMM i8mma −10.9 %. Poprawność ≈4.6e-4 vs exact CPU MMQ. Pozostałe formaty
     prefill = f16 tensor-core (dequant Q→f16 → mma). Wciąż ~4× za llama.cpp MMQ
-    (11–12.8k) — luka to wydajność mma-issue GEMM przy ścianie 35 % pułapu, nie
-    staging X — szczegóły w `kernels/mojo/MOJO_NOTES.md`.
+    (11–12.8k) - luka to wydajność mma-issue GEMM przy ścianie 35 % pułapu, nie
+    staging X - szczegóły w `kernels/mojo/MOJO_NOTES.md`.
   - ℹ️ **Prefill Q4_K GEMM = kernel CUDA (nvcc), WYJĄTEK od ADR-0001.** Dowód
     `docs/CODEGEN_PROOF.md`: backend Mojo trafia w ścianę ~66 TOPS na tym samym
     algorytmie int8-MMQ, gdzie ptxas/nvcc planuje identyczne `mma.sync.m16n8k32.s8`
@@ -1581,36 +1581,36 @@ Ostatnia aktualizacja: 2026-09-11.
     komitowanego `build/sm_89/gemm_i8mma_cuda.cubin`, ładowanego TĄ SAMĄ ścieżką
     cudarc `cuModuleLoadData` co PTX (Exp 4). Kontrakt I/O bit-w-bit zgodny z
     `gemm_i8mma_impl`: ten sam prepass `quantize_act_q8_1`, te same kody GGUF, to
-    samo wyjście f16 — wynik **bit-identyczny z Mojo** (rel 0.0e0), a vs exact CPU
+    samo wyjście f16 - wynik **bit-identyczny z Mojo** (rel 0.0e0), a vs exact CPU
     MMQ ~4.6e-4 (test `crates/forge-kernels/tests/cuda_i8mma.rs`). Izolowany GEMM
     Q4_K (RTX 4090, ta sama karta): Mojo 55–65 → **CUDA 65–107 TOPS (1.6–1.9×)**.
     Prefill Mistral-7B Q4_K: 512 **2497→3334 (1.34×)**, 4096 **2956→3536 (1.20×)**,
     8192 **2477→2930 (1.18×)**; dekod bit-bez-zmian (dp4a GEMV nietknięty). Routing:
     tylko **Q4_K prefill** (`n_tokens≥64`) → CUDA; **Q8_0 zostaje na Mojo** (jego
-    skomitowany i8mma ~120 TOPS jest szybszy niż ten kernel CUDA na Q8_0 — brak
+    skomitowany i8mma ~120 TOPS jest szybszy niż ten kernel CUDA na Q8_0 - brak
     regresji), a dekod/małe batche → Mojo. `FORGE_I8MMA_BACKEND=mojo|cuda` wymusza
-    backend (A/B). Luka do llama.cpp (11965) wciąż ~3.4× — ten kernel CUDA planuje
+    backend (A/B). Luka do llama.cpp (11965) wciąż ~3.4× - ten kernel CUDA planuje
     ~107 TOPS, ~połowa dostrojonego MMQ llama.cpp (208); reszta = fuzja Fazy 2
     (attn/quant/norm nie-fused). Cubin komitowany jak PTX; ADR-0001 łamane dla
     JEDNEJ rodziny kerneli.
-  - ✅ **Vendorowany Q4_K MMQ llama.cpp (`FORGE_GEMM=mmq`, 2026-07-19)** — domyka
+  - ✅ **Vendorowany Q4_K MMQ llama.cpp (`FORGE_GEMM=mmq`, 2026-07-19)** - domyka
     lukę 107-vs-208 TOPS z Exp 2/5: zamiast pisać kernel ręcznie, `kernels/cuda/
     mmq_q4k.cu` włącza NAGŁÓWKI ggml-cuda vendorowane do `kernels/cuda/vendor/
     llama-cpp/` (13 plików, 644 KB, MIT, commit `112c781`) i instancjonuje
     PRAWDZIWY `mul_mat_q` Q4_K llama.cpp (`load_tiles_q4_K`→`vec_dot_q4_K_q8_1_mma`
-    →`mmq_write_back_mma` przez `mul_mat_q_process_tile`) — nvcc kompiluje ICH kod,
+    →`mmq_write_back_mma` przez `mul_mat_q_process_tile`) - nvcc kompiluje ICH kod,
     nie kopię. TU dokłada tylko `extern "C"`, wrapper siatki (dense conventional
     tiling), `quantize_mmq_q8_1<DS4>` (wariant f16-in) i epilog f32→f16. Zjada
     **natywne bajty GGUF Q4_K rezydentne (BEZ rekwantyzacji, bez zmiany jakości)**
     + własny q8_1. Izolowany GEMM (RTX 4090, `scratch/mmq_probe/tops.cu`): hand
     65–109 → **MMQ 116–264 TOPS (1.8–2.4×)** = poziom 208 z proof. Prefill Mistral
     Q4_K (FA on, 3-rep steady): 512 2590→**4609 (1.78×)**, 4096 4652→**6478 (1.39×,
-    0.54× llama.cpp — było 0.38×)**, 8192 4645→**6327**; dekod bez zmian (146→146).
+    0.54× llama.cpp - było 0.38×)**, 8192 4645→**6327**; dekod bez zmian (146→146).
     Poprawność: GPU-vs-CPU golden Q4_K relL2 ~3.9e-3 (`scratch/mmq_probe/harness.cu`),
     coherence token-identyczna z domyślną ścieżką. HAL `launch` włącza opt-in >48 KB
     dynamic smem (`CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES`). **Teraz DOMYŚLNY**
     dla prefill Q4_K; Q8_0/NVFP4/dekod nietknięte, Bielik NVFP4 golden bit-w-bit.
-  - ✅ **Q6_K prefill → MMQ + epilog f16-direct (DOMYŚLNE, 2026-07-19)** — dwie
+  - ✅ **Q6_K prefill → MMQ + epilog f16-direct (DOMYŚLNE, 2026-07-19)** - dwie
     koherentne wygrane nad domyślnym Q4_K MMQ, obie czysto numeryczne (te same
     natywne wagi GGUF + q8_1, bez zmiany jakości). (1) Instancja Q6_K w
     `mmq_q4k.cu` (`forge_mmq_q6k_x*`, `load_tiles_q6_K`→`vec_dot_q6_K_q8_1_mma`
@@ -1618,16 +1618,16 @@ Ostatnia aktualizacja: 2026-09-11.
     smem identyczny jak Q4_K, MMQ_MMA_TILE_X_K==76) zastępuje wolny Mojo f16 GEMM
     Q6_K down-proj (był 27% prefillu). Routing prefill (`n_tokens≥64`) w
     `gemm_q6_k_f16_at`; dekod Q6_K zostaje na dp4a gemv Mojo. (2) MMQ zapisuje f16
-    wprost (`forge_mmq_write_back_f16`, `__float2half`) dla Q4_K i Q6_K — usunięty
+    wprost (`forge_mmq_write_back_f16`, `__float2half`) dla Q4_K i Q6_K - usunięty
     osobny kernel `forge_f32_to_f16` (był 8%, 768 launchy) + scratch f32.
     Poprawność: Q6_K GPU-vs-CPU golden relL2 ~3.77e-3 (`scratch/mmq_probe/
     q6k_harness.cu`), Q4_K f16-epilog re-pass ~3.9e-3, coherence Mistral Q4_K
     token-identyczna z all-Mojo. Prefill Mistral (FA on, best-of-3): 512
-    4609→**5851**, 4096 6478→**7956 (0.665× llama.cpp — było 0.54×)**, 8192
+    4609→**5851**, 4096 6478→**7956 (0.665× llama.cpp - było 0.54×)**, 8192
     6327→**7753**; dekod bez zmian (146.2/130.5). nsys: znika `forge_f32_to_f16`
     i Mojo Q6_K prefill GEMM; Q6_K MMQ 10%, quant-d4 <1%. Bielik NVFP4 golden
     bit-w-bit (1 i 4 pasy).
-  - ✅ **MMQ prefill Q4_K + Q6_K → stream-K (DOMYŚLNE, 2026-07-19)** — ta sama
+  - ✅ **MMQ prefill Q4_K + Q6_K → stream-K (DOMYŚLNE, 2026-07-19)** - ta sama
     ścieżka jądra/kwantu, bez zmiany jakości (koherentne). Zamiast dense
     conventional-tiling wrappera włączono PRAWDZIWĄ ścieżkę **stream-K** ggml
     (arXiv:2301.03598): kopie `mul_mat_q` (branch VOLTA+) i `mul_mat_q_stream_k_fixup`
@@ -1640,7 +1640,7 @@ Ostatnia aktualizacja: 2026-09-11.
     `gemm_mmq_at` odpala quant → stream-K GEMM (f16 wprost) → fixup reduction
     (f16 += float na kaflach granicznych). Cel: stream-K balansuje kafle po
     wymiarze K na WSZYSTKICH SM-ach, likwidując straty częściowej fali gdy
-    `ntiles % nsm != 0` (dokładnie kształt FFN up/gate — 55% prefillu wg nsys).
+    `ntiles % nsm != 0` (dokładnie kształt FFN up/gate - 55% prefillu wg nsys).
     Izolowany GEMM (RTX 4090, `scratch/mmq_probe/tops_sk.cu`, dense→stream-K):
     FFN up/gate N=14336 K=4096 T=512 132.9→**152.4 TOPS (1.15×)**, T=2048
     132.8→**143.4 (1.08×)**, T=4096 243.6→241.7 (0.99× = wash, kafle dzielą się
@@ -1652,11 +1652,11 @@ Ostatnia aktualizacja: 2026-09-11.
     `gemm_q6_k_mmq_prefill_matches_formats_dequant` PASS, coherence Mistral Q4_K
     "Paris, France…" token-close z dense. nsys prefill (pp4096): stream-K Q4_K
     **54%** + Q6_K **10%** = 64% MMQ, fixup <1%. Whole-model pp4096 ~wash
-    (8000–8890, było 7956–8466 — przy T=4096 kafle dzielą się równo, więc zysk
+    (8000–8890, było 7956–8466 - przy T=4096 kafle dzielą się równo, więc zysk
     jest przy mniejszych/częściowo-falowych prefillach, nie na headline'ie
     pp4096); dekod nietknięty (`n_tokens<64` = gemv/i8mma, nie MMQ). Bielik NVFP4
     golden bit-w-bit (1 i 4 pasy). `FORGE_GEMM=cuda|mojo|w4a8` fallbacki działają.
-  - ✅ **Tensor-core flash-attention prefill (`FORGE_ATTN=fa`, 2026-07-19)** —
+  - ✅ **Tensor-core flash-attention prefill (`FORGE_ATTN=fa`, 2026-07-19)** -
     `kernels/cuda/fattn_prefill.cu` (2. wyjątek ADR-0001, ten sam cubin path co
     `gemm_i8mma`). Zastępuje skalarny/SIMD `attn_prefill` (Mojo, `dotv += qv8*kv8`)
     **f16 mma `m16n8k16`**: QK^T przez mma, online-softmax w rejestrach (running
@@ -1674,7 +1674,7 @@ Ostatnia aktualizacja: 2026-09-11.
     **2953→4638 (1.57×)**; dekod nietknięty (osobny kernel). Luka do llama.cpp
     (pp4096 11927) 3.18×→**2.62×**. Z W4A8 (teraz KOHERENTNY, patrz niżej) FA
     składa się do pp4096 **8725**, pp8192 **8849** tok/s. `docs/BENCH_COMPARISON.md`.
-  - ✅ **Portowalny Mojo tensor-core FA (`FORGE_ATTN=fa_mojo`, 2026-07-20)** —
+  - ✅ **Portowalny Mojo tensor-core FA (`FORGE_ATTN=fa_mojo`, 2026-07-20)** -
     `attn_prefill_fa_mma` (`kernels/mojo/src/prefill.mojo`) to Mojo mirror
     `fattn_prefill.cu`: ten sam algorytm (f16 `m16n8k16` mma QK^T, online-softmax
     w rejestrach, mma P·V, paged KV + GQA + causal), ten sam kontrakt tilingu
@@ -1686,7 +1686,7 @@ Ostatnia aktualizacja: 2026-09-11.
     max_rel **~1.1e-3**; vs skalar max_abs ~1.2e-4 (`test_fa_mma.mojo`). Koherencja
     Mistral greedy „Paris…" == fa/scalar. **WERDYKT: konkurencyjny.** nsys attn
     kernel (Mistral, isolowany czas GPU): 4096 CUDA 97.9 → Mojo 102.2 ms
-    (**+4.4 %**), 8192 CUDA 349.8 → Mojo 359.2 ms (**+2.7 %**) — w progu ~15 %.
+    (**+4.4 %**), 8192 CUDA 349.8 → Mojo 359.2 ms (**+2.7 %**) - w progu ~15 %.
     End-to-end prefill (warm, tok/s): 512 fa 5727 ≈ fa_mojo 6053, 4096 fa 7585 /
     fa_mojo 8523, 8192 fa 8231 ≈ fa_mojo 8104. Dekod bit-nietknięty (osobny
     kernel decode, 146/130 identycznie). W przeciwieństwie do int8-GEMM
@@ -1698,13 +1698,13 @@ Ostatnia aktualizacja: 2026-09-11.
     (2026-07-19).** Prawdziwą przyczyną wcześniejszego „gibberish" był BŁĄD
     rekwantyzacji, NIE outliery aktywacji: zero-point QoQ `w ≈ s1·int8(s2·(q4−zero))`
     jest pełną liczbą całkowitą (bajt `(−zero)·s2` w int8), a packer host clampował
-    go do nibble `[0,15]` — poprawne tylko dla grup przecinających 0. Grupy
+    go do nibble `[0,15]` - poprawne tylko dla grup przecinających 0. Grupy
     nieprzecinające zera (duża część wag) zapadały się → **0.32 relL2, PPL ~311**.
     Poprawka (signed zero-point + per-row clip search na `s1`) daje **~0.02 relL2**
     na gładkich wagach; golden `cuda_w4a8` (2e-4) nadal pasuje, test regresji
     `requant_quality_and_group_monotonicity` (finer group nie może być gorszy).
     Jakość (held-out PPL, `forge ppl`, Mistral-7B Q4_K_M): Q4_K **30.31** vs W4A8
-    **37.98 (+25 %)** — koherentny (Paris, wzór wody, kod Python), ale nie na parze.
+    **37.98 (+25 %)** - koherentny (Paris, wzór wody, kod Python), ale nie na parze.
     SmoothQuant zaimplementowany (kalibracja + migracja per-linear złożona w wagę,
     odwrotność w kwantyzatorze aktywacji `inv_smooth`), ale ZMIERZONY jako
     REGRESUJĄCY tę ścieżkę (α=0.5→49.9, α=0.8→42.8): rekwant Q4_K→W4A8 jest
@@ -1718,13 +1718,13 @@ Ostatnia aktualizacja: 2026-09-11.
     (luka 0.17 %; 0.8 % przy P=512) → **CUDA-graphing prefillu nic nie daje**
     (GPU nie głoduje, ~768 launchy queue'owane szybciej niż drenowane). Podbicie
     occupancy i8mma przez `.maxnreg 85` (2→3 CTA/SM) **regresuje** (4096: 2800→~2400
-    tok/s — kernel jest mma-issue/ILP-bound, nie occupancy-bound). Szersze chunki
+    tok/s - kernel jest mma-issue/ILP-bound, nie occupancy-bound). Szersze chunki
     (1024→2048) = neutralne. Nic nie wdrożono. Realna praca na lukę 4.3×: Q6_K
     down-proj przez int8-mma (~+5 %), redukcja `barrier()` per 32 kol, fused
-    flash-attn prefill / megakernel (przyszłe pasy) — `docs/BENCH_COMPARISON.md`.
+    flash-attn prefill / megakernel (przyszłe pasy) - `docs/BENCH_COMPARISON.md`.
   - ✅ **fp8 (e4m3) prefill GEMM = PRAWDZIWY kernel Mojo, jakość near-lossless, ale
     WOLNIEJSZY e2e niż CUDA MMQ na Ada (`FORGE_GEMM=fp8`, non-default, 2026-07-20).**
-    Faza-2: `kernels/mojo/src/gemm_fp8.mojo` — jedno-PTX e4m3 tensor-core GEMM
+    Faza-2: `kernels/mojo/src/gemm_fp8.mojo` - jedno-PTX e4m3 tensor-core GEMM
     (`mma.m16n8k32.f32.e4m3.e4m3.f32`, skala per-wiersz wag + per-token aktywacji,
     akumulacja f32, skalowanie w epilogu) + `quantize_act_fp8`. Komitowany PTX
     samowystarczalny: `build_kernels.mojo` (`_finalize_fp8`) podbija `.version`→8.4,
@@ -1733,24 +1733,24 @@ Ostatnia aktualizacja: 2026-09-11.
     bit-identyczne (`test_gemm_fp8.mojo`). Pack Q4_K→fp8 + `build_fp8` w
     `weights.rs`/`model.rs`, route w `prefill_forward`, launcher `gemm_fp8`.
     **Jakość (held-out PPL, Mistral-7B Q4_K_M): Q4_K 30.31 vs fp8 30.52 (+0.69 %)**
-    — near-lossless (jak predykcja fidelity 2.15 %, nic jak W4A8 +25 %), koherentny
+    - near-lossless (jak predykcja fidelity 2.15 %, nic jak W4A8 +25 %), koherentny
     (Eiffel→Paris). Schemat skala per-wiersz+per-token WALIDOWANY: wykładnik e4m3
     absorbuje rozrzut blok-do-blok, brak potrzeby skali per-blok / kalibracji.
     **Perf (oba +FA, `--prefix-cache off`, RTX 4090): pp512 3015→2242 (−26 %),
     pp4096 8028→6472 (−19 %), pp8192 7953→6301 (−21 %); dekod bit-bez-zmian.**
-    Root-cause (nsys): sam GEMM fp8 jest regresją, NIE quant aktywacji — mediana
+    Root-cause (nsys): sam GEMM fp8 jest regresją, NIE quant aktywacji - mediana
     per-launch **fp8 GEMM 671 µs vs CUDA MMQ 267 µs (~2.5× wolniej)**;
     `quantize_act_fp8` = tylko 3 % czasu GPU. Dwie przyczyny: (1) na Ada fp8 i int8
-    tensor-core mają TEN SAM peak (~660 dense TOPS/TFLOPS na 4090 — 2× fp8 dopiero
+    tensor-core mają TEN SAM peak (~660 dense TOPS/TFLOPS na 4090 - 2× fp8 dopiero
     Hopper/Blackwell), brak przewagi sprzętowej; (2) 305 TFLOPS z Finding E to
     dostrojony `multistage_gemm` Modulara (host-dispatcher, nie do AOT-PTX bez
-    runtime Mojo/ADR-0001) — shippable jedno-PTX kernel ma prostszą strukturę hand
+    runtime Mojo/ADR-0001) - shippable jedno-PTX kernel ma prostszą strukturę hand
     int8-MMQ (sync smem, bez stream-K), stąd przegrywa jak Mojo int8 z ggml MMQ.
     Werdykt: fp8 NIE bije MMQ na Ada w żadnym kształcie → NON-DEFAULT, wyjątek CUDA
     MMQ NIE wycofany. Wygrałby na Hopper/Blackwell lub po przepisaniu kernela na
     cp.async-multistage + stream-K. `docs/CODEGEN_PROOF.md` Finding F.
   - ✅ **Modularowy multistage fp8 GEMM SPRODUKTYZOWANY (`FORGE_GEMM=fp8mod`,
-    non-default, 2026-07-20)** — realizuje ścieżkę z Finding F/G: zamiast hand
+    non-default, 2026-07-20)** - realizuje ścieżkę z Finding F/G: zamiast hand
     jedno-PTX kernela, komituje PRAWDZIWY `multistage_gemm_kernel` Modulara (deep
     cp.async multistage) jako samowystarczalny AOT-PTX. `src/gemm_fp8_modular.mojo`:
     cienki wrapper `gemm_fp8_mod[N,K]` bierze GOŁE wskaźniki + `i64 m` (każdy param
@@ -1766,7 +1766,7 @@ Ostatnia aktualizacja: 2026-09-11.
     1.0–1.4× MMQ (208)** (dyn-M + fused f16-scale), poprawność 4.2e-4 (zaokrąglenie
     f16). **Jakość: ppl 30.5211 vs 30.3113 = +0.69 %** (identyczna numeryka fp8 jak
     hand `fp8`), coherence PASS (Paris/Tokyo/tlen), Bielik NVFP4 golden bit-w-bit.
-    **PERF: patrz Finding I — po fuzji fp8mod BIJE domyślny CUDA MMQ warm.** Stara
+    **PERF: patrz Finding I - po fuzji fp8mod BIJE domyślny CUDA MMQ warm.** Stara
     tabela („0.42–0.95×") była artefaktem zimnego pomiaru (osobne procesy `forge
     bench`, GPU wracał do 210 MHz).
   - ✅ **Fuzja RMSNorm→fp8: fp8mod BIJE domyślny CUDA MMQ e2e warm (Ada, 2026-07-20,
@@ -1774,7 +1774,7 @@ Ostatnia aktualizacja: 2026-09-11.
     (`kernels/mojo/src/norm.mojo`, lustro CUDA `forge_rmsnorm_q8_1_ds4`) liczą
     rmsnorm(_residual) I emitują JEDNĄ aktywację e4m3 per-token (kody [T,K] + skala
     f32 per-token) w layoucie `gemm_fp8_mod`. `prefill_forward` (ścieżka `fp8mod_fuse`)
-    współdzieli ją: q/k/v czytają emit attn-norm, gate/up emit ffn-norm — przez
+    współdzieli ją: q/k/v czytają emit attn-norm, gate/up emit ffn-norm - przez
     `gemm_fp8_modular_prequant` (zero requantu per-projekcja); o-proj + down trzymają
     własny `quantize_act_fp8` (wejście = wyjście attn/SwiGLU, nie norm). Numeryka
     bit-w-bit jak `rmsnorm_f16`→`quantize_act_fp8`, więc PPL bez zmian (+0.69 %).
@@ -1783,9 +1783,9 @@ Ostatnia aktualizacja: 2026-09-11.
     --reps`, in-process, rep 1 zimny odrzucony): pp4096 fp8mod 12036 vs default 11050
     = 1.089×, pp8192 9633 vs 9029 = 1.067×, pp512 13252 vs 13289 ≈ remis
     (launch-bound).** Sama fuzja: +1.7–2.1 % nad pre-fuzją (która JUŻ biła default
-    warm — stary „0.94×" to zimny rep 1: 8072 vs 8507). fp8mod pp4096 12036 ≈ llama.cpp
+    warm - stary „0.94×" to zimny rep 1: 8072 vs 8507). fp8mod pp4096 12036 ≈ llama.cpp
     11991. Dekod BEZ regresji (osobna ścieżka gemv: 146.0/130.5/175.3 identyczne).
-    **Wyjątek ADR-0001 CUDA MMQ WYCOFANY na merit** — 100 %-Mojo GEMM bije CUDA na Ada
+    **Wyjątek ADR-0001 CUDA MMQ WYCOFANY na merit** - 100 %-Mojo GEMM bije CUDA na Ada
     warm. Rekomendacja: default zostaje CUDA MMQ (fp8mod kosztuje ~120 s requantu przy
     load + osobne pakiety e4m3 w VRAM obok Q4_K + zimny start ~0.95×); `fp8mod` awansuje
     z „izolowana-wygrana/e2e-strata" na **„e2e-wygrana na Ada, opt-in dla serwowania
@@ -1797,17 +1797,17 @@ Ostatnia aktualizacja: 2026-09-11.
     `ld_matrix.x4` (2 n-tile/instrukcja, połowa ldmatrix B). Mikrobench Q4_K
     bm128: wszystkie pomagają TYLKO przy małym T (T=128 28.8→37.9 TOPS), płasko
     ±1 % przy T≥512 (57→59 TOPS ≈ 31 % sufitu 184). Diagnostyka: usunięcie CAŁEGO
-    epilogu min-korekcji q4_k jest darmowe (57.1→57.3) — epilog f32 jest w pełni
+    epilogu min-korekcji q4_k jest darmowe (57.1→57.3) - epilog f32 jest w pełni
     ukryty. TOPS stały T=512→2048 i odporny na cięcia barier/epilogu/ldmatrix →
     duże-T to ściana przepustowości/pasma dla tego kształtu kafla, nie limit
     issue/latency. E2e łączny kernel płaski przy 4096/8192 i **regresuje Mistral
     512 prefill −25 %** (2346→1754): dodatkowy smem/rejestry spycha poniżej
     2 CTA/SM (ta sama wrażliwość na occupancy co `.maxnreg`). Wszystko cofnięte,
     kernel z repo zachowany. Jedyny pozostały lever to przepisanie architektury
-    (BN=128 by o połowę ściąć re-read X, większe kafle rejestrowe) —
+    (BN=128 by o połowę ściąć re-read X, większe kafle rejestrowe) -
     `docs/BENCH_COMPARISON.md`.
   - ℹ️ **Studium źródeł MMQ llama.cpp + replikacja schematu (2026-07-19): luka to
-    codegen Mojo, NIE algorytm — nic nie wdrożono.** Przeczytany kernel MMQ
+    codegen Mojo, NIE algorytm - nic nie wdrożono.** Przeczytany kernel MMQ
     llama.cpp (`mmq{.cuh,-vec-dot,-load-tiles}`, `mma.cuh`, config ampere, build
     `571d0d5`): ich Ada Q4_K/Q8_0 MMQ = `mma.sync.m16n8k32.s8.s8.s32` (== nasz
     `_mma_s8`), kafel I=128×J=128, **8 warpów**, occupancy=1, **64 f32 acc/wątek**,
@@ -1835,10 +1835,10 @@ Ostatnia aktualizacja: 2026-09-11.
     NIE z odmowy unrollowania (obala tezę dowodu). **Ale TOPS ledwie drgają:** Q4_K
     RTX 4090 big(8)/deep2(16)/deep4(32): down-proj N=4096 K=14336 T=2048 65.5/66.3/
     **68.0** (+3.8 %), T=512 62.4/64.2/**67.4** (+8 %); gate/up N=14336 K=4096 płasko
-    do −2 %. 4× okno = ≤+8 % (max), ujemnie na kształtach K-lekkich — nie 3.5×.
+    do −2 %. 4× okno = ≤+8 % (max), ujemnie na kształtach K-lekkich - nie 3.5×.
     Wciąż ~66 TOPS vs nvcc 208. **Okno pipeline'u NIE jest wąskim gardłem; luka to
     przewaga schedulera ptxas w co-issue LDS/IMMA, której Mojo nie dorównuje.** Sufit:
-    KU=8 przy BM=BN=128 wymaga 80 KB smem, ptxas odrzuca (`0x14000 > 0xc000` — statyczne
+    KU=8 przy BM=BN=128 wymaga 80 KB smem, ptxas odrzuca (`0x14000 > 0xc000` - statyczne
     `stack_allocation` limit 48 KB); nvcc sięga 256 IMMA/ciało przez DYNAMICZNY smem.
     deep2/deep4 bit-w-bit == skomitowany (Q4_K + Q8_0). Wszystko cofnięte, kernel
     `_big` zachowany.
@@ -1847,22 +1847,22 @@ Ostatnia aktualizacja: 2026-09-11.
     kernel CUDA (107 TOPS) osiąga ~połowę MMQ llama.cpp (208) bo jest „w połowie
     dostrojony"; adopcja ich schedulingu (kafel Ada, głęboko rozwinięta pętla K,
     stream-K) miała podwoić TOPS. Test wprost: przepisany `gemm_q4k_wide_core` w
-    `gemm_i8mma.cu` — WIDE KTILE (KSUB bloków 32-kol w smem naraz), preload WSZYSTKICH
+    `gemm_i8mma.cu` - WIDE KTILE (KSUB bloków 32-kol w smem naraz), preload WSZYSTKICH
     fragmentów A/B do rejestrów, `#pragma unroll` po całym kaflu → 32–64 IMMA liniowo
-    (vs 8 w skomitowanym), occupancy=1 przy **255 rej/wątek + 40 KB smem — DOKŁADNIE
+    (vs 8 w skomitowanym), occupancy=1 przy **255 rej/wątek + 40 KB smem - DOKŁADNIE
     profil llama.cpp** (`cuobjdump -res-usage`). Cztery warianty na RTX 4090 (izolowany
     GEMM Q4_K, ten sam mikrobench): single-buffer KTILE=128 (255 rej) **66 TOPS**,
-    double-buffer KTILE=64 **72–79**, KTILE=32 **89–90** — WSZYSTKIE **poniżej**
+    double-buffer KTILE=64 **72–79**, KTILE=32 **89–90** - WSZYSTKIE **poniżej**
     skomitowanego **107**. Głębszy unroll = wolniej, monotonicznie. Wynik bit-w-bit
     identyczny z Mojo (rel 0.0e0) po rozbiciu epilogu na 2 akumulacje, vs CPU MMQ
     4.65e-4 (test `cuda_i8mma.rs` przechodzi). **Potwierdza Exp 5 PO STRONIE nvcc:
-    okno pipeline'u NIE jest wąskim gardłem — nawet nvcc/ptxas nie odzyskuje 208 z
+    okno pipeline'u NIE jest wąskim gardłem - nawet nvcc/ptxas nie odzyskuje 208 z
     ręcznie przepisanego kernela, gdy zmienia się układ kafla/smem.** 208 osiąga
     WYŁĄCZNIE FAKTYCZNY skompilowany kernel `mul_mat_q` llama.cpp (dowód Exp 2), którego
     dosłowny lift (szablonowa `mma.cuh` tile-abstrakcja + helpery `common.cuh` + nowy
     quantize `block_q8_1_mmq` + adaptacja `write_back`/layoutu na f16 `[token][row]` +
     przeróbka launchera na nowy layout aktywacji) to duża integracja ryzykująca złoty
-    test Bielika — świadomie odłożona. **Skomitowany kernel 107-TOPS zachowany jako
+    test Bielika - świadomie odłożona. **Skomitowany kernel 107-TOPS zachowany jako
     najlepsza ścieżka ręczna** (drzewo == HEAD; nic nie zmienione). Realna ścieżka do
     208: vendorowanie kernela llama.cpp albo cuBLASLt int8, nie ręczny rewrite.
 - ✅ **Silnik LLM**: forward, paged KV, fused decode chain, batched continuous
@@ -1888,7 +1888,7 @@ Ostatnia aktualizacja: 2026-09-11.
   per pozycja), akceptuje najdłuższy zgodny prefiks, a odrzucone pozycje KV są
   wycofywane (`KvCache::rollback`, obsługa granic stron). Wynik przy temp==0 jest
   **identyczny co do tokena** z dekodowaniem bez spekulacji tam, gdzie argmax jest
-  jednoznaczny (dowód E2E: powtarzalny prompt na qwen3-0.6b — spec ON == spec OFF,
+  jednoznaczny (dowód E2E: powtarzalny prompt na qwen3-0.6b - spec ON == spec OFF,
   ~1.5x szybciej, 16 akceptowanych/forward = 17 tok/forward; `forge run … --speculative on`).
   Kaskada + per-proposer acceptance stats + adaptive-disable (usypianie przy braku
   zysku) wpięte. Bramka: tylko greedy (temp==0, bez repetition penalty / host-logit
@@ -1912,13 +1912,13 @@ Ostatnia aktualizacja: 2026-09-11.
   oraz backendy AMD/Metal.
 - 🟡 **§4.2 Rejestr architektur**: qwen3, llama, mistral, olmoe (MoE), qwen3moe
   (MoE), qwen35 (gęsty hybrid SSM z natywnym MTP) i qwen35moe
-  (hybrid SSM+MoE, ✅ E2E — patrz niżej). Brak: DeepSeek (MLA), Gemma
+  (hybrid SSM+MoE, ✅ E2E - patrz niżej). Brak: DeepSeek (MLA), Gemma
   (sliding-window), Phi.
-- ✅ **§4.2 qwen35moe (Qwen3.6-35B-A3B hybrid SSM+MoE)** — DZIAŁA E2E:
+- ✅ **§4.2 qwen35moe (Qwen3.6-35B-A3B hybrid SSM+MoE)** - DZIAŁA E2E:
   generuje spójny tekst na RTX 4090, `forge run … "The capital of France is"`
   → „The capital of France is Paris.", a w trybie `--chat` strumień tokenów
   jest identyczny co do znaku z `llama-cli` (thinking model, pełna zgodność
-  greedy). Decode ~17 tok/s (ścieżka korektnościowa, bez grafu/wsadu — patrz
+  greedy). Decode ~17 tok/s (ścieżka korektnościowa, bez grafu/wsadu - patrz
   niżej; llama.cpp ~194 tok/s). Podskładniki:
   - ✅ **Rejestr architektury** (`forge-formats/arch.rs::build_qwen35moe` +
     `arch/qwen35moe.ron`): wykrywanie z GGUF, reguła warstw hybrydowych
@@ -1943,7 +1943,7 @@ Ostatnia aktualizacja: 2026-09-11.
     manifest przebudowane; launchery + wpisy w `forge-kernels` (registry.rs,
     launchers.rs), build + clippy czyste. Testy numeryczne vs `deltanet.rs`
     (`kernels/mojo/test_deltanet.mojo`): conv 7.7e-5, l2norm 5.9e-5, delta_step
-    1.2e-4 / state 2.4e-7, gated_rmsnorm 4.8e-4, log_decay 9.2e-8, beta 3.0e-8 —
+    1.2e-4 / state 2.4e-7, gated_rmsnorm 4.8e-4, log_decay 9.2e-8, beta 3.0e-8 -
     wszystko w tolerancji f16.
   - ✅ **Stan SSM w silniku** (`Model.hybrid_states`): rezydentna pula slotów
     `[n_v_heads, d_state, d_state]` f32 + okno conv f16 per warstwa DeltaNet.
@@ -1982,7 +1982,7 @@ Ostatnia aktualizacja: 2026-09-11.
     pełna zgodność greedy z `llama-cli`.
   - ✅ **KV-tiering / KVFlash dla hybrydy** (`hybrid_attn_mixer` z `AttnSrc`,
     `prefill_hybrid`/`step_streamed` tier-świadome): z 41 warstw tylko ~10 to
-    atencja (paged KV) — `TierManager` dostaje listę warstw atencji i pakuje
+    atencja (paged KV) - `TierManager` dostaje listę warstw atencji i pakuje
     chunki wyłącznie z nich (indeks kompaktowy), 30 warstw DeltaNet trzyma
     rezydentny stan SSM (nigdy nie paged). Spilled atencja strumieniowana per
     warstwa (staged path, te same kernele → bit-identyczność z przebiegiem bez
@@ -1997,7 +1997,7 @@ Ostatnia aktualizacja: 2026-09-11.
     pozostaje osobny i jednowarstwowy, a modele dense zachowują mapę identity.
   - 🟡 **Wydajność ścieżki hybrydowej**: korektność najpierw. Router MoE +
     bramka shared-expert NIE robią już host round-tripu (device-side grouped
-    dispatch `_gidx`, patrz §4.4) — per-warstwa MoE decode jest teraz bez
+    dispatch `_gidx`, patrz §4.4) - per-warstwa MoE decode jest teraz bez
     `synchronize` (poza warstwami z fallback-kwantem Q8_0). Zostają: host gather
     embed per token, DeltaNet skanowany per token wieloma małymi `device.copy`,
     brak grafu CUDA i wsadu. Optymalizacja (graf decode hybrydy, wsadowy prefill)
@@ -2025,9 +2025,9 @@ Ostatnia aktualizacja: 2026-09-11.
 
 ### Sprzęt / skala
 - ❌ **§3 HAL multivendor**: TYLKO CUDA. Brak ROCm/HIP (AMD), Metal (Apple),
-  Level Zero (Intel), CPU-compute. To rdzeń obietnicy "uniwersalny" — 0%.
-- ❌ **§3.3 Komunikatory**: NCCL/RCCL/oneCCL/ForgeCCL — 0%.
-- ❌ **§7 Równoległość**: TP / PP / EP / multi-node / disaggregation — 0%.
+  Level Zero (Intel), CPU-compute. To rdzeń obietnicy "uniwersalny" - 0%.
+- ❌ **§3.3 Komunikatory**: NCCL/RCCL/oneCCL/ForgeCCL - 0%.
+- ❌ **§7 Równoległość**: TP / PP / EP / multi-node / disaggregation - 0%.
   Silnik jest ściśle jednokartowy.
 
 ### Kompilator / IR
@@ -2047,16 +2047,16 @@ Ostatnia aktualizacja: 2026-09-11.
   - **Device-side grouped expert dispatch (decode)**: wybrane przez router
     ids/wagi ZOSTAJĄ na GPU i sterują GEMV-ami ekspertów przez kernele `_gidx`
     (`gemv_q4_k_dp4a_f16_gidx`, `gemv_q6_k_f16_gidx`, `moe_scale_add_gidx_f16`,
-    `moe_sigmoid_f16_to_f32`) — offset wiersza eksperta `ids[j]*rows_per_expert`
+    `moe_sigmoid_f16_to_f32`) - offset wiersza eksperta `ids[j]*rows_per_expert`
     czytany W KERNELU, waga `weights[j]` też. **ZERO `device.synchronize()` w
     ścieżce decode per warstwa** (dawniej: readback ids/wag + sync KAŻDĄ warstwę,
     serializujący decode). Bramka shared-expert liczy sigmoid na GPU zamiast
     host-readbacku. Bit-identyczne z dawną ścieżką (OLMoE i qwen35moe: greedy
     output token-for-token identyczny before/after). Kwanty bez wariantu `_gidx`
-    (np. Q8_0 down w qwen35moe blk.40/41) wpadają w fallback z readbackiem —
+    (np. Q8_0 down w qwen35moe blk.40/41) wpadają w fallback z readbackiem -
     poprawność zachowana, tylko te warstwy synchronizują.
   - **CUDA-graph**: nie-hybrydowe MoE w pełni `_gidx` (OLMoE, qwen3moe) jest teraz
-    graf-capturowane (`decode_moe_graph`) — statyczna sekwencja launchy sterowana
+    graf-capturowane (`decode_moe_graph`) - statyczna sekwencja launchy sterowana
     danymi na urządzeniu. Model z fallback-kwantem lub hybryda qwen35moe (host
     round-tripy DeltaNet) idą ścieżką per-step.
   - Pomiar RTX 4090 (single stream, temp 0, decode tok/s, before→after):
@@ -2069,19 +2069,19 @@ Ostatnia aktualizacja: 2026-09-11.
 - ❌ **§4.4 MLA** (DeepSeek), **sliding-window + sinks**, **linear/SSM** (Mamba)
 - ✅ **ONNX** (import grafu → IR + wykonanie GPU; `forge-onnx`): własny parser
   wire-format protobuf (ModelProto/GraphProto/NodeProto/AttributeProto/
-  TensorProto, bounds-checked — granica zaufania §9.5) → lekki typowany IR
+  TensorProto, bounds-checked - granica zaufania §9.5) → lekki typowany IR
   (węzły, krawędzie po nazwach, inicjalizatory, podgrafy). Hybrydowy interpreter:
   ciężka arytmetyka (Conv1d, LSTM, Relu/Sigmoid/Sqrt, Add, Pow, ReduceMean) na
   GPU przez natywne kernele Mojo f32 (`onnx_ops.mojo`: conv1d_f32, lstm_f32,
   relu/sigmoid/sqrt/add/pow/reduce_mean_f32); operacje kształtu/kontroli (Shape,
   Gather, Slice, Concat, Reshape, Transpose, Pad-reflect, Cast, Equal, Not, If z
-  podgrafami sr/init-state) na hoście — jak w produkcyjnych runtime'ach ONNX.
+  podgrafami sr/init-state) na hoście - jak w produkcyjnych runtime'ach ONNX.
   **Bramka numeryczna (twarda):** Silero VAD (`silero_vad.onnx`, 25 typów op,
-  689 węzłów) uruchomiony na RTX 4090 — prob. mowy `forge` vs `onnxruntime`
+  689 węzłów) uruchomiony na RTX 4090 - prob. mowy `forge` vs `onnxruntime`
   (CPU EP, ten sam wejściowy frame): sine 0.2987515 vs 0.2987524, cisza
   0.0442625 vs 0.0442627 (|Δ| ~1e-6 « tol 1e-3). CLI: `forge onnx-run`.
   Depth-Anything-V2 / jina-embeddings ONNX: parser je czyta (więcej opów do
-  dodania w interpreterze — łatwo rozszerzalny przez `dispatch`).
+  dodania w interpreterze - łatwo rozszerzalny przez `dispatch`).
 
 ### KV / cache zaawansowane
 - ✅ **§5.2 Radix-tree prefix caching** (dedup system-promptów/few-shot/multi-turn):
@@ -2100,7 +2100,7 @@ Ostatnia aktualizacja: 2026-09-11.
   opisują tylko attention. Pożyczka staje wyłącznie na węźle z checkpointem,
   prefill utrwala stan co `HYBRID_STATE_CHECKPOINT_STRIDE`=512 tokenów i na
   końcu promptu, a checkpointy biorą sloty z TEJ SAMEJ puli co żywe sekwencje
-  (`HYBRID_STATE_CACHE_SLOTS`=16) — nie ma proporcji do strojenia. DEKODOWANIE
+  (`HYBRID_STATE_CACHE_SLOTS`=16) - nie ma proporcji do strojenia. DEKODOWANIE
   też oddaje swoje strony: sekwencja prowadzi JEDEN toczący się checkpoint,
   nadpisywany na każdej granicy strony za promptem, więc wygenerowana odpowiedź
   jest prefiksem następnej tury zamiast być dla drzewa niewidoczna (koszt to
@@ -2113,7 +2113,7 @@ Ostatnia aktualizacja: 2026-09-11.
   do jednego inwentarza 3592/1557/94/82/89 ms. Bramka
   `hybrid_prefix_gpu.rs`: 992/1001 tok. z cache'u, prefill 507→58 ms, ten sam
   ciąg 24 tokenów, a rozjazd w połowie promptu pożycza checkpoint pośredni (512),
-  a następna tura sięga 1088/1097 tok. — poza prompt, w odpowiedź. Kontynuacja
+  a następna tura sięga 1088/1097 tok. - poza prompt, w odpowiedź. Kontynuacja
   promptu 3008 tok. jego własnym dopełnieniem 400 tok. idzie z cache'u w 3392 z
   3419 zamiast 3008, TTFT 407,5→98,2 ms. `fp8` też: Bielik-7B Q8_0 z
   `--kv-cache fp8`, trzy pytania na wspólnym inwentarzu 1302/82/82 ms wobec
@@ -2123,17 +2123,17 @@ Ostatnia aktualizacja: 2026-09-11.
   tokeny sekwencji zależały od tego, czy scheduler sparował ją z inną. Artefakty
   istnieją tylko dla sm_121a, więc 4090 nie mogło tego zobaczyć. Usunięcie jest
   też SZYBSZE: `prequant_q8_1` na projekcję na warstwę kosztuje przy T=2-4 więcej,
-  niż daje jednokrotny dekod wag — ThinkingCap-Qwen3.6-27B NVFP4 na GB10, MTP K3:
+  niż daje jednokrotny dekod wag - ThinkingCap-Qwen3.6-27B NVFP4 na GB10, MTP K3:
   decode 33,8 zamiast 24,4 tok/s (+39%), hashe identyczne. `hybrid_state_pool_gpu`
   na NVFP4: 29/32 (było 25/32); zostają trzy porównania stanu DRAFTU B1 wobec B2
-  przy K=2 — pełne ID już się zgadzają, więc różnica dotyczy trafności propozycji,
+  przy K=2 - pełne ID już się zgadzają, więc różnica dotyczy trafności propozycji,
   nie wyjścia modelu.
   Graf kroku hybrydy jest kluczowany SLOTEM stanu DeltaNet: przechwycenie
   zapieka bufory slotu aktywnego w tamtej chwili, więc jeden graf odtwarzany dla
   wszystkich liczył drugą sekwencję na cudzym stanie rekurencyjnym (dowód:
   `FORGE_HYBRID_DECODE_GRAPH=0` naprawiał przeplot, a graf jest domyślnie
   włączony). Kontrakt batcha wymaga formatu z DOKŁADNYM kernelem małego batcha
-  (F16, Q8_0, NVFP4) — K-kwanty kwantyzują aktywacje do q8_1 i rozjeżdżają się z
+  (F16, Q8_0, NVFP4) - K-kwanty kwantyzują aktywacje do q8_1 i rozjeżdżają się z
   seryjnym o 0,18 przy tolerancji 0,125. `hybrid_state_pool_gpu` na
   ThinkingCap-Qwen3.6-27B Q4_K_M (GB10): 32/32.
   Natywne MTP działa OBOK prefiksu (ThinkingCap-Qwen3.6-27B Q4_K_M, GB10:
@@ -2151,26 +2151,26 @@ Ostatnia aktualizacja: 2026-09-11.
   reużywa KV poprzedniej tury; golden Bielik NVFP4 z `off` bez zmian
   (`tests/prefix_cache.rs`, `prefix::tests`).
 - ❌ **§5.2 Copy-on-write KV** (beam/n-best), MLA latent cache
-- ❌ **§5.4A Expert streaming** (tiering wag MoE, Colibri) — czeka na MoE
-- ❌ **§5.4B Trwałe sesje KV** (jawne, klient-podane `session_id`) —
+- ❌ **§5.4A Expert streaming** (tiering wag MoE, Colibri) - czeka na MoE
+- ❌ **§5.4B Trwałe sesje KV** (jawne, klient-podane `session_id`) -
   **świadoma decyzja: NIE implementujemy jawnego mechanizmu sesji teraz**, bo
   byłby to redundantny, równoległy tor do już istniejącego radix prefix-cache
   (§5.2), a to łamie regułę „bez duplikującej ścieżki". Uzasadnienie: realny
   przypadek multi-turn chat (tura N = prefiks tur 1..N-1 + nowy user msg) jest
-  już pokryty — prefix-cache automatycznie POŻYCZA najdłuższy wspólny prefiks
+  już pokryty - prefix-cache automatycznie POŻYCZA najdłuższy wspólny prefiks
   KV, więc tura 2 raportuje `cached_tokens` obejmujące turę 1 (udowodnione:
   „multi-turn reuse" w §5.2, `tests/prefix_cache.rs`). Jedyne co dołożyłby jawny
-  `session_id` to PINOWANIE prefiksu przeciw eksmisji — a eksmisja zachodzi tylko
+  `session_id` to PINOWANIE prefiksu przeciw eksmisji - a eksmisja zachodzi tylko
   pod presją KV i re-prefill jest poprawny (borrower produkuje bit-identyczny
   wynik). Wpięcie jawnych sesji miałoby sens dopiero razem z §5.4B tieringiem
   (persystencja KV na RAM/NVMe między turami rozłożonymi w czasie) i §9.3
-  izolacją per-tenant — wtedy `session_id` staje się uchwytem do przypiętego,
+  izolacją per-tenant - wtedy `session_id` staje się uchwytem do przypiętego,
   stieryzowanego prefiksu z TTL, a nie samodzielnym cache'em. Do tego czasu
   prefix-cache jest jedyną, wystarczającą ścieżką reużycia KV.
 - ❌ **§5.3 GDS/cuFile**, hot-swap modeli, **multi-LoRA** (S-LoRA)
 
 ### API / serwowanie
-- ✅ **§8.1.2 Constrained decoding** (JSON-schema / regex / EBNF-GBNF) — `forge-grammar`:
+- ✅ **§8.1.2 Constrained decoding** (JSON-schema / regex / EBNF-GBNF) - `forge-grammar`:
   jeden byte-level automat (llama.cpp-kompatybilne GBNF; JSON Schema i regex → ten
   sam automat), per-sekwencja `GrammarMatcher` liczy maskę logitów (token dozwolony
   ⇔ jego bajty utrzymują gramatykę spełnialną, z obsługą fragmentów UTF-8 /
@@ -2184,19 +2184,19 @@ Ostatnia aktualizacja: 2026-09-11.
   do schematu; regex daty `\d{4}-\d{2}-\d{2}` = 100%; `tool_choice required` =
   poprawne wywołanie 3/3. Koszt: ~48 tok/s constrained vs ~800 tok/s unconstrained
   (CPU sampler + skan słownika; v1 correctness-first). Ograniczenia subsetu JSON
-  Schema — patrz INFER_CONFIGURATION.md.
+  Schema - patrz INFER_CONFIGURATION.md.
 - ❌ **§8.1.2 Prompt caching** jako kontrakt API (cache_control/prompt_cache_key)
-- ✅ **§8.1.2 Kompletność API generacji** — `logit_bias`, `min_tokens`, `logprobs`/
+- ✅ **§8.1.2 Kompletność API generacji** - `logit_bias`, `min_tokens`, `logprobs`/
   `top_logprobs`, `echo`, `n` (wiele completions):
-  - `logit_bias` (`{token_id: bias}`, [-100, 100]; ±100 ≈ twardy force/ban) — dodawany do
-    logitów PRZED próbkowaniem; `min_tokens` — tłumi wszystkie EOS (logit → -inf) aż
-    sekwencja wyprodukuje próg; `logprobs` — log-softmax na hoście, per-token log-prob +
+  - `logit_bias` (`{token_id: bias}`, [-100, 100]; ±100 ≈ twardy force/ban) - dodawany do
+    logitów PRZED próbkowaniem; `min_tokens` - tłumi wszystkie EOS (logit → -inf) aż
+    sekwencja wyprodukuje próg; `logprobs` - log-softmax na hoście, per-token log-prob +
     top-N alternatyw (chat `logprobs`+`top_logprobs`, completions `logprobs:N`, kształt
-    OpenAI z `bytes`); `echo` (completions) — doklejenie promptu (tokeny promptu w
+    OpenAI z `bytes`); `echo` (completions) - doklejenie promptu (tokeny promptu w
     `logprobs` z `null`). Każda z tych funkcji wymusza sampler CPU (pełne logity na
-    hoście, jak maska gramatyki); żądanie bez żadnej z nich zostaje na samplerze GPU —
+    hoście, jak maska gramatyki); żądanie bez żadnej z nich zostaje na samplerze GPU -
     ścieżka bit-identyczna (golden Bielik NVFP4 `batched_bielik` bez zmian).
-  - `n` — n niezależnych completions per żądanie (osobne sekwencje, ziarna
+  - `n` - n niezależnych completions per żądanie (osobne sekwencje, ziarna
     `seed+i·φ`; dzielą prefiks promptu przez radix prefix-cache), zwracane jako
     `choices[0..n]`; non-streaming (streaming przy `n>1` = 400, tak samo `echo`/`logprobs`
     w streamie completions). Zniesiono dawne `n>1 → 400`.
@@ -2206,7 +2206,7 @@ Ostatnia aktualizacja: 2026-09-11.
     próbkowany przy temp 0, masa prawdopodob. top-N ≤ 1); `n=3` = 3 różne, deterministyczne
     completions. Testy jednostkowe: `sample.rs` (bias/min_tokens/log-softmax),
     `api.rs` (walidacja `n`/`logit_bias`/`min_tokens`/`logprobs`/`echo`).
-- ✅ **§8.1 Anthropic API** (`POST /v1/messages`) — warstwa translacji nad TĄ
+- ✅ **§8.1 Anthropic API** (`POST /v1/messages`) - warstwa translacji nad TĄ
   SAMĄ ścieżką generacji co `/v1/chat/completions` (żadnego równoległego
   generate). Request Anthropic (`system` string/bloki, `messages` z content
   string/blokami, `max_tokens`, `stop_sequences`, `temperature`/`top_p`/`top_k`,
@@ -2229,7 +2229,7 @@ Ostatnia aktualizacja: 2026-09-11.
   `await`), więc scheduler admituje je do jednego decode-batcha zamiast serializować.
   `choices[]` z bieżącym `index` prompt-major, usage agreguje (prompt liczony raz
   na prompt, completion tokeny sumowane). Streaming odrzucany gdy prompts×n > 1
-  (400). Dowód: `tests/e2e_api_surface.rs` — 4 prompty w jednym żądaniu → 4 spójne
+  (400). Dowód: `tests/e2e_api_surface.rs` - 4 prompty w jednym żądaniu → 4 spójne
   choices w ~0.14 s (batched decode). Braki: asynchroniczne joby JSONL, kolejka
   throughput per tenant.
 
@@ -2247,19 +2247,19 @@ Ostatnia aktualizacja: 2026-09-11.
 ## Ocena skali pozostałej pracy (zgrubnie)
 
 Pozostała praca dzieli się na dwie kategorie: (a) **wymaga sprzętu / modeli,
-których nie ma na tej maszynie** — nie budujemy tego na ślepo, bo bez walidacji
+których nie ma na tej maszynie** - nie budujemy tego na ślepo, bo bez walidacji
 byłby to stub łamiący regułę „zero zaślepek"; (b) rozszerzenia budowalne
 jednokartowo, ale poza obecnym zakresem. Backlog walidowalny na pojedynczym
-RTX 4090 (Ada) jest w praktyce wyczerpany — pozycje ✅ niżej wylądowały i mają
+RTX 4090 (Ada) jest w praktyce wyczerpany - pozycje ✅ niżej wylądowały i mają
 twarde bramki (golden bit-identyczność, e2e, numeryka vs referencja).
 
 | Obszar | Rozmiar | Blokada / status |
 |---|---|---|
-| Multivendor HAL (ROCm/Metal/Intel) | bardzo duży | **brak sprzętu** — potrzeba realnego GPU AMD/Intel/Apple; osobny backend + rekompilacja kerneli Mojo per target, niewalidowalne tutaj |
-| Multi-node TP/PP/EP + ForgeCCL | bardzo duży | **brak fabric/wielu węzłów** — cały pillar §7, niewalidowalny na jednej karcie |
-| Modalności TTS/T2I/Video | duży (każda) | **brak zaseedowanych modeli** — osobne silniki (LM+vocoder / scheduler dyfuzji / DiT); brak checkpointów w `.runtime` |
-| Graph IR + kompilator + autotuner | duży | budowalne, poza zakresem — zamienia ręczny forward (ONNX `forge-onnx` to jego zalążek) |
-| Expert streaming wag MoE (§5.4A, Colibri) | średni | budowalne — tiering wag ekspertów, follow-up do device-side dispatch |
+| Multivendor HAL (ROCm/Metal/Intel) | bardzo duży | **brak sprzętu** - potrzeba realnego GPU AMD/Intel/Apple; osobny backend + rekompilacja kerneli Mojo per target, niewalidowalne tutaj |
+| Multi-node TP/PP/EP + ForgeCCL | bardzo duży | **brak fabric/wielu węzłów** - cały pillar §7, niewalidowalny na jednej karcie |
+| Modalności TTS/T2I/Video | duży (każda) | **brak zaseedowanych modeli** - osobne silniki (LM+vocoder / scheduler dyfuzji / DiT); brak checkpointów w `.runtime` |
+| Graph IR + kompilator + autotuner | duży | budowalne, poza zakresem - zamienia ręczny forward (ONNX `forge-onnx` to jego zalążek) |
+| Expert streaming wag MoE (§5.4A, Colibri) | średni | budowalne - tiering wag ekspertów, follow-up do device-side dispatch |
 | FORGE-RPC / Realtime / multi-tenancy | średni (każdy) | budowalne, produkcyjne rozszerzenia |
 
 Zrobione w tej rundzie (wszystko z twardą bramką, jednokartowo): radix prefix
@@ -2271,26 +2271,26 @@ wpięta w decode ✅, device-side dispatch MoE + graf decode ✅, ONNX loader
 Wniosek: rdzeń jednokartowego LLM/STT/embeddings/MoE/ONNX jest mocny,
 produkcyjny i bit-dokładny. To wciąż ~1/3 zakresu spec, ale pozostała 2/3 to
 niemal w całości „całe pillary" wymagające **innego sprzętu** (multivendor,
-multi-node) lub **modeli, których tu nie ma** (TTS/T2I/Video) — świadomie
+multi-node) lub **modeli, których tu nie ma** (TTS/T2I/Video) - świadomie
 nie budowane jako stub, do domknięcia na docelowym sprzęcie z realną walidacją.
 
-## Marlin W4A16 (Phase A go/no-go, 2026-07-19) — NO-GO, nie zintegrowano
+## Marlin W4A16 (Phase A go/no-go, 2026-07-19) - NO-GO, nie zintegrowano
 
 Próba obejścia plateau ręcznych GEMM-ów (Mojo 66 / hand-CUDA 107 TOPS) przez
 adopcję Marlina W4A16 (kernel 4-bit, którego używa vLLM). Marlin zbudowany
 standalone `nvcc -arch=sm_89`, zmierzony na dokładnych kształtach FFN Mistral-7B
 (`scratch/marlin/`, poza drzewem repo). Wynik: Marlin plateauuje na **~174 TFLOP/s**
-przy T=2048/4096 — to sufit rdzeni tensor **fp16** (fp32-accumulate) na 4090, kernel
+przy T=2048/4096 - to sufit rdzeni tensor **fp16** (fp32-accumulate) na 4090, kernel
 jest już wysycony. llama.cpp robi te same GEMM-y na rdzeniach **int8** (MMQ,
 `mma.s8`, ~206 TFLOP/s efektywnie), więc Marlin jest **wolniejszy od referencji na
 tych samych mnożeniach**. Projekcja e2e pp4096: realnie ~7600, optymistycznie 10400,
-sufit (zero narzutu, niefizyczny) 12460 — nigdy pewnie nie przekracza 12000.
+sufit (zero narzutu, niefizyczny) 12460 - nigdy pewnie nie przekracza 12000.
 W4A16 wygrywa tylko w reżimie memory-bound (mały batch/decode), nie w compute-bound
 prefill. Droga do pobicia llama.cpp zostaje na int8 (vendorowanie `mul_mat_q`,
 cuBLASLt int8, albo W4A8/Marlin-QQQ). Committed kernel `gemm_i8mma_core` bez zmian
 (drzewo == HEAD). Szczegóły + surowe liczby: `docs/BENCH_COMPARISON.md`.
 
-## W4A8 (Phase A go/no-go, 2026-07-19) — **GO** (zprojektowane pobicie llama.cpp), NIE zintegrowano
+## W4A8 (Phase A go/no-go, 2026-07-19) - **GO** (zprojektowane pobicie llama.cpp), NIE zintegrowano
 
 Kontynuacja po NO-GO Marlina W4A16. Kernel QServe `w4a8_per_group` (int4-waga ×
 int8-aktywacja, MIT) zbudowany standalone `nvcc -arch=sm_89`, torch usunięty,
@@ -2301,12 +2301,12 @@ W4A8 podnosi wagę int4→int8 i używa `s8` (sufit 714, ten sam co MMQ); przewa
 W4A8 to *czystszy dequant/pipeline*, nie więcej mma.
 
 Wynik Phase A (TFLOP-eq, ten sam boost clock 2775 MHz): QServe W4A8 **~450 przy
-T≥2048** i **~400+ przy T=512** — **2.2× llama.cpp (206)** i **4.0× committed FORGE
+T≥2048** i **~400+ przy T=512** - **2.2× llama.cpp (206)** i **4.0× committed FORGE
 CUDA (110)**. Pierwszy kernel przekraczający ścianę 206. Projekcja e2e (GEMM=81%,
 4.0×): prefill ×2.55 → pp4096 **~9650** vs llama.cpp **12032** (potwierdzone na
-czystym, zimnym GPU — wcześniejsze 7475 to był artefakt kontencji/throttlingu) =
+czystym, zimnym GPU - wcześniejsze 7475 to był artefakt kontencji/throttlingu) =
 **0.80× (WCIĄŻ PONIŻEJ)**. Sam W4A8 GEMM nie wystarcza: narzut nie-GEMM FORGE
-(attention prefill + quant + norm + launche) to ~3× llama.cpp — pobicie wymaga
+(attention prefill + quant + norm + launche) to ~3× llama.cpp - pobicie wymaga
 W4A8 GEMM **oraz** fuzji/cięcia narzutu nie-GEMM. Oba wykonalne, oba to realna praca.
 
 Phase B (dokładność, CPU, realne tensory): requant Q4_K→int4 per-group **G=128**
@@ -2315,16 +2315,16 @@ byłby ≥10%. Nietrywialna degradacja, koherencja niezmierzona (wymaga Phase C)
 
 Phase C **zielone światło, ale NIE wdrożone** w tej sesji: poprawny build to duży,
 ryzykowny nakład (8-D interleave wag QServe + QoQ requant z Q4_K + per-token int8
-act-quant + routing), walidowalny tylko golden-CPU + oracle koherencji — nie do
+act-quant + routing), walidowalny tylko golden-CPU + oracle koherencji - nie do
 wysłania w połowie (reguła: nigdy nie wysyłaj wolniej/niepoprawnie niż committed;
 `gemm_i8mma` zostaje fallbackiem). Committed kernel bez zmian (drzewo == HEAD).
 Szczegóły + surowe liczby + plan Phase C: `docs/BENCH_COMPARISON.md`.
 
-## W4A8 integracja in-tree (2026-07-19) — kernel + packer + launcher UDOWODNIONE w silniku; routing to pozostały krok
+## W4A8 integracja in-tree (2026-07-19) - kernel + packer + launcher UDOWODNIONE w silniku; routing to pozostały krok
 
 Phase C wykonana do warstwy kernela. W4A8 GEMM działa **wewnątrz FORGE** (cubin ładowany
 tą samą ścieżką `cuModuleLoadData` co `gemm_i8mma`) i jest **zweryfikowany poprawnościowo
-na realnym 4090** — standalone ORAZ przez HAL FORGE z packerem w Ruście. Jest
+na realnym 4090** - standalone ORAZ przez HAL FORGE z packerem w Ruście. Jest
 **non-default**: nic w silniku jeszcze do niego nie routuje, committed CUDA MMQ zostaje
 ścieżką prefill Q4_K.
 
@@ -2332,7 +2332,7 @@ Zrobione i zweryfikowane (surowe liczby w `docs/BENCH_COMPARISON.md`):
 - **Harness poprawności NAJPIERW** (`scratch/w4a8/harness.cu`): odtwarza dokładny 8-D
   interleave wag QServe + reorder scale/zero + per-token int8 act-quant w host C++, uruchamia
   `dense_kernel0` QServe i porównuje z niezależnym golden CPU int4×int8 (modelującym bytewise
-  int8 wrap kernela). **relL2 ~2e-4 (szum fp16) na wszystkich kształtach** — layout byte-exact.
+  int8 wrap kernela). **relL2 ~2e-4 (szum fp16) na wszystkich kształtach** - layout byte-exact.
 - **Kernel in-tree**: `kernels/cuda/w4a8_gemm.cu` (QServe `dense_kernel0`, MIT, 4 wejścia
   `extern "C"` per konfig CTA) → committed cubin `build/sm_89/w4a8_gemm_cuda.cubin` przez
   `build.sh`; wpisany w `registry.rs`; launcher `launchers.rs::w4a8_gemm` (grid/block/smem jak
@@ -2344,28 +2344,28 @@ Zrobione i zweryfikowane (surowe liczby w `docs/BENCH_COMPARISON.md`):
 - **Perf w silniku**: ~420 TFLOP-eq @T≥2048 przez HAL = **2.0–2.1× llama.cpp (~206)**,
   bez narzutu HAL vs standalone.
 - Gate 1 (build + clippy `--release --workspace`) zielony; Gate 4 (golden NVFP4 Bielik)
-  **bit-exact 1 i 4 lanes** — NVFP4/Q8_0 nietknięte.
+  **bit-exact 1 i 4 lanes** - NVFP4/Q8_0 nietknięte.
 
 Pozostały krok (non-default): **routing prefill Q4_K → W4A8 w forward pass** (`FORGE_GEMM=w4a8`)
 + **requant-at-load** + **GPU per-token int8 act-quant**. Główna przeszkoda integracyjna:
-**adresowanie okna wierszy** — FORGE trzyma q/k/v i gate/up **fused** i tnie je przez `row_off`
+**adresowanie okna wierszy** - FORGE trzyma q/k/v i gate/up **fused** i tnie je przez `row_off`
 w `gemm_rows`, a bufory scale/zero QServe są w **transponowanym** `[K/G][N]`, więc okno wierszy
 to niespójny wycinek kolumn przy pełnym stride N. Rozwiązania: (a) requant per-logiczna-macierz
 na osobne zestawy buforów przy load (dispatch po `row_off`, bez okienkowania) lub (b) launcher
 okienkowy z pełnym stride N + offset kolumny. Musi być bramkowane koherencją (3–4 prompty
 faktograficzne, greedy) + perplexity proxy + koszt requant **~10.2% relL2** (Phase B) zanim
 stanie się choćby opcją non-default. Projekcja bez zmian: sam W4A8 GEMM → pp4096 **~9650 =
-0.80×** llama.cpp 12032; reszta luki to narzut nie-GEMM FORGE (~0.205 s vs 0.065 s) — cel fuzji
+0.80×** llama.cpp 12032; reszta luki to narzut nie-GEMM FORGE (~0.205 s vs 0.065 s) - cel fuzji
 Phase 2. llama.cpp baseline nie odtworzony niezależnie w tej sesji (build `scratch/bench` skasowany);
 użyto committed, potwierdzonego przez maintainera **12032**.
 
-## W4A8 routing zintegrowany e2e (2026-07-19) — DZIAŁA, ale QUALITY-FAIL → zostaje non-default
+## W4A8 routing zintegrowany e2e (2026-07-19) - DZIAŁA, ale QUALITY-FAIL → zostaje non-default
 
 Ostatni krok wykonany: W4A8 jest wpięty w prefill forward pass i mierzony e2e.
 Committed CUDA MMQ pozostaje **domyślną** ścieżką Q4_K; W4A8 wybierany tylko przez
 `FORGE_GEMM=w4a8`. Decode + Q8_0 + NVFP4 nietknięte.
 
-**Jak rozwiązano bloker fused-weight:** wariant (a) — **requant per-logiczna-macierz
+**Jak rozwiązano bloker fused-weight:** wariant (a) - **requant per-logiczna-macierz
 przy load**. Gdy `FORGE_GEMM=w4a8` i model jest dense, każda projekcja (q, k, v, o,
 gate, up, down) jest osobno dequantowana Q4_K→f32 i pakowana `w4a8_pack` do WŁASNEGO
 zestawu buforów (`weights.rs::pack_w4a8_weight`, `W4A8Layer`), więc transponowane
@@ -2374,20 +2374,20 @@ decode + głowy logitów (W4A8 to store DODATKOWY, ~+4 GiB). Routing: `model.rs`
 prefill_chunk, `self.gemm_w4a8(...)` dla q/k/v/o/gate/up/down gdy `weights.w4a8`=Some.
 
 **Kernel act-quant:** `forge_w4a8_quant_act_pertoken` (dodany do `w4a8_gemm.cu`,
-zarejestrowany jako `w4a8_quant_act`) — per-token symetryczny int8 + skala f16,
+zarejestrowany jako `w4a8_quant_act`) - per-token symetryczny int8 + skala f16,
 1 blok/token, block-reduce amax. Launcher `Kernels::gemm_w4a8` robi quant→GEMM na
 jednym stream. Grow-only scratch `W4A8ActScratch`.
 
 **Gate'y (surowe liczby w `docs/BENCH_COMPARISON.md`):**
 - Gate 1 build + `clippy --release --workspace`: zielone.
 - Gate 2 NVFP4 Bielik golden: **bit-exact 1 i 4 lanes** (nietknięte).
-- Gate 3 KOHERENCJA: **FAIL** — W4A8 produkuje bełkot na wszystkich 4 promptach
+- Gate 3 KOHERENCJA: **FAIL** - W4A8 produkuje bełkot na wszystkich 4 promptach
   ("Question: Question: …", "Qurbananas", "QGraphicsView::paintEvent"). Committed
   Q4_K spójny i faktograficzny. Przyczyna (oczekiwana): naiwny per-token int8
   act-quant BEZ SmoothQuant → outliery aktywacji rozwalają skalę per-token. Requant
   wagi Q4_K→W4A8 dokłada ~10% relL2, ale dominującym czynnikiem jest brak smoothingu
   aktywacji. NLL proxy: Q4_K mean NLL 3.53; strona W4A8 nieuchwycona (długi `serve`
-  jest SIGURG-ubijany w tym harnessie) — sygnał jakościowy i tak jednoznaczny.
+  jest SIGURG-ubijany w tym harnessie) - sygnał jakościowy i tak jednoznaczny.
 - Gate 4 PERF (4090 idle/cool, `-fa 1` llama.cpp potwierdzony: pp4096 **11955**):
   W4A8 pp4096 **5812** (1.52× nad committed 3825; **0.49×** llama.cpp), pp8192 **4109**
   (1.40×), pp512 **2937** (0.95×, mały kształt regresuje). Decode niezmieniony (±0.2%).
@@ -2406,7 +2406,7 @@ prefill przekroczył ~0.5× llama.cpp. Committed default bez zmian.
 ## Przenośność na pre-Ada (RTX 3090 sm_86) + sprzątanie CUDA (2026-07-20)
 
 Cel użytkownika: (a) usunąć martwy CUDA tam gdzie Mojo wystarcza, (b) uruchomić
-FORGE na 3090. Oba załatwione strukturalnie — bez potrzeby kernela int8-multistage
+FORGE na 3090. Oba załatwione strukturalnie - bez potrzeby kernela int8-multistage
 (`fp8mod` już zdejmuje wyjątek ADR-0001 na Adzie, a na pre-Ada działa natywny int8/f16
 Mojo). 3090 zweryfikowany przez `ptxas -arch=sm_86` (cross-assembly = dokładnie to, co
 robi driver JIT przy ładowaniu); brak fizycznego sm_86 w tej maszynie.
@@ -2415,22 +2415,22 @@ robi driver JIT przy ładowaniu); brak fizycznego sm_86 w tej maszynie.
 1. Wszystkie 273 committed PTX miały `.target sm_89` → JIT jest tylko w przód, więc
    NIE ładują się na sm_86. Żaden kernel Mojo nie wstałby na 3090.
 2. Cztery cubiny nvcc (`gemm_i8mma`, `w4a8`, `fattn`, `mmq_q4k`) ładowane
-   BEZWARUNKOWO przy starcie — sm_89 SASS bez fallbacku PTX → twardy crash na sm_86.
+   BEZWARUNKOWO przy starcie - sm_89 SASS bez fallbacku PTX → twardy crash na sm_86.
 
 **Fix (scommitowany, gate'y zielone):**
 - `build_kernels.mojo::_finalize` przepisuje `.target sm_89 → sm_80` dla każdego
   kernela poza `*fp8*`/`*nvfp4*`. Committed artefakty przetargetowane: **251/273** na
   `.target sm_80`, zweryfikowane `ptxas -arch=sm_86` ORAZ `-arch=sm_89` z **0 błędów**.
-  22 zostają sm_89 (fp8 mma, fp8-KV cvt, NVFP4 fp8-scale cvt) — `ptxas -arch=sm_86` je
+  22 zostają sm_89 (fp8 mma, fp8-KV cvt, NVFP4 fp8-scale cvt) - `ptxas -arch=sm_86` je
   ODRZUCA (sprzętowo Ada). Neutralne wydajnościowo na Adzie: driver re-JIT-uje sm_80 PTX
   do sm_89 SASS przy ładowaniu (Mistral pp4096 warm **11137 tok/s** = committed default;
   decode 149.9 bez zmian).
 - `registry.rs` ładuje sm_89-target PTX i cubiny nvcc TYLKO przy `DeviceCaps.fp8_native`
-  (sm ≥ 89) — `is_sm89_only()` skanuje nagłówek PTX. 3090 startuje nie dotykając żadnego
+  (sm ≥ 89) - `is_sm89_only()` skanuje nagłówek PTX. 3090 startuje nie dotykając żadnego
   niekompatybilnego modułu.
 - **CUDA MMQ WYCOFANE (2026-07-20, Finding Q).** Domyślnym prefill GEMM dla Q4_K na
   WSZYSTKICH architekturach jest natywny Mojo int8 `gemm_q4k_i8_native` (czyta te SAME
-  bajty `DevWeight::Q4K.buf` co dekodowy dp4a GEMV — prawdziwe 1× VRAM, bez repacku).
+  bajty `DevWeight::Q4K.buf` co dekodowy dp4a GEMV - prawdziwe 1× VRAM, bez repacku).
   Q6_K prefill → przenośny `gemm_q6_k_f16`. Cała domyślna ścieżka GGUF jest teraz 100 %
   Mojo PTX (`.target sm_80`), przenośna na dowolne sm_80+ (3090/4090) i przez codegen na
   AMDGPU/Metal.
@@ -2440,17 +2440,17 @@ robi driver JIT przy ładowaniu); brak fizycznego sm_86 w tej maszynie.
   oraz krok nvcc MMQ w `build.sh`. Zero wiszących referencji. Nie-domyślne opt-iny Ada
   (`fp8mod`, `w4a8`, `fattn`) zostają jako sm_89 cubiny, strażowane per-arch.
 - Toolchain: pełny `build_kernels.mojo` nie buduje się w obecnym środowisku (istniejące
-  kernele fp8 mma emitują PTX ISA 8.1, którą lokalny ptxas odrzuca — wymaga 8.4; ich PTX
+  kernele fp8 mma emitują PTX ISA 8.1, którą lokalny ptxas odrzuca - wymaga 8.4; ich PTX
   są już w repo). 24 natywne PTX int8 regenerowane w izolacji przez `build_q4k_native.mojo`.
 
-**Co musi zrobić user 3090:** nic ponad zwykły build — committed PTX ma już
+**Co musi zrobić user 3090:** nic ponad zwykły build - committed PTX ma już
 `.target sm_80` i JIT-uje na 3090. NVFP4/fp8/W4A8 i CUDA-flash-attn zostają Ada-only
 (sprzętowe fp8/fp4) i są przezroczyście pomijane; 3090 uruchamia modele GGUF na Mojo.
 
 **Gate'y (po wycofaniu MMQ, 2026-07-20):** build+clippy zielone, zero wiszących referencji;
 NVFP4 Bielik golden bit-exact 1 i 4 lanes (default nietknięty); Mistral Q4_K PPL
 **30.3113** vs baseline MMQ **30.31** (bit-exact z konstrukcji); koherencja → „Paris,
-France"; prefill warm **~5740 tok/s** vs ~11151 MMQ (**~0.51×, ~2× WOLNIEJ** — zmierzone niezależnie; wcześniejsze „11120/0.997×" było błędem pomiaru. Przyczyna: native Q4_K ~0.79×, Q6_K down-proj na wolnym f16 (był MMQ), utracona fuzja rmsnorm→q8_1 + narzut MPAD. Dług: przywrócić fuzję + szybki Q6_K Mojo + shared activation; próg
+France"; prefill warm **~5740 tok/s** vs ~11151 MMQ (**~0.51×, ~2× WOLNIEJ** - zmierzone niezależnie; wcześniejsze „11120/0.997×" było błędem pomiaru. Przyczyna: native Q4_K ~0.79×, Q6_K down-proj na wolnym f16 (był MMQ), utracona fuzja rmsnorm→q8_1 + narzut MPAD. Dług: przywrócić fuzję + szybki Q6_K Mojo + shared activation; próg
 0.79×); decode **151 tok/s** bez regresji; VRAM wag 1× (bez repacku), scratch aktywacji
 ~+124 MB (skala MB, pomijalne przy KV-cache).
 

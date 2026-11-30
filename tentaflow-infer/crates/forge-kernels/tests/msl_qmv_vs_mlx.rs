@@ -1,8 +1,8 @@
-// ===== File: msl_qmv_vs_mlx.rs — the Metal dequant-GEMV against the MLX oracle =====
+// ===== File: msl_qmv_vs_mlx.rs - the Metal dequant-GEMV against the MLX oracle =====
 //
 // The kernel that dominates a decode step, run on this machine's GPU and
 // compared against MLX. The oracle is `mx.dequantize` composed with an f32
-// matrix product — the mathematical definition of the operation, not a second
+// matrix product - the mathematical definition of the operation, not a second
 // implementation of the same kernel.
 //
 // Fixture: tools/mlx-oracle/gen_qmv.py
@@ -163,7 +163,7 @@ fn dequant_gemv_matches_mlx_on_real_weights() {
 
         assert!(
             cos > 0.9999,
-            "{}: kosinus wobec MLX {cos:.7} — to nie jest precyzja, tylko inna \
+            "{}: kosinus wobec MLX {cos:.7} - to nie jest precyzja, tylko inna \
              matematyka",
             c.name
         );
@@ -191,7 +191,7 @@ fn dequant_gemv_matches_mlx_on_real_weights() {
 #[test]
 fn a_wrong_group_size_is_visible_in_the_result() {
     // Kontrola samego porównania. Rozmiar grupy nie zmienia kształtów, więc
-    // pomyłka w nim nie wywali się na żadnej asercji rozmiaru — musi ją
+    // pomyłka w nim nie wywali się na żadnej asercji rozmiaru - musi ją
     // zobaczyć porównanie liczbowe, inaczej zielony wynik nic nie znaczy.
     let (group, _bits, cases) = load();
     let Ok(dev) = MetalDevice::new() else {
@@ -259,7 +259,7 @@ fn a_wrong_group_size_is_visible_in_the_result() {
     );
     assert!(
         cos < 0.9999 || rel_l2 > 1.0e-3,
-        "zła grupa dała kosinus {cos:.7} i rel_l2 {rel_l2:.3e} — porównanie \
+        "zła grupa dała kosinus {cos:.7} i rel_l2 {rel_l2:.3e} - porównanie \
          nie odróżnia wyników"
     );
 }
@@ -287,7 +287,7 @@ fn cosine(got: &[f32], want: &[f32]) -> f64 {
 }
 
 /// Sześć bitów liczy tę samą formułę, więc jedyne, co może się rozjechać, to
-/// wyłuskanie kodu — a to widać dopiero na GPU, nie w generatorze.
+/// wyłuskanie kodu - a to widać dopiero na GPU, nie w generatorze.
 ///
 /// Wzorcem jest tu CPU: te same wagi rozpakowane w Ruście i pomnożone w f64,
 /// żeby porównanie nie mierzyło błędu drugiej implementacji GPU.
@@ -301,7 +301,7 @@ fn six_bit_gemv_agrees_with_the_cpu_reference() {
     const COLS: usize = 256;
     const GROUP: usize = 16;
 
-    // Kody 0..63, skale i przesunięcia w f16 — jak po konwersji z Q6_K.
+    // Kody 0..63, skale i przesunięcia w f16 - jak po konwersji z Q6_K.
     let codes: Vec<u8> = (0..ROWS * COLS)
         .map(|i| ((i * 7 + 11) % 64) as u8)
         .collect();

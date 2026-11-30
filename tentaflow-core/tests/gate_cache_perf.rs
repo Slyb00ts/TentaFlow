@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tests/gate_cache_perf.rs
 // Purpose: Smoke test for the gate_check_cache hot-path speedup. NOT a
-//   real benchmark — just asserts that cache hits land in single-digit
+//   real benchmark - just asserts that cache hits land in single-digit
 //   microseconds and that 1000 hits beat a single DB roundtrip by at
 //   least an order of magnitude. Run with `cargo test --test
 //   gate_cache_perf --release` for representative numbers.
@@ -95,13 +95,13 @@ fn cache_hit_is_an_order_of_magnitude_faster_than_db() {
     let hot_avg_ns = hot_total_ns / N as u128;
 
     eprintln!(
-        "gate_check perf — cold (DB): {} ns, hot avg (cache): {} ns, speedup: {:.1}x",
+        "gate_check perf - cold (DB): {} ns, hot avg (cache): {} ns, speedup: {:.1}x",
         cold_ns,
         hot_avg_ns,
         cold_ns as f64 / hot_avg_ns.max(1) as f64
     );
 
-    // Loose bounds — CI machines vary. The cache hit path must finish in
+    // Loose bounds - CI machines vary. The cache hit path must finish in
     // < 50 µs (50_000 ns) and must be at least 5x faster than the cold
     // DB lookup. Both bounds are conservative; on a workstation a hit is
     // typically < 1 µs and the speedup is 50–200x.

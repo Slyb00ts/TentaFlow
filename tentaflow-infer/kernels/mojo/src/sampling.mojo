@@ -1,4 +1,4 @@
-# ===== File: sampling.mojo — on-GPU token sampling over f32 logits =====
+# ===== File: sampling.mojo - on-GPU token sampling over f32 logits =====
 # Replaces the per-token vocab-sized logits download with a 8-byte result:
 # argmax for greedy decoding and a top-k/top-p/min-p categorical draw for
 # temperature sampling. The draw uses a counter-based hash on (seed, step),
@@ -446,7 +446,7 @@ def topk_final_f32(
         return
 
     # Candidates are sorted descending, so probabilities after the softmax
-    # are non-increasing — min-p keeps a prefix and top-p cuts a prefix,
+    # are non-increasing - min-p keeps a prefix and top-p cuts a prefix,
     # exactly like the CPU path's sorted-candidate logic.
     m = topv[0] * inv_t
     var total: Float32 = 0.0
@@ -562,7 +562,7 @@ def topk_batched_partial_f32(
 ):
     """Pass 1 of the batched categorical draw: grid (chunks, n_seqs); block
     (cx, seq) stages its vocab slice in shared memory and extracts a local
-    top-k by k rounds of block-argmax with selected-flag masking — the same
+    top-k by k rounds of block-argmax with selected-flag masking - the same
     dataflow as the single-row `topk_partial_f32`, indexed per sequence.
     Output pairs land at part[seq * MAX_PARTS + cx * k .. + k], descending."""
     sm = stack_allocation[SAMPLE_CHUNK, Float32, address_space = AddressSpace.SHARED]()

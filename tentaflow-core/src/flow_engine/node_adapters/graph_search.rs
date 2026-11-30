@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/graph_search.rs
-// Opis: GraphSearchNodeAdapter (NODE_TYPE="graph_search") — węzeł flow czytający
+// Opis: GraphSearchNodeAdapter (NODE_TYPE="graph_search") - węzeł flow czytający
 //       kontekst z grafu instancji (`ctx.graph` = GraphManager), scoped do
 //       (org, addon_instance, collection). Paralela do `vector.rs` (RAG E1.0):
 //       tożsamość instancji z `ctx.addon_id` (None → czytelny błąd, zero
 //       operacji), org z `ctx.org_id` (fallback DEFAULT_ORG_ID tylko gdy None).
 //       Operacje read-only: neighbors / pagerank / ppr. Parametry (iteracje,
 //       seedy, limit, top_n) są CLAMPOWANE host-side jak w host_functions/graph.rs
-//       — nie ufamy wejściu. Tombstone/alive wyklucza GraphManager (backend), więc
+//       - nie ufamy wejściu. Tombstone/alive wyklucza GraphManager (backend), więc
 //       nie duplikujemy tu filtrowania. Współbieżność ciężkich ops jest ograniczona
 //       TYM SAMYM `GraphComputeGuard` co host-fn (services/graph/compute_guard),
 //       żeby flow nie obchodził capa DoS host-fn.
@@ -25,18 +25,18 @@ use crate::services::org::DEFAULT_ORG_ID;
 
 const NODE_TYPE: &str = "graph_search";
 
-/// Twardy cap iteracji PageRank/PPR — lustro `MAX_RANK_ITERATIONS` z host-fn
+/// Twardy cap iteracji PageRank/PPR - lustro `MAX_RANK_ITERATIONS` z host-fn
 /// grafowych. Wejście ponad cap jest CLAMPOWANE (nie odrzucane): graf-retrieval
 /// w flow ma dać wynik mimo zbyt agresywnej konfiguracji, a koszt obliczenia i
 /// tak jest ograniczony tym capem.
 const MAX_RANK_ITERATIONS: u32 = 100;
 
-/// Twardy cap liczby seedów PPR — lustro `MAX_PPR_SEEDS`. Nadmiarowe seedy są
+/// Twardy cap liczby seedów PPR - lustro `MAX_PPR_SEEDS`. Nadmiarowe seedy są
 /// obcinane (`take`), bo każdy seed to dodatkowa masa personalizacji.
 const MAX_PPR_SEEDS: usize = 64;
 
 /// Twardy cap liczby zwracanych wierszy (neighbors `limit`, pagerank/ppr
-/// `top_n`) — lustro `MAX_RESULT_ROWS`. Jedno wywołanie nie wyciągnie
+/// `top_n`) - lustro `MAX_RESULT_ROWS`. Jedno wywołanie nie wyciągnie
 /// nieograniczonego zbioru.
 const MAX_RESULT_ROWS: u32 = 2_000;
 
@@ -70,14 +70,14 @@ impl GraphSearchNodeAdapter {
     fn addon_scope(ctx: &ExecutionContext) -> Result<&str> {
         ctx.addon_id.as_deref().ok_or_else(|| {
             anyhow!(
-                "graph_search adapter: brak tożsamości addona (ctx.addon_id=None) — \
+                "graph_search adapter: brak tożsamości addona (ctx.addon_id=None) - \
                  node graph_search wymaga wywołania flow JAKO MODEL przez addon (RAG E1.0)"
             )
         })
     }
 
     /// Zajmuje slot współbieżności ciężkiego obliczenia grafowego (RAII). To TEN
-    /// SAM guard co host-fn (`services::graph::compute_guard`) — saturacja → błąd
+    /// SAM guard co host-fn (`services::graph::compute_guard`) - saturacja → błąd
     /// „graph compute busy" (fail-closed). Slot zwalnia się po `drop` guarda
     /// (koniec operacji), także przy panice/błędzie.
     fn acquire_compute(addon: &str) -> Result<GraphComputeGuard> {
@@ -96,7 +96,7 @@ impl GraphSearchNodeAdapter {
     }
 
     /// Wyciąga payload Json z envelope. Inne warianty (Text/Embedding/...) są
-    /// błędem — graph_search potrzebuje strukturalnego wejścia (collection itd.).
+    /// błędem - graph_search potrzebuje strukturalnego wejścia (collection itd.).
     fn payload_json(envelope: &FlowEnvelope) -> Result<&serde_json::Value> {
         match &envelope.payload {
             FlowValue::Json(obj) => Ok(obj),
@@ -109,7 +109,7 @@ impl GraphSearchNodeAdapter {
 
     /// Nazwa kolekcji z payload Json (wymagana). Kolekcja jest częścią wejścia
     /// (nie node.config), bo ten sam węzeł retrievalu obsługuje wiele kolekcji
-    /// instancji w jednym flow — lustro host-fn, gdzie collection jest w inpucie.
+    /// instancji w jednym flow - lustro host-fn, gdzie collection jest w inpucie.
     fn pick_collection(payload: &serde_json::Value) -> Result<String> {
         payload
             .get("collection")
@@ -122,7 +122,7 @@ impl GraphSearchNodeAdapter {
     }
 
     /// Bezpieczne odczytanie `u32` z pola JSON z CLAMPEM do `1..=max`. Wartość
-    /// > u32::MAX nie panikuje (serde_json zwróci u64 — `try_from`), tylko jest
+    /// > u32::MAX nie panikuje (serde_json zwróci u64 - `try_from`), tylko jest
     /// traktowana jako "powyżej capa" i clampowana do `max`. Brak pola → default.
     /// Wartość 0 podnoszona do 1 (clamp dolny). To lustro `.clamp(1, MAX)` z
     /// host-fn, ale na ścieżce u64→u32 bez zawijania (walidacja-przed-rzutowaniem).
@@ -182,7 +182,7 @@ impl GraphSearchNodeAdapter {
             .filter(|s| !s.is_empty());
         let limit = Self::clamped_u32(payload, "limit", DEFAULT_RESULT_ROWS, MAX_RESULT_ROWS);
 
-        // Cap współbieżności: ten sam guard co host-fn — addon nie obejdzie DoS,
+        // Cap współbieżności: ten sam guard co host-fn - addon nie obejdzie DoS,
         // wołając ciężki trawers przez flow zamiast host-fn (slot zwalnia Drop).
         let _compute = Self::acquire_compute(addon)?;
 
@@ -243,7 +243,7 @@ impl GraphSearchNodeAdapter {
     /// SDK/host-fn `GraphSeed`), `node_id` akceptowany jako alias. Seedy obcinane
     /// do MAX_PPR_SEEDS.
     /// Wagi seedów (`weight`, brak => 1.0) PŁYNĄ do `GraphManager::ppr` jako wektor
-    /// personalizacji P_init (R6) — sterują rankingiem. Kształt wejścia zgodny z
+    /// personalizacji P_init (R6) - sterują rankingiem. Kształt wejścia zgodny z
     /// host-fn `GraphPprInput`.
     fn op_ppr(
         envelope: &FlowEnvelope,
@@ -265,11 +265,11 @@ impl GraphSearchNodeAdapter {
             return Err(anyhow!("graph_search adapter: ppr: pusta lista 'seeds'"));
         }
 
-        // Cap liczby seedów host-side (`take`) — nie ufamy wejściu co do rozmiaru
+        // Cap liczby seedów host-side (`take`) - nie ufamy wejściu co do rozmiaru
         // wektora personalizacji (lustro MAX_PPR_SEEDS z host-fn).
         let mut seeds: Vec<(String, f64)> = Vec::with_capacity(seeds_raw.len().min(MAX_PPR_SEEDS));
         for (i, item) in seeds_raw.iter().take(MAX_PPR_SEEDS).enumerate() {
-            // Klucz seeda to `id` — zgodnie z SDK/host-fn `GraphSeed { id, weight }`
+            // Klucz seeda to `id` - zgodnie z SDK/host-fn `GraphSeed { id, weight }`
             // (tentaflow-sdk-spec). `node_id` przyjmujemy jako alias, żeby caller
             // kopiujący kształt host-fn nie dostał błędu, ale `id` jest kanoniczne.
             let seed_id = item
@@ -279,7 +279,7 @@ impl GraphSearchNodeAdapter {
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| anyhow!("graph_search adapter: ppr: seed[{i}] brak 'id'"))?;
             // Waga seeda steruje personalizacją PPR (R6); brak `weight` => 1.0
-            // (kompatybilnie — dawniej wszystkie seedy ważyły tak samo).
+            // (kompatybilnie - dawniej wszystkie seedy ważyły tak samo).
             let weight = item.get("weight").and_then(|v| v.as_f64()).unwrap_or(1.0);
             seeds.push((seed_id.to_string(), weight));
         }
@@ -392,7 +392,7 @@ mod tests {
         }
     }
 
-    /// Kontekst addona — `addon_id`/`org_id` Some, wspólny `graph` manager żeby
+    /// Kontekst addona - `addon_id`/`org_id` Some, wspólny `graph` manager żeby
     /// seed (upsert) i retrieval trafiały w tę samą kolekcję instancji.
     fn addon_ctx(
         addon: &str,
@@ -628,7 +628,7 @@ mod tests {
     #[tokio::test]
     async fn iterations_above_cap_clamped_not_overflow() {
         // Iteracje > MAX_RANK_ITERATIONS (i > u32::MAX) są clampowane, nie
-        // panikują / nie zawijają — pagerank dalej zwraca wynik.
+        // panikują / nie zawijają - pagerank dalej zwraca wynik.
         let g = stub_graph();
         let ctx = addon_ctx("inst-a", "org-1", g.clone());
         seed_triangle(&g, "org-1", "inst-a", "kg");
@@ -654,13 +654,13 @@ mod tests {
 
     #[tokio::test]
     async fn ppr_seeds_above_cap_clamped() {
-        // Więcej niż MAX_PPR_SEEDS (64) seedów — host-side `take(64)` obcina, brak
+        // Więcej niż MAX_PPR_SEEDS (64) seedów - host-side `take(64)` obcina, brak
         // paniki, PPR zwraca wynik.
         let g = stub_graph();
         let ctx = addon_ctx("inst-a", "org-1", g.clone());
         seed_triangle(&g, "org-1", "inst-a", "kg");
 
-        // 100 seedów (część nieznana — i tak pomijane przez backend).
+        // 100 seedów (część nieznana - i tak pomijane przez backend).
         let seeds: Vec<serde_json::Value> = (0..100)
             .map(|i| json!({"node_id": format!("seed-{i}")}))
             .chain(std::iter::once(json!({"node_id": "a"})))
@@ -723,7 +723,7 @@ mod tests {
 
     #[tokio::test]
     async fn ppr_seed_node_id_alias_works() {
-        // `node_id` to alias kanonicznego `id` — caller kopiujący stary kształt
+        // `node_id` to alias kanonicznego `id` - caller kopiujący stary kształt
         // dalej działa (Bug 2: wcześniej węzeł czytał TYLKO `node_id`).
         let g = stub_graph();
         let ctx = addon_ctx("inst-a", "org-1", g.clone());
@@ -762,14 +762,14 @@ mod tests {
     #[tokio::test]
     async fn compute_concurrency_cap_fails_closed() {
         // Cap współbieżności: węzeł flow bierze TEN SAM `GraphComputeGuard` co
-        // host-fn — dowód, że ciężka op przez flow nie obchodzi capa DoS. Test
+        // host-fn - dowód, że ciężka op przez flow nie obchodzi capa DoS. Test
         // wysyca PER-ADDON cap (a NIE globalny), bo licznik globalny to static
-        // dzielony przez wszystkie równoległe testy w tym binarze — saturacja
+        // dzielony przez wszystkie równoległe testy w tym binarze - saturacja
         // globalnego głodziłaby siostrzane testy i odwrotnie. Per-addon cap jest
         // lokalny dla `addon_id` własnego węzła, więc deterministyczny i izolowany.
         use crate::services::graph::MAX_PER_ADDON_GRAPH_COMPUTE;
 
-        // Unikalny addon_id dla tego testu — własny licznik per-addon, zero kolizji
+        // Unikalny addon_id dla tego testu - własny licznik per-addon, zero kolizji
         // z addon_id innych testów.
         let addon = "inst-cap-node";
         let g = stub_graph();

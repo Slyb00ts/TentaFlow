@@ -3,7 +3,7 @@
 // Purpose: Admin-side binary protocol for camera discovery + add (F2 P7.a).
 //          Packed into a single `CameraAdminPayload` inner enum so the whole
 //          camera-wizard surface occupies one `MessageBody` variant, keeping
-//          that enum readable — see profiling.rs / vision.rs for the same pack
+//          that enum readable - see profiling.rs / vision.rs for the same pack
 //          pattern. (There is no 256-variant cap: ciborium tags by NAME.)
 // =============================================================================
 
@@ -51,7 +51,7 @@ pub struct CameraAddOnvifRequest {
     /// transport (WT/WS); the server encrypts it via `credentials_cipher`
     /// before persisting and never returns it to the client.
     pub username: String,
-    /// Plaintext ONVIF password — same handling rules as `username`.
+    /// Plaintext ONVIF password - same handling rules as `username`.
     pub password: String,
     /// Profile token to bind, or `None` to pick the first profile returned
     /// by `GetProfiles`.
@@ -71,7 +71,7 @@ pub struct CameraAddOnvifResponse {
     pub profile_token: String,
 }
 
-/// Live-preview frame URL request — the dashboard `<tf-live-camera-tile>`
+/// Live-preview frame URL request - the dashboard `<tf-live-camera-tile>`
 /// custom element calls this directly so the panel does not round-trip
 /// through the addon WASM `__tentaflow.frame_url__` action. The handler
 /// authenticates as the user session, gates on `camera.read`, validates the
@@ -81,7 +81,7 @@ pub struct CameraAddOnvifResponse {
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct CameraFrameUrlRequest {
     /// Camera id (UUID v4 textual form, 36 chars). Strict validation in the
-    /// handler — non-UUID values fail with BadRequest before any DB hit.
+    /// handler - non-UUID values fail with BadRequest before any DB hit.
     pub camera_id: String,
     /// Requested TTL in seconds. Dispatch contract: 5..=300. Out-of-range
     /// values yield BadRequest; the response `expires_at_ms` echoes the
@@ -147,13 +147,13 @@ pub struct DetectionItem {
 }
 
 /// One streamed detection frame (server→client chunk). Carries the normalized
-/// detections for a single camera frame. `ts_ms` is Unix epoch milliseconds —
+/// detections for a single camera frame. `ts_ms` is Unix epoch milliseconds -
 /// kept as `u64` for the BigInt-tolerant JS decoders.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct CameraDetectionsFrame {
     pub camera_id: String,
     pub ts_ms: u64,
-    /// Frame PTS in the media timeline (nanoseconds) — shared clock with the MSE
+    /// Frame PTS in the media timeline (nanoseconds) - shared clock with the MSE
     /// init segment (`mux_base_pts_ns`) so the client anchors the overlay to the
     /// exact video frame instead of wall-clock. `None` for wall-clock-only sources.
     #[serde(default)]
@@ -169,7 +169,7 @@ pub struct CameraDetectionsFrame {
     pub source: String,
 }
 
-/// Inner-enum pack — keeps every admin camera RPC in a single
+/// Inner-enum pack - keeps every admin camera RPC in a single
 /// `MessageBody::CameraAdminBody` variant, so one feature is one slot. Matches
 /// the `ProfilingPayload` / `VisionInferPayload` pattern.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]

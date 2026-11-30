@@ -1,8 +1,8 @@
 // =============================================================================
 // File: components/tf-tabs.bar-variant.test.js
-// Description: Tests for the tf-tabs navigation-bar extension — the one shape
+// Description: Tests for the tf-tabs navigation-bar extension - the one shape
 // behind the three Code Studio tab strips (scene tabs, dock tabs, phone bottom
-// nav) — plus a regression block that pins the behaviour and DOM of every way
+// nav) - plus a regression block that pins the behaviour and DOM of every way
 // tf-tabs is used today. tf-tabs is consumed by ~30 modules and by the SDK
 // renderers, so the regression block is the point of this file as much as the
 // new features are.
@@ -216,7 +216,7 @@ test('keyboard: arrows move focus, Home/End jump, disabled tabs are skipped', ()
   assert.deepEqual(focused, ['c', 'a', 'c', 'a']);
 });
 
-test('keyboard: arrows do not select — activation stays manual', () => {
+test('keyboard: arrows do not select - activation stays manual', () => {
   const host = mount([{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]);
   const seen = [];
   host.addEventListener('change', (e) => seen.push(e.detail.value));
@@ -283,7 +283,7 @@ test('bar: the variant gets its own scroller and indicator, no name collision', 
   const host = mount([{ id: 'a', label: 'A' }], { variant: 'bar' });
   assert.equal(scroller(host).className, 'tf-tabs-navbar');
   assert.ok(host.querySelector('.tf-tab-bar-line'), 'bar uses the shared FLIP indicator');
-  // css/access-keys.css owns an unrelated legacy .tf-tabs-bar — must not be reused.
+  // css/access-keys.css owns an unrelated legacy .tf-tabs-bar - must not be reused.
   assert.equal(scroller(host).classList.contains('tf-tabs-bar'), false);
 });
 
@@ -427,7 +427,7 @@ test('pinned + nudge are plain attributes the CSS keys off', () => {
 // without one keeps the exact markup the ~30 tf-tabs consumers already render.
 test('a tab carrying an account puts it on the second line, as a chip', () => {
   const host = mount([
-    { id: 'sa1', label: 'code-implementer', attrs: { sub: 'zakończony', account: 'Codex · konto globalne: Codex — firma' } },
+    { id: 'sa1', label: 'code-implementer', attrs: { sub: 'zakończony', account: 'Codex · konto globalne: Codex - firma' } },
     { id: 'sa2', label: 'code-reviewer', attrs: { sub: 'zakończony' } },
   ], { variant: 'bar' });
 
@@ -437,12 +437,12 @@ test('a tab carrying an account puts it on the second line, as a chip', () => {
   assert.equal(row.querySelector('.tf-tab-sub').textContent, 'zakończony');
   const chip = row.querySelector('tf-chip.tf-tab-account');
   assert.ok(chip, 'the account chip is missing');
-  assert.equal(chip.getAttribute('label'), 'Codex · konto globalne: Codex — firma');
+  assert.equal(chip.getAttribute('label'), 'Codex · konto globalne: Codex - firma');
   assert.equal(chip.getAttribute('size'), 'sm');
   // Outline, not a filled status chip: it names an object, it reports no state.
   assert.equal(chip.getAttribute('variant'), 'outline');
   // The account leads the line and the state follows, the way the mockup's
-  // sub-agent tab reads it ("Codex · konto globalne: — · profil ro · zakończony").
+  // sub-agent tab reads it ("Codex · konto globalne: - · profil ro · zakończony").
   assert.deepEqual(
     [...row.children].map((el) => el.tagName.toLowerCase()),
     ['tf-chip', 'span'],
@@ -482,7 +482,7 @@ test('css: every mockup state has a rule in controls.css', () => {
     ['.tf-tab:focus-visible', 'focus ring'],
   ];
   for (const [needle, what] of required) {
-    assert.ok(css.includes(needle), `${what} — missing rule ${needle}`);
+    assert.ok(css.includes(needle), `${what} - missing rule ${needle}`);
   }
   assert.match(css.slice(css.indexOf('.tf-tab-bar-line {')), /var\(--tf-gradient-accent\)/);
 });

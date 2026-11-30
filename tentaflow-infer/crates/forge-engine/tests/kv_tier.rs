@@ -1,4 +1,4 @@
-// ===== File: kv_tier.rs — KV tiering correctness: tiered runs are bit-identical to VRAM-only =====
+// ===== File: kv_tier.rs - KV tiering correctness: tiered runs are bit-identical to VRAM-only =====
 // Proves SPEC §5.4B v1 on a real model: (a) a context larger than the VRAM KV
 // pool completes via spills + streamed attention with tokens EQUAL to an
 // untiered big-pool run (KV bytes are moved, not transformed); (b) the
@@ -261,7 +261,7 @@ fn batched_greedy(model: &mut Model, prompts: &[Vec<u32>], steps: usize) -> Vec<
 /// Rot4 KV + tiering, byte fidelity: the packed codes + scales of every
 /// spilled page must come back bit-exact after a spill → restore round trip
 /// (bytes are moved, not transformed; the residual ring never leaves VRAM).
-/// Token-level bit-identity is not asserted for rot — the rot decode kernels
+/// Token-level bit-identity is not asserted for rot - the rot decode kernels
 /// are not run-to-run reproducible even without tiering.
 #[test]
 fn rot_tier_spill_restore_roundtrip_is_bit_exact() {

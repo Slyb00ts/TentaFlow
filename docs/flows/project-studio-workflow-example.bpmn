@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:modeler="http://camunda.org/schema/modeler/1.0" id="Definitions_TASKFLOW" targetNamespace="http://bpmn.io/schema/bpmn" exporter="CyberSecurity/procesy generator" exporterVersion="1.0" modeler:executionPlatform="Camunda Platform" modeler:executionPlatformVersion="7.24.0">
   <bpmn:collaboration id="Collaboration_TASKFLOW">
-    <bpmn:participant id="Participant_TASKFLOW" name="Workflow zadania — wytwarzanie z UI, testami i security (przykład)" processRef="Process_TASKFLOW" />
+    <bpmn:participant id="Participant_TASKFLOW" name="Workflow zadania - wytwarzanie z UI, testami i security (przykład)" processRef="Process_TASKFLOW" />
   </bpmn:collaboration>
-  <bpmn:process id="Process_TASKFLOW" name="Workflow zadania — wytwarzanie z UI, testami i security (przykład)" isExecutable="false">
+  <bpmn:process id="Process_TASKFLOW" name="Workflow zadania - wytwarzanie z UI, testami i security (przykład)" isExecutable="false">
     <bpmn:laneSet id="LaneSet_TASKFLOW">
       <bpmn:lane id="Lane_PM" name="PM / Analityk">
         <bpmn:flowNodeRef>Start</bpmn:flowNodeRef>

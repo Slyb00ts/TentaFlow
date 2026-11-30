@@ -1,16 +1,16 @@
 // =============================================================================
-// File: protocol/document.rs — document/blob store host-function ABI payloads
+// File: protocol/document.rs - document/blob store host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // `document_put_v1`, `document_get_v1`, `document_delete_v1` and
-// `document_list_v1` host functions (RAG E1.3 — per-instance blob store for
+// `document_list_v1` host functions (RAG E1.3 - per-instance blob store for
 // addon file uploads). Shared verbatim by the core host (decode input / encode
 // output) and the addon SDK (encode input / decode output) so the wire format
 // cannot drift.
 //
 // Chunking: surowe pliki (PDF/obraz) bywają > limit payloadu CBOR. Bajty kawałka
-// NIE jadą w CBOR — wchodzą osobnym ptr/len przez `read_guest_bytes`. CBOR niesie
-// tylko metadane kawałka (doc_id, mime, chunk_index, total_chunks) i — w wyjściu
-// get — `total_chunks`. Maps używają kluczy całkowitych przez `#[cbor(map)]`.
+// NIE jadą w CBOR - wchodzą osobnym ptr/len przez `read_guest_bytes`. CBOR niesie
+// tylko metadane kawałka (doc_id, mime, chunk_index, total_chunks) i - w wyjściu
+// get - `total_chunks`. Maps używają kluczy całkowitych przez `#[cbor(map)]`.
 // =============================================================================
 
 use minicbor::{Decode, Encode};
@@ -42,7 +42,7 @@ pub struct DocumentPutInput {
 
 /// Output `document_put_v1`. `doc_id` to identyfikator dokumentu (wygenerowany
 /// na pierwszym kawałku albo echo podanego). `finalized=true` dopiero po
-/// ostatnim kawałku — wtedy `size_bytes`/`sha256` opisują kompletny plik;
+/// ostatnim kawałku - wtedy `size_bytes`/`sha256` opisują kompletny plik;
 /// dla kawałków pośrednich `finalized=false`, a `size_bytes`/`sha256` zerowe.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -78,7 +78,7 @@ pub struct DocumentGetInput {
 /// (out_ptr), a tutaj wracają tylko metadane: `total_chunks` (ile kawałków ma
 /// cały plik), `chunk_len` (długość TEGO kawałka), `mime` i `size_bytes`
 /// (rozmiar całego dokumentu). Sam payload bajtowy jest zapisany do bufora
-/// guest pod `out_ptr` przed metadanymi (host robi to w jednym wywołaniu — patrz
+/// guest pod `out_ptr` przed metadanymi (host robi to w jednym wywołaniu - patrz
 /// opis ABI w document.rs).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -120,12 +120,12 @@ pub struct DocumentDeleteOutput {
 // document_list_v1
 // -----------------------------------------------------------------------------
 
-/// Input `document_list_v1`. Brak pól — listuje wszystkie dokumenty instancji.
+/// Input `document_list_v1`. Brak pól - listuje wszystkie dokumenty instancji.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct DocumentListInput {}
 
-/// Pozycja w wyniku `document_list_v1` — metadane jednego dokumentu instancji.
+/// Pozycja w wyniku `document_list_v1` - metadane jednego dokumentu instancji.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct DocumentMeta {
@@ -145,7 +145,7 @@ pub struct DocumentMeta {
     pub source: Option<String>,
 }
 
-/// Output `document_list_v1` — lista dokumentów scoped do (org, instancja).
+/// Output `document_list_v1` - lista dokumentów scoped do (org, instancja).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct DocumentListOutput {

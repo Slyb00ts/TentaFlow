@@ -1,11 +1,11 @@
-// ===== File: dispatch/ml_studio.rs — binary protocol handlers for ML Studio =====
+// ===== File: dispatch/ml_studio.rs - binary protocol handlers for ML Studio =====
 //
 // Projects slice: list/create/detail plus the fixed project-type catalogue.
 // Identity (owner/org) comes from the request `HandlerContext` (UserSession +
 // org context); ML Studio data lives in its own `ml_studio.db`.
 //
 // Wire policy split: a project role mapped into ML Studio by a Project Studio
-// link is worthless if the wire gate still demands Power User — a tester
+// link is worthless if the wire gate still demands Power User - a tester
 // mirrored as an ML viewer would hold a membership they could never use. READ
 // handlers therefore run at `UserSession` and carry their own membership check
 // (`require_project_member`, or a repository call that joins `project_members`);
@@ -280,7 +280,7 @@ fn require_project_owner(user_id: &str, project_id: &str) -> Result<(), Protocol
     }
 }
 
-/// Asserts the caller may WRITE data into `project_id` — i.e. is its owner or an
+/// Asserts the caller may WRITE data into `project_id` - i.e. is its owner or an
 /// editor. Viewers and non-members are rejected with `PolicyDenied`. Read paths
 /// (list/profile) stay open to every member; only data mutation needs this gate.
 fn require_project_editor(user_id: &str, project_id: &str) -> Result<(), ProtocolError> {
@@ -973,7 +973,7 @@ fn finalize_dataset_upload(
             .unwrap_or(0);
         ("coco".to_string(), images, classes, pj)
     } else if is_jsonl {
-        // Dataset SFT/DPO/KD: JSON Lines. Nie profilujemy kolumn jak tabeli —
+        // Dataset SFT/DPO/KD: JSON Lines. Nie profilujemy kolumn jak tabeli -
         // liczymy rekordy (niepuste linie) i zapamiętujemy klucze pierwszego
         // rekordu, żeby UI mogło pokazać schemat (np. prompt/completion).
         let text = std::str::from_utf8(bytes)
@@ -1104,7 +1104,7 @@ pub fn ml_studio_dataset_upload_chunk(
     let (received_chunks, received_bytes, complete_bytes) = {
         let mut map = upload_accum().lock().unwrap();
 
-        // Usuń porzucone uploady (TTL) — zwalnia pamięć po przerwanych transferach.
+        // Usuń porzucone uploady (TTL) - zwalnia pamięć po przerwanych transferach.
         let now = std::time::Instant::now();
         map.retain(|_, e| now.duration_since(e.last_touch) < UPLOAD_TTL);
 
@@ -1134,7 +1134,7 @@ pub fn ml_studio_dataset_upload_chunk(
             });
 
         // Wszystkie fragmenty muszą zgadzać się co do całej niezmiennej metadanej
-        // (projekt, nazwa, plik, liczba części) — inaczej dwa różne uploady o tym
+        // (projekt, nazwa, plik, liczba części) - inaczej dwa różne uploady o tym
         // samym upload_id mogłyby się przepleść i zapisać uszkodzony dataset.
         if entry.project_id != payload.project_id
             || entry.name != payload.name
@@ -1171,7 +1171,7 @@ pub fn ml_studio_dataset_upload_chunk(
         let received_chunks = entry.chunks.iter().filter(|c| c.is_some()).count() as u32;
         let received_bytes = entry.received_bytes;
 
-        // Komplet — sklejamy fragmenty po kolei i usuwamy wpis z akumulatora.
+        // Komplet - sklejamy fragmenty po kolei i usuwamy wpis z akumulatora.
         let complete_bytes = if received_chunks == entry.total_chunks {
             let mut joined = Vec::with_capacity(entry.received_bytes as usize);
             for c in &entry.chunks {
@@ -1379,8 +1379,8 @@ pub fn ml_studio_recog_build_dataset(
         payload.dataset_name.trim().to_string()
     };
 
-    // Building decodes HEIC and runs ffmpeg per video — minutes of work for many
-    // files — so it runs as an async background job. Return a build id immediately;
+    // Building decodes HEIC and runs ffmpeg per video - minutes of work for many
+    // files - so it runs as an async background job. Return a build id immediately;
     // the UI polls progress via RecogBuildStatus. Server-side caps + a per-project
     // single-build guard live in `spawn_build`.
     match build_recog_dataset::spawn_build(
@@ -1530,7 +1530,7 @@ pub fn ml_studio_dataset_profile(
 }
 
 /// Zwraca WIERSZE datasetu (surowe linie JSONL) do podglądu/edycji w GUI. Generyczne
-/// — działa dla {question,answer}, {prompt,chosen,rejected} i innych kształtów.
+/// - działa dla {question,answer}, {prompt,chosen,rejected} i innych kształtów.
 #[handler(variant = "MlStudioDatasetRowsRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -1552,8 +1552,8 @@ pub fn ml_studio_dataset_rows(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "dataset not found"))?;
     require_project_member(&org.user_id, &dataset.project_id)?;
     // Dataset w trakcie generacji / nowo utworzony (row_count==0) nie ma jeszcze
-    // raw_data — to NIE błąd, zwracamy 0 wierszy + pochodzenie (meta). Ale realny
-    // błąd DB dla NIEPUSTEGO datasetu MUSI się wypropagować — inaczej GUI dostałoby
+    // raw_data - to NIE błąd, zwracamy 0 wierszy + pochodzenie (meta). Ale realny
+    // błąd DB dla NIEPUSTEGO datasetu MUSI się wypropagować - inaczej GUI dostałoby
     // fałszywie pusty wynik i późniejszy zapis nadpisałby prawdziwe dane pustką.
     let raw = match repository::get_dataset_raw(&org.user_id, &payload.dataset_id) {
         Ok(r) => r,
@@ -1572,7 +1572,7 @@ pub fn ml_studio_dataset_rows(
         Some(n) if n > 0 => all.into_iter().take(n as usize).collect(),
         _ => all,
     };
-    // Pochodzenie (distill_meta) + status generacji (pending) z profile_json — do GUI.
+    // Pochodzenie (distill_meta) + status generacji (pending) z profile_json - do GUI.
     let profile = serde_json::from_str::<serde_json::Value>(&dataset.profile_json).ok();
     let meta = profile
         .as_ref()
@@ -1620,7 +1620,7 @@ pub fn ml_studio_dataset_rows_save(
     require_project_editor(&org.user_id, &dataset.project_id)?;
 
     // GUARD: dataset w trakcie generacji (distill_status=pending) NIE może być
-    // edytowany — zapis oznaczyłby pending jako completed i kolidował z tłem
+    // edytowany - zapis oznaczyłby pending jako completed i kolidował z tłem
     // dopisującym wygenerowane pary. Edycja dopiero po zakończeniu generacji.
     let is_pending = serde_json::from_str::<serde_json::Value>(&dataset.profile_json)
         .ok()
@@ -1632,11 +1632,11 @@ pub fn ml_studio_dataset_rows_save(
         .map_or(false, |s| s == "pending");
     if is_pending {
         return Err(ProtocolError::bad_request(
-            "dataset jest w trakcie generacji — edycja możliwa po zakończeniu",
+            "dataset jest w trakcie generacji - edycja możliwa po zakończeniu",
         ));
     }
 
-    // Każdy wiersz musi być poprawnym obiektem JSON — raw_data trzymamy jako JSONL.
+    // Każdy wiersz musi być poprawnym obiektem JSON - raw_data trzymamy jako JSONL.
     let mut clean: Vec<String> = Vec::with_capacity(payload.rows.len());
     for (i, r) in payload.rows.iter().enumerate() {
         let t = r.trim();
@@ -1746,7 +1746,7 @@ pub fn ml_studio_tabular_train(
                 .map_err(db_err)?;
                 let svc = svcs.into_iter().next().ok_or_else(|| {
                     ProtocolError::bad_request(
-                        "Silnik AutoGluon niedostępny — uruchom serwis „AutoGluon (Tabular AutoML)” w Serwisach",
+                        "Silnik AutoGluon niedostępny - uruchom serwis „AutoGluon (Tabular AutoML)” w Serwisach",
                     )
                 })?;
                 svc.endpoint_url
@@ -1957,7 +1957,7 @@ pub fn ml_studio_project_resources(
     };
     let org = require_write(ctx)?;
     // A project member (any role) may see the resources allocated to the
-    // project. Non-members are rejected — membership is the access boundary.
+    // project. Non-members are rejected - membership is the access boundary.
     if repository::member_role(&payload.project_id, &org.user_id)
         .map_err(db_err)?
         .is_none()
@@ -2052,7 +2052,7 @@ pub async fn ml_studio_jobs_overview(
 
     let mut jobs = Vec::with_capacity(rows.len());
     for r in rows {
-        // kind/variant z config_json runu (tolerancyjnie — brak = "").
+        // kind/variant z config_json runu (tolerancyjnie - brak = "").
         let cfg = serde_json::from_str::<serde_json::Value>(&r.config_json).ok();
         let kind = cfg
             .as_ref()
@@ -2064,7 +2064,7 @@ pub async fn ml_studio_jobs_overview(
             .unwrap_or_default();
 
         // Live-view z serwisu treningowego (tylko lokalne joby mają wpis; brak =
-        // defaulty). total_epochs bierzemy z serwisu, a gdy 0 — z config_json.
+        // defaulty). total_epochs bierzemy z serwisu, a gdy 0 - z config_json.
         let lv = crate::ml_studio::live_view::fetch_local_live_view(&r.run_id).await;
         let total_epochs = if lv.total_epochs > 0 {
             lv.total_epochs
@@ -2111,7 +2111,7 @@ pub async fn ml_studio_jobs_overview(
 /// wolnym loadzie, restart, usunięcie). Dla deployu LOKALNEGO nadpisujemy status
 /// ŻYWYM stanem serwisu (match po sparsowanym `gguf_path`), żeby UI nie kierował
 /// chatu do modelu, który nigdy nie wstał albo padł po deployu. Deploy ZDALNY
-/// (inny węzeł) zostawiamy ze snapshotem — jego serwis nie żyje w naszym rejestrze.
+/// (inny węzeł) zostawiamy ze snapshotem - jego serwis nie żyje w naszym rejestrze.
 fn reconcile_local_inference_status(
     ctx: &HandlerContext,
     models: Vec<ModelSummary>,
@@ -2289,7 +2289,7 @@ pub async fn ml_studio_ft_train_start(
         .filter(|s| !s.is_empty() && *s != local_node)
         .map(str::to_string);
 
-    // Konfiguracja runu zapisana w `training_runs.config_json` — niesie pełny
+    // Konfiguracja runu zapisana w `training_runs.config_json` - niesie pełny
     // opis treningu (do wglądu w UI i do `total_steps` w statusie).
     let hp = &payload.hyperparams;
     let config_json = serde_json::json!({
@@ -2315,14 +2315,14 @@ pub async fn ml_studio_ft_train_start(
     .to_string();
 
     // LLM fine-tune is not an ML 66 lineage-instrumented track (Z9 scope:
-    // recognition/classifier/OCR/tabular/autogluon) — the dataset the run used
+    // recognition/classifier/OCR/tabular/autogluon) - the dataset the run used
     // is recorded in `config_json` above, but not as a lineage link.
     let run_id =
         repository::create_training_run(&payload.project_id, &config_json, None).map_err(db_err)?;
 
     match target_node {
         None => {
-            // Trening LOKALNY — task w tle (jak dotąd), z multi-GPU wg num_gpus.
+            // Trening LOKALNY - task w tle (jak dotąd), z multi-GPU wg num_gpus.
             crate::ml_studio::train_llm::spawn_ft_training(
                 run_id.clone(),
                 payload.project_id.clone(),
@@ -2361,7 +2361,7 @@ pub async fn ml_studio_ft_train_start(
     require_project_member(&org.user_id, &dataset.project_id)?;
             let dataset_hash = crate::ml_studio::train_recognition::blob_content_hash(&raw);
             // Multi-rig (dist.nnodes>1): A = orkiestrator + worker rank-1, B = master
-            // rank-0. master_addr = LAN-IP B z rejestru mesh (mDNS) — „mamy IP, bo po
+            // rank-0. master_addr = LAN-IP B z rejestru mesh (mDNS) - „mamy IP, bo po
             // nich się łączymy". Pojedynczy węzeł (dist None/nnodes<=1) → B trenuje sam.
             let multi_rig = payload.dist.as_ref().map(|d| d.nnodes > 1).unwrap_or(false);
             let nnodes = payload.dist.as_ref().map(|d| d.nnodes).unwrap_or(1);
@@ -2384,7 +2384,7 @@ pub async fn ml_studio_ft_train_start(
                             target
                         ))
                     })?;
-                // rdzv_id WSPÓLNY dla wszystkich węzłów (run_id) — inaczej każdy
+                // rdzv_id WSPÓLNY dla wszystkich węzłów (run_id) - inaczej każdy
                 // węzeł utworzyłby osobną grupę rendezvous i nigdy by się nie spiął.
                 let b = serde_json::json!({
                     "nnodes": nnodes, "node_rank": 0, "master_addr": b_ip,
@@ -2432,7 +2432,7 @@ pub async fn ml_studio_ft_train_start(
             let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                 let _ = repository::update_training_run_status(&run_id, "failed");
                 ProtocolError::internal(
-                    "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                    "mesh security niedostępny - nie można zweryfikować zaufania peera",
                 )
             })?;
             if !security.is_trusted(&target) {
@@ -2543,7 +2543,7 @@ pub async fn ml_studio_distill_generate_status(
         }
     };
     // Autoryzacja: postep widoczny TYLKO dla usera z dostepem do datasetu.
-    // get_dataset jest auth-scoped (None gdy user nie jest czlonkiem projektu) —
+    // get_dataset jest auth-scoped (None gdy user nie jest czlonkiem projektu) -
     // bez tego dowolny user moglby pollowac status cudzego datasetu po id.
     let org = require_write(ctx)?;
     let dataset = repository::get_dataset(&org.user_id, &payload.dataset_id)
@@ -2576,7 +2576,7 @@ pub async fn ml_studio_distill_generate_status(
 /// poll is also the reconcile point of the training run, so it mirrors the
 /// TRAINER's state into the row (mesh sync phase, a remote node that stopped
 /// answering, metrics of a remote run). Every written value is derived from the
-/// trainer, never from the request — the payload only names a run — so a viewer
+/// trainer, never from the request - the payload only names a run - so a viewer
 /// polling it cannot steer the outcome, and running the reconcile only on the
 /// run owner's poll would freeze the status of every other member's view.
 #[policy(UserSession)]
@@ -2599,7 +2599,7 @@ pub async fn ml_studio_ft_train_status(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "run not found"))?;
     require_project_member(&org.user_id, &run.project_id)?;
 
-    // Faza transferu datasetu przez mesh (trening zdalny) — pasek B/s.
+    // Faza transferu datasetu przez mesh (trening zdalny) - pasek B/s.
     if let Some(sp) = crate::ml_studio::train_recognition::recog_sync_progress(&payload.run_id) {
         match sp.phase.as_str() {
             "error" => {
@@ -2686,7 +2686,7 @@ pub async fn ml_studio_ft_train_status(
                 {
                     let _ = repository::set_training_run_error(
                         &payload.run_id,
-                        "node treningowy nieosiągalny — trening przerwany",
+                        "node treningowy nieosiągalny - trening przerwany",
                     );
                     let _ = repository::update_training_run_status(&payload.run_id, "failed");
                     if let Ok(Some(updated)) = repository::get_training_run(&payload.run_id) {
@@ -2743,7 +2743,7 @@ pub async fn ml_studio_ft_train_status(
 
 /// Wybiera najlepszy adres LAN IPv4 peera dla rendezvous treningu (master_addr).
 /// Preferuje sieci prywatne LAN (192.168/16, 10/8) ponad mostki kontenerowe
-/// (172.16/12 — typowo docker), odrzuca loopback i link-local (169.254). NCCL/
+/// (172.16/12 - typowo docker), odrzuca loopback i link-local (169.254). NCCL/
 /// rendezvous to bezpośrednie TCP poza meshem, więc adres musi być realnie LAN.
 fn pick_lan_ipv4(addresses: &[std::net::IpAddr]) -> Option<String> {
     let v4: Vec<std::net::Ipv4Addr> = addresses
@@ -2842,7 +2842,7 @@ fn sync_remote_ft_status(run_id: &str, run: &repository::TrainingRunRow, status_
 
 /// Wylicza `total_steps` z `config_json` runu: epochs × ceil(rows/(batch×accum)).
 /// Liczba wierszy nie jest w configu, więc bez niej zwracamy 0 (UI traktuje 0
-/// jako „nieznane") — krok bieżący i krzywa wystarczają do paska postępu.
+/// jako „nieznane") - krok bieżący i krzywa wystarczają do paska postępu.
 fn total_steps_from_config(_config_json: &str) -> u64 {
     0
 }
@@ -2914,7 +2914,7 @@ pub async fn ml_studio_recog_train_start(
     let target_was_remote = target_node.is_some();
     match target_node {
         None => {
-            // Trening LOKALNY — task w tle (jak dotąd).
+            // Trening LOKALNY - task w tle (jak dotąd).
             crate::ml_studio::train_recognition::spawn_recog_training(
                 run_id.clone(),
                 payload.project_id.clone(),
@@ -2943,7 +2943,7 @@ pub async fn ml_studio_recog_train_start(
                 repository::get_dataset_raw(&org.user_id, &payload.dataset_id).map_err(db_err)?;
             let dataset_dir = String::from_utf8_lossy(&raw).trim().to_string();
             // Content-hash datasetu (detekcja wspólnego zasobu na B). Liczony z
-            // adnotacji COCO u A; B porówna ze swoim — zgodność = ten sam zasób.
+            // adnotacji COCO u A; B porówna ze swoim - zgodność = ten sam zasób.
             let dataset_hash = crate::ml_studio::train_recognition::coco_content_hash(
                 std::path::Path::new(&dataset_dir),
             )
@@ -2986,7 +2986,7 @@ pub async fn ml_studio_recog_train_start(
             let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                 let _ = repository::update_training_run_status(&run_id, "failed");
                 ProtocolError::internal(
-                    "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                    "mesh security niedostępny - nie można zweryfikować zaufania peera",
                 )
             })?;
             if !security.is_trusted(&target) {
@@ -2997,7 +2997,7 @@ pub async fn ml_studio_recog_train_start(
                 )));
             }
 
-            // Transfer datasetu + start treningu biegną ASYNCHRONICZNIE w tle —
+            // Transfer datasetu + start treningu biegną ASYNCHRONICZNIE w tle -
             // zip dużego datasetu i przesył chunków przez mesh trwa, więc NIE
             // blokujemy RPC. Postęp (bytes/total/rate) odpytuje UI przez
             // RecogTrainStatus (faza "syncing" → pasek B/s). Błąd transferu =
@@ -3036,7 +3036,7 @@ pub async fn ml_studio_recog_train_start(
 /// poll is also the reconcile point of the training run, so it mirrors the
 /// TRAINER's state into the row (mesh sync phase, a remote node that stopped
 /// answering, metrics of a remote run). Every written value is derived from the
-/// trainer, never from the request — the payload only names a run — so a viewer
+/// trainer, never from the request - the payload only names a run - so a viewer
 /// polling it cannot steer the outcome, and running the reconcile only on the
 /// run owner's poll would freeze the status of every other member's view.
 #[policy(UserSession)]
@@ -3100,7 +3100,7 @@ pub async fn ml_studio_recog_train_status(
                 // przejście do bloku odpytania B poniżej
             }
             _ => {
-                // "zipping" | "syncing" | "starting" — zwróć pasek postępu transferu.
+                // "zipping" | "syncing" | "starting" - zwróć pasek postępu transferu.
                 return Ok(MessageBody::MlStudioBody(
                     MlStudioPayload::RecogTrainStatusResponse(
                         tentaflow_protocol::MlStudioRecogTrainStatusResponse {
@@ -3161,7 +3161,7 @@ pub async fn ml_studio_recog_train_status(
                 {
                     let _ = repository::set_training_run_error(
                         &payload.run_id,
-                        "node treningowy nieosiągalny — trening przerwany",
+                        "node treningowy nieosiągalny - trening przerwany",
                     );
                     let _ = repository::update_training_run_status(&payload.run_id, "failed");
                     if let Ok(Some(updated)) = repository::get_training_run(&payload.run_id) {
@@ -3193,7 +3193,7 @@ pub async fn ml_studio_recog_train_status(
         .unwrap_or(0)
         .max(0) as u64;
     let total_epochs = recog_total_epochs(&run.config_json);
-    // Błąd treningu (np. z węzła B) zapisany w config_json.$.error — zwróć go do UI.
+    // Błąd treningu (np. z węzła B) zapisany w config_json.$.error - zwróć go do UI.
     let run_error = serde_json::from_str::<serde_json::Value>(&run.config_json)
         .ok()
         .and_then(|c| c.get("error")?.as_str().map(String::from))
@@ -3270,7 +3270,7 @@ pub async fn ml_studio_classifier_train_start(
             "klasyfikator wymaga co najmniej 2 wartości atrybutu",
         ));
     }
-    // Treść atrybutu i wartości trafia po stronie serwisu do metadanych/ścieżek —
+    // Treść atrybutu i wartości trafia po stronie serwisu do metadanych/ścieżek -
     // whitelist znaków, bez pustych i `.`/`..`/separatorów ścieżek (path traversal).
     if !is_valid_ml_name(&payload.attribute) {
         return Err(ProtocolError::bad_request(
@@ -3325,7 +3325,7 @@ pub async fn ml_studio_classifier_train_start(
     let target_was_remote = target_node.is_some();
     match target_node {
         None => {
-            // Trening LOKALNY — task w tle.
+            // Trening LOKALNY - task w tle.
             crate::ml_studio::train_classifier::spawn_classifier_training(
                 run_id.clone(),
                 payload.project_id.clone(),
@@ -3385,7 +3385,7 @@ pub async fn ml_studio_classifier_train_start(
             let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                 let _ = repository::update_training_run_status(&run_id, "failed");
                 ProtocolError::internal(
-                    "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                    "mesh security niedostępny - nie można zweryfikować zaufania peera",
                 )
             })?;
             if !security.is_trusted(&target) {
@@ -3424,7 +3424,7 @@ pub async fn ml_studio_classifier_train_start(
 }
 
 /// Domyka run OSIEROCONY przez restart Core. Pętla nadzoru treningu żyje w
-/// procesie, który ją wystartował — po restarcie nikt nie domknie wiersza, a UI
+/// procesie, który ją wystartował - po restarcie nikt nie domknie wiersza, a UI
 /// pokazywałoby wieczne „trening trwa" i nie dałoby się nawet anulować (job
 /// serwisu jest nieznany). Warunek jest jednoznaczny, bez heurystyk czasowych:
 /// run lokalny, w stanie `running`, bez markera nadzoru w TYM procesie i bez
@@ -3448,7 +3448,7 @@ fn reconcile_orphan_local_run(
     }
     let _ = repository::set_training_run_error(
         &run.run_id,
-        "trening przerwany przez restart TentaFlow — uruchom go ponownie",
+        "trening przerwany przez restart TentaFlow - uruchom go ponownie",
     );
     let _ = repository::update_training_run_status(&run.run_id, "failed");
     run.status = "failed".to_string();
@@ -3492,7 +3492,7 @@ pub async fn ml_studio_ocr_train_start(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "project not found"))?;
     require_project_editor(&org.user_id, &payload.project_id)?;
 
-    // Atrybut i klasa źródłowa trafiają po stronie serwisu do metadanych/ścieżek —
+    // Atrybut i klasa źródłowa trafiają po stronie serwisu do metadanych/ścieżek -
     // whitelist znaków, bez pustych i `.`/`..`/separatorów ścieżek.
     if !is_valid_ml_name(&payload.attribute) {
         return Err(ProtocolError::bad_request(
@@ -3515,11 +3515,11 @@ pub async fn ml_studio_ocr_train_start(
             "synthetic_per_epoch nie może być ujemne, a real_repeat musi być >= 1",
         ));
     }
-    // Syntetyk bez katalogu ADR uczyłby się wyłącznie losowych cyfr — to cicha
+    // Syntetyk bez katalogu ADR uczyłby się wyłącznie losowych cyfr - to cicha
     // utrata jakości, więc odmawiamy zamiast startować gorszy trening.
     if hp.synthetic_per_epoch > 0 && crate::ml_studio::train_ocr::adr_pairs_json().is_empty() {
         return Err(ProtocolError::bad_request(
-            "brak katalogu ADR (adr-list.json w katalogu modeli wizji) — dodaj go albo ustaw liczbę próbek syntetycznych na 0",
+            "brak katalogu ADR (adr-list.json w katalogu modeli wizji) - dodaj go albo ustaw liczbę próbek syntetycznych na 0",
         ));
     }
 
@@ -3610,7 +3610,7 @@ pub async fn ml_studio_ocr_train_start(
             let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                 let _ = repository::update_training_run_status(&run_id, "failed");
                 ProtocolError::internal(
-                    "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                    "mesh security niedostępny - nie można zweryfikować zaufania peera",
                 )
             })?;
             if !security.is_trusted(&target) {
@@ -3647,10 +3647,10 @@ pub async fn ml_studio_ocr_train_start(
 }
 
 #[handler(variant = "MlStudioTrainCancelRequest", since = (1, 0))]
-/// Anuluje TRWAJĄCY run treningowy — wspólne wejście dla wszystkich torów.
+/// Anuluje TRWAJĄCY run treningowy - wspólne wejście dla wszystkich torów.
 /// Kolejność jest istotna: najpierw flaga w Core (widzą ją pętle nadzoru i pętla
 /// transferu datasetu przez mesh), potem `/cancel` na serwisie treningowym. Gdy
-/// trening biegnie na węźle B, żądanie idzie tam komendą mesh — flaga na A i tak
+/// trening biegnie na węźle B, żądanie idzie tam komendą mesh - flaga na A i tak
 /// domknie run po stronie inicjatora, więc nieosiągalny węzeł B nie zostawia
 /// runu na wieki w stanie `running`.
 #[policy(UserSession)]
@@ -3673,7 +3673,7 @@ pub async fn ml_studio_train_cancel(
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "run not found"))?;
     require_project_editor(&org.user_id, &run.project_id)?;
 
-    // Run już domknięty — nie ma czego anulować (i nie jest to błąd wołającego).
+    // Run już domknięty - nie ma czego anulować (i nie jest to błąd wołającego).
     if !matches!(run.status.as_str(), "running" | "syncing") {
         return Ok(MessageBody::MlStudioBody(
             MlStudioPayload::TrainCancelResponse(tentaflow_protocol::MlStudioTrainCancelResponse {
@@ -3723,7 +3723,7 @@ pub async fn ml_studio_train_cancel(
 /// poll is also the reconcile point of the training run, so it mirrors the
 /// TRAINER's state into the row (mesh sync phase, a remote node that stopped
 /// answering, metrics of a remote run). Every written value is derived from the
-/// trainer, never from the request — the payload only names a run — so a viewer
+/// trainer, never from the request - the payload only names a run - so a viewer
 /// polling it cannot steer the outcome, and running the reconcile only on the
 /// run owner's poll would freeze the status of every other member's view.
 #[policy(UserSession)]
@@ -3839,7 +3839,7 @@ pub async fn ml_studio_generic_train_status(
                 {
                     let _ = repository::set_training_run_error(
                         &payload.run_id,
-                        "node treningowy nieosiągalny — trening przerwany",
+                        "node treningowy nieosiągalny - trening przerwany",
                     );
                     let _ = repository::update_training_run_status(&payload.run_id, "failed");
                     if let Ok(Some(updated)) = repository::get_training_run(&payload.run_id) {
@@ -3871,7 +3871,7 @@ pub async fn ml_studio_generic_train_status(
         .unwrap_or(0)
         .max(0) as i32;
     let total_epochs = generic_total_epochs(&run.config_json);
-    // Błąd treningu (np. z węzła B) zapisany w config_json.$.error — zwróć go do UI.
+    // Błąd treningu (np. z węzła B) zapisany w config_json.$.error - zwróć go do UI.
     let run_error = serde_json::from_str::<serde_json::Value>(&run.config_json)
         .ok()
         .and_then(|c| c.get("error")?.as_str().map(String::from))
@@ -4374,7 +4374,7 @@ pub async fn ml_studio_recog_detect(
 
     // Węzeł, na którym żyje checkpoint (zapisany przy treningu). Pusty/local →
     // detekcja lokalna. Inny → komenda mesh MlDetect do tego węzła (checkpoint
-    // tam, my tu nie mamy pliku). Cała komunikacja A↔B przez mesh — A nigdy nie
+    // tam, my tu nie mamy pliku). Cała komunikacja A↔B przez mesh - A nigdy nie
     // woła zdalnego serwisu bezpośrednio.
     let local_node = ctx.state.local_node_id.to_string();
     let model_node = metrics
@@ -4393,7 +4393,7 @@ pub async fn ml_studio_recog_detect(
                 // Fail-closed: brak mesh_security = nie weryfikujemy zaufania → odmowa.
                 let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                     ProtocolError::internal(
-                        "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                        "mesh security niedostępny - nie można zweryfikować zaufania peera",
                     )
                 })?;
                 if !security.is_trusted(&node) {
@@ -4489,7 +4489,7 @@ pub fn ml_studio_ft_export_start(
     }
 
     // Adapter (artefakt FT) zapisany jest w `metrics_json.artifact_path` przez
-    // trening LLM — bez niego nie ma czego eksportować.
+    // trening LLM - bez niego nie ma czego eksportować.
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics are corrupt: {}", e)))?;
     let adapter_path = metrics
@@ -4509,7 +4509,7 @@ pub fn ml_studio_ft_export_start(
         .filter(|s| !s.is_empty() && *s != local_node)
         .map(str::to_string);
 
-    // Preflight (mesh/trust) PRZED oznaczeniem `running` — inaczej nieudany
+    // Preflight (mesh/trust) PRZED oznaczeniem `running` - inaczej nieudany
     // preflight zostawiłby model na zawsze w `running` (task piszący `failed`
     // nigdy nie wystartował).
     match model_node {
@@ -4520,7 +4520,7 @@ pub fn ml_studio_ft_export_start(
             // Fail-closed: brak mesh_security = nie weryfikujemy zaufania → odmowa.
             let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                 ProtocolError::internal(
-                    "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                    "mesh security niedostępny - nie można zweryfikować zaufania peera",
                 )
             })?;
             if !security.is_trusted(&node) {
@@ -4620,7 +4620,7 @@ pub fn ml_studio_ft_export_status(
 /// ładuje się ASYNCHRONICZNIE, więc Ok nie znaczy „serwuje". Odpytujemy realny
 /// status serwisu (match po `engine_id` + `model_file` w config_json) przez krótkie
 /// okno, żeby `inference_status` odzwierciedlał prawdę zamiast optymistycznego
-/// „deployed". „deploying" gdy w oknie nie osiągnął stanu terminalnego — UI dopyta.
+/// „deployed". „deploying" gdy w oknie nie osiągnął stanu terminalnego - UI dopyta.
 async fn resolve_inference_deploy_status(
     ctx: &HandlerContext,
     engine_id: &str,
@@ -4663,7 +4663,7 @@ async fn resolve_inference_deploy_status(
             _ => {}
         }
     }
-    // Okno minęło bez stanu terminalnego (wolny load): fallback „deployed" —
+    // Okno minęło bez stanu terminalnego (wolny load): fallback „deployed" -
     // deploy został przyjęty i najpewniej się zestawia. NIE „deploying", bo nic
     // nie synchronizuje metryk później → UI zostałby w nieskończonym pollingu.
     // Szybkie porażki (brak backendu/OOM/zły GGUF) i tak łapiemy w oknie powyżej.
@@ -4673,7 +4673,7 @@ async fn resolve_inference_deploy_status(
 /// DEPLOY wytrenowanego modelu FT (lokalny GGUF po eksporcie) jako embedded
 /// serwisu inferencji llama.cpp. Domyka cykl FT: trenuj→eksportuj→DEPLOY→używaj.
 /// Reużywa istniejącego `service_manifest_deploy` (engine `llama-cpp`, `native`
-/// embedded) — embedded.rs wykrywa absolutną ścieżkę `model_file` i ładuje GGUF
+/// embedded) - embedded.rs wykrywa absolutną ścieżkę `model_file` i ładuje GGUF
 /// z dysku BEZ downloadu HF (model FT nie żyje w repo HF).
 #[handler(variant = "MlStudioFtDeployRequest", since = (1, 0))]
 #[policy(UserSession)]
@@ -4699,7 +4699,7 @@ pub async fn ml_studio_ft_deploy(
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics are corrupt: {}", e)))?;
 
-    // Deploy jest możliwy dopiero po udanym eksporcie do GGUF — `gguf_path` to
+    // Deploy jest możliwy dopiero po udanym eksporcie do GGUF - `gguf_path` to
     // absolutna ścieżka pliku, a `export_status` musi być `succeeded`.
     let export_status = metrics
         .get("export_status")
@@ -4718,7 +4718,7 @@ pub async fn ml_studio_ft_deploy(
         }
     };
 
-    // Krótki, unikalny alias do routingu /v1 — bez slashy (segment ścieżki URL)
+    // Krótki, unikalny alias do routingu /v1 - bez slashy (segment ścieżki URL)
     // i bez kropek; pierwsze 8 znaków model_id wystarcza na unikalność w UI.
     let short_id = &payload.model_id[..payload.model_id.len().min(8)];
     let model_name = format!("ft-{}", short_id);
@@ -4750,7 +4750,7 @@ pub async fn ml_studio_ft_deploy(
     if artifact_node != local_node || deploy_node != local_node {
         let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
             ProtocolError::internal(
-                "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                "mesh security niedostępny - nie można zweryfikować zaufania peera",
             )
         })?;
         for node in [&artifact_node, &deploy_node] {
@@ -4846,7 +4846,7 @@ pub async fn ml_studio_ft_deploy(
                 "inference_model_name".to_string(),
                 serde_json::json!(model_name),
             );
-            // RZECZYWISTA ścieżka serwowana (po ew. transferze z węzła zdalnego) —
+            // RZECZYWISTA ścieżka serwowana (po ew. transferze z węzła zdalnego) -
             // rekoncyliacja matchuje serwis po niej, bo `gguf_path` może wskazywać
             // oryginalną (zdalną) lokalizację artefaktu, nie plik faktycznie ładowany.
             obj.insert(
@@ -4871,10 +4871,10 @@ pub async fn ml_studio_ft_deploy(
 
     // DEPLOY ZDALNY (węzeł docelowy ≠ ten węzeł): transfer artefaktu może iść
     // dziesiątki sekund, a zdalny embedded przy starcie przebudowuje serwis i ACK
-    // bywa opóźniony — synchroniczne czekanie zawsze przebijało timeout przeglądarki.
+    // bywa opóźniony - synchroniczne czekanie zawsze przebijało timeout przeglądarki.
     // DETACHUJEMY: zapisujemy stan „deploying" od razu, zwracamy natychmiast, a
     // transfer+deploy biegnie w tle. O porażce transferu decyduje WYŁĄCZNIE watchdog
-    // STALL (0 B/s przez ARTIFACT_STALL_SECS) — trwający transfer NIGDY nie pada na
+    // STALL (0 B/s przez ARTIFACT_STALL_SECS) - trwający transfer NIGDY nie pada na
     // sztywny deadline. UI odpytuje metryki: pokazuje fazę/postęp, po sukcesie flip
     // na „Zapytaj", po błędzie cofa do „Wdróż".
     if !is_mlx && artifact_node != local_node {
@@ -4888,7 +4888,7 @@ pub async fn ml_studio_ft_deploy(
         .clone()
         .ok_or_else(|| ProtocolError::internal("mesh transport niedostępny na tym nodzie"))?;
 
-    // Optymistyczny zapis stanu — model NATYCHMIAST pokazuje się jako wdrażany pod
+    // Optymistyczny zapis stanu - model NATYCHMIAST pokazuje się jako wdrażany pod
     // tą nazwą (UI flip na „Zapytaj"); węzeł inferencji = węzeł docelowy. Ten stan
     // jest BAZĄ dla wszystkich późniejszych zapisów w tle (zachowuje alias/węzeł).
     let mut deploy_state = metrics.clone();
@@ -4938,7 +4938,7 @@ pub async fn ml_studio_ft_deploy(
 }
 
 /// Read-modify-write metryk modelu: czyta ŚWIEŻY `metrics_json` z DB, aplikuje
-/// `f` na obiekt i zapisuje. Dotyka tylko pól, które ruszy `f` — równoległy zapis
+/// `f` na obiekt i zapisuje. Dotyka tylko pól, które ruszy `f` - równoległy zapis
 /// innych pól (np. eksport) NIE jest nadpisywany stałą migawką (chroni przed
 /// wyścigiem, który zgłosił codex). Brak modelu / zły JSON → no-op.
 fn update_inference_metrics<F>(model_id: &str, f: F)
@@ -4992,15 +4992,15 @@ async fn run_remote_deploy(
     use crate::ml_studio::mesh_artifact;
 
     // Backstop na czekanie A→peer: właściwy timeout to watchdog STALL przy bajtach
-    // (w `push_artifact_stream` na węźle-źródle) — zwraca błąd w ~30 s od realnego
+    // (w `push_artifact_stream` na węźle-źródle) - zwraca błąd w ~30 s od realnego
     // zastoju. Ten deadline jest tylko zabezpieczeniem na „peer w ogóle nie
     // odpowiada"; ustawiony hojnie, by AKTYWNY transfer wielkiego modelu (do 16 GiB)
-    // nigdy nie padł na sztywny limit — biegnie w tle, nie blokuje przeglądarki.
+    // nigdy nie padł na sztywny limit - biegnie w tle, nie blokuje przeglądarki.
     const PEER_WAIT_BACKSTOP_SECS: u64 = 3600;
 
-    // 1) Transfer artefaktu na węzeł docelowy. Gdy artefakt jest lokalny (A→C) —
+    // 1) Transfer artefaktu na węzeł docelowy. Gdy artefakt jest lokalny (A→C) -
     //    pchamy wprost i raportujemy B/s do metryk (ticker). Gdy artefakt na innym
-    //    węźle (B→C) — zlecamy push węzłowi-źródłu; postęp bajtowy żyje tam, więc
+    //    węźle (B→C) - zlecamy push węzłowi-źródłu; postęp bajtowy żyje tam, więc
     //    pokazujemy tylko fazę.
     let deploy_path = if artifact_node == local_node {
         // Ticker: co ~1.2 s przepisuje postęp z mapy in-memory do metryk modelu
@@ -5091,7 +5091,7 @@ async fn run_remote_deploy(
         }
     };
 
-    // 2) Zdalny deploy embedded — komenda ServiceDeployRemote do węzła docelowego.
+    // 2) Zdalny deploy embedded - komenda ServiceDeployRemote do węzła docelowego.
     set_inference_status(&model_id, "deploying", None);
     let config_json = serde_json::json!({
         "model_repo": model_name,
@@ -5108,7 +5108,7 @@ async fn run_remote_deploy(
             set_inference_status(&model_id, "deployed", None);
         }
         Ok(resp) => {
-            // JAWNY błąd z węzła docelowego (resp.ok=false): deploy realnie padł —
+            // JAWNY błąd z węzła docelowego (resp.ok=false): deploy realnie padł -
             // NIE udajemy sukcesu, bo UI pokazałoby „Zapytaj" do nieistniejącego
             // serwisu. Cofamy alias i raportujemy błąd.
             let msg = resp
@@ -5120,9 +5120,9 @@ async fn run_remote_deploy(
         Err(e) => {
             // ZGUBIONY ACK (błąd transportu/strumienia): embedded przy starcie
             // przebudowuje serwis i rwie strumień odpowiedzi, więc utrata ACK ≠ porażka.
-            // Optymistycznie „deployed" — czat jest realną weryfikacją gotowości i
+            // Optymistycznie „deployed" - czat jest realną weryfikacją gotowości i
             // ujawni faktyczną porażkę, gdyby serwis jednak nie wstał.
-            tracing::warn!(model_id = %model_id, error = %e, "remote deploy: ACK zgubiony — optymistycznie deployed (czat zweryfikuje)");
+            tracing::warn!(model_id = %model_id, error = %e, "remote deploy: ACK zgubiony - optymistycznie deployed (czat zweryfikuje)");
             set_inference_status(&model_id, "deployed", None);
         }
     }
@@ -5131,7 +5131,7 @@ async fn run_remote_deploy(
 /// Zapytanie do wdrożonego modelu FT (test/„użyj"). Model lokalny → inferencja
 /// wprost przez Router. Model z mesh (`node_id` w metrykach) → komenda `MlChat`
 /// do węzła-właściciela, który odpala inferencję na swoim silniku i zwraca tekst.
-/// Cała komunikacja A↔B idzie przez mesh — A nigdy nie woła zdalnego serwisu wprost.
+/// Cała komunikacja A↔B idzie przez mesh - A nigdy nie woła zdalnego serwisu wprost.
 #[handler(variant = "MlStudioFtChatRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -5155,7 +5155,7 @@ pub async fn ml_studio_ft_chat(
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics corrupt: {}", e)))?;
 
-    // Model musi być wdrożony — alias inferencji ustawia `ml_studio_ft_deploy`.
+    // Model musi być wdrożony - alias inferencji ustawia `ml_studio_ft_deploy`.
     let model_name = metrics
         .get("inference_model_name")
         .and_then(|v| v.as_str())
@@ -5186,7 +5186,7 @@ pub async fn ml_studio_ft_chat(
                 // Fail-closed: brak mesh_security = brak weryfikacji zaufania → odmowa.
                 let security = ctx.state.mesh_security.as_ref().ok_or_else(|| {
                     ProtocolError::internal(
-                        "mesh security niedostępny — nie można zweryfikować zaufania peera",
+                        "mesh security niedostępny - nie można zweryfikować zaufania peera",
                     )
                 })?;
                 if !security.is_trusted(&node) {
@@ -5255,7 +5255,7 @@ struct OnnxSidecar {
 }
 
 /// Canonicalizes `candidate` (resolving every symlink component) and requires
-/// containment under the canonicalized ML artifacts root — the only place
+/// containment under the canonicalized ML artifacts root - the only place
 /// training checkpoints/exports legitimately live (`ARTIFACTS_ROOT` handed to
 /// the training services is exactly `paths::ml_artifacts_dir()`). A symlink
 /// that points outside the root fails the containment check after resolution,
@@ -5306,7 +5306,7 @@ async fn locate_or_export_onnx(
             .get("checkpoint_path")
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "model bez checkpoint_path — trening nie zapisał artefaktu".to_string())?
+            .ok_or_else(|| "model bez checkpoint_path - trening nie zapisał artefaktu".to_string())?
             .to_string();
         let output_dir = format!("exports/vision-publish/{}", model.model_id);
         let exported = match model.framework.as_str() {
@@ -5380,7 +5380,7 @@ async fn locate_or_export_onnx(
         // Containment covers the training-service-returned path exactly like
         // the metrics-supplied one (both roots are ARTIFACTS_ROOT).
         let path = contained_artifact_file(std::path::Path::new(&exported)).inspect_err(|_| {
-            // A failed/absent export may have left partial local output —
+            // A failed/absent export may have left partial local output -
             // remove the publish export dir so retries start clean.
             cleanup_publish_export_dir(&model.model_id);
         })?;
@@ -5402,7 +5402,7 @@ async fn locate_or_export_onnx(
         .ok_or_else(|| format!("{} nie ma katalogu nadrzędnego", onnx_path.display()))?;
     let sidecar_path = contained_artifact_file(&sidecar_candidate).map_err(|e| {
         format!(
-            "brak classes.json obok {} — wyeksportuj model ponownie ({e})",
+            "brak classes.json obok {} - wyeksportuj model ponownie ({e})",
             onnx_path.display()
         )
     })?;
@@ -5422,7 +5422,7 @@ async fn locate_or_export_onnx(
 /// (`ARTIFACTS_ROOT/exports/vision-publish/<model_id>`) after a failed or
 /// timed-out export, so partial output does not accumulate. The training
 /// services expose NO export-cancel endpoint (rfdetr-training: /train,
-/// /status, /export, /export_status, /detect only) — an abandoned export
+/// /status, /export, /export_status, /detect only) - an abandoned export
 /// worker finishes on its own and releases its slot; we can only clean the
 /// artifacts it may have produced.
 fn cleanup_publish_export_dir(model_id: &str) {
@@ -5440,7 +5440,7 @@ fn cleanup_publish_export_dir(model_id: &str) {
 /// Stages the exported ONNX into `vision_models_dir()` as a temp file and
 /// returns `(sha256, temp_path)`. The caller promotes the temp to the final
 /// registry file name with `rename` ONLY after the DB transaction commits,
-/// and removes the temp on every failure path (blocking I/O — call via
+/// and removes the temp on every failure path (blocking I/O - call via
 /// spawn_blocking).
 fn stage_into_vision_dir(
     src: &std::path::Path,
@@ -5459,7 +5459,7 @@ fn stage_into_vision_dir(
 
 /// Wstawia wytrenowany czytnik OCR do katalogu modeli wizji pod nazwami, których
 /// szuka runtime (`adr_ocr.onnx` + `adr_ocr_alphabet.txt`). Oba pliki są najpierw
-/// stage'owane, a promowane dopiero gdy OBA się skopiowały — inaczej awaria w
+/// stage'owane, a promowane dopiero gdy OBA się skopiowały - inaczej awaria w
 /// połowie zostawiłaby model nowy, a alfabet stary (CTC dekodowałby wtedy cyframi
 /// z innego zestawu, czyli po cichu bzdury).
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -5472,7 +5472,7 @@ async fn publish_ocr_reader(metrics: &serde_json::Value) -> Result<(), String> {
             .get(key)
             .and_then(|v| v.as_str())
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("model bez `{key}` — eksport nie zapisał artefaktu"))?;
+            .ok_or_else(|| format!("model bez `{key}` - eksport nie zapisał artefaktu"))?;
         contained_artifact_file(std::path::Path::new(raw))
     };
     let onnx = pick("onnx_path")?;
@@ -5494,7 +5494,7 @@ async fn publish_ocr_reader(metrics: &serde_json::Value) -> Result<(), String> {
 
     for (temp, final_path) in &staged {
         if let Err(e) = std::fs::rename(temp, final_path) {
-            // Sprzątamy wszystkie stage'e — częściowa promocja jest gorsza niż brak.
+            // Sprzątamy wszystkie stage'e - częściowa promocja jest gorsza niż brak.
             for (t, _) in &staged {
                 let _ = std::fs::remove_file(t);
             }
@@ -5539,7 +5539,7 @@ pub async fn ml_studio_vision_model_publish(
     let metrics: serde_json::Value = serde_json::from_str(&model.metrics_json)
         .map_err(|e| ProtocolError::internal(format!("stored metrics corrupt: {}", e)))?;
 
-    // The ONNX artifact lives on the node that trained the model — model files
+    // The ONNX artifact lives on the node that trained the model - model files
     // never sync, so publish must run there (the registry ROW then replicates
     // and other nodes reach inference through the mesh camera_cv forward).
     let local_node = ctx.state.local_node_id.to_string();
@@ -5552,14 +5552,14 @@ pub async fn ml_studio_vision_model_publish(
         return respond(
             false,
             Some(format!(
-                "artefakty modelu żyją na nodzie '{node}' — uruchom publikację na tym nodzie"
+                "artefakty modelu żyją na nodzie '{node}' - uruchom publikację na tym nodzie"
             )),
         );
     }
 
     // Czytnik OCR NIE idzie przez rejestr vision: runtime (`vision::adr_ocr`)
     // ładuje go po STAŁYCH nazwach plików z katalogu modeli wizji, nie po nazwie
-    // w rejestrze ani aliasie. Publikacja to więc podmiana tych dwóch plików —
+    // w rejestrze ani aliasie. Publikacja to więc podmiana tych dwóch plików -
     // model bez alfabetu jest bezużyteczny, więc lecą razem.
     if model.framework == "ocr-crnn" {
         // Apple nie ma tego czytnika: `vision::adr_ocr` jest tam wycięty
@@ -5572,7 +5572,7 @@ pub async fn ml_studio_vision_model_publish(
                 false,
                 Some(
                     "czytnik ADR nie jest dostępny na macOS/iOS (OCR idzie przez apple_ocr) \
-                     — opublikuj go na nodzie z tą ścieżką wizji"
+                     - opublikuj go na nodzie z tą ścieżką wizji"
                         .to_string(),
                 ),
             );
@@ -5591,7 +5591,7 @@ pub async fn ml_studio_vision_model_publish(
         }
     }
 
-    // Nazwa w rejestrze staje się nazwą pliku na dysku — waliduj regułą repozytorium
+    // Nazwa w rejestrze staje się nazwą pliku na dysku - waliduj regułą repozytorium
     // ZANIM ruszy eksport czy zapis, żeby `../x` nigdy nie doszło do `Path::join`.
     // Sprawdzane dopiero tutaj, bo tor OCR wyżej rejestru w ogóle nie używa (ładuje
     // się po stałych nazwach plików) i nie ma po co wymagać od niego nazwy.
@@ -5684,7 +5684,7 @@ pub async fn ml_studio_vision_model_publish(
         updated_at: 0,
     };
     // Registry row and alias mutate in ONE transaction (see
-    // `register_vision_model`) — a concurrent delete cannot interleave between
+    // `register_vision_model`) - a concurrent delete cannot interleave between
     // them and leave the alias pointing at a deleted model.
     if let Err(e) = crate::db::repository::register_vision_model(&ctx.state.db, &row, alias) {
         let _ = std::fs::remove_file(&temp_path);
@@ -5699,7 +5699,7 @@ pub async fn ml_studio_vision_model_publish(
     }
 
     if alias.is_some() {
-        // Alias committed with the row — refresh the router cache/catalog; the
+        // Alias committed with the row - refresh the router cache/catalog; the
         // ledger capture written in the same transaction carries it to peers.
         crate::services::models::refresh_router_aliases(&ctx.state.router);
     }
@@ -5853,7 +5853,7 @@ fn set_export_status_running(metrics: &serde_json::Value) -> String {
 }
 
 // =============================================================================
-// Project export / import + recordings import — dispatch glue over the core
+// Project export / import + recordings import - dispatch glue over the core
 // modules `project_archive` (export/import as a self-contained ZIP) and
 // `import_recordings` (TentaVision frames → recognition dataset).
 // =============================================================================
@@ -5872,7 +5872,7 @@ const ARCHIVE_UPLOAD_TTL: std::time::Duration = std::time::Duration::from_secs(6
 const ARCHIVE_CONSUMED_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 const MAX_ARCHIVE_UPLOADS_PER_USER: usize = 2;
 
-/// One in-flight (or recently consumed) import upload. Holds NO payload bytes —
+/// One in-flight (or recently consumed) import upload. Holds NO payload bytes -
 /// each chunk is appended straight to `path` on disk. `next_seq` is the strict
 /// sequential cursor; `last_chunk_len` guards the idempotent re-send of the
 /// previous chunk; `consumed` is set once `apply` handed the file to an import
@@ -5911,7 +5911,7 @@ fn export_refs() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
 
 /// Reduces a client-supplied filename to a safe display string: ASCII
 /// alphanumerics plus `.-_ `, capped at 200 chars. Never used as an on-disk
-/// name — the staged file is always a server-generated `mlsimp_<uuid>`.
+/// name - the staged file is always a server-generated `mlsimp_<uuid>`.
 fn sanitize_display_filename(name: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -6060,7 +6060,7 @@ pub fn ml_studio_project_export_status(
         }
     };
     let org = require_write(ctx)?;
-    // Authorize on the job's stored owner — never the bare job id.
+    // Authorize on the job's stored owner - never the bare job id.
     let progress = project_archive::job_progress(&payload.job_id)
         .filter(|p| p.owner_user_id == org.user_id)
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "export job not found"))?;
@@ -6197,7 +6197,7 @@ pub fn ml_studio_project_import_upload_chunk(
                     .count();
                 if non_consumed >= MAX_ARCHIVE_UPLOADS_PER_USER {
                     return Err(ProtocolError::bad_request(
-                        "too many concurrent import uploads — finish or cancel one first",
+                        "too many concurrent import uploads - finish or cancel one first",
                     ));
                 }
                 if chunk_len as u64 > MAX_ARCHIVE_UPLOAD_BYTES {
@@ -6425,7 +6425,7 @@ pub fn ml_studio_project_import_apply(
         }
     };
 
-    // The org is the caller's session org — NEVER the one recorded in the archive.
+    // The org is the caller's session org - NEVER the one recorded in the archive.
     let job_id = project_archive::spawn_import(path, mode, org.user_id.clone(), org.org_id.clone())
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     tracing::info!(
@@ -6509,7 +6509,7 @@ pub fn ml_studio_project_import_cancel(
         Some(e) if e.owner_user_id == org.user_id => {
             if e.consumed {
                 return Err(ProtocolError::bad_request(
-                    "upload already consumed — cannot cancel",
+                    "upload already consumed - cannot cancel",
                 ));
             }
             let path = e.path.clone();
@@ -6798,7 +6798,7 @@ mod policy_tests {
     ///
     /// The session tier is only the FIRST line: every ML Studio handler runs at
     /// UserSession (or Admin for the resource-grant surface) and the real gate
-    /// is the permission matrix — `mlstudio.read` (default allow) for reads,
+    /// is the permission matrix - `mlstudio.read` (default allow) for reads,
     /// `mlstudio.write` (default deny, admin bypass) for mutations. A handler
     /// silently reintroducing PowerUser would bounce mapped non-power-user
     /// members before the matrix ever gets asked; a mutation dropping to a
@@ -6843,7 +6843,7 @@ mod policy_tests {
             assert_eq!(
                 handler.required_auth,
                 SessionAuthKind::UserSession,
-                "{variant} must run at UserSession — access is decided by the permission matrix"
+                "{variant} must run at UserSession - access is decided by the permission matrix"
             );
         }
     }
@@ -6863,7 +6863,7 @@ mod policy_tests {
         while let Some(pos) = rest.find("#[handler(variant = \"MlStudio") {
             let after = &rest[pos..];
             // The handler body ends at the next handler attribute (or EOF for
-            // the last one) — a gate call anywhere in between counts.
+            // the last one) - a gate call anywhere in between counts.
             let end = after[1..]
                 .find("#[handler(variant = \"MlStudio")
                 .map(|i| i + 1)

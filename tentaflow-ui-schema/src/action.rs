@@ -1,4 +1,4 @@
-// === File: addon/ui/action.rs — action primitives (Button/IconButton/ButtonGroup/Link/Menu/ActionBar/FilterChips/WizardFooter) ===
+// === File: addon/ui/action.rs - action primitives (Button/IconButton/ButtonGroup/Link/Menu/ActionBar/FilterChips/WizardFooter) ===
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use super::theme::IconName;
 use super::UiComponent;
 
 // =============================================================================
-// ActionComponent — sub-enum for buttons, links, menus and action strips
+// ActionComponent - sub-enum for buttons, links, menus and action strips
 // =============================================================================
 
 /// Action primitives covering buttons (`Button`/`IconButton`/`ButtonGroup`),
@@ -198,7 +198,7 @@ pub enum ActionBarAlign {
 
 /// Single item inside a `Menu`. `divider_before=true` inserts a separator
 /// above this row. `destructive=true` renders the row in the danger palette.
-/// `shortcut` is display-only — the renderer does not bind the key.
+/// `shortcut` is display-only - the renderer does not bind the key.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MenuItem {
     pub id: String,

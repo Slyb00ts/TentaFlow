@@ -5,12 +5,12 @@
 #       Core gada HTTP wprost do host-mapped portu.
 #
 #       Backend jest build-argiem, nie stala. Domyslnie budujemy CPU na czystej
-#       Ubuntu — obraz, ktory postawi sie na KAZDYM hoscie. Wariant CUDA wchodzi
+#       Ubuntu - obraz, ktory postawi sie na KAZDYM hoscie. Wariant CUDA wchodzi
 #       przez `arch_variants` w manifescie silnika: Core wykrywa arch-tag GPU
 #       (`GpuSnapshot::cuda_arch_tag()`) i podmienia obrazy bazowe oraz flagi
 #       cmake. Wczesniej `-DGGML_CUDA=ON` bylo wpisane na sztywno, wiec host bez
 #       karty NVIDIA kompilowal ~godzine i konczyl na linkerze
-#       (`libcuda.so.1 not found`, `undefined reference to cuMemCreate`) —
+#       (`libcuda.so.1 not found`, `undefined reference to cuMemCreate`) -
 #       deploy nie mial prawa sie udac, a kreator i tak proponowal Dockera.
 # =============================================================================
 

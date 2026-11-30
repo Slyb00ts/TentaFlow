@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/critic_gate.rs — CriticGateNodeAdapter
+// ===== File: flow_engine/node_adapters/critic_gate.rs - CriticGateNodeAdapter
 // (node_type "critic_gate", category logic, 1-in/1-out). The block that ends a
 // review loop.
 //
@@ -6,7 +6,7 @@
 // calls", which is the right rule for a tool loop and the WRONG one for a
 // review loop: delegate → wait → judge produces no assistant tool calls at all,
 // so such a region would run exactly once. This block is the alternative stop,
-// and it is deliberately a BLOCK rather than a rule inside the engine — an
+// and it is deliberately a BLOCK rather than a rule inside the engine - an
 // author has to be able to see the reviewer in the Flow Builder, change what
 // counts as approval, and delete the reviewer entirely if they do not want one.
 //
@@ -99,7 +99,7 @@ fn collect_strings(value: &Value, out: &mut Vec<String>) {
 ///
 /// Models wrap a verdict in prose far more often than they emit it bare
 /// ("Przejrzałem plan. BEZ UWAG", "Werdykt: BEZ UWAG"), so the marker may sit
-/// anywhere — but it has to open a line or follow punctuation. A reviewer that
+/// anywhere - but it has to open a line or follow punctuation. A reviewer that
 /// wrote "nie mogę napisać BEZ UWAG" while listing blocking faults was read as
 /// approving: the marker there is the object of a sentence, preceded by a word.
 fn states_verdict(text: &str, marker: &str) -> bool {
@@ -117,7 +117,10 @@ fn states_verdict(text: &str, marker: &str) -> bool {
         });
         before[trimmed.len()..].contains('\n')
             || trimmed.chars().next_back().map_or(true, |c| {
-                matches!(c, '.' | ':' | ',' | ';' | '!' | '?' | '-' | '–' | '—' | '(')
+                matches!(
+                    c,
+                    '.' | ':' | ',' | ';' | '!' | '?' | '-' | '–' | '\u{2014}' | '('
+                )
             })
     })
 }

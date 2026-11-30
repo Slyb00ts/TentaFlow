@@ -25,7 +25,7 @@ import {
 } from './addon-ui-host/bridge-schema.js';
 
 // Lazy import so the demo page can load the host without booting the binary
-// transport — initBinaryClient() is called only when an addon issues a
+// transport - initBinaryClient() is called only when an addon issues a
 // backend-bound action.
 let _apiBinaryPromise = null;
 async function getApiBinary() {
@@ -44,7 +44,7 @@ async function getApiBinary() {
 // request id; the parent does not track a `pendingRequests` map because every
 // request resolves (or rejects) inside one async function call. If P2/P3 adds
 // async fan-out (e.g. server-pushed events keyed to a prior request id), a
-// pending map will be added then — not preemptively.
+// pending map will be added then - not preemptively.
 const _iframeRegistry = new Map();
 
 // ---------- global listener (installed once) ---------------------------------
@@ -59,7 +59,7 @@ function ensureGlobalListener() {
 
 function onWindowMessage(event) {
   // Find the registration whose iframe contentWindow matches event.source.
-  // Linear scan — registry is expected to hold at most a handful of frames.
+  // Linear scan - registry is expected to hold at most a handful of frames.
   let record = null;
   let iframe = null;
   for (const [el, rec] of _iframeRegistry) {
@@ -82,7 +82,7 @@ async function handleMessage(iframe, record, raw) {
     entry = validateRequestEnvelope(raw);
   } catch (err) {
     // We need an id to respond meaningfully. If the envelope was so malformed
-    // we cannot even pull an id, drop the message silently — the iframe gets
+    // we cannot even pull an id, drop the message silently - the iframe gets
     // no response and its own request promise will time out client-side.
     const maybeId = raw && typeof raw === 'object' ? raw.id : null;
     if (typeof maybeId === 'string') {
@@ -120,7 +120,7 @@ function respond(iframe, id, ok, result, error) {
     ? { kind: 'response', id, ok: true, result }
     : { kind: 'response', id, ok: false, error };
   // Target origin '*' is acceptable here because the iframe has a unique
-  // opaque origin (sandbox without allow-same-origin) — no other origin can
+  // opaque origin (sandbox without allow-same-origin) - no other origin can
   // observe the postMessage. Restricting would require pinning to "null".
   iframe.contentWindow?.postMessage(msg, '*');
 }
@@ -143,12 +143,12 @@ async function dispatchBinary(record, action, payload) {
   switch (action) {
     case 'alias.list_owned': {
       const all = await api.list('modelAliasListRequest', { arrayKey: 'aliases' });
-      // Prefix heuristic — false-positive risk: addon 'teams' would match alias
+      // Prefix heuristic - false-positive risk: addon 'teams' would match alias
       // 'teams-spy' even if owned by another addon. Same workaround as M14
       // bindings tab (modules/addons/bindings.js). Production requires
       // ModelAliasEntry.owner_addon_id backend extension (tracked in
       // tentavision-f1c-implementation.md). Until then, the iframe-side view is
-      // read-only — no destructive action possible on misattributed alias.
+      // read-only - no destructive action possible on misattributed alias.
       const prefix = String(record.addonId || '').toLowerCase();
       return all.filter((a) => {
         const name = String(a.alias || '').toLowerCase();

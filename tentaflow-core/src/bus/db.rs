@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/db.rs — schema of the per-instance `tentabus.db` (plan-app-
+// File: bus/db.rs - schema of the per-instance `tentabus.db` (plan-app-
 //       platform §1.4). Consumer group state (commit mode, pause flag) is
 //       node-local by construction and was never part of
 //       `sync::core_registry::CORE_SYNC_DESCRIPTORS`; this file formalizes
@@ -23,7 +23,7 @@ use super::instance::BusInstanceId;
 /// Schema steps, applied once each by `app_db::run_versioned_migrations`.
 /// Append-only: a change to the content schema is a new step, never an edit.
 ///
-/// Step 2 — lag/DLQ history (`bus::lag_history`, PLAN-UI B1b): one row per
+/// Step 2 - lag/DLQ history (`bus::lag_history`, PLAN-UI B1b): one row per
 /// (group, topic) and one per source topic with a DLQ, per minute, kept 24 h.
 /// Rows are aggregated over partitions (the UI trends a group, never a single
 /// partition), which bounds the table at 1 440 rows per series. It lives here
@@ -66,7 +66,7 @@ const STEPS: &[(i64, &str)] = &[
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS idx_bus_dlq_samples_at ON bus_dlq_samples(sampled_at_ms);",
     ),
-    // Step 3 — the leader epoch a replicated `bus_groups` row arrived under
+    // Step 3 - the leader epoch a replicated `bus_groups` row arrived under
     // (`bus_group_apply_replicated`); `0` for a row written on this node.
     (
         3,

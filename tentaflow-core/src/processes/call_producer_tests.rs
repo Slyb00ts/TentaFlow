@@ -1,4 +1,4 @@
-// ============ File: processes/call_producer_tests.rs — preserve called-process return and termination guarantees across durable producer transitions ============
+// ============ File: processes/call_producer_tests.rs - preserve called-process return and termination guarantees across durable producer transitions ============
 
 use super::{call_tests, jobs, messages, repository, runtime, timers};
 use runtime::test_support::{edge, flow, graph, publish_model, service_model, Fixture};

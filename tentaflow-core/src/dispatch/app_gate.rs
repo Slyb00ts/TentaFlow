@@ -1,5 +1,5 @@
 // =============================================================================
-// File: dispatch/app_gate.rs — server-side availability + permission gate for
+// File: dispatch/app_gate.rs - server-side availability + permission gate for
 //       NATIVE applications (app-platform). Hiding a tile is not a gate: every
 //       request family of a native app funnels through here, so a disabled or
 //       uninstalled app rejects on the wire, and access levels come from the
@@ -11,7 +11,7 @@ use tentaflow_protocol::{ProtocolError, ProtocolErrorCode};
 use super::{HandlerContext, SessionAuthKind};
 
 /// Resolves the app's instance, verifies it is enabled and checks the caller's
-/// grant for `permission_id` in the permission matrix (admin bypass included —
+/// grant for `permission_id` in the permission matrix (admin bypass included -
 /// the checker hierarchy handles it). Returns the instance `addon_id`, which
 /// handlers can use for instance-scoped state.
 ///
@@ -61,13 +61,13 @@ pub fn require_app_permission(
 
 /// Multi-instance counterpart of `require_app_permission`: the caller names
 /// the instance. Verifies (1) the row exists AND belongs to `package_id`
-/// (membership — an instance id from another package is "unavailable", never
+/// (membership - an instance id from another package is "unavailable", never
 /// a cross-app hop), (2) it is enabled, (3) the caller's matrix grant ON THAT
 /// INSTANCE. Same uniform `AppUnavailable` message for non-admins.
 ///
 /// Returns the resolved `addon_id` (the DB row's, not simply the client-
-/// supplied argument echoed back) — same contract as `require_app_permission`
-/// — so a caller keeps using the gate-verified id for any instance-scoped
+/// supplied argument echoed back) - same contract as `require_app_permission`
+/// - so a caller keeps using the gate-verified id for any instance-scoped
 /// work that follows, instead of reaching back into the argument it passed in
 /// (which is what it is, but the type keeps that guarantee explicit and
 /// matches the sibling function's shape).
@@ -120,7 +120,7 @@ pub fn require_instance_permission(
 /// The owner's double lock (plan-app-platform §0.4, `dispatch/tentanas.rs::
 /// gate_admin`): the instance's `permission_id` grant in the matrix AND the
 /// caller's org Admin role. The matrix can delegate an app's admin
-/// permission to a non-admin user; the org role cannot be delegated —
+/// permission to a non-admin user; the org role cannot be delegated -
 /// destructive/admin operations require both, so every native app does not
 /// re-implement this pattern itself. Returns the resolved `addon_id`, same
 /// as `require_instance_permission`.
@@ -142,7 +142,7 @@ pub fn require_instance_admin(
 }
 
 /// Distinguishes "no instance at all", "installed but none enabled",
-/// "more than one enabled" and "the lookup itself failed" — `Ok` alone
+/// "more than one enabled" and "the lookup itself failed" - `Ok` alone
 /// cannot tell a caller which fallback to apply (404 vs. a 409 naming the
 /// candidates vs. a transient 500), and collapsing "disabled" into "none"
 /// would make an installed-but-disabled app indistinguishable from one that
@@ -155,7 +155,7 @@ pub enum SoleInstanceError {
     Disabled,
     /// More than one instance is enabled; the caller cannot pick one.
     Ambiguous(usize),
-    /// The instance list query itself failed (DB/pool error) — kept distinct
+    /// The instance list query itself failed (DB/pool error) - kept distinct
     /// from `None` so a transient failure is never reported as "not
     /// installed".
     Lookup,
@@ -202,7 +202,7 @@ pub fn instance_enabled(db: &crate::db::DbPool, package_id: &str, addon_id: &str
 }
 
 /// Availability checks for entry points OUTSIDE dispatch (a sidecar's reverse
-/// stream has no user session — the platform contract still demands every
+/// stream has no user session - the platform contract still demands every
 /// entry point verify the instance itself). Two tiers because of
 /// `disable_semantics = "drain"`: a DISABLED app refuses new work but keeps
 /// serving its running sessions, an UNINSTALLED app serves nothing.
@@ -233,11 +233,11 @@ pub(crate) mod test_support {
     /// (`lifecycle::install_native_instance`), each a deliberate shortcut for
     /// gate tests specifically, not a general install fixture:
     /// 1. The row is inserted with `is_enabled = 1`. The real path always
-    ///    inserts `0` (`lifecycle.rs:268-277`) — a freshly installed instance
+    ///    inserts `0` (`lifecycle.rs:268-277`) - a freshly installed instance
     ///    starts DISABLED. Most gate tests want an available instance by
     ///    default; a test that needs the disabled case flips it explicitly
     ///    with `db::repository::set_addon_enabled`.
-    /// 2. It bypasses `count_addon_instances`/the singleton check entirely —
+    /// 2. It bypasses `count_addon_instances`/the singleton check entirely -
     ///    it INSERTs a row directly, so it will happily create a second
     ///    instance of a `singleton = true` package. Real installs refuse that
     ///    (`lifecycle.rs:222-235`; regression-tested in
@@ -249,7 +249,7 @@ pub(crate) mod test_support {
     ///    parses `{package}-{8hex}` to recover a package id from an instance
     ///    id on the sync-remove path, does not recognize these ids as
     ///    instances of anything (see `package_of_instance_parses_instance_shape`
-    ///    in `addon/native_apps.rs`) — a test that exercises that recovery
+    ///    in `addon/native_apps.rs`) - a test that exercises that recovery
     ///    path needs a real `lifecycle::install_instance` id, not this one.
 
     /// The same, with the instance id and the package manifest spelled out.
@@ -257,7 +257,7 @@ pub(crate) mod test_support {
     /// two environments of one package are separate subjects, and a fixture
     /// that can only build one of them cannot show that. It needs the manifest
     /// because an app can be built before its package is listed in the
-    /// catalog — TentaVM is, deliberately, until its tile has a route to open.
+    /// catalog - TentaVM is, deliberately, until its tile has a route to open.
     pub(crate) fn install_app_instance(
         state: &Arc<AppState>,
         package_id: &str,
@@ -354,7 +354,7 @@ pub(crate) mod test_support {
     }
 
     /// Writes one matrix row for any subject kind and grant mode
-    /// (`"user"`/`"group"`, `"allow"`/`"deny"`) — the hierarchy tests need
+    /// (`"user"`/`"group"`, `"allow"`/`"deny"`) - the hierarchy tests need
     /// group subjects and explicit denies, which [`grant`] cannot express.
     pub(crate) fn set_permission(
         state: &Arc<AppState>,
@@ -566,7 +566,7 @@ mod tests {
         );
 
         let addon_a = test_support::install_app_instance(&state, "benchmark-studio", "a", &[]);
-        // Installed but disabled must be reported as `Disabled`, not `None` —
+        // Installed but disabled must be reported as `Disabled`, not `None` -
         // an installed-but-off app is not "not installed".
         crate::db::repository::set_addon_enabled(&state.db, &addon_a, false).expect("disable a");
         assert_eq!(

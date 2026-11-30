@@ -1,8 +1,8 @@
 // =============================================================================
-// File: protocol/ui/validation.rs — ValidationRule + StateCondition + FailurePolicy
+// File: protocol/ui/validation.rs - ValidationRule + StateCondition + FailurePolicy
 // Purpose: leaf primitives used by Handler/LocalAction (no recursive nesting
 // inside these types). FailurePolicy::Custom does carry a LocalAction reference
-// — defined in handler.rs and avoided here to keep the import graph acyclic.
+// - defined in handler.rs and avoided here to keep the import graph acyclic.
 // Schemas: catalog §1.5 (ValidationRule), protocol §10.3 (StateCondition + FailurePolicy).
 // =============================================================================
 
@@ -137,7 +137,7 @@ impl<C> Encode<C> for ValidationRule {
                     n += 1;
                 }
                 e.map(n)?;
-                // Canonical: kind(0x64..) < max(0x63..) wait — 0x63 < 0x64.
+                // Canonical: kind(0x64..) < max(0x63..) wait - 0x63 < 0x64.
                 // Recompute: "max"=0x63, "min"=0x63, "kind"=0x64. So max,min < kind.
                 // And "max" vs "min": both start 0x63; second bytes 'm'(0x6d) for both,
                 // third byte 'a'(0x61) vs 'i'(0x69). 'a' < 'i' → "max" < "min".
@@ -371,7 +371,7 @@ impl<'b, C> Decode<'b, C> for ValidationRule {
     }
 }
 
-/// Simple boolean condition over state. Non-recursive (no And/Or/Not — kept
+/// Simple boolean condition over state. Non-recursive (no And/Or/Not - kept
 /// flat so the renderer evaluation is O(1) per condition).
 #[derive(Debug, Clone, PartialEq)]
 pub enum StateCondition {

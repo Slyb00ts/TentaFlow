@@ -312,7 +312,7 @@ fn process_four_node_permission_gating_blocks_unshared_target() {
     receiver_c.command("ASSERT_NO_FLOW");
 
     // Grant receiver_c access to the ALREADY-minted flow and let the authority's
-    // backfill re-enqueue it — no new mint, no manual payload. This is the active
+    // backfill re-enqueue it - no new mint, no manual payload. This is the active
     // upgrade trigger: without the backfill the op never enters receiver_c's outbox
     // and it would never materialize. BACKFILL_GRANTS runs the same code the sync
     // repair scheduler tick runs in production.
@@ -448,7 +448,7 @@ fn process_four_node_central_only_clients_read_and_write_through_authority() {
     // IS a target). The push carries only seqs 1 and 3, so seq 3 GAPS on seq 2 at
     // the receiver and queues a per-node repair. The repair pull is where the fix
     // bites: the authority serves seq 2 REDACTED (signed chain proof, no body) so
-    // `replicated` advances past it and admits seq 3 — instead of the old hard
+    // `replicated` advances past it and admits seq 3 - instead of the old hard
     // reject that stalled the chain forever.
     authority.command(&format!("PUSH {}", replicated.node_id));
     // The push carries only `replicated-copy`, which gaps on the unsubscribed
@@ -642,7 +642,7 @@ fn process_four_node_conflict_and_repeated_fanout() {
 // conflict-free: all four nodes write the SAME `core.flow` resource concurrently
 // (each with its own value and HLC) BEFORE any exchange, then fully exchange
 // every chain. HLC-LWW must drive all four to byte-identical converged state
-// with no deadlock, no repair spin, and no HashChainMismatch — the fork bug this
+// with no deadlock, no repair spin, and no HashChainMismatch - the fork bug this
 // redesign closes would otherwise leave nodes disagreeing on the winner.
 #[test]
 fn process_four_node_concurrent_write_converges() {
@@ -701,7 +701,7 @@ fn process_four_node_concurrent_write_converges() {
             }
         }
         // A push is acked at the protocol level even when the receiver's inbox
-        // apply was deferred (ordering) — production drains the inbox on a timer,
+        // apply was deferred (ordering) - production drains the inbox on a timer,
         // so re-run the drain here to materialize any buffered op before reading.
         for node in nodes.iter_mut() {
             node.command("APPLY_INBOX");
@@ -732,7 +732,7 @@ fn process_four_node_concurrent_write_converges() {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    // The converged value must be one of the four concurrent writes — LWW picked a
+    // The converged value must be one of the four concurrent writes - LWW picked a
     // real op, not a corrupted or empty merge.
     let winner = &converged[0];
     assert!(
@@ -1083,7 +1083,7 @@ async fn handle_child_command(
             let capture = core_flow_capture_id(FLOW_ID, name);
             // Mirror production: the capture transaction that triggers a core sync
             // op ALSO writes the local row and stamps `core_resource_versions` with
-            // the same HLC. The synthetic record path skips that, so do it here —
+            // the same HLC. The synthetic record path skips that, so do it here -
             // otherwise the authoring node never registers its own write in the
             // LWW gate and would later accept an OLDER inbound op.
             local_materialize_flow(db, &capture, name)?;
@@ -1660,7 +1660,7 @@ fn seed_source_with_allowed_targets(
     // `core.flow` is a durable org-scoped core resource, so by default it
     // blanket-replicates to every trusted node. To actually gate it per-node
     // (only explicitly shared receivers), a resource-level ACL must scope it to
-    // `explicit_share` — once an ACL row exists the blanket allow yields to the
+    // `explicit_share` - once an ACL row exists the blanket allow yields to the
     // per-share checks.
     if scope_with_acl {
         repository::upsert_sync_resource_acl(

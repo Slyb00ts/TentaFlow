@@ -3,7 +3,7 @@
 // Description: A workspace's execution mode is chosen for a NODE, so a mode a
 //              peer can deliver must be offered on that peer. The regression
 //              this suite pins: the node picker only ever learned whether the
-//              LOCAL node can isolate a process — every remote row arrived
+//              LOCAL node can isolate a process - every remote row arrived
 //              without a value and the dashboard read that absence as a
 //              refusal, which made `process_sandbox` unchoosable on every peer.
 //
@@ -18,7 +18,7 @@
 //              protocol), and the assertions read the wizard's own DOM: each
 //              card of the remote node carries the state its OWN probe
 //              advertised, and a peer that reports nothing is refused with the
-//              sentence about the owner — never with a fabricated cause.
+//              sentence about the owner - never with a fabricated cause.
 //
 //              TF_E2E_PEER_BINARY selects the peer's build and TF_E2E_PEER_EXPECT
 //              (advertises|nothing) says what that build is known to report, so
@@ -149,7 +149,7 @@ async function readCard(page, mode) {
 
 // The node list is the wizard's own summary of a node: it prints the container
 // fact and the egress enforcement this Core would apply there. The option text
-// is `<name> — <fact> · <fact> · <fact>`, so the facts are returned as separate
+// is `<name> - <fact> · <fact> · <fact>`, so the facts are returned as separate
 // segments: a substring test could not tell "container runtime" from
 // "no container runtime".
 async function readNodeLabel(page, nodeId) {
@@ -165,10 +165,10 @@ async function readNodeLabel(page, nodeId) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('Code Studio — process_sandbox on a REMOTE node', () => {
+test.describe('Code Studio - process_sandbox on a REMOTE node', () => {
   test.beforeAll(async () => {
     if (!binaryExists()) {
-      test.skip(true, 'tentaflow binary not built — run cargo build');
+      test.skip(true, 'tentaflow binary not built - run cargo build');
     }
     fs.mkdirSync(ARTIFACTS, { recursive: true });
     nodeA = startBinary({
@@ -201,7 +201,7 @@ test.describe('Code Studio — process_sandbox on a REMOTE node', () => {
     expect(aId, 'the dashboard node has no mesh identity').toHaveLength(64);
     expect(bId, 'the peer node has no mesh identity').toHaveLength(64);
 
-    // Discovery is the peer's OWN announcement — the catalog is built from the
+    // Discovery is the peer's OWN announcement - the catalog is built from the
     // peer store, so nothing below can pass without it.
     await poll(async () => {
       const list = await api(pageA, 'meshNodeListRequest');
@@ -249,7 +249,7 @@ test.describe('Code Studio — process_sandbox on a REMOTE node', () => {
     await ensureNativeApp(page, 'code-studio');
 
     // Workspace creation is gated by a per-user grant, which a fresh database
-    // does not carry — without it the wizard button renders disabled.
+    // does not carry - without it the wizard button renders disabled.
     const me = await api(page, 'authMeRequest');
     const users = await api(page, 'usersListRequest');
     const mine = (users?.users ?? []).find((u) => (u.username ?? '') === (me?.username ?? 'admin'));
@@ -276,7 +276,7 @@ test.describe('Code Studio — process_sandbox on a REMOTE node', () => {
       // a peer from this tree always reports a boolean, never silence. WHICH
       // boolean depends on whether that build actually found a runtime socket,
       // so the assertion below is against the advertised value, not against
-      // `true` — the defect being pinned is the absence of an answer.
+      // `true` - the defect being pinned is the absence of an answer.
       expect(typeof advertisedContainer,
         'the peer built from this tree did not advertise a container runtime answer').toBe('boolean');
       expect(wireEgress, 'a peer that can contain workspaces must be reported as enforcing egress there')
@@ -360,9 +360,9 @@ test.describe('Code Studio — process_sandbox on a REMOTE node', () => {
 
     // The remote row carries the PEER's own answer: enabled when it reported a
     // working sandbox, and a refusal chosen from what it reported when it did
-    // not — never this node's probe standing in for the peer's. The card's note
+    // not - never this node's probe standing in for the peer's. The card's note
     // IS the translated sentence (`processSandboxNote` resolves the key through
-    // `t`), so the comparison is against the shipped bundle for `expectedKey` —
+    // `t`), so the comparison is against the shipped bundle for `expectedKey` -
     // a raw English probe sentence would not match it.
     expect(card.disabled, 'the sandbox card of the remote node').toBe(advertised !== true);
     expect(card.note, 'the sentence the picker chose for this node').toBe(expectedText);
@@ -390,7 +390,7 @@ test.describe('Code Studio — process_sandbox on a REMOTE node', () => {
       expect(remoteLabel.facts, 'the node list printed a container fact the node did not report').not.toContain(other);
     }
 
-    // The local row is still measured HERE — the peer's report cannot turn this
+    // The local row is still measured HERE - the peer's report cannot turn this
     // node's own refusal into support, nor its silence into a runtime.
     const localValue = localNode?.supportsProcessSandbox ?? null;
     expect(typeof localValue, 'the local row lost its measured value').toBe('boolean');

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>Contacts — osoba detail (K2)</title>
+<head><meta charset="UTF-8"><title>Contacts - osoba detail (K2)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"></head>
 <body>
@@ -52,7 +52,7 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>Contacts — Osoba detail (K2) — <em>flagowy mockup wzorca contributions</em></h1>
+  <h1>Contacts - Osoba detail (K2) - <em>flagowy mockup wzorca contributions</em></h1>
   <p class="lead">
     Tutaj demonstrujemy <strong>kluczowy wzorzec architektoniczny</strong>: addon Contacts <em>nic nie wie</em> o CRM, Calendar, Email, Billing.
     Wszystko po prawej i poniżej w sekcjach z tagiem <code>contrib-tag</code> jest wstrzykiwane przez inne addony przez kontrakt <code>PanelContribution</code> + <code>RelationProvider</code>.
@@ -60,13 +60,13 @@
   </p>
   <div class="rules">
     <div class="rule"><h3>Renderuje shell</h3><p>Contacts nie zwraca HTML, tylko view model: tytuł, lista pozycji, akcje, empty state. Shell renderuje przez <code>tf-*</code>.</p></div>
-    <div class="rule"><h3>Cache hosta</h3><p>Każda sekcja wchodzi z <code>MaterializedSummary</code> — instant render. Pełne dane revalidate w tle.</p></div>
-    <div class="rule"><h3>Grants per addon</h3><p>Jeśli odbiorca nie ma prawa do CRM, sekcja „Deale” się nie pojawia (zamiast pustego stanu — w ogóle).</p></div>
+    <div class="rule"><h3>Cache hosta</h3><p>Każda sekcja wchodzi z <code>MaterializedSummary</code> - instant render. Pełne dane revalidate w tle.</p></div>
+    <div class="rule"><h3>Grants per addon</h3><p>Jeśli odbiorca nie ma prawa do CRM, sekcja „Deale” się nie pojawia (zamiast pustego stanu - w ogóle).</p></div>
   </div>
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">K2</span><h2>Magda Wiśniewska — CIO @ mBank S.A.</h2><div class="desc">Sekcje na tej stronie są wstrzykiwane przez CRM, Activity, Calendar, Email, Billing — Contacts to tylko encja + relacje.</div></div>
+<div class="screen-header"><span class="num">K2</span><h2>Magda Wiśniewska - CIO @ mBank S.A.</h2><div class="desc">Sekcje na tej stronie są wstrzykiwane przez CRM, Activity, Calendar, Email, Billing - Contacts to tylko encja + relacje.</div></div>
 <div class="screen-frame">
 <div class="tf-shell">
 
@@ -148,7 +148,7 @@
       <div class="text-sm text-2">CIO · <a>mBank S.A.</a> · Warszawa</div>
       <div class="flex gap-md mt-sm text-sm text-2">
         <span class="flex align-center gap-sm"><svg class="icon icon-sm text-3"><use href="#i-at"/></svg>m.wisniewska@mbank.pl</span>
-        <span class="flex align-center gap-sm"><svg class="icon icon-sm text-3"><use href="#i-phone"/></svg>+48 22 829 ••• <span class="text-3">(ukryte — RODO)</span></span>
+        <span class="flex align-center gap-sm"><svg class="icon icon-sm text-3"><use href="#i-phone"/></svg>+48 22 829 ••• <span class="text-3">(ukryte - RODO)</span></span>
         <span class="flex align-center gap-sm"><svg class="icon icon-sm text-3"><use href="#i-globe"/></svg>linkedin.com/in/mwisniewska</span>
       </div>
     </div>
@@ -210,7 +210,7 @@
         <div class="tl-dot accent"><svg class="icon"><use href="#i-message"/></svg></div>
         <div class="tl-body">
           <div class="tl-head"><span class="who">Anna Kowalska</span><span class="action">dodała notatkę</span><span class="contrib-tag activity">activity</span><span class="when">9 dni temu</span></div>
-          <div class="tl-content">Telefon — Magda potwierdza budżet 120k na CBA migrację. Chce widoku miesięcznego raportowania w nowym CBA.</div>
+          <div class="tl-content">Telefon - Magda potwierdza budżet 120k na CBA migrację. Chce widoku miesięcznego raportowania w nowym CBA.</div>
         </div>
       </div>
 
@@ -224,7 +224,7 @@
       <div class="tl-item">
         <div class="tl-dot success"><svg class="icon"><use href="#i-calendar"/></svg></div>
         <div class="tl-body">
-          <div class="tl-head"><span class="who">Anna Kowalska</span><span class="action">spotkanie 1:1 — przegląd Q1 (45 min)</span><span class="contrib-tag calendar">calendar</span><span class="when">3 tyg. temu</span></div>
+          <div class="tl-head"><span class="who">Anna Kowalska</span><span class="action">spotkanie 1:1 - przegląd Q1 (45 min)</span><span class="contrib-tag calendar">calendar</span><span class="when">3 tyg. temu</span></div>
         </div>
       </div>
 

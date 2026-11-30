@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/schema-windows.js — the windows over message patterns: add, new version, compatibility, withdraw, delete =====
+// ===== File: modules/tentabus/schema-windows.js - the windows over message patterns: add, new version, compatibility, withdraw, delete =====
 //
 // What the server does, which each window states before anyone confirms
 // (tentaflow-core/src/bus/schema_registry/registry.rs):
@@ -10,7 +10,7 @@
 //     existing version adds nothing (the server answers that version);
 //   - topics check with the newest version that is not withdrawn; when every
 //     version is withdrawn, or the whole pattern is, they keep checking with
-//     the newest one — withdrawing never switches checking off;
+//     the newest one - withdrawing never switches checking off;
 //   - a withdrawn pattern takes no new version and cannot be chosen for a
 //     topic; its versions can still be read and downloaded;
 //   - a pattern a topic uses cannot be deleted.
@@ -72,7 +72,7 @@ const byteLength = (text) => new TextEncoder().encode(String(text)).length;
 /**
  * Why a new pattern's name cannot be used, or `null` when it can: `empty`,
  * `invalid` (characters outside `[A-Za-z0-9._-]` or longer than 128 bytes) or
- * `taken` (a pattern of that name exists — the server would add a version to it).
+ * `taken` (a pattern of that name exists - the server would add a version to it).
  */
 export function subjectNameProblem(name, existingNames = []) {
   const text = String(name || '').trim();
@@ -171,7 +171,7 @@ function deepEqual(a, b) {
 }
 
 /**
- * How a new JSON Schema text differs from the newest version, in words — the
+ * How a new JSON Schema text differs from the newest version, in words - the
  * top-level fields added, removed and made (not) required. `null` when either
  * text is not a JSON object (another format, or text still being written).
  */
@@ -214,7 +214,7 @@ function profileSets(text) {
 }
 
 /**
- * How a new HL7 v2 profile text differs from the newest version, in words —
+ * How a new HL7 v2 profile text differs from the newest version, in words -
  * the required segments and fields added and removed (a required field makes
  * its segment required, so both are named). `null` when either text is not a
  * profile object.
@@ -280,7 +280,7 @@ function xsdElements(text) {
 }
 
 /**
- * How a new XSD differs from the newest version, in words — the elements of
+ * How a new XSD differs from the newest version, in words - the elements of
  * its content model added, removed and made (not) required. `null` when
  * either text is not an XSD this screen can read.
  */
@@ -321,8 +321,8 @@ function hl7Items(rest) {
 }
 
 /**
- * What the new version of an HL7 v2 profile asks for beyond the old one — the
- * server's refusal under "nowe programy przeczytają stare wiadomości" —
+ * What the new version of an HL7 v2 profile asks for beyond the old one - the
+ * server's refusal under "nowe programy przeczytają stare wiadomości" -
  * `{ segments, fields, items }`, or `null` for any other refusal. Dropping
  * these from the required lists is the fix `dropRequired` applies.
  */
@@ -428,7 +428,7 @@ function requirementReason(side, { segments, fields, elements }, n) {
 
 /**
  * The reason a new version breaks the compatibility, in words, with what to
- * do about it — `{ reason, fix }` — or `null` for a reason this screen does
+ * do about it - `{ reason, fix }` - or `null` for a reason this screen does
  * not know. `newText` tells the direction where the server's sentence does
  * not: under "w obie strony" both directions are checked with the same words.
  */
@@ -807,8 +807,8 @@ function refusalReasonOf(schemaType, serverText) {
 
 /**
  * The refusal of an added pattern or version as markup: a bold first line
- * (`title`), what happened in words and — for a reason the screen could not
- * put in words, or a text the server could not read — the server's own
+ * (`title`), what happened in words and - for a reason the screen could not
+ * put in words, or a text the server could not read - the server's own
  * sentence in a folded block. `compatibility` is the pattern's. `latest` =
  * `{ version, text }` of the newest version: a one-click fix that would only
  * bring that text back is not offered.
@@ -883,7 +883,7 @@ export function effectiveVersion(subjectDeprecated, versions) {
   return (active[active.length - 1] || latest).version;
 }
 
-/** "topik wizyty" / "topiki a i b" — who checks with the pattern, for a sentence. */
+/** "topik wizyty" / "topiki a i b" - who checks with the pattern, for a sentence. */
 function topicsPhrase(topics) {
   return T('schemas.topics_phrase', { topics: listText(topics), n: topics.length });
 }
@@ -927,8 +927,8 @@ export function subjectDeprecateImpact({ usedByTopics }) {
 }
 
 /**
- * What "Dodaj wzór" did, from the server's answer: a new pattern, or — when a
- * pattern of that name appeared after the list was read — a version added to
+ * What "Dodaj wzór" did, from the server's answer: a new pattern, or - when a
+ * pattern of that name appeared after the list was read - a version added to
  * it, or nothing at all when that version already had the same text.
  */
 export function addedNotice({ subject, schemaType, version, deduplicated }) {
@@ -956,7 +956,7 @@ const TEXT_ERRORS = { empty: 'schemas.text_empty', too_big: 'schemas.text_too_bi
  * nothing to say (another format, no rules, a text that lists no fields);
  * else `{ gone: [{ name, topics }], renames: [{ from, to }] }` where `renames`
  * are the gone names whose only difference from a field of the new version is
- * a refused character — the case a correction of a stored text creates — unless
+ * a refused character - the case a correction of a stored text creates - unless
  * `oldText` (the stored version, as it is) also has the cleaned name as a field. `gone`
  * is left empty when the new text is not a closed list of fields (it may still
  * carry the field some other way); `renames` are certain either way.
@@ -1146,7 +1146,7 @@ const textMarked = (win) => win.querySelector('[data-role="text"]').hasAttribute
 /**
  * "Dodaj wzór". `ctx` = `{ instanceId, schemaTypes, existingNames(),
  * register(request), describeError, onAdded({ subject, schemaType, version,
- * deduplicated }) }` — `existingNames()` is asked on every check, so a list
+ * deduplicated }) }` - `existingNames()` is asked on every check, so a list
  * reloaded while the window is open counts. The server's answer, not the
  * window, says what was added: a name taken meanwhile gets a version.
  */
@@ -1228,7 +1228,7 @@ export function openSchemaAdd(ctx) {
  * "Nowa wersja". `ctx` = `{ instanceId, subject: <list row>, latestText,
  * draftText, register(request), describeError, onAdded({ version,
  * deduplicated, oldSpellingKept, oldSpellingKeptTotal, ruleRename, ruleRenameDeclined }), onDraft(text), loadRules(), renameRules(renames) }`
- * — `draftText` is a refused text kept from the last attempt (else the newest
+ * - `draftText` is a refused text kept from the last attempt (else the newest
  * version's text is the starting point); `onDraft` receives the text whenever
  * the window closes without adding. A newest text that holds refused characters
  * (stored before the registry refused them) starts WITHOUT them, with a notice of

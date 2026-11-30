@@ -1,12 +1,12 @@
-// ===== File: deepseek_v4_attention_gpu.rs — pełna ścieżka uwagi na GPU =====
+// ===== File: deepseek_v4_attention_gpu.rs - pełna ścieżka uwagi na GPU =====
 //
 // To jest test złożenia, nie pojedynczych kroków. Każdy kernel ma już swój test
 // złoty, a każdy fragment matematyki referencję przypiętą do implementacji
-// autorów modelu — tu sprawdzamy KOLEJNOŚĆ, bufory i przepływ danych między
+// autorów modelu - tu sprawdzamy KOLEJNOŚĆ, bufory i przepływ danych między
 // nimi, czyli miejsce, gdzie te pierwsze dwa poziomy niczego nie złapią.
 //
 // Wejście i oczekiwane wyjście pochodzą z `tools/deepseek_v4_oracle.py`
-// policzonego na prawdziwych wagach warstwy 2 — warstwie o stopniu kompresji 4,
+// policzonego na prawdziwych wagach warstwy 2 - warstwie o stopniu kompresji 4,
 // czyli z kompresorem I indekserem, najbogatszym wariancie tej architektury.
 
 use std::path::PathBuf;
@@ -129,7 +129,7 @@ fn upload_f16(dev: &dyn Device, values: &[f32]) -> DevBuffer {
     buf
 }
 
-/// Częstotliwości rope z interpolacją YaRN — warstwa 2 ma kompresję, więc używa
+/// Częstotliwości rope z interpolacją YaRN - warstwa 2 ma kompresję, więc używa
 /// bazy 160000 i skalowania.
 fn rope_freqs(dim: usize, base: f32, original_seq_len: usize, factor: f32) -> Vec<f32> {
     let mut freqs: Vec<f32> = (0..dim / 2)

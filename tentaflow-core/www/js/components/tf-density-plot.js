@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-density-plot.js
-// Description: <tf-density-plot> — the density matrix ρ of plan §13.6
+// Description: <tf-density-plot> - the density matrix ρ of plan §13.6
 //              (mockup Q15 "Macierz gęstości"): the real or the imaginary part
 //              of a Hermitian matrix, as a HEAT grid or as the classic CITY
 //              plot of isometric bars.
@@ -18,7 +18,7 @@
 //              the same picture, and the caller decides which it has (§13.6
 //              draws the full matrix up to 6 qubits and pairs above).
 //
-//  Properties: matrix — {dim, rho, labels?}, labels — i18n dict.
+//  Properties: matrix - {dim, rho, labels?}, labels - i18n dict.
 //  Attributes: part ("re" | "im"), mode ("heat" | "city"), size.
 //
 // Example: plot.matrix = { dim: 4, rho: pair.rho, labels: ['00','01','10','11'] };
@@ -35,7 +35,7 @@ const DEFAULT_LABELS = {
 };
 
 // ---------------------------------------------------------------------------
-// Reading the matrix — pure
+// Reading the matrix - pure
 // ---------------------------------------------------------------------------
 
 /// The wire carries a matrix as `Vec<[f64; 2]>`; a simulator hands back the
@@ -93,7 +93,7 @@ export function basisLabels(dim) {
 }
 
 /// Isometric placement of the city plot. `unit` is the footprint of one bar,
-/// and a bar's height is its value against the peak — signed, because ρ has
+/// and a bar's height is its value against the peak - signed, because ρ has
 /// negative entries and a city of absolute values would hide them.
 export function cityLayout(cells, dim, { size = DEFAULT_SIZE, peak = 1 } = {}) {
   const n = Math.max(1, Number(dim) || 1);

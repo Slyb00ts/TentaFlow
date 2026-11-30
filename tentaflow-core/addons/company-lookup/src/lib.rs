@@ -65,7 +65,7 @@ pub extern "C" fn on_request(
             "lookup_by_regon" => handle_lookup_by_regon(&params),
             "lookup_many_by_nip" => handle_lookup_many_by_nip(&params),
             "lookup_company" => handle_lookup_company(&params),
-            _ => json!({"ok": false, "error": format!("Nieznane narzedzie: {}", tool_name)}),
+            _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
         }
     };
 
@@ -108,7 +108,7 @@ fn handle_lookup_company(params: &Value) -> Value {
         9 | 14 => handle_lookup_by_regon(
             &json!({"regon": identifier, "date": params.get("date").cloned().unwrap_or(Value::Null)}),
         ),
-        _ => error("Identifier musi byc NIP-em albo REGON-em"),
+        _ => error("Identifier musi być NIP-em albo REGON-em"),
     }
 }
 
@@ -230,10 +230,10 @@ fn request_json(url: &str) -> Result<Value, String> {
         body: None,
     })?;
     if response.status < 200 || response.status >= 300 {
-        return Err(format!("API MF zwrocilo HTTP {}", response.status));
+        return Err(format!("API MF zwróciło HTTP {}", response.status));
     }
     serde_json::from_str(&response.body)
-        .map_err(|e| format!("API MF zwrocilo niepoprawny JSON: {}", e))
+        .map_err(|e| format!("API MF zwróciło niepoprawny JSON: {}", e))
 }
 
 fn normalize_entry(entry: &Value) -> Value {
@@ -296,7 +296,7 @@ fn read_identifier(
     let raw = read_any_string(params, key).ok_or("Brak wymaganego identyfikatora")?;
     let value = digits_only(&raw);
     if value.len() < min_len || value.len() > max_len {
-        return Err("Identyfikator ma niepoprawna dlugosc");
+        return Err("Identyfikator ma niepoprawną długość");
     }
     Ok(value)
 }
@@ -306,7 +306,7 @@ fn read_regon(params: &Value) -> Result<String, &'static str> {
     let value = digits_only(&raw);
     match value.len() {
         9 | 14 => Ok(value),
-        _ => Err("REGON musi miec 9 albo 14 cyfr"),
+        _ => Err("REGON musi mieć 9 albo 14 cyfr"),
     }
 }
 
@@ -333,10 +333,10 @@ fn read_nip_list(params: &Value) -> Result<Vec<String>, &'static str> {
         return Err("Parametr nips jest wymagany");
     }
     if nips.len() > MAX_BATCH_SIZE {
-        return Err("Jedno wywolanie moze zawierac maksymalnie 30 numerow NIP");
+        return Err("Jedno wywołanie może zawierać maksymalnie 30 numerów NIP");
     }
     if nips.iter().any(|v| v.len() != 10) {
-        return Err("Kazdy NIP musi miec 10 cyfr");
+        return Err("Każdy NIP musi mieć 10 cyfr");
     }
     Ok(nips)
 }
@@ -348,7 +348,7 @@ fn read_date(params: &Value) -> Result<String, &'static str> {
             if is_valid_date(&date) {
                 Ok(date)
             } else {
-                Err("Data musi miec format YYYY-MM-DD")
+                Err("Data musi mieć format YYYY-MM-DD")
             }
         }
         _ => Ok(today_utc()),

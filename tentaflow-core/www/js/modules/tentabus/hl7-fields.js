@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/hl7-fields.js — the HL7 v2 fields the data-hiding window offers, by address =====
+// ===== File: modules/tentabus/hl7-fields.js - the HL7 v2 fields the data-hiding window offers, by address =====
 //
 // An HL7 v2 topic has no registry pattern that lists its fields (the profile
 // holds the required ones only), so the window of a data-hiding rule offers
@@ -11,7 +11,7 @@
 // The server lists EVERY position a message carries, empty or not
 // (`Hl7V2Format::list_fields`), and a writing rule refuses any position that is
 // not allowed. So a writing rule built from the named fields alone would refuse
-// the positions nobody named — PID-1, PID-4, PV1-1, EVN-1 and so on — and with
+// the positions nobody named - PID-1, PID-4, PV1-1, EVN-1 and so on - and with
 // them every real message. The positions the standard defines for the segments
 // below are therefore "implicit" for WRITING rules only: a new rule allows them
 // without listing them as rows, a stored rule that leaves one out keeps leaving

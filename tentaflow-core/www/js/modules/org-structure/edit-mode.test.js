@@ -623,7 +623,7 @@ test('"Zapisz zmiany" is one dry run and one apply of the whole draft, and then 
   OrgStructureScreen.unmount();
 });
 
-test('"Odrzuć zmiany" asks, empties the draft and writes nothing — and can itself be undone', async () => {
+test('"Odrzuć zmiany" asks, empties the draft and writes nothing - and can itself be undone', async () => {
   await enterEdit();
   drop('p-tester', 'p-sales');
   await settle();

@@ -1,8 +1,8 @@
-# ===== File: rotquant.mojo — Walsh-Hadamard rotation + low-bit KV quantizer =====
+# ===== File: rotquant.mojo - Walsh-Hadamard rotation + low-bit KV quantizer =====
 # TurboQuant-class rotational KV quantization (SPEC.md §5.5). The Walsh-Hadamard
 # transform R = H/sqrt(d) is orthogonal AND self-inverse (R^2 = I), so for
 # attention scores (R·q)·(R·k) = q·k: K is stored ROTATED+quantized and only q
-# is rotated once at read time — no inverse-rotate for K. V is stored
+# is rotated once at read time - no inverse-rotate for K. V is stored
 # rotated+quantized and the attention output accumulator is inverse-rotated once
 # per (seq,head) at the end. Rotation decorrelates the head-dim coordinates and
 # spreads outlier energy, so scalar low-bit (3/4-bit) quantization of the

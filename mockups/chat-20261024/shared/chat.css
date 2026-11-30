@@ -1,5 +1,5 @@
 /* =============================================================================
-   chat.css — Chat screen (text + audio) on top of shared/styles.css tokens.
+   chat.css - Chat screen (text + audio) on top of shared/styles.css tokens.
    Layout adapts to the width of the .app container (not the viewport), so the
    same markup renders in the desktop frame, the 390 px phone frame and a real phone.
    ============================================================================= */

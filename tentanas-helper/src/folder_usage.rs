@@ -4,7 +4,7 @@
 //! A folder of an array is one directory name under the union, and mergerfs
 //! spreads it over every data disk and the cache: `media/filmy` is
 //! `<branch>/filmy` on each branch that has files of it. Its usage is the sum
-//! over those branches, which only a walk can give — XFS and ext4 keep no
+//! over those branches, which only a walk can give - XFS and ext4 keep no
 //! per-directory total unless project quotas were set up when the branch was
 //! mounted, and the branches are mounted without them.
 //!
@@ -21,7 +21,7 @@
 //! reported OVER BUDGET, never as the part that was counted: a partial sum
 //! reads exactly like a smaller folder. An entry that cannot be read (an I/O
 //! error on a failing disk) makes its folder UNREADABLE for the same reason.
-//! An entry removed while the walk runs is simply gone — the measurement is a
+//! An entry removed while the walk runs is simply gone - the measurement is a
 //! point-in-time reading of a live tree, as `du`'s is.
 //!
 //! Every name is charged as its directory is READ, so one huge directory
@@ -138,8 +138,8 @@ enum ListGap {
 /// Every name in the directory `fd`, `.` and `..` left out.
 ///
 /// Each name is charged to `budget` AS IT IS READ (critic wave 7, MINOR 7):
-/// one huge directory would otherwise be read whole — unbounded in memory
-/// and time — before the walk charged a single entry. A name charged here is
+/// one huge directory would otherwise be read whole - unbounded in memory
+/// and time - before the walk charged a single entry. A name charged here is
 /// not charged again when the walk visits it. The deadline is read with the
 /// budget, so a directory the size of the budget cannot outlast it either.
 fn list(fd: i32, budget: &mut Budget) -> Result<Vec<CString>, ListGap> {
@@ -218,7 +218,7 @@ pub(crate) fn device_of(path: &Path) -> Result<u64, String> {
 
 /// Allocated bytes of `<branch>/<folder>`, or why there is no figure.
 ///
-/// A folder the branch does not hold is 0 on it — mergerfs creates a folder
+/// A folder the branch does not hold is 0 on it - mergerfs creates a folder
 /// on a disk only when a file of it lands there, so that is the normal case
 /// for a new disk, not a gap.
 pub(crate) fn folder_bytes(branch: &Path, folder: &str, budget: &mut Budget) -> Result<u64, Gap> {
@@ -296,7 +296,7 @@ pub(crate) fn folder_bytes(branch: &Path, folder: &str, budget: &mut Budget) -> 
                 // was judged: never descended into (defence in depth; the
                 // branches are invisible from the host namespace). And the
                 // folder has no figure: what the judged directory held was
-                // not counted, so any sum would be low without saying so —
+                // not counted, so any sum would be low without saying so -
                 // the same answer as the top-level swap above (critic wave 8,
                 // MINOR 6).
                 return Err(Gap::Unreadable);
@@ -326,7 +326,7 @@ mod tests {
     static NEXT: AtomicU64 = AtomicU64::new(0);
 
     thread_local! {
-        /// Runs between a child directory's `fstatat` and its `openat` — the
+        /// Runs between a child directory's `fstatat` and its `openat` - the
         /// window a swap races into. Per thread, so parallel tests never see
         /// each other's hook.
         static BEFORE_CHILD_OPEN: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> =
@@ -368,7 +368,7 @@ mod tests {
 
     /// The figure is `du`'s: allocation of every file AND directory under the
     /// folder, a second link of a file counted once, and a symlink counted as
-    /// the link it is — its target (here a big file outside the folder) is
+    /// the link it is - its target (here a big file outside the folder) is
     /// never followed.
     #[test]
     fn a_folder_counts_allocation_once_per_inode_and_never_follows_a_link() {
@@ -398,8 +398,8 @@ mod tests {
         assert_eq!(folder_bytes(&branch, "muzyka", &mut roomy()), Ok(0));
     }
 
-    /// Running out inside a folder is OVER BUDGET — the part counted so far is
-    /// never returned as the folder's size — and the budget stays spent for
+    /// Running out inside a folder is OVER BUDGET - the part counted so far is
+    /// never returned as the folder's size - and the budget stays spent for
     /// every folder after it.
     #[test]
     fn a_folder_the_budget_runs_out_in_has_no_figure() {
@@ -431,7 +431,7 @@ mod tests {
 
     /// Critic wave 7, MINOR 7: a directory is charged while it is READ, so a
     /// huge one stops at the budget instead of being listed whole first, and
-    /// each name is charged once — listed, not again when visited.
+    /// each name is charged once - listed, not again when visited.
     #[test]
     fn a_huge_directory_is_charged_while_it_is_read() {
         let branch = scratch("huge");
@@ -463,7 +463,7 @@ mod tests {
     }
 
     /// Critic wave 7, MINOR 7: a descriptor is used only if it is the entry
-    /// that was judged — same device and inode as its `fstatat`.
+    /// that was judged - same device and inode as its `fstatat`.
     #[test]
     fn a_directory_is_entered_only_if_it_is_the_one_judged() {
         let branch = scratch("same");
@@ -527,7 +527,7 @@ mod tests {
     }
 
     /// A folder is summed over every branch; one branch it cannot be read on,
-    /// or one the budget runs out on, leaves the folder with NO figure — never
+    /// or one the budget runs out on, leaves the folder with NO figure - never
     /// with the other branches' share passed off as the whole.
     #[test]
     fn a_folder_is_summed_over_branches_and_all_or_nothing() {

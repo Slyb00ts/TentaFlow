@@ -1,5 +1,5 @@
 {
-  "_comment": "Deterministic agent orchestration demo (NOT seeded — import via Flow Builder). Parent agent fans out N sub-agents in the background (spawn), polls their status in a watch loop region (subagent_status -> interval -loop_back-> subagent_status) until every child is terminal, then awaits the results, combines them and outputs. Nodes spaced 360px on x; the watch region sits on y=160 so its loop_back reads clearly under the main lane. Validates R1-R11.",
+  "_comment": "Deterministic agent orchestration demo (NOT seeded - import via Flow Builder). Parent agent fans out N sub-agents in the background (spawn), polls their status in a watch loop region (subagent_status -> interval -loop_back-> subagent_status) until every child is terminal, then awaits the results, combines them and outputs. Nodes spaced 360px on x; the watch region sits on y=160 so its loop_back reads clearly under the main lane. Validates R1-R11.",
   "nodes": [
     {"id": "t1", "type": "trigger", "position": {"x": 0, "y": 0}, "config": {}},
     {"id": "c0", "type": "agent_context", "position": {"x": 360, "y": 0},

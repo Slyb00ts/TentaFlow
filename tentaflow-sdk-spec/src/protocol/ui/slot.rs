@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/slot.rs — SlotDecl + slot enums + StateEntry (§6.2)
+// File: protocol/ui/slot.rs - SlotDecl + slot enums + StateEntry (§6.2)
 // Purpose: PanelShell's slot declarations, default-state/cache/visibility
 // policies, and the tuple (path, value) used for initial_state and
 // state_overlay arrays.

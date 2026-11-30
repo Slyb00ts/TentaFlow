@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Wiedza: Pliki (W04)</title>
+<title>TentaFlow - Projekty · Wiedza: Pliki (W04)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* Drobiazgi ekranowe — brak w shared CSS */
+  /* Drobiazgi ekranowe - brak w shared CSS */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
 
   .files-layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
@@ -24,7 +24,7 @@
   .file-head .fh-meta span { display: inline-flex; align-items: center; gap: 5px; }
   .file-head .fh-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 
-  /* Drzewo — status per plik + menu ⋯ */
+  /* Drzewo - status per plik + menu ⋯ */
   .file-tree .ft-item { position: relative; }
   .file-tree .ft-item .ft-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ft-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
@@ -406,7 +406,7 @@
               <div class="ce-body">
                 <div class="ce-gutter">1<br>2<br>3<br>4<br>5<br>6<br>7<br>8<br>9<br>10<br>11<br>12<br>13<br>14<br>15<br>16<br>17<br>18<br>19<br>20<br>21<br>22<br>23<br>24<br>25<br>26<br>27<br>28<br>29<br>30<br>31<br>32<br>33<br>34<br>35</div>
 <div class="ce-code"><span class="com">// =============================================================================</span>
-<span class="com">// Plik: client.ts — klient HTTP portalu B2B</span>
+<span class="com">// Plik: client.ts - klient HTTP portalu B2B</span>
 <span class="com">// Opis: obsługa tokenu, ponawianie 401 i typowane odpowiedzi API.</span>
 <span class="com">// =============================================================================</span>
 <span class="kw">import</span> { getAuthToken, refreshToken } <span class="kw">from</span> <span class="str">"./auth"</span>;
@@ -452,7 +452,7 @@
                 Pliki repozytorium są dzielone na <b>chunki</b> i zapisywane w bazie wiedzy projektu. Agenci i chat
                 korzystają z nich jako kontekstu. Wybierz plik w drzewie, aby go podejrzeć. Akcją <b>„Wyklucz z indeksu"</b>
                 pominiesz plik przy kolejnej indeksacji (np. wygenerowany kod), a <b>„Indeksuj ponownie"</b> przetworzy go jeszcze raz.
-                Zmiany w repozytorium pobierzesz przyciskiem <b>Odśwież</b> (fetch + delta) — reindeksowane są tylko zmienione pliki.
+                Zmiany w repozytorium pobierzesz przyciskiem <b>Odśwież</b> (fetch + delta) - reindeksowane są tylko zmienione pliki.
               </div>
             </div>
           </div>

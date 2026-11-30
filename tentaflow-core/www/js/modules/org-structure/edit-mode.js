@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/org-structure/edit-mode.js
 // Description: The edit mode of the Drzewo tab ("Edytuj strukturę", mockup F02),
-//   plugged in through `registerEditEntry` — it exists only for `org.admin`.
+//   plugged in through `registerEditEntry` - it exists only for `org.admin`.
 //   Changes are a DRAFT: every action adds operations to it (edit-draft.js), the
 //   canvas draws the structure the draft would leave (a dry run answers with it),
 //   and "Zapisz zmiany" saves the whole draft in one atomic batch. Around the
@@ -12,7 +12,7 @@
 //   "Cofnij" on each row and the rule that refused a row named on it.
 //
 //   A future day is a planned reorganization: the draft is saved as a change set
-//   of the Historia tab (history-api.js) — or as batch operations dated that day —
+//   of the Historia tab (history-api.js) - or as batch operations dated that day -
 //   and Historia can hand a stored reorganization back to be edited here
 //   (history-bridge.js). Leaving the mode, the screen or the page with unsaved
 //   changes asks first.
@@ -96,7 +96,7 @@ export function openEditMode(api, transport = ApiBinary, preset = null) {
 
   const errorText = (err) => actions.errorText(err);
 
-  // What the canvas draws: the draft's preview, or — while "Stan na dziś" is chosen — the structure without it.
+  // What the canvas draws: the draft's preview, or - while "Stan na dziś" is chosen - the structure without it.
   function drawCanvas() {
     const view = ed.showLive ? ed.today : draft.preview?.view ?? ed.live;
     if (!view || view === ed.drawn) return;

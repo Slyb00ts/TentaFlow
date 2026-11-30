@@ -1,4 +1,4 @@
-// ============ File: legal/rodo_generator.rs — F2 P8.b RODO PDF generator =====
+// ============ File: legal/rodo_generator.rs - F2 P8.b RODO PDF generator =====
 //
 // End-to-end generator for a single RODO/GDPR document:
 //   1. validate caller membership in the target org (org isolation invariant),
@@ -11,7 +11,7 @@
 //      `db::legal_documents::insert` (UUIDv4 id minted in the repo),
 //   7. emit a B-class audit_log row (`legal.generate`).
 //
-// Error reason strings are static and carry no caller / org input — a denied
+// Error reason strings are static and carry no caller / org input - a denied
 // request from org A cannot leak the existence (or non-existence) of resources
 // belonging to org B through the error surface.
 
@@ -32,7 +32,7 @@ use crate::services::legal::types::RodoVariant;
 const DEFAULT_RETENTION_FRAMES_DAYS: u32 = 7;
 const DEFAULT_RETENTION_RECORDINGS_DAYS: u32 = 30;
 
-// Default data-category list. Polish wording — matches the legal templates.
+// Default data-category list. Polish wording - matches the legal templates.
 const DEFAULT_DATA_CATEGORIES: &[&str] = &[
     "wizerunek (obraz twarzy zarejestrowany przez kamerę monitoringu)",
     "sylwetka oraz cechy postury widoczne na obrazie",
@@ -57,7 +57,7 @@ const DEFAULT_RECIPIENTS: &[(&str, &str)] = &[
     ),
 ];
 
-// Embedded DejaVu Sans family — vendored under `assets/fonts/dejavu/` so PDF
+// Embedded DejaVu Sans family - vendored under `assets/fonts/dejavu/` so PDF
 // generation does not depend on system fonts (deterministic in CI, in Docker,
 // and on operator laptops without DejaVu installed).
 const FONT_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/dejavu/DejaVuSans.ttf");
@@ -66,7 +66,7 @@ const FONT_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/dejavu/DejaVuSa
 const FONT_BOLD_ITALIC: &[u8] =
     include_bytes!("../../../assets/fonts/dejavu/DejaVuSans-BoldOblique.ttf");
 
-// Handlebars sources — embedded so the binary is self-contained and the
+// Handlebars sources - embedded so the binary is self-contained and the
 // strict-mode renderer can never fail because of a missing file on disk.
 const TPL_SHORT: &str = include_str!("../../../templates/legal/rodo_short.hbs");
 const TPL_STANDARD: &str = include_str!("../../../templates/legal/rodo_standard.hbs");
@@ -191,7 +191,7 @@ pub fn generate(
     let (frames_days, recordings_days) = parse_retention(org.retention_policy_json.as_deref());
 
     // Build the render context. Address comes out of the org row name field
-    // for the moment — the table does not carry a separate address column yet,
+    // for the moment - the table does not carry a separate address column yet,
     // so we render the org name twice (header + address) until the schema
     // grows one. dpo_email is empty string when absent so the {{#if}} branch
     // in the full template stays falsey.
@@ -223,7 +223,7 @@ pub fn generate(
     };
 
     // d) Pick the template body. e/f) Strict mode rejects missing placeholders
-    // — a typo in the template surfaces as a render error, not as silent "".
+    // - a typo in the template surfaces as a render error, not as silent "".
     let template = match input.variant {
         RodoVariant::Short => TPL_SHORT,
         RodoVariant::Standard => TPL_STANDARD,
@@ -286,7 +286,7 @@ pub fn generate(
     })?;
 
     // k) Best-effort audit emit. A failed audit insert must not break the
-    // generate flow — the document is already persisted at this point.
+    // generate flow - the document is already persisted at this point.
     let _ = audit_emit_generate(
         conn,
         &input.org_id,
@@ -308,7 +308,7 @@ pub fn generate(
 /// Async wrapper around [`generate`] for use from Tokio handlers.
 ///
 /// The sync version blocks on Handlebars rendering, PDF layout (genpdf), and
-/// blocking file I/O — all of which would stall a Tokio worker thread if
+/// blocking file I/O - all of which would stall a Tokio worker thread if
 /// awaited from `async` code. This wrapper offloads the whole pipeline to a
 /// blocking pool via `tokio::task::spawn_blocking`.
 ///
@@ -397,7 +397,7 @@ fn parse_retention(json_blob: Option<&str>) -> (u32, u32) {
 }
 
 fn format_iso_date(now_ms: i64) -> String {
-    // YYYY-MM-DD only — keep the doc body locale-neutral and stable.
+    // YYYY-MM-DD only - keep the doc body locale-neutral and stable.
     let secs = now_ms / 1000;
     let dt =
         chrono::DateTime::<chrono::Utc>::from_timestamp(secs, 0).unwrap_or_else(chrono::Utc::now);
@@ -413,14 +413,14 @@ fn build_pdf_path(
     // containment proof is the component walk + `starts_with` below; this is a
     // cheap first gate that rejects anything with a path separator, `.`, or
     // other funny business before we build a path from it. It intentionally
-    // accepts BOTH UUIDs and the seeded default org id (`org-default`) — the
+    // accepts BOTH UUIDs and the seeded default org id (`org-default`) - the
     // old UUIDv4-only check hard-failed every non-UUID org, so RODO generation
     // was impossible on a default install.
     if !is_safe_org_id(org_id) {
         return Err(RodoGenerationError::PathTraversal);
     }
 
-    // Ensure the root exists before canonicalize() — canonicalize() errors on
+    // Ensure the root exists before canonicalize() - canonicalize() errors on
     // a missing path. The org-scoped subdir is intentionally NOT created here:
     // if the containment proof below were to fail (it cannot once `org_id` is
     // UUIDv4, but the check is still made), no stray directory must remain
@@ -508,7 +508,7 @@ fn render_pdf(text: &str, _variant: RodoVariant) -> Result<Vec<u8>, RodoGenerati
         if trimmed.is_empty() {
             continue;
         }
-        // Detect section headings — short lines in ALL CAPS or starting with
+        // Detect section headings - short lines in ALL CAPS or starting with
         // a digit + period (e.g. "1. ADMINISTRATOR …"). Rendered bold.
         let is_heading = trimmed.lines().count() == 1
             && (trimmed
@@ -562,7 +562,7 @@ fn audit_emit_generate(
     .to_string();
 
     // Compute the Merkle chain pair the same way `audit_log_with_risk` and
-    // `repository::log_audit_full` do — every audit row in the system must
+    // `repository::log_audit_full` do - every audit row in the system must
     // participate in the F1b P4 hash chain.
     let timestamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
     let action = "legal.generate";
@@ -732,7 +732,7 @@ mod tests {
     #[test]
     fn path_traversal_org_id_cannot_escape() {
         // A non-UUIDv4 `org_id` must be refused by the path builder before
-        // the row is even consulted — defence in depth in case a future
+        // the row is even consulted - defence in depth in case a future
         // schema migration drops the org_id format constraint.
         let res = build_pdf_path(
             std::env::temp_dir().as_path(),
@@ -752,10 +752,10 @@ mod tests {
         let root_path = sandbox.path().join("legal-root");
         std::fs::create_dir_all(&root_path).unwrap();
 
-        // Bad org_id with traversal segments — must be rejected up-front.
+        // Bad org_id with traversal segments - must be rejected up-front.
         let res = build_pdf_path(&root_path, "../escape", 1_700_000_000_000);
         assert!(matches!(res, Err(RodoGenerationError::PathTraversal)));
-        // The would-be traversal target `<sandbox>/escape` must not exist —
+        // The would-be traversal target `<sandbox>/escape` must not exist -
         // nothing in this test touched it.
         let leaked = sandbox.path().join("escape");
         assert!(
@@ -764,9 +764,9 @@ mod tests {
             leaked
         );
 
-        // An org_id with a separator/dot is unsafe and rejected up-front — no
+        // An org_id with a separator/dot is unsafe and rejected up-front - no
         // dir made inside the root either. (A plain non-UUID *slug* like
-        // `org-default` is now allowed — that is the default org and must be
+        // `org-default` is now allowed - that is the default org and must be
         // able to generate documents.)
         let res2 = build_pdf_path(&root_path, "bad.slug/x", 1_700_000_000_000);
         assert!(matches!(res2, Err(RodoGenerationError::PathTraversal)));
@@ -777,7 +777,7 @@ mod tests {
             inside
         );
 
-        // The root itself stays empty — no canonicalize side-effect created
+        // The root itself stays empty - no canonicalize side-effect created
         // any org subdir.
         let entries: Vec<_> = std::fs::read_dir(&root_path)
             .unwrap()
@@ -865,7 +865,7 @@ mod tests {
         )
         .unwrap();
         // Re-render the template ourselves with the same context shape to
-        // assert on the text — the PDF bytes are opaque to grep.
+        // assert on the text - the PDF bytes are opaque to grep.
         let mut hb = Handlebars::new();
         hb.set_strict_mode(true);
         let rendered = hb

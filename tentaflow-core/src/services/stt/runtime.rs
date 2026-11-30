@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/stt/runtime.rs — SttRuntime
+// File: services/stt/runtime.rs - SttRuntime
 //
 // Single owner STT path (D.3). Handler `/v1/audio/transcriptions`, the flow
 // STT adapter and `executor.execute_stt` all delegate through this module.
@@ -7,13 +7,13 @@
 // Every backend here maps to a row in the `services` table: the supervisor
 // registers one per local STT service (HTTP wrapper or the in-process
 // embedded engine) and unregisters it when the row disappears. No model is
-// ever loaded from this module — a missing backend is a typed error telling
+// ever loaded from this module - a missing backend is a typed error telling
 // the user to deploy an STT engine.
 //
 // Dispatch:
-//   * `transcribe_for_service(service_id, request)` — backend registered for
+//   * `transcribe_for_service(service_id, request)` - backend registered for
 //     that service id, or `SttServiceUnavailable`.
-//   * `transcribe(request)` — no service selection; picks the embedded
+//   * `transcribe(request)` - no service selection; picks the embedded
 //     backend when it is registered and loaded, otherwise the lowest
 //     registered HTTP backend, otherwise `SttServiceUnavailable`.
 // =============================================================================

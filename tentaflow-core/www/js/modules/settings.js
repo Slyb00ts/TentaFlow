@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: modules/settings.js
 // Opis: Ekran Ustawienia z zakladkami administracyjnymi (tf-tabs underline):
-//       1) Ogólne       — surowe pary klucz/wartosc z binary protocol
-//       2) SSO / OIDC   — CRUD providerow SSO
-//       3) OAuth        — oauth_redirect_base_url
-//       4) TLS          — tls_cert_pem, tls_key_pem
-//       5) Dostępy zewnętrzne — hf_token, ngc_api_key, rejestry kontenerów
+//       1) Ogólne       - surowe pary klucz/wartosc z binary protocol
+//       2) SSO / OIDC   - CRUD providerow SSO
+//       3) OAuth        - oauth_redirect_base_url
+//       4) TLS          - tls_cert_pem, tls_key_pem
+//       5) Dostępy zewnętrzne - hf_token, ngc_api_key, rejestry kontenerów
 //      Wszystkie klucze bazy danych sa snake_case (tabela settings). Sekcja
 //      "Ogólne" filtruje klucze obslugiwane w dedykowanych zakladkach oraz
 //      klucze flow_*/speaker_*/voice_*/enrollment_* aby uniknac duplikacji.
@@ -45,7 +45,7 @@ const DEDICATED_KEYS = new Set([
   'ngc_api_key',
 ]);
 
-// Klucze martwe — nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB
+// Klucze martwe - nie pokazywane w zakladce Ogólne (czekaja na usuniecie z DB
 // przez usera). Flow engine zostaje w DB bo backend moze z niego korzystac, ale
 // GUI nie wystawia dedykowanej zakladki.
 const DEAD_KEY_PREFIXES = [
@@ -101,9 +101,9 @@ const SettingsScreen = {
         <tf-tab id="oauth" icon="share">${escapeHtml(I18n.t('settings.tab_oauth'))}</tf-tab>
         <tf-tab id="tls" icon="mesh-admin">${escapeHtml(I18n.t('settings.tab_tls'))}</tf-tab>
         <tf-tab id="mesh" icon="network">${escapeHtml(I18n.t('settings.tab_mesh'))}</tf-tab>
-        <tf-tab id="sync" icon="refresh">Sync</tf-tab>
-        <tf-tab id="storage" icon="database">${escapeHtml(I18n.t('settings.tab_storage') || 'Magazyn danych')}</tf-tab>
-        <tf-tab id="external" icon="key">${escapeHtml(I18n.t('settings.tab_external_access') || 'Dostępy zewnętrzne')}</tf-tab>
+        <tf-tab id="sync" icon="refresh">${escapeHtml(I18n.t('settings.sync_conflicts.tab'))}</tf-tab>
+        <tf-tab id="storage" icon="database">${escapeHtml(I18n.t('settings.tab_storage'))}</tf-tab>
+        <tf-tab id="external" icon="key">${escapeHtml(I18n.t('settings.tab_external_access'))}</tf-tab>
         <tf-tab id="environment" icon="shield">${escapeHtml(I18n.t('settings.tab_environment'))}</tf-tab>
       </tf-tabs>
 
@@ -232,29 +232,29 @@ function renderSyncTab() {
   return `
     <div class="card">
       <div class="card-header">
-        <h3>Konflikty synchronizacji</h3>
+        <h3>${escapeHtml(I18n.t('settings.sync_conflicts.title'))}</h3>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <tf-input id="sync-addon-id" value="${escapeAttr(syncConflictsAddonId)}" placeholder="contacts"></tf-input>
           <tf-select id="sync-status" value="${escapeAttr(syncConflictsStatus)}">
-            <option value="open">open</option>
-            <option value="resolved">resolved</option>
-            <option value="ignored">ignored</option>
-            <option value="superseded">superseded</option>
+            <option value="open">${escapeHtml(I18n.t('settings.sync_conflicts.status_open'))}</option>
+            <option value="resolved">${escapeHtml(I18n.t('settings.sync_conflicts.status_resolved'))}</option>
+            <option value="ignored">${escapeHtml(I18n.t('settings.sync_conflicts.status_ignored'))}</option>
+            <option value="superseded">${escapeHtml(I18n.t('settings.sync_conflicts.status_superseded'))}</option>
           </tf-select>
-          <tf-button variant="ghost" size="sm" icon="refresh" id="sync-refresh">Odśwież</tf-button>
+          <tf-button variant="ghost" size="sm" icon="refresh" id="sync-refresh">${escapeHtml(I18n.t('settings.refresh'))}</tf-button>
         </div>
       </div>
       <div class="card-body">
         <p class="form-hint" style="margin:0 0 12px;">
-          Konflikty pochodzą z lokalnej tabeli addonu <code>__tentaflow_sync_conflicts</code>. Akcje resolve idą przez binary protocol i wymagają roli admina.
+          ${I18n.t('settings.sync_conflicts.hint')}
         </p>
         <tf-table id="sync-conflicts-table" sortable>
-          <tf-column key="resource" label="Zasób" renderer="html" sortable></tf-column>
-          <tf-column key="operation" label="Operacja" renderer="html"></tf-column>
-          <tf-column key="source" label="Źródło" sortable></tf-column>
-          <tf-column key="error" label="Błąd" renderer="html"></tf-column>
-          <tf-column key="statusChip" label="Status" renderer="chip" sortable></tf-column>
-          <tf-column key="actions" label="Akcje" renderer="html"></tf-column>
+          <tf-column key="resource" label="${escapeAttr(I18n.t('settings.sync_conflicts.col_resource'))}" renderer="html" sortable></tf-column>
+          <tf-column key="operation" label="${escapeAttr(I18n.t('settings.sync_conflicts.col_operation'))}" renderer="html"></tf-column>
+          <tf-column key="source" label="${escapeAttr(I18n.t('settings.sync_conflicts.col_source'))}" sortable></tf-column>
+          <tf-column key="error" label="${escapeAttr(I18n.t('common.error'))}" renderer="html"></tf-column>
+          <tf-column key="statusChip" label="${escapeAttr(I18n.t('common.status'))}" renderer="chip" sortable></tf-column>
+          <tf-column key="actions" label="${escapeAttr(I18n.t('common.actions'))}" renderer="html"></tf-column>
         </tf-table>
       </div>
     </div>
@@ -291,7 +291,7 @@ async function loadSyncConflicts() {
   } catch (err) {
     syncConflicts = [];
     renderSyncConflictsTable();
-    toast(`Sync: ${err.message}`, 'error');
+    toast(I18n.t('settings.sync_conflicts.toast_load_failed', { error: err.message }), 'error');
   }
 }
 
@@ -309,14 +309,14 @@ function renderSyncConflictsTable() {
     const errorMessage = row.errorMessage || '';
     return {
       resource: `
-        <strong>${escapeHtml(resourceType || tableName || 'resource')}</strong>
+        <strong>${escapeHtml(resourceType || tableName || I18n.t('settings.sync_conflicts.resource_fallback'))}</strong>
         <div class="muted"><code>${escapeHtml(resourceId || operationId.slice(0, 16))}</code></div>
       `,
       operation: `
         <span>${escapeHtml(row.action || '')}</span>
         <div class="muted"><code>${escapeHtml(operationId.slice(0, 24))}</code></div>
       `,
-      source: sourceNodeId ? sourceNodeId.slice(0, 16) : 'local',
+      source: sourceNodeId ? sourceNodeId.slice(0, 16) : I18n.t('settings.sync_conflicts.source_local'),
       error: `
         <strong>${escapeHtml(errorKind)}</strong>
         <div class="muted">${escapeHtml(errorMessage)}</div>
@@ -335,19 +335,32 @@ function renderSyncConflictsTable() {
   }
 }
 
+const CONFLICT_STATUS_KEYS = {
+  open: 'settings.sync_conflicts.status_open',
+  resolved: 'settings.sync_conflicts.status_resolved',
+  ignored: 'settings.sync_conflicts.status_ignored',
+  superseded: 'settings.sync_conflicts.status_superseded',
+};
+
+const CONFLICT_RESOLUTION_KEYS = {
+  keep_local: 'settings.sync_conflicts.resolve_keep_local',
+  ignore: 'settings.sync_conflicts.resolve_ignore',
+  accept_remote: 'settings.sync_conflicts.resolve_accept_remote',
+};
+
 function conflictStatusChip(status) {
   const chipStatus = status === 'open' ? 'warn' : status === 'resolved' ? 'ok' : 'info';
-  return { status: chipStatus, label: status || 'unknown' };
+  return { status: chipStatus, label: CONFLICT_STATUS_KEYS[status] ? I18n.t(CONFLICT_STATUS_KEYS[status]) : (status || I18n.t('common.unknown')) };
 }
 
 function renderSyncConflictActions(operationId, status) {
-  if (status !== 'open') return '<span class="muted">—</span>';
+  if (status !== 'open') return '<span class="muted">-</span>';
   const op = escapeAttr(operationId);
   return `
     <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
-      <tf-button variant="ghost" size="sm" icon="check" data-sync-operation="${op}" data-sync-resolution="keep_local">Local</tf-button>
-      <tf-button variant="ghost" size="sm" icon="x" data-sync-operation="${op}" data-sync-resolution="ignore">Ignore</tf-button>
-      <tf-button variant="primary" size="sm" icon="download" data-sync-operation="${op}" data-sync-resolution="accept_remote">Remote</tf-button>
+      <tf-button variant="ghost" size="sm" icon="check" data-sync-operation="${op}" data-sync-resolution="keep_local">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_keep_local'))}</tf-button>
+      <tf-button variant="ghost" size="sm" icon="x" data-sync-operation="${op}" data-sync-resolution="ignore">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_ignore'))}</tf-button>
+      <tf-button variant="primary" size="sm" icon="download" data-sync-operation="${op}" data-sync-resolution="accept_remote">${escapeHtml(I18n.t('settings.sync_conflicts.resolve_accept_remote'))}</tf-button>
     </div>
   `;
 }
@@ -361,10 +374,10 @@ async function resolveSyncConflict(operationId, resolution) {
       operationId,
       resolution,
     });
-    toast(`Konflikt rozwiązany: ${resolution}`, 'success');
+    toast(I18n.t('settings.sync_conflicts.toast_resolved', { resolution: CONFLICT_RESOLUTION_KEYS[resolution] ? I18n.t(CONFLICT_RESOLUTION_KEYS[resolution]) : resolution }), 'success');
     await loadSyncConflicts();
   } catch (err) {
-    toast(`Resolve conflict: ${err.message}`, 'error');
+    toast(I18n.t('settings.sync_conflicts.toast_resolve_failed', { error: err.message }), 'error');
   }
 }
 
@@ -415,7 +428,7 @@ function renderGeneralTab() {
               placeholder="${isSecret ? '***' : ''}"
             ></tf-input>
           </td>
-          <td data-label="${escapeAttr(I18n.t('settings.last_change'))}" style="font-size:11px;color:var(--text-3);white-space:nowrap;">${s.updatedAt ? escapeHtml(formatDate(s.updatedAt)) : '—'}</td>
+          <td data-label="${escapeAttr(I18n.t('settings.last_change'))}" style="font-size:11px;color:var(--text-3);white-space:nowrap;">${s.updatedAt ? escapeHtml(formatDate(s.updatedAt)) : '-'}</td>
           <td style="text-align:right;">
             <tf-button variant="primary" size="sm" icon="check" data-general-save="${escapeAttr(key)}">${escapeHtml(I18n.t('common.save'))}</tf-button>
           </td>
@@ -518,7 +531,7 @@ function renderSsoTab() {
       </div>
       <div class="card-body">
         <div class="form-row">
-          <tf-input id="sso-name" label="${escapeAttr(I18n.t('settings.sso_name'))}" placeholder="Azure AD Firma"></tf-input>
+          <tf-input id="sso-name" label="${escapeAttr(I18n.t('settings.sso_name'))}" placeholder="${escapeAttr(I18n.t('settings.sso_name_placeholder'))}"></tf-input>
         </div>
         <div class="form-row">
           <span class="tf-label">${escapeHtml(I18n.t('settings.sso_type'))}</span>
@@ -853,7 +866,7 @@ function bindExternalAccessTab() {
         chip.textContent = I18n.t('settings.ngc_not_configured');
       }
     } catch (_) {
-      // brak danych — placeholder zostaje
+      // brak danych - placeholder zostaje
     }
   })();
 

@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tests/graph_host_functions.rs
 // Opis: Testy integracyjne stosu host-fn grafu (RAG 0.2, finalny rework B1+B2).
-//       Surowy `graph_query` USUNIĘTY — addon dostaje tylko bezpieczne, capowane
+//       Surowy `graph_query` USUNIĘTY - addon dostaje tylko bezpieczne, capowane
 //       prymitywy. Testy sprawdzają REALNIE: upsert węzła/krawędzi, neighbors,
 //       wbudowany PageRank, PPR z seedami (clamp seedów/iteracji), delete (node/
 //       edge/tombstone), wykluczenie tombstone/alive ze WSZYSTKICH ścieżek
@@ -95,7 +95,7 @@ fn props_serialize_to_json_object() {
 }
 
 // -----------------------------------------------------------------------------
-// map_graph_error — variants map to expected AbiError
+// map_graph_error - variants map to expected AbiError
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -125,7 +125,7 @@ fn map_graph_error_quota_and_notfound() {
 }
 
 // -----------------------------------------------------------------------------
-// End-to-end via GraphManager — the work a host fn does after permission/audit.
+// End-to-end via GraphManager - the work a host fn does after permission/audit.
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -286,7 +286,7 @@ fn e2e_delete_is_soft_and_does_not_rewrite_relation() {
 #[test]
 fn e2e_tombstone_excluded_from_all_retrieval_paths() {
     // Tombstone węzła znika z: neighbors, pagerank, ppr, export_csr (jego
-    // krawędzie też). Surowego query nie ma — addon nie ma jak zobaczyć tombstone.
+    // krawędzie też). Surowego query nie ma - addon nie ma jak zobaczyć tombstone.
     let (_d, pool) = open_pool();
     let root = TempDir::new().unwrap();
     let m = mgr(pool, root.path().to_path_buf());
@@ -328,7 +328,7 @@ fn e2e_tombstone_excluded_from_all_retrieval_paths() {
     let pr = m.pagerank(ORG_A, "ad", "g", 10, 0.85, 20).unwrap();
     assert!(pr.iter().all(|(id, _)| id != "z"), "z absent from pagerank");
 
-    // 3) ppr: seed a — z nie pojawia się w wyniku.
+    // 3) ppr: seed a - z nie pojawia się w wyniku.
     let ppr = m
         .ppr(ORG_A, "ad", "g", &[("a".to_string(), 1.0)], 10, 0.85, 20)
         .unwrap();
@@ -341,7 +341,7 @@ fn e2e_tombstone_excluded_from_all_retrieval_paths() {
 }
 
 // -----------------------------------------------------------------------------
-// Capy parametrów ciężkich prymitywów — addon nie kontroluje rozmiaru pracy.
+// Capy parametrów ciężkich prymitywów - addon nie kontroluje rozmiaru pracy.
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -369,7 +369,7 @@ fn neighbors_limit_is_clamped() {
 }
 
 /// Lustro `graph_api::MAX_RESULT_ROWS` (test sprawdza, że duża wartość przechodzi
-/// przez clamp w host-fn — tu wprost przekazujemy cap jako limit).
+/// przez clamp w host-fn - tu wprost przekazujemy cap jako limit).
 #[allow(non_snake_case)]
 fn MAX_RESULT_ROWS_CAP() -> u32 {
     graph_api::MAX_RESULT_ROWS
@@ -377,7 +377,7 @@ fn MAX_RESULT_ROWS_CAP() -> u32 {
 
 #[test]
 fn ppr_iterations_and_seed_caps_are_finite() {
-    // Capy są zdefiniowane i sensowne — addon nie zażąda 1e9 iteracji ani
+    // Capy są zdefiniowane i sensowne - addon nie zażąda 1e9 iteracji ani
     // nieograniczonej liczby seedów (host clampuje przed pracą).
     assert!(graph_api::MAX_RANK_ITERATIONS >= 1 && graph_api::MAX_RANK_ITERATIONS <= 1_000);
     assert!(graph_api::MAX_PPR_SEEDS >= 1 && graph_api::MAX_PPR_SEEDS <= 4_096);
@@ -464,7 +464,7 @@ fn compute_concurrency_cap_is_global_and_thread_safe() {
                 Ok(slot) => {
                     ok.fetch_add(1, Ordering::AcqRel);
                     // Trzymaj slot, dopóki wszyscy nie spróbują (drugi barrier-like
-                    // sleep krótki — wystarcza, bo acquire jest synchroniczny).
+                    // sleep krótki - wystarcza, bo acquire jest synchroniczny).
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     drop(slot);
                 }
@@ -620,7 +620,7 @@ fn uninstall_file_delete_failure_keeps_row_for_retry() {
     // orphan-files bez wiersza. (Po awarii sled-dir może mieć częściowo skasowaną
     // zawartość, ale to nie łamie inwariantu wiersz-po-plikach; retry skasuje
     // resztę.) Jeśli na danej platformie RO-katalog jednak pozwolił skasować
-    // (np. test pod rootem), `res` jest Ok i wiersz znika — wtedy sprawdzamy sukces.
+    // (np. test pod rootem), `res` jest Ok i wiersz znika - wtedy sprawdzamy sukces.
     match res {
         Err(_) => {
             assert!(
@@ -638,7 +638,7 @@ fn uninstall_file_delete_failure_keeps_row_for_retry() {
 }
 
 // -----------------------------------------------------------------------------
-// Bezpośrednia ścieżka uninstall (lifecycle::uninstall / uninstall_addon) — NIE
+// Bezpośrednia ścieżka uninstall (lifecycle::uninstall / uninstall_addon) - NIE
 // tylko uninstall_instance. Regresja: `addon_graph_collections` był w GENERYCZNEJ
 // liście tabel kasowanych WPROST w transakcji DB `uninstall()`, z pominięciem
 // `delete_all_for_addon` (close-handle → pliki → wiersz). To zostawiało osierocone
@@ -646,7 +646,7 @@ fn uninstall_file_delete_failure_keeps_row_for_retry() {
 // kontraktu źródłowego: (1) wiersz grafu NIE jest już w generycznej liście DELETE,
 // (2) `uninstall()` sprząta graf przez `delete_all_for_addon`. Asercja na źródle,
 // bo pełny `uninstall()` używa proces-globalnego `graph_manager` pinowanego do
-// `~/.tentaflow` — sterowanie nim w teście byłoby kruche i śmieciłoby w HOME.
+// `~/.tentaflow` - sterowanie nim w teście byłoby kruche i śmieciłoby w HOME.
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -657,7 +657,7 @@ fn direct_uninstall_routes_graph_cleanup_through_delete_all_for_addon() {
     // żeby nie złapać `uninstall_instance` ani innych funkcji.
     let start = src
         .find("pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {")
-        .expect("brak definicji pub fn uninstall — zmieniła się sygnatura?");
+        .expect("brak definicji pub fn uninstall - zmieniła się sygnatura?");
     let rest = &src[start..];
     let end = rest[1..]
         .find("\npub fn ")
@@ -665,7 +665,7 @@ fn direct_uninstall_routes_graph_cleanup_through_delete_all_for_addon() {
         .unwrap_or(rest.len());
     let body = &rest[..end];
 
-    // Odfiltruj linie komentarza — szukamy tabeli w KODZIE, nie w opisie regresji
+    // Odfiltruj linie komentarza - szukamy tabeli w KODZIE, nie w opisie regresji
     // (komentarz nad funkcją celowo wymienia `addon_graph_collections`).
     let code_only: String = body
         .lines()
@@ -675,15 +675,15 @@ fn direct_uninstall_routes_graph_cleanup_through_delete_all_for_addon() {
 
     // (1) Generyczna lista tabel kasowanych WPROST w transakcji nie może już
     //     zawierać wiersza grafu jako cytowanego wpisu (`"addon_graph_collections"`)
-    //     — inaczej DELETE pomija files-before-row.
+    //     - inaczej DELETE pomija files-before-row.
     assert!(
         !code_only.contains("\"addon_graph_collections\""),
-        "uninstall() NIE może kasować addon_graph_collections generycznym DELETE — \
+        "uninstall() NIE może kasować addon_graph_collections generycznym DELETE - \
          graf idzie wyłącznie przez delete_all_for_addon (files-before-row)"
     );
 
     // (2) Graf sprzątany jawnie przez `delete_all_for_addon` (jedyna ścieżka
-    //     kasująca wiersze grafu — close-handle → pliki → wiersz).
+    //     kasująca wiersze grafu - close-handle → pliki → wiersz).
     assert!(
         code_only.contains("delete_all_for_addon"),
         "uninstall() musi sprzątać graf przez delete_all_for_addon"
@@ -691,7 +691,7 @@ fn direct_uninstall_routes_graph_cleanup_through_delete_all_for_addon() {
 
     // Inwariant globalny: jedyne miejsca kasujące `addon_graph_collections` to
     // per-klucz DELETE wewnątrz seal_key_for_delete/insert-rollback w warstwie
-    // grafu — żaden generyczny `DELETE FROM addon_graph_collections WHERE addon_id`.
+    // grafu - żaden generyczny `DELETE FROM addon_graph_collections WHERE addon_id`.
     let graph_src = include_str!("../src/services/graph/collection.rs");
     assert!(
         !graph_src.contains("DELETE FROM addon_graph_collections WHERE addon_id"),

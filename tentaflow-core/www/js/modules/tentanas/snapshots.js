@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/snapshots.js — the Snapshots inner tab of a pool (n10): schedules with GFS retention, the snapshot list with bulk delete, rollback, clone, snapshot-now =====
+// ===== File: modules/tentanas/snapshots.js - the Snapshots inner tab of a pool (n10): schedules with GFS retention, the snapshot list with bulk delete, rollback, clone, snapshot-now =====
 //
 // Rollback is the one action here that can silently discard data: ZFS
 // refuses to roll back past newer snapshots unless they are destroyed, so
@@ -9,9 +9,9 @@
 // column marks a protected snapshot, the delete dialog explains that the
 // destruction will only be RECORDED, and "Zdejmij ochronę" normally files a
 // request a SECOND admin has to approve rather than lifting anything. The one
-// exception is the owner's ruling of 2026-09-03 — a fleet with a single admin
+// exception is the owner's ruling of 2026-09-03 - a fleet with a single admin
 // has nobody to approve, so the node runs the release as an ordinary red path
-// — and it is the NODE that decides which happens, from its own membership
+// - and it is the NODE that decides which happens, from its own membership
 // data. The dialog therefore collects what both paths need and reports
 // whichever answer came back.
 
@@ -44,7 +44,7 @@ const DEFAULT_KEEP = { keepFrequent: 0, keepHourly: 24, keepDaily: 7, keepWeekly
 // covers, so turning protection on does not immediately fail the floor check.
 const DEFAULT_PROTECT_DAYS = 30;
 // Nominal days one retention slot of each tier covers, mirroring
-// `snapshots::tier_window_days` in core — the dialog must refuse the same
+// `snapshots::tier_window_days` in core - the dialog must refuse the same
 // schedules the node refuses, before it sends them.
 const TIER_DAYS = { daily: 1, weekly: 7, monthly: 30 };
 // Only these tiers are ever held (§5.10, owner decision 2026-09-03): a
@@ -58,8 +58,8 @@ export async function drawSnapshots(screen, host, { pool, datasets = [], onChang
   // ONE HOST, ONE WRITER: `host` is `#nas-pool-tab-body`, and this direct
   // write is legal only because `drawInner` (pool-detail.js) nulls its
   // `__tfHtml` on every tab switch and this is the first synchronous
-  // statement to touch it, before any await. Reached from anywhere else — a
-  // poll, a refresh — it would leave that cache describing markup that is
+  // statement to touch it, before any await. Reached from anywhere else - a
+  // poll, a refresh - it would leave that cache describing markup that is
   // gone, and the next `patchHtml` with the same string would be a no-op.
   host.innerHTML = `
     <div class="stack">
@@ -99,7 +99,7 @@ export async function drawSnapshots(screen, host, { pool, datasets = [], onChang
   // `reloadList` is async and `paintCards` reads `state.snapshots`, so calling
   // the two side by side painted the cards from the PREVIOUS dataset's list:
   // `paintCards` looks for the newest snapshot of the newly focused dataset
-  // among rows that belong to the old one, finds none, and says so — a dataset
+  // among rows that belong to the old one, finds none, and says so - a dataset
   // with hundreds of snapshots reads as having none, and reads as current.
   dsSel.addEventListener('change', async (e) => {
     state.dataset = e.detail.value;
@@ -146,9 +146,9 @@ export async function drawSnapshots(screen, host, { pool, datasets = [], onChang
       </div>
       <div class="stat-rows">
         <div class="sr"><span class="k">${escapeHtml(T('schedule.every_label'))}</span><span class="v">${sched ? `<span class="sched-pill">${sprite('clock')} ${escapeHtml(fmtSchedule(sched.schedule))}</span>${sched.enabled ? '' : ` <tf-chip size="sm" status="warn" label="${escapeAttr(T('schedule.off'))}"></tf-chip>`}` : escapeHtml(T('schedule.none'))}</span></div>
-        <div class="sr"><span class="k">${escapeHtml(T('snapshots.retention'))}</span><span class="v">${escapeHtml(sched ? keepSummary(sched) : '—')}</span></div>
+        <div class="sr"><span class="k">${escapeHtml(T('snapshots.retention'))}</span><span class="v">${escapeHtml(sched ? keepSummary(sched) : '-')}</span></div>
         <div class="sr"><span class="k">${sprite('lock')} ${escapeHtml(T('snapshots.protect_title'))}</span><span class="v">${sched?.protectDays ? `<tf-chip size="sm" status="ok" label="${escapeAttr(T('snapshots.protect_days_n', { n: sched.protectDays }))}"></tf-chip>` : escapeHtml(T('snapshots.protect_off'))}</span></div>
-        <div class="sr"><span class="k">${escapeHtml(T('snapshots.last_snapshot'))}</span><span class="v">${latest ? `${escapeHtml(fmtAgo(latest.createdAt))} <span class="text-3">(${escapeHtml(latest.shortName)})</span>` : '—'}</span></div>
+        <div class="sr"><span class="k">${escapeHtml(T('snapshots.last_snapshot'))}</span><span class="v">${latest ? `${escapeHtml(fmtAgo(latest.createdAt))} <span class="text-3">(${escapeHtml(latest.shortName)})</span>` : '-'}</span></div>
         <div class="sr"><span class="k">${escapeHtml(T('snapshots.space_used'))}</span><span class="v">${escapeHtml(fmtBytes(state.totalUsed))}</span></div>
       </div>
       ${!sched && others ? `<div class="text-3 mt-sm">${escapeHtml(T('snapshots.other_schedules', { n: others }))}</div>` : ''}`;
@@ -260,12 +260,12 @@ function paintSmbCard(screen, el, dataset, shares, onDone) {
   });
 }
 
-// A hold is what ZFS refuses to destroy, so it IS the protection — whether
+// A hold is what ZFS refuses to destroy, so it IS the protection - whether
 // this node placed it or an admin did by hand.
 export const isProtected = (s) => Number(s.holds) > 0;
 
 function protectionCell(s) {
-  if (!isProtected(s)) return '<span class="text-3">—</span>';
+  if (!isProtected(s)) return '<span class="text-3">-</span>';
   const until = s.protectedUntil ? fmtDate(s.protectedUntil) : '';
   const label = until ? T('snapshots.protected_until', { date: until }) : T('snapshots.protected');
   return `<div class="tf-table__cell-row">${sprite('lock')}<tf-chip size="sm" status="${s.destroyPending ? 'warn' : 'ok'}" label="${escapeAttr(label)}"></tf-chip></div>`
@@ -350,7 +350,7 @@ export function openSnapshotBrowser(screen, { snapshot }) {
   return win;
 }
 
-// Snapshots of the same dataset created after `s` — the ones a rollback to
+// Snapshots of the same dataset created after `s` - the ones a rollback to
 // `s` would have to destroy.
 export function newerThan(all, s) {
   const t = parseServerTs(s.createdAt)?.getTime() ?? 0;
@@ -359,10 +359,10 @@ export function newerThan(all, s) {
     .sort((a, b) => (parseServerTs(a.createdAt)?.getTime() ?? 0) - (parseServerTs(b.createdAt)?.getTime() ?? 0));
 }
 
-// "96 × 15 min · 30 dzienne · 12 miesięczne" — the frequent tier is
+// "96 × 15 min · 30 dzienne · 12 miesięczne" - the frequent tier is
 // counted in units of the cadence, the calendar tiers by name.
 // The first enabled tier that keeps less history than `protectDays`, with
-// the whole days it does keep — the same rule `snapshots::protection_shortfall`
+// the whole days it does keep - the same rule `snapshots::protection_shortfall`
 // enforces on the node, so the editor can say it in Polish before the save.
 export function protectionShortfall(s) {
   const wanted = Number(s.protectDays) || 0;
@@ -395,8 +395,8 @@ export function keepSummary(s) {
 /**
  * "Zdejmij ochronę" (§5.10). Which of the two things it does is the NODE's
  * decision, not this dialog's: with a second admin on the fleet it files a
- * request that admin has to approve, and on a single-admin fleet — where
- * nobody could ever approve it and the protection would be permanent — it
+ * request that admin has to approve, and on a single-admin fleet - where
+ * nobody could ever approve it and the protection would be permanent - it
  * runs as an ordinary red path. The dialog therefore collects everything both
  * paths need (the retyped name, a reason, the sudo password) and says both
  * outcomes out loud, instead of guessing the fleet's shape in the browser.
@@ -609,11 +609,11 @@ export function openRollbackDialog(screen, { snapshot, newer = [], pool = snapsh
   });
 }
 
-// "51 minut" — the age of the snapshot as a bare span (no "ago"), in the
+// "51 minut" - the age of the snapshot as a bare span (no "ago"), in the
 // coarsest unit that still reads naturally.
 const fmtAgoSpan = (ts) => {
   const t = parseServerTs(ts);
-  if (!t) return '—';
+  if (!t) return '-';
   const secs = Math.max(0, Math.round((Date.now() - t.getTime()) / 1000));
   if (secs < 3600) return T('rollback.span_minutes', { n: Math.max(1, Math.round(secs / 60)) });
   if (secs < 86400) return T('rollback.span_hours', { n: Math.round(secs / 3600) });

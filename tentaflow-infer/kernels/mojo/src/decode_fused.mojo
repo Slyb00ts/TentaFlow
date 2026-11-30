@@ -1,4 +1,4 @@
-# ===== File: decode_fused.mojo — fused decode-layer kernels (norm+GEMV, GEMV+residual, GEMV+SwiGLU) =====
+# ===== File: decode_fused.mojo - fused decode-layer kernels (norm+GEMV, GEMV+residual, GEMV+SwiGLU) =====
 # Collapses the decode step's per-layer launch chain. Instead of materializing
 # the normed hidden state once per sublayer (rmsnorm_residual -> gemv), every
 # GEMV block recomputes the RMSNorm of the residual stream into shared memory
@@ -321,7 +321,7 @@ def _dot2_q4k(
     # rows' header/nibble loads overlap in the memory pipeline instead of
     # running as two sequential latency-bound passes (440 -> ~630 GB/s on the
     # 28672x4096 Mistral gate|up shape at rows_per_warp 7-8, RTX 4090; a
-    # 2-warp team split was measured slower — the per-iteration block
+    # 2-warp team split was measured slower - the per-iteration block
     # barriers and doubled norm recompute cost more than the extra
     # parallelism buys).
     blocks_per_row = n_cols // 256
@@ -1247,7 +1247,7 @@ def gemv_residual_f16(
 
 
 # ---------------------------------------------------------------------------
-# Final output norm from the (h f16, h32 f32) residual pair — the decode
+# Final output norm from the (h f16, h32 f32) residual pair - the decode
 # graph's last norm before the logit GEMV. Same split dataflow as above:
 # sum-of-squares over h32, normalized value from h. One block per row.
 # ---------------------------------------------------------------------------
@@ -1280,7 +1280,7 @@ def rmsnorm_h32_f16(
 # ---------------------------------------------------------------------------
 # Extended-format dots (Q5_K / Q3_K / Q2_K superblocks, legacy 32-element
 # Q4_0 / Q4_1 / Q5_0 / Q5_1) against the SHARED normed x. Accumulation order
-# matches the corresponding _gemv_*_row_acc in gemv2.mojo exactly — only the
+# matches the corresponding _gemv_*_row_acc in gemv2.mojo exactly - only the
 # x address space differs.
 # ---------------------------------------------------------------------------
 
@@ -2882,7 +2882,7 @@ def _dot_iq2_xxs(
     n_cols: Int,
     lane: Int,
 ) -> Float32:
-    """IQ2_XXS (66-byte superblock: d f16 + 8 bytes per 32 elements — 4 grid
+    """IQ2_XXS (66-byte superblock: d f16 + 8 bytes per 32 elements - 4 grid
     index bytes and a u32 packing 4x7-bit ksigns codes + 4-bit scale)."""
     blocks_per_row = n_cols // 256
     row_base = row * blocks_per_row * 66
@@ -3033,8 +3033,8 @@ def _dot_iq1_m(
     n_cols: Int,
     lane: Int,
 ) -> Float32:
-    """IQ1_M (56-byte superblock: 32 grid-index low bytes, 16 qh nibbles —
-    3 high index bits + delta sign per code — and 4 u16 scale words whose
+    """IQ1_M (56-byte superblock: 32 grid-index low bytes, 16 qh nibbles -
+    3 high index bits + delta sign per code - and 4 u16 scale words whose
     top nibbles reassemble the superblock d; dequant.rs dq_iq1_m)."""
     blocks_per_row = n_cols // 256
     row_base = row * blocks_per_row * 56

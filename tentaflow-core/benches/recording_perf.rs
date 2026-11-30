@@ -1,5 +1,5 @@
 // =============================================================================
-// File: benches/recording_perf.rs — M1.W8 Chunk D performance acceptance
+// File: benches/recording_perf.rs - M1.W8 Chunk D performance acceptance
 // =============================================================================
 //
 // Criterion micro-benches that drive the M1.W8 hot paths against the

@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Agenci · Kreator nowego agenta (A07)</title>
+<title>TentaFlow - Agenci · Kreator nowego agenta (A07)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/agenci.css?v=1">
@@ -56,7 +56,7 @@
   <div class="screen-header">
     <span class="num">A07 · okno</span>
     <h2>Kreator nowego agenta</h2>
-    <div class="desc">Tworzenie tylko: persona → narzędzia → model. Po utworzeniu aplikacja przechodzi na szczegóły (A02) — dalsza edycja NIE wraca do kreatora.</div>
+    <div class="desc">Tworzenie tylko: persona → narzędzia → model. Po utworzeniu aplikacja przechodzi na szczegóły (A02) - dalsza edycja NIE wraca do kreatora.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -113,17 +113,24 @@
       </div>
       <div class="window-body">
         <div class="stepper">
-          <div class="step active"><span class="n">1</span>Tożsamość</div>
+          <div class="step active"><span class="n">1</span>Kim jest</div>
           <div class="line"></div>
-          <div class="step"><span class="n">2</span>Narzędzia i umiejętności</div>
+          <div class="step"><span class="n">2</span>Co potrafi</div>
           <div class="line"></div>
-          <div class="step"><span class="n">3</span>Model i zachowanie</div>
+          <div class="step"><span class="n">3</span>Jak działa</div>
         </div>
 
         <!-- KROK 1 -->
+        <!-- jest w programie: wejście w asystenta AI stoi na górze kroku, nad personami -->
+        <div class="save-bar" style="position:static;margin:0 0 16px;box-shadow:none;border-color:var(--border);flex-wrap:wrap;">
+          <span class="sb-text" style="flex:1;min-width:260px;"><svg class="icon" style="color:var(--accent-2);"><use href="#i-wand"/></svg><span><b style="color:var(--text);">Zbuduj z pomocą AI.</b> Odpowiedz na kilka pytań - co agent dostaje, co ma zrobić i jak ma wyglądać odpowiedź - a asystent złoży gotowy opis działania i podpowie narzędzia.</span></span>
+          <div class="sb-actions">
+            <button class="btn btn-primary"><!-- otwiera: A08 --><svg class="icon"><use href="#i-wand"/></svg>Zbuduj z pomocą AI</button>
+          </div>
+        </div>
         <div class="field">
           <label>Punkt startowy</label>
-          <div class="hint" style="margin-bottom:8px;">Persona wypełnia opis i prompt systemowy gotowym szkieletem — wszystko dopracujesz potem w szczegółach agenta.</div>
+          <div class="hint" style="margin-bottom:8px;">Persona wypełnia opis i prompt systemowy gotowym szkieletem - wszystko dopracujesz potem w szczegółach agenta.</div>
           <div class="persona-grid">
             <div class="persona-card selected">
               <div class="pc-ico"><svg class="icon"><use href="#i-search"/></svg></div>
@@ -153,7 +160,7 @@
             <div class="persona-card">
               <div class="pc-ico"><svg class="icon"><use href="#i-sparkles"/></svg></div>
               <div class="pc-name">Od zera</div>
-              <div class="pc-desc">Puste pola — sam definiujesz rolę i prompt.</div>
+              <div class="pc-desc">Puste pola - sam definiujesz rolę i prompt.</div>
             </div>
           </div>
         </div>
@@ -178,16 +185,10 @@
           <textarea class="textarea mono" rows="4" style="font-size:12px;">Jesteś analitykiem badawczym. Dla każdego pytania: 1) rozłóż temat na podpytania, 2) wyszukaj publiczne źródła, 3) przeczytaj najtrafniejsze strony, 4) syntetyzuj odpowiedź z cytowaniami [źródło: URL]. Rozróżniaj fakty od interpretacji.</textarea>
         </div>
 
-        <div class="save-bar" style="position:static;margin-top:16px;box-shadow:none;border-color:var(--border);">
-          <span class="sb-text"><svg class="icon" style="color:var(--accent-2);"><use href="#i-wand"/></svg>Nie chcesz zaczynać od persony? Asystent AI ułoży prompt za Ciebie.</span>
-          <div class="sb-actions">
-            <button class="btn btn-primary"><!-- otwiera: A08 --><svg class="icon"><use href="#i-wand"/></svg>Zaprojektuj z AI</button>
-          </div>
-        </div>
       </div>
       <div class="window-foot">
         <button class="btn btn-secondary">Anuluj</button>
-        <button class="btn btn-primary">Dalej: narzędzia</button>
+        <button class="btn btn-primary">Dalej</button>
       </div>
     </div>
   </div>
@@ -196,14 +197,14 @@
   <section class="screen" style="margin-top:-30px;">
     <div class="screen-header">
       <span class="num">A07b</span>
-      <h2>Kreator — kroki 2 i 3 (podgląd)</h2>
+      <h2>Kreator - kroki 2 i 3 (podgląd)</h2>
       <div class="desc">Krok 2 wybiera narzędzia z tego samego katalogu co A03 (grupy addonów + core.*). Krok 3: model, temperatura, limity pętli, flagi dostępu.</div>
     </div>
     <div class="screen-frame">
       <div class="app" style="grid-template-columns: 1fr;">
         <main class="main" style="max-width:900px;">
           <div class="section-card">
-            <h3>Krok 2 · Narzędzia i umiejętności</h3>
+            <h3>Krok 2 · Co potrafi</h3>
             <p class="section-sub">Ten sam katalog co zakładka „Narzędzia i umiejętności" (A03): instancje addonów, niewybrane pakiety z katalogu oraz narzędzia rdzeniowe.</p>
             <div class="tool-group open">
               <div class="tool-group-head">
@@ -219,25 +220,32 @@
             <div class="tool-group">
               <div class="tool-group-head">
                 <div class="tg-ico"><svg class="icon"><use href="#i-bot"/></svg></div>
-                <div class="tg-meta"><div class="tg-title">core.* — współpraca i projekt</div></div>
+                <div class="tg-meta"><div class="tg-title">core.* - współpraca i projekt</div></div>
                 <span class="toggle"></span>
               </div>
             </div>
           </div>
 
           <div class="section-card">
-            <h3>Krok 3 · Model i zachowanie</h3>
+            <h3>Krok 3 · Jak działa</h3>
+            <!-- pola jak w programie: model, flow, rozumowanie, temperatura, limit tokenów, pętla, sub-agenci, flagi.
+                 Wybór agentów do delegowania (A10) NIE jest częścią kreatora - nowy agent startuje z „Każdy agent". -->
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
-              <div class="field"><label>Model</label><select class="select"><option selected>GPT-5.2</option><option>Claude Opus 4.6</option><option>domyślny z routingu</option></select></div>
-              <div class="field"><label>Temperatura</label><input class="input" type="number" step="0.1" value="0.4"></div>
+              <div class="field"><label>Model</label><select class="select"><option selected>GPT-5.2</option><option>Claude Opus 4.6</option><option>(z żądania)</option></select><div class="hint">Model lub alias z listy dostępnych. Puste = model z żądania.</div></div>
+              <div class="field"><label>Flow (opcjonalnie)</label><input class="input mono" placeholder="puste = wbudowana pętla agenta"><div class="hint">ID flow z Flow Buildera, który przejmuje logikę agenta (zaawansowane).</div></div>
+              <div class="field"><label>Poziom rozumowania</label><select class="select"><option selected>standard</option><option>minimal</option><option>maximal</option></select><div class="hint">Poziomy pochodzą z wybranego modelu. Puste = zostaw ustawienie modelu.</div></div>
+              <div class="field"><label>Temperatura</label><input class="input" type="number" step="0.1" value="0.4"><div class="hint">Wyżej = bardziej twórczo, niżej = bardziej zachowawczo.</div></div>
+              <div class="field"><label>Maks. tokenów odpowiedzi</label><input class="input" type="number" placeholder="pełny budżet modelu"><div class="hint">Limit długości jednej odpowiedzi modelu.</div></div>
             </div>
+            <div class="field" style="margin-top:6px;"><label>Maksymalna liczba iteracji · <span style="color:var(--accent-2);">25</span></label><input type="range" min="1" max="100" value="25" style="width:100%;accent-color:var(--accent-1);"><div class="hint">Ile razy agent może wywoływać narzędzia w jednym przebiegu.</div></div>
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-top:4px;">
-              <div class="field"><label>Maks. iteracji</label><input class="input" type="number" value="25"></div>
-              <div class="field"><label>Timeout (s)</label><input class="input" type="number" value="600"></div>
-              <div class="field"><label>Sub-agenci (maks.)</label><input class="input" type="number" value="0"></div>
+              <div class="field"><label>Timeout przebiegu (s, 0 = bez limitu)</label><input class="input" type="number" value="600"></div>
+              <div class="field"><label>Limit sub-agentów</label><input class="input" type="number" value="0"></div>
+              <div class="field"><label>Głębokość zagnieżdżania</label><input class="input" type="number" value="1"></div>
             </div>
+            <div class="field" style="max-width:340px;"><label>Po zakończeniu sub-agenta</label><select class="select"><option selected>Powiadom (wynik trafia do kontekstu)</option><option>Kontynuuj (uruchom nowy przebieg rodzica)</option></select></div>
             <div class="toggle-row" style="margin-top:8px;"><span class="toggle on"></span>Kierowalny do czatu</div>
-            <div class="toggle-row" style="margin-top:8px;"><span class="toggle on"></span>Włączony po utworzeniu</div>
+            <div class="toggle-row" style="margin-top:8px;"><span class="toggle on"></span>Włączony</div>
           </div>
         </main>
       </div>

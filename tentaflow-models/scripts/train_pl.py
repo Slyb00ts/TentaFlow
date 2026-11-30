@@ -5,9 +5,9 @@
 #       Spark-X2.5) adaptujący je do języka polskiego.
 #
 # Zastosowane techniki SOTA:
-#   1. QLoRA 4-bit (NF4, podwójna kwantyzacja, bfloat16) — mieści model 27B w ~18-20 GB VRAM.
+#   1. QLoRA 4-bit (NF4, podwójna kwantyzacja, bfloat16) - mieści model 27B w ~18-20 GB VRAM.
 #   2. High-Rank LoRA (r=64, alpha=128) na wszystkich warstwach liniowych (all-linear).
-#   3. NEFTune (Noisy Embeddings) — zapobiega przeuczeniu i utracie generalizacji.
+#   3. NEFTune (Noisy Embeddings) - zapobiega przeuczeniu i utracie generalizacji.
 #   4. Gradient Checkpointing + TF32 dla optymalizacji pamięci i szybkości.
 #   5. Opcja --dry-run do walidacji danych i szablonów bez uruchamiania treningu.
 # =============================================================================
@@ -72,7 +72,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 70)
-    print("           TentaFlow — Polish Language Fine-Tuning Pipeline           ")
+    print("           TentaFlow - Polish Language Fine-Tuning Pipeline           ")
     print("=" * 70)
     print(f"Model bazowy:        {args.model}")
     print(f"Zbiór treningowy:    {args.train_file}")

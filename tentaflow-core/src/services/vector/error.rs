@@ -1,4 +1,4 @@
-// ============ File: services/vector/error.rs — vector backend errors (F1c P3) ============
+// ============ File: services/vector/error.rs - vector backend errors (F1c P3) ============
 //
 // Single error enum shared by the trait + the usearch implementation + the
 // namespace manager. Mapped to `addon::errors::AbiError` by the host function

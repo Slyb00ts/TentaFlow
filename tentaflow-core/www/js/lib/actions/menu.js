@@ -1,4 +1,4 @@
-// ===== File: lib/actions/menu.js — the "⋯" menu of every changeable item =====
+// ===== File: lib/actions/menu.js - the "⋯" menu of every changeable item =====
 
 import '/js/components/tf-menu.js';
 import { focusTarget } from './fields.js';
@@ -8,7 +8,7 @@ let current = null;
 /**
  * Opens a menu under `anchor`. `items` = [{ label, icon, danger, disabled,
  * reason, run } | { separator: true }]; a disabled item must say why in
- * `reason` — it is shown under the label and as its tooltip, so nobody is left
+ * `reason` - it is shown under the label and as its tooltip, so nobody is left
  * guessing. `subject` names what the menu acts on (its heading).
  *
  * Focus goes back to `anchor` before an item runs, so a window the item opens
@@ -42,7 +42,7 @@ export function openActionMenu(anchor, items, subject) {
     menu.appendChild(el);
   });
   // In the document BEFORE it opens: the panel is placed from its measured size, and its items only take
-  // their real size once connected — opened first, it was placed by the width of empty items and stuck out
+  // their real size once connected - opened first, it was placed by the width of empty items and stuck out
   // of the window at the right edge.
   document.body.appendChild(menu);
   menu.anchor = anchor;

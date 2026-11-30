@@ -1,4 +1,4 @@
-# ===== File: test_prefill.mojo — numeric checks for GEMM/prefill kernels + micro-bench =====
+# ===== File: test_prefill.mojo - numeric checks for GEMM/prefill kernels + micro-bench =====
 
 from std.gpu.host import DeviceContext
 from std.time import perf_counter_ns

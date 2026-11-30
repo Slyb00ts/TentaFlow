@@ -1,7 +1,7 @@
-// ===== File: decoder.rs — Whisper text decoder: greedy loop with KV caches =====
+// ===== File: decoder.rs - Whisper text decoder: greedy loop with KV caches =====
 // Per-step: token + learned positional embedding, then per layer self-attn
 // (contiguous K/V appended each step), cross-attn over the precomputed
-// encoder K/V, and the GELU MLP — residual/LayerNorm chained through the
+// encoder K/V, and the GELU MLP - residual/LayerNorm chained through the
 // fused layernorm_residual kernel exactly like the LLM engine. Logits come
 // from the tied embedding matrix via gemv_f16_out_f32; token suppression
 // (suppress_tokens every step, begin_suppress_tokens on the first sampled

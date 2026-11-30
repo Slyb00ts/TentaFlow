@@ -1,9 +1,9 @@
-// ===== File: tentaquant/runs.rs — T1 execution, its stream and its bookkeeping =====
+// ===== File: tentaquant/runs.rs - T1 execution, its stream and its bookkeeping =====
 //
 // One run on tier T1 is one `runs` row plus one blocking task on the node that
 // received the request (plan §4.1). The row exists from the moment the request
-// is accepted — `created → queued → running → { succeeded | failed |
-// cancelled }` — so a run is never invisible while it waits for a slot.
+// is accepted - `created → queued → running → { succeeded | failed |
+// cancelled }` - so a run is never invisible while it waits for a slot.
 //
 // Four things live here, and each exists because the obvious implementation
 // gets it wrong:
@@ -15,14 +15,14 @@
 //   * a CANCELLATION token and a WALL CLOCK per run, asked together as one
 //     `Limit`. Every loop whose length grows with the request answers to it:
 //     the recorded evolution, which Core steps itself because it publishes a
-//     frame per gate, and every loop inside the crate — shots AND gates — which
+//     frame per gate, and every loop inside the crate - shots AND gates - which
 //     take the limit as a `Cancel` hook. Both dimensions matter: the qubit
 //     ceiling of plan §4.2 bounds the cost of ONE pass over the state, while
 //     the parser accepts programs of up to a million operations, so an
 //     unhooked gate loop would hold a cancelled run for the whole simulation.
 //     The clock is the laboratory's `cell_timeout_secs`: without it a run
 //     nobody cancels holds an execution slot forever, and two of those wedge
-//     the laboratory. Cancelling while queued costs nothing at all — no state
+//     the laboratory. Cancelling while queued costs nothing at all - no state
 //     vector has been allocated.
 //   * a STREAM with a monotonic `seq` and a bounded replay buffer (plan
 //     §11.2), so a dashboard that lost its connection resumes with
@@ -32,7 +32,7 @@
 //   * the LIVE-RUN REGISTRY, the ML Studio marker (§3.2). The supervising
 //     task lives in the process that started it: after a restart nobody would
 //     ever close the row. "Not terminal, on this node, and no marker in THIS
-//     process" is the exact condition for an orphan — no time heuristics.
+//     process" is the exact condition for an orphan - no time heuristics.
 
 use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
@@ -83,7 +83,7 @@ pub(crate) const MIME_EXPORT: &str = "application/zip";
 const INLINE_OUTPUT_BYTES: usize = 64 * 1024;
 
 /// Hard ceiling on a stored state artifact (§18 decision 9), measured on what
-/// is actually WRITTEN — the JSON of the flat interleaved amplitude array, not
+/// is actually WRITTEN - the JSON of the flat interleaved amplitude array, not
 /// the 16 bytes per amplitude the vector occupies in memory. A run over it
 /// keeps its counts and its keyframes and says the state was not stored, so
 /// the laboratory's directory never receives a gigabyte nobody asked for.
@@ -95,7 +95,7 @@ pub(crate) const MAX_STATE_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
 const TILE_BLOCH_QUBITS: usize = 6;
 
 /// Message a run orphaned by a Core restart is closed with.
-const ORPHAN_ERROR: &str = "run interrupted by a TentaFlow restart — start it again";
+const ORPHAN_ERROR: &str = "run interrupted by a TentaFlow restart - start it again";
 
 /// Reason a stream ends with; the consumer forwards these to the browser.
 pub const END_COMPLETED: &str = "completed";
@@ -148,7 +148,7 @@ pub fn is_local_run_live(run_id: &str) -> bool {
     live_runs().lock().contains(run_id)
 }
 
-/// Asks a live run to stop. `false` means this process is not running it —
+/// Asks a live run to stop. `false` means this process is not running it -
 /// the caller then decides whether the row is finished or orphaned.
 pub fn request_cancel(run_id: &str) -> bool {
     match cancel_tokens().get(run_id) {
@@ -167,8 +167,8 @@ struct Slots {
     issued: usize,
     /// Permits still owed for removal. A shrink cannot take a permit away from
     /// a run already using it, so the part it could not take now is remembered
-    /// and collected as runs finish. Remembering it — rather than parking a
-    /// task on the acquisitions — is what keeps a shrink, a grow and a second
+    /// and collected as runs finish. Remembering it - rather than parking a
+    /// task on the acquisitions - is what keeps a shrink, a grow and a second
     /// shrink from each spending permits the others counted on.
     debt: usize,
 }
@@ -255,8 +255,8 @@ fn stream_map() -> &'static DashMap<String, Arc<RunStream>> {
 }
 
 /// Drops the streams of runs that finished long enough ago. Called from every
-/// path that creates or reads a stream — a laboratory whose last run ended
-/// would otherwise hold its 512-frame buffer until some future run started —
+/// path that creates or reads a stream - a laboratory whose last run ended
+/// would otherwise hold its 512-frame buffer until some future run started -
 /// so no task is needed to reclaim the buffers. The scan is over one entry per
 /// recent run, which is why a subscriber can afford it on each poll.
 fn sweep_streams() {
@@ -360,7 +360,7 @@ fn publish_metrics(run_id: &str, metrics: RunMetrics) {
 /// Publishes the terminal frame and closes the stream with a reason.
 ///
 /// `run` is the row the subscriber ends on. It is `None` only when there is no
-/// row left to send — the run's project was deleted while it executed, and the
+/// row left to send - the run's project was deleted while it executed, and the
 /// cascade took the row with it. The stream is closed all the same: an open
 /// stream is never swept, so its replay buffer would stay in memory for the
 /// life of the process.
@@ -396,7 +396,7 @@ pub enum StreamRead {
     /// The cursor is older than the replay buffer: the timeline has a hole in
     /// it, and saying so is the only honest answer (plan §11.2).
     Gap,
-    /// No stream for this run in this process — it finished long ago, or it
+    /// No stream for this run in this process - it finished long ago, or it
     /// never ran here.
     Unknown,
 }
@@ -504,7 +504,7 @@ enum Stop {
     Cancelled,
     /// The laboratory's `cell_timeout_secs` elapsed. It is a FAILURE and not a
     /// cancellation: nobody asked for it, and the run view has to be able to
-    /// say that the limit — not a person — ended the run.
+    /// say that the limit - not a person - ended the run.
     TimedOut,
 }
 
@@ -538,7 +538,7 @@ impl Limit<'_> {
 }
 
 /// The state vector as the artifact stores it: `{"numQubits": n, "amplitudes":
-/// [re0, im0, re1, im1, ...]}`. Serialized straight from the amplitude slice —
+/// [re0, im0, re1, im1, ...]}`. Serialized straight from the amplitude slice -
 /// building a `serde_json::Value` first would hold the whole state a second
 /// time before the string is even produced.
 struct StatePayload<'a> {
@@ -558,7 +558,7 @@ impl Serialize for StatePayload<'_> {
 
 struct Amplitudes<'a>(&'a [Complex64]);
 
-/// Interleaved `[re0, im0, re1, im1, ...]` — the layout the wasm tier hands the
+/// Interleaved `[re0, im0, re1, im1, ...]` - the layout the wasm tier hands the
 /// browser (`tentaflow-quantum/src/wasm.rs`) and the only one `tf-mime-output`
 /// reads back. A T1 state output has to be the same numbers in the same order
 /// as the T0 one, or the same renderer draws one of them and not the other
@@ -615,7 +615,7 @@ fn execute(job: &Job, cancel: &CancellationToken) -> Outcome {
     // refusal (the dispatch handler already refuses it before the row exists,
     // and this is the same answer for every other caller), while the size rule
     // of §13.6 recording it by default must never turn a runnable circuit into
-    // a run that cannot start — it drops the recording and says why.
+    // a run that cannot start - it drops the recording and says why.
     let mut evolution_note = None;
     if wants_evolution {
         if let Err(reason) = circuit::validate_keyframe_budget(num_qubits, steps, &job.options) {
@@ -696,10 +696,10 @@ fn execute(job: &Job, cancel: &CancellationToken) -> Outcome {
     let mut seq: u32 = 0;
     // The summary the client draws the gallery tile from (plan §18 decision
     // 27). The measured histogram if the circuit produced one, otherwise the
-    // final state — a run without either has nothing to picture.
+    // final state - a run without either has nothing to picture.
     let mut tile: Option<RunTile> = None;
 
-    // Phase 1 — the evolution. The only pass that can produce keyframes: a
+    // Phase 1 - the evolution. The only pass that can produce keyframes: a
     // measurement collapses the register, so a stepped run and a sampled
     // histogram cannot share one pass. It is stepped here rather than inside
     // the crate because a frame is published per gate and the limits are
@@ -732,7 +732,7 @@ fn execute(job: &Job, cancel: &CancellationToken) -> Outcome {
         }
         metrics.keyframes = recorded.len() as u32;
         // The stepped pass ends on the final state, so phase 3 can keep it
-        // instead of simulating the circuit a second time — but ONLY when the
+        // instead of simulating the circuit a second time - but ONLY when the
         // state was asked for. A full read-back is 2^n amplitudes next to the
         // simulator's own copy of them, which is the allocation the qubit
         // ceiling and the slot count exist to bound.
@@ -754,14 +754,14 @@ fn execute(job: &Job, cancel: &CancellationToken) -> Outcome {
         return limit.outcome(stop);
     }
 
-    // Phase 2 — the histogram. A circuit with no classical bits has nothing to
+    // Phase 2 - the histogram. A circuit with no classical bits has nothing to
     // sample, which is a property of the circuit and not a failure: its answer
     // is the state below.
     if job.options.shots > 0 && job.circuit.num_clbits() > 0 {
         // The shot loop is the crate's, and so is the decision of which one to
         // run: a circuit whose final state depends on an outcome is replayed
         // once per shot, everything else is sampled from one pass over the
-        // state. What Core adds is the ability to END it — the `Cancel` hook is
+        // state. What Core adds is the ability to END it - the `Cancel` hook is
         // asked as the shots are consumed, so a run stops within one replay of
         // the ask instead of at the histogram.
         let stop_asked = || limit.stopped().is_some();
@@ -809,7 +809,7 @@ fn execute(job: &Job, cancel: &CancellationToken) -> Outcome {
         return limit.outcome(stop);
     }
 
-    // Phase 3 — the state vector, when the circuit has one and it fits the
+    // Phase 3 - the state vector, when the circuit has one and it fits the
     // store. Above the ceiling the run keeps everything else and says so.
     if wants_amplitudes && !stabilizer_method {
         if let Err(reason) = statevector::require_unitary(&job.circuit) {
@@ -1223,7 +1223,7 @@ pub fn stored_keyframes(data_dir: &Path, sha256: &str) -> Result<Vec<StateKeyfra
 /// run the blocking work, close the row and the stream. `cancel` is the token
 /// the caller armed with [`arm`] before spawning this.
 ///
-/// The row is closed by whichever of the two ends first — a cancel that lands
+/// The row is closed by whichever of the two ends first - a cancel that lands
 /// while the executor is between gates writes `cancelled`, and the executor's
 /// own result cannot overwrite it, because `finish_run` only moves a row that
 /// is still open.
@@ -1244,7 +1244,7 @@ pub async fn supervise(
         // Queueing is where a cancel is cheapest: nothing has been allocated,
         // so a run cancelled while it waits for a slot never touches memory.
         // Only the QUEUE wait is raced against the token: once a permit is
-        // held, the executor itself carries the cancel — it checks it between
+        // held, the executor itself carries the cancel - it checks it between
         // gates and between shots, and stopping the blocking thread from out
         // here is not something the runtime can do.
         tokio::select! {
@@ -1300,7 +1300,7 @@ mod tests {
     /// the state and probability outputs are defined for it.
     const PLUS: &str = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[2] q;\nh q[0];\nh q[1];\n";
     /// A reset makes the final state depend on the outcomes, so this circuit is
-    /// replayed once per shot on both engines — the loop a cancel has to reach.
+    /// replayed once per shot on both engines - the loop a cancel has to reach.
     /// 28 qubits on the tableau and 16 on the state vector are slow enough per
     /// shot that a million of them cannot finish while the test is watching.
     const WIDE_RESET: &str = "OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[28] q;\n\
@@ -1481,7 +1481,7 @@ mod tests {
 
     /// Plan §4.1: one artefact, one front end, one set of numbers. The state
     /// output of a T1 run is read by exactly the same `tf-mime-output`
-    /// renderer as the browser tier's, which takes `amplitudes` INTERLEAVED —
+    /// renderer as the browser tier's, which takes `amplitudes` INTERLEAVED -
     /// `[re0, im0, re1, im1, ...]`, the layout `wasm.rs` hands it. A tier that
     /// wrote pairs instead would render as a table of NaN and nothing would
     /// report an error.
@@ -1520,7 +1520,7 @@ mod tests {
         assert_eq!(state["numQubits"], 2);
         let amplitudes = state["amplitudes"].as_array().expect("flat array");
         // Two qubits is four amplitudes, and every one of them is TWO numbers
-        // in the same array — not four nested pairs.
+        // in the same array - not four nested pairs.
         assert_eq!(amplitudes.len(), 8);
         assert!(amplitudes.iter().all(|value| value.is_f64()));
         for index in 0..4 {
@@ -1550,8 +1550,8 @@ mod tests {
     /// The gallery tile of plan §13.6 and §18 decision 27: a small JSON
     /// summary written onto the run row at close, which the CLIENT draws. A
     /// run whose circuit measures gets a `histogram` tile; a run with a final
-    /// state and no measurement gets a `state` tile; a run with neither —
-    /// nothing sampled and no state asked for — has nothing to picture and
+    /// state and no measurement gets a `state` tile; a run with neither -
+    /// nothing sampled and no state asked for - has nothing to picture and
     /// stores no tile rather than an empty one.
     #[test]
     fn a_finished_run_stores_the_tile_its_kind_calls_for() {
@@ -1732,7 +1732,7 @@ mod tests {
     }
 
     /// Recording the evolution stores ONE CBOR artifact, points the row at it
-    /// and streams one keyframe per gate — the two halves of plan §13.6.
+    /// and streams one keyframe per gate - the two halves of plan §13.6.
     #[test]
     fn a_recorded_run_stores_and_streams_its_keyframes() {
         let pool = pool();
@@ -2048,7 +2048,7 @@ mod tests {
     /// A long chain on a wide register: nothing but two-qubit gates, which are
     /// never fused, so the program has one step per gate and every step is a
     /// full pass over the state. `measured` decides which loop inside the crate
-    /// walks it — the sampled histogram or the final state vector.
+    /// walks it - the sampled histogram or the final state vector.
     fn long_chain(qubits: usize, gates: usize, measured: bool) -> String {
         let mut source = format!("OPENQASM 3.0;\ninclude \"stdgates.inc\";\nqubit[{qubits}] q;\n");
         if measured {
@@ -2070,7 +2070,7 @@ mod tests {
     /// The shot count is not the only unbounded dimension of a run: the parser
     /// accepts a million operations, and the qubit ceiling bounds the cost of
     /// ONE pass over the state, not the number of passes. Neither run below
-    /// records its evolution, so Core is not stepping them — the token has to
+    /// records its evolution, so Core is not stepping them - the token has to
     /// reach the crate's own gate loops, or a cancelled run keeps a slot until
     /// the whole program is simulated.
     #[tokio::test]
@@ -2085,7 +2085,7 @@ mod tests {
                     shots: 8,
                     record_evolution: Some(false),
                     // A `cx` chain is Clifford, so `auto` would answer it on
-                    // the stabilizer tableau — microseconds, and no per-gate
+                    // the stabilizer tableau - microseconds, and no per-gate
                     // pass over a state for a cancel to land in. The loop
                     // this test is about is the statevector one, so ask for
                     // it by name. The unmeasured case below gets it already,
@@ -2249,7 +2249,7 @@ mod tests {
     }
 
     /// `gates` is a gate count. Measurements, resets and barriers are steps of
-    /// the program — they get a keyframe like everything else — but a run view
+    /// the program - they get a keyframe like everything else - but a run view
     /// that called them gates would be lying about the circuit.
     #[test]
     fn measurements_are_steps_and_not_gates() {
@@ -2281,7 +2281,7 @@ mod tests {
     }
 
     /// Plan §13.6 both ways: a small circuit records its evolution without
-    /// being asked, a large one does not, an explicit choice wins at any size —
+    /// being asked, a large one does not, an explicit choice wins at any size -
     /// and a Clifford circuit that `auto` answers on the tableau is not moved
     /// onto the state vector just to produce frames.
     #[test]
@@ -2317,7 +2317,7 @@ mod tests {
 
     /// The evolution the §13.6 size rule asked for, in a series that does not
     /// fit its budget: the run KEEPS running and says why the animation is
-    /// missing. The same budget asked for explicitly is a refusal — a person
+    /// missing. The same budget asked for explicitly is a refusal - a person
     /// who ticked "record evolution" must not be told a run succeeded when the
     /// one thing they asked for was silently dropped.
     #[test]
@@ -2445,8 +2445,8 @@ mod tests {
         slot_map().remove(lab);
     }
 
-    /// A stream whose run row disappears — its project was deleted while it
-    /// executed — must still be closed. An open stream is never swept, so its
+    /// A stream whose run row disappears - its project was deleted while it
+    /// executed - must still be closed. An open stream is never swept, so its
     /// replay buffer would be held for the life of the process.
     #[tokio::test]
     async fn a_run_whose_row_disappears_still_closes_its_stream() {

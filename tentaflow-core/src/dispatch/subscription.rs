@@ -8,7 +8,7 @@
 //       Architektura (bootstrap):
 //         - SubscriptionRegistry: globalny, per-correlation_id mpsc handle
 //         - SubscriptionHandle: tx side dla handlerow do wysylania chunkow
-//         - Receiver side trzymany przez ws_binary writer task — drain do WSS
+//         - Receiver side trzymany przez ws_binary writer task - drain do WSS
 //
 //       Resume token (NIE bootstrap): generowany przez serwer przy stream end
 //       jesli klient straci polaczenie; nowa sesja moze zlozyc subscribe-resume
@@ -23,7 +23,7 @@ use tentaflow_protocol::MessageBody;
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
-/// Domyslna pojemnosc bounded mpsc per subscription. 256 chunki — odpowiada
+/// Domyslna pojemnosc bounded mpsc per subscription. 256 chunki - odpowiada
 /// ~18s przy 14 tok/s (small LLM) i ~280ms przy 900 tok/s (hi-end GPU).
 /// Wystarczajaco aby WS batch writer (recv_many, 16 max) nigdy nie blokowal
 /// upstream stream handler na push_chunk_async. Backpressure przez `send().await`.
@@ -31,7 +31,7 @@ pub const DEFAULT_CHANNEL_CAPACITY: usize = 256;
 
 /// Pojemnosc kanalu dla wysokowolumenowych strumieni TEKSTOWYCH (logi deployu,
 /// benchmarku, ingestu). Docker build potrafi wypluc tysiace linii w sekundy,
-/// a zrodlem jest broadcast log_bus o glebokosci 1024 — plytszy kanal
+/// a zrodlem jest broadcast log_bus o glebokosci 1024 - plytszy kanal
 /// subscription zmuszalby producenta do czekania tak dlugo, ze broadcast
 /// zaczyna gubic linie (RecvError::Lagged). Rowna glebokosc = burst miesci sie
 /// w buforze i zaden log nie ginie. To DODATEK do backpressure, nie zamiennik.
@@ -70,11 +70,11 @@ pub fn global() -> &'static Arc<SubscriptionRegistry> {
 /// Server agreguje chunki w pamieci i flushuje na rytmie tickera.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BucketTier {
-    /// 1 sekunda — real-time dashboard.
+    /// 1 sekunda - real-time dashboard.
     OneSecond,
-    /// 10 sekund — retention view (wykres ostatnich 10 min).
+    /// 10 sekund - retention view (wykres ostatnich 10 min).
     TenSeconds,
-    /// 60 sekund — long-term archive (wykres ostatnich 24h).
+    /// 60 sekund - long-term archive (wykres ostatnich 24h).
     SixtySeconds,
 }
 
@@ -95,11 +95,11 @@ impl BucketTier {
 /// Pojedyncza aktywna subscription. Tworzona gdy handler zwraca
 /// IS_STREAM_CHUNK frames; usuwana po IS_STREAM_END lub MetaCancelStream.
 pub struct Subscription {
-    /// Correlation_id z klient request — ten sam ID dla wszystkich chunkow.
+    /// Correlation_id z klient request - ten sam ID dla wszystkich chunkow.
     pub correlation_id: u64,
     /// Bucket aggregation tier (None = passthrough, kazdy chunk od razu).
     pub bucket: Option<BucketTier>,
-    /// Sender — handler uzywa do push chunkow.
+    /// Sender - handler uzywa do push chunkow.
     pub tx: mpsc::Sender<SubscriptionEvent>,
     /// Liczba chunkow wyslanych (do resume_token).
     pub chunks_sent: u64,
@@ -112,7 +112,7 @@ pub enum SubscriptionEvent {
     Chunk(MessageBody),
     /// Koniec streama z opcjonalnym final body (np. ChatStreamEnd usage).
     End(Option<MessageBody>),
-    /// Blad — wyemitowane jako MessageBody::Error + IS_STREAM_END.
+    /// Blad - wyemitowane jako MessageBody::Error + IS_STREAM_END.
     Error(tentaflow_protocol::ProtocolError),
 }
 
@@ -195,7 +195,7 @@ impl SubscriptionRegistry {
         let correlation_id = key.correlation_id;
         let removed = self.subs.write().unwrap().remove(&key);
         if let Some(sub) = removed {
-            // Try-send error — jesli kanal zapelniony to writer juz odpina sie.
+            // Try-send error - jesli kanal zapelniony to writer juz odpina sie.
             let _ = sub.tx.try_send(SubscriptionEvent::Error(
                 tentaflow_protocol::ProtocolError {
                     code: tentaflow_protocol::ProtocolErrorCode::StreamCancelled,
@@ -244,7 +244,7 @@ pub fn push_chunk(sub: &Subscription, body: MessageBody) -> Result<(), String> {
 }
 
 /// Async wersja `push_chunk` z prawdziwym backpressure. Czeka na slot w kanale
-/// gdy pelno (nie gubi chunkow). Zwraca Err tylko gdy receiver odpadl — wtedy
+/// gdy pelno (nie gubi chunkow). Zwraca Err tylko gdy receiver odpadl - wtedy
 /// caller powinien zakonczyc task. Uzywane przez handlery ktore emituja duzo
 /// chunkow (np. chat LLM streaming z maly modelu szybko generujaca tokeny).
 pub async fn push_chunk_async(sub: &Subscription, body: MessageBody) -> Result<(), String> {
@@ -259,9 +259,9 @@ pub async fn push_chunk_async(sub: &Subscription, body: MessageBody) -> Result<(
 pub enum LossyPush {
     /// Queued for the writer.
     Sent,
-    /// Writer channel was full — frame intentionally dropped (a newer one follows).
+    /// Writer channel was full - frame intentionally dropped (a newer one follows).
     Dropped,
-    /// Receiver gone — caller must end its task.
+    /// Receiver gone - caller must end its task.
     Closed,
 }
 
@@ -283,7 +283,7 @@ pub fn push_end(sub: &Subscription, final_body: Option<MessageBody>) -> Result<(
         .map_err(|e| format!("end send: {}", e))
 }
 
-/// Async wersja `push_end` — czeka na slot gdy kanal pelny. Gwarantuje ze frame
+/// Async wersja `push_end` - czeka na slot gdy kanal pelny. Gwarantuje ze frame
 /// End dotrze do writera nawet przy wysokiej intensywnosci chunkow tuz przed.
 pub async fn push_end_async(
     sub: &Subscription,
@@ -302,7 +302,7 @@ pub async fn push_end_async(
 /// RAII guard gwarantujacy, ze subscription ZAWSZE dostanie ramke terminalna.
 /// Bez tego kazdy wczesny `return` w tasku streamujacym (blad wysylki, zamkniety
 /// odbiorca, panika) zostawialby klienta z otwartym oknem, ktore nigdy sie nie
-/// domknie — dokladnie objaw "konsola stoi i nic nie widac".
+/// domknie - dokladnie objaw "konsola stoi i nic nie widac".
 pub struct StreamEndGuard {
     sub: Arc<Subscription>,
     armed: bool,
@@ -346,7 +346,7 @@ impl Drop for StreamEndGuard {
 // Streaming handler registry (parallel do HandlerMeta dla sync handlerow)
 // =============================================================================
 
-/// Wskaznik do funkcji streaming handlera. Spawnowany jako task — handler
+/// Wskaznik do funkcji streaming handlera. Spawnowany jako task - handler
 /// pisze chunki przez `Subscription::tx` (mpsc), writer task drainuje rx i
 /// emituje IS_STREAM_CHUNK / IS_STREAM_END frames przez WSS.
 pub type StreamHandlerFn = fn(MessageBody, super::HandlerContext, Arc<Subscription>);
@@ -486,7 +486,7 @@ mod tests {
     async fn backpressure_full_channel_returns_err() {
         let reg = SubscriptionRegistry::new();
         let (sub, _rx) = reg.create(SubscriptionKey::new(0, 1), None);
-        // Wypelnij kanal (capacity = 64) — _rx nie czyta wiec try_send blokuje.
+        // Wypelnij kanal (capacity = 64) - _rx nie czyta wiec try_send blokuje.
         let mut accepted = 0;
         for i in 0..(DEFAULT_CHANNEL_CAPACITY + 5) {
             if push_chunk(

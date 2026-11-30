@@ -22,25 +22,25 @@ function sprite(id) {
 }
 
 const SchedulerScreen = {
-  get title() { return 'Scheduler'; },
+  get title() { return I18n.t('nav.scheduler'); },
 
   render() {
     return `
       <div class="page-header">
         <div>
-          <h1>${sprite('clock')} Scheduler</h1>
-          <div class="sub" id="scheduler-sub">Harmonogramy funkcji addonow</div>
+          <h1>${sprite('clock')} ${escapeHtml(I18n.t('nav.scheduler'))}</h1>
+          <div class="sub" id="scheduler-sub">${escapeHtml(I18n.t('scheduler.subtitle'))}</div>
         </div>
         <div class="actions">
-          <tf-button variant="ghost" icon="refresh" id="scheduler-refresh">Odśwież</tf-button>
-          <tf-button variant="primary" icon="plus" id="scheduler-new">Nowy job</tf-button>
+          <tf-button variant="ghost" icon="refresh" id="scheduler-refresh">${escapeHtml(I18n.t('scheduler.refresh'))}</tf-button>
+          <tf-button variant="primary" icon="plus" id="scheduler-new">${escapeHtml(I18n.t('scheduler.new_job'))}</tf-button>
         </div>
       </div>
 
       <div class="scheduler-layout">
         <section class="card" style="padding: 0; overflow: hidden;">
           <div class="scheduler-toolbar">
-            <strong>Joby</strong>
+            <strong>${escapeHtml(I18n.t('scheduler.jobs'))}</strong>
             <span id="scheduler-count" class="muted">0</span>
           </div>
           <div id="scheduler-jobs" class="scheduler-list"></div>
@@ -48,12 +48,12 @@ const SchedulerScreen = {
 
         <section class="card" style="padding: 0; overflow: hidden;">
           <div class="scheduler-toolbar">
-            <strong>Konfiguracja</strong>
-            <tf-button variant="primary" size="sm" icon="check" id="scheduler-save">Zapisz</tf-button>
+            <strong>${escapeHtml(I18n.t('scheduler.configuration'))}</strong>
+            <tf-button variant="primary" size="sm" icon="check" id="scheduler-save">${escapeHtml(I18n.t('common.save'))}</tf-button>
           </div>
           <div id="scheduler-form" class="scheduler-form"></div>
           <div class="scheduler-toolbar">
-            <strong>Ostatnie uruchomienia</strong>
+            <strong>${escapeHtml(I18n.t('scheduler.recent_runs'))}</strong>
           </div>
           <div id="scheduler-runs" class="scheduler-runs"></div>
         </section>
@@ -96,9 +96,9 @@ async function loadAll() {
     renderJobs();
     renderForm();
     await loadRuns();
-    byId('scheduler-sub').textContent = `${actions.length} funkcji addonow dostepnych dla schedulera`;
+    byId('scheduler-sub').textContent = I18n.t('scheduler.actions_available', { count: actions.length });
   } catch (err) {
-    toast(`Scheduler: ${err.message}`, 'error');
+    toast(I18n.t('scheduler.toast_load_failed', { error: err.message }), 'error');
   }
 }
 
@@ -115,7 +115,7 @@ async function loadRuns() {
   } catch (err) {
     runs = [];
     renderRuns();
-    toast(`Historia uruchomien: ${err.message}`, 'error');
+    toast(I18n.t('scheduler.toast_runs_failed', { error: err.message }), 'error');
   }
 }
 
@@ -128,7 +128,7 @@ function renderJobs() {
   if (!host) return;
   byId('scheduler-count').textContent = `${jobs.length}`;
   if (!jobs.length) {
-    host.innerHTML = `<div class="muted">Brak harmonogramow. Utworz pierwszy job po prawej stronie.</div>`;
+    host.innerHTML = `<div class="muted">${escapeHtml(I18n.t('scheduler.empty_jobs'))}</div>`;
     return;
   }
   host.innerHTML = jobs.map((job) => {
@@ -139,15 +139,15 @@ function renderJobs() {
         <div>
           <div class="scheduler-job-title">${escapeHtml(job.name)}</div>
           <div class="scheduler-job-meta">
-            <span class="tf-chip ${status}">${escapeHtml(job.enabled ? 'enabled' : 'disabled')}</span>
+            <span class="tf-chip ${status}">${escapeHtml(I18n.t(job.enabled ? 'scheduler.status_enabled' : 'scheduler.status_disabled'))}</span>
             <span>${escapeHtml(job.target_addon_id)} / ${escapeHtml(job.target_action_id)}</span>
-            <span>${escapeHtml(job.schedule_kind)}: ${escapeHtml(job.schedule_expr)}</span>
-            <span>next: ${escapeHtml(formatIso(job.next_run_at))}</span>
+            <span>${escapeHtml(kindLabel(job.schedule_kind))}: ${escapeHtml(job.schedule_expr)}</span>
+            <span>${escapeHtml(I18n.t('scheduler.next_run', { time: formatIso(job.next_run_at) }))}</span>
           </div>
         </div>
         <div class="scheduler-job-actions">
-          <tf-button variant="ghost" size="sm" icon="play" data-run="${escapeAttr(job.id)}" title="Uruchom teraz"></tf-button>
-          <tf-button variant="danger" size="sm" icon="trash" data-delete="${escapeAttr(job.id)}" title="Usuń"></tf-button>
+          <tf-button variant="ghost" size="sm" icon="play" data-run="${escapeAttr(job.id)}" title="${escapeAttr(I18n.t('scheduler.run_now'))}"></tf-button>
+          <tf-button variant="danger" size="sm" icon="trash" data-delete="${escapeAttr(job.id)}" title="${escapeAttr(I18n.t('common.delete'))}"></tf-button>
         </div>
       </article>
     `;
@@ -186,13 +186,13 @@ function renderForm() {
   host.innerHTML = `
     <div class="scheduler-selected-action" id="scheduler-action-summary">
       <span class="tf-chip info">${escapeHtml(action?.addon_id || 'addon')}</span>
-      <strong>${escapeHtml(action?.display_name || action?.action_id || 'Wybierz funkcję')}</strong>
+      <strong>${escapeHtml(action?.display_name || action?.action_id || I18n.t('scheduler.pick_action'))}</strong>
       <span>${escapeHtml(action?.description || '')}</span>
     </div>
     <div class="scheduler-form-grid">
-      <tf-input id="scheduler-name" label="Nazwa" value="${escapeAttr(job?.name || '')}" placeholder="Dzienna synchronizacja"></tf-input>
+      <tf-input id="scheduler-name" label="${escapeAttr(I18n.t('common.name'))}" value="${escapeAttr(job?.name || '')}" placeholder="${escapeAttr(I18n.t('scheduler.name_placeholder'))}"></tf-input>
       <div>
-        <span class="tf-label">Addon</span>
+        <span class="tf-label">${escapeHtml(I18n.t('scheduler.field_addon'))}</span>
         <tf-select id="scheduler-addon" value="${escapeAttr(addonId)}">
           ${addonIds.map(id => `
             <option value="${escapeAttr(id)}">
@@ -203,7 +203,7 @@ function renderForm() {
       </div>
 
       <div>
-        <span class="tf-label">Funkcja</span>
+        <span class="tf-label">${escapeHtml(I18n.t('scheduler.field_action'))}</span>
         <tf-select id="scheduler-action" value="${escapeAttr(actionId)}">
           ${actionsForAddon(addonId).map(item => `
             <option value="${escapeAttr(item.action_id)}">
@@ -214,25 +214,25 @@ function renderForm() {
       </div>
 
       <div>
-        <span class="tf-label">Status</span>
+        <span class="tf-label">${escapeHtml(I18n.t('common.status'))}</span>
         <tf-select id="scheduler-enabled" value="${enabled ? 'true' : 'false'}">
-          <option value="true">Włączony</option>
-          <option value="false">Wyłączony</option>
+          <option value="true">${escapeHtml(I18n.t('scheduler.status_enabled'))}</option>
+          <option value="false">${escapeHtml(I18n.t('scheduler.status_disabled'))}</option>
         </tf-select>
       </div>
       <div>
-        <span class="tf-label">Tryb</span>
+        <span class="tf-label">${escapeHtml(I18n.t('scheduler.field_kind'))}</span>
         <tf-select id="scheduler-kind" value="${escapeAttr(kind)}">
-          <option value="interval">Interval</option>
-          <option value="cron">Cron dzienny</option>
-          <option value="once">Jednorazowo</option>
+          <option value="interval">${escapeHtml(I18n.t('scheduler.kind_interval'))}</option>
+          <option value="cron">${escapeHtml(I18n.t('scheduler.kind_cron'))}</option>
+          <option value="once">${escapeHtml(I18n.t('scheduler.kind_once'))}</option>
         </tf-select>
       </div>
 
-      <tf-input id="scheduler-expr" label="Wyrażenie" value="${escapeAttr(job?.schedule_expr || '1d')}" placeholder="1d albo 30m albo 0 3 * * *"></tf-input>
-      <tf-input id="scheduler-timeout" type="number" label="Timeout sekund" value="${escapeAttr(job?.max_runtime_seconds || 1800)}" min="1" max="86400"></tf-input>
+      <tf-input id="scheduler-expr" label="${escapeAttr(I18n.t('scheduler.field_expr'))}" value="${escapeAttr(job?.schedule_expr || '1d')}" placeholder="${escapeAttr(I18n.t('scheduler.expr_placeholder'))}"></tf-input>
+      <tf-input id="scheduler-timeout" type="number" label="${escapeAttr(I18n.t('scheduler.field_timeout'))}" value="${escapeAttr(job?.max_runtime_seconds || 1800)}" min="1" max="86400"></tf-input>
 
-      <tf-input class="scheduler-form-full" id="scheduler-payload" multiline rows="10" label="Payload JSON" value="${escapeAttr(payload)}"></tf-input>
+      <tf-input class="scheduler-form-full" id="scheduler-payload" multiline rows="10" label="${escapeAttr(I18n.t('scheduler.field_payload'))}" value="${escapeAttr(payload)}"></tf-input>
     </div>
   `;
 
@@ -263,7 +263,7 @@ function updateActionSummary() {
   const action = selectedAction();
   host.innerHTML = `
     <span class="tf-chip info">${escapeHtml(action?.addon_id || 'addon')}</span>
-    <strong>${escapeHtml(action?.display_name || action?.action_id || 'Wybierz funkcję')}</strong>
+    <strong>${escapeHtml(action?.display_name || action?.action_id || I18n.t('scheduler.pick_action'))}</strong>
     <span>${escapeHtml(action?.description || '')}</span>
   `;
 }
@@ -305,21 +305,21 @@ async function saveJob() {
     const resp = await ApiBinary.one('schedulerJobUpsertRequest', { jobJson: JSON.stringify(body) });
     const saved = parseJson(resp.jobJson || '{}');
     selectedJobId = saved.id;
-    toast('Job zapisany', 'success');
+    toast(I18n.t('scheduler.toast_saved'), 'success');
     await loadAll();
   } catch (err) {
-    toast(`Zapis schedulera: ${err.message}`, 'error');
+    toast(I18n.t('scheduler.toast_save_failed', { error: err.message }), 'error');
   }
 }
 
 async function runJob(jobId) {
   try {
     await ApiBinary.one('schedulerJobRunNowRequest', { jobId });
-    toast('Job uruchomiony', 'success');
+    toast(I18n.t('scheduler.toast_started'), 'success');
     if (selectedJobId === jobId) await loadRuns();
     await loadAll();
   } catch (err) {
-    toast(`Uruchomienie joba: ${err.message}`, 'error');
+    toast(I18n.t('scheduler.toast_run_failed', { error: err.message }), 'error');
   }
 }
 
@@ -327,10 +327,10 @@ async function deleteJob(jobId) {
   try {
     await ApiBinary.one('schedulerJobDeleteRequest', { jobId });
     if (selectedJobId === jobId) selectedJobId = null;
-    toast('Job usunięty', 'success');
+    toast(I18n.t('scheduler.toast_deleted'), 'success');
     await loadAll();
   } catch (err) {
-    toast(`Usuwanie joba: ${err.message}`, 'error');
+    toast(I18n.t('scheduler.toast_delete_failed', { error: err.message }), 'error');
   }
 }
 
@@ -338,22 +338,22 @@ function renderRuns() {
   const host = byId('scheduler-runs');
   if (!host) return;
   if (!selectedJobId) {
-    host.innerHTML = `<div class="muted">Wybierz job, żeby zobaczyć historię.</div>`;
+    host.innerHTML = `<div class="muted">${escapeHtml(I18n.t('scheduler.runs_pick_job'))}</div>`;
     return;
   }
   if (!runs.length) {
-    host.innerHTML = `<div class="muted">Brak uruchomień.</div>`;
+    host.innerHTML = `<div class="muted">${escapeHtml(I18n.t('scheduler.runs_empty'))}</div>`;
     return;
   }
   host.innerHTML = runs.map((run) => `
     <article class="scheduler-run">
       <div>
-        <span class="tf-chip ${statusClass(run.status)}">${escapeHtml(run.status)}</span>
+        <span class="tf-chip ${statusClass(run.status)}">${escapeHtml(runStatusLabel(run.status))}</span>
         <span>${escapeHtml(formatIso(run.scheduled_for))}</span>
       </div>
       <div class="scheduler-run-meta">
-        <span>start: ${escapeHtml(formatIso(run.started_at))}</span>
-        <span>koniec: ${escapeHtml(formatIso(run.finished_at))}</span>
+        <span>${escapeHtml(I18n.t('scheduler.run_started', { time: formatIso(run.started_at) }))}</span>
+        <span>${escapeHtml(I18n.t('scheduler.run_finished', { time: formatIso(run.finished_at) }))}</span>
         ${run.error ? `<span>${escapeHtml(run.error)}</span>` : ''}
       </div>
     </article>
@@ -401,6 +401,28 @@ function sampleForType(type) {
   return '';
 }
 
+const KIND_KEYS = {
+  interval: 'scheduler.kind_interval',
+  cron: 'scheduler.kind_cron',
+  once: 'scheduler.kind_once',
+};
+
+const RUN_STATUS_KEYS = {
+  running: 'scheduler.run_status_running',
+  success: 'scheduler.run_status_success',
+  failed: 'scheduler.run_status_failed',
+  timeout: 'scheduler.run_status_timeout',
+  skipped: 'scheduler.run_status_skipped',
+};
+
+function kindLabel(kind) {
+  return KIND_KEYS[kind] ? I18n.t(KIND_KEYS[kind]) : String(kind || '');
+}
+
+function runStatusLabel(status) {
+  return RUN_STATUS_KEYS[status] ? I18n.t(RUN_STATUS_KEYS[status]) : String(status || '');
+}
+
 function statusClass(status) {
   if (status === 'success') return 'ok';
   if (status === 'failed' || status === 'timeout') return 'err';
@@ -409,7 +431,7 @@ function statusClass(status) {
 }
 
 function formatIso(value) {
-  if (!value) return '—';
+  if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleString(I18n.getLanguage());

@@ -11,7 +11,7 @@
 //          A camera with privacy options active swaps Branch A for the GPU
 //          privacy path (NVDEC → privacy probe → CUDA tee) and its Branch B
 //          re-encodes the anonymized frames with NVENC instead of passing the
-//          robot's H.264 through — no branch ever carries unprocessed pixels.
+//          robot's H.264 through - no branch ever carries unprocessed pixels.
 // =============================================================================
 
 use std::sync::Arc;
@@ -116,7 +116,7 @@ pub fn build_webrtc_pipeline(
         .field("alignment", "au")
         .build();
     appsrc_app.set_caps(Some(&in_caps));
-    // Bounded internal buffering — the gate already drops/re-primes upstream, so
+    // Bounded internal buffering - the gate already drops/re-primes upstream, so
     // back-pressure here just bounds memory, not correctness.
     appsrc_app.set_max_bytes(4 * 1024 * 1024);
 
@@ -140,7 +140,7 @@ fn link_cpu_decode_branch(
     mailbox: Arc<FrameMailbox>,
     counters: Arc<FrameCounters>,
 ) -> Result<gst_app::AppSink> {
-    // Branch A queue — decouples decode latency from the tee fan-out so a slow
+    // Branch A queue - decouples decode latency from the tee fan-out so a slow
     // appsink consumer cannot back-pressure Branch B (and vice versa).
     let queue_a = gst::ElementFactory::make("queue")
         .property("name", "queue_branch_a")
@@ -199,7 +199,7 @@ fn link_cpu_decode_branch(
         .map_err(|e| CameraIngestError::PipelineBuild(format!("link_many tail: {e}")))?;
 
     // decodebin's video output pad appears dynamically once it identifies the
-    // codec — wire it into videoconvert. This source is H.264-only and decodes
+    // codec - wire it into videoconvert. This source is H.264-only and decodes
     // to a single raw video pad, so we link it robustly: some decodebin impls
     // emit `pad-added` BEFORE caps are negotiated (current_caps() == None at
     // that instant). Bailing on missing caps would leave Branch A unlinked and
@@ -227,7 +227,7 @@ fn link_cpu_decode_branch(
         }
         // Caps unknown OR confirmed video: attempt the link. If decodebin is
         // not ready to negotiate yet the link errors harmlessly and the same
-        // raw video pad will not re-trigger pad-added — but for this single-pad
+        // raw video pad will not re-trigger pad-added - but for this single-pad
         // H.264 source the pad is the decoded video, so the link succeeds once
         // decodebin pushes caps downstream.
         if let Err(e) = src_pad.link(&sink_pad) {
@@ -246,8 +246,8 @@ fn link_cpu_decode_branch(
 
 /// Branch A of a privacy-processed camera. The H.264 is decoded by NVDEC into
 /// device NV12; the privacy probe anonymizes each frame IN PLACE before the
-/// CUDA tee, so every consumer behind it — the host download for the mailbox and
-/// Branch B's encoder — only ever sees processed pixels. Returns the host
+/// CUDA tee, so every consumer behind it - the host download for the mailbox and
+/// Branch B's encoder - only ever sees processed pixels. Returns the host
 /// appsink and the CUDA tee Branch B attaches to.
 ///
 /// `h264parse` + `h264timestamper` sit INSIDE this branch, never before the raw
@@ -437,7 +437,7 @@ impl WebRtcFanout {
 /// upstream gate coalesces SPS+PPS+IDR into one keyframe access unit so the
 /// parse can always build avcC codec_data. An SPS-sync pad probe on the parse
 /// sink drops mid-GOP buffers until the next keyframe AU so the parse never
-/// pushes before negotiating caps — that pre-sync push is what posted the fatal
+/// pushes before negotiating caps - that pre-sync push is what posted the fatal
 /// "No caps set" bus error and tore down the whole pipeline. mp4mux properties
 /// mirror RTSP exactly so the browser MSE init segment + fragment layout is
 /// identical.
@@ -469,7 +469,7 @@ pub(super) fn attach_mp4_branch_webrtc(
     // sequence gap, the clock keeps advancing while no AU is pushed. The stream
     // resumes with a forward DTS jump equal to the stall, which mp4mux writes as
     // a baseMediaDecodeTime discontinuity. MSE's decoder rejects that gap, sets
-    // HTMLMediaElement.error, and the next appendBuffer throws — the ~4s black
+    // HTMLMediaElement.error, and the next appendBuffer throws - the ~4s black
     // cycle. h264timestamper rebuilds a clean, monotonic, gap-free DTS/PTS
     // timeline from the H.264 SPS framerate and picture-order count, so the
     // muxed fragments stay continuous regardless of arrival jitter or gate
@@ -500,7 +500,7 @@ pub(super) fn attach_mp4_branch_webrtc(
         .map_err(|e| format!("add_many branch B: {e}"))?;
 
     let tee_src_pad = tee.request_pad_simple("src_%u").ok_or_else(|| {
-        // No request pad yet, but the elements ARE in the pipeline — remove
+        // No request pad yet, but the elements ARE in the pipeline - remove
         // them so a failed attach never leaves dangling elements that a
         // later attach would trip over.
         let refs: Vec<&gst::Element> = [&queue_b, &parse, &timestamper, &mux, &sink]
@@ -740,7 +740,7 @@ fn wire_and_link_webrtc_branch(
 
     // Pad tee linkujemy DOPIERO po aktywacji całej gałęzi. Push tee w okno
     // między linkiem a aktywacją queue_b zwraca FLUSHING, a tee trwale
-    // oznacza taki pad jako usunięty i nigdy więcej do niego nie pcha —
+    // oznacza taki pad jako usunięty i nigdy więcej do niego nie pcha -
     // gałąź wygląda na wpiętą, ale mux nie dostaje ani bajta i init segment
     // nigdy nie powstaje.
     state
@@ -795,7 +795,7 @@ fn annexb_contains_vcl_slice(data: &[u8]) -> bool {
 }
 
 /// Detach Branch B from the webrtc pipeline. Delegates to the shared RTSP
-/// teardown — the unlink/NULL/remove/release-pad sequence is source-agnostic.
+/// teardown - the unlink/NULL/remove/release-pad sequence is source-agnostic.
 pub(super) fn detach_mp4_branch_webrtc(
     pipeline: &gst::Pipeline,
     tee: &gst::Element,
@@ -819,7 +819,7 @@ pub async fn webrtc_pump(
         // The slot is swapped when the session rebuilds the pipeline (privacy
         // options changed): the robot's stream keeps flowing into whatever
         // pipeline is current, no reconnect needed. While the old pipeline goes
-        // to NULL its appsrc is flushing, so those pushes fail — dropping those
+        // to NULL its appsrc is flushing, so those pushes fail - dropping those
         // buffers is exactly right (the new graph starts at the next keyframe),
         // and ending the pump there would mean a settings change silently kills
         // the robot's video. Every session exit aborts this task, so only a
@@ -911,7 +911,7 @@ mod privacy_path_tests {
     const H: usize = 720;
 
     /// Encode the photo as an H.264 clip of `frames` access units (Annex-B, AU
-    /// aligned — exactly what the robot's depacketizer delivers).
+    /// aligned - exactly what the robot's depacketizer delivers).
     fn encode_clip(image: &str, frames: u32) -> Vec<gst::Buffer> {
         ensure_gst_initialized().unwrap();
         let desc = format!(
@@ -960,7 +960,7 @@ mod privacy_path_tests {
         frame.data.to_vec()
     }
 
-    /// Sum of absolute horizontal luma-ish differences inside a box — pixelation
+    /// Sum of absolute horizontal luma-ish differences inside a box - pixelation
     /// flattens it to (almost) nothing except at block edges.
     fn edge_energy(rgb: &[u8], x0: usize, y0: usize, w: usize, h: usize) -> f64 {
         let mut sum = 0u64;
@@ -1094,7 +1094,7 @@ mod privacy_path_tests {
             .unwrap();
 
         // The rebuilt pipeline needs the next keyframe of the live stream, then
-        // a decoded frame through the detector — wait for the first published
+        // a decoded frame through the detector - wait for the first published
         // detection rather than guessing a sleep.
         let mut persons = Vec::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(20);

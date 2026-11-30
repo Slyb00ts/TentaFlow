@@ -28,7 +28,7 @@ const BINARY = process.env.TENTAFLOW_E2E_BINARY
 
 // `www/` is compiled INTO the binary (tentaflow-core/build.rs → wwwroot_embed.rs),
 // so a binary older than the dashboard sources serves stale JS. That failure is
-// brutal to read — the served codec simply lacks the encoder a spec asks for and
+// brutal to read - the served codec simply lacks the encoder a spec asks for and
 // the error names neither the file nor the reason. Warn loudly instead.
 function warnIfDashboardIsStale() {
   try {
@@ -36,7 +36,7 @@ function warnIfDashboardIsStale() {
       path.join(__dirname, '../../../tentaflow-core/www'),
       // Rust sources too: `cargo check` proves the tree compiles but produces no
       // binary, so a green check next to an old artifact makes a fixed defect
-      // look unfixed — the run then reports the PREVIOUS build's behaviour.
+      // look unfixed - the run then reports the PREVIOUS build's behaviour.
       path.join(__dirname, '../../../tentaflow-core/src'),
     ];
     const binMtime = fs.statSync(BINARY).mtimeMs;
@@ -61,7 +61,7 @@ function warnIfDashboardIsStale() {
         'Rebuild (cd tentaflow && cargo build) or point TENTAFLOW_E2E_BINARY at a fresh one.',
       );
     }
-  } catch { /* diagnostics only — never fail a run on this */ }
+  } catch { /* diagnostics only - never fail a run on this */ }
 }
 warnIfDashboardIsStale();
 const DEFAULT_PORT = 18099;
@@ -71,7 +71,7 @@ const CONFIG_TEMPLATE = path.join(__dirname, '../config-ui-test.toml');
 ///
 /// On DISK, not under `/tmp`: an instance unpacks ~1.5 GB of container bundles
 /// and `/tmp` is a RAM tmpfs here, so a handful of suites would eat the
-/// machine's memory — and, as this repo already learned with native-lib caches,
+/// machine's memory - and, as this repo already learned with native-lib caches,
 /// a full tmpfs truncates extraction instead of failing loudly. `.runtime/` is
 /// gitignored and is where the project keeps runtime data anyway. The path is
 /// stable per port, so repeated runs reuse one directory instead of leaving a
@@ -122,7 +122,7 @@ function registerCleanup(child) {
 }
 
 // `home` sets TENTAFLOW_HOME so the instance keeps its own data dir (the
-// embedded Fjall sync ledger holds an exclusive lock — a second instance
+// embedded Fjall sync ledger holds an exclusive lock - a second instance
 // sharing the default home fails with "FjallError: Locked"). `keepDb` skips
 // the sqlite wipe so a seeded database survives a restart. `env` adds extra
 // environment variables (e.g. TENTAFLOW_WWW_DIR to serve the frontend from disk).

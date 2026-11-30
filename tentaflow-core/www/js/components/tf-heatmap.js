@@ -33,7 +33,7 @@ class TfHeatmap extends HTMLElement {
   set onCellClick(callback) { this._onCellClick = typeof callback === 'function' ? callback : null; this._render(); }
 
   _levelFor(v) {
-    // Match the m01 mockup buckets — low values render as transparent so the
+    // Match the m01 mockup buckets - low values render as transparent so the
     // backdrop gap colour shows through (blank-looking cells).
     if (v > 0.75) return 4;
     if (v > 0.5) return 3;

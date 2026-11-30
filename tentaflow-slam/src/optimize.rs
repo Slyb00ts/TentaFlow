@@ -1,8 +1,8 @@
 // =============================================================================
-// File: optimize.rs — deterministic pose-graph Gauss-Newton (phase-0 chunk 0d).
-// Purpose: optimize submap POSES (never geometry — frozen submaps, §1) to satisfy
+// File: optimize.rs - deterministic pose-graph Gauss-Newton (phase-0 chunk 0d).
+// Purpose: optimize submap POSES (never geometry - frozen submaps, §1) to satisfy
 // the active constraints. Hand-rolled (not factrs) so every mesh node computes
-// byte-identical poses from the same facts — the deterministic-derivation guarantee
+// byte-identical poses from the same facts - the deterministic-derivation guarantee
 // (§6). Left-perturbation `T' = exp(δ)·T`, residual `log(zᵀ·error)`, numerical
 // Jacobians (correct + simple; analytic Lie Jacobians are a later perf win). The
 // gauge node is held FIXED to remove the global gauge freedom.
@@ -28,7 +28,7 @@ pub struct OptConfig {
     pub fd_eps: f64,
     /// Re-initialize all poses CANONICALLY (spanning tree from the gauge) before
     /// solving, making the result a pure function of (submaps, constraints, gauge)
-    /// — independent of the incoming pose estimates. REQUIRED for cross-node mesh
+    /// - independent of the incoming pose estimates. REQUIRED for cross-node mesh
     /// convergence (every node derives identical poses). Off by default so live
     /// incremental optimization keeps its warm-start.
     pub reinitialize: bool,
@@ -239,7 +239,7 @@ pub fn optimize(graph: &mut PoseGraph, cfg: &OptConfig) -> OptReport {
     }
 
     // Write poses back (geometry untouched; covariance left as-is for now). ALL
-    // nodes, including the fixed gauge — under `reinitialize` the gauge is canonically
+    // nodes, including the fixed gauge - under `reinitialize` the gauge is canonically
     // pinned (identity / anchor) and must be persisted so every mesh node agrees on
     // it; without reinit its snapshot equals its current pose, so this is a no-op.
     for (id, pose) in &poses {
@@ -259,7 +259,7 @@ pub fn optimize(graph: &mut PoseGraph, cfg: &OptConfig) -> OptReport {
 }
 
 /// Deterministically seed every reachable pose from the gauge via a spanning tree of
-/// the constraints — so the solve does not depend on incoming estimates. Absolute
+/// the constraints - so the solve does not depend on incoming estimates. Absolute
 /// anchors pin their nodes; otherwise the gauge node is pinned at identity. Relative
 /// edges then propagate poses outward. Edge order is the constraints' sorted-id order
 /// (same on every node), so the result is identical across the mesh. Nodes

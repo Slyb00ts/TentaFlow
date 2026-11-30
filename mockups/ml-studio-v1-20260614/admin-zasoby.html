@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: admin-zasoby.html — Alokacja zasobów (widok admina): pula nodów mesh, przydział do osoby/grupy/projektu, aktywne przydziały ===== -->
+<!-- ===== Plik: admin-zasoby.html - Alokacja zasobów (widok admina): pula nodów mesh, przydział do osoby/grupy/projektu, aktywne przydziały ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — Administracja · Zasoby</title>
+<title>TentaFlow - Administracja · Zasoby</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -62,21 +62,21 @@
 </svg>
 
 <div class="intro">
-  <h1>Administracja — Zasoby (alokacja mesh-wide)</h1>
+  <h1>Administracja - Zasoby (alokacja mesh-wide)</h1>
   <p class="lead">
     <strong>Domyślnie nikt nie ma żadnych zasobów.</strong> Użytkownik może założyć projekt, ale trening nie ruszy,
     dopóki administrator nie przydzieli mu mocy obliczeniowej. Admin przydziela GPU/CPU/RAM z <strong>puli wszystkich
     nodów mesh</strong> do wybranej osoby, grupy lub projektu. Będąc na jednym node widać i przydziela się karty
-    z każdego innego node sieci — scheduler treningu sam pokieruje job na node, na którym zasób przydzielono.
+    z każdego innego node sieci - scheduler treningu sam pokieruje job na node, na którym zasób przydzielono.
   </p>
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-lock"/></svg>Domyślnie pusto</h3>
-      <p>Bez aktywnego przydziału użytkownik/projekt nie ma mocy — kreatory treningu blokują start.</p>
+      <p>Bez aktywnego przydziału użytkownik/projekt nie ma mocy - kreatory treningu blokują start.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-mesh"/></svg>Pula mesh-wide</h3>
-      <p>Pula to suma kart wszystkich nodów. Z node A przydzielasz GPU z node B — zasób żyje fizycznie na swoim node.</p>
+      <p>Pula to suma kart wszystkich nodów. Z node A przydzielasz GPU z node B - zasób żyje fizycznie na swoim node.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Subject grantu</h3>
@@ -88,7 +88,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">AZ</span>
-    <h2>Zasoby — pula nodów mesh, przydziały do osób/grup/projektów</h2>
+    <h2>Zasoby - pula nodów mesh, przydziały do osób/grup/projektów</h2>
     <div class="desc">Widok administratora · alokacja mocy obliczeniowej mesh-wide.</div>
   </div>
 
@@ -145,12 +145,12 @@
         <!-- ===== Sekcja 1: Pula zasobów mesh (wszystkie nody) ===== -->
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Pula zasobów mesh <span class="text-3">— wszystkie nody sieci</span></div>
-            <span class="hint">Jesteś na <strong>node-A · warszawa-gpu</strong> — widzisz i przydzielasz karty z każdego noda</span>
+            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Pula zasobów mesh <span class="text-3">- wszystkie nody sieci</span></div>
+            <span class="hint">Jesteś na <strong>node-A · warszawa-gpu</strong> - widzisz i przydzielasz karty z każdego noda</span>
           </div>
           <div class="node-grid">
 
-            <!-- node A — bieżący node -->
+            <!-- node A - bieżący node -->
             <div class="node-card this-node">
               <div class="node-head">
                 <div class="node-ico"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg></div>
@@ -169,7 +169,7 @@
               </div>
             </div>
 
-            <!-- node B — DGX -->
+            <!-- node B - DGX -->
             <div class="node-card">
               <div class="node-head">
                 <div class="node-ico"><svg viewBox="0 0 24 24"><use href="#i-server"/></svg></div>
@@ -192,7 +192,7 @@
               </div>
             </div>
 
-            <!-- node C — laptop -->
+            <!-- node C - laptop -->
             <div class="node-card">
               <div class="node-head">
                 <div class="node-ico"><svg viewBox="0 0 24 24"><use href="#i-laptop"/></svg></div>
@@ -207,7 +207,7 @@
               </div>
             </div>
 
-            <!-- node D — telefon -->
+            <!-- node D - telefon -->
             <div class="node-card">
               <div class="node-head">
                 <div class="node-ico"><svg viewBox="0 0 24 24"><use href="#i-phone"/></svg></div>
@@ -226,7 +226,7 @@
           <div class="callout mt-md" style="display:flex;gap:12px;align-items:flex-start;padding:13px 16px;background:var(--accent-glow);border:1px solid var(--accent-1);border-radius:var(--radius);">
             <svg class="icon icon-lg" style="color:var(--accent-2);flex-shrink:0;"><use href="#i-info"/></svg>
             <p style="font-size:12px;color:var(--text-2);line-height:1.6;">Pula = suma kart wszystkich nodów (<code>node_resources_get</code> przez mesh registry). Karty z
-              <strong>node-B (dgx-01)</strong> widać i przydziela się stąd, choć ten ekran działa na <strong>node-A</strong> —
+              <strong>node-B (dgx-01)</strong> widać i przydziela się stąd, choć ten ekran działa na <strong>node-A</strong> -
               fizycznie zasób zostaje na swoim node, a job zostanie tam przerzucony przez mesh stream.</p>
           </div>
         </div>
@@ -265,15 +265,15 @@
                 <option>node-C · laptop-piotr</option>
                 <option>node-D · telefon-piotr</option>
               </select>
-              <span class="hint">Z dowolnego noda mesh — także zdalnego.</span>
+              <span class="hint">Z dowolnego noda mesh - także zdalnego.</span>
             </div>
             <div class="field">
               <label>Zasób (GPU)</label>
               <select class="select">
-                <option>RTX 4090 #2 — wolne (24 GB)</option>
-                <option>B300 #5–#8 — wolne (4× 288 GB)</option>
-                <option>RTX 3080 — wolne (16 GB)</option>
-                <option>NPU — wolne (lekkie zadania)</option>
+                <option>RTX 4090 #2 - wolne (24 GB)</option>
+                <option>B300 #5–#8 - wolne (4× 288 GB)</option>
+                <option>RTX 3080 - wolne (16 GB)</option>
+                <option>NPU - wolne (lekkie zadania)</option>
               </select>
               <span class="hint">Lista filtruje karty o statusie „wolne" na wybranym node.</span>
             </div>
@@ -297,7 +297,7 @@
           </div>
         </div>
 
-        <!-- ===== Sekcja 3: Aktywne przydziały (DOMYŚLNIE PUSTO — §11.3) ===== -->
+        <!-- ===== Sekcja 3: Aktywne przydziały (DOMYŚLNIE PUSTO - §11.3) ===== -->
         <div class="section-card">
           <div class="section-card-head">
             <div class="title"><svg class="icon"><use href="#i-link"/></svg>Aktywne przydziały</div>
@@ -318,10 +318,10 @@
         <div class="section-card" style="margin-bottom:0;border-style:dashed;opacity:0.92;">
           <div class="section-card-head">
             <div class="title"><svg class="icon"><use href="#i-info"/></svg>Po przydzieleniu (przykład)</div>
-            <span class="chip warning"><svg class="icon"><use href="#i-info"/></svg>ilustracja — nie jest to stan startowy</span>
+            <span class="chip warning"><svg class="icon"><use href="#i-info"/></svg>ilustracja - nie jest to stan startowy</span>
           </div>
           <p style="font-size:12px;color:var(--text-2);line-height:1.6;margin-bottom:12px;">
-            Tak wygląda sekcja „Aktywne przydziały" <strong>po</strong> dodaniu kilku grantów —
+            Tak wygląda sekcja „Aktywne przydziały" <strong>po</strong> dodaniu kilku grantów -
             poglądowo, aby pokazać układ tabeli. Na świeżym środowisku ta lista jest pusta (patrz wyżej).</p>
           <table class="tf-table">
             <thead>
@@ -356,7 +356,7 @@
           </table>
           <div class="callout mt-md" style="display:flex;gap:12px;align-items:flex-start;padding:13px 16px;background:var(--bg-input);border:1px solid var(--border);border-radius:var(--radius);">
             <svg class="icon icon-lg" style="color:var(--warning);flex-shrink:0;"><use href="#i-info"/></svg>
-            <p style="font-size:12px;color:var(--text-2);line-height:1.6;"><strong>Domyślnie pula jest pusta dla użytkownika</strong> — bez żadnego z powyższych grantów (osoba,
+            <p style="font-size:12px;color:var(--text-2);line-height:1.6;"><strong>Domyślnie pula jest pusta dla użytkownika</strong> - bez żadnego z powyższych grantów (osoba,
               któraś z jego grup lub projekt) trening się nie uruchomi. Kreatory treningu pokazują wtedy komunikat
               „brak przydzielonych zasobów, poproś administratora".</p>
           </div>

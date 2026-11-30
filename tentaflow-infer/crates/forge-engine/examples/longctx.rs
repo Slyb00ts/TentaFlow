@@ -1,4 +1,4 @@
-// ===== File: longctx.rs — long-context sanity + decode-speed-vs-depth probe =====
+// ===== File: longctx.rs - long-context sanity + decode-speed-vs-depth probe =====
 // Verifies the engine sustains generation to a deep position (default 32k):
 // KV capacity, RoPE correctness at large positions, and how decode throughput
 // degrades as attention reads a growing cache. Reports tok/s per depth band

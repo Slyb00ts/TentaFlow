@@ -1,15 +1,15 @@
-// ===== File: code-studio-session.js — Code Studio session console (K01) =====
+// ===== File: code-studio-session.js - Code Studio session console (K01) =====
 //
 // The inside of `.cs-body`: the stage (tab strip + console / file / changes /
 // git / terminal / commit / sub-agent / inspector panes) and the dock
-// (navigator lists). The shell around it — `.cs-shell`, the workspace strip,
-// the sheet and `.cs-mtop` — belongs to code-studio.js; the phone chrome
+// (navigator lists). The shell around it - `.cs-shell`, the workspace strip,
+// the sheet and `.cs-mtop` - belongs to code-studio.js; the phone chrome
 // (bottom bar, back-to-chat shortcut, navigator scrim) is appended to that
 // shell here and removed again on unmount.
 //
 // The timeline is the source of truth (plan §13.3): the stream is replayed from
 // `codeStudioSessionTimeline` with an `after_seq` cursor, and a new event
-// APPENDS a node — the stream is never re-rendered, so scroll position,
+// APPENDS a node - the stream is never re-rendered, so scroll position,
 // expanded tool results and typed text survive.
 //
 // Everything travels over the binary protocol (ApiBinary + codec codeStudio*);
@@ -89,13 +89,13 @@ const MANDATORY_CAPABILITIES = new Set(['git_push', 'git_merge', 'git_merge_fina
 // Capability that asks to run tests on the real worktree because a copy failed.
 const DEGRADE_CAPABILITY = 'profile_degrade_rw';
 
-// Capabilities whose approval IS the review gate 5a — decided in the changes
+// Capabilities whose approval IS the review gate 5a - decided in the changes
 // pane (permission != review), never with a permission scope.
 const REVIEW_CAPABILITIES = new Set(['git_commit', 'git_merge_finalize']);
 
 // The slug of an account question (C01), minted by `suspend_for_account`. It is
 // NOT a capability: nobody is granted it, the PEP never sees it, and the only
-// answer is a sign-in happening in A02 — so the card it draws is neither a
+// answer is a sign-in happening in A02 - so the card it draws is neither a
 // permission nor a review.
 const ACCOUNT_LOGIN_CAPABILITY = 'account_login';
 
@@ -220,7 +220,7 @@ function flag(el, name, on) {
 
 // SQLite writes `CURRENT_TIMESTAMP` as a zoneless `YYYY-MM-DD HH:MM:SS` in UTC,
 // and `new Date()` reads exactly that form as LOCAL time. The difference cancels
-// out between two server timestamps, so it stayed invisible in a duration — but
+// out between two server timestamps, so it stayed invisible in a duration - but
 // it shifts every printed clock by the viewer's offset, and it makes a run still
 // in flight (measured against `Date.now()`) look hours old. Anything already
 // carrying a zone is left to the platform parser.
@@ -274,7 +274,7 @@ function shortenHashes(text) {
 // timeline states the reason in the interface language instead of pasting a
 // tool's stderr into a Polish screen. Each entry returns the translation key and
 // its variables; the raw text stays on the row as `title` and in the expandable
-// detail, so nothing is hidden — only the row is readable.
+// detail, so nothing is hidden - only the row is readable.
 const OPERATION_ERRORS = [
   [/^conflict: expected absent, found ([0-9a-f]+)$/,
     (m) => ['event.err_conflict_absent', { current: shortHash(m[1]) }]],
@@ -316,8 +316,8 @@ function operationFailure(error) {
 
 // An `exit 0` from a command the PEP narrowed to a copy-on-write mount is not
 // the success it looks like: the process wrote, succeeded, and the worktree
-// never saw a byte of it. The event says so with two fields — what the caller
-// ASKED for and whether the writes were dropped — and a row that carries them
+// never saw a byte of it. The event says so with two fields - what the caller
+// ASKED for and whether the writes were dropped - and a row that carries them
 // has to say it louder than a tone change, because the reader's whole question
 // is "did this land?".
 //
@@ -343,7 +343,7 @@ function execVerdict(payload) {
 // One `session_runs` row in the shape the activity widget hydrates from. The
 // widget is host-agnostic and takes epoch milliseconds, so the server's zoneless
 // UTC timestamps are resolved here, where their format is known. Token counters
-// are absent on a server that predates §17.3 accounting — an absent counter is
+// are absent on a server that predates §17.3 accounting - an absent counter is
 // left at zero rather than guessed at.
 function runInfoOf(run) {
   const started = parseAt(run.startedAt);
@@ -351,7 +351,7 @@ function runInfoOf(run) {
   const kind = String(run.kind || '');
   return {
     // The widget renders this as the row's name: the agent's name, else the
-    // kind of run, with its ordinal — the same name the run chain shows.
+    // kind of run, with its ordinal - the same name the run chain shows.
     agent: [runName(run, run.runId, kind), run.ordinal ? `#${run.ordinal}` : ''].filter(Boolean).join(' '),
     status: run.status,
     parentRunId: run.parentRunId ?? '',
@@ -372,7 +372,7 @@ function runName(run, runId, kind = run?.kind) {
   return shortId(runId);
 }
 
-// C02 — the account a run's CLI actually ran on, as the chip's text.
+// C02 - the account a run's CLI actually ran on, as the chip's text.
 //
 // Empty for a run with no account, and that absence is the answer for every
 // agent that runs an LLM: there is no provider account behind it, and a chip
@@ -421,7 +421,7 @@ function dotClassFor(status) {
 // (`dispatch/code_studio.rs:6607`, `code_studio/session.rs:525`,
 // `flow_engine/node_adapters/delegate_cli.rs:351`), the cancel path's
 // `cancelling`/`cancelled` (`dispatch/code_studio.rs:6987`, `:7019`) and what a
-// settled run reports — `completed`/`failed` from the run manager
+// settled run reports - `completed`/`failed` from the run manager
 // (`dispatch/code_studio.rs:6698`, `code_studio/session.rs:629`) plus the CLI
 // delegation's own `timed_out` (`flow_engine/node_adapters/delegate_cli.rs:421`,
 // settled from the report at `:1841`). And `queued`/`waiting`/`waiting_user`,
@@ -442,7 +442,7 @@ function runStatusLabel(status) {
 
 function profileLabel(mount, network) {
   if (!mount && !network) return '';
-  return `${mount || '—'} × ${network || '—'}`;
+  return `${mount || '-'} × ${network || '-'}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -550,7 +550,7 @@ function buildStage() {
             <div class="cs-stage-sub" data-session-sub>${escapeHtml(t('session.orchestrator'))}</div>
           </div>
           <div class="cs-stage-chips">
-            <tf-chip title="${escapeAttr(session.branch || '—')}" icon="branch">${escapeHtml(session.branch || '—')}</tf-chip>
+            <tf-chip title="${escapeAttr(session.branch || '-')}" icon="branch">${escapeHtml(session.branch || '-')}</tf-chip>
             <span class="cs-chip" data-autonomy-chip>${sprite('shield')}${escapeHtml(t(`autonomy.${state.autonomy}`))}</span>
             ${native ? `<span class="cs-chip warn" title="${escapeAttr(t('native.tooltip'))}">${sprite('alert')}${escapeHtml(t('native.chip'))}</span>` : ''}
             ${unrestricted ? `<span class="cs-chip danger" title="${escapeAttr(t('egress.unrestricted_tooltip'))}">${sprite('globe')}${escapeHtml(t('egress.unrestricted'))}</span>` : ''}
@@ -602,7 +602,7 @@ function buildStage() {
         <div class="cs-pane-head">
           <span class="cs-dot idle" data-sub-dot></span>
           <span>
-            <strong class="cs-pane-strong" data-sub-title>—</strong>
+            <strong class="cs-pane-strong" data-sub-title>-</strong>
             <span class="cs-stage-sub" data-sub-meta></span>
           </span>
           <span class="spacer"></span>
@@ -616,7 +616,7 @@ function buildStage() {
         <div class="cs-pane-head">
           <span class="cs-dot idle" data-exec-dot></span>
           <span>
-            <strong class="cs-pane-strong" data-exec-title>—</strong>
+            <strong class="cs-pane-strong" data-exec-title>-</strong>
             <span class="cs-stage-sub" data-exec-meta></span>
           </span>
           <span class="spacer"></span>
@@ -670,7 +670,7 @@ function autonomyOptions() {
 }
 
 // ---------------------------------------------------------------------------
-// Dock — navigator lists only; opening anything happens in the stage
+// Dock - navigator lists only; opening anything happens in the stage
 // ---------------------------------------------------------------------------
 
 function buildDock() {
@@ -687,7 +687,7 @@ function buildDock() {
           <!-- The PLAN, above the runs that work it. The build loop's gate
                refuses to finish while anything here is open, so an operator
                watching a session has to be able to see the same list the gate
-               is checking — otherwise the loop looks like it is spinning for
+               is checking - otherwise the loop looks like it is spinning for
                no reason. Hidden until a plan exists. -->
           <div class="cs-plan" data-plan hidden>
             <div class="cs-dock-title">
@@ -782,7 +782,7 @@ function paintDockEmpty() {
 }
 
 // ---------------------------------------------------------------------------
-// Phone chrome — lives in the shell, because the bottom bar is a shell row
+// Phone chrome - lives in the shell, because the bottom bar is a shell row
 // ---------------------------------------------------------------------------
 
 function buildPhoneChrome() {
@@ -823,7 +823,7 @@ function mountExternalPanes() {
     openInStage,
     ask: askFromPane,
     // The change list owns which patch set it shows, so it also owns the number
-    // on the "Zmiany" tab — the shell only paints what the list reports.
+    // on the "Zmiany" tab - the shell only paints what the list reports.
     onReviewCount: (count) => {
       state.reviewCount = Number(count) || 0;
       updateCounters();
@@ -846,7 +846,7 @@ function mountExternalPanes() {
 }
 
 // ---------------------------------------------------------------------------
-// Stage / dock / view state — three attributes on `.cs-shell`
+// Stage / dock / view state - three attributes on `.cs-shell`
 // ---------------------------------------------------------------------------
 
 function setStage(stage) {
@@ -856,7 +856,7 @@ function setStage(stage) {
   if (stage === 'konsola') shell.dataset.view = 'konsola';
   else if (stage === 'plik') shell.dataset.view = 'pliki';
   else if (stage === 'subagent' || stage === 'runs') shell.dataset.view = 'agenci';
-  // A command transcript belongs to the terminal category — that is where its
+  // A command transcript belongs to the terminal category - that is where its
   // tab lives, and the phone bar has no cell of its own to light up.
   else if (stage === 'exec') shell.dataset.view = 'terminal';
   else shell.dataset.view = stage;
@@ -899,7 +899,7 @@ function paintNav() {
 }
 
 // ---------------------------------------------------------------------------
-// Stage tab strip — the list of OPEN items of the current dock category
+// Stage tab strip - the list of OPEN items of the current dock category
 // ---------------------------------------------------------------------------
 
 function stageStrip() {
@@ -945,7 +945,7 @@ function paintStageTab(el, tab) {
 }
 
 // The strip lists the open items of the CURRENT dock category, so switching
-// category replaces its contents — but a single opened, renamed or closed tab
+// category replaces its contents - but a single opened, renamed or closed tab
 // touches only its own cell: cells are matched by key and updated in place.
 function syncStageTabs(category) {
   const strip = stageStrip();
@@ -972,7 +972,7 @@ function syncStageTabs(category) {
 }
 
 // Which cell is lit, and whether the way back to the conversation nags. Both
-// are projections of the shell attributes — the strip holds no state of its own.
+// are projections of the shell attributes - the strip holds no state of its own.
 function paintStageStrip() {
   const strip = stageStrip();
   if (!strip || !shell) return;
@@ -1080,7 +1080,7 @@ function wireEvents() {
   for (const [type, fn] of state.handlers) host.addEventListener(type, fn);
 
   // The strips talk in their own events. They are listened to on the elements
-  // themselves — the phone bar lives in the shell, whose bubbling path also
+  // themselves - the phone bar lives in the shell, whose bubbling path also
   // carries the two strips inside the host, so a delegated listener could not
   // tell them apart. Both strips die with the nodes they hang on (`host` is
   // emptied, the chrome is removed), so there is nothing to unbind.
@@ -1205,7 +1205,7 @@ async function runAction(el) {
 }
 
 // Opening from a dock list: the item lands in the STAGE, never in the 372 px
-// column — code, a diff and a terminal do not fit there.
+// column - code, a diff and a terminal do not fit there.
 function openFromDock(detail) {
   const kind = detail.kind || '';
   if (kind === 'file') {
@@ -1283,7 +1283,7 @@ function openSubagentTab(runId) {
     label: runName(run, runId),
     title: runName(run, runId),
     sub: run ? `${t(`run_kind.${run.kind}`)} · ${runStatusLabel(run.status)}` : '',
-    // C02 — the account this sub-agent's CLI ran on, next to its state. A run
+    // C02 - the account this sub-agent's CLI ran on, next to its state. A run
     // that resolved none carries no chip rather than an empty one.
     account: accountChipLabel(run?.account),
     data: { runId },
@@ -1291,7 +1291,7 @@ function openSubagentTab(runId) {
 }
 
 // ---------------------------------------------------------------------------
-// Stream — replayed from events, appended one node at a time
+// Stream - replayed from events, appended one node at a time
 // ---------------------------------------------------------------------------
 
 function streamEl(scope) {
@@ -1473,7 +1473,7 @@ async function refreshSide(kinds) {
 }
 
 // The root runs still going. A change set's review names no run, but it is
-// the turn that is parked on it — the orchestrator waits for the operator.
+// the turn that is parked on it - the orchestrator waits for the operator.
 function runningRootIds() {
   return state.runs
     .filter((run) => run.kind === 'root' && run.status === 'running')
@@ -1512,7 +1512,7 @@ function feedActivity(ev) {
         });
         break;
       case 'approval_requested':
-        // The composer owns the answer, so the widget only carries the state —
+        // The composer owns the answer, so the widget only carries the state -
         // feeding it `permission_request` would raise a second question card.
         widget.setRunStatus(runId, 'waiting_user');
         break;
@@ -1642,8 +1642,8 @@ function buildEventNode(ev, scope) {
     // worth interrupting the stream for.
     case 'operation_finished': {
       if (ev.p.status !== 'failed') return null;
-      // A failed operation reads as a tool RESULT — name, outcome, one sentence
-      // of reason — not as the raw stderr the server happens to carry.
+      // A failed operation reads as a tool RESULT - name, outcome, one sentence
+      // of reason - not as the raw stderr the server happens to carry.
       const failure = operationFailure(ev.p.error);
       return toolNode({
         state: 'err', icon: 'alert', name: ev.p.op_kind || t('event.operation'),
@@ -1668,7 +1668,7 @@ function runStartedNode(ev, scope) {
   if (scope === 'console' && (kind === 'subagent' || kind === 'cli')) {
     const runId = ev.p.run_id || ev.runId;
     // The event says a run began; the ACCOUNT is a fact about the run row, so it
-    // is read from the run list — replayed from it at bootstrap, polled for it
+    // is read from the run list - replayed from it at bootstrap, polled for it
     // afterwards. A run whose account the poll has not reported yet shows no
     // chip on this one line, and the tab and the agents dock carry it either way.
     const account = accountChipLabel(
@@ -1712,7 +1712,7 @@ function messageNode(ev) {
 // carries next to its name, `argTitle` the untruncated value behind an argument
 // the row had to shorten, `warn` a full-width sentence the row must not let a
 // reader miss, and `go` a trailing affordance that opens the row's own scene.
-// Every argument passes `shortenHashes` here — one choke point is what keeps a
+// Every argument passes `shortenHashes` here - one choke point is what keeps a
 // 40-character digest from reaching the stream through a branch nobody
 // remembered to guard.
 //
@@ -1770,7 +1770,7 @@ function toolCallNode(ev) {
   return el;
 }
 
-// The result flips the pending row in place — a fresh node would duplicate the
+// The result flips the pending row in place - a fresh node would duplicate the
 // call and break the "append only" contract of the stream.
 function toolResultNode(ev) {
   const call = state.toolCalls.get(ev.p.call_id);
@@ -1808,7 +1808,7 @@ function toggleToolDetail(row) {
 
 function askMarkNode(ev) {
   // An account question is not a permission: what is missing is a SIGN-IN, and
-  // the line has to say so — "wymagane uprawnienie" would send the reader
+  // the line has to say so - "wymagane uprawnienie" would send the reader
   // looking for an operator to approve something nobody can approve (C01).
   const account = ev.p.capability === ACCOUNT_LOGIN_CAPABILITY;
   // The server's summary is English; the line says the same thing in the
@@ -1925,7 +1925,7 @@ function openSubagent(runId) {
 }
 
 // ---------------------------------------------------------------------------
-// Exec pane — what a finished command printed
+// Exec pane - what a finished command printed
 //
 // `ExecStartResponse` says only that the command was accepted; its stdout and
 // stderr are the artifact the operation was closed with, and until
@@ -2000,7 +2000,7 @@ function paintExecHead() {
 
 // The server answers with the cursor it reached. Trusting it blindly would
 // replay a page whenever it went backwards, and trusting only the line count
-// would drift the moment a page is clamped — so the cursor only ever advances,
+// would drift the moment a page is clamped - so the cursor only ever advances,
 // and "more" is refused when a page moved nothing.
 function mergeExecPage(view, resp) {
   const lines = Array.isArray(resp?.lines) ? resp.lines.map(String) : [];
@@ -2145,8 +2145,8 @@ function askFromApproval(approval) {
   };
 }
 
-// A shared (global) account is signed in by an administrator only — the
-// server refuses anyone else — so its card asks a person without that right to
+// A shared (global) account is signed in by an administrator only - the
+// server refuses anyone else - so its card asks a person without that right to
 // fetch one instead of offering a sign-in that cannot succeed.
 function accountAskBody(account) {
   if (account.mode === 'global') {
@@ -2155,13 +2155,13 @@ function accountAskBody(account) {
   return account.accountId ? 'ask.account.body_relogin' : 'ask.account.body';
 }
 
-// C01 — the run is parked because the account its agent is bound to is not
+// C01 - the run is parked because the account its agent is bound to is not
 // there. The card describes the WAIT, not a decision: nothing is granted, and
 // the answer is a sign-in in A02 that the server matches by (engine, person).
 //
 // Everything the card shows comes from `approval.account`, the snapshot the
 // server took when it asked. Re-reading the agent's binding here would let the
-// card change under the person — and a card that renamed the agent it is about
+// card change under the person - and a card that renamed the agent it is about
 // while they read it is exactly the silent substitution the resolver forbids.
 function accountAskFromApproval(approval) {
   const raw = approval.account ?? approval.accountInfo ?? {};
@@ -2196,7 +2196,7 @@ function accountAskFromApproval(approval) {
 
 // A pane never runs a mandatory-interactive operation itself (§9.3 step 5): it
 // raises the question here and the shell sends the request once the user says
-// yes. The permission engine still gates it — the first call mints the approval
+// yes. The permission engine still gates it - the first call mints the approval
 // and the standing request goes out again after the grant.
 function askFromPane(spec) {
   if (!spec || !spec.request || !spec.request.kind) return;
@@ -2234,7 +2234,7 @@ function clearAsk() {
 
 /// Identity of what is on screen. `loadApprovals` re-derives the ask from the
 /// server on EVERY refresh, so without this the option rows are torn down and
-/// rebuilt several times a second while the agent works — and a click that
+/// rebuilt several times a second while the agent works - and a click that
 /// lands between the teardown and the rebuild hits a detached node and is
 /// silently lost. Answering a question must not depend on refresh timing.
 function askSignature(ask) {
@@ -2278,7 +2278,7 @@ function renderAsk() {
   renderedAskSignature = signature;
   const confirm = ask.kind === 'confirm';
   // The account card (C01) is a THIRD shape: no scope to pick, no count to
-  // show — one way out ("connect it") and one way to stop. Its two rows ARE
+  // show - one way out ("connect it") and one way to stop. Its two rows ARE
   // the footer, so it has neither a counter nor a separate deny button; a
   // second, differently-worded cancel below the first would be the same
   // decision asked twice.
@@ -2292,7 +2292,7 @@ function renderAsk() {
       ${account ? '' : `<span class="optn">${escapeHtml(t('ask.options_count', { count: askOptions(ask).length }))}</span>`}
       ${sprite('chevron-down')}
     </div>
-    <div class="cs-answer-q">${escapeHtml(ask.question)}${ask.detail && !account ? ` — ${escapeHtml(ask.detail)}` : ''}</div>
+    <div class="cs-answer-q">${escapeHtml(ask.question)}${ask.detail && !account ? ` - ${escapeHtml(ask.detail)}` : ''}</div>
     ${askExplanation(ask)}
     <div class="cs-answer-opts">${askOptions(ask).map(optionHtml).join('')}</div>
     ${ask.kind === 'question' || account ? '' : `
@@ -2382,11 +2382,11 @@ function openReviewFromAsk() {
   openChangeTab(open.patchSetId, '', '');
 }
 
-// C01 — the answer to an account question is a SIGN-IN, not a decision, so the
+// C01 - the answer to an account question is a SIGN-IN, not a decision, so the
 // card's first option is a door to A02 and nothing else. This function decides
 // nothing: the node matches the finished sign-in to the parked run by (engine,
 // person) and the parked delegation goes on by itself. That is why nothing is
-// sent from here — the console only opens a window and asks the session to poll
+// sent from here - the console only opens a window and asks the session to poll
 // again when it closes, and the turn continuing on its own IS the answer.
 async function connectAskAccount() {
   const ask = state.ask;
@@ -2406,7 +2406,7 @@ async function connectAskAccount() {
   const reload = () => { void loadApprovals(); };
 
   if (account.accountId) {
-    // The run's binding named an account and that account cannot serve it —
+    // The run's binding named an account and that account cannot serve it -
     // signing THAT one in is the whole fix. Creating another would leave the
     // run bound to the one it already refused.
     openLoginWizard({
@@ -2421,7 +2421,7 @@ async function connectAskAccount() {
 
   // No account of the caller's own exists for the engine. `NoAccountForUser` is
   // the only refusal that raises a card without an account id, and the resolver
-  // mints it in `user_account()` alone — from the `mode="user"` branch — so the
+  // mints it in `user_account()` alone - from the `mode="user"` branch - so the
   // account this asks for is always a personal one.
   openCreateAccountWindow({
     engines: engine ? [engine] : engines,
@@ -2431,7 +2431,7 @@ async function connectAskAccount() {
       // An engine that signs in is connected in two steps in the person's head:
       // the account is created here and A02 opens on top of it. An engine whose
       // credential IS a key stored that key in the window that just closed, so
-      // there is nothing left to sign in — the poll picks the run up.
+      // there is nothing left to sign in - the poll picks the run up.
       if (!engine || !credentialKindsFor(engine).includes('provider_login')) { reload(); return; }
       openLoginWizard({
         accountId: createdId,
@@ -2458,7 +2458,7 @@ function renderRunChain() {
     <div class="git-commit${index === 0 ? ' head' : ''}">
       <span class="gnode"><span class="gdot"></span>${index < state.runs.length - 1 ? '<span class="gline"></span>' : ''}</span>
       <span>
-        <span class="gmsg">${escapeHtml(t(`run_kind.${run.kind}`))} #${escapeHtml(String(run.ordinal))} — ${escapeHtml(t(`trigger.${run.trigger}`))}</span>
+        <span class="gmsg">${escapeHtml(t(`run_kind.${run.kind}`))} #${escapeHtml(String(run.ordinal))} - ${escapeHtml(t(`trigger.${run.trigger}`))}</span>
         <span class="gmeta">${escapeHtml(runName(run, run.runId))} · ${escapeHtml(runStatusLabel(run.status))} · ${escapeHtml(durationOf(run.startedAt, run.finishedAt))}</span>
         ${run.note ? `<span class="gmeta">${escapeHtml(run.note)}</span>` : ''}
       </span>
@@ -2558,7 +2558,7 @@ function paintSessionHead() {
   }
 }
 
-// A tab badge counts EXACTLY the rows its own navigator list holds — the agents
+// A tab badge counts EXACTLY the rows its own navigator list holds - the agents
 // badge reads the run tree off the activity widget, the changes badge is
 // reported by the change list itself. Two numbers that describe one list may not
 // be derived independently: the previous pair (active runs vs. files summed over
@@ -2585,7 +2585,7 @@ function setCounter(category, value, hot) {
 }
 
 // ---------------------------------------------------------------------------
-// Protocol — loading
+// Protocol - loading
 // ---------------------------------------------------------------------------
 
 async function bootstrap() {
@@ -2740,7 +2740,7 @@ async function loadApprovals() {
     const pending = state.approvals.find((a) => a.status === 'pending');
     // A typed question and a pane confirmation are ours, not the server's: a
     // poll that finds no pending approval must not wipe them off the composer.
-    // An account card is NOT ours — it comes from the approvals list, and the
+    // An account card is NOT ours - it comes from the approvals list, and the
     // poll is what makes it disappear once the sign-in settles the row.
     const local = state.ask?.kind === 'question' || state.ask?.kind === 'confirm';
     // `setAsk` brings a NEW question forward on its own, so a poll that
@@ -2776,7 +2776,7 @@ function pollTick() {
 }
 
 // ---------------------------------------------------------------------------
-// Protocol — actions
+// Protocol - actions
 // ---------------------------------------------------------------------------
 
 async function sendComposer() {
@@ -2795,7 +2795,7 @@ async function sendComposer() {
   }
 }
 
-// A `core.ask_user` answer has no dedicated wire variant — it is a user turn
+// A `core.ask_user` answer has no dedicated wire variant - it is a user turn
 // addressed to the session's root agent, exactly like typed text.
 async function answerQuestion(text) {
   const answer = String(text || '').trim();
@@ -2869,7 +2869,7 @@ async function sendPaneRequest() {
       workspaceId: ctx.workspaceId, sessionId: ctx.sessionId, ...(request.payload || {}),
     });
     // A push answers the permission question inside a successful body; a merge
-    // raises it as an error. Either way the request is not done — it waits for
+    // raises it as an error. Either way the request is not done - it waits for
     // the grant and goes out again from decideApproval().
     if (String(body.status || '') === 'approval_required') {
       clearAsk();
@@ -2894,7 +2894,7 @@ async function sendPaneRequest() {
   }
 }
 
-// The answer belongs to the pane that raised the question — a merge result is
+// The answer belongs to the pane that raised the question - a merge result is
 // the only place the conflicting paths are ever named.
 function applyPaneResult(kind, body) {
   if (kind === 'codeStudioGitMergeRequest') {

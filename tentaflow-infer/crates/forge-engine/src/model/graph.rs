@@ -1,4 +1,4 @@
-// ===== File: model/graph.rs — przechwytywanie i odtwarzanie grafow CUDA =====
+// ===== File: model/graph.rs - przechwytywanie i odtwarzanie grafow CUDA =====
 use super::*;
 
 /// `FORGE_HYBRID_DECODE_GRAPH=0` wykonuje krok hybrydowy jawnym łańcuchem
@@ -52,7 +52,7 @@ impl Model {
         self.kv.grow(seq)?;
         self.upload_decode_inputs(token_id, pos)?;
 
-        // The page table changes when a page is appended — and goes stale when
+        // The page table changes when a page is appended - and goes stale when
         // another sequence used the single-stream path, or batched growth /
         // tier restores rewrote this sequence's pages.
         if page_boundary || self.pt_seq != seq.id {
@@ -63,7 +63,7 @@ impl Model {
         // rezydentnym stanie SSM. Wstawienie embeddingu zależy od `token_id` i
         // zostaje poza grafem; reszta kroku czyta pozycję i długość sekwencji z
         // buforów urządzenia, więc jest przechwytywalna i odtwarzana bez
-        // uruchamiania ~1200 kerneli po kolei — profil pokazał, że te przerwy
+        // uruchamiania ~1200 kerneli po kolei - profil pokazał, że te przerwy
         // między uruchomieniami to 15,8% czasu fazy liczenia.
         if self.is_hybrid() {
             self.ensure_hybrid_bufs()?;
@@ -114,12 +114,12 @@ impl Model {
         // Podział FFN na karty: krok obejmuje pracę dwóch urządzeń, więc idzie
         // jawnym łańcuchem zamiast przechwyconego grafu.
         //
-        // Nie z ostrożności — sprawdzone. Przechwycenie kroku obejmującego dwie
+        // Nie z ostrożności - sprawdzone. Przechwycenie kroku obejmującego dwie
         // karty (fork strumienia przez zdarzenie i join z powrotem, czyli wzorzec,
         // który CUDA opisuje jako poprawny) ROCm przerywa asercją we WŁASNYM
         // runtime: `hip::Stream*` … Assertion '__n < this->size()' failed, zrzut
         // pamięci zamiast błędu do obsłużenia. Kosztuje to zmierzone 26 us na
-        // warstwę, czyli 0,83 ms na token — tyle wynosi premia za odtwarzanie
+        // warstwę, czyli 0,83 ms na token - tyle wynosi premia za odtwarzanie
         // grafu, której podział nie może na tym sterowniku dostać.
         if self.tp_ffn.is_some() {
             return self.run_step_separate(AttnSrc::Paged);
@@ -127,7 +127,7 @@ impl Model {
 
         // Podział SPMD modelu gęstego: ta sama pętla warstw na każdej randze,
         // z dwiema redukcjami. Idzie jawnym łańcuchem z tego samego powodu, co
-        // wyżej — przechwycenie kroku obejmującego dwie karty ROCm przerywa
+        // wyżej - przechwycenie kroku obejmującego dwie karty ROCm przerywa
         // asercją we własnym runtime.
         if self.tp.is_some() {
             return self.dense_forward_staged_tp(&AttnSrc::Paged, true);
@@ -192,7 +192,7 @@ impl Model {
     }
 
     /// Record one batched forward + logit head over `n` rows into the model
-    /// stream (no sampling — that runs param-dependent, outside the graph).
+    /// stream (no sampling - that runs param-dependent, outside the graph).
     /// Mirrors the prefill dataflow (rmsnorm rows=n, batched GEMM projections,
     /// row-batched silu/residual) but swaps causal prefill attention for the
     /// per-sequence paged flash-decode. Lanes `0..resident` attend through
@@ -211,7 +211,7 @@ impl Model {
         let p = self.weights.descriptor.params.clone();
         let hidden = p.hidden_size;
         let inter = p.intermediate_size;
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
@@ -243,7 +243,7 @@ impl Model {
         for l in 0..n_layers {
             let layer = &self.weights.layers[l];
             let mut segmented_qkv = false;
-            // Raw q/k/v projections (no norm/rope here — attn_decode_split folds
+            // Raw q/k/v projections (no norm/rope here - attn_decode_split folds
             // the q/k-norm + RoPE + paged append into its per-seq prologue).
             match &layer.attn().attn_qkv {
                 QkvWeights::Fused(w) => {

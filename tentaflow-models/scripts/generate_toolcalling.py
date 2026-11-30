@@ -4,8 +4,8 @@
 # Opis: Automatycznie generuje dane treningowe dla tool calling na podstawie
 #       manifest.toml i SKILL.md z addonow TentaFlow.
 # Uzycie:
-#   python3 scripts/generate_toolcalling.py              — generuj z Claude
-#   python3 scripts/generate_toolcalling.py --dry-run    — pokaz prompt bez generowania
+#   python3 scripts/generate_toolcalling.py              - generuj z Claude
+#   python3 scripts/generate_toolcalling.py --dry-run    - pokaz prompt bez generowania
 #   python3 scripts/generate_toolcalling.py --iterations 20
 # =============================================================================
 import argparse
@@ -25,7 +25,7 @@ SKIP_ADDONS = {"test-addon", "malicious-addon"}
 
 
 def parse_manifest(addon_dir):
-    """Parsuje manifest.toml addona — wyciaga toole z opisami i parametrami."""
+    """Parsuje manifest.toml addona - wyciaga toole z opisami i parametrami."""
     import tomllib
     manifest_path = os.path.join(addon_dir, "manifest.toml")
     if not os.path.exists(manifest_path):
@@ -116,13 +116,13 @@ def build_prompt(addons, tools_compact):
         for tool in addon["tools"]:
             req_params = [p for p in tool["params"] if p["required"]]
             opt_params = [p for p in tool["params"] if not p["required"]]
-            tools_detail += f"\n**{tool['full_name']}** — {tool['description']}\n"
+            tools_detail += f"\n**{tool['full_name']}** - {tool['description']}\n"
             if req_params:
                 tools_detail += f"  Required: {', '.join(p['name'] + ' (' + p['description'] + ')' for p in req_params)}\n"
             if opt_params:
                 tools_detail += f"  Optional: {', '.join(p['name'] + ' (' + p['description'] + ')' for p in opt_params)}\n"
 
-    prompt = f"""KRYTYCZNE: Twoj JEDYNY output to surowe linie JSONL. ZERO komentarzy, ZERO markdown, ZERO tabel, ZERO opisow. Pierwszym znakiem outputu MUSI byc `{{`. Jesli wygenerujesz cokolwiek innego niz linie JSONL — zadanie jest NIEUDANE.
+    prompt = f"""KRYTYCZNE: Twoj JEDYNY output to surowe linie JSONL. ZERO komentarzy, ZERO markdown, ZERO tabel, ZERO opisow. Pierwszym znakiem outputu MUSI byc `{{`. Jesli wygenerujesz cokolwiek innego niz linie JSONL - zadanie jest NIEUDANE.
 
 Generujesz dane treningowe JSONL. Kazda linia to JSON: {{"input": "...", "output": "..."}}
 
@@ -140,17 +140,17 @@ Dostepne narzedzia:
 
 ## PROPORCJE
 
-- 40% single tool call — user podaje wystarczajaco danych
-- 15% missing params — user nie podaje wszystkich required params
-- 15% multi tool chain — user chce kilka rzeczy naraz (sekwencyjne)
-- 15% no tool needed (#TEXT) — pytanie nie wymaga narzedzia
-- 5% narzedzie niedostepne (#TEXT — user prosi o cos czego nie ma)
-- 10% niejednoznaczne zapytania — moze pasowac wiecej niz jedno narzedzie
+- 40% single tool call - user podaje wystarczajaco danych
+- 15% missing params - user nie podaje wszystkich required params
+- 15% multi tool chain - user chce kilka rzeczy naraz (sekwencyjne)
+- 15% no tool needed (#TEXT) - pytanie nie wymaga narzedzia
+- 5% narzedzie niedostepne (#TEXT - user prosi o cos czego nie ma)
+- 10% niejednoznaczne zapytania - moze pasowac wiecej niz jedno narzedzie
 
 ## REGULY
 
 1. Required params MUSZA miec wartosc (lub `?` jesli #MISSING)
-2. Optional params — TYLKO gdy user je podal, nie dodawaj na zapas
+2. Optional params - TYLKO gdy user je podal, nie dodawaj na zapas
 3. Multi-chain: uzywaj gdy zapytanie wymaga SEKWENCYJNYCH akcji
 4. #TEXT: pytanie o wiedze, small talk, lub brak odpowiedniego narzedzia
 5. Rozne style: formalny, nieformalny, techniczny, skrotowy
@@ -179,7 +179,7 @@ Przyklady outputu (input pomijam bo zawsze ten sam format):
 
 def generate_batch(prompt):
     """Wywoluje Claude CLI z promptem i filtruje output."""
-    # Zapisz prompt do pliku tymczasowego — unika problemow z limitem stdin
+    # Zapisz prompt do pliku tymczasowego - unika problemow z limitem stdin
     import tempfile
     with tempfile.NamedTemporaryFile(mode='w', suffix='.md', delete=False, encoding='utf-8') as f:
         f.write(prompt)
@@ -195,7 +195,7 @@ def generate_batch(prompt):
         )
         output = result.stdout.strip()
     except subprocess.TimeoutExpired:
-        print("    TIMEOUT — pomijam batch")
+        print("    TIMEOUT - pomijam batch")
         return []
     finally:
         os.unlink(tmp_path)

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/camera_rtsp_integration.rs — live RTSP smoke test (F1b P1.B)
+// File: tests/camera_rtsp_integration.rs - live RTSP smoke test (F1b P1.B)
 // =============================================================================
 //
 // Exercises the RTSP connector end-to-end against a local RTSP server. The
@@ -28,7 +28,7 @@ fn rtsp_test_url() -> Option<String> {
 #[ignore = "requires a live local RTSP server; see SOAK_TEST.md"]
 async fn test_rtsp_connect_and_receive_frames() {
     let Some(url) = rtsp_test_url() else {
-        panic!("TENTAFLOW_TEST_RTSP_URL not set — see file header for setup");
+        panic!("TENTAFLOW_TEST_RTSP_URL not set - see file header for setup");
     };
     let sup = start_supervisor().await.expect("supervisor");
     sup.add_camera(CameraConfig::new_unowned(

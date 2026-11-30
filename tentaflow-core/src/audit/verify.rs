@@ -1,14 +1,14 @@
 // =============================================================================
-// File: audit/verify.rs — Walk `audit_log` end-to-end and recompute every
+// File: audit/verify.rs - Walk `audit_log` end-to-end and recompute every
 // Merkle hash. Reports rows whose `hash` does not match
 // `SHA256(canonical(row) || prev_hash)` (tamper) and rows whose `prev_hash`
 // does not match the previous row's `hash` (insert/delete in the middle).
 //
-// Legacy F1a rows have NULL `prev_hash` and NULL `hash` — they predate P4
+// Legacy F1a rows have NULL `prev_hash` and NULL `hash` - they predate P4
 // and cannot be verified. Reported separately as `legacy_unchained` so the
 // admin tool can show "N rows are unchained from the F1a window, M rows
 // are chained, 0 tampered". A NULL hash row is allowed only when it
-// precedes the first chained row — once chaining starts a NULL gap is
+// precedes the first chained row - once chaining starts a NULL gap is
 // itself tampering.
 // =============================================================================
 
@@ -25,7 +25,7 @@ pub enum TamperKind {
     PrevHashMismatch,
     /// Stored `hash` does not match `SHA256(canonical(row) || prev_hash)`.
     HashMismatch,
-    /// Row has NULL hash columns but earlier rows in the chain are non-NULL —
+    /// Row has NULL hash columns but earlier rows in the chain are non-NULL -
     /// implies a row was inserted into the middle without computing a hash.
     NullHashAfterChainStart,
     /// Row has malformed BLOB length (must be 32 bytes when non-NULL).
@@ -119,7 +119,7 @@ pub fn verify_chain(conn: &Connection) -> Result<VerifyReport, AuditVerifyError>
                 continue;
             }
             (_, None) | (None, Some(_)) => {
-                // Half-NULL is itself malformed — treat as tamper.
+                // Half-NULL is itself malformed - treat as tamper.
                 report.tampered.push(TamperedRow {
                     id,
                     kind: TamperKind::NullHashAfterChainStart,
@@ -352,7 +352,7 @@ mod tests {
         let id_b = insert_chained(&conn, "act_b", "A", Some("ok"));
         insert_chained(&conn, "act_c", "A", Some("ok"));
 
-        // Tamper: change `action` of row b — every later row keeps its
+        // Tamper: change `action` of row b - every later row keeps its
         // original prev_hash so the chain breaks at row b (hash mismatch)
         // but rows after b still appear consistent against the on-disk
         // chain so we should see exactly one tamper: row b.
@@ -393,7 +393,7 @@ mod tests {
     fn legacy_null_rows_counted_separately() {
         let conn = fresh_db();
 
-        // Two legacy rows (no hash) — simulate F1a entries inserted before P4.
+        // Two legacy rows (no hash) - simulate F1a entries inserted before P4.
         conn.execute(
             "INSERT INTO audit_log (action, risk_class) VALUES ('legacy_1', 'unclassified')",
             [],
@@ -420,7 +420,7 @@ mod tests {
         let conn = fresh_db();
         insert_chained(&conn, "first", "A", Some("ok"));
 
-        // Inject a NULL-hash row after the chain has started — looks like
+        // Inject a NULL-hash row after the chain has started - looks like
         // someone bypassed `audit_log_with_risk` to slip in an event.
         conn.execute(
             "INSERT INTO audit_log (action, risk_class) VALUES ('snuck_in', 'unclassified')",

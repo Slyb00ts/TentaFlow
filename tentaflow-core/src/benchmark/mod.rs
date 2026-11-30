@@ -1,4 +1,4 @@
-// ===== File: benchmark/mod.rs — Benchmark Studio core: llama-bench-style API benchmarks for mesh services and external LLM APIs =====
+// ===== File: benchmark/mod.rs - Benchmark Studio core: llama-bench-style API benchmarks for mesh services and external LLM APIs =====
 
 pub mod client;
 pub mod db;

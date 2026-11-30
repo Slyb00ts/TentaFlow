@@ -2,7 +2,7 @@
 // Plik: addon/sdk_version.rs
 // Opis: Sprawdzanie kompatybilnosci wersji SDK addona z rdzeniem TentaFlow.
 //       Addony moga deklarowac `addon.sdk_version = ">=0.2.0"` (semver req).
-//       Jesli pole jest puste — kompatybilnosc zakladana (addon nie deklaruje
+//       Jesli pole jest puste - kompatybilnosc zakladana (addon nie deklaruje
 //       wymagan). Wywolywane przez lifecycle.rs przed zaladowaniem modulu WASM.
 // =============================================================================
 
@@ -15,7 +15,7 @@ use thiserror::Error;
 /// rdzen odrzucil instalacje gdy nie pasuje.
 pub const CORE_SDK_VERSION: &str = "0.2.0";
 
-/// Dedykowany typ bledu dla check_compatibility — rozroznia inwalidny semver
+/// Dedykowany typ bledu dla check_compatibility - rozroznia inwalidny semver
 /// od mismatchu wymagan vs rdzen. Wczesniej oba przypadki zwracaly
 /// AbiError::Operation (kod 5) co utrudnialo diagnoze problemu w lifecycle.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -23,7 +23,7 @@ pub enum SdkVersionError {
     #[error("Niepoprawny format semver: '{0}'")]
     InvalidSemver(String),
 
-    #[error("Manifest wymaga SDK '{required}', rdzen ma '{core}'")]
+    #[error("Manifest wymaga SDK '{required}', rdzeń ma '{core}'")]
     Incompatible { required: String, core: String },
 }
 
@@ -108,7 +108,7 @@ mod tests {
 
     #[test]
     fn core_sdk_version_parseable() {
-        // Stala musi byc parsowalna w runtime — chroni przed regresja.
+        // Stala musi byc parsowalna w runtime - chroni przed regresja.
         Version::parse(CORE_SDK_VERSION).expect("CORE_SDK_VERSION poprawny semver");
     }
 }

@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/chunk.rs
-// Opis: ChunkNodeAdapter — dzieli tekst (markdown) na chunki po zdaniach/
+// Opis: ChunkNodeAdapter - dzieli tekst (markdown) na chunki po zdaniach/
 //       akapitach z overlap. Input Text → output Json {chunks:[{text,index}]}.
-//       Config `size`/`overlap` (domyślne ze stałych extract.rs). Bez modelu —
+//       Config `size`/`overlap` (domyślne ze stałych extract.rs). Bez modelu -
 //       reużywa `split_into_chunks`.
 // =============================================================================
 

@@ -1,4 +1,4 @@
-// ===== File: model/scratch.rs — bufory robocze i etapowanie wejsc =====
+// ===== File: model/scratch.rs - bufory robocze i etapowanie wejsc =====
 use super::*;
 
 impl Model {
@@ -57,7 +57,7 @@ impl Model {
 
     /// Znormalizowany strumień rezydualny dekodowania w `b.x`.
     ///
-    /// `from_h16` mówi, że f32-owe lustro rezyduału jeszcze nie istnieje — tak
+    /// `from_h16` mówi, że f32-owe lustro rezyduału jeszcze nie istnieje - tak
     /// jest wyłącznie przed pierwszą warstwą.
     pub(crate) fn decode_norm(
         &self,
@@ -84,7 +84,7 @@ impl Model {
         }
         let p = &self.weights.descriptor.params;
         let hidden = p.hidden_size;
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
@@ -134,7 +134,7 @@ impl Model {
         Ok(())
     }
 
-    /// Strumień rezydualny prefillu — granica etapu pipeline'u.
+    /// Strumień rezydualny prefillu - granica etapu pipeline'u.
     ///
     /// Etap oddaje TO, a nie znormalizowane `x`: następny etap normalizuje po
     /// swojemu swoją warstwą zerową, więc między kartami wędruje wyłącznie

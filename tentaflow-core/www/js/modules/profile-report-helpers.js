@@ -452,7 +452,7 @@ export function computeAllKpis(events, names, durationNs) {
       const totalNs = p.total_ns || 0;
       // Row-per-event, matches legacy aggregateKernels semantics.
       g.kernelRows.push({
-        name: (p.name_id !== undefined && namesArr[p.name_id]) || '—',
+        name: (p.name_id !== undefined && namesArr[p.name_id]) || '-',
         count,
         totalNs,
         avgNs: count ? Math.round(totalNs / count) : 0,
@@ -462,7 +462,7 @@ export function computeAllKpis(events, names, durationNs) {
       const id = p.device_id;
       const g = ensureGpu(id);
       g.apiRows.push({
-        name: (p.name_id !== undefined && namesArr[p.name_id]) || '—',
+        name: (p.name_id !== undefined && namesArr[p.name_id]) || '-',
         count: p.count || 0,
         totalNs: p.total_ns,
       });
@@ -508,7 +508,7 @@ export function computeAllKpis(events, names, durationNs) {
     cpu: {
       avgUtil: cpuUtilN ? cpuUtilSum / cpuUtilN : 0,
       peakUtil: cpuUtilPeak,
-      topSymbol: cpuTopSym || '—',
+      topSymbol: cpuTopSym || '-',
       topPct: cpuTopPct,
     },
     ram: { peakUsedBytes: ramPeakUsed, peakBwBps: ramPeakBw, samples: ramSamples },
@@ -590,7 +590,7 @@ export function computeKpiCpu(events, names) {
     .filter(Boolean)
     .sort((a, b) => (b.pct || 0) - (a.pct || 0));
   const top = samples[0];
-  const topName = top ? (names[top.name_id] || '—') : '—';
+  const topName = top ? (names[top.name_id] || '-') : '-';
   const topPct = top ? top.pct : 0;
   return { avgUtil: avg, peakUtil: peak, topSymbol: topName, topPct };
 }
@@ -612,7 +612,7 @@ export function computeKpiGpu(events, deviceId, names) {
     .filter(Boolean)
     .sort((a, b) => (b.pct || 0) - (a.pct || 0));
   const top = kernels[0];
-  const topKernel = top ? (names[top.name_id] || '—') : null;
+  const topKernel = top ? (names[top.name_id] || '-') : null;
   const topPct = top ? top.pct : 0;
 
   const powers = eventsForCategory(events, 'PowerSample')
@@ -700,7 +700,7 @@ export function aggregateKernels(events, deviceId, names) {
     .map((e) => unwrapPayload(e.payload))
     .filter(Boolean)
     .map((p) => ({
-      name: names[p.name_id] || '—',
+      name: names[p.name_id] || '-',
       count: p.count || 0,
       totalNs: p.total_ns || 0,
       avgNs: p.count ? Math.round((p.total_ns || 0) / p.count) : 0,
@@ -715,7 +715,7 @@ export function aggregateApiCalls(events, deviceId, names) {
     .map((e) => unwrapPayload(e.payload))
     .filter(Boolean)
     .map((p) => ({
-      name: names[p.name_id] || '—',
+      name: names[p.name_id] || '-',
       count: p.count || 0,
       totalNs: p.total_ns,
     }))
@@ -727,7 +727,7 @@ export function aggregateApiCalls(events, deviceId, names) {
 export function buildQuickFindings(events, devices, durationNs, names) {
   const findings = [];
 
-  // GPU idleness — if avg compute_pct < 5% we'd flag, but a more meaningful
+  // GPU idleness - if avg compute_pct < 5% we'd flag, but a more meaningful
   // signal is "% of session under 10% compute". We compute that for GPU0.
   for (const d of devices) {
     const series = eventsForDevice(events, 'GpuUtilSample', d.device_id)
@@ -740,7 +740,7 @@ export function buildQuickFindings(events, devices, durationNs, names) {
       const cpuTop = computeKpiCpu(events, names);
       findings.push({
         kind: 'warn',
-        title: ti('profiling.report.finding_gpu_idle_title', { id: d.device_id, pct: pct.toFixed(0) }, `GPU ${d.device_id} idle ${pct.toFixed(0)}% of session — possible CPU bottleneck`),
+        title: ti('profiling.report.finding_gpu_idle_title', { id: d.device_id, pct: pct.toFixed(0) }, `GPU ${d.device_id} idle ${pct.toFixed(0)}% of session - possible CPU bottleneck`),
         detail: ti('profiling.report.finding_gpu_idle_detail', { sym: cpuTop.topSymbol, pct: cpuTop.topPct.toFixed(1) }, `${cpuTop.topSymbol} (${cpuTop.topPct.toFixed(1)}%) saturates host while GPU stream waits. Consider pipelining or moving hot path to GPU.`),
       });
       break;
@@ -765,7 +765,7 @@ export function buildQuickFindings(events, devices, durationNs, names) {
       findings.push({
         kind: 'info',
         title: ti('profiling.report.finding_disk_spike_title', { time, device: deviceLabel }, `Disk write spike at ${time} on ${deviceLabel}`),
-        detail: ti('profiling.report.finding_disk_spike_detail', { val: formatBytesPerSec(max.p.write_bps) }, `${formatBytesPerSec(max.p.write_bps)} burst — likely correlates with checkpoint save NVTX range.`),
+        detail: ti('profiling.report.finding_disk_spike_detail', { val: formatBytesPerSec(max.p.write_bps) }, `${formatBytesPerSec(max.p.write_bps)} burst - likely correlates with checkpoint save NVTX range.`),
       });
     }
   }
@@ -883,7 +883,7 @@ export function renderAreaChart(points, opts = {}) {
   return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${opts.ariaLabel || 'area chart'}"><path d="${area}" fill="${fill}" stroke="none"/><path d="${line}" stroke="${stroke}" stroke-width="${opts.strokeWidth ?? 1.5}" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
-// Stacked area chart — series is an array of [t, value] arrays sharing a
+// Stacked area chart - series is an array of [t, value] arrays sharing a
 // common x-axis; colors[] matches series length. Each layer adds on top of
 // the previous (cumulative).
 export function renderStackedArea(seriesList, opts = {}) {
@@ -993,26 +993,26 @@ export function formatDurationNs(n) {
 }
 
 export function formatPower(w) {
-  if (!Number.isFinite(w)) return '—';
+  if (!Number.isFinite(w)) return '-';
   if (w < 1000) return `${w.toFixed(0)} W`;
   return `${(w / 1000).toFixed(2)} kW`;
 }
 
 export function formatPct(p, decimals = 1) {
-  if (!Number.isFinite(p)) return '—';
+  if (!Number.isFinite(p)) return '-';
   return `${p.toFixed(decimals)}%`;
 }
 
 export function formatInt(n) {
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return '-';
   return Math.round(n).toLocaleString('en-US');
 }
 
 export function formatDateTime(unixNs) {
-  if (!unixNs) return '—';
+  if (!unixNs) return '-';
   const ms = Math.floor(unixNs / 1e6);
   const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '-';
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }

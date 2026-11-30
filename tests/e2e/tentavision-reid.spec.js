@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/tentavision-reid.spec.js
-// Description: E2E for the TentaVision "Re-ID (D4)" tab — a hard legal gate
+// Description: E2E for the TentaVision "Re-ID (D4)" tab - a hard legal gate
 //              backed by persisted compliance flags in the per-addon SQLite
 //              settings table. Proves: the gate starts BLOCKED (Re-ID query
 //              button disabled, "runtime: BLOCKED", red/amber checklist), the
@@ -114,7 +114,7 @@ function queryButton(page) {
     .first();
 }
 
-test.describe('TentaVision Re-ID — legal gate, persisted flags, audit', () => {
+test.describe('TentaVision Re-ID - legal gate, persisted flags, audit', () => {
   test('blocked gate -> satisfy flags -> open gate -> persists across reopen', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);
@@ -149,7 +149,7 @@ test.describe('TentaVision Re-ID — legal gate, persisted flags, audit', () => 
     const qOpen = queryButton(page);
     await expect(qOpen).toBeVisible({ timeout: 10000 });
     await expect(qOpen.locator('button').first()).toBeEnabled();
-    // No more blocked/pending chips — six OK chips.
+    // No more blocked/pending chips - six OK chips.
     await expect(page.locator('.addon-app-shell').getByText('ZABLOKOWANE')).toHaveCount(0);
     await expect(page.locator('.addon-app-shell').getByText('OCZEKUJE')).toHaveCount(0);
     await page.screenshot({ path: `${SHOT_DIR}/reid-open.png`, fullPage: true });

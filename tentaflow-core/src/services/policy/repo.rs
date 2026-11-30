@@ -1,9 +1,9 @@
-// ============ File: services/policy/repo.rs — DB layer for policy_claims ============
+// ============ File: services/policy/repo.rs - DB layer for policy_claims ============
 //
 // Pure CRUD on the `policy_claims` + `policy_claim_signatures` tables.
 // All timestamps are UTC ISO-8601 ("YYYY-MM-DDTHH:MM:SSZ"); callers pass
 // pre-formatted strings so unit tests can pin "now" deterministically.
-// The engine layer never writes — only `repo` does.
+// The engine layer never writes - only `repo` does.
 
 use rusqlite::{params, OptionalExtension};
 
@@ -204,7 +204,7 @@ pub fn list_claims(pool: &DbPool, filter: &ListFilter) -> Result<Vec<ClaimRow>> 
     let conn = pool
         .read()
         .map_err(|e| PolicyError::DbError(e.to_string()))?;
-    // Build query dynamically — kept simple (one optional WHERE clause per
+    // Build query dynamically - kept simple (one optional WHERE clause per
     // filter field). For active_only we filter post-fetch when no `now_utc`
     // is supplied (defensive: never silently drop rows because of a missing
     // wall clock).
@@ -283,7 +283,7 @@ pub fn revoke_claim(pool: &DbPool, claim_id: &str, reason: &str, revoked_at: &st
         .map_err(map_db)?;
     drop(conn);
     if n > 0 {
-        // Cache invalidation must run after the DB lock drops — a future
+        // Cache invalidation must run after the DB lock drops - a future
         // cache impl reading back through the same pool would otherwise
         // deadlock on the connection mutex.
         super::cache::GateCheckCache::global().invalidate_claim(claim_id);

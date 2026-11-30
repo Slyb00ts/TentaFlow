@@ -3,7 +3,7 @@
 # Plik: entrypoint.sh
 # Opis: llama-server w trybie rerankingu (--reranking --pooling rank),
 #       direct-http (bez sidecara). Serwuje OpenAI-compatible /v1/rerank na
-#       0.0.0.0:${LLAMA_PORT}. v3 jest listwise — patrz UWAGA w manifescie
+#       0.0.0.0:${LLAMA_PORT}. v3 jest listwise - patrz UWAGA w manifescie
 #       jina-rerank-gguf.toml (mainline llama.cpp moze wymagac forka hanxiao).
 # =============================================================================
 

@@ -1,4 +1,4 @@
-// ===== File: dispatch/robots.rs — binary protocol handlers for the Robots core app =====
+// ===== File: dispatch/robots.rs - binary protocol handlers for the Robots core app =====
 //
 // Listing + control routing + camera share for robots advertised on the mesh.
 // Core stays a DUMB PIPE for robot semantics: all robot logic lives in the go2
@@ -8,14 +8,14 @@
 //   - maps the protocol `RobotActionWire` onto the core allowlist via the SHARED
 //     `RobotAction::from_wire` (same mapping the addon host fn uses) and routes
 //     the action through `dispatch_robot_action_global` (Local-execute /
-//     Remote-over-mesh — never a duplicate execute path),
+//     Remote-over-mesh - never a duplicate execute path),
 //   - exposes a robot's camera to TentaVision (a node-local read grant for a
 //     local robot; a clear ok-with-note for a remote robot whose camera rows are
 //     node-local and viewed through the cross-node frame path).
 //
 // Identity (acting user + org) comes from the request `HandlerContext`
 // (`org_context`, threaded in by the WS binary entrypoint after session
-// resolve), exactly like ml_studio.rs / camera_admin.rs — never fabricated.
+// resolve), exactly like ml_studio.rs / camera_admin.rs - never fabricated.
 
 use tentaflow_macros::{handler, observed, policy};
 use tentaflow_protocol::{
@@ -91,7 +91,7 @@ fn to_entry(r: AdvertisedRobot, local_node_id: &str) -> RobotEntry {
 }
 
 /// Project the mesh-layer `RobotLidarSnapshot` onto the protocol wire type (two
-/// distinct types over the same SMALL shape — never the point cloud).
+/// distinct types over the same SMALL shape - never the point cloud).
 fn to_lidar(l: crate::mesh::robot_dispatch::RobotLidarSnapshot) -> RobotLidarStatus {
     RobotLidarStatus {
         enabled: l.enabled,
@@ -105,7 +105,7 @@ fn to_lidar(l: crate::mesh::robot_dispatch::RobotLidarSnapshot) -> RobotLidarSta
 }
 
 /// Project the mesh-layer `RobotTelemetrySnapshot` onto the protocol wire type
-/// (two distinct types over the same shape — the mesh struct is the registry's
+/// (two distinct types over the same shape - the mesh struct is the registry's
 /// own, the protocol struct is the wire contract).
 fn to_telemetry(t: crate::mesh::robot_dispatch::RobotTelemetrySnapshot) -> RobotTelemetrySnapshot {
     RobotTelemetrySnapshot {
@@ -136,7 +136,7 @@ fn to_telemetry(t: crate::mesh::robot_dispatch::RobotTelemetrySnapshot) -> Robot
     }
 }
 
-/// Stable refusal tag for the wire response (greppable, language-neutral) — the
+/// Stable refusal tag for the wire response (greppable, language-neutral) - the
 /// same tags the addon host fn surfaces.
 fn reject_tag(reason: &RejectReason) -> &'static str {
     match reason {
@@ -166,7 +166,7 @@ pub fn robots_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     // node's OWN configured-but-offline robots (owner-local store) so the operator
     // can see and open a powered-down robot it owns; an online entry always wins
     // over an offline duplicate of the same robot id.
-    // Org-scope BOTH sources first, then dedup within this org — otherwise a
+    // Org-scope BOTH sources first, then dedup within this org - otherwise a
     // same-robot_id entry in a DIFFERENT org could suppress this org's own offline
     // robot before the org filter runs.
     let online: Vec<_> = robot_dispatch::global()
@@ -254,7 +254,7 @@ pub async fn robots_control(
             // Read-only actions (lidar_frame/status) return their JSON payload here.
             result: r.result_json,
         },
-        // Context not wired (mesh not started) — there is no node to route to.
+        // Context not wired (mesh not started) - there is no node to route to.
         None => RobotControlResponse {
             ok: false,
             rejected: None,
@@ -330,14 +330,14 @@ pub fn robots_camera_share(
     )))
 }
 
-/// Permission gating geo-anchor read/write — the SAME grant the LiDAR/scene streams
+/// Permission gating geo-anchor read/write - the SAME grant the LiDAR/scene streams
 /// and lidar status require, so the real-world position + anchor are not exposed to an
 /// org member without robot access.
 const PERM_ROBOT_TELEMETRY: &str = "robot.telemetry";
 
 /// True only if `robot_id` is advertised in the caller's org AND owned by THIS node.
 /// Geo anchors are applied to the LOCAL `SlamSceneManager` (the node that ingests the
-/// robot's frames + pose), so a remote robot's anchor must be set on its owner — a
+/// robot's frames + pose), so a remote robot's anchor must be set on its owner - a
 /// local write would silently no-op on the real scene.
 fn local_robot_in_org(org_id: &str, robot_id: &str, local_node_id: &str) -> bool {
     robot_dispatch::global()

@@ -23,7 +23,7 @@ use tentaflow_sdk_spec::protocol::state::{STATE_TIER_DURABLE, STATE_TIER_EPHEMER
 use crate::AbiError;
 
 // Stable keys this addon stores. Each instance scopes by addon_id host-side, so
-// these need no per-instance namespacing — a single Go2 robot per install.
+// these need no per-instance namespacing - a single Go2 robot per install.
 /// Latest structured telemetry snapshot (the exact `telemetry_json()` bytes).
 pub const KEY_TELEMETRY: &str = "live:telemetry";
 /// Small LiDAR availability metadata (the `lidar_status_json()` bytes).
@@ -125,12 +125,12 @@ pub fn delete(key: &str) -> Result<(), AbiError> {
     Err(AbiError::from_code(ret))
 }
 
-/// Store an ephemeral (RAM-only) value — telemetry / lidar status / status mirror.
+/// Store an ephemeral (RAM-only) value - telemetry / lidar status / status mirror.
 pub fn set_ephemeral(key: &str, value: Vec<u8>) -> Result<(), AbiError> {
     set(key, value, STATE_TIER_EPHEMERAL)
 }
 
-/// Store a durable (restart-surviving) value — the LiDAR enable intent.
+/// Store a durable (restart-surviving) value - the LiDAR enable intent.
 pub fn set_durable(key: &str, value: Vec<u8>) -> Result<(), AbiError> {
     set(key, value, STATE_TIER_DURABLE)
 }
@@ -147,7 +147,7 @@ pub fn get_string(key: &str) -> Result<Option<String>, AbiError> {
 // In-memory test backend
 //
 // Native tests can't round-trip the host state ABI (it passes guest pointers as
-// i32, which truncates 64-bit stack addresses → SIGSEGV — same constraint the SQL
+// i32, which truncates 64-bit stack addresses → SIGSEGV - same constraint the SQL
 // path has). Under `#[cfg(test)]` the get/set/delete entry points route to this
 // per-thread map, so the addon's cross-worker live-state tests exercise the real
 // telemetry/lidar key round-trips without the host. The actual store semantics

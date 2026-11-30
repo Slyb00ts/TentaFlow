@@ -206,7 +206,7 @@ function renderList(kind, title, hosts, chipStatus) {
     <div class="card" style="padding:14px;">
       <div style="font-weight:600;color:var(--text);margin-bottom:10px;">${escapeHtml(title)}</div>
       <div data-host-list="${escapeAttr(kind)}" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;min-height:32px;">
-        ${chips || `<div style="color:var(--text-3);font-size:12px;">—</div>`}
+        ${chips || `<div style="color:var(--text-3);font-size:12px;">-</div>`}
       </div>
       <div style="display:flex;gap:6px;">
         <tf-input

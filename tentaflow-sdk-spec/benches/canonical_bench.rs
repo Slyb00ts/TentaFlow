@@ -8,7 +8,7 @@ use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use tentaflow_sdk_spec::validate_canonical;
 
 // ---------------------------------------------------------------------------
-// Canonical CBOR encoding helpers — deterministic, minimum-width, sorted keys.
+// Canonical CBOR encoding helpers - deterministic, minimum-width, sorted keys.
 // ---------------------------------------------------------------------------
 
 fn encode_uint(buf: &mut Vec<u8>, major: u8, val: u64) {
@@ -66,17 +66,17 @@ fn encode_map_head(buf: &mut Vec<u8>, n: u64) {
 }
 
 // ---------------------------------------------------------------------------
-// Payload builders — each returns a Vec<u8> of canonical CBOR that mimics
+// Payload builders - each returns a Vec<u8> of canonical CBOR that mimics
 // a real addon UI protocol message: array(2) [ u16 tag, body_map ].
 // ---------------------------------------------------------------------------
 
-/// ~100 bytes — a single small component (e.g. tf-button render).
+/// ~100 bytes - a single small component (e.g. tf-button render).
 fn build_small_payload() -> Vec<u8> {
     let mut buf = Vec::with_capacity(160);
     encode_array_head(&mut buf, 2);
     encode_u16(&mut buf, 0x0101);
 
-    // body map — 7 integer keys, sorted ascending
+    // body map - 7 integer keys, sorted ascending
     encode_map_head(&mut buf, 7);
 
     // key 0 -> slot_id string
@@ -114,7 +114,7 @@ fn build_small_payload() -> Vec<u8> {
     buf
 }
 
-/// ~2 KB — a panel section with several components (toolbar + table rows).
+/// ~2 KB - a panel section with several components (toolbar + table rows).
 fn build_medium_payload() -> Vec<u8> {
     let mut buf = Vec::with_capacity(2200);
     encode_array_head(&mut buf, 2);
@@ -139,7 +139,7 @@ fn build_medium_payload() -> Vec<u8> {
     encode_u16(&mut buf, 1);
     encode_tstr(&mut buf, "Contacts toolbar");
     encode_u16(&mut buf, 2);
-    // actions array — 4 action maps
+    // actions array - 4 action maps
     encode_array_head(&mut buf, 4);
     for (i, label) in ["New", "Edit", "Delete", "Export"].iter().enumerate() {
         encode_map_head(&mut buf, 3);
@@ -165,7 +165,7 @@ fn build_medium_payload() -> Vec<u8> {
         encode_bool(&mut buf, true); // sortable
     }
 
-    // key 4 -> rows — 12 rows of data
+    // key 4 -> rows - 12 rows of data
     encode_u16(&mut buf, 4);
     encode_array_head(&mut buf, 12);
     for row_idx in 0u16..12 {
@@ -182,7 +182,7 @@ fn build_medium_payload() -> Vec<u8> {
     buf
 }
 
-/// ~10 KB — full panel with header, multiple sections, nested components.
+/// ~10 KB - full panel with header, multiple sections, nested components.
 fn build_large_payload() -> Vec<u8> {
     let mut buf = Vec::with_capacity(12_000);
     encode_array_head(&mut buf, 2);
@@ -314,13 +314,13 @@ fn build_large_payload() -> Vec<u8> {
     buf
 }
 
-/// ~50 KB — batch of multiple full panels (simulates a bulk slot update).
+/// ~50 KB - batch of multiple full panels (simulates a bulk slot update).
 fn build_very_large_payload() -> Vec<u8> {
     let mut buf = Vec::with_capacity(55_000);
     encode_array_head(&mut buf, 2);
     encode_u16(&mut buf, 0x0500); // batch tag
 
-    // body: map with 2 keys — batch_id + panels array
+    // body: map with 2 keys - batch_id + panels array
     encode_map_head(&mut buf, 2);
 
     // key 0 -> batch_id

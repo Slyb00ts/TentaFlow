@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/onvif_events.rs — ONVIF PullPoint events
+// File: services/camera_ingest/onvif_events.rs - ONVIF PullPoint events
 // client (F2 P6.a). Creates the subscription, pulls messages, and tears it
 // down.
 // =============================================================================
@@ -7,26 +7,26 @@
 // Per the ONVIF Events spec, a PullPoint subscription is a three-call dance:
 //
 //   1. `CreatePullPointSubscription` (Events service URL)
-//      — returns `SubscriptionReference/Address` (the dedicated URL used
+//      - returns `SubscriptionReference/Address` (the dedicated URL used
 //        by subsequent calls) and `TerminationTime` (absolute UTC after
 //        which the device drops the subscription unless renewed).
-//   2. `PullMessages` (subscription URL) — long-poll for analytics events.
+//   2. `PullMessages` (subscription URL) - long-poll for analytics events.
 //      The body carries a `Timeout` (PT<seconds>S) and `MessageLimit`.
-//   3. `Unsubscribe` (subscription URL) — graceful teardown. Best-effort:
+//   3. `Unsubscribe` (subscription URL) - graceful teardown. Best-effort:
 //      cameras drop subscriptions on `TerminationTime` even without it.
 //
 // We reuse `onvif_media::build_envelope_pub` for the WS-Security envelope
 // (UsernameToken with password digest). The Events namespace differs from
-// Media — we prepend `xmlns:wsnt` / `xmlns:wsa` once in `build_envelope_pub`
+// Media - we prepend `xmlns:wsnt` / `xmlns:wsa` once in `build_envelope_pub`
 // (they live there because the media envelope already declares them).
 //
 // Each pulled `NotificationMessage` carries:
-//   * `wsnt:Topic` — dotted ONVIF topic, e.g.
+//   * `wsnt:Topic` - dotted ONVIF topic, e.g.
 //     `tns1:RuleEngine/CellMotionDetector/Motion`.
-//   * `wsnt:Message/tt:Message` — the analytics payload. For object
+//   * `wsnt:Message/tt:Message` - the analytics payload. For object
 //     detections this contains a metadata XML fragment that we delegate
 //     to `onvif_metadata_parser::parse_metadata_xml`.
-//   * `UtcTime` attribute on `tt:Message` — the event timestamp.
+//   * `UtcTime` attribute on `tt:Message` - the event timestamp.
 
 use chrono::{DateTime, Utc};
 
@@ -69,7 +69,7 @@ pub struct PullPointEvent {
 // =============================================================================
 
 /// Create a PullPoint subscription on the device. `initial_termination_secs`
-/// is clamped to `[60, 3600]` — too short and the device drops the
+/// is clamped to `[60, 3600]` - too short and the device drops the
 /// subscription between pulls; too long burdens cameras that enforce a
 /// per-subscription cap.
 pub async fn create_pull_point_subscription(
@@ -134,7 +134,7 @@ pub async fn pull_messages(
 /// Idempotent: a second unsubscribe (or one against an already-expired
 /// subscription) returns Ok(()) instead of propagating SoapFault. Real
 /// cameras commonly fault on stale subscription_uri with
-/// `wsnt:ResourceUnknownFault` or generic auth/soap faults — treating
+/// `wsnt:ResourceUnknownFault` or generic auth/soap faults - treating
 /// these as success keeps `Drop` cleanup paths quiet. Transport errors
 /// (timeout, connection refused) still surface so callers can log
 /// connectivity issues.
@@ -152,7 +152,7 @@ pub async fn unsubscribe_pull_point(
     }
 }
 
-// Suppress dead-code warnings on `xml_escape_pub` import — it is re-exported
+// Suppress dead-code warnings on `xml_escape_pub` import - it is re-exported
 // from onvif_media for use by future bodies that need to include
 // caller-controlled strings; the bodies built here are all static.
 #[allow(dead_code)]
@@ -170,7 +170,7 @@ fn parse_create_subscription_response(xml: &str) -> Result<PullPointSubscription
             "no <CreatePullPointSubscriptionResponse> in body".into(),
         ));
     }
-    // SubscriptionReference > Address — the URL we address subsequent
+    // SubscriptionReference > Address - the URL we address subsequent
     // calls to. Most cameras emit `<wsa:Address>` but some shorten to
     // `<Address>`; the local-name extractor handles both.
     let reference_uri = extract_xml_text_pub(xml, "Address").ok_or_else(|| {
@@ -286,11 +286,11 @@ fn extract_message_utc_time(block: &str) -> Option<i64> {
 }
 
 /// Extract `<tt:Source><tt:SimpleItem Name="VideoSourceConfigurationToken"
-/// Value="..."/>` — the camera/profile the event originated from.
+/// Value="..."/>` - the camera/profile the event originated from.
 fn extract_source_token(block: &str) -> Option<String> {
     // The Source element wraps one or more SimpleItem children. We want
     // the Value attribute of a SimpleItem whose Name attribute references
-    // a video source. Different cameras name the item differently — we
+    // a video source. Different cameras name the item differently - we
     // accept the common `VideoSourceConfigurationToken`,
     // `VideoSource`, and `Source`.
     let mut cursor = 0usize;

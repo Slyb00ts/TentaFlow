@@ -1,4 +1,4 @@
-// ===== File: code_studio/fs/linux.rs — openat2 containment for the session root =====
+// ===== File: code_studio/fs/linux.rs - openat2 containment for the session root =====
 //
 // `openat2` is the only interface that makes containment a KERNEL property
 // rather than a property of our loop: `RESOLVE_BENEATH` refuses any resolution
@@ -12,7 +12,7 @@
 // seccomp profiles, so an `ENOSYS`/`EPERM` answer means "this kernel will never
 // serve us" and we latch it once and walk segments with `openat` +
 // `O_NOFOLLOW | O_DIRECTORY` instead (`unix.rs`). That fallback is not a weaker
-// promise — it refuses the same edges — it is only more syscalls and it has to
+// promise - it refuses the same edges - it is only more syscalls and it has to
 // verify inode identity by hand.
 //
 // Any other error is a real answer about this path (`EXDEV` = the path tried to
@@ -27,7 +27,7 @@ use super::unix::{resolve_segments, DirHandle};
 
 /// Latched once the kernel tells us `openat2` is unavailable. Only ever moves
 /// from false to true, so a racing reader either takes one more failing syscall
-/// or skips straight to the fallback — both correct.
+/// or skips straight to the fallback - both correct.
 static OPENAT2_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
 
 fn openat2_beneath(root: &DirHandle, relative: &str) -> io::Result<DirHandle> {

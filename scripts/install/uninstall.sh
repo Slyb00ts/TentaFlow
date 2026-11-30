@@ -36,13 +36,13 @@ if [ -n "$RECEIPT" ]; then
   DATA_DIR=$(read_field home)
   SCOPE=$(read_field service_scope)
 elif [ "$(uname -s)" = "Darwin" ]; then
-  echo "No receipt — assuming the default macOS layout." >&2
+  echo "No receipt - assuming the default macOS layout." >&2
   PREFIX=/usr/local/tentaflow
   CONFIG_DIR=/usr/local/etc/tentaflow
   DATA_DIR=/usr/local/var/tentaflow
   SCOPE=system
 else
-  echo "No receipt — assuming the default layout." >&2
+  echo "No receipt - assuming the default layout." >&2
   PREFIX=/opt/tentaflow
   CONFIG_DIR=/etc/tentaflow
   DATA_DIR=/var/lib/tentaflow

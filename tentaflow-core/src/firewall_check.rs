@@ -1,5 +1,5 @@
 // =============================================================================
-// File: firewall_check.rs — Windows-only Firewall self-check at startup.
+// File: firewall_check.rs - Windows-only Firewall self-check at startup.
 // =============================================================================
 //
 // Po co:
@@ -12,11 +12,11 @@
 //   Przy starcie aplikacji (tylko target_os="windows"):
 //     1. Sprawdza czy istnieje regula firewall pozwalajaca na inbound na
 //        porty 8090 TCP i 8090 UDP dla NASZEJ binarki.
-//     2. Jak brak — odpala elevated PowerShell przez UAC ze skryptem
+//     2. Jak brak - odpala elevated PowerShell przez UAC ze skryptem
 //        New-NetFirewallRule. UAC wyswietla user-friendly monit zezwalajacy
 //        na elevation; po jego akceptacji reguly powstaja na stale i
 //        kolejne uruchomienia ida bez interakcji.
-//     3. Jak user odmowi UAC — kontynuujemy bez bledu (server wystartuje
+//     3. Jak user odmowi UAC - kontynuujemy bez bledu (server wystartuje
 //        ale moze nie byc widoczny z innych hostow).
 //
 // Re-entrancy: idempotentne. Multiple wywolania w jednej sesji = ten sam
@@ -32,13 +32,13 @@ use std::process::Command;
 const RULE_PREFIX: &str = "TentaFlow";
 
 /// Kierunki regul ktore zakladamy. Inbound dla dashboardu/mesh/QUIC, Outbound
-/// dla DHT/relay/upstream HTTPS — domyslnie Windows pozwala na outbound, ale
+/// dla DHT/relay/upstream HTTPS - domyslnie Windows pozwala na outbound, ale
 /// niektore antywirusy / Smart App Control go blokuja, wiec dodajemy explicite.
 const DIRECTIONS: &[&str] = &["Inbound", "Outbound"];
 
 /// Sprawdza i jesli trzeba zaklada reguly firewall pozwalajace TentaFlow
 /// na CALY ruch (wszystkie protokoly, wszystkie porty) per-binarka.
-/// "Best effort" — kazdy blad logujemy ale nie przerywamy startu.
+/// "Best effort" - kazdy blad logujemy ale nie przerywamy startu.
 pub fn ensure_firewall_rules() {
     let exe_path = match std::env::current_exe() {
         Ok(p) => p,
@@ -82,7 +82,7 @@ pub fn ensure_firewall_rules() {
 }
 
 /// Sprawdza obecnosc reguly Allow per-binarka w danym kierunku.
-/// Wymaga PS NetSecurity module (Win 8.1+ — w kazdym wspieranym Windowsie).
+/// Wymaga PS NetSecurity module (Win 8.1+ - w kazdym wspieranym Windowsie).
 fn rule_exists(exe_path: &str, direction: &str) -> bool {
     let exe_escaped = exe_path.replace('\'', "''");
 
@@ -121,12 +121,12 @@ fn rule_exists(exe_path: &str, direction: &str) -> bool {
 fn request_elevated_rules(exe_path: &str, missing: &[&'static str]) -> std::io::Result<()> {
     let exe_escaped = exe_path.replace('\'', "''");
 
-    // Sciezka skryptu robocza — w TEMP zeby uniknac problemow z permissions.
+    // Sciezka skryptu robocza - w TEMP zeby uniknac problemow z permissions.
     let mut script_path = std::env::temp_dir();
     script_path.push(format!("tentaflow-firewall-{}.ps1", std::process::id()));
 
     // Generujemy plik PS z wszystkimi New-NetFirewallRule, jeden per kierunek.
-    // Per-binarka, wszystkie protokoly, wszystkie porty — najszerszy mozliwy
+    // Per-binarka, wszystkie protokoly, wszystkie porty - najszerszy mozliwy
     // allow zeby Windows Firewall NIE byl podejrzanym dla zadnego ruchu
     // tentaflow.exe (TCP, UDP, ephemeral DHT, mDNS, QUIC, dashboard itd.).
     let mut script = String::from(

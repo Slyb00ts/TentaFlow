@@ -11,7 +11,7 @@ use wide::f32x8;
 /// Softmax po axis=last (time) per kanal.
 /// Dla [C, T]: out[c, t] = exp(in[c, t] - max[c]) / sum_t exp(in[c, t'] - max[c])
 ///
-/// Rayon po kanalach — exp jest ciezkie (transcendental) wiec parallelizm sie
+/// Rayon po kanalach - exp jest ciezkie (transcendental) wiec parallelizm sie
 /// oplaca nawet dla krotkich wierszy.
 pub fn softmax_axis_last(data: &mut [f32], num_channels: usize, length: usize) {
     debug_assert_eq!(data.len(), num_channels * length);
@@ -22,7 +22,7 @@ pub fn softmax_axis_last(data: &mut [f32], num_channels: usize, length: usize) {
 
 #[inline]
 fn softmax_row(row: &mut [f32], length: usize) {
-    // Krok 1: Max value (SIMD reduce) — 4-way unrolled
+    // Krok 1: Max value (SIMD reduce) - 4-way unrolled
     let n32 = length - (length % 32);
     let n8 = length - (length % 8);
     let neg_inf = f32x8::splat(f32::NEG_INFINITY);
@@ -63,7 +63,7 @@ fn softmax_row(row: &mut [f32], length: usize) {
     }
 
     // Krok 2: exp(x - max) w miejscu + suma
-    // (wide nie ma exp, wiec petla scalar — ale kompilator z target-cpu=native
+    // (wide nie ma exp, wiec petla scalar - ale kompilator z target-cpu=native
     // potrafi to wektoryzowac przez libmvec gdy dostepne)
     let mut sum = 0.0_f32;
     for v in row.iter_mut() {

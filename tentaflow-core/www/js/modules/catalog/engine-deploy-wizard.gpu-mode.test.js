@@ -3,12 +3,12 @@
 // Description: What the deploy wizard promises about GPU passthrough. A CPU-only
 //       engine (`engine.gpu_supported === false`) never renders the GPU step, so
 //       `selection.gpuSelectMode` kept its hard 'all' default and was sent
-//       anyway — a searxng container came up with every host card in
+//       anyway - a searxng container came up with every host card in
 //       DeviceRequests. Pinned here: such an engine always emits 'none', a GPU
 //       engine keeps the operator's choice, and the deploy payload really uses
 //       the resolved mode (also for `gpu_ids`).
 //       The wizard imports the whole dashboard, so the functions under test are
-//       cut out of the real file by brace matching — the code tested here is the
+//       cut out of the real file by brace matching - the code tested here is the
 //       code that ships.
 // =============================================================================
 

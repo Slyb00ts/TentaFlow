@@ -1,9 +1,9 @@
 // =============================================================================
-// File: examples/nv12_preprocess_smoke.rs — NV12 GPU-preprocess parity gate
+// File: examples/nv12_preprocess_smoke.rs - NV12 GPU-preprocess parity gate
 // =============================================================================
 //
 // Stage-0 foundation check for the GPU-resident RTSP video path. It does NOT
-// touch the pipeline/detector — it only proves the fused
+// touch the pipeline/detector - it only proves the fused
 // `nv12_to_rgb_resize_normalize` CUDA kernel is numerically faithful to the CPU
 // reference it will replace.
 //
@@ -19,7 +19,7 @@
 // rounding of the YUV->RGB stage (a few u8 LSB before resize). We gate at
 // TOL = 0.08 in normalized space ~= 5 u8 LSB / 255 / min(std). Anything beyond a
 // few LSB means a real matrix/siting bug that would drift detection thresholds in
-// Stage 1 — which is exactly what this gate guards.
+// Stage 1 - which is exactly what this gate guards.
 //
 // Run (needs a CUDA GPU):
 //   cargo run -p tentaflow-core --release \

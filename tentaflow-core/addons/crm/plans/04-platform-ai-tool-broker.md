@@ -1,4 +1,4 @@
-# 04 · Platform — AI Tool Broker
+# 04 · Platform - AI Tool Broker
 
 **Mockup:** [C11 AI chat + confirm](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c11-ai-chat.html), [P3 AI Tools registry](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/p03-ai-tools.html)
 
@@ -15,14 +15,14 @@ Bez Brokera nie ma bezpiecznej integracji AI z biznesowymi addonami.
 
 ## Domeny i encje
 
-### `ai_tools` (rejestr — zasilany z manifestów addonów)
+### `ai_tools` (rejestr - zasilany z manifestów addonów)
 
 | Pole | Typ | Opis |
 |---|---|---|
 | `id` | UUID PK | |
 | `name` | TEXT UNIQUE | Np. `crm.create_deal`, `email.draft_followup` |
 | `addon_instance` | TEXT | Np. `crm/main` |
-| `description` | TEXT | Co robi — dla LLM-a (musi być jasny, krótki) |
+| `description` | TEXT | Co robi - dla LLM-a (musi być jasny, krótki) |
 | `input_schema` | JSONB | JSON Schema dla argumentów |
 | `output_schema` | JSONB | JSON Schema dla wyniku |
 | `risk` | ENUM | `read | draft | act` |
@@ -53,7 +53,7 @@ Bez Brokera nie ma bezpiecznej integracji AI z biznesowymi addonami.
 | `model_name` | TEXT | Który LLM zainicjował (np. `llama-3.3-70b-local`) |
 | `invoked_at` | TIMESTAMP | |
 
-Dla `audit_level=summary` zapisujemy tylko meta. Dla `full` zapisujemy input/output (uwaga RODO — szyfrowanie at-rest).
+Dla `audit_level=summary` zapisujemy tylko meta. Dla `full` zapisujemy input/output (uwaga RODO - szyfrowanie at-rest).
 
 ### `ai_chat_sessions`
 
@@ -61,7 +61,7 @@ Dla `audit_level=summary` zapisujemy tylko meta. Dla `full` zapisujemy input/out
 |---|---|---|
 | `id` | UUID PK | |
 | `user_id` | UUID FK | |
-| `context` | JSONB | `{kind: "deal_detail", deal_id: "..."}` — sets which tools available |
+| `context` | JSONB | `{kind: "deal_detail", deal_id: "..."}` - sets which tools available |
 | `messages` | JSONB | Historia rozmowy |
 | `model` | TEXT | |
 | `created_at`, `last_message_at` | | |
@@ -77,9 +77,9 @@ Dla `audit_level=summary` zapisujemy tylko meta. Dla `full` zapisujemy input/out
    b. Walidacja input_schema (jeśli failed → zwraca błąd LLMowi, retry)
    c. Sprawdza grants:
       - user ma wszystkie required_grants?
-      - addon-instance ma grant na wywołanie (jeśli cross-addon — np. crm/main wywołuje billing.attach_cost — wymaga inter-addon grant)
+      - addon-instance ma grant na wywołanie (jeśli cross-addon - np. crm/main wywołuje billing.attach_cost - wymaga inter-addon grant)
    d. Sprawdza rate limit
-   e. Sprawdza `available_in_contexts` — czy ten tool jest dozwolony w bieżącym chat context
+   e. Sprawdza `available_in_contexts` - czy ten tool jest dozwolony w bieżącym chat context
 
 3. Jeśli risk=read (lub one_click): wywołaj akcję natychmiast.
    Jeśli risk=draft: zwróć wynik (treść drafta), LLM go pokazuje, user klika "Wyślij" → osobny tool call act-class.
@@ -98,7 +98,7 @@ Dla `audit_level=summary` zapisujemy tylko meta. Dla `full` zapisujemy input/out
 
 ## UI surfaces
 
-### C11 — AI chat sidebar (główny use case)
+### C11 - AI chat sidebar (główny use case)
 
 **Kontekst:** chat jest zawsze w kontekście jakiegoś addona lub globalny. Kontekst określa pulę dostępnych tooli:
 
@@ -117,11 +117,11 @@ Dla `audit_level=summary` zapisujemy tylko meta. Dla `full` zapisujemy input/out
    - Diff pokazuje: zasób, pola które się zmienią (jeśli update) lub które będą stworzone (jeśli create)
    - Przycisk "Wykonaj" / "Zmień parametry" / "Odrzuć"
 3. **"Zmień parametry"** → user może ręcznie edytować input (formularz wygenerowany z input_schema) i retry
-4. **Drafty** (risk=draft) — pokazane inline w czacie z "Wyślij" / "Edytuj draft" / "Pomiń"
+4. **Drafty** (risk=draft) - pokazane inline w czacie z "Wyślij" / "Edytuj draft" / "Pomiń"
 5. **`/tools` w czacie** → otwiera popup z listą dostępnych tooli w bieżącym kontekście (dla advanced users)
 6. **Microphone** → speech-to-text dla tych co wolą gadać
 
-### P3 — AI Tools registry (admin)
+### P3 - AI Tools registry (admin)
 
 Już ma mockup. Tabela tooli + edycja per tool:
 - Toggle is_active
@@ -139,25 +139,25 @@ Tabela `ai_tool_invocations` z filtrami: user, tool, kontekst, czas, decyzja. Kl
 ## Provided host fn
 
 **Dla addonów rejestrujących tooly (automatycznie z manifestu):**
-- `ai_broker.register_tool(definition)` — wywoływane przez host przy load addona
-- `ai_broker.unregister_tool(tool_id)` — soft-delete
+- `ai_broker.register_tool(definition)` - wywoływane przez host przy load addona
+- `ai_broker.unregister_tool(tool_id)` - soft-delete
 
 **Dla chat UI (każdy addon może mieć własny chat sidebar):**
-- `ai_broker.start_session(user_id, context) → SessionId` — startuje session
-- `ai_broker.send_message(session_id, text) → list<Message>` — wysyła do LLM, dostaje odpowiedzi (z embedded tool_calls)
-- `ai_broker.invoke_tool(session_id, tool_call, confirmed: bool) → InvocationResult` — pośrednik do call
-- `ai_broker.list_available_tools(session_id) → list<ToolDef>` — co LLM ma do dyspozycji w tej sesji
+- `ai_broker.start_session(user_id, context) → SessionId` - startuje session
+- `ai_broker.send_message(session_id, text) → list<Message>` - wysyła do LLM, dostaje odpowiedzi (z embedded tool_calls)
+- `ai_broker.invoke_tool(session_id, tool_call, confirmed: bool) → InvocationResult` - pośrednik do call
+- `ai_broker.list_available_tools(session_id) → list<ToolDef>` - co LLM ma do dyspozycji w tej sesji
 
 **Dla admina:**
 - `ai_broker.list_invocations(filter, range) → list<Invocation>`
-- `ai_broker.explain_decision(invocation_id) → ExplainResult` — dla audytu („dlaczego ten tool był dostępny dla tego usera w tym czasie")
+- `ai_broker.explain_decision(invocation_id) → ExplainResult` - dla audytu („dlaczego ten tool był dostępny dla tego usera w tym czasie")
 
-## Confirm dialog — wymagania
+## Confirm dialog - wymagania
 
 **Standardowy komponent `tf-ai-confirm-dialog` (rendered przez shell):**
 
 ```
-┌─ Confirm — mutacja danych ─────────────────────┐
+┌─ Confirm - mutacja danych ─────────────────────┐
 │ Tool: crm.create_deal                          │
 │ Risk: mutating · Grants: crm.deal.write,       │
 │       contacts.read_basic                       │
@@ -181,20 +181,20 @@ Wszystkie zmiany w bazie pokazane jako diff: `+` (add), `-` (remove), `→` (cha
 
 | Tryb | Co | Confirmation |
 |---|---|---|
-| `suggest` | rekomendacja w UI (inline w inboxie, np. „zadzwoń do X bo 14 dni cisza") | nie ma — to tylko sygnał |
-| `draft` | przygotowuje treść do akceptacji (draft maila, draft notatki) | 1 click — user klika „Wyślij" lub „Zapisz" |
-| `act` | mutuje dane (create/update/delete) | required — confirm dialog z diffem |
+| `suggest` | rekomendacja w UI (inline w inboxie, np. „zadzwoń do X bo 14 dni cisza") | nie ma - to tylko sygnał |
+| `draft` | przygotowuje treść do akceptacji (draft maila, draft notatki) | 1 click - user klika „Wyślij" lub „Zapisz" |
+| `act` | mutuje dane (create/update/delete) | required - confirm dialog z diffem |
 
 ## Permissions (kto co może)
 
 - **Każdy user** może otworzyć chat AI i wywoływać read tools
 - **Draft/act tools** wymagają standardowych grants (z [02 permissions](./02-platform-permissions.md))
 - **Admin** widzi pełny audit log, może wyłączyć tooly globalnie, zmienić rate limity
-- **`system.security_auditor`** rola — read-only dostęp do audit log
+- **`system.security_auditor`** rola - read-only dostęp do audit log
 
 ## Migracja z IntrApp
 
-IntrApp **nie miał AI**. Tu wszystko nowe. Migrujemy tylko **dane wejściowe** (kontakty, deale, faktury) — AI dostaje je przez kontrakty resource providerów, nie bezpośrednio.
+IntrApp **nie miał AI**. Tu wszystko nowe. Migrujemy tylko **dane wejściowe** (kontakty, deale, faktury) - AI dostaje je przez kontrakty resource providerów, nie bezpośrednio.
 
 ## Implementation order
 
@@ -205,11 +205,11 @@ IntrApp **nie miał AI**. Tu wszystko nowe. Migrujemy tylko **dane wejściowe** 
 5. **Chat session management:** `start_session`, `send_message` (z system prompt zawierającym dostępne tooly).
 6. **Tool invocation pipeline:** walidacja schema → grants check → rate limit → routing do addona.
 7. **Confirm dialog component:** `tf-ai-confirm-dialog` w www. Wymaga dry-run mode w addonach (każda akcja musi umieć zwrócić planowany diff bez commitu).
-8. **Chat sidebar UI** (C11) w shell — dostępne we wszystkich addonach.
+8. **Chat sidebar UI** (C11) w shell - dostępne we wszystkich addonach.
 9. **Audit log + UI** (admin).
-10. **Smart context detection** — chat automatycznie wykrywa current URL (deal_detail/contact_detail) i ustawia kontekst.
+10. **Smart context detection** - chat automatycznie wykrywa current URL (deal_detail/contact_detail) i ustawia kontekst.
 11. **Speech-to-text** integration (opcja).
-12. **External LLM routing** (przyszłość — gdy lokalny model nie wystarczy) z encryption.
+12. **External LLM routing** (przyszłość - gdy lokalny model nie wystarczy) z encryption.
 
 ## Specyfikacje wybranych tooli (zarys, pełne w planach addonów)
 
@@ -232,12 +232,12 @@ IntrApp **nie miał AI**. Tu wszystko nowe. Migrujemy tylko **dane wejściowe** 
 
 1. **Który LLM jako default?** Lokalny llama-3.3-70b (fast, prywatność) vs zewnętrzny (lepsze rozumowanie). Rekomendacja: **lokalny dla read/search + extract, zewnętrzny gdy konfiguracja na to pozwala dla draft/act (lepsze drafty)**. Admin może wymusić tylko lokalny.
 
-2. **Kontekst chatu — automatyczny czy ręczny?** Rekomendacja: **automatyczny z URL** (deal_detail gdy na `/crm/deals/X`, global poza addonami). Plus manualny override przez `/context global` w polu wprowadzania.
+2. **Kontekst chatu - automatyczny czy ręczny?** Rekomendacja: **automatyczny z URL** (deal_detail gdy na `/crm/deals/X`, global poza addonami). Plus manualny override przez `/context global` w polu wprowadzania.
 
-3. **Multi-step tool chains** — gdy LLM wywoła 3 tooly z rzędu, czy każdy ma osobny confirm dialog? Rekomendacja: **tak, każdy confirm osobno**. User może zaznaczyć "auto-accept dla tej sesji dla read tools" ale nigdy dla act.
+3. **Multi-step tool chains** - gdy LLM wywoła 3 tooly z rzędu, czy każdy ma osobny confirm dialog? Rekomendacja: **tak, każdy confirm osobno**. User może zaznaczyć "auto-accept dla tej sesji dla read tools" ale nigdy dla act.
 
-4. **Tool description quality** — LLM jest tak dobry jak description tool'a. Rekomendacja: **standaryzacja stylu**: czasownik + co robi + przykład: "Tworzy deal. Przykład: 'załóż deal dla mBank, 50k, koniec maja'."
+4. **Tool description quality** - LLM jest tak dobry jak description tool'a. Rekomendacja: **standaryzacja stylu**: czasownik + co robi + przykład: "Tworzy deal. Przykład: 'załóż deal dla mBank, 50k, koniec maja'."
 
-5. **Latency budget** — confirm dialog dodaje ~3-5s user time. Czy dla read tools (które mogą być wywoływane masowo) jest sposób żeby LLM widział wynik szybko? Rekomendacja: **read tools zawsze bez confirm** + cache wyników w sesji (LLM woła `crm.read_deal(X)` raz, kolejne razy z cache).
+5. **Latency budget** - confirm dialog dodaje ~3-5s user time. Czy dla read tools (które mogą być wywoływane masowo) jest sposób żeby LLM widział wynik szybko? Rekomendacja: **read tools zawsze bez confirm** + cache wyników w sesji (LLM woła `crm.read_deal(X)` raz, kolejne razy z cache).
 
-6. **Drafty wielokrotne** — jeśli LLM wygeneruje 3 drafty maili w jednym call, czy 3 confirmy? Rekomendacja: **jeden batch confirm z wyborem checkbox „wyślij tylko #1 i #3"**.
+6. **Drafty wielokrotne** - jeśli LLM wygeneruje 3 drafty maili w jednym call, czy 3 confirmy? Rekomendacja: **jeden batch confirm z wyborem checkbox „wyślij tylko #1 i #3"**.

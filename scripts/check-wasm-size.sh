@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: scripts/check-wasm-size.sh — size budget for the browser protocol codec =====
+# ===== File: scripts/check-wasm-size.sh - size budget for the browser protocol codec =====
 #
 # The browser codec is generic (no typed protocol `Deserialize`); a single typed
 # `from_value::<T>` on a protocol type links the visitors back and multiplies the size,
@@ -12,7 +12,7 @@ MAX_RAW_KB=1536
 MAX_GZIPPED_KB=420
 
 if [[ ! -f "$WASM_FILE" ]]; then
-  echo "missing $WASM_FILE — build tentaflow-core first" >&2
+  echo "missing $WASM_FILE - build tentaflow-core first" >&2
   exit 1
 fi
 

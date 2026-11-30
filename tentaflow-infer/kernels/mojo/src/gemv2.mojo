@@ -1,4 +1,4 @@
-# ===== File: gemv2.mojo — warp-per-row fused dequant GEMV (bandwidth-oriented) =====
+# ===== File: gemv2.mojo - warp-per-row fused dequant GEMV (bandwidth-oriented) =====
 # v2 decomposition: 8 warps per block, one output row per warp, lanes stride
 # quant blocks with wide loads and independent accumulators. Compared to the
 # block-per-row v1 this removes the shared-memory block reduction, keeps every
@@ -26,10 +26,10 @@ def gemv_q8_0_f16_v2(
     """Q8_0 GEMV, one warp per row. Grid.x = ceil(n_rows / 8), block = 256.
 
     The 34-byte block layout is only 2-byte aligned, so the 32 int8 values are
-    fetched as sixteen u16 lanes and reinterpreted — same trade llama.cpp makes.
+    fetched as sixteen u16 lanes and reinterpreted - same trade llama.cpp makes.
 
     Sprowadzenie wagi do pamieci wspoldzielonej kawalkami wyrownanymi do
-    szesnastu bajtow — to, co dalo MXFP4 trzykrotnosc — jest tu GORSZE: 45,7
+    szesnastu bajtow - to, co dalo MXFP4 trzykrotnosc - jest tu GORSZE: 45,7
     zamiast 47,1 tok/s generacji. Blok siedemnastobajtowy daje linii adres
     NIEPARZYSTY, blok trzydziestoczterobajtowy dwubajtowo wyrownany, a to
     wystarcza scalaczowi; koszt kafla i barier przewyzsza wtedy zysk.
@@ -110,11 +110,11 @@ def _e2m1x8_f16(codes: SIMD[DType.uint8, 8]) -> SIMD[DType.float16, 8]:
     e2m1 to znak, dwubitowy wykladnik z biasem 1 i jednobitowa mantysa, wiec f16
     (bias 15) powstaje przesunieciem pol: `exp16 = E + 14`, `mant16 = M << 9`.
     DWA wyjatki: zero (maskujemy calosc) oraz jedyna wartosc subnormalna 0.5
-    (E=0, M=1), ktora w f16 jest normalna `0x3800`, czyli MA ZEROWA mantyse —
+    (E=0, M=1), ktora w f16 jest normalna `0x3800`, czyli MA ZEROWA mantyse -
     dlatego bit mantysy przepuszczamy tylko dla E > 0.
 
     Wersja arytmetyczna (`_e2m1x8`) liczy magnitude maskami na int32 i konczy
-    konwersja na float — okolo dwa razy wiecej operacji wektorowych na wartosc.
+    konwersja na float - okolo dwa razy wiecej operacji wektorowych na wartosc.
     W GEMV NVFP4 to wlasnie dekwantyzacja, a nie pamiec, byla scianka.
     """
     m = (codes & 0x07).cast[DType.uint16]()
@@ -146,7 +146,7 @@ def gemv_nvfp4_f16_v2(
 
     e2m1 decode goes through a 16-entry shared-memory LUT: 16 entries span 16
     banks, so lanes hitting the same code broadcast and distinct codes hit
-    distinct banks — conflict-free, and far cheaper than the arithmetic
+    distinct banks - conflict-free, and far cheaper than the arithmetic
     decode (708 -> 908 GB/s on RTX 4090).
     """
     tid = Int(thread_idx.x)
@@ -231,7 +231,7 @@ def _gemv_q4_k_row_acc(
     the 4-lane header re-read coalesces to a single transaction.
 
     value = d*sc*q - dmin*mn splits into a q-dependent dot (vector-accumulated,
-    one reduction per row) and a min term that only needs per-segment x sums —
+    one reduction per row) and a min term that only needs per-segment x sums -
     those come precomputed in shared memory (`xsum`), removing half the
     per-quarter reduction work.
     """
@@ -367,7 +367,7 @@ def _gemv_q6_k_row_acc(
     Work unit is a 128-element half of a 256-element superblock: lanes stride
     halves so 4096-column rows keep all 32 lanes busy. The 210-byte block is
     only 2-byte aligned, so ql/qh/scales load as u16 lanes and reinterpret
-    (same trade as gemv_q8_0). Values decode arithmetically — 6-bit codes have
+    (same trade as gemv_q8_0). Values decode arithmetically - 6-bit codes have
     no compact LUT and the I2F converts overlap the loads.
     """
     blocks_per_row = n_cols // 256
@@ -588,7 +588,7 @@ def gemv_fp8_row_f16_v2(
     """Ta sama matematyka co gemv_fp8_out_f32_v2, ale wynik zapisywany w f16.
 
     Istnieje dla wag DeepSeeka V4, gdzie projekcje FP8 karmią kolejne warstwy
-    aktywacji trzymane w f16 — wariant f32 wymuszałby dodatkowe przejście po
+    aktywacji trzymane w f16 - wariant f32 wymuszałby dodatkowe przejście po
     całym wyjściu tylko po to, żeby je zawęzić.
     """
     lane = Int(thread_idx.x) % WARP
@@ -629,14 +629,14 @@ def _gemv_q5_k_row_acc(
     lane: Int,
 ) -> Float32:
     """Per-lane partial dot product for one Q5_K row (176-byte superblock:
-    d/dmin f16 + 12 scale bytes — the same 16-byte header as Q4_K — then
+    d/dmin f16 + 12 scale bytes - the same 16-byte header as Q4_K - then
     qh[32] high bits and qs[128] nibbles; value = d*sc*((q4|qh<<4)) - dmin*mn,
     dequant.rs dq_q5_k semantics).
 
     Same decomposition as _gemv_q4_k_row_acc: lanes stride 128-element halves,
     the min term folds into precomputed per-32-column x sums, and the
     176-byte block keeps every load 16-byte aligned (176 % 16 == 0). The
-    5-bit values decode arithmetically (nibble | high bit << 4) — no compact
+    5-bit values decode arithmetically (nibble | high bit << 4) - no compact
     LUT exists and the integer ops overlap the loads."""
     blocks_per_row = n_cols // 256
     row_base = row * blocks_per_row * 176
@@ -1050,7 +1050,7 @@ def _gemv_q4_1_row_acc(
     row: Int,
     lane: Int,
 ) -> Float32:
-    """Q4_1 (20-byte block: d f16, m f16, 16 nibble bytes; value = q*d + m —
+    """Q4_1 (20-byte block: d f16, m f16, 16 nibble bytes; value = q*d + m -
     the min term folds into m * sum(x) per block)."""
     blocks_per_row = n_cols // 32
     row_base = row * blocks_per_row * 20
@@ -1112,7 +1112,7 @@ def gemv_q4_1_out_f32_v2(
 
 def _q5_high_bits(qh: UInt32) -> Tuple[SIMD[DType.int32, 16], SIMD[DType.int32, 16]]:
     """Expand the 32 qh bits into per-element +16 offsets: element e (0..15
-    low nibbles, 16..31 high nibbles) uses bit e of qh — dequant.rs dq_q5_0
+    low nibbles, 16..31 high nibbles) uses bit e of qh - dequant.rs dq_q5_0
     xh_0/xh_1 semantics."""
     qv = SIMD[DType.uint32, 16](qh)
     lo = ((qv >> _IOTA16_U32) & 1).cast[DType.int32]() * 16
@@ -1194,7 +1194,7 @@ def _gemv_q5_1_row_acc(
     lane: Int,
 ) -> Float32:
     """Q5_1 (24-byte block: d f16, m f16, qh u32, 16 nibble bytes; value =
-    (q | qh_bit<<4)*d + m — the min term folds into m * sum(x) per block)."""
+    (q | qh_bit<<4)*d + m - the min term folds into m * sum(x) per block)."""
     blocks_per_row = n_cols // 32
     row_base = row * blocks_per_row * 24
     var acc: Float32 = 0.0
@@ -1278,7 +1278,7 @@ def mxfp4_vals[W: Int](nib: SIMD[DType.uint8, W]) -> SIMD[DType.float32, W]:
     """`MXFP4_VALS` złożone z bitów zamiast odczytane z tablicy.
 
     Indeksowanie tablicy wartością Z REJESTRU wypycha ją do pamięci lokalnej, i
-    to osobną kopią na każdą pozycję wektora — szesnaście kodów razy osiem
+    to osobną kopią na każdą pozycję wektora - szesnaście kodów razy osiem
     pozycji to pół kilobajta zapisów na jeden odczyt wagi. Wykładnik e2m1 jest
     funkcją liniową kodu, więc ta sama liczba powstaje z kilku operacji na
     rejestrach i nie dotyka pamięci ani razu. Wynik jest bitowo tą samą
@@ -1288,7 +1288,7 @@ def mxfp4_vals[W: Int](nib: SIMD[DType.uint8, W]) -> SIMD[DType.float32, W]:
     lo = c & 7
     # Kolejne pary kodów 1,2|3,4|6,8|12 dzielą wykładnik, stąd `lo >> 1`.
     var bits = ((lo >> 1) + 0x7F) << 23
-    # Bit mantysy niosą kody 3, 5 i 7 — te trzy pozycje daje maska 0xA8.
+    # Bit mantysy niosą kody 3, 5 i 7 - te trzy pozycje daje maska 0xA8.
     bits |= ((SIMD[DType.uint32, W](0xA8) >> lo) & 1) << 22
     bits |= (c & 8) << 28
     # Kod zerowy jest dodatni w obu połówkach tablicy, więc znika z nim znak.
@@ -1327,7 +1327,7 @@ def _dot_lut_block32(
     ],
 ) -> Float32:
     # 32-element codebook dot: 8-wide LUT gathers stay in registers (32-wide
-    # gathered vectors spill to local memory — same shape as gemv_nvfp4).
+    # gathered vectors spill to local memory - same shape as gemv_nvfp4).
     var dot0 = SIMD[DType.float32, 8](0.0)
     var dot1 = SIMD[DType.float32, 8](0.0)
     comptime for k in range(2):
@@ -1458,7 +1458,7 @@ def gemv_mxfp4_f16_v2(
 
 @always_inline
 def _e2m1x16_f16(codes: SIMD[DType.uint8, 16]) -> SIMD[DType.float16, 16]:
-    """`_e2m1x8_f16` na szesnastu kodach naraz — patrz tam po wyprowadzenie."""
+    """`_e2m1x8_f16` na szesnastu kodach naraz - patrz tam po wyprowadzenie."""
     m = (codes & 0x07).cast[DType.uint16]()
     exponent = m >> 1
     mantissa = (m & 1) & ((exponent + 3) >> 2)
@@ -1471,7 +1471,7 @@ def _e2m1x16_f16(codes: SIMD[DType.uint8, 16]) -> SIMD[DType.float16, 16]:
 comptime MXFP4_UNIT = 1
 """Blokow MXFP4 na jedna iteracje linii.
 
-CZTERY — jak jednostka Q6_K, ktora na tym samym ksztalcie wyciaga 255 GB/s —
+CZTERY - jak jednostka Q6_K, ktora na tym samym ksztalcie wyciaga 255 GB/s -
 zmierzono i jest GORSZE: 36,4 zamiast 44,9 GB/s na gate/up i 12,3 zamiast 41,1
 na down. Szeroka jednostka zostawia bezczynne linie (64 bloki wiersza dzielone
 na cztery to 16 jednostek na 32 linie, a 16 blokow `down` to raptem cztery), a
@@ -1489,7 +1489,7 @@ def _mxfp4_row_acc_fast(
     """`dot(W[row], x)` z blokow MXFP4, jednostka pracy to 128 wartosci.
 
     Wariant z tablica w LDS robil TRZYDZIESCI DWA skalarne odczyty wspoldzielone
-    na blok szesnastu bajtow wagi, a jednostka pracy linii miala 32 wartosci —
+    na blok szesnastu bajtow wagi, a jednostka pracy linii miala 32 wartosci -
     czyli okolo 29 instrukcji na wartosc wobec 7 w Q6_K, ktory na tym samym
     ksztalcie i przez ten sam launcher wyciaga 255 GB/s. Roznica byla dokladnie
     ta: SZEROKOSC JEDNOSTKI. Tu linia bierze cztery bloki naraz i liczy je
@@ -1497,7 +1497,7 @@ def _mxfp4_row_acc_fast(
     128 wartosciach zamiast na 32.
 
     Skala: `_e8m0_half(e)` razy tablica MXFP4 (dwukrotnosc e2m1) to `2^(e-127)`
-    razy e2m1 — bitowo ta sama liczba, jeden mnoznik mniej.
+    razy e2m1 - bitowo ta sama liczba, jeden mnoznik mniej.
     """
     blocks_per_row = n_cols // 32
     row_base = row * blocks_per_row * 17
@@ -1543,7 +1543,7 @@ def _mxfp4_row_acc_fast(
 
 @always_inline
 def _e8m0_pow2(e: UInt8) -> Float32:
-    """`2^(e-127)`, czyli dwukrotnosc `_e8m0_half` — patrz `_mxfp4_row_acc_fast`."""
+    """`2^(e-127)`, czyli dwukrotnosc `_e8m0_half` - patrz `_mxfp4_row_acc_fast`."""
     var bits: UInt32
     if e < 1:
         bits = UInt32(0x00400000) << UInt32(e)
@@ -1573,14 +1573,14 @@ def _mxfp4_half_acc(
     x: UnsafePointer[Float16, MutAnyOrigin],
     col: Int,
 ) -> Float32:
-    """Osiem bajtow kodow spod DOWOLNEGO adresu w LDS — wklad ich szesnastu wartosci.
+    """Osiem bajtow kodow spod DOWOLNEGO adresu w LDS - wklad ich szesnastu wartosci.
 
     Bajt `j` bloku MXFP4 trzyma kolumne `j` w mlodszym polbajcie i `j+16` w
     starszym, wiec te osiem bajtow to kolumny `col..col+8` i `col+16..col+24`.
 
     Adres jest dowolny, bo blok ma siedemnascie bajtow. Odczyt niewyrownany
     wprost z LDS schodzil do przestrzeni generycznej (`ld.v4.b32` bez
-    kwalifikatora) — i wolno, i dla takiego adresu niezdefiniowane — wiec osiem
+    kwalifikatora) - i wolno, i dla takiego adresu niezdefiniowane - wiec osiem
     bajtow sklada sie z TRZECH WYROWNANYCH SLOW przesunieciem lejkowym.
     """
     words = swu + (q >> 2)
@@ -1612,7 +1612,7 @@ def gemv_mxfp4_f16_gidx(
     BAJTOW, a dopiero stamtad dekoduje. Powod jest zmierzony i jest jedynym
     powodem: blok MXFP4 ma SIEDEMNASCIE bajtow, wiec czytany wprost daje linii
     adres `17b+1`, ktorego scalacz dostepow nie sklada. Ta sama liczba tych
-    samych bajtow, ta sama siatka, roznica wylacznie w wyrownaniu — 45,5 wobec
+    samych bajtow, ta sama siatka, roznica wylacznie w wyrownaniu - 45,5 wobec
     482,7 GB/s (`examples/moe_gemv_bench`). Dekodowanie kosztuje przy tym tyle,
     co nic: sonda czytajaca bajty i nic z nimi nierobiaca miala 98,0 us wobec
     101,4 us pelnego kernela.
@@ -1637,7 +1637,7 @@ def gemv_mxfp4_f16_gidx(
     blocks_per_row = n_cols // 32
     stride = blocks_per_row * 17
     # Wiersz `down` ma szesnascie blokow na trzydziesci dwie linie fali, wiec
-    # przy jednym bloku na linie polowa fali nie ma czego liczyc — a ten kernel
+    # przy jednym bloku na linie polowa fali nie ma czego liczyc - a ten kernel
     # jest zwiazany DEKODOWANIEM, nie pasmem: dwukrotne ograniczenie sciaganych
     # bajtow nie zmienilo mu tempa (73,4 wobec 75,3 GB/s). Gdy wiersz jest
     # krotszy niz fala, blok idzie na DWIE linie po osiem bajtow kodow.
@@ -1814,7 +1814,7 @@ def gemv_iq4_xs_out_f32_v2(
 # Codebook 2/3-bit formats (IQ2_XS / IQ2_S / IQ3_S). Grid tables are too big
 # for comptime staging, so kernels take device pointers to the ggml grids
 # (iq2xs_grid / iq2s_grid as u64 rows of 8 magnitudes, iq3s_grid as u32 rows
-# of 4) uploaded once by the Rust launcher — the same constant-table trick
+# of 4) uploaded once by the Rust launcher - the same constant-table trick
 # llama.cpp's CUDA kernels use. Signs come from ksigns_iq2xs (IQ2_XS) or
 # explicit per-code sign bytes (IQ2_S / IQ3_S); bit j of a sign byte flips
 # element j (dequant.rs dq_iq2_xs / dq_iq2_s / dq_iq3_s semantics).
@@ -1837,8 +1837,8 @@ def _gemv_iq2_xs_row_acc(
     row: Int,
     lane: Int,
 ) -> Float32:
-    """IQ2_XS (74-byte superblock: d f16, 32 u16 codes — 9-bit grid index +
-    7-bit ksigns code — and 8 packed 4-bit scales). Lanes stride 128-element
+    """IQ2_XS (74-byte superblock: d f16, 32 u16 codes - 9-bit grid index +
+    7-bit ksigns code - and 8 packed 4-bit scales). Lanes stride 128-element
     halves (4 codes x 4 ib32 groups each)."""
     blocks_per_row = n_cols // 256
     row_base = row * blocks_per_row * 74
@@ -2112,7 +2112,7 @@ def _gemv_iq2_xxs_row_acc(
     row: Int,
     lane: Int,
 ) -> Float32:
-    """IQ2_XXS (66-byte superblock: d f16 + 8 bytes per 32 elements — 4 grid
+    """IQ2_XXS (66-byte superblock: d f16 + 8 bytes per 32 elements - 4 grid
     index bytes and a u32 packing 4x7-bit ksigns codes + 4-bit scale)."""
     blocks_per_row = n_cols // 256
     row_base = row * blocks_per_row * 66
@@ -2381,8 +2381,8 @@ def _gemv_iq1_m_row_acc(
     row: Int,
     lane: Int,
 ) -> Float32:
-    """IQ1_M (56-byte superblock: 32 grid-index low bytes, 16 qh nibbles —
-    3 high index bits + delta sign per code — and 4 u16 scale words whose
+    """IQ1_M (56-byte superblock: 32 grid-index low bytes, 16 qh nibbles -
+    3 high index bits + delta sign per code - and 4 u16 scale words whose
     top nibbles reassemble the superblock d; dequant.rs dq_iq1_m)."""
     blocks_per_row = n_cols // 256
     row_base = row * blocks_per_row * 56
@@ -2495,7 +2495,7 @@ def gemv_q6_k_f16_gidx_batch(
     half, because there each selection already has a row of its own. Getting it
     wrong feeds every expert of a token the first expert's intermediate values,
     which is arithmetic that still produces text. A decode step used to launch one of these per selection per
-    projection — forty kernels a layer for eight experts — and each covered too
+    projection - forty kernels a layer for eight experts - and each covered too
     few blocks to fill the card, so they ran one after another over an idle GPU.
 
     Calls the single-selection body rather than repeating it, so the arithmetic
@@ -2522,7 +2522,7 @@ def gemv_mxfp4_f16_gidx_batch(
     ids: UnsafePointer[Int32, MutAnyOrigin],
     share: Int,
 ):
-    """Every selection of a routed step in one launch — the MXFP4 half.
+    """Every selection of a routed step in one launch - the MXFP4 half.
 
     See `gemv_q6_k_f16_gidx_batch`; a mixture needs every one of its stacks
     batched, because one projection left per selection sets the launch count for

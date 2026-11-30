@@ -1,4 +1,4 @@
-// ===== File: sim/mod.rs — simulator backends and the scalar types they run on =====
+// ===== File: sim/mod.rs - simulator backends and the scalar types they run on =====
 
 pub mod analysis;
 pub mod cpu;
@@ -217,8 +217,8 @@ pub trait Backend: Send {
 /// and the two copies would drift apart on the next change to the count key or
 /// the seeding.
 ///
-/// The hook is therefore asked on both loops — between shots and between gates
-/// — so a stop lands within one gate rather than within one circuit.
+/// The hook is therefore asked on both loops - between shots and between gates
+/// - so a stop lands within one gate rather than within one circuit.
 ///
 /// [`Cancel::none`] is the default and costs one branch per question.
 #[derive(Clone, Copy, Default)]

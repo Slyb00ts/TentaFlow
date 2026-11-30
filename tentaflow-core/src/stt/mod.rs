@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: stt/mod.rs
-// Opis: Rozpoznawanie mowy (Speech-to-Text) — trait SttEngine i manager.
+// Opis: Rozpoznawanie mowy (Speech-to-Text) - trait SttEngine i manager.
 // =============================================================================
 
 pub mod audio;
@@ -18,7 +18,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-/// Globalny wspoldzielony SttManager — singleton per proces.
+/// Globalny wspoldzielony SttManager - singleton per proces.
 static SHARED_STT: std::sync::OnceLock<Arc<RwLock<SttManager>>> = std::sync::OnceLock::new();
 
 /// Zwraca globalna instancje SttManager (tworzy przy pierwszym uzyciu)
@@ -54,7 +54,7 @@ pub struct TranscribeParams {
     pub word_timestamps: bool,
     /// Temperatura samplowania (None = domyslna)
     pub temperature: Option<f32>,
-    /// Prog braku mowy — segmenty powyzej sa pomijane
+    /// Prog braku mowy - segmenty powyzej sa pomijane
     pub no_speech_threshold: Option<f32>,
     /// Poczatkowy prompt (kontekst dla dekodera)
     pub initial_prompt: Option<String>,
@@ -79,7 +79,7 @@ impl Default for TranscribeParams {
 pub struct TranscribeResult {
     pub text: String,
     /// Language the engine actually decoded with: explicit request language or
-    /// the auto-detected one. `None` when the engine cannot tell — consumers
+    /// the auto-detected one. `None` when the engine cannot tell - consumers
     /// must NOT substitute a placeholder ("auto" would leak into TTS).
     pub language: Option<String>,
     pub duration_seconds: f64,
@@ -117,7 +117,7 @@ pub struct WhisperDeployParams {
     pub default_language: Option<String>,
     pub default_translate: Option<bool>,
     // Indeks karty GPU dla whisper.cpp (single-device). Wybor kart z kreatora
-    // bierze pierwsza wybrana karte — embedded nie reaguje na CUDA_VISIBLE_DEVICES.
+    // bierze pierwsza wybrana karte - embedded nie reaguje na CUDA_VISIBLE_DEVICES.
     pub gpu_device: i32,
 }
 
@@ -142,7 +142,7 @@ impl WhisperDeployParams {
     }
 }
 
-/// Interfejs silnika STT — implementowany przez backendy (Whisper, itp.)
+/// Interfejs silnika STT - implementowany przez backendy (Whisper, itp.)
 #[async_trait]
 pub trait SttEngine: Send + Sync {
     /// Nazwa backendu ("whisper", itp.)
@@ -173,7 +173,7 @@ pub trait SttEngine: Send + Sync {
         self.model_info().map(|m| m.loaded).unwrap_or(false)
     }
 
-    /// Transkrybuj audio (blokujace — czeka na caly wynik)
+    /// Transkrybuj audio (blokujace - czeka na caly wynik)
     async fn transcribe(&self, params: TranscribeParams) -> anyhow::Result<TranscribeResult>;
 
     /// Transkrybuj audio ze streamingiem (zwraca kanal z fragmentami)
@@ -231,7 +231,7 @@ pub fn resolve_ggml_source(
     }
 }
 
-/// Manager silnikow STT — wybiera odpowiedni backend.
+/// Manager silnikow STT - wybiera odpowiedni backend.
 /// **Singleton invariant:** jeden active embedded STT engine per host
 /// (jak `InferenceManager`). Deploy drugiego embedded STT podmienia
 /// active_engine + active_deploy_params.
@@ -261,7 +261,7 @@ impl SttManager {
         ))]
         engines.push(Box::new(whisper::WhisperEngine::new()));
 
-        // mlx-whisper PRZED whisper.cpp — gdy uzytkownik ma macOS i wybral
+        // mlx-whisper PRZED whisper.cpp - gdy uzytkownik ma macOS i wybral
         // engine "mlx-whisper" przez preferred_backend, zostanie znaleziony.
         // Bez preferred_backend nadal idziemy na pierwszy (whisper.cpp), zeby
         // istniejaca konfiguracja nie zmienila zachowania niezauwazenie.
@@ -285,7 +285,7 @@ impl SttManager {
             .and_then(|i| self.engines.get(i).map(|e| e.as_ref()))
     }
 
-    /// Zaladuj model — automatycznie wybierze backend.
+    /// Zaladuj model - automatycznie wybierze backend.
     /// `deploy_params` niesie typed defaults (n_threads dla whisper.cpp,
     /// per-request fallbacki dla beam_size/language/translate).
     pub async fn load_model(
@@ -299,12 +299,12 @@ impl SttManager {
             self.engines
                 .iter()
                 .position(|e| e.backend_name() == backend)
-                .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostepny", backend))?
+                .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostępny", backend))?
         } else {
             self.engines
                 .iter()
                 .position(|_| true)
-                .ok_or_else(|| anyhow::anyhow!("Brak dostepnego backendu STT"))?
+                .ok_or_else(|| anyhow::anyhow!("Brak dostępnego backendu STT"))?
         };
 
         let info = self.engines[engine_idx]

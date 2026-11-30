@@ -463,7 +463,7 @@ impl Default for DeployEngine {
 }
 
 /// Bajty per element KV cache dla danego silnika i etykiety typu cache. To
-/// JEDYNE zrodlo prawdy dla szerokosci KV — uzywane przez estymacje, auto_fit
+/// JEDYNE zrodlo prawdy dla szerokosci KV - uzywane przez estymacje, auto_fit
 /// i builder argow, zeby estymacja i wdrozona komenda nigdy sie nie rozjechaly.
 ///
 /// `None` = etykieta nieprawidlowa dla tego silnika (caller decyduje co zrobic;
@@ -507,14 +507,14 @@ pub fn kv_bytes_per_element(engine: DeployEngine, label: &str) -> Option<f64> {
 pub const DEFAULT_VLLM_BATCH_TOKENS: u64 = 8192;
 
 /// Staly narzut na GPU poza tym, co widzi vLLM: runtime CUDA i metadane
-/// alokatora. Rezerwowany PRZED wyliczeniem puli KV — inaczej pula zjada go
+/// alokatora. Rezerwowany PRZED wyliczeniem puli KV - inaczej pula zjada go
 /// w calosci i suma nie domyka sie z budzetem.
 pub const VLLM_CUDA_OVERHEAD_GB: f64 = 0.5;
 
 /// Konfiguracja runtime do estymacji.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VramEstimateInput {
-    /// Silnik docelowy — dispatch fizyki VRAM (`estimate_vram`).
+    /// Silnik docelowy - dispatch fizyki VRAM (`estimate_vram`).
     #[serde(default)]
     pub engine: DeployEngine,
     pub gpu_count: u32,
@@ -617,7 +617,7 @@ pub fn estimate_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramEstima
 /// vLLM nie prealokuje siatki `max_num_seqs × max_model_len`. Po zaladowaniu wag
 /// i sprofilowaniu aktywacji tworzy JEDNA pule KV (PagedAttention):
 /// `KV_pool = util*VRAM - weights - activations`. `max_num_seqs` to limit admisji
-/// schedulera, NIE rozmiar pamieci — dlatego nie wchodzi do zadnej formuly pamieci.
+/// schedulera, NIE rozmiar pamieci - dlatego nie wchodzi do zadnej formuly pamieci.
 /// Fit zalezy od dwoch warunkow: staly footprint miesci sie w `util*VRAM` ORAZ pula
 /// pomiesci co najmniej jedna pelna sekwencje (`pool_tokens >= max_model_len`).
 pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramEstimate {
@@ -654,13 +654,13 @@ pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramE
     let activations_gb = activations_per_gpu * parallel; // cluster-wide (informational)
                                                          // Overhead MUSI wejsc do stalego footprintu, nie tylko do sumy. Pula KV to z
                                                          // definicji reszta budzetu, wiec dodanie overheadu dopiero do `total_gb`
-                                                         // sprawialo, ze suma zawsze przekraczala budzet o te 0.5 GB — `fits_total`
+                                                         // sprawialo, ze suma zawsze przekraczala budzet o te 0.5 GB - `fits_total`
                                                          // nie mogl byc prawdziwy dla ZADNEGO modelu wypelniajacego pule.
     let overhead_gb = VLLM_CUDA_OVERHEAD_GB * parallel;
 
     let required_fixed_per_gpu = weights_per_gpu + activations_per_gpu + VLLM_CUDA_OVERHEAD_GB;
 
-    // KV shardsuje sie tylko do `min(tp, kv_heads)` — powyzej vLLM REPLIKUJE glowy
+    // KV shardsuje sie tylko do `min(tp, kv_heads)` - powyzej vLLM REPLIKUJE glowy
     // KV (kazdy rank trzyma >=1 cala glowe), wiec per-GPU KV przestaje malec. PP
     // dzieli warstwy osobno, wiec szerokosc tokena dzieli sie dodatkowo przez pp.
     let kv_heads = if model.num_key_value_heads > 0 {
@@ -710,7 +710,7 @@ pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramE
         0.0
     };
 
-    // Pula KV cluster-wide do paska UI — kazda GPU trzyma osobna pule tej samej
+    // Pula KV cluster-wide do paska UI - kazda GPU trzyma osobna pule tej samej
     // wielkosci, wiec roll-up to per-GPU × liczba shardow.
     let kv_cache_gb = kv_pool_per_gpu * parallel;
     let kv_pool_gb = kv_cache_gb;
@@ -726,27 +726,27 @@ pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramE
         && model.num_attention_heads % input.tensor_parallel as u64 != 0
     {
         warnings.push(format!(
-            "tensor_parallel={} nie dzieli num_attention_heads={} - vLLM odrzuci konfiguracje",
+            "tensor_parallel={} nie dzieli num_attention_heads={} - vLLM odrzuci konfigurację",
             input.tensor_parallel, model.num_attention_heads
         ));
     }
     if model.num_key_value_heads > 0 && (input.tensor_parallel as u64) > model.num_key_value_heads {
         warnings.push(format!(
-            "tensor_parallel={} > num_key_value_heads={} - KV replikowane miedzy ranki, \
-             brak dalszej oszczednosci KV per-GPU powyzej TP={}",
+            "tensor_parallel={} > num_key_value_heads={} - KV replikowane między ranki, \
+             brak dalszej oszczędności KV per-GPU powyżej TP={}",
             input.tensor_parallel, model.num_key_value_heads, model.num_key_value_heads
         ));
     }
     if model.num_hidden_layers > 0 && model.num_hidden_layers % input.pipeline_parallel as u64 != 0
     {
         warnings.push(format!(
-            "pipeline_parallel={} nie dzieli num_hidden_layers={} - vLLM odrzuci konfiguracje",
+            "pipeline_parallel={} nie dzieli num_hidden_layers={} - vLLM odrzuci konfigurację",
             input.pipeline_parallel, model.num_hidden_layers
         ));
     }
     if parallel as u32 > input.gpu_count {
         warnings.push(format!(
-            "TP*PP = {} > liczba GPU {} - brak GPU dla wszystkich shardow",
+            "TP*PP = {} > liczba GPU {} - brak GPU dla wszystkich shardów",
             parallel as u32, input.gpu_count
         ));
     }
@@ -761,7 +761,7 @@ pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramE
 
     if required_fixed_per_gpu > usable_per_gpu {
         warnings.push(format!(
-            "Staly footprint per GPU {:.1} GB (wagi + aktywacje) > dostepne {:.1} GB \
+            "Stały footprint per GPU {:.1} GB (wagi + aktywacje) > dostępne {:.1} GB \
              ({}% z {:.1} GB) - OOM przy starcie",
             required_fixed_per_gpu,
             usable_per_gpu,
@@ -770,8 +770,8 @@ pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramE
         ));
     } else if pool_tokens < input.max_model_len {
         warnings.push(format!(
-            "pula KV miesci {} tokenow < max_model_len {} - vLLM odrzuci (max seq len > KV cache); \
-             zwieksz liczbe GPU, uzyj fp8 KV albo zmniejsz max_model_len",
+            "pula KV mieści {} tokenów < max_model_len {} - vLLM odrzuci (max seq len > KV cache); \
+             zwiększ liczbę GPU, użyj fp8 KV albo zmniejsz max_model_len",
             pool_tokens, input.max_model_len
         ));
     }
@@ -803,14 +803,14 @@ pub fn estimate_vllm_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramE
 /// Fizyczny ubatch llama.cpp (`-ub`, default 512). Compute buffer i logits skaluja
 /// sie z nim, nie z `max_num_seqs`.
 const LLAMACPP_UBATCH: f64 = 512.0;
-/// Realny primary CUDA context per device (GB) — alokowany na kazdej karcie
+/// Realny primary CUDA context per device (GB) - alokowany na kazdej karcie
 /// trzymajacej fragment modelu.
 const LLAMACPP_CUDA_CTX_PER_GPU: f64 = 0.40;
 
 /// Compute buffer llama.cpp (GB): logits dla aktywnych sekwencji + scratch
 /// aktywacji grafu. Siedzi glownie na karcie main, dlatego liczony bez podzialu
 /// przez GPU. Server liczy logits TYLKO dla ostatniego tokena kazdej aktywnej
-/// sekwencji (`vocab * n_active_seq * 4`), nie dla calego ubatch — `vocab*ubatch`
+/// sekwencji (`vocab * n_active_seq * 4`), nie dla calego ubatch - `vocab*ubatch`
 /// zawyzalo decode ~512x.
 fn llamacpp_compute_buffer_gb(model: &ModelSpec, max_num_seqs: u64) -> f64 {
     let logits = model.vocab_size as f64 * max_num_seqs.max(1) as f64 * 4.0;
@@ -820,7 +820,7 @@ fn llamacpp_compute_buffer_gb(model: &ModelSpec, max_num_seqs: u64) -> f64 {
 }
 
 /// Estymacja VRAM dla llama.cpp: jeden proces, multi-GPU przez split-mode.
-/// W przeciwienstwie do vLLM nie ma per-worker workspace ~5 GB — pamiec to wagi
+/// W przeciwienstwie do vLLM nie ma per-worker workspace ~5 GB - pamiec to wagi
 /// + KV (caly `-c`, NIE razy max_num_seqs) + jeden compute buffer (setki MB) +
 /// primary CUDA context per karta. TP/PP mapuja na liczbe kart w splicie.
 pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramEstimate {
@@ -866,7 +866,7 @@ pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> V
     let total_gb = weights_gb + kv_cache_gb + activations_gb + overhead_gb;
 
     // Per-GPU zalezy od trybu split. Row-split (tp>1): KV + compute (attention)
-    // siedza na MAIN GPU i NIE dziela sie rowno — main = weights/gpus + PELNE KV
+    // siedza na MAIN GPU i NIE dziela sie rowno - main = weights/gpus + PELNE KV
     // + compute + cuda; secondary = weights/gpus + cuda. Layer-split (pp>1, tp==1):
     // warstwa KV zyje na karcie tej warstwy, wiec KV dzieli sie rowno (kv/gpus).
     let per_gpu_gb = if tp > 1 {
@@ -881,7 +881,7 @@ pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> V
 
     if tp > 1 && pp > 1 {
         warnings.push(format!(
-            "llama.cpp nie laczy split-mode row+layer jednoczesnie; uzyto row na wszystkich {} kartach",
+            "llama.cpp nie łączy split-mode row+layer jednocześnie; użyto row na wszystkich {} kartach",
             gpus_used as u32
         ));
     }
@@ -891,8 +891,8 @@ pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> V
     // wiec model VRAM (kv/gpus_used) zanizają realne zuzycie na main GPU.
     if tp > 1 {
         warnings.push(
-            "split-mode row: KV cache nie dzieli sie rowno miedzy karty (main GPU ciezsza) \
-             - przy dlugim kontekscie mozliwy OOM na main GPU; rozwaz split-mode layer \
+            "split-mode row: KV cache nie dzieli się równo między karty (main GPU cięższa) \
+             - przy długim kontekście możliwy OOM na main GPU; rozważ split-mode layer \
              (pipeline_parallel)"
                 .to_string(),
         );
@@ -902,7 +902,7 @@ pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> V
     // realny deploy nie ma tylu GPU dla shardow.
     if tp.max(1) * pp.max(1) > input.gpu_count {
         warnings.push(format!(
-            "zadany split (TP×PP={}) przekracza liczbe GPU {} - uzyto {} kart",
+            "żądany split (TP×PP={}) przekracza liczbę GPU {} - użyto {} kart",
             tp.max(1) * pp.max(1),
             input.gpu_count,
             gpus_used as u32
@@ -911,7 +911,7 @@ pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> V
 
     if gpus_used < input.gpu_count as f64 {
         warnings.push(format!(
-            "pozostale {} GPU nieuzywane",
+            "pozostałe {} GPU nieużywane",
             input.gpu_count - gpus_used as u32
         ));
     }
@@ -929,7 +929,7 @@ pub fn estimate_llamacpp_vram(model: &ModelSpec, input: &VramEstimateInput) -> V
 
     if !fits_per_gpu {
         warnings.push(format!(
-            "VRAM per GPU {:.1} GB > dostepne {:.1} GB ({}% z {:.1} GB) - OOM przy starcie",
+            "VRAM per GPU {:.1} GB > dostępne {:.1} GB ({}% z {:.1} GB) - OOM przy starcie",
             per_gpu_gb,
             usable_per_gpu,
             (input.gpu_memory_utilization * 100.0) as u32,
@@ -976,7 +976,7 @@ pub fn estimate_mlx_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramEs
     let weights_gb = bytes_to_gib(model_weights_bytes);
 
     // KV per-request × liczba sekwencji (mlx-lm batchuje). Single device, wiec
-    // bez shardingu — pelna szerokosc tokena (SWA-aware per sequence).
+    // bez shardingu - pelna szerokosc tokena (SWA-aware per sequence).
     let seqs = input.max_num_seqs.max(1);
     let kv_one_seq_bytes = model.kv_bytes_for_ctx(
         input.engine,
@@ -1020,15 +1020,15 @@ pub fn estimate_mlx_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramEs
 
     if input.tensor_parallel > 1 || input.pipeline_parallel > 1 {
         warnings.push(
-            "MLX to pojedyncze urzadzenie (unified memory) - TP/PP nie maja \
+            "MLX to pojedyncze urządzenie (unified memory) - TP/PP nie mają \
              zastosowania, zignorowano"
                 .to_string(),
         );
     }
     if weights_gb > budget_gb {
         warnings.push(format!(
-            "Same wagi {:.1} GB przekraczaja budzet pamieci {:.1} GB ({}% z {:.1} GB) \
-             - uzyj mocniejszej kwantyzacji albo zwieksz budzet",
+            "Same wagi {:.1} GB przekraczają budżet pamięci {:.1} GB ({}% z {:.1} GB) \
+             - użyj mocniejszej kwantyzacji albo zwiększ budżet",
             weights_gb,
             budget_gb,
             (input.gpu_memory_utilization * 100.0) as u32,
@@ -1036,8 +1036,8 @@ pub fn estimate_mlx_vram(model: &ModelSpec, input: &VramEstimateInput) -> VramEs
         ));
     } else if !fits {
         warnings.push(format!(
-            "wagi + KV + scratch {:.1} GB > budzet {:.1} GB - zmniejsz max_model_len, \
-             max_num_seqs albo uzyj kv4",
+            "wagi + KV + scratch {:.1} GB > budżet {:.1} GB - zmniejsz max_model_len, \
+             max_num_seqs albo użyj kv4",
             total_gb, budget_gb
         ));
     }
@@ -1121,15 +1121,15 @@ pub fn analyze_gpu_compatibility(spec: &ModelSpec, gpu_count: u32) -> GpuCompati
     let warning =
         if !clean {
             Some(format!(
-            "{} GPU nie dzieli sie idealnie dla tego modelu (heads={}, kv_heads={}, layers={}). \
-             Wybrano TP={} PP={} jako fallback - czesc GPU moze byc nieoptymalnie wykorzystana \
-             albo deploy moze sie nie udac. Lepsze liczby GPU: {}",
+            "{} GPU nie dzieli się idealnie dla tego modelu (heads={}, kv_heads={}, layers={}). \
+             Wybrano TP={} PP={} jako fallback - część GPU może być nieoptymalnie wykorzystana \
+             albo deploy może się nie udać. Lepsze liczby GPU: {}",
             gpu_count, heads, kv_heads, layers, tp, pp,
             better.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
         ))
         } else if !uses_all {
             Some(format!(
-                "{} GPU - {} bedzie nieuzywane (TP={} PP={} = {}). \
+                "{} GPU - {} będzie nieużywane (TP={} PP={} = {}). \
              Lepsze liczby GPU: {}",
                 gpu_count,
                 gpu_count - tp * pp,
@@ -1328,7 +1328,7 @@ pub struct AutoFitOutcome {
 /// 1. TP/PP: locked/explicit user values win, otherwise engine-specific
 ///    recommendation (vLLM: VRAM-aware divisors; llama.cpp: layer-split on all
 ///    cards; MLX: single device).
-/// 2. vLLM (KV pool model): `max_num_seqs` is a scheduler cap, not memory — the
+/// 2. vLLM (KV pool model): `max_num_seqs` is a scheduler cap, not memory - the
 ///    fit checks ONE full sequence in the pool. The recommended seqs derives
 ///    from achievable pool concurrency (`floor(pool_tokens / ctx)`, clamped to
 ///    1..=256) instead of a blind 256, unless the user supplied a value.
@@ -1346,7 +1346,7 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
     // natywny tryb llama.cpp i jedyny shardujacy KV rowno (bezpieczny na PCIe
     // bez NVLink). Jawne TP od usera nadal wygrywa przez requested_*.unwrap_or.
     // Rekomendacje spelniaja tp*pp == gpu_count, wiec PP odtwarzamy z gpu_count
-    // i faktycznie wybranego TP — patrz `chosen_pp` nizej.
+    // i faktycznie wybranego TP - patrz `chosen_pp` nizej.
     let (rec_tp, _) = match req.engine {
         DeployEngine::LlamaCpp => (1, req.gpu_count.max(1)),
         // MLX to pojedyncze urzadzenie (unified memory) - brak TP/PP.
@@ -1402,7 +1402,7 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
     };
     let seqs_requested = req.requested_max_num_seqs.is_some();
     let req_seqs = req.requested_max_num_seqs.unwrap_or(default_seqs).max(1);
-    // Jedno zrodlo prawdy dla szerokosci kroku schedulera — ta sama wartosc
+    // Jedno zrodlo prawdy dla szerokosci kroku schedulera - ta sama wartosc
     // napedza szczyt aktywacji tutaj i w `estimate_vram` przez `applied`.
     let batch_tokens = req
         .max_num_batched_tokens
@@ -1448,7 +1448,7 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
     // evenly over all cards (budget × parallel); row-split keeps KV on the main
     // GPU (single-card budget). MLX: single device.
     let kv_budget_bytes_for = |seqs: u64| -> f64 {
-        // Ten sam staly narzut co w `estimate_vllm_vram` — budzety obu stron
+        // Ten sam staly narzut co w `estimate_vllm_vram` - budzety obu stron
         // musza wychodzic z tej samej rezerwy, inaczej auto-fit dobiera kontekst
         // pod szerszy budzet niz ten, ktorym estymata go potem ocenia.
         let overhead = match engine {
@@ -1532,8 +1532,8 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
             auto_adjusted: Vec::new(),
             at_limit: true,
             error: Some(format!(
-                "Wagi modelu ({:.1} GB / GPU) + activations ({:.1} GB) przekraczaja \
-                 dostepne {:.1} GB - zwieksz liczbe GPU lub uzyj quantization",
+                "Wagi modelu ({:.1} GB / GPU) + activations ({:.1} GB) przekraczają \
+                 dostępne {:.1} GB - zwiększ liczbę GPU lub użyj quantization",
                 weights_per_gpu,
                 activations_per_gpu_for(req_seqs),
                 usable_per_gpu
@@ -1575,7 +1575,7 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
     // fitted value (rounding up past the VRAM limit would break the fit).
     let round_ctx = |fit: u64| -> u64 { ((fit / 1024) * 1024).max(512).min(fit.max(512)) };
 
-    // Achievable vLLM pool concurrency at the chosen ctx — the recommendation
+    // Achievable vLLM pool concurrency at the chosen ctx - the recommendation
     // shown/applied when the user did not pick a seqs value themselves.
     let vllm_pool_seqs = |ctx: u64| -> u64 {
         if ctx == 0 {
@@ -1614,8 +1614,8 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
                     at_limit: true,
                     error: Some(format!(
                         "Locked max_model_len={} wymaga {:.1} GB puli KV \
-                         ale budget per GPU to {:.1} GB. Zmniejsz max_model_len, zwieksz \
-                         liczbe GPU albo uzyj fp8 KV.",
+                         ale budget per GPU to {:.1} GB. Zmniejsz max_model_len, zwiększ \
+                         liczbę GPU albo użyj fp8 KV.",
                         req_ctx,
                         bytes_to_gib(kv_demand_bytes(req_ctx, req_seqs)),
                         bytes_to_gib(kv_budget_bytes_for(req_seqs))
@@ -1626,16 +1626,16 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
         }
         (true, false) => {
             // ctx locked, seqs free. If the locked ctx alone (one slot) does not
-            // fit, seqs cannot help — return error.
+            // fit, seqs cannot help - return error.
             if !fits(req_ctx, 1) {
                 return AutoFitOutcome {
                     applied: make_applied(req_ctx, req_seqs),
                     auto_adjusted: Vec::new(),
                     at_limit: true,
                     error: Some(format!(
-                        "Locked max_model_len={} wymaga {:.1} GB puli KV na jedna sekwencje \
-                         ale budget per GPU to {:.1} GB. Odblokuj max_model_len albo zwieksz \
-                         liczbe GPU/uzyj fp8 KV.",
+                        "Locked max_model_len={} wymaga {:.1} GB puli KV na jedną sekwencję \
+                         ale budget per GPU to {:.1} GB. Odblokuj max_model_len albo zwiększ \
+                         liczbę GPU/użyj fp8 KV.",
                         req_ctx,
                         bytes_to_gib(kv_demand_bytes(req_ctx, 1)),
                         bytes_to_gib(kv_budget_bytes_for(1))
@@ -1643,7 +1643,7 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
                 };
             }
             match engine {
-                // vLLM: seqs is a scheduler cap — keep the user value, otherwise
+                // vLLM: seqs is a scheduler cap - keep the user value, otherwise
                 // recommend the achievable pool concurrency.
                 DeployEngine::Vllm => {
                     let seqs = if seqs_requested {
@@ -1669,7 +1669,7 @@ pub fn auto_fit_config(model: &ModelSpec, req: &AutoFitRequest) -> AutoFitOutcom
             }
         }
         (false, true) => {
-            // seqs locked — scale ctx down to fit (never above the request).
+            // seqs locked - scale ctx down to fit (never above the request).
             let fit = largest_fitting_ctx(req_seqs, req_ctx);
             let capped = round_ctx(fit).min(req_ctx);
             if capped < req_ctx {
@@ -1988,7 +1988,7 @@ pub fn parse_hf_config_with_override(
             // No layer layout declared: gemma2 configs omit it but the
             // architecture alternates SWA/global (even layers sliding);
             // mistral/mixtral are genuinely uniform SWA. For unknown
-            // architectures treat every layer as global — overcounting KV
+            // architectures treat every layer as global - overcounting KV
             // only loses headroom, undercounting recommends OOM deploys.
             _ if sliding_window > 0 => match model_type.as_str() {
                 "gemma2" if i % 2 == 0 => LayerKind::Swa,
@@ -2120,10 +2120,10 @@ pub fn build_vllm_args_string(spec: &ModelSpec, input: &VramEstimateInput) -> St
 
     // prefix-caching: dramatyczne wygrana dla powtarzalnych promptow
     // (system prompts, RAG context). Bezpieczne dla wszystkich kategorii
-    // modeli — vllm sam wylacza w przypadkach gdzie nie ma sensu.
+    // modeli - vllm sam wylacza w przypadkach gdzie nie ma sensu.
     parts.push("--enable-prefix-caching".into());
 
-    // FlashInfer autotune — wybor najlepszych CUDA kerneli per (shape,
+    // FlashInfer autotune - wybor najlepszych CUDA kerneli per (shape,
     // dtype, arch) przy pierwszym starcie + cache w VLLM_CACHE_ROOT.
     // Aktywny tylko gdy backend == FlashInfer (vllm sam wybiera lub
     // VLLM_ATTENTION_BACKEND=FLASHINFER); na innych backendach no-op.
@@ -2135,7 +2135,7 @@ pub fn build_vllm_args_string(spec: &ModelSpec, input: &VramEstimateInput) -> St
         // MoE na wielu kartach: expert-parallel kladzie CALE eksperty na roznych
         // GPU (token routing all-to-all) zamiast TP-tnac kazdego eksperta na
         // wszystkie karty (redundantny all-reduce co warstwe). vLLM dzieli
-        // eksperty przez EP W OBREBIE grupy TP — nie zmienia rachunku GPU
+        // eksperty przez EP W OBREBIE grupy TP - nie zmienia rachunku GPU
         // (calkowite = TP), wiec bezpieczne domyslnie dla MoE. Pelny DP/EP
         // restructuring (--data-parallel-size, TP=1) jest model/cluster-specyficzny
         // i zostaje w recepturach recipes.vllm.ai / jawnej konfiguracji usera.
@@ -2176,7 +2176,7 @@ pub fn build_vllm_args_string(spec: &ModelSpec, input: &VramEstimateInput) -> St
             // (llm-compressor, quant_method=compressed-tensors). Wymuszenie
             // --quantization modelopt_fp4 odrzuca repo compressed-tensors (vLLM
             // czyta prawdziwa metode z config.json i porownuje). Nie emitujemy
-            // flagi — vLLM auto-wykrywa kwantyzacje z quantization_config i obsluguje
+            // flagi - vLLM auto-wykrywa kwantyzacje z quantization_config i obsluguje
             // oba warianty FP4 poprawnie.
             "nvfp4" | "fp4" | "mxfp4" => {}
             "compressed_tensors_4bit" | "w4a16" | "w8a8" | "w8a16" => {
@@ -2369,7 +2369,7 @@ enum GgufValue {
     /// Tablica - przechowujemy tylko liczbe elementow (potrzebna dla vocab_size
     /// liczonego z dlugosci `tokenizer.ggml.tokens`).
     ArrayLen(u64),
-    /// Small numeric array (int/bool, len <= 4096) materialized in full — needed
+    /// Small numeric array (int/bool, len <= 4096) materialized in full - needed
     /// for per-layer metadata like `attention.head_count_kv` and the SWA layer
     /// pattern. Tokenizer-sized arrays keep the ArrayLen/ArrayTruncated path.
     U64Array(Vec<u64>),
@@ -2397,10 +2397,10 @@ impl<'a> GgufReader<'a> {
         let end = self
             .pos
             .checked_add(n)
-            .ok_or_else(|| anyhow!("GGUF: przepelnienie kursora"))?;
+            .ok_or_else(|| anyhow!("GGUF: przepełnienie kursora"))?;
         if end > self.buf.len() {
             return Err(anyhow!(
-                "GGUF: za malo bajtow (potrzeba {n} przy offset {}, mam {})",
+                "GGUF: za mało bajtów (potrzeba {n} przy offset {}, mam {})",
                 self.pos,
                 self.buf.len()
             ));
@@ -2448,7 +2448,7 @@ impl<'a> GgufReader<'a> {
             10 | 11 | 12 => 8, // u64 / i64 / f64
             other => {
                 return Err(anyhow!(
-                    "GGUF: nieobslugiwany typ skalarny {other} w tablicy"
+                    "GGUF: nieobsługiwany typ skalarny {other} w tablicy"
                 ))
             }
         })
@@ -2466,7 +2466,7 @@ impl<'a> GgufReader<'a> {
             5 => self.u32()? as i32 as i64 as u64,
             10 => self.u64()?,
             11 => self.u64()? as i64 as u64,
-            other => return Err(anyhow!("GGUF: typ {other} nie jest skalarem calkowitym")),
+            other => return Err(anyhow!("GGUF: typ {other} nie jest skalarem całkowitym")),
         })
     }
 
@@ -2496,9 +2496,9 @@ impl<'a> GgufReader<'a> {
                 let elem_type = self.u32()?;
                 let count = self.u64()?;
                 if elem_type == 9 {
-                    return Err(anyhow!("GGUF: zagniezdzona tablica nieobslugiwana"));
+                    return Err(anyhow!("GGUF: zagnieżdżona tablica nieobsługiwana"));
                 }
-                // Small integer/bool arrays are materialized — per-layer kv-head
+                // Small integer/bool arrays are materialized - per-layer kv-head
                 // counts and SWA patterns live here. Anything bigger (tokenizer
                 // tables) is skipped as before.
                 let is_int = matches!(elem_type, 0 | 1 | 2 | 3 | 4 | 5 | 7 | 10 | 11);
@@ -2548,14 +2548,14 @@ pub fn parse_gguf_header(buf: &[u8], gguf_file: &str) -> Result<ModelSpec> {
     let magic = r.take(4)?;
     if magic != b"GGUF" {
         return Err(anyhow!(
-            "GGUF: zly magic {:02x?} (oczekiwano 'GGUF')",
+            "GGUF: zły magic {:02x?} (oczekiwano 'GGUF')",
             magic
         ));
     }
     let version = r.u32()?;
     if version < 2 {
         return Err(anyhow!(
-            "GGUF: wersja {version} nieobslugiwana (wymagane v2/v3)"
+            "GGUF: wersja {version} nieobsługiwana (wymagane v2/v3)"
         ));
     }
     // GGUFv2/v3 uzywaja u64 dla obu countow.
@@ -2646,7 +2646,7 @@ pub fn parse_gguf_header(buf: &[u8], gguf_file: &str) -> Result<ModelSpec> {
                 break;
             }
             return Err(anyhow!(
-                "GGUF: tablica metadanych urwana przed zebraniem pol architektury"
+                "GGUF: tablica metadanych urwana przed zebraniem pól architektury"
             ));
         }
     }
@@ -2729,7 +2729,7 @@ pub fn parse_gguf_header(buf: &[u8], gguf_file: &str) -> Result<ModelSpec> {
         .unwrap_or(0);
 
     // general.size_label ("31B", "780M", "3.8B") carries the official parameter
-    // count — far more accurate than the dimensional heuristic.
+    // count - far more accurate than the dimensional heuristic.
     let num_parameters = get_str(&kv, "general.size_label")
         .and_then(|s| parse_size_label(&s))
         .unwrap_or(0);
@@ -2754,7 +2754,7 @@ pub fn parse_gguf_header(buf: &[u8], gguf_file: &str) -> Result<ModelSpec> {
         max_position_embeddings,
         // GGUF deployuje sie wylacznie na llama.cpp, gdzie rozmiar pliku .gguf
         // jest dokladnym footprintem wag (weights_bytes_override), wiec MoE-aware
-        // param-count nie jest tu uzywany — zostawiamy pola w stanie dense.
+        // param-count nie jest tu uzywany - zostawiamy pola w stanie dense.
         num_experts: 0,
         num_experts_per_tok: 0,
         moe_intermediate_size: 0,
@@ -2839,7 +2839,7 @@ async fn fetch_gguf_size(
         }
     }
     Err(anyhow!(
-        "Nie udalo sie ustalic rozmiaru pliku GGUF (brak Content-Length / Content-Range): {url}"
+        "Nie udało się ustalić rozmiaru pliku GGUF (brak Content-Length / Content-Range): {url}"
     ))
 }
 
@@ -3127,7 +3127,7 @@ mod tests {
         let est = estimate_vllm_vram(&m, &input);
         assert!(est.fits_per_gpu, "Qwen 0.5B powinien sie miescic: {est:?}");
         // Model puli: ~1.2 GB wag + ~1.6 GB aktywacji to caly staly footprint, reszta
-        // 24 GB GPU (~18.7 GB po util) idzie do puli KV — ogrom miejsca dla setek
+        // 24 GB GPU (~18.7 GB po util) idzie do puli KV - ogrom miejsca dla setek
         // pelnych sekwencji 4k.
         let fixed = est.model_weights_gb + est.activations_gb;
         assert!(
@@ -3418,7 +3418,7 @@ mod tests {
 
     #[test]
     fn estimated_params_qwen25_7b_respects_gqa() {
-        // Qwen2.5-7B: GQA (28 glow uwagi, 4 glowy KV) — stary wzor 4h² dawal
+        // Qwen2.5-7B: GQA (28 glow uwagi, 4 glowy KV) - stary wzor 4h² dawal
         // ~8.23B; GQA-poprawny attn daje ~7.6B.
         let m = ModelSpec {
             hidden_size: 3584,
@@ -3461,7 +3461,7 @@ mod tests {
             "tied 0.5B params ~0.49B (±5%), dostalismy {:.4}B",
             p / 1e9
         );
-        // Bez tied lm_head dodaje vocab×hidden — wynik musi byc wyraznie wiekszy.
+        // Bez tied lm_head dodaje vocab×hidden - wynik musi byc wyraznie wiekszy.
         let mut untied = m.clone();
         untied.tie_word_embeddings = false;
         assert!(
@@ -3572,7 +3572,7 @@ mod tests {
     fn max_context_decreases_when_kv_cache_dtype_fp16() {
         // Wieksze KV (Llama-7B-class, brak GQA) zeby fp16 vs fp8 miala znaczenie.
         // max_position_embeddings ustawione bardzo wysoko, zeby to PULA KV (a nie
-        // limit pozycji) ograniczala max_context — wtedy fp8 (polowa szerokosci KV)
+        // limit pozycji) ograniczala max_context - wtedy fp8 (polowa szerokosci KV)
         // realnie podwaja liczbe mieszczonych tokenow.
         let m = ModelSpec {
             model_type: "llama".into(),
@@ -3686,7 +3686,7 @@ mod tests {
     #[test]
     fn auto_fit_keeps_seqs_as_cap_when_ctx_locked() {
         // Model puli: gdy ctx zalockowane na wartosc mieszczaca sie w puli, suwak
-        // max_num_seqs to czysty cap schedulera — NIE jest obnizany pod pamiec.
+        // max_num_seqs to czysty cap schedulera - NIE jest obnizany pod pamiec.
         // (Przed fixem KRYT-2 ctx=131072 × 256 "wymagal" 512 GiB i seqs spadalo do 4.)
         let m = gemma2_27b_like();
         let fit = auto_fit_config(
@@ -3713,7 +3713,7 @@ mod tests {
         assert_eq!(fit.applied.max_model_len, 16384, "ctx zachowane (locked)");
         assert_eq!(
             fit.applied.max_num_seqs, 256,
-            "seqs to cap schedulera, nie pamiec — musi zostac 256, got {}",
+            "seqs to cap schedulera, nie pamiec - musi zostac 256, got {}",
             fit.applied.max_num_seqs
         );
         assert!(
@@ -3986,7 +3986,7 @@ mod tests {
 
     #[test]
     fn kv_bytes_for_ctx_separate_k_and_v() {
-        // GQA-style spec: 32 layers, 8 kv_heads, head_dim 128, no SWA — the
+        // GQA-style spec: 32 layers, 8 kv_heads, head_dim 128, no SWA - the
         // legacy uniform fallback path of kv_layer_elem_sums.
         let m = ModelSpec {
             num_hidden_layers: 32,
@@ -4173,7 +4173,7 @@ mod tests {
         );
         assert!(est.fits_per_gpu, "NVFP4 30.6B na 4×24GB musi fits: {est:?}");
         // Model puli: per_gpu_gb wypelnia sie pula KV (~usable), wiec "komfort"
-        // mierzymy stalym footprintem (wagi/GPU + aktywacje) — musi byc maly,
+        // mierzymy stalym footprintem (wagi/GPU + aktywacje) - musi byc maly,
         // zostawiajac wielka pule na KV.
         let fixed = est.model_weights_gb / 4.0 + est.activations_gb / 4.0;
         assert!(
@@ -4400,7 +4400,7 @@ mod tests {
             .expect_err("urwana tablica przed kompletem pol musi byc bledem");
         let msg = err.to_string();
         assert!(
-            msg.contains("urwana") || msg.contains("za malo"),
+            msg.contains("urwana") || msg.contains("za mało"),
             "blad powinien jasno wskazywac na brak bajtow: {msg}"
         );
     }
@@ -4501,7 +4501,7 @@ mod tests {
             "wspolbieznosc ~7-11 pelnych sekwencji 32k: got {}",
             est.concurrent_full_len_seqs
         );
-        // Pula cluster-wide (2 GPU) to ~78 GB — to liczba ktora widzi renderVramCard
+        // Pula cluster-wide (2 GPU) to ~78 GB - to liczba ktora widzi renderVramCard
         // zamiast dawnych 1062 GB.
         assert!(
             est.kv_pool_gb > 60.0 && est.kv_pool_gb < 90.0,
@@ -4639,7 +4639,7 @@ mod tests {
         // DRUG-1: `fits_total` musi mnozyc budzet przez util, a nie porownywac z
         // surowym VRAM. Sprawdzamy oba konce: pula wypelniona DOKLADNIE do budzetu
         // miesci sie, a przy util tak niskim, ze staly footprint nie wchodzi w
-        // dostepna czesc VRAM — nie miesci sie, mimo zapasu w surowym VRAM.
+        // dostepna czesc VRAM - nie miesci sie, mimo zapasu w surowym VRAM.
         let m = qwen_05b();
         let input = VramEstimateInput {
             engine: DeployEngine::Vllm,
@@ -4662,7 +4662,7 @@ mod tests {
 
         // Pula KV to z definicji RESZTA budzetu z util, wiec suma dobija dokladnie
         // do util*VRAM i nie przekracza go. Overhead CUDA siedzi w stalym
-        // footprincie, nie doklejany do sumy — inaczej kazdy model wypelniajacy
+        // footprincie, nie doklejany do sumy - inaczej kazdy model wypelniajacy
         // pule wychodzilby 0.5 GB nad budzet i `fits_total` nie moglby byc
         // prawdziwy dla ZADNEJ konfiguracji (patrz komentarz przy `overhead_gb`).
         assert!(
@@ -4683,7 +4683,7 @@ mod tests {
         );
 
         // A util jest nadal respektowany: przy niskim util staly footprint nie
-        // wchodzi w dostepna czesc VRAM, wiec `fits_total` musi byc false — mimo ze
+        // wchodzi w dostepna czesc VRAM, wiec `fits_total` musi byc false - mimo ze
         // model swobodnie zmiescilby sie w SUROWYM VRAM.
         let tight = VramEstimateInput {
             gpu_memory_utilization: 0.05,
@@ -5323,7 +5323,7 @@ mod tests {
     fn hybrid_model_gets_about_four_times_the_context_of_dense() {
         let hybrid = parse_hf_config(&qwen35_27b_config(true, false), "Qwen/Qwen3.5-27B").unwrap();
         let dense = parse_hf_config(&qwen35_27b_config(true, true), "acme/dense-27b").unwrap();
-        // One 80 GB GPU, bf16 weights (~47 GB) — the KV pool decides max ctx.
+        // One 80 GB GPU, bf16 weights (~47 GB) - the KV pool decides max ctx.
         let input = VramEstimateInput {
             gpu_count: 1,
             gpu_memory_gb_each: 80.0,
@@ -5530,7 +5530,7 @@ mod tests {
     #[test]
     fn auto_fit_llamacpp_gemma4_24gb_full_ctx_first() {
         // User scenario: gemma4-31b Q4 GGUF (16.4 GiB file) on a single 24 GB
-        // GPU, f16 KV, no locks. Policy: full context first — seqs stays 1 and
+        // GPU, f16 KV, no locks. Policy: full context first - seqs stays 1 and
         // ctx gets a LARGE value (SWA keeps 50/60 layers window-capped).
         let m = gemma4_31b();
         let req = AutoFitRequest {

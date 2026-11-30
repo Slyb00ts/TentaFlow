@@ -1,28 +1,28 @@
 // =============================================================================
-// File: services/metrics_export/mod.rs — Zabbix metrics exporter (Z5)
+// File: services/metrics_export/mod.rs - Zabbix metrics exporter (Z5)
 // =============================================================================
 //
-// Collects a snapshot of THIS node's operational metrics — CPU/RAM/GPU/fs
+// Collects a snapshot of THIS node's operational metrics - CPU/RAM/GPU/fs
 // from `mesh::node_info_collector` (the same source the mesh heartbeat uses
 // for itself), request/token counters from `RouterMetrics`, service and
 // flow-execution counts from SQLite, and this node's own mesh visibility from
-// `MeshPeerStore` — and serves them at `GET /v1/metrics/zabbix`.
+// `MeshPeerStore` - and serves them at `GET /v1/metrics/zabbix`.
 //
-// Format decision: Zabbix HTTP agent, `key value\n` per line — the simpler of
+// Format decision: Zabbix HTTP agent, `key value\n` per line - the simpler of
 // the two options `ZADANIA.md` left open. Metric names use `tentaflow_*`
 // (underscores, not dots): this is what makes the body a REAL label-less
 // Prometheus exposition (Prometheus metric names are `[a-zA-Z_:][a-zA-Z0-9_:]*`
-// — dots are not legal there), so `assets/zabbix-template.xml` can split it
+// - dots are not legal there), so `assets/zabbix-template.xml` can split it
 // into per-metric dependent items with the built-in "Prometheus pattern"
 // preprocessing step instead of a bespoke parser. An earlier revision used
-// dotted keys and shipped a template that silently matched nothing — fixed
+// dotted keys and shipped a template that silently matched nothing - fixed
 // per code review (P1.1). The JSON trapper protocol was intentionally NOT
-// implemented — it needs `zabbix_sender` push semantics this pull endpoint
+// implemented - it needs `zabbix_sender` push semantics this pull endpoint
 // does not have; revisit if CMC monitoring needs push-based delivery instead
 // of HTTP-agent polling.
 //
 // Per-node scope decision: each node exposes ONLY its own metrics, never
-// mesh peers' — Zabbix is expected to poll every node individually (one
+// mesh peers' - Zabbix is expected to poll every node individually (one
 // Zabbix host per TentaFlow node), mirroring the per-node design of
 // `HeartbeatMetrics` in `mesh/peer_store.rs`. `collect()` reads local system
 // state directly rather than aggregating `MeshPeerStore` peer rows (those
@@ -34,28 +34,28 @@
 //
 // `tentaflow_fs_*` reports usage of the whole filesystem mounted under
 // `TENTAFLOW_HOME`, not TentaFlow's own footprint on it (other data can share
-// that mount) — named `fs`, not `disk`, so a dashboard doesn't read it as
+// that mount) - named `fs`, not `disk`, so a dashboard doesn't read it as
 // "how much disk TentaFlow uses" (P1.1 review note).
 //
 // Auth: `Authorization: Bearer <monitoring_zabbix_token>` on the METRICS route
 // only, compared constant-time (`subtle::ConstantTimeEq`, same pattern as
-// `services/signed_urls/issuer.rs`). This is NOT the `/v1` API-key gate — a
+// `services/signed_urls/issuer.rs`). This is NOT the `/v1` API-key gate - a
 // Zabbix agent has no session and no `api_keys` row, so `identity_for_api_key`
 // does not apply here. The TEMPLATE route (`/v1/metrics/zabbix/template`) is
 // deliberately UNAUTHENTICATED (P2.3, coordinator decision): it is a static
 // asset with no secrets baked in (the `{$TENTAFLOW.METRICS.TOKEN}` macro ships
 // empty), so the UI can offer a plain `<a href download>` without having to
 // smuggle the token into a query string. Both routes still fail-closed on
-// `monitoring_zabbix_enabled` being off (404 — the route does not exist) and
+// `monitoring_zabbix_enabled` being off (404 - the route does not exist) and
 // both are rate-limited (`api::rate_limit::rate_limiter()`) before anything
 // else runs. A decrypt failure reading `monitoring_zabbix_token` (as opposed
-// to it simply being unset) is logged via `warn!` — most likely a legacy
-// plaintext value predating `SettingsCipher` — without ever logging the token
+// to it simply being unset) is logged via `warn!` - most likely a legacy
+// plaintext value predating `SettingsCipher` - without ever logging the token
 // itself; the request is still rejected either way (fail-closed).
 //
 // `handle_request` does blocking I/O throughout (rusqlite via `db.read()`,
 // `SettingsCipher::decrypt`, `sysinfo` refreshes, a filesystem stat) and must
-// be called from `tokio::task::spawn_blocking` by the HTTP layer — see the
+// be called from `tokio::task::spawn_blocking` by the HTTP layer - see the
 // call site in `api/unified_server.rs` (pattern: `api/model_bundle.rs`'s
 // `sha256_file_hex`, `api/dashboard/ws_binary.rs:380-386`).
 //
@@ -63,7 +63,7 @@
 // open conflicts". The ledger (`sync::ledger::FjallSyncLedgerStore`) is owned
 // by `sync::runtime` and is not threaded through `start_unified_server`, and
 // wiring that in touches files reserved for the parallel sync/mesh work in
-// this batch. Left out of the snapshot rather than faked — add a
+// this batch. Left out of the snapshot rather than faked - add a
 // `flow`-style `conflicts_open` field once a ledger handle is reachable here.
 //
 // `tentaflow_bus_*` is the ONE label-bearing exception to the label-less rule
@@ -72,7 +72,7 @@
 // never fold two instances' counters into one number (that would be exactly
 // the cross-instance data mixing the whole conversion exists to prevent).
 // Every `tentaflow_bus_*` sample therefore carries a `bus_instance="<id>"`
-// label and is repeated once per entry of `bus::running_instances()` — zero
+// label and is repeated once per entry of `bus::running_instances()` - zero
 // instances running emits none of these lines at all, never a zero-valued
 // line attributed to no instance. The label is named `bus_instance`, not
 // `instance`: Prometheus reserves `instance` for its own scrape-time
@@ -81,7 +81,7 @@
 // for how the per-instance rollups are built and `format_zabbix` for how the
 // label is rendered. OPERATIONAL IMPACT: the shipped `assets/zabbix-
 // template.xml` still declares one static `PROMETHEUS_PATTERN` dependent
-// item per bare metric name (no label filter) for backward compatibility —
+// item per bare metric name (no label filter) for backward compatibility -
 // with exactly zero or one instance running that keeps working exactly as
 // before (zero instances: item goes "not supported", no matching series,
 // instead of the old fabricated zero; one instance: single unambiguous
@@ -107,11 +107,11 @@ use crate::paths;
 use crate::services::storage_admin;
 use crate::services_repo::services::{list_all, ServiceStatus};
 
-/// Embedded Zabbix template — one HTTP-agent master item polling
+/// Embedded Zabbix template - one HTTP-agent master item polling
 /// `/v1/metrics/zabbix`, plus a dependent item per metric key below
 /// (Prometheus-pattern preprocessing). Exported at `<version>6.0</version>`
 /// (plain top-level `<groups>`, not the `<template_groups>` split that only
-/// exists from Zabbix 6.2 onward — 6.0 is importable into 6.0-7.x, the
+/// exists from Zabbix 6.2 onward - 6.0 is importable into 6.0-7.x, the
 /// reverse is not true). Served verbatim at `GET /v1/metrics/zabbix/template`.
 const ZABBIX_TEMPLATE_XML: &[u8] = include_bytes!("../../../assets/zabbix-template.xml");
 
@@ -162,11 +162,11 @@ pub struct ExportedMetrics {
     /// Calls in flight on governed flows right now.
     pub sla_inflight: u64,
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7)
-    // — see `collect_bus_metrics`'s doc for how each entry is sourced, what
+    // - see `collect_bus_metrics`'s doc for how each entry is sourced, what
     // "best-effort" means for it, and why this is a `Vec` (one rollup per
     // RUNNING instance) rather than 16 flat scalar fields. `pub(crate)`,
     // not `pub` like every other field here: it carries `BusMetricsRollup`,
-    // itself deliberately `pub(crate)` (see that type's own doc — it also
+    // itself deliberately `pub(crate)` (see that type's own doc - it also
     // backs the `__bus.metrics` wire payload and isn't a stabilized public
     // type yet). Nothing outside this crate constructs or reads
     // `ExportedMetrics` today (`format_zabbix`/`handle_request` are its only
@@ -178,10 +178,10 @@ pub struct ExportedMetrics {
 /// Aggregates the snapshot from live in-process state (`router_metrics`,
 /// `mesh_peer_store`) and SQLite (`db`). Best-effort: a source that fails to
 /// read (e.g. a lock timeout) contributes zeros rather than failing the whole
-/// scrape — a Zabbix poller times out on a missing endpoint far worse than it
+/// scrape - a Zabbix poller times out on a missing endpoint far worse than it
 /// handles a temporarily-zeroed counter. `local_node_id` excludes THIS node's
 /// own row (seeded into `mesh_peer_store` by `seed_local`) from the peer
-/// counts (P2.1) — those describe visibility of OTHER nodes.
+/// counts (P2.1) - those describe visibility of OTHER nodes.
 pub fn collect(
     db: &DbPool,
     router_metrics: &RouterMetrics,
@@ -306,7 +306,7 @@ fn sum_gates(gates: &[(String, std::sync::Arc<crate::sla::ServiceGate>)]) -> Sla
 /// Intermediate result of `collect_bus_metrics`, before being flattened into
 /// [`ExportedMetrics`]'s `bus_*` fields. Also reused verbatim (via
 /// `pub(crate)` + `Serialize`) as the record body for the `__bus.metrics`
-/// internal topic's 1s rollup (PLAN §8.4/M4 dogfooding) — see
+/// internal topic's 1s rollup (PLAN §8.4/M4 dogfooding) - see
 /// `bus::spawn_metrics_rollup_timer`.
 #[derive(Debug, Default, serde::Serialize)]
 pub(crate) struct BusMetricsRollup {
@@ -330,11 +330,11 @@ pub(crate) struct BusMetricsRollup {
 
 /// TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7): one
 /// `BusMetricsRollup` of the 16 `tentaflow_bus_*` metrics per entry of
-/// `bus::running_instances()` — TentaBus is `singleton = false`, so a node
+/// `bus::running_instances()` - TentaBus is `singleton = false`, so a node
 /// can run several fully isolated instances at once, and folding them into
 /// one node-wide number would misattribute one instance's data to another
 /// (or to whichever instance happened to be alone) exactly as `bus::
-/// global()` used to. Zero running instances yields an empty `Vec` — never a
+/// global()` used to. Zero running instances yields an empty `Vec` - never a
 /// zero-valued rollup attributed to nothing, and never a panic (`running_
 /// instances()` returning empty simply makes the iterator below yield
 /// nothing).
@@ -348,7 +348,7 @@ pub(crate) fn collect_bus_metrics(db: &DbPool) -> Vec<(BusInstanceId, BusMetrics
             // `bus::running_instances()` only ever returns engines keyed by
             // an already-validated `BusInstanceId` (`BusService::new` takes
             // one, never a raw string, and re-derives `instance_id()` from
-            // it) — same invariant `BusService::typed_instance_id` relies
+            // it) - same invariant `BusService::typed_instance_id` relies
             // on internally.
             let id = BusInstanceId::parse(svc.instance_id())
                 .expect("running BusService instance ids are always valid BusInstanceIds");
@@ -358,10 +358,10 @@ pub(crate) fn collect_bus_metrics(db: &DbPool) -> Vec<(BusInstanceId, BusMetrics
         .collect()
 }
 
-/// Single-instance rollup for a caller that already holds the engine —
+/// Single-instance rollup for a caller that already holds the engine -
 /// e.g. `BusService::publish_metrics_rollup` publishing its OWN instance's
 /// snapshot onto its own `__bus.metrics` topic (plan-app-platform §3.7:
-/// "`__bus.metrics` stays a per-instance internal topic — each engine
+/// "`__bus.metrics` stays a per-instance internal topic - each engine
 /// publishes its own rollup into its own instance"). Shares every byte of
 /// logic with `collect_bus_metrics` (below) via this one function, so the
 /// two never drift.
@@ -392,7 +392,7 @@ pub(crate) fn collect_instance_bus_metrics(
         // No per-org scope to work from here (unlike every authenticated
         // `BusService` method, this collector has no `BusCallContext`), so
         // every org this node knows a bus topic for is rolled into one
-        // node-wide figure — matching this whole endpoint's per-node (not
+        // node-wide figure - matching this whole endpoint's per-node (not
         // per-org) scope, same as `services_total`/`flow_executions_total`
         // above.
         let orgs = bus_org_ids(db, svc.instance_id());
@@ -454,7 +454,7 @@ pub(crate) fn collect_instance_bus_metrics(
         rollup.consumer_lag_sum = consumer_lag_sum;
     }
     // No coordinator installed: every replication-derived field above stays
-    // at `BusMetricsRollup::default()`'s `0` — including `isr_shrink_total`,
+    // at `BusMetricsRollup::default()`'s `0` - including `isr_shrink_total`,
     // which is a true reading here (no coordinator means nothing has ever
     // shrunk an ISR on this node), not a placeholder.
 
@@ -474,8 +474,8 @@ fn led_here(
 
 /// `org -> topic -> [(partition, high_watermark)]`. Nested by exactly the
 /// two fields `accumulate_consumer_lag` joins on, so that join is a keyed
-/// lookup: a flat `(org, topic, partition)` map has the partition — which
-/// the subscription side does not know — in the key, and forced a walk of
+/// lookup: a flat `(org, topic, partition)` map has the partition - which
+/// the subscription side does not know - in the key, and forced a walk of
 /// every partition on the node per subscription.
 type HighWatermarksByOrgTopic =
     std::collections::HashMap<String, std::collections::HashMap<String, Vec<(u32, u64)>>>;
@@ -486,7 +486,7 @@ type HighWatermarksByOrgTopic =
 /// per partition the topic's own snapshot rows describe. Fjall's
 /// `GroupOffsetStore` has no enumeration API (only point lookups keyed by
 /// (org, group, topic, partition)), so a group with no `bus_groups` row
-/// (never opened a consumer here) is correctly invisible to this join —
+/// (never opened a consumer here) is correctly invisible to this join -
 /// this reports lag only for currently-registered subscriptions, not a full
 /// historical scan. `committed_offset` returning `None` (the store could not
 /// answer) skips that partition rather than reporting it as zero-committed,
@@ -520,18 +520,18 @@ fn accumulate_consumer_lag(
 
 /// Distinct org ids that have at least one row in `bus_topics` FOR THIS
 /// INSTANCE (plan-app-platform §7 W4: `bus_topics` is keyed by `instance_id`
-/// now) — this collector has no per-request org scope of its own, so every
+/// now) - this collector has no per-request org scope of its own, so every
 /// replication-derived bus metric aggregates across every org THIS
 /// INSTANCE knows about (see `collect_bus_metrics`'s doc).
 fn bus_org_ids(db: &DbPool, instance_id: &str) -> Vec<String> {
     crate::db::repository::bus_topic_org_ids(db, instance_id).unwrap_or_default()
 }
 
-/// Every registered consumer-group subscription — `(org_id, group_id,
-/// topic)` rows from `bus_groups` — feeding the consumer-lag join in
+/// Every registered consumer-group subscription - `(org_id, group_id,
+/// topic)` rows from `bus_groups` - feeding the consumer-lag join in
 /// `collect_bus_metrics`. `db` here is the CALLER's `BusService::local_db()`
 /// (plan-app-platform §7 W4: `bus_groups` lives in the per-instance content
-/// database now, not the main pool), so no `instance_id` filter is needed —
+/// database now, not the main pool), so no `instance_id` filter is needed -
 /// the pool itself already is that one instance's own table.
 fn bus_group_subscriptions(db: &DbPool) -> Vec<(String, String, String)> {
     crate::db::repository::bus_group_list_all(db)
@@ -545,7 +545,7 @@ fn bus_group_subscriptions(db: &DbPool) -> Vec<(String, String, String)> {
 
 /// `(topic_count, partition_count)`, scoped to `instance_id` (plan-app-
 /// platform §7 W4: `bus_topics` is keyed by `instance_id` now). `topic_count`
-/// excludes internal `__dlq.*` topics (`bus::dlq::DLQ_TOPIC_PREFIX`) — an
+/// excludes internal `__dlq.*` topics (`bus::dlq::DLQ_TOPIC_PREFIX`) - an
 /// operator's alerting on "how many topics exist" should not double-count
 /// the DLQ TentaBus auto-creates per source topic. `partition_count` sums
 /// every real topic's configured `partitions` column, DLQ topics included: a
@@ -574,7 +574,7 @@ fn bus_topic_and_partition_counts(db: &DbPool, instance_id: &str) -> (u64, u64) 
     (topic_count, partition_count)
 }
 
-/// Best-effort recursive size (bytes) of every regular file under `dir` —
+/// Best-effort recursive size (bytes) of every regular file under `dir` -
 /// backs `tentaflow_bus_disk_bytes`. Plain `std::fs`, deliberately not a new
 /// bus-engine API (PLAN §8.4): this is a metrics-only figure, not something
 /// the engine itself needs to expose. Any error at any level (missing dir,
@@ -633,7 +633,7 @@ fn service_counts(db: &DbPool) -> (u64, u64, u64, u64, u64) {
     (total, running, degraded, failed, stopped)
 }
 
-/// (total, running, completed, error, cancelled) — status values written by
+/// (total, running, completed, error, cancelled) - status values written by
 /// `flow_engine::executor::persist_execution` / `create_execution_record`.
 fn flow_execution_counts(db: &DbPool) -> (u64, u64, u64, u64, u64) {
     let Ok(conn) = db.read() else {
@@ -680,7 +680,7 @@ fn push_int(lines: &mut Vec<(String, String)>, key: impl Into<String>, value: u6
     lines.push((key.into(), value.to_string()));
 }
 
-/// Pushes a float-valued line, but only when `value` is finite (P3.3) — a
+/// Pushes a float-valued line, but only when `value` is finite (P3.3) - a
 /// NaN or +/-inf reading (e.g. a `0/0` percentage on a since-fixed source)
 /// must not reach Zabbix as a bogus number a trigger could act on; skipping
 /// the line is indistinguishable from "not collected", which is the correct,
@@ -692,7 +692,7 @@ fn push_float(lines: &mut Vec<(String, String)>, key: impl Into<String>, value: 
 }
 
 /// Pushes one `tentaflow_bus_*` sample labeled `bus_instance="<id>"` (plan-
-/// app-platform §3.7) — `bus_instance`, never `instance`: Prometheus scrape
+/// app-platform §3.7) - `bus_instance`, never `instance`: Prometheus scrape
 /// configs reserve the `instance` label name for their own target
 /// relabeling, and a metric that ships its own `instance` label collides
 /// with it. One call per (instance, metric) pair in `format_zabbix`'s bus
@@ -711,14 +711,14 @@ fn push_bus_metric(
 }
 
 /// Renders a snapshot as Zabbix HTTP-agent / Prometheus-exposition lines:
-/// `key value\n`, one metric per line, `tentaflow_*` (underscored — see the
+/// `key value\n`, one metric per line, `tentaflow_*` (underscored - see the
 /// module header on why dots would be wrong here). Key order is fixed
 /// (matches the field order in [`ExportedMetrics`] /
 /// `assets/zabbix-template.xml`) so a diff between two scrapes is stable;
 /// `tentaflow_cpu_temperature_c` is omitted entirely when the platform
 /// exposes no CPU temperature sensor (or a non-finite reading) rather than
 /// emitting a sentinel value a trigger could mistake for a real reading.
-/// `tentaflow_bus_*` is the one label-bearing exception — see the module
+/// `tentaflow_bus_*` is the one label-bearing exception - see the module
 /// header's multi-instance note and `push_bus_metric`.
 pub fn format_zabbix(m: &ExportedMetrics) -> String {
     let mut lines: Vec<(String, String)> = Vec::with_capacity(35 + m.bus_instances.len() * 16);
@@ -842,9 +842,9 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
 
     // ---- TentaBus M2 (PLAN §8.4), multi-instance (plan-app-platform §3.7):
     // counters, p99s, lag, dlq, counts, disk, isr, epoch, replication lag,
-    // throttled — see `collect_bus_metrics`'s doc for how each is sourced.
+    // throttled - see `collect_bus_metrics`'s doc for how each is sourced.
     // One full set of 16 samples per RUNNING instance, each labeled
-    // `bus_instance="<id>"` (`push_bus_metric`) — zero running instances
+    // `bus_instance="<id>"` (`push_bus_metric`) - zero running instances
     // emits none of these lines at all.
     for (instance, rollup) in &m.bus_instances {
         push_bus_metric(
@@ -955,7 +955,7 @@ pub fn format_zabbix(m: &ExportedMetrics) -> String {
     out
 }
 
-/// Constant-time token comparison — same pattern as
+/// Constant-time token comparison - same pattern as
 /// `services/signed_urls/issuer.rs` (`subtle::ConstantTimeEq`). An empty
 /// `expected` never matches, even against an empty `provided` (P3.7): the
 /// caller (`handle_request`) already refuses to treat an empty configured
@@ -979,12 +979,12 @@ pub struct ZabbixResponse {
     pub status: StatusCode,
     pub content_type: &'static str,
     pub body: Vec<u8>,
-    /// `Some("no-store")` for the metrics route (P3.10) — never cache a live
+    /// `Some("no-store")` for the metrics route (P3.10) - never cache a live
     /// scrape. `None` for the template (a static asset; letting normal HTTP
     /// caching apply is fine and is what makes a plain `<a href download>`
     /// pleasant to use).
     pub cache_control: Option<&'static str>,
-    /// Seconds the caller should wait before retrying — set on 429 only.
+    /// Seconds the caller should wait before retrying - set on 429 only.
     pub retry_after_secs: Option<u64>,
 }
 
@@ -1030,7 +1030,7 @@ fn setting_enabled(db: &DbPool, key: &str) -> bool {
     )
 }
 
-/// Logs a rejected request without ever including the token value — callers
+/// Logs a rejected request without ever including the token value - callers
 /// pass a short, fixed `reason` (never request-controlled data).
 fn log_unauthorized(client_ip: &str, reason: &str) {
     warn!(
@@ -1044,7 +1044,7 @@ fn log_unauthorized(client_ip: &str, reason: &str) {
 /// Handles both Zabbix routes (`/v1/metrics/zabbix` and
 /// `/v1/metrics/zabbix/template`). `bearer_token` is the raw value after
 /// `Bearer ` in the `Authorization` header, `client_ip` the caller's address
-/// with any port stripped (both already extracted by the caller — this
+/// with any port stripped (both already extracted by the caller - this
 /// function has no HTTP-parsing concerns, only the auth/rate-limit decision
 /// and the response body). GET-only and blocking-IO-via-`spawn_blocking` are
 /// also the caller's responsibility (`api/unified_server.rs`).
@@ -1099,7 +1099,7 @@ pub fn handle_request(
     // Distinguish "not configured" from "stored but undecryptable" (P2.5): the
     // latter is almost always a value left over from before `_token` keys
     // were auto-encrypted, and deserves an operator-visible hint distinct
-    // from a plain 401 — without ever logging the value itself.
+    // from a plain 401 - without ever logging the value itself.
     let configured_token = match db::repository::get_setting_secure(
         db,
         "monitoring_zabbix_token",
@@ -1110,13 +1110,13 @@ pub fn handle_request(
         Err(_) => {
             warn!(
                 target: "security",
-                "monitoring_zabbix_token appears stored as plaintext — re-save via settings as secret"
+                "monitoring_zabbix_token appears stored as plaintext - re-save via settings as secret"
             );
             None
         }
     };
     let Some(configured_token) = configured_token else {
-        // Enabled but nothing to authenticate against — cannot ever grant access.
+        // Enabled but nothing to authenticate against - cannot ever grant access.
         log_unauthorized(client_ip, "token not configured");
         return ZabbixResponse::unauthorized();
     };
@@ -1213,7 +1213,7 @@ mod tests {
     /// samples for the one running instance `sample_metrics` sets up), every
     /// key is a legal Prometheus metric name (`tentaflow_*`, no dots) with
     /// at most one `{bus_instance="..."}` label suffix, and every value
-    /// parses as a plain, finite f64 — no thousands separators, no
+    /// parses as a plain, finite f64 - no thousands separators, no
     /// locale-dependent decimal comma, no NaN/inf.
     #[test]
     fn format_zabbix_produces_stable_key_value_lines() {
@@ -1238,7 +1238,7 @@ mod tests {
             assert!(parsed.is_finite(), "non-finite value in line: {line}");
             keys.push(key);
         }
-        // Base metric name (label suffix, if any, stripped) — every
+        // Base metric name (label suffix, if any, stripped) - every
         // `tentaflow_bus_*` sample carries `{bus_instance="..."}`, everything
         // else is label-less.
         let base_names: std::collections::HashSet<&str> =
@@ -1272,7 +1272,7 @@ mod tests {
             text.contains("bus_instance=\"tentabus-1a2b3c4d\""),
             "bus samples must carry the bus_instance label, not a bare `instance` label: {text}"
         );
-        // The reserved `instance` label name must never appear on its own —
+        // The reserved `instance` label name must never appear on its own -
         // every occurrence of `instance="` in the body is part of the
         // `bus_instance="..."` label, never a standalone `instance="..."`.
         for (i, _) in text.match_indices("instance=\"") {
@@ -1380,7 +1380,7 @@ mod tests {
     }
 
     /// Zero running TentaBus instances (`ExportedMetrics::bus_instances`
-    /// empty) emits none of the 16 `tentaflow_bus_*` lines at all — never a
+    /// empty) emits none of the 16 `tentaflow_bus_*` lines at all - never a
     /// zero-valued line attributed to no instance (plan-app-platform §3.7).
     #[test]
     fn format_zabbix_omits_bus_metrics_when_no_instance_is_running() {
@@ -1407,7 +1407,7 @@ mod tests {
     }
 
     /// A NaN or infinite reading is dropped from the body instead of being
-    /// serialised as a bogus number (P3.3) — `f64::NAN.to_string()` /
+    /// serialised as a bogus number (P3.3) - `f64::NAN.to_string()` /
     /// `f32::INFINITY` would otherwise produce `NaN`/`inf` literals that are
     /// not valid Prometheus-pattern numbers and could wedge a trigger.
     #[test]
@@ -1427,14 +1427,14 @@ mod tests {
     }
 
     /// Every metric key `format_zabbix` can emit has a matching Zabbix item
-    /// `<key>` in the shipped template (P3.4) — this is exactly the class of
+    /// `<key>` in the shipped template (P3.4) - this is exactly the class of
     /// bug that shipped once already (P1.1): a template whose preprocessing
     /// parameters silently matched nothing. The label suffix on a
     /// `tentaflow_bus_*` sample (`{bus_instance="..."}`, plan-app-platform
     /// §3.7) is stripped before comparison: the shipped template still
     /// declares one static, label-less `PROMETHEUS_PATTERN` dependent item
     /// per bus metric NAME (see the module header's operational-impact
-    /// note) — this test only guards the metric-name contract, not the
+    /// note) - this test only guards the metric-name contract, not the
     /// template's ability to disambiguate multiple running instances.
     #[test]
     fn template_item_keys_match_format_zabbix_keys() {
@@ -1499,7 +1499,7 @@ mod tests {
             sla_rejected_total: 0,
             sla_timeouts_total: 0,
             sla_inflight: 0,
-            // One all-zero-valued instance rather than an empty `Vec` — this
+            // One all-zero-valued instance rather than an empty `Vec` - this
             // fixture's job (`template_item_keys_match_format_zabbix_keys`)
             // is to emit every `tentaflow_bus_*` metric NAME at least once so
             // the template-key comparison sees the full set; zero running
@@ -1510,7 +1510,7 @@ mod tests {
     }
 
     /// Extracts every `<key>...</key>` text value in the template (master +
-    /// dependent items alike — a set naturally collapses the master key's
+    /// dependent items alike - a set naturally collapses the master key's
     /// repeated appearances inside each dependent item's `<master_item>`).
     fn template_item_keys() -> std::collections::HashSet<String> {
         use quick_xml::events::Event;
@@ -1543,7 +1543,7 @@ mod tests {
         assert!(!token_matches("secret-token-valuex", "secret-token-value"));
         assert!(!token_matches("wrong", "secret-token-value"));
         assert!(!token_matches("", "secret-token-value"));
-        // An empty `expected` never matches — including against an empty
+        // An empty `expected` never matches - including against an empty
         // `provided` (P3.7): "no token configured" must never look like "any
         // caller may provide the empty string".
         assert!(!token_matches("", ""));
@@ -1557,7 +1557,7 @@ mod tests {
         SettingsCipher::new(&[7u8; 32])
     }
 
-    /// Feature disabled (default) -> 404, regardless of any token header —
+    /// Feature disabled (default) -> 404, regardless of any token header -
     /// the route does not exist until an operator turns it on.
     #[test]
     fn disabled_by_default_is_not_found() {
@@ -1578,7 +1578,7 @@ mod tests {
         assert!(resp.body.is_empty());
     }
 
-    /// The template route is disabled too when the feature flag is off — it
+    /// The template route is disabled too when the feature flag is off - it
     /// is not a secret-free bypass of the enable/disable switch, only of the
     /// per-request token (P2.3).
     #[test]
@@ -1723,7 +1723,7 @@ mod tests {
     }
 
     /// A wrong/missing bearer against the metrics route is 401 even without
-    /// `monitoring_zabbix_enabled` friction — but the TEMPLATE route never
+    /// `monitoring_zabbix_enabled` friction - but the TEMPLATE route never
     /// asks for a bearer at all (P2.3): it is public once the feature is on.
     #[test]
     fn template_route_requires_no_token_and_returns_xml() {
@@ -1752,7 +1752,7 @@ mod tests {
         assert!(xml.contains("tentaflow_cpu_usage_percent"));
     }
 
-    /// An unknown path under the same auth is a 404, not a 401 — token
+    /// An unknown path under the same auth is a 404, not a 401 - token
     /// validity and route existence are independent checks.
     #[test]
     fn unknown_path_with_valid_token_is_not_found() {
@@ -1781,7 +1781,7 @@ mod tests {
         assert_eq!(resp.status, StatusCode::NOT_FOUND);
     }
 
-    /// `MeshPeerStore::seed_local` puts this node's own row in the store —
+    /// `MeshPeerStore::seed_local` puts this node's own row in the store -
     /// `collect()` must exclude it from the peer counts (P2.1), or a
     /// single-node install would report itself as one known peer.
     #[test]
@@ -1809,7 +1809,7 @@ mod tests {
     // ---- collect_bus_metrics: multi-instance (plan-app-platform §3.7) ----
     //
     // These exercise `collect_bus_metrics` against REAL `BusService`s in the
-    // process-wide `bus::running_instances()` registry — the same registry
+    // process-wide `bus::running_instances()` registry - the same registry
     // every OTHER `#[cfg(test)]` module in this crate's `--lib` binary
     // shares (`bus::reactor::tests::registry_bus_service` documents the same
     // convention). `REGISTRY_TEST_LOCK` below serializes the three tests
@@ -1852,7 +1852,7 @@ mod tests {
     /// one platform `tentaflow.db` shared by every instance, `bus_topics`
     /// scoped by `instance_id`) but with its OWN temp `bus_dir` and its OWN
     /// in-memory `local_db` (mirrors production: one `tentabus.db` per
-    /// instance). Caller must `crate::bus::stop_instance(&id)` when done —
+    /// instance). Caller must `crate::bus::stop_instance(&id)` when done -
     /// same convention as `bus::reactor::tests::registry_bus_service`.
     fn registry_instance(
         id: BusInstanceId,
@@ -1908,7 +1908,7 @@ mod tests {
 
     /// Two running instances -> two entries, each keyed by its OWN
     /// `BusInstanceId`, each with a DISTINCT `disk_bytes` reading taken from
-    /// its OWN `<instance data dir>/log` root (`svc.bus_dir()`) — never one
+    /// its OWN `<instance data dir>/log` root (`svc.bus_dir()`) - never one
     /// instance's directory being summed into the other's rollup. Compares
     /// against each instance's OWN baseline (`BusService::new` already
     /// leaves real bytes on disk before any topic exists) rather than an
@@ -1928,7 +1928,7 @@ mod tests {
         let base_b = rollup_for(&baseline, &id_b).disk_bytes;
 
         // Distinct, deterministic ADDITIONS to each instance's OWN `bus_dir`
-        // — independent of the engine's own segment format.
+        // - independent of the engine's own segment format.
         std::fs::create_dir_all(svc_a.bus_dir()).expect("create instance A bus dir");
         std::fs::write(svc_a.bus_dir().join("seed.bin"), vec![0u8; 111]).expect("write A padding");
         std::fs::create_dir_all(svc_b.bus_dir()).expect("create instance B bus dir");
@@ -1958,7 +1958,7 @@ mod tests {
 
     /// One instance's topic/partition counts never include another
     /// instance's topics, even though both share the SAME underlying
-    /// `bus_topics` table (scoped only by the `instance_id` column) — the
+    /// `bus_topics` table (scoped only by the `instance_id` column) - the
     /// HARD isolation requirement this whole conversion exists for.
     #[test]
     fn collect_bus_metrics_topic_counts_never_leak_across_instances() {
@@ -2006,7 +2006,7 @@ mod tests {
         // is process-wide and other modules' test suites (`api::bus_rest`,
         // `addon::host_functions::bus`) register their own engines into it
         // from the same test binary without taking this lock, so "the registry
-        // is empty" is not a property any test here can assert — an earlier
+        // is empty" is not a property any test here can assert - an earlier
         // version of this test did, passed when the filter was `metrics_export`
         // alone, and failed the moment the three W8 filters ran together.
         //
@@ -2052,8 +2052,8 @@ mod tests {
     }
 
     /// A subscription contributes lag for the partitions of ITS OWN
-    /// (org, topic) only — never another org's identically named topic, and
-    /// never another topic of the same org — and a subscription whose topic
+    /// (org, topic) only - never another org's identically named topic, and
+    /// never another topic of the same org - and a subscription whose topic
     /// has no snapshot rows contributes nothing at all.
     #[test]
     fn consumer_lag_joins_only_the_subscribing_org_and_topic() {
@@ -2085,7 +2085,7 @@ mod tests {
     }
 
     /// Every joined partition is looked up with its own subscription's
-    /// (org, group, topic) — a partition whose offset store cannot answer is
+    /// (org, group, topic) - a partition whose offset store cannot answer is
     /// skipped rather than counted as committed-at-zero (which would report
     /// the whole log as lag).
     #[test]

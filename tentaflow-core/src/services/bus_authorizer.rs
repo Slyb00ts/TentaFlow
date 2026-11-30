@@ -1,19 +1,19 @@
 // =============================================================================
-// File: services/bus_authorizer.rs — production `bus::BusAuthorizer`
+// File: services/bus_authorizer.rs - production `bus::BusAuthorizer`
 // =============================================================================
 //
 // plan-app-platform §4.5 (W4): two independent layers, both scoped to ONE
 // TentaBus instance.
 //
 //   1. The addon permission matrix (`addon::permissions::PermissionChecker`)
-//      — `bus.read`/`bus.write`/`bus.admin`, granted per (instance, user)
+//      - `bus.read`/`bus.write`/`bus.admin`, granted per (instance, user)
 //      exactly like every other native app's permissions. This REPLACES the
 //      org-RBAC layer (`PermissionMatrix`/`bus.read`+/`bus.write`+/`bus.admin`
 //      global roles) `RbacBusAuthorizer` used through W3: TentaBus is a
 //      native app on the platform now, so its own authority comes from the
 //      SAME matrix `dispatch::app_gate::require_instance_permission` reads,
 //      not a second, bus-specific RBAC grant.
-//   2. Per-topic ACL — `resource_permissions` with `resource_type = "topic"`
+//   2. Per-topic ACL - `resource_permissions` with `resource_type = "topic"`
 //      (whitelisted in `dispatch/handlers.rs::validate_scope_resource`),
 //      unchanged from W3 except its `resource_id`'s composite encoding (see
 //      `topic_acl_resource_id`'s own doc).
@@ -27,12 +27,12 @@
 // rows per subject instead of one shared allow/deny gate. Every row recorded
 // before that migration was pinned to `action = '*'`, which the lookup
 // (`db::repository::resource_permissions::check_action`) treats as matching
-// every action asked about — an old deny still denies produce/consume/admin
+// every action asked about - an old deny still denies produce/consume/admin
 // alike, so existing grants keep their exact prior meaning. `subject_type =
 // 'group'` rows are now consulted too, via `check_action`'s group_members
-// join — previously a documented gap, group grants were silently ignored.
+// join - previously a documented gap, group grants were silently ignored.
 // Priority (same as every other resource type's `check_inner`, but with no
-// admin-role bypass — the matrix layer above already gates admin access):
+// admin-role bypass - the matrix layer above already gates admin access):
 // user_deny > user_allow > group_deny > group_allow > default_allow, each
 // level summing rows for the exact action plus `'*'` rows.
 //
@@ -40,22 +40,22 @@
 // with the kind its entry point authenticated (`BusCallContext::actor_kind`,
 // never the free-text `origin`). An addon is allowed only by its own
 // `'addon'` rows and has no group step; a user never inherits an addon's
-// row. A `'user'` DENY row carrying an addon's id still denies that addon —
+// row. A `'user'` DENY row carrying an addon's id still denies that addon -
 // the pre-177 way of restricting one, kept fail-closed on every node (see
 // `resource_permissions::check_action`).
 //
 // API KEY SUBJECTS (package K, owner decision P5, SUM/tentabus/
 // DECYZJE-2026-09-22.md: "one general key for everything"): a general API key
-// calling the records REST (`api/bus_rest.rs`) acts as itself —
+// calling the records REST (`api/bus_rest.rs`) acts as itself -
 // `BusCallContext::actor_kind = ApiKey`, `actor` = the key's uid. A key has no
 // identity in the addon permission matrix (that matrix grants per user), so
 // the matrix layer is NOT consulted for it and no matrix row is required;
 // instead the per-topic ACL is its only source of rights, default DENY:
 //   * only `Produce` (ACL action `write`) and `Consume` (`read`) exist for a
-//     key — `Admin` (topic create/delete/config, ACL and data-hiding edits,
+//     key - `Admin` (topic create/delete/config, ACL and data-hiding edits,
 //     auto-creation, DLQ retry/discard, group pause/reset) is refused
 //     whatever rows exist;
-//   * reserved `__`-prefixed topics (the DLQ, `__bus.metrics`) are refused —
+//   * reserved `__`-prefixed topics (the DLQ, `__bus.metrics`) are refused -
 //     they are broker infrastructure, never an external system's contract;
 //   * the key must still exist, be active and be a GENERAL key: a user-bound
 //     key reaches the REST as its user, and a revoked key's leftover rows
@@ -63,8 +63,8 @@
 //     key, a replicated row);
 //   * an allow counts only for the exact action (`resource_permissions::
 //     check_action`); a `'*'` row still denies;
-//   * a key consumes only under its own consumer groups — `k:<key uid>` or
-//     `k:<key uid>.<name>` (`api_key_owns_group`) — so it can never move the
+//   * a key consumes only under its own consumer groups - `k:<key uid>` or
+//     `k:<key uid>.<name>` (`api_key_owns_group`) - so it can never move the
 //     committed offsets of a group some other application consumes with; and
 //     no other caller (a user, an addon, another key) may consume under a
 //     `k:` group, so nobody moves a key's offsets either. The `:` is outside
@@ -72,26 +72,26 @@
 //     namespaces cannot meet.
 //
 // DLQ rule (PLAN §3.3 + this task's brief): `__dlq.<topic>` is never ACL'd
-// on its own — both consuming FROM `__dlq.<topic>` and the broker's own
+// on its own - both consuming FROM `__dlq.<topic>` and the broker's own
 // internal republish INTO it (`bus::note_delivery_failure`) are gated on
 // **Consume** rights on the SOURCE topic `<topic>` (matrix `bus.read` +
 // per-topic ACL on `<topic>`, not `__dlq.<topic>`). `dlq_retry`/
 // `dlq_discard` call `authorize(ctx, Admin, dlq_topic)`, which resolves to
-// **Admin** on the source topic instead — an operator who can administer
+// **Admin** on the source topic instead - an operator who can administer
 // `<topic>` can administer its DLQ, without a separate ACL row ever having
 // to exist for a topic name nobody edits ACLs on directly.
 //
-// SYSTEM_ACTOR rule (PLAN §8.4/M4 — `__bus.metrics` rollup): unlike DLQ
+// SYSTEM_ACTOR rule (PLAN §8.4/M4 - `__bus.metrics` rollup): unlike DLQ
 // auto-send, which piggybacks on a real caller's own existing Consume
 // rights on a source topic, the metrics rollup timer has no human/addon
-// principal behind it at all — it is `BusService`'s own background thread.
+// principal behind it at all - it is `BusService`'s own background thread.
 // `SYSTEM_ACTOR` is a bypass reserved for exactly that case: broker-internal
 // code publishing/consuming a topic under the `__` reserved prefix. It is
-// NOT reachable from any external input — every real dispatch-layer/addon
+// NOT reachable from any external input - every real dispatch-layer/addon
 // call builds `ctx.actor` from a validated `user_id` or `addon_id` (see
 // `dispatch/bus.rs`'s `actor: Some(org.user_id.clone())` and
 // `host_functions/bus.rs`'s `call_context`), never from free-text a caller
-// controls, so nobody can spoof this sentinel from the outside — same trust
+// controls, so nobody can spoof this sentinel from the outside - same trust
 // boundary the `__` topic-name prefix itself already relies on
 // (`validate_user_topic_name` rejects it outright).
 pub const SYSTEM_ACTOR: &str = "__system__";
@@ -112,19 +112,19 @@ use crate::db::DbPool;
 /// rows with `resource_type = "topic"`). Bumped by `bump_acl_generation`,
 /// which the `AclSetRequest` dispatch handler calls after every
 /// `set`/`clear`. Kept separate from `PermissionChecker`'s own generation
-/// (that one tracks matrix grant changes, not resource ACL rows) —
+/// (that one tracks matrix grant changes, not resource ACL rows) -
 /// `InstanceBusAuthorizer::generation` sums both so `bus::ConsumerHandle`
 /// re-checks on EITHER kind of change, per `BusAuthorizer::generation`'s
 /// doc ("bump on any permission/ACL change").
 static ACL_GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Called after every committed change to a topic's access entries — a local
+/// Called after every committed change to a topic's access entries - a local
 /// write (`resource_permissions::set_topic_rule`, the clears in
 /// `dispatch/bus.rs` and `dispatch/handlers.rs`), a topic create/delete that
 /// removed entries, and a replicated change applied by
 /// `sync::core_materializer`. One counter for every instance and topic: an
 /// open consumer re-checks its own topics when it moves. Never called from
-/// this file itself — this module only READS `resource_permissions`.
+/// this file itself - this module only READS `resource_permissions`.
 pub fn bump_acl_generation() {
     ACL_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
@@ -138,7 +138,7 @@ fn required_permission(action: BusAction) -> &'static str {
 }
 
 /// The `resource_permissions.action` value a `BusAction` maps to (migration
-/// 168) — the same produce→write/consume→read/admin→admin mapping as
+/// 168) - the same produce→write/consume→read/admin→admin mapping as
 /// `required_permission`'s matrix permission, minus the `"bus."` prefix, so a
 /// per-topic ACL row and its matrix counterpart read the same way to an
 /// operator setting either one.
@@ -151,7 +151,7 @@ fn acl_action(action: BusAction) -> &'static str {
 }
 
 /// Resolves the (topic, action) pair actually checked against the matrix/ACL
-/// — the identity mapping for a normal topic, and the DLQ redirect (this
+/// - the identity mapping for a normal topic, and the DLQ redirect (this
 /// file's module doc) for a `__dlq.<source>` topic.
 fn resolve_check(topic: &str, action: BusAction) -> (&str, BusAction) {
     match topic.strip_prefix(DLQ_TOPIC_PREFIX) {
@@ -177,22 +177,22 @@ fn denied(action: BusAction, topic: &str) -> BusServiceError {
 /// file's OWN composite key over `(instance_id, org_id, topic)`, built via
 /// `sync::resource_id::composite_resource_id`'s length-prefixed encoding
 /// (rather than the W3 hand-rolled `"{instance_id}/{org_id}/{topic}"`, which
-/// could not tell a topic containing a literal `/` apart from a delimiter —
+/// could not tell a topic containing a literal `/` apart from a delimiter -
 /// the same injectivity concern every OTHER composite resource id in this
 /// codebase already routes through that function for). Used identically by
 /// `dispatch/bus.rs`'s `acl_set_v1`/`acl_list_v1` (the only writer/other
-/// reader of a `resource_type = "topic"` row) — a change here without
+/// reader of a `resource_type = "topic"` row) - a change here without
 /// updating that file would silently orphan every existing ACL row.
 pub fn topic_acl_resource_id(instance_id: &str, org_id: &str, topic: &str) -> String {
     crate::sync::resource_id::composite_resource_id(&[instance_id, org_id, topic])
 }
 
-/// Full priority-chain ACL check for `(topic, action, actor)` — PLAN §8.1's
+/// Full priority-chain ACL check for `(topic, action, actor)` - PLAN §8.1's
 /// list, `user_deny > user_allow > group_deny > group_allow > default_allow`,
 /// via `resource_permissions::check_action` (migration 168). Each level sums
 /// rows matching `action` exactly plus `'*'` rows (every row recorded before
 /// the migration, still meaning "every action"), and group rows are resolved
-/// through `actor`'s `group_members` rows — the gap this file's doc used to
+/// through `actor`'s `group_members` rows - the gap this file's doc used to
 /// name is closed.
 ///
 /// `actor_kind` (migration 177, owner decision P6): an addon is its own kind
@@ -245,7 +245,7 @@ pub fn api_key_owns_group(key_uid: &str, group: &str) -> bool {
     }
 }
 
-/// Whether the key holds `action` on `topic` of `org_id` in any instance —
+/// Whether the key holds `action` on `topic` of `org_id` in any instance -
 /// asked by the records REST's instance-less legacy path before it resolves
 /// an instance at all (`api/bus_rest.rs::precheck_api_key`). Each candidate
 /// row is re-checked through `api_key_topic_allows`, so a deny, a revoked key
@@ -282,7 +282,7 @@ pub fn api_key_topic_granted_anywhere(
 /// SUBJECTS` doc): `Produce`/`Consume` only, never a reserved topic, only
 /// while the key is an active general key, and only through an explicit
 /// allow row for exactly that action. `topic` is the topic as addressed, a
-/// `__dlq.<topic>` included — which is refused like every reserved topic.
+/// `__dlq.<topic>` included - which is refused like every reserved topic.
 /// Shared with the records REST, which asks it before resolving the
 /// instance so a key without a grant learns nothing about which exist.
 pub fn api_key_topic_allows(
@@ -337,7 +337,7 @@ pub enum ServiceAccountProblem {
     LookupFailed,
 }
 
-/// `None` when `key_uid` is an existing, active, general key — the only kind
+/// `None` when `key_uid` is an existing, active, general key - the only kind
 /// a flow may run as (`api_key_topic_allows` demands the same).
 pub fn service_account_problem(db: &DbPool, key_uid: &str) -> Option<ServiceAccountProblem> {
     match repository::get_api_key_by_uid(db, key_uid) {
@@ -352,7 +352,7 @@ pub fn service_account_problem(db: &DbPool, key_uid: &str) -> Option<ServiceAcco
     }
 }
 
-/// Production `bus::BusAuthorizer` wired at `bus::init_instance` time —
+/// Production `bus::BusAuthorizer` wired at `bus::init_instance` time -
 /// plan-app-platform §4.5. Named for what it now is: ONE TentaBus instance's
 /// authorizer, backed by the addon permission matrix rather than org-RBAC
 /// (the retired `RbacBusAuthorizer`, W1-W3).
@@ -436,7 +436,7 @@ impl crate::bus::BusAuthorizer for InstanceBusAuthorizer {
     ) -> Result<(), BusServiceError> {
         // The matrix/ACL model is topic-scoped, not group-scoped
         // (`BusAuthorizer::authorize_group`'s own doc explicitly allows this
-        // thin delegation for such an authorizer) — except for the API key
+        // thin delegation for such an authorizer) - except for the API key
         // namespace: a key consumes only under its own `k:` groups, and a
         // `k:` group belongs to its key alone.
         if ctx.actor_kind == ActorKind::ApiKey || group.starts_with(API_KEY_GROUP_PREFIX) {
@@ -459,7 +459,7 @@ impl crate::bus::BusAuthorizer for InstanceBusAuthorizer {
     }
 
     /// plan-app-platform §7 W4 finding 4: lets `BusService::new` refuse to
-    /// start an engine whose authorizer was wired for a DIFFERENT instance —
+    /// start an engine whose authorizer was wired for a DIFFERENT instance -
     /// see `BusAuthorizer::instance_id`'s doc.
     fn instance_id(&self) -> Option<&str> {
         Some(self.instance.as_str())
@@ -492,7 +492,7 @@ mod tests {
     }
 
     /// Grants `perm` to `user_id` on `instance` (matrix row) and refreshes
-    /// the checker so `check` observes it immediately — same shape
+    /// the checker so `check` observes it immediately - same shape
     /// `dispatch::app_gate::test_support::grant` uses for other native apps.
     fn grant(
         db: &DbPool,
@@ -597,7 +597,7 @@ mod tests {
         let (_d, pool) = open_pool();
         let checker = checker(&pool);
         let auth = InstanceBusAuthorizer::new(pool.clone(), instance_a(), checker);
-        // No matrix grant seeded at all — the bypass must not depend on it.
+        // No matrix grant seeded at all - the bypass must not depend on it.
         let c = ctx("org-default", SYSTEM_ACTOR);
         assert!(auth
             .authorize(&c, BusAction::Produce, "__bus.metrics")
@@ -612,7 +612,7 @@ mod tests {
         let (_d, pool) = open_pool();
         let checker = checker(&pool);
         let auth = InstanceBusAuthorizer::new(pool.clone(), instance_a(), checker);
-        // The bypass is scoped to `__`-reserved topics only — SYSTEM_ACTOR
+        // The bypass is scoped to `__`-reserved topics only - SYSTEM_ACTOR
         // has no matrix grant seeded, so a non-reserved topic must still be
         // denied.
         let c = ctx("org-default", SYSTEM_ACTOR);
@@ -651,7 +651,7 @@ mod tests {
     /// plan-app-platform §7 W4: a per-topic ACL row is scoped by
     /// `topic_acl_resource_id`'s `(instance_id, org_id, topic)` composite
     /// key. A deny row seeded under instance A must have zero effect on the
-    /// SAME org/topic checked against instance B — the whole point of
+    /// SAME org/topic checked against instance B - the whole point of
     /// folding the instance id into the resource id rather than leaving it
     /// bare.
     #[test]
@@ -739,7 +739,7 @@ mod tests {
 
     /// migration 168, `topic-acl-actions`: a `subject_type = 'group'` deny
     /// row must be honored even though the actor never has a `subject_type
-    /// = 'user'` row of their own — the documented gap this rung closes.
+    /// = 'user'` row of their own - the documented gap this rung closes.
     #[test]
     fn group_deny_row_denies_a_member_with_full_matrix_grants() {
         let (_d, pool) = open_pool();
@@ -771,7 +771,7 @@ mod tests {
             .is_ok());
     }
 
-    /// A user-level allow overrides a group-level deny for the SAME actor —
+    /// A user-level allow overrides a group-level deny for the SAME actor -
     /// same priority order (`user_deny > user_allow > group_deny >
     /// group_allow > default_allow`) every other resource type's ACL check
     /// already applies.
@@ -810,7 +810,7 @@ mod tests {
             .is_ok());
     }
 
-    /// migration 168: an action-scoped deny row blocks ONLY that action —
+    /// migration 168: an action-scoped deny row blocks ONLY that action -
     /// a `write` deny must not touch `read`/`admin` on the same topic.
     #[test]
     fn action_specific_deny_row_only_blocks_that_action() {
@@ -898,8 +898,8 @@ mod tests {
     }
 
     /// Owner decision P6 (migration 177): an addon is its own kind of subject.
-    /// Its `'addon'` deny stops the addon, and a user holding the SAME id —
-    /// with the same matrix grants — is not touched by it.
+    /// Its `'addon'` deny stops the addon, and a user holding the SAME id -
+    /// with the same matrix grants - is not touched by it.
     #[test]
     fn addon_deny_row_stops_the_addon_but_not_a_user_with_the_same_id() {
         let (_d, pool) = open_pool();
@@ -923,9 +923,9 @@ mod tests {
             .is_ok());
     }
 
-    /// A `'user'` DENY row carrying an addon's id — the only way to restrict
+    /// A `'user'` DENY row carrying an addon's id - the only way to restrict
     /// an addon before migration 177, still replayed from the sync ledger and
-    /// kept by a node where the addon was installed later — denies the addon
+    /// kept by a node where the addon was installed later - denies the addon
     /// too (fail closed), as it does the user of that id. A `'user'` ALLOW row
     /// never admits the addon past its own `'addon'` deny.
     #[test]
@@ -1033,7 +1033,7 @@ mod tests {
         auth.authorize(c, action, "orders.created").is_ok()
     }
 
-    /// Default DENY: a general key with no row holds nothing — unlike a user,
+    /// Default DENY: a general key with no row holds nothing - unlike a user,
     /// whose topic ACL is default-allow behind the matrix.
     #[test]
     fn api_key_without_a_row_holds_nothing() {
@@ -1068,8 +1068,8 @@ mod tests {
         assert!(!key_may(&auth, &w, BusAction::Consume));
     }
 
-    /// A key never administers a topic, and a `'*'` row — the shape written
-    /// before key rights were split — grants nothing while still denying.
+    /// A key never administers a topic, and a `'*'` row - the shape written
+    /// before key rights were split - grants nothing while still denying.
     #[test]
     fn api_key_never_admin_and_star_rows_only_deny() {
         let (_d, pool) = open_pool();

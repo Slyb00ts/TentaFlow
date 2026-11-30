@@ -1,11 +1,11 @@
 // =============================================================================
-// File: lib.rs — tentaflow-sdk-spec crate root
+// File: lib.rs - tentaflow-sdk-spec crate root
 // Purpose: single source of truth for TentaFlow addon protocol types, UI catalog
 // and codegen annotations. Wire format: CBOR Core Deterministic Encoding
 // (RFC 8949 §4.2.1+§4.2.2). See docs/ADDON_BINARY_PROTOCOL_v1.md.
 //
 // Strict canonical-decode policy (§2.2): typed decoders here enforce a defensive
-// subset — bstr fixed lengths, protocol_version == 1, ControlTag whitelist,
+// subset - bstr fixed lengths, protocol_version == 1, ControlTag whitelist,
 // per-variant field whitelisting for ResumeStatus / RejectReason / RateLimitScope,
 // indefinite-length reject in Value. The full §2.2 wire validator (reject
 // NonCanonicalIntegerWidth / NonCanonicalFloatWidth / NonCanonicalKeyOrder /
@@ -67,7 +67,7 @@ pub use protocol::{
         POSE_SRC_LIDAR, POSE_SRC_MAP, POSE_SRC_ODOM, POSE_SRC_VISION, POSE_SRC_WIFI,
         POSE_STATE_GLOBAL, POSE_STATE_LOST, POSE_STATE_SCENE_LOCAL,
     },
-    // NOTE: graph's `GraphNode` is intentionally NOT re-exported here — it would
+    // NOTE: graph's `GraphNode` is intentionally NOT re-exported here - it would
     // collide with `ui::inline::GraphNode`. Reach it via `protocol::graph::GraphNode`.
     graph::{
         GraphDeleteInput, GraphDeleteOutput, GraphDeleteTarget, GraphDirection, GraphNeighbor,

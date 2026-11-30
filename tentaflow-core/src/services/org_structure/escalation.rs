@@ -8,7 +8,7 @@
 //! person. The level answers with ONE person, in this order (the first that is
 //! available wins):
 //!   1. a holder of the position;
-//!   2. when the position heads a unit: the unit's deputy heads, in order —
+//!   2. when the position heads a unit: the unit's deputy heads, in order -
 //!      only now, because a deputy head acts only under the head's absence;
 //!   3. a temporary deputy (`org_deputies`) of an absent holder whose scope
 //!      covers the question.
@@ -30,7 +30,7 @@ use super::availability::{Availability, DeputyScope};
 use super::query::{Manager, ManagerSource, Snapshot};
 use super::types::Subject;
 
-/// The most levels one chain walks — a guard against bad data.
+/// The most levels one chain walks - a guard against bad data.
 pub const MAX_LEVELS: u32 = 20;
 
 /// Why the person at a level is the one asked.
@@ -237,7 +237,7 @@ pub fn escalation_chain(
 /// `org.get_manager` with deputies. The structural manager (`Snapshot::manager_of`)
 /// when they are available; otherwise the deputy head or temporary deputy
 /// (scope `all`) who stands in; and when nobody does, the structural manager
-/// all the same — a manager on leave is still the manager.
+/// all the same - a manager on leave is still the manager.
 pub fn effective_manager(snap: &Snapshot, avail: &Availability, user_id: &str) -> Option<Manager> {
     let structural = snap.manager_of(user_id)?;
     if avail.is_available(&structural.user_id) {

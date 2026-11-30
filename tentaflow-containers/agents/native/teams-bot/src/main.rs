@@ -29,15 +29,15 @@ use crate::vad::VadResult;
 use tentaflow_protocol::{MeetingEventPayload, LIFECYCLE_CONTAINER_SPAWNED, LIFECYCLE_FAILED};
 
 /// Model diarization jest skonfigurowany hardcoded po stronie routera (mesh
-/// config — jeden pipeline pyannote w tej wersji). Bot nie wie który konkretnie
-/// jest używany, więc raportuje ustaloną nazwę — router przed broadcastem może
+/// config - jeden pipeline pyannote w tej wersji). Bot nie wie który konkretnie
+/// jest używany, więc raportuje ustaloną nazwę - router przed broadcastem może
 /// ją podmienić jeśli kiedyś pojawi się wybór.
 const DIARIZATION_MODEL_NAME: &str = "pyannote-3.1";
 
 /// Wysyła jednorazowy MeetingEventPayload::BackendUpdate na start sesji tak,
 /// żeby dashboard pokazał jakie modele są w grze. STT/TTS zna tylko Core
-/// (wiersz sesji) — wysyłamy puste stringi, Core uzupełnia je przed zapisem.
-/// Pola opcjonalne (liczby) zostają `None` — router może je wypełnić przed
+/// (wiersz sesji) - wysyłamy puste stringi, Core uzupełnia je przed zapisem.
+/// Pola opcjonalne (liczby) zostają `None` - router może je wypełnić przed
 /// broadcastem (enrolled_speakers z voice_profiles, total_participants z rostera).
 async fn send_backend_update(
     router: &Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
@@ -78,7 +78,7 @@ async fn send_backend_update(
 
 /// Generuje 2s 440Hz sine wave (16kHz mono i16 LE) i wysyla przez
 /// audio_playback do JS mic injection. Diagnostyka pipeline'u TX
-/// niezalezna od routera/TTS — uzywamy gdy chcemy zweryfikowac
+/// niezalezna od routera/TTS - uzywamy gdy chcemy zweryfikowac
 /// MediaStreamTrackGenerator -> getUserMedia -> Teams MediaAgent ->
 /// remote bez calego stacku TTS. Aktywuje sie env-em
 /// `BOT_TEST_TONE_ON_JOIN=1`.
@@ -119,7 +119,7 @@ async fn play_test_tone(
 /// (`dom_observer`) intentionally filters the bot row out, so without this
 /// the GUI roster stays empty until a remote participant is detected.
 /// Emitted once per join, right after `LIFECYCLE_JOINED`. Wysyła
-/// `RosterSnapshot` zawierający tylko bota — pierwszy DOM scan dom_observera
+/// `RosterSnapshot` zawierający tylko bota - pierwszy DOM scan dom_observera
 /// (z bot'em wstrzykniętym przez queue_roster_snapshot) zaraz to nadpisze.
 async fn send_bot_participant_joined(
     router: &Arc<tokio::sync::Mutex<Option<Arc<quic_server::RouterClient>>>>,
@@ -176,7 +176,7 @@ async fn emit_lifecycle(
         guard.as_ref().cloned()
     };
     let Some(client) = client else {
-        tracing::debug!(stage, "emit_lifecycle: router client niedostepny — pomijam");
+        tracing::debug!(stage, "emit_lifecycle: router client niedostepny - pomijam");
         return;
     };
     let ts = std::time::SystemTime::now()
@@ -200,7 +200,7 @@ async fn emit_lifecycle(
 
 /// Uchwyt aktualnie uruchomionej petli summarizera dla sesji spotkania.
 /// Przy LeaveMeeting / nowym JoinMeeting stary handle jest zamykany, a w jego
-/// miejsce spawnujemy nowy — meeting_key musi pasowac do biezacej sesji.
+/// miejsce spawnujemy nowy - meeting_key musi pasowac do biezacej sesji.
 struct SummarizerHandle {
     shutdown_tx: tokio::sync::watch::Sender<bool>,
     join: tokio::task::JoinHandle<anyhow::Result<()>>,
@@ -214,10 +214,10 @@ impl SummarizerHandle {
 }
 
 
-/// Sidecar meeting bot — automatyzacja spotkan Teams z pipeline audio
+/// Sidecar meeting bot - automatyzacja spotkan Teams z pipeline audio
 #[derive(Parser, Debug)]
 #[command(name = "tentaflow-meeting")]
-#[command(about = "Sidecar do spotkan Teams z przechwytywaniem audio i transkrypcja")]
+#[command(about = "Sidecar do spotkań Teams z przechwytywaniem audio i transkrypcją")]
 struct Args {
     /// Sciezka do pliku konfiguracji TOML
     #[arg(short, long, default_value = "meeting.toml")]
@@ -246,7 +246,7 @@ async fn main() -> Result<()> {
     let config = MeetingConfig::load(&args.config)?;
     tracing::info!(meeting_url = %config.meeting_url, "Konfiguracja zaladowana");
 
-    // 2. Uruchom serwer iroh — router laczy sie do kontenera po EndpointId
+    // 2. Uruchom serwer iroh - router laczy sie do kontenera po EndpointId
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let transport_config = quic_server::ContainerTransportConfig {
         port: config.transport_port,
@@ -270,7 +270,7 @@ async fn main() -> Result<()> {
     tracing::info!(port = config.transport_port, "Serwer iroh kontenera uruchomiony");
 
     // 3. Czekaj na polaczenie routera (potrzebujemy RouterClient do tur flow).
-    // SKIP_ROUTER_WAIT=1 pozwala uruchomic bota w trybie dev bez routera —
+    // SKIP_ROUTER_WAIT=1 pozwala uruchomic bota w trybie dev bez routera -
     // Chromium i pipeline video startuja, audio capture do routera failuje
     // best-effort.
     if std::env::var("SKIP_ROUTER_WAIT").ok().as_deref() != Some("1") {
@@ -283,17 +283,17 @@ async fn main() -> Result<()> {
             drop(guard);
             tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
         }
-        tracing::info!("Router polaczony — tury flow dostepne");
+        tracing::info!("Router polaczony - tury flow dostepne");
     } else {
-        tracing::warn!("SKIP_ROUTER_WAIT=1 — uruchamiam bota bez czekania na router (tryb dev)");
+        tracing::warn!("SKIP_ROUTER_WAIT=1 - uruchamiam bota bez czekania na router (tryb dev)");
     }
 
-    // SIGTERM/SIGINT handler — `docker stop` wysyla SIGTERM z 10s grace
+    // SIGTERM/SIGINT handler - `docker stop` wysyla SIGTERM z 10s grace
     // przed SIGKILL. Bez tego goly browser.close() konczy proces zanim Teams
     // dostanie BYE/RTCP -> bot wisi w roster konferencji przez ~30s. Tutaj
     // klikamy Leave w Teams na aktywnej page (jesli istnieje), czekamy 1.5s
     // (tyle robi click_leave_in_teams) i wychodzimy. Browser zostanie
-    // zatrzymany przez docker po naszym exit'cie — to zaplanowane.
+    // zatrzymany przez docker po naszym exit'cie - to zaplanowane.
     {
         let sig_page_slot = page_slot.clone();
         tokio::spawn(async move {
@@ -312,13 +312,13 @@ async fn main() -> Result<()> {
                     Err(e) => tracing::warn!("click_leave_in_teams (signal): {}", e),
                 }
             } else {
-                tracing::info!("SIGTERM bez aktywnej sesji — wychodze bez kliku");
+                tracing::info!("SIGTERM bez aktywnej sesji - wychodze bez kliku");
             }
             std::process::exit(0);
         });
     }
 
-    // Rolling buffer transkrypcji — summarizer czyta go co N sekund.
+    // Rolling buffer transkrypcji - summarizer czyta go co N sekund.
     // Trzymany tu, a nie w summarizerze, zeby main loop mogl pushowac wpisy
     // niezaleznie od lifecycle summarizera (summarizer spawnuje sie per-session,
     // buffer zyje caly czas).
@@ -328,17 +328,17 @@ async fn main() -> Result<()> {
         )),
     );
 
-    // Handle summarizera dla aktywnej sesji — None gdy bot nie jest w spotkaniu.
+    // Handle summarizera dla aktywnej sesji - None gdy bot nie jest w spotkaniu.
     let mut summarizer_handle: Option<SummarizerHandle> = None;
-    // Handle skanera uczestnikow — analogicznie per-session.
+    // Handle skanera uczestnikow - analogicznie per-session.
     let mut dom_observer_handle: Option<dom_observer::DomObserver> = None;
 
-    // Stan rosteru i aktywnego mowcy — zasilane przez dom_observer (push DOM
+    // Stan rosteru i aktywnego mowcy - zasilane przez dom_observer (push DOM
     // bridge), odczytywane w STT pipeline jako extra_meta. Trzymane na poziomie
     // calego sidecara, zeby przezyc LeaveMeeting / ponowny JoinMeeting bez
     // przedlokowania rzeczy ktore i tak dom_observer zaraz zaktualizuje.
     //
-    // Roster jest trzymany juz jako gotowy JSON snapshot (ArcSwap<String>) —
+    // Roster jest trzymany juz jako gotowy JSON snapshot (ArcSwap<String>) -
     // dom_observer przebudowuje go raz przy zmianie `known`, STT hot path bierze
     // go jednym `load_full()` zamiast async RwLock + serde_json::to_string per
     // segment.
@@ -346,9 +346,9 @@ async fn main() -> Result<()> {
     let current_active_speaker: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
 
     // Spawnuje summarizer dla podanego meeting_key. Stary handle (jesli byl)
-    // musi byc wczesniej zamkniety przez caller — ta funkcja nie czysci.
+    // musi byc wczesniej zamkniety przez caller - ta funkcja nie czysci.
     // Prompt pobierany jest z DB routera przez reverse QUIC (handler `PromptFetch`).
-    // Gdy fetch nie powiedzie sie — zwracamy `None`, caller kontynuuje sesje
+    // Gdy fetch nie powiedzie sie - zwracamy `None`, caller kontynuuje sesje
     // bez summarizera (transcript nadal dziala). Zadnego hardcoded fallbacku.
     async fn spawn_summarizer(
         buffer: Arc<tokio::sync::Mutex<TranscriptBuffer>>,
@@ -363,7 +363,7 @@ async fn main() -> Result<()> {
         };
         let Some(client) = client else {
             tracing::warn!(
-                "spawn_summarizer: router client niedostepny — skip summarizer"
+                "spawn_summarizer: router client niedostepny - skip summarizer"
             );
             return None;
         };
@@ -377,7 +377,7 @@ async fn main() -> Result<()> {
                 tracing::warn!(
                     error = %e,
                     lang = %config.meeting_language,
-                    "fetch_prompt nie powiodl sie — summarizer nie wystartuje w tej sesji"
+                    "fetch_prompt nie powiodl sie - summarizer nie wystartuje w tej sesji"
                 );
                 return None;
             }
@@ -400,13 +400,13 @@ async fn main() -> Result<()> {
         Some(SummarizerHandle { shutdown_tx: tx, join })
     }
 
-    // 3b. Most audio WebSocket — server musi byc UP zanim JS w Chromium
+    // 3b. Most audio WebSocket - server musi byc UP zanim JS w Chromium
     //     pierwszy raz wykona connectWs(), inaczej widzimy spam "WS blad" /
     //     "WS zamkniety" do czasu az server zacznie nasluchiwac. Roster i
     //     active_speaker NIE ida tym kanalem (zasila je dom_observer).
     let (mut audio_capture, audio_playback) = audio::start_bridge().await?;
     let audio_playback = Arc::new(audio_playback);
-    // Guard feedback-loop — gdy bot odtwarza TTS przez mic injection, capture
+    // Guard feedback-loop - gdy bot odtwarza TTS przez mic injection, capture
     // (z HTMLMediaElement i pc.ontrack) moze ponownie zlapac ten sam glos
     // przez echo konferencji. Bez tego STT zapetla sie na wlasnych odpowiedziach.
     let is_bot_speaking = Arc::new(AtomicBool::new(false));
@@ -415,7 +415,7 @@ async fn main() -> Result<()> {
     // 4. Uruchom przegladarke i dolacz do spotkania (jesli URL podany)
     let mut _chromium: Option<chromiumoxide::browser::Browser> = None;
     let mut page = if !config.meeting_url.is_empty() {
-        // meeting_id potrzebujemy zanim wywolamy browser::join_meeting —
+        // meeting_id potrzebujemy zanim wywolamy browser::join_meeting -
         // lifecycle events (browser_launched / navigating / prejoin_ready /
         // joining / joined) beda wysylane z meeting_key = meeting_id. Router
         // po stronie hosta utworzyl juz wpis meeting_sessions pod tym kluczem
@@ -484,7 +484,7 @@ async fn main() -> Result<()> {
         send_bot_participant_joined(&router_client_handle, &meeting_id, &config.bot_name).await;
         if std::env::var("BOT_TEST_TONE_ON_JOIN").ok().as_deref() == Some("1") {
             // 1.5s opoznienie zeby Teams MediaAgent zdazyl podlaczyc track
-            // przed pierwszym AudioData write — bez tego frames trafiaja do
+            // przed pierwszym AudioData write - bez tego frames trafiaja do
             // void zanim peer connection zaczyna ich uzywac.
             let pb = Arc::clone(&audio_playback);
             let speaking = Arc::clone(&is_bot_speaking);
@@ -495,7 +495,7 @@ async fn main() -> Result<()> {
         }
         Some(p)
     } else {
-        tracing::info!("Brak meeting_url — kontener czeka na komende join przez QUIC");
+        tracing::info!("Brak meeting_url - kontener czeka na komende join przez QUIC");
         None
     };
 
@@ -539,20 +539,20 @@ async fn main() -> Result<()> {
     const POSTPAD_SAMPLES: usize = SAMPLE_RATE / 4;               // 250 ms
     const MIN_SNR_DB: f32 = 10.0;
 
-    // Ring buffer pre-padding — zawsze trzymamy ostatnie 250ms audio zeby
+    // Ring buffer pre-padding - zawsze trzymamy ostatnie 250ms audio zeby
     // dolaczyc je gdy VAD wykryje poczatek mowy. Dzieki temu Whisper dostaje
     // troche kontekstu przed pierwszym slowem.
     let mut prepad_buffer: crate::audio_ring::PrepadRing<PREPAD_SAMPLES> =
         crate::audio_ring::PrepadRing::new();
 
-    // Licznik ciszy po mowie — zbiera POSTPAD_SAMPLES ciszy zeby wyslac
+    // Licznik ciszy po mowie - zbiera POSTPAD_SAMPLES ciszy zeby wyslac
     // segment z zakonczeniem slow.
     let mut silence_tail_samples: usize = 0;
     let mut collecting_silence_tail = false;
 
     let mut chunk_count: u64 = 0;
 
-    /// Oblicza SNR (dB) dla i16 PCM — proxy heurystyka (p90 vs p10 rms frames).
+    /// Oblicza SNR (dB) dla i16 PCM - proxy heurystyka (p90 vs p10 rms frames).
     fn snr_db_from_i16(pcm: &[i16]) -> f32 {
         if pcm.len() < 1600 {
             return 0.0;
@@ -579,7 +579,7 @@ async fn main() -> Result<()> {
                     break;
                 };
 
-                // Gdy bot aktualnie odtwarza TTS, ignorujemy chunk — inaczej
+                // Gdy bot aktualnie odtwarza TTS, ignorujemy chunk - inaczej
                 // echo konferencji zamyka petle feedback: bot mowi -> slyszy siebie -> STT -> TTS.
                 if is_bot_speaking.load(Ordering::Relaxed) {
                     continue;
@@ -606,7 +606,7 @@ async fn main() -> Result<()> {
 
                 match vad_result {
                     VadResult::Speech => {
-                        // Poczatek mowy po ciszy — dolacz pre-pad
+                        // Poczatek mowy po ciszy - dolacz pre-pad
                         if speech_buffer.is_empty() {
                             prepad_buffer.drain_into(&mut speech_buffer);
                         }
@@ -617,7 +617,7 @@ async fn main() -> Result<()> {
                         if speech_buffer.len() >= MAX_SPEECH_SAMPLES {
                             tracing::info!(
                                 buf_samples = speech_buffer.len(),
-                                "Max speech buffer (15s) — force STT"
+                                "Max speech buffer (15s) - force STT"
                             );
                             should_send = true;
                         }
@@ -631,7 +631,7 @@ async fn main() -> Result<()> {
                         silence_tail_samples = chunk.len();
                         tracing::debug!(
                             buf_samples = speech_buffer.len(),
-                            "VAD Transition — zbieram post-pad"
+                            "VAD Transition - zbieram post-pad"
                         );
                     }
                     VadResult::Silence => {
@@ -648,7 +648,7 @@ async fn main() -> Result<()> {
                                 collecting_silence_tail = false;
                             }
                         }
-                        // W przeciwnym razie to cisza przed mowa — nic nie robimy,
+                        // W przeciwnym razie to cisza przed mowa - nic nie robimy,
                         // ring buffer prepad juz kolekcjonuje.
                     }
                 }
@@ -659,9 +659,9 @@ async fn main() -> Result<()> {
                         tracing::debug!(
                             samples = speech_buffer.len(),
                             min = MIN_SEGMENT_SAMPLES,
-                            "Segment za krotki — hold dla kolejnej mowy"
+                            "Segment za krotki - hold dla kolejnej mowy"
                         );
-                        // NIE czyscimy bufora — kolejna faza Speech dolaczy do tego
+                        // NIE czyscimy bufora - kolejna faza Speech dolaczy do tego
                         // (wtedy drugi "start" pomija prepad bo buffer nie jest pusty).
                         collecting_silence_tail = false;
                         silence_tail_samples = 0;
@@ -674,7 +674,7 @@ async fn main() -> Result<()> {
                         tracing::info!(
                             snr_db = snr,
                             samples = speech_buffer.len(),
-                            "Segment odrzucony — za niski SNR"
+                            "Segment odrzucony - za niski SNR"
                         );
                         speech_buffer.clear();
                         collecting_silence_tail = false;
@@ -694,7 +694,7 @@ async fn main() -> Result<()> {
                         "Wysylam segment do Core (tura flow)"
                     );
 
-                    // Kontekst spotkania dla Core — trafia do kontekstu LLM i do
+                    // Kontekst spotkania dla Core - trafia do kontekstu LLM i do
                     // diarization/logow. Roster jest juz zsanityzowany przez
                     // dom_observer; tu tylko jeden atomic load.
                     let mut extra_meta: Vec<(String, String)> = Vec::new();
@@ -731,7 +731,7 @@ async fn main() -> Result<()> {
                         continue;
                     };
                     if client.current_meeting_id().is_none() {
-                        tracing::debug!("brak aktywnego meeting_id — pomijam segment");
+                        tracing::debug!("brak aktywnego meeting_id - pomijam segment");
                         speech_buffer.clear();
                         collecting_silence_tail = false;
                         silence_tail_samples = 0;
@@ -847,10 +847,10 @@ async fn main() -> Result<()> {
                     match turn {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => tracing::warn!("Tura flow nieudana: {:#}", e),
-                        Err(_) => tracing::warn!("Tura flow: timeout 90s — Core nie odpowiada"),
+                        Err(_) => tracing::warn!("Tura flow: timeout 90s - Core nie odpowiada"),
                     }
                     if !transcript_seen.load(Ordering::Relaxed) {
-                        tracing::debug!("Core nie zwrocilo transkryptu — segment pominiety");
+                        tracing::debug!("Core nie zwrocilo transkryptu - segment pominiety");
                     }
                     let answer = std::mem::take(&mut *answer_text.lock());
                     let answer_chars = answer.trim().chars().count();
@@ -891,7 +891,7 @@ async fn main() -> Result<()> {
                     Some(quic_server::MeetingCommand::JoinMeeting { meeting_url, response_tx }) => {
                         tracing::info!(meeting_url = %meeting_url, "Komenda QUIC: dolaczanie do spotkania");
 
-                        // Zamknij stara przegladarke przed uruchomieniem nowej —
+                        // Zamknij stara przegladarke przed uruchomieniem nowej -
                         // inaczej zablokowany user_data_dir lub stare procesy wisza
                         if let Some(mut old_browser) = _chromium.take() {
                             tracing::info!("Zamykam poprzednia instancje Chromium");
@@ -903,7 +903,7 @@ async fn main() -> Result<()> {
                             let _ = old_browser.close().await;
                             let _ = old_browser.wait().await;
                         }
-                        // Zatrzymaj summarizer poprzedniej sesji — nowe spotkanie
+                        // Zatrzymaj summarizer poprzedniej sesji - nowe spotkanie
                         // dostanie swojego z nowym meeting_key. Buffer czyscimy zeby
                         // transkrypty z poprzedniego spotkania nie trafily do promptu.
                         if let Some(h) = summarizer_handle.take() {
@@ -917,9 +917,9 @@ async fn main() -> Result<()> {
                         vad_detector.reset();
 
                         // meeting_id: gdy MeetingManager na hoscie pasuje env MEETING_ID
-                        // (config.meeting_id_override), uzywamy go — dzieki temu router
+                        // (config.meeting_id_override), uzywamy go - dzieki temu router
                         // zapisuje transkrypty pod ta sama sesja ktora manager utworzyl
-                        // w meeting_sessions. Gdy brak env — fallback do uuid (stand-alone
+                        // w meeting_sessions. Gdy brak env - fallback do uuid (stand-alone
                         // tryb, bez host manager).
                         let meeting_id = config
                             .meeting_id_override
@@ -937,7 +937,7 @@ async fn main() -> Result<()> {
                             }
                         }
 
-                        // Bot potwierdza container_spawned przed launch'em — GUI
+                        // Bot potwierdza container_spawned przed launch'em - GUI
                         // rozrozni "host spawnowal kontener" od "bot zaczal join".
                         emit_lifecycle(
                             &router_client_handle,
@@ -966,7 +966,7 @@ async fn main() -> Result<()> {
                                             *slot = Some(p.clone());
                                         }
                                         page = Some(p.clone());
-                                        // Odpal summarizera dla nowej sesji —
+                                        // Odpal summarizera dla nowej sesji -
                                         // meeting_key == meeting_id po stronie routera.
                                         summarizer_handle = spawn_summarizer(
                                             transcript_buffer.clone(),
@@ -1008,12 +1008,12 @@ async fn main() -> Result<()> {
                                         if let Some(ref c) = *client {
                                             c.clear_meeting_id();
                                         }
-                                        let _ = response_tx.send(format!("BLAD: {}", err_msg));
+                                        let _ = response_tx.send(format!("BŁĄD: {}", err_msg));
                                     }
                                 }
                             }
                             Err(e) => {
-                                let err_msg = format!("nie udalo sie uruchomic przegladarki: {}", e);
+                                let err_msg = format!("nie udało się uruchomić przeglądarki: {}", e);
                                 emit_lifecycle(
                                     &router_client_handle,
                                     &meeting_id,
@@ -1025,22 +1025,22 @@ async fn main() -> Result<()> {
                                 if let Some(ref c) = *client {
                                     c.clear_meeting_id();
                                 }
-                                let _ = response_tx.send(format!("BLAD: {}", err_msg));
+                                let _ = response_tx.send(format!("BŁĄD: {}", err_msg));
                             }
                         }
                     }
                     Some(quic_server::MeetingCommand::LeaveMeeting { response_tx }) => {
                         tracing::info!("Komenda QUIC: opuszczanie spotkania");
                         // Najpierw klikamy Leave w Teams zeby konferencja
-                        // dostala BYE/RTCP — bez tego Teams trzyma bota w
+                        // dostala BYE/RTCP - bez tego Teams trzyma bota w
                         // roster przez ~30s po samym docker stop.
                         if let Some(ref p) = page {
                             match browser::click_leave_in_teams(p).await {
                                 Ok(true) => tracing::info!("Klikniete Leave w Teams"),
                                 Ok(false) => tracing::warn!(
-                                    "Leave button niedostepny — zamykam Chromium bez kliku"),
+                                    "Leave button niedostepny - zamykam Chromium bez kliku"),
                                 Err(e) => tracing::warn!(
-                                    "click_leave_in_teams failed: {} — zamykam Chromium", e),
+                                    "click_leave_in_teams failed: {} - zamykam Chromium", e),
                             }
                         }
                         page = None;
@@ -1062,7 +1062,7 @@ async fn main() -> Result<()> {
                         speech_buffer.clear();
                         vad_detector.reset();
 
-                        // Wyczysc meeting_id — nastepne STT beda bez meetingu
+                        // Wyczysc meeting_id - nastepne STT beda bez meetingu
                         {
                             let client = router_client_handle.lock().await;
                             if let Some(ref c) = *client {
@@ -1087,7 +1087,7 @@ async fn main() -> Result<()> {
         // Sprawdz czy autoryzacja nie wygasla
         if let Some(ref p) = page {
             if let Ok(true) = browser::detect_auth_expired(p).await {
-                tracing::error!("Autoryzacja Teams wygasla — koncze sidecar");
+                tracing::error!("Autoryzacja Teams wygasla - koncze sidecar");
                 break;
             }
         }
@@ -1113,15 +1113,15 @@ async fn wait_for_shutdown_signal() -> std::io::Result<()> {
         let mut term = signal(SignalKind::terminate())?;
         let mut intr = signal(SignalKind::interrupt())?;
         tokio::select! {
-            _ = term.recv() => tracing::info!("SIGTERM otrzymany — leave-first shutdown"),
-            _ = intr.recv() => tracing::info!("SIGINT otrzymany — leave-first shutdown"),
+            _ = term.recv() => tracing::info!("SIGTERM otrzymany - leave-first shutdown"),
+            _ = intr.recv() => tracing::info!("SIGINT otrzymany - leave-first shutdown"),
         }
         Ok(())
     }
     #[cfg(not(unix))]
     {
         tokio::signal::ctrl_c().await?;
-        tracing::info!("Ctrl+C otrzymany — leave-first shutdown");
+        tracing::info!("Ctrl+C otrzymany - leave-first shutdown");
         Ok(())
     }
 }

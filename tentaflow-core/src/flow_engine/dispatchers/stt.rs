@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/stt.rs
-// Opis: SttDispatcher — wrapper nad services/stt/runtime.rs::transcribe.
-//       Adapter STT dostaje audio blob, zwraca tekst. Język opcjonalny —
+// Opis: SttDispatcher - wrapper nad services/stt/runtime.rs::transcribe.
+//       Adapter STT dostaje audio blob, zwraca tekst. Język opcjonalny -
 //       silnik może auto-detect (np. Whisper).
 // =============================================================================
 
@@ -22,13 +22,13 @@ pub struct SttRequest {
     /// API request przez flow envelope do backendu (whisper.cpp).
     pub prompt: Option<String>,
     pub temperature: Option<f32>,
-    /// "json" | "text" | "verbose_json" | "srt" | "vtt" — backend gateway.
+    /// "json" | "text" | "verbose_json" | "srt" | "vtt" - backend gateway.
     /// Dla verbose_json adapter wypełnia language/duration/segments na
     /// envelope artifacts.
     pub response_format: Option<String>,
     pub user_id: Option<String>,
     pub user_role: Option<String>,
-    /// §2.5 — server-minted provenance of the flow this call belongs to, copied
+    /// §2.5 - server-minted provenance of the flow this call belongs to, copied
     /// from the node's `ExecutionContext`. Threaded for the same reason as
     /// `flow_depth`: the runtime context the dispatcher builds re-enters the
     /// executor, and an alias resolving onto a flow surface starts THAT flow

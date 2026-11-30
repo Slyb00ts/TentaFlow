@@ -107,7 +107,7 @@ time.sleep(600)
 def check_bridge_does_not_outlive_its_parent(bridge, codex):
     """A bridge holds the account's exclusive lock, so an orphan makes the
     account unstartable on this node until somebody finds the process. Core
-    stops its bridges on the way out; this checks the case it cannot cover — a
+    stops its bridges on the way out; this checks the case it cannot cover - a
     Core killed outright, running no shutdown path at all."""
     with tempfile.TemporaryDirectory(prefix="tf-agent-orphan-", dir="/tmp") as directory:
         root = account_directory(directory, "b" * 64)
@@ -211,7 +211,7 @@ def main():
             # Materialization: Core hands the account's credential to the bridge,
             # which is the only writer of the canonical file. What comes back has
             # to be the same bytes, the same digest, and the provider identity the
-            # material names — that triple is the whole Core-side contract.
+            # material names - that triple is the whole Core-side contract.
             material = json.dumps({"tokens": {"account_id": "acct-42",
                                               "access_token": "at", "refresh_token": "rt"}})
             status, written = request("/account/credential", token, "PUT",

@@ -2,7 +2,7 @@
 # Plik: bench_mlx_qmm.py
 # Opis: Ile trwa w MLX DOKŁADNIE to samo mnożenie, które liczy nasz kernel.
 #       Bez tego „MLX jest szybszy o 5%" nie mówi, czy szybszy jest jego kernel,
-#       czy to my mamy narzut poza mnożeniami — a to dwa różne zadania.
+#       czy to my mamy narzut poza mnożeniami - a to dwa różne zadania.
 # Użycie: ./.venv/bin/python bench_mlx_qmm.py
 # =============================================================================
 
@@ -41,7 +41,7 @@ def main() -> int:
 
         mx.eval(run())
         # `mx.eval` MUSI być w pętli. MLX liczy leniwie, więc bez tego wszystkie
-        # iteracje poza ostatnią są martwym grafem, którego nikt nie wykonuje —
+        # iteracje poza ostatnią są martwym grafem, którego nikt nie wykonuje -
         # pierwsza wersja tego pomiaru pokazała 49 TFLOPS na maszynie o szczycie
         # 3,94, co jest jedynym powodem, dla którego błąd się wydał.
         t0 = time.perf_counter()

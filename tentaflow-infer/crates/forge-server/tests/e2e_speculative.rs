@@ -1,16 +1,16 @@
-// ===== File: e2e_speculative.rs — speculative decoding: exact output + real speedup (SPEC §6) =====
+// ===== File: e2e_speculative.rs - speculative decoding: exact output + real speedup (SPEC §6) =====
 // Ignored by default: needs a CUDA GPU and the local Qwen3-0.6B Q8_0 GGUF at
 // test-models/gguf/qwen3-0.6b-q8_0.gguf. Proves the linear n-gram speculative
 // decode path:
 //   (1) on a repetitive/structured prompt (high acceptance) greedy output with
-//       speculation ON is TOKEN-FOR-TOKEN identical to OFF and FASTER — an exact
+//       speculation ON is TOKEN-FOR-TOKEN identical to OFF and FASTER - an exact
 //       decode accelerator where argmax is unambiguous;
 //   (2) on an ordinary prompt (near-zero acceptance) speculation does NOT
 //       regress throughput (it falls back to single-token decode).
 // Note on exactness: the verify forward uses the batched prefill attention
 // kernel while plain decode uses the split-K decode kernel; the two agree at
-// every high-confidence (sharp-argmax) position — hence bit-identical output on
-// the repetitive workload — but can differ at rare low-bit ties, the same class
+// every high-confidence (sharp-argmax) position - hence bit-identical output on
+// the repetitive workload - but can differ at rare low-bit ties, the same class
 // of nondeterminism ATTN_DECODE_SPLITS already introduces. Long ordinary
 // generations therefore may diverge after such a tie, so identity is asserted
 // only where the task requires it (the repetitive workload).
@@ -197,7 +197,7 @@ fn speculative_is_exact_and_faster_on_repetitive() {
     );
 
     // (1) EXACTNESS on the repetitive workload: identical output (text + token
-    // count) with speculation on vs off — argmax is unambiguous here.
+    // count) with speculation on vs off - argmax is unambiguous here.
     assert_eq!(
         rep_text_off, rep_text_on,
         "repetitive: speculation changed the greedy output"

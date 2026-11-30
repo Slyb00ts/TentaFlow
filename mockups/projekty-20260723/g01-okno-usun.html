@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Potwierdzenie usunięcia (G01)</title>
+<title>TentaFlow - Projekty · Potwierdzenie usunięcia (G01)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
@@ -12,7 +12,7 @@
   .screen-frame { position: relative; }
   .window-backdrop .window { animation: cardIn .24s cubic-bezier(.34,1.56,.64,1); }
 
-  /* okno potwierdzenia — wariant mały + akcent danger */
+  /* okno potwierdzenia - wariant mały + akcent danger */
   .window.confirm { width: min(540px, 94%); }
   .window.danger .window-title .icon { color: var(--danger); }
   .window.warn .window-title .icon { color: var(--warning); }
@@ -171,7 +171,7 @@
 
 
 <!-- =========================================================================
-     G01a — OKNO „Usuń projekt?" (wariant danger) nad listą projektów (P01)
+     G01a - OKNO „Usuń projekt?" (wariant danger) nad listą projektów (P01)
      Bazowy ekran: lista projektów, przyciemniona backdropem okna.
      ========================================================================= -->
 <section class="screen">
@@ -245,7 +245,7 @@
         <!-- Siatka projektów -->
         <div class="proj-grid">
 
-          <!-- Karta 1: menu ⋯ OTWARTE — stąd uruchomiono G01 -->
+          <!-- Karta 1: menu ⋯ OTWARTE - stąd uruchomiono G01 -->
           <div class="proj-card"><!-- otwiera: P03 -->
             <div class="pc-top">
               <div class="pc-ico"><svg><use href="#i-folder"/></svg></div>
@@ -371,7 +371,7 @@
 
           <div class="banner err" style="margin-bottom:16px;">
             <svg class="icon"><use href="#i-alert"/></svg>
-            <div class="b-text">Operacja jest <b>nieodwracalna</b>. Usuwasz cały projekt wraz z danymi wszystkich modułów — nie da się tego cofnąć ani odzyskać z kosza.</div>
+            <div class="b-text">Operacja jest <b>nieodwracalna</b>. Usuwasz cały projekt wraz z danymi wszystkich modułów - nie da się tego cofnąć ani odzyskać z kosza.</div>
           </div>
 
           <div class="del-label">Zostanie trwale skasowane</div>
@@ -435,7 +435,7 @@
 
 
 <!-- =========================================================================
-     G01b — OKNO „Usuń przypadek testowy?" nad listą przypadków (T01)
+     G01b - OKNO „Usuń przypadek testowy?" nad listą przypadków (T01)
      Wariant: przypadek MA powiązane wyniki → zostanie oznaczony jako deprecated
      zamiast trwałego usunięcia (zachowanie śladu audytowego).
      ========================================================================= -->
@@ -563,7 +563,7 @@
             <tbody>
               <tr>
                 <td><span class="row-cb"></span></td>
-                <td class="tc-title"><span class="tc-id">TC-011</span>Logowanie — poprawne dane</td>
+                <td class="tc-title"><span class="tc-id">TC-011</span>Logowanie - poprawne dane</td>
                 <td><span class="chip info">api</span></td>
                 <td><span class="prio P2">P2</span></td>
                 <td><div class="tag-chips"><span class="chip">auth</span><span class="chip">smoke</span></div></td>
@@ -579,7 +579,7 @@
               </tr>
               <tr>
                 <td><span class="row-cb"></span></td>
-                <td class="tc-title"><span class="tc-id">TC-012</span>Rejestracja B2B — walidacja NIP</td>
+                <td class="tc-title"><span class="tc-id">TC-012</span>Rejestracja B2B - walidacja NIP</td>
                 <td><span class="chip accent">ui</span></td>
                 <td><span class="prio P1">P1</span></td>
                 <td><div class="tag-chips"><span class="chip">rejestracja</span></div></td>
@@ -595,7 +595,7 @@
               </tr>
               <tr>
                 <td><span class="row-cb"></span></td>
-                <td class="tc-title"><span class="tc-id">TC-013</span>Koszyk — przeliczenie rabatu</td>
+                <td class="tc-title"><span class="tc-id">TC-013</span>Koszyk - przeliczenie rabatu</td>
                 <td><span class="chip">manual</span></td>
                 <td><span class="prio P1">P1</span></td>
                 <td><div class="tag-chips"><span class="chip">koszyk</span><span class="chip">rabaty</span></div></td>
@@ -609,10 +609,10 @@
                   </div>
                 </td>
               </tr>
-              <!-- Wiersz z OTWARTYM menu ⋯ — stąd uruchomiono G01b -->
+              <!-- Wiersz z OTWARTYM menu ⋯ - stąd uruchomiono G01b -->
               <tr style="background:var(--bg-card)">
                 <td><span class="row-cb on"></span></td>
-                <td class="tc-title"><span class="tc-id">TC-014</span>Checkout — płatność kartą</td>
+                <td class="tc-title"><span class="tc-id">TC-014</span>Checkout - płatność kartą</td>
                 <td><span class="chip accent">ui</span></td>
                 <td><span class="prio P1">P1</span></td>
                 <td><div class="tag-chips"><span class="chip">checkout</span><span class="chip">płatności</span></div></td>
@@ -657,7 +657,7 @@
                 <td><div class="tag-chips"><span class="chip">eksport</span></div></td>
                 <td><span class="status-pill idle">draft</span></td>
                 <td><span class="origin-ico" title="utworzone ręcznie"><svg class="icon"><use href="#i-eye"/></svg></span></td>
-                <td class="text-3">—</td>
+                <td class="text-3">-</td>
                 <td>
                   <div class="row-actions">
                     <button class="btn btn-sm btn-ghost" title="Edytuj"><svg class="icon"><use href="#i-edit"/></svg></button>
@@ -685,7 +685,7 @@
           <div class="del-target">
             <div class="dt-ico" style="background:var(--bg-3);color:var(--accent-2)"><svg><use href="#i-clipboard"/></svg></div>
             <div>
-              <div class="dt-name">TC-014 · Checkout — płatność kartą</div>
+              <div class="dt-name">TC-014 · Checkout - płatność kartą</div>
               <div class="dt-sub">ui (Playwright) · P1 · zatwierdzony · w 2 zestawach</div>
             </div>
           </div>

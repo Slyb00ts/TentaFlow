@@ -1,5 +1,5 @@
 // =============================================================================
-// File: gpu_topology.rs — host GPU interconnect topology and the NCCL_P2P_LEVEL
+// File: gpu_topology.rs - host GPU interconnect topology and the NCCL_P2P_LEVEL
 // auto-tuning decision shared by the native and docker multi-GPU deploy paths.
 // =============================================================================
 
@@ -12,17 +12,17 @@ use super::LogSink;
 /// (`NV#` collapsed to NVLink). The NCCL decision reduces it via `is_remote`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Link {
-    /// `NV#` — NVLink; NCCL already picks the right transport, never override.
+    /// `NV#` - NVLink; NCCL already picks the right transport, never override.
     NvLink,
-    /// `PIX` — same PCIe switch.
+    /// `PIX` - same PCIe switch.
     Pix,
-    /// `PXB` — multiple PCIe bridges, no host bridge crossing.
+    /// `PXB` - multiple PCIe bridges, no host bridge crossing.
     Pxb,
-    /// `PHB` — same host bridge; NCCL's default P2P level still covers it.
+    /// `PHB` - same host bridge; NCCL's default P2P level still covers it.
     Phb,
-    /// `NODE` — crosses PCIe host bridges within one NUMA node.
+    /// `NODE` - crosses PCIe host bridges within one NUMA node.
     Node,
-    /// `SYS` — crosses the QPI/UPI link between NUMA nodes.
+    /// `SYS` - crosses the QPI/UPI link between NUMA nodes.
     Sys,
     Unknown,
 }
@@ -58,7 +58,7 @@ impl Link {
     }
 
     /// `NODE` / `SYS`: NCCL disables P2P by default here even though the driver
-    /// can route it — the only classes where `NCCL_P2P_LEVEL=SYS` helps.
+    /// can route it - the only classes where `NCCL_P2P_LEVEL=SYS` helps.
     fn is_remote(self) -> bool {
         matches!(self, Link::Node | Link::Sys)
     }
@@ -222,7 +222,7 @@ impl Decision {
 /// NCCL's default P2P level stops at PHB, so on multi-socket hosts a pair reached
 /// over NODE/SYS silently falls back to host-staged copies even when the driver
 /// reports P2P as available; raising the level restores direct transfers there.
-/// NVLink anywhere in the set means NCCL already has the best path — do nothing.
+/// NVLink anywhere in the set means NCCL already has the best path - do nothing.
 pub fn nccl_p2p_level_for(topo: &GpuTopology, gpu_ids: &[u32]) -> Decision {
     let mut ids: Vec<u32> = gpu_ids.to_vec();
     ids.sort_unstable();
@@ -269,7 +269,7 @@ pub fn engine_uses_nccl(engine_id: &str) -> bool {
         || id.starts_with("tensorrt-llm")
 }
 
-/// Host topology probed once per process — PCIe/NVLink wiring does not change
+/// Host topology probed once per process - PCIe/NVLink wiring does not change
 /// at runtime. `None` when `nvidia-smi` is missing or the matrix has no GPUs.
 pub fn host_topology() -> Option<&'static GpuTopology> {
     static TOPO: OnceLock<Option<GpuTopology>> = OnceLock::new();
@@ -354,7 +354,7 @@ fn join_ids(ids: &[u32]) -> String {
 }
 
 /// Parses wizard `gpu_ids` (numbers or numeric strings) into host indices.
-/// Non-numeric entries are dropped — the topology is keyed by nvidia-smi index.
+/// Non-numeric entries are dropped - the topology is keyed by nvidia-smi index.
 pub fn parse_gpu_indices<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<u32> {
     ids.into_iter()
         .filter_map(|s| s.trim().parse::<u32>().ok())

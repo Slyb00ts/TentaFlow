@@ -1,4 +1,4 @@
-// ===== File: agent_exec_tests.rs — agent steps: execution, slot classes and restart adoption =====
+// ===== File: agent_exec_tests.rs - agent steps: execution, slot classes and restart adoption =====
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

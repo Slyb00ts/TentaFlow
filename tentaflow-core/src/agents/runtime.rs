@@ -1,4 +1,4 @@
-// ===== File: agents/runtime.rs — what an agent RUNS on (`agents.runtime_json`) =====
+// ===== File: agents/runtime.rs - what an agent RUNS on (`agents.runtime_json`) =====
 //
 // An agent is either a model prompt loop (`kind = "llm"`, everything that
 // existed before migration 156) or a CLI application driven through a provider
@@ -10,14 +10,14 @@
 //   {"kind":"cli","engine":"codex","account":{"mode":"user"}}
 //
 // `mode = "user"` resolves the account of whoever is RUNNING the agent, at every
-// run, from the run's `AgentPrincipal` — which is why it cannot name an account
+// run, from the run's `AgentPrincipal` - which is why it cannot name an account
 // here, and why naming one is refused rather than ignored. It never falls back
 // to a global account: a run with no user account is a refusal the console turns
 // into "connect your account", not a silent switch to somebody else's
 // subscription.
 //
 // Nothing in here checks GRANTS. A grant can be added after the agent is saved,
-// and an agent whose account lost its grant is still a valid agent — the
+// and an agent whose account lost its grant is still a valid agent - the
 // refusal belongs to the run, not to the definition.
 
 use anyhow::{anyhow, Result};
@@ -51,7 +51,7 @@ pub enum AccountBinding {
     User,
 }
 
-/// `agents.runtime_json` for a plain LLM agent — the column default, and what a
+/// `agents.runtime_json` for a plain LLM agent - the column default, and what a
 /// caller that says nothing about a runtime means.
 pub const LLM_RUNTIME_JSON: &str = r#"{"kind":"llm"}"#;
 

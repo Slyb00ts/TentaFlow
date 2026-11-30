@@ -1,4 +1,4 @@
-// ===== File: tests/golden_circuits.rs — analytic golden states and the dense-matrix cross check =====
+// ===== File: tests/golden_circuits.rs - analytic golden states and the dense-matrix cross check =====
 
 mod common;
 

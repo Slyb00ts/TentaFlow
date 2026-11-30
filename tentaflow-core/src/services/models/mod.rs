@@ -1,7 +1,7 @@
 // =============================================================================
 // File: services/models/mod.rs
 // Alias domain logic invoked from binary RPC handlers in `dispatch::handlers`.
-// The unified mesh-model view used to live here too — that role is now served
+// The unified mesh-model view used to live here too - that role is now served
 // by `services::catalog::CatalogProvider`, which `/v1/models`, `catalog.list`,
 // and the GUI all share.
 // =============================================================================
@@ -119,11 +119,11 @@ mod tests {
     #[test]
     fn create_alias_rejects_alias_of_alias() {
         let db = fresh_db();
-        // Stage 1 — primary alias: smart-chat → llama-cpp model.
+        // Stage 1 - primary alias: smart-chat → llama-cpp model.
         create_alias(&db, "smart-chat", "qwen-base", None, None)
             .expect("primary alias should be created");
 
-        // Stage 2 — try to chain: meta → smart-chat. Must fail.
+        // Stage 2 - try to chain: meta → smart-chat. Must fail.
         let err = create_alias(&db, "meta", "smart-chat", None, None)
             .expect_err("alias-of-alias must be rejected");
         let msg = format!("{err}");
@@ -156,7 +156,7 @@ mod tests {
         );
     }
 
-    /// R6.P1: an inbound chain — `child → real-model` already exists
+    /// R6.P1: an inbound chain - `child → real-model` already exists
     /// active, then someone tries to register `real-model` itself as an
     /// active alias. Outbound check on the new row passes (its target
     /// is a real model), but the runtime now sees a two-step chain.
@@ -218,7 +218,7 @@ mod tests {
 
         // 2. While `child` is parked, register a new active alias under
         //    the name `real-model`. Now reactivating `child` would point
-        //    at an alias — chain.
+        //    at an alias - chain.
         create_model_alias_with_chain_check(&db, "real-model", "actual-backend", None, None)
             .expect("create alias under what was a model name");
 
@@ -235,7 +235,7 @@ mod tests {
         let _ = child_id;
     }
 
-    /// Update path mirrors create — repointing an existing alias at
+    /// Update path mirrors create - repointing an existing alias at
     /// another alias is forbidden.
     #[test]
     fn update_alias_rejects_alias_of_alias() {

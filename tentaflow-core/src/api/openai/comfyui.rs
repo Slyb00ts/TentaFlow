@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use tracing::{debug, warn};
 
 /// Maksymalna liczba obrazow na jeden request. ComfyUI generuje batch w jednym
-/// przebiegu KSamplera, ale duzy batch latwo wysyca VRAM — limit chroni przed
+/// przebiegu KSamplera, ale duzy batch latwo wysyca VRAM - limit chroni przed
 /// przypadkowym DoS na pojedynczy GPU.
 pub const MAX_IMAGES: u32 = 8;
 
@@ -23,7 +23,7 @@ pub const MAX_IMAGES: u32 = 8;
 /// override w configu serwisu. SD1.5 to preset `sd-1-5` z manifestu comfyui.
 const DEFAULT_CHECKPOINT: &str = "v1-5-pruned-emaonly.safetensors";
 
-/// Parametry pojedynczego text2img — wszystko juz zwalidowane przez handler.
+/// Parametry pojedynczego text2img - wszystko juz zwalidowane przez handler.
 pub struct Text2ImgParams {
     pub prompt: String,
     pub negative_prompt: String,
@@ -42,7 +42,7 @@ pub struct Text2ImgParams {
     pub checkpoint: Option<String>,
 }
 
-/// Blad klienta ComfyUI — zwracany do handlera, ktory mapuje go na odpowiedz
+/// Blad klienta ComfyUI - zwracany do handlera, ktory mapuje go na odpowiedz
 /// OpenAI error.
 #[derive(Debug)]
 pub enum ComfyError {
@@ -64,7 +64,7 @@ impl std::fmt::Display for ComfyError {
     }
 }
 
-/// Odpowiedz `/prompt` — interesuje nas tylko `prompt_id`.
+/// Odpowiedz `/prompt` - interesuje nas tylko `prompt_id`.
 #[derive(Deserialize)]
 struct PromptResponse {
     prompt_id: String,
@@ -74,7 +74,7 @@ struct PromptResponse {
 pub struct ComfyClient {
     base: String,
     http: reqwest::Client,
-    /// Identyfikator klienta wysylany do ComfyUI w `/prompt` — pozwala
+    /// Identyfikator klienta wysylany do ComfyUI w `/prompt` - pozwala
     /// powiazac kolejkowane zadanie z tym requestem w historii.
     client_id: String,
 }
@@ -97,7 +97,7 @@ impl ComfyClient {
 
     /// Pelny przebieg text2img: rozwiaz checkpoint, zbuduj workflow, zakolejkuj,
     /// odczekaj na wynik, sciagnij bajty kazdego obrazu (PNG). Zwraca wektor
-    /// bajtow — po jednym wpisie na obraz (zgodnie z `batch_size`).
+    /// bajtow - po jednym wpisie na obraz (zgodnie z `batch_size`).
     pub async fn text2img(&self, params: &Text2ImgParams) -> Result<Vec<Vec<u8>>, ComfyError> {
         let checkpoint = self.resolve_checkpoint(params.checkpoint.as_deref()).await;
         debug!(checkpoint = %checkpoint, "ComfyUI text2img: wybrany checkpoint");
@@ -118,7 +118,7 @@ impl ComfyClient {
             if let Some(images) = self.poll_history(&prompt_id).await? {
                 if images.is_empty() {
                     return Err(ComfyError::Backend(
-                        "workflow zakonczony bez obrazow na wyjsciu".to_string(),
+                        "workflow zakończony bez obrazów na wyjściu".to_string(),
                     ));
                 }
                 let mut out = Vec::with_capacity(images.len());
@@ -145,12 +145,12 @@ impl ComfyClient {
             Ok(names) => match names.into_iter().next() {
                 Some(first) => first,
                 None => {
-                    warn!("ComfyUI nie zglosil zadnego checkpointu — uzywam domyslnego");
+                    warn!("ComfyUI nie zglosil zadnego checkpointu - uzywam domyslnego");
                     DEFAULT_CHECKPOINT.to_string()
                 }
             },
             Err(e) => {
-                warn!("ComfyUI /object_info nieosiagalne ({e}) — uzywam domyslnego checkpointu");
+                warn!("ComfyUI /object_info nieosiagalne ({e}) - uzywam domyslnego checkpointu");
                 DEFAULT_CHECKPOINT.to_string()
             }
         }
@@ -217,7 +217,7 @@ impl ComfyClient {
         let parsed: PromptResponse = resp
             .json()
             .await
-            .map_err(|e| ComfyError::Backend(format!("niepoprawna odpowiedz /prompt: {e}")))?;
+            .map_err(|e| ComfyError::Backend(format!("niepoprawna odpowiedź /prompt: {e}")))?;
         Ok(parsed.prompt_id)
     }
 
@@ -258,7 +258,7 @@ impl ComfyClient {
         {
             if status_str == "error" {
                 return Err(ComfyError::Backend(format!(
-                    "wykonanie workflow nie powiodlo sie: {}",
+                    "wykonanie workflow nie powiodło się: {}",
                     entry.get("status").cloned().unwrap_or(Value::Null)
                 )));
             }

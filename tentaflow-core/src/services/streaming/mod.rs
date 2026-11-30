@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/streaming/mod.rs — per-camera bounded broadcast bus
+// File: services/streaming/mod.rs - per-camera bounded broadcast bus
 // =============================================================================
 //
 // Fan-out of camera frames to subscribed consumers. Each subscriber owns a

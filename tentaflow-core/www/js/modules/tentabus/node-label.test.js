@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/node-label.test.js — how a node is named on every screen =====
+// ===== File: modules/tentabus/node-label.test.js - how a node is named on every screen =====
 
 import './_test-setup.js';
 import { test } from 'node:test';

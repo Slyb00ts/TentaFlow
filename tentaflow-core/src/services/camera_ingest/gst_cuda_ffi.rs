@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/gst_cuda_ffi.rs — zero-copy NVDEC CUDA buffer map
+// File: services/camera_ingest/gst_cuda_ffi.rs - zero-copy NVDEC CUDA buffer map
 // =============================================================================
 //
 // Hand-rolled FFI to borrow the DEVICE NV12 surface an `nvh26Xdec` element
@@ -9,9 +9,9 @@
 //
 //   * `gst_buffer_peek_memory(buf, 0)` → the single `GstMemory` backing the
 //     decoded frame (nvcodec packs NV12 Y+UV into ONE allocation at plane
-//     offsets — planar-split buffers make the single-memory map fail and the
+//     offsets - planar-split buffers make the single-memory map fail and the
 //     caller falls back to the host-download path).
-//   * `gst_memory_map(mem, &info, GST_MAP_READ [| GST_MAP_WRITE] | GST_MAP_CUDA)` — the magic
+//   * `gst_memory_map(mem, &info, GST_MAP_READ [| GST_MAP_WRITE] | GST_MAP_CUDA)` - the magic
 //     `GST_MAP_CUDA = GST_MAP_FLAG_LAST << 1 = 0x20000` flag makes GstCudaMemory
 //     hand back the raw `CUdeviceptr` in `info.data` (mapping WITHOUT it copies
 //     to host, which is exactly what we are avoiding). A non-CUDA memory rejects
@@ -19,7 +19,7 @@
 //     the decoded surface in place) additionally tells GstCudaMemory that the
 //     device copy is now the authoritative one, so a later host map downloads
 //     the edited pixels instead of a stale host mirror.
-//   * `cudaPointerGetAttributes` validates the pointer lives on CUDA DEVICE 0 —
+//   * `cudaPointerGetAttributes` validates the pointer lives on CUDA DEVICE 0 -
 //     the same device ORT's CUDA/TRT execution provider runs on. nvcodec and ORT
 //     both bind device 0's CUDA *primary* context, so a device-0 device pointer
 //     is dereferenceable by our fused kernel and by ORT `from_raw`. A pointer on
@@ -35,7 +35,7 @@
 // live. `Drop` unmaps. The caller MUST keep the `GstBuffer` referenced (it holds
 // a decode surface from the decoder's finite pool) for the whole time it reads
 // the pointer, and drop the map only after every kernel that reads or writes it
-// has completed on its stream — see `preprocess_nv12_device_gpu`. For a WRITE
+// has completed on its stream - see `preprocess_nv12_device_gpu`. For a WRITE
 // map the buffer must also be exclusively owned by the caller (writable in the
 // refcount sense and not aliasing a decoder reference surface): GStreamer does
 // not stop another holder of the same memory from reading it mid-edit.
@@ -56,12 +56,12 @@ use std::os::raw::{c_int, c_void};
 use gstreamer as gst;
 use gstreamer_video as gst_video;
 
-/// `GST_MAP_CUDA` — the GstCudaMemory map flag (`GST_MAP_FLAG_LAST << 1`). Not in
+/// `GST_MAP_CUDA` - the GstCudaMemory map flag (`GST_MAP_FLAG_LAST << 1`). Not in
 /// gstreamer-sys (it is defined by the out-of-tree `gstcuda` plugin), so we
 /// derive it from the exported `GST_MAP_FLAG_LAST` the same way the C header does.
 const GST_MAP_CUDA: u32 = (gst::ffi::GST_MAP_FLAG_LAST as u32) << 1;
 
-/// `cudaMemoryType::cudaMemoryTypeDevice` — a pointer backed by GPU device memory.
+/// `cudaMemoryType::cudaMemoryTypeDevice` - a pointer backed by GPU device memory.
 const CUDA_MEMORY_TYPE_DEVICE: c_int = 2;
 
 /// Runtime-API pointer-attributes query (cudart, already linked by the GPU
@@ -86,19 +86,19 @@ extern "C" {
     fn cudaPointerGetAttributes(attr: *mut CudaPointerAttributes, ptr: *const c_void) -> c_int;
 }
 
-/// Why a zero-copy map could not be used for this frame — every variant routes
+/// Why a zero-copy map could not be used for this frame - every variant routes
 /// the caller to the guaranteed host-download fallback (a camera never breaks).
 #[derive(Debug)]
 pub enum CudaMapError {
     /// Buffer had no `GstMemory` (should never happen for a decoded frame).
     NoMemory,
-    /// `gst_memory_map(GST_MAP_CUDA)` failed — the memory is not GstCudaMemory
+    /// `gst_memory_map(GST_MAP_CUDA)` failed - the memory is not GstCudaMemory
     /// (e.g. the decoder handed host memory, or a build without gstcuda).
     NotCudaMemory,
     /// Mapped device pointer was null.
     NullPointer,
     /// `cudaPointerGetAttributes` failed or the pointer is not device-0 device
-    /// memory (`device`, `type_`) — cross-device deref would be unsafe.
+    /// memory (`device`, `type_`) - cross-device deref would be unsafe.
     WrongDevice {
         device: i32,
         memory_type: i32,
@@ -107,7 +107,7 @@ pub enum CudaMapError {
     /// The frame is not a 2-plane NV12 surface we can describe.
     UnexpectedLayout,
     /// `gst_cuda_memory_sync` is not available (no libgstcuda) or the wait on the
-    /// decoder's stream failed — the surface may still be mid-decode.
+    /// decoder's stream failed - the surface may still be mid-decode.
     SyncUnavailable,
 }
 
@@ -193,7 +193,7 @@ impl<'a> Drop for CudaNv12Map<'a> {
 /// written. The borrow is shared (`&BufferRef`) even for `write = true` because
 /// the edit happens in device memory the Rust borrow checker cannot see; the
 /// caller guarantees exclusive ownership of the buffer for a write map.
-/// `gst_cuda_memory_sync` from libgstcuda — the library nvcodec itself links, so
+/// `gst_cuda_memory_sync` from libgstcuda - the library nvcodec itself links, so
 /// it is present wherever NVDEC surfaces exist. Resolved once.
 fn gst_cuda_memory_sync_fn() -> Option<unsafe extern "C" fn(*mut gst::ffi::GstMemory)> {
     type SyncFn = unsafe extern "C" fn(*mut gst::ffi::GstMemory);
@@ -275,7 +275,7 @@ pub fn map_nv12_device<'a>(
     // A CUDA map does not wait for the decoder: NVDEC writes the surface
     // asynchronously on nvcodec's stream. `gst_cuda_memory_sync` waits for THAT
     // stream only (a no-op when nothing is pending), where a device-wide sync would
-    // also wait for every other model, camera and encoder on the GPU — with a busy
+    // also wait for every other model, camera and encoder on the GPU - with a busy
     // GPU that one wait made each anonymized frame as slow as all of them together.
     if !sync_decoder_stream(mem) {
         unsafe { gst::ffi::gst_memory_unmap(mem, &mut map_info) };

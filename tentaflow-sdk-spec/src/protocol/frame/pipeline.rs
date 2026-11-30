@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/pipeline.rs — send / receive transform pipeline (UFP/2 §7.1)
+// File: protocol/frame/pipeline.rs - send / receive transform pipeline (UFP/2 §7.1)
 // Purpose: orchestrate the canonical transform order across compression,
 // encryption, and signing. This is the single function callers SHOULD use
 // to prepare a non-fragmented envelope for transmission, and the single
@@ -54,7 +54,7 @@ pub struct ReceiveCrypto<'a> {
 ///
 /// Pre-conditions:
 /// - `envelope.body` already holds the CBOR-encoded payload bytes (caller
-///   responsibility — pipeline does not generate the payload).
+///   responsibility - pipeline does not generate the payload).
 /// - Feature flags are set correctly: `IS_COMPRESSED`, `IS_ENCRYPTED`,
 ///   `IS_SIGNED` reflect what the caller WANTS to apply.
 /// - For `IS_ENCRYPTED`: `crypto.aead_key` and `crypto.nonce_counter` MUST
@@ -64,7 +64,7 @@ pub struct ReceiveCrypto<'a> {
 ///   already carry `kind` ∈ {NodeIdentity, UserIdentity} with `subject_id`
 ///   matching the signing key's public key.
 /// - `IS_FRAGMENT` MUST be 0 (fragmentation is the caller's responsibility
-///   after this pipeline completes — see 4c1e).
+///   after this pipeline completes - see 4c1e).
 ///
 /// On success the envelope is ready for canonical CBOR encoding and wire
 /// transmission. On failure the envelope's body MAY be in a partially-
@@ -119,7 +119,7 @@ pub fn send_envelope_pipeline(
 ///
 /// Steps applied (the fragment gate is unconditional; remaining steps run
 /// only when the corresponding flag is set):
-/// 1. `IS_FRAGMENT=1`: REJECT immediately — fragmentation reassembly is the
+/// 1. `IS_FRAGMENT=1`: REJECT immediately - fragmentation reassembly is the
 ///    caller's responsibility (see 4c1e). Non-fragmented pipeline only.
 /// 2. `IS_SIGNED=1`: verify Ed25519 signature (§6.3). Reject on failure.
 /// 3. `IS_ENCRYPTED=1`: AEAD-decrypt body in place.
@@ -482,7 +482,7 @@ mod tests {
         )
         .unwrap();
 
-        // Tamper signature only — pipeline must reject at step 1 (sig verify),
+        // Tamper signature only - pipeline must reject at step 1 (sig verify),
         // before wasting work on AEAD decrypt.
         let mut bad_sig = env.auth.signature.unwrap();
         bad_sig[0] ^= 0x01;

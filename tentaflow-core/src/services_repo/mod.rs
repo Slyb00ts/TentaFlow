@@ -1,4 +1,4 @@
-// ============ File: services_repo/mod.rs — repository over services / model_registry / deployments ============
+// ============ File: services_repo/mod.rs - repository over services / model_registry / deployments ============
 
 pub mod deployments;
 pub mod models;

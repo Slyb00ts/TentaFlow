@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: components/tf-bar-chart.js
-// Opis: Wykres słupkowy SVG (BarChart 0x0217) — orientacje vertical/
-// horizontal, stacking none/stacked/percent — oraz tryb pojedynczego paska
+// Opis: Wykres słupkowy SVG (BarChart 0x0217) - orientacje vertical/
+// horizontal, stacking none/stacked/percent - oraz tryb pojedynczego paska
 // segmentowego (StackedBar 0x021A) jako mode='single'. Dziedziczy layout/
 // legendę z TfCartesianChart (tf-line-chart.js).
 //
-// Tryb wykresu (mode='chart', domyślny) — kontrakt jak tf-line-chart:
+// Tryb wykresu (mode='chart', domyślny) - kontrakt jak tf-line-chart:
 //   `series` Array<{id, name, tone, showInLegend, points: [{x, y}]}>,
 //   `xAxis`/`yAxis`, `legend`, `tooltip`, `crosshair`, `animate`, `narrow`,
 //   `orientation`: 'vertical'|'horizontal', `stacking`: 'none'|'stacked'|'percent',
@@ -14,12 +14,13 @@
 //   zaokrąglonym szczytem, niższe segmenty i słupki poziome to <rect>.
 //   Event 'series-toggle' detail {series_id, hidden}, 'point-hover'.
 //
-// Tryb mode='single' (StackedBar) — jeden poziomy pasek 100% szerokości:
+// Tryb mode='single' (StackedBar) - jeden poziomy pasek 100% szerokości:
 //   `segments`: Array<{id: string, label: string, value: number, tone}>,
 //   `total`: number (>0; 0 = pasek pusty), `showLegend`, `showPercentages`,
 //   `height`. Overflow ponad total jest przycinany.
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import {
   SVG_NS, TfCartesianChart, BAR_STAGGER_MS,
   computeDomains, scaleY, applyNarrow, generateLinearTicks,
@@ -27,7 +28,7 @@ import {
 } from './tf-line-chart.js';
 
 const BAR_GROUP_PADDING_FRACTION = 0.3;  // padding between category groups
-const DEFAULT_MAX_BAR_WIDTH = 34;        // px — keeps sparse charts readable
+const DEFAULT_MAX_BAR_WIDTH = 34;        // px - keeps sparse charts readable
 const BAR_TOP_RADIUS = 3;
 
 /// Path of a bar whose top corners are rounded (radius capped by size).
@@ -38,7 +39,7 @@ export function roundedTopBarPath(x, y, w, h, radius = BAR_TOP_RADIUS) {
   return `M${x},${y1}V${y + r}Q${x},${y} ${x + r},${y}H${x1 - r}Q${x1},${y} ${x1},${y + r}V${y1}Z`;
 }
 
-/// Scales a value along the value axis (linear/log) to pixels — used in
+/// Scales a value along the value axis (linear/log) to pixels - used in
 /// horizontal layout where X carries the value.
 function scaleAlongValueAxis(value, axis, domain, p0, p1) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
@@ -81,7 +82,7 @@ class TfBarChart extends TfCartesianChart {
   _hostClasses() {
     return ['tf-chart--bar', `tf-chart--orientation-${this._orientation}`, `tf-chart--stacking-${this._stacking}`];
   }
-  _ariaLabel() { return 'Bar chart'; }
+  _ariaLabel() { return I18n.t('components.chart_bar'); }
   _tooltipShowsTotal() { return this._stacking === 'stacked'; }
   _formatXLabel(x) { return String(x); }
   _hoverAxis() { return this._orientation === 'horizontal' ? 'y' : 'x'; }
@@ -336,7 +337,7 @@ class TfBarChart extends TfCartesianChart {
     const barWrap = document.createElement('div');
     barWrap.classList.add('tf-stacked-bar__bar');
     barWrap.setAttribute('role', 'img');
-    barWrap.setAttribute('aria-label', 'Stacked bar');
+    barWrap.setAttribute('aria-label', I18n.t('components.chart_stacked_bar'));
     barWrap.style.height = `${this._height}px`;
 
     let legendEl = null;

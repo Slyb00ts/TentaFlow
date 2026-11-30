@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/prompts_impl.rs
-// Opis: PromptsImpl — wrapper nad SharedPromptRegistry. Adapter widzi tylko
+// Opis: PromptsImpl - wrapper nad SharedPromptRegistry. Adapter widzi tylko
 //       `get_prompt(key, locale)`, registry żyje dalej w ServiceManager bez
 //       zmian. Locale jest dziś no-op (rejestr nie ma wariantów per locale);
 //       gdy dochodzą warianty, suffix budowany w tym wrapperze.

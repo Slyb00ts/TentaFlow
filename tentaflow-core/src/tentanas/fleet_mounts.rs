@@ -1,9 +1,9 @@
 // =============================================================================
-// File: tentanas/fleet_mounts.rs — a share of one node, available on every
+// File: tentanas/fleet_mounts.rs - a share of one node, available on every
 //       node (plan-02 §5.4, "Dostępność na całej flocie").
 //
 // WHY EVERY FLEET MOUNT IS NFS, WHATEVER THE SHARE'S OWN PROTOCOL IS:
-// mounting an SMB share needs a credential on the CLIENT — a password that
+// mounting an SMB share needs a credential on the CLIENT - a password that
 // would have to be generated, stored, replicated to every node and rotated,
 // which is exactly the secret distribution the app is built to avoid (§3.4:
 // nothing secret ever enters the Sync Ledger). An NFS export authorizes by
@@ -11,7 +11,7 @@
 // publishes its own, and the source node's export names exactly those. So a
 // share marked "mount on every node" gets an extra app-managed export line
 // restricted to the fleet, and every other node mounts it read-write under
-// `/mnt/tentanas/<name>` — no credential is created, distributed or stored.
+// `/mnt/tentanas/<name>` - no credential is created, distributed or stored.
 //
 // DESIRED STATE AND STATUS travel as synced `addon_config` rows, the same
 // per-node registry pattern as the platform's `__node_status/<node_id>`:
@@ -21,7 +21,7 @@
 //   __addr/<node_id>                             a node's own LAN addresses
 //
 // One key per writer, so there are no last-writer-wins collisions, and the
-// rows go with the instance's config partition — an offline node still shows
+// rows go with the instance's config partition - an offline node still shows
 // its last known mount state. The uninstall cascade drops them with the rest
 // of the instance's scoped tables; a deleted share purges its own.
 //
@@ -32,19 +32,19 @@
 //
 //   * ONLY SHARES MARKED "MOUNT ON EVERY NODE" ARE PUBLISHED. A share the
 //     owner kept to its own node used to travel fleet-wide with its name
-//     and path for nothing — nobody mounts it. It no longer leaves the node.
+//     and path for nothing - nobody mounts it. It no longer leaves the node.
 //   * A PUBLISHED ROW STILL CARRIES THE NAME AND THE PATH, because the
 //     mounting node cannot do without them: the mountpoint the product
 //     promises is `/mnt/tentanas/<name>`, and `mount` needs the export path.
 //     There is no fleet secret to seal them with (§3.4 forbids distributing
 //     one). What stays visible is what the owner chose to put on every
-//     node's filesystem anyway — the name is a directory on every host.
+//     node's filesystem anyway - the name is a directory on every host.
 //   * THE ROW CARRIES `owner_org`, an organisation ID (never a name). The
 //     fleet-mount list shows the caller's organisation's rows only, and the
 //     retry refuses another organisation's share with the answer a missing
 //     one gets. A row without an owner (a peer that predates the field, or
-//     a share published a moment ago) belongs to nobody: it is mounted —
-//     that is node work — but listed to no tenant.
+//     a share published a moment ago) belongs to nobody: it is mounted -
+//     that is node work - but listed to no tenant.
 // =============================================================================
 
 use std::collections::BTreeMap;
@@ -75,7 +75,7 @@ const MOUNT_TIMEOUT: Duration = Duration::from_secs(60);
 pub struct SharePublication {
     pub name: String,
     pub protocol: String,
-    /// The path on the SOURCE node — what the UI shows as the share's origin.
+    /// The path on the SOURCE node - what the UI shows as the share's origin.
     pub source_path: String,
     /// The path a client passes to `mount`. Identical to `source_path` today
     /// (NFSv4 exports the real path); it is a separate field because the
@@ -88,20 +88,20 @@ pub struct SharePublication {
     pub updated_at: String,
     /// The subset of the source's addresses that sit on an RDMA device whose
     /// port is up, published only while the node's NFS RDMA listener is
-    /// actually open (§5.5a). Empty means "this share is TCP only" — which is
+    /// actually open (§5.5a). Empty means "this share is TCP only" - which is
     /// also what every peer that predates the field says.
     #[serde(default)]
     pub rdma_addresses: Vec<String>,
     /// The organisation that owns the share (migration 20): its ID, which
     /// names nothing. Every node filters its views by it, because only the
     /// SOURCE node's database knows whose share this is. Empty on a row from
-    /// a peer that predates the field — and an empty owner is nobody's.
+    /// a peer that predates the field - and an empty owner is nobody's.
     #[serde(default)]
     pub owner_org: String,
 }
 
 /// Whether `row` belongs to `org_id`. An empty org id matches nothing, never
-/// the unowned rows — the same rule as `store::list_shares_of_org`.
+/// the unowned rows - the same rule as `store::list_shares_of_org`.
 pub fn owned_by(row: &SharePublication, org_id: &str) -> bool {
     !org_id.is_empty() && row.owner_org == org_id
 }
@@ -118,7 +118,7 @@ pub struct MountPublication {
     /// allowed to mount.
     #[serde(default)]
     pub addresses: Vec<String>,
-    /// `rdma` | `tcp` while `state` is `mounted`, empty otherwise — what the
+    /// `rdma` | `tcp` while `state` is `mounted`, empty otherwise - what the
     /// mount actually runs over, read back from the kernel rather than from
     /// what this node intended.
     #[serde(default)]
@@ -225,8 +225,8 @@ pub fn fleet_client_addresses(db: &DbPool, addon_id: &str) -> Vec<String> {
 }
 
 /// The RDMA addresses one share is offered on. An NFS share carries its own
-/// transport switch and must have it on; an SMB share has none — its fleet
-/// export is NFS made by us — so it follows the node's listener, which is
+/// transport switch and must have it on; an SMB share has none - its fleet
+/// export is NFS made by us - so it follows the node's listener, which is
 /// only open because some share asked for it in the first place (§5.5a).
 pub fn share_rdma_addresses(share: &ShareRow, node_addresses: &[String]) -> Vec<String> {
     if node_addresses.is_empty() {
@@ -255,12 +255,12 @@ fn local_rdma_addresses(shares: &[ShareRow]) -> Vec<String> {
 }
 
 /// Publishes this node's fleet-mounted shares and drops every other row this
-/// node published — a deleted share's, and one whose owner took it off the
+/// node published - a deleted share's, and one whose owner took it off the
 /// fleet (module header: a share nobody mounts does not travel).
 ///
 /// `owners` is the local database's `share_id → org_id` (`store::share_owners`):
 /// a new share's row is written ONCE, already stamped. It used to be written
-/// with an empty owner and stamped by the next reconcile — two replicated
+/// with an empty owner and stamped by the next reconcile - two replicated
 /// writes, and a window in which the owner could neither see nor retry its
 /// own share. A share `owners` does not know (the read failed, or it raced
 /// a write) keeps the owner its previous version was stamped with; the
@@ -342,7 +342,7 @@ fn publication_of(
 
 /// What the reconcile has to fix in THIS node's own rows: `(share_id, Some(owner))`
 /// for a row whose owner is missing or stale, `(share_id, None)` for a row
-/// that must go — a share taken off the fleet, or one a pre-migration-20
+/// that must go - a share taken off the fleet, or one a pre-migration-20
 /// version published although nobody mounts it. `owners` is the local
 /// database's `share_id → org_id`; a share missing from it is left to the
 /// apply's purge, which knows whether it was deleted.
@@ -406,7 +406,7 @@ fn publish_mount(
 /// interface happens to be listed first.
 ///
 /// `sort_prefer_same_subnet` only moves an entry when it found a match, so a
-/// sentinel in front turns "did it move?" into a decidable question — the head
+/// sentinel in front turns "did it move?" into a decidable question - the head
 /// is no longer the sentinel exactly when a same-subnet address exists.
 pub fn preferred_address(source: &[String], local: &[String]) -> Option<String> {
     const SENTINEL: &str = "0.0.0.0";
@@ -435,7 +435,7 @@ pub fn mount_spec(address: &str, export_path: &str) -> String {
 ///
 /// RDMA needs BOTH ends: the source has to have published an address on a
 /// live RDMA device (which it only does while its listener is open) and this
-/// node has to have a device of its own. Anything less is TCP — a mount must
+/// node has to have a device of its own. Anything less is TCP - a mount must
 /// never fail because one side guessed about the other (§5.5a).
 pub fn choose_transport(
     row: &SharePublication,
@@ -499,7 +499,7 @@ pub fn request_reconcile() {
     wanted().store(true, Ordering::Relaxed);
 }
 
-/// Stops the loop for good — the uninstall teardown, before it unmounts.
+/// Stops the loop for good - the uninstall teardown, before it unmounts.
 pub fn stop() {
     stopped().store(true, Ordering::Relaxed);
 }
@@ -546,7 +546,7 @@ fn blocked() -> Option<(&'static str, &'static str)> {
 /// One pass: publish this node's addresses, mark the shares it hosts, and
 /// mount/unmount what the fleet's desired state asks for. `only` limits the
 /// mount work to a single share (the retry button), which also means the pass
-/// must not clean up mountpoints — the shares it skipped still own theirs.
+/// must not clean up mountpoints - the shares it skipped still own theirs.
 pub async fn reconcile(main_db: &DbPool, addon_id: &str, db: &DbPool, only: Option<&str>) {
     let node = local_node_id();
     let addresses = local_addresses();
@@ -563,7 +563,7 @@ pub async fn reconcile(main_db: &DbPool, addon_id: &str, db: &DbPool, only: Opti
     // This node's own rows first: stamp the owner the apply could not name,
     // and withdraw what must not travel (module header). Only this node's
     // database knows whose share is whose, so no peer can do it for us.
-    // A failed read changes nothing — the rows stay as the apply wrote them.
+    // A failed read changes nothing - the rows stay as the apply wrote them.
     if let Ok(owners) = store::share_owners(db) {
         let before = published_shares(main_db, addon_id);
         for (share_id, fix) in own_row_fixes(&before, &node, &owners) {
@@ -721,10 +721,10 @@ async fn refresh_fleet_exports(main_db: &DbPool, addon_id: &str, db: &DbPool) {
     // under an explicit `fsid=` taken from the array's id, so a document
     // generated without the array list would drop that option and `exportfs`
     // would refuse the whole file. An unreadable table leaves the exports the
-    // last apply wrote exactly as they are — the fleet's addresses can wait
+    // last apply wrote exactly as they are - the fleet's addresses can wait
     // for the next tick.
     let Ok(arrays) = store::elastic_arrays_all(db) else {
-        tracing::warn!("tentanas: exports refresh skipped — the Elastic Array table is unreadable");
+        tracing::warn!("tentanas: exports refresh skipped - the Elastic Array table is unreadable");
         return;
     };
     let clients = fleet_client_addresses(main_db, addon_id);
@@ -787,7 +787,7 @@ async fn unmount_with(
     }
 }
 
-/// Unmounts every fleet mount of this node — the uninstall teardown (§5.8
+/// Unmounts every fleet mount of this node - the uninstall teardown (§5.8
 /// step 2). The remote data is untouched: only this node stops reading it.
 /// `explicit`: the teardown's own password (mode B, `teardown_hold`).
 pub async fn unmount_all(
@@ -870,7 +870,7 @@ pub fn mounts_for(
 }
 
 /// Whether `org_id` may ask this node to retry the mount of `share_id`: the
-/// share has to be one of its own — a published row it owns, or a share of
+/// share has to be one of its own - a published row it owns, or a share of
 /// its own in this node's database (a row published a moment ago carries no
 /// owner until the next reconcile stamps it). Another organisation's share
 /// answers exactly what an id that exists nowhere answers.
@@ -891,7 +891,7 @@ fn publishes_share_of(
 
 /// The registry rows the fleet-mount list may show `org_id`: its own shares
 /// on OTHER nodes that are marked for the fleet. Another organisation's row
-/// is not in the answer at all — not even as a nameless line, which would
+/// is not in the answer at all - not even as a nameless line, which would
 /// still tell the tenant that something is mounted there.
 fn listed_for<'a>(
     published: &'a [(String, String, SharePublication)],
@@ -903,7 +903,7 @@ fn listed_for<'a>(
         .filter(move |(source, _, row)| source != node && row.fleet_mount && owned_by(row, org_id))
 }
 
-/// The shares of OTHER nodes as this node sees them — the compute node's
+/// The shares of OTHER nodes as this node sees them - the compute node's
 /// view, narrowed to the asking organisation's own shares (module header).
 pub fn fleet_mounts(ctx: &HandlerContext, addon_id: &str, org_id: &str) -> Vec<NasFleetMount> {
     let node = local_node_id();
@@ -1108,7 +1108,7 @@ mod tests {
     // ----- ownership (migration 20) -------------------------------------------
 
     /// The main database with just what the registry touches: `addon_config`,
-    /// and the two tables the syncable check joins — left empty, so the test
+    /// and the two tables the syncable check joins - left empty, so the test
     /// instance is not syncable and no capture row is written.
     fn main_db() -> DbPool {
         let conn = rusqlite::Connection::open_in_memory().expect("memory db");
@@ -1245,7 +1245,7 @@ mod tests {
     #[test]
     fn a_new_fleet_share_is_published_once_already_stamped_with_its_owner() {
         // The critic's wave-3 nit: the row went out with an empty owner and
-        // the reconcile rewrote it stamped — two replicated writes, and a
+        // the reconcile rewrote it stamped - two replicated writes, and a
         // window in which the owner could neither list nor retry its share.
         let main = main_db();
         let node = local_node_id();

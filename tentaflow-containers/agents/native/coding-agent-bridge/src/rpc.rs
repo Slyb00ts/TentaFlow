@@ -1,4 +1,4 @@
-// ============ File: rpc.rs — Bounded JSON-RPC transport for supervised provider processes. ============
+// ============ File: rpc.rs - Bounded JSON-RPC transport for supervised provider processes. ============
 
 use crate::{cli_command, process, spawn_cli};
 use anyhow::{anyhow, Context, Result};

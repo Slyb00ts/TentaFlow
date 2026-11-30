@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/vision_parse.rs
-// Opis: VisionParseNodeAdapter — parsowanie obrazu strony dokumentu na markdown
+// Opis: VisionParseNodeAdapter - parsowanie obrazu strony dokumentu na markdown
 //       przez model VISION-CHAT (VLM na /v1/chat/completions, np. nemotron-parse).
 //       Reużywa istniejącą ścieżkę vision-chat (ctx.llm.execute_chat z image part)
-//       — zero duplikacji HTTP. Input: image(Image) → output: markdown(Text).
+//       - zero duplikacji HTTP. Input: image(Image) → output: markdown(Text).
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -19,12 +19,12 @@ const NODE_TYPE: &str = "vision_parse";
 /// Domyślny alias modelu vision-parse (failover aliasów rozwiązuje go do
 /// realnego serwisu VLM). Operator pinuje go w `node.config['model']`.
 const DEFAULT_MODEL: &str = "rag-parse";
-/// Domyślny budżet tokenów — strona dokumentu jako markdown bywa długa.
+/// Domyślny budżet tokenów - strona dokumentu jako markdown bywa długa.
 const DEFAULT_MAX_TOKENS: u32 = 4096;
 
 /// Instrukcje parsowania zależne od trybu `tools`. `markdown_bbox` i `markdown`
 /// proszą o czysty markdown (struktura tabel GFM, kolejność czytania); `text`
-/// o sam tekst bez znaczników. VLM i tak zwraca tekst — różnica to ile struktury
+/// o sam tekst bez znaczników. VLM i tak zwraca tekst - różnica to ile struktury
 /// chcemy zachować. Bboxy są rolą detektorów (`page_detect`), nie tego nodu, więc
 /// `markdown_bbox` różni się od `markdown` tylko naciskiem na zachowanie layoutu.
 const INSTRUCTION_MARKDOWN: &str =
@@ -113,7 +113,7 @@ impl VisionParseNodeAdapter {
 /// `execute`, żeby batch-owy `vision_parse_pages` reużywał DOKŁADNIE tę samą
 /// ścieżkę (instrukcja + multimodal message + ctx.llm.execute_chat), bez
 /// duplikacji budowania requestu ani kodowania obrazu. `envelope` służy tylko do
-/// odczytu meta (flow_id/correlation_id) — payload obrazu przekazujemy osobno
+/// odczytu meta (flow_id/correlation_id) - payload obrazu przekazujemy osobno
 /// w `blob_ref`, bo batch iteruje po wielu stronach jednego envelope.
 pub(crate) async fn parse_image_to_markdown(
     ctx: &ExecutionContext,
@@ -133,7 +133,7 @@ pub(crate) async fn parse_image_to_markdown(
     ])];
 
     let req = LlmRequest {
-        // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+        // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
         provenance: ctx.provenance(),
         audio_out: None,
         reasoning_effort: None,
@@ -223,8 +223,8 @@ impl NodeAdapter for VisionParseNodeAdapter {
 
         ctx.usage_sink.record(&node.id, usage);
 
-        // Markdown = treść odpowiedzi. Payload staje się Text (kolejny node —
-        // chunk / document_merge — czyta go bez znajomości obrazu).
+        // Markdown = treść odpowiedzi. Payload staje się Text (kolejny node -
+        // chunk / document_merge - czyta go bez znajomości obrazu).
         let mut out: FlowEnvelope = (**envelope).clone();
         out.payload = FlowValue::Text(content);
         Ok(out)

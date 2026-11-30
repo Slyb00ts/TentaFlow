@@ -9,7 +9,7 @@
 //         the decoder every screen's answer goes through.
 //       A decoder built before a field existed drops it silently (every new
 //       field is `#[serde(default)]`), and every stubbed screen test stays
-//       green while the real screen shows nothing — which is what this file
+//       green while the real screen shows nothing - which is what this file
 //       is here to catch:
 //       - the SMART batch: `DiskSmartTestBatchRequest` and `NasJob.disks`;
 //       - per-organisation forwarding: `AlertForwardSetRequest.node_wide`
@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const artifact = new URL('./wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 const wasm = skip ? null : await import('./wasm_glue.js');
 let codec;
 if (!skip) {

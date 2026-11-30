@@ -5,7 +5,7 @@
 //
 // Two properties have to hold at once: picking the option still works by
 // pointer and by keyboard, and operating a control INSIDE the card neither
-// changes the selection nor swallows the control's own default behaviour —
+// changes the selection nor swallows the control's own default behaviour -
 // which is what a <label> wrapper used to do, disabling the whole card along
 // with the select it adopted.
 // =============================================================================
@@ -29,7 +29,7 @@ function mountGroup(value = 'user') {
   group.innerHTML = `
     <tf-radio card value="global">
       <div class="title">Konto globalne</div>
-      <select data-account><option value="a1">Claude Code — firma</option></select>
+      <select data-account><option value="a1">Claude Code - firma</option></select>
     </tf-radio>
     <tf-radio card value="user"><div class="title">Konto użytkownika</div></tf-radio>`;
   document.body.appendChild(group);

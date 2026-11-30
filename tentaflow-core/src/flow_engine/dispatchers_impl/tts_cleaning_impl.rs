@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/tts_cleaning_impl.rs
-// Opis: TtsCleaningStoreImpl — wrapper nad `tts::clean_cache::clean`. Cache
+// Opis: TtsCleaningStoreImpl - wrapper nad `tts::clean_cache::clean`. Cache
 //       regex+TTL żyje w `clean_cache`; wrapper tylko przepuszcza tekst.
 // =============================================================================
 

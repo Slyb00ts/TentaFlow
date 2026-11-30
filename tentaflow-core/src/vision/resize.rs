@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-/// Bledy walidacji wejscia resizera. Nigdy nie panikujemy na zlych wymiarach —
+/// Bledy walidacji wejscia resizera. Nigdy nie panikujemy na zlych wymiarach -
 /// caller (host function) mapuje to na kod ABI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResizeError {
@@ -26,10 +26,10 @@ impl fmt::Display for ResizeError {
             ResizeError::BufferSizeMismatch { expected, got } => {
                 write!(
                     f,
-                    "resize: zly rozmiar bufora (oczekiwano {expected}, jest {got})"
+                    "resize: zły rozmiar bufora (oczekiwano {expected}, jest {got})"
                 )
             }
-            ResizeError::DimensionOverflow => write!(f, "resize: overflow wymiarow"),
+            ResizeError::DimensionOverflow => write!(f, "resize: overflow wymiarów"),
         }
     }
 }
@@ -74,7 +74,7 @@ impl AxisPlan {
             let l = src_pos.floor() as i64;
             let frac = src_pos - l as f64;
 
-            // Klamp do prawidlowego zakresu — robione raz, tu, nie w petli px.
+            // Klamp do prawidlowego zakresu - robione raz, tu, nie w petli px.
             let l_clamped = l.clamp(0, max_idx as i64) as u32;
             let r_clamped = (l + 1).clamp(0, max_idx as i64) as u32;
 
@@ -195,7 +195,7 @@ fn horizontal_row_scalar(src_row: &[u8], dst_w: u32, x_plan: &AxisPlan, dst_row:
 }
 
 /// Przebieg pionowy: dla kazdego wiersza docelowego miesza dwa wiersze
-/// zrodlowe (tmp) wg `y_plan`. Tu wlasnie miesza sie CALE wiersze naraz —
+/// zrodlowe (tmp) wg `y_plan`. Tu wlasnie miesza sie CALE wiersze naraz -
 /// idealne dla SIMD (ten sam skalar wagi na 32 bajty).
 fn vertical_pass(tmp: &[u8], dst_w: u32, dst_h: u32, y_plan: &AxisPlan, out: &mut [u8]) {
     let row_stride = dst_w as usize * 3;
@@ -248,7 +248,7 @@ fn blend_rows_scalar(top: &[u8], bot: &[u8], wt: i32, wb: i32, dst: &mut [u8]) {
 }
 
 /// AVX2 miks dwoch wierszy. Przetwarza 32 bajty/iteracje przez `_mm256_maddubs_epi16`:
-/// pakujemy wagi jako [wt, wb] na para-bajt, dane jako interleave [top, bot] —
+/// pakujemy wagi jako [wt, wb] na para-bajt, dane jako interleave [top, bot] -
 /// `maddubs` robi `top*wt + bot*wb` w i16 jednym strzalem. Reszta < 32 bajty
 /// idzie skalarnie (branchless).
 #[cfg(target_arch = "x86_64")]
@@ -298,13 +298,13 @@ unsafe fn blend_rows_avx2(top: &[u8], bot: &[u8], wt: i32, wb: i32, dst: &mut [u
         );
 
         // Spakuj i16 -> u8 (saturujaco; wartosci sa 0..=255 wiec sat. bez strat).
-        // przeplot lane'ow z packus znosi sie z przeplotem unpacklo/unpackhi — NIE usuwac zadnego bez dodania _mm256_permute4x64_epi64; test simd_matches_scalar_* tego pilnuje
+        // przeplot lane'ow z packus znosi sie z przeplotem unpacklo/unpackhi - NIE usuwac zadnego bez dodania _mm256_permute4x64_epi64; test simd_matches_scalar_* tego pilnuje
         let packed = _mm256_packus_epi16(lo, hi);
         _mm256_storeu_si256(dst.as_mut_ptr().add(i) as *mut __m256i, packed);
         i += 32;
     }
 
-    // Ogon < 32 bajty — branchless skalar.
+    // Ogon < 32 bajty - branchless skalar.
     while i < n {
         let v = (*top.get_unchecked(i) as i32 * wt
             + *bot.get_unchecked(i) as i32 * wb
@@ -358,7 +358,7 @@ unsafe fn blend_rows_neon(top: &[u8], bot: &[u8], wt: i32, wb: i32, dst: &mut [u
 }
 
 /// Cienki adapter na typ `RgbImage` z crate `image`. Rdzen (`resize_rgb`) nie
-/// zalezy od `image` — tutaj jedynie wyciagamy surowe bajty RGB24 i pakujemy
+/// zalezy od `image` - tutaj jedynie wyciagamy surowe bajty RGB24 i pakujemy
 /// wynik z powrotem do `RgbImage`. Dziala tak samo dla downscale i upscale.
 pub fn resize_rgb_image(
     img: &image::RgbImage,
@@ -368,7 +368,7 @@ pub fn resize_rgb_image(
     let (sw, sh) = (img.width(), img.height());
     let out = resize_rgb(img.as_raw(), sw, sh, dst_w, dst_h)?;
     // `from_raw` zwraca None tylko gdy dlugosc bufora != dst_w*dst_h*3, co
-    // `resize_rgb` gwarantuje — wiec to nigdy nie panikuje, ale mapujemy na blad.
+    // `resize_rgb` gwarantuje - wiec to nigdy nie panikuje, ale mapujemy na blad.
     image::RgbImage::from_raw(dst_w, dst_h, out).ok_or(ResizeError::DimensionOverflow)
 }
 
@@ -376,7 +376,7 @@ pub fn resize_rgb_image(
 mod tests {
     use super::*;
 
-    /// Pseudolosowy generator (xorshift) — bez zaleznosci od rand.
+    /// Pseudolosowy generator (xorshift) - bez zaleznosci od rand.
     struct Rng(u64);
     impl Rng {
         fn next(&mut self) -> u32 {
@@ -444,7 +444,7 @@ mod tests {
             let fast = resize_rgb(&src, sw, sh, dw, dh).unwrap();
             let reference = resize_scalar_ref(&src, sw, sh, dw, dh);
             assert_eq!(fast.len(), reference.len(), "len case {i}");
-            // SIMD i skalar uzywaja tej samej matematyki Q8 — musza byc identyczne.
+            // SIMD i skalar uzywaja tej samej matematyki Q8 - musza byc identyczne.
             for (k, (a, b)) in fast.iter().zip(reference.iter()).enumerate() {
                 assert_eq!(a, b, "px {k} case {i} ({sw}x{sh}->{dw}x{dh})");
             }
@@ -517,7 +517,7 @@ mod tests {
     }
 
     /// Solidny obraz (jednolity kolor) musi pozostac tym samym kolorem po
-    /// resize — sanity check matematyki wag (suma wag == 1.0).
+    /// resize - sanity check matematyki wag (suma wag == 1.0).
     #[test]
     fn solid_color_preserved() {
         let color = [200u8, 100, 50];
@@ -534,12 +534,12 @@ mod tests {
     }
 
     /// Porownanie jakosci z image::imageops (Triangle). Inny filtr, wiec nie
-    /// identyczne — ale sredni blad per kanal musi byc maly (downscale).
+    /// identyczne - ale sredni blad per kanal musi byc maly (downscale).
     #[test]
     fn close_to_image_crate_triangle() {
         use image::{imageops::FilterType, RgbImage};
         let (sw, sh, dw, dh) = (640u32, 480u32, 160u32, 120u32);
-        // Gladki gradient (jak realne zdjecie) — nie czysty szum. Na szumie
+        // Gladki gradient (jak realne zdjecie) - nie czysty szum. Na szumie
         // wide-kernel Triangle i 2-tap bilinear rozjezdzaja sie bardzo; na
         // gladkich danych (low-frequency) musza byc bliskie.
         let mut src = vec![0u8; sw as usize * sh as usize * 3];

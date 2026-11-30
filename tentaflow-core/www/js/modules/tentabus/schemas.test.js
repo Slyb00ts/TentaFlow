@@ -170,7 +170,7 @@ test('the stable server sentences about a stored pattern and a rule on a binary 
 test('binding a binary pattern under existing rules and the compile error behind a stored pattern are told apart', () => {
   assert.equal(
     busRefusalText("protocol error BadRequest: bus.invalid_topic_config: field policies cannot apply to a topic whose messages are binary: cannot bind the thrift pattern 'zamowienie' to topic 'zamowienia' while field policies exist for it; delete its field policies first"),
-    'Topik zamowienia ma zasady ukrywania danych, więc nie można do niego przypiąć wzoru binarnego zamowienie (Thrift). Zasady działają na JSON, XML i HL7 v2 — usuń je najpierw.',
+    'Topik zamowienia ma zasady ukrywania danych, więc nie można do niego przypiąć wzoru binarnego zamowienie (Thrift). Zasady działają na JSON, XML i HL7 v2 - usuń je najpierw.',
   );
   const stored = "bus.invalid_argument: subject 'z' v3: the stored schema cannot be compiled under the current rules of its format; register a corrected version: invalid schema: field 'a' has no explicit id (line 1)";
   assert.equal(busRefusalDetail(stored), "invalid schema: field 'a' has no explicit id (line 1)");
@@ -209,6 +209,6 @@ test('the refusals of rules on a binary topic, of changing its pattern and of a 
   );
   assert.equal(
     busRefusalText("bus.invalid_argument: the new version lacks a field that a write rule of a topic bound to this pattern requires: field 'numer' is required by a write rule of topic 'zamowienia'; change the rule first"),
-    'Nowa wersja wzoru nie ma pola „numer”, a zasada zapisu topiku zamowienia wymaga tego pola — każdy zapis do topiku zostałby odrzucony. Zmień najpierw tę zasadę (Ukrywanie danych topiku zamowienia), a potem dodaj wersję.',
+    'Nowa wersja wzoru nie ma pola „numer”, a zasada zapisu topiku zamowienia wymaga tego pola - każdy zapis do topiku zostałby odrzucony. Zmień najpierw tę zasadę (Ukrywanie danych topiku zamowienia), a potem dodaj wersję.',
   );
 });

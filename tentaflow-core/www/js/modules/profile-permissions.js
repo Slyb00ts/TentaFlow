@@ -24,11 +24,6 @@ import '/js/components/tf-button.js';
 import '/js/components/tf-toggle.js';
 import '/js/components/tf-input.js';
 
-function ti(key, vars, fallback) {
-  const v = I18n.t(key, vars || null);
-  return v === key && fallback != null ? fallback : v;
-}
-
 // Klucze localStorage dla per-browser preferencji nieobslugiwanych przez backend.
 const KEY_REMEMBER_SUDO = 'tf-profile-permissions-remember-sudo';
 const KEY_AUTO_ELEVATE  = 'tf-profile-permissions-auto-elevate';
@@ -68,18 +63,18 @@ const DEFAULT_COLLECTORS = [
 
 // Lista source-id, ktore moga byc globalnie wylaczone. Dopasowana do tego co
 // pokazuje launch modal (CPU sampling, GPU collectors, RAPL itd.). Nie jest
-// to zrodlo prawdy o realnym capability — tylko user toggle.
+// to zrodlo prawdy o realnym capability - tylko user toggle.
 const TOGGLABLE_SOURCES = [
-  { id: 'linux.perf.cpu_sampling', label: 'CPU sampling (perf)' },
-  { id: 'linux.perf.cpu_counters', label: 'CPU PMU counters' },
-  { id: 'linux.cpu_util',          label: 'CPU utilization' },
-  { id: 'linux.ram',               label: 'RAM samples' },
-  { id: 'linux.disk.iostat',       label: 'Disk IO (iostat)' },
-  { id: 'nvidia.nsys',             label: 'NVIDIA nsys (CUDA tracing)' },
-  { id: 'amd.rocprof',             label: 'AMD rocprof' },
-  { id: 'intel.gpu_top',           label: 'Intel intel_gpu_top' },
-  { id: 'rapl.power',              label: 'RAPL power (sudo)' },
-  { id: 'linux.network',           label: 'Network samples' },
+  { id: 'linux.perf.cpu_sampling', labelKey: 'profiling.permissions.source_cpu_sampling' },
+  { id: 'linux.perf.cpu_counters', labelKey: 'profiling.permissions.source_cpu_counters' },
+  { id: 'linux.cpu_util',          labelKey: 'profiling.permissions.source_cpu_util' },
+  { id: 'linux.ram',               labelKey: 'profiling.permissions.source_ram' },
+  { id: 'linux.disk.iostat',       labelKey: 'profiling.permissions.source_disk_io' },
+  { id: 'nvidia.nsys',             labelKey: 'profiling.permissions.source_nsys' },
+  { id: 'amd.rocprof',             labelKey: 'profiling.permissions.source_rocprof' },
+  { id: 'intel.gpu_top',           labelKey: 'profiling.permissions.source_intel_gpu_top' },
+  { id: 'rapl.power',              labelKey: 'profiling.permissions.source_rapl' },
+  { id: 'linux.network',           labelKey: 'profiling.permissions.source_network' },
 ];
 
 function escapeHtml(s) {
@@ -108,7 +103,7 @@ export class ProfilePermissionsView {
     if (!container) throw new Error('container is required');
     container.innerHTML = renderShell();
     bind(container);
-    // Background — discovery binarek przez binary protocol. Jesli odpowie,
+    // Background - discovery binarek przez binary protocol. Jesli odpowie,
     // FOUND/N/A pills i wersje ustawiane sa async (no-op gdy backend brak).
     refreshCollectorStatus(container).catch(() => {});
   }
@@ -131,7 +126,7 @@ function renderShell() {
       <div class="pp-path-row">
         <div class="pp-path-name"><span class="pp-vendor pp-v-${escapeHtml(c.vendor)}">${escapeHtml(c.vendor.toUpperCase())}</span>${escapeHtml(c.label)}</div>
         <input class="pp-path-input" type="text" data-collector-id="${escapeHtml(c.id)}" value="${escapeHtml(cur)}" placeholder="${escapeHtml(c.defaultPath)}" />
-        <span class="pp-path-status" data-collector-status="${escapeHtml(c.id)}">${escapeHtml(ti('profiling.permissions.status_pending', null, 'PENDING'))}</span>
+        <span class="pp-path-status" data-collector-status="${escapeHtml(c.id)}">${escapeHtml(I18n.t('profiling.permissions.status_pending'))}</span>
       </div>
     `;
   }).join('');
@@ -141,7 +136,7 @@ function renderShell() {
     return `
       <div class="pp-row">
         <div class="pp-row-meta">
-          <div class="pp-row-name">${escapeHtml(s.label)}</div>
+          <div class="pp-row-name">${escapeHtml(I18n.t(s.labelKey))}</div>
           <div class="pp-row-desc mono">${escapeHtml(s.id)}</div>
         </div>
         <tf-toggle data-source-toggle="${escapeHtml(s.id)}" ${isDisabled ? '' : 'checked'}></tf-toggle>
@@ -151,61 +146,61 @@ function renderShell() {
 
   const sudoStatusBadge = sudoCached
     ? (validated
-        ? `<span class="pp-badge ok">${escapeHtml(ti('profiling.permissions.badge_cached_validated', null, 'Cached · validated'))}</span>`
-        : `<span class="pp-badge warn">${escapeHtml(ti('profiling.permissions.badge_cached_unvalidated', null, 'Cached · unvalidated'))}</span>`)
-    : `<span class="pp-badge muted">${escapeHtml(ti('profiling.permissions.badge_not_set', null, 'Not set'))}</span>`;
+        ? `<span class="pp-badge ok">${escapeHtml(I18n.t('profiling.permissions.badge_cached_validated'))}</span>`
+        : `<span class="pp-badge warn">${escapeHtml(I18n.t('profiling.permissions.badge_cached_unvalidated'))}</span>`)
+    : `<span class="pp-badge muted">${escapeHtml(I18n.t('profiling.permissions.badge_not_set'))}</span>`;
 
   return `
     <div class="profile-permissions">
       <nav class="pr-breadcrumb" aria-label="Breadcrumb">
-        <a href="#" data-action="back-mesh">${escapeHtml(ti('profiling.permissions.breadcrumb_mesh', null, 'Mesh'))}</a>
+        <a href="#" data-action="back-mesh">${escapeHtml(I18n.t('profiling.permissions.breadcrumb_mesh'))}</a>
         <span class="sep">/</span>
-        <span>${escapeHtml(ti('profiling.permissions.breadcrumb_profiling', null, 'Profiling'))}</span>
+        <span>${escapeHtml(I18n.t('profiling.permissions.breadcrumb_profiling'))}</span>
         <span class="sep">/</span>
-        <span>${escapeHtml(ti('profiling.permissions.breadcrumb_permissions', null, 'Permissions'))}</span>
+        <span>${escapeHtml(I18n.t('profiling.permissions.breadcrumb_permissions'))}</span>
       </nav>
 
       <header class="pp-header">
-        <h1 class="pp-title">${escapeHtml(ti('profiling.permissions.title', null, 'Profile permissions'))}</h1>
-        <div class="pp-sub">${escapeHtml(ti('profiling.permissions.subtitle', null, 'Per-tab settings — sudo password lives in memory only and is cleared when the tab is closed.'))}</div>
-        <div class="pp-actions"><tf-button variant="ghost" size="sm" data-action="back-mesh">${escapeHtml(ti('profiling.permissions.back', null, 'Back'))}</tf-button></div>
+        <h1 class="pp-title">${escapeHtml(I18n.t('profiling.permissions.title'))}</h1>
+        <div class="pp-sub">${escapeHtml(I18n.t('profiling.permissions.subtitle'))}</div>
+        <div class="pp-actions"><tf-button variant="ghost" size="sm" data-action="back-mesh">${escapeHtml(I18n.t('profiling.permissions.back'))}</tf-button></div>
       </header>
 
       <section class="pp-card">
         <h3 class="pp-h3">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-          ${escapeHtml(ti('profiling.permissions.section_caching_h', null, 'Privilege caching'))}
+          ${escapeHtml(I18n.t('profiling.permissions.section_caching_h'))}
         </h3>
 
         <div class="pp-row">
           <div class="pp-row-meta">
-            <div class="pp-row-name">${escapeHtml(ti('profiling.permissions.remember_sudo_name', null, 'Remember sudo for current session'))}</div>
-            <div class="pp-row-desc">${escapeHtml(ti('profiling.permissions.remember_sudo_desc', null, 'Cache password in memory (never on disk) until tentaflow process exits. Convenient for back-to-back captures.'))}</div>
+            <div class="pp-row-name">${escapeHtml(I18n.t('profiling.permissions.remember_sudo_name'))}</div>
+            <div class="pp-row-desc">${escapeHtml(I18n.t('profiling.permissions.remember_sudo_desc'))}</div>
           </div>
           <tf-toggle data-pref-toggle="remember-sudo" ${rememberSudo ? 'checked' : ''}></tf-toggle>
         </div>
 
         <div class="pp-row">
           <div class="pp-row-meta">
-            <div class="pp-row-name">${escapeHtml(ti('profiling.permissions.auto_elevate_name', null, 'Auto-elevate when profiling started'))}</div>
-            <div class="pp-row-desc">${escapeHtml(ti('profiling.permissions.auto_elevate_desc', null, 'Automatically prompt for sudo when starting any profile session that requires it.'))}</div>
+            <div class="pp-row-name">${escapeHtml(I18n.t('profiling.permissions.auto_elevate_name'))}</div>
+            <div class="pp-row-desc">${escapeHtml(I18n.t('profiling.permissions.auto_elevate_desc'))}</div>
           </div>
           <tf-toggle data-pref-toggle="auto-elevate" ${autoElevate ? 'checked' : ''}></tf-toggle>
         </div>
 
         <div class="pp-alert danger">
-          ${ti('profiling.permissions.security_warning', null, '<strong>Security warning:</strong> caching sudo credentials grants the tentaflow process the ability to spawn privileged collectors without re-authentication. Disable this toggle on shared workstations.')}
+          ${I18n.t('profiling.permissions.security_warning')}
         </div>
 
         <div class="pp-row">
           <div class="pp-row-meta">
-            <div class="pp-row-name">${escapeHtml(ti('profiling.permissions.sudo_password_name', null, 'Sudo password (in-memory)'))}</div>
-            <div class="pp-row-desc">${escapeHtml(ti('profiling.permissions.sudo_password_desc', null, 'Used by collectors that require root (RAPL, kernel tracing).'))} ${sudoStatusBadge}</div>
+            <div class="pp-row-name">${escapeHtml(I18n.t('profiling.permissions.sudo_password_name'))}</div>
+            <div class="pp-row-desc">${escapeHtml(I18n.t('profiling.permissions.sudo_password_desc'))} ${sudoStatusBadge}</div>
           </div>
           <div class="pp-row-control">
-            <input id="pp-sudo-input" type="password" autocomplete="off" placeholder="—" value="${escapeHtml(getSudoPassword())}" />
-            <tf-button variant="ghost" size="sm" data-action="sudo-validate">${escapeHtml(ti('profiling.permissions.sudo_validate', null, 'Validate'))}</tf-button>
-            <tf-button variant="ghost" size="sm" data-action="sudo-clear">${escapeHtml(ti('profiling.permissions.sudo_clear', null, 'Clear'))}</tf-button>
+            <input id="pp-sudo-input" type="password" autocomplete="off" placeholder="-" value="${escapeHtml(getSudoPassword())}" />
+            <tf-button variant="ghost" size="sm" data-action="sudo-validate">${escapeHtml(I18n.t('profiling.permissions.sudo_validate'))}</tf-button>
+            <tf-button variant="ghost" size="sm" data-action="sudo-clear">${escapeHtml(I18n.t('profiling.permissions.sudo_clear'))}</tf-button>
           </div>
         </div>
 
@@ -215,55 +210,55 @@ function renderShell() {
       <section class="pp-card">
         <h3 class="pp-h3">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
-          ${escapeHtml(ti('profiling.permissions.section_paths_h', null, 'Collector binary paths'))}
+          ${escapeHtml(I18n.t('profiling.permissions.section_paths_h'))}
         </h3>
-        <div class="pp-sub">${escapeHtml(ti('profiling.permissions.section_paths_sub', null, 'Auto-discovered from PATH. Override if you have a non-standard installation. Paths are stored locally per-browser.'))}</div>
+        <div class="pp-sub">${escapeHtml(I18n.t('profiling.permissions.section_paths_sub'))}</div>
         ${collectorsHtml}
         <div class="pp-actions-row">
-          <tf-button variant="ghost" size="sm" data-action="paths-reset">${escapeHtml(ti('profiling.permissions.btn_paths_reset', null, 'Reset to defaults'))}</tf-button>
+          <tf-button variant="ghost" size="sm" data-action="paths-reset">${escapeHtml(I18n.t('profiling.permissions.btn_paths_reset'))}</tf-button>
         </div>
       </section>
 
       <section class="pp-card">
-        <h3 class="pp-h3">${escapeHtml(ti('profiling.permissions.section_sources_h', null, 'Source enablement'))}</h3>
-        <div class="pp-sub">${escapeHtml(ti('profiling.permissions.section_sources_sub', null, 'Disabled sources are hidden from the launch modal on this browser. Backend capability detection still applies.'))}</div>
+        <h3 class="pp-h3">${escapeHtml(I18n.t('profiling.permissions.section_sources_h'))}</h3>
+        <div class="pp-sub">${escapeHtml(I18n.t('profiling.permissions.section_sources_sub'))}</div>
         ${sourcesHtml}
       </section>
 
       <section class="pp-card">
         <h3 class="pp-h3">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
-          ${escapeHtml(ti('profiling.permissions.section_storage_h', null, 'Storage limits'))}
+          ${escapeHtml(I18n.t('profiling.permissions.section_storage_h'))}
         </h3>
-        <div class="pp-sub">${escapeHtml(ti('profiling.permissions.section_storage_sub', null, 'Backend does not yet expose limit-management API; settings live per-browser. Backend hardcoded: FIFO 20 sessions per node, max 600s duration, label ≤ 128 chars.'))}</div>
+        <div class="pp-sub">${escapeHtml(I18n.t('profiling.permissions.section_storage_sub'))}</div>
 
         <div class="pp-row">
           <div class="pp-row-meta">
-            <div class="pp-row-name">${escapeHtml(ti('profiling.permissions.cap_per_session_name', null, 'Storage cap per session'))}</div>
-            <div class="pp-row-desc">${escapeHtml(ti('profiling.permissions.cap_per_session_desc', null, 'Maximum size of a single session. Sessions exceeding the cap are stopped and marked as truncated.'))}</div>
+            <div class="pp-row-name">${escapeHtml(I18n.t('profiling.permissions.cap_per_session_name'))}</div>
+            <div class="pp-row-desc">${escapeHtml(I18n.t('profiling.permissions.cap_per_session_desc'))}</div>
           </div>
           <input class="pp-field-input" id="pp-cap-session" type="text" value="${escapeHtml(String(limits.capPerSession))}" />
         </div>
 
         <div class="pp-row">
           <div class="pp-row-meta">
-            <div class="pp-row-name">${escapeHtml(ti('profiling.permissions.fifo_size_name', null, 'FIFO size (sessions per node)'))}</div>
-            <div class="pp-row-desc">${escapeHtml(ti('profiling.permissions.fifo_size_desc', null, 'Number of sessions kept on disk. The oldest is rotated when the limit is reached.'))}</div>
+            <div class="pp-row-name">${escapeHtml(I18n.t('profiling.permissions.fifo_size_name'))}</div>
+            <div class="pp-row-desc">${escapeHtml(I18n.t('profiling.permissions.fifo_size_desc'))}</div>
           </div>
           <input class="pp-field-input" id="pp-fifo-size" type="number" min="5" max="50" value="${escapeHtml(String(limits.fifoSize))}" />
         </div>
 
         <div class="pp-row">
           <div class="pp-row-meta">
-            <div class="pp-row-name">${escapeHtml(ti('profiling.permissions.auto_delete_name', null, 'Auto-delete failed sessions after'))}</div>
-            <div class="pp-row-desc">${escapeHtml(ti('profiling.permissions.auto_delete_desc', null, 'Failed sessions are deleted after this many days.'))}</div>
+            <div class="pp-row-name">${escapeHtml(I18n.t('profiling.permissions.auto_delete_name'))}</div>
+            <div class="pp-row-desc">${escapeHtml(I18n.t('profiling.permissions.auto_delete_desc'))}</div>
           </div>
           <input class="pp-field-input" id="pp-autodelete-days" type="text" value="${escapeHtml(String(limits.autoDeleteDays))}" />
         </div>
 
         <div class="pp-actions-row">
-          <tf-button variant="ghost" size="sm" data-action="limits-reset">${escapeHtml(ti('profiling.permissions.btn_limits_reset', null, 'Reset defaults'))}</tf-button>
-          <tf-button variant="primary" size="sm" data-action="limits-save">${escapeHtml(ti('profiling.permissions.btn_limits_save', null, 'Save settings'))}</tf-button>
+          <tf-button variant="ghost" size="sm" data-action="limits-reset">${escapeHtml(I18n.t('profiling.permissions.btn_limits_reset'))}</tf-button>
+          <tf-button variant="primary" size="sm" data-action="limits-save">${escapeHtml(I18n.t('profiling.permissions.btn_limits_save'))}</tf-button>
         </div>
       </section>
     </div>
@@ -297,13 +292,13 @@ async function refreshCollectorStatus(container) {
     const input = container.querySelector(`[data-collector-id="${uiId}"]`);
     if (badge) {
       if (status.available && status.path) {
-        const found = ti('profiling.permissions.status_found', null, 'FOUND');
+        const found = I18n.t('profiling.permissions.status_found');
         badge.textContent = `${found}${status.version ? ' · ' + status.version.split('\n')[0].slice(0, 24) : ''}`;
         badge.style.background = 'rgba(34,197,94,0.14)';
         badge.style.color = 'var(--tf-success, #22c55e)';
         badge.removeAttribute('title');
       } else {
-        badge.textContent = ti('profiling.permissions.status_na', null, 'N/A');
+        badge.textContent = I18n.t('profiling.permissions.status_na');
         badge.style.background = 'rgba(245,158,11,0.14)';
         badge.style.color = 'var(--tf-warning, #f59e0b)';
         // Backend wbudowuje konkretna komende instalacji per-distro w note
@@ -334,7 +329,7 @@ async function refreshCollectorStatus(container) {
         const m = String(status.note).match(/Install:\s*(.+)$/);
         if (m) {
           const cmd = m[1].replace(/</g, '&lt;');
-          hintEl.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px; margin-right:6px;"><path d="M12 2L2 22h20L12 2z"/><path d="M12 9v6M12 18h.01"/></svg>${ti('profiling.permissions.install_hint', { cmd }, `Install on this system: <code>${cmd}</code>`)}`;
+          hintEl.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-2px; margin-right:6px;"><path d="M12 2L2 22h20L12 2z"/><path d="M12 9v6M12 18h.01"/></svg>${I18n.t('profiling.permissions.install_hint', { cmd })}`;
         }
       }
     }
@@ -359,20 +354,20 @@ function bind(container) {
       if (!fb) return;
       fb.hidden = false;
       fb.className = 'pp-feedback info';
-      fb.textContent = ti('profiling.permissions.feedback_validating', null, 'Validating…');
+      fb.textContent = I18n.t('profiling.permissions.feedback_validating');
       const res = await validateSudo(pwd);
       if (res.ok) {
         fb.className = 'pp-feedback ok';
-        fb.textContent = ti('profiling.permissions.feedback_accepted', null, 'Sudo password accepted by backend.');
+        fb.textContent = I18n.t('profiling.permissions.feedback_accepted');
       } else if (!res.backendAvailable) {
         fb.className = 'pp-feedback warn';
-        fb.textContent = ti('profiling.permissions.feedback_backend_unreachable', null, 'Backend unreachable via binary ValidateSudoRequest — password cached locally, validation will run on session start.');
+        fb.textContent = I18n.t('profiling.permissions.feedback_backend_unreachable');
       } else if (res.reason === 'empty') {
         fb.className = 'pp-feedback warn';
-        fb.textContent = ti('profiling.permissions.feedback_empty', null, 'Empty password — nothing to validate.');
+        fb.textContent = I18n.t('profiling.permissions.feedback_empty');
       } else {
         fb.className = 'pp-feedback bad';
-        fb.textContent = ti('profiling.permissions.feedback_failed', { reason: res.reason || 'unknown' }, `Validation failed (${res.reason || 'unknown'}).`);
+        fb.textContent = I18n.t('profiling.permissions.feedback_failed', { reason: res.reason || I18n.t('common.unknown') });
       }
       return;
     }
@@ -384,7 +379,7 @@ function bind(container) {
       if (fb) {
         fb.hidden = false;
         fb.className = 'pp-feedback info';
-        fb.textContent = ti('profiling.permissions.feedback_cleared', null, 'Sudo password cleared from memory.');
+        fb.textContent = I18n.t('profiling.permissions.feedback_cleared');
       }
       return;
     }
@@ -418,13 +413,13 @@ function bind(container) {
       if (fb) {
         fb.hidden = false;
         fb.className = 'pp-feedback warn';
-        fb.textContent = ti('profiling.permissions.feedback_limits_saved', null, 'Storage limits saved locally. Backend does not yet expose an API to change real policy — limits act as a hint for the GUI (FIFO 20, duration 600s are hardcoded in backend).');
+        fb.textContent = I18n.t('profiling.permissions.feedback_limits_saved');
       }
       return;
     }
   });
 
-  // Privilege caching toggles — per-browser preference (backend nie ma jeszcze
+  // Privilege caching toggles - per-browser preference (backend nie ma jeszcze
   // API kontroli polityki sudo, wiec to lokalne hinty dla launch-modal logiki).
   container.querySelectorAll('[data-pref-toggle]').forEach((tog) => {
     const id = tog.getAttribute('data-pref-toggle');
@@ -435,14 +430,14 @@ function bind(container) {
     });
   });
 
-  // Sudo input — sync na blur.
+  // Sudo input - sync na blur.
   const sudoInput = container.querySelector('#pp-sudo-input');
   if (sudoInput) {
     sudoInput.addEventListener('change', () => setSudoPassword(sudoInput.value));
     sudoInput.addEventListener('blur', () => setSudoPassword(sudoInput.value));
   }
 
-  // Collector paths — zapis na change.
+  // Collector paths - zapis na change.
   container.querySelectorAll('input[data-collector-id]').forEach((inp) => {
     inp.addEventListener('change', () => {
       const id = inp.getAttribute('data-collector-id');

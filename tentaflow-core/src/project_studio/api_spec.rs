@@ -1,11 +1,11 @@
-// ===== File: project_studio/api_spec.rs — OpenAPI/Swagger endpoint extraction (F3) =====
+// ===== File: project_studio/api_spec.rs - OpenAPI/Swagger endpoint extraction (F3) =====
 //
 // Turns an uploaded API description into (a) the endpoint list the UI shows and
 // the api-test generator reads, and (b) a markdown digest that is ingested as a
 // normal knowledge file so endpoint text is searchable.
 //
 // NO `openapiv3`: that crate models ONE dialect (OpenAPI 3.0) with a strict
-// typed schema and rejects whole documents over a single non-conformant field —
+// typed schema and rejects whole documents over a single non-conformant field -
 // while `paths -> {method: {summary, parameters}}` is identical in Swagger 2.0,
 // OpenAPI 3.0 and 3.1. A generic walk over the parsed document therefore covers
 // every dialect in a fraction of the code and degrades on odd input instead of
@@ -51,7 +51,7 @@ pub struct ParsedSpec {
 }
 
 /// Parses a JSON or YAML API description. The format is detected by content
-/// (JSON first, YAML as the fallback) — file extensions lie often enough.
+/// (JSON first, YAML as the fallback) - file extensions lie often enough.
 pub fn parse_spec(bytes: &[u8]) -> Result<ParsedSpec> {
     if bytes.len() > MAX_SPEC_BYTES {
         return Err(anyhow!("spec exceeds {MAX_SPEC_BYTES} bytes"));
@@ -84,7 +84,7 @@ pub fn from_document(document: &Value) -> Result<ParsedSpec> {
     let paths = document
         .get("paths")
         .and_then(|v| v.as_object())
-        .ok_or_else(|| anyhow!("document has no 'paths' object — not an OpenAPI/Swagger spec"))?;
+        .ok_or_else(|| anyhow!("document has no 'paths' object - not an OpenAPI/Swagger spec"))?;
 
     let mut endpoints: Vec<Endpoint> = Vec::new();
     for (path, path_item) in paths {
@@ -163,7 +163,7 @@ fn truncate(input: &str, max: usize) -> String {
     input.chars().take(max).collect()
 }
 
-/// `["path:id*", "query:limit"]` — location, name and a `*` for required.
+/// `["path:id*", "query:limit"]` - location, name and a `*` for required.
 /// `$ref` parameters carry no inline name, so they surface as `ref:<name>` and
 /// stay visible instead of silently disappearing.
 fn parameter_list(value: &Value) -> Vec<String> {

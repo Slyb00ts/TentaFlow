@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_relay/server.rs — owner side (A) of the camera relay
+// File: services/camera_relay/server.rs - owner side (A) of the camera relay
 // =============================================================================
 //
 // Runs on the node that physically owns the camera. Decodes the observer's
@@ -18,7 +18,7 @@ use crate::services::stream_hub::StreamHub;
 
 /// Owner-side relay handler. `payload_bytes` is the CBOR
 /// `CameraStreamSubscribePayload` from the observer; `tx` is the BOUNDED
-/// bi-stream sink (each item is one CBOR `CameraStreamFrame` body —
+/// bi-stream sink (each item is one CBOR `CameraStreamFrame` body -
 /// `iroh_manager` adds the `[u32 len]` prefix and writes it). `local_node_id` is
 /// this node's mesh id, used by the org-scope gate.
 ///
@@ -54,7 +54,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
             target: "camera::relay",
             camera_id = %req.camera_id,
             org_id = %req.org_id,
-            "owner: refused relay — camera not advertised by this node in this org"
+            "owner: refused relay - camera not advertised by this node in this org"
         );
         return;
     }
@@ -68,7 +68,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
         }
     };
 
-    // 1) Init segment first (if any) — the observer seals it before media. This
+    // 1) Init segment first (if any) - the observer seals it before media. This
     // MUST be delivered, so we `send().await` (awaitable bounded send) rather
     // than dropping it on a transiently full channel.
     if let Some(init) = handle.init_segment.clone() {
@@ -77,7 +77,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
         }
     }
 
-    // 2) Media chunks — drain the broadcast receiver. The `handle` lives on the
+    // 2) Media chunks - drain the broadcast receiver. The `handle` lives on the
     // stack so its Drop (on any return below) releases the owner-side refcount.
     let mut receiver = handle.receiver;
     loop {
@@ -123,7 +123,7 @@ fn try_send_media_frame(
 ) -> Result<(), TrySendError<Vec<u8>>> {
     let bytes = match encode_frame(false, data) {
         Ok(b) => b,
-        // A frame that fails to encode is a permanent error — treat it like a
+        // A frame that fails to encode is a permanent error - treat it like a
         // closed sink so the handler tears down.
         Err(()) => return Err(TrySendError::Closed(Vec::new())),
     };

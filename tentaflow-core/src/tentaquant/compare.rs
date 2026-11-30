@@ -1,12 +1,12 @@
-// ===== File: tentaquant/compare.rs — comparing the distributions of several runs =====
+// ===== File: tentaquant/compare.rs - comparing the distributions of several runs =====
 //
 // Plan §13.6 asks for one histogram carrying several series, a metrics table
 // and a diff row. Three properties decide the shape of everything below:
 //
 //   * the SERIES ARE ALIGNED. Two runs of the same circuit may have seen
 //     different bitstrings, and a table whose columns mean something different
-//     per row is worse than no table. So one axis — the union, ordered by the
-//     summed weight — is computed once and every run answers against it, `0`
+//     per row is worse than no table. So one axis - the union, ordered by the
+//     summed weight - is computed once and every run answers against it, `0`
 //     included.
 //   * the METRICS ARE NOT computed on that axis. The union of 2^n bitstrings
 //     does not fit an answer, so the axis is a WINDOW of the heaviest columns
@@ -57,7 +57,7 @@ pub fn total_variation_distance(a: &Distribution, b: &Distribution) -> Option<f6
     Some(0.5 * sum)
 }
 
-/// Hellinger fidelity `(Σ √(p·q))²` — the Bhattacharyya coefficient squared,
+/// Hellinger fidelity `(Σ √(p·q))²` - the Bhattacharyya coefficient squared,
 /// which is the number Qiskit's `hellinger_fidelity` reports, so a value from
 /// this laboratory and one from a paper mean the same thing.
 pub fn hellinger_fidelity(a: &Distribution, b: &Distribution) -> Option<f64> {
@@ -100,7 +100,7 @@ pub fn axis(runs: &[Distribution]) -> Vec<String> {
 }
 
 /// The diff row of §13.6: per column the spread `max − min` of the compared
-/// probabilities. One row whatever the number of series — for two runs it is
+/// probabilities. One row whatever the number of series - for two runs it is
 /// exactly `|p₂ − p₁|`, and for more it points at the column they disagree on.
 pub fn diff_row(runs: &[Distribution], axis: &[String]) -> Vec<f64> {
     axis.iter()
@@ -205,7 +205,7 @@ mod tests {
         assert!(hellinger_fidelity(&a, &b).expect("fidelity") < 1e-12);
     }
 
-    /// A run that measured nothing has no distance to anything — reporting 0
+    /// A run that measured nothing has no distance to anything - reporting 0
     /// would read as "identical to the reference".
     #[test]
     fn a_run_without_a_distribution_reports_no_metric() {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/mod.rs — §5 Form components (0x0301-0x031D)
+// File: protocol/ui/form/mod.rs - §5 Form components (0x0301-0x031D)
 // 29 typed components: text inputs, selectors, atomic toggles/checkboxes/radios,
 // radio groups, sliders/ranges, numeric/currency, date/time pickers, file/color,
 // FormField/Group/Section/Form wrappers plus FormValidator tagged union.

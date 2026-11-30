@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/mod.rs
-// Opis: Mesh networking — odkrywanie peerow, transport i protokol UFP/2.
+// Opis: Mesh networking - odkrywanie peerow, transport i protokol UFP/2.
 // =============================================================================
 
 pub mod admin_ops;

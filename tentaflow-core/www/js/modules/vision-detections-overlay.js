@@ -2,7 +2,7 @@
 // Plik: vision-detections-overlay.js
 // Opis: Nakladka <canvas> rysujaca detekcje NA ZYWO nad podgladem kamery
 //       (tf-video-stream / <video>). Konsumuje BINARNY strumien detekcji przez
-//       ApiBinary.subscribe('cameraDetectionsSubscribeRequest', { cameraId }) —
+//       ApiBinary.subscribe('cameraDetectionsSubscribeRequest', { cameraId }) -
 //       zero REST, zero raw WebSocket. Skaluje znormalizowane bbox 0..1 na
 //       realny obszar wideo wewnatrz elementu (uwzglednia object-fit /
 //       letterbox) i rysuje w pojedynczej petli requestAnimationFrame.
@@ -17,13 +17,13 @@
 //     nigdy nie kolejkujemy w nieskonczonosc. Nowy chunk nadpisuje stan.
 //   * pojedyncza petla rAF (NIE render-per-message): klatka rysowana jest co
 //     najwyzej z czestotliwoscia odswiezania ekranu niezaleznie od 25fps na
-//     drucie. Wiadomosci tylko aktualizuja bufor — rysuje rAF.
+//     drucie. Wiadomosci tylko aktualizuja bufor - rysuje rAF.
 //   * synchronizacja PTS (media-time): gdy strumien niesie wspolna os czasu
 //     (init-segment MSE ma `base_pts_ns`, a kazda ramka detekcji `pts_ns`),
 //     bufor trzymamy po `ptsMs = (pts_ns - base_pts_ns)/1e6`, a cel rysowania to
 //     `video.currentTime*1000 - base_pts_ns/1e6`. `currentTime` jest ABSOLUTNE
 //     (fMP4 niesie oś PTS kamery, setki sekund w glab), wiec REBAZUJEMY je tym
-//     samym `base` co detekcje — inaczej playhead odstaje o caly `base` i nic
+//     samym `base` co detekcje - inaczej playhead odstaje o caly `base` i nic
 //     nie ląduje w oknie wieku. Bez PTS degradujemy do sciezki wall-clock
 //     (Date.now()).
 //   * plynnosc 60fps: zamiast rysowac jedna "wybrana" ramke, w kazdej klatce rAF
@@ -31,7 +31,7 @@
 //     (lerp) miedzy sasiednimi detekcjami tego samego tracku albo ekstrapolujac
 //     po predkosci z dwoch ostatnich detekcji (klamp MAX_EXTRAP_MS_KRAWEDZ)
 //     gdy `t` wyprzedza najswiezsza detekcje tracku. Zgubione
-//     tracki wygaszamy (fade-out) po TRACK_FADE_MS. Bez track_id — degradacja do
+//     tracki wygaszamy (fade-out) po TRACK_FADE_MS. Bez track_id - degradacja do
 //     rysowania pojedynczej wybranej ramki bez interpolacji.
 //   * teardown: na destroy()/zmianie strumienia wolamy unsubscribe, anulujemy
 //     rAF, czyscimy bufory i ResizeObserver. Subskrybujemy tylko gdy dolaczeni.
@@ -84,7 +84,7 @@ const KOLOR_USZKODZONA = '#ef4444';
 
 // Rozdziela tekst tablicy ADR z serwera na numer i opis towaru. Backend wysyla
 // go w formacie "<kemler>/<un> <opis>" (opis pochodzi z gitignorowanej listy
-// adr-list.json po stronie serwera — front NIE trzyma zadnych danych ADR).
+// adr-list.json po stronie serwera - front NIE trzyma zadnych danych ADR).
 // Kod ADR to "<kemler>/<un>" (bez spacji), a wszystko po pierwszej spacji to
 // opis. Zwraca { kod, opis } (opis moze byc null gdy serwer go nie dolaczyl).
 function rozdzielAdr(tekst) {
@@ -95,7 +95,7 @@ function rozdzielAdr(tekst) {
   return { kod: s.slice(0, sp), opis: opis.length > 0 ? opis : null };
 }
 
-// Nalepki maja wspolny prefiks i wspolny kolor — dopasowanie po prefiksie
+// Nalepki maja wspolny prefiks i wspolny kolor - dopasowanie po prefiksie
 // gdy nie ma dokladnego klucza (np. nalepka_12).
 function kolorDlaKlasy(klasa) {
   if (KLASA_KOLORY[klasa]) return KLASA_KOLORY[klasa];
@@ -109,26 +109,26 @@ function jestUszkodzona(det) {
 }
 
 // Po tylu ms bez nowej wiadomosci wygaszamy ostatnie ramki (czyscimy canvas),
-// zeby nie wisialy nieaktualne detekcje gdy backend zamilknie. Luzny prog —
+// zeby nie wisialy nieaktualne detekcje gdy backend zamilknie. Luzny prog -
 // wlasciwe wygaszanie starych ramek robi os media-time (MAX_WIEK_RAMKI_MS);
 // ten wall-clockowy bezpiecznik lapie tylko realna cisze backendu, a nie
 // chwilowe zrywy dostarczania WS (te przy ciasnym progu gasily caly overlay).
 const WYGASZ_PO_MS = 1500;
 
 // Okno czasu bufora ramek (ms) liczone WSTECZ od NAJNOWSZEJ ramki (po tsMs).
-// Na WAN wideo potrafi byc kilka sekund za detekcjami — gdyby bufor trzymal
+// Na WAN wideo potrafi byc kilka sekund za detekcjami - gdyby bufor trzymal
 // tylko ~3 s historii, wszystkie ramki bylyby "z przyszlosci" wzgledem
 // wyswietlanej klatki i overlay nie mialby czego narysowac. 20 s pokrywa
 // realne opoznienia lacza z zapasem; starsze ramki sa odrzucane.
 const BUFOR_OKNO_MS = 20000;
 
-// Twardy limit bezpieczenstwa liczby ramek w buforze — chroni pamiec, gdyby
+// Twardy limit bezpieczenstwa liczby ramek w buforze - chroni pamiec, gdyby
 // backend slal ramki gesciej niz zakladane ~25fps (600 = ~24 s przy 25fps).
 const BUFOR_MAX_RAMEK = 600;
 
 // Maksymalne dopuszczalne WYPRZEDZENIE ramki detekcji wzgledem czasu wideo
 // (media-time ramki > target + epsilon => ramka jest z PRZYSZLOSCI wzgledem
-// wyswietlanej klatki i NIE wolno jej rysowac — boxy pojawialyby sie zanim
+// wyswietlanej klatki i NIE wolno jej rysowac - boxy pojawialyby sie zanim
 // obiekt wjedzie w kadr). 20ms = pol klatki wideo 25fps: `video.currentTime`
 // kwantyzuje ~40ms, wieksza epsilon dawala systematyczne WYPRZEDZANIE boxow
 // na ruchomych obiektach. TUNOWALNE bez restartu przez
@@ -136,25 +136,25 @@ const BUFOR_MAX_RAMEK = 600;
 const EPS_PRZOD_MS = 20;
 
 // Maksymalny WIEK ramki detekcji wzgledem czasu wideo (target - media-time).
-// Starsze ramki odrzucamy calkowicie — po zmianie sceny stare oznaczenia
+// Starsze ramki odrzucamy calkowicie - po zmianie sceny stare oznaczenia
 // znikaja najpozniej po tym czasie. Ponizej progu pelna alpha do
 // WIEK_FADE_OD_MS, potem liniowe wygaszanie do zera.
 const MAX_WIEK_RAMKI_MS = 450;
 const WIEK_FADE_OD_MS = 200;
 
 // Maksymalna przerwa (ms) miedzy ramkami A i B, przez ktora jeszcze lerpujemy
-// bbox tracku. Wieksza dziura = dropout detekcji — lerp przez nia ciagnalby
+// bbox tracku. Wieksza dziura = dropout detekcji - lerp przez nia ciagnalby
 // box przez pol ekranu; zamiast tego trzymamy ostatnia realna pozycje (A).
 const MAX_PRZERWA_LERP_MS = 300;
 
 // Stale opoznienie (ms) miedzy PRZECHWYCENIEM klatki a jej pojawieniem sie na
 // live-edge bufora MSE (enkod + mux + siec). Odejmowane od `Date.now()` przy
 // estymacji czasu przechwycenia aktualnie wyswietlanej klatki. Wartosc TUNOWALNA
-// — mozna nadpisac bez restartu przez localStorage['tv_sync_offset_ms'].
+// - mozna nadpisac bez restartu przez localStorage['tv_sync_offset_ms'].
 const SYNC_OFFSET_MS = 300;
 
 // Okno ekstrapolacji pozycji boxa po predkosci vx/vy GDY target media-time
-// wyprzedza najswiezsza detekcje tracku. USTAWIONE NA 0 — predykcja/ekstrapolacja
+// wyprzedza najswiezsza detekcje tracku. USTAWIONE NA 0 - predykcja/ekstrapolacja
 // w przyszlosc jest WYLACZONA: detektor obrabia KAZDA klatke wideo (~26fps), wiec
 // nie ma potrzeby przewidywac pozycji, a ekstrapolacja po vx/vy dawala widoczny
 // DRIFT boxow. Boxy pokazujemy WYLACZNIE na realnych pozycjach z obrobionych
@@ -165,7 +165,7 @@ const MAX_EXTRAP_MS = 0;
 // Okno MINIMALNEJ ekstrapolacji na SWIEZEJ KRAWEDZI (ms): gdy target media-time
 // jest nowszy niz najnowsza detekcja tracku (brak ramki B), bbox przesuwamy po
 // predkosci wyliczonej z dwoch ostatnich realnych detekcji, ale najwyzej o tyle
-// ms. To NIE jest globalna predykcja — jedynie wypelnienie luki miedzy ostatnia
+// ms. To NIE jest globalna predykcja - jedynie wypelnienie luki miedzy ostatnia
 // obrobiona klatka a biezaca klatka wideo (~jedna ramka analizy przy 12fps),
 // bez tego boxy CIAGNA SIE ZA ruchomym obiektem do 1/analysis_fps. Przy
 // dt > okna trzymamy ostatnia realna pozycje (zero driftu). TUNOWALNE bez
@@ -178,7 +178,7 @@ const MAX_EXTRAP_MS_KRAWEDZ = 80;
 // track NAPRAWDE zgubiony): przy overshoot <= MAX_EXTRAP_MS alpha=1 (pelny box),
 // gaszenie dopiero na odcinku (MAX_EXTRAP_MS, TRACK_FADE_MS].
 //
-// 450ms — spojne z MAX_WIEK_RAMKI_MS: zadne oznaczenie nie zyje dluzej niz
+// 450ms - spojne z MAX_WIEK_RAMKI_MS: zadne oznaczenie nie zyje dluzej niz
 // ~pol sekundy za wideo. TUNOWALNE bez restartu przez
 // localStorage['tv_track_fade_ms'] (klampowane, by zawsze > MAX_EXTRAP_MS).
 const TRACK_FADE_MS = 450;
@@ -195,12 +195,12 @@ const TRACK_META_TTL_MS = 10000;
 
 // Minimalny score odczytu OCR tablicy (`tekst`) dopuszczajacy go DO GLOSOWANIA
 // czasowego per track_id. Nizsze odczyty (slaba detekcja, krawedz kadru, ruch)
-// daja smieci ("EICS", "182O") i sa ignorowane — nie licza sie na zwyciezce.
+// daja smieci ("EICS", "182O") i sa ignorowane - nie licza sie na zwyciezce.
 // Struktura glosow (ocrGlosy) uzywa tego samego TTL co trackMeta.
 const OCR_MIN_SCORE = 0.75;
 
 // Konwersja pola u64 (BigInt | number | null/undefined) z dekodera na Number ns
-// albo null. pts_ns/base_pts_ns to nanosekundy media-timeline (~1e11..1e12) —
+// albo null. pts_ns/base_pts_ns to nanosekundy media-timeline (~1e11..1e12) -
 // mieszcza sie bezpiecznie w Number (2^53).
 function ptsToNumber(v) {
   if (v == null) return null;
@@ -271,7 +271,7 @@ function extrapKrawedzMs() {
 
 // Aktualny prog wygaszania zgubionego tracku (ms). Klampowany tak, by ZAWSZE
 // byl wiekszy od okna ekstrapolacji (inaczej dzielenie w fade daloby <=0 albo
-// ujemna alpha juz na starcie okna) — fix CR-001.
+// ujemna alpha juz na starcie okna) - fix CR-001.
 function trackFadeMs() {
   const maxE = maxExtrapMs();
   let v = TRACK_FADE_MS;
@@ -290,19 +290,19 @@ function trackFadeMs() {
 // =============================================================================
 
 // Tworzy nakladke nad podanym elementem <video> i zwraca uchwyt z destroy().
-// `video`         — element <video> LUB host (tf-video-stream) — wtedy szukamy
+// `video`         - element <video> LUB host (tf-video-stream) - wtedy szukamy
 //                   <video> w jego shadow DOM przez `videoResolver`.
-// `cameraId`      — identyfikator kamery (`cam_<uuid v4>`) do subskrypcji binarnej.
-// `videoResolver` — opcjonalna funkcja zwracajaca realny <video> (shadow DOM).
-// `mediaBasePtsProvider` — opcjonalna funkcja zwracajaca `base_pts_ns` strumienia
+// `cameraId`      - identyfikator kamery (`cam_<uuid v4>`) do subskrypcji binarnej.
+// `videoResolver` - opcjonalna funkcja zwracajaca realny <video> (shadow DOM).
+// `mediaBasePtsProvider` - opcjonalna funkcja zwracajaca `base_pts_ns` strumienia
 //                   (ns, z init-segmentu MSE) lub null. Gdy dostepna razem z
-//                   `pts_ns` ramek — overlay przechodzi na precyzyjny tryb
+//                   `pts_ns` ramek - overlay przechodzi na precyzyjny tryb
 //                   media-time. Alternatywa: setter overlay.setMediaBasePts(ns).
 export function attachDetectionsOverlay(opts) {
   return new DetectionsOverlay(opts);
 }
 
-/// Attach the overlay to a `<tf-video-stream stream-id="camera:<id>">` tile —
+/// Attach the overlay to a `<tf-video-stream stream-id="camera:<id>">` tile -
 /// the wiring every caller needs (the <video> lives in the element's shadow
 /// root and the media-time base comes from its MSE init segment). Returns the
 /// overlay so the caller can `destroy()` it when the tile goes away.
@@ -326,11 +326,11 @@ class DetectionsOverlay {
 
     this.hostEl = video;
     this.cameraId = String(cameraId);
-    // tf-video-stream trzyma <video> w shadow DOM — resolver pozwala
+    // tf-video-stream trzyma <video> w shadow DOM - resolver pozwala
     // znalezc realny element do pomiaru object-fit i wymiarow klatki.
     this.videoResolver = videoResolver;
     // Zrodlo `base_pts_ns` (ns) do rebazowania osi media-time. Provider (czytany
-    // co ramke — sledzi zmiany bazy przy resubscribe) ma pierwszenstwo przed
+    // co ramke - sledzi zmiany bazy przy resubscribe) ma pierwszenstwo przed
     // wartoscia ustawiana recznie przez setMediaBasePts().
     this.mediaBasePtsProvider = typeof mediaBasePtsProvider === 'function' ? mediaBasePtsProvider : null;
     this.mediaBasePtsManual = null;
@@ -371,9 +371,9 @@ class DetectionsOverlay {
     // Monotoniczny licznik nadawany kolejnym NOWYM klasom (zrodlo `seq`).
     this.klasaSeqLicznik = 0;
     // Ostatnia baza PTS (ns) widziana od providera. Zmiana bazy (resubscribe
-    // wideo) uniewaznia bufor — stare ramki liczylyby sie wg zlej osi.
+    // wideo) uniewaznia bufor - stare ramki liczylyby sie wg zlej osi.
     this.lastBasePtsNs = null;
-    // Ostatni widziany element <video> — zmiana referencji oznacza przelaczenie
+    // Ostatni widziany element <video> - zmiana referencji oznacza przelaczenie
     // strumienia/kamery (reattach), po ktorym stare oznaczenia musza zniknac.
     this.lastVideoEl = null;
     this.lastMessageAt = 0;
@@ -407,7 +407,7 @@ class DetectionsOverlay {
   }
 
   // Wstawia canvas do kontenera tak, by lezal dokladnie nad elementem video.
-  // Wymaga, by rodzic byl positioned — gdy nie jest, ustawiamy `relative`
+  // Wymaga, by rodzic byl positioned - gdy nie jest, ustawiamy `relative`
   // (tf-video-stream :host juz jest `position: relative`).
   mountCanvas() {
     const parent = this.hostEl.parentElement || this.hostEl;
@@ -437,7 +437,7 @@ class DetectionsOverlay {
     return this.hostEl.querySelector?.('video') || null;
   }
 
-  // Ustawia recznie baze media-time (`base_pts_ns`, ns) — alternatywa dla
+  // Ustawia recznie baze media-time (`base_pts_ns`, ns) - alternatywa dla
   // providera przekazanego w opts. Wartosc uzyta gdy providera brak.
   setMediaBasePts(ns) {
     this.mediaBasePtsManual = ptsToNumber(ns);
@@ -456,12 +456,12 @@ class DetectionsOverlay {
   resizeCanvas() {
     const rect = this.hostEl.getBoundingClientRect();
     const parent = this.canvas.parentElement;
-    // Zapamietana pozycja hosta w viewporcie — draw() porownuje ja co klatke
+    // Zapamietana pozycja hosta w viewporcie - draw() porownuje ja co klatke
     // i przelicza offset, gdy host przesunal sie BEZ zmiany rozmiaru
     // (ResizeObserver takiego ruchu nie zglasza).
     this.lastHostLeft = rect.left;
     this.lastHostTop = rect.top;
-    // Pozycja canvasa wzgledem positioned-rodzica — host moze byc wsuniety
+    // Pozycja canvasa wzgledem positioned-rodzica - host moze byc wsuniety
     // (padding/border rodzica), wiec liczymy offset, nie zakladamy (0,0).
     if (parent) {
       const prect = parent.getBoundingClientRect();
@@ -551,14 +551,14 @@ class DetectionsOverlay {
       .catch((err) => {
         this.connecting = false;
         console.warn('[vision-detections-overlay] subscribe failed:', err?.message ?? err);
-        // Nieudana subskrypcja (np. WS w trakcie reconnectu) — probuj ponownie
+        // Nieudana subskrypcja (np. WS w trakcie reconnectu) - probuj ponownie
         // z backoffem, az sie uda.
         this.scheduleResubscribe();
       });
   }
 
   // Planuje ponowna subskrypcje detekcji po zerwaniu strumienia. Backoff wg
-  // RESUBSCRIBE_BACKOFF_MS; dodatkowo gdy WS lezy — jednorazowy listener
+  // RESUBSCRIBE_BACKOFF_MS; dodatkowo gdy WS lezy - jednorazowy listener
   // lifecycle 'open' wznawia subskrypcje od razu po powrocie transportu,
   // bez czekania na kolejny tick timera.
   scheduleResubscribe() {
@@ -610,7 +610,7 @@ class DetectionsOverlay {
     const ptsNs = ptsToNumber(body.ptsNs);
     const items = Array.isArray(body.items) ? body.items : [];
     // Calosciowy czas obrobki ramki po stronie backendu (detekcja+OCR+stan).
-    // Pole opcjonalne — backend zaczyna je slac pozniej; do tego czasu null.
+    // Pole opcjonalne - backend zaczyna je slac pozniej; do tego czasu null.
     const rawProc = body.procMs;
     const procMs = Number.isFinite(Number(rawProc)) ? Number(rawProc) : null;
     this.pushFrame(tsMs, ptsNs, items, procMs);
@@ -654,34 +654,34 @@ class DetectionsOverlay {
   // FAZA 2 (wzbogacenie po stronie backendu) publikuje ten sam tsMs co FAZA 1
   // (surowe boxy). Zamiast duplikowac ramke AKTUALIZUJEMY istniejaca po tsMs, by
   // overlay podmienil surowe boxy na wzbogacone etykiety (stan/OCR) dla tej samej
-  // klatki — inaczej selectFrame trzymalby sie wersji surowej (FAZA 1).
+  // klatki - inaczej selectFrame trzymalby sie wersji surowej (FAZA 1).
   pushFrame(tsMs, ptsNs, items, procMs = null) {
     // Zbierz ostatni znany niepusty stan/OCR per track_id z KAZDEJ przychodzacej
-    // ramki (takze wzbogaconej fazy-2, ktora nadpisuje istniejacy tsMs) — inaczej
+    // ramki (takze wzbogaconej fazy-2, ktora nadpisuje istniejacy tsMs) - inaczej
     // przy renderze bralibysmy metadane tylko z najswiezszej ramki (czesto surowej).
     this.zapiszTrackMeta(items);
     // Zbierz glosy OCR tablic (score>=OCR_MIN_SCORE) z KAZDEJ ramki (takze
-    // wzbogaconej fazy-2) — glosowanie musi widziec wszystkie odczyty tracku.
+    // wzbogaconej fazy-2) - glosowanie musi widziec wszystkie odczyty tracku.
     this.zapiszGlosyOcr(items);
 
     const buf = this.frames;
     for (let i = buf.length - 1; i >= 0; i--) {
       if (buf[i].tsMs === tsMs) {
         buf[i].items = items;
-        // Nie nadpisuj znanego ptsNs nullem — wzbogacona ramka fazy-2 bez PTS
+        // Nie nadpisuj znanego ptsNs nullem - wzbogacona ramka fazy-2 bez PTS
         // kasowalaby os media-time ramki i wypadalaby z doboru po czasie.
         if (ptsNs != null) buf[i].ptsNs = ptsNs;
         if (procMs != null) buf[i].procMs = procMs;
         return;
       }
-      // Bufor posortowany rosnaco — gdy zejdziemy ponizej tsMs, dopasowania nie ma.
+      // Bufor posortowany rosnaco - gdy zejdziemy ponizej tsMs, dopasowania nie ma.
       if (buf[i].tsMs < tsMs) break;
     }
     const frame = { tsMs, ptsNs, items, procMs };
     if (buf.length === 0 || tsMs >= buf[buf.length - 1].tsMs) {
       buf.push(frame);
     } else {
-      // Ramka spoza kolejnosci (rzadkie) — wstaw na wlasciwa pozycje.
+      // Ramka spoza kolejnosci (rzadkie) - wstaw na wlasciwa pozycje.
       let i = buf.length - 1;
       while (i >= 0 && buf[i].tsMs > tsMs) i--;
       buf.splice(i + 1, 0, frame);
@@ -718,7 +718,7 @@ class DetectionsOverlay {
 
   // Zlicza glosy na odczyt OCR (`tekst`) dla detekcji klasy tablica_rejestracyjna
   // per track_id. Do glosowania trafiaja WYLACZNIE odczyty o score>=OCR_MIN_SCORE
-  // i niepustym tekscie (slabe odczyty daja smieci — ignorujemy je). Przy okazji
+  // i niepustym tekscie (slabe odczyty daja smieci - ignorujemy je). Przy okazji
   // ewiktuje wpisy starsze niz TRACK_META_TTL_MS (jak trackMeta).
   zapiszGlosyOcr(items) {
     const now = performance.now();
@@ -730,8 +730,8 @@ class DetectionsOverlay {
         const tekst = it?.tekst != null ? String(it.tekst) : '';
         if (tekst.length === 0) continue;
         // `score` to pewnosc DETEKTORA ramki, nie odczytu. Pewnosc OCR jedzie na
-        // drucie jako `tekstConf` — bez tego odlegla/skosna tablica odpadala
-        // mimo poprawnego odczytu i pasek pokazywal "Rejestracja: —".
+        // drucie jako `tekstConf` - bez tego odlegla/skosna tablica odpadala
+        // mimo poprawnego odczytu i pasek pokazywal "Rejestracja: -".
         const conf = Number.isFinite(it?.tekstConf)
           ? it.tekstConf
           : (Number.isFinite(it?.score) ? it.score : 0);
@@ -781,7 +781,7 @@ class DetectionsOverlay {
     if (det?.klasa !== 'tablica_rejestracyjna') return det;
     const id = det?.trackId ?? 0;
     const zwyciezca = id > 0 ? this.zwyciezcaOcr(id) : null;
-    // Brak zwyciezcy glosowania nie znaczy "brak tablicy" — serwer mogl przyslac
+    // Brak zwyciezcy glosowania nie znaczy "brak tablicy" - serwer mogl przyslac
     // ustabilizowany odczyt, ktorego nie wolno skasowac na null.
     return { ...det, tekst: zwyciezca ?? (det?.tekst ?? null) };
   }
@@ -811,14 +811,14 @@ class DetectionsOverlay {
     if (reason && reason !== 'client_request') {
       console.warn('[vision-detections-overlay] stream ended:', reason);
     }
-    // Strumien zakonczony (takze syntetyczny `transport_closed` po padzie WS) —
+    // Strumien zakonczony (takze syntetyczny `transport_closed` po padzie WS) -
     // klient juz usunal listener, wiec porzucamy uchwyt unsub bez wolania go
     // (wyslaloby zbedny StreamCloseRequest na martwym correlation_id).
     this.unsub = null;
     // Czyscimy caly stan (nie tylko bufor ramek), zeby po ponownym starcie
     // nie ozyly stare etykiety/glosy OCR.
     this.resetStanKamery();
-    // Koniec z inicjatywy serwera/transportu — subskrybuj ponownie z backoffem,
+    // Koniec z inicjatywy serwera/transportu - subskrybuj ponownie z backoffem,
     // zeby oznaczenia same wrocily po reconnect. `client_request` = nasze
     // wlasne zamkniecie, bez wznawiania.
     if (reason !== 'client_request') {
@@ -829,7 +829,7 @@ class DetectionsOverlay {
   onError(err) {
     if (this.disposed) return;
     console.warn('[vision-detections-overlay] protocol error:', err?.message ?? err);
-    // Blad protokolu konczy strumien po naszej stronie — zamknij subskrypcje
+    // Blad protokolu konczy strumien po naszej stronie - zamknij subskrypcje
     // (unsub zdejmuje listener i sle StreamCloseRequest), wyczysc stan i
     // sprobuj zasubskrybowac od nowa z backoffem.
     if (this.unsub) {
@@ -843,7 +843,7 @@ class DetectionsOverlay {
   // Czysci CALY stan zwiazany z aktualnie ogladana kamera/strumieniem: bufor
   // ramek, cache stanu/OCR per track, glosy OCR i kolejnosc klas paska. Wywolywane
   // przy przelaczeniu ujecia (zmiana bazy PTS lub elementu <video>) oraz gdy
-  // serwer zakonczy strumien — bez tego stare oznaczenia wisza kilka klatek.
+  // serwer zakonczy strumien - bez tego stare oznaczenia wisza kilka klatek.
   resetStanKamery() {
     this.frames.length = 0;
     this.poseFrames.length = 0;
@@ -855,7 +855,7 @@ class DetectionsOverlay {
   }
 
   // =============================================================================
-  // Synchronizacja PTS — wybor ramki dla AKTUALNIE WYSWIETLANEJ klatki wideo
+  // Synchronizacja PTS - wybor ramki dla AKTUALNIE WYSWIETLANEJ klatki wideo
   // =============================================================================
 
   // Estymuje realny czas sciany (ms unix) PRZECHWYCENIA klatki, ktora <video>
@@ -880,7 +880,7 @@ class DetectionsOverlay {
 
   // Calosciowy czas obrobki (ms) z NAJSWIEZSZEJ ramki detekcji. null gdy brak
   // ramek lub gdy backend jeszcze nie sle pola `proc_ms`. Badge kafelka czyta to
-  // przez element.__detOverlay.lastProcMs i pokazuje np. "18 ms" / "—".
+  // przez element.__detOverlay.lastProcMs i pokazuje np. "18 ms" / "-".
   get lastProcMs() {
     if (this.frames.length === 0) return null;
     const v = this.frames[this.frames.length - 1].procMs;
@@ -891,7 +891,7 @@ class DetectionsOverlay {
   // wall-clock. Estymujemy per-klatka realny czas przechwycenia wyswietlanej
   // klatki (targetCaptureWallMs) i bierzemy NAJNOWSZA ramke o tsMs <= cel +
   // EPS_PRZOD_MS (zakaz ramek z przyszlosci) i wieku <= MAX_WIEK_RAMKI_MS
-  // (zakaz przestarzalych) — te same bramki co w trybie PTS. Zwraca null gdy
+  // (zakaz przestarzalych) - te same bramki co w trybie PTS. Zwraca null gdy
   // brak playbacku/bufora albo zadna ramka nie pasuje.
   selectFrame(buf = this.frames) {
     if (buf.length === 0) return null;
@@ -914,7 +914,7 @@ class DetectionsOverlay {
 
   // Czas przechwycenia ramki w osi media (ms): (ptsNs - base)/1e6. null gdy ramka
   // nie ma ptsNs LUB wynik jest niefinity/ujemny (pts sprzed bazy = zla baza po
-  // resubscribe albo smieciowy pakiet — takiej ramki nie wolno dopasowywac).
+  // resubscribe albo smieciowy pakiet - takiej ramki nie wolno dopasowywac).
   // `base` przekazywany, by nie czytac providera per-ramka.
   frameCaptureMs(frame, base) {
     if (frame.ptsNs == null || base == null) return null;
@@ -925,7 +925,7 @@ class DetectionsOverlay {
 
   // Wybiera NAJNOWSZA ramke o media-time <= t + EPS_PRZOD_MS (nigdy z
   // przyszlosci) i wieku <= MAX_WIEK_RAMKI_MS (nigdy przestarzala). Skan od
-  // konca bufora (rosnie po tsMs, wiec media-time tez ~rosnie) — pierwsza
+  // konca bufora (rosnie po tsMs, wiec media-time tez ~rosnie) - pierwsza
   // pasujaca jest najnowsza dopuszczalna; ramki bez media-time pomijamy.
   // Zwraca { frame, wiekMs } albo null gdy zadna nie pasuje.
   wybierzNajlepszaRamke(buf, base, t) {
@@ -965,9 +965,9 @@ class DetectionsOverlay {
 
   // Buduje liste detekcji do narysowania w BIEZACEJ klatce rAF.
   // Zwraca tablice { det, bbox, alpha }, gdzie:
-  //   * `det`   — metadane (klasa/score/stan/tekst) z ramki wybranej dla obrazu,
-  //   * `bbox`  — [x,y,w,h] znormalizowane, zinterpolowane/ekstrapolowane na `t`,
-  //   * `alpha` — 0..1 (wygaszanie zgubionych trackow).
+  //   * `det`   - metadane (klasa/score/stan/tekst) z ramki wybranej dla obrazu,
+  //   * `bbox`  - [x,y,w,h] znormalizowane, zinterpolowane/ekstrapolowane na `t`,
+  //   * `alpha` - 0..1 (wygaszanie zgubionych trackow).
   //
   // Tryby (degradacja):
   //   1) media-time + tracki  → interpolacja/ekstrapolacja per track_id,
@@ -975,7 +975,7 @@ class DetectionsOverlay {
   //   3) brak PTS/base         → sciezka wall-clock (selectFrame), jak dotad.
   computeRenderList() {
     const base = this.mediaBasePtsNs();
-    // Zmiana bazy PTS (resubscribe wideo) oznacza przelaczenie strumienia —
+    // Zmiana bazy PTS (resubscribe wideo) oznacza przelaczenie strumienia -
     // ramki sprzed zmiany liczylyby sie wg nowej osi. Czyscimy CALY stan kamery,
     // by stare oznaczenia poprzedniego ujecia nie wisialy nad nowym.
     if (base != null && this.lastBasePtsNs !== base) {
@@ -983,7 +983,7 @@ class DetectionsOverlay {
       this.lastBasePtsNs = base;
     }
 
-    // Zmiana samego elementu <video> (reattach kafelka) — takze przelaczenie
+    // Zmiana samego elementu <video> (reattach kafelka) - takze przelaczenie
     // ujecia. Resetujemy stan nawet gdy strumien nie niesie osi PTS.
     const vNow = this.videoEl();
     if (vNow && this.lastVideoEl && vNow !== this.lastVideoEl) {
@@ -994,7 +994,7 @@ class DetectionsOverlay {
     const buf = this.frames;
     if (buf.length === 0) return [];
 
-    // Tryb PTS aktywny gdy znamy baze i JAKAKOLWIEK ramka bufora ma ptsNs —
+    // Tryb PTS aktywny gdy znamy baze i JAKAKOLWIEK ramka bufora ma ptsNs -
     // pojedyncza ramka bez PTS nie przelacza calego overlay na wall-clock
     // (miganie miedzy dwiema osiami czasu). Ramki bez ptsNs sa po prostu
     // pomijane przy dopasowaniu (frameCaptureMs zwraca dla nich null).
@@ -1006,11 +1006,11 @@ class DetectionsOverlay {
 
     // Cel rysowania = pozycja playheadu w osi media (ms). `video.currentTime`
     // to 0-bazowy czas ODTWARZANIA fMP4 (mp4mux/x264enc startuja oś fragmentu od
-    // ~0 przy attachu gałęzi B — potwierdzone runtime: ct~106 s przy pts detekcji
+    // ~0 przy attachu gałęzi B - potwierdzone runtime: ct~106 s przy pts detekcji
     // ~96733 s). Detekcje niosą ABSOLUTNY pts osi źródła; `base` (= pts wejścia
     // gałęzi B w chwili startu, zdjęty przez pad-probe) rebazuje je do TEJ SAMEJ
     // osi 0-bazowej w `frameCaptureMs` (captureMs = (pts - base)/1e6). Dlatego
-    // playhead to WPROST `ct*1000` — NIE odejmujemy `base` drugi raz (inaczej
+    // playhead to WPROST `ct*1000` - NIE odejmujemy `base` drugi raz (inaczej
     // base skraca sie z captureMs i zostaje goła różnica osi ct↔pts → nic nie
     // rysuje). `base` musi byc niepusty: serwer sle go w StreamSubscribeResponse
     // (souphttpsrc do-timestamp → pad-probe gałęzi B ustala mux_base_pts_ns).
@@ -1018,7 +1018,7 @@ class DetectionsOverlay {
     const ct = v ? v.currentTime : NaN;
     const t = Number.isFinite(ct) && ct > 0 ? ct * 1000 : null;
     if (t == null) {
-      // Brak playbacku (readyState 0 / currentTime 0) — nie rysuj nic;
+      // Brak playbacku (readyState 0 / currentTime 0) - nie rysuj nic;
       // detekcje na zamrozonym/czarnym obrazie nie odpowiadaja klatce.
       return [];
     }
@@ -1033,7 +1033,7 @@ class DetectionsOverlay {
     }
 
     if (!haveTracks) {
-      // Bez trackingu (stary serwer / stub) — NAJNOWSZA ramka nie nowsza niz
+      // Bez trackingu (stary serwer / stub) - NAJNOWSZA ramka nie nowsza niz
       // t + EPS_PRZOD_MS (zakaz rysowania przyszlosci) i nie starsza niz
       // MAX_WIEK_RAMKI_MS (stare oznaczenia znikaja), wygaszana z wiekiem.
       const sel = this.wybierzNajlepszaRamke(buf, base, t);
@@ -1065,7 +1065,7 @@ class DetectionsOverlay {
         if (!Array.isArray(it.bbox) || it.bbox.length < 4) continue;
         let e = tracks.get(id);
         if (!e) { e = { A: null, Aprev: null, B: null }; tracks.set(id, e); }
-        // Bracketing po WARTOSCI ptsMs (nie po kolejnosci iteracji — bufor jest
+        // Bracketing po WARTOSCI ptsMs (nie po kolejnosci iteracji - bufor jest
         // sortowany po tsMs, a PTS moga przyjsc out-of-order):
         //   A = ramka o maksymalnym ms <= t, Aprev = druga najnowsza <= t
         //   (do estymacji predkosci na krawedzi), B = o minimalnym ms >= t.
@@ -1079,7 +1079,7 @@ class DetectionsOverlay {
 
     const out = [];
     for (const e of tracks.values()) {
-      // Metadane z ramki wybranej dla obrazu (A, a bez niej B) — nie z
+      // Metadane z ramki wybranej dla obrazu (A, a bez niej B) - nie z
       // najswiezszej, ktora moze wyprzedzac wyswietlana klatke (etykieta
       // pokazywalaby stan/OCR zanim obraz go dogoni). Pusty stan/OCR (faza-1)
       // uzupelniamy z cache ostatnim znanym niepustym stanem/tekstem.
@@ -1087,7 +1087,7 @@ class DetectionsOverlay {
       let bbox;
       let alpha = 1;
       // Lerp tylko przez ciagly odcinek detekcji (przerwa <= MAX_PRZERWA_LERP_MS)
-      // — przez dropout nie ciagniemy boxa, tylko trzymamy ostatnia realna
+      // - przez dropout nie ciagniemy boxa, tylko trzymamy ostatnia realna
       // pozycje A (galaz nizej).
       const spanAB = e.A && e.B ? e.B.ms - e.A.ms : Infinity;
       if (e.A && e.B && spanAB <= MAX_PRZERWA_LERP_MS) {
@@ -1095,14 +1095,14 @@ class DetectionsOverlay {
           ? lerpBbox(e.A.it.bbox, e.B.it.bbox, (t - e.A.ms) / spanAB)
           : e.A.it.bbox.slice();
       } else if (e.A) {
-        // `t` za najswiezsza detekcja tracku (brak ramki B — swieza krawedz).
+        // `t` za najswiezsza detekcja tracku (brak ramki B - swieza krawedz).
         // MINIMALNA ekstrapolacja: przesuwamy bbox po predkosci z dwoch ostatnich
-        // realnych detekcji, twardo klampowanej do okna extrapKrawedz — to tylko
+        // realnych detekcji, twardo klampowanej do okna extrapKrawedz - to tylko
         // wypelnienie luki miedzy ostatnia obrobiona klatka a biezaca klatka
         // wideo, NIE globalna predykcja. Bez tego boxy ciagna sie ZA ruchomym
         // obiektem do 1/analysis_fps. Przy dt > okna trzymamy ostatnia realna
         // pozycje (zero driftu). Gdy detekcja tracku milczy dluzej niz okno
-        // fade — wygaszamy go, by nie wisial "duch" po obiekcie z kadru.
+        // fade - wygaszamy go, by nie wisial "duch" po obiekcie z kadru.
         const overshoot = t - e.A.ms;
         bbox = e.A.it.bbox.slice();
         const spanPrev = e.Aprev ? e.A.ms - e.Aprev.ms : 0;
@@ -1117,7 +1117,7 @@ class DetectionsOverlay {
         }
       } else if (e.B) {
         // Track istnieje WYLACZNIE w przyszlosci wzgledem wyswietlanej klatki
-        // (wideo buforuje za live). Rysowanie go wyprzedzaloby obraz — boxy
+        // (wideo buforuje za live). Rysowanie go wyprzedzaloby obraz - boxy
         // pojawialyby sie zanim obiekt wjedzie w kadr. Dopuszczamy jedynie
         // mala epsilon (kwantyzacja klatek), reszte pomijamy.
         if (e.B.ms - t > eps) continue;
@@ -1125,14 +1125,14 @@ class DetectionsOverlay {
       } else {
         continue;
       }
-      if (alpha <= 0) continue; // track zgubiony — nie rysuj
+      if (alpha <= 0) continue; // track zgubiony - nie rysuj
       out.push({ det, bbox, alpha });
     }
 
     // Tryb mieszany: detekcje bez track_id (id<=0) nie sa interpolowane, ale
     // musza byc widoczne. Dorysowujemy je jako statyczne boxy z ramki
     // DOPASOWANEJ do czasu wideo (nigdy z przyszlosci, wygaszane z wiekiem)
-    // — nie z najswiezszej, ktora wyprzedza wyswietlana klatke.
+    // - nie z najswiezszej, ktora wyprzedza wyswietlana klatke.
     const sel = this.wybierzNajlepszaRamke(buf, base, t);
     if (sel) {
       const alphaRamki = this.alphaDlaWieku(sel.wiekMs);
@@ -1163,7 +1163,7 @@ class DetectionsOverlay {
 
   draw() {
     // Host mogl sie przesunac bez zmiany rozmiaru (np. przemeblowanie layoutu)
-    // — ResizeObserver tego nie widzi, wiec pozycje sprawdzamy per klatke.
+    // - ResizeObserver tego nie widzi, wiec pozycje sprawdzamy per klatke.
     const hrect = this.hostEl.getBoundingClientRect();
     if (hrect.left !== this.lastHostLeft || hrect.top !== this.lastHostTop) {
       this.resizeCanvas();
@@ -1173,7 +1173,7 @@ class DetectionsOverlay {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.drawPose(ctx);
 
-    // Debug HUD (do tuningu synchronizacji) — rysowany zawsze gdy wlaczony,
+    // Debug HUD (do tuningu synchronizacji) - rysowany zawsze gdy wlaczony,
     // PRZED bramkami wygaszania, zeby diagnozowac takze stan "nic nie rysuje"
     // (pusty bufor, cisza backendu, brak dopasowanej ramki).
     this.drawDebugHud();
@@ -1306,23 +1306,23 @@ class DetectionsOverlay {
   }
 
   // Rysuje na canvasie dwuliniowy pasek u dolu obszaru wideo o STALYM ukladzie
-  // (tekst stoi w miejscu — zmienia sie tylko wartosc, nie pozycja):
+  // (tekst stoi w miejscu - zmienia sie tylko wartosc, nie pozycja):
   //   Linia 1: dwie stale kolumny "Rejestracja: <nr>" (lewa polowa) oraz
   //            "ADR: <nr> (<opis wg UN>)" (prawa polowa). Wartosci startuja w
   //            stalym offsetcie X (za etykieta), wiec pojawienie/zniknniecie
   //            wartosci nie przesuwa tekstu.
   //   Linia 2: DOKLADNIE 3 rowne kolumny (sloty 0,1,2) na nalepki/znaki, kazdy
-  //            "<klasa> (<stan>)" albo "—". Kazda klasa najwyzej RAZ (dedup).
+  //            "<klasa> (<stan>)" albo "-". Kazda klasa najwyzej RAZ (dedup).
   //            Obecne klasy PAKUJEMY OD LEWEJ (bez dziur z lewej) w stabilnej
-  //            kolejnosci wg `seq` pierwszego pojawienia (mapa klasaSeq z TTL —
+  //            kolejnosci wg `seq` pierwszego pojawienia (mapa klasaSeq z TTL -
   //            nowa nalepka dochodzi na koniec, istniejace nie przeskakuja).
-  // Rysuje na canvasie (overlay jest czysto canvasowy — brak osobnego DOM
+  // Rysuje na canvasie (overlay jest czysto canvasowy - brak osobnego DOM
   // overlay), wiec pasek jest spojny z rysowaniem boxow.
   rysujPasek(ctx, lista, area, dpr) {
     let rej = null;
     let adr = null;
     // Unikalne klasy nalepek/znakow w kadrze: klasa -> { label, score }.
-    // Dedup po samej KLASIE — wiele instancji tej samej klasy zwija sie do
+    // Dedup po samej KLASIE - wiele instancji tej samej klasy zwija sie do
     // jednej (wybieramy wpis o najwyzszym score).
     const uniq = new Map();
     for (const r of lista) {
@@ -1360,19 +1360,19 @@ class DetectionsOverlay {
       if (!e) { e = { seq: this.klasaSeqLicznik++, at: now }; this.klasaSeq.set(k, e); }
       else e.at = now;
     }
-    // Posortuj OBECNE klasy po `seq` (rosnaco) — stabilna kolejnosc bez przeskokow.
+    // Posortuj OBECNE klasy po `seq` (rosnaco) - stabilna kolejnosc bez przeskokow.
     const obecne = [...uniq.keys()].sort(
       (a, b) => this.klasaSeq.get(a).seq - this.klasaSeq.get(b).seq,
     );
-    // Pakuj OD LEWEJ do slotow 0,1,2 (bez dziur); brakujace sloty z PRAWEJ = "—".
-    let sloty = ['—', '—', '—'];
+    // Pakuj OD LEWEJ do slotow 0,1,2 (bez dziur); brakujace sloty z PRAWEJ = "-".
+    let sloty = ['-', '-', '-'];
     for (let s = 0; s < 3 && s < obecne.length; s++) {
       sloty[s] = uniq.get(obecne[s]).label;
     }
 
     // Krotka pamiec paska. Lista renderowania pustoszeje na ulamek sekundy przy
-    // kazdej luce w analizie albo dryfie playheada — bez tego odczyty mrugaja do
-    // "—", mimo ze serwer je zna. Pamietamy TYLKO odczyty, nie ramki.
+    // kazdej luce w analizie albo dryfie playheada - bez tego odczyty mrugaja do
+    // "-", mimo ze serwer je zna. Pamietamy TYLKO odczyty, nie ramki.
     const terazPasek = performance.now();
     if (rej != null || adr != null || obecne.length > 0) {
       this.paskStan = { rej, adr, sloty, at: terazPasek };
@@ -1385,7 +1385,7 @@ class DetectionsOverlay {
     // Wartosc ADR: numer + opis rozdzielone z tekstu przyslanego przez serwer
     // ("<kemler>/<un> <opis>"). Opis pokazujemy w nawiasie za numerem; brak opisu
     // -> sam numer. Zadne dane ADR nie sa trzymane po stronie frontu.
-    let adrVal = '—';
+    let adrVal = '-';
     if (adr != null) {
       const { kod, opis } = rozdzielAdr(adr);
       adrVal = opis ? `${kod} (${opis})` : kod;
@@ -1395,7 +1395,7 @@ class DetectionsOverlay {
     const padX = Math.round(12 * dpr);
     const padY = Math.round(8 * dpr);
     const lineH = Math.round(fontPx * 1.35);
-    // Pasek ma ZAWSZE 2 linie (linia 2 to stale 3 sloty) — stala wysokosc.
+    // Pasek ma ZAWSZE 2 linie (linia 2 to stale 3 sloty) - stala wysokosc.
     const barH = padY * 2 + 2 * lineH;
     const barX = area.x;
     const barW = area.width;
@@ -1416,7 +1416,7 @@ class DetectionsOverlay {
     const kolRejX = barX + padX;
     const etRej = 'Rejestracja: ';
     ctx.fillText('Rejestracja:', kolRejX, tyLinia1);
-    ctx.fillText(rej ?? '—', kolRejX + ctx.measureText(etRej).width, tyLinia1);
+    ctx.fillText(rej ?? '-', kolRejX + ctx.measureText(etRej).width, tyLinia1);
 
     const kolAdrX = barX + Math.round(barW * 0.5);
     const etAdr = 'ADR: ';
@@ -1455,7 +1455,7 @@ class DetectionsOverlay {
     const detAge = latest ? now - latest.tsMs : null;
 
     // Tor media-time: target, wybrana ramka (ta sama logika co render), delta,
-    // odchylka NAJBLIZSZEJ ramki (dowolnej — takze z przyszlosci) od targetu.
+    // odchylka NAJBLIZSZEJ ramki (dowolnej - takze z przyszlosci) od targetu.
     const base = this.mediaBasePtsNs();
     // Playhead = ct*1000 (0-bazowy czas odtwarzania), TA SAMA logika co render:
     // captureMs=(pts-base)/1e6 rebazuje absolutny pts detekcji do tej osi, wiec
@@ -1478,13 +1478,13 @@ class DetectionsOverlay {
       }
     }
 
-    const fmt = (x, unit = '') => (x == null ? '—' : `${Math.round(x)}${unit}`);
+    const fmt = (x, unit = '') => (x == null ? '-' : `${Math.round(x)}${unit}`);
     const linie = [
-      `ct=${ct.toFixed(3)}s base=${base == null ? '—' : 'ok'}`,
+      `ct=${ct.toFixed(3)}s base=${base == null ? '-' : 'ok'}`,
       `t=${fmt(t, 'ms')} sel=${fmt(selMs, 'ms')}`,
       `Δsel=${fmt(selWiek, 'ms')} near=${fmt(nearDiff, 'ms')}`,
       `buf=${this.frames.length}/${BUFOR_MAX_RAMEK}`,
-      `bufEnd=${bufEnd == null ? '—' : bufEnd.toFixed(3) + 's'} lat=${fmt(videoLatMs, 'ms')}`,
+      `bufEnd=${bufEnd == null ? '-' : bufEnd.toFixed(3) + 's'} lat=${fmt(videoLatMs, 'ms')}`,
       `detAge=${fmt(detAge, 'ms')} off=${fmt(syncOffsetMs(), 'ms')}`,
     ];
     if (nearDiff != null && nearDiff > 1000) {

@@ -1,4 +1,4 @@
-// ===== File: tentaflow-codec-core/build.rs — derives the wire schema table from the protocol sources =====
+// ===== File: tentaflow-codec-core/build.rs - derives the wire schema table from the protocol sources =====
 //
 // The browser neither decodes nor encodes bodies through a typed serde impl, so it
 // cannot know from the bytes alone which map is a struct (keys get camelCased) and

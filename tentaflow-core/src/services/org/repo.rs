@@ -1,9 +1,9 @@
-// ============ File: services/org/repo.rs — DB layer for org/role/membership ============
+// ============ File: services/org/repo.rs - DB layer for org/role/membership ============
 //
 // Pure CRUD over the three multi-tenant tables seeded by migration v32:
-//   * organizations          — tenant root, one row per tenant
-//   * roles                  — five preseed roles + future custom roles
-//   * org_memberships        — many-to-many (user, org) → role assignment
+//   * organizations          - tenant root, one row per tenant
+//   * roles                  - five preseed roles + future custom roles
+//   * org_memberships        - many-to-many (user, org) → role assignment
 //
 // Timestamps are UTC ISO-8601 ("YYYY-MM-DDTHH:MM:SSZ"). Org IDs and role IDs
 // are UUIDv4 strings minted at create time; the `org-default` row is the
@@ -25,7 +25,7 @@ fn now_utc() -> String {
     // SQLite's `datetime('now')` returns "YYYY-MM-DD HH:MM:SS"; we use
     // chrono-free formatting via the std `SystemTime` epoch so callers get a
     // proper ISO-8601 with explicit `Z` suffix. Sub-second precision is not
-    // useful for org row creation — drop it deliberately.
+    // useful for org row creation - drop it deliberately.
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -330,7 +330,7 @@ pub fn update_organization(pool: &DbPool, org_id: &str, patch: &OrgPatch) -> Res
     }
 
     if sets.is_empty() {
-        // Nothing to update — verify the row exists so callers can distinguish
+        // Nothing to update - verify the row exists so callers can distinguish
         // "not found" from "no-op".
         let exists: Option<i64> = tx
             .query_row(
@@ -410,7 +410,7 @@ pub fn delete_organization(pool: &DbPool, org_id: &str) -> Result<bool> {
         // SUM/tentabus/DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`:
         // this status flip is the ONLY place in this codebase an org's
         // erasure becomes irreversible today (see `bus::mod.rs`'s
-        // `purge_org` doc — no separate hard-delete/compliance-erasure
+        // `purge_org` doc - no separate hard-delete/compliance-erasure
         // flow exists yet). Hard-purging TentaBus data here, rather than
         // leaving it under a retention window nothing currently enforces,
         // is what actually gives `purge_org` a production caller.
@@ -421,7 +421,7 @@ pub fn delete_organization(pool: &DbPool, org_id: &str) -> Result<bool> {
 
 /// GDPR/RODO erasure step of `delete_organization`: hard-deletes `org_id`'s
 /// data from every TentaBus instance currently running on this node
-/// (`bus::running_instances()` — every dashboard/REST/addon/flow/reactor
+/// (`bus::running_instances()` - every dashboard/REST/addon/flow/reactor
 /// entry point shares these engines, so nothing bus-side is left reachable
 /// once this returns `Ok`). Each instance's outcome is written to
 /// `audit_log` individually, success or failure, so a partial erasure is
@@ -432,7 +432,7 @@ pub fn delete_organization(pool: &DbPool, org_id: &str) -> Result<bool> {
 /// that still exist, so calling `delete_organization` again on an org whose
 /// status is already `'deleted'` does nothing (the `UPDATE ... WHERE status
 /// != 'deleted'` above matches zero rows and this function is never
-/// reached) — a failed purge must be retried by calling
+/// reached) - a failed purge must be retried by calling
 /// `purge_bus_data_for_org` directly, not by calling `delete_organization`
 /// a second time.
 fn purge_bus_data_for_org(pool: &DbPool, org_id: &str) -> Result<()> {
@@ -547,7 +547,7 @@ pub fn add_membership(
         crate::services::rbac::PermissionMatrix::global().invalidate(user_id, org_id);
         // Membership rebinds can flip gate decisions (a role's permission set
         // implicitly affects gate eligibility). Flush the gate-check cache
-        // wholesale — keyed by ctx_hash, no reverse index by user/org exists.
+        // wholesale - keyed by ctx_hash, no reverse index by user/org exists.
         crate::services::policy::GateCheckCache::global().invalidate_all();
     }
     Ok(n > 0)
@@ -583,7 +583,7 @@ pub fn remove_membership(pool: &DbPool, org_id: &str, user_id: &str) -> Result<b
         crate::services::rbac::PermissionMatrix::global().invalidate(user_id, org_id);
         // Membership rebinds can flip gate decisions (a role's permission set
         // implicitly affects gate eligibility). Flush the gate-check cache
-        // wholesale — keyed by ctx_hash, no reverse index by user/org exists.
+        // wholesale - keyed by ctx_hash, no reverse index by user/org exists.
         crate::services::policy::GateCheckCache::global().invalidate_all();
     }
     Ok(n > 0)
@@ -864,7 +864,7 @@ mod tests {
         assert!(delete_organization(&pool, &org.org_id).unwrap());
         let got = get_organization(&pool, &org.org_id).unwrap().unwrap();
         assert_eq!(got.status, "deleted");
-        // Second delete is a no-op (status already 'deleted') — and must not
+        // Second delete is a no-op (status already 'deleted') - and must not
         // attempt a second bus purge, since `purge_bus_data_for_org` is only
         // reached from the branch that actually flips the row.
         assert!(!delete_organization(&pool, &org.org_id).unwrap());
@@ -872,7 +872,7 @@ mod tests {
 
     /// SUM/tentabus/DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`: a
     /// running TentaBus instance's topic for this org must actually be gone
-    /// once `delete_organization` returns — proves `purge_org` now has a
+    /// once `delete_organization` returns - proves `purge_org` now has a
     /// real caller instead of the documented zero.
     struct TestBusInstanceGuard(crate::bus::instance::BusInstanceId);
     impl Drop for TestBusInstanceGuard {

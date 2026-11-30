@@ -1,15 +1,15 @@
 // =============================================================================
-// File: modules/chat-audio.js — AudioPipeline (mic VAD + STT + LLM streaming +
+// File: modules/chat-audio.js - AudioPipeline (mic VAD + STT + LLM streaming +
 // TTS + barge-in) for Chat audio mode. Owns the user microphone + AudioContext;
 // emits user utterances to chat.js, consumes assistant deltas back, queues TTS
-// sentence-by-sentence. Caller drives the LLM stream subscription itself —
+// sentence-by-sentence. Caller drives the LLM stream subscription itself -
 // AudioPipeline does not import ApiBinary so it stays UI-only.
 // =============================================================================
 
 // SentenceBuffer akumuluje tokeny streamingu z LLM i wypluwa kompletne zdania
 // dopiero gdy wykryje sygnal konca (kropka, !, ?, … z whitespace lub EOL z
 // nastepnym duza litera). Skroty (np. tj. dr. mr. inc. itp.) i liczby z
-// kropka (3.14) nie powinny byc rozpoznawane jako koniec zdania — heurystyka
+// kropka (3.14) nie powinny byc rozpoznawane jako koniec zdania - heurystyka
 // na bazie blacklisty + sasiadujacej cyfry. drain() flushuje reszte na koniec
 // streamu (np. zdanie bez konczacej interpunkcji).
 import { PCM_WORKLET_SRC, floatToWav, rmsOf } from '../lib/mic-capture.js';
@@ -38,11 +38,11 @@ export class SentenceBuffer {
     while ((m = SENTENCE_END_RE.exec(this.buf)) !== null) {
       const idx = m.index;
       const next = this.buf[idx + 1];
-      // Wymagamy whitespace/EOL/EOF za znakiem konca — w przeciwnym razie
+      // Wymagamy whitespace/EOL/EOF za znakiem konca - w przeciwnym razie
       // mozemy byc w srodku liczby (3.14) albo URLa.
       if (next !== undefined && !/\s/.test(next)) continue;
       const before = this.buf.slice(lastEnd, idx);
-      // Nie tnij na skrótach typu „np.", „dr." — sprawdzamy tylko gdy znak to
+      // Nie tnij na skrótach typu „np.", „dr." - sprawdzamy tylko gdy znak to
       // kropka (skróty z ! lub ? sa pomijalne).
       if (m[0] === '.' && ABBREV_BLOCKLIST.test(before)) continue;
       const sentence = this.buf.slice(lastEnd, idx + 1).trim();
@@ -94,7 +94,7 @@ const DEFAULTS = {
   bargeInMs: 250,
   // Barge-in podczas TTS: mic lapie wlasny glos AI mimo echoCancellation. Próg
   // = rmsThreshold*mult + poziom_wyjscia_TTS*echoFactor. Dzieki temu echo NIE
-  // przerywa odpowiedzi (urywany tekst!), a wyrazna mowa usera z bliska — tak.
+  // przerywa odpowiedzi (urywany tekst!), a wyrazna mowa usera z bliska - tak.
   bargeInThresholdMult: 3.0,
   bargeInEchoFactor: 0.6,
   maxRecordSec: 30,
@@ -157,7 +157,7 @@ export class AudioPipeline {
     this.analyser = null;
 
     // Bufor PCM (Float32Array per ramka). Trzymamy tail wzgledem max ramek
-    // = (tailKeepSec + maxRecordSec) — po wyslaniu STT zachowujemy tail dla
+    // = (tailKeepSec + maxRecordSec) - po wyslaniu STT zachowujemy tail dla
     // ciaglosci. Limit chronie przed RAM leak gdy uzytkownik mówi non-stop.
     this.pcmFrames = [];
     this.pcmTotalSamples = 0;
@@ -189,7 +189,7 @@ export class AudioPipeline {
     this.ttsSources = new Set(); // aktywne AudioBufferSourceNode
     this.ttsNextStartTime = 0; // kursor planowania na audioCtx.currentTime
     this.ttsPumping = false; // serializacja decode'u kolejki
-    this.ttsGen = 0; // bump przy stop/barge-in — porzuca chunk dekodowany w locie
+    this.ttsGen = 0; // bump przy stop/barge-in - porzuca chunk dekodowany w locie
     this.ttsChunkIndex = 0; // kolejnosc chunka w biezacej odpowiedzi (== zdanie w transkrypcie)
     this.ttsGain = null; // master gain (mute speakera) -> analyser -> destination
     this.ttsAbortController = null;
@@ -202,7 +202,7 @@ export class AudioPipeline {
     // TTS amplitude monitoring (osobny analyser dla audio output).
     this.ttsAnalyser = null;
     this.ttsAmpRafId = null;
-    this.lastTtsRms = 0; // poziom wyjscia TTS — echo-guard dla barge-in
+    this.lastTtsRms = 0; // poziom wyjscia TTS - echo-guard dla barge-in
   }
 
   isMuted() {
@@ -229,7 +229,7 @@ export class AudioPipeline {
     }
     this.mediaStream = stream;
 
-    // Browser dyktuje sample rate AudioContext'u — typowo 48000 na desktopie,
+    // Browser dyktuje sample rate AudioContext'u - typowo 48000 na desktopie,
     // 44100 na niektorych mobile. floatToWav() resamplowuje do 16k przy
     // wysylce STT. Probowalismy `sampleRate: 16000` w konstruktorze, ale
     // Safari ignoruje ten hint i mieszanie rate'ow w grafie wybucha errorem.
@@ -261,7 +261,7 @@ export class AudioPipeline {
     this.workletNode = new AudioWorkletNode(this.audioCtx, 'pcm-collector');
     this.workletNode.port.onmessage = (e) => this._onWorkletFrame(e.data);
 
-    // Equalizer-style analyser dla face listen amplitude — szybciej niz
+    // Equalizer-style analyser dla face listen amplitude - szybciej niz
     // liczyc RMS na kazdej ramce worklet'a, mamy time-domain getter.
     this.analyser = this.audioCtx.createAnalyser();
     this.analyser.fftSize = 1024;
@@ -305,7 +305,7 @@ export class AudioPipeline {
       try { this.audioCtx.close(); } catch { /* ignore */ }
       this.audioCtx = null;
     }
-    // audioCtx zamkniety — persistent graf TTS (gain/analyser) jest martwy.
+    // audioCtx zamkniety - persistent graf TTS (gain/analyser) jest martwy.
     // Zerujemy, zeby `_ensureTtsGraph` odtworzyl go po kolejnym start().
     this.ttsGain = null;
     this.ttsAnalyser = null;
@@ -325,7 +325,7 @@ export class AudioPipeline {
     this._setState(STATES.IDLE);
   }
 
-  // Soft abort — zatrzymuje aktywny pipeline (STT in-flight + TTS), ale
+  // Soft abort - zatrzymuje aktywny pipeline (STT in-flight + TTS), ale
   // zostawia mic + AudioContext. Uzywane przez "Przerwij" button.
   abort() {
     this._abortStt();
@@ -338,7 +338,7 @@ export class AudioPipeline {
     this._setState(STATES.LISTENING);
   }
 
-  // Barge-in — wywolywane gdy podczas SPEAK wykryta zostanie wystarczajaco
+  // Barge-in - wywolywane gdy podczas SPEAK wykryta zostanie wystarczajaco
   // dluga mowa uzytkownika. Tnie aktywne TTS, abortuje LLM stream przez
   // callback i zostawia mic w trybie listen (juz jestesmy w trakcie speech).
   interruptBot() {
@@ -364,7 +364,7 @@ export class AudioPipeline {
       // LISTENING, ale wizualnie pokazujemy ze nie nasluchujemy.
       this.faceHandle.setMode('idle');
     } else {
-      // Mic ON — wroc do trybu zgodnego z aktualnym stanem FSM.
+      // Mic ON - wroc do trybu zgodnego z aktualnym stanem FSM.
       this.faceHandle.setMode(FACE_MODE[this.state] || 'idle');
     }
   }
@@ -397,7 +397,7 @@ export class AudioPipeline {
   }
 
   pushToTalkStart() {
-    // Manualny override — uzytkownik trzyma Spacje. Wymusza speech-mode,
+    // Manualny override - uzytkownik trzyma Spacje. Wymusza speech-mode,
     // ignoruje VAD threshold do momentu pushToTalkEnd().
     if (this.state !== STATES.LISTENING) return;
     if (this.muted || this.suspended) return;
@@ -411,7 +411,7 @@ export class AudioPipeline {
     if (!this.pttActive) return;
     this.pttActive = false;
     if (this.vadInSpeech) {
-      // Kierujemy do natychmiastowego end-of-utterance — uzytkownik puscil
+      // Kierujemy do natychmiastowego end-of-utterance - uzytkownik puscil
       // klawisz, czekamy na transkrypcje.
       this._onSpeechEnd();
     }
@@ -436,13 +436,13 @@ export class AudioPipeline {
   finishResponse() {
     this.streamComplete = true;
     if (this.ttsSources.size === 0 && this.ttsQueue.length === 0 && !this.ttsPumping) {
-      // Pusta odpowiedź albo całe audio już odtworzone — wracamy do listen.
+      // Pusta odpowiedź albo całe audio już odtworzone - wracamy do listen.
       this._setState(STATES.LISTENING);
     }
   }
 
   feedAssistantError(_err) {
-    // Caller juz zatoastowal blad — my tylko sprzatamy lokalny stan.
+    // Caller juz zatoastowal blad - my tylko sprzatamy lokalny stan.
     this.streamComplete = true;
     this.ttsQueue = [];
     this._stopActiveTts(true);
@@ -458,13 +458,13 @@ export class AudioPipeline {
     this.pcmFrames.push(frame);
     this.pcmTotalSamples += frame.length;
 
-    // Trim tail — keep maxRecordSec + tailKeepSec worth of data.
+    // Trim tail - keep maxRecordSec + tailKeepSec worth of data.
     const maxSamples = (this.opts.maxRecordSec + this.opts.tailKeepSec) * this.frameSampleRate;
     while (this.pcmTotalSamples > maxSamples && this.pcmFrames.length > 1) {
       const dropped = this.pcmFrames.shift();
       this.pcmTotalSamples -= dropped.length;
-      // Jesli speech start wskazywal na drop'niete ramki — przesun w lewo
-      // (clamp do 0). To rzadkie — uzytkownik mowiacy ciagle 30s+.
+      // Jesli speech start wskazywal na drop'niete ramki - przesun w lewo
+      // (clamp do 0). To rzadkie - uzytkownik mowiacy ciagle 30s+.
       if (this.vadInSpeech) {
         this.speechStartFrameIdx = Math.max(0, this.speechStartFrameIdx - 1);
       }
@@ -500,27 +500,27 @@ export class AudioPipeline {
     const dtMs = Math.min(200, now - this.lastTickAt);
     this.lastTickAt = now;
 
-    // RMS z analyser time-domain — wystarczajacy proxy dla VAD.
+    // RMS z analyser time-domain - wystarczajacy proxy dla VAD.
     const buf = new Float32Array(this.analyser.fftSize);
     this.analyser.getFloatTimeDomainData(buf);
     const rms = rmsOf(buf);
 
     // Aktualizuj amplitude twarzy w listen state.
     if (this.state === STATES.LISTENING) {
-      // Skala perceptualna — RMS rzadko przekracza 0.3 dla normalnej mowy,
+      // Skala perceptualna - RMS rzadko przekracza 0.3 dla normalnej mowy,
       // wiec mnozymy by uzyskac ladny zakres 0..1 dla animacji.
       this.faceHandle.setListenAmplitude(Math.min(1, rms * 4));
     }
 
-    // VAD logika — driver speech/silence detection.
+    // VAD logika - driver speech/silence detection.
     this._vadStep(rms, dtMs);
 
-    // Barge-in monitor — niezalezny od VAD, dziala w SPEAK state.
+    // Barge-in monitor - niezalezny od VAD, dziala w SPEAK state.
     if (this.state === STATES.SPEAKING) {
       this._bargeInStep(rms, dtMs);
     }
 
-    // Adaptacja threshold — dluga cisza podnosi prog (false negative na
+    // Adaptacja threshold - dluga cisza podnosi prog (false negative na
     // bardzo cichym mikrofonie ulatwiamy), dluga ciagla mowa tez podnosi
     // (chroni przed hałasem stałym typu wentylator).
     this._adaptThreshold(rms, dtMs);
@@ -528,7 +528,7 @@ export class AudioPipeline {
 
   _vadStep(rms, dtMs) {
     if (this.state !== STATES.LISTENING && this.state !== STATES.SPEAKING) return;
-    // W SPEAKING VAD nie startuje regularnego utterance — robi to dopiero
+    // W SPEAKING VAD nie startuje regularnego utterance - robi to dopiero
     // _bargeInStep, a my tu tylko liczymy threshold dla niego.
     if (this.state === STATES.SPEAKING) return;
 
@@ -541,7 +541,7 @@ export class AudioPipeline {
         if (this.speechMsAccumulated >= this.opts.minSpeechMs) {
           // Debounce: wymagaj minSilenceBeforeSpeechMs ciszy od konca poprzedniej
           // wypowiedzi, zeby ogon poprzedniej mowy nie retriggerowal nowej.
-          // UWAGA: `silenceSinceSpeechEnd` sprawdzamy PRZED wyzerowaniem — zeruje
+          // UWAGA: `silenceSinceSpeechEnd` sprawdzamy PRZED wyzerowaniem - zeruje
           // sie dopiero gdy faktycznie startujemy wypowiedz, inaczej kazda
           // kolejna mowa po pierwszej widzialaby 0 i byla blokowana na zawsze.
           if (this.lastSpeechAt > 0 && this.silenceSinceSpeechEnd < this.opts.minSilenceBeforeSpeechMs) {
@@ -562,7 +562,7 @@ export class AudioPipeline {
           this._onSpeechEnd();
         }
       } else {
-        // Cisza w trybie listen — accumulate dla minSilenceBeforeSpeech.
+        // Cisza w trybie listen - accumulate dla minSilenceBeforeSpeech.
         this.silenceSinceSpeechEnd += dtMs;
         this.speechMsAccumulated = 0;
       }
@@ -574,7 +574,7 @@ export class AudioPipeline {
     this.silenceMsAccumulated = 0;
     this.continuousSpeechMs = 0;
     this.onVadChange(true);
-    // Zapamietaj index ramki PCM, od ktorej wycinamy utterance — z prepad'em.
+    // Zapamietaj index ramki PCM, od ktorej wycinamy utterance - z prepad'em.
     const prePadSamples = (this.opts.prePadMs / 1000) * this.frameSampleRate;
     let cumulative = 0;
     let startIdx = this.pcmFrames.length;
@@ -599,14 +599,14 @@ export class AudioPipeline {
     let total = 0;
     for (const f of frames) total += f.length;
     if (total < (this.opts.minSpeechMs / 1000) * this.frameSampleRate) {
-      // Za malo — false positive, wracamy do listen bez STT.
+      // Za malo - false positive, wracamy do listen bez STT.
       return;
     }
     const merged = new Float32Array(total);
     let off = 0;
     for (const f of frames) { merged.set(f, off); off += f.length; }
 
-    // Po wylowieniu utterance trim PCM bufor do tail — ciagle nasluchujemy.
+    // Po wylowieniu utterance trim PCM bufor do tail - ciagle nasluchujemy.
     // Zachowujemy ostatnie tailKeepSec na wypadek gdyby uzytkownik kontynuowal.
     const tailSamples = this.opts.tailKeepSec * this.frameSampleRate;
     let newFrames = [];
@@ -643,7 +643,7 @@ export class AudioPipeline {
 
   _bargeInStep(rms, dtMs) {
     // Echo-guard: mic lapie wlasny glos AI (echo) mimo echoCancellation. Próg
-    // barge-in podnosimy o czesc poziomu wyjscia TTS — echo nie przerywa
+    // barge-in podnosimy o czesc poziomu wyjscia TTS - echo nie przerywa
     // odpowiedzi (urywany tekst), a wyrazna mowa usera z bliska przekracza próg.
     const guard =
       this.adaptiveThreshold * this.opts.bargeInThresholdMult +
@@ -663,12 +663,12 @@ export class AudioPipeline {
 
   _adaptThreshold(rms, dtMs) {
     // Trzymamy thresh w okolicy default'a, ale gdy >=10s ciagle "speech"
-    // bez VAD startu — to znaczy ze RMS baseline jest powyzej, podnosimy.
+    // bez VAD startu - to znaczy ze RMS baseline jest powyzej, podnosimy.
     if (this.continuousSpeechMs > 10_000 && this.adaptiveThreshold < this.opts.rmsThreshold * 1.2) {
       this.adaptiveThreshold *= 1.05;
       this.continuousSpeechMs = 0;
     }
-    // Pasywne dryfowanie z powrotem do default'u — wolne, zeby nie kasowac
+    // Pasywne dryfowanie z powrotem do default'u - wolne, zeby nie kasowac
     // adaptacji w 5s.
     if (this.adaptiveThreshold > this.opts.rmsThreshold) {
       this.adaptiveThreshold -= (this.adaptiveThreshold - this.opts.rmsThreshold) * 0.0001 * dtMs;
@@ -689,7 +689,7 @@ export class AudioPipeline {
   // Chunki audio (WAV bytes) z flow planujemy na osi czasu AudioContext: kazdy
   // start = max(now, kursor); kursor += dlugosc bufora. Daje brak nakladania i
   // luk. <audio>+createMediaElementSource+onended bylo zawodne (latencja grafu,
-  // niepewny onended) — stad nakladajace sie zdania i spinning RAF (100% CPU).
+  // niepewny onended) - stad nakladajace sie zdania i spinning RAF (100% CPU).
 
   // Persistent graf wyjsciowy: master gain (mute speakera) -> analyser (RMS dla
   // twarzy) -> destination. Tworzony raz, kazdy BufferSource sie do niego pina.
@@ -714,7 +714,7 @@ export class AudioPipeline {
   }
 
   // Dekoduje i planuje chunki po kolei. Serializowany flagą `ttsPumping`, bo
-  // `decodeAudioData` jest async — bez tego dwa wywolania scigalyby sie o kursor.
+  // `decodeAudioData` jest async - bez tego dwa wywolania scigalyby sie o kursor.
   async _pumpTtsQueue() {
     if (this.ttsPumping) return;
     this.ttsPumping = true;
@@ -731,7 +731,7 @@ export class AudioPipeline {
         }
         let audioBuffer;
         try {
-          // decodeAudioData chce ArrayBuffer i go „odbiera" — dajemy zawsze
+          // decodeAudioData chce ArrayBuffer i go „odbiera" - dajemy zawsze
           // swieza kopie. `bytes` moze byc Uint8Array (widok) lub ArrayBuffer.
           const b = item.bytes;
           const ab = b instanceof ArrayBuffer
@@ -743,7 +743,7 @@ export class AudioPipeline {
           continue;
         }
         // Stan mogl sie zmienic w trakcie await (stop/barge-in zamknal ctx
-        // albo wyczyscil kolejke) — porzuc ten chunk zamiast grac po przerwaniu.
+        // albo wyczyscil kolejke) - porzuc ten chunk zamiast grac po przerwaniu.
         if (gen !== this.ttsGen) continue;
         if (!this.audioCtx || this.audioCtx.state === 'closed') break;
         const gain = this._ensureTtsGraph();
@@ -771,7 +771,7 @@ export class AudioPipeline {
         src.onended = () => {
           this.ttsSources.delete(src);
           try { src.disconnect(); } catch { /* ignore */ }
-          // Cala odpowiedz odtworzona — zaden source nie gra i nic nie czeka.
+          // Cala odpowiedz odtworzona - zaden source nie gra i nic nie czeka.
           if (
             this.ttsSources.size === 0 &&
             this.ttsQueue.length === 0 &&
@@ -784,7 +784,7 @@ export class AudioPipeline {
       }
     } finally {
       this.ttsPumping = false;
-      // Jesli kolejka pusta, nic nie gra, a stream skonczony — wroc do listen
+      // Jesli kolejka pusta, nic nie gra, a stream skonczony - wroc do listen
       // (gdy ostatni `onended` wyscignal `ttsPumping=false`).
       if (
         this.ttsSources.size === 0 &&
@@ -818,7 +818,7 @@ export class AudioPipeline {
     const speech = new FaceSpeechAnalyser(this.ttsAnalyser);
     const tick = () => {
       // Zyje tylko dopoki cos faktycznie gra. Brak aktywnych source'ow albo
-      // analysera = stop (NIE reschedule przed sprawdzeniem) — to gwarantuje ze
+      // analysera = stop (NIE reschedule przed sprawdzeniem) - to gwarantuje ze
       // RAF nie kreci sie w nieskonczonosc po zakonczeniu audio.
       if (!this.ttsAnalyser || this.ttsSources.size === 0) {
         this.ttsAmpRafId = null;
@@ -847,7 +847,7 @@ export class AudioPipeline {
   _setState(next) {
     if (this.state === next) return;
     // Amplituda TTS (osobny RAF) ma zyc TYLKO w SPEAKING. Wychodzac z tego
-    // stanu twardo go ubijamy — gwarancja ze zaden RAF nie przezyje konca
+    // stanu twardo go ubijamy - gwarancja ze zaden RAF nie przezyje konca
     // odpowiedzi (zabezpieczenie przed 100% CPU gdy `onended` nie odpali).
     if (this.state === STATES.SPEAKING && next !== STATES.SPEAKING) {
       this._stopTtsAmpRaf();

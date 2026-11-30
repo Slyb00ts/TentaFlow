@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/perf_counters.rs — `perf stat` based PMU sampling.
+// File: collectors/linux/perf_counters.rs - `perf stat` based PMU sampling.
 // Generuje TimelineEvent::CpuCounter per interval (default 1s) per metric:
 // IPC, L1/L3 cache miss%, branch miss%, context switches, page faults, TLB miss.
 // Odblokowuje mockup #07 sekcje "Hardware counters (PMU)".
@@ -325,7 +325,7 @@ fn parse_perf_stat_csv(content: &str, names: &mut NameInterner) -> Vec<TimelineE
         if cycles > 0.0 {
             push(&mut events, CounterKind::Ipc, insns / cycles);
         }
-        // CacheMissL3 — perf "cache-misses" jest LLC by default
+        // CacheMissL3 - perf "cache-misses" jest LLC by default
         if cache_refs > 0.0 {
             push(
                 &mut events,

@@ -1,10 +1,10 @@
 // =============================================================================
-// File: frame.rs — decode the canonical LiDAR frame into SLAM points (chunk 0e).
+// File: frame.rs - decode the canonical LiDAR frame into SLAM points (chunk 0e).
 // Purpose: the bridge between the wire (tentaflow_sdk_spec::LidarFrameHeader, the
 // EXACT bytes the Go2 addon publishes) and the SLAM front-end's `Point3<f32>`
 // input. Mirrors the browser wasm decoder: reconstructs world XYZ from whichever
 // body layout the header declares (f32 XYZ/XYZI or planar-i16 grid), inflating an
-// LZ4 body if flagged. Keeps the engine vendor-agnostic — every source decodes to
+// LZ4 body if flagged. Keeps the engine vendor-agnostic - every source decodes to
 // the same point list here.
 // =============================================================================
 
@@ -14,7 +14,7 @@ use tentaflow_sdk_spec::{
     LIDAR_LAYOUT_XYZ_I16_PLANAR,
 };
 
-/// Largest inflated body we will allocate from an (untrusted) header — bounds an
+/// Largest inflated body we will allocate from an (untrusted) header - bounds an
 /// LZ4 amplification / bogus point_count. 64 MiB ≫ any real frame.
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 
@@ -33,7 +33,7 @@ pub fn decode_lidar_frame(bytes: &[u8]) -> Option<DecodedLidar> {
     if body_len > MAX_BODY_BYTES {
         return None;
     }
-    // Reject a header whose reconstruction scalars are non-finite — for the planar
+    // Reject a header whose reconstruction scalars are non-finite - for the planar
     // layout these multiply into every point, so a NaN/Inf here would poison the map.
     if !header.resolution.is_finite() || header.origin.iter().any(|o| !o.is_finite()) {
         return None;

@@ -4,7 +4,7 @@
 // review came from it and the next regression will need the same evidence.
 //
 // Every record carries a timestamp (ms since the observation started), so a
-// burst can be told apart from a per-poll drip — the earlier version lacked
+// burst can be told apart from a per-poll drip - the earlier version lacked
 // this and left "29 rewrites of the Zdrowie column" ambiguous between one pass
 // and six per poll.
 //
@@ -180,7 +180,7 @@ function report(name, d) {
 
   const present = d.banner.filter((b) => b.n > 0);
   const sets = new Set(d.banner.map((b) => b.ids).filter(Boolean));
-  console.log(`SMART text: ${present.length}/${d.banner.length} samples, distinct node sets ${sets.size}${present.length ? ` — "${present[0].text}"` : ''}`);
+  console.log(`SMART text: ${present.length}/${d.banner.length} samples, distinct node sets ${sets.size}${present.length ? ` - "${present[0].text}"` : ''}`);
 }
 
 const browser = await chromium.launch();
@@ -201,7 +201,7 @@ if (await entry.count()) { try { await entry.click({ timeout: 8000 }); } catch {
 await settle(5000);
 const card = page.locator('.node-card[data-node]').first();
 if (await card.count()) { await card.click({ timeout: 10000 }); await settle(5000); console.log('opened a node card'); }
-else console.log('no node card — measuring whatever screen is up');
+else console.log('no node card - measuring whatever screen is up');
 
 console.log(`observing the node overview for ${OBSERVE_MS / 1000}s ...`);
 await page.evaluate(startProbe);

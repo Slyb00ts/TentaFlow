@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/disk.rs — Per-device disk I/O collector reading
+// File: collectors/linux/disk.rs - Per-device disk I/O collector reading
 // /proc/diskstats at 2 Hz. Emits TimelineEvent::DiskIoBurst rows. Note: the
 // `await_ms_p99` field carries the *average* await (delta_time / delta_ops);
 // the kernel does not expose a true p99 without eBPF instrumentation, so we
@@ -164,7 +164,7 @@ impl RunningCollector for LinuxIostatDiskRunning {
         let mut metadata: HashMap<String, String> = HashMap::new();
         metadata.insert("source".into(), "/proc/diskstats".into());
         metadata.insert("sample_period_ms".into(), "500".into());
-        // Honesty about what await_ms_p99 actually contains — operators reading
+        // Honesty about what await_ms_p99 actually contains - operators reading
         // the manifest must know the kernel does not expose true p99 percentiles.
         metadata.insert(
             "await_kind".into(),
@@ -365,7 +365,7 @@ impl CollectorParser for LinuxIostatDiskParser {
             Err(_) => return Ok(Vec::new()),
         };
 
-        // First pass — collect unique device names sorted lexicographically so
+        // First pass - collect unique device names sorted lexicographically so
         // lane_hint stays stable across sessions on the same host.
         let mut device_names: Vec<String> = Vec::new();
         for (idx, line) in content.lines().enumerate() {

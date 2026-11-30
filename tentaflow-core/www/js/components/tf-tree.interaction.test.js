@@ -1,4 +1,4 @@
-// ============ File: tf-tree.interaction.test.js — Controlled tree movement and inline header actions ============
+// ============ File: tf-tree.interaction.test.js - Controlled tree movement and inline header actions ============
 
 import { window } from '../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';

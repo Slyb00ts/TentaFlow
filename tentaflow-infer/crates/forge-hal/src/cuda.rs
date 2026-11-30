@@ -1,4 +1,4 @@
-// ===== File: cuda.rs — CUDA backend: driver-API device with VRAM arena pools, PTX modules, CUDA Graphs =====
+// ===== File: cuda.rs - CUDA backend: driver-API device with VRAM arena pools, PTX modules, CUDA Graphs =====
 //
 // Built on cudarc's driver layer with dynamic loading (libcuda is dlopen'ed at
 // first use, the binary carries no hard link). VRAM is claimed once at device
@@ -368,7 +368,7 @@ impl Drop for CudaGraphImpl {
 
 /// A graph launch whose replay may still be in flight on the GPU. Holding the
 /// graph impl keeps its exec graph and retained buffers alive even if the
-/// caller drops the `ExecGraph` handle right after `launch_graph` — otherwise
+/// caller drops the `ExecGraph` handle right after `launch_graph` - otherwise
 /// the retained pool ranges would be recycled while the replay still reads them.
 struct PendingGraphLaunch {
     event: CudaEvent,
@@ -441,13 +441,13 @@ impl CudaDevice {
             .map_err(|e| cu_err("cuMemGetInfo", e))
     }
 
-    /// Memory an arena may claim, without retaining a device — for sizing pools
+    /// Memory an arena may claim, without retaining a device - for sizing pools
     /// before the arenas (which grab their whole budget up front) are created.
     ///
     /// On an integrated device the GPU's memory IS the host's, so the free
     /// figure counts memory the kernel still needs; asking for all of it fails
     /// the allocation outright. GB10 measured: 127,6 GB total, ~124 GB free,
-    /// and a 122 GB pool is refused where 100 GB is granted — hence the eighth
+    /// and a 122 GB pool is refused where 100 GB is granted - hence the eighth
     /// left to the host, which no discrete card gives up.
     pub fn free_vram(ordinal: usize) -> Result<usize> {
         let ctx = CudaContext::new(ordinal)
@@ -501,16 +501,16 @@ impl CudaDevice {
 // Probe against the ARCHITECTURE-SPECIFIC target (`sm_121a`, not `sm_121`).
 // These are arch-specific instructions: the plain target refuses lines the `a`
 // target assembles, so a probe against it reports "unsupported" for a part that
-// supports the instruction — which is exactly how the NVFP4 entry below came to
+// supports the instruction - which is exactly how the NVFP4 entry below came to
 // claim the opposite of the truth for two Blackwell lines.
 
-/// Block-scaled FP4 MMA with UE8M0 scales — MXFP4. Present on both Blackwell
+/// Block-scaled FP4 MMA with UE8M0 scales - MXFP4. Present on both Blackwell
 /// lines; accepted by `ptxas` on sm_121a.
 fn mxf4_block_scale(sm: i32) -> bool {
     sm >= 100
 }
 
-/// Block-scaled FP4 MMA with E4M3 scales — NVFP4 computed natively. Present on
+/// Block-scaled FP4 MMA with E4M3 scales - NVFP4 computed natively. Present on
 /// both Blackwell lines, exactly like the UE8M0 variant above.
 ///
 /// This said "datacenter only" and was WRONG. `ptxas` from CUDA 13.0 assembles
@@ -594,7 +594,7 @@ fn peer_accessible(from: sys::CUdevice, to: i32) -> Result<bool> {
 
 /// `supports_p2p` answers the question tensor parallel asks BEFORE it cuts a
 /// model: can this device reach EVERY other visible device? One reachable peer
-/// is not enough — `enable_peer_mesh` opens all ordered pairs and refuses the
+/// is not enough - `enable_peer_mesh` opens all ordered pairs and refuses the
 /// split otherwise, so a `true` for a partially connected set would advertise a
 /// capability the very next step fails on.
 fn detect_p2p(ctx: &Arc<CudaContext>) -> Result<bool> {
@@ -615,7 +615,7 @@ fn detect_p2p(ctx: &Arc<CudaContext>) -> Result<bool> {
 
 /// Peer copies take device memory on both ends. Pinned and managed allocations
 /// belong to a context but are host memory: the driver has no peer path for
-/// them, so it would quietly stage the transfer through the host — a wrong
+/// them, so it would quietly stage the transfer through the host - a wrong
 /// direction that reports success and costs an order of magnitude. PURE, so the
 /// refusal itself is testable without two cards.
 fn device_endpoints_only(from: usize, to: usize, src: MemKind, dst: MemKind) -> Result<()> {
@@ -643,7 +643,7 @@ fn bounds_check(buf: &DevBuffer, offset: usize, bytes: usize) -> Result<()> {
 
 /// Zachowuje typowany `OutOfMemory` z areny i dokłada nazwę puli do logu.
 /// Zawijanie wyczerpania puli w `Device(String)` gubiło wariant, na którym
-/// opierają się admission i tiering — rozpoznawały wtedy zwykły błąd urządzenia.
+/// opierają się admission i tiering - rozpoznawały wtedy zwykły błąd urządzenia.
 fn pool_alloc_error(pool: Pool, error: ForgeError) -> ForgeError {
     if let ForgeError::OutOfMemory {
         requested,
@@ -819,7 +819,7 @@ impl Device for CudaDevice {
             .map_err(|e| cu_err("cuEventElapsedTime", e))
     }
 
-    /// The CUDA device index this context was opened on — the same index peer
+    /// The CUDA device index this context was opened on - the same index peer
     /// access is addressed by. It lands HERE, with `enable_peer_access`, on
     /// purpose: left at the trait default (always 0) the self-guard inside
     /// `enable_peer_access` would swallow every request for a peer and the mesh
@@ -858,7 +858,7 @@ impl Device for CudaDevice {
         }
         // `CudaContext::new` binds the PEER's context on this thread, while
         // `cuCtxEnablePeerAccess` enables access FROM the current context TO its
-        // argument — ours has to be current again before the call.
+        // argument - ours has to be current again before the call.
         self.bind()?;
         match unsafe { sys::cuCtxEnablePeerAccess(peer.cu_ctx(), 0) } {
             sys::CUresult::CUDA_SUCCESS | sys::CUresult::CUDA_ERROR_PEER_ACCESS_ALREADY_ENABLED => {
@@ -885,7 +885,7 @@ impl Device for CudaDevice {
         // The card that issues the copy owns the source endpoint and the stream
         // (a rank records its `done` event on that stream right after, so the
         // copy has to be ordered on it). The DESTINATION may sit on another card
-        // — that is the peer path.
+        // - that is the peer path.
         self.check_same_device(source.ctx(), "source DevBuffer")?;
         self.check_same_device(stream_impl.stream.context(), "Stream")?;
         bounds_check(src, src_offset, bytes)?;

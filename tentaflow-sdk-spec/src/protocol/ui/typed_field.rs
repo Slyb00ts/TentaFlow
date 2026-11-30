@@ -1,8 +1,8 @@
 // =============================================================================
-// File: protocol/ui/typed_field.rs — typed↔Value helpers for FieldMap building
+// File: protocol/ui/typed_field.rs - typed↔Value helpers for FieldMap building
 // Purpose: typed component structs (molecules, layout primitives, data display
 // etc.) round-trip their fields through `Value` to populate `FieldMap` on the
-// wire. Helpers below provide the bridge — `encode_to_value` writes a typed
+// wire. Helpers below provide the bridge - `encode_to_value` writes a typed
 // Encode impl to bytes and parses them back as a `Value`; `decode_from_value`
 // is the reverse for the typed extraction path.
 //
@@ -21,7 +21,7 @@ use crate::protocol::value::Value;
 
 /// Error type returned from per-component `into_component` builders. Wraps
 /// `minicbor::encode::Error<core::convert::Infallible>` from
-/// [`encode_to_value`] (Vec writer infallible — only inner Encode validation
+/// [`encode_to_value`] (Vec writer infallible - only inner Encode validation
 /// can produce errors).
 pub type IntoComponentError = minicbor::encode::Error<core::convert::Infallible>;
 
@@ -57,7 +57,7 @@ pub fn ensure_ref_tag_encode(
     Ok(())
 }
 
-/// Decode-side counterpart of [`ensure_ref_tag_encode`] — verifies that a
+/// Decode-side counterpart of [`ensure_ref_tag_encode`] - verifies that a
 /// nested `Component` carries the catalog tag required for the parent field.
 pub fn ensure_ref_tag_decode(
     actual: u16,
@@ -105,7 +105,7 @@ pub fn unknown_field(comp: &'static str, key: u8) -> minicbor::decode::Error {
     minicbor::decode::Error::message(format!("{comp}: unknown field key {key}"))
 }
 
-/// Reject `FieldMap` payloads with duplicate u8 keys (catalog schema —
+/// Reject `FieldMap` payloads with duplicate u8 keys (catalog schema -
 /// each field index MUST appear at most once). Called at the top of every
 /// `try_from_component` decoder.
 pub fn ensure_no_duplicate_keys(
@@ -134,7 +134,7 @@ pub fn ensure_no_duplicate_keys(
 /// (e.g. nested `FieldMap` with duplicate u8 keys, or `Command::Download`
 /// with an invalid filename grammar). Errors are flattened into
 /// `minicbor::encode::Error<core::convert::Infallible>` because the writer
-/// (`Vec<u8>`) is itself infallible — only the inner Encode-side validation
+/// (`Vec<u8>`) is itself infallible - only the inner Encode-side validation
 /// produces errors here.
 pub fn encode_to_value<T: Encode<()>>(
     v: &T,

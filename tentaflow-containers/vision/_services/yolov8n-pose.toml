@@ -1,5 +1,5 @@
 # =============================================================================
-# YOLOv8n Pose — multi-person body pose estimation.
+# YOLOv8n Pose - multi-person body pose estimation.
 # Embedded native: ONNX model downloaded on deploy and executed with tract-onnx.
 # =============================================================================
 
@@ -7,7 +7,7 @@
 id = "yolov8n-pose"
 category = "vision"
 name = "YOLOv8n Pose"
-description_pl = "Estymacja pozy ciala dla wielu osob: 17 punktow COCO i bbox. Szybki model nano ONNX do podgladu na zywo."
+description_pl = "Estymacja pozy ciała dla wielu osób: 17 punktów COCO i bbox. Szybki model nano ONNX do podglądu na żywo."
 description_en = "Multi-person body pose estimation: 17 COCO keypoints and bounding boxes. Fast nano ONNX model for live preview."
 homepage = "https://docs.ultralytics.com/tasks/pose/"
 license = "AGPL-3.0"

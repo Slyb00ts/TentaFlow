@@ -1,11 +1,11 @@
 // =============================================================================
 // File: tf-tag-input.js
-// Description: <tf-tag-input> — multi-value input rendering committed values as
+// Description: <tf-tag-input> - multi-value input rendering committed values as
 //   removable chips followed by a free-text entry. Adding a tag is triggered by
 //   Enter, by a configured separator key, or by blur; removing happens via a
 //   chip × button or Backspace on the empty entry.
 //   Attributes: placeholder, disabled, max-tags, dedupe.
-//   Property: .tags (array of strings — the committed chip values), .separators
+//   Property: .tags (array of strings - the committed chip values), .separators
 //   (array of single-char separator strings, default [',']), .invalid (array of
 //   tag values the caller found wrong: their chips turn critical and carry
 //   aria-invalid; the component itself does not judge a value).

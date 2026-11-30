@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: WhisperEngineBridge.swift
 // Opis: Rejestracja natywnego MLX Whisper (WhisperEngine.swift) w Rust core
-//       przez tentaflow_register_whisper — tak samo jak KokoroEngine /
+//       przez tentaflow_register_whisper - tak samo jak KokoroEngine /
 //       AppleTTSEngine. Na iOS nie ma libMLXBridge.dylib do dlopen, wiec Swift
 //       podaje wskazniki funkcji + context (MLXWhisperEngine.shared) przy
 //       starcie aplikacji. STT na iOS idzie WYLACZNIE przez MLX (nie whisper.cpp).

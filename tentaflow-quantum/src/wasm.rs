@@ -1,4 +1,4 @@
-// ===== File: wasm.rs — wasm-bindgen surface for the browser tier (T0) =====
+// ===== File: wasm.rs - wasm-bindgen surface for the browser tier (T0) =====
 //
 // The browser runs the SAME parser, IR and state-vector code as Core (plan 4.1,
 // tier T0); this module only converts between JavaScript values and the crate's
@@ -8,7 +8,7 @@
 // Two conversion rules hold everywhere below:
 //
 //  * anything small (the IR, diagnostics, keyframes, counts) crosses as JSON,
-//    with camelCase field names in both directions — an options object, an IR
+//    with camelCase field names in both directions - an options object, an IR
 //    and a keyframe are spelled the same way on either side of the boundary,
 //  * anything sized 2^n (amplitudes, probabilities) crosses as a `Float64Array`,
 //    amplitudes interleaved `[re0, im0, re1, im1, ...]`. A 24-qubit state is
@@ -16,7 +16,7 @@
 //
 // `wasm32-unknown-unknown` compiles with `panic = "abort"`, so the
 // `catch_unwind` guard inside `parse::parse_qasm3` does NOT catch an upstream
-// parser panic here — it traps the instance instead. `www/js/quantum/index.js`
+// parser panic here - it traps the instance instead. `www/js/quantum/index.js`
 // owns the recovery: a trap poisons the module and the next call instantiates a
 // fresh one.
 
@@ -42,7 +42,7 @@ const BROWSER_DEVICE: Device = Device::Cpu;
 /// Qubit ceiling the browser applies when the caller names none.
 ///
 /// 24 qubits is the upper practical bound of plan 4.2: 128 MiB of amplitudes in
-/// `Single`, 256 MiB in the default `Double`, and wasm32 addresses 4 GiB — but
+/// `Single`, 256 MiB in the default `Double`, and wasm32 addresses 4 GiB - but
 /// the stepper's preview register and its transfer buffer are two more copies of
 /// the state. Above this the answer is a higher tier, not a bigger allocation.
 pub const MAX_QUBITS_BROWSER: usize = 24;
@@ -88,7 +88,7 @@ fn throw(error: Error) -> JsValue {
     js_error.into()
 }
 
-/// A malformed argument from JavaScript — a broken options object, an IR that
+/// A malformed argument from JavaScript - a broken options object, an IR that
 /// is not this crate's IR. Distinct from `throw` because it is a caller bug,
 /// not a diagnostic about the user's circuit.
 fn throw_argument(what: &str, detail: impl std::fmt::Display) -> JsValue {
@@ -289,9 +289,9 @@ const _: () = assert!(align_of::<Complex64>() == align_of::<f64>());
 
 /// Copy a run of `f64` into a JavaScript-owned array with one memcpy.
 ///
-/// The copy itself is unavoidable — growing the wasm heap detaches every view
+/// The copy itself is unavoidable - growing the wasm heap detaches every view
 /// into it, so a view handed to JavaScript would go stale the moment the next
-/// circuit runs — but it is ONE copy, not one JavaScript call per element. At 24
+/// circuit runs - but it is ONE copy, not one JavaScript call per element. At 24
 /// qubits a state vector is 33.5 M numbers; the element-at-a-time form spent
 /// more time crossing the boundary than the simulator spent producing the state.
 fn f64s_to_js(values: &[f64]) -> Float64Array {
@@ -305,7 +305,7 @@ fn f64s_to_js(values: &[f64]) -> Float64Array {
 fn amplitudes_to_js(amps: &[Complex64]) -> Float64Array {
     // SAFETY: the assertions above pin `Complex64` to exactly two contiguous
     // `f64` with `f64` alignment, so the reinterpretation covers the same bytes
-    // with the same validity — every bit pattern is a valid `f64`.
+    // with the same validity - every bit pattern is a valid `f64`.
     let flat: &[f64] =
         unsafe { std::slice::from_raw_parts(amps.as_ptr().cast::<f64>(), amps.len() * 2) };
     f64s_to_js(flat)
@@ -369,7 +369,7 @@ pub fn parse(source: &str, inputs: Option<String>) -> Result<String, JsValue> {
     serde_json::to_string(&outcome).map_err(|e| throw_argument("parse result", e))
 }
 
-/// Canonical OpenQASM 3 of an IR circuit — the round-trip partner of `parse`,
+/// Canonical OpenQASM 3 of an IR circuit - the round-trip partner of `parse`,
 /// and how the visual editor turns a dragged circuit back into the artefact
 /// that Core stores (plan 0, "artefakt kanoniczny").
 #[wasm_bindgen(js_name = toQasm3)]
@@ -377,7 +377,7 @@ pub fn to_qasm3(ir: &str) -> Result<String, JsValue> {
     Ok(circuit_from_json(ir)?.to_qasm3())
 }
 
-/// Qiskit program that rebuilds an IR circuit — the second textual export of
+/// Qiskit program that rebuilds an IR circuit - the second textual export of
 /// plan 6.1, offered in the Studio beside the canonical OpenQASM 3. The
 /// rendering is the crate's own `export::qiskit_python`, so a program exported
 /// from the browser is byte for byte the one a node exports.
@@ -397,7 +397,7 @@ pub fn is_clifford(ir: &str) -> Result<bool, JsValue> {
 ///
 /// The result object carries `method`, `isClifford`, `numQubits`, `numClbits`,
 /// `shots`, `counts` (or `null`), `state` (or `null`), `probs` (or `null`) and
-/// `stateReason` — set when `state`/`probs` were asked for and the circuit
+/// `stateReason` - set when `state`/`probs` were asked for and the circuit
 /// cannot have a single state vector, naming which construct blocked it.
 ///
 /// Counts and state are two separate passes over the circuit, because a circuit
@@ -476,7 +476,7 @@ pub fn simulate(ir: &str, options: Option<String>) -> Result<Object, JsValue> {
         }
         // A measurement, a reset or a classical guard leaves the circuit without
         // one state vector. That is a property of the circuit the editor should
-        // explain, not a failed call — the stepper below is how such a circuit
+        // explain, not a failed call - the stepper below is how such a circuit
         // is watched. Every other failure (a register that does not fit) is a
         // refusal the caller has to handle.
         if let Err(reason) = statevector::require_unitary(&circuit) {
@@ -514,7 +514,7 @@ pub fn simulate(ir: &str, options: Option<String>) -> Result<Object, JsValue> {
 }
 
 // =============================================================================
-// Held simulator — the circuit editor's stepper
+// Held simulator - the circuit editor's stepper
 // =============================================================================
 
 /// A circuit loaded into a live register: the object the Studio holds while the
@@ -533,7 +533,7 @@ pub struct WasmSimulator {
     ///
     /// The pass that produces them reads the whole state vector once and comes
     /// out with all `n` vectors (`analysis::bloch_vectors`), so it costs
-    /// `O(n * 2^n)` whether one qubit is asked for or all of them — 660 ms at 24
+    /// `O(n * 2^n)` whether one qubit is asked for or all of them - 660 ms at 24
     /// qubits. The per-qubit sphere row of plan 13.6 asks `n` times per frame,
     /// which without this cache would be `n` full passes. Dropped by every
     /// method that changes the register.
@@ -611,7 +611,7 @@ impl WasmSimulator {
     }
 
     /// The state after the fraction `t` of the PENDING operation, without
-    /// consuming it — the frames the time slider draws between two gates.
+    /// consuming it - the frames the time slider draws between two gates.
     #[wasm_bindgen(js_name = stepFraction)]
     pub fn step_fraction(&mut self, t: f64) -> Result<Float64Array, JsValue> {
         let amps = self.inner.step_fraction(t).map_err(throw)?;

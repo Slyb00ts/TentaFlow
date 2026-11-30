@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/bundled.rs
-// Opis: Obsluga wbudowanych addonow — osadzonych w binarce przez build.rs.
+// Opis: Obsluga wbudowanych addonow - osadzonych w binarce przez build.rs.
 //       Automatycznie instaluje lub aktualizuje bundled addony przy starcie
 //       aplikacji (Router, Desktop, Mobile).
 // =============================================================================
@@ -23,11 +23,11 @@ include!(concat!(env!("OUT_DIR"), "/bundled_addons.rs"));
 
 /// Reconcile wbudowanych addonow przy starcie. CATALOG-ONLY: materializuje
 /// kazdy bundled pakiet (szablon) na dysk i wpisuje wersje do katalogu
-/// `addon_packages`. NIE tworzy instancji — te user instaluje z katalogu
+/// `addon_packages`. NIE tworzy instancji - te user instaluje z katalogu
 /// (`lifecycle::install_instance`), kazda do wlasnego addon_id + danych.
 ///
 /// Dodatkowo czysci pozostalosci sprzed splitu pakiet/instancja (gdy bundled
-/// addony byly auto-instalowane wprost do `addons`) — patrz
+/// addony byly auto-instalowane wprost do `addons`) - patrz
 /// [`prune_pre_split_bundled_installs`].
 pub fn install_bundled_addons(db: &DbPool) -> Result<()> {
     if BUNDLED_ADDONS.is_empty() {
@@ -45,7 +45,7 @@ pub fn install_bundled_addons(db: &DbPool) -> Result<()> {
     );
 
     std::fs::create_dir_all(packages_root())
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc katalogu pakietow addonow: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu pakietów addonów: {e}"))?;
 
     let mut reconciled: std::collections::HashSet<String> = std::collections::HashSet::new();
     for addon in BUNDLED_ADDONS {
@@ -55,12 +55,12 @@ pub fn install_bundled_addons(db: &DbPool) -> Result<()> {
             }
             Err(e) => {
                 error!("Blad reconcile wbudowanego pakietu '{}': {}", addon.name, e);
-                // Kontynuuj z nastepnym addonem — nie przerywaj calego procesu
+                // Kontynuuj z nastepnym addonem - nie przerywaj calego procesu
             }
         }
     }
 
-    // Prune tylko pakietow, ktorych katalog faktycznie sie odswiezyl — inaczej
+    // Prune tylko pakietow, ktorych katalog faktycznie sie odswiezyl - inaczej
     // mozna by usunac legacy instalacje zanim szablon trafi do katalogu, czyniac
     // reinstall niemozliwym.
     prune_pre_split_bundled_installs(db, &reconciled);
@@ -74,7 +74,7 @@ pub fn install_bundled_addons(db: &DbPool) -> Result<()> {
 /// `source = 'native'`. Instance lifecycle is a separate platform path.
 pub fn install_native_packages(db: &DbPool) -> Result<()> {
     std::fs::create_dir_all(packages_root())
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc katalogu pakietow addonow: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu pakietów addonów: {e}"))?;
 
     // Native core applications share the package catalog with WASM addons
     // (app-platform); the code lives in core, so the "bundle" is the manifest
@@ -85,7 +85,7 @@ pub fn install_native_packages(db: &DbPool) -> Result<()> {
         };
         if let Err(e) = install_single_native_package(db, name, hooks.manifest) {
             error!("Blad reconcile natywnego pakietu '{}': {}", name, e);
-            // Continue with the next package — one broken manifest must not
+            // Continue with the next package - one broken manifest must not
             // hide the rest of the native catalog.
         }
     }
@@ -108,7 +108,7 @@ fn install_single_native_package(db: &DbPool, name: &str, manifest_toml: &str) -
     let dir = package_dir(&manifest.addon_id, &manifest.version);
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join("manifest.toml"), manifest_toml)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie zapisac manifest.toml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się zapisać manifest.toml: {e}"))?;
 
     let hash = {
         let mut hasher = Sha256::new();
@@ -134,12 +134,12 @@ fn install_single_native_package(db: &DbPool, name: &str, manifest_toml: &str) -
 /// Jednorazowa migracja przejsciowa: usuwa pozostalosci sprzed splitu
 /// pakiet/instancja. Przed splitem bundled addony byly instalowane wprost do
 /// tabeli `addons` z `addon_id == <id pakietu>` (bez sufiksu instancji). W nowym
-/// modelu bundled to TYLKO katalog — wiec taki wiersz usuwamy wraz z danymi
+/// modelu bundled to TYLKO katalog - wiec taki wiersz usuwamy wraz z danymi
 /// scoped (per-instancyjny SQLite/katalog + config/flow). Instancje uzytkownika
 /// (`<id pakietu>-<hex>`) nie pasuja do warunku i pozostaja nietkniete.
 ///
 /// Best-effort: blad jednej instancji nie przerywa reszty. `reconciled` to
-/// pakiety, ktorych katalog sie odswiezyl w tym starcie — tylko ich dotykamy.
+/// pakiety, ktorych katalog sie odswiezyl w tym starcie - tylko ich dotykamy.
 fn prune_pre_split_bundled_installs(db: &DbPool, reconciled: &std::collections::HashSet<String>) {
     for package_id in reconciled {
         // Defensywnie: bundled id NIE moze wygladac jak instancja (`<base>-<8hex>`),
@@ -171,7 +171,7 @@ fn prune_pre_split_bundled_installs(db: &DbPool, reconciled: &std::collections::
 }
 
 /// True gdy id ma ksztalt instancji `<base>-<8 hex>` (sufiks z
-/// `unique_instance_id`). Bundled package id (np. `company-lookup`) nie pasuje —
+/// `unique_instance_id`). Bundled package id (np. `company-lookup`) nie pasuje -
 /// jego ostatni segment nie jest dokladnie 8 znakami hex.
 fn looks_like_instance_id(id: &str) -> bool {
     match id.rsplit_once('-') {
@@ -186,13 +186,13 @@ fn looks_like_instance_id(id: &str) -> bool {
 /// (potrzebny, by prune dotykal tylko pakietow, ktorych katalog faktycznie sie
 /// odswiezyl).
 fn install_single_bundled_addon(addon: &BundledAddon, db: &DbPool) -> Result<String> {
-    // Parsuj manifest — wyciagnij addon_id i wersje
+    // Parsuj manifest - wyciagnij addon_id i wersje
     let (addon_id, bundled_version) = match parse_addon_id_and_version(addon.manifest_toml) {
         Ok(v) => v,
         Err(e) => {
             error!("Nie udalo sie sparsowac manifest.toml dla '{}': {}\nManifest (pierwsze 200 znakow): {}", addon.name, e, &addon.manifest_toml[..addon.manifest_toml.len().min(200)]);
             return Err(anyhow::anyhow!(
-                "Nie udalo sie sparsowac manifest.toml: {e}"
+                "Nie udało się sparsować manifest.toml: {e}"
             ));
         }
     };
@@ -202,7 +202,7 @@ fn install_single_bundled_addon(addon: &BundledAddon, db: &DbPool) -> Result<Str
     // Reconciler jest CATALOG-ONLY: materializuje pakiet (szablon) na dysku w
     // wersjonowanym ukladzie packages/{id}/{version}/ i wpisuje wersje do
     // katalogu `addon_packages`. NIE tworzy ani nie aktualizuje zadnej instancji
-    // — instancje instaluje/aktualizuje user (lifecycle::install_instance /
+    // - instancje instaluje/aktualizuje user (lifecycle::install_instance /
     // update_instance). Dzieki temu kazda instancja przypina wlasna wersje i
     // aktualizuje sie niezaleznie (test przed prod).
     let dir = package_dir(&addon_id, &bundled_version);
@@ -228,10 +228,10 @@ fn write_bundled_addon_files(addon_dir: &std::path::Path, addon: &BundledAddon) 
     std::fs::create_dir_all(&addon_dir)?;
 
     std::fs::write(addon_dir.join("addon.wasm"), addon.wasm_bytes)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie zapisac pliku WASM: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się zapisać pliku WASM: {e}"))?;
 
     std::fs::write(addon_dir.join("manifest.toml"), addon.manifest_toml)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie zapisac manifest.toml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się zapisać manifest.toml: {e}"))?;
 
     if !addon.skill_md.is_empty() {
         std::fs::write(addon_dir.join("SKILL.md"), addon.skill_md).ok();
@@ -248,7 +248,7 @@ fn write_bundled_addon_files(addon_dir: &std::path::Path, addon: &BundledAddon) 
 }
 
 // =============================================================================
-// Parsowanie manifestu — minimalne wyciagniecie addon_id i version
+// Parsowanie manifestu - minimalne wyciagniecie addon_id i version
 // =============================================================================
 
 /// Parsuje manifest.toml i zwraca (addon_id, version).
@@ -318,10 +318,10 @@ fn write_bundled_migrations(addon_dir: &std::path::Path, addon: &BundledAddon) -
     }
     let migrations_dir = addon_dir.join("migrations");
     std::fs::create_dir_all(&migrations_dir)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc katalogu migracji addonu: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu migracji addonu: {e}"))?;
     for (name, sql) in addon.migrations {
         std::fs::write(migrations_dir.join(name), sql)
-            .map_err(|e| anyhow::anyhow!("Nie udalo sie zapisac migracji addonu '{name}': {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Nie udało się zapisać migracji addonu '{name}': {e}"))?;
     }
     Ok(())
 }
@@ -332,10 +332,10 @@ fn write_bundled_flows(addon_dir: &std::path::Path, addon: &BundledAddon) -> Res
     }
     let flows_dir = addon_dir.join("flows");
     std::fs::create_dir_all(&flows_dir)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc katalogu flows addonu: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu flows addonu: {e}"))?;
     for (name, content) in addon.flows {
         std::fs::write(flows_dir.join(name), content)
-            .map_err(|e| anyhow::anyhow!("Nie udalo sie zapisac flow addonu '{name}': {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Nie udało się zapisać flow addonu '{name}': {e}"))?;
     }
     Ok(())
 }
@@ -354,7 +354,7 @@ fn hash_chunk(hasher: &mut Sha256, name: &[u8], bytes: &[u8]) {
 /// Bazowy katalog danych dla store'u pakietow. Ustawiany raz przy boocie przez
 /// binarke (set_packages_base). `dirs::data_dir()` (default) NIE wskazuje
 /// sandboxa na iOS/Android, dlatego mobile/desktop/main wstrzykuja swoj wlasny
-/// katalog danych — pakiety leza wtedy obok bazy i zawsze w zapisywalnym miejscu.
+/// katalog danych - pakiety leza wtedy obok bazy i zawsze w zapisywalnym miejscu.
 static PACKAGES_BASE: OnceLock<PathBuf> = OnceLock::new();
 
 /// Ustawia bazowy katalog danych store'u pakietow. Wolac RAZ przy boocie, PRZED
@@ -439,10 +439,10 @@ mod tests {
 
     #[test]
     fn instance_id_shape_guard() {
-        // Real instance ids (base-<8hex>) — must be recognized as instances.
+        // Real instance ids (base-<8hex>) - must be recognized as instances.
         assert!(looks_like_instance_id("eureka-a1b2c3d4"));
         assert!(looks_like_instance_id("company-lookup-0f0f0f0f"));
-        // Bundled package ids — must NOT look like instances (never pruned-wrong).
+        // Bundled package ids - must NOT look like instances (never pruned-wrong).
         assert!(!looks_like_instance_id("eureka"));
         assert!(!looks_like_instance_id("company-lookup"));
         assert!(!looks_like_instance_id("deep-research"));

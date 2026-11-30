@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/frame_storage/lru.rs — LRU-backed frame cache implementation
+// File: services/frame_storage/lru.rs - LRU-backed frame cache implementation
 // =============================================================================
 //
 // Bounded shared cache: oldest entries are evicted when capacity is reached.
@@ -118,7 +118,7 @@ impl FrameStorage {
     }
 
     /// Insert a frame, returning the freshly generated ref. If the cache is at
-    /// capacity, the least-recently-used entry is evicted atomically — we
+    /// capacity, the least-recently-used entry is evicted atomically - we
     /// allocate the ref before taking the lock to keep the critical section
     /// minimal.
     pub fn insert(&self, frame: StoredFrame) -> RawFrameRef {
@@ -134,7 +134,7 @@ impl FrameStorage {
         r
     }
 
-    /// Read access — bumps the entry's LRU position so an active reader keeps
+    /// Read access - bumps the entry's LRU position so an active reader keeps
     /// the frame alive.
     pub fn get(&self, frame_ref: &RawFrameRef) -> Option<StoredFrame> {
         let mut g = self.inner.lock();
@@ -155,7 +155,7 @@ impl FrameStorage {
     /// mint a signed URL without knowing the opaque LRU `frame_<uuid>` ref.
     /// Scans the LRU in MRU order and returns the first match; missing camera
     /// (no frame yet, or the most recent one was evicted) yields `None`. Does
-    /// NOT bump LRU position — purely a lookup.
+    /// NOT bump LRU position - purely a lookup.
     pub fn latest_for_camera(&self, camera_id: &str) -> Option<(RawFrameRef, StoredFrame)> {
         let g = self.inner.lock();
         for (key, frame) in g.iter() {
@@ -166,7 +166,7 @@ impl FrameStorage {
         None
     }
 
-    /// One-shot consume — Chunk C's PickupToken flow uses this to make a frame
+    /// One-shot consume - Chunk C's PickupToken flow uses this to make a frame
     /// unavailable after the first fetch.
     pub fn remove(&self, frame_ref: &RawFrameRef) -> Option<StoredFrame> {
         let mut g = self.inner.lock();

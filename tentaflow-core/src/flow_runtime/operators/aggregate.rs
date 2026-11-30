@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/operators/aggregate.rs — tumbling-window reducer
+// File: flow_runtime/operators/aggregate.rs - tumbling-window reducer
 // =============================================================================
 //
 // Buffers numeric values inside a fixed-size tumbling window and emits one
@@ -7,7 +7,7 @@
 // The `op` parameter selects the reduction (`count`/`sum`/`min`/`max`/
 // `avg`). `count` ignores the `field` parameter; the other ops require it.
 //
-// Empty windows are dropped on the floor — emitting zero-record batches
+// Empty windows are dropped on the floor - emitting zero-record batches
 // pollutes downstream operators that count events. EOF flushes any pending
 // (partial) window before propagating.
 
@@ -74,7 +74,7 @@ fn flush_window(
     };
     // `count` is a `u64` but the TOML `count` field is `i64`. A window with
     // >i64::MAX records is not physically reachable in a single tumbling
-    // window today, but the cast is still unchecked — saturate so the
+    // window today, but the cast is still unchecked - saturate so the
     // field stays monotonic non-negative if the invariant ever breaks.
     let saturated = count > i64::MAX as u64;
     let count_i64 = if saturated { i64::MAX } else { count as i64 };
@@ -118,7 +118,7 @@ pub async fn run(
     }
 
     let mut interval = tokio::time::interval(Duration::from_millis(window_ms as u64));
-    // First tick is immediate by default — burn it so the initial window has
+    // First tick is immediate by default - burn it so the initial window has
     // a full period to fill before the first flush.
     interval.tick().await;
 
@@ -245,14 +245,14 @@ enum AggInput {
 
 /// Polls every still-open inbound edge once and returns the first message.
 /// `Idle` indicates no edge had a message ready and every poll was satisfied
-/// only by the EOF flag check — the caller treats it as a no-op tick.
+/// only by the EOF flag check - the caller treats it as a no-op tick.
 async fn recv_any(
     inbound: &[Arc<BoundedDropOldest<FlowMessage>>],
     eof_received: &mut [bool],
 ) -> AggInput {
     // Sequential drain over still-open edges. The first edge that yields a
     // record returns immediately; EOF on an edge marks it and falls through
-    // to the next edge. Aggregate typically has one inbound edge — for >1
+    // to the next edge. Aggregate typically has one inbound edge - for >1
     // edges the await order biases toward the lower index, which is the
     // same bias the scheduler's other operators use. If every edge is EOF
     // by the end of the scan we return `Eof` so the caller can stop the

@@ -1,5 +1,5 @@
 /* =============================================================================
-   Projekty — praca zespołu (2026-09-29). Komponenty i ruch dla mockupów
+   Projekty - praca zespołu (2026-09-29). Komponenty i ruch dla mockupów
    projekty-praca. Ładowany PO styles.css i projekty.css; tokeny kolorów z :root
    styles.css. Zasady ruchu: design/foundations/motion.md (tylko opacity/transform,
    prefers-reduced-motion wyłącza wszystko).
@@ -15,7 +15,7 @@
   --dur-slow: 300ms;
   --dur-deliberate: 450ms;
 
-  /* Kolory funkcji / typów / wag — jedno źródło dla wszystkich ekranów */
+  /* Kolory funkcji / typów / wag - jedno źródło dla wszystkich ekranów */
   --c-feature: #818cf8;
   --c-bug: #f87171;
   --c-tech: #94a3b8;
@@ -64,7 +64,7 @@
 .pr-stagger > *:nth-child(8) { animation-delay: 310ms; }
 .pr-stagger > *:nth-child(n+9) { animation-delay: 350ms; }
 
-/* Interakcja: podniesienie na hover — tylko transform/shadow */
+/* Interakcja: podniesienie na hover - tylko transform/shadow */
 .pr-lift { transition: transform var(--dur-normal) var(--ease-standard), box-shadow var(--dur-normal) var(--ease-standard), border-color var(--dur-normal) var(--ease-standard); }
 .pr-lift:hover { transform: translateY(-2px); box-shadow: var(--shadow); border-color: var(--border-hover); }
 
@@ -212,7 +212,7 @@
 .stage-line { flex: 1; min-width: 24px; height: 2px; margin: 0 8px; background: var(--border); position: relative; overflow: hidden; }
 .stage-line.done::after { content: ''; position: absolute; inset: 0; background: var(--success); transform-origin: left; animation: pr-grow-x var(--dur-deliberate) var(--ease-emphasized) both; }
 
-/* ----- Powitanie, podpowiedzi, puste stany — „nie przytłaczać” ----- */
+/* ----- Powitanie, podpowiedzi, puste stany - „nie przytłaczać” ----- */
 .hello { font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
 .hello .wave { display: inline-block; animation: pr-float 2.4s ease-in-out infinite; }
 .calm-note { font-size: 12.5px; color: var(--text-3); }
@@ -282,7 +282,7 @@
 /* Okna pozycjonowane względem ramki ekranu */
 .screen-frame { position: relative; }
 
-/* ----- Nawigacja klikalna (mapa nawigacji — SPEC §0) ----- */
+/* ----- Nawigacja klikalna (mapa nawigacji - SPEC §0) ----- */
 a.tab { text-decoration: none; }
 .segmented a { padding: 6px 12px; background: transparent; border: 0; color: var(--text-2); font-size: 12px; font-weight: 600; border-radius: 5px; cursor: pointer;
                display: inline-flex; align-items: center; gap: 5px; text-decoration: none; transition: color var(--dur-fast) var(--ease-standard), background var(--dur-normal) var(--ease-standard); }
@@ -300,7 +300,7 @@ a.user-chip:hover { background: rgba(255,255,255,0.04); }
 .app-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
 .app-head h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
 .app-head .sub { font-size: 12.5px; color: var(--text-3); margin-top: 4px; }
-/* Projekt ma do 10 zakładek (oryginalne 7 + Roadmapa, Wydania, Bezpieczeństwo) — ciaśniej, w jednym wierszu */
+/* Projekt ma do 10 zakładek (oryginalne 7 + Roadmapa, Wydania, Bezpieczeństwo) - ciaśniej, w jednym wierszu */
 .tabs-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .tabs-bar .tab { padding-left: 10px; padding-right: 10px; white-space: nowrap; }
 .toolbar .segmented a, .toolbar .segmented button { padding: 6px 10px; }

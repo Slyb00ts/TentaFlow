@@ -1,6 +1,6 @@
-// ===== File: e2e_toolcall.rs — GPU integration test: Qwen3-0.6B tool calling over HTTP =====
+// ===== File: e2e_toolcall.rs - GPU integration test: Qwen3-0.6B tool calling over HTTP =====
 // Ignored by default: needs a CUDA GPU and the local Qwen3-0.6B snapshot at
-// test-models/qwen3-0.6b (may still be downloading — the test waits for a
+// test-models/qwen3-0.6b (may still be downloading - the test waits for a
 // stable, complete safetensors file and skips cleanly if it never appears).
 // Run: cargo test -p forge-server --release --test e2e_toolcall -- --ignored --nocapture
 

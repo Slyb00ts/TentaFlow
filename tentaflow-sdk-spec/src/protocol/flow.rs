@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/flow.rs — flow invoke/status/cancel host-function ABI payloads
+// File: protocol/flow.rs - flow invoke/status/cancel host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // three `flow_*_v1` host functions. Shared verbatim by the core host (decode
 // input / encode output) and the addon SDK (encode input / decode output) so
@@ -9,7 +9,7 @@
 // Note on the flow data plane: `input_toml` and `result_toml` carry the opaque
 // flow-operator payload as raw TOML text. That text is the flow runtime's own
 // data-plane contract (operators read `OperatorContext.input_toml`); it is not
-// the host-function ABI serialization format. The ABI itself is CBOR — these
+// the host-function ABI serialization format. The ABI itself is CBOR - these
 // strings are just an opaque blob inside the CBOR map.
 // =============================================================================
 
@@ -40,7 +40,7 @@ impl FlowInvokeInput {
     }
 }
 
-/// Input carrying a single `invocation_id` — shared by `status` / `cancel`.
+/// Input carrying a single `invocation_id` - shared by `status` / `cancel`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct FlowInvocationIdInput {

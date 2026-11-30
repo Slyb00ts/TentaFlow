@@ -5,7 +5,7 @@
 //       przez mesh reverse-stream, ten węzeł wykonuje detekcję struktury
 //       dokumentu przez `executor.execute_document_infer` (route do lokalnego
 //       serwisu Documents albo dalej w mesh) i zwraca `ModelResult::Documents`.
-//       Fundament flow-ingestu RAG (node-adaptery page_detect/table/ocr — PARTIA 2).
+//       Fundament flow-ingestu RAG (node-adaptery page_detect/table/ocr - PARTIA 2).
 // =============================================================================
 
 use crate::error::{CoreError, Result};
@@ -41,7 +41,7 @@ impl Router {
             flow_depth: 0,
         };
 
-        // §2.5 — a peer node forwarded this call; the originating user stays on
+        // §2.5 - a peer node forwarded this call; the originating user stays on
         // the initiator's node, so the acting identity here is the mesh peer.
         let mut exec_ctx = ExecutionContext::new(
             None,

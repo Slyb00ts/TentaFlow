@@ -71,7 +71,7 @@ const HARNESS_FIELDS = {
 };
 
 // Region-level loop config (loop_max_iterations, loop_final_pass). These live on
-// the region-ENTRY node — the target of the region's `loop_back` edge — regardless
+// the region-ENTRY node - the target of the region's `loop_back` edge - regardless
 // of its node_type (e.g. a seeded "Agent Run" uses `compact_context` as the entry,
 // not a node typed `loop`). The backend reads them off the entry node (cache.rs).
 const LOOP_REGION_FIELDS = [
@@ -98,7 +98,7 @@ function emptyActivityIo() {
 }
 
 // Wezly wizyjne (FAZA 6, CV przez executor) nie maja params_schema w
-// flow_node_templates — pole `alias` renderujemy tutaj jako SELECT zasilany
+// flow_node_templates - pole `alias` renderujemy tutaj jako SELECT zasilany
 // katalogiem serwisow (surface `camera_cv`). Backend czyta `node.config["alias"]`;
 // pusta wartosc oznacza "uzyj domyslnego aliasu" (defaultAlias, vision_impl.rs).
 const VISION_ALIAS_FIELDS = {
@@ -106,7 +106,7 @@ const VISION_ALIAS_FIELDS = {
   vision_ocr: { key: 'alias', defaultAlias: 'tentavision-ocr' },
 };
 
-// Seedowane aliasy CV (seed_camera_cv_aliases) — fallback dropdowna gdy
+// Seedowane aliasy CV (seed_camera_cv_aliases) - fallback dropdowna gdy
 // katalog jest chwilowo niedostepny albo pusty.
 const CV_SEED_ALIASES = [
   'tentavision-detect',
@@ -116,8 +116,8 @@ const CV_SEED_ALIASES = [
 ];
 
 // Cache dla dynamic_enum dropdown opcji. Klucz `<source>:<category>`. Wartosc
-// to Promise<Array<{value,label}>> — pojedynczy fetch na cala sesje GUI.
-// Inwalidacja po przeladowaniu strony (Ctrl+Shift+R) — zmiana modeli/aliasow
+// to Promise<Array<{value,label}>> - pojedynczy fetch na cala sesje GUI.
+// Inwalidacja po przeladowaniu strony (Ctrl+Shift+R) - zmiana modeli/aliasow
 // w sesji wymaga reload zeby builder zobaczyl nowe wpisy w dropdownie.
 const _dynamicEnumCache = new Map();
 
@@ -148,7 +148,7 @@ async function loadDynamicEnumOptions(source, category) {
         const label = engine ? `${display} (${engine})` : display;
         return { value, label };
       });
-      // Aliasy ktore kieruja do modelu z tej kategorii — uzytkownik widzi je
+      // Aliasy ktore kieruja do modelu z tej kategorii - uzytkownik widzi je
       // pod prawdziwymi modelami z prefixem `↪`.
       for (const a of aliases) {
         if (a.isActive === false) continue;
@@ -165,7 +165,7 @@ async function loadDynamicEnumOptions(source, category) {
     }
     if (source === 'cv_services') {
       // Zunifikowany katalog (serwisy + aliasy + flow) zawezony klientowo do
-      // surface `camera_cv` — ten sam endpoint co zakladka Models w Services.
+      // surface `camera_cv` - ten sam endpoint co zakladka Models w Services.
       const entries = await ApiBinary.list('catalogListRequest', { arrayKey: 'entries' }).catch(() => []);
       const cv = (Array.isArray(entries) ? entries : []).filter((e) => {
         const surfaces = e?.serviceSurfaces || [];
@@ -199,7 +199,7 @@ async function loadDynamicEnumOptions(source, category) {
     if (source === 'flows') {
       // Sub Flow picker (Harness §3.5 block 8): only active flows. The current
       // flow id is not available to this loader yet, so self-reference is not
-      // filtered here — the subflow runtime guard rejects a self/cycle
+      // filtered here - the subflow runtime guard rejects a self/cycle
       // reference (UI gap noted in the adapter).
       const list = await ApiBinary.list('flowListRequest', { arrayKey: 'flows' }).catch(() => []);
       return (Array.isArray(list) ? list : [])
@@ -249,7 +249,7 @@ async function loadDynamicEnumOptions(source, category) {
     }
     if (source === 'bus_instances') {
       // TentaBus instance picker (`bus_publish`/`bus_consume`/`bus_transform`,
-      // SUM/tentabus/PLAN-APP-PLATFORM.md §3.3) — reuses the same unified
+      // SUM/tentabus/PLAN-APP-PLATFORM.md §3.3) - reuses the same unified
       // `appsListRequest` roster the sidebar/apps-home tiles are built from
       // (`app.js:426`), narrowed to this one package. Only ENABLED instances
       // are offered: a disabled one is not addressable (`app_gate`'s
@@ -268,7 +268,7 @@ async function loadDynamicEnumOptions(source, category) {
     }
     if (source === 'bus_service_accounts') {
       // Service-account picker of a `bus_consume` node: the active general API
-      // keys, by uid and name (`ServiceAccountListRequest`, PowerUser — the full
+      // keys, by uid and name (`ServiceAccountListRequest`, PowerUser - the full
       // key list is Admin-only and carries far more than a picker needs). A
       // failed call is NOT turned into an empty list: the field then says the
       // accounts could not be loaded instead of "no keys". A saved uid that is
@@ -2231,7 +2231,7 @@ export class FlowConfig {
   }
 
   _bindConfigInputs(body) {
-    // Captured ONCE per render, at bind time — not re-read as `this.node`
+    // Captured ONCE per render, at bind time - not re-read as `this.node`
     // inside the listeners below. `this.node` is reassigned synchronously by
     // `show()` the moment a different node is selected, and switching
     // selection while a field here still has focus tears this body out of the
@@ -2258,7 +2258,7 @@ export class FlowConfig {
         });
         return;
       }
-      // tf-keyvalue-editor exposes `.value` as a plain object, not a string —
+      // tf-keyvalue-editor exposes `.value` as a plain object, not a string -
       // its initial value comes from node.config (an object cannot round-trip
       // through an HTML attribute the way `_renderField` writes the rest).
       if (el.tagName === 'TF-KEYVALUE-EDITOR') {
@@ -2427,7 +2427,7 @@ export class FlowConfig {
     }));
   }
 
-  // Config keys the adapter declares in params_schema — suggested as
+  // Config keys the adapter declares in params_schema - suggested as
   // input_mapping targets. Free text is still allowed (combobox), because some
   // adapters read keys not surfaced in the schema.
   _knownConfigKeys() {
@@ -2437,7 +2437,7 @@ export class FlowConfig {
       .filter((k) => k !== 'input_mapping' && k !== 'output_mapping');
   }
 
-  // Declared flow variables (flow_json.variables) — the only legal
+  // Declared flow variables (flow_json.variables) - the only legal
   // output_mapping targets (R10). Supplied by the builder page via getFlowVariables.
   _declaredVariables() {
     const list = this.opts.getFlowVariables?.() || [];
@@ -2446,7 +2446,7 @@ export class FlowConfig {
       .filter((name) => typeof name === 'string' && name.length > 0);
   }
 
-  // Lightweight, non-blocking sanity hint. NOT a CEL validator — the backend
+  // Lightweight, non-blocking sanity hint. NOT a CEL validator - the backend
   // rejects bad expressions on save with a precise message surfaced as a toast.
   // Here we only flag obviously broken input: empty, unbalanced quotes or parens.
   _expressionHint(expr) {
@@ -2501,7 +2501,7 @@ export class FlowConfig {
     body.querySelectorAll('.fb-map-section').forEach((sectionEl) => {
       this._populateMappingKeys(sectionEl, sectionEl.dataset.mapping);
       // `input` only updates the cheap inline hint (no canvas/history churn);
-      // `change` (blur/commit) persists into node.config — matches the switch
+      // `change` (blur/commit) persists into node.config - matches the switch
       // cases editor and avoids pushing history on every keystroke.
       sectionEl.addEventListener('input', (ev) => {
         const rowEl = ev.target.closest('.fb-map-row');
@@ -2553,7 +2553,7 @@ export class FlowConfig {
   }
 
   // Re-renders one mapping section's row list in place (after add/remove)
-  // without rebuilding the whole tab — preserves the other section's focus.
+  // without rebuilding the whole tab - preserves the other section's focus.
   _renderMappingSection(sectionEl, mapping, rows) {
     const list = sectionEl.querySelector('[data-role="rows"]');
     if (!list) return;
@@ -2676,7 +2676,7 @@ export class FlowConfig {
   _bindAdvancedInputs(body) {
     // The node is captured once, as in `_bindConfigInputs`: selecting another
     // node reassigns `this.node` before the panel is re-rendered, and tearing a
-    // focused field out fires its `change` on the way — which would write this
+    // focused field out fires its `change` on the way - which would write this
     // node's position, or its pasted JSON, onto the node just selected.
     const node = this.node;
     body.querySelectorAll('[data-bind-pos]').forEach((el) => {
@@ -2699,7 +2699,7 @@ export class FlowConfig {
 
   /// Re-renders the "Podgląd konfiguracji" block from the node's CURRENT
   /// config. The panel renders that JSON once when it opens, so every later
-  /// edit left it showing the values the node had on open — a `bus_publish`
+  /// edit left it showing the values the node had on open - a `bus_publish`
   /// node whose instance and topic were both set still displayed
   /// `"instance_id": "", "topic": ""`, which reads as "nothing was saved".
   /// `onConfigChange` routes through `canvas.updateNodeConfig`, which mutates

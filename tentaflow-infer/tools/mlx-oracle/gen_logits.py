@@ -2,7 +2,7 @@
 # Plik: gen_logits.py
 # Opis: Logity całego modelu dla krótkiej sekwencji tokenów, policzone przez
 #       mlx-lm. To jest wyrocznia dla pętli dekodowania: sprawdza nie pojedynczy
-#       kernel, tylko ich złożenie — kolejność operacji w warstwie, cache KV,
+#       kernel, tylko ich złożenie - kolejność operacji w warstwie, cache KV,
 #       pozycje RoPE i wiązanie głowicy wyjściowej.
 #
 #       Zapisywane są logity po KAŻDYM tokenie, nie tylko po ostatnim. Rozjazd

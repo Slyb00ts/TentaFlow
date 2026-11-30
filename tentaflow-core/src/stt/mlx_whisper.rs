@@ -7,7 +7,7 @@
 //
 //       Dylib `libMLXBridge.dylib` jest budowany przez build.rs `tentaflow/`
 //       i kopiowany obok wynikowej binarki tentaflow. Brak dylibu == brak
-//       Whispera MLX, ale to nie jest blad startup'u — fallback na whisper.cpp.
+//       Whispera MLX, ale to nie jest blad startup'u - fallback na whisper.cpp.
 // =============================================================================
 
 #![cfg(feature = "inference-mlx-whisper")]
@@ -30,7 +30,7 @@ use super::{
 };
 
 // =============================================================================
-// FFI kontrakt — odpowiada @_cdecl symbolom w WhisperEngine.swift
+// FFI kontrakt - odpowiada @_cdecl symbolom w WhisperEngine.swift
 // =============================================================================
 
 #[cfg(not(target_os = "ios"))]
@@ -56,7 +56,7 @@ extern "C" {
 /// `spawn_blocking` bez `move out of shared reference`.
 struct Bridge {
     // macOS trzyma `Library` zywa (dlopen libMLXBridge.dylib). iOS nie ma
-    // dylib — Swift (WhisperEngine.swift) rejestruje wskazniki + context przy
+    // dylib - Swift (WhisperEngine.swift) rejestruje wskazniki + context przy
     // starcie (tentaflow_register_whisper), wiec tam _lib = None.
     _lib: Option<&'static Library>,
     load_fn: LoadModelFn,
@@ -81,7 +81,7 @@ fn mlx_whisper_dir() -> PathBuf {
 /// `mlx-community` wszystkie warianty Whispera bazuja na tym samym tokenizerze,
 /// rozni sie tylko `n_vocab` (51865 dla -v2 i wczesniejszych, 51866 dla v3).
 /// Dla wszystkich v3-* uzywamy openai/whisper-large-v3-turbo (51866 vocab,
-/// nowy `<|nospeech|>` token); dla v2 i v1 — openai/whisper-large-v2.
+/// nowy `<|nospeech|>` token); dla v2 i v1 - openai/whisper-large-v2.
 fn tokenizer_repo_for(mlx_model_id: &str) -> &'static str {
     let lower = mlx_model_id.to_lowercase();
     if lower.contains("v3") || lower.contains("turbo") {
@@ -169,7 +169,7 @@ fn ensure_metallib_next_to(dylib: &std::path::Path) {
 #[cfg(not(target_os = "ios"))]
 fn open_bridge() -> Result<Bridge> {
     let path = locate_dylib().context(
-        "Nie znaleziono libMLXBridge.dylib — zbuduj projekt cargo build (build.rs odpala swift build)",
+        "Nie znaleziono libMLXBridge.dylib - zbuduj projekt cargo build (build.rs odpala swift build)",
     )?;
     ensure_metallib_next_to(&path);
     info!("[mlx-whisper] dlopen {}", path.display());
@@ -199,7 +199,7 @@ fn open_bridge() -> Result<Bridge> {
     };
     let context = unsafe { get_context_fn() };
     if context.is_null() {
-        anyhow::bail!("MLXWhisper_getContext zwrocil NULL");
+        anyhow::bail!("MLXWhisper_getContext zwrócił NULL");
     }
     // Symbol -> raw fn pointer. Symbol referencuje `_lib` (`'static`), wiec
     // pointer pozostaje wazny do konca procesu.
@@ -218,8 +218,8 @@ fn open_bridge() -> Result<Bridge> {
 #[cfg(target_os = "ios")]
 fn open_bridge() -> Result<Bridge> {
     let reg = WHISPER_REG.get().context(
-        "MLX Whisper nie zarejestrowany ze Swift — tentaflow_register_whisper \
-         nie zostalo wywolane przy starcie aplikacji",
+        "MLX Whisper nie zarejestrowany ze Swift - tentaflow_register_whisper \
+         nie zostało wywołane przy starcie aplikacji",
     )?;
     Ok(Bridge {
         _lib: None,
@@ -247,7 +247,7 @@ unsafe impl Sync for WhisperRegistration {}
 static WHISPER_REG: std::sync::OnceLock<WhisperRegistration> = std::sync::OnceLock::new();
 
 /// Rejestruje wskazniki MLX Whisper ze strony Swift (iOS). Swift sam tworzy
-/// context (MLXWhisperEngine.shared) i podaje go tutaj — odpowiednik
+/// context (MLXWhisperEngine.shared) i podaje go tutaj - odpowiednik
 /// `MLXWhisper_getContext` z dylib na macOS.
 #[cfg(target_os = "ios")]
 #[no_mangle]
@@ -310,44 +310,44 @@ impl SttEngine for MlxWhisperEngine {
     ) -> Result<SttModelInfo> {
         self.ensure_bridge()?;
         // Akceptujemy dwa formaty `model_path`:
-        //   1. Lokalna scieżka istniejaca na dysku — uzywamy bezposrednio.
+        //   1. Lokalna scieżka istniejaca na dysku - uzywamy bezposrednio.
         //   2. HF repo_id w formacie "owner/name" (zawiera `/` ale nie jest
-        //      sciezka systemowa) — pobieramy + scalamy z openai tokenizerem,
+        //      sciezka systemowa) - pobieramy + scalamy z openai tokenizerem,
         //      potem ladujemy ze scalonego cache.
         let resolved_path: PathBuf = if model_path.exists() {
             model_path.to_path_buf()
         } else {
             let s = model_path
                 .to_str()
-                .context("Sciezka modelu zawiera nieprawidlowe znaki UTF-8")?;
+                .context("Ścieżka modelu zawiera nieprawidłowe znaki UTF-8")?;
             if s.contains('/') && !s.starts_with('/') && !s.starts_with('.') {
                 info!("[mlx-whisper] traktuje '{}' jako HF repo_id", s);
                 prepare_model(s, None).await?
             } else {
-                anyhow::bail!("Sciezka modelu nie istnieje: {}", s);
+                anyhow::bail!("Ścieżka modelu nie istnieje: {}", s);
             }
         };
         let path_str = resolved_path
             .to_str()
-            .context("Sciezka modelu zawiera nieprawidlowe znaki UTF-8")?
+            .context("Ścieżka modelu zawiera nieprawidłowe znaki UTF-8")?
             .to_string();
         let (ctx_addr, load_fn) = {
             let guard = self.bridge.lock().unwrap();
             let b = guard.as_ref().expect("bridge ensured powyzej");
             (b.context as usize, b.load_fn)
         };
-        // Swift load_model robi semafor + Task — moze blokowac sekundy. Idziemy
+        // Swift load_model robi semafor + Task - moze blokowac sekundy. Idziemy
         // przez spawn_blocking zeby nie zatkac runtime'u tokio.
         let result = tokio::task::spawn_blocking(move || -> i32 {
             let c_path = CString::new(path_str.replace('\0', "_")).unwrap_or_default();
             unsafe { load_fn(c_path.as_ptr(), ctx_addr as *mut c_void) }
         })
         .await
-        .context("Blad watku ladowania modelu MLX Whisper")?;
+        .context("Błąd wątku ładowania modelu MLX Whisper")?;
         if result < 0 {
-            anyhow::bail!("MLXWhisper_loadModel zwrocil {}", result);
+            anyhow::bail!("MLXWhisper_loadModel zwrócił {}", result);
         }
-        // size_bytes — sumujemy weights*.safetensors w katalogu modelu, zeby
+        // size_bytes - sumujemy weights*.safetensors w katalogu modelu, zeby
         // dashboard pokazywal sensowna wartosc bez pytania Swift side.
         let size = walk_size(&resolved_path).unwrap_or(0);
         let info = SttModelInfo {
@@ -389,7 +389,7 @@ impl SttEngine for MlxWhisperEngine {
 
     async fn transcribe(&self, params: TranscribeParams) -> Result<TranscribeResult> {
         let started = Instant::now();
-        // Wejscie: PCM 16-bit mono 16 kHz w `audio_data` jako WAV — parsujemy
+        // Wejscie: PCM 16-bit mono 16 kHz w `audio_data` jako WAV - parsujemy
         // jak whisper.rs. Konwertujemy na f32 [-1, 1] bo Swift side przyjmuje
         // Float32 bezposrednio.
         let pcm = decode_wav_to_f32(&params.audio_data)?;
@@ -398,7 +398,7 @@ impl SttEngine for MlxWhisperEngine {
             let guard = self.bridge.lock().unwrap();
             let b = guard
                 .as_ref()
-                .context("MLXWhisper engine: model nie zaladowany")?;
+                .context("MLXWhisper engine: model nie załadowany")?;
             (b.context as usize, b.transcribe_fn)
         };
         let pcm_clone = pcm.clone();
@@ -417,7 +417,7 @@ impl SttEngine for MlxWhisperEngine {
             if ptr.is_null() {
                 return None;
             }
-            // SAFETY: Swift side wykonuje strdup() — zwalniamy przez libc free.
+            // SAFETY: Swift side wykonuje strdup() - zwalniamy przez libc free.
             let text = unsafe { CStr::from_ptr(ptr) }
                 .to_string_lossy()
                 .into_owned();
@@ -425,7 +425,7 @@ impl SttEngine for MlxWhisperEngine {
             Some(text)
         })
         .await
-        .context("Blad watku transkrypcji MLX Whisper")?;
+        .context("Błąd wątku transkrypcji MLX Whisper")?;
         let text = raw_text.unwrap_or_default();
 
         let duration_secs = pcm.len() as f64 / 16_000.0;
@@ -460,7 +460,7 @@ impl SttEngine for MlxWhisperEngine {
         &self,
         params: TranscribeParams,
     ) -> Result<mpsc::Receiver<TranscribeChunk>> {
-        // Streaming nie jest jeszcze zaimplementowany po stronie Swift —
+        // Streaming nie jest jeszcze zaimplementowany po stronie Swift -
         // emulujemy "single chunk on completion" zeby caller dostal interfejs
         // mpsc bez krytycznego brakujacego kawalka.
         let (tx, rx) = mpsc::channel(2);

@@ -1,6 +1,6 @@
 /* =============================================================================
    Plik: profiling.css
-   Opis: Style modułów multi-source profilingu — Profile Launch Modal,
+   Opis: Style modułów multi-source profilingu - Profile Launch Modal,
          Sessions List, Active Session Banner. Zmienne reużywają :root z
          style.css; lokalne brakujące zmienne fallback'owane przez --tf-*.
    ============================================================================= */
@@ -49,7 +49,7 @@
 }
 
 /* =========================================================================
-   PROFILE LAUNCH MODAL — body content (renderowane wewnatrz tf-window)
+   PROFILE LAUNCH MODAL - body content (renderowane wewnatrz tf-window)
    ========================================================================= */
 .profiling-launch {
   display: flex;
@@ -331,7 +331,7 @@
 }
 .alert-box .a-body strong { color: var(--tf-text, #e8ebf5); font-weight: 700; }
 
-/* Info-tip (?) — inline icon obok nazwy źródła w source-card.
+/* Info-tip (?) - inline icon obok nazwy źródła w source-card.
    Renderowany gdy backend dostarczy src.tooltip. */
 .profiling-launch .source-card .src-name .info-tip {
   color: var(--tf-text-3, #6a7196);
@@ -612,7 +612,7 @@
   color: var(--tf-accent-2, #a78bfa);
 }
 
-/* status-pill — wariant local dla rzedow tabeli (REC / FAILED / PARTIAL) */
+/* status-pill - wariant local dla rzedow tabeli (REC / FAILED / PARTIAL) */
 .profiling-sessions .status-pill {
   display: inline-flex;
   align-items: center;
@@ -670,7 +670,7 @@
   border-bottom: 0;
 }
 
-/* Started column — gorny "absolute" timestamp (HH:MM:SS / Yesterday HH:MM /
+/* Started column - gorny "absolute" timestamp (HH:MM:SS / Yesterday HH:MM /
    N days ago) jest monospace w kolorze --text. */
 .profiling-sessions .started-top {
   font-family: 'JetBrains Mono', monospace;
@@ -678,14 +678,14 @@
   font-size: 12px;
 }
 
-/* Duration · Size cell — gorna linia monospace */
+/* Duration · Size cell - gorna linia monospace */
 .profiling-sessions .ds-duration {
   font-family: 'JetBrains Mono', monospace;
   font-size: 12px;
   color: var(--tf-text, #e8ebf5);
 }
 
-/* Failed session — czerwona wiadomosc bledu zamiast chip-ow zrodel */
+/* Failed session - czerwona wiadomosc bledu zamiast chip-ow zrodel */
 .profiling-sessions .label-cell .lc-err {
   color: var(--tf-danger, #ef4444);
   font-family: 'Manrope', system-ui, sans-serif;
@@ -693,7 +693,7 @@
   margin-top: 4px;
 }
 
-/* Compare bar — pojawia sie tylko gdy >=1 sesji jest zaznaczona do compare. */
+/* Compare bar - pojawia sie tylko gdy >=1 sesji jest zaznaczona do compare. */
 .profiling-sessions .ps-compare-bar {
   display: flex;
   gap: 10px;

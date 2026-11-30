@@ -2,7 +2,7 @@
 // Plik: modules/mesh-detail.js
 // Opis: Drill-down view pojedynczego noda mesh. Layout zgodny z Mesh & Network
 //       settings: tf-screen shell, breadcrumb, detail-header, section cards.
-//       Profilowanie jest jedyna sciezka — multi-source przez ProfilingLaunchModal,
+//       Profilowanie jest jedyna sciezka - multi-source przez ProfilingLaunchModal,
 //       z banerem aktywnej sesji i routingiem do globalnej listy sesji /
 //       szczegolow raportu.
 // =============================================================================
@@ -35,18 +35,18 @@ let lastFetchAt = null;
 let backHandler = null;
 let containerHandler = null;
 let profileHandler = null;
-// Banner aktywnej sesji profilingu — montowany pod headerem detail view.
+// Banner aktywnej sesji profilingu - montowany pod headerem detail view.
 // Sam polluje backend (`profilingActiveInfo`) co 1s, sam renderuje countdown
 // i przycisk Stop. `bannerNodeId` chroni przed wspoldzieleniem instancji
 // miedzy nodami przy nawigacji bez full cleanup.
 let activeBanner = null;
 let bannerNodeId = null;
-// Topbar REC pill — kompaktowa wersja banneru, montowana w `[data-rec-pill-host]`
+// Topbar REC pill - kompaktowa wersja banneru, montowana w `[data-rec-pill-host]`
 // w sekcji d-actions. Sticky widocznosc nawet po scrolu.
 let recPill = null;
 let recPillNodeId = null;
 
-// Inline SVG przez <use href="#i-..."> — sprite definiuje symbole raz w
+// Inline SVG przez <use href="#i-..."> - sprite definiuje symbole raz w
 // index.html. Nie parsujemy zadnego SVG przy kazdym renderDetail.
 const ico = (id, extraClass = '') =>
   `<svg viewBox="0 0 24 24"${extraClass ? ` class="${extraClass}"` : ''} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#${id}"/></svg>`;
@@ -126,9 +126,9 @@ async function loadNode() {
 // ---- Helpers -------------------------------------------------------------
 
 function bindBack(root) {
-  // Idempotentne — listener jest dodawany raz na cykl zycia ekranu.
+  // Idempotentne - listener jest dodawany raz na cykl zycia ekranu.
   // Trzymamy referencje do handlera w module zeby cleanup() mogl go usunac
-  // (root #main jest wspoldzielony miedzy ekranami — bez removeEventListener
+  // (root #main jest wspoldzielony miedzy ekranami - bez removeEventListener
   // listenery z poprzednich wizyt by sie nakladaly).
   if (backHandler) return;
   backHandler = (e) => {
@@ -199,7 +199,7 @@ function ifaceIconSvg(iface) {
 }
 
 function speedLabel(mbps) {
-  if (!mbps) return '—';
+  if (!mbps) return '-';
   if (mbps >= 1000) return `${Math.round(mbps / 1000)} G`;
   return `${mbps} M`;
 }
@@ -287,7 +287,7 @@ function renderDetail() {
       </div>
     </div>
   `;
-  // Diff zamiast full innerHTML — zachowuje fokus, animacje meterów
+  // Diff zamiast full innerHTML - zachowuje fokus, animacje meterów
   // i scroll w zagniezdzonych kontenerach. Custom elements (`tf-*`) nie
   // sa rekurencyjnie morphowane (patrz lib/patch.js).
   patchInner(content, html);
@@ -332,7 +332,7 @@ function ensureActiveBanner(root, n) {
     const nodeId = n.nodeId;
     activeBanner = new ProfilingActiveBanner({
       nodeId,
-      // Po zakonczeniu sesji (timeout / external stop) — toast z akcjami:
+      // Po zakonczeniu sesji (timeout / external stop) - toast z akcjami:
       // "View report" otwiera profile-report; "View all sessions" otwiera
       // globalny ekran profilingu zfiltrowany na ten nod. User nie zostaje
       // bez sladu po zniknieciu bannera.
@@ -365,13 +365,13 @@ function ensureActiveBanner(root, n) {
     activeBanner.mount(host);
     bannerNodeId = nodeId;
   } else if (activeBanner.root && activeBanner.root.parentNode !== host) {
-    // Po patchInner host moze byc nowym elementem DOM — przepnij banner.
+    // Po patchInner host moze byc nowym elementem DOM - przepnij banner.
     host.appendChild(activeBanner.root);
   }
 }
 
 // Po sukcesie ProfilingLaunchModal banner sam zalapie sesje przy nastepnym
-// 1s polleru, ale chcemy pokazac REC natychmiast — wymuszamy explicit poll.
+// 1s polleru, ale chcemy pokazac REC natychmiast - wymuszamy explicit poll.
 function pokeActiveBanner() {
   if (activeBanner && typeof activeBanner._poll === 'function') {
     activeBanner._poll();
@@ -404,7 +404,7 @@ function renderHead(n, hostname, online) {
     ? `<span class="nd-stat-pill ok dot live">${escapeHtml(I18n.t('mesh.online'))}</span>`
     : `<span class="nd-stat-pill off dot">${escapeHtml(I18n.t('mesh.offline'))}</span>`);
   if (n.is_local) badges.push(`<span class="nd-stat-pill info">${escapeHtml(I18n.t('mesh.local'))}</span>`);
-  // `nsys_available` wraz z `nsys_version` to capability flag z heartbeatu —
+  // `nsys_available` wraz z `nsys_version` to capability flag z heartbeatu -
   // backend dalej go raportuje jako wskaznik dostepnosci NVIDIA Nsight Systems
   // dla collectora `nvidia.nsys.gpu`. Pokazujemy go tylko jako informacyjny pill.
   if (n.nsysAvailable === true) {
@@ -526,11 +526,11 @@ function renderResources(n) {
 
   const cpuFill = cpuPct != null ? Math.min(100, Math.max(0, Math.round(cpuPct))) : 0;
   const cpuLevel = gaugeLevel(cpuPct);
-  const cpuBig = cpuPct != null ? `${Math.round(cpuPct)}%` : '—';
+  const cpuBig = cpuPct != null ? `${Math.round(cpuPct)}%` : '-';
 
   const ramPct = (ramUsed != null && ramTotal) ? Math.round((ramUsed / ramTotal) * 100) : null;
   const ramLevel = gaugeLevel(ramPct);
-  const ramBig = ramUsed != null ? formatMb(ramUsed) : '—';
+  const ramBig = ramUsed != null ? formatMb(ramUsed) : '-';
 
   const swapPct = (swapUsed != null && swapTotal && swapTotal > 0)
     ? Math.round((swapUsed / swapTotal) * 100) : null;
@@ -610,9 +610,9 @@ function renderGpus(n) {
     const vramPct = g.vramTotalMb ? Math.round((g.vramUsedMb / g.vramTotalMb) * 100) : 0;
     const power = (g.powerDrawW != null && g.powerLimitW)
       ? `${Math.round(g.powerDrawW)} / ${Math.round(g.powerLimitW)} W`
-      : (g.powerDrawW != null ? `${Math.round(g.powerDrawW)} W` : '—');
-    const temp = g.temperatureC != null ? `${Math.round(g.temperatureC)}°C` : '—';
-    const fan = g.fanSpeedPercent != null ? `${Math.round(g.fanSpeedPercent)}%` : '—';
+      : (g.powerDrawW != null ? `${Math.round(g.powerDrawW)} W` : '-');
+    const temp = g.temperatureC != null ? `${Math.round(g.temperatureC)}°C` : '-';
+    const fan = g.fanSpeedPercent != null ? `${Math.round(g.fanSpeedPercent)}%` : '-';
     const profileBtn = gpuProfileButtonHtml(n, g, idx);
     const pcieLine = [
       g.pciBusId ? escapeHtml(shortPciBusId(g.pciBusId)) : null,
@@ -628,7 +628,7 @@ function renderGpus(n) {
         <div class="gc-head">
           <div class="gc-title-wrap">
             <span class="gc-idx">${idx}</span>
-            <span class="gc-name">${escapeHtml(g.name || '—')}</span>
+            <span class="gc-name">${escapeHtml(g.name || '-')}</span>
             ${gpuPairChipHtml(idx, topology)}
             ${pcieLine ? `<div class="gc-pcie">${pcieLine}</div>` : ''}
             ${vendor ? `<div class="gc-vendor">${escapeHtml(vendor)}</div>` : ''}
@@ -706,7 +706,7 @@ function renderNetwork(n) {
   const rows = ifaces.map((i, idx) => {
     const up = i.linkUp;
     const speed = speedLabel(i.speedMbps);
-    const ipv4 = i.ipv4Address || (up ? '—' : (I18n.t('mesh.network_no_link') || '—'));
+    const ipv4 = i.ipv4Address || (up ? '-' : (I18n.t('mesh.network_no_link') || '-'));
     const ipv6 = i.ipv6_address || '';
     const rx = i.rxBytesPerSec || 0;
     const tx = i.txBytesPerSec || 0;
@@ -729,7 +729,7 @@ function renderNetwork(n) {
           <div class="nd-acell">
             <div class="nd-aicon">${ifaceIconSvg(i)}</div>
             <div>
-              <div class="nd-aname">${escapeHtml(i.name || '—')}</div>
+              <div class="nd-aname">${escapeHtml(i.name || '-')}</div>
               ${i.description ? `<div class="nd-asub">${escapeHtml(i.description)}</div>` : ''}
             </div>
           </div>
@@ -741,7 +741,7 @@ function renderNetwork(n) {
         <td><span class="nd-rolepill ${role}">${escapeHtml(roleLabel)}</span></td>
         <td><span class="nd-mono">${escapeHtml(speed)}</span></td>
         <td><div class="nd-bw"><span class="down">↓ ${formatBytes(rx)}/s</span><span class="up">↑ ${formatBytes(tx)}/s</span></div></td>
-        <td>${badges.length ? `<span class="nd-net-badges">${badges.join('')}</span>` : '—'}</td>
+        <td>${badges.length ? `<span class="nd-net-badges">${badges.join('')}</span>` : '-'}</td>
         <td>${statusPill}</td>
       </tr>
     `;
@@ -750,7 +750,7 @@ function renderNetwork(n) {
   const mobileCards = ifaces.map((i, idx) => {
     const up = i.linkUp;
     const speed = speedLabel(i.speedMbps);
-    const ipv4 = i.ipv4Address || '—';
+    const ipv4 = i.ipv4Address || '-';
     const rx = i.rxBytesPerSec || 0;
     const tx = i.txBytesPerSec || 0;
     const statusPill = up ? '<span class="nd-stat-pill ok dot">UP</span>' : '<span class="nd-stat-pill off">DOWN</span>';
@@ -759,7 +759,7 @@ function renderNetwork(n) {
         <div class="nh">
           <div class="nd-aicon">${ifaceIconSvg(i)}</div>
           <div class="nh-meta">
-            <div class="nd-aname">${escapeHtml(i.name || '—')}</div>
+            <div class="nd-aname">${escapeHtml(i.name || '-')}</div>
             <div class="nd-asub">${escapeHtml(ifaceRoleLabel(i))}${i.description ? ' · ' + escapeHtml(i.description) : ''}</div>
           </div>
           ${statusPill}
@@ -813,10 +813,10 @@ function renderModels(n) {
       : `<span class="nd-stat-pill off">${escapeHtml(I18n.t('mesh.unloaded') || 'unloaded')}</span>`;
     return `
       <div class="nd-model" data-key="model-${escapeAttr(m.alias || idx)}">
-        <span class="kind">${escapeHtml(m.kind || '—')}</span>
-        <span class="alias" title="${escapeAttr(m.alias || '')}">${escapeHtml(m.alias || '—')}</span>
-        <span class="backend">${escapeHtml(m.backend || '—')}</span>
-        <span class="size">${m.sizeMb ? formatMb(m.sizeMb) : '—'}</span>
+        <span class="kind">${escapeHtml(m.kind || '-')}</span>
+        <span class="alias" title="${escapeAttr(m.alias || '')}">${escapeHtml(m.alias || '-')}</span>
+        <span class="backend">${escapeHtml(m.backend || '-')}</span>
+        <span class="size">${m.sizeMb ? formatMb(m.sizeMb) : '-'}</span>
         ${statusPill}
       </div>
     `;
@@ -845,9 +845,9 @@ function renderContainers(n) {
     let statusPill;
     if (running) statusPill = `<span class="nd-stat-pill ok dot live">${escapeHtml(c.status || 'Running')}</span>`;
     else if (exited) statusPill = `<span class="nd-stat-pill off">${escapeHtml(c.status || 'Exited')}</span>`;
-    else statusPill = `<span class="nd-stat-pill warn">${escapeHtml(c.status || '—')}</span>`;
+    else statusPill = `<span class="nd-stat-pill warn">${escapeHtml(c.status || '-')}</span>`;
 
-    const cpuPct = c.cpuPercent != null ? `${c.cpuPercent.toFixed(1)}%` : '—';
+    const cpuPct = c.cpuPercent != null ? `${c.cpuPercent.toFixed(1)}%` : '-';
     const mem = c.memoryLimitMb
       ? `${formatMb(c.memoryMb || 0)} / ${formatMb(c.memoryLimitMb)}`
       : formatMb(c.memoryMb || 0);
@@ -862,10 +862,10 @@ function renderContainers(n) {
         <td>
           <div class="nd-cname">
             <span class="nd-aicon">${ico('i-docker')}</span>
-            ${escapeHtml(c.name || '—')}
+            ${escapeHtml(c.name || '-')}
           </div>
         </td>
-        <td><span class="nd-cimg">${escapeHtml(c.image || '—')}</span></td>
+        <td><span class="nd-cimg">${escapeHtml(c.image || '-')}</span></td>
         <td>${statusPill}</td>
         <td><span class="nd-mono">${escapeHtml(cpuPct)}</span></td>
         <td><span class="nd-mono">${escapeHtml(mem)}</span></td>
@@ -915,7 +915,7 @@ function hasProfilingCapability(node) {
 
 function buildLaunchSources(node) {
   // Heartbeat broadcastuje plaska liste id-ow; modal oczekuje obiektow
-  // `{ id, label, status }`. Status default 'available' — backend dolepi
+  // `{ id, label, status }`. Status default 'available' - backend dolepi
   // status `unavailable`/`needs_sudo` przy probie startu sesji.
   return profilingCollectors(node).map((id) => ({
     id: String(id),
@@ -926,7 +926,7 @@ function buildLaunchSources(node) {
 }
 
 // HTML do wstrzykniecia w `card-head` GPU. Pokazuje sie gdy node ma
-// jakiekolwiek collectory profilowania — start otwiera modal z preselectGpu.
+// jakiekolwiek collectory profilowania - start otwiera modal z preselectGpu.
 function gpuProfileButtonHtml(node, _gpu, idx) {
   if (!hasProfilingCapability(node)) return '';
   return `
@@ -958,7 +958,7 @@ function profileTopbarHtml(node) {
 
 async function openLaunchModal(node, { gpuIndex = null } = {}) {
   // Pelne info per-collector (needsSudo, available, note) idzie przez
-  // profilingCollectorsStatus, nie przez plaska liste w heartbeat — modal musi
+  // profilingCollectorsStatus, nie przez plaska liste w heartbeat - modal musi
   // wiedziec ktore source wymagaja sudo zeby zapytac o haslo PRZED startem.
   let sources = [];
   try {
@@ -1028,7 +1028,7 @@ function bindProfileActions(root, node) {
 }
 
 function bindContainerActions(root) {
-  // Patrz komentarz w bindBack — handler trzymany w module dla cleanup().
+  // Patrz komentarz w bindBack - handler trzymany w module dla cleanup().
   if (containerHandler) return;
   containerHandler = async (e) => {
     const btn = e.target.closest('[data-container-action]');

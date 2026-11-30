@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/value.rs — generic CBOR Value for opaque payload fields
+// File: protocol/value.rs - generic CBOR Value for opaque payload fields
 // Purpose: typed representation of arbitrary CBOR data items used where the
 // protocol declares `Value` or `map<tstr, Value>` (e.g. Capability.params,
 // Event.payload). Refuses indefinite-length items per §2.1 canonical profile.
@@ -141,7 +141,7 @@ impl<'b, C> Decode<'b, C> for Value {
                 "unsupported CBOR major type",
             )),
             Type::Int => Err(minicbor::decode::Error::message(
-                "ambiguous CBOR integer width — encoder must use preferred serialization",
+                "ambiguous CBOR integer width - encoder must use preferred serialization",
             )),
         }
     }

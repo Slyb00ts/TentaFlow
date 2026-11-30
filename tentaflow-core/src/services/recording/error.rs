@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/recording/error.rs — RecordingError enum
+// File: services/recording/error.rs - RecordingError enum
 // =============================================================================
 
 #[derive(Debug, thiserror::Error)]

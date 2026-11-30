@@ -1,4 +1,4 @@
-// ===== File: sim/wgpu/context.rs — adapter, device and the compiled kernel set =====
+// ===== File: sim/wgpu/context.rs - adapter, device and the compiled kernel set =====
 
 use std::sync::OnceLock;
 
@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 /// this rounded up to the adapter's dynamic-offset alignment.
 pub(crate) const PARAM_BYTES: u64 = 160;
 
-/// Storage buffers one dispatch may bind at once — the four corners of a
+/// Storage buffers one dispatch may bind at once - the four corners of a
 /// two-qubit gate whose both operands are shard bits.
 const MAX_STORAGE_BINDINGS: u32 = 4;
 

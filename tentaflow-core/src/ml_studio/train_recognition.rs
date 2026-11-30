@@ -1,7 +1,7 @@
-// ===== File: ml_studio/train_recognition.rs — async RF-DETR detection training =====
+// ===== File: ml_studio/train_recognition.rs - async RF-DETR detection training =====
 //
 // Asynchroniczny silnik treningu detekcji obiektów (RF-DETR) ML Studio. Trening
-// detekcji trwa MINUTY/GODZINY, więc — jak fine-tuning LLM (`train_llm.rs`) — NIE
+// detekcji trwa MINUTY/GODZINY, więc - jak fine-tuning LLM (`train_llm.rs`) - NIE
 // może blokować RPC. Handler tworzy run `running`, woła `spawn_recog_training` i
 // wraca natychmiast; cała robota (rozpakowanie datasetu COCO, start jobu w
 // serwisie rfdetr-training, polling, zapis metryk i modelu) dzieje się w tle.
@@ -26,7 +26,7 @@ const JOB_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Snapuje rozdzielczość treningu do najbliższej wielokrotności wymaganej przez
-/// backbone danego wariantu RF-DETR — bo serwis rfdetr-training waliduje ten
+/// backbone danego wariantu RF-DETR - bo serwis rfdetr-training waliduje ten
 /// warunek i odrzuca job z błędem `resolution ... not divisible by ...`.
 ///
 /// - `base`/`large` używają backbone DINOv2 (patch_size 14 * num_windows 4 = 56),
@@ -120,7 +120,7 @@ async fn run_training(
     // wstrzymanym splitem walidacyjnym. Oryginalny dataset (który użytkownik dalej
     // poprawia w edytorze) NIGDY nie jest modyfikowany.
     let prepared = prepare_dataset_with_valid(&dataset_dir, run_id)?;
-    // Sprzątanie efemerycznego splitu po zakończeniu joba (sukces/porażka) — to
+    // Sprzątanie efemerycznego splitu po zakończeniu joba (sukces/porażka) - to
     // dane pochodne, nie dataset użytkownika. Wykonujemy ręcznie na każdej ścieżce
     // wyjścia poniżej (zamiast guarda Drop, by uniknąć blokowania w destruktorze).
     let result = run_training_against_dir(
@@ -141,7 +141,7 @@ async fn run_training(
 /// Wynik przygotowania katalogu treningowego: albo oryginalny `coco_path` (gdy
 /// miał już valid/), albo efemeryczna kopia ze splitem train/valid do sprzątnięcia.
 enum PreparedDataset {
-    /// Oryginalny katalog datasetu — przekazujemy bez zmian.
+    /// Oryginalny katalog datasetu - przekazujemy bez zmian.
     Original(std::path::PathBuf),
     /// Efemeryczny katalog ze splitem train/valid (do usunięcia po treningu).
     Ephemeral(std::path::PathBuf),
@@ -283,13 +283,13 @@ const MIN_TRAIN_IMAGES: usize = 4;
 /// Przygotowuje katalog treningowy z gwarantowanym splitem valid/, zawężony do
 /// obrazów ZATWIERDZONYCH przez człowieka.
 ///
-/// Bramka zatwierdzenia: obrazy z `approved: true` to jedyny materiał treningowy —
+/// Bramka zatwierdzenia: obrazy z `approved: true` to jedyny materiał treningowy -
 /// predykcje auto-labela, których nikt nie obejrzał, nie mogą uczyć modelu na jego
 /// własnych wyjściach. Datasety zbudowane w ML Studio zawsze niosą to pole (start
 /// `false`, edytor podnosi je przez „Zapisz i zatwierdź").
 ///
 /// Dataset, w którym ŻADEN obraz nie ma pola `approved`, nie przeszedł przez nasz
-/// edytor (zewnętrzny COCO, np. Roboflow) — nie ma czego bramkować, więc idzie
+/// edytor (zewnętrzny COCO, np. Roboflow) - nie ma czego bramkować, więc idzie
 /// w całości i, gdy ma własny `valid/`, bez żadnych zmian.
 ///
 /// Pozostałe przypadki dostają efemeryczną kopię pod cache: zatwierdzone obrazy
@@ -310,16 +310,16 @@ fn prepare_dataset_with_valid(coco_path: &Path, run_id: &str) -> anyhow::Result<
     if images.len() < MIN_TRAIN_IMAGES {
         if pooled.has_review_flag {
             anyhow::bail!(
-                "za mało zatwierdzonych obrazów do treningu ({} z {}) — zatwierdź adnotacje przyciskiem „Zapisz i zatwierdź\" w edytorze",
+                "za mało zatwierdzonych obrazów do treningu ({} z {}) - zatwierdź adnotacje przyciskiem „Zapisz i zatwierdź\" w edytorze",
                 images.len(),
                 pooled.images_seen
             );
         }
-        anyhow::bail!("zbiór za mały do treningu — dodaj więcej obrazów");
+        anyhow::bail!("zbiór za mały do treningu - dodaj więcej obrazów");
     }
 
     // Deterministyczny podział: sortujemy obrazy po file_name i co N-ty → valid/.
-    // Brak RNG (Math::random/Date::now niedostępne) — stride daje powtarzalny split.
+    // Brak RNG (Math::random/Date::now niedostępne) - stride daje powtarzalny split.
     let mut ordered: Vec<&serde_json::Value> = images.iter().collect();
     ordered.sort_by(|a, b| coco_image_file_name(a).cmp(&coco_image_file_name(b)));
 
@@ -363,7 +363,7 @@ fn prepare_dataset_with_valid(coco_path: &Path, run_id: &str) -> anyhow::Result<
         .len()
         .saturating_sub(valid_ids.len() + test_ids.len());
     if train_count < MIN_TRAIN_IMAGES {
-        anyhow::bail!("zbiór za mały do treningu — dodaj więcej obrazów");
+        anyhow::bail!("zbiór za mały do treningu - dodaj więcej obrazów");
     }
 
     let dest = crate::paths::cache_dir()
@@ -379,7 +379,7 @@ fn prepare_dataset_with_valid(coco_path: &Path, run_id: &str) -> anyhow::Result<
     std::fs::create_dir_all(&dest_valid)?;
     std::fs::create_dir_all(&dest_test)?;
 
-    // Split images + annotations by image id (ids stay original — consistent within
+    // Split images + annotations by image id (ids stay original - consistent within
     // each split). 0 = train, 1 = valid, 2 = test.
     let img_split = |id: i64| -> u8 {
         if valid_ids.contains(&id) {
@@ -424,7 +424,7 @@ const COCO_SPLITS: [&str; 3] = ["train", "valid", "test"];
 
 /// Pula obrazów zatwierdzonych, zebrana ze wszystkich splitów datasetu. `id`
 /// obrazów są przenumerowane (dwa splity mogą używać tych samych id), a
-/// `file_name` sprowadzone do unikalnej nazwy w płaskim katalogu docelowym —
+/// `file_name` sprowadzone do unikalnej nazwy w płaskim katalogu docelowym -
 /// `sources` mapuje przenumerowane id na plik źródłowy do skopiowania.
 struct PooledDataset {
     categories: serde_json::Value,
@@ -434,7 +434,7 @@ struct PooledDataset {
     /// Czy w datasecie WYSTĘPUJE pole `approved` (czyli czy przeszedł przez nasz
     /// edytor i bramka zatwierdzenia ma sens).
     has_review_flag: bool,
-    /// Liczba obrazów przed bramką — do komunikatu „X z Y zatwierdzonych".
+    /// Liczba obrazów przed bramką - do komunikatu „X z Y zatwierdzonych".
     images_seen: usize,
 }
 
@@ -578,7 +578,7 @@ fn unique_file_name(name: &str, used: &mut std::collections::HashSet<String>) ->
     unreachable!("nazwa pliku zawsze uzyskuje unikalny sufiks")
 }
 
-/// file_name obrazu z rekordu COCO (pusty string gdy brak — stabilne sortowanie).
+/// file_name obrazu z rekordu COCO (pusty string gdy brak - stabilne sortowanie).
 fn coco_image_file_name(img: &serde_json::Value) -> String {
     img.get("file_name")
         .and_then(|v| v.as_str())
@@ -608,7 +608,7 @@ fn write_split_coco(
 
 /// Kopiuje pliki obrazów wymienione w `images` do `dst_dir`, biorąc ścieżkę
 /// źródłową z mapy `sources` (obrazy puli mogą pochodzić z różnych splitów).
-/// Preferuje hardlink (zero dodatkowego miejsca); gdy się nie uda (inny FS) —
+/// Preferuje hardlink (zero dodatkowego miejsca); gdy się nie uda (inny FS) -
 /// kopiuje bajty.
 fn copy_split_images(
     sources: &std::collections::HashMap<i64, std::path::PathBuf>,
@@ -625,7 +625,7 @@ fn copy_split_images(
         let src = sources
             .get(&id)
             .ok_or_else(|| anyhow::anyhow!("brak pliku źródłowego dla obrazu {}", name))?;
-        // Tylko nazwa pliku — odcięcie ewentualnych komponentów ścieżki (zip slip).
+        // Tylko nazwa pliku - odcięcie ewentualnych komponentów ścieżki (zip slip).
         let Some(base) = Path::new(name).file_name() else {
             continue;
         };
@@ -724,7 +724,7 @@ fn coco_class_names(json_bytes: &[u8]) -> Vec<String> {
 
 // Rejestr jobów treningowych uruchomionych PRZEZ MESH na tym nodzie (odbiorca).
 // Mapuje `run_id` (klucz inicjatora Node A) na lokalny job serwisu (base+job_id).
-// In-memory — joby to byty runtime; artefakty żyją na dysku tego noda.
+// In-memory - joby to byty runtime; artefakty żyją na dysku tego noda.
 static MESH_JOBS: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
 > = std::sync::OnceLock::new();
@@ -745,13 +745,13 @@ fn ds_accum() -> &'static std::sync::Mutex<std::collections::HashMap<String, Vec
 }
 
 /// Katalog cache dla datasetu przyniesionego przez mesh (content-addr po hash).
-/// Wspólny dla recognition (COCO dir) i LLM (blob JSONL) — adresowanie po hashu.
+/// Wspólny dla recognition (COCO dir) i LLM (blob JSONL) - adresowanie po hashu.
 pub fn mesh_dataset_cache(hash: &str) -> std::path::PathBuf {
     crate::paths::cache_dir().join("ml-recog-mesh").join(hash)
 }
 
 /// Marker kompletnego rozpakowania (pisany dopiero PO udanym unzip). Dedup
-/// sprawdza JEGO obecność, nie „jakikolwiek plik" — częściowe/zerwane
+/// sprawdza JEGO obecność, nie „jakikolwiek plik" - częściowe/zerwane
 /// rozpakowanie nie zostanie uznane za gotowe i transfer się powtórzy.
 fn cache_complete_marker(dir: &Path) -> std::path::PathBuf {
     dir.join(".complete")
@@ -770,7 +770,7 @@ pub fn blob_content_hash(bytes: &[u8]) -> String {
     hex::encode(h.finalize())
 }
 
-/// Pakuje pojedynczy blob do zip-a (jedna pozycja `name`) — do transferu mesh
+/// Pakuje pojedynczy blob do zip-a (jedna pozycja `name`) - do transferu mesh
 /// blobów nie-katalogowych (dataset LLM). Współdzieli format z `zip_dir`.
 pub fn zip_single_file(name: &str, bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     use std::io::Write;
@@ -785,7 +785,7 @@ pub fn zip_single_file(name: &str, bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
 }
 
 // Stała: brak postępu transferu przez tyle = błąd. NIE liczymy sztywnego deadline
-// na cały transfer — duży dataset może iść długo; błędem jest dopiero STALL
+// na cały transfer - duży dataset może iść długo; błędem jest dopiero STALL
 // (prędkość spada do zera i nie rośnie).
 const SYNC_STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const SYNC_CHUNK_BYTES: usize = 600 * 1024;
@@ -863,12 +863,12 @@ pub fn note_remote_poll(run_id: &str, ok: bool) -> bool {
 }
 
 /// A-side: transfer datasetu COCO przez mesh do węzła B, a po zmaterializowaniu
-/// — start treningu (`MlTrainStart`). Biegnie w tle (task), żeby NIE blokować RPC
+/// - start treningu (`MlTrainStart`). Biegnie w tle (task), żeby NIE blokować RPC
 /// `train_start` na czas transferu. Postęp (bytes/total/rate) ląduje w
 /// `RECOG_SYNC` i jest serwowany do UI jako pasek B/s. Błąd wykrywany przez STALL:
 /// gdy przez `SYNC_STALL_TIMEOUT` nie przybędzie ani bajt (chunk wciąż nie-ACK),
 /// transfer jest uznawany za zerwany. Pojedynczy chunk ma własny timeout i przy
-/// błędzie jest ponawiany — to watchdog stallu (a nie pojedynczy timeout) decyduje
+/// błędzie jest ponawiany - to watchdog stallu (a nie pojedynczy timeout) decyduje
 /// o porażce.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_mesh_dataset_push_and_train(
@@ -914,7 +914,7 @@ pub fn spawn_mesh_dataset_push_and_train(
 
 /// Domyka run, którego transfer datasetu przez mesh się nie udał. Anulowanie
 /// przez użytkownika kończy run jako `cancelled` (nie `failed`) i nie zostawia
-/// paska błędu w UI — to nie awaria, tylko decyzja operatora.
+/// paska błędu w UI - to nie awaria, tylko decyzja operatora.
 fn finish_failed_mesh_push(run_id: &str, err: &anyhow::Error, log_msg: &str) {
     if crate::ml_studio::live_view::is_cancel_requested(run_id) {
         clear_recog_sync(run_id);
@@ -996,7 +996,7 @@ async fn mesh_push_and_train(
         }
         if last_advance.elapsed() > SYNC_STALL_TIMEOUT {
             anyhow::bail!(
-                "transfer datasetu utknął — brak postępu przez {}s",
+                "transfer datasetu utknął - brak postępu przez {}s",
                 SYNC_STALL_TIMEOUT.as_secs()
             );
         }
@@ -1018,7 +1018,7 @@ async fn mesh_push_and_train(
                     cr.payload
                 {
                     if have_already {
-                        // Wspólny zasób / wcześniejszy transfer — B już ma dataset.
+                        // Wspólny zasób / wcześniejszy transfer - B już ma dataset.
                         set_recog_sync(
                             run_id,
                             DatasetSyncProgress {
@@ -1055,7 +1055,7 @@ async fn mesh_push_and_train(
                 seq += 1;
             }
             Err(e) => {
-                // Brak postępu — nie zwiększamy seq ani bytes_sent. Watchdog STALL
+                // Brak postępu - nie zwiększamy seq ani bytes_sent. Watchdog STALL
                 // ubije transfer po SYNC_STALL_TIMEOUT, jeśli to się nie odblokuje.
                 tracing::warn!(run_id = %run_id, seq, error = %e, "mesh chunk send failed, retry");
                 set_recog_sync(
@@ -1108,7 +1108,7 @@ async fn mesh_push_and_train(
 
 /// B-side (odbiorca `MlDatasetChunk`): składa zip datasetu z chunków pod hashem;
 /// po ostatnim chunku rozpakowuje do cache. Dedup: gdy cache hash już istnieje,
-/// zwraca true (have_already) — nadawca przerywa transfer.
+/// zwraca true (have_already) - nadawca przerywa transfer.
 pub fn mesh_dataset_chunk(
     hash: &str,
     seq: u32,
@@ -1117,7 +1117,7 @@ pub fn mesh_dataset_chunk(
 ) -> anyhow::Result<bool> {
     let cache = mesh_dataset_cache(hash);
     // Dedup: dataset (po content-hashu) KOMPLETNIE zmaterializowany na tym węźle
-    // (marker .complete) — wspólny zasób / wcześniejszy transfer. Częściowe
+    // (marker .complete) - wspólny zasób / wcześniejszy transfer. Częściowe
     // rozpakowanie nie ma markera → transfer się powtórzy (brak treningu na ułomku).
     if cache_complete(&cache) {
         return Ok(true);
@@ -1137,7 +1137,7 @@ pub fn mesh_dataset_chunk(
     if (seq as usize) < slot.len() {
         slot[seq as usize] = Some(bytes);
     }
-    // Komplet? — złóż zip i rozpakuj.
+    // Komplet? - złóż zip i rozpakuj.
     if slot.iter().all(|c| c.is_some()) {
         let mut zip_bytes = Vec::new();
         for c in slot.iter() {
@@ -1146,7 +1146,7 @@ pub fn mesh_dataset_chunk(
         map.remove(hash);
         drop(map);
         unpack_coco(&zip_bytes, &cache)?;
-        // Marker kompletności PO udanym rozpakowaniu — dopiero teraz dedup
+        // Marker kompletności PO udanym rozpakowaniu - dopiero teraz dedup
         // (cache_complete) uzna dataset za gotowy. Brak markera = niekompletny.
         let _ = std::fs::write(cache_complete_marker(&cache), b"ok");
     }
@@ -1185,8 +1185,8 @@ pub fn zip_dir(dir: &Path) -> anyhow::Result<Vec<u8>> {
 
 /// Fingerprint zawartości datasetu COCO: sha256 po posortowanych parach
 /// (nazwa_splitu, bajty `_annotations.coco.json`). Służy do wykrycia WSPÓLNEGO
-/// zasobu między nodami — gdy A i B widzą te same pliki (np. wspólny NAS), hash
-/// się zgadza i transfer jest zbędny. Obrazów nie hashujemy (drogie) — adnotacje
+/// zasobu między nodami - gdy A i B widzą te same pliki (np. wspólny NAS), hash
+/// się zgadza i transfer jest zbędny. Obrazów nie hashujemy (drogie) - adnotacje
 /// COCO niosą file_name+rozmiary, więc jednoznacznie identyfikują zbiór.
 pub fn coco_content_hash(dir: &Path) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
@@ -1221,7 +1221,7 @@ pub fn coco_content_hash(dir: &Path) -> anyhow::Result<String> {
 /// serwisie tego noda wg `spec_json` (dataset_dir/class_names/variant/output_dir/
 /// hyperparams) i zapamiętuje job pod `run_id`. Inicjator (A) odpytuje przez
 /// `mesh_train_status`. Weryfikuje content-hash: dataset_dir na B musi być TYM
-/// SAMYM zasobem co u A (te same pliki) — inaczej odmawia (transfer blobów przez
+/// SAMYM zasobem co u A (te same pliki) - inaczej odmawia (transfer blobów przez
 /// mesh dla NIE-wspólnego zasobu jest osobnym, jeszcze niezaimplementowanym
 /// krokiem; NIE wolno trenować na cudzych/nie-tych danych).
 pub async fn mesh_train_start(run_id: &str, spec_json: &str) -> anyhow::Result<()> {
@@ -1249,7 +1249,7 @@ pub async fn mesh_train_start(run_id: &str, spec_json: &str) -> anyhow::Result<(
     if !std::path::Path::new(dataset_dir).is_dir() {
         anyhow::bail!(
             "dataset niedostępny na tym nodzie ({}). Transfer datasetu przez mesh \
-             (blob) dla nie-wspólnego zasobu nie jest jeszcze zaimplementowany — \
+             (blob) dla nie-wspólnego zasobu nie jest jeszcze zaimplementowany - \
              użyj wspólnego zasobu (NAS) widocznego na obu nodach.",
             dataset_dir
         );
@@ -1423,7 +1423,7 @@ pub async fn run_export(
     loop {
         if tokio::time::Instant::now() >= deadline {
             // The training service exposes no export-cancel endpoint (only
-            // /train, /status, /export, /export_status, /detect) — the worker
+            // /train, /status, /export, /export_status, /detect) - the worker
             // thread finishes on its own and releases its export slot; the
             // caller cleans partial local output under the publish export dir.
             anyhow::bail!("ONNX export timed out after {}s", EXPORT_TIMEOUT.as_secs());
@@ -1470,7 +1470,7 @@ fn resolve_endpoint() -> anyhow::Result<String> {
     let svcs =
         services_repo::services::list_by_category(&conn, "training", Some("rfdetr-training"))?;
     let svc = svcs.into_iter().next().ok_or_else(|| {
-        anyhow::anyhow!("Serwis rfdetr-training niedostępny — wdróż go w Serwisach")
+        anyhow::anyhow!("Serwis rfdetr-training niedostępny - wdróż go w Serwisach")
     })?;
     svc.endpoint_url
         .ok_or_else(|| anyhow::anyhow!("serwis rfdetr-training bez endpointu"))

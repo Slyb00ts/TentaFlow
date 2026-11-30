@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/notes.js — Per-user Notes app: sidebar list + markdown editor.
+// File: modules/notes.js - Per-user Notes app: sidebar list + markdown editor.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';

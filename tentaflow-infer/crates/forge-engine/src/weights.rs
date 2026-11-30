@@ -1,4 +1,4 @@
-// ===== File: weights.rs — model weight upload: GGUF / safetensors → device buffers =====
+// ===== File: weights.rs - model weight upload: GGUF / safetensors → device buffers =====
 // Weight matrices stay in their storage quantization on the GPU (fused
 // dequant-GEMV kernels read them directly); norms and the embedding table are
 // materialized as f16 because they feed non-quantized kernels.
@@ -347,7 +347,7 @@ impl DevWeight {
     ///
     /// Wyliczone z geometrii formatu, a nie z przepisanej stałej. Ta sama
     /// liczba stała wcześniej osobno w każdym ramieniu `gemm_rows`
-    /// (`row_off * (cols / 256) * 176` dla Q5K, `* 110` dla Q3K, …) — czyli
+    /// (`row_off * (cols / 256) * 176` dla Q5K, `* 110` dla Q3K, …) - czyli
     /// szesnaście kopii tego, co `QuantKind` już o sobie wie. Pomyłka w
     /// którejkolwiek czyta wagi spod złego adresu przy zgadzających się
     /// kształtach, więc nic jej nie zatrzymuje aż do bezsensownego wyjścia.
@@ -361,12 +361,12 @@ impl DevWeight {
     }
 
     /// Format źródłowy przepakowania do FP8: bufor, kształt, kwantyzacja i
-    /// mnożnik wyjścia — albo `None`, gdy `pack_gguf_fp8` nie umie czytać
+    /// mnożnik wyjścia - albo `None`, gdy `pack_gguf_fp8` nie umie czytać
     /// bajtów tego formatu wprost.
     ///
     /// Stoi obok [`Self::block_quant`] i [`Self::row_offset_bytes`], bo to to
     /// samo pytanie: co ten format o sobie wie. Gałąź `_ => None` jest tu
-    /// bezpieczna — nieznany format po prostu nie jest przepakowywany i
+    /// bezpieczna - nieznany format po prostu nie jest przepakowywany i
     /// zostaje na swojej ścieżce.
     pub fn fp8_repack_source(&self) -> Option<(&DevBuffer, usize, usize, QuantKind, f32)> {
         match self {
@@ -511,7 +511,7 @@ pub struct W4A8Weight {
 /// W4A8 packs of every prefill projection in one dense layer. Each is its OWN
 /// logical matrix (q/k/v and gate/up are NOT fused): QServe interleaves weights
 /// and transposes per-group scales `[K/G][N]`, so a fused-row window would be a
-/// non-contiguous column slice — splitting at load avoids any windowing.
+/// non-contiguous column slice - splitting at load avoids any windowing.
 pub struct W4A8Layer {
     pub q: W4A8Weight,
     pub k: W4A8Weight,
@@ -532,7 +532,7 @@ pub fn w4a8_enabled() -> bool {
 /// scale. Non-default prefill GEMM (`FORGE_GEMM=fp8`); the original Q4_K weight
 /// stays alongside for decode + the logit head, so this is an ADDITIONAL store.
 /// Because e4m3 is floating point, one per-row scale (not per-32-block like
-/// int8) captures the row's magnitude spread — the block-to-block variation is
+/// int8) captures the row's magnitude spread - the block-to-block variation is
 /// absorbed by e4m3's 4-bit exponent.
 #[derive(Clone)]
 pub struct Fp8Weight {
@@ -599,7 +599,7 @@ pub fn fp8_ffn_modular_enabled() -> bool {
 
 /// Per-input-channel activation abs-max collected during the W4A8 calibration
 /// pass (one vector per transformer layer, one set per linear-input point).
-/// This is the SmoothQuant migration signal — statistics only, no original
+/// This is the SmoothQuant migration signal - statistics only, no original
 /// fp16 weights required.
 pub struct CalibStats {
     /// q/k/v input = attn-norm output [hidden].
@@ -617,7 +617,7 @@ pub struct CalibStats {
 /// Q/K/V projections: one row-concatenated matrix when the three share a
 /// storage format (single GEMV/GEMM launch, single copy in VRAM). When only
 /// v differs (Q4_K_M stores attn_v as Q6_K), q and k still fuse into one
-/// matrix and v stays separate — two launches instead of three. Fused row
+/// matrix and v stays separate - two launches instead of three. Fused row
 /// order is q, then k, then v.
 pub enum QkvWeights {
     Fused(DevWeight),
@@ -673,7 +673,7 @@ pub struct MoeFfn {
     /// Tablica `token -> eksperci` dla warstw z routingiem haszowanym; gdy jest,
     /// zastępuje wybór po wyniku bramki, ale nie wagi.
     pub tid2eid: Option<DevBuffer>,
-    /// Liczniki wyboru ekspertów tej warstwy — źródło danych dla rezydencji.
+    /// Liczniki wyboru ekspertów tej warstwy - źródło danych dla rezydencji.
     pub usage: ExpertUsage,
 }
 
@@ -702,7 +702,7 @@ pub struct DeltaNetWeights {
 }
 
 /// Feed-forward block: dense SwiGLU or routed Mixture-of-Experts. The MoE
-/// variant is boxed — it is far larger than the dense one and rare per model.
+/// variant is boxed - it is far larger than the dense one and rare per model.
 pub enum LayerFfn {
     Dense(DenseFfn),
     Moe(Box<MoeFfn>),
@@ -714,7 +714,7 @@ pub struct AttnWeights {
     pub q_norm: Option<DevBuffer>,
     pub k_norm: Option<DevBuffer>,
     /// Gemma normalizuje V czystą normą RMS, bez wyuczonej wagi. Trzymamy tu
-    /// wektor jedynek zamiast osobnego kernela bez wagi — wynik jest ten sam.
+    /// wektor jedynek zamiast osobnego kernela bez wagi - wynik jest ten sam.
     pub v_norm: Option<DevBuffer>,
     /// Optional separate sigmoid gate used by Muse Glimmer.
     pub attn_gate: Option<DevWeight>,
@@ -726,7 +726,7 @@ pub struct AttnWeights {
 /// attention, or (qwen35moe hybrid) Gated-DeltaNet linear attention. Non-hybrid
 /// architectures are all `Attention`.
 /// Kompresor strumienia KV: uczony pooling bramkowany po oknie `compress_ratio`
-/// tokenów. Przy stopniu 4 projekcje są DWA RAZY szersze — pierwsza połowa
+/// tokenów. Przy stopniu 4 projekcje są DWA RAZY szersze - pierwsza połowa
 /// wymiarów opisuje okno przesunięte o blok wstecz.
 pub struct CompressorWeights {
     pub wkv: DevWeight,
@@ -745,7 +745,7 @@ pub struct IndexerWeights {
 }
 
 /// Uwaga latentna DeepSeeka V4: Q i wyjście przez projekcje LoRA, pojedyncza
-/// głowica KV, kotwica na głowicę, oraz — zależnie od warstwy — kompresor
+/// głowica KV, kotwica na głowicę, oraz - zależnie od warstwy - kompresor
 /// strumienia KV i indekser rzadkiej uwagi.
 pub struct DeepseekAttnWeights {
     pub wq_a: DevWeight,
@@ -764,7 +764,7 @@ pub struct DeepseekAttnWeights {
 
 /// Wagi hyper-connections jednego miejsca wpięcia (uwaga albo FFN).
 pub struct HyperConnectionWeights {
-    /// `[mix_hc, hc * hidden]` — z niej powstają wagi redukcji, rozprowadzenia
+    /// `[mix_hc, hc * hidden]` - z niej powstają wagi redukcji, rozprowadzenia
     /// i macierz mieszająca.
     pub mix_fn: DevBuffer,
     pub base: DevBuffer,
@@ -787,7 +787,7 @@ pub struct LayerWeights {
     pub post_attn_norm: Option<DevBuffer>,
     pub post_ffw_norm: Option<DevBuffer>,
     /// Skalar mnożący wyjście warstwy. Wczytywany raz, więc trzymamy go na
-    /// hoście — nie ma powodu na dodatkowy odczyt z urządzenia w każdym kroku.
+    /// hoście - nie ma powodu na dodatkowy odczyt z urządzenia w każdym kroku.
     pub layer_output_scale: Option<f32>,
     pub mixer: LayerMixer,
     pub ffn: LayerFfn,
@@ -813,7 +813,7 @@ impl LayerWeights {
         }
     }
 
-    /// Dense FFN parts, or an error on a MoE layer — the dense decode/prefill
+    /// Dense FFN parts, or an error on a MoE layer - the dense decode/prefill
     /// paths (fused, rot, batched, separate) never run on a MoE model, which
     /// takes the dedicated routed path instead.
     pub fn dense_ffn(&self) -> Result<&DenseFfn> {
@@ -838,7 +838,7 @@ pub struct ModelWeights {
     pub output_norm: DevBuffer,
     /// Dzielniki częstotliwości rope dla warstw globalnych (`rope_freqs`, f32).
     pub rope_freqs: Option<DevBuffer>,
-    /// Jednoelementowy bufor f32 `-inf` — źródło maski tokenów zabronionych.
+    /// Jednoelementowy bufor f32 `-inf` - źródło maski tokenów zabronionych.
     pub neg_inf: Option<DevBuffer>,
     /// LM head. For tied embeddings this is a separate f16 view built from the
     /// same host data (kept simple; dedup is a later optimization).
@@ -846,7 +846,7 @@ pub struct ModelWeights {
     /// Lm_head FP8 używany tylko przez single-stream decode w trybie opt-in.
     pub fp8_lm_head: Option<Fp8Weight>,
     pub layers: Vec<LayerWeights>,
-    /// Layers whose Q/K/V (resp. gate/up) landed as one fused matrix — the
+    /// Layers whose Q/K/V (resp. gate/up) landed as one fused matrix - the
     /// rest fell back to q|k fusion with separate v, or fully split storage
     /// (format or NVFP4 global-scale mismatch).
     pub fused_qkv_layers: usize,
@@ -1432,7 +1432,7 @@ fn f32s_to_f16_bytes(vals: &[f32]) -> Vec<u8> {
 }
 
 /// Wgrywa bajty do wskazanej warstwy pamięci. Rezydencja ekspertów wybiera
-/// warstwę sama, więc nie może polegać na automatycznym zsuwaniu do hosta —
+/// warstwę sama, więc nie może polegać na automatycznym zsuwaniu do hosta -
 /// to ono rozdzielało pamięć w kolejności ładowania.
 fn upload_as(device: &dyn Device, bytes: &[u8], kind: MemKind) -> Result<DevBuffer> {
     let buf = device.alloc(bytes.len(), kind, Pool::Weights)?;
@@ -1601,7 +1601,7 @@ fn shard_host_weight(weight: HostWeight, plan: &RoleShard) -> Result<HostWeight>
 /// Wektor f32/f16 (normy, `conv1d`, `ssm_a`, `ssm_dt`) pocięty tym samym planem.
 ///
 /// `row_width` to liczba wartości przypadająca na jednostkę planu: `d_conv` dla
-/// splotu, jeden dla wektorów per głowica. Plan liczy jednostki, nie wartości —
+/// splotu, jeden dla wektorów per głowica. Plan liczy jednostki, nie wartości -
 /// dzięki temu ten sam zakres opisuje wiersze `in_proj` i kanały `conv1d`.
 fn upload_norm_shard(
     device: &dyn Device,
@@ -1653,7 +1653,7 @@ fn upload_norm_shard(
 /// przestawieniu wierszy w kolejność `[0, 2, 4, …, 1, 3, 5, …]` obie definicje
 /// dają ten sam wynik przy tej samej częstotliwości `i`. Iloczyn skalarny Q·K
 /// jest niewrażliwy na permutację wymiarów zastosowaną do OBU macierzy, a V i
-/// projekcja wyjściowa nie są ruszane — więc uwaga wychodzi bitowo ta sama, co
+/// projekcja wyjściowa nie są ruszane - więc uwaga wychodzi bitowo ta sama, co
 /// przy natywnym kernelu przeplatanym.
 ///
 /// Wiersze są niezależne w każdym formacie blokowym (bloki idą wzdłuż kolumn),
@@ -1710,7 +1710,7 @@ fn fetch_matrix(src: &dyn TensorSource, name: &str) -> Result<HostWeight> {
         return Ok(weight);
     }
     if let Some(fp8) = src.fetch_fp8(name)? {
-        // v0 materializes FP8 as f16 (2 bytes/elem) — a fused f8 GEMV kernel
+        // v0 materializes FP8 as f16 (2 bytes/elem) - a fused f8 GEMV kernel
         // halves that later without touching this loader contract.
         let mut out = Vec::with_capacity(fp8.weight.len() * 2);
         for (i, &b) in fp8.weight.iter().enumerate() {
@@ -1827,7 +1827,7 @@ fn quant_host_weight(
         QuantKind::IQ1S if cols.is_multiple_of(256) => Ok(HostWeight::Iq1S { data, rows, cols }),
         QuantKind::IQ1M if cols.is_multiple_of(256) => Ok(HostWeight::Iq1M { data, rows, cols }),
         // Everything else goes through f32 → f16. This covers F16/F32/BF16
-        // directly and any other GGML quant via the CPU reference dequant —
+        // directly and any other GGML quant via the CPU reference dequant -
         // correctness first; fused kernels for more quants land per PLAN.
         _ => {
             if quant != QuantKind::None {
@@ -1940,7 +1940,7 @@ fn load_deepseek_attention(
 ///
 /// Wywoływane zamiast wspólnej pętli warstw, bo ta architektura ma inny mikser,
 /// hyper-connections zamiast rezyduum i eksperty zapisane pojedynczo. Kompresor,
-/// indekser, bias routera i tablica routingu są opcjonalne — opis modelu został
+/// indekser, bias routera i tablica routingu są opcjonalne - opis modelu został
 /// wcześniej przycięty do tego, co jest w checkpoincie, więc brak roli oznacza
 /// warstwę bez tego elementu.
 fn load_deepseek_layers(
@@ -2043,7 +2043,7 @@ fn load_deepseek_layers(
     Ok(layers)
 }
 
-/// Wgrywa tensor bajt w bajt, bez interpretacji — tablica routingu haszowanego
+/// Wgrywa tensor bajt w bajt, bez interpretacji - tablica routingu haszowanego
 /// jest indeksowana na hoście, więc jej format jest wewnętrzną sprawą loadera.
 fn upload_raw(device: &dyn Device, src: &dyn TensorSource, name: &str) -> Result<DevBuffer> {
     let (data, _, _, _) = src.fetch(name)?;
@@ -2133,7 +2133,7 @@ fn upload_per_expert_stack(
 /// Wczytuje model DeepSeeka V4 obcięty do `layers` pierwszych warstw.
 ///
 /// Istnieje dla testów: pełny model ma 157 GB i 43 warstwy po 256 ekspertów, a
-/// poprawność ZŁOŻENIA przebiegu — embedding, bloki, głowa — trzeba sprawdzić
+/// poprawność ZŁOŻENIA przebiegu - embedding, bloki, głowa - trzeba sprawdzić
 /// na prawdziwych wagach, nie na syntetyku. Obcięty model jest poprawnym
 /// modelem o mniejszej liczbie warstw, więc ścieżka wykonania jest ta sama.
 pub fn load_deepseek_prefix_for_test(
@@ -2157,7 +2157,7 @@ pub fn load_deepseek_prefix_for_test(
         deepseek_v4: true,
     };
     // Bez tej nakładki wagi, które nie zmieszczą się w VRAM, nie mają dokąd
-    // pójść — a budżet rezydencji liczy pojemność jako VRAM PLUS pamięć hosta.
+    // pójść - a budżet rezydencji liczy pojemność jako VRAM PLUS pamięć hosta.
     let sink: Arc<dyn Device> = Arc::new(crate::weight_tier::TieredWeightDevice::new(
         device,
         host_budget,
@@ -2191,7 +2191,7 @@ pub fn load_deepseek_layer_for_test(
 /// Pojemność to wolne miejsce, jakie zgłasza warstwowe urządzenie (VRAM plus
 /// budżet przypiętej pamięci hosta), minus wszystko, czego zrzucić na dysk się
 /// nie da. `None`, gdy źródło nie potrafi podać rozmiarów albo urządzenie
-/// pojemności — wtedy zostaje dotychczasowe zachowanie sterowane brakiem
+/// pojemności - wtedy zostaje dotychczasowe zachowanie sterowane brakiem
 /// pamięci.
 fn expert_residency_budget(
     device: &dyn Device,
@@ -2203,7 +2203,7 @@ fn expert_residency_budget(
     // ładowaniu przewalutowane (kwantyzacja z dysku -> f16), więc ich rozmiar w
     // pliku nie mówi nic o zajętej pamięci. Wolne miejsce zgłoszone teraz już
     // ten koszt uwzględnia, a pozostałe wagi warstw idą do pamięci takie, jakie
-    // są na dysku — dla nich rachunek z pliku jest dokładny.
+    // są na dysku - dla nich rachunek z pliku jest dokładny.
     let capacity = device.pool_available(Pool::Weights)?;
     let n_experts = descriptor.params.moe.as_ref().map(|moe| moe.n_experts);
     let mut expert_bytes = 0usize;
@@ -2233,7 +2233,7 @@ fn expert_residency_budget(
     let vram_capacity = capacity.saturating_sub(host_budget);
     let vram_for_experts = vram_capacity.saturating_sub(layer_bytes + SLACK);
     // Każdy stos musi pomieścić naraz komplet wybrany przez router, z zapasem
-    // na to, że kolejny token wybierze inny — inaczej eksperci wypieraliby się
+    // na to, że kolejny token wybierze inny - inaczej eksperci wypieraliby się
     // nawzajem w obrębie jednej warstwy.
     let min_slots = descriptor
         .params
@@ -2253,12 +2253,12 @@ fn expert_residency_budget(
     Some(budget)
 }
 
-/// Wgrywa sklejony stos ekspertów jako osobne bloki — po jednym na eksperta.
+/// Wgrywa sklejony stos ekspertów jako osobne bloki - po jednym na eksperta.
 ///
 /// Bloki są alokowane po kolei, więc urządzenie warstwowe rozkłada je samo:
 /// najpierw VRAM, potem przypięta pamięć hosta. Gdy skończy się jedno i drugie,
 /// reszta idzie do pliku zrzutu i będzie stronicowana na żądanie. Bez pliku
-/// zrzutu brak pamięci pozostaje twardym błędem — po cichu obciąć modelu nie
+/// zrzutu brak pamięci pozostaje twardym błędem - po cichu obciąć modelu nie
 /// wolno.
 fn upload_expert_stack(
     device: &dyn Device,
@@ -2314,7 +2314,7 @@ fn upload_expert_stack(
                     spilled[expert] = Some(spill.append(bytes)?);
                     continue;
                 }
-                // Bez pliku zrzutu nie ma trzeciej warstwy — próbujemy zwykłej
+                // Bez pliku zrzutu nie ma trzeciej warstwy - próbujemy zwykłej
                 // ścieżki i pozwalamy brakowi pamięci być błędem.
                 None => MemKind::Device,
             }
@@ -2736,7 +2736,7 @@ fn preflight_target_tile(device: &dyn Device, descriptor: &ModelDescriptor) -> R
 
 /// Dequantize a 2-D projection tensor to fp32 row-major `[rows, cols]`,
 /// validating the W4A8 shape constraints. Format-agnostic: reads whatever the
-/// resident checkpoint stores (Q4_K/Q6_K/…/fp16) — no original fp16 needed.
+/// resident checkpoint stores (Q4_K/Q6_K/…/fp16) - no original fp16 needed.
 fn dequant_matrix_f32(src: &dyn TensorSource, name: &str) -> Result<(Vec<f32>, usize, usize)> {
     let (data, dtype, quant, dims) = src.fetch(name)?;
     if dims.len() != 2 {
@@ -2833,7 +2833,7 @@ fn pack_fp8_host(w: &[f32], rows: usize, cols: usize) -> (Vec<u8>, Vec<u8>) {
 /// supported format stores rows as independent contiguous byte runs (f16
 /// elements, Q8_0 34-byte blocks, NVFP4 packed nibbles + FP8 scale bytes),
 /// so fusion is a plain byte concat of each stream. Returns None when the
-/// parts differ in format, or — for NVFP4 — in the tensor-wide global scale:
+/// parts differ in format, or - for NVFP4 - in the tensor-wide global scale:
 /// rescaling FP8 block scales to a common global would round and break
 /// bit-exactness vs the unfused path, so such layers stay split.
 fn fuse_rows(mut parts: Vec<HostWeight>) -> std::result::Result<HostWeight, Vec<HostWeight>> {
@@ -3228,7 +3228,7 @@ impl ModelWeights {
             .unwrap_or(embd_name);
         let lm_head = match fetch_matrix(src, lm_head_name)? {
             // The logit head needs an f32-output kernel, which exists for f16
-            // and Q8_0 only — materialize an NVFP4 head as f16 instead of
+            // and Q8_0 only - materialize an NVFP4 head as f16 instead of
             // failing at first token.
             HostWeight::NvFp4 {
                 packed,
@@ -3306,7 +3306,7 @@ impl ModelWeights {
             };
             let at = |what: &str| format!("layer {idx} {what}");
 
-            // Wymiary tej konkretnej warstwy — przy naprzemiennej geometrii
+            // Wymiary tej konkretnej warstwy - przy naprzemiennej geometrii
             // różnią się między warstwami z oknem a globalnymi.
             let q_dim = q_dim_at(idx);
             let kv_dim = kv_dim_at(idx);
@@ -3317,7 +3317,7 @@ impl ModelWeights {
             // Rodzina Llama wymaga rotacji przeplatanej, a wszystkie kernele
             // RoPE w silniku liczą wariant NeoX. Przestawienie wierszy Q i K raz
             // przy ładowaniu sprowadza jedno do drugiego bez kosztu w czasie
-            // wykonania — patrz `permute_rope_pairs`.
+            // wykonania - patrz `permute_rope_pairs`.
             if descriptor.rope_interleaved() && src.stores_original_rope_order() {
                 let head_dim = p.head_dim_at(idx);
                 permute_rope_pairs(&mut q, head_dim)?;
@@ -3863,7 +3863,7 @@ impl ModelWeights {
                             nvfp4_ct,
                         )?,
                         // Splot ma `d_conv` wartości na kanał, a plan liczy
-                        // kanały — te same zakresy co wiersze `in_proj`.
+                        // kanały - te same zakresy co wiersze `in_proj`.
                         conv1d: upload_norm_shard(
                             device,
                             src,
@@ -4088,7 +4088,7 @@ impl ModelWeights {
             None
         };
 
-        // Deskryptor, który zostaje w modelu, ma kształty RANGI — dzięki temu
+        // Deskryptor, który zostaje w modelu, ma kształty RANGI - dzięki temu
         // cała reszta silnika (bufory, KV, stan DeltaNet, kernele) widzi po
         // prostu mniejszy model i nie potrzebuje ani jednego wpięcia.
         let mut descriptor = descriptor;
@@ -4118,8 +4118,8 @@ impl ModelWeights {
 
     /// Rebuild every layer's W4A8 pack from the resident GGUF weights with
     /// SmoothQuant migration derived from a calibration pass. Format-agnostic in
-    /// spirit — it operates on dequantized fp32 weights, so it works for any
-    /// resident quant — with the GGUF re-open plumbing wired here (the dense
+    /// spirit - it operates on dequantized fp32 weights, so it works for any
+    /// resident quant - with the GGUF re-open plumbing wired here (the dense
     /// W4A8 gate model is a Q4_K GGUF); other sources keep the identity path.
     ///
     /// q/k/v share their input (attn-norm output) so they share ONE migration
@@ -4147,7 +4147,7 @@ impl ModelWeights {
                 }
             };
 
-            // Q/K/V — one shared migration over the attn-norm output.
+            // Q/K/V - one shared migration over the attn-norm output.
             let (q, qr, qc) = dequant_matrix_f32(&src, name(WeightRole::AttnQ)?)?;
             let (k, kr, kc) = dequant_matrix_f32(&src, name(WeightRole::AttnK)?)?;
             let (v, vr, vc) = dequant_matrix_f32(&src, name(WeightRole::AttnV)?)?;
@@ -4159,12 +4159,12 @@ impl ModelWeights {
             let k = pack_w4a8_from_f32(device, &k, kr, kc, &s_qkv)?;
             let v = pack_w4a8_from_f32(device, &v, vr, vc, &s_qkv)?;
 
-            // o_proj — smooths the attention output.
+            // o_proj - smooths the attention output.
             let (o, or, oc) = dequant_matrix_f32(&src, name(WeightRole::AttnO)?)?;
             let s_o = smoothing_scale(&stats.attn_out[idx], &col_absmax(&o, or, oc), alpha);
             let attn_o = pack_w4a8_from_f32(device, &o, or, oc, &s_o)?;
 
-            // gate/up — one shared migration over the ffn-norm output.
+            // gate/up - one shared migration over the ffn-norm output.
             let (g, gr, gc) = dequant_matrix_f32(&src, name(WeightRole::FfnGate)?)?;
             let (u, ur, uc) = dequant_matrix_f32(&src, name(WeightRole::FfnUp)?)?;
             let mut wmax_gu = col_absmax(&g, gr, gc);
@@ -4173,7 +4173,7 @@ impl ModelWeights {
             let gate = pack_w4a8_from_f32(device, &g, gr, gc, &s_gu)?;
             let up = pack_w4a8_from_f32(device, &u, ur, uc, &s_gu)?;
 
-            // down_proj — smooths the SwiGLU output.
+            // down_proj - smooths the SwiGLU output.
             let (d, dr, dc) = dequant_matrix_f32(&src, name(WeightRole::FfnDown)?)?;
             let s_down = smoothing_scale(&stats.down_in[idx], &col_absmax(&d, dr, dc), alpha);
             let down = pack_w4a8_from_f32(device, &d, dr, dc, &s_down)?;
@@ -4195,7 +4195,7 @@ impl ModelWeights {
     /// calibration or SmoothQuant migration is needed: e4m3's floating-point
     /// range lets one per-row scale capture the weight distribution, so each
     /// projection is packed independently (dequant → per-row absmax → e4m3).
-    /// Format-agnostic — operates on dequantized fp32, so any resident quant
+    /// Format-agnostic - operates on dequantized fp32, so any resident quant
     /// works; GGUF re-open is wired here (the dense fp8 gate model is Q4_K).
     pub fn rebuild_fp8(&self, device: &dyn Device, path: &Path) -> Result<Vec<Fp8Layer>> {
         let gguf = Gguf::open(path)?;
@@ -4770,7 +4770,7 @@ mod tests {
 /// Wczytuje głowę logitów z GGUF jako surowe bajty gotowe do podziału.
 ///
 /// Zwraca `None`, gdy głowa jest współdzielona z tablicą embeddingów albo ma
-/// format bez kernela z wyjściem f32 — wtedy zostaje w całości na karcie modelu.
+/// format bez kernela z wyjściem f32 - wtedy zostaje w całości na karcie modelu.
 /// Głowa jest czytana raz na token, więc jej podział liczy się w dekodowaniu tyle
 /// samo co kilka warstw FFN.
 pub fn load_lm_head_shard_source(
@@ -4788,11 +4788,11 @@ pub fn load_lm_head_shard_source(
     }
 }
 
-/// Wczytuje dwie duże projekcje wejściowe DeltaNet — `in_proj` i `gate_proj`.
+/// Wczytuje dwie duże projekcje wejściowe DeltaNet - `in_proj` i `gate_proj`.
 ///
 /// Na tym modelu to 1350 MiB i 1530 MiB, czyli razem 16,5% całego odczytu na
 /// token. Obie czytają ten sam `x` i na karcie idą jednym uruchomieniem
-/// grupowym, więc dzieli się je TYM SAMYM udziałem wierszy — rozdzielenie ich
+/// grupowym, więc dzieli się je TYM SAMYM udziałem wierszy - rozdzielenie ich
 /// między karty w całości rozbijało grupowanie i było wolniejsze.
 ///
 /// Wpis `None` znaczy „ta warstwa nie jest DeltaNetem".
@@ -4862,7 +4862,7 @@ pub fn load_delta_projection_source(
 /// Osobna ścieżka obok głównego ładowania: silnik trzyma swoje wagi na jednej
 /// karcie (prefill liczy je macierzowo), a tensor parallel potrzebuje TYCH
 /// SAMYCH macierzy pociętych inaczej. Czytanie ich drugi raz z pliku jest
-/// tańsze niż wprowadzanie podziału w środek loadera — i nie dotyka ścieżki,
+/// tańsze niż wprowadzanie podziału w środek loadera - i nie dotyka ścieżki,
 /// którą jedzie każdy inny model.
 pub fn load_ffn_shards_gguf(
     path: &Path,
@@ -4944,7 +4944,7 @@ pub fn load_ffn_shards_gguf(
             params.intermediate_size,
         )?;
         // `gate` i `up` dzielą się po WIERSZACH, więc muszą mieć wspólny format
-        // (liczy je jedno wywołanie), ale `down` może mieć inny — dzieli się po
+        // (liczy je jedno wywołanie), ale `down` może mieć inny - dzieli się po
         // kolumnach i tylko on stawia warunek na granicę bloku. `Q4_K_M` trzyma
         // właśnie `down` w Q6_K, więc wymaganie jednego formatu dla całej trójki
         // odrzucałoby najpopularniejszą kwantyzację w obiegu.
@@ -5028,7 +5028,7 @@ mod rope_permute_tests {
         }
     }
 
-    /// Format jednobuforowy zachowuje sie tak samo — jeden kontrakt dla obu.
+    /// Format jednobuforowy zachowuje sie tak samo - jeden kontrakt dla obu.
     #[test]
     fn single_buffer_format_uses_the_same_contract() {
         let rows = 4usize;
@@ -5056,7 +5056,7 @@ mod row_offset_geometry_tests {
 
     /// Przesunięcie wiersza liczone z geometrii formatu musi dawać dokładnie
     /// to, co przez osiemnaście formatów stało wpisane ręcznie w ramionach
-    /// `gemm_rows`. Lewa strona to wyliczenie, prawa — wyrażenie, które tam
+    /// `gemm_rows`. Lewa strona to wyliczenie, prawa - wyrażenie, które tam
     /// było; ten test jest jedynym powodem, dla którego wolno było je usunąć.
     #[test]
     fn wyliczone_przesuniecie_zgadza_sie_z_dawnymi_stalymi() {

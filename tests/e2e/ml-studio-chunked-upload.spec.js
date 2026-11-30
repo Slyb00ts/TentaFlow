@@ -104,7 +104,7 @@ function buildJsonl() {
       throw e;
     }
 
-    // ---- Step 2: upload large JSONL — must traverse the chunked path ----
+    // ---- Step 2: upload large JSONL - must traverse the chunked path ----
     try {
       const nativeInput = page.locator('#ml-studio-data-file input.tf-file-input-native');
       await nativeInput.waitFor({ state: 'attached', timeout: 10000 });
@@ -170,7 +170,7 @@ function buildJsonl() {
     console.log(`Błędy konsoli JS: ${consoleErrors.length}`);
     consoleErrors.slice(0, 20).forEach((e) => console.log('  JS> ' + e));
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     await browser.close();

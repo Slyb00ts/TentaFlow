@@ -64,7 +64,7 @@ pub struct InstallVariant {
     /// rowniez do source builda gdy `source = "git"`). Uzywane np. przez
     /// `vllm-spark` zeby ustawic `TORCH_CUDA_ARCH_LIST=12.1a` przed
     /// `pip install -e .` (build CUDA kerneli pod sm_121a). Mergowane na
-    /// install z `extra_env` z deploy requestu — wariant wygrywa gdy klucze
+    /// install z `extra_env` z deploy requestu - wariant wygrywa gdy klucze
     /// sie pokrywaja, bo manifest jest twardszym kontraktem niz runtime hint.
     #[serde(default)]
     pub env: HashMap<String, String>,
@@ -103,7 +103,7 @@ pub struct BundleMeta {
     #[serde(default)]
     pub install_subdir: Option<String>,
     /// "editable" (domyslne, pip install -e .) lub "requirements_txt"
-    /// (tylko pip install -r requirements.txt — dla ComfyUI co nie jest
+    /// (tylko pip install -r requirements.txt - dla ComfyUI co nie jest
     /// package, uruchamia sie przez python main.py).
     #[serde(default)]
     pub install_mode: Option<String>,
@@ -150,7 +150,7 @@ pub struct LaunchSpec {
     /// Statyczne env vars wymuszane na procesie silnika niezaleznie od tego
     /// co user/GUI poda. Przyklady: TVM_FFI_GPU_BACKEND=cuda dla sglang na
     /// hybrid CUDA+ROCm hostach. Klucze tu maja PRIORYTET nad req.env i
-    /// HF_HOME/TORCH_HOME — sa twardym kontraktem bundla.
+    /// HF_HOME/TORCH_HOME - sa twardym kontraktem bundla.
     #[serde(default)]
     pub env: HashMap<String, String>,
 }
@@ -176,7 +176,7 @@ pub struct NativeDeployRequest {
     /// Strukturalne argumenty CLI budowane przez Rust (np.
     /// `["--speculative-config", "{...json...}"]` albo
     /// `["--gpu-memory-utilization", "0.85"]`). Dolaczane do argv silnika
-    /// 1:1, BEZ shlex-a — inaczej parser shellowy zjada wewnetrzne cudzyslowy
+    /// 1:1, BEZ shlex-a - inaczej parser shellowy zjada wewnetrzne cudzyslowy
     /// kompaktowego JSON-a w `--speculative-config` i vLLM dostaje zepsuty
     /// payload. To jest sciezka dla argumentow ktore MY skladamy z typed
     /// configu; user-typed `VLLM_ARGS` (env) nadal idzie przez shlex bo user
@@ -219,7 +219,7 @@ fn runtime_bundle_root() -> Result<PathBuf> {
         .to_path_buf();
     if !containers.is_dir() {
         anyhow::bail!(
-            "tentaflow-containers/ not extracted yet at {} — run paths::ensure_app_dirs() first",
+            "tentaflow-containers/ not extracted yet at {} - run paths::ensure_app_dirs() first",
             containers.display()
         );
     }
@@ -297,7 +297,7 @@ fn resolve_bundle_src(workspace: &Path, engine: &str, subpath: Option<&str>) -> 
     })
 }
 
-/// Wynik bootstrapu bez uruchamiania procesu silnika — sluzy do walidacji
+/// Wynik bootstrapu bez uruchamiania procesu silnika - sluzy do walidacji
 /// ze srodowisko (Python + venv + wheels) zostalo poprawnie przygotowane.
 pub struct BootstrappedEngine {
     pub engine: String,
@@ -360,7 +360,7 @@ pub fn bootstrap_with_logs(engine: &str, log: &LogSink) -> Result<BootstrappedEn
 
 /// Glowna funkcja. Odpowiada tentaflow-core::deploy::docker::deploy() ale
 /// dla Pythona bez kontenera. Wersja `deploy_with_logs` streamuje kazda linie
-/// stdout/stderr subprocesu przez `log_cb` — preferowana sciezka dla runnera
+/// stdout/stderr subprocesu przez `log_cb` - preferowana sciezka dla runnera
 /// GUI. `deploy()` to backward-compat wrapper dla wywolan bez streamu logow.
 pub fn deploy(req: &NativeDeployRequest) -> Result<RunningEngine> {
     deploy_with_logs(req, &noop_log_sink())
@@ -394,7 +394,7 @@ pub fn deploy_with_logs(req: &NativeDeployRequest, log: &LogSink) -> Result<Runn
         .clone()
         .unwrap_or_else(|| format!("tentaflow-{}-native", req.engine));
     log(&format!(
-        "template venv + instalacja zaleznosci dla {}",
+        "template venv + instalacja zależności dla {}",
         req.engine
     ));
     let template_venv = prepare_template_env(
@@ -420,7 +420,7 @@ pub fn deploy_with_logs(req: &NativeDeployRequest, log: &LogSink) -> Result<Runn
 
     // Faktyczny port to PORT z env (alokowany przez PortAllocator). Pole
     // `spec.launch.internal_port` z bundle.toml to tylko metadana w jakiej
-    // wartosci `${PORT}` substytuujemy gdy env nie zawiera PORT — wiec
+    // wartosci `${PORT}` substytuujemy gdy env nie zawiera PORT - wiec
     // logowanie go jako "port" wprowadza w blad gdy alokator nadal port
     // inny niz manifestowy default. Bierzemy z env, fallback na metadana.
     let actual_port = req
@@ -460,7 +460,7 @@ fn check_platform_compat(req: &Requires) -> Result<()> {
     Ok(())
 }
 
-/// Wersja python-build-standalone i uv jaka pobieramy. Aktualizacje recznie —
+/// Wersja python-build-standalone i uv jaka pobieramy. Aktualizacje recznie -
 /// ta wartosc sluzy jako lock, zeby cache byl deterministyczny.
 /// Release tag python-build-standalone (aktualizujemy rocznie, nadpisywalny
 /// przez env TENTAFLOW_PBS_DATE). Lista:
@@ -500,7 +500,7 @@ fn ensure_python(cache: &Path, py_ver: &str, log: &LogSink) -> Result<PathBuf> {
 
     if !python_bin.exists() {
         anyhow::bail!(
-            "po wypakowaniu python-build-standalone nie znalazlem {:?}",
+            "po wypakowaniu python-build-standalone nie znalazłem {:?}",
             python_bin
         );
     }
@@ -530,7 +530,7 @@ fn ensure_uv(cache: &Path, log: &LogSink) -> Result<PathBuf> {
     log(&format!("pobieram uv {} ({})", UV_VERSION, triple));
     download_and_extract(&url, &bin_dir, log)?;
 
-    // Po extract uv konczy jako `<bin_dir>/uv-<triple>/uv` — przenosimy wprost
+    // Po extract uv konczy jako `<bin_dir>/uv-<triple>/uv` - przenosimy wprost
     let nested = bin_dir.join(format!("uv-{}", triple)).join(uv_name);
     if nested.exists() && !uv_path.exists() {
         std::fs::rename(&nested, &uv_path).ok();
@@ -545,7 +545,7 @@ fn ensure_uv(cache: &Path, log: &LogSink) -> Result<PathBuf> {
         }
     }
     if !uv_path.exists() {
-        anyhow::bail!("nie udalo sie znalezc uv po wypakowaniu");
+        anyhow::bail!("nie udało się znaleźć uv po wypakowaniu");
     }
     #[cfg(unix)]
     {
@@ -645,7 +645,7 @@ fn download_and_extract(url: &str, dst: &Path, log: &LogSink) -> Result<()> {
     }
     let bytes = response.bytes()?;
     log(&format!(
-        "pobrane: {} bajtow, rozpakowuje do {}",
+        "pobrane: {} bajtów, rozpakowuję do {}",
         bytes.len(),
         dst.display()
     ));
@@ -688,7 +688,7 @@ fn create_venv(python: &Path, venv: &Path, log: &LogSink) -> Result<()> {
 /// all run `remove_dir_all` + `python -m venv` + `install_deps` on the same dir
 /// at once: one wins, the others hit a half-built venv ("tworzenie venv exit 1"),
 /// fail, and only recover on a later respawn. All deploys live in this one Core
-/// process, so an in-process lock per template dir is enough — different templates
+/// process, so an in-process lock per template dir is enough - different templates
 /// never contend.
 fn template_build_lock(template_dir: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
     static LOCKS: std::sync::OnceLock<
@@ -823,12 +823,12 @@ fn prepare_instance_env(
     // absolutne sciezki do plikow zrodlowych z poprzedniego venv. Po jego
     // usunieciu cache wskazuje na nieistniejace pliki i ninja crashuje
     // (np. "missing and no known rule to make"). Czyscimy je defensywnie
-    // przy KAZDEJ aktualizacji bundla — to jest jedyny sposob zeby byc
+    // przy KAZDEJ aktualizacji bundla - to jest jedyny sposob zeby byc
     // bulletproof na wszystkich platformach (Linux/Windows/macOS, CUDA/ROCm).
     purge_global_jit_caches(log);
 
     log(&format!(
-        "klonuje template venv do instance {}",
+        "klonuję template venv do instance {}",
         instance_dir.display()
     ));
     copy_dir_recursive(template_venv, &instance_dir)?;
@@ -841,7 +841,7 @@ fn prepare_instance_env(
 /// z konkretnej instancji venv. Po rebuild venv te cache zwracaja stale
 /// referencje i lamia kompilacje on-demand. Wywolujemy przy kazdej zmianie
 /// template_id (== zmiana build-relevant wejsc: requirements.lock, git_ref,
-/// install_variants.env itd. — patrz `template_identity`; `[launch]` z
+/// install_variants.env itd. - patrz `template_identity`; `[launch]` z
 /// bundle.toml NIE liczy sie do template_id).
 fn purge_global_jit_caches(log: &LogSink) {
     let Some(home) = dirs::home_dir() else {
@@ -859,7 +859,7 @@ fn purge_global_jit_caches(log: &LogSink) {
             match std::fs::remove_dir_all(path) {
                 Ok(()) => log(&format!("purged stale JIT cache {}", path.display())),
                 Err(e) => log(&format!(
-                    "ostrzezenie: nie udalo sie wyczyscic {} ({})",
+                    "ostrzeżenie: nie udało się wyczyścić {} ({})",
                     path.display(),
                     e
                 )),
@@ -946,7 +946,7 @@ fn template_identity(
         }
     }
 
-    // Hashujemy pliki bundla (requirements.lock, patche, skrypty) — ale
+    // Hashujemy pliki bundla (requirements.lock, patche, skrypty) - ale
     // POMIJAMY `bundle.toml`. Jego pola build-relevant sa juz wmieszane jawnie
     // powyzej; reszta to sekcja `[launch]` (command/args/env) ktora dotyczy
     // WYLACZNIE runtime. Gdyby bundle.toml wchodzil tu w calosci, zmiana flagi
@@ -1061,10 +1061,10 @@ fn create_symlink(target: &Path, link: &Path) -> Result<()> {
 /// `variant` niesie konfiguracje specyficzna dla backendu GPU
 /// (extra_index -> PyTorch wheels per CUDA/ROCm/Metal, extras -> dodatkowe
 /// pakiety typu vllm-metal/flash-attn).
-/// Czy katalog bundla jest uv-native — tzn. ma zarowno `pyproject.toml` jak i
+/// Czy katalog bundla jest uv-native - tzn. ma zarowno `pyproject.toml` jak i
 /// `uv.lock`. Takie bundle definiuja CALY graf zaleznosci (z pinami indeksu, np.
 /// torch cu121) w pyproject + lockfile i MUSZA byc instalowane przez `uv sync`,
-/// a nie przez pip/requirements — inaczej resolver bierze generyczny torch z
+/// a nie przez pip/requirements - inaczej resolver bierze generyczny torch z
 /// domyslnego PyPI i pomija deps deklarowane wylacznie w pyproject (uvicorn,
 /// fastapi). Pip-/requirements-/git-based bundle (ComfyUI, parakeet) nie maja
 /// uv.lock i ida swoja dotychczasowa sciezka.
@@ -1076,7 +1076,7 @@ fn is_uv_native_bundle(bundle_src: &Path) -> bool {
 /// zablokowany graf z `uv.lock` (lacznie z torchem z indeksu zadeklarowanego w
 /// `[tool.uv.sources]`/`[[tool.uv.index]]`) oraz console scripts (`bin/uvicorn`,
 /// `bin/fastapi`). `UV_PROJECT_ENVIRONMENT` celuje w istniejacy venv deployu, a
-/// `--python` w prowizjonowany interpreter python-build-standalone — dzieki temu
+/// `--python` w prowizjonowany interpreter python-build-standalone - dzieki temu
 /// uv nie tworzy wlasnego `.venv` ani nie pobiera wlasnego Pythona. `--frozen`
 /// wymusza zgodnosc z lockfile (failuje glosno przy driftcie).
 fn uv_sync_project(
@@ -1103,7 +1103,7 @@ fn uv_sync_project(
     // Docelowy venv to ten utworzony wczesniej przez `python -m venv`; uv ma
     // synchronizowac do niego, nie tworzyc `<bundle_src>/.venv`.
     c.env("UV_PROJECT_ENVIRONMENT", venv);
-    // Duze wheels NVIDIA (cu121 torch ~2.5GB) — ten sam dlugi timeout co reszta
+    // Duze wheels NVIDIA (cu121 torch ~2.5GB) - ten sam dlugi timeout co reszta
     // instalacji, zeby slabsza siec nie ucinala pobierania broken-pipe'em.
     c.env("UV_HTTP_TIMEOUT", "600");
     // Propaguj HF_TOKEN/HF_HOME/TORCH_HOME itp. z deploy requestu (np. gated
@@ -1126,12 +1126,12 @@ fn install_deps(
 ) -> Result<()> {
     // uv-native bundle (pyproject.toml + uv.lock): instaluj zablokowany graf
     // przez `uv sync` i pomin caly pip/requirements flow. `uv` jest tu twardo
-    // wymagany — bez niego nie da sie odtworzyc lockfile (pip nie czyta uv.lock).
+    // wymagany - bez niego nie da sie odtworzyc lockfile (pip nie czyta uv.lock).
     if is_uv_native_bundle(bundle_src) {
         let uv = uv.as_deref().ok_or_else(|| {
             anyhow::anyhow!(
                 "bundle '{}' jest uv-native (pyproject.toml + uv.lock), ale uv \
-                 nie jest dostepny — uv sync jest jedyna sciezka instalacji",
+                 nie jest dostępny - uv sync jest jedyną ścieżką instalacji",
                 spec.bundle.engine
             )
         })?;
@@ -1163,7 +1163,7 @@ fn install_deps(
             .context("install lock")?;
     }
 
-    // Extras (wymagajace tylko pypi — accelerate, vllm-metal, nemo_toolkit itp.).
+    // Extras (wymagajace tylko pypi - accelerate, vllm-metal, nemo_toolkit itp.).
     // Pakiety z `extras_no_build_isolation` beda zainstalowane pozniej, juz po
     // glownym pakiecie (kiedy torch jest obecny).
     if let Some(v) = variant {
@@ -1185,7 +1185,7 @@ fn install_deps(
                 anyhow::anyhow!(
                     "bundle.toml dla '{}': source=\"pypi\" wymaga pola \
                      `pypi_package = \"<nazwa-na-pypi>\"`. Pole `package` \
-                     nie jest rozpoznawane (literowka).",
+                     nie jest rozpoznawane (literówka).",
                     spec.bundle.engine
                 )
             })?;
@@ -1282,7 +1282,7 @@ fn install_deps(
         }
     }
 
-    // Force pins — ostatnia faza, nadpisuje wersje ktorych resolver wybral
+    // Force pins - ostatnia faza, nadpisuje wersje ktorych resolver wybral
     // wbrew naszym ograniczeniom. Wymuszane bezposrednio z `pip install
     // --force-reinstall --no-deps <pkg==ver>`.
     if let Some(v) = variant {
@@ -1296,11 +1296,11 @@ fn install_deps(
     Ok(())
 }
 
-/// Restartuje proces silnika z istniejacego venv instancji — bez reinstall.
+/// Restartuje proces silnika z istniejacego venv instancji - bez reinstall.
 /// Uzywana przy autostartcie tentaflow dla serwisow `deploy_mode=native`
 /// ktorych proces padl (crash OS, reboot) albo ktorych stare PID-y sa juz
 /// nieaktywne. Zaklada ze venv w `<cache>/bundle-instances/<engine>/<name>/`
-/// istnieje z poprzedniego deploy — jesli nie, zwraca blad i caller powinien
+/// istnieje z poprzedniego deploy - jesli nie, zwraca blad i caller powinien
 /// zdecydowac czy oznaczyc serwis jako `stopped` w DB.
 pub fn relaunch(req: &NativeDeployRequest) -> Result<RunningEngine> {
     let workspace = runtime_bundle_root()?;
@@ -1318,7 +1318,7 @@ pub fn relaunch(req: &NativeDeployRequest) -> Result<RunningEngine> {
         .join(sanitize_fs_name(&instance_name));
     if !venv_dir.join("pyvenv.cfg").exists() {
         anyhow::bail!(
-            "brak instance venv w {} — nie mozna restartowac bez ponownej instalacji",
+            "brak instance venv w {} - nie można restartować bez ponownej instalacji",
             venv_dir.display()
         );
     }
@@ -1341,7 +1341,7 @@ pub fn relaunch(req: &NativeDeployRequest) -> Result<RunningEngine> {
 ///   2) download the plugin `.whl` from releases/tags/v<vllm_metal_version>,
 ///      verify it against `vllm_metal_wheel_sha256` and install it
 ///   3) `uv pip install -r vllm_metal/requirements-torch.txt` from the installed
-///      plugin — the plugin release overrides the core's torch pin with its own
+///      plugin - the plugin release overrides the core's torch pin with its own
 fn install_vllm_metal(installer: &Installer<'_>, meta: &BundleMeta, log: &LogSink) -> Result<()> {
     let vllm_ver = meta
         .vllm_version
@@ -1376,7 +1376,7 @@ fn install_vllm_metal(installer: &Installer<'_>, meta: &BundleMeta, log: &LogSin
 
     let core_name = vllm_metal_core_wheel_name(vllm_ver);
     log(&format!(
-        "pobieram rdzen vLLM {} (prebuilt macOS arm64, release {})",
+        "pobieram rdzeń vLLM {} (prebuilt macOS arm64, release {})",
         vllm_ver, vllm_tag
     ));
     let core_path = download_verified_wheel(
@@ -1389,7 +1389,7 @@ fn install_vllm_metal(installer: &Installer<'_>, meta: &BundleMeta, log: &LogSin
     installer.install_package(
         core_path
             .to_str()
-            .context("nie-UTF8 sciezka do wheel rdzenia vLLM")?,
+            .context("nie-UTF8 ścieżka do wheel rdzenia vLLM")?,
     )?;
 
     let (metal_name, metal_url) =
@@ -1403,17 +1403,17 @@ fn install_vllm_metal(installer: &Installer<'_>, meta: &BundleMeta, log: &LogSin
         wheel_dir.path(),
     )?;
     log(&format!(
-        "instaluje vllm-metal wheel: {}",
+        "instaluję vllm-metal wheel: {}",
         metal_path.display()
     ));
     installer.install_package(
         metal_path
             .to_str()
-            .context("nie-UTF8 sciezka do wheel vllm-metal")?,
+            .context("nie-UTF8 ścieżka do wheel vllm-metal")?,
     )?;
 
     let torch_req = vllm_metal_torch_requirements(&installer.venv)?;
-    log("instaluje pin torcha wydania vllm-metal (requirements-torch.txt)");
+    log("instaluję pin torcha wydania vllm-metal (requirements-torch.txt)");
     installer.install_requirements(&torch_req)?;
 
     Ok(())
@@ -1437,7 +1437,7 @@ fn sha256_pin<'a>(field: &str, value: Option<&'a str>) -> Result<&'a str> {
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
-        anyhow::bail!("{field} musi miec 64 znaki hex (male litery), jest {value:?}");
+        anyhow::bail!("{field} musi mieć 64 znaki hex (małe litery), jest {value:?}");
     }
     Ok(value)
 }
@@ -1521,7 +1521,7 @@ fn check_github_download_url(url: &reqwest::Url) -> Result<()> {
 fn github_download_client() -> Result<reqwest::blocking::Client> {
     let policy = reqwest::redirect::Policy::custom(|attempt| {
         if attempt.previous().len() >= 10 {
-            return attempt.error("za duzo przekierowan");
+            return attempt.error("za dużo przekierowań");
         }
         match check_github_download_url(attempt.url()) {
             Ok(()) => attempt.follow(),
@@ -1539,7 +1539,7 @@ fn github_download_client() -> Result<reqwest::blocking::Client> {
 /// so joining it to the download directory cannot escape it.
 fn require_bare_file_name(name: &str) -> Result<()> {
     if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
-        anyhow::bail!("nazwa assetu {name:?} nie jest sama nazwa pliku");
+        anyhow::bail!("nazwa assetu {name:?} nie jest samą nazwą pliku");
     }
     Ok(())
 }
@@ -1564,7 +1564,7 @@ fn fetch_vllm_metal_wheel_asset(
         .send()
         .with_context(|| format!("GET {}", api_url))?;
     if !resp.status().is_success() {
-        anyhow::bail!("GitHub API {} zwrocil HTTP {}", api_url, resp.status());
+        anyhow::bail!("GitHub API {} zwrócił HTTP {}", api_url, resp.status());
     }
     let json: serde_json::Value = resp
         .json()
@@ -1599,7 +1599,7 @@ fn select_vllm_metal_wheel(
         }
         [] => anyhow::bail!("wydanie v{version} nie ma wheel {prefix}*_arm64.whl"),
         many => anyhow::bail!(
-            "wydanie v{version} ma {} pasujace wheels ({}), oczekiwano jednego",
+            "wydanie v{version} ma {} pasujące wheels ({}), oczekiwano jednego",
             many.len(),
             many.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
         ),
@@ -1635,7 +1635,7 @@ fn write_verified_file(bytes: &[u8], sha256: &str, dst: &Path) -> Result<PathBuf
     let actual = hex::encode(Sha256::digest(bytes));
     if actual != sha256 {
         anyhow::bail!(
-            "SHA-256 {} sie nie zgadza: oczekiwano {}, pobrano {}",
+            "SHA-256 {} się nie zgadza: oczekiwano {}, pobrano {}",
             dst.display(),
             sha256,
             actual
@@ -1647,7 +1647,7 @@ fn write_verified_file(bytes: &[u8], sha256: &str, dst: &Path) -> Result<PathBuf
 
 /// Naprawia znane upstream problemy w pyproject.toml sklonowanych repo.
 ///
-/// Problem: PEP 639 zmienil format pola `license` w `[project]` — stare
+/// Problem: PEP 639 zmienil format pola `license` w `[project]` - stare
 /// setuptools (<77) wymagaja `{text = "MIT"}` / `{file = "LICENSE"}`, nowe
 /// setuptools (>=77) wymagaja string `"MIT"`, a czesc repo ma zle dla
 /// setuptools ktorego uv uzywa w build isolation. VoxCPM mial string gdy
@@ -1706,7 +1706,7 @@ fn patch_pyproject_if_needed(pkg_dir: &Path) -> Result<()> {
 
 /// Tag wariantu installu uwzgledniajacy DGX Spark. Dla zwyklych hostow
 /// zwraca arch-tag CUDA z compute capability. Dla Sparka (sm_121a) zwraca
-/// `"cuda-spark"` — bundle moze zadeklarowac osobny wariant z innym
+/// `"cuda-spark"` - bundle moze zadeklarowac osobny wariant z innym
 /// `extra_index` (nightly aarch64 wheels) i innymi env (TORCH_CUDA_ARCH_LIST).
 /// Tag wariantu instalacji = arch-tag GPU (`cuda-ampere`/`-ada`/`-hopper`/
 /// `-blackwell`/`-spark` lub `rocm`/`metal`/`xpu`/`cpu`). Jedno zrodlo prawdy z
@@ -1739,7 +1739,7 @@ fn pick_install_variant<'a>(
             // TORCH_CUDA_ARCH_LIST (inject_torch_cuda_arch), wiec custom-kernele
             // i tak kompiluja sie pod realne GPU. Osobne bundle per-arch nie sa
             // potrzebne. Log na debug!, zeby nie wygladal jak problem na kazdej
-            // karcie — deploy dziala poprawnie na Ampere/Ada/Hopper/Blackwell.
+            // karcie - deploy dziala poprawnie na Ampere/Ada/Hopper/Blackwell.
             tracing::debug!(
                 "GPU arch '{}' -> generyczny bundle 'cuda' + TORCH_CUDA_ARCH_LIST \
                  pod te karte (per-arch bundle nie jest potrzebny)",
@@ -1749,7 +1749,7 @@ fn pick_install_variant<'a>(
         }
         if let Some(v) = variants.iter().find(|v| v.backend.starts_with("cuda")) {
             tracing::warn!(
-                "bundle nie ma wariantu '{}' ani 'cuda' — fallback na '{}'",
+                "bundle nie ma wariantu '{}' ani 'cuda' - fallback na '{}'",
                 backend,
                 v.backend
             );
@@ -1768,10 +1768,10 @@ fn pick_install_variant<'a>(
 /// Wstrzykuje dokladny `TORCH_CUDA_ARCH_LIST` do wybranego wariantu cuda, jesli
 /// host ma karty NVIDIA, a wariant SAM go nie deklaruje. Custom-kernele CUDA
 /// (np. OCR quad_nms, yolox FastCOCOEvalOp) kompiluja sie tylko pod architektury
-/// z tej listy — bez niej build polega na niedeterministycznej auto-detekcji
+/// z tej listy - bez niej build polega na niedeterministycznej auto-detekcji
 /// hosta i potrafi dac binarke bez kernela dla realnej karty ("no kernel image",
 /// np. na B300). Liczymy liste z compute capability WSZYSTKICH wykrytych GPU, wiec
-/// kazdy host kompiluje dokladnie pod swoja karte — jeden ogolny wariant `cuda`
+/// kazdy host kompiluje dokladnie pod swoja karte - jeden ogolny wariant `cuda`
 /// w bundlu dziala na kazdej architekturze (B300/3090/H100/Ada/B200).
 ///
 /// Bundle env WYGRYWA: jesli wariant juz ma `TORCH_CUDA_ARCH_LIST` (np.
@@ -1795,7 +1795,7 @@ fn inject_torch_cuda_arch(
         return Some(v.clone());
     };
     log(&format!(
-        "wstrzykuje TORCH_CUDA_ARCH_LIST={} (custom-kernele CUDA pod wykryte GPU)",
+        "wstrzykuję TORCH_CUDA_ARCH_LIST={} (custom-kernele CUDA pod wykryte GPU)",
         arch_list
     ));
     let mut owned = v.clone();
@@ -1805,7 +1805,7 @@ fn inject_torch_cuda_arch(
     Some(owned)
 }
 
-/// Abstrakcja ponad `uv` i `pip` — ten sam interfejs instalacji.
+/// Abstrakcja ponad `uv` i `pip` - ten sam interfejs instalacji.
 /// `extra_index_url` wstrzykuje `--extra-index-url <url>` do kazdej instalacji,
 /// co wybiera wariant torcha (cu124, rocm7.0, cpu, itd.).
 struct Installer<'a> {
@@ -1858,11 +1858,11 @@ impl<'a> Installer<'a> {
 
     /// Uruchamia komende instalacyjna z retry dla transient network errors
     /// (broken pipe, connection reset). Trzy proby z exp backoff (2s, 4s).
-    /// Bledy nie-sieciowe (np. resolver conflict) nie sa retryowane —
+    /// Bledy nie-sieciowe (np. resolver conflict) nie sa retryowane -
     /// drugi run da ten sam wynik. Heurystyka: retryujemy ZAWSZE przy
     /// niezerowym exit code, bo `uv pip install` przy network failu zwraca 1
     /// bez specjalnego kodu, a koszt retry'a po prawdziwym konflikcie to
-    /// kilka sekund — vs. utrata 5min pobrania torch+cu130.
+    /// kilka sekund - vs. utrata 5min pobrania torch+cu130.
     fn run_install(&self, c: &mut Command) -> Result<()> {
         let mut last_err: Option<anyhow::Error> = None;
         for attempt in 1..=3 {
@@ -1872,7 +1872,7 @@ impl<'a> Installer<'a> {
                     if attempt < 3 {
                         let backoff_secs = 2u64.pow(attempt as u32);
                         (self.log)(&format!(
-                            "pip install failed (attempt {}/3): {} — retry za {}s",
+                            "pip install failed (attempt {}/3): {} - retry za {}s",
                             attempt, e, backoff_secs
                         ));
                         std::thread::sleep(std::time::Duration::from_secs(backoff_secs));
@@ -1957,7 +1957,7 @@ impl<'a> Installer<'a> {
         c.arg("-e").arg(path);
         self.run_install(&mut c)
     }
-    /// Instalacja z wylaczona izolacja buildu (`--no-build-isolation`) —
+    /// Instalacja z wylaczona izolacja buildu (`--no-build-isolation`) -
     /// pakiet ma dostep do zainstalowanego torcha podczas budowy natywnych
     /// kerneli. Wymagane dla flash-attn, niektorych wariantow xformers itp.
     fn install_package_no_build_isolation(&self, pkg: &str) -> Result<()> {
@@ -1969,7 +1969,7 @@ impl<'a> Installer<'a> {
         c.arg("--no-build-isolation").arg(pkg);
         self.run_install(&mut c)
     }
-    /// Jak wyzej, ale z `--no-deps` — buduje z torcha, lecz NIE instaluje grafu
+    /// Jak wyzej, ale z `--no-deps` - buduje z torcha, lecz NIE instaluje grafu
     /// zaleznosci pakietu (dostarczamy je jawnie w `extras`).
     fn install_package_no_build_isolation_no_deps(&self, pkg: &str) -> Result<()> {
         (self.log)(&format!(
@@ -1983,7 +1983,7 @@ impl<'a> Installer<'a> {
         c.arg("--no-build-isolation").arg("--no-deps").arg(pkg);
         self.run_install(&mut c)
     }
-    /// `pip install --force-reinstall --no-deps <pkg>` — nadpisuje wersje
+    /// `pip install --force-reinstall --no-deps <pkg>` - nadpisuje wersje
     /// ktora resolver wybral, bez ruszania grafu zaleznosci. Uzywane do
     /// wymuszenia konkretnej wersji deps po main package install (force_pins
     /// w bundle.toml).
@@ -2015,7 +2015,7 @@ fn copy_bundle_files(bundle_src: &Path, venv: &Path) -> Result<()> {
 
 /// Wewnetrzne klucze arg-carrier: przenosza user-typed argi z deploy wizard
 /// do build_engine_args (tam konsumowane do argv przez shlex). NIE sa realnymi
-/// zmiennymi srodowiskowymi silnika — spawn_engine pomija je przy `cmd.env`,
+/// zmiennymi srodowiskowymi silnika - spawn_engine pomija je przy `cmd.env`,
 /// inaczej vLLM warnuje "Unknown vLLM environment variable detected: VLLM_ARGS".
 pub(crate) const EXTRA_ARGS_ENV_KEYS: [&str; 4] =
     ["VLLM_ARGS", "SGLANG_ARGS", "TRTLLM_ARGS", "EXTRA_ARGS"];
@@ -2036,14 +2036,14 @@ pub(crate) fn build_engine_args(
         // `${VAR?--flag:}` z falsy env produkuje pusty token. Pomijamy go,
         // zeby flagi typu `--enable-chunked-prefill` znikaly z CLI calkowicie
         // gdy user wylaczy je w wizardzie. Nieintuicyjne `arg.contains("${")`
-        // gate chroni stare argumenty ktore mialy literal pusty string —
+        // gate chroni stare argumenty ktore mialy literal pusty string -
         // ich nie dotykamy (zachowujemy backward compat).
         if substituted.is_empty() && arg.contains("${") {
             continue;
         }
         args.push(substituted);
     }
-    // VLLM_ARGS / SGLANG_ARGS / itd. z deploy wizard (Advanced section) —
+    // VLLM_ARGS / SGLANG_ARGS / itd. z deploy wizard (Advanced section) -
     // user-typed string, wiec shlex split honoruje cudzyslowy ktore USER sam
     // postawil (np. --override-generation-config '{"max_tokens":100}'). To
     // jest jedyna sciezka ktora powinna tokenizowac przez shlex.
@@ -2069,7 +2069,7 @@ pub(crate) fn build_engine_args(
         }
     }
     // Strukturalne argi budowane przez Rust (speculative-config JSON,
-    // gpu-memory-utilization). Dolaczane 1:1 BEZ shlex-a — kompaktowy JSON
+    // gpu-memory-utilization). Dolaczane 1:1 BEZ shlex-a - kompaktowy JSON
     // `{"model":"...","num_speculative_tokens":3}` jest pojedynczym elementem
     // Vec i MUSI przezyc nietkniety; shlex zjadlby wewnetrzne cudzyslowy.
     // `${VAR}` wewnatrz nadal podstawiamy (np. sciezki), ale bez re-tokenizacji.
@@ -2084,10 +2084,10 @@ pub(crate) fn build_engine_args(
 }
 
 /// Zdejmuje `--kv-cache-dtype fp8*` z argv gdy lokalne GPU nie ma sprzetowego
-/// fp8 E4M3 (`fp8e4nv`) — czyli Ampere/starsze. Recommend forsuje fp8 kv-cache
+/// fp8 E4M3 (`fp8e4nv`) - czyli Ampere/starsze. Recommend forsuje fp8 kv-cache
 /// domyslnie dla nvfp4/DeepSeek-V4, ale na karcie bez fp8 vLLM pada w torch.compile
 /// ("type fp8e4nv not supported in this architecture") i EngineCore nie startuje.
-/// Downgrade do `auto` (fp16/bf16 kv) — wagi nvfp4 nadal ida marlinem, kv w fp16.
+/// Downgrade do `auto` (fp16/bf16 kv) - wagi nvfp4 nadal ida marlinem, kv w fp16.
 /// Detekcja arch: `GpuSnapshot::has_fp8_kv_hardware` (ada/hopper/blackwell/spark).
 pub(crate) fn gate_fp8_kv_cache(args: &mut Vec<String>, log: Option<&LogSink>) {
     let Some(i) = args.iter().position(|a| a == "--kv-cache-dtype") else {
@@ -2105,7 +2105,7 @@ pub(crate) fn gate_fp8_kv_cache(args: &mut Vec<String>, log: Option<&LogSink>) {
     }
     // Usun flage + wartosc → vLLM uzyje domyslnego `auto`.
     args.drain(i..=i + 1);
-    let msg = "[native] GPU bez sprzetowego fp8 (Ampere/starsze) — usuwam \
+    let msg = "[native] GPU bez sprzętowego fp8 (Ampere/starsze) - usuwam \
                --kv-cache-dtype fp8, kv-cache w auto (fp16/bf16)";
     if let Some(log) = log {
         log(msg);
@@ -2119,7 +2119,7 @@ fn is_cli_flag(tok: &str) -> bool {
 }
 
 /// Czy flaga jest boolean toggle (nie konsumuje nastepnego tokenu jako wartosci).
-/// Rodzina vLLM/sglang `--enable-*` / `--no-enable-*` to czyste przelaczniki —
+/// Rodzina vLLM/sglang `--enable-*` / `--no-enable-*` to czyste przelaczniki -
 /// gdyby konsumowaly nastepny token, sekwencja `--enable-x file --no-enable-x`
 /// skasowalaby pozycjonalne `file` razem z para enable/no-enable przy last-wins.
 fn is_boolean_cli_flag(tok: &str) -> bool {
@@ -2300,7 +2300,7 @@ fn build_engine_command(exe: &Path) -> Command {
 
 /// Szuka instalacji CUDA toolkit na hoscie. Zwraca katalog, w ktorym
 /// `bin/nvcc` istnieje. Sprawdza w kolejnosci: `which nvcc` (PATH), potem
-/// znane lokacje systemowe. Wynik nie jest cache'owany — koszt to kilka
+/// znane lokacje systemowe. Wynik nie jest cache'owany - koszt to kilka
 /// stat() przy spawn engine'a.
 fn find_nvcc_root() -> Option<PathBuf> {
     let nvcc_name = if cfg!(windows) { "nvcc.exe" } else { "nvcc" };
@@ -2381,7 +2381,7 @@ fn spawn_engine(
         }
         cmd.env(k, v);
     }
-    // Statyczne env z bundle.toml [launch.env] — wymuszane PO req.env zeby
+    // Statyczne env z bundle.toml [launch.env] - wymuszane PO req.env zeby
     // wartosci z manifestu wygraly nad ad-hoc env z deploy req'a (np.
     // TVM_FFI_GPU_BACKEND=cuda dla sglang).
     for (k, v) in &spec.launch.env {
@@ -2406,7 +2406,7 @@ fn spawn_engine(
     cmd.env("PATH", new_path);
     cmd.env("VIRTUAL_ENV", venv);
 
-    // Shared <tentaflow_home>/models/ — same root Docker uses, so a model
+    // Shared <tentaflow_home>/models/ - same root Docker uses, so a model
     // pulled by Docker vLLM lives in the same hub/models--*/ directory that
     // native Python vLLM (and every other engine on this host) sees.
     let _ = crate::paths::ensure_models_dirs();
@@ -2414,7 +2414,7 @@ fn spawn_engine(
     let torch = crate::paths::torch_home();
     let vllm_cache = crate::paths::vllm_cache_dir();
     let _ = std::fs::create_dir_all(&vllm_cache);
-    // Artefakty treningu (adaptery, scalone modele, GGUF) — pod cache_dir
+    // Artefakty treningu (adaptery, scalone modele, GGUF) - pod cache_dir
     // (np. /mnt/d), NIE na dysku root. Serwis ml-training czyta ARTIFACTS_ROOT.
     let artifacts = crate::paths::ml_artifacts_dir();
     let _ = std::fs::create_dir_all(&artifacts);
@@ -2432,7 +2432,7 @@ fn spawn_engine(
         // Read-timeout (sekundy) dla huggingface_hub. Bez niego martwe/throttled
         // polaczenie z HF CDN (sockety w CLOSE-WAIT) wisi w nieskonczonosc przy
         // pobieraniu wielogigabajtowych wag. Po timeoucie hub retryuje + resume
-        // zamiast czekac wiecznie. NIE wlaczamy HF_HUB_ENABLE_HF_TRANSFER —
+        // zamiast czekac wiecznie. NIE wlaczamy HF_HUB_ENABLE_HF_TRANSFER -
         // wymaga pakietu hf_transfer w venv (ImportError gdy go brak).
         ("HF_HUB_DOWNLOAD_TIMEOUT", std::ffi::OsString::from("30")),
     ] {
@@ -2468,7 +2468,7 @@ fn spawn_engine(
         cmd.env("CUDA_PATH", home);
     } else {
         eprintln!(
-            "WARN: nvcc nie znaleziony w PATH ani CUDA_HOME — flashinfer JIT \
+            "WARN: nvcc nie znaleziony w PATH ani CUDA_HOME - flashinfer JIT \
              bedzie crashowal przy pierwszym FP4/FP8 kernelu. Zainstaluj \
              CUDA toolkit albo ustaw CUDA_HOME na poprawna sciezke."
         );
@@ -2510,7 +2510,7 @@ fn spawn_engine(
 
     // Stdout/stderr -> tee: kazda linia idzie i do GUI (LogSink, gdy obecny),
     // i do `<venv>/engine.log` dla post-mortem. `Stdio::piped()` bez aktywnego
-    // readera zapchaloby bufor (~64KB) — dlatego startujemy reader threads
+    // readera zapchaloby bufor (~64KB) - dlatego startujemy reader threads
     // zaraz po spawn. W trybie autostartu (relaunch bez GUI) caller daje
     // `log = None` i wtedy lecimy bezposrednio do pliku, bez piped+threadow.
     let log_path = venv.join("engine.log");
@@ -2566,11 +2566,11 @@ fn spawn_engine(
             loop {
                 buf.clear();
                 match reader.read_until(b'\n', &mut buf) {
-                    Ok(0) => break, // EOF — proces zakonczyl, pipe zamkniety naturalnie
+                    Ok(0) => break, // EOF - proces zakonczyl, pipe zamkniety naturalnie
                     Ok(_) => {
                         // Lossy: nie-UTF-8 (paski tqdm z mlx-audio) NIE moga zatrzymac
                         // drenowania. `Lines::next` walidowalby UTF-8 i `map_while`
-                        // konczyl petle na pierwszym blednym bajcie — read-end pipe'a
+                        // konczyl petle na pierwszym blednym bajcie - read-end pipe'a
                         // zamykal sie, a dlugozyjacy engine dostawal SIGPIPE/BrokenPipe
                         // przy nastepnym zapisie progresu na stdout (HTTP 500 przy TTS).
                         let line = String::from_utf8_lossy(&buf);
@@ -2581,7 +2581,7 @@ fn spawn_engine(
                             let _ = writeln!(f, "{}", line);
                         }
                     }
-                    Err(_) => break, // realny blad IO (pipe zamkniety) — koniec
+                    Err(_) => break, // realny blad IO (pipe zamkniety) - koniec
                 }
             }
         }
@@ -2595,7 +2595,7 @@ fn spawn_engine(
             loop {
                 buf.clear();
                 match reader.read_until(b'\n', &mut buf) {
-                    Ok(0) => break, // EOF — proces zakonczyl, pipe zamkniety naturalnie
+                    Ok(0) => break, // EOF - proces zakonczyl, pipe zamkniety naturalnie
                     Ok(_) => {
                         // Lossy: nie-UTF-8 NIE moze zatrzymac drenowania, inaczej
                         // zamkniecie read-endu zabija dlugozyjacy engine SIGPIPE.
@@ -2607,7 +2607,7 @@ fn spawn_engine(
                             let _ = writeln!(f, "{}", line);
                         }
                     }
-                    Err(_) => break, // realny blad IO (pipe zamkniety) — koniec
+                    Err(_) => break, // realny blad IO (pipe zamkniety) - koniec
                 }
             }
         }
@@ -2621,7 +2621,7 @@ fn spawn_engine(
 }
 
 /// Podstawia `${VAR}` i `${VAR:-default}` w stringu na wartosci z env+bundle_dir.
-/// Test-only convenience wrapper — production code uses
+/// Test-only convenience wrapper - production code uses
 /// `substitute_vars_full` z explicit `venv_dir`.
 #[cfg(test)]
 fn substitute_vars(s: &str, env: &HashMap<String, String>, bundle_dir: &Path) -> String {
@@ -2629,12 +2629,12 @@ fn substitute_vars(s: &str, env: &HashMap<String, String>, bundle_dir: &Path) ->
 }
 
 /// Substitution syntax dla bundle.toml `[launch] args`. Obslugiwane formy:
-///   * `${VAR}` — wartosc env, pusty string gdy brak.
-///   * `${VAR:-default}` — wartosc env lub default.
-///   * `${VAR?yes:no}` — ternary on truthy: `yes` gdy env jest truthy
+///   * `${VAR}` - wartosc env, pusty string gdy brak.
+///   * `${VAR:-default}` - wartosc env lub default.
+///   * `${VAR?yes:no}` - ternary on truthy: `yes` gdy env jest truthy
 ///     (1/true/yes/on/enabled, case-insensitive), `no` gdy falsy
 ///     (0/false/no/off/disabled, puste, brak env).
-///   * `${VAR?--flag:}` — specjalizacja: `--flag` gdy truthy, empty string
+///   * `${VAR?--flag:}` - specjalizacja: `--flag` gdy truthy, empty string
 ///     gdy falsy. Empty token jest filtrowany z args list w
 ///     `build_engine_args` (single-line `${...}` produkujace tylko empty
 ///     daje pusty token; wieksze stringi z embedded `${...?:}` daja zwykla
@@ -2644,7 +2644,7 @@ fn substitute_vars(s: &str, env: &HashMap<String, String>, bundle_dir: &Path) ->
 ///
 /// Brak escape sequences. Brak nesting (`${A:-${B}}` → DeployError przez
 /// regex check). Malformed truthy/falsy values (np. env=`"banan"`) → empty
-/// string jako falsy fallback (defensive — nie hard-fail).
+/// string jako falsy fallback (defensive - nie hard-fail).
 fn substitute_vars_full(
     s: &str,
     env: &HashMap<String, String>,
@@ -2704,7 +2704,7 @@ fn lookup_env(
     }
 }
 
-/// Czy wartosc jest "truthy" dla ternary substitution. Lista zamknieta —
+/// Czy wartosc jest "truthy" dla ternary substitution. Lista zamknieta -
 /// reszta = falsy. Case-insensitive dla wygody (user moze pisac `True`).
 fn is_truthy(s: &str) -> bool {
     matches!(
@@ -2720,7 +2720,7 @@ fn venv_bin(venv: &Path, bin: &str) -> PathBuf {
 }
 
 /// Odpala subprocess z piped stdout/stderr i forwarduje kazda linie przez
-/// `log_cb`. Bloku az subprocess sie zakonczy — wewnatrz `spawn_blocking`
+/// `log_cb`. Bloku az subprocess sie zakonczy - wewnatrz `spawn_blocking`
 /// caller nie blokuje tokio runtime. Errory subprocesu (kod != 0) zwracane
 /// jako anyhow::Error, logi stderr juz wyszly do sink po drodze.
 fn run_with_logs(cmd: &mut Command, log_cb: &LogSink) -> Result<()> {
@@ -2748,7 +2748,7 @@ fn run_with_logs(cmd: &mut Command, log_cb: &LogSink) -> Result<()> {
         }
     });
 
-    // Heartbeat — emit kazde 30s wskazujac ze subprocess wciaz zyje + co
+    // Heartbeat - emit kazde 30s wskazujac ze subprocess wciaz zyje + co
     // konkretnie teraz robi (lista descendants z RSS). Krytyczne dla
     // dlugich `pip install -e` (kompilacja CUDA kerneli moze siedziec cicho
     // przez 20-30 min). Wątek wisi na flagstop ustawianej po `wait()`.
@@ -2775,7 +2775,7 @@ fn run_with_logs(cmd: &mut Command, log_cb: &LogSink) -> Result<()> {
             let secs = elapsed.as_secs() % 60;
             let descendants = collect_descendant_summary(child_pid);
             let summary = if descendants.is_empty() {
-                "(brak aktywnych pod-procesow)".to_string()
+                "(brak aktywnych pod-procesów)".to_string()
             } else {
                 descendants
             };
@@ -2792,19 +2792,19 @@ fn run_with_logs(cmd: &mut Command, log_cb: &LogSink) -> Result<()> {
     let _ = stderr_handle.join();
     let _ = hb_handle.join();
     if !status.success() {
-        anyhow::bail!("{} zwrocilo kod {}", program, status);
+        anyhow::bail!("{} zwróciło kod {}", program, status);
     }
     Ok(())
 }
 
 /// Zbiera listę aktywnych descendants procesu `root_pid` z czytelnym
-/// streszczeniem `comm(rss_mb)`. Linux-only — na innych OS zwraca pusty
+/// streszczeniem `comm(rss_mb)`. Linux-only - na innych OS zwraca pusty
 /// string (heartbeat dalej leci, tylko bez listy podprocesów). Używa `ps`,
 /// bo to jedyny sposób bez doinstalowania zewnętrznych crate'ów.
 fn collect_descendant_summary(root_pid: u32) -> String {
     #[cfg(target_os = "linux")]
     {
-        // ps -e -o pid,ppid,rss,comm — RSS w KB. Jedna kolumna comm na koncu.
+        // ps -e -o pid,ppid,rss,comm - RSS w KB. Jedna kolumna comm na koncu.
         let out = Command::new("ps")
             .args(["-e", "-o", "pid=,ppid=,rss=,comm="])
             .output();
@@ -2846,7 +2846,7 @@ fn collect_descendant_summary(root_pid: u32) -> String {
                 }
             }
         }
-        // Render — tylko descendants (pomijamy root_pid), max 6 wpisów po
+        // Render - tylko descendants (pomijamy root_pid), max 6 wpisów po
         // RSS malejaco zeby linia heartbeat nie spuchla.
         let mut entries: Vec<(u64, String)> = active
             .iter()
@@ -3154,7 +3154,7 @@ mod tests {
     fn build_engine_args_keeps_speculative_json_as_single_element() {
         // KLUCZOWE: JSON `--speculative-config {...}` jako element extra_args
         // MUSI przezyc jako jeden token z nietknietymi wewnetrznymi
-        // cudzyslowami. To jest bug z produkcji — shlex/round-trip przez
+        // cudzyslowami. To jest bug z produkcji - shlex/round-trip przez
         // VLLM_ARGS zjadal cudzyslowy i vLLM padal na "cannot be converted".
         let spec = vllm_bundle_spec();
         let mut env = HashMap::new();
@@ -3183,7 +3183,7 @@ mod tests {
 
     #[test]
     fn build_engine_args_extra_args_not_shlex_split() {
-        // extra_args nie przechodza przez shlex — element z apostrofami w
+        // extra_args nie przechodza przez shlex - element z apostrofami w
         // srodku zostaje jednym tokenem (gdyby szedl przez shlex, '{' zostalby
         // zjedzony / rozbity).
         let spec = vllm_bundle_spec();
@@ -3238,7 +3238,7 @@ mod tests {
     #[test]
     fn dedup_last_wins_boolean_enable_no_enable_pair() {
         // --enable-x i --no-enable-x kolapsuja do wspolnego klucza, ostatni
-        // wygrywa — eliminuje konflikt ktory vLLM odrzucal.
+        // wygrywa - eliminuje konflikt ktory vLLM odrzucal.
         let args = vec![
             "--enable-flashinfer-autotune".into(),
             "--dtype".into(),
@@ -3280,7 +3280,7 @@ mod tests {
 
     #[test]
     fn dedup_pure_boolean_pair_last_wins() {
-        // Czysta para boolean bez pozycjonalnego — last-wins, jeden token.
+        // Czysta para boolean bez pozycjonalnego - last-wins, jeden token.
         let args = vec![
             "--enable-prefix-caching".into(),
             "--no-enable-prefix-caching".into(),
@@ -3469,7 +3469,7 @@ mod tests {
     }
 
     /// template_id musi byc niezmienniczy na zmiany sekcji `[launch]` (flagi
-    /// runtime jak `--served-model-name`) — inaczej kazda zmiana flagi kasuje
+    /// runtime jak `--served-model-name`) - inaczej kazda zmiana flagi kasuje
     /// zbudowany venv i wymusza 20-30 min rekompilacji kerneli. Zmiana wejsc
     /// build (requirements.lock, install_variants.env) MUSI zmieniac id.
     #[test]
@@ -3477,7 +3477,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join("requirements.lock");
         std::fs::write(&lock, "vllm==0.21.0\n").unwrap();
-        // bundle.toml jest pomijany w hashu — jego tresc nie powinna ruszac id.
+        // bundle.toml jest pomijany w hashu - jego tresc nie powinna ruszac id.
         std::fs::write(
             dir.path().join("bundle.toml"),
             "[launch]\nargs = [\"--model\", \"x\"]\n",
@@ -3487,7 +3487,7 @@ mod tests {
         let base = vllm_bundle_spec();
         let id0 = template_identity(&base, None, dir.path()).unwrap();
 
-        // 1) Zmiana launch args (spec) — ten sam id.
+        // 1) Zmiana launch args (spec) - ten sam id.
         let mut launch_changed = vllm_bundle_spec();
         launch_changed
             .launch
@@ -3497,7 +3497,7 @@ mod tests {
         let id_launch = template_identity(&launch_changed, None, dir.path()).unwrap();
         assert_eq!(id0, id_launch, "launch args nie moga zmieniac template_id");
 
-        // 2) Zmiana tresci bundle.toml (pominiety plik) — ten sam id.
+        // 2) Zmiana tresci bundle.toml (pominiety plik) - ten sam id.
         std::fs::write(
             dir.path().join("bundle.toml"),
             "[launch]\nargs = [\"--served-model-name\", \"bielik\"]\n",
@@ -3509,12 +3509,12 @@ mod tests {
             "tresc bundle.toml nie moze zmieniac template_id"
         );
 
-        // 3) Zmiana requirements.lock — INNY id.
+        // 3) Zmiana requirements.lock - INNY id.
         std::fs::write(&lock, "vllm==0.21.1\n").unwrap();
         let id_lock = template_identity(&base, None, dir.path()).unwrap();
         assert_ne!(id0, id_lock, "zmiana requirements.lock musi zmienic id");
 
-        // 4) Zmiana install_variants.env (np. TORCH_CUDA_ARCH_LIST) — INNY id.
+        // 4) Zmiana install_variants.env (np. TORCH_CUDA_ARCH_LIST) - INNY id.
         std::fs::write(&lock, "vllm==0.21.0\n").unwrap();
         let mut env = HashMap::new();
         env.insert("TORCH_CUDA_ARCH_LIST".to_string(), "12.1a".to_string());
@@ -3681,7 +3681,7 @@ mod tests {
             asset("vllm_metal-0.33.0-cp312-cp312-macosx_15_0_arm64.whl"),
         ];
         let err = select_vllm_metal_wheel(&assets, "0.33.0", "cp312").unwrap_err();
-        assert!(err.to_string().contains("2 pasujace"), "{err}");
+        assert!(err.to_string().contains("2 pasujące"), "{err}");
 
         let err = select_vllm_metal_wheel(&assets[..1], "0.34.0", "cp312").unwrap_err();
         assert!(err.to_string().contains("nie ma wheel"), "{err}");

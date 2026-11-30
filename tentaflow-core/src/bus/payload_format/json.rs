@@ -1,7 +1,7 @@
 // =============================================================================
-// File: bus/payload_format/json.rs — JSON payload field format (reference impl)
+// File: bus/payload_format/json.rs - JSON payload field format (reference impl)
 // =============================================================================
-// Reference implementation — the format `5a7cd456c` shipped, now sitting
+// Reference implementation - the format `5a7cd456c` shipped, now sitting
 // behind the `PayloadFieldFormat` trait with unchanged behavior.
 //
 // A replaced value (mask/hash, F4 B7) keeps its key and becomes a JSON string,

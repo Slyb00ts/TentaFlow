@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Wiedza: Przeszukaj (W03)</title>
+<title>TentaFlow - Projekty · Wiedza: Przeszukaj (W03)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* cardIn — używany przez okna/dropdowny (brak w shared, uzupełniamy) */
+  /* cardIn - używany przez okna/dropdowny (brak w shared, uzupełniamy) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(10px) scale(0.99); } to { opacity: 1; transform: none; } }
 
   /* Pasek wyszukiwania */
@@ -36,7 +36,7 @@
   mark.hl { background: rgba(99,102,241,0.24); color: var(--text); border-radius: 3px; padding: 0 3px; font-weight: 600; }
   .kb-result .kr-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); flex-wrap: wrap; }
 
-  /* Dropdown menu (⋯) — prosty absolutny */
+  /* Dropdown menu (⋯) - prosty absolutny */
   .tf-menu { position: absolute; top: 40px; right: 14px; background: var(--bg-2); border: 1px solid var(--border-hover); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); z-index: 25; min-width: 188px; overflow: hidden; animation: cardIn 0.16s ease; }
   .tf-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; background: transparent; border: 0; color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
   .tf-menu button:hover { background: var(--bg-3); color: var(--text); }
@@ -128,7 +128,7 @@
 </defs></svg>
 
 <!-- =========================================================================
-     W03a — Wiedza: Przeszukaj (wyniki z danymi)
+     W03a - Wiedza: Przeszukaj (wyniki z danymi)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -252,7 +252,7 @@
               <div class="rh-title"><svg class="icon"><use href="#i-search"/></svg>Wyniki wyszukiwania</div>
               <div class="kb-meta">
                 <b>5 wyników</b> w 4 źródłach · 41 ms
-<!-- link: zakładka Wiedza → Źródła --><span class="chip warning"><svg class="icon"><use href="#i-alert"/></svg>1 źródło z błędem indeksacji — nieprzeszukiwane</span>
+<!-- link: zakładka Wiedza → Źródła --><span class="chip warning"><svg class="icon"><use href="#i-alert"/></svg>1 źródło z błędem indeksacji - nieprzeszukiwane</span>
               </div>
             </div>
 
@@ -315,7 +315,7 @@
                 </div>
                 <span class="chip accent kr-menu"><svg class="icon"><use href="#i-target"/></svg>0,81</span>
               </div>
-              <div class="kb-snippet">…kod promocyjny musi być walidowany po stronie serwera. Zabronione jest <mark class="hl">przeliczanie</mark> <mark class="hl">rabatu</mark> wyłącznie w przeglądarce — manipulacja żądaniem nie może obniżyć ceny. Każde zastosowanie rabatu zapisujemy w dzienniku audytu z identyfikatorem klienta…</div>
+              <div class="kb-snippet">…kod promocyjny musi być walidowany po stronie serwera. Zabronione jest <mark class="hl">przeliczanie</mark> <mark class="hl">rabatu</mark> wyłącznie w przeglądarce - manipulacja żądaniem nie może obniżyć ceny. Każde zastosowanie rabatu zapisujemy w dzienniku audytu z identyfikatorem klienta…</div>
               <div class="kr-foot">
                 <button class="btn btn-sm"><!-- otwiera: W03b --><svg class="icon"><use href="#i-eye"/></svg>Podgląd</button>
                 <button class="btn btn-sm"><!-- nawiguje: C01 --><svg class="icon"><use href="#i-message"/></svg>Zapytaj w chacie</button>
@@ -369,7 +369,7 @@
           <div>
             <div class="assistant-box">
               <div class="ab-head"><svg class="icon"><use href="#i-sparkles"/></svg>Jak działa przeszukiwanie</div>
-              <div class="text-sm text-2">Łączymy wyszukiwanie semantyczne (znaczenie) ze słowami kluczowymi. Nie musisz trafiać w dokładne słowa z dokumentu — opisz problem swoimi słowami. Kliknij <b>„Zapytaj w chacie"</b>, aby dostać syntetyczną odpowiedź z cytatami ze znalezionych fragmentów.</div>
+              <div class="text-sm text-2">Łączymy wyszukiwanie semantyczne (znaczenie) ze słowami kluczowymi. Nie musisz trafiać w dokładne słowa z dokumentu - opisz problem swoimi słowami. Kliknij <b>„Zapytaj w chacie"</b>, aby dostać syntetyczną odpowiedź z cytatami ze znalezionych fragmentów.</div>
             </div>
           </div>
 
@@ -381,12 +381,12 @@
 </section>
 
 <!-- =========================================================================
-     W03b — OKNO: Podgląd fragmentu (overlay nad wynikami)
+     W03b - OKNO: Podgląd fragmentu (overlay nad wynikami)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">W03b</span>
-    <h2>Wiedza: Przeszukaj — podgląd fragmentu</h2>
+    <h2>Wiedza: Przeszukaj - podgląd fragmentu</h2>
     <div class="desc">Okno „Podgląd" nad ekranem wyników. Pokazuje pełny kontekst fragmentu, metadane źródła i szybkie akcje.</div>
   </div>
   <div class="screen-frame" style="position:relative">
@@ -529,7 +529,7 @@
 
           <div class="banner info" style="margin:14px 0 0;">
             <svg class="icon"><use href="#i-message"/></svg>
-            <div class="b-text">Chcesz wyjaśnienia? Przekaż ten fragment do chatu projektu — asystent odpowie z cytatem <b>[1]</b>.</div>
+            <div class="b-text">Chcesz wyjaśnienia? Przekaż ten fragment do chatu projektu - asystent odpowie z cytatem <b>[1]</b>.</div>
           </div>
         </div>
         <div class="window-foot">
@@ -544,12 +544,12 @@
 </section>
 
 <!-- =========================================================================
-     W03c — Stan pusty (brak wyników)
+     W03c - Stan pusty (brak wyników)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">W03c</span>
-    <h2>Wiedza: Przeszukaj — brak wyników</h2>
+    <h2>Wiedza: Przeszukaj - brak wyników</h2>
     <div class="desc">Stan, gdy zapytanie nie ma trafień w bazie wiedzy. Prowadzimy usera do dalszych kroków: chat, dodanie źródła, korekta filtrów.</div>
   </div>
   <div class="screen-frame">
@@ -650,7 +650,7 @@
           <div class="empty-state">
             <div class="es-ico"><svg class="icon icon-xl"><use href="#i-search"/></svg></div>
             <h3>Brak wyników dla zapytania „integracja z systemem SAP"</h3>
-            <p>Nie znaleźliśmy fragmentów pasujących do tego pytania w 5 źródłach tego projektu. Spróbuj opisać problem innymi słowami, poszerz filtry albo dodaj brakujące źródło wiedzy. Możesz też zapytać w chacie — asystent odpowie na podstawie ogólnej wiedzy, zaznaczając brak cytatu ze źródeł.</p>
+            <p>Nie znaleźliśmy fragmentów pasujących do tego pytania w 5 źródłach tego projektu. Spróbuj opisać problem innymi słowami, poszerz filtry albo dodaj brakujące źródło wiedzy. Możesz też zapytać w chacie - asystent odpowie na podstawie ogólnej wiedzy, zaznaczając brak cytatu ze źródeł.</p>
             <div class="es-actions">
               <button class="btn"><svg class="icon"><use href="#i-refresh"/></svg>Wyczyść filtry</button>
               <button class="btn"><!-- otwiera: W02 --><svg class="icon"><use href="#i-plus"/></svg>Dodaj źródło</button>

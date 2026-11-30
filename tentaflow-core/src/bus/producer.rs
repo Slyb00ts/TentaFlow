@@ -1,14 +1,14 @@
 // =============================================================================
-// File: bus/producer.rs — TentaBus M1: producer idempotency (PLAN §3.1 layer 1)
+// File: bus/producer.rs - TentaBus M1: producer idempotency (PLAN §3.1 layer 1)
 // =============================================================================
 //
 // "Sesja producenta ma (producer_id, producer_epoch); każdy batch niesie
 // monotoniczny base_seq. Broker trzyma w fjall (producer_seq) ostatni
 // przyjęty seq per (topik, partycja, producent) i odrzuca duplikat,
-// zwracając oryginalny offset." — one fjall lookup+write PER BATCH (not per
+// zwracając oryginalny offset." - one fjall lookup+write PER BATCH (not per
 // record). fjall comfortably measures in the hundreds of thousands of
 // ops/s for this kind of single-key lookup+write, well inside the layer-1
-// budget of a few hundred/s at realistic batch sizes — unlike layer 2
+// budget of a few hundred/s at realistic batch sizes - unlike layer 2
 // (`dedup.rs`, a per-RECORD workload that needed a dedicated store
 // instead), this stays on fjall.
 //
@@ -34,7 +34,7 @@ const SEP: u8 = 0;
 pub struct ProducerIdentity {
     pub producer_id: String,
     /// Fencing epoch (PLAN §2.3's wire `producer_epoch`, PLAN §4's leader
-    /// fencing) — M1 has no leader yet, but a producer that restarts and
+    /// fencing) - M1 has no leader yet, but a producer that restarts and
     /// bumps its epoch still fences out a zombie instance of itself running
     /// under the old epoch.
     pub epoch: u32,
@@ -52,7 +52,7 @@ struct SeqRecord {
 pub struct ProducerSeqStore {
     db: Database,
     keyspace: Keyspace,
-    /// Test-only failure injection for `record` — see
+    /// Test-only failure injection for `record` - see
     /// `force_next_record_failure`'s doc. A plain field (not behind
     /// `#[cfg(test)]`) so `BusService::publish` never needs its own
     /// `cfg(test)` branch to check it; the flag itself is always `false`
@@ -71,7 +71,7 @@ impl ProducerSeqStore {
     }
 
     /// Test-only hook: makes the NEXT `record` call return `Err` instead of
-    /// actually recording anything, then resets itself — simulates a
+    /// actually recording anything, then resets itself - simulates a
     /// `record` failure AFTER a successful `append_batch` (the fjall write
     /// itself has no reachable failure mode through this store's public
     /// API alone), which is exactly the ordering `BusService::publish`'s
@@ -85,7 +85,7 @@ impl ProducerSeqStore {
     /// `org_id` is the FIRST key component: topics are
     /// per-org (`bus_topics` PK `(org_id, name)`), so without it two
     /// organizations sharing a topic name AND a `producer_id` would
-    /// collide — a producer in org B replaying a `base_seq` already seen
+    /// collide - a producer in org B replaying a `base_seq` already seen
     /// for org A's producer would be told its record is a `Duplicate`
     /// carrying org A's offset, silently dropping org B's data. This is an
     /// on-disk key format change; there is no migration because nothing
@@ -105,15 +105,15 @@ impl ProducerSeqStore {
     /// Checks `identity` against the last accepted `(epoch, seq)` for this
     /// producer on this (topic, partition):
     /// - a strictly older epoch is `Fenced` (a zombie instance of a
-    ///   producer that has since restarted under a newer epoch) — the
+    ///   producer that has since restarted under a newer epoch) - the
     ///   batch must be rejected, never silently accepted or deduped;
     /// - `base_seq` at or behind the last accepted seq of the SAME epoch is
-    ///   `Duplicate { original_offset }` — the batch must not be written
+    ///   `Duplicate { original_offset }` - the batch must not be written
     ///   again;
     /// - otherwise `Fresh`: the caller proceeds to append the batch, then
     ///   MUST call `record` with the real offset the engine assigned it
     ///   (`check`/`record` are split because that offset is only known
-    ///   after the append — see `record`'s doc).
+    ///   after the append - see `record`'s doc).
     ///
     /// LIMITATION (PLAN §3.1 says "ostatni przyjęty seq", singular): only
     /// the single most recent `(seq, offset)` pair is remembered per
@@ -179,7 +179,7 @@ impl ProducerSeqStore {
         Ok(())
     }
 
-    /// Deletes one producer's sequence on `(org_id, topic, partition)` — a
+    /// Deletes one producer's sequence on `(org_id, topic, partition)` - a
     /// `dlq_retry` identity (`dlq::retry_producer_id`) whose DLQ record
     /// retention has removed, so nothing can retry it again.
     pub fn remove(
@@ -211,7 +211,7 @@ impl ProducerSeqStore {
     }
 
     /// Deletes every producer-sequence key for `(org_id, topic)`, across
-    /// every partition/producer — called by `BusService::delete_topic` so a
+    /// every partition/producer - called by `BusService::delete_topic` so a
     /// later `create_topic` of the SAME name starts every producer's
     /// sequence fresh, rather than treating its first batch as a
     /// `Duplicate` of a sequence recorded against the deleted topic's
@@ -242,7 +242,7 @@ impl ProducerSeqStore {
     }
 
     /// Deletes every producer-sequence key belonging to `org_id` (GDPR/RODO
-    /// org purge, `BusService::purge_org`) — `key`'s first component is
+    /// org purge, `BusService::purge_org`) - `key`'s first component is
     /// `org_id`, so a single prefix scan covers every topic/partition/
     /// producer this org ever produced under. Returns the number of keys
     /// removed.
@@ -331,7 +331,7 @@ mod tests {
         store.record("org-1", "orders", 0, &id1, 101).unwrap();
 
         // Replaying the now-superseded seq=0 is still safely recognized as
-        // "do not append again" (seq <= last_seq) — but the store only
+        // "do not append again" (seq <= last_seq) - but the store only
         // remembers the single most recent (seq, offset) pair (PLAN §3.1:
         // "ostatni przyjęty seq"), so the reported offset reflects that
         // latest batch (101), not the exact stale one being replayed. A
@@ -385,7 +385,7 @@ mod tests {
     }
 
     /// two different organizations sharing the same topic name AND
-    /// the same `producer_id`/`base_seq` must never collide — before
+    /// the same `producer_id`/`base_seq` must never collide - before
     /// `org_id` joined the key, org B's producer here would have been told
     /// its fresh batch was a `Duplicate` carrying org A's offset (100),
     /// silently discarding org B's data.
@@ -397,7 +397,7 @@ mod tests {
 
         store.record("org-a", "orders", 0, &id, 100).unwrap();
 
-        // Same topic, partition, producer_id AND base_seq — but a
+        // Same topic, partition, producer_id AND base_seq - but a
         // different org: must be Fresh, not a Duplicate of org A's offset.
         assert_eq!(
             store.check("org-b", "orders", 0, &id).unwrap(),

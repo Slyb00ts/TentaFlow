@@ -1,9 +1,9 @@
-// ===== File: code_studio/assertion.rs — who is acting, carried across the mesh =====
+// ===== File: code_studio/assertion.rs - who is acting, carried across the mesh =====
 //
 // A workspace runs on ONE node (§3). When the person driving it is connected
 // to a different node, that node has to tell the owner node who is acting. The
-// mesh connection itself only proves the NODE — the iroh handshake authenticates
-// a peer, not a person — so the identity of the actor is minted here, signed
+// mesh connection itself only proves the NODE - the iroh handshake authenticates
+// a peer, not a person - so the identity of the actor is minted here, signed
 // with the issuing node's Ed25519 assertion key and verified on arrival.
 //
 // The five defences, none of which is decorative:
@@ -15,7 +15,7 @@
 //     present an assertion it claims another node issued;
 //   * anti-replay is PERSISTENT: `jti` lands in `session_assertion_jti` (§5.2),
 //     not in a process cache. A cache dies with the process and re-opens the
-//     replay window exactly when the node is most vulnerable — right after a
+//     replay window exactly when the node is most vulnerable - right after a
 //     restart, when nothing else remembers what already happened;
 //   * a mutating assertion carries `op_id` and the digest of the arguments, so
 //     even a replay that somehow got past the `jti` table can at most re-drive
@@ -48,7 +48,7 @@ use crate::services::rbac::{resolve_org_context, OrgContext};
 pub const ALG_ED25519: &str = "Ed25519";
 
 /// Hard ceiling on an assertion's lifetime (§12.1). Enforced when issuing and
-/// again when verifying — a peer that mints a longer one is refused, not
+/// again when verifying - a peer that mints a longer one is refused, not
 /// trusted to have been honest.
 pub const MAX_LIFETIME_MS: u64 = 120_000;
 
@@ -62,7 +62,7 @@ pub const DEFAULT_LIFETIME_MS: u64 = 60_000;
 const CLOCK_SKEW_MS: u64 = 2_000;
 
 /// How long a rotated-out key stays acceptable for verification. Longer than
-/// `MAX_LIFETIME_MS` by design — every assertion signed with the old key must
+/// `MAX_LIFETIME_MS` by design - every assertion signed with the old key must
 /// still verify until its own `exp`.
 pub const KEY_OVERLAP_MS: u64 = 300_000;
 
@@ -207,13 +207,13 @@ pub fn signing_input(a: &SessionAssertion) -> Vec<u8> {
     out
 }
 
-/// Lowercase hex SHA-256 — the form `args_digest` and `rbac_rev` are carried in.
+/// Lowercase hex SHA-256 - the form `args_digest` and `rbac_rev` are carried in.
 pub fn digest_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
 // =============================================================================
-// Key ring — local signing keys and the peers' verification keys
+// Key ring - local signing keys and the peers' verification keys
 // =============================================================================
 
 /// The `kid` is derived from the public key, so the same key always yields the
@@ -238,7 +238,7 @@ struct RetiredKey {
 }
 
 /// This node's assertion signing keys: one current, optionally one retired and
-/// still valid. Two acceptable `kid`s at once is the whole point — rotating
+/// still valid. Two acceptable `kid`s at once is the whole point - rotating
 /// must not interrupt sessions that are already running.
 pub struct LocalKeyRing {
     current: LocalKey,
@@ -352,7 +352,7 @@ fn peer_pool() -> &'static PeerKeyPool {
 }
 
 /// Take in an advertisement from `peer`. The caller is responsible for the
-/// trust gate — the mesh command path only reaches here for trust-paired peers.
+/// trust gate - the mesh command path only reaches here for trust-paired peers.
 /// Returns how many entries were accepted; a malformed key is skipped, not
 /// fatal, so one bad entry cannot poison a rotation.
 pub fn ingest_peer_keys(peer: &str, entries: &[AssertionKeyEntry]) -> usize {
@@ -406,7 +406,7 @@ fn peer_key(peer: &str, kid: &str) -> Option<VerifyingKey> {
     Some(key.verifying)
 }
 
-/// Drop every key held for `peer` — on disconnect or trust revocation.
+/// Drop every key held for `peer` - on disconnect or trust revocation.
 pub fn forget_peer_keys(peer: &str) {
     peer_pool().peers.write().remove(peer);
 }
@@ -428,10 +428,10 @@ pub fn peer_key_count(peer: &str) -> usize {
 /// Everything the issuing node knows about the actor and the call.
 #[derive(Debug, Clone)]
 pub struct IssueRequest<'a> {
-    /// This node — becomes `iss`.
+    /// This node - becomes `iss`.
     pub local_node_id: &'a str,
     pub user_id: &'a str,
-    /// Owner node — becomes `aud`.
+    /// Owner node - becomes `aud`.
     pub owner_node_id: &'a str,
     pub org_id: &'a str,
     pub workspace_id: &'a str,
@@ -505,7 +505,7 @@ pub fn issue(request: &IssueRequest<'_>) -> Result<SessionAssertion, AssertionEr
 #[derive(Debug, Clone)]
 pub struct VerifyInput<'a> {
     /// Authenticated peer of the mesh connection this arrived on. `iss` must
-    /// equal it — this is the channel binding.
+    /// equal it - this is the channel binding.
     pub channel_peer_id: &'a str,
     pub local_node_id: &'a str,
     /// The exact bytes the assertion is supposed to cover.
@@ -618,8 +618,8 @@ fn rfc3339_ms(unix_ms: u64) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// Burn a `jti`. First use succeeds; every repeat — including one after a
-/// restart, which is the whole reason this is a table and not a cache — fails
+/// Burn a `jti`. First use succeeds; every repeat - including one after a
+/// restart, which is the whole reason this is a table and not a cache - fails
 /// with `Replay`.
 ///
 /// Expired rows are swept in the same call: the index on `expires_at` makes it
@@ -658,7 +658,7 @@ pub fn consume_jti(db: &DbPool, jti: &str, exp_unix_ms: u64) -> Result<(), Asser
 /// The actor's authorization inputs on THIS node, condensed into one value.
 ///
 /// It covers the org role and its permission list plus the workspace
-/// membership role — exactly the inputs every Code Studio gate reads. Two
+/// membership role - exactly the inputs every Code Studio gate reads. Two
 /// nodes that agree on those produce the same string; a divergence (a
 /// revocation that has not finished syncing, most often) produces a different
 /// one and forces the owner node to re-resolve before it acts.
@@ -697,7 +697,7 @@ fn revision_of(org: &OrgContext, workspace_id: &str, role: Option<WorkspaceRole>
 
 /// What the actor may hold on this workspace, resolved from live local state.
 ///
-/// This is the RBAC matrix of §9.2 read through `Capability::minimum_role` —
+/// This is the RBAC matrix of §9.2 read through `Capability::minimum_role` -
 /// the one place that mapping lives. System capabilities are excluded: they
 /// belong to the coordinator, never to an actor, so they must not be claimable
 /// through an assertion.
@@ -732,7 +732,7 @@ pub struct VerifiedAssertion {
     pub session_id: String,
     pub issuer_node_id: String,
     pub op_id: String,
-    /// Capabilities the LOCAL resolution grants — never the claimed list.
+    /// Capabilities the LOCAL resolution grants - never the claimed list.
     pub local_caps: Vec<Capability>,
     /// True when the issuer's revision differed and the claim had to be
     /// re-resolved against local state.
@@ -748,7 +748,7 @@ pub struct VerifiedAssertion {
 /// means re-resolving permissions, and there is no point re-resolving for an
 /// assertion that was never going to be accepted.
 ///
-/// A revision mismatch is not itself fatal — it means the issuer and this node
+/// A revision mismatch is not itself fatal - it means the issuer and this node
 /// disagree, so this node re-resolves from its own database and refuses only
 /// when the local answer does not cover what the assertion claims. That is what
 /// makes a role revoked elsewhere land: the claim survives, the local resolution
@@ -770,7 +770,7 @@ pub fn verify(
 
     // The claim is measured against the LOCAL resolution unconditionally, not
     // only when the revisions disagree. Matching revisions imply matching sets
-    // — both sides run this same function over the same inputs — so the check
+    // - both sides run this same function over the same inputs - so the check
     // is free in the common case, and it means a peer cannot claim a capability
     // by reporting a revision that happens to agree.
     let granted: HashSet<&str> = local_caps.iter().map(|c| c.slug()).collect();
@@ -941,7 +941,7 @@ mod tests {
         }
     }
 
-    /// §12.2 — a stream call is verified through THIS function, so it inherits
+    /// §12.2 - a stream call is verified through THIS function, so it inherits
     /// the channel binding, the persistent `jti` and the lifetime ceiling. What
     /// it adds is the binding to its own parameters: an assertion minted to
     /// read one stream cannot be re-aimed at another person's session, because
@@ -1013,7 +1013,7 @@ mod tests {
     }
 
     /// A replayed `jti` is refused, and STAYS refused once the pool has been
-    /// closed and reopened — the point of storing it instead of caching it.
+    /// closed and reopened - the point of storing it instead of caching it.
     #[test]
     fn replayed_jti_is_rejected_before_and_after_restart() {
         let f = fixture();
@@ -1026,7 +1026,7 @@ mod tests {
         ));
 
         // The "restart": close every handle to the database and open the same
-        // FILE again. `_dir` stays bound so the directory outlives the reopen —
+        // FILE again. `_dir` stays bound so the directory outlives the reopen -
         // dropping it here would silently give the test a brand new database
         // and prove nothing.
         let Fixture {
@@ -1091,7 +1091,7 @@ mod tests {
             Err(AssertionError::LifetimeTooLong { .. })
         ));
 
-        // And a peer that mints one anyway — signature and all — is refused on
+        // And a peer that mints one anyway - signature and all - is refused on
         // arrival, not trusted to have respected the ceiling.
         let payload = b"payload".to_vec();
         let mut assertion = mint(&f, &payload, &[Capability::FsRead], 30_000);
@@ -1205,7 +1205,7 @@ mod tests {
 
     /// A workspace owned by node B, driven from node A: two separate databases,
     /// the same synced registry rows. The assertion minted against A's view of
-    /// the actor has to verify against B's — and stop verifying the moment B's
+    /// the actor has to verify against B's - and stop verifying the moment B's
     /// view says the actor lost the role.
     #[test]
     fn workspace_on_node_b_is_driven_from_node_a() {
@@ -1243,7 +1243,7 @@ mod tests {
         assert!(verified.local_caps.contains(&Capability::GitPush));
         assert!(!verified.revalidated);
 
-        // The membership is taken away on B only — the revocation has not made
+        // The membership is taken away on B only - the revocation has not made
         // it back to A yet, so A would still happily mint the same claim.
         {
             let conn = pool_b.write().expect("db");

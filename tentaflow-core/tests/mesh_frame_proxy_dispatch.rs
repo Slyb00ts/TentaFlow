@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/mesh_frame_proxy_dispatch.rs
-// Purpose: F1b P3.C-1 — wire-level dispatch tests for frame proxy mesh
+// Purpose: F1b P3.C-1 - wire-level dispatch tests for frame proxy mesh
 //          frames. Two real IrohMeshManager instances exchange CBOR-encoded
 //          FrameProxyRequest / FrameProxyResponse payloads over a uni
 //          stream and we assert the receiving side emits the matching
@@ -69,7 +69,7 @@ fn loopback_addr_of(mgr: &IrohMeshManager) -> std::net::SocketAddr {
 
 /// Mutually trust both managers. `node_id` is the Ed25519 hex (64 chars),
 /// but `add_trusted_key` validates a full 128-char Ed25519+X25519 hex
-/// blob — so we fetch each peer's combined `public_key_hex` and feed
+/// blob - so we fetch each peer's combined `public_key_hex` and feed
 /// that. Once both sides record the trust, the pre-trust gate in
 /// `handle_mesh_uni` will let our 0x45 / 0x46 frames through.
 fn trust_each_other(sec_a: &MeshSecurity, sec_b: &MeshSecurity, id_a: &str, id_b: &str) {

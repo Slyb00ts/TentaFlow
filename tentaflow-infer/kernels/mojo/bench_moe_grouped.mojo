@@ -1,4 +1,4 @@
-# ===== File: bench_moe_grouped.mojo — grouped expert GEMM at decode widths =====
+# ===== File: bench_moe_grouped.mojo - grouped expert GEMM at decode widths =====
 # A decode batch routes eight lanes into roughly eighteen distinct experts, so a
 # grouped tile owns three or four rows of a tile built for sixty-four. This times
 # the wide and the narrow tile on that exact shape and reports achieved weight
@@ -87,7 +87,7 @@ def _run(ctx: DeviceContext, K: Int, N: Int, TILES: Int, SEL: Int) raises:
     w64 = Float64(perf_counter_ns() - t0) / Float64(ITERS)
 
     # llama.cpp's shape for the same work: one block per (row-block, selection),
-    # the expert read from ids on device, no staging and no grouping — the
+    # the expert read from ids on device, no staging and no grouping - the
     # duplicate expert reads are left to the cache.
     var xh = ctx.enqueue_create_buffer[DType.float16](SEL * K)
     var yg = ctx.enqueue_create_buffer[DType.float16](SEL * N)

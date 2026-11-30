@@ -301,7 +301,7 @@ test('a Camunda document is read first, imported as a draft with its placeholder
 
   // Binding an implementation clears the marker; the banner counts one less.
   await page.locator('.fb-canvas .fb-node[data-node-id="Task_Charge"]').click();
-  await expect(page.locator('[data-unbound-notice]')).toHaveAttribute('message', /Not bound yet — imported from Camunda: delegateExpression:\$\{chargeBean\}/);
+  await expect(page.locator('[data-unbound-notice]')).toHaveAttribute('message', /Not bound yet - imported from Camunda: delegateExpression:\$\{chargeBean\}/);
   const options = await page.locator('tf-select[data-process="implementation"] select option:not([disabled])').evaluateAll((list) => list.map((option) => option.value));
   expect(options).toEqual(['flow', 'tool', 'block', 'agent'].filter((value) => options.includes(value)));
   expect(options).not.toContain('unbound');

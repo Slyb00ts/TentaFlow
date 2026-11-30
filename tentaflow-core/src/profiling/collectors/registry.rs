@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/registry.rs — Discovery and lookup of available ProfileCollectors.
+// File: collectors/registry.rs - Discovery and lookup of available ProfileCollectors.
 // =============================================================================
 
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl CollectorRegistry {
         // NVIDIA Nsight Systems (kernels, API calls, NVTX, GPU metrics).
         r.register(Arc::new(super::NvidiaNsysCollector::new()));
         // Linux no-priv collectors (CPU/RAM/Disk/Power/GPU util via vendor CLIs).
-        // Cross-compile target nie ma plikow linux/* — moduly sa cfg-gated do
+        // Cross-compile target nie ma plikow linux/* - moduly sa cfg-gated do
         // target_os="linux" w mod.rs, wiec rejestracje musza byc tak samo gated.
         #[cfg(target_os = "linux")]
         {

@@ -22,7 +22,7 @@ pub use identity::*;
 // Init
 // =============================================================================
 
-/// Inicjalizacja modulu — ustawia panic hook dla lepszych bledow w console.
+/// Inicjalizacja modulu - ustawia panic hook dla lepszych bledow w console.
 /// Wolane raz po zaladowaniu .wasm w przegladarce.
 #[wasm_bindgen(start)]
 pub fn wasm_main() {
@@ -31,7 +31,7 @@ pub fn wasm_main() {
 }
 
 /// Wersja schematu protokolu. MUSI byc zgodna ze `tentaflow_protocol::SCHEMA_VERSION`
-/// po stronie serwera — handshake sprawdza match, mismatch = reject connection.
+/// po stronie serwera - handshake sprawdza match, mismatch = reject connection.
 #[wasm_bindgen(js_name = SCHEMA_VERSION)]
 pub fn schema_version() -> u16 {
     PROTOCOL_SCHEMA_VERSION
@@ -104,7 +104,7 @@ pub fn encode_envelope_direct(
 /// Przepina gotowy frame na Routing::Forward do wskazanego wezla (64-znakowy
 /// hex Ed25519 node id). Jedna funkcja zamiast wariantu Forward w kazdym
 /// encoderze: klient buduje frame jak zwykle i opcjonalnie go adresuje.
-/// Serwer (wezel dashboardu) mintuje asercje i przekazuje body przez mesh —
+/// Serwer (wezel dashboardu) mintuje asercje i przekazuje body przez mesh -
 /// klient nie niesie zadnego materialu kryptograficznego.
 #[wasm_bindgen(js_name = envelopeSetForward)]
 pub fn envelope_set_forward(frame: &[u8], target_node_hex: &str) -> Result<Vec<u8>, JsError> {
@@ -151,7 +151,7 @@ impl EnvelopeView {
         self.target_node_id.clone()
     }
 
-    /// CBOR-zakodowany MessageBody — przekazac do `decodeMessageBody()`.
+    /// CBOR-zakodowany MessageBody - przekazac do `decodeMessageBody()`.
     #[wasm_bindgen(getter)]
     pub fn body(&self) -> Vec<u8> {
         self.body.clone()
@@ -276,9 +276,9 @@ pub fn encode_body_with_bytes(
 
 // ---- Mesh read-only views (FAZA 1a) ----
 
-// ---- Sync baseline-adopt admin (FAZA C krok 3 — donor list/start/status/clear) ----
+// ---- Sync baseline-adopt admin (FAZA C krok 3 - donor list/start/status/clear) ----
 
-// ---- Mesh write ops (FAZA 1b — pairing/trust/connect/command/network-config) ----
+// ---- Mesh write ops (FAZA 1b - pairing/trust/connect/command/network-config) ----
 
 // ---- Catalog + aliasy ----
 
@@ -295,7 +295,7 @@ pub fn encode_body_with_bytes(
 // ---- Multi-instance: katalog pakietow + operacje na instancjach ----
 
 // =============================================================================
-// Addon permissions + OAuth (migracja 38) — encodery request variantow
+// Addon permissions + OAuth (migracja 38) - encodery request variantow
 // =============================================================================
 
 // ---- Audit log screen (Admin only) -------------------------------------
@@ -306,31 +306,31 @@ pub fn encode_body_with_bytes(
 
 // ----- M2 replication (SUM/tentabus/PLAN-M2.md §1f) -----
 
-// ----- Field policies (SUM/tentabus/POLITYKI-POL.md — F0) -----
+// ----- Field policies (SUM/tentabus/POLITYKI-POL.md - F0) -----
 
 // ----- Schema registry (SUM/tentabus/PLAN-F3.md §6) -----
 
 // -----------------------------------------------------------------------------
-// Storage admin (Ustawienia → Magazyn danych) — MessageBody::StorageAdminBody.
+// Storage admin (Ustawienia → Magazyn danych) - MessageBody::StorageAdminBody.
 // -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
-// Events browser (Zarzadzanie -> Zdarzenia) — MessageBody::EventsBody.
+// Events browser (Zarzadzanie -> Zdarzenia) - MessageBody::EventsBody.
 //
 // The browse filter is all-optional with a nested keyset cursor, so it crosses
 // the boundary as a JSON object (the RoleCatalog precedent) instead of a dozen
 // positional `Option<_>` parameters. `origins` keeps its three states apart:
-// an absent/null key is NO constraint, an empty array matches NOTHING — the UI
+// an absent/null key is NO constraint, an empty array matches NOTHING - the UI
 // with every chip switched off must not be read as "show everything".
 // -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
-// TF→ONNX model conversion (deploy wizard step, ROADMAP Z11) —
+// TF→ONNX model conversion (deploy wizard step, ROADMAP Z11) -
 // MessageBody::ModelConversionBody.
 // -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
-// Node environment identity + config-bundle pull (ROADMAP Z12) —
+// Node environment identity + config-bundle pull (ROADMAP Z12) -
 // MessageBody::EnvironmentPromotionBody.
 // -----------------------------------------------------------------------------
 
@@ -340,7 +340,7 @@ pub fn encode_body_with_bytes(
 
 // --- Flows ----------------------------------------------------------------
 
-// --- Services (Krok N2 — packed in `MessageBody::ServiceBody`) -----------
+// --- Services (Krok N2 - packed in `MessageBody::ServiceBody`) -----------
 
 // --- Prompts --------------------------------------------------------------
 
@@ -366,7 +366,7 @@ fn set(obj: &js_sys::Object, key: &str, value: JsValue) {
     let _ = js_sys::Reflect::set(obj, &key.into(), &value);
 }
 
-/// Project a RAW canonical LiDAR frame (36-byte LE header + packed f32 body — the
+/// Project a RAW canonical LiDAR frame (36-byte LE header + packed f32 body - the
 /// bytes carried verbatim in a `StreamFrame.data` push) into the JS shape the
 /// dashboard LiDAR consumer (L3a freshness) and the wgpu renderer (L4) expect.
 /// The frame is parsed via the single source-of-truth header decoder
@@ -387,7 +387,7 @@ fn lidar_frame_to_js(bytes: &[u8]) -> JsValue {
     // A frame is only "present" if the FULL declared body is actually here. An
     // unknown layout / overflowing `point_count` (`body_len() == None`) or a
     // short read (buffer ends before the declared frame) is treated as NO frame
-    // rather than fabricating a clamped, mismatched cloud — `pointCount` must
+    // rather than fabricating a clamped, mismatched cloud - `pointCount` must
     // always equal `points.length / layout`. Attacker-controlled bytes can only
     // reach the `{hasFrame:false}` path here; no `unwrap`/panic.
     let Some(body_len) = header.body_len() else {
@@ -440,7 +440,7 @@ fn lidar_frame_to_js(bytes: &[u8]) -> JsValue {
     set(&obj, "hostSendUs", (header.host_send_us as f64).into());
     // World-space XYZ as a Float32Array (what the renderer uploads). We build a
     // Rust `Vec<f32>` first and hand it over with a SINGLE bulk `Float32Array::from`
-    // copy — per-element `set_index` across the wasm/JS boundary was the dominant
+    // copy - per-element `set_index` across the wasm/JS boundary was the dominant
     // decode cost. For the packed-i16 grid layout we reconstruct world meters here
     // (`idx * resolution + origin`); for the f32 layouts the body is copied as-is.
     let floats: Vec<f32> = if header.layout == tentaflow_sdk_spec::LIDAR_LAYOUT_XYZ_I16_PLANAR {
@@ -492,7 +492,7 @@ pub fn decode_lidar_frame(bytes: &[u8]) -> JsValue {
 }
 
 // =============================================================================
-// Testy native — wolaja pure-Rust inner functions (bez wasm-bindgen JS shimow).
+// Testy native - wolaja pure-Rust inner functions (bez wasm-bindgen JS shimow).
 // Testy WASM-specyficzne (wasm-bindgen-test) doda sie pozniej gdy w CI bedziemy
 // mieli wasm-pack test runner.
 // =============================================================================
@@ -550,7 +550,7 @@ mod tests {
 }
 
 // =============================================================================
-// UI Channel CBOR (Faza 6 Krok 4) — `MessageBody::UiChannelCbor(Vec<u8>)`.
+// UI Channel CBOR (Faza 6 Krok 4) - `MessageBody::UiChannelCbor(Vec<u8>)`.
 // The CBOR bytes are opaque to the outer MessageBody; the browser JS codec encodes
 // the UiPayload as CBOR itself and wraps it in this variant for transport.
 // =============================================================================
@@ -790,7 +790,7 @@ pub fn decode_ui_payload(cbor_bytes: &[u8]) -> Result<JsValue, JsError> {
             set(&obj, "addonId", s.addon_id.into());
             set(&obj, "panelId", s.panel_id.into());
             set(&obj, "panelEpoch", s.panel_epoch.clone().into());
-            // Layout Component decoded directly to JS — no re-encode round-trip
+            // Layout Component decoded directly to JS - no re-encode round-trip
             set(
                 &obj,
                 "layout",
@@ -803,7 +803,7 @@ pub fn decode_ui_payload(cbor_bytes: &[u8]) -> Result<JsValue, JsError> {
                 // Emit the full slot policy so the JS SlotManager can apply
                 // default-state/visibility/cache rules and so addon-app can
                 // detect overlay slots (modal/drawer) and skip the static
-                // container — id alone makes every slot look like main content.
+                // container - id alone makes every slot look like main content.
                 set(&s_obj, "semantics", slot.semantics.as_str().into());
                 set(
                     &s_obj,
@@ -1040,7 +1040,7 @@ fn random_16_bytes() -> [u8; 16] {
 }
 
 // =============================================================================
-// Component CBOR decoder — converts Component wire bytes to the JS shape
+// Component CBOR decoder - converts Component wire bytes to the JS shape
 // expected by ComponentRenderer: { tag, id, fields, handlers, bind, a11y,
 // visibility, test_id }.
 // =============================================================================
@@ -1218,7 +1218,7 @@ fn extract_inline_name(wire: &str) -> Option<&str> {
 }
 
 /// Decode a Value::Map using a known InlineMeta to produce FieldMap format:
-/// JS Array of `[u8_key, value]` pairs — same shape as Component.fields.
+/// JS Array of `[u8_key, value]` pairs - same shape as Component.fields.
 /// Renderers access fields via `ctx.readField(item, integerKey)`.
 fn inline_value_to_js(
     entries: &[(
@@ -1306,7 +1306,7 @@ fn value_to_js_with_wire(
                 .iter()
                 .any(|(k, _)| matches!(k, Value::U64(_) | Value::I64(_))) =>
         {
-            // Integer-keyed map — try inline struct resolution via wire type context
+            // Integer-keyed map - try inline struct resolution via wire type context
             if let Some(inline_name) = extract_inline_name(wire) {
                 if let Some(meta) = inline_meta_by_name(inline_name) {
                     return inline_value_to_js(entries, meta);
@@ -1341,7 +1341,7 @@ fn component_to_js(
     set(&obj, "tag", c.tag.clone().into());
     set(&obj, "id", c.id.clone().into());
 
-    // fields: Array<[u8, Value]> — use schema-aware conversion so inline
+    // fields: Array<[u8, Value]> - use schema-aware conversion so inline
     // structs within fields get text keys instead of integer keys.
     let comp_meta = component_meta_for_tag(c.tag);
     let fields_arr = js_sys::Array::new();
@@ -1437,7 +1437,7 @@ fn value_to_js(v: &tentaflow_sdk_spec::protocol::value::Value) -> Result<JsValue
                 }
                 Ok(obj.into())
             } else {
-                // Integer-keyed map without wire-type context — fallback to
+                // Integer-keyed map without wire-type context - fallback to
                 // numeric string keys. Context-aware decoding via
                 // value_to_js_with_wire handles inline structs properly.
                 let obj = js_sys::Object::new();
@@ -1927,12 +1927,12 @@ fn bind_ref_to_js(br: &tentaflow_sdk_spec::protocol::ui::bind::BindRef) -> Resul
 // arrays/maps of structs take a JSON string parsed via serde (same pattern as
 // encode_benchmark_save_request); simple fields are explicit parameters.
 // i64 fields (ActivityList.before_id) cross the JS boundary as Option<String>
-// and are parsed here — JS numbers cannot represent the full i64 range.
+// and are parsed here - JS numbers cannot represent the full i64 range.
 
 // ----- Project Studio F2: tests, runs, tasks, generation, notifications -----
 // Multi-field mutating requests (CaseSave, RunCreate, TaskSave, ...) take ONE
 // snake_case JSON string deserialized straight into the enum variant via its
-// external tag — serde enforces field types and applies #[serde(default)], so
+// external tag - serde enforces field types and applies #[serde(default)], so
 // the wasm signature never drifts from the protocol. Simple requests keep
 // explicit parameters like the F1 section above.
 
@@ -1982,47 +1982,47 @@ impl ProjectStudioSha256 {
 // MlProjectCreateFromProject, MlLinkAttach, MlLinkUpdate, ProjectExportStart,
 // ProjectImportApply) take ONE snake_case JSON string parsed by serde; simple
 // requests keep explicit parameters. Every F4 response decodes through the
-// generic ProjectStudio path — none of them carries raw bytes (the export
+// generic ProjectStudio path - none of them carries raw bytes (the export
 // archive is fetched over a signed URL, not the binary protocol).
 
 // =============================================================================
-// Code Studio — workspace'y, czlonkowie, sesje robocze.
+// Code Studio - workspace'y, czlonkowie, sesje robocze.
 //
 // Kazdy wariant ma wlasny, typowany enkoder: argumenty przechodza przez granice
 // JS -> WASM jako konkretne typy, a rama idzie na drut jako CBOR
 // (`MessageBody::CodeStudioBody`). Jedyne pole podawane jako JSON to lista
-// czlonkow w kreatorze — dokladnie tak samo jak `members_json` w Project Studio,
+// czlonkow w kreatorze - dokladnie tak samo jak `members_json` w Project Studio,
 // bo wasm-bindgen nie przenosi `Vec<struct>` bez recznego mostu.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
-// Code Studio — session surface: filesystem, git broker, patch review, timeline,
+// Code Studio - session surface: filesystem, git broker, patch review, timeline,
 // operations, approvals and grants, runs, exec and terminal, settings, index.
 //
 // Every request here crosses as ONE snake_case JSON string parsed straight into
 // the enum variant through serde's external tag. That is the Project Studio F2
 // policy (`encode_project_studio_json_request`) and it is the right one for this
 // family: fields are append-only with `#[serde(default)]`, so a later field
-// needs no change on this side of the bridge, and serde — not a hand-kept
-// argument list — enforces the types.
+// needs no change on this side of the bridge, and serde - not a hand-kept
+// argument list - enforces the types.
 // -----------------------------------------------------------------------------
 
 // =============================================================================
-// TentaQuant — the quantum lab app (`MessageBody::TentaQuantBody`). Requests
+// TentaQuant - the quantum lab app (`MessageBody::TentaQuantBody`). Requests
 // are built from a JSON object of their fields, same as TentaNas: the module
 // passes the payload it already holds, the enum is deserialized from
 // `{ variant: fields }`, and a new variant needs no hand-written encoder.
-// Every request but `LabList` carries `instance_id` — the laboratory it means —
+// Every request but `LabList` carries `instance_id` - the laboratory it means -
 // because the package is multi-instance.
 //
 // `FileUploadChunkRequest` is the one exception: its `bytes` are a Uint8Array,
 // which has no place in a JSON object, so it takes typed arguments.
 // =============================================================================
 
-// TentaVM — the virtualization app (`MessageBody::TentaVmBody`). Every request
+// TentaVM - the virtualization app (`MessageBody::TentaVmBody`). Every request
 // is built from a JSON object of its fields, same as TentaNas: the dashboard
 // passes the payload it already holds, the enum is deserialized from
 // `{ variant: fields }`, and new variants need no hand-written encoder.
-// `instance_id` is a REQUIRED field of every request — a dashboard that omits
+// `instance_id` is a REQUIRED field of every request - a dashboard that omits
 // it fails here instead of addressing the wrong environment.
 // =============================================================================

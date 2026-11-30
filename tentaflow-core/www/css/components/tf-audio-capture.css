@@ -1,6 +1,6 @@
 /* =============================================================================
    File: components/tf-audio-capture.css
-   Description: Default look of the AudioCapture (0x0612) SDK component — a mic
+   Description: Default look of the AudioCapture (0x0612) SDK component - a mic
    button framed by pulsing rings and two mirrored waveforms whose amplitude is
    driven by the live RMS level (`--tf-audio-capture-level`). Emitted by
    specialized-audio-capture-renderer.js. Generic (no per-addon scope); colors
@@ -105,7 +105,7 @@
   to { transform: scaleY(1); }
 }
 
-/* Docked variant — horizontal strip for recording docks: compact mic on the
+/* Docked variant - horizontal strip for recording docks: compact mic on the
    left, ONE waveform to the right, no idle label (status only when set). */
 .tf-audio-capture--docked {
   flex-direction: row;

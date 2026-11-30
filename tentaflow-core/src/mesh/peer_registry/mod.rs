@@ -1,4 +1,4 @@
-// === File: peer_registry/mod.rs — sharded peer registry, public API and re-exports ===
+// === File: peer_registry/mod.rs - sharded peer registry, public API and re-exports ===
 
 pub mod delta;
 pub mod entry;
@@ -38,7 +38,7 @@ pub enum HintKind {
 
 /// Sharded, in-memory peer registry. Authoritative for transient peer state
 /// (connection, hints, last heartbeat). Persistence is wired in PR5 via
-/// `set_persistence` — every dirtying mutator schedules a debounced
+/// `set_persistence` - every dirtying mutator schedules a debounced
 /// PersistOp on the channel, the writer task batches and commits.
 pub struct PeerRegistry {
     shards: Box<[Shard]>,
@@ -73,7 +73,7 @@ impl PeerRegistry {
     /// runtime startup right after `new()`. Every subsequent mutator that
     /// flips `dirty` will fire-and-forget a PersistOp into `tx`.
     pub fn set_persistence(&self, tx: mpsc::Sender<PersistOp>) {
-        // Ignore if already set — runtimes that re-init keep the first sender.
+        // Ignore if already set - runtimes that re-init keep the first sender.
         let _ = self.persist_tx.set(tx);
     }
 
@@ -85,7 +85,7 @@ impl PeerRegistry {
 
     /// Build the CBOR-free snapshot used by the persistence writer. Reads the
     /// current entry under a short read lock; callers must already hold an
-    /// arc. Returns `None` when `pubkey` is unknown — peer_persisted.pubkey
+    /// arc. Returns `None` when `pubkey` is unknown - peer_persisted.pubkey
     /// is NOT NULL, so we skip the UpsertEntry op until pairing/hello fills
     /// it in.
     fn snapshot_for_persist(g: &PeerEntry) -> Option<PeerPersistSnapshot> {
@@ -163,7 +163,7 @@ impl PeerRegistry {
         // The DB gate is `persisted_ver > existing`. Pairing writes wall-clock
         // versions (~1.79e12) via next_persisted_ver; a registry entry hydrated
         // from such a row carries a counter in that domain, and a plain
-        // counter bump (16k) could NEVER beat it again — heartbeats and hints
+        // counter bump (16k) could NEVER beat it again - heartbeats and hints
         // would be silently dropped until restart. Floor every bump at
         // wall-clock ms so both writers live in one monotonic domain.
         let now_ms = std::time::SystemTime::now()
@@ -182,12 +182,12 @@ impl PeerRegistry {
         } else {
             tracing::debug!(
                 node_id = %hex::encode(g.node_id),
-                "peer_registry: skipping UpsertEntry — pubkey not yet known"
+                "peer_registry: skipping UpsertEntry - pubkey not yet known"
             );
             if persist_hints {
                 tracing::debug!(
                     node_id = %hex::encode(g.node_id),
-                    "peer_registry: skipping hints — parent row not persistable yet"
+                    "peer_registry: skipping hints - parent row not persistable yet"
                 );
             }
         }
@@ -203,7 +203,7 @@ impl PeerRegistry {
     }
 
     fn emit(&self, delta: PeerDelta) {
-        // broadcast::send fails only when there are zero receivers — that is
+        // broadcast::send fails only when there are zero receivers - that is
         // fine, we drop the event silently.
         let _ = self.bus.send(delta);
     }
@@ -230,7 +230,7 @@ impl PeerRegistry {
         // Slow path: insert.
         let mut w = shard.map.write();
         if let Some(arc) = w.get(&id).cloned() {
-            // Lost the race — fall back to merge.
+            // Lost the race - fall back to merge.
             drop(w);
             let mut g = arc.write();
             if !g.hints.merge(hints) {
@@ -256,7 +256,7 @@ impl PeerRegistry {
     /// istniejacy wpis nietkniety (w szczegolnosci NIE nadpisuje
     /// `TransportHints` na default). Uzywane przez peer_store gdy chce tylko
     /// upewnic sie ze entry istnieje przed wywolaniem state-machine
-    /// trigger'a (set_quic_connected, set_status itd.) — bez tego kazde takie
+    /// trigger'a (set_quic_connected, set_status itd.) - bez tego kazde takie
     /// wywolanie kasowalo realne hints zlozone wczesniej przez gossip /
     /// mesh_topology bootstrap, przez co ReconnectManager nie mial adresow do
     /// dialu i peer utykal w Connecting.
@@ -285,7 +285,7 @@ impl PeerRegistry {
         }
         let new_tag = ConnectionStateTag::from(&g.conn);
 
-        // Bucket heartbeats to 30s wall-clock windows for persistence — at most
+        // Bucket heartbeats to 30s wall-clock windows for persistence - at most
         // one DB write per peer per bucket, keeping the SQLite WAL quiet.
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -301,7 +301,7 @@ impl PeerRegistry {
             // last_seen_ms is the bucketed wall clock; persist via the writer.
             // We bypass `persist_entry`'s snapshot helper here so we can use
             // the freshly-computed bucket without reading Instant→wall again.
-            // Skip the write entirely when pubkey is unknown — see snapshot_for_persist.
+            // Skip the write entirely when pubkey is unknown - see snapshot_for_persist.
             if self.persist_tx.get().is_some() {
                 let pubkey_bytes: Option<Vec<u8>> = g.pubkey.as_ref().map(|pk| pk.to_vec());
                 if let Some(pubkey_vec) = pubkey_bytes {
@@ -491,7 +491,7 @@ impl PeerRegistry {
     /// Install or replace the long-term identity public key for a peer.
     /// First successful call unlocks the persistence writer (see
     /// `snapshot_for_persist`); subsequent calls only persist when the
-    /// bytes actually change. No-op if the entry does not exist — callers
+    /// bytes actually change. No-op if the entry does not exist - callers
     /// must `upsert_discovered` first.
     pub fn set_pubkey(&self, id: &NodeId, pubkey: Arc<[u8]>) -> PeerOutcome {
         let Some(arc) = self.get_arc(id) else {
@@ -713,7 +713,7 @@ impl PeerRegistry {
             entry.trust = match row.trust_state {
                 v if v == crate::db::repository::TRUST_TRUSTED => TrustState::Trusted,
                 v if v == crate::db::repository::TRUST_PENDING_PAIRING => {
-                    // pin_hash is unknown here — pending pairings live in a
+                    // pin_hash is unknown here - pending pairings live in a
                     // separate table; fall back to Discovered for safety.
                     TrustState::Discovered
                 }

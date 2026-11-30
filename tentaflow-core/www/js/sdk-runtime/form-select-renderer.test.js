@@ -196,7 +196,7 @@ test('Select option pick re-emits change with { value, kind } SelectValue', () =
   const paths = [];
   el.addEventListener('change', (e) => { got.push(e.detail); paths.push(e.__tfBoundEdits[0].path); });
   pick(el, 'tstr:b');
-  // Exactly one SDK event — the raw serialized-string event must be blocked.
+  // Exactly one SDK event - the raw serialized-string event must be blocked.
   assertEq(got, [{ value: 'b', kind: 'tstr' }]);
   // Tagged as a user edit of the bound path, so the dispatcher can apply it.
   assertEq(paths, [PATH('sel')]);
@@ -310,7 +310,7 @@ test('Select groups render <optgroup> with labels + grouped options', () => {
   assertEq(opts.length, 2);
   assertEq(opts[0].value, 'tstr:a');
   assertEq(opts[1].value, 'tstr:c');
-  // Group label headers must survive in the inner native <select> — tf-select
+  // Group label headers must survive in the inner native <select> - tf-select
   // previously flattened <optgroup> on mount, dropping the labels from the UI.
   const innerGroups = el.querySelectorAll('select optgroup');
   assertEq(innerGroups.length, 2);
@@ -369,7 +369,7 @@ test('Select disabled BindRef sets disabled attr + disables inner select', () =>
   }))));
   assertEq(el.hasAttribute('disabled'), true);
   assertEq(el.querySelector('select').disabled, true);
-  // Flip off — re-enabled reactively.
+  // Flip off - re-enabled reactively.
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('lock'), op: { kind: 'set', value: false } }],
@@ -617,7 +617,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

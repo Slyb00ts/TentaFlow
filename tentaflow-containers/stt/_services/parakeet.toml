@@ -1,10 +1,10 @@
-# Manifest serwisu NVIDIA NeMo Parakeet — szybki ASR.
+# Manifest serwisu NVIDIA NeMo Parakeet - szybki ASR.
 
 [engine]
 id = "parakeet"
 category = "stt"
 name = "Parakeet"
-description_pl = "Szybki ASR od NVIDIA (NeMo). Niska latencja, dobra jakosc dla angielskiego."
+description_pl = "Szybki ASR od NVIDIA (NeMo). Niska latencja, dobra jakość dla angielskiego."
 description_en = "NVIDIA's fast ASR (NeMo). Low latency, good quality for English."
 homepage = "https://github.com/NVIDIA/NeMo"
 license = "Apache-2.0"

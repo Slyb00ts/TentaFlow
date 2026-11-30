@@ -1,4 +1,4 @@
-// ===== File: rawbytes.rs — reconstruct a token's raw output bytes from its vocab piece =====
+// ===== File: rawbytes.rs - reconstruct a token's raw output bytes from its vocab piece =====
 // Shared by the streaming detokenizer (incomplete-UTF-8 detection) and the
 // grammar byte table (constrained decoding). A token's raw bytes are what it
 // contributes to the output stream, recovered from the vocab piece according

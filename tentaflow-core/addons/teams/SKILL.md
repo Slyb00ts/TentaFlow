@@ -18,9 +18,9 @@ TOON examples:
 - `#MISSING@teams.send_message|to=jan|message=?`
 
 Parameters:
-- **to*** — user email or channel ID
-- **message*** — message content
-- **channel_id** — channel ID (optional, for channel posts)
+- **to*** - user email or channel ID
+- **message*** - message content
+- **channel_id** - channel ID (optional, for channel posts)
 
 ### teams.list_messages
 Get recent messages from a chat or channel.
@@ -35,8 +35,8 @@ TOON examples:
 - `@teams.list_messages|chat_id=19:abc...|limit=50`
 
 Parameters:
-- **chat_id*** — chat or channel ID
-- **limit** — number of messages (default: 20)
+- **chat_id*** - chat or channel ID
+- **limit** - number of messages (default: 20)
 
 ### teams.list_chats
 List user's active chats.
@@ -62,7 +62,7 @@ TOON examples:
 - `@teams.list_channels|team_id=abc-123`
 
 Parameters:
-- **team_id*** — team ID
+- **team_id*** - team ID
 
 ### teams.get_calendar
 Get calendar events and meetings.
@@ -76,7 +76,7 @@ TOON examples:
 - `@teams.get_calendar|days=3`
 
 Parameters:
-- **days** — number of days ahead (default: 7)
+- **days** - number of days ahead (default: 7)
 
 ### teams.list_files
 List files from OneDrive/SharePoint.
@@ -90,7 +90,7 @@ TOON examples:
 - `@teams.list_files|path=/Projects/Alpha`
 
 Parameters:
-- **path** — file path (default: root)
+- **path** - file path (default: root)
 
 ### teams.join_meeting
 Join a Teams meeting as a bot.
@@ -103,7 +103,7 @@ TOON examples:
 - `@teams.join_meeting|meeting_id=abc-123`
 
 Parameters:
-- **meeting_id*** — meeting ID
+- **meeting_id*** - meeting ID
 
 ### teams.get_meeting_notes
 Get meeting notes and transcription.
@@ -117,7 +117,7 @@ TOON examples:
 - `@teams.get_meeting_notes|meeting_id=abc-123`
 
 Parameters:
-- **meeting_id*** — meeting ID
+- **meeting_id*** - meeting ID
 
 ## Scenarios
 

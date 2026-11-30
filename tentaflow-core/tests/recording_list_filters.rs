@@ -1,8 +1,8 @@
-// ============ tests/recording_list_filters.rs — recordings-browser search SQL ============
+// ============ tests/recording_list_filters.rs - recordings-browser search SQL ============
 //
 // Proves the server-side filters added to `list_recordings` for the
 // recordings browser search: date range (`created_from`/`created_to` over
-// `created_at`), case-insensitive plate substring, and ADR substring — each in
+// `created_at`), case-insensitive plate substring, and ADR substring - each in
 // isolation and composed. The plate/ADR columns are the ones the per-vehicle
 // event recorder writes at finalize; here we insert rows directly to drive the
 // SQL without standing up the recorder.
@@ -165,7 +165,7 @@ fn filters_compose_with_and() {
 }
 
 /// A LIKE metacharacter in the query is matched LITERALLY (escaped), not as a
-/// wildcard — a plate containing a real `%` is found, and `%` alone does not
+/// wildcard - a plate containing a real `%` is found, and `%` alone does not
 /// match every row.
 #[test]
 fn plate_like_metacharacters_are_escaped() {

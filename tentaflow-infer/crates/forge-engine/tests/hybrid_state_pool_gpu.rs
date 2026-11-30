@@ -2858,7 +2858,7 @@ fn server_mtp_k3_eos_w_zaakceptowanym_prefiksie_zachowuje_reuse() -> TestResult<
     };
     let vocab = oracle_model.weights.descriptor.params.vocab_size;
     // Scenariusz wymaga draftu K3, z którego model przyjmie co najmniej dwa
-    // tokeny — a to zależy od CHECKPOINTU, nie od poprawności silnika: prompt
+    // tokeny - a to zależy od CHECKPOINTU, nie od poprawności silnika: prompt
     // jest losowy, więc na jednych wagach trafia od razu, a na innych nie.
     // Szukamy więc promptu spełniającego założenie zamiast zakładać, że
     // pierwszy trafi.

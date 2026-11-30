@@ -2,7 +2,7 @@
 // File: tests/e2e/services-direct-http.spec.js
 // Description: UI smoke after the QUIC-sidecar → direct-http migration. Confirms
 //              the Services screen and the engine catalog still render and that
-//              the deploy wizard opens — i.e. the manifest/transport changes did
+//              the deploy wizard opens - i.e. the manifest/transport changes did
 //              not break the deploy surface. A real container deploy is verified
 //              separately (heavy: image build + GPU), this guards the UI path.
 // =============================================================================
@@ -23,7 +23,7 @@ let proc;
 
 test.beforeAll(async () => {
   if (!binaryExists()) {
-    test.skip(true, 'tentaflow binary not built — run cargo build');
+    test.skip(true, 'tentaflow binary not built - run cargo build');
   }
   proc = startBinary({ port: PORT, db: DB });
   await waitForServer(PORT);
@@ -34,7 +34,7 @@ test.afterAll(async () => {
   await new Promise((r) => setTimeout(r, 1500));
 });
 
-test.describe('Services — direct-http migration smoke', () => {
+test.describe('Services - direct-http migration smoke', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page, { port: PORT });
   });
@@ -62,7 +62,7 @@ test.describe('Services — direct-http migration smoke', () => {
   test('engine catalog lists deployable engines', async ({ page }) => {
     await openLocalCatalog(page);
     // The catalog renders one tile per manifest engine (vllm, whisper, ...).
-    // At least one deployable engine must surface — proof the manifests still
+    // At least one deployable engine must surface - proof the manifests still
     // parse after the transport flip to direct-http.
     await expect(page.locator('.catalog-card[data-engine-id]').first()).toBeVisible({ timeout: 15000 });
   });

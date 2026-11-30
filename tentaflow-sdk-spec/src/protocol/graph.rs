@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/graph.rs — graph storage host-function ABI payloads (RAG 0.2)
+// File: protocol/graph.rs - graph storage host-function ABI payloads (RAG 0.2)
 // Purpose: single source of truth for the CBOR request/response structs of the
 // seven `graph_*_v1` host functions backing the embedded CozoDB graph engine
 // (services/graph). Shared verbatim by the core host (decode input / encode
@@ -16,7 +16,7 @@ use super::vector_query::FieldValue;
 // Shared shapes
 // -----------------------------------------------------------------------------
 
-/// Provenance of an extracted node/edge — links the graph fact back to its
+/// Provenance of an extracted node/edge - links the graph fact back to its
 /// source chunk/document so Etap 1 citation can resolve a node to a page span.
 /// Every field is optional on the wire: a hand-authored fact may carry only a
 /// `doc_id`, a high-confidence extractor may fill the whole struct.
@@ -99,7 +99,7 @@ pub struct GraphUpsertNodeOutput {
 // graph_upsert_edge_v1
 // -----------------------------------------------------------------------------
 
-/// Input for `graph_upsert_edge_v1` — a directed `src -[rel]-> dst` edge with a
+/// Input for `graph_upsert_edge_v1` - a directed `src -[rel]-> dst` edge with a
 /// weight (default 1.0 when absent), a property bag and optional provenance.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -215,7 +215,7 @@ pub struct GraphRankedNode {
     pub score: f64,
 }
 
-/// Output of `graph_pagerank_v1` — top-N nodes, highest score first.
+/// Output of `graph_pagerank_v1` - top-N nodes, highest score first.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct GraphPagerankOutput {
@@ -256,7 +256,7 @@ pub struct GraphPprInput {
     pub iterations: Option<u32>,
 }
 
-/// Output of `graph_ppr_v1` — top-N nodes by personalized score.
+/// Output of `graph_ppr_v1` - top-N nodes by personalized score.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct GraphPprOutput {

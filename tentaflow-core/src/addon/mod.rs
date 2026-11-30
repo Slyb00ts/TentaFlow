@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/mod.rs
-// Opis: Centralny modul systemu addonow WASM — eksporty publiczne, AddonManager
+// Opis: Centralny modul systemu addonow WASM - eksporty publiczne, AddonManager
 //       zarzadzajacy cyklem zycia addonow, instancjami i eventami.
 // =============================================================================
 
@@ -60,28 +60,28 @@ use permissions::PermissionChecker;
 /// 200M po obserwacji ze legit-rozmiarowe addony (TentaVision z 14 panelami
 /// + AccessMatrix + StepProgress + Charts) potrzebuja >50M na samo on_start.
 /// Pojedyncza intra-procesowa instrukcja WASM to nanosekundy, wiec 200M ~=
-/// 0.5–2 sek scisle limitu CPU per wywolanie — wciaz tanio dla DoS-guard.
+/// 0.5–2 sek scisle limitu CPU per wywolanie - wciaz tanio dla DoS-guard.
 const DEFAULT_FUEL_LIMIT: u64 = 200_000_000;
 
 /// Domyslny budzet paliwa na pojedynczy service-tick (gdy manifest nie ustawia
-/// `tick_fuel_budget`). 50M — fuel to NIE jest glowny anti-hang (tym jest
+/// `tick_fuel_budget`). 50M - fuel to NIE jest glowny anti-hang (tym jest
 /// `tick_timeout_ms` przez epoch watchdog); fuel-out tylko przerywa biezacy tick
 /// i refueluje nastepny. Realna praca per-tick (np. dekodowanie ~32k punktow
 /// LiDAR, parsowanie, krypto) latwo przekracza dawne 5M i trapowala CICHO (bez
-/// panic-hooka). 50M to ~kilka ms — wciaz mocno ograniczone dla 200ms ticka.
+/// panic-hooka). 50M to ~kilka ms - wciaz mocno ograniczone dla 200ms ticka.
 const DEFAULT_TICK_FUEL_BUDGET: u64 = 50_000_000;
 
 /// Domyslny limit pamieci WASM w bajtach (256 MB)
 const DEFAULT_MEMORY_LIMIT_BYTES: usize = 256 * 1024 * 1024;
 
 /// Kod ABI on_request: odpowiedz nie zmiescila sie w buforze wyjsciowym.
-/// Guest musi wtedy wpisac wymagany rozmiar (u32 LE) do out_len_ptr — host
+/// Guest musi wtedy wpisac wymagany rozmiar (u32 LE) do out_len_ptr - host
 /// dealokuje stary bufor, alokuje wymagany i powtarza on_request (ograniczone
 /// proby). Lustro `ABI_OUTPUT_BUFFER_TOO_SMALL` z addon-sdk. Kod 2 zostaje
 /// ogolnym bledem guesta (bez retry).
 const ABI_OUTPUT_BUFFER_TOO_SMALL: i32 = 3;
 
-/// Twardy limit rozmiaru odpowiedzi z on_request (8 MB) — spójny z limitem
+/// Twardy limit rozmiaru odpowiedzi z on_request (8 MB) - spójny z limitem
 /// host function `service_call` (PayloadKind::ServiceCall).
 const MAX_ON_REQUEST_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -89,12 +89,12 @@ const MAX_ON_REQUEST_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 /// pierwsze + retry po OUTPUT_BUFFER_TOO_SMALL. Kolejny overflow = blad.
 const MAX_ON_REQUEST_ATTEMPTS: u32 = 3;
 
-/// Poczatkowy bufor wyjsciowy on_request — retry podnosi go do rozmiaru
+/// Poczatkowy bufor wyjsciowy on_request - retry podnosi go do rozmiaru
 /// wymaganego przez guesta, wiec to soft default, nie limit.
 const INITIAL_OUTPUT_CAP: i32 = 65536;
 
 // =============================================================================
-// AddonManifest — parsowany z manifest.toml
+// AddonManifest - parsowany z manifest.toml
 // =============================================================================
 
 /// Manifest addonu odczytany z manifest.toml. Mapuje kanoniczny format
@@ -125,18 +125,18 @@ pub struct AddonManifest {
     /// Narzedzia LLM (tool calling) z [[tool]]
     #[serde(default)]
     pub tools: Vec<ManifestTool>,
-    /// Granularne uprawnienia addona z [[permission]] — jedyne zrodlo prawdy.
+    /// Granularne uprawnienia addona z [[permission]] - jedyne zrodlo prawdy.
     #[serde(default)]
     pub declared_permissions: Vec<AddonDeclaredPermission>,
     /// Reguly sieciowe TCP/UDP z [[network_rule]]
     #[serde(default)]
     pub network_rules: Vec<ManifestNetworkRule>,
-    /// Reguly disambiguation — rozstrzyganie niejednoznacznych zapytan
+    /// Reguly disambiguation - rozstrzyganie niejednoznacznych zapytan
     #[serde(default)]
     pub disambiguation: Vec<DisambiguationRule>,
     /// Wymagania zasobow deklarowane w sekcji [resources]
     pub resources: Option<ResourceRequirements>,
-    /// Sekcja [visibility] — ograniczenia widocznosci addona w GUI
+    /// Sekcja [visibility] - ograniczenia widocznosci addona w GUI
     #[serde(default)]
     pub visibility: Option<AddonVisibilitySection>,
     /// Deklaracje providerow OAuth z [[oauth_provider]]
@@ -146,21 +146,21 @@ pub struct AddonManifest {
     pub license: Option<String>,
     /// Flaga widocznosci w katalogu "Available apps" (default true w lifecycle).
     pub show_in_catalog: Option<bool>,
-    /// Sekcja [service] — gdy obecna, addon dziala w trybie ciaglym: po
+    /// Sekcja [service] - gdy obecna, addon dziala w trybie ciaglym: po
     /// `start_addon` AddonManager spawnuje dedykowany tokio task ktory wola
     /// `on_tick(timestamp_ms)` co `tick_interval_ms`. Stop_addon anuluje task.
     /// `None` = klasyczny tryb request/response + event-driven (bez tickow).
     #[serde(default)]
     pub service: Option<AddonServiceSection>,
-    /// Sekcja [application] — gdy obecna, addon rejestruje sie jako aplikacja
+    /// Sekcja [application] - gdy obecna, addon rejestruje sie jako aplikacja
     /// widoczna w glownym menu GUI (osobno od katalogu addonow). User klika
     /// ikone w menu → GUI ladowuje route'a i renderuje UI panel addonu.
     /// `None` = addon tylko jako tool/flow block, bez wlasnego UI launchera.
     /// (Native apps: the tile routes to `native.routes[0]` instead of the
-    /// CBOR panel renderer — resolved by the apps-list handler.)
+    /// CBOR panel renderer - resolved by the apps-list handler.)
     #[serde(default)]
     pub application: Option<AddonApplicationSection>,
-    /// Sekcja [native] — obecna wtedy i tylko wtedy, gdy runtime = "native"
+    /// Sekcja [native] - obecna wtedy i tylko wtedy, gdy runtime = "native"
     /// (app-platform: aplikacja wkompilowana w core, bez bundle'a WASM).
     #[serde(default)]
     pub native: Option<AddonNativeSection>,
@@ -170,11 +170,11 @@ pub struct AddonManifest {
     /// Deklaracje zaleznosci od silnikow serwisowych z `[[uses_service]]`.
     #[serde(default)]
     pub uses_services: Vec<UsesServiceDecl>,
-    /// Sekcja [storage] — deklaracja KV i SQL storage. Domyslnie `None` =
+    /// Sekcja [storage] - deklaracja KV i SQL storage. Domyslnie `None` =
     /// KV wlaczony, SQL wylaczony (zachowanie istniejacych addonow przed F1a).
     #[serde(default)]
     pub storage: Option<manifest::StorageConfig>,
-    /// Lista deklaracji aliasow AI z `[[alias]]` — przy install tworzone w
+    /// Lista deklaracji aliasow AI z `[[alias]]` - przy install tworzone w
     /// globalnej tabeli `model_aliases`.
     #[serde(default)]
     pub aliases: Vec<manifest::AliasSpec>,
@@ -188,13 +188,13 @@ pub struct AddonManifest {
     pub vector_namespaces: Vec<manifest::VectorNamespaceSpec>,
     /// Deklaracje kolekcji grafowych z `[[graph_collection]]` (CozoDB,
     /// services/graph). Addon MUSI zadeklarować kolekcję, żeby `graph_*` host-fn
-    /// jej dotknęły — blokuje ad-hoc kolekcje w runtime.
+    /// jej dotknęły - blokuje ad-hoc kolekcje w runtime.
     #[serde(default)]
     pub graph_collections: Vec<manifest::GraphCollectionSpec>,
-    /// Szablony Flow z `[[flow_template]]` — opt-in install do flow-engine.
+    /// Szablony Flow z `[[flow_template]]` - opt-in install do flow-engine.
     #[serde(default)]
     pub flow_templates: Vec<manifest::FlowTemplateSpec>,
-    /// Flow silnika flow_engine z `[[engine_flow]]` — rejestrowane przy install
+    /// Flow silnika flow_engine z `[[engine_flow]]` - rejestrowane przy install
     /// instancji jako published model o unikalnej-per-instancję nazwie
     /// (`{addon_id}:{id}`). Addon wyzwala je JAKO MODEL (RAG E2.0).
     #[serde(default)]
@@ -203,42 +203,42 @@ pub struct AddonManifest {
     /// weryfikowana w F1c packaging tools.
     #[serde(default)]
     pub ui_components: Vec<manifest::UiComponentSpec>,
-    /// Sekcja [gpu] — informacyjne wskazowki o wymaganiach GPU.
+    /// Sekcja [gpu] - informacyjne wskazowki o wymaganiach GPU.
     #[serde(default)]
     pub gpu: Option<manifest::GpuInfo>,
     /// Wymagana wersja SDK (`addon.sdk_version`) jako semver range,
     /// np. `">=0.2.0"`. Walidowane przez `manifest::validate_manifest_extensions`.
     #[serde(default)]
     pub sdk_version: Option<String>,
-    /// Deklaracje `[[uses_alias]]` — consumer-side dostep do aliasow innych
+    /// Deklaracje `[[uses_alias]]` - consumer-side dostep do aliasow innych
     /// addonow (F1a §6.6 v0.6.0 Chunk C).
     #[serde(default)]
     pub uses_aliases: Vec<manifest::UsesAliasSpec>,
-    /// Deklaracje `[[uses_model]]` — consumer-side dostep do konkretnych
+    /// Deklaracje `[[uses_model]]` - consumer-side dostep do konkretnych
     /// modeli (free-form `model_id`, bez FK).
     #[serde(default)]
     pub uses_models: Vec<manifest::UsesModelSpec>,
-    /// Sekcja `[publisher]` — Ed25519 public key + label wydawcy. Wymagana
+    /// Sekcja `[publisher]` - Ed25519 public key + label wydawcy. Wymagana
     /// gdy addon deklaruje `[[ui_component]]` (signatures verify). Klucz musi
     /// byc obecny w `trusted_publishers` (DB v26) zeby install przeszedl.
     #[serde(default)]
     pub publisher: Option<manifest::PublisherInfo>,
-    /// Sekcja `[runtime]` — per-addon override dla flow_runtime concurrency
+    /// Sekcja `[runtime]` - per-addon override dla flow_runtime concurrency
     /// cap i service_call rate-limit. Pusta sekcja / brak sekcji = defaults.
     #[serde(default)]
     pub runtime_overrides: Option<manifest::RuntimeSection>,
-    /// Sekcja `[robot]` — universal robot capability descriptor. Present only on
+    /// Sekcja `[robot]` - universal robot capability descriptor. Present only on
     /// robot-control addons (e.g. go2). The cross-node `RobotControl` receiver
     /// resolves the owning addon by this block and reads `[robot.safety]`.
     #[serde(default)]
     pub robot: Option<RobotManifestSection>,
-    /// `[[install_step]]` — app steps the install wizard runs after the
+    /// `[[install_step]]` - app steps the install wizard runs after the
     /// instance exists (native packages only; see `install_steps`).
     #[serde(default)]
     pub install_steps: Vec<install_steps::InstallStepSpec>,
 }
 
-/// `[robot]` manifest section — marks an addon as a robot controller and carries
+/// `[robot]` manifest section - marks an addon as a robot controller and carries
 /// the movement safety envelope the cross-node control receiver enforces. Only
 /// the fields the receiver needs are modeled; the Robots-app discovery fields
 /// (capabilities, connection params) are not parsed here.
@@ -251,13 +251,13 @@ pub struct RobotManifestSection {
     /// Robot kind ("quadruped", "drone", ...). Informational for the receiver.
     #[serde(default)]
     pub kind: Option<String>,
-    /// Movement safety envelope — the receiver clamps commanded velocity to
+    /// Movement safety envelope - the receiver clamps commanded velocity to
     /// `max_linear_mps`. Absent → fall back to the protocol ceiling.
     #[serde(default)]
     pub safety: Option<RobotSafetySection>,
 }
 
-/// `[robot.safety]` — the velocity ceiling the controller enforces.
+/// `[robot.safety]` - the velocity ceiling the controller enforces.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RobotSafetySection {
     /// Max commanded linear velocity (normalized -1..1). The cross-node receiver
@@ -270,7 +270,7 @@ pub struct RobotSafetySection {
     pub require_estop_clear: Option<bool>,
 }
 
-/// `[application]` manifest section — registers the addon as a user-facing
+/// `[application]` manifest section - registers the addon as a user-facing
 /// application in the "My applications" launcher. The addon must render
 /// `entry_panel` via `ui_render` so the host can serve it when the user
 /// clicks the tile.
@@ -289,7 +289,7 @@ pub struct AddonApplicationSection {
     /// Sort order in "My applications" (lower = higher). Default 100.
     #[serde(default = "default_app_sort_order")]
     pub sort_order: i32,
-    /// i18n key for the tile title — native apps localize the launcher via
+    /// i18n key for the tile title - native apps localize the launcher via
     /// www/i18n; the frontend prefers the key and falls back to `title`.
     #[serde(default)]
     pub title_key: Option<String>,
@@ -323,7 +323,7 @@ impl AddonManifest {
     }
 }
 
-/// `[native]` manifest section — required when `[addon].runtime = "native"`.
+/// `[native]` manifest section - required when `[addon].runtime = "native"`.
 /// Native packages reuse the whole addon platform (catalog, instances,
 /// permission matrix, visibility) but are compiled into core.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -332,7 +332,7 @@ pub struct AddonNativeSection {
     #[serde(default)]
     pub singleton: bool,
     /// Frontend Router screen ids owned by this app (an app may register more
-    /// than one screen — e.g. meeting + meeting-live).
+    /// than one screen - e.g. meeting + meeting-live).
     pub routes: Vec<String>,
     /// SQLite file name for per-instance content, created by `native_init`
     /// under the instance data dir. `None` = the app keeps no own database.
@@ -381,7 +381,7 @@ impl AddonNativeSection {
             }
         }
         if let Some(db) = &self.db_file {
-            // The file lands inside the instance data dir — a separator or a
+            // The file lands inside the instance data dir - a separator or a
             // parent hop would escape the containment the platform guarantees.
             if db.is_empty()
                 || db.len() > 128
@@ -407,7 +407,7 @@ impl AddonNativeSection {
     }
 }
 
-/// `[[uses_app]]` — declared dependency on another app package. The consumer
+/// `[[uses_app]]` - declared dependency on another app package. The consumer
 /// must degrade gracefully (`AppUnavailable`) when the target is disabled or
 /// uninstalled; the uninstall dialog lists dependents from these declarations.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -417,7 +417,7 @@ pub struct UsesAppDecl {
     pub optional: bool,
 }
 
-/// `[[uses_service]]` — declared dependency on a deployable service engine
+/// `[[uses_service]]` - declared dependency on a deployable service engine
 /// from the Services catalog (e.g. Meeting Bot needs the `teams-bot` engine).
 /// Installing the app does not deploy the engine; a missing deployment shows
 /// as `AppUnavailable` with a "deploy the engine" pointer in app details.
@@ -472,7 +472,7 @@ impl AddonApplicationSection {
     }
 }
 
-/// Sekcja [service] manifestu — deklaracja trybu ciaglego addonu.
+/// Sekcja [service] manifestu - deklaracja trybu ciaglego addonu.
 /// Wymagane dla addonow ktore musza pracowac 24/7 (analiza wideo z kamer,
 /// monitoring sieci, background sync) zamiast czekac na request/event.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -488,21 +488,21 @@ pub struct AddonServiceSection {
     pub tick_interval_ms: Option<u64>,
     /// Budzet paliwa na pojedynczy tick. `None` = `DEFAULT_TICK_FUEL_BUDGET`.
     /// Fuel to NIE jest glowny anti-hang (tym jest `tick_timeout_ms` przez
-    /// epoch watchdog) — fuel-out tylko przerywa BIEZACY tick i refueluje
+    /// epoch watchdog) - fuel-out tylko przerywa BIEZACY tick i refueluje
     /// nastepny, wiec moze byc hojny. Domyslnie 50M, bo realna praca per-tick
     /// (dekodowanie danych/parsowanie/krypto) latwo przekracza kilka M, a
     /// fuel-out trapuje BEZ panic-hooka (cichy, mylacy crash).
     #[serde(default)]
     pub tick_fuel_budget: Option<u64>,
     /// Hard deadline na pojedynczy tick w ms. Watchdog thread po wygasnieciu
-    /// wola `engine.increment_epoch()` — guest dostaje trap nawet jesli paliwo
+    /// wola `engine.increment_epoch()` - guest dostaje trap nawet jesli paliwo
     /// jeszcze jest (np. addon zablokowany w host_function long-poll).
     /// `None` = brak deadline, wystarczy fuel limit.
     #[serde(default)]
     pub tick_timeout_ms: Option<u64>,
 }
 
-/// Sekcja [visibility] manifestu — kontrola widocznosci addona w GUI.
+/// Sekcja [visibility] manifestu - kontrola widocznosci addona w GUI.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AddonVisibilitySection {
     #[serde(default)]
@@ -558,7 +558,7 @@ pub struct ResourceRequirements {
     pub fuel_limit: Option<u64>,
 }
 
-/// Definicja narzedzia w sekcji [[tool]] — id, display_name, opis + lista
+/// Definicja narzedzia w sekcji [[tool]] - id, display_name, opis + lista
 /// parametrow z [[tool.parameter]]. `parameters_schema` jest skladane do
 /// JSON Schema przez parser (tool_dispatch/host functions wymagaja tej formy).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -567,7 +567,7 @@ pub struct ManifestTool {
     pub name: String,
     /// Opis widoczny dla LLM
     pub description: String,
-    /// JSON Schema zbudowany z parametrow — host functions uzywaja go bezposrednio
+    /// JSON Schema zbudowany z parametrow - host functions uzywaja go bezposrednio
     pub parameters_schema: serde_json::Value,
     /// Opcjonalny schemat wyniku
     pub return_schema: Option<serde_json::Value>,
@@ -577,14 +577,14 @@ pub struct ManifestTool {
     ///
     /// Tylko takie narzedzie wolno uruchomic rownolegle z innym wywolaniem tej
     /// samej tury. Domyslnie `false`, bo dla dowolnego addonu nie da sie tego
-    /// zalozyc — `notes.create` wywolane piec razy naraz to piec notatek w
+    /// zalozyc - `notes.create` wywolane piec razy naraz to piec notatek w
     /// nieokreslonej kolejnosci. Deklaruje autor addonu, ktory jako jedyny wie,
     /// co jego narzedzie robi.
     #[serde(default)]
     pub read_only: bool,
 }
 
-/// Parametr narzedzia z [[tool.parameter]] — skladany do `parameters_schema`.
+/// Parametr narzedzia z [[tool.parameter]] - skladany do `parameters_schema`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ManifestToolParameter {
     pub name: String,
@@ -596,7 +596,7 @@ pub struct ManifestToolParameter {
     pub required: bool,
 }
 
-/// Regula disambiguation — rozstrzyganie niejednoznacznych zapytan
+/// Regula disambiguation - rozstrzyganie niejednoznacznych zapytan
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DisambiguationRule {
     pub trigger: Vec<String>,
@@ -636,7 +636,7 @@ pub struct AddonDeclaredPermission {
     /// Poziom ryzyka uprawnienia: "low"|"medium"|"high"|"critical"
     #[serde(default = "default_risk")]
     pub risk: String,
-    /// i18n key for the permission name — native apps localize the matrix
+    /// i18n key for the permission name - native apps localize the matrix
     /// through www/i18n (5-locale parity); WASM addons keep literal strings.
     #[serde(default)]
     pub display_name_key: Option<String>,
@@ -655,7 +655,7 @@ fn default_perm_grant() -> String {
 }
 
 // =============================================================================
-// ToolDefinition — opis narzedzia dla LLM
+// ToolDefinition - opis narzedzia dla LLM
 // =============================================================================
 
 /// Definicja narzedzia zarejestrowanego przez addon (dla LLM function calling)
@@ -663,7 +663,7 @@ fn default_perm_grant() -> String {
 pub struct ToolDefinition {
     pub addon_id: String,
     /// Pakiet, z ktorego pochodzi instancja `addon_id`. Instancja nazywa sie
-    /// `{package_id}-{8 hex}`, wiec sam `addon_id` jest per-instalacja losowy —
+    /// `{package_id}-{8 hex}`, wiec sam `addon_id` jest per-instalacja losowy -
     /// allowlista agenta moze dzieki temu wskazac pakiet zamiast instancji.
     pub package_id: String,
     pub tool_name: String,
@@ -679,10 +679,10 @@ pub struct ToolDefinition {
 }
 
 // =============================================================================
-// AddonState — stan przechowywany w Wasmtime Store
+// AddonState - stan przechowywany w Wasmtime Store
 // =============================================================================
 
-/// §2.5 — provenance of the CALL currently running on a pooled worker.
+/// §2.5 - provenance of the CALL currently running on a pooled worker.
 ///
 /// Workers are reused between callers, so this is rewritten PER CALL exactly
 /// like `user_id` / `is_system_call` in `take_idle_instance`. A stale value
@@ -691,7 +691,7 @@ pub struct ToolDefinition {
 ///
 /// It answers "what made core re-enter itself through this addon". A tool a
 /// user invoked is `Addon`; the SAME tool fired by the Admin Scheduler is
-/// `Scheduler`, because nobody typed anything — a job did. `actor` names the
+/// `Scheduler`, because nobody typed anything - a job did. `actor` names the
 /// core component behind a non-addon origin (the scheduler job); `None` leaves
 /// the addon instance itself as the actor.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -720,7 +720,7 @@ impl AddonCallProvenance {
         }
     }
 
-    /// An addon acting on its own behalf — the shape of every ordinary tool
+    /// An addon acting on its own behalf - the shape of every ordinary tool
     /// call and of a worker that has not been lent out yet.
     pub fn addon() -> Self {
         Self {
@@ -804,12 +804,12 @@ fn tool_request_json(
     request
 }
 
-/// Stan addonu przechowywany w WASM Store — dostepny z host functions
+/// Stan addonu przechowywany w WASM Store - dostepny z host functions
 pub struct AddonState {
     pub addon_id: String,
     pub instance_id: String,
     pub user_id: Option<String>,
-    /// F2 P1.b — owning organization for this addon instance. Threaded through
+    /// F2 P1.b - owning organization for this addon instance. Threaded through
     /// audit emits and per-org filesystem sandbox paths. `None` for system /
     /// boot starts that pre-date a real org context (treated as `org-default`
     /// by downstream consumers).
@@ -818,21 +818,21 @@ pub struct AddonState {
     pub permissions: Vec<String>,
     pub event_bus: Arc<EventBus>,
     pub permission_checker: Arc<PermissionChecker>,
-    /// Pozostale paliwo (fuel) — do resource limiting
+    /// Pozostale paliwo (fuel) - do resource limiting
     pub fuel_consumed: u64,
-    /// CR-006: Flaga systemowego wywolania — omija sprawdzanie user_id w check_permission
+    /// CR-006: Flaga systemowego wywolania - omija sprawdzanie user_id w check_permission
     pub is_system_call: bool,
-    /// §2.5 — see [`AddonCallProvenance`]. Rewritten per call alongside
+    /// §2.5 - see [`AddonCallProvenance`]. Rewritten per call alongside
     /// `user_id` / `is_system_call`; host functions that re-enter core (llm,
     /// stt, ingest, document parse) stamp the work they start with it.
     pub call_provenance: AddonCallProvenance,
-    /// K2: In-memory rate limiter — unika zapytan COUNT(*) na audit_log
+    /// K2: In-memory rate limiter - unika zapytan COUNT(*) na audit_log
     pub rate_limiter: Option<Arc<rate_limiter::AddonRateLimiter>>,
     /// Menedzer polaczen sieciowych TCP/UDP (proxy dla addonow)
     pub net_manager: Arc<Mutex<host_functions::network::NetworkConnectionManager>>,
     /// Cipher do szyfrowania/deszyfrowania sekretow w settings DB
     pub settings_cipher: Arc<crate::crypto::SettingsCipher>,
-    /// Manifest addonu — potrzebny do walidacji regul sieciowych
+    /// Manifest addonu - potrzebny do walidacji regul sieciowych
     pub manifest: Arc<AddonManifest>,
     /// Limit pamieci WASM w bajtach
     pub memory_limit: usize,
@@ -843,7 +843,7 @@ pub struct AddonState {
     /// Shared cache of raw validated CBOR bytes from `ui_render_cbor`.
     /// `None` in isolated event_bus tests.
     pub ui_panels: Option<Arc<PlRwLock<HashMap<(String, String, String), Vec<u8>>>>>,
-    /// Limiter zasobow wasmi (iOS/Android) — pole uzywane przez Store::limiter()
+    /// Limiter zasobow wasmi (iOS/Android) - pole uzywane przez Store::limiter()
     #[cfg(any(target_os = "ios", target_os = "android"))]
     pub store_limits: wasmi::StoreLimits,
     /// WASI preview1 context for wasmtime (Desktop/Router). Addons compiled
@@ -857,13 +857,13 @@ pub struct AddonState {
 }
 
 impl AddonState {
-    /// Stabilny klucz izolacji storage KV — ODPIĘTY od `instance_id` WASM, więc
+    /// Stabilny klucz izolacji storage KV - ODPIĘTY od `instance_id` WASM, więc
     /// pula wielu wymiennych instancji obsługujących ten sam zakres widzi te same
     /// dane (a restart procesu nie gubi storage, jak działo się gdy kluczem był
     /// losowy uuid instancji). Zakres z manifestu: `org` (współdzielony w
-    /// organizacji — domyślny, np. TentaVision) albo `user` (per użytkownik).
+    /// organizacji - domyślny, np. TentaVision) albo `user` (per użytkownik).
     /// Wartość trafia do kolumny `addon_storage.instance_id` oraz pola
-    /// `instance_id` protokołu storage-proxy — te nazwy pozostają, ale niosą
+    /// `instance_id` protokołu storage-proxy - te nazwy pozostają, ale niosą
     /// teraz klucz zakresu (deterministyczny → poprawny przy replikacji synca).
     pub fn storage_scope_key(&self) -> String {
         let org = self
@@ -885,7 +885,7 @@ impl AddonState {
 }
 
 // =============================================================================
-// AddonInstance — uruchomiona instancja addonu WASM
+// AddonInstance - uruchomiona instancja addonu WASM
 // =============================================================================
 
 /// Pojedyncza uruchomiona instancja addonu WASM
@@ -900,10 +900,10 @@ pub struct AddonInstance {
 }
 
 // =============================================================================
-// AddonManager — centralny manager addonow
+// AddonManager - centralny manager addonow
 // =============================================================================
 
-/// Centralny manager addonow — zarzadza cyklem zycia, instancjami, uprawnieniami i eventami
+/// Centralny manager addonow - zarzadza cyklem zycia, instancjami, uprawnieniami i eventami
 pub struct AddonManager {
     db: DbPool,
     /// Wraps `HashMap<String, Vec<AddonInstance>>` in a `Mutex` (not `RwLock`)
@@ -918,12 +918,12 @@ pub struct AddonManager {
     engine: WasmEngine,
     /// Linker zbudowany RAZ (host-funkcje + WASI) i współdzielony przez wszystkie
     /// instancjacje. Linker jest niezmienny po zbudowaniu, a `instantiate` tylko
-    /// go czyta — dawniej tworzyliśmy go i rejestrowali ~50 host-fn przy KAŻDYM
+    /// go czyta - dawniej tworzyliśmy go i rejestrowali ~50 host-fn przy KAŻDYM
     /// tworzeniu instancji (start_addon / pula / invoke_block).
     linker: WasmLinker<AddonState>,
     permission_checker: Arc<PermissionChecker>,
     settings_cipher: Arc<crate::crypto::SettingsCipher>,
-    /// Skompilowane moduly WASM — cache po addon_id
+    /// Skompilowane moduly WASM - cache po addon_id
     compiled_modules: Arc<PlRwLock<HashMap<String, WasmModule>>>,
     /// Per-account mutex map used to serialize OAuth refresh_token calls.
     oauth_refresh_guard: Arc<oauth_refresh_guard::OAuthRefreshGuard>,
@@ -935,18 +935,18 @@ pub struct AddonManager {
     /// `find_block` po prefiksowanym node_type ("addon.{id}.{name}").
     flow_blocks_registry: Arc<flow_blocks::AddonFlowRegistry>,
     /// Tokens anulujace petle service tasków per instance_id. Stop_addon
-    /// wola `cancel()` na tokenie — tick loop wychodzi po nastepnym
+    /// wola `cancel()` na tokenie - tick loop wychodzi po nastepnym
     /// `select!`, zwalnia uchwyt do instancji.
     service_tasks: Arc<Mutex<HashMap<String, tokio_util::sync::CancellationToken>>>,
     /// Cache of raw validated CBOR bytes from `ui_render_cbor`, keyed by
     /// (user_id, addon_id, slot). Frontend receives CBOR via event bus push.
     ui_panels: Arc<PlRwLock<HashMap<(String, String, String), Vec<u8>>>>,
-    /// Per-instance (addon_id) lock serializing lifecycle ops — uninstall_instance,
-    /// update_instance — and `start_addon` against each other, so a hot update
+    /// Per-instance (addon_id) lock serializing lifecycle ops - uninstall_instance,
+    /// update_instance - and `start_addon` against each other, so a hot update
     /// can't interleave with a concurrent start of the SAME instance. The hot
     /// invoke path (invoke_block/call_tool) intentionally does NOT take this lock;
     /// a call landing inside the brief update swap may transiently fail with
-    /// "tool not found" until re-register completes — acceptable for a hot update
+    /// "tool not found" until re-register completes - acceptable for a hot update
     /// (no corruption), and keeping it lock-free avoids penalizing invocations.
     addon_op_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     /// instance_id'y zarezerwowane dla pętli serwisowej (on_tick). Ścieżki
@@ -954,11 +954,11 @@ pub struct AddonManager {
     /// żeby tick nie kolidował z obsługą żądań (i odwrotnie).
     service_instance_ids: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Liczba ŻYWYCH instancji per addon (idle w puli + wypożyczone). Limit
-    /// wzrostu puli — patrz `pool_cap`. Reset w stop_addon/disable.
+    /// wzrostu puli - patrz `pool_cap`. Reset w stop_addon/disable.
     instance_total: Arc<Mutex<HashMap<String, usize>>>,
     /// Cancels the write-behind state flusher (A2). Spawned once in `new`,
     /// cancelled in `shutdown` so the flusher does its final drain and exits
-    /// cleanly — mirrors how `service_tasks` tokens are cancelled on shutdown.
+    /// cleanly - mirrors how `service_tasks` tokens are cancelled on shutdown.
     state_flusher_shutdown: tokio_util::sync::CancellationToken,
     /// JoinHandle of the spawned flusher task. `await_state_flusher_drain`
     /// awaits it after cancel so graceful shutdown does NOT exit before the
@@ -977,7 +977,7 @@ pub struct AddonManager {
 /// does (`lifecycle::uninstall_instance` aborts before the wipe): the refusal
 /// protects exactly that state (the Elastic Arrays it supervises). Any other
 /// app's failed hook is an error, not a refusal, and its directory is removed
-/// as it always was — keeping it would leave an orphan with no instance row
+/// as it always was - keeping it would leave an orphan with no instance row
 /// and no cleanup path.
 fn remove_data_after_remote_teardown(
     addon_id: &str,
@@ -987,7 +987,7 @@ fn remove_data_after_remote_teardown(
 ) -> bool {
     let mut dir_failed = false;
     if hook_failed && keep_on_refusal {
-        warn!("sync reconcile: '{addon_id}' teardown refused — data directory kept");
+        warn!("sync reconcile: '{addon_id}' teardown refused - data directory kept");
     } else if let Some(dir) = dir {
         native_apps::teardown_status::phase(addon_id, "data_dir");
         if dir.exists() {
@@ -1050,7 +1050,7 @@ impl crate::sync::runtime::AddonSyncReconciler for AddonManager {
 
 /// Returns the subset of `owned` alias names that should be activated on
 /// addon start: every name owned by the addon **except** the ones the
-/// manifest marks with `[gate]`. Pure function — separated out so the
+/// manifest marks with `[gate]`. Pure function - separated out so the
 /// gated-skip invariant is unit-testable without standing up an
 /// AddonManager (and its WASM engine).
 fn pick_aliases_to_activate<'a>(
@@ -1091,7 +1091,7 @@ impl AddonManager {
     pub fn new(db: DbPool, settings_cipher: Arc<crate::crypto::SettingsCipher>) -> Result<Self> {
         let engine = runtime::create_engine()?;
 
-        // Zbuduj Linker raz — host-funkcje + WASI rejestrowane jednokrotnie,
+        // Zbuduj Linker raz - host-funkcje + WASI rejestrowane jednokrotnie,
         // reużywane przy każdym instantiate (anty-narzut na ścieżce tworzenia
         // instancji).
         let mut linker = runtime::create_linker(&engine);
@@ -1103,7 +1103,7 @@ impl AddonManager {
         event_bus::set_global_event_bus(event_bus.clone());
         let permission_checker = Arc::new(PermissionChecker::new(db.clone()));
 
-        // Warm-up cache uprawnien — zaladuj wszystko z DB do cache
+        // Warm-up cache uprawnien - zaladuj wszystko z DB do cache
         permission_checker.refresh_all();
 
         // Uruchom background refresh co 5 minut
@@ -1111,7 +1111,7 @@ impl AddonManager {
 
         // plan-app-platform §7 W6: stash the SAME checker where a native app's
         // lifecycle hooks (only ever handed a `NativeAppContext`, never this
-        // manager) can reach it — `permissions::set_global_permission_checker`'s
+        // manager) can reach it - `permissions::set_global_permission_checker`'s
         // own doc explains why this must be a `Weak`-backed cell overwritten on
         // every call, not a `OnceLock::set`.
         permissions::set_global_permission_checker(&permission_checker);
@@ -1170,18 +1170,18 @@ impl AddonManager {
         self.ui_panels.clone()
     }
 
-    /// Graceful shutdown — wolane z main.rs przed wyjsciem. Bez tego:
+    /// Graceful shutdown - wolane z main.rs przed wyjsciem. Bez tego:
     /// 1) dispatcher event_bus task wisi na `blocking_recv` (cykl
     ///    referencyjny Arc<AddonManager> trzymany przez spawn_blocking),
     /// 2) service tick tasks pętlowicze przez select (token nigdy nie
     ///    cancelled na shutdown), 3) running instances blokują WAL exit.
     ///
-    /// Po `shutdown()` proces moze normalnie wyjsc. Idempotent — wielokrotne
+    /// Po `shutdown()` proces moze normalnie wyjsc. Idempotent - wielokrotne
     /// wolanie OK (np. signal handler + tests cleanup).
     pub fn shutdown(&self) {
         info!("AddonManager: shutdown initiated");
 
-        // 1. Anuluj wszystkie service tick loops — token.cancel() wybudza
+        // 1. Anuluj wszystkie service tick loops - token.cancel() wybudza
         //    `select!` w petli, ktora wychodzi cleanly.
         let task_count = {
             let mut tasks = self.service_tasks.lock();
@@ -1195,19 +1195,19 @@ impl AddonManager {
             info!("AddonManager: anulowano {} service tick loops", task_count);
         }
 
-        // 1b. Cancel the write-behind state flusher — it runs ONE final drain
+        // 1b. Cancel the write-behind state flusher - it runs ONE final drain
         //     of pending durable writes into SQLite before exiting. The drain is
         //     AWAITED separately by `await_state_flusher_drain` (the caller must
         //     run it from an async context) so the process does not exit before
         //     the final flush completes and loses pending durable state.
         self.state_flusher_shutdown.cancel();
 
-        // 2. Zamknij dispatcher event_bus — drop sender, blocking_recv
+        // 2. Zamknij dispatcher event_bus - drop sender, blocking_recv
         //    zwroci None, spawn_blocking task wychodzi. To uwalnia ostatni
         //    Arc<AddonManager> trzymany w tasku.
         self.event_bus.close_dispatcher();
 
-        // 3. Drop wszystkich instances — wasmtime cleanup, net connections
+        // 3. Drop wszystkich instances - wasmtime cleanup, net connections
         //    closed, host functions zaktualizuja audit DB.
         let instance_count = {
             let mut instances = self.instances.lock();
@@ -1226,7 +1226,7 @@ impl AddonManager {
     /// Await the write-behind flusher's final drain after `shutdown()` cancelled
     /// it. Guarantees that, once this returns `Ok`, all durable state dirty at
     /// cancel time has been persisted (or the failure surfaced in logs). Bounded
-    /// by `timeout` so a stuck DB writer can never hang process shutdown — on
+    /// by `timeout` so a stuck DB writer can never hang process shutdown - on
     /// timeout the handle is dropped (the task is detached) and `Err` is
     /// returned. Idempotent: a second call (no handle left) is a no-op `Ok`.
     pub async fn await_state_flusher_drain(&self, timeout: std::time::Duration) -> Result<()> {
@@ -1240,7 +1240,7 @@ impl AddonManager {
                 Err(anyhow::anyhow!("state flusher task join failed: {join_err}"))
             }
             Err(_) => Err(anyhow::anyhow!(
-                "state flusher final drain timed out after {:?} — pending durable writes may be unflushed",
+                "state flusher final drain timed out after {:?} - pending durable writes may be unflushed",
                 timeout
             )),
         }
@@ -1255,7 +1255,7 @@ impl AddonManager {
             .unwrap_or(false)
     }
 
-    /// Zwraca rejestr flow blocks — dispatcher buduje z tego dynamic resolver
+    /// Zwraca rejestr flow blocks - dispatcher buduje z tego dynamic resolver
     /// dla `AdapterRegistry`, GUI handler dla listy bloków serializuje
     /// `list_all_blocks()`.
     pub fn flow_blocks_registry(&self) -> &Arc<flow_blocks::AddonFlowRegistry> {
@@ -1281,7 +1281,7 @@ impl AddonManager {
         info!("AddonManager: router ustawiony dla host functions LLM");
     }
 
-    /// Instaluje addon z podanego katalogu — czyta manifest.toml, waliduje,
+    /// Instaluje addon z podanego katalogu - czyta manifest.toml, waliduje,
     /// rejestruje w DB, kopiuje WASM
     pub fn install_addon(&self, addon_path: &Path) -> Result<()> {
         info!("Instalacja addonu z: {:?}", addon_path);
@@ -1309,7 +1309,7 @@ impl AddonManager {
         self.register_tools_from_manifest(manifest)?;
 
         // Custom flow bloki (jesli addon dostarcza blocks.json obok manifestu).
-        // Brak blocks.json = addon ich nie deklaruje — graceful skip.
+        // Brak blocks.json = addon ich nie deklaruje - graceful skip.
         match flow_blocks::load_blocks_from_addon(&manifest.addon_id, source_dir) {
             Ok(blocks) if !blocks.is_empty() => {
                 let count = blocks.len();
@@ -1328,7 +1328,7 @@ impl AddonManager {
         }
 
         // Aliasy z [[alias]] + consumer-side [[uses_alias]]/[[uses_model]].
-        // Jeden SQLite tx — czesciowa rejestracja rolluje sie czysto.
+        // Jeden SQLite tx - czesciowa rejestracja rolluje sie czysto.
         if !manifest.aliases.is_empty()
             || !manifest.uses_aliases.is_empty()
             || !manifest.uses_models.is_empty()
@@ -1359,7 +1359,7 @@ impl AddonManager {
     /// reconcile hook after a replicated `core.addon_instance` op commits.
     ///
     /// If the package files are not yet in the local store (an uploaded package
-    /// whose blob has not arrived), this logs and skips — the row stays in the DB
+    /// whose blob has not arrived), this logs and skips - the row stays in the DB
     /// and the sync runtime re-reconciles once the package blob lands.
     fn reconcile_synced_addon(&self, addon_id: &str) {
         let addon = match crate::db::repository::get_addon(&self.db, addon_id) {
@@ -1376,7 +1376,7 @@ impl AddonManager {
                 native_apps::teardown_status::begin(addon_id);
                 let mut hook_failed = false;
                 let mut keep_on_refusal = false;
-                // Native apps: run the teardown hook first — the row is gone,
+                // Native apps: run the teardown hook first - the row is gone,
                 // so the package is recovered from the instance-id shape. The
                 // plan is logged for the audit trail (removed vs kept paths).
                 if let Some(pkg) = native_apps::package_of_instance(addon_id) {
@@ -1416,11 +1416,16 @@ impl AddonManager {
                 crate::addon::storage_sql::close_addon_db(org_id, addon_id);
                 crate::addon::app_db::close(addon_id);
                 let dir = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id).ok();
-                remove_data_after_remote_teardown(addon_id, hook_failed, keep_on_refusal, dir.as_deref());
-                // The materializer's cascade purged the matrix rows — drop the
+                remove_data_after_remote_teardown(
+                    addon_id,
+                    hook_failed,
+                    keep_on_refusal,
+                    dir.as_deref(),
+                );
+                // The materializer's cascade purged the matrix rows - drop the
                 // checker's cached (stale-allow) entries for the instance too.
                 self.permission_checker.refresh_addon(addon_id);
-                info!("sync reconcile: addon '{addon_id}' usuniety — odladowano i wyczyszczono");
+                info!("sync reconcile: addon '{addon_id}' usuniety - odladowano i wyczyszczono");
                 return;
             }
             Err(e) => {
@@ -1431,9 +1436,9 @@ impl AddonManager {
         if !addon.is_enabled {
             // Native apps: a disable that reached this node through sync must
             // stop the instance HERE too, not only on the node where the
-            // admin clicked the toggle — otherwise a follower's engine (or
+            // admin clicked the toggle - otherwise a follower's engine (or
             // scheduler, replication runner, ...) keeps running forever. The
-            // row (and its `manifest_json`) is still present — only the flag
+            // row (and its `manifest_json`) is still present - only the flag
             // flipped, unlike the remote-removal branch above which has
             // nothing left to read. Best-effort: a missing/unparseable
             // manifest just skips the notify, same as every other manifest
@@ -1450,7 +1455,7 @@ impl AddonManager {
             self.unregister_addon_runtime(addon_id);
             // A disabled instance is still an installed one: the node that
             // installed it materialized its aliases, limits and migrations right
-            // away, so every other node must too — otherwise the aliases appear
+            // away, so every other node must too - otherwise the aliases appear
             // only where the instance happens to be enabled.
             self.materialize_installed_instance(&addon);
             return;
@@ -1459,9 +1464,9 @@ impl AddonManager {
         if !pkg_dir.join("manifest.toml").exists() {
             // Package bytes not here yet (uploaded package whose blob is still in
             // flight). The sync runtime re-reconciles this instance once the
-            // package blob lands — so this is a transient skip, not a failure.
+            // package blob lands - so this is a transient skip, not a failure.
             tracing::debug!(
-                "sync reconcile addon '{addon_id}': pakiet '{}' v{} jeszcze niedostepny — \
+                "sync reconcile addon '{addon_id}': pakiet '{}' v{} jeszcze niedostepny - \
                  czekam na blob pakietu",
                 addon.package_id,
                 addon.package_version
@@ -1475,16 +1480,16 @@ impl AddonManager {
                 return;
             }
         };
-        // Odladuj przed ponownym zaladowaniem — idempotentny, czysty stan runtime
+        // Odladuj przed ponownym zaladowaniem - idempotentny, czysty stan runtime
         // (np. po zmianie enable albo ponownym reconcile tej samej instancji).
         self.unregister_addon_runtime(addon_id);
-        // Materializacja musi sie udac PRZED rejestracja runtime — inaczej
+        // Materializacja musi sie udac PRZED rejestracja runtime - inaczej
         // zaladowalibysmy enabled addon bez migracji SQL / metadanych / flow.
         if let Err(e) =
             crate::addon::lifecycle::materialize_addon_derived_state(&self.db, &manifest, &pkg_dir)
         {
             warn!(
-                "sync reconcile addon '{addon_id}': blad materializacji stanu — NIE laduje runtime: {e}"
+                "sync reconcile addon '{addon_id}': blad materializacji stanu - NIE laduje runtime: {e}"
             );
             return;
         }
@@ -1496,7 +1501,7 @@ impl AddonManager {
         if manifest.is_native() {
             if let Some(refusal) = native_apps::local_platform_refusal(&addon.package_id) {
                 info!(
-                    "sync reconcile: native '{addon_id}' unsupported na tej platformie ({}) — pomijam init",
+                    "sync reconcile: native '{addon_id}' unsupported na tej platformie ({}) - pomijam init",
                     std::env::consts::OS
                 );
                 native_apps::record_node_status(&self.db, addon_id, "unsupported", &refusal);
@@ -1504,7 +1509,7 @@ impl AddonManager {
             }
             let Some(hooks) = native_apps::hooks_for(&addon.package_id) else {
                 warn!(
-                    "sync reconcile: native '{addon_id}' — brak hookow pakietu '{}' w tym buildzie core",
+                    "sync reconcile: native '{addon_id}' - brak hookow pakietu '{}' w tym buildzie core",
                     addon.package_id
                 );
                 native_apps::record_node_status(
@@ -1546,7 +1551,7 @@ impl AddonManager {
             }
             // Reaches every node this instance replicates to, so a
             // replicated enable runs the hook fleet-wide, not just where the
-            // admin clicked the toggle. `is_enabled` is always true here — the
+            // admin clicked the toggle. `is_enabled` is always true here - the
             // disable case returned above before reaching this branch.
             native_apps::notify_enabled(&self.db, addon_id, &addon.package_id, &manifest, true);
             if let Err(e) =
@@ -1564,7 +1569,7 @@ impl AddonManager {
             return;
         }
         // The reconcile may have rebuilt the permission catalog from a newer
-        // manifest — drop the checker's cached matrix so it re-reads it.
+        // manifest - drop the checker's cached matrix so it re-reads it.
         self.permission_checker.refresh_addon(addon_id);
         info!("sync reconcile: addon '{addon_id}' zsynchronizowany i zaladowany");
     }
@@ -1612,7 +1617,7 @@ impl AddonManager {
     /// drive the manifest install path without spinning up a full WASM
     /// instance. Moving these tests under `src/addon/mod.rs::tests` would
     /// pull in heavy fixtures (DB pool, cipher, runtime) that are already
-    /// owned by the integration layer — the cost outweighs the surface
+    /// owned by the integration layer - the cost outweighs the surface
     /// reduction.
     pub fn install_manifest_aliases(&self, manifest: &AddonManifest) -> Result<()> {
         use crate::db::repository::{
@@ -1633,7 +1638,7 @@ impl AddonManager {
             .map_err(|e| anyhow::anyhow!("db write for alias install: {}", e))?;
         let tx = conn.transaction()?;
 
-        // 1b. Consumer whitelist for `restricted` aliases (manager-only — the
+        // 1b. Consumer whitelist for `restricted` aliases (manager-only - the
         //     materializer creates the alias rows, this reconciles who may
         //     consume them). Drop manifest-granted consumers no longer listed;
         //     admin-granted rows (`granted_by_user_id IS NOT NULL`) are kept.
@@ -1725,7 +1730,7 @@ impl AddonManager {
         //    addon_uses_alias rows pointing at this alias and recompute
         //    statuses. Audit every transition as risk_class=A.
         for alias_spec in &manifest.aliases {
-            // Only reconcile when the alias actually exists in this tx —
+            // Only reconcile when the alias actually exists in this tx -
             // gated aliases are still inserted, but stay is_active=0.
             if lookup_alias_visibility_within_tx(&tx, &alias_spec.id)?.is_none() {
                 continue;
@@ -1748,13 +1753,13 @@ impl AddonManager {
         Ok(())
     }
 
-    /// Odinstalowuje addon — usuwa z DB, czysci storage, zatrzymuje instancje
+    /// Odinstalowuje addon - usuwa z DB, czysci storage, zatrzymuje instancje
     pub fn uninstall_addon(&self, addon_id: &str) -> Result<()> {
         info!("Odinstalowanie addonu: {}", addon_id);
         self.unregister_addon_runtime(addon_id);
         lifecycle::uninstall(addon_id, &self.db)?;
         self.event_bus.unsubscribe_all(addon_id);
-        // A2: an uninstalled addon's persisted state must not survive — drop the
+        // A2: an uninstalled addon's persisted state must not survive - drop the
         // RAM shard and purge the SQLite rows. Done after lifecycle teardown so a
         // failed uninstall never strands an addon with no state.
         self.purge_addon_state(addon_id);
@@ -1762,7 +1767,7 @@ impl AddonManager {
         Ok(())
     }
 
-    /// Odinstalowuje INSTANCJE — jak uninstall_addon, ale dodatkowo usuwa
+    /// Odinstalowuje INSTANCJE - jak uninstall_addon, ale dodatkowo usuwa
     /// katalog danych instancji (orgs/<org>/addons/<addon_id>/). Dane instancji
     /// sa jej wlasnoscia i nie powinny zostawac po deinstalacji. Nie rusza
     /// wspoldzielonego store'u pakietow.
@@ -1773,27 +1778,27 @@ impl AddonManager {
         self.unregister_addon_runtime(addon_id);
         lifecycle::uninstall_instance(addon_id, &self.db)?;
         self.event_bus.unsubscribe_all(addon_id);
-        // A2: instance data is its own — drop its RAM shard and purge its rows.
+        // A2: instance data is its own - drop its RAM shard and purge its rows.
         self.purge_addon_state(addon_id);
         info!("Instancja '{}' odinstalowana", addon_id);
         Ok(())
     }
 
     /// A2 uninstall cleanup: drop the in-RAM state shard (any unflushed durable
-    /// writes are intentionally discarded — the addon is being removed) and
+    /// writes are intentionally discarded - the addon is being removed) and
     /// purge its persisted rows from SQLite. Best-effort: a purge failure is
     /// logged, not fatal, so it never blocks uninstall (orphaned rows are inert
     /// and a reinstall under the same id reloads them, which is acceptable).
     fn purge_addon_state(&self, addon_id: &str) {
         let store = state_store::AddonStateStore::global();
         store.drop_addon(addon_id);
-        // L1: the addon is being removed — drop its latest LiDAR frame slot too
+        // L1: the addon is being removed - drop its latest LiDAR frame slot too
         // (keyed by addon_id == robot_id), matching the state shard's
         // best-effort purge-on-uninstall lifecycle above. Like `drop_addon`, this
         // is best-effort: on a force-uninstall while a service tick is still alive,
         // a later `lidar_publish_v1` can transiently recreate the slot (the hub
         // analog of the state store re-resolving a fresh, orphaned shard). It is
-        // bounded — at most one latest-wins frame (≤4 MiB) until the tick dies.
+        // bounded - at most one latest-wins frame (≤4 MiB) until the tick dies.
         crate::services::lidar_hub::LidarStreamHub::global().remove(addon_id);
         crate::services::slam_scene::SlamSceneManager::global().remove(addon_id);
         crate::services::localization::LocalizationEngine::global().remove(addon_id);
@@ -1809,7 +1814,7 @@ impl AddonManager {
     /// Zdejmuje z pamieci managera wszystkie runtime'owe artefakty addonu:
     /// zatrzymuje uruchomione instancje wasm, czysci cache modulu, wyrejestrowuje
     /// toole i flow bloki, invaliduje FlowCache i deaktywuje aliasy. NIE rusza
-    /// DB ani danych — to robi caller (uninstall/update). Wspolne dla
+    /// DB ani danych - to robi caller (uninstall/update). Wspolne dla
     /// uninstall_addon, uninstall_instance i update_instance (hot reload).
     fn unregister_addon_runtime(&self, addon_id: &str) {
         // Zatrzymaj wszystkie instancje wasm tego addonu.
@@ -1827,7 +1832,7 @@ impl AddonManager {
         }
 
         // Usun skompilowany modul z cache (nastepny start skompiluje aktualny
-        // wasm — istotne dla update_instance).
+        // wasm - istotne dla update_instance).
         self.compiled_modules.write().remove(addon_id);
 
         // Usun zarejestrowane narzedzia.
@@ -1835,11 +1840,11 @@ impl AddonManager {
             .write()
             .retain(|t| t.addon_id != addon_id);
 
-        // Usun custom flow bloki — adapter resolver natychmiast przestanie ich
+        // Usun custom flow bloki - adapter resolver natychmiast przestanie ich
         // znajdowac.
         self.flow_blocks_registry.unregister_addon_blocks(addon_id);
 
-        // Invalidate FlowCache — cached `CompiledFlow` moze miec dangling
+        // Invalidate FlowCache - cached `CompiledFlow` moze miec dangling
         // reference do bloku tego addonu, ktory wlasnie znika z resolvera.
         if let Some(router) = self.router.read().clone() {
             if let Some(dispatcher) = router.flow_dispatcher() {
@@ -1847,7 +1852,7 @@ impl AddonManager {
             }
         }
 
-        // Deaktywuj aliasy posiadane przez addon — czytamy owner table wprost
+        // Deaktywuj aliasy posiadane przez addon - czytamy owner table wprost
         // (manifest moze byc juz nieosiagalny). Owner rows zostaja dla audytu.
         self.deactivate_aliases_owned_by_addon(addon_id);
 
@@ -1858,7 +1863,7 @@ impl AddonManager {
 
     /// Instaluje NOWA instancje pakietu z katalogu pod wlasnym addon_id i
     /// rejestruje jej runtime (toole, flow bloki z katalogu pakietu, aliasy).
-    /// Zwraca addon_id utworzonej instancji. Nie startuje jej — start jest
+    /// Zwraca addon_id utworzonej instancji. Nie startuje jej - start jest
     /// osobna akcja (jak przy install_addon).
     pub fn install_instance(
         &self,
@@ -1882,7 +1887,7 @@ impl AddonManager {
         );
         // A new instance is enabled; a service-mode addon (a robot driver) must
         // start ticking now, not at the next process start. A failed start does
-        // not undo the install — boot auto-start and the toggle retry it.
+        // not undo the install - boot auto-start and the toggle retry it.
         if manifest.runs_service() {
             if let Err(e) = self.start_addon(&instance_id, None, None) {
                 warn!("install_instance: start '{}' failed: {}", instance_id, e);
@@ -1925,7 +1930,7 @@ impl AddonManager {
         if current == target_version {
             // Ta sama wersja: pomijamy TYLKO gdy tresc pakietu sie nie zmienila.
             // Bundled addony czesto wypuszczaja zmiany pod tym samym numerem wersji
-            // — wtedy `bundle_hash` w katalogu rozni sie od zapisanego na instancji
+            // - wtedy `bundle_hash` w katalogu rozni sie od zapisanego na instancji
             // i przeladowanie tej samej wersji odswieza manifest (uprawnienia, storage).
             let catalog_hash = crate::db::repository::get_package_bundle_hash(
                 &self.db,
@@ -1937,13 +1942,13 @@ impl AddonManager {
                 crate::db::repository::get_instance_installed_bundle_hash(&self.db, addon_id)?;
             if catalog_hash.is_empty() || catalog_hash == installed_hash {
                 info!(
-                    "Instancja '{}' juz na wersji {} bez zmian tresci — pomijam update",
+                    "Instancja '{}' juz na wersji {} bez zmian tresci - pomijam update",
                     addon_id, target_version
                 );
                 return Ok(());
             }
             info!(
-                "Instancja '{}' v{}: ta sama wersja, zmieniona tresc (bundle_hash) — przeladowuje",
+                "Instancja '{}' v{}: ta sama wersja, zmieniona tresc (bundle_hash) - przeladowuje",
                 addon_id, target_version
             );
         }
@@ -1960,7 +1965,7 @@ impl AddonManager {
             let op = self.addon_op_lock(addon_id);
             let _guard = op.lock();
 
-            // Manifest sprzed update — do rollbacku gdy lifecycle zawiedzie.
+            // Manifest sprzed update - do rollbacku gdy lifecycle zawiedzie.
             let old_manifest = self.load_addon_manifest(addon_id).ok();
             let old_pkg_dir = bundled::package_dir(&package_id, &current);
 
@@ -1970,7 +1975,7 @@ impl AddonManager {
 
             // 2. DB: podbij wersje, zaaplikuj brakujace migracje, zsynchronizuj
             //    metadane i flow templates. Zwraca docelowy manifest. Przy bledzie
-            //    wiersz addons zostaje na starej wersji (migracje leca przed tx) —
+            //    wiersz addons zostaje na starej wersji (migracje leca przed tx) -
             //    re-rejestrujemy stary runtime, zeby instancja nie zostala martwa.
             let updated = match lifecycle::update_instance(&self.db, addon_id, target_version) {
                 Ok(m) => m,
@@ -1988,7 +1993,7 @@ impl AddonManager {
             };
 
             // 3. Zarejestruj runtime z nowej wersji (flow bloki z nowego katalogu
-            //    pakietu). Gdy to zawiedzie, DB jest juz na nowej wersji —
+            //    pakietu). Gdy to zawiedzie, DB jest juz na nowej wersji -
             //    propagujemy blad; kolejny start/boot zarejestruje z DB.
             let pkg_dir = bundled::package_dir(&package_id, target_version);
             self.register_addon_runtime(&updated, &pkg_dir)?;
@@ -2070,7 +2075,7 @@ impl AddonManager {
     /// instantiate → WASI `_start`/`_initialize` → `on_start`. Wspólne dla
     /// `start_addon` (instancja główna/serwisowa) i puli workerów
     /// (`acquire_instance`). `on_start` to inicjalizacja PER-INSTANCJA, więc
-    /// każdy worker przechodzi ją niezależnie — zamierzone (instancje są
+    /// każdy worker przechodzi ją niezależnie - zamierzone (instancje są
     /// wymienne, stan trwały idzie przez scope-keyed storage, nie pamięć WASM).
     #[allow(clippy::too_many_arguments)]
     fn build_ready_instance(
@@ -2081,7 +2086,7 @@ impl AddonManager {
         module: &WasmModule,
         manifest: AddonManifest,
         permissions: Vec<String>,
-        // §2.5 — the provenance of the call this worker is being built FOR.
+        // §2.5 - the provenance of the call this worker is being built FOR.
         call_provenance: AddonCallProvenance,
     ) -> Result<AddonInstance> {
         let rt_id = manifest
@@ -2156,10 +2161,10 @@ impl AddonManager {
             instance.get_typed_func::<(), i32>(&mut store, adapter.export_on_start())
         {
             let result = on_start.call(&mut store, ()).map_err(|e| {
-                anyhow::anyhow!("Blad wywolania {}(): {e}", adapter.export_on_start())
+                anyhow::anyhow!("Błąd wywołania {}(): {e}", adapter.export_on_start())
             })?;
             if result != 0 {
-                bail!("{}() zwrocil blad: {}", adapter.export_on_start(), result);
+                bail!("{}() zwrócił błąd: {}", adapter.export_on_start(), result);
             }
         }
 
@@ -2240,7 +2245,7 @@ impl AddonManager {
             }
         }
 
-        // (3) przy limicie — krótkie oczekiwanie aż ktoś zwróci worker.
+        // (3) przy limicie - krótkie oczekiwanie aż ktoś zwróci worker.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while std::time::Instant::now() < deadline {
             if let Some(inst) =
@@ -2251,7 +2256,7 @@ impl AddonManager {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
 
-        // (4) burst fallback — efemeryczny worker ponad limit (drop przy zwrocie).
+        // (4) burst fallback - efemeryczny worker ponad limit (drop przy zwrocie).
         let inst = self.build_ready_instance(
             addon_id,
             user_id,
@@ -2265,12 +2270,12 @@ impl AddonManager {
     }
 
     /// Bierze wolny, nie-serwisowy worker z puli i ustawia tożsamość wywołania na
-    /// czas wywołania (org zostaje — worker zna swojego najemcę z budowy). `None`
+    /// czas wywołania (org zostaje - worker zna swojego najemcę z budowy). `None`
     /// gdy brak wolnego workera nie-serwisowego.
     ///
     /// Workery są reużywane między wywołaniami różnych principalów, więc tożsamość
     /// decydująca o uprawnieniach (`user_id` + `is_system_call`) MUSI być
-    /// nadpisana PER WYWOŁANIE — inaczej worker zbudowany dla usera mógłby wykonać
+    /// nadpisana PER WYWOŁANIE - inaczej worker zbudowany dla usera mógłby wykonać
     /// system call ze starym user_id (lub odwrotnie), psując decyzję permission.
     /// `system=true` ⇒ `user_id=None` + `is_system_call=true` (ścieżka CR-006);
     /// wywołanie user-facing ⇒ konkretny `user_id` + `is_system_call=false`.
@@ -2282,7 +2287,7 @@ impl AddonManager {
         call_provenance: &AddonCallProvenance,
     ) -> Option<AddonInstance> {
         // Kolejność locków: ZAWSZE instances przed service_instance_ids (ta sama
-        // co w stop_addon) — inaczej groziłoby zakleszczenie.
+        // co w stop_addon) - inaczej groziłoby zakleszczenie.
         let mut map = self.instances.lock();
         let list = map.get_mut(addon_id)?;
         let pos = {
@@ -2293,7 +2298,7 @@ impl AddonManager {
         let state = inst.store.data_mut();
         state.user_id = user_id.clone();
         state.is_system_call = system;
-        // §2.5 — same reason as the two lines above: the worker last served a
+        // §2.5 - same reason as the two lines above: the worker last served a
         // different caller, and a stale origin would credit this call to them.
         state.call_provenance = call_provenance.clone();
         inst.user_id = user_id.clone();
@@ -2316,9 +2321,9 @@ impl AddonManager {
             .push(instance);
     }
 
-    /// Uruchamia addon — tworzy instancje WASM, zwraca instance_id.
+    /// Uruchamia addon - tworzy instancje WASM, zwraca instance_id.
     ///
-    /// F2 P1.b — `org_id` scopes the instance to its owning tenant. `None`
+    /// F2 P1.b - `org_id` scopes the instance to its owning tenant. `None`
     /// means "system / boot start" (legacy single-tenant nodes) and gets
     /// recorded as `org-default` in downstream audit / sandbox paths.
     pub fn start_addon(
@@ -2353,7 +2358,7 @@ impl AddonManager {
         // start of the same addon does not reload/clobber live state. A genuine
         // DB ERROR FAILS start: running on phantom-empty state would let on_start
         // overwrite/invalidate persisted durable data (an empty store is Ok with
-        // 0 rows, which is fine — only a real read failure aborts start).
+        // 0 rows, which is fine - only a real read failure aborts start).
         let outcome =
             state_flusher::load_addon(&self.db, state_store::AddonStateStore::global(), addon_id)
                 .map_err(|e| {
@@ -2380,7 +2385,7 @@ impl AddonManager {
         }
 
         // Buduj w pełni zainicjalizowaną instancję główną przez wspólny builder
-        // (ta sama ścieżka co workery puli — instancje są wymienne).
+        // (ta sama ścieżka co workery puli - instancje są wymienne).
         let addon_instance = self.build_ready_instance(
             addon_id,
             user_id.clone(),
@@ -2409,7 +2414,7 @@ impl AddonManager {
                 "INSERT INTO addon_instances (addon_id, instance_id, instance_name, status, created_by, started_at) \
                  VALUES (?1, ?2, ?3, 'running', ?4, datetime('now'))",
                 rusqlite::params![addon_id, &instance_id, format!("{}-{}", addon_id, &instance_id[..8]), user_id],
-            ).map_err(|e| anyhow::anyhow!("Nie udalo sie zapisac instancji w DB: {e}"))?;
+            ).map_err(|e| anyhow::anyhow!("Nie udało się zapisać instancji w DB: {e}"))?;
         }
 
         // Policz instancję główną w limicie puli (idle w mapie + wypożyczone).
@@ -2438,7 +2443,7 @@ impl AddonManager {
             timestamp: chrono::Utc::now(),
         });
 
-        // Tryb ciagly (service mode) — manifest deklaruje sekcje [service] z
+        // Tryb ciagly (service mode) - manifest deklaruje sekcje [service] z
         // tick_interval_ms. AddonManager spawnuje dedykowany tokio task
         // ktory periodycznie wola `on_tick(timestamp_ms)` na trzymanej
         // instancji. Persistent state w guest memory zostaje miedzy tickami.
@@ -2477,7 +2482,7 @@ impl AddonManager {
 
     /// Auto-start wszystkich zainstalowanych addonow w trybie service ktore
     /// maja `is_enabled = true` w DB. Wolane raz przy starcie binarki po
-    /// `start_event_dispatcher` — bez tego addony service mode dzialaja tylko
+    /// `start_event_dispatcher` - bez tego addony service mode dzialaja tylko
     /// w sesji w ktorej zostaly explicit `start_addon`'em, a po reboocie
     /// tentaflow trzeba je rece startowac.
     pub fn auto_start_services(&self) {
@@ -2520,12 +2525,12 @@ impl AddonManager {
 
     /// Boot-time re-registration of runtime artifacts (tools, custom flow
     /// blocks) for every ENABLED installed instance. The registries are
-    /// in-memory and start empty each process — without this pass the agent
+    /// in-memory and start empty each process - without this pass the agent
     /// tool catalog and the LLM tool dispatch lose every addon group after a
     /// restart until something reinstalls or sync-reconciles the instance.
     /// Deliberately narrower than `register_addon_runtime`: aliases stay as the
     /// DB left them (activation is durable state, not a boot side effect), and
-    /// no instance is STARTED — service mode keeps its own auto-start path.
+    /// no instance is STARTED - service mode keeps its own auto-start path.
     pub fn register_installed_runtimes(&self) {
         let addons = match crate::db::repository::list_addons(&self.db) {
             Ok(a) => a,
@@ -2550,7 +2555,7 @@ impl AddonManager {
             {
                 continue;
             }
-            // manifest_json to RAW manifest.toml (kolumna myli nazwą — patrz
+            // manifest_json to RAW manifest.toml (kolumna myli nazwą - patrz
             // lifecycle.rs), parsujemy jak auto_start_services.
             let manifest = match lifecycle::parse_manifest_toml(&a.manifest_json) {
                 Ok(m) => m,
@@ -2607,7 +2612,7 @@ impl AddonManager {
     /// Boot-time start of every ENABLED native app instance. Mirrors the
     /// native arm of `reconcile_synced_addon` (platform check → `hooks.init`
     /// → `notify_enabled(.., true)` → node-status record) for the local-boot
-    /// case: nothing else runs `hooks.init`/`on_enable` at process start —
+    /// case: nothing else runs `hooks.init`/`on_enable` at process start -
     /// `register_installed_runtimes` above only re-registers WASM-runtime
     /// artifacts (tools, flow blocks), it never touches native hooks. Without
     /// this pass an enabled native instance (e.g. a running TentaBus engine)
@@ -2644,7 +2649,7 @@ impl AddonManager {
             }
             if let Some(refusal) = native_apps::local_platform_refusal(&a.package_id) {
                 info!(
-                    "start_installed_native_instances: native '{}' unsupported na tej platformie ({}) — pomijam init",
+                    "start_installed_native_instances: native '{}' unsupported na tej platformie ({}) - pomijam init",
                     a.addon_id,
                     std::env::consts::OS
                 );
@@ -2653,7 +2658,7 @@ impl AddonManager {
             }
             let Some(hooks) = native_apps::hooks_for(&a.package_id) else {
                 warn!(
-                    "start_installed_native_instances: native '{}' — brak hookow pakietu '{}' w tym buildzie core",
+                    "start_installed_native_instances: native '{}' - brak hookow pakietu '{}' w tym buildzie core",
                     a.addon_id, a.package_id
                 );
                 native_apps::record_node_status(
@@ -2718,7 +2723,7 @@ impl AddonManager {
     /// Brings a service-mode addon's background tick in line with its enabled
     /// flag (already written by the caller): stops every running instance on
     /// disable, starts one on enable. Without this a toggle only flipped the DB
-    /// row — a disabled addon kept ticking and an enabled one stayed idle until
+    /// row - a disabled addon kept ticking and an enabled one stayed idle until
     /// the next process start.
     pub fn apply_enabled(&self, addon_id: &str, enabled: bool) -> Result<()> {
         if !enabled {
@@ -2746,9 +2751,9 @@ impl AddonManager {
     /// `stop_addon` nie anuluje tokenu w `service_tasks`. Kazdy tick:
     /// - sprawdza cancel token (select),
     /// - czeka `interval_ms`,
-    /// - woluje `call_tick(addon_id, instance_id, fuel)` — bierze instancje
+    /// - woluje `call_tick(addon_id, instance_id, fuel)` - bierze instancje
     ///   z mapy, refueluje store, wola WASM `on_tick(timestamp_ms)`.
-    /// Bledy tick'a nie zabijaja petli — addon w trybie service ma szanse
+    /// Bledy tick'a nie zabijaja petli - addon w trybie service ma szanse
     /// odzyskac sprawnosc przy nastepnym ticku. Crash z fuel exhaustion =
     /// trap, instancja zostaje porzucona, w przyszlosci moglibyśmy ja
     /// odtworzyc; MVP zostawia kierownikowi (admin) decyzje przez logi.
@@ -2764,7 +2769,7 @@ impl AddonManager {
         self.service_tasks
             .lock()
             .insert(instance_id.clone(), token.clone());
-        // Rezerwuj tę instancję dla pętli serwisowej — user-calls (call_tool/
+        // Rezerwuj tę instancję dla pętli serwisowej - user-calls (call_tool/
         // call_panel_open) jej nie wezmą, więc tick i obsługa żądań się nie biją.
         self.service_instance_ids.lock().insert(instance_id.clone());
 
@@ -2776,7 +2781,7 @@ impl AddonManager {
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // Pierwsze tick() wraca natychmiast — odpuscic, zeby addon mial
+            // Pierwsze tick() wraca natychmiast - odpuscic, zeby addon mial
             // chwile na ustawienie sie po on_start.
             interval.tick().await;
 
@@ -2833,11 +2838,11 @@ impl AddonManager {
         });
     }
 
-    /// Wykonanie pojedynczego ticka — wzorowane na `handle_event`: bierze
+    /// Wykonanie pojedynczego ticka - wzorowane na `handle_event`: bierze
     /// instancje z mapy pod krotkim lockiem, refueluje store, wola
     /// `on_tick(timestamp_ms) -> i32` na guest, wklada instancje z powrotem.
     /// Static zeby uniknac trzymania referencji do `&self` w spawnowanym
-    /// tasku — przekazujemy Arc'i pól bezposrednio.
+    /// tasku - przekazujemy Arc'i pól bezposrednio.
     fn call_tick_static(
         instances_map: &Arc<Mutex<HashMap<String, Vec<AddonInstance>>>>,
         addon_id: &str,
@@ -2860,7 +2865,7 @@ impl AddonManager {
             addon_instances.remove(pos)
         };
 
-        // Refuel — kazdy tick dostaje swiezy budzet. Silent failure tutaj
+        // Refuel - kazdy tick dostaje swiezy budzet. Silent failure tutaj
         // by spowodowala ze on_tick natychmiast wytrapuje na fuel exhaustion
         // (przeniesione z poprzedniego ticka), wiec raportujemy i abort.
         if let Err(e) = runtime::refuel_store(&mut addon_instance.store, fuel_per_tick) {
@@ -2878,7 +2883,7 @@ impl AddonManager {
         }
 
         // Per-call epoch deadline: store wytrapuje po `timeout_ms` liczonych od
-        // teraz, niezaleznie od innych instancji — steady epoch ticker (jeden
+        // teraz, niezaleznie od innych instancji - steady epoch ticker (jeden
         // watek per silnik, patrz create_engine) bije epoke, a kazdy store ma
         // WLASNY wzgledny deadline. Brak watka-per-call i brak cross-trapu
         // miedzy addonami. Epoch jest wasmtime-only; mobile (wasmi) idzie przez
@@ -2898,18 +2903,18 @@ impl AddonManager {
                     .call(&mut addon_instance.store, ts_ms)
                     .map_err(|e| anyhow::anyhow!("on_tick call: {e}"))?;
                 if code != 0 {
-                    bail!("on_tick zwrocil kod {}", code);
+                    bail!("on_tick zwrócił kod {}", code);
                 }
             }
             Ok(())
         })();
 
-        // Reset epoch deadline — store wraca do mapy i moze byc uzyty przez
+        // Reset epoch deadline - store wraca do mapy i moze byc uzyty przez
         // handle_event lub call_tool; bez wlasnego limitu nie wytrapuje.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         runtime::clear_call_epoch_deadline(&mut addon_instance.store);
 
-        // Wloz z powrotem nawet przy bledzie — pojedyncza nieudana tura nie
+        // Wloz z powrotem nawet przy bledzie - pojedyncza nieudana tura nie
         // zabija service (np. transient error w dispatch'u host_function).
         instances_map
             .lock()
@@ -2934,13 +2939,13 @@ impl AddonManager {
         // Wypożycz worker z puli (rośnie do limitu, bez 3s busy-loopa). Instancja
         // serwisowa jest pomijana, więc panel nie kłóci się z on_tick.
         // A panel render is the dashboard driving the addon's UI, not the addon
-        // starting work of its own — but nothing here re-enters core through a
+        // starting work of its own - but nothing here re-enters core through a
         // model host-fn, so the ordinary addon stamp is the accurate one.
         let (mut addon_instance, ephemeral) =
             self.acquire_instance(addon_id, user_id, false, AddonCallProvenance::addon())?;
 
         // Cała praca WASM w domknięciu, żeby worker został ZWRÓCONY na każdej
-        // ścieżce (błąd też) — inaczej pula by się kurczyła / licznik przeciekał.
+        // ścieżce (błąd też) - inaczej pula by się kurczyła / licznik przeciekał.
         let result = (|| -> Result<bool> {
             runtime::refuel_store(&mut addon_instance.store, DEFAULT_FUEL_LIMIT)?;
 
@@ -3022,7 +3027,7 @@ impl AddonManager {
 
         // Anuluj service tick loop (jesli ten instance ma service mode).
         // Token wyzwala `select` w petli, ktora wychodzi cleanly bez
-        // szarpania trzymanej instancji — po cancel mozemy bezpiecznie
+        // szarpania trzymanej instancji - po cancel mozemy bezpiecznie
         // wyciagnac instancje z mapy ponizej.
         let had_service_token = if let Some(token) = self.service_tasks.lock().remove(instance_id) {
             token.cancel();
@@ -3037,7 +3042,7 @@ impl AddonManager {
         // wyciagnal juz instancje z mapy w call_tick_static. Cancel tokenu
         // zatrzyma kolejne iteracje, ale aktualnie running tick wciaz
         // konczy WASM call i odda instancje. Czekamy do 5s na powrot
-        // instancji do mapy. Po timeout: surface error — user moze
+        // instancji do mapy. Po timeout: surface error - user moze
         // wyowulac stop ponownie.
         let (mut instances, addon_id, pos) = {
             let mut attempt = 0u32;
@@ -3059,7 +3064,7 @@ impl AddonManager {
                     }
                 }
                 // Nie w mapie. Tylko instancja serwisowa może być IN-FLIGHT w
-                // ticku (call_tick_static ją wyjął) — wtedy czekamy do 5s na
+                // ticku (call_tick_static ją wyjął) - wtedy czekamy do 5s na
                 // powrót. Worker/nieznana instancja: nic do zatrzymania → Ok.
                 if !had_service_token {
                     return Ok(());
@@ -3068,11 +3073,11 @@ impl AddonManager {
                 if attempt > 50 {
                     bail!(
                         "Instancja '{}' nie znaleziona po cancel tokenu \
-                         (czekano 5s na powrot z tick loop)",
+                         (czekano 5s na powrót z tick loop)",
                         instance_id
                     );
                 }
-                // 100ms × 50 = 5s window — wystarcza dla typowego tick
+                // 100ms × 50 = 5s window - wystarcza dla typowego tick
                 // (fuel limit 5M instrukcji + tick_timeout_ms default 30s
                 // jest watchdog ceiling). W praktyce tick wraca w ms.
                 std::thread::sleep(std::time::Duration::from_millis(100));
@@ -3096,11 +3101,11 @@ impl AddonManager {
             }
         }
 
-        // Anuluj aktywne strumienie LLM addonu — pump-taski sa abortowane, a
+        // Anuluj aktywne strumienie LLM addonu - pump-taski sa abortowane, a
         // porzucone strumienie backendu przerywaja generacje.
         host_functions::llm::cleanup_addon_streams(&addon_id);
 
-        // M3b — porzucone konsumenty bus zwalniamy tak samo jak strumienie LLM:
+        // M3b - porzucone konsumenty bus zwalniamy tak samo jak strumienie LLM:
         // ich `bus_groups` DB row + fetch cursor musi zniknac natychmiast, nie
         // czekac na idle-reaper (do 300s, patrz CONSUMER_IDLE_TIMEOUT).
         host_functions::bus::cleanup_addon_consumers(&addon_id);
@@ -3126,7 +3131,7 @@ impl AddonManager {
             conn.execute(
                 "UPDATE addon_instances SET status = 'stopped', stopped_at = datetime('now') WHERE instance_id = ?1",
                 rusqlite::params![instance_id],
-            ).map_err(|e| anyhow::anyhow!("Nie udalo sie zaktualizowac statusu instancji: {e}"))?;
+            ).map_err(|e| anyhow::anyhow!("Nie udało się zaktualizować statusu instancji: {e}"))?;
         }
 
         // Opublikuj event
@@ -3141,7 +3146,7 @@ impl AddonManager {
             timestamp: chrono::Utc::now(),
         });
 
-        // Opróżnij workery puli tego addonu (POMIJAJĄC instancje serwisowe —
+        // Opróżnij workery puli tego addonu (POMIJAJĄC instancje serwisowe -
         // tych nie wolno wyrwać spod działającego ticka). Workery są wymienne,
         // stan trwały siedzi w scope-keyed storage, nie w pamięci WASM. Zamknij
         // ich połączenia i wywołaj on_stop (best-effort). Licznik puli ustaw na
@@ -3185,7 +3190,7 @@ impl AddonManager {
         if no_instances_left {
             self.deactivate_aliases_owned_by_addon(&addon_id);
 
-            // L2: the addon's LAST instance is gone — drop its latest LiDAR frame
+            // L2: the addon's LAST instance is gone - drop its latest LiDAR frame
             // slot (keyed by addon_id == robot_id). Doing this here, not per-
             // instance, is the correct granularity: a single pooled-worker stop
             // must NOT wipe a slot the still-live service instance keeps feeding.
@@ -3194,17 +3199,17 @@ impl AddonManager {
             crate::services::localization::LocalizationEngine::global().remove(&addon_id);
             crate::services::mobile_camera::MobileCameraIngest::global().remove(&addon_id);
 
-            // A2: the addon is fully stopped — flush any durable writes that
+            // A2: the addon is fully stopped - flush any durable writes that
             // have not yet hit the periodic flush so a stop+exit before the next
             // tick does not lose them. The in-RAM shard is intentionally kept
-            // (cheap; a restart re-seeds it) — only uninstall drops + purges it.
+            // (cheap; a restart re-seeds it) - only uninstall drops + purges it.
             if let Err(e) = state_flusher::flush_addon(
                 &self.db,
                 state_store::AddonStateStore::global(),
                 &addon_id,
             ) {
                 warn!(
-                    "addon state: flush on stop failed for '{}': {} — periodic flusher will retry",
+                    "addon state: flush on stop failed for '{}': {} - periodic flusher will retry",
                     addon_id, e
                 );
             }
@@ -3215,7 +3220,7 @@ impl AddonManager {
     }
 
     /// Wywoluje narzedzie addonu (dla LLM tool calling).
-    /// K4: Minimalizacja czasu trzymania lock — instancja jest wyjmowana z mapy
+    /// K4: Minimalizacja czasu trzymania lock - instancja jest wyjmowana z mapy
     /// pod lockiem (krotko), WASM jest wykonywany poza lockiem, potem wkladana z powrotem.
     pub fn call_tool(
         &self,
@@ -3265,7 +3270,7 @@ impl AddonManager {
 
     /// Like `call_tool` but skips the per-addon `"llm"` permission check because
     /// the caller already adjudicated it (§3.13 B: the harness raised a grant
-    /// card and the operator chose AllowOnce / AllowForRun — neither persists a
+    /// card and the operator chose AllowOnce / AllowForRun - neither persists a
     /// grant the checker would see, so the in-line check is bypassed for this
     /// pre-authorized retry). NEVER call without first gating the permission
     /// yourself; the only caller is the harness tool_exec permission path.
@@ -3294,7 +3299,7 @@ impl AddonManager {
     /// permissions (still gated on the addon actually declaring them) WITHOUT a
     /// per-user grant. The tool-level `"llm"` check is skipped because there is no
     /// principal to adjudicate. This is for CORE-INTERNAL trusted reads only
-    /// (e.g. the robot status refresh loop), NOT for LLM/user tool calls — those
+    /// (e.g. the robot status refresh loop), NOT for LLM/user tool calls - those
     /// MUST keep per-user `permission_checker` gating via `call_tool` /
     /// `call_tool_preauthorized`.
     pub fn call_tool_system(
@@ -3320,7 +3325,7 @@ impl AddonManager {
     /// Identity handling is unchanged from `call_tool` / `call_tool_system`: a
     /// job an admin created runs under that user and keeps per-user ACL, a core
     /// auto-job (`user_id = None`) runs as a CR-006 system call. What this entry
-    /// point changes is the §2.5 stamp — everything the tool starts inside core
+    /// point changes is the §2.5 stamp - everything the tool starts inside core
     /// (llm / stt / ingest / document parse) is reported as `scheduler` with the
     /// JOB as the actor, instead of an addon acting on its own initiative.
     pub fn call_tool_scheduled(
@@ -3408,7 +3413,7 @@ impl AddonManager {
         );
 
         // Sprawdz uprawnienia uzytkownika (pomijane gdy harness już wydał zgodę
-        // lub gdy to system call — system call nie ma principala do adjudykacji,
+        // lub gdy to system call - system call nie ma principala do adjudykacji,
         // a uprawnienia host-fn rozstrzyga check_permission ścieżką CR-006).
         if !skip_permission_check {
             let perm_result = self
@@ -3416,7 +3421,7 @@ impl AddonManager {
                 .check(addon_id, audit_user, "llm", None);
             if !perm_result.is_granted() {
                 bail!(
-                    "Brak uprawnien do wywolania narzedzia '{}.{}' dla user_id={}",
+                    "Brak uprawnień do wywołania narzędzia '{}.{}' dla user_id={}",
                     addon_id,
                     tool_name,
                     audit_user
@@ -3424,7 +3429,7 @@ impl AddonManager {
             }
         }
 
-        // Wypożycz worker z puli — rośnie do limitu, pomija instancję serwisową,
+        // Wypożycz worker z puli - rośnie do limitu, pomija instancję serwisową,
         // bez dawnego 3s busy-loopa, który padał „zajęty" gdy tick trzymał
         // jedyną instancję. `ephemeral` = worker burstowy (drop przy zwrocie).
         // `system` ⇒ worker dostaje user_id=None + is_system_call=true na czas
@@ -3442,7 +3447,7 @@ impl AddonManager {
             return Err(error);
         }
 
-        // Refuel przed wywolaniem — workery są reużywane, więc każde wywołanie
+        // Refuel przed wywolaniem - workery są reużywane, więc każde wywołanie
         // dostaje świeży budżet (refuel_store ustawia, nie dodaje).
         if let Err(e) = runtime::refuel_store(&mut addon_instance.store, DEFAULT_FUEL_LIMIT) {
             self.release_instance(addon_id, addon_instance, ephemeral);
@@ -3464,11 +3469,11 @@ impl AddonManager {
             // Alokuj bufor wejsciowy w guest memory
             let input_ptr = alloc_fn
                 .call(&mut addon_instance.store, request_bytes.len() as i32)
-                .map_err(|e| anyhow::anyhow!("Blad alokacji pamieci guest: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("Błąd alokacji pamięci guest: {e}"))?;
 
             // CR-004: Sprawdz poprawnosc wskaznika
             if input_ptr < 0 {
-                bail!("alloc() zwrocil niepoprawny wskaznik: {}", input_ptr);
+                bail!("alloc() zwrócił niepoprawny wskaźnik: {}", input_ptr);
             }
 
             // Zapisz dane do guest memory
@@ -3481,12 +3486,12 @@ impl AddonManager {
             let input_end = (input_ptr as usize)
                 .checked_add(request_bytes.len())
                 .ok_or_else(|| {
-                    anyhow::anyhow!("Przepelnienie przy obliczaniu konca bufora wejsciowego")
+                    anyhow::anyhow!("Przepełnienie przy obliczaniu końca bufora wejściowego")
                 })?;
             let mem_size = memory.data(&addon_instance.store).len();
             if input_end > mem_size {
                 bail!(
-                    "Bufor wejsciowy wykracza poza pamiec guest ({} > {})",
+                    "Bufor wejściowy wykracza poza pamięć guest ({} > {})",
                     input_end,
                     mem_size
                 );
@@ -3495,17 +3500,17 @@ impl AddonManager {
             memory.data_mut(&mut addon_instance.store)[input_ptr as usize..input_end]
                 .copy_from_slice(&request_bytes);
 
-            // Alokuj bufor wyjsciowy (poczatkowo 64KB — retry po kodzie
+            // Alokuj bufor wyjsciowy (poczatkowo 64KB - retry po kodzie
             // ABI_OUTPUT_BUFFER_TOO_SMALL powieki go do rozmiaru wymaganego
             // przez guesta)
             let mut out_cap: i32 = INITIAL_OUTPUT_CAP;
             let mut out_ptr = alloc_fn
                 .call(&mut addon_instance.store, out_cap)
-                .map_err(|e| anyhow::anyhow!("Blad alokacji bufora wyjsciowego: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("Błąd alokacji bufora wyjściowego: {e}"))?;
 
             if out_ptr < 0 {
                 bail!(
-                    "alloc() zwrocil niepoprawny wskaznik wyjsciowy: {}",
+                    "alloc() zwrócił niepoprawny wskaźnik wyjściowy: {}",
                     out_ptr
                 );
             }
@@ -3513,11 +3518,11 @@ impl AddonManager {
             // Alokuj miejsce na dlugosc wyniku (4 bajty)
             let out_len_ptr = alloc_fn
                 .call(&mut addon_instance.store, 4)
-                .map_err(|e| anyhow::anyhow!("Blad alokacji out_len: {e}"))?;
+                .map_err(|e| anyhow::anyhow!("Błąd alokacji out_len: {e}"))?;
 
             if out_len_ptr < 0 {
                 bail!(
-                    "alloc() zwrocil niepoprawny wskaznik out_len: {}",
+                    "alloc() zwrócił niepoprawny wskaźnik out_len: {}",
                     out_len_ptr
                 );
             }
@@ -3552,22 +3557,22 @@ impl AddonManager {
                             out_len_ptr,
                         ),
                     )
-                    .map_err(|e| anyhow::anyhow!("Blad wywolania on_request(): {e}"))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd wywołania on_request(): {e}"))?;
 
                 if result_code == 0 {
                     break;
                 }
                 if result_code != ABI_OUTPUT_BUFFER_TOO_SMALL {
-                    bail!("on_request() zwrocil blad: {result_code}");
+                    bail!("on_request() zwrócił błąd: {result_code}");
                 }
 
                 // CR-005: sprawdz granice pamieci przy odczycie wymaganej dlugosci
                 let mem_data = memory.data(&addon_instance.store);
                 let out_len_end = (out_len_ptr as usize).checked_add(4).ok_or_else(|| {
-                    anyhow::anyhow!("Przepelnienie przy obliczaniu konca out_len")
+                    anyhow::anyhow!("Przepełnienie przy obliczaniu końca out_len")
                 })?;
                 if out_len_end > mem_data.len() {
-                    bail!("out_len_ptr wykracza poza pamiec guest");
+                    bail!("out_len_ptr wykracza poza pamięć guest");
                 }
                 let required = u32::from_le_bytes([
                     mem_data[out_len_ptr as usize],
@@ -3578,22 +3583,22 @@ impl AddonManager {
 
                 if required > MAX_ON_REQUEST_OUTPUT_BYTES {
                     bail!(
-                        "on_request() wymaga {required} bajtow odpowiedzi — \
+                        "on_request() wymaga {required} bajtów odpowiedzi - \
                          przekracza limit {} MB",
                         MAX_ON_REQUEST_OUTPUT_BYTES / (1024 * 1024)
                     );
                 }
                 if required <= out_cap as usize {
                     bail!(
-                        "on_request() zglosil za maly bufor, ale wymagany rozmiar \
-                         ({required}) nie przekracza alokowanego ({out_cap}) — \
-                         bledny kontrakt guesta"
+                        "on_request() zgłosił za mały bufor, ale wymagany rozmiar \
+                         ({required}) nie przekracza alokowanego ({out_cap}) - \
+                         błędny kontrakt guesta"
                     );
                 }
                 if attempts >= MAX_ON_REQUEST_ATTEMPTS {
                     bail!(
-                        "on_request() po {attempts} probach ponownie wymaga \
-                         {required} bajtow — porzucam retry"
+                        "on_request() po {attempts} próbach ponownie wymaga \
+                         {required} bajtów - porzucam retry"
                     );
                 }
 
@@ -3608,11 +3613,11 @@ impl AddonManager {
                 out_ptr = alloc_fn
                     .call(&mut addon_instance.store, out_cap)
                     .map_err(|e| {
-                        anyhow::anyhow!("Blad alokacji poszerzonego bufora wyjsciowego: {e}")
+                        anyhow::anyhow!("Błąd alokacji poszerzonego bufora wyjściowego: {e}")
                     })?;
                 if out_ptr < 0 {
                     bail!(
-                        "alloc() zwrocil niepoprawny wskaznik wyjsciowy: {}",
+                        "alloc() zwrócił niepoprawny wskaźnik wyjściowy: {}",
                         out_ptr
                     );
                 }
@@ -3624,9 +3629,9 @@ impl AddonManager {
             // CR-005: Sprawdz granice pamieci przy odczycie dlugosci
             let out_len_end = (out_len_ptr as usize)
                 .checked_add(4)
-                .ok_or_else(|| anyhow::anyhow!("Przepelnienie przy obliczaniu konca out_len"))?;
+                .ok_or_else(|| anyhow::anyhow!("Przepełnienie przy obliczaniu końca out_len"))?;
             if out_len_end > mem_data.len() {
-                bail!("out_len_ptr wykracza poza pamiec guest");
+                bail!("out_len_ptr wykracza poza pamięć guest");
             }
 
             let out_len_bytes = &mem_data[out_len_ptr as usize..out_len_end];
@@ -3644,10 +3649,10 @@ impl AddonManager {
             // CR-005: Sprawdz granice pamieci przy odczycie wyniku
             let result_end = (out_ptr as usize)
                 .checked_add(out_len as usize)
-                .ok_or_else(|| anyhow::anyhow!("Przepelnienie przy obliczaniu konca wyniku"))?;
+                .ok_or_else(|| anyhow::anyhow!("Przepełnienie przy obliczaniu końca wyniku"))?;
             if result_end > mem_data.len() {
                 bail!(
-                    "Bufor wyniku wykracza poza pamiec guest ({} > {})",
+                    "Bufor wyniku wykracza poza pamięć guest ({} > {})",
                     result_end,
                     mem_data.len()
                 );
@@ -3656,7 +3661,7 @@ impl AddonManager {
             // Odczytaj wynik
             let result_bytes = &mem_data[out_ptr as usize..result_end];
             let result: serde_json::Value = serde_json::from_slice(result_bytes).map_err(|e| {
-                anyhow::anyhow!("Nie udalo sie zdekodowac odpowiedzi z addonu: {e}")
+                anyhow::anyhow!("Nie udało się zdekodować odpowiedzi z addonu: {e}")
             })?;
 
             // Zwolnij pamiec guest
@@ -3684,7 +3689,7 @@ impl AddonManager {
         result
     }
 
-    /// Wywoluje pojedynczy blok flow z addonu — fresh instancja per call,
+    /// Wywoluje pojedynczy blok flow z addonu - fresh instancja per call,
     /// per-call fuel budget, opcjonalny deadline (epoch interruption z
     /// background task'a). Decyzje #6 i #7 z planu addonow:
     /// - fresh instance per call (zero state leakage miedzy invocations)
@@ -3720,7 +3725,7 @@ impl AddonManager {
                     .check(addon_id, uid, "flow_blocks", Some(block_type));
             if !perm.is_granted() {
                 bail!(
-                    "Brak uprawnien 'flow_blocks' dla addonu '{}' (user_id={})",
+                    "Brak uprawnień 'flow_blocks' dla addonu '{}' (user_id={})",
                     addon_id,
                     uid
                 );
@@ -3737,7 +3742,7 @@ impl AddonManager {
 
         let instance_id = format!("block-{}", uuid::Uuid::new_v4());
 
-        // Fresh AddonState — odizolowane od running instances w `self.instances`.
+        // Fresh AddonState - odizolowane od running instances w `self.instances`.
         let state = AddonState {
             addon_id: addon_id.to_string(),
             instance_id: instance_id.clone(),
@@ -3788,7 +3793,7 @@ impl AddonManager {
 
         // Per-call epoch deadline: store wytrapuje po pozostalym czasie do
         // `deadline`, niezaleznie od innych instancji (steady epoch ticker
-        // bije epoke, store ma wlasny wzgledny deadline — brak cross-trapu i
+        // bije epoke, store ma wlasny wzgledny deadline - brak cross-trapu i
         // watka-per-call). Epoch = wasmtime-only; mobile idzie przez fuel.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
@@ -3846,7 +3851,7 @@ impl AddonManager {
                 .call(&mut store, request_bytes.len() as i32)
                 .map_err(|e| anyhow::anyhow!("alloc(input): {e}"))?;
             if input_ptr < 0 {
-                bail!("alloc(input) zwrocil {} ", input_ptr);
+                bail!("alloc(input) zwrócił {} ", input_ptr);
             }
 
             let memory = instance
@@ -3862,7 +3867,7 @@ impl AddonManager {
             memory.data_mut(&mut store)[input_ptr as usize..input_end]
                 .copy_from_slice(&request_bytes);
 
-            // Poczatkowo 64KB — ten sam retry kontrakt co call_tool: kod 3
+            // Poczatkowo 64KB - ten sam retry kontrakt co call_tool: kod 3
             // = guest wpisal wymagany rozmiar do out_len_ptr, host realokuje
             // (flow bloki potrafi zwracac caly envelope z historia wiec
             // retry podnosi bufor do rozmiaru odpowiedzi).
@@ -3871,13 +3876,13 @@ impl AddonManager {
                 .call(&mut store, out_cap)
                 .map_err(|e| anyhow::anyhow!("alloc(output): {e}"))?;
             if out_ptr < 0 {
-                bail!("alloc(output) zwrocil {}", out_ptr);
+                bail!("alloc(output) zwrócił {}", out_ptr);
             }
             let out_len_ptr = alloc_fn
                 .call(&mut store, 4)
                 .map_err(|e| anyhow::anyhow!("alloc(out_len): {e}"))?;
             if out_len_ptr < 0 {
-                bail!("alloc(out_len) zwrocil {}", out_len_ptr);
+                bail!("alloc(out_len) zwrócił {}", out_len_ptr);
             }
 
             let block_req_export = block_adapter.export_on_request();
@@ -3905,7 +3910,7 @@ impl AddonManager {
                     break;
                 }
                 if result_code != ABI_OUTPUT_BUFFER_TOO_SMALL {
-                    bail!("{} zwrocil kod bledu: {}", block_req_export, result_code);
+                    bail!("{} zwrócił kod błędu: {}", block_req_export, result_code);
                 }
 
                 // CR-005: sprawdz granice pamieci przy odczycie wymaganej dlugosci
@@ -3925,20 +3930,20 @@ impl AddonManager {
 
                 if required > MAX_ON_REQUEST_OUTPUT_BYTES {
                     bail!(
-                        "on_request() wymaga {required} bajtow — przekracza limit {} MB",
+                        "on_request() wymaga {required} bajtów - przekracza limit {} MB",
                         MAX_ON_REQUEST_OUTPUT_BYTES / (1024 * 1024)
                     );
                 }
                 if required <= out_cap as usize {
                     bail!(
-                        "on_request() zglosil za maly bufor, ale {required} <= {out_cap} — \
-                         bledny kontrakt guesta"
+                        "on_request() zgłosił za mały bufor, ale {required} <= {out_cap} - \
+                         błędny kontrakt guesta"
                     );
                 }
                 if attempts >= MAX_ON_REQUEST_ATTEMPTS {
                     bail!(
-                        "on_request() po {attempts} probach ponownie wymaga \
-                         {required} bajtow — porzucam retry"
+                        "on_request() po {attempts} próbach ponownie wymaga \
+                         {required} bajtów - porzucam retry"
                     );
                 }
 
@@ -3953,7 +3958,7 @@ impl AddonManager {
                     .call(&mut store, out_cap)
                     .map_err(|e| anyhow::anyhow!("alloc(output): {e}"))?;
                 if out_ptr < 0 {
-                    bail!("alloc(output) zwrocil {}", out_ptr);
+                    bail!("alloc(output) zwrócił {}", out_ptr);
                 }
             }
 
@@ -3987,7 +3992,7 @@ impl AddonManager {
             Ok(mem_data[out_ptr as usize..result_end].to_vec())
         })();
 
-        // Reset epoch deadline — store jest efemeryczny (dropowany po bloku),
+        // Reset epoch deadline - store jest efemeryczny (dropowany po bloku),
         // ale czyscimy dla spojnosci i bezpieczenstwa ewentualnego reuzycia.
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         runtime::clear_call_epoch_deadline(&mut store);
@@ -4005,7 +4010,7 @@ impl AddonManager {
     }
 
     /// Rozsyla event do zasubskrybowanych addonow.
-    /// K5: Minimalizacja lock contention — zbierz instancje pod lockiem,
+    /// K5: Minimalizacja lock contention - zbierz instancje pod lockiem,
     /// wykonaj WASM poza lockiem, wloz z powrotem.
     pub fn handle_event(&self, event: Event) -> Result<()> {
         let subscribers = self.event_bus.get_subscribers(&event.event_type);
@@ -4034,11 +4039,11 @@ impl AddonManager {
                 }
             }
         }
-        // Write lock zwolniony — inne watki moga operowac na mapie
+        // Write lock zwolniony - inne watki moga operowac na mapie
 
         // Wykonaj WASM poza lockiem
         for (addon_id, _pos, ref mut addon_instance) in &mut extracted {
-            // Refuel — store wspoldzielony z tickami, ktore zostawiaja maly
+            // Refuel - store wspoldzielony z tickami, ktore zostawiaja maly
             // budzet (patrz call_tool_inner).
             if let Err(e) = runtime::refuel_store(&mut addon_instance.store, DEFAULT_FUEL_LIMIT) {
                 warn!(
@@ -4105,7 +4110,7 @@ impl AddonManager {
         Ok(())
     }
 
-    /// Startuje dispatcher eventow — tworzy kanal mpsc, podpina sender do
+    /// Startuje dispatcher eventow - tworzy kanal mpsc, podpina sender do
     /// `EventBus` (kazdy `publish` trafia na ten kanal) i odpala dedykowany
     /// blocking-thread, ktory drenuje kanal i woluje `self.handle_event`
     /// dla kazdego eventu. Wywolaj raz po `AddonManager::new`.
@@ -4124,7 +4129,7 @@ impl AddonManager {
                     );
                 }
             }
-            info!("Dispatcher eventow zakonczony — kanal zamkniety");
+            info!("Dispatcher eventow zakonczony - kanal zamkniety");
         });
 
         info!("AddonManager: dispatcher eventow wystartowany");
@@ -4186,7 +4191,7 @@ impl AddonManager {
             return Ok(module.clone());
         }
 
-        // Tabela `addon_wasm` jest martwa od pierwszego commita — lifecycle
+        // Tabela `addon_wasm` jest martwa od pierwszego commita - lifecycle
         // nigdy do niej nie zapisuje. WASM zyje na dysku w wersjonowanym
         // pakiecie: packages/{package_id}/{package_version}/{wasm_file}.
         // Instancja przypina (package_id, package_version) w tabeli `addons`;
@@ -4211,9 +4216,9 @@ impl AddonManager {
         if let Some(catalog) = catalog_hash.as_deref() {
             if !approved_hash.is_empty() && approved_hash != catalog {
                 bail!(
-                    "Addon '{addon_id}': kod na dysku ({}…) rozni sie od zatwierdzonego ({}…) \
-                     — pakiet zmieniono bez recznej aktualizacji. Kliknij 'Aktualizuj' aby \
-                     zatwierdzic zanim instancja sie uruchomi.",
+                    "Addon '{addon_id}': kod na dysku ({}…) różni się od zatwierdzonego ({}…) \
+                     - pakiet zmieniono bez ręcznej aktualizacji. Kliknij 'Aktualizuj' aby \
+                     zatwierdzić zanim instancja się uruchomi.",
                     &catalog[..catalog.len().min(8)],
                     &approved_hash[..approved_hash.len().min(8)],
                 );
@@ -4224,7 +4229,7 @@ impl AddonManager {
             bundled::package_dir(&package_id, &package_version).join(&manifest.wasm_file);
         let wasm_bytes = std::fs::read(&wasm_path).with_context(|| {
             format!(
-                "Nie znaleziono WASM dla addonu '{}' (oczekiwana sciezka: {:?})",
+                "Nie znaleziono WASM dla addonu '{}' (oczekiwana ścieżka: {:?})",
                 addon_id, wasm_path
             )
         })?;
@@ -4255,12 +4260,12 @@ impl AddonManager {
             ))?;
 
         lifecycle::parse_manifest_toml(&manifest_content).context(format!(
-            "Nie udalo sie sparsowac manifestu addonu '{}'",
+            "Nie udało się sparsować manifestu addonu '{}'",
             addon_id
         ))
     }
 
-    /// Zwraca (package_id, package_version) dla instancji — okresla z ktorej
+    /// Zwraca (package_id, package_version) dla instancji - okresla z ktorej
     /// wersji pakietu na dysku zaladowac wasm/migracje. Fallback na
     /// (addon_id, version) gdy kolumny puste (defensywnie; backfill v60 wypelnia
     /// istniejace wiersze, a install ustawia je dla nowych).
@@ -4282,7 +4287,7 @@ impl AddonManager {
         Ok((package_id, package_version))
     }
 
-    /// Zwraca uprawnienia deklarowane przez addon — zarowno kategorie (prefix
+    /// Zwraca uprawnienia deklarowane przez addon - zarowno kategorie (prefix
     /// przed kropka, np. "storage", "http", "llm") jak i pelne identyfikatory
     /// permission id w formie "kategoria.akcja" (np. "alias.read",
     /// "storage.read"). Host functions wolaja `check_permission` z roznymi
@@ -4307,7 +4312,7 @@ impl AddonManager {
 
     /// Rejestruje narzedzia z manifestu addonu
     fn register_tools_from_manifest(&self, manifest: &AddonManifest) -> Result<()> {
-        // Pakiet czytamy z wiersza instancji (`addons.package_id`) — manifest
+        // Pakiet czytamy z wiersza instancji (`addons.package_id`) - manifest
         // zna tylko addon_id instancji, a allowlista agenta dopasowuje pakiet.
         let (package_id, _) = self.addon_package_ref(&manifest.addon_id)?;
         let mut tools = self.registered_tools.write();
@@ -4390,7 +4395,7 @@ impl AddonManager {
     /// aliases stay `is_active=0` until the policy engine (M2) or admin
     /// (M16) explicitly flips them on; activating them unconditionally on
     /// restart would bypass the gate. Failures are logged but do not
-    /// abort startup — chain conflicts are operator-visible via the
+    /// abort startup - chain conflicts are operator-visible via the
     /// registry UI.
     fn activate_aliases_owned_by_addon(&self, addon_id: &str) {
         let owned = self.aliases_owned_by_addon(addon_id);
@@ -4400,12 +4405,12 @@ impl AddonManager {
         // Build the set of gated alias ids from the manifest. If the
         // manifest cannot be loaded (corrupt row, missing addon) we have
         // no way to tell gated from ungated, so skip activation entirely
-        // rather than risk a bypass — admin can still toggle in M16.
+        // rather than risk a bypass - admin can still toggle in M16.
         let manifest = match self.load_addon_manifest(addon_id) {
             Ok(m) => m,
             Err(e) => {
                 warn!(
-                    "Addon '{}': activate skipped — manifest load failed: {}",
+                    "Addon '{}': activate skipped - manifest load failed: {}",
                     addon_id, e
                 );
                 return;
@@ -4707,7 +4712,7 @@ mod tests {
 
     #[test]
     fn resource_requirements_partial_toml() {
-        // Czesciowa sekcja — tylko niektore pola
+        // Czesciowa sekcja - tylko niektore pola
         let toml_str = r#"
             [resources]
             memory_mb = 256
@@ -4730,7 +4735,7 @@ mod tests {
 
     #[test]
     fn resource_requirements_empty_section() {
-        // Pusta sekcja [resources] — wszystkie pola None
+        // Pusta sekcja [resources] - wszystkie pola None
         let toml_str = r#"
             [resources]
         "#;
@@ -4748,7 +4753,7 @@ mod tests {
 
     #[test]
     fn resource_requirements_missing_section() {
-        // Brak sekcji [resources] — Option<ResourceRequirements> = None
+        // Brak sekcji [resources] - Option<ResourceRequirements> = None
         let toml_str = r#"
             addon_id = "sdk-showcase"
             version = "1.0.0"
@@ -4770,7 +4775,7 @@ mod tests {
 
     #[test]
     fn resource_requirements_default() {
-        // Default trait — wszystkie pola None
+        // Default trait - wszystkie pola None
         let req = ResourceRequirements::default();
         assert!(req.storage_total_mb.is_none());
         assert!(req.storage_value_mb.is_none());
@@ -4780,7 +4785,7 @@ mod tests {
         assert!(req.fuel_limit.is_none());
     }
 
-    /// Task C — a scheduled tool call must NOT report as an addon acting on its
+    /// Task C - a scheduled tool call must NOT report as an addon acting on its
     /// own. `AddonCallProvenance` is what the llm / stt / ingest / doc-parse
     /// host functions stamp with, so this is the switch that decides whether a
     /// scheduled LLM call shows up under `scheduler` or under `addon`.

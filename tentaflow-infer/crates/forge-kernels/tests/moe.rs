@@ -1,4 +1,4 @@
-// ===== File: moe.rs — MoE router kernel vs CPU reference =====
+// ===== File: moe.rs - MoE router kernel vs CPU reference =====
 // moe_router_f16 must reproduce the HF routing math (softmax over all experts,
 // then top-k, optional renormalization) with the SAME selection and weights a
 // sequential CPU pass produces. Skips cleanly with no CUDA device.
@@ -11,7 +11,7 @@ use forge_kernels::Kernels;
 use forge_types::MemKind;
 use half::f16;
 
-/// Test musi biec na realnym urzadzeniu dowolnego backendu — wczesniejsze
+/// Test musi biec na realnym urzadzeniu dowolnego backendu - wczesniejsze
 /// wiazanie z CUDA cicho pomijalo caly plik na AMD.
 fn device() -> Option<Arc<dyn Device>> {
     match forge_hal::gpu::open(

@@ -134,7 +134,7 @@ test('Slider bubbled native events do not duplicate SDK input/change', () => {
   el.addEventListener('input', (e) => events.push(['input', e.detail]));
   el.addEventListener('change', (e) => events.push(['change', e.detail]));
   // Real browsers bubble the inner range input's native events to the
-  // tf-slider host alongside the component CustomEvent — exactly one SDK
+  // tf-slider host alongside the component CustomEvent - exactly one SDK
   // event must come out of each, and the raw string-detail event must never
   // reach the wrapper.
   const input = el.querySelector('tf-slider input');
@@ -301,7 +301,7 @@ test('RangeSlider bubbled native events do not leak raw to wrapper', () => {
   // Bubbled native change → exactly one validated SDK range event.
   maxI.value = '60';
   maxI.dispatchEvent(new (globalThis.Event)('change', { bubbles: true }));
-  // RangeSlider emits no SDK input — a bubbled native input must vanish.
+  // RangeSlider emits no SDK input - a bubbled native input must vanish.
   minI.dispatchEvent(new (globalThis.Event)('input', { bubbles: true }));
   assertEq(events, [{ value: { min: 10, max: 60 }, kind: 'range', changed: 'max' }]);
 });
@@ -595,7 +595,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

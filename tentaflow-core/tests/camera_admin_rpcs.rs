@@ -2,7 +2,7 @@
 // File: tests/camera_admin_rpcs.rs
 // Purpose: Coverage for the F2 P7.a admin binary RPCs `CameraDiscoverRequest`
 //          and `CameraAddOnvifRequest`. Discovery hits a stubbed UDP listener
-//          path (the actual ws-discovery probe is allowed to time out — we
+//          path (the actual ws-discovery probe is allowed to time out - we
 //          only assert permission + rate-limit semantics). The add path drives
 //          a wiremock-served ONVIF device that replies with canned
 //          GetProfiles + GetStreamUri envelopes.
@@ -250,7 +250,7 @@ async fn camera_discover_isolates_org_buckets() {
     let err = expect_error(camera_admin_dispatch(&req, &ctx_a).await);
     assert_eq!(err.code, ProtocolErrorCode::RateLimited);
 
-    // Org B starts with a fresh bucket — the limiter is keyed per org.
+    // Org B starts with a fresh bucket - the limiter is keyed per org.
     let mut ctx_b = ctx_with_perms(state.clone(), &["camera.discover"]);
     if let Some(oc) = ctx_b.org_context.as_mut() {
         oc.org_id = "org-b".to_string();
@@ -549,7 +549,7 @@ async fn frame_url_rejects_invalid_uuid() {
     let audit = last_audit_for_action(&state, "camera.frame_url").expect("audit row");
     assert!(audit.1.contains("denied"));
     assert!(audit.1.contains("camera_id_invalid_format"));
-    // Static reason — must NEVER echo the raw input value.
+    // Static reason - must NEVER echo the raw input value.
     assert!(!audit.1.contains("not-a-uuid"));
 }
 

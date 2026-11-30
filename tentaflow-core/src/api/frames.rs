@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/frames.rs — GET /frames/<ref> multi-use signed-URL handler
+// File: api/frames.rs - GET /frames/<ref> multi-use signed-URL handler
 // =============================================================================
 //
 // Returns the raw RGB24 bytes of a frame currently in the in-memory LRU
@@ -25,7 +25,7 @@ pub const HDR_FRAME_PTS: &str = "X-Frame-Pts";
 
 /// Strict reference-format gate. Garbage refs (random paths, traversal
 /// attempts, wrong scope prefix) are rejected before the HMAC verify and the
-/// `audit_log` INSERT — cheap pre-filter shaving CPU under forged-token
+/// `audit_log` INSERT - cheap pre-filter shaving CPU under forged-token
 /// floods. Pattern matches the issuer's `frame_<uuid v4>` shape.
 pub fn validate_ref_format(ref_id: &str) -> bool {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();

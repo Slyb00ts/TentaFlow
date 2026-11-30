@@ -1,6 +1,6 @@
 /* =============================================================================
    Plik: meeting-live.css
-   Opis: Layout live view spotkania — 2-kolumny (main + sidebar), sticky footer,
+   Opis: Layout live view spotkania - 2-kolumny (main + sidebar), sticky footer,
          style transkryptu, action items, AI summary, backendu. Odwzorowanie
          zatwierdzonego mockupu designs/meeting-live-final/index.html.
    ============================================================================= */
@@ -16,7 +16,7 @@
   .meet-live-grid { grid-template-columns: 1fr; }
 }
 
-/* Glowna kolumna — tf-section-card przy zerowym paddingu zeby taby dotykaly krawedzi. */
+/* Glowna kolumna - tf-section-card przy zerowym paddingu zeby taby dotykaly krawedzi. */
 .meet-main .tf-section-card { padding: 0; }
 .meet-main tf-tabs { margin: 0; padding: 0 8px; }
 .meet-main .meet-tab-body {
@@ -24,7 +24,7 @@
   min-height: 420px;
 }
 
-/* Transkrypt — scrollowana lista wpisow. */
+/* Transkrypt - scrollowana lista wpisow. */
 .meet-transcript-scroll {
   max-height: 60vh;
   overflow-y: auto;
@@ -65,7 +65,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Dzialania — grupy collapsible. */
+/* Dzialania - grupy collapsible. */
 .meet-action-group { margin-bottom: 16px; }
 .meet-action-group-head {
   display: flex; align-items: center; gap: 8px;
@@ -222,7 +222,7 @@
 .meet-ai-action .arrow { color: var(--text-3); }
 .meet-ai-action .task { color: var(--text-2); flex: 1; min-width: 0; }
 
-/* Backend — key/value lista. */
+/* Backend - key/value lista. */
 .meet-kv { display: flex; flex-direction: column; gap: 6px; }
 .meet-kv-row {
   display: flex; align-items: center; justify-content: space-between;

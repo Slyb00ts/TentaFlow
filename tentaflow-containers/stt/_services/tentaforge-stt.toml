@@ -1,4 +1,4 @@
-# TentaForge speech to text — the engine of llm/_services/tentaforge.toml serving
+# TentaForge speech to text - the engine of llm/_services/tentaforge.toml serving
 # Whisper (tiny to large-v3-turbo). One process a deployed model, started by the same launcher
 # (llm/native/tentaforge/server); a preset's `repo` is an id of the engine's
 # catalogue, which it downloads and checks against a pinned SHA-256 itself.

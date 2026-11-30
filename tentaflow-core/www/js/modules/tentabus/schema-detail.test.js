@@ -107,7 +107,7 @@ test('an administrator\'s page: header, the text of the version topics check wit
   assert.deepEqual([...body.querySelectorAll('[data-role="chips"] tf-chip')].map((c) => c.getAttribute('label')), ['JSON Schema', 'wersja 3', 'w użyciu']);
   assert.equal(body.querySelector('[data-role="desc"]').textContent, 'dodany 20.09.2026 · Anna Kowalska · używa go topik wizyty');
   assert.equal(body.querySelector('[data-role="badges"] tf-chip').getAttribute('label'), 'zgodność: nowe programy przeczytają stare wiadomości');
-  assert.equal(body.querySelector('[data-role="text-title"]').textContent, 'Wersja 3 — tekst wzoru');
+  assert.equal(body.querySelector('[data-role="text-title"]').textContent, 'Wersja 3 - tekst wzoru');
   assert.equal(body.querySelector('[data-role="about"]').textContent, 'Wizyta musi mieć pacjenta i termin.');
   const editor = body.querySelector('tf-code-editor');
   assert.ok(editor.hasAttribute('readonly'));
@@ -143,7 +143,7 @@ test('a version row leads to its text and to withdrawing it', () => {
 
 test('an older version on the page says which one topics check with; a text that failed offers another try', () => {
   const older = mount({ shown: { version: 2, text: '{"type":"object"}', error: null } });
-  assert.equal(older.body.querySelector('[data-role="text-title"]').textContent, 'Wersja 2 — tekst wzoru');
+  assert.equal(older.body.querySelector('[data-role="text-title"]').textContent, 'Wersja 2 - tekst wzoru');
   assert.equal(older.body.querySelector('[data-role="text-note"]').textContent, 'Topiki sprawdzają wiadomości według wersji 3, nie tej.');
   assert.equal(older.body.querySelector('[data-role="about"]').hidden, true);
   const failed = mount({ shown: { version: 2, text: null, error: new Error('x') } });
@@ -160,7 +160,7 @@ test('a withdrawn pattern: the warning, nothing new to add, no compatibility cha
   assert.equal(alert.getAttribute('title'), 'Wzór wycofany');
   assert.match(alert.getAttribute('message'), /Topik wizyty nadal sprawdza wiadomości według ostatniej wersji \(3\)/);
   assert.equal(body.querySelector('[data-role="chips"] [data-role="state"]').getAttribute('label'), 'wycofany');
-  assert.equal(body.querySelector('[data-role="new-version"]').getAttribute('title'), 'Wzór jest wycofany — nowych wersji się nie dodaje.');
+  assert.equal(body.querySelector('[data-role="new-version"]').getAttribute('title'), 'Wzór jest wycofany - nowych wersji się nie dodaje.');
   assert.ok(body.querySelector('[data-role="withdraw"]').hasAttribute('disabled'));
   assert.equal(body.querySelector('[data-role="compat"]'), null);
   assert.match(body.querySelector('[data-role="compat-card"]').textContent, /zgodności się nie zmienia/);
@@ -180,7 +180,7 @@ test('right after withdrawing, the note of it stands alone; "Pokaż" is a word, 
 test('every version withdrawn but the pattern not: the newest still checks and the page says so', () => {
   const all = versions.map((v) => ({ ...v, deprecatedAtMs: ADDED }));
   const { body } = mount({ versions: all });
-  assert.equal(body.querySelector('[data-role="versions-sub"]').textContent, 'Wszystkie wersje są wycofane — topiki sprawdzają wiadomości według ostatniej, wersji 3.');
+  assert.equal(body.querySelector('[data-role="versions-sub"]').textContent, 'Wszystkie wersje są wycofane - topiki sprawdzają wiadomości według ostatniej, wersji 3.');
 });
 
 test('an unused pattern can be deleted; a reader gets no buttons and the reason', () => {
@@ -332,7 +332,7 @@ test('an XSD\'s page says which XSD patterns work; no other format shows that ca
   const { body } = mount({ name: 'faktura', info: { ...wizyta, subject: 'faktura', schemaType: 'xsd' }, shown: { version: 3, text: xsd, error: null } });
   const card = body.querySelector('[data-role="xsd-help"]');
   assert.equal(card.hidden, false);
-  assert.match(norm(card.textContent), /^Jakie wzory XSD zadziałają Zadziała zwykły wzór zapisany w jednym pliku: .* Nie zadziała wzór, który dołącza inne pliki albo używa bardziej zaawansowanych części XSD — przy dodawaniu zobaczysz, czego brakuje\. Wzór ma też granice rozmiaru: .* 16 MB pamięci\.$/);
+  assert.match(norm(card.textContent), /^Jakie wzory XSD zadziałają Zadziała zwykły wzór zapisany w jednym pliku: .* Nie zadziała wzór, który dołącza inne pliki albo używa bardziej zaawansowanych części XSD - przy dodawaniu zobaczysz, czego brakuje\. Wzór ma też granice rozmiaru: .* 16 MB pamięci\.$/);
   assert.equal(mount({}).body.querySelector('[data-role="xsd-help"]').hidden, true);
 });
 

@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: p01-kreator-projekt.html
-     Opis: Kreator nowego projektu (wizard). Aktywny Krok 2 — wybór typu projektu,
+     Opis: Kreator nowego projektu (wizard). Aktywny Krok 2 - wybór typu projektu,
            który determinuje dalsze kroki. Stepper + pola formularzy + helper text.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Kreator projektu</title>
+<title>TentaFlow - ML Studio · Kreator projektu</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -40,7 +40,7 @@
   .type-card.selected .tc-check svg { width: 11px; height: 11px; stroke: white; stroke-width: 3; fill: none; }
   .type-card:not(.selected) .tc-check svg { display: none; }
 
-  /* Panel „co dalej” — pokazuje że typ determinuje kroki */
+  /* Panel „co dalej” - pokazuje że typ determinuje kroki */
   .next-steps {
     background: linear-gradient(135deg, var(--accent-glow), transparent);
     border: 1px solid var(--accent-1); border-radius: var(--radius); padding: 14px 16px;
@@ -54,7 +54,7 @@
   .next-steps .ns-arrow { color: var(--accent-2); }
   .next-steps .ns-arrow svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.5; }
 
-  /* Te same klasy używane też poza .next-steps (box „mapa ścieżek”) — reguły bazowe */
+  /* Te same klasy używane też poza .next-steps (box „mapa ścieżek”) - reguły bazowe */
   .ns-flow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .ns-pill { font-size: 11.5px; font-weight: 700; padding: 5px 11px;
     background: var(--bg-2); border: 1px solid var(--border); border-radius: 14px; color: var(--text); }
@@ -96,9 +96,9 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Kreator nowego projektu</h1>
+  <h1>ML Studio - Kreator nowego projektu</h1>
   <p class="lead">
-    Wizard krok po kroku tworzy projekt od zera. <strong>Krok 2 (Typ projektu) jest kluczowy</strong> — wybrany typ
+    Wizard krok po kroku tworzy projekt od zera. <strong>Krok 2 (Typ projektu) jest kluczowy</strong> - wybrany typ
     determinuje dalsze kroki kreatora oraz całe „wnętrze” projektu (np. rozpoznawanie → schemat klas i atrybutów;
     fine-tuning → model bazowy i metoda). Każdy krok ma realne pola i tekst pomocniczy „co tu zrobić i dlaczego”.
   </p>
@@ -121,7 +121,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">P1</span>
-    <h2>Kreator projektu — Krok 2: Typ projektu (aktywny)</h2>
+    <h2>Kreator projektu - Krok 2: Typ projektu (aktywny)</h2>
     <div class="desc">Stepper · karty typów · panel „co dalej” · Wstecz / Dalej.</div>
   </div>
 
@@ -171,7 +171,7 @@
             <div class="s-line done"></div>
             <div class="step active">
               <div class="num">2</div>
-              <div class="s-meta"><div class="s-label">Typ projektu</div><div class="s-desc">Krok 2 — aktywny</div></div>
+              <div class="s-meta"><div class="s-label">Typ projektu</div><div class="s-desc">Krok 2 - aktywny</div></div>
             </div>
             <div class="s-line"></div>
             <div class="step">
@@ -195,9 +195,9 @@
             </div>
           </div>
 
-          <h3><svg class="icon"><use href="#i-grid"/></svg>Krok 2 — Wybierz typ projektu</h3>
+          <h3><svg class="icon"><use href="#i-grid"/></svg>Krok 2 - Wybierz typ projektu</h3>
           <p class="section-sub">
-            Typ określa, co projekt potrafi i jakie będą kolejne kroki. Wybierz jedną kartę — np.
+            Typ określa, co projekt potrafi i jakie będą kolejne kroki. Wybierz jedną kartę - np.
             <strong>Rozpoznawanie obrazu</strong> dla wykrywania obiektów na zdjęciach (jak cysterny ADR),
             albo <strong>Fine-tuning LLM</strong> dla dotrenowania modelu językowego (jak Guard).
           </p>
@@ -263,8 +263,8 @@
 
           <!-- Mapa: każdy typ prowadzi gdzie indziej (ilustracja, nie linki) -->
           <div class="section-card" style="background:var(--bg-input);margin-top:16px;margin-bottom:0;">
-            <h3><svg class="icon"><use href="#i-info"/></svg>Typ determinuje resztę — mapa ścieżek</h3>
-            <p class="section-sub">Każdy typ projektu prowadzi do innych kroków. To ilustracja — „Dalej” uruchamia
+            <h3><svg class="icon"><use href="#i-info"/></svg>Typ determinuje resztę - mapa ścieżek</h3>
+            <p class="section-sub">Każdy typ projektu prowadzi do innych kroków. To ilustracja - „Dalej” uruchamia
               ścieżkę aktywnego typu (Rozpoznawanie obrazu → Dane zdjęcia).</p>
             <div class="flex col gap-md">
               <div class="ns-flow">

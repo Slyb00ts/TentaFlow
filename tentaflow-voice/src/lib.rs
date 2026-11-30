@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: Pure Rust library do VAD i speaker embeddings — bez ort/onnxruntime.
+// Opis: Pure Rust library do VAD i speaker embeddings - bez ort/onnxruntime.
 //       Ladowanie wag z plikow .onnx, forward pass recznie zaimplementowany
 //       z optymalizacjami SIMD przez crate `wide`.
 // =============================================================================

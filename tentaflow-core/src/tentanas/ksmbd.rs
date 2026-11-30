@@ -1,8 +1,8 @@
 // =============================================================================
-// File: tentanas/ksmbd.rs — the SECOND SMB backend: SMB Direct on RDMA
+// File: tentanas/ksmbd.rs - the SECOND SMB backend: SMB Direct on RDMA
 //       interfaces only (plan-02 §5.4b, owner decision T9).
 //
-//       Samba stays the SMB server for everything a share can do — access
+//       Samba stays the SMB server for everything a share can do - access
 //       audit, Time Machine, "Previous versions", ZFS ACL mapping. It cannot
 //       do SMB Direct: on Linux only `ksmbd` implements SMB3 over RDMA. So a
 //       node with an RDMA card runs BOTH, split by interface: ksmbd binds the
@@ -14,8 +14,8 @@
 //       documentation and has a history of memory-safety bugs, so it may only
 //       ever listen on a dedicated RDMA storage network. An interface that
 //       also carries the node's default route is not that, and this module
-//       refuses it — visibly, in the Environment row, in the wizard and in the
-//       apply log — instead of starting a kernel SMB server on the way out.
+//       refuses it - visibly, in the Environment row, in the wizard and in the
+//       apply log - instead of starting a kernel SMB server on the way out.
 //
 //       Everything here is pure text over sysfs/procfs reads plus generation
 //       over rows, so the fixtures below exercise the whole config surface on
@@ -31,8 +31,8 @@ use super::CodedText;
 /// the package install uses.
 pub const FEATURE_ID: &str = "ksmbd";
 
-/// The in-kernel SMB server. `ksmbd.mountd` does not load it — the unit
-/// ksmbd-tools ships pulls `modprobe@ksmbd` in first — so the helper loads it
+/// The in-kernel SMB server. `ksmbd.mountd` does not load it - the unit
+/// ksmbd-tools ships pulls `modprobe@ksmbd` in first - so the helper loads it
 /// and this probe reports whether the kernel has it at all.
 pub const MODULE: &str = "ksmbd";
 
@@ -67,7 +67,7 @@ pub struct Probe {
 impl Probe {
     /// Whether this node may serve SMB Direct right now. The ONE place the
     /// "is it offerable" question is answered, so the wizard, the config
-    /// writer and the apply cannot drift apart — the same contract
+    /// writer and the apply cannot drift apart - the same contract
     /// `rdma::available` has for the NFS transport.
     pub fn ready(&self) -> bool {
         !self.interfaces.is_empty()
@@ -211,7 +211,7 @@ pub fn describe_coded(probe: &Probe) -> (&'static str, CodedText) {
             CodedText::new(
                 "ksmbd_exposed",
                 &[("interfaces", exposed.clone())],
-                format!("{exposed} also carries the default gateway — SMB Direct needs a dedicated storage network"),
+                format!("{exposed} also carries the default gateway - SMB Direct needs a dedicated storage network"),
             )
             .and(experimental),
         );
@@ -260,7 +260,7 @@ pub fn refine_coded(feature: &mut FeatureState) -> Vec<tentaflow_protocol::tenta
 }
 
 /// Whether the ksmbd row of an environment says this node may serve SMB
-/// Direct — what the wizard offers the option on and what `validate_options`
+/// Direct - what the wizard offers the option on and what `validate_options`
 /// re-checks before a share can store it.
 pub fn available(features: &[FeatureState]) -> bool {
     features
@@ -334,7 +334,7 @@ fn global_section(interfaces: &[String], guests: bool) -> String {
     line(&mut out, "server string", "TentaNas SMB Direct");
     if guests {
         // ksmbd defaults to `map to guest = never`, so a share with guests
-        // enabled would silently refuse them — the one difference between the
+        // enabled would silently refuse them - the one difference between the
         // backends that would be invisible to the admin.
         line(&mut out, "map to guest", "bad user");
     }
@@ -342,7 +342,7 @@ fn global_section(interfaces: &[String], guests: bool) -> String {
 }
 
 /// The ksmbd section of one share. Deliberately the SAME access model as the
-/// Samba section — path, grants, masks, share group — and nothing else:
+/// Samba section - path, grants, masks, share group - and nothing else:
 /// shadow_copy2, recycle, fruit and the audit module do not exist in ksmbd,
 /// which is what the "SMB Direct: bez audytu" chip tells the admin.
 pub fn ksmbd_section(share: &ShareRow) -> String {

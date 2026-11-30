@@ -1,12 +1,12 @@
 // =============================================================================
-// File: flow_runtime/operators/source.rs — Source operator (record generator)
+// File: flow_runtime/operators/source.rs - Source operator (record generator)
 // =============================================================================
 //
 // Generates records into the DAG. Two supported streams:
 //
-//   * `input`            — emits `ctx.input_toml` `count` times. Used by the
+//   * `input`            - emits `ctx.input_toml` `count` times. Used by the
 //                          synchronous `flow_invoke_v1` ABI.
-//   * `camera.<id>`      — subscribes to the camera ingest streaming bus and
+//   * `camera.<id>`      - subscribes to the camera ingest streaming bus and
 //                          emits one `{ camera_id, ts, raw_ref }` record per
 //                          live frame. Ownership is verified per
 //                          `(org_id, addon_id, camera_id)` before subscribing.
@@ -74,7 +74,7 @@ pub async fn run(
     run_input_source(ctx, fps, outbound, cancel).await
 }
 
-/// `stream = "input"` — emit `ctx.input_toml` `count` times with optional
+/// `stream = "input"` - emit `ctx.input_toml` `count` times with optional
 /// inter-record pacing. Behaviour is identical to F1c-P5.
 async fn run_input_source(
     ctx: OperatorContext,
@@ -133,7 +133,7 @@ async fn run_input_source(
     Ok(())
 }
 
-/// `stream = "camera.<id>"` — subscribe to the streaming bus and forward frames.
+/// `stream = "camera.<id>"` - subscribe to the streaming bus and forward frames.
 ///
 /// Hot path:
 ///   1. Verify the camera belongs to `(org_id, addon_id)` via
@@ -236,7 +236,7 @@ async fn run_camera_source(
 
     // Rate-limit window between emissions. `0` disables rate limiting. We
     // compute the interval in nanoseconds (sub-ms precision) so high fps
-    // targets do not round down to a coarser ms interval — `1000/120 = 8 ms`
+    // targets do not round down to a coarser ms interval - `1000/120 = 8 ms`
     // would otherwise permit ~125 fps on a 120-fps target.
     let min_emit_interval = if fps > 0 {
         Some(Duration::from_nanos(
@@ -252,7 +252,7 @@ async fn run_camera_source(
     let mut rate_limit_skipped: u64 = 0;
     let mut audit_tick = tokio::time::interval(BACKPRESSURE_AUDIT_WINDOW);
     audit_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    // The first tick fires immediately by default — burn it so we don't emit
+    // The first tick fires immediately by default - burn it so we don't emit
     // a zero-row right after subscribe.
     audit_tick.tick().await;
 
@@ -341,7 +341,7 @@ async fn run_camera_source(
                         break;
                     }
                     NextOutcome::Timeout => {
-                        // No frame this slice — loop back to the select so
+                        // No frame this slice - loop back to the select so
                         // cancel/audit_tick get a chance to fire.
                     }
                 }
@@ -349,7 +349,7 @@ async fn run_camera_source(
         }
     }
 
-    // Final flush — pick up any drops still sitting in the subscriber's
+    // Final flush - pick up any drops still sitting in the subscriber's
     // internal counter that never made it across as a `StreamMessage::Drop`
     // (e.g. cancellation arrived first) and combine them with the locally
     // accumulated window before the audit row is written.
@@ -397,7 +397,7 @@ async fn run_camera_source(
         ctx.org_id.as_deref(),
     );
 
-    // Explicit unsubscribe — without this, a quiet camera with no further
+    // Explicit unsubscribe - without this, a quiet camera with no further
     // broadcast traffic would leave a stale entry in StreamingBus until the
     // next publish triggers the Closed-prune path. Cancellation on a silent
     // stream is a common case, so we eagerly clean up.

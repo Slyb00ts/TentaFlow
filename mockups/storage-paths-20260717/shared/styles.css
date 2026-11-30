@@ -294,7 +294,7 @@ a { color: inherit; text-decoration: none; }
 .view-toggle .vt { padding: 5px 11px; font-size: 11.5px; font-weight: 600; color: var(--text-3); border-radius: var(--radius-sm); cursor: pointer; }
 .view-toggle .vt.active { background: var(--accent-glow); color: var(--accent-2); }
 
-/* Wizard krok-wskaźnik — 1:1 z deploy-service wizardem (css/style.css) */
+/* Wizard krok-wskaźnik - 1:1 z deploy-service wizardem (css/style.css) */
 .wizard-step-indicator { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 20px; }
 .wizard-step-dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 700; background: var(--bg-3); color: var(--text-3); border: 2px solid var(--border); }
@@ -318,7 +318,7 @@ a { color: inherit; text-decoration: none; }
 .tf-window-footer .spacer { flex: 1; }
 
 /* =============================================================================
-   Sekcja: Magazyn danych (storage-paths) — dopisane do wspólnych stylów.
+   Sekcja: Magazyn danych (storage-paths) - dopisane do wspólnych stylów.
    Wiersze katalogów, drzewko wyboru, diff ścieżek, pionowe kroki migracji
    (kropki 1:1 z .wizard-step-dot), pasek postępu.
    ============================================================================= */
@@ -386,7 +386,7 @@ a { color: inherit; text-decoration: none; }
 .path-diff .mid { display: flex; align-items: center; gap: 8px; padding: 3px 0 3px 40px;
   color: var(--accent-2); font-size: 10.5px; font-family: 'Manrope', sans-serif; font-weight: 600; }
 
-/* Kroki migracji — pionowa oś, kropki 1:1 z .wizard-step-dot */
+/* Kroki migracji - pionowa oś, kropki 1:1 z .wizard-step-dot */
 .mig-steps { display: flex; flex-direction: column; }
 .mig-step { display: flex; gap: 14px; position: relative; padding-bottom: 18px; opacity: 0.45; transition: opacity 0.3s; }
 .mig-step.active, .mig-step.done { opacity: 1; }

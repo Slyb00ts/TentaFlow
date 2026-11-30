@@ -1,6 +1,6 @@
 [bundle]
 engine = "kyutai-tts"
-description = "Kyutai Pocket TTS — 100M params, CPU, 6x realtime"
+description = "Kyutai Pocket TTS - 100M params, CPU, 6x realtime"
 python_version = "3.12"
 source = "pypi"
 pypi_package = "pocket-tts==2.0.0"

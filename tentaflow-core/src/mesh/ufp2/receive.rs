@@ -1,5 +1,5 @@
 // =============================================================================
-// File: mesh/ufp2/receive.rs — UFP/2 receive dispatcher
+// File: mesh/ufp2/receive.rs - UFP/2 receive dispatcher
 // Purpose: classify incoming mesh frames as UFP/2 envelopes and reject
 // any other shape. After 4c2.6c every unicast send path emits a signed
 // UFP/2 envelope, so the legacy `[disc][CBOR-payload]` wire is no longer
@@ -36,10 +36,10 @@ pub enum InboundMeshFrame {
 /// Reassembles the complete envelope bytes (`[first_byte || tail]`),
 /// CBOR-decodes them, runs the structural validator, and verifies the
 /// Ed25519 signature. It additionally binds:
-/// - `envelope.source.id == transport_peer_pubkey` — the signed source
+/// - `envelope.source.id == transport_peer_pubkey` - the signed source
 ///   MUST match the actual iroh peer that wrote the bytes. Prevents a
 ///   trusted peer from relaying or replaying another node's envelope.
-/// - `envelope.destination.id == local_node_pubkey` — the signed
+/// - `envelope.destination.id == local_node_pubkey` - the signed
 ///   destination MUST be this node.
 ///
 /// On any failure the caller receives a `FrameError` carrying the
@@ -150,7 +150,7 @@ mod tests {
         )
         .unwrap();
         // Transport peer is a DIFFERENT pubkey than what the envelope claims
-        // — receiver MUST reject as PermissionDenied (relay attempt).
+        // - receiver MUST reject as PermissionDenied (relay attempt).
         let wrong_peer = [0xEEu8; NODE_ID_LEN];
         let r = classify_inbound(wire[0], wire[1..].to_vec(), wrong_peer, dest);
         assert!(r.is_err());
@@ -171,7 +171,7 @@ mod tests {
         )
         .unwrap();
         // Envelope was addressed to `dest` but the local node has a
-        // different pubkey — receiver MUST reject (misroute).
+        // different pubkey - receiver MUST reject (misroute).
         let wrong_local = [0xCCu8; NODE_ID_LEN];
         let r = classify_inbound(wire[0], wire[1..].to_vec(), source, wrong_local);
         assert!(r.is_err());

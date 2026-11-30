@@ -1,4 +1,4 @@
-// ============ File: flows-builder/bpmn.test.js — real BPMN editor and participant window behavior ============
+// ============ File: flows-builder/bpmn.test.js - real BPMN editor and participant window behavior ============
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';
@@ -4332,11 +4332,11 @@ test('message receipts and cancellation history localize finite reasons while pr
   const markup = '<script>kept as text</script>';
   const diagnostic = `${'x'.repeat(32768 - markup.length)}${markup}`;
   const eventWaitLabels = {
-    en: 'Escalate: event wait cancelled — ',
-    pl: 'Escalate: anulowano oczekiwanie na zdarzenie — ',
-    de: 'Escalate: Warten auf Ereignis beendet — ',
-    es: 'Escalate: espera de evento cancelada — ',
-    fr: 'Escalate : attente de l’événement annulée — ',
+    en: 'Escalate: event wait cancelled - ',
+    pl: 'Escalate: anulowano oczekiwanie na zdarzenie - ',
+    de: 'Escalate: Warten auf Ereignis beendet - ',
+    es: 'Escalate: espera de evento cancelada - ',
+    fr: 'Escalate : attente de l’événement annulée - ',
   };
   assert.equal(new TextEncoder().encode(diagnostic).length, 32768);
   try {
@@ -8601,7 +8601,7 @@ test('an unbound service task is its own kind, is marked on the canvas and is ne
   assert.match(element.querySelector('.fb-process-warn').getAttribute('aria-label'), /Not bound yet.*class:a\.B/);
   assert.equal(element.querySelector('.fb-process-kind').dataset.kind, 'unbound');
   const config = inspector(graph); config.show(graph.nodes.find((node) => node.id === 'Task_Bean'));
-  assert.match(config.root.querySelector('[data-unbound-notice]').getAttribute('message'), /Not bound yet — imported from Camunda: class:a\.B/);
+  assert.match(config.root.querySelector('[data-unbound-notice]').getAttribute('message'), /Not bound yet - imported from Camunda: class:a\.B/);
   const picker = config.root.querySelector('[data-process="implementation"]');
   assert.deepEqual([...picker.querySelectorAll('option')].filter((option) => !option.disabled).map((option) => option.value), ['flow', 'tool', 'block', 'agent']);
   assert.equal(processTemplates({}).some((row) => JSON.stringify(row).includes('Unbound')), false, 'the palette never offers a placeholder');

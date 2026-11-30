@@ -1,11 +1,11 @@
 // =============================================================================
-// File: services/signed_urls/issuer.rs — generic HMAC-SHA256 URL issuer
+// File: services/signed_urls/issuer.rs - generic HMAC-SHA256 URL issuer
 // =============================================================================
 //
 // Multi-use signed URLs scoped by `UrlScope`. Tokens carry the scope literal as
 // part of the HMAC payload (`<scope>:<ref>:<expiry_ms>`) so a token minted for
 // raw frames cannot be replayed against the recording endpoint even if both
-// issuers somehow shared a key — defense in depth on top of per-scope keys.
+// issuers somehow shared a key - defense in depth on top of per-scope keys.
 // Verification is non-consuming: callers may verify the same token repeatedly
 // until expiry.
 
@@ -29,16 +29,16 @@ pub enum UrlScope {
     FrameUrl,
     /// Snapshots / segments out of the `recordings` table.
     Recording,
-    /// RODO/GDPR legal documents (F2 P8.c) — PDF artifacts in `legal_documents`.
+    /// RODO/GDPR legal documents (F2 P8.c) - PDF artifacts in `legal_documents`.
     LegalUrl,
-    /// Vision model-bundle distribution between TentaFlow instances —
+    /// Vision model-bundle distribution between TentaFlow instances -
     /// `/models/manifest/<bundle_ref>` + `/models/file/<bundle_ref>/<name>`.
     ModelBundle,
-    /// ML Studio project export archives — `/ml-studio/exports/<ref>`.
+    /// ML Studio project export archives - `/ml-studio/exports/<ref>`.
     MlStudioExport,
-    /// Project Studio project export archives — `/project-studio/exports/<ref>`.
+    /// Project Studio project export archives - `/project-studio/exports/<ref>`.
     ProjectStudioExport,
-    /// TentaQuant run artifacts — `/tentaquant/artifacts/<ref>`. One laboratory
+    /// TentaQuant run artifacts - `/tentaquant/artifacts/<ref>`. One laboratory
     /// blob (counts, a state vector, a recorded evolution) out of that
     /// instance's content store.
     TentaQuantArtifact,
@@ -59,7 +59,7 @@ impl UrlScope {
 
     pub fn min_ttl_secs(&self) -> u64 {
         match self {
-            // Live preview tiles refresh every (ttl/2) seconds — short TTLs
+            // Live preview tiles refresh every (ttl/2) seconds - short TTLs
             // are required so a leaked URL becomes useless quickly. The
             // dashboard tile contract is 5..=300 secs; the floor matches.
             Self::FrameUrl => 5,
@@ -78,7 +78,7 @@ impl UrlScope {
             Self::Recording => 3600,
             Self::LegalUrl => 3600,
             // Bundle links are admin-generated deliberately and the payload is
-            // large (a 126 MB ONNX over a slow WAN) — a week-long ceiling lets
+            // large (a 126 MB ONNX over a slow WAN) - a week-long ceiling lets
             // a link survive an overnight transfer window.
             Self::ModelBundle => 7 * 24 * 3600,
             // Export archives are large (up to ~8 GB) and downloaded over
@@ -119,7 +119,7 @@ pub struct SignedUrl {
 }
 
 impl SignedUrl {
-    /// `token=<b64>&exp=<ms>&ref=<url-encoded>` — the canonical query fragment
+    /// `token=<b64>&exp=<ms>&ref=<url-encoded>` - the canonical query fragment
     /// appended by callers building a full URL.
     pub fn query_string(&self) -> String {
         format!(
@@ -183,7 +183,7 @@ impl SignedUrlIssuer {
         }
     }
 
-    /// Test constructor — pinned key, no RNG.
+    /// Test constructor - pinned key, no RNG.
     #[doc(hidden)]
     pub fn new_for_tests(scope: UrlScope, key: [u8; 32]) -> Self {
         Self {
@@ -203,7 +203,7 @@ impl SignedUrlIssuer {
     /// Snapshot signing key state for mesh advertise (F1b P3.B). Returns the
     /// current key plus, if the rotation grace window is still open, the
     /// previous key with its absolute unix-ms expiry. Verifier-only consumers
-    /// — never used by anyone to sign.
+    /// - never used by anyone to sign.
     pub fn snapshot_for_mesh(&self) -> ([u8; 32], Option<[u8; 32]>, u64) {
         let state = self.keys.read();
         let now = Instant::now();
@@ -254,7 +254,7 @@ impl SignedUrlIssuer {
     /// Like `issue`, but pins the token to an absolute expiry instead of a TTL.
     /// Used to derive per-file tokens whose lifetime must not outlive the
     /// manifest token they were minted from. The expiry must be in the future
-    /// and within `now + max_ttl` — a caller cannot use this to escape the
+    /// and within `now + max_ttl` - a caller cannot use this to escape the
     /// scope's ceiling.
     pub fn issue_with_expiry(
         &self,
@@ -286,7 +286,7 @@ impl SignedUrlIssuer {
         })
     }
 
-    /// Multi-use verify. Does NOT mark the token consumed — callers may verify
+    /// Multi-use verify. Does NOT mark the token consumed - callers may verify
     /// the same `(ref_id, expiry_unix_ms, token_b64)` triple as many times as
     /// they like until `expiry_unix_ms` passes.
     ///
@@ -328,7 +328,7 @@ impl SignedUrlIssuer {
             }
         }
         drop(state);
-        // F1b P3.B — fold in HMAC keys mirrored from trust-paired peers so a
+        // F1b P3.B - fold in HMAC keys mirrored from trust-paired peers so a
         // URL signed on node A still verifies on node B. Constant-time compare
         // is run against every candidate (no early-exit timing leak).
         // A scope without a mesh counterpart accepts LOCAL signatures only:
@@ -430,7 +430,7 @@ mod tests {
     fn test_verify_expired() {
         let i = frame_issuer();
         let _u = i.issue("frame_a".into(), 60).unwrap();
-        // Forge an expiry in the past — signature won't match, but the expiry
+        // Forge an expiry in the past - signature won't match, but the expiry
         // check must run BEFORE signature compare and surface `Expired`.
         let past = now_unix_ms().saturating_sub(10_000);
         // Recompute a valid signature for the past expiry so we exercise the
@@ -493,7 +493,7 @@ mod tests {
     fn test_scope_mismatch_fails() {
         // Mint a token using the FrameUrl issuer's KEY but with the "recording"
         // scope literal baked into the payload. Verifying through the FrameUrl
-        // issuer must reject — the HMAC over `frame:...` won't match the bytes
+        // issuer must reject - the HMAC over `frame:...` won't match the bytes
         // signed over `recording:...`, so the verdict is InvalidSignature even
         // though the keys are identical.
         let frame = SignedUrlIssuer::new_for_tests(UrlScope::FrameUrl, [33u8; 32]);

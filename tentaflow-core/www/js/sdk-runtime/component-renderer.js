@@ -5,7 +5,7 @@
 // (web component `tf-*` albo plain HTML element zależnie od tag-a). Pin-
 // uje binding'i ze `StateStore`, attachuje handlery zdarzeń przez event
 // dispatcher, aplikuje a11y/visibility/test_id. Per-tag renderery
-// rejestrują się przez `ComponentRenderer.register(tag, fn)` —
+// rejestrują się przez `ComponentRenderer.register(tag, fn)` -
 // `layout-atomic-renderers.js`, `layout-containers-renderers.js`, itd.
 //
 // Boundary contract: dispatcher tłumaczy `#[cbor(map)]` integer keys ze
@@ -34,14 +34,14 @@ import {
 import { SPLIT_TAG, renderSplit } from './layout-containers-renderers.js';
 
 // =============================================================================
-// Public registry — per-tag rendererzy
+// Public registry - per-tag rendererzy
 // =============================================================================
 
 const TAG_HANDLERS = new Map();
 
 /// Rejestruje funkcję renderującą dla danego tag-u komponentu. Wywoływana
 /// raz per chunk-rendererowy (np. `layout-atomic-renderers.js` rejestruje
-/// 0x0108/0x0109/0x010F). Duplicate-registration rzuca błąd — chronimy
+/// 0x0108/0x0109/0x010F). Duplicate-registration rzuca błąd - chronimy
 /// przed kolizjami między grupami komponentów.
 export function registerComponentRenderer(tag, renderFn) {
   if (!Number.isInteger(tag) || tag < 0 || tag > 0xFFFF) {
@@ -64,14 +64,14 @@ export function lookupComponentRenderer(tag) {
   return TAG_HANDLERS.get(tag);
 }
 
-/// Resetuje rejestrację — DOM tests muszą zaczynać od czystego stanu.
+/// Resetuje rejestrację - DOM tests muszą zaczynać od czystego stanu.
 /// Eksponowane jako pomoc do testów; produkcja nigdy nie woła.
 export function _clearComponentRendererRegistry() {
   TAG_HANDLERS.clear();
 }
 
 // =============================================================================
-// Responsive stylesheet — one shared, content-deduplicated <style> for the
+// Responsive stylesheet - one shared, content-deduplicated <style> for the
 // `@container` rules generated from ResponsiveRule declarations. Rules are
 // keyed by a stable hash of their content, so the same declaration on many
 // containers (or across re-renders) is injected exactly once. Scoped to the
@@ -95,7 +95,7 @@ export function injectResponsiveCss(hash, cssText) {
   _responsiveStyleEl.appendChild(document.createTextNode(cssText));
 }
 
-/// Test helper — drops the shared responsive stylesheet and the dedup set so a
+/// Test helper - drops the shared responsive stylesheet and the dedup set so a
 /// fresh test run starts clean. Production never calls this.
 export function _clearResponsiveStyles() {
   if (_responsiveStyleEl && _responsiveStyleEl.parentNode) {
@@ -112,11 +112,11 @@ export function _clearResponsiveStyles() {
 export class ComponentRenderer {
   /// @param {object} opts
   /// @param {StateStore} opts.store
-  /// @param {EventDispatcher} opts.eventDispatcher  — chunk 3.6 wstawi
+  /// @param {EventDispatcher} opts.eventDispatcher  - chunk 3.6 wstawi
   ///   realny dispatcher. Tu wymagamy tylko `.emit(addonId, panelId,
-  ///   panelEpoch, eventKind, source_id, payload)` — sygnatura stub'owa
+  ///   panelEpoch, eventKind, source_id, payload)` - sygnatura stub'owa
   ///   z możliwością nadpisania w testach.
-  /// @param {string=} opts.locale — przekazywane do bind-resolver
+  /// @param {string=} opts.locale - przekazywane do bind-resolver
   ///   `formatValue`. Domyślnie pochodzi od `navigator.language`.
   constructor({ store, eventDispatcher, locale } = {}) {
     if (!store || typeof store.subscribe !== 'function') {
@@ -131,13 +131,13 @@ export class ComponentRenderer {
     this.store = store;
     this.eventDispatcher = eventDispatcher;
     this.locale = locale;
-    // Map<Element, Array<unsub fn>> — cleanup'y per element. `destroy`
+    // Map<Element, Array<unsub fn>> - cleanup'y per element. `destroy`
     // przelatuje, woła każdą funkcję i czyści mapę.
     this._cleanups = new WeakMap();
   }
 
   /// Renderuje `Component` do DOM. Zwraca root `Element`. Cleanup
-  /// subskrypcji jest powiązany z elementem — `destroy(element)` zwalnia
+  /// subskrypcji jest powiązany z elementem - `destroy(element)` zwalnia
   /// wszystkie powiązane handlery store'a i listenery DOM.
   render(component) {
     assertComponent(component, 'ComponentRenderer.render');
@@ -153,7 +153,7 @@ export class ComponentRenderer {
     // Dzieci wyrenderowane przez `renderChild` mają cleanup'y przypięte do
     // SWOICH elementów (per-element ownership), nie do `cleanups` rodzica. Gdy
     // render rodzica rzuci PO wyrenderowaniu dziecka, lokalna pętla cleanup'ów
-    // nie tknie subskrypcji dziecka — leak. Śledzimy je tu i w catch wołamy
+    // nie tknie subskrypcji dziecka - leak. Śledzimy je tu i w catch wołamy
     // `destroy(childEl)`, żeby zwolnić całe poddrzewo dziecka.
     const childElements = [];
     const ctx = {
@@ -196,7 +196,7 @@ export class ComponentRenderer {
         } catch {}
       }
       // Dzieci wyrenderowane przed throw'em trzymają cleanup'y w WeakMap pod
-      // swoimi elementami — `destroy` schodzi rekurencyjnie i jest idempotentny
+      // swoimi elementami - `destroy` schodzi rekurencyjnie i jest idempotentny
       // (usuwa wpis z WeakMap), więc nie ma podwójnego zwolnienia.
       for (const childEl of childElements) {
         this.destroy(childEl);
@@ -212,7 +212,7 @@ export class ComponentRenderer {
   /// schodzimy rekurencyjnie po dzieciach). Bezpieczne dla detached nodes.
   destroy(element) {
     if (element instanceof globalThis.Element) {
-      // Najpierw dzieci — porządek nie ma znaczenia dla niezależnych
+      // Najpierw dzieci - porządek nie ma znaczenia dla niezależnych
       // subskrypcji, ale trzymamy go deterministycznie (bottom-up).
       for (const child of Array.from(element.children)) {
         this.destroy(child);
@@ -233,23 +233,23 @@ export class ComponentRenderer {
 }
 
 // =============================================================================
-// Reconcile support — transparent container introspection
+// Reconcile support - transparent container introspection
 // =============================================================================
 //
 // Reconcile (SlotManager) musi wiedzieć, dla których tagów root element to
 // "przezroczysty kontener": plain <div>, którego dzieci DOM odpowiadają 1:1
 // (po kolejności) dzieciom-komponentom z FieldMap, BEZ przeplatanych
 // wewnętrznych węzłów reaktywnych. Tylko dla takich tagów wolno reużyć
-// wrapper i zdiffować dzieci pozycyjnie — w przeciwnym razie field→DOM nie
+// wrapper i zdiffować dzieci pozycyjnie - w przeciwnym razie field→DOM nie
 // jest 1:1 i diff rozjechałby strukturę.
 //
 // Wartość mapy to u8 key FieldMap, pod którym leży `Array<Component>` dzieci.
 // Świadomie wykluczamy:
-//   - Grid (0x0102)        — dzieci są w GridChild FieldMap + per-dziecko
+//   - Grid (0x0102)        - dzieci są w GridChild FieldMap + per-dziecko
 //                             inline style (nie 1:1 Component),
-//   - SectionCard/Collapsible/Accordion/Tooltip — header/divider/footer i
+//   - SectionCard/Collapsible/Accordion/Tooltip - header/divider/footer i
 //                             wewnętrzne węzły reaktywne psują 1:1,
-//   - wszystkie leafy interaktywne (Input/Textarea/Select/...) — własne
+//   - wszystkie leafy interaktywne (Input/Textarea/Select/...) - własne
 //                             closures i wewnętrzny stan, których nie da się
 //                             odświeżyć bez ponownego uruchomienia renderera.
 const TRANSPARENT_CONTAINER_CHILD_KEY = Object.freeze(new Map([
@@ -279,10 +279,10 @@ export function readContainerChildren(component) {
 }
 
 /// Strukturalne porównanie dwóch komponentów Z POMINIĘCIEM jednego field
-/// key (zwykle children) — reszta opisuje "shell" kontenera (klasy, padding,
+/// key (zwykle children) - reszta opisuje "shell" kontenera (klasy, padding,
 /// handlery, bind, a11y, visibility). Jeśli shell się różni, renderer
 /// ustawiłby inne klasy/atrybuty na wrapperze, a tego nie da się odświeżyć
-/// bez ponownego renderu — wtedy reconcile robi pełny replace tego węzła.
+/// bez ponownego renderu - wtedy reconcile robi pełny replace tego węzła.
 export function shellEqualsExceptChildKey(oldComp, newComp, exceptKey) {
   if (oldComp.tag !== newComp.tag) return false;
   if (oldComp.id !== newComp.id) return false;
@@ -324,7 +324,7 @@ function fieldsToMap(fields, exceptKey) {
 }
 
 /// Strukturalna równość wartości wire'owych: prymitywy (w tym BigInt),
-/// tablice i zwykłe obiekty. Wystarcza dla zdekodowanych Component/Value —
+/// tablice i zwykłe obiekty. Wystarcza dla zdekodowanych Component/Value -
 /// nie ma tu cyklicznych grafów ani funkcji.
 function deepEqual(a, b) {
   if (a === b) return true;
@@ -375,7 +375,7 @@ function assertComponent(c, ctx) {
     );
   }
   if (c.bind != null && (typeof c.bind !== 'object' || Array.isArray(c.bind))) {
-    // Spec §1.6 `Component.bind: Option<BindSpec>` — JEDEN BindSpec, nie
+    // Spec §1.6 `Component.bind: Option<BindSpec>` - JEDEN BindSpec, nie
     // lista. Dispatcher decode'uje `null` lub konkretny BindSpec object.
     throw new TypeError(
       `${ctx}: Component.bind must be BindSpec object or null`
@@ -419,7 +419,7 @@ function assertComponent(c, ctx) {
 /// dzieciach przezroczystych kontenerów. Reconcile NIE przechodzi przez
 /// `render()` (reużywa wrappera), więc bez tego malformed/zdublowany fragment
 /// zostałby cicho przyjęty przez `fieldsToMap`/`readContainerChildren` zamiast
-/// odrzucony — `_applySlotContent` woła to na wejściu, zanim cokolwiek
+/// odrzucony - `_applySlotContent` woła to na wejściu, zanim cokolwiek
 /// zacznie patchować DOM.
 export function validateFragmentTree(component, ctx) {
   assertComponent(component, ctx);
@@ -437,7 +437,7 @@ export function validateFragmentTree(component, ctx) {
 
 /// Wyszukuje wartość pola po `u8 key` w `FieldMap`. Zwraca `undefined`
 /// jeśli brak. Per-tag renderery wołają to bezpośrednio z `ctx.readField`.
-/// FieldMap is always an Array of `[u8, Value]` pairs — no object fallback.
+/// FieldMap is always an Array of `[u8, Value]` pairs - no object fallback.
 function readField(fields, key) {
   if (!Array.isArray(fields)) return undefined;
   for (const entry of fields) {
@@ -490,7 +490,7 @@ function applyAccessibility(element, a11y, ctx) {
   if (a11y.label_for) element.setAttribute('aria-labelledby', a11y.label_for);
   if (a11y.described_by) element.setAttribute('aria-describedby', a11y.described_by);
   if (typeof a11y.live === 'string') element.setAttribute('aria-live', a11y.live);
-  // BindRef-based ARIA properties — reagują na zmiany store.
+  // BindRef-based ARIA properties - reagują na zmiany store.
   bindAriaAttr(element, 'aria-label', a11y.label, ctx, valueToString);
   bindAriaAttr(element, 'aria-expanded', a11y.expanded, ctx, valueToBoolStr);
   bindAriaAttr(element, 'aria-disabled', a11y.disabled, ctx, valueToBoolStr);
@@ -516,10 +516,10 @@ function bindAriaAttr(element, attrName, bindRef, ctx, convert) {
 function applyVisibility(element, visibility, ctx) {
   if (!visibility) return;
   // Spec §1.6 Visibility fields:
-  //   visible: Option<BindRef>            — reaktywna boolowa flaga
-  //   display_above_breakpoint            — minimalny breakpoint
-  //   display_below_breakpoint            — maksymalny breakpoint
-  //   hidden_for_assistive: bool          — aria-hidden niezależnie od visual
+  //   visible: Option<BindRef>            - reaktywna boolowa flaga
+  //   display_above_breakpoint            - minimalny breakpoint
+  //   display_below_breakpoint            - maksymalny breakpoint
+  //   hidden_for_assistive: bool          - aria-hidden niezależnie od visual
   if (typeof visibility.display_above_breakpoint === 'string') {
     element.setAttribute(
       'data-visibility-above',
@@ -535,7 +535,7 @@ function applyVisibility(element, visibility, ctx) {
   const hiddenForAssistive = visibility.hidden_for_assistive === true;
   if (hiddenForAssistive) {
     element.setAttribute('aria-hidden', 'true');
-    // Marker dla `BindSpec.show` — żeby przy visible=true nie kasować
+    // Marker dla `BindSpec.show` - żeby przy visible=true nie kasować
     // aria-hidden który musi pozostać przez hidden_for_assistive.
     element.dataset.hiddenForAssistive = 'true';
   }
@@ -548,7 +548,7 @@ function applyVisibility(element, visibility, ctx) {
       if (v === false) {
         element.setAttribute('hidden', '');
         // The bare `[hidden]` attribute (UA `display:none`) loses to any class
-        // or `:host` rule that sets `display:flex/grid/inline-flex` — which the
+        // or `:host` rule that sets `display:flex/grid/inline-flex` - which the
         // tf-* components and stack containers all do. Force it with an inline
         // `display:none` (inline beats class specificity) so the element is
         // actually hidden, not just attribute-marked.
@@ -601,7 +601,7 @@ function applyEventHandlers(element, component, ctx) {
     }
     // Native DOM events idą do prawdziwej nazwy zdarzenia, komponent-
     // -specyficzne (np. row_click, files_selected) lecą jako CustomEvent
-    // o tej samej nazwie — emit'owane są przez kod konkretnego renderer'a.
+    // o tej samej nazwie - emit'owane są przez kod konkretnego renderer'a.
     const domEventName = NATIVE_EVENT_MAP.get(eventKind) || eventKind;
     const listener = (domEvent) => {
       ctx.eventDispatcher.emit({
@@ -620,7 +620,7 @@ function applyEventHandlers(element, component, ctx) {
 }
 
 /// Pełna lista wartości `EventKind` z spec'u §1.6 (`a11y.rs`). Wszystkie są
-/// wire'owymi tstr-ami w snake_case. Renderer odrzuca nieznane wartości —
+/// wire'owymi tstr-ami w snake_case. Renderer odrzuca nieznane wartości -
 /// spec jest zamkniętą enum'ą.
 const EVENT_KIND_WIRE = new Set([
   'click', 'double_click', 'long_press', 'context_menu',
@@ -678,7 +678,7 @@ const NATIVE_EVENT_MAP = new Map([
 ]);
 
 // =============================================================================
-// BindSpec — Text / Attr / ClassToggle / Show / List / TwoWay
+// BindSpec - Text / Attr / ClassToggle / Show / List / TwoWay
 // =============================================================================
 
 function applyBindings(element, component, ctx) {
@@ -686,7 +686,7 @@ function applyBindings(element, component, ctx) {
   applyBindSpec(element, component.bind, ctx);
 }
 
-// Allowlist atrybutów dopuszczonych dla BindSpec.attr — addon NIE może
+// Allowlist atrybutów dopuszczonych dla BindSpec.attr - addon NIE może
 // pisać do `on*` (DOM event listeners), `style`, `srcdoc`/`src` (iframe
 // injection), `formaction`/`action` (form-action redirect), navigation
 // URL attrs bez walidacji scheme. Lista zezwala na bezpieczne ARIA,
@@ -725,11 +725,11 @@ const SAFE_ATTR_NAMES = new Set([
 // Allowlist scheme dla atrybutów URL-like (href, src, formaction, ...).
 // Wszystko spoza listy → reject.
 const SAFE_URL_SCHEMES = new Set(['http:', 'https:', 'mailto:', 'tel:']);
-// `srcdoc` to NIE URL — przyjmuje raw HTML i jest wektorem XSS. Trzymamy go
+// `srcdoc` to NIE URL - przyjmuje raw HTML i jest wektorem XSS. Trzymamy go
 // w osobnej, twardo zakazanej liście (nie w URL_LIKE_ATTRS).
 const FORBIDDEN_ATTRS = new Set([
   'srcdoc',
-  // `formaction` może nadpisać akcję formularza przez addon — blokujemy.
+  // `formaction` może nadpisać akcję formularza przez addon - blokujemy.
   // `action` na formie jest również niebezpieczna z arbitralnym schemą,
   // więc też blokujemy.
   'formaction',
@@ -775,7 +775,7 @@ function assertSafeAttrName(name) {
 // Wykrywa explicite-podany scheme w stringu URL'a (przed jakąkolwiek
 // normalizacją). Liczne wektory bypass'u używają wiodących whitespace'ów
 // albo control characterów (ASCII < 0x20). Trimmujemy wszystkie kontrolne
-// bajty i tabulatory/newliny — HTML spec też je usuwa w URL-like attrs.
+// bajty i tabulatory/newliny - HTML spec też je usuwa w URL-like attrs.
 function stripUrlLeadingControl(str) {
   return str.replace(/^[\x00-\x20]+/, '').replace(/[\t\r\n]/g, '');
 }
@@ -790,7 +790,7 @@ function safeUrlValueOrNull(str) {
   } catch {
     throw new Error(`BindSpec.attr URL value rejected: ${str}`);
   }
-  // Sprawdzamy parsed protocol — zawsze, niezależnie od scheme prefix'u
+  // Sprawdzamy parsed protocol - zawsze, niezależnie od scheme prefix'u
   // w raw input. Jeśli URL() użył base "http:" przez brak scheme'u, OK.
   // Jeśli explicite-podany scheme jest spoza allowlisty, throw.
   const rawHasScheme = /^[a-z][a-z0-9+.-]*:/i.test(stripped);
@@ -817,7 +817,7 @@ function applyBindSpec(element, bindSpec, ctx) {
       return;
     }
     case 'attr': {
-      // Walidujemy attr name RAZ przed pierwszym apply'em — niebezpieczne
+      // Walidujemy attr name RAZ przed pierwszym apply'em - niebezpieczne
       // nazwy (on*, style, srcdoc, ...) odrzucamy zanim cokolwiek zapiszę.
       const safeName = assertSafeAttrName(bindSpec.name);
       const isUrlAttr = URL_LIKE_ATTRS.has(safeName);
@@ -861,7 +861,7 @@ function applyBindSpec(element, bindSpec, ctx) {
       // `hidden_for_assistive` z visibility wymaga zachowania
       // `aria-hidden=true` nawet kiedy element jest visually widoczny.
       // Engine ustawia data-hidden-for-assistive attr przy `applyVisibility`
-      // (poniżej) — `show` go uszanuje przy czyszczeniu aria-hidden.
+      // (poniżej) - `show` go uszanuje przy czyszczeniu aria-hidden.
       const apply = () => {
         const v = readBindSpec(bindSpec, ctx.store);
         const visible = bindSpec.negate ? !v : !!v;
@@ -882,12 +882,12 @@ function applyBindSpec(element, bindSpec, ctx) {
     }
     case 'list':
     case 'two_way':
-      // List wymaga template lookup z PanelShell — chunk 3.5 (slot manager)
+      // List wymaga template lookup z PanelShell - chunk 3.5 (slot manager)
       // dostarczy registry templates. TwoWay wymaga input-element-style
-      // pisania z powrotem do store'a + msg_id correlation — chunk 3.6
-      // (event dispatcher). Tutaj zamarkuj-i-trzymaj — element dostanie
+      // pisania z powrotem do store'a + msg_id correlation - chunk 3.6
+      // (event dispatcher). Tutaj zamarkuj-i-trzymaj - element dostanie
       // data-bind-list / data-bind-two-way + path attrs, a 3.5/3.6 dopnie
-      // logikę. Bez stub'ów logiki na razie — odrzucamy.
+      // logikę. Bez stub'ów logiki na razie - odrzucamy.
       throw new Error(
         `applyBindSpec: BindSpec.${bindSpec.kind} wymaga slot manager/event dispatcher (chunki 3.5/3.6)`
       );

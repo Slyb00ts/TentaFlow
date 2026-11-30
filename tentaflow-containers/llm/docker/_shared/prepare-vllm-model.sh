@@ -3,7 +3,7 @@
 # Plik: prepare-vllm-model.sh
 # Opis: Provisioning modelu dla vLLM gdy wymagana jest wlasna kwantyzacja NVFP4.
 #       Pobiera zrodlo safetensors z HF, kwantyzuje do NVFP4 (quantize_nvfp4.py)
-#       i usuwa zrodlo (oszczednosc miejsca). Idempotentne — gotowy checkpoint
+#       i usuwa zrodlo (oszczednosc miejsca). Idempotentne - gotowy checkpoint
 #       w /data/models nie jest liczony ponownie. Logi na stderr; jedyne na
 #       stdout to finalna sciezka checkpointu (entrypoint czyta przez $(...)).
 #       Bez VLLM_QUANTIZE_SCHEME skrypt nie robi nic (vLLM laduje repo wprost).

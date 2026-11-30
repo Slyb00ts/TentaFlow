@@ -1,18 +1,18 @@
 // =============================================================================
-// File: tf-tabs.js — <tf-tabs> and <tf-tab> custom elements with horizontal
+// File: tf-tabs.js - <tf-tabs> and <tf-tab> custom elements with horizontal
 // overflow handling (fade overlays, chevron scroll buttons, touch/wheel swipe,
 // auto-scroll on selection) and a FLIP-based active indicator.
 //
 // <tf-tabs> attributes: variant (solid|soft|underline|bar), value (an empty
 //   value selects NO tab; a missing one falls back to the first),
-//   layout (inline|stacked — stacked puts the icon ABOVE the label),
-//   indicator (top|bottom — which edge the moving 2px rule rides; bar only),
+//   layout (inline|stacked - stacked puts the icon ABOVE the label),
+//   indicator (top|bottom - which edge the moving 2px rule rides; bar only),
 //   safe-area (adds the iOS home-indicator inset + a 46px touch target, for a
 //   bottom navigation bar),
-//   scroll-align (center — an overflowing strip keeps the active tab centred,
+//   scroll-align (center - an overflowing strip keeps the active tab centred,
 //   also after a resize or a counter widening the tabs, as the phone main
 //   tabs do; the default only scrolls it just inside the edge),
-//   orientation (vertical — a section menu: one tab per row, full width, the
+//   orientation (vertical - a section menu: one tab per row, full width, the
 //   active one marked on its leading edge; arrows Up/Down move along it and
 //   the strip never scrolls sideways).
 //
@@ -20,20 +20,22 @@
 //   count (trailing pill) + count-tone (hot), disabled, dirty (unsaved-content
 //   dot after the label), dot + tone (leading status dot), marker + tone
 //   (leading status LETTER, e.g. A/M/D/!), sub (second line under the label),
-//   account (a <tf-chip> on the second line, after `sub` — the account a
+//   account (a <tf-chip> on the second line, after `sub` - the account a
 //   sub-agent run on; the text is the caller's, this component translates
 //   nothing),
 //   mono (monospace label), closable (trailing × emitting "tab-close"),
 //   pinned (sticks to the strip's left edge while the rest scrolls),
 //   nudge (amber "this is waiting for you" state), panel (id for aria-controls),
-//   hidden (the tab is out of the strip and of arrow-key moves — a section the
+//   hidden (the tab is out of the strip and of arrow-key moves - a section the
 //   reader may not see at all, as opposed to `disabled`, one shown with a reason).
 //   The leading slot holds exactly one marker, resolved dot > marker > icon.
 //
 // Events: "change" on <tf-tabs> (detail {value}), "tab-close" on <tf-tab>
-//   (bubbles, cancelable; detail {id}) — closing is the host's decision, the
+//   (bubbles, cancelable; detail {id}) - closing is the host's decision, the
 //   component never removes the tab itself.
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 function escapeHtml(value) {
   return String(value)
@@ -75,7 +77,7 @@ class TfTab extends HTMLElement {
     if (!this._btn) this._build();
     this._update();
     // A tab appended to an already-built <tf-tabs> lands on the host, outside
-    // the tablist. Telling the strip here keeps adoption synchronous — no
+    // the tablist. Telling the strip here keeps adoption synchronous - no
     // observer, no microtask, so the very next read sees a complete tab set.
     const host = this.parentElement;
     if (host && host.tagName === 'TF-TABS' && typeof host._adoptLateTab === 'function') {
@@ -113,14 +115,14 @@ class TfTab extends HTMLElement {
     const icon = safeIconName(this.getAttribute('icon'));
     const count = this.getAttribute('count');
     // The `label` attribute (reactive via setAttribute) overrides the text
-    // captured from the light DOM at build time — mirrors tf-button/tf-chip.
+    // captured from the light DOM at build time - mirrors tf-button/tf-chip.
     const label = this.hasAttribute('label')
       ? this.getAttribute('label')
       : this._btn._label;
 
     // Leading slot: exactly one of dot / letter / icon, in that priority. A file
     // tab shows its status letter where a session tab shows a state dot, and
-    // both sit where a plain tab shows its icon — one slot, three fillings.
+    // both sit where a plain tab shows its icon - one slot, three fillings.
     const tone = this.getAttribute('tone');
     let leadHtml = '';
     if (this.hasAttribute('dot')) {
@@ -134,8 +136,8 @@ class TfTab extends HTMLElement {
 
     const sub = this.getAttribute('sub');
     // The second line holds, when the host names one, the account the item ran
-    // on — a chip, because it is a labelled fact about another object rather
-    // than part of this tab's own name — ahead of the sub text (C02: the
+    // on - a chip, because it is a labelled fact about another object rather
+    // than part of this tab's own name - ahead of the sub text (C02: the
     // account leads, the state follows). The extra row wrapper appears only when
     // there IS a chip, so a tab without one keeps the exact markup it had.
     const account = this.getAttribute('account');
@@ -292,7 +294,7 @@ class TfTabs extends HTMLElement {
 
   // Called by a <tf-tab> that connected straight onto the host.
   _adoptLateTab() {
-    if (!this._scroller) return;   // not built yet — _build() will collect it
+    if (!this._scroller) return;   // not built yet - _build() will collect it
     if (this._adoptStrayTabs()) {
       this._syncActive();
       this._updateFades();
@@ -300,10 +302,10 @@ class TfTabs extends HTMLElement {
   }
 
   // _build() only collects the tabs present at connect time. A tab appended
-  // later lands on the HOST, as a sibling of the viewport — it renders (the host
+  // later lands on the HOST, as a sibling of the viewport - it renders (the host
   // is a flex container) but sits outside _getTabs(), so it gets no active
   // state, no indicator and no keyboard reach. Adoption is driven by the child's
-  // connectedCallback and, as a backstop, by _getTabs() itself — both
+  // connectedCallback and, as a backstop, by _getTabs() itself - both
   // synchronous, so no observer and no deferred state.
   _adoptStrayTabs() {
     if (this._adopting || !this._scroller) return false;
@@ -325,7 +327,7 @@ class TfTabs extends HTMLElement {
     if (name === 'variant' || name === 'orientation') this._applyVariant();
     if (name === 'value') this._syncActive();
     // layout drives the indicator inset (stacked bars underline only the middle),
-    // indicator drives which edge it rides — both need a re-measure.
+    // indicator drives which edge it rides - both need a re-measure.
     if (name === 'layout' || name === 'indicator') this._syncIndicator();
   }
 
@@ -369,14 +371,14 @@ class TfTabs extends HTMLElement {
     const chevLeft = document.createElement('button');
     chevLeft.type = 'button';
     chevLeft.className = 'tf-tabs-chev tf-tabs-chev-left';
-    chevLeft.setAttribute('aria-label', 'Scroll left');
+    chevLeft.setAttribute('aria-label', I18n.t('common.scroll_left'));
     chevLeft.setAttribute('tabindex', '-1');
     chevLeft.innerHTML = CHEV_LEFT_SVG;
 
     const chevRight = document.createElement('button');
     chevRight.type = 'button';
     chevRight.className = 'tf-tabs-chev tf-tabs-chev-right';
-    chevRight.setAttribute('aria-label', 'Scroll right');
+    chevRight.setAttribute('aria-label', I18n.t('common.scroll_right'));
     chevRight.setAttribute('tabindex', '-1');
     chevRight.innerHTML = CHEV_RIGHT_SVG;
 
@@ -406,7 +408,7 @@ class TfTabs extends HTMLElement {
     } else if (variant === 'bar') {
       // Flat navigation strip: no card chrome, full-height cells, a moving 2px
       // gradient rule. One shape for the scene strip, the dock and the phone
-      // bottom nav — they differ only by `layout`, `indicator` and `safe-area`.
+      // bottom nav - they differ only by `layout`, `indicator` and `safe-area`.
       this._scroller.classList.add('tf-tabs-navbar');
       this._viewport.classList.add('tf-tabs-variant-bar');
       this._indicator.className = 'tf-tab-bar-line';
@@ -562,7 +564,7 @@ class TfTabs extends HTMLElement {
 
   // Arrow keys move focus along the strip; activation stays on click/Enter/Space
   // (manual activation), which the native <button> already handles. Tabs keep
-  // their natural tab order — no roving tabindex — so Tab still walks every tab
+  // their natural tab order - no roving tabindex - so Tab still walks every tab
   // exactly as it did before this handler existed.
   _onKeyDown(e) {
     // A vertical menu answers the arrows of its own axis only (WAI-ARIA tabs).

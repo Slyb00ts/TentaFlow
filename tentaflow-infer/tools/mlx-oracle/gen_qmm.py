@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: gen_qmm.py
-# Opis: Wzorce dla BATCHOWEGO dequant-matmul — tej samej operacji co gen_qmv.py,
+# Opis: Wzorce dla BATCHOWEGO dequant-matmul - tej samej operacji co gen_qmv.py,
 #       ale na wielu tokenach naraz. To jest ścieżka prefillu: wagi czytane raz
 #       obsługują cały kafel tokenów.
 #

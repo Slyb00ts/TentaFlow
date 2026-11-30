@@ -2,7 +2,7 @@
 // Plik: modules/addons/settings.js
 // Opis: Tab Settings dla detail addona (admin). Renderuje dynamiczny formularz
 //       z schema zwroconej przez backend (AddonConfigGetRequest) i zapisuje
-//       wartosci (AddonConfigSetRequest). Pola secret nie pokazuja plaintextu —
+//       wartosci (AddonConfigSetRequest). Pola secret nie pokazuja plaintextu -
 //       pusta wartosc = backend pomija (nie nadpisuje sekretu). Pakiet z
 //       [robot.cloud_account] dostaje przycisk wypelnienia pol z konta
 //       producenta robota; nowy adres robota po zapisie prosi o zgode sieciowa.
@@ -134,7 +134,7 @@ function renderRequirement(req) {
 
 /// Installs a required model in place. The server only installs what this
 /// addon declares, and answers with the requirements as they are on disk
-/// afterwards — the chip is redrawn from that answer, never assumed.
+/// afterwards - the chip is redrawn from that answer, never assumed.
 async function onInstallRequirement(container, btn) {
   const engineId = btn.getAttribute('data-install-engine');
   btn.setAttribute('loading', '');
@@ -239,7 +239,7 @@ async function onSave(container) {
       currentValues.set(id, val);
     }
     // Patch secret inputs in place: a non-empty submission means the
-    // backend now has a value stored — show the "set" placeholder and
+    // backend now has a value stored - show the "set" placeholder and
     // clear the field so the user can tell the save landed.
     const setPlaceholder = I18n.t('addon_settings.secret_placeholder');
     container.querySelectorAll('[data-cfg-secret="1"]').forEach((el) => {
@@ -262,7 +262,7 @@ async function onSave(container) {
 }
 
 // The saved config moved a network rule (e.g. a new robot IP). The rule is not
-// approved by the save itself — the admin confirms the new host here, which is
+// approved by the save itself - the admin confirms the new host here, which is
 // the same allow-list write the Network tab performs.
 async function approvePendingHosts(addonId, hosts) {
   const ok = await confirmDialog({

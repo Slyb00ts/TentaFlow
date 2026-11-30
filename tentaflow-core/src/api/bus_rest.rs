@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: api/bus_rest.rs
-// Opis: cienki zewnetrzny REST endpoint dla TentaBus (PLAN §6.5/M4) —
+// Opis: cienki zewnetrzny REST endpoint dla TentaBus (PLAN §6.5/M4) -
 //       `POST /v1/bus/instances/{instance_id}/topics/{topic}/records`
 //       publikuje batch rekordow (CBOR lub NDJSON), `GET` na tej samej
 //       sciezce konsumuje przez long-poll (plan-app-platform §3.2). Dla
@@ -10,20 +10,20 @@
 // Instance resolution (plan-app-platform §3.2): `instance_id` w sciezce
 // jest walidowany ksztaltem (`BusInstanceId::parse`) PRZED jakimkolwiek
 // odczytem z bazy, a nastepnie wymaga byc zainstalowana-i-wlaczona instancja
-// TentaBus (`app_gate::instance_enabled`) — instancja wylaczona i instancja
+// TentaBus (`app_gate::instance_enabled`) - instancja wylaczona i instancja
 // nigdy nie zainstalowana odpowiadaja identycznie (404
 // `bus_instance_not_found`), zeby nie zdradzac ktora z nich to przypadek.
 // Legacy sciezka bez segmentu instancji (`/v1/bus/topics/{topic}/records`)
 // jest jedynym dopuszczonym kompatybilnosciowym skrotem: rozwiazuje sie
-// przez `app_gate::sole_enabled_instance` — dokladnie jedna wlaczona
+// przez `app_gate::sole_enabled_instance` - dokladnie jedna wlaczona
 // instancja, albo 404 (zero), albo 409 `bus_instance_ambiguous` z lista
 // kandydatow i wskazaniem nowej, jednoznacznej sciezki. W obu przypadkach
 // silnik jest pobierany przez `bus::instance(&id)` (rejestr per-instancja),
-// NIGDY przez `bus::global()` — zadanie zaadresowane do jednej instancji nie
+// NIGDY przez `bus::global()` - zadanie zaadresowane do jednej instancji nie
 // moze nigdy trafic do innej, nawet gdy ta inna akurat dziala sama na wezle.
 //
 // Org resolution (nie okreslone wprost w PLAN §6.5): caly istniejacy `/v1/*`
-// surface (openai/server.rs) jest jednoorganizacyjny w praktyce — zaden
+// surface (openai/server.rs) jest jednoorganizacyjny w praktyce - zaden
 // handler tam nie ma pojecia `org_id`, `Principal`/`UserContext` tez go nie
 // niosa. TentaBus jest jednak z zalozenia wieloorganizacyjny (`BusCallContext.
 // org_id` wymagane wszedzie indziej), so every call names its organisation
@@ -38,7 +38,7 @@
 //   general key may also carry read/write rights to the messages of chosen
 //   topics) acts as the key itself (`ActorKind::ApiKey`, `ctx.actor` = key
 //   uid). Its only rights are the topic's `api_key` ACL rows for exactly
-//   `read`/`write` — default DENY, no matrix row, never `admin`, never a
+//   `read`/`write` - default DENY, no matrix row, never `admin`, never a
 //   reserved topic, never auto-creation (`bus_authorizer`'s `API KEY
 //   SUBJECTS` doc). The right is checked before the instance is looked up
 //   (on the legacy path: before it is resolved), so a key without a grant
@@ -55,22 +55,22 @@
 // Cluster routing (TB-04): a node that does not lead the topic hands the
 // request to the node that does, so both verbs work on any node.
 //
-// * 503 with `Retry-After: 1` — nothing was written or consumed, repeating in
+// * 503 with `Retry-After: 1` - nothing was written or consumed, repeating in
 //   a moment is safe: `bus_not_leader`, `bus_not_enough_replicas`,
 //   `bus_partition_unavailable` (no leader at the moment, too few in-sync
 //   replicas, no assignment yet; also a topic whose partitions are led by
 //   several nodes, which is transient). The body is fixed text: no node ids,
 //   epochs or reasons.
-// * 504 without `Retry-After` — the request left this node and may have taken
+// * 504 without `Retry-After` - the request left this node and may have taken
 //   effect: `bus_forward_outcome_unknown` (no answer from the leader) and
 //   `bus_ack_timeout` (replicas did not acknowledge in time). A write may or
 //   may not be in the log: publish with an idempotency key or a producer
 //   identity before repeating it. A read may have consumed and committed
 //   records the caller never saw: a forwarded read is at-most-once when its
 //   reply is lost, a read served on the leader's own node at-least-once.
-// * 502 `bus_leader_failure` — the leader failed on its own side; not a state
+// * 502 `bus_leader_failure` - the leader failed on its own side; not a state
 //   that passes, so no `Retry-After`.
-// * 500 `internal_error` with `error.acked` — part of a multi-partition batch
+// * 500 `internal_error` with `error.acked` - part of a multi-partition batch
 //   landed before the failure; the listed partitions must not be resent.
 // =============================================================================
 
@@ -101,7 +101,7 @@ use std::sync::Arc;
 use tentaflow_sdk_spec::{BusHeader as CborBusHeader, BusPublishInput, BusRecordIn};
 
 /// Same cap as the addon SDK's `bus_publish_v1` (`host_functions/bus.rs`'s
-/// `MAX_PUBLISH_RECORDS`) — one REST call is bounded the same way regardless
+/// `MAX_PUBLISH_RECORDS`) - one REST call is bounded the same way regardless
 /// of which boundary (WASM ABI or HTTP) it crosses.
 const MAX_PUBLISH_RECORDS: usize = 1000;
 /// Mirrors `host_functions/bus.rs`'s `MAX_CONSUME_RECORDS`/`MAX_CONSUME_WAIT_MS`.
@@ -114,7 +114,7 @@ const CONSUME_RECORD_BYTE_ESTIMATE: usize = 1024;
 /// Matches the primary, path-scoped form `POST|GET
 /// /v1/bus/instances/{instance_id}/topics/{topic}/records`
 /// (plan-app-platform §3.2) and the legacy, instance-less form `POST|GET
-/// /v1/bus/topics/{topic}/records`. Returns `(instance, topic)` — `instance`
+/// /v1/bus/topics/{topic}/records`. Returns `(instance, topic)` - `instance`
 /// is `Some` only for the new form; the legacy form resolves through
 /// `app_gate::sole_enabled_instance` instead (§3.2's one permitted
 /// compatibility affordance). Every other `/v1/bus/...` shape is unhandled
@@ -122,11 +122,11 @@ const CONSUME_RECORD_BYTE_ESTIMATE: usize = 1024;
 ///
 /// Neither segment is templating-crate material: topic names are
 /// `^[a-z0-9]([a-z0-9.\-]{1,126})$` (PLAN §7.1) and instance ids are
-/// `^tentabus-[0-9a-f]{8}$` (`BusInstanceId::parse`) — neither ever contains
+/// `^tentabus-[0-9a-f]{8}$` (`BusInstanceId::parse`) - neither ever contains
 /// `/`, so a bare split/strip is an exact match for both. An empty instance
 /// segment (a doubled slash, e.g. `.../instances//topics/...`) and a topic
 /// segment containing `/` (extra path segments) are both rejected here,
-/// before `BusInstanceId::parse` ever runs — that parse is the shape's
+/// before `BusInstanceId::parse` ever runs - that parse is the shape's
 /// SECOND check (§3.2: validated before any DB read), not its first.
 pub fn parse_bus_records_path(path: &str) -> Option<(Option<&str>, &str)> {
     if let Some(rest) = path.strip_prefix("/v1/bus/instances/") {
@@ -148,7 +148,7 @@ pub fn parse_bus_records_path(path: &str) -> Option<(Option<&str>, &str)> {
 }
 
 /// Matches `GET /v1/bus/instances/{instance_id}/topics/{topic}/schemas/{schema_id}`
-/// (F4 B6): the schema a reader decodes a record of a binary topic with —
+/// (F4 B6): the schema a reader decodes a record of a binary topic with -
 /// `schema_id` is the id the record carried (the `schema_id` of the records
 /// JSON). Returns `(instance, topic, schema_id)`. No legacy instance-less form:
 /// the route is new.
@@ -267,7 +267,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
             error_response(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
         }
         // PLAN §7.2: the org's `bus.autocreate` ceiling refused the
-        // auto-creation this request opted into — a policy denial about the
+        // auto-creation this request opted into - a policy denial about the
         // org, the same class as an ACL one, not a malformed request.
         // Package K: data hiding with no topic-wide rule refuses a key.
         BusServiceError::PermissionDenied { .. }
@@ -319,7 +319,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
             e.to_string(),
         ),
         // SUM/tentabus/POLITYKI-POL.md: a field policy rejected the
-        // request/payload — same "bad request from this caller" shape as
+        // request/payload - same "bad request from this caller" shape as
         // the invalid-argument group above, not a server-side error.
         BusServiceError::FieldNotAllowed { .. }
         | BusServiceError::RequiredFieldMissing { .. }
@@ -329,7 +329,7 @@ pub(crate) fn map_bus_error(e: &BusServiceError) -> Response<OpenAIBody> {
             e.to_string(),
         ),
         // SUM/tentabus/PLAN-F3.md: a bound schema subject/version vanished
-        // out from under a topic — loud, not silently ignored.
+        // out from under a topic - loud, not silently ignored.
         BusServiceError::SchemaNotFound { .. } | BusServiceError::SchemaVersionNotFound { .. } => {
             error_response(StatusCode::NOT_FOUND, "not_found_error", e.to_string())
         }
@@ -505,7 +505,7 @@ impl RestActor {
 }
 
 /// Resolves the caller and `?org_id=` into a `RestActor`, or an error
-/// response — see this file's header doc for why `org_id` must be explicit.
+/// response - see this file's header doc for why `org_id` must be explicit.
 /// A general key's uid and organisation are noted in `facts` as soon as they
 /// are known, so even an early refusal is audited under the key.
 fn resolve_actor(
@@ -535,7 +535,7 @@ fn resolve_actor(
             return Err(error_response(
                 StatusCode::UNAUTHORIZED,
                 "authentication_error",
-                "Brak Principal dla zadania /v1/bus".to_string(),
+                "Brak Principal dla żądania /v1/bus".to_string(),
             ))
         }
     };
@@ -572,7 +572,7 @@ fn resolve_actor(
         // A key belongs to no organisation: its grants do. Every topic right
         // is stored under `(instance, org, topic)`, so naming an organisation
         // the key holds nothing in finds no row and is refused by the topic
-        // check — the same binding the schema registry REST gets from its
+        // check - the same binding the schema registry REST gets from its
         // `(instance, org)` scope id.
         RestCaller::ApiKey { uid } => {
             if let Err(e) = crate::bus::topics::validate_org_id(&org_id) {
@@ -596,7 +596,7 @@ fn resolve_actor(
 /// user caller, whose request keeps its original order.
 ///
 /// On the instance-less legacy path the instance is resolved only once the
-/// key holds the right on this topic of this organisation in SOME instance —
+/// key holds the right on this topic of this organisation in SOME instance -
 /// before that, resolving it would tell the key how many instances exist and
 /// (in the 409) their ids.
 fn precheck_api_key(
@@ -730,11 +730,11 @@ fn request_origin<B>(req: &Request<B>) -> (Option<String>, Option<String>) {
 // ---- Instance resolution (plan-app-platform §3.2) --------------------------
 
 /// The flat `{"error": "...", ["instances": [...]], ["message": "..."]}`
-/// shape §3.2 specifies for instance-resolution failures — distinct from
+/// shape §3.2 specifies for instance-resolution failures - distinct from
 /// `error_response`'s nested `{"error": {"type", "message", "code"}}` shape
 /// (kept for `BusServiceError`s, unchanged): a caller distinguishing "no
 /// instance" from "ambiguous, pick one of these" needs a short machine
-/// code and, for the ambiguous case, the actual candidate list — not prose
+/// code and, for the ambiguous case, the actual candidate list - not prose
 /// wrapped in an object one level deeper.
 fn instance_error_response(
     status: StatusCode,
@@ -766,11 +766,11 @@ fn enabled_instance_ids(db: &crate::db::DbPool) -> Vec<String> {
         .collect()
 }
 
-/// Resolves the REST caller's target `BusInstanceId` — from the new
+/// Resolves the REST caller's target `BusInstanceId` - from the new
 /// path-scoped form (§3.2) when the caller named one, or (the one permitted
 /// compatibility affordance, symmetric with the SDK's own default, §3.4)
 /// through `app_gate::sole_enabled_instance` for the legacy form.
-/// `BusInstanceId::parse` — shape only — runs BEFORE any DB read either way;
+/// `BusInstanceId::parse` - shape only - runs BEFORE any DB read either way;
 /// existence, package membership and enabled state are `app_gate`'s job
 /// right after. A named instance that is disabled and one that was simply
 /// never installed answer identically (`bus_instance_not_found`): a caller
@@ -822,7 +822,7 @@ fn resolve_instance(
                     "bus_instance_ambiguous",
                     Some(&instances),
                     Some(
-                        "more than one TentaBus instance is enabled — address one explicitly: \
+                        "more than one TentaBus instance is enabled - address one explicitly: \
                          POST|GET /v1/bus/instances/{instance_id}/topics/{topic}/records"
                             .to_string(),
                     ),
@@ -837,11 +837,11 @@ fn resolve_instance(
     }
 }
 
-/// `resolve_instance` plus the running-engine lookup — replaces both
+/// `resolve_instance` plus the running-engine lookup - replaces both
 /// `bus::global()` call sites (`handle_publish`/`handle_consume`).
 /// `bus::instance(&id)` returning `None` means the instance is enabled in
 /// the DB but this node has no engine for it yet (a narrow boot/enable
-/// race) — `SERVICE_UNAVAILABLE` naming that instance, never a silent
+/// race) - `SERVICE_UNAVAILABLE` naming that instance, never a silent
 /// fallback to whichever OTHER instance happens to be running on this node:
 /// that fallback is the exact cross-instance leak this endpoint must not
 /// have.
@@ -862,7 +862,7 @@ pub(crate) fn resolve_engine(
 
 // ---- POST /v1/bus/instances/{instance_id}/topics/{topic}/records -----------
 
-/// One NDJSON line — mirrors `BusRecordIn`'s shape (key/headers/payload), but
+/// One NDJSON line - mirrors `BusRecordIn`'s shape (key/headers/payload), but
 /// JSON-safe: byte fields are base64. `key`/`headers` are optional (default
 /// keyless, no headers); `payload_b64` is the only required field.
 #[derive(serde::Deserialize)]
@@ -1056,7 +1056,7 @@ where
         }
     };
     // Resolved (and the running engine looked up) before touching the
-    // request body — §3.2: a request addressed to instance B must never
+    // request body - §3.2: a request addressed to instance B must never
     // fall back to A, and a malformed/unavailable instance should fail as
     // cheaply as possible.
     let (instance_id, svc) = match resolve_engine(db, instance) {
@@ -1144,7 +1144,7 @@ where
     // Both `publish` and `create_topic` block the calling thread
     // (`Partition::append_batch` ends in `blocking_recv` on the writer
     // thread's channel), and `bus::mod`'s own doc requires every async
-    // caller to hand that off — `block_in_place` here, the same way
+    // caller to hand that off - `block_in_place` here, the same way
     // `consume` below already does it for `ConsumerHandle::fetch`.
     // Called straight from this async fn it panicked ("Cannot block the
     // current thread from within a runtime") and the client saw an empty
@@ -1163,7 +1163,7 @@ where
             // `schema_rejected` (PLAN-F3 §4.5): records quarantined to the
             // DLQ under `validation = dlq`; `schema_dropped`: records that
             // failed validation and whose quarantine copy could not be
-            // written — lost. Both additive, always present.
+            // written - lost. Both additive, always present.
             let mut body = publish_response_json(&r);
             body["correlation_id"] = serde_json::json!(header_correlation_id);
             body["correlation_ids"] = serde_json::json!(record_correlation_ids);
@@ -1180,7 +1180,7 @@ where
 }
 
 /// The reason an audit row gives for a refused bus call: the error's variant,
-/// never its text — a field-policy or schema error can quote payload fields.
+/// never its text - a field-policy or schema error can quote payload fields.
 fn bus_error_reason(e: &BusServiceError) -> String {
     let debug = format!("{e:?}");
     let variant = debug
@@ -1415,7 +1415,7 @@ fn serve_consume<B>(
     if let Err(resp) = precheck_api_key(db, &actor, instance, topic, BusAction::Consume, facts) {
         return resp;
     }
-    // See `serve_publish`'s identical comment — an addressed-but-unavailable
+    // See `serve_publish`'s identical comment - an addressed-but-unavailable
     // instance never falls back.
     let (instance_id, svc) = match resolve_engine(db, instance) {
         Ok(v) => v,
@@ -1444,7 +1444,7 @@ fn serve_consume<B>(
     // does not lead the topic waits for its leader's answer the same way.
     // `block_in_place` is the pattern `host_functions/bus.rs`'s
     // `bus_consume_next_v1` uses for this call. The records are already
-    // projected through the caller's data-hiding rules — for a general key,
+    // projected through the caller's data-hiding rules - for a general key,
     // the topic-wide rule (`field_policies::resolve`).
     //
     // The records are committed once fetched, since this thin endpoint has
@@ -1540,7 +1540,7 @@ pub(crate) mod test_support {
         }
     }
 
-    /// An admin session backed by a real, active account — the dispatcher
+    /// An admin session backed by a real, active account - the dispatcher
     /// refuses a session whose account does not exist before any handler runs.
     pub(crate) fn admin_ctx(
         state: Arc<crate::dispatch::state::AppState>,
@@ -1577,7 +1577,7 @@ pub(crate) mod test_support {
     }
 
     /// Installs an ENABLED `tentabus` instance (`suffix` must be 8 lowercase
-    /// hex chars — `BusInstanceId::parse`'s shape) and starts a real,
+    /// hex chars - `BusInstanceId::parse`'s shape) and starts a real,
     /// registry-visible engine for it (`bus::init_instance`, exactly what
     /// `resolve_engine`'s `bus::instance` lookup reads from). The returned
     /// `TempDir` must outlive every use of the engine.
@@ -1589,7 +1589,7 @@ pub(crate) mod test_support {
     }
 
     /// `start_test_instance` with the authorizer `authorizer` builds for the
-    /// new instance's id — the production `InstanceBusAuthorizer` for the
+    /// new instance's id - the production `InstanceBusAuthorizer` for the
     /// suites that test who may publish and consume.
     pub(crate) fn start_test_instance_with(
         state: &Arc<crate::dispatch::state::AppState>,
@@ -1855,8 +1855,8 @@ mod tests {
 
     /// The cross-instance guarantee this whole change exists for (plan-app-
     /// platform's owner requirement): with two real, running engines A and
-    /// B, `resolve_engine` addressed to B must resolve to B's OWN service —
-    /// never A's — so a fetch on B can never observe a record published
+    /// B, `resolve_engine` addressed to B must resolve to B's OWN service -
+    /// never A's - so a fetch on B can never observe a record published
     /// only to A, even though both share the identical org/topic/group
     /// names and the same underlying platform `db`.
     #[test]
@@ -1954,7 +1954,7 @@ mod tests {
     }
 
     /// Drains a `Response<OpenAIBody>` built by `json_response`/
-    /// `instance_error_response` into its raw bytes — `OpenAIBody` is a
+    /// `instance_error_response` into its raw bytes - `OpenAIBody` is a
     /// boxed one-shot stream, so there is no cheaper way to inspect it than
     /// actually polling it to completion.
     fn collect_body(resp: Response<OpenAIBody>) -> Vec<u8> {
@@ -2614,7 +2614,7 @@ mod tests {
     }
 
     /// Data hiding applies to a key's reads: a key reads through the
-    /// topic-wide rule — never the raw record, and never a user's rule that
+    /// topic-wide rule - never the raw record, and never a user's rule that
     /// happens to carry the key's id.
     #[test]
     fn key_reads_are_projected_through_data_hiding() {
@@ -2707,7 +2707,7 @@ mod tests {
     }
 
     /// F4 B6: a key reads a Protobuf topic through a rule; the record carries
-    /// the id of its sub-schema and the schema route serves that sub-schema —
+    /// the id of its sub-schema and the schema route serves that sub-schema -
     /// and nothing else (never the full pattern).
     #[test]
     fn key_reads_of_a_binary_topic_carry_the_sub_schema_id_and_the_route_serves_it() {
@@ -2870,7 +2870,7 @@ mod tests {
         assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.json);
     }
 
-    /// F4 B7: the records REST reads through the same projection — a key's
+    /// F4 B7: the records REST reads through the same projection - a key's
     /// consume carries masked and hashed values, the hash being the
     /// organization's, and a key never sees the raw value.
     #[test]
@@ -2933,8 +2933,8 @@ mod tests {
 
     /// F4 B7 review R1 P2-1: the key of the organization has not reached this
     /// node (a rule that arrived by the ledger makes none, and a read makes
-    /// none either): the records REST hides the hashed field — it does not hash
-    /// with a key of this node's own — and shows the rest.
+    /// none either): the records REST hides the hashed field - it does not hash
+    /// with a key of this node's own - and shows the rest.
     #[test]
     fn key_reads_hide_a_hashed_field_this_node_holds_no_key_for() {
         let fx = key_fixture("cccc3017");
@@ -3000,7 +3000,7 @@ mod tests {
 
     /// A key's successful requests write their first row at once and the
     /// rest as one flushed row carrying how many requests and records they
-    /// were — nothing is lost when no further request arrives, and a flushed
+    /// were - nothing is lost when no further request arrives, and a flushed
     /// bucket is gone (a second flush writes nothing).
     #[test]
     fn successful_key_requests_are_counted_and_flushed() {
@@ -3046,7 +3046,7 @@ mod tests {
     }
 
     /// Package K, item 5: what the bus itself writes about a key names it as
-    /// one — `tf.actor_kind` on its records, `api_key:<uid>` in its audit.
+    /// one - `tf.actor_kind` on its records, `api_key:<uid>` in its audit.
     #[test]
     fn the_bus_names_a_key_as_a_key() {
         let fx = key_fixture("cccc3012");
@@ -3101,7 +3101,7 @@ mod tests {
         );
     }
 
-    /// Package K, item 1: a `k:` group belongs to its key alone — a user who
+    /// Package K, item 1: a `k:` group belongs to its key alone - a user who
     /// may read the topic cannot consume (and so commit) under it.
     #[test]
     fn a_user_cannot_consume_under_a_key_group() {
@@ -3246,7 +3246,7 @@ mod tests {
     }
 
     /// A site-admin session that also administers `orders` of `org-1`:
-    /// `bus.admin` on the instance plus the organisation's admin role — the
+    /// `bus.admin` on the instance plus the organisation's admin role - the
     /// gate a key's topic right passes (`require_key_topic_rights_admin`).
     fn topic_admin_ctx(fx: &KeyFixture) -> crate::dispatch::HandlerContext {
         let mut ctx = admin_ctx(fx.state.clone());
@@ -3424,7 +3424,7 @@ mod tests {
     }
 
     /// Package K, item 7: a site administrator is not enough to open a
-    /// topic to a key — the key handlers also pass the topic's admin gate for
+    /// topic to a key - the key handlers also pass the topic's admin gate for
     /// the organisation the right names, and every change is audited as the
     /// topic access change it is (`bus.acl.set`).
     #[test]
@@ -3592,7 +3592,7 @@ mod tests {
     }
 
     /// Package K, review 2: reading a consumer group's lag is not consuming
-    /// — an administrator reads a key's `k:` group without being refused
+    /// - an administrator reads a key's `k:` group without being refused
     /// and without a denial written for every poll.
     #[test]
     fn an_admin_reads_a_key_groups_lag() {

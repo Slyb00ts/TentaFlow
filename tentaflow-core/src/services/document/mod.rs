@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: services/document/mod.rs
-// Opis: Warstwa dokumentów dla doc_parse (RAG E1.4) — rasteryzacja PDF → obrazy
+// Opis: Warstwa dokumentów dla doc_parse (RAG E1.4) - rasteryzacja PDF → obrazy
 //       stron + scalanie wyników parse per-strona. Rasteryzer (pdfium) jest
-//       BEZWARUNKOWY — PDF musi działać na każdym urządzeniu.
+//       BEZWARUNKOWY - PDF musi działać na każdym urządzeniu.
 // =============================================================================
 
 pub mod extract;
@@ -16,7 +16,7 @@ use crate::services::runtime::executor::{DocBlock, DocumentParseResponse};
 pub const PDF_MIME: &str = "application/pdf";
 
 /// Domyślne DPI renderu (PDF: 72 pt = 1 cal). 150 DPI to kompromis czytelność
-/// vs rozmiar (A4 ≈ 1240×1754 px) — wystarcza modelom vision-parse.
+/// vs rozmiar (A4 ≈ 1240×1754 px) - wystarcza modelom vision-parse.
 pub const DEFAULT_RENDER_DPI: f32 = 150.0;
 
 /// Punktów typograficznych na cal (stała PDF). Render: piksele = punkty × DPI/72.
@@ -38,9 +38,9 @@ pub const MAX_PAGE_PIXELS: u64 = 40_000_000;
 /// Próg warstwy tekstowej: minimalna ŚREDNIA liczba znaków na stronę, przy
 /// której PDF traktujemy jako PDF z gotową warstwą tekstową (ekstrakcja przez
 /// FPDFText) zamiast skanu/obrazu (rasteryzacja + vision-parse). Skany dają ~0
-/// znaków na stronę (cała treść to obraz), publikacje z warstwą tekstową —
+/// znaków na stronę (cała treść to obraz), publikacje z warstwą tekstową -
 /// setki/tysiące. 100 znaków/stronę bezpiecznie oddziela te dwa przypadki:
-/// poniżej progu render+vision (jakość), powyżej — ekstrakcja tekstu (sekundy
+/// poniżej progu render+vision (jakość), powyżej - ekstrakcja tekstu (sekundy
 /// zamiast minut, bo pomijamy model strona-po-stronie).
 pub const MIN_TEXT_LAYER_CHARS_PER_PAGE: usize = 100;
 
@@ -69,7 +69,7 @@ pub fn merge_page_responses(pages: Vec<DocumentParseResponse>) -> DocumentParseR
             markdown_parts.push(page.markdown);
         }
         for mut block in page.blocks {
-            // Numer strony nadaje pipeline, nie backend — backend widzi tylko
+            // Numer strony nadaje pipeline, nie backend - backend widzi tylko
             // pojedynczy obraz i zawsze raportuje page=0.
             block.page = page_no;
             blocks.push(block);
@@ -131,21 +131,21 @@ mod tests {
         let merged = merge_page_responses(vec![p0, p1]);
         assert_eq!(merged.markdown, "# Strona 0\n\n# Strona 1");
         assert_eq!(merged.blocks.len(), 3);
-        // Bloki strony 0 mają page=0, bloku strony 1 — page=1.
+        // Bloki strony 0 mają page=0, bloku strony 1 - page=1.
         assert_eq!(merged.blocks[0].page, 0);
         assert_eq!(merged.blocks[1].page, 0);
         assert_eq!(merged.blocks[2].page, 1);
         assert_eq!(merged.blocks[2].text, "tekst 1");
     }
 
-    /// RAG E1.4 — pipeline PDF→strony→(mock parse per-strona)→merge. Rasteryzuje
+    /// RAG E1.4 - pipeline PDF→strony→(mock parse per-strona)→merge. Rasteryzuje
     /// realny 2-stronicowy PDF (pdfium), symuluje odpowiedź vision per-strona
     /// (markdown + 1 blok), scala i sprawdza numery stron + złączony markdown.
-    /// NIE uruchamia realnego vision service — dispatch zastąpiony mockiem.
+    /// NIE uruchamia realnego vision service - dispatch zastąpiony mockiem.
     #[test]
     fn pdf_to_pages_to_merge_assigns_page_numbers() {
         let pdf = super::rasterize::minimal_pdf(2);
-        // Streaming-rasteryzer emituje po jednej stronie (PNG) przez sink —
+        // Streaming-rasteryzer emituje po jednej stronie (PNG) przez sink -
         // zbieramy je tu eager tylko do asercji merge'u.
         let mut indices: Vec<u32> = Vec::new();
         super::rasterize::rasterize_pdf_streaming(&pdf, 100.0, MAX_PDF_PAGES, |p| {

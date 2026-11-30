@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/nvsmi_gpu.rs — Continuous NVIDIA GPU sampler that
+// File: collectors/linux/nvsmi_gpu.rs - Continuous NVIDIA GPU sampler that
 // spawns `nvidia-smi --query-gpu ... -l 1` as a child process and tees its
 // stdout into nvsmi.csv. Complements `nvidia.nsys.gpu` (which captures kernel
 // events) with steady 1 Hz utilization / memory / power timeline samples.
@@ -206,7 +206,7 @@ fn send_sigterm(pid: u32) {
         return;
     }
     // SAFETY: kill() with a known pid and SIGTERM is a single syscall;
-    // failure is reported via errno and ignored — we proceed to SIGKILL via
+    // failure is reported via errno and ignored - we proceed to SIGKILL via
     // Child::kill on stop().
     unsafe {
         libc::kill(pid as libc::pid_t, libc::SIGTERM);

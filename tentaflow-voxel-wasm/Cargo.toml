@@ -3,7 +3,7 @@ name = "tentaflow-voxel-wasm"
 version = "0.1.0"
 edition = "2021"
 authors = ["TentaFlow"]
-description = "Browser WebGPU/WebGL point-cloud (voxel) renderer — wgpu + wasm-bindgen, instanced cubes"
+description = "Browser WebGPU/WebGL point-cloud (voxel) renderer - wgpu + wasm-bindgen, instanced cubes"
 
 [lib]
 crate-type = ["cdylib"]

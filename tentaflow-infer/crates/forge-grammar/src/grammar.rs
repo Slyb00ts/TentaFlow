@@ -1,9 +1,9 @@
-// ===== File: grammar.rs — compiled byte/codepoint-level grammar automaton =====
+// ===== File: grammar.rs - compiled byte/codepoint-level grammar automaton =====
 // A grammar is a set of rules, each a flat element stream (the proven
 // llama.cpp GBNF encoding): alternates separated by `Alt`, terminated by
 // `End`. A character class is `Char`/`CharNot` optionally followed by
 // `CharRangeUpper` (range) and further `CharAlt` entries (union). Everything
-// else — repetitions, groups, optionals — is desugared by the builders into
+// else - repetitions, groups, optionals - is desugared by the builders into
 // auxiliary rules referencing each other, so the runtime automaton only ever
 // walks single-codepoint terminals and rule references.
 

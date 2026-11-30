@@ -1,4 +1,4 @@
-// ===== File: e2e_constrained.rs — GPU integration test: constrained decoding (SPEC §8.1.2) =====
+// ===== File: e2e_constrained.rs - GPU integration test: constrained decoding (SPEC §8.1.2) =====
 // Ignored by default: needs a CUDA GPU and the local Qwen3-0.6B Q8_0 GGUF at
 // test-models/gguf/qwen3-0.6b-q8_0.gguf. Proves that the output PHYSICALLY
 // cannot violate the constraint: a JSON-schema `response_format` always parses

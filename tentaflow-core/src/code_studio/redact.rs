@@ -1,8 +1,8 @@
-// ===== File: code_studio/redact.rs — the scrubber every audited string passes through =====
+// ===== File: code_studio/redact.rs - the scrubber every audited string passes through =====
 //
 // A session's audit trail is written from material the user and the build
 // produce: a command line typed in the terminal, the output of a compiler, a
-// URL an agent fetched. Any of them can carry a credential — a token pasted
+// URL an agent fetched. Any of them can carry a credential - a token pasted
 // into `git push https://<token>@host`, a `--password` flag, an `Authorization`
 // header echoed by a verbose HTTP client. Without redaction the audit trail
 // would itself become the leak it exists to detect (§13.4).
@@ -14,7 +14,7 @@
 // nothing unredacted ever reaches the disk. A filter applied at display time
 // would leave the secret in the database forever.
 //
-// **The process environment is never logged at all.** Not redacted — absent.
+// **The process environment is never logged at all.** Not redacted - absent.
 // Environment blocks carry tickets, vault material and provider keys in bulk,
 // and no pattern list is good enough to make that safe. There is deliberately
 // no function in this module that accepts an environment map, so a future call
@@ -23,8 +23,8 @@
 // **One engine, expressed as SPANS.** Every rule reports the byte range of the
 // material that must not survive; `redact_text` splices `[redacted]` over those
 // ranges. The span form is what lets a consumer that cannot use a rewritten
-// string — the terminal grid, which must mask cells in place without changing
-// how many of them there are — apply the identical rule set instead of growing
+// string - the terminal grid, which must mask cells in place without changing
+// how many of them there are - apply the identical rule set instead of growing
 // a second, weaker one.
 //
 // The cost is real and accepted (§7.8): a redacted line is occasionally a line
@@ -73,7 +73,7 @@ pub fn redact_text(input: &str) -> String {
 /// Byte ranges of `input` that carry credential material, sorted and merged.
 ///
 /// This is the whole rule set. `redact_text` is a thin splice over it, and the
-/// terminal masks the same ranges cell by cell — a rule added here reaches both
+/// terminal masks the same ranges cell by cell - a rule added here reaches both
 /// without either growing its own copy.
 pub fn secret_spans(input: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
@@ -115,7 +115,7 @@ fn redact_argument(previous: Option<&str>, arg: &str) -> String {
 
 /// Redacts the credential-bearing parts of one URL: the `user:pass@` userinfo
 /// and every query parameter whose NAME says it carries a token, signature or
-/// key — plus any value that looks like a secret whatever it is called.
+/// key - plus any value that looks like a secret whatever it is called.
 pub fn redact_url(raw: &str) -> String {
     let spans = merge(url_spans(raw, 0));
     if spans.is_empty() {
@@ -246,7 +246,7 @@ fn url_spans(raw: &str, base: usize) -> Vec<Range<usize>> {
 ///
 /// For `ssh` and the scp-like form there is no password in the URL at all and
 /// the user name is a login (`git@`), which the audit trail is better off
-/// keeping — unless it is credential-shaped or a password half is present.
+/// keeping - unless it is credential-shaped or a password half is present.
 fn userinfo_span(scheme: &str, userinfo: &str) -> Option<Range<usize>> {
     if userinfo.is_empty() {
         return None;
@@ -370,7 +370,7 @@ fn segments(name: &str) -> impl Iterator<Item = &str> {
 
 /// Segment-exact matching. `--author` and `--signoff` contain `auth` and `sig`
 /// as substrings; a substring rule therefore erased the commit author and the
-/// sign-off from the audit trail — a redactor rewriting who did what is worse
+/// sign-off from the audit trail - a redactor rewriting who did what is worse
 /// than the leak it was aiming at.
 fn is_secret_name(name: &str) -> bool {
     let lower = name.trim().trim_start_matches('-').to_ascii_lowercase();
@@ -407,8 +407,8 @@ fn is_numeric(value: &str) -> bool {
 
 /// Whether a bare string is credential-shaped: long enough, drawn from a
 /// base64/hex/percent-encoded alphabet, and not obviously a path or a sentence.
-/// It is applied ONLY in positions where a secret is plausible — after `=`,
-/// after a flag, in a URL — never to arbitrary prose, which would shred normal
+/// It is applied ONLY in positions where a secret is plausible - after `=`,
+/// after a flag, in a URL - never to arbitrary prose, which would shred normal
 /// build output.
 fn looks_secret(value: &str) -> bool {
     if value.len() < ENTROPY_MIN_LEN {
@@ -592,7 +592,7 @@ mod tests {
         // shapes a git remote actually carries a PAT in are therefore preserved:
         //
         //   https://<token>@host/...              (GitLab, Azure DevOps, Bitbucket)
-        //   https://<token>:x-oauth-basic@host/   (GitHub's documented form —
+        //   https://<token>:x-oauth-basic@host/   (GitHub's documented form -
         //                                          the token is the USERNAME)
         //
         // `redact_url` is called directly, never through `redact_text`, at
@@ -639,7 +639,7 @@ mod tests {
         }
 
         // An ssh login name is not a credential and the trail is better off
-        // keeping it — that is who acted.
+        // keeping it - that is who acted.
         let ssh = redact_url("ssh://git@github.com/org/repo.git");
         assert_eq!(ssh, "ssh://git@github.com/org/repo.git");
         assert_eq!(

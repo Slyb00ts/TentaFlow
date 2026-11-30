@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/a11y.rs — Accessibility, Visibility, EventKind (catalog §1.6)
+// File: protocol/ui/a11y.rs - Accessibility, Visibility, EventKind (catalog §1.6)
 // Purpose: ARIA + responsive visibility metadata attached to every Component,
 // plus the canonical EventKind enum used in Component.handlers and Event topics.
 // =============================================================================
@@ -21,7 +21,7 @@ pub struct Accessibility {
     /// Accessible label (string or bind path).
     #[n(1)]
     pub label: Option<BindRef>,
-    /// `aria-labelledby` reference — id of another component whose text labels this one.
+    /// `aria-labelledby` reference - id of another component whose text labels this one.
     #[n(2)]
     pub label_for: Option<String>,
     /// `aria-describedby` reference.
@@ -42,7 +42,7 @@ pub struct Accessibility {
     /// `aria-invalid` (bool BindRef).
     #[n(8)]
     pub invalid: Option<BindRef>,
-    /// `aria-pressed` (bool BindRef) — for toggle buttons.
+    /// `aria-pressed` (bool BindRef) - for toggle buttons.
     #[n(9)]
     pub pressed: Option<BindRef>,
     /// `aria-selected` (bool BindRef).

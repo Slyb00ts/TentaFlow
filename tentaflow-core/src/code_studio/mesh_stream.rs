@@ -1,4 +1,4 @@
-// ===== File: code_studio/mesh_stream.rs — session streams across the mesh =====
+// ===== File: code_studio/mesh_stream.rs - session streams across the mesh =====
 //
 // A terminal, a command's output and the index progress are all streams that
 // are PRODUCED on the owner node and CONSUMED on the node showing the
@@ -15,7 +15,7 @@
 //   * a reconnect resumes from `after_seq`, out of a bounded replay buffer.
 //     Sequence numbers are monotonic per stream, so the consumer deduplicates
 //     by comparing, not by remembering what it has seen.
-//   * a stream is CLOSED with a stated reason — end of session, assertion no
+//   * a stream is CLOSED with a stated reason - end of session, assertion no
 //     longer valid, trust withdrawn. A stream that simply stops leaves the UI
 //     unable to distinguish "finished" from "we lost the node".
 //
@@ -85,7 +85,7 @@ pub const REASON_PERMISSION_REVOKED: &str = "permission_revoked";
 pub trait SnapshotSource: Send + Sync {
     /// `(revision, payload)` describing the stream's full current state, or
     /// `None` when the state is gone (the shell exited and its grid was
-    /// reaped). `None` is treated as a real gap rather than an empty screen —
+    /// reaped). `None` is treated as a real gap rather than an empty screen -
     /// a blank terminal is a lie about what the user typed.
     fn snapshot(&self) -> Option<(u64, Vec<u8>)>;
 }
@@ -122,7 +122,7 @@ pub enum StreamError {
     #[error("owner node '{node_id}' did not serve the stream: {detail}")]
     Transport { node_id: String, detail: String },
     /// The owner node authorized the actor and said no. The typed error travels
-    /// whole so the consumer can tell a refusal from a lost node — and so a
+    /// whole so the consumer can tell a refusal from a lost node - and so a
     /// refusal for somebody else's session stays indistinguishable from one for
     /// a session that does not exist.
     #[error("owner node refused the stream: {}", .0.message)]
@@ -148,7 +148,7 @@ struct StreamState {
     workspace_id: String,
     window: u32,
     inner: Mutex<StreamInner>,
-    /// Woken when the consumer acknowledges — that is what returns credit.
+    /// Woken when the consumer acknowledges - that is what returns credit.
     ///
     /// `notify_one` rather than `notify_waiters`: it stores a permit when
     /// nobody is parked yet, so an acknowledgement that lands between the
@@ -183,7 +183,7 @@ pub struct StreamOpen {
     pub session_id: String,
     pub stream_id: String,
     pub workspace_id: String,
-    /// Node the frames travel to — the node the person is connected to, which
+    /// Node the frames travel to - the node the person is connected to, which
     /// is also the node that issued the assertion authorizing the stream.
     pub consumer_node_id: String,
     /// The person the frames belong to. A stream serves exactly this user, and
@@ -220,7 +220,7 @@ impl StreamHandle {
         self.state.inner.lock().closed.is_some()
     }
 
-    /// End this stream with a stated reason. Idempotent — the first reason
+    /// End this stream with a stated reason. Idempotent - the first reason
     /// stands.
     pub fn close(&self, reason: &str, detail: &str) {
         close_state(&self.state, reason, detail);
@@ -280,7 +280,7 @@ impl StreamHandle {
                     return Ok(seq);
                 }
             }
-            // Window exhausted — wait for an acknowledgement instead of growing.
+            // Window exhausted - wait for an acknowledgement instead of growing.
             state.credit.notified().await;
         }
     }
@@ -339,7 +339,7 @@ fn close_state(state: &Arc<StreamState>, reason: &str, detail: &str) {
 
 impl StreamHub {
     /// Open (or reopen) a stream. Reopening the same key replaces the previous
-    /// state — a consumer that reconnects and asks for a stream that was closed
+    /// state - a consumer that reconnects and asks for a stream that was closed
     /// gets a fresh one rather than an ambiguous half-state.
     pub fn open(&self, open: StreamOpen) -> StreamHandle {
         let key = StreamKey {
@@ -376,7 +376,7 @@ impl StreamHub {
     }
 
     /// Whether this hub still serves THIS generation of the stream. False once
-    /// a reconnect replaced it or the stream was forgotten — that is how a
+    /// a reconnect replaced it or the stream was forgotten - that is how a
     /// producer of the previous generation learns to stop.
     pub fn is_current(&self, handle: &StreamHandle) -> bool {
         self.streams
@@ -401,8 +401,8 @@ impl StreamHub {
 
     /// Serve a read arriving over the mesh.
     ///
-    /// A stream belongs to ONE person reached through ONE node. Anyone else —
-    /// another user of the same trusted node included — gets exactly the answer
+    /// A stream belongs to ONE person reached through ONE node. Anyone else -
+    /// another user of the same trusted node included - gets exactly the answer
     /// a stream that was never opened produces, so a member cannot probe for
     /// other people's sessions by naming their ids.
     pub fn pull_for_peer(
@@ -524,7 +524,7 @@ impl StreamHub {
         Ok(result)
     }
 
-    /// Close every stream of a session — the session ended, or the assertion
+    /// Close every stream of a session - the session ended, or the assertion
     /// that authorized it is no longer valid. Covers every consumer of that
     /// session: the same person may be watching from two nodes.
     ///
@@ -627,7 +627,7 @@ pub struct StreamCursor {
 pub struct ConsumedBatch {
     /// Frames not seen before, in order.
     pub frames: Vec<CodeStudioStreamFrame>,
-    /// Frames dropped as repeats — diagnostics for the reconnect path.
+    /// Frames dropped as repeats - diagnostics for the reconnect path.
     pub duplicates: usize,
     pub close: Option<CodeStudioStreamClose>,
 }
@@ -674,7 +674,7 @@ impl StreamCursor {
 /// Every call it makes carries a freshly minted `SessionAssertion` (§12.1): the
 /// mesh connection proves the node, and the owner node needs to know WHO is
 /// reading before it hands over somebody's terminal. Minting per call is also
-/// what bounds a revocation — an assertion lives at most 120 s, and the owner
+/// what bounds a revocation - an assertion lives at most 120 s, and the owner
 /// re-authorizes on every one of them.
 pub struct RemoteStream {
     pub iroh: Arc<crate::mesh::iroh_manager::IrohMeshManager>,
@@ -683,7 +683,7 @@ pub struct RemoteStream {
     /// Empty for the workspace-scoped index stream.
     pub session_id: String,
     pub stream_id: String,
-    /// This node's main database — where the actor's role and capabilities are
+    /// This node's main database - where the actor's role and capabilities are
     /// resolved before every assertion is minted.
     pub db: crate::db::DbPool,
     pub local_node_id: String,
@@ -736,7 +736,7 @@ impl RemoteStream {
 
     /// Read the next batch. One round trip carries the acknowledgement that
     /// returns credit to the producer, the resume point, and the window this
-    /// node is willing to take. Everything the cursor hands back is new —
+    /// node is willing to take. Everything the cursor hands back is new -
     /// repeats from an overlapping resume are dropped here, not by the caller.
     pub async fn pull(
         &mut self,
@@ -909,7 +909,7 @@ mod tests {
         assert_eq!(cursor.last_seq, 5);
 
         // The connection drops and comes back asking from an OLDER point than
-        // the consumer actually reached — the classic source of duplicates.
+        // the consumer actually reached - the classic source of duplicates.
         let resumed = pull(&hub, ALICE, "sess-reconnect", 3, cursor.acked_seq, 64).expect("pull");
         let batch = cursor.accept(resumed);
         assert_eq!(batch.duplicates, 2, "frames 4 and 5 were already delivered");
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(theirs.frames.len(), 1);
         assert_eq!(theirs.frames[0].data, b"bob");
 
-        // Bob names Alice's session — the id is not a secret, the binding is.
+        // Bob names Alice's session - the id is not a secret, the binding is.
         let probe = pull(&hub, BOB, "sess-alice", 0, 0, 64);
         assert!(matches!(probe, Err(StreamError::NotFound { .. })));
 

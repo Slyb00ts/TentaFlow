@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Plik: entrypoint.sh
-# Opis: sherpa-onnx TTS (python FastAPI) — direct-http (bez sidecara). server.py
+# Opis: sherpa-onnx TTS (python FastAPI) - direct-http (bez sidecara). server.py
 #       pobiera model VITS z env MODEL i wystawia /audio/speech na 0.0.0.0:PORT.
 # =============================================================================
 

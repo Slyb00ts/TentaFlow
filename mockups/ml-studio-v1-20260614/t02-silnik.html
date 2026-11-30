@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: t02-silnik.html — Wybór silnika (AutoML / anomalie / klasyczne ML) i jego
+     Plik: t02-silnik.html - Wybór silnika (AutoML / anomalie / klasyczne ML) i jego
            konfiguracji. Każde pole ma helper; box „co się stanie” pokazuje wywołanie flow.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Silnik i konfiguracja</title>
+<title>TentaFlow - ML Studio · Silnik i konfiguracja</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -56,10 +56,10 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Silnik i konfiguracja</h1>
+  <h1>ML Studio - Silnik i konfiguracja</h1>
   <p class="lead">
     Wybierasz silnik dopasowany do zadania i konfigurujesz go. Każde pole ma objaśnienie, a box „co się stanie”
-    pokazuje dokładnie, jaki job zostanie uruchomiony — żeby leaderboard w następnym kroku nie był magiczny.
+    pokazuje dokładnie, jaki job zostanie uruchomiony - żeby leaderboard w następnym kroku nie był magiczny.
   </p>
   <div class="rules">
     <div class="rule">
@@ -80,7 +80,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">T2</span>
-    <h2>Silnik i konfiguracja — AutoML / anomalie / klasyczne ML (zakładka „Cel i silnik”)</h2>
+    <h2>Silnik i konfiguracja - AutoML / anomalie / klasyczne ML (zakładka „Cel i silnik”)</h2>
     <div class="desc">engine-grid · konfiguracja AutoML · box „co się stanie” · wariant anomalii.</div>
   </div>
 
@@ -158,7 +158,7 @@
             <div class="engine-card">
               <div class="engine-ico" style="background:linear-gradient(135deg,#f59e0b,#ef4444);box-shadow:0 0 30px rgba(245,158,11,0.3)"><svg viewBox="0 0 24 24"><use href="#i-anomaly"/></svg></div>
               <h4>Wykrywanie anomalii</h4>
-              <p>Potrzebuje: kolumny czasu (lub samych cech) i progu — NIE wymaga etykiety. Dla „chcę wychwycić odstające zdarzenia, których nikt nie oznaczył”.</p>
+              <p>Potrzebuje: kolumny czasu (lub samych cech) i progu - NIE wymaga etykiety. Dla „chcę wychwycić odstające zdarzenia, których nikt nie oznaczył”.</p>
               <div class="engine-tags"><span class="chip">PyOD</span><span class="chip">IsolationForest</span><span class="chip">autoenkoder</span></div>
             </div>
             <div class="engine-card">
@@ -190,7 +190,7 @@
             <div class="field">
               <label>Walidacja</label>
               <select class="select"><option>5-fold CV</option><option>holdout 20%</option></select>
-              <span class="hint">5-fold CV = 5 podziałów, średnia z 5 ocen — stabilniejszy wynik na mniejszych zbiorach. holdout = szybszy, jeden podział.</span>
+              <span class="hint">5-fold CV = 5 podziałów, średnia z 5 ocen - stabilniejszy wynik na mniejszych zbiorach. holdout = szybszy, jeden podział.</span>
             </div>
           </div>
         </section>
@@ -222,12 +222,12 @@ flow_invoke_v1(<span class="s">'automl_run'</span>, {
             <div class="title"><svg class="icon"><use href="#i-anomaly"/></svg>Wariant: wykrywanie anomalii (podgląd konfiguracji)</div>
             <span class="chip warning"><span class="dot"></span>inny zestaw pól</span>
           </div>
-          <p class="section-sub">Gdy wybierzesz silnik anomalii zamiast AutoML, znika cel a pojawiają się te pola — bo to uczenie bez nadzoru:</p>
+          <p class="section-sub">Gdy wybierzesz silnik anomalii zamiast AutoML, znika cel a pojawiają się te pola - bo to uczenie bez nadzoru:</p>
           <div class="grid-3">
             <div class="field">
               <label>Kolumna czasu</label>
               <select class="select"><option>data_nadania (data)</option><option>temperatura (szereg)</option></select>
-              <span class="hint">Wymagana dla anomalii szeregów czasowych — porządkuje obserwacje w czasie.</span>
+              <span class="hint">Wymagana dla anomalii szeregów czasowych - porządkuje obserwacje w czasie.</span>
             </div>
             <div class="field">
               <label>Metoda</label>
@@ -245,7 +245,7 @@ flow_invoke_v1(<span class="s">'automl_run'</span>, {
         <!-- Wykonanie: wybór node / trening rozproszony -->
         <section class="section-card mt-md ml-enter ml-enter-4">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Wykonanie <span class="text-3">— node wykonawczy z zasobów przydzielonych projektowi</span></div>
+            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Wykonanie <span class="text-3">- node wykonawczy z zasobów przydzielonych projektowi</span></div>
             <a class="btn btn-ghost btn-sm" href="przeglad-projektu.html">Zasoby projektu<svg class="icon"><use href="#i-chevron"/></svg></a>
           </div>
           <div class="flex gap-sm wrap" style="margin-bottom:12px;">
@@ -258,23 +258,23 @@ flow_invoke_v1(<span class="s">'automl_run'</span>, {
               <option>warszawa-gpu (2× RTX 4090) · node-A</option>
               <option>dgx-01 (8× B300) · node-B · przez mesh</option>
             </select>
-            <span class="hint">Lista zawiera wyłącznie zasoby przydzielone temu projektowi przez administratora (granty). AutoML uruchamia wiele przebiegów — rozproszenie na nody przyspiesza przeszukanie.</span>
+            <span class="hint">Lista zawiera wyłącznie zasoby przydzielone temu projektowi przez administratora (granty). AutoML uruchamia wiele przebiegów - rozproszenie na nody przyspiesza przeszukanie.</span>
           </div>
           <div class="toggle-row" style="margin-top:6px;">
             <span class="toggle"></span>
-            <span>Trening rozproszony na N nodów <span class="text-3">— równoległe przebiegi AutoML na node-A + node-B (dane przez mesh)</span></span>
+            <span>Trening rozproszony na N nodów <span class="text-3">- równoległe przebiegi AutoML na node-A + node-B (dane przez mesh)</span></span>
           </div>
         </section>
 
-        <!-- Wykonanie: alternatywny stan — brak przydzielonych zasobów (trening zablokowany) -->
+        <!-- Wykonanie: alternatywny stan - brak przydzielonych zasobów (trening zablokowany) -->
         <section class="section-card mt-md ml-enter ml-enter-4" style="border-color:rgba(245,158,11,0.35);">
           <div class="section-card-head">
-            <div class="title"><svg class="icon" style="color:var(--warning);"><use href="#i-info"/></svg>Wykonanie <span class="text-3">— stan: brak zasobów</span></div>
+            <div class="title"><svg class="icon" style="color:var(--warning);"><use href="#i-info"/></svg>Wykonanie <span class="text-3">- stan: brak zasobów</span></div>
             <span class="chip warning"><span class="dot"></span>trening zablokowany</span>
           </div>
           <div class="callout" style="display:flex;gap:12px;align-items:flex-start;padding:13px 16px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:var(--radius);">
             <svg class="icon icon-lg" style="color:var(--warning);flex-shrink:0;"><use href="#i-info"/></svg>
-            <p style="font-size:12px;color:var(--text-2);line-height:1.6;"><strong>Brak przydzielonych zasobów — trening niemożliwy.</strong> Projekt nie ma grantu GPU/CPU na żadnym node mesh, więc lista node'ów wykonawczych jest pusta, a start AutoML zablokowany. Poproś administratora o przydział w sekcji <a href="admin-zasoby.html" style="color:var(--accent-2);">Zasoby</a>.</p>
+            <p style="font-size:12px;color:var(--text-2);line-height:1.6;"><strong>Brak przydzielonych zasobów - trening niemożliwy.</strong> Projekt nie ma grantu GPU/CPU na żadnym node mesh, więc lista node'ów wykonawczych jest pusta, a start AutoML zablokowany. Poproś administratora o przydział w sekcji <a href="admin-zasoby.html" style="color:var(--accent-2);">Zasoby</a>.</p>
           </div>
         </section>
 

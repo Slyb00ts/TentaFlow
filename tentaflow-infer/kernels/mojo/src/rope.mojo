@@ -1,4 +1,4 @@
-# ===== File: rope.mojo — rotary position embedding (neox pair layout) =====
+# ===== File: rope.mojo - rotary position embedding (neox pair layout) =====
 # Qwen/Llama-family RoPE: within each head, element i pairs with i + head_dim/2.
 # In-place rotation keeps Q/K tensors where the attention kernel expects them.
 
@@ -149,13 +149,13 @@ def attn_prepare_qk_f16(
     """Caly wstep jednotokenowej warstwy uwagi w JEDNYM uruchomieniu.
 
     Zastepuje lancuch: rozplecenie bramkowanej projekcji Q, RMSNorm glowic q,
-    RMSNorm glowic k oraz dwa czesciowe RoPE — piec uruchomien na warstwe.
+    RMSNorm glowic k oraz dwa czesciowe RoPE - piec uruchomien na warstwe.
     Kazde z nich czyta ledwie kilkadziesiat kB, wiec ich koszt to niemal wylacznie
     ~3,5 us przestoju, ktory karta placi za KAZDA dyspozycje.
 
     Siatka to glowice: bloki `[0, n_heads)` obsluguja q, a `[n_heads, n_heads +
     n_kv_heads)` glowice k. Blok ma `head_dim` watkow, wiec `block_reduce_sum`
-    redukuje tyle samo wartosci w tej samej kolejnosci co `rmsnorm_f16` — wynik
+    redukuje tyle samo wartosci w tej samej kolejnosci co `rmsnorm_f16` - wynik
     jest bitowo ten sam. Rozplecenie to czysty ruch f16, wiec czytanie normy
     wprost z `q_full` daje te sama wartosc co czytanie zapisanego `qc`.
     """
@@ -172,7 +172,7 @@ def attn_prepare_qk_f16(
         src = q_full + b * 2 * head_dim
         dst = qc + b * head_dim
         weight = q_norm
-        # Bramka to druga polowa wiersza projekcji — czysty ruch, bez matematyki.
+        # Bramka to druga polowa wiersza projekcji - czysty ruch, bez matematyki.
         var i = tid
         while i < head_dim:
             gatec[b * head_dim + i] = src[head_dim + i]
@@ -197,7 +197,7 @@ def attn_prepare_qk_f16(
     while i < head_dim:
         dst[i] = Float16(Float32(src[i]) * inv * Float32(weight[i]))
         i += bdim
-    # RoPE laczy indeksy `j` i `j + half`, czyli dwa rozne watki — znormalizowany
+    # RoPE laczy indeksy `j` i `j + half`, czyli dwa rozne watki - znormalizowany
     # wiersz musi byc w calosci zapisany, zanim ktorykolwiek go obroci.
     barrier()
 

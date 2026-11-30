@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-divider.js
-// Description: <tf-divider label="Section" subtle> — section divider with
+// Description: <tf-divider label="Section" subtle> - section divider with
 //              optional centered label and subtle mode. Light DOM.
 // Example: <tf-divider label="Details"></tf-divider>
 // =============================================================================

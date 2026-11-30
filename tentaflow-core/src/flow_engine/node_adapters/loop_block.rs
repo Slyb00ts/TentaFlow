@@ -1,7 +1,7 @@
-// ===== File: flow_engine/node_adapters/loop_block.rs — LoopNodeAdapter
+// ===== File: flow_engine/node_adapters/loop_block.rs - LoopNodeAdapter
 // (node_type "loop", category logic). General-purpose iterator: runs a body
-// flow repeatedly via the shared SubflowRunner — the output envelope of
-// iteration N is the input of iteration N+1 — until the `until` CEL boolean
+// flow repeatedly via the shared SubflowRunner - the output envelope of
+// iteration N is the input of iteration N+1 - until the `until` CEL boolean
 // turns true OR the iteration budget is exhausted. This is the harness loop
 // (§3.4): the body flow ("Agent Iteration") owns one model→tools turn, and
 // this block owns only the "repeat until done" mechanics, so the loop body
@@ -11,17 +11,17 @@
 // from ExecutionContext exactly like `subflow`. After the
 // loop the block stamps meta.loop_iterations + meta.loop_exit_reason. Harness
 // control signals (harness_done / loop_max_iterations / loop_final_pass) stay
-// in envelope.meta — engine plumbing exchanged with agent_context, never
+// in envelope.meta - engine plumbing exchanged with agent_context, never
 // promoted to declared variables.
 //
 // Continuation nudges (§1.1): false-completion is common with open-weight
 // models. After a body iteration signals `harness_done` (final, no tool calls)
 // the loop applies two bounded heuristics BEFORE accepting the end:
 //   * empty-after-tools (once per run): an empty final right after the model
-//     used tools usually means it forgot to read the results — inject a
+//     used tools usually means it forgot to read the results - inject a
 //     "process the tool results and continue" nudge and run one more iteration.
 //   * intermediate-ack (≤2 per run): a short future-tense "I'll do X…" final
-//     with no tools used is an acknowledgement, not an answer — inject a
+//     with no tools used is an acknowledgement, not an answer - inject a
 //     "continue now, execute the tools" nudge and run one more iteration.
 // Both are counted in envelope.meta and bounded; the synthetic nudge messages
 // and counters are stripped from the envelope before the loop returns, so they
@@ -56,7 +56,7 @@ const NUDGE_PREFIX: &str = "[System:";
 /// Body the empty-after-tools nudge injects (§1.1).
 const NUDGE_EMPTY_AFTER_TOOLS: &str =
     "[System: the previous tool calls returned results but your reply was empty. \
-Process the tool results and continue — do not stop yet.]";
+Process the tool results and continue - do not stop yet.]";
 
 /// Body the intermediate-ack nudge injects (§1.1).
 const NUDGE_INTERMEDIATE_ACK: &str =
@@ -75,7 +75,7 @@ const ACK_MAX_CHARS: usize = 240;
 
 /// Default `until` expression (§3.5 block 1). The harness end-of-task signal
 /// `harness_done` lives in `envelope.meta` (engine plumbing, set by tool_exec),
-/// so the default reads it from the `meta` scope CEL exposes read-only — not
+/// so the default reads it from the `meta` scope CEL exposes read-only - not
 /// from `vars`. The `has(...)` guard is mandatory: CEL errors on a missing map
 /// key, and `harness_done` is absent until tool_exec sets it, so a bare
 /// `meta.harness_done == true` would fail every early iteration. A flow that
@@ -88,7 +88,7 @@ const DEFAULT_UNTIL: &str = "has(meta.harness_done) && meta.harness_done == true
 /// definition) supplies one.
 const DEFAULT_MAX_ITERATIONS: u32 = 25;
 
-/// Hard cap on iterations regardless of config / meta override — bounds a
+/// Hard cap on iterations regardless of config / meta override - bounds a
 /// runaway agent loop. A configured or meta value above this is clamped down.
 const MAX_ITERATIONS_CAP: u32 = 100;
 
@@ -102,8 +102,8 @@ impl LoopNodeAdapter {
     }
 
     /// Resolves the body flow id from node config. Two mutually exclusive forms:
-    ///   * `body_flow_id` — a static flow row id (authored loops, GUI builder).
-    ///   * `body_flow_engine_id` — an addon engine-flow LOCAL id (e.g.
+    ///   * `body_flow_id` - a static flow row id (authored loops, GUI builder).
+    ///   * `body_flow_engine_id` - an addon engine-flow LOCAL id (e.g.
     ///     `retrieval_round`). The body flow gets a random UUID minted at
     ///     install, so an addon's outer flow cannot hardcode it; instead it
     ///     names the body by its local engine-flow id and the loop resolves
@@ -134,7 +134,7 @@ impl LoopNodeAdapter {
                 let addon = ctx.addon_id.as_deref().ok_or_else(|| {
                     anyhow!(
                         "loop: 'body_flow_engine_id' wymaga wywołania flow JAKO MODEL przez \
-                         addon (ctx.addon_id=None) — nie da się rozwiązać published-name"
+                         addon (ctx.addon_id=None) - nie da się rozwiązać published-name"
                     )
                 })?;
                 let published = format!("{addon}:{local}");
@@ -259,7 +259,7 @@ impl LoopNodeAdapter {
     /// bumps the bounded counter in meta, and returns true so the loop runs
     /// another iteration. Returns false to accept the completion as final.
     fn maybe_nudge(envelope: &mut FlowEnvelope) -> bool {
-        // Only intervene on a real "final response" completion — never on an
+        // Only intervene on a real "final response" completion - never on an
         // `until` driven by some other condition.
         let final_response = envelope
             .meta
@@ -359,7 +359,7 @@ impl LoopNodeAdapter {
         }
         if ctx.subflow_visited.iter().any(|v| v == &body_flow_id) {
             return Err(anyhow!(
-                "loop: cycle detected — body flow '{body_flow_id}' already on the call path"
+                "loop: cycle detected - body flow '{body_flow_id}' already on the call path"
             ));
         }
 
@@ -399,7 +399,7 @@ impl LoopNodeAdapter {
     ) -> Result<(FlowEnvelope, u32, &'static str)> {
         let mut iterations: u32 = 0;
         let exit_reason: &str = loop {
-            // Cancel / deadline checked before each iteration — a long agent loop
+            // Cancel / deadline checked before each iteration - a long agent loop
             // must honour a client disconnect or the flow deadline without
             // waiting for the body to finish first.
             if ctx.cancel_token.is_cancelled() {
@@ -408,7 +408,7 @@ impl LoopNodeAdapter {
             // Iteration gating must honour the human-wait extension: a turn that
             // parked in `waiting_user` (ask_user / permission grant inside the
             // body's tool_exec) extends the SHARED deadline Arc, so the loop
-            // driver reads `effective_deadline`, never the bare `deadline` —
+            // driver reads `effective_deadline`, never the bare `deadline` -
             // otherwise the next iteration boundary would abort a run that the
             // §3.13 extension just kept alive.
             if ctx
@@ -495,7 +495,7 @@ impl NodeAdapter for LoopNodeAdapter {
     ) -> Result<FlowEnvelope> {
         // The recursion guards, runner, resolved plan and seed envelope are
         // shared with `produce_stream` (§3.5 block 1, §3.10). Sequential
-        // repetition of the same body is legal — the visited set tracks nesting
+        // repetition of the same body is legal - the visited set tracks nesting
         // depth of distinct flows, not repeat count.
         let (runner, plan, seed) = self.prepare(node, inputs, ctx).await?;
 
@@ -544,7 +544,7 @@ impl NodeAdapter for LoopNodeAdapter {
                 },
             );
             // A cancel/deadline that fired DURING the grace pass must still
-            // surface — the loop chose "max_iterations" before the pass, so
+            // surface - the loop chose "max_iterations" before the pass, so
             // re-check here and convert to the cancelled error path below.
             if ctx.cancel_token.is_cancelled()
                 || ctx
@@ -587,7 +587,7 @@ impl NodeAdapter for LoopNodeAdapter {
 /// stream: one text delta carrying the final answer, then a finish delta. Used
 /// by the streaming path when the loop already holds the final answer (the body
 /// finished via `until`, or the budget ran out with no grace pass) so it does
-/// NOT issue a redundant extra LLM call — that would double-bill and could
+/// NOT issue a redundant extra LLM call - that would double-bill and could
 /// diverge from the answer the blocking iterations already produced.
 fn terminal_stream_from(envelope: &FlowEnvelope) -> BoxStream<'static, Result<EnvelopeDelta>> {
     use crate::flow_engine::envelope::{FinishReason, LlmStreamChunk};
@@ -606,30 +606,30 @@ fn terminal_stream_from(envelope: &FlowEnvelope) -> BoxStream<'static, Result<En
     futures::stream::iter(deltas).boxed()
 }
 
-/// §3.11 B — the harness stream path. When a flow wires this block's `stream`
+/// §3.11 B - the harness stream path. When a flow wires this block's `stream`
 /// output port, the loop is the parent's stream producer.
 ///
-/// Control flow (SCOPE item 5 — `max_iterations` + cancel/deadline are still
+/// Control flow (SCOPE item 5 - `max_iterations` + cancel/deadline are still
 /// honoured; this mirrors `execute` exactly so the streamed answer never differs
 /// from the blocking one):
 ///   1. The intermediate tool-calling iterations run BLOCKING via
-///      `run_budgeted_iterations` — exactly as `execute` would — until `until`
+///      `run_budgeted_iterations` - exactly as `execute` would - until `until`
 ///      turns true, the budget is exhausted, or cancel/deadline fires. These
 ///      drive the agent's tool calls and MUST complete before any streaming.
 ///   2a. `until`: the body's `tool_exec` already produced the final no-tool
 ///      answer (it is in `current.payload`). It is forwarded as a terminal
-///      stream — NO extra LLM call. Issuing a fresh streaming pass here would
+///      stream - NO extra LLM call. Issuing a fresh streaming pass here would
 ///      re-answer a turn that already finished, doubling the model cost and
 ///      risking a streamed summary that diverges from the computed answer.
 ///   2b. `max_iterations` WITH `final_pass`: one FINAL body iteration runs
 ///      STREAMING with `meta.loop_final_pass=true`, so the body's `llm` block
-///      drops tools (deterministic — `pick_tools` returns empty on the final
+///      drops tools (deterministic - `pick_tools` returns empty on the final
 ///      pass) and produces the streaming grace summary (§1.1). This is the only
 ///      case that streams a fresh pass, matching `execute`'s grace-summary gate.
 ///   2c. `max_iterations` WITHOUT `final_pass`: the budget ran out; the last
 ///      computed envelope is the answer, forwarded as a terminal stream.
 /// A loop that exited blocking for `cancelled` does NOT run a streaming final
-/// pass — the cancel surfaces as a producer error so the executor aborts.
+/// pass - the cancel surfaces as a producer error so the executor aborts.
 #[async_trait]
 impl StreamProducerAdapter for LoopNodeAdapter {
     async fn produce_stream(
@@ -656,7 +656,7 @@ impl StreamProducerAdapter for LoopNodeAdapter {
         }
 
         // The grace-summary streaming pass runs ONLY when the budget was
-        // exhausted AND final_pass is configured — identical gate to `execute`.
+        // exhausted AND final_pass is configured - identical gate to `execute`.
         // Every other terminal state already holds the final answer.
         if exit_reason != "max_iterations" || !plan.final_pass {
             return Ok(terminal_stream_from(&current));
@@ -862,7 +862,7 @@ mod tests {
             .expect("execute");
 
         // Light-mode body runs must NOT insert a flow_executions row per
-        // iteration — 8 iterations leave the table empty (§3.5 block 1).
+        // iteration - 8 iterations leave the table empty (§3.5 block 1).
         let rows: i64 = {
             let conn = pool.read().unwrap();
             conn.query_row("SELECT COUNT(*) FROM flow_executions", [], |r| r.get(0))
@@ -884,7 +884,7 @@ mod tests {
         .expect("insert published flow");
     }
 
-    /// RAG E2.2 — the loop resolves an addon body by its install-stable
+    /// RAG E2.2 - the loop resolves an addon body by its install-stable
     /// published name (`{ctx.addon_id}:{body_flow_engine_id}`) instead of a
     /// hardcoded UUID. Meta still accumulates across iterations (counter.iter
     /// grows), proving the multi-hop accumulation contract on the resolved body.
@@ -920,12 +920,12 @@ mod tests {
             out.meta.get("loop_exit_reason").and_then(|v| v.as_str()),
             Some("until")
         );
-        // meta.iter accumulated across the 3 resolved-body iterations — the
+        // meta.iter accumulated across the 3 resolved-body iterations - the
         // accumulation-survives-iterations invariant the RAG hop relies on.
         assert_eq!(out.meta.get("iter").and_then(|v| v.as_i64()), Some(3));
     }
 
-    /// `body_flow_engine_id` without ctx.addon_id is a node error — the loop
+    /// `body_flow_engine_id` without ctx.addon_id is a node error - the loop
     /// cannot build the published name (mirrors the vector node's addon-scope
     /// guard). Resolution must not silently fall back.
     #[tokio::test]
@@ -1262,7 +1262,7 @@ mod tests {
                 .map(|i| (*i.envelope).clone())
                 .unwrap_or_else(|| (*ctx.initial_envelope).clone());
             let iter = env.meta.get("iter").and_then(|v| v.as_i64()).unwrap_or(0);
-            // Final pass means tools are dropped — assert the harness signalled it.
+            // Final pass means tools are dropped - assert the harness signalled it.
             let final_pass = env
                 .meta
                 .get("loop_final_pass")
@@ -1331,12 +1331,12 @@ mod tests {
         (text, saw_finish)
     }
 
-    /// §3.11 B — a loop that finished via `until` already holds the final
+    /// §3.11 B - a loop that finished via `until` already holds the final
     /// answer; `produce_stream` forwards THAT payload as a terminal stream and
     /// MUST NOT issue a fresh streaming pass (that would re-answer a finished
     /// turn, doubling cost and risking divergence). The body sets harness_done
     /// at iter 1, so the loop runs one blocking iteration (payload "iter 1"),
-    /// exits `until`, and the stream is the computed answer — not the body's
+    /// exits `until`, and the stream is the computed answer - not the body's
     /// streaming-pass marker.
     #[tokio::test]
     async fn produce_stream_forwards_computed_answer_on_until() {
@@ -1371,7 +1371,7 @@ mod tests {
         assert!(saw_finish, "client never got finish_reason=Stop");
     }
 
-    /// Finding 3 — a loop that finished via `until` after multiple tool-calling
+    /// Finding 3 - a loop that finished via `until` after multiple tool-calling
     /// turns still forwards the computed answer, never a fresh streaming pass.
     /// The body sets harness_done at iter 3 → 3 blocking iterations, payload
     /// "iter 3", terminal stream.
@@ -1403,7 +1403,7 @@ mod tests {
         assert!(saw_finish, "client never got finish_reason=Stop");
     }
 
-    /// Finding 3 — the streaming grace pass runs ONLY on `max_iterations` with
+    /// Finding 3 - the streaming grace pass runs ONLY on `max_iterations` with
     /// `final_pass=true`, matching `execute`. The body never sets harness_done,
     /// so the loop exhausts its 2-iteration budget, then streams one final pass
     /// (loop_final_pass=true, tools dropped) via the streaming body.
@@ -1439,7 +1439,7 @@ mod tests {
         assert!(saw_finish, "client never got finish_reason=Stop");
     }
 
-    /// Finding 3 — budget exhausted WITHOUT final_pass forwards the last
+    /// Finding 3 - budget exhausted WITHOUT final_pass forwards the last
     /// computed envelope as a terminal stream, no fresh LLM call (mirrors
     /// `execute`, which does not run a grace pass when final_pass is off).
     #[tokio::test]
@@ -1470,7 +1470,7 @@ mod tests {
         assert!(saw_finish, "client never got finish_reason=Stop");
     }
 
-    /// SCOPE item 5 — a cancelled loop never streams a final pass; the cancel
+    /// SCOPE item 5 - a cancelled loop never streams a final pass; the cancel
     /// surfaces as a producer error so the executor aborts the flow.
     #[tokio::test]
     async fn cancelled_loop_produce_stream_is_error() {
@@ -1510,9 +1510,9 @@ mod tests {
 
     /// Test body simulating a harness iteration. Its `mode` controls the false
     /// completion it produces until a nudge has been injected:
-    ///   * "empty_after_tools" — appends a tool result then an EMPTY assistant
+    ///   * "empty_after_tools" - appends a tool result then an EMPTY assistant
     ///     final; sets harness_done. After a nudge it answers "done".
-    ///   * "ack" — appends a future-tense "I'll do X…" assistant final with NO
+    ///   * "ack" - appends a future-tense "I'll do X…" assistant final with NO
     ///     tools; sets harness_done. Keeps producing acks until `ack_until`
     ///     nudges have fired, then answers "done".
     struct NudgeBodyAdapter {
@@ -1610,7 +1610,7 @@ mod tests {
         (registry, slot)
     }
 
-    /// §1.1 — an empty final right after tool use fires the empty-after-tools
+    /// §1.1 - an empty final right after tool use fires the empty-after-tools
     /// nudge once; the loop continues and finishes on the next iteration (2
     /// iterations total, exit `until`). The synthetic nudge message and its
     /// counter are stripped from the returned envelope.
@@ -1651,7 +1651,7 @@ mod tests {
             .any(|m| m.role == ChatRole::Assistant && m.text_or_default() == "done"));
     }
 
-    /// §1.1 — the empty-after-tools nudge fires AT MOST ONCE. A body that keeps
+    /// §1.1 - the empty-after-tools nudge fires AT MOST ONCE. A body that keeps
     /// returning an empty-after-tools final is allowed to end on the second such
     /// completion (the nudge is not re-injected), so the loop does not spin.
     #[tokio::test]
@@ -1685,7 +1685,7 @@ mod tests {
         assert_eq!(count_nudges(&out), 0);
     }
 
-    /// §1.1 — intermediate-ack nudges are bounded to 2. A body that keeps
+    /// §1.1 - intermediate-ack nudges are bounded to 2. A body that keeps
     /// acknowledging ("I'll do X…") is nudged twice, then the third ack is
     /// accepted as the end. Total iterations: 3 (ack, ack, ack-accepted).
     #[tokio::test]
@@ -1718,7 +1718,7 @@ mod tests {
         assert!(out.meta.get("loop_ack_nudge_count").is_none());
     }
 
-    /// §1.1 — an intermediate ack that resolves into real work finishes cleanly:
+    /// §1.1 - an intermediate ack that resolves into real work finishes cleanly:
     /// nudged once, the body then answers, loop exits `until` after 2 iterations.
     #[tokio::test]
     async fn intermediate_ack_nudges_then_body_answers() {

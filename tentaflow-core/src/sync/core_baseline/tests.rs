@@ -10,19 +10,19 @@ use crate::crypto::SettingsCipher;
 use crate::db::{self, DbPool};
 use rusqlite::params;
 
-/// Deterministyczny cipher testowy. Dawca i joiner moga miec ROZNE klucze —
+/// Deterministyczny cipher testowy. Dawca i joiner moga miec ROZNE klucze -
 /// sekrety jada plaintextem w snapshocie i joiner re-encryptuje swoim.
 fn test_cipher() -> SettingsCipher {
     SettingsCipher::new(&[7u8; 32])
 }
 
-/// Cipher z innym kluczem niz `test_cipher` — symuluje fakt, ze kazdy nod ma
+/// Cipher z innym kluczem niz `test_cipher` - symuluje fakt, ze kazdy nod ma
 /// wlasny master key.
 fn other_cipher() -> SettingsCipher {
     SettingsCipher::new(&[42u8; 32])
 }
 
-/// Lokalny node_id joinera w testach — uzywany do zachowania wlasnego wpisu
+/// Lokalny node_id joinera w testach - uzywany do zachowania wlasnego wpisu
 /// `sync_nodes` przy imporcie.
 const JOINER_LOCAL_NODE: &str = "joiner-local-node";
 
@@ -109,7 +109,7 @@ fn seed_user(pool: &DbPool, id: &str, username: &str, email: Option<&str>) {
 
 fn seed_membership(pool: &DbPool, org_id: &str, user_id: &str, role_id: &str) {
     let conn = pool.write().unwrap();
-    // org_memberships.role_id ma FK na roles(role_id) — zapewniamy istnienie roli.
+    // org_memberships.role_id ma FK na roles(role_id) - zapewniamy istnienie roli.
     conn.execute(
         "INSERT OR IGNORE INTO roles (role_id, name, permissions_json, created_at) \
          VALUES (?1, ?1, '[]', strftime('%Y-%m-%dT%H:%M:%SZ','now'))",
@@ -362,7 +362,7 @@ fn dual_initiate_converges_to_single_donor() {
     let (donor_from_a, joiner_from_a) = decide_roles(a, b, None);
     let (donor_from_b, joiner_from_b) = decide_roles(b, a, None);
 
-    // Obie strony zgadzaja sie kto jest dawca i kto joinerem — brak
+    // Obie strony zgadzaja sie kto jest dawca i kto joinerem - brak
     // A-joins-B && B-joins-A.
     assert_eq!(donor_from_a, donor_from_b);
     assert_eq!(joiner_from_a, joiner_from_b);
@@ -478,7 +478,7 @@ fn begin_adopt_atomic_blocks_opposite_in_progress() {
         BeginOutcome::Started
     ));
 
-    // Przeciwna rola (joiner) w trakcie — twardy blad single-flight.
+    // Przeciwna rola (joiner) w trakcie - twardy blad single-flight.
     assert!(begin_adopt_atomic(
         &pool,
         BaselineRole::Joiner,
@@ -488,7 +488,7 @@ fn begin_adopt_atomic_blocks_opposite_in_progress() {
     )
     .is_err());
 
-    // Ta sama rola (dawca) — dozwolona (aktualizuje stan).
+    // Ta sama rola (dawca) - dozwolona (aktualizuje stan).
     assert!(begin_adopt_atomic(
         &pool,
         BaselineRole::Donor,
@@ -869,7 +869,7 @@ fn import_rollback_leaves_joiner_untouched_on_injected_error() {
     seed_membership(&joiner, "org-joiner", "u-joiner", "role-user");
 
     // Wstrzykniety blad: org_membership dawcy wskazuje na nieistniejaca role
-    // (FK references roles(role_id)) — INSERT w transakcji importu padnie i cala
+    // (FK references roles(role_id)) - INSERT w transakcji importu padnie i cala
     // transakcja sie cofnie.
     let mut bad = donor_snapshot(&donor, 1);
     bad.org_memberships.push(OrgMembershipRow {
@@ -938,7 +938,7 @@ fn multi_org_donor_snapshot_is_rejected() {
     let snap = donor_snapshot(&donor, 1);
     let err = import(&joiner, &snap, "donor-node").expect_err("multi-org donor must be rejected");
     assert!(format!("{err}").contains("single-org donor"));
-    // Joiner nietkniety — jego org dalej istnieje.
+    // Joiner nietkniety - jego org dalej istnieje.
     let conn = joiner.read().unwrap();
     let n: i64 = conn
         .query_row(
@@ -974,7 +974,7 @@ fn import_brings_donor_sync_nodes_keeps_local_node() {
 ///
 /// Without it a node that joins by adoption starts knowing zero operators, and
 /// then refuses every registry operation the organization sends it until its own
-/// administrator vouches for somebody locally — the exact regression the flag
+/// administrator vouches for somebody locally - the exact regression the flag
 /// was added to the snapshot to avoid.
 #[test]
 fn the_operator_list_survives_baseline_adoption() {
@@ -1028,7 +1028,7 @@ fn the_operator_list_survives_baseline_adoption() {
 /// The operator floor (PLAN §6.1) holds on the import path as well.
 ///
 /// A donor whose own registry has nobody on the operator list would otherwise
-/// hand the joiner an empty one — and with an empty list no registry operation
+/// hand the joiner an empty one - and with an empty list no registry operation
 /// can be authorized on any node again, so the only way out is a person editing
 /// every node by hand. The joiner falls back to being its own anchor, which is
 /// the same state a fresh install starts in.
@@ -1077,7 +1077,7 @@ fn baseline_import_never_leaves_the_joiner_without_an_operator() {
 /// row of its own yet.
 ///
 /// It used to be an `UPDATE`, which matches nothing and reports nothing when the
-/// row is absent — so the guarantee was conditional on a row nobody had checked
+/// row is absent - so the guarantee was conditional on a row nobody had checked
 /// for, while the log said "restoring this node as the anchor" either way. In
 /// production `ensure_local_node_in_sync_identity` has run by then; a guarantee
 /// that depends on somebody else having run first is the kind this step has
@@ -1249,7 +1249,7 @@ fn import_email_match_to_admin_donor_does_not_merge() {
     let snap = donor_snapshot(&donor, 1);
     let report = import(&joiner, &snap, "donor-node").unwrap();
 
-    // NIE scalony — joiner user zostaje osobny, dolacza jako zwykly czlonek.
+    // NIE scalony - joiner user zostaje osobny, dolacza jako zwykly czlonek.
     assert!(
         user_exists(&joiner, "u-joiner"),
         "joiner user musi przetrwac (brak przejecia admina)"
@@ -1336,7 +1336,7 @@ fn import_sync_policy_same_logical_key_donor_wins() {
     let joiner = new_pool();
     seed_org(&donor, "org-donor", "donor");
     // Joiner zna te sama org po id (realny global default-org wspoldzielony przez
-    // seed migracji) — FK sync_policies.org_id -> organizations wymaga istnienia.
+    // seed migracji) - FK sync_policies.org_id -> organizations wymaga istnienia.
     seed_org(&joiner, "org-donor", "donor");
     {
         let c = donor.write().unwrap();
@@ -1405,7 +1405,7 @@ fn import_username_collision_probes_next_free_variant() {
         username_of(&joiner, "u-donor").as_deref(),
         Some("shared_name")
     );
-    // Joiner dostal kolejny wariant (nie kolidujacy z occupantem) — brak abort.
+    // Joiner dostal kolejny wariant (nie kolidujacy z occupantem) - brak abort.
     let jn = username_of(&joiner, "u-joiner").unwrap();
     assert!(jn.starts_with("shared_name-"));
     assert_ne!(
@@ -1418,7 +1418,7 @@ fn import_username_collision_probes_next_free_variant() {
 #[test]
 fn import_resumes_after_epoch_adopt_failure_without_double_import() {
     // Symulacja awarii post-commit: recznie ustawiamy faze `Imported` (DB juz
-    // scalony), potem re-pair. Wznawiacz NIE importuje drugi raz — tylko
+    // scalony), potem re-pair. Wznawiacz NIE importuje drugi raz - tylko
     // dokancza do `Completed`.
     let donor = new_pool();
     let joiner = new_pool();
@@ -1473,7 +1473,7 @@ fn begin_adopt_atomic_same_role_different_peer_in_progress_rejected() {
         BeginOutcome::Started
     ));
 
-    // Drugi start TEJ SAMEJ roli (joiner) ale wobec INNEGO peera — single-flight
+    // Drugi start TEJ SAMEJ roli (joiner) ale wobec INNEGO peera - single-flight
     // musi odmowic (dawniej przechodzil i nadpisywal stan).
     assert!(
         begin_adopt_atomic(
@@ -1487,7 +1487,7 @@ fn begin_adopt_atomic_same_role_different_peer_in_progress_rejected() {
         "ten sam role lecz inny peer w toku musi byc odrzucony"
     );
 
-    // Ta sama rola, ten sam peer, INNY epoch — tez konflikt (rozny cel).
+    // Ta sama rola, ten sam peer, INNY epoch - tez konflikt (rozny cel).
     assert!(
         begin_adopt_atomic(
             &pool,
@@ -1522,7 +1522,7 @@ fn begin_adopt_atomic_identical_start_is_allowed_resumption() {
         BeginOutcome::Started
     ));
 
-    // Identyczny cel (role+peer+epoch) we wczesnej fazie — wznowienie, nie konflikt.
+    // Identyczny cel (role+peer+epoch) we wczesnej fazie - wznowienie, nie konflikt.
     // Posuwamy faze (Elected -> Importing): brak bledu, stan zaktualizowany.
     assert!(
         begin_adopt_atomic(
@@ -1573,7 +1573,7 @@ fn import_commits_imported_phase_atomically_never_leaves_importing() {
 #[test]
 fn import_rollback_does_not_persist_imported_phase() {
     // Gdy merge cofa sie przed commitem (FK violation w trakcie upsertu dawcy),
-    // ANI DB ANI faza `Imported` nie sa utrwalone — faza zostaje na `Importing`
+    // ANI DB ANI faza `Imported` nie sa utrwalone - faza zostaje na `Importing`
     // (z `begin_adopt_atomic`), a re-pair zrobi pelny import. To dowodzi, ze
     // zapis `Imported` dzieli transakcje z merge'em (rollback cofa oba).
     let donor = new_pool();
@@ -1638,7 +1638,7 @@ fn merge_identity_remaps_security_tables_no_dangling_refs() {
     );
 
     // sync_explicit_shares: subject_id i granted_by przepiete na dawce (org_id
-    // share'a nie jest remapowany — to zasob w org joinera, ktora wciaz istnieje).
+    // share'a nie jest remapowany - to zasob w org joinera, ktora wciaz istnieje).
     assert_eq!(explicit_share_count(&joiner, "org-joiner", "u-donor"), 1);
     assert_eq!(explicit_share_count(&joiner, "org-joiner", "u-joiner"), 0);
     assert_eq!(

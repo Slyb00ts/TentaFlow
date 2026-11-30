@@ -1,4 +1,4 @@
-// ===== File: lib/actions/fields.js — one form field per kind for the shared action windows =====
+// ===== File: lib/actions/fields.js - one form field per kind for the shared action windows =====
 //
 // Every field is a small controller: `el` (append it), `read()` (the value the
 // caller receives), `validate()` (marks the field and answers whether it is
@@ -134,7 +134,7 @@ function selectControl(field, options) {
   const list = normalizeOptions(options);
   // A required field with no value would otherwise start on its first option,
   // and the user would submit a choice they never made.
-  if (!field.required || !current) list.unshift({ value: '', label: field.required ? t('choose') : '—' });
+  if (!field.required || !current) list.unshift({ value: '', label: field.required ? t('choose') : '-' });
   const { el, errorLine } = wrap(field, [control], false);
   const host = { control, ownError: false, errorLine };
   control.setOptions(list, current);

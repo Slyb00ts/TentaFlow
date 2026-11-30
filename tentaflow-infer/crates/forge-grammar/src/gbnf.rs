@@ -1,4 +1,4 @@
-// ===== File: gbnf.rs — GBNF (llama.cpp-compatible EBNF) parser → grammar AST =====
+// ===== File: gbnf.rs - GBNF (llama.cpp-compatible EBNF) parser → grammar AST =====
 // Recursive-descent parser for the GBNF subset used across FORGE: named rules
 // (`name ::= ...`), string literals, `[...]` char classes (with ranges and
 // negation), rule references, `(...)` groups, `.` (any-but-newline), the
@@ -127,7 +127,7 @@ impl Parser {
         Ok(alts)
     }
 
-    /// Skip only spaces/tabs and comments, not newlines — a newline ends a
+    /// Skip only spaces/tabs and comments, not newlines - a newline ends a
     /// rule's right-hand side (unless a `|` or `(` continuation follows, which
     /// callers handle by consuming full whitespace before `|`).
     fn skip_ws_inline(&mut self) {

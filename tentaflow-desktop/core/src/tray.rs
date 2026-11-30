@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tray.rs
-// Opis: Modul tray icon — tworzenie ikony w zasobniku systemowym, menu
+// Opis: Modul tray icon - tworzenie ikony w zasobniku systemowym, menu
 //       kontekstowe z dynamicznym statusem mesh i modelu.
 // =============================================================================
 
@@ -26,7 +26,7 @@ pub struct AppTray {
     _state: SharedAppState,
 }
 
-/// Generuje ikone 32x32 RGBA — niebieski gradient w ksztalcie kola
+/// Generuje ikone 32x32 RGBA - niebieski gradient w ksztalcie kola
 fn create_app_icon() -> Result<Icon> {
     let width: u32 = 32;
     let height: u32 = 32;
@@ -55,7 +55,7 @@ fn create_app_icon() -> Result<Icon> {
     }
 
     Icon::from_rgba(rgba, width, height)
-        .map_err(|e| anyhow::anyhow!("Blad tworzenia ikony: {}", e))
+        .map_err(|e| anyhow::anyhow!("Błąd tworzenia ikony: {}", e))
 }
 
 /// Tworzy tray icon z menu kontekstowym
@@ -77,17 +77,17 @@ pub fn create_tray(state: SharedAppState) -> Result<AppTray> {
     };
 
     // Pozycje menu
-    let open_gui = MenuItem::new("Otworz TentaFlow", true, None);
+    let open_gui = MenuItem::new("Otwórz TentaFlow", true, None);
     let status_text = if mesh_connected {
-        format!("Status: Polaczony ({} peerow)", peer_count)
+        format!("Status: Połączony ({} peerów)", peer_count)
     } else {
-        "Status: Rozlaczony".to_string()
+        "Status: Rozłączony".to_string()
     };
     let status = MenuItem::new(status_text, false, None);
     let model = MenuItem::new(format!("Model: {}", model_name), false, None);
     let dashboard = MenuItem::new("Dashboard", true, None);
     let settings = MenuItem::new("Ustawienia...", true, None);
-    let quit = MenuItem::new("Zakoncz", true, None);
+    let quit = MenuItem::new("Zakończ", true, None);
 
     menu.append(&open_gui)?;
     menu.append(&PredefinedMenuItem::separator())?;
@@ -106,7 +106,7 @@ pub fn create_tray(state: SharedAppState) -> Result<AppTray> {
         .with_icon(icon)
         .with_tooltip("TentaFlow Desktop")
         .build()
-        .map_err(|e| anyhow::anyhow!("Blad tworzenia tray icon: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd tworzenia tray icon: {}", e))?;
 
     let menu_ids = MenuIds {
         open_gui,
@@ -139,16 +139,16 @@ pub fn update_menu_status(app_tray: &AppTray, state: &SharedAppState) {
     drop(s);
 
     let status_text = if connected {
-        format!("Status: Polaczony ({} peerow)", peers)
+        format!("Status: Połączony ({} peerów)", peers)
     } else {
-        "Status: Rozlaczony".to_string()
+        "Status: Rozłączony".to_string()
     };
 
     app_tray.menu_ids.status.set_text(status_text);
     app_tray.menu_ids.model.set_text(format!("Model: {}", model_name));
 }
 
-/// Obsluguje zdarzenia menu — zwraca akcje do wykonania
+/// Obsluguje zdarzenia menu - zwraca akcje do wykonania
 pub enum TrayAction {
     OpenGui,
     OpenDashboard,

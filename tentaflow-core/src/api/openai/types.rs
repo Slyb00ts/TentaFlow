@@ -77,7 +77,7 @@ pub struct ChatCompletionRequest {
     pub temperature: Option<f32>,
 
     /// Jak dlugo model ma rozumowac (`low` | `medium` | `high` | `xhigh` | `max`).
-    /// Zestaw poziomow nalezy do MODELU — pole jest przekazywane bez tlumaczenia,
+    /// Zestaw poziomow nalezy do MODELU - pole jest przekazywane bez tlumaczenia,
     /// a backend, ktory go nie zna, po prostu go nie dostaje: `skip_serializing_if`
     /// pilnuje, zeby zadanie bez ustawionego poziomu nie niosло tego klucza wcale.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,7 +108,7 @@ pub struct ChatCompletionRequest {
     pub stream: bool,
 
     /// Etap 3a: opcjonalne pola sterujące zachowaniem streamingu. Dziś
-    /// jedyne pole to `include_usage: bool` — gdy `true`, serwer emituje
+    /// jedyne pole to `include_usage: bool` - gdy `true`, serwer emituje
     /// dodatkowy tail chunk z usage przed `[DONE]` (kontrakt OpenAI od
     /// marca 2024).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -184,7 +184,7 @@ pub struct Message {
     pub name: Option<String>,
 
     /// Natywne audio wyjsciowe modelu omni (GPT-4o-audio, Qwen-Omni). Model
-    /// zwraca RAZEM tekst i dzwiek, wiec to pole wspolistnieje z `content` —
+    /// zwraca RAZEM tekst i dzwiek, wiec to pole wspolistnieje z `content` -
     /// nie zastepuje go.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub audio: Option<OutputAudio>,
@@ -216,7 +216,7 @@ pub enum ContentPart {
     Text { text: String },
     /// URL do obrazu (dla vision)
     ImageUrl { image_url: ImageUrl },
-    /// Audio wejsciowe (dla modeli omni/audio) — base64 + kod formatu.
+    /// Audio wejsciowe (dla modeli omni/audio) - base64 + kod formatu.
     InputAudio { input_audio: InputAudio },
 }
 
@@ -228,7 +228,7 @@ pub struct InputAudio {
     pub format: String,
 }
 
-/// Audio zwrocone przez model. `transcript` to zapis tego, co model POWIEDZIAL —
+/// Audio zwrocone przez model. `transcript` to zapis tego, co model POWIEDZIAL -
 /// bywa bogatszy niz `content`, wiec zachowujemy oba zamiast wybierac.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutputAudio {
@@ -242,7 +242,7 @@ pub struct OutputAudio {
 }
 
 /// Zadanie audio na wyjsciu. OpenAI wymaga OBU: `modalities` musi zawierac
-/// "audio", a `audio` opisac glos i kontener — sam `modalities` nie wystarcza.
+/// "audio", a `audio` opisac glos i kontener - sam `modalities` nie wystarcza.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AudioConfig {
     pub voice: String,
@@ -351,7 +351,7 @@ pub struct FunctionCall {
 
 /// Tool call fragment in a streaming chunk. OpenAI splits one call across
 /// chunks: the first fragment of a slot carries `index`+`id`+`type`+
-/// `function.name`, continuations carry only `index`+`function.arguments` —
+/// `function.name`, continuations carry only `index`+`function.arguments` -
 /// every field except `index` must be optional or the SSE parse would
 /// reject continuation chunks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -514,7 +514,7 @@ pub struct Usage {
 }
 
 /// Per-message metryki wydajnosci inferencji liczone wall-clockiem w
-/// konsumencie strumienia (nie z perf-ctx silnika — ten jest kumulatywny
+/// konsumencie strumienia (nie z perf-ctx silnika - ten jest kumulatywny
 /// dla continuous-batching i bezuzyteczny per-request). Niesione razem z
 /// `Usage` na finalnym chunku.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -529,7 +529,7 @@ pub struct GenPerf {
     pub total_ms: u32,
 }
 
-/// Streaming options (Etap 3a). Dziś jedyne pole to `include_usage` —
+/// Streaming options (Etap 3a). Dziś jedyne pole to `include_usage` -
 /// gdy `true`, serwer emituje przed `[DONE]` dodatkowy chunk z `usage`
 /// (rollup tokenów); regular chunki mają `usage: None`. Klient bez tego
 /// flag'u dostaje pre-Etap-3a zachowanie (no usage information w streamie).
@@ -736,7 +736,7 @@ pub struct TTSRequest {
 // AUDIO STT (SPEECH-TO-TEXT, WHISPER)
 // =============================================================================
 
-/// R2d (D.3): pierwszorzedne opcje STT — speaker identification, diarization,
+/// R2d (D.3): pierwszorzedne opcje STT - speaker identification, diarization,
 /// per-segment timestamps, format wyjscia. Ten typ jest source of truth dla
 /// `SttRuntime`; `TranscriptionRequest.options` przenosi je razem z klasycznym
 /// requestem OpenAI-compatible.
@@ -754,7 +754,7 @@ pub struct SttRequestOptions {
     #[serde(default)]
     pub diarization: bool,
 
-    /// Granularnosc timestampow: "segment" (default) lub "word" — odpowiada
+    /// Granularnosc timestampow: "segment" (default) lub "word" - odpowiada
     /// OpenAI `timestamp_granularities[]` w multiparcie.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timestamps: Option<String>,
@@ -1057,7 +1057,7 @@ pub struct EmbeddingData {
 
 /// Deserializuje wektor embeddingu z odpowiedzi OpenAI-compatible w DWÓCH
 /// formatach transportu: gdy backend zwraca `encoding_format:"base64"`, pole
-/// jest stringiem base64 spakowanych `f32` little-endian — dekodujemy raz na
+/// jest stringiem base64 spakowanych `f32` little-endian - dekodujemy raz na
 /// wektor zamiast parsować tysiące liczb JSON. Gdy backend zwraca klasyczną
 /// tablicę liczb (`encoding_format:"float"` lub brak wsparcia base64),
 /// deserializujemy ją wprost. Wynik jest bit-identyczny dla obu ścieżek.
@@ -1108,7 +1108,7 @@ pub struct EmbeddingUsage {
 
 /// Request do /v1/rerank (cross-encoder reranking, OpenAI/Cohere/vLLM-compatible).
 ///
-/// Reranker rangował pasaże/dokumenty względem zapytania — krok retrievalu RAG
+/// Reranker rangował pasaże/dokumenty względem zapytania - krok retrievalu RAG
 /// między vector-search a LLM. vLLM `--task score` wystawia ten endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankRequest {
@@ -1127,7 +1127,7 @@ pub struct RerankRequest {
     pub top_n: Option<u32>,
 }
 
-/// Response z /v1/rerank — wyniki posortowane malejąco po `relevance_score`,
+/// Response z /v1/rerank - wyniki posortowane malejąco po `relevance_score`,
 /// z `index` wskazującym pozycję w oryginalnej liście `documents`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankResponse {
@@ -1135,14 +1135,14 @@ pub struct RerankResponse {
     pub results: Vec<RerankResultEntry>,
 }
 
-/// Pojedynczy wynik rerankingu — odwzorowanie indeksu na score.
+/// Pojedynczy wynik rerankingu - odwzorowanie indeksu na score.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RerankResultEntry {
     /// Index dokumentu w oryginalnej liście `documents` (0-indexed).
     pub index: usize,
 
     /// Relevance score (wyższy = bardziej trafny). Pole bywa nazywane
-    /// `relevance_score` (Cohere/vLLM) albo `score` — akceptujemy oba.
+    /// `relevance_score` (Cohere/vLLM) albo `score` - akceptujemy oba.
     #[serde(alias = "score")]
     pub relevance_score: f32,
 }

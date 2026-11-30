@@ -103,7 +103,7 @@ async function fillField(page, fieldId, value) {
   await page.waitForTimeout(150);
 }
 
-test.describe('TentaVision Cameras — SQLite CRUD + persistence', () => {
+test.describe('TentaVision Cameras - SQLite CRUD + persistence', () => {
   test('empty state, add via wizard, list, and persist across reopen', async ({ page, browser }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);
@@ -129,7 +129,7 @@ test.describe('TentaVision Cameras — SQLite CRUD + persistence', () => {
     await fillField(page, 'rtsp_url', CAM_RTSP);
     await clickButtonByText(page, 'Dalej');
 
-    // Step 2: test step — skip straight to metadata.
+    // Step 2: test step - skip straight to metadata.
     await clickButtonByText(page, 'Dalej');
 
     // Step 3: metadata name, then finish.
@@ -143,7 +143,7 @@ test.describe('TentaVision Cameras — SQLite CRUD + persistence', () => {
     await page.screenshot({ path: `${SHOT_DIR}/cameras-list.png`, fullPage: true });
 
     // --- Persistence: full reopen in a fresh, isolated browser context (no
-    // shared localStorage/JWT, no in-memory addon state) — forces re-login and
+    // shared localStorage/JWT, no in-memory addon state) - forces re-login and
     // a clean panel load. The camera must still be there, served from SQLite. ---
     await page.close();
     const context2 = await browser.newContext({ ignoreHTTPSErrors: true });

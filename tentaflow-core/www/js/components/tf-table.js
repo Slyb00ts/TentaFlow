@@ -4,7 +4,7 @@
 //       renderer="text|chip|num" sortable sticky hide-below="900" fill nowrap
 //       width="40%" priority="low">.
 //       `hide-below` ukrywa kolumne ponizej podanej szerokosci viewportu
-//       (dozwolone: 480 640 720 900 1024 1180 1280 — regula zyje w controls.css,
+//       (dozwolone: 480 640 720 900 1024 1180 1280 - regula zyje w controls.css,
 //       a media query nie czyta zmiennej CSS). Komorki zostaja w DOM, wiec stan
 //       tabeli (zaznaczenie, ekspansja, sort) przezywa zmiane szerokosci.
 //       `hint="…"` puts one explanatory sentence on the column HEADER (title),
@@ -22,11 +22,11 @@
 //       "sort", "select-all", "row-expand" i "page-change".
 //       Paginacja (server-side): atrybuty page-size / total / page (1-based).
 //       Gdy total > page-size, pod tabela renderuje sie pasek stronicowania;
-//       klik prev/next emituje "page-change" {page, pageSize} — host laduje
+//       klik prev/next emituje "page-change" {page, pageSize} - host laduje
 //       nowa strone i aktualizuje atrybuty `page` + .rows.
 //       Mobile (<=720px): td otrzymuja data-label dla widoku kart.
 //       variant="flush": bez ramki wrapa (karta hosta rysuje ramke), wiersze
-//       klikalne, na mobile tabela NIE zwija sie do kart — wrap przewija sie
+//       klikalne, na mobile tabela NIE zwija sie do kart - wrap przewija sie
 //       poziomo wewnatrz karty.
 // Przyklad:
 //   const t = document.createElement('tf-table');
@@ -34,10 +34,11 @@
 //   t.rows = [{ name: 'x', status: 'ok' }, ...];
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import { adoptControlsInto, adoptScopedSheetsInto, injectSpriteIntoShadow } from './shared-styles.js';
 
 class TfColumn extends HTMLElement {
-  // rola pamietaj-tagu — dane czerpane z atrybutow przez parenta
+  // rola pamietaj-tagu - dane czerpane z atrybutow przez parenta
   connectedCallback() {
     this.style.display = 'none';
   }
@@ -57,7 +58,7 @@ function hideBelowOf(el) {
 
 // Szerokosc komorek sticky uzywana do skladania offsetu `left` kolejnych
 // przypietych kolumn. Bez znanego layoutu tabela nie zna realnych szerokosci,
-// wiec stosujemy stala bazowa — wystarczy do wizualnego przypiecia bez nakladki.
+// wiec stosujemy stala bazowa - wystarczy do wizualnego przypiecia bez nakladki.
 const STICKY_COLUMN_WIDTH = 160;
 
 class TfTable extends HTMLElement {
@@ -91,7 +92,7 @@ class TfTable extends HTMLElement {
     // Rows are rebuilt from fresh API data on every poll, so `row === lastRow`
     // is never true and object identity cannot tell "unchanged" from "changed".
     // The host declares the signature instead; while it holds, the element
-    // already in the cell is KEPT rather than rebuilt — which is what stops a
+    // already in the cell is KEPT rather than rebuilt - which is what stops a
     // 5 s poll from swapping a click target out from under the user's cursor.
     // The signature must cover every row field the builder RENDERS and every
     // field its handlers CLOSE OVER, including the row's identity. A field left
@@ -142,7 +143,7 @@ class TfTable extends HTMLElement {
     // ROW, so on its own it would keep those elements alive for good. Bumping a
     // generation invalidates every stored signature at once.
     this._rowActionsGen = (this._rowActionsGen || 0) + 1;
-    // Column count changes when actions toggle on/off — force thead rebuild.
+    // Column count changes when actions toggle on/off - force thead rebuild.
     this._lastColsSig = null;
     this._render();
   }
@@ -220,7 +221,7 @@ class TfTable extends HTMLElement {
 
   // Hiding is a CSS concern: the cells stay in the DOM, so selection, expansion,
   // sort and the recycled-row bookkeeping survive a viewport change untouched.
-  // Idempotent — recycled cells drop a stale breakpoint before taking the new one.
+  // Idempotent - recycled cells drop a stale breakpoint before taking the new one.
   _applyHideBelow(cell, col) {
     if (cell.classList.length) {
       for (const cls of [...cell.classList]) {
@@ -231,8 +232,8 @@ class TfTable extends HTMLElement {
   }
 
   // The card view (<=720px) draws the column label above each value from this
-  // attribute. A column may declare no label — a summary cell that already
-  // reads as a sentence — and then no caption line is rendered at all.
+  // attribute. A column may declare no label - a summary cell that already
+  // reads as a sentence - and then no caption line is rendered at all.
   // Idempotent, so a recycled cell drops a stale label.
   _applyCardLabel(cell, col) {
     if (col.label) cell.dataset.label = col.label;
@@ -275,13 +276,13 @@ class TfTable extends HTMLElement {
     //
     // Each adoption carries its OWN catch. A shared trailing catch would let a
     // single failed controls.css fetch skip the screen sheet entirely and
-    // swallow the reason — silently restoring the very defect this exists to
+    // swallow the reason - silently restoring the very defect this exists to
     // fix (unstyled cells, black sparklines, nothing in the console).
     adoptControlsInto(this._shadow)
-      .catch(() => { /* base styles unavailable — the screen sheet must still load */ })
+      .catch(() => { /* base styles unavailable - the screen sheet must still load */ })
       .then(() => adoptScopedSheetsInto(this._shadow, this))
       .catch(() => { /* styling is best-effort; the table still renders */ });
-    // Row-action tf-buttons render <use href="#i-*"> — the document sprite is
+    // Row-action tf-buttons render <use href="#i-*"> - the document sprite is
     // not reachable from inside the shadow root, so clone it in.
     injectSpriteIntoShadow(this._shadow);
     const wrap = document.createElement('div');
@@ -303,7 +304,7 @@ class TfTable extends HTMLElement {
     this._shadow.appendChild(wrap);
 
     // Pager lives in the shadow root, so controls.css cannot be extended for
-    // it from the outside — a small scoped stylesheet keeps it self-contained.
+    // it from the outside - a small scoped stylesheet keeps it self-contained.
     const pagerStyle = document.createElement('style');
     pagerStyle.textContent = `
       .tf-table__pager {
@@ -347,13 +348,13 @@ class TfTable extends HTMLElement {
     prev.type = 'button';
     prev.className = 'tf-table__page-btn';
     prev.dataset.page = 'prev';
-    prev.setAttribute('aria-label', 'Poprzednia strona');
+    prev.setAttribute('aria-label', I18n.t('components.table_prev_page'));
     prev.textContent = '‹';
     const next = document.createElement('button');
     next.type = 'button';
     next.className = 'tf-table__page-btn';
     next.dataset.page = 'next';
-    next.setAttribute('aria-label', 'Nastepna strona');
+    next.setAttribute('aria-label', I18n.t('components.table_next_page'));
     next.textContent = '›';
     pager.append(range, prev, next);
     pager.addEventListener('click', (e) => {
@@ -381,7 +382,7 @@ class TfTable extends HTMLElement {
 
   // Reads pagination attributes: page-size (>0 enables the pager), total row
   // count and the current 1-based page. Rows are provided by the host for the
-  // CURRENT page only — the table never slices `.rows` itself.
+  // CURRENT page only - the table never slices `.rows` itself.
   _pageState() {
     const pageSize = Math.max(0, parseInt(this.getAttribute('page-size') || '0', 10) || 0);
     const total = Math.max(0, parseInt(this.getAttribute('total') || '0', 10) || 0);
@@ -403,7 +404,7 @@ class TfTable extends HTMLElement {
     this._pagerNext.disabled = page >= pages;
   }
 
-  // Sygnatura kolumn — sluzy do detekcji "kolumny sie nie zmienily" zeby
+  // Sygnatura kolumn - sluzy do detekcji "kolumny sie nie zmienily" zeby
   // unikac rebuildu thead przy kazdym set rows / sort. thead trzymamy
   // wylacznie dla ARIA i sortowania, nie zalezy od liczby wierszy.
   _columnsSignature(cols) {
@@ -427,7 +428,7 @@ class TfTable extends HTMLElement {
     if (this._expandable) {
       const expTh = document.createElement('th');
       expTh.className = 'tf-table__expand-col';
-      expTh.setAttribute('aria-label', 'Rozwin');
+      expTh.setAttribute('aria-label', I18n.t('components.table_expand'));
       tr.appendChild(expTh);
     }
     cols.forEach((col, i) => {
@@ -437,7 +438,7 @@ class TfTable extends HTMLElement {
       if (i === 0 && this._isMultiSelect()) {
         const cb = document.createElement('tf-checkbox');
         cb.className = 'tf-table__select-all';
-        cb.setAttribute('aria-label', 'Zaznacz wszystkie');
+        cb.setAttribute('aria-label', I18n.t('components.select_all'));
         th.appendChild(cb);
         th.appendChild(document.createTextNode(col.label));
       } else {
@@ -464,7 +465,7 @@ class TfTable extends HTMLElement {
       // column stays visually empty and carries the name for assistive tech only.
       const actionsLabel = this.getAttribute('actions-label');
       if (actionsLabel) actTh.textContent = actionsLabel;
-      else actTh.setAttribute('aria-label', 'Akcje');
+      else actTh.setAttribute('aria-label', I18n.t('common.actions'));
       tr.appendChild(actTh);
     }
     this._thead.replaceChildren(tr);
@@ -475,8 +476,8 @@ class TfTable extends HTMLElement {
   // once the host cleared the selection (a bulk action, a filter change) the
   // box stayed ticked with every row unticked underneath it (MINOR D, critic
   // 2026-09-22, probe S3). Re-derived from the rows ON SCREEN on every render
-  // instead — all selected -> checked, none -> unchecked, a mix ->
-  // indeterminate (tf-checkbox supports the attribute) — and written only
+  // instead - all selected -> checked, none -> unchecked, a mix ->
+  // indeterminate (tf-checkbox supports the attribute) - and written only
   // when a value actually differs, the same rule every other sync in this file
   // follows so an unrelated poll cannot cause a spurious re-render of the box.
   _syncSelectAllBox(rows) {
@@ -529,7 +530,7 @@ class TfTable extends HTMLElement {
       this._tbody.textContent = '';
     }
     // Tabela rozwijalna wstawia dodatkowe wiersze ekspansji miedzy wierszami
-    // danych, wiec recykling po indeksie sie nie zgadza — odbudowujemy w calosci.
+    // danych, wiec recykling po indeksie sie nie zgadza - odbudowujemy w calosci.
     // To NIE jest sciezka czestego odswiezania (rozwijalne tabele sa rzadkie).
     if (this._expandable) {
       this._renderTbodyExpandable(cols, rows);
@@ -601,7 +602,7 @@ class TfTable extends HTMLElement {
   _renderTbodyExpandable(cols, rows) {
     const tbody = this._tbody;
     // Drop expansion state for identities no longer present in the visible row
-    // set — a removed/filtered row naturally loses its expansion.
+    // set - a removed/filtered row naturally loses its expansion.
     const presentIds = new Set(rows.map((row, idx) => this._rowIdentity(row, idx)));
     for (const id of [...this._expandedRows]) {
       if (!presentIds.has(id)) this._expandedRows.delete(id);
@@ -642,7 +643,7 @@ class TfTable extends HTMLElement {
       btn.className = 'tf-table__expand-toggle';
       const expanded = this._expandedRows.has(this._rowIdentity(row, idx));
       btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      btn.setAttribute('aria-label', expanded ? 'Zwin' : 'Rozwin');
+      btn.setAttribute('aria-label', expanded ? I18n.t('components.table_collapse') : I18n.t('components.table_expand'));
       btn.textContent = expanded ? '▾' : '▸';
       expTd.appendChild(btn);
       rtr.appendChild(expTd);
@@ -651,12 +652,12 @@ class TfTable extends HTMLElement {
 
   // Builds the row checkbox exactly the way `_buildRow` always has, factored
   // out so the recycle path (`_syncRowSelectBox`) creates the SAME node shape
-  // when a checkbox is missing — one construction site, not two that could
+  // when a checkbox is missing - one construction site, not two that could
   // drift apart.
   _makeRowCheckbox() {
     const cb = document.createElement('tf-checkbox');
     cb.className = 'tf-table__row-select';
-    cb.setAttribute('aria-label', 'Zaznacz wiersz');
+    cb.setAttribute('aria-label', I18n.t('components.table_select_row'));
     return cb;
   }
 
@@ -677,7 +678,7 @@ class TfTable extends HTMLElement {
       if (col.lowPriority) td.classList.add('lo');
       if (stickySet.has(i)) this._applySticky(td, i);
       // The select-all box lives in the first header cell, so the per-row box
-      // belongs in the matching first data cell — no extra column.
+      // belongs in the matching first data cell - no extra column.
       if (i === 0 && this._isMultiSelect()) {
         const cb = this._makeRowCheckbox();
         if (row && row._selected) cb.setAttribute('checked', '');
@@ -710,7 +711,7 @@ class TfTable extends HTMLElement {
   // still sitting in the DOM. The row's own `_selected` field is the single
   // source of truth for what should be checked (the same field `_buildRow`
   // reads, and the field select-all / `_onChange` set on the data the host
-  // reassigns) — this brings the checkbox and the `<tr>`'s `selected` class
+  // reassigns) - this brings the checkbox and the `<tr>`'s `selected` class
   // back in line with it on every update, creating the checkbox first when a
   // table only just became multi-select (see the `selectable` toggle test).
   // Writes only when a value differs, so an unchanged row's checkbox is left
@@ -718,7 +719,7 @@ class TfTable extends HTMLElement {
   //
   // A row with no OWN `_selected` key (a table that never uses selection, or
   // a poll that only refreshes other fields) leaves the existing checked /
-  // selected state untouched rather than forcing it to false — otherwise a
+  // selected state untouched rather than forcing it to false - otherwise a
   // user's in-flight click, or a caller that manages selection without ever
   // setting the field, would be silently unticked on the very next render.
   _syncRowSelectBox(td, tr, row) {
@@ -752,10 +753,10 @@ class TfTable extends HTMLElement {
       if (tr.classList.contains('selected') !== selected) tr.classList.toggle('selected', selected);
     }
     // Sciezka recyklingu dziala tylko gdy _expandable === false, a select-all
-    // siedzi w naglowku — body nie ma kolumn wiodacych, wiec td[i] == kolumna i.
+    // siedzi w naglowku - body nie ma kolumn wiodacych, wiec td[i] == kolumna i.
     const expected = cols.length + (this._rowActions ? 1 : 0);
     if (tds.length !== expected) {
-      // Liczba kolumn sie zmienila (np. wlaczono row actions) — odbuduj wiersz.
+      // Liczba kolumn sie zmienila (np. wlaczono row actions) - odbuduj wiersz.
       const rebuilt = this._buildRow(cols, row, idx);
       tr.replaceChildren(...rebuilt.childNodes);
       return;
@@ -774,7 +775,7 @@ class TfTable extends HTMLElement {
       if (isSelectCell) this._syncRowSelectBox(td, tr, row);
       // Cell 0 of a multi-select row carries the row checkbox ahead of its
       // value (see _buildRow). Without `keepExisting` here this recycled
-      // write went straight into the td — for the html renderer, `__tfHtml`
+      // write went straight into the td - for the html renderer, `__tfHtml`
       // is never recorded on that path (see `_buildRow`'s own `keepExisting`
       // call), so it wrote unconditionally; for every other renderer the
       // first poll after a fresh build found no matching cache either and
@@ -794,7 +795,7 @@ class TfTable extends HTMLElement {
   }
 
   // Signature of the actions cell for `row`, or null when the host declared
-  // none — then the builder runs on every render and the markup comparison in
+  // none - then the builder runs on every render and the markup comparison in
   // _writeActionsCell decides whether anything is written. A builder that
   // throws, or returns anything but a string/number, counts as "no signature"
   // rather than as a false match.
@@ -807,7 +808,7 @@ class TfTable extends HTMLElement {
       : null;
   }
 
-  // Builds the actions element for `row` and puts it in `td` — unless the cell
+  // Builds the actions element for `row` and puts it in `td` - unless the cell
   // already holds the markup that was just built, in which case the NEW
   // element is DISCARDED and the existing node is left untouched. Not writing
   // the DOM at all is the point: it is what keeps a click target alive under
@@ -817,7 +818,7 @@ class TfTable extends HTMLElement {
   // handlers resolve the row occupying this slot at CLICK time rather than the
   // one they were built from. Identical markup therefore also means identical
   // behaviour, even after a sort, a filter or a poll moved a different row
-  // into this position — which is why the guard needs no promise from the
+  // into this position - which is why the guard needs no promise from the
   // caller, unlike `rowActionsKey`.
   //
   // The comparison is against the markup AS BUILT, recorded here, and never
@@ -826,7 +827,7 @@ class TfTable extends HTMLElement {
   // Comparing against the live DOM would read those as "changed" and destroy
   // precisely the element being interacted with.
   _writeActionsCell(td, row, idx) {
-    // Whether an existing element may be KEPT at all — decided before either
+    // Whether an existing element may be KEPT at all - decided before either
     // path that could keep one. A builder is trusted only when it declared the
     // live accessor (three parameters), because then its handlers resolve the
     // row occupying this slot at click time. One that took `(row)` or
@@ -842,7 +843,7 @@ class TfTable extends HTMLElement {
     // instead of passing it.
     const cannotHoldStaleRow = typeof this._rowActions === 'function' && this._rowActions.length >= 3;
     const key = this._rowActionsSignature(row, idx);
-    // A declared signature that still holds skips the build entirely — the
+    // A declared signature that still holds skips the build entirely - the
     // optional fast path, gated on the SAME condition. A hand-rolled key that
     // omits the row identity, paired with an unmigrated builder, would
     // otherwise keep a node whose handlers fire on the row that used to sit
@@ -897,8 +898,8 @@ class TfTable extends HTMLElement {
       // checkbox is appended by the caller (build path) or already sits there
       // (update path), and the value goes into a separate holder <span> so it
       // can be rewritten without ever touching the checkbox node. The holder
-      // is cached on the td (`__tfValueHolder`) and REUSED across updates —
-      // never recreated — for the same reason `_writeActionsCell` keeps its
+      // is cached on the td (`__tfValueHolder`) and REUSED across updates -
+      // never recreated - for the same reason `_writeActionsCell` keeps its
       // node: recreating it here would still delete nothing visible, but it
       // would reset the holder's own `__tfHtml`/`__tfText`/`__tfRenderer`
       // cache every poll, defeating the source-cache rule below for every
@@ -908,7 +909,7 @@ class TfTable extends HTMLElement {
       let holder = td.__tfValueHolder;
       // A plain write in between (the table stopped being multi-select, or a
       // column change handed this recycled cell to another renderer) replaces
-      // the td's children and leaves the cached holder detached — writing the
+      // the td's children and leaves the cached holder detached - writing the
       // value into it would put it nowhere on screen.
       if (!holder || holder.parentNode !== td) {
         // Whatever that plain write left (a text node, stale markup) goes too;
@@ -927,7 +928,7 @@ class TfTable extends HTMLElement {
       // wrapped the value in a holder. Left in place, that stale cache survives
       // untouched here (this branch never writes td.__tfHtml/__tfText) and later
       // matches again the moment `selectable` turns off and cell 0 goes back to
-      // a plain write with the SAME value — skipping the very write that must
+      // a plain write with the SAME value - skipping the very write that must
       // remove the checkbox and holder from the td (MINOR E, critic
       // 2026-09-22). Clearing it on every entry into this branch means the next
       // plain write always finds no cache to (falsely) agree with.
@@ -939,7 +940,7 @@ class TfTable extends HTMLElement {
     // The source caches below (`__tfHtml`, `__tfText`) describe what ONE
     // renderer last wrote. Cells are recycled by index and a column change
     // rebuilds only the head, so the same <td> can be written by another
-    // renderer (chip, img) and later by its old one with the old string —
+    // renderer (chip, img) and later by its old one with the old string -
     // a cache left from before would then skip a write the cell needs.
     if (td.__tfRenderer !== col.renderer) {
       td.__tfRenderer = col.renderer;
@@ -951,7 +952,7 @@ class TfTable extends HTMLElement {
         ? value
         : { status: 'info', label: String(value ?? '') };
       const status = String(chip.status || 'info').replace(/[^a-zA-Z0-9_-]/g, '');
-      // `variant: 'outline'` — the sentence-case pill (tf-chip variant="outline").
+      // `variant: 'outline'` - the sentence-case pill (tf-chip variant="outline").
       const cls = `tf-chip ${status}${chip.variant === 'outline' ? ' tf-chip--outline' : ''}`;
       const label = chip.label == null ? '' : String(chip.label);
       // Skip an identical write, the way the `html` renderer below already
@@ -978,7 +979,7 @@ class TfTable extends HTMLElement {
       }
     } else if (col.renderer === 'html') {
       const next = value ?? '';
-      // Skip jesli identyczne — eliminuje koszt parsowania HTML komorki gdy
+      // Skip jesli identyczne - eliminuje koszt parsowania HTML komorki gdy
       // wiersz przyszedl niezmieniony z API (najczestsze w 2-sekundowym refreshu).
       //
       // The comparison MUST be against the SOURCE string this component last
@@ -991,12 +992,12 @@ class TfTable extends HTMLElement {
       // next` is therefore true on almost every poll even when nothing
       // changed, and every table in the product rewrote every html cell on
       // every refresh (critic 2026-09-21: mockups n01-n10 M11, n11-n19 MAJOR
-      // 9) — tearing down live subtrees the owner's hard rule says must only
+      // 9) - tearing down live subtrees the owner's hard rule says must only
       // be patched. `__tfHtml` starts undefined on a fresh `<td>` (including
       // one recycled from a previous, unrelated row), so the first write for
       // any cell always happens; after that it can only match when THIS
       // component produced the current content from this exact string, which
-      // is exactly "unchanged" — even for a row-recycled cell now showing a
+      // is exactly "unchanged" - even for a row-recycled cell now showing a
       // different logical row, since identical source text means identical
       // visible content regardless of which row it came from.
       if (td.__tfHtml !== next) {
@@ -1010,8 +1011,8 @@ class TfTable extends HTMLElement {
       // cannot inject markup.
       const url = typeof value === 'string' ? value.trim() : '';
       if (!url) {
-        if (td.firstChild == null || td.firstChild.nodeName !== '#text' || td.textContent !== '—') {
-          td.replaceChildren(document.createTextNode('—'));
+        if (td.firstChild == null || td.firstChild.nodeName !== '#text' || td.textContent !== '-') {
+          td.replaceChildren(document.createTextNode('-'));
         }
         return;
       }
@@ -1028,7 +1029,7 @@ class TfTable extends HTMLElement {
       const next = value ?? '';
       const txt = typeof next === 'string' ? next : String(next);
       // Plain text does not go through HTML parsing, so `td.textContent` read
-      // back is exact today — but cache the SOURCE string here too rather than
+      // back is exact today - but cache the SOURCE string here too rather than
       // rely on that being true forever, for the same reason the html branch
       // above cannot trust `td.innerHTML`: one write path, one comparison rule.
       if (td.__tfText !== txt) {
@@ -1060,7 +1061,7 @@ class TfTable extends HTMLElement {
   // Mirror the `variant`/`density` attributes onto the real shadow <table> as
   // BEM modifier classes. controls.css is adopted into the shadow root, so
   // `.tf-table--variant-*` / `.tf-table--density-*` rules reach this table's
-  // th/td/tbody directly — light-DOM descendant selectors cannot pierce here.
+  // th/td/tbody directly - light-DOM descendant selectors cannot pierce here.
   _syncTableModifiers() {
     if (!this._table) return;
     const classes = ['tf-table'];
@@ -1107,7 +1108,7 @@ class TfTable extends HTMLElement {
       this._render();
       return;
     }
-    // Toggle ekspansji nie wyzwala row-click/selection — emituje wlasny event.
+    // Toggle ekspansji nie wyzwala row-click/selection - emituje wlasny event.
     const toggle = e.target.closest('.tf-table__expand-toggle');
     if (toggle) {
       e.stopPropagation();
@@ -1116,11 +1117,11 @@ class TfTable extends HTMLElement {
       if (Number.isInteger(idx)) this._toggleExpansion(idx);
       return;
     }
-    // Klik w komorce akcji nie wyzwala row-click/selection — menu obsluguje
+    // Klik w komorce akcji nie wyzwala row-click/selection - menu obsluguje
     // wlasne zdarzenia per pozycja.
     if (e.target.closest('.tf-table__actions-cell')) return;
     const tr = e.target.closest('tbody tr');
-    // Wiersz ekspansji nie jest wierszem danych — ignoruj.
+    // Wiersz ekspansji nie jest wierszem danych - ignoruj.
     if (!tr || tr.classList.contains('tf-table__expansion-row')) return;
     const idx = parseInt(tr.dataset.idx, 10);
     // Selection is checkbox-driven; a row click stays a plain open action so a
@@ -1150,7 +1151,7 @@ class TfTable extends HTMLElement {
 
   // Select-all checkbox (tf-checkbox emituje natywny "change" z .checked).
   // tf-checkbox trzyma swój <input> w LIGHT DOM, wiec e.target to ten input, a
-  // klasa marker siedzi na hoscie — bez wejscia w przodkow warunek nigdy nie
+  // klasa marker siedzi na hoscie - bez wejscia w przodkow warunek nigdy nie
   // przechodzi i "select-all" nie jest emitowane (akcje zbiorcze byly martwe).
   _onChange(e) {
     const target = e.target;
@@ -1164,8 +1165,8 @@ class TfTable extends HTMLElement {
       const row = this._sortedRows()[idx];
       // The DATA row is the one source of selection truth: every render syncs
       // the box FROM `row._selected` (`_syncRowSelectBox`), so a click that
-      // only toggled the box would be undone by the next render — a sort
-      // header click, a page change — before the host had reassigned rows.
+      // only toggled the box would be undone by the next render - a sort
+      // header click, a page change - before the host had reassigned rows.
       if (row && typeof row === 'object') row._selected = checked;
       rowBox.toggleAttribute('checked', checked);
       tr.classList.toggle('selected', checked);

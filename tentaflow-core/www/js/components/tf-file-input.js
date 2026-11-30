@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-file-input.js
-// Description: <tf-file-input> — styled file upload component.
+// Description: <tf-file-input> - styled file upload component.
 //   Attributes: accept, multiple, label, disabled, capture (user/environment),
 //   no-drop (disables drag-and-drop, click-to-pick only), variant="icon" with
 //   icon="<sprite-id>" (an icon-only trigger for a toolbar or composer; `label`
@@ -8,6 +8,8 @@
 //   Events: change (detail: {files: FileList}).
 //   Imperative: clear() forgets the picked files so the same file can be picked again.
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfFileInput extends HTMLElement {
   static get observedAttributes() {
@@ -100,7 +102,7 @@ class TfFileInput extends HTMLElement {
   _update() {
     const accept = this.getAttribute('accept') || '';
     const multiple = this.hasAttribute('multiple');
-    const label = this.getAttribute('label') || (multiple ? 'Choose files' : 'Choose file');
+    const label = this.getAttribute('label') || (multiple ? I18n.t('components.file_choose_many') : I18n.t('components.file_choose_one'));
     const disabled = this.hasAttribute('disabled');
 
     if (accept) this._input.setAttribute('accept', accept);

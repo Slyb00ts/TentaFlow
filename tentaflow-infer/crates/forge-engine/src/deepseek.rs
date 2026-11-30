@@ -1,8 +1,8 @@
-// ===== File: deepseek.rs — przebieg w przód uwagi DeepSeeka V4 =====
+// ===== File: deepseek.rs - przebieg w przód uwagi DeepSeeka V4 =====
 //
 // Składa kernele w ścieżkę jednej warstwy uwagi. Każdy krok ma referencję
 // przypiętą do implementacji autorów modelu (`forge-formats/tests/
-// deepseek_v4_attention.rs`), a same kernele — testy złote na GPU
+// deepseek_v4_attention.rs`), a same kernele - testy złote na GPU
 // (`forge-kernels/tests/deepseek_activations.rs`). Ten moduł odpowiada za
 // KOLEJNOŚĆ i za bufory, bo to w nich kryją się pomyłki, których żaden test
 // pojedynczego kernela nie złapie.
@@ -73,7 +73,7 @@ impl DeepseekAttnShape {
 pub struct DeepseekAttnBufs {
     qr: DevBuffer,
     q: DevBuffer,
-    /// Strumień KV: najpierw `tokens` wpisów okna, potem wpisy skompresowane —
+    /// Strumień KV: najpierw `tokens` wpisów okna, potem wpisy skompresowane -
     /// rzadka uwaga indeksuje jeden ciągły bufor.
     kv_all: DevBuffer,
     comp_proj: DevBuffer,
@@ -100,7 +100,7 @@ impl DeepseekAttnBufs {
     }
 
     /// `freqs` to częstotliwości rope tej warstwy (z YaRN albo bez, zależnie od
-    /// stopnia kompresji) — wyliczane raz przy budowie modelu.
+    /// stopnia kompresji) - wyliczane raz przy budowie modelu.
     pub fn new(
         device: &dyn Device,
         shape: &DeepseekAttnShape,
@@ -194,7 +194,7 @@ fn gemv_row(
     }
 }
 
-/// GEMV pojedynczego wiersza z wynikiem w f32 — ścieżka kompresora.
+/// GEMV pojedynczego wiersza z wynikiem w f32 - ścieżka kompresora.
 fn gemv_row_f32(
     kernels: &Kernels,
     y: &DevBuffer,
@@ -219,7 +219,7 @@ fn gemv_row_f32(
 /// wiersz projekcji i połowę wymiarów, z której ma czytać. Wartość ujemna to
 /// pozycja pusta (blok zerowy przy oknach z zakładką nie ma poprzednika).
 ///
-/// Cała logika zakładki siedzi tutaj — kernel poolingu nic o niej nie wie, a
+/// Cała logika zakładki siedzi tutaj - kernel poolingu nic o niej nie wie, a
 /// wariant bez zakładki jest tym samym kernelem z inną tablicą.
 fn compressor_slots(
     shape: &DeepseekAttnShape,
@@ -242,7 +242,7 @@ fn compressor_slots(
             } else {
                 (block * ratio + w - ratio, 1)
             };
-            // Kernel czyta wiersze o szerokości `head_dim` TEGO kompresora —
+            // Kernel czyta wiersze o szerokości `head_dim` TEGO kompresora -
             // indekser ma własną, mniejszą niż uwaga. Połowa wymiarów to
             // przesunięcie o pół wiersza projekcji.
             let stride = wide / head_dim;
@@ -329,7 +329,7 @@ fn compress_stream(
 }
 
 /// Indeksy prefillu: okno przesuwne (przyczynowe) plus widoczne wpisy
-/// skompresowane, wybrane przez indekser albo — gdy warstwa go nie ma — wszystkie
+/// skompresowane, wybrane przez indekser albo - gdy warstwa go nie ma - wszystkie
 /// dostępne. Pozycja niedostępna to `-1`, nie pominięcie.
 fn prefill_indices(
     shape: &DeepseekAttnShape,
@@ -501,7 +501,7 @@ pub fn attention_prefill(
 
     // --- strumień skompresowany ---
     // Przy stopniu kompresji 128 i krótkim prompcie żadne okno się nie domyka,
-    // więc strumień skompresowany jest pusty — uruchomienie kernela z zerową
+    // więc strumień skompresowany jest pusty - uruchomienie kernela z zerową
     // siatką jest błędem sterownika, a nie operacją pustą.
     if let (Some(compressor), true) = (weights.compressor.as_ref(), blocks > 0) {
         let wide = if shape.overlap() {
@@ -623,7 +623,7 @@ pub fn attention_prefill(
     Ok(())
 }
 
-/// Okno wierszy wagi jako samodzielna waga — `wo_a` trzyma bloki grup jeden po
+/// Okno wierszy wagi jako samodzielna waga - `wo_a` trzyma bloki grup jeden po
 /// drugim, a każdy jest osobną macierzą.
 fn weight_row_window(
     device: &dyn Device,
@@ -787,7 +787,7 @@ pub struct DeepseekFfnBufs {
     weights: DevBuffer,
     /// Zerowy bias dla warstw z routingiem haszowanym: te nie mają własnego, bo
     /// wybór ekspertów bierze się z tablicy, a nie z rankingu. Wagi nadal liczy
-    /// bramka, więc kernel musi dostać jakiś bias — zerowy nie zmienia wyniku.
+    /// bramka, więc kernel musi dostać jakiś bias - zerowy nie zmienia wyniku.
     zero_bias: DevBuffer,
     gate: DevBuffer,
     up: DevBuffer,
@@ -891,7 +891,7 @@ pub fn ffn_prefill(
     }
     if !(shape.swiglu_limit > 0.0) {
         return Err(ForgeError::Format(format!(
-            "swiglu_limit = {} — DeepSeek V4 zawsze deklaruje dodatnie obcięcie",
+            "swiglu_limit = {} - DeepSeek V4 zawsze deklaruje dodatnie obcięcie",
             shape.swiglu_limit
         )));
     }
@@ -900,7 +900,7 @@ pub fn ffn_prefill(
     };
     let top_k = shape.n_experts_used;
 
-    // Wagi routingu liczy bramka nawet w warstwach haszowanych — z tablicy
+    // Wagi routingu liczy bramka nawet w warstwach haszowanych - z tablicy
     // pochodzi WYŁĄCZNIE wybór ekspertów, a te warstwy nie mają własnego biasu.
     let bias = moe.gate_bias.as_ref().unwrap_or(&bufs.zero_bias);
     kernels.moe_gate_sqrtsoftplus_f16(
@@ -1055,7 +1055,7 @@ impl HyperConnectionBufs {
         })
     }
 
-    /// Znormalizowane wejście podbloku — to ono idzie do uwagi albo FFN.
+    /// Znormalizowane wejście podbloku - to ono idzie do uwagi albo FFN.
     pub fn normed(&self) -> &DevBuffer {
         &self.normed
     }
@@ -1064,7 +1064,7 @@ impl HyperConnectionBufs {
 /// Redukcja kopii strumienia rezydualnego do jednej i norma wejściowa podbloku.
 ///
 /// Wagi mieszania zostają w buforach, bo `hc_expand` po policzeniu podbloku
-/// używa TYCH SAMYCH `post` i `comb` — policzenie ich drugi raz na zmienionym
+/// używa TYCH SAMYCH `post` i `comb` - policzenie ich drugi raz na zmienionym
 /// stanie dałoby inny model.
 #[allow(clippy::too_many_arguments)]
 pub fn hc_enter(
@@ -1088,7 +1088,7 @@ pub fn hc_enter(
     }
     let hc = bufs.hc;
     let mix_hc = (2 + hc) * hc;
-    // `mixes` powstaje z ZŁĄCZONYCH kopii, znormalizowanych wspólnie — a nie z
+    // `mixes` powstaje z ZŁĄCZONYCH kopii, znormalizowanych wspólnie - a nie z
     // każdej kopii osobno.
     kernels.rmsnorm_mix_f32(
         &bufs.mixes,
@@ -1314,7 +1314,7 @@ pub struct DeepseekModelShape {
     pub n_experts: usize,
     pub hc: HyperConnectionConfig,
     pub ffn: DeepseekFfnShape,
-    /// Kształt uwagi per warstwa — stopień kompresji i obecność indeksera
+    /// Kształt uwagi per warstwa - stopień kompresji i obecność indeksera
     /// różnią się między nimi.
     pub attn: Vec<DeepseekAttnShape>,
     /// Częstotliwości rope per warstwa: warstwy z kompresją używają YaRN i bazy
@@ -1362,7 +1362,7 @@ impl DeepseekModelBufs {
         })
     }
 
-    /// Logity ostatniej pozycji, f32 — wyjście przebiegu.
+    /// Logity ostatniej pozycji, f32 - wyjście przebiegu.
     pub fn logits(&self) -> &DevBuffer {
         &self.logits
     }
@@ -1371,7 +1371,7 @@ impl DeepseekModelBufs {
 /// Prefill całego modelu: od identyfikatorów tokenów po logity ostatniej
 /// pozycji.
 ///
-/// Strumień rezydualny startuje jako `hc` KOPII embeddingu — każdy blok czyta
+/// Strumień rezydualny startuje jako `hc` KOPII embeddingu - każdy blok czyta
 /// wszystkie i wszystkie aktualizuje. Logity liczone są tylko dla ostatniej
 /// pozycji, bo tylko ona przewiduje następny token.
 pub fn model_prefill(

@@ -45,7 +45,7 @@ index = get("/models.json")
 print(f"[recipes] index: {len(index)} models")
 
 def strip_serve_prefix(argv):
-    # Recipes prefix argv with ["vllm","serve","<model>"] — Core supplies those
+    # Recipes prefix argv with ["vllm","serve","<model>"] - Core supplies those
     # itself (it owns --model/--served-model-name/--host/--port), so drop them.
     out = list(argv or [])
     if out[:2] == ["vllm", "serve"]:
@@ -59,7 +59,7 @@ def fetch_one(entry):
         return None
     try:
         d = get(jpath)
-    except Exception as e:  # noqa: BLE001 — best-effort vendor, skip failures
+    except Exception as e:  # noqa: BLE001 - best-effort vendor, skip failures
         print(f"[recipes] skip {hf_id}: {e}", file=sys.stderr)
         return None
     rc = d.get("recommended_command") or {}

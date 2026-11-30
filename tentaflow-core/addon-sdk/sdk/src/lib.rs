@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon-sdk/sdk/src/lib.rs
-// Opis: TentaFlow Addon SDK — bindingi do host functions, helpery pamieciowe,
+// Opis: TentaFlow Addon SDK - bindingi do host functions, helpery pamieciowe,
 //       wysokopoziomowe wrappery do komunikacji z Core (LLM, storage, HTTP,
 //       eventy, UI, sekrety, logi, rejestracja narzedzi).
 // =============================================================================
@@ -11,7 +11,7 @@
 //! and the typed component sub-enums (`ui::layout::*`, `ui::container::*`,
 //! `ui::data_display::*`, etc.). This eliminates the intermediate
 //! `serde_json::Value` allocation that `render_panel(panel_id, json!({}))`
-//! performs — addons measured a ~5× reduction in guest CPU time and ~3×
+//! performs - addons measured a ~5× reduction in guest CPU time and ~3×
 //! fewer heap allocations per render. See `notes/addon-ui-perf-plan.md` in
 //! the TentaFlow repo for the diagnosis and migration plan.
 //!
@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 /// Typed UI schema (PanelTree, UiComponent, theme tokens, layout/container/
 /// form/feedback/action/data_display/specialized sub-enums). Re-exported
-/// 1:1 from `tentaflow-ui-schema`, the same crate the host links against —
+/// 1:1 from `tentaflow-ui-schema`, the same crate the host links against -
 /// so a `PanelTree` value produced here serializes byte-for-byte to what
 /// the host expects.
 pub mod ui {
@@ -36,12 +36,12 @@ pub mod ui {
 pub mod ui_v1;
 
 // =============================================================================
-// AbiError — kanoniczne kody bledow ABI dla F1a host functions
+// AbiError - kanoniczne kody bledow ABI dla F1a host functions
 // =============================================================================
 //
 // MUST stay in sync with `tentaflow-core/src/addon/errors.rs`. The SDK is
 // compiled for `wasm32-wasip1` and cannot depend on `tentaflow-core` (the
-// core crate pulls in rusqlite, wasmtime, axum, tokio — none of which
+// core crate pulls in rusqlite, wasmtime, axum, tokio - none of which
 // build for that target). Duplicating the enum is the only viable path.
 //
 // Numeric values are part of the ABI: if you change one, both the host
@@ -169,7 +169,7 @@ extern "C" {
     /// Zapis do klucz-wartosc storage
     fn storage_set(key_ptr: i32, key_len: i32, val_ptr: i32, val_len: i32) -> i32;
 
-    /// Shared in-memory state API (A3) — host-side AddonStateStore exposed to
+    /// Shared in-memory state API (A3) - host-side AddonStateStore exposed to
     /// every instance of the SAME addon. Scoped to the calling addon_id only.
     /// Requires `state.read` (get/list) / `state.write` (set/delete).
     /// state_get: (key_ptr, key_len, out_ptr, out_cap, out_len_ptr) -> i32
@@ -213,9 +213,9 @@ extern "C" {
         params_json_ptr: i32, params_json_len: i32,
     ) -> i32;
 
-    /// Subskrypcja eventu — Core wywola guest export `on_event(ptr, len)` przy dostarczeniu.
+    /// Subskrypcja eventu - Core wywola guest export `on_event(ptr, len)` przy dostarczeniu.
     /// ABI: (event_type_ptr, event_type_len, filter_json_ptr, filter_json_len) -> i32
-    /// Zwraca: subscription_id (>0) lub kod bledu (<0). Filtr opcjonalny — przekaz (0,0).
+    /// Zwraca: subscription_id (>0) lub kod bledu (<0). Filtr opcjonalny - przekaz (0,0).
     fn event_subscribe(
         event_type_ptr: i32, event_type_len: i32,
         filter_json_ptr: i32, filter_json_len: i32,
@@ -229,7 +229,7 @@ extern "C" {
         ui_json_ptr: i32, ui_json_len: i32,
     ) -> i32;
 
-    /// Renderowanie panelu UI — binary protocol (bincode-encoded PanelTree).
+    /// Renderowanie panelu UI - binary protocol (bincode-encoded PanelTree).
     /// Pozwala pominac JSON serialize/parse w sciezce addon→host
     /// (ok. 20× szybsze, payload ~2-3× mniejszy).
     /// ABI: (panel_id_ptr, panel_id_len, binary_ptr, binary_len) -> i32
@@ -255,13 +255,13 @@ extern "C" {
     /// Zapis sekretu
     fn secret_set(key_ptr: i32, key_len: i32, val_ptr: i32, val_len: i32) -> i32;
 
-    /// Logowanie — poziom info
+    /// Logowanie - poziom info
     fn log_info(msg_ptr: i32, msg_len: i32) -> i32;
 
-    /// Logowanie — poziom warn
+    /// Logowanie - poziom warn
     fn log_warn(msg_ptr: i32, msg_len: i32) -> i32;
 
-    /// Logowanie — poziom error
+    /// Logowanie - poziom error
     fn log_error(msg_ptr: i32, msg_len: i32) -> i32;
 
     /// Pobranie danych aktualnego uzytkownika (JSON)
@@ -292,7 +292,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// SQL API (F1a M1.W4) — per-addon SQLite z bindowanymi parametrami.
+    /// SQL API (F1a M1.W4) - per-addon SQLite z bindowanymi parametrami.
     /// Zob. `docs/ADDON_HOST_FUNCTIONS.md` sekcja 11 dla pelnej specyfikacji.
     fn sql_exec_v1(
         query_ptr: i32, query_len: i32,
@@ -317,7 +317,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Vector API (F1c P3) — embedded HNSW per-addon per-namespace vector
+    /// Vector API (F1c P3) - embedded HNSW per-addon per-namespace vector
     /// indexes (usearch + mmap on disk). Requires `vector.read` (search) /
     /// `vector.write` (upsert/delete) permissions. Wire format is TOML;
     /// vector payloads are base64-encoded little-endian f32 bytes.
@@ -341,7 +341,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Document parse API (RAG E1.2) — parsuje OBRAZ strony dokumentu na
+    /// Document parse API (RAG E1.2) - parsuje OBRAZ strony dokumentu na
     /// markdown + bloki layoutu przez serwis vision-parse (alias `rag-parse`).
     /// Wymaga `document.parse`. Wire format: CBOR; obraz jako base64.
     fn doc_parse_v1(
@@ -349,7 +349,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Ingest-as-flow API (RAG Partia 3) — uruchamia flow `<model>:ingest` z
+    /// Ingest-as-flow API (RAG Partia 3) - uruchamia flow `<model>:ingest` z
     /// BINARNYM dokumentem. Addon podaje `doc_id_blob` (referencja do document
     /// store), a host pobiera bajty po swojej stronie i seeduje binarny envelope.
     /// Wymaga `document.read`. Wire format: CBOR (`IngestInvokeInput`/`Output`).
@@ -358,7 +358,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Document/blob store API (RAG E1.3) — per-instance store for user-uploaded
+    /// Document/blob store API (RAG E1.3) - per-instance store for user-uploaded
     /// files (PDF/image > the 1 MB KV ceiling). Requires `document.read`
     /// (get/list) / `document.write` (put/delete). CBOR carries only chunk
     /// metadata; raw chunk bytes cross a SEPARATE ptr/len, so a multi-MB file is
@@ -387,10 +387,10 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Graph API (RAG 0.2) — per-addon per-collection embedded CozoDB graphs.
+    /// Graph API (RAG 0.2) - per-addon per-collection embedded CozoDB graphs.
     /// Requires `graph.read` (neighbors/pagerank/ppr) / `graph.write`
     /// (upsert/delete). Wire format is CBOR. The addon only gets host-shaped,
-    /// capped primitives — there is no raw Datalog surface.
+    /// capped primitives - there is no raw Datalog surface.
     fn graph_upsert_node_v1(
         input_ptr: i32, input_len: i32,
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
@@ -416,7 +416,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Web research API — search, read public URLs and read search results.
+    /// Web research API - search, read public URLs and read search results.
     /// Wire format is JSON so addons can pass provider-specific options
     /// without recompiling the ABI.
     fn web_research_v1(
@@ -424,7 +424,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Policy / Gate API (F1c P4) — verify a DPIA / FRIA claim against a
+    /// Policy / Gate API (F1c P4) - verify a DPIA / FRIA claim against a
     /// `[[gate]]` declaration before running a gated operation. Requires
     /// `policy.read` permission.
     fn gate_check_v1(
@@ -432,7 +432,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Flow API (F1c P5) — invoke addon-declared flow templates, poll status,
+    /// Flow API (F1c P5) - invoke addon-declared flow templates, poll status,
     /// request cooperative cancellation. Requires `flow.invoke` permission.
     fn flow_invoke_v1(
         input_ptr: i32, input_len: i32,
@@ -447,7 +447,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Services catalog API (F2 P2.a) — read-only view of the mesh-wide
+    /// Services catalog API (F2 P2.a) - read-only view of the mesh-wide
     /// service registry. Requires `service.read` permission.
     fn service_list_v1(
         input_ptr: i32, input_len: i32,
@@ -458,7 +458,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Alias API (F1a M1.W5) — readonly inspection of aliases.
+    /// Alias API (F1a M1.W5) - readonly inspection of aliases.
     /// Requires `alias.read` permission. Lifecycle (create/deactivate) is
     /// driven implicitly by addon install/uninstall from the manifest.
     fn alias_get_v1(
@@ -474,7 +474,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Camera API (F1a M1.W6) — camera ingest layer (fake_file vendor only
+    /// Camera API (F1a M1.W6) - camera ingest layer (fake_file vendor only
     /// in F1a). Payload format is CBOR for all inputs/outputs. Requires
     /// `cameras.read` / `cameras.write` / `cameras.snapshot` permissions.
     fn camera_add_v1(
@@ -534,7 +534,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// LLM streaming API — start zwraca callback_id (>0) albo ujemny kod bledu;
+    /// LLM streaming API - start zwraca callback_id (>0) albo ujemny kod bledu;
     /// next to CBOR `LlmStreamNextInput` → `LlmStreamNextOutput` (batch
     /// fragmentow); cancel zwalnia slot + anuluje generacje.
     fn llm_generate_stream_start(
@@ -548,14 +548,14 @@ extern "C" {
     ) -> i32;
     fn llm_generate_stream_cancel(callback_id: i32) -> i32;
 
-    /// STT API — CBOR `SttTranscribeInput` (audio inline, max 25 MiB) →
+    /// STT API - CBOR `SttTranscribeInput` (audio inline, max 25 MiB) →
     /// `SttTranscribeOutput`. Wymaga uprawnienia "stt".
     fn stt_transcribe_v1(
         input_ptr: i32, input_len: i32,
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Directory API — read-only CBOR views of the caller org's users,
+    /// Directory API - read-only CBOR views of the caller org's users,
     /// groups, RBAC roles and the org itself (`tentaflow-sdk-spec::directory`
     /// shapes). Output-only ABI; requires the "directory.read" permission.
     fn directory_users_v1(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
@@ -563,7 +563,7 @@ extern "C" {
     fn directory_roles_v1(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
     fn directory_org_v1(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
 
-    /// Streaming API (F1a M1.W7) — frame bus + PickupToken. Frame bytes are
+    /// Streaming API (F1a M1.W7) - frame bus + PickupToken. Frame bytes are
     /// NOT inlined in `stream_next` output; the addon receives `frame_ref`
     /// + metadata and uses `service_call` to hand the frame to a service.
     fn stream_subscribe_v1(
@@ -579,7 +579,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Bus API (M3b, PLAN §6.4) — batch publish + handle-based consume over
+    /// Bus API (M3b, PLAN §6.4) - batch publish + handle-based consume over
     /// TentaBus. "nigdy per komunikat": `bus_publish` always takes a batch;
     /// consuming is open-once / drain-repeated-`next`-batches / commit /
     /// close, mirroring the streaming API's subscribe/next/close shape.
@@ -635,7 +635,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// Recording API (F1a M1.W8) — snapshot PNG, segment MP4, signed URLs.
+    /// Recording API (F1a M1.W8) - snapshot PNG, segment MP4, signed URLs.
     /// All inputs / outputs are TOML. Requires `recording.read` / `recording.write`.
     fn recording_save_snapshot_v1(
         input_ptr: i32, input_len: i32,
@@ -666,7 +666,7 @@ extern "C" {
         out_ptr: i32, out_cap: i32, out_len_ptr: i32,
     ) -> i32;
 
-    /// ONVIF analytics metadata (F2 P6.b) — subscribe/poll/unsubscribe to
+    /// ONVIF analytics metadata (F2 P6.b) - subscribe/poll/unsubscribe to
     /// per-camera object detection events pulled from the camera's
     /// PullPoint events service. All payloads are TOML.
     fn camera_metadata_subscribe_v1(
@@ -693,7 +693,7 @@ extern "C" {
 }
 
 // =============================================================================
-// Helpery pamieciowe — odczyt/zapis stringow z pamieci WASM
+// Helpery pamieciowe - odczyt/zapis stringow z pamieci WASM
 // =============================================================================
 
 /// Odczytuje string z pamieci guest WASM pod podanym adresem i dlugosci.
@@ -710,7 +710,7 @@ pub fn read_string(ptr: i32, len: i32) -> String {
 
 /// Zapisuje string do bufora w pamieci guest WASM.
 /// Zwraca liczbe zapisanych bajtow. Gdy string nie miesci sie w buforze,
-/// wpisuje wymagany rozmiar (u32 LE) pod `out_len_ptr` i zwraca -1 —
+/// wpisuje wymagany rozmiar (u32 LE) pod `out_len_ptr` i zwraca -1 -
 /// kontrakt kodu `ABI_OUTPUT_BUFFER_TOO_SMALL`: host realokuje bufor i
 /// powtarza on_request (ograniczony retry, max 8 MB).
 pub fn write_string(ptr: i32, max: i32, out_len_ptr: i32, s: &str) -> i32 {
@@ -718,7 +718,7 @@ pub fn write_string(ptr: i32, max: i32, out_len_ptr: i32, s: &str) -> i32 {
 }
 
 /// Rdzen `write_string` na surowych wskaznikach. Logika jest wydzielona, bo
-/// hostowy wskaznik 64-bitowy nie przezywa okrazenia do `i32` ABI — testy
+/// hostowy wskaznik 64-bitowy nie przezywa okrazenia do `i32` ABI - testy
 /// moga wiec celowac w nia realnymi wskaznikami takze poza wasm32.
 fn write_string_raw(buf: *mut u8, max: usize, out_len_ptr: *mut u8, s: &str) -> i32 {
     let bytes = s.as_bytes();
@@ -761,7 +761,7 @@ fn call_host_with_input_and_output_5(
     };
 
     if result_code < 0 {
-        return Err(format!("Host function zwrocila blad: {}", result_code));
+        return Err(format!("Host function zwróciła błąd: {}", result_code));
     }
 
     if out_len <= 0 {
@@ -791,7 +791,7 @@ fn call_host_kv_set(
     };
 
     if result != 0 {
-        return Err(format!("Host function zwrocila blad: {}", result));
+        return Err(format!("Host function zwróciła błąd: {}", result));
     }
 
     Ok(())
@@ -837,7 +837,7 @@ fn call_host_kv_get_5(
     }
 
     if result_code < 0 {
-        return Err(format!("Host function zwrocila blad: {}", result_code));
+        return Err(format!("Host function zwróciła błąd: {}", result_code));
     }
 
     // ABI_OK = 0, dlugosc w out_len
@@ -872,7 +872,7 @@ fn call_host_kv_get(
         if result_len == -1 {
             return Ok(None);
         }
-        return Err(format!("Host function zwrocila blad: {}", result_len));
+        return Err(format!("Host function zwróciła błąd: {}", result_len));
     }
 
     if result_len == 0 {
@@ -895,7 +895,7 @@ fn call_host_log(
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — LLM
+// Wysokopoziomowe wrappery - LLM
 // =============================================================================
 
 /// Generuje tekst przez LLM dostepny w Core (domyslny model, bez opcji).
@@ -906,7 +906,7 @@ pub fn generate(prompt: &str) -> Result<String, String> {
 
 /// Generuje tekst przez LLM z jawnym modelem i opcjami JSON. `options` to opaque
 /// JSON forwardowany do hosta; obsluguje m.in. `temperature`, `max_tokens`, `top_p`
-/// oraz `system` (string) — niepusty `system` daje request `[system, user]` zamiast
+/// oraz `system` (string) - niepusty `system` daje request `[system, user]` zamiast
 /// samego `[user]`. Wymaga uprawnienia "llm".
 pub fn generate_with_options(
     prompt: &str,
@@ -935,7 +935,7 @@ pub fn generate_with_options(
     };
 
     if result_code < 0 {
-        return Err(format!("Host function llm_generate zwrocila blad: {}", result_code));
+        return Err(format!("Host function llm_generate zwróciła błąd: {}", result_code));
     }
 
     if out_len <= 0 {
@@ -946,11 +946,11 @@ pub fn generate_with_options(
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — LLM streaming
+// Wysokopoziomowe wrappery - LLM streaming
 // =============================================================================
 
 /// Uchwyt aktywnego strumienia LLM. Drop bez `cancel()` zostawia strumien
-/// hostowi — zostanie zreapowany po 60 s bezczynnosci, ale jawny `cancel()`
+/// hostowi - zostanie zreapowany po 60 s bezczynnosci, ale jawny `cancel()`
 /// zwalnia zasoby natychmiast.
 #[derive(Debug)]
 pub struct LlmStream {
@@ -962,9 +962,9 @@ pub struct LlmStream {
 #[derive(Debug, Clone)]
 pub struct LlmStreamBatch {
     /// Kolejne delty tekstu w kolejnosci generacji. Pusta lista przy
-    /// `finished == false` oznacza timeout oczekiwania — polluj dalej.
+    /// `finished == false` oznacza timeout oczekiwania - polluj dalej.
     pub chunks: Vec<String>,
-    /// Strumien zakonczony — uchwyt jest po tym niewazny.
+    /// Strumien zakonczony - uchwyt jest po tym niewazny.
     pub finished: bool,
     /// Powod zakonczenia (`stop`, `length`, `error`, ...) na ostatniej partii.
     pub finish_reason: Option<String>,
@@ -1064,7 +1064,7 @@ impl Drop for LlmStream {
     fn drop(&mut self) {
         // Best-effort: porzucony `LlmStream` (bez `cancel()`) zwalnia slot hosta
         // od razu. Guest Drop NIE jest gwarantowany przy wycieku pamieci, dlatego
-        // host ma dodatkowo background-sweeper reapujacy bezczynne strumienie —
+        // host ma dodatkowo background-sweeper reapujacy bezczynne strumienie -
         // ten Drop jest szybka sciezka, sweeper twardym backstopem.
         if !self.finished {
             unsafe { llm_generate_stream_cancel(self.callback_id) };
@@ -1073,7 +1073,7 @@ impl Drop for LlmStream {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — STT
+// Wysokopoziomowe wrappery - STT
 // =============================================================================
 
 /// Parametry transkrypcji dla [`stt_transcribe`].
@@ -1083,7 +1083,7 @@ pub struct SttTranscribeOptions {
     pub sample_rate: Option<u32>,
     /// Nazwa modelu STT; brak = domyslny lokalny silnik (whisper).
     pub model: Option<String>,
-    /// Kod jezyka ISO-639-1 (np. "pl") — pomija auto-detekcje.
+    /// Kod jezyka ISO-639-1 (np. "pl") - pomija auto-detekcje.
     pub language: Option<String>,
     /// Prompt kontekstowy dla modelu.
     pub prompt: Option<String>,
@@ -1100,7 +1100,7 @@ pub struct SttTranscription {
 /// Transkrybuje audio (WAV/Opus/MP3, max 25 MiB) przez skonfigurowana
 /// sciezke STT Core (ta sama co node stt flow engine).
 /// Wymaga uprawnienia "stt" w manifescie addonu.
-/// Twardy limit rozmiaru audio (25 MiB) — lustro `PayloadKind::AudioInline` w
+/// Twardy limit rozmiaru audio (25 MiB) - lustro `PayloadKind::AudioInline` w
 /// hoscie. Sprawdzany PRZED alokacja/serializacja, zeby wielki bufor nie byl
 /// kopiowany tylko po to, by host go odrzucil.
 const MAX_STT_AUDIO_BYTES: usize = 25 * 1024 * 1024;
@@ -1134,7 +1134,7 @@ pub fn stt_transcribe(
 }
 
 // =============================================================================
-// High-level wrappers — Directory (org users / groups / roles)
+// High-level wrappers - Directory (org users / groups / roles)
 // =============================================================================
 
 /// One active user of the caller's organization. `groups` carries group IDs.
@@ -1238,7 +1238,7 @@ pub fn directory_org() -> Result<DirectoryOrg, AbiError> {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Storage (klucz-wartosc)
+// Wysokopoziomowe wrappery - Storage (klucz-wartosc)
 // =============================================================================
 
 /// Odczytuje wartosc z storage addonu.
@@ -1255,13 +1255,13 @@ pub fn store_set(key: &str, value: &str) -> Result<(), String> {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Shared state (host-side AddonStateStore, A3)
+// Wysokopoziomowe wrappery - Shared state (host-side AddonStateStore, A3)
 // =============================================================================
 
 /// Persistence intent of a shared-state entry.
 ///
-/// * `Ephemeral` — RAM-only, never persisted; evicted under the per-addon cap.
-/// * `Durable` — RAM-served and flushed to the backing store by the host.
+/// * `Ephemeral` - RAM-only, never persisted; evicted under the per-addon cap.
+/// * `Durable` - RAM-served and flushed to the backing store by the host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StateTier {
     Ephemeral,
@@ -1321,7 +1321,7 @@ pub struct StateEntryMeta {
     pub tier: StateTier,
 }
 
-/// Result of `state_list` — the matching entries plus a `truncated` flag the host
+/// Result of `state_list` - the matching entries plus a `truncated` flag the host
 /// sets when the shard had more entries than one call may return (DoS guard).
 /// When `truncated` is true the addon should narrow its prefix to page further.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1396,7 +1396,7 @@ pub fn state_list(prefix: Option<&str>) -> Result<StateListResult, StateError> {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Sync ACL
+// Wysokopoziomowe wrappery - Sync ACL
 // =============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1446,7 +1446,7 @@ pub fn sync_share_revoke(request: &SyncShare) -> Result<(), AbiError> {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — HTTP
+// Wysokopoziomowe wrappery - HTTP
 // =============================================================================
 
 /// Definicja requestu HTTP
@@ -1478,7 +1478,7 @@ pub fn http_get(url: &str) -> Result<String, String> {
         body: None,
     };
     let req_json = serde_json::to_string(&req)
-        .map_err(|e| format!("Blad serializacji requestu HTTP: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji requestu HTTP: {}", e))?;
     call_host_with_input_and_output_5(http_request, &req_json)
 }
 
@@ -1495,7 +1495,7 @@ pub fn http_post(url: &str, body: &str, content_type: &str) -> Result<String, St
         body: Some(body.to_string()),
     };
     let req_json = serde_json::to_string(&req)
-        .map_err(|e| format!("Blad serializacji requestu HTTP: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji requestu HTTP: {}", e))?;
     call_host_with_input_and_output_5(http_request, &req_json)
 }
 
@@ -1503,14 +1503,14 @@ pub fn http_post(url: &str, body: &str, content_type: &str) -> Result<String, St
 /// Wymaga uprawnienia "http" w manifescie addonu.
 pub fn http_send(request: &HttpRequest) -> Result<HttpResponse, String> {
     let req_json = serde_json::to_string(request)
-        .map_err(|e| format!("Blad serializacji requestu HTTP: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji requestu HTTP: {}", e))?;
     let response_str = call_host_with_input_and_output_5(http_request, &req_json)?;
     serde_json::from_str(&response_str)
-        .map_err(|e| format!("Blad deserializacji odpowiedzi HTTP: {}", e))
+        .map_err(|e| format!("Błąd deserializacji odpowiedzi HTTP: {}", e))
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Eventy
+// Wysokopoziomowe wrappery - Eventy
 // =============================================================================
 
 /// Definicja eventu do publikacji
@@ -1524,7 +1524,7 @@ pub struct Event {
 /// Wymaga uprawnienia "events" z resource = event_type w manifescie addonu.
 pub fn publish_event(event_type: &str, payload: serde_json::Value) -> Result<(), String> {
     let payload_json = serde_json::to_string(&payload)
-        .map_err(|e| format!("Blad serializacji payload eventu: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji payload eventu: {}", e))?;
     let et = event_type.as_bytes();
     let pl = payload_json.as_bytes();
     let result = unsafe {
@@ -1534,12 +1534,12 @@ pub fn publish_event(event_type: &str, payload: serde_json::Value) -> Result<(),
         )
     };
     if result < 0 {
-        return Err(format!("Blad publikacji eventu: {}", result));
+        return Err(format!("Błąd publikacji eventu: {}", result));
     }
     Ok(())
 }
 
-/// Starts one of this addon's own tools on a host worker and returns at once —
+/// Starts one of this addon's own tools on a host worker and returns at once -
 /// for work too slow for a service tick (a network handshake that may time out).
 /// `Ok(true)`: started; `Ok(false)`: that tool is still running from an earlier call.
 pub fn run_own_tool_in_background(tool: &str, params: &serde_json::Value) -> Result<bool, String> {
@@ -1556,7 +1556,7 @@ pub fn run_own_tool_in_background(tool: &str, params: &serde_json::Value) -> Res
     }
 }
 
-/// Subskrybuje event — Core wywola guest export `on_event(ptr, len)` przy dostarczeniu.
+/// Subskrybuje event - Core wywola guest export `on_event(ptr, len)` przy dostarczeniu.
 /// Wymaga uprawnienia "events" z resource = event_type w manifescie addonu.
 /// `filter` to opcjonalny filtr JSON (np. dopasowanie polu w payloadzie); `None` = brak filtra.
 /// Zwraca `subscription_id` przyznane przez Core.
@@ -1566,7 +1566,7 @@ pub fn subscribe_event(
 ) -> Result<i64, String> {
     let filter_json = match &filter {
         Some(v) => serde_json::to_string(v)
-            .map_err(|e| format!("Blad serializacji filtra eventu: {}", e))?,
+            .map_err(|e| format!("Błąd serializacji filtra eventu: {}", e))?,
         None => String::new(),
     };
     let et = event_type.as_bytes();
@@ -1583,13 +1583,13 @@ pub fn subscribe_event(
         )
     };
     if result < 0 {
-        return Err(format!("Blad subskrypcji eventu: {}", result));
+        return Err(format!("Błąd subskrypcji eventu: {}", result));
     }
     Ok(result as i64)
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — UI
+// Wysokopoziomowe wrappery - UI
 // =============================================================================
 
 /// Renderuje panel UI addonu (deklaratywny JSON).
@@ -1597,25 +1597,25 @@ pub fn subscribe_event(
 /// przekazywany do GUI przez event "ui.panel_rendered".
 /// Wymaga uprawnienia "ui" w manifescie addonu.
 ///
-/// Legacy entry point — accepts `serde_json::Value`, which forces an extra
+/// Legacy entry point - accepts `serde_json::Value`, which forces an extra
 /// allocation pass per render. New code should use [`render_panel_typed`]
 /// with a typed [`ui::PanelTree`] instead.
 pub fn render_panel(panel_id: &str, content: serde_json::Value) -> Result<(), String> {
     let ui_json = serde_json::to_string(&content)
-        .map_err(|e| format!("Blad serializacji panelu UI: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji panelu UI: {}", e))?;
     ui_render_raw(panel_id, &ui_json)
 }
 
 /// Renders an addon UI panel from a typed [`ui::PanelTree`].
 ///
 /// Skips the intermediate `serde_json::Value` allocation that
-/// [`render_panel`] performs — the tree is serialized straight to JSON in
+/// [`render_panel`] performs - the tree is serialized straight to JSON in
 /// a single pass. Cuts guest-side CPU and allocations versus the legacy
 /// `json!({...})` macro pattern (see `notes/addon-ui-perf-plan.md` §2).
 /// Requires the `ui` permission in the addon manifest.
 pub fn render_panel_typed(panel_id: &str, tree: &ui::PanelTree) -> Result<(), String> {
     let ui_json = serde_json::to_string(tree)
-        .map_err(|e| format!("Blad serializacji panelu UI: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji panelu UI: {}", e))?;
     ui_render_raw(panel_id, &ui_json)
 }
 
@@ -1623,7 +1623,7 @@ pub fn render_panel_typed(panel_id: &str, tree: &ui::PanelTree) -> Result<(), St
 /// directly across the addon↔host ABI. No JSON anywhere on the addon side.
 ///
 /// On the host side this drops the `parse_and_validate_panel_tree(&str)`
-/// JSON parser entirely — the host decodes CBOR once and
+/// JSON parser entirely - the host decodes CBOR once and
 /// goes straight into `validate_panel_tree`. End-to-end this is several
 /// times faster than [`render_panel_typed`] for non-trivial trees and the
 /// wire payload is ~2-3× smaller (no whitespace, no quoting, integer-
@@ -1632,7 +1632,7 @@ pub fn render_panel_typed(panel_id: &str, tree: &ui::PanelTree) -> Result<(), St
 /// Requires the `ui` permission in the addon manifest. Frontend wire
 /// format is unchanged (host still serves panels as JSON via `panel_get`).
 pub fn render_panel_binary(panel_id: &str, tree: &ui::PanelTree) -> Result<(), String> {
-    let encoded = encode_cbor(tree).map_err(|e| format!("Blad serializacji CBOR panelu UI: {e}"))?;
+    let encoded = encode_cbor(tree).map_err(|e| format!("Błąd serializacji CBOR panelu UI: {e}"))?;
     let pid = panel_id.as_bytes();
     let result = unsafe {
         ui_render_binary(
@@ -1641,7 +1641,7 @@ pub fn render_panel_binary(panel_id: &str, tree: &ui::PanelTree) -> Result<(), S
         )
     };
     if result < 0 {
-        return Err(format!("Blad renderowania panelu UI (binary): {}", result));
+        return Err(format!("Błąd renderowania panelu UI (binary): {}", result));
     }
     Ok(())
 }
@@ -1665,7 +1665,7 @@ fn ui_render_raw(panel_id: &str, ui_json: &str) -> Result<(), String> {
         )
     };
     if result < 0 {
-        return Err(format!("Blad renderowania panelu UI: {}", result));
+        return Err(format!("Błąd renderowania panelu UI: {}", result));
     }
     Ok(())
 }
@@ -1691,7 +1691,7 @@ pub fn notify_with_level(title: &str, body: &str, level: &str) {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Sekrety
+// Wysokopoziomowe wrappery - Sekrety
 // =============================================================================
 
 /// Odczytuje sekret z zaszyfrowanego storage Core.
@@ -1707,10 +1707,10 @@ pub fn secret_set_value(key: &str, value: &str) -> Result<(), String> {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Logowanie
+// Wysokopoziomowe wrappery - Logowanie
 // =============================================================================
 
-/// Modul logowania — wygodne wrappery do host functions log_*
+/// Modul logowania - wygodne wrappery do host functions log_*
 pub mod log {
     /// Loguje wiadomosc na poziomie INFO
     pub fn info(message: &str) {
@@ -1729,7 +1729,7 @@ pub mod log {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Uzytkownik
+// Wysokopoziomowe wrappery - Uzytkownik
 // =============================================================================
 
 /// Dane aktualnego uzytkownika
@@ -1756,20 +1756,20 @@ pub fn get_current_user() -> Result<CurrentUser, String> {
     };
 
     if result_code < 0 {
-        return Err(format!("Blad pobierania danych uzytkownika: {}", result_code));
+        return Err(format!("Błąd pobierania danych użytkownika: {}", result_code));
     }
 
     if out_len <= 0 {
-        return Err("Brak danych uzytkownika".to_string());
+        return Err("Brak danych użytkownika".to_string());
     }
 
     let json_str = String::from_utf8_lossy(&buffer[..out_len as usize]).to_string();
     serde_json::from_str(&json_str)
-        .map_err(|e| format!("Blad deserializacji danych uzytkownika: {}", e))
+        .map_err(|e| format!("Błąd deserializacji danych użytkownika: {}", e))
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Rejestracja narzedzi (tool calling)
+// Wysokopoziomowe wrappery - Rejestracja narzedzi (tool calling)
 // =============================================================================
 
 /// Rejestruje narzedzie (tool) dla LLM tool calling.
@@ -1790,7 +1790,7 @@ pub fn register_tool(name: &str, description: &str, params_schema: serde_json::V
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Siec (TCP/UDP proxy)
+// Wysokopoziomowe wrappery - Siec (TCP/UDP proxy)
 // =============================================================================
 
 /// Nawiazuje polaczenie sieciowe TCP/UDP wedlug reguly z manifestu.
@@ -1850,7 +1850,7 @@ pub fn network_close(conn_id: u32) -> Result<(), i32> {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Service Request (QUIC przez router)
+// Wysokopoziomowe wrappery - Service Request (QUIC przez router)
 // =============================================================================
 
 /// Wysyla request do zarejestrowanego serwisu QUIC przez router.
@@ -1882,7 +1882,7 @@ pub fn service_request_call(service_name: &str, request_json: &str) -> Result<St
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — SQL API (F1a M1.W4)
+// Wysokopoziomowe wrappery - SQL API (F1a M1.W4)
 // =============================================================================
 
 /// Reprezentacja wartosci SQL przekazywanej jako parametr lub odebranej
@@ -1962,7 +1962,7 @@ impl SqlValue {
     }
 }
 
-/// Wiersz wynikowy SQL — wartosci w kolejnosci kolumn.
+/// Wiersz wynikowy SQL - wartosci w kolejnosci kolumn.
 pub type SqlRow = Vec<SqlValue>;
 
 /// Wynik DML (sql_exec).
@@ -1972,7 +1972,7 @@ pub struct SqlExecResult {
     pub last_insert_id: i64,
 }
 
-/// Initial buffer for SQL/Alias response (1 KiB — kept small because most
+/// Initial buffer for SQL/Alias response (1 KiB - kept small because most
 /// responses fit and a retry pulls the actual required size from out_len).
 const INITIAL_CAP: usize = 1024;
 
@@ -1996,7 +1996,7 @@ const MAX_OUT_CAP_SNAPSHOT: usize = 8 * 1024 * 1024;
 const MAX_OUT_CAP_STATE_LIST: usize = 8 * 1024 * 1024;
 
 /// Hard cap for webrtc_drain. The host caps the drained batch at MAX_DRAIN_BYTES
-/// (3 MiB raw), which base64-encodes to ~4 MiB plus CBOR overhead — above the
+/// (3 MiB raw), which base64-encodes to ~4 MiB plus CBOR overhead - above the
 /// generic `MAX_OUT_CAP`. Match the host's `PayloadKind::ServiceCall` (8 MiB) so
 /// a legal large drain is never rejected (which would strand the staged batch).
 const MAX_OUT_CAP_WEBRTC_DRAIN: usize = 8 * 1024 * 1024;
@@ -2014,19 +2014,19 @@ const MAX_IMAGE_OUT_CAP: usize = 64 * 1024 * 1024 * 3;
 const MAX_OUT_CAP_STREAM: usize = 4 * 1024;
 
 /// `bus_publish`/`bus_consume_open`/`commit`/`close` responses carry only
-/// small control payloads (a count, a consumer_id, a bool) — same reasoning
+/// small control payloads (a count, a consumer_id, a bool) - same reasoning
 /// as `MAX_OUT_CAP_STREAM`.
 const MAX_OUT_CAP_BUS_CONTROL: usize = 4 * 1024;
 
 /// `bus_consume_next` responses carry the actual record batch (payload
-/// bytes inlined, unlike streaming's `frame_ref`-only frames) — capped at
+/// bytes inlined, unlike streaming's `frame_ref`-only frames) - capped at
 /// the host's `PayloadKind::BusBatch` ceiling (PLAN §6.4: up to 1000
 /// records / 8 MiB per call).
 const MAX_OUT_CAP_BUS_BATCH: usize = 8 * 1024 * 1024;
 
 /// Maksymalna liczba prob retry (bez bedu) na pojedynczym callu.
 /// W praktyce 1 attempt = sukces, 2 attempt = sukces po znalezieniu rozmiaru.
-/// Trzecia proba sugeruje host bug — zwracamy OutputBufferTooSmall.
+/// Trzecia proba sugeruje host bug - zwracamy OutputBufferTooSmall.
 const MAX_RETRY_ATTEMPTS: u32 = 2;
 
 /// Wykonuje host function SQL/Alias z retry semantics (out_cap → re-alloc).
@@ -2061,13 +2061,13 @@ fn call_sql_with_two_inputs(
         if rc == AbiError::OutputBufferTooSmall.as_i32() {
             // Stop retrying after the second attempt: a correct host gives
             // us the required size on the first try, so any further loop
-            // is a host bug — fail rather than spin.
+            // is a host bug - fail rather than spin.
             if attempts > MAX_RETRY_ATTEMPTS {
                 return Err(AbiError::OutputBufferTooSmall);
             }
             let required = out_len as usize;
             if required <= cap {
-                // Host claims too-small but we already meet the size —
+                // Host claims too-small but we already meet the size -
                 // protocol violation.
                 return Err(AbiError::OutputBufferTooSmall);
             }
@@ -2091,7 +2091,7 @@ fn call_sql_with_one_input(
     call_sql_with_one_input_capped(host_fn, a, MAX_OUT_CAP)
 }
 
-/// Single-attempt call, buffer pre-sized to the FULL cap — no
+/// Single-attempt call, buffer pre-sized to the FULL cap - no
 /// start-small-then-retry. `bus_consume_next_v1` wraps `ConsumerHandle::
 /// fetch`, which advances the consumer's read cursor as a side effect of
 /// the engine read itself, before the host even attempts to encode a
@@ -2101,7 +2101,7 @@ fn call_sql_with_one_input(
 /// an undersized first attempt fetches the batch (moving the cursor past
 /// it) but fails to deliver it (`OutputBufferTooSmall`); the SDK's retry
 /// then calls `bus_consume_next_v1` again, which calls `fetch` a SECOND
-/// time on a cursor already past that batch, silently losing it — the
+/// time on a cursor already past that batch, silently losing it - the
 /// caller never sees those records. Allocating `PayloadKind::BusBatch`'s
 /// own ceiling up front makes a too-small first attempt impossible, since
 /// the host itself never writes more than that many bytes for this kind.
@@ -2243,7 +2243,7 @@ pub fn sql_transaction(statements: &[(&str, &[SqlValue])]) -> Result<u64, AbiErr
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Web Research API
+// Wysokopoziomowe wrappery - Web Research API
 // =============================================================================
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2338,10 +2338,10 @@ pub fn web_read_search_results(
 }
 
 // =============================================================================
-// Prelude — wygodny re-eksport dla autorow addonow
+// Prelude - wygodny re-eksport dla autorow addonow
 // =============================================================================
 
-/// Prelude — importuj wszystkie najczesciej uzywane typy i funkcje
+/// Prelude - importuj wszystkie najczesciej uzywane typy i funkcje
 // =============================================================================
 // Generic WebRTC channel wrappers (robot/device transport; host feature "webrtc")
 // =============================================================================
@@ -2602,7 +2602,7 @@ pub mod prelude {
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Aliases API (F1a M1.W5, readonly)
+// Wysokopoziomowe wrappery - Aliases API (F1a M1.W5, readonly)
 // =============================================================================
 
 /// Pelne info o aliasie zwracane przez `alias_get_v1` i `alias_list_owned_v1`.
@@ -2631,7 +2631,7 @@ struct AliasListResponse {
 ///
 /// Read access: dowolny addon z `alias.read` (bez ograniczenia
 /// ownership). Stats sa widoczne wylacznie dla wlasciciela aliasu i dla
-/// manual-owned aliasow — cross-addon caller dostanie metadata + counters
+/// manual-owned aliasow - cross-addon caller dostanie metadata + counters
 /// = 0 / last_used_* = null.
 pub fn alias_get(alias_id: &str) -> Result<AliasInfo, AbiError> {
     let bytes = call_sql_with_one_input(alias_get_v1, alias_id.as_bytes())?;
@@ -2681,7 +2681,7 @@ pub fn alias_list_owned() -> Result<Vec<AliasInfo>, AbiError> {
     }
 }
 
-/// Jeden alias/model, ktory addon MOZE konsumowac — wynik z systemu grantow
+/// Jeden alias/model, ktory addon MOZE konsumowac - wynik z systemu grantow
 /// dostepu (`[[uses_alias]]`). W przeciwienstwie do `AliasInfo` (aliasy, ktore
 /// addon STWORZYL), to opisuje aliasy, do ktorych addon dostal grant. Pola
 /// `target_model`/`visibility` sa `None` gdy alias jeszcze nie istnieje (owner
@@ -2711,7 +2711,7 @@ struct AvailableAliasResponse {
     aliases: Vec<AvailableAlias>,
 }
 
-/// Zwraca aliasy/modele, ktore biezacy addon MOZE konsumowac — jego deklaracje
+/// Zwraca aliasy/modele, ktore biezacy addon MOZE konsumowac - jego deklaracje
 /// `[[uses_alias]]` zlaczone z konkretnym modelem docelowym, metodami, strategia,
 /// widocznoscia i statusem grantu. Lista zawiera WSZYSTKIE statusy (granted/
 /// auto_granted/pending/denied), zeby UI mogl pokazac honest stan zamiast ukrywac
@@ -2756,7 +2756,7 @@ pub fn alias_list_available() -> Result<Vec<AvailableAlias>, AbiError> {
 }
 
 // =============================================================================
-// Camera API (F1a M1.W6) — TentaVision camera ingest
+// Camera API (F1a M1.W6) - TentaVision camera ingest
 // =============================================================================
 //
 // Wrapper-y woke host functions camera_*_v1. Payload to CBOR; bledy mapowane na
@@ -2765,7 +2765,7 @@ pub fn alias_list_available() -> Result<Vec<AvailableAlias>, AbiError> {
 // **All `camera_*` wrappers require TentaFlow core built with
 // `--features camera`.** Without that feature the host does not register the
 // imports and addon instantiation fails at module-link time with a
-// "missing import" error from wasmtime — there is no silent-fail path.
+// "missing import" error from wasmtime - there is no silent-fail path.
 
 /// Specyfikacja nowej kamery do `camera_add`. F1a obsluguje wylacznie
 /// `vendor = "fake_file"`; pozostale vendor-y dadza `CameraVendorUnsupported`.
@@ -2855,7 +2855,7 @@ impl From<tentaflow_sdk_spec::CameraInfoOut> for CameraInfo {
     }
 }
 
-/// Partial update for `camera_update`. URL i vendor sa nie do zmiany w F1a —
+/// Partial update for `camera_update`. URL i vendor sa nie do zmiany w F1a -
 /// rebind wymaga remove + add.
 #[derive(Debug, Default, Clone)]
 pub struct CameraUpdateSpec {
@@ -2891,7 +2891,7 @@ pub struct CameraAnalysisFlow {
 pub struct CameraCvPipelineSummary {
     pub id: String,
     pub name: String,
-    /// Seed-owned default pipeline — cannot be deleted; cameras without an
+    /// Seed-owned default pipeline - cannot be deleted; cameras without an
     /// explicit assignment resolve to it.
     pub is_default: bool,
     pub updated_at: i64,
@@ -2907,7 +2907,7 @@ pub struct CameraCvPipeline {
 }
 
 /// Outcome of [`camera_cv_pipeline_save`]. A host-side validation failure
-/// (structure or unknown model alias) is NOT an ABI error — it comes back as
+/// (structure or unknown model alias) is NOT an ABI error - it comes back as
 /// `id = None` + a human-readable `error` for the UI to display verbatim.
 #[derive(Debug, Clone)]
 pub struct CameraCvPipelineSaveResult {
@@ -2935,7 +2935,7 @@ pub struct CameraHealthInfo {
     pub frames_dropped: u64,
 }
 
-/// Wynik `camera_snapshot` — RGB24 frame zdekodowany z base64.
+/// Wynik `camera_snapshot` - RGB24 frame zdekodowany z base64.
 #[derive(Debug, Clone)]
 pub struct SnapshotInfo {
     pub camera_id: String,
@@ -3069,7 +3069,7 @@ pub fn camera_analysis_flows() -> Result<Vec<CameraAnalysisFlow>, AbiError> {
         .collect())
 }
 
-/// Lists every camera CV pipeline (summaries only — the JSON body is fetched
+/// Lists every camera CV pipeline (summaries only - the JSON body is fetched
 /// per-pipeline via [`camera_cv_pipeline_get`]). Read-only; needs `cameras.read`.
 pub fn camera_cv_pipelines_list() -> Result<Vec<CameraCvPipelineSummary>, AbiError> {
     let bytes = call_host_no_input(camera_cv_pipelines_list_v1)?;
@@ -3137,7 +3137,7 @@ pub fn camera_cv_pipeline_delete(id: &str) -> Result<CameraCvPipelineDeleteResul
 }
 
 /// Pobiera pojedynczy `CameraInfo`. Zwraca `NotFound` gdy kamera nie istnieje
-/// lub nalezy do innego addona (kanalu bocznego nie ma — nie da sie wnioskowac
+/// lub nalezy do innego addona (kanalu bocznego nie ma - nie da sie wnioskowac
 /// o istnieniu cudzych camera_id).
 pub fn camera_get(camera_id: &str) -> Result<CameraInfo, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraIdInput {
@@ -3171,7 +3171,7 @@ pub fn camera_zones_set(camera_id: &str, zones_json: &str) -> Result<String, Abi
     Ok(out.zones_json)
 }
 
-/// Patch on-the-fly. Vendor + URL sa niezmienne — change them by remove + add.
+/// Patch on-the-fly. Vendor + URL sa niezmienne - change them by remove + add.
 pub fn camera_update(spec: &CameraUpdateSpec) -> Result<CameraInfo, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::CameraUpdateInput {
         camera_id: spec.camera_id.clone(),
@@ -3201,7 +3201,7 @@ pub fn camera_remove(camera_id: &str) -> Result<(), AbiError> {
     Ok(())
 }
 
-/// Snapshot ostatniej ramki — RGB24 zdekodowany z base64. Maks ~5.5MB raw
+/// Snapshot ostatniej ramki - RGB24 zdekodowany z base64. Maks ~5.5MB raw
 /// (1280x720 mieci sie w PayloadKind::ServiceCall; 1920x1080 przekroczy limit
 /// i zwroci `PayloadTooLarge`).
 ///
@@ -3235,7 +3235,7 @@ pub fn camera_snapshot(camera_id: &str) -> Result<SnapshotInfo, AbiError> {
 /// najszybszego separowalnego resizera SIMD (AVX2 / NEON).
 ///
 /// Rozmiar wyniku jest znany z gory (`dst_w*dst_h*3`), wiec bufor alokujemy
-/// dokladnie — kod 6 (OutputBufferTooSmall) obslugujemy mimo to jednym retry
+/// dokladnie - kod 6 (OutputBufferTooSmall) obslugujemy mimo to jednym retry
 /// z rozmiarem zwroconym przez host (defensywnie).
 ///
 /// Wymaga uprawnienia "image.resize" w manifescie addonu.
@@ -3319,7 +3319,7 @@ pub fn camera_health(camera_id: &str) -> Result<CameraHealthInfo, AbiError> {
     })
 }
 
-/// WS-Discovery na lokalnej sieci LAN — zwraca wykryte urzadzenia ONVIF
+/// WS-Discovery na lokalnej sieci LAN - zwraca wykryte urzadzenia ONVIF
 /// zmapowane na `CameraInfo` (jeszcze bez `camera_id`).
 pub fn camera_discover() -> Result<Vec<CameraInfo>, AbiError> {
     let bytes = call_host_no_input(camera_discover_v1)?;
@@ -3347,7 +3347,7 @@ pub fn camera_discover() -> Result<Vec<CameraInfo>, AbiError> {
         .collect())
 }
 
-/// Lightweight probe — sprawdza czy URL kamery jest osiagalny dla danego
+/// Lightweight probe - sprawdza czy URL kamery jest osiagalny dla danego
 /// vendora. Dla `fake_file` sprawdza ze plik istnieje, jest plikiem regularnym
 /// i nie zawiera symlinkow w sciezce.
 pub fn camera_test_connection(vendor: &str, url: &str) -> Result<CameraTestResult, AbiError> {
@@ -3379,7 +3379,7 @@ pub fn camera_credentials_rotate(
 }
 
 // =============================================================================
-// Streaming API wrappers (F1a M1.W7) — `stream_subscribe / next / close`.
+// Streaming API wrappers (F1a M1.W7) - `stream_subscribe / next / close`.
 //
 // **All `stream_*` wrappers require TentaFlow core built with
 // `--features camera`.** Without it the host functions are not registered and
@@ -3387,7 +3387,7 @@ pub fn camera_credentials_rotate(
 // =============================================================================
 
 /// Payload metadata for a Frame message returned by `stream_next`. Bytes live
-/// in the core LRU and travel to a service via `service_call` + PickupToken —
+/// in the core LRU and travel to a service via `service_call` + PickupToken -
 /// the addon never receives them inline.
 #[derive(Debug, Clone)]
 pub struct StreamFrameMeta {
@@ -3410,7 +3410,7 @@ pub enum StreamNextMessage {
 }
 
 /// Subscribe to a camera's frame bus. F1a target format: `camera:<camera_id>`.
-/// Ownership is enforced — addons cannot subscribe to cameras owned by other
+/// Ownership is enforced - addons cannot subscribe to cameras owned by other
 /// addons (returns `NotFound`).
 pub fn stream_subscribe(target: &str, max_fps: Option<u32>) -> Result<String, AbiError> {
     let input = tentaflow_sdk_spec::StreamSubscribeInput {
@@ -3473,17 +3473,17 @@ pub fn stream_close(stream_id: &str) -> Result<(), AbiError> {
 }
 
 // =============================================================================
-// Bus API wrappers (M3b, PLAN §6.4) — `bus_publish` +
+// Bus API wrappers (M3b, PLAN §6.4) - `bus_publish` +
 // `bus_consume_open / next / commit / close`.
 //
 // Requires the addon manifest to declare "bus.publish" (for `bus_publish`)
-// and/or "bus.subscribe" (for the consume quartet) — both are fail-closed,
+// and/or "bus.subscribe" (for the consume quartet) - both are fail-closed,
 // per-topic checks on the host side, re-checked on every `bus_consume_next`
 // call, not just at `open`.
 // =============================================================================
 
 /// One record to publish via [`bus_publish`]. `headers` values are raw
-/// bytes — a caller that wants a text header value encodes it itself
+/// bytes - a caller that wants a text header value encodes it itself
 /// (mirrors the flow engine's `bus_publish` node: a `String` payload
 /// publishes as its raw UTF-8, never JSON-quoted).
 #[derive(Debug, Clone, Default)]
@@ -3493,7 +3493,7 @@ pub struct BusRecord {
     pub payload: Vec<u8>,
 }
 
-/// Outcome of [`bus_publish_ex`] — the fields of `BusPublishOutput` (PLAN-F3
+/// Outcome of [`bus_publish_ex`] - the fields of `BusPublishOutput` (PLAN-F3
 /// §4.5), surfaced as a struct instead of a bare `u32` now that a batch can
 /// partially divert to `__dlq.<topic>` (`validation = dlq`) rather than
 /// simply accepting or failing whole.
@@ -3502,12 +3502,12 @@ pub struct BusPublishOutcome {
     /// Records actually appended (summed across every partition touched).
     pub published: u32,
     /// Records diverted to `__dlq.<topic>` for failing schema validation
-    /// under `validation = dlq` — `0` for a topic with no bound schema, or
+    /// under `validation = dlq` - `0` for a topic with no bound schema, or
     /// `validation` other than `dlq` (SUM/tentabus/PLAN-F3.md §4).
     pub schema_rejected: u32,
     /// Records that failed schema validation under `validation = dlq` and
     /// whose quarantine copy could not be written: neither published nor in
-    /// the DLQ — lost.
+    /// the DLQ - lost.
     pub schema_dropped: u32,
 }
 
@@ -3540,15 +3540,15 @@ fn bus_publish_input(
 }
 
 /// Publishes a batch of records to `topic` in one call (PLAN §6.4: "nigdy
-/// per komunikat" — up to 1000 records / 8 MiB total per call, enforced by
+/// per komunikat" - up to 1000 records / 8 MiB total per call, enforced by
 /// the host). `create_if_missing` mirrors the `bus_publish` flow node's own
 /// config field: it opts INTO auto-creating a missing topic, and the host
 /// still weighs that against the org's `bus.autocreate` setting (PLAN §7.2,
-/// off by default outside Dev) — a refusal comes back as
+/// off by default outside Dev) - a refusal comes back as
 /// `AbiError::GateNotSatisfied`, not `AbiError::NotFound`. Returns the number
 /// of records actually appended.
 ///
-/// Does not surface `schema_rejected` (PLAN-F3 §4.5) — kept as a stable,
+/// Does not surface `schema_rejected` (PLAN-F3 §4.5) - kept as a stable,
 /// narrow `u32` return for existing callers; use [`bus_publish_ex`] for the
 /// full outcome including how many records a `dlq`-mode schema violation
 /// diverted.
@@ -3573,7 +3573,7 @@ pub fn bus_publish_ex(
 
 /// Same as [`bus_publish_ex`], but names the TentaBus instance to publish
 /// into (plan-app-platform §3.4). Required whenever an organization has more
-/// than one enabled TentaBus instance — the host answers `AbiError::Operation`
+/// than one enabled TentaBus instance - the host answers `AbiError::Operation`
 /// if `instance_id` is ambiguous or if none is enabled and `instance_id` is
 /// left unnamed elsewhere.
 pub fn bus_publish_on(
@@ -3604,7 +3604,7 @@ fn bus_publish_on_inner(
 
 /// Opens a consume handle for `group` across `topics`. `commit_mode`:
 /// `"auto_after_success"` (the default when `None`) | `"explicit"` |
-/// `"at_most_once"` — same values the `bus_consume` flow node accepts.
+/// `"at_most_once"` - same values the `bus_consume` flow node accepts.
 /// Returns a `consumer_id` to pass to [`bus_consume_next`]/[`bus_consume_commit`]/
 /// [`bus_consume_close`].
 pub fn bus_consume_open(
@@ -3646,7 +3646,7 @@ fn bus_consume_open_on_inner(
     Ok(out.consumer_id)
 }
 
-/// One record returned by [`bus_consume_next`] — carries the delivery
+/// One record returned by [`bus_consume_next`] - carries the delivery
 /// metadata (`topic`/`partition`/`offset`) needed to build the offsets
 /// later passed to [`bus_consume_commit`].
 #[derive(Debug, Clone)]
@@ -3662,7 +3662,7 @@ pub struct BusConsumedRecord {
 
 /// Bounded-await poll for the next batch. `max_records` and `timeout_ms` are
 /// clamped by the host (1000 records, 5000 ms). `fetch` is byte-bounded
-/// internally, so the returned count can run over or under `max_records` —
+/// internally, so the returned count can run over or under `max_records` -
 /// never assume an exact match. An empty result means the long-poll window
 /// elapsed with nothing new, not an error; call again.
 pub fn bus_consume_next(
@@ -3694,7 +3694,7 @@ pub fn bus_consume_next(
 }
 
 /// Durably advances the committed offset for each `(topic, partition, offset)`
-/// triple. Required before `close` under `commit_mode = "explicit"` — an
+/// triple. Required before `close` under `commit_mode = "explicit"` - an
 /// unfetched-past offset is silently ignored, never rewound (only
 /// `bus.admin`'s `reset_offset` can move a committed offset backward).
 pub fn bus_consume_commit(consumer_id: &str, offsets: &[(String, u32, u64)]) -> Result<(), AbiError> {
@@ -3718,7 +3718,7 @@ pub fn bus_consume_commit(consumer_id: &str, offsets: &[(String, u32, u64)]) -> 
 
 /// Drops the consumer handle. Subsequent `bus_consume_next`/`commit` calls
 /// for the same id return `NotFound`. The host also force-closes an idle
-/// handle after 300s of inactivity — call this explicitly when done rather
+/// handle after 300s of inactivity - call this explicitly when done rather
 /// than relying on the reaper, which exists only to catch a crashed addon.
 pub fn bus_consume_close(consumer_id: &str) -> Result<(), AbiError> {
     let input = tentaflow_sdk_spec::BusConsumeCloseInput {
@@ -3732,7 +3732,7 @@ pub fn bus_consume_close(consumer_id: &str) -> Result<(), AbiError> {
 }
 
 // =============================================================================
-// Camera metadata API wrappers (F2 P6.b) — ONVIF analytics events.
+// Camera metadata API wrappers (F2 P6.b) - ONVIF analytics events.
 //
 // Subscribe to a camera that already has `metadata_supported = true` (set
 // when ONVIF discovery found a non-empty Media2 metadata configuration).
@@ -3759,7 +3759,7 @@ pub struct MetadataItem {
     pub track_id: Option<String>,
 }
 
-/// One analytics frame — a single device tick that produced one or more
+/// One analytics frame - a single device tick that produced one or more
 /// detections.
 #[derive(Debug, Clone, Deserialize)]
 pub struct MetadataFrame {
@@ -3770,7 +3770,7 @@ pub struct MetadataFrame {
     pub items: Vec<MetadataItem>,
 }
 
-/// Aggregate poll outcome — frames plus optional backpressure / offline
+/// Aggregate poll outcome - frames plus optional backpressure / offline
 /// signals.
 #[derive(Debug, Clone)]
 pub struct MetadataPollResult {
@@ -3788,13 +3788,13 @@ pub struct MetadataPollResult {
 /// (or refcounts) a per-camera PullPoint task; the first subscriber pays
 /// the cost of `CreatePullPointSubscription` against the camera. Errors:
 ///
-///   * `Permission` — addon lacks `camera.metadata` or the camera lives in
+///   * `Permission` - addon lacks `camera.metadata` or the camera lives in
 ///                    another org.
-///   * `NotFound`   — camera does not exist (or is not owned by this addon).
-///   * `Operation`  — camera does not advertise metadata
+///   * `NotFound`   - camera does not exist (or is not owned by this addon).
+///   * `Operation`  - camera does not advertise metadata
 ///                    (`metadata_supported = false`), or ONVIF credentials
 ///                    are missing.
-///   * `CameraUnreachable` — transport error talking to the events service.
+///   * `CameraUnreachable` - transport error talking to the events service.
 pub fn camera_metadata_subscribe(camera_id: &str) -> Result<String, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::MetadataSubscribeInput {
         camera_id: camera_id.to_string(),
@@ -3864,7 +3864,7 @@ pub fn camera_metadata_unsubscribe(subscription_id: &str) -> Result<bool, AbiErr
 }
 
 // =============================================================================
-// Recording API wrappers (F1a M1.W8) — snapshots, segments, signed URLs.
+// Recording API wrappers (F1a M1.W8) - snapshots, segments, signed URLs.
 //
 // All wrappers require TentaFlow core built with `--features camera`.
 // =============================================================================
@@ -3956,7 +3956,7 @@ pub fn recording_save_snapshot(
 }
 
 /// Capture `duration_secs` of the camera's bound source into an MP4 segment.
-/// The source is always derived host-side from the owning camera row — addons
+/// The source is always derived host-side from the owning camera row - addons
 /// cannot supply an arbitrary `source_url`. F1a accepts only cameras with
 /// `vendor='fake_file'`.
 /// Requires TentaFlow core built with `--features camera`.
@@ -4069,7 +4069,7 @@ pub fn frame_url(frame_ref: &str, ttl_secs: u64) -> Result<FrameUrl, AbiError> {
 }
 
 // =============================================================================
-// Vector API wrappers (F1c P3) — embedded HNSW per-namespace storage
+// Vector API wrappers (F1c P3) - embedded HNSW per-namespace storage
 // =============================================================================
 
 /// Backend-agnostic vector metadata + filter types, re-exported under `Vector*`
@@ -4229,7 +4229,7 @@ pub fn vector_delete(namespace: &str, ref_id: u64) -> Result<bool, AbiError> {
 
 pub use tentaflow_sdk_spec::{DocBlock, DocParseOutput};
 
-/// Parsuje OBRAZ strony dokumentu (`image` — surowe bajty PNG/JPEG, `mime` —
+/// Parsuje OBRAZ strony dokumentu (`image` - surowe bajty PNG/JPEG, `mime` -
 /// ich typ) na markdown + bloki layoutu przez serwis vision-parse. `model_alias`
 /// = `None` → domyślny alias `rag-parse` (alias-aware failover jak reranker).
 /// Wymaga `document.parse`. Zwraca pełny markdown strony, bloki ([`DocBlock`])
@@ -4263,7 +4263,7 @@ pub use tentaflow_sdk_spec::IngestInvokeOutput;
 /// wstrzyknięty do flow.meta. Wymaga `document.read`. Zwraca markdown
 /// rekonstrukcji + liczbę zapisanych chunków ([`IngestInvokeOutput`]).
 ///
-/// To JEDYNA ścieżka wywołania flow-ingestu z surowym dokumentem — `llm_generate`
+/// To JEDYNA ścieżka wywołania flow-ingestu z surowym dokumentem - `llm_generate`
 /// buduje wyłącznie tekstową wiadomość.
 pub fn ingest_invoke(
     doc_id_blob: &str,
@@ -4282,7 +4282,7 @@ pub fn ingest_invoke(
 }
 
 // =============================================================================
-// Document/blob store API wrappers (RAG E1.3) — per-instance file upload store
+// Document/blob store API wrappers (RAG E1.3) - per-instance file upload store
 // =============================================================================
 
 pub use tentaflow_sdk_spec::{
@@ -4298,7 +4298,7 @@ pub const DOCUMENT_PUT_CHUNK_BYTES: usize = 256 * 1024;
 /// i wołając `document_put_v1` sekwencyjnie. `doc_id = None` → host generuje
 /// nowy identyfikator (zwrócony w wyniku); `Some(id)` nadpisuje istniejący.
 /// Zwraca finalny [`DocumentPutOutput`] (`finalized = true`, `sha256`, rozmiar).
-/// Wymaga `document.write`. Plik > limitu KV 1 MB jest tu legalny — to właśnie
+/// Wymaga `document.write`. Plik > limitu KV 1 MB jest tu legalny - to właśnie
 /// powód istnienia tego store'u.
 pub fn document_put(
     doc_id: Option<&str>,
@@ -4354,7 +4354,7 @@ pub fn document_get(doc_id: &str) -> Result<(Vec<u8>, String), AbiError> {
     Ok((assembled, mime))
 }
 
-/// Kasuje dokument (plik + wpis rejestru) po `doc_id`. Idempotentny —
+/// Kasuje dokument (plik + wpis rejestru) po `doc_id`. Idempotentny -
 /// nieistniejący `doc_id` zwraca `removed = false`. Wymaga `document.write`.
 pub fn document_delete(doc_id: &str) -> Result<DocumentDeleteOutput, AbiError> {
     let payload = encode_cbor_input(&tentaflow_sdk_spec::DocumentDeleteInput {
@@ -4413,7 +4413,7 @@ fn call_document_put(meta: &[u8], chunk: &[u8]) -> Result<Vec<u8>, AbiError> {
 
 /// Woła `document_get_v1`: bajty kawałka lądują w osobnym buforze, metadane w
 /// drugim. Gdy bufor bajtów za mały, host zwraca wymagany rozmiar w
-/// `meta_out_len_ptr` (retry semantics) i NIE pisze metadanych — realokujemy
+/// `meta_out_len_ptr` (retry semantics) i NIE pisze metadanych - realokujemy
 /// bufor bajtów i ponawiamy. Zwraca `(bajty_kawałka, metadane)`.
 fn call_document_get(meta_in: &[u8]) -> Result<(Vec<u8>, DocumentGetMeta), AbiError> {
     let mut blob_cap = DOCUMENT_PUT_CHUNK_BYTES;
@@ -4458,7 +4458,7 @@ fn call_document_get(meta_in: &[u8]) -> Result<(Vec<u8>, DocumentGetMeta), AbiEr
 }
 
 // =============================================================================
-// Graph API wrappers (RAG 0.2) — embedded CozoDB per-addon per-collection graphs
+// Graph API wrappers (RAG 0.2) - embedded CozoDB per-addon per-collection graphs
 // =============================================================================
 
 pub use tentaflow_sdk_spec::protocol::graph::GraphNode;
@@ -4586,7 +4586,7 @@ pub fn graph_delete_edge(
     )
 }
 
-/// Soft-delete (tombstone) a node — keeps it for provenance chains but hides it
+/// Soft-delete (tombstone) a node - keeps it for provenance chains but hides it
 /// from retrieval. Returns `true` if it existed. `graph.write`.
 pub fn graph_tombstone_node(collection: &str, id: &str) -> Result<bool, AbiError> {
     graph_delete(collection, tentaflow_sdk_spec::GraphDeleteTarget::Tombstone(id.to_string()))
@@ -4606,7 +4606,7 @@ fn graph_delete(
 }
 
 // =============================================================================
-// Policy / Gate API wrappers (F1c P4) — DPIA / FRIA claim verification
+// Policy / Gate API wrappers (F1c P4) - DPIA / FRIA claim verification
 // =============================================================================
 
 /// One signer entry on a verified claim. `role` matches the manifest gate
@@ -4638,13 +4638,13 @@ pub struct GateCheckResult {
 
 /// Verify a policy claim against the gate id declared in the addon manifest.
 /// Requires `policy.read` permission. A `valid=false` result is NOT an
-/// AbiError — it is a soft decision the addon can react to. Hard errors
+/// AbiError - it is a soft decision the addon can react to. Hard errors
 /// (no permission, gate id unknown, malformed payload) return AbiError.
 pub fn gate_check(gate_id: &str, claim_id: &str) -> Result<GateCheckResult, AbiError> {
     gate_check_scoped(gate_id, claim_id, None)
 }
 
-/// Like `gate_check` but with an optional resource scope hint — required
+/// Like `gate_check` but with an optional resource scope hint - required
 /// when the claim was issued for a specific resource (vector namespace,
 /// alias id) and the gate enforces namespace-level narrowing.
 pub fn gate_check_scoped(
@@ -4677,7 +4677,7 @@ pub fn gate_check_scoped(
 }
 
 // =============================================================================
-// Wysokopoziomowe wrappery — Flow API (F1c P5)
+// Wysokopoziomowe wrappery - Flow API (F1c P5)
 // =============================================================================
 
 /// Status row returned by `flow_invoke` / `flow_status`. Mirrors the
@@ -4721,7 +4721,7 @@ pub fn flow_invoke(
     input_toml: &str,
     wait_ms: u32,
 ) -> Result<FlowInvocation, AbiError> {
-    // `input_toml` is the opaque operator payload — carried verbatim as a string
+    // `input_toml` is the opaque operator payload - carried verbatim as a string
     // inside the CBOR input and parsed back into a `toml::Value` host-side.
     let trimmed = input_toml.trim();
     let payload = encode_cbor_input(&tentaflow_sdk_spec::FlowInvokeInput {
@@ -4763,7 +4763,7 @@ pub fn flow_cancel(invocation_id: &str) -> Result<bool, AbiError> {
 }
 
 // =============================================================================
-// Services catalog wrappers (F2 P2.a) — read-only mesh service inspection
+// Services catalog wrappers (F2 P2.a) - read-only mesh service inspection
 // =============================================================================
 
 /// One row from `service_list`. `service_id` is the cross-node stable id
@@ -4814,7 +4814,7 @@ pub fn service_list(
         .collect())
 }
 
-/// Live hardware snapshot for one node. Local node only today — passing an
+/// Live hardware snapshot for one node. Local node only today - passing an
 /// unknown / remote `node_id` returns `AbiError::NotFound`. Requires the
 /// `service.read` permission.
 #[derive(Debug, Clone, Deserialize)]
@@ -4860,7 +4860,7 @@ pub fn node_resources_get(node_id: &str) -> Result<NodeResources, AbiError> {
 }
 
 // =============================================================================
-// Alokator pamieci WASM — eksportowany dla hosta
+// Alokator pamieci WASM - eksportowany dla hosta
 // =============================================================================
 
 /// Alokuje bufor w pamieci guest WASM.
@@ -4908,7 +4908,7 @@ mod state_wrapper_tests {
             StateError::from(AbiError::QuotaExceeded),
             StateError::QuotaExceeded
         );
-        // Any other code is carried through as Other(..) — never swallowed.
+        // Any other code is carried through as Other(..) - never swallowed.
         assert_eq!(
             StateError::from(AbiError::Operation),
             StateError::Other(AbiError::Operation)
@@ -4949,7 +4949,7 @@ mod memory_helper_tests {
     use super::write_string_raw;
 
     /// Overflow must return -1 AND report the required length (u32 LE) to
-    /// out_len_ptr — that is the contract the host retry depends on.
+    /// out_len_ptr - that is the contract the host retry depends on.
     #[test]
     fn write_string_overflow_reports_required_length() {
         let mut buf = [0u8; 64];

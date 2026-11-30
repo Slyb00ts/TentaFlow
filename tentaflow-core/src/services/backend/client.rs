@@ -66,10 +66,10 @@ pub struct BackendClient {
     /// Pre-built URL dla /rerank (cross-encoder reranking)
     rerank_url: String,
 
-    /// Pre-built URL dla /parse (RAG E1.2 — vision document parse, multipart image)
+    /// Pre-built URL dla /parse (RAG E1.2 - vision document parse, multipart image)
     parse_url: String,
 
-    /// Pre-built URL dla /infer (typed surface Documents — detektory struktury
+    /// Pre-built URL dla /infer (typed surface Documents - detektory struktury
     /// yolox/table/graphic/OCR; fundament flow-ingestu RAG)
     infer_url: String,
 
@@ -81,7 +81,7 @@ pub struct BackendClient {
     ///   * `python_request` → ekstra fields w POST body do generic Python
     ///     wrappera (qwen-asr, kyutai-tts, xtts itd.). Multipart audio
     ///     dostaje to jako pole `data=<json>`.
-    ///   * `whisper_overridable` / `mlx_overridable` — deploy defaults z
+    ///   * `whisper_overridable` / `mlx_overridable` - deploy defaults z
     ///     `request_override = true`; konsumowane przez embedded loader, nie
     ///     przez BackendClient (dla HTTP/QUIC trafia przez python_request).
     request_overrides: tentaflow_protocol::RequestTimeParameters,
@@ -106,7 +106,7 @@ pub struct BackendClient {
 
 /// Waliduje kształt odpowiedzi serwisu document-parse. `Ok(())` gdy odpowiedź
 /// jest poprawna (ma `markdown` jako string LUB `blocks` jako array i nie niesie
-/// pola `error`). `Err(detail)` gdy odpowiedź jest popsuta — wtedy caller MUSI
+/// pola `error`). `Err(detail)` gdy odpowiedź jest popsuta - wtedy caller MUSI
 /// zwrócić błąd zamiast cichego pustego sukcesu, żeby failover schodził dalej.
 /// "Walidny pusty wynik" (`{"markdown":"","blocks":[]}`) przechodzi jako Ok.
 fn validate_document_parse_shape(body: &serde_json::Value) -> std::result::Result<(), String> {
@@ -129,7 +129,7 @@ fn validate_document_parse_shape(body: &serde_json::Value) -> std::result::Resul
 /// `DocRegion`. Obsługuje OBA kształty z serwerów `tentaflow-containers/vision`:
 /// yolox (`bounding_boxes`: mapa klasa→boxy 0..1) i OCR (`text_detections`:
 /// poligon + tekst). Brak rozpoznanego kształtu = brak regionów dla wpisu (nie
-/// błąd — pusta strona jest legalna), więc parser nigdy nie panikuje.
+/// błąd - pusta strona jest legalna), więc parser nigdy nie panikuje.
 fn parse_nim_infer_regions(body: &serde_json::Value) -> Vec<tentaflow_protocol::DocRegion> {
     use tentaflow_protocol::{DocRegion, OcrSpan};
 
@@ -304,7 +304,7 @@ impl BackendClient {
             key
         } else if let Some(env_var) = api_key_env_opt {
             std::env::var(&env_var).map_err(|_| CoreError::ConfigError {
-                message: format!("Zmienna srodowiskowa '{}' nie jest ustawiona", env_var),
+                message: format!("Zmienna środowiskowa '{}' nie jest ustawiona", env_var),
                 source: anyhow::anyhow!("Missing API key env var"),
             })?
         } else {
@@ -321,7 +321,7 @@ impl BackendClient {
             .pool_max_idle_per_host(config.max_concurrent) // idle pool size only; the in-flight limit is `limiter`
             .build()
             .map_err(|e| CoreError::InternalError {
-                message: "Nie mozna utworzyc HTTP client".to_string(),
+                message: "Nie można utworzyć HTTP client".to_string(),
                 source: Some(e.into()),
             })?;
 
@@ -446,7 +446,7 @@ impl BackendClient {
     ///     czyta options z root POST body do `/api/generate`/`/api/chat`.
     ///   * `python_request` → top-level `body[key] = value`. Generic
     ///     Python wrappery oczekuja zaplanowanych pol w glownym body.
-    /// Whisper/mlx overridable NIE ida tu — tylko przez audio paths
+    /// Whisper/mlx overridable NIE ida tu - tylko przez audio paths
     /// (transcribe).
     fn apply_chat_overrides(&self, body: &mut serde_json::Value) {
         let Some(obj) = body.as_object_mut() else {
@@ -508,7 +508,7 @@ impl BackendClient {
         self.apply_model_override(&mut request.model);
 
         // ChatGPT subscription (Codex) speaks the Responses API at a different
-        // endpoint with OAuth-token auth — handled by a dedicated adapter.
+        // endpoint with OAuth-token auth - handled by a dedicated adapter.
         if self.request_format.as_deref() == Some("codex") {
             return super::codex::chat_completion(
                 &self.client,
@@ -570,7 +570,7 @@ impl BackendClient {
             let response_value = response.json::<serde_json::Value>().await.map_err(|e| {
                 CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac odpowiedzi: {}", e),
+                    message: format!("Nie można sparsować odpowiedzi: {}", e),
                     source: Some(e.into()),
                 }
             })?;
@@ -582,7 +582,7 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac odpowiedzi: {}", e),
+                    message: format!("Nie można sparsować odpowiedzi: {}", e),
                     source: Some(e.into()),
                 })?
         };
@@ -665,7 +665,7 @@ impl BackendClient {
             let error_body = response.text().await.unwrap_or_else(|_| String::new());
             return Err(CoreError::BackendError {
                 backend_url: self.url.clone(),
-                message: format!("Backend zwrocil blad HTTP {}: {}", status, error_body),
+                message: format!("Backend zwrócił błąd HTTP {}: {}", status, error_body),
                 source: None,
             }
             .into());
@@ -679,7 +679,7 @@ impl BackendClient {
         let stream = byte_stream
             .map(move |chunk_result| {
                 chunk_result.map_err(|e| CoreError::NetworkError {
-                    message: format!("Blad czytania streamu: {}", e),
+                    message: format!("Błąd czytania streamu: {}", e),
                     source: e.into(),
                 })
             })
@@ -736,7 +736,7 @@ impl BackendClient {
                                 warn!("Nie mozna sparsowac chunk: {} - blad: {}", json_str, e);
                                 results.push(Err(CoreError::BackendError {
                                     backend_url: backend_url.clone(),
-                                    message: format!("Nieprawidlowy JSON w SSE chunk: {}", e),
+                                    message: format!("Nieprawidłowy JSON w SSE chunk: {}", e),
                                     source: Some(e.into()),
                                 }));
                             }
@@ -767,13 +767,13 @@ impl BackendClient {
             }
         } else if err.is_connect() || err.is_request() {
             CoreError::NetworkError {
-                message: format!("Blad polaczenia z backendem: {}", self.url),
+                message: format!("Błąd połączenia z backendem: {}", self.url),
                 source: err.into(),
             }
         } else {
             CoreError::BackendError {
                 backend_url: self.url.clone(),
-                message: format!("Blad reqwest: {}", err),
+                message: format!("Błąd reqwest: {}", err),
                 source: Some(err.into()),
             }
         }
@@ -799,7 +799,7 @@ impl BackendClient {
                 )
             } else {
                 format!(
-                    "Backend zwrocil blad HTTP {}: {}",
+                    "Backend zwrócił błąd HTTP {}: {}",
                     status,
                     error_body.chars().take(200).collect::<String>()
                 )
@@ -833,7 +833,7 @@ impl BackendClient {
         // zwracają wtedy każdy wektor jako base64 spakowanych f32 LE (jeden decode
         // na wektor) zamiast tablicy tysięcy liczb JSON. `EmbeddingData` deserializuje
         // oba formaty, więc backend bez wsparcia base64 (zwraca tablicę) też działa.
-        // Wektory pozostają bit-identyczne. To wyłącznie format na drucie — API-level
+        // Wektory pozostają bit-identyczne. To wyłącznie format na drucie - API-level
         // `encoding_format` żądany przez zewnętrznego klienta jest materializowany przy
         // re-serializacji odpowiedzi w warstwie API, nie tutaj.
         request.encoding_format = Some("base64".to_string());
@@ -895,7 +895,7 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac embeddings response: {}", e),
+                    message: format!("Nie można sparsować embeddings response: {}", e),
                     source: Some(e.into()),
                 })?;
 
@@ -964,7 +964,7 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac rerank response: {}", e),
+                    message: format!("Nie można sparsować rerank response: {}", e),
                     source: Some(e.into()),
                 })?;
 
@@ -972,12 +972,12 @@ impl BackendClient {
         Ok(rerank_response)
     }
 
-    /// RAG E1.2 — wysyla obraz strony dokumentu do serwisu vision-parse.
+    /// RAG E1.2 - wysyla obraz strony dokumentu do serwisu vision-parse.
     ///
     /// POST multipart/form-data (pole `image`) do `/parse` (np. nemotron-parse).
     /// Serwis zwraca `{markdown, blocks:[{class, bbox:[x1,y1,x2,y2], text}]}`,
     /// które mapujemy na `DocumentParseResponse`. Reużywa circuit-breakera jak
-    /// `rerank_request` — 5xx i błąd transportu otwierają obwód, 4xx nie.
+    /// `rerank_request` - 5xx i błąd transportu otwierają obwód, 4xx nie.
     pub async fn parse_document(
         &self,
         model: &str,
@@ -1002,7 +1002,7 @@ impl BackendClient {
             .file_name("page")
             .mime_str(mime)
             .map_err(|e| CoreError::InternalError {
-                message: "Nie mozna utworzyc image part".to_string(),
+                message: "Nie można utworzyć image part".to_string(),
                 source: Some(e.into()),
             })?;
         let form = reqwest::multipart::Form::new().part("image", file_part);
@@ -1042,13 +1042,13 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac document parse response: {}", e),
+                    message: format!("Nie można sparsować document parse response: {}", e),
                     source: Some(e.into()),
                 })?;
 
         // Walidacja kształtu PRZED oznaczeniem sukcesu w circuit-breakerze.
         // Backend zwracający `200 {"error":"..."}` albo odpowiedź bez pola
-        // `markdown` i bez `blocks` to NIE jest pusty wynik — to popsuta
+        // `markdown` i bez `blocks` to NIE jest pusty wynik - to popsuta
         // odpowiedź. Cichy "pusty sukces" zatrzymałby failover, więc taką
         // odpowiedź zgłaszamy jako Err (pętla schodzi na kolejnego kandydata).
         if let Err(detail) = validate_document_parse_shape(&body) {
@@ -1060,7 +1060,7 @@ impl BackendClient {
             .into());
         }
 
-        // Kształt poprawny — dopiero teraz sukces circuit-breakera.
+        // Kształt poprawny - dopiero teraz sukces circuit-breakera.
         self.circuit_breaker.record_success();
 
         let markdown = body
@@ -1076,7 +1076,7 @@ impl BackendClient {
         })
     }
 
-    /// Typed surface `Documents` — POST `/v1/infer` do detektorów NVIDIA NIM
+    /// Typed surface `Documents` - POST `/v1/infer` do detektorów NVIDIA NIM
     /// (yolox: page-elements / table-structure / graphic-elements, oraz OCR).
     /// Kontrakt jest NIM-owy, NIE `{model,image,task}`: `model`/`task` służą
     /// WYŁĄCZNIE routingowi (rozdzielenie yolox vs OCR przy parsowaniu), a body
@@ -1090,7 +1090,7 @@ impl BackendClient {
     ///   bounding_box:{points:[{x,y}×4]}}]` → jeden `DocRegion{class:"text",
     ///   ocr_spans}` z bboxem z obwiedni poligonu i `score` z confidence.
     ///
-    /// Reużywa circuit-breakera jak `rerank_request`/`parse_document` — 5xx i
+    /// Reużywa circuit-breakera jak `rerank_request`/`parse_document` - 5xx i
     /// błąd transportu otwierają obwód, 4xx nie.
     pub async fn document_infer(
         &self,
@@ -1156,7 +1156,7 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac document infer response: {}", e),
+                    message: format!("Nie można sparsować document infer response: {}", e),
                     source: Some(e.into()),
                 })?;
 
@@ -1210,7 +1210,7 @@ impl BackendClient {
             .file_name(filename)
             .mime_str(mime)
             .map_err(|e| CoreError::InternalError {
-                message: "Nie mozna utworzyc file part".to_string(),
+                message: "Nie można utworzyć file part".to_string(),
                 source: Some(e.into()),
             })?;
 
@@ -1289,7 +1289,7 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac audio transcription response: {}", e),
+                    message: format!("Nie można sparsować audio transcription response: {}", e),
                     source: Some(e.into()),
                 })?;
 
@@ -1338,7 +1338,7 @@ impl BackendClient {
         if let Some(override_name) = self.config.model_name_override.as_deref() {
             body["model"] = serde_json::Value::String(override_name.to_string());
         }
-        // Typed request-time overrides — TTS wrappery (kyutai-tts,
+        // Typed request-time overrides - TTS wrappery (kyutai-tts,
         // xtts itd.) konsumuja extra fields w body POST do
         // `/v1/audio/speech`.
         self.apply_chat_overrides(&mut body);
@@ -1527,7 +1527,7 @@ impl BackendClient {
             let response_value = response.json::<serde_json::Value>().await.map_err(|e| {
                 CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac vision response: {}", e),
+                    message: format!("Nie można sparsować vision response: {}", e),
                     source: Some(e.into()),
                 }
             })?;
@@ -1539,7 +1539,7 @@ impl BackendClient {
                 .await
                 .map_err(|e| CoreError::BackendError {
                     backend_url: self.url.clone(),
-                    message: format!("Nie mozna sparsowac vision response: {}", e),
+                    message: format!("Nie można sparsować vision response: {}", e),
                     source: Some(e.into()),
                 })?
         };
@@ -1586,7 +1586,7 @@ impl BackendClient {
     /// True gdy klient ma niepusty klucz/token. Wchodzi do endpoint
     /// signature, zeby supervisor reconcile odroznil handle zbudowany bez
     /// credentials (snapshot upsert) od pozadanego z credami pod tym samym
-    /// URL-em — inaczej external provider zostaje na zawsze bez auth.
+    /// URL-em - inaczej external provider zostaje na zawsze bez auth.
     pub fn auth_marker(&self) -> String {
         auth_marker(&self.api_key)
     }
@@ -1617,7 +1617,7 @@ impl BackendClient {
                         .messages
                         .first()
                         .ok_or_else(|| CoreError::InternalError {
-                            message: "Brak wiadomosci w request".to_string(),
+                            message: "Brak wiadomości w request".to_string(),
                             source: None,
                         })?;
 
@@ -1625,7 +1625,7 @@ impl BackendClient {
                 let mut input_content =
                     serde_json::to_value(&first_message.content).map_err(|e| {
                         CoreError::InternalError {
-                            message: format!("Nie mozna serializowac content: {}", e),
+                            message: format!("Nie można serializować content: {}", e),
                             source: Some(e.into()),
                         }
                     })?;
@@ -1675,7 +1675,7 @@ impl BackendClient {
                 // Domyslnie: zwroc request bez zmian (OpenAI format)
                 serde_json::to_value(request).map_err(|e| {
                     CoreError::InternalError {
-                        message: format!("Nie mozna serializowac requestu: {}", e),
+                        message: format!("Nie można serializować requestu: {}", e),
                         source: Some(e.into()),
                     }
                     .into()
@@ -1815,7 +1815,7 @@ mod tests {
         assert!(validate_document_parse_shape(&json!({ "blocks": "x" })).is_err());
     }
 
-    /// Jawnie pusty, ale poprawny wynik (`{"markdown":"","blocks":[]}`) to Ok —
+    /// Jawnie pusty, ale poprawny wynik (`{"markdown":"","blocks":[]}`) to Ok -
     /// odróżniamy go od popsutej odpowiedzi.
     #[test]
     fn explicit_empty_result_is_valid_shape() {

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/vision_llm.rs
-// Opis: VisionNodeAdapter — multimodal LLM (text + image → text). Etap 3b.
+// Opis: VisionNodeAdapter - multimodal LLM (text + image → text). Etap 3b.
 //       Single-image scope (multi-image batch zostaje na cardinality stage).
 //       Image source = inputs[0].envelope.payload (FlowValue::Image). Prompt
 //       z node.config['prompt'] albo ostatniej user message w envelope.context.
@@ -45,7 +45,7 @@ impl VisionNodeAdapter {
             return Ok(m.to_string());
         }
         Err(anyhow!(
-            "vision adapter: no model — node config 'model' nor envelope.meta['model']"
+            "vision adapter: no model - node config 'model' nor envelope.meta['model']"
         ))
     }
 
@@ -166,7 +166,7 @@ impl NodeAdapter for VisionNodeAdapter {
         let model = Self::pick_model(node, envelope)?;
 
         // Compose messages: system_prompts → JEDNA System (ścisłe szablony
-        // czatu dopuszczają dokładnie jedną i przerywają na drugiej — patrz
+        // czatu dopuszczają dokładnie jedną i przerywają na drugiej - patrz
         // `llm.rs::build_messages`); istniejące context.messages PRZED
         // (history); na końcu user multimodal z prompt + image.
         let sections: Vec<&str> = envelope
@@ -187,7 +187,7 @@ impl NodeAdapter for VisionNodeAdapter {
         ]));
 
         let req = LlmRequest {
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
             audio_out: None,
             reasoning_effort: None,
@@ -205,7 +205,7 @@ impl NodeAdapter for VisionNodeAdapter {
             cancel_token: ctx.cancel_token.clone(),
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
-            // Per-call audit correlation (§3.4) — flow_node_id from the node id,
+            // Per-call audit correlation (§3.4) - flow_node_id from the node id,
             // the rest from envelope meta when the harness set it.
             flow_id: envelope
                 .meta

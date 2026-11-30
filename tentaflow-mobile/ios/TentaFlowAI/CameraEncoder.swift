@@ -5,7 +5,7 @@
 //       każda kamera: kafelek MSE + skrzynka klatek dla TentaVision i AI-głębi
 //       (jeden strumień, wielu odbiorców). Addon `phone` rejestruje kamerę.
 //
-//       UWAGA: kamera to jedno urządzenie — gdy ARKit sceneDepth mapuje przez głębię
+//       UWAGA: kamera to jedno urządzenie - gdy ARKit sceneDepth mapuje przez głębię
 //       sprzętową, kamera jest zajęta; ten enkoder uruchamiamy na urządzeniach BEZ
 //       głębi (wtedy obraz zasila kafelek + TentaVision + ścieżkę AI-głębi).
 // =============================================================================

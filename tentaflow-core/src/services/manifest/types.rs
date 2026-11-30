@@ -1,4 +1,4 @@
-// ============ File: types.rs — service manifest TOML deserialisation types ============
+// ============ File: types.rs - service manifest TOML deserialisation types ============
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -47,7 +47,7 @@ pub struct RequiredAsset {
     /// match is deleted and the deploy fails.
     pub sha256: String,
     /// Path inside the source checkout (relative to the repo root) where a
-    /// developer machine already has the file — copied instead of downloaded
+    /// developer machine already has the file - copied instead of downloaded
     /// after the checksum matches.
     #[serde(default)]
     pub repo_path: Option<String>,
@@ -100,16 +100,16 @@ pub struct Engine {
     /// connection Core dialled (meeting bot: STT/flow turns, meeting events).
     /// Core attaches its reverse listener only to such services; any other
     /// service's `open_bi` is never accepted. Today the listener is wired for
-    /// exactly one caller — `MeetingManager` registering `meeting-bot-<id>` —
+    /// exactly one caller - `MeetingManager` registering `meeting-bot-<id>` -
     /// and the sidecar policy in `mesh::inference_proxy` assumes it: an
     /// accepted request must name a meeting the calling service owns.
     #[serde(default)]
     pub reverse_requests: bool,
     /// Tri-state DGX Spark (GB10 Grace Blackwell) gate.
-    /// `Some(true)`  — engine runs ONLY on Spark hosts (e.g. `vllm-spark`).
-    /// `Some(false)` — engine is incompatible with Spark (PyPI wheels target
+    /// `Some(true)`  - engine runs ONLY on Spark hosts (e.g. `vllm-spark`).
+    /// `Some(false)` - engine is incompatible with Spark (PyPI wheels target
     ///                 sm_120, crash on sm_121).
-    /// `None`        — no constraint.
+    /// `None`        - no constraint.
     #[serde(default)]
     pub dgx_spark: Option<bool>,
     /// `Some(true)` when the engine supports multi-node tensor-parallel deploy
@@ -117,7 +117,7 @@ pub struct Engine {
     #[serde(default)]
     pub cluster_capable: Option<bool>,
     /// `Some(true)` for a runtime that exists ONLY to back its own model presets
-    /// (e.g. `vllm-dspark` — a patched image pinned to one checkpoint). The
+    /// (e.g. `vllm-dspark` - a patched image pinned to one checkpoint). The
     /// catalog then hides its engine card and shows only the model tiles;
     /// deploying a preset still resolves this engine normally. Without it such a
     /// runtime shows up under "Engines" named after a model and reads as a
@@ -145,7 +145,7 @@ pub struct Engine {
     /// once every worker joined. "vllm-mp" = vLLM native multi-node
     /// (`--nnodes/--node-rank/--master-addr/--master-port`, headless workers,
     /// worker-first ordering; the head's serve binds the torch TCPStore master
-    /// last) — required by runtimes without Ray, e.g. `vllm-dspark`.
+    /// last) - required by runtimes without Ray, e.g. `vllm-dspark`.
     #[serde(default)]
     pub cluster_launch: Option<String>,
     pub default_port: u16,
@@ -154,7 +154,7 @@ pub struct Engine {
     /// Optional explicit override of the catalog surface vocabulary
     /// (`["chat"]`, `["stt"]`, ...). When `None` the surfaces are
     /// derived from `category` via `Category::default_service_surfaces`.
-    /// An explicit empty list is invalid — use `None` to mean "default".
+    /// An explicit empty list is invalid - use `None` to mean "default".
     #[serde(default)]
     pub service_surfaces: Option<Vec<String>>,
     /// Optional input modality list (`["text", "image", "audio"]`).
@@ -164,7 +164,7 @@ pub struct Engine {
     pub input_modalities: Option<Vec<String>>,
     /// Poziomy rozumowania, ktore ten model przyjmuje (`["low","medium","high"]`,
     /// czasem `xhigh` / `max`). `None` albo pusta lista = model NIE wspiera
-    /// sterowania rozumowaniem — i to jest uczciwa wartosc domyslna, bo wiekszosc
+    /// sterowania rozumowaniem - i to jest uczciwa wartosc domyslna, bo wiekszosc
     /// modeli go nie ma. Swiadomie BEZ domyslnej wartosci per kategoria: zestaw
     /// poziomow jest wlasnoscia konkretnego modelu, nie rodzaju uslugi.
     #[serde(default)]
@@ -176,7 +176,7 @@ pub struct Engine {
     pub output_modalities: Option<Vec<String>>,
     /// Inference backend that actually serves this engine, when it is a shared
     /// runtime rather than a bespoke server. `"vllm"` marks every vLLM-served
-    /// engine — generative LLMs AND the embed/rerank/VL pooling models — so a
+    /// engine - generative LLMs AND the embed/rerank/VL pooling models - so a
     /// single flag (not a hand-maintained id list) drives both the
     /// `--gpu-memory-utilization` injection and the VRAM calculator/slider in the
     /// deploy wizard. `None` = bespoke server (whisper, sherpa, custom HTTP).
@@ -218,7 +218,7 @@ impl Engine {
         is_cuda_vllm_backend(self.backend.as_deref(), &self.id)
     }
 
-    /// True for any vLLM-served engine regardless of accelerator — drives the
+    /// True for any vLLM-served engine regardless of accelerator - drives the
     /// GUI VRAM calculator/slider (Metal included; the calculator is informational
     /// there even though the CUDA memory flag does not apply).
     pub fn is_vllm(&self) -> bool {
@@ -232,7 +232,7 @@ pub(crate) fn is_cuda_vllm_backend(backend: Option<&str>, id: &str) -> bool {
     backend == Some("vllm") && !id.ends_with("-metal")
 }
 
-/// Pojedynczy parametr silnika — wizard renderuje formularz na podstawie
+/// Pojedynczy parametr silnika - wizard renderuje formularz na podstawie
 /// tej listy, auto-tuner zwraca typed wartości z tej samej schemy.
 /// Każdy parametr musi mieć przynajmniej jeden binding (per deploy method).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -255,7 +255,7 @@ pub struct EngineParameter {
     pub bindings: Vec<ParameterBinding>,
 }
 
-/// Typ wartości parametru — determinuje kontrolkę w wizardzie i parsowanie
+/// Typ wartości parametru - determinuje kontrolkę w wizardzie i parsowanie
 /// po stronie backendu.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -263,7 +263,7 @@ pub enum ParameterKind {
     Float,
     Int,
     Bool,
-    /// Wybór z listy — wymaga `options`.
+    /// Wybór z listy - wymaga `options`.
     Enum,
     String,
 }
@@ -280,7 +280,7 @@ pub struct NumRange {
     pub step: Option<f64>,
 }
 
-/// Pojedynczy binding parametru — opisuje JAK wartość trafia do silnika
+/// Pojedynczy binding parametru - opisuje JAK wartość trafia do silnika
 /// dla konkretnej deploy method.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParameterBinding {
@@ -291,7 +291,7 @@ pub struct ParameterBinding {
     pub target: BindingTarget,
 }
 
-/// Deploy method dla bindingu — odpowiada wariantom
+/// Deploy method dla bindingu - odpowiada wariantom
 /// `services_repo::services::DeployMethod`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -438,7 +438,7 @@ impl Category {
 }
 
 impl Engine {
-    /// Czy ten silnik nie ma rejestru modeli — infrastruktura (searxng,
+    /// Czy ten silnik nie ma rejestru modeli - infrastruktura (searxng,
     /// browser-renderer, narzedzia) oraz agenci (np. teams-bot) nie wpisuja
     /// wierszy modeli i nie sciagaja wag z HF. Single source: uzywane zarowno
     /// przy budowie `models_from_manifest` (binary deploy), jak i przy bramce
@@ -454,7 +454,7 @@ impl Engine {
     /// modele z innego zrodla: Ollama z rejestru Ollama (`ollama pull`),
     /// ComfyUI z wlasnego mechanizmu / civitai. Niepusta lista presetow NIE
     /// dowodzi pobierania z HF, wiec sam predykat modelu nie wystarcza do
-    /// bramki `HF_TOKEN` — token nie moze wyciec do kontenera/procesu, ktory
+    /// bramki `HF_TOKEN` - token nie moze wyciec do kontenera/procesu, ktory
     /// nigdy nie odpyta huggingface.co. Single source dla bramki sekretu.
     pub fn uses_own_model_registry(&self) -> bool {
         matches!(self.api, ApiKind::OllamaNative | ApiKind::Comfyui)
@@ -481,7 +481,7 @@ impl Engine {
     }
 
     /// Poziomy rozumowania modelu: preset > silnik > BRAK. Ostatni stopien celowo
-    /// nie ma domyslnej wartosci kategorii — nie zgadujemy, ze model cokolwiek
+    /// nie ma domyslnej wartosci kategorii - nie zgadujemy, ze model cokolwiek
     /// wspiera, bo UI oferowaloby wtedy ustawienie, ktore backend odrzuci.
     pub fn effective_reasoning_levels(&self, preset: Option<&ModelPreset>) -> Vec<String> {
         if let Some(list) = preset.and_then(|p| p.reasoning_levels.as_ref()) {
@@ -704,7 +704,7 @@ impl NativeRuntime {
 pub struct ExternalDeploy {
     pub platforms: Vec<TargetOs>,
     /// Local binary that signals a user-managed daemon is installed (e.g.
-    /// `ollama`). Cloud API providers have no local binary — left empty, which
+    /// `ollama`). Cloud API providers have no local binary - left empty, which
     /// also tells the deploy path to skip binary auto-detection.
     #[serde(default)]
     pub detection_binary: String,
@@ -771,7 +771,7 @@ pub struct ModelPreset {
     pub input_modalities: Option<Vec<String>>,
     /// Poziomy rozumowania, ktore ten model przyjmuje (`["low","medium","high"]`,
     /// czasem `xhigh` / `max`). `None` albo pusta lista = model NIE wspiera
-    /// sterowania rozumowaniem — i to jest uczciwa wartosc domyslna, bo wiekszosc
+    /// sterowania rozumowaniem - i to jest uczciwa wartosc domyslna, bo wiekszosc
     /// modeli go nie ma. Swiadomie BEZ domyslnej wartosci per kategoria: zestaw
     /// poziomow jest wlasnoscia konkretnego modelu, nie rodzaju uslugi.
     #[serde(default)]
@@ -787,7 +787,7 @@ pub struct ModelPreset {
     pub speculator_repo: Option<String>,
     /// Method passed to vLLM `--speculative-config method` field. Common
     /// values: `dflash`, `pflash`, `eagle`, `eagle3`, `medusa`, `mtp`,
-    /// `draft_model`, `ngram`. Tentaflow does not validate the value — it
+    /// `draft_model`, `ngram`. Tentaflow does not validate the value - it
     /// flows through to vLLM unchanged.
     #[serde(default)]
     pub speculator_method: Option<String>,
@@ -802,7 +802,7 @@ pub struct ModelPreset {
     /// obowiazuje kazdego klienta, ktory nie poda swoich wartosci.
     #[serde(default)]
     pub sampling: Option<SamplingDefaults>,
-    /// vLLM-specific provisioning for this preset — self-quantization to NVFP4
+    /// vLLM-specific provisioning for this preset - self-quantization to NVFP4
     /// before serving. Ignored by non-vLLM engines.
     #[serde(default)]
     pub vllm: Option<VllmPreset>,
@@ -821,7 +821,7 @@ pub struct ModelPreset {
     pub quant_variants: Vec<QuantVariant>,
 }
 
-/// Domyslny sampling presetu (`[model_preset.sampling]`). Kazde pole opcjonalne —
+/// Domyslny sampling presetu (`[model_preset.sampling]`). Kazde pole opcjonalne -
 /// wysylamy do silnika tylko te, ktore manifest faktycznie deklaruje.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SamplingDefaults {
@@ -837,7 +837,7 @@ pub struct SamplingDefaults {
 
 impl SamplingDefaults {
     /// JSON dla `--override-generation-config`. `None` gdy blok nie niesie
-    /// zadnej wartosci — pusty obiekt tylko zasmiecalby komende.
+    /// zadnej wartosci - pusty obiekt tylko zasmiecalby komende.
     pub fn to_generation_config_json(&self) -> Option<String> {
         let mut m = serde_json::Map::new();
         if let Some(v) = self.temperature {
@@ -859,7 +859,7 @@ impl SamplingDefaults {
     }
 }
 
-/// Jeden wariant kwantyzacji presetu — kwantyzacja + repo HF pod nia.
+/// Jeden wariant kwantyzacji presetu - kwantyzacja + repo HF pod nia.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuantVariant {
     pub quantization: String,

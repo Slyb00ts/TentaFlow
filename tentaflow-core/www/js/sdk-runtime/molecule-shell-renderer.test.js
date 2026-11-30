@@ -2,7 +2,7 @@
 // File: sdk-runtime/molecule-shell-renderer.test.js
 // Description: Tests for AppShell (0x0006), LoginShell (0x0007),
 // WizardShell (0x000B), EmptyState (0x0003 → <tf-empty-state>),
-// ErrorBoundary (0x0008), WelcomeHero (0x0009) — chunk 3.3f.
+// ErrorBoundary (0x0008), WelcomeHero (0x0009) - chunk 3.3f.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -262,7 +262,7 @@ test('WizardShell renders without steps', () => {
 });
 
 // ============================================================================
-// EmptyState (0x0003) — <tf-empty-state>
+// EmptyState (0x0003) - <tf-empty-state>
 // ============================================================================
 
 test('EmptyState renders <tf-empty-state> with icon slot and heading', () => {

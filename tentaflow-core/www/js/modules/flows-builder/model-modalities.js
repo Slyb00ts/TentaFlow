@@ -3,7 +3,7 @@
 // Description: What each model can actually take in and give back, so the
 //              canvas can dim the ports a chosen model cannot serve.
 //
-//              A port's TYPE never changes — an `image` port carries images
+//              A port's TYPE never changes - an `image` port carries images
 //              whatever model is selected, and the backend validates edges
 //              against that. What changes with the model is whether the port
 //              can be USED, and that is a UI affordance: dimming it stops
@@ -54,7 +54,7 @@ export const ModelModalities = {
       try {
         index = build(await ApiBinary.list('catalogListRequest', { arrayKey: 'entries' }));
       } catch (_) {
-        // No catalog: every port stays enabled. Dimming is help, not a gate —
+        // No catalog: every port stays enabled. Dimming is help, not a gate -
         // guessing "unsupported" from a failed request would block valid work.
         index = new Map();
       }
@@ -64,7 +64,7 @@ export const ModelModalities = {
   },
 
   /// `true` / `false` when the catalog knows the model, `null` when it does
-  /// not — an unknown model must not be treated as incapable.
+  /// not - an unknown model must not be treated as incapable.
   accepts(modelId, modality) {
     const e = index?.get(normalise(modelId));
     if (!e) return null;
@@ -83,7 +83,7 @@ export const ModelModalities = {
 
   /// Poziomy rozumowania modelu w kolejności podanej przez katalog. Pusta lista =
   /// model NIE wspiera sterowania rozumowaniem, więc formularz nie ma czego
-  /// pokazać. `null` = model nieznany katalogowi — tak jak przy modalnościach nie
+  /// pokazać. `null` = model nieznany katalogowi - tak jak przy modalnościach nie
   /// wyciągamy z tego wniosku, że czegoś nie potrafi.
   reasoningLevels(modelId) {
     const e = index?.get(normalise(modelId));
@@ -92,7 +92,7 @@ export const ModelModalities = {
   },
 
   /// Every reasoning level some model of the catalog declares, in the order
-  /// first met — what an agent may ask for when the model is chosen elsewhere.
+  /// first met - what an agent may ask for when the model is chosen elsewhere.
   allReasoningLevels() {
     const seen = [];
     for (const e of index?.values() ?? []) {

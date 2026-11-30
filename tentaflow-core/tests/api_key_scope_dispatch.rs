@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/api_key_scope_dispatch.rs
-// Purpose: Handler-level coverage for plaster 5 — API key creation with explicit
+// Purpose: Handler-level coverage for plaster 5 - API key creation with explicit
 //          scopes (general keys), scope list/set/clear, rotation, admin-only
 //          policy and audit logging. Drives the binary dispatch with an Admin
 //          session and asserts wire responses plus reconciled DB state.
@@ -326,7 +326,7 @@ async fn scope_clear_rejects_invalid_resource() {
     let ctx = admin_ctx(state.clone());
     let uid = create_general_key(&ctx, "svc-badclear", vec![]).await;
 
-    // Clear must validate too — otherwise it would emit a garbage tombstone.
+    // Clear must validate too - otherwise it would emit a garbage tombstone.
     let (resp, is_err) = dispatch(
         &MessageBody::ApiKeyScopeClearRequest {
             key_uid: uid.clone(),
@@ -455,7 +455,7 @@ fn bus_topic(instance_id: &str, org_id: &str, name: &str) -> repository::DbBusTo
 }
 
 /// A topic rule written ahead of its topic would vanish, without an error or
-/// an audit row, when the topic is created — a deny silently turning into the
+/// an audit row, when the topic is created - a deny silently turning into the
 /// default allow. Every path that writes one refuses a topic that does not
 /// exist; clearing needs no topic.
 #[tokio::test]

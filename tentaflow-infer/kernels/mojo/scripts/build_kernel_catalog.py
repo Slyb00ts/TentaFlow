@@ -32,7 +32,7 @@ RENAME_EXCHANGE = 2
 # Część kerneli istnieje TYLKO na jednej rodzinie kart: `mma`/`ldmatrix` to
 # NVIDIA, WMMA to RDNA3+, FP8 to Ada+ i RDNA4+. Bez jawnej deklaracji jedynym
 # sposobem wyrażenia tego było „nie kompiluje się", co miesza dwie zupełnie
-# różne rzeczy — kernel NIE DLA TEJ KARTY z kernelem, który powinien działać, a
+# różne rzeczy - kernel NIE DLA TEJ KARTY z kernelem, który powinien działać, a
 # nie działa. Pierwsze jest projektem, drugie usterką.
 #
 # Deklaracja stoi przy rejestracji kernela w katalogu:
@@ -44,7 +44,7 @@ RENAME_EXCHANGE = 2
 #
 # Gramatyka: lista rozdzielona przecinkami, człon to `vendor` albo
 # `vendor:arch` z opcjonalnym `+` (ta architektura i nowsze). Brak komentarza
-# znaczy PRZENOŚNY — kernel musi się zbudować wszędzie.
+# znaczy PRZENOŚNY - kernel musi się zbudować wszędzie.
 SCOPE_MARKER = "# arch:"
 
 
@@ -56,7 +56,7 @@ def parse_arch(arch):
     ostatnie cyfry: gfx1030 i gfx1036 to to samo RDNA2, a gfx1100 to RDNA3.
     Skrócona forma `gfx11` NAZYWA POKOLENIE i tak jest tu przyjmowana.
 
-    Świadomie NIE obsługujemy tu nazw CDNA (`gfx90a`, `gfx942`) — mają inny
+    Świadomie NIE obsługujemy tu nazw CDNA (`gfx90a`, `gfx942`) - mają inny
     schemat numeracji, nie ma na czym tego sprawdzić, a zgadnięta reguła
     porządkowałaby karty źle i cicho.
     """
@@ -220,7 +220,7 @@ def entry_from_ptx(text, artifact):
 
 
 # Sufit rejestrow na kernel. `ptxas` domyslnie optymalizuje ILP kosztem
-# zajetosci, wiec potrafi wziac wiecej rejestrow, niz potrzebuje — a przy
+# zajetosci, wiec potrafi wziac wiecej rejestrow, niz potrzebuje - a przy
 # 128 watkach na blok kazde 22528 rejestrow to jeden blok mniej na SM.
 #
 # Wpis wolno dodac TYLKO po sprawdzeniu, ze `ptxas --verbose` nie raportuje ani
@@ -261,7 +261,7 @@ def with_max_registers(text, artifact):
 # rejestrow multiprocesora (65536) daje 64 rejestry na watek i kazda zmiana,
 # ktora wezmie 65, konczy sie `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES` W CZASIE
 # DZIALANIA, bo build przechodzi bez slowa. `.maxntid` przekazuje ta liczbe
-# asemblerowi, wiec sam celuje w limit — i wywala sie glosno, gdyby launcher
+# asemblerowi, wiec sam celuje w limit - i wywala sie glosno, gdyby launcher
 # zamowil kiedys szerszy blok, niz kernel deklaruje.
 PTX_BLOCK_THREADS = {
     # 8 x 4 osnowy. Bez tej deklaracji kernel wychodzil na 64 rejestry
@@ -327,7 +327,7 @@ def entry_from_amdgcn(text, artifact):
 
 # PUŁAPKA gfx11+: LLVM w Mojo zapisuje `.amdhsa_inst_pref_size` jako WYRAŻENIE
 # `instprefsize(.Lfunc_end - kernel)`, którego parser asemblera w ROCm jeszcze nie
-# zna — zrzut nie przechodzi przez własny asembler AMD. Wartość liczymy sami, bo
+# zna - zrzut nie przechodzi przez własny asembler AMD. Wartość liczymy sami, bo
 # to zwykłe pole deskryptora: rozmiar kodu w liniach I-cache, przycięty do
 # szerokości pola. Formuła i stałe za `AMDGPUMCExpr::evaluateInstPrefSize` oraz
 # `getInstCacheLineSize` (gfx11/gfx12 = 128 B, pole 6-bitowe).
@@ -362,7 +362,7 @@ def amdgcn_features(arch):
 # Pary VOPD (`v_dual_*` :: `v_dual_*`) wykonuja dwie operacje w jednym slocie.
 # Sprzet wymaga, zeby odpowiadajace sobie zrodla obu polowek lezaly w ROZNYCH
 # bankach rejestrow (bank = numer % 4), a Mojo dla gfx12 emituje pary, ktore ten
-# warunek lamia — asembler odrzuca wtedy WLASNE wyjscie kompilatora:
+# warunek lamia - asembler odrzuca wtedy WLASNE wyjscie kompilatora:
 #   v_dual_add_f32 v3, -1.0, v2 :: v_dual_add_f32 v2, 1.0, v2
 #                                    -> src1 operands must use different VGPR banks
 # Rozdzielamy takie pary na dwie zwykle instrukcje. Semantyka VOPD to „obie
@@ -601,7 +601,7 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
                         # ktory sie nie kompiluje, jest zapisywany na liste i
                         # pomijany. Publikowany katalog jest wtedy niepelny, a
                         # brakujacy kernel zglasza sie dopiero przy uruchomieniu
-                        # ('kernel not loaded') — to jedyny tryb, w ktorym to
+                        # ('kernel not loaded') - to jedyny tryb, w ktorym to
                         # dopuszczamy, bo architektura jest w trakcie portu.
                         if partial:
                             symbol, artifact = items[0]
@@ -617,14 +617,14 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
                     print(f"dziele jednostke {module} ({len(items)} kerneli)")
                     continue
                 # PUŁAPKA: `inlined_assembly` z treścią PTX na architekturze
-                # innej niż NVIDIA NIE przerywa builda — kompilator zgłasza
+                # innej niż NVIDIA NIE przerywa builda - kompilator zgłasza
                 # tylko `unknown asm constraint`, a kernel powstaje z CICHO
                 # pominiętą instrukcją i liczy śmieci. Traktujemy ten komunikat
                 # jak błąd, bo inaczej wychodzi dopiero na wyniku modelu.
                 if partial and SILENT_ASM_MARKER in (result.stderr or ""):
                     raise RuntimeError(
                         f"jednostka {module} zawiera inline asm niezgodny z "
-                        f"architekturą (\"{SILENT_ASM_MARKER}\") — kernel "
+                        f"architekturą (\"{SILENT_ASM_MARKER}\") - kernel "
                         "powstalby z pominieta instrukcja"
                     )
                 dumped = sorted(temporary_path.glob("*.ptx")) + sorted(
@@ -637,7 +637,7 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
                 # Mangling Mojo nie koduje parametrow comptime, wiec dwie
                 # specjalizacje tej samej funkcji potrafia dostac ten sam symbol.
                 # Kompilator deduplikuje je wtedy w obrebie jednostki i DWA
-                # artefakty dostaja TO SAMO cialo — kernel liczy wtedy cicho co
+                # artefakty dostaja TO SAMO cialo - kernel liczy wtedy cicho co
                 # innego, niz nazwa obiecuje. Tego nie wolno przepuscic.
                 seen_bodies = {}
                 for dump_path in dumped:
@@ -646,7 +646,7 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
                     twin = seen_bodies.get(body)
                     if twin is not None:
                         raise RuntimeError(
-                            f"artefakty {twin} i {artifact} maja identyczne cialo — "
+                            f"artefakty {twin} i {artifact} maja identyczne cialo - "
                             "kolizja symboli manglingu; nadaj specjalizacjom osobne "
                             "definicje zamiast aliasow comptime"
                         )
@@ -677,7 +677,7 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
                         writer = lambda target, text=text: target.write_text(text)
                     # Zasięg odsiał kernele na podstawie architektury WYKRYTEJ
                     # przed kompilacją. Gdyby kompilator celował gdzie indziej,
-                    # zbudowałby się zestaw dla innej karty niż deklarowany —
+                    # zbudowałby się zestaw dla innej karty niż deklarowany -
                     # cicho i z poprawnym manifestem.
                     if arch != expected_arch:
                         raise RuntimeError(
@@ -709,7 +709,7 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
         # Tryb przyrostowy: dobudowane kernele wchodza do JUZ opublikowanego
         # katalogu. Pelny przebieg to ~55 minut na 512 kerneli, wiec dodanie
         # jednego nie moze kosztowac tyle samo. Reszte artefaktow kopiujemy do
-        # stagingu, zeby publikacja pozostala atomowa — katalog nigdy nie jest
+        # stagingu, zeby publikacja pozostala atomowa - katalog nigdy nie jest
         # w stanie posrednim.
         if os.environ.get("FORGE_KERNEL_BUILD_ONLY", "").strip():
             previous = OUTPUT_ROOT / manifest["arch"]
@@ -722,7 +722,7 @@ def compile_catalog(kernels, portable_nvfp4, expected_arch):
             if base["arch"] != manifest["arch"]:
                 raise RuntimeError("architektura katalogu nie zgadza sie z buildem")
             # Poprzedni zestaw przechodzi w calosci. Katalog NIE jest jedynym
-            # zrodlem artefaktow — czesc buduja osobne skrypty (`build_*.mojo`),
+            # zrodlem artefaktow - czesc buduja osobne skrypty (`build_*.mojo`),
             # wiec usuwanie tego, czego ten parser nie zna, skasowaloby dzialajace
             # kernele. Zmiana nazwy albo usuniecie kernela to swiadoma operacja
             # recznaa, nie efekt uboczny dobudowy.
@@ -784,7 +784,7 @@ def main() raises:
 def detect_arch():
     """Nazwa architektury lokalnego akceleratora, ZANIM cokolwiek się zbuduje.
 
-    Zasięg musi odsiać kernele przed kompilacją, a nie po niej — inaczej
+    Zasięg musi odsiać kernele przed kompilacją, a nie po niej - inaczej
     „nie dla tej karty" byłoby nie do odróżnienia od błędu kompilacji, czyli
     wróciłby dokładnie ten problem, który zasięg rozwiązuje.
     """

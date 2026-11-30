@@ -1,4 +1,4 @@
-// ===== File: vllm_recipes.rs — vendored vLLM deployment recipes (offline-first) =====
+// ===== File: vllm_recipes.rs - vendored vLLM deployment recipes (offline-first) =====
 //
 // Mirrors the expert launch flags + env vars that https://recipes.vllm.ai serves
 // per model. The rendered JSON is vendored into `vllm-recipes/recipes.json.gz`
@@ -90,7 +90,7 @@ pub struct RecipeEntry {
 
 /// Upstream puts a status string where an override object belongs now and then
 /// (`"dgx_spark_gb10": "verified"`). Such a value is not an override, and one of
-/// them must not cost the recipe — let alone the whole snapshot — its flags.
+/// them must not cost the recipe - let alone the whole snapshot - its flags.
 fn object_overrides<'de, D>(deserializer: D) -> Result<HashMap<String, HwOverride>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -285,7 +285,7 @@ pub fn resolve_embedded(model_repo: &str) -> Option<(RecipeEntry, RecipeMatch)> 
 /// Parser names follow what recipes.vllm.ai publishes for the family: Qwen3.5+
 /// use the XML tool format (`qwen3_coder`), older Qwen3/Qwen3-Next/Qwen3-VL
 /// speak hermes JSON. Multimodal Qwen3.5+ also get the data-parallel vision
-/// encoder like the upstream 27B recipe. Gemma stays out on purpose — the
+/// encoder like the upstream 27B recipe. Gemma stays out on purpose - the
 /// gemma-4 flags are applied by the caller for the whole family.
 pub fn resolve_for_architecture(
     architectures: &[String],
@@ -375,7 +375,7 @@ pub fn resolve_for_architecture(
 
 /// Fetch a fresh recipe straight from recipes.vllm.ai for a single model. Two
 /// requests (index for the case-correct path, then the recipe). Returns None on
-/// any network/parse error — callers fall back to `resolve_embedded`.
+/// any network/parse error - callers fall back to `resolve_embedded`.
 pub async fn fetch_live(client: &reqwest::Client, model_repo: &str) -> Option<RecipeEntry> {
     #[derive(Deserialize)]
     struct IndexEntry {
@@ -456,7 +456,7 @@ fn strip_serve_prefix(argv: Vec<String>) -> Vec<String> {
 /// In vLLM a tool-call parser without `--enable-auto-tool-choice` is inert: the
 /// server keeps the OpenAI `tools` field but never routes a generation through
 /// the parser, so it answers with prose and NEVER emits `tool_calls`. Nothing
-/// logs a complaint — an agent simply looks like a model that will not use its
+/// logs a complaint - an agent simply looks like a model that will not use its
 /// tools.
 ///
 /// The pairing is mechanical, so it is repaired rather than reported: a recipe
@@ -476,7 +476,7 @@ fn normalise_tool_flags(argv: &mut Vec<String>) {
 /// A deploy that silently cannot call tools is the worst failure mode we have:
 /// every agent on that model degrades to a chatbot and the logs stay clean.
 /// This is what the deploy path warns on (`handlers.rs`), and it is deliberately
-/// a diagnosis rather than a repair — the right parser depends on the model
+/// a diagnosis rather than a repair - the right parser depends on the model
 /// family (`hermes`, `qwen3_coder`, `qwen3_xml`, `deepseek_v3`…) and guessing it
 /// wrong is worse than saying nothing works.
 pub fn tool_calling_gap(argv: &[String]) -> Option<&'static str> {
@@ -518,7 +518,7 @@ pub fn build_args(
             "--chat-template" => {
                 let val = raw.get(i + 1).map(String::as_str).unwrap_or("");
                 // Repo-relative example templates ship with the vLLM source, not
-                // our bundle — keep only absolute/explicit template paths.
+                // our bundle - keep only absolute/explicit template paths.
                 if val.starts_with("examples/") || val.ends_with(".jinja") {
                     i += 2;
                     continue;
@@ -589,7 +589,7 @@ mod tests {
     }
 
     /// A parser without auto-tool-choice is inert in vLLM, so the pair is
-    /// repaired on the way out of `build_args` — the upstream snapshot ships at
+    /// repaired on the way out of `build_args` - the upstream snapshot ships at
     /// least one recipe like that (`xiaomimimo/mimo-v2-flash`) and regenerating
     /// it would bring the gap back.
     #[test]

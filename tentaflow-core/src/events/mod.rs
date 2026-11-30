@@ -1,4 +1,4 @@
-// ===== File: events/mod.rs — the run event log (§2 of DOKONCZENIE_RAG_I_ZDARZENIA) =====
+// ===== File: events/mod.rs - the run event log (§2 of DOKONCZENIE_RAG_I_ZDARZENIA) =====
 //
 // The store behind the Events browser: one SQLite file per node holding the
 // timeline every run leaves behind, the writer that keeps it honest, the audit
@@ -6,7 +6,7 @@
 // it and how it went, from ONE table so the browser can ask across origins.
 //
 // The store is `store` + `db`; `progress_log` is what fills it, by subscribing
-// to the flow engine's progress broadcast (§2.6) and translating it — no new
+// to the flow engine's progress broadcast (§2.6) and translating it - no new
 // instrumentation anywhere, every timing a difference between two rows
 // (invariant 5). `metrics` reads those differences back out (§2.7). `browse` is
 // the cross-run query the Events browser (§2.10) reads through
@@ -37,8 +37,8 @@ pub use store::{
 /// the audit-outbox delivery loop and the retention sweep.
 ///
 /// Starting them here is the point. The same two mechanisms exist in
-/// `code_studio` — `audit_outbox::spawn_delivery_loop`,
-/// `workspace_db::spawn_idle_sweeper` and `workspace_db::checkpoint_all` — and
+/// `code_studio` - `audit_outbox::spawn_delivery_loop`,
+/// `workspace_db::spawn_idle_sweeper` and `workspace_db::checkpoint_all` - and
 /// none of them has a caller anywhere in the tree, so that outbox has never
 /// been drained. One call site, both loops, no way to wire half of it.
 ///

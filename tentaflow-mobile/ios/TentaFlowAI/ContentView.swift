@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ContentView.swift
-// Opis: Glowny widok iOS — WKWebView ladujacy dashboard z lokalnego HTTPS serwera.
+// Opis: Glowny widok iOS - WKWebView ladujacy dashboard z lokalnego HTTPS serwera.
 //       Rust core (serwer + mesh + inference) dziala w tle.
 // =============================================================================
 
@@ -55,12 +55,12 @@ struct TentaFlowWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
 
-        // Wspoldzielony process pool — reuzywa procesy WebKit prewarm w
+        // Wspoldzielony process pool - reuzywa procesy WebKit prewarm w
         // AppDelegate.didFinishLaunching. Bez tego kazdy WKWebView spawnuje
         // swoje GPU/WebContent/Networking procesy (4.5s kazdy).
         config.processPool = AppDelegate.sharedProcessPool
 
-        // Wylacz cache WKWebView — pliki statyczne sa wkompilowane w binarke
+        // Wylacz cache WKWebView - pliki statyczne sa wkompilowane w binarke
         // i musza byc ladowane z serwera zawsze na swiezo po aktualizacji
         config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
 
@@ -77,7 +77,7 @@ struct TentaFlowWebView: UIViewRepresentable {
         webView.backgroundColor = .black
         webView.scrollView.contentInsetAdjustmentBehavior = .never
 
-        // Zapamietaj instancje w Coordinator — potrzebna przy wake zeby
+        // Zapamietaj instancje w Coordinator - potrzebna przy wake zeby
         // zrobic webView.reload() z handlera tentaflowForegrounded.
         context.coordinator.managedWebView = webView
 
@@ -96,7 +96,7 @@ struct TentaFlowWebView: UIViewRepresentable {
         let parent: TentaFlowWebView
         private var attempts = 0
 
-        /// Referencja na realny WKWebView — potrzebna przy wake zeby wykonac
+        /// Referencja na realny WKWebView - potrzebna przy wake zeby wykonac
         /// reload(). Weak zeby nie zatrzymywac view w pamieci po deinit.
         weak var managedWebView: WKWebView?
 
@@ -104,7 +104,7 @@ struct TentaFlowWebView: UIViewRepresentable {
             self.parent = parent
             super.init()
 
-            // Subskrybuj event z AppDelegate — emitowany w applicationWillEnterForeground.
+            // Subskrybuj event z AppDelegate - emitowany w applicationWillEnterForeground.
             NotificationCenter.default.addObserver(
                 self,
                 selector: #selector(handleForegrounded(_:)),
@@ -120,7 +120,7 @@ struct TentaFlowWebView: UIViewRepresentable {
         @objc private func handleForegrounded(_ note: Notification) {
             guard let webView = managedWebView else { return }
             let elapsed = (note.userInfo?["elapsed"] as? TimeInterval) ?? -1
-            NSLog("[TentaFlow] foreground resume — sprawdzam serwer (suspend \(String(format: "%.1f", elapsed))s)")
+            NSLog("[TentaFlow] foreground resume - sprawdzam serwer (suspend \(String(format: "%.1f", elapsed))s)")
             refreshAfterResume(webView: webView)
         }
 
@@ -143,7 +143,7 @@ struct TentaFlowWebView: UIViewRepresentable {
                     }
                 } else {
                     let desc = error?.localizedDescription ?? "brak odpowiedzi"
-                    NSLog("[TentaFlow] resume: serwer martwy (\(desc)) — pollServer")
+                    NSLog("[TentaFlow] resume: serwer martwy (\(desc)) - pollServer")
                     DispatchQueue.main.async {
                         self.attempts = 0
                         self.parent.isLoading = true
@@ -156,7 +156,7 @@ struct TentaFlowWebView: UIViewRepresentable {
             task.resume()
         }
 
-        // iOS 15+ — WKWebView kieruje wszystkie prosby o kamere/mikrofon do
+        // iOS 15+ - WKWebView kieruje wszystkie prosby o kamere/mikrofon do
         // WKUIDelegate. Bez tej metody getUserMedia() dostaje NotAllowedError,
         // nawet z NSCameraUsageDescription w Info.plist. Grantujemy bezwarunkowo,
         // bo strona jest serwowana z localhost w naszej wlasnej binarce.
@@ -193,7 +193,7 @@ struct TentaFlowWebView: UIViewRepresentable {
                 guard let self = self else { return }
 
                 if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode > 0 {
-                    // Serwer odpowiada — laduj strone w WKWebView
+                    // Serwer odpowiada - laduj strone w WKWebView
                     DispatchQueue.main.async {
                         self.parent.statusText = "Ladowanie dashboardu..."
                         var request = URLRequest(url: url)
@@ -201,7 +201,7 @@ struct TentaFlowWebView: UIViewRepresentable {
                         webView.load(request)
                     }
                 } else {
-                    // Serwer jeszcze nie gotowy — ponow po 1.5s
+                    // Serwer jeszcze nie gotowy - ponow po 1.5s
                     let errorDesc = error?.localizedDescription ?? "brak odpowiedzi"
                     print("[TentaFlow] Serwer niedostepny (proba \(attempt)): \(errorDesc)")
 
@@ -259,7 +259,7 @@ struct TentaFlowWebView: UIViewRepresentable {
             }
         }
 
-        // Przy bledzie — sprobuj ponownie
+        // Przy bledzie - sprobuj ponownie
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             print("[TentaFlow] WKWebView didFail: \(error.localizedDescription)")
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
@@ -275,12 +275,12 @@ struct TentaFlowWebView: UIViewRepresentable {
         }
 
         /// iOS jettisonuje proces WebContent WKWebView po suspendzie albo pod
-        /// presja pamieci — strona robi sie biala i NIC nie przeladuje sie samo,
+        /// presja pamieci - strona robi sie biala i NIC nie przeladuje sie samo,
         /// bo nie leci zaden navigation event (proces po prostu zniknal). Bez
         /// tego handlera jedynym wyjsciem byl twardy restart apki. Respawnujemy
         /// proces przez pollServer (czeka az serwer odpowie i robi webView.load).
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-            NSLog("[TentaFlow] WebContent proces zabity (suspend/pamiec) — odtwarzam polaczenie")
+            NSLog("[TentaFlow] WebContent proces zabity (suspend/pamiec) - odtwarzam polaczenie")
             DispatchQueue.main.async {
                 self.parent.isLoading = true
                 self.parent.statusText = "Odnawianie polaczenia..."

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/clock.rs
-// Opis: Clock trait — testowalna abstrakcja czasu. Adapter który potrzebuje
+// Opis: Clock trait - testowalna abstrakcja czasu. Adapter który potrzebuje
 //       timestamp używa ctx.clock zamiast chrono::Utc::now bezpośrednio.
 // =============================================================================
 

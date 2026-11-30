@@ -1,4 +1,4 @@
-// ===== File: verification_tests.rs — test and critic verification of Service steps: stage, sink, planner and restart =====
+// ===== File: verification_tests.rs - test and critic verification of Service steps: stage, sink, planner and restart =====
 
 use std::collections::BTreeMap;
 use std::time::Duration;

@@ -1,9 +1,9 @@
-// ===== File: tentaquant/circuit.rs — the OpenQASM 3 front end of tier T1 =====
+// ===== File: tentaquant/circuit.rs - the OpenQASM 3 front end of tier T1 =====
 //
 // Validation, export and the simulation itself all start here, and all three
 // run the SAME crate the browser runs (`tentaflow-quantum`, compiled natively
 // for Core and to wasm32 for the editor). That is the point of plan §4.1: one
-// artefact, one front end, one set of numbers — a circuit rejected in the
+// artefact, one front end, one set of numbers - a circuit rejected in the
 // editor is rejected here with the same message and the same line.
 //
 // Capacity is decided BEFORE anything is allocated (plan §4.2): a circuit over
@@ -71,7 +71,7 @@ pub fn capacity_diagnostic(qubits: u32, max_qubits: u32) -> CircuitDiagnostic {
         kind: "capacity".to_string(),
         message: format!(
             "circuit needs {qubits} qubits, this laboratory allows at most {max_qubits} on the \
-             Core tier (T1); the tiers that could take it — T2 (Python) and T3 (GPU) — are not \
+             Core tier (T1); the tiers that could take it - T2 (Python) and T3 (GPU) - are not \
              available in this laboratory yet"
         ),
         line: None,
@@ -134,12 +134,12 @@ pub const MAX_CORE_QUBITS: u32 = DEFAULT_MAX_QUBITS as u32;
 
 /// Whether this run records its evolution (plan §13.6).
 ///
-/// The wire field is three-valued. An explicit choice is obeyed at any size —
+/// The wire field is three-valued. An explicit choice is obeyed at any size -
 /// that is what "record evolution" is for. "Not decided" follows the plan's two
 /// rules at once: a keyframe is one pass over the state per gate, so it is the
 /// default up to [`KEYFRAME_DEFAULT_QUBITS`] and an opt-in above it; and a
 /// keyframe needs amplitudes, so a Clifford circuit that `auto` would answer on
-/// the tableau — no state vector allocated at all (§6.1) — is not silently
+/// the tableau - no state vector allocated at all (§6.1) - is not silently
 /// moved onto the state-vector engine to produce an animation nobody asked for.
 pub fn records_evolution(options: &SimulateOptions, num_qubits: u32, is_clifford: bool) -> bool {
     if let Some(choice) = options.record_evolution {
@@ -247,13 +247,13 @@ pub fn state_json_bytes(num_qubits: u32) -> u64 {
 
 /// Bytes a full amplitude read-back occupies. It is always `Complex64`,
 /// whatever the simulator's own precision is, and it lives NEXT TO the
-/// simulator's state — so a run that stores its state peaks at both.
+/// simulator's state - so a run that stores its state peaks at both.
 pub fn read_back_bytes(num_qubits: u32) -> u64 {
     (std::mem::size_of::<num_complex::Complex64>() as u64)
         .saturating_mul(1u64 << num_qubits.min(63))
 }
 
-/// Bytes one state vector of this circuit occupies — the `memory` figure of
+/// Bytes one state vector of this circuit occupies - the `memory` figure of
 /// `runs.metrics_json` and the number plan §4.2 tabulates.
 pub fn state_bytes(num_qubits: u32, precision: Precision) -> u64 {
     let per_amplitude: u64 = match precision {
@@ -338,7 +338,7 @@ mod tests {
 
     /// The storage ceiling of §18 decision 9 has to be measured on the artifact
     /// that is WRITTEN. At 22 qubits the amplitudes occupy exactly 64 MiB in
-    /// memory — inside the limit — while their JSON is several times that, so a
+    /// memory - inside the limit - while their JSON is several times that, so a
     /// ceiling applied to the in-memory size would have stored it.
     #[test]
     fn the_state_ceiling_is_measured_on_the_stored_json() {

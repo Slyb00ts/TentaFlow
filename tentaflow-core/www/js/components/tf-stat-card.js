@@ -14,7 +14,7 @@ const ACCENT_CLASSES = new Set(['success', 'danger', 'warning', 'info']);
 const DELTA_TYPES = new Set(['up', 'down', 'warn', 'neutral']);
 const SIZE_CLASSES = new Set(['sm', 'md', 'lg']);
 
-// A neutral delta is plain context ("3 suites"), so it gets no glyph — the dash
+// A neutral delta is plain context ("3 suites"), so it gets no glyph - the dash
 // only added noise in front of every such line.
 const DELTA_ARROWS = { up: '↑', down: '↓', warn: '⚠', neutral: '' };
 
@@ -84,7 +84,7 @@ class TfStatCard extends HTMLElement {
       : '';
 
     if (SIZE_CLASSES.has(size)) {
-      // Compact stat variant — plain label + value row, no card chrome.
+      // Compact stat variant - plain label + value row, no card chrome.
       this._root.className = `tf-stat tf-stat--size-${size}`;
       const suffixHtml = suffix ? `<span class="suffix">${suffix}</span>` : '';
       this._main.innerHTML =

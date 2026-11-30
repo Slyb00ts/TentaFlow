@@ -4,8 +4,8 @@
 //! unit without positions get a row of their own); `columns` lists the
 //! columns, Polish and English. An import is always tried first: `run` with
 //! `commit == false` executes every operation the file asks for in a
-//! transaction it then drops, so the report — counts, per-row outcomes, errors
-//! with row numbers, the resulting tree — is what an apply would produce.
+//! transaction it then drops, so the report - counts, per-row outcomes, errors
+//! with row numbers, the resulting tree - is what an apply would produce.
 //! Apply is the same run, kept only when the file has no error.
 //!
 //! Modes. `Upsert` (the default) makes what the file says true and touches
@@ -17,7 +17,7 @@
 //! Provenance. The structure keeps no per-field source (the plan's
 //! `org_field_provenance` table is a later phase), so `import` is recorded
 //! in the audit trail: ONE entry per apply (`org.structure.import`, source
-//! `import`, the counts and the operations as `[action, target]`) — an entry
+//! `import`, the counts and the operations as `[action, target]`) - an entry
 //! per operation would cost a hash-chain row each and hold the write
 //! connection for thousands of them. The finishing step (sync captures,
 //! projection, audit) runs for a dry run too, in the transaction it drops.
@@ -99,7 +99,7 @@ pub struct Resolution {
     pub row: u32,
     pub action: ResolutionAction,
     /// For `UseSuggestedLogin`: the login the administrator was shown. It
-    /// must still be the suggestion, or the decision is refused — the file or
+    /// must still be the suggestion, or the decision is refused - the file or
     /// the accounts changed since.
     pub login: Option<String>,
 }

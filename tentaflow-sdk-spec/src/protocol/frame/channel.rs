@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/channel.rs — channel + kind discriminators (UFP/2 §4)
+// File: protocol/frame/channel.rs - channel + kind discriminators (UFP/2 §4)
 // Purpose: u8 channel + u16 kind newtypes with per-channel kind range
 // validation. Channels group related message types for routing, ACL, and
 // rate-limit policies; kind is the per-channel message type.
@@ -12,7 +12,7 @@ use minicbor::{Decode, Decoder, Encode, Encoder};
 pub struct Channel(pub u8);
 
 /// Per-channel message kind discriminator. The valid range depends on the
-/// channel — see `channels::valid_kind_range`.
+/// channel - see `channels::valid_kind_range`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Kind(pub u16);
 
@@ -66,7 +66,7 @@ pub mod channels {
     pub const FRAME_BLOB: Channel = Channel(0x09);
 
     /// Inclusive valid kind range for a known channel. Returns `None` for
-    /// unallocated channels (0x0A..=0xFF) — validator (4c1g) treats `None`
+    /// unallocated channels (0x0A..=0xFF) - validator (4c1g) treats `None`
     /// as `UnknownChannel` per §11 error code 0x0003.
     ///
     /// This table is the SINGLE SOURCE OF TRUTH for which kinds may arrive as a
@@ -74,7 +74,7 @@ pub mod channels {
     /// kind outside its channel's range is dropped as `UnknownKind` and no
     /// handler ever sees the frame. So a new mesh message that travels as a
     /// UFP/2 unicast envelope MUST be allocated INSIDE `0x04`'s bound, in a free
-    /// slot (the band is dense but has gaps — e.g. `0x28` and `0x29`). Do not
+    /// slot (the band is dense but has gaps - e.g. `0x28` and `0x29`). Do not
     /// widen the bound to fit a new value: the Mesh bound is also what keeps the
     /// raw bi-stream discriminators (`tentaflow_protocol::mesh::
     /// MESH_MSG_CAMERA_STREAM_SUBSCRIBE` 0x52, `MESH_MSG_LIDAR_STREAM_SUBSCRIBE`
@@ -99,7 +99,7 @@ pub mod channels {
         valid_kind_range(c).is_some()
     }
 
-    /// `Control / Hello` kind — the only `(channel, kind)` pair where
+    /// `Control / Hello` kind - the only `(channel, kind)` pair where
     /// `auth.kind = Anonymous` is permitted (§11.3 + §5 handshake bootstrap).
     pub const KIND_CONTROL_HELLO: super::Kind = super::Kind(0x0001);
 }

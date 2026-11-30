@@ -1,4 +1,4 @@
-// ===== File: processes/expression_translate.rs — JUEL/FEEL to CEL translator for the Camunda import =====
+// ===== File: processes/expression_translate.rs - JUEL/FEEL to CEL translator for the Camunda import =====
 //
 // Pure text-to-text translation: a hand-written lexer, a recursive-descent
 // parser over a small closed subset of each language, and a CEL generator.

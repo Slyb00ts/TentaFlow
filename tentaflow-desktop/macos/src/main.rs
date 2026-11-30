@@ -11,12 +11,12 @@ mod mlx_swift_init;
 
 fn main() -> anyhow::Result<()> {
     // Bootstrap Swift MLX bridge zanim core wystartuje silniki inferencji.
-    // Bledy logujemy, ale nie zatrzymujemy startu — fallback na inne backendy.
+    // Bledy logujemy, ale nie zatrzymujemy startu - fallback na inne backendy.
     #[cfg(all(target_os = "macos", feature = "mlx-swift-bridge"))]
     {
         if let Err(e) = mlx_swift_init::init() {
             tracing::warn!(
-                "[mlx-swift] Bootstrap nieudany — kontynuuje bez Swift MLX: {:#}",
+                "[mlx-swift] Bootstrap nieudany - kontynuuje bez Swift MLX: {:#}",
                 e
             );
         }

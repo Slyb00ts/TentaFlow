@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: metrics/mod.rs
-// Opis: Glowna struktura metryk — thread-safe, lock-free countery atomowe.
+// Opis: Glowna struktura metryk - thread-safe, lock-free countery atomowe.
 //       Zbiera statystyki requestow, tokenow i serwisow.
 // =============================================================================
 

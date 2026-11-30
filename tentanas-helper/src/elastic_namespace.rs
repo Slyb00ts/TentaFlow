@@ -998,7 +998,7 @@ mod linux {
     ///
     /// `Ok(false)` ONLY for a `/proc` entry the kernel says is not there.
     /// Every other error is returned, because an unreadable `/proc` is not
-    /// evidence that a process has ended — and a caller about to report a
+    /// evidence that a process has ended - and a caller about to report a
     /// namespace released on the strength of it would be reporting a guess.
     fn process_present(pid: u32) -> Result<bool, String> {
         match std::fs::metadata(format!("/proc/{pid}")) {
@@ -1010,7 +1010,7 @@ mod linux {
 
     /// The mount namespace one `/proc` entry is in.
     ///
-    /// `Ok(None)` ONLY for an entry the kernel says is not there — a process
+    /// `Ok(None)` ONLY for an entry the kernel says is not there - a process
     /// that exited between the listing and this read, which is not a member of
     /// anything. Everything else is returned, including a permission error:
     /// the executor runs as root (`execute` refuses otherwise), so a link it
@@ -1029,7 +1029,7 @@ mod linux {
     /// The decision is separated from the walk so a test can pin the property
     /// that matters and could not otherwise be reached: ONE unreadable entry
     /// makes the whole answer a refusal. "No member" may only be concluded
-    /// from a complete reading — a partial one that answered `false` would
+    /// from a complete reading - a partial one that answered `false` would
     /// report branches released on the strength of the processes it happened
     /// to be able to see.
     fn namespace_held(
@@ -1052,7 +1052,7 @@ mod linux {
     /// so a host `mountinfo` that does not list them says nothing whatever
     /// about whether they are mounted. A mount namespace exists exactly as
     /// long as it has a member and the kernel frees its mounts with it, so
-    /// "no member" IS "no branch mounts" — and the kernel offers no lookup
+    /// "no member" IS "no branch mounts" - and the kernel offers no lookup
     /// from an nsfs inode back to its namespace, which is why `/proc` is
     /// walked. A dissolve is rare and deliberate; one directory scan for the
     /// one fact that decides whether the disks are really released is the
@@ -1079,7 +1079,7 @@ mod linux {
     /// The decision is separated from the reads so a test can pin it, because
     /// the rule it carries is the whole point: AN UNREADABLE `/proc` IS NOT A
     /// DEAD PROCESS. Folding an error into "gone" skipped the kill and then
-    /// reported the namespace released — the single outcome that must be
+    /// reported the namespace released - the single outcome that must be
     /// impossible, because it tells an admin the disks are free while a live
     /// daemon goes on serving them.
     fn daemon_live(
@@ -1103,7 +1103,7 @@ mod linux {
     /// unmounted one by one: they exist only inside the mergerfs process's own
     /// mount namespace, which this process cannot reach, and which the kernel
     /// destroys together with its last member. Stopping the process that owns
-    /// it therefore IS the release — and `validate_anchor` is what makes that
+    /// it therefore IS the release - and `validate_anchor` is what makes that
     /// safe, because a bare PID from a journal could by then belong to
     /// anything at all. Signalling an unverified PID as root is how a stale
     /// journal kills somebody else's process.
@@ -1116,7 +1116,7 @@ mod linux {
     ///
     /// UNKNOWN IS NOT GONE. Every read of `/proc` here either answers or
     /// refuses: a stat this node cannot perform used to skip the kill and then
-    /// report success, which is the one outcome that must be impossible — it
+    /// report success, which is the one outcome that must be impossible - it
     /// would tell an admin the disks are released while a live daemon went on
     /// serving them.
     pub(crate) fn stop(anchor: &Anchor) -> Result<(), String> {
@@ -1265,7 +1265,7 @@ mod linux {
         /// still alive.
         ///
         /// It replaced a check that read the HOST mount table for the union
-        /// path, which `destroy` had already unmounted a moment earlier — that
+        /// path, which `destroy` had already unmounted a moment earlier - that
         /// check was true by construction and could never have failed. The
         /// property pinned here is the one that makes the new check worth
         /// having: a reading that is INCOMPLETE answers neither way.
@@ -1276,7 +1276,7 @@ mod linux {
             assert_eq!(namespace_held(42, vec![found(7), found(42), found(9)]), Ok(true));
             // Nobody holds it, and every entry was read.
             assert_eq!(namespace_held(42, vec![found(7), Ok(None), found(9)]), Ok(false));
-            // ONE entry this node could not read and the answer is a refusal —
+            // ONE entry this node could not read and the answer is a refusal -
             // even though no member was seen, which is exactly the shape a
             // permissive version would have reported as "released".
             assert_eq!(
@@ -1300,7 +1300,7 @@ mod linux {
                 .ino();
             assert_eq!(namespace_of(std::process::id()), Ok(Some(mine)));
             // Above the kernel's pid ceiling, so `/proc` answers ENOENT rather
-            // than a permission error — the only case that may read as absent.
+            // than a permission error - the only case that may read as absent.
             assert_eq!(namespace_of(u32::MAX), Ok(None));
         }
 
@@ -1311,7 +1311,7 @@ mod linux {
             assert_eq!(process_present(std::process::id()), Ok(true));
             // The kernel's own ceiling is well below this, so no process can
             // hold it and `/proc` answers ENOENT rather than a permission
-            // error — which is the only case that may read as "absent".
+            // error - which is the only case that may read as "absent".
             assert_eq!(process_present(u32::MAX), Ok(false));
         }
 

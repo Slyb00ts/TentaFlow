@@ -2,8 +2,8 @@
 //!
 //! Every table is one row shape: a text primary key, `org_id`, and plain
 //! columns. That lets a single description of the columns drive all three
-//! places that must agree — the capture a write records, the materializer that
-//! applies it on a peer, and the baseline reseed — instead of nine hand-kept
+//! places that must agree - the capture a write records, the materializer that
+//! applies it on a peer, and the baseline reseed - instead of nine hand-kept
 //! copies of the same column list.
 
 use std::collections::BTreeMap;

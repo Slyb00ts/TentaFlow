@@ -1,7 +1,7 @@
 # =============================================================================
 # Crate: tentaflow-hardware
 # Purpose: Native device/robot integrations for TentaFlow, organized by vendor
-#          (src/<vendor>/<model>/). First device: Unitree Go2 (Air) — WebRTC LAN
+#          (src/<vendor>/<model>/). First device: Unitree Go2 (Air) - WebRTC LAN
 #          signaling + data-channel control + video ingress. The `protocol`
 #          feature is dependency-light (crypto/framing only) and compiles to
 #          wasm32 so the Go2 WASM addon shares the same signaling logic; the
@@ -14,7 +14,7 @@ edition = "2021"
 
 [features]
 default = ["full"]
-# Pure Go2 signaling crypto/framing — no webrtc/tokio/std::net, wasm32-compatible.
+# Pure Go2 signaling crypto/framing - no webrtc/tokio/std::net, wasm32-compatible.
 protocol = []
 # Native WebRTC session + channel + video ingress (pulls webrtc-rs + tokio),
 # plus the vendor cloud account client and LAN discovery (reqwest + socket2).

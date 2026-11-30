@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: Obraz IBM WxMCPServer dla TentaFlow — pakiet webMethods Integration
+# Opis: Obraz IBM WxMCPServer dla TentaFlow - pakiet webMethods Integration
 #       Server (Microservices Runtime) wystawiajacy istniejace API jako
 #       narzedzia MCP pod endpointem /mcp.
 # Przykład: docker build -t wxmcpserver .
@@ -18,7 +18,7 @@ RUN git clone --depth 1 --branch "${WXMCP_REF}" \
 # Azure Container Registry) i jest licencjonowany. Bez wczesniejszego loginu do
 # tego rejestru `docker build` nie pociagnie warstwy bazowej i przerwie sie na
 # tym FROM. Login admin wprowadza w TentaFlow: Ustawienia -> Dostepy zewnetrzne
-# -> rejestry kontenerow. To zewnetrzna zaleznosc admina — nie obchodzimy jej.
+# -> rejestry kontenerow. To zewnetrzna zaleznosc admina - nie obchodzimy jej.
 FROM ibmwebmethods.azurecr.io/webmethods-microservicesruntime:11.1
 
 # Operacje plikowe wykonujemy jako root, zeby ustawic wlasciciela sagadmin na

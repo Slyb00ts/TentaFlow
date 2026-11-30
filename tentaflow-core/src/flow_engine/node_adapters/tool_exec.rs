@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/tool_exec.rs — ToolExecNodeAdapter
+// ===== File: flow_engine/node_adapters/tool_exec.rs - ToolExecNodeAdapter
 // (node_type "tool_exec", category service). Executes the tool_calls of the
 // last assistant message: core.* in Core, addon tools through the
 // ToolDispatcher (wasmtime, run on a blocking thread). Results become role=tool
@@ -28,6 +28,7 @@ use crate::flow_engine::dispatchers::RerankRequest;
 use crate::flow_engine::envelope::{ChatRole, FlowEnvelope, FlowValue, LlmToolCall, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::node_adapters::InteractionGate;
+use crate::flow_engine::subflow_runner::{SubflowRunner, SubflowRunnerSlot};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 use crate::processes::agent_sink as process_sink;
 use crate::project_studio::{
@@ -44,7 +45,7 @@ const TRUNCATION_MARKER: &str = "\n…[truncated]…\n";
 /// work from a turn that only answered.
 pub const TOOL_CALLS_TOTAL_VAR: &str = "tool_calls_total";
 
-/// Budget for a `core.project_search` result JSON — headroom under the default
+/// Budget for a `core.project_search` result JSON - headroom under the default
 /// 16k middle-out truncation, so the model always receives intact JSON (a
 /// middle-out cut through JSON would be unparseable).
 const PROJECT_SEARCH_RESULT_BUDGET: usize = 15_000;
@@ -84,6 +85,17 @@ fn requested_project_queries(args: &Value) -> Vec<String> {
     queries
 }
 
+/// What a searched query is remembered under: the wording and the project it
+/// was asked in. The same words in another project are another search.
+fn project_query_key(args: &Value, query: &str) -> String {
+    let project = args
+        .get("project_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or_default();
+    format!("{project}\u{1f}{}", normalized_query(query))
+}
+
 fn asked_project_queries(envelope: &FlowEnvelope) -> Vec<String> {
     envelope
         .meta
@@ -111,7 +123,7 @@ const PROJECT_SEARCH_POOL_FACTOR: usize = 4;
 const PROJECT_SEARCH_FRAGMENT_CHARS: usize = 6_000;
 
 /// How many first hits of the search order `core.project_search` returns
-/// without asking the reranker — the same guard as the reranker block's
+/// without asking the reranker - the same guard as the reranker block's
 /// `keep_top` in the search flow.
 const PROJECT_SEARCH_KEEP_TOP: usize = 2;
 
@@ -175,7 +187,7 @@ fn error_result(call: &LlmToolCall, error: String) -> ToolCallResult {
 ///
 /// The addon SDK wraps every answer as `{"ok": true, ...}` / `{"ok": false,
 /// "error": "..."}`, and a host function that fails still hands the guest a
-/// well-formed response — so the wasm call succeeds while the operation did not.
+/// well-formed response - so the wasm call succeeds while the operation did not.
 /// Reading the flag here is what makes that difference visible to the agent loop,
 /// the run log, the audit trail and the run timeline; without it a whole research
 /// run of nothing but errors reported as sixteen successful tool calls.
@@ -200,7 +212,7 @@ fn resolve_timeout(args: &Value) -> Duration {
 }
 
 /// Runs one synchronous core builtin (skill_view) and shapes its result. Async
-/// core builtins (ask_user, agent_*) never reach here — they route on the async
+/// core builtins (ask_user, agent_*) never reach here - they route on the async
 /// path in `execute`.
 fn run_core_sync(service: &AgentService, call: &LlmToolCall) -> ToolCallResult {
     let arguments = match serde_json::from_str::<Value>(&call.arguments) {
@@ -218,7 +230,7 @@ fn run_core_sync(service: &AgentService, call: &LlmToolCall) -> ToolCallResult {
     }
 }
 
-/// Audits one permission decision to the `audit_log` chain (§3.13 B — every
+/// Audits one permission decision to the `audit_log` chain (§3.13 B - every
 /// decision is recorded). Best-effort: an audit write failure must not abort the
 /// tool loop.
 fn record_permission_decision(
@@ -247,15 +259,223 @@ fn record_permission_decision(
 
 pub struct ToolExecNodeAdapter {
     service: AgentServiceSlot,
+    /// Runs a flow an agent calls as a tool. Empty where no dispatcher wired
+    /// one: a flow tool then answers that flows are unavailable.
+    flows: SubflowRunnerSlot,
 }
 
 impl ToolExecNodeAdapter {
     pub fn new(service: AgentServiceSlot) -> Self {
-        Self { service }
+        Self {
+            service,
+            flows: Arc::new(parking_lot::RwLock::new(None)),
+        }
+    }
+
+    pub fn with_flows(mut self, flows: SubflowRunnerSlot) -> Self {
+        self.flows = flows;
+        self
+    }
+
+    /// One question to one project through `flow_id`, bound and finished the
+    /// way the project's chat does it: the vector scope is minted here after
+    /// the membership check, and the answer leaves through `finish_answer`.
+    async fn ask_project(
+        runner: &SubflowRunner,
+        ctx: &ExecutionContext,
+        flow_id: &str,
+        org: &str,
+        user_id: &str,
+        project_id: &str,
+        question: &str,
+    ) -> Result<Value> {
+        let record = project_knowledge::require_member(org, project_id, user_id)?;
+        let project_model = crate::project_studio::rag_settings::search_target(project_id)
+            .and_then(|(_, model)| model);
+        let envelope = crate::project_studio::rag_settings::search_envelope(
+            question.to_string(),
+            project_id,
+            None,
+            project_model,
+        );
+        let mut child = ctx.clone();
+        child.addon_id = Some(crate::project_studio::ingest::vector_scope(project_id));
+        // The flow answers the question it was handed, not the caller's chat.
+        child.session_id = None;
+        let answered = runner.run(flow_id, envelope, &child, 1, false).await?;
+        // Access is read again after the run: it may have been withdrawn
+        // while the flow worked.
+        project_knowledge::require_member(org, project_id, user_id)?;
+        let settled = crate::project_studio::citations::finish_answer(
+            answered.payload.as_text().unwrap_or_default(),
+            &answered.meta,
+        );
+        // The fragments' text is what the answer was written from; the caller
+        // gets the answer and where it came from, not the whole context again.
+        let sources: Vec<Value> = settled
+            .citations
+            .as_ref()
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .map(|citation| {
+                let mut source = citation.clone();
+                if let Some(fields) = source.as_object_mut() {
+                    fields.remove("text");
+                }
+                source
+            })
+            .collect();
+        Ok(serde_json::json!({
+            "project_id": project_id,
+            "project": record.name,
+            "answer": settled.text,
+            "sources": sources,
+        }))
+    }
+
+    /// A flow called as a tool (`agents::flow_tools`). The model supplies the
+    /// question and, for a project flow, candidate project ids; which projects
+    /// are asked is decided here, after the access check.
+    async fn run_flow_tool_call(
+        service: &AgentService,
+        flows: Option<&Arc<SubflowRunner>>,
+        ctx: &ExecutionContext,
+        principal: &AgentPrincipal,
+        envelope: &FlowEnvelope,
+        call: &LlmToolCall,
+    ) -> ToolCallResult {
+        use crate::agents::flow_tools;
+        use crate::flow_engine::types::FlowToolTarget;
+
+        let Some(runner) = flows else {
+            return error_result(call, "flows are not available on this node".to_string());
+        };
+        let args: Value = match serde_json::from_str(&call.arguments) {
+            Ok(v) => v,
+            Err(e) => return error_result(call, format!("invalid arguments JSON: {e}")),
+        };
+        let Some(question) = args
+            .get("question")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+        else {
+            return error_result(call, "missing required argument 'question'".to_string());
+        };
+        let Some(user_id) = principal.user_id() else {
+            return error_result(
+                call,
+                format!("tool '{}' requires a user identity", call.name),
+            );
+        };
+        let tool = match flow_tools::find(service.db(), &call.name) {
+            Ok(Some(tool)) => tool,
+            Ok(None) => return error_result(call, format!("flow tool '{}' not found", call.name)),
+            Err(e) => return error_result(call, e.to_string()),
+        };
+        if ctx.subflow_depth >= crate::flow_engine::subflow_runner::MAX_SUBFLOW_DEPTH
+            || ctx.subflow_visited.iter().any(|id| id == &tool.flow_id)
+        {
+            return error_result(
+                call,
+                format!(
+                    "flow tool '{}' cannot be called from inside itself",
+                    call.name
+                ),
+            );
+        }
+        let output = match tool.tool.target {
+            FlowToolTarget::None => {
+                let mut asked = FlowEnvelope::empty();
+                asked.payload = FlowValue::Text(question.to_string());
+                let mut child = ctx.clone();
+                child.session_id = None;
+                match runner.run(&tool.flow_id, asked, &child, 1, false).await {
+                    Ok(answered) => serde_json::json!({
+                        "answer": answered.payload.as_text().unwrap_or_default(),
+                    }),
+                    Err(e) => return error_result(call, e.to_string()),
+                }
+            }
+            FlowToolTarget::Project => {
+                let org = ctx
+                    .org_id
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
+                let mut project_ids = string_array(&args, "project_ids");
+                if project_ids.is_empty() {
+                    // A run started inside a project already names it in the
+                    // entry point's stamp.
+                    if let Some(id) = envelope
+                        .meta
+                        .get("project_id")
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                    {
+                        project_ids.push(id.to_string());
+                    }
+                }
+                if project_ids.is_empty() {
+                    project_ids = match project_knowledge::readable_projects(&org, user_id) {
+                        Ok(projects) => projects.into_iter().map(|(id, _)| id).collect(),
+                        Err(e) => return error_result(call, e.to_string()),
+                    };
+                }
+                if project_ids.is_empty() {
+                    return error_result(call, "the user has no project to ask".to_string());
+                }
+                let skipped = project_ids
+                    .len()
+                    .saturating_sub(flow_tools::MAX_ASKED_PROJECTS);
+                project_ids.truncate(flow_tools::MAX_ASKED_PROJECTS);
+                let asked = futures::future::join_all(project_ids.iter().map(|project_id| {
+                    Self::ask_project(
+                        runner,
+                        ctx,
+                        &tool.flow_id,
+                        &org,
+                        user_id,
+                        project_id,
+                        question,
+                    )
+                }))
+                .await;
+                let mut answers = Vec::with_capacity(asked.len());
+                for (project_id, outcome) in project_ids.iter().zip(asked) {
+                    answers.push(match outcome {
+                        Ok(answer) => answer,
+                        Err(e) => serde_json::json!({
+                            "project_id": project_id,
+                            "error": e.to_string(),
+                        }),
+                    });
+                }
+                if answers.iter().all(|answer| answer.get("error").is_some()) {
+                    return error_result(
+                        call,
+                        serde_json::json!({ "answers": answers }).to_string(),
+                    );
+                }
+                let mut output = serde_json::json!({ "answers": answers });
+                if skipped > 0 {
+                    output["note"] = Value::String(format!(
+                        "{skipped} more projects were not asked; name them in project_ids to ask them"
+                    ));
+                }
+                output
+            }
+        };
+        ToolCallResult {
+            tool_call_id: call.id.clone(),
+            name: call.name.clone(),
+            content: output.to_string(),
+            success: true,
+        }
     }
 
     /// Pulls the tool_calls off the last assistant message (the turn the model
-    /// just produced). Returns an empty slice when the last message has none —
+    /// just produced). Returns an empty slice when the last message has none -
     /// that is the run's "final response, no more tools" signal.
     fn last_assistant_tool_calls(envelope: &FlowEnvelope) -> Vec<LlmToolCall> {
         envelope
@@ -273,7 +493,7 @@ impl ToolExecNodeAdapter {
     /// The result never exceeds `max_chars`: when the budget is too small to
     /// fit even the marker, the marker is dropped and the content is hard-cut
     /// to the budget (a pathological config like `max_result_chars: 5`, not the
-    /// 16k default — but the invariant must still hold).
+    /// 16k default - but the invariant must still hold).
     fn truncate_middle_out(content: String, max_chars: usize) -> String {
         let total = content.chars().count();
         if total <= max_chars {
@@ -300,7 +520,7 @@ impl ToolExecNodeAdapter {
             .unwrap_or(false)
     }
 
-    /// True for the Project Studio knowledge builtins — async (the query
+    /// True for the Project Studio knowledge builtins - async (the query
     /// embedding goes through `ctx.embeddings`), so they must never fall
     /// through to the synchronous core path.
     fn is_project_knowledge(name: &str) -> bool {
@@ -309,7 +529,7 @@ impl ToolExecNodeAdapter {
             .unwrap_or(false)
     }
 
-    /// True for `core.project_case_save` — the generation sink with its own
+    /// True for `core.project_case_save` - the generation sink with its own
     /// arm (it reads the envelope's server-minted binding).
     fn is_case_save(name: &str) -> bool {
         CoreToolName::from_public_name(name)
@@ -317,7 +537,7 @@ impl ToolExecNodeAdapter {
             .unwrap_or(false)
     }
 
-    /// True for `core.task_complete` — the sink of a process agent step.
+    /// True for `core.task_complete` - the sink of a process agent step.
     fn is_process_sink(name: &str) -> bool {
         CoreToolName::from_public_name(name)
             .map(|c| c.is_process_sink())
@@ -449,7 +669,7 @@ impl ToolExecNodeAdapter {
     }
 
     /// Runs one `core.project_case_save` call. The binding comes ONLY from
-    /// `envelope.meta["ps_generation"]` (minted by GenerationStart at spawn) —
+    /// `envelope.meta["ps_generation"]` (minted by GenerationStart at spawn) -
     /// a run without it (any non-generation agent) gets a tool error, so the
     /// model cannot target an arbitrary project. Validation failures are
     /// per-case `[TOOL_ERROR]`s the model repairs and retries.
@@ -521,7 +741,7 @@ impl ToolExecNodeAdapter {
     /// The first `PROJECT_SEARCH_KEEP_TOP` hits of the search order stay in
     /// the result whatever the model scores: it judges prose and can turn down the table
     /// or the bare rate that was asked for. Without a reranker the search
-    /// order stands — an agent must still be able to search.
+    /// order stands - an agent must still be able to search.
     async fn rerank_project_hits(
         ctx: &ExecutionContext,
         query: &str,
@@ -583,7 +803,7 @@ impl ToolExecNodeAdapter {
         hits
     }
 
-    /// One `core.project_search` call over `targets` — the project the call or
+    /// One `core.project_search` call over `targets` - the project the call or
     /// the conversation names, or every project the user may read when
     /// neither does. Each target carries the name its hits are marked with
     /// (empty for a single named project).
@@ -608,7 +828,7 @@ impl ToolExecNodeAdapter {
         }
         let queries: Vec<String> = requested
             .into_iter()
-            .filter(|query| !asked.contains(&normalized_query(query)))
+            .filter(|query| !asked.contains(&project_query_key(args, query)))
             .collect();
         if queries.is_empty() {
             return error_result(
@@ -635,7 +855,7 @@ impl ToolExecNodeAdapter {
                 user_id: Some(user_id.to_string()),
                 user_role: ctx.user_role.clone(),
                 flow_depth: ctx.subflow_depth,
-                // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+                // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
                 provenance: ctx.provenance(),
             })
             .await;
@@ -893,7 +1113,7 @@ impl ToolExecNodeAdapter {
     /// Runs one sub-agent control call (agent_spawn/wait/list/cancel) through the
     /// manager and shapes the outcome into a ToolCallResult. A missing manager
     /// (headless / not wired) or any handler error becomes a recoverable tool
-    /// error — never an aborted iteration.
+    /// error - never an aborted iteration.
     async fn run_manager_call(
         manager: &AgentRunManager,
         caller: &CallerRun,
@@ -996,7 +1216,7 @@ impl ToolExecNodeAdapter {
     /// deny raises a grant card and waits for the operator's decision; AllowOnce
     /// /AllowForRun dispatch pre-authorized, Always persists the grant, Deny /
     /// timeout becomes a `[TOOL_ERROR] permission denied` result. An explicit
-    /// (configured) deny is final — it never prompts.
+    /// (configured) deny is final - it never prompts.
     async fn run_tool_call(
         service: &Arc<AgentService>,
         manager: Option<&AgentRunManager>,
@@ -1042,7 +1262,7 @@ impl ToolExecNodeAdapter {
                 // Already granted (explicit grant / default / admin bypass):
                 // dispatch through the normal checked path.
                 PermissionResult::Granted => {}
-                // Explicitly denied — final, never prompts.
+                // Explicitly denied - final, never prompts.
                 PermissionResult::Denied => {
                     return error_result(
                         call,
@@ -1149,7 +1369,7 @@ impl ToolExecNodeAdapter {
 
     /// Records every executed call against the run's AI event (§3.10). Core
     /// tools have no owning addon; addon tools carry their addon id. Best-effort
-    /// — failures are swallowed inside the service.
+    /// - failures are swallowed inside the service.
     fn audit_results(
         service: &AgentService,
         run_id: &str,
@@ -1187,13 +1407,13 @@ impl ToolExecNodeAdapter {
     /// Czy wywolanie tego narzedzia wolno puscic obok innych.
     ///
     /// Lista jest ALLOWLISTA, nie denylista, i to jest celowe: narzedzie nieznane
-    /// tej funkcji — w tym KAZDE narzedzie addonu — laduje w trybie wylacznym.
+    /// tej funkcji - w tym KAZDE narzedzie addonu - laduje w trybie wylacznym.
     /// Pomylka w te strone kosztuje czas; w druga kosztowalaby splatane zapisy
     /// albo dwa rownolegle pytania do czlowieka.
     /// Whether `name` may run alongside the other calls of the same turn.
     ///
     /// Core read-only tools are listed here. An addon tool qualifies only when
-    /// its manifest declares `read_only` — the harness cannot infer it, and
+    /// its manifest declares `read_only` - the harness cannot infer it, and
     /// guessing wrong means running a mutating tool concurrently with itself.
     /// Addon instances already come from a bounded pool, so concurrency is safe
     /// for the runtime; what needed declaring is the tool's own semantics.
@@ -1217,6 +1437,7 @@ impl ToolExecNodeAdapter {
     #[allow(clippy::too_many_arguments)]
     async fn dispatch_one(
         service: &Arc<AgentService>,
+        flows: Option<&Arc<SubflowRunner>>,
         manager: Option<&AgentRunManager>,
         ctx: &ExecutionContext,
         principal: &AgentPrincipal,
@@ -1248,6 +1469,7 @@ impl ToolExecNodeAdapter {
 
         let inner = Self::dispatch_inner(
             service,
+            flows,
             manager,
             ctx,
             principal,
@@ -1264,7 +1486,7 @@ impl ToolExecNodeAdapter {
                 Ok(result) => result,
                 // Blad ustrukturyzowany, a nie awaria flow: model widzi, ze
                 // narzedzie nie zdazylo, i moze sprobowac inaczej. Przerwanie
-                // dziala przez DROP futures — zadanie `spawn_blocking`, ktore juz
+                // dziala przez DROP futures - zadanie `spawn_blocking`, ktore juz
                 // ruszylo, dobiegnie konca w tle, tylko jego wynik zostanie
                 // porzucony. To granica tego mechanizmu i powod, dla ktorego
                 // `core.exec` ma wlasny, twardszy limit w sandboxie.
@@ -1306,9 +1528,14 @@ impl ToolExecNodeAdapter {
     ///  * `ask_user` czeka na czlowieka i ma wlasny `timeout_secs`,
     ///  * `agent_wait` czeka na dzieci, ktore moga pracowac dowolnie dlugo,
     ///  * `exec` ma limit wybierany przez model z sufitem ORAZ idle-timeout
-    ///    liczony od aktywnosci — kompilacja godzine milczaca przez minute jest
+    ///    liczony od aktywnosci - kompilacja godzine milczaca przez minute jest
     ///    poprawna, a budzet scienny by ja zabil.
     fn tool_budget(name: &str, default_budget: Duration) -> Option<Duration> {
+        // A flow is a whole run of its own - search rounds and several model
+        // calls - and carries the deadline of the run that called it.
+        if crate::agents::flow_tools::is_flow_tool(name) {
+            return None;
+        }
         match CoreToolName::from_public_name(name) {
             Some(CoreToolName::AskUser)
             | Some(CoreToolName::AgentWait)
@@ -1318,11 +1545,12 @@ impl ToolExecNodeAdapter {
         }
     }
 
-    /// Rozdzielacz wywolan. Bez pomiaru czasu i bez zdarzen postepu — te trzyma
+    /// Rozdzielacz wywolan. Bez pomiaru czasu i bez zdarzen postepu - te trzyma
     /// `dispatch_one`, zeby przekroczony budzet tez zamykal pare start/koniec.
     #[allow(clippy::too_many_arguments)]
     async fn dispatch_inner(
         service: &Arc<AgentService>,
+        flows: Option<&Arc<SubflowRunner>>,
         manager: Option<&AgentRunManager>,
         ctx: &ExecutionContext,
         principal: &AgentPrincipal,
@@ -1339,8 +1567,18 @@ impl ToolExecNodeAdapter {
             ctx.nested_agent,
             &envelope.meta,
         );
+        let withheld = envelope
+            .meta
+            .get(super::agent_context::WITHHELD_TOOLS_META)
+            .and_then(|tools| tools.get(&call.name))
+            .and_then(|note| note.as_str());
         if !service.tool_allowed_in_run(&tools_json, &meta, &call.name) {
             error_result(call, format!("tool '{}' not in agent allowlist", call.name))
+        } else if let Some(note) = withheld {
+            error_result(
+                call,
+                format!("tool '{}' is not available in this turn: {note}", call.name),
+            )
         } else if Self::is_process_sink(&call.name) {
             Self::run_task_complete_call(service, &ctx.request_id, ctx.nested_agent, envelope, call)
                 .await
@@ -1368,6 +1606,8 @@ impl ToolExecNodeAdapter {
                     "sub-agent control is not available on this node".to_string(),
                 ),
             }
+        } else if crate::agents::flow_tools::is_flow_tool(&call.name) {
+            Self::run_flow_tool_call(service, flows, ctx, principal, envelope, call).await
         } else if Self::is_project_knowledge(&call.name) {
             Self::run_project_knowledge_call(ctx, &principal, envelope, call).await
         } else if Self::is_case_save(&call.name) {
@@ -1413,7 +1653,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
         // stream producer: when a region's exit wires its `stream` port, the
         // executor drives the region's streaming runner (the real tokens come
         // from the region's `llm` member), forwarding live deltas through here.
-        // tool_exec itself never produces tokens — the port exists so a region
+        // tool_exec itself never produces tokens - the port exists so a region
         // exit can be wired as the producer (R3/R7) without a synthetic node.
         vec![
             PortSpec::new("full", FlowDataType::Any),
@@ -1445,7 +1685,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
         let mut calls = Self::last_assistant_tool_calls(envelope);
 
         // End detection: an assistant turn without tool calls is the final
-        // response — signal the loop to stop (§1.1, §3.4).
+        // response - signal the loop to stop (§1.1, §3.4).
         if calls.is_empty() {
             // The counter must EXIST after the loop even when the turn called
             // nothing: a graph downstream asks "did this turn do any work?", and
@@ -1493,11 +1733,11 @@ impl NodeAdapter for ToolExecNodeAdapter {
 
         // The effective tool surface is the agent's allowlist (§3.3); reload it
         // from the agent the harness pinned in meta. No agent id = no allowlist
-        // (every call is rejected as out-of-surface — a misconfigured flow).
+        // (every call is rejected as out-of-surface - a misconfigured flow).
         let agent_id = envelope.meta.get("agent_id").and_then(|v| v.as_str());
         let tools_json = service.agent_tools_json(agent_id);
 
-        // §2.5 — the run inherits the flow context's provenance verbatim; nothing
+        // §2.5 - the run inherits the flow context's provenance verbatim; nothing
         // here derives an actor from `user_id`.
         let principal = AgentPrincipal::new(
             ctx.user_id.clone(),
@@ -1522,6 +1762,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
         // Order is preserved so results line up with the assistant turn for the
         // audit. wasmtime dispatch is offloaded per call to a blocking thread.
         let manager = crate::agents::agent_run_manager_global();
+        let flows = self.flows.read().clone();
         let mut results: Vec<ToolCallResult> = Vec::with_capacity(calls.len());
 
         // Parent chain for bubbling a child's question to the same principal
@@ -1542,8 +1783,8 @@ impl NodeAdapter for ToolExecNodeAdapter {
         // znaczeniem, a `ask_user` i sterowanie sub-agentami musza widziec stan
         // ustalony. Rownolegle puszczamy wylacznie odczyty.
         //
-        // Wyniki i tak wracaja w kolejnosci modelu — `join_all` zachowuje
-        // kolejnosc wejscia — wiec audyt i wiadomosci role=tool ustawiaja sie
+        // Wyniki i tak wracaja w kolejnosci modelu - `join_all` zachowuje
+        // kolejnosc wejscia - wiec audyt i wiadomosci role=tool ustawiaja sie
         // dokladnie tak, jak przy wykonaniu sekwencyjnym.
         // Read once per turn: the grouping below asks about every call, and the
         // catalog is a clone of the whole registry.
@@ -1557,7 +1798,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
         while idx < calls.len() {
             // Anulowanie sprawdzane PRZED kazda grupa. Executor zauwaza je dopiero
             // po UKONCZENIU wezla, wiec bez tego zatrzymany przebieg dokanczalby
-            // cala partie wywolan — a sa wsrod nich zapisy, commity i `exec`.
+            // cala partie wywolan - a sa wsrod nich zapisy, commity i `exec`.
             // Zatrzymanie zbiegłego agenta ma go zatrzymac, a nie poprosic.
             //
             // Pominietym wywolaniom dopisujemy wynik, zamiast urywac liste: audyt
@@ -1587,6 +1828,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
                 results.push(
                     Self::dispatch_one(
                         &service,
+                        flows.as_ref(),
                         manager.as_deref(),
                         ctx,
                         &principal,
@@ -1604,6 +1846,7 @@ impl NodeAdapter for ToolExecNodeAdapter {
                 let futures_iter = group.iter().map(|call| {
                     Self::dispatch_one(
                         &service,
+                        flows.as_ref(),
                         manager.as_deref(),
                         ctx,
                         &principal,
@@ -1711,14 +1954,20 @@ impl NodeAdapter for ToolExecNodeAdapter {
         }
         let mut asked = asked_project_queries(&out);
         let asked_before = asked.len();
+        // Only a search that ran: a call refused before it searched (a project
+        // name in place of an id) left no fragments, and counting its words as
+        // asked would refuse the corrected call that repeats them.
         for call in calls.iter().filter(|call| {
             CoreToolName::from_public_name(&call.name) == Some(CoreToolName::ProjectSearch)
+                && results
+                    .iter()
+                    .any(|result| result.tool_call_id == call.id && result.success)
         }) {
             let Ok(args) = serde_json::from_str::<Value>(&call.arguments) else {
                 continue;
             };
             for query in requested_project_queries(&args) {
-                let query = normalized_query(&query);
+                let query = project_query_key(&args, &query);
                 if !asked.contains(&query) {
                     asked.push(query);
                 }
@@ -1751,7 +2000,7 @@ mod payload_tests {
     use super::addon_payload_failed;
     use serde_json::json;
 
-    /// The SDK failure envelope must mark the call failed — otherwise a whole
+    /// The SDK failure envelope must mark the call failed - otherwise a whole
     /// research run of errors reports as successful tool calls.
     #[test]
     fn ok_false_is_a_failure() {
@@ -1904,7 +2153,7 @@ mod tests {
             .await
             .expect("wezel konczy sie normalnie, anulowanie nie jest bledem tutaj");
 
-        // Kazde wywolanie ma odpowiedz — zadne nie zostalo bez pary.
+        // Kazde wywolanie ma odpowiedz - zadne nie zostalo bez pary.
         let tool_msgs = out
             .context
             .messages
@@ -2248,7 +2497,7 @@ mod tests {
 
     #[tokio::test]
     async fn ask_user_call_outside_allowlist_is_rejected() {
-        // ask_user is NOT in subagent allowlists by default — an agent without
+        // ask_user is NOT in subagent allowlists by default - an agent without
         // core.ask_user gets a rejection, not a question (§3.13 A).
         let pool = db();
         seed_agent(&pool, "agent-noask", r#"["core.skill_view"]"#);
@@ -2283,7 +2532,7 @@ mod tests {
     }
 
     /// Rownolegle wolno puszczac WYLACZNIE odczyty. Kazde narzedzie mutujace,
-    /// interaktywne albo sterujace sub-agentami musi zostac wylaczne — inaczej
+    /// interaktywne albo sterujace sub-agentami musi zostac wylaczne - inaczej
     /// dwa zapisy z preconditionem CAS scigalyby sie o ten sam plik, a dwa
     /// `ask_user` zadalyby czlowiekowi dwoch pytan naraz.
     #[test]
@@ -2325,7 +2574,7 @@ mod tests {
         ] {
             assert!(
                 !ToolExecNodeAdapter::is_parallel_safe(name, &[]),
-                "{name} zmienia stan albo wymaga kolejnosci — musi byc wylaczne"
+                "{name} zmienia stan albo wymaga kolejnosci - musi byc wylaczne"
             );
         }
     }
@@ -2338,7 +2587,7 @@ mod tests {
         for name in ["notes.search", "rag.ask", "totally_unknown", ""] {
             assert!(
                 !ToolExecNodeAdapter::is_parallel_safe(name, &[]),
-                "{name} nie jest znane — domyslnie wylaczne"
+                "{name} nie jest znane - domyslnie wylaczne"
             );
         }
     }
@@ -2381,7 +2630,7 @@ mod tests {
         );
     }
 
-    /// Narzedzia, ktore SAME trzymaja swoj deadline, nie moga dostac drugiego —
+    /// Narzedzia, ktore SAME trzymaja swoj deadline, nie moga dostac drugiego -
     /// nalozony budzet scienny tylko by go skrocil i zabil poprawna prace:
     /// `ask_user` czeka na czlowieka, `agent_wait`/`agent_spawn` na dzieci, a
     /// `exec` ma limit z sufitem ORAZ idle-timeout liczony od aktywnosci
@@ -2403,7 +2652,7 @@ mod tests {
         }
     }
 
-    /// Wszystko inne — w tym KAZDE narzedzie addonu — dostaje budzet. To jest cel:
+    /// Wszystko inne - w tym KAZDE narzedzie addonu - dostaje budzet. To jest cel:
     /// zawieszone narzedzie nie moze zatrzymac tury bez sladu.
     #[test]
     fn everything_else_gets_a_budget() {
@@ -2422,6 +2671,35 @@ mod tests {
             );
         }
     }
+    /// A search refused before it ran leaves its words free: the corrected
+    /// call repeats them and must not be told they were already searched.
+    #[tokio::test]
+    async fn a_refused_project_search_does_not_use_up_its_queries() {
+        let pool = db();
+        seed_agent(&pool, "search-agent", r#"["core.project_search"]"#);
+        let mut ctx = stub_ctx();
+        ctx.user_id = Some("u1".into());
+        ctx.org_id = Some("org-1".into());
+        let mut env = FlowEnvelope::empty();
+        env.meta.insert("agent_id".into(), json!("search-agent"));
+        env.context
+            .messages
+            .push(assistant_with_calls(vec![LlmToolCall {
+                id: "by-name".into(),
+                name: "core.project_search".into(),
+                arguments: json!({"project_id":"Taxes","queries":["tax-free amount"]}).to_string(),
+            }]));
+        let out = ToolExecNodeAdapter::new(service(pool))
+            .execute(&node(json!({})), &[input(env)], &ctx)
+            .await
+            .expect("a refusal is a tool result");
+        assert!(
+            out.meta.get(PROJECT_QUERIES_META).is_none(),
+            "{:?}",
+            out.meta
+        );
+    }
+
     #[tokio::test]
     async fn project_search_rechecks_access_after_a_real_delayed_embedding() {
         use crate::flow_engine::dispatchers_impl::EmbeddingsDispatcherImpl;

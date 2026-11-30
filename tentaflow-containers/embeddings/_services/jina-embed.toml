@@ -1,4 +1,4 @@
-# Manifest serwisu Jina Embeddings v5 (tekst) — modele embeddingow oparte na
+# Manifest serwisu Jina Embeddings v5 (tekst) - modele embeddingow oparte na
 # Qwen3-0.6B (1024d, Matryoshka, last-token pooling) serwowane przez vLLM
 # (--runner pooling). Docker (direct-http) oraz natywny python-bundle (CUDA/ROCm).
 # Apple Silicon: osobny silnik `jina-embed-mlx`; lekki CPU/AMD/telefon:
@@ -7,7 +7,7 @@
 
 [engine]
 id = "jina-embed"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 provider = "tentaflow"
 category = "embeddings"
 name = "Jina Embeddings v5 (Text)"
@@ -36,16 +36,16 @@ bundle_path = "embeddings/python/jina-embed"
 
 [[model_preset]]
 id = "jina-v5-text-small-retrieval"
-display_name = "Jina v5 Text Small — Retrieval (677M)"
+display_name = "Jina v5 Text Small - Retrieval (677M)"
 repo = "jinaai/jina-embeddings-v5-text-small-retrieval"
 recommended = true
 
 [[model_preset]]
 id = "jina-v5-text-nano-retrieval"
-display_name = "Jina v5 Text Nano — Retrieval (239M)"
+display_name = "Jina v5 Text Nano - Retrieval (239M)"
 repo = "jinaai/jina-embeddings-v5-text-nano-retrieval"
 
 [[model_preset]]
 id = "jina-v5-text-small-text-matching"
-display_name = "Jina v5 Text Small — Text Matching (677M)"
+display_name = "Jina v5 Text Small - Text Matching (677M)"
 repo = "jinaai/jina-embeddings-v5-text-small-text-matching"

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib/agent-activity-bridge.js — wires a <tf-agent-activity> widget to the
+// File: lib/agent-activity-bridge.js - wires a <tf-agent-activity> widget to the
 //   run-events stream + reply/cancel protocol (Harness plan §3.9 / §3.11 C).
 //   Used by BOTH chat.js and chat-audio.js: subscribe on chat mount with
 //   scope=session, route AgentRunEvent frames into the widget, and forward the
@@ -12,43 +12,44 @@ import { toast } from '/js/utils.js';
 
 // Maps i18n keys → the flat label dict the (i18n-agnostic) component consumes.
 export function activityLabels() {
-  const t = (k, fb) => I18n.t(k) || fb;
+  const t = (k) => I18n.t(k);
   return {
-    background_one: t('agent_activity.background_one', '{n} w tle'),
-    background_many: t('agent_activity.background_many', '{n} w tle'),
-    iteration: t('agent_activity.iteration', 'iteracja'),
-    idle: t('agent_activity.idle', 'bezczynny'),
-    thinking: t('agent_activity.thinking', 'myśli…'),
-    runs_title: t('agent_activity.runs_title', 'Aktywne przebiegi'),
-    no_runs: t('agent_activity.no_runs', 'Brak aktywnych przebiegów'),
-    timeline_title: t('agent_activity.timeline_title', 'Oś czasu'),
-    no_steps: t('agent_activity.no_steps', 'Brak kroków'),
-    cancel: t('agent_activity.cancel', 'Anuluj'),
-    elapsed: t('agent_activity.elapsed', 'czas'),
-    tokens: t('agent_activity.tokens', 'tokeny'),
-    asks: t('agent_activity.asks', 'pyta…'),
-    question_send: t('agent_activity.question_send', 'Wyślij'),
-    question_placeholder: t('agent_activity.question_placeholder', 'Wpisz odpowiedź…'),
-    perm_wants: t('agent_activity.perm_wants', 'chce użyć narzędzia'),
-    perm_of: t('agent_activity.perm_of', 'addonu'),
-    perm_deny: t('agent_activity.perm_deny', 'Odmów'),
-    perm_allow_once: t('agent_activity.perm_allow_once', 'Zezwól raz'),
-    perm_allow_run: t('agent_activity.perm_allow_run', 'Zezwól na przebieg'),
-    perm_always: t('agent_activity.perm_always', 'Zawsze'),
-    back: t('agent_activity.back', 'Wstecz'),
-    step_node: t('agent_activity.step_node', 'node'),
-    step_iteration: t('agent_activity.step_iteration', 'iteracja'),
-    step_tool: t('agent_activity.step_tool', 'narzędzie'),
-    step_compaction: t('agent_activity.step_compaction', 'kompakcja kontekstu'),
-    step_router: t('agent_activity.step_router', 'router'),
-    step_child: t('agent_activity.step_child', 'subagent'),
+    background_one: t('agent_activity.background_one'),
+    background_many: t('agent_activity.background_many'),
+    iteration: t('agent_activity.iteration'),
+    idle: t('agent_activity.idle'),
+    thinking: t('agent_activity.thinking'),
+    bar_aria: t('agent_activity.bar_aria'),
+    runs_title: t('agent_activity.runs_title'),
+    no_runs: t('agent_activity.no_runs'),
+    timeline_title: t('agent_activity.timeline_title'),
+    no_steps: t('agent_activity.no_steps'),
+    cancel: t('agent_activity.cancel'),
+    elapsed: t('agent_activity.elapsed'),
+    tokens: t('agent_activity.tokens'),
+    asks: t('agent_activity.asks'),
+    question_send: t('agent_activity.question_send'),
+    question_placeholder: t('agent_activity.question_placeholder'),
+    perm_wants: t('agent_activity.perm_wants'),
+    perm_of: t('agent_activity.perm_of'),
+    perm_deny: t('agent_activity.perm_deny'),
+    perm_allow_once: t('agent_activity.perm_allow_once'),
+    perm_allow_run: t('agent_activity.perm_allow_run'),
+    perm_always: t('agent_activity.perm_always'),
+    back: t('agent_activity.back'),
+    step_node: t('agent_activity.step_node'),
+    step_iteration: t('agent_activity.step_iteration'),
+    step_tool: t('agent_activity.step_tool'),
+    step_compaction: t('agent_activity.step_compaction'),
+    step_router: t('agent_activity.step_router'),
+    step_child: t('agent_activity.step_child'),
     // The word a multi-child spawn is stated with. `{count}` is kept as a
-    // placeholder here and filled by `activityStatusText` — `I18n.t` is asked
+    // placeholder here and filled by `activityStatusText` - `I18n.t` is asked
     // WITHOUT vars, so its `interpolate` returns the template untouched.
-    step_child_many: t('agent_activity.status_spawn_many', 'Odpalam {count} agentów'),
-    step_question: t('agent_activity.step_question', 'pytanie'),
-    step_permission: t('agent_activity.step_permission', 'uprawnienie'),
-    step_resolved: t('agent_activity.step_resolved', 'rozwiązano'),
+    step_child_many: t('agent_activity.status_spawn_many'),
+    step_question: t('agent_activity.step_question'),
+    step_permission: t('agent_activity.step_permission'),
+    step_resolved: t('agent_activity.step_resolved'),
     // The widget holds no vocabulary of its own, so the run-status words travel
     // in the same dict. TEN states from TWO translated sources, because the
     // widget is pointed at two run families: a session run (`session_runs`,
@@ -58,16 +59,16 @@ export function activityLabels() {
     // subsumes the other, and no state may reach the screen as a wire id on a
     // screen whose locale can already name it.
     run_status: {
-      queued: t('code_studio.run_status.queued', 'w kolejce'),
-      running: t('code_studio.run_status.running', 'w toku'),
-      waiting: t('code_studio.run_status.waiting', 'oczekuje'),
-      waiting_user: t('code_studio.run_status.waiting_user', 'czeka na użytkownika'),
-      completed: t('code_studio.run_status.completed', 'ukończony'),
-      failed: t('code_studio.run_status.failed', 'błąd'),
-      cancelled: t('code_studio.run_status.cancelled', 'anulowany'),
-      cancelling: t('code_studio.run_status.cancelling', 'anulowanie…'),
-      timed_out: t('code_studio.run_status.timed_out', 'przekroczył czas'),
-      interrupted: t('agents.run_status_interrupted', 'przerwany'),
+      queued: t('code_studio.run_status.queued'),
+      running: t('code_studio.run_status.running'),
+      waiting: t('code_studio.run_status.waiting'),
+      waiting_user: t('code_studio.run_status.waiting_user'),
+      completed: t('code_studio.run_status.completed'),
+      failed: t('code_studio.run_status.failed'),
+      cancelled: t('code_studio.run_status.cancelled'),
+      cancelling: t('code_studio.run_status.cancelling'),
+      timed_out: t('code_studio.run_status.timed_out'),
+      interrupted: t('agents.run_status_interrupted'),
     },
   };
 }
@@ -96,7 +97,7 @@ export function activityStatusText(event, labels = activityLabels()) {
       if (count > 1) {
         // The wording travels in the dict like every other word here; only the
         // number is supplied in this function. A dict without the word still
-        // states the count, in the shape the single-child line already uses —
+        // states the count, in the shape the single-child line already uses -
         // the number is never the part that goes missing.
         const word = l.step_child_many;
         if (typeof word === 'string' && word) {
@@ -175,7 +176,7 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
   // to the widget; the stream stays open until teardown / disconnect.
   let unsubscribe = null;
   // A ChildFinished is mirrored to both the child's and the parent's scope, so a
-  // widget subscribed to both would toast twice — track the run ids we toasted.
+  // widget subscribed to both would toast twice - track the run ids we toasted.
   const toastedRuns = new Set();
   ApiBinary.subscribe(
     'agentRunEventsSubscribeRequest',
@@ -196,7 +197,7 @@ export function attachAgentActivity(widget, sessionId, opts = {}) {
           if (body.status === 'completed' && !toastedRuns.has(runId)) {
             toastedRuns.add(runId);
             const name = body.agent || runId.slice(0, 8);
-            toast(I18n.t('agent_activity.finished_toast', { agent: name }) || `${name} ukończył`, 'info');
+            toast(I18n.t('agent_activity.finished_toast', { agent: name }), 'info');
           }
         }
       },

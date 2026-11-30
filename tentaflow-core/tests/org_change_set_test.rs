@@ -604,7 +604,7 @@ async fn a_plan_whose_day_came_is_changed_with_ordinary_edits() {
     assert_eq!(state_of(&a, &id).await, "applied");
 }
 
-/// (unit name, parent name) and (position name, unit name, parent name) — ids
+/// (unit name, parent name) and (position name, unit name, parent name) - ids
 /// are made fresh on every run, so what the two runs must agree on is names.
 fn shape(
     view: &OrgStructureView,

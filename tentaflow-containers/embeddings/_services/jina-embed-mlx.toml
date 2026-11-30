@@ -1,4 +1,4 @@
-# Manifest serwisu Jina Embeddings v5 (MLX) — wbudowany silnik embeddingow dla
+# Manifest serwisu Jina Embeddings v5 (MLX) - wbudowany silnik embeddingow dla
 # Apple Silicon (macOS/iOS). Runtime embedded przez MLX (feature
 # inference-mlx, ta sama sciezka co nemotron-embed-mlx); brak
 # kontekstu docker / python-bundle. Repo `-mlx` Jina niosa bazowe wagi + adapter
@@ -27,17 +27,17 @@ platforms = ["macos", "ios"]
 runtime = "embedded"
 feature_flag = "inference-mlx"
 
-# Repo MLX niesie warianty wag full/8bit/4bit (model-4bit.safetensors) — wybieramy
+# Repo MLX niesie warianty wag full/8bit/4bit (model-4bit.safetensors) - wybieramy
 # 4bit (quantization) dla najmniejszego sladu na Apple Silicon.
 [[model_preset]]
 id = "jina-v5-text-small-retrieval-mlx"
-display_name = "Jina v5 Text Small — Retrieval (MLX 4-bit)"
+display_name = "Jina v5 Text Small - Retrieval (MLX 4-bit)"
 repo = "jinaai/jina-embeddings-v5-text-small-retrieval-mlx"
 quantization = "int4"
 recommended = true
 
 [[model_preset]]
 id = "jina-v5-text-small-text-matching-mlx"
-display_name = "Jina v5 Text Small — Text Matching (MLX 4-bit)"
+display_name = "Jina v5 Text Small - Text Matching (MLX 4-bit)"
 repo = "jinaai/jina-embeddings-v5-text-small-text-matching-mlx"
 quantization = "int4"

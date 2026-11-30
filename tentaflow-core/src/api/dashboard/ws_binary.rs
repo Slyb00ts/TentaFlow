@@ -29,11 +29,11 @@ use crate::dispatch::{
 use tentaflow_protocol::MessageBody as Mb;
 
 /// Limit rozmiaru pojedynczego binary frame (bajty). Wiecej = close 1009 (message too big).
-/// Konserwatywnie 1 MiB — typowe requesty sa <1 KiB, deploy manifests mieszcza sie w 64 KiB.
+/// Konserwatywnie 1 MiB - typowe requesty sa <1 KiB, deploy manifests mieszcza sie w 64 KiB.
 const MAX_FRAME_SIZE: usize = 1_048_576;
 
 /// Pojemnosc kanalu control (odpowiedzi sync, eventy unsolicited, Pong, Close).
-/// Maly ruch — `send().await` z backpressure jest tu dopuszczalny.
+/// Maly ruch - `send().await` z backpressure jest tu dopuszczalny.
 const CONTROL_QUEUE_CAPACITY: usize = 256;
 
 /// Requests one connection may have in dispatch at once. Each frame gets its
@@ -48,20 +48,20 @@ const MAX_INFLIGHT_DISPATCH: usize = 64;
 const MEDIA_QUEUE_CAPACITY: usize = 64;
 
 /// Limit czasu pojedynczego zapisu do sinka WS. Polmartwe polaczenie TCP
-/// (pelne okno, brak ACK/RST) nie moze wisiec w `send()` w nieskonczonosc —
+/// (pelne okno, brak ACK/RST) nie moze wisiec w `send()` w nieskonczonosc -
 /// po przekroczeniu limitu writer zamyka polaczenie, odblokowujac nadawcow
 /// czekajacych na kanale control.
 const SINK_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Interwal serwerowego WS Ping (pisany przez writer-task wprost do sinka,
 /// z pominieciem kolejek). Klient (przegladarka) odpowiada Pongiem na
-/// poziomie protokolu, co zasila read-idle-timeout — martwe polaczenie
+/// poziomie protokolu, co zasila read-idle-timeout - martwe polaczenie
 /// (zamknieta karta, zerwana siec) wykrywamy w ~30 s zamiast czekac na
 /// spozniony blad odczytu TLS (~90-150 s).
 const KEEPALIVE_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Read-idle-timeout: jesli od peera nie przyszla ZADNA ramka (w tym Pong na
-/// nasz keepalive) przez ten czas, polaczenie jest martwe — przerywamy petle
+/// nasz keepalive) przez ten czas, polaczenie jest martwe - przerywamy petle
 /// odczytu, co uruchamia istniejacy cleanup (subskrypcje, writer, sesje UI).
 const READ_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -69,7 +69,7 @@ const READ_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30
 /// UI SessionRegistry so panel lifecycle state is scoped per WS socket.
 static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Ramka wychodzaca zbudowana przez nadawce. Sequence NIE jest tu nadawany —
+/// Ramka wychodzaca zbudowana przez nadawce. Sequence NIE jest tu nadawany -
 /// writer-task przydziela go tuz przed zapisem, dzieki czemu numeracja na
 /// drucie jest monotoniczna niezaleznie od kolejnosci kolejkowania.
 struct OutFrame {
@@ -83,12 +83,12 @@ struct OutFrame {
 enum ControlFrame {
     /// Ramka Envelope do zakodowania i wyslania.
     Body(OutFrame),
-    /// Gotowa ramka protokolu WS (Pong, Close) — pisana bez kopertowania.
+    /// Gotowa ramka protokolu WS (Pong, Close) - pisana bez kopertowania.
     Raw(Message),
 }
 
 /// Element kolejki media: chunk streamu + informacja czy stream jest lossless
-/// (fMP4 — utrata chunka psuje strumien MSE i wymaga resynca).
+/// (fMP4 - utrata chunka psuje strumien MSE i wymaga resynca).
 struct MediaFrame {
     frame: OutFrame,
     lossless: bool,
@@ -99,7 +99,7 @@ enum MediaPush {
     /// Ramka przyjeta. Lista = correlation_id streamow lossless, ktorych
     /// chunki wypadly z kolejki (do anulowania w SubscriptionRegistry).
     Accepted(Vec<u64>),
-    /// Stream tej ramki jest zatruty (stracil wczesniej chunk) — ramka
+    /// Stream tej ramki jest zatruty (stracil wczesniej chunk) - ramka
     /// odrzucona; nadawca wysyla ramke terminalna kanalem control i konczy.
     /// Lista jak w `Accepted` (drop-oldest mogl zatruc takze inne streamy).
     Poisoned(Vec<u64>),
@@ -110,14 +110,14 @@ enum MediaPush {
 /// Stan kolejki media pod jednym mutexem: ramki + zbior zatrutych streamow.
 struct MediaQueueInner {
     items: VecDeque<MediaFrame>,
-    /// Correlation_id streamow lossless, ktore stracily chunk — ich kolejne
+    /// Correlation_id streamow lossless, ktore stracily chunk - ich kolejne
     /// ramki sa odrzucane az wlasciciel domknie stream (purge czysci wpis).
     poisoned: HashSet<u64>,
 }
 
 /// Kolejka media per polaczenie z polityka drop-oldest. Przy pelnej kolejce
 /// najstarszy element wypada; jesli byl to chunk streamu lossless, stream
-/// jest zatruwany (dalsze ramki odrzucane) i trafia na liste do anulowania —
+/// jest zatruwany (dalsze ramki odrzucane) i trafia na liste do anulowania -
 /// klient dostaje ramke terminalna kanalem control i odbudowuje MSE.
 struct MediaQueue {
     inner: std::sync::Mutex<MediaQueueInner>,
@@ -148,7 +148,7 @@ impl MediaQueue {
         {
             let mut inner = self.inner.lock().unwrap();
             if inner.poisoned.contains(&own_cid) {
-                // Stream stracil wczesniej chunk — kazda kolejna ramka jest
+                // Stream stracil wczesniej chunk - kazda kolejna ramka jest
                 // bezuzyteczna dla MSE; nadawca ma domknac stream terminalem.
                 return MediaPush::Poisoned(cancels);
             }
@@ -157,7 +157,7 @@ impl MediaQueue {
                     break;
                 };
                 if dropped.lossless {
-                    // Strumien fMP4 stracil chunk — usuwamy zalegle ramki i
+                    // Strumien fMP4 stracil chunk - usuwamy zalegle ramki i
                     // zatruwamy correlation_id, zeby ramki wyslane PO dziurze
                     // nigdy nie dotarly do klienta.
                     let cid = dropped.frame.correlation_id;
@@ -185,7 +185,7 @@ impl MediaQueue {
 
     /// Domyka stan streamu w kolejce: usuwa zalegle chunki (zeby ramka
     /// terminalna nie zostala wyprzedzona przez nieaktualne dane) i czysci
-    /// zatrucie — correlation_id moze zostac ponownie uzyty po resubscribe.
+    /// zatrucie - correlation_id moze zostac ponownie uzyty po resubscribe.
     fn purge(&self, correlation_id: u64) {
         let mut inner = self.inner.lock().unwrap();
         inner
@@ -204,7 +204,7 @@ impl MediaQueue {
 fn media_class(body: &MessageBody) -> Option<bool> {
     match body {
         MessageBody::StreamBody(StreamPayload::Frame(f)) => {
-            // Chmury punktow (lidar/scene) sa latest-wins — drop jest bezpieczny.
+            // Chmury punktow (lidar/scene) sa latest-wins - drop jest bezpieczny.
             // fMP4 kamery wymaga resynca MSE po utracie chunka.
             let lossy = f.stream_id.starts_with("lidar:")
                 || f.stream_id.starts_with("scene:")
@@ -218,11 +218,11 @@ fn media_class(body: &MessageBody) -> Option<bool> {
 
 /// Obsluguje pojedyncze polaczenie binary-WS. Petla odczytu dispatchuje frame'y;
 /// caly zapis idzie przez dedykowany writer-task (jedyny wlasciciel sinka),
-/// zasilany kanalem control i kolejka media — powolny odbiorca WAN nie blokuje
+/// zasilany kanalem control i kolejka media - powolny odbiorca WAN nie blokuje
 /// odpowiedzi sync ani innych streamow (brak head-of-line blocking na mutexie).
 ///
 /// `user_id` + `role` z JWT claims (extract_ws_user_session w server.rs).
-/// None = degraduje do Anonymous session — handler dispatch sprawdzi czy wariant
+/// None = degraduje do Anonymous session - handler dispatch sprawdzi czy wariant
 /// na to pozwala.
 /// `resume_secret` = HMAC key dla SubscribeResumeOffer tokens emitowanych przy
 /// IS_STREAM_END (zwykle reuse jwt_secret).
@@ -267,10 +267,10 @@ pub async fn handle_ws_connection<S>(
     let next_server_sequence = Arc::new(AtomicU64::new(1));
     let mut last_client_sequence: u64 = 0;
     let mut handshake_done = false;
-    // Tracking subskrypcji utworzonych przez to polaczenie — sprzatamy je przy
+    // Tracking subskrypcji utworzonych przez to polaczenie - sprzatamy je przy
     // disconnect zeby uniknac memory leak w global SubscriptionRegistry.
     let mut owned_subscription_ids: Vec<u64> = Vec::new();
-    // Org context jest staly dla sesji (zalezy tylko od user_id) — rozwiazywany
+    // Org context jest staly dla sesji (zalezy tylko od user_id) - rozwiazywany
     // raz per polaczenie i cache'owany. Zewnetrzny Option = "czy juz rozwiazano".
     let mut cached_org_context: Option<Option<crate::services::rbac::OrgContext>> = None;
 
@@ -305,7 +305,7 @@ pub async fn handle_ws_connection<S>(
             while let Ok(event) = audit_rx.recv().await {
                 if send_body(
                     &tx_audit,
-                    0, // unsolicited — correlation_id 0 (no matching request)
+                    0, // unsolicited - correlation_id 0 (no matching request)
                     tentaflow_protocol::envelope::message_kind::META_HEARTBEAT,
                     &Mb::AuditEventBody(event),
                     EnvelopeFlags::empty(),
@@ -319,7 +319,7 @@ pub async fn handle_ws_connection<S>(
         });
     }
 
-    // Spawnuj task pushujacy SystemEvent jako unsolicited frames — service status
+    // Spawnuj task pushujacy SystemEvent jako unsolicited frames - service status
     // + mesh peer status. GUI nasluchuje przez ApiBinary.onUnsolicited i pokazuje
     // toasty/odswieza karty bez pollowania.
     if is_authenticated {
@@ -416,7 +416,7 @@ pub async fn handle_ws_connection<S>(
     // Spawnuj task pushujacy MeetingLiveEvent jako unsolicited frames. Filtr
     // ownership: tylko wlasciciel sesji (meeting_sessions.owner_user_id == uid)
     // dostaje frame. Sesje bez owner_user_id (legacy) widoczne dla wszystkich
-    // zalogowanych — zgodne z list_sessions(owner_user_id=Some(uid)) ktory tez
+    // zalogowanych - zgodne z list_sessions(owner_user_id=Some(uid)) ktory tez
     // pokazuje OR IS NULL. Anonimowe polaczenia i connecty bez user_id nie
     // dostaja niczego.
     if let Some(uid) = user_id.clone() {
@@ -430,7 +430,7 @@ pub async fn handle_ws_connection<S>(
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 };
-                // Ownership lookup blocking (rusqlite) — zwijamy w spawn_blocking
+                // Ownership lookup blocking (rusqlite) - zwijamy w spawn_blocking
                 // zeby nie blokowac watkow tokio dla innych broadcastow.
                 let key = event.meeting_key.clone();
                 let db2 = db.clone();
@@ -440,9 +440,9 @@ pub async fn handle_ws_connection<S>(
                 .await;
                 let should_deliver = match ownership {
                     Ok(Ok(Some(Some(owner)))) => owner == uid,
-                    // Sesja bez ownera — legacy, doreczamy kazdemu zalogowanemu.
+                    // Sesja bez ownera - legacy, doreczamy kazdemu zalogowanemu.
                     Ok(Ok(Some(None))) => true,
-                    // Sesja nie istnieje lub blad DB — pomijamy frame (bezpieczny default).
+                    // Sesja nie istnieje lub blad DB - pomijamy frame (bezpieczny default).
                     _ => false,
                 };
                 if !should_deliver {
@@ -497,14 +497,14 @@ pub async fn handle_ws_connection<S>(
 
     loop {
         // Read-idle-timeout: timeout restartuje sie przy kazdej ramce (takze
-        // Pong na serwerowy keepalive) — brak jakiejkolwiek ramki przez
+        // Pong na serwerowy keepalive) - brak jakiejkolwiek ramki przez
         // READ_IDLE_TIMEOUT oznacza martwe polaczenie.
         let msg = match tokio::time::timeout(READ_IDLE_TIMEOUT, source.next()).await {
             Ok(Some(m)) => m,
             Ok(None) => break,
             Err(_) => {
                 warn!(
-                    "binary-WS: brak ramek od klienta przez {}s — zamykam martwe polaczenie",
+                    "binary-WS: brak ramek od klienta przez {}s - zamykam martwe polaczenie",
                     READ_IDLE_TIMEOUT.as_secs()
                 );
                 break;
@@ -522,7 +522,7 @@ pub async fn handle_ws_connection<S>(
             Message::Binary(bytes) => {
                 if bytes.len() > MAX_FRAME_SIZE {
                     warn!(
-                        "binary-WS: frame {} bajtow > limit {} — zamykam",
+                        "binary-WS: frame {} bajtow > limit {} - zamykam",
                         bytes.len(),
                         MAX_FRAME_SIZE
                     );
@@ -568,14 +568,14 @@ pub async fn handle_ws_connection<S>(
                 // licznik od 1 (`GLOBAL_NEXT_SEQUENCE` w binary-ws-client.js).
                 // Jezeli ta sama TCP/WS connection przezyla taki reset (rzadki
                 // race przy switchu auth), serwerowy `last_client_sequence` ma
-                // jeszcze stara wartosc — `sequence == 1` traktujemy jako
+                // jeszcze stara wartosc - `sequence == 1` traktujemy jako
                 // legalny sygnal "fresh client" i zerujemy licznik. Replay
                 // protection ma sens dla mesh peer-to-peer (publiczna siec);
                 // dla dashboard WS pod TLS+JWT to tylko sanity check kolejnosci.
                 if envelope.sequence == 1 && last_client_sequence > 0 {
                     tracing::info!(
                         prev = last_client_sequence,
-                        "binary-WS: client sequence reset to 1 — przyjmuje jako fresh client"
+                        "binary-WS: client sequence reset to 1 - przyjmuje jako fresh client"
                     );
                     last_client_sequence = 0;
                 }
@@ -584,7 +584,7 @@ pub async fn handle_ws_connection<S>(
                 // races). Replay protection is a mesh-peer concern; here it is only
                 // an ordering sanity check, so an out-of-order/duplicate frame is
                 // LOGGED but still processed. Dropping it (the old behavior) silently
-                // killed stream subscribes — e.g. a live-view tile stuck on
+                // killed stream subscribes - e.g. a live-view tile stuck on
                 // "connecting" because its SubscribeRequest frame was discarded.
                 if envelope.sequence <= last_client_sequence {
                     tracing::debug!(
@@ -650,12 +650,12 @@ pub async fn handle_ws_connection<S>(
                     }
                 }
 
-                // F2 P1.b — OrgContext zalezy wylacznie od user_id sesji (pin
+                // F2 P1.b - OrgContext zalezy wylacznie od user_id sesji (pin
                 // przez X-Org-Id dojdzie z org-switcherem w P1.c), wiec jest
-                // staly dla polaczenia: rozwiazujemy raz (rusqlite jest sync —
+                // staly dla polaczenia: rozwiazujemy raz (rusqlite jest sync -
                 // pierwsze rozwiazanie idzie przez spawn_blocking, zeby nie
                 // blokowac petli odczytu) i cache'ujemy. Blad przejsciowy DB
-                // nie jest cache'owany — kolejna wiadomosc sprobuje ponownie.
+                // nie jest cache'owany - kolejna wiadomosc sprobuje ponownie.
                 let org_context = match &cached_org_context {
                     Some(ctx) => ctx.clone(),
                     None => match &session {
@@ -673,7 +673,7 @@ pub async fn handle_ws_connection<S>(
                                     Some(ctx)
                                 }
                                 // NoMembership is an expected steady-state for a
-                                // user who has not yet been added to any org — log
+                                // user who has not yet been added to any org - log
                                 // at warn (informative for the operator, not
                                 // alarming). Every other variant indicates either
                                 // a DB problem or a malformed header that the
@@ -682,7 +682,7 @@ pub async fn handle_ws_connection<S>(
                                     uid,
                                 ))) => {
                                     warn!(
-                                        "binary-WS: user '{}' has no org membership — org_context=None",
+                                        "binary-WS: user '{}' has no org membership - org_context=None",
                                         uid
                                     );
                                     cached_org_context = Some(None);
@@ -756,7 +756,7 @@ pub async fn handle_ws_connection<S>(
                 }
 
                 // Forward do innego wezla: osobny task (czeka do 45 s na wezel
-                // wykonawczy — petla odczytu nie moze na tym stac). Body
+                // wykonawczy - petla odczytu nie moze na tym stac). Body
                 // wedruje jako surowe bajty CBOR z koperty (assertion wiaze
                 // dokladnie te bajty); odpowiedz wraca z tym samym
                 // correlation_id, wiec klient nie rozroznia jej od lokalnej.
@@ -818,7 +818,7 @@ pub async fn handle_ws_connection<S>(
                     owned_subscription_ids.push(envelope.correlation_id);
                     (stream_meta.handler_fn)(body.clone(), ctx.clone(), sub);
 
-                    // Spawn task drenujacy rx — chunki media do kolejki media,
+                    // Spawn task drenujacy rx - chunki media do kolejki media,
                     // reszta (male chunki, ramki koncowe) kanalem control.
                     let control_tx_stream = control_tx.clone();
                     let media_stream = Arc::clone(&media_queue);
@@ -863,7 +863,7 @@ pub async fn handle_ws_connection<S>(
                                                 MediaPush::Poisoned(c) => (c, true),
                                                 MediaPush::Closed => break,
                                             };
-                                            // Streamy lossless, ktore stracily chunki w kolejce —
+                                            // Streamy lossless, ktore stracily chunki w kolejce -
                                             // zatrzymujemy producentow (best-effort). Ramke
                                             // terminalna kazdego z nich dostarcza NIEZAWODNIE task
                                             // wlasciciela: przy nastepnym push dostanie Poisoned
@@ -879,7 +879,7 @@ pub async fn handle_ws_connection<S>(
                                                 }
                                             }
                                             if own_poisoned {
-                                                // Wlasny stream stracil chunk — ramka terminalna
+                                                // Wlasny stream stracil chunk - ramka terminalna
                                                 // idzie kanalem control (bounded + send().await),
                                                 // nie kolejka media, wiec dociera nawet przy
                                                 // przeciazeniu; klient robi resubscribe i odbudowuje
@@ -892,7 +892,7 @@ pub async fn handle_ws_connection<S>(
                                                     &MessageBody::Error(ProtocolError {
                                                         code: ProtocolErrorCode::StreamCancelled,
                                                         message: "subscriber_lagged: media queue \
-                                                              overflow — stream requires resync"
+                                                              overflow - stream requires resync"
                                                             .to_string(),
                                                         trace_id: None,
                                                     }),
@@ -972,12 +972,12 @@ pub async fn handle_ws_connection<S>(
                     continue;
                 }
 
-                // Zunifikowany async dispatch — sync handlery wrapowane przez makro.
+                // Zunifikowany async dispatch - sync handlery wrapowane przez makro.
                 //
                 // Its own task, because this loop is the ONLY reader of this
-                // connection: a handler that legitimately waits a long time —
+                // connection: a handler that legitimately waits a long time -
                 // a sign-in start waits its own `URL_TIMEOUT` for the vendor
-                // CLI to print an address — would otherwise hold back every
+                // CLI to print an address - would otherwise hold back every
                 // other frame the client has in flight, including ones the
                 // person is already waiting on. Handlers are entered
                 // concurrently already, from the HTTP server, from mesh peers
@@ -1010,7 +1010,7 @@ pub async fn handle_ws_connection<S>(
             }
             Message::Text(t) => {
                 warn!(
-                    "binary-WS: otrzymano text frame ({} bajtow) — zamykam",
+                    "binary-WS: otrzymano text frame ({} bajtow) - zamykam",
                     t.len()
                 );
                 let _ = control_tx
@@ -1058,7 +1058,7 @@ pub async fn handle_ws_connection<S>(
     debug!("binary-WS: polaczenie zamkniete");
 }
 
-/// Writer-task per polaczenie — jedyny wlasciciel SplitSink. Pisze ramki z
+/// Writer-task per polaczenie - jedyny wlasciciel SplitSink. Pisze ramki z
 /// kanalu control (priorytet bezwzgledny) i kolejki media; sequence nadaje
 /// przy zapisie, dzieki czemu numeracja na drucie jest monotoniczna.
 async fn connection_writer<S>(
@@ -1071,12 +1071,12 @@ async fn connection_writer<S>(
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     // Serwerowy keepalive: WS Ping pisany wprost do sinka co interwal,
-    // bezwarunkowo — klient czysto odbierajacy generuje ruch przychodzacy
+    // bezwarunkowo - klient czysto odbierajacy generuje ruch przychodzacy
     // (resetujacy read-idle-timeout serwera) wylacznie Pongiem na nasz Ping.
     let mut ping_tick = tokio::time::interval(KEEPALIVE_PING_INTERVAL);
     ping_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     'outer: loop {
-        // Najpierw oprozniamy control bez czekania — odpowiedzi sync i Pong
+        // Najpierw oprozniamy control bez czekania - odpowiedzi sync i Pong
         // zawsze wyprzedzaja chunki media, a pilne ramki (Close, terminal
         // error) nie moga czekac na zapis Pinga.
         loop {
@@ -1117,7 +1117,7 @@ async fn connection_writer<S>(
         tokio::select! {
             biased;
             _ = &mut shutdown_rx => {
-                // Petla odczytu skonczyla prace — dopisz zalegle ramki control
+                // Petla odczytu skonczyla prace - dopisz zalegle ramki control
                 // (np. Close z powodem) i zamknij polaczenie.
                 while let Ok(frame) = control_rx.try_recv() {
                     if write_control_frame(&mut sink, frame, &seq).await.is_err() {
@@ -1149,13 +1149,13 @@ async fn connection_writer<S>(
         }
     }
     media.close();
-    // Zamkniecie tez z limitem czasu — polmartwe TCP nie moze unieruchomic
+    // Zamkniecie tez z limitem czasu - polmartwe TCP nie moze unieruchomic
     // writer-taska w nieskonczonosc.
     let _ = tokio::time::timeout(SINK_WRITE_TIMEOUT, sink.close()).await;
 }
 
 /// Zapis pojedynczej ramki WS z limitem czasu. Err zarowno przy bledzie
-/// zapisu, jak i przekroczeniu SINK_WRITE_TIMEOUT (polmartwe TCP) — caller
+/// zapisu, jak i przekroczeniu SINK_WRITE_TIMEOUT (polmartwe TCP) - caller
 /// zamyka polaczenie.
 async fn send_with_timeout<S>(
     sink: &mut SplitSink<WebSocketStream<S>, Message>,
@@ -1171,7 +1171,7 @@ where
 }
 
 /// Pisze jedna ramke control do sinka. Err = zapis padl (blad lub timeout)
-/// albo wyslano ramke Close — w obu przypadkach writer konczy prace.
+/// albo wyslano ramke Close - w obu przypadkach writer konczy prace.
 async fn write_control_frame<S>(
     sink: &mut SplitSink<WebSocketStream<S>, Message>,
     frame: ControlFrame,
@@ -1281,5 +1281,5 @@ fn close_frame(
     }
 }
 
-// Dispatch pokryty w `crate::dispatch::tests` — te scenariusze sa teraz testowane
+// Dispatch pokryty w `crate::dispatch::tests` - te scenariusze sa teraz testowane
 // tam. ws_binary testy end-to-end (Envelope->Dispatcher->Response) pojda w #34.

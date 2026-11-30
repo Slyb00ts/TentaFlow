@@ -22,7 +22,7 @@ type TestResult<T> = Result<T, Box<dyn Error>>;
 const SKIP: &str = "prefiks hybrydy";
 
 /// Tyle tokenow generujemy po prefillu. Rozjazd stanu rekurencyjnego nie widac
-/// na pierwszym tokenie — stan wchodzi w KAZDY nastepny, wiec dopiero ciag
+/// na pierwszym tokenie - stan wchodzi w KAZDY nastepny, wiec dopiero ciag
 /// pokazuje, czy przywrocony checkpoint jest tym samym stanem.
 const CONTINUATION: usize = 24;
 
@@ -115,7 +115,7 @@ fn greedy(model: &mut Model, tokens: &[u32]) -> TestResult<(Vec<u32>, usize, f64
 
 /// Prefiks hybrydy niesie stan, którego żadna strona nie opisuje.
 ///
-/// Pożyczka bez niego wznawiałaby sekwencję w połowie myśli — cicho, bo strony
+/// Pożyczka bez niego wznawiałaby sekwencję w połowie myśli - cicho, bo strony
 /// K/V byłyby poprawne, a różnicę widać dopiero w tym, co model mówi dalej.
 /// Dlatego bramką nie jest „czy trafiło", tylko czy trafiony przebieg idzie
 /// TYMI SAMYMI tokenami co zimny.
@@ -146,7 +146,7 @@ fn pozyczony_prefiks_daje_ten_sam_ciag_co_zimny() -> TestResult<()> {
     )?;
 
     // Rozgrzewka łapie kompilację grafów i zegar karty, ale MUSI iść innym
-    // tekstem od pierwszego tokenu — inaczej to ona zapełniłaby drzewo i
+    // tekstem od pierwszego tokenu - inaczej to ona zapełniłaby drzewo i
     // „zimny" przebieg zaczynałby od pożyczki.
     let warmup = prompt(
         &path,
@@ -178,7 +178,7 @@ fn pozyczony_prefiks_daje_ten_sam_ciag_co_zimny() -> TestResult<()> {
         "pożyczka nie skróciła prefillu: {warm_s} wobec {cold_s}"
     );
 
-    // Rodzeństwo: ten sam początek, rozjazd w POŁOWIE — dokładnie ten przypadek,
+    // Rodzeństwo: ten sam początek, rozjazd w POŁOWIE - dokładnie ten przypadek,
     // dla którego jeden checkpoint na końcu promptu jest bezużyteczny. Pożyczka
     // musi tu stanąć na checkpoincie pośrednim.
     let sibling = prompt(

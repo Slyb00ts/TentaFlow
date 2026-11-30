@@ -1,12 +1,12 @@
 // =============================================================================
 // File: services/mobile_camera.rs
-// Purpose: the phone's camera joins the SAME camera pipeline as any robot — it is a
+// Purpose: the phone's camera joins the SAME camera pipeline as any robot - it is a
 //          normal `webrtc`-vendor camera source whose H.264 byte channel is fed by
 //          the device's NATIVE encoder (MediaCodec / VideoToolbox) over the mobile
 //          FFI, instead of by a WebRTC peer. Once registered, the GStreamer tee
 //          fans the SAME stream out to the MSE dashboard tile (Branch B) AND the
 //          decoded-frame mailbox that TentaVision + the depth-AI consumer read
-//          (Branch A) — no MJPEG, no second stream.
+//          (Branch A) - no MJPEG, no second stream.
 //
 //          This module just holds the per-device H.264 `Sender` so the FFI push can
 //          find the channel the camera registration created. One camera per phone

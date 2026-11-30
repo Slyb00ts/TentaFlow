@@ -1,4 +1,4 @@
-# EKS-A5 — nasz silnik wobec MLX na tej samej maszynie (Apple M4)
+# EKS-A5 - nasz silnik wobec MLX na tej samej maszynie (Apple M4)
 
 Do tej pory porównywaliśmy się z **liczbą z planu** (§7.6: 175 tok/s prefillu,
 19 tok/s dekodowania), a nie z działającym programem. Ten pomiar to naprawia:
@@ -8,7 +8,7 @@ Model: Bielik-Minitron-7B-v3.0-Instruct-MLX-4bit. Prompt: 256 tokenów.
 Wyjście: 32 tokeny. Mediana z trzech przebiegów po rozgrzewce.
 
 MLX: `tools/mlx-oracle/bench_mlx.py`, mlx-lm krok po kroku (nie `generate`),
-żeby prefill i dekodowanie dało się rozdzielić — to dwa różne ograniczenia i
+żeby prefill i dekodowanie dało się rozdzielić - to dwa różne ograniczenia i
 jedna liczba na oba nie mówi nic.
 
 Nasz: `cargo test --release -p forge-model --features metal --test
@@ -35,8 +35,8 @@ Pierwsze liczby po naszej stronie brzmiały 192,1 i **19,3** tok/s, z czego
 wyszedł wniosek, że dekodowanie odstaje o 14% i że nasz odczyt wag jest
 rzadszy niż MLX (79% wobec 92% sufitu pamięci). **To był błąd pomiaru, nie
 kernela.** Nasza liczba pochodziła z pojedynczego ZIMNEGO przebiegu wewnątrz
-większego testu, a liczba MLX z mediany po rozgrzewce. Po zrównaniu metody —
-rozgrzewka, mediana z trzech, testy uruchamiane pojedynczo — wychodzi 21,9
+większego testu, a liczba MLX z mediany po rozgrzewce. Po zrównaniu metody -
+rozgrzewka, mediana z trzech, testy uruchamiane pojedynczo - wychodzi 21,9
 tok/s i 92,2 GB/s, czyli **90% sufitu pamięciowego i 98% MLX**.
 
 Kosztowało to jedną wycofaną zmianę: szerokie odczyty wag (`uint4` zamiast
@@ -52,7 +52,7 @@ miejsce do optymalizacji.
 ## Co z tego wynika
 
 **Cel z planu był zaniżony.** 175 tok/s prefillu to nie jest prędkość MLX na
-tej maszynie — MLX robi 219. Przekroczenie tamtego progu o 10% nie oznaczało
+tej maszynie - MLX robi 219. Przekroczenie tamtego progu o 10% nie oznaczało
 więc dogonienia konkurenta, tylko dogonienie nieaktualnej liczby. Zapisane
 tutaj, bo dokument, który podaje cel, powinien podawać też skąd ten cel
 pochodzi i kiedy przestał być prawdziwy.
@@ -64,7 +64,7 @@ obliczeniowego (EKS-A2: ~260 tok/s), MLX na 84%. Nasz kernel macierzowy wyciąga
 **Dekodowanie: praktycznie na równi.** Dekodowanie jest ograniczone pamięcią:
 jeden token to jedno przejście przez 4,2 GB wag, co przy zmierzonych 102,4 GB/s
 (EKS-A1) daje sufit 24,4 tok/s. MLX osiąga 22,4 (92% sufitu), my 21,9 (90%).
-Zostaje 2%, i to na ścianie, do której obaj już prawie dobiliśmy — tu nie ma
+Zostaje 2%, i to na ścianie, do której obaj już prawie dobiliśmy - tu nie ma
 czego szukać.
 
 Dla użytkownika czatu to właśnie ta liczba jest odczuwalna: prefill płaci się

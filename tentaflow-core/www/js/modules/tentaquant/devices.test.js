@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/tentaquant/devices.test.js
 // Description: The Urządzenia tab (Q09). The cards are derived from exactly what
-// `Target::List` answers — a refused target keeps the server's sentence, no tier
-// the server did not list becomes a device — and the `auto` probe puts its
+// `Target::List` answers - a refused target keeps the server's sentence, no tier
+// the server did not list becomes a device - and the `auto` probe puts its
 // question to `Target::Resolve` and prints the answer, debounced and race-safe.
 // The view is driven through a fake screen whose `tq` answers what Core's
 // handlers answer, so a wrong field name between wire and markup fails here.
@@ -42,7 +42,7 @@ const LIST = {
 
 // ---- pure ------------------------------------------------------------------
 
-test('the cards are the browser, then this node, then the rest — and only what the list holds', () => {
+test('the cards are the browser, then this node, then the rest - and only what the list holds', () => {
   const cards = deviceCards(LIST);
   assert.deepEqual(cards.map((c) => c.target), ['browser', 'core:node-a', 'core:node-b']);
   assert.deepEqual(cards.map((c) => c.tier), ['T0', 'T1', 'T1']);

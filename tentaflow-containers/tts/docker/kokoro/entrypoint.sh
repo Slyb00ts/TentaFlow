@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # Plik: entrypoint.sh
-# Opis: kokoro uvicorn server — direct-http (bez sidecara). Core gada HTTP
+# Opis: kokoro uvicorn server - direct-http (bez sidecara). Core gada HTTP
 #       wprost do host-mapped portu. Server binduje 0.0.0.0:${PORT}.
 # =============================================================================
 

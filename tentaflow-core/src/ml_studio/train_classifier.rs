@@ -1,13 +1,13 @@
-// ===== File: ml_studio/train_classifier.rs — async atrybut-classifier training =====
+// ===== File: ml_studio/train_classifier.rs - async atrybut-classifier training =====
 //
 // Asynchroniczny silnik treningu KLASYFIKATORA ATRYBUTU na wycinkach ML Studio
-// (np. atrybut "stan" o wartościach czysta/brudna). Trening trwa MINUTY, więc —
-// jak detekcja RF-DETR (`train_recognition.rs`) — NIE może blokować RPC. Handler
+// (np. atrybut "stan" o wartościach czysta/brudna). Trening trwa MINUTY, więc -
+// jak detekcja RF-DETR (`train_recognition.rs`) - NIE może blokować RPC. Handler
 // tworzy run `running`, woła `spawn_classifier_training` i wraca natychmiast; cała
 // robota (start jobu w serwisie `classifier-training`, polling, zapis metryk i
 // modelu) dzieje się w tle.
 //
-// Wycinki (crops) z obrazów źródłowych buduje SERWIS Python — Core przekazuje mu
+// Wycinki (crops) z obrazów źródłowych buduje SERWIS Python - Core przekazuje mu
 // tylko katalog datasetu COCO (`dataset_dir`) plus specyfikację atrybutu:
 // `attribute`, `source_class` (kategoria COCO definiująca atrybut; "" = wszystkie
 // klasy), `values` (kolejność = indeks etykiety) i `variant` backbone timm.
@@ -204,7 +204,7 @@ async fn run_training_against_dir(
                     "val_macro_f1": st.val_macro_f1,
                     // Eksport ONNX robi dopiero publikacja (`locate_or_export_onnx`
                     // woła `/export` z tym checkpointem), więc tu zapisujemy sam
-                    // checkpoint — jedyny artefakt, który istnieje po treningu.
+                    // checkpoint - jedyny artefakt, który istnieje po treningu.
                     "checkpoint_path": st.artifact_path,
                 })
                 .to_string();
@@ -264,7 +264,7 @@ fn unpack_coco(zip_bytes: &[u8], dest: &Path) -> anyhow::Result<()> {
 
 // Rejestr jobów klasyfikatora uruchomionych PRZEZ MESH na tym nodzie (odbiorca).
 // Mapuje `run_id` (klucz inicjatora Node A) na lokalny job serwisu (base+job_id).
-// Osobny od rejestru recognition — router statusu (`is_classifier_mesh_job`)
+// Osobny od rejestru recognition - router statusu (`is_classifier_mesh_job`)
 // rozstrzyga, do którego toru należy dany `run_id`.
 static MESH_JOBS: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
@@ -409,7 +409,7 @@ pub async fn mesh_train_status_classifier(run_id: &str) -> anyhow::Result<String
 /// classifier-training service (synchronous POST /export). Returns the
 /// service-local absolute `onnx_path`; `classes.json` (`{classes,
 /// image_size}`) lands next to it. The call gets its own 15-minute HTTP
-/// timeout (same cap as the RF-DETR export) — the module-wide 120 s
+/// timeout (same cap as the RF-DETR export) - the module-wide 120 s
 /// `HTTP_TIMEOUT` is tuned for status polls and would abort a slow export.
 pub async fn run_export(
     checkpoint_path: String,
@@ -469,7 +469,7 @@ fn resolve_endpoint() -> anyhow::Result<String> {
     let svcs =
         services_repo::services::list_by_category(&conn, "training", Some("classifier-training"))?;
     let svc = svcs.into_iter().next().ok_or_else(|| {
-        anyhow::anyhow!("Serwis classifier-training niedostępny — wdróż go w Serwisach")
+        anyhow::anyhow!("Serwis classifier-training niedostępny - wdróż go w Serwisach")
     })?;
     svc.endpoint_url
         .ok_or_else(|| anyhow::anyhow!("serwis classifier-training bez endpointu"))
@@ -494,7 +494,7 @@ struct StatusResponse {
     #[serde(default)]
     error: Option<String>,
     /// Serwis raportuje ścieżkę checkpointu POD TĄ nazwą (`JobState.artifact_path`
-    /// w `server.py`) — czytanie `checkpoint_path`/`onnx_path`, których nigdy nie
+    /// w `server.py`) - czytanie `checkpoint_path`/`onnx_path`, których nigdy nie
     /// wysyła, zapisywało w metrykach modelu `null` i publikacja do rejestru
     /// wizji odbijała się o „model bez checkpoint_path". Tor detekcji mapuje to
     /// pole tak samo.

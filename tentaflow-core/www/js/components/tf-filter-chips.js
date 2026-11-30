@@ -1,9 +1,9 @@
 // =============================================================================
 // File: tf-filter-chips.js
-// Description: <tf-filter-chips> — inline filter bar with toggleable chip
+// Description: <tf-filter-chips> - inline filter bar with toggleable chip
 //              buttons, single or multi select mode. Light DOM.
 //              The `scroll` attribute keeps every chip on ONE horizontally
-//              swipeable line instead of wrapping — on a phone a wrapping bar
+//              swipeable line instead of wrapping - on a phone a wrapping bar
 //              of five filters costs three rows of vertical space. A scrolling
 //              row also publishes `data-overflow` (none|start|end|both) on its
 //              container so the edge fade in controls.css can say that there is
@@ -12,6 +12,10 @@
 // Example: const fc = document.querySelector('tf-filter-chips');
 //          fc.filters = [{id:'all', label:'All', active:true}, {id:'open', label:'Open'}];
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
+
+const escAttr = (s) => String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 class TfFilterChips extends HTMLElement {
   static get observedAttributes() {
@@ -30,8 +34,8 @@ class TfFilterChips extends HTMLElement {
   }
 
   connectedCallback() {
-    // A re-attached element still has its container — the container moved with
-    // it — so `_build` is skipped, but `disconnectedCallback` dropped the
+    // A re-attached element still has its container - the container moved with
+    // it - so `_build` is skipped, but `disconnectedCallback` dropped the
     // ResizeObserver. Without re-observing here a bar that is detached and put
     // back (a tab switch that re-parents its toolbar) never tracks its width
     // again, and the edge fade freezes on whatever the last resize said.
@@ -109,7 +113,7 @@ class TfFilterChips extends HTMLElement {
     }).join('');
 
     const clearHtml = this.hasAttribute('clearable')
-      ? '<button class="tf-filter-chips__clear" type="button" aria-label="Wyczyść filtry">×</button>'
+      ? `<button class="tf-filter-chips__clear" type="button" aria-label="${escAttr(I18n.t('components.filter_chips_clear'))}">×</button>`
       : '';
 
     // An identical render is a no-op. Callers on a poll chain hand the same
@@ -118,7 +122,7 @@ class TfFilterChips extends HTMLElement {
     // destroys and recreates every chip: the button under the cursor loses
     // its hover and :active styling mid-press, and a click that lands in that
     // window is delivered to a node already detached from the document.
-    // Comparing the markup we are about to write is enough — this element is
+    // Comparing the markup we are about to write is enough - this element is
     // the only writer of its container.
     const next = html + clearHtml;
     if (this._renderedHtml !== next) {

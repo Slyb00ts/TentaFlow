@@ -1,11 +1,11 @@
-// ===== File: flow_engine/node_adapters/bus_consume.rs —
+// ===== File: flow_engine/node_adapters/bus_consume.rs -
 // BusConsumeNodeAdapter (node_type "bus_consume", category "trigger"). An
 // EVENT entry, third member of R5's mutually-exclusive entry set alongside
 // `trigger` (request-driven) and `on_subagent_complete` (sub-agent event-
 // driven): a flow with this entry runs REACTIVELY when `bus::reactor` fetches
 // a batch on the subscribed (topic, group). Like `on_subagent_complete`, the
-// adapter itself is a dumb passthrough — no incoming edges, emits a clone of
-// `ctx.initial_envelope` — because the REAL seeding (JSON-decoding the
+// adapter itself is a dumb passthrough - no incoming edges, emits a clone of
+// `ctx.initial_envelope` - because the REAL seeding (JSON-decoding the
 // fetched record(s), building `meta`/`artifacts["meta"]`) happens once in the
 // reactor, not per flow. The node's `config` carries the subscription itself
 // (instance_id/topic/group/batch_size/max_wait_ms/commit_mode/on_error/
@@ -35,7 +35,7 @@ pub const MAX_BATCH_SIZE: u32 = 1000;
 const DEFAULT_BATCH_SIZE: u32 = 1;
 
 /// Long-poll bound `bus::reactor` passes to `ConsumerHandle::fetch` on every
-/// cycle. Not in PLAN's config field list as a hard-coded default — kept
+/// cycle. Not in PLAN's config field list as a hard-coded default - kept
 /// configurable per node since a low-latency flow and a bulk-batch flow want
 /// very different poll cadences.
 const DEFAULT_MAX_WAIT_MS: u32 = 1000;
@@ -56,22 +56,22 @@ impl Default for BusConsumeNodeAdapter {
 }
 
 /// What `bus::reactor` does when a fetched batch fails to dispatch (the flow
-/// run errors, or — before dispatch even happens — the record's payload is
+/// run errors, or - before dispatch even happens - the record's payload is
 /// not valid JSON).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnError {
     /// Default: route through `BusService::note_delivery_failure` per record
-    /// (`DlqReason::ConsumerError`/`SchemaViolation`) — that call already
+    /// (`DlqReason::ConsumerError`/`SchemaViolation`) - that call already
     /// implements retry-until-`max_delivery_attempts`-then-DLQ with an
     /// offset auto-advance on escalation (mod.rs's `note_delivery_failure`,
     /// designed for exactly this call site in M1, never invoked in
     /// production until M3a).
     Dlq,
-    /// Commit through the batch's end offset without a DLQ entry — the data
+    /// Commit through the batch's end offset without a DLQ entry - the data
     /// is dropped, only a warning is logged. No delivery-attempt tracking.
     Skip,
     /// Do not commit; stop this flow's consume loop entirely. An operator
-    /// must fix and republish the flow — `bus::reactor`'s subscription
+    /// must fix and republish the flow - `bus::reactor`'s subscription
     /// registry rebuilds on the next flow-set signature change (a save bumps
     /// `flows.version`), which restarts the loop.
     Halt,
@@ -107,7 +107,7 @@ impl Default for OnError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumeConfig {
     /// TentaBus instance this subscription reads from (plan-app-platform
-    /// §3.3). REQUIRED — no fallback, unlike `org_id` below: an instance has
+    /// §3.3). REQUIRED - no fallback, unlike `org_id` below: an instance has
     /// no sensible default, and defaulting it would silently point a
     /// subscription at whichever instance happens to be the only one
     /// running, exactly the cross-instance data leak this field exists to
@@ -122,7 +122,7 @@ pub struct ConsumeConfig {
     /// Uid of the general API key this subscription reads (and, downstream,
     /// publishes) as. `None` only for a legacy node saved before the field
     /// existed: the reactor reports such a flow as refused instead of
-    /// consuming. No default exists on purpose — a uid has no safe fallback,
+    /// consuming. No default exists on purpose - a uid has no safe fallback,
     /// and falling back to any identity would hand the flow someone's rights.
     pub service_account: Option<String>,
     pub batch_size: u32,
@@ -143,10 +143,10 @@ impl ConsumeConfig {
 
     /// Parses a `bus_consume` node's `config`. `topic` and `group` are
     /// required (a subscription addressing nothing, or committing offsets
-    /// under no group, is a configuration mistake, not a wildcard) — every
+    /// under no group, is a configuration mistake, not a wildcard) - every
     /// other field defaults.
     ///
-    /// `org_id` is NOT in PLAN §6.3's literal field list — added because
+    /// `org_id` is NOT in PLAN §6.3's literal field list - added because
     /// `DbFlow` carries no org scope (flows are a global resource, unlike
     /// topics, which ARE org-scoped) and a subscription cannot address a
     /// topic without one. Defaults to `DEFAULT_ORG_ID` so a single-tenant
@@ -218,16 +218,16 @@ impl ConsumeConfig {
         let commit_mode = match config.get("commit_mode").and_then(|v| v.as_str()) {
             Some("at_most_once") => CommitMode::AtMostOnce,
             Some("auto_after_success") | None => CommitMode::AutoAfterSuccess,
-            // `CommitMode::Explicit` stays valid on the bus API itself — an
+            // `CommitMode::Explicit` stays valid on the bus API itself - an
             // addon consumer commits through the `bus_consume_commit` host
-            // function — but NO flow node commits offsets, so an `Explicit`
+            // function - but NO flow node commits offsets, so an `Explicit`
             // subscription would never advance its committed offset and
             // `bus::reactor` would redeliver the same batch every cycle,
             // forever, with no error and no log. Rejecting here turns that
             // silent loop into a warning at reactor scan time.
             Some("explicit") => {
                 return Err(anyhow!(
-                    "bus_consume: commit_mode 'explicit' has no commit path in a flow — no node \
+                    "bus_consume: commit_mode 'explicit' has no commit path in a flow - no node \
                      commits offsets, so the subscription would redeliver the same batch \
                      forever; use 'auto_after_success' or 'at_most_once'"
                 ));
@@ -297,7 +297,7 @@ impl NodeAdapter for BusConsumeNodeAdapter {
     /// this node runs at all); exactly one of "message" (`batch_size == 1`,
     /// a JSON object payload) / "batch" (a JSON array payload) is live,
     /// determined by the SEEDED payload's own shape rather than re-reading
-    /// the node's static config — self-consistent even if the reactor and
+    /// the node's static config - self-consistent even if the reactor and
     /// this adapter ever parsed a default differently.
     fn active_output_ports(
         &self,
@@ -486,7 +486,7 @@ mod tests {
     }
 
     /// `explicit` is a valid `CommitMode` on the bus API, but no flow node
-    /// commits offsets — accepting it here would hand the author an unbounded
+    /// commits offsets - accepting it here would hand the author an unbounded
     /// silent redelivery loop, so the flow config boundary rejects it. The two
     /// modes the reactor can actually honour stay accepted.
     #[test]

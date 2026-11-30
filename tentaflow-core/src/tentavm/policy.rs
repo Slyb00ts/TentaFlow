@@ -1,4 +1,4 @@
-// ===== File: tentavm/policy.rs — writing environment policy to the registry ===
+// ===== File: tentavm/policy.rs - writing environment policy to the registry ===
 //
 // Two tables of plan §4.1 hold policy an administrator decides rather than
 // state a machine reports: `vm_host_grants` (who may do what, and where) and
@@ -6,7 +6,7 @@
 // `OwnerRule::Organization` in `sync/tentavm_registry.rs`, which is plan §6.1's
 // answer for a row nobody owns: it replicates from an OPERATOR node and from
 // nowhere else, because the "administrator signature" arm of §6.1 does not
-// exist (step 15 — `user_identity_keys` holds no key material and there is no
+// exist (step 15 - `user_identity_keys` holds no key material and there is no
 // signing function).
 //
 // That one fact decides the shape of this module, and it is worth stating
@@ -14,8 +14,8 @@
 //
 //   a policy write from a NON-operator node is REFUSED here, not written.
 //
-// The alternative — write locally, let every peer's `apply` arm refuse the
-// operation — is not "degraded replication". It is a grant that exists on one
+// The alternative - write locally, let every peer's `apply` arm refuse the
+// operation - is not "degraded replication". It is a grant that exists on one
 // node and on no other: node A believes a user holds `manage`, the rest of the
 // fleet believes they hold nothing, and the two never converge because the
 // operation is terminally refused rather than deferred. That is a split of the
@@ -25,7 +25,7 @@
 //
 // The cost of refusing, named: an administrator sitting at a node the fleet has
 // not marked `operator` cannot edit grants or settings from it, and is told to
-// use an operator node. A fresh install is not affected — a node writes its own
+// use an operator node. A fresh install is not affected - a node writes its own
 // `sync_nodes` row with `operator = 1` (`repository.rs`, the bootstrap of the
 // operator list), so the single-node case works from the first boot.
 
@@ -50,7 +50,7 @@ fn now() -> String {
 /// that actually moved.
 ///
 /// The matrix is sent whole (`HostGrantsSetRequest` documents it as "the
-/// complete desired grant set of one host — rows absent from `grants` are
+/// complete desired grant set of one host - rows absent from `grants` are
 /// removed"), so this is a set difference, not a patch: rows that are gone from
 /// `desired` are deleted and captured as tombstones, rows whose role changed are
 /// updated, rows that are identical are left alone and mint nothing.
@@ -163,7 +163,7 @@ pub fn set_host_grants(
 ///
 /// Keys absent from `values` are left alone rather than deleted: the settings
 /// screen sends the whole record and `settings_to_rows` states every key it
-/// knows, so an absent key means "this build does not know that key" — and
+/// knows, so an absent key means "this build does not know that key" - and
 /// deleting a key a NEWER node wrote would let an older node silently reset a
 /// setting it cannot render.
 pub fn set_instance_settings(

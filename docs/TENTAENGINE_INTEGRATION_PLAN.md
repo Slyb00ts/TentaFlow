@@ -1,4 +1,4 @@
-# Wpięcie TentaEngine (natywne UI) do TentaFlow — plan
+# Wpięcie TentaEngine (natywne UI) do TentaFlow - plan
 
 Status: propozycja supervisora, 2026-09-14. Zakres: jak uruchomić nowy natywny
 silnik UI (TentaEngine, repo `/Users/critix/repos/rust/TentaEngine`, warstwa
@@ -21,8 +21,8 @@ dla obu implementacji), [`ADDON_UI_COMPONENT_CATALOG_v1.md`](ADDON_UI_COMPONENT_
 | mobile | WKWebView / `android.webkit.WebView` ładuje `https://127.0.0.1:8090`; `tentaflow-ui` usunięte z mobile jako martwy kod | `tentaflow-mobile/ios/.../ContentView.swift`, `MainActivity.kt` |
 | addony | nowy protokół komponentów (u16 tag, CBOR, ~151 komponentów) renderowany przez `www/js/sdk-runtime/`; zawiera `0x0603 WGPUSurface` z sandboxem naga (bez readback) | `tentaflow-sdk-spec/src/protocol/ui/`, `www/js/sdk-runtime/` |
 | 3D | three.js w `tf-robot-view`, voxel WASM (`tentaflow-voxel-wasm`); wszystkie plany 3D zakładają „wgpu skompilowane do WASM w przeglądarce" | `www/js/vendor/three*`, `www/js/voxel/` |
-| ESP32-P4 | brak jakiegokolwiek klienta/protokołu w TentaFlow | — |
-| TentaEngine | zero wzmianek w repo | — |
+| ESP32-P4 | brak jakiegokolwiek klienta/protokołu w TentaFlow | - |
+| TentaEngine | zero wzmianek w repo | - |
 
 ## 2. Decyzje
 
@@ -34,10 +34,10 @@ dla obu implementacji), [`ADDON_UI_COMPONENT_CATALOG_v1.md`](ADDON_UI_COMPONENT_
    do `wasm32-unknown-unknown` (faza A), natywnie na desktop (faza B), mobile i P4
    (faza C). Kod ekranów nie wie, gdzie działa.
 2. **Ten sam protokół.** Natywny klient mówi `/ws/api` (CBOR, JWT w subprotokole)
-   — żadnego drugiego kanału. W WASM token przekazuje shell JS przy montowaniu.
+   - żadnego drugiego kanału. W WASM token przekazuje shell JS przy montowaniu.
 3. **Komponenty addonów też natywnie.** Drugi konsument `tentaflow-ui-native`:
    renderer drzewa `Component` (u16 tag) z `tentaflow-sdk-spec` na widgety
-   `tenta-ui-widgets` — tak, by UI addonów wyglądało identycznie w HTML i natywnie.
+   `tenta-ui-widgets` - tak, by UI addonów wyglądało identycznie w HTML i natywnie.
    Sandbox `WGPUSurface` pozostaje dla addonów; TentaEngine jako gospodarz **nie**
    przechodzi przez ten sandbox (jest first-party).
 4. **Stary system nietknięty.** Żadna zmiana w `tf-*`, `controls.css` ani routerze
@@ -46,7 +46,7 @@ dla obu implementacji), [`ADDON_UI_COMPONENT_CATALOG_v1.md`](ADDON_UI_COMPONENT_
    (preview)` → `native` (HTML usunięty). Rejestr w `design/components/README.md`
    (kontrolki) i w tabeli §6 tego dokumentu (strony).
 
-## 3. Faza A — `/native` w przeglądarce i WebView (po TentaEngine U3 + U5)
+## 3. Faza A - `/native` w przeglądarce i WebView (po TentaEngine U3 + U5)
 
 Najmniejsze ryzyko, wszystkie platformy naraz, zgodne z dotychczasowym kierunkiem
 „wgpu w WASM".
@@ -71,18 +71,18 @@ Najmniejsze ryzyko, wszystkie platformy naraz, zgodne z dotychczasowym kierunkie
   samych danych co HTML; porównanie wizualne z HTML w `mockups/native-parity/`
   (zrzuty obu obok siebie); test e2e Playwright otwierający `/native?screen=…`.
 
-## 4. Faza B — okno natywne na desktopie (po TentaEngine U6)
+## 4. Faza B - okno natywne na desktopie (po TentaEngine U6)
 
 - `tentaflow-desktop/core`: flaga `--ui native|egui|none` (domyślnie `egui` do czasu
   parytetu); `native` uruchamia `tenta-host-desktop` z `tentaflow-ui-native` na
   głównym wątku zamiast `run_gui`; tray bez zmian („Dashboard" nadal otwiera
   przeglądarkę).
 - Dane: ten sam klient `/ws/api` łączący się do serwera w tym samym procesie
-  (loopback) — jedna ścieżka kodu z fazą A; opcjonalnie później kanał in-process.
+  (loopback) - jedna ścieżka kodu z fazą A; opcjonalnie później kanał in-process.
 - Bramka: pełna nawigacja Tier 0 ekranów, IME, schowek, skalowanie DPI, 60 fps.
 - Po parytecie: `tentaflow-ui` (egui) do usunięcia (czysto, bez wrappera).
 
-## 5. Faza C — mobile natywnie i ESP32-P4 (po TentaEngine U8 / U4)
+## 5. Faza C - mobile natywnie i ESP32-P4 (po TentaEngine U8 / U4)
 
 - Mobile: drugi kontroler widoku za flagą build (`MTKView`/`SurfaceView` przez
   `tenta-host-ios/-android`), FFI z `tentaflow-mobile/core` tylko do przekazania
@@ -127,7 +127,7 @@ Najmniejsze ryzyko, wszystkie platformy naraz, zgodne z dotychczasowym kierunkie
   natywny katalogu buduje się dopiero po ustabilizowaniu `tentaflow-sdk-spec`
   (`emit_manifest` stabilny), nie równolegle.
 - **WebGPU w WebView** (Firefox Linux, starsze WebKit): fallback CPU jest tym samym
-  backendem co P4 — nie jest kodem jednorazowym.
+  backendem co P4 - nie jest kodem jednorazowym.
 - **Dwa motywy przez chwilę** (CSS vs natywny): oba generowane z jednego JSON;
   test porównujący nazwy enumów `tenta_ui` ↔ `tentaflow-sdk-spec` ↔ klucze JSON.
 - **Rozjazd wizualny HTML vs natywny**: zrzuty par w `mockups/native-parity/`

@@ -1,4 +1,4 @@
-// ===== File: project_studio/db.rs — dedicated SQLite pool + migrations for Project Studio =====
+// ===== File: project_studio/db.rs - dedicated SQLite pool + migrations for Project Studio =====
 //
 // Project Studio ("Projekty") keeps its registry in a SEPARATE database file
 // (`<data>/projects.db`), not in `tentaflow.db`. Because it is a different
@@ -139,7 +139,7 @@ fn run_migrations(conn: &Connection) -> Result<()> {
 }
 
 /// Ordered central-registry schema migrations. Identity columns are TEXT
-/// references to core identity (app-level, no SQL FK — different DB file).
+/// references to core identity (app-level, no SQL FK - different DB file).
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA),
     (2, CENTRAL_SCHEMA_V2),

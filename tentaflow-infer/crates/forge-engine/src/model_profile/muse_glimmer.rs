@@ -1,4 +1,4 @@
-// ===== File: muse_glimmer.rs — Muse Glimmer runtime defaults =====
+// ===== File: muse_glimmer.rs - Muse Glimmer runtime defaults =====
 
 use super::{ModelProfile, ProfileEntry};
 

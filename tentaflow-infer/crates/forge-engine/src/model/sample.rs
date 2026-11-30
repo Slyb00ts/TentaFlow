@@ -1,8 +1,8 @@
-// ===== File: model/sample.rs — logity i sampling =====
+// ===== File: model/sample.rs - logity i sampling =====
 use super::*;
 
 impl Model {
-    /// Logity z rezydualu leżącego na granicy etapu — dopełnienie
+    /// Logity z rezydualu leżącego na granicy etapu - dopełnienie
     /// `prefill_stage` na etapie OSTATNIM.
     ///
     /// Bierze wiersz `row` (zwykle ostatni token chunka), normalizuje go i
@@ -54,7 +54,7 @@ impl Model {
         }
         if self.tp.is_some() {
             // Sekwencyjny prefill zostawia logity ostatniego tokenu w
-            // `bufs.logits` — dokładnie tam, gdzie oczekuje ich sampling GPU.
+            // `bufs.logits` - dokładnie tam, gdzie oczekuje ich sampling GPU.
             self.prefill_dense_split(seq, tokens, SplitPrefillLogits::Device)?;
             return Ok(());
         }
@@ -205,7 +205,7 @@ impl Model {
     }
 
     /// Sample from the logits currently resident in the device logits buffer
-    /// (valid right after `step_launch`/`step`/`prefill_chunk` — before any
+    /// (valid right after `step_launch`/`step`/`prefill_chunk` - before any
     /// other sequence runs). Launches ride the model stream, so this also
     /// works back-to-back with an un-synced `step_launch`.
     pub fn sample_last_logits(&mut self, sampler: &mut GpuSampler) -> Result<u32> {

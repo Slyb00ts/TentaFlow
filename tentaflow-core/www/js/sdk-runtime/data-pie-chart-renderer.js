@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-pie-chart-renderer.js
-// Opis: Renderer PieChart (0x0219) — mapper na komponent <tf-pie-chart>.
+// Opis: Renderer PieChart (0x0219) - mapper na komponent <tf-pie-chart>.
 // Waliduje CBOR FieldMap (data_path/variant/show_labels/show_legend/
 // max_segments/height_px), czyta i sanityzuje slices ze store i ustawia
 // properties komponentu. Rysowanie (slices, "Other", legenda) w

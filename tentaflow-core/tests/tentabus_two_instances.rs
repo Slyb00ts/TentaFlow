@@ -1,6 +1,6 @@
 // =============================================================================
-// File: tests/tentabus_two_instances.rs — W10 acceptance test
-//       (SUM/tentabus/PLAN-APP-PLATFORM.md §8 "W10 — Integration test:
+// File: tests/tentabus_two_instances.rs - W10 acceptance test
+//       (SUM/tentabus/PLAN-APP-PLATFORM.md §8 "W10 - Integration test:
 //       two-instance isolation"). This is the plan's own acceptance test for
 //       the whole multi-instance conversion: two TentaBus instances
 //       ("test"/"prod") installed in the SAME organization must never see
@@ -14,7 +14,7 @@
 // step 11 disables the "prod" instance step 3 enabled). Splitting this into
 // independent `#[test]` fns would force each one to redundantly rebuild the
 // whole boot+install+enable fixture, or silently depend on Rust's
-// (unspecified) test execution order — both worse than one function whose
+// (unspecified) test execution order - both worse than one function whose
 // shared-fixture dependency is explicit. Each step is a clearly numbered
 // block matching the plan's own numbering, so a future failure names the
 // exact contract that broke.
@@ -97,8 +97,8 @@ fn publish_record(payload: &str) -> PublishRecord {
 /// `tests/native_app_lifecycle.rs::addon_toggle_and_sync_reconcile_run_the_
 /// native_hooks_everywhere` uses to drive `addon_toggle` directly. Session-
 /// kind enforcement (`#[policy(..)]`) happens at the inventory dispatch
-/// layer, not inside the handler body, so calling the handler fn directly —
-/// as every dispatch test in this crate does — bypasses it; what this test
+/// layer, not inside the handler body, so calling the handler fn directly -
+/// as every dispatch test in this crate does - bypasses it; what this test
 /// actually exercises is the handler's OWN internal authorization
 /// (`app_gate::require_instance_permission`'s existence/enabled/matrix
 /// checks), which is the real substance of the isolation claim.
@@ -132,7 +132,7 @@ fn bus_ctx(instance: &BusInstanceId) -> BusCallContext {
 /// Every bus permission defaults to `deny` (`bus/app-manifest.toml`, owner
 /// decision 03.09.2026), and `native_on_enable` builds a fresh, synchronously-
 /// warmed `PermissionChecker` off the CURRENT `addon_permissions` rows (no
-/// global checker is registered in this test process) — so every grant here
+/// global checker is registered in this test process) - so every grant here
 /// must land BEFORE the corresponding instance is enabled.
 fn grant_full_access(db: &DbPool, addon_id: &str) {
     for perm in ["bus.read", "bus.write", "bus.admin"] {
@@ -143,7 +143,7 @@ fn grant_full_access(db: &DbPool, addon_id: &str) {
 
 /// Drives the REAL dashboard toggle handler (not `native_apps::
 /// notify_enabled` directly) exactly like `tests/native_app_lifecycle.rs`'s
-/// own H1/H2 regression test does — the local-node production code path an
+/// own H1/H2 regression test does - the local-node production code path an
 /// admin's click actually takes, so a bug in the toggle handler's own
 /// enable/disable wiring cannot hide behind a shortcut fixture.
 fn set_enabled(state: &Arc<AppState>, addon_id: &str, enabled: bool) {
@@ -159,7 +159,7 @@ fn set_enabled(state: &Arc<AppState>, addon_id: &str, enabled: bool) {
 }
 
 /// Reconstructs the `core.bus_topic` capture for an already-persisted
-/// `bus_topics` row, using only PUBLIC primitives — see this file's header
+/// `bus_topics` row, using only PUBLIC primitives - see this file's header
 /// doc for why: `db::repository::publish_bus_topic_capture`/
 /// `bus_topic_write_capture` (the functions `bus_topic_create` itself calls
 /// to mint this exact capture automatically) are `pub(crate)`, unreachable
@@ -168,7 +168,7 @@ fn set_enabled(state: &Arc<AppState>, addon_id: &str, enabled: bool) {
 /// minting it through the public `sync::runtime::record_core_capture`
 /// exercises the identical wire shape (`CoreSyncResourceKind::BusTopic`,
 /// the `(instance_id, org_id, name)` composite id, the one-field `row_json`
-/// payload) the production path uses — see `core_materializer::
+/// payload) the production path uses - see `core_materializer::
 /// apply_bus_topic`'s own doc, which this test's step 9 targets.
 fn capture_topic_row_op(
     row: &repository::DbBusTopic,
@@ -198,7 +198,7 @@ fn capture_topic_row_op(
 
 // A plain, synchronous `#[test]`, NOT `#[tokio::test]`: every `BusService`
 // call in steps 4-8 below is synchronous and, deep in the fjall writer path
-// (`tentaflow-bus::partition::append_batch`), uses `blocking_recv()` — safe
+// (`tentaflow-bus::partition::append_batch`), uses `blocking_recv()` - safe
 // from a plain OS thread, but a hard panic ("Cannot block the current
 // thread from within a runtime") if called directly on a tokio worker
 // thread instead of through `spawn_blocking`, which is exactly why
@@ -209,7 +209,7 @@ fn capture_topic_row_op(
 #[test]
 fn two_tentabus_instances_never_see_each_others_data() {
     // -------------------------------------------------------------------
-    // Step 1: boot fixture — temp TENTAFLOW_HOME, a real (fully-migrated)
+    // Step 1: boot fixture - temp TENTAFLOW_HOME, a real (fully-migrated)
     // main DB, a live sync runtime (needed by step 9's ledger round trip),
     // and the native package catalog.
     // -------------------------------------------------------------------
@@ -243,7 +243,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
     let prod_instance = BusInstanceId::parse(&prod_id).expect("valid instance id");
 
     // -------------------------------------------------------------------
-    // Step 3: enable both — two engines, distinct bus_dirs.
+    // Step 3: enable both - two engines, distinct bus_dirs.
     // -------------------------------------------------------------------
     grant_full_access(&db, &test_id);
     grant_full_access(&db, &prod_id);
@@ -268,7 +268,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
 
     // -------------------------------------------------------------------
     // Step 4: create the SAME-NAMED topic in both, with DIFFERENT
-    // partition counts — must not collide, and each instance's topic_list
+    // partition counts - must not collide, and each instance's topic_list
     // must show exactly its own row with its own partition count.
     // -------------------------------------------------------------------
     let test_topic_opts = topics::TopicOptions {
@@ -443,14 +443,14 @@ fn two_tentabus_instances_never_see_each_others_data() {
     // Deviation from the plan's literal R5 wording, found while writing
     // this test: R5 asked to "assert two instances can both hold
     // schema_ref_id = 1 for different content", assuming `schema_ref_id`
-    // is a small per-instance sequential counter. It is not — `bus/
+    // is a small per-instance sequential counter. It is not - `bus/
     // schema_registry/mod.rs::schema_ref_id_for(org_id, subject,
     // content_hash)` is a blake3 hash of `(org_id, subject, content_hash)`
     // and does NOT take `instance_id` as an input at all, so two
     // registrations with DIFFERENT content deterministically get DIFFERENT
-    // ids (confirmed below) — there is no "both get 1" case to observe.
-    // The real collision R5 is warning about — two instances minting the
-    // SAME numeric `schema_ref_id` — requires the SAME `(org_id, subject,
+    // ids (confirmed below) - there is no "both get 1" case to observe.
+    // The real collision R5 is warning about - two instances minting the
+    // SAME numeric `schema_ref_id` - requires the SAME `(org_id, subject,
     // content)` on both, which IS reachable (any two instances registering
     // identical content under the same org+subject) and is what the block
     // after this one actually exercises, on a second subject so it does
@@ -535,7 +535,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
     assert_eq!(
         shared_test.schema_ref_id, shared_prod.schema_ref_id,
         "identical content under the same subject on two instances mints \
-         the SAME numeric schema_ref_id — this is expected and safe, see \
+         the SAME numeric schema_ref_id - this is expected and safe, see \
          R5"
     );
     let (_, shared_text_test) =
@@ -611,7 +611,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
     // -------------------------------------------------------------------
     // Step 9: sync round trip. Capture the ledger op for each instance's
     // step-4 topic row and materialize both into a SECOND, fresh database
-    // — both topics must land, stay separate, and keep their own
+    // - both topics must land, stay separate, and keep their own
     // instance_id (through row_json AND the composite_resource_id).
     // -------------------------------------------------------------------
     let row_test = repository::bus_topic_get(&db, test_instance.as_str(), ORG, TOPIC)
@@ -658,7 +658,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
     assert_eq!(materialized_prod.instance_id, prod_instance.as_str());
 
     // Cross-check: the OTHER instance's row must be absent under either
-    // instance's own key on the second db — proves the two rows really
+    // instance's own key on the second db - proves the two rows really
     // are two separate rows, not one row a naive query happens to find
     // twice.
     assert!(
@@ -669,7 +669,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
     );
 
     // -------------------------------------------------------------------
-    // Step 10: uninstall "test" — its data dir, its rows in all five core
+    // Step 10: uninstall "test" - its data dir, its rows in all five core
     // tables, and its ACL rows must be gone; every "prod" row, its data
     // dir and its running engine must be intact.
     // -------------------------------------------------------------------
@@ -756,7 +756,7 @@ fn two_tentabus_instances_never_see_each_others_data() {
     );
 
     // -------------------------------------------------------------------
-    // Step 11: disable "prod" — `bus::instance()` returns None,
+    // Step 11: disable "prod" - `bus::instance()` returns None,
     // `app_gate::instance_enabled` is false, and a dispatch call answers
     // AppUnavailable.
     // -------------------------------------------------------------------

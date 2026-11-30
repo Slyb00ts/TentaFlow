@@ -1,6 +1,6 @@
 // =============================================================================
 // File: org_structure.rs
-// Purpose: Binary CBOR protocol for the organizational structure — units,
+// Purpose: Binary CBOR protocol for the organizational structure - units,
 //          positions, reporting lines and who holds which position, all
 //          effective-dated (docs/ORG_STRUCTURE_PLAN.md §1, §2).
 //
@@ -16,7 +16,7 @@
 //          because a mistake in the file is the normal outcome of a dry run.
 //
 //          Append-only, and a rename is the one change that breaks every
-//          deployed peer while the round-trip tests stay green — ciborium tags
+//          deployed peer while the round-trip tests stay green - ciborium tags
 //          by NAME. A field added later MUST carry `#[serde(default)]`.
 // Example: MessageBody::OrgStructureBody(OrgStructurePayload::StructureRequest { at: None })
 // =============================================================================
@@ -450,7 +450,7 @@ pub struct OrgImportIssue {
     /// Every row the issue is about, `row` included.
     #[serde(default)]
     pub rows: Vec<u32>,
-    /// `unit_code`, `parent_code`, `person`, `share`, `from`... — the column
+    /// `unit_code`, `parent_code`, `person`, `share`, `from`... - the column
     /// keys of the file, which the screen translates.
     #[serde(default)]
     pub column: Option<String>,
@@ -999,8 +999,8 @@ pub enum OrgStructurePayload {
     /// The edit mode's draft, saved in ONE call: every operation runs in one
     /// transaction, each on its own savepoint, and the batch is kept only when
     /// none failed. `dry_run` runs the same operations and drops them, so the
-    /// answer says what saving would do — per-operation errors and the
-    /// resulting structure (`preview`) — without changing anything. At most
+    /// answer says what saving would do - per-operation errors and the
+    /// resulting structure (`preview`) - without changing anything. At most
     /// 500 operations and one frame of 900 KiB; a request over the count is
     /// `too_many_ops`. An operation's own `confirm_backdated` and the batch's
     /// are both honoured (either confirms that operation).
@@ -1228,7 +1228,7 @@ pub enum OrgStructurePayload {
         #[serde(default)]
         is_admin: bool,
     },
-    /// Who is away and which deputies are in force on a day — what the tree
+    /// Who is away and which deputies are in force on a day - what the tree
     /// badges. No reason and no kind.
     AvailabilityRequest {
         #[serde(default)]
@@ -2252,7 +2252,7 @@ mod tests {
         ];
         assert_eq!(
             live, pinned,
-            "OrgStructurePayload variants were renamed, reordered or inserted mid-enum — append only"
+            "OrgStructurePayload variants were renamed, reordered or inserted mid-enum - append only"
         );
     }
 

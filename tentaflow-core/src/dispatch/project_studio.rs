@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: dispatch/project_studio.rs
-// Opis: Handlery binarnego API Project Studio ("Projekty") — rejestr projektów,
+// Opis: Handlery binarnego API Project Studio ("Projekty") - rejestr projektów,
 //       członkowie i granty tworzenia, źródła wiedzy (chunkowany upload +
 //       joby ingestu), pliki źródeł, przeszukiwanie bazy wiedzy, przegląd i
 //       aktywność, prywatne czaty per użytkownik oraz ustawienia/tagi.
@@ -90,7 +90,7 @@ fn require_admin(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 }
 
 /// The admin-override tier of `require_project` (inspection outside
-/// membership, orphan takeover). Decided by the matrix — org admins pass via
+/// membership, orphan takeover). Decided by the matrix - org admins pass via
 /// the checker's admin bypass, and the grant is delegable to non-admins.
 pub(crate) fn is_admin(ctx: &HandlerContext) -> bool {
     super::app_gate::require_app_permission(ctx, PACKAGE_ID, PERM_ADMIN).is_ok()
@@ -392,7 +392,7 @@ fn require_active(record: &ProjectRecord) -> Result<(), ProtocolError> {
 }
 
 /// Polls the given ingest jobs until each reaches a terminal status (250 ms
-/// interval, 30 s shared deadline). Cancellation is cooperative — the delete
+/// interval, 30 s shared deadline). Cancellation is cooperative - the delete
 /// paths must not rip files/vectors out from under a job that is still
 /// writing, so they block here (bounded) instead of racing it. Jobs queued on
 /// the ingest semaphore also finish terminally on cancel, so they resolve
@@ -2920,7 +2920,7 @@ fn project_create_v1(
         inherit_task_types,
         &initial,
     ) {
-        // Registry insert failed (e.g. duplicate name) — the freshly created
+        // Registry insert failed (e.g. duplicate name) - the freshly created
         // directory would otherwise leak.
         let _ = std::fs::remove_dir_all(&dir);
         return Err(map_unique(
@@ -3241,7 +3241,7 @@ fn member_candidates_v1(
     let org = require_read(ctx)?;
     let exclude: HashSet<String> = match project_id {
         Some(project_id) => {
-            // Invite modal — manager+ of the target project.
+            // Invite modal - manager+ of the target project.
             let (_record, access) = require_project_access(ctx, org, project_id)?;
             require_project_admin(&access)?;
             repository::list_members(project_id)
@@ -3251,7 +3251,7 @@ fn member_candidates_v1(
                 .collect()
         }
         None => {
-            // Creation wizard — creator grant (or admin); the creator becomes
+            // Creation wizard - creator grant (or admin); the creator becomes
             // the owner, so exclude them from the pick list.
             let can_create = is_admin(ctx)
                 || repository::has_creator_grant(&org.user_id, &org.org_id)
@@ -3690,7 +3690,7 @@ async fn source_create_v1(
     let config: serde_json::Value = serde_json::from_str(config_json)
         .map_err(|e| ProtocolError::bad_request(format!("invalid config_json: {e}")))?;
 
-    // Resolve/validate the payload BEFORE the source row exists — a bad
+    // Resolve/validate the payload BEFORE the source row exists - a bad
     // file_ref or url must not leave an empty orphaned source behind.
     let mut document_files: Vec<(String, ingest::FileMeta)> = Vec::with_capacity(file_refs.len());
     let mut source_url: Option<&str> = None;
@@ -3928,7 +3928,7 @@ async fn source_delete_v1(
     )?;
 
     // Stop any running job of this source and wait for it to reach a
-    // terminal status before ripping its data out — cancel is cooperative
+    // terminal status before ripping its data out - cancel is cooperative
     // and a still-running job would keep writing files/vectors mid-delete.
     let mut source_jobs: Vec<String> = Vec::new();
     if let Ok(jobs) = repository::running_jobs(&pool) {
@@ -4058,7 +4058,7 @@ fn ingest_cancel_v1(
     let (record, _access) = require_project_access(ctx, org, project_id)?;
     require_active(&record)?;
     let pool = open_project_pool(project_id)?;
-    // Job must belong to THIS project's database — the registry is
+    // Job must belong to THIS project's database - the registry is
     // process-global, so an unchecked id would let one project cancel
     // another's job.
     let job = repository::get_ingest_job(&pool, job_id)
@@ -4400,7 +4400,7 @@ async fn kb_search_v1(
         .search(&query_vec, limit, filter.as_ref(), &output_fields)
         .map_err(|e| ProtocolError::internal(format!("vector search: {e}")))?;
 
-    // Source name/kind live in project.db — build a lookup once.
+    // Source name/kind live in project.db - build a lookup once.
     let pool = open_project_pool(project_id)?;
     let sources = repository::list_sources(&pool).map_err(|e| db_error("sources_list", e))?;
     let source_meta: HashMap<String, (String, String)> = sources
@@ -4486,7 +4486,7 @@ fn overview_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBody, Pr
     let (_record, access) = require_project_access(ctx, org, project_id)?;
     let pool = open_project_pool(project_id)?;
     // Automated runs orphaned by a restart would otherwise be counted as open
-    // forever — reconcile before reading the counters.
+    // forever - reconcile before reading the counters.
     auto_runs::reconcile_running(&pool);
     let kpis = repository::project_kpis(&pool).map_err(|e| db_error("kpis", e))?;
     let f2 =
@@ -4568,7 +4568,7 @@ fn activity_list_v1(
 }
 
 // =============================================================================
-// Chats — private per user: every repository call filters by the caller
+// Chats - private per user: every repository call filters by the caller
 // =============================================================================
 
 fn chat_to_wire(chat: crate::project_studio::models::ChatRecord) -> ChatInfo {
@@ -5069,7 +5069,7 @@ fn tag_delete_v1(
 fn conflict() -> ProtocolError {
     ProtocolError::new(
         ProtocolErrorCode::Conflict,
-        "version conflict: case was modified by someone else — reload and retry",
+        "version conflict: case was modified by someone else - reload and retry",
     )
 }
 
@@ -5273,7 +5273,7 @@ impl RunExtras {
                 }
             }
         }
-        // The environment table is per project and tiny — one full read beats a
+        // The environment table is per project and tiny - one full read beats a
         // lookup per run.
         if let Ok(mut stmt) = conn.prepare("SELECT environment_id, name FROM environments") {
             if let Ok(rows) = stmt.query_map([], |row| {
@@ -5561,7 +5561,7 @@ fn case_get_v1(
 }
 
 /// Shared field validation of a case save (create + edit). `content_json` is
-/// checked against the contract of its kind — the same validator the agent
+/// checked against the contract of its kind - the same validator the agent
 /// sink uses, so a hand-written and a generated case obey one rule set.
 fn validate_case_fields(
     kind: &str,
@@ -5812,7 +5812,7 @@ fn cases_bulk_status_v1(
     let mut updated = 0u32;
     for case_id in case_ids {
         // Bulk semantics: cases the caller may not (or must not) transition
-        // are skipped, the rest proceed — `updated` reports the real count.
+        // are skipped, the rest proceed - `updated` reports the real count.
         if let Ok(true) = apply_status_transition(&pool, &access, case_id, status, reason)? {
             updated += 1;
         }
@@ -5883,18 +5883,18 @@ fn case_delete_v1(
     let item = ps_tests::get_case(&pool, case_id)
         .map_err(|e| db_error("case_get", e))?
         .ok_or_else(|| ProtocolError::not_found("case not found"))?;
-    // Approved cases and cases referenced by run snapshots are never deleted —
+    // Approved cases and cases referenced by run snapshots are never deleted -
     // deprecate instead (running executions must keep resolving their pins).
     if item.record.status == "approved" {
         return Err(ProtocolError::bad_request(
-            "approved cases cannot be deleted — deprecate instead",
+            "approved cases cannot be deleted - deprecate instead",
         ));
     }
     let refs =
         ps_tests::case_run_item_refs(&pool, case_id).map_err(|e| db_error("case_refs", e))?;
     if refs > 0 {
         return Err(ProtocolError::bad_request(
-            "case is referenced by test runs — deprecate instead",
+            "case is referenced by test runs - deprecate instead",
         ));
     }
     // Test writers may delete their own drafts; administrators also remove reviews.
@@ -6734,7 +6734,7 @@ fn runs_list_v1(
     }))
 }
 
-/// Fans one bulk `run_item_assigned` notification per assignee (skip self —
+/// Fans one bulk `run_item_assigned` notification per assignee (skip self -
 /// risk F.7).
 fn notify_run_assignees(
     org_id: &str,
@@ -7269,7 +7269,7 @@ fn run_step_set_v1(
     let attachments_json =
         normalize_attachments(ctx, &record, attachment_owner.as_ref(), attachments_json)?;
     let pool = open_project_pool(project_id)?;
-    // Step verdicts are strictly the executing tester's (no manager override —
+    // Step verdicts are strictly the executing tester's (no manager override -
     // a manager reassigns instead of forging results).
     let item = runs::get_run_item(&pool, item_id)
         .map_err(|e| db_error("item_get", e))?
@@ -8892,7 +8892,7 @@ fn generation_cancel_v1(
     if generation_record.status != "running" {
         return Err(ProtocolError::bad_request("generation is not running"));
     }
-    // Cancel through the run manager (D.5) — the watcher observes the
+    // Cancel through the run manager (D.5) - the watcher observes the
     // terminal state and finalizes. When nothing is live (restart), lazy
     // reconcile settles the row from the persisted run status.
     let signalled = crate::agents::agent_run_manager_global()
@@ -9003,7 +9003,7 @@ fn generation_delete_v1(
 }
 
 // =============================================================================
-// F2: notifications (G02) — central DB, always caller-scoped
+// F2: notifications (G02) - central DB, always caller-scoped
 // =============================================================================
 
 fn notification_area(kind: &str) -> ProjectArea {
@@ -9120,7 +9120,7 @@ fn report_query_v1(
     let pool = open_project_pool(project_id)?;
     let mut rows_json = reports::run_report(&pool, report, from_date, to_date, suite_id, run_ids)
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
-    // These rows carry raw user ids — enrich with display names here (the core
+    // These rows carry raw user ids - enrich with display names here (the core
     // user directory is not reachable from the per-project SQL).
     if report == "tester_stats" || report == "tester_activity" {
         if let Ok(mut rows) = serde_json::from_str::<Vec<serde_json::Value>>(&rows_json) {
@@ -9196,11 +9196,11 @@ fn spawn_tree_ingest_job(
 
 /// Refuses a git source whose host reaches a private/LAN/loopback address.
 /// Cloning is a server-side fetch of an editor-supplied url, so without this an
-/// editor could pull `http://10.0.0.5/git/secret.git` — or the cloud metadata
-/// address — into the project knowledge base. Unlike a test environment a code
+/// editor could pull `http://10.0.0.5/git/secret.git` - or the cloud metadata
+/// address - into the project knowledge base. Unlike a test environment a code
 /// source has NO approval queue, so this is a hard refusal; a private
 /// repository has to be mirrored somewhere publicly reachable first.
-/// `git_source::clone/refresh` enforce the same rule at fetch time — this call
+/// `git_source::clone/refresh` enforce the same rule at fetch time - this call
 /// exists to turn it into a PolicyDenied with a security-audit entry.
 async fn deny_private_repo_url(
     ctx: &HandlerContext,
@@ -9226,7 +9226,7 @@ async fn deny_private_repo_url(
     );
     Err(ProtocolError::new(
         ProtocolErrorCode::PolicyDenied,
-        "the repository address is private (LAN/loopback) — use a publicly reachable \
+        "the repository address is private (LAN/loopback) - use a publicly reachable \
          repository or ask an administrator to mirror it",
     ))
 }
@@ -9833,7 +9833,7 @@ async fn environment_save_v1(
     let extra_headers_json = environments::validate_extra_headers(extra_headers_json)
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
 
-    // DNS resolution blocks — off the async worker. The allowlist is classified
+    // DNS resolution blocks - off the async worker. The allowlist is classified
     // together with the base url: the runner may egress to every host on it, so
     // one private entry makes the whole environment private (and pending).
     let raw_url = base_url.to_string();
@@ -10050,7 +10050,7 @@ fn env_approval_decide_v1(
             environment_id,
             &serde_json::json!({ "decision": decision, "reason": reason }).to_string(),
         );
-        // Granting a LAN target is a security decision — it belongs in the
+        // Granting a LAN target is a security decision - it belongs in the
         // hash-chained org audit log, not only the project feed.
         activity::record_org_security(
             &ctx.state.db,
@@ -10213,7 +10213,7 @@ async fn runners_list_v1(
                 })
                 .unwrap_or_default(),
             // A service row that says running but does not answer /health is
-            // reported as degraded — the UI must not offer it as a target.
+            // reported as degraded - the UI must not offer it as a target.
             status: if r.health.is_some() {
                 r.status
             } else {
@@ -10270,7 +10270,7 @@ async fn recheck_environment_address(
         return Ok(());
     }
     let reason = format!(
-        "environment '{}' now resolves to a private address — it was approved as a public \
+        "environment '{}' now resolves to a private address - it was approved as a public \
          target, so the run was refused",
         environment.name
     );
@@ -10339,7 +10339,7 @@ async fn run_start_auto_v1(
         true,
     )
     .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
-    // Manual cases carry no script — they stay in the run as skipped items so
+    // Manual cases carry no script - they stay in the run as skipped items so
     // a mixed suite still produces one complete report.
     let runnable_language = cases
         .iter()
@@ -10402,7 +10402,7 @@ async fn run_start_auto_v1(
 
     recheck_environment_address(ctx, org, project_id, &environment, Some((&pool, &run_id))).await?;
 
-    // Without an auth type there is nothing to authenticate with — a stale
+    // Without an auth type there is nothing to authenticate with - a stale
     // stored secret must not reach the runner (and from there a test script).
     let secret = if environment.auth_type == "none" {
         String::new()
@@ -10821,7 +10821,7 @@ fn schedules_list_v1(ctx: &HandlerContext, project_id: &str) -> Result<MessageBo
 
 /// Validates a wire definition and returns the storable input. Every rule that
 /// depends on CURRENT state (the environment approval, the case set) is checked
-/// here, at save time — a schedule saved against an unapproved environment
+/// here, at save time - a schedule saved against an unapproved environment
 /// would only fail hours later, in the middle of the night.
 fn validate_schedule(
     pool: &crate::db::DbPool,
@@ -10872,7 +10872,7 @@ fn validate_schedule(
     }
 
     let assignment_mode = if automated {
-        // Automated runs are pool runs — `create_auto_run` writes 'pool'.
+        // Automated runs are pool runs - `create_auto_run` writes 'pool'.
         "pool".to_string()
     } else {
         let mode = if wire.assignment_mode.is_empty() {
@@ -11114,7 +11114,7 @@ fn schedule_set_enabled_v1(
     };
     if enabled && next.is_none() {
         return Err(ProtocolError::bad_request(
-            "this schedule has no future fire instant — edit it first",
+            "this schedule has no future fire instant - edit it first",
         ));
     }
     let ok = schedules::set_enabled(&pool, schedule_id, enabled, next.as_deref())
@@ -11161,7 +11161,7 @@ async fn schedule_run_now_v1(
         settings_cipher: ctx.state.settings_cipher.clone(),
         node_id: ctx.state.local_node_id.clone(),
     };
-    // Same gate chain as the loop; `next_run_at` is deliberately NOT advanced —
+    // Same gate chain as the loop; `next_run_at` is deliberately NOT advanced -
     // a manual trigger is extra, not a replacement for the scheduled one.
     let outcome = schedules::trigger_once(
         &trigger_ctx,
@@ -11688,7 +11688,7 @@ fn task_status_set_v1(
 const PS_EXPORT_URL_TTL_SECS: u64 = 7 * 24 * 3600;
 
 // Upload staging caps for a streamed-to-disk import archive. No chunk bytes are
-// ever held in RAM — each one is appended straight to the staging file.
+// ever held in RAM - each one is appended straight to the staging file.
 const MAX_PS_UPLOAD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 const MAX_PS_UPLOAD_CHUNKS: u32 = 200_000;
 const PS_UPLOAD_TTL: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
@@ -11721,7 +11721,7 @@ fn ps_export_refs() -> &'static std::sync::Mutex<HashMap<String, String>> {
     REFS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
 }
 
-/// Drops refs whose archive is gone — reaped by retention, deleted by hand, or
+/// Drops refs whose archive is gone - reaped by retention, deleted by hand, or
 /// never produced because the export failed. The map is in-memory and lives as
 /// long as the process, so without this it only ever grows.
 fn prune_export_refs() {
@@ -11744,7 +11744,7 @@ fn append_upload_chunk(path: &std::path::Path, bytes: &[u8]) -> Result<(), Proto
 }
 
 /// Evicts stale uploads (deleting their temp files) and sweeps the staging dir
-/// for files orphaned by a restart — the map is in-memory only.
+/// for files orphaned by a restart - the map is in-memory only.
 fn reap_ps_uploads(map: &mut HashMap<String, PsArchiveUpload>) {
     let now = std::time::Instant::now();
     let stale: Vec<String> = map
@@ -11807,8 +11807,8 @@ fn project_export_start_v1(
     scope: ProjectTreeScope,
 ) -> Result<MessageBody, ProtocolError> {
     let org = require_read(ctx)?;
-    // An ARCHIVED project may still be exported — that is often exactly why it
-    // was archived — so `require_active` deliberately does not apply here.
+    // An ARCHIVED project may still be exported - that is often exactly why it
+    // was archived - so `require_active` deliberately does not apply here.
     let (record, _access) = require_project_access(ctx, org, project_id)?;
     if !_access.project_admin {
         return Err(ProtocolError::new(
@@ -11921,7 +11921,7 @@ fn project_export_status_v1(
             "project export access denied",
         ));
     }
-    // Authorize on the job's stored owner — never on the bare job id.
+    // Authorize on the job's stored owner - never on the bare job id.
     let job = archive::job(job_id)
         .filter(|j| j.owner_user_id == org.user_id && j.project_id == project_id)
         .ok_or_else(|| ProtocolError::not_found("export job not found"))?;
@@ -11969,7 +11969,7 @@ fn project_export_status_v1(
     }))
 }
 
-/// Importing creates a NEW project, so it needs the creator grant — exactly like
+/// Importing creates a NEW project, so it needs the creator grant - exactly like
 /// the create wizard. Membership in the archived project means nothing here: it
 /// came from another node.
 pub(crate) fn require_import_grant(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
@@ -12053,7 +12053,7 @@ fn project_import_upload_chunk_v1(
                 .count();
             if live >= MAX_PS_UPLOADS_PER_USER {
                 return Err(ProtocolError::bad_request(
-                    "too many concurrent import uploads — finish or cancel one first",
+                    "too many concurrent import uploads - finish or cancel one first",
                 ));
             }
             if chunk_len as u64 > MAX_PS_UPLOAD_BYTES {
@@ -12184,7 +12184,7 @@ fn project_import_apply_v1(
         context: ctx.clone(),
         core_db: ctx.state.db.clone(),
         router: ctx.state.router.clone(),
-        // The org is the caller's session org — NEVER the one in the archive.
+        // The org is the caller's session org - NEVER the one in the archive.
         org_id: org.org_id.clone(),
         user_id: org.user_id.clone(),
         archive_path: path,
@@ -13510,7 +13510,7 @@ mod tests {
 
     /// CR-005: `SourceUpdate` used to persist `config_json` verbatim, so an
     /// access token pasted into the edit form ended up in `sources.config_json`
-    /// — a column every project viewer reads back. The token must move into the
+    /// - a column every project viewer reads back. The token must move into the
     /// encrypted column, and a non-git source must not accept one at all.
     #[test]
     fn source_update_never_persists_a_token_in_the_config() {

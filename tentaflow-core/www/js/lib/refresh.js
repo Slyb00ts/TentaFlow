@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: lib/refresh.js
 // Opis: Helper do auto-refresh ekranow ze swiadomoscia widocznosci karty.
-//       Zamiast goly setInterval — pauzujemy gdy `document.hidden` (zakladka
+//       Zamiast goly setInterval - pauzujemy gdy `document.hidden` (zakladka
 //       w tle / zminimalizowane okno), bo CPU/sie traci na renderowanie do
 //       oka ktore tego nie widzi. Po powrocie do widoku robimy `run()` raz
 //       od razu, nie czekajac na nastepny tick.
@@ -10,15 +10,15 @@
 /// Tworzy refresher z pauza na `document.hidden`.
 ///
 /// opts:
-///   run            — async () => void; wywolywane co tick + jednorazowo po visibility return
-///   intervalMs     — co ile ms gdy strona widoczna (wymagane)
-///   hiddenIntervalMs — co ile ms gdy `document.hidden`. `null`/`undefined` = pauza calkowita.
-///   immediate      — czy wywolac `run()` od razu po `start()` (default false)
+///   run            - async () => void; wywolywane co tick + jednorazowo po visibility return
+///   intervalMs     - co ile ms gdy strona widoczna (wymagane)
+///   hiddenIntervalMs - co ile ms gdy `document.hidden`. `null`/`undefined` = pauza calkowita.
+///   immediate      - czy wywolac `run()` od razu po `start()` (default false)
 ///
 /// Zwraca: { start, stop, dispose }
-///   - start() — uruchamia loop (idempotentne)
-///   - stop()  — zatrzymuje loop ale zostawia listener visibility (pozwala restart)
-///   - dispose() — full cleanup: stop + odpiecie visibilitychange
+///   - start() - uruchamia loop (idempotentne)
+///   - stop()  - zatrzymuje loop ale zostawia listener visibility (pozwala restart)
+///   - dispose() - full cleanup: stop + odpiecie visibilitychange
 export function createRefresher({ run, intervalMs, hiddenIntervalMs = null, immediate = false }) {
   if (typeof run !== 'function') throw new Error('createRefresher: run must be a function');
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
@@ -31,7 +31,7 @@ export function createRefresher({ run, intervalMs, hiddenIntervalMs = null, imme
   let visibilityBound = false;
 
   const tick = async () => {
-    // Re-entry guard — jesli poprzedni `run` jeszcze trwa (slow API), pomin tick
+    // Re-entry guard - jesli poprzedni `run` jeszcze trwa (slow API), pomin tick
     // zamiast nakladac wywolania. Wolniejsze odswiezenie > zatkany event loop.
     if (busy) return;
     busy = true;
@@ -54,7 +54,7 @@ export function createRefresher({ run, intervalMs, hiddenIntervalMs = null, imme
   const onVisibilityChange = () => {
     if (!running) return;
     arm();
-    // Po powrocie z tla pierwszy refresh natychmiast — uzytkownik nie czeka
+    // Po powrocie z tla pierwszy refresh natychmiast - uzytkownik nie czeka
     // pelnego intervalu na swiezy widok.
     if (!document.hidden) tick();
   };

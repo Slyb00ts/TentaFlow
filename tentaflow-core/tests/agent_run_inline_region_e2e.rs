@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/agent_run_inline_region_e2e.rs — single-graph "Agent Run" harness
+// File: tests/agent_run_inline_region_e2e.rs - single-graph "Agent Run" harness
 // (inline loop region) end-to-end.
 //
 // Two complementary layers:
@@ -14,7 +14,7 @@
 //      `ConversationHistoryImpl`. Asserts the region ran exactly 2 iterations,
 //      the structural stop fired (last assistant has no tool calls), the turn
 //      delta was persisted to `conversation_messages`, and the whole flow wrote
-//      exactly one `flow_executions` row (no per-iteration trace rows — the
+//      exactly one `flow_executions` row (no per-iteration trace rows - the
 //      region runs inline).
 //
 // The execution flow deliberately omits the `agent_context` node: it would
@@ -58,12 +58,12 @@ use tentaflow_core::flow_engine::node_adapters::{
 use tentaflow_core::flow_engine::validation::validate;
 
 // -----------------------------------------------------------------------------
-// Layer 1 — the seeded single graph compiles and validates.
+// Layer 1 - the seeded single graph compiles and validates.
 // -----------------------------------------------------------------------------
 
 /// Production adapter set needed to validate + compile the full "Agent Run"
 /// graph (agent_context/tool_exec/agent_router need a service slot, which can be
-/// empty: validation/compile never call into the slot — only `execute` does).
+/// empty: validation/compile never call into the slot - only `execute` does).
 fn full_registry(slot: AgentServiceSlot) -> AdapterRegistry {
     let mut r = AdapterRegistry::new();
     r.register(Arc::new(TriggerNodeAdapter::new()));
@@ -122,7 +122,7 @@ fn seeded_agent_run_graph_validates_and_compiles_with_region() {
 }
 
 // -----------------------------------------------------------------------------
-// Layer 2 — realistic execution of the region body over one envelope.
+// Layer 2 - realistic execution of the region body over one envelope.
 // -----------------------------------------------------------------------------
 
 /// Tool-calling LlmDispatcher double. Call 1 returns an assistant turn that
@@ -132,7 +132,7 @@ fn seeded_agent_run_graph_validates_and_compiles_with_region() {
 ///
 /// `narration` is what call 1 says alongside the tool call. Real models talk
 /// before they act ("Let me check..."), and that text is what the llm step
-/// leaves on the payload — so the two cases are not interchangeable and both
+/// leaves on the payload - so the two cases are not interchangeable and both
 /// are exercised.
 struct ScriptedLlm {
     calls: AtomicUsize,
@@ -202,7 +202,7 @@ fn execution_registry(slot: AgentServiceSlot, llm: Arc<ScriptedLlm>) -> Arc<Adap
 /// `agent_context` node replaced by pre-seeded meta. Entry compact_context,
 /// exit tool_exec, back edge tool_exec→compact_context, then persist_turn.
 /// compact_context's threshold is set high so it never summarises here (the
-/// turn count is small) — the loop mechanics, tool execution and persistence
+/// turn count is small) - the loop mechanics, tool execution and persistence
 /// are what this test exercises.
 fn execution_flow_json() -> serde_json::Value {
     json!({
@@ -321,13 +321,13 @@ async fn region_runs_two_iterations_persists_turn_and_stops_structurally() {
 }
 
 /// The same region with a talking model. The narration is what the llm step
-/// writes into the payload, and nothing between two iterations rewrites it —
+/// writes into the payload, and nothing between two iterations rewrites it -
 /// so on iteration 2 the payload holds the assistant's OWN words. They must
 /// not come back as a user turn: the model would read its own output as an
 /// instruction, and the history it reasons over would be corrupt with no
 /// error anywhere. The blocking path shares
 /// `LlmNodeAdapter::payload_user_message` with the streaming one, so it had
-/// the identical defect — the empty-narration script above simply never
+/// the identical defect - the empty-narration script above simply never
 /// exposed it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_narrating_blocking_turn_is_not_replayed_as_a_user_message() {
@@ -468,7 +468,7 @@ async fn blocking_region_run(narration: &str) {
     );
 
     // Exactly one flow_executions row: the region iterations run inline, not as
-    // separate child executions (light region — no per-iteration trace rows).
+    // separate child executions (light region - no per-iteration trace rows).
     assert_eq!(
         count_flow_executions(&pool),
         1,
@@ -477,7 +477,7 @@ async fn blocking_region_run(narration: &str) {
 }
 
 // -----------------------------------------------------------------------------
-// Layer 3 — codex-style live token streaming through the inline region.
+// Layer 3 - codex-style live token streaming through the inline region.
 // -----------------------------------------------------------------------------
 
 /// Streaming tool-calling LlmDispatcher double. Call 1 streams a narration text

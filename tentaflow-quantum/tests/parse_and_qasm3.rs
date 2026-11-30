@@ -1,4 +1,4 @@
-// ===== File: tests/parse_and_qasm3.rs — subset coverage, diagnostics and canonical round trips =====
+// ===== File: tests/parse_and_qasm3.rs - subset coverage, diagnostics and canonical round trips =====
 
 mod common;
 

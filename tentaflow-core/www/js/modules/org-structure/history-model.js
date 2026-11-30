@@ -57,7 +57,7 @@ const TICK_GAP = 9;
 
 /**
  * The labelled ticks of the slider's rail: the first day in full, today, the last day and the marked days, as many as
- * fit (`TICK_GAP` percent apart — today and the ends win over a mark). `{ day, pos, kind: 'start'|'today'|'mark' }`, left to right.
+ * fit (`TICK_GAP` percent apart - today and the ends win over a mark). `{ day, pos, kind: 'start'|'today'|'mark' }`, left to right.
  */
 export function railTicks(marks, today, range) {
   const candidates = [
@@ -331,7 +331,7 @@ export function changeSetFlags(set, { me, today, soleAdmin = false }) {
 /**
  * Open ones first (soonest day first), then the approved ones still waiting for their day, then the closed: applied
  * ones whose day has come and the withdrawn (newest day first). An approved reorganization is not "closed" until
- * it has taken effect — its approver expects to see it.
+ * it has taken effect - its approver expects to see it.
  */
 export function groupChangeSets(list, today) {
   const by = (states) => (list ?? []).filter((set) => states.includes(set.state));
@@ -377,7 +377,7 @@ const lowerFirst = (name) => name.charAt(0).toLowerCase() + name.slice(1);
 
 /**
  * The operations a change set stores (`OrgWriteOp`: `{ temp_id, request: { UnitMoveRequest: { ... } } }`) as the
- * `{ kind, tempId?, ...camelCaseFields }` list `orgBatchRequest` and `orgChangeSetSaveRequest` take — the shape
+ * `{ kind, tempId?, ...camelCaseFields }` list `orgBatchRequest` and `orgChangeSetSaveRequest` take - the shape
  * the edit mode builds and reads. `kind` is the request without "Request" and with a lower-case first letter.
  */
 export function opsFromWire(ops) {

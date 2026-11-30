@@ -1,9 +1,9 @@
-// ===== File: head_norm.rs — the per-head norm, on both executors =====
+// ===== File: head_norm.rs - the per-head norm, on both executors =====
 //
 // `Op::HeadNorm` is the normalization the Qwen3 family applies to Q and K
 // before RoPE: RMS over `head_dim` with a learned weight, one row per HEAD
 // rather than per token. Bielik does not have it and llama does not have it,
-// so no checkpoint in this repository exercises it yet — which is the state
+// so no checkpoint in this repository exercises it yet - which is the state
 // this suite refuses to leave a table row in.
 //
 // The gate is therefore hermetic and doubled. The same operations run on the
@@ -14,7 +14,7 @@
 //
 // The property that matters is the row split. A per-head norm computed over
 // the whole activation instead of over each head produces numbers of the right
-// magnitude in the right places — fluent, wrong text — and only the arithmetic
+// magnitude in the right places - fluent, wrong text - and only the arithmetic
 // says otherwise, which is why the widths here are chosen so the two readings
 // differ.
 
@@ -31,7 +31,7 @@ use forge_types::{DType, DenseShape, QuantKind};
 const HEADS: usize = 4;
 const HEAD_DIM: usize = 64;
 /// Query is `HEADS * HEAD_DIM` wide, and the residual stream is the same here
-/// only to keep the embedding table square — the split under test is the one
+/// only to keep the embedding table square - the split under test is the one
 /// inside Q.
 const WIDTH: usize = HEADS * HEAD_DIM;
 const EPS: f32 = 1e-5;
@@ -192,7 +192,7 @@ fn the_per_head_norm_matches_the_formula_on_both_executors() {
     // Every head gets its OWN magnitude, and that is what makes this test
     // decide anything. With identically distributed heads each head's RMS
     // lands on the global one, so normalizing per head and normalizing over
-    // the whole activation agree to within a few percent — and a test built on
+    // the whole activation agree to within a few percent - and a test built on
     // such data passes just as happily for an executor that ignores `heads`.
     // Real heads do not share a scale either.
     let proj: Vec<f32> = (0..WIDTH * WIDTH)
@@ -242,6 +242,6 @@ fn the_per_head_norm_matches_the_formula_on_both_executors() {
         .collect();
     assert!(
         spread_error(&flat, &want) > 0.05,
-        "norma po całej aktywacji daje to samo co po głowicach — test nie rozstrzyga"
+        "norma po całej aktywacji daje to samo co po głowicach - test nie rozstrzyga"
     );
 }

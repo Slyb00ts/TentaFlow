@@ -1,4 +1,4 @@
-// ============ File: script_tests.rs — File-backed ScriptTask behavior tests ============
+// ============ File: script_tests.rs - File-backed ScriptTask behavior tests ============
 
 use super::call_tests::transition_rows;
 use super::repository;

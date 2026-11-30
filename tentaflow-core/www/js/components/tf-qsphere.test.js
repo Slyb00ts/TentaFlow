@@ -1,7 +1,7 @@
 // =============================================================================
 // File: components/tf-qsphere.test.js
-// Description: The Q-sphere is a LAYOUT — every basis state on the latitude of
-// its Hamming weight — so the layout is what is tested: the poles, the rings,
+// Description: The Q-sphere is a LAYOUT - every basis state on the latitude of
+// its Hamming weight - so the layout is what is tested: the poles, the rings,
 // the stability of a ring while amplitudes change, and the area rule for the
 // size of a mark.
 // =============================================================================

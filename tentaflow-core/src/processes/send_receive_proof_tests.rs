@@ -1,4 +1,4 @@
-// ============ File: send_receive_proof_tests.rs — Full-table provenance controls for durable SendTask and ReceiveTask ============
+// ============ File: send_receive_proof_tests.rs - Full-table provenance controls for durable SendTask and ReceiveTask ============
 
 use super::call_tests::transition_rows;
 use super::messages::{self, test_support::*};

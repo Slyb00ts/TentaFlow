@@ -1,16 +1,16 @@
-// ===== File: code_studio/pep.rs — the one place that decides whether a call may happen =====
+// ===== File: code_studio/pep.rs - the one place that decides whether a call may happen =====
 //
 // Every tool call, terminal command and git operation of a session passes
 // through `authorize`. The order of the rules is the design: a refusal beats a
 // grant, a mandatory question beats any stored permission, and an `Allow` never
-// exists without naming the sandbox profile the operation will run in — an
+// exists without naming the sandbox profile the operation will run in - an
 // allowance that does not say "in which profile" is not an allowance, it is a
 // hole.
 //
 // What this module deliberately does NOT do is guard syscalls. It authorizes
 // CALLS. A process that is already running is constrained by its profile and by
 // the token its git shim holds, nothing else. Consequently every new capability
-// must come with a profile or a token restriction — otherwise adding it here is
+// must come with a profile or a token restriction - otherwise adding it here is
 // theatre.
 
 use super::models::{AutonomyMode, WorkspaceRole};
@@ -20,7 +20,7 @@ use super::models::{AutonomyMode, WorkspaceRole};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Capability {
     FsRead,
-    /// Writing the session's PLAN — an ordered list of tasks with their
+    /// Writing the session's PLAN - an ordered list of tasks with their
     /// state. Deliberately NOT `FsWrite`: the plan is session state, not
     /// repository content, so a planner that holds no write tools must
     /// still be able to record what it decided, and recording it must not
@@ -87,7 +87,7 @@ impl Capability {
     }
 
     /// Every capability, in a fixed order. Used wherever a caller has to reason
-    /// about the whole set — resolving what a role holds, for instance —
+    /// about the whole set - resolving what a role holds, for instance -
     /// instead of re-listing the enum and drifting from it.
     pub const ALL: [Capability; 22] = [
         Capability::FsRead,
@@ -126,7 +126,7 @@ impl Capability {
     /// This is also the set of IRREVERSIBLE operations: a push and a merge
     /// publish, and secret management moves credentials. The mesh path gives
     /// exactly these an extra permission-freshness probe before it acts
-    /// (§12.1) — one list, two consumers, so the two can never drift apart.
+    /// (§12.1) - one list, two consumers, so the two can never drift apart.
     pub fn is_mandatory_interactive(self) -> bool {
         matches!(
             self,
@@ -154,7 +154,7 @@ impl Capability {
     }
 }
 
-/// Where the operation wants to act. The PEP never derives this itself — the
+/// Where the operation wants to act. The PEP never derives this itself - the
 /// caller resolves it, and a target outside the session's worktree or outside
 /// the allowlist is refused here.
 #[derive(Debug, Clone)]
@@ -166,7 +166,7 @@ pub enum Target {
     /// A git operation on the session's own branch, or on something else.
     Branch { is_session_branch: bool },
     /// A git remote the call points at, already checked against the address
-    /// policy (`remote_policy`) — a forbidden address never reaches here.
+    /// policy (`remote_policy`) - a forbidden address never reaches here.
     ///
     /// Private and LAN addresses are legal on purpose: a company git server on
     /// the LAN is the normal target of a code workspace. They are also how a
@@ -177,7 +177,7 @@ pub enum Target {
     /// The program a command wants to run, named by its argv[0]. Every
     /// allowlist entry and every grant pattern for `exec` is written against
     /// that name, so a command that cannot name one is a command no permission
-    /// can ever cover — and is refused here rather than run unbounded.
+    /// can ever cover - and is refused here rather than run unbounded.
     Program { name: String },
     /// Nothing to constrain (read-only metadata, review decisions).
     None,
@@ -213,8 +213,8 @@ pub enum Decision {
 
 /// Why the user is being asked. `PatchReview` is not a normal permission
 /// prompt: it shows the diff and its answer decides what gets committed.
-/// `AccountLogin` is not a permission prompt at all — nothing is granted, the
-/// missing thing is an account — and it is the one kind whose answer arrives
+/// `AccountLogin` is not a permission prompt at all - nothing is granted, the
+/// missing thing is an account - and it is the one kind whose answer arrives
 /// from outside the card (a successful sign-in).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AskKind {
@@ -227,7 +227,7 @@ pub enum AskKind {
 ///
 /// Deliberately NOT a `Capability`. `Capability` is the vocabulary of what a run
 /// may DO with a workspace, and `assertion.rs` derives every role's grant list
-/// from `Capability::ALL` — a pseudo-capability added there would quietly widen
+/// from `Capability::ALL` - a pseudo-capability added there would quietly widen
 /// the RBAC matrix of the signed mesh assertion. Nothing is granted by this
 /// ask, so nothing belongs in that enum.
 pub const ACCOUNT_LOGIN_CAPABILITY: &str = "account_login";
@@ -323,7 +323,7 @@ pub fn authorize(ctx: &SessionCtx, cap: Capability, target: &Target) -> Decision
         return Decision::Allow(profile_for(ctx.autonomy, cap));
     }
 
-    // 9. The autonomy mode may allow it without asking — but for the
+    // 9. The autonomy mode may allow it without asking - but for the
     //    capabilities §9.5 marks "auto (allowlist)" that is an AND with steps
     //    6-8, not an alternative to them: a mode never authorizes a target
     //    nobody named.
@@ -343,8 +343,8 @@ pub fn authorize(ctx: &SessionCtx, cap: Capability, target: &Target) -> Decision
 /// Both the agent path (`tools::execute`, after the operator answered its
 /// approval) and the dashboard path (a decided `allow_once`) need the same
 /// answer, and they must not hold two opinions about it: a mandatory-interactive
-/// capability never reaches `Allow` in `authorize` — that is the whole point of
-/// rule 5 — so asking again after the human said yes would refuse the operation
+/// capability never reaches `Allow` in `authorize` - that is the whole point of
+/// rule 5 - so asking again after the human said yes would refuse the operation
 /// forever. Rules 1-4 still decide: the role, the mode and the boundary are not
 /// something an approval can buy, and a non-mandatory capability that is still
 /// held by another gate (a commit awaiting its review) stays held.
@@ -364,8 +364,8 @@ pub fn authorize_after_decision(ctx: &SessionCtx, cap: Capability, target: &Targ
 }
 
 /// A target that carries `secret_manage`'s threshold whatever capability is
-/// being exercised (§11.4). One predicate, three consumers — the role floor,
-/// the unconditional question and the resume path — so they cannot drift into
+/// being exercised (§11.4). One predicate, three consumers - the role floor,
+/// the unconditional question and the resume path - so they cannot drift into
 /// disagreeing about which remotes are privileged.
 fn names_a_private_remote(target: &Target) -> bool {
     matches!(target, Target::Remote { is_private: true })
@@ -423,7 +423,7 @@ enum SilentAllowance {
     /// The mode runs it unattended, whatever the target.
     Always,
     /// The mode runs it unattended ONLY against a target somebody already
-    /// named — a workspace allowlist entry, a session grant or a run grant.
+    /// named - a workspace allowlist entry, a session grant or a run grant.
     /// Without one the operator is asked, which is what makes `autonomous`
     /// bounded rather than unbounded.
     WithStandingGrant,
@@ -509,7 +509,7 @@ fn profile_for(_mode: AutonomyMode, cap: Capability) -> SandboxProfile {
     SandboxProfile { mount, network }
 }
 
-/// Whether a decision may be stored as a standing grant — an `always` entry in
+/// Whether a decision may be stored as a standing grant - an `always` entry in
 /// the workspace allowlist or a session-scoped grant. Called by the grant
 /// writer, so a mandatory-interactive capability cannot be turned into a silent
 /// allowance by writing straight to the table (§9.3 rule 5 allows those exactly
@@ -523,8 +523,8 @@ pub fn may_store_always_grant(cap: Capability) -> bool {
 /// else is exact, and a call that names NO target is covered only by `*`.
 ///
 /// The last clause is what makes it fail-closed, and it is why the target is an
-/// `Option` rather than a string. Two readings of the same row — one treating
-/// "no target" as a value to compare, the other as "nothing to compare" — give
+/// `Option` rather than a string. Two readings of the same row - one treating
+/// "no target" as a value to compare, the other as "nothing to compare" - give
 /// the same saved permission two different meanings, so there is one function
 /// and everyone calls it.
 ///
@@ -547,8 +547,8 @@ pub fn pattern_matches(pattern: &str, target: Option<&str>) -> bool {
 
 /// The pattern a decision about this call is stored under.
 ///
-/// A call with nothing narrower to name — a capability whose target is the
-/// session itself, or a path target that IS the worktree root — has exactly one
+/// A call with nothing narrower to name - a capability whose target is the
+/// session itself, or a path target that IS the worktree root - has exactly one
 /// honest spelling, `*`, and `pattern_matches` reads it back as the same
 /// permission. The empty string is not that spelling: it matches no target and
 /// no absent target, so a row carrying it is a permission nobody can exercise.
@@ -561,7 +561,7 @@ pub fn grant_pattern(target: Option<&str>) -> &str {
 
 /// Refuses a pattern that must not reach a grant table. Called by every writer
 /// of a standing permission, because a pattern the matcher gives no meaning to
-/// is a row a later reader is tempted to "repair" — and the repair that widens
+/// is a row a later reader is tempted to "repair" - and the repair that widens
 /// it into a blanket grant is one keystroke away.
 pub fn validate_grant_pattern(pattern: &str) -> Result<(), String> {
     if pattern.is_empty() {
@@ -580,7 +580,7 @@ pub fn validate_grant_pattern(pattern: &str) -> Result<(), String> {
 }
 
 /// Stable identity of "this ask against this target". One definition, because
-/// two writers with two conventions produce rows that silently never match —
+/// two writers with two conventions produce rows that silently never match -
 /// or, worse, match everything.
 pub fn target_digest_for(slug: &str, pattern: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -769,7 +769,7 @@ mod tests {
                 cap.slug()
             );
         }
-        // Reading is still fine — that is the point of the mode.
+        // Reading is still fine - that is the point of the mode.
         assert!(is_allow(&authorize(
             &c,
             Capability::FsRead,
@@ -820,7 +820,7 @@ mod tests {
             Capability::Exec,
             &program
         )));
-        // An edit needs no allowlist entry — the mode itself is the decision.
+        // An edit needs no allowlist entry - the mode itself is the decision.
         let mut editing = ctx();
         editing.autonomy = AutonomyMode::Autonomous;
         assert!(is_allow(&authorize(&editing, Capability::FsWrite, &inside)));
@@ -880,7 +880,7 @@ mod tests {
         // no session grant and no run grant, step 9 allows the call anyway. In
         // `autonomous` the model therefore executes ANY argv it likes, silently.
         // Note also that `tools::pep_target` hands `Target::None` for
-        // `CoreToolName::Exec`, so step 4 constrains nothing either — the
+        // `CoreToolName::Exec`, so step 4 constrains nothing either - the
         // program name never reaches a policy check at all.
         let mut c = ctx();
         c.autonomy = AutonomyMode::Autonomous;
@@ -925,7 +925,7 @@ mod tests {
         }
 
         // An answer buys the capability, never the role, the mode or the
-        // boundary — and never another gate's question.
+        // boundary - and never another gate's question.
         let mut viewer = c.clone();
         viewer.role = WorkspaceRole::Viewer;
         assert!(matches!(
@@ -954,7 +954,7 @@ mod tests {
     }
 
     /// §11.4: a private/LAN remote is legal but carries `secret_manage`'s
-    /// threshold — the owner role, and a question no stored permission answers.
+    /// threshold - the owner role, and a question no stored permission answers.
     #[test]
     fn a_private_remote_carries_the_secret_manage_threshold() {
         let private = Target::Remote { is_private: true };

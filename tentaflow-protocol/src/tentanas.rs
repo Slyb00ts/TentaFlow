@@ -1,12 +1,12 @@
 // =============================================================================
 // File: tentanas.rs
-// Purpose: Binary CBOR protocol for TentaNas — the storage app: fleet overview,
+// Purpose: Binary CBOR protocol for TentaNas - the storage app: fleet overview,
 //          per-node environment (OS, feature probes, privilege channel),
 //          disks (inventory, SMART/NVMe health, live throughput, history,
 //          alerts) and the jobs those operations spawn. Every request is
 //          executed on the node that owns the hardware: the dashboard picks a
 //          node and the platform forwards the body there (`Routing::Forward`),
-//          so no payload carries a `node_id` — the envelope does.
+//          so no payload carries a `node_id` - the envelope does.
 // Example: MessageBody::TentaNasBody(TentaNasPayload::DisksListRequest {})
 // =============================================================================
 
@@ -31,7 +31,7 @@ impl std::fmt::Debug for SudoSecret {
 // Fleet
 // =============================================================================
 
-/// One row of the fleet overview — the synced `nas_node_summary` registry
+/// One row of the fleet overview - the synced `nas_node_summary` registry
 /// joined with the mesh roster. Aggregates only; details are fetched from the
 /// node on demand through routing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -58,7 +58,7 @@ pub struct NasNodeInfo {
     pub shares_total: u32,
     pub alerts_active: u32,
     /// Usable bytes of the node's storage (pools' root datasets, used +
-    /// available, plus measured Elastic Arrays) — the unit of the node's own
+    /// available, plus measured Elastic Arrays) - the unit of the node's own
     /// capacity tile, never zpool's raw size.
     pub capacity_bytes: u64,
     pub used_bytes: u64,
@@ -76,7 +76,7 @@ pub struct NasNodeInfo {
     pub ram_bytes: u64,
     #[serde(default)]
     pub uptime_secs: u64,
-    /// Disks in 'critical', counted APART from `disks_warning` — which counts
+    /// Disks in 'critical', counted APART from `disks_warning` - which counts
     /// warnings and nothing else. One shared counter made a node that had
     /// lost a disk read as a warning on a screen that never looked at
     /// `health`; a reader that wants "disks with a problem" adds the two.
@@ -88,31 +88,31 @@ pub struct NasNodeInfo {
     #[serde(default)]
     pub arrays_total: u32,
     /// Arrays the node could not measure, left out of `capacity_bytes` AND
-    /// `used_bytes` both. Non-zero means those two are partial — say so
+    /// `used_bytes` both. Non-zero means those two are partial - say so
     /// rather than showing a confident total with a disk shelf missing.
     #[serde(default)]
     pub arrays_unmeasured: u32,
     /// Whether this row's per-organisation figures (`shares_total`,
     /// `arrays_total` and the arrays' part of the capacity) are the asking
     /// organisation's real count. Only the node that answered the list can
-    /// count them, and only when both of its scoped reads succeeded — a
+    /// count them, and only when both of its scoped reads succeeded - a
     /// failed read (or a caller with no organisation) leaves the published 0,
     /// which is "not counted", never "none". False on every remote row and
     /// on a row from an older build.
     #[serde(default)]
     pub per_org_counted: bool,
     /// Until when the node's interactive (mode B) channel holds the sudo
-    /// password, RFC 3339 UTC; `None` when it is not armed — or the node is in
+    /// password, RFC 3339 UTC; `None` when it is not armed - or the node is in
     /// another mode, or too old to say. `elevation_mode` alone cannot tell an
     /// armed mode-B node from one whose password expired, and the fleet and
-    /// Environment screens have to (n16: "tryb B — nieuzbrojony" + "Uzbrój…").
+    /// Environment screens have to (n16: "tryb B - nieuzbrojony" + "Uzbrój…").
     /// A remote row carries the value of its last published summary; a reader
     /// compares it with the clock, since a past instant means "not armed".
     #[serde(default)]
     pub armed_until: Option<String>,
     /// Seconds left of `armed_until`, counted by the ANSWERING node's clock
     /// when it built this answer (0 once past). A browser judges the channel
-    /// by it — the time it received the answer plus these seconds — so a
+    /// by it - the time it received the answer plus these seconds - so a
     /// browser clock off by minutes cannot read an armed node as unarmed or
     /// the other way round (critic wave 7, MINOR 11). `None` when nothing is
     /// armed, and from an older node, whose reader falls back on
@@ -128,7 +128,7 @@ pub struct NasNodeInfo {
 /// State of the privilege channel (§3.4) on the node. `mode`: 'unarmed' |
 /// 'helper' (mode A, provisioned) | 'interactive' (mode B, password in RAM
 /// until `armed_until`). `helper_state`: 'absent' | 'ok' | 'version_mismatch'
-/// | 'sudoers_missing' — how the helper actually answered, not what the
+/// | 'sudoers_missing' - how the helper actually answered, not what the
 /// database remembers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasElevation {
@@ -154,7 +154,7 @@ pub struct NasElevation {
     #[serde(default)]
     pub provisioned_by: Option<String>,
     /// How many privileged invocations the channel has carried since the app
-    /// was installed — the counter behind the Environment tab's audit line.
+    /// was installed - the counter behind the Environment tab's audit line.
     #[serde(default)]
     pub audit_entries: u64,
     /// The installed helper reports exactly the catalog version this core was
@@ -173,7 +173,7 @@ pub struct NasEnvironment {
     pub os_version: String,
     pub kernel: String,
     pub hostname: String,
-    /// 'apt' | 'dnf' | 'pacman' | 'zypper' | '' (unknown — install disabled).
+    /// 'apt' | 'dnf' | 'pacman' | 'zypper' | '' (unknown - install disabled).
     pub package_manager: String,
     pub ram_bytes: u64,
     pub uptime_secs: u64,
@@ -270,7 +270,7 @@ pub struct NasDisk {
     /// plays inside its owner is `vdev_role` (ZFS) or `array_role` (Elastic).
     ///
     /// One more value is set per REQUEST, not by `role_of`:
-    /// 'other_org_array' — a member of an Elastic Array of ANOTHER organisation
+    /// 'other_org_array' - a member of an Elastic Array of ANOTHER organisation
     /// of this node, sent with `member_of`, `array_role`, the branch
     /// filesystem and `mountpoints` blanked
     /// (`tentanas::disks::hide_other_org_array`). The node's inventory is
@@ -285,7 +285,7 @@ pub struct NasDisk {
     /// ("ZFS reports this disk FAULTED; 3 reallocated sectors"): the same
     /// text the stored health alert carries. A screen shows
     /// `health_reasons` in the reader's language and puts this in a tooltip
-    /// at most — three review rounds found English leaking wherever a screen
+    /// at most - three review rounds found English leaking wherever a screen
     /// printed it or tried to parse it back.
     pub health_reason: String,
     pub temperature_c: Option<i32>,
@@ -300,7 +300,7 @@ pub struct NasDisk {
     pub smart_passed: Option<bool>,
     pub smart_read_at: Option<String>,
     pub io: NasDiskIo,
-    /// Last 60 samples of read+write throughput (bytes/s), oldest first — the
+    /// Last 60 samples of read+write throughput (bytes/s), oldest first - the
     /// row sparkline.
     pub io_history_bps: Vec<u64>,
     /// Where lsblk reports the disk and its partitions mounted. Empty for a
@@ -320,7 +320,7 @@ pub struct NasDisk {
     pub vdev_kind: String,
     /// Filesystem signature lsblk reports on the disk (its FSTYPE), when one is
     /// present. Carried so a disk whose `role` is the catch-all "used" can say
-    /// WHAT occupies it — that role covers 23 of 29 disks on a real machine and
+    /// WHAT occupies it - that role covers 23 of 29 disks on a real machine and
     /// on its own tells the reader nothing. `member_of` cannot be reused for
     /// this: it feeds `NasReplacementAdvice.member_of`, where the UI prints a
     /// pool name.
@@ -337,7 +337,7 @@ pub struct NasDisk {
     /// The filesystem LABEL lsblk reports for that same signature, when there
     /// is one. Set together with `fs_type` and `fs_uuid` and never on its own:
     /// a label read off one signature beside another signature's type would
-    /// name the wrong thing in the one place it is used — the wipe plan, which
+    /// name the wrong thing in the one place it is used - the wipe plan, which
     /// has to tell the admin WHICH filesystem is about to be erased. For a
     /// `zfs_member` or `linux_raid_member` disk the label is the pool or array
     /// name and goes to `member_of` instead, so this stays empty there.
@@ -349,15 +349,15 @@ pub struct NasDisk {
     /// Deliberately NOT `vdev_role`/`vdev_kind`: those two describe a ZFS
     /// top-level vdev and its redundancy, and the Disks tab renders
     /// `vdev_kind` through the RAID layout names. An Elastic Array is a union
-    /// mount over ordinary per-disk filesystems — it has no vdev and no
-    /// layout — so borrowing that pair would print a RAID layout for a union
+    /// mount over ordinary per-disk filesystems - it has no vdev and no
+    /// layout - so borrowing that pair would print a RAID layout for a union
     /// branch. `role`/`member_of` alone cannot carry it either: they say
     /// "member of produkt" and every member would read the same, while the
     /// admin's next move differs per part (a cache disk holds unprotected
     /// bytes, a parity disk holds no data at all).
     #[serde(default)]
     pub array_role: String,
-    /// The reasons behind `health` as codes, worst first — what a screen
+    /// The reasons behind `health` as codes, worst first - what a screen
     /// words in the reader's language. Codes are listed on
     /// `NasHealthReason`. Empty on a healthy disk, and on a disk whose
     /// persisted reason could not be re-derived after a restart (until its
@@ -377,37 +377,37 @@ pub struct NasDisk {
 ///
 /// Disk codes (`NasDisk::health_reasons`, `tentanas::disks::score_health` /
 /// `grade_disk_health`):
-/// - 'smart_failed' — the drive's overall SMART verdict is FAILED;
-/// - 'self_test_failed' — its last self-test failed;
+/// - 'smart_failed' - the drive's overall SMART verdict is FAILED;
+/// - 'self_test_failed' - its last self-test failed;
 /// - 'pending_sectors' {count};
-/// - 'media_errors' {count} — NVMe media errors / SCSI uncorrected errors;
-/// - 'reallocated_growing' {from, to} — the reallocated count grew over the
+/// - 'media_errors' {count} - NVMe media errors / SCSI uncorrected errors;
+/// - 'reallocated_growing' {from, to} - the reallocated count grew over the
 ///   last 7 days;
-/// - 'reallocated' {count} — reallocated sectors, not growing;
+/// - 'reallocated' {count} - reallocated sectors, not growing;
 /// - 'temperature_over_limit' {celsius, limit};
-/// - 'temperature_high' {celsius, limit?} — over the warning threshold
+/// - 'temperature_high' {celsius, limit?} - over the warning threshold
 ///   (`limit`) only; `limit` is absent from rows written before it was sent;
-/// - 'crc_errors' {count} — UDMA CRC errors (cable or backplane);
-/// - 'wear' {pct} — SSD / NVMe wear;
-/// - 'no_smart_data' — the drive reported no SMART verdict;
-/// - 'zfs_faulted', 'zfs_unavail' — the disk's pool took it out of service.
+/// - 'crc_errors' {count} - UDMA CRC errors (cable or backplane);
+/// - 'wear' {pct} - SSD / NVMe wear;
+/// - 'no_smart_data' - the drive reported no SMART verdict;
+/// - 'zfs_faulted', 'zfs_unavail' - the disk's pool took it out of service.
 ///
 /// Replacement-advice codes (`NasReplacementAdvice::reasons`, followed by the
 /// disk codes above):
-/// - 'reallocated_grew' {from, to} — the growth that makes advice urgent;
-/// - 'unhealthy_for_days' {health, days} — `health` is 'warning' | 'critical'.
+/// - 'reallocated_grew' {from, to} - the growth that makes advice urgent;
+/// - 'unhealthy_for_days' {health, days} - `health` is 'warning' | 'critical'.
 ///
 /// Pool codes (`NasPool::health_reasons`, `tentanas::pools::score_health`):
-/// - 'pool_state' {state} — a pool state word ('faulted', 'degraded', …);
+/// - 'pool_state' {state} - a pool state word ('faulted', 'degraded', …);
 /// - 'permanent_data_errors' {count};
-/// - 'data_errors_reported' {detail} — zpool reported data errors without a
+/// - 'data_errors_reported' {detail} - zpool reported data errors without a
 ///   count; `detail` is zpool's own English line, for a tooltip only;
 /// - 'unusable_disks' {count}, 'degraded_disks' {count},
-///   'disks_with_errors' {count} — leaves by state / by error counters;
+///   'disks_with_errors' {count} - leaves by state / by error counters;
 /// - 'scrub_found_errors', 'resilver_found_errors', 'scan_found_errors'
-///   {count, kind} — the last scan's error count, one code per scan kind
+///   {count, kind} - the last scan's error count, one code per scan kind
 ///   (`kind` is the wire word, for the English sentence only);
-/// - 'capacity' {pct} — the pool is over its warning or critical fill level.
+/// - 'capacity' {pct} - the pool is over its warning or critical fill level.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasHealthReason {
     pub code: String,
@@ -474,94 +474,94 @@ pub struct NasAlert {
     /// language. Empty on a row raised by an older build (or by a raiser not
     /// converted yet): a screen then shows a translated generic title with
     /// `title` / `detail` as the tooltip. Codes and their `params`:
-    /// - 'disk_health' {health, name_source, name?} — `health` is
+    /// - 'disk_health' {health, name_source, name?} - `health` is
     ///   'warning' | 'critical'; `name_source` is 'live' | 'last_known' |
     ///   'unknown' (`name` absent for 'unknown'); `reasons` are the disk's
     ///   `NasHealthReason`s, worst first. Also, when they hold at raise
-    ///   time: `pool` + `layout` — the ZFS pool the disk serves and its
+    ///   time: `pool` + `layout` - the ZFS pool the disk serves and its
     ///   group's layout ('raidz2', 'mirror'…; never an Elastic Array, which
-    ///   is an organisation's); `advice` = 'replace' — the node's own
+    ///   is an organisation's); `advice` = 'replace' - the node's own
     ///   replacement advice holds for the disk;
-    /// - 'approval_pending' {operation, subject} — `operation` is the
+    /// - 'approval_pending' {operation, subject} - `operation` is the
     ///   `NasPendingApproval::operation` code;
-    /// - 'elastic_sync_held' {array, cause?} — the scheduled Sync is skipped
+    /// - 'elastic_sync_held' {array, cause?} - the scheduled Sync is skipped
     ///   over a parity fault: `cause` is 'scrub_errors' (a scrub's unrepaired
     ///   errors) | 'parity_fault' (a fault the helper records with no counts:
     ///   a scrub whose log broke, a failed repair); absent on older rows;
     /// - 'elastic_mover_settle_stopped' {array, runs};
-    /// - 'elastic_cache_stuck' {array, oldest_secs, limit_secs, cause} —
+    /// - 'elastic_cache_stuck' {array, oldest_secs, limit_secs, cause} -
     ///   `cause` is 'unresolved_operation' | 'files_busy' | 'schedule_window'
     ///   | 'last_run_moved_nothing' | 'not_started'; the seconds are coarse
     ///   (whole days from two days up, whole hours from one hour up, whole
     ///   minutes below) so a refresh does not rewrite the row every probe;
-    /// - 'elastic_conflict' {array, count} — `reasons` holds one coded line
+    /// - 'elastic_conflict' {array, count} - `reasons` holds one coded line
     ///   per file, code 'conflict_file' with {path, visible, kept_kind,
     ///   kept_disk?}: `path` is the file's path in the array, `visible` where
-    ///   clients see it, `kept_kind` where the other version is —
+    ///   clients see it, `kept_kind` where the other version is -
     ///   'quarantine' (a quarantined copy in the root of cache disk
     ///   `kept_disk`), 'data' (under the same path on data disk `kept_disk`)
     ///   or 'branch' (somewhere else on the array's disks, no `kept_disk`).
     ///   The quarantine file's own name carries the operation id: it is in no
     ///   worded parameter, only in `kept_path` (with `kept_disk`, i.e. inside
-    ///   this array's branches) — the node's path of the other version, which
+    ///   this array's branches) - the node's path of the other version, which
     ///   a screen never renders and only copies to the clipboard on the
     ///   admin's explicit request;
-    /// - 'elastic_needs_attention' {array, helper_detail?} — `helper_detail`
+    /// - 'elastic_needs_attention' {array, helper_detail?} - `helper_detail`
     ///   is the helper's own text: a tooltip, never the screen's sentence;
-    /// - 'elastic_result_unconfirmed' {array, error} — `error` is the raw
+    /// - 'elastic_result_unconfirmed' {array, error} - `error` is the raw
     ///   error text of the failed step: a tooltip, never the screen's
     ///   sentence (so for the next two);
-    /// - 'elastic_replace_unconfirmed' {array, error} — raised by the disk
+    /// - 'elastic_replace_unconfirmed' {array, error} - raised by the disk
     ///   replacement job, which is withdrawn (dormant) until that feature
     ///   returns;
     /// - 'elastic_add_disk_unconfirmed' {array, error};
-    /// - 'elastic_add_disk_abort_unconfirmed' {array, error} — the undo of an
+    /// - 'elastic_add_disk_abort_unconfirmed' {array, error} - the undo of an
     ///   unfinished add stopped after its first effect; the add is still
     ///   recorded and may be resumed or undone again;
     /// - 'elastic_restore_waiting' {array};
-    /// - 'targets_sweep_stale' {} — the node-wide target sweep alert as a
+    /// - 'targets_sweep_stale' {} - the node-wide target sweep alert as a
     ///   restart (and migration 21) leaves it: no count measured yet;
     /// - 'target_portal_moved' {target};
     /// - 'target_listener_lost' {target, address, port, transport: 'iser' |
-    ///   'rdma', shared: 'true' | 'false'} — an active target's RDMA
+    ///   'rdma', shared: 'true' | 'false'} - an active target's RDMA
     ///   listener is gone from the kernel's CM table while configfs still
     ///   asks for it (read on every tick); `shared`: other targets use the
     ///   same listener;
-    /// - 'target_not_applied' {target, error?} — `error` is the kernel's
+    /// - 'target_not_applied' {target, error?} - `error` is the kernel's
     ///   text, a tooltip only, and absent when it names another
     ///   organisation's object;
-    /// - 'target_still_in_kernel' {target, error?} — as the one above;
-    /// - 'target_session_not_reset' {target} — the allowlist of a target is
+    /// - 'target_still_in_kernel' {target, error?} - as the one above;
+    /// - 'target_session_not_reset' {target} - the allowlist of a target is
     ///   written, but a client it excludes is still logged in and the TPG
     ///   enable toggle that resets the target's sessions failed (wave 12);
-    /// - 'target_rebuild_not_disabled' {target} — an open target getting an
+    /// - 'target_rebuild_not_disabled' {target} - an open target getting an
     ///   allowlist had to be rebuilt (cached dynamic ACLs), the rebuild
     ///   stopped short and even disabling it failed: the old open portal
     ///   group may still accept any client (helper 0.17.1);
-    /// - 'target_left_disabled' {target} — resetting an excluded client's
+    /// - 'target_left_disabled' {target} - resetting an excluded client's
     ///   session switched the target off and switching it on again failed
     ///   twice: nobody is served, the listed clients included, until an apply
     ///   succeeds (wave 14);
-    /// - 'target_open_refused' {target} — the target is open on record but
+    /// - 'target_open_refused' {target} - the target is open on record but
     ///   the kernel holds an allowlist for it, so every apply is refused until
     ///   an admin opens it deliberately ("Otwórz dla wszystkich") or stops it
     ///   (wave 14);
-    /// - 'target_sessions_reset' {target} — a warning: an allowlist apply
+    /// - 'target_sessions_reset' {target} - a warning: an allowlist apply
     ///   reset every session of the target once, because a client it
     ///   excludes was still logged in; the listed clients reconnect by
     ///   themselves (wave 14);
     /// - 'elevation_unarmed' {};
-    /// - 'targets_sweep_failing' {count, alerted, sweep_failed} — `alerted`
+    /// - 'targets_sweep_failing' {count, alerted, sweep_failed} - `alerted`
     ///   is how many of `count` have an alert their organisation can read,
     ///   `sweep_failed` is 'true' | 'false'.
-    /// - 'pool_not_imported' {pool, disks, minutes} — a pool whose disks were
+    /// - 'pool_not_imported' {pool, disks, minutes} - a pool whose disks were
     ///   held for its import at boot is still not imported `minutes` after
     ///   the core started; `disks` of this node carry its label.
-    /// - 'sharing_resume_failed' {attempts} — sharing stopped with the
+    /// - 'sharing_resume_failed' {attempts} - sharing stopped with the
     ///   disable (n18d, wave 10) could not be resumed; retried with a back-off;
-    /// - 'sharing_share_not_resumed' {share} — one share that was serving
+    /// - 'sharing_share_not_resumed' {share} - one share that was serving
     ///   when sharing stopped did not come back (its organisation's alert);
-    /// - 'sharing_stop_interrupted' {phase} — a restart cut off the stop or
+    /// - 'sharing_stop_interrupted' {phase} - a restart cut off the stop or
     ///   the resume of sharing ('stopping' | 'resuming'); sharing stays
     ///   stopped until TentaNas is enabled (mode B: the channel armed).
     ///
@@ -598,7 +598,7 @@ pub struct NasAccessEvent {
 
 /// State of the access audit on this node: which shares audit, how much
 /// history the table keeps, and whether the collector can read the journal at
-/// all. `unavailable` is the honest answer on a host without journalctl —
+/// all. `unavailable` is the honest answer on a host without journalctl -
 /// nothing is silently collected from somewhere else.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasAccessAuditState {
@@ -610,7 +610,7 @@ pub struct NasAccessAuditState {
     /// audited (§5.4b), which the view has to say out loud.
     pub unaudited_smb_direct: Vec<String>,
     pub retention_days: u32,
-    /// 'ok' | 'unavailable' — whether the last collection could read the
+    /// 'ok' | 'unavailable' - whether the last collection could read the
     /// journal, with the reason in `detail`.
     pub collector_state: String,
     pub detail: String,
@@ -664,7 +664,7 @@ pub struct NasReplacementAdvice {
     /// replacement is a hot swap or needs a disk bought first.
     pub spare_available: bool,
     /// Why, as codes (`NasHealthReason`): the growth and the time spent
-    /// unhealthy first, then the disk's own `health_reasons` — without the
+    /// unhealthy first, then the disk's own `health_reasons` - without the
     /// disk's 'reallocated_growing' when 'reallocated_grew' already says it.
     #[serde(default)]
     pub reasons: Vec<NasHealthReason>,
@@ -684,7 +684,7 @@ pub struct NasDiskWipeRefusal {
     ///
     /// 'journal_other_org': the disk belongs to an Elastic journal of ANOTHER
     /// organisation that exists on this node. Its `detail` names no array,
-    /// and the plan carries no `journal_claim` for it — one tenant is not
+    /// and the plan carries no `journal_claim` for it - one tenant is not
     /// told another tenant's array name, and may not destroy what it may not
     /// adopt. The screen words this code in the admin's language.
     ///
@@ -693,7 +693,7 @@ pub struct NasDiskWipeRefusal {
     /// nothing keeps.
     pub code: String,
     /// The refusal as one sentence naming the cause AND the remedy, which is
-    /// the only form an admin can act on: "sda jest w puli ZFS tank — usuń
+    /// the only form an admin can act on: "sda jest w puli ZFS tank - usuń
     /// pulę albo odłącz od niej ten dysk" says what to do next, while "disk
     /// busy" does not.
     pub detail: String,
@@ -703,7 +703,7 @@ pub struct NasDiskWipeRefusal {
 /// dissolved array.
 ///
 /// A dissolve keeps the journal on purpose, so the array import can take the
-/// array back whole — which means `ElasticClaims` goes on reporting the
+/// array back whole - which means `ElasticClaims` goes on reporting the
 /// members AND the name as reserved, and the disks stay unusable until the
 /// claim is released. Clearing such a disk therefore has a second victim the
 /// device name does not mention: the array's recoverability. That is why this
@@ -712,7 +712,7 @@ pub struct NasDiskWipeRefusal {
 pub struct NasDiskWipeJournalClaim {
     pub array_id: String,
     pub name: String,
-    /// 'data' | 'cache' | 'parity' — what the disk was to the array.
+    /// 'data' | 'cache' | 'parity' - what the disk was to the array.
     pub array_role: String,
     /// Members the journal lists, so the dialog can say how much of the array
     /// is being given up ("1 z 9 dysków").
@@ -720,7 +720,7 @@ pub struct NasDiskWipeJournalClaim {
     /// The owner the journal records, as ids. They identify, they do not
     /// name: the dialog carries them only in a tooltip and composes its
     /// sentence from `owner_kind` / `owner_instance_name`. EMPTY for an
-    /// 'other_installation' owner — another tenant's ids never reach this
+    /// 'other_installation' owner - another tenant's ids never reach this
     /// tenant's browser, not even as a tooltip.
     pub owner_org_id: String,
     pub owner_addon_id: String,
@@ -733,7 +733,7 @@ pub struct NasDiskWipeJournalClaim {
     /// Whose journal it is, as a code the front end turns into a sentence:
     /// 'this_instance' | 'this_org' (another instance of the asking
     /// organisation) | 'other_installation' (an organisation this node has
-    /// no record of — disks moved in from another machine). Empty from an
+    /// no record of - disks moved in from another machine). Empty from an
     /// older node, which sent 'other_installation' for every other
     /// organisation, this node's tenants included.
     ///
@@ -742,7 +742,7 @@ pub struct NasDiskWipeJournalClaim {
     /// refusal 'journal_other_org', without its name.
     #[serde(default)]
     pub owner_kind: String,
-    /// The owning instance's display name — sent ONLY for 'this_org', whose
+    /// The owning instance's display name - sent ONLY for 'this_org', whose
     /// admin may know it. Another organisation's names never cross the
     /// tenant boundary, so for every other kind this is empty.
     #[serde(default)]
@@ -762,7 +762,7 @@ pub struct NasDiskWipePlan {
     pub model: String,
     pub serial: String,
     /// The filesystem signature that would be removed, with its label and
-    /// UUID — the three facts that identify WHAT is being erased, as opposed
+    /// UUID - the three facts that identify WHAT is being erased, as opposed
     /// to which device node it currently answers on.
     pub fs_type: Option<String>,
     pub fs_label: Option<String>,
@@ -779,7 +779,7 @@ pub struct NasDiskWipePlan {
     /// Set when a dissolved array's kept journal claims this disk. The wipe
     /// then needs `DiskWipeRequest::release_journal_array` to carry this
     /// array's `name`, on top of the retyped device name, and it releases the
-    /// claim by dropping the journal — after which the array can no longer be
+    /// claim by dropping the journal - after which the array can no longer be
     /// imported back.
     pub journal_claim: Option<NasDiskWipeJournalClaim>,
     /// Whether a wipe would be accepted. False whenever `refusals` is
@@ -821,8 +821,8 @@ pub struct NasJob {
     pub finished_at: Option<String>,
     pub error: Option<String>,
     pub log: Vec<String>,
-    /// `subject` is a disk name the node only REMEMBERS — the disk has left
-    /// its inventory — and not the device as it is now. Set for a SMART job
+    /// `subject` is a disk name the node only REMEMBERS - the disk has left
+    /// its inventory - and not the device as it is now. Set for a SMART job
     /// only (its stored subject is the `disk_id`, swapped for a name on the
     /// way out). The screen marks such a name ("ostatnio widziany jako sdq"):
     /// the kernel may since have handed it to another disk, and an unmarked
@@ -836,7 +836,7 @@ pub struct NasJob {
     pub disks: Vec<NasJobDisk>,
 }
 
-/// One disk of a multi-disk job, named — never by its id.
+/// One disk of a multi-disk job, named - never by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasJobDisk {
     /// Kernel name (`sdb`, `nvme0n1`); the last-known one when the disk has
@@ -861,7 +861,7 @@ pub struct NasJobDisk {
 
 /// One leaf of a vdev: a whole disk, a partition or a file. `disk_id` links to
 /// the Disks tab when the leaf is a known physical disk. Error counters are
-/// `zpool status` READ/WRITE/CKSUM — the pool-layer health the disk view
+/// `zpool status` READ/WRITE/CKSUM - the pool-layer health the disk view
 /// folds into its own status.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasVdevDisk {
@@ -875,22 +875,22 @@ pub struct NasVdevDisk {
     pub write_errors: u64,
     pub cksum_errors: u64,
     pub size_bytes: u64,
-    /// Free text from `zpool status` for this leaf ("resilvering") — shown
+    /// Free text from `zpool status` for this leaf ("resilvering") - shown
     /// as-is next to the cell. A "was /dev/…" annotation never stays here: it
     /// names the device by its old path (often a by-id link, an id), and the
     /// node turns it into `last_known_name` instead.
     pub note: String,
     /// For a leaf `zpool status` can no longer find (no `disk_id`, its name a
     /// GUID or a by-id link): the kernel name the disk was last seen under,
-    /// resolved on the node — from zpool's own "was /dev/sdk1", or from the
+    /// resolved on the node - from zpool's own "was /dev/sdk1", or from the
     /// by-id link through this node's disk records. A REMEMBERED name, which
     /// the kernel may since have given to another disk, so a screen marks it
     /// as such. `None` when the node knows none; the screen then names the
     /// leaf by its position, never by the id.
     #[serde(default)]
     pub last_known_name: Option<String>,
-    /// This leaf is the ORIGINAL disk of a `spare-N` group — a hot spare took
-    /// its place and holds its data (the spare is ONLINE, no resilver runs) —
+    /// This leaf is the ORIGINAL disk of a `spare-N` group - a hot spare took
+    /// its place and holds its data (the spare is ONLINE, no resilver runs) -
     /// so `zpool detach` may take it out of the pool (`PoolDetachRequest`).
     /// The node judges it from `zpool status`; false everywhere else and from
     /// an older node.
@@ -956,7 +956,7 @@ pub struct NasProperty {
 /// A pool of this node as the Pools tab shows it. Capacities come from two
 /// places on purpose: `size/alloc/free` are the RAW vdev numbers of
 /// `zpool list` (parity included), `usable/used/available` are what the root
-/// dataset reports — the split bar shows both.
+/// dataset reports - the split bar shows both.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasPool {
     pub name: String,
@@ -965,7 +965,7 @@ pub struct NasPool {
     pub kind: String,
     /// 'online' | 'degraded' | 'faulted' | 'offline' | 'unavail' | 'removed'.
     pub state: String,
-    /// 'ok' | 'warning' | 'critical' — the one status of the card, with the
+    /// 'ok' | 'warning' | 'critical' - the one status of the card, with the
     /// reason ("1 disk with checksum errors", "scrub found 3 errors").
     pub health: String,
     /// DEPRECATED FOR DISPLAY: the node's English sentence behind `health`,
@@ -1039,7 +1039,7 @@ pub struct NasSchedule {
 }
 
 /// One candidate layout for the disks picked in the wizard, with what the
-/// admin gets and gives up — computed by the node so the numbers match what
+/// admin gets and gives up - computed by the node so the numbers match what
 /// `zpool create` will report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasPoolLayoutOption {
@@ -1047,7 +1047,7 @@ pub struct NasPoolLayoutOption {
     pub layout: String,
     pub available: bool,
     /// Why the layout is unavailable for this selection ('too_few_disks',
-    /// 'unsupported') — empty when available.
+    /// 'unsupported') - empty when available.
     pub reason: String,
     pub usable_bytes: u64,
     pub raw_bytes: u64,
@@ -1061,7 +1061,7 @@ pub struct NasPoolLayoutOption {
 /// since boot; `limit_source` says where the current cap comes from:
 /// 'default' (whatever ZFS chose), 'runtime' (the module parameter, gone at
 /// the next boot) or 'modprobe' (the app's drop-in, so it survives one).
-/// `slog_pools`/`l2arc_pools` name the pools that have a log or a cache vdev —
+/// `slog_pools`/`l2arc_pools` name the pools that have a log or a cache vdev -
 /// the two things that change what the ARC numbers mean.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasArcStats {
@@ -1124,7 +1124,7 @@ pub struct NasDataset {
     pub sync: String,
     /// 'off' or the cipher ('aes-256-gcm').
     pub encryption: String,
-    /// 'available' | 'unavailable' | 'none' — whether the key is loaded.
+    /// 'available' | 'unavailable' | 'none' - whether the key is loaded.
     pub key_status: String,
     pub snapshot_count: u32,
     pub snapshot_used_bytes: u64,
@@ -1137,7 +1137,7 @@ pub struct NasDataset {
 /// bucket an auto snapshot belongs to ('frequent' | 'hourly' | 'daily' |
 /// 'weekly' | 'monthly').
 ///
-/// A snapshot is PROTECTED when `holds` is not zero — a hold is what ZFS
+/// A snapshot is PROTECTED when `holds` is not zero - a hold is what ZFS
 /// refuses to destroy. `protected_until` is the app's own record of the
 /// period the admin asked for (ZFS holds have no expiry, so this is the
 /// intention, not a clock ZFS enforces), and `destroy_pending` is
@@ -1200,7 +1200,7 @@ pub struct NasSmartSchedule {
     pub next_long_at: Option<String>,
 }
 
-/// One row of the Tasks tab "Schedules" list — every recurring thing of the
+/// One row of the Tasks tab "Schedules" list - every recurring thing of the
 /// node in one shape. `kind` is 'scrub' | 'snapshot' | 'smart_short' |
 /// 'smart_long'; `subject` the pool, dataset or 'all disks'.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -1234,7 +1234,7 @@ pub struct NasScheduleRow {
     /// code, which the screen words; '' otherwise.
     #[serde(default)]
     pub last_reason: String,
-    /// The node's own sentence for the outcome — a refusal's error, an older
+    /// The node's own sentence for the outcome - a refusal's error, an older
     /// skip's reason. For a tooltip only: it is one language, and may name
     /// what a screen must not show.
     #[serde(default)]
@@ -1256,7 +1256,7 @@ pub struct NasPropertyChange {
 // =============================================================================
 
 /// A share user's password in transit (Samba passdb). Same contract as
-/// `SudoSecret`: RAM-only, redacted `Debug`, never stored by the core — the
+/// `SudoSecret`: RAM-only, redacted `Debug`, never stored by the core - the
 /// helper hands it to `smbpasswd` and forgets it.
 #[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -1286,7 +1286,7 @@ pub struct NasShareAccess {
     pub mode: String,
 }
 
-/// SMB options of a share — the wizard toggles plus the grants.
+/// SMB options of a share - the wizard toggles plus the grants.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasSmbOptions {
     pub guests: bool,
@@ -1300,13 +1300,13 @@ pub struct NasSmbOptions {
     /// "SMB Direct (RDMA)" (§5.4b). An explicit opt-in per share: the node
     /// additionally serves it through ksmbd on its RDMA interfaces, which is
     /// the only SMB3-over-RDMA implementation Linux has. The four options
-    /// above stay Samba-only — the RDMA path has no module for any of them,
+    /// above stay Samba-only - the RDMA path has no module for any of them,
     /// and no access audit either, which is what the UI chip says out loud.
     #[serde(default)]
     pub smb_direct: bool,
     /// "Audytuj dostęp" (§5.10): the share's section loads `vfs_full_audit`
     /// and smbd writes one syslog line per audited operation. Only the Samba
-    /// path is audited — a share that also carries `smb_direct` is NOT audited
+    /// path is audited - a share that also carries `smb_direct` is NOT audited
     /// over RDMA, and the UI says so where both options sit.
     #[serde(default)]
     pub audit: bool,
@@ -1317,16 +1317,16 @@ pub struct NasSmbOptions {
     /// = all` on a busy share writes a syslog line per read.
     #[serde(default)]
     pub audit_groups: Vec<String>,
-    /// `full_audit:success` — successful operations are audited.
+    /// `full_audit:success` - successful operations are audited.
     #[serde(default)]
     pub audit_success: bool,
-    /// `full_audit:failure` — refused operations are audited.
+    /// `full_audit:failure` - refused operations are audited.
     #[serde(default)]
     pub audit_failure: bool,
 }
 
 /// NFS export options. `networks` are CIDRs or hosts allowed to mount;
-/// `async_writes` = the `async` export option (faster, unsafe on power loss —
+/// `async_writes` = the `async` export option (faster, unsafe on power loss -
 /// the UI warns).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasNfsOptions {
@@ -1342,7 +1342,7 @@ pub struct NasNfsOptions {
     /// "Audytuj dostęp" for an NFS export (§5.10). NFS has no per-export audit
     /// module, so the node installs `auditd` watches on the export path
     /// instead: the events land in the HOST's audit log, not in this app's
-    /// access log, and they are noisy — both stated in the UI next to the
+    /// access log, and they are noisy - both stated in the UI next to the
     /// toggle rather than discovered afterwards.
     #[serde(default)]
     pub audit: bool,
@@ -1360,7 +1360,7 @@ pub struct NasMountStatus {
     pub detail: String,
     pub mountpoint: String,
     pub checked_at: Option<String>,
-    /// 'rdma' | 'tcp' for a mounted node, empty otherwise — the transport the
+    /// 'rdma' | 'tcp' for a mounted node, empty otherwise - the transport the
     /// mount actually runs over, so the UI shows "mounted · RDMA" instead of
     /// leaving the choice invisible (§5.5a).
     #[serde(default)]
@@ -1373,13 +1373,13 @@ pub struct NasShareSession {
     pub client: String,
     pub user: String,
     /// Block targets: the first sighting of THIS session by the node's
-    /// sampler (MAJOR 27) — the kernel keeps no login time, so a duration
+    /// sampler (MAJOR 27) - the kernel keeps no login time, so a duration
     /// shown from it is "at least".
     pub connected_at: Option<String>,
     /// Block targets (wave 12): the peer address the KERNEL reports for the
-    /// session — LIO's `info` `Address` line, nvmet's `host_traddr`. Empty
+    /// session - LIO's `info` `Address` line, nvmet's `host_traddr`. Empty
     /// where it publishes none (a generated iSCSI session, owner decision D2)
-    /// — never guessed from sockets (D5).
+    /// - never guessed from sockets (D5).
     #[serde(default)]
     pub address: String,
     /// Block targets (wave 12): the session state as the kernel names it,
@@ -1389,7 +1389,7 @@ pub struct NasShareSession {
     #[serde(default)]
     pub state: String,
     /// Block targets (RDMA listeners, 2026-09-27): what the session runs
-    /// over — 'tcp' | 'iser' (iSCSI) | 'rdma' (NVMe-oF) — and '' where the
+    /// over - 'tcp' | 'iser' (iSCSI) | 'rdma' (NVMe-oF) - and '' where the
     /// kernel does not say. iSCSI: LIO's `info` prints `TCP`, or `SCTP` for
     /// every other transport (measured with an iSER login), and the portal's
     /// iSER flag says which one that is. NVMe-oF: the transport of the nvmet
@@ -1416,7 +1416,7 @@ pub struct NasShare {
     pub fleet_mount: bool,
     pub mounts: Vec<NasMountStatus>,
     pub sessions: u32,
-    /// 'active' | 'error' | 'disabled' — whether the service actually
+    /// 'active' | 'error' | 'disabled' - whether the service actually
     /// exports the share right now, with the reason.
     pub state: String,
     pub state_detail: String,
@@ -1460,7 +1460,7 @@ pub struct NasDirEntry {
     pub shared_as: Vec<String>,
 }
 
-/// A share of ANOTHER node as this node sees it — the compute-node view of
+/// A share of ANOTHER node as this node sees it - the compute-node view of
 /// the fleet mounts. `state` as in `NasMountStatus`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasFleetMount {
@@ -1503,7 +1503,7 @@ pub struct NasPendingApproval {
     /// The pool, snapshot, share or node the operation acts on.
     pub subject: String,
     /// One sentence naming exactly what would happen, written when the
-    /// operation was parked — the approver decides on THAT, not on a replay
+    /// operation was parked - the approver decides on THAT, not on a replay
     /// of a state that may have moved on. The node's own English (audit,
     /// tooltip); a screen words `detail_reasons`. An older row may hold
     /// `text:<code>` here instead.
@@ -1536,7 +1536,7 @@ pub struct NasApprovalSettings {
     pub enabled: bool,
     /// How long a parked operation stays approvable.
     pub ttl_hours: u32,
-    /// Admins who could approve — org Admins holding `nas.admin`, counted
+    /// Admins who could approve - org Admins holding `nas.admin`, counted
     /// from the live membership, not configured.
     pub admin_count: u32,
     /// True while nobody has saved a choice and `enabled` is the ≥2-admin
@@ -1557,7 +1557,7 @@ pub struct NasApprovalSettings {
 ///
 /// `state` is one of the four both protocols have: 'optimized',
 /// 'non-optimized', 'unavailable', 'transitioning'. SCSI's Standby and
-/// LBA-dependent are deliberately absent — ANA has no equivalent, and a state
+/// LBA-dependent are deliberately absent - ANA has no equivalent, and a state
 /// meaning one thing over iSCSI and another over NVMe-oF is worse than one
 /// that does not exist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -1613,7 +1613,7 @@ pub struct NasTargetPortal {
 ///
 /// The two secret fields travel INWARD only. Every response sets them to
 /// `None` and answers the "is one stored" question with the two `*_set`
-/// booleans instead — a secret that reached the dashboard could reach a log,
+/// booleans instead - a secret that reached the dashboard could reach a log,
 /// a screenshot or the config export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasTargetAuth {
@@ -1666,7 +1666,7 @@ pub struct NasTarget {
     /// Whether `sessions` is a MEASUREMENT or just a zero.
     ///
     /// iSCSI is always known: LIO publishes its sessions in configfs, which
-    /// any user can read. NVMe-oF is not — nvmet keeps its controllers in
+    /// any user can read. NVMe-oF is not - nvmet keeps its controllers in
     /// debugfs (`CONFIG_NVME_TARGET_DEBUGFS`, kernel 6.11+, root-only), so a
     /// node without it, or without an armed privilege channel, sends `false`
     /// and the UI shows a dash with the reason instead of a confident zero
@@ -1688,10 +1688,10 @@ pub struct NasTarget {
     /// in_kernel}, 'target_not_exported' {},
     /// 'target_listener_lost' {address, port, transport: 'iser' | 'rdma',
     /// shared: 'true' | 'false'} (an active target whose RDMA listener the
-    /// kernel dropped; the state is then 'error'; `shared` — other targets
+    /// kernel dropped; the state is then 'error'; `shared` - other targets
     /// use the same listener, so stopping this one alone does not bring it
     /// back), 'target_no_auth' {}, and the config import's 'import_*' reasons. Empty
-    /// from an older node and for a row stored before the codes — the
+    /// from an older node and for a row stored before the codes - the
     /// sentence is then all there is.
     #[serde(default)]
     pub state_reasons: Vec<NasHealthReason>,
@@ -1717,20 +1717,20 @@ pub struct NasTargetInitiatorSeen {
 }
 
 /// "Nasłuch targetu" for one listener of a portal (wave 12), read by the node
-/// itself from configfs, `/proc/net/tcp{,6}` and — for RDMA — the kernel's
+/// itself from configfs, `/proc/net/tcp{,6}` and - for RDMA - the kernel's
 /// RDMA connection-manager table (netlink, unprivileged; RDMA listeners
 /// 2026-09-27). An iSCSI portal with iSER has TWO listeners and two entries:
 /// `transport` 'tcp' (the socket every iSCSI portal opens) and 'iser'.
 ///
 /// `state`: 'listening' (bound, and logins are accepted) | 'target_disabled'
-/// (iSCSI: open while the TPG is disabled, so logins are refused — measured
+/// (iSCSI: open while the TPG is disabled, so logins are refused - measured
 /// for TCP, and the iSER listener stays open the same way) | 'not_listening' |
 /// 'no_rdma_device' (an RDMA listener on an address no RDMA device holds: the
-/// kernel refuses it with ENODEV — measured) | 'listener_lost' (configfs still
+/// kernel refuses it with ENODEV - measured) | 'listener_lost' (configfs still
 /// asks for the RDMA listener and the kernel has none: measured after the
 /// RDMA device went away; it comes back only when the portal is created
 /// again) | 'listener_lost_shared' (the same, on a listener other targets
-/// share — an nvmet port other subsystems are linked to, an iSCSI portal
+/// share - an nvmet port other subsystems are linked to, an iSCSI portal
 /// other portal groups ask iSER on: it comes back only after every target on
 /// it is stopped) | 'unknown' (a read failed) | 'rdma' (from a node before
 /// this field was measured: "not measured").
@@ -1748,7 +1748,7 @@ pub struct NasTargetListen {
 
 /// NVMe-oF over RDMA connections of one peer address on one of a target's
 /// RDMA ports, from the kernel's RDMA connection-manager table (owner
-/// decision 2026-09-28). The table names no host — no NQN, no controller —
+/// decision 2026-09-28). The table names no host - no NQN, no controller -
 /// and carries one connection per queue (measured: 49 for one connect), so
 /// this is an address and a count, never a named session. No CM id, QP
 /// number or PID is carried.
@@ -1772,12 +1772,12 @@ pub struct NasBlockInterface {
     /// NVMe-oF over RDMA can be offered on it.
     pub rdma: bool,
     /// The kernel name of the RDMA device on this interface, whatever its
-    /// port state (`rocep4s0`); empty when there is none — and then the
+    /// port state (`rocep4s0`); empty when there is none - and then the
     /// kernel refuses an RDMA listener on this address (ENODEV, measured).
     #[serde(default)]
     pub rdma_device: String,
     /// This interface carries the node's default route, so it is the LAN and
-    /// not a dedicated storage network — the wizard warns about a target
+    /// not a dedicated storage network - the wizard warns about a target
     /// without authentication on it.
     pub shared: bool,
     /// A portal can be bound to this address. False for IPv6, which both
@@ -1802,7 +1802,7 @@ pub struct NasBlockVolume {
     pub exported_by: String,
 }
 
-/// What this node can actually serve, probed rather than assumed — the wizard
+/// What this node can actually serve, probed rather than assumed - the wizard
 /// offers exactly what is here (§5.5, §5.5a).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasBlockCapabilities {
@@ -1842,7 +1842,7 @@ pub struct NasBlockCapabilities {
     pub dhchap_reasons: Vec<NasHealthReason>,
     pub interfaces: Vec<NasBlockInterface>,
     pub volumes: Vec<NasBlockVolume>,
-    /// The host segment this node puts into every IQN / NQN it creates — its
+    /// The host segment this node puts into every IQN / NQN it creates - its
     /// own kernel hostname through the same sanitiser the create path uses
     /// (`targets::wwn_host`). The wizard previews a new target's identity with
     /// exactly this, never with a display label or the node id. Empty when the
@@ -1853,7 +1853,7 @@ pub struct NasBlockCapabilities {
 }
 
 // =============================================================================
-// Elastic Array — mergerfs + SnapRAID (§5.3)
+// Elastic Array - mergerfs + SnapRAID (§5.3)
 //
 // A second kind of pool next to ZFS, and the model it needs is not the ZFS
 // one with fields removed. Three facts shape every struct below.
@@ -1876,16 +1876,16 @@ pub struct NasBlockCapabilities {
 //      than no answer.
 // =============================================================================
 
-/// One branch of the union — a data disk or a cache disk. Never a parity
+/// One branch of the union - a data disk or a cache disk. Never a parity
 /// disk: parity holds a file, not a branch (see `NasElasticParity`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasElasticBranch {
     pub disk_id: String,
-    /// The SLOT (`d1`, `c1`) — what the branch directory and the snapraid
+    /// The SLOT (`d1`, `c1`) - what the branch directory and the snapraid
     /// data entry are called, and what a request names a member by. It is a
     /// key, not a disk name: the screen shows `disk_name`.
     pub name: String,
-    /// The node's view of the member's filesystem (`/dev/disk/by-uuid/…`) —
+    /// The node's view of the member's filesystem (`/dev/disk/by-uuid/…`) -
     /// what mount is pointed at. A tooltip at most, never a label.
     pub device: String,
     /// The disk's LIVE kernel name (`sdg`, `nvme2n1`): the node's inventory
@@ -1907,18 +1907,18 @@ pub struct NasElasticBranch {
     /// 'xfs' | 'ext4'.
     pub filesystem: String,
     /// The branch mountpoint under the array's branch root. It is NOT a path
-    /// a share may name — a share on an Elastic Array names the union.
+    /// a share may name - a share on an Elastic Array names the union.
     pub mountpoint: String,
     pub size_bytes: Option<u64>,
     pub used_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
     /// Whether a filesystem is really mounted at `mountpoint`. `None` means
-    /// this node could not read its mount table — which is NOT `false`: the
+    /// this node could not read its mount table - which is NOT `false`: the
     /// reconcile refuses to mount a union over branches it cannot see.
     pub mounted: Option<bool>,
     /// Whether the disk itself is on this node. Together with `mounted` it is
-    /// what tells a cold boot (present, not mounted — normal, the reconcile
-    /// is about to fix it) from a failure (not present — an admin has to
+    /// what tells a cold boot (present, not mounted - normal, the reconcile
+    /// is about to fix it) from a failure (not present - an admin has to
     /// answer). Without it the UI cannot say which of the two it is looking
     /// at, and neither could the verdict.
     #[serde(default)]
@@ -1965,7 +1965,7 @@ pub struct NasElasticFolder {
     /// Always under the union. The mover changes which disk holds the bytes
     /// and never this.
     pub path: String,
-    /// 'yes' | 'no' | 'only' — n11's "Cache" column.
+    /// 'yes' | 'no' | 'only' - n11's "Cache" column.
     ///
     /// It is a MOVER policy, not a mergerfs one, and the difference is real:
     /// mergerfs create policies are mount-wide, so no mergerfs setting can
@@ -1974,7 +1974,7 @@ pub struct NasElasticFolder {
     /// takes them down at all.
     pub cache_policy: String,
     /// Allocated bytes of the folder over every data and cache disk, from the
-    /// node's last bounded walk (`elastic::FolderUsage`) — never measured on a
+    /// node's last bounded walk (`elastic::FolderUsage`) - never measured on a
     /// read. `None` exactly when `used_reasons` says why.
     pub used_bytes: Option<u64>,
     /// When `used_bytes` was measured (RFC 3339), so the screen can say how
@@ -2027,7 +2027,7 @@ pub struct NasMoverRun {
     pub counts_known: bool,
     /// Free text. It also carries what has no field of its own: the first
     /// refused or skipped paths, and the stuck records the helper keeps
-    /// (path and the operation that left it) — files the mover could neither
+    /// (path and the operation that left it) - files the mover could neither
     /// finish nor withdraw, which later runs leave alone until an admin
     /// acknowledges them.
     pub detail: String,
@@ -2064,7 +2064,7 @@ pub struct NasSnapraidRun {
     pub errors_data: Option<u64>,
 }
 
-/// The SnapRAID half of an array's status — n11's right-hand card.
+/// The SnapRAID half of an array's status - n11's right-hand card.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasSnapraidState {
     pub installed: bool,
@@ -2078,7 +2078,7 @@ pub struct NasSnapraidState {
     pub sync_schedule: Option<NasSchedule>,
     pub scrub_schedule: Option<NasSchedule>,
     /// Whether each cadence above actually FIRES. A schedule the admin
-    /// switched off stays saved — that is what the editor promises — so
+    /// switched off stays saved - that is what the editor promises - so
     /// without these two a disabled cadence would render on n11 exactly like
     /// a live one and the card would claim a safety net that is not running.
     #[serde(default)]
@@ -2090,13 +2090,13 @@ pub struct NasSnapraidState {
     pub scrub_percent: u8,
     pub scrub_older_than_days: u32,
     /// Parity errors seen in `parity_errors_window_days`. `None` when nothing
-    /// has been measured — a node with no snapraid, or one that has never
+    /// has been measured - a node with no snapraid, or one that has never
     /// scrubbed. n11 shows a green `0` only when a scrub actually found none.
     pub parity_errors: Option<u64>,
     pub parity_errors_window_days: u32,
 }
 
-/// The mover's configuration — n15's schedule dialog, one field each.
+/// The mover's configuration - n15's schedule dialog, one field each.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasMoverSettings {
     /// Whether the saved `schedule` is switched on. Moving is automatic either
@@ -2128,7 +2128,7 @@ pub struct NasMoverSettings {
     #[serde(default)]
     pub configured: bool,
     pub last_run: Option<NasMoverRun>,
-    /// Recent runs, newest first — n11's "Historia".
+    /// Recent runs, newest first - n11's "Historia".
     #[serde(default)]
     pub history: Vec<NasMoverRun>,
 }
@@ -2137,7 +2137,7 @@ pub struct NasMoverSettings {
 ///
 /// The canonical sentence of the whole feature is built from this and only
 /// from this: "18 GiB na cache bez parity (czeka na mover)". Deliberately NOT
-/// a duration — "unsynced for 3 h" says nothing about how much is at risk and
+/// a duration - "unsynced for 3 h" says nothing about how much is at risk and
 /// reads as an alarm when a healthy array with a one-hour mover is simply
 /// doing its job.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -2145,7 +2145,7 @@ pub struct NasElasticProtection {
     /// Bytes on the cache branches. SnapRAID does not cover the cache at all,
     /// so this is unprotected by construction and drains when the mover runs.
     pub cache_unprotected_bytes: Option<u64>,
-    /// Bytes on the DATA disks that the last sync did not cover — files the
+    /// Bytes on the DATA disks that the last sync did not cover - files the
     /// mover moved down after it, or written directly. `None` unless
     /// something has measured it.
     pub moved_unsynced_bytes: Option<u64>,
@@ -2168,7 +2168,7 @@ pub struct NasElasticProtection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasElasticArray {
     pub name: String,
-    /// Always 'elastic-array' — the machine kind of §5.3, next to a ZFS
+    /// Always 'elastic-array' - the machine kind of §5.3, next to a ZFS
     /// pool's 'zfs'.
     pub kind: String,
     /// Stany: 'active' | 'pending' | 'creating' | 'needs_attention' | 'error' | 'disabled' | 'unknown'.
@@ -2201,7 +2201,7 @@ pub struct NasElasticArray {
     /// it decides which DATA disk the mover fills next, because the data
     /// branches take no creates while a cache exists.
     pub create_policy: String,
-    /// 'xfs' | 'ext4' — every data and cache disk carries its own, so each
+    /// 'xfs' | 'ext4' - every data and cache disk carries its own, so each
     /// one stays readable alone if the array is dissolved.
     pub filesystem: String,
     pub data_disks: Vec<NasElasticBranch>,
@@ -2212,7 +2212,7 @@ pub struct NasElasticArray {
     ///
     /// `false` is UNKNOWN and never "this array has no folders", and the
     /// difference is not cosmetic: the folders are discovered by reading the
-    /// union, and §3.4 forbids fstab — so on a node that has not mounted the
+    /// union, and §3.4 forbids fstab - so on a node that has not mounted the
     /// branches yet `/mnt/<array>` is an ordinary empty directory of the root
     /// filesystem and reads back as zero entries. Publishing that as "no
     /// folders" would tell an admin their data is gone. The folders whose
@@ -2224,7 +2224,7 @@ pub struct NasElasticArray {
     pub mover: NasMoverSettings,
     pub snapraid: NasSnapraidState,
     pub protection: NasElasticProtection,
-    /// Capacity of the DATA branches only — parity adds none and the cache is
+    /// Capacity of the DATA branches only - parity adds none and the cache is
     /// a staging area, not capacity. `None` when the branches could not be
     /// read.
     pub usable_bytes: Option<u64>,
@@ -2234,7 +2234,7 @@ pub struct NasElasticArray {
     /// An operation of this array closed as `needs_attention` and nothing has
     /// resolved it. Maintenance stays refused while it stands (clearing one is
     /// E2-13), and it SURVIVES a later operation returning the array to
-    /// `active` — a Restore does exactly that. Without this on the wire the UI
+    /// `active` - a Restore does exactly that. Without this on the wire the UI
     /// would offer a button whose only possible answer is an error.
     #[serde(default)]
     pub unresolved_operation: bool,
@@ -2248,7 +2248,7 @@ pub struct NasElasticArray {
     /// Whether a Sync or a full Scrub may start right now. It is NOT derivable
     /// from `state` and `unresolved_operation`: a Sync is exactly what settles
     /// a parity run that ended without success, so it is admitted on the array
-    /// such a run left behind — and a UI that read the two fields instead
+    /// such a run left behind - and a UI that read the two fields instead
     /// disabled the one action that resolves it (W5/W6 of the fourth review).
     #[serde(default)]
     pub parity_run_available: bool,
@@ -2334,7 +2334,7 @@ pub struct NasElasticRefusal {
 /// and everything that stops it from being created.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct NasElasticPlan {
-    /// Sum of the data disks — the capacity the array actually gains.
+    /// Sum of the data disks - the capacity the array actually gains.
     pub usable_bytes: u64,
     /// Everything the array occupies, parity and cache included.
     pub raw_bytes: u64,
@@ -2346,14 +2346,14 @@ pub struct NasElasticPlan {
     /// Hard stops. A non-empty list means the create button stays disabled;
     /// there is no "create anyway".
     pub refusals: Vec<NasElasticRefusal>,
-    /// Things an admin should know and may still choose — the node's English,
+    /// Things an admin should know and may still choose - the node's English,
     /// for an older screen. A screen words `warning_codes` instead.
     pub warnings: Vec<String>,
     pub union_path: String,
     /// Every device the create would ERASE. The red button's count comes from
     /// here, so it can never disagree with what the plan does.
     pub wiped_devices: Vec<String>,
-    /// The privileged plan, rendered — mkfs, mounts, the snapraid config and
+    /// The privileged plan, rendered - mkfs, mounts, the snapraid config and
     /// the first sync. Empty when `refusals` is non-empty: there is no plan
     /// for something the node will not do.
     pub steps_preview: String,
@@ -2364,7 +2364,7 @@ pub struct NasElasticPlan {
     pub warning_codes: Vec<NasHealthReason>,
 }
 
-/// An Elastic Array this node holds on disk but has no database record of —
+/// An Elastic Array this node holds on disk but has no database record of -
 /// what an import offers to adopt.
 ///
 /// Losing the record is not hypothetical. Re-provisioning the addon gives it a
@@ -2380,11 +2380,11 @@ pub struct NasElasticImportCandidate {
     pub name: String,
     /// 'xfs' | 'ext4'.
     pub filesystem: String,
-    /// The owner the journal records, as ids — sent ONLY when that owner is
+    /// The owner the journal records, as ids - sent ONLY when that owner is
     /// the asking organisation's (`owner_kind` 'this_instance' | 'this_org')
     /// and EMPTY for 'other_installation': another installation's ids are not this
     /// tenant's to read, not even in a tooltip. Nothing on the client needs
-    /// them — the adoption request carries only `array_id` and the retyped
+    /// them - the adoption request carries only `array_id` and the retyped
     /// name, and the node re-reads the owner from the journal itself. The
     /// screen composes its sentence from `owner_kind`.
     pub owner_org_id: String,
@@ -2406,12 +2406,12 @@ pub struct NasElasticImportCandidate {
     pub disks_matched: u32,
     /// Members this node cannot find. Structured, never a sentence: the
     /// dialog names each by its part in the array and the serial printed on
-    /// the drive — the kernel name went with the disk, and the journal's
+    /// the drive - the kernel name went with the disk, and the journal's
     /// `disk_id` is not something to read.
     pub disks_missing: Vec<NasElasticImportMember>,
     /// Members that are present but whose filesystem UUID has changed: the
     /// disk was reused for something else. Kept apart from `disks_missing`
-    /// because the remedy differs — a missing disk may come back, a reused one
+    /// because the remedy differs - a missing disk may come back, a reused one
     /// is gone, and adopting it would claim data that is no longer the
     /// array's. Named by the kernel name the disk has now (`disk_name`).
     pub disks_reused: Vec<NasElasticImportMember>,
@@ -2434,7 +2434,7 @@ pub struct NasElasticImportCandidate {
 /// what lets one front-end helper read all three.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasElasticImportMember {
-    /// The SLOT (`d2`, `c1`, `parity1`) — a key the dialog never prints; a
+    /// The SLOT (`d2`, `c1`, `parity1`) - a key the dialog never prints; a
     /// data member's ordinal is its trailing digits.
     pub name: String,
     /// 'data' | 'cache' | 'parity'.
@@ -2442,16 +2442,16 @@ pub struct NasElasticImportMember {
     /// A parity member's 1-based level; `None` for data and cache, exactly as
     /// only `NasElasticParity` carries an `index`.
     pub index: Option<u8>,
-    /// The kernel name the disk has NOW on this node (`sdh`) — filled only
+    /// The kernel name the disk has NOW on this node (`sdh`) - filled only
     /// for a reused member, which is here. A missing member has none.
     pub disk_name: String,
-    /// The serial number the journal recorded — the label printed on the
+    /// The serial number the journal recorded - the label printed on the
     /// drive, the one thing that finds a missing disk in a shelf. Empty when
     /// the journal holds none.
     pub serial: String,
 }
 
-/// Whether this node can run an Elastic Array at all — probed, never assumed.
+/// Whether this node can run an Elastic Array at all - probed, never assumed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NasElasticCapabilities {
     pub mergerfs: bool,
@@ -2465,14 +2465,14 @@ pub struct NasElasticCapabilities {
     /// the option. The node's English; a screen words `reasons`.
     pub detail: String,
     /// `detail` as codes (`elastic::capabilities`): 'elastic_tool_unavailable'
-    /// {tool, status — the tool's Environment status}, 'elastic_tool_not_probed'
+    /// {tool, status - the tool's Environment status}, 'elastic_tool_not_probed'
     /// {tool}, 'elastic_no_mkfs' {}. Empty from an older node.
     #[serde(default)]
     pub reasons: Vec<NasHealthReason>,
 }
 
 /// Every TentaNas request/response. Ciborium tags variants by NAME, but the
-/// order is still the contract — append-only, never insert or reorder — and
+/// order is still the contract - append-only, never insert or reorder - and
 /// no variant or field may be renamed without updating the frontend and the
 /// golden test (`tentanas_wire_golden`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2510,7 +2510,7 @@ pub enum TentaNasPayload {
     },
     /// Mode B: forget the password now.
     ElevationDisarmRequest {},
-    /// Mode A: remove the helper and the sudoers line (needs a fresh password —
+    /// Mode A: remove the helper and the sudoers line (needs a fresh password -
     /// the helper's catalog deliberately cannot do this itself).
     ElevationRemoveRequest {
         sudo_password: SudoSecret,
@@ -2550,7 +2550,7 @@ pub enum TentaNasPayload {
         disks: Vec<NasDisk>,
         telemetry: NasTelemetryState,
         /// Mean of this node's total disk IOPS (read + write, all disks) over
-        /// the last hour of sampler ticks — the baseline the Overview's
+        /// the last hour of sampler ticks - the baseline the Overview's
         /// "IOPS (teraz)" tile compares the current value against (n02).
         #[serde(default)]
         iops_hour_avg: f64,
@@ -2587,7 +2587,7 @@ pub enum TentaNasPayload {
     /// One SMART self-test job over several disks ('short' | 'long'). The
     /// job starts the disks in order with one credential and STOPS at the
     /// first privilege/credential error (a rejected password, an unarmed
-    /// channel, a helper mismatch) — replaying that credential per disk could
+    /// channel, a helper mismatch) - replaying that credential per disk could
     /// lock the account (`pam_faillock`); any other per-disk refusal is
     /// recorded on that disk's line and the job goes on. Answers with
     /// `JobResponse`.
@@ -2602,7 +2602,7 @@ pub enum TentaNasPayload {
         enable: bool,
     },
     DiskLocateResponse {
-        /// 'ledctl' | 'none' — with 'none' the UI shows serial/WWN/slot large.
+        /// 'ledctl' | 'none' - with 'none' the UI shows serial/WWN/slot large.
         method: String,
         active: bool,
         detail: String,
@@ -2611,7 +2611,7 @@ pub enum TentaNasPayload {
     /// refuse. Read-only: it opens nothing for writing and runs no eraser.
     ///
     /// It is a request of its own rather than a field of `DiskGetResponse`
-    /// because answering it consults the privileged channel — the Elastic
+    /// because answering it consults the privileged channel - the Elastic
     /// journals this node holds are `0700 root`, and a disk left over from a
     /// dissolved array is claimed by one of them without anything in the
     /// database saying so.
@@ -2627,21 +2627,21 @@ pub enum TentaNasPayload {
     /// on it goes, and the disk reads as free afterwards. Answers with
     /// `JobResponse`.
     ///
-    /// `confirm_device` is the retype gate — the device name as the plan
+    /// `confirm_device` is the retype gate - the device name as the plan
     /// reported it (`sda`, not `/dev/sda`), the way a pool destroy makes the
     /// admin retype the pool name. It is checked again here because the
     /// dialog is not a security boundary.
     ///
     /// THE DEVICE NAME IS NOT THE IDENTITY. `disk_id` is (WWN, else serial),
     /// and the privileged side re-resolves the device from it and refuses if
-    /// the name, the WWN, the serial or the size has moved since the plan —
+    /// the name, the WWN, the serial or the size has moved since the plan -
     /// a kernel rename between two reboots is exactly how a wipe reaches the
     /// disk nobody meant.
     ///
     /// There is deliberately NO force or override flag. The last gate is an
     /// exclusive open of the block device, which the kernel refuses whenever
     /// the device carries a filesystem mounted in ANY mount namespace, and
-    /// that refusal is final — Elastic Array branches are mounted inside the
+    /// that refusal is final - Elastic Array branches are mounted inside the
     /// union process's own namespace, so `lsblk` and `/proc/mounts` on the
     /// host cannot see them and no user-space check can stand in for it.
     DiskWipeRequest {
@@ -2650,11 +2650,11 @@ pub enum TentaNasPayload {
         /// The SECOND, separate acknowledgement: the `name` of the Elastic
         /// Array whose kept journal claims this disk, when the plan reports
         /// one. Empty means "not acknowledged", and a disk under a journal
-        /// claim is then refused — a retyped device name alone must never be
+        /// claim is then refused - a retyped device name alone must never be
         /// able to make a dissolved array unrecoverable, because the admin
         /// typing it is thinking about the disk, not about the array.
         ///
-        /// With it, the wipe drops that journal once the erase is VERIFIED —
+        /// With it, the wipe drops that journal once the erase is VERIFIED -
         /// never before it. Released first, a `wipefs` that then failed left
         /// the array permanently unimportable and disarmed this very
         /// acknowledgement on every sibling disk, since no journal claimed
@@ -2707,7 +2707,7 @@ pub enum TentaNasPayload {
         /// DEPRECATED FOR DISPLAY: the node's English sentences, kept for an
         /// older screen. A screen words `warning_codes` instead.
         warnings: Vec<String>,
-        /// Smallest disk decides the vdev — the size the plan is computed with.
+        /// Smallest disk decides the vdev - the size the plan is computed with.
         smallest_disk_bytes: u64,
         /// The same warnings as codes (`pools::plan_warning_codes`):
         /// 'mixed_sizes' {smallest, largest} (bytes), 'mixed_media' {},
@@ -2970,7 +2970,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// Destroys the listed snapshots (full `dataset@name` names). A protected
-    /// one is destroyed DEFERRED — it stays until a four-eyes approval takes
+    /// one is destroyed DEFERRED - it stays until a four-eyes approval takes
     /// its protection off. Answers with `JobResponse`.
     SnapshotDestroyRequest {
         names: Vec<String>,
@@ -2978,7 +2978,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// Rolls the dataset back to `name`. Newer snapshots block the rollback
-    /// unless `destroy_newer` — the UI lists them and retype-gates this.
+    /// unless `destroy_newer` - the UI lists them and retype-gates this.
     /// Answers with `JobResponse`.
     SnapshotRollbackRequest {
         name: String,
@@ -3075,7 +3075,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// Replaces the options of an existing share (name and protocol are
-    /// immutable — the mountpoint path on the fleet depends on them).
+    /// immutable - the mountpoint path on the fleet depends on them).
     /// Answers with `JobResponse`.
     ShareUpdateRequest {
         share_id: String,
@@ -3192,7 +3192,7 @@ pub enum TentaNasPayload {
 
     // ----- the privilege channel's catalog -----
     /// Everything the helper of this node may do, from the helper crate's own
-    /// catalog — the Environment tab shows it before anyone provisions.
+    /// catalog - the Environment tab shows it before anyone provisions.
     ElevationCatalogRequest {},
     ElevationCatalogResponse {
         commands: Vec<NasHelperCommand>,
@@ -3254,8 +3254,8 @@ pub enum TentaNasPayload {
     /// With two or more admins who could approve, this NEVER executes on its
     /// own: it parks and answers with `ApprovalPendingResponse`. With FEWER
     /// than two (owner ruling 2026-09-03) there is nobody to be the second
-    /// pair of eyes, so it runs as an ordinary red path — `confirm_snapshot`
-    /// must repeat `snapshot` and `sudo_password` applies as everywhere else —
+    /// pair of eyes, so it runs as an ordinary red path - `confirm_snapshot`
+    /// must repeat `snapshot` and `sudo_password` applies as everywhere else -
     /// and answers with `JobResponse`. The count is taken from the node's real
     /// membership data; the client never decides which of the two happens.
     SnapshotProtectionReleaseRequest {
@@ -3300,8 +3300,8 @@ pub enum TentaNasPayload {
         users: Vec<String>,
         operations: Vec<String>,
         /// The ASKING organisation's own forwarding target: its alerts, the
-        /// node-wide alerts every organisation may read, and — when
-        /// `include_access` — the access lines of its own shares.
+        /// node-wide alerts every organisation may read, and - when
+        /// `include_access` - the access lines of its own shares.
         forward: NasForwardSettings,
         /// The node-wide target kept from before targets were per
         /// organisation: node-wide alerts only, never an organisation's row
@@ -3342,7 +3342,7 @@ pub enum TentaNasPayload {
     },
 
     // ----- block targets: iSCSI and NVMe-oF (§5.5) -----
-    /// `summary`: the fleet's 10 s poll (n01) — the targets and the service
+    /// `summary`: the fleet's 10 s poll (n01) - the targets and the service
     /// rows only. The node then skips `capabilities` (a full `zfs list` and an
     /// environment read, answered as its default) and reads NVMe-oF sessions
     /// through the privileged channel at most every few minutes instead of on
@@ -3371,7 +3371,7 @@ pub enum TentaNasPayload {
         /// "Ostatnie połączenie" per initiator the sampler has seen (wave 12).
         #[serde(default)]
         initiators_seen: Vec<NasTargetInitiatorSeen>,
-        /// When this node started recording sessions — before it there is
+        /// When this node started recording sessions - before it there is
         /// no record, and the screen says "brak zapisu", never "nigdy".
         #[serde(default)]
         seen_since: String,
@@ -3382,7 +3382,7 @@ pub enum TentaNasPayload {
         /// RDMA port(s), from the kernel's RDMA CM table.
         #[serde(default)]
         rdma_peers: Vec<NasTargetRdmaPeer>,
-        /// What `rdma_peers` is: '' (no linked RDMA port — nothing to say) |
+        /// What `rdma_peers` is: '' (no linked RDMA port - nothing to say) |
         /// 'measured' (the list is complete; empty = no connection) |
         /// 'shared_port' (the port is linked by other targets too, and the
         /// table cannot tell whose connections are whose, so none are
@@ -3391,14 +3391,14 @@ pub enum TentaNasPayload {
         rdma_peers_state: String,
         /// The target is OPEN on record, but the kernel still holds an
         /// allowlist for it, so every apply is refused (wave 14): only a
-        /// deliberate `TargetOpenRequest` — or stopping the target — ends it.
+        /// deliberate `TargetOpenRequest` - or stopping the target - ends it.
         /// The screen offers "Otwórz dla wszystkich" for it.
         #[serde(default)]
         open_blocked: bool,
     },
     /// Wizard "create" (n14). `source` is the zvol as ZFS names it;
     /// `create_size_bytes` > 0 creates it first (n14's "+ Nowy zvol").
-    /// `portal_interface` empty means every interface — never the default.
+    /// `portal_interface` empty means every interface - never the default.
     /// Answers with `JobResponse`.
     TargetCreateRequest {
         name: String,
@@ -3416,7 +3416,7 @@ pub enum TentaNasPayload {
         #[serde(default)]
         auth: Option<NasTargetAuth>,
         /// The IQN/NQN allowlist. n14 leaves it to the target detail, and for
-        /// iSCSI it stays empty here — but nvmet keeps its DH-HMAC-CHAP keys on
+        /// iSCSI it stays empty here - but nvmet keeps its DH-HMAC-CHAP keys on
         /// the HOST objects the allowlist is made of, so an authenticated
         /// NVMe-oF subsystem cannot be created without at least one host NQN.
         #[serde(default)]
@@ -3435,7 +3435,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// Replaces the editable state of a target (name, protocol and LUNs are
-    /// immutable — an initiator identifies the disk by them). An `auth` whose
+    /// immutable - an initiator identifies the disk by them). An `auth` whose
     /// `secret` is `None` keeps the stored one. Answers with `JobResponse`.
     TargetUpdateRequest {
         target_id: String,
@@ -3447,12 +3447,12 @@ pub enum TentaNasPayload {
         /// OWNER DECISION (2026-09-04), §5.5: a block export must never
         /// re-plumb itself. Neither LIO nor nvmet can bind an interface NAME,
         /// so "the portal of storage0" is really "the portal on the address
-        /// storage0 had when it was picked" — and when that address moves, the
+        /// storage0 had when it was picked" - and when that address moves, the
         /// node reports it and waits. Without this flag every save carried the
         /// re-plumbing implicitly: pausing a target, or taking one initiator
         /// off its allowlist, silently rebound the portal to the interface's
         /// current address, closed the drift alert nobody had answered, and on
-        /// an aliased interface handed the live portal's `rmdir` to the prune —
+        /// an aliased interface handed the live portal's `rmdir` to the prune -
         /// logging every initiator on the old address out, from a click that
         /// meant "resume".
         ///
@@ -3481,7 +3481,7 @@ pub enum TentaNasPayload {
     /// initiator. The client logs back in by itself (~2 s, measured) and
     /// keeps its access; `revoke` also takes it off the allowlist, which
     /// drops it for good; revoking the only entry leaves the target CLOSED to
-    /// everybody (wave 14, migration 30). The initiator is named by its IQN — the
+    /// everybody (wave 14, migration 30). The initiator is named by its IQN - the
     /// name the screen shows; no session id travels. iSCSI only; refused on a
     /// target without an allowlist (D2). Answers with `JobResponse`.
     TargetSessionResetRequest {
@@ -3493,7 +3493,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// "Otwórz dla wszystkich" (wave 14, owner decision 2026-09-29): the one
-    /// deliberate road from an allowlisted target to an OPEN one — every
+    /// deliberate road from an allowlisted target to an OPEN one - every
     /// client that reaches the portal may log in afterwards. Clears the
     /// allowlist (and its descriptions), lets the apply open a TPG the kernel
     /// holds an allowlist for, and removes the static ACLs nobody is logged
@@ -3530,7 +3530,7 @@ pub enum TentaNasPayload {
     ElasticCapabilitiesRequest {},
     ElasticCapabilitiesResponse {
         capabilities: NasElasticCapabilities,
-        /// Disks in no pool, no array and no other role — the wizard's
+        /// Disks in no pool, no array and no other role - the wizard's
         /// candidate list, the same shape `PoolsListResponse` uses.
         free_disks: Vec<NasDisk>,
     },
@@ -3564,13 +3564,13 @@ pub enum TentaNasPayload {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sudo_password: Option<SudoSecret>,
     },
-    /// Arrays present on this node but absent from its database — the
+    /// Arrays present on this node but absent from its database - the
     /// recovery path described on `NasElasticImportCandidate`. Read-only: it
     /// reads journals and disk UUIDs and changes nothing.
     ///
     /// Privileged despite being read-only, the way `PoolImportScanRequest` is:
     /// the journals live under `/var/lib/tentanas`, which is `0700 root`, while
-    /// the service runs unprivileged — so there is no unprivileged way to learn
+    /// the service runs unprivileged - so there is no unprivileged way to learn
     /// that a lost array exists.
     ElasticArrayImportScanRequest {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3640,8 +3640,8 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// §5.3's headline: one more data disk, added to the array while it keeps
-    /// serving. The union is never taken down — MEASURED, see
-    /// `tentanas_helper::elastic::ElasticStep::AddBranch` — so SMB and NFS
+    /// serving. The union is never taken down - MEASURED, see
+    /// `tentanas_helper::elastic::ElasticStep::AddBranch` - so SMB and NFS
     /// clients keep their handles throughout.
     ///
     /// The disk is ERASED: it is formatted with the array's filesystem before
@@ -3655,7 +3655,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// Undoes the unfinished add of `disk_id` (`NasElasticArray::
-    /// pending_add_disk`) — admitted only while the disk provably never
+    /// pending_add_disk`) - admitted only while the disk provably never
     /// joined the share (`NasElasticPendingAdd::undo_possible`). The array
     /// loses the slot again, and nothing is erased but the filesystem this
     /// add gave the disk. Retype-gated like the add. Answers with
@@ -3668,21 +3668,21 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// Replaces the disk of ONE data slot with a free disk and rebuilds the
-    /// array onto it — the operation an array whose disk died needs, and the
+    /// array onto it - the operation an array whose disk died needs, and the
     /// one no other request can do: every command resolves a member by the
     /// filesystem UUID the array recorded, and a new disk does not carry it.
     ///
     /// `disk` is the array's own data-branch name (`d1`, `d2`, …) and is what
     /// the admin retypes: the mistake to make impossible is rebuilding the
     /// wrong slot. `replacement_disk_id` is the free disk that takes its
-    /// place, and it is ERASED — formatted with the array's filesystem before
+    /// place, and it is ERASED - formatted with the array's filesystem before
     /// the rebuild.
     ///
     /// WHAT A REBUILD RESTORES, which the dialog says before the button: the
     /// disk's state at the LAST SYNC. So files deleted from it since then come
     /// back, and anything written to it since then was never in parity and is
     /// not recoverable. `accept_stale_parity` is the admin's explicit word for
-    /// the further case where parity itself is out of date — then some blocks
+    /// the further case where parity itself is out of date - then some blocks
     /// cannot be rebuilt at all and their files are left as
     /// `<name>.unrecoverable`.
     ElasticArrayReplaceDiskRequest {
@@ -3699,7 +3699,7 @@ pub enum TentaNasPayload {
     ///
     /// It formats NOTHING. Every data and cache disk keeps its filesystem and
     /// its files, the parity file and the snapraid config stay, and the node
-    /// keeps the array's journal — so `ElasticArrayImportScanRequest` finds it
+    /// keeps the array's journal - so `ElasticArrayImportScanRequest` finds it
     /// again and the array can be taken back whole. That is what makes this
     /// the one destructive array operation that is reversible, and the dialog
     /// has to say so.
@@ -3720,7 +3720,7 @@ pub enum TentaNasPayload {
         sudo_password: Option<SudoSecret>,
     },
     /// n15's mover dialog (§5.3): the cadence AND the three rules in ONE
-    /// request, because the dialog is one form — saving the cadence but not
+    /// request, because the dialog is one form - saving the cadence but not
     /// the rules it was chosen alongside would leave a state nobody asked for.
     /// Answers with `ElasticArrayGetResponse`.
     ElasticMoverScheduleSetRequest {
@@ -3746,7 +3746,7 @@ pub enum TentaNasPayload {
         #[serde(default)]
         coupled_sync: Option<bool>,
     },
-    /// The recurring parity sync — the nightly safety net, independent of the
+    /// The recurring parity sync - the nightly safety net, independent of the
     /// sync coupled to the mover. Answers with `ElasticArrayGetResponse`.
     ElasticSyncScheduleSetRequest {
         name: String,
@@ -3759,7 +3759,7 @@ pub enum TentaNasPayload {
         enabled: bool,
         schedule: NasSchedule,
     },
-    /// One folder's cache policy — n11's "Cache" column, per row. Answers with
+    /// One folder's cache policy - n11's "Cache" column, per row. Answers with
     /// `ElasticArrayGetResponse`.
     ///
     /// It carries NO `sudo_password` and parks with nobody: it writes one row
@@ -3772,7 +3772,7 @@ pub enum TentaNasPayload {
     /// that could then disagree with it.
     ElasticFolderCacheSetRequest {
         name: String,
-        /// One top-level folder of the union, relative to it — never a path.
+        /// One top-level folder of the union, relative to it - never a path.
         folder: String,
         cache_policy: String,
     },
@@ -3824,7 +3824,7 @@ mod tests {
             "MessageBody::TentaNasBody wire drift"
         );
 
-        // A request with a defaulted field decodes when the field is absent —
+        // A request with a defaulted field decodes when the field is absent -
         // that is how the JSON-across-wasm encoder relies on `#[serde(default)]`.
         let json = serde_json::json!({ "EnvironmentRequest": {} });
         let decoded: TentaNasPayload = serde_json::from_value(json).expect("decode");
@@ -3861,7 +3861,7 @@ mod tests {
         assert_eq!(decoded, TentaNasPayload::ElevationCatalogRequest {});
 
         // The four-eyes variants (§5.10): every optional field decodes from
-        // the encoder's minimal JSON, and the release carries no password —
+        // the encoder's minimal JSON, and the release carries no password -
         // the approver's is the one that runs it.
         let json = serde_json::json!({ "ApprovalsListRequest": {} });
         let decoded: TentaNasPayload = serde_json::from_value(json).expect("decode");
@@ -3917,8 +3917,8 @@ mod tests {
         );
 
         // E2-10's three schedule variants. Appending to the enum cannot move a
-        // tag pinned above — serde's external tagging keys by NAME, not by
-        // position — so what these have to prove is the other half: that every
+        // tag pinned above - serde's external tagging keys by NAME, not by
+        // position - so what these have to prove is the other half: that every
         // field survives the CBOR the browser actually sends. The mover request
         // carries its RULES beside the cadence, and a field silently lost there
         // would be read as "the admin chose 0".
@@ -4293,7 +4293,7 @@ mod tests {
         };
         let text = format!("{arc:?}");
         assert!(!text.contains("hunter2"), "{text}");
-        // It IS still on the wire, as a plain string — the mesh channel is
+        // It IS still on the wire, as a plain string - the mesh channel is
         // the protection, not the encoding.
         let bytes = crate::cbor::encode(&req).expect("encode");
         let back: TentaNasPayload = crate::cbor::decode(&bytes).expect("decode");
@@ -4301,8 +4301,8 @@ mod tests {
     }
 
     /// A node built before the health codes existed sends its disks, pools
-    /// and advice without them. Those frames must still decode — to no codes,
-    /// which the screen shows as the translated grade — or one old node in a
+    /// and advice without them. Those frames must still decode - to no codes,
+    /// which the screen shows as the translated grade - or one old node in a
     /// fleet would blank the Disks and Pools tabs for everybody.
     #[test]
     fn a_frame_without_health_codes_decodes_to_no_codes() {
@@ -4331,8 +4331,8 @@ mod tests {
     }
 
     /// An alert from a node built before alert codes existed carries only its
-    /// English title and detail. It must still decode — to no code, which the
-    /// screen words as a generic title with the text as its tooltip — or one
+    /// English title and detail. It must still decode - to no code, which the
+    /// screen words as a generic title with the text as its tooltip - or one
     /// old node would blank the fleet alert table for every node.
     #[test]
     fn an_alert_without_codes_decodes_to_an_uncoded_alert() {
@@ -4405,7 +4405,7 @@ mod tests {
             fs_uuid: Some("2a7f1c30-9e64-4b8d-a5f2-71c3e806d914".to_string()),
             fs_label: Some("archiwum".to_string()),
             // A ZFS pool member is in no Elastic Array, so the field that says
-            // which part of one it is stays empty here — the branch below
+            // which part of one it is stays empty here - the branch below
             // carries it.
             array_role: String::new(),
             // A code with parameters and one without: the map must survive
@@ -4545,8 +4545,8 @@ mod tests {
         assert_eq!(back, named);
     }
 
-    /// An import candidate's refusing members travel as data — role, level,
-    /// kernel name, serial — so the dialog can name them in the admin's
+    /// An import candidate's refusing members travel as data - role, level,
+    /// kernel name, serial - so the dialog can name them in the admin's
     /// language; a parity member keeps its level and a data member none.
     #[test]
     fn an_import_candidate_carries_its_members_as_data() {
@@ -4788,7 +4788,7 @@ mod tests {
     }
 
     /// A target answer round-trips through CBOR without losing a field, and
-    /// the ALUA/ANA port group state survives it — the model carries multipath
+    /// the ALUA/ANA port group state survives it - the model carries multipath
     /// from the first version (R8), so it has to survive the wire from the
     /// first version too.
     #[test]
@@ -4979,7 +4979,7 @@ mod tests {
         assert_eq!(back, reset);
 
         // An allowlist save from an older client carries no "Opis" map at
-        // all — `None`, which keeps the stored ones, never an empty map that
+        // all - `None`, which keeps the stored ones, never an empty map that
         // would wipe them.
         let update: TentaNasPayload = serde_json::from_value(serde_json::json!({
             "TargetUpdateRequest": { "target_id": "t1", "enabled": true }
@@ -5038,7 +5038,7 @@ mod tests {
         assert_eq!(back, open);
     }
 
-    /// An Elastic Array answer round-trips, and — the point of the test — the
+    /// An Elastic Array answer round-trips, and - the point of the test - the
     /// difference between "not measured" and "zero" survives the wire.
     ///
     /// It is asserted in BOTH directions on purpose. A `None` that decodes as
@@ -5131,7 +5131,7 @@ mod tests {
                 ..Default::default()
             },
             // One folder with a policy the admin chose, published beside the
-            // flag that says the union WAS readable — so the list is the
+            // flag that says the union WAS readable - so the list is the
             // array's real top level and not a guess.
             folders: vec![NasElasticFolder {
                 name: "foto".to_string(),
@@ -5173,7 +5173,7 @@ mod tests {
             panic!("wrong variant");
         };
         // A refusal keeps its machine code, which is what the UI localizes on
-        // — a sentence alone would leave it matching on prose.
+        // - a sentence alone would leave it matching on prose.
         assert_eq!(plan.refusals[0].code, "parity_too_small");
         assert!(plan.steps_preview.is_empty(), "a refused layout has no plan to show");
 
@@ -5248,7 +5248,7 @@ mod tests {
         assert!(!old_peer.folders_known, "a missing field is unknown, never zero");
 
         // The wizard's step 2 sends only the data disks, so the four
-        // defaulted fields have to decode from the encoders' minimal JSON —
+        // defaulted fields have to decode from the encoders' minimal JSON -
         // the same contract every other appended variant of this family has.
         let json = serde_json::json!({
             "ElasticArrayPlanRequest": { "data_disk_ids": ["d1", "d2"] }

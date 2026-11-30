@@ -10,7 +10,7 @@
 //       across a reconnect, a verdict that survives a disconnect, the bounded
 //       buffer and ANSI/CR scrubbing.
 //       The module imports the wasm codec transitively, so its source is
-//       evaluated with injected fakes — the code tested here is the code that
+//       evaluated with injected fakes - the code tested here is the code that
 //       ships.
 // =============================================================================
 
@@ -41,7 +41,7 @@ const makeModule = new Function(
 // --------------------------------------------------------------------- fakes
 
 /**
- * Minimal element. `innerHTML` is not parsed — the module only ever looks up
+ * Minimal element. `innerHTML` is not parsed - the module only ever looks up
  * `[data-*]` hooks, so every data attribute in the markup becomes one stub
  * child reachable by that exact selector.
  */
@@ -307,7 +307,7 @@ test('a build step arrives as progress and shows up exactly once', async (t) => 
   await h.settle();
   const { handlers } = h.streams[0];
   handlers.onChunk(chunk('dep-1', 'seed-1'));
-  // docker.rs emits a step line ONLY as `progress` — never also as `info`.
+  // docker.rs emits a step line ONLY as `progress` - never also as `info`.
   handlers.onChunk(chunk('dep-1', '[docker build] Step 15/24 : COPY . /app', 'progress', {
     phase: 'build-image',
     progressPct: 62,
@@ -332,7 +332,7 @@ test('a phase carries its own text and never the slug', async (t) => {
   handlers.onChunk(chunk('dep-1', '[docker build] pobieranie obrazu bazowego', 'phase', {
     phase: 'pull-base',
   }));
-  // A phase with no text only moves the indicator — the log stays clean.
+  // A phase with no text only moves the indicator - the log stays clean.
   handlers.onChunk(chunk('dep-1', '', 'phase', { phase: 'health-check' }));
   assert.deepEqual(h.lines(), ['[docker build] pobieranie obrazu bazowego']);
   assert.equal(h.phase(), 'health-check');

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: static_checker.rs
-// Opis: Stub LicenseChecker — zwraca staly tier z konfiguracji. W v1 hardcoded
+// Opis: Stub LicenseChecker - zwraca staly tier z konfiguracji. W v1 hardcoded
 //       na Free. W przyszlosci konfigurowalne (env var TENTAFLOW_LICENSE_TIER
 //       lub plik konfiguracyjny).
 // =============================================================================

@@ -1,4 +1,4 @@
-// ===== File: deepseek_v4_layer_load.rs — wczytanie warstwy DeepSeeka V4 na GPU =====
+// ===== File: deepseek_v4_layer_load.rs - wczytanie warstwy DeepSeeka V4 na GPU =====
 //
 // Sprawdza to, czego nie sprawdzi żaden test na kształtach z pliku: że wagi
 // PRZECHODZĄ przez produkcyjne konwersje kwantyzacji i lądują na urządzeniu z
@@ -38,7 +38,7 @@ fn device() -> Arc<dyn Device> {
     .expect("GPU wymagane")
 }
 
-/// Warstwa 2 ma stopień kompresji 4, więc ma i kompresor, i indekser — to
+/// Warstwa 2 ma stopień kompresji 4, więc ma i kompresor, i indekser - to
 /// najbogatszy wariant tej architektury.
 #[test]
 fn loads_layer_with_compressor_and_indexer() {
@@ -62,7 +62,7 @@ fn loads_layer_with_compressor_and_indexer() {
         (attn.wq_b.rows(), attn.wq_b.cols()),
         (n_heads * head_dim, q_rank)
     );
-    // KV to POJEDYNCZA głowica — nie GQA.
+    // KV to POJEDYNCZA głowica - nie GQA.
     assert_eq!((attn.wkv.rows(), attn.wkv.cols()), (head_dim, hidden));
     assert_eq!(
         (attn.wo_a.rows(), attn.wo_a.cols()),
@@ -73,7 +73,7 @@ fn loads_layer_with_compressor_and_indexer() {
         (hidden, o_groups * o_rank)
     );
 
-    // Wagi FP8 muszą wyjść ze ścieżki ze skalą wierszową, a nie jako f16 —
+    // Wagi FP8 muszą wyjść ze ścieżki ze skalą wierszową, a nie jako f16 -
     // inaczej model urósłby o 5,5 GiB.
     for (name, weight) in [
         ("wq_a", &attn.wq_a),
@@ -125,7 +125,7 @@ fn layer_without_indexer_loads_only_its_compressor() {
     );
 }
 
-/// Warstwy 0 i 1 mają stopień 0 — sama uwaga okienna, bez kompresji.
+/// Warstwy 0 i 1 mają stopień 0 - sama uwaga okienna, bez kompresji.
 #[test]
 fn layer_without_compression_has_neither() {
     let Some(dir) = checkpoint_dir() else {

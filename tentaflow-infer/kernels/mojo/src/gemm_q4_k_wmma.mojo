@@ -8,7 +8,7 @@
 #
 # DLACZEGO TEN KERNEL W OGÓLE POWSTAŁ. Wszystkie ciała `gemm_*_impl` w
 # `src/gemm.mojo` wołają `mma()` z fragmentem NVIDIA `m16n8k16`. RDNA3 ma
-# fragment `16x16x16` — inny podział danych na linię — więc na AMD te kernele nie
+# fragment `16x16x16` - inny podział danych na linię - więc na AMD te kernele nie
 # kompilują się w ogóle i Q4_K schodził tam na `dot4`, zostawiając jednostkę
 # macierzową bezczynną. Pomiar: llama.cpp robił prefill Q4_K na 7900 XT 1,6x
 # szybciej od nas właśnie dlatego.
@@ -25,7 +25,7 @@
 # Wartość: `nibble * (d * sc) - (dmin * mn)`.
 #
 # Szesnaście KOLEJNYCH kolumn (dokładnie bok kafla WMMA) leży zawsze w jednym
-# ciągłym odczycie 16 bajtów i ma JEDNĄ parę skal — dlatego kafel K=16 pokrywa
+# ciągłym odczycie 16 bajtów i ma JEDNĄ parę skal - dlatego kafel K=16 pokrywa
 # się tu równo z granicą skalowania i skalę wolno wmnożyć w wagi PRZED mnożeniem
 # macierzowym, zamiast rozbijać akumulację.
 
@@ -60,7 +60,7 @@ def _weight_frag(
     var chunk = first_column // CHUNK
     var high = ((first_column % CHUNK) // TILE) >= 2
     var header = (weights + superblock).load[width=16, alignment=1]()
-    # d i dmin to DWA BAJTY każdy — trzeba je reinterpretować, a nie rzutować
+    # d i dmin to DWA BAJTY każdy - trzeba je reinterpretować, a nie rzutować
     # pojedynczy bajt nagłówka na f16.
     var d = Float32(
         (weights + superblock).bitcast[Float16]().load[width=1, alignment=1]()[0]
@@ -106,7 +106,7 @@ def gemm_q4_k_wmma_impl[
 
     var superblocks = n_cols // SUPERBLOCK
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -119,13 +119,13 @@ def gemm_q4_k_wmma_impl[
         fill=SIMD[DType.float32, 8](0.0)
     )
 
-    # Wagi rozpakowujemy RAZ NA BLOK do LDS — bez tego każda z WAVES_M fal wzdłuż
+    # Wagi rozpakowujemy RAZ NA BLOK do LDS - bez tego każda z WAVES_M fal wzdłuż
     # tokenów dekwantyzowałaby dokładnie te same kolumny. Kafel BN x 64 wartości
     # to 8 KiB dla BN=64.
     #
     # `PAD` rozsuwa wiersze kafla wag. Bez niego szesnaście linii czyta fragment
     # `b` z adresów odległych o `CHUNK * 2 = 128 B`, czyli o wielokrotność 32
-    # banków LDS — wszystkie trafiają w ten sam bank. Zmierzone na R9700
+    # banków LDS - wszystkie trafiają w ten sam bank. Zmierzone na R9700
     # (`bench-amd/bench_q4k_wmma_tiles.mojo`, TFLOPS, T=1024):
     #
     #   rows=17408 cols=5120 : pad0 68 | pad8 69 | pad16 70 | pad24 70
@@ -223,7 +223,7 @@ def gemm_q4_k_wmma_impl[
 #   6144x5120                    68           89          100
 #   5120x6144                    50           87           85
 #
-# BM512 potrzebuje T >= 512, zeby miec czym wypelnic kafel — wybor nalezy do
+# BM512 potrzebuje T >= 512, zeby miec czym wypelnic kafel - wybor nalezy do
 # launchera, ktory zna dlugosc chunka.
 comptime gemm_q4_k_wmma_f16_bm32 = gemm_q4_k_wmma_impl[2, 2, 1, 2, LDS_PAD]
 comptime gemm_q4_k_wmma_f16_bm256 = gemm_q4_k_wmma_impl[4, 2, 4, 2, LDS_PAD]
@@ -233,7 +233,7 @@ comptime gemm_q4_k_wmma_f16_bm512_bn128 = gemm_q4_k_wmma_impl[8, 2, 4, 4, LDS_PA
 
 # ---------------------------------------------------------------------------
 # Wariant PRZENOŚNY: ta sama dekwantyzacja, ale mnożenie w rejestrach zamiast na
-# jednostce macierzowej. Powstał dla RDNA2 (gfx1030), która WMMA nie ma — bez
+# jednostce macierzowej. Powstał dla RDNA2 (gfx1030), która WMMA nie ma - bez
 # niego ten format nie uruchamiał się tam w ogóle.
 #
 # Układ: kafel BM x BN liczony przez BM/4 * BN/4 wątków, każdy trzyma 4x4 wyniki

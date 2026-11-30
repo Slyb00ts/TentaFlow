@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/classifier_stan.rs — placard-state classifier (ort+TRT / Burn)
+// File: vision/classifier_stan.rs - placard-state classifier (ort+TRT / Burn)
 // =============================================================================
 //
 // Single-label condition classifier for ADR placards/labels (MobileNetV4).
@@ -7,16 +7,16 @@
 //   * `vision-ort` (ONNX Runtime, crate `ort`) → pula sesji ort z
 //     łańcuchem EP TensorRT→CUDA→CPU, model `model_stan.onnx`. Pula jest
 //     wewnętrznie współbieżna (round-robin `Mutex<Session>`), więc forward NIE
-//     idzie już przez jednowątkowy egzekutor Burn/wgpu — cold-path enrichment
+//     idzie już przez jednowątkowy egzekutor Burn/wgpu - cold-path enrichment
 //     nie serializuje się na tym jednym wątku ani nie konkuruje z detektorem.
 //   * inaczej → wendorowany `burn_stan` (build-time ONNX→Burn codegen), wagi z
 //     `model_stan.bpk`; forward MUSI iść przez `burn_backend::run_blocking`
-//     (jeden wątek GPU — równoległe forwardy wgpu psują pamięć).
+//     (jeden wątek GPU - równoległe forwardy wgpu psują pamięć).
 //
 // Preprocessing i postprocessing są backend-agnostyczne i IDENTYCZNE dla obu
 // ścieżek: RGB crop → SxS bilinear stretch → /255 → per-channel ImageNet
 // normalize → NCHW f32 [1,3,S,S]; argmax po logitach (równoważny argmaxowi po
-// softmaxie — softmax jest monotoniczny) → dokładnie jedna etykieta stanu.
+// softmaxie - softmax jest monotoniczny) → dokładnie jedna etykieta stanu.
 
 #![cfg(feature = "inference-vision-gpu")]
 
@@ -42,7 +42,7 @@ const INPUT_NAME: &str = "input";
 // Classifier session-pool size comes from `[vision] stan_sessions` (default 4);
 // >1 lets many crops classify concurrently on the GPU.
 
-/// `stan-classes.json` shape — the deploy-time config next to the model.
+/// `stan-classes.json` shape - the deploy-time config next to the model.
 /// `progi` jest ignorowane dla modelu softmax (single-label), więc opcjonalne.
 #[derive(Debug, Deserialize)]
 struct ClassesFile {
@@ -59,7 +59,7 @@ struct ClassesFile {
 
 /// Loaded state classifier + config + backend.
 pub struct StateClassifier {
-    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) — ścieżka ort. Wewnętrznie
+    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort. Wewnętrznie
     /// współbieżna, więc `classify` bierze `&self` (interior mutability).
     #[cfg(feature = "vision-ort")]
     pool: crate::vision::ort_common::SessionPool,
@@ -128,7 +128,7 @@ impl StateClassifier {
                 &dir.join("trt-cache-stan"),
                 Some(&trt_profile),
                 n,
-                // FP32 — fp16 corrupts state-glyph classification (see `ocr_fp16`).
+                // FP32 - fp16 corrupts state-glyph classification (see `ocr_fp16`).
                 crate::vision::ort_common::ocr_fp16(),
                 crate::vision::ort_common::EpChain::TensorRtFirst,
             )?;
@@ -184,7 +184,7 @@ impl StateClassifier {
 
     /// Stretch-resize + /255 + per-channel ImageNet normalize → flat NCHW f32
     /// `[3,S,S]` (batch=1). Backend-agnostyczny preprocessing współdzielony przez
-    /// ścieżkę ort i Burn — piksele co do bitu takie same.
+    /// ścieżkę ort i Burn - piksele co do bitu takie same.
     fn preprocess(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Vec<f32>> {
         let plane = (self.img_size as usize) * (self.img_size as usize);
         let mut data = vec![0f32; 3 * plane];
@@ -192,7 +192,7 @@ impl StateClassifier {
         Ok(data)
     }
 
-    /// Preprocess a crop DIRECTLY into `out` (an NCHW `[3,S,S]` slice, len `3·S²`) —
+    /// Preprocess a crop DIRECTLY into `out` (an NCHW `[3,S,S]` slice, len `3·S²`) -
     /// no per-crop `Vec` allocation and no copy. `classify_batch` passes each crop's
     /// slice of the shared batch tensor, so building an N-crop batch does N resizes
     /// but ZERO f32 tensor allocations (perf: per-crop `vec![0f32;3·S²]` + copy was
@@ -276,7 +276,7 @@ impl StateClassifier {
     /// dynamic-batch (`[n,3,S,S]`), zamiast n forwardów batch=1. Reużywa dokładnie
     /// ten sam `preprocess` + `label_from_logits` co ścieżka pojedyncza, więc
     /// piksele i argmax są bit-identyczne. Wyjście `logits [n, num_classes]`
-    /// slice'owane per crop — kolejność wyników == kolejność `crops`, długość ==
+    /// slice'owane per crop - kolejność wyników == kolejność `crops`, długość ==
     /// `crops.len()`. Wzoruje `adr_ocr::forward_batch` (leading batch dim +
     /// `Value::from_array` → `session.run` → slice per item). Pusty batch → pusty
     /// wektor.
@@ -290,7 +290,7 @@ impl StateClassifier {
         let s = self.img_size as usize;
         let n = crops.len();
         let plane = 3 * s * s;
-        // Preprocessing WSPÓŁDZIELONY z `classify` — każdy crop → NCHW f32 [3,S,S]
+        // Preprocessing WSPÓŁDZIELONY z `classify` - każdy crop → NCHW f32 [3,S,S]
         // w spójny wycinek bufora batcha; sloty ułożone row-major [n,3,S,S].
         let mut data = vec![0f32; n * plane];
         for (i, (crop, cw, ch)) in crops.iter().enumerate() {
@@ -319,7 +319,7 @@ impl StateClassifier {
             let (shape, logits) = outputs[output_name.as_str()]
                 .try_extract_tensor::<f32>()
                 .map_err(|e| anyhow!("classifier_stan: extract logits: {e}"))?;
-            // Exact-shape contract `[n, num_classes]` — a wrong batch/class dim
+            // Exact-shape contract `[n, num_classes]` - a wrong batch/class dim
             // would slice past the buffer, so fail loudly before indexing.
             if shape.len() != 2 || shape[0] as usize != n || shape[1] as usize != num_classes {
                 bail!("state classifier batch output shape {shape:?} != [{n}, {num_classes}]");
@@ -342,7 +342,7 @@ impl StateClassifier {
     /// fused CUDA kernel in `gpu_preprocess`, leaving the NCHW `[n,3,S,S]` f32
     /// input in DEVICE memory. That device buffer is handed to ONNX Runtime as a
     /// CUDA-memory input tensor (`TensorRefMut::from_raw`), so inference reads it
-    /// with ZERO host→device copy — the GPU is no longer starved on CPU
+    /// with ZERO host→device copy - the GPU is no longer starved on CPU
     /// preprocessing. Labels are bit-parity with [`classify_batch`]: the kernel
     /// replicates `resize::resize_rgb`'s Q8 bilinear (u8 intermediate) and the
     /// same normalize exactly, so logits agree and argmax picks the same class.
@@ -446,8 +446,8 @@ impl StateClassifier {
 
     /// Ścieżka Burn: `&self` (generated `Model::forward` bierze `&self`), ale
     /// caller MUSI serializować forwardy jednym wątkiem przez
-    /// `burn_backend::run_blocking` — równoległe forwardy wgpu psują pamięć.
-    /// Model wkompilowany pod `[1,3,S,S]` — jeden crop = jeden forward batch=1.
+    /// `burn_backend::run_blocking` - równoległe forwardy wgpu psują pamięć.
+    /// Model wkompilowany pod `[1,3,S,S]` - jeden crop = jeden forward batch=1.
     #[cfg(not(feature = "vision-ort"))]
     pub fn classify(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Vec<String>> {
         let s = self.img_size as usize;
@@ -461,7 +461,7 @@ impl StateClassifier {
             self.model.forward(input)
         })?;
 
-        // Kształt wyjścia musi być dokładnie [1, num_classes] — inaczej model/eksport
+        // Kształt wyjścia musi być dokładnie [1, num_classes] - inaczej model/eksport
         // nie pasuje do kontraktu. Walidujemy PRZED `to_vec` (jak detektor dims).
         let num_classes = self.classes.len();
         let dims = out.dims();
@@ -482,7 +482,7 @@ impl StateClassifier {
     }
 }
 
-/// Argmax po logitach (single-label softmax — argmax po logitach jest równoważny
+/// Argmax po logitach (single-label softmax - argmax po logitach jest równoważny
 /// argmaxowi po softmaxie, bo softmax jest monotoniczny). Pusty wycinek → 0.
 #[inline]
 fn argmax(logits: &[f32]) -> usize {

@@ -306,7 +306,7 @@ required_claims = [
     )
     .unwrap();
 
-    // Issue a claim signed ONLY by dpo — supervisor is missing.
+    // Issue a claim signed ONLY by dpo - supervisor is missing.
     cli()
         .args([
             "policy", "issue", "--claim-id", "c1", "--type", "consent", "--label", "x",
@@ -317,7 +317,7 @@ required_claims = [
         .success();
 
     // Without the manifest, the default fallback (--signer-role dpo) lets the
-    // claim through — false positive.
+    // claim through - false positive.
     cli()
         .args([
             "policy", "verify", "--claim-id", "c1", "--type", "consent", "--db",

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bin/gen_rust.rs — emit Rust addon-SDK UI module source to stdout
+// File: bin/gen_rust.rs - emit Rust addon-SDK UI module source to stdout
 //
 // Usage:
 //   tentaflow-sdk-gen-rust > components_g.rs

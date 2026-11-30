@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/text_extract.rs
-// Opis: TextExtractNodeAdapter — dekoduje plik tekstowy (text/plain, markdown,
+// Opis: TextExtractNodeAdapter - dekoduje plik tekstowy (text/plain, markdown,
 //       application/json) z payloadu Other na czysty tekst (FlowValue::Text).
 //       Stoi na gałęziach `router.text` ORAZ `router.unknown` flow-ingestu: dla
 //       rozpoznanego tekstu zwraca jego treść (UTF-8 lossy), a dla
-//       nieobsługiwanego typu binarnego — TWARDY błąd. Dzięki temu nieznany typ
+//       nieobsługiwanego typu binarnego - TWARDY błąd. Dzięki temu nieznany typ
 //       kończy się jawnym błędem ingestu zamiast cichego placeholdera
 //       "<file: mime>" wpisanego do indeksu (combine.flow_value_to_text(Other)).
-//       Bez modelu — czysta dekoda.
+//       Bez modelu - czysta dekoda.
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -87,12 +87,12 @@ impl NodeAdapter for TextExtractNodeAdapter {
             other => {
                 return Err(anyhow!(
                     "{NODE_TYPE}: nieobsługiwany typ dokumentu (mime '{mime}', \
-                     klasyfikacja {other:?}) — ingest nieobsługiwanego pliku odrzucony"
+                     klasyfikacja {other:?}) - ingest nieobsługiwanego pliku odrzucony"
                 ))
             }
         }
 
-        // text/* jest z definicji tekstem — dekodujemy lossy (zamieniamy nie-UTF-8
+        // text/* jest z definicji tekstem - dekodujemy lossy (zamieniamy nie-UTF-8
         // sekwencje na U+FFFD), zamiast wywalać ingest pliku z pojedynczym złym
         // bajtem. Dla NIEznanego binarnego nigdy tu nie dochodzimy (błąd wyżej).
         let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -163,7 +163,7 @@ mod tests {
     #[tokio::test]
     async fn lossy_utf8_does_not_fail() {
         let ctx = stub_ctx();
-        // Tekstowy mime z pojedynczym złym bajtem — dekoda lossy, nie błąd.
+        // Tekstowy mime z pojedynczym złym bajtem - dekoda lossy, nie błąd.
         let input = other_input(&ctx, "text/plain", vec![b'h', b'i', 0xff]).await;
         let out = TextExtractNodeAdapter::new()
             .execute(&node(), &[input], &ctx)

@@ -1,9 +1,9 @@
 // =============================================================================
-// File: flow_runtime/operators/threshold.rs — numeric range filter
+// File: flow_runtime/operators/threshold.rs - numeric range filter
 // =============================================================================
 //
 // Drops records whose `field` does not fall inside the [`min`, `max`] window.
-// Both bounds are optional — supply only `min` for a lower gate, only `max`
+// Both bounds are optional - supply only `min` for a lower gate, only `max`
 // for an upper gate. Records without the field or with a non-numeric value
 // are dropped (NOT a flow failure) and the drop is collapsed-audited.
 

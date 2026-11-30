@@ -1,4 +1,4 @@
-// ===== File: events/audit_outbox.rs — moving the audit mirror into the main database =====
+// ===== File: events/audit_outbox.rs - moving the audit mirror into the main database =====
 //
 // A security-relevant timeline entry lives in `<data>/events.db`, but the
 // organisation's audit trail lives in `tentaflow.db`. Writing both directly
@@ -32,7 +32,7 @@ use crate::db::DbPool;
 const DELIVERY_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Rows moved per pass. Bounded so a long backlog cannot hold the main
-/// database's single writer connection for an unbounded time — the very
+/// database's single writer connection for an unbounded time - the very
 /// contention `events.db` exists to avoid.
 const DELIVERY_BATCH: usize = 128;
 
@@ -53,7 +53,7 @@ const RISK_CLASS: &str = crate::audit::RiskClass::A.as_db_str();
 pub struct DeliveryReport {
     pub delivered: usize,
     pub failed: usize,
-    /// Rows still undelivered after the pass — the metric worth alerting on.
+    /// Rows still undelivered after the pass - the metric worth alerting on.
     pub backlog: i64,
 }
 
@@ -263,7 +263,7 @@ fn write_audit_row(main_db: &DbPool, envelope: &AuditEnvelope) -> Result<()> {
             // tenant never made (invariant 6, same rule as the timeline row).
             envelope.org_id,
             request_id,
-            // The deep link of §2.10.3 — v129 added the column so an audit
+            // The deep link of §2.10.3 - v129 added the column so an audit
             // entry can be followed to the point on the timeline that produced
             // it. Outside the hash chain because `AuditRowHashInput` predates
             // it; the chain covers the accountability facts, this is a pointer.
@@ -310,7 +310,7 @@ mod tests {
         .unwrap()
     }
 
-    /// §2.8 — the event and its audit copy are ONE transaction. If the outbox
+    /// §2.8 - the event and its audit copy are ONE transaction. If the outbox
     /// insert cannot happen, the event must not exist either: an unaudited
     /// security event is worse than a retried one.
     #[test]
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(
             audit_rows(&main),
             1,
-            "the audit row was NOT written before the acknowledgement — this ordering \
+            "the audit row was NOT written before the acknowledgement - this ordering \
              loses an entry on a crash"
         );
 
@@ -410,7 +410,7 @@ mod tests {
         assert_eq!(audit_rows(&main), 1, "a delivered row was delivered again");
     }
 
-    /// §2.10.3 — the deep link. An audit entry is only followable back to the
+    /// §2.10.3 - the deep link. An audit entry is only followable back to the
     /// timeline if `correlation_id` is stamped on BOTH sides, and the row must
     /// be part of the hash chain like every other.
     #[test]
@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(resource, "r-1");
         assert!(details.contains("\"origin\":\"code_studio\""), "{details}");
         assert!(details.contains("\"actor_user_id\":\"u-1\""), "{details}");
-        // "against which model" — the descriptors ride into `details` inside the
+        // "against which model" - the descriptors ride into `details` inside the
         // embedded payload, so an entry with an empty one is an audit row that
         // cannot say what was run. The live producer of that payload is
         // `progress_log::translate` (`the_opening_row_names_what_the_dispatcher_
@@ -446,7 +446,7 @@ mod tests {
     /// Invariant 6, on the audit side. A camera, scheduler or maintenance run
     /// carries no organisation, and the audit copy must say so: substituting
     /// the default tenant would show a tenant-scoped audit reader runs that
-    /// organisation never made. Asserted on the COLUMN — the timeline row
+    /// organisation never made. Asserted on the COLUMN - the timeline row
     /// already stores NULL and the two must not disagree.
     #[test]
     fn a_run_with_no_tenant_is_audited_with_no_tenant() {

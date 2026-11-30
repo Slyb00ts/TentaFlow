@@ -1,4 +1,4 @@
-// ===== File: lib/actions/bulk.js — the bar that appears over a tf-table while rows are ticked =====
+// ===== File: lib/actions/bulk.js - the bar that appears over a tf-table while rows are ticked =====
 
 import { TfToast } from '/js/components/tf-toast.js';
 import '/js/components/tf-button.js';
@@ -10,7 +10,7 @@ const selectedRows = (table) => table.rows.filter((row) => row && row._selected)
  * Shows a toolbar above `table` (a `tf-table selectable="multi"`) whenever rows
  * are ticked: the count, one button per action and "Clear selection".
  * `actions` = [{ id, label, icon, danger, disabled, run(rows, { subject, anchor }) }];
- * `run` may return a promise — the bar is locked meanwhile and a rejection is
+ * `run` may return a promise - the bar is locked meanwhile and a rejection is
  * reported in a toast. `subject` is the ready text for the action windows
  * ("3 selected items"), `anchor` the pressed button (focus returns to it).
  *

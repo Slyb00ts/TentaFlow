@@ -4,7 +4,7 @@ import android.app.Application
 import android.util.Log
 
 /**
- * Application class — inicjalizuje Rust core przy starcie aplikacji.
+ * Application class - inicjalizuje Rust core przy starcie aplikacji.
  */
 class TentaFlowApplication : Application() {
 

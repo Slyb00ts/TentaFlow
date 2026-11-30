@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — TentaQuant · Notatnik projektu (Q06)</title>
+<title>TentaFlow - TentaQuant · Notatnik projektu (Q06)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/tentaquant.css?v=1">
@@ -157,7 +157,7 @@
           <span class="crumb current">Grover 4-kubitowy</span>
         </div>
 
-        <!-- nagłówek PROJEKTU — mniejszy niż nagłówek laboratorium, ten sam szkielet -->
+        <!-- nagłówek PROJEKTU - mniejszy niż nagłówek laboratorium, ten sam szkielet -->
         <div class="detail-header project">
           <div class="big-ico quant"><svg viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
           <div class="d-meta">
@@ -221,7 +221,7 @@
                 <div class="ch"><span class="lang"><svg class="icon"><use href="#i-file"/></svg>Markdown</span><span class="spacer"></span><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-trash"/></svg></button></div>
                 <div class="md">
                   <h2>Algorytm Grovera dla 4 kubitów</h2>
-                  <p>Szukamy jednego elementu w nieuporządkowanym zbiorze <span class="math">N = 2⁴ = 16</span>. Klasycznie potrzeba średnio <span class="math">O(N)</span> zapytań do wyroczni, Grover potrzebuje ich <span class="math">O(√N)</span> — tutaj <b>3 iteracje</b> (⌊π/4·√16⌋). Wyrocznia oznacza stan <code>|1011⟩</code> zmianą znaku, a dyfuzor odbija amplitudy względem średniej.</p>
+                  <p>Szukamy jednego elementu w nieuporządkowanym zbiorze <span class="math">N = 2⁴ = 16</span>. Klasycznie potrzeba średnio <span class="math">O(N)</span> zapytań do wyroczni, Grover potrzebuje ich <span class="math">O(√N)</span> - tutaj <b>3 iteracje</b> (⌊π/4·√16⌋). Wyrocznia oznacza stan <code>|1011⟩</code> zmianą znaku, a dyfuzor odbija amplitudy względem średniej.</p>
                   <h3>Plan</h3>
                   <p>1. Superpozycja <code>H⊗4</code> → 2. wyrocznia (<code>mcx</code> na przygotowanym stanie) → 3. dyfuzor → powtórz ×3 → 4. pomiar 1024 shotów.</p>
                 </div>
@@ -230,7 +230,7 @@
 
             <div class="add-cell"><span class="ln"></span><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Kod</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Markdown</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Obwód</button><span class="ln"></span></div>
 
-            <!-- komórka [1] — backend -->
+            <!-- komórka [1] - backend -->
             <div class="cell">
               <div class="cg"><button class="run"><svg class="icon"><use href="#i-play"/></svg></button><span class="cnt">[1]</span><span class="kind">kod</span></div>
               <div class="cb">
@@ -251,7 +251,7 @@
 
             <div class="add-cell"><span class="ln"></span><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Kod</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Markdown</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Obwód</button><span class="ln"></span></div>
 
-            <!-- komórka [2] — obwód -->
+            <!-- komórka [2] - obwód -->
             <div class="cell">
               <div class="cg"><button class="run"><svg class="icon"><use href="#i-play"/></svg></button><span class="cnt">[2]</span><span class="kind">kod</span></div>
               <div class="cb">
@@ -287,7 +287,7 @@
 
             <div class="add-cell"><span class="ln"></span><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Kod</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Markdown</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Obwód</button><span class="ln"></span></div>
 
-            <!-- komórka [3] — w trakcie wykonania -->
+            <!-- komórka [3] - w trakcie wykonania -->
             <div class="cell running active">
               <div class="cg"><span class="spinner" style="margin:8px 0"></span><span class="cnt">[*]</span><span class="kind">kod</span></div>
               <div class="cb">
@@ -308,16 +308,16 @@
             <!-- callout QPU między komórkami -->
             <div class="callout qpu">
               <svg class="icon"><use href="#i-atom"/></svg>
-              <div>Chcesz to samo na prawdziwym QPU? Wybierz <b>„QPU · ibm_torino”</b> w „Uruchom na:” — zobaczysz kosztorys i kolejkę. Z Twojego konta IBM run idzie od razu, z konta laboratorium po zgodzie opiekuna.</div>
+              <div>Chcesz to samo na prawdziwym QPU? Wybierz <b>„QPU · ibm_torino”</b> w „Uruchom na:” - zobaczysz kosztorys i kolejkę. Z Twojego konta IBM run idzie od razu, z konta laboratorium po zgodzie opiekuna.</div>
               <button class="btn btn-secondary btn-sm"><!-- otwiera: Q13 --><svg class="icon"><use href="#i-atom"/></svg>Uruchom na QPU</button>
             </div>
 
-            <!-- komórka [4] — jeszcze nie uruchomiona -->
+            <!-- komórka [4] - jeszcze nie uruchomiona -->
             <div class="cell">
               <div class="cg"><button class="run"><svg class="icon"><use href="#i-play"/></svg></button><span class="cnt">[ ]</span><span class="kind">kod</span></div>
               <div class="cb">
                 <div class="ch"><span class="lang"><svg class="icon"><use href="#i-code"/></svg>Python · Qiskit</span><span>nieuruchomiona</span><span class="spacer"></span><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-copy"/></svg></button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-trash"/></svg></button></div>
-<div class="code"><span class="ln">1</span><span class="c"># To samo zadanie na trzech warstwach — porównanie czasu (T0 liczy przeglądarka w Pyodide)</span>
+<div class="code"><span class="ln">1</span><span class="c"># To samo zadanie na trzech warstwach - porównanie czasu (T0 liczy przeglądarka w Pyodide)</span>
 <span class="ln">2</span><span class="k">import</span> time; <span class="k">from</span> qiskit <span class="k">import</span> QuantumRegister
 <span class="ln">3</span>big = qc.<span class="f">copy</span>(); big.<span class="f">add_register</span>(<span class="f">QuantumRegister</span>(<span class="n">22</span>))  <span class="c"># 26 kubitów</span>
 <span class="ln">4</span><span class="k">for</span> device <span class="k">in</span> (<span class="s">"cpu"</span>, <span class="s">"gpu"</span>):
@@ -330,7 +330,7 @@
 
             <div class="add-cell"><span class="ln"></span><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Kod</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Markdown</button><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Obwód</button><span class="ln"></span></div>
 
-            <!-- komórka [5] — błąd -->
+            <!-- komórka [5] - błąd -->
             <div class="cell">
               <div class="cg"><button class="run"><svg class="icon"><use href="#i-play"/></svg></button><span class="cnt">[5]</span><span class="kind">kod</span></div>
               <div class="cb">
@@ -391,7 +391,7 @@ qiskit.circuit.exceptions.CircuitError: 'Index 7 out of range for size 4.'</div>
                 <kbd>Shift</kbd><span>+ <kbd>Enter</kbd> uruchom komórkę</span>
                 <kbd>Ctrl</kbd><span>+ <kbd>S</kbd> zapisz notatnik</span>
                 <kbd>Ctrl</kbd><span>+ <kbd>Shift</kbd> + <kbd>P</kbd> paleta poleceń</span>
-                <kbd>Esc</kbd><span>tryb poleceń (A / B — nowa komórka nad / pod)</span>
+                <kbd>Esc</kbd><span>tryb poleceń (A / B - nowa komórka nad / pod)</span>
               </div>
             </div>
           </div>

@@ -18,13 +18,13 @@ use crate::error::TransportError;
 /// Konfiguracja bindu endpointa po stronie serwera (sidecar, node).
 #[derive(Clone)]
 pub struct ServerEndpointConfig {
-    /// Ed25519 identity — wystawiana jako `EndpointId`.
+    /// Ed25519 identity - wystawiana jako `EndpointId`.
     pub secret_key: SecretKey,
     /// Adres UDP do bindowania. `0.0.0.0:0` → dowolny wolny port.
     pub bind_addr: SocketAddr,
     /// ALPN-y, ktore serwer przyjmie.
     pub alpns: Vec<Vec<u8>>,
-    /// Opcjonalny relay URL — jeśli `None`, uzywany jest default `presets::N0`.
+    /// Opcjonalny relay URL - jeśli `None`, uzywany jest default `presets::N0`.
     pub relay_url: Option<RelayUrl>,
     /// Wlacza mDNS na LAN.
     pub enable_lan_discovery: bool,
@@ -46,7 +46,7 @@ impl ServerEndpointConfig {
     }
 }
 
-/// Tworzy client endpoint — efemeryczna tozsamosc, bind `0.0.0.0:0`, wszystkie
+/// Tworzy client endpoint - efemeryczna tozsamosc, bind `0.0.0.0:0`, wszystkie
 /// wymienione ALPN-y. Klient laczy sie do serwera po `EndpointId`; relay i
 /// discovery pochodza z presetu `presets::N0`.
 pub async fn build_client_endpoint(alpns: Vec<Vec<u8>>) -> Result<Endpoint, TransportError> {
@@ -109,7 +109,7 @@ pub fn parse_iroh_url(url: &str) -> Result<EndpointId, TransportError> {
         .map_err(|e| TransportError::invalid_config(format!("hex EndpointId: {e}")))?;
     if bytes.len() != 32 {
         return Err(TransportError::invalid_config(format!(
-            "EndpointId musi miec 32 bajty, ma {}",
+            "EndpointId musi mieć 32 bajty, ma {}",
             bytes.len()
         )));
     }

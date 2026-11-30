@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/datetime.rs — DatePicker/DateRangePicker/TimePicker/DateTimePicker (catalog §5)
+// File: protocol/ui/form/datetime.rs - DatePicker/DateRangePicker/TimePicker/DateTimePicker (catalog §5)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -28,7 +28,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0314 — DatePicker
+// 0x0314 - DatePicker
 // -----------------------------------------------------------------------------
 
 /// Single-date picker (catalog §5 0x0314).
@@ -123,7 +123,7 @@ impl DatePicker {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0315 — DateRangePicker
+// 0x0315 - DateRangePicker
 // -----------------------------------------------------------------------------
 
 /// Date range picker (catalog §5 0x0315).
@@ -237,7 +237,7 @@ impl DateRangePicker {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0316 — TimePicker
+// 0x0316 - TimePicker
 // -----------------------------------------------------------------------------
 
 /// Time picker (catalog §5 0x0316).
@@ -295,7 +295,7 @@ impl TimePicker {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0317 — DateTimePicker
+// 0x0317 - DateTimePicker
 // -----------------------------------------------------------------------------
 
 /// Combined date + time picker (catalog §5 0x0317).

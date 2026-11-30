@@ -1,8 +1,8 @@
-// ===== File: services/ingest_jobs.rs — durable ingest queue for the Project Studio worker =====
+// ===== File: services/ingest_jobs.rs - durable ingest queue for the Project Studio worker =====
 //
 // Ingest work used to live only in the process that accepted it: Project
 // Studio spawned a task and a restart silently dropped everything that had not
-// finished. The queue makes the work durable — it is enqueued before the
+// finished. The queue makes the work durable - it is enqueued before the
 // request returns and a worker claims it afterwards, in this process or in the
 // next one. `queue` namespaces the rows per consumer, so a second consumer
 // needs no second file, but today Project Studio is the only one.
@@ -25,13 +25,13 @@
 // reads every one of them out of the MAIN pool. A table in another file with no
 // descriptor is unreachable to it. It also MUST NOT sync: a claim names the
 // process instance holding the job, so a replicated row would let one node
-// believe another node's worker is its own — and both would run the same
+// believe another node's worker is its own - and both would run the same
 // ingest.
 //
 // WHAT THE FILE HOLDS: outstanding work only. `finish` DELETES the row, so the
 // table never accumulates history and needs no retention of its own. Terminal
 // state belongs to the subsystem that owns the job (Project Studio keeps it in
-// the project's own `ingest_jobs` row) — the queue answers "what still has to
+// the project's own `ingest_jobs` row) - the queue answers "what still has to
 // run", nothing else.
 
 use std::path::Path;
@@ -164,7 +164,7 @@ CREATE TABLE project_media_transfers (
 ";
 
 /// `status` admits only the two NON-terminal states, because a finished job is
-/// deleted rather than kept — the CHECK is how that decision stays true.
+/// deleted rather than kept - the CHECK is how that decision stays true.
 ///
 /// `owner_instance` is the whole orphan story. It carries the id of the process
 /// RUN that claimed the job, minted fresh on every start, so a `running` row
@@ -176,7 +176,7 @@ CREATE TABLE project_media_transfers (
 /// that owned it is gone.
 ///
 /// `cancel_requested` persists a cancel that arrives while the job is queued or
-/// between the claim and the worker's in-memory registration — the one window an
+/// between the claim and the worker's in-memory registration - the one window an
 /// in-process cancel registry cannot cover.
 const INITIAL_SCHEMA: &str = "
 CREATE TABLE ingest_jobs (
@@ -214,7 +214,7 @@ fn write_err(e: impl std::fmt::Display) -> anyhow::Error {
     anyhow::anyhow!("ingest queue write: {e}")
 }
 
-/// One outstanding job. `payload_json` is opaque to the queue — the consumer
+/// One outstanding job. `payload_json` is opaque to the queue - the consumer
 /// that enqueued it is the only party that knows how to read it.
 #[derive(Debug, Clone)]
 pub struct QueuedJob {
@@ -233,7 +233,7 @@ pub enum JobLiveness {
     Running,
     /// Someone asked for cancellation; the worker stops at its next safe point.
     CancelRequested,
-    /// The row is gone or belongs to another instance — nothing to run.
+    /// The row is gone or belongs to another instance - nothing to run.
     Gone,
 }
 
@@ -247,7 +247,7 @@ pub enum CancelOutcome {
     /// The job is running; the flag is persisted and the next heartbeat
     /// surfaces it.
     Signalled,
-    /// No outstanding row — the job already finished or was never queued.
+    /// No outstanding row - the job already finished or was never queued.
     Unknown,
 }
 
@@ -259,7 +259,7 @@ pub enum CancelOutcome {
 /// `enqueued_at_ms`. The timestamp has millisecond resolution and two jobs
 /// accepted in the same millisecond are common (one upload, several sources),
 /// whereas SQLite hands every INSERT a rowid strictly larger than every rowid
-/// currently in the table — and the queue has ONE writer connection, so those
+/// currently in the table - and the queue has ONE writer connection, so those
 /// values are assigned in exactly the order the inserts commit. `enqueued_at_ms`
 /// stays the coarse key (it matches `ix_ingest_jobs_ready`, so the ordered scan
 /// needs no sort) and is what the consumer reports; `rowid` decides ties.
@@ -328,7 +328,7 @@ pub(crate) fn replace_payload(
 }
 
 /// Claims the oldest queued job of `queue` for this process as a SINGLE atomic
-/// `UPDATE … RETURNING` — two workers can never claim the same job (SQLite
+/// `UPDATE … RETURNING` - two workers can never claim the same job (SQLite
 /// serialises the statement on the one writer connection and there is no
 /// separate SELECT to race). Splitting this into a SELECT and an UPDATE is
 /// exactly the bug `claim_hands_each_job_to_exactly_one_worker` mutates for.
@@ -366,8 +366,8 @@ fn read_job(row: &rusqlite::Row<'_>) -> rusqlite::Result<QueuedJob> {
 
 /// Records progress and asks, in the same statement, whether the job is still
 /// ours and still wanted. A worker calls it between units of work: it is the
-/// only place a cancel that arrived through another process — or during the
-/// window between the claim and the in-memory cancel registration — becomes
+/// only place a cancel that arrived through another process - or during the
+/// window between the claim and the in-memory cancel registration - becomes
 /// visible to the running job.
 pub fn heartbeat(pool: &DbPool, job: &QueuedJob) -> Result<JobLiveness> {
     let conn = pool.write().map_err(write_err)?;
@@ -448,7 +448,7 @@ pub(crate) fn suspension_in(conn: &Connection, job_id: &str) -> Result<bool> {
     )?)
 }
 
-/// How many jobs of `queue` are outstanding AHEAD of `job_id` — enqueued
+/// How many jobs of `queue` are outstanding AHEAD of `job_id` - enqueued
 /// earlier in exactly the order `claim` hands them out, tie-break included, so
 /// the count answers "how many jobs will be claimed before mine". The table
 /// holds outstanding work only, so this is a count of real work, not an
@@ -493,7 +493,7 @@ pub fn is_pending(pool: &DbPool, job_id: &str) -> Result<bool> {
 ///
 /// The two statements cannot race a claim between them. The delete only misses
 /// when the row is no longer `queued`, and the only transition out of `queued`
-/// is a claim into `running` — which is exactly the state the second statement
+/// is a claim into `running` - which is exactly the state the second statement
 /// flags. There is no third state to slip into, because terminal rows do not
 /// exist here.
 pub fn request_cancel(pool: &DbPool, job_id: &str) -> Result<CancelOutcome> {
@@ -808,13 +808,13 @@ mod tests {
     }
 
     /// Sub-millisecond arrival order. `enqueued_at_ms` cannot separate jobs
-    /// accepted inside the same millisecond — the normal case for one upload of
-    /// several sources — so on a tie the tie-break decides the order by itself.
+    /// accepted inside the same millisecond - the normal case for one upload of
+    /// several sources - so on a tie the tie-break decides the order by itself.
     /// This forces the collision (every row stamped with the SAME ms) rather
     /// than hoping a fast loop produces one, and pins both readers together:
     /// `claim` must hand the jobs out in arrival order and `jobs_ahead` must
     /// count exactly the jobs that will be claimed before a given one. Random
-    /// UUID ids are the point — any ordering derived from the id itself is a
+    /// UUID ids are the point - any ordering derived from the id itself is a
     /// shuffle here.
     #[test]
     fn jobs_stamped_with_the_same_millisecond_keep_their_arrival_order() {
@@ -911,8 +911,8 @@ mod tests {
 
     /// The queue is runtime state of a single node and cannot be swept into the
     /// Sync Ledger. This pins the half a test can pin: no sync descriptor names
-    /// these tables, so a later edit that adds one fails here. The other half —
-    /// the ledger reading only out of the MAIN pool, which this file is not —
+    /// these tables, so a later edit that adds one fails here. The other half -
+    /// the ledger reading only out of the MAIN pool, which this file is not -
     /// is a property of `sync::ledger`, not something asserting on table names
     /// can show.
     #[test]

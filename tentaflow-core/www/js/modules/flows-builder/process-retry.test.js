@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-retry.test.js — retry offer of an incident: button, confirmation, busy state, result, refusal in words ============
+// ============ File: flows-builder/process-retry.test.js - retry offer of an incident: button, confirmation, busy state, result, refusal in words ============
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';

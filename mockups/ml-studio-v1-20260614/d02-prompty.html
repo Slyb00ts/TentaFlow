@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: d02-prompty.html
-     Opis: Destylacja — zbiór promptów. Źródło: upload JSONL lub generacja z szablonu.
+     Opis: Destylacja - zbiór promptów. Źródło: upload JSONL lub generacja z szablonu.
            Te prompty zasilą nauczyciela w kroku generacji (pochodzenie datasetu).
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Destylacja: zbiór promptów</title>
+<title>TentaFlow - ML Studio · Destylacja: zbiór promptów</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -67,16 +67,16 @@
 </svg>
 
 <div class="intro">
-  <h1>Destylacja — zbiór promptów</h1>
+  <h1>Destylacja - zbiór promptów</h1>
   <p class="lead">
     Prompty to <strong>pytania, na które nauczyciel wygeneruje wzorcowe odpowiedzi</strong>. Możesz wgrać własny zbiór JSONL
-    albo wygenerować prompty z szablonu. To wejście dla kroku „Generacja" — z każdego promptu powstanie jedna para
+    albo wygenerować prompty z szablonu. To wejście dla kroku „Generacja" - z każdego promptu powstanie jedna para
     (prompt → odpowiedź nauczyciela), która utworzy zbiór treningowy ucznia.
   </p>
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-upload"/></svg>Upload JSONL</h3>
-      <p>Wgraj gotowy plik z promptami — jeden obiekt na linię, pole <code>prompt</code>.</p>
+      <p>Wgraj gotowy plik z promptami - jeden obiekt na linię, pole <code>prompt</code>.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-wand"/></svg>Generacja z szablonu</h3>
@@ -92,7 +92,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">D2</span>
-    <h2>Zbiór promptów — źródło i podgląd</h2>
+    <h2>Zbiór promptów - źródło i podgląd</h2>
     <div class="desc">Upload lub generacja · 5 200 promptów · pochodzenie datasetu.</div>
   </div>
 
@@ -149,7 +149,7 @@
           <div class="grid-2">
             <div class="source-card section-card" style="margin-bottom:0;">
               <div class="sc-head"><span class="sc-dot" style="border-color:var(--accent-1);background:var(--accent-1);box-shadow:inset 0 0 0 3px var(--bg-2);"></span><span class="sc-title">Upload JSONL</span><span class="chip success ml-auto"><svg class="icon"><use href="#i-check"/></svg>aktywne</span></div>
-              <p class="text-sm text-2">Wgraj plik z promptami — jeden obiekt JSON na linię, pole <code>prompt</code>.</p>
+              <p class="text-sm text-2">Wgraj plik z promptami - jeden obiekt JSON na linię, pole <code>prompt</code>.</p>
               <div class="uploaded">
                 <div class="up-ico"><svg><use href="#i-file"/></svg></div>
                 <div>
@@ -161,7 +161,7 @@
             </div>
             <div class="source-card section-card" style="margin-bottom:0;opacity:0.65;">
               <div class="sc-head"><span class="sc-dot"></span><span class="sc-title">Generacja z szablonu</span></div>
-              <p class="text-sm text-2">Wygeneruj prompty z parametryzowanego szablonu — kombinacja kategorii i wzorców pytań.</p>
+              <p class="text-sm text-2">Wygeneruj prompty z parametryzowanego szablonu - kombinacja kategorii i wzorców pytań.</p>
               <div class="field mt-sm"><label>Szablon promptu</label>
                 <textarea class="textarea mono" style="min-height:54px;">Jakie wymagania ADR dotyczą {kategoria} przy przewozie {substancja}?</textarea></div>
               <div class="flex gap-md align-center">
@@ -174,7 +174,7 @@
 
         <!-- Podgląd tabeli promptów -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-file"/></svg>Podgląd promptów <span class="text-3">— 5 z 5 200 (czytane z pliku)</span></h3>
+          <h3><svg class="icon"><use href="#i-file"/></svg>Podgląd promptów <span class="text-3">- 5 z 5 200 (czytane z pliku)</span></h3>
           <table class="tf-table">
             <thead><tr><th style="width:60px;">#</th><th>prompt</th><th style="width:140px;">kategoria (auto-tag)</th></tr></thead>
             <tbody>
@@ -186,7 +186,7 @@
             </tbody>
           </table>
           <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
-            Kategoria to auto-tag z treści promptu (słowa kluczowe) — służy tylko do balansu zbioru, nie jest etykietą treningową.</p>
+            Kategoria to auto-tag z treści promptu (słowa kluczowe) - służy tylko do balansu zbioru, nie jest etykietą treningową.</p>
         </div>
 
         <!-- Callout pochodzenia -->
@@ -196,7 +196,7 @@
             <div>
               <h4>Pochodzenie zbioru treningowego ucznia</h4>
               <p>Z tych <span class="flow">5 200 promptów</span> nauczyciel (Qwen3.6-27B) wygeneruje
-                <span class="flow">5 200 odpowiedzi referencyjnych</span> w następnym kroku — to będzie zbiór treningowy ucznia.
+                <span class="flow">5 200 odpowiedzi referencyjnych</span> w następnym kroku - to będzie zbiór treningowy ucznia.
                 Stąd liczniki par i kroków w kroku „Trening" mają dokładne źródło: <span class="flow">1 prompt → 1 para (prompt, odpowiedź nauczyciela)</span>.</p>
             </div>
           </div>

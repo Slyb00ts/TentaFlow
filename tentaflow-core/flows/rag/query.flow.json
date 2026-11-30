@@ -1,6 +1,6 @@
 {
   "id": "query",
-  "name": "RAG — wyszukiwanie i odpowiedź",
+  "name": "RAG - wyszukiwanie i odpowiedź",
   "description": "Wspólne flow wyszukiwania RAG dla czatu Projektów (strumień) i addona RAG (odpowiedź z listą źródeł). Pytanie przechodzi przez pętlę rund wyszukiwania (ramka „retrieval”): bieżące pytanie rundy → encje do grafu → wektor pytania → baza wektorowa → ustawienie wyników → zebranie kontekstu → przegląd plików projektu → fakty z grafu → agent „RAG Sędzia” → werdykt. Werdykt kończy pętlę, gdy kontekst wystarcza albo sędzia nie ma nowego pod-pytania; liczbę rund ogranicza ustawienie pierwszego bloku pętli. Po pętli: ułożenie końcowego kontekstu i źródeł → historia rozmowy → agent „RAG Odpowiedź” → wynik.",
   "nodes": [
     {
@@ -218,7 +218,7 @@
       "id": "check",
       "type": "rag_answer_check",
       "config": {
-        "rejected_notice": "{answer}\n\n**Uwaga — odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
+        "rejected_notice": "{answer}\n\n**Uwaga - odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
       },
       "position": {
         "x": 1080,
@@ -369,7 +369,7 @@
       "id": "repair_check",
       "type": "rag_answer_check",
       "config": {
-        "rejected_notice": "{answer}\n\n**Uwaga — odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
+        "rejected_notice": "{answer}\n\n**Uwaga - odpowiedź niepotwierdzona.** Weryfikator nie znalazł pełnego pokrycia w cytowanych fragmentach: {reason} Sprawdź to w dokumencie, zanim się na tym oprzesz."
       },
       "position": {
         "x": 1080,

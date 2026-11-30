@@ -1,4 +1,4 @@
-// ===== File: prefix_cache.rs — radix prefix-cache correctness on a real model =====
+// ===== File: prefix_cache.rs - radix prefix-cache correctness on a real model =====
 // Proves SPEC §5.2 end to end on qwen3-0.6b-q8_0: (a) a second request sharing
 // a ~500-token prefix skips re-prefilling it (cache_read ≈ 480, measured prefill
 // drop) and produces byte-identical greedy tokens to the first request and to a

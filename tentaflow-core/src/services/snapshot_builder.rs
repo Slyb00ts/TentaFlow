@@ -1,4 +1,4 @@
-// ============ File: snapshot_builder.rs — Build ServiceInfo snapshots from local SQLite for mesh sync ============
+// ============ File: snapshot_builder.rs - Build ServiceInfo snapshots from local SQLite for mesh sync ============
 
 // The mesh services registry needs to advertise the local node's services to
 // other peers, both as a periodic full-state announce and as incremental push
@@ -47,7 +47,7 @@ fn parse_request_time_parameters(config_json: &str) -> RequestTimeParameters {
 }
 
 /// Convert a JSON-encoded capabilities column into a `Vec<String>`. Returns
-/// an empty vec when the column is null / not a JSON array — same behaviour
+/// an empty vec when the column is null / not a JSON array - same behaviour
 /// as the dispatcher copy that this duplicates intentionally to avoid a
 /// cross-module dependency on `dispatch`.
 fn parse_capabilities_array(capabilities_json: &str) -> Vec<String> {
@@ -72,7 +72,7 @@ pub fn project_service_row(
     local_node_id: &str,
 ) -> Result<ServiceInfo> {
     let model_rows = services_repo::models::list_for_service(conn, svc.id)?;
-    // Manifest TEGO silnika (anonsujący node go ma) — liczymy z niego
+    // Manifest TEGO silnika (anonsujący node go ma) - liczymy z niego
     // service_surfaces per model i wysyłamy WPROST, żeby peer bez manifestu
     // (albo z `category` nie-mapowalną jak `vision`) mógł resolwować zdalny model.
     let engine_manifest = crate::services::manifest::registry().by_id(&svc.engine_id);
@@ -180,7 +180,7 @@ pub fn project_service_row(
 
 /// Podsumowanie kart GPU serwisu z deploy configu (`gpu_select_mode` + `gpu_ids`)
 /// do kolumny "Karty" w liscie serwisow: `"all"` (wszystkie widoczne), `"0,1"`
-/// (konkretne indeksy), `"CPU"` (bez GPU). Domyslnie `"all"` — tak jak
+/// (konkretne indeksy), `"CPU"` (bez GPU). Domyslnie `"all"` - tak jak
 /// `apply_gpu_selection_env` traktuje brak trybu.
 fn gpu_selection_summary(config_json: &str) -> String {
     let cfg: serde_json::Value =

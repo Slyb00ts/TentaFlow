@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: bench_read_pattern.mojo
 # Opis: Izoluje KOSZT SAMEGO WZORCA DOSTĘPU do wag NVFP4. Blok GGUF ma 36 bajtów,
-#       więc szesnastobajtowe odczyty kodów są wyrównane tylko do czterech —
+#       więc szesnastobajtowe odczyty kodów są wyrównane tylko do czterech -
 #       ten bench mierzy, ile to kosztuje wobec odczytu ciągłego i wyrównanego.
 # Przykład: pixi run mojo run -I . bench-amd/bench_read_pattern.mojo
 # =============================================================================

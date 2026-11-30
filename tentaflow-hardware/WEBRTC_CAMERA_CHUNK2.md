@@ -1,14 +1,14 @@
-# Chunk 2 design — WebRTC video track → TentaVision-style camera (first appsrc)
+# Chunk 2 design - WebRTC video track → TentaVision-style camera (first appsrc)
 
 Goal: turn the inbound WebRTC video track of a generic channel into a normal
 camera the existing camera_ingest pipeline (detector / streaming / snapshots)
-consumes — so a robot camera reuses the whole TentaVision stack. This is the
+consumes - so a robot camera reuses the whole TentaVision stack. This is the
 first GStreamer `appsrc` in the repo.
 
 ## Boundary (keep webrtc-rs out of core's camera_ingest)
 The channel (tentaflow-hardware) depacketizes RTP → H.264 **Annex-B byte stream**
 and exposes it as a `tokio::mpsc::Receiver<Vec<u8>>`. camera_ingest only sees
-bytes — no `TrackRemote`/webrtc-rs types leak into core's camera path.
+bytes - no `TrackRemote`/webrtc-rs types leak into core's camera path.
 
 - `WebRtcChannel` (want_video): on_track spawns ONE reader that
   `track.read_rtp()` → H.264 depay (reuse the spike's H264Writer-equivalent /
@@ -30,7 +30,7 @@ bytes — no `TrackRemote`/webrtc-rs types leak into core's camera path.
 ## Host ABI
 - Re-allow `want_video=true` in `webrtc_connect_v1` (Chunk 1b rejected it). Safe:
   Go2 video stays off until the addon sends `vid:on` on the data channel, and the
-  channel reader discards until bound — no leaking receiver.
+  channel reader discards until bound - no leaking receiver.
 - New `camera_register_backed_v1(channel_id, display_name, target_fps, analysis_fps)
   -> camera_id`:
   - perms: `cameras.write` (+ the addon already holds `webrtc.connect`).
@@ -45,7 +45,7 @@ bytes — no `TrackRemote`/webrtc-rs types leak into core's camera path.
 ## Lifecycle / ownership
 - **Not hydrated on boot**: `hydrate_supervisor_from_db` skips vendor `"webrtc"`
   (the live track is gone after restart). Row kept as `offline` until the addon
-  re-binds, or deleted on close — decide below.
+  re-binds, or deleted on close - decide below.
 - Camera owned by the **registering addon** (go2). Cross-addon visibility into
   TentaVision (so TentaVision flows can run on the robot camera) is a SEPARATE
   later decision (user: TentaVision↔Robots split is TBD). Chunk 2 makes the
@@ -63,6 +63,6 @@ bytes — no `TrackRemote`/webrtc-rs types leak into core's camera path.
    keyframe-wait on (re)bind so the decoder starts on an IDR (avoid the
    `non-existing PPS 0` decode errors seen with mid-stream starts).
 4. Should `register_backed` enable video itself (send vid:on) or leave that to
-   the addon? (Addon owns Go2 protocol — likely the addon enables it AFTER bind.)
-5. Cross-addon camera sharing for TentaVision — defer entirely, or design the
+   the addon? (Addon owns Go2 protocol - likely the addon enables it AFTER bind.)
+5. Cross-addon camera sharing for TentaVision - defer entirely, or design the
    hook now (e.g. an org-visible / shared flag on the camera)?

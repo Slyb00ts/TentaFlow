@@ -3,7 +3,7 @@
 // Opis: Nowy NodeAdapter trait + ExecutionContext + AdapterRegistry. Plan v4.1
 //       hard rule 8 (single execute method, streaming on executor not adapter)
 //       i v4.1 typed accessor pattern (registry.llm: Arc<LlmNodeAdapter> obok
-//       generic mapy). Stage 1b: standalone — stary `flow_engine::adapters`
+//       generic mapy). Stage 1b: standalone - stary `flow_engine::adapters`
 //       pozostaje nietknięty do czasu executor rewrite w stage 1c.
 // =============================================================================
 
@@ -26,7 +26,7 @@ use super::types::{FlowDataType, FlowNode};
 use crate::auth::actor::ActorKind;
 use crate::flow_engine::blob_store::BlobStore;
 
-/// Akumulator usage per-node — adaptery LLM/Embeddings pushują tu wynik,
+/// Akumulator usage per-node - adaptery LLM/Embeddings pushują tu wynik,
 /// executor zlicza po topo loopie do `FlowExecutionOutcome.usage` i mapuje do
 /// `TraceStep.usage`.
 #[derive(Default)]
@@ -55,7 +55,7 @@ impl UsageSink {
         self.inner.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
-    /// Records the model an LLM call resolved to, at request-build time — the
+    /// Records the model an LLM call resolved to, at request-build time - the
     /// only moment both the node config and the envelope fallback have been
     /// applied, and the moment the streaming path shares with the blocking one.
     pub fn record_model(&self, model: impl Into<String>) {
@@ -85,7 +85,7 @@ impl UsageSink {
     }
 
     /// Zwraca i czyści usage zapisany od ostatniego pobrania. Używane przez
-    /// executor po `execute()` node'a — usage przypisany do TraceStep tego
+    /// executor po `execute()` node'a - usage przypisany do TraceStep tego
     /// node'a, mapa nie kumuluje globalnie.
     pub fn drain(&self) -> Vec<(String, TokenUsage)> {
         self.inner
@@ -121,9 +121,9 @@ impl RunSettle {
 }
 
 /// Pełny zestaw zależności dostępny adapterom podczas execute(). Wszystkie pola
-/// to Arc<dyn Trait> z dispatchers/ — zero ServiceManager, zero god-objectu.
+/// to Arc<dyn Trait> z dispatchers/ - zero ServiceManager, zero god-objectu.
 ///
-/// `Clone` jest tani — każde pole to `Arc`/`Option`/`Copy`. Klonowanie jest
+/// `Clone` jest tani - każde pole to `Arc`/`Option`/`Copy`. Klonowanie jest
 /// wymagane przez `SubflowRunner` (§3.5): blok `subflow`/`loop`/`map` wykonuje
 /// flow-ciało na KLONIE kontekstu rodzica ze świeżym `execution_id` i świeżym
 /// `usage_sink`, zachowując współdzielone dispatchery i guard rekurencji.
@@ -133,53 +133,53 @@ pub struct ExecutionContext {
     pub execution_id: i64,
     /// Shared with whoever bounds the run from outside; see [`RunSettle`].
     pub settle: Arc<RunSettle>,
-    /// §3.5 — id of the run that spawned this one, recorded as
+    /// §3.5 - id of the run that spawned this one, recorded as
     /// `flow_executions.parent_execution_id` so the execution tree (parent →
     /// subflow / loop body / map element) is reconstructable. `SubflowRunner`
     /// sets it for real nested runs; top-level and light-mode runs leave it
     /// `None`. Kept separate from `execution_id` (the child's OWN id, assigned
     /// by `execute_blocking`) so the two never collide.
     pub parent_execution_id: Option<i64>,
-    /// §3.5 blocks 1/2 — light run mode for `loop` iterations and `map`
+    /// §3.5 blocks 1/2 - light run mode for `loop` iterations and `map`
     /// elements: `execute_blocking` neither creates nor persists a
     /// `flow_executions` row, so a 25-iteration agent loop (or a 50-element map)
     /// never spams the audit table. The iteration accounting lives in the agent
     /// run log and the parent's single `TraceStep` instead. `subflow`/`agent`
-    /// leave this false — they DO get their own audit row.
+    /// leave this false - they DO get their own audit row.
     pub light: bool,
     pub session_id: Option<String>,
     pub user_id: Option<String>,
     pub user_role: Option<String>,
-    /// RAG E1.0 — tożsamość addona-callera (== instance_id; `install_instance`
+    /// RAG E1.0 - tożsamość addona-callera (== instance_id; `install_instance`
     /// przepisuje `[addon].id` na instancję, więc to klucz izolacji per-instancja).
     /// `Some` gdy flow został wyzwolony przez addon JAKO MODEL (przez
     /// `service_request`→executor→`FlowDispatcher`). `None` dla wywołań
-    /// nie-addonowych (routing /v1 user, kamera, agent) — węzeł retrievalu odmawia
+    /// nie-addonowych (routing /v1 user, kamera, agent) - węzeł retrievalu odmawia
     /// zapisu bez tożsamości zamiast trafiać w cudzą przestrzeń.
     pub addon_id: Option<String>,
-    /// RAG E1.0 — organizacja-właściciel wywołania. `None` => domyślny tenant
+    /// RAG E1.0 - organizacja-właściciel wywołania. `None` => domyślny tenant
     /// (`DEFAULT_ORG_ID`) rozwiązywany przy użyciu w węźle. Razem z `addon_id`
     /// składa się na `(org, addon_instance, namespace)` izolacji wektorowej.
     pub org_id: Option<String>,
     pub deadline: Option<Instant>,
-    /// §3.13 — accumulated human-wait time (millis) that the deadline check adds
+    /// §3.13 - accumulated human-wait time (millis) that the deadline check adds
     /// back to `deadline`, so time a run spends parked in `waiting_user` (an
     /// `ask_user` question / permission grant) does NOT consume `agent.timeout_secs`.
-    /// Shared (`Arc`) so a clone of the context — a `loop`/`map`/`subflow` body —
+    /// Shared (`Arc`) so a clone of the context - a `loop`/`map`/`subflow` body -
     /// extends the SAME deadline its parent enforces. An `ask_user` block / the
     /// permission path bumps it by the millis it waited on the human; the
     /// executor adds it to `deadline` between nodes.
     pub deadline_extension_ms: Arc<std::sync::atomic::AtomicU64>,
     pub cancel_token: CancellationToken,
 
-    /// §3.5 / §3.10 — guard rekurencji sub-flow, trzymany TU (nie w
+    /// §3.5 / §3.10 - guard rekurencji sub-flow, trzymany TU (nie w
     /// `envelope.meta`), bo meta jest zapisywalne przez każdy node, w tym blok
     /// addonu WASM deserializujący cały envelope z odpowiedzi gościa
-    /// (`addon.rs:173`) — guard w meta dałby się wyzerować i otworzyć
+    /// (`addon.rs:173`) - guard w meta dałby się wyzerować i otworzyć
     /// nieograniczoną rekurencję. `subflow_depth` to liczba zagnieżdżeń
     /// sub-flow nad bieżącym wykonaniem (0 = top-level).
     pub subflow_depth: u8,
-    /// §3.5 — zbiór flow_id'ów na ścieżce stosu sub-flow (do detekcji cyklu:
+    /// §3.5 - zbiór flow_id'ów na ścieżce stosu sub-flow (do detekcji cyklu:
     /// flow A → subflow B → subflow A jest błędem). `Arc` żeby klon kontekstu
     /// dzielił tę samą listę bez kopiowania; `SubflowRunner` rozszerza ją o
     /// flow dziecka przed zejściem w głąb.
@@ -200,7 +200,7 @@ pub struct ExecutionContext {
     pub clock: Arc<dyn Clock>,
     pub blobs: Arc<dyn BlobStore>,
 
-    /// RAG E1.0 — rejestr przestrzeni wektorowych `(org, addon_instance, namespace)`.
+    /// RAG E1.0 - rejestr przestrzeni wektorowych `(org, addon_instance, namespace)`.
     /// `VectorNodeAdapter` uderza w niego z `ctx.addon_id`/`ctx.org_id`. Współdzielony
     /// proces-szeroki manager (`services::vector_namespace_manager`); testy wstrzykują
     /// `with_root(tempdir)`.
@@ -212,7 +212,7 @@ pub struct ExecutionContext {
     /// zeby generyczny `store`/`vector` zapisal dane u siebie zamiast w
     /// katalogu addona.
     ///
-    /// Trzymane TU, nie w `envelope.meta` — z tego samego powodu co
+    /// Trzymane TU, nie w `envelope.meta` - z tego samego powodu co
     /// `subflow_depth` powyzej: meta jest zapisywalne przez kazdy node, w tym
     /// blok addonu WASM, a to jest sciezka tworzenia pliku na dysku. Dla
     /// istniejacej przestrzeni pole nie ma znaczenia (wygrywa zapisany
@@ -231,7 +231,7 @@ pub struct ExecutionContext {
     /// `file_path` wins), so it cannot redirect already-written data either.
     pub graph_home: Option<std::path::PathBuf>,
 
-    /// §2.5 — server-minted provenance of this run: where the request entered
+    /// §2.5 - server-minted provenance of this run: where the request entered
     /// and who is behind it. Copied verbatim from `FlowRequestMeta` by
     /// `ContextFactory::make_context` and inherited by every sub-flow / loop /
     /// map / agent body (the child context is a clone of the parent).
@@ -251,21 +251,21 @@ pub struct ExecutionContext {
     /// Ties this run to the audit trail and to `compliance_ai_events`.
     pub correlation_id: Option<String>,
 
-    /// RAG E1.1 — rejestr kolekcji grafowych `(org, addon_instance, collection)`.
+    /// RAG E1.1 - rejestr kolekcji grafowych `(org, addon_instance, collection)`.
     /// `GraphSearchNodeAdapter` uderza w niego z `ctx.addon_id`/`ctx.org_id`,
     /// dokładnie jak `vectors`. Współdzielony proces-szeroki manager
     /// (`services::graph_manager`); testy wstrzykują `with_root(tempdir)`. Pod
-    /// `feature = "graph"` — graf jest opt-in (cozo nie w default features), więc
+    /// `feature = "graph"` - graf jest opt-in (cozo nie w default features), więc
     /// pole i węzeł graph_search istnieją tylko gdy feature włączone.
     #[cfg(feature = "graph")]
     pub graph: Arc<crate::services::graph::GraphManager>,
 
     pub llm: Arc<dyn LlmDispatcher>,
     pub embeddings: Arc<dyn EmbeddingsDispatcher>,
-    /// RAG C2 — cross-encoder reranker (/v1/rerank, alias `rag-reranker`).
+    /// RAG C2 - cross-encoder reranker (/v1/rerank, alias `rag-reranker`).
     /// Krok retrievalu między vector-search a LLM.
     pub reranker: Arc<dyn RerankDispatcher>,
-    /// PARTIA 0 (flow-ingest RAG) — typed surface `Documents` (`/v1/infer`).
+    /// PARTIA 0 (flow-ingest RAG) - typed surface `Documents` (`/v1/infer`).
     /// Detektory struktury strony dla node-adapterów page_detect/table/ocr (PARTIA 2).
     pub documents: Arc<dyn DocumentsDispatcher>,
     pub stt: Arc<dyn SttDispatcher>,
@@ -279,12 +279,12 @@ pub struct ExecutionContext {
     pub pii_rules: Arc<dyn PiiRulesStore>,
     pub tts_cleaning: Arc<dyn TtsCleaningStore>,
 
-    /// §3.11 C — ephemeral execution progress fan-out. The executor emits
+    /// §3.11 C - ephemeral execution progress fan-out. The executor emits
     /// NodeStarted/NodeFinished here; later phases (loop/map/router/child)
     /// emit their own variants. `scope` for emission is `progress_scope`.
     /// Defaults to a no-op when no broker is wired (headless / tests).
     pub progress: Arc<dyn ProgressSink>,
-    /// Broadcast key for `progress` emissions — session id, falling back to
+    /// Broadcast key for `progress` emissions - session id, falling back to
     /// the request id so a scope always exists even without a session.
     pub progress_scope: String,
 
@@ -328,7 +328,7 @@ impl ExecutionContext {
 
     /// This run's provenance as one value, for the capability DTOs that carry it
     /// down into a nested runtime dispatch. Reads the struct fields, never
-    /// `envelope.meta` — a node that rewrote meta must not be able to change
+    /// `envelope.meta` - a node that rewrote meta must not be able to change
     /// where its own calls are reported from.
     pub fn provenance(&self) -> CallProvenance {
         // A node adapter only ever runs inside a run, so what it dispatches is
@@ -342,7 +342,7 @@ impl ExecutionContext {
     }
 }
 
-/// Pojedynczy port — nazwa + typ danych. Adapter zwraca `Vec<PortSpec>` z
+/// Pojedynczy port - nazwa + typ danych. Adapter zwraca `Vec<PortSpec>` z
 /// `input_ports()`/`output_ports()`. Owned String pozwala na dynamiczne porty
 /// (addon block adapter buduje listę z manifest blocks.json) bez `'static`
 /// constraintu na rdzeniowych adapterach.
@@ -373,7 +373,7 @@ pub trait NodeAdapter: Send + Sync {
     /// Lista wspieranych output portów (analogicznie do `input_ports`).
     fn output_ports(&self) -> Vec<PortSpec>;
 
-    /// Pojedyncza metoda execute — zgodnie z hard rule 8 z planu v4.1.
+    /// Pojedyncza metoda execute - zgodnie z hard rule 8 z planu v4.1.
     /// Streaming jest cechą flow (executor decyduje), nie adaptera. LLM
     /// adapter ma osobną concrete metodę `prepare_request` w impl.
     async fn execute(
@@ -383,7 +383,7 @@ pub trait NodeAdapter: Send + Sync {
         ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope>;
 
-    /// Etap 2: typ danych przyjmowanych na danym input port. Default —
+    /// Etap 2: typ danych przyjmowanych na danym input port. Default -
     /// derive z `input_ports()` (lookup po nazwie); jeśli port nie jest
     /// zadeklarowany zwraca `Any` (passthrough). Adapter z prostym mappingiem
     /// 1:1 może nie nadpisywać tej metody.
@@ -395,7 +395,7 @@ pub trait NodeAdapter: Send + Sync {
             .unwrap_or(FlowDataType::Any)
     }
 
-    /// Etap 2: typ danych emitowanych na danym output port. Default —
+    /// Etap 2: typ danych emitowanych na danym output port. Default -
     /// derive z `output_ports()` (analogicznie do `input_port_type`).
     fn output_port_type(&self, port: &str) -> FlowDataType {
         self.output_ports()
@@ -405,7 +405,7 @@ pub trait NodeAdapter: Send + Sync {
             .unwrap_or(FlowDataType::Any)
     }
 
-    /// Etap 2: ArtifactKey deklaracje — klucze które adapter MOŻE wyprodukować
+    /// Etap 2: ArtifactKey deklaracje - klucze które adapter MOŻE wyprodukować
     /// w `envelope.artifacts`. Etap 2 używa to tylko jako dokumentacji i hint
     /// dla GUI; walidacja R9 (consumer ↔ producent typu artefaktu) zostaje na
     /// Etap 3.
@@ -413,19 +413,19 @@ pub trait NodeAdapter: Send + Sync {
         &[]
     }
 
-    /// Etap 2: ArtifactKey deklaracje — klucze które adapter CZYTA z
+    /// Etap 2: ArtifactKey deklaracje - klucze które adapter CZYTA z
     /// `envelope.artifacts` (przez node config `read_artifact = "key"` albo
-    /// dedykowany input port w przyszłości). Etap 2 — same dokumentacja.
+    /// dedykowany input port w przyszłości). Etap 2 - same dokumentacja.
     fn consumed_artifact_types(&self) -> &[(&'static str, FlowDataType)] {
         &[]
     }
 
-    /// Faza 4 §3.11 A — bramkowanie gałęzi (skip-semantyka). Po `execute`
+    /// Faza 4 §3.11 A - bramkowanie gałęzi (skip-semantyka). Po `execute`
     /// executor pyta adapter, które output porty są AKTYWNE dla tego konkretnego
     /// wyniku; następnik osiągalny WYŁĄCZNIE krawędziami z nieaktywnych portów
     /// dostaje status `Skipped` i nie wykonuje się.
     ///
-    /// `None` (default) = wszystkie porty aktywne — zero zmian dla istniejących
+    /// `None` (default) = wszystkie porty aktywne - zero zmian dla istniejących
     /// adapterów. Dodane jako metoda traitu z domyślną implementacją (NIE zmiana
     /// sygnatury `execute`), żeby równolegle rozwijane adaptery dalej się
     /// kompilowały bez dotykania ich kodu.
@@ -440,7 +440,7 @@ pub trait NodeAdapter: Send + Sync {
     }
 }
 
-/// Marker trait dla LLM adaptera — executor potrzebuje typed accessor żeby
+/// Marker trait dla LLM adaptera - executor potrzebuje typed accessor żeby
 /// wywołać `prepare_request` (concrete method spoza traita NodeAdapter).
 /// Implementuje to konkretny `LlmNodeAdapter` w stage 1b dalej.
 pub trait LlmAdapter: NodeAdapter {
@@ -459,13 +459,13 @@ pub trait LlmAdapter: NodeAdapter {
 /// (StreamingNodeAdapter) → output(stream)`.
 ///
 /// Adapter implementujący ten trait MUSI też implementować `NodeAdapter`
-/// (blocking ścieżka) — `register_streaming<T>` rejestruje go w obu slotach
+/// (blocking ścieżka) - `register_streaming<T>` rejestruje go w obu slotach
 /// rejestru.
 #[async_trait]
 pub trait StreamingNodeAdapter: NodeAdapter {
     /// Konsumuje upstream envelope stream, produkuje downstream envelope
     /// stream. `seed_envelope` to ostatni FlowEnvelope przed stream chain'em
-    /// (zazwyczaj producer LLM blocking output) — pozwala adapterowi zasiać
+    /// (zazwyczaj producer LLM blocking output) - pozwala adapterowi zasiać
     /// stan z payload + meta przed pierwszym chunkiem.
     async fn process_stream(
         &self,
@@ -492,7 +492,7 @@ pub trait StreamingNodeAdapter: NodeAdapter {
     fn stream_output_kind(&self) -> crate::flow_engine::envelope::EnvelopeDeltaKind;
 }
 
-/// Faza 4 §3.11 B — uogólnienie producenta strumienia. Dziś tylko LLM potrafi
+/// Faza 4 §3.11 B - uogólnienie producenta strumienia. Dziś tylko LLM potrafi
 /// produkować `EnvelopeDelta` (executor zakładał slot `registry.llm()`); ten
 /// trait pozwala KAŻDEMU node'owi być źródłem strumienia (harness loop /
 /// subflow forward, addon stream block itp.). Producent = node z wychodzącą
@@ -500,13 +500,13 @@ pub trait StreamingNodeAdapter: NodeAdapter {
 ///
 /// Adapter implementujący ten trait MUSI też implementować `NodeAdapter`
 /// (blocking ścieżka dla non-streaming flow); `register_stream_producer<T>`
-/// rejestruje go w obu slotach. `LlmNodeAdapter` jest jednym z producentów —
+/// rejestruje go w obu slotach. `LlmNodeAdapter` jest jednym z producentów -
 /// jego impl owija dotychczasową ścieżkę `prepare_llm_request` +
 /// `ctx.llm.stream_chat`, BEZ duplikacji budowania requestu.
 #[async_trait]
 pub trait StreamProducerAdapter: NodeAdapter {
     /// Buduje strumień `EnvelopeDelta` dla tego node'a. Wołane przez
-    /// `execute_streaming` po wykonaniu wszystkich pre-producent nodów —
+    /// `execute_streaming` po wykonaniu wszystkich pre-producent nodów -
     /// `inputs` to rozwiązane wejścia producenta (zwykle jedno). Strumień
     /// jest `'static` (spawnowany do finalizera), więc adapter klonuje co
     /// potrzebne z `ctx` przed zwróceniem.
@@ -523,13 +523,13 @@ pub trait StreamProducerAdapter: NodeAdapter {
     >;
 }
 
-/// Resolver dla dynamicznych typów node — adaptery rejestrowane runtime po
+/// Resolver dla dynamicznych typów node - adaptery rejestrowane runtime po
 /// instalacji addonu (np. block z `addon.{id}.{name}`). Zwraca `None` gdy nie
 /// znajduje match'a; registry zwraca wynik z `dynamic_resolver` jeśli builtin
 /// map nie zawiera node_type.
 pub type DynamicAdapterResolver = Arc<dyn Fn(&str) -> Option<Arc<dyn NodeAdapter>> + Send + Sync>;
 
-/// Registry z typed accessorem dla LLM (plan v4.1 — bez downcastu) + streaming
+/// Registry z typed accessorem dla LLM (plan v4.1 - bez downcastu) + streaming
 /// slot (Krok 2) + dynamic_resolver dla addon block adapterów. Adaptery
 /// dual-trait (NodeAdapter + StreamingNodeAdapter) rejestrują się przez
 /// `register_streaming` w obu slotach.
@@ -541,16 +541,16 @@ pub struct AdapterRegistry {
     adapters: HashMap<String, Arc<dyn NodeAdapter>>,
     llm: Option<Arc<dyn LlmAdapter>>,
     streaming_adapters: HashMap<String, Arc<dyn StreamingNodeAdapter>>,
-    /// §3.11 B — node_type → stream producer. Generalizuje stary slot
+    /// §3.11 B - node_type → stream producer. Generalizuje stary slot
     /// `llm`-only: dowolny node_type może produkować `EnvelopeDelta`.
     /// `LlmNodeAdapter` rejestruje się tu obok `llm` slotu (jeden node, oba
     /// kontrakty).
     stream_producers: HashMap<String, Arc<dyn StreamProducerAdapter>>,
     /// Resolver dla node_type'ów nie znalezionych w `adapters`. Cache wynikow
     /// (jeden lookup = jedno wywolanie) wewnatrz resolver-impl, registry nie
-    /// memoize'uje — co compile flow to nowe pytanie. RwLock bo `set` jest
+    /// memoize'uje - co compile flow to nowe pytanie. RwLock bo `set` jest
     /// jednorazowe (po inicjalizacji `AddonManager`), reads tylko klonują
-    /// Arc — kontencja zerowa w praktyce.
+    /// Arc - kontencja zerowa w praktyce.
     dynamic_resolver: RwLock<Option<DynamicAdapterResolver>>,
 }
 
@@ -566,18 +566,18 @@ impl AdapterRegistry {
     }
 
     /// Rejestracja adaptera. Duplicate node_type → ostatnia rejestracja wygrywa
-    /// (executor i tak woła `get` po node_type — adapter rejestrowany dwa razy
+    /// (executor i tak woła `get` po node_type - adapter rejestrowany dwa razy
     /// znaczy że ktoś źle skonfigurował bootstrap).
     pub fn register(&mut self, adapter: Arc<dyn NodeAdapter>) {
         let key = adapter.node_type().to_string();
         self.adapters.insert(key, adapter);
     }
 
-    /// Rejestracja LLM adaptera — equivalent `register` plus zapamiętanie
+    /// Rejestracja LLM adaptera - equivalent `register` plus zapamiętanie
     /// typed referencji ORAZ rejestracja w slocie producentów strumienia
-    /// (§3.11 B — LLM jest jednym z producentów). Wymaga osobnej metody bo
+    /// (§3.11 B - LLM jest jednym z producentów). Wymaga osobnej metody bo
     /// `Arc<dyn LlmAdapter>` nie koerc'uje się do `Arc<dyn NodeAdapter>`
-    /// automatycznie. Bound `StreamProducerAdapter` jest wymuszony — LLM
+    /// automatycznie. Bound `StreamProducerAdapter` jest wymuszony - LLM
     /// MUSI umieć produkować strumień, a wpis w `stream_producers` zastępuje
     /// stary slot `llm`-only w detekcji producenta (cache/validation/executor).
     pub fn register_llm<A>(&mut self, adapter: Arc<A>)
@@ -593,9 +593,9 @@ impl AdapterRegistry {
         self.llm = Some(typed);
     }
 
-    /// §3.11 B — rejestracja non-LLM producenta strumienia (np. harness
+    /// §3.11 B - rejestracja non-LLM producenta strumienia (np. harness
     /// `loop`/`subflow` forward, addon stream block). Generic bound + osobna
-    /// koercja per slot — trait-object upcasting nie wymagany.
+    /// koercja per slot - trait-object upcasting nie wymagany.
     pub fn register_stream_producer<T>(&mut self, adapter: Arc<T>)
     where
         T: NodeAdapter + StreamProducerAdapter + 'static,
@@ -607,14 +607,14 @@ impl AdapterRegistry {
         self.stream_producers.insert(key, producer);
     }
 
-    /// §3.11 B — accessor producenta strumienia per node_type. Executor i
+    /// §3.11 B - accessor producenta strumienia per node_type. Executor i
     /// detekcja producenta (cache/validation) używają tego zamiast zakładać
     /// LLM. `None` = node nie potrafi produkować strumienia.
     pub fn stream_producer(&self, node_type: &str) -> Option<&Arc<dyn StreamProducerAdapter>> {
         self.stream_producers.get(node_type)
     }
 
-    /// §3.11 B — czy dany node_type ma zarejestrowanego producenta strumienia.
+    /// §3.11 B - czy dany node_type ma zarejestrowanego producenta strumienia.
     pub fn is_stream_producer(&self, node_type: &str) -> bool {
         self.stream_producers.contains_key(node_type)
     }
@@ -628,7 +628,7 @@ impl AdapterRegistry {
 
     /// Zwraca adapter dla podanego node_type. Najpierw szuka w builtin map,
     /// fallback przez `dynamic_resolver` (jeśli skonfigurowany). Wynik
-    /// resolvera jest klonem `Arc` — nie cache'ujemy w registry, bo addon
+    /// resolvera jest klonem `Arc` - nie cache'ujemy w registry, bo addon
     /// może w międzyczasie zostać odinstalowany.
     pub fn get(&self, node_type: &str) -> Option<Arc<dyn NodeAdapter>> {
         if let Some(a) = self.adapters.get(node_type) {
@@ -652,14 +652,14 @@ impl AdapterRegistry {
 
     /// Zwraca tylko statycznie zarejestrowane node_type'y. Dynamiczne addon
     /// block typy nie są tu wymienione, bo resolver nie wie a priori jakie
-    /// typy potrafi obsłużyć — to znana niedokładność (acceptable: GUI list
+    /// typy potrafi obsłużyć - to znana niedokładność (acceptable: GUI list
     /// addon blocks z `AddonFlowRegistry`, builtin types z tego API).
     pub fn registered_types(&self) -> Vec<&str> {
         self.adapters.keys().map(|s| s.as_str()).collect()
     }
 
     /// Stage 3d Krok 2: rejestracja adaptera implementującego `NodeAdapter` +
-    /// `StreamingNodeAdapter`. Generic bound + osobna koercja per slot —
+    /// `StreamingNodeAdapter`. Generic bound + osobna koercja per slot -
     /// trait-object upcasting nie wymagany.
     pub fn register_streaming<T>(&mut self, adapter: Arc<T>)
     where
@@ -672,7 +672,7 @@ impl AdapterRegistry {
         self.streaming_adapters.insert(key, streaming);
     }
 
-    /// Streaming-aware accessor — zwraca `Some` gdy node_type ma rejestrację
+    /// Streaming-aware accessor - zwraca `Some` gdy node_type ma rejestrację
     /// `StreamingNodeAdapter`. Executor stream chain woła to żeby zbudować
     /// fold pipeline; brak rejestracji oznacza że node nie obsługuje stream.
     pub fn streaming_adapter(&self, node_type: &str) -> Option<&Arc<dyn StreamingNodeAdapter>> {
@@ -689,7 +689,7 @@ impl Default for AdapterRegistry {
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     //! Stub dispatcherów + builder ExecutionContext dla testów adapterów.
-    //! Każdy stub panickuje na call — testy które używają konkretnej
+    //! Każdy stub panickuje na call - testy które używają konkretnej
     //! capability nadpisują pole na własny mock.
 
     use super::*;
@@ -736,7 +736,7 @@ pub mod test_support {
 
     /// Deterministyczny stub rerankera: score = pozycja od końca (pierwszy
     /// dokument dostaje najwyższy score), wynik posortowany malejąco, ucięty
-    /// do `top_n`. NIE panickuje — inne węzły z `stub_ctx` mają działać.
+    /// do `top_n`. NIE panickuje - inne węzły z `stub_ctx` mają działać.
     pub struct StubReranker;
     #[async_trait]
     impl RerankDispatcher for StubReranker {
@@ -759,7 +759,7 @@ pub mod test_support {
         }
     }
 
-    /// Stub typed-surface Documents: zwraca pusty `regions` — inne węzły z
+    /// Stub typed-surface Documents: zwraca pusty `regions` - inne węzły z
     /// `stub_ctx` mają działać (nie panickuje). Realna detekcja idzie przez
     /// `DocumentsDispatcherImpl` wpięty w Router::new.
     pub struct StubDocuments;
@@ -860,7 +860,7 @@ pub mod test_support {
     #[async_trait]
     impl PiiRulesStore for StubPiiRules {
         async fn active_rules(&self) -> Result<Vec<PiiRule>> {
-            // Default empty — testy które potrzebują reguł nadpisują pole.
+            // Default empty - testy które potrzebują reguł nadpisują pole.
             Ok(Vec::new())
         }
     }
@@ -869,7 +869,7 @@ pub mod test_support {
     #[async_trait]
     impl TtsCleaningStore for StubTtsCleaning {
         async fn clean(&self, text: &str) -> Result<String> {
-            // Default identity — testy które potrzebują cleaningu nadpisują pole.
+            // Default identity - testy które potrzebują cleaningu nadpisują pole.
             Ok(text.to_string())
         }
     }
@@ -878,7 +878,7 @@ pub mod test_support {
     /// nie dotyka `~/.tentaflow` ani sieciowego dysku). DB in-memory z pełnymi
     /// migracjami (tabela `addon_vector_namespaces`). Każde wywołanie daje świeży
     /// katalog (unikalny suffix), więc testy nie współdzielą stanu. Katalog NIE
-    /// jest sprzątany — to ephemeralny tmpfs/scratch w testach.
+    /// jest sprzątany - to ephemeralny tmpfs/scratch w testach.
     pub fn stub_vectors() -> Arc<crate::services::vector::NamespaceManager> {
         use rusqlite::Connection;
         let conn = Connection::open_in_memory().expect("in-memory db");
@@ -946,7 +946,7 @@ pub mod test_support {
             documents: Arc::new(StubDocuments),
             stt: Arc::new(StubStt),
             tts: Arc::new(StubTts),
-            // Pusty slot executora — stub context testów idzie ścieżką fallback
+            // Pusty slot executora - stub context testów idzie ścieżką fallback
             // (bezpośrednie singletony) w VisionDispatcherImpl.
             vision: Arc::new(
                 crate::flow_engine::dispatchers_impl::VisionDispatcherImpl::new(Arc::new(
@@ -966,7 +966,7 @@ pub mod test_support {
         }
     }
 
-    /// Builder ułatwiający test który potrzebuje custom initial envelope —
+    /// Builder ułatwiający test który potrzebuje custom initial envelope -
     /// np. trigger.execute() musi widzieć określony payload/messages.
     pub fn stub_ctx_with_initial(initial: FlowEnvelope) -> ExecutionContext {
         let mut ctx = stub_ctx();
@@ -974,7 +974,7 @@ pub mod test_support {
         ctx
     }
 
-    /// Capturing `ProgressSink` — records every (scope, event) for assertions.
+    /// Capturing `ProgressSink` - records every (scope, event) for assertions.
     /// Used by executor / dispatcher tests to prove NodeStarted/NodeFinished
     /// emission (§3.11 C).
     #[derive(Default)]
@@ -1080,7 +1080,7 @@ mod tests {
 
     #[test]
     fn extend_deadline_pushes_effective_deadline_back() {
-        // §3.13 — a run's human-wait time is added back to the deadline so a
+        // §3.13 - a run's human-wait time is added back to the deadline so a
         // run parked in waiting_user does not burn its budget.
         let base = Instant::now() + std::time::Duration::from_secs(10);
         let mut ctx = test_support::stub_ctx();

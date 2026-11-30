@@ -1,4 +1,4 @@
-// ===== File: error.rs — unified error type for the FORGE stack =====
+// ===== File: error.rs - unified error type for the FORGE stack =====
 
 use thiserror::Error;
 

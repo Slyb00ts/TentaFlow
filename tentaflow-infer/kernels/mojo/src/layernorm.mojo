@@ -1,4 +1,4 @@
-# ===== File: layernorm.mojo — LayerNorm kernels (Whisper-class encoders/decoders) =====
+# ===== File: layernorm.mojo - LayerNorm kernels (Whisper-class encoders/decoders) =====
 # Same row-per-block strategy as rmsnorm; LayerNorm additionally subtracts the
 # mean and applies a bias, both in f32 for parity with the CPU reference.
 

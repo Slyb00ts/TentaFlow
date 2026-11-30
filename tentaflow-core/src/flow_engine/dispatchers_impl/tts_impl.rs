@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/tts_impl.rs
-// Opis: TtsDispatcherImpl — wrapper nad
+// Opis: TtsDispatcherImpl - wrapper nad
 //       `ModelRuntimeExecutor::execute_tts`. Audio bytes lądują w `BlobStore`,
 //       BlobRef wraca przez TtsResponse. Voice ma sensowny default ("alloy")
-//       gdy adapter nie wymusi konkretnego — zgodne z OpenAI compat surface.
+//       gdy adapter nie wymusi konkretnego - zgodne z OpenAI compat surface.
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -54,7 +54,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
             language: req.language.clone(),
         };
 
-        // §2.5 — the calling flow's stamp travels with the request; a fresh
+        // §2.5 - the calling flow's stamp travels with the request; a fresh
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
@@ -81,7 +81,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
 
     /// Etap 3c: streaming TTS. Backend blocking syntezuje całość, my
     /// tniemy buffer na chunki ~100ms PCM (`TTS_STREAM_CHUNK_BYTES`)
-    /// i emitujemy. WAV header strip dla PCM container — pierwszy
+    /// i emitujemy. WAV header strip dla PCM container - pierwszy
     /// chunk niesie cały RIFF nagłówek, kolejne to surowe PCM.
     /// Cancel via `req.cancel_token`: między chunkami sprawdzamy
     /// `is_cancelled()`; klient disconnect → wcześniejszy EOF.
@@ -93,7 +93,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
         let response = self.synthesize(req).await?;
         let mut bytes = self.blobs.get(&response.audio).await?;
 
-        // WAV header strip — pierwszy chunk z RIFF nagłówkiem byłby zaszumiony
+        // WAV header strip - pierwszy chunk z RIFF nagłówkiem byłby zaszumiony
         // gdyby klient łączył chunki bez separowania nagłówka. Etap 3c
         // wpina ten sam preprocessing co blocking synthesize: pierwszy chunk
         // musi być czystym PCM, inaczej klient słyszy klik z RIFF nagłówka.
@@ -112,7 +112,7 @@ impl TtsDispatcher for TtsDispatcherImpl {
             .collect();
         let total = chunks.len();
         if total == 0 {
-            // Brak audio — zwracamy single Stop chunk z pustym payload
+            // Brak audio - zwracamy single Stop chunk z pustym payload
             // (klient widzi koniec stream'u natychmiast).
             let chunk = TtsStreamChunk {
                 choice_index: 0,
@@ -161,7 +161,7 @@ mod tests {
     use parking_lot::RwLock;
     use tokio_util::sync::CancellationToken;
 
-    /// FAKE TtsDispatcher tylko do testów — `stream_synthesize` nie ma
+    /// FAKE TtsDispatcher tylko do testów - `stream_synthesize` nie ma
     /// łatwego mocka bo używa runtime slot. Walidujemy logikę chunkingu
     /// directly przez wywołanie helpera.
     #[tokio::test]
@@ -191,7 +191,7 @@ mod tests {
         assert!(err.to_string().contains("data"));
     }
 
-    /// stream_synthesize end-to-end z fake runtime slot — emit jeden
+    /// stream_synthesize end-to-end z fake runtime slot - emit jeden
     /// chunk z całością + Stop. Wymaga real TtsDispatcherImpl
     /// instantiation z slot pattern, więc używamy synthesize stub.
     #[tokio::test]
@@ -249,7 +249,7 @@ mod tests {
 
 /// Strip WAV RIFF/WAVE container header, returning raw PCM payload.
 /// Tolerant na opcjonalne LIST/INFO chunki przed `data`. Wymaga PCM16
-/// container; inaczej Err — caller fallback'uje na całe bytes (z
+/// container; inaczej Err - caller fallback'uje na całe bytes (z
 /// nagłówkiem) jako jeden chunk.
 fn strip_wav_header(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut cursor = 12usize;

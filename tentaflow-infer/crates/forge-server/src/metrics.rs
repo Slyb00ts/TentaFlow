@@ -1,4 +1,4 @@
-// ===== File: metrics.rs — Prometheus text exposition for the FORGE server (SPEC §8.3) =====
+// ===== File: metrics.rs - Prometheus text exposition for the FORGE server (SPEC §8.3) =====
 // Renders the engine's live counters/gauges/histograms plus HTTP-level request
 // counts as a Prometheus 0.0.4 text exposition. Every value comes from real
 // engine/HTTP state (forge_engine::metrics + HttpMetrics); nothing is synthetic.

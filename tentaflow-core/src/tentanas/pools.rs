@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/pools.rs — ZFS pools of one node (plan-02 §5.2, tabs "Pule"
+// File: tentanas/pools.rs - ZFS pools of one node (plan-02 §5.2, tabs "Pule"
 //       and the pool detail). Three machine formats feed the whole view:
 //
 //         zpool list -Hp -o …    identity, raw capacity, fragmentation, health
@@ -116,7 +116,7 @@ pub struct StatusReport {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LeafSeen {
     /// `zfs::resolved_kernel_name` of the leaf, `None` when its device node is
-    /// gone — such a leaf must bind to no disk (see that function).
+    /// gone - such a leaf must bind to no disk (see that function).
     pub kernel_name: Option<String>,
     pub role: String,
     pub kind: String,
@@ -299,7 +299,7 @@ fn apply_config_row(report: &mut StatusReport, row: &ConfigRow<'_>, role: &mut S
         let kind = group_kind(row.name).unwrap_or("disk");
         // A top-level `spare-N` (critic wave 7, R2-3 c): the vdev's only disk
         // was replaced by a hot spare, and its two leaves sit one level
-        // higher than in a raidz or mirror — they are the group all the same.
+        // higher than in a raidz or mirror - they are the group all the same.
         if row.name.starts_with("spare-") {
             report.open_container = Some(row.name.to_string());
             report.container_depth = 1;
@@ -346,7 +346,7 @@ fn apply_config_row(report: &mut StatusReport, row: &ConfigRow<'_>, role: &mut S
 }
 
 /// Marks the leaves `zpool detach` may take out: the ORIGINAL disk of a
-/// `spare-N` group — a hot spare took its place and the pool kept both.
+/// `spare-N` group - a hot spare took its place and the pool kept both.
 ///
 /// A leaf is detachable only when (a) it is not the hot spare itself (the
 /// spare is the member the `spares` section also lists), (b) the spare beside
@@ -355,7 +355,7 @@ fn apply_config_row(report: &mut StatusReport, row: &ConfigRow<'_>, role: &mut S
 /// needs. (d) The resilver onto the spare did not end with errors and the
 /// pool reports no permanent data errors (critic wave 7, R2-3 a): the
 /// action's promise is that the data is already on the spare, and a resilver
-/// that could not rebuild every block does not keep it — the kernel's own
+/// that could not rebuild every block does not keep it - the kernel's own
 /// check would still refuse a detach that drops the last copy, but the
 /// screen must not offer one it cannot honour. (e) The group holds no nested
 /// container (`replacing-N` inside `spare-N`, R2-3 b): the parser reads such
@@ -660,7 +660,7 @@ pub fn parse_import_scan(text: &str) -> Vec<NasImportablePool> {
         } else if let Some(state) = trimmed.strip_prefix("state:") {
             current.state = normalize_state(state.trim());
         } else if let Some(status) = trimmed.strip_prefix("status:") {
-            // Any status line means the pool was not left cleanly exported —
+            // Any status line means the pool was not left cleanly exported -
             // importing it then needs `force`.
             current.exported_cleanly = false;
             current.message = status.trim().to_string();
@@ -772,7 +772,7 @@ pub fn score_health(pool: &NasPool, errors_line: &str, data_errors: u64) -> (&'s
     }
 }
 
-/// The node's English sentence for one pool reason — `NasPool::health_reason`,
+/// The node's English sentence for one pool reason - `NasPool::health_reason`,
 /// word for word what this card said before the codes existed, for a tooltip.
 pub fn pool_reason_sentence(reason: &NasHealthReason) -> String {
     let p = |key| reason_param(reason, key);
@@ -813,7 +813,7 @@ pub fn layout_summary(vdevs: &[NasVdev]) -> String {
     }
 }
 
-/// Leaves that carry data (parity included — they are all real disks) and the
+/// Leaves that carry data (parity included - they are all real disks) and the
 /// simultaneous failures the pool survives, which is the weakest data vdev.
 pub fn data_disks_and_tolerance(vdevs: &[NasVdev]) -> (u32, u8) {
     let data: Vec<&NasVdev> = vdevs.iter().filter(|v| v.role == "data").collect();
@@ -878,7 +878,7 @@ pub struct LayoutPlan {
 
 /// The wizard's layout step for a picked set of disks: what each layout would
 /// give, plus the warnings that make a selection a bad idea rather than an
-/// impossible one — computed once, as codes, and spelled in English from
+/// impossible one - computed once, as codes, and spelled in English from
 /// those same codes (critic wave 5, MINOR 15).
 pub fn plan(disks: &[NasDisk]) -> LayoutPlan {
     let n = disks.len();
@@ -922,13 +922,13 @@ pub fn plan(disks: &[NasDisk]) -> LayoutPlan {
 /// The warnings of the layout step as CODES the wizard words in the reader's
 /// language (M1 part 3); `plan` keeps the English beside them for an older
 /// screen and the log. One rule, two spellings:
-/// - `mixed_sizes` {smallest, largest} (bytes) — every vdev is sized by the
+/// - `mixed_sizes` {smallest, largest} (bytes) - every vdev is sized by the
 ///   smallest disk;
-/// - `mixed_media` {} — SSD and HDD in one selection;
-/// - `unhealthy_disks` {disks} — kernel names of the picked disks SMART warns
+/// - `mixed_media` {} - SSD and HDD in one selection;
+/// - `unhealthy_disks` {disks} - kernel names of the picked disks SMART warns
 ///   about, comma-separated;
-/// - `single_disk` {} — no redundancy;
-/// - `odd_mirror` {} — a mirror leaves one disk of an odd selection unused.
+/// - `single_disk` {} - no redundancy;
+/// - `odd_mirror` {} - a mirror leaves one disk of an odd selection unused.
 pub fn plan_warning_codes(disks: &[NasDisk]) -> Vec<NasHealthReason> {
     let n = disks.len();
     let smallest = disks.iter().map(|d| d.size_bytes).min().unwrap_or(0);
@@ -989,7 +989,7 @@ fn plan_warning_sentence(code: &NasHealthReason) -> String {
 // ----- vdev spec building ---------------------------------------------------------
 
 /// Turns a wizard layout plus a device list into the catalog's vdev groups.
-/// A mirror becomes one group per pair — the shape the capacity plan assumes.
+/// A mirror becomes one group per pair - the shape the capacity plan assumes.
 pub fn vdev_groups(
     role: tentanas_helper::VdevRole,
     layout: &str,
@@ -1045,10 +1045,10 @@ pub const RESOURCES_LOCK_WAIT: Duration = Duration::from_secs(3);
 /// The refusal of a creation that met `resources_lock` held for longer than
 /// `RESOURCES_LOCK_WAIT` (critic wave 9a, R2-MAJOR 1): usually a pool
 /// destroy, which may run for minutes on a failing pool, but the holder can
-/// also be another share or target creation or a configuration import — so
+/// also be another share or target creation or a configuration import - so
 /// the screen words it neutrally ("another change to this node's pools,
 /// shares or targets is in progress", wave 9a round-3 minor). A creation that
-/// waited longer would land after the screen gave up — a share the user was
+/// waited longer would land after the screen gave up - a share the user was
 /// told had failed. The code keeps its historical name.
 pub const POOL_DESTROY_IN_PROGRESS: &str = "refusal:pool_destroy_in_progress";
 
@@ -1409,7 +1409,7 @@ pub async fn forget_removed_pool(db: &DbPool, command: &HelperCommand) {
 }
 
 /// `zpool create`, with the encryption key on stdin when the wizard asked for
-/// an encrypted root. The key is stored only after the pool exists — a key
+/// an encrypted root. The key is stored only after the pool exists - a key
 /// for a pool that was never created would be a lie the admin could not tell
 /// from a real one.
 pub async fn create_job(
@@ -1455,7 +1455,7 @@ pub struct KeyForNewRoot {
 
 /// Cancelling a scrub job must actually stop the scrub. `jobs::spawn` drops
 /// the body future when the token fires, so the stop cannot be awaited in the
-/// body — it is issued from this guard's `Drop` as a detached task.
+/// body - it is issued from this guard's `Drop` as a detached task.
 struct StopScrubOnCancel {
     db: DbPool,
     pool: String,
@@ -1584,7 +1584,7 @@ pub struct TrimReport {
 ///
 /// With `-t` every leaf that supports TRIM gets `(NN% trimmed)`, a suspended
 /// one `(NN% trimmed, suspended)`, and a device that cannot TRIM at all gets
-/// `(trim unsupported)` — but only while a trim is actually running, so a pool
+/// `(trim unsupported)` - but only while a trim is actually running, so a pool
 /// of spinning disks simply has no annotation at all. That is why "no leaf said
 /// anything AND some leaf said unsupported" is the only honest way to report
 /// 'unsupported': an idle SSD pool and an idle HDD pool look the same to this
@@ -1645,7 +1645,7 @@ pub async fn trim_status(pool: &str) -> Result<TrimReport, BrokerError> {
 
 /// Starts a TRIM and follows it to the end. `zpool trim` returns as soon as
 /// the kernel accepted it, so without this loop the job would report success
-/// while the pool was still trimming — the same reason `scrub_job` follows its
+/// while the pool was still trimming - the same reason `scrub_job` follows its
 /// scan instead of trusting the exit code.
 pub async fn trim_job(
     h: super::jobs::JobHandle,
@@ -1863,13 +1863,13 @@ errors: No known data errors\n";
     }
 
     /// Critic wave 7, R2-3: the spare is ONLINE, but the resilver onto it
-    /// could not rebuild every block, or the pool has permanent data errors —
+    /// could not rebuild every block, or the pool has permanent data errors -
     /// "its data is already on the spare" would be a false promise, so the
     /// old disk is not offered. A container nested in the group is no disk
     /// the spare simply replaced either.
     /// Critic wave 7, R2-3 c: a `spare-N` group that is itself the top-level
     /// vdev (a single-disk vdev whose disk a hot spare replaced) offers its
-    /// original disk once the spare holds the data — never the spare, never
+    /// original disk once the spare holds the data - never the spare, never
     /// while it resilvers, and a leaf after the group is an ordinary vdev.
     #[test]
     fn a_top_level_spare_group_offers_its_original_disk() {
@@ -2196,7 +2196,7 @@ errors: No known data errors\n";
 
     /// Every pool reason reaches the wire as a code with its numbers and wire
     /// words as parameters, critical ones first, and the English sentence is
-    /// built from those same codes — so the tooltip and the screen's words
+    /// built from those same codes - so the tooltip and the screen's words
     /// cannot say two different things.
     #[test]
     fn every_pool_reason_travels_as_a_code_with_its_parameters() {
@@ -2365,7 +2365,7 @@ errors: No known data errors\n";
         assert_eq!(unsupported.pct, 0);
 
         // An idle pool carries no annotation at all, and that is 'idle', not
-        // 'unsupported' — `zpool status -t` only annotates what it knows.
+        // 'unsupported' - `zpool status -t` only annotates what it knows.
         assert_eq!(parse_trim(HEALTHY_MIRROR).state, "idle");
         // The vdev line's own name is never mistaken for a percentage.
         assert_eq!(parse_trim("\t  raidz2-0 ONLINE 0 0 0\n").state, "idle");
@@ -2407,8 +2407,8 @@ errors: No known data errors\n";
     }
 
     /// Owner's rule: a leaf is never named by its GUID or by-id link. The node
-    /// names it by what it remembers — zpool's "was" path, or the disk its
-    /// by-id link belongs to in this node's records — and by nothing else.
+    /// names it by what it remembers - zpool's "was" path, or the disk its
+    /// by-id link belongs to in this node's records - and by nothing else.
     #[test]
     fn a_missing_leaf_is_named_by_the_disk_it_last_was_never_by_its_id() {
         let s = parse_status(MISSING_LEAVES);

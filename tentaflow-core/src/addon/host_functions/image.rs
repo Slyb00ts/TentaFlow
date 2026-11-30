@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/host_functions/image.rs
-// Opis: Host function image_resize_rgb_v1 — udostepnia addonom WASM najszybszy
+// Opis: Host function image_resize_rgb_v1 - udostepnia addonom WASM najszybszy
 //       resizer RGB24 z vision::resize. Surowe bajty obrazu plyna bezposrednio
 //       przez liniowa pamiec (bez CBOR), wymiary jako parametry i32.
 // =============================================================================
@@ -13,14 +13,14 @@ use crate::vision::resize::{resize_rgb, ResizeError};
 /// Uprawnienie wymagane do uzycia resizera obrazow.
 const PERM_IMAGE_RESIZE: &str = "image.resize";
 
-/// Limit liczby pikseli wejscia/wyjscia — chroni przed alokacja DoS przez addon.
+/// Limit liczby pikseli wejscia/wyjscia - chroni przed alokacja DoS przez addon.
 /// 64 MP pokrywa najwieksze zdjecia (np. 8K+), a wynik 3 bajty/px to ~192 MB max.
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 
 /// Host function: resize obrazu RGB24.
 ///
 /// ABI: `(src_ptr, src_len, src_w, src_h, dst_w, dst_h, out_ptr, out_cap, out_len_ptr) -> i32`.
-/// Zwraca 0 (OK), 6 (out_cap za maly — out_len_ptr ma wymagany rozmiar) lub inny
+/// Zwraca 0 (OK), 6 (out_cap za maly - out_len_ptr ma wymagany rozmiar) lub inny
 /// kod AbiError. Wynik to RGB24 o rozmiarze `dst_w * dst_h * 3`.
 #[allow(clippy::too_many_arguments)]
 pub fn image_resize_rgb_v1(
@@ -47,7 +47,7 @@ pub fn image_resize_rgb_v1(
         return AbiError::Permission.as_i32();
     }
 
-    // Walidacja wymiarow przed dotknieciem pamieci — odrzuc ujemne / za duze.
+    // Walidacja wymiarow przed dotknieciem pamieci - odrzuc ujemne / za duze.
     if src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 {
         audit_log(
             caller.data(),
@@ -55,7 +55,7 @@ pub fn image_resize_rgb_v1(
             Some("image"),
             None,
             "error",
-            Some("bledne wymiary"),
+            Some("błędne wymiary"),
         );
         return AbiError::Operation.as_i32();
     }
@@ -78,7 +78,7 @@ pub fn image_resize_rgb_v1(
         return AbiError::PayloadTooLarge.as_i32();
     }
 
-    // Tani guard na rozmiar wejscia PRZED odczytem bufora — odrzuca bledne /
+    // Tani guard na rozmiar wejscia PRZED odczytem bufora - odrzuca bledne /
     // zlosliwe src_len bez przejsciowej alokacji (to_vec). Maks. RGB24 to
     // MAX_PIXELS * 3 bajty.
     if src_len as u64 > MAX_PIXELS * 3 {
@@ -110,8 +110,8 @@ pub fn image_resize_rgb_v1(
         Err(e) => {
             let msg = match e {
                 ResizeError::ZeroDimension => "wymiar zerowy",
-                ResizeError::BufferSizeMismatch { .. } => "zly rozmiar bufora src",
-                ResizeError::DimensionOverflow => "overflow wymiarow",
+                ResizeError::BufferSizeMismatch { .. } => "zły rozmiar bufora src",
+                ResizeError::DimensionOverflow => "overflow wymiarów",
             };
             audit_log(
                 caller.data(),

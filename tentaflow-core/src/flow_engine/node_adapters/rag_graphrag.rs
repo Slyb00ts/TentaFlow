@@ -6,19 +6,19 @@
 //       finds the facts closest in meaning (`graph_fact_vectors` wrote them at
 //       ingest) and seeds the walk with their entities; `rag_graph_facts` puts
 //       those facts first and removes the vector of a fact that is gone.
-//         * `rag_graph_seed`  — z biezacego pod-pytania (`meta.rag_current_query`)
+//         * `rag_graph_seed`  - z biezacego pod-pytania (`meta.rag_current_query`)
 //           identyfikuje encje zapytania (podejscie (a): normalizacja + n-gramy,
 //           lustro `normalize_entity_name` z ingestu E3.0) i zapisuje je jako
 //           seedy PPR do `meta.graph_seeds` = [{id, weight}]. PAYLOAD przechodzi
 //           bez zmian, zeby embeddings/vector dalej szukaly po tekscie pytania.
-//         * `rag_graph_facts` — seeduje graf (`ctx.graph` PPR po seedach z meta),
+//         * `rag_graph_facts` - seeduje graf (`ctx.graph` PPR po seedach z meta),
 //           dla TOP encji wyciaga FAKTY (neighbors: encja--rel-->encja), formatuje
 //           je jako tekst grafowy z provenance i FUZUJE z kontekstem wektorowym w
 //           payloadzie (sekcja „Fakty z grafu wiedzy:") + zapisuje
 //           `meta.rag_graph_facts`. Graf jest BEST-EFFORT: brak feature `graph`,
 //           brak kolekcji `kg`, brak seedow/encji w grafie => czysty pass-through
 //           (degradacja do samego retrievalu wektorowego, RAG dalej dziala).
-//       Capy (anti-DoS): liczba seedow, top_n PPR, liczba faktow — lustrzone do
+//       Capy (anti-DoS): liczba seedow, top_n PPR, liczba faktow - lustrzone do
 //       host-side capow z `graph_search` (ten sam `GraphComputeGuard`).
 // =============================================================================
 
@@ -33,7 +33,7 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 /// Kolekcja grafowa aktywnego widoku MemGraphRAG. MUSI byc identyczna z kolekcja, do
 /// ktorej pisze ingest addona RAG (`KG_COLLECTION="kg_active"` w addons/rag/src/lib.rs
-/// i `[[graph_collection]]` w manifescie) — inaczej retrieval czyta pusty graf.
+/// i `[[graph_collection]]` w manifescie) - inaczej retrieval czyta pusty graf.
 const KG_COLLECTION: &str = "kg_active";
 
 /// Meta-klucz: biezace pod-pytanie hopu (ustawiane przez `rag_query_seed`).
@@ -70,7 +70,7 @@ fn graph_enabled(node: &FlowNode, envelope: &FlowEnvelope) -> bool {
 /// przez addon RAG do flow.meta (host-fn allowlist). `rag_graph_seed` uzywa jej do alias-rewrite
 /// seedow PPR (alias->canonical). Brak klucza => brak rewrite (degradacja).
 pub const META_ENTITY_ALIASES: &str = "entity_aliases";
-/// Meta-klucz (MemGraphRAG §4.3.2, eq. 19 — Information Density): mapa rzadkosci encji
+/// Meta-klucz (MemGraphRAG §4.3.2, eq. 19 - Information Density): mapa rzadkosci encji
 /// `[{id, density}]`, gdzie `density` ∈ [0,1] to znormalizowane IDF encji w korpusie
 /// (0 = encja pospolita, 1 = unikalna/rzadka). Wstrzykiwana przez addon RAG (df liczone
 /// z `graph_artifacts`). `rag_graph_facts` skaluje nia wagi seedow: seed RZADKI jest mocniejsza
@@ -83,7 +83,7 @@ pub const META_ENTITY_DENSITY: &str = "entity_density";
 pub const META_GRAPH_ROUND: &str = "rag_graph_round";
 /// Meta-klucz: sformatowany tekst faktow grafowych (fuzowany do kontekstu LLM).
 /// Po E3.2 niesie fakty ZAKUMULOWANE przez wszystkie hopy (lustro pasazy w
-/// `rag_accumulated`), nie tylko ostatni hop — `rag_finalize` go fuzuje.
+/// `rag_accumulated`), nie tylko ostatni hop - `rag_finalize` go fuzuje.
 pub const META_GRAPH_FACTS: &str = "rag_graph_facts";
 /// Meta-klucz: zakumulowane fakty grafu `[{source, rel, target}]` (strukturalne)
 /// przez wszystkie iteracje petli multi-hop. Dedup po (source, rel, target),
@@ -164,8 +164,8 @@ fn fact_hits_from_meta(envelope: &FlowEnvelope) -> (String, Vec<FactHit>) {
     (namespace, hits)
 }
 
-/// Seeds for the walk: the two entities of every matched fact first — a fact
-/// about the question is the strongest evidence of what it is about — then
+/// Seeds for the walk: the two entities of every matched fact first - a fact
+/// about the question is the strongest evidence of what it is about - then
 /// the phrases of the question, which count only if they name an entity.
 fn seeds_with_fact_hits(
     hits: &[FactHit],
@@ -187,7 +187,7 @@ fn seeds_with_fact_hits(
     seeds
 }
 
-/// Twardy cap liczby seedow grafu z jednego zapytania (anti-DoS — wektor
+/// Twardy cap liczby seedow grafu z jednego zapytania (anti-DoS - wektor
 /// personalizacji PPR nie moze rosnac bez ograniczen). Lustro `MAX_PPR_SEEDS`
 /// z `graph_search`, ale nizszy: zapytanie uzytkownika to garstka encji.
 pub const MAX_GRAPH_SEEDS: usize = 16;
@@ -195,12 +195,12 @@ pub const MAX_GRAPH_SEEDS: usize = 16;
 /// Pula KANDYDATOW na seedy zbierana z `meta.graph_seeds` PRZED P_init. Wieksza
 /// niz `MAX_GRAPH_SEEDS`: cap do `MAX_GRAPH_SEEDS` zapada dopiero PO przewazeniu
 /// (log-degree + relevance) w `ppr_with_p_init`, wiec kandydat poza pierwszymi 16
-/// leksykalnie — ale z wysoka waga finalna — musi miec szanse trafic do PPR. Mimo
+/// leksykalnie - ale z wysoka waga finalna - musi miec szanse trafic do PPR. Mimo
 /// to ograniczamy pule (anti-DoS), zeby koszt przewazenia/sortu nie rosl bez granic.
 pub const MAX_GRAPH_SEED_CANDIDATES: usize = 64;
 
 /// Minimalna dlugosc tokenu encji (w znakach). Krotsze tokeny (spojniki, „a",
-/// „w") sa szumem — nie seeduja grafu.
+/// „w") sa szumem - nie seeduja grafu.
 const MIN_TOKEN_CHARS: usize = 3;
 
 /// Maksymalna liczba slow w kandydacie n-gramowym (uni/bi/tri-gram). Encje w
@@ -208,7 +208,7 @@ const MIN_TOKEN_CHARS: usize = 3;
 const MAX_NGRAM_WORDS: usize = 3;
 
 /// Twardy cap liczby TOP encji z PPR, dla ktorych wyciagamy fakty (neighbors).
-/// Kazda encja to osobny trawers — ograniczamy wachlarz.
+/// Kazda encja to osobny trawers - ograniczamy wachlarz.
 pub const MAX_GRAPH_ENTITIES: u32 = 8;
 
 /// Twardy cap calkowitej liczby faktow grafowych wlozonych do kontekstu LLM
@@ -224,7 +224,7 @@ const NEIGHBORS_PER_ENTITY: u32 = 12;
 const DEFAULT_PPR_DAMPING: f64 = 0.5;
 const DEFAULT_PPR_ITERATIONS: u32 = 20;
 
-/// Stopwordy PL/EN — nie seeduja grafu (czyste szumowe tokeny). Lista celowo
+/// Stopwordy PL/EN - nie seeduja grafu (czyste szumowe tokeny). Lista celowo
 /// krotka: tylko najczestsze spojniki/przyimki/zaimki pytajne, ktore nigdy nie
 /// sa encja. Reszta filtrowana przez `MIN_TOKEN_CHARS`.
 const STOPWORDS: &[&str] = &[
@@ -283,7 +283,7 @@ fn tokenize(query: &str) -> Vec<String> {
 /// (`GraphManager::ppr` filtruje przez `id_index`), wiec generujemy kandydatow
 /// hojnie, a graf sam zostawia tylko realne encje. Wynik jest zdeduplikowany
 /// (po id, wyzsza waga wygrywa). Producent NIE capuje do `MAX_GRAPH_SEEDS` (16),
-/// tylko do `MAX_GRAPH_SEED_CANDIDATES` (64) — meta niesie pelna pule kandydatow,
+/// tylko do `MAX_GRAPH_SEED_CANDIDATES` (64) - meta niesie pelna pule kandydatow,
 /// a finalny cap do `MAX_GRAPH_SEEDS` zapada DOPIERO w `ppr_with_p_init` PO pelnym
 /// P_init (relevance + log-degree). Capowanie tutaj do 16 zabilo by pule: kandydat
 /// poza pierwszymi 16 leksykalnie nigdy nie dostalby przewazenia. Cap do 64 to
@@ -295,7 +295,7 @@ pub fn identify_query_entities(query: &str, max_candidates: usize) -> Vec<(Strin
     let mut by_id: HashMap<String, f64> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
 
-    // n-gramy od najdluzszych (najbardziej specyficznych) do najkrotszych —
+    // n-gramy od najdluzszych (najbardziej specyficznych) do najkrotszych -
     // dzieki temu przy dedupie pierwsza (wyzsza waga) ustala kolejnosc.
     for n in (1..=MAX_NGRAM_WORDS).rev() {
         if tokens.len() < n {
@@ -303,7 +303,7 @@ pub fn identify_query_entities(query: &str, max_candidates: usize) -> Vec<(Strin
         }
         for window in tokens.windows(n) {
             // Pojedynczy token musi byc sensowny; dla n>1 dopuszczamy fraze,
-            // o ile co najmniej jeden czlon nie jest stopwordem/za krotki — fraza
+            // o ile co najmniej jeden czlon nie jest stopwordem/za krotki - fraza
             // „uniwersytet w princeton" jest wartosciowa mimo „w" w srodku.
             let usable = if n == 1 {
                 is_candidate_token(&window[0])
@@ -347,9 +347,9 @@ pub fn identify_query_entities(query: &str, max_candidates: usize) -> Vec<(Strin
 }
 
 /// D5 alias-rewrite (R5): przepisuje id seedow przez mape aliasow `[{alias, canonical}]` z meta.
-/// Seed pasujacy do `alias` (po znormalizowanym id — alias-id z ingestu jest juz znormalizowany,
+/// Seed pasujacy do `alias` (po znormalizowanym id - alias-id z ingestu jest juz znormalizowany,
 /// jak seed) staje sie `canonical`. Gdy dwa seedy zmapuja na ten sam canonical, scalamy je biorac
-/// WIEKSZA wage (najsilniejszy sygnal personalizacji PPR). Czysta funkcja — testowalna bez hosta.
+/// WIEKSZA wage (najsilniejszy sygnal personalizacji PPR). Czysta funkcja - testowalna bez hosta.
 /// Mapa to TYLKO ulatwienie retrievalu; brak/zly ksztalt => seedy bez zmian (degradacja).
 fn rewrite_seeds_with_aliases(
     seeds: Vec<(String, f64)>,
@@ -416,7 +416,7 @@ fn seeds_to_json(seeds: &[(String, f64)]) -> Value {
 // =============================================================================
 
 /// Pojedynczy fakt grafowy: `(zrodlo, relacja, cel)` znormalizowanych encji.
-/// Czysta struktura — formatowanie i cap testowane bez backendu grafu.
+/// Czysta struktura - formatowanie i cap testowane bez backendu grafu.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GraphFact {
     pub source: String,
@@ -485,7 +485,7 @@ pub fn graph_round_citations(round: Option<&Value>) -> Vec<Value> {
 }
 
 /// Formatuje liste faktow jako blok tekstowy dla LLM. Kazdy fakt w czytelnej
-/// formie „zrodlo — relacja → cel". Pusta lista => pusty string (brak sekcji w
+/// formie „zrodlo - relacja → cel". Pusta lista => pusty string (brak sekcji w
 /// kontekscie). Lista jest capnieta do `max_facts` PRZED formatowaniem.
 pub fn format_graph_facts(facts: &[GraphFact], max_facts: usize) -> String {
     if facts.is_empty() {
@@ -493,12 +493,12 @@ pub fn format_graph_facts(facts: &[GraphFact], max_facts: usize) -> String {
     }
     let mut s = String::new();
     for f in facts.iter().take(max_facts) {
-        s.push_str(&format!("- {} — {} → {}\n", f.source, f.rel, f.target));
+        s.push_str(&format!("- {} - {} → {}\n", f.source, f.rel, f.target));
     }
     s
 }
 
-/// Serializuje fakty do JSON `[{source, rel, target}]` — strukturalna postac
+/// Serializuje fakty do JSON `[{source, rel, target}]` - strukturalna postac
 /// trzymana w `meta.rag_graph_facts_accumulated` (zeby kolejne hopy mogly je
 /// scalac i deduplikowac, a nie tylko skleic tekst).
 fn facts_to_json(facts: &[GraphFact]) -> Value {
@@ -540,7 +540,7 @@ fn facts_from_json(value: Option<&Value>) -> Vec<GraphFact> {
 
 /// Scala fakty z biezacego hopu z dotad zakumulowanymi: kolejnosc zachowana
 /// (najpierw stare, potem nowe), dedup po (source, rel, target), twardy cap
-/// `max_facts`. Czysta funkcja — fundament inwariantu, ze finalny
+/// `max_facts`. Czysta funkcja - fundament inwariantu, ze finalny
 /// kontekst widzi fakty ze WSZYSTKICH hopow (lustro `merge_accumulated` pasazy).
 pub fn merge_accumulated_facts(
     existing: &[GraphFact],
@@ -585,7 +585,7 @@ pub fn fuse_context(vector_context: &str, graph_facts_text: &str) -> String {
 /// dolozy `collect_facts`), ktora plynie do `ppr_with_p_init` jako wektor
 /// personalizacji.
 ///
-/// Tu NIE capujemy do `MAX_GRAPH_SEEDS` — cap zapada PO przewazeniu w
+/// Tu NIE capujemy do `MAX_GRAPH_SEEDS` - cap zapada PO przewazeniu w
 /// `ppr_with_p_init`, inaczej kotwica poza pierwszymi 16 leksykalnie (ale z
 /// wysoka waga finalna) nigdy nie trafilaby do PPR. Ograniczamy jedynie pule do
 /// `MAX_GRAPH_SEED_CANDIDATES` (anti-DoS): `meta.graph_seeds` mogla zostac
@@ -603,7 +603,7 @@ fn seeds_from_meta(envelope: &FlowEnvelope) -> Vec<(String, f64)> {
                         .get("id")
                         .and_then(|v| v.as_str())
                         .filter(|x| !x.is_empty())?;
-                    // Brak wagi => 1.0 (neutralna kotwica) — zgodnie z `GraphSeed`.
+                    // Brak wagi => 1.0 (neutralna kotwica) - zgodnie z `GraphSeed`.
                     let w = s.get("weight").and_then(|v| v.as_f64()).unwrap_or(1.0);
                     Some((id.to_string(), w))
                 })
@@ -633,7 +633,7 @@ fn apply_density(
 /// Odczytuje mape rzadkosci encji `meta.entity_density = [{id, density}]` do
 /// `HashMap<id, density∈[0,1]>` (Information Density, eq. 19). Wpisy bez `id`/
 /// `density`, puste id lub niefinite/poza-zakresem density sa pomijane. Brak
-/// klucza / zly ksztalt => pusta mapa (wagi bez zmian). Czysta funkcja —
+/// klucza / zly ksztalt => pusta mapa (wagi bez zmian). Czysta funkcja -
 /// testowalna bez hosta.
 fn density_from_meta(envelope: &FlowEnvelope) -> std::collections::HashMap<String, f64> {
     envelope
@@ -659,7 +659,7 @@ fn density_from_meta(envelope: &FlowEnvelope) -> std::collections::HashMap<Strin
 }
 
 // =============================================================================
-// rag_graph_seed — identyfikacja encji zapytania -> seedy PPR w meta
+// rag_graph_seed - identyfikacja encji zapytania -> seedy PPR w meta
 // =============================================================================
 
 pub struct RagGraphSeedNodeAdapter;
@@ -749,7 +749,7 @@ impl NodeAdapter for RagGraphSeedNodeAdapter {
         vec![PortSpec::new("in", FlowDataType::Any)]
     }
     fn output_ports(&self) -> Vec<PortSpec> {
-        // Payload przechodzi BEZ ZMIAN (tekst pytania) — kolejny wezel to
+        // Payload przechodzi BEZ ZMIAN (tekst pytania) - kolejny wezel to
         // embeddings, ktory potrzebuje tekstu. Stad port Text jak `rag_query_seed`.
         vec![PortSpec::new("full", FlowDataType::Text)]
     }
@@ -762,11 +762,11 @@ impl NodeAdapter for RagGraphSeedNodeAdapter {
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
-            .ok_or_else(|| anyhow!("rag_graph_seed: brak krawedzi wejsciowej"))?;
+            .ok_or_else(|| anyhow!("rag_graph_seed: brak krawędzi wejściowej"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
 
         // Bramka toggle opcjonalnego grafu: przy `graph_enabled=false` adapter jest
-        // NO-OP — przepuszcza envelope bez seedow PPR (zero zapytan do grafu), dokladnie
+        // NO-OP - przepuszcza envelope bez seedow PPR (zero zapytan do grafu), dokladnie
         // jak istniejaca degradacja „brak pytania/encji". Retrieval degraduje do czysto
         // wektorowego (rerank + LLM). Bez tej bramki query nadal fuzowalby istniejacy graf.
         if !graph_enabled(node, &out) {
@@ -775,7 +775,7 @@ impl NodeAdapter for RagGraphSeedNodeAdapter {
 
         // Zrodlo pytania: biezace pod-pytanie hopu (meta), w pierwszym hopie =
         // payload Text (po `rag_query_seed`). Brak pytania => brak seedow
-        // (degradacja: graf zostaje pominiety), NIE blad — RAG ma dzialac dalej.
+        // (degradacja: graf zostaje pominiety), NIE blad - RAG ma dzialac dalej.
         let query = out
             .meta
             .get(META_CURRENT_QUERY)
@@ -814,13 +814,13 @@ impl NodeAdapter for RagGraphSeedNodeAdapter {
         );
         out.meta
             .insert(META_GRAPH_SEEDS.to_string(), seeds_to_json(&seeds));
-        // Payload nietkniety — embeddings dostaje ten sam tekst pytania.
+        // Payload nietkniety - embeddings dostaje ten sam tekst pytania.
         Ok(out)
     }
 }
 
 // =============================================================================
-// rag_graph_facts — PPR po seedach -> neighbors top encji -> fakty -> fuzja
+// rag_graph_facts - PPR po seedach -> neighbors top encji -> fakty -> fuzja
 // =============================================================================
 
 pub struct RagGraphFactsNodeAdapter;
@@ -926,7 +926,7 @@ impl RagGraphFactsNodeAdapter {
     /// Buduje fakty grafowe z `ctx.graph` (PPR seedow z meta -> top encje ->
     /// neighbors). Best-effort: kazdy blad backendu (brak kolekcji `kg`, busy
     /// guard) degraduje do pustej listy faktow zamiast wywracac hop. Dostepne
-    /// tylko pod feature `graph` — bez niego `ctx.graph` nie istnieje.
+    /// tylko pod feature `graph` - bez niego `ctx.graph` nie istnieje.
     /// The matched facts that are still in use, in the order of their match.
     /// A vector outlives its fact when the fact is discarded or its document
     /// removed, and the store cannot be listed to clean it up at that point,
@@ -991,7 +991,7 @@ impl RagGraphFactsNodeAdapter {
         }
         // Tozsamosc instancji wymagana do scope'u (org, addon, kolekcja). Brak
         // addon_id => graf pominiety (jak `graph_search`, ale tu best-effort:
-        // degradacja, nie blad — GraphRAG jest opcjonalnym wzbogaceniem).
+        // degradacja, nie blad - GraphRAG jest opcjonalnym wzbogaceniem).
         let Some(addon) = ctx.addon_id.as_deref() else {
             return (Vec::new(), Vec::new());
         };
@@ -1000,7 +1000,7 @@ impl RagGraphFactsNodeAdapter {
             .clone()
             .unwrap_or_else(|| DEFAULT_ORG_ID.to_string());
 
-        // Cap wspolbieznosci: TEN SAM guard co host-fn / `graph_search` — hop
+        // Cap wspolbieznosci: TEN SAM guard co host-fn / `graph_search` - hop
         // grafowy RAG nie obchodzi capa DoS. Saturacja => brak faktow (degradacja).
         let _compute = match GraphComputeGuard::acquire(addon) {
             Ok(g) => g,
@@ -1011,7 +1011,7 @@ impl RagGraphFactsNodeAdapter {
 
         // P_init structure-aware (MemGraphRAG §6.2): wage rzadkosci liczymy tu,
         // a kare log-degree, cap
-        // liczby kotwic i PPR robi `ppr_with_p_init` nad JEDNYM snapshotem CSR —
+        // liczby kotwic i PPR robi `ppr_with_p_init` nad JEDNYM snapshotem CSR -
         // inaczej stopnie i ranking mogłyby byc z roznych snapshotow, a kandydat
         // capniety przed przewazeniem nigdy nie zostalby rozwazony.
         let density = density_from_meta(envelope);
@@ -1059,7 +1059,7 @@ impl RagGraphFactsNodeAdapter {
 
         // Krok 2: dla TOP encji wyciagnij FAKTY (krawedzie out: encja--rel-->cel).
         // Globalny cap `max_facts_per_round` chroni rozmiar kontekstu niezaleznie od
-        // liczby encji. Dedup po (source, rel, target) — ta sama krawedz moze
+        // liczby encji. Dedup po (source, rel, target) - ta sama krawedz moze
         // wyjsc z dwoch top encji.
         use std::collections::HashSet;
         let mut seen: HashSet<(String, String, String)> = direct
@@ -1179,11 +1179,11 @@ impl NodeAdapter for RagGraphFactsNodeAdapter {
     ) -> Result<FlowEnvelope> {
         let input = inputs
             .first()
-            .ok_or_else(|| anyhow!("rag_graph_facts: brak krawedzi wejsciowej"))?;
+            .ok_or_else(|| anyhow!("rag_graph_facts: brak krawędzi wejściowej"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
 
         // Bramka toggle opcjonalnego grafu: przy `graph_enabled=false` adapter jest
-        // NO-OP — przepuszcza envelope z nietknietym kontekstem wektorowym, bez PPR i
+        // NO-OP - przepuszcza envelope z nietknietym kontekstem wektorowym, bez PPR i
         // bez fuzji faktow grafowych (zero zapytan do grafu). Identyczne jak degradacja
         // „brak seedow/grafu", gdzie `collect_facts` zwraca pusta liste i nic nie doklejamy.
         if !graph_enabled(node, &out) {
@@ -1349,7 +1349,7 @@ mod tests {
     fn identify_drops_stopwords_and_short_tokens() {
         let seeds = identify_query_entities("kto byl prezesem w IBM", MAX_GRAPH_SEED_CANDIDATES);
         let ids: Vec<&str> = seeds.iter().map(|(id, _)| id.as_str()).collect();
-        // „kto", „byl", „w" to stopwordy / za krotkie — nie sa unigramami-seedami.
+        // „kto", „byl", „w" to stopwordy / za krotkie - nie sa unigramami-seedami.
         assert!(
             !ids.contains(&"kto"),
             "stopword 'kto' nie jest seedem: {ids:?}"
@@ -1376,7 +1376,7 @@ mod tests {
 
     #[test]
     fn identify_caps_seed_count_to_candidate_pool() {
-        // Producent NIE capuje do MAX_GRAPH_SEEDS (16) — niesie pelna pule do
+        // Producent NIE capuje do MAX_GRAPH_SEEDS (16) - niesie pelna pule do
         // MAX_GRAPH_SEED_CANDIDATES (64), zeby finalny cap zapadl PO przewazeniu
         // w PPR. Dlugie zapytanie z wieloma unikalnymi tokenami: liczba kandydatow
         // capnieta do puli (anti-DoS), ale MOZE przekroczyc 16.
@@ -1389,7 +1389,7 @@ mod tests {
         );
         assert!(
             seeds.len() > MAX_GRAPH_SEEDS,
-            "pula kandydatow przekracza MAX_GRAPH_SEEDS (16) — pula NIE jest martwa, bylo {}",
+            "pula kandydatow przekracza MAX_GRAPH_SEEDS (16) - pula NIE jest martwa, bylo {}",
             seeds.len()
         );
     }
@@ -1511,11 +1511,11 @@ mod tests {
         ];
         let text = format_graph_facts(&facts, MAX_GRAPH_FACTS);
         assert!(
-            text.contains("einstein — pracowal_w → princeton"),
+            text.contains("einstein - pracowal_w → princeton"),
             "tekst: {text}"
         );
         assert!(
-            text.contains("einstein — urodzil_sie_w → ulm"),
+            text.contains("einstein - urodzil_sie_w → ulm"),
             "tekst: {text}"
         );
     }
@@ -1547,7 +1547,7 @@ mod tests {
     #[test]
     fn fuse_appends_graph_section() {
         let vec_ctx = "Pytanie: Q\n\nKontekst (zakumulowane pasaże):\n[0] (doc=d1) pasaz\n";
-        let facts = "- einstein — pracowal_w → princeton\n";
+        let facts = "- einstein - pracowal_w → princeton\n";
         let fused = fuse_context(vec_ctx, facts);
         // Oba zrodla obecne: pasaze (wektor) + sekcja faktow (graf).
         assert!(fused.contains("pasaz"), "pasaze zachowane: {fused}");
@@ -1556,7 +1556,7 @@ mod tests {
             "naglowek faktow: {fused}"
         );
         assert!(
-            fused.contains("einstein — pracowal_w → princeton"),
+            fused.contains("einstein - pracowal_w → princeton"),
             "fakt: {fused}"
         );
     }
@@ -1672,7 +1672,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out.payload.as_text(), Some("Albert Einstein"));
-        // Klucz seedow w ogole nie powstaje — adapter wyszedl przed identyfikacja encji.
+        // Klucz seedow w ogole nie powstaje - adapter wyszedl przed identyfikacja encji.
         assert!(
             out.meta.get(META_GRAPH_SEEDS).is_none(),
             "OFF nie zapisuje seedow: {:?}",
@@ -1790,7 +1790,7 @@ mod tests {
             "sekcja faktow: {ctx_text}"
         );
         assert!(
-            ctx_text.contains("einstein — pracowal_w → princeton"),
+            ctx_text.contains("einstein - pracowal_w → princeton"),
             "fakt grafowy: {ctx_text}"
         );
     }
@@ -1798,7 +1798,7 @@ mod tests {
     /// Pod feature `graph`: seedy bez odpowiednika w grafie (zapytanie o encje
     /// spoza KG) -> PPR pusty -> degradacja do kontekstu wektorowego. Graf NIE
     /// jest pusty (ma encje z krawedziami), wiec gdyby PPR degenerowal do
-    /// globalnego rankingu (bug 1), faktyte encji wyciekly by jako szum — test
+    /// globalnego rankingu (bug 1), faktyte encji wyciekly by jako szum - test
     /// pilnuje, ze przy samych nieznanych seedach wynik jest PUSTY.
     #[cfg(feature = "graph")]
     #[tokio::test]
@@ -1956,7 +1956,7 @@ mod tests {
     fn seeds_from_meta_caps_candidate_pool() {
         // meta.graph_seeds z wieksza liczba seedow niz MAX_GRAPH_SEED_CANDIDATES
         // (np. po mutacji w innym flow) musi byc przyciete do puli kandydatow.
-        // NIE do MAX_GRAPH_SEEDS — finalny cap zapada PO przewazeniu w
+        // NIE do MAX_GRAPH_SEEDS - finalny cap zapada PO przewazeniu w
         // `ppr_with_p_init`, zeby kandydat poza pierwszymi 16 mial szanse.
         let seeds_json: Vec<Value> = (0..(MAX_GRAPH_SEED_CANDIDATES + 10))
             .map(|i| json!({"id": format!("e{i}"), "weight": 1.0}))
@@ -1971,14 +1971,14 @@ mod tests {
             "pula kandydatow przycieta do {MAX_GRAPH_SEED_CANDIDATES}, bylo {}",
             seeds.len()
         );
-        // Wieksza niz finalny cap — P_init dostaje pelna pule do przewazenia.
+        // Wieksza niz finalny cap - P_init dostaje pelna pule do przewazenia.
         assert!(seeds.len() > MAX_GRAPH_SEEDS);
         assert_eq!(seeds[0].0, "e0");
     }
 
     #[test]
     fn seeds_from_meta_carries_weight() {
-        // Waga z meta MUSI przeplynac (R6) — nie jest gubiona. Brak wagi => 1.0.
+        // Waga z meta MUSI przeplynac (R6) - nie jest gubiona. Brak wagi => 1.0.
         let mut env = FlowEnvelope::empty();
         env.meta.insert(
             META_GRAPH_SEEDS.into(),
@@ -2188,11 +2188,11 @@ mod tests {
         let ctx_text = after2.payload.as_text().unwrap();
         // Kontekst hopu 2 niesie OBA fakty (zakumulowane), nie tylko biezacy.
         assert!(
-            ctx_text.contains("einstein — pracowal_w → princeton"),
+            ctx_text.contains("einstein - pracowal_w → princeton"),
             "fakt z hopu 1 zachowany: {ctx_text}"
         );
         assert!(
-            ctx_text.contains("tesla — wynalazl → radio"),
+            ctx_text.contains("tesla - wynalazl → radio"),
             "fakt z hopu 2 dodany: {ctx_text}"
         );
         // Strukturalny akumulator ma oba fakty (dedup po trojce).

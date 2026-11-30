@@ -2,7 +2,7 @@
 // File: modules/tentabus/topic-detail.test.js
 // Description: A topic's page (U2): the title with what the topic carries,
 // the vertical section menu and the phone's "Sekcja" list, one section at a
-// time; rights decide what is shown — no read access closes Stan and
+// time; rights decide what is shown - no read access closes Stan and
 // Partycje i kopie and the preview, with the reason; Stan's tiles, alerts
 // and consumers come from the live snapshot of this topic only; the
 // partitions table offers "Przenieś prowadzenie" only where a node can take
@@ -304,7 +304,7 @@ test('Stan names a key\'s consumer after its key; a gone key\'s consumer is said
   assert.ok(names.includes('Klucz Portal'));
   assert.ok(names.includes('Klucz usunięty'));
   const gone = rows.find((r) => r.textContent.includes('Klucz usunięty'));
-  assert.equal(gone.querySelector('[data-role="state"]').textContent, 'klucza już nie ma — nikt tu nie czyta');
+  assert.equal(gone.querySelector('[data-role="state"]').textContent, 'klucza już nie ma - nikt tu nie czyta');
 });
 
 test('only the newest answer about a topic lands: a poll that left before a save cannot paint over it', async () => {

@@ -4,7 +4,7 @@ description = "NVIDIA NeMo Parakeet-TDT-0.6B-v3 (STT)"
 python_version = "3.12"
 source = "git"
 git_repo = "https://github.com/NVIDIA/NeMo.git"
-# Tag musi byc spojny z `nemo_toolkit[asr]==2.6.2` w install_variants.extras —
+# Tag musi byc spojny z `nemo_toolkit[asr]==2.6.2` w install_variants.extras -
 # inaczej git checkout (HEAD) wciaga lhotse z PyPI transitive deps, ktora
 # nie ma symboli wymaganych przez nowszy NeMo (ImportError: Compress).
 git_ref = "v2.6.2"
@@ -25,7 +25,7 @@ platforms = ["linux-x86_64", "linux-aarch64", "windows-x86_64"]
 backend = "cuda"
 # B300/sm_103 wymaga torch cu130 (cu124 nie ma kerneli sm_103); spojne z Dockerfile.
 extra_index = "https://download.pytorch.org/whl/cu130"
-# Pinned na 2.6.2 (Feb 2026) — wspiera Parakeet-TDT-0.6B-v3 multilingual.
+# Pinned na 2.6.2 (Feb 2026) - wspiera Parakeet-TDT-0.6B-v3 multilingual.
 extras = ["torch==2.11.0", "torchaudio==2.11.0", "nemo_toolkit[asr]==2.6.2"]
 # NeMo 2.6.2 pinuje lhotse==1.31.1, ktora pada na torch 2.11 (torch usunelo
 # Sampler.__init__ -> lhotse `super().__init__(data_source=None)` trafia w

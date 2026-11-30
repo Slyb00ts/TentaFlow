@@ -1,4 +1,4 @@
-// ===== File: gemm/fp8.rs — GEMM/GEMV na FP8 e4m3 i W4A8 =====
+// ===== File: gemm/fp8.rs - GEMM/GEMV na FP8 e4m3 i W4A8 =====
 use super::*;
 
 /// Drabina szerokosci plastrow kolumnowych, malejaco. Kazda pozycja jest
@@ -18,12 +18,12 @@ fn strip_kernel_name(width: usize, ldy: usize, k: usize) -> String {
 /// mniej wiecej na liczbe SM: wtedy wszystkie wiersze M sa rezydentne naraz i
 /// dziela ten sam kafel wag, czyli kazda macierz wag idzie przez pamiec RAZ.
 /// Przy 48 SM i pelnym kawalku prefillu (1024 tokenow, 8 wierszy M) daje to
-/// 1536 kolumn — dokladnie to, co wczesniej bylo wpisane recznie.
+/// 1536 kolumn - dokladnie to, co wczesniej bylo wpisane recznie.
 ///
 /// Bez tego kazda macierz wag idzie przez pamiec kilka razy: przy 16 kaflach
 /// kolumnowych rezydentne sa tylko 3 wiersze M, wiec wagi krazily TRZY razy.
 /// W silniku to jest cala roznica, bo kazda z 40 warstw ma inne wagi i L2 nie
-/// pomaga miedzy wywolaniami — `nsys` na prefillu 2048 pokazal 44,1 GB ruchu
+/// pomaga miedzy wywolaniami - `nsys` na prefillu 2048 pokazal 44,1 GB ruchu
 /// wag (197 ms) przy podlodze obliczeniowej 118 ms, a jeden przebieg to 14,7 GB
 /// (66 ms). Mikrobench tego NIE pokazywal: tam ta sama macierz wracala do L2 co
 /// iteracje i plastry wychodzily gorzej.
@@ -46,7 +46,7 @@ fn fp8_strip_plan(
     let target = (256 * sm_count / m_tiles).max(256);
     // Zaokraglamy W GORE, nie w dol: plaster wezszy od celu nie zapelnia
     // maszyny. Przy 2048 tokenach cel wypada na 768, ktorego nie ma w
-    // artefaktach — zejscie do 512 daje 2 kafle kolumnowe x 16 wierszy M, czyli
+    // artefaktach - zejscie do 512 daje 2 kafle kolumnowe x 16 wierszy M, czyli
     // 32 bloki na 48 SM, i kosztuje 641 ms wobec 362 ms (zmierzone, prompt
     // 2048). Zaokraglenie w gore bierze 1024, czyli 64 bloki: druga fala jest
     // niepelna, ale zadna nie jest pusta.
@@ -98,7 +98,7 @@ impl Kernels {
     /// oraz zapis kodów.
     ///
     /// Zwraca `false`, gdy artefaktu nie ma albo `n_cols` nie mieści się w
-    /// pamięci współdzielonej — wtedy woła się starą parę kerneli.
+    /// pamięci współdzielonej - wtedy woła się starą parę kerneli.
     #[allow(clippy::too_many_arguments)]
     pub fn silu_mul_quant_fp8(
         &self,
@@ -137,7 +137,7 @@ impl Kernels {
         Ok(true)
     }
 
-    /// `gemv_fp8_row_f16` na wierszu wskazanym przesunięciem bajtowym — ścieżka
+    /// `gemv_fp8_row_f16` na wierszu wskazanym przesunięciem bajtowym - ścieżka
     /// DeepSeeka liczy projekcje token po tokenie wewnątrz większych buforów.
     #[allow(clippy::too_many_arguments)]
     pub fn gemv_fp8_row_f16_at(
@@ -534,7 +534,7 @@ impl Kernels {
     /// (one kernel per (rows,cols); docs/CODEGEN_PROOF.md Finding G). Same fp8
     /// weight pack + activation quant as `gemm_fp8`, but the GEMM is the deeply
     /// pipelined `multistage_gemm_kernel` (dynamic-M wrapper) that runs at
-    /// 260–313 TFLOPS on Ada — 1.3–1.5× the CUDA MMQ — with the per-token ×
+    /// 260–313 TFLOPS on Ada - 1.3–1.5× the CUDA MMQ - with the per-token ×
     /// per-row scale + f16 downcast fused into its epilogue (no extra HBM pass).
     /// Grid (ceil(rows/128), ceil(n_tokens/128)); block 128; dynamic smem 65536
     /// (the >48 KB opt-in the HAL sets automatically). Non-default
@@ -674,7 +674,7 @@ impl Kernels {
 
     /// Modular multistage fp8 GEMM over an EXTERNALLY prequantized activation:
     /// reads the shared fp8 activation scratch (`xq`/`xs`) that the preceding
-    /// fused rmsnorm→fp8 emitted — NO per-projection quantize pass. `cols` (the
+    /// fused rmsnorm→fp8 emitted - NO per-projection quantize pass. `cols` (the
     /// projection K) must match the fused norm's hidden size that filled the
     /// scratch. Otherwise identical to `gemm_fp8_modular`. (`FORGE_GEMM=fp8mod`).
     #[allow(clippy::too_many_arguments)]
@@ -814,7 +814,7 @@ mod tests {
             .map(|p| p.into_iter().map(|(w, _)| w).collect())
     }
 
-    /// Plan musi pokryc dokladnie N — inaczej czesc kolumn zostaje niepoliczona.
+    /// Plan musi pokryc dokladnie N - inaczej czesc kolumn zostaje niepoliczona.
     fn assert_covers(rows: usize, widths: &[usize]) {
         assert_eq!(widths.iter().sum::<usize>(), rows);
     }
@@ -838,7 +838,7 @@ mod tests {
     #[test]
     fn few_tokens_widen_the_strip() {
         // Przy jednym wierszu M cel jest szerszy niz drabina, wiec schodzimy do
-        // jej gornego konca — tego samego, co dawna tabela stalych kawalkow.
+        // jej gornego konca - tego samego, co dawna tabela stalych kawalkow.
         assert_eq!(plan(11264, 4096, 128).unwrap(), vec![4096, 4096, 3072]);
         assert_eq!(
             plan(14336, 4096, 128).unwrap(),
@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn more_tokens_narrow_the_strip() {
-        // 2048 tokenow to 16 wierszy M, cel 768 — nie ma go w artefaktach, wiec
+        // 2048 tokenow to 16 wierszy M, cel 768 - nie ma go w artefaktach, wiec
         // idziemy W GORE do 1024 (64 bloki), nie w dol do 512 (32 bloki na
         // 48 SM, zmierzone 641 ms wobec 362 ms).
         let gate_up = plan(11264, 4096, 2048).unwrap();

@@ -3,7 +3,7 @@
 // Versioned catalog snapshot + lock-free reader. Writers rebuild the entire
 // snapshot from `MeshServicesRegistry` + DB (aliases, flows) and atomically
 // publish via ArcSwap. Readers (HTTP /v1/models, binary catalog.list, GUI
-// callbacks) take a single load_full() and walk the slice — no locks, no
+// callbacks) take a single load_full() and walk the slice - no locks, no
 // cloning entries.
 // =============================================================================
 
@@ -22,7 +22,7 @@ use super::{
     OutputModality, ServiceSurface, Strategy,
 };
 
-/// Immutable snapshot. `version` rises monotonically — readers can compare
+/// Immutable snapshot. `version` rises monotonically - readers can compare
 /// versions to detect "new since last poll" without locking.
 #[derive(Debug, Clone)]
 pub struct CatalogSnapshot {
@@ -40,7 +40,7 @@ impl CatalogSnapshot {
 
     /// Entries safe to advertise to clients. Strips blocking diagnostics
     /// (RemoteShadowed / LocalOverride). Non-blocking diagnostics
-    /// (IncompatibleAliasTargets) stay — the alias may still resolve fine
+    /// (IncompatibleAliasTargets) stay - the alias may still resolve fine
     /// for requests that match its primary target.
     pub fn advertised_entries(&self) -> impl Iterator<Item = &CatalogEntry> {
         self.entries.iter().filter(|e| match &e.diagnostic {
@@ -52,7 +52,7 @@ impl CatalogSnapshot {
 
 /// Thread-safe holder. `current` is swapped wholesale on every rebuild so
 /// readers never observe a partially built snapshot. The `rebuild_lock`
-/// serialises writers — concurrent `rebuild()` calls (e.g. supervisor tick
+/// serialises writers - concurrent `rebuild()` calls (e.g. supervisor tick
 /// racing with an alias mutation) cannot publish snapshots out of freshness
 /// order. Without that lock a slow rebuild started before a fast one could
 /// still `store()` afterwards and overwrite newer data with a higher
@@ -60,7 +60,7 @@ impl CatalogSnapshot {
 pub struct CatalogProvider {
     current: ArcSwap<CatalogSnapshot>,
     /// Held only for the duration of `build_entries` + `store`. Readers do
-    /// not touch this lock — they go straight through `current`.
+    /// not touch this lock - they go straight through `current`.
     rebuild_lock: Mutex<()>,
 }
 
@@ -88,7 +88,7 @@ impl CatalogProvider {
         }));
     }
 
-    /// Lock-free load. Cheap (one Arc clone) — call it on every request.
+    /// Lock-free load. Cheap (one Arc clone) - call it on every request.
     pub fn snapshot(&self) -> Arc<CatalogSnapshot> {
         self.current.load_full()
     }
@@ -118,7 +118,7 @@ impl CatalogProvider {
 
 /// Build the full set of catalog entries from the mesh registry plus the
 /// local DB (flows, aliases). Order in the returned vec is service models
-/// first, then published flows, then aliases — keeps `/v1/models` listings
+/// first, then published flows, then aliases - keeps `/v1/models` listings
 /// predictable for clients that don't sort.
 fn build_entries(registry: &MeshServicesRegistry, pool: &DbPool) -> Result<Vec<CatalogEntry>> {
     let mut entries = Vec::new();
@@ -149,7 +149,7 @@ fn build_entries(registry: &MeshServicesRegistry, pool: &DbPool) -> Result<Vec<C
     // Stamp existing entries with the diagnostics produced by alias
     // collisions. We do this in a second pass so the diagnostic survives
     // even if the original entry has its own diagnostic already (we
-    // overwrite — the collision warning is more actionable than the
+    // overwrite - the collision warning is more actionable than the
     // pre-existing one, and only one diagnostic ships per entry).
     if !shadow_markers.is_empty() {
         for entry in entries.iter_mut() {
@@ -187,7 +187,7 @@ fn build_capabilities_index(entries: &[CatalogEntry]) -> HashMap<String, EntryCa
 }
 
 // -----------------------------------------------------------------------------
-// Service models — aggregated across mesh nodes.
+// Service models - aggregated across mesh nodes.
 // -----------------------------------------------------------------------------
 
 /// Group every model advertised by the mesh registry into one entry per
@@ -207,7 +207,7 @@ fn build_service_model_entries(
     let local = registry.local();
     let local_node_id = local.node_id.clone();
     let manifests = crate::services::manifest::registry();
-    // Environment per node_id (ROADMAP Z12) — one batch query instead of one
+    // Environment per node_id (ROADMAP Z12) - one batch query instead of one
     // per mesh service entry. The local node's own environment does not live
     // in `trusted_nodes` (it never trust-pairs with itself), so it is read
     // separately and takes priority over any stale row that might exist.
@@ -221,23 +221,23 @@ fn build_service_model_entries(
     let mut surfaces_by_name: HashMap<String, HashSet<ServiceSurface>> = HashMap::new();
     // model_name → modality sets unioned across every service that exposes
     // the model. Same model id served by two engines that disagree on
-    // modalities is rare but tolerated — the catalog reports the union so
+    // modalities is rare but tolerated - the catalog reports the union so
     // routing won't reject a request that one of them can satisfy.
     let mut inputs_by_name: HashMap<String, HashSet<InputModality>> = HashMap::new();
     let mut outputs_by_name: HashMap<String, HashSet<OutputModality>> = HashMap::new();
     // Poziomy rozumowania sa wlasnoscia modelu, wiec zbieramy je tak samo jak
-    // modalnosci — po nazwie modelu, przez wszystkie instancje w siatce.
+    // modalnosci - po nazwie modelu, przez wszystkie instancje w siatce.
     let mut reasoning_by_name: HashMap<String, HashSet<String>> = HashMap::new();
 
     for svc in registry.visible_services() {
         let is_local = svc.node_id == local_node_id;
-        // Environment fence (ROADMAP Z12, P2-7 / N7 delta-review) — checked
+        // Environment fence (ROADMAP Z12, P2-7 / N7 delta-review) - checked
         // per SERVICE (the environment is a node-level attribute, not a
         // per-model one) and BEFORE any capability aggregation. Filtering
         // only the `ModelInstance` further down while still folding a
         // cross-env service's surfaces/modalities/reasoning levels into the
         // entry-level union would advertise a capability that no VISIBLE
-        // instance actually offers — skip the whole service up front instead.
+        // instance actually offers - skip the whole service up front instead.
         let service_environment = if is_local {
             Some(local_environment)
         } else {
@@ -258,7 +258,7 @@ fn build_service_model_entries(
             let mut svc_outputs: HashSet<OutputModality> = HashSet::new();
             let mut svc_reasoning: HashSet<String> = HashSet::new();
             // Surfaces anonsowane przez właściciela (policzone z JEGO manifestu)
-            // są autorytatywne — działają nawet gdy TEN node nie ma manifestu
+            // są autorytatywne - działają nawet gdy TEN node nie ma manifestu
             // silnika, a `category` (np. `vision`) nie mapuje się na ServiceSurface.
             for s in &model.service_surfaces {
                 if let Some(v) = ServiceSurface::from_wire_str(s) {
@@ -268,7 +268,7 @@ fn build_service_model_entries(
             if let Some(m) = manifest {
                 // Wiersz modelu moze nosic nazwe presetu (`p.id`, lokalne
                 // silniki) albo realny identyfikator API providera (`p.repo`,
-                // cloud external — patrz `models_from_manifest`). Dopasowanie
+                // cloud external - patrz `models_from_manifest`). Dopasowanie
                 // po obu konwencjach gwarantuje, ze preset-level overrides
                 // dzialaja niezaleznie od tego, ktora nazwa trafila do
                 // `model_registry`.
@@ -296,7 +296,7 @@ fn build_service_model_entries(
                 }
             } else {
                 // Manifest nieznany na tym nodzie (np. serwis z mesh od noda
-                // z innym zestawem silnikow) — surfaces i modalnosci spadaja
+                // z innym zestawem silnikow) - surfaces i modalnosci spadaja
                 // na domyslne wartosci kategorii zapisanej w `services.category`.
                 if let Some(s) = ServiceSurface::from_manifest_category(&svc.category) {
                     svc_surfaces.insert(s);
@@ -317,7 +317,7 @@ fn build_service_model_entries(
                 }
             }
 
-            // Entry-level union — keeps `/v1/models` and the catalog
+            // Entry-level union - keeps `/v1/models` and the catalog
             // overview showing the full set across instances.
             surfaces_by_name
                 .entry(model.model_name.clone())
@@ -341,7 +341,7 @@ fn build_service_model_entries(
             let mut instance_outputs: Vec<OutputModality> = svc_outputs.into_iter().collect();
             instance_outputs.sort_by_key(|v| *v as u8);
             // Environment fence (ROADMAP Z12, P2-7) already excluded the
-            // whole service above (fail-closed on unknown per P1-2) — at
+            // whole service above (fail-closed on unknown per P1-2) - at
             // catalog CONSTRUCTION time, not merely annotated: the resolver,
             // `/v1/models` and alias entries all read instances off this same
             // catalog snapshot, so an instance that never enters `by_name`
@@ -370,7 +370,7 @@ fn build_service_model_entries(
 
     let mut out = Vec::with_capacity(by_name.len());
     for (model_name, mut rows) in by_name {
-        // Local instances first — keeps local routing decisions deterministic.
+        // Local instances first - keeps local routing decisions deterministic.
         rows.sort_by(|(a_local, _), (b_local, _)| b_local.cmp(a_local));
         let instances: Vec<ModelInstance> = rows.into_iter().map(|(_, inst)| inst).collect();
 
@@ -423,14 +423,14 @@ fn build_service_model_entries(
 
 /// Pull flows with `published_model_name IS NOT NULL` from the DB and turn
 /// them into catalog entries. Skips names that already exist as service
-/// models — those collisions are caught earlier by the publish guard
+/// models - those collisions are caught earlier by the publish guard
 /// (R1.0h); here we just refuse to overwrite the service entry.
 ///
 /// Modalities are inferred from the flow's graph (D.18). A flow with an
 /// `stt` node on the trigger path accepts audio input; a `tts` node before
 /// the output path emits audio; a vision-capable node accepts image input.
 /// This makes alias inheritance (D.17) actually work for audio/image flows
-/// — without the inference an alias targeting an audio chat flow would be
+/// - without the inference an alias targeting an audio chat flow would be
 /// advertised as text-only and the resolver would reject audio requests.
 fn build_flow_entries(pool: &DbPool, taken_ids: &HashSet<String>) -> Result<Vec<CatalogEntry>> {
     let flows = repository::list_published_active_flows(pool)?;
@@ -456,7 +456,7 @@ fn build_flow_entries(pool: &DbPool, taken_ids: &HashSet<String>) -> Result<Vec<
         let (input_modalities, output_modalities) = infer_flow_modalities(&flow.flow_json);
 
         entries.push(CatalogEntry {
-            // Flow nie jest modelem i nie ma wlasnych poziomow rozumowania —
+            // Flow nie jest modelem i nie ma wlasnych poziomow rozumowania -
             // decyduje o nich model wewnatrz jego wezlow llm.
             reasoning_levels: Vec::new(),
             id: published_name.clone(),
@@ -522,7 +522,7 @@ pub(crate) const MODALITY_CONTRIBUTING_NODE_TYPES: &[&str] = &[
     "graph_extract",
 ];
 
-/// Node types that intentionally do not contribute modalities — they do
+/// Node types that intentionally do not contribute modalities - they do
 /// flow control, side-effects, or transform existing payloads in place.
 /// Together with `MODALITY_CONTRIBUTING_NODE_TYPES` this list must cover
 /// every type seeded into `flow_node_templates`; the snapshot test
@@ -550,7 +550,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "rag_plan",
     // Reports a BPMN activity's result; the payload passes through.
     "activity_result",
-    // Reactive entry: same passthrough modality role as `trigger` — it forwards
+    // Reactive entry: same passthrough modality role as `trigger` - it forwards
     // the seeded child-result envelope and declares no media constraint.
     "on_subagent_complete",
     "output",
@@ -563,7 +563,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "speaker_context",
     "persist_turn",
     // Harness control / sub-agent orchestration nodes (no media modality of
-    // their own — they steer the graph or run other flows / agents).
+    // their own - they steer the graph or run other flows / agents).
     "agent",
     // Bramki potoku Code Harness: decyduja, CZY tura leci dalej, i przepuszczaja
     // envelope bez zmiany nosnika.
@@ -582,7 +582,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "subflow",
     "tool_exec",
     // PARTIA 1 (flow-ingest RAG): czysto-rustowe węzły ingestu bez własnej
-    // modalności medialnej — klasyfikują/routują plik, ekstrahują tekst,
+    // modalności medialnej - klasyfikują/routują plik, ekstrahują tekst,
     // chunkują, scalają strony i zapisują wektory (transform/side-effect).
     "document_router",
     "text_extract",
@@ -593,7 +593,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     "document_merge",
     "store",
     // Batch-owe warianty gałęzi PDF: operują na liście stron jako JSON (nie
-    // pojedynczy obraz), więc nie deklarują medialnej modalności wejścia —
+    // pojedynczy obraz), więc nie deklarują medialnej modalności wejścia -
     // ograniczenie Image jest już w `pdf_rasterize`/single-image węzłach.
     "vision_parse_pages",
     "page_detect_pages",
@@ -601,7 +601,7 @@ pub(crate) const MODALITY_PASSTHROUGH_NODE_TYPES: &[&str] = &[
     // Per-platform switch: forwards the payload unchanged to the target_os port.
     "platform_switch",
     // Code Studio (§16.4): all four act on a repository worktree and a session,
-    // never on a media payload — they add context, gate on a human decision,
+    // never on a media payload - they add context, gate on a human decision,
     // run a command, or delegate a turn to an external CLI.
     "workspace_context",
     "patch_review",
@@ -669,7 +669,7 @@ fn infer_flow_modalities(flow_json: &str) -> (Vec<InputModality>, Vec<OutputModa
             }
             // PARTIA 2 (flow-ingest RAG): biorą obraz strony. vision_parse /
             // table_structure / ocr emitują tekst; page_detect / graphic_elements
-            // zwracają JSON regionów (brak medialnego outputu — deklarujemy tylko
+            // zwracają JSON regionów (brak medialnego outputu - deklarujemy tylko
             // ograniczenie wejścia Image).
             // document_parse: VLM page-image → structured markdown, same
             // shape as the other page-parsing nodes.
@@ -728,15 +728,15 @@ fn infer_flow_modalities(flow_json: &str) -> (Vec<InputModality>, Vec<OutputModa
 // -----------------------------------------------------------------------------
 
 /// Convert each active alias into an entry. Modalities follow the **primary
-/// target** (D.17 — never the intersection of primary + fallbacks), so an
+/// target** (D.17 - never the intersection of primary + fallbacks), so an
 /// alias keeps advertising its primary's full surface even when one of its
 /// fallbacks is simpler. A non-blocking diagnostic flags fallbacks that
-/// would not satisfy the primary's modalities — the resolver filters them
+/// would not satisfy the primary's modalities - the resolver filters them
 /// per-request.
 ///
 /// The `taken_ids` set carries names already claimed by service models or
 /// published flows. When an alias collides with such a name we drop the
-/// alias entry but keep the original — and **mark the original** with a
+/// alias entry but keep the original - and **mark the original** with a
 /// `RemoteShadowed` / `LocalOverride` diagnostic so an operator can see
 /// that two owners want the same id (D.19). This matters because callers
 /// reach `id` directly; without the diagnostic the GUI surfaces the entry
@@ -765,7 +765,7 @@ fn build_alias_entries(
         // warn the operator. We only have three diagnostic variants on the
         // wire (D.19); local-vs-local does not map cleanly to any, but
         // `RemoteShadowed` semantically says "this entry is hiding another
-        // owner of the same id" — formatting the `local_owner` field with
+        // owner of the same id" - formatting the `local_owner` field with
         // the alias name and target keeps the wire output honest about
         // what was hidden.
         if taken_ids.contains(&alias.alias) {
@@ -780,7 +780,7 @@ fn build_alias_entries(
         let fallback_targets = parse_fallback_targets(alias.fallback_targets.as_deref());
         let strategy = Strategy::from_db(alias.strategy.as_deref());
 
-        // Modalities + surfaces inherit from the primary target — looked up
+        // Modalities + surfaces inherit from the primary target - looked up
         // in the unified index that already merged service models and
         // published flows.
         let primary_caps = capabilities_index.get(&target).cloned().unwrap_or_default();
@@ -805,7 +805,7 @@ fn build_alias_entries(
             service_surfaces: primary_caps.surfaces,
             input_modalities: primary_caps.input,
             output_modalities: primary_caps.output,
-            // Alias dziedziczy poziomy po celu — to ten sam model, tylko pod inna
+            // Alias dziedziczy poziomy po celu - to ten sam model, tylko pod inna
             // nazwa; wlasnych zdolnosci nie ma.
             reasoning_levels: primary_caps.reasoning_levels,
             diagnostic,
@@ -846,12 +846,12 @@ fn fallback_diagnostic(
     let mut missing: HashSet<InputModality> = HashSet::new();
     for fallback in fallbacks {
         let Some(caps) = capabilities_index.get(fallback) else {
-            // Unknown fallback — could be a forward reference or a stale
+            // Unknown fallback - could be a forward reference or a stale
             // entry; resolve-time will fail loudly, no need to flag here.
             continue;
         };
         if caps.input.is_empty() {
-            // Unconstrained fallback — assume it matches.
+            // Unconstrained fallback - assume it matches.
             continue;
         }
         for required in primary_input {
@@ -910,7 +910,7 @@ mod tests {
     /// Multiple threads racing on `rebuild` must publish snapshots in build
     /// order. Without the rebuild lock the version counter alone wouldn't
     /// stop a slow build from overwriting a faster one with a higher
-    /// version number — that's exactly the regression this guards against.
+    /// version number - that's exactly the regression this guards against.
     #[test]
     fn concurrent_rebuilds_publish_in_build_order() {
         use std::sync::Arc as StdArc;
@@ -1183,7 +1183,7 @@ mod tests {
     /// happen to advertise model id "shared"), the entry-level fields
     /// must report the union (so `/v1/models` is honest about every
     /// modality the mesh can satisfy) AND every `ModelInstance` must
-    /// carry the originating service's modalities only — otherwise
+    /// carry the originating service's modalities only - otherwise
     /// dispatch could send audio to the text-only instance.
     #[test]
     fn multi_service_collision_unions_modalities_per_instance_differs() {
@@ -1444,7 +1444,7 @@ mod tests {
         let registry = MeshServicesRegistry::new();
         // `peer-node` represents a PEER offering this external service (a
         // remote node with its own provider integration, reached via
-        // MeshForward) — a real scenario the environment fence (ROADMAP Z12,
+        // MeshForward) - a real scenario the environment fence (ROADMAP Z12,
         // P2-7) must not reject just because this test never trust-paired
         // it. Stamp it same-environment (Prod, the ledger default) so the
         // instance is not silently dropped as "unknown environment".
@@ -1478,7 +1478,7 @@ mod tests {
     }
 
     /// End-to-end: wpis external openai zbudowany przez provider musi
-    /// rozwiazywac sie w resolverze dla surface=Chat output=[Text] —
+    /// rozwiazywac sie w resolverze dla surface=Chat output=[Text] -
     /// dokladnie ten zestaw wymagan, ktory wysyla `stream_chat`.
     #[test]
     fn external_openai_entry_resolves_for_chat_text_request() {
@@ -1488,7 +1488,7 @@ mod tests {
 
         let pool = fresh_db();
         let registry = MeshServicesRegistry::new();
-        // `peer-node` offers this external service via MeshForward — same
+        // `peer-node` offers this external service via MeshForward - same
         // reasoning as `unknown_engine_falls_back_to_category_surfaces_and_
         // modalities` above, must be trust-paired + same-environment so the
         // ROADMAP Z12 (P2-7) fence does not drop it as "unknown".

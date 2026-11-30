@@ -82,7 +82,7 @@ function close() {
   if (win && win.isConnected) win.remove();
 }
 
-// Ends the probe subscription and forgets the window — also when the window
+// Ends the probe subscription and forgets the window - also when the window
 // went without `close()` (Escape, the router clearing the screen).
 function release() {
   if (probeUnsub) { try { probeUnsub(); } catch (_) {} probeUnsub = null; }
@@ -228,10 +228,10 @@ function renderStep2() {
       <tr>
         <td><input type="checkbox" data-node-id="${escapeAttr(id)}" ${checked} class="cw-node-check"></td>
         <td><strong>${escapeHtml(n.hostname || id)}</strong>${n.isLocal ? ` <tf-chip status="accent">${escapeHtml(I18n.t('mesh.local'))}</tf-chip>` : ''}</td>
-        <td>${n.cpuCount || '—'}</td>
-        <td>${ramTotal ? formatMb(ramTotal) : '—'}</td>
-        <td>${gpus.length > 0 ? gpus.length : '—'}</td>
-        <td>${vramTotal > 0 ? formatMb(vramTotal) : '—'}</td>
+        <td>${n.cpuCount || '-'}</td>
+        <td>${ramTotal ? formatMb(ramTotal) : '-'}</td>
+        <td>${gpus.length > 0 ? gpus.length : '-'}</td>
+        <td>${vramTotal > 0 ? formatMb(vramTotal) : '-'}</td>
         <td>${statusChip}</td>
       </tr>
     `;
@@ -279,10 +279,10 @@ function renderProbeMatrix() {
   const headers = selected.map(n => `<th>${escapeHtml(n.hostname || n.nodeId)}</th>`).join('');
   const rows = selected.map((rowN, i) => {
     const cells = selected.map((colN, j) => {
-      if (i === j) return '<td class="cell-self">—</td>';
+      if (i === j) return '<td class="cell-self">-</td>';
       const res = findProbeBetween(rowN.nodeId, colN.nodeId);
       if (!res) {
-        return `<td class="cell-pending">${probeInProgress ? escapeHtml(I18n.t('clusters.probing')) : '—'}</td>`;
+        return `<td class="cell-pending">${probeInProgress ? escapeHtml(I18n.t('clusters.probing')) : '-'}</td>`;
       }
       if (!res.reachable) {
         return '<td class="cell-fail">✗</td>';
@@ -376,7 +376,7 @@ function bindStepInputs() {
         const id = e.target.dataset.nodeId;
         if (e.target.checked) selectedIds.add(id);
         else selectedIds.delete(id);
-        // Rerender krok 2 — zmienil sie licznik i matryca.
+        // Rerender krok 2 - zmienil sie licznik i matryca.
         refreshBody();
       });
     });

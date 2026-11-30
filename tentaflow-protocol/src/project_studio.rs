@@ -1,6 +1,6 @@
 // =============================================================================
 // File: project_studio.rs
-// Purpose: Binary CBOR protocol for Project Studio ("Projekty") — project
+// Purpose: Binary CBOR protocol for Project Studio ("Projekty") - project
 //          registry, members and creator grants, knowledge sources with chunked
 //          upload and ingest jobs, source files, KB search, overview/activity,
 //          per-user project chats, settings/tags, plus live ingest and chat
@@ -264,7 +264,7 @@ pub struct OverviewKpis {
     pub open_ingest_jobs: u32,
     pub my_chat_count: u32,
     // F2 counters appended with #[serde(default)] so frames produced by F1
-    // peers (which omit them) still decode — struct fields are append-only
+    // peers (which omit them) still decode - struct fields are append-only
     // on the wire, same as enum variants.
     #[serde(default)]
     pub cases_total: u32,
@@ -296,7 +296,7 @@ pub struct OverviewKpis {
     #[serde(default)]
     pub schedules_enabled: u32,
     /// Enabled schedules that cannot fire (environment not approved or the
-    /// failure breaker tripped) — the overview flags them before they silently
+    /// failure breaker tripped) - the overview flags them before they silently
     /// stop producing runs.
     #[serde(default)]
     pub schedules_blocked: u32,
@@ -463,7 +463,7 @@ pub struct TaskAttachmentUsageWire {
 }
 
 /// Manual test case row for lists. Cases with `review_state == "pending"`
-/// (agent output awaiting review) are excluded from every list/search —
+/// (agent output awaiting review) are excluded from every list/search -
 /// they surface only inside `GenerationGetResponse.pending_cases`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TestCaseInfo {
@@ -478,7 +478,7 @@ pub struct TestCaseInfo {
     pub status: String,
     /// Reason for the last status change (required on every downgrade).
     pub status_reason: String,
-    /// '' | 'pending' | 'accepted' — agent-generated cases start 'pending'.
+    /// '' | 'pending' | 'accepted' - agent-generated cases start 'pending'.
     pub review_state: String,
     /// 'user' | 'agent'.
     pub origin: String,
@@ -579,7 +579,7 @@ pub struct TestRunInfo {
     pub started_at: String,
     pub finished_at: Option<String>,
     // F3 fields appended with #[serde(default)] so frames produced by F2
-    // peers (which omit them) still decode — struct fields are append-only
+    // peers (which omit them) still decode - struct fields are append-only
     // on the wire, same as enum variants.
     #[serde(default)]
     pub environment_name: String,
@@ -804,7 +804,7 @@ pub struct GenerationRunInfo {
 }
 
 /// Personal notification row. Rows live in the central DB and every query is
-/// filtered by the authenticated caller — the wire never exposes another
+/// filtered by the authenticated caller - the wire never exposes another
 /// user's notifications.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NotificationWire {
@@ -821,7 +821,7 @@ pub struct NotificationWire {
 }
 
 /// Test environment (F3). `has_secret` only signals that an encrypted secret
-/// is stored — the secret itself NEVER travels on the wire after save (the
+/// is stored - the secret itself NEVER travels on the wire after save (the
 /// save request carries it input-only, reads return this flag instead).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EnvironmentInfo {
@@ -837,7 +837,7 @@ pub struct EnvironmentInfo {
     pub extra_headers_json: String,
     /// Extra hosts the sandboxed run may reach besides `base_url`'s host.
     pub host_allowlist: Vec<String>,
-    /// 'pending' | 'approved' | 'rejected' — private-address environments
+    /// 'pending' | 'approved' | 'rejected' - private-address environments
     /// start 'pending' and need an explicit admin decision (reverse of the
     /// public-web SSRF guard: LAN targets require a human in the loop).
     pub approval_status: String,
@@ -912,7 +912,7 @@ pub struct ArtifactRef {
 }
 
 /// One item of an automated run. Unlike manual `RunItemWire` there is no
-/// assignee/steps snapshot — the runner executes the case content directly
+/// assignee/steps snapshot - the runner executes the case content directly
 /// and reports duration, message and produced artifacts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TestRunItemAutoWire {
@@ -957,7 +957,7 @@ pub struct PerfTimelinePoint {
 }
 
 /// Scheduled run definition (F4). `next_run_at` and `next_runs_preview` are
-/// computed SERVER-side from `schedule_kind`/`schedule_expr`/`timezone` — the
+/// computed SERVER-side from `schedule_kind`/`schedule_expr`/`timezone` - the
 /// UI must never recompute them, otherwise the preview and the loop that
 /// actually fires would disagree around DST transitions. `auto_disabled`
 /// marks a schedule stopped by the failure breaker (resume is manual only).
@@ -1252,7 +1252,7 @@ pub enum ProjectStudioPayload {
         seq: u32,
         total_chunks: u32,
         /// Raw chunk bytes. `serde_bytes` forces a CBOR byte-string
-        /// (length-prefixed) — a bare `Vec<u8>` would encode as an
+        /// (length-prefixed) - a bare `Vec<u8>` would encode as an
         /// array-of-integers (~2x the size), unacceptable for file uploads.
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
@@ -1378,7 +1378,7 @@ pub enum ProjectStudioPayload {
         entries: Vec<ActivityEntry>,
         has_more: bool,
     },
-    // ---- Chat (C01) — always filtered to the caller's own chats ----
+    // ---- Chat (C01) - always filtered to the caller's own chats ----
     ChatsListRequest {
         project_id: String,
     },
@@ -1436,7 +1436,7 @@ pub enum ProjectStudioPayload {
         #[serde(default)]
         agents_json: Option<String>,
         /// Full replacement list of enabled modules. `None` leaves the current
-        /// set untouched, `Some` REPLACES it — a partial diff would make the
+        /// set untouched, `Some` REPLACES it - a partial diff would make the
         /// "turn a module off" case impossible to express.
         #[serde(default)]
         modules: Option<Vec<String>>,
@@ -1512,7 +1512,7 @@ pub enum ProjectStudioPayload {
     },
     // ---- F2: manual test cases (T01, T02) ----
     /// Cases with `review_state == 'pending'` are ALWAYS excluded
-    /// server-side — agent output surfaces only via GenerationGetResponse
+    /// server-side - agent output surfaces only via GenerationGetResponse
     /// until it passes review.
     CasesListRequest {
         project_id: String,
@@ -1614,7 +1614,7 @@ pub enum ProjectStudioPayload {
         created_by_name: String,
         created_at: String,
     },
-    /// Restore creates a NEW version carrying the old content — history is
+    /// Restore creates a NEW version carrying the old content - history is
     /// append-only, nothing is rewritten, running executions keep their
     /// pinned snapshots.
     CaseRestoreVersionRequest {
@@ -1652,7 +1652,7 @@ pub enum ProjectStudioPayload {
     },
     AttachmentGetResponse {
         /// Raw attachment bytes. `serde_bytes` forces a CBOR byte-string
-        /// (length-prefixed) — a bare `Vec<u8>` would encode as an
+        /// (length-prefixed) - a bare `Vec<u8>` would encode as an
         /// array-of-integers (~2x the size), unacceptable for downloads.
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
@@ -1830,7 +1830,7 @@ pub enum ProjectStudioPayload {
     RunDeleteResult {
         ok: bool,
     },
-    /// `item_id: None` claims the nearest pool item — a single atomic
+    /// `item_id: None` claims the nearest pool item - a single atomic
     /// UPDATE…RETURNING server-side, so two testers never claim the same
     /// item (no select-then-update race).
     RunItemClaimRequest {
@@ -1895,7 +1895,7 @@ pub enum ProjectStudioPayload {
         next_item: Option<RunItemWire>,
     },
     /// Cross-project: aggregates the caller's open run items over all active
-    /// projects with the tests module enabled — hence no `project_id`.
+    /// projects with the tests module enabled - hence no `project_id`.
     MyTestWorkRequest,
     MyTestWorkResponse {
         entries: Vec<MyWorkEntry>,
@@ -2137,7 +2137,7 @@ pub enum ProjectStudioPayload {
     GenerationDeleteResult {
         ok: bool,
     },
-    // ---- F2: notifications (G02) — central DB, always caller-scoped ----
+    // ---- F2: notifications (G02) - central DB, always caller-scoped ----
     NotificationsListRequest {
         #[serde(default)]
         only_unread: bool,
@@ -2161,7 +2161,7 @@ pub enum ProjectStudioPayload {
     // ---- F2: reports (T14) ----
     /// One generic report variant on purpose: later phases add report kinds
     /// ('runs_over_time' | 'suite_pass_rate' | 'tester_stats' |
-    /// 'source_coverage' | 'defects' in F2) without touching the wire —
+    /// 'source_coverage' | 'defects' in F2) without touching the wire -
     /// `rows_json` schema is per report.
     ReportQueryRequest {
         project_id: String,
@@ -2187,7 +2187,7 @@ pub enum ProjectStudioPayload {
         environments: Vec<EnvironmentInfo>,
     },
     /// `environment_id: None` = create. `secret` is INPUT-ONLY: `None` keeps
-    /// the stored secret, `Some("")` clears it, `Some(v)` replaces it — reads
+    /// the stored secret, `Some("")` clears it, `Some(v)` replaces it - reads
     /// only ever expose `has_secret`. A public `base_url` is auto-approved,
     /// a private/LAN one goes 'pending' until an admin decides; changing the
     /// address class resets the approval.
@@ -2311,7 +2311,7 @@ pub enum ProjectStudioPayload {
     },
     // ---- F3: try-run (T03 "Uruchom próbnie") ----
     /// Stream-initiating request (no plain response): the server executes the
-    /// case ephemerally — nothing is persisted as a run — and streams
+    /// case ephemerally - nothing is persisted as a run - and streams
     /// TryRunStreamChunk/End back on the same subscription. `try_id` is
     /// client-minted (like upload_id) so TryRunCancelRequest can address the
     /// execution without a response round-trip.
@@ -2365,7 +2365,7 @@ pub enum ProjectStudioPayload {
     },
     // ---- F3: run artifacts ----
     /// Artifact download by id (server clamps `max_bytes` to 32 MiB). No
-    /// signed URLs on purpose — the dashboard talks binary protocol only.
+    /// signed URLs on purpose - the dashboard talks binary protocol only.
     RunArtifactGetRequest {
         project_id: String,
         artifact_id: String,
@@ -2373,7 +2373,7 @@ pub enum ProjectStudioPayload {
     },
     RunArtifactGetResponse {
         /// Raw artifact bytes. `serde_bytes` forces a CBOR byte-string
-        /// (length-prefixed) — a bare `Vec<u8>` would encode as an
+        /// (length-prefixed) - a bare `Vec<u8>` would encode as an
         /// array-of-integers (~2x the size), unacceptable for downloads.
         #[serde(with = "serde_bytes")]
         bytes: Vec<u8>,
@@ -2429,7 +2429,7 @@ pub enum ProjectStudioPayload {
     },
     // ---- F3: code assist (T03, tf-code-editor) ----
     /// Stream-initiating request routed through the project's
-    /// `generator_<kind>` agent (AiGateway audit + RAG context) — never a raw
+    /// `generator_<kind>` agent (AiGateway audit + RAG context) - never a raw
     /// chat completion. Tokens stream via CodeAssistStreamChunk; the final
     /// proposal arrives whole in CodeAssistStreamEnd for the diff view.
     CodeAssistRequest {
@@ -2460,7 +2460,7 @@ pub enum ProjectStudioPayload {
         schedules: Vec<ScheduleInfo>,
         server_timezone: String,
     },
-    /// `schedule_id: None` = create. Carries the COMPLETE definition — every
+    /// `schedule_id: None` = create. Carries the COMPLETE definition - every
     /// omitted field is a real clear, so the toggle in the list row must not
     /// reuse this variant (see ScheduleSetEnabledRequest).
     ScheduleSaveRequest {
@@ -2563,7 +2563,7 @@ pub enum ProjectStudioPayload {
         members_mapped: u32,
         members_skipped: u32,
     },
-    /// ML projects the caller OWNS and that are not linked yet — attaching
+    /// ML projects the caller OWNS and that are not linked yet - attaching
     /// requires ownership, since the sync writes through owner-only calls.
     MlProjectCandidatesRequest {
         project_id: String,
@@ -2637,7 +2637,7 @@ pub enum ProjectStudioPayload {
         include_runs: bool,
         include_vectors: bool,
         /// Copies display names into the archive so historical authorship
-        /// stays readable on the target node (personal data — audited).
+        /// stays readable on the target node (personal data - audited).
         include_user_names: bool,
         #[serde(default)]
         scope: ProjectTreeScope,
@@ -2650,7 +2650,7 @@ pub enum ProjectStudioPayload {
         job_id: String,
     },
     /// Polling this is the source of truth; ArchiveStream is only a live view.
-    /// `signed_url` is populated once the archive is complete — the archive is
+    /// `signed_url` is populated once the archive is complete - the archive is
     /// downloaded over HTTP (signed URL) rather than the binary protocol
     /// because it can reach tens of gigabytes.
     ProjectExportStatusResponse {
@@ -2679,7 +2679,7 @@ pub enum ProjectStudioPayload {
     ProjectImportUploadChunkResponse {
         complete: bool,
     },
-    /// Reads ONLY the manifest of an uploaded archive — nothing is unpacked
+    /// Reads ONLY the manifest of an uploaded archive - nothing is unpacked
     /// before the user confirms.
     ProjectImportPreviewRequest {
         upload_id: String,
@@ -2727,7 +2727,7 @@ pub enum ProjectStudioPayload {
         vectors_imported: bool,
     },
     /// Live progress of an export or import job (job owner only). Stream
-    /// initiating request — no plain response.
+    /// initiating request - no plain response.
     ArchiveStreamRequest {
         job_id: String,
     },
@@ -3004,7 +3004,7 @@ mod tests {
             "ProjectsListRequest wire drift"
         );
 
-        // MessageBody::ProjectStudioBody(ProjectsListRequest) — outer body tag + variant tag.
+        // MessageBody::ProjectStudioBody(ProjectsListRequest) - outer body tag + variant tag.
         let body = MessageBody::ProjectStudioBody(list);
         let bytes = crate::cbor::encode(&body).expect("encode");
         assert_eq!(
@@ -3015,7 +3015,7 @@ mod tests {
             "MessageBody::ProjectStudioBody wire drift"
         );
 
-        // ProjectStudioPayload::IngestStreamChunk — full field set (order/names).
+        // ProjectStudioPayload::IngestStreamChunk - full field set (order/names).
         let chunk = ProjectStudioPayload::IngestStreamChunk {
             job_id: "j1".to_string(),
             kind: "log".to_string(),
@@ -3033,7 +3033,7 @@ mod tests {
             "IngestStreamChunk wire drift"
         );
 
-        // SourcesListResponse with one SourceInfo carrying Some(IngestJobWire) —
+        // SourcesListResponse with one SourceInfo carrying Some(IngestJobWire) -
         // pins the nested job on the wire.
         let sources = ProjectStudioPayload::SourcesListResponse {
             sources: vec![SourceInfo {
@@ -3071,7 +3071,7 @@ mod tests {
             "SourcesListResponse wire drift"
         );
 
-        // F2: CasesListRequest — pins the first appended F2 variant (name +
+        // F2: CasesListRequest - pins the first appended F2 variant (name +
         // full field set with defaulted filters).
         let cases = ProjectStudioPayload::CasesListRequest {
             project_id: "p1".to_string(),
@@ -3093,7 +3093,7 @@ mod tests {
             "CasesListRequest wire drift"
         );
 
-        // F2: RunItemClaimRequest with item_id: None — pins the Option
+        // F2: RunItemClaimRequest with item_id: None - pins the Option
         // encoding (CBOR null) for the pool-claim path.
         let claim = ProjectStudioPayload::RunItemClaimRequest {
             project_id: "p1".to_string(),
@@ -3109,7 +3109,7 @@ mod tests {
             "RunItemClaimRequest wire drift"
         );
 
-        // F3: EnvironmentsListRequest — pins the first appended F3 variant.
+        // F3: EnvironmentsListRequest - pins the first appended F3 variant.
         let envs = ProjectStudioPayload::EnvironmentsListRequest {
             project_id: "p1".to_string(),
         };
@@ -3122,7 +3122,7 @@ mod tests {
             "EnvironmentsListRequest wire drift"
         );
 
-        // F3: RunStartAutoRequest — full field set (XOR case selectors with
+        // F3: RunStartAutoRequest - full field set (XOR case selectors with
         // defaults, environment + optional runner + perf profile).
         let auto = ProjectStudioPayload::RunStartAutoRequest {
             project_id: "p1".to_string(),
@@ -3143,7 +3143,7 @@ mod tests {
             "RunStartAutoRequest wire drift"
         );
 
-        // F3: TryRunStreamChunk — pins the try-run live-log chunk shape.
+        // F3: TryRunStreamChunk - pins the try-run live-log chunk shape.
         let try_chunk = ProjectStudioPayload::TryRunStreamChunk {
             try_id: "t1".to_string(),
             kind: "log".to_string(),
@@ -3160,7 +3160,7 @@ mod tests {
             "TryRunStreamChunk wire drift"
         );
 
-        // F3: RunArtifactGetRequest — pins the binary artifact download path.
+        // F3: RunArtifactGetRequest - pins the binary artifact download path.
         let art = ProjectStudioPayload::RunArtifactGetRequest {
             project_id: "p1".to_string(),
             artifact_id: "a1".to_string(),
@@ -3175,7 +3175,7 @@ mod tests {
             "RunArtifactGetRequest wire drift"
         );
 
-        // F4: ScheduleSaveRequest — pins the first appended F4 variant with
+        // F4: ScheduleSaveRequest - pins the first appended F4 variant with
         // its complete field set (the toggle path must NOT reuse it).
         let sched = ProjectStudioPayload::ScheduleSaveRequest {
             project_id: "p1".to_string(),
@@ -3204,7 +3204,7 @@ mod tests {
         );
 
         // F4: MlLinksListResponse with a full MlLinkInfo (nested role map and
-        // Some(summary)) — pins the ML link payload end to end.
+        // Some(summary)) - pins the ML link payload end to end.
         let links = ProjectStudioPayload::MlLinksListResponse {
             links: vec![MlLinkInfo {
                 link_id: "l1".to_string(),
@@ -3251,7 +3251,7 @@ mod tests {
             "MlLinksListResponse wire drift"
         );
 
-        // F4: TaskStatusSetRequest — the kanban move must stay a three-field
+        // F4: TaskStatusSetRequest - the kanban move must stay a three-field
         // status-only write.
         let move_task = ProjectStudioPayload::TaskStatusSetRequest {
             project_id: "p1".to_string(),
@@ -3265,7 +3265,7 @@ mod tests {
             "TaskStatusSetRequest wire drift"
         );
 
-        // F4: ProjectImportUploadChunkRequest — `bytes` MUST land as a CBOR
+        // F4: ProjectImportUploadChunkRequest - `bytes` MUST land as a CBOR
         // byte string (0x43 = 3-byte string), never an integer array.
         let chunk = ProjectStudioPayload::ProjectImportUploadChunkRequest {
             upload_id: "up1".to_string(),

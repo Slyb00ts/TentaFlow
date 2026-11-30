@@ -1,5 +1,5 @@
 // =============================================================================
-// File: occupancy.rs — the persistent occupancy model of a shared scene.
+// File: occupancy.rs - the persistent occupancy model of a shared scene.
 // Purpose: the geometry of a map that OUTLIVES the session that built it
 // (docs/SHARED_MAP_PLAN.md §3). Replaces `voxel_map.rs`, whose semantics are
 // "the set of cells last seen", i.e. a live view: it cannot say that a wall is
@@ -8,14 +8,14 @@
 //
 // Cells hold log-odds (OctoMap's model), so an observation is evidence rather
 // than a fact, and a cell only becomes VISIBLE after repeated, time-spread
-// evidence — that alone is what keeps a person walking through a room out of
+// evidence - that alone is what keeps a person walking through a room out of
 // the map, with no detector involved (§4 layer 1).
 //
 // Removal is deliberately harder than addition: one bad depth ray must never
 // delete a wall, so a cell is removed only after several free-space observations
 // from viewpoints that are actually apart. The evidence for that lives in a side
 // table keyed by the few cells currently losing confidence, not as a per-cell
-// field — the whole grid is millions of cells and only a handful are ever in
+// field - the whole grid is millions of cells and only a handful are ever in
 // that state.
 // =============================================================================
 
@@ -32,7 +32,7 @@ const BLOCK_CELLS: usize = (BLOCK_EDGE * BLOCK_EDGE * BLOCK_EDGE) as usize;
 const BLOCKS_PER_CHUNK: usize =
     (CHUNK_EDGE_BLOCKS * CHUNK_EDGE_BLOCKS * CHUNK_EDGE_BLOCKS) as usize;
 
-/// Log-odds are stored as `i8` at 1/32 of a unit, which covers ±3.97 — wider
+/// Log-odds are stored as `i8` at 1/32 of a unit, which covers ±3.97 - wider
 /// than the clamp below, so the clamp is what bounds confidence, not the type.
 const LOG_ODDS_SCALE: f32 = 32.0;
 
@@ -62,7 +62,7 @@ pub const REMOVAL_BASELINE_M: f32 = 0.3;
 pub mod flags {
     /// The cell passed the persistence gate and is part of the visible map.
     pub const STABLE: u8 = 0b0000_0001;
-    /// Inside a dynamic-object volume when observed (§4) — fades faster.
+    /// Inside a dynamic-object volume when observed (§4) - fades faster.
     pub const DYNAMIC_SUSPECT: u8 = 0b0000_0010;
     /// Confidence fell below the free threshold; it leaves the map at the next
     /// compaction. Kept as a flag so the delta stream can report the removal
@@ -131,7 +131,7 @@ impl FrameDelta {
     }
 }
 
-/// The COMPLETE state of one cell — every per-cell field the grid holds.
+/// The COMPLETE state of one cell - every per-cell field the grid holds.
 ///
 /// Both on-disk artifacts carry exactly this: a `.tfmc` snapshot stores one per
 /// materialized cell, and a WAL record stores one per cell the frame changed.
@@ -176,7 +176,7 @@ impl Block {
 }
 
 /// A chunk of the map: 8³ blocks, allocated lazily. Free and unknown space is
-/// never materialized — a room is mostly nothing, and storing that nothing is
+/// never materialized - a room is mostly nothing, and storing that nothing is
 /// what makes naive voxel maps unaffordable.
 #[derive(Debug, Clone, Default)]
 pub struct Chunk {
@@ -188,7 +188,7 @@ pub struct Chunk {
 }
 
 impl Chunk {
-    /// Number of cells that ever held a hit — the materialized count, which is
+    /// Number of cells that ever held a hit - the materialized count, which is
     /// what the on-disk size follows. A cell whose log-odds happen to have
     /// drifted back through zero still counts: it has a hit history, so it has
     /// a row, and the grid's own cap accounting uses the same test.
@@ -203,7 +203,7 @@ impl Chunk {
             .sum()
     }
 
-    /// Every materialized cell, ordered by index — exactly the rows a `.tfmc`
+    /// Every materialized cell, ordered by index - exactly the rows a `.tfmc`
     /// snapshot holds. "Materialized" means "ever held a hit": free and unknown
     /// space has no row on disk (§3.1), which is what keeps a mostly-empty room
     /// from costing 128³ cells.
@@ -345,7 +345,7 @@ impl OccupancyGrid {
         keys
     }
 
-    /// Chunks with changes not yet in a snapshot — the set a compaction must
+    /// Chunks with changes not yet in a snapshot - the set a compaction must
     /// write before the WAL may be truncated.
     pub fn dirty_chunk_keys(&self) -> Vec<ChunkKey> {
         let mut keys: Vec<ChunkKey> =
@@ -357,7 +357,7 @@ impl OccupancyGrid {
     /// Installs a chunk exactly as it was persisted, replacing whatever was
     /// there. Only `chunk_io` calls this, when opening a scene: it performs no
     /// evidence accounting because the stored bytes ARE the accounting, and the
-    /// chunk is clean — its state is already on disk.
+    /// chunk is clean - its state is already on disk.
     pub fn restore_chunk(&mut self, key: ChunkKey, revision: u64, cells: &[PersistedCell]) {
         if let Some(old) = self.chunks.remove(&key) {
             self.materialized = self.materialized.saturating_sub(old.materialized_cells());
@@ -494,7 +494,7 @@ impl OccupancyGrid {
     /// Adopts one cell of a provisional submap (a session that started outside
     /// the known map) once that session has been placed.
     ///
-    /// The evidence comes along — hits and confidence add up — but the age
+    /// The evidence comes along - hits and confidence add up - but the age
     /// restarts here: the submap's revisions count another clock. A cell that
     /// was VISIBLE in the submap stays visible: it already passed the
     /// persistence gate in the submap's own time, and the robot that saw it is
@@ -644,7 +644,7 @@ impl OccupancyGrid {
         let block = chunk.blocks.get_mut(&block_idx)?;
         if block.last_seen_rev[i] as u64 == stamp.revision {
             // The same frame that saw a surface here cannot also report the
-            // space as free — that is the ray passing its own endpoint.
+            // space as free - that is the ray passing its own endpoint.
             return None;
         }
         let was_stable = block.flags[i] & flags::STABLE != 0;
@@ -853,7 +853,7 @@ mod tests {
         // Same frame again: not a second observation.
         assert!(g.hit(s0, cell, false).is_none());
 
-        let s1 = g.begin_frame(50_000); // 50 ms later — too close to count
+        let s1 = g.begin_frame(50_000); // 50 ms later - too close to count
         assert!(g.hit(s1, cell, false).is_none());
         assert!(!g.is_stable(cell));
 
@@ -872,7 +872,7 @@ mod tests {
         let mut time = 0;
         for step in 0..8 {
             let stamp = g.begin_frame(time);
-            // One cell per step — the body is somewhere else each frame.
+            // One cell per step - the body is somewhere else each frame.
             g.hit(stamp, [step, 0, 0], false);
             time += 250_000;
         }
@@ -895,7 +895,7 @@ mod tests {
         }
         assert!(g.is_stable(cell));
 
-        // Enough misses to drive the confidence below the free threshold — but
+        // Enough misses to drive the confidence below the free threshold - but
         // all from ONE spot, which is one witness however often it repeats.
         let origin = [0.0, 0.0, 0.0];
         for _ in 0..12 {
@@ -1047,7 +1047,7 @@ mod tests {
         assert!(!g.is_stable(gone));
     }
 
-    /// A scene at its cap refuses new geometry and says how much it refused —
+    /// A scene at its cap refuses new geometry and says how much it refused -
     /// it never evicts, because forgetting the room you started in is worse
     /// than not growing.
     #[test]

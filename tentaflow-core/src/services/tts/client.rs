@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: services/tts/client.rs
-// Opis: HTTP client dla TTS API — wysyla tekst do backendu TTS (np. OpenAI TTS)
+// Opis: HTTP client dla TTS API - wysyla tekst do backendu TTS (np. OpenAI TTS)
 //       i zwraca audio bytes gotowe do streaming do klienta.
 // =============================================================================
 
@@ -71,7 +71,7 @@ impl TTSClient {
         } else if let Some(ref env_var) = config.api_key_env {
             std::env::var(env_var).map_err(|_| CoreError::ConfigError {
                 message: format!(
-                    "Zmienna srodowiskowa '{}' nie jest ustawiona (TTS API key)",
+                    "Zmienna środowiskowa '{}' nie jest ustawiona (TTS API key)",
                     env_var
                 ),
                 source: anyhow::anyhow!("Missing TTS API key env var"),
@@ -91,7 +91,7 @@ impl TTSClient {
             .pool_max_idle_per_host(2)
             .build()
             .map_err(|e| CoreError::InternalError {
-                message: "Nie mozna utworzyc TTS HTTP client".to_string(),
+                message: "Nie można utworzyć TTS HTTP client".to_string(),
                 source: Some(e.into()),
             })?;
 
@@ -130,7 +130,7 @@ impl TTSClient {
     ) -> Result<Vec<u8>> {
         if text.trim().is_empty() {
             return Err(CoreError::InvalidRequest {
-                message: "Tekst do syntezy mowy nie moze byc pusty".to_string(),
+                message: "Tekst do syntezy mowy nie może być pusty".to_string(),
                 details: None,
             }
             .into());
@@ -190,7 +190,7 @@ impl TTSClient {
                 return Err(CoreError::BackendError {
                     backend_url: self.config.url.clone(),
                     message: format!(
-                        "Odpowiedz TTS przekracza limit rozmiaru: {} bajtow (max {} bajtow)",
+                        "Odpowiedź TTS przekracza limit rozmiaru: {} bajtów (max {} bajtów)",
                         content_length, MAX_RESPONSE_SIZE
                     ),
                     source: None,
@@ -205,7 +205,7 @@ impl TTSClient {
             .await
             .map_err(|e| CoreError::BackendError {
                 backend_url: self.config.url.clone(),
-                message: format!("Nie mozna przeczytac audio bytes: {}", e),
+                message: format!("Nie można przeczytać audio bytes: {}", e),
                 source: Some(e.into()),
             })?;
 
@@ -227,13 +227,13 @@ impl TTSClient {
             }
         } else if err.is_connect() || err.is_request() {
             CoreError::NetworkError {
-                message: format!("Blad polaczenia z TTS backend: {}", self.config.url),
+                message: format!("Błąd połączenia z TTS backend: {}", self.config.url),
                 source: err.into(),
             }
         } else {
             CoreError::BackendError {
                 backend_url: self.config.url.clone(),
-                message: format!("Blad reqwest (TTS): {}", err),
+                message: format!("Błąd reqwest (TTS): {}", err),
                 source: Some(err.into()),
             }
         }

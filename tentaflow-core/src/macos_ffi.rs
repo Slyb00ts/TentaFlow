@@ -83,7 +83,7 @@ fn replace_metallib(src: &Path, target: &Path) -> std::io::Result<()> {
     std::fs::rename(&staged, target)
 }
 
-/// Wariant dla KokoroBridge — zrodlo metallibu w `KokoroBridge/.build/...`.
+/// Wariant dla KokoroBridge - zrodlo metallibu w `KokoroBridge/.build/...`.
 /// Kopiuje `default.metallib` jako `{dylib_dir}/mlx.metallib` (Cmlx fallback path 1).
 pub fn ensure_kokoro_metallib_next_to(dylib: &Path) {
     let dir = match dylib.parent() {

@@ -1,10 +1,10 @@
 // =============================================================================
-// File: bus/replication/frames.rs — M2 replication wire frames + codec
+// File: bus/replication/frames.rs - M2 replication wire frames + codec
 // =============================================================================
 //
 // PLAN-M2 §1b: frozen wave-0 contract. Agents RL (`leader.rs`) and RF
 // (`follower.rs`) both build against this module read-only starting wave 1
-// — nothing here should need to change shape once they land; if it does,
+// - nothing here should need to change shape once they land; if it does,
 // that is a coordinator-only edit (PLAN-M2 §2).
 //
 // Wire shape, uniform across every frame kind:
@@ -14,11 +14,11 @@
 // `raw` carries the actual batch bytes for `ReplFrame::Batch` ONLY (the
 // follower's `Partition::append_replicated` wants the exact bytes the
 // leader's `PartitionReader::fetch_from_offset` returned, zero
-// re-serialization — PLAN-M2 §1a); every other kind always writes
+// re-serialization - PLAN-M2 §1a); every other kind always writes
 // `raw_len = 0` and no raw bytes. Keeping the trailing `[u32 raw_len][raw]`
 // present (even if empty) on every frame, rather than only on `Batch`,
 // means `read_frame`/`write_frame` never need a kind-dependent branch for
-// how many sections to read — only for what to do with them.
+// how many sections to read - only for what to do with them.
 //
 // CBOR (not the crate's `minicbor`) because this framing is deliberately
 // modeled on `sync/baseline_transport.rs`'s len-prefixed `ciborium` frames
@@ -36,7 +36,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 /// Upper bound on one frame's total wire size (kind byte + both
 /// length-prefixed sections). PLAN-M2 §1b's own number: generous for a
 /// control frame (Hello/Ack/Heartbeat/…, all well under 1 KiB even with
-/// long node ids), and large enough for one `Batch` frame's raw bytes —
+/// long node ids), and large enough for one `Batch` frame's raw bytes -
 /// `batch_max_bytes` (PLAN §5.3.1 default 1 MiB) plus CBOR/index overhead
 /// never comes close.
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -92,7 +92,7 @@ pub const LOCAL_BUS_FEATURES: u32 = BUS_FEATURES_FORWARDING;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplHello {
     /// plan-app-platform §1.6: which TentaBus instance this Hello belongs
-    /// to — the leading identity component now that one mesh node can run
+    /// to - the leading identity component now that one mesh node can run
     /// several instances sharing the single `ALPN_BUS` accept slot
     /// (`replication::router`). `#[serde(default)]` keeps a frame from a
     /// peer built before this field existed decodable (empty string), but
@@ -179,7 +179,7 @@ pub enum ReplReject {
     Detached,
     /// plan-app-platform §1.6: `ReplHello.instance_id`/`ReplLeoQuery.
     /// instance_id` named no instance this node has registered with the
-    /// demux (`replication::router`) — either empty (a pre-§1.6 peer, or a
+    /// demux (`replication::router`) - either empty (a pre-§1.6 peer, or a
     /// frame that skipped the trust boundary) or a shape-valid id for an
     /// instance that is not installed/enabled/running on this node.
     UnknownInstance,
@@ -188,7 +188,7 @@ pub enum ReplReject {
     /// claim and must neither fence nor be followed.
     LeaderIdentityMismatch,
     /// The `Hello`'s epoch is more than `MAX_HELLO_EPOCH_LEAD` past this
-    /// node's ledger row for the partition — a term nobody admitted yet.
+    /// node's ledger row for the partition - a term nobody admitted yet.
     /// `ledger_epoch` is that row's epoch; the leader retries on its normal
     /// backoff and is accepted once the follower's ledger catches up.
     EpochAheadOfLedger {
@@ -216,12 +216,12 @@ pub enum ReplReject {
     ///
     /// WHY this exists at all: `UnknownInstance` above was itself added by
     /// §1.6, and a peer predating it decodes that reason as a
-    /// `ReplCodecError::Decode` — the whole `HelloAck` is thrown away and
+    /// `ReplCodecError::Decode` - the whole `HelloAck` is thrown away and
     /// the leader retries against a follower that already gave a final
     /// answer, instead of reporting a clean rejection. Every future reason
     /// would repeat that; this variant ends the pattern once.
     ///
-    /// Never constructed by this build's own reject paths — only by the
+    /// Never constructed by this build's own reject paths - only by the
     /// `Deserialize` impl below. `Unknown` compares unequal to every named
     /// variant, so an existing `matches!`/`==` check against a specific
     /// reason keeps its exact meaning.
@@ -238,7 +238,7 @@ impl<'de> Deserialize<'de> for ReplReject {
     /// internally or adjacently tagged enum, and this one rides the wire
     /// externally tagged (changing that would change the wire shape a
     /// deployed peer already writes). A hand-written `EnumAccess` walk
-    /// cannot either — `ciborium` writes a unit variant as a bare text
+    /// cannot either - `ciborium` writes a unit variant as a bare text
     /// string and a data-carrying one as a one-entry map, and
     /// `VariantAccess` gives no way to learn which shape is on the wire
     /// before deciding whether a payload still has to be consumed;
@@ -247,7 +247,7 @@ impl<'de> Deserialize<'de> for ReplReject {
     ///
     /// CBOR is self-describing, so pulling the variant's whole subtree
     /// into a `Value` first sidesteps both problems. That does pin this
-    /// impl to `ciborium` specifically — which the module header already
+    /// impl to `ciborium` specifically - which the module header already
     /// pins the entire frame codec to, so it is an explicit dependency
     /// here rather than a new one.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -349,7 +349,7 @@ impl<'de> Deserialize<'de> for ReplReject {
     }
 }
 
-/// CBOR-encoded metadata half of a `ReplFrame::Batch` — the raw batch
+/// CBOR-encoded metadata half of a `ReplFrame::Batch` - the raw batch
 /// bytes ride alongside in the frame's `raw` section, untouched (PLAN-M2
 /// §1a: `append_replicated` does not re-serialize).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,13 +363,13 @@ pub struct ReplBatchHeader {
     /// engine's on-disk batch header carries no `producer_id` field and
     /// changing that would break M1 on-disk compatibility.
     pub producer: Option<ReplProducerMark>,
-    /// The leader's `Partition::committed_offset` — the offset below which
+    /// The leader's `Partition::committed_offset` - the offset below which
     /// every record is on a majority of the replica set. Appended: `None`
     /// from a leader that predates it.
     #[serde(default)]
     pub committed: Option<u64>,
     /// The epoch this batch was first written in (`Partition::epoch_at` on
-    /// the leader) — distinct from `leader_epoch`, the sender's term, which
+    /// the leader) - distinct from `leader_epoch`, the sender's term, which
     /// only fences. A leader re-elected in a new term re-feeds records of
     /// the old one; the follower must record them as old-term records, or a
     /// short copy of the old term outranks a full one. Appended: `None`
@@ -378,7 +378,7 @@ pub struct ReplBatchHeader {
     #[serde(default)]
     pub record_epoch: Option<u32>,
     /// Reserved for layer-2 dedup (mmap `idempotency_key`, PLAN-M2 §4.1
-    /// A7) — always empty until CEL is wired in M3a. Kept in the frame
+    /// A7) - always empty until CEL is wired in M3a. Kept in the frame
     /// shape now so wiring it later does not change this wave's frozen
     /// contract.
     pub dedup_keys: Vec<[u8; 16]>,
@@ -390,7 +390,7 @@ pub struct ReplProducerMark {
     pub epoch: u32,
     pub base_offset: u64,
     /// M2 wave 2 (agent G): the producer's own idempotency sequence counter
-    /// at the start of this batch — distinct from `base_offset` (the
+    /// at the start of this batch - distinct from `base_offset` (the
     /// PARTITION offset the leader assigned this batch). Fixes the
     /// documented gap `follower.rs`'s `Batch` handling used to carry (this
     /// module's own doc, wave 1): before this field existed, a follower had
@@ -398,7 +398,7 @@ pub struct ReplProducerMark {
     /// which only happened to be correct for a producer's very first batch
     /// after a fresh partition. `#[serde(default)]` (= `0`) so a peer still
     /// running a wave-1 build (no `base_seq` on the wire at all) decodes
-    /// cleanly instead of failing the frame outright — `0` is the same
+    /// cleanly instead of failing the frame outright - `0` is the same
     /// imprecise-but-safe value `base_offset`-keying used to produce for a
     /// producer's very first batch, so this is a graceful downgrade, not a
     /// new failure mode.
@@ -430,7 +430,7 @@ pub struct ReplAck {
 }
 
 /// Leader -> follower keep-alive in the absence of real traffic (PLAN-M2
-/// §1b, every 500 ms) — also the follower's `leader_lease_ms` watchdog
+/// §1b, every 500 ms) - also the follower's `leader_lease_ms` watchdog
 /// input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplHeartbeat {
@@ -480,7 +480,7 @@ pub struct ReplTruncate {
 /// (it only ever talks to the leader).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReplLeoQuery {
-    /// See `ReplHello::instance_id`'s doc — same trust boundary, same
+    /// See `ReplHello::instance_id`'s doc - same trust boundary, same
     /// `#[serde(default)]` decode-then-reject contract. `ReplLeoReply` has
     /// no `reject` field to name the reason on, so an unknown instance here
     /// answers zeros (the same advisory "resolve the candidate's deadline"
@@ -495,7 +495,7 @@ pub struct ReplLeoQuery {
     /// (`election::epoch_for`). A replier with no live leader to defer to
     /// promises it: it raises its partition's recognized epoch to it
     /// (`Partition::set_leader_epoch`, durable), and from then on refuses
-    /// every leader of an earlier term — Raft's vote. Without it a leader of
+    /// every leader of an earlier term - Raft's vote. Without it a leader of
     /// a lower term could still commit through a replica after that replica
     /// told a higher-term candidate what its log held, and the candidate,
     /// elected on that stale answer, would then have to cut records a
@@ -529,17 +529,17 @@ pub struct ReplLeoQuery {
 }
 
 /// Everything after `in_isr` is appended. A peer on an older build omits it
-/// and is judged by what the old fields say — offsets, `hw` — so the
+/// and is judged by what the old fields say - offsets, `hw` - so the
 /// guarantees those fields add (log-epoch ranking, committed-offset bounds,
 /// deferral to a live leader) hold only once every node of the cluster runs
 /// a build that sends them. The same holds for `ReplHelloAck`'s
-/// `follower_log_epoch`/`follower_committed` — a follower that sends no log
+/// `follower_log_epoch`/`follower_committed` - a follower that sends no log
 /// epoch is taken to share the leader's, so its log is reconciled by offsets
-/// alone and an old-term tail below the leader's `leo` goes unnoticed — and
+/// alone and an old-term tail below the leader's `leo` goes unnoticed - and
 /// for `ReplBatchHeader::committed`/`record_epoch` and
 /// `ReplHeartbeat::committed`: a leader on an older build sends no
 /// `record_epoch`, so the follower records every batch in the stream's term
-/// (its `leader_epoch`) — an old-term record it re-feeds after a re-election
+/// (its `leader_epoch`) - an old-term record it re-feeds after a re-election
 /// is then recorded as a record of the new term, and a short copy of the old
 /// term can outrank a full one. A `record_epoch` that is sent is checked
 /// against the stream's term (`BusError::RecordEpochAhead`); the protocol
@@ -554,7 +554,7 @@ pub struct ReplLeoReply {
     /// The leader epoch the replying node's log was last written under
     /// (`election::LogPosition::epoch`). Appended: a peer that predates it
     /// sends none, and the candidate falls back to `leader_epoch`, which is
-    /// never below it — an unknown log ranks as recent, never as stale.
+    /// never below it - an unknown log ranks as recent, never as stale.
     #[serde(default)]
     pub log_epoch: Option<u32>,
     /// Whether the replying node currently leads the partition. Appended;
@@ -574,14 +574,14 @@ pub struct ReplLeoReply {
     #[serde(default)]
     pub committed: Option<u64>,
     /// The replying node follows a leader right now: a live stream whose
-    /// lease has not run out. A candidate that hears it defers — the leader
+    /// lease has not run out. A candidate that hears it defers - the leader
     /// is alive, only not (yet) reaching the candidate. Appended; `false`
     /// from a peer that predates it.
     #[serde(default)]
     pub leader_alive: bool,
     /// The newest term the replier promised. Asked for a promise
     /// (`ReplLeoQuery::candidate_epoch`), the epoch its partition recognizes
-    /// afterwards — the candidate's when it promised it, higher when it had
+    /// afterwards - the candidate's when it promised it, higher when it had
     /// already promised a newer candidacy. A candidate hearing a higher one
     /// stands down and next stands above it
     /// (`election::AbandonReason::NewerTerm`). Appended: `None` from a peer
@@ -591,7 +591,7 @@ pub struct ReplLeoReply {
     /// The replier understands `ReplLeoQuery::candidate_epoch`: asked for a
     /// promise, it either made one (`promised_epoch`) or its answer must not
     /// count toward a vote. Always `true` from this build; `false` from a
-    /// peer that predates promises, whose answer a vote still counts — see
+    /// peer that predates promises, whose answer a vote still counts - see
     /// the CHANGELOG upgrade note.
     #[serde(default)]
     pub promises: bool,
@@ -632,7 +632,7 @@ pub struct ReplOffsets {
     pub leader_epoch: u32,
     /// `(group, partition, offset, attempts)`.
     pub commits: Vec<(String, u32, u64, u32)>,
-    /// `(partition, offset)` — `dlq_discarded` entries (PLAN-M2 §0 K-M2-5).
+    /// `(partition, offset)` - `dlq_discarded` entries (PLAN-M2 §0 K-M2-5).
     pub discarded: Vec<(u32, u64)>,
     /// The consumer-group rows of this stream's topic, so a replica lists
     /// them and a promoted one keeps a pause. Appended: empty from a leader
@@ -883,7 +883,7 @@ pub struct TransferForwardReply {
 
 /// One frame on a replication stream (PLAN-M2 §1b). `Batch` is the only
 /// variant whose payload spans both wire sections: `header` is CBOR, the
-/// batch bytes are `raw`. No `Serialize`/`Deserialize` here — `ReplFrame`
+/// batch bytes are `raw`. No `Serialize`/`Deserialize` here - `ReplFrame`
 /// itself is never CBOR-encoded as a whole (`encode_parts`/`read_frame`
 /// dispatch on `kind` and en/decode each variant's own payload type), so
 /// deriving them would be dead code, and `Bytes` (the `Batch` field) is not
@@ -912,7 +912,7 @@ pub enum ReplFrame {
 }
 
 /// Errors from `read_frame`/`write_frame`. Distinct from
-/// `tentaflow_bus::BusError`/`BusServiceError` — this is a pure transport
+/// `tentaflow_bus::BusError`/`BusServiceError` - this is a pure transport
 /// codec with no engine or service state in scope.
 #[derive(Debug, thiserror::Error)]
 pub enum ReplCodecError {
@@ -940,7 +940,7 @@ fn decode_cbor<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, ReplCod
         .map_err(|e| ReplCodecError::Decode(e.to_string()))
 }
 
-/// `(kind, cbor bytes, raw bytes)` for one frame — the shared shape both
+/// `(kind, cbor bytes, raw bytes)` for one frame - the shared shape both
 /// `write_frame` and the size-checking logic operate on.
 fn encode_parts(frame: &ReplFrame) -> Result<(u8, Vec<u8>, &[u8]), ReplCodecError> {
     Ok(match frame {
@@ -987,13 +987,13 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
     Ok(())
 }
 
-/// `[u8 kind][u32 cbor_len]` — the fixed part in front of every frame.
+/// `[u8 kind][u32 cbor_len]` - the fixed part in front of every frame.
 const FRAME_PREFIX_LEN: usize = 1 + 4;
 
 /// Validates one frame's two length prefixes against `MAX_FRAME_BYTES`.
 /// Called BEFORE the buffer for the corresponding section is allocated, so a
 /// malicious/corrupt length prefix can never itself force a large
-/// allocation — the read fails fast with `FrameTooLarge` instead.
+/// allocation - the read fails fast with `FrameTooLarge` instead.
 fn check_cbor_len(cbor_len: usize) -> Result<(), ReplCodecError> {
     if cbor_len > MAX_FRAME_BYTES {
         return Err(ReplCodecError::FrameTooLarge { len: cbor_len });
@@ -1037,7 +1037,7 @@ fn decode_frame(kind: u8, cbor: &[u8], raw: Bytes) -> Result<ReplFrame, ReplCode
 /// Reads exactly one frame written by `write_frame` and nothing past it.
 ///
 /// NOT cancel-safe: it is five sequential reads, and dropping the future
-/// after the first of them returned loses the bytes already consumed — the
+/// after the first of them returned loses the bytes already consumed - the
 /// stream is then desynchronized for good. Use it only where the read is
 /// never raced (a handshake awaited on its own, a one-shot probe); a read
 /// that sits in a `select!` must go through `FrameReader`. Kept alongside
@@ -1078,7 +1078,7 @@ struct FrameLayout {
 /// `select!` next to timers and feed wakeups. `read_frame` there drops every
 /// byte it had consumed whenever another arm wins mid-frame, and the next
 /// read parses the middle of a frame as a new one (a lost `kind` byte of an
-/// `Ack` reads the following `0x00` as `Hello`, and so on) — a desync that
+/// `Ack` reads the following `0x00` as `Hello`, and so on) - a desync that
 /// tears the stream down. A mid-frame `Pending` is ordinary on QUIC (chunks
 /// arrive separately) and also happens on the in-memory duplex, whose reads
 /// charge the tokio coop budget.
@@ -1101,7 +1101,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
         }
     }
 
-    /// Next whole frame. Cancel-safe — see the type doc.
+    /// Next whole frame. Cancel-safe - see the type doc.
     pub async fn next_frame(&mut self) -> Result<ReplFrame, ReplCodecError> {
         loop {
             if let Some(frame) = self.decode_buffered()? {
@@ -1120,7 +1120,7 @@ impl<R: AsyncRead + Unpin> FrameReader<R> {
     /// waiting: one is already buffered, or the transport hands over the
     /// missing bytes right now. Never blocks and never loses data (each
     /// one-shot poll of `read_buf` is cancel-safe). A partially arrived frame
-    /// counts as NOT ready — the caller asking "has anything more already
+    /// counts as NOT ready - the caller asking "has anything more already
     /// arrived?" must not wait for the rest of a 1 MiB batch to find out.
     pub fn frame_ready(&mut self) -> Result<bool, ReplCodecError> {
         loop {
@@ -1335,7 +1335,7 @@ mod tests {
     }
 
     /// A Hello from a build that predates `topic_generation` decodes with the
-    /// incarnation unknown (`None`), not as incarnation 0 — the two are judged
+    /// incarnation unknown (`None`), not as incarnation 0 - the two are judged
     /// differently by `accept_hello`.
     #[test]
     fn a_hello_without_an_incarnation_decodes_as_unknown() {
@@ -1741,7 +1741,7 @@ mod tests {
         }
         // `Unknown` is never sent by this build's own reject paths, but a
         // relay that decoded one and passed it on must not lose the reason
-        // name — so it has to survive the codec like any other variant.
+        // name - so it has to survive the codec like any other variant.
         assert_eq!(
             roundtrip(ReplFrame::HelloAck(hello_ack(Some(ReplReject::Unknown {
                 reason: "QuarantinedByOperator".into()
@@ -1855,7 +1855,7 @@ mod tests {
         .unwrap();
         drop(client);
 
-        // Consume only the kind byte, then close — read_frame must fail,
+        // Consume only the kind byte, then close - read_frame must fail,
         // not hang, on the truncated cbor_len prefix.
         let mut one_byte = [0u8; 1];
         server.read_exact(&mut one_byte).await.unwrap();
@@ -2007,7 +2007,7 @@ mod tests {
         // Declares a cbor_len far beyond MAX_FRAME_BYTES; a correct reader
         // must reject this from the length prefix alone, never attempt to
         // `read_exact` that many bytes (which would hang forever on this
-        // duplex — nothing more is ever written).
+        // duplex - nothing more is ever written).
         client
             .write_u32((MAX_FRAME_BYTES as u32) + 1)
             .await
@@ -2059,9 +2059,9 @@ mod tests {
     /// itself such a variant to every pre-§1.6 build.
     #[derive(Serialize)]
     enum FutureReplReject {
-        /// Unit variant — a bare name on the wire.
+        /// Unit variant - a bare name on the wire.
         QuarantinedByOperator,
-        /// Data-carrying variant — a one-entry map instead, whose payload
+        /// Data-carrying variant - a one-entry map instead, whose payload
         /// this build must skip without disturbing the enclosing frame.
         RateLimited { retry_after_ms: u64 },
     }
@@ -2097,7 +2097,7 @@ mod tests {
         client.write_u8(KIND_HELLO_ACK).await.unwrap();
         client.write_u32(cbor.len() as u32).await.unwrap();
         client.write_all(&cbor).await.unwrap();
-        client.write_u32(0).await.unwrap(); // raw_len — HelloAck carries none
+        client.write_u32(0).await.unwrap(); // raw_len - HelloAck carries none
         drop(client);
 
         match read_frame(&mut server)
@@ -2144,7 +2144,7 @@ mod tests {
     }
 
     /// Wire shape of `ReplHello` as encoded by a peer built before
-    /// `instance_id` existed (plan-app-platform §1.6) — `instance_id`
+    /// `instance_id` existed (plan-app-platform §1.6) - `instance_id`
     /// simply absent from the CBOR map, not present-and-empty. Hand-rolled
     /// rather than reusing `ReplHello` with a field skipped (there is no
     /// such syntax) so this test proves what `#[serde(default)]` is
@@ -2178,7 +2178,7 @@ mod tests {
         client.write_u8(KIND_HELLO).await.unwrap();
         client.write_u32(cbor.len() as u32).await.unwrap();
         client.write_all(&cbor).await.unwrap();
-        client.write_u32(0).await.unwrap(); // raw_len — Hello carries none
+        client.write_u32(0).await.unwrap(); // raw_len - Hello carries none
         drop(client);
 
         match read_frame(&mut server).await.expect("decode legacy Hello") {

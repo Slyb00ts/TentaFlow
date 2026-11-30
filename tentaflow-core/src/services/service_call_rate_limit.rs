@@ -1,23 +1,23 @@
 // =============================================================================
-// File: services/service_call_rate_limit.rs — per-addon limiter for service_call_v1
+// File: services/service_call_rate_limit.rs - per-addon limiter for service_call_v1
 // =============================================================================
 //
 // Per-addon token bucket guarding `service_request` (a.k.a. `service_call_v1`)
 // host calls. Default budget: burst 100, sustain 1000 req/min (= 16.67 req/s).
 // An addon spamming 10 000 req/s would otherwise drain shared backend services
-// (yolo, whisper, ...) — this limiter is the first line of defence before the
+// (yolo, whisper, ...) - this limiter is the first line of defence before the
 // alias resolver / QUIC dispatch.
 //
 // One bucket per `addon_id` keyed via DashMap. Bounded by an LRU eviction at
 // `MAX_ADDON_ENTRIES = 10_000` to keep memory finite under runaway addon-id
 // churn (e.g. test harnesses installing thousands of throwaway addons). Idle
 // eviction sweeps entries untouched for `IDLE_EVICT_AFTER`. Pattern mirrors
-// `api::rate_limit::RateLimiter` — same TokenBucket primitive (extracted to
+// `api::rate_limit::RateLimiter` - same TokenBucket primitive (extracted to
 // `util::token_bucket`).
 //
 // The limiter is a process-wide singleton (`service_call_rate_limiter()`),
 // initialised on first call. Caller integration is at the top of
-// `addon::host_functions::service::service_request` — denial returns
+// `addon::host_functions::service::service_request` - denial returns
 // `AbiError::QuotaExceeded` (code 11, reused from M1.W7 streaming subs).
 
 use std::sync::{Arc, OnceLock};
@@ -30,7 +30,7 @@ use crate::util::token_bucket::TokenBucket;
 /// Tunable bucket parameters. `per_addon_capacity` is burst depth (immediate
 /// allowance), `per_addon_refill_per_sec` is the sustained refill rate.
 /// Defaults sized for the F1b handoff target: 1000 req/min sustain, 100
-/// burst — generous enough for legitimate vision-loop addons that fan a
+/// burst - generous enough for legitimate vision-loop addons that fan a
 /// frame out to multiple backends, restrictive enough that a self-DoS bug
 /// or an attacker can't blast a shared yolo service.
 #[derive(Debug, Clone, Copy)]
@@ -75,7 +75,7 @@ pub struct ServiceCallRateLimiter {
     per_addon: DashMap<String, AddonEntry>,
     /// Per-addon sustained rate overrides (requests per minute). Populated
     /// from manifest `[runtime] rate_limit_per_min` at install/start. Burst
-    /// capacity is not configurable — addons that need a larger burst
+    /// capacity is not configurable - addons that need a larger burst
     /// re-architect to spread work across time rather than blow the
     /// shared-backend allowance.
     overrides_rpm: DashMap<String, u32>,
@@ -94,7 +94,7 @@ impl ServiceCallRateLimiter {
     /// Records a manifest-declared sustained rate limit (requests per
     /// minute) for an addon. `rpm == 0` removes the override so the addon
     /// reverts to the process default (1000 req/min). Override takes effect
-    /// on the next `check` call — existing in-flight tokens are not
+    /// on the next `check` call - existing in-flight tokens are not
     /// rebalanced.
     pub fn set_addon_rate_limit_per_min(&self, addon_id: &str, rpm: u32) {
         if rpm == 0 {
@@ -123,7 +123,7 @@ impl ServiceCallRateLimiter {
     }
 
     /// Acquire one token for `addon_id`. Allocates a fresh bucket on first
-    /// sighting. On denial returns the wait time until ONE token refills —
+    /// sighting. On denial returns the wait time until ONE token refills -
     /// callers round up to seconds when serialising into audit details.
     pub fn check(&self, addon_id: &str) -> RateLimitResult {
         let now = Instant::now();
@@ -183,7 +183,7 @@ impl ServiceCallRateLimiter {
         }
     }
 
-    /// Test/diagnostic helper — number of live per-addon buckets currently
+    /// Test/diagnostic helper - number of live per-addon buckets currently
     /// tracked. Used by integration tests to assert eviction behaviour.
     pub fn addon_entry_count(&self) -> usize {
         self.per_addon.len()
@@ -205,7 +205,7 @@ pub fn service_call_rate_limiter() -> &'static Arc<ServiceCallRateLimiter> {
 // -----------------------------------------------------------------------------
 //
 // Mirrors `api::dashboard::server::RATE_LIMIT_AUDIT`. Under a DoS the denied
-// requests can each be 1000s/s — emitting one `audit_log` row per denial
+// requests can each be 1000s/s - emitting one `audit_log` row per denial
 // would itself become the DoS. Coalesce: at most one row per
 // `AUDIT_DENY_WINDOW` per `addon_id`, carrying the in-window count.
 
@@ -253,8 +253,8 @@ pub fn note_denial_for_audit(addon_id: &str) -> AuditEmitDecision {
     sweep_audit_map(now);
     let map = service_call_audit_map();
     // Two cases:
-    //   * fresh addon_id — insert anchor (now, 1) and emit denied_count=1.
-    //   * existing entry — bump count; emit (with count) only when the
+    //   * fresh addon_id - insert anchor (now, 1) and emit denied_count=1.
+    //   * existing entry - bump count; emit (with count) only when the
     //     window has fully elapsed, otherwise skip.
     let mut decision = AuditEmitDecision::Skip;
     map.entry(addon_id.to_string())
@@ -371,7 +371,7 @@ mod tests {
         // Default config burst 3, sustain 1.0 req/s. Override the sustain
         // rate to 600 req/min = 10 req/s for `addon-fast`. The bucket
         // depletes after 3 immediate calls, then refills 10x faster than
-        // the default — wait 200 ms and another token must be available
+        // the default - wait 200 ms and another token must be available
         // (default would still be empty: 0.2 s × 1.0 req/s = 0.2 tokens).
         let rl = ServiceCallRateLimiter::new(cfg());
         rl.set_addon_rate_limit_per_min("addon-fast", 600);

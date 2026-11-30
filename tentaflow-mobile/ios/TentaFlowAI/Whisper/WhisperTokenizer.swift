@@ -64,7 +64,7 @@ public final class WhisperTokenizer {
 
         func mustFind(_ token: String) throws -> Int {
             let ids = tk.encode(text: token, addSpecialTokens: false)
-            // Specjalny token musi byc dokladnie jeden w wyniku — gdy tokenizer
+            // Specjalny token musi byc dokladnie jeden w wyniku - gdy tokenizer
             // potraktowal go jako zwykly tekst, dostalibysmy kilka tokenow BPE.
             guard ids.count == 1 else {
                 throw WhisperTokenizerError.missingSpecialToken(token)
@@ -80,7 +80,7 @@ public final class WhisperTokenizer {
         let noSp = try mustFind("<|nospeech|>")
         let tsBase = try mustFind("<|0.00|>")
 
-        // Whisper wspiera 99 jezykow; budujemy mape leniwie — sprawdzamy
+        // Whisper wspiera 99 jezykow; budujemy mape leniwie - sprawdzamy
         // tylko te ktore sa w tokenizerze (gdy nie ma, pomijamy bez bledu).
         var langs: [String: Int] = [:]
         let codes = [
@@ -114,7 +114,7 @@ public final class WhisperTokenizer {
     }
 
     /// Dekoduje liste token ID na tekst, pomijajac specjalne tokeny
-    /// (timestampy + sterujace) — to jest wartosc czytelna dla uzytkownika.
+    /// (timestampy + sterujace) - to jest wartosc czytelna dla uzytkownika.
     /// `swift-transformers` nie traktuje timestamp tokenow jako "specjalne"
     /// (dla niego to po prostu added_tokens), wiec filtrujemy je sami.
     public func decode(tokens: [Int]) -> String {
@@ -122,7 +122,7 @@ public final class WhisperTokenizer {
         return inner.decode(tokens: filtered, skipSpecialTokens: true)
     }
 
-    /// Dekoduje surowo, zachowujac specjalne tokeny — uzywane do debugowania
+    /// Dekoduje surowo, zachowujac specjalne tokeny - uzywane do debugowania
     /// stanu dekodera (gdy potrzeba zobaczyc znaczniki <|0.00|>).
     public func decodeRaw(tokens: [Int]) -> String {
         return inner.decode(tokens: tokens, skipSpecialTokens: false)

@@ -1,6 +1,6 @@
-# ===== File: kv_append.mojo — scatter current-token K/V rows into the paged cache =====
+# ===== File: kv_append.mojo - scatter current-token K/V rows into the paged cache =====
 # Replaces per-head D2D copies with one launch and, crucially, reads position
-# and page id from device buffers — a decode step built from this kernel has
+# and page id from device buffers - a decode step built from this kernel has
 # no host-computed addresses, which is what CUDA-graph replay requires.
 
 from std.gpu import block_dim, block_idx, thread_idx

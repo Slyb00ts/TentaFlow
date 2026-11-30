@@ -4,7 +4,7 @@
 # Purpose: Run install.sh against a locally built archive inside a container
 #          that actually has systemd, so "starts with the system" is verified
 #          rather than assumed. Without systemd the installer's most important
-#          step — registering and enabling the unit — cannot be tested at all.
+#          step - registering and enabling the unit - cannot be tested at all.
 #
 #          The image is a parameter because the installer's distro handling
 #          (package manager, GStreamer plugin names, SELinux, firewalld, the
@@ -46,7 +46,7 @@ case "$IMAGE" in
   archlinux*)
     BOOTSTRAP='pacman -Sy --noconfirm --needed --quiet systemd curl tar >/dev/null' ;;
   *)
-    echo "nieznany obraz $IMAGE — dodaj bootstrap w test-install.sh" >&2; exit 1 ;;
+    echo "nieznany obraz $IMAGE - dodaj bootstrap w test-install.sh" >&2; exit 1 ;;
 esac
 
 docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -92,7 +92,7 @@ docker exec "$NAME" bash -c '
   test -f /etc/tentaflow/install-receipt.json && echo "receipt ok"
   echo "--- health (asercja, nie sama linia statusu)"
   # The service is enabled and started, but the first boot generates a TLS
-  # identity and a database before it listens — poll rather than assume.
+  # identity and a database before it listens - poll rather than assume.
   for _ in $(seq 1 60); do
     curl -fsk https://127.0.0.1:8090/health >/dev/null 2>&1 && { echo "health ok"; break; }
     sleep 2

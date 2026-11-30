@@ -1,4 +1,4 @@
-// ===== File: tentanas/sharing.rs — stopping and restoring THIS node's sharing (n18d, wave 10) =====
+// ===== File: tentanas/sharing.rs - stopping and restoring THIS node's sharing (n18d, wave 10) =====
 //
 // "Wyłącz i zatrzymaj udostępnianie…" (mockup n18d): a four-eyes request that
 // takes every share (SMB/NFS) and every block target (iSCSI/NVMe-oF) of this
@@ -34,7 +34,7 @@
 //
 // Both jobs report one LINE per step (`nas_job_disks`, keyed `step:<name>`).
 // The job belongs to the organisation that asked for the stop; it names that
-// organisation's shares and targets and counts every other one — the lines
+// organisation's shares and targets and counts every other one - the lines
 // the apply and the sweeps write about individual rows go to the node log.
 
 use std::sync::Arc;
@@ -194,7 +194,7 @@ fn pending(db: &DbPool) -> Result<Option<Pending>> {
 
 /// Why a stop may NOT be asked for on this node now (critic wave 10, M2 and
 /// R2-2), or `None`. The node is one, so a stop parked in ANOTHER
-/// organisation blocks too — said as such, never naming it.
+/// organisation blocks too - said as such, never naming it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Busy {
     /// Sharing is stopped here, or a stop or resume job runs.
@@ -240,7 +240,7 @@ pub fn busy(db: &DbPool, org_id: &str) -> Result<Option<Busy>> {
 ///
 /// `native_init` runs again on every reconcile, not only at start, so this
 /// acts only under the node-wide share lock: a stop or a resume of THIS
-/// process holds it for its whole run, and its record is then live — and
+/// process holds it for its whole run, and its record is then live - and
 /// once such a job released it, its record is final (`stopped`, or lifted),
 /// so a `stopping`/`resuming` record read under the lock is always one a
 /// restart cut off. When the lock is busy (a share apply at start, a job of
@@ -253,8 +253,8 @@ pub fn busy(db: &DbPool, org_id: &str) -> Result<Option<Busy>> {
 /// this process" true.
 ///
 /// The record that is recovered raises a node alert (MINOR 5): sharing stays
-/// stopped until TentaNas is enabled — in mode B until the privilege channel
-/// is armed — and the alert says so, instead of the shares reading
+/// stopped until TentaNas is enabled - in mode B until the privilege channel
+/// is armed - and the alert says so, instead of the shares reading
 /// "wstrzymany" with nothing saying why. The resume closes it.
 pub fn recover_after_restart(db: &DbPool) -> Result<()> {
     if let Ok(_serial) = super::shares::apply_mutex().try_lock() {
@@ -321,14 +321,14 @@ pub fn suspended_detail() -> CodedText {
     CodedText::new(
         SUSPENDED_CODE,
         &[],
-        "sharing on this node is stopped (TentaNas was disabled with sharing stopped) — enabling TentaNas brings it back",
+        "sharing on this node is stopped (TentaNas was disabled with sharing stopped) - enabling TentaNas brings it back",
     )
 }
 
 /// A share's judged state while sharing is stopped: an ENABLED share that
 /// would serve is `suspended` and stays out of every generated config. A
-/// share that is broken keeps its own error — "Wstrzymany" over it would be
-/// false — and a disabled one what it was judged, so the resume does not
+/// share that is broken keeps its own error - "Wstrzymany" over it would be
+/// false - and a disabled one what it was judged, so the resume does not
 /// switch it on.
 pub fn share_state_while(
     stopped: bool,
@@ -343,7 +343,7 @@ pub fn share_state_while(
 }
 
 /// A target's verdict while sharing is stopped: an ENABLED target is
-/// `suspended` and judged `Remove`. A frozen target never reaches this — the
+/// `suspended` and judged `Remove`. A frozen target never reaches this - the
 /// stop refuses while one exists (`targets::frozen_targets`, critic M3). A
 /// disabled target keeps its own verdict and sentence.
 pub fn target_state_while(
@@ -399,7 +399,7 @@ impl StopPlan {
 
 /// Reads the plan from the node's rows: every ENABLED share and target (a
 /// disabled one serves nothing and has nothing to stop). A row whose owner
-/// is not `org_id` — or has no known owner — is counted, never named.
+/// is not `org_id` - or has no known owner - is counted, never named.
 pub fn plan(db: &DbPool, org_id: &str) -> Result<StopPlan> {
     let shares = store::list_shares(db)?;
     let share_owners = store::share_owners(db)?;
@@ -444,11 +444,11 @@ pub fn stop_detail(plan: &StopPlan, node: &str) -> CodedText {
     let text = format!(
         "stops sharing on {}: shares {} ({} SMB, {} NFS{}), targets {} ({} iSCSI, {} NVMe-oF{}), then disables TentaNas on every node",
         if node.is_empty() { "this node" } else { node },
-        if plan.own_shares.is_empty() { "—".to_string() } else { joined(&plan.own_shares) },
+        if plan.own_shares.is_empty() { "-".to_string() } else { joined(&plan.own_shares) },
         plan.smb,
         plan.nfs,
         if plan.other_shares > 0 { format!(", {} of other organisations", plan.other_shares) } else { String::new() },
-        if plan.own_targets.is_empty() { "—".to_string() } else { joined(&plan.own_targets) },
+        if plan.own_targets.is_empty() { "-".to_string() } else { joined(&plan.own_targets) },
         plan.iscsi,
         plan.nvmet,
         if plan.other_targets > 0 { format!(", {} of other organisations", plan.other_targets) } else { String::new() },
@@ -482,8 +482,8 @@ pub struct StopContext {
     pub org_id: String,
 }
 
-/// What the two jobs do to the node, behind one seam so the ORDER — and what
-/// happens after a failure — is testable on its own. `NodeOps` is the real
+/// What the two jobs do to the node, behind one seam so the ORDER - and what
+/// happens after a failure - is testable on its own. `NodeOps` is the real
 /// one; with `broker::test_channel` installed it runs end to end in a test.
 #[async_trait::async_trait]
 pub trait SharingOps: Send + Sync {
@@ -610,7 +610,7 @@ pub async fn run_stop(db: &DbPool, ops: &dyn SharingOps, sink: &dyn StepSink, st
     sink.log(&format!("shares: {} SMB and {} NFS taken out of service", plan.smb, plan.nfs));
 
     // 2. iSCSI and NVMe-oF: the sweep takes out what the judgement now says
-    // `Remove`, and the kernel is read back — a target still there is a
+    // `Remove`, and the kernel is read back - a target still there is a
     // client still holding a raw disk.
     sink.line(1, "running", &[]);
     match ops.remove_targets().await {
@@ -705,7 +705,7 @@ pub async fn run_resume(db: &DbPool, ops: &dyn SharingOps, sink: &dyn StepSink, 
         // (critic wave 10 round 3, R2-5). Applied again under the record,
         // every enabled share is judged suspended and leaves the configs.
         // Unattended, like the resume (wave 11 round 2, M1): an unreadable
-        // dataset listing then writes nothing — `Change` would read it as
+        // dataset listing then writes nothing - `Change` would read it as
         // "no datasets" and write every ZFS share out as a false "source
         // missing" error.
         if let Err(e) = ops.apply_shares(super::shares::ApplyTrigger::Resume).await {
@@ -769,7 +769,7 @@ pub async fn run_resume(db: &DbPool, ops: &dyn SharingOps, sink: &dyn StepSink, 
     }
 }
 
-/// Another pass over the shares a resume could not bring back — one job per
+/// Another pass over the shares a resume could not bring back - one job per
 /// back-off interval at most, and never past `PENDING_MAX_ATTEMPTS`: then
 /// their alerts stay for the admin, and any later share edit applies them.
 pub async fn run_retry(db: &DbPool, ops: &dyn SharingOps, sink: &dyn StepSink, pending_rows: Pending, org_id: &str) -> Result<()> {
@@ -934,7 +934,7 @@ impl SharingOps for NodeOps {
 
 /// Disables the instance exactly as the Applications screen's switch does
 /// (`addon_toggle`): the replicated flag, the native disable hook, and the
-/// audit row — which says it came with the stop, which request it was, who
+/// audit row - which says it came with the stop, which request it was, who
 /// asked and who released it.
 pub fn disable_instance(main_db: &DbPool, addon_id: &str, stop: &StopContext) -> Result<()> {
     let previous = crate::db::repository::get_addon_enabled(main_db, addon_id)?
@@ -987,8 +987,8 @@ pub enum Due {
 }
 
 /// The instance and the pass that is due, when one is (critic wave 10, B1):
-/// TentaNas is ENABLED — a disabled instance never serves again on its own,
-/// in mode A its loops keep running while it is off — and either the
+/// TentaNas is ENABLED - a disabled instance never serves again on its own,
+/// in mode A its loops keep running while it is off - and either the
 /// record is `stopped` (never `stopping`: that is a stop in progress; never
 /// `resuming`) and its back-off has passed, or shares wait for a retry.
 pub fn resume_wanted(main_db: &DbPool, db: &DbPool) -> Option<(String, Due)> {
@@ -1007,8 +1007,8 @@ pub fn resume_wanted(main_db: &DbPool, db: &DbPool) -> Option<(String, Due)> {
 }
 
 /// Starts the resume (or a retry) when it is due and nothing else touches
-/// sharing: the node-wide share lock must be FREE — a stop, a resume or a
-/// share apply holds it — and a privilege channel must be there (mode A, or
+/// sharing: the node-wide share lock must be FREE - a stop, a resume or a
+/// share apply holds it - and a privilege channel must be there (mode A, or
 /// a mode-B session armed). Called when TentaNas is enabled
 /// (`native_on_enable`) and on every armed tick of the target restore loop.
 /// The lock is taken here and handed to the job, so two passes never run.
@@ -1246,8 +1246,8 @@ mod tests {
     }
 
     /// Critic wave 10, B1: a restore tick and the enable hook that fire in
-    /// the middle of a stop resume nothing — the record says `stopping` and
-    /// the node-wide share lock is held — and once the stop has finished
+    /// the middle of a stop resume nothing - the record says `stopping` and
+    /// the node-wide share lock is held - and once the stop has finished
     /// (TentaNas enabled again) the resume is due.
     #[tokio::test]
     async fn a_restore_tick_or_an_enable_mid_stop_resumes_nothing() {
@@ -1314,7 +1314,7 @@ mod tests {
     }
 
     /// Critic wave 10, M3: while a target with a moved portal still serves,
-    /// the stop refuses before anything moves — no record, no apply.
+    /// the stop refuses before anything moves - no record, no apply.
     #[tokio::test]
     async fn the_stop_refuses_up_front_while_a_frozen_target_serves() {
         let db = pool();
@@ -1348,7 +1348,7 @@ mod tests {
     /// Critic wave 10, B2: the resume applies the shares per row. A share
     /// that does not come back does not hold the others back: it gets an
     /// alert by its real name (its organisation's), the job says it, the
-    /// share waits for a back-off retry — and the record is gone, so the
+    /// share waits for a back-off retry - and the record is gone, so the
     /// node is not dark.
     #[tokio::test]
     async fn one_share_that_does_not_come_back_does_not_block_the_others() {
@@ -1411,7 +1411,7 @@ mod tests {
     }
 
     /// Wave 11 round 2, M1: a resume that failed because the dataset listing
-    /// cannot be read takes shares back out with the SAME unattended rule —
+    /// cannot be read takes shares back out with the SAME unattended rule -
     /// nothing is written, and no ZFS share is recorded as a false "source
     /// missing" error.
     #[tokio::test]
@@ -1518,9 +1518,9 @@ mod tests {
         assert_eq!(target_state_while(true, &disabled, kept).1.text, "imported without its secret");
     }
 
-    /// The approver reads which shares and targets stop BY NAME — the
+    /// The approver reads which shares and targets stop BY NAME - the
     /// asking organisation's; another organisation's are counted, never
-    /// named — and the counts per protocol cover the whole node.
+    /// named - and the counts per protocol cover the whole node.
     #[test]
     fn the_request_names_the_callers_shares_and_targets_and_counts_the_others() {
         let db = pool();
@@ -1578,9 +1578,9 @@ mod tests {
         panic!("the {kind} job did not finish");
     }
 
-    /// Critic wave 10, M5: the REAL stop and resume on a real database —
+    /// Critic wave 10, M5: the REAL stop and resume on a real database -
     /// real share and target rows, the real share apply and target sweeps,
-    /// the real disable of the platform row — with only the privilege
+    /// the real disable of the platform row - with only the privilege
     /// channel recorded (`broker::test_channel`), so nothing reaches the
     /// host. A share that was serving and whose source is not on this node
     /// (no pool here) is recorded, does not come back, and is named; the

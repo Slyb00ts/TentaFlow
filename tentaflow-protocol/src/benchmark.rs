@@ -1,15 +1,15 @@
 // =============================================================================
 // Plik: benchmark.rs
-// Opis: Binarny protokół CBOR dla Benchmark Studio — definicje benchmarków,
+// Opis: Binarny protokół CBOR dla Benchmark Studio - definicje benchmarków,
 //       targety, uruchamianie runów, historia i wyniki oraz live progres runu.
-//       Sekrety (api_key) NIGDY nie wracają w wire — target niesie tylko flagę
+//       Sekrety (api_key) NIGDY nie wracają w wire - target niesie tylko flagę
 //       `has_key`; klient wysyła klucz wyłącznie przy zapisie.
 // Przykład: MessageBody::BenchmarkBody(BenchmarkPayload::StartRunRequest { .. })
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
 
-/// Krótkie podsumowanie runu — do list historii i ostatniego runu benchmarku.
+/// Krótkie podsumowanie runu - do list historii i ostatniego runu benchmarku.
 /// `benchmark_name` wypełniane tylko dla listy „ostatnie runy" (RecentRuns),
 /// gdzie wiersze pochodzą z wielu benchmarków.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -36,7 +36,7 @@ pub struct BenchmarkSummaryWire {
     pub last_run: Option<RunSummaryWire>,
 }
 
-/// Target w odczycie (edycja/podgląd). Klucz API nigdy nie wraca — tylko flaga
+/// Target w odczycie (edycja/podgląd). Klucz API nigdy nie wraca - tylko flaga
 /// `has_key` mówiąca, czy w bazie jest zapisany sekret.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetWire {
@@ -266,7 +266,7 @@ mod tests {
             "StartRunRequest wire drift"
         );
 
-        // MessageBody::BenchmarkBody(StartRunRequest) — zewnętrzny tag body + tag wariantu.
+        // MessageBody::BenchmarkBody(StartRunRequest) - zewnętrzny tag body + tag wariantu.
         let body = MessageBody::BenchmarkBody(start);
         let bytes = crate::cbor::encode(&body).expect("encode");
         assert_eq!(
@@ -277,7 +277,7 @@ mod tests {
             "MessageBody::BenchmarkBody wire drift"
         );
 
-        // BenchmarkPayload::RunStreamChunk — pełny zestaw pól (kolejność/nazwy).
+        // BenchmarkPayload::RunStreamChunk - pełny zestaw pól (kolejność/nazwy).
         let chunk = BenchmarkPayload::RunStreamChunk {
             run_id: "r1".to_string(),
             kind: "log".to_string(),
@@ -295,7 +295,7 @@ mod tests {
             "RunStreamChunk wire drift"
         );
 
-        // ListResponse z jednym podsumowaniem — przybija pole `models` na wire.
+        // ListResponse z jednym podsumowaniem - przybija pole `models` na wire.
         let list = BenchmarkPayload::ListResponse {
             benchmarks: vec![BenchmarkSummaryWire {
                 id: "b1".to_string(),

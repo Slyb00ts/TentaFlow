@@ -1,8 +1,8 @@
-# Unified Spatial + Positioning — ONE system (SLAM), correct · accurate · fast
+# Unified Spatial + Positioning - ONE system (SLAM), correct · accurate · fast
 
 Synthesis that fuses `SPATIAL_3D_PLAN.md` (mapping) and
 `UNIVERSAL_POSITIONING_PLAN.md` (localization) into a single design. They are not
-two layers — they are **one SLAM loop**: localization needs the map, mapping needs
+two layers - they are **one SLAM loop**: localization needs the map, mapping needs
 the pose. This doc defines the shared state, the data flow, the real-time split, the
 algorithm/crate decisions, the correctness guarantees, and the mesh model. Priority
 order, always: **(1) correct (never a confidently-wrong pose, never a corrupt map),
@@ -16,14 +16,14 @@ The single most important decision. **Geometry is frozen inside submaps; only su
 POSES move.**
 
 - A **submap** is a small, locally-consistent chunk of map (e.g. a few seconds /
-  a few metres of integration — a block-hashed TSDF / voxel set, plus the keyframes
+  a few metres of integration - a block-hashed TSDF / voxel set, plus the keyframes
   and descriptors that built it), expressed in the submap's OWN local frame. Once
   "sealed", its internal geometry is **immutable**.
 - The **global state is a pose graph**: nodes = submap poses `T_submap→scene` (SE(3))
   + live keyframe poses; edges = constraints (odometry, loop closures, GNSS,
   inter-submap registration, georeference). Optimization moves NODE poses only.
 - Therefore loop closure / relocalization / georeference / multi-device merge
-  **reposition submaps rigidly** — they NEVER re-integrate or rewrite voxels. This
+  **reposition submaps rigidly** - they NEVER re-integrate or rewrite voxels. This
   is what simultaneously gives us:
   - **correctness**: a wrong/late constraint can be removed and the graph re-solved;
     committed geometry is never damaged (no irreversible re-fusion).
@@ -33,7 +33,7 @@ POSES move.**
     replication (§6).
 
 This is the fix for the SLAM chicken-and-egg and for "the slow path rewrites the map
-under the fast path" — see §3.
+under the fast path" - see §3.
 
 ---
 
@@ -60,7 +60,7 @@ Constraint = Odometry | LoopClosure | Gnss | Georef | InterSubmap | Anchor
 Everything else (the canonical `SpatialFrame` on the wire, the `GlobalPose` output)
 is derived from this. There is exactly one pose graph per scene; the device that is
 actively mapping a scene is its **leader** for live edits, but every node holds a
-replica and re-derives poses deterministically (§6) — no central server.
+replica and re-derives poses deterministically (§6) - no central server.
 
 **Output `GlobalPose`** = `T_body→submap (tracking) ∘ T_submap→scene (graph) ∘
 T_scene→ECEF (georef)` → WGS84 + covariance (composed, honestly inflated when any
@@ -72,7 +72,7 @@ link is weak/missing).
 
 The fast path must never block on the slow path, and must stay correct while the slow
 path rewrites poses underneath it. Submaps make this safe: **the fast path tracks
-against the current ACTIVE submap in its LOCAL frame** — a quantity the global
+against the current ACTIVE submap in its LOCAL frame** - a quantity the global
 optimizer never touches.
 
 **FAST (every frame, on-device, hard real-time):**
@@ -84,7 +84,7 @@ optimizer never touches.
 
 Output rate = sensor rate. The pose is always `local-tracking ∘ submap_pose`, where
 `submap_pose` is read lock-free from the latest optimized snapshot. When the slow
-path updates submap poses, the fast pose "teleports" by the correction — applied as a
+path updates submap poses, the fast pose "teleports" by the correction - applied as a
 smoothed pose update so the live trajectory stays continuous.
 
 **SLOW (background, lower rate, can be on a heavier mesh node):**
@@ -109,15 +109,15 @@ One-directional hand-off each way → no shared mutable state, no locks on the h
 |-----------|--------|--------------|------|
 | Linear algebra / SE(3) | `nalgebra` (+ manifold helpers) | solid | low |
 | IMU preintegration | hand-roll (Forster et al.) on nalgebra | ~300 lines | low |
-| **LiDAR odometry/tracking** | point-to-plane ICP, KISS-ICP-style (voxel downsample + adaptive threshold) | hand-roll on nalgebra + a kd-tree (`kiddo`) | **low** — the tractable path; ship FIRST |
+| **LiDAR odometry/tracking** | point-to-plane ICP, KISS-ICP-style (voxel downsample + adaptive threshold) | hand-roll on nalgebra + a kd-tree (`kiddo`) | **low** - the tractable path; ship FIRST |
 | TSDF / voxel store | block-hashed sparse, hand-roll | per SPATIAL plan | low |
-| **Pose-graph / factor backend** | sliding-window + incremental pose-graph (Gauss-Newton / LM, sparse) | `factrs` (pure-Rust factor graphs) as primary; hand-rolled GN on `nalgebra`+`nalgebra-sparse`/`faer` as fallback; **gtsam via FFI** as escalation for full iSAM2 | **medium** — validate `factrs` scale/perf early |
+| **Pose-graph / factor backend** | sliding-window + incremental pose-graph (Gauss-Newton / LM, sparse) | `factrs` (pure-Rust factor graphs) as primary; hand-rolled GN on `nalgebra`+`nalgebra-sparse`/`faer` as fallback; **gtsam via FFI** as escalation for full iSAM2 | **medium** - validate `factrs` scale/perf early |
 | Scan registration (loop/reloc, lidar) | ICP/GICP with RANSAC pre-align | hand-roll | low |
-| **VPR (place recognition)** | learned global descriptor (NetVLAD/CosPlace) via ONNX | **`ort`/tract already in repo** for inference + `hnsw_rs`/`instant-distance` ANN | medium — pick a small model; cross-platform |
-| Visual feature front-end (VO) | ORB/AKAZE + IMU (VIO) | `akaze`/`imageproc` exist but **real-time pure-Rust VIO is research-grade** | **HIGH** — biggest risk; defer / consider FFI (e.g. OpenVINS/Basalt) |
+| **VPR (place recognition)** | learned global descriptor (NetVLAD/CosPlace) via ONNX | **`ort`/tract already in repo** for inference + `hnsw_rs`/`instant-distance` ANN | medium - pick a small model; cross-platform |
+| Visual feature front-end (VO) | ORB/AKAZE + IMU (VIO) | `akaze`/`imageproc` exist but **real-time pure-Rust VIO is research-grade** | **HIGH** - biggest risk; defer / consider FFI (e.g. OpenVINS/Basalt) |
 | PnP (visual reloc) | P3P + RANSAC + nonlinear refine | hand-roll on nalgebra | medium |
 | Georeference align | Umeyama / SE(3) fit from GNSS or control points | `nalgebra` | low |
-| Aerial cross-view (cam↔satellite) | learned cross-view embedding via ONNX | `ort` | HIGH — later phase, may offload to a heavy node |
+| Aerial cross-view (cam↔satellite) | learned cross-view embedding via ONNX | `ort` | HIGH - later phase, may offload to a heavy node |
 
 **Locked:** LiDAR-inertial path is the spine and ships first (we already have live
 Go2 lidar). Backend = `factrs`-first, gtsam-FFI as the documented escape. Visual
@@ -132,18 +132,18 @@ loop proves the architecture.
 constraint is born `Candidate` and must pass ALL of:
 1. geometric verification (registration/PnP) inlier ratio ≥ threshold,
 2. χ² consistency vs the current graph estimate (Mahalanobis gate),
-3. **a second independent confirmation** — a temporally/viewpoint-distinct match, or
-   agreement with a different modality — before promotion to `Confirmed`.
+3. **a second independent confirmation** - a temporally/viewpoint-distinct match, or
+   agreement with a different modality - before promotion to `Confirmed`.
 Only `Confirmed` edges enter optimization. Robust kernels (Huber/DCS/switchable
 constraints) on top, so a survivor that is still wrong is down-weighted, not trusted.
 Because geometry is frozen (§1), a constraint later found bad is simply removed and
-the graph re-solved — zero geometry damage.
+the graph re-solved - zero geometry damage.
 
 **(b) Never emit a pose more confident than the evidence.** The estimate carries a
 covariance; the output composes covariances along `body→submap→scene→ECEF`. An
 **observability check** runs each frame: if the live sensor set leaves global pose
 unobservable (no map overlap + no GNSS + degenerate geometry), output state =
-`Degraded`/`Lost` with inflated covariance — never a crisp wrong number. Absolute
+`Degraded`/`Lost` with inflated covariance - never a crisp wrong number. Absolute
 sources cross-check each other; **a single source (incl. GNSS) can never dominate**,
 so a spoofed/jammed GNSS inconsistent with map+IMU is gated out.
 
@@ -155,7 +155,7 @@ same bytes. The pose graph is solved deterministically from the merged constrain
 
 ---
 
-## 6. Mesh consistency (no central server) — reuse the sync ledger
+## 6. Mesh consistency (no central server) - reuse the sync ledger
 
 TentaFlow already has a per-node hash-chain sync ledger with convergent
 materialization. Map it directly:
@@ -194,7 +194,7 @@ graph stays metrically consistent.
 pure Rust is research-grade; betting the architecture on it would stall everything.
 
 **De-risk first (Phase 0), using hardware we already drive live:** prove the WHOLE
-loop on **LiDAR only (Go2)** — LIO tracking → submap sealing → frozen TSDF → ICP loop
+loop on **LiDAR only (Go2)** - LIO tracking → submap sealing → frozen TSDF → ICP loop
 closure with the §5 gating → pose-graph optimization (`factrs`) → repositioned
 submaps → `GlobalPose` out → 2-node mesh merge of submaps+constraints → convergent
 poses. This validates the shared state, the fast/slow split, the gating, and the mesh
@@ -215,7 +215,7 @@ pose-graph GN (poses-only is small) before reaching for gtsam FFI.
    closure (slow + corruption-prone). This doc makes geometry immutable.
 3. **No fast/slow split or latency budget** → "real-time" was asserted, not designed.
    Added in §3.
-4. **Bootstrapping unspecified** (first map, no prior, no GNSS): handled — start a
+4. **Bootstrapping unspecified** (first map, no prior, no GNSS): handled - start a
    provisional submap at identity; georeference later when GNSS/control/cross-view
    appears; until then poses are scene-local with honest "no global fix" state.
 5. **Mesh convergence of POSES (not just map blocks) undefined** in the sync section →
@@ -233,17 +233,17 @@ pose-graph GN (poses-only is small) before reaching for gtsam FFI.
 ## 9. Open questions (need a decision / measurement)
 
 1. `factrs` real-world scale (nodes/edges, incremental update latency) vs hand-rolled
-   GN vs gtsam-FFI — benchmark in Phase 0.
+   GN vs gtsam-FFI - benchmark in Phase 0.
 2. VPR model + descriptor size that runs cross-platform (phone→server) via `ort`/tract
    at acceptable latency; how the ANN index shards/syncs over the mesh.
-3. Submap sealing policy (time/distance/feature-driven) and target submap size — the
+3. Submap sealing policy (time/distance/feature-driven) and target submap size - the
    trade between graph size (speed) and re-localization granularity (accuracy).
 4. Cross-platform time synchronization across heterogeneous devices for tight fusion
    (hardware timestamps? per-sensor latency calibration?).
 5. Georeference without GNSS: bootstrap from surveyed control points, or align a new
-   scene to a georeferenced neighbor via overlap — which first?
+   scene to a georeferenced neighbor via overlap - which first?
 6. Renderer contract: does the browser receive submap geometry + a live stream of
-   submap poses (so it re-places submaps on optimization) — confirm this is the
+   submap poses (so it re-places submaps on optimization) - confirm this is the
    `SpatialFrame`/pose-stream split.
 7. Gauge convention for deterministic cross-node pose solve (anchor georef submap?
    lowest-id at identity until georeferenced?).
@@ -252,12 +252,12 @@ pose-graph GN (poses-only is small) before reaching for gtsam FFI.
 
 ## 10. Auto-calibration (observability-driven, mostly NOT ML)
 
-Calibration is NOT a separate mode — the calibration parameters (IMU biases,
+Calibration is NOT a separate mode - the calibration parameters (IMU biases,
 camera/lidar↔IMU extrinsics, time offset, monocular scale, gravity) are extra
 **state variables in the same graph**. A short "calibration dance" only *accelerates*
 their convergence by exciting them; normal operation keeps refining them online.
 
-**Why the dance works — parameters are observable only under excitation:**
+**Why the dance works - parameters are observable only under excitation:**
 
 | Parameter | Motion that observes it |
 |-----------|-------------------------|
@@ -279,10 +279,10 @@ still unobserved, **requests the specific missing motion** ("rotate the other ax
 "step sideways"). All classical (observability), no ML.
 
 **Per-platform, same logic, different actuator:**
-- **Robot (Go2):** scripted init routine as a covariance-driven behavior — performs
+- **Robot (Go2):** scripted init routine as a covariance-driven behavior - performs
   yaw/fwd-back/strafe/figure-8, monitors convergence, stops when calibrated; checks
   free space first (lidar/camera) for safety.
-- **Phone:** the human is the actuator — AR prompts ("turn slowly", "take a few
+- **Phone:** the human is the actuator - AR prompts ("turn slowly", "take a few
   steps") + a coverage bar. ARKit/ARCore already do this at session start; we
   piggyback or replicate.
 - **Drone:** brief in-flight pattern (yaw + small axis translations) when safe.
@@ -300,7 +300,7 @@ still unobserved, **requests the specific missing motion** ("rotate the other ax
   vs the observability heuristic.
 
 **Critical caveat:** the dance gives an accurate LOCAL frame (scale, gravity, sensor
-alignment) — it is NOT a GPS fix. Global position still needs an absolute anchor
+alignment) - it is NOT a GPS fix. Global position still needs an absolute anchor
 (GNSS, map-relative reloc, or a known start). Dance calibrates *how* we measure; the
 anchor says *where* that is on Earth.
 
@@ -308,7 +308,7 @@ anchor says *where* that is on Earth.
 
 ## 11. Camera ↔ LiDAR unification on POINTS + render modes
 
-Goal: camera and lidar emit the SAME thing — a 3D point cloud — so everything renders
+Goal: camera and lidar emit the SAME thing - a 3D point cloud - so everything renders
 uniformly, with a live per-device 3D view that heat-maps depth.
 
 **Unify at the point level (in the per-device addon):** a camera frame + depth becomes
@@ -346,8 +346,8 @@ min/max range or a manual slider. Zero data cost (computed on GPU).
 
 **Two color modes, toggleable** (extends "textured/untextured", `SPATIAL_3D_PLAN.md`
 §3.2):
-- **RGB / textured** — real camera colors (lidar would be grey/intensity here);
-- **Depth heatmap** — red=near, blue=far, for ANY source → "I can see depth".
+- **RGB / textured** - real camera colors (lidar would be grey/intensity here);
+- **Depth heatmap** - red=near, blue=far, for ANY source → "I can see depth".
 
 **Performance:** camera clouds can be dense (iPhone depth ~256×192 ≈ 49k pts; from
 full RGB we decimate to a target density at the source). Color = +3 B/point on the
@@ -355,7 +355,7 @@ same i16/quant + LZ4 transport; the heatmap is free (GPU-side).
 
 ---
 
-## 12. Phase 0 — chunk plan (LiDAR-only SLAM loop on Go2; codex review per chunk)
+## 12. Phase 0 - chunk plan (LiDAR-only SLAM loop on Go2; codex review per chunk)
 
 Prove the whole architecture on the tractable sensor we already drive live, in a new
 pure-Rust crate `tentaflow-slam` (testable off-device; no GPU).
@@ -365,22 +365,22 @@ pure-Rust crate `tentaflow-slam` (testable off-device; no GPU).
 > (a) fixing the wgpu GPU-leak that crashes the instance, and (b) deciding how to feed
 > Go2's pre-fused `voxel_map_compressed` (already a map, not raw scans) into LIO.
 
-- **0a — Shared data model + frozen-submap invariant.** `tentaflow-slam` crate:
+- **0a - Shared data model + frozen-submap invariant.** `tentaflow-slam` crate:
   `Pose(SE3)`, `SubmapId`, `Submap` (frozen geometry handle + keyframes), `Constraint`
   (Odometry|LoopClosure|Gnss|Georef|InterSubmap, with information matrix + status),
   `PoseGraph`, `Scene`. Unit tests: immutability of sealed submaps, constraint
   add-only, deterministic pose-solve gauge. (THIS chunk now.)
-- **0b — LiDAR-inertial odometry.** Point-to-plane ICP (KISS-ICP style: voxel
+- **0b - LiDAR-inertial odometry.** Point-to-plane ICP (KISS-ICP style: voxel
   downsample + adaptive threshold), frame→active-submap tracking, IMU preintegration
   prior. Deps: `nalgebra` + a kd-tree (`kiddo`). Tested on synthetic + recorded Go2
   clouds.
-- **0c — Submap sealing + frozen TSDF integration** (reuse SPATIAL voxel store).
-- **0d — Pose-graph backend.** Evaluate `factrs`; loop-closure factor with §5 gating
+- **0c - Submap sealing + frozen TSDF integration** (reuse SPATIAL voxel store).
+- **0d - Pose-graph backend.** Evaluate `factrs`; loop-closure factor with §5 gating
   (geom verify + χ² + 2nd confirmation); incremental optimization → repositioned
   submaps. Fallback: hand-rolled sparse GN; escalation: gtsam FFI.
-- **0e — Wire into core.** Consume Go2 canonical lidar frames → SLAM → canonical
+- **0e - Wire into core.** Consume Go2 canonical lidar frames → SLAM → canonical
   `GlobalPose` stream (lat/lon/alt once georeferenced, else scene-local + covariance).
-- **0f — 2-node mesh merge.** Replicate submaps + constraints over the sync ledger;
+- **0f - 2-node mesh merge.** Replicate submaps + constraints over the sync ledger;
   confirm both nodes derive convergent submap poses.
 
 ---
@@ -392,10 +392,10 @@ per scene; heavy-offloadable work goes to whichever node is free + capable.** No
 is computed N× "just because".
 
 **Pinned to the node a robot is connected to (local, latency-bound):**
-- fast-path tracking (per-frame odometry) — the sensor stream is there;
+- fast-path tracking (per-frame odometry) - the sensor stream is there;
 - submap production (accumulate geometry, seal, keyframes, descriptors); that node is
   the submap's `origin_node`.
-So robots on node A are tracked+mapped by A, robots on B by B — work spreads with the
+So robots on node A are tracked+mapped by A, robots on B by B - work spreads with the
 sensors automatically.
 
 **Shared = replicated facts (the "common point map"):** submaps (immutable,
@@ -403,19 +403,19 @@ content-hashed) + constraints + poses flow over the existing sync ledger. The sc
 map is the UNION of every node's submaps, placed by the shared pose graph. A and B
 each publish theirs → both hold the whole map.
 
-**One owner per scene (avoid N× compute):** the heavy GLOBAL work — pose-graph
-optimization, cross-submap loop-closure search, the scene VPR index — runs on a single
+**One owner per scene (avoid N× compute):** the heavy GLOBAL work - pose-graph
+optimization, cross-submap loop-closure search, the scene VPR index - runs on a single
 elected coordinator node per scene; it publishes resulting submap poses as facts that
 others consume cheaply.
 - Election: deterministic, capability-weighted (strongest live node; ties → lowest id).
 - Failover: deterministic derivation (§6) means a new owner recomputes the identical
-  result — no handoff state.
+  result - no handoff state.
 - Different scenes → different owners → natural load spread (building 1 optimized on A,
   building 2 on B).
 
 **Offloadable heavy tasks (so node B isn't idle even with all robots on A):** depth-model
 ONNX inference (for cameras), VPR descriptor computation, scan registration / loop
-geometric verification, global optimization — are dispatched to the least-loaded
+geometric verification, global optimization - are dispatched to the least-loaded
 *capable* node via mesh-command, exactly like the existing `WebResearch` offload (to a
 node with SearXNG) and cross-node frame pickup. So A (CPU-bound ingesting+tracking)
 pushes depth-inference + optimization to an idle GPU server B; B earns its keep as a
@@ -431,13 +431,13 @@ coherent map. Different buildings → different scenes → never fused (§SPATIA
 
 ---
 
-## 14. Mesh transport — channels = QUIC streams per traffic class + priorities
+## 14. Mesh transport - channels = QUIC streams per traffic class + priorities
 
 Today: one iroh/QUIC connection per peer (UFP/2 framed channels). Refinement so a bulk
 transfer can't block a control message:
 
 - **Do NOT** use N fixed connections or a hardcoded "6 channels". QUIC streams are
-  already mutually non-blocking (loss on one never stalls another) — use **one stream
+  already mutually non-blocking (loss on one never stalls another) - use **one stream
   (class) per traffic type**; it is strictly more flexible.
 - **Head-of-line blocking is handled per level:** across streams → QUIC isolates;
   within a stream → ordered bytes, so **bulk transfers get one stream PER transfer**
@@ -447,7 +447,7 @@ transfer can't block a control message:
   | class | nature | transport |
   |------|--------|-----------|
   | control / mesh-command / election | small, latency-critical | high-priority reliable stream (req/resp) |
-  | pose / telemetry / live point-cloud preview | ephemeral, latest-wins | **QUIC datagrams** (no retransmit — stale data is useless) |
+  | pose / telemetry / live point-cloud preview | ephemeral, latest-wins | **QUIC datagrams** (no retransmit - stale data is useless) |
   | video | real-time | own stream / datagrams (existing path) |
   | map sync (submaps, blobs, constraints) | bulk, reliable, throughput | one stream per transfer, low priority, backpressured |
 - **Priorities, not round-robin.** Round-robin gives equal share; we want UNEQUAL: a
@@ -465,7 +465,7 @@ A device addon CARRIES its own 3D model; the renderer is generic (mirrors "addon
 adapts device → canonical"). So any robot (Go2, other quadruped, arm, drone) ships a
 model + a joint mapping, and the same renderer animates it.
 
-- **Bundled asset**: the addon package gains `model.glb` (glTF — web-native: meshes +
+- **Bundled asset**: the addon package gains `model.glb` (glTF - web-native: meshes +
   materials + a node hierarchy that IS the kinematic tree) + `robot_model.toml` (the
   **joint manifest**: `joint_name → glTF node + rotation axis + parent`). Packaging
   (`build.rs`) embeds it alongside `addon.wasm`; it replicates with the addon over the
@@ -481,7 +481,7 @@ model + a joint mapping, and the same renderer animates it.
 - **Caveat**: over WebRTC `lowstate` is ~1 Hz → interpolate joint angles in the
   renderer; Ethernet/DDS gives a faster state (and raw lidar).
 - **Go2 ingestion = option B**: the Go2 `voxel_map_compressed` is its OWN fused map (not
-  raw scans), so we DON'T run our LIO/ICP on it — we trust the device pose
+  raw scans), so we DON'T run our LIO/ICP on it - we trust the device pose
   (`rt/sportmodestate`) for the robot and ingest its map as scene geometry. Our SLAM
   crate's LIO/optimizer is for RAW-scan sources (iPhone, raw lidar, Go2-over-Ethernet)
   and cross-robot mesh fusion. (`SlamService::ingest_with_known_pose`.)
@@ -495,14 +495,14 @@ interpolation + base from `GlobalPose`.
 ## 16. Renderer strategy + sequencing (DECISION)
 
 - **Real visualization = Rust + wgpu compiled to WASM in the browser** (the heavy
-  point-cloud map @60fps — the whole lidar latency work feeds this). This is the
+  point-cloud map @60fps - the whole lidar latency work feeds this). This is the
   long-term renderer.
-- **Interim robot display = Three.js** — ONLY to show the articulated robot now
+- **Interim robot display = Three.js** - ONLY to show the articulated robot now
   (model + FK from the live joint angles). Throwaway; replaced by the wgpu path.
 - **SEQUENCING (user directive):** the full POSITIONING system (real-world + virtual
   pose) must be built BEFORE the real wgpu visualization. Order:
   1. interim Three.js robot (quick visible win, animated from telemetry `joints`);
-  2. **positioning** — complete the localization (live SLAM wiring, Go2 world pose
+  2. **positioning** - complete the localization (live SLAM wiring, Go2 world pose
      via Ethernet/DDS since WebRTC lacks position, multi-sensor fusion, georeference);
   3. real wgpu+WASM visualization (robot + georeferenced point-cloud map).
 - Go2 over WebRTC gives joints + orientation but NO world position (probe-confirmed:

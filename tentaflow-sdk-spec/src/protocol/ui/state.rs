@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/state.rs — state-channel wire messages (§6.4)
+// File: protocol/ui/state.rs - state-channel wire messages (§6.4)
 // Purpose: StateSnapshot (0x0120), StatePatch (0x0121), StateReset (0x0122),
 // PatchRejected (0x0123).
 // =============================================================================

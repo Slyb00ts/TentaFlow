@@ -1,4 +1,4 @@
-// ===== File: tests/runtime_contract.rs — limits, error paths and wire serialisation of the IR =====
+// ===== File: tests/runtime_contract.rs - limits, error paths and wire serialisation of the IR =====
 
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 

@@ -1,8 +1,8 @@
 // =============================================================================
-// File: protocol/ui/event.rs — Event + Topic (§6.7)
+// File: protocol/ui/event.rs - Event + Topic (§6.7)
 // Purpose: pub/sub event message. Topic is a compiled structured pattern
 // (literal segments + named id segments); admin UI approves the manifest
-// patterns ahead of time — runtime can't escalate via glob strings.
+// patterns ahead of time - runtime can't escalate via glob strings.
 // =============================================================================
 
 use minicbor::{Decode, Decoder, Encode, Encoder};

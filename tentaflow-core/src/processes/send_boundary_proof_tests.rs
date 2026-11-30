@@ -1,4 +1,4 @@
-// ============ File: send_boundary_proof_tests.rs — Factual pending Send action and outbox proofs ============
+// ============ File: send_boundary_proof_tests.rs - Factual pending Send action and outbox proofs ============
 
 use super::messages::test_support::start_version;
 use super::repository::{self, AcceptedInputRef, ProcessPlanInput, RuntimePlan};

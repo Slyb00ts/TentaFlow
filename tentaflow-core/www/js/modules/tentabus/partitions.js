@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/partitions.js — partitions and their copies: the rows, and "Przenieś prowadzenie" =====
+// ===== File: modules/tentabus/partitions.js - partitions and their copies: the rows, and "Przenieś prowadzenie" =====
 //
 // Shared by a topic's "Partycje i kopie" section and the "Kopie i nody" tab.
 // A partition has one leading node, which takes the writes, and copies on the
@@ -36,7 +36,7 @@ const labelOf = nodeNamer;
 /**
  * The state of each copy of one partition (replica list answer):
  * `leader`, `ok` (in sync), `lag` (catching up, with how far), `out` (not in
- * sync and not reported as catching up — this node does not lead the
+ * sync and not reported as catching up - this node does not lead the
  * partition, or the copy lost contact). The row is the leader's own whenever
  * this node does not lead the partition (`overlayLeaderRows`): a follower's
  * view of the in-sync set trails the leader's.
@@ -289,7 +289,7 @@ export function preferredLegendHtml() {
   return `<span data-role="legend-preferred"><span class="tf-chip tf-chip--outline ok">${PIN}${escapeHtml(T('partitions.legend_preferred_chip'))}</span> ${escapeHtml(T('partitions.legend_preferred'))}</span>`;
 }
 
-/** "mac-studio: 87 MB · 4 s" — how far each copy behind trails. */
+/** "mac-studio: 87 MB · 4 s" - how far each copy behind trails. */
 export function behindText(behind) {
   return behind.map((c) => (c.state === 'lag'
     ? T('partitions.behind_lag', { node: c.label, size: fmtBytes(c.lagBytes), secs: fmtLagSeconds(c.lagMs) })

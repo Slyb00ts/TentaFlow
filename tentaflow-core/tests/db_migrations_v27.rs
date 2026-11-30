@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/db_migrations_v27.rs
-// Purpose: Tests for migration v27 (addon_vector_namespaces) — verifies the
+// Purpose: Tests for migration v27 (addon_vector_namespaces) - verifies the
 //          per-addon namespace registry table is created with the expected
 //          columns + CHECK constraints, supports insert/select round-trip,
 //          enforces the (addon_id, namespace) PRIMARY KEY, and is idempotent
@@ -161,7 +161,7 @@ fn v27_cross_addon_same_namespace_name_is_allowed() {
          VALUES (?1, 'faces', 768, 'cosine', 0, '/tmp/b.usearch', '2026-01-01 00:00:00', '2026-01-01 00:00:00')",
         rusqlite::params!["addon_b"],
     )
-    .expect("addon_b faces ok — different PK component");
+    .expect("addon_b faces ok - different PK component");
 }
 
 #[test]

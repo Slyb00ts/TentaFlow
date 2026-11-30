@@ -1809,7 +1809,7 @@ fn parse_endpoint_id(url: &str) -> Result<EndpointId> {
     let bytes = hex::decode(hex_str)
         .map_err(|e| anyhow::anyhow!("hex EndpointId: {e}"))?;
     if bytes.len() != 32 {
-        anyhow::bail!("EndpointId musi miec 32 bajty, ma {}", bytes.len());
+        anyhow::bail!("EndpointId musi mieć 32 bajty, ma {}", bytes.len());
     }
     let mut arr = [0u8; 32];
     arr.copy_from_slice(&bytes);

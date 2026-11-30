@@ -1,4 +1,4 @@
-// ============ File: location.rs — Bind administrator-approved host projects without owning their files. ============
+// ============ File: location.rs - Bind administrator-approved host projects without owning their files. ============
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};

@@ -1,10 +1,10 @@
-// ===== File: modules/tentabus/topics.js — the Topiki tab (T02): the instance's topics with search, filters, row actions and a summary footer =====
+// ===== File: modules/tentabus/topics.js - the Topiki tab (T02): the instance's topics with search, filters, row actions and a summary footer =====
 //
 // One row per topic of the reader's (the broker's own `__*` topics never
 // reach this list), joined with the live stats snapshot: incoming rate, what
 // waits for the topic's consumers, its unprocessed messages and its size on
 // disk. "Opóźnione" are the topics whose consumer falls behind or is paused
-// with work waiting — the same thresholds the overview alerts use, so a topic
+// with work waiting - the same thresholds the overview alerts use, so a topic
 // counted here is the one Przegląd warns about. The eye and bin in a row open
 // their window over this list without opening the row; the row itself opens
 // the topic. The shell passes those moves in as `ctx.go`.
@@ -30,7 +30,7 @@ export const TOPIC_FILTERS = ['all', 'delayed', 'dlq'];
 
 /**
  * The list rows: each topic of the reader's with its stats. A topic the
- * snapshot does not list yet (created a moment ago) shows zeros, not dashes —
+ * snapshot does not list yet (created a moment ago) shows zeros, not dashes -
  * a new topic has no traffic, nothing waiting and nothing on disk.
  */
 export function topicRows({ topics, stats, nowMs = Date.now() }) {

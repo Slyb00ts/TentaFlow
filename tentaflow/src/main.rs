@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: main.rs
-// Opis: Thin binary TentaFlow Router — punkt wejscia. Cala logika biznesowa
+// Opis: Thin binary TentaFlow Router - punkt wejscia. Cala logika biznesowa
 //       pochodzi z tentaflow-core. Ten plik odpowiada wylacznie za parsowanie
 //       CLI, inicjalizacje komponentow i zarzadzanie cyklem zycia procesu.
 // =============================================================================
@@ -30,7 +30,7 @@ mod windows_host;
 
 #[derive(Parser, Debug)]
 #[command(name = "tentaflow")]
-#[command(about = "TentaFlow Router — API Gateway i mesh node")]
+#[command(about = "TentaFlow Router - API Gateway i mesh node")]
 #[command(version)]
 struct Args {
     #[command(subcommand)]
@@ -53,7 +53,7 @@ struct Args {
     db_path: Option<PathBuf>,
 
     /// Override portable home directory (domyslnie katalog binarki). Ustawia
-    /// TENTAFLOW_HOME zanim pliki zostana wyliczone — przydatne dla
+    /// TENTAFLOW_HOME zanim pliki zostana wyliczone - przydatne dla
     /// deploymentow systemd / docker volume.
     #[arg(long = "home")]
     home: Option<PathBuf>,
@@ -110,7 +110,7 @@ enum Subcommand {
     },
     /// Wypisuje informacje o systemie + wykrytych GPU + dostepnych silnikach
     SystemCheck,
-    /// Slim GPU vision worker process — spawned and supervised by the core
+    /// Slim GPU vision worker process - spawned and supervised by the core
     /// process per `[vision].workers_per_gpu` (not intended for manual use)
     VisionWorker {
         /// Stable worker index assigned by the supervisor
@@ -128,7 +128,7 @@ enum Subcommand {
         /// Core SQLite database path (the worker opens it READ-ONLY)
         #[arg(long = "db")]
         db: Option<PathBuf>,
-        /// The core's `[vision]` config section serialized as JSON — the worker
+        /// The core's `[vision]` config section serialized as JSON - the worker
         /// freezes these process-wide vision settings at boot (absent = defaults)
         #[arg(long = "vision-config")]
         vision_config: Option<String>,
@@ -139,13 +139,13 @@ enum Subcommand {
 // Punkt wejscia
 // =============================================================================
 
-// Sync entry point — zeby `tentaflow update` mogl spokojnie uruchomic axoupdater
+// Sync entry point - zeby `tentaflow update` mogl spokojnie uruchomic axoupdater
 // (axoupdater::run_sync / is_update_needed_sync sa BLOCKING i panikuja w
 // srodku tokio runtime). Dla normalnego startu serwera tworzymy tokio runtime
 // recznie pod `run_server`.
 fn main() -> Result<()> {
     // GPU probe child: enumerate and print, then exit. Must run before any thread
-    // exists — the Vulkan ICD filter it applies sets environment variables.
+    // exists - the Vulkan ICD filter it applies sets environment variables.
     if let Some(code) = tentaflow_core::mesh::node_info_collector::maybe_run_gpu_probe_entrypoint()
     {
         std::process::exit(code);
@@ -197,7 +197,7 @@ fn serve(args: Args) -> Result<()> {
     builder.enable_all();
     // Worker/blocking threads default to a 2 MiB stack, which the camera ingest path
     // overflows: GStreamer/CUDA pipeline build runs SYNCHRONOUSLY on a worker (via
-    // `block_in_place`) and its deep C/glue call chain needs more — fatal in debug
+    // `block_in_place`) and its deep C/glue call chain needs more - fatal in debug
     // (larger frames) and uncomfortably tight in release. 16 MiB is reserved address
     // space (committed lazily), so this is cheap and removes the RUST_MIN_STACK
     // workaround for every thread the runtime spawns.
@@ -234,9 +234,9 @@ async fn run_server(args: Args) -> Result<()> {
         .then(|| paths::tentaflow_home().join("logs"));
     setup_logging(args.verbose, log_dir.as_deref())?;
 
-    // Windows Firewall self-check — przy braku regul Allow Inbound dla
+    // Windows Firewall self-check - przy braku regul Allow Inbound dla
     // 8090 TCP+UDP odpala UAC z PowerShell New-NetFirewallRule. Blad nie
-    // przerywa startu — server moze dzialac lokalnie nawet bez regul.
+    // przerywa startu - server moze dzialac lokalnie nawet bez regul.
     // Osobny watek: monit UAC czeka na czlowieka, a listenery nie moga czekac
     // na jego odpowiedz (headless start, usluga, test bez pulpitu).
     // A service has no desktop to show that prompt on; install.ps1 creates the
@@ -246,15 +246,15 @@ async fn run_server(args: Args) -> Result<()> {
         std::thread::spawn(tentaflow_core::firewall_check::ensure_firewall_rules);
     }
 
-    // Bootstrap Swift MLX bridge (macOS) — musi sie wykonac PRZED router init,
+    // Bootstrap Swift MLX bridge (macOS) - musi sie wykonac PRZED router init,
     // zeby InferenceManager::new() zauwazyl ze MlxSwiftEngine jest dostepny i
-    // dal mu priorytet nad mlx-models. Bledy nie blokuja startu — fallback na
+    // dal mu priorytet nad mlx-models. Bledy nie blokuja startu - fallback na
     // inne backendy (mlx-models, llama.cpp).
     #[cfg(target_os = "macos")]
     {
         if let Err(e) = mlx_swift_init::init() {
             tracing::warn!(
-                "[mlx-swift] Bootstrap nieudany — kontynuuje bez Swift MLX: {:#}",
+                "[mlx-swift] Bootstrap nieudany - kontynuuje bez Swift MLX: {:#}",
                 e
             );
         }
@@ -265,7 +265,7 @@ async fn run_server(args: Args) -> Result<()> {
     info!("Konfiguracja: {:?}", args.config);
 
     // Zaplanowane przeniesienia katalogow Data/Sync (Ustawienia → Magazyn
-    // danych) wykonuja sie TERAZ — przed otwarciem bazy i ledgera, gdy zadne
+    // danych) wykonuja sie TERAZ - przed otwarciem bazy i ledgera, gdy zadne
     // uchwyty nie sa jeszcze otwarte. Zaraz po nich laduja sie override'y
     // plikowe (storage-paths.conf), zeby `database_path()` wskazywala juz
     // przeniesiony katalog; klucze live z bazy dociagane sa po `db::init`.
@@ -296,7 +296,7 @@ async fn run_server(args: Args) -> Result<()> {
         })?
     } else {
         info!(
-            "Plik konfiguracji {:?} nie istnieje — tworzenie domyslnej konfiguracji",
+            "Plik konfiguracji {:?} nie istnieje - tworzenie domyslnej konfiguracji",
             args.config
         );
         let config = NodeConfig::default();
@@ -317,7 +317,7 @@ async fn run_server(args: Args) -> Result<()> {
     let db = tentaflow_core::bootstrap::open_database(&config, &db_path)?;
     // Wczytaj konfigurowalne lokalizacje katalogow danych (Ustawienia → Magazyn
     // danych) i zastosuj jako runtime override w `paths`. Wolane PO `db::init`
-    // (pool dostepny), wiec ponawiamy `ensure_app_dirs()` — jest idempotentne —
+    // (pool dostepny), wiec ponawiamy `ensure_app_dirs()` - jest idempotentne -
     // zeby katalogi powstaly w nowej lokalizacji. Data/Sync dociagane z
     // storage-paths.conf wewnatrz `load_path_overrides`. Klucze `*_dir` sa
     // node-local (nie syncowane).
@@ -337,7 +337,7 @@ async fn run_server(args: Args) -> Result<()> {
     // Deployment klastra zyje w kontenerach, ktore przezywaja restart procesu,
     // ale jego fazy prowadzi zadanie ginace razem z procesem. Bez tego rekord
     // zostawal `deploying` na zawsze (i blokowal kolejny deploy), a `running`
-    // nie mial kto zweryfikowac — supervisor serwisow celowo pomija czlonkow
+    // nie mial kto zweryfikowac - supervisor serwisow celowo pomija czlonkow
     // distributed, bo headless worker zawsze wypadlby u niego jako awaria.
     tentaflow_core::services::deploy::cluster_health::reconcile_on_startup(&db);
     tentaflow_core::services::deploy::cluster_health::spawn_health_loop(
@@ -348,7 +348,7 @@ async fn run_server(args: Args) -> Result<()> {
 
     // Best-effort discovery of user-managed external daemons (Ollama). Runs in
     // the background so a slow probe does not block the rest of startup; any
-    // failure is logged and ignored — auto-detect is a convenience, not a
+    // failure is logged and ignored - auto-detect is a convenience, not a
     // requirement.
     if let Some(port_allocator) = node.port_allocator.clone() {
         let db_for_detect = db.clone();
@@ -370,11 +370,11 @@ async fn run_server(args: Args) -> Result<()> {
     let mesh_handles = node.start_mesh(&addon_manager, "router", None).await;
     let metrics = node.start_background_services(mesh_handles.as_ref()).await;
 
-    // Sprzątanie ephemeral kontenerów Meeting Bot po unclean shutdown — stare wiersze
+    // Sprzątanie ephemeral kontenerów Meeting Bot po unclean shutdown - stare wiersze
     // meeting_sessions ze status=active/joining dostają ended_at, porty sa zwalniane,
     // docker containers z labelem tentaflow.kind=meeting-bot force-removed.
     {
-        // Cleanup nie potrzebuje ServiceManagera — tylko DB i Docker API.
+        // Cleanup nie potrzebuje ServiceManagera - tylko DB i Docker API.
         let meeting_mgr = tentaflow_core::meeting::MeetingManager::new(db.clone(), None);
         if let Err(e) = meeting_mgr.cleanup_on_startup().await {
             warn!("Meeting Bot cleanup_on_startup: {}", e);
@@ -400,7 +400,7 @@ async fn run_server(args: Args) -> Result<()> {
     // the default 0 spawns nothing and binds no link socket, so production
     // behavior without the section is unchanged. MUST start before the camera
     // hydrate below: the hydrate consults the worker fleet to decide which
-    // cameras stay in-process — a late fleet install would double-ingest
+    // cameras stay in-process - a late fleet install would double-ingest
     // worker cameras locally.
     #[cfg(all(unix, feature = "camera", feature = "vision"))]
     let vision_workers =
@@ -410,7 +410,7 @@ async fn run_server(args: Args) -> Result<()> {
         );
 
     // Boot-time camera ingest hydrate. Without this, `CameraIngestSupervisor`
-    // stays empty until SOMEONE opens TentaVision UI in a browser — kamera nie
+    // stays empty until SOMEONE opens TentaVision UI in a browser - kamera nie
     // produkuje klatek, analiza Flow nie ma na czym pracować, status zostaje
     // "starting" forever. Cameras are a core resource (not an addon resource),
     // so they must come up at boot just like the dashboard server itself.
@@ -426,14 +426,14 @@ async fn run_server(args: Args) -> Result<()> {
     info!("Wszystkie serwery uruchomione. Nacisnij Ctrl+C aby zakonczyc...");
 
     // Czekaj na SIGINT (Ctrl+C) lub SIGTERM (docker stop / systemd). Oba sa
-    // obslugiwane identycznie — graceful shutdown. Bez SIGTERM docker stop
+    // obslugiwane identycznie - graceful shutdown. Bez SIGTERM docker stop
     // wysyla SIGKILL po 10s a WAL SQLite moze zostac rozjechane.
     wait_for_shutdown_signal().await?;
 
     info!("Otrzymano sygnal shutdown, zamykanie routera...");
     node.stop_process_runtime().await?;
     // Stop the vision worker fleet first: each worker gets a link Shutdown
-    // (drain + clean exit), then a bounded group kill — GPU memory must be
+    // (drain + clean exit), then a bounded group kill - GPU memory must be
     // released before anything else races the teardown.
     #[cfg(all(unix, feature = "camera", feature = "vision"))]
     if let Some(sup) = &vision_workers {
@@ -486,7 +486,7 @@ async fn wait_for_shutdown_signal() -> std::io::Result<()> {
 
 /// The guard of the background log writer. A static is never dropped, so the
 /// lines still buffered when the process ends would be lost without
-/// flush_logs() — the whole shutdown of a service, which ends right after it.
+/// flush_logs() - the whole shutdown of a service, which ends right after it.
 static LOG_WORKER: std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> =
     std::sync::Mutex::new(None);
 
@@ -501,7 +501,7 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
 
     // Chcemy widziec tylko NASZE logi (iroh_mesh:, mesh:, meeting:, ...), a nic
     // z samego stacka iroh/netwatch/mdns/wgpu. Wszystko z tych modulow spada do
-    // `error` albo `off` — w razie realnego bledu dalej zobaczymy, ale nie ma
+    // `error` albo `off` - w razie realnego bledu dalej zobaczymy, ale nie ma
     // spamu INFO/WARN na kazdy rediscover/dial/relay-retry.
     const BASE_FILTER: &str = "iroh=error,\
         iroh_base=error,\
@@ -518,7 +518,7 @@ fn setup_logging(verbose: bool, log_dir: Option<&std::path::Path>) -> Result<()>
         wgpu_hal=error,\
         wgpu_core=error,\
         mainline=error";
-    // RUST_LOG MOZE byc ustawione w srodowisku — wtedy uzytkownik dostaje
+    // RUST_LOG MOZE byc ustawione w srodowisku - wtedy uzytkownik dostaje
     // kontrole nad poziomem, ale BASE_FILTER dokladamy ZAWSZE zeby iroh/noq
     // spam nie wrocil tylnymi drzwiami. Directives sa wstawiane PRZED
     // zawartoscia RUST_LOG: pozniejsze dyrektywy dla tych samych celow
@@ -951,7 +951,7 @@ fn run_subcommand(cmd: &Subcommand, verbose: bool) -> Result<()> {
 }
 
 /// Boots the slim vision-worker runtime (docs/VISION_WORKER_SHARDING.md Stage
-/// A). Every parameter arrives via CLI args from the spawning supervisor —
+/// A). Every parameter arrives via CLI args from the spawning supervisor -
 /// there is no environment contract for this mode. The `[vision]` settings
 /// travel as `--vision-config` JSON and are frozen BEFORE anything vision runs.
 fn run_vision_worker_mode(
@@ -1006,7 +1006,7 @@ fn run_vision_worker_mode(
 fn run_init_config(output: &PathBuf, bind: Option<&str>, no_mesh: bool, force: bool) -> Result<()> {
     if output.exists() && !force {
         return Err(anyhow::anyhow!(
-            "{} juz istnieje — uzyj --force aby nadpisac",
+            "{} już istnieje - użyj --force aby nadpisać",
             output.display()
         ));
     }

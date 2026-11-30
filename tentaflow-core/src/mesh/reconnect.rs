@@ -1,4 +1,4 @@
-// === File: reconnect.rs — event-driven reconnect manager with backoff + jitter ===
+// === File: reconnect.rs - event-driven reconnect manager with backoff + jitter ===
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ const IDLE_RESCAN_INTERVAL: Duration = Duration::from_secs(60);
 /// Maximum jitter added on top of registry-supplied backoff_until.
 const JITTER_MAX_MS: u64 = 1000;
 /// After this many consecutive failures we drop the cached hints and let
-/// pure DHT lookup take over — hints from pairing may be stale (peer's IP
+/// pure DHT lookup take over - hints from pairing may be stale (peer's IP
 /// rotated, relay changed).
 const HINT_FAILURE_THRESHOLD: u32 = 2;
 
@@ -238,7 +238,7 @@ impl ReconnectManager {
 }
 
 fn schedule(timers: &mut BTreeMap<Instant, NodeId>, mut at: Instant, id: NodeId) {
-    // Avoid colliding keys (BTreeMap is keyed on Instant — duplicates would
+    // Avoid colliding keys (BTreeMap is keyed on Instant - duplicates would
     // overwrite). Bump by 1ns until the slot is free.
     while timers.contains_key(&at) {
         at += Duration::from_nanos(1);
@@ -301,7 +301,7 @@ mod tests {
         registry.upsert_discovered(id, TransportHints::default());
         registry.set_trust(&id, TrustState::Trusted);
 
-        // Build a fake manager skeleton just to satisfy types — we never
+        // Build a fake manager skeleton just to satisfy types - we never
         // call try_dial, only handle_delta which does not touch iroh.
         struct Stub {
             registry: Arc<PeerRegistry>,

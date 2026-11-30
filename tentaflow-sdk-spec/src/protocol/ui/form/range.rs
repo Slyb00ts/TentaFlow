@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/range.rs — Slider/RangeSlider/SliderRow (catalog §5)
+// File: protocol/ui/form/range.rs - Slider/RangeSlider/SliderRow (catalog §5)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -28,7 +28,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x030F — Slider
+// 0x030F - Slider
 // -----------------------------------------------------------------------------
 
 /// Single-handle slider (catalog §5 0x030F).
@@ -109,7 +109,7 @@ impl Slider {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0310 — RangeSlider
+// 0x0310 - RangeSlider
 // -----------------------------------------------------------------------------
 
 /// Two-handle slider (catalog §5 0x0310).
@@ -203,7 +203,7 @@ impl RangeSlider {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0311 — SliderRow
+// 0x0311 - SliderRow
 // -----------------------------------------------------------------------------
 
 /// Inline slider with label and value display (catalog §5 0x0311).

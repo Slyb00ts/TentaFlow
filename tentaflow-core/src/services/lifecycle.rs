@@ -1,11 +1,11 @@
-// ============ File: services/lifecycle.rs — service lifecycle state types ============
+// ============ File: services/lifecycle.rs - service lifecycle state types ============
 
 use std::time::Duration;
 
 use crate::services::transport::Transport;
 use crate::services_repo::services::{DeployMethod, ServiceStatus};
 
-/// Identity of a service inside the running node — combines DB id with the
+/// Identity of a service inside the running node - combines DB id with the
 /// engine identifier from the manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ServiceHandle {
@@ -67,7 +67,7 @@ impl RestartPolicy {
 
 /// Best-effort liveness check for a previously recorded engine PID. Returns
 /// `true` only if (1) signal-0 to the PID succeeds and (2) the process command
-/// line contains `marker` — guarding against PID reuse where an unrelated
+/// line contains `marker` - guarding against PID reuse where an unrelated
 /// process now occupies the recorded id.
 ///
 /// Tests that cannot afford to spawn a real process can short-circuit by

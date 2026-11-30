@@ -13,7 +13,7 @@
 // nie wywracal sie na braku `main`.
 #[cfg(not(feature = "inference-mlx-kokoro"))]
 fn main() {
-    eprintln!("kokoro_e2e wymaga feature inference-mlx-kokoro — pomijam");
+    eprintln!("kokoro_e2e wymaga feature inference-mlx-kokoro - pomijam");
 }
 
 #[cfg(feature = "inference-mlx-kokoro")]

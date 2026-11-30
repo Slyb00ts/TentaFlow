@@ -17,7 +17,7 @@ pub const EVENTS_RETENTION_DAYS: i64 = 30;
 /// the org seed and the v129 fleet backfill so both write the same row.
 pub const EVENTS_RETENTION_POLICY_BASE_ID: &str = "ret-core-events-default";
 
-/// Display name of that policy. Every locale the dashboard ships must be here —
+/// Display name of that policy. Every locale the dashboard ships must be here -
 /// `compliance_retention_policies.name_translations` is surfaced verbatim.
 pub const EVENTS_RETENTION_NAME_TRANSLATIONS: &str = concat!(
     r#"{"pl":"Dziennik zdarzeń","en":"Event log","de":"Ereignisprotokoll","#,

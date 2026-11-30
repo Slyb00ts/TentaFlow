@@ -20,7 +20,7 @@ pub trait QuicClientFinder: Send + Sync {
     async fn find(&self, model: &str) -> Option<Arc<QuicClient>>;
 }
 
-/// Default impl — deleguje do `ServiceManager::find_quic_client_for_model`.
+/// Default impl - deleguje do `ServiceManager::find_quic_client_for_model`.
 /// Bootstrap (`Router::new`) tworzy `Arc::new(ServiceManagerQuicFinder { sm })`
 /// raz i wstrzykuje jako `Arc<dyn QuicClientFinder>` do każdego wrappera,
 /// który potrzebuje QUIC. Wrapper nie widzi `Arc<ServiceManager>` (D4

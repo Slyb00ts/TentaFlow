@@ -1,4 +1,4 @@
-// ===== File: ml_studio/repository.rs — SQL access for ML Studio projects =====
+// ===== File: ml_studio/repository.rs - SQL access for ML Studio projects =====
 
 use anyhow::{bail, Result};
 use rusqlite::{params, OptionalExtension};
@@ -157,7 +157,7 @@ pub fn list_members(project_id: &str) -> Result<Vec<ProjectMember>> {
 
 /// Rozwiązuje nazwy wyświetlane użytkowników z katalogu CORE (`user_accounts`).
 /// Lookup jest per-id w pętli, bo `project_members` żyje w `ml_studio.db`, a
-/// `user_accounts` w bazie CORE (osobny pool) — to inne pliki SQLite, więc nie da
+/// `user_accounts` w bazie CORE (osobny pool) - to inne pliki SQLite, więc nie da
 /// się zrobić JOIN-a między bazami w jednym zapytaniu. Zwraca mapę id→nazwa tylko
 /// dla znalezionych wierszy; gdy CORE jest niedostępne lub id nie istnieje,
 /// pomija je (frontend ma własny fallback do UUID). Nie panikuje przy błędzie.
@@ -546,7 +546,7 @@ pub fn record_training_result(
 
 /// Tworzy wiersz `training_runs` w stanie `running` dla asynchronicznego
 /// fine-tuningu LLM. W odróżnieniu od `record_training_result` (który zapisuje
-/// gotowy wynik jednym transactem) ten run jest „żywy" — task w tle aktualizuje
+/// gotowy wynik jednym transactem) ten run jest „żywy" - task w tle aktualizuje
 /// jego status i metryki przez kolejne wywołania. Zwraca wygenerowany `run_id`.
 ///
 /// `dataset_id` to powiązanie rodowodu (ML 66). Zapisujemy je już przy STARCIE,
@@ -591,7 +591,7 @@ pub fn update_training_run_status(run_id: &str, status: &str) -> Result<()> {
 }
 
 /// Zapisuje komunikat błędu treningu w `config_json` runu (klucz `$.error`),
-/// żeby status handler mógł go zwrócić do UI. Bez osobnej kolumny — błąd to
+/// żeby status handler mógł go zwrócić do UI. Bez osobnej kolumny - błąd to
 /// metadana runu, a config_json jest jego workiem na metadane.
 pub fn set_training_run_error(run_id: &str, error: &str) -> Result<()> {
     let pool = super::db::pool()?;
@@ -630,9 +630,9 @@ pub fn record_training_metric(run_id: &str, step: i64, key: &str, value: f64) ->
 
 /// Wstawia model wytrenowany asynchronicznie (poza transactem
 /// `record_training_result`) i zwraca jego `model_id`. Używane po sukcesie
-/// fine-tuningu LLM — run jest już utworzony, więc model dopinamy osobno przez
+/// fine-tuningu LLM - run jest już utworzony, więc model dopinamy osobno przez
 /// `set_training_run_model`.
-/// `dataset_id`/`training_run_id` are the ML 66 lineage links — `None` for
+/// `dataset_id`/`training_run_id` are the ML 66 lineage links - `None` for
 /// tracks not yet wired to lineage capture (LLM fine-tune) or when the caller
 /// genuinely has no run to point at.
 pub fn insert_model(
@@ -679,7 +679,7 @@ pub struct ModelRow {
     pub status: String,
 }
 
-/// Pobiera pojedynczy model po `model_id`. Bez autoryzacji — handler bramkuje
+/// Pobiera pojedynczy model po `model_id`. Bez autoryzacji - handler bramkuje
 /// dostęp przez `project_id` (członkostwo w projekcie). Zwraca `None` gdy brak.
 pub fn get_model(model_id: &str) -> Result<Option<ModelRow>> {
     let pool = super::db::pool()?;
@@ -727,12 +727,12 @@ pub struct TrainingRunRow {
     pub config_json: String,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
-    /// ML 66 lineage link — `None` for runs started before migration v6 or by
+    /// ML 66 lineage link - `None` for runs started before migration v6 or by
     /// a track that does not capture it yet (LLM fine-tune).
     pub dataset_id: Option<String>,
 }
 
-/// Jeden AKTYWNY (running/pending) run wraz z nazwą projektu — do panelu jobów.
+/// Jeden AKTYWNY (running/pending) run wraz z nazwą projektu - do panelu jobów.
 /// Nazwa projektu pochodzi z JOIN `projects`, widoczność zawężona do projektów,
 /// których pytający jest aktywnym członkiem.
 pub struct ActiveRunRow {
@@ -1095,7 +1095,7 @@ fn read_model(row: &rusqlite::Row<'_>) -> rusqlite::Result<ModelSummary> {
     })
 }
 
-/// Lists every resource grant, newest first. Admin-wide view — no subject
+/// Lists every resource grant, newest first. Admin-wide view - no subject
 /// scoping. Caller gates visibility (admin-only).
 pub fn list_grants() -> Result<Vec<ResourceGrant>> {
     let pool = super::db::pool()?;
@@ -1205,7 +1205,7 @@ fn read_member(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectMember> {
 }
 
 /// Returns the project's recognition schema JSON verbatim, or `"{}"` when no
-/// schema row exists yet. The JSON is stored opaquely — Core never parses its
+/// schema row exists yet. The JSON is stored opaquely - Core never parses its
 /// internal shape. Authorization is the caller's responsibility (handler gate).
 pub fn schema_get(project_id: &str) -> Result<String> {
     let pool = super::db::pool()?;
@@ -1388,19 +1388,19 @@ fn parse_capabilities(caps_json: &str) -> Vec<String> {
     }
 }
 
-// ===== Z9 (ML 66) — full model lineage ==================================
+// ===== Z9 (ML 66) - full model lineage ==================================
 //
 // `get_model_lineage` walks the chain a wire-level lineage view needs:
 // dataset+version -> training config -> run -> artifact. It stays a single-DB
 // JOIN (models -> training_runs -> datasets, all in `ml_studio.db`) per the
-// task spec — no cross-DB access.
+// task spec - no cross-DB access.
 //
 // TODO: the mockup's extra "wdrożenia" (deployments) stage is NOT covered
-// here — ML Studio has no deployment tracking today. Add a `deployments`
+// here - ML Studio has no deployment tracking today. Add a `deployments`
 // field (and the wire type/handler support) once there is a real source of
-// deployment data to populate it from — wave 2, lineage view.
+// deployment data to populate it from - wave 2, lineage view.
 
-/// One artifact node in the lineage chain — the model itself.
+/// One artifact node in the lineage chain - the model itself.
 pub struct LineageModel {
     pub model_id: String,
     pub project_id: String,
@@ -1412,7 +1412,7 @@ pub struct LineageModel {
     pub created_at: String,
 }
 
-/// The training run that produced (or is producing) the model — carries the
+/// The training run that produced (or is producing) the model - carries the
 /// hyperparameter/config snapshot the mockup labels "konfiguracja".
 pub struct LineageTrainingRun {
     pub run_id: String,
@@ -1422,7 +1422,7 @@ pub struct LineageTrainingRun {
     pub finished_at: Option<String>,
 }
 
-/// The dataset (+ version, carried in `name`/`kind` today — no separate
+/// The dataset (+ version, carried in `name`/`kind` today - no separate
 /// version column exists yet) the run trained on.
 pub struct LineageDataset {
     pub dataset_id: String,
@@ -1441,17 +1441,17 @@ pub struct LineageChain {
 /// Resolves the full lineage of `model_id`, or `None` when the model does not
 /// exist. A model that was never trained by a tracked run (imported, or
 /// created before ML Studio tracked lineage) returns a chain with
-/// `training_run: None` and `dataset: None` rather than an error — Z9's DoD
+/// `training_run: None` and `dataset: None` rather than an error - Z9's DoD
 /// requires this to be the "empty chain" case, not a failure.
 ///
 /// Run resolution checks both edges of the link: `models.training_run_id`
 /// (written at insert time from v6 onward) and the older reverse edge
 /// `training_runs.model_id` (set by `set_training_run_model` since the first
-/// version of ML Studio) — so a model row created before v6 still resolves
+/// version of ML Studio) - so a model row created before v6 still resolves
 /// its run. The dataset is read from whichever side actually recorded it
 /// (`training_runs.dataset_id` first, `models.dataset_id` as fallback), since
 /// historic rows may carry the link on only one side or neither (nullable,
-/// no backfill — Z9 pitfall #2).
+/// no backfill - Z9 pitfall #2).
 pub fn get_model_lineage(model_id: &str) -> Result<Option<LineageChain>> {
     let pool = super::db::pool()?;
     let conn = pool.read().map_err(|e| anyhow::anyhow!("db read: {e}"))?;
@@ -1541,7 +1541,7 @@ mod lineage_tests {
     use super::*;
 
     /// Shares the one process-wide ML Studio pool across every test in this
-    /// binary (`ml_studio::db::init` is a `OnceLock` — see
+    /// binary (`ml_studio::db::init` is a `OnceLock` - see
     /// `project_studio/ml_link.rs` tests for the established pattern). The
     /// first caller wins the real path; later callers just reuse that already
     /// migrated database, so every entity below uses a fresh UUID to avoid
@@ -1557,12 +1557,12 @@ mod lineage_tests {
         std::mem::forget(tmp);
     }
 
-    /// Returns `(project_id, owner_user_id)` — both are needed everywhere
+    /// Returns `(project_id, owner_user_id)` - both are needed everywhere
     /// downstream (`create_dataset` authorizes by owner membership).
     fn seed_project() -> (String, String) {
         let owner = format!("owner-{}", uuid::Uuid::new_v4());
         // `projects` has UNIQUE(org_id, name), and every test in this module
-        // shares one process-wide database (see `ensure_db`) — the name must
+        // shares one process-wide database (see `ensure_db`) - the name must
         // be unique per call, not just the owner.
         let name = format!("Rodowod test {}", uuid::Uuid::new_v4());
         let project = create_project(&owner, "org-lineage", &name, "", "tabular_anomaly")
@@ -1574,7 +1574,7 @@ mod lineage_tests {
     fn empty_chain_for_a_model_with_no_training_run() {
         ensure_db();
         let (project_id, _owner) = seed_project();
-        // A model row with no run pointing at it and no dataset link — e.g.
+        // A model row with no run pointing at it and no dataset link - e.g.
         // imported, or created by a track that predates lineage capture.
         let model_id = insert_model(&project_id, "orphan-model", "onnx", "", "{}", None, None)
             .expect("insert model");

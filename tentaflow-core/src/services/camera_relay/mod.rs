@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_relay/mod.rs — cross-node live camera relay
+// File: services/camera_relay/mod.rs - cross-node live camera relay
 // =============================================================================
 //
 // Lets an observer node (B) watch a robot camera physically owned by another
@@ -13,9 +13,9 @@
 // own local `camera:<id>` StreamHub source and streams fMP4 frames
 // (`CameraStreamFrame`) back. QUIC flow-control provides natural backpressure.
 //
-//   - `server`: owner-side (A) handler — subscribes to the local StreamHub and
+//   - `server`: owner-side (A) handler - subscribes to the local StreamHub and
 //     pumps the init segment + media chunks down the bi-stream.
-//   - `source`: observer-side (B) `BinaryStreamSource` — republishes the
+//   - `source`: observer-side (B) `BinaryStreamSource` - republishes the
 //     relayed chunks into the local StreamHub so the dashboard tile is unaware
 //     the camera lives on another node.
 

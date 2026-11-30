@@ -23,7 +23,7 @@ const { startBinary, stopBinary, waitForServer, binaryExists } = require('./help
 
 const PORT = 18301;
 // NOT under os.tmpdir(): /tmp is a RAM tmpfs on the dev machines and a booting
-// instance unpacks ~1.5 GB of container bundles into TENTAFLOW_HOME — enough to
+// instance unpacks ~1.5 GB of container bundles into TENTAFLOW_HOME - enough to
 // fill it and truncate the extraction instead of failing loudly. `.runtime/` is
 // gitignored and is where this repo keeps runtime data anyway (see
 // helpers/spawn.js, which defaults its own homes there for the same reason).
@@ -149,7 +149,7 @@ function tableRowCount(page, id) {
   return page.locator(`#${id}`).evaluate((t) => t.shadowRoot.querySelectorAll('tbody tr').length);
 }
 
-test.describe('Agenci — lista (A01)', () => {
+test.describe('Agenci - lista (A01)', () => {
   test('cards carry the identity, meta and status the mockup shows', async ({ page }) => {
     await openAgentsScreen(page);
     const card = page.locator('.agent-card').filter({ hasText: AGENT_NAME }).first();
@@ -189,7 +189,7 @@ test.describe('Agenci — lista (A01)', () => {
   });
 });
 
-test.describe('Agenci — szczegóły agenta (A02-A05)', () => {
+test.describe('Agenci - szczegóły agenta (A02-A05)', () => {
   test('detail owns the main column: no module header, no second tab strip', async ({ page }) => {
     await openAgentsScreen(page);
     await openAgentDetail(page);
@@ -197,7 +197,7 @@ test.describe('Agenci — szczegóły agenta (A02-A05)', () => {
     await expect(page.locator('#agents-top-tabs')).toBeHidden();
     await expect(page.locator('.ag-breadcrumb')).toBeVisible();
 
-    // The header card is one row: icon, meta, actions — not a vertical stack.
+    // The header card is one row: icon, meta, actions - not a vertical stack.
     const laidOut = await page.evaluate(() => {
       const h = document.querySelector('#ag-detail-header-host .tf-detail-header');
       const ico = h.querySelector('.big-ico').getBoundingClientRect();
@@ -225,7 +225,7 @@ test.describe('Agenci — szczegóły agenta (A02-A05)', () => {
     await openAgentsScreen(page);
     await openAgentDetail(page);
     await page.locator('#ag-detail-body tf-input[data-cfg="display_name"] input').first()
-      .fill(`${AGENT_NAME} — porzucony`);
+      .fill(`${AGENT_NAME} - porzucony`);
     await expect(page.locator('#ag-detail-body .ag-save-bar')).toBeVisible();
 
     await page.locator('.ag-breadcrumb .crumb').first().click();
@@ -237,14 +237,14 @@ test.describe('Agenci — szczegóły agenta (A02-A05)', () => {
     await dialog.locator('tf-button[data-action="cancel"]').click();
     await expect(page.locator('#agents-page-header')).toBeHidden();
     await expect(page.locator('#ag-detail-body tf-input[data-cfg="display_name"] input').first())
-      .toHaveValue(`${AGENT_NAME} — porzucony`);
+      .toHaveValue(`${AGENT_NAME} - porzucony`);
   });
 
   test('a dirty draft and its save bar survive a tab switch', async ({ page }) => {
     await openAgentsScreen(page);
     await openAgentDetail(page);
     const display = page.locator('#ag-detail-body tf-input[data-cfg="display_name"] input').first();
-    await display.fill(`${AGENT_NAME} — szkic`);
+    await display.fill(`${AGENT_NAME} - szkic`);
     await expect(page.locator('#ag-detail-body .ag-save-bar')).toBeVisible();
 
     await detailTab(page, 1).click();
@@ -254,7 +254,7 @@ test.describe('Agenci — szczegóły agenta (A02-A05)', () => {
 
     await expect(page.locator('#ag-detail-body .ag-save-bar')).toBeVisible();
     await expect(page.locator('#ag-detail-body tf-input[data-cfg="display_name"] input').first())
-      .toHaveValue(`${AGENT_NAME} — szkic`);
+      .toHaveValue(`${AGENT_NAME} - szkic`);
   });
 
   test('every loop limit is edited on a slider with a live value', async ({ page }) => {
@@ -340,7 +340,7 @@ test.describe('Agenci — szczegóły agenta (A02-A05)', () => {
   });
 });
 
-test.describe('Agenci — przebiegi agenta (A05)', () => {
+test.describe('Agenci - przebiegi agenta (A05)', () => {
   test('the run table names the run, its span and its initiator', async ({ page }) => {
     await openAgentsScreen(page);
     await openAgentDetail(page);
@@ -397,7 +397,7 @@ test.describe('Agenci — przebiegi agenta (A05)', () => {
   });
 });
 
-test.describe('Agenci — przebiegi wszystkich agentów (A06)', () => {
+test.describe('Agenci - przebiegi wszystkich agentów (A06)', () => {
   async function openRunsTab(page) {
     await openAgentsScreen(page);
     await page.locator('#agents-top-tabs tf-tab').nth(1).click();

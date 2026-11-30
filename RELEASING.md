@@ -1,6 +1,6 @@
 # Releasing TentaFlow
 
-## TL;DR — one command
+## TL;DR - one command
 
 ```bash
 ./scripts/release.sh            # bumps patch + tags + pushes

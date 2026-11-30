@@ -1,13 +1,13 @@
-# ===== File: mma_fp4.mojo — the block-scaled FP4 tensor-core op, by itself =====
+# ===== File: mma_fp4.mojo - the block-scaled FP4 tensor-core op, by itself =====
 # GB10 executes `mma.sync...kind::mxf4.block_scale` natively: values are e2m1
-# (four bits), the scale factors ride inside the instruction, and k is 64 —
+# (four bits), the scale factors ride inside the instruction, and k is 64 -
 # four times the k16 an f16 tile gets after unpacking the same weights. Nothing
 # in the catalogue used it, because the capability check said the part did not
 # have it; ptxas and nvdisasm say otherwise.
 #
 # This file is ONE instruction and nothing else, on purpose. The register layout
-# of a block-scaled mma is not the layout of an ordinary one — the scale
-# operands are addressed by a byte within a word and a thread within a quad —
+# of a block-scaled mma is not the layout of an ordinary one - the scale
+# operands are addressed by a byte within a word and a thread within a quad -
 # and a layout that is wrong by one produces numbers rather than an error. So
 # the instruction gets a gate of its own before any tile is built on it, and the
 # gate compares against arithmetic done on the host.
@@ -31,7 +31,7 @@ def _mma_mxf4(
 ) -> SIMD[DType.float32, 4]:
     """One m16n8k64 e2m1·e2m1 → f32 op with per-32 UE8M0 scales.
 
-    A holds 32 four-bit values per lane in four words, B sixteen in two — the
+    A holds 32 four-bit values per lane in four words, B sixteen in two - the
     same register count as the m16n8k32 e4m3 op next door, because halving the
     width doubles k. `{0, 0}` selects byte 0 of the scale word and thread 0 of
     each quad as the supplier of that word.
@@ -65,7 +65,7 @@ def _mma_nvf4(
 
     This is the shape a `NVFP4Gguf` block already has on disk: 64 values, four
     E4M3 scales, thirty-two packed bytes. `MXFP4` has the other one, 32 values
-    and one E8M0 scale. Neither needs repacking to reach the tensor core — which
+    and one E8M0 scale. Neither needs repacking to reach the tensor core - which
     is the entire reason to prefer these two instructions over unpacking to f16.
     """
     var r = inlined_assembly[
@@ -205,7 +205,7 @@ def mma_rate_probe[KIND: Int](
 
     Nothing here touches memory inside the loop and nothing depends on the
     previous iteration except through the accumulators, of which there are
-    eight per lane — so what this measures is the rate the matrix unit RETIRES
+    eight per lane - so what this measures is the rate the matrix unit RETIRES
     the instruction, which is the only number that says whether a four-bit tile
     can beat the eight-bit one already shipping. A tile measured instead would
     fold in a memory system that the two kinds do not share.

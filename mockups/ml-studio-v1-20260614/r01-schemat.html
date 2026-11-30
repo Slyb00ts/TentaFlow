@@ -9,7 +9,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Schemat rozpoznawania</title>
+<title>TentaFlow - ML Studio · Schemat rozpoznawania</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -30,7 +30,7 @@
   .schema-class .sc-shape { color: var(--text-3); display: flex; }
   .schema-class .sc-shape svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.75; }
 
-  /* Atrybut — wiersz */
+  /* Atrybut - wiersz */
   .attr-row {
     background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius);
     padding: 12px 14px; margin-bottom: 10px; transition: all 0.15s;
@@ -114,7 +114,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Edytor schematu rozpoznawania (cysterny ADR)</h1>
+  <h1>ML Studio - Edytor schematu rozpoznawania (cysterny ADR)</h1>
   <p class="lead">
     To było brakujące sedno: <strong>JAK zbudować od zera „co wykrywam i jakie ma atrybuty”</strong>. Po lewej lista klas
     z „+ Dodaj klasę”. Wybrana klasa pokazuje kolor, kształt (box/poligon/punkt) i listę atrybutów z „+ Dodaj atrybut”.
@@ -124,7 +124,7 @@
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-plus"/></svg>Buduj od zera</h3>
-      <p>„+ Dodaj klasę” i „+ Dodaj atrybut” — wszystko wyklikiwane, edytowalne, z podglądem.</p>
+      <p>„+ Dodaj klasę” i „+ Dodaj atrybut” - wszystko wyklikiwane, edytowalne, z podglądem.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-scan"/></svg>OCR + lookup</h3>
@@ -140,7 +140,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">R1</span>
-    <h2>Schemat rozpoznawania — klasa „tablica_adr” + atrybut OCR z lookup UN</h2>
+    <h2>Schemat rozpoznawania - klasa „tablica_adr” + atrybut OCR z lookup UN</h2>
     <div class="desc">Lista klas · kolor/kształt · atrybuty · wybór typu · OCR+słownik.</div>
   </div>
 
@@ -281,11 +281,11 @@
             <!-- Atrybuty klasy -->
             <div class="section-card" style="margin-bottom:0;">
               <div class="section-card-head">
-                <div class="title"><svg class="icon"><use href="#i-list"/></svg>Atrybuty klasy <span class="text-3">— odczytywane dla każdej ramki</span></div>
+                <div class="title"><svg class="icon"><use href="#i-list"/></svg>Atrybuty klasy <span class="text-3">- odczytywane dla każdej ramki</span></div>
                 <button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-plus"/></svg>Dodaj atrybut</button>
               </div>
 
-              <!-- Atrybut istniejący: kod (OCR + lookup) — rozwinięty -->
+              <!-- Atrybut istniejący: kod (OCR + lookup) - rozwinięty -->
               <div class="attr-row editing">
                 <div class="ar-head">
                   <span class="ar-name">kod</span>
@@ -299,7 +299,7 @@
                 <div class="ar-detail">
                   <span class="dk">Model OCR</span><span class="dv mono">trocr-base-printed · serwis ocr-engine</span>
                   <span class="dk">Walidacja formatu</span><span class="dv mono">^\d{2,3}$ (kod niebezpieczeństwa Kemlera)</span>
-                  <span class="dk">Lookup / słownik</span><span class="dv">tablica „un_kody” — mapuje kod → numer UN + nazwa materiału</span>
+                  <span class="dk">Lookup / słownik</span><span class="dv">tablica „un_kody” - mapuje kod → numer UN + nazwa materiału</span>
                 </div>
                 <!-- Podgląd słownika lookup -->
                 <div style="margin-top:10px;background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;">
@@ -322,7 +322,7 @@
               <!-- FORMULARZ DODAWANIA ATRYBUTU (aktywny) -->
               <div class="section-card" style="background:var(--bg-input);border-color:var(--accent-1);margin-bottom:0;">
                 <h3 style="color:var(--accent-2)"><svg class="icon"><use href="#i-plus"/></svg>Nowy atrybut</h3>
-                <p class="section-sub">Krok 1: nadaj nazwę. Krok 2: wybierz typ — od typu zależą dodatkowe pola
+                <p class="section-sub">Krok 1: nadaj nazwę. Krok 2: wybierz typ - od typu zależą dodatkowe pola
                   (np. OCR wymaga modelu OCR i opcjonalnego słownika, klasyfikator wymaga modelu klasyfikującego).</p>
 
                 <div class="field">
@@ -366,7 +366,7 @@
                 <div class="section-card" style="margin-bottom:0;background:var(--bg-2);">
                   <div class="flex align-center gap-sm" style="margin-bottom:10px;">
                     <span class="attr-type-badge ocr"><svg viewBox="0 0 24 24"><use href="#i-scan"/></svg>Konfiguracja OCR</span>
-                    <span class="text-xs text-3">— pola pojawiły się, bo wybrano typ „OCR”</span>
+                    <span class="text-xs text-3">- pola pojawiły się, bo wybrano typ „OCR”</span>
                   </div>
                   <div class="grid-2">
                     <div class="field">
@@ -387,7 +387,7 @@
                   </div>
                   <div class="toggle-row mt-sm">
                     <span class="toggle on"></span>
-                    <span><strong>Dołącz słownik (lookup)</strong> — mapuje odczytany kod na dodatkowe pola</span>
+                    <span><strong>Dołącz słownik (lookup)</strong> - mapuje odczytany kod na dodatkowe pola</span>
                   </div>
                   <div class="grid-2 mt-sm">
                     <div class="field">

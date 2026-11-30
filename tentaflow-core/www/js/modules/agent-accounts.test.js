@@ -3,7 +3,7 @@
 // Description: The node NAME a cell title is built from.
 //       Core has no name to send for a node it does not know, so
 //       `dispatch/provider_account.rs` substitutes the node id and lets this
-//       layer decide what a missing name looks like — which is the whole point
+//       layer decide what a missing name looks like - which is the whole point
 //       of `nodeTitle`. A 64-hex id in a cell TITLE is the thing this project
 //       forbids, and the defect this pins is exactly that: the id was shown as
 //       a name, and a name that IS the id was shown just the same. Both the
@@ -77,7 +77,7 @@ test('a node with a name shows that name, and never its id', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// A node whose name is missing — the defect
+// A node whose name is missing - the defect
 // ---------------------------------------------------------------------------
 
 test('a node with no usable name says so in the operator’s language, never as an id', async () => {

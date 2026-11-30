@@ -10,7 +10,7 @@
 import os
 import tempfile
 
-# XTTS v2 jest na licencji CPML — coqui-tts pyta interaktywnie o zgode przez
+# XTTS v2 jest na licencji CPML - coqui-tts pyta interaktywnie o zgode przez
 # input() przy ladowaniu modelu, co w procesie bez TTY rzuca EOFError. Env
 # COQUI_TOS_AGREED=1 akceptuje licencje bez promptu. MUSI byc przed importem TTS.
 os.environ.setdefault("COQUI_TOS_AGREED", "1")

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/meeting-live.js
-// Opis: Live view spotkania — 2-kolumnowy layout (transkrypt+dzialania+summary
+// Opis: Live view spotkania - 2-kolumnowy layout (transkrypt+dzialania+summary
 //       po lewej, sidebar z uczestnikami/AI summary/backend po prawej) + sticky
 //       footer. Subskrybuje unsolicited MeetingLiveEventBody filtrujac po
 //       meeting_key i aktualizuje stan reaktywnie. Inicjalny stan pobrany przez
@@ -11,7 +11,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 
-// Module-scoped state — resetowany w mount().
+// Module-scoped state - resetowany w mount().
 const state = {
   meetingKey: null,
   sessionDetail: null,
@@ -33,7 +33,7 @@ const state = {
   aiInsightsEnabled: true,
   activeTab: 'transcript',
   groupsCollapsed: { pending: false, done: true, cancelled: true },
-  // Bot lifecycle — 'joined' means the LIVE chip is real; other values mean
+  // Bot lifecycle - 'joined' means the LIVE chip is real; other values mean
   // the bot is still setting up and we show a pending chip instead.
   lifecycleStage: 'idle',
   lifecycleDetails: '',
@@ -41,7 +41,7 @@ const state = {
   // batcha eventow. Pelny re-render robimy tylko gdy ktos doda 'all'
   // (initial mount). Pozostale przypadki to surgical update DOM.
   dirty: new Set(),
-  // Wtorny indeks atrybutow z ParticipantAttributes — kluczowany po
+  // Wtorny indeks atrybutow z ParticipantAttributes - kluczowany po
   // participantId (DOM id z Teams) ORAZ po lowercase nazwie. Pozwala
   // skleic emocje/wiek z roster entry nawet jezeli atrybuty przyszly
   // przed RosterSnapshot albo nazwy nie matchuja sie 1:1.
@@ -50,7 +50,7 @@ const state = {
 
 let unsubscribeLive = null;
 let footerTimer = null;
-// Coalesce wielu eventow w jednej klatce — bez tego batch rosteru (np. 5
+// Coalesce wielu eventow w jednej klatce - bez tego batch rosteru (np. 5
 // uczestnikow w jednym tick'u) wymusza N pelnych re-renderow.
 let pendingRenderRaf = 0;
 
@@ -64,7 +64,7 @@ function scheduleRender() {
   });
 }
 
-// Zaznacza wszystkie sekcje jako dirty — uzywane przy initial mount, kiedy
+// Zaznacza wszystkie sekcje jako dirty - uzywane przy initial mount, kiedy
 // chcemy by renderAll wykonal pelny paint (renderBody przebuduje siatke).
 function markAllDirty() {
   state.dirty.add('header');
@@ -74,7 +74,7 @@ function markAllDirty() {
   state.dirty.add('actions');
   state.dirty.add('summary');
   state.dirty.add('backend');
-  // Marker pelnego rebudowy body — rozni sie od pojedynczych sekcji bo
+  // Marker pelnego rebudowy body - rozni sie od pojedynczych sekcji bo
   // wymusza przejscie przez renderBody() zamiast surgical update.
   state.dirty.add('full');
 }
@@ -104,7 +104,7 @@ const MeetingLiveScreen = {
     await loadInitialData();
     subscribeLive();
     startFooterTimer();
-    // Pierwszy render musi zbudowac calosc — markeryjemy wszystkie sekcje
+    // Pierwszy render musi zbudowac calosc - markeryjemy wszystkie sekcje
     // jako dirty, renderAll wykona pelny initial paint przez renderBody().
     markAllDirty();
     renderAll();
@@ -131,7 +131,7 @@ const MeetingLiveScreen = {
   },
 };
 
-/** Wchodzimy do live view — ustawiamy klucz i nawigujemy do route. */
+/** Wchodzimy do live view - ustawiamy klucz i nawigujemy do route. */
 export function openMeetingLive(meetingKey) {
   state.meetingKey = String(meetingKey || '');
 }
@@ -166,7 +166,7 @@ function resetState(meetingKey) {
 // Hydrates state.backend from a MeetingSessionDescriptor returned by the
 // backend. Lets the live view render the BACKEND panel on mount even if the
 // bot's BackendUpdate broadcast fired before this dashboard was open.
-// Wasm bridge maps "not reported yet" to JS null/empty — only overwrite the
+// Wasm bridge maps "not reported yet" to JS null/empty - only overwrite the
 // in-memory value when the descriptor carries a concrete one so a later
 // MeetingEvent broadcast can still refine it.
 function seedBackendFromDescriptor(desc) {
@@ -194,7 +194,7 @@ function seedBackendFromDescriptor(desc) {
 
 async function loadInitialData() {
   const meetingKey = state.meetingKey;
-  // Szukamy sesji przez meetingSessionList — detail wymaga session_id.
+  // Szukamy sesji przez meetingSessionList - detail wymaga session_id.
   let sessionId = null;
   try {
     const resp = await ApiBinary.one('meetingSessionListRequest', { onlyMine: false });
@@ -211,7 +211,7 @@ async function loadInitialData() {
     toast(e?.message || I18n.t('meeting.live.load_failed'), 'error');
   }
 
-  // Detail + pelna historia transkryptu (snapshot) — pozniej live eventy dokladaja.
+  // Detail + pelna historia transkryptu (snapshot) - pozniej live eventy dokladaja.
   if (sessionId != null) {
     try {
       const det = await ApiBinary.one('meetingSessionDetailRequest', {
@@ -272,7 +272,7 @@ async function loadInitialData() {
       updatedAt: String(a.updatedAt || ''),
     }));
   } catch (_) {
-    // Graceful — puste listy juz zainicjalizowane.
+    // Graceful - puste listy juz zainicjalizowane.
   }
 }
 
@@ -324,7 +324,7 @@ function applyLiveEvent(timestampMs, type, data) {
         state.latencyHistory.push(entry.latencyMs);
         if (state.latencyHistory.length > 10) state.latencyHistory.shift();
       }
-      // Aktywny mowca — update participants map zachowujac wzbogacone
+      // Aktywny mowca - update participants map zachowujac wzbogacone
       // pola (emocje, wiek, plec) z poprzedniego stanu.
       if (entry.speakerId) {
         const prev = state.participants.get(entry.speakerId) || {};
@@ -343,10 +343,10 @@ function applyLiveEvent(timestampMs, type, data) {
       break;
     }
     case 'RosterSnapshot': {
-      // Snapshot zastepuje caly roster — bot wysyla go raz na DOM scan.
+      // Snapshot zastepuje caly roster - bot wysyla go raz na DOM scan.
       // Brak entry = brak uczestnika (a nie "wyszedl" jako osobny event).
       // KRYTYCZNE: nie nadpisujemy emocji/wieku/plci, bo bot ich nie
-      // wysyla w roster — przyszly wczesniejszym ParticipantAttributes
+      // wysyla w roster - przyszly wczesniejszym ParticipantAttributes
       // i muszą przezyc snapshot. Fallback na inne pola id zostawia bramke
       // jezeli bot zmieni schemat w przyszlosci.
       const entries = Array.isArray(data.entries) ? data.entries : [];
@@ -373,7 +373,7 @@ function applyLiveEvent(timestampMs, type, data) {
           hasAudio: entry.hasAudio != null ? Boolean(entry.hasAudio) : (prev.hasAudio || false),
         });
       }
-      // Sklejenie atrybutow z secondary index — moze byc tak ze
+      // Sklejenie atrybutow z secondary index - moze byc tak ze
       // ParticipantAttributes przyszlo zanim diarization wyprodukowalo
       // speakerId; po snapshot nazwy juz pasuja, wiec dociagamy emocje.
       for (const p of next.values()) {
@@ -462,7 +462,7 @@ function applyLiveEvent(timestampMs, type, data) {
     }
     case 'ParticipantAttributes': {
       // Pipeline rozpoznawania emocji + wieku + plci. `participantId` z DOM
-      // Teams (typowo = display name) — `state.participants` kluczowane
+      // Teams (typowo = display name) - `state.participants` kluczowane
       // po `speakerId` z diarization. Dopasowanie:
       //  1. case-insensitive equality (speakerName ↔ data.name),
       //  2. case-insensitive substring (np. "Jan Kowalski" vs "Jan Kowalski (Guest)"),
@@ -489,7 +489,7 @@ function applyLiveEvent(timestampMs, type, data) {
           const match = candidates.some((c) => {
             if (!c) return false;
             if (c === nameLower) return true;
-            // Substring matching tylko dla rozsadnie dlugich nazw —
+            // Substring matching tylko dla rozsadnie dlugich nazw -
             // chronimy przed false-positive na 1-2 znakowych prefixach.
             if (c.length >= 3 && (c.includes(nameLower) || nameLower.includes(c))) return true;
             return false;
@@ -529,7 +529,7 @@ function applyLiveEvent(timestampMs, type, data) {
 
 // --- Footer refresh ---------------------------------------------------------
 
-// Footer "ostatni wpis Xs temu" wymaga tickera — reszta UI reaguje na eventy.
+// Footer "ostatni wpis Xs temu" wymaga tickera - reszta UI reaguje na eventy.
 function startFooterTimer() {
   stopFooterTimer();
   footerTimer = setInterval(() => {
@@ -567,7 +567,7 @@ function renderAll() {
   const dirty = state.dirty;
   if (dirty.size === 0) return;
 
-  // Breadcrumb zawsze trzymamy aktualny — to jeden DOM node, koszt zerowy.
+  // Breadcrumb zawsze trzymamy aktualny - to jeden DOM node, koszt zerowy.
   if (!byId('meet-live-crumbs')?.firstChild) {
     renderBreadcrumb();
   }
@@ -612,7 +612,7 @@ function renderAll() {
 // --- Surgical updates -------------------------------------------------------
 
 // Aktualizuje header (subtitle z licznikami, lifecycle chip) bez burzenia
-// caleo node — szuka konkretnych spans i podmienia textContent. Fallback do
+// caleo node - szuka konkretnych spans i podmienia textContent. Fallback do
 // pelnego renderHeader jezeli root nie istnieje.
 function applyHeaderUpdate() {
   const host = byId('meet-live-header');
@@ -625,10 +625,10 @@ function applyHeaderUpdate() {
     const s = state.sessionDetail || {};
     const participantsCount = state.participants.size;
     const durationLabel = formatDuration(Date.now() - parseIsoMs(s.startedAt));
-    const platform = s.platform || '—';
+    const platform = s.platform || '-';
     sub.innerHTML = `${I18n.t('meeting.live.subtitle_participants', { n: participantsCount })} · ${durationLabel} · ${escapeHtml(platform)}`;
   }
-  // Chip jest osobnym elementem w .d-name — najprosciej wymienic tylko go.
+  // Chip jest osobnym elementem w .d-name - najprosciej wymienic tylko go.
   const dName = host.querySelector('.d-name');
   if (dName) {
     const chipNode = dName.querySelector('tf-chip');
@@ -650,7 +650,7 @@ function applyHeaderUpdate() {
 function applyParticipantsUpdate() {
   const container = document.getElementById('meet-participants-list');
   if (!container) {
-    // Fallback — sidebar jeszcze nie zmontowany, robimy pelny rebuild body.
+    // Fallback - sidebar jeszcze nie zmontowany, robimy pelny rebuild body.
     renderBody();
     return;
   }
@@ -666,7 +666,7 @@ function applyParticipantsUpdate() {
   }
 
   // Empty state ↔ rzeczywista lista. Jezeli prev byl empty, wymieniamy
-  // calosc. Jezeli prev byl listing — diff per row.
+  // calosc. Jezeli prev byl listing - diff per row.
   const hadEmpty = container.querySelector('.users-empty');
   if (list.length === 0) {
     if (!hadEmpty) {
@@ -689,7 +689,7 @@ function applyParticipantsUpdate() {
     seen.add(p.speakerId);
     let row = existing.get(p.speakerId);
     if (!row) {
-      // Nowy uczestnik — buduje przez istniejacy renderParticipantRow.
+      // Nowy uczestnik - buduje przez istniejacy renderParticipantRow.
       const tmp = document.createElement('div');
       tmp.innerHTML = renderParticipantRow(p);
       row = tmp.firstElementChild;
@@ -706,7 +706,7 @@ function applyParticipantsUpdate() {
   }
 }
 
-// Aktualizuje pojedynczy row uczestnika na miejscu — tylko te atrybuty
+// Aktualizuje pojedynczy row uczestnika na miejscu - tylko te atrybuty
 // ktore moga sie zmienic miedzy renderami (speaking flag, emocje, wiek,
 // czas ostatniej wypowiedzi).
 function updateParticipantRow(row, p) {
@@ -729,7 +729,7 @@ function updateParticipantRow(row, p) {
     if (subEl.textContent !== sub) subEl.textContent = sub;
   }
 
-  // Emotion badge — dodaj/podmien/usun w zaleznosci od stanu atrybutow.
+  // Emotion badge - dodaj/podmien/usun w zaleznosci od stanu atrybutow.
   const wrap = row.querySelector('.p-avatar-wrap');
   let badge = wrap?.querySelector('.p-emotion-badge');
   const stale = p.attributesUpdatedAt
@@ -754,7 +754,7 @@ function updateParticipantRow(row, p) {
     badge.remove();
   }
 
-  // Wiek + plec — div .p-attrs pod nazwa.
+  // Wiek + plec - div .p-attrs pod nazwa.
   const meta = row.querySelector('.p-meta');
   let attrs = meta?.querySelector('.p-attrs');
   if ((p.age != null || p.genderMaleProb != null) && meta) {
@@ -779,12 +779,12 @@ function updateParticipantRow(row, p) {
 }
 
 // Append najnowszego transcript entry zamiast rebudowy listy. Sprawdzamy
-// czy scroll jest "u dolu" — tylko wtedy auto-scrollujemy, zeby nie zbic
+// czy scroll jest "u dolu" - tylko wtedy auto-scrollujemy, zeby nie zbic
 // uzytkownikowi pozycji gdy przewinal sam do gory.
 function applyTranscriptAppend() {
   const host = byId('meet-live-transcript-scroll');
   if (!host) {
-    // Tab transcript zmontowany, ale scroller nie istnieje — np. byl
+    // Tab transcript zmontowany, ale scroller nie istnieje - np. byl
     // wczesniej empty state. Pelny rebuild zakladki.
     const body = byId('meet-live-tab-body');
     if (body && state.activeTab === 'transcript') {
@@ -796,7 +796,7 @@ function applyTranscriptAppend() {
   const last = state.transcript[state.transcript.length - 1];
   if (!last) return;
   const wasAtBottom = (host.scrollTop + host.clientHeight) >= (host.scrollHeight - 50);
-  // Append jednego node — taniej niz innerHTML +=.
+  // Append jednego node - taniej niz innerHTML +=.
   const tmp = document.createElement('div');
   tmp.innerHTML = renderTranscriptEntry(last);
   const node = tmp.firstElementChild;
@@ -815,12 +815,12 @@ function applyActionsUpdate() {
   const tabActions = tabsEl?.querySelector('tf-tab[id="actions"]');
   if (tabActions) tabActions.setAttribute('count', String(state.actionItems.length));
 
-  // Sidebar AI summary card — odswiez liste pending action items.
+  // Sidebar AI summary card - odswiez liste pending action items.
   const aside = document.querySelector('.meet-side');
   if (aside) {
     const cards = aside.querySelectorAll('.tf-section-card');
     // Drugi card to AI summary (po participants). Zachowawczo zastepujemy
-    // tylko jego markup — dzieki zorzedowanej kolejnosci w renderBody.
+    // tylko jego markup - dzieki zorzedowanej kolejnosci w renderBody.
     if (cards[1]) cards[1].outerHTML = renderAiSummaryCard();
   }
 
@@ -834,7 +834,7 @@ function applyActionsUpdate() {
 }
 
 function applySummaryUpdate() {
-  // Sidebar — ten sam card jak w applyActionsUpdate (AI summary zawiera
+  // Sidebar - ten sam card jak w applyActionsUpdate (AI summary zawiera
   // decisions + action items). Pojedynczy outerHTML swap to najprostsza
   // forma, koszt mikroskopijny bo card to ~30 linii markupu.
   const aside = document.querySelector('.meet-side');
@@ -876,7 +876,7 @@ function renderHeader() {
   const s = state.sessionDetail || {};
   const participantsCount = Math.max(state.participants.size, Number(s.entryCount ? 0 : 0));
   const durationLabel = formatDuration(Date.now() - parseIsoMs(s.startedAt));
-  const platform = s.platform || '—';
+  const platform = s.platform || '-';
   const sub = `${I18n.t('meeting.live.subtitle_participants', { n: participantsCount })} · ${durationLabel} · ${escapeHtml(platform)}`;
   // Ikona video (lucide).
   const ico = '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/></svg>';
@@ -918,7 +918,7 @@ function renderLifecycleChip() {
   if (stage === 'lobby_waiting') {
     return `<tf-chip status="warn" dot>${escapeHtml(I18n.t('meeting.live.chip_lobby'))}</tf-chip>`;
   }
-  // Any pre-'joined' stage — show the stage label so the user knows why LIVE
+  // Any pre-'joined' stage - show the stage label so the user knows why LIVE
   // has not turned on yet (the backend may take ~20s to reach joined).
   const labelKey = `meeting.lifecycle_${stage}`;
   const label = I18n.t(labelKey);
@@ -1084,7 +1084,7 @@ function renderActionItem(item) {
     <div class="meet-action-item">
       <div class="ai-avatar">${escapeHtml(initials)}</div>
       <div class="ai-meta">
-        <div class="ai-owner">${escapeHtml(item.owner || '—')}</div>
+        <div class="ai-owner">${escapeHtml(item.owner || '-')}</div>
         <div class="ai-task">${escapeHtml(item.task || '')}</div>
       </div>
       ${deadlineChip}
@@ -1103,7 +1103,7 @@ function deadlineChipHtml(deadline) {
 
 async function setActionItemStatus(itemId, newStatus, _event) {
   if (!itemId) {
-    // Item bez id (utworzony tylko przez live event) — wymaga reloada z DB
+    // Item bez id (utworzony tylko przez live event) - wymaga reloada z DB
     // zeby dostac id. Robimy full refresh listy.
     try {
       const aiResp = await ApiBinary.one('meetingActionItemsListRequest', { meetingKey: state.meetingKey });
@@ -1154,7 +1154,7 @@ function renderSummaryTab() {
   const decisions = parseBulletList(latest.decisionsText);
   const decisionsHtml = decisions.length
     ? `<ul class="meet-summary-list">${decisions.map((d) => `<li>${escapeHtml(d)}</li>`).join('')}</ul>`
-    : `<div class="meet-summary-text">${escapeHtml(latest.decisionsText || '—')}</div>`;
+    : `<div class="meet-summary-text">${escapeHtml(latest.decisionsText || '-')}</div>`;
   const updated = latest.createdAt
     ? `${I18n.t('meeting.live.summary_updated_at')} ${escapeHtml(String(latest.createdAt))}${latest.model ? ' · ' + escapeHtml(latest.model) : ''}`
     : '';
@@ -1184,7 +1184,7 @@ function renderParticipantsCard() {
   const items = list.length
     ? list.map(renderParticipantRow).join('')
     : `<div class="users-empty">${escapeHtml(I18n.t('meeting.live.no_participants'))}</div>`;
-  // id="meet-participants-list" jest potrzebne dla applyParticipantsUpdate —
+  // id="meet-participants-list" jest potrzebne dla applyParticipantsUpdate -
   // to root surgical-diff. Poszczegolne row maja data-speaker-id by mozna
   // bylo ich zlokalizowac bez query po DOM.
   return `
@@ -1208,7 +1208,7 @@ const EMOTION_VISUAL = {
   Contempt:  { emoji: '😒', bg: '#a16207' },
 };
 
-// Atrybuty starsze niż 5 s traktujemy jako "stale" — stale visual hint
+// Atrybuty starsze niż 5 s traktujemy jako "stale" - stale visual hint
 // (przyciemnione) bez całkowitego ukrywania, bo throttle vision pipeline
 // to 2 s i naturalnie zostawia okno bez świeżego sygnału.
 const ATTRIBUTES_STALE_AFTER_MS = 5_000;
@@ -1226,7 +1226,7 @@ function renderParticipantRow(p) {
   const micSvg = '<svg class="p-mic" viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>';
 
   // Vision pipeline overlay: badge emocji nad awatarem + chip wiek/płeć
-  // pod nazwą. Renderujemy tylko gdy mamy aktualne dane — brak pól =
+  // pod nazwą. Renderujemy tylko gdy mamy aktualne dane - brak pól =
   // tradycyjny widok bez badge'a.
   const stale = p.attributesUpdatedAt
     ? (Date.now() - p.attributesUpdatedAt) > ATTRIBUTES_STALE_AFTER_MS
@@ -1284,7 +1284,7 @@ function renderAiSummaryCard() {
         const chip = deadlineChipHtml(a.deadline);
         return `
           <div class="meet-ai-action">
-            <span class="owner">${escapeHtml(a.owner || '—')}</span>
+            <span class="owner">${escapeHtml(a.owner || '-')}</span>
             <span class="arrow">→</span>
             <span class="task">${escapeHtml(a.task || '')}</span>
             ${chip}
@@ -1318,16 +1318,16 @@ function renderBackendCard() {
     : latencyAvg < 300 ? 'ok'
       : latencyAvg < 1000 ? 'warn'
       : 'err';
-  const latencyText = latencyAvg == null ? '—' : `${latencyAvg} ms`;
-  const enrolled = b.enrolledSpeakers != null ? b.enrolledSpeakers : '—';
-  const total = b.totalParticipants != null ? b.totalParticipants : '—';
+  const latencyText = latencyAvg == null ? '-' : `${latencyAvg} ms`;
+  const enrolled = b.enrolledSpeakers != null ? b.enrolledSpeakers : '-';
+  const total = b.totalParticipants != null ? b.totalParticipants : '-';
   return `
     <div class="tf-section-card">
       <h3>${escapeHtml(I18n.t('meeting.live.sidebar_backend'))}</h3>
       <div class="meet-kv">
-        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_stt_label'))}</span><span class="v">${escapeHtml(b.sttModel || '—')}</span></div>
-        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_diarization_label'))}</span><span class="v">${escapeHtml(b.diarizationModel || '—')}</span></div>
-        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_summary_label'))}</span><span class="v">${escapeHtml(b.summarizationModel || '—')}</span></div>
+        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_stt_label'))}</span><span class="v">${escapeHtml(b.sttModel || '-')}</span></div>
+        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_diarization_label'))}</span><span class="v">${escapeHtml(b.diarizationModel || '-')}</span></div>
+        <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_summary_label'))}</span><span class="v">${escapeHtml(b.summarizationModel || '-')}</span></div>
         <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_latency_label'))}</span><span class="v ${latencyClass}">${escapeHtml(latencyText)}</span></div>
         <div class="meet-kv-row"><span class="k">${escapeHtml(I18n.t('meeting.live.backend_enrolled_label'))}</span><span class="v">${escapeHtml(String(enrolled))}/${escapeHtml(String(total))}</span></div>
       </div>
@@ -1733,11 +1733,11 @@ function confirmDialog(title, body, yesLabel, noLabel) {
 
 function displayTitle() {
   const s = state.sessionDetail;
-  return (s && (s.title || s.meetingKey)) || state.meetingKey || '—';
+  return (s && (s.title || s.meetingKey)) || state.meetingKey || '-';
 }
 
 function formatDuration(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  if (!Number.isFinite(ms) || ms <= 0) return '-';
   const sec = Math.floor(ms / 1000);
   const m = Math.floor(sec / 60);
   const s = sec % 60;

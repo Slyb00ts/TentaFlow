@@ -15,7 +15,7 @@ const BASE = 'https://127.0.0.1:8090';
     await page.waitForTimeout(2000);
     if (await page.locator('#chat-new').count()) { await page.locator('#chat-new').click(); await page.waitForTimeout(1200); }
     // Chat has no flow picker: every turn must go to Default Chat by its id.
-    if (await page.locator('#chat-flow').count()) throw new Error('#chat-flow selector still rendered — chat must run Default Chat only');
+    if (await page.locator('#chat-flow').count()) throw new Error('#chat-flow selector still rendered - chat must run Default Chat only');
     const q = 'W jednym zdaniu: jaka jest stolica Polski i nad jaka rzeka lezy?';
     await page.locator('#chat-input textarea, #chat-input input').first().fill(q);
     await page.locator('#chat-send').click();

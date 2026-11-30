@@ -1,23 +1,23 @@
 // =============================================================================
-// File: services/config_bundle/mod.rs — manual, whitelist-only config bundle
+// File: services/config_bundle/mod.rs - manual, whitelist-only config bundle
 //       for cross-environment pull (ROADMAP Z12)
 // =============================================================================
 //
-// A config bundle is NOT sync — sync only ever moves data between nodes of
+// A config bundle is NOT sync - sync only ever moves data between nodes of
 // the SAME declared environment (fenced independently in `sync::ledger` and
 // `net::iroh::pairing`). Moving configuration ACROSS environments (typically
 // downward, Prod -> Test/Dev, but upward promotion including onto Prod is
-// deliberately allowed with a server-validated confirmation gate — see
+// deliberately allowed with a server-validated confirmation gate - see
 // `EnvironmentImportApplyRequest::confirm_environment_name`) is always a
 // manual, admin-initiated pull of exactly this bundle, over one of two
 // transports: a QUIC round trip to a trusted donor node
 // (`MeshCommandType::ConfigBundleExport`) or a downloaded/uploaded file. Both
-// transports carry the SAME bytes produced by `export_bundle` — there is no
+// transports carry the SAME bytes produced by `export_bundle` - there is no
 // separate file format.
 //
 // Whitelist, never blacklist (ZADANIA.md Z12 pitfall #1): only the tables
 // enumerated below ever leave the node, and `settings` additionally goes
-// through `SETTINGS_ALLOWLIST` — a new setting added elsewhere in the
+// through `SETTINGS_ALLOWLIST` - a new setting added elsewhere in the
 // codebase is excluded from the bundle by default, not included by omission.
 // Clinical data and secrets are never in scope; `SETTINGS_ALLOWLIST` entries
 // are STILL re-checked against `SettingsCipher::should_encrypt` at export time
@@ -25,7 +25,7 @@
 // secret-shaped key to the allowlist.
 //
 // Not to be confused with Project Studio's `environments.rs` (test-runner
-// target environments) — a different, unrelated concept.
+// target environments) - a different, unrelated concept.
 // =============================================================================
 
 use std::collections::{BTreeMap, HashSet};
@@ -42,7 +42,7 @@ use crate::db::{repository, DbPool};
 
 pub const FORMAT_VERSION: u32 = 1;
 
-/// `settings` keys eligible for the bundle. Empty today — the product's
+/// `settings` keys eligible for the bundle. Empty today - the product's
 /// current cross-environment-portable configuration lives entirely in
 /// `flows`/`flow_model_bindings`/`model_aliases`. Extend deliberately, one key
 /// at a time, as genuinely portable (non-secret, non-node-identity) settings
@@ -70,7 +70,7 @@ pub struct ExportedBundle {
 }
 
 /// Builds the local node's current config bundle. `is_system` flows
-/// (platform-seeded, non-editable) are excluded — they are reseeded from the
+/// (platform-seeded, non-editable) are excluded - they are reseeded from the
 /// binary itself on every node, not something a pull should ever overwrite.
 pub fn export_bundle(pool: &DbPool, local_node_id: &str) -> Result<ExportedBundle> {
     let flows: Vec<DbFlow> = repository::list_flows(pool, 0, i64::MAX)?
@@ -126,7 +126,7 @@ pub fn export_bundle(pool: &DbPool, local_node_id: &str) -> Result<ExportedBundl
     })
 }
 
-/// Test-injectable variant of the settings whitelist filter — the production
+/// Test-injectable variant of the settings whitelist filter - the production
 /// path always uses `SETTINGS_ALLOWLIST`, but the "a secret never leaks even
 /// if mistakenly whitelisted" guarantee is independently testable against an
 /// arbitrary allowlist without needing a real secret-shaped production key.
@@ -157,8 +157,8 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Parses a bundle received either as a QUIC `ConfigBundleExport` response or
-/// as an uploaded file — the SAME bytes, the SAME parser. Rejects a
-/// `format_version` this build does not know how to interpret (P2-5) — a
+/// as an uploaded file - the SAME bytes, the SAME parser. Rejects a
+/// `format_version` this build does not know how to interpret (P2-5) - a
 /// newer producer's bundle may carry table/field shapes this parser's
 /// `serde_json::from_slice` would otherwise silently truncate to defaults
 /// instead of failing loudly.
@@ -176,7 +176,7 @@ pub fn parse_bundle(archive_bytes: &[u8]) -> Result<ConfigBundle> {
 }
 
 // =============================================================================
-// Diff — what `ImportApply` would change, computed BEFORE anything is written.
+// Diff - what `ImportApply` would change, computed BEFORE anything is written.
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -206,7 +206,7 @@ pub struct ImportPreviewDiff {
     pub aliases_count: u32,
 }
 
-/// Computes the diff between a donor bundle and the local DB. Pure read-only —
+/// Computes the diff between a donor bundle and the local DB. Pure read-only -
 /// callers must gate the "apply" step on `confirm_environment_name` when
 /// `to_environment` outranks `from_environment` (D-Z12.8), independently of
 /// what this function returns.
@@ -312,7 +312,7 @@ pub fn diff_bundle(pool: &DbPool, donor: &ConfigBundle) -> Result<ImportPreviewD
 }
 
 // =============================================================================
-// Apply — the only function that writes to the local DB.
+// Apply - the only function that writes to the local DB.
 // =============================================================================
 
 pub struct ApplyResult {
@@ -320,7 +320,7 @@ pub struct ApplyResult {
 }
 
 /// Applies the SELECTED entries of a donor bundle. `selected_resource_keys`
-/// are `DiffEntry::selection_key()` values — anything not selected is
+/// are `DiffEntry::selection_key()` values - anything not selected is
 /// skipped, there is no "select all by default" semantics (matches the wire
 /// contract, `EnvironmentImportApplyRequest::selected_resource_keys`).
 ///
@@ -471,7 +471,7 @@ pub fn apply_bundle(
             continue;
         }
         // Goes through the same chokepoint as every other settings write
-        // (`repository::set_setting`) rather than a raw `tx.execute` — a raw
+        // (`repository::set_setting`) rather than a raw `tx.execute` - a raw
         // write here is a no-op difference TODAY (`SETTINGS_ALLOWLIST` is
         // empty) but silently skips shared-setting fleet replication
         // (`is_shared_setting_key`/`record_core_capture_tx`) the moment a key
@@ -506,7 +506,7 @@ mod tests {
         .unwrap();
     }
 
-    /// Minimal structurally-valid flow (R5: exactly one entry node) — `apply_
+    /// Minimal structurally-valid flow (R5: exactly one entry node) - `apply_
     /// bundle` runs every imported flow through R1-R8 validation, so a
     /// bare-`{}` flow (valid only for pre-Z12 diff-only tests) can no longer
     /// stand in for an APPLIED flow.
@@ -540,7 +540,7 @@ mod tests {
 
     /// Even a key mistakenly added to the allowlist must never leave the
     /// node if it matches `SettingsCipher::should_encrypt`'s secret-name
-    /// heuristic — whitelist is not a bypass for the secret filter.
+    /// heuristic - whitelist is not a bypass for the secret filter.
     #[test]
     fn secret_shaped_key_never_exported_even_if_whitelisted() {
         let pool = test_pool();
@@ -555,7 +555,7 @@ mod tests {
         assert!(exported.iter().any(|(k, _)| k == "ui_theme"));
     }
 
-    /// `manifest_sha256` must be a pure function of the archive bytes — the
+    /// `manifest_sha256` must be a pure function of the archive bytes - the
     /// SAME content re-serialized always hashes identically, independent of
     /// when it happened to be exported. `export_bundle` itself stamps a live
     /// `exported_at`, so this constructs two byte-identical bundles directly
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(exported.manifest_sha256, recomputed);
 
         // Re-parsing and re-serializing the SAME bundle must reproduce the
-        // exact same bytes/hash — the format is deterministic.
+        // exact same bytes/hash - the format is deterministic.
         let reparsed = parse_bundle(&exported.archive_bytes).unwrap();
         let re_bytes = serde_json::to_vec(&reparsed).unwrap();
         assert_eq!(sha256_hex(&re_bytes), exported.manifest_sha256);

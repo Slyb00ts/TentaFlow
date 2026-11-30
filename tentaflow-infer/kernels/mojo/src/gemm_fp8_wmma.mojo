@@ -16,7 +16,7 @@
 #
 # Skale sa PER WIERSZ wagi i PER TOKEN aktywacji, czyli stale wzdluz K. To jest
 # roznica jakosciowa wobec formatow blokowych (Q4_K, Q6_K, NVFP4), gdzie skala
-# zmienia sie co 32 kolumny i akumulator trzeba zrzucac do f32 w srodku petli —
+# zmienia sie co 32 kolumny i akumulator trzeba zrzucac do f32 w srodku petli -
 # tam rachunek wychodzi na zero i dlatego sciezki calkowitoliczbowe nie wygrywaja
 # z f16 mimo dwukrotnie wyzszej przepustowosci instrukcji.
 
@@ -54,7 +54,7 @@ def gemm_fp8_wmma_impl[
 ):
     """Y[t, r] = s_x[t] * s_w[r] * suma_k Xq[t,k] * Wq[r,k], oba operandy e4m3.
 
-    Skale sa PER WIERSZ i PER TOKEN, czyli stale wzdluz K — dzieki temu w petli
+    Skale sa PER WIERSZ i PER TOKEN, czyli stale wzdluz K - dzieki temu w petli
     wewnetrznej nie ma zadnego zrzucania akumulatora, inaczej niz przy formatach
     z blokowa skala co 32 kolumny.
 

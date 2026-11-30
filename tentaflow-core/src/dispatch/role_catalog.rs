@@ -1,4 +1,4 @@
-// ============ File: dispatch/role_catalog.rs — binarne RPC dla katalogu rol ============
+// ============ File: dispatch/role_catalog.rs - binarne RPC dla katalogu rol ============
 //
 // Jeden slot `MessageBody::RoleCatalogBody` obsluguje 7 operacji nad
 // `services::role_catalog`. Wzorzec spojny z `dispatch::camera_admin` i
@@ -6,15 +6,15 @@
 // dla kazdego inner Request variantu wskazujace na ten sam `dispatch_fn`.
 //
 // Polityka uprawnien:
-//   * `List / Get / GetBySlug / ListLocales` — kazdy zalogowany user
+//   * `List / Get / GetBySlug / ListLocales` - kazdy zalogowany user
 //     (`UserSession`). Read-only.
-//   * `Create / Update / Deactivate` — wylacznie admin (`is_admin(ctx)` na
+//   * `Create / Update / Deactivate` - wylacznie admin (`is_admin(ctx)` na
 //     poziomie inner dispatchu; rejestrujemy variant z `UserSession` zeby
 //     komunikat o braku uprawnien szedl jako `PolicyDenied` z czytelnym
 //     `"admin required"` zamiast generycznego `AuthRequired` z gate'u policy).
 //
 // Audit log emitowany jest przez warstwe `services::role_catalog::repo`
-// (`audit::emit_*`) — handler nie dubluje wpisow.
+// (`audit::emit_*`) - handler nie dubluje wpisow.
 
 use std::collections::BTreeMap;
 
@@ -191,7 +191,7 @@ fn update_input_from_protocol(
 }
 
 // =============================================================================
-// Publiczny entry — pojedynczy slot `RoleCatalogBody`
+// Publiczny entry - pojedynczy slot `RoleCatalogBody`
 // =============================================================================
 
 #[handler(variant = "RoleCatalogBody", since = (1, 0))]
@@ -381,7 +381,7 @@ fn role_catalog_update_v1(
 }
 
 // =============================================================================
-// Deactivate (admin) — idempotentne: drugi deactivate zwraca `deactivated=false`
+// Deactivate (admin) - idempotentne: drugi deactivate zwraca `deactivated=false`
 // =============================================================================
 
 fn role_catalog_deactivate_v1(

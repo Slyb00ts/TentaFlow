@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: test_gemm_nvfp4_wmma.mojo
-# Opis: Test złoty GEMM-u NVFP4 na WMMA — porównuje z tą samą matematyką liczoną
+# Opis: Test złoty GEMM-u NVFP4 na WMMA - porównuje z tą samą matematyką liczoną
 #       na hoście w f32, na kształtach z ogonami po tokenach i po wierszach.
 # Przykład: pixi run mojo run -I . test_gemm_nvfp4_wmma.mojo
 # =============================================================================

@@ -3,7 +3,7 @@
 # Opis: Kontener serwisu głębi (Depth Anything V2 / ZoeDepth / MiDaS), direct-http (bez
 #       sidecara). server.py nasłuchuje HTTP na 0.0.0.0:${PORT}; Core gada HTTP
 #       wprost. Oba modele przez `transformers` depth-estimation; MODEL wybiera
-#       repo HF. Baza CUDA runtime (bez nvcc — brak rozszerzeń C++ do budowy).
+#       repo HF. Baza CUDA runtime (bez nvcc - brak rozszerzeń C++ do budowy).
 # =============================================================================
 
 FROM nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04

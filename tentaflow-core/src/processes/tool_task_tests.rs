@@ -1,4 +1,4 @@
-// ===== File: tool_task_tests.rs — Service tasks that run an addon tool =====
+// ===== File: tool_task_tests.rs - Service tasks that run an addon tool =====
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

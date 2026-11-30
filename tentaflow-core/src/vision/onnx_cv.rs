@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/onnx_cv.rs — generic ONNX runner for registered vision models
+// File: vision/onnx_cv.rs - generic ONNX runner for registered vision models
 // =============================================================================
 //
 // Runner silnika `onnx-cv`: serwuje DYNAMICZNE modele ONNX z rejestru
@@ -8,7 +8,7 @@
 // współdzielony z wbudowanym detektorem ADR) oraz `classify`/`softmax`
 // (logits → softmax → argmax, semantyka jak `classifier_stan`). Wbudowane
 // silniki (rfdetr-adr / nalepka-stan / plate-ocr / onnx-ocr / apple-ocr) NIE
-// przechodzą przez ten runner — rejestr obsługuje wyłącznie modele dynamiczne.
+// przechodzą przez ten runner - rejestr obsługuje wyłącznie modele dynamiczne.
 //
 // Sesje ort są cache'owane per `model_name` z limitem LRU
 // (`[vision] onnx_cv_max_models`, domyślnie 4); sha256 pliku jest
@@ -16,7 +16,7 @@
 // własny podkatalog engine-cache TensorRT (`trt-cache/<model_name>/`), żeby
 // plany silników różnych grafów się nie mieszały. Wpis modelu trzyma PULĘ N
 // niezależnych sesji (`[vision] onnx_cv_sessions_per_model`, domyślnie 1)
-// wybieranych round-robin — `Session::run` wymaga `&mut self`, więc dopiero
+// wybieranych round-robin - `Session::run` wymaga `&mut self`, więc dopiero
 // kilka sesji tego samego grafu pozwala na równoległe forwardy na GPU.
 
 #![cfg(feature = "vision-ort")]
@@ -177,9 +177,9 @@ fn lock_cache() -> std::sync::MutexGuard<'static, SessionCache> {
 
 /// Per-model load locks (singleflight): concurrent first uses of the same
 /// model serialize on one lock, so exactly one session build runs (waiters
-/// block, then hit the cache) — no duplicate VRAM spikes and no races on the
+/// block, then hit the cache) - no duplicate VRAM spikes and no races on the
 /// per-model TRT cache directory. Entries are one `Arc<Mutex<()>>` per model
-/// name ever loaded — bounded and tiny, so they are never pruned.
+/// name ever loaded - bounded and tiny, so they are never pruned.
 fn load_lock_for(model_name: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
     let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -200,7 +200,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// Loads (or returns the cached) session for a registry row. Verifies the
 /// sha256 of the model bytes on first load and builds the session FROM THOSE
-/// VERIFIED BYTES (`commit_from_memory`) — hashing and loading can never see
+/// VERIFIED BYTES (`commit_from_memory`) - hashing and loading can never see
 /// different file contents. A mismatch refuses the model instead of serving
 /// unverified weights. Row updates (different sha256) drop the stale entry
 /// and reload. First loads of the same model are singleflighted per name.
@@ -254,7 +254,7 @@ fn get_or_load(row: &VisionModelRow) -> Result<Arc<CachedModel>> {
     let actual = sha256_hex(&bytes);
     if !actual.eq_ignore_ascii_case(&row.sha256) {
         bail!(
-            "vision model '{}' sha256 mismatch: file {} has {}, registry expects {} — \
+            "vision model '{}' sha256 mismatch: file {} has {}, registry expects {} - \
              refusing to load",
             row.model_name,
             model_path.display(),
@@ -271,7 +271,7 @@ fn get_or_load(row: &VisionModelRow) -> Result<Arc<CachedModel>> {
     // actually drives: detect batches frames per run, classify is always a
     // single crop. The input name must come from the graph itself (registry
     // models name inputs arbitrarily); when it cannot be read we build without
-    // a profile (lazy per-batch-size engines — today's behavior).
+    // a profile (lazy per-batch-size engines - today's behavior).
     let trt_profile = crate::vision::ort_common::onnx_first_input_name(&bytes).map(|input_name| {
         let (opt_batch, max_batch) = match contract {
             Contract::Rfdetr => (8, 8),
@@ -289,7 +289,7 @@ fn get_or_load(row: &VisionModelRow) -> Result<Arc<CachedModel>> {
     });
     if trt_profile.is_none() {
         tracing::warn!(
-            "[onnx-cv] '{}': could not read the first ONNX input name — building without a TensorRT shape profile",
+            "[onnx-cv] '{}': could not read the first ONNX input name - building without a TensorRT shape profile",
             row.model_name
         );
     }
@@ -357,7 +357,7 @@ fn get_or_load(row: &VisionModelRow) -> Result<Arc<CachedModel>> {
 }
 
 /// Writes one RGB24 frame into slot `bi` of a flat NCHW buffer using the
-/// model's preprocess spec (stretch-resize, /255, per-channel normalize) —
+/// model's preprocess spec (stretch-resize, /255, per-channel normalize) -
 /// the same transform shape as the fixed detector/classifier.
 fn fill_frame_spec(
     data: &mut [f32],
@@ -385,7 +385,7 @@ fn fill_frame_spec(
 }
 
 /// Detection on a batch of frames with an rfdetr-contract model. Blocking
-/// (session.run) — call through `spawn_blocking`.
+/// (session.run) - call through `spawn_blocking`.
 fn detect_blocking(
     model: &CachedModel,
     frames: &[CvFrameLocal],
@@ -427,7 +427,7 @@ fn detect_blocking(
             .map_err(|e| anyhow!("onnx-cv: session.run: {e}"))?;
 
         // RF-DETR export contract: `dets [N,queries,4]` (cxcywh) + `labels
-        // [N,queries,label_dim]` — identical shape validation to the fixed
+        // [N,queries,label_dim]` - identical shape validation to the fixed
         // detector, so a wrong graph fails loudly instead of slicing garbage.
         let (dets_shape, dets_v) = outputs["dets"]
             .try_extract_tensor::<f32>()
@@ -599,7 +599,7 @@ pub async fn execute(
             Ok(CameraCvResult::Labels { stan: vec![label] })
         }
         CameraCvOpLocal::Ocr { .. } => Err(
-            "onnx-cv registry models do not support OCR — use the fixed OCR engines".to_string(),
+            "onnx-cv registry models do not support OCR - use the fixed OCR engines".to_string(),
         ),
     }
 }
@@ -616,7 +616,7 @@ mod tests {
         assert!(lru.touch("a").is_empty());
         assert!(lru.touch("b").is_empty());
         assert!(lru.touch("c").is_empty());
-        // Refresh "a" — "b" becomes the oldest.
+        // Refresh "a" - "b" becomes the oldest.
         assert!(lru.touch("a").is_empty());
         let evicted = lru.touch("d");
         assert_eq!(evicted, vec!["b".to_string()]);

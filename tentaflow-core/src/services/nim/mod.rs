@@ -1,6 +1,6 @@
 // =============================================================================
 // File: services/nim/mod.rs
-// Opis: Klient katalogu NVIDIA NIM — autentykacja NGC, pobieranie kontenerow
+// Opis: Klient katalogu NVIDIA NIM - autentykacja NGC, pobieranie kontenerow
 //       z https://integrate.api.nvidia.com + walidacja dostepnosci na nvcr.io.
 // =============================================================================
 
@@ -32,7 +32,7 @@ static NIM_CACHE: LazyLock<RwLock<NimCacheEntry>> = LazyLock::new(|| RwLock::new
 const CACHE_TTL: Duration = Duration::from_secs(3600);
 
 /// Sprawdza ktore modele maja kontener NIM na nvcr.io
-/// Uzywa registry auth endpoint — 200 = kontener istnieje, 403 = nie
+/// Uzywa registry auth endpoint - 200 = kontener istnieje, 403 = nie
 /// Zwraca tylko modele z dostepnym kontenerem
 async fn filter_self_hostable(containers: Vec<NimContainer>, api_key: &str) -> Vec<NimContainer> {
     let client = reqwest::Client::builder()
@@ -100,26 +100,26 @@ async fn fetch_nim_catalog(api_key: &str) -> Result<Vec<NimContainer>> {
         .header("Authorization", format!("Bearer {}", api_key))
         .send()
         .await
-        .context("Blad polaczenia z NVIDIA API")?;
+        .context("Błąd połączenia z NVIDIA API")?;
 
     if !resp.status().is_success() {
-        anyhow::bail!("NVIDIA API catalog zwrocil status {}", resp.status());
+        anyhow::bail!("NVIDIA API catalog zwrócił status {}", resp.status());
     }
 
     let body: serde_json::Value = resp
         .json()
         .await
-        .context("Blad parsowania odpowiedzi NVIDIA API")?;
+        .context("Błąd parsowania odpowiedzi NVIDIA API")?;
 
     let containers = parse_nvidia_models_response(&body);
 
-    // Filtruj — zostaw tylko modele z kontenerem na nvcr.io (~4s, 50 parallel HTTP)
+    // Filtruj - zostaw tylko modele z kontenerem na nvcr.io (~4s, 50 parallel HTTP)
     let containers = filter_self_hostable(containers, api_key).await;
 
     Ok(containers)
 }
 
-/// Metadane znanych modeli — opisy i kategorie (bez VRAM, bo zalezy od context window)
+/// Metadane znanych modeli - opisy i kategorie (bez VRAM, bo zalezy od context window)
 fn known_model_info(id: &str) -> Option<(&'static str, &'static str)> {
     // (opis, kategoria)
     let known: &[(&str, &str, &str)] = &[
@@ -479,7 +479,7 @@ fn categorize_nim(name: &str, display_name: &str, description: &str) -> String {
     "llm".to_string()
 }
 
-/// Wynik fetchu katalogu NIM — containers + opcjonalny symboliczny kod bledu.
+/// Wynik fetchu katalogu NIM - containers + opcjonalny symboliczny kod bledu.
 pub struct NimCatalogResult {
     pub containers: Vec<NimContainer>,
     pub error: Option<String>,

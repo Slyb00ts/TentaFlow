@@ -1,10 +1,10 @@
-# Manifest serwisu Qwen3-ASR — multijezykowy ASR oparty o vLLM backend.
+# Manifest serwisu Qwen3-ASR - multijezykowy ASR oparty o vLLM backend.
 
 [engine]
 id = "qwen-asr"
 category = "stt"
 name = "Qwen3-ASR"
-description_pl = "Multijezykowy ASR od Alibaba. Bardzo dobra jakosc dla chinskiego i angielskiego."
+description_pl = "Multijęzykowy ASR od Alibaba. Bardzo dobra jakość dla chińskiego i angielskiego."
 description_en = "Alibaba's multilingual ASR. Excellent quality for Chinese and English."
 homepage = "https://github.com/QwenLM/Qwen-Audio"
 license = "Apache-2.0"

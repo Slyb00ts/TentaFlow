@@ -1,10 +1,10 @@
-# Manifest serwisu VoxCPM2 — TTS od OpenBMB.
+# Manifest serwisu VoxCPM2 - TTS od OpenBMB.
 
 [engine]
 id = "voxcpm"
 category = "tts"
 name = "VoxCPM2"
-description_pl = "Silnik TTS od OpenBMB. Naturalny glos, wiele jezykow."
+description_pl = "Silnik TTS od OpenBMB. Naturalny głos, wiele języków."
 description_en = "OpenBMB's TTS engine. Natural voice, multilingual."
 homepage = "https://github.com/OpenBMB/VoxCPM"
 license = "Apache-2.0"

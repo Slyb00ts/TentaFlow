@@ -1,5 +1,5 @@
 // =============================================================================
-// Rules — reguly PII, Fast Path, TTS Cleaning (jak web Rules tabs)
+// Rules - reguly PII, Fast Path, TTS Cleaning (jak web Rules tabs)
 // =============================================================================
 
 use eframe::egui;
@@ -17,7 +17,7 @@ enum RulesTab {
 pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
     let ctx = root_ui.ctx().clone();
     egui::CentralPanel::default().show_inside(root_ui, |ui| {
-        ui.heading("Reguly");
+        ui.heading("Reguły");
         ui.add_space(4.0);
 
         // Tab selector
@@ -53,7 +53,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
         let pii_modal_open = ui.memory_mut(|m| *m.data.get_temp_mut_or_default::<bool>(egui::Id::new("pii_modal")));
         if pii_modal_open {
             let mut open = true;
-            egui::Window::new("Dodaj regule PII")
+            egui::Window::new("Dodaj regułę PII")
                 .collapsible(false)
                 .resizable(false)
                 .default_width(400.0)
@@ -144,7 +144,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                         if v.is_empty() { "0".to_string() } else { v }
                     });
 
-                    ui.label("Modul:");
+                    ui.label("Moduł:");
                     ui.text_edit_singleline(&mut module);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("fp_new_module"), module));
 
@@ -210,7 +210,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
         let tts_modal_open = ui.memory_mut(|m| *m.data.get_temp_mut_or_default::<bool>(egui::Id::new("tts_modal")));
         if tts_modal_open {
             let mut open = true;
-            egui::Window::new("Dodaj regule TTS")
+            egui::Window::new("Dodaj regułę TTS")
                 .collapsible(false)
                 .resizable(false)
                 .default_width(400.0)
@@ -225,7 +225,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                         if v.is_empty() { "0".to_string() } else { v }
                     });
 
-                    ui.label("Typ reguly:");
+                    ui.label("Typ reguły:");
                     ui.text_edit_singleline(&mut rule_type);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("tts_new_rule_type"), rule_type));
 
@@ -237,7 +237,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                     ui.text_edit_singleline(&mut replacement);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("tts_new_replacement"), replacement));
 
-                    ui.label("Jezyk:");
+                    ui.label("Język:");
                     ui.text_edit_singleline(&mut language);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("tts_new_language"), language));
 
@@ -284,7 +284,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
 
 fn pii_tab(ui: &mut egui::Ui, state: &SharedAppState) {
     // Add button
-    if ui.button("+ Dodaj regule PII").clicked() {
+    if ui.button("+ Dodaj regułę PII").clicked() {
         ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("pii_modal"), true));
     }
 
@@ -304,9 +304,9 @@ fn pii_tab(ui: &mut egui::Ui, state: &SharedAppState) {
                 }
             }
             let result = if matched.is_empty() {
-                "Brak dopasowanych regul".to_string()
+                "Brak dopasowanych reguł".to_string()
             } else {
-                format!("Dopasowane reguly: {}", matched.join(", "))
+                format!("Dopasowane reguły: {}", matched.join(", "))
             };
             ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("pii_test_result"), result));
         }
@@ -322,7 +322,7 @@ fn pii_tab(ui: &mut egui::Ui, state: &SharedAppState) {
 
     let s = state.read().unwrap_or_else(|e| e.into_inner());
     if s.pii_rules.is_empty() {
-        widgets::empty_table(ui, "Brak regul PII");
+        widgets::empty_table(ui, "Brak reguł PII");
     } else {
         egui_extras::TableBuilder::new(ui)
             .striped(true)
@@ -381,7 +381,7 @@ fn fast_path_tab(ui: &mut egui::Ui, state: &SharedAppState) {
 
     let s = state.read().unwrap_or_else(|e| e.into_inner());
     if s.fast_path_patterns.is_empty() {
-        widgets::empty_table(ui, "Brak wzorcow Fast Path");
+        widgets::empty_table(ui, "Brak wzorców Fast Path");
     } else {
         egui_extras::TableBuilder::new(ui)
             .striped(true)
@@ -394,7 +394,7 @@ fn fast_path_tab(ui: &mut egui::Ui, state: &SharedAppState) {
             .header(22.0, |mut header| {
                 header.col(|ui| { ui.strong("Nazwa"); });
                 header.col(|ui| { ui.strong("Wzorzec"); });
-                header.col(|ui| { ui.strong("Odpowiedz"); });
+                header.col(|ui| { ui.strong("Odpowiedź"); });
                 header.col(|ui| { ui.strong("Priorytet"); });
                 header.col(|ui| { ui.strong("Aktywny"); });
                 header.col(|ui| { ui.strong("Akcje"); });
@@ -426,14 +426,14 @@ fn fast_path_tab(ui: &mut egui::Ui, state: &SharedAppState) {
 
 fn tts_cleaning_tab(ui: &mut egui::Ui, state: &SharedAppState) {
     // Add button
-    if ui.button("+ Dodaj regule TTS").clicked() {
+    if ui.button("+ Dodaj regułę TTS").clicked() {
         ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("tts_modal"), true));
     }
     ui.add_space(8.0);
 
     let s = state.read().unwrap_or_else(|e| e.into_inner());
     if s.tts_cleaning_rules.is_empty() {
-        widgets::empty_table(ui, "Brak regul czyszczenia TTS");
+        widgets::empty_table(ui, "Brak reguł czyszczenia TTS");
     } else {
         egui_extras::TableBuilder::new(ui)
             .striped(true)

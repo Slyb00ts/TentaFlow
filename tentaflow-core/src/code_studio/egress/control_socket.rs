@@ -1,4 +1,4 @@
-// ===== File: code_studio/egress/control_socket.rs — local listeners with a peer check =====
+// ===== File: code_studio/egress/control_socket.rs - local listeners with a peer check =====
 //
 // The git broker, the provider adapter and the agent bridge listen HERE, never
 // on `127.0.0.1`. In native mode the loopback interface is open to every
@@ -8,7 +8,7 @@
 //
 // The honest limitation, stated in the plan and repeated here so nobody reads
 // more into this than it gives: when the agent process runs as the SAME user as
-// Core — which is exactly what `trusted_native` means — the peer check cannot
+// Core - which is exactly what `trusted_native` means - the peer check cannot
 // tell them apart. It rejects a different user, not a different program of the
 // same user. What separates the agent's calls from Core's own is then the shim
 // token alone, bound to the run and the capability (§7.3), plus the operation
@@ -33,7 +33,7 @@ pub struct PeerIdentity {
 impl PeerIdentity {
     /// `Some(true)` when the peer runs as the account Core runs as, `Some(false)`
     /// when it demonstrably does not, `None` when this platform cannot say.
-    /// A `Some(true)` is NOT an authorization — see the module header.
+    /// A `Some(true)` is NOT an authorization - see the module header.
     pub fn same_account_as_core(&self) -> Option<bool> {
         #[cfg(unix)]
         {
@@ -48,7 +48,7 @@ impl PeerIdentity {
 
 /// Binds the control socket, replacing a stale one left by a previous run.
 ///
-/// Unix: a socket file at `path`, mode `0600` inside a `0700` directory — the
+/// Unix: a socket file at `path`, mode `0600` inside a `0700` directory - the
 /// filesystem is the first filter, the peer check the second.
 ///
 /// Windows: a named pipe called `\\.\pipe\<file name of path>`; the directory

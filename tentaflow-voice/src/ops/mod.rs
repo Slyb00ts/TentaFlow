@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ops/mod.rs
-// Opis: Operacje neural network — pure Rust + SIMD przez `wide`.
+// Opis: Operacje neural network - pure Rust + SIMD przez `wide`.
 //       Wszystkie funkcje zaoptymalizowane pod hot loopy (conv1d, matmul).
 // =============================================================================
 

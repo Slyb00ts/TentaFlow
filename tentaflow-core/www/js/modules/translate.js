@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/translate.js — Translate user app. 2-column source/target
+// File: modules/translate.js - Translate user app. 2-column source/target
 // layout, debounced auto-translate, language swap, copy to clipboard. Uses
 // TranslateRequest binary handler (single-shot, not a stream).
 // =============================================================================
@@ -227,7 +227,7 @@ function renderResult() {
     host.textContent = state.result.translatedText || '';
     if (status) {
       const info = I18n.t('translate.model_info')
-        .replace('{model}', state.result.modelUsed || '—')
+        .replace('{model}', state.result.modelUsed || '-')
         .replace('{tokens}', String(state.result.tokensUsed ?? 0));
       status.textContent = info;
     }

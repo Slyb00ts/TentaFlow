@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/ocr.rs
-// Opis: OcrNodeAdapter — rozpoznawanie tekstu z obrazu (region/strona) przez
+// Opis: OcrNodeAdapter - rozpoznawanie tekstu z obrazu (region/strona) przez
 //       typed surface Documents (`/v1/infer`, task=ocr). Z DocRegion.ocr_spans
 //       składa tekst w reading-order (po bbox: góra→dół, lewa→prawa). Input:
 //       image(Image) → output: text(Text).
@@ -181,7 +181,7 @@ mod tests {
         }
     }
 
-    /// Dwie linie po dwa słowa, podane w przypadkowej kolejności — reading-order
+    /// Dwie linie po dwa słowa, podane w przypadkowej kolejności - reading-order
     /// musi je ułożyć góra→dół, lewa→prawa.
     #[test]
     fn spans_assemble_in_reading_order() {

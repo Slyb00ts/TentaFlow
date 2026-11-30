@@ -72,36 +72,36 @@ mod serde_array64 {
 ///   - Envelope.sequence u32 -> u64 (overflow bug fix)
 ///   - SessionAuth::UserSession adds `role: Option<String>` (RBAC)
 ///   - Resume tokens now bind to originating_user_id (P0 fix)
-/// v5 changes (2026-04-18): BREAKING — brak backward compat z nodami na v4
+/// v5 changes (2026-04-18): BREAKING - brak backward compat z nodami na v4
 ///   - Mesh transport zmieniony z quinn (custom TLS + ChaCha20-Poly1305 wrap +
 ///     epoch rotation + nonce counter + sliding window replay) na iroh
 ///     (QUIC z TLS 1.3 + relay fallback + LAN mDNS + DHT pkarr discovery).
-///   - MeshPeerSummary.endpoint pole porzucone — iroh rozwiazuje adres po
+///   - MeshPeerSummary.endpoint pole porzucone - iroh rozwiazuje adres po
 ///     EndpointId (wczesniej NodeId).
 ///   - ALPN zmienione na `tentaflow-mesh/v1`, `tentaflow-pairing/v2`,
 ///     `tentaflow-api/v1`.
-///   - Custom AEAD/replay/rotation usunieta z `mesh/security.rs` — bezpieczenstwo
+///   - Custom AEAD/replay/rotation usunieta z `mesh/security.rs` - bezpieczenstwo
 ///     transportu zapewnia iroh TLS. Zostaje Ed25519 identity, trusted_keys,
 ///     PIN pairing + X25519 pin-proof derywacja, TrustRevoked broadcast.
 /// v8 changes (2026-04-23):
 ///   - MeshNodeInfo rozszerzony o `connection` z aktywna sciezka i listą pathow
 ///     (p2p/relay + adresy), zeby GUI moglo pokazac realny transport mesh.
 /// v9 changes (2026-04-23):
-///   - `MessageBody::MeetingLiveEventBody(MeetingLiveEvent)` — unsolicited
+///   - `MessageBody::MeetingLiveEventBody(MeetingLiveEvent)` - unsolicited
 ///     broadcast dashboard GUI po każdym sukcesie `persist_meeting_event`.
 ///     Filtrowany server-side po owner_user_id sesji.
 /// v10 changes (2026-04-24):
 ///   - Mesh & Network settings: `NetworkInterfacesList*`, `NetworkConfigGet*`,
-///     `NetworkConfigUpdate*` — enumeracja IPv4 NIC hosta + perzistowane w DB
+///     `NetworkConfigUpdate*` - enumeracja IPv4 NIC hosta + perzistowane w DB
 ///     reguly bind/advertise dla iroh mesh (IPv4-only, zero v6).
-/// v11 changes (R1.0f, breaking — synchronous peer rollout required):
+/// v11 changes (R1.0f, breaking - synchronous peer rollout required):
 ///   - Replaced `ModelsUnifiedListRequest` / `ModelsUnifiedListResponse` (and
 ///     their wire types `UnifiedModel`, `UnifiedModelInstance`) with
 ///     `CatalogListRequest` / `CatalogListResponse` carrying the unified
 ///     catalog (service models + published flows + aliases) plus diagnostic
 ///     state per entry. Old peers cannot decode the new variants and vice
-///     versa — rollout has to happen on every peer at once.
-/// v12 changes (R2 RAG eradication + R2d STT redesign, breaking — synchronous
+///     versa - rollout has to happen on every peer at once.
+/// v12 changes (R2 RAG eradication + R2d STT redesign, breaking - synchronous
 ///     peer rollout required):
 ///   - Removed: `ModelPayload::RAG`, `ModelResult::RAG`, `RAGPayload`,
 ///     `RAGResult`, `RAGContext`, `RAGParams`, `RAGResponse`, `RAGChunkMetadata`,
@@ -115,35 +115,35 @@ mod serde_array64 {
 ///     nie-CBOR) i `SpeakerSegment { start, end, text, speaker_label,
 ///     speaker_id, similarity }` w `TranscriptionResponse.speakers` (JSON).
 ///     Pole `speakers` jest `Option` z `skip_serializing_if` zeby starsi
-///     klienci nie crashowali — ale brak guarantee dla TranscriptionRequest
+///     klienci nie crashowali - ale brak guarantee dla TranscriptionRequest
 ///     jezeli ktokolwiek deserialize'owalby przez CBOR (REST multipart only).
 // v13 changes: ServiceInfo niesie typed `request_time_parameters`
 // (RequestTimeParameters + KeyValue), AudioOperation::STT pole
 // `extra_params: Option<String>` (typed JSON dla sidecar multipart
-// `data` field). Wire layout zmieniony — old/new node mix odrzucany
+// `data` field). Wire layout zmieniony - old/new node mix odrzucany
 // przy handshake.
 // v14 changes: dodano AddonUiPanelGet, AddonUiAction,
 // AddonApplicationsList endpointy dla GUI Apps menu + UI v2
 // (deklaratywne drzewo UiComponent renderowane przez frontend tf-*
 // komponenty, bez HTML renderingu po stronie hosta). Trzy nowe
-// MessageBody warianty (6 paired structs) — dodanie wariantu do enum
+// MessageBody warianty (6 paired structs) - dodanie wariantu do enum
 // zmienia tag value w CBOR, wymagany handshake bump.
 // v15 changes: added `MessageBody::SkillsBody(SkillsPayload)` (Skills
 // registry, Harness plan §3.2: List/Detail/Upsert/Delete/Fork pairs).
-// New enum variant shifts CBOR tag values — handshake bump required.
+// New enum variant shifts CBOR tag values - handshake bump required.
 // v16 changes: added `MessageBody::AgentsBody(AgentsPayload)` (Agents
 // registry, Harness plan §3.3: agent CRUD + agent_runs read views +
 // tool catalog). The variant is inserted after SkillsBody, shifting every
-// later variant's CBOR tag value — by the convention above this mandates a
+// later variant's CBOR tag value - by the convention above this mandates a
 // handshake bump so old/new node mixes are rejected at handshake.
-// v17 changes (breaking — synchronous peer rollout required): the API key wire
+// v17 changes (breaking - synchronous peer rollout required): the API key wire
 // layout changed. `ApiKeyCreateRequest` dropped its flat `scopes` field and now
 // carries `key_type` + `subject_id` + `scope_resources: Vec<ResourceRef>`, and
 // `ApiKeySummary` gained required fields (`key_type`, `subject_id`,
 // `subject_label`, `scope_count`, `is_active`). Old peers cannot decode the new
 // struct layout, so the handshake must reject mixed old/new nodes.
 // v18: `Envelope.body` switched from plain `Vec<u8>` (CBOR array-of-ints) to
-// `serde_bytes` (CBOR byte string) — a wire-format change for EVERY frame. A stale
+// `serde_bytes` (CBOR byte string) - a wire-format change for EVERY frame. A stale
 // peer would pass the version check yet misdecode every body, so the handshake must
 // reject mixed old/new.
 // v19: `MetaSchemaVersionAck` gained `asset_build_hash: String` (server front SHA-256)
@@ -151,7 +151,7 @@ mod serde_array64 {
 // The Ack wire shape changed, so old/new must not mix.
 // v20: added `MessageBody::VisionImportBody(VisionImportPayload)` (custom
 // vision-model import over HTTPS + API key). Appended at the enum's end so no
-// existing CBOR tag shifts, but a stale peer cannot decode the new variant —
+// existing CBOR tag shifts, but a stale peer cannot decode the new variant -
 // handshake bump per the convention above.
 // v21: removed both Notes `MessageBody` variants (built-in Notes screen
 // replaced by the notes addon). Dropping mid-enum variants shifts the CBOR tag
@@ -159,7 +159,7 @@ mod serde_array64 {
 // v22: Code Studio. `MessageBody::CodeStudioBody` grew to 131 variants (all
 // appended, so that alone would not force a bump), but `MeshCommandType`
 // gained the `CodeStudio*` commands AND `CodeStudioStreamPull` was RESHAPED
-// in place to carry a `SessionAssertion` — a stream has to be authorized for
+// in place to carry a `SessionAssertion` - a stream has to be authorized for
 // a USER, not merely for a trusted node. A stale peer would decode the old
 // shape and serve somebody else's session timeline, so old/new must not mix.
 // v24: two independent v23 bumps met in a merge, so neither number describes the
@@ -171,7 +171,7 @@ mod serde_array64 {
 // `compliance_retention_policies.scope_kind` with an `events` scope, and both
 // `compliance_retention_policies` and `roles` replicate through the Sync Ledger
 // (`sync/core_registry.rs`). No `MessageBody` layout changed, so nothing forces a
-// bump on wire grounds — but a node with that migration replicates a retention row
+// bump on wire grounds - but a node with that migration replicates a retention row
 // whose scope an older node rejects on its own CHECK and whose parser fails on the
 // unknown value, silently, long after the handshake succeeded.
 //
@@ -182,7 +182,7 @@ mod serde_array64 {
 //
 // From the events-browser side: `MessageBody` gained `EventsBody(EventsPayload)`
 // (Zarzadzanie -> Zdarzenia, reading `run_events`). Appended at the enum's end,
-// and ciborium tags variants by NAME, so no existing message re-encodes — but a
+// and ciborium tags variants by NAME, so no existing message re-encodes - but a
 // stale peer has no such variant and cannot decode the browse request at all.
 // No separate v25: 24 has not shipped, so it still describes the contract that
 // will, and a second bump would only invalidate handshakes between two nodes
@@ -191,7 +191,7 @@ mod serde_array64 {
 // From the TentaVM side: `MessageBody` gained `TentaVmBody(TentaVmPayload)`
 // (virtualization phase 0: dashboard summary, hosts, environment probe, jobs,
 // host grants, environment settings). Appended at the enum's end, and ciborium
-// tags variants by NAME, so no existing message re-encodes — a stale peer
+// tags variants by NAME, so no existing message re-encodes - a stale peer
 // simply has no such variant. No separate v26: 25 has not shipped either (the
 // last release tag predates its commit), so it still describes the contract
 // that will, and a second bump would only invalidate handshakes between two
@@ -212,26 +212,26 @@ mod serde_array64 {
 // "rebuild all mesh nodes together" (CLAUDE.md) assumes.
 //
 // v25: added `MessageBody::ModelConversionBody(ModelConversionPayload)` (TF→ONNX
-// deploy-wizard step, ROADMAP Z11) — async start + poll, same contract as the
+// deploy-wizard step, ROADMAP Z11) - async start + poll, same contract as the
 // PyTorch→ONNX LLM export. Appended at the enum's end, and ciborium tags
-// variants by NAME, so no existing message re-encodes — but a stale peer has
+// variants by NAME, so no existing message re-encodes - but a stale peer has
 // no such variant and cannot decode either half of the exchange.
 //
 // v26: added `MessageBody::EnvironmentPromotionBody(EnvironmentPromotionPayload)`
 // (node environment identity Dev/Test/Prod + manual config-bundle pull,
 // ROADMAP Z12). Appended at the enum's end, same wire-safety reasoning as v25.
 // Also widens `PairingFirstContactRequest` with `sender_environment` and
-// `PairingFirstContactResponse::Confirm` with `receiver_environment` — both
+// `PairingFirstContactResponse::Confirm` with `receiver_environment` - both
 // `#[serde(default)]`, so a stale peer still decodes the handshake, but it
 // silently treats the other side as `Prod` (the conservative default) rather
 // than fencing on the declared environment. `SyncOperationBody`/
 // `NewSyncOperation` gain `environment: NodeEnvironment` alongside the
-// existing `epoch`, same append-only pattern — a stale peer's operations
+// existing `epoch`, same append-only pattern - a stale peer's operations
 // decode as `Prod` and get fenced by `EnvironmentMismatch` like any other
 // cross-environment operation, never silently accepted.
 //
 // v27: added `MessageBody::BusBody(crate::bus::BusPayload)` (TentaBus M1,
-// SUM/tentabus/PLAN.md §6.2 — topics, consumer groups, DLQ, ACL, quotas,
+// SUM/tentabus/PLAN.md §6.2 - topics, consumer groups, DLQ, ACL, quotas,
 // message preview, stats snapshot). Appended at the enum's end, same
 // wire-safety reasoning as v25/v26.
 //
@@ -244,20 +244,20 @@ mod serde_array64 {
 //
 // v29: `MessageBody::BusBody` changes shape from `bus::BusPayload` to
 // `bus::BusEnvelope { instance_id, payload }` (plan-app-platform §3.1/§7
-// W7) — TentaBus became a `singleton = false` native app (W1-W6), so every
+// W7) - TentaBus became a `singleton = false` native app (W1-W6), so every
 // bus request/response must name which instance it addresses. This is a
 // BREAKING change for `BusBody` specifically (its wire shape, not just an
 // appended variant), hence the bump rather than a wire-compatible append:
 // a peer still on v28 would decode a v29 `BusBody` as a `BusPayload` request
 // variant reinterpreting the leading `instance_id` string bytes as whatever
-// the first field of some other variant happens to be — silent
+// the first field of some other variant happens to be - silent
 // misinterpretation, not a decode error, which is exactly what a schema
 // bump exists to turn into a loud handshake refusal instead.
 //
 // v30 removes the `AgentCredential*` variants of `CodeStudioPayload` and the
 // `AgentCredentialInfo` struct they carried. Nothing is appended here. This
 // wire tags variants by NAME (ciborium external tagging), so a v29 peer still
-// sending one is not silently misread as some other variant — it fails to
+// sending one is not silently misread as some other variant - it fails to
 // decode as an unknown variant. It fails at REQUEST time, though, as a decode
 // error on a single message, and only once a user reaches that feature; the
 // bump is what turns a mixed fleet into a refusal at connect, before a peer
@@ -267,25 +267,25 @@ mod serde_array64 {
 //
 // v31 removes `MeshCommandType::AgentAccountMove`. Like v30 this is a variant
 // removal, not a shape change, and the mesh command enum is serde externally
-// tagged too — so the variant NAME travels on the wire and a v30 peer still
+// tagged too - so the variant NAME travels on the wire and a v30 peer still
 // sending it fails to decode rather than being misread. That failure would
 // otherwise arrive mid-mesh-command, on the one path that carried a credential
 // payload; the bump turns it into a handshake refusal at connect. Every mesh
 // node is rebuilt together on a bump. The relocation this command drove is gone
-// — an account's credential is refreshed by its `home_node_id` and reaches
-// other nodes as fanned-out revisions — so nothing replaces the variant.
+// - an account's credential is refreshed by its `home_node_id` and reaches
+// other nodes as fanned-out revisions - so nothing replaces the variant.
 //
 // v32 removes the entire old "agent account = services row" path: the
 // `ServicePayload::ReqAgent`/`ResAgent` variants (and the
 // `ServiceAgentRequest`/`ServiceAgentResponse` structs they carried) and the
 // dead `MeshCommandResponsePayload::AgentRpcResult`. Like v30/v31 these are
 // variant removals on externally-tagged enums, not shape changes, so a peer
-// still on v31 would fail to decode rather than misread — but only once it
+// still on v31 would fail to decode rather than misread - but only once it
 // actually sent one, mid-request. The bump turns that into a handshake
 // refusal at connect instead. A coding agent (codex/claude-code/grok-build/
 // muse-code) is never deployed as a `services` row any more: it runs through
 // a provider account and an on-demand bridge (`services::agent_runtime`),
-// addressed by account id, not by service id — nothing replaces these
+// addressed by account id, not by service id - nothing replaces these
 // variants because nothing on the new path ever named a service row to
 // begin with.
 //
@@ -307,13 +307,13 @@ pub const SCHEMA_VERSION: u16 = 32;
 /// Zakres 0x0000-0x0FFF = client<->node, 0x1000-0x1FFF = node<->node mesh,
 /// 0x2000-0x2FFF = pairing/trust, 0x3000-0x3FFF = management, 0xF000+ = meta.
 pub mod message_kind {
-    /// Placeholder: meta — schema version check przy handshake.
+    /// Placeholder: meta - schema version check przy handshake.
     pub const META_SCHEMA_VERSION_CHECK: u16 = 0xF001;
-    /// Placeholder: meta — bledy protokolu (malformed frame, policy reject).
+    /// Placeholder: meta - bledy protokolu (malformed frame, policy reject).
     pub const META_PROTOCOL_ERROR: u16 = 0xF002;
-    /// Placeholder: meta — heartbeat/ping dla WSS keepalive.
+    /// Placeholder: meta - heartbeat/ping dla WSS keepalive.
     pub const META_HEARTBEAT: u16 = 0xF003;
-    /// Placeholder: meta — cancel aktywnego streama po correlation_id.
+    /// Placeholder: meta - cancel aktywnego streama po correlation_id.
     pub const META_CANCEL_STREAM: u16 = 0xF004;
 }
 
@@ -340,10 +340,10 @@ pub enum Routing {
 /// dodatkowej zaleznosci (krytyczne dla WASM bundle size).
 ///
 /// Bit layout:
-/// - 0x01 IS_ERROR — body to `MessageBody::Error`
-/// - 0x02 IS_STREAM_CHUNK — jeden z frameow streamingowej odpowiedzi
-/// - 0x04 IS_STREAM_END — ostatni frame streama (opcjonalnie z usage/payload)
-/// - 0x08 .. 0x80 — zarezerwowane
+/// - 0x01 IS_ERROR - body to `MessageBody::Error`
+/// - 0x02 IS_STREAM_CHUNK - jeden z frameow streamingowej odpowiedzi
+/// - 0x04 IS_STREAM_END - ostatni frame streama (opcjonalnie z usage/payload)
+/// - 0x08 .. 0x80 - zarezerwowane
 #[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvelopeFlags(pub u8);
 
@@ -424,7 +424,7 @@ pub enum SessionAuth {
 /// Trust mesh boundary zaklada no node compromise. Ten claim to permission-aliasing
 /// primitive dla forwardowanych operacji, NIE defense-in-depth przeciwko
 /// compromised forwarding node. Jesli Node A skompromitowany, attacker z kluczem A
-/// moze forge claim dla dowolnego user_id — Node B zaufa bo A jest w trusted_keys.
+/// moze forge claim dla dowolnego user_id - Node B zaufa bo A jest w trusted_keys.
 /// Realna mitigation: timely TrustRevoked broadcast + epoch rotation (24h + 7d grace).
 ///
 /// Signature pokrywa canonical bytes: `signing_message()` output.
@@ -452,7 +452,7 @@ impl SignedSessionClaim {
     ///   [1]  session_type discriminant (0=Anon, 1=ApiKey, 2=UserSession, 3=MeshTrust)
     ///   [..] session_type extra bytes (key_id utf8 / user_id / node_id+epoch)
     ///
-    /// UWAGA: format MUSI byc stable — zmiana = invalidacja wszystkich podpisanych
+    /// UWAGA: format MUSI byc stable - zmiana = invalidacja wszystkich podpisanych
     /// claimow. Gdy potrzeba rozszerzenia, nowy discriminant a nie mutacja istniejacego.
     pub fn signing_message(&self) -> Vec<u8> {
         let mut buf = Vec::with_capacity(128);
@@ -519,7 +519,7 @@ pub struct Envelope {
     pub forwarded_session_claim: Option<SignedSessionClaim>,
     /// CBOR-serializowany MessageBody jako opaque bytes. `serde_bytes` wymusza CBOR
     /// byte string (jeden bulk copy przy encode/decode) zamiast tablicy integerow
-    /// per-bajt — bez tego KAZDA klatka (do ~1 MB lidar/depth/fMP4) dekoduje sie
+    /// per-bajt - bez tego KAZDA klatka (do ~1 MB lidar/depth/fMP4) dekoduje sie
     /// bajt-po-bajcie w ciborium na main-thready (zacinanie renderu).
     #[serde(with = "serde_bytes")]
     pub body: Vec<u8>,
@@ -686,8 +686,8 @@ mod tests {
         let mut bytes = crate::cbor::encode(&env).expect("encode").to_vec();
         // Truncate the tail: a short frame leaves a CBOR item (the body byte string's
         // declared length) unsatisfied, so the structural decode must reject it.
-        // (Flipping a body CONTENT byte would NOT be caught — ciborium validates
-        // structure, not data integrity; that is HMAC's job — so truncation is the
+        // (Flipping a body CONTENT byte would NOT be caught - ciborium validates
+        // structure, not data integrity; that is HMAC's job - so truncation is the
         // meaningful corrupted-tail case.)
         bytes.pop();
         let result = crate::cbor::decode::<Envelope>(&bytes);

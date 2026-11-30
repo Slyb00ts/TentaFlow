@@ -9,18 +9,18 @@
 //         [16] subscription_id (u128 LE)
 //         [8]  last_sequence (u64 LE)
 //         [8]  expires_at_epoch (u64 LE)
-//         [16] originating_user_id ([u8; 16]) — P0 FIX: prevents cross-user replay
+//         [16] originating_user_id ([u8; 16]) - P0 FIX: prevents cross-user replay
 //         [32] HMAC-SHA256 nad pierwszymi 48 bajtami
 //       = 80 bajtow total, base64 = ~108 znakow.
 //
 //       SECURITY (P0 fix 2026-04-18):
 //       Token JEST zwiazany z user_id ktory rozpoczynal stream. Verify wymaga
-//       expected_user_id parametru i odrzuca jesli mismatch — to zapobiega
+//       expected_user_id parametru i odrzuca jesli mismatch - to zapobiega
 //       cross-user stream theft jesli token wycieknie (XSS, log, MITM bez TLS).
 //
 //       Sekret HMAC z `jwt_secret` w db settings (reuse), zeby nie wymagac
 //       dodatkowej rotacji kluczy. Token wygasa po 5 minutach (resume musi
-//       byc szybkie — dluzsza disconnect = client zaczyna od nowa).
+//       byc szybkie - dluzsza disconnect = client zaczyna od nowa).
 // =============================================================================
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -72,7 +72,7 @@ pub struct ResumeToken {
 }
 
 /// Wystawia podpisany resume token. Sekret = bytes z jwt_secret (lub innego
-/// stable per-server secret). P0 fix: token jest zwiazany z user_id —
+/// stable per-server secret). P0 fix: token jest zwiazany z user_id -
 /// musi byc wywolane z user_id ktory rozpoczynal subscription.
 pub fn issue(
     subscription_id: u128,
@@ -99,7 +99,7 @@ pub fn issue(
     buf
 }
 
-/// Weryfikuje token — sprawdza HMAC, czas wygasniecia I user_id binding (P0).
+/// Weryfikuje token - sprawdza HMAC, czas wygasniecia I user_id binding (P0).
 /// `expected_user_id` musi pochodzic z aktualnej sesji caller'a (ws_binary
 /// dispatch ctx). Jesli token byl wystawiony dla innego usera = `UserMismatch`.
 pub fn verify(
@@ -150,7 +150,7 @@ pub fn verify(
     })
 }
 
-/// Constant-time bajty equality — zapobiega timing oracle atakom przy weryfikacji
+/// Constant-time bajty equality - zapobiega timing oracle atakom przy weryfikacji
 /// user_id. `subtle` crate byloby idiomatyczne ale dla 16 bajtow ten 4-liner
 /// wystarcza i nie wymaga nowej zaleznosci.
 fn constant_time_eq(a: &[u8; 16], b: &[u8; 16]) -> bool {

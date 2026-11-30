@@ -3,7 +3,7 @@
 //
 // Kryterium jest kolejność: NAJPIERW te same tokeny, dopiero potem czas. Podział
 // zmienia kolejność sumowania w projekcji `down`, więc zgodność jest numeryczna,
-// nie bitowa — ale wybrany token musi być ten sam, inaczej podział jest po
+// nie bitowa - ale wybrany token musi być ten sam, inaczej podział jest po
 // prostu innym modelem.
 //
 //   TP_EXTRA=1        indeksy dodatkowych kart (po przecinku)
@@ -24,7 +24,7 @@ fn pools(var: &str, default_gib: usize) -> PoolSizes {
             << 30,
         // Pula KV musi pomieścić geometrię NAJSZERSZEGO modelu, jaki tu wchodzi:
         // 512 MB wystarczało Bielikowi, a Gemma 4 (48 warstw) kończyła na OOM
-        // przy ładowaniu — co wyglądało jak „model się nie mieści", a było
+        // przy ładowaniu - co wyglądało jak „model się nie mieści", a było
         // zaszytą w sondzie liczbą.
         kv_cache: 2 << 30,
         activations: 1 << 30,
@@ -62,7 +62,7 @@ fn decode_forced(model: &mut Model, prompt: &[u32], feed: &[u32]) -> (Vec<Vec<f3
     (out, elapsed)
 }
 
-/// Zachłanny ciąg `count` tokenów — służy tylko za historię do karmienia.
+/// Zachłanny ciąg `count` tokenów - służy tylko za historię do karmienia.
 fn greedy(model: &mut Model, prompt: &[u32], count: usize) -> Vec<u32> {
     let mut seq = model.new_seq();
     let logits = model.prefill_chunk(&mut seq, prompt).expect("prefill");
@@ -142,7 +142,7 @@ fn main() {
     );
 
     // Ten sam przebieg dwa razy: jeśli różnią się między sobą, podział ma stan,
-    // którego nie odtwarza — a to zupełnie inna usterka niż zaokrąglenia.
+    // którego nie odtwarza - a to zupełnie inna usterka niż zaokrąglenia.
     let (first, _) = decode_forced(&mut model, &prompt, &feed);
     let (split, split_time) = decode_forced(&mut model, &prompt, &feed);
     let repeat_diff = first
@@ -204,13 +204,13 @@ fn main() {
     // Bramka sprawdza WŁASNOŚĆ, nie zapamiętaną liczbę.
     //
     // Gdy cała praca trafia na jedną kartę, podział liczy dokładnie to samo co
-    // silnik i musi wyjść BITOWO — to jest test odróżniający usterkę od
+    // silnik i musi wyjść BITOWO - to jest test odróżniający usterkę od
     // nieprzemienności f32. Przy pracy dwóch kart zgodność jest już tylko
     // numeryczna: projekcja `down` sumuje tysiące w dużej mierze kasujących się
     // składników, więc inna kolejność dodawania daje błąd o kilka rzędów większy
     // niż epsilon i ROSNĄCY z wymiarem pośrednim (Bielik 7B Q8_0 1,4e-2;
     // 7B Q4_K 1,1e-2; 11B Q4_K, inter 14336, już 6,2e-2). Próg liczbowy dostrojony
-    // do jednego modelu byłby więc fałszywą bramką — sprawdzamy zamiast tego, że
+    // do jednego modelu byłby więc fałszywą bramką - sprawdzamy zamiast tego, że
     // wybór tokenu praktycznie się nie zmienia.
     let single_card = forced
         .as_ref()

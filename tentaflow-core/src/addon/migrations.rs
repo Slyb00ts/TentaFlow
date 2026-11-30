@@ -6,7 +6,7 @@
 //       czy migracja byla juz zaaplikowana. Idempotent re-install: hash
 //       match → skip; hash mismatch → reject (manualna podmiana wykryta).
 //       Apply atomic w jednej transakcji per migracja (BEGIN; <sql>; COMMIT).
-//       Wpiety w `lifecycle::install` przed startem addonu — install fail
+//       Wpiety w `lifecycle::install` przed startem addonu - install fail
 //       jesli ktorakolwiek migracja sie nie zaaplikuje.
 // =============================================================================
 
@@ -109,7 +109,7 @@ struct MigrationFile {
 /// czy install nadal kontynuuje).
 fn collect_migrations(migrations_root: &Path) -> Result<Vec<MigrationFile>, AbiError> {
     if !migrations_root.exists() {
-        // Brak katalogu migracji to OK — addon moze mieć `[storage] sql=true`
+        // Brak katalogu migracji to OK - addon moze mieć `[storage] sql=true`
         // ale jeszcze nie zdefiniowal schematu. Zwroc puste.
         return Ok(Vec::new());
     }
@@ -128,7 +128,7 @@ fn collect_migrations(migrations_root: &Path) -> Result<Vec<MigrationFile>, AbiE
         };
         if !rx.is_match(name) {
             warn!(
-                "migracja '{}' ma niepoprawna nazwe (oczekiwany format: NNN_lowercase.sql) — pomijam",
+                "migracja '{}' ma niepoprawna nazwe (oczekiwany format: NNN_lowercase.sql) - pomijam",
                 name
             );
             continue;
@@ -155,15 +155,15 @@ fn collect_migrations(migrations_root: &Path) -> Result<Vec<MigrationFile>, AbiE
 /// po sdk_version check, przed faktyczna aktywacja addona.
 ///
 /// Parametry:
-/// - `addon_id` — identyfikator addona (musi byc bezpieczny — walidacja w
+/// - `addon_id` - identyfikator addona (musi byc bezpieczny - walidacja w
 ///   fs_sandbox::validate_addon_id przy open_addon_db).
-/// - `addon_version` — wersja addona z manifestu (zapis do
+/// - `addon_version` - wersja addona z manifestu (zapis do
 ///   `applied_in_addon_version`).
-/// - `manifest_migrations_dir` — sciezka wzgledna z manifestu (default
-///   "migrations"; user-controlled — nigdy nie laczymy z hostowym path,
+/// - `manifest_migrations_dir` - sciezka wzgledna z manifestu (default
+///   "migrations"; user-controlled - nigdy nie laczymy z hostowym path,
 ///   tylko z `bundle_root`).
-/// - `bundle_root` — katalog bundle addona (zaufany — host go wybral).
-/// - `core_db` — pula core DB do zapisu wpisow `addon_migrations_applied`.
+/// - `bundle_root` - katalog bundle addona (zaufany - host go wybral).
+/// - `core_db` - pula core DB do zapisu wpisow `addon_migrations_applied`.
 ///
 /// Zwraca:
 /// - `Ok(count)` z liczba ZAaplikowanych migracji (skipped przez idempotent
@@ -181,7 +181,7 @@ pub fn apply_migrations(
     // manifest path zeby nie wyjsc poza bundle (path traversal w manifest).
     if manifest_migrations_dir.contains("..") || manifest_migrations_dir.starts_with('/') {
         warn!(
-            "addon '{}': migrations_dir='{}' zawiera path traversal lub absolute path — odrzucam",
+            "addon '{}': migrations_dir='{}' zawiera path traversal lub absolute path - odrzucam",
             addon_id, manifest_migrations_dir
         );
         return Err(AbiError::Operation);
@@ -191,13 +191,13 @@ pub fn apply_migrations(
     let migrations = collect_migrations(&migrations_root)?;
     if migrations.is_empty() {
         info!(
-            "addon '{}': brak migracji w {:?} — schemat pusty",
+            "addon '{}': brak migracji w {:?} - schemat pusty",
             addon_id, migrations_root
         );
         return Ok(0);
     }
 
-    // Otworz/utworz pool dla addona — bedzie potrzebny do apply.
+    // Otworz/utworz pool dla addona - bedzie potrzebny do apply.
     let pool = open_addon_db(org_id, addon_id)?;
 
     let mut applied_count = 0usize;
@@ -246,23 +246,23 @@ fn apply_single_migration(
     if let Some((prior_hash, prior_status)) = prior {
         if prior_status == "success" {
             if prior_hash == mig.hash {
-                // Idempotent: ta sama migracja, ten sam hash — skip.
+                // Idempotent: ta sama migracja, ten sam hash - skip.
                 info!(
-                    "addon '{}': migracja '{}' juz applied (hash match) — skip",
+                    "addon '{}': migracja '{}' juz applied (hash match) - skip",
                     addon_id, mig.name
                 );
                 return Ok(ApplyOutcome::SkippedIdempotent);
             } else {
-                // Hash mismatch: tresc migracji zmieniona PO apply — anomaly.
+                // Hash mismatch: tresc migracji zmieniona PO apply - anomaly.
                 warn!(
-                    "addon '{}': migracja '{}' ma inny hash niz w DB (prior={} got={}) — \
+                    "addon '{}': migracja '{}' ma inny hash niz w DB (prior={} got={}) - \
                      mozliwe ze plik zmodyfikowany po apply",
                     addon_id, mig.name, prior_hash, mig.hash
                 );
                 return Err(AbiError::Operation);
             }
         }
-        // Prior status 'failed' lub 'partial' — sprobuj ponownie (nadpisze
+        // Prior status 'failed' lub 'partial' - sprobuj ponownie (nadpisze
         // wpis przez UPSERT ponizej).
         info!(
             "addon '{}': migracja '{}' wczesniej z statusem '{}', powtarzam",
@@ -280,7 +280,7 @@ fn apply_single_migration(
         let tx = conn
             .transaction()
             .map_err(|e| format!("BEGIN failed: {e}"))?;
-        // `execute_batch` obsluguje multi-statement w jednym pliku — kazda
+        // `execute_batch` obsluguje multi-statement w jednym pliku - kazda
         // migracja moze miec kilka CREATE/INSERT oddzielonych srednikami.
         tx.execute_batch(&mig.sql)
             .map_err(|e| format!("execute_batch failed: {e}"))?;
@@ -309,7 +309,7 @@ fn apply_single_migration(
     }
     let duration_ms = start.elapsed().as_millis() as i64;
 
-    // 3. Zapisz wynik do core DB (UPSERT — PRIMARY KEY (addon_id, migration_name)).
+    // 3. Zapisz wynik do core DB (UPSERT - PRIMARY KEY (addon_id, migration_name)).
     let (status, error_message) = match &apply_result {
         Ok(()) => ("success", None),
         Err(e) => ("failed", Some(e.as_str())),
@@ -447,7 +447,7 @@ mod tests {
         with_tmp_home(|| {
             let bundle = tempfile::tempdir().unwrap();
             let mig_dir = bundle.path().join("migrations");
-            // Specjalnie napisane out-of-order na FS — runner ma sortowac.
+            // Specjalnie napisane out-of-order na FS - runner ma sortowac.
             write_migrations(
                 &mig_dir,
                 &[
@@ -613,7 +613,7 @@ mod tests {
         with_tmp_home(|| {
             let bundle = tempfile::tempdir().unwrap();
             let mig_dir = bundle.path().join("migrations");
-            // Pierwszy statement OK, drugi syntax error — caly batch ma byc rolled back.
+            // Pierwszy statement OK, drugi syntax error - caly batch ma byc rolled back.
             write_migrations(
                 &mig_dir,
                 &[(

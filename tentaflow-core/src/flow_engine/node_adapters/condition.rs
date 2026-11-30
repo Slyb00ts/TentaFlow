@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/condition.rs
-// Opis: ConditionNodeAdapter — eval warunku na polu envelope. Plan v4.2 D1:
+// Opis: ConditionNodeAdapter - eval warunku na polu envelope. Plan v4.2 D1:
 //       czyta wyłącznie z inputs[0] (single-input hard rule). Bez cross-node
 //       lookupu. Decyzja: `config.expression` (CEL bool nad envelope, §3.12)
 //       albo legacy field/operator/value. Wynik trafia do
@@ -64,7 +64,7 @@ impl NodeAdapter for ConditionNodeAdapter {
         // the envelope is the general path; the legacy field/operator/value
         // triple stays for flows that predate CEL. The chosen source writes the
         // bool into `decision.result`, which `active_output_ports` reads back
-        // for gating — the standalone bool is not needed past that point.
+        // for gating - the standalone bool is not needed past that point.
         let decision = if let Some(expr) = node
             .config
             .get("expression")
@@ -105,7 +105,7 @@ impl NodeAdapter for ConditionNodeAdapter {
 
         // Passthrough envelope, ale dopisujemy decision do meta. `condition_result`
         // zostaje dla downstream odczytów (back-compat), ale faktyczne bramkowanie
-        // robi teraz `active_output_ports` — executor pomija gałąź nieaktywnego
+        // robi teraz `active_output_ports` - executor pomija gałąź nieaktywnego
         // portu zamiast wykonywać obie.
         let mut out = (*input.envelope).clone();
         out.meta.insert("condition_result".into(), decision);
@@ -113,7 +113,7 @@ impl NodeAdapter for ConditionNodeAdapter {
     }
 
     /// Bramkowanie (§3.11 A): aktywuje dokładnie jeden port wyjściowy. Wynik
-    /// czytamy z `meta.condition_result.result` zapisanego w `execute` — jedno
+    /// czytamy z `meta.condition_result.result` zapisanego w `execute` - jedno
     /// źródło prawdy, brak ponownej ewaluacji warunku. Brak wpisu (np. wynik
     /// przepuszczony przez inny adapter) traktujemy jako `false`, więc gałąź
     /// `true` jest bramkowana zachowawczo.
@@ -369,7 +369,7 @@ mod tests {
             .execute(&node, &inputs, &stub_ctx())
             .await
             .unwrap();
-        // Payload identyczny — condition nie modyfikuje danych, tylko meta.
+        // Payload identyczny - condition nie modyfikuje danych, tylko meta.
         assert_eq!(out.payload.as_text(), Some("payload-text"));
     }
 
@@ -488,7 +488,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_expression_falls_back_to_legacy_field_logic() {
-        // Blank expression must not hijack the decision — legacy path runs.
+        // Blank expression must not hijack the decision - legacy path runs.
         let env = FlowEnvelope::with_payload(FlowValue::Text("go".into()));
         let inputs = vec![make_input(env)];
         let node = FlowNode {

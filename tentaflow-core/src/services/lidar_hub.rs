@@ -1,6 +1,6 @@
 // =============================================================================
 // File: services/lidar_hub.rs
-// Purpose: LidarStreamHub — the L2 in-memory fan-out point for canonical LiDAR
+// Purpose: LidarStreamHub - the L2 in-memory fan-out point for canonical LiDAR
 //          frames. It owns the LATEST-frame-per-robot storage plus a per-robot
 //          notify (tokio watch) so future subscribers (the push stream / the
 //          cross-node relay in L3) wake on a new frame without polling. Latest-
@@ -21,7 +21,7 @@
 //          robots in different tenants; the publish host-fn (which only has the
 //          caller's `addon_id`, not its org) can key by the bare id safely, and
 //          org-scoping at the consumption layer (`enforce_lidar_subscribe`) is
-//          sufficient. Do NOT add org to the key — it is redundant for an
+//          sufficient. Do NOT add org to the key - it is redundant for an
 //          invariant that already holds and the publisher has no org to thread.
 // =============================================================================
 
@@ -32,7 +32,7 @@ use dashmap::DashMap;
 use tokio::sync::watch;
 
 /// Per-robot slot: the latest retained canonical frame plus the notify sender.
-/// The watched value is the latest `frame_seq` — a subscriber wakes on a change,
+/// The watched value is the latest `frame_seq` - a subscriber wakes on a change,
 /// then pulls the bytes via `latest()` (latest-wins; no per-frame queue, so a
 /// slow subscriber can never build backpressure, it just sees the newest frame).
 struct RobotSlot {
@@ -70,7 +70,7 @@ impl LidarStreamHub {
     /// Uses a single atomic `entry()` so publish converges on the SAME slot a
     /// concurrent `subscribe()` may have just created: without this, a publish
     /// could see `None`, then `insert()` a fresh slot that replaces the one a
-    /// subscriber already holds a receiver from — dropping that sender closes the
+    /// subscriber already holds a receiver from - dropping that sender closes the
     /// subscriber's channel before it ever sees the first frame.
     pub fn publish(&self, robot_id: &str, frame_seq: u32, frame: Bytes) {
         // Mutate the stored bytes and CLONE the (cheap) watch::Sender under the
@@ -96,7 +96,7 @@ impl LidarStreamHub {
                 });
             entry.notify.clone()
         };
-        // A watch send error means there are no receivers; that is fine — the
+        // A watch send error means there are no receivers; that is fine - the
         // latest frame is still retained for a future subscriber/pull.
         let _ = sender.send(frame_seq);
     }
@@ -115,7 +115,7 @@ impl LidarStreamHub {
         // concurrent `publish()` may create: if we did a get-then-insert, a
         // publish could replace the slot between our miss and our insert,
         // handing back a receiver on an already-dead sender. First subscriber
-        // before any publish seeds an empty frame at seq 0 — `latest()` returns
+        // before any publish seeds an empty frame at seq 0 - `latest()` returns
         // empty Bytes until the first publish (consumer treats it as "no frame
         // yet" because the header decode fails).
         // Clone the (cheap) watch::Sender under the entry guard, drop the guard,
@@ -275,7 +275,7 @@ mod tests {
     }
 
     /// First-publish race: a subscriber that attached BEFORE the first publish
-    /// must receive the first frame's seq via its existing watch receiver — the
+    /// must receive the first frame's seq via its existing watch receiver - the
     /// publish must converge on the slot the subscriber created, not replace it
     /// (which would close the channel and make the subscriber miss the frame).
     #[tokio::test]

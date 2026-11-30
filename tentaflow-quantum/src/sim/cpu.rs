@@ -1,4 +1,4 @@
-// ===== File: sim/cpu.rs — CPU state-vector backend (rayon natively, single-thread in wasm) =====
+// ===== File: sim/cpu.rs - CPU state-vector backend (rayon natively, single-thread in wasm) =====
 
 use num_complex::{Complex, Complex64};
 
@@ -96,8 +96,8 @@ fn split_cached<S: Scalar>(ops: Vec<Kernel<S>>, local: usize) -> (Vec<Kernel<S>>
 }
 
 /// The 2x2 block a gate applies, classified by its structure. Most gates are
-/// far from dense — `rz`, `s`, `t`, `z` are diagonal, `x` and `y` are
-/// anti-diagonal — and the dense product spends four complex multiplications
+/// far from dense - `rz`, `s`, `t`, `z` are diagonal, `x` and `y` are
+/// anti-diagonal - and the dense product spends four complex multiplications
 /// per pair on zeros.
 enum Block<S: Scalar> {
     Dense([Complex<S>; 4]),

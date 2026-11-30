@@ -22,7 +22,7 @@ WORKDIR /app
 
 # Build context = ten katalog (context_path = training/docker/ml-training), wiec
 # COPY siega tylko lokalnych plikow. server.py to ta sama logika co native bundle
-# (training/python/ml-training/server.py) — identyczna kopia trzymana w obu
+# (training/python/ml-training/server.py) - identyczna kopia trzymana w obu
 # lokalizacjach, bo build context Dockera nie siega poza swoj katalog.
 COPY server.py /app/server.py
 

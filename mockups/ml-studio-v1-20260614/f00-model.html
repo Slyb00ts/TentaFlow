@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: f00-model.html — Kreator FT LLM, Krok 1: Model bazowy
+     Plik: f00-model.html - Kreator FT LLM, Krok 1: Model bazowy
      Opis: Realny krok 1 kreatora fine-tuningu Guard. Wybór modelu bazowego z
            Biblioteki zasobów (capability = generacja LLM) + panel szczegółów.
      ============================================================================= -->
@@ -8,7 +8,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Kreator FT · Model bazowy</title>
+<title>TentaFlow - ML Studio · Kreator FT · Model bazowy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -62,10 +62,10 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Kreator FT · Krok 1: Model bazowy (Guard)</h1>
+  <h1>ML Studio - Kreator FT · Krok 1: Model bazowy (Guard)</h1>
   <p class="lead">
     Pierwszy realny krok kreatora fine-tuningu Guarda. Wybierasz <strong>model bazowy</strong>, który zostanie
-    dotrenowany na danych Guarda. Lista nie jest „magiczna” — pochodzi z <strong>Biblioteki zasobów</strong>
+    dotrenowany na danych Guarda. Lista nie jest „magiczna” - pochodzi z <strong>Biblioteki zasobów</strong>
     (Zasoby › Modele usług), a <em>capability check</em> pokazuje tylko modele zdolne do generacji LLM.
     Po wyborze przechodzisz do Kroku 2 (Dane).
   </p>
@@ -76,11 +76,11 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-check"/></svg>Capability check</h3>
-      <p>Filtr po zdolności „generacja LLM” — odpada to, czego nie da się dotrenować jako klasyfikator.</p>
+      <p>Filtr po zdolności „generacja LLM” - odpada to, czego nie da się dotrenować jako klasyfikator.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Wybór dla Guarda</h3>
-      <p>Qwen3.5-0.8B — mały, szybki, mieści się na jednej 4090. Idealny do klasyfikatora bezpieczeństwa.</p>
+      <p>Qwen3.5-0.8B - mały, szybki, mieści się na jednej 4090. Idealny do klasyfikatora bezpieczeństwa.</p>
     </div>
   </div>
 </div>
@@ -88,7 +88,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">F0</span>
-    <h2>Kreator fine-tuningu — Krok 1: Model bazowy (aktywny)</h2>
+    <h2>Kreator fine-tuningu - Krok 1: Model bazowy (aktywny)</h2>
     <div class="desc">Stepper 5 kroków · model-card grid z Biblioteki · panel szczegółów.</div>
   </div>
 
@@ -141,7 +141,7 @@
         <div class="section-card">
           <!-- Stepper 5 kroków: krok 1 aktywny -->
           <div class="stepper">
-            <div class="step active"><div class="num">1</div><div class="s-meta"><div class="s-label">Model bazowy</div><div class="s-desc">Krok 1 — aktywny</div></div></div>
+            <div class="step active"><div class="num">1</div><div class="s-meta"><div class="s-label">Model bazowy</div><div class="s-desc">Krok 1 - aktywny</div></div></div>
             <div class="s-line"></div>
             <div class="step"><div class="num">2</div><div class="s-meta"><div class="s-label">Dane</div><div class="s-desc">Krok 2</div></div></div>
             <div class="s-line"></div>
@@ -152,16 +152,16 @@
             <div class="step"><div class="num">5</div><div class="s-meta"><div class="s-label">Podsumowanie</div><div class="s-desc">Krok 5</div></div></div>
           </div>
 
-          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 — Wybierz model bazowy</h3>
+          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 - Wybierz model bazowy</h3>
           <p class="section-sub">
             Model, który dotrenujemy na danych Guarda. Dla klasyfikatora bezpieczeństwa promptów wystarczy mały
-            model — niższy koszt VRAM i szybsza inferencja produkcyjna.
+            model - niższy koszt VRAM i szybsza inferencja produkcyjna.
           </p>
 
           <div class="callout" style="margin-bottom:16px;">
             <svg class="icon"><use href="#i-info"/></svg>
             <span>Lista modeli pochodzi z <strong>Biblioteki zasobów</strong> (Zasoby › Modele usług).
-            <em>Capability check</em> pokazuje tylko modele zdolne do <strong>generacji LLM</strong> —
+            <em>Capability check</em> pokazuje tylko modele zdolne do <strong>generacji LLM</strong> -
             modele detekcji/OCR/embeddingów są tu odfiltrowane.</span>
           </div>
 
@@ -171,7 +171,7 @@
                 <div class="mc-ico"><svg><use href="#i-brain"/></svg></div>
                 <div>
                   <div class="mc-name">Qwen3.5-0.8B</div>
-                  <div class="mc-sub">Mały model bazowy — idealny do klasyfikatora Guard</div>
+                  <div class="mc-sub">Mały model bazowy - idealny do klasyfikatora Guard</div>
                 </div>
                 <span class="chip success ml-auto"><svg class="icon"><use href="#i-check"/></svg>Wybrany</span>
               </div>
@@ -191,7 +191,7 @@
                 <div class="mc-ico"><svg><use href="#i-shield"/></svg></div>
                 <div>
                   <div class="mc-name">Llama-Guard-86M</div>
-                  <div class="mc-sub">Gotowy guard — punkt startu z wbudowanymi etykietami safety</div>
+                  <div class="mc-sub">Gotowy guard - punkt startu z wbudowanymi etykietami safety</div>
                 </div>
               </div>
               <div class="bc-spec">
@@ -210,7 +210,7 @@
                 <div class="mc-ico"><svg><use href="#i-brain"/></svg></div>
                 <div>
                   <div class="mc-name">Mistral-Small-3</div>
-                  <div class="mc-sub">Większy bazowy — wyższa jakość kosztem VRAM i czasu</div>
+                  <div class="mc-sub">Większy bazowy - wyższa jakość kosztem VRAM i czasu</div>
                 </div>
               </div>
               <div class="bc-spec">
@@ -248,7 +248,7 @@
 
           <!-- Panel szczegółów wybranego modelu -->
           <div class="section-card mt-md" style="background:var(--bg-input);margin-bottom:0;">
-            <h3><svg class="icon"><use href="#i-info"/></svg>Szczegóły wybranego modelu — Qwen3.5-0.8B</h3>
+            <h3><svg class="icon"><use href="#i-info"/></svg>Szczegóły wybranego modelu - Qwen3.5-0.8B</h3>
             <div class="grid-ml-2-1">
               <div>
                 <div class="summary-line"><span class="sl-k">Parametry</span><span class="sl-v">0.8 B</span></div>
@@ -261,7 +261,7 @@
                 <div class="stat-card">
                   <div class="sc-lbl">Bazowy F1 (bez FT)</div>
                   <div class="sc-val">0.61</div>
-                  <div class="sc-foot">z benchmarku w f03 — punkt odniesienia dla dotrenowanego Guarda</div>
+                  <div class="sc-foot">z benchmarku w f03 - punkt odniesienia dla dotrenowanego Guarda</div>
                 </div>
               </div>
             </div>

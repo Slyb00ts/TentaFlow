@@ -1,4 +1,4 @@
-// ===== File: modules/tentaquant/cells.js — the notebook cell model (Q06) =====
+// ===== File: modules/tentaquant/cells.js - the notebook cell model (Q06) =====
 //
 // A notebook is an ordered list of cells and nothing else: the wire carries it
 // as `cells_json`, a free JSON array the server only checks is an array, so the
@@ -6,7 +6,7 @@
 // tested without a DOM.
 //
 // A cell is `{id, kind, source}`. `source` is the canonical artefact of its
-// kind — markdown text, or OpenQASM 3 for a circuit (plan §0: OQ3 is the
+// kind - markdown text, or OpenQASM 3 for a circuit (plan §0: OQ3 is the
 // canonical circuit artefact, so a circuit cell stores the program, never the
 // IR, which is derived by the parser on every load).
 //
@@ -22,7 +22,7 @@
 export const CELL_KINDS = ['markdown', 'circuit'];
 
 // What a new circuit cell starts from: the smallest program that shows the
-// point of the state panel — one superposition, one entanglement, one readout.
+// point of the state panel - one superposition, one entanglement, one readout.
 export const DEFAULT_CIRCUIT_SOURCE = `OPENQASM 3.0;
 include "stdgates.inc";
 

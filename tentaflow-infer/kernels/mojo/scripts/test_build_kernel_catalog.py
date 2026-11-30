@@ -17,11 +17,11 @@ import build_kernel_catalog
 # ktorej mozna je przebudowac. Mojo kompiluje WYLACZNIE dla lokalnego GPU
 # (`MOJO_TARGET_ACCELERATOR` nie dziala), wiec kazdy zestaw wymaga swojej karty.
 #
-#   sm_89 — brakuje kerneli dodanych po ostatnim buildzie na Adzie (DeepSeek,
+#   sm_89 - brakuje kerneli dodanych po ostatnim buildzie na Adzie (DeepSeek,
 #           rodzina GEMM na instrukcjach dot). Na sm_89..sm_120 zglosza sie one
 #           jako „kernel not loaded". Do przebudowania na RTX 4090.
 #
-# Wpis usuwa sie razem z przebudowaniem — test zaciska sie wtedy sam.
+# Wpis usuwa sie razem z przebudowaniem - test zaciska sie wtedy sam.
 KNOWN_STALE = {"sm_89"}
 
 
@@ -166,7 +166,7 @@ class ArchScopeTest(unittest.TestCase):
         self.assertFalse(build_kernel_catalog.scope_allows(scope, "gfx1100"))
 
     def test_warianty_blackwella_z_litera_to_to_samo_pokolenie(self):
-        # `sm_121a` to sm_121 z instrukcjami zawezonymi do architektury —
+        # `sm_121a` to sm_121 z instrukcjami zawezonymi do architektury -
         # nadzbior, wiec w porzadkowaniu pokolen litera nic nie zmienia.
         self.assertEqual(build_kernel_catalog.parse_arch("sm_121a"), ("nvidia", 121))
         self.assertEqual(build_kernel_catalog.parse_arch("sm_120a"), ("nvidia", 120))

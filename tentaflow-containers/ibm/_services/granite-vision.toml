@@ -1,6 +1,6 @@
-# Manifest serwisu IBM Granite Vision — multimodalne modele (tekst+obraz)
+# Manifest serwisu IBM Granite Vision - multimodalne modele (tekst+obraz)
 # serwowane standardowym `vllm serve`. Reuzywa kontekstu docker silnika vLLM
-# (llm/docker/vllm) — bez nowego Dockerfile.
+# (llm/docker/vllm) - bez nowego Dockerfile.
 
 [engine]
 id = "granite-vision"

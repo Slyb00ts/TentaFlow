@@ -1,4 +1,4 @@
-// ============ File: activity_io_tests.rs — authenticated activity IO results and retained output failures ============
+// ============ File: activity_io_tests.rs - authenticated activity IO results and retained output failures ============
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-// ============ File: muse.rs — Muse MSP sessions and stage-bound approvals ============
+// ============ File: muse.rs - Muse MSP sessions and stage-bound approvals ============
 
 use crate::{
     process, push_event,

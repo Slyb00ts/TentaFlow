@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/pii_rules_impl.rs
-// Opis: PiiRulesStoreImpl — wrapper nad `repository::list_pii_rules_active`.
+// Opis: PiiRulesStoreImpl - wrapper nad `repository::list_pii_rules_active`.
 //       Pomija nieaktywne reguły, mapuje DbPiiRule na DTO PiiRule (5 pól
 //       wymaganych przez adapter pii_filter).
 // =============================================================================

@@ -1,8 +1,8 @@
-// ===== File: code_studio/project_link.rs — links between a workspace and projects (§20) =====
+// ===== File: code_studio/project_link.rs - links between a workspace and projects (§20) =====
 //
 // A link binds one Code Studio workspace to one Project Studio project. The
-// relation is N:M — a workspace serves several projects, a project draws on
-// several workspaces — and it is what makes the workspace visible to the
+// relation is N:M - a workspace serves several projects, a project draws on
+// several workspaces - and it is what makes the workspace visible to the
 // project at all: without a link the project cannot see it, resolve a commit
 // from it, or read its tree.
 //
@@ -15,7 +15,7 @@
 // removes exactly the rows carrying it, so a member an owner added by hand
 // keeps their access, and a member the mirror granted loses it the moment the
 // project no longer says otherwise. A row the mirror does not own is never
-// touched — not its role, not its existence.
+// touched - not its role, not its existence.
 //
 // **The runner gets a COMMIT, never a worktree.** `test-runner` keeps its own
 // sandbox (`SandboxLimits::test_runner`); mounting a session worktree into it
@@ -93,7 +93,7 @@ const LINK_COLS: &str = "workspace_id, project_id, linked_by, created_at";
 // =============================================================================
 
 /// Creates the link. The workspace must exist, belong to the same organisation
-/// as the caller's project context and not be deleted — a link to a workspace
+/// as the caller's project context and not be deleted - a link to a workspace
 /// nobody may open would only produce confusing failures later.
 pub fn link(
     db: &DbPool,
@@ -134,7 +134,7 @@ pub fn link(
 }
 
 /// Removes the link and, with it, every membership the mirror granted for this
-/// project. A membership somebody granted by hand survives — the mirror never
+/// project. A membership somebody granted by hand survives - the mirror never
 /// had it to give back.
 pub fn unlink(db: &DbPool, workspace_id: &str, project_id: &str) -> Result<bool> {
     revoke_mirror(db, workspace_id, project_id)?;
@@ -201,7 +201,7 @@ pub fn links_of_project(db: &DbPool, project_id: &str) -> Result<Vec<ProjectLink
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(read_err)
 }
 
-/// Workspaces this project may use. A workspace without a link is not listed —
+/// Workspaces this project may use. A workspace without a link is not listed -
 /// which is the whole of its visibility to the project.
 pub fn workspaces_for_project(
     db: &DbPool,
@@ -269,7 +269,7 @@ pub struct MirrorOutcome {
     pub granted: u32,
     pub updated: u32,
     pub revoked: u32,
-    /// Members whose workspace row belongs to someone else — left untouched.
+    /// Members whose workspace row belongs to someone else - left untouched.
     pub skipped_manual: u32,
     /// Project members whose role maps to no workspace access.
     pub unmapped: u32,
@@ -325,7 +325,7 @@ pub fn apply_mirror(
 
     for (user_id, role) in &desired {
         match current_map.get(user_id) {
-            // Someone else's grant. The mirror neither raises nor lowers it —
+            // Someone else's grant. The mirror neither raises nor lowers it -
             // it does not own that membership and never will.
             Some((_, added_by)) if *added_by != origin => outcome.skipped_manual += 1,
             Some((existing, _)) if *existing == role.slug() => {}
@@ -372,7 +372,7 @@ pub fn apply_mirror(
 }
 
 /// Removes every membership this link granted. Used when the link goes away and
-/// when a project is archived — in both cases the project stopped speaking for
+/// when a project is archived - in both cases the project stopped speaking for
 /// those users, and nothing else the mirror wrote is left behind.
 pub fn revoke_mirror(db: &DbPool, workspace_id: &str, project_id: &str) -> Result<u32> {
     let origin = mirror_origin(project_id);
@@ -459,7 +459,7 @@ pub fn sync_project(db: &DbPool, project_id: &str) {
 
 /// What a project run pins as its code source. Everything here is a NAME:
 /// a branch, an object id, and at most the remote the repository came from.
-/// There is deliberately no path — the runner has its own sandbox and never
+/// There is deliberately no path - the runner has its own sandbox and never
 /// sees this node's filesystem (§20).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodeSourceRef {
@@ -470,7 +470,7 @@ pub struct CodeSourceRef {
     /// between the decision and the run.
     pub commit: String,
     /// Remote the workspace was cloned from, with any credentials stripped.
-    /// `None` for a workspace with no remote, which no runner can fetch — the
+    /// `None` for a workspace with no remote, which no runner can fetch - the
     /// submission path has to refuse such a run rather than pretend.
     pub repo_url: Option<String>,
 }
@@ -505,8 +505,8 @@ fn scrub_credentials(url: &str) -> String {
 }
 
 /// Resolves a revision of a linked workspace into a commit-pinned source
-/// reference. `None` — for a missing workspace, a workspace of another
-/// organisation and an unlinked one alike — is the uniform answer that keeps a
+/// reference. `None` - for a missing workspace, a workspace of another
+/// organisation and an unlinked one alike - is the uniform answer that keeps a
 /// project from probing which workspaces exist.
 pub fn resolve_code_source(
     db: &DbPool,
@@ -759,7 +759,7 @@ mod tests {
 
         // Granted by a person, not by the mirror.
         repository::upsert_member(&db, "ws-1", "u-hand", WorkspaceRole::Editor, "u-owner").unwrap();
-        // The same person is also a project member — the mirror must still not
+        // The same person is also a project member - the mirror must still not
         // take over a row it did not create.
         let outcome = apply_mirror(
             &db,

@@ -1,4 +1,4 @@
-// ===== File: tests/state_analysis.rs — stepping, fractional gates, keyframes and entanglement measures =====
+// ===== File: tests/state_analysis.rs - stepping, fractional gates, keyframes and entanglement measures =====
 
 mod common;
 
@@ -100,7 +100,7 @@ fn half_of_a_rotation_is_the_half_angle_rotation() {
 /// principal branch. |00> sits in its `+1` eigenspace, so the amplitude there
 /// must not move at all while the slider crosses the gate; before the eigenphase
 /// was folded into `(-pi, pi]` it wound a whole turn (1, -i, -1, +i, 1) between
-/// the endpoints — invisible in every probability, plain in a phase-coloured
+/// the endpoints - invisible in every probability, plain in a phase-coloured
 /// amplitude bar.
 #[test]
 fn a_bare_cx_never_winds_the_phase_of_the_state_it_leaves_alone() {

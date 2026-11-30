@@ -4,7 +4,7 @@
 //              TentaFlow instance (https://localhost:8095, admin/admin). Drives
 //              the actual SPA over the binary WebSocket protocol: login,
 //              navigate to ML Studio, create a project and verify it appears in
-//              the backend-backed project list. Standalone node script — does
+//              the backend-backed project list. Standalone node script - does
 //              NOT spawn its own binary (unlike the project-spawning specs).
 //              Screenshots land in /tmp/mlstudio-shots/.
 // =============================================================================
@@ -143,7 +143,7 @@ async function shot(page, file) {
       const found = names.some((n) => n.trim() === PROJECT_NAME);
       await shot(page, '07-list-after-create.png');
       step('4. Projekt na liście (realne dane backendu)', found,
-        `Karty na liście: [${names.map((n) => n.trim()).join(', ')}] — "${PROJECT_NAME}" ${found ? 'ZNALEZIONY' : 'NIE znaleziony'}`);
+        `Karty na liście: [${names.map((n) => n.trim()).join(', ')}] - "${PROJECT_NAME}" ${found ? 'ZNALEZIONY' : 'NIE znaleziony'}`);
       if (!found) ok = false;
     } catch (e) {
       ok = false;

@@ -1,4 +1,4 @@
-// ============ File: scope_tests.rs — Persisted embedded process scope behavior ============
+// ============ File: scope_tests.rs - Persisted embedded process scope behavior ============
 
 use std::collections::BTreeMap;
 

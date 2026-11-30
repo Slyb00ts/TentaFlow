@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tentaflow-cli/src/commands/addon.rs
-// Opis: Podkomenda `tentaflow-cli addon validate <path>` — wczytuje
+// Opis: Podkomenda `tentaflow-cli addon validate <path>` - wczytuje
 //       manifest.toml addonu, parsuje, waliduje rozszerzenia F1a
 //       (sekcje storage / alias / gate / vector_namespace / flow_template
 //       / ui_component), sprawdza obecnosc plikow referowanych (wasm_file,
@@ -150,7 +150,7 @@ fn run_list_trusted(db_path: &Path) -> ExitCode {
     match repo::list_trusted_publishers(&pool) {
         Ok(rows) => {
             if rows.is_empty() {
-                println!("(trust store pusty — zaden zewnetrzny addon z UI nie zainstaluje sie)");
+                println!("(trust store pusty - zaden zewnetrzny addon z UI nie zainstaluje sie)");
             } else {
                 println!("{:<46} {:<32} {:<25} {}", "key_b64", "label", "added_at", "contact");
                 for r in rows {
@@ -257,7 +257,7 @@ pub fn validate(path: &Path) -> anyhow::Result<ValidationReport> {
         Err(e) => {
             report
                 .errors
-                .push(format!("Nie mozna odczytac {manifest_path:?}: {e}"));
+                .push(format!("Nie można odczytać {manifest_path:?}: {e}"));
             return Ok(report);
         }
     };
@@ -265,7 +265,7 @@ pub fn validate(path: &Path) -> anyhow::Result<ValidationReport> {
     let manifest = match parse_manifest_toml(&content) {
         Ok(m) => m,
         Err(e) => {
-            report.errors.push(format!("Blad parsowania manifestu: {e}"));
+            report.errors.push(format!("Błąd parsowania manifestu: {e}"));
             return Ok(report);
         }
     };
@@ -321,16 +321,16 @@ pub fn validate(path: &Path) -> anyhow::Result<ValidationReport> {
     ) {
         report
             .errors
-            .push(format!("Walidacja rozszerzen manifestu: {e}"));
+            .push(format!("Walidacja rozszerzeń manifestu: {e}"));
     }
 
-    // SDK compat — pomijamy jesli walidacja juz zlapala bledny semver.
+    // SDK compat - pomijamy jesli walidacja juz zlapala bledny semver.
     match check_compatibility(manifest.sdk_version.as_deref()) {
         Ok(()) => {
             let label = manifest
                 .sdk_version
                 .clone()
-                .unwrap_or_else(|| "(brak — kompatybilnosc zalozona)".to_string());
+                .unwrap_or_else(|| "(brak - kompatybilność założona)".to_string());
             report.infos.push(format!(
                 "SDK version: {label} kompatybilne z core {CORE_SDK_VERSION}"
             ));
@@ -341,7 +341,7 @@ pub fn validate(path: &Path) -> anyhow::Result<ValidationReport> {
     }
 
     // Pliki referowane: wasm, migrations_dir, flow_template.path, ui_component.src.
-    // wasm_file traktujemy jako soft warning — to build artifact (target/wasm32-wasip1/release/),
+    // wasm_file traktujemy jako soft warning - to build artifact (target/wasm32-wasip1/release/),
     // walidacja zrodel addonu nie powinna padac gdy uzytkownik jeszcze nie zbudowal.
     check_file_soft(&addon_dir, &manifest.wasm_file, "addon.wasm_file", &mut report);
 
@@ -365,7 +365,7 @@ pub fn validate(path: &Path) -> anyhow::Result<ValidationReport> {
                     .unwrap_or(0);
                 report
                     .infos
-                    .push(format!("Migracje SQL: {n_sql} plikow w '{}'", storage.migrations_dir));
+                    .push(format!("Migracje SQL: {n_sql} plików w '{}'", storage.migrations_dir));
             }
         }
     }
@@ -403,7 +403,7 @@ fn resolve_paths(path: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
         let mp = path.join("manifest.toml");
         Ok((mp, path.to_path_buf()))
     } else {
-        anyhow::bail!("sciezka '{}' nie istnieje", path.display());
+        anyhow::bail!("ścieżka '{}' nie istnieje", path.display());
     }
 }
 
@@ -418,13 +418,13 @@ fn check_file_soft(dir: &Path, rel: &str, label: &str, report: &mut ValidationRe
     match safe_resolve(dir, rel) {
         Ok(_) => report.infos.push(format!("{label}: '{rel}' istnieje")),
         Err(e) => report.warnings.push(format!(
-            "{label}: plik '{rel}' nie dostepny ({e}); zbuduj addon przed pakowaniem"
+            "{label}: plik '{rel}' nie dostępny ({e}); zbuduj addon przed pakowaniem"
         )),
     }
 }
 
 fn print_report(r: &ValidationReport) {
-    // Kolorowanie przez ANSI codes — gdy stdout nie jest tty, terminal ignoruje.
+    // Kolorowanie przez ANSI codes - gdy stdout nie jest tty, terminal ignoruje.
     const GREEN: &str = "\x1b[32m";
     const RED: &str = "\x1b[31m";
     const RESET: &str = "\x1b[0m";
@@ -450,7 +450,7 @@ fn print_report(r: &ValidationReport) {
         }
         println!();
         println!(
-            "{RED}{}{RESET} {} — manifest niepoprawny, NIE instaluj.",
+            "{RED}{}{RESET} {} - manifest niepoprawny, NIE instaluj.",
             "Wynik:",
             plural_errors(r.errors.len())
         );
@@ -462,8 +462,8 @@ fn print_report(r: &ValidationReport) {
 
 fn plural_errors(n: usize) -> String {
     match n {
-        1 => "1 blad".to_string(),
-        2..=4 => format!("{n} bledy"),
-        _ => format!("{n} bledow"),
+        1 => "1 błąd".to_string(),
+        2..=4 => format!("{n} błędy"),
+        _ => format!("{n} błędów"),
     }
 }

@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Kreator agenta (A02)</title>
+<title>TentaFlow - Projekty · Kreator agenta (A02)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* A02 — drobiazgi ekranowe (reszta z shared/projekty.css) */
+  /* A02 - drobiazgi ekranowe (reszta z shared/projekty.css) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
   .screen-frame { position: relative; }
   .window { animation: cardIn 0.26s cubic-bezier(0.34,1.56,0.64,1); }
@@ -17,15 +17,15 @@
   .win-block { margin-bottom: 16px; }
   .win-block:last-child { margin-bottom: 0; }
 
-  /* Karta agenta — akcje foot ciaśniej */
+  /* Karta agenta - akcje foot ciaśniej */
   .agent-card .ag-foot .btn-sm { padding: 4px 7px; }
 
-  /* Krok 2 — nagłówek grupy narzędzi z przełącznikiem */
+  /* Krok 2 - nagłówek grupy narzędzi z przełącznikiem */
   .tool-group .tg-head .tg-meta { flex: 1; min-width: 0; }
   .tool-group .tg-head .tg-chev { color: var(--text-3); width: 15px; height: 15px; }
   .tool-item .toggle { margin-left: auto; }
 
-  /* Krok 3 — suwaki */
+  /* Krok 3 - suwaki */
   .slider-row { display: grid; grid-template-columns: 236px 1fr 58px; gap: 16px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--border); }
   .slider-row:last-child { border-bottom: 0; }
   .slider-row .sl-name { font-size: 12.5px; font-weight: 700; }
@@ -104,7 +104,7 @@
 <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><polyline points="12 7 12 12 15 15"/></symbol>
 </defs></svg>
 
-<!-- ============================================================ A02a — KROK 1: Kim jest ============================================================ -->
+<!-- ============================================================ A02a - KROK 1: Kim jest ============================================================ -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">A02a</span>
@@ -282,7 +282,7 @@
       </main>
     </div>
 
-    <!-- OKNO: Kreator agenta — Krok 1 (Kim jest) -->
+    <!-- OKNO: Kreator agenta - Krok 1 (Kim jest) -->
     <div class="window-backdrop">
       <div class="window wizard">
         <div class="window-head">
@@ -309,7 +309,7 @@
           <div class="win-block">
             <div class="assistant-box" style="padding:18px 20px;">
               <div class="ab-head" style="font-size:14px;"><svg class="icon"><use href="#i-sparkles"/></svg>Zbuduj z pomocą AI</div>
-              <div class="text-sm text-2" style="margin-bottom:12px;">Najszybsza droga: odpowiedz na kilka pytań — co agent dostaje, co ma zrobić i jak ma wyglądać odpowiedź — a asystent przygotuje gotowy opis działania i podpowie narzędzia oraz źródła wiedzy. Opisu nie musisz pisać sam.</div>
+              <div class="text-sm text-2" style="margin-bottom:12px;">Najszybsza droga: odpowiedz na kilka pytań - co agent dostaje, co ma zrobić i jak ma wyglądać odpowiedź - a asystent przygotuje gotowy opis działania i podpowie narzędzia oraz źródła wiedzy. Opisu nie musisz pisać sam.</div>
               <button class="btn btn-primary"><!-- otwiera: A04 --><svg class="icon"><use href="#i-wand"/></svg>Zbuduj z pomocą AI</button>
             </div>
           </div>
@@ -317,7 +317,7 @@
           <div class="win-block">
             <div class="field" style="margin-bottom:0;">
               <label>Od czego zacząć?</label>
-              <div class="hint" style="margin-bottom:8px;">Wybierz personę — to gotowy szkielet opisu i narzędzi. Wszystko dopracujesz w kolejnych krokach.</div>
+              <div class="hint" style="margin-bottom:8px;">Wybierz personę - to gotowy szkielet opisu i narzędzi. Wszystko dopracujesz w kolejnych krokach.</div>
               <div class="choice-grid" style="grid-template-columns:repeat(3,1fr);">
                 <div class="persona-card">
                   <div class="pk-ico"><svg class="icon"><use href="#i-search"/></svg></div>
@@ -357,7 +357,7 @@
             <div class="field" style="margin-bottom:0;">
               <label>Albo opisz sam, co agent ma robić</label>
               <textarea class="textarea" style="min-height:120px;">Jesteś testerem QA. Na podstawie wymagań i specyfikacji API twórz jasne, manualne przypadki testowe: tytuł, warunki wstępne, kroki i oczekiwany rezultat. Pokrywaj przypadki pozytywne, brzegowe i błędne. Pisz po polsku, zwięźle, bez żargonu.</textarea>
-              <div class="hint">Pisz po ludzku — opisz cel i styl odpowiedzi. Nie musisz znać się na promptach; asystent powyżej pomoże to dopracować.</div>
+              <div class="hint">Pisz po ludzku - opisz cel i styl odpowiedzi. Nie musisz znać się na promptach; asystent powyżej pomoże to dopracować.</div>
             </div>
           </div>
 
@@ -365,7 +365,7 @@
             <div class="section-card-head" style="margin-bottom:10px;">
               <div class="title"><svg class="icon"><use href="#i-paperclip"/></svg>Przykłady dla asystenta <span class="text-3" style="font-weight:600;">· opcjonalnie</span></div>
             </div>
-            <div class="hint" style="margin-bottom:12px;">Dodaj przykładowy dokument wejściowy i oczekiwaną odpowiedź — asystent uwzględni je, pisząc instrukcję agenta. To materiał pomocniczy, nie osobna funkcja agenta.</div>
+            <div class="hint" style="margin-bottom:12px;">Dodaj przykładowy dokument wejściowy i oczekiwaną odpowiedź - asystent uwzględni je, pisząc instrukcję agenta. To materiał pomocniczy, nie osobna funkcja agenta.</div>
             <div class="grid-2">
               <div class="dropzone">
                 <div class="dz-ico"><svg class="icon icon-xl"><use href="#i-upload"/></svg></div>
@@ -389,7 +389,7 @@
   </div>
 </section>
 
-<!-- ============================================================ A02b — KROK 2: Co potrafi ============================================================ -->
+<!-- ============================================================ A02b - KROK 2: Co potrafi ============================================================ -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">A02b</span>
@@ -554,7 +554,7 @@
       </main>
     </div>
 
-    <!-- OKNO: Kreator agenta — Krok 2 (Co potrafi) -->
+    <!-- OKNO: Kreator agenta - Krok 2 (Co potrafi) -->
     <div class="window-backdrop">
       <div class="window wizard">
         <div class="window-head">
@@ -596,7 +596,7 @@
               </div>
             </div>
 
-            <!-- Grupa: Internet — wtyczka Deep Research (istnieje dziś jako addon WASM) -->
+            <!-- Grupa: Internet - wtyczka Deep Research (istnieje dziś jako addon WASM) -->
             <div class="tool-group open">
               <div class="tg-head">
                 <div class="tg-ico"><svg class="icon"><use href="#i-globe"/></svg></div>
@@ -614,7 +614,7 @@
               </div>
             </div>
 
-            <!-- Grupa: RAG — wtyczka RAG -->
+            <!-- Grupa: RAG - wtyczka RAG -->
             <div class="tool-group">
               <div class="tg-head">
                 <div class="tg-ico"><svg class="icon"><use href="#i-book"/></svg></div>
@@ -627,7 +627,7 @@
               </div>
             </div>
 
-            <!-- Grupa: Notatki — wtyczka Notes -->
+            <!-- Grupa: Notatki - wtyczka Notes -->
             <div class="tool-group">
               <div class="tg-head">
                 <div class="tg-ico"><svg class="icon"><use href="#i-doc"/></svg></div>
@@ -640,7 +640,7 @@
               </div>
             </div>
 
-            <!-- Grupa: Kontakty — wtyczka Contacts -->
+            <!-- Grupa: Kontakty - wtyczka Contacts -->
             <div class="tool-group">
               <div class="tg-head">
                 <div class="tg-ico"><svg class="icon"><use href="#i-users"/></svg></div>
@@ -653,13 +653,13 @@
               </div>
             </div>
 
-            <!-- Grupa: Narzędzia zewnętrzne — wtyczka MCP -->
+            <!-- Grupa: Narzędzia zewnętrzne - wtyczka MCP -->
             <div class="tool-group">
               <div class="tg-head">
                 <div class="tg-ico"><svg class="icon"><use href="#i-link"/></svg></div>
                 <div class="tg-meta">
                   <div class="tg-name">Narzędzia zewnętrzne <span class="chip" style="margin-left:6px;">wtyczka: MCP</span></div>
-                  <div class="tg-sub">Serwery MCP (np. Playwright, Jira) — mcp.mcp_list_tools, mcp.mcp_call_tool</div>
+                  <div class="tg-sub">Serwery MCP (np. Playwright, Jira) - mcp.mcp_list_tools, mcp.mcp_call_tool</div>
                 </div>
                 <div class="toggle"></div>
                 <svg class="icon tg-chev"><use href="#i-chevron-r"/></svg>
@@ -684,10 +684,10 @@
               </div>
             </div>
 
-            <div class="hint" style="margin-top:10px;">Lista pochodzi z zainstalowanych wtyczek (WASM) i rdzenia — po instalacji nowej wtyczki jej narzędzia pojawiają się tu automatycznie. Dostęp do danych sprawdzany jest zawsze uprawnieniami osoby uruchamiającej agenta.</div>
+            <div class="hint" style="margin-top:10px;">Lista pochodzi z zainstalowanych wtyczek (WASM) i rdzenia - po instalacji nowej wtyczki jej narzędzia pojawiają się tu automatycznie. Dostęp do danych sprawdzany jest zawsze uprawnieniami osoby uruchamiającej agenta.</div>
           </div>
 
-          <!-- Źródła wiedzy (RAG) — które bazy/kolekcje agent przeszukuje -->
+          <!-- Źródła wiedzy (RAG) - które bazy/kolekcje agent przeszukuje -->
           <div class="win-block">
             <div class="section-card-head" style="margin-bottom:10px;">
               <div class="title"><svg class="icon"><use href="#i-book"/></svg>Źródła wiedzy (RAG) <span class="text-3" style="font-weight:600;">· 2 wybrane</span></div>
@@ -702,7 +702,7 @@
             <div class="hint" style="margin-top:8px;">Bazy projektów widzisz tylko te, w których uruchamiający ma członkostwo; kolekcje pochodzą z wtyczki RAG.</div>
           </div>
 
-          <!-- Umiejętności (skille) — lista z akcjami Dodaj / Edytuj / Usuń -->
+          <!-- Umiejętności (skille) - lista z akcjami Dodaj / Edytuj / Usuń -->
           <div class="win-block">
             <div class="section-card-head" style="margin-bottom:10px;">
               <div class="title"><svg class="icon"><use href="#i-sparkles"/></svg>Umiejętności (skille) <span class="text-3" style="font-weight:600;">· 3</span></div>
@@ -738,7 +738,7 @@
   </div>
 </section>
 
-<!-- ============================================================ A02c — KROK 3: Jak działa ============================================================ -->
+<!-- ============================================================ A02c - KROK 3: Jak działa ============================================================ -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">A02c</span>
@@ -903,7 +903,7 @@
       </main>
     </div>
 
-    <!-- OKNO: Kreator agenta — Krok 3 (Jak działa) -->
+    <!-- OKNO: Kreator agenta - Krok 3 (Jak działa) -->
     <div class="window-backdrop">
       <div class="window wizard">
         <div class="window-head">
@@ -932,7 +932,7 @@
                 <option>alias: szybki</option>
                 <option>alias: jakość</option>
               </select>
-              <div class="hint" style="margin-top:6px;">Model lokalny — bez opłat API.</div>
+              <div class="hint" style="margin-top:6px;">Model lokalny - bez opłat API.</div>
             </div>
           </div>
 
@@ -964,7 +964,7 @@
 
           <div class="banner info" style="margin-bottom:0;">
             <svg class="icon"><use href="#i-zap"/></svg>
-            <div class="b-text">Wynik zobaczysz od razu w playgroundzie — bez zapisywania na stałe.</div>
+            <div class="b-text">Wynik zobaczysz od razu w playgroundzie - bez zapisywania na stałe.</div>
           </div>
         </div>
         <div class="window-foot">

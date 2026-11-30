@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/binary_projection.rs — read projections of Avro/Protobuf/Thrift
+// File: bus/binary_projection.rs - read projections of Avro/Protobuf/Thrift
 //       records (F4 B6)
 // =============================================================================
 // SUM/tentabus/POLITYKI-POL-FORMATY.md, decision 1: a record of a topic whose
@@ -22,7 +22,7 @@
 //
 // Fail closed: a record that is not valid under its writer version, a stamp
 // that names no version of the topic's pattern, a pattern that no longer
-// compiles, a rule that shows a field reaching the message itself — every one of them is a withheld record (`WITHHELD`), never a
+// compiles, a rule that shows a field reaching the message itself - every one of them is a withheld record (`WITHHELD`), never a
 // payload shown as it is.
 // =============================================================================
 
@@ -312,7 +312,7 @@ impl BinaryProjector {
     /// projection under that id remembered, else the one a scan of the
     /// subject's newest versions found (once per registry change and set of
     /// visible fields, whatever ids are asked for). `None` when no version
-    /// derives to that id for THESE visible fields — a rule changed since the
+    /// derives to that id for THESE visible fields - a rule changed since the
     /// record was read answers nothing, so a reader never gets a sub-schema
     /// wider than what its rule shows now.
     pub(crate) fn derived_by_id(

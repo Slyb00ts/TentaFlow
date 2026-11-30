@@ -4,8 +4,8 @@
 //       component attribute that the component checks against an allowlist
 //       is one the component accepts (round-2 "M12-like" sweep). A value
 //       outside the component's Set renders as its neutral default with no
-//       error anywhere — a warning chip that silently reads as info, a
-//       progress bar that loses its tone — so only a scan like this sees it.
+//       error anywhere - a warning chip that silently reads as info, a
+//       progress bar that loses its tone - so only a scan like this sees it.
 //
 //       The allowlists are read from the components' own source, so a
 //       component that changes its Set changes what this test holds the

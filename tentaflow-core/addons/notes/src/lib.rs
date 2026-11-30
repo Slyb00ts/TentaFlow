@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 use tentaflow_addon_sdk::{log, read_string, write_string, ABI_OUTPUT_BUFFER_TOO_SMALL};
 
 // Raw binding: the SDK's typed get_current_user expects a numeric user_id,
-// but the host returns {"id": <string>, ...} — parse the JSON directly.
+// but the host returns {"id": <string>, ...} - parse the JSON directly.
 #[link(wasm_import_module = "tentaflow")]
 extern "C" {
     fn user_get_current(out_ptr: i32, out_cap: i32, out_len_ptr: i32) -> i32;
@@ -123,7 +123,7 @@ pub extern "C" fn on_request(
     let params = request.get("params").cloned().unwrap_or(json!({}));
 
     // UI actions arrive as tool "ui.<panel>.<action>". The per-call user id and
-    // the host-validated panel epoch must be adopted BEFORE the action runs —
+    // the host-validated panel epoch must be adopted BEFORE the action runs -
     // pooled instances may carry another session's statics.
     if let Some(action_id) = tool_name.strip_prefix("ui.main.") {
         ui::set_session_user(request.get("user_id").and_then(|v| v.as_str()));

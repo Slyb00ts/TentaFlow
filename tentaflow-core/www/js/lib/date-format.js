@@ -1,4 +1,4 @@
-// ===== File: lib/date-format.js — the one place a calendar day is shown, typed and named in the UI language =====
+// ===== File: lib/date-format.js - the one place a calendar day is shown, typed and named in the UI language =====
 //
 // The wire and every stored value carry a day as `YYYY-MM-DD`. Screens never
 // print that: they call `formatDay`, and a typed day comes back through

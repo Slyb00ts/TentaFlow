@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/groups.rs — RadioGroup/RadioCardGroup (catalog §5)
+// File: protocol/ui/form/groups.rs - RadioGroup/RadioCardGroup (catalog §5)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -27,7 +27,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x030D — RadioGroup
+// 0x030D - RadioGroup
 // -----------------------------------------------------------------------------
 
 /// Group of Radios with shared state (catalog §5 0x030D).
@@ -84,7 +84,7 @@ impl RadioGroup {
 }
 
 // -----------------------------------------------------------------------------
-// 0x030E — RadioCardGroup
+// 0x030E - RadioCardGroup
 // -----------------------------------------------------------------------------
 
 /// Group of full radio cards with icon/title/description (catalog §5 0x030E).

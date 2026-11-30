@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/dialogs.js — TentaNas dialog helpers: the retype-window preset, the job follow-up, danger rows and path crumbs =====
+// ===== File: modules/tentanas/dialogs.js - TentaNas dialog helpers: the retype-window preset, the job follow-up, danger rows and path crumbs =====
 //
 // The retype-to-confirm window itself lives in lib/retype-dialog.js (shared
 // with TentaBus); this file holds what is TentaNas-specific around it.

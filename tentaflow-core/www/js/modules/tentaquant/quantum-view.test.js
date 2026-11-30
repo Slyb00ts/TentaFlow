@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/tentaquant/quantum-view.test.js
 // Description: The mapping between what the browser simulator returns and what
-// the Studio (Q07) and the notebook state panel (Q06) draw — the gate ⇄ column
+// the Studio (Q07) and the notebook state panel (Q06) draw - the gate ⇄ column
 // mapping of the step slider, the frames of the evolution animation (plan
 // §13.6), the mime bundles and the export names. Pure functions, no wasm.
 // =============================================================================
@@ -214,7 +214,7 @@ test('reduced motion pins the drawn fraction to the gate boundary', () => {
 });
 
 test('reduced motion keeps the pace: a gate still costs a full msPerGate of frames', () => {
-  // A 60 fps frame is a fraction of a gate whatever the motion preference is —
+  // A 60 fps frame is a fraction of a gate whatever the motion preference is -
   // the accessibility setting must calm the evolution, never speed it up.
   let frame = { index: 0, t: 0 };
   let applied = 0;

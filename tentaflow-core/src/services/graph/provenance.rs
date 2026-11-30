@@ -1,10 +1,10 @@
-// ===== File: services/graph/provenance.rs — multi-document provenance sets =====
+// ===== File: services/graph/provenance.rs - multi-document provenance sets =====
 //
 // A graph row is written once per DOCUMENT that names it, but the row itself is
 // SHARED: entity ids are normalized (`ETH Zurich` and `eth zurich` land on
 // `eth_zurich`), so two documents mentioning the same entity write the same
 // `nodes` key. Cozo's only upsert is `:put`, which is last-writer-wins on that
-// key and offers no set-union — a single-valued `provenance.doc_id` therefore
+// key and offers no set-union - a single-valued `provenance.doc_id` therefore
 // remembered ONLY the document that happened to write last, and deleting that
 // document tombstoned a row the other document still relied on.
 //
@@ -12,8 +12,8 @@
 // incoming set into the stored one (`merge`); a per-document delete drops ONE
 // member (`without_doc`) and tombstones only once the set is `Emptied`. The
 // read-modify-write that a `:put` cannot express is performed by `collection.rs`
-// inside the per-collection write lock — the same critical section that already
-// makes the quota check+mutate atomic — so two concurrent ingests of different
+// inside the per-collection write lock - the same critical section that already
+// makes the quota check+mutate atomic - so two concurrent ingests of different
 // documents cannot lose each other's membership.
 //
 // The rest of the provenance object (source_id, path, flow_node_id, or whatever
@@ -23,7 +23,7 @@
 // Rows written before this representation carry a scalar `doc_id`, and a Cozo
 // collection has no migration path, so the readers accept that shape as the
 // one-element set it always meant. A provenance that is absent, `null` or
-// unparsable names NO document and is never swept — deleting on a parse failure
+// unparsable names NO document and is never swept - deleting on a parse failure
 // would make a malformed row match EVERY document.
 
 use serde_json::{Map, Value};
@@ -37,11 +37,11 @@ const LEGACY_DOC_ID_KEY: &str = "doc_id";
 /// Outcome of removing one document from a stored provenance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DocRemoval {
-    /// The row does not belong to that document — leave it alone.
+    /// The row does not belong to that document - leave it alone.
     NotNamed,
     /// Other documents still name the row; store this provenance instead.
     Shrunk(String),
-    /// That was the last document naming the row — tombstone it.
+    /// That was the last document naming the row - tombstone it.
     Emptied,
 }
 
@@ -80,7 +80,7 @@ pub fn doc_ids_of(provenance_json: &str) -> Vec<String> {
 /// provenance. When it is not, the result must be an object able to hold the
 /// set: an incoming non-object is replaced by one, because carrying the incoming
 /// shape instead would drop the membership of documents that still name the row
-/// — the very loss this representation exists to prevent.
+/// - the very loss this representation exists to prevent.
 pub fn merge(stored: Option<&str>, incoming: &str) -> String {
     let mut ids = stored.map(doc_ids_of).unwrap_or_default();
     for id in doc_ids_of(incoming) {

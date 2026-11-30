@@ -13,11 +13,11 @@ use tentaflow_protocol::mesh::RoceInterfaceInfo;
 
 /// Enumeruje wszystkie netdevy posiadajace urzadzenie RoCE/IB (czyli karty
 /// zdolne do RDMA). Na DGX Spark jeden fizyczny port QSFP eksponuje DWA takie
-/// netdevy ("twins") dzielace jeden link PCIe — jeden zwykle ma adres IP, drugi
+/// netdevy ("twins") dzielace jeden link PCIe - jeden zwykle ma adres IP, drugi
 /// jest UP bez adresu. Orkiestrator cluster-create dokonfigurowuje ten drugi.
 ///
 /// Implementacja jest linuxowa (sciezki /sys); na innych platformach zwraca
-/// pusta liste — DGX Spark / serwery RoCE to wylacznie Linux.
+/// pusta liste - DGX Spark / serwery RoCE to wylacznie Linux.
 pub fn enumerate_roce_interfaces() -> Vec<RoceInterfaceInfo> {
     #[cfg(target_os = "linux")]
     {
@@ -51,7 +51,7 @@ fn enumerate_linux() -> Vec<RoceInterfaceInfo> {
             continue;
         };
 
-        // Wszystkie adresy IPv4 karty — interconnect klastra moze byc adresem
+        // Wszystkie adresy IPv4 karty - interconnect klastra moze byc adresem
         // sekundarnym, wiec nie wolno gubic pozostalych (P2-2).
         let addrs = ip_map.get(&netdev).cloned().unwrap_or_default();
         let (ipv4, netmask, ipv4_aliases) = match addrs.split_first() {
@@ -87,7 +87,7 @@ fn enumerate_linux() -> Vec<RoceInterfaceInfo> {
 
 /// Nazwa urzadzenia RoCE/IB powiazanego z netdev, albo None gdy karta nie ma
 /// RDMA. Uwaga: sysfs indeksuje urzadzenia RDMA po ICH nazwie (`rocep1s0f0`),
-/// ktora nie ma nic wspolnego z nazwa netdev — jedyne poprawne przejscie
+/// ktora nie ma nic wspolnego z nazwa netdev - jedyne poprawne przejscie
 /// prowadzi przez `/sys/class/net/<netdev>/device/infiniband/`.
 pub fn rdma_device_for_netdev(netdev: &str) -> Option<String> {
     #[cfg(target_os = "linux")]
@@ -114,7 +114,7 @@ fn read_roce_device(netdev: &str) -> Option<String> {
 
 /// Indeks GID RoCE v2 z adresem IPv4-mapped dla urzadzenia RDMA. NCCL potrzebuje
 /// go w `NCCL_IB_GID_INDEX`, a jego wartosc zalezy od sprzetu i kolejnosci
-/// wpisow w tablicy GID — nie wolno jej zakladac. Szukamy pierwszego wpisu typu
+/// wpisow w tablicy GID - nie wolno jej zakladac. Szukamy pierwszego wpisu typu
 /// "RoCE v2", ktorego GID jest IPv4-mapped (`::ffff:a.b.c.d`).
 #[cfg(target_os = "linux")]
 fn read_rocev2_gid_index(roce_device: &str) -> Option<u32> {
@@ -146,7 +146,7 @@ fn read_link_up(netdev: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Predkosc linku w Mbps. `/sys/.../speed` bywa -1 gdy link down — wtedy 0.
+/// Predkosc linku w Mbps. `/sys/.../speed` bywa -1 gdy link down - wtedy 0.
 #[cfg(target_os = "linux")]
 fn read_speed_mbps(netdev: &str) -> u64 {
     std::fs::read_to_string(format!("/sys/class/net/{}/speed", netdev))
@@ -174,19 +174,19 @@ fn read_pci_slot(netdev: &str) -> String {
 }
 
 /// Klucz grupowania "twins" jednego fizycznego portu QSFP. Najpewniejszy sygnal
-/// to `phys_switch_id` — porty tego samego ASIC ConnectX maja go identyczny, NAWET
+/// to `phys_switch_id` - porty tego samego ASIC ConnectX maja go identyczny, NAWET
 /// gdy netdevy siedza w roznych domenach PCI (przypadek DGX Spark:
 /// `enP2p1s0f0np0` w domenie 2 vs `enp1s0f0np0` w domenie 0). Gdy `phys_switch_id`
 /// pusty (NIC w trybie legacy), fallback to RODZIC sciezki PCI (upstream port),
 /// ktory grupuje funkcje/porty jednej karty, a osobne karty rozdziela. Pusty gdy
-/// brak obu sygnalow — planer wtedy nie laczy takiej karty z zadnym twinem.
+/// brak obu sygnalow - planer wtedy nie laczy takiej karty z zadnym twinem.
 #[cfg(target_os = "linux")]
 fn compute_group_key(netdev: &str, pci_slot: &str) -> String {
     let switch_id = std::fs::read_to_string(format!("/sys/class/net/{}/phys_switch_id", netdev))
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     if !switch_id.is_empty() {
-        // `phys_switch_id` identyfikuje ASIC, nie port — na DGX Spark WSZYSTKIE
+        // `phys_switch_id` identyfikuje ASIC, nie port - na DGX Spark WSZYSTKIE
         // cztery netdevy (dwa porty QSFP x dwie domeny PCI) maja go identyczny.
         // Dopiero `phys_port_name` (p0/p1) rozdziela fizyczne porty, wiec bez
         // niego twins jednego portu zlalyby sie z drugim portem.
@@ -206,7 +206,7 @@ fn compute_group_key(netdev: &str, pci_slot: &str) -> String {
 }
 
 /// Mapuje netdev -> WSZYSTKIE adresy IPv4 (ip, netmask dotted). Karta moze miec
-/// adresy sekundarne — interconnect klastra moze byc jednym z nich, wiec
+/// adresy sekundarne - interconnect klastra moze byc jednym z nich, wiec
 /// zwracamy komplet (P2-2), a nie tylko pierwszy.
 #[cfg(target_os = "linux")]
 fn collect_ipv4_map() -> std::collections::HashMap<String, Vec<(String, String)>> {

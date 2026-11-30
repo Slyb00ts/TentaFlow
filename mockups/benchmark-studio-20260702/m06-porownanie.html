@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Benchmark Studio · Porównanie runów (M6)</title>
+<title>TentaFlow - Benchmark Studio · Porównanie runów (M6)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -90,7 +90,7 @@
 
         <div class="run-select">
           <div class="run-box a">
-            <div class="rb-label">Run A — baza</div>
+            <div class="rb-label">Run A - baza</div>
             <select class="select">
               <option>#9 · 24.06.2026 21:15 · vLLM 0.9.2 (przed update)</option>
               <option>#7 · 18.06.2026 20:02 · vLLM 0.9.2</option>
@@ -100,7 +100,7 @@
           </div>
           <div class="vs">VS</div>
           <div class="run-box b">
-            <div class="rb-label">Run B — porównywany</div>
+            <div class="rb-label">Run B - porównywany</div>
             <select class="select">
               <option>#12 · 01.07.2026 22:40 · vLLM 0.10.0 (po update)</option>
               <option>#9 · 24.06.2026 21:15 · vLLM 0.9.2</option>
@@ -148,13 +148,13 @@
 
           <div class="section-card">
             <div class="section-card-head">
-              <div class="title">Decode t/s — A vs B per wariant testu</div>
+              <div class="title">Decode t/s - A vs B per wariant testu</div>
               <div class="hint">gemma-4-31b · g128 · czerwony słupek = regresja</div>
             </div>
             <div class="chart-legend" style="margin-bottom:10px;">
               <span class="lg"><span class="sw" style="background:var(--accent-1)"></span>Run A (#9, vLLM 0.9.2)</span>
               <span class="lg"><span class="sw" style="background:var(--accent-2)"></span>Run B (#12, vLLM 0.10.0)</span>
-              <span class="lg"><span class="sw" style="background:var(--danger)"></span>Run B — regresja</span>
+              <span class="lg"><span class="sw" style="background:var(--danger)"></span>Run B - regresja</span>
             </div>
             <svg class="chart-svg" style="height:300px;" viewBox="0 0 960 300" preserveAspectRatio="none">
               <g>
@@ -201,7 +201,7 @@
                 <text x="886" y="142" text-anchor="middle" style="fill:var(--danger);font-weight:700;">−18%</text>
               </g>
             </svg>
-            <div class="text-3 text-xs mt-sm">Update silnika poprawia krótki i średni kontekst (+8–9% decode, +15% prefill), ale wyraźnie pogarsza długi kontekst — do wyjaśnienia przed wdrożeniem na produkcję.</div>
+            <div class="text-3 text-xs mt-sm">Update silnika poprawia krótki i średni kontekst (+8–9% decode, +15% prefill), ale wyraźnie pogarsza długi kontekst - do wyjaśnienia przed wdrożeniem na produkcję.</div>
           </div>
         </div>
 

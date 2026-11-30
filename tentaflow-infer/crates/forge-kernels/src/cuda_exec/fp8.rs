@@ -1,4 +1,4 @@
-// ===== File: fp8.rs — the second form of a weight, built for prompt width =====
+// ===== File: fp8.rs - the second form of a weight, built for prompt width =====
 //
 // A quantized weight has one form on disk and the kernels read it directly.
 // That form is the right one for decode, where a single row reads the whole
@@ -7,14 +7,14 @@
 // formats decode their superblocks inside the inner loop, and no amount of
 // tiling makes that free.
 //
-// So a projection that gets multiplied at prompt width acquires a SECOND form —
-// e4m3 bytes with one scale per output row — and keeps both. Which one runs is
+// So a projection that gets multiplied at prompt width acquires a SECOND form -
+// e4m3 bytes with one scale per output row - and keeps both. Which one runs is
 // decided by the width of the step, not by a mode: decode reads the source
 // blocks, a prompt reads the pack.
 //
 // Built on FIRST WIDE USE rather than at load, and that is the point of putting
-// it here. The executor does not know what a weight is FOR — `put_quant` sees
-// rows, columns and a format — so packing at load would mean packing everything,
+// it here. The executor does not know what a weight is FOR - `put_quant` sees
+// rows, columns and a format - so packing at load would mean packing everything,
 // including expert stacks whose prefill goes through address-indexed kernels
 // that have no dense GEMM at all. Waiting until a weight is actually multiplied
 // wide answers the question exactly, with no role table to keep in step.
@@ -30,7 +30,7 @@ use forge_types::{MemKind, QuantKind, Result};
 /// The e4m3 form of one projection.
 ///
 /// One byte per weight and one f32 per row, against roughly half a byte per
-/// weight for Q4_K — so this rather more than doubles what the projection
+/// weight for Q4_K - so this rather more than doubles what the projection
 /// occupies. Held ALONGSIDE the source blocks and not instead of them: decode
 /// is faster on the source, and the logit head at one row would lose accuracy
 /// for nothing.
@@ -69,7 +69,7 @@ impl CudaExec {
         }
         // The weights pool is claimed once at construction, so a model large
         // enough to fill it simply does not get the second form. That is a
-        // slower prompt, not a failure — and recording the refusal means the
+        // slower prompt, not a failure - and recording the refusal means the
         // allocator is asked once rather than once per step.
         let Ok(codes) = self
             .device

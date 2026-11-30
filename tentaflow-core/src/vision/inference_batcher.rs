@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/inference_batcher.rs — cross-camera dynamic-batching front-end
+// File: vision/inference_batcher.rs - cross-camera dynamic-batching front-end
 // =============================================================================
 //
 // A Triton-style dynamic batcher. Every camera's cold-path enrichment submits
@@ -12,7 +12,7 @@
 // drains up to `max_batch` jobs OR until `window` elapses, runs the model's
 // existing batched API ONCE on the whole collected batch, and routes each result
 // back to the exact job that submitted it via that job's private response
-// channel — never by position across cameras. On a batch error every waiter in
+// channel - never by position across cameras. On a batch error every waiter in
 // the batch gets the error; no submitter is ever dropped or left hanging.
 //
 // Scoped to the ort/TensorRT path (`vision-ort`): the session pools
@@ -35,7 +35,7 @@ use super::ocr_plate::PlateOcr;
 use crate::vision::runners::{get_classifier, get_ocr};
 
 /// Max jobs per batched forward. Matches the models' TensorRT dynamic profile
-/// upper bound (1..=16) — a bigger batch would fall out of the profile and force
+/// upper bound (1..=16) - a bigger batch would fall out of the profile and force
 /// a slow rebuild, so this is the natural aggregation cap.
 pub const MAX_BATCH: usize = 16;
 
@@ -88,7 +88,7 @@ where
     /// forward runs on the GPU, worker B collects and launches the next batch, so
     /// consecutive batched forwards PIPELINE across the model's session pool
     /// instead of serializing on a single thread. Only useful when the session
-    /// pool has ≥ `workers` sessions — otherwise the extra workers just queue on
+    /// pool has ≥ `workers` sessions - otherwise the extra workers just queue on
     /// the pool. Result routing is unchanged (per-job channels).
     pub fn with_workers(
         max_batch: usize,
@@ -134,7 +134,7 @@ where
     /// Enqueues every crop FIRST, then blocks collecting all results in order.
     /// Enqueuing before blocking is what lets a single caller's crops (and, when
     /// callers run concurrently, crops from every camera) land in the queue
-    /// together and coalesce into one forward — a submit-one-block-one loop would
+    /// together and coalesce into one forward - a submit-one-block-one loop would
     /// instead flush each crop as its own batch. Result `i` corresponds to crop
     /// `i`; a per-crop error is returned in that slot without affecting the rest.
     pub fn submit_all(&self, crops: &[(Arc<[u8]>, u32, u32)]) -> Vec<Result<R>> {
@@ -169,7 +169,7 @@ where
 
 /// Worker loop: block for the first job, drain up to `max_batch` OR until the
 /// window (measured from the first job) elapses, run `run_batch` ONCE, then route
-/// each result back by index. Jobs are owned locally for the whole run — no lock
+/// each result back by index. Jobs are owned locally for the whole run - no lock
 /// is held across `run_batch`, so a slow forward cannot block submitters or
 /// deadlock. A `run_batch` error (or a length-mismatch contract break) errors
 /// EVERY waiter in the batch; a waiter is never silently dropped.
@@ -229,7 +229,7 @@ fn worker_loop<R>(
 }
 
 /// Process-wide state-classifier batcher, lazily built on first use over the
-/// process classifier singleton. `None` when the classifier failed to load —
+/// process classifier singleton. `None` when the classifier failed to load -
 /// callers then take their per-crop fallback (never lose enrichment).
 pub(crate) async fn state_batcher() -> Option<&'static InferenceBatcher<Vec<String>>> {
     static B: OnceCell<Option<InferenceBatcher<Vec<String>>>> = OnceCell::const_new();
@@ -238,7 +238,7 @@ pub(crate) async fn state_batcher() -> Option<&'static InferenceBatcher<Vec<Stri
         // GPU-resident preprocess (fused resize+normalize on GPU + device tensor,
         // parity-verified, ~5.5x faster than the CPU preprocess). Falls back to the
         // CPU classify_batch on error so a preprocess/CUDA failure never drops a
-        // batch — same runtime-fallback contract as the zero-copy paths.
+        // batch - same runtime-fallback contract as the zero-copy paths.
         let run_batch: Arc<
             dyn Fn(&[(Arc<[u8]>, u32, u32)]) -> Result<Vec<Vec<String>>> + Send + Sync,
         > = Arc::new(move |crops| {
@@ -267,7 +267,7 @@ pub(crate) async fn state_batcher() -> Option<&'static InferenceBatcher<Vec<Stri
 }
 
 /// Process-wide plate-OCR batcher, lazily built on first use over the process
-/// OCR singleton. `None` when the OCR engine failed to load — callers then take
+/// OCR singleton. `None` when the OCR engine failed to load - callers then take
 /// their per-crop fallback.
 pub(crate) async fn plate_batcher() -> Option<&'static InferenceBatcher<(Option<String>, f32)>> {
     static B: OnceCell<Option<InferenceBatcher<(Option<String>, f32)>>> = OnceCell::const_new();
@@ -287,9 +287,9 @@ pub(crate) async fn plate_batcher() -> Option<&'static InferenceBatcher<(Option<
 /// other cameras into ONE cross-placard `read_adr_batch` forward (all rows of
 /// all placards in a single `[total_rows,1,32,128]` tensor), instead of one
 /// small 2-row forward per placard. `R` is the raw `(kemler, un, confidence)`
-/// read (confidence 0..1) — the caller applies the same `snap_adr` catalog snap
+/// read (confidence 0..1) - the caller applies the same `snap_adr` catalog snap
 /// as the per-crop path and keeps the confidence for the vote gate. `None`
-/// when the ADR model is unavailable — callers then take the per-crop executor
+/// when the ADR model is unavailable - callers then take the per-crop executor
 /// path (which keeps the PP-OCRv5 fallback).
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub(crate) async fn adr_batcher() -> Option<&'static InferenceBatcher<Option<(String, String, f32)>>>
@@ -297,7 +297,7 @@ pub(crate) async fn adr_batcher() -> Option<&'static InferenceBatcher<Option<(St
     static B: OnceCell<Option<InferenceBatcher<Option<(String, String, f32)>>>> =
         OnceCell::const_new();
     B.get_or_init(|| async {
-        // `adr_ocr::get` builds the ort/TRT session pool on first call — keep
+        // `adr_ocr::get` builds the ort/TRT session pool on first call - keep
         // that heavy load off the async worker.
         let adr: Arc<crate::vision::adr_ocr::AdrOcr> =
             tokio::task::spawn_blocking(crate::vision::adr_ocr::get)

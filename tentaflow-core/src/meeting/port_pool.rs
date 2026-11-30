@@ -6,7 +6,7 @@
 //       INSERT OR IGNORE zwraca changed=1 przy sukcesie. Zwolnienie kasuje
 //       wszystkie wiersze sesji. Dodatkowo sprawdzamy czy port nie jest zajęty
 //       na systemie poprzez `TcpListener::bind` (TCP) lub `UdpSocket::bind`
-//       (UDP) — chroni przed kolizją z procesem spoza tentaflow.
+//       (UDP) - chroni przed kolizją z procesem spoza tentaflow.
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -16,7 +16,7 @@ use std::net::{TcpListener, UdpSocket};
 use crate::db::{repository, DbPool};
 
 /// Zakresy portów (inclusive start, exclusive end). VNC i noVNC nie mogą
-/// nakładać się — wcześniejsza para 6100-7000 / 6800-7100 współdzieliła
+/// nakładać się - wcześniejsza para 6100-7000 / 6800-7100 współdzieliła
 /// 6800-6999 i pula realnie kurczyła się do ~700 + ~200 zamiast deklarowanego
 /// rozmiaru. Teraz każdy zakres jest wyłączny.
 pub const QUIC_RANGE: (u16, u16) = (7000, 8000);
@@ -43,7 +43,7 @@ pub struct AllocatedPorts {
 }
 
 /// Para portow dla sesji native (QUIC + bridge WS audio). VNC nie jest
-/// potrzebne — bot otwiera Chromium na wyswietlaczu uzytkownika.
+/// potrzebne - bot otwiera Chromium na wyswietlaczu uzytkownika.
 #[derive(Debug, Clone, Copy)]
 pub struct NativeAllocatedPorts {
     pub quic: u16,
@@ -134,7 +134,7 @@ fn reserve_one(
             return Ok(candidate);
         }
     }
-    // Fallback — sekwencyjne skanowanie zakresu, gdyby randomizacja nie trafiła.
+    // Fallback - sekwencyjne skanowanie zakresu, gdyby randomizacja nie trafiła.
     for candidate in start..end {
         if !port_available(candidate, kind_sys) {
             continue;
@@ -144,7 +144,7 @@ fn reserve_one(
         }
     }
     Err(anyhow!(
-        "nie udalo sie zaalokowac portu {} w zakresie {}..{}",
+        "nie udało się zaalokować portu {} w zakresie {}..{}",
         kind_db,
         start,
         end

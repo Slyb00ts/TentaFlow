@@ -1,4 +1,4 @@
-// ===== File: model_profile/olmoe.rs — OLMoE =====
+// ===== File: model_profile/olmoe.rs - OLMoE =====
 use super::{ModelProfile, ProfileEntry};
 
 pub fn entries() -> Vec<ProfileEntry> {

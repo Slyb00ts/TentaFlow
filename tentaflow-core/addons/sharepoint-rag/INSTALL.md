@@ -4,7 +4,7 @@ Instrukcja konfiguracji integracji TentaFlow z SharePoint do przeszukiwania i in
 Wymaga konta administratora w Azure Active Directory (Entra ID) oraz w TentaFlow.
 
 **WAZNE**: Ten addon uzywa osobnej rejestracji aplikacji w Azure AD (nie tej samej co addon Teams).
-Addon uzywa Application permissions z client_credentials flow — nie wymaga logowania uzytkownika.
+Addon uzywa Application permissions z client_credentials flow - nie wymaga logowania uzytkownika.
 
 ---
 
@@ -34,13 +34,13 @@ Po rejestracji na stronie **Overview** znajdziesz:
 1. Przejdz do **Certificates & secrets** → **Client secrets** → **New client secret**
 2. Wpisz opis (np. `TentaFlow SharePoint RAG`) i ustaw wygasniecie (zalecane: 24 miesiace)
 3. Kliknij **Add**
-4. **NATYCHMIAST** skopiuj wartosc sekretu (pole **Value**) — nie bedzie mozna jej pozniej podejrzec
+4. **NATYCHMIAST** skopiuj wartosc sekretu (pole **Value**) - nie bedzie mozna jej pozniej podejrzec
 5. Wpisz ta wartosc w TentaFlow jako sekret `client_secret`
 
-### 1.4 Skonfiguruj uprawnienia API — Sites.Selected
+### 1.4 Skonfiguruj uprawnienia API - Sites.Selected
 
 **WAZNE**: Uzyj `Sites.Selected` zamiast `Sites.Read.All`. Dzieki temu aplikacja ma dostep
-TYLKO do witryn jawnie wskazanych przez administratora — nie do wszystkich witryn w organizacji.
+TYLKO do witryn jawnie wskazanych przez administratora - nie do wszystkich witryn w organizacji.
 
 1. Przejdz do **API permissions** → **Add a permission** → **Microsoft Graph**
 2. Wybierz **Application permissions** (NIE Delegated) i dodaj:
@@ -49,9 +49,9 @@ TYLKO do witryn jawnie wskazanych przez administratora — nie do wszystkich wit
 |-------------|------|
 | `Sites.Selected` | Dostep do wybranych witryn SharePoint |
 
-3. Kliknij **Grant admin consent for [Twoja organizacja]** — wymaga uprawnien Global Admin
+3. Kliknij **Grant admin consent for [Twoja organizacja]** - wymaga uprawnien Global Admin
 
-> **Uwaga**: `Sites.Selected` wymaga dodatkowego kroku — nadania uprawnien per witryna
+> **Uwaga**: `Sites.Selected` wymaga dodatkowego kroku - nadania uprawnien per witryna
 > przez Graph API (sekcja 1.5).
 
 ### 1.5 Nadaj uprawnienia per witryna (obowiazkowe)
@@ -107,9 +107,9 @@ curl -s -X POST \
 Powtorz krok 2 dla kazdej witryny, do ktorej addon ma miec dostep.
 
 Dostepne role:
-- `read` — tylko odczyt (zalecane dla RAG)
-- `write` — odczyt i zapis
-- `owner` — pelny dostep
+- `read` - tylko odczyt (zalecane dla RAG)
+- `write` - odczyt i zapis
+- `owner` - pelny dostep
 
 #### Krok 3: Zweryfikuj uprawnienia
 
@@ -206,7 +206,7 @@ curl -sk -X POST https://localhost:8090/api/addons/sharepoint-rag/tools/sync_ind
 ```
 
 Pierwsza synchronizacja moze trwac dluzej (w zaleznosci od liczby plikow).
-Kolejne synchronizacje sa inkrementalne — pobieraja tylko zmienione pliki.
+Kolejne synchronizacje sa inkrementalne - pobieraja tylko zmienione pliki.
 
 ---
 
@@ -304,9 +304,9 @@ Uzytkownik → TentaFlow Chat → LLM (tool calling) → Addon SharePoint RAG (W
 ```
 
 Addon dziala jako modul WASM w sandboxie TentaFlow:
-- **Application permissions** — nie wymaga logowania uzytkownika, uzywa client_credentials flow
-- **Sites.Selected** — dostep TYLKO do jawnie wskazanych witryn (nie do wszystkich)
-- **Izolacja** — addon nie ma dostepu do systemu plikow ani sieci poza dozwolonymi domenami
-- **Sekrety** — client_id i client_secret sa szyfrowane AES-256-GCM
-- **Indeks** — metadane plikow sa cache'owane w storage addonu
-- **Delta sync** — inkrementalna synchronizacja pobiera tylko zmiany
+- **Application permissions** - nie wymaga logowania uzytkownika, uzywa client_credentials flow
+- **Sites.Selected** - dostep TYLKO do jawnie wskazanych witryn (nie do wszystkich)
+- **Izolacja** - addon nie ma dostepu do systemu plikow ani sieci poza dozwolonymi domenami
+- **Sekrety** - client_id i client_secret sa szyfrowane AES-256-GCM
+- **Indeks** - metadane plikow sa cache'owane w storage addonu
+- **Delta sync** - inkrementalna synchronizacja pobiera tylko zmiany

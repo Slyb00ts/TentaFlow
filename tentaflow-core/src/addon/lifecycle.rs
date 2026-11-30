@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/lifecycle.rs
-// Opis: Cykl zycia addonu — instalacja, deinstalacja, upgrade. Parsowanie
+// Opis: Cykl zycia addonu - instalacja, deinstalacja, upgrade. Parsowanie
 //       manifest.toml, walidacja, rejestracja w DB, zarzadzanie plikami WASM.
 // =============================================================================
 
@@ -17,7 +17,7 @@ use super::{
 use crate::db::DbPool;
 
 // =============================================================================
-// install — instalacja addonu
+// install - instalacja addonu
 // =============================================================================
 
 /// Instaluje addon z podanego katalogu.
@@ -26,7 +26,7 @@ use crate::db::DbPool;
 /// 1. Odczytaj manifest.toml
 /// 2. Waliduj manifest (wymagane pola, poprawnosc)
 /// 3. Odczytaj plik WASM (walidacja istnienia + rozmiar do logowania)
-/// 4. Zarejestruj addon w DB (tabela addons — manifest_json zawiera pelny manifest)
+/// 4. Zarejestruj addon w DB (tabela addons - manifest_json zawiera pelny manifest)
 /// 5. Ustaw domyslne limity zasobow (addon_resource_limits)
 pub fn install(addon_dir: &Path, db: &DbPool) -> Result<AddonManifest> {
     // 1. Odczytaj manifest.toml
@@ -36,10 +36,10 @@ pub fn install(addon_dir: &Path, db: &DbPool) -> Result<AddonManifest> {
     }
 
     let manifest_content = std::fs::read_to_string(&manifest_path)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie odczytac manifest.toml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się odczytać manifest.toml: {e}"))?;
 
     let manifest = parse_manifest_toml(&manifest_content)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie sparsowac manifest.toml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się sparsować manifest.toml: {e}"))?;
 
     // Instalacja 1:1 (bundled/upload): id instancji == package_id, materializujemy
     // pakiet do wersjonowanego store'u. install_instance() reuzywa install_core
@@ -61,7 +61,7 @@ pub fn install(addon_dir: &Path, db: &DbPool) -> Result<AddonManifest> {
 /// Catalog-only upload: materialize an uploaded package into the store + catalog
 /// (+ replicate its bytes as a blob) WITHOUT creating an instance. Re-uploading
 /// the same version overwrites the package files; a new version is added to the
-/// catalog so existing instances see it as an available update — there is no
+/// catalog so existing instances see it as an available update - there is no
 /// "already installed" error because no instance is created. Instances are
 /// created/updated from the catalog (install_instance / update_instance),
 /// exactly like bundled packages. Returns (package_id, version).
@@ -74,18 +74,18 @@ pub fn install_package_to_catalog(addon_dir: &Path, db: &DbPool) -> Result<(Stri
     let manifest = parse_manifest_toml(&manifest_content)?;
     let package_id = manifest.addon_id.clone();
     let package_version = manifest.version.clone();
-    // A BUNDLED package version is owned by the binary — refuse to overwrite its
+    // A BUNDLED package version is owned by the binary - refuse to overwrite its
     // files/source with an upload (which would run uploaded bytes under the
     // bundled version until the next startup reconcile, and could replicate that
     // swap to peers). An update is always a NEW version, so this never blocks a
-    // legitimate update — only a same-version clobber of a bundled package.
+    // legitimate update - only a same-version clobber of a bundled package.
     if let Some(existing) =
         crate::db::repository::get_addon_package(db, &package_id, &package_version)?
     {
         if existing.source == "bundled" {
             bail!(
-                "wersja '{package_version}' pakietu '{package_id}' jest wbudowana — \
-                 nie mozna jej nadpisac uploadem; podbij wersje w manifescie"
+                "wersja '{package_version}' pakietu '{package_id}' jest wbudowana - \
+                 nie można jej nadpisać uploadem; podbij wersję w manifeście"
             );
         }
     }
@@ -115,7 +115,7 @@ pub fn install_instance(
 ) -> Result<String> {
     let name = display_name.trim();
     if name.is_empty() {
-        bail!("nazwa instancji nie moze byc pusta");
+        bail!("nazwa instancji nie może być pusta");
     }
     let pkg = crate::db::repository::get_addon_package(db, package_id, package_version)?
         .ok_or_else(|| {
@@ -124,13 +124,13 @@ pub fn install_instance(
     let pkg_dir = crate::addon::bundled::package_dir(package_id, package_version);
     if !pkg_dir.join("manifest.toml").exists() {
         bail!(
-            "pliki pakietu '{package_id}' v{package_version} nie istnieja w store ({:?})",
+            "pliki pakietu '{package_id}' v{package_version} nie istnieją w store ({:?})",
             pkg_dir
         );
     }
 
     // Native packages have no wasm bundle to mount and no per-instance addon
-    // runtime — they branch into the platform path (row + permission catalog +
+    // runtime - they branch into the platform path (row + permission catalog +
     // defaults seed + native_init hook), skipping everything WASM-specific.
     {
         let pkg_manifest = parse_manifest_toml(&pkg.manifest_json)?;
@@ -150,7 +150,7 @@ pub fn install_instance(
                 .unwrap_or(false);
             if !present {
                 bail!(
-                    "wymagany parametr polaczenia '{}' ({}) jest pusty",
+                    "wymagany parametr połączenia '{}' ({}) jest pusty",
                     param.key,
                     param.label
                 );
@@ -211,7 +211,7 @@ pub fn install_instance(
     Ok(instance_id)
 }
 
-/// True when a package manifest declares `[native] singleton = true` — one
+/// True when a package manifest declares `[native] singleton = true` - one
 /// instance fleet-wide. The install path enforces it and the catalog UI asks
 /// the same question to decide whether a second install is offered at all, so
 /// both must read the flag through here.
@@ -223,7 +223,7 @@ pub fn manifest_is_singleton(package_manifest: &str) -> Result<bool> {
 }
 
 /// Installs an instance of a NATIVE package: the addons row, permission
-/// catalog + defaults seed and the app's `init` hook — no wasm, no fuel, no
+/// catalog + defaults seed and the app's `init` hook - no wasm, no fuel, no
 /// per-addon SQL migrations. The instance manifest is the package manifest
 /// with the [addon] id/name rewritten, exactly like the WASM path.
 fn install_native_instance(
@@ -235,7 +235,7 @@ fn install_native_instance(
 ) -> Result<String> {
     let hooks = crate::addon::native_apps::hooks_for(package_id).ok_or_else(|| {
         anyhow::anyhow!(
-            "pakiet natywny '{package_id}' nie ma zarejestrowanych hookow lifecycle w tym buildzie core"
+            "pakiet natywny '{package_id}' nie ma zarejestrowanych hooków lifecycle w tym buildzie core"
         )
     })?;
 
@@ -243,7 +243,7 @@ fn install_native_instance(
         let existing = crate::db::repository::count_addon_instances(db, package_id)?;
         if existing > 0 {
             bail!(
-                "aplikacja '{package_id}' jest singletonem — instancja juz istnieje ({existing})"
+                "aplikacja '{package_id}' jest singletonem - instancja już istnieje ({existing})"
             );
         }
     }
@@ -256,7 +256,7 @@ fn install_native_instance(
         .into_iter()
         .any(|(_, _, existing)| existing.trim().to_lowercase() == wanted);
     if taken {
-        bail!("instancja o nazwie '{display_name}' juz istnieje");
+        bail!("instancja o nazwie '{display_name}' już istnieje");
     }
 
     let instance_id = unique_instance_id(db, package_id)?;
@@ -288,7 +288,7 @@ fn install_native_instance(
             .unwrap_or(false);
         if existing {
             conn.execute("ROLLBACK", [])?;
-            bail!("instancja '{}' juz istnieje", manifest.addon_id);
+            bail!("instancja '{}' już istnieje", manifest.addon_id);
         }
         insert_addon_row(
             &conn,
@@ -308,11 +308,11 @@ fn install_native_instance(
     sync_manifest_metadata(db, &manifest)?;
     seed_permission_defaults(db, &manifest)?;
 
-    // Install is GLOBAL (the row replicates fleet-wide) — an unsupported local
+    // Install is GLOBAL (the row replicates fleet-wide) - an unsupported local
     // platform skips only the LOCAL init; supported nodes init via reconcile.
     if let Some(refusal) = crate::addon::native_apps::local_platform_refusal(package_id) {
         info!(
-            "Native app '{}': platforma {} niewspierana — lokalny init pominiety",
+            "Native app '{}': platforma {} niewspierana - lokalny init pominiety",
             manifest.addon_id,
             std::env::consts::OS
         );
@@ -440,7 +440,7 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     let org_id = crate::services::org::DEFAULT_ORG_ID;
     // Native apps run their teardown hook FIRST: the plan goes to the log
     // (audit of what is removed vs kept), then the hook cleans app state
-    // living OUTSIDE the data dir. A hook failure aborts the uninstall — no
+    // living OUTSIDE the data dir. A hook failure aborts the uninstall - no
     // half-torn state.
     if let Some(row) = crate::db::repository::get_addon(db, addon_id)? {
         let manifest = parse_manifest_toml(&row.manifest_json)?;
@@ -474,7 +474,7 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     // wspoldzielonego store'u pakietow.
     crate::addon::native_apps::teardown_status::phase(addon_id, "data_dir");
     crate::addon::storage_sql::close_addon_db(org_id, addon_id);
-    // B2 (RAG): jawny cleanup grafu PRZED `remove_dir_all(addon_data_dir)` —
+    // B2 (RAG): jawny cleanup grafu PRZED `remove_dir_all(addon_data_dir)` -
     // zamyka backendy sled, kasuje wiersze `addon_graph_collections` i pliki
     // `.cozo` tej instancji, kluczowane `(org_id, addon_id)`. Inwariant izolacji:
     // kasuje WYŁĄCZNIE graf tej instancji, nie rusza grafu innej instancji tego
@@ -497,7 +497,7 @@ fn uninstall_instance_steps(addon_id: &str, db: &DbPool) -> Result<()> {
     if let Ok(dir) = crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id) {
         if dir.exists() {
             std::fs::remove_dir_all(&dir).map_err(|e| {
-                anyhow::anyhow!("nie udalo sie usunac danych instancji {:?}: {e}", dir)
+                anyhow::anyhow!("nie udało się usunąć danych instancji {:?}: {e}", dir)
             })?;
         }
     }
@@ -516,7 +516,7 @@ fn unique_instance_id(db: &DbPool, package_id: &str) -> Result<String> {
             return Ok(candidate);
         }
     }
-    bail!("nie udalo sie wygenerowac unikalnego id instancji dla '{package_id}'")
+    bail!("nie udało się wygenerować unikalnego id instancji dla '{package_id}'")
 }
 
 /// One declared `[[robot.connection_param]]` entry, parsed from the package
@@ -582,7 +582,7 @@ pub fn parse_connection_params(manifest_toml: &str) -> Result<Vec<DeclaredConnec
 
 /// Checks a config value about to be saved for a declared connection param:
 /// a `type = "host"` param feeds a network rule host, so it must be a bare
-/// IP/hostname — the same gate install applies. Other keys pass through.
+/// IP/hostname - the same gate install applies. Other keys pass through.
 pub fn validate_connection_param_value(manifest_toml: &str, key: &str, value: &str) -> Result<()> {
     let is_host = parse_connection_params(manifest_toml)?
         .iter()
@@ -626,7 +626,7 @@ pub fn parse_cloud_account_provider(manifest_toml: &str) -> Option<String> {
 }
 
 /// Substitutes `${key}` placeholders in `input` using `config`. Every `${...}`
-/// must resolve — an unresolved placeholder bails so no half-resolved host
+/// must resolve - an unresolved placeholder bails so no half-resolved host
 /// (e.g. a literal `${ip}`) is ever persisted. When `validate_host` is set, each
 /// substituted value is checked as a clean host token (see `validate_host_token`)
 /// BEFORE it lands in the output, so an operator-supplied connection-param can
@@ -643,11 +643,11 @@ fn substitute_placeholders(
         let after = &rest[start + 2..];
         let end = after
             .find('}')
-            .ok_or_else(|| anyhow::anyhow!("niezamkniety placeholder ${{ w manifescie"))?;
+            .ok_or_else(|| anyhow::anyhow!("niezamknięty placeholder ${{ w manifeście"))?;
         let key = &after[..end];
         let value = config.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
         let value =
-            value.ok_or_else(|| anyhow::anyhow!("brak wartosci dla placeholdera '${{{key}}}'"))?;
+            value.ok_or_else(|| anyhow::anyhow!("brak wartości dla placeholdera '${{{key}}}'"))?;
         if validate_host {
             validate_host_token(key, value)?;
         }
@@ -660,7 +660,7 @@ fn substitute_placeholders(
 
 /// Validates that a connection-param `value` substituted into a network_rule
 /// `host` is a clean host token: a bare IP literal (IPv4/IPv6) or a DNS
-/// hostname. This is the security gate for operator-supplied robot addresses —
+/// hostname. This is the security gate for operator-supplied robot addresses -
 /// the substituted host later becomes an admin-approvable exact host and is used
 /// to build `http://{host}:{port}/...`, so anything carrying a scheme, port,
 /// path, userinfo, whitespace or control characters must be rejected here.
@@ -669,7 +669,7 @@ fn validate_host_token(key: &str, value: &str) -> Result<()> {
         anyhow::anyhow!("connection-param '{key}' nie jest poprawnym hostem: {reason}")
     };
     if value.is_empty() {
-        return Err(reject("pusta wartosc"));
+        return Err(reject("pusta wartość"));
     }
     if value.contains("://") {
         return Err(reject("zawiera schemat URL"));
@@ -688,14 +688,14 @@ fn validate_host_token(key: &str, value: &str) -> Result<()> {
     if value.parse::<std::net::IpAddr>().is_ok() {
         return Ok(());
     }
-    // Beyond an IP literal, ':' can only mean an attached port — reject it.
+    // Beyond an IP literal, ':' can only mean an attached port - reject it.
     if value.contains(':') {
         return Err(reject("niedozwolony znak ':'"));
     }
     if is_valid_dns_hostname(value) {
         return Ok(());
     }
-    Err(reject("nie jest adresem IP ani nazwa DNS"))
+    Err(reject("nie jest adresem IP ani nazwą DNS"))
 }
 
 /// True when `host` is a syntactically valid DNS hostname: 1+ dot-separated
@@ -765,7 +765,7 @@ pub(crate) fn rewrite_manifest_for_instance(
 /// plikami (manifest.toml + wasm + migrations); `manifest`/`manifest_content`
 /// niosa tozsamosc docelowa (`manifest.addon_id` == id instancji, wiec storage,
 /// permissions, flow bloki i sync sa scope'owane po nim). `package_id`/
-/// `package_version` wskazuja wersjonowany pakiet w store'ie — uzywane do
+/// `package_version` wskazuja wersjonowany pakiet w store'ie - uzywane do
 /// resolucji wasm/migracji oraz kolumn `addons.package_*`. `materialize=true`
 /// kopiuje pliki zrodlowe do store'u i katalogizuje wersje (bundled/upload);
 /// instancja z istniejacego pakietu wola z false.
@@ -790,7 +790,7 @@ fn install_core(
         bail!("Addon '{}': {}", manifest.addon_id, e);
     }
 
-    // 2b. F1c P2 — verify Ed25519 signatures of [[ui_component]] bundles
+    // 2b. F1c P2 - verify Ed25519 signatures of [[ui_component]] bundles
     // against [publisher] key in the trust store. Failure aborts install
     // before any DB row is written. The manifest validator already rejected
     // "ui_components without publisher" combinations, so an Some(publisher)
@@ -866,7 +866,7 @@ fn install_core(
     // 3. Odczytaj plik WASM
     let wasm_path = addon_dir.join(&manifest.wasm_file);
 
-    // CR-010: Ochrona przed path traversal — sprawdz czy sciezka nie wychodzi poza katalog addonu
+    // CR-010: Ochrona przed path traversal - sprawdz czy sciezka nie wychodzi poza katalog addonu
     if let Ok(canonical) = wasm_path.canonicalize() {
         if let Ok(base) = addon_dir.canonicalize() {
             if !canonical.starts_with(&base) {
@@ -883,15 +883,15 @@ fn install_core(
     }
 
     let wasm_bytes = std::fs::read(&wasm_path)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie odczytac pliku WASM: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się odczytać pliku WASM: {e}"))?;
 
-    // F1c P5 — compile every declared [[flow_template]] before touching the
+    // F1c P5 - compile every declared [[flow_template]] before touching the
     // DB. A flow.json that fails schema, edge, or cycle validation aborts
     // install with a precise diagnostic rather than landing a half-installed
     // addon whose templates silently no-op at runtime. Registry insertion
     // happens after the DB COMMIT so a later failure does not leave a flow
     // visible to invokers for an addon that is not actually installed.
-    // Fail-fast validation before any DB write — materialize recompiles+registers.
+    // Fail-fast validation before any DB write - materialize recompiles+registers.
     let _ = compile_flow_templates(&manifest, addon_dir)?;
 
     let wasm_size = wasm_bytes.len() as i64;
@@ -912,13 +912,13 @@ fn install_core(
         };
         if needs_copy {
             // Katalog wersji jest immutable (jedna wersja = jeden niezmienny
-            // zestaw plikow), wiec czyscimy go przed kopiowaniem — inaczej
+            // zestaw plikow), wiec czyscimy go przed kopiowaniem - inaczej
             // re-upload tej samej wersji albo nieudany wczesniejszy install
             // zostawilby nieaktualne pliki (np. usuniete migracje SQL).
             let _ = std::fs::remove_dir_all(&package_dir);
             copy_package_into_store(addon_dir, &package_dir)?;
         }
-        // Katalogizacja wersji jest niezalezna od kopiowania — robimy ja zawsze
+        // Katalogizacja wersji jest niezalezna od kopiowania - robimy ja zawsze
         // przy materialize, tez gdy pliki juz byly w store'ie.
         crate::db::repository::upsert_addon_package(
             db,
@@ -940,14 +940,14 @@ fn install_core(
     }
 
     // Catalog-only mode (uploaded package): the package template + its bytes are
-    // now in the store/catalog/blob outbox — stop here without creating a 1:1
+    // now in the store/catalog/blob outbox - stop here without creating a 1:1
     // instance. Instances are created explicitly from the catalog
     // (install_instance), exactly like bundled packages.
     if !create_instance {
         return Ok(manifest);
     }
 
-    // Hash katalogowy wersji, z ktorej instalujemy instancje — zapisany na
+    // Hash katalogowy wersji, z ktorej instalujemy instancje - zapisany na
     // instancji, zeby detekcja aktualizacji reagowala na zmiane TRESCI pakietu
     // (manifest/wasm/migracje) nawet bez podbicia numeru wersji. Pobierane przed
     // zajeciem locka, zeby nie zagniezdzac blokady DB.
@@ -975,7 +975,7 @@ fn install_core(
     if existing {
         conn.execute("ROLLBACK", [])?;
         bail!(
-            "Addon '{}' jest juz zainstalowany. Podbij wersje w manifescie i zaktualizuj instancje zamiast install()",
+            "Addon '{}' jest już zainstalowany. Podbij wersję w manifeście i zaktualizuj instancję zamiast install()",
             manifest.addon_id
         );
     }
@@ -983,10 +983,10 @@ fn install_core(
     // Odczytaj SKILL.md z katalogu addonu (jesli istnieje)
     let skill_md = std::fs::read_to_string(addon_dir.join("SKILL.md")).ok();
 
-    // 5. Tabela addons — schemat z migracji 14 + 25 + 26 + 43 + 44
+    // 5. Tabela addons - schemat z migracji 14 + 25 + 26 + 43 + 44
     // (skill_md, keywords_json, category, disambiguation_json, icon, runtime,
     //  wasm_size_bytes, license, show_in_catalog)
-    // Faza 0: instancja 1:1 z pakietem — package_id == addon_id,
+    // Faza 0: instancja 1:1 z pakietem - package_id == addon_id,
     // package_version == manifest.version. Faza 1 wprowadzi syntetyczne id
     // instancji rozne od package_id (install_instance).
     insert_addon_row(
@@ -1007,7 +1007,7 @@ fn install_core(
     drop(conn);
 
     // Derived state (resource limits, network rules, manifest metadata, per-addon
-    // SQL migrations, compiled flows) — idempotent, shared with the mesh-sync
+    // SQL migrations, compiled flows) - idempotent, shared with the mesh-sync
     // reconcile path. Runs after COMMIT so a fallible step never leaves the
     // `addons` row half-materialized in the same tx. The pre-tx flow compile
     // above already fail-fast-validated the templates before any DB write.
@@ -1028,7 +1028,7 @@ fn install_core(
 }
 
 /// Inserts the instance row into `addons`. Shared by the WASM install path
-/// (install_core) and the native app path — the row shape is identical, only
+/// (install_core) and the native app path - the row shape is identical, only
 /// wasm_size differs (0 for native, the code lives in the core binary).
 #[allow(clippy::too_many_arguments)]
 fn insert_addon_row(
@@ -1078,14 +1078,14 @@ fn insert_addon_row(
             manifest.visibility.as_ref().map(|v| v.admin_only).unwrap_or(false) as i64,
         ],
     )
-    .map_err(|e| anyhow::anyhow!("Nie udalo sie zarejestrowac addonu w DB: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("Nie udało się zarejestrować addonu w DB: {e}"))?;
     Ok(())
 }
 
 /// Seeds `addon_permission_defaults` from the manifest's `default = "allow"`
 /// declarations. Per-row `DO NOTHING` with NO sync capture (see
 /// `repository::seed_permission_default`), so it is safe to run at install AND
-/// on every sync reconcile: an admin's edit — local or synced in — is never
+/// on every sync reconcile: an admin's edit - local or synced in - is never
 /// overwritten. Deny needs no row: the PermissionChecker hierarchy already
 /// ends in deny.
 pub(crate) fn seed_permission_defaults(db: &DbPool, manifest: &AddonManifest) -> Result<()> {
@@ -1134,7 +1134,7 @@ fn upsert_addon_resource_limits(
     Ok(())
 }
 
-/// Upsert declared network rules (each starts `approved=0` — a manifest
+/// Upsert declared network rules (each starts `approved=0` - a manifest
 /// declaration is not admin consent). Idempotent. Shared by install + reconcile.
 fn upsert_addon_network_rules(conn: &rusqlite::Connection, manifest: &AddonManifest) -> Result<()> {
     for rule in &manifest.network_rules {
@@ -1161,7 +1161,7 @@ fn upsert_addon_network_rules(conn: &rusqlite::Connection, manifest: &AddonManif
 /// Materialize an installed addon's LOCAL derived state from its package files:
 /// resource limits, network rules, manifest metadata (permission catalog, oauth
 /// providers, visibility), per-instance SQL migrations, and compiled flows. The
-/// `addons` row must already exist. Idempotent — used by `install_core` AND by
+/// `addons` row must already exist. Idempotent - used by `install_core` AND by
 /// the mesh-sync reconcile path (a replicated instance row rebuilds its derived
 /// state locally from the package it already has in the store).
 pub(crate) fn materialize_addon_derived_state(
@@ -1183,13 +1183,13 @@ pub(crate) fn materialize_addon_derived_state(
     for flow in compiled_flows {
         registry.register(&manifest.addon_id, flow);
     }
-    // RAG E2.0 — rejestruj `[[engine_flow]]` jako published modele flow_engine
+    // RAG E2.0 - rejestruj `[[engine_flow]]` jako published modele flow_engine
     // (unikalna-per-instancję nazwa + wiązanie modelu). Idempotentne: re-install
     // / upgrade / mesh reconcile odtwarzają flow ze świeżego JSON.
     register_engine_flows(db, manifest, package_dir)?;
     materialize_addon_skill(db, manifest, package_dir);
     // B2 (RAG): unieważnij cache otwartych backendów grafowych tego addona po
-    // re-materializacji (upgrade) — następny `graph_*` odbuduje backend ze
+    // re-materializacji (upgrade) - następny `graph_*` odbuduje backend ze
     // świeżego wpisu. NIE kasuje danych na dysku, tylko uchwyty (DashMap).
     #[cfg(feature = "graph")]
     crate::services::graph_manager(db).invalidate_addon(&manifest.addon_id);
@@ -1206,7 +1206,7 @@ pub(crate) fn materialize_addon_derived_state(
 ///
 /// IDEMPOTENTNE i nieniszczace bindowan admina: `create_or_reactivate_model_alias_within_tx`
 /// dla istniejacego aliasu tylko reaktywuje wiersz i NIE nadpisuje jego
-/// `target_model` — re-install / upgrade / mesh reconcile zachowuja model
+/// `target_model` - re-install / upgrade / mesh reconcile zachowuja model
 /// podpiety recznie przez admina. Cala petla idzie w jednej transakcji: bledny
 /// alias rolluje sie razem z wpisami owner/audit (audit nie ma FK na alias).
 pub(crate) fn materialize_addon_aliases(db: &DbPool, manifest: &AddonManifest) -> Result<()> {
@@ -1256,7 +1256,7 @@ pub(crate) fn materialize_addon_aliases(db: &DbPool, manifest: &AddonManifest) -
         })?;
 
         // Gated alias zostaje zaparkowany (is_active=0) az policy engine / admin
-        // go aktywuje — router nigdy nie widzi aktywnego gated aliasu.
+        // go aktywuje - router nigdy nie widzi aktywnego gated aliasu.
         if alias_spec.gate.is_some() {
             set_model_alias_active_audited_within_tx(
                 &tx,
@@ -1400,7 +1400,7 @@ pub(crate) fn parse_skill_frontmatter(raw: &str) -> SkillFrontmatter {
 
 /// Derives a registry-valid fallback skill name from an addon id. Addon ids
 /// allow uppercase, '.', '_' and Unicode alphanumerics (`validate_manifest`),
-/// but skill names are strict ASCII kebab-case — lowercase the ASCII
+/// but skill names are strict ASCII kebab-case - lowercase the ASCII
 /// alphanumerics, fold every other run into a single hyphen, cut at the limit.
 fn fallback_skill_name(addon_id: &str) -> String {
     let mut name = String::with_capacity(addon_id.len());
@@ -1437,7 +1437,7 @@ pub(crate) fn materialize_addon_skill(db: &DbPool, manifest: &AddonManifest, pac
         match delete_addon_skills(db, addon_id) {
             Ok(0) => {}
             Ok(removed) => info!(
-                "Addon '{addon_id}': removed {removed} materialized skill(s) — package has no SKILL.md"
+                "Addon '{addon_id}': removed {removed} materialized skill(s) - package has no SKILL.md"
             ),
             Err(e) => warn!("Addon '{addon_id}': failed to remove materialized skill: {e}"),
         }
@@ -1450,7 +1450,7 @@ pub(crate) fn materialize_addon_skill(db: &DbPool, manifest: &AddonManifest, pac
         Some(n) if is_kebab_case(n) && n.chars().count() <= SKILL_NAME_MAX_CHARS => n.to_string(),
         Some(other) => {
             warn!(
-                "Addon '{addon_id}': SKILL.md frontmatter name '{other}' is not valid kebab-case — deriving from the addon id"
+                "Addon '{addon_id}': SKILL.md frontmatter name '{other}' is not valid kebab-case - deriving from the addon id"
             );
             fallback_skill_name(addon_id)
         }
@@ -1462,7 +1462,7 @@ pub(crate) fn materialize_addon_skill(db: &DbPool, manifest: &AddonManifest, pac
         _ if !manifest_description.is_empty() => manifest_description,
         _ => manifest.display_name.clone(),
     };
-    // Admin-editable fields (status, tags — only edits the upsert handler allows
+    // Admin-editable fields (status, tags - only edits the upsert handler allows
     // on addon skills) survive package updates and mesh reconciles; frontmatter
     // tags only seed the first materialization.
     let existing = get_skill(db, &skill_id).ok().flatten();
@@ -1475,7 +1475,7 @@ pub(crate) fn materialize_addon_skill(db: &DbPool, manifest: &AddonManifest, pac
     };
     let category = manifest.category.as_deref().filter(|c| !c.is_empty());
     // Reconcile runs on every addon event on every node, and each upsert records
-    // a sync capture — a no-op write would re-emit the row mesh-wide (op
+    // a sync capture - a no-op write would re-emit the row mesh-wide (op
     // amplification) and widen the LWW race against concurrent admin edits.
     if let Some(row) = &existing {
         let unchanged = row.source == "addon"
@@ -1557,7 +1557,7 @@ fn capture_addon_package_blob(
             std::fs::read(&tmp).map_err(|e| anyhow::anyhow!("read package archive: {e}"))?;
         if bytes.len() as u64 > MAX_SYNCED_PACKAGE_BYTES {
             bail!(
-                "pakiet '{package_id}' v{version} za duzy do synca ({} B > {} B)",
+                "pakiet '{package_id}' v{version} za duży do synca ({} B > {} B)",
                 bytes.len(),
                 MAX_SYNCED_PACKAGE_BYTES
             );
@@ -1641,7 +1641,7 @@ pub(crate) fn materialize_synced_addon_package(
         let manifest_toml = std::fs::read_to_string(staging.join("manifest.toml"))
             .map_err(|e| anyhow::anyhow!("read synced manifest.toml: {e}"))?;
         let manifest = parse_manifest_toml(&manifest_toml)?;
-        // The blob id is untrusted metadata — the extracted manifest is the
+        // The blob id is untrusted metadata - the extracted manifest is the
         // truth. Refuse a mismatch (e.g. blob 'a:1' carrying manifest for 'b:2').
         if manifest.addon_id != package_id || manifest.version != version {
             bail!(
@@ -1684,9 +1684,9 @@ pub(crate) fn materialize_synced_addon_package(
 /// istniejace pliki, zeby ponowny install tej samej wersji byl spójny.
 fn copy_package_into_store(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc katalogu pakietu {:?}: {e}", dst))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć katalogu pakietu {:?}: {e}", dst))?;
     for entry in std::fs::read_dir(src)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie odczytac katalogu addonu {:?}: {e}", src))?
+        .map_err(|e| anyhow::anyhow!("Nie udało się odczytać katalogu addonu {:?}: {e}", src))?
     {
         let entry = entry?;
         let from = entry.path();
@@ -1695,7 +1695,7 @@ fn copy_package_into_store(src: &Path, dst: &Path) -> Result<()> {
             copy_package_into_store(&from, &to)?;
         } else {
             std::fs::copy(&from, &to).map_err(|e| {
-                anyhow::anyhow!("Nie udalo sie skopiowac {:?} -> {:?}: {e}", from, to)
+                anyhow::anyhow!("Nie udało się skopiować {:?} -> {:?}: {e}", from, to)
             })?;
         }
     }
@@ -1717,12 +1717,12 @@ fn apply_addon_sql_migrations(
     if storage.encryption == "at-rest" {
         // F1a: deklaracja akceptowana, ale SQLCipher integracja przyjdzie w F8.
         tracing::warn!(
-            "addon '{}': [storage].encryption='at-rest' — F1a nie wymusza szyfrowania (planowane F8 SQLCipher)",
+            "addon '{}': [storage].encryption='at-rest' - F1a nie wymusza szyfrowania (planowane F8 SQLCipher)",
             manifest.addon_id
         );
     }
 
-    // F2 P1.b — install runs under `org-default` during P1.b. Per-tenant
+    // F2 P1.b - install runs under `org-default` during P1.b. Per-tenant
     // install (lifecycle::install_for_org) lands in P1.c together with the
     // CLI surface; until then every install is owned by `org-default`,
     // matching the v32 backfill for `addons.org_id`.
@@ -1743,10 +1743,10 @@ fn apply_addon_sql_migrations(
             Ok(())
         }
         Err(e) => {
-            // Rollback rejestracji addonu — usuwamy go z DB i zamykamy pool,
+            // Rollback rejestracji addonu - usuwamy go z DB i zamykamy pool,
             // zeby kolejny install_addon nie trafil na "addon juz istnieje".
             tracing::error!(
-                "addon '{}': migracje SQL FAILED ({}) — rollback install",
+                "addon '{}': migracje SQL FAILED ({}) - rollback install",
                 manifest.addon_id,
                 e.as_i32()
             );
@@ -1754,7 +1754,7 @@ fn apply_addon_sql_migrations(
             // Usun z DB (best-effort, install i tak juz failuje).
             let _ = uninstall(&manifest.addon_id, db);
             bail!(
-                "addon '{}': blad migracji SQL (kod {})",
+                "addon '{}': błąd migracji SQL (kod {})",
                 manifest.addon_id,
                 e.as_i32()
             );
@@ -1773,7 +1773,7 @@ fn apply_addon_sql_migrations(
 pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) -> Result<()> {
     use crate::db::repository;
 
-    // 1. Permission catalog — zrodlem prawdy sa declared_permissions
+    // 1. Permission catalog - zrodlem prawdy sa declared_permissions
     let addon_id = &manifest.addon_id;
     let mut keep_ids: Vec<String> = Vec::with_capacity(manifest.declared_permissions.len());
     for (idx, perm) in manifest.declared_permissions.iter().enumerate() {
@@ -1805,7 +1805,7 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
     // no addon declares it in `[[permission]]`. Without a catalog row the admin
     // matrix (which renders catalog entries only) has nothing to click, so the
     // grant is unreachable and the tools stay invisible to every non-admin. The
-    // entry is catalogued, never granted — deny-by-default is unchanged.
+    // entry is catalogued, never granted - deny-by-default is unchanged.
     if !manifest.tools.is_empty()
         && !manifest
             .declared_permissions
@@ -1815,10 +1815,10 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
         let entry = repository::DbAddonPermissionCatalogEntry {
             addon_id: addon_id.clone(),
             permission_id: crate::addon::permissions::LLM_PERMISSION_ID.to_string(),
-            display_name: "Udostepnij narzedzia addonu agentom AI".to_string(),
+            display_name: "Udostępnij narzędzia addonu agentom AI".to_string(),
             description: format!(
-                "Pozwala agentom i modelom wywolywac narzedzia tego addonu ({}). \
-                 Bez tej zgody narzedzia nie pojawiaja sie w katalogu agenta.",
+                "Pozwala agentom i modelom wywoływać narzędzia tego addonu ({}). \
+                 Bez tej zgody narzędzia nie pojawiają się w katalogu agenta.",
                 manifest
                     .tools
                     .iter()
@@ -1837,7 +1837,7 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
     // removes it.
     repository::delete_permission_catalog_missing(db, addon_id, &keep_ids)?;
 
-    // 2. OAuth providers — upsert deklaracji
+    // 2. OAuth providers - upsert deklaracji
     for prov in &manifest.oauth_provider {
         if prov.id.is_empty() {
             continue;
@@ -1859,7 +1859,7 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
     // 3. Widocznosc: domyslne grupy. Seed (DO NOTHING, bez sync capture)
     // zamiast upsertu: ta funkcja biegnie tez przy KAZDYM sync reconcile,
     // wiec upsert visible=1 cofalby adminowe ukrycie floty (LWW). Manifestowy
-    // admin_only aplikuje sie wylacznie przy instalacji (insert_addon_row) —
+    // admin_only aplikuje sie wylacznie przy instalacji (insert_addon_row) -
     // z tego samego powodu.
     if let Some(v) = &manifest.visibility {
         for group_name in &v.default_groups {
@@ -1873,21 +1873,21 @@ pub fn sync_manifest_metadata(db: &crate::db::DbPool, manifest: &AddonManifest) 
 }
 
 // =============================================================================
-// uninstall — deinstalacja addonu
+// uninstall - deinstalacja addonu
 // =============================================================================
 
-/// Odinstalowuje addon — usuwa z DB i czysci storage.
+/// Odinstalowuje addon - usuwa z DB i czysci storage.
 ///
 /// Kroki:
 /// 1. Sprawdz czy addon istnieje
 /// 2. Usun z tabel powiazanych (addon_permissions, addon_secrets, addon_resource_limits, addon_config)
 /// 3. Usun z addons
 pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
-    // RAG E2.0 — usuń published modele flow_engine tej instancji (wiersze `flows`
+    // RAG E2.0 - usuń published modele flow_engine tej instancji (wiersze `flows`
     // + wiązania) ZANIM skasujemy wiersz addona. Manifest instancji niesie listę
     // `[[engine_flow]]`; czytamy go ze stored `addons.manifest_json`. Inwariant
     // izolacji: nazwy są `{addon_id}:{id}`, więc kasujemy wyłącznie flow tej
-    // instancji. Best-effort — błąd parsowania manifestu nie blokuje uninstall.
+    // instancji. Best-effort - błąd parsowania manifestu nie blokuje uninstall.
     if let Ok(Some(addon)) = crate::db::repository::get_addon(db, addon_id) {
         if let Ok(manifest) = parse_manifest_toml(&addon.manifest_json) {
             unregister_engine_flows(db, &manifest);
@@ -1899,7 +1899,7 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
     // lock), więc trzymanie tu `db.write()` zakleszczyłoby się na własnym RwLocku.
     // Cleanup robi close-handle → pliki → wiersz (files-before-row, jak
     // `seal_key_for_delete`), więc wiersze `addon_graph_collections` znikają tą
-    // ścieżką, NIE generycznym DELETE w transakcji poniżej — inaczej zostałyby
+    // ścieżką, NIE generycznym DELETE w transakcji poniżej - inaczej zostałyby
     // osierocone pliki `.cozo` bez wierszy rejestru. Błąd propagujemy (nie
     // połykamy), spójnie z `uninstall_instance`.
     #[cfg(feature = "graph")]
@@ -1930,7 +1930,7 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
 
     // Usun w kolejnosci (foreign keys CASCADE powinno to zalatwic,
     // ale robimy explicite dla pewnosci)
-    // VULN-039: Dodano addon_storage — pełne czyszczenie danych przy deinstalacji
+    // VULN-039: Dodano addon_storage - pełne czyszczenie danych przy deinstalacji
     let tables = [
         "addon_storage",
         "addon_permissions",
@@ -1951,7 +1951,7 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
             &format!("DELETE FROM {} WHERE addon_id = ?1", table),
             rusqlite::params![addon_id],
         )
-        .ok(); // Ignoruj bledy — tabela moze nie istniec jeszcze
+        .ok(); // Ignoruj bledy - tabela moze nie istniec jeszcze
     }
 
     // Glowna tabela addons
@@ -1959,7 +1959,7 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
         "DELETE FROM addons WHERE addon_id = ?1",
         rusqlite::params![addon_id],
     )
-    .map_err(|e| anyhow::anyhow!("Nie udalo sie usunac addonu z DB: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("Nie udało się usunąć addonu z DB: {e}"))?;
 
     conn.execute("COMMIT", [])?;
     drop(conn);
@@ -1972,12 +1972,12 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
     }
 
     // F1a §6.5 M1.W4: zamknij per-addon SQLite pool. Plik data.db pozostaje
-    // na dysku (user moze chciec backup) — czyszczenie tylko manualne.
-    // F2 P1.b — uninstall is single-tenant in P1.b (org-default). Per-org
+    // na dysku (user moze chciec backup) - czyszczenie tylko manualne.
+    // F2 P1.b - uninstall is single-tenant in P1.b (org-default). Per-org
     // uninstall lands with the CLI in P1.c.
     crate::addon::storage_sql::close_addon_db(crate::services::org::DEFAULT_ORG_ID, addon_id);
 
-    // F1c P5 — drop any compiled flows this addon registered so a later
+    // F1c P5 - drop any compiled flows this addon registered so a later
     // invoke against a stale id reports "not found" instead of executing a
     // template owned by an addon that no longer exists.
     crate::flow_runtime::registry::global().unregister_addon(addon_id);
@@ -1988,7 +1988,7 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
 }
 
 // =============================================================================
-// F2 P1.b — boot-time migration of pre-F2 addon dirs to per-org layout
+// F2 P1.b - boot-time migration of pre-F2 addon dirs to per-org layout
 // =============================================================================
 
 /// Move every legacy `<home>/.tentaflow/addons/<addon_id>/` directory into the
@@ -1998,7 +1998,7 @@ pub fn uninstall(addon_id: &str, db: &DbPool) -> Result<()> {
 ///
 /// Idempotent: a second invocation finds the legacy root already absent (or
 /// empty) and returns 0. Returns the number of addon dirs that were moved
-/// successfully. IO failures on individual entries are logged and skipped —
+/// successfully. IO failures on individual entries are logged and skipped -
 /// the boot does not abort on a single stuck dir (e.g. open file handle on
 /// Windows). Missing legacy root → returns Ok(0).
 pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Result<usize> {
@@ -2027,7 +2027,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
             Some(n) => n.to_string(),
             None => continue,
         };
-        // `symlink_metadata` does NOT follow links — a symlinked addon dir
+        // `symlink_metadata` does NOT follow links - a symlinked addon dir
         // (operator's manual customisation, e.g. linking into a dev tree)
         // must not be silently moved or dereferenced. Warn and skip so the
         // operator can reconcile by hand; following the link would corrupt
@@ -2036,7 +2036,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
             Ok(m) => m,
             Err(e) => {
                 tracing::warn!(
-                    "migrate_addon_dirs: symlink_metadata('{}') failed: {} — skipping",
+                    "migrate_addon_dirs: symlink_metadata('{}') failed: {} - skipping",
                     name,
                     e
                 );
@@ -2045,7 +2045,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
         };
         if lstat.file_type().is_symlink() {
             tracing::warn!(
-                "migrate_addon_dirs: '{}' is a symlink — skipping (manual move required)",
+                "migrate_addon_dirs: '{}' is a symlink - skipping (manual move required)",
                 name
             );
             continue;
@@ -2057,7 +2057,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
         }
         let dest = target_root.join(&name);
         if dest.exists() {
-            // Target already populated — refuse to continue. A collision
+            // Target already populated - refuse to continue. A collision
             // means the operator has a second copy of the same addon under
             // the per-org root; silently leaving the legacy dir in place
             // would hide the inconsistency until a later boot fails. Stop
@@ -2082,7 +2082,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
                 // same `.tentaflow` tree so this should not happen, but log
                 // and continue rather than abort the entire boot.
                 tracing::warn!(
-                    "migrate_addon_dirs: rename '{}' failed: {} — manual move required",
+                    "migrate_addon_dirs: rename '{}' failed: {} - manual move required",
                     name,
                     e
                 );
@@ -2096,7 +2096,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
 }
 
 // =============================================================================
-// upgrade — aktualizacja addonu
+// upgrade - aktualizacja addonu
 // =============================================================================
 
 /// Rdzen aktualizacji instancji do nowej, JUZ skatalogowanej wersji jej pakietu.
@@ -2105,7 +2105,7 @@ pub fn migrate_addon_dirs_to_org_default(home: &std::path::Path) -> std::io::Res
 /// (`new_manifest.addon_id` == `addon_id`). `package_id`/`package_version`
 /// wskazuja wersjonowany pakiet (resolucja wasm/migracji + kolumny
 /// `addons.package_*`). Pakiet i jego bajty musza juz byc w store'ie/katalogu
-/// (zasilone przez upload do katalogu albo reconcile sync) — ta funkcja tylko
+/// (zasilone przez upload do katalogu albo reconcile sync) - ta funkcja tylko
 /// przepina instancje. Zwraca docelowy manifest (do re-rejestracji runtime).
 fn upgrade_core(
     addon_id: &str,
@@ -2120,7 +2120,7 @@ fn upgrade_core(
 
     if new_manifest.addon_id != addon_id {
         bail!(
-            "addon_id w manifescie ('{}') nie zgadza sie z '{}' ",
+            "addon_id w manifeście ('{}') nie zgadza się z '{}' ",
             new_manifest.addon_id,
             addon_id
         );
@@ -2149,7 +2149,7 @@ fn upgrade_core(
     // package_version) ustawianym ponizej; ta wersja jest juz w store'ie.
     let package_dir = crate::addon::bundled::package_dir(package_id, package_version);
 
-    // F1c P5 — compile the new flow templates BEFORE touching the DB. Any
+    // F1c P5 - compile the new flow templates BEFORE touching the DB. Any
     // compile error (cycle, schema, missing file) aborts the upgrade with the
     // old registry entries intact. Registry swap happens at the bottom, after
     // every fallible step.
@@ -2189,7 +2189,7 @@ fn upgrade_core(
         apply_addon_sql_migrations(&new_manifest, &package_dir, db)?;
     }
 
-    // Hash katalogowy wersji docelowej — zapisany na instancji, zeby po
+    // Hash katalogowy wersji docelowej - zapisany na instancji, zeby po
     // aktualizacji detekcja przestala raportowac "dostepna aktualizacja"
     // (i znow ja zaraportowala przy kolejnej zmianie tresci). Pobrane przed
     // lockiem, zeby nie zagniezdzac blokady DB.
@@ -2236,7 +2236,7 @@ fn upgrade_core(
         ],
     )?;
 
-    // Limity zasobow — jesli nowy manifest deklaruje [resources], zaktualizuj; inaczej zachowaj istniejace
+    // Limity zasobow - jesli nowy manifest deklaruje [resources], zaktualizuj; inaczej zachowaj istniejace
     if let Some(ref res) = new_manifest.resources {
         conn.execute(
             "INSERT OR REPLACE INTO addon_resource_limits \
@@ -2287,7 +2287,7 @@ fn upgrade_core(
     // schema change in `[[vector_namespace]].fields` is applied on upgrade.
     reconcile_vector_namespaces(db, &new_manifest);
 
-    // F1c P5 — atomically swap compiled flows: drop every previous-version
+    // F1c P5 - atomically swap compiled flows: drop every previous-version
     // entry for this addon and publish the new set under a single write lock,
     // so no concurrent flow_invoke_v1 ever observes a partial publish (no
     // not-found-then-found window). In-flight invocations holding an Arc to
@@ -2295,11 +2295,11 @@ fn upgrade_core(
     // finish.
     crate::flow_runtime::registry::global().replace_addon_flows(addon_id, new_compiled_flows);
 
-    // RAG E2.0 — hot-update instancji (zmiana bundla przy tej samej wersji)
+    // RAG E2.0 - hot-update instancji (zmiana bundla przy tej samej wersji)
     // odswieza tylko rejestr `flow_runtime` powyzej, ale `[[engine_flow]]` zyja
     // jako published modele flow_engine + KV `engine_flow_model:<id>`. Bez tego
     // wywolania nowy `[[engine_flow]]` z manifestu (np. `ingest`) nigdy nie
-    // trafia do publikacji na hot-update — tylko pelna instalacja / mesh
+    // trafia do publikacji na hot-update - tylko pelna instalacja / mesh
     // reconcile go materializuja (materialize_addon_derived_state). Funkcja jest
     // idempotentna (usuwa stary published flow + binding i tworzy od nowa wraz z
     // synchronicznym flushem KV), wiec re-rejestracja query/retrieval-round jest
@@ -2317,10 +2317,10 @@ fn upgrade_core(
 /// Aktualizuje INSTANCJE do innej (juz skatalogowanej) wersji jej pakietu.
 /// W przeciwienstwie do `upgrade` (model 1:1, materializacja z `new_dir`) tu
 /// wersja docelowa jest juz w katalogu i w store'ie (zasilona przez reconciler),
-/// a `package_id` rozni sie od `addon_id`. Nie kopiuje plikow — reuzywa istniejacy
+/// a `package_id` rozni sie od `addon_id`. Nie kopiuje plikow - reuzywa istniejacy
 /// katalog pakietu, aplikuje brakujace migracje do wlasnego SQLite instancji i
 /// zwraca docelowy manifest (manager re-rejestruje toole/flow bloki). NIE rusza
-/// uruchomionych instancji wasm — to robi warstwa managera (hot reload).
+/// uruchomionych instancji wasm - to robi warstwa managera (hot reload).
 pub fn update_instance(db: &DbPool, addon_id: &str, target_version: &str) -> Result<AddonManifest> {
     let (package_id, current_version) =
         crate::db::repository::get_addon_instance_package_ref(db, addon_id)?
@@ -2335,18 +2335,18 @@ pub fn update_instance(db: &DbPool, addon_id: &str, target_version: &str) -> Res
     let pkg_dir = crate::addon::bundled::package_dir(&package_id, target_version);
     if !pkg_dir.join("manifest.toml").exists() {
         bail!(
-            "pliki wersji '{target_version}' pakietu '{package_id}' nie istnieja w store ({:?})",
+            "pliki wersji '{target_version}' pakietu '{package_id}' nie istnieją w store ({:?})",
             pkg_dir
         );
     }
 
     // Native app version follows the core build: boot reconcile refreshes the
-    // catalog entry and the running code IS the new version — there is nothing
+    // catalog entry and the running code IS the new version - there is nothing
     // for the WASM update path (wasm swap, per-addon SQL migrations) to do.
     if parse_manifest_toml(&pkg.manifest_json)?.is_native() {
         bail!(
-            "aplikacja natywna '{package_id}' aktualizuje sie wraz z wersja core — \
-             instancja nie ma osobnej sciezki aktualizacji"
+            "aplikacja natywna '{package_id}' aktualizuje się wraz z wersją core - \
+             instancja nie ma osobnej ścieżki aktualizacji"
         );
     }
 
@@ -2381,7 +2381,7 @@ pub fn update_instance(db: &DbPool, addon_id: &str, target_version: &str) -> Res
     )
 }
 
-/// Non-secret instance config — the values `${key}` placeholders in the
+/// Non-secret instance config - the values `${key}` placeholders in the
 /// package's network rules resolve against.
 fn instance_placeholder_config(
     db: &DbPool,
@@ -2491,11 +2491,11 @@ const LEGACY_SECTIONS: &[&str] = &[
     "tools",             // old [tools.name] nested subtables
 ];
 
-/// Validates a parsed manifest — required fields, permission risk levels,
+/// Validates a parsed manifest - required fields, permission risk levels,
 /// unique network rule ids, non-empty tool fields.
 /// App-platform structural contract, shared by the parser and install-time
 /// validation: native/runtime coupling, permission default grants and i18n
-/// keys, dependency declarations. Purely structural — safe for manifests
+/// keys, dependency declarations. Purely structural - safe for manifests
 /// already stored in the catalog.
 fn validate_platform_contract(manifest: &AddonManifest) -> Result<()> {
     if manifest.is_native() {
@@ -2598,7 +2598,7 @@ fn validate_manifest(manifest: &AddonManifest) -> Result<()> {
     }
     // Both values become path components of the package store
     // (`packages/<addon_id>/<version>`), which install wipes with
-    // `remove_dir_all` — a separator or a dot-only segment would escape it.
+    // `remove_dir_all` - a separator or a dot-only segment would escape it.
     if !manifest
         .version
         .chars()
@@ -2705,7 +2705,7 @@ fn validate_manifest(manifest: &AddonManifest) -> Result<()> {
 /// - Sections `[visibility]`, `[resources]`, `[lifecycle]`, `[config.schema]`.
 ///
 /// Legacy sections (`[permissions]`, `[[addon_permissions]]`, singular `[tools.X]`,
-/// `[[network_rules]]`) are rejected with a clear error — addons must migrate to
+/// `[[network_rules]]`) are rejected with a clear error - addons must migrate to
 /// the canonical format instead of relying on backward-compat shims.
 pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     let parsed: toml::Value =
@@ -2718,7 +2718,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
     for legacy in LEGACY_SECTIONS {
         if top.contains_key(*legacy) {
             bail!(
-                "manifest uses legacy section '[{}]' — migrate to the canonical format \
+                "manifest uses legacy section '[{}]' - migrate to the canonical format \
                  ([[permission]], [[tool]], [[network_rule]])",
                 legacy
             );
@@ -2770,7 +2770,7 @@ pub fn parse_manifest_toml(content: &str) -> Result<AddonManifest> {
         }
     }
     let is_native = runtime.as_deref() == Some(crate::addon::NATIVE_RUNTIME);
-    // Native packages have no wasm bundle — the "addon.wasm" default would
+    // Native packages have no wasm bundle - the "addon.wasm" default would
     // fabricate one, so it applies only to WASM runtimes.
     let wasm_file = addon
         .get("wasm_file")
@@ -3376,7 +3376,7 @@ fn parse_robot_section(value: Option<&toml::Value>) -> Option<crate::addon::Robo
 
 /// Parses the optional top-level `[runtime]` TOML table into a
 /// `RuntimeSection`. Distinct from the `addon.runtime` scalar (which names
-/// the wasm engine — `"wasmtime"` / `"wasmi"`). Strict on field types: a
+/// the wasm engine - `"wasmtime"` / `"wasmi"`). Strict on field types: a
 /// non-integer `max_concurrency` or `rate_limit_per_min` is a hard parse
 /// error rather than a silent default, so a manifest typo cannot mask a
 /// regression in addon tuning.
@@ -3394,7 +3394,7 @@ fn parse_runtime_section(
             if *n < 0 {
                 bail!("runtime.max_concurrency must be >= 0 (got {n})");
             }
-            // Treat 0 as "no override" — the default cap stays in force.
+            // Treat 0 as "no override" - the default cap stays in force.
             if *n == 0 {
                 None
             } else {
@@ -3430,7 +3430,7 @@ fn parse_runtime_section(
     }))
 }
 
-/// Parses optional `[publisher]` table. Strict on field types — `label` and
+/// Parses optional `[publisher]` table. Strict on field types - `label` and
 /// `ed25519_public_key` must be strings when present.
 fn parse_publisher_section(
     val: Option<&toml::Value>,
@@ -3698,7 +3698,7 @@ fn parse_claim_requirement(val: &toml::Value) -> Result<crate::addon::manifest::
 /// with the new manifest's declared `[[vector_namespace]].fields`. Iterates all
 /// orgs that hold a row for each declared namespace (an addon may be installed
 /// in several tenants) and reconciles each. Best-effort: a reconciliation
-/// failure for one (org, namespace) is logged and the upgrade still completes —
+/// failure for one (org, namespace) is logged and the upgrade still completes -
 /// the schema mismatch surfaces later as a clear filter/insert error rather
 /// than aborting an otherwise-valid upgrade.
 fn reconcile_vector_namespaces(db: &DbPool, manifest: &AddonManifest) {
@@ -3872,7 +3872,7 @@ fn parse_graph_collections(
     Ok(out)
 }
 
-/// F1c P5 — load + compile every `[[flow_template]].path` against the
+/// F1c P5 - load + compile every `[[flow_template]].path` against the
 /// addon bundle directory. Returns the compiled flows on success; on
 /// failure aborts install with a precise per-template error.
 fn compile_flow_templates(
@@ -3912,7 +3912,7 @@ pub(crate) fn engine_flow_published_name(addon_id: &str, engine_flow_id: &str) -
 
 /// Klucz instancyjnego KV (durable), pod którym instancja zapisuje nazwę swojego
 /// published query-flow. Addon czyta go przez SDK `state_get`, więc nie musi znać
-/// własnego `addon_id` — odbiera gotową nazwę modelu do wyzwolenia flow.
+/// własnego `addon_id` - odbiera gotową nazwę modelu do wyzwolenia flow.
 const ENGINE_FLOW_STATE_KEY: &str = "engine_flow_model";
 
 /// Prefiks klucza KV (durable), pod którym instancja zapisuje published-name
@@ -3939,7 +3939,7 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
     let addon_id = &manifest.addon_id;
 
     // Najpierw sprzataj flowy USUNIETE z manifestu. Upgrade dotad tylko DODAWAL,
-    // wiec `[[engine_flow]]` skasowany w nowej wersji zostawal na zawsze — z zywym
+    // wiec `[[engine_flow]]` skasowany w nowej wersji zostawal na zawsze - z zywym
     // wiazaniem modelu, ktore nadal rozwiazywalo sie na nieaktualny graf.
     prune_stale_engine_flows(db, manifest);
 
@@ -3975,10 +3975,10 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
             )
         })?;
 
-        // Parse + walidacja — fail-fast jak przy save flow. Bug 4: ZAWSZE
+        // Parse + walidacja - fail-fast jak przy save flow. Bug 4: ZAWSZE
         // walidujemy, żeby nie persystować niepoprawnego DAG. Z dispatcherem:
         // pełne R1–R10 (rejestr adapterów). Bez dispatchera (bardzo wczesny start /
-        // fixture): walidacja STRUKTURALNA (R1/R5/unikalność) — nie pomijamy jej.
+        // fixture): walidacja STRUKTURALNA (R1/R5/unikalność) - nie pomijamy jej.
         let parsed: crate::flow_engine::types::FlowDefinition = serde_json::from_str(&flow_json)
             .map_err(|e| {
                 anyhow::anyhow!("[[engine_flow]] '{}': niepoprawny flow_json: {e}", spec.id)
@@ -4019,10 +4019,10 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
         }
 
         // Bug 3 (rejestracja atomowa): usunięcie starego flow+wiązania, wstawienie
-        // nowego flow i wiązania dzieją się W JEDNEJ TRANSAKCJI — brak okna
+        // nowego flow i wiązania dzieją się W JEDNEJ TRANSAKCJI - brak okna
         // „flow bez wiązania" / „model niedostępny" podczas re-install/upgrade.
         let params = crate::db::models::FlowParams {
-            name: &format!("{addon_id} — {}", spec.id),
+            name: &format!("{addon_id} - {}", spec.id),
             description: if spec.description.is_empty() {
                 None
             } else {
@@ -4082,7 +4082,7 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
         // Jeśli proces/shard zniknie wcześniej (reinstall, restart przed tickiem),
         // engine_flow_model przepada i query-flow staje się nieosiągalny mimo
         // istniejącego wiązania. Install to rzadkie zdarzenie, więc flushujemy ten
-        // klucz synchronicznie — gwarancja trwałości natychmiast po rejestracji.
+        // klucz synchronicznie - gwarancja trwałości natychmiast po rejestracji.
         if let Err(e) = crate::addon::state_flusher::flush_addon(
             db.as_ref(),
             crate::addon::state_store::AddonStateStore::global(),
@@ -4107,7 +4107,7 @@ fn register_engine_flows(db: &DbPool, manifest: &AddonManifest, addon_dir: &Path
 /// niesie listę `[[engine_flow]]`; gdy go nie ma (np. uszkodzony wpis), funkcja
 /// jest no-opem.
 /// Kasuje flowy addona, ktorych NIE MA juz w jego manifescie: wiersz flow,
-/// wiazanie modelu i klucz KV z published-name. Best-effort — blad sprzatania nie
+/// wiazanie modelu i klucz KV z published-name. Best-effort - blad sprzatania nie
 /// moze wywrocic instalacji, wiec kazdy krok tylko ostrzega.
 fn prune_stale_engine_flows(db: &DbPool, manifest: &AddonManifest) {
     let addon_id = &manifest.addon_id;
@@ -4149,7 +4149,7 @@ fn prune_stale_engine_flows(db: &DbPool, manifest: &AddonManifest) {
         if let Some(local) = published_name.split_once(':').map(|(_, l)| l) {
             store.delete(addon_id, &format!("{ENGINE_FLOW_STATE_KEY_PREFIX}{local}"));
         }
-        // Legacy skrot wskazujacy PIERWSZY flow — jesli wskazywal usuwany, znika.
+        // Legacy skrot wskazujacy PIERWSZY flow - jesli wskazywal usuwany, znika.
         if store
             .get(addon_id, ENGINE_FLOW_STATE_KEY)
             .and_then(|b| String::from_utf8(b).ok())
@@ -4238,7 +4238,7 @@ fn parse_engine_flows(
             .filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow::anyhow!("[[engine_flow]][{idx}] missing 'id'"))?
             .to_string();
-        // Bug 5 (LIKE-safe, druga linia obrony) — published-name to
+        // Bug 5 (LIKE-safe, druga linia obrony) - published-name to
         // `{addon_id}:{id}` i służy jako `model_pattern` w wiązaniu (LIKE).
         // Ograniczamy `id` do `[a-z0-9-]` (jak namespace), żeby ŻADEN znak
         // specjalny LIKE (`_`/`%`/`\`) ani `*` (glob-wildcard) nie wjechał do
@@ -4422,7 +4422,7 @@ fn sync_network_rules(
     }
 
     // Upsert: zaktualizuj istniejace, dodaj nowe (approved=0)
-    // VULN-042: Jesli host/port/protocol sie zmienil — reset approved=0
+    // VULN-042: Jesli host/port/protocol sie zmienil - reset approved=0
     for rule in new_rules {
         if existing_ids.contains(&rule.id) {
             // Sprawdz czy cel polaczenia sie zmienil (host, port, protocol)
@@ -4439,7 +4439,7 @@ fn sync_network_rules(
                 old_host != rule.host || old_port != rule.port as i64 || old_proto != rule.protocol;
 
             if target_changed {
-                // Cel polaczenia sie zmienil — wymagaj ponownego zatwierdzenia
+                // Cel polaczenia sie zmienil - wymagaj ponownego zatwierdzenia
                 conn.execute(
                     "UPDATE addon_network_rules \
                      SET protocol = ?1, host = ?2, port = ?3, description = ?4, required = ?5, \
@@ -4456,11 +4456,11 @@ fn sync_network_rules(
                     ],
                 )?;
                 info!(
-                    "upgrade: regula '{}' addonu '{}' — cel zmieniony ({}:{} -> {}:{}), reset approved",
+                    "upgrade: regula '{}' addonu '{}' - cel zmieniony ({}:{} -> {}:{}), reset approved",
                     rule.id, addon_id, old_host, old_port, rule.host, rule.port
                 );
             } else {
-                // Cel nie zmieniony — zachowaj approved status
+                // Cel nie zmieniony - zachowaj approved status
                 conn.execute(
                     "UPDATE addon_network_rules \
                      SET description = ?1, required = ?2 \
@@ -4474,7 +4474,7 @@ fn sync_network_rules(
                 )?;
             }
         } else {
-            // Nowa regula — wymaga zatwierdzenia admina
+            // Nowa regula - wymaga zatwierdzenia admina
             conn.execute(
                 "INSERT INTO addon_network_rules \
                  (addon_id, rule_id, protocol, host, port, description, required, approved) \
@@ -4647,7 +4647,7 @@ mod tests {
         assert_eq!(manifest.network_rules[0].host, "10.0.0.5");
     }
 
-    /// Brak wartosci dla ${ip} jest bledem — zaden niepodstawiony placeholder
+    /// Brak wartosci dla ${ip} jest bledem - zaden niepodstawiony placeholder
     /// nie moze trafic do persistowanego manifestu.
     #[test]
     fn rewrite_fails_on_missing_placeholder_value() {
@@ -4660,7 +4660,7 @@ mod tests {
     }
 
     /// Connection-param wartosci podstawiane do hosta reguly sieciowej musza byc
-    /// czystym tokenem hosta — bare IP/DNS przechodzi, wszystko z portem/schematem/
+    /// czystym tokenem hosta - bare IP/DNS przechodzi, wszystko z portem/schematem/
     /// sciezka/userinfo/spacja jest odrzucane (gate bezpieczenstwa SSRF/injection).
     #[test]
     fn host_token_validation_accepts_ip_and_hostname_rejects_dirty() {
@@ -4702,7 +4702,7 @@ mod tests {
         vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]
     }
 
-    /// Świeża baza in-memory z migracjami + seedem — do testów rejestracji flow.
+    /// Świeża baza in-memory z migracjami + seedem - do testów rejestracji flow.
     fn fresh_db() -> DbPool {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
@@ -4804,7 +4804,7 @@ service_type = "chat"
 
     /// Realny manifest addona RAG parsuje się z nową sekcją `[[engine_flow]]`
     /// (po `rewrite_manifest_for_instance`, bo pakietowe `[addon].id` to "rag").
-    /// Addon RAG nie jest wlascicielem flow ani aliasow — obie rzeczy naleza do
+    /// Addon RAG nie jest wlascicielem flow ani aliasow - obie rzeczy naleza do
     /// platformy (`seed_platform_rag_flows` / `seed_platform_rag_aliases`), zeby
     /// zatrzymanie addona nie gasilo bazy wiedzy Projektow ani Code Studio, i zeby
     /// istnial jeden flow ingestu zamiast dwoch implementacji.
@@ -4829,7 +4829,7 @@ service_type = "chat"
             "aliasy rag-* sa platformowe; [[alias]] oddalby je z powrotem addonowi \
              i przywrocil deaktywacje przy jego zatrzymaniu"
         );
-        // Konsument nadal deklaruje, czego uzywa — to zostaje.
+        // Konsument nadal deklaruje, czego uzywa - to zostaje.
         let used: Vec<&str> = m.uses_aliases.iter().map(|u| u.id.as_str()).collect();
         assert!(used.contains(&"rag-embeddings"), "uses_alias: {used:?}");
         // Przestrzeń 'passages' niesie pola text + collection_id (retrieval grounding).
@@ -4973,9 +4973,9 @@ service_type = "chat"
         );
     }
 
-    /// Bug 3 — rejestracja atomowa: po (re)rejestracji model jest ZAWSZE
+    /// Bug 3 - rejestracja atomowa: po (re)rejestracji model jest ZAWSZE
     /// rozwiązywalny (flow + wiązanie razem), a re-rejestracja aktualizuje komplet
-    /// w jednej transakcji — brak okna „model niedostępny".
+    /// w jednej transakcji - brak okna „model niedostępny".
     #[test]
     fn engine_flow_registration_is_atomic_model_always_resolvable() {
         let db = fresh_db();
@@ -5013,7 +5013,7 @@ service_type = "chat"
         assert_eq!(count, 1, "po re-rejestracji jedno wiązanie, nie duplikaty");
     }
 
-    /// Bug 4 — ZAWSZE waliduj: strukturalnie niepoprawny DAG (krawędź do
+    /// Bug 4 - ZAWSZE waliduj: strukturalnie niepoprawny DAG (krawędź do
     /// nieistniejącego node'a) jest odrzucony przy rejestracji NAWET bez
     /// globalnego dispatchera; nic nie ląduje w bazie.
     #[test]
@@ -5046,7 +5046,7 @@ service_type = "chat"
         );
     }
 
-    /// Bug 5 — id z niedozwolonymi znakami LIKE (`_`/`%`) jest odrzucone przy
+    /// Bug 5 - id z niedozwolonymi znakami LIKE (`_`/`%`) jest odrzucone przy
     /// parsowaniu manifestu, więc published-name nigdy nie niesie wildcardów.
     #[test]
     fn engine_flow_id_with_like_specials_rejected() {
@@ -5059,7 +5059,7 @@ service_type = "chat"
                 .expect_err(&format!("id '{bad_id}' powinien być odrzucony"));
             assert!(
                 err.to_string().contains("niedozwolone znaki"),
-                "id '{bad_id}' — błąd: {err}"
+                "id '{bad_id}' - błąd: {err}"
             );
         }
     }
@@ -5704,7 +5704,7 @@ slot = "sidebar"
         assert_eq!(count_skill_captures(), after_edit);
         assert!(after_edit > after_first);
 
-        // A real package change still rematerializes — and keeps the tags.
+        // A real package change still rematerializes - and keeps the tags.
         std::fs::write(
             tmp.path().join("SKILL.md"),
             "---\nname: tagged-skill\ntags: [from-package]\n---\nNew body\n",
@@ -5719,7 +5719,7 @@ slot = "sidebar"
         assert!(count_skill_captures() > after_edit);
     }
 
-    /// An addon exposing tools gets the synthetic "llm" catalog entry — the only
+    /// An addon exposing tools gets the synthetic "llm" catalog entry - the only
     /// thing that makes the grant clickable in the admin matrix, which renders
     /// catalog entries and nothing else. Declared permissions are untouched and
     /// NO grant is created: the entry is an offer, not a decision.
@@ -5762,7 +5762,7 @@ slot = "sidebar"
             .expect("count grants");
         assert_eq!(granted, 0);
 
-        // Re-running the sync (upgrade path) keeps the entry — the diff-delete
+        // Re-running the sync (upgrade path) keeps the entry - the diff-delete
         // must not treat it as a permission the manifest dropped.
         sync_manifest_metadata(&db, &manifest).expect("resync");
         let ids: Vec<String> =
@@ -5793,7 +5793,7 @@ slot = "sidebar"
         assert_eq!(ids, vec!["storage.read".to_string()]);
     }
 
-    /// A manifest that declares "llm" itself keeps ITS wording — the synthetic
+    /// A manifest that declares "llm" itself keeps ITS wording - the synthetic
     /// entry must not overwrite an author's declaration.
     #[test]
     fn declared_llm_permission_is_not_replaced_by_the_synthetic_entry() {

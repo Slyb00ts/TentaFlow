@@ -1,4 +1,4 @@
-// ===== File: gemm/mod.rs — mnozenie macierzy, po formacie wag =====
+// ===== File: gemm/mod.rs - mnozenie macierzy, po formacie wag =====
 use super::*;
 
 mod dense;

@@ -7,10 +7,10 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum VoiceError {
-    #[error("Blad I/O: {0}")]
+    #[error("Błąd I/O: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Blad parsowania ONNX: {0}")]
+    #[error("Błąd parsowania ONNX: {0}")]
     OnnxParse(String),
 
     #[error("Brak tensora '{0}' w modelu")]
@@ -23,10 +23,10 @@ pub enum VoiceError {
         actual: Vec<usize>,
     },
 
-    #[error("Niepoprawny rozmiar wejscia: {0}")]
+    #[error("Niepoprawny rozmiar wejścia: {0}")]
     InvalidInput(String),
 
-    #[error("Nieobslugiwany typ danych: {0}")]
+    #[error("Nieobsługiwany typ danych: {0}")]
     UnsupportedDtype(String),
 }
 

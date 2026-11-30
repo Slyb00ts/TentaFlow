@@ -31,7 +31,7 @@
 //              U6: a topic's Dostęp (a group given reading, a person a write
 //              ban, a change, the ban removed with its warning, an addon;
 //              a key issued with reading and shown once, checked over the
-//              records REST — it reads and cannot write — its rights changed
+//              records REST - it reads and cannot write - its rights changed
 //              and the key revoked; the phone layout; no section without
 //              administration); then U7: a topic's Ukrywanie danych (the empty
 //              state, a group rule added and changed through its window, the
@@ -48,7 +48,7 @@
 //              retyped words, a changed hash after the rotation, a rotation
 //              someone else made first, the audit entry); and, last because it
 //              stops the node, the list kept under the connection notice (T12). Stateful: run the whole project, never `-g`.
-//              The runtime lives under the repo's `.runtime/` — on macOS a
+//              The runtime lives under the repo's `.runtime/` - on macOS a
 //              rig under /tmp (a symlink to /private/tmp) is not reliable.
 // =============================================================================
 
@@ -249,7 +249,7 @@ async function assertNoInternalTopics(page) {
   expect(hits, `internal topic names on screen: ${hits.join(', ')}`).toEqual([]);
 }
 
-// Every chip on screen — tf-table shadow roots included — reads as words.
+// Every chip on screen - tf-table shadow roots included - reads as words.
 async function assertSentenceCaseChips(page) {
   const found = await page.evaluate(() => {
     const out = [];
@@ -413,7 +413,7 @@ test('main tabs: each one shows its content, the address and the breadcrumb foll
       const rows = consumersSlot(page).locator('[data-role="table"] tbody tr');
       await expect(rows).toHaveCount(4, { timeout: 15000 });
       const text = (await rows.allTextContents()).join(' | ');
-      // "Czeka" per consumer — the same figures Przegląd counts (3 of 4 wait).
+      // "Czeka" per consumer - the same figures Przegląd counts (3 of 4 wait).
       expect(norm(text)).toContain('2 237');
       expect(norm(text)).toContain('400');
       expect(text).toContain('program sam daje znać, że skończył');
@@ -577,7 +577,7 @@ test('switching to the empty instance: T11 empty states, counters at zero, no al
 });
 
 // ----------------------------------------------------------------------------
-// U1 — Topiki (T02), the topic creator (T04), delete and the message preview.
+// U1 - Topiki (T02), the topic creator (T04), delete and the message preview.
 // ----------------------------------------------------------------------------
 
 const topicsTable = (page) => topicsSlot(page).locator('[data-role="table"]');
@@ -910,7 +910,7 @@ test('T11 Szkolenia: the empty list leads to the creator with one copy and no pa
   await expect(creator(page).locator('.tb-explain-box')).toContainText('W instancji Szkolenia nie ma jeszcze wzorów wiadomości');
   await expect(creator(page).locator('.tb-kv-grid')).toContainText('bez wzoru');
   await page.screenshot({ path: path.join(SHOTS, 't11-szkolenia-nowy-krok3.png') });
-  // Closing leaves the instance as empty as it was — after asking once, because a name is typed.
+  // Closing leaves the instance as empty as it was - after asking once, because a name is typed.
   await page.keyboard.press('Escape');
   await expect(creator(page).locator('[data-role="discard"]')).toBeVisible();
   await expect(creator(page)).toHaveCount(1);
@@ -921,7 +921,7 @@ test('T11 Szkolenia: the empty list leads to the creator with one copy and no pa
 });
 
 // ----------------------------------------------------------------------------
-// U2 — a topic's page (Stan / Ustawienia / Partycje i kopie), its four
+// U2 - a topic's page (Stan / Ustawienia / Partycje i kopie), its four
 // "Zmień" windows and delete, and the Kopie i nody tab (T10).
 // ----------------------------------------------------------------------------
 
@@ -1352,7 +1352,7 @@ test('U2 without administration: no change buttons, who can change, reading stil
 });
 
 // ----------------------------------------------------------------------------
-// U3 — Odbiorcy (T05) and a consumer's page (Stan, Miejsce czytania,
+// U3 - Odbiorcy (T05) and a consumer's page (Stan, Miejsce czytania,
 // Ustawienia). What the screen says is checked against the server itself: the
 // consumer's row in the instance database and its reading places over the
 // wire.
@@ -1532,7 +1532,7 @@ test('U3 consumer page: Stan, Miejsce czytania and Ustawienia, each alone; the w
   expect(errors, errors.join('\n')).toEqual([]);
 });
 
-test('U3 Przesuń: to a number, to the start, to the end and to a time — the window counts what the server then does', async ({ page }) => {
+test('U3 Przesuń: to a number, to the start, to the end and to a time - the window counts what the server then does', async ({ page }) => {
   const errors = trackErrors(page);
   await page.setViewportSize(DESKTOP);
   await login(page);
@@ -1552,7 +1552,7 @@ test('U3 Przesuń: to a number, to the start, to the end and to a time — the w
   // 1. A chosen number: five messages back on partition 0.
   let before = await readingPlaces(page, instanceId, group, topic);
   await moveButton(0).click();
-  await expect(win.locator('.tf-window-title-text')).toHaveText(`Przesuń miejsce czytania — ${group}, partycja 0`);
+  await expect(win.locator('.tf-window-title-text')).toHaveText(`Przesuń miejsce czytania - ${group}, partycja 0`);
   await expect(win.locator('[data-role="now"]')).toHaveText(`przeczytano do numeru ${fmt(before[0].committed - 1)} z ${fmt(before[0].hw - 1)}`);
   const target = before[0].committed - 5;
   await win.locator('#tb-move-offset input').fill(String(target));
@@ -1729,7 +1729,7 @@ test('U3 without rights: no pause or move, who can; a consumer of a topic the re
 });
 
 // ----------------------------------------------------------------------------
-// U4 — Nieprzetworzone wiadomości (T06) and a topic's section. The seed leaves
+// U4 - Nieprzetworzone wiadomości (T06) and a topic's section. The seed leaves
 // 14 messages aplikacja-lekarza gave up on in wyniki-badan (HL7) and three in
 // wizyty (JSON): two rejestracja-online gave up on and one the pattern
 // rejected at write. What the screen says after each change is checked
@@ -1749,7 +1749,7 @@ async function openUnprocessed(page) {
 }
 
 // How many messages of `topic` the server lists (every page) and the next
-// number of the topic itself — where a retried message lands.
+// number of the topic itself - where a retried message lands.
 async function serverUnprocessed(page, instanceId, topic) {
   const r = await busCall(page, 'busDlqListRequest', { instanceId, sourceTopic: topic, limit: 100, newestFirst: true });
   return r.result?.records || [];
@@ -1760,7 +1760,7 @@ async function topicEnd(page, instanceId, topic) {
 }
 
 // The same number of unprocessed messages in the header card, the main tab
-// and — on a topic's page — its section menu.
+// and - on a topic's page - its section menu.
 async function expectCounters(page, total, topicCount = null) {
   await expect(page.locator('.tb-app-head [data-role="dlq"]')).toHaveAttribute('label', new RegExp(`^${total} `), { timeout: 15000 });
   await expect(page.locator('#tb-tabs tf-tab#dlq')).toHaveAttribute('count', String(total), { timeout: 15000 });
@@ -2001,7 +2001,7 @@ test('U4 Ponów one message: the window says where it goes and who gets it; it l
   const impact = norm(await win.locator('[data-role="impact"]').textContent());
   expect(impact).toContain('Co się stanie po ponowieniu:');
   expect(impact).toContain('wróci do topiku wyniki-badan jako nowa, na jego koniec');
-  expect(impact).toContain('Dostaną ją wszyscy odbiorcy tego topiku (aplikacja-lekarza i raporty-laboratorium) — także ci, którzy już ją przetworzyli.');
+  expect(impact).toContain('Dostaną ją wszyscy odbiorcy tego topiku (aplikacja-lekarza i raporty-laboratorium) - także ci, którzy już ją przetworzyli.');
   expect(impact).toContain('po 5 próbach');
   await page.screenshot({ path: path.join(SHOTS, 'tp-nieprzetworzone-ponow.png') });
   await cancelOut(win);
@@ -2111,7 +2111,7 @@ test('U4 Ponów wszystkie: from a tile and from a section, what stays is counted
 });
 
 // ----------------------------------------------------------------------------
-// U5 — Wzory wiadomości (T08): the list, a pattern's page, and the windows
+// U5 - Wzory wiadomości (T08): the list, a pattern's page, and the windows
 // (add, new version accepted and refused, compatibility, withdraw a version
 // and the pattern, delete), each ending on the new state on screen and on
 // the server.
@@ -2188,7 +2188,7 @@ test('U5 Wzory at 1440: the list, a pattern\'s page with its text, versions and 
   await expect(p.locator('[data-role="desc"]')).toContainText('· Administrator ·');
   await expect(p.locator('[data-role="desc"]')).toContainText('używa');
   await expect(p.locator('[data-role="badges"] tf-chip')).toHaveAttribute('label', 'zgodność: nowe programy przeczytają stare wiadomości');
-  await expect(p.locator('[data-role="text-title"]')).toHaveText('Wersja 3 — tekst wzoru');
+  await expect(p.locator('[data-role="text-title"]')).toHaveText('Wersja 3 - tekst wzoru');
   await expect(p.locator('[data-role="about"]')).toHaveText('Wizyta musi mieć pacjenta i termin.');
   await expect.poll(() => editorText(page), { timeout: 15000 }).toContain('"gabinet"');
   await expect.poll(() => editorShown(page), { timeout: 15000 }).toContain('"gabinet"');
@@ -2206,7 +2206,7 @@ test('U5 Wzory at 1440: the list, a pattern\'s page with its text, versions and 
 
   // An older version's text, then "Pobierz" and "Kopiuj" of what is shown.
   await versionRow(page, 2).locator('tf-button[data-act="show-version"]').click();
-  await expect(p.locator('[data-role="text-title"]')).toHaveText('Wersja 2 — tekst wzoru');
+  await expect(p.locator('[data-role="text-title"]')).toHaveText('Wersja 2 - tekst wzoru');
   await expect(p.locator('[data-role="text-note"]')).toHaveText('Topiki sprawdzają wiadomości według wersji 3, nie tej.');
   await expect.poll(() => editorText(page)).not.toContain('"gabinet"');
   // The rows on screen are version 2's, not what version 3 drew before.
@@ -2264,7 +2264,7 @@ test('U5 Dodaj wzór, then a new version refused in plain words, the compatibili
   await expect(win.locator('[data-role="text"]')).toHaveAttribute('error', /To nie jest poprawny JSON/);
   await expect(save).toHaveAttribute('disabled', '');
   await win.locator('[data-role="text"] textarea').fill(REFERRAL_V1);
-  await expect(win.locator('[data-role="impact"]')).toHaveText(`Co się stanie po dodaniu: powstanie wzór ${REFERRAL} (JSON Schema), wersja 1. Żaden topik go jeszcze nie używa — wybierzesz go w ustawieniach topiku.`);
+  await expect(win.locator('[data-role="impact"]')).toHaveText(`Co się stanie po dodaniu: powstanie wzór ${REFERRAL} (JSON Schema), wersja 1. Żaden topik go jeszcze nie używa - wybierzesz go w ustawieniach topiku.`);
   await page.screenshot({ path: path.join(SHOTS, 't08-dodaj.png') });
   await save.click();
   await expect(win).toHaveCount(0);
@@ -2464,7 +2464,7 @@ test('U5 without administration: the patterns to read, no change buttons, who ch
 });
 
 // ----------------------------------------------------------------------------
-// U6 — a topic's Dostęp (T09): the entries of people, groups and addons, and
+// U6 - a topic's Dostęp (T09): the entries of people, groups and addons, and
 // the keys of outside systems. What the screen writes is checked against the
 // server's own list of entries and, for a key, against the records REST the
 // key is for.
@@ -3240,7 +3240,7 @@ test('U6 Dostęp at 1440: a group gets reading, a person a write ban, a change, 
     await win.locator('[data-role="subject"] select').selectOption({ label: 'Piotr Zieliński' });
     await pickSegment(win, 'tf-segmented[data-right="read"]', 'Nie ustawiaj');
     await pickSegment(win, 'tf-segmented[data-right="write"]', 'Zabroń');
-    await expect(win.locator('[data-role="impact"]')).toContainText('Zakaz dla „Piotr Zieliński”: zapis — wygrywa z rolą w organizacji i z pozwoleniem z grupy.');
+    await expect(win.locator('[data-role="impact"]')).toContainText('Zakaz dla „Piotr Zieliński”: zapis - wygrywa z rolą w organizacji i z pozwoleniem z grupy.');
     await win.locator('[data-act="save"]').click();
     await expect(win).toHaveCount(0);
     await expect(subjectRow(page, 'Piotr Zieliński')).toContainText('zabroniono');
@@ -3249,7 +3249,7 @@ test('U6 Dostęp at 1440: a group gets reading, a person a write ban, a change, 
     expect(server.filter((e) => e.startsWith(`user:${piotrId}:`))).toHaveLength(1);
     await page.screenshot({ path: path.join(SHOTS, 'tp-dostep.png'), fullPage: true });
 
-    // Zmień: Rejestracja may also write — one change, said before saving.
+    // Zmień: Rejestracja may also write - one change, said before saving.
     await subjectRow(page, groupName).locator('tf-button[data-act="change"]').click();
     await expect(win.locator('.tb-explain-box')).toContainText(groupName);
     await expect(win.locator('[data-act="save"]')).toHaveAttribute('disabled', '');
@@ -3395,7 +3395,7 @@ test('U6 keys: issued with reading, shown once; the key reads over REST and cann
     await d.locator('[data-role="menu"] tf-tab#state > button').click();
     const goneRow = section(page, 'state').locator('.tb-consumer-row', { hasText: 'Klucz usunięty' });
     await expect(goneRow).toHaveCount(1, { timeout: 20000 });
-    await expect(goneRow).toContainText('klucza już nie ma — nikt tu nie czyta');
+    await expect(goneRow).toContainText('klucza już nie ma - nikt tu nie czyta');
   } finally {
     if (keyId && !revoked) await page.evaluate(async (id) => {
       const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
@@ -3468,7 +3468,7 @@ test('U6 without administration: no Dostęp in the menu or the section list, and
 });
 
 // ----------------------------------------------------------------------------
-// U7 — a topic's Ukrywanie danych (T07): the rules of what each person, group
+// U7 - a topic's Ukrywanie danych (T07): the rules of what each person, group
 // or addon sees or may write. What the screen writes is checked against the
 // server's own list of rules, and the preview against the record the server
 // really projects (and the audit entry it leaves).
@@ -3522,7 +3522,7 @@ test('U7 Ukrywanie danych at 1440: a group rule added, changed, previewed as the
     await win.locator('[data-role="subject"] select').selectOption({ label: `${groupName} (1 osoba)` });
     await expect(win.locator('tf-segmented[data-field]')).toHaveCount(4);
     await expect(win.locator('[data-role="source-note"]')).toContainText('Pola pochodzą ze wzoru wiadomości wizyta, wersja 3.');
-    // The pattern does not close itself, so a rule that hides no listed field still hides the rest — and it is the first rule, which closes the topic to keys.
+    // The pattern does not close itself, so a rule that hides no listed field still hides the rest - and it is the first rule, which closes the topic to keys.
     await expect(win.locator('[data-role="impact"]')).toContainText('znikną pola spoza listy. Wszystkie pola z listy zostają widoczne.');
     await expect(win.locator('[data-role="impact"]')).toContainText('Systemy zewnętrzne z kluczem API nie będą mogły czytać tego topiku, dopóki nie dodasz zasady dla wszystkich.');
     await pickSegment(win, 'tf-segmented[data-field="lekarz"]', 'Ukryj');
@@ -3543,7 +3543,7 @@ test('U7 Ukrywanie danych at 1440: a group rule added, changed, previewed as the
     expect(await serverRules(page, instanceId, 'wizyty')).toEqual({ [`group:${groupId}:read`]: { fields: ['gabinet', 'pacjent', 'termin'], required: [] } });
     await page.screenshot({ path: path.join(SHOTS, 'tp-ukrywanie-dodano-wizyty.png'), fullPage: true });
 
-    // Zmień: one more field hidden — said before saving, subject fixed.
+    // Zmień: one more field hidden - said before saving, subject fixed.
     await ruleRow(page, groupName).locator('tf-button[data-act="change"]').click();
     await expect(win.locator('.tb-explain-box').first()).toContainText(groupName);
     await expect(fieldSeg(win, 'lekarz')).toHaveAttribute('value', 'hide');
@@ -3563,7 +3563,7 @@ test('U7 Ukrywanie danych at 1440: a group rule added, changed, previewed as the
     await busCall(page, 'busFieldPolicySetRequest', { instanceId, topic: 'wizyty', subjectType: 'group', subjectId: groupId, direction: 'read', fields: ['gabinet', 'pacjent'], requiredFields: [] });
     await win.locator('[data-act="save"]').click();
     await expect(win).toHaveCount(0);
-    await expect(s.locator('[data-role="notice"] tf-alert')).toHaveAttribute('title', 'Nic nie zapisano — zasada zmieniła się w międzyczasie');
+    await expect(s.locator('[data-role="notice"] tf-alert')).toHaveAttribute('title', 'Nic nie zapisano - zasada zmieniła się w międzyczasie');
     await expect(s.locator('[data-role="notice"] tf-alert')).not.toHaveAttribute('message', /spróbuj jeszcze raz/);
     expect((await serverRules(page, instanceId, 'wizyty'))[`group:${groupId}:read`].fields).toEqual(['gabinet', 'pacjent']);
 
@@ -3591,7 +3591,7 @@ test('U7 Ukrywanie danych at 1440: a group rule added, changed, previewed as the
     await page.screenshot({ path: path.join(SHOTS, 'tp-ukrywanie-podglad-wizyty.png') });
 
     // A rule for everyone covers the administrator too, so the group's preview
-    // is narrower than what the group sees — and the window says so.
+    // is narrower than what the group sees - and the window says so.
     await preview.locator('[data-act="close"]').click();
     await expect(preview).toHaveCount(0);
     await s.locator('tf-button[data-go="hiding-add"]').click();
@@ -3645,7 +3645,7 @@ test('U7 Ukrywanie danych at 1440: a group rule added, changed, previewed as the
     await busCall(page, 'busFieldPolicySetRequest', { instanceId, topic: 'wizyty', subjectType: 'any', subjectId: '*', direction: 'read', fields: everyoneRead.fields, requiredFields: [] });
     await stale.locator('[data-act="go"]').click();
     await expect(stale).toHaveCount(0);
-    await expect(s.locator('[data-role="notice"] tf-alert')).toHaveAttribute('title', 'Nic nie zapisano — zasada zmieniła się w międzyczasie');
+    await expect(s.locator('[data-role="notice"] tf-alert')).toHaveAttribute('title', 'Nic nie zapisano - zasada zmieniła się w międzyczasie');
     expect((await serverRules(page, instanceId, 'wizyty'))['any:*:read']).toEqual(everyoneRead);
 
     // Usuń: what the rule does now, then it is gone; the last one brings the empty state back.
@@ -3725,7 +3725,7 @@ test('U7 HL7 topic: the dictionary with plain names, a wrong address refused bef
     await pickSegment(preview, '[data-role="kind"]', 'Wszyscy');
     await expect(preview.locator('[data-role="offset"] input')).not.toHaveValue('', { timeout: 15000 });
     await preview.locator('[data-act="show"]').click();
-    // A reading rule hides what it does not list — the positions nobody named (PID-1, PID-4, …) too, as its window says.
+    // A reading rule hides what it does not list - the positions nobody named (PID-1, PID-4, …) too, as its window says.
     await expect(preview.locator('[data-role="summary"]')).toContainText('Zasady ukryły', { timeout: 15000 });
     const hiddenFields = await preview.locator('[data-role="applied"] .tb-right-row[data-field-action="hide"] .mono').allInnerTexts();
     expect(hiddenFields).toEqual(expect.arrayContaining(['PID-1', 'PID-4', 'PID-5', 'PID-8']));
@@ -3856,7 +3856,7 @@ test('U7 without administration: no Ukrywanie danych in the menu or the section 
 });
 
 // ----------------------------------------------------------------------------
-// F4 B7 — "Zamaskuj" and "Zahaszuj" in a reading rule, and the organization's
+// F4 B7 - "Zamaskuj" and "Zahaszuj" in a reading rule, and the organization's
 // hash key. What the screen writes is checked against the server's own list of
 // rules, and what the preview shows against the values the server really made.
 // ----------------------------------------------------------------------------
@@ -3910,9 +3910,9 @@ test('B7 Zamaskuj and Zahaszuj on a JSON topic: four choices with their explanat
     await win.locator('[data-role="subject"] select').selectOption({ label: `${groupName} (1 osoba)` });
     await expect(fieldSeg(win, 'pacjent').locator('.tf-seg-opt')).toHaveText(['Pokaż', 'Ukryj', 'Zamaskuj', 'Zahaszuj']);
     const note = win.locator('[data-role="actions-note"]');
-    await expect(note).toContainText('Zamaskuj — Widać 3 ostatnie znaki, reszta to gwiazdki');
+    await expect(note).toContainText('Zamaskuj - Widać 3 ostatnie znaki, reszta to gwiazdki');
     await expect(note).toContainText('np. ********359');
-    await expect(note).toContainText('Zahaszuj — Zamiast wartości widać stały ciąg znaków: ta sama wartość daje zawsze ten sam hasz w całej organizacji');
+    await expect(note).toContainText('Zahaszuj - Zamiast wartości widać stały ciąg znaków: ta sama wartość daje zawsze ten sam hasz w całej organizacji');
     await expect(note).toContainText('W JSON zamaskowane lub zahaszowane pole staje się tekstem');
     await expect(win.locator('tf-tag-input[data-role="extra-masked"]')).toHaveCount(1);
     await expect(win.locator('tf-tag-input[data-role="extra-hashed"]')).toHaveCount(1);
@@ -3922,7 +3922,7 @@ test('B7 Zamaskuj and Zahaszuj on a JSON topic: four choices with their explanat
     const impact = win.locator('[data-role="impact"]');
     await expect(impact).toContainText(`Dla „${groupName}” znikną z wiadomości pola: termin.`);
     await expect(impact).toContainText(`Dla „${groupName}” pole pacjent będzie widoczne tylko jako gwiazdki z 3 ostatnimi znakami.`);
-    await expect(impact).toContainText(`Dla „${groupName}” zamiast wartości pola lekarz pojawi się hasz — stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.`);
+    await expect(impact).toContainText(`Dla „${groupName}” zamiast wartości pola lekarz pojawi się hasz - stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.`);
     await windowFits(page, 'tf-window.tb-hiding-window', DESKTOP.width);
     await settled(page);
     await page.screenshot({ path: path.join(SHOTS, 'tp-ukrywanie-dodaj-maska-wizyty.png') });
@@ -3939,8 +3939,8 @@ test('B7 Zamaskuj and Zahaszuj on a JSON topic: four choices with their explanat
     await expect(row.locator('.tf-chip', { hasText: 'Zahaszuj' })).toHaveCount(1);
     await expect(row.locator('.tf-chip', { hasText: 'Ukryj' })).toHaveCount(1);
     const legend = s.locator('[data-role="legend"]');
-    await expect(legend).toContainText('Zamaskuj — Widać 3 ostatnie znaki');
-    await expect(legend).toContainText('Zahaszuj — Zamiast wartości widać stały ciąg znaków');
+    await expect(legend).toContainText('Zamaskuj - Widać 3 ostatnie znaki');
+    await expect(legend).toContainText('Zahaszuj - Zamiast wartości widać stały ciąg znaków');
     await assertNoBannedWords(page);
     await assertNoOverflow(page);
     await page.screenshot({ path: path.join(SHOTS, 'tp-ukrywanie-maska-wizyty.png'), fullPage: true });
@@ -4462,7 +4462,7 @@ test('B7 at 390x844: the four choices, the explanation and the key window fit th
 });
 
 // ----------------------------------------------------------------------------
-// F4 B6 — rules on topics of Avro, Protobuf and Thrift messages. The records are
+// F4 B6 - rules on topics of Avro, Protobuf and Thrift messages. The records are
 // the golden documents of the registry (tentaflow-core/tests/fixtures/
 // bus_schema_registry), published over REST by a key that may send; what the
 // screen shows is checked against the bytes the server really returns.
@@ -4579,7 +4579,7 @@ async function binaryRuleScenario(page, request, kind) {
     await expect(fieldSeg(win, spec.hide[0]).locator('.tf-seg-opt')).toHaveText(['Pokaż', 'Ukryj', 'Zamaskuj', 'Zahaszuj']);
     await expect(fieldSeg(win, spec.hide[0]).locator('.tf-seg-opt').nth(2)).toBeDisabled();
     await expect(fieldSeg(win, spec.hide[0]).locator('.tf-seg-opt').nth(3)).toBeDisabled();
-    await expect(win.locator('[data-role="source-note"]')).toContainText(`Pola pochodzą ze wzoru ${subject} (${spec.label}), wersja 1 — to pola najwyższego poziomu.`);
+    await expect(win.locator('[data-role="source-note"]')).toContainText(`Pola pochodzą ze wzoru ${subject} (${spec.label}), wersja 1 - to pola najwyższego poziomu.`);
     await expect(win.locator('[data-role="actions-note"]')).toContainText('„Zamaskuj” i „Zahaszuj” są niedostępne dla formatów binarnych.');
     await expect(win.locator('[data-role="actions-note"]')).toContainText('Odbiorca z tą zasadą dostaje wiadomość zakodowaną pod-schematem');
     await expect(win.locator('tf-tag-input')).toHaveCount(0);
@@ -4598,7 +4598,7 @@ async function binaryRuleScenario(page, request, kind) {
     const row = ruleRow(page, groupName);
     for (const field of spec.hide) await expect(row).toContainText(field);
     await expect(row.locator('.tf-chip', { hasText: 'Ukryj' })).toHaveCount(spec.hide.length);
-    await expect(s.locator('[data-role="legend"]')).toContainText('Ukryj — ');
+    await expect(s.locator('[data-role="legend"]')).toContainText('Ukryj - ');
     await expect(s.locator('[data-role="legend"]')).not.toContainText('Zamaskuj');
     await assertNoBannedWords(page);
     await assertNoOverflow(page);
@@ -4675,7 +4675,7 @@ test('B6 Avro writing rules: the meaning of "set", the live warning, a required 
     await win.locator('[data-role="kind"] .tf-seg-opt', { hasText: 'Wszyscy' }).click();
     await win.locator('[data-role="direction"] .tf-seg-opt', { hasText: 'Zapis' }).click();
     await expect(fieldSeg(win, 'id').locator('.tf-seg-opt')).toHaveText(['Dozwolone', 'Wymagane', 'Niedozwolone']);
-    await expect(win.locator('[data-role="actions-note"]')).toContainText('Pole Avro jest „ustawione”, gdy jego wartość różni się od wartości domyślnej wzoru (a gdy domyślnej nie ma — od null).');
+    await expect(win.locator('[data-role="actions-note"]')).toContainText('Pole Avro jest „ustawione”, gdy jego wartość różni się od wartości domyślnej wzoru (a gdy domyślnej nie ma - od null).');
     const warn = win.locator('[data-role="binary-warn"]');
     await expect(warn).toBeHidden();
     // `note` has null as its default, `customer` has neither: the second is set in every message.
@@ -4713,7 +4713,7 @@ test('B6 Avro writing rules: the meaning of "set", the live warning, a required 
     await next.locator('[data-act="save"]').click();
     const refusal = next.locator('[data-role="error"]');
     await expect(refusal).toBeVisible({ timeout: 15000 });
-    await expect(refusal).toContainText(`Nowa wersja wzoru nie ma pola „id”, a zasada zapisu topiku ${topic} wymaga tego pola — każdy zapis do topiku zostałby odrzucony. Zmień najpierw tę zasadę (Ukrywanie danych topiku ${topic}), a potem dodaj wersję.`);
+    await expect(refusal).toContainText(`Nowa wersja wzoru nie ma pola „id”, a zasada zapisu topiku ${topic} wymaga tego pola - każdy zapis do topiku zostałby odrzucony. Zmień najpierw tę zasadę (Ukrywanie danych topiku ${topic}), a potem dodaj wersję.`);
     await settled(page);
     await page.screenshot({ path: path.join(SHOTS, 'f4-b6-wzor-nowa-wersja-odmowa.png') });
     await cancelOut(next);
@@ -4769,7 +4769,7 @@ test('B6 a rule of the reader\'s own: the message browser shows a binary record 
     expect(await hexSize(browser)).toBe(`Treść binarna, ${fixture(spec.record).length - 4} bajtów`);
     await expect(browser.locator('[data-role="record-schema"]')).toContainText(/Wzór wiadomości: numer \d+/);
     await browser.locator('[data-act="show-schema"]').click();
-    await expect(browser.locator('.tb-record-schema-title')).toContainText(/^Pod-schemat wzoru zam-avro-b6-.* \(Avro, wersja 1\) — tylko pola, które zasada pokazuje$/, { timeout: 15000 });
+    await expect(browser.locator('.tb-record-schema-title')).toContainText(/^Pod-schemat wzoru zam-avro-b6-.* \(Avro, wersja 1\) - tylko pola, które zasada pokazuje$/, { timeout: 15000 });
     const derived = JSON.parse(await browser.locator('[data-role="record-schema-text"]').textContent());
     expect(derived.fields.map((f) => f.name)).toEqual(['id', 'paid', 'status', 'note', 'lines', 'attrs', 'checksum', 'price']);
     await windowFits(page, 'tf-window.tb-preview-window', DESKTOP.width);
@@ -4839,8 +4839,8 @@ test('T12: when the node stops, the list keeps its last data under the connectio
   server = null;
   // The whole dashboard lost its node: the platform's connection notice takes
   // over, and the screen underneath keeps what it last showed instead of
-  // blanking it. (A failed list load with a live node — the tab's own error
-  // card — is covered by topics.test.js.)
+  // blanking it. (A failed list load with a live node - the tab's own error
+  // card - is covered by topics.test.js.)
   await expect(page.locator('.conn-overlay.visible')).toBeVisible({ timeout: 30000 });
   await expect(topicsTable(page).locator('tbody tr')).toHaveCount(3);
   await expect(topicRow(page, 'wyniki-badan')).toContainText('HL7 v2');

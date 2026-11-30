@@ -1,4 +1,4 @@
-// ===== File: shell.js — off-canvas navigation for the mockups on narrow screens =====
+// ===== File: shell.js - off-canvas navigation for the mockups on narrow screens =====
 (function () {
   document.querySelectorAll('.app').forEach(function (app) {
     var toggle = app.querySelector('.nav-toggle');

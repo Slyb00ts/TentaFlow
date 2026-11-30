@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/mod.rs — UI channel typed primitives (catalog §1)
+// File: protocol/ui/mod.rs - UI channel typed primitives (catalog §1)
 // Purpose: semantic tokens, ValueFormat, StatePath/BindRef/BindSpec,
 // Accessibility, Visibility and EventKind. Concrete components (§2–§7) and
 // Handler/LocalAction recursion land in later chunks.

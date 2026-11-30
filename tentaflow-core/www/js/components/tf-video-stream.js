@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tf-video-stream.js
 // Purpose: <tf-video-stream stream-id="camera:cam_xxx" [label] [height-px] [fit]>
-//          — a live video tile on Media Source Extensions. It subscribes to the
+//          - a live video tile on Media Source Extensions. It subscribes to the
 //          stream in StreamHub over the binary WS (Chunk B protocol) and feeds
 //          fMP4 chunks into a SourceBuffer attached to <video>. On
 //          disconnectedCallback it sends StreamCloseRequest and frees the blob URL.
@@ -27,17 +27,17 @@ const RESUBSCRIBE_BACKOFF_MS = [1000, 2000, 5000];
 
 // Ile razy probujemy sie wznowic, zanim uznamy strumien za trwale niedostepny.
 // Serwer zwraca `stream_not_registered` ZAROWNO gdy kamera wlasnie wstaje (stan
-// przejsciowy — retry ma sens), JAK I gdy jej u niego nie ma wcale (stan trwaly —
+// przejsciowy - retry ma sens), JAK I gdy jej u niego nie ma wcale (stan trwaly -
 // retry nie pomoze NIGDY). Klient nie umie tych dwoch rozroznic, wiec probuje
 // przez ~23 s (1+2+5*4) i potem oddaje decyzje uzytkownikowi. Bez tego limitu
 // kazdy martwy kafelek pukal co 5 s bez konca, zasmiecajac konsole i zajmujac
-// slot z puli MAX_STREAM_SUBS_PER_USER (8) — az kolejne kafelki dostawaly
+// slot z puli MAX_STREAM_SUBS_PER_USER (8) - az kolejne kafelki dostawaly
 // falszywy blad o przekroczeniu limitu subskrypcji.
 const MAX_RESUBSCRIBE_ATTEMPTS = 6;
 
 // Watchdog "subskrybowano, ale zero danych": jesli po wyslaniu SubscribeRequest
 // przez ten czas nie przyjdzie ZADEN StreamFrame (nawet init segment), traktujemy
-// subskrypcje jak nieudana — pelny reset pipeline'u + retry z backoffem. Lapie
+// subskrypcje jak nieudana - pelny reset pipeline'u + retry z backoffem. Lapie
 // kazdy przypadek cichej smierci (np. SubscribeResponse bez danych, zawieszony
 // handler po stronie serwera).
 //
@@ -45,7 +45,7 @@ const MAX_RESUBSCRIBE_ATTEMPTS = 6;
 // serwera, inaczej klient zrywa subskrypcje TUZ PRZED danymi i nic nigdy nie
 // dolatuje. Hub odsyla `SubscribeResponse` dopiero z gotowym init segmentem, a
 // serwer daje na to 10 s (`INIT_SEGMENT_TIMEOUT`), restartowane w momencie
-// wpiecia galezi B — czyli do ~20 s, gdy galaz czeka na wynegocjowanie caps
+// wpiecia galezi B - czyli do ~20 s, gdy galaz czeka na wynegocjowanie caps
 // zimnej kamery. Zmierzone na produkcji: attach po 7,5 s, init segment 3 s
 // pozniej; przy 6 s klient zrywal w 53. sekundzie to, co serwer konczyl w 58.
 // Dluga wartosc nie opoznia realnych awarii: serwer i tak konczy w swoim budzecie
@@ -78,27 +78,27 @@ class TfVideoStream extends HTMLElement {
     this._subscriptionUnsub = null;
     this._activeStreamId = null;
     this._resubscribeTimer = null;
-    // Licznik prob resubscribe (indeks do RESUBSCRIBE_BACKOFF_MS) — zerowany
-    // po udanym SubscribeResponse. Unsub listenera lifecycle WS ('open') —
+    // Licznik prob resubscribe (indeks do RESUBSCRIBE_BACKOFF_MS) - zerowany
+    // po udanym SubscribeResponse. Unsub listenera lifecycle WS ('open') -
     // pozwala wznowic subskrypcje natychmiast po powrocie transportu zamiast
     // czekac na kolejny tick backoffu.
     this._resubscribeAttempt = 0;
     this._lifecycleUnsub = null;
     // Timer watchdoga no-data: uzbrajany przy kazdym subscribe, rozbrajany
-    // pierwszym StreamFrame. Po NO_DATA_WATCHDOG_MS bez danych — reset + retry.
+    // pierwszym StreamFrame. Po NO_DATA_WATCHDOG_MS bez danych - reset + retry.
     this._noDataWatchdog = null;
     this._disposed = false;
-    // CorrelationId aktywnej subskrypcji — potrzebny zeby wyslac
+    // CorrelationId aktywnej subskrypcji - potrzebny zeby wyslac
     // StreamCloseRequest na tym samym id co oryginalny SubscribeRequest.
     this._activeCorrelationId = null;
-    // Baza media-timeline (ns) z StreamSubscribeResponse — offset, ktory nakladka
+    // Baza media-timeline (ns) z StreamSubscribeResponse - offset, ktory nakladka
     // detekcji odejmuje od `pts_ns` ramek, by kotwiczyc overlay na klatce wideo.
     // null gdy strumien nie ma wspolnej osi z detekcjami (LiDAR/audio/relay).
     this._basePtsNs = null;
   }
 
   // Udostepnia baze media-time (ns) dla nakladki detekcji. Nakladka czyta ten
-  // getter przez `mediaBasePtsProvider` co klatke — sledzi zmiane przy resubscribe.
+  // getter przez `mediaBasePtsProvider` co klatke - sledzi zmiane przy resubscribe.
   get mediaBasePtsNs() {
     return this._basePtsNs;
   }
@@ -108,7 +108,7 @@ class TfVideoStream extends HTMLElement {
   connectedCallback() {
     this._disposed = false;
     if (!this._video) this._build();
-    // Po realnym detach (_stopSubscription) listener dblclick zostaje zdjety —
+    // Po realnym detach (_stopSubscription) listener dblclick zostaje zdjety -
     // przy ponownym podlaczeniu (bez _build) wpinamy go z powrotem.
     if (!this._onDblClick) {
       this._onDblClick = () => this._toggleFullscreen();
@@ -118,7 +118,7 @@ class TfVideoStream extends HTMLElement {
     if (this.hasAttribute('src')) { this._startFileSource(); return; }
     // The SDK reconciler can rip this element out of the DOM and re-insert it in
     // the same tick (disconnect→connect churn). If a deferred stop is pending
-    // from such a disconnect, cancel it and KEEP the live subscription — do not
+    // from such a disconnect, cancel it and KEEP the live subscription - do not
     // restart it (restarting would tear down + rebuild the backend mux branch,
     // which is exactly what left the tile stuck on "connecting").
     if (this._stopTimer) {
@@ -169,7 +169,7 @@ class TfVideoStream extends HTMLElement {
       .label[hidden] { display: none; }
       .status { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: var(--text-muted, #999); font-style: italic; pointer-events: none; padding: 0 12px; text-align: center; }
       .status[hidden] { display: none; }
-      /* Przycisk ponowienia to jedyny klikalny element nakladki statusu —
+      /* Przycisk ponowienia to jedyny klikalny element nakladki statusu -
          reszta zostaje przezroczysta dla zdarzen (dblclick = fullscreen). */
       .status .retry { pointer-events: auto; font-style: normal; cursor: pointer; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--tf-border, #1f2548); background: var(--tf-bg-3, #131736); color: var(--tf-text, #f5f6ff); font: inherit; }
       .status .retry:hover { border-color: var(--tf-border-hover, #2f3668); }
@@ -184,8 +184,8 @@ class TfVideoStream extends HTMLElement {
     });
 
     // Podwojny klik -> fullscreen tej kamery. Fullscreen bierzemy na kontenerze
-    // kafelka (rodzic hosta), zeby nakladka detekcji <canvas> — dolaczana jako
-    // rodzenstwo w tym samym kontenerze — pozostala widoczna na pelnym ekranie.
+    // kafelka (rodzic hosta), zeby nakladka detekcji <canvas> - dolaczana jako
+    // rodzenstwo w tym samym kontenerze - pozostala widoczna na pelnym ekranie.
     this._onDblClick = () => this._toggleFullscreen();
     this.addEventListener('dblclick', this._onDblClick);
 
@@ -195,7 +195,7 @@ class TfVideoStream extends HTMLElement {
 
     this._statusEl = document.createElement('div');
     this._statusEl.className = 'status';
-    this._statusEl.textContent = 'Łączenie ze strumieniem…';
+    this._statusEl.textContent = I18n.t('video_stream.connecting');
 
     this._shadow.append(style, this._video, this._labelEl, this._statusEl);
   }
@@ -233,7 +233,7 @@ class TfVideoStream extends HTMLElement {
   }
 
   // Przelacza fullscreen dla kafelka kamery. Wchodzimy na kontenerze kafelka
-  // (rodzic hosta) — obejmuje on <video> i nakladke detekcji. Ponowny dblclick
+  // (rodzic hosta) - obejmuje on <video> i nakladke detekcji. Ponowny dblclick
   // (lub Esc obslugiwany natywnie przez przegladarke) wychodzi z fullscreena.
   _toggleFullscreen() {
     const container = this.parentElement || this;
@@ -260,18 +260,18 @@ class TfVideoStream extends HTMLElement {
   }
 
   /// Kafelek po wyczerpaniu prob: uczciwy komunikat + ręczne ponowienie. Zero
-  /// dalszych automatycznych prób — strumień, którego serwer nie zna, nie wróci
+  /// dalszych automatycznych prób - strumień, którego serwer nie zna, nie wróci
   /// sam, a pukanie do niego zajmuje slot subskrypcji użytkownika.
   _showUnavailable() {
     if (!this._statusEl) return;
     this._statusEl.hidden = false;
     this._statusEl.textContent = '';
     const msg = document.createElement('div');
-    msg.textContent = 'Podgląd niedostępny — serwer nie ma tego strumienia.';
+    msg.textContent = I18n.t('video_stream.unavailable');
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'retry';
-    btn.textContent = 'Ponów';
+    btn.textContent = I18n.t('video_stream.retry');
     btn.addEventListener('click', () => {
       this._resubscribeAttempt = 0;
       this._resetMediaPipeline();
@@ -284,25 +284,25 @@ class TfVideoStream extends HTMLElement {
     if (this.hasAttribute('src')) return;
     const streamId = this.getAttribute('stream-id') ?? '';
     if (!streamId) {
-      this._setStatus('Brak identyfikatora strumienia.');
+      this._setStatus(I18n.t('video_stream.missing_stream_id'));
       return;
     }
     if (typeof window.MediaSource === 'undefined') {
-      this._setStatus('Przeglądarka nie wspiera MediaSource Extensions.');
+      this._setStatus(I18n.t('video_stream.mse_unsupported'));
       return;
     }
     this._activeStreamId = streamId;
-    // `_basePtsNs` celowo NIE jest zerowane — poprzednia baza obowiazuje do
+    // `_basePtsNs` celowo NIE jest zerowane - poprzednia baza obowiazuje do
     // nadejscia nowej z StreamSubscribeResponse, dzieki czemu nakladka detekcji
     // nie traci osi media-time na czas rekonektu.
-    this._setStatus('Łączenie ze strumieniem…');
+    this._setStatus(I18n.t('video_stream.connecting'));
 
     const mediaSource = new MediaSource();
     this._mediaSource = mediaSource;
     this._blobUrl = URL.createObjectURL(mediaSource);
     this._video.src = this._blobUrl;
     // Wlasciwy SourceBuffer tworzymy dopiero po `sourceopen` + przyjsciu
-    // SubscribeResponse z `mime_type` — MediaSource nie pozwala dodac bufora
+    // SubscribeResponse z `mime_type` - MediaSource nie pozwala dodac bufora
     // przed otwarciem, a serwer zna MIME dopiero po hub.subscribe().
     mediaSource.addEventListener(
       'sourceopen',
@@ -317,7 +317,7 @@ class TfVideoStream extends HTMLElement {
   }
 
   _openSubscription(streamId) {
-    // Flaga sygnalizujaca disposal w trakcie ApiBinary.subscribe — bez tego
+    // Flaga sygnalizujaca disposal w trakcie ApiBinary.subscribe - bez tego
     // pozno-rozwiazany unsub() wycieklby gdyby user zamknal panel zanim WS
     // sie podlaczyl. Trzymamy lokalnie zeby unikac wyscigow miedzy startami.
     const pending = { disposed: false };
@@ -326,7 +326,7 @@ class TfVideoStream extends HTMLElement {
     };
     this._armNoDataWatchdog();
     // Atrybut `preview` na elemencie wybiera wariant podgladu 720p/~1,5 Mbit/s
-    // (kafelki Live view) zamiast pelnej jakosci zrodla — oszczedza pasmo WAN
+    // (kafelki Live view) zamiast pelnej jakosci zrodla - oszczedza pasmo WAN
     // i nie glodzi WebSocketu detekcji na tym samym laczu.
     const preview = this.hasAttribute('preview');
     ApiBinary.subscribe(
@@ -357,8 +357,8 @@ class TfVideoStream extends HTMLElement {
       })
       .catch((err) => {
         console.warn('[tf-video-stream] subscribe failed:', err?.message ?? err);
-        this._setStatus('Nie udało się otworzyć strumienia.');
-        // Subskrypcja nie doszla do skutku (np. WS w trakcie reconnectu) —
+        this._setStatus(I18n.t('video_stream.open_failed'));
+        // Subskrypcja nie doszla do skutku (np. WS w trakcie reconnectu) -
         // sprzatnij pipeline i probuj ponownie z backoffem, az sie uda.
         this._resetMediaPipeline();
         this._scheduleResubscribe();
@@ -378,11 +378,11 @@ class TfVideoStream extends HTMLElement {
       return;
     }
     if (body._variant === 'StreamBody.Frame') {
-      // Dane plyna — subskrypcja zyje, watchdog no-data nie jest juz potrzebny.
+      // Dane plyna - subskrypcja zyje, watchdog no-data nie jest juz potrzebny.
       this._clearNoDataWatchdog();
       const data = body.data;
       if (!(data instanceof Uint8Array) || data.byteLength === 0) return;
-      // Kopia bytow — wasm pamiec moze byc reuse'owana po powrocie do
+      // Kopia bytow - wasm pamiec moze byc reuse'owana po powrocie do
       // dispatch loopa, a appendBuffer jest async.
       const buf = data.slice();
       this._enqueueAppend(buf);
@@ -395,18 +395,18 @@ class TfVideoStream extends HTMLElement {
     if (this._disposed) return;
     const reason = String(body?.reason ?? '');
     if (reason === 'client_request') {
-      // Spowodowane wlasnym close() — bez komunikatu i bez wznawiania.
+      // Spowodowane wlasnym close() - bez komunikatu i bez wznawiania.
       return;
     }
     // KAZDY inny koniec strumienia wymaga pelnego restartu pipeline'u +
     // resubscribe z backoffem:
-    //   subscriber_lagged   — serwer ubil subskrypcje (klient nie nadazal),
-    //   transport_closed    — syntetyczny koniec po padzie WS,
-    //   source_unregistered — zrodlo zniklo (np. restart kamery),
-    //   body Error (bez `reason`) — np. `stream_not_registered`, gdy resubscribe
+    //   subscriber_lagged   - serwer ubil subskrypcje (klient nie nadazal),
+    //   transport_closed    - syntetyczny koniec po padzie WS,
+    //   source_unregistered - zrodlo zniklo (np. restart kamery),
+    //   body Error (bez `reason`) - np. `stream_not_registered`, gdy resubscribe
     //     trafil w moment ZANIM kamera wrocila po restarcie; ciche porzucenie tu
     //     zostawialo kafelek martwy na zawsze mimo powrotu zrodla.
-    // Wlasne zamkniecia nigdy tu nie trafiaja — unsubscribe zdejmuje listener
+    // Wlasne zamkniecia nigdy tu nie trafiaja - unsubscribe zdejmuje listener
     // przed wyslaniem StreamCloseRequest, wiec pusty `reason` to zawsze serwer.
     const detail =
       body?._variant === 'Error'
@@ -420,15 +420,15 @@ class TfVideoStream extends HTMLElement {
   _onSubscriptionError(err) {
     if (this._disposed) return;
     const message = err?.message ?? String(err ?? '');
-    console.warn('[tf-video-stream] protocol error:', message, '— resubscribe');
+    console.warn('[tf-video-stream] protocol error:', message, '- resubscribe');
     // Blad protokolu konczy strumien po stronie serwera (IS_ERROR|IS_STREAM_END)
-    // — bez restartu kafelek zostalby martwy. Reset + retry z backoffem.
+    // - bez restartu kafelek zostalby martwy. Reset + retry z backoffem.
     this._resetMediaPipeline();
     this._scheduleResubscribe();
   }
 
   // Uzbraja watchdog no-data: subscribe wyslany, ale przez NO_DATA_WATCHDOG_MS
-  // nie przyszedl zaden StreamFrame (nawet init segment) — traktuj jak porazke
+  // nie przyszedl zaden StreamFrame (nawet init segment) - traktuj jak porazke
   // subskrypcji: pelny reset + retry z backoffem. Zabezpiecza kazda przyczyne
   // cichej smierci (SubscribeResponse bez danych, zgubiony init, martwy stream).
   _armNoDataWatchdog() {
@@ -456,7 +456,7 @@ class TfVideoStream extends HTMLElement {
     if (!this._mediaSource || this._mediaSource.readyState !== 'open') return;
     if (!this._mime) return;
     if (!('isTypeSupported' in MediaSource) || !MediaSource.isTypeSupported(this._mime)) {
-      this._setStatus(`Format nie wspierany: ${this._mime}`);
+      this._setStatus(I18n.t('video_stream.format_unsupported', { mime: this._mime }));
       return;
     }
     let sourceBuffer;
@@ -464,7 +464,7 @@ class TfVideoStream extends HTMLElement {
       sourceBuffer = this._mediaSource.addSourceBuffer(this._mime);
     } catch (e) {
       console.error('[tf-video-stream] addSourceBuffer failed:', e);
-      this._setStatus('Nie udało się utworzyć bufora video.');
+      this._setStatus(I18n.t('video_stream.buffer_failed'));
       return;
     }
     sourceBuffer.mode = 'segments';
@@ -482,10 +482,10 @@ class TfVideoStream extends HTMLElement {
   }
 
   _enqueueAppend(bytes) {
-    // Dekoder trwale nie nadaza za dostarczaniem — dalsze kolejkowanie tylko
+    // Dekoder trwale nie nadaza za dostarczaniem - dalsze kolejkowanie tylko
     // puchnie w pamieci, a dropniecie chunka zepsuloby strumien fMP4.
     if (this._appendQueue.length >= MAX_APPEND_QUEUE) {
-      console.warn('[tf-video-stream] append queue overflow — restart pipeline');
+      console.warn('[tf-video-stream] append queue overflow - restart pipeline');
       this._resetMediaPipeline();
       this._scheduleResubscribe();
       return;
@@ -511,15 +511,15 @@ class TfVideoStream extends HTMLElement {
     } catch (e) {
       this._appending = false;
       console.warn('[tf-video-stream] appendBuffer failed:', e?.name, e?.message);
-      // QuotaExceeded — agresywnie obetnij bufor i sproboj jeszcze raz.
+      // QuotaExceeded - agresywnie obetnij bufor i sproboj jeszcze raz.
       if (e?.name === 'QuotaExceededError') {
         this._forceTrimBuffer();
-        // Wrzuc bajt z powrotem na poczatek kolejki — sproboj po updateend
+        // Wrzuc bajt z powrotem na poczatek kolejki - sproboj po updateend
         // wywolanym przez remove().
         this._appendQueue.unshift(bytes);
         return;
       }
-      // Inne bledy (np. zly init segment) — restart pipeline'u.
+      // Inne bledy (np. zly init segment) - restart pipeline'u.
       this._resetMediaPipeline();
       this._scheduleResubscribe();
     }
@@ -547,14 +547,14 @@ class TfVideoStream extends HTMLElement {
     // hiccup underran the decoder and stalled. A ~1s cushion keeps a few
     // fragments queued ahead of the playhead; the camera's wall-clock latency
     // stays low while the player no longer starves on jitter.
-    // Jitter buffer ahead of the playhead — NOT network latency (a LAN robot is
+    // Jitter buffer ahead of the playhead - NOT network latency (a LAN robot is
     // ~3-4ms). It only needs to cover a couple of fMP4 fragments so the decoder
     // never starves between fragments. With a clean continuous server timeline
     // (h264timestamper + param-only AUs dropped) a small cushion suffices.
-    // Poduszka 0.5 s = 2-3 fragmenty fMP4 przy kadencji 200 ms — mniejsza
+    // Poduszka 0.5 s = 2-3 fragmenty fMP4 przy kadencji 200 ms - mniejsza
     // wartosc glodzi dekoder miedzy fragmentami (waiting→append→playing).
     const TARGET_LATENCY_SECS = 0.5;
-    // Twarda granica dryfu — powyzej NIE czekamy, tylko przeskakujemy na
+    // Twarda granica dryfu - powyzej NIE czekamy, tylko przeskakujemy na
     // live-edge (bufor odjechal za daleko po dluzszym stallu / karcie w tle).
     const HARD_SNAP_SECS = 1.5;
     // Histereza lekkiego przyspieszenia (catch-up bez skokow): wlaczamy
@@ -571,18 +571,18 @@ class TfVideoStream extends HTMLElement {
     }
     const behind = end - v.currentTime;
     if (v.currentTime < start || behind > HARD_SNAP_SECS) {
-      // Przeskok na live-edge — bez czekania na plynne nadgonienie.
+      // Przeskok na live-edge - bez czekania na plynne nadgonienie.
       try {
         v.currentTime = Math.max(start, end - TARGET_LATENCY_SECS);
       } catch (e) {
-        // Not seekable yet — retry on the next updateend.
+        // Not seekable yet - retry on the next updateend.
       }
       if (v.playbackRate !== 1.0) v.playbackRate = 1.0;
     } else if (behind > CATCHUP_ON_SECS) {
       // Lekkie przyspieszenie, zeby plynnie dogonic live-edge bez skoku.
       if (v.playbackRate !== CATCHUP_RATE) v.playbackRate = CATCHUP_RATE;
     } else if (behind <= CATCHUP_OFF_SECS && v.playbackRate !== 1.0) {
-      // Dogonione — powrot do normalnej predkosci.
+      // Dogonione - powrot do normalnej predkosci.
       v.playbackRate = 1.0;
     }
     if (v.paused) {
@@ -593,21 +593,21 @@ class TfVideoStream extends HTMLElement {
 
   _maybeTrimBuffer() {
     if (!this._sourceBuffer || this._sourceBuffer.updating) return;
-    // Sprawdz czy MediaSource jest dalej otwarte — czytanie `.buffered` z
+    // Sprawdz czy MediaSource jest dalej otwarte - czytanie `.buffered` z
     // sourceBuffer usunietego z MS rzuca InvalidStateError.
     if (!this._mediaSource || this._mediaSource.readyState !== 'open') return;
     let ranges;
     try {
       ranges = this._sourceBuffer.buffered;
     } catch (e) {
-      // SourceBuffer usuniety z parent MS — restart pipeline'u.
+      // SourceBuffer usuniety z parent MS - restart pipeline'u.
       return;
     }
     if (ranges.length === 0) return;
     const start = ranges.start(0);
     // Trzymamy ~6 s historii przed playheadem. Per spec MSE (Coded Frame
     // Removal) usuniecie keyframe'a kasuje tez wszystkie zalezne ramki az do
-    // nastepnego random access pointa — ciecie blizej playheadu przy dlugim
+    // nastepnego random access pointa - ciecie blizej playheadu przy dlugim
     // GOP-ie (brak kolejnego keyframe'a w buforze) oproznialoby CALY bufor
     // (stall + hard-snap co interwal keyframe). 6 s pokrywa GOP do ~4-5 s
     // z marginesem; pamiec ~1 MB przy 720p@1.5Mbps. Przycinamy regularnie
@@ -622,7 +622,7 @@ class TfVideoStream extends HTMLElement {
       console.warn('[tf-video-stream] remove(buffered) failed:', e?.message);
       return;
     }
-    // Bufor niepusty przed remove nie ma prawa stac sie pusty — jesli sie
+    // Bufor niepusty przed remove nie ma prawa stac sie pusty - jesli sie
     // oproznil, ciecie zahaczylo o keyframe otwierajacy biezacy GOP.
     try {
       if (this._sourceBuffer.buffered.length === 0) {
@@ -639,7 +639,7 @@ class TfVideoStream extends HTMLElement {
     if (ranges.length === 0) return;
     const start = ranges.start(0);
     const end = ranges.end(ranges.length - 1);
-    // Zostaw tylko ostatnie 5 sekund — agresywne odzyskanie pamieci.
+    // Zostaw tylko ostatnie 5 sekund - agresywne odzyskanie pamieci.
     const removeUntil = Math.max(start, end - 5);
     if (removeUntil <= start) return;
     try {
@@ -655,7 +655,7 @@ class TfVideoStream extends HTMLElement {
     this._appending = false;
     this._sourceBuffer = null;
     this._mime = null;
-    // `_basePtsNs` zostaje — nowa wartosc przyjdzie w StreamSubscribeResponse
+    // `_basePtsNs` zostaje - nowa wartosc przyjdzie w StreamSubscribeResponse
     // kolejnej subskrypcji; do tego czasu nakladka detekcji uzywa starej osi.
     this._mediaSourceReady = false;
     if (this._mediaSource) {
@@ -698,7 +698,7 @@ class TfVideoStream extends HTMLElement {
       this._armLifecycleResume();
       return;
     }
-    this._setStatus(`Łączenie ponownie… (${this._resubscribeAttempt + 1}/${MAX_RESUBSCRIBE_ATTEMPTS})`);
+    this._setStatus(I18n.t('video_stream.reconnecting', { attempt: this._resubscribeAttempt + 1, max: MAX_RESUBSCRIBE_ATTEMPTS }));
     const delay =
       RESUBSCRIBE_BACKOFF_MS[Math.min(this._resubscribeAttempt, RESUBSCRIBE_BACKOFF_MS.length - 1)];
     this._resubscribeAttempt += 1;
@@ -707,13 +707,13 @@ class TfVideoStream extends HTMLElement {
       if (this._disposed || !this.isConnected) return;
       this._startSubscription();
     }, delay);
-    // Gdy WS lezy, nie czekaj slepo na tick backoffu — jednorazowy listener
+    // Gdy WS lezy, nie czekaj slepo na tick backoffu - jednorazowy listener
     // lifecycle 'open' wznawia subskrypcje od razu po powrocie transportu.
     if (!ApiBinary.isConnected()) this._armLifecycleResume();
   }
 
   /// Jednorazowy listener lifecycle WS: powrot transportu ('open') zeruje licznik
-  /// prob i wznawia subskrypcje natychmiast. Zerowanie jest tu istotne — bez niego
+  /// prob i wznawia subskrypcje natychmiast. Zerowanie jest tu istotne - bez niego
   /// dluga przerwa w WS wypalilaby limit prob i kafelek zostalby martwy mimo
   /// wrocenia lacza.
   _armLifecycleResume() {
@@ -750,7 +750,7 @@ class TfVideoStream extends HTMLElement {
     this._resubscribeAttempt = 0;
     // ApiBinary.subscribe usuwa server-side state przez StreamEnd; bezposrednio
     // zamykajac listener prosto unsubscribe'ujemy. Serwer wykryje rozlaczony
-    // socket lub klient moze opcjonalnie wyslac StreamCloseRequest — robimy
+    // socket lub klient moze opcjonalnie wyslac StreamCloseRequest - robimy
     // to gdy znamy stream-id, zeby serwer od razu zwolnil slot quoty.
     const streamId = this._activeStreamId;
     if (this._subscriptionUnsub) {
@@ -763,7 +763,7 @@ class TfVideoStream extends HTMLElement {
     }
     if (streamId) {
       // Best-effort cleanup po stronie serwera. Nieoczekiwane bledy ignorujemy
-      // — server tak czy inaczej zwolni subscription po EOF socketu.
+      // - server tak czy inaczej zwolni subscription po EOF socketu.
       ApiBinary.action('streamCloseRequest', { streamId }).catch(() => {
         /* ignore */
       });

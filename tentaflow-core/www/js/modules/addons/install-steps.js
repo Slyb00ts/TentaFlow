@@ -10,7 +10,7 @@
 //              step reports. A failed step is shown as failed with its message
 //              and can be run again; closing with a step that is not green says
 //              so instead of looking finished. Nothing is remembered between
-//              runs — a result describes the run that produced it.
+//              runs - a result describes the run that produced it.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -157,7 +157,7 @@ export function openInstallSteps({ addonId, packageName, steps, onClose }) {
     el.querySelector('[data-role="result"]').innerHTML = outcome ? resultHtml(outcome) : '';
   };
 
-  /** Runs one step; resolves to its status. Never throws — a transport error is
+  /** Runs one step; resolves to its status. Never throws - a transport error is
    *  a failed result like any other. */
   const runStep = async (step) => {
     if (running.has(step.id)) return 'running';

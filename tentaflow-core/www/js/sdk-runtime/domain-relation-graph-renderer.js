@@ -1,17 +1,17 @@
 // =============================================================================
 // Plik: sdk-runtime/domain-relation-graph-renderer.js
-// Opis: Renderer RelationGraph (0x0703) — mapper na <tf-relation-graph>.
+// Opis: Renderer RelationGraph (0x0703) - mapper na <tf-relation-graph>.
 // Waliduje CBOR FieldMap (nodes_path/edges_path/layout/interactive/max_nodes),
 // czyta i sanityzuje dane grafu ze store (kształt GraphNode/GraphEdge z
 // inline.rs: node {id,label,node_type,icon?,tone?}, edge {id,source_id,
 // target_id,label?,weight?,tone?}; opcjonalny klucz stanu `style:"dashed"`
-// rysuje krawędź kreskowaną — podobieństwo semantyczne z mockupu n02) i
+// rysuje krawędź kreskowaną - podobieństwo semantyczne z mockupu n02) i
 // subskrybuje oba StatePath. Eventy komponentu (node_click/edge_click z
 // {node_id}/{edge_id} w detail) idą wprost do dispatcher-a przez
-// applyEventHandlers — komponent JEST root elementem.
+// applyEventHandlers - komponent JEST root elementem.
 //
 // Spec ref: docs/ADDON_UI_COMPONENT_CATALOG_v1.md §0x0703 + inline.rs
-// GraphNode/GraphEdge. RelationGraph nie ma typed structu w sdk-spec —
+// GraphNode/GraphEdge. RelationGraph nie ma typed structu w sdk-spec -
 // FieldMap jest walidowany tutaj wg katalogu.
 // =============================================================================
 
@@ -42,7 +42,7 @@ function requireU32(v, ctx) {
 }
 
 // State labels are usually plain strings; addons that mirror the GraphNode
-// wire shape may store a BindRef object instead — resolve it via the store.
+// wire shape may store a BindRef object instead - resolve it via the store.
 function readLabel(raw, store) {
   if (typeof raw === 'string') return raw;
   if (raw && typeof raw === 'object' && typeof raw.kind === 'string') {
@@ -62,7 +62,7 @@ function finiteOrNull(raw) {
 }
 
 /// Reads + sanitises graph nodes from the store. Malformed entries (no
-/// string id) are skipped — state is live addon data, not validated wire.
+/// string id) are skipped - state is live addon data, not validated wire.
 export function readGraphNodes(store, path) {
   let arr;
   try { arr = store.read(path); } catch { arr = undefined; }
@@ -136,7 +136,7 @@ function renderRelationGraph(component, ctx) {
   const maxNodes = requireU32(
     ctx.readField(component.fields, 4), 'RelationGraph.max_nodes'
   );
-  // Field 5 (optional): selected_path — StatePath of the selected node id.
+  // Field 5 (optional): selected_path - StatePath of the selected node id.
   // Lets the addon drive/clear the highlight (e.g. detail-panel rows or a
   // BFS-depth reset) without re-rendering the canvas.
   const selectedPathRaw = ctx.readField(component.fields, 5);
@@ -154,7 +154,7 @@ function renderRelationGraph(component, ctx) {
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
       : false;
 
-  // Selection is only applied when the id exists in the CURRENT node set —
+  // Selection is only applied when the id exists in the CURRENT node set -
   // a stale id (node filtered out between patches) would otherwise keep the
   // pulse loop running with no visible selection. Re-validated on every
   // nodes update as well, since either path can change first.

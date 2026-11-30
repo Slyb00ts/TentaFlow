@@ -102,11 +102,11 @@ function open(overrides = {}) {
 test('the window offers the in-sync copy, disables the others with the reason, and says what happens', async () => {
   const { win, calls } = open();
   assert.equal(win.getAttribute('modal'), '');
-  assert.match(win._titleEl.textContent, /Przenieś prowadzenie — odczyty-urzadzen$/);
+  assert.match(win._titleEl.textContent, /Przenieś prowadzenie - odczyty-urzadzen$/);
   assert.match(win.querySelector('.tb-explain-box').textContent, /z całym topikiem odczyty-urzadzen.*wszystkie jego partycje razem z nieprzetworzonymi wiadomościami/);
   const cards = [...win.querySelectorAll('tf-choice-card')];
   assert.deepEqual(cards.map((c) => [c.getAttribute('heading'), c.hasAttribute('disabled')]), [['rig26', false], ['mainpc', true], ['mac-studio', true]]);
-  assert.match(norm(cards[2].getAttribute('description')), /w tyle o 87 MB według nodu prowadzącego mainpc — nie może przejąć/);
+  assert.match(norm(cards[2].getAttribute('description')), /w tyle o 87 MB według nodu prowadzącego mainpc - nie może przejąć/);
   assert.match(norm(win.querySelector('[data-role="impact"]').textContent), /Topik odczyty-urzadzen razem z nieprzetworzonymi wiadomościami będzie prowadził node rig26\..*najwyżej 5 s.*jeszcze raz/);
   assert.match(win.textContent, /dzienniku audytu/);
   win.querySelector('[data-act="move"]').click();
@@ -166,7 +166,7 @@ test('seen from a node that does not lead, the leader\'s own row says how far a 
   const cards = [...win.querySelectorAll('tf-choice-card')];
   assert.equal(cards[2].getAttribute('heading'), 'mac-studio · preferowany');
   assert.equal(cards[2].hasAttribute('disabled'), true);
-  assert.match(norm(cards[2].getAttribute('description')), /^kopia w tyle o 12,4 MB według nodu prowadzącego mainpc — nie może przejąć, dopóki nie dogoni$/);
+  assert.match(norm(cards[2].getAttribute('description')), /^kopia w tyle o 12,4 MB według nodu prowadzącego mainpc - nie może przejąć, dopóki nie dogoni$/);
 });
 
 test('only a paused consumer (or a pause that cannot be read) blocks the whole topic', () => {

@@ -1,4 +1,4 @@
-// ===== File: Program.cs — hello-dotnet smoke addon =====
+// ===== File: Program.cs - hello-dotnet smoke addon =====
 // End-to-end proof of the .NET addon toolchain: lifecycle exports, storage
 // round-trip, logging, tool dispatch and a CBOR UI panel rendered through
 // ui_render_cbor.

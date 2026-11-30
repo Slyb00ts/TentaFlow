@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: eks_a10_multi.swift
-// Opis: EKS-A10 — diagnoza spowolnienia predict przy WIELU załadowanych modelach
+// Opis: EKS-A10 - diagnoza spowolnienia predict przy WIELU załadowanych modelach
 //       ANE (80 mlmodelc warstw FFN Bielika). Ładuje N modeli (T1024, cpuAndNeuralEngine),
 //       mierzy per predict czas ścienny, czas CPU procesu (getrusage) i czas CPU
 //       wątków (thread_info), zlicza ostrzeżenia "E5 bundle" (E5RT pisze je na
-//       stdout ORAZ stderr — liczone w obu strumieniach potomka), robi
+//       stdout ORAZ stderr - liczone w obu strumieniach potomka), robi
 //       MLComputePlan po załadowaniu wszystkich, sprawdza vm_stat i RSS aned.
 //       Kontrole: T256, 80× ten sam plik, 80 kopii pliku, mlpackage kompilowane
 //       on-device, computeUnits all, opcje MLModelConfiguration.
@@ -66,7 +66,7 @@ func thermalState() -> String {
     }
 }
 
-/// Czas CPU całego procesu (user+system) w µs — getrusage(RUSAGE_SELF).
+/// Czas CPU całego procesu (user+system) w µs - getrusage(RUSAGE_SELF).
 func processCpuUs() -> Double {
     let u = rusageNow()
     return u.userUs + u.sysUs
@@ -84,7 +84,7 @@ func rusageNow() -> Usage {
                  minflt: Double(r.ru_minflt), majflt: Double(r.ru_majflt))
 }
 
-/// Czas CPU każdego żywego wątku (user+system, µs) z nazwą pthread — thread_info(THREAD_BASIC_INFO).
+/// Czas CPU każdego żywego wątku (user+system, µs) z nazwą pthread - thread_info(THREAD_BASIC_INFO).
 func threadCpuUs() -> [UInt32: (name: String, us: Double)] {
     var list: thread_act_array_t? = nil
     var count: mach_msg_type_number_t = 0
@@ -214,7 +214,7 @@ try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories
 // ------------------------------------------------------------------ balast
 
 /// Wątek „ballast”: alokuje ballastMiB, zapisuje całość, potem w pętli przemiata po 64 MiB (memset)
-/// z krótkimi przerwami — jak silnik, który równolegle trzyma i czyta swoje wagi CPU/GPU.
+/// z krótkimi przerwami - jak silnik, który równolegle trzyma i czyta swoje wagi CPU/GPU.
 func startBallast() {
     guard ballastMiB > 0 else { return }
     let ready = DispatchSemaphore(value: 0)
@@ -293,7 +293,7 @@ func specs(_ n: Int) -> [Spec] {
         case "same-path":
             out.append(Spec(name: "L00_gate_up#\(i)", kind: .gateUp, url: modelsDir.appendingPathComponent("L00_gate_up.mlmodelc")))
         case "copies":
-            // kopie (APFS clone) w outDir/copies/L00_gate_up_XX.mlmodelc — tworzone przez rodzica
+            // kopie (APFS clone) w outDir/copies/L00_gate_up_XX.mlmodelc - tworzone przez rodzica
             out.append(Spec(name: "L00_gate_up_kopia\(i)", kind: .gateUp,
                             url: outDir.appendingPathComponent(String(format: "copies/L00_gate_up_%02d.mlmodelc", i))))
         case "compiled":
@@ -535,7 +535,7 @@ func runOnce(n: Int, label: String) {
             slow.append(String(format: "%@ (nr %d) %.1f ms, CPU %.1f ms", list[i].name, i + 1, median(wall[i]), median(cpu[i])))
         }
     }
-    print("- modele wolniejsze niż 1,5× najszybszy tego rodzaju: " + (slow.isEmpty ? "brak" : "\(slow.count) — " + slow.prefix(12).joined(separator: "; ") + (slow.count > 12 ? "; …" : "")))
+    print("- modele wolniejsze niż 1,5× najszybszy tego rodzaju: " + (slow.isEmpty ? "brak" : "\(slow.count) - " + slow.prefix(12).joined(separator: "; ") + (slow.count > 12 ? "; …" : "")))
     let perModel = (0..<n).map { String(format: "%.1f/%.1f", median(wall[$0]), median(cpu[$0])) }.joined(separator: " ")
     print("- per model (mediana wall/CPU ms, kolejność ładowania): \(perModel)")
 
@@ -552,7 +552,7 @@ func runOnce(n: Int, label: String) {
         }
         print(String(format: "- MLComputePlan (%@) po załadowaniu wszystkich %d: linear w 100%% na ANE: %d modeli; z linear na CPU/GPU: %d; błędy: %d (%.0f s)%@",
                      fnName, n, aneAll, cpuAny, errs, Double(nowNs() - tp0) / 1e9,
-                     cpuNames.isEmpty ? "" : " — " + cpuNames.prefix(10).joined(separator: "; ")))
+                     cpuNames.isEmpty ? "" : " - " + cpuNames.prefix(10).joined(separator: "; ")))
         let e5Plan = countE5()
         print("- ostrzeżenia E5 po MLComputePlan: „E5 bundle” ×\(e5Plan.bundle) (przyrost +\(e5Plan.bundle - e5After.bundle))")
     }
@@ -587,13 +587,13 @@ func sweep(ns: [Int]) -> [String] {
         print(out, terminator: "")
         if p.terminationStatus != 0 { print("- potomek N=\(n) zakończył się kodem \(p.terminationStatus)\n") }
         for line in out.split(separator: "\n") where line.hasPrefix("RES|") { res.append(String(line)) }
-        // E5RT pisze komunikaty na fd 1 (stdout), nie tylko na fd 2 — zlicz je w stdout potomka,
+        // E5RT pisze komunikaty na fd 1 (stdout), nie tylko na fd 2 - zlicz je w stdout potomka,
         // pomijając własne linie harnessu (zaczynają się od "- ", "|", "#", "RES|").
         let e5Stdout = out.split(separator: "\n").filter {
             !$0.hasPrefix("- ") && !$0.hasPrefix("|") && !$0.hasPrefix("#") && !$0.hasPrefix("RES|")
                 && ($0.contains("E5") || $0.contains("ANE model load"))
         }
-        print("- komunikaty E5RT/ANE na stdout potomka N=\(n): \(e5Stdout.count)" + (e5Stdout.isEmpty ? "" : " — np. `\(e5Stdout[0].prefix(200))`"))
+        print("- komunikaty E5RT/ANE na stdout potomka N=\(n): \(e5Stdout.count)" + (e5Stdout.isEmpty ? "" : " - np. `\(e5Stdout[0].prefix(200))`"))
         print("")
         Thread.sleep(forTimeInterval: 2)
     }
@@ -609,7 +609,7 @@ func printSummary(_ res: [String]) {
         let f = r.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard f.count >= 4 else { continue }
         if f[3] != "ok" { print("| \(f[2]) | błąd: \(f.dropFirst(4).joined(separator: " ")) |"); continue }
-        var gu = ["—", "—", "—"], dn = ["—", "—", "—"]
+        var gu = ["-", "-", "-"], dn = ["-", "-", "-"]
         for k in f[4].split(separator: ";") {
             let parts = k.split(separator: ":").map(String.init)
             if parts.count == 4 {
@@ -618,7 +618,7 @@ func printSummary(_ res: [String]) {
         }
         func val(_ key: String) -> String {
             for x in f.dropFirst(5) where x.hasPrefix(key + "=") { return String(x.dropFirst(key.count + 1)) }
-            return "—"
+            return "-"
         }
         print("| \(f[2]) | \(gu[0]) | \(gu[1]) | \(gu[2]) | \(dn[0]) | \(dn[1]) | \(dn[2]) | \(val("round")) | \(val("cpushare")) | \(val("e5")) | \(val("first")) | \(val("aned")) |")
     }
@@ -643,12 +643,12 @@ case "run":
         print("")
     }
 case "sweep":
-    print("# EKS-A10 — wiele modeli ANE naraz: fn=\(fnName), units=\(unitsOpt), źródło=\(source), N ∈ \(nsList), każde N w NOWYM procesie")
+    print("# EKS-A10 - wiele modeli ANE naraz: fn=\(fnName), units=\(unitsOpt), źródło=\(source), N ∈ \(nsList), każde N w NOWYM procesie")
     print("")
     print("maszyna: \(ProcessInfo.processInfo.operatingSystemVersionString), stan termiczny \(thermalState()), katalog `\(modelsDir.path)`")
     print("")
     if source == "copies" {
-        // kopie (klony APFS) pliku L00_gate_up — czy problem to liczba modeli, czy łączny rozmiar wag
+        // kopie (klony APFS) pliku L00_gate_up - czy problem to liczba modeli, czy łączny rozmiar wag
         let dir = outDir.appendingPathComponent("copies")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for i in 0..<(nsList.max() ?? 80) {
@@ -664,7 +664,7 @@ case "sweep":
 case "sweep-inproc":
     // kontrola zwalniania: te same N kolejno w JEDNYM procesie, modele zwalniane między N
     redirectStderr(to: outDir.appendingPathComponent("stderr_inproc_\(source)_\(fnName)_\(unitsOpt).txt"))
-    print("# EKS-A10 — wiele modeli ANE naraz, N ∈ \(nsList) kolejno w JEDNYM procesie (zwalnianie między N)")
+    print("# EKS-A10 - wiele modeli ANE naraz, N ∈ \(nsList) kolejno w JEDNYM procesie (zwalnianie między N)")
     print("")
     var res: [String] = []
     for n in nsList {

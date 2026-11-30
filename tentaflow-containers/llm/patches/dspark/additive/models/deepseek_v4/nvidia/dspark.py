@@ -81,7 +81,7 @@ def _guard_slot_index(
     the worker. Clamp into range on-device so the gather degrades to a rejected
     speculation instead of a crash: this is the draft path only, so a clamped
     (wrong) slot yields a bad draft token that the target model simply rejects
-    at verification — it cannot corrupt output.
+    at verification - it cannot corrupt output.
 
     The clamp is graph-safe (pure device op, baked into the captured graph and
     active at replay). The loud host-side value log requires a device sync,

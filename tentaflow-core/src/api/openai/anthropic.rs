@@ -37,7 +37,7 @@ use super::server::OpenAIBody;
 pub struct AnthropicMessagesRequest {
     pub model: String,
 
-    /// Wymagane w Anthropic API — limit tokenow odpowiedzi.
+    /// Wymagane w Anthropic API - limit tokenow odpowiedzi.
     pub max_tokens: u32,
 
     pub messages: Vec<AnthropicMessage>,
@@ -52,7 +52,7 @@ pub struct AnthropicMessagesRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f32>,
 
-    /// Brak odpowiednika w OpenAI ChatCompletionRequest — pomijane.
+    /// Brak odpowiednika w OpenAI ChatCompletionRequest - pomijane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_k: Option<u32>,
 
@@ -77,7 +77,7 @@ pub struct AnthropicMessagesRequest {
 }
 
 /// Deklaracja narzedzia. Anthropic dopuszcza tez narzedzia serwerowe
-/// (`type: "web_search_20250305"` itd.) — te nie maja odpowiednika w OpenAI
+/// (`type: "web_search_20250305"` itd.) - te nie maja odpowiednika w OpenAI
 /// function calling i sa pomijane przy tlumaczeniu (brak `input_schema`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnthropicTool {
@@ -100,7 +100,7 @@ pub struct AnthropicToolChoice {
     pub name: Option<String>,
 }
 
-/// Request `POST /v1/messages/count_tokens` — `max_tokens` nie jest tu wymagane.
+/// Request `POST /v1/messages/count_tokens` - `max_tokens` nie jest tu wymagane.
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnthropicCountTokensRequest {
     #[allow(dead_code)]
@@ -115,7 +115,7 @@ pub struct AnthropicCountTokensRequest {
     pub tools: Option<Vec<AnthropicTool>>,
 }
 
-/// Pole `system` — string albo lista blokow `{type:"text",text}`.
+/// Pole `system` - string albo lista blokow `{type:"text",text}`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum AnthropicSystem {
@@ -143,7 +143,7 @@ impl AnthropicSystem {
     }
 }
 
-/// Wiadomosc Anthropic — `content` to string albo lista blokow (text/image).
+/// Wiadomosc Anthropic - `content` to string albo lista blokow (text/image).
 #[derive(Debug, Clone, Deserialize)]
 pub struct AnthropicMessage {
     pub role: String,
@@ -160,7 +160,7 @@ pub enum AnthropicContent {
 /// Blok zawartosci wejsciowej. Poza `text`/`image` obslugujemy bloki
 /// narzedziowe (`tool_use` w turze asystenta, `tool_result` w turze
 /// uzytkownika) oraz bloki rozumowania, ktore klienci Anthropic odsylaja w
-/// historii. Nieznane typy nie sa bledem requestu — sesja agenta trwa wiele
+/// historii. Nieznane typy nie sa bledem requestu - sesja agenta trwa wiele
 /// tur i twardy 400 zerwalby ja calkowicie, wiec sa logowane i pomijane.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -196,7 +196,7 @@ pub enum AnthropicContentBlock {
     Unsupported,
 }
 
-/// `tool_result.content` — string albo lista blokow (text/image).
+/// `tool_result.content` - string albo lista blokow (text/image).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum AnthropicToolResultContent {
@@ -236,7 +236,7 @@ pub struct AnthropicImageSource {
 }
 
 // =============================================================================
-// RESPONSE (Anthropic Messages — blocking)
+// RESPONSE (Anthropic Messages - blocking)
 // =============================================================================
 
 #[derive(Debug, Clone, Serialize)]
@@ -308,7 +308,7 @@ fn to_openai_request(
 
     let tools = to_openai_tools(req.tools.as_deref());
     // `tool_choice` bez `tools` nie ma sensu i czesc backendow OpenAI odrzuca
-    // taki request bledem — wysylamy je tylko razem.
+    // taki request bledem - wysylamy je tylko razem.
     let tool_choice = tools
         .as_ref()
         .and_then(|_| to_openai_tool_choice(req.tool_choice.as_ref()));
@@ -340,7 +340,7 @@ fn to_openai_request(
 
 /// Tlumaczy deklaracje narzedzi Anthropic na OpenAI. `input_schema` to ten sam
 /// JSON Schema co OpenAI `function.parameters`. Narzedzia serwerowe Anthropic
-/// (bez `input_schema`) sa pomijane — nie da sie ich wyrazic jako funkcji.
+/// (bez `input_schema`) sa pomijane - nie da sie ich wyrazic jako funkcji.
 fn to_openai_tools(tools: Option<&[AnthropicTool]>) -> Option<Vec<Tool>> {
     let tools = tools?;
     let mapped: Vec<Tool> = tools
@@ -382,7 +382,7 @@ fn to_openai_tool_choice(choice: Option<&AnthropicToolChoice>) -> Option<ToolCho
             })
         }),
         other => {
-            warn!("tool_choice.type '{}' nieznany — pomijane", other);
+            warn!("tool_choice.type '{}' nieznany - pomijane", other);
             None
         }
     }
@@ -397,9 +397,9 @@ fn anthropic_message_to_openai(
 ) -> std::result::Result<(), String> {
     // Claude Code 2.1.251+ injects mid-conversation messages with
     // `role: "system"` (e.g. the agent-types context block). OpenAI-compatible
-    // chat templates only accept a system message at position 0 — Qwen3.8's
+    // chat templates only accept a system message at position 0 - Qwen3.8's
     // template fails the request with "System message must be at the
-    // beginning." — so a system role that would not land first is demoted to
+    // beginning." - so a system role that would not land first is demoted to
     // "user" while keeping its position and content.
     let role = match msg.role.as_str() {
         "system" if out.is_empty() => "system",
@@ -436,7 +436,7 @@ fn anthropic_message_to_openai(
             AnthropicContentBlock::Image { source } => {
                 if source.source_type != "base64" {
                     return Err(format!(
-                        "image source.type '{}' nieobslugiwany (tylko 'base64')",
+                        "image source.type '{}' nieobsługiwany (tylko 'base64')",
                         source.source_type
                     ));
                 }
@@ -504,7 +504,7 @@ fn anthropic_message_to_openai(
     Ok(())
 }
 
-/// Splaszcza czesci do `Text` gdy nie ma obrazow — czysto tekstowy `content`
+/// Splaszcza czesci do `Text` gdy nie ma obrazow - czysto tekstowy `content`
 /// jest akceptowany przez wszystkie backendy, tablica `parts` nie.
 fn flatten_parts(parts: Vec<ContentPart>) -> MessageContent {
     let all_text = parts.iter().all(|p| matches!(p, ContentPart::Text { .. }));
@@ -556,7 +556,7 @@ fn extract_text(content: Option<&MessageContent>) -> String {
 
 /// Buduje odpowiedz Anthropic z odpowiedzi OpenAI. `matched_stop` rozroznia
 /// `stop_sequence` od `end_turn`, ale OpenAI nie raportuje konkretnej sekwencji
-/// — `stop_sequence` w odpowiedzi pozostaje `null` (jak w Anthropic gdy brak
+/// - `stop_sequence` w odpowiedzi pozostaje `null` (jak w Anthropic gdy brak
 /// dopasowania na poziomie API).
 fn to_anthropic_response(
     resp: ChatCompletionResponse,
@@ -633,7 +633,7 @@ fn to_anthropic_response(
 }
 
 /// Parsuje OpenAI `function.arguments` (JSON string) na obiekt wymagany przez
-/// Anthropic `tool_use.input`. Puste albo niepoprawne argumenty daja `{}` —
+/// Anthropic `tool_use.input`. Puste albo niepoprawne argumenty daja `{}` -
 /// klient odrzucilby blok o zlym ksztalcie i przerwal petle agenta.
 fn parse_tool_arguments(arguments: &str) -> serde_json::Value {
     let trimmed = arguments.trim();
@@ -651,7 +651,7 @@ fn parse_tool_arguments(arguments: &str) -> serde_json::Value {
         }
         Err(e) => {
             warn!(
-                "tool_use.input: niepoprawny JSON argumentow ({}) — pusty obiekt",
+                "tool_use.input: niepoprawny JSON argumentow ({}) - pusty obiekt",
                 e
             );
             serde_json::json!({})
@@ -725,7 +725,7 @@ fn json_response(status: StatusCode, body: Vec<u8>) -> Response<OpenAIBody> {
         .unwrap()
 }
 
-/// Handler `POST /v1/messages` — blocking + streaming. Reuzywa
+/// Handler `POST /v1/messages` - blocking + streaming. Reuzywa
 /// `Router::route_chat_completion(_stream)` (ta sama sciezka co OpenAI), tylko
 /// tlumaczy ksztalt request/response/SSE.
 pub async fn handle_messages(
@@ -838,7 +838,7 @@ pub async fn handle_messages(
 const MAX_TOOL_BLOCKS: usize = 256;
 
 /// Ktory blok Anthropic jest aktualnie otwarty. Anthropic dopuszcza dokladnie
-/// jeden otwarty blok w danym momencie — przed otwarciem kolejnego trzeba
+/// jeden otwarty blok w danym momencie - przed otwarciem kolejnego trzeba
 /// wyslac `content_block_stop`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenBlock {
@@ -868,7 +868,7 @@ enum ToolBlockState {
 
 /// Slot tool-call z OpenAI odwzorowany na blok Anthropic. `id` i `name`
 /// przychodza na fragmencie otwierajacym slot, argumenty akumuluja sie na
-/// kolejnych — dopoki nie znamy `id` + `name`, nie da sie wyemitowac
+/// kolejnych - dopoki nie znamy `id` + `name`, nie da sie wyemitowac
 /// `content_block_start`, wiec argumenty buforujemy.
 #[derive(Debug)]
 struct ToolBlock {
@@ -929,7 +929,7 @@ impl AnthropicStreamState {
         )));
     }
 
-    /// Dopisuje fragment tekstu. Blok tekstowy otwierany jest leniwie — gdy
+    /// Dopisuje fragment tekstu. Blok tekstowy otwierany jest leniwie - gdy
     /// odpowiedz zawiera wylacznie wywolania narzedzi, pusty blok tekstowy
     /// nigdy nie powstaje.
     fn push_text_delta(&mut self, text: &str, out: &mut Vec<SseFrame>) {
@@ -991,7 +991,7 @@ impl AnthropicStreamState {
         if !self.tool_blocks.contains_key(&slot) && self.tool_blocks.len() >= MAX_TOOL_BLOCKS {
             warn!(
                 slot,
-                "liczba slotow tool-call przekroczyla limit — fragment odrzucony"
+                "liczba slotow tool-call przekroczyla limit - fragment odrzucony"
             );
             return;
         }
@@ -1021,7 +1021,7 @@ impl AnthropicStreamState {
             ToolBlockState::Closed => {
                 warn!(
                     slot,
-                    "fragment tool-call po zamknieciu bloku — odrzucony (Anthropic nie pozwala wznowic bloku)"
+                    "fragment tool-call po zamknieciu bloku - odrzucony (Anthropic nie pozwala wznowic bloku)"
                 );
             }
             ToolBlockState::Pending => {
@@ -1142,7 +1142,7 @@ fn input_json_delta(index: u32, partial_json: &str) -> Frame<Bytes> {
 /// Buduje strumien SSE w formacie Anthropic z OpenAI chunk-stream'a. Sekwencja:
 /// `message_start` -> (`content_block_start` -> N* `content_block_delta` ->
 /// `content_block_stop`)* -> `message_delta` -> `message_stop`. Bloki tekstowe
-/// niosa `text_delta`, bloki `tool_use` — `input_json_delta`.
+/// niosa `text_delta`, bloki `tool_use` - `input_json_delta`.
 fn anthropic_sse_response(
     chunk_stream: Pin<
         Box<
@@ -1243,7 +1243,7 @@ fn sse_frame(event: &str, data: &serde_json::Value) -> Frame<Bytes> {
     Frame::data(Bytes::from(line))
 }
 
-/// Handler `POST /v1/messages/count_tokens` — zwraca `{"input_tokens": N}`.
+/// Handler `POST /v1/messages/count_tokens` - zwraca `{"input_tokens": N}`.
 /// Estymacja przez ten sam licznik co metryki (chars/4); bloki text liczone,
 /// bloki image pomijane (brak tokenizera wizyjnego w tej sciezce).
 pub async fn handle_count_tokens(
@@ -1279,7 +1279,7 @@ pub async fn handle_count_tokens(
         total += crate::metrics::token_counter::estimate_tokens(&system.flatten());
     }
     // Deklaracje narzedzi ida do modelu razem z promptem, wiec licza sie do
-    // input_tokens — pominiecie ich zanizalo by estymate przy duzych schematach.
+    // input_tokens - pominiecie ich zanizalo by estymate przy duzych schematach.
     for tool in request.tools.iter().flatten() {
         total += crate::metrics::token_counter::estimate_tokens(&tool.name);
         if let Some(description) = tool.description.as_deref() {
@@ -1885,7 +1885,7 @@ mod tests {
         let mut state = AnthropicStreamState::default();
         let mut out = Vec::new();
 
-        // Fragment z argumentami przed poznaniem id/name — bez buforowania
+        // Fragment z argumentami przed poznaniem id/name - bez buforowania
         // pierwsza czesc JSON-a argumentow zniknelaby.
         state.push_tool_delta(&tool_delta(0, None, None, Some(r#"{"a":"#)), &mut out);
         assert!(out.is_empty(), "blok nie moze sie otworzyc bez id i name");

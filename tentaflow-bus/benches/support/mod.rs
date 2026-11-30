@@ -1,4 +1,4 @@
-// ===== File: benches/support/mod.rs — shared bench harness plumbing =====
+// ===== File: benches/support/mod.rs - shared bench harness plumbing =====
 //
 // Not itself a `[[bench]]` target: it lives in a subdirectory of `benches/`
 // so Cargo's bench auto-discovery (which only scans files directly inside
@@ -13,7 +13,7 @@
 // always printed once per process.
 
 // This module is shared by all four bench binaries, each of which uses a
-// different subset of it — `cfg(any(test, ...))`-style per-binary allows
+// different subset of it - `cfg(any(test, ...))`-style per-binary allows
 // would be noisier than one blanket allow for a helpers module that is
 // never part of the crate's public API surface.
 #![allow(dead_code)]
@@ -24,7 +24,7 @@ use std::time::Duration;
 
 /// Deterministic, non-repeating fill (splitmix64) so lz4 sees realistic,
 /// largely-incompressible payloads instead of a trivially-compressible
-/// constant byte — a constant fill would make compression throughput and
+/// constant byte - a constant fill would make compression throughput and
 /// ratio numbers meaningless.
 pub fn pseudo_random_bytes(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed ^ 0x9E3779B97F4A7C15;
@@ -50,7 +50,7 @@ pub fn percentile(sorted: &[Duration], q: f64) -> Duration {
 }
 
 /// Root directory every bench in this crate writes datasets under.
-/// `TENTABUS_BENCH_DIR` overrides the default (`std::env::temp_dir()`) —
+/// `TENTABUS_BENCH_DIR` overrides the default (`std::env::temp_dir()`) -
 /// set it to point at the disk the M0 gate numbers are meant to describe
 /// `std::env::temp_dir()` on Linux is frequently tmpfs, which would make
 /// every "durability" number free and every "device ceiling" number a
@@ -95,7 +95,7 @@ pub fn bench_dir(bench_name: &str, label: &str) -> PathBuf {
 /// Best-effort filesystem name for `path`'s volume, for the report
 /// header. macOS reports the real fs name (`apfs`, `hfs`,
 /// `nfs`, ...) via `statfs`; other platforms report a fixed placeholder
-/// rather than guessing wrong — accurate-but-limited beats confidently
+/// rather than guessing wrong - accurate-but-limited beats confidently
 /// wrong for a number this load-bearing.
 #[cfg(target_os = "macos")]
 fn filesystem_name(path: &Path) -> String {
@@ -133,12 +133,12 @@ fn filesystem_name(_path: &Path) -> String {
 
 /// Runs `warmup` throwaway calls to `f` (discarded entirely, never timed or
 /// recorded), then `samples` timed calls whose individual durations are
-/// returned sorted — used for every percentile/msg-per-second number this
+/// returned sorted - used for every percentile/msg-per-second number this
 /// crate's benches report outside of Criterion's own HTML report.
 ///
 /// Criterion's own `iter_custom` warm-up phase calls the supplied routine
 /// an indeterminate number of times before the "real" measurement phase
-/// begins, with no signal distinguishing the two from inside the routine —
+/// begins, with no signal distinguishing the two from inside the routine -
 /// so a routine that pushes into a shared `Vec` across every invocation
 /// would mix warm-up latencies into the reported p50/p95/p99 and msg/s.
 /// This helper sidesteps Criterion's sampler entirely for those custom

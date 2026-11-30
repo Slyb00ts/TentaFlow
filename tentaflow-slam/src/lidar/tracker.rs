@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lidar/tracker.rs — frame-to-map LiDAR odometry (the fast-path tracker).
+// File: lidar/tracker.rs - frame-to-map LiDAR odometry (the fast-path tracker).
 // Purpose: per scan: PREDICT an initial pose (IMU prior if given, else constant
 // velocity), REGISTER the downsampled scan to the rolling local map via ICP, then
 // FOLD the registered scan into the map. Emits the new pose + the odometry delta
@@ -103,7 +103,7 @@ impl LioTracker {
 
         // Accept only if ICP found enough correspondences. A REJECTED registration
         // (lost overlap / degenerate geometry / bad prior) must NOT commit a jumped
-        // pose nor fold a misaligned scan into the map — that would corrupt every
+        // pose nor fold a misaligned scan into the map - that would corrupt every
         // future match. Instead dead-reckon on the prediction and flag degraded.
         if result.inliers < self.cfg.icp.min_correspondences {
             let delta = self.pose.relative_to(&guess);

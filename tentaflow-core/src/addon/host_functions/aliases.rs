@@ -1,7 +1,7 @@
 // =============================================================================
 // File: addon/host_functions/aliases.rs
 // Purpose: Readonly host functions for alias inspection (alias_get_v1,
-//          alias_list_owned_v1). Alias create/deactivate is lifecycle-only —
+//          alias_list_owned_v1). Alias create/deactivate is lifecycle-only -
 //          performed at install/uninstall time by `addon::install_manifest_aliases`,
 //          not by addon-callable ABI. Each call is permission-gated
 //          (`alias.read`), audited as risk_class=A, payload-size enforced,
@@ -28,17 +28,17 @@ use crate::db::DbPool;
 // =============================================================================
 
 /// Readonly alias inspection requires the `alias.read` permission. Lifecycle
-/// (create/deactivate) is no longer addon-callable — it happens implicitly
+/// (create/deactivate) is no longer addon-callable - it happens implicitly
 /// during install/uninstall driven by the manifest.
 const PERM_ALIAS_READ: &str = "alias.read";
 
 // =============================================================================
-// Internal logic — alias_get
+// Internal logic - alias_get
 // =============================================================================
 
 /// Output schema for both `alias_get_v1` (single object) and
 /// `alias_list_owned_v1` (array elements). Usage stats may be stripped to
-/// `None`/`0` when the caller is not the owner — see `build_alias_info`
+/// `None`/`0` when the caller is not the owner - see `build_alias_info`
 /// for the visibility rules.
 #[derive(Debug, Serialize)]
 struct AliasInfoOut {
@@ -104,7 +104,7 @@ struct AliasCoreRow {
 
 /// Builds the `AliasInfoOut` for a fetched row plus per-alias usage stats
 /// from `alias_calls`. Visibility rules for usage stats:
-/// - Manual aliases (`owner_type='manual'`): stats are public — they belong
+/// - Manual aliases (`owner_type='manual'`): stats are public - they belong
 ///   to the operator-managed registry and are surfaced in M16 dashboards.
 /// - Addon-owned aliases: stats are visible only to the owning addon. Other
 ///   callers see the metadata (id/owner/current_target/strategy/is_active)
@@ -180,7 +180,7 @@ fn build_alias_info(
 }
 
 // =============================================================================
-// Internal logic — alias_list_owned
+// Internal logic - alias_list_owned
 // =============================================================================
 
 fn do_alias_list_owned(db: &DbPool, caller_addon_id: &str) -> Result<Vec<AliasInfoOut>, AbiError> {
@@ -221,7 +221,7 @@ fn do_alias_list_owned(db: &DbPool, caller_addon_id: &str) -> Result<Vec<AliasIn
 }
 
 // =============================================================================
-// Audit helper — single point so action strings stay consistent
+// Audit helper - single point so action strings stay consistent
 // =============================================================================
 
 fn audit(
@@ -267,7 +267,7 @@ fn audit_outcome_for_error(e: AbiError, validation_failed: bool) -> (&'static st
 /// ABI: (alias_id_ptr, alias_id_len, out_ptr, out_cap, out_len_ptr) -> i32
 ///
 /// Returns the full `AliasInfo` schema. Read access is allowed for any
-/// addon holding `alias.read` regardless of ownership — alias metadata
+/// addon holding `alias.read` regardless of ownership - alias metadata
 /// is part of the global registry and is not considered confidential
 /// (no PII, no secrets). Usage stats (`last_used_*`, `calls_24h`,
 /// `fallback_calls_24h`) are visible only to the owner addon and for
@@ -347,7 +347,7 @@ pub fn alias_get_v1(
 
 /// ABI: (out_ptr, out_cap, out_len_ptr) -> i32
 ///
-/// Returns `{"aliases":[AliasInfo,...]}` — only rows where
+/// Returns `{"aliases":[AliasInfo,...]}` - only rows where
 /// `model_alias_owners.owner_id = caller.addon_id`. Manual or other-addon
 /// rows are never visible through this endpoint; admins use M16 UI for
 /// global enumeration.
@@ -402,7 +402,7 @@ pub fn alias_list_owned_v1(
 }
 
 // =============================================================================
-// Internal logic — alias_list_available
+// Internal logic - alias_list_available
 // =============================================================================
 
 /// Output schema for `alias_list_available_v1` array elements. Mirrors the
@@ -420,14 +420,14 @@ struct AvailableAliasOut {
 }
 
 /// Include-policy: returns ALL `[[uses_alias]]` declarations of the calling
-/// addon with their honest reconciled `grant_status` — `granted`,
+/// addon with their honest reconciled `grant_status` - `granted`,
 /// `auto_granted`, `pending` and `denied` rows are ALL surfaced. This is a
 /// deliberate choice: the addon UI must be able to distinguish "you may use
 /// this" (granted/auto_granted) from "ask an admin" (pending/denied) rather
 /// than silently hiding ungranted entries, which would look like the alias does
 /// not exist. The actual resolve gate at call time still enforces the grant
 /// (`resolve_model_alias_for_addon`), so listing a `pending`/`denied` entry
-/// here never grants access — it only informs the operator.
+/// here never grants access - it only informs the operator.
 fn do_alias_list_available(
     db: &DbPool,
     caller_addon_id: &str,
@@ -455,7 +455,7 @@ fn do_alias_list_available(
 
 /// ABI: (out_ptr, out_cap, out_len_ptr) -> i32
 ///
-/// Returns `{"aliases":[AvailableAlias,...]}` — the aliases/models the calling
+/// Returns `{"aliases":[AvailableAlias,...]}` - the aliases/models the calling
 /// addon declared via `[[uses_alias]]`, each joined with the concrete resolved
 /// target model, capability methods, routing strategy, owner visibility, active
 /// flag and the reconciled grant status. Unlike `alias_list_owned_v1` (which
@@ -513,12 +513,12 @@ pub fn alias_list_available_v1(
 }
 
 // =============================================================================
-// Public test surface — invoked from `tests/alias_host_functions.rs`
+// Public test surface - invoked from `tests/alias_host_functions.rs`
 // =============================================================================
 
 /// Re-exports the internal logic functions under a stable name so integration
 /// tests can drive the full pipeline without constructing a `WasmCaller`.
-/// Marked `#[doc(hidden)]` — not part of the addon-facing API.
+/// Marked `#[doc(hidden)]` - not part of the addon-facing API.
 #[doc(hidden)]
 pub mod test_api {
     use super::*;
@@ -553,7 +553,7 @@ pub mod test_api {
 }
 
 // =============================================================================
-// Unit tests — pure helpers
+// Unit tests - pure helpers
 // =============================================================================
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-// ===== File: tests/common/mod.rs — wspólne rozmiary pul testów GPU =====
+// ===== File: tests/common/mod.rs - wspólne rozmiary pul testów GPU =====
 
 use std::path::Path;
 
@@ -8,11 +8,11 @@ use half::f16;
 ///
 /// Na karcie z własnym VRAM-em zabranie wszystkiego, co wolne, nic nie kosztuje:
 /// host ma swoją pamięć osobno. Na GB10 pamięć GPU JEST pamięcią systemu, więc
-/// ta sama arytmetyka rezerwuje niemal cały RAM maszyny — jądro wchodzi w
+/// ta sama arytmetyka rezerwuje niemal cały RAM maszyny - jądro wchodzi w
 /// nieskończony odzysk i cały host staje, bez OOM-killera i bez logu. Pula
 /// liczona z rozmiaru pliku zostawia resztę systemowi na obu rodzajach maszyn.
 ///
-/// `None` znaczy „nie mieści się" — wołający ma wtedy pominąć test, nie ciąć
+/// `None` znaczy „nie mieści się" - wołający ma wtedy pominąć test, nie ciąć
 /// puli poniżej wag.
 pub fn weights_pool(path: &Path, free: usize, other_pools: usize, reason: &str) -> Option<usize> {
     let file = match std::fs::metadata(path) {
@@ -24,7 +24,7 @@ pub fn weights_pool(path: &Path, free: usize, other_pools: usize, reason: &str) 
     };
     // Rezydentne wagi bywają szersze od pliku: przepakowania i wyrównanie slabów
     // do granulacji alokatora. Ósemka pokrywa oba z zapasem, a płaski gigabajt
-    // to, co model bierze z TEJ SAMEJ puli, a czego w pliku nie ma — u hybrydy
+    // to, co model bierze z TEJ SAMEJ puli, a czego w pliku nie ma - u hybrydy
     // sloty stanu DeltaNet, po kilkadziesiąt megabajtów każdy. Bez tego zapasu
     // cache checkpointów po cichu nie dostaje ani jednego slotu.
     let wanted = file + (file / 8) + (1 << 30);
@@ -40,7 +40,7 @@ pub fn weights_pool(path: &Path, free: usize, other_pools: usize, reason: &str) 
 /// Pamięć, którą jądro odda pod alokację, razem z cache'em stron.
 ///
 /// Sterownik raportuje pamięć WOLNĄ, a na maszynie z pamięcią wspólną plik
-/// checkpointu sam siedzi w cache'u stron po pierwszym załadowaniu — więc im
+/// checkpointu sam siedzi w cache'u stron po pierwszym załadowaniu - więc im
 /// częściej test się uruchamiał, tym mniej „wolnej" pamięci widzi. Rezerwacja
 /// nadal ma rozmiar checkpointu, więc ta liczba tylko decyduje, czy się mieści.
 fn reclaimable() -> usize {
@@ -61,7 +61,7 @@ fn reclaimable() -> usize {
 /// GEMV, batch kaflem GEMM, a zgadzają się tylko tam, gdzie batch ma dokładny
 /// kernel małego batcha (F16, Q8_0, NVFP4). K-kwanty kwantyzują aktywacje do
 /// q8_1 i rozjeżdżają się o rząd wielkości ponad tolerancję. GGUF bez takiego
-/// formatu nie jest błędem — jest innym checkpointem, więc test go pomija
+/// formatu nie jest błędem - jest innym checkpointem, więc test go pomija
 /// zamiast padać, i mówi dlaczego.
 #[allow(dead_code)]
 pub fn exact_batch(model: &forge_engine::model::Model, what: &str) -> bool {
@@ -70,7 +70,7 @@ pub fn exact_batch(model: &forge_engine::model::Model, what: &str) -> bool {
     }
     eprintln!(
         "pominięto {what}: checkpoint nie ma dokładnego kernela małego batcha \
-         (arch={}, mtp_embedding={:?}) — kontrakt B2 wymaga wag F16, Q8_0 albo NVFP4",
+         (arch={}, mtp_embedding={:?}) - kontrakt B2 wymaga wag F16, Q8_0 albo NVFP4",
         model.weights.descriptor.arch,
         model.mtp_embedding_mode(),
     );

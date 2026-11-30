@@ -2,8 +2,8 @@
 // File: tests/e2e/helpers/stand-in-cli.js
 // Description: Puts a stand-in vendor CLI where a spawned node resolves the
 //              `codex` engine, so a spec can drive an agent turn that really
-//              runs — through the bridge, the macOS process sandbox and the
-//              workspace database — on a machine with no vendor CLI and no
+//              runs - through the bridge, the macOS process sandbox and the
+//              workspace database - on a machine with no vendor CLI and no
 //              provider account.
 //
 //              WHAT IT IS NOT. Nothing in the product is stubbed, and no
@@ -39,7 +39,7 @@ const SOURCE = path.join(__dirname, 'stand-in-cli.c');
 
 /// The version the fixture publishes. It is a plain string in the product's own
 /// format (`validate_version`: first byte alphanumeric, the rest alphanumeric or
-/// `.`/`-`/`_`) because the number itself is not verified against anything — the
+/// `.`/`-`/`_`) because the number itself is not verified against anything - the
 /// node compares it with the `installation-complete` marker and the engine row,
 /// never with the vendor's release list.
 const VERSION = '0.155.0';
@@ -54,7 +54,7 @@ const EXECUTABLE = 'codex';
 
 /// The credential the stand-in writes and the probe accepts. Kept here as well
 /// as in the C source so a spec can seed an account on a node without walking
-/// the sign-in — the two must stay byte-identical, and `credentialMatchesCli`
+/// the sign-in - the two must stay byte-identical, and `credentialMatchesCli`
 /// is what makes that a check rather than a comment.
 function credentialJson() {
   return `${JSON.stringify({
@@ -79,7 +79,7 @@ function compile(destination) {
     try { fs.unlinkSync(staging); } catch { /* nothing to clean */ }
     throw new Error(`the stand-in CLI did not compile: ${error.stderr ?? error.message}`);
   }
-  // 0555 — readable and executable by everyone, writable by nobody. The sandbox
+  // 0555 - readable and executable by everyone, writable by nobody. The sandbox
   // grants read access to the resolved parents of the executables on PATH, and a
   // mode the bridge refuses to exec would surface as an opaque spawn failure.
   fs.chmodSync(destination, 0o555);
@@ -117,14 +117,14 @@ function installStandInCli({ db, home, version = VERSION }) {
   const executable = path.join(binDir, EXECUTABLE);
   fs.mkdirSync(binDir, { recursive: true });
   compile(executable);
-  // The marker's CONTENT is the version, compared with the version asked for —
+  // The marker's CONTENT is the version, compared with the version asked for -
   // a file that exists but says something else is an installation of an
   // different release, and the node refuses it (`managed_cli.rs::installation`).
   fs.writeFileSync(path.join(installRoot, 'installation-complete'), version);
 
   // Which node this is. Written at boot by the sync runtime
   // (`sync/runtime.rs::ensure_local_node_in_sync_identity`) from the mesh
-  // signing key, and it is the id every runtime-node row must carry — a row
+  // signing key, and it is the id every runtime-node row must carry - a row
   // under any other id is a row about a machine that is not this one.
   const rows = sqlite(db, "SELECT value FROM settings WHERE key = 'sync_local_node_id'");
   const nodeId = rows[0]?.value ?? '';
@@ -143,7 +143,7 @@ VALUES (${sqlQuote(nodeId)}, 1, 'e2e-stand-in')`);
 VALUES (${sqlQuote(nodeId)}, ${sqlQuote(ENGINE)}, 'installed', ${sqlQuote(version)}, \
 strftime('%Y-%m-%dT%H:%M:%SZ','now'))`);
 
-  /// `<home>/keys/coding-agents/accounts/<account_id>` — the account's own root
+  /// `<home>/keys/coding-agents/accounts/<account_id>` - the account's own root
   /// (`services/coding_agent.rs::account_root`). The id must be a canonical
   /// UUID: the product parses it and refuses anything that does not round-trip.
   const accountRoot = (accountId) => path.join(
@@ -152,7 +152,7 @@ strftime('%Y-%m-%dT%H:%M:%SZ','now'))`);
 
   /// The node's own record of a process the sandbox wrapped
   /// (`coding-agent-bridge/src/process.rs`): `<kind>-<pid>.json` under the
-  /// account's `processes/`, carrying `supervisor_root` — the temporary
+  /// account's `processes/`, carrying `supervisor_root` - the temporary
   /// directory the macOS supervisor holds for as long as the child lives. It is
   /// DELETED when the child ends, so a spec must read it while the turn runs.
   const processRecords = (accountId) => {
@@ -167,7 +167,7 @@ strftime('%Y-%m-%dT%H:%M:%SZ','now'))`);
       .filter(Boolean);
   };
 
-  /// The first record of `kind`, waited for — an `expect.poll`-friendly shape.
+  /// The first record of `kind`, waited for - an `expect.poll`-friendly shape.
   /// Returns the record or `null`; a spec asserts on `supervisor_root` itself
   /// rather than on the mere existence of a file, because "a process ran" and
   /// "the sandbox wrapped it" are different claims.
@@ -262,7 +262,7 @@ function credentialMatchesCli(file) {
   return fs.readFileSync(file, 'utf8') === credentialJson();
 }
 
-/// A scratch directory for a spec that needs one outside the node's home —
+/// A scratch directory for a spec that needs one outside the node's home -
 /// the temporary root the sign-in terminal is watched from, for instance.
 function scratchDir(prefix = 'stand-in-cli-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

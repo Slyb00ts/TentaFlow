@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-attention.js — the "Needs attention" view of the run list: open incidents of my runs and of runs of my processes ============
+// ============ File: flows-builder/process-attention.js - the "Needs attention" view of the run list: open incidents of my runs and of runs of my processes ============
 
 // A list answers one scope at a time and the people notified of an incident are
 // the initiator and the definition owner, so the durable counterpart of the

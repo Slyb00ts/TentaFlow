@@ -70,7 +70,7 @@ pub struct SyncRuntime {
     /// Epoch-reconciliation debounce: `(donor_node_id, epoch_counter, origin)`
     /// keys for which a baseline adopt has already been REQUESTED and is assumed
     /// in flight. An EpochMismatch surfaces once per op, but the adopt is a single
-    /// async handshake — without this guard a batch of N mismatched ops would
+    /// async handshake - without this guard a batch of N mismatched ops would
     /// request N adopts. The mesh layer clears a key (via `clear_adopt_inflight`)
     /// when its adopt attempt finishes or fails, so a later mismatch can retry.
     adopt_inflight: parking_lot::Mutex<HashSet<String>>,
@@ -83,17 +83,17 @@ pub struct SyncRuntime {
     pending_epoch_reconcile: parking_lot::Mutex<Vec<EpochReconcileRequest>>,
     /// Target chains for which a below-floor pull with no covering snapshot was
     /// already logged. Serving such a pull is handled gracefully (floor-anchored
-    /// slice), but the state still deserves ONE warn per target — repair pulls
+    /// slice), but the state still deserves ONE warn per target - repair pulls
     /// retry on a timer, so an unconditional warn would flood the log.
     floor_anchor_warned: parking_lot::Mutex<HashSet<String>>,
     /// `(peer, environment)` pairs for which an `EnvironmentMismatch` during
-    /// chain-entry admission has already been logged (ROADMAP Z12, P1-3) — a
+    /// chain-entry admission has already been logged (ROADMAP Z12, P1-3) - a
     /// cross-environment op is dropped silently after the first log per pair,
     /// so a batch full of them never floods the log the way an unconditional
     /// warn would (mirrors `floor_anchor_warned`'s dedup pattern).
     env_mismatch_warned: parking_lot::Mutex<HashSet<String>>,
     /// In-memory-only scheduling state for the periodic push: per-target retry
-    /// backoff and a short-lived sync-target cache. Never persisted — rebuilt on
+    /// backoff and a short-lived sync-target cache. Never persisted - rebuilt on
     /// restart from the durable outbox/SQLite state, so it cannot corrupt the
     /// ledger. Decouples per-tick push cost from the ledger size: a target that
     /// is offline / not ACK-ing is retried on an exponential backoff instead of
@@ -219,7 +219,7 @@ pub enum MeshSyncPullResult {
 /// operation stamped with `donor_epoch`, which is the canonical WINNER over the
 /// local epoch (`BaselineEpoch::wins_over`), so the local node must adopt the
 /// winning peer's baseline. The mesh layer turns this into a single async
-/// `pull_baseline_from_donor(donor_node_id, donor_epoch_counter)` — the same
+/// `pull_baseline_from_donor(donor_node_id, donor_epoch_counter)` - the same
 /// machinery an admin-triggered or pairing-triggered adopt uses. It is emitted at
 /// most once per `(donor, epoch)` while an adopt is in flight (see the runtime's
 /// adopt-debounce), so a flood of epoch-mismatched ops never starts N adopts.
@@ -237,7 +237,7 @@ pub fn init(db: DbPool, signer: Arc<MeshSecurity>) -> LedgerResult<Arc<SyncRunti
         return Ok(existing.clone());
     }
     // `sync_dir()` respektuje `sync_dir` z storage-paths.conf (aplikowane przy
-    // starcie — ledger trzyma otwarty keyspace przez caly czas zycia procesu).
+    // starcie - ledger trzyma otwarty keyspace przez caly czas zycia procesu).
     let ledger_path = paths::sync_dir().join("ledger");
     let ledger = Arc::new(FjallSyncLedgerStore::open(&ledger_path)?);
     let needs_baseline_reset = ledger.needs_baseline_reset();
@@ -279,7 +279,7 @@ pub fn init(db: DbPool, signer: Arc<MeshSecurity>) -> LedgerResult<Arc<SyncRunti
     // A schema wipe threw away the local chain heads, so the local node must NOT
     // resume minting from a restarted node_seq against peers that still remember
     // the old chain. Bumping the epoch fences the pre-upgrade history, then the
-    // reseed re-emits the current SQLite state under that fresh epoch — restarting
+    // reseed re-emits the current SQLite state under that fresh epoch - restarting
     // node_seq at 1 is safe because no live peer accepts ops under the old epoch.
     //
     // The "needs reset" signal is the DURABLE on-disk marker, not the in-memory
@@ -413,7 +413,7 @@ impl Drop for HlcPersistenceGuard {
 }
 
 /// Wire the addon reconciler onto the global sync runtime (startup). No-op if
-/// the runtime is not initialized (e.g. sync disabled) — replicated addon ops
+/// the runtime is not initialized (e.g. sync disabled) - replicated addon ops
 /// simply won't trigger a runtime reconcile in that case.
 pub fn set_global_addon_reconciler(reconciler: Arc<dyn AddonSyncReconciler>) {
     if let Some(runtime) = SYNC_RUNTIME.get() {
@@ -466,7 +466,7 @@ pub fn observe_core_hlc(remote: &HybridLogicalTimestamp) {
 /// only on the boot that crosses v53. When present, this performs the full
 /// baseline reset (bump epoch, wipe stale core ledger state, re-seed the outbox
 /// from the post-flip rows) and then clears the flag in the SAME action, so a
-/// routine restart finds no flag and never re-bumps the epoch — a second bump
+/// routine restart finds no flag and never re-bumps the epoch - a second bump
 /// would invalidate the post-cutover operations peers have already adopted.
 ///
 /// Returns `Some(reseeded_ops)` when the cutover ran, `None` when there was
@@ -492,7 +492,7 @@ pub fn core_environment() -> NodeEnvironment {
 /// Switches the local node's environment (`SetKind` handler, after the
 /// server-side `confirm_environment_name` gate for a Prod target already
 /// passed). Returns the number of core operations re-seeded under the fresh
-/// epoch. Errors when the runtime is not initialized — a node cannot declare
+/// epoch. Errors when the runtime is not initialized - a node cannot declare
 /// an environment before its sync runtime exists.
 pub fn switch_node_environment(new_environment: NodeEnvironment) -> LedgerResult<usize> {
     let Some(runtime) = SYNC_RUNTIME.get() else {
@@ -515,7 +515,7 @@ pub fn run_pending_env_partition_remap() -> LedgerResult<Option<usize>> {
 }
 
 /// Resumes an in-progress `SetKind` interrupted by a crash (ROADMAP Z12, P3
-/// — see `SyncRuntime::run_pending_environment_change_resume`). Called once
+/// - see `SyncRuntime::run_pending_environment_change_resume`). Called once
 /// at startup, alongside `run_pending_baseline_cutover` and
 /// `run_pending_env_partition_remap`. `None` when the runtime is not
 /// initialized or there was nothing to resume.
@@ -656,7 +656,7 @@ pub fn acknowledged_outbox_count(operation_id: OperationId) -> LedgerResult<Opti
 /// `acknowledged_outbox_count` above already exposes. `bus::replication::
 /// assignment::SqliteLedgerAssignmentStore::admitted_by` (wave 1, agent L)
 /// needs the actual target node ids, not just how many, so election logic
-/// can report WHO has acknowledged a proposed partition assignment — this
+/// can report WHO has acknowledged a proposed partition assignment - this
 /// sibling wrapper exposes exactly that, same `Option`-wraps-"no runtime"
 /// convention as every other function in this block.
 pub fn acknowledged_outbox_targets(operation_id: OperationId) -> LedgerResult<Option<Vec<String>>> {
@@ -677,7 +677,7 @@ pub fn acknowledged_outbox_targets(operation_id: OperationId) -> LedgerResult<Op
 /// Fetches one operation by id from the local ledger's content store.
 /// Used by `bus::replication::assignment`'s propose -> materialize
 /// round-trip test (wave 1, agent L) to hand `core_materializer::
-/// apply_core_operation` the exact `SyncOperation` `propose` just minted —
+/// apply_core_operation` the exact `SyncOperation` `propose` just minted -
 /// the same way production code reaches it after a pull/push delivers it
 /// into the inbox, just without the network hop.
 pub fn get_operation(op_id: OperationId) -> LedgerResult<Option<SyncOperation>> {
@@ -693,7 +693,7 @@ pub fn get_operation(op_id: OperationId) -> LedgerResult<Option<SyncOperation>> 
 ///
 /// WHY THIS EXISTS (P8, M2-WYNIKI "promocja nie jest wyłączna", converge
 /// locally): a local capture is minted into the ledger and queued to the
-/// outbox for PEERS — nothing ever applies it to the LOCAL SQLite. For
+/// outbox for PEERS - nothing ever applies it to the LOCAL SQLite. For
 /// every resource whose writer writes its own row first (topics, flows,
 /// …) that is invisible: the local row already exists. The one exception
 /// is `core.bus_partition_assignment`, whose only writer IS the
@@ -705,19 +705,19 @@ pub fn get_operation(op_id: OperationId) -> LedgerResult<Option<SyncOperation>> 
 /// `(leader=c, epoch=2)` materialized on b FIRST (admitted against the
 /// still-stored `(leader=a, epoch=1)` row), and b's own assignment poll
 /// then REGRESSED b's registry from its freshly-executed leadership to
-/// "follower of c" — b answered publishes `not the leader (leader is c)`
+/// "follower of c" - b answered publishes `not the leader (leader is c)`
 /// for ~40 s while the ledger was already settled in its favor, until the
 /// dead peer's QUIC teardown incidentally let the sync relay catch up.
 /// Materializing the author's own op at mint time stamps the author's HLC
 /// watermark FIRST, so a same-epoch loser op arriving later is rejected by
-/// the admission gate on the author's node — the row converges
+/// the admission gate on the author's node - the row converges
 /// deterministically at propose time, with zero dependence on mesh
 /// latency.
 ///
 /// `Ok(None)` when no sync runtime is running (a proposal cannot exist in
-/// that world — `record_core_capture` already returned `None` — so this
+/// that world - `record_core_capture` already returned `None` - so this
 /// is a defensive no-op for symmetric call sites).
-/// `pool` is the caller's own `DbPool` — the same object the runtime was
+/// `pool` is the caller's own `DbPool` - the same object the runtime was
 /// initialized with in production (`replication::init` hands one `db` to
 /// both), threaded through the caller so a test harness can point the
 /// apply at ITS pool while still using the runtime's ledger + cipher.
@@ -878,7 +878,7 @@ pub fn apply_unapplied_inbox(limit: usize) -> LedgerResult<Option<usize>> {
 /// Only the core journal is drained here: SQL, KV and blob captures publish
 /// immediately after their commit (`record_sql_capture` / `ledger_kv_capture_now`
 /// / `ledger_blob_capture_now`), so a periodic drain of those journals would
-/// re-emit the same local operation — a row still `pending` when the tick reads
+/// re-emit the same local operation - a row still `pending` when the tick reads
 /// it gets published a second time by the immediate path, duplicating it in the
 /// ledger/outbox. Core capture (`record_core_capture_tx`) is journal-only with no
 /// online publish, so without this it would not sync until the next restart.
@@ -1077,7 +1077,7 @@ impl SyncRuntime {
         // wipe is still in SQLite and is restated by the reseed, while the other
         // order lets such an op be wiped after its capture was marked ledgered.
         // A reseed failure leaves the adopt phase at `Imported`, which
-        // `resume_imported_adopt` retries — the rows are still in SQLite.
+        // `resume_imported_adopt` retries - the rows are still in SQLite.
         self.ledger.reset_core_partitions()?;
         crate::sync::core_capture::clear_core_capture_journal(&self.db)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
@@ -1100,24 +1100,24 @@ impl SyncRuntime {
     }
 
     /// Switches the local node's declared environment (ROADMAP Z12) and
-    /// performs the SAME wipe+reseed a core baseline reset does — the
+    /// performs the SAME wipe+reseed a core baseline reset does - the
     /// `partition_id()` namespace is keyed by environment
     /// (`core/env/{env}/org/...`), so operations minted under the OLD
     /// environment must never be relayed or re-materialized once the switch
     /// completes. Server-side confirmation of `confirm_environment_name` for
     /// a Prod target happens in the caller (`dispatch/environment.rs::
-    /// environment_set_kind`) BEFORE this is called — this method itself does
+    /// environment_set_kind`) BEFORE this is called - this method itself does
     /// not gate on the target environment, only performs the mechanism.
     pub fn perform_environment_change(
         &self,
         new_environment: NodeEnvironment,
     ) -> LedgerResult<usize> {
-        // Durable resume marker (ROADMAP Z12, P3) — same pattern as
+        // Durable resume marker (ROADMAP Z12, P3) - same pattern as
         // `CORE_BASELINE_RESET_PENDING_KEY`. Without it, a crash between
         // `set_environment` (committed) and `perform_core_baseline_reset`
         // (not yet committed) would boot into a node whose ledger already
         // reports the NEW environment but whose core partitions still hold
-        // the OLD environment's operations — every admission/outbox decision
+        // the OLD environment's operations - every admission/outbox decision
         // downstream of `current_environment()` would be correct, but the
         // outbox would never re-emit the current state under the new
         // environment until some UNRELATED trigger forced another reset.
@@ -1138,7 +1138,7 @@ impl SyncRuntime {
     }
 
     /// Resumes an in-progress `SetKind` left mid-flight by a crash (ROADMAP
-    /// Z12, P3) — see `perform_environment_change`. Idempotent: re-running
+    /// Z12, P3) - see `perform_environment_change`. Idempotent: re-running
     /// `perform_core_baseline_reset` against an already-consistent state is
     /// safe (it always wipes+reseeds from the CURRENT SQLite rows). Called
     /// once at startup, alongside `run_pending_baseline_cutover` and
@@ -1153,7 +1153,7 @@ impl SyncRuntime {
             return Ok(None);
         };
         let Some(target) = NodeEnvironment::parse(&marker) else {
-            // Unrecognized marker value — clear it rather than looping on a
+            // Unrecognized marker value - clear it rather than looping on a
             // resume that can never succeed.
             let _ = repository::delete_setting(
                 &self.db,
@@ -1169,7 +1169,7 @@ impl SyncRuntime {
         // (`dispatch/environment.rs::environment_set_kind`) writes it right
         // after `switch_node_environment` returns. A crash that lands in the
         // reseed window resumes ONLY through this function, which used to
-        // touch the ledger and never settings (N5, delta-review) — the
+        // touch the ledger and never settings (N5, delta-review) - the
         // process boots with the ledger (and every fenced admission/outbox
         // decision keyed off it) on `target` while settings still reports the
         // pre-crash environment. `init()`'s settings→ledger resync
@@ -1194,7 +1194,7 @@ impl SyncRuntime {
     /// ENV_PARTITION_REMAP_PENDING_KEY`). `partition_id()` always emits the
     /// new `core/env/{env}/org/...` format from this build onward, so the
     /// only thing a pre-existing installation needs is a wipe+reseed of its
-    /// OLD-format local core partitions — exactly the mechanism a core
+    /// OLD-format local core partitions - exactly the mechanism a core
     /// baseline reset already performs, reused rather than hand-rolling a
     /// byte-level partition-id rename (ZADANIA.md Z12 pitfall #5).
     fn run_pending_env_partition_remap(&self) -> LedgerResult<Option<usize>> {
@@ -1324,7 +1324,7 @@ impl SyncRuntime {
             if target.node_id == self.local_node_id {
                 continue;
             }
-            // Environment gate (ROADMAP Z12, P2-2) — the outbox must never even
+            // Environment gate (ROADMAP Z12, P2-2) - the outbox must never even
             // QUEUE an op toward a cross-environment (or unknown-environment)
             // peer, so `outbox_target_still_allowed` at push time is a
             // belt-and-suspenders backstop, not the only line of defense
@@ -1346,7 +1346,7 @@ impl SyncRuntime {
     /// Environment gate shared by `queue_targets_for_resource` and
     /// `queue_core_targets` (ROADMAP Z12, P2-2). Fails closed: a lookup error
     /// or an unknown target environment (`None`) never queues. Every skip is
-    /// logged at `debug!` (N1, ROADMAP Z12 delta-review) — a silently
+    /// logged at `debug!` (N1, ROADMAP Z12 delta-review) - a silently
     /// under-populated outbox otherwise looks identical to "nothing changed",
     /// with no signal to diagnose a stale/unstamped peer.
     fn target_environment_allowed(&self, target_node_id: &str) -> bool {
@@ -1404,7 +1404,7 @@ impl SyncRuntime {
             if target.node_id == self.local_node_id {
                 continue;
             }
-            // Environment gate (ROADMAP Z12, P2-2) — see `queue_targets_for_resource`.
+            // Environment gate (ROADMAP Z12, P2-2) - see `queue_targets_for_resource`.
             if !self.target_environment_allowed(&target.node_id) {
                 continue;
             }
@@ -1448,7 +1448,7 @@ impl SyncRuntime {
             {
                 continue;
             }
-            // Environment gate (ROADMAP Z12, P2-2) — see `queue_targets_for_resource`.
+            // Environment gate (ROADMAP Z12, P2-2) - see `queue_targets_for_resource`.
             if !self.target_environment_allowed(node_id) {
                 continue;
             }
@@ -1470,7 +1470,7 @@ impl SyncRuntime {
     /// backfill) so the wasm bytes follow the instance row to every receiver. Bytes
     /// captured before any instance exists are picked up here once the instance is
     /// routed; bytes captured after the instance are routed by the blob-capture path
-    /// — together they close both orderings. No-op for bundled packages (which have
+    /// - together they close both orderings. No-op for bundled packages (which have
     /// no blob) and while the blob is not yet in the ledger.
     fn queue_addon_package_blob(
         &self,
@@ -1523,7 +1523,7 @@ impl SyncRuntime {
         // Idle fast-path: a future retry deadline means this target's backlog was
         // already shipped and is only awaiting ACK. A newly queued op always clears
         // the deadline (`reset_push_backoff`), so a deadline still in the future
-        // proves there is nothing new to send — skip the whole outbox scan, making
+        // proves there is nothing new to send - skip the whole outbox scan, making
         // the per-tick cost a single in-memory lookup regardless of ledger size.
         // The scan/encode/ship below runs only when the deadline is absent (new
         // data queued) or has elapsed (time to retry a non-ACK peer).
@@ -1634,7 +1634,7 @@ impl SyncRuntime {
         if !targets.iter().any(|node_id| node_id == target_node_id) {
             return Ok(false);
         }
-        // Independent gate (ROADMAP Z12) alongside the resource ACL above —
+        // Independent gate (ROADMAP Z12) alongside the resource ACL above -
         // the outbox must never even QUEUE an operation toward a cross-
         // environment peer, so that inbox `EnvironmentMismatch` fencing is a
         // belt-and-suspenders backstop, not the only line of defense
@@ -1643,7 +1643,7 @@ impl SyncRuntime {
         let local_environment = self.ledger.current_environment()?;
         let target_environment = repository::get_trusted_node_environment(&self.db, target_node_id)
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
-        // `None` ("unknown" — no active trusted_nodes row, or a NULL
+        // `None` ("unknown" - no active trusted_nodes row, or a NULL
         // pre-Z12 row) fails closed: an unknown target is never treated as
         // same-environment, matching the resolver/catalog/donor-list rule
         // (P1-2).
@@ -1931,7 +1931,7 @@ impl SyncRuntime {
                 // baseline-epoch adopt: the reset deleted the core prefix (its ops
                 // are fenced by every peer's epoch check, so they are unservable
                 // anyway) without persisting a snapshot. Serve the chain FROM THE
-                // FLOOR instead — the response advertises `serving_floor_node_seq`
+                // FLOOR instead - the response advertises `serving_floor_node_seq`
                 // and the requester anchors the author-signed entry at the floor
                 // exactly like the first op of a snapshot tail anchors a writer it
                 // has never seen. A hard error here (the old behaviour) deadlocked
@@ -2012,7 +2012,7 @@ impl SyncRuntime {
         // Per-op permission gating: an op the requester is a sync target for is
         // served in full; one it is NOT is served as a signed redacted placeholder
         // (chain proof only, no body). This keeps the per-node chain DENSE for the
-        // requester — it can verify continuity and advance its frontier — while
+        // requester - it can verify continuity and advance its frontier - while
         // never leaking a resource the requester may not read. A position we
         // ourselves hold only redacted is relayed as redacted unchanged.
         let mut wire = Vec::with_capacity(entries.len());
@@ -2105,7 +2105,7 @@ impl SyncRuntime {
             warn!("sync runtime: apply pulled operations failed: {}", e);
         }
         // Decide the repair's fate ONLY after admission, from whether the gap is
-        // actually closed — clearing it up-front (before admission) was the stall
+        // actually closed - clearing it up-front (before admission) was the stall
         // bug: an empty/short response left the gap open with no pending repair, so
         // nothing ever retried.
         let (expected, _) = self.initial_node_frontier(&target_node_id)?;
@@ -2300,20 +2300,20 @@ impl SyncRuntime {
         let blob = crate::sync::snapshot::decode_snapshot_sql_blob(&payload.blob_bytes)?;
 
         // Environment + epoch fence (ROADMAP Z12, P1-1). The snapshot prefix +
-        // tail below are applied STRAIGHT to SQLite, bypassing the inbox — the
+        // tail below are applied STRAIGHT to SQLite, bypassing the inbox - the
         // per-operation `EnvironmentMismatch`/`EpochMismatch` fences in
         // `put_verified_in_inbox`/`admit_verified_operation` never run over
         // this path, so a snapshot response is fenced HERE instead, on the
         // whole frame, before a single byte reaches SQLite:
         //   1. the sender's OWN declared environment (`trusted_nodes.
-        //      environment`, fail-closed on unknown) must match ours — a
+        //      environment`, fail-closed on unknown) must match ours - a
         //      trusted-but-cross-environment (or an environment nobody
         //      confirmed) peer must never overwrite the local baseline;
         //   2. every operation carried in the blob AND the tail must itself
-        //      be minted under our own environment/epoch — the sender's
+        //      be minted under our own environment/epoch - the sender's
         //      trust-table entry is what WE recorded about it, not a
         //      guarantee about what it actually put on the wire.
-        // A single mismatch anywhere rejects the ENTIRE frame — no partial
+        // A single mismatch anywhere rejects the ENTIRE frame - no partial
         // apply of a snapshot that turned out to be cross-environment or
         // cross-epoch.
         let local_environment = self.ledger.current_environment()?;
@@ -2322,7 +2322,7 @@ impl SyncRuntime {
             .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
         if sender_environment != Some(local_environment) {
             // `SyncLedgerError::EnvironmentMismatch::actual` is a plain
-            // `NodeEnvironment` (dev/test/prod, no "unknown" variant) — an
+            // `NodeEnvironment` (dev/test/prod, no "unknown" variant) - an
             // unstamped sender (`None`) is a DIFFERENT failure mode than a
             // confirmed cross-environment sender, and `unwrap_or_default()`
             // silently reported it as "prod" (N7, delta-review), which reads
@@ -2495,7 +2495,7 @@ impl SyncRuntime {
         // several nodes' ops interleaved across partitions, so decode and sort by
         // (actor_node_id, node_seq) first; otherwise a higher-seq op processed
         // before its predecessor would gap and be dropped within the same batch.
-        // A batch mixes full ops and redacted placeholders — both advance the same
+        // A batch mixes full ops and redacted placeholders - both advance the same
         // per-node frontier, so they sort and admit on one axis.
         let mut decoded: Vec<NodeChainEntry> = Vec::with_capacity(operations.len());
         for wire in &operations {
@@ -2515,7 +2515,7 @@ impl SyncRuntime {
             // A FULL op the local node may not materialize is admitted as redacted:
             // we still advance the chain (so we don't loop on it) but never apply
             // its body. A node that hands us a full op we are not a target for is
-            // not punished — we simply do not retain the body. A secret-bearing
+            // not punished - we simply do not retain the body. A secret-bearing
             // op is treated the same way on every node, so a plaintext secret
             // sent by a peer never reaches the store.
             let entry = match &entry {
@@ -2571,14 +2571,14 @@ impl SyncRuntime {
                     accepted.push(op_id.as_bytes().to_vec());
                 }
                 // Gap above the frontier: legal catch-up. Queue a per-node pull
-                // and stop advancing this node's batch state — later ops of the
+                // and stop advancing this node's batch state - later ops of the
                 // same node would also gap until the pull lands.
                 Ok(NodeAdmission::Gap) => {}
                 // The op carries a different baseline epoch. Do NOT reject forever
                 // (that was the warn-spin with no convergence). Decide who adopts
                 // whom from the canonical epoch order: if the remote epoch wins, we
                 // request a baseline adopt from this peer (debounced, one per
-                // donor+epoch); if ours wins we just drop the stale op — the peer
+                // donor+epoch); if ours wins we just drop the stale op - the peer
                 // adopts when it sees our op under the winning epoch. Either way the
                 // op is skipped here, never re-admitted under the wrong epoch.
                 Err(SyncLedgerError::EpochMismatch { actual, .. }) => {
@@ -2587,15 +2587,15 @@ impl SyncRuntime {
                     }
                 }
                 // The op carries a different declared environment (ROADMAP
-                // Z12, P1-3) — an INDEPENDENT dimension from epoch, never an
+                // Z12, P1-3) - an INDEPENDENT dimension from epoch, never an
                 // adopt trigger: unlike `EpochMismatch`, there is no
                 // "canonical winner" to converge toward, because the two
                 // environments are supposed to stay permanently separate.
                 // Drop just this one op and keep admitting the rest of the
                 // batch (this used to fall through to `Err(e) => return
-                // Err(e)` below, which aborted the WHOLE batch and — because
+                // Err(e)` below, which aborted the WHOLE batch and - because
                 // the sender never got an ACK for anything after the first
-                // cross-environment op — caused it to retransmit the same
+                // cross-environment op - caused it to retransmit the same
                 // batch forever, a warn-spin identical in shape to the
                 // pre-fix `EpochMismatch` bug). Logged once per (peer, env)
                 // so a sustained cross-environment batch cannot flood the log.
@@ -2694,8 +2694,8 @@ impl SyncRuntime {
     }
 
     /// Decides whether a chain position can join the local view of its author's
-    /// chain. A node is single-writer over its own chain, so equivocation — a
-    /// different op at the same `(node, node_seq)` — is Byzantine and rejected.
+    /// chain. A node is single-writer over its own chain, so equivocation - a
+    /// different op at the same `(node, node_seq)` - is Byzantine and rejected.
     /// Works identically for full ops and redacted placeholders: both are keyed by
     /// op_id on `node_log`, so the equivocation comparison is the same.
     #[allow(clippy::too_many_arguments)]
@@ -2730,7 +2730,7 @@ impl SyncRuntime {
                 // None: compaction reaps the content row but KEEPS the node_log
                 // entry, so a compacted seq still resolves here; None means we
                 // genuinely never held this position (e.g. caught up via a snapshot
-                // that skipped the prefix) and cannot prove either way — treat as
+                // that skipped the prefix) and cannot prove either way - treat as
                 // known (the chain head past it stands).
                 _ => return Ok(NodeAdmission::AlreadyKnown),
             }
@@ -2800,24 +2800,24 @@ impl SyncRuntime {
         let mut applied = 0usize;
         // Addon-instance reconciles are deferred until AFTER the drain loop (and
         // deduped) so heavy runtime work (wasmtime load, SQL migrations, flow
-        // compile) never interleaves with — and stalls — applying other ops.
+        // compile) never interleaves with - and stalls - applying other ops.
         let mut pending_addon_reconciles: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
-        // Addons whose synced config changed — drop their cached vector backend
+        // Addons whose synced config changed - drop their cached vector backend
         // so a replicated `__vector_config` takes effect without a restart.
         let mut pending_config_invalidations: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
         // Addons whose replicated permission-matrix rows (grant / default /
-        // visibility) were materialized — their PermissionChecker cache is
+        // visibility) were materialized - their PermissionChecker cache is
         // refreshed after the drain so the synced edit takes effect at once.
         let mut pending_permission_refreshes: std::collections::BTreeSet<String> =
             std::collections::BTreeSet::new();
-        // Synced addon-package blobs that finished reassembling — (blob_id, sha).
+        // Synced addon-package blobs that finished reassembling - (blob_id, sha).
         // Extracted to the package store after the drain loop (untar is heavy).
         let mut pending_package_extractions: Vec<(String, String)> = Vec::new();
         // Entries deferred for ordering reasons during THIS drain, keyed by
         // (source, op_id). The deferral counter is bumped at most once per drain,
-        // and only for entries that are still unapplied when the drain ends — an
+        // and only for entries that are still unapplied when the drain ends - an
         // entry whose prerequisite arrives in a later pass of the same drain
         // applies and is removed here, so it never accrues a spurious increment.
         // A long chain of dependent ops (longer than MAX_INBOX_DEFER_ATTEMPTS)
@@ -2878,13 +2878,13 @@ impl SyncRuntime {
                             progressed = true;
                             deferred_this_drain
                                 .remove(&(entry.source.clone(), entry.operation.op_id));
-                            // A replicated addon instance landed — defer the runtime
+                            // A replicated addon instance landed - defer the runtime
                             // reconcile to after the drain loop (deduped).
                             if entry.operation.body.resource_type == "core.addon_instance" {
                                 pending_addon_reconciles
                                     .insert(entry.operation.body.resource_id.clone());
                             } else if entry.operation.body.resource_type == "core.addon_config" {
-                                // resource_id == "addon_id:key" — take the addon_id.
+                                // resource_id == "addon_id:key" - take the addon_id.
                                 if let Some((addon_id, _)) =
                                     entry.operation.body.resource_id.split_once(':')
                                 {
@@ -2941,7 +2941,7 @@ impl SyncRuntime {
                         // An ordering gap (missing FK parent, or UPDATE matching no
                         // target row) is deferred and retried; only a genuine data
                         // error (UNIQUE / CHECK / NOTNULL / type / syntax) becomes a
-                        // terminal conflict — and only then is it written to the
+                        // terminal conflict - and only then is it written to the
                         // addon conflict table, so deferrals never pollute it.
                         let ledger_error = match &e {
                             crate::addon::storage_sql_exec::StorageSqlError::OrderingGap(msg) => {
@@ -3017,7 +3017,7 @@ impl SyncRuntime {
                     tracing::info!(
                         "sync runtime: addon package '{package_id}' v{version} zsynchronizowany do katalogu"
                     );
-                    // The package just became loadable — (re)reconcile any of its
+                    // The package just became loadable - (re)reconcile any of its
                     // installed instances whose op arrived before the bytes.
                     if let Some(reconciler) = self.addon_reconciler.read().clone() {
                         match crate::db::repository::installed_addon_ids_for_package(
@@ -3057,11 +3057,11 @@ impl SyncRuntime {
 
     /// Classifies a failed inbox apply within a single drain pass, shared by every
     /// branch (blob / core / kv / addon-SQL). A purely ordering-related failure
-    /// (`DeferredOrdering` — the prerequisite INSERT has not landed yet) is NOT
+    /// (`DeferredOrdering` - the prerequisite INSERT has not landed yet) is NOT
     /// persisted here: the entry stays unapplied (so later passes retry it) and is
     /// merely recorded in `deferred_this_drain`, to be counted once when the drain
     /// settles (see `escalate_or_defer_inbox_entry`). Any other (data) error
-    /// — UNIQUE / CHECK / NOTNULL / type / syntax — is a genuine, non-orderable
+    /// - UNIQUE / CHECK / NOTNULL / type / syntax - is a genuine, non-orderable
     /// conflict and is made terminal immediately.
     ///
     /// `capture` is `Some` only for the addon-SQL branch, where a terminal conflict
@@ -3129,7 +3129,7 @@ impl SyncRuntime {
     /// the whole drain, and escalates it to a terminal conflict once it has been
     /// deferred more than `MAX_INBOX_DEFER_ATTEMPTS` drains in a row (a genuinely
     /// orphaned op whose prerequisite never arrives). Until then the entry remains
-    /// retryable. Only at escalation — and only for the addon-SQL branch — is the
+    /// retryable. Only at escalation - and only for the addon-SQL branch - is the
     /// conflict written to the addon conflict table.
     fn escalate_or_defer_inbox_entry(
         &self,
@@ -3225,7 +3225,7 @@ impl SyncRuntime {
     /// requester is permitted to receive becomes a full wire op; one it may not
     /// (or that we ourselves hold only redacted) becomes a signed redacted
     /// placeholder. The placeholder withholds the body AND the partition id, so a
-    /// requester learns only that an op exists at this `(node, seq)` — never which
+    /// requester learns only that an op exists at this `(node, seq)` - never which
     /// resource it touched (op_id is a one-way hash of the body).
     fn chain_entry_to_wire(
         &self,
@@ -3311,7 +3311,7 @@ impl SyncRuntime {
         // the hosting TentaBus instance id (this crate's composite-id
         // convention for every `Bus*` kind), so it keys its OWN ledger
         // partition instead of sharing one with every other instance in the
-        // org — see `bus_instance_partition_id`'s doc. Every other resource
+        // org - see `bus_instance_partition_id`'s doc. Every other resource
         // kind is untouched: `bus_instance_id_from_resource_id` returns
         // `None` for anything that is not `is_bus_instance_scoped`, falling
         // straight through to the shared `partition_id` call unchanged.
@@ -3490,8 +3490,8 @@ impl SyncRuntime {
                 .map_err(|e| SyncLedgerError::Runtime(format!("blob seek: {e}")))?;
         }
         // Resolve the blob's targets once (they are identical for every chunk and
-        // the manifest). An addon-package blob has no policy/ACL of its own — its
-        // resource id is a content hash — so it routes to the targets of the
+        // the manifest). An addon-package blob has no policy/ACL of its own - its
+        // resource id is a content hash - so it routes to the targets of the
         // instances that reference it. Any other blob falls back to its own
         // `core.blob` sync policy.
         let blob_target_nodes = match parse_addon_package_blob_id(&capture.blob_id) {
@@ -3776,7 +3776,7 @@ fn chain_entry_prev_hash(entry: &NodeChainEntry) -> Option<[u8; 32]> {
 /// Shared secrets replicate sealed per recipient over `SharedSecretsSync`, never
 /// through the ledger: an operation body is stored and relayed in plaintext. An
 /// operation that names a secret setting therefore exists only as a redacted
-/// chain position — it keeps the author's chain contiguous, and its body is
+/// chain position - it keeps the author's chain contiguous, and its body is
 /// neither stored, served nor materialized.
 fn carries_shared_secret(operation: &SyncOperation) -> bool {
     operation.body.resource_type == crate::sync::core_registry::SHARED_SETTING_RESOURCE_TYPE
@@ -3864,7 +3864,7 @@ fn chain_entry_from_wire(wire: &MeshSyncOperationWire) -> LedgerResult<NodeChain
 
 // The snapshot tail spans many authoring nodes, so it is validated per-node:
 // each node's chain must be dense and monotonic in `node_seq`. Operations of
-// different nodes may interleave on the wire — group and check each chain.
+// different nodes may interleave on the wire - group and check each chain.
 fn validate_snapshot_tail_wire(payload: &MeshSyncSnapshotResponsePayload) -> LedgerResult<()> {
     for wire in &payload.operations_after_snapshot {
         if wire.partition_id != payload.partition_id {
@@ -3891,7 +3891,7 @@ fn validate_pull_response_wire(payload: &MeshSyncPullResponsePayload) -> LedgerR
     // per op; the authoring node lives inside the encoded body (full) or the
     // redacted envelope. Decode each entry and check it belongs to
     // `target_node_id` with a dense monotonic chain. Redacted placeholders count
-    // toward density exactly like full ops — they ARE chain positions.
+    // toward density exactly like full ops - they ARE chain positions.
     let mut decoded = Vec::with_capacity(payload.operations.len());
     for wire in &payload.operations {
         let entry = chain_entry_from_wire(wire)?;
@@ -3969,7 +3969,7 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
 
     let mut conn = db
         .write()
-        .map_err(|e| SyncLedgerError::Runtime(format!("Blad blokady bazy: {e}")))?;
+        .map_err(|e| SyncLedgerError::Runtime(format!("Błąd blokady bazy: {e}")))?;
     let tx = conn
         .transaction()
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
@@ -3977,13 +3977,13 @@ fn apply_kv_operation(db: &DbPool, operation: &SyncOperation) -> LedgerResult<us
     // HLC last-writer-wins gate keyed by the per-(instance_id, key) resource_id.
     // Two nodes writing the same addon key concurrently used to materialize in
     // delivery order (blind upsert), so the converged value depended on which push
-    // arrived last — the same convergence hole as `external-credentials`. Gating on
+    // arrived last - the same convergence hole as `external-credentials`. Gating on
     // the recorded HLC makes the outcome the operation with the greatest HLC under
     // the total (wall, logical, node_id) order, regardless of delivery order. The
     // gate, the row write and the version bump share one transaction so the bookmark
     // can never drift from the materialized row. A re-delivered op (same op_hash)
     // carries an HLC equal to the stored one, fails the strict `>` test, and is a
-    // no-op — idempotent. Delete is an LWW tombstone: a delete with a higher HLC
+    // no-op - idempotent. Delete is an LWW tombstone: a delete with a higher HLC
     // wins over a later-delivered-but-older insert, and the version row survives the
     // delete so a stale insert that arrives afterwards is still dropped.
     if !crate::sync::core_materializer::incoming_hlc_wins(
@@ -4378,8 +4378,8 @@ mod tests {
     struct RuntimeHarness {
         runtime: SyncRuntime,
         /// `SyncRuntime` itself no longer holds a cipher (shared-secret settings
-        /// are excluded from ledger replication entirely — `carries_shared_secret`
-        /// — rather than re-encrypted through the runtime); tests that exercise
+        /// are excluded from ledger replication entirely - `carries_shared_secret`
+        /// - rather than re-encrypted through the runtime); tests that exercise
         /// `repository::*_shared_secret_setting_secure` still need one keyed the
         /// same as the harness's `MeshSecurity`.
         settings_cipher: Arc<crate::crypto::SettingsCipher>,
@@ -4716,11 +4716,11 @@ mod tests {
             )
             .expect("receiver trusts source");
         // `add_trusted_key` creates the `trusted_nodes` row but never stamps
-        // `environment` (ROADMAP Z12) — real pairing does that via `MeshSecurity::
+        // `environment` (ROADMAP Z12) - real pairing does that via `MeshSecurity::
         // confirm_pairing` (P1-2), which this lower-level test helper bypasses.
         // Every multi-node test in this module is an implicitly same-environment
         // mesh (neither side ever calls `switch_node_environment`, so both
-        // default to Prod) — stamp it explicitly so the environment fence
+        // default to Prod) - stamp it explicitly so the environment fence
         // (P1-2/P2-2) does not treat these as "unknown environment" peers.
         repository::set_trusted_node_environment(
             &source.db,
@@ -4785,28 +4785,28 @@ mod tests {
 
     /// Test fixtures across this module register a sync target purely through
     /// `sync_node_identity`/`sync_policy` (the pre-Z12 permission-scoping
-    /// tables) — they never run the real pairing handshake, so `trusted_
+    /// tables) - they never run the real pairing handshake, so `trusted_
     /// nodes.environment` (ROADMAP Z12) stays unset. In PRODUCTION those two
     /// are kept in sync (`add_trusted_node` -> `ensure_trusted_nodes_in_sync_
     /// identity`), so `queue_targets_for_resource`/`outbox_target_still_
     /// allowed`'s fail-closed environment gate (P1-2/P2-2) never sees an
     /// "unknown" target for a real trust-paired peer. Every test target here
     /// is implicitly same-environment (none of these tests ever call
-    /// `switch_node_environment`, so both sides default to Prod) — this
+    /// `switch_node_environment`, so both sides default to Prod) - this
     /// stamps that explicitly so the environment gate does not reject a
     /// same-mesh test target as "unknown". Called BEFORE the test's own
     /// `upsert_sync_node_identity` so that call's more specific identity
     /// fields (display name, device type, tier) remain authoritative.
     fn trust_node_for_tests(db: &DbPool, node_id: &str) {
         // A direct INSERT into `trusted_nodes`, deliberately NOT going
-        // through `repository::add_trusted_node` — that function also runs
+        // through `repository::add_trusted_node` - that function also runs
         // `ensure_default_core_sync_policies`, which stamps a BLANKET
         // `replicated_by_permission` policy (empty `resource_id`, every core
         // resource type) for the whole process. Several tests in this module
         // (`pull_redacts_unsubscribed_op_and_advances_chain`,
         // `post_adopt_pull_below_floor_serves_floor_anchored_slice`) rely on
         // a NARROW, resource-specific policy to prove a specific op is
-        // denied/redacted — the blanket policy would silently widen that and
+        // denied/redacted - the blanket policy would silently widen that and
         // make everything "allowed", defeating the assertion. This helper
         // exists ONLY to satisfy the environment fence's `trusted_nodes`
         // lookup (P1-2/P2-2), so it stays minimal on purpose.
@@ -5177,7 +5177,7 @@ mod tests {
     /// outbox` proves for `Flow`: a bus topic's minted operation lands in a
     /// partition keyed by its OWN instance id, two different instances of
     /// the same org get two DIFFERENT partitions, and an ordinary
-    /// (non-bus) capture in the SAME run is completely unaffected — still
+    /// (non-bus) capture in the SAME run is completely unaffected - still
     /// the shared `.../flows` shape.
     #[test]
     fn core_bus_topic_capture_partitions_by_instance_and_leaves_other_resources_unaffected() {
@@ -5300,7 +5300,7 @@ mod tests {
                 .expect("record second");
 
             // Compact away sequence 1: its operation + op_id index disappear, but
-            // its outbox row stays — turning it into an orphan.
+            // its outbox row stays - turning it into an orphan.
             source
                 .runtime
                 .ledger
@@ -5434,7 +5434,7 @@ mod tests {
         });
     }
 
-    /// A workspace created on node A must be visible on node B — the product
+    /// A workspace created on node A must be visible on node B - the product
     /// promise "start on the desktop, finish on the phone" is exactly this.
     /// Node B stores the OWNER node id, which is what lets it render the
     /// workspace while refusing to run it.
@@ -5489,7 +5489,7 @@ mod tests {
                 .collect();
             // Creating a workspace captures three things, and all three have to
             // reach the other node: the row, the owner membership, and the
-            // read-only `exec` programs it is seeded with — a node that got the
+            // read-only `exec` programs it is seeded with - a node that got the
             // workspace without them would ask about `ls`.
             let of_type = |kind: &str| {
                 operations
@@ -5520,7 +5520,7 @@ mod tests {
                 "expected a retryable ordering gap, got {deferred:?}"
             );
 
-            // Apply the workspace first, then the rest — which is what the inbox
+            // Apply the workspace first, then the rest - which is what the inbox
             // achieves by retrying the deferred entry on the next drain.
             let mut ordered: Vec<_> = operations.iter().collect();
             ordered.sort_by_key(|op| op.body.resource_type != "core.code_workspace");
@@ -5568,11 +5568,11 @@ mod tests {
     /// operation by `record_core_capture`, and materialized on the second node by
     /// `apply_core_operation`. Two things only this path can prove:
     ///
-    ///   * the descriptor is actually reachable — an unregistered table makes
+    ///   * the descriptor is actually reachable - an unregistered table makes
     ///     `build_core_operation` fail, and a mis-registered one lands nowhere;
     ///   * a real operation carries `capture_id`, which is a column of no table.
     ///     An arm that treated an unknown field as a data error would have
-    ///     refused every genuine operation while passing every hand-built test —
+    ///     refused every genuine operation while passing every hand-built test -
     ///     the failure mode steps 3 and 8 already paid for.
     #[test]
     fn core_materializer_replicates_a_tentavm_host_and_its_machine() {
@@ -5634,7 +5634,7 @@ mod tests {
             );
 
             // The machine names a host. Arriving first it must stay retryable,
-            // not become a terminal conflict — plan §6.1, "no parent".
+            // not become a terminal conflict - plan §6.1, "no parent".
             let deferred = crate::sync::core_materializer::apply_core_operation(
                 &receiver.runtime.db,
                 guest_op,
@@ -5696,8 +5696,8 @@ mod tests {
             };
             assert_eq!(machine, "web-01");
 
-            // Replaying the whole reseed a second time — which is what a second
-            // baseline reset does — must not produce a single conflict on the
+            // Replaying the whole reseed a second time - which is what a second
+            // baseline reset does - must not produce a single conflict on the
             // receiver: every row it already agrees with is ignored, not refused.
             for operation in &operations {
                 if !operation.body.resource_type.starts_with("core.vm_") {
@@ -5717,7 +5717,7 @@ mod tests {
         });
     }
 
-    /// CR-001 seed-guard: a flow locally marked `is_system=1` is seed-owned —
+    /// CR-001 seed-guard: a flow locally marked `is_system=1` is seed-owned -
     /// EVERY remote write (Insert/Update/Delete) must be rejected, including
     /// an Update forging is_system=true (the seed never captures, so no such
     /// op is legitimate). The wire is_system flag is coerced to 0 on Insert:
@@ -6036,7 +6036,7 @@ mod tests {
         // Regression for the per-node chain serving deadlock: one authority chain
         // mixes a flow the receiver subscribes to (flow-allow, seq 1) and one it
         // does not (flow-deny, seq 2). A chain pull must not abort on the denied
-        // op — it serves a redacted placeholder for it so the receiver advances its
+        // op - it serves a redacted placeholder for it so the receiver advances its
         // frontier past BOTH and materializes only the allowed flow.
         with_tmp_home(|| {
             let source = make_runtime(140);
@@ -6054,7 +6054,7 @@ mod tests {
                 "flow-allow",
                 &receiver.runtime.local_node_id,
             );
-            // Deliberately NOT `trust_each_other` — this test's redaction
+            // Deliberately NOT `trust_each_other` - this test's redaction
             // assertion depends on a NARROW, resource-specific sync policy
             // (`seed_core_authority_target_for_resource` above); `trust_each_
             // other` would go through `MeshSecurity::add_trusted_key`, whose
@@ -6106,7 +6106,7 @@ mod tests {
                 .handle_pull_response_payload(&source.runtime.local_node_id, payload)
                 .expect("apply pulled chain");
 
-            // Frontier advanced past BOTH positions — the chain is not stalled.
+            // Frontier advanced past BOTH positions - the chain is not stalled.
             let frontier = receiver
                 .runtime
                 .ledger
@@ -6133,7 +6133,7 @@ mod tests {
     /// rows: the chain reads redacted, hole, redacted. The serving floor counts
     /// only full current-epoch ops, so it sits at 0 and a pull INTO the hole used
     /// to answer with a slice that claimed to start at the requested seq but
-    /// began past the hole — the requester rejected it as a gap on every retry.
+    /// began past the hole - the requester rejected it as a gap on every retry.
     #[test]
     fn pull_into_a_hole_after_a_reset_anchors_the_requester_past_it() {
         with_tmp_home(|| {
@@ -6373,7 +6373,7 @@ mod tests {
             );
 
             // The authority's scheduled backfill re-enqueues the already-minted op
-            // for the freshly-permitted receiver — with NO manual payload.
+            // for the freshly-permitted receiver - with NO manual payload.
             let enqueued = source
                 .runtime
                 .backfill_outbox_for_permission_grants()
@@ -6433,7 +6433,7 @@ mod tests {
         // with a target it has NOT yet been fanned out to, so it WOULD be enqueued
         // if `org-default` advanced. We instead advance ONLY a different org's epoch.
         // The backfill must scan nothing for `org-default` (its marker is current)
-        // and therefore enqueue 0 — no over-share from an unrelated grant.
+        // and therefore enqueue 0 - no over-share from an unrelated grant.
         with_tmp_home(|| {
             let source = make_runtime(160);
             let receiver = make_runtime(161);
@@ -6958,7 +6958,7 @@ mod tests {
     }
 
     /// Regression: an uploaded addon package's bytes must reach a STANDARD trusted
-    /// peer — not only `authority`-profile nodes. The `core.blob` resource type has
+    /// peer - not only `authority`-profile nodes. The `core.blob` resource type has
     /// no default sync policy and is not a "default core resource", so before the
     /// instance-coupling fix the blob got zero targets and the addon showed up
     /// installed on the peer with its wasm missing. Uses the real production
@@ -7777,7 +7777,7 @@ mod tests {
             assert_eq!(deferred_entry.deferred_count, 1);
 
             // The INSERT and intermediate UPDATEs now arrive. After the drain the
-            // flow must exist and carry the LAST update's json — the deferred
+            // flow must exist and carry the LAST update's json - the deferred
             // entry must have been retried and applied, not left stuck.
             for operation in [&insert_op, &update_one_op, &update_two_op] {
                 receiver
@@ -7812,7 +7812,7 @@ mod tests {
 
     /// Opens an addon SQLite with a parent/child schema whose child rows carry a
     /// FOREIGN KEY to the parent (FK enforcement is ON for addon DBs), plus a
-    /// UNIQUE column on the parent — enough to exercise both an ordering gap
+    /// UNIQUE column on the parent - enough to exercise both an ordering gap
     /// (FK / no-target UPDATE) and a genuine data conflict (UNIQUE).
     fn open_orders_schema(addon_id: &str) {
         let pool = crate::addon::storage_sql::open_addon_db("org-default", addon_id)
@@ -7871,7 +7871,7 @@ mod tests {
     }
 
     /// Builds a `SyncOperation` from an addon-SQL capture by recording it on
-    /// `source` and reading it back out of the ledger — the same shape a peer
+    /// `source` and reading it back out of the ledger - the same shape a peer
     /// would push, so it routes through the addon-SQL inbox-apply branch.
     fn addon_sql_operation(source: &RuntimeHarness, capture: SqlWriteCapture) -> SyncOperation {
         let recorded = source
@@ -8069,7 +8069,7 @@ mod tests {
             }
             open_orders_schema(addon_id);
             // A local row already owns the UNIQUE email; the replicated INSERT for a
-            // DIFFERENT primary key collides on it — a genuine data conflict.
+            // DIFFERENT primary key collides on it - a genuine data conflict.
             crate::addon::storage_sql::open_addon_db("org-default", addon_id)
                 .expect("open addon db")
                 .get()
@@ -8196,8 +8196,8 @@ mod tests {
 
     /// Opens an addon SQLite with a self-referential parent chain: each row's
     /// `parent_id` FKs the previous row. Inserting N rows in reverse order forces
-    /// the inbox drain through N retry passes — one row becomes applicable per pass
-    /// — which is exactly the shape that used to over-count deferrals per pass.
+    /// the inbox drain through N retry passes - one row becomes applicable per pass
+    /// - which is exactly the shape that used to over-count deferrals per pass.
     fn open_chain_schema(addon_id: &str) {
         let pool = crate::addon::storage_sql::open_addon_db("org-default", addon_id)
             .expect("open addon db");
@@ -8215,7 +8215,7 @@ mod tests {
         // resource_id is zero-padded so the partition-id string sort used by
         // `inbox_apply_order` matches numeric order. Each row lives in its own
         // partition (distinct resource_id), so the cross-partition tie-break is the
-        // partition-id string — padding keeps that deterministic for the chain.
+        // partition-id string - padding keeps that deterministic for the chain.
         SqlWriteCapture {
             capture_id: format!("{addon_id}-chain-{id:04}"),
             org_id: "org-default".to_string(),
@@ -8254,7 +8254,7 @@ mod tests {
             // A chain longer than MAX_INBOX_DEFER_ATTEMPTS where row k's FK parent is
             // row k+1 (the largest id is the parentless root). `inbox_apply_order`
             // sorts by the zero-padded partition id (= numeric id) ascending, so each
-            // pass processes children strictly before their parent — only the current
+            // pass processes children strictly before their parent - only the current
             // root applies per pass. Convergence therefore needs one pass per row, far
             // more passes than the deferral budget. With the OLD per-pass counter the
             // low-id rows (deepest children) would each accrue ~chain_len deferrals
@@ -10311,7 +10311,7 @@ mod tests {
                 &receiver.runtime.local_node_id,
             );
             // `seed_authority_target` only stamps the RECEIVER's own
-            // environment (the sync target) on each side — the receiver
+            // environment (the sync target) on each side - the receiver
             // still has no `trusted_nodes` row for the SOURCE, which
             // `handle_snapshot_response_payload`'s sender-environment fence
             // (ROADMAP Z12, P1-1) requires.
@@ -10445,7 +10445,7 @@ mod tests {
 
     /// Builds a `source`/`receiver` pair with one already-serialized,
     /// donor-signed `MeshSyncSnapshotResponsePayload` ready to hand to
-    /// `receiver.runtime.handle_snapshot_response_payload` — everything
+    /// `receiver.runtime.handle_snapshot_response_payload` - everything
     /// `compacted_prefix_is_served_as_snapshot_response` does up to that
     /// call, factored out so the N6(a) fence tests below only need to differ
     /// in how they stamp (or fail to stamp) the sender's environment on the
@@ -10529,7 +10529,7 @@ mod tests {
             .expect("count contacts");
         assert_eq!(
             count, 0,
-            "snapshot response must be rejected wholesale — zero SQLite writes"
+            "snapshot response must be rejected wholesale - zero SQLite writes"
         );
     }
 
@@ -10562,7 +10562,7 @@ mod tests {
 
     /// ROADMAP Z12, N6(a) delta-review regression: a snapshot response from a
     /// peer with NO recorded environment (pre-Z12 trust row, `NULL`) must
-    /// fail closed exactly like a confirmed cross-environment peer — never
+    /// fail closed exactly like a confirmed cross-environment peer - never
     /// silently defaulted to "same environment" (P1-1/P1-2).
     #[test]
     fn snapshot_response_from_unstamped_sender_is_rejected_wholesale() {
@@ -10593,7 +10593,7 @@ mod tests {
     /// ROADMAP Z12, N6(b) delta-review regression: a batch that mixes a
     /// same-environment op with a cross-environment op from the SAME
     /// author's chain must drop only the offending op, admit + ACK the rest,
-    /// and never queue a baseline-adopt reconcile — the pre-fix behavior
+    /// and never queue a baseline-adopt reconcile - the pre-fix behavior
     /// aborted the whole batch (P1-3), which meant no ACK ever went back for
     /// anything after the first cross-environment op and the sender
     /// retransmitted forever (warn-spin).
@@ -10616,7 +10616,7 @@ mod tests {
             trust_each_other(&source.runtime, &receiver.runtime);
             open_contacts_table(addon_id);
 
-            // First op: same environment as the receiver (Prod) — must admit.
+            // First op: same environment as the receiver (Prod) - must admit.
             let good_new_op = source
                 .runtime
                 .build_operation(&capture(addon_id, "person-1", "Ola"))
@@ -10633,7 +10633,7 @@ mod tests {
                 .expect("good operation");
 
             // Second op: same author chain (node_seq continues), but minted
-            // under a DIFFERENT declared environment — must be dropped.
+            // under a DIFFERENT declared environment - must be dropped.
             let mut bad_new_op = source
                 .runtime
                 .build_operation(&update_capture(addon_id, "person-1", "Ola Kowalska"))
@@ -10700,7 +10700,7 @@ mod tests {
     /// ROADMAP Z12, N6(e) delta-review regression: `SetKind`'s error path
     /// (`dispatch/environment.rs::environment_set_kind`) only writes
     /// `settings.node_environment` AFTER `switch_node_environment` returns
-    /// `Ok` — a `?` short-circuit, so that ordering is a compile-time
+    /// `Ok` - a `?` short-circuit, so that ordering is a compile-time
     /// guarantee, not something a runtime test can falsify. What a test CAN
     /// exercise is the mechanism `switch_node_environment` itself calls
     /// (`perform_environment_change`): when the reseed step fails partway,
@@ -10719,7 +10719,7 @@ mod tests {
         );
 
         // Break the reseed step deterministically: `reseed_core_state_from_
-        // current_rows` SELECTs from `organizations` first — dropping the
+        // current_rows` SELECTs from `organizations` first - dropping the
         // table makes `perform_core_baseline_reset` fail immediately,
         // without touching any process-global state (this runtime is a
         // private, isolated harness, not the shared `SYNC_RUNTIME`).
@@ -10736,7 +10736,7 @@ mod tests {
         );
 
         // The ledger environment already advanced (it is set BEFORE the
-        // reseed) — exactly the divergence window N5 targets — but the
+        // reseed) - exactly the divergence window N5 targets - but the
         // resume marker must still be there to repair it on next boot.
         assert_eq!(
             runtime.ledger.current_environment().unwrap(),
@@ -11609,7 +11609,7 @@ mod tests {
             seed_actor_user(&node.runtime.db, "test-actor");
 
             // Three live flows. A historical journal full of zeroed-HLC versions
-            // must NOT influence the reseed — emulate the post-v54 state.
+            // must NOT influence the reseed - emulate the post-v54 state.
             seed_flow_row(&node.runtime.db, "flow-a", "Alpha");
             seed_flow_row(&node.runtime.db, "flow-b", "Beta");
             seed_flow_row(&node.runtime.db, "flow-c", "Gamma");
@@ -11672,7 +11672,7 @@ mod tests {
             assert_eq!(
                 hlcs.len(),
                 3,
-                "exactly one reseed op per live flow — no history"
+                "exactly one reseed op per live flow - no history"
             );
             // No zeroed HLCs survived into the reseed.
             for hlc in &hlcs {
@@ -11688,7 +11688,7 @@ mod tests {
             assert_eq!(sorted.len(), 3, "reseed HLCs must be distinct");
 
             // A later update of flow-a, recorded post-cutover under the new
-            // epoch, carries a strictly greater HLC than its reseed insert — LWW
+            // epoch, carries a strictly greater HLC than its reseed insert - LWW
             // will not drop it.
             let reseed_a_hlc = {
                 // The reseed insert for flow-a is the one whose resource_id is
@@ -11739,7 +11739,7 @@ mod tests {
     /// Flow saved while the process was running stayed invisible to peers until
     /// a restart. The other mesh-sync tests inject via
     /// `record_core_capture(...)`, the DIRECT path that builds op + outbox
-    /// immediately and bypasses the journal — so they never exercised the drain
+    /// immediately and bypasses the journal - so they never exercised the drain
     /// and could not catch this.
     ///
     /// We drive the drain with `drain_pending_core_captures_with(&db, limit,
@@ -11747,7 +11747,7 @@ mod tests {
     /// `drain_pending_core_captures_online(limit)` wrapper resolves to at
     /// runtime: the wrapper looks up the global `SYNC_RUNTIME` (the live
     /// instance) and records through it. In a per-instance test the global is
-    /// not set, so we record through this very runtime instance — the same
+    /// not set, so we record through this very runtime instance - the same
     /// load/mark journal machinery, just with the recorder bound explicitly.
     #[test]
     fn core_flow_journal_write_reaches_outbox_only_after_drain() {
@@ -11757,7 +11757,7 @@ mod tests {
             // The journal row's actor_user_id is FK-bound to user_accounts(id).
             seed_actor_user(&node.runtime.db, "test-actor");
 
-            // PRODUCTION path: persist the capture into the journal only — same
+            // PRODUCTION path: persist the capture into the journal only - same
             // transaction a real `repository::create_flow` would use when it
             // calls `record_core_capture_tx`. No op, no outbox yet.
             {
@@ -11789,7 +11789,7 @@ mod tests {
                 "production write must land in the journal as a pending capture"
             );
 
-            // BEFORE drain: nothing in the peer's outbox — the bug's symptom.
+            // BEFORE drain: nothing in the peer's outbox - the bug's symptom.
             // Only core.flow has a seeded target here, so the default org/role
             // captures cannot queue to peer-authority and the push stays empty.
             assert!(
@@ -11847,7 +11847,7 @@ mod tests {
                 Some(&FieldValue::String("Online Flow".to_string()))
             );
 
-            // The flow's journal row is no longer pending — it is now ledgered.
+            // The flow's journal row is no longer pending - it is now ledgered.
             let flow_status_after: String = {
                 let conn = node.runtime.db.read().expect("db");
                 conn.query_row(
@@ -12069,7 +12069,7 @@ mod tests {
     // E2E phase D: cross-node LWW convergence + baseline epoch fencing
     // =========================================================================
 
-    /// HLC with a caller-chosen wall time and origin node — lets a test order two
+    /// HLC with a caller-chosen wall time and origin node - lets a test order two
     /// concurrent edits deterministically and exercise the node_id tie-break.
     fn hlc_at(wall_ms: i64, logical: u32, node_id: &str) -> HybridLogicalTimestamp {
         HybridLogicalTimestamp {
@@ -12134,7 +12134,7 @@ mod tests {
 
     /// Cross-node LWW: the SAME flow is edited concurrently on two nodes with
     /// different HLCs. Applying both operations in OPPOSITE orders on two separate
-    /// databases must converge to the newer-HLC value — proving the winner is the
+    /// databases must converge to the newer-HLC value - proving the winner is the
     /// higher HLC (not whichever arrived last) and that the two nodes do not
     /// diverge. The materializer is the LWW decision point reached by every
     /// inbound operation.
@@ -12186,7 +12186,7 @@ mod tests {
             // Identical wall+logical; the tie-break decides on the AUTHORING node
             // id. `record_core_capture` stamps each op's HLC origin with its own
             // runtime id (the real invariant: hlc.node_id == actor_node_id), so the
-            // winner is whichever runtime id sorts higher — derive it instead of
+            // winner is whichever runtime id sorts higher - derive it instead of
             // hard-coding, because the ed25519 key hex ordering is not fixed.
             let id_a = node_a.runtime.local_node_id.clone();
             let id_b = node_b.runtime.local_node_id.clone();
@@ -12547,7 +12547,7 @@ mod tests {
 
     /// Cross-node LWW for replicated `addon.kv`: the SAME key is written
     /// concurrently on two nodes with different HLCs. Applying both ops in OPPOSITE
-    /// orders on two separate databases must converge to the newer-HLC value —
+    /// orders on two separate databases must converge to the newer-HLC value -
     /// proving the winner is the higher HLC, not whichever push arrived last. This
     /// is the convergence hole the blind upsert left open. Re-delivering either op
     /// is a no-op, so the merge is idempotent (re-delivery), commutative and
@@ -12656,7 +12656,7 @@ mod tests {
     /// Cross-node LWW through the FULL outbox -> push -> inbox -> materialize path
     /// (in-process, no iroh). The source records a flow op; the receiver, set up
     /// as a permission target for itself and the source, ingests the push and
-    /// materializes the flow row — demonstrating the realistic transport reaches
+    /// materializes the flow row - demonstrating the realistic transport reaches
     /// the same materializer that enforces LWW.
     #[test]
     fn e2e_cross_node_push_inbox_materializes_flow() {
@@ -12825,7 +12825,7 @@ mod tests {
     /// (pre-adopt) epoch is dropped by the receiver once the receiver has adopted a
     /// newer (canonically-winning) epoch. The push is admitted without error (the
     /// stale op is silently skipped, not a hard failure that spins), nothing
-    /// materializes, and — because the LOCAL epoch wins — no baseline adopt is
+    /// materializes, and - because the LOCAL epoch wins - no baseline adopt is
     /// requested (we never adopt a losing baseline). Stale-epoch writes from before
     /// the merge cannot leak into the merged organization.
     #[test]
@@ -12917,10 +12917,10 @@ mod tests {
     // Determinism: a seeded SplitMix64 PRNG drives every choice (which node
     // writes, which key, which value, the delivery permutation, the partition
     // heal). HLC stamps are minted from a per-test logical counter so the LWW
-    // winner is fully determined by the seed — no wall-clock, no thread RNG.
+    // winner is fully determined by the seed - no wall-clock, no thread RNG.
     // =========================================================================
 
-    /// Seeded SplitMix64 — a tiny, well-distributed deterministic PRNG. Used so
+    /// Seeded SplitMix64 - a tiny, well-distributed deterministic PRNG. Used so
     /// every randomized choice in the convergence suite is reproducible from its
     /// seed alone (no `rand`, no wall-clock, no `thread_rng`).
     struct SplitMix64 {
@@ -13049,7 +13049,7 @@ mod tests {
 
     /// Whether `node` holds `op_id` authored by `author`: a locally-authored op
     /// lives in the node-log/operations index; a received op lives in the inbox
-    /// keyed by the delivering peer (the author here). Either presence counts —
+    /// keyed by the delivering peer (the author here). Either presence counts -
     /// these are the two authoritative records of an operation on a node.
     fn node_holds_op(node: &ConvergenceNode, author: &str, op_id: OperationId) -> bool {
         if node.runtime.ledger.get_operation(op_id).is_ok() {
@@ -13071,7 +13071,7 @@ mod tests {
             .count()
     }
 
-    /// The node-frontier as a sorted `(author, last_seq, last_hash)` vector — must
+    /// The node-frontier as a sorted `(author, last_seq, last_hash)` vector - must
     /// match across all nodes once they have seen the same chains.
     fn frontier_snapshot(
         node: &ConvergenceNode,
@@ -13092,7 +13092,7 @@ mod tests {
         frontier
     }
 
-    /// Counts every queued repair request across all peers — used to prove the
+    /// Counts every queued repair request across all peers - used to prove the
     /// repair queue does not grow without bound under redelivery / legal
     /// concurrent writes.
     fn total_repair_queue_len(node: &ConvergenceNode, peer_ids: &[String]) -> usize {
@@ -13110,8 +13110,8 @@ mod tests {
 
     /// Delivers `operations` to `target` exactly as the mesh push path would:
     /// wraps each op on the wire, admits it (per-node chain admission), then drains
-    /// the inbox (materialization + LWW). This is the REAL admission/apply code —
-    /// not a shortcut — so the test exercises gap/idempotent/equivocation handling.
+    /// the inbox (materialization + LWW). This is the REAL admission/apply code -
+    /// not a shortcut - so the test exercises gap/idempotent/equivocation handling.
     fn deliver(
         target: &ConvergenceNode,
         source_node_id: &str,
@@ -13136,7 +13136,7 @@ mod tests {
         operation: SyncOperation,
     }
 
-    /// Drives one full convergence scenario for a given seed and returns nothing —
+    /// Drives one full convergence scenario for a given seed and returns nothing -
     /// it asserts internally. N nodes each author M Organization writes against a
     /// small key pool with seeded HLCs; the whole op-stream is delivered to every
     /// node in a seeded permutation, with a simulated partition (a slice of
@@ -13240,8 +13240,8 @@ mod tests {
 
         // Snapshot every author's full, ordered chain (authored ops live in the
         // author's local node-log). The author does NOT materialize its own writes
-        // by authoring alone — materialization only happens on the inbound apply
-        // path — so each chain is delivered to EVERY node, the author included.
+        // by authoring alone - materialization only happens on the inbound apply
+        // path - so each chain is delivered to EVERY node, the author included.
         let chains: Vec<(String, Vec<SyncOperation>)> = node_ids
             .iter()
             .map(|author| {
@@ -13271,7 +13271,7 @@ mod tests {
             }
         }
 
-        // The full authored set as (author, op_id) — the convergence target.
+        // The full authored set as (author, op_id) - the convergence target.
         let authored: Vec<(String, OperationId)> = in_flight
             .iter()
             .map(|op| (op.author_node_id.clone(), op.operation.op_id))
@@ -13415,8 +13415,8 @@ mod tests {
         // Direct regression for the external-credentials seq-7 bug: two nodes each
         // independently write `jwt_expiry_hours` (different values, different HLCs)
         // into the shared-setting partition, then exchange. Because each write lives in its
-        // OWN per-node chain, these are LEGAL concurrent writes — NOT a fork of one
-        // node's chain — so admission must NOT raise HashChainMismatch/equivocation,
+        // OWN per-node chain, these are LEGAL concurrent writes - NOT a fork of one
+        // node's chain - so admission must NOT raise HashChainMismatch/equivocation,
         // the repair queue must stay bounded, and both nodes must converge on the
         // value with the higher HLC.
         with_tmp_home(|| {
@@ -13428,7 +13428,7 @@ mod tests {
             let b_id = node_b.node_id().to_string();
 
             // Node A writes the setting first (lower HLC); node B writes a different
-            // value with a strictly higher HLC — B must win the LWW everywhere.
+            // value with a strictly higher HLC - B must win the LWW everywhere.
             // Wall times are anchored to `now_ms()` so they exceed any baseline a
             // local write transaction would stamp, matching production scale.
             let base = now_ms();
@@ -13442,7 +13442,7 @@ mod tests {
             );
 
             // Exchange both directions. Delivering a legal concurrent write must
-            // succeed — these calls would Err with HashChainMismatch if the old
+            // succeed - these calls would Err with HashChainMismatch if the old
             // single-partition-chain model were still in force.
             deliver(&node_a, &b_id, std::slice::from_ref(&op_b)).expect("B->A must not equivocate");
             deliver(&node_b, &a_id, std::slice::from_ref(&op_a)).expect("A->B must not equivocate");
@@ -13500,7 +13500,7 @@ mod tests {
     /// the author minted, change one content field (so the canonical hash, and thus
     /// the op_id, differ), recompute hash/op_id, and re-sign with the author's
     /// signer. This is exactly the Byzantine fork admission must reject below the
-    /// frontier — and the bug it guards: without foreign ops on the per-node axis,
+    /// frontier - and the bug it guards: without foreign ops on the per-node axis,
     /// the lookup at that seq was always None and the fork slipped through as
     /// AlreadyKnown.
     fn forge_equivocation(
@@ -13587,8 +13587,8 @@ mod tests {
 
             // Forge a DIFFERENT op at the already-recorded seq=3 and deliver it.
             // It is below the frontier, so admission must compare against the op we
-            // actually recorded at (B, 3) — which now lives on node_log because
-            // foreign admission writes the per-node axis — and reject the fork.
+            // actually recorded at (B, 3) - which now lives on node_log because
+            // foreign admission writes the per-node axis - and reject the fork.
             let original_seq3 = &chain[2];
             assert_eq!(original_seq3.body.node_seq, 3, "third op is seq 3");
             let forged = forge_equivocation(&node_b, original_seq3, "b-FORK-3");
@@ -13702,7 +13702,7 @@ mod tests {
     /// authoring node does. Returns the operation ready to ship to a peer.
     ///
     /// HLCs are passed by the caller from a `now_ms()` base so they sit above any
-    /// baseline version a real write transaction would stamp — concurrent writes
+    /// baseline version a real write transaction would stamp - concurrent writes
     /// in production differ by small deltas at that scale, which is what this
     /// mirrors.
     fn author_shared_setting(
@@ -13770,7 +13770,7 @@ mod tests {
             // The forger: the SAME ed25519 identity over a fresh ledger, so it also
             // mints seq1 → seq2, but its seq1 has different content (→ different
             // hash). Its seq2 therefore chains onto a DIFFERENT seq1 than the honest
-            // history — a fork. Sharing the signer makes both histories validly
+            // history - a fork. Sharing the signer makes both histories validly
             // signed under the same node_id, which is precisely the Byzantine case.
             let forger = ConvergenceNode {
                 runtime: SyncRuntime {
@@ -13810,7 +13810,7 @@ mod tests {
             assert_eq!(forged_op2.body.node_seq, 2, "fork must reuse seq 2");
             assert_ne!(
                 honest_op2.body.prev_node_hash, forged_op2.body.prev_node_hash,
-                "the forked seq2 must chain onto a different seq1 — that is the fork"
+                "the forked seq2 must chain onto a different seq1 - that is the fork"
             );
 
             // Victim accepts the honest chain: frontier reaches seq2 = honest_op2.
@@ -13925,7 +13925,7 @@ mod tests {
             );
 
             // Catch-up: deliver 1, then 2. After 2 the contiguous chain 1..=3 is
-            // complete (seq 3 was buffered? no — it was dropped, so redeliver it).
+            // complete (seq 3 was buffered? no - it was dropped, so redeliver it).
             deliver(&target, &author_id, std::slice::from_ref(&op1)).expect("deliver seq1");
             deliver(&target, &author_id, std::slice::from_ref(&op2)).expect("deliver seq2");
             deliver(&target, &author_id, std::slice::from_ref(&op3)).expect("redeliver seq3");
@@ -13978,7 +13978,7 @@ mod tests {
 
     /// The migration bug, fixed: every node starts under its OWN epoch (counter:1,
     /// distinct origin) with the same data. Delivering each node's op to the others
-    /// must NOT spin on EpochMismatch — instead the lower-epoch nodes request a
+    /// must NOT spin on EpochMismatch - instead the lower-epoch nodes request a
     /// baseline adopt from the canonical winner (lowest node_id), and after they
     /// adopt that epoch every op is accepted with no further mismatch.
     #[test]
@@ -14192,7 +14192,7 @@ mod tests {
     }
 
     /// Live-bug regression: after a mesh-wide baseline-epoch adopt, a relay's
-    /// serving floor for a foreign chain sits ABOVE the pre-adopt prefix — the
+    /// serving floor for a foreign chain sits ABOVE the pre-adopt prefix - the
     /// reset deleted those core ops without persisting any snapshot. A pull from
     /// seq 1 used to hard-error ("sync pull below compaction floor ... but no
     /// snapshot covers it") and deadlock the requester forever. Now the relay
@@ -14303,7 +14303,7 @@ mod tests {
             );
 
             // Re-delivering the (now old-epoch) pre-adopt chain stays idempotent:
-            // same op_id at a known position acks as already-known — never an
+            // same op_id at a known position acks as already-known - never an
             // equivocation error, never a re-admission under the wrong epoch.
             deliver(&relay, &author_id, &pre_adopt).expect("old-epoch redelivery is idempotent");
 

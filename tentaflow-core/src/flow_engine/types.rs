@@ -1,15 +1,15 @@
 // =============================================================================
 // Plik: flow_engine/types.rs
-// Opis: Typy DAG flow — node, edge, definition. Runtime types (envelope,
+// Opis: Typy DAG flow - node, edge, definition. Runtime types (envelope,
 //       outcome, trace) żyją w `flow_engine/envelope.rs`. Stage 1d wycięło
-//       legacy FlowContext / FlowExecutionResult / FlowStepLog — nowy stack
+//       legacy FlowContext / FlowExecutionResult / FlowStepLog - nowy stack
 //       używa `FlowEnvelope` + `FlowExecutionOutcome` + `TraceStep`.
 // =============================================================================
 
 use serde::{Deserialize, Serialize};
 
 /// Typ danych płynących edge'em flow. Etap 2 używa go jako deklaracji (nie
-/// konwertera) — walidacja R8 sprawdza zgodność producenta, konsumenta i
+/// konwertera) - walidacja R8 sprawdza zgodność producenta, konsumenta i
 /// edge'a. `Any` jest przejściowym fallback'em dla legacy flow_json + portów
 /// które nie wiedzą jaki typ przepuszczają (passthrough adaptery: trigger,
 /// output, condition, conversation_history, session_context, speaker_context).
@@ -24,7 +24,7 @@ pub enum FlowDataType {
     Video,
     Embedding,
     Json,
-    /// Generyczny plik / dokument (PDF, DOCX, XLSX, ZIP itp.) — wszystko co
+    /// Generyczny plik / dokument (PDF, DOCX, XLSX, ZIP itp.) - wszystko co
     /// nie jest natywnym media type (audio/image/video) ani structured data
     /// (text/json/embedding). Adaptery konsumujace `Other` musza patrzec na
     /// `FlowValue::Other.mime` zeby zdecydowac co z tym zrobic.
@@ -55,7 +55,7 @@ impl FlowDataType {
     }
 
     /// Mapowanie z `FlowValue` na typ. `Empty` → `None` (brak payloadu ≠
-    /// wildcard) — caller decyduje czy to legalne (np. trigger może
+    /// wildcard) - caller decyduje czy to legalne (np. trigger może
     /// wystartować flow bez payloadu).
     pub fn from_value(v: &crate::flow_engine::envelope::FlowValue) -> Option<Self> {
         use crate::flow_engine::envelope::FlowValue;
@@ -92,7 +92,7 @@ pub struct FlowNode {
     pub region: Option<String>,
 }
 
-/// Parsuje pole `position` — akceptuje zarowno format GUI (`{"x":0,"y":0}`)
+/// Parsuje pole `position` - akceptuje zarowno format GUI (`{"x":0,"y":0}`)
 /// jak i tuple (`[0, 0]`) uzywane wewnetrznie w testach.
 fn deserialize_position<'de, D>(deserializer: D) -> Result<Option<(f64, f64)>, D::Error>
 where
@@ -104,10 +104,10 @@ where
         Some(serde_json::Value::Array(arr)) if arr.len() == 2 => {
             let x = arr[0]
                 .as_f64()
-                .ok_or_else(|| serde::de::Error::custom("position[0] nie jest liczba"))?;
+                .ok_or_else(|| serde::de::Error::custom("position[0] nie jest liczbą"))?;
             let y = arr[1]
                 .as_f64()
-                .ok_or_else(|| serde::de::Error::custom("position[1] nie jest liczba"))?;
+                .ok_or_else(|| serde::de::Error::custom("position[1] nie jest liczbą"))?;
             Ok(Some((x, y)))
         }
         Some(serde_json::Value::Object(map)) => {
@@ -122,7 +122,7 @@ where
             Ok(Some((x, y)))
         }
         _ => Err(serde::de::Error::custom(
-            "position musi byc {x,y} albo [x,y]",
+            "position musi być {x,y} albo [x,y]",
         )),
     }
 }
@@ -141,7 +141,7 @@ pub struct FlowEdge {
     #[serde(default)]
     pub condition: Option<String>,
 
-    /// Port wyjsciowy zrodlowego node'a. Default "full" — stream-aware
+    /// Port wyjsciowy zrodlowego node'a. Default "full" - stream-aware
     /// adaptery (LLM) eksponuja tez port "stream".
     #[serde(
         default = "default_port_full",
@@ -203,7 +203,7 @@ fn is_default_port_in(s: &str) -> bool {
 
 /// Deklaracja zmiennej flow (§3.12). Flow Builder pokazuje je w panelu flow;
 /// R10 wymaga, by kazdy `output_mapping` zapisywal wylacznie do zadeklarowanej
-/// zmiennej. Pole opcjonalne w flow_json — brak sekcji = zero dozwolonych
+/// zmiennej. Pole opcjonalne w flow_json - brak sekcji = zero dozwolonych
 /// zmiennych (output_mapping do czegokolwiek = blad walidacji).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VariableDeclaration {
@@ -221,11 +221,36 @@ pub struct VariableDeclaration {
 pub struct FlowDefinition {
     pub nodes: Vec<FlowNode>,
     pub edges: Vec<FlowEdge>,
-    /// Zadeklarowane zmienne flow (§3.12 / R10). Default puste — legacy
+    /// Zadeklarowane zmienne flow (§3.12 / R10). Default puste - legacy
     /// flow_json bez tej sekcji round-trippuje byte-identycznie i nie pozwala
     /// na zaden output_mapping (zachowawczo).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub variables: Vec<VariableDeclaration>,
+    /// Set when the flow is offered to agents as a tool (`agents::flow_tools`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_tool: Option<FlowAgentTool>,
+}
+
+/// A flow's declaration as an agent tool: the name it is called by, what the
+/// model is told it does, and what it works on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlowAgentTool {
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub target: FlowToolTarget,
+}
+
+/// What a flow tool works on. The server binds it after an access check; the
+/// model only names candidates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowToolTarget {
+    /// The flow needs nothing but the question.
+    #[default]
+    None,
+    /// The flow answers from the knowledge of one project, like its chat.
+    Project,
 }
 
 #[cfg(test)]
@@ -299,13 +324,14 @@ mod tests {
     }
 
     /// Legacy flow_json bez sekcji `variables` round-trippuje byte-identycznie
-    /// (pusta lista nie jest serializowana — zachowawczy default).
+    /// (pusta lista nie jest serializowana - zachowawczy default).
     #[test]
     fn empty_variables_omitted_in_serialization() {
         let def = FlowDefinition {
             nodes: vec![],
             edges: vec![],
             variables: vec![],
+            agent_tool: None,
         };
         let s = serde_json::to_string(&def).unwrap();
         assert!(!s.contains("variables"), "got: {s}");

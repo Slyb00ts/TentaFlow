@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/documents_impl.rs
-// Opis: DocumentsDispatcherImpl — wrapper nad
+// Opis: DocumentsDispatcherImpl - wrapper nad
 //       `services::runtime::executor::ModelRuntimeExecutor::execute_document_infer`.
 //       Node-adaptery flow-ingestu RAG widzą tylko narrow trait; failover aliasu
 //       (np. `rag-detect`) jest TEN SAM co rerank/embeddings (A1). Świeży runtime
@@ -49,7 +49,7 @@ impl DocumentsDispatcher for DocumentsDispatcherImpl {
             flow_depth: 0,
         };
 
-        // §2.5 — the calling flow's stamp, not a fresh one: this dispatcher is
+        // §2.5 - the calling flow's stamp, not a fresh one: this dispatcher is
         // reached only from a document node inside a flow that an entry point
         // already stamped.
         let mut rctx = RuntimeContext::new(None, provenance.origin, provenance.actor);
@@ -88,7 +88,7 @@ impl DocumentsDispatcher for DocumentsDispatcherImpl {
             flow_depth: 0,
         };
 
-        // §2.5 — the calling flow's stamp, not a fresh one: this dispatcher is
+        // §2.5 - the calling flow's stamp, not a fresh one: this dispatcher is
         // reached only from a document node inside a flow that an entry point
         // already stamped.
         let mut rctx = RuntimeContext::new(None, provenance.origin, provenance.actor);

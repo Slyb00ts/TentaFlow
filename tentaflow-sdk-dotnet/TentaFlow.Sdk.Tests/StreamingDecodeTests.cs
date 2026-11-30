@@ -1,7 +1,7 @@
-// ===== File: StreamingDecodeTests.cs — Option-field decode regression tests =====
+// ===== File: StreamingDecodeTests.cs - Option-field decode regression tests =====
 // LlmStreamNextOutput.finish_reason/error and SttTranscribeOutput.detected_
 // language/duration_ms are CBOR `Option` fields. minicbor omits `None` map
-// entries, and a re-encoder may emit an explicit CBOR null — the decoder must
+// entries, and a re-encoder may emit an explicit CBOR null - the decoder must
 // accept BOTH (an intermediate streaming batch has neither field, so a decode
 // that treated them as mandatory crashed the whole stream at runtime).
 
@@ -17,7 +17,7 @@ public class StreamingDecodeTests
 
     private static byte[] IntermediateBatch()
     {
-        // {0: ["Hel", "lo"], 1: false} — no finish_reason, no error (keys absent).
+        // {0: ["Hel", "lo"], 1: false} - no finish_reason, no error (keys absent).
         var w = new CborWriter(32);
         w.WriteMapHeader(2);
         w.WriteUInt(0);
@@ -31,7 +31,7 @@ public class StreamingDecodeTests
 
     private static byte[] FinalBatchWithNulls()
     {
-        // {0: [], 1: true, 2: null, 3: null} — Option fields present as null.
+        // {0: [], 1: true, 2: null, 3: null} - Option fields present as null.
         var w = new CborWriter(32);
         w.WriteMapHeader(4);
         w.WriteUInt(0);
@@ -47,7 +47,7 @@ public class StreamingDecodeTests
 
     private static byte[] FinalBatchWithReason()
     {
-        // {0: [], 1: true, 2: "stop"} — finish_reason set, error absent.
+        // {0: [], 1: true, 2: "stop"} - finish_reason set, error absent.
         var w = new CborWriter(32);
         w.WriteMapHeader(3);
         w.WriteUInt(0);
@@ -118,7 +118,7 @@ public class StreamingDecodeTests
     [Fact]
     public void Stt_MissingOptionFields_DoesNotThrow()
     {
-        // {0: "dzień dobry"} — no detected_language, no duration_ms.
+        // {0: "dzień dobry"} - no detected_language, no duration_ms.
         var w = new CborWriter(32);
         w.WriteMapHeader(1);
         w.WriteUInt(0);

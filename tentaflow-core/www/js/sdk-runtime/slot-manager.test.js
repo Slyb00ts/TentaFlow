@@ -366,7 +366,7 @@ test('handleSlotClear restores default_state after clearing content', () => {
   assertEq(el.children.length, 1, 'content replaced loading');
   assertEq(el.children[0].textContent, 'Pushed', 'content text');
 
-  // Clear — should restore loading
+  // Clear - should restore loading
   sm.handleSlotClear({ slot_id: 'restore-slot' });
   assertEq(el.children.length, 1, 'loading restored');
   assert(el.children[0].classList.contains('tf-slot-loading'), 'loading class restored');
@@ -794,7 +794,7 @@ test('reconcile: focused input keeps focus and value across re-push', () => {
   const input = host.firstChild.firstChild;
   assert(input.tagName === 'INPUT', 'input rendered');
 
-  // User focuses and types — simulate the in-progress value + focus.
+  // User focuses and types - simulate the in-progress value + focus.
   input.focus();
   input.value = 'typed-by-user';
   assert(document.activeElement === input, 'input is focused');
@@ -805,7 +805,7 @@ test('reconcile: focused input keeps focus and value across re-push', () => {
   assert(host.firstChild.firstChild === input, 'input DOM node reused');
   assert(document.activeElement === input, 'focus preserved');
   assertEq(input.value, 'typed-by-user', 'typed value preserved');
-  // Still exactly one live subscription — no leak, no double-register.
+  // Still exactly one live subscription - no leak, no double-register.
   assertEq(leafSubCount, 1, 'subscription not duplicated for unchanged leaf');
   sm.destroy();
 });
@@ -875,7 +875,7 @@ test('reconcile: removed-child subscription is freed (no leak)', () => {
   });
   assertEq(leafSubCount, 2, 'two subscriptions live');
 
-  // Drop the second input — its subscription must be released.
+  // Drop the second input - its subscription must be released.
   sm.handleSlotContent({ slot_id: 's', fragment: stack([leafInput(PATH('a'))]) });
   assertEq(leafSubCount, 1, 'removed child subscription freed');
 

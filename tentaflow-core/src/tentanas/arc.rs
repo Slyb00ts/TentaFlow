@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/arc.rs — the ZFS ARC of one node (plan-02 §5.2, the ARC card
+// File: tentanas/arc.rs - the ZFS ARC of one node (plan-02 §5.2, the ARC card
 //       and its slider). Reading is entirely unprivileged: the kernel exposes
 //       the counters in `/proc/spl/kstat/zfs/arcstats` and the current cap in
 //       `/sys/module/zfs/parameters/zfs_arc_max`, both world-readable. Only
@@ -41,7 +41,7 @@ fn sum(stats: &HashMap<String, u64>, names: &[&str]) -> u64 {
 }
 
 /// Percentage of ARC lookups served from cache since boot. Zero lookups is
-/// 0 %, not a division by zero — a freshly booted node reports it that way.
+/// 0 %, not a division by zero - a freshly booted node reports it that way.
 pub fn hit_ratio(hits: u64, misses: u64) -> f64 {
     let total = hits + misses;
     if total == 0 {
@@ -135,7 +135,7 @@ pub fn stats(pools: &[tentaflow_protocol::tentanas::NasPool]) -> Option<NasArcSt
     })
 }
 
-/// Whether this node has an ARC to talk about at all — the guard the ARC
+/// Whether this node has an ARC to talk about at all - the guard the ARC
 /// limit handler uses before it asks for a privilege channel.
 pub fn present() -> bool {
     Path::new(ARCSTATS_PATH).is_file()

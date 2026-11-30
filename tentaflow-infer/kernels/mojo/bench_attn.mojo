@@ -1,4 +1,4 @@
-# ===== File: bench_attn.mojo — attn_prefill micro-bench at Qwen3-0.6B shapes =====
+# ===== File: bench_attn.mojo - attn_prefill micro-bench at Qwen3-0.6B shapes =====
 
 from std.gpu.host import DeviceContext
 from std.time import perf_counter_ns

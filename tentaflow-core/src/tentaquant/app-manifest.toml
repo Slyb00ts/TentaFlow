@@ -1,10 +1,10 @@
 # =============================================================================
-# File: tentaquant/app-manifest.toml — native app package for TentaQuant
+# File: tentaquant/app-manifest.toml - native app package for TentaQuant
 # (quantum lab). Registered into the addon_packages catalog at boot
 # (source = "native"); the module is compiled into core, there is no wasm
 # bundle.
 #
-# `singleton = false` — the FIRST multi-instance native package. One instance
+# `singleton = false` - the FIRST multi-instance native package. One instance
 # is one laboratory: its own `tentaquant.db`, its own content directory and its
 # own permission matrix. Membership of a lab IS that matrix (plan §10.1), which
 # is why this manifest declares a permission catalog and no member model.
@@ -38,14 +38,14 @@ i18n_namespace = "tentaquant"
 
 # App step of the install wizard (platform feature, plan §2.2 point 4): after
 # the instance exists the wizard runs this through `native_install_step`. The
-# GPU-node and Python-service steps of mockup Q14 are NOT declared here — no
+# GPU-node and Python-service steps of mockup Q14 are NOT declared here - no
 # backend exists for them yet.
 [[install_step]]
 id = "bell-test"
 title_key = "apps.tentaquant.install.bell_test.title"
 description_key = "apps.tentaquant.install.bell_test.desc"
 
-# The six permission ids of plan §10.2 — the whole access model of a lab.
+# The six permission ids of plan §10.2 - the whole access model of a lab.
 # `read` and `run` default to allow, so a group the Visibility tab shows the
 # tile to can enter and compute; an administrator takes either away with one
 # deny. `instruct` and `admin` are deny by default: they are decisions, not

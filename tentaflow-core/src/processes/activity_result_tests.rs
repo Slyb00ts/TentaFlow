@@ -1,4 +1,4 @@
-// ============ File: activity_result_tests.rs — actual pinned Flow activity results and atomic binding rejection ============
+// ============ File: activity_result_tests.rs - actual pinned Flow activity results and atomic binding rejection ============
 
 use std::collections::BTreeMap;
 

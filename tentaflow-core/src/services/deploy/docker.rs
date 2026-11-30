@@ -1,4 +1,4 @@
-// ============ File: services/deploy/docker.rs — docker-container deploy strategy ============
+// ============ File: services/deploy/docker.rs - docker-container deploy strategy ============
 //
 // Default transport is `sidecar_quic`: a Rust QUIC sidecar speaks to the
 // container's native HTTP API on a host-mapped port. A `transport_explicit:
@@ -49,7 +49,7 @@ fn image_source_suffix(source_hash: &str) -> String {
     }
 }
 
-/// Image tag of an engine built from a plain docker context — one with no GPU
+/// Image tag of an engine built from a plain docker context - one with no GPU
 /// build-args matrix, so the tag carries no arch/build-args fingerprint. This is
 /// the single source of truth for such a tag: callers that start containers
 /// outside the deploy (`MeetingManager` spawning a bot per meeting) must resolve
@@ -140,7 +140,7 @@ pub struct DockerDeploy {
     log_sink: Option<LogSink>,
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
     container_id: std::sync::Mutex<Option<String>>,
-    /// Port z DB przy respawn — patrz `PythonBundleDeploy::preserved_port`.
+    /// Port z DB przy respawn - patrz `PythonBundleDeploy::preserved_port`.
     preserved_port: Option<u16>,
 }
 
@@ -177,7 +177,7 @@ impl DockerDeploy {
     /// Resolves the runtime transport for this docker deploy.
     ///
     /// Source of truth (Phase 6): the manifest's `[deploy.docker].transport`
-    /// field — `sidecar-quic` or `direct-http`. The legacy `transport_explicit`
+    /// field - `sidecar-quic` or `direct-http`. The legacy `transport_explicit`
     /// hint in `user_config` is honoured as an override only when set, which
     /// keeps existing wizard requests working until the GUI stops sending it.
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
@@ -202,7 +202,7 @@ impl DockerDeploy {
 
     /// Host port explicitly requested by the admin in the deploy form
     /// (`config_json.port`). Used as the preferred port for a fresh compose
-    /// deploy — honored when free, otherwise the allocator falls back to the
+    /// deploy - honored when free, otherwise the allocator falls back to the
     /// next free one (a busy suggested port never fails the deploy).
     #[cfg_attr(not(feature = "docker"), allow(dead_code))]
     fn requested_port(&self) -> Option<u16> {
@@ -216,7 +216,7 @@ impl DockerDeploy {
     /// Launch a `compose_path` stack (multi-container infra like Milvus /
     /// iroh-relay) via `docker compose up -d --wait`. Each deploy runs as its own
     /// compose PROJECT named `tentaflow-<engine>-<port>`, so N independent
-    /// instances coexist on one host — every container/volume/network is
+    /// instances coexist on one host - every container/volume/network is
     /// project-prefixed by compose (no sharing). We allocate a free host port for
     /// the engine's API and inject it via `MILVUS_GRPC_PORT` (the stack maps it to
     /// the container's gRPC port). `--wait` blocks until the stack's own
@@ -231,7 +231,7 @@ impl DockerDeploy {
             )));
         }
 
-        // Ports already published by ANY docker container — including ones
+        // Ports already published by ANY docker container - including ones
         // created outside TentaFlow. `docker ps` reflects the daemon's own port
         // reservations, so this catches conflicts the kernel bind-probe misses
         // when dockerd runs with userland-proxy disabled (iptables DNAT leaves
@@ -311,7 +311,7 @@ impl DockerDeploy {
                 last_err = stderr.trim().to_string();
                 continue;
             }
-            // Non-port failure (image pull, bad config, …) — do not retry.
+            // Non-port failure (image pull, bad config, …) - do not retry.
             let _ = self.ports.release(port);
             for h in &held {
                 let _ = self.ports.release(*h);
@@ -399,7 +399,7 @@ pub(super) fn compose_project_name(engine_id: &str, port: u16) -> String {
 
 /// Tag obrazu, z którego URUCHOMIONY jest kontener danego serwisu (np.
 /// `tentaflow/nemotron-page-elements:v3-30cf3e621865`). ŹRÓDŁO PRAWDY co
-/// faktycznie biegnie na węźle — od fixu tagów deploy zaszywa w nim 12-hex
+/// faktycznie biegnie na węźle - od fixu tagów deploy zaszywa w nim 12-hex
 /// `docker_source_hash`, więc reconcile może zsynchronizować
 /// `deployed_source_hash` z REALNYM obrazem (stary deploy zapisywał baked hash
 /// nie przebudowując flat-tagowanego obrazu → badge update nigdy nie wracał).
@@ -421,7 +421,7 @@ pub(crate) async fn running_container_image_tag(engine_id: &str, host_port: u16)
         .await
         .ok()?;
     listed.into_iter().find_map(|c| {
-        // Tylko running — zatrzymany/exited kontener nie reprezentuje tego, co
+        // Tylko running - zatrzymany/exited kontener nie reprezentuje tego, co
         // realnie obsługuje ruch; jego stary tag nie powinien sterować badge.
         let running = matches!(
             c.state,
@@ -560,7 +560,7 @@ enum GpuSelection {
 /// True when the manifest declares the engine cannot use a GPU at all:
 /// `[engine] gpu_supported = false`, or an explicit `[deploy.docker] gpus`
 /// that resolves to no device ("none"/"0"/""/garbage). An absent `gpus` key is
-/// "unspecified", not a veto — it keeps the host-probe default.
+/// "unspecified", not a veto - it keeps the host-probe default.
 #[cfg(feature = "docker")]
 fn manifest_forbids_gpu(manifest_gpus: Option<&str>, gpu_supported: Option<bool>) -> bool {
     gpu_supported == Some(false)
@@ -671,7 +671,7 @@ fn gpu_count_to_selection(count: Option<i64>) -> GpuSelection {
 #[cfg_attr(not(feature = "docker"), allow(dead_code))]
 pub(super) const DISTRIBUTED_CONFIG_KEY: &str = "_distributed";
 
-/// Etykieta docker grupujaca kontenery jednego distributed-deploymentu — fallback
+/// Etykieta docker grupujaca kontenery jednego distributed-deploymentu - fallback
 /// teardownu gdy wiersza serwisu brak.
 #[cfg_attr(not(feature = "docker"), allow(dead_code))]
 pub(super) const DISTRIBUTED_LABEL: &str = "tentaflow.deployment_cluster_id";
@@ -682,7 +682,7 @@ pub(super) const DISTRIBUTED_LABEL: &str = "tentaflow.deployment_cluster_id";
 struct DistributedRuntime {
     /// "head" | "worker".
     role: String,
-    /// Port OpenAI head-a (head nasluchuje; worker headless — port tylko do nazwy
+    /// Port OpenAI head-a (head nasluchuje; worker headless - port tylko do nazwy
     /// kontenera, bez bindu, bo i tak na innym nodzie).
     port: u16,
     /// Port mastera torch.distributed (TCPStore) → `VLLM_PORT`. Przydzielony z tej
@@ -740,7 +740,7 @@ async fn wait_worker_alive_grace(
         }
         if started.elapsed() >= grace {
             if let Some(s) = log {
-                s.info("[docker] ray worker dolaczyl do klastra (alive grace ok)");
+                s.info("[docker] ray worker dołączył do klastra (alive grace ok)");
             }
             return SmartProbeOutcome::Ready;
         }
@@ -774,7 +774,7 @@ mod backend {
 
     /// Picks the FIRST locally-present base image tag from `candidates`. Used by
     /// the distributed vllm-spark thin-image build: the cienki obraz FROMs the
-    /// already-built from-source base. Returns a clear error when NONE exist — we
+    /// already-built from-source base. Returns a clear error when NONE exist - we
     /// must never silently trigger a 20-40 min from-source rebuild.
     pub(super) async fn resolve_existing_base_image(
         docker: &Docker,
@@ -809,7 +809,7 @@ mod backend {
     /// Recursively appends a context directory to the build tar, forcing mode
     /// 0755 on `*.sh` files. The classic builder (bollard uses `/build`, no
     /// BuildKit) does not support `COPY --chmod` and takes file modes from the
-    /// tar headers — but the exec bit is unreliable on disk: the containers
+    /// tar headers - but the exec bit is unreliable on disk: the containers
     /// bundle ships scripts as 0644 and Windows has no exec bit at all.
     /// Zwraca true dla wpisow ktore nie powinny trafic do tar kontekstu:
     /// ciezkie katalogi cache (`target`, `node_modules`, `.git`, `.build*`),
@@ -864,7 +864,7 @@ mod backend {
         pub instruction: String,
     }
 
-    /// Parses `Step N/M : <instruction>`. The match is deliberately strict —
+    /// Parses `Step N/M : <instruction>`. The match is deliberately strict -
     /// build output routinely contains the word "Step" inside a tool's own logs
     /// (cmake, pip, pytest), and treating those as build steps would make the
     /// progress bar jump backwards.
@@ -894,7 +894,7 @@ mod backend {
     }
 
     /// Percentage of a base-image layer pull. `None` when the daemon sent no
-    /// usable `progress_detail` — the bar must not be fed an invented value.
+    /// usable `progress_detail` - the bar must not be fed an invented value.
     pub(super) fn pull_pct(current: Option<i64>, total: Option<i64>) -> Option<u8> {
         match (current, total) {
             (Some(c), Some(t)) if t > 0 && c >= 0 => {
@@ -981,13 +981,13 @@ mod backend {
         // tools that draw progress with `\r` (pip, cmake/ninja, nvcc, git clone)
         // emit no newline for minutes, so the stream goes silent mid-step. Park
         // on `stream.next()` AND a timer so we can surface a liveness line during
-        // those silent stretches — otherwise CUDA kernel compiles look frozen.
+        // those silent stretches - otherwise CUDA kernel compiles look frozen.
         let start = std::time::Instant::now();
         let mut last_output = std::time::Instant::now();
         let mut current_step = String::new();
         let mut pulling_base = false;
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(15));
-        ticker.tick().await; // first tick fires immediately — drop it
+        ticker.tick().await; // first tick fires immediately - drop it
 
         loop {
             tokio::select! {
@@ -1015,7 +1015,7 @@ mod backend {
                                 }
                             }
                             // Pull/extract phases arrive as status+progress, not
-                            // stream — forward them so downloads aren't invisible.
+                            // stream - forward them so downloads aren't invisible.
                             if !emitted {
                                 if let Some(status) = info.status {
                                     let status = status.trim();
@@ -1067,7 +1067,7 @@ mod backend {
                         // Liveness only: a heartbeat carries no percentage, so
                         // a silent `RUN` cannot rewind the bar to the phase start.
                         emit(&format!(
-                            "[docker build] … {} — pracuje ({}s ciszy, {}s łącznie)",
+                            "[docker build] … {} - pracuje ({}s ciszy, {}s łącznie)",
                             step,
                             last_output.elapsed().as_secs(),
                             start.elapsed().as_secs()
@@ -1093,14 +1093,14 @@ mod backend {
     /// (userspace IB verbs), `--cap-add IPC_LOCK` + `--ulimit memlock=-1`
     /// (pinowanie pamieci GPUDirect/RDMA), `--shm-size` (domyslne 64MB -> NCCL
     /// "No space left on device"), neutralny CWD `/root` (editable vllm w /src
-    /// cieniuje `import vllm`). Przy host-networking NIE publikujemy portow —
+    /// cieniuje `import vllm`). Przy host-networking NIE publikujemy portow -
     /// kontener bindu je wprost na hoscie.
     pub(super) struct DistributedDockerOpts {
         pub shm_size_bytes: i64,
         pub working_dir: String,
         /// Pelna komenda powloki (`cd /root && ray start ... && vllm serve ...`).
         /// NADPISUJE entrypoint obrazu (`bash -c <cmd>`) zamiast polegac na tym, ze
-        /// bazowy entrypoint.sh uszanuje `ENGINE_LAUNCH_CMD` — baza na nodzie moze
+        /// bazowy entrypoint.sh uszanuje `ENGINE_LAUNCH_CMD` - baza na nodzie moze
         /// byc STARSZA (bez tej obslugi) i wtedy odpalala domyslny single-node
         /// `vllm serve` (TP=1), gubiac komende ray+TP. Override jest niezalezny od
         /// wersji bazy.
@@ -1127,7 +1127,7 @@ mod backend {
     ) -> DeployResult<String> {
         let mut port_bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
         let mut exposed: Vec<String> = Vec::new();
-        // Host-networking distributed deploy publishes nothing — the engine binds
+        // Host-networking distributed deploy publishes nothing - the engine binds
         // directly on the host's network namespace (Ray/NCCL need the real NICs).
         if distributed.is_none() {
             for (host, ctr, proto) in ports {
@@ -1159,7 +1159,7 @@ mod backend {
             })
             .collect();
 
-        // GPU passthrough — equivalent of `docker run --gpus`. Empty driver +
+        // GPU passthrough - equivalent of `docker run --gpus`. Empty driver +
         // `["gpu"]` capability is what the CLI sends for `--gpus`, letting Docker
         // pick the NVIDIA device-request driver (named `nvidia` runtime is not
         // registered on this host, but the device-request path works).
@@ -1236,7 +1236,7 @@ mod backend {
         if let Some(limits) = &sandbox {
             crate::deploy::docker::apply_sandbox_limits(&mut host_config, limits);
         }
-        // Distributed: BYPASS the base entrypoint — run the ray+vllm command
+        // Distributed: BYPASS the base entrypoint - run the ray+vllm command
         // directly as `bash -c <cmd>`. `cmd`/`engine_args` are ignored (the full
         // command, incl. TP size + ray, is baked into `entrypoint_cmd`).
         let (entrypoint, final_cmd) = match &distributed {
@@ -1324,7 +1324,7 @@ mod backend {
 
 #[cfg(feature = "docker")]
 /// `ensure_engine_image` for a caller that holds only an engine id and no Docker
-/// handle — the cluster deploy's P0, which needs the engine image to exist before
+/// handle - the cluster deploy's P0, which needs the engine image to exist before
 /// it can run the model download inside it.
 pub(crate) async fn ensure_engine_image_by_id(engine_id: &str) -> DeployResult<String> {
     let manifest = crate::services::manifest::registry()
@@ -1356,7 +1356,7 @@ pub(crate) async fn ensure_engine_image(
     })?;
     let context_path = docker_section.context_path.as_deref().ok_or_else(|| {
         DeployError::Manifest(format!(
-            "engine '{}' is compose-only — it has no single image to build",
+            "engine '{}' is compose-only - it has no single image to build",
             manifest.engine.id
         ))
     })?;
@@ -1400,7 +1400,7 @@ pub(crate) async fn ensure_engine_image(
     // TORCH_CUDA_ARCH_LIST pod wykryte GPU jako build-arg, zeby host
     // kompilowal kernele (OCR quad_nms, yolox FastCOCOEvalOp) pod swoja
     // realna karte. Manifest WYGRYWA (default_build_args/arch_variants),
-    // np. vllm-spark `12.1a` — nie nadpisujemy. Bez GPU (None) zostawiamy
+    // np. vllm-spark `12.1a` - nie nadpisujemy. Bez GPU (None) zostawiamy
     // Dockerfile'owy default (fat-binary ARG).
     //
     // Gate na realnej deklaracji `ARG TORCH_CUDA_ARCH_LIST` w Dockerfile:
@@ -1432,12 +1432,12 @@ pub(crate) async fn ensure_engine_image(
     // tagu (brak niepotrzebnych przebudow).
     // UWAGA: liczymy PO wstrzyknieciu TORCH_CUDA_ARCH_LIST powyzej. Silniki z
     // custom-kernelem (nemotron-ocr, yolox; deklaruja `ARG TORCH_CUDA_ARCH_LIST`)
-    // dostaja wstrzykniety arch-list, wiec ich tag staje sie arch-aware — inaczej
+    // dostaja wstrzykniety arch-list, wiec ich tag staje sie arch-aware - inaczej
     // obraz zbudowany raz pod jeden arch (np. 8.6 na 3090) zostalby cicho reuzyty
     // na B300 (ten sam plaski tag) i odpalil zly kernel. Serwisy bez tego ARG
     // (rerank-vl, parse, embed-vl, comfyui) nie dostaja wstrzykniecia -> plaski tag.
     let arch_aware = !build_args.is_empty() || !docker_section.arch_variants.is_empty();
-    // Source-hash w tagu: zmiana Dockerfile/kontekstu (docker_source_hash —
+    // Source-hash w tagu: zmiana Dockerfile/kontekstu (docker_source_hash -
     // TEN SAM ktory steruje badge'em "Aktualizacja dostepna") daje NOWY tag,
     // wiec `if !image_exists` ponizej zwraca false i obraz SIE PRZEBUDOWUJE.
     // Bez tego plaski tag :v1 nigdy sie nie zmienial -> kazda zmiana Dockerfile
@@ -1481,7 +1481,7 @@ pub(crate) async fn ensure_engine_image(
     // kazdym deployu, budujemy CIENKA warstwe (ray + rdma-core) na JUZ
     // ZBUDOWANEJ bazie from-source `tentaflow/vllm-spark:<ver>`. Cienki obraz
     // `tentaflow/vllm-spark-ray:<ver>` powstaje w ~1-2 min (potem z cache).
-    // Baza MUSI istniec na nodzie — jej brak to czytelny blad (NIE cichy
+    // Baza MUSI istniec na nodzie - jej brak to czytelny blad (NIE cichy
     // rebuild from-source). Inne silniki (np. `vllm` z PyPI) maja ray we
     // wlasnym, szybkim Dockerfile i ida normalna sciezka.
     let (image_tag, dockerfile_rel, build_args) =
@@ -1508,7 +1508,7 @@ pub(crate) async fn ensure_engine_image(
             (image_tag, dockerfile_rel, build_args)
         };
 
-    // Build only when missing — repeated deploys reuse the cached image.
+    // Build only when missing - repeated deploys reuse the cached image.
     if !backend::image_exists(docker, &image_tag).await? {
         if let Some(s) = log {
             s.info(&format!(
@@ -1560,7 +1560,7 @@ impl DeployStrategy for DockerDeploy {
         let docker = backend::connect().await?;
         backend::ping(&docker).await?;
 
-        // Distributed (multi-node TP) — wiedza potrzebna juz przy wyborze obrazu:
+        // Distributed (multi-node TP) - wiedza potrzebna juz przy wyborze obrazu:
         // distributed vllm-spark idzie na CIENKI obraz (ray/rdma na gotowej bazie
         // from-source), zeby nie odpalac 20-40 min rebuildu przy kazdym deployu.
         let distributed = parse_distributed(&self.user_config);
@@ -1597,7 +1597,7 @@ impl DeployStrategy for DockerDeploy {
                     "ready",
                     100,
                     &format!(
-                        "[docker] image {} ready; engine '{}' is on-demand — no container started,                          instances are created per request",
+                        "[docker] image {} ready; engine '{}' is on-demand - no container started,                          instances are created per request",
                         image_tag, self.manifest.engine.id
                     ),
                 );
@@ -1624,7 +1624,7 @@ impl DeployStrategy for DockerDeploy {
 
         // Distributed (multi-node TP): host-networking, no allocator lease. Head
         // runs the OpenAI endpoint on `spec.port`; worker is headless (Embedded
-        // transport, no model rows, no HTTP probe) — `port` is reused only to name
+        // transport, no model rows, no HTTP probe) - `port` is reused only to name
         // the container deterministically (different node, no collision).
         // `distributed` rozpoznane wczesniej (przy wyborze obrazu).
         let is_worker = distributed
@@ -1695,15 +1695,15 @@ impl DeployStrategy for DockerDeploy {
             self.manifest.engine.id.clone(),
         );
         // Distributed: VLLM_PORT is the torch.distributed TCPStore master port and
-        // MUST differ from the serve API port — the manifest default (8000) is never
+        // MUST differ from the serve API port - the manifest default (8000) is never
         // allocated, so without this every member's vLLM would land on 8000 and
         // collide (EADDRINUSE). Single-node keeps the manifest default. A distributed
-        // deploy with dist_port==0 means allocation never reached this node — refuse
+        // deploy with dist_port==0 means allocation never reached this node - refuse
         // rather than silently falling back to 8000 (regression of the collision bug).
         let vllm_port = if let Some(d) = &distributed {
             if d.dist_port == 0 {
                 return Err(DeployError::PortAlloc(
-                    "distributed deploy: dist_port not allocated (0) — refusing to fall back to default 8000".into(),
+                    "distributed deploy: dist_port not allocated (0) - refusing to fall back to default 8000".into(),
                 ));
             }
             d.dist_port
@@ -1728,7 +1728,7 @@ impl DeployStrategy for DockerDeploy {
         }
         // vLLM featured presets (Bielik NVFP4 + draft, Qwen MTP): NVFP4
         // self-quant + speculative-config env the bare MODEL repo can't carry.
-        // HF_TOKEN wstrzykujemy TYLKO gdy deploy realnie rozwiazuje model HF —
+        // HF_TOKEN wstrzykujemy TYLKO gdy deploy realnie rozwiazuje model HF -
         // silniki infra (searxng, browser-renderer) nie maja modelu i nie moga
         // widziec sekretu w env. Speculative/quantize env leci niezaleznie.
         let hf_token_for_env = if super::engine_uses_hf_model(&self.manifest, &self.user_config) {
@@ -1797,7 +1797,7 @@ impl DeployStrategy for DockerDeploy {
         engine_args.extend(crate::deploy::launch_dialect::docker_baseline_args(
             &self.manifest.engine.id,
         ));
-        // User-typed `vllm_args` (wizard Advanced) — user sam cytuje, wiec
+        // User-typed `vllm_args` (wizard Advanced) - user sam cytuje, wiec
         // shlex split jest poprawny dla niego (np. JSON w single-quotes).
         if let Some(raw_args) = self
             .user_config
@@ -1817,7 +1817,7 @@ impl DeployStrategy for DockerDeploy {
         {
             engine_args.extend(spec_args);
         }
-        // Chat template gemma-4 (tool-calling): sciezka W KONTENERZE — Dockerfile
+        // Chat template gemma-4 (tool-calling): sciezka W KONTENERZE - Dockerfile
         // COPY-uje zbundlowany szablon do /app/chat_templates. Recepta vLLM
         // podawala repo-relative `examples/...`, ktorego pip-owy vLLM nie ma.
         if super::resolve_model_repo(&self.manifest, &self.user_config)
@@ -1850,7 +1850,7 @@ impl DeployStrategy for DockerDeploy {
                 }
             }
             // DGX Spark (sm_121a): eager + no-flashinfer-autotune. GB10 ma pamiec
-            // ZUNIFIKOWANA — compile/CUDA-graphs alokuja poza budzetem
+            // ZUNIFIKOWANA - compile/CUDA-graphs alokuja poza budzetem
             // `--gpu-memory-utilization` i puchna do ~100% poola; eager tego unika.
             // Jedno zrodlo prawdy z native/cluster (super::spark_engine_args).
             engine_args.extend(super::spark_engine_args(&self.manifest.engine.id));
@@ -1879,7 +1879,7 @@ impl DeployStrategy for DockerDeploy {
             // The sidecar always listens on the fixed container port 5000 (its
             // baked `config.default.toml [transport].port`; Core does not inject
             // a generated config), so the allocated host port `q` must map to
-            // 5000 inside the container — NOT `q → q`, which targeted a container
+            // 5000 inside the container - NOT `q → q`, which targeted a container
             // port nothing listens on.
             port_map.push((q, SIDECAR_QUIC_CONTAINER_PORT, "udp"));
         }
@@ -1970,7 +1970,7 @@ impl DeployStrategy for DockerDeploy {
         // GGUF z `/data/models/model.gguf` i pada gdy pliku brak. Pobieramy GGUF
         // wybranego presetu na host cache modeli (juz zamontowany pod
         // CONTAINER_MODELS_PATH) i wskazujemy `MODEL_PATH` na jego sciezke w
-        // kontenerze — bez osobnego binda. Odpowiednik ComfyUI `checkpoint_file`.
+        // kontenerze - bez osobnego binda. Odpowiednik ComfyUI `checkpoint_file`.
         if docker_section.gguf_model_mount {
             let repo =
                 super::resolve_model_repo(&self.manifest, &self.user_config).ok_or_else(|| {
@@ -2120,7 +2120,7 @@ impl DeployStrategy for DockerDeploy {
 
         // Recipe shm-size: 16 GiB (default 64 MB → NCCL "No space left on device").
         // The ray+vllm command (set as `launch_command_override` by the distributed
-        // config builder) becomes the container ENTRYPOINT — independent of the
+        // config builder) becomes the container ENTRYPOINT - independent of the
         // base image's entrypoint version.
         let distributed_opts = match &distributed {
             Some(_) => {
@@ -2208,7 +2208,7 @@ impl DeployStrategy for DockerDeploy {
             });
         }
 
-        // Readiness. A Ray worker is headless (no HTTP) — its gotowosc is an
+        // Readiness. A Ray worker is headless (no HTTP) - its gotowosc is an
         // alive-grace (container stays up long enough to join the GCS). Head and
         // single-node deploys race the OpenAI/health URLs. The head with
         // `--distributed-executor-backend ray` naturally BLOCKS until the workers
@@ -2217,7 +2217,7 @@ impl DeployStrategy for DockerDeploy {
         if let Some(s) = &self.log_sink {
             s.phase(
                 "health-check",
-                &format!("[docker] czekam na gotowosc '{}'", container_name),
+                &format!("[docker] czekam na gotowość '{}'", container_name),
             );
         }
         let outcome = if is_worker {
@@ -2234,15 +2234,15 @@ impl DeployStrategy for DockerDeploy {
                     format!("http://127.0.0.1:{}/v1/models", host_http),
                     format!("http://127.0.0.1:{}/health", host_http),
                     // SearXNG i inne aplikacje webowe wystawiaja /healthz (konwencja
-                    // k8s) zamiast /health — pierwszy 2xx wygrywa, reszta ignorowana.
+                    // k8s) zamiast /health - pierwszy 2xx wygrywa, reszta ignorowana.
                     format!("http://127.0.0.1:{}/healthz", host_http),
-                    // ComfyUI nie ma /health ani /v1/models — gotowosc po /system_stats.
+                    // ComfyUI nie ma /health ani /v1/models - gotowosc po /system_stats.
                     format!("http://127.0.0.1:{}/system_stats", host_http),
                 ],
                 status_report_interval: std::time::Duration::from_secs(30),
                 log_sink: self.log_sink.clone(),
                 bearer: local_bearer.as_ref().map(|(_, bearer)| bearer.clone()),
-                // Brak hard timeoutu — docker container exit (CUDA OOM,
+                // Brak hard timeoutu - docker container exit (CUDA OOM,
                 // OOMKilled przez kernel cgroups itp.) flag'uje jako
                 // Failed natychmiast. Bez timeoutu zeby duze modele
                 // (70B+, multi-GB HF download) mogly sie ladowac dluzej.
@@ -2256,7 +2256,7 @@ impl DeployStrategy for DockerDeploy {
                 async move {
                     match d.inspect_container(&n, None).await {
                         Ok(info) => exit_before_ready(&info),
-                        // Inspect failed — likely the container vanished.
+                        // Inspect failed - likely the container vanished.
                         Err(_) => Some(None),
                     }
                 }
@@ -2308,7 +2308,7 @@ impl DeployStrategy for DockerDeploy {
             container_id: Some(id),
             instance_dir: None,
         };
-        // A Ray worker must NOT advertise the model — it is headless and never
+        // A Ray worker must NOT advertise the model - it is headless and never
         // serves inference (only the head endpoint is routable). Empty model rows
         // keep it out of the resolver while staying a tracked docker service.
         let models = if is_worker {
@@ -2317,7 +2317,7 @@ impl DeployStrategy for DockerDeploy {
             models_from_manifest(&self.manifest, &self.user_config)
         };
         // Typed schema params + request_time → config_json. Docker silniki
-        // konsumuja env binding (vllm/sglang/tensorrt-llm — env do
+        // konsumuja env binding (vllm/sglang/tensorrt-llm - env do
         // entrypoint.sh) plus opcjonalnie request-time (gdy api jest
         // OpenAI-compat, materializuje sie przez BackendClient).
         let config_json = super::merge_config_json(&self.user_config, &request_time)
@@ -2769,7 +2769,7 @@ mod tests {
         let sglang = docker_baseline_args("sglang").join(" ");
         assert!(sglang.contains("--mem-fraction-static"), "got: {sglang}");
         assert!(!sglang.contains("--max-model-len"), "got: {sglang}");
-        // llama.cpp / trt-llm — bez Rust-side baseline (entrypoint/runner wlasny).
+        // llama.cpp / trt-llm - bez Rust-side baseline (entrypoint/runner wlasny).
         assert!(docker_baseline_args("llama-cpp").is_empty());
         assert!(docker_baseline_args("trt-llm").is_empty());
         assert!(!docker_baseline_args("vllm-metal").is_empty());
@@ -2794,7 +2794,7 @@ mod tests {
         let last = parse_build_step("Step 24/24 : ENTRYPOINT [\"/entrypoint.sh\"]").expect("24/24");
         assert_eq!(build_step_pct(&last), 100);
 
-        // Instrukcja moze zawierac dwukropki — liczy sie tylko pierwszy separator.
+        // Instrukcja moze zawierac dwukropki - liczy sie tylko pierwszy separator.
         let colons = parse_build_step("Step 3/9 : LABEL a=b:c d=e:f").expect("3/9");
         assert_eq!(colons.instruction, "LABEL a=b:c d=e:f");
     }
@@ -2833,7 +2833,7 @@ mod tests {
         assert_eq!(pull_pct(Some(0), Some(1_000)), Some(0));
         assert_eq!(pull_pct(Some(500), Some(1_000)), Some(50));
         assert_eq!(pull_pct(Some(1_000), Some(1_000)), Some(100));
-        // Docker potrafi zaraportowac wiecej niz total (bufory) — clamp, nie panika.
+        // Docker potrafi zaraportowac wiecej niz total (bufory) - clamp, nie panika.
         assert_eq!(pull_pct(Some(1_200), Some(1_000)), Some(100));
         assert_eq!(pull_pct(None, Some(1_000)), None);
         assert_eq!(pull_pct(Some(500), None), None);
@@ -2841,7 +2841,7 @@ mod tests {
         assert_eq!(pull_pct(Some(-1), Some(1_000)), None);
     }
 
-    /// Live docker test — gated on a running daemon. Skipped silently when
+    /// Live docker test - gated on a running daemon. Skipped silently when
     /// docker isn't reachable (CI without privileges, sandboxed builds).
     #[cfg(feature = "docker")]
     #[tokio::test]

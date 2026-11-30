@@ -76,7 +76,7 @@ enum Runtime {
     Muse(muse::MuseRuntime),
     Grok(grok::GrokRuntime),
     /// A PTY. It is what the vendor login flow needs (a device code typed into
-    /// a real terminal) and what reading Claude Code's `/usage` still costs —
+    /// a real terminal) and what reading Claude Code's `/usage` still costs -
     /// that slash command exists only inside an interactive session. No
     /// delegated turn runs here any more.
     Terminal(TerminalRuntime),
@@ -102,7 +102,7 @@ struct AppState {
     /// own sessions on it at the same time, exactly as several `codex` terminals
     /// share one login. Only the sign-in is exclusive, because two device-code
     /// flows would write the same credential file, and only against another
-    /// sign-in — never against a session.
+    /// sign-in - never against a session.
     login_flow: Arc<Mutex<Option<String>>>,
     provider: Provider,
     data_dir: PathBuf,
@@ -120,8 +120,8 @@ struct AppState {
     probe_lock: Arc<Mutex<()>>,
     /// Exclusive use of the bridge's private login home (`login/`).
     ///
-    /// Every invocation that acts for the ACCOUNT rather than for a session —
-    /// the sign-in terminal, the authentication probe, discovery — runs there
+    /// Every invocation that acts for the ACCOUNT rather than for a session -
+    /// the sign-in terminal, the authentication probe, discovery - runs there
     /// with a working copy of the canonical credential. Two of them at once
     /// would overwrite each other's copy and then publish whichever finished
     /// last, so the directory is leased: `login_home` hands out the lease and
@@ -129,13 +129,13 @@ struct AppState {
     login_home: Arc<Mutex<()>>,
     /// What this bridge last announced about the account's credential.
     ///
-    /// There is one credential for the account — every session's engine reads
-    /// and rotates the same file — so there is one place that notices it moved,
+    /// There is one credential for the account - every session's engine reads
+    /// and rotates the same file - so there is one place that notices it moved,
     /// instead of a per-session copy each of which could have rotated on its own.
     credential: Arc<Mutex<credentials::Watch>>,
     /// Credential news no session has carried to Core yet, as `(kind, data)`.
     /// The newest thing that happened to the account is a fact about the
-    /// ACCOUNT, but the wire is a session's event list — so the fact waits here
+    /// ACCOUNT, but the wire is a session's event list - so the fact waits here
     /// for whichever poll comes next instead of being written into a list that
     /// may never be read again.
     credential_events: Arc<Mutex<Vec<(String, Value)>>>,
@@ -184,7 +184,7 @@ struct CodexRuntime {
 /// per line to stdout, closing every turn with a `result` object. The session
 /// used to be a PTY running the interactive TUI instead, which had two
 /// consequences the caller could not work around: the transcript was a stream
-/// of ANSI frames, and NOTHING in it said whether the turn was over — so a
+/// of ANSI frames, and NOTHING in it said whether the turn was over - so a
 /// delegation ran to its timeout even when the CLI had long since answered.
 struct ClaudeRuntime {
     /// `None` once the turn stream has been closed; EOF on stdin is how this
@@ -193,7 +193,7 @@ struct ClaudeRuntime {
     /// Permission requests the CLI is BLOCKED on, as `bridge id -> vendor
     /// request id`. Claude Code names its control requests with opaque strings
     /// while this bridge's approval API speaks numbers, so the translation lives
-    /// here — the same set that tells `answer_approval` an id is real and
+    /// here - the same set that tells `answer_approval` an id is real and
     /// `shutdown` what it still owes an answer to (D3).
     approvals: Arc<SyncMutex<HashMap<u64, String>>>,
     /// Killed as a GROUP: the CLI starts helpers (MCP servers, tools) of its
@@ -209,7 +209,7 @@ struct ClaudeRuntime {
 /// calling an MCP tool. Everything else on that stream is session output.
 #[derive(Debug, Clone, PartialEq)]
 enum ClaudeControl {
-    /// "may I use this tool" — the request the session's policy engine decides.
+    /// "may I use this tool" - the request the session's policy engine decides.
     Permission {
         request_id: String,
         tool_name: String,
@@ -224,7 +224,7 @@ enum ClaudeControl {
 }
 
 /// What the model is told when the policy engine refuses a tool call. It
-/// reaches the model as the tool result, so it says who refused — a model that
+/// reaches the model as the tool result, so it says who refused - a model that
 /// reads "denied" with no source retries the same call.
 const PERMISSION_DENIED_MESSAGE: &str =
     "The workspace policy engine refused this tool call. Do not retry it; \
@@ -271,7 +271,7 @@ fn claude_control(value: &Value) -> Option<ClaudeControl> {
 ///
 /// Both approving decisions become a plain `allow` for THIS call. Claude Code
 /// would also accept `updatedPermissions`, which writes a standing rule into its
-/// own settings — and that is exactly what must not happen: the standing grant
+/// own settings - and that is exactly what must not happen: the standing grant
 /// lives in the session's own tables, so the next call asks again and the policy
 /// engine answers from the one place that holds the rules.
 fn claude_permission_response(vendor_request_id: &str, decision: &str) -> Value {
@@ -295,7 +295,7 @@ fn claude_control_error(vendor_request_id: &str, error: &str) -> Value {
 }
 
 /// Writes one frame to the CLI's stdin. Every line this bridge sends Claude
-/// Code — a turn, a permission answer, a refusal — goes through here, so the
+/// Code - a turn, a permission answer, a refusal - goes through here, so the
 /// closed-stream case has one answer instead of three.
 async fn write_claude_frame(stdin: &Arc<Mutex<Option<ChildStdin>>>, frame: &Value) -> Result<()> {
     let mut guard = stdin.lock().await;
@@ -312,7 +312,7 @@ struct TerminalRuntime {
     _master: Box<dyn MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
     /// Pid record + group kill. Dropping the PTY master does not terminate the
-    /// CLI — it keeps running against a closed terminal — and killing the direct
+    /// CLI - it keeps running against a closed terminal - and killing the direct
     /// child leaves everything the CLI spawned attached to nothing (D2).
     handle: process::Handle,
     reader_thread: Option<std::thread::JoinHandle<()>>,
@@ -338,7 +338,7 @@ struct CreateSession {
     /// This is how Core points the CLI at its provider adapter and hands it a
     /// ticket instead of a credential (plan §7.5): the base URL override, the
     /// ticket as the API key and the session CA all arrive here. The bridge
-    /// does not interpret any of it — it is opaque wiring owned by the caller,
+    /// does not interpret any of it - it is opaque wiring owned by the caller,
     /// which is loopback-only Core.
     #[serde(default)]
     env: std::collections::BTreeMap<String, String>,
@@ -796,7 +796,7 @@ fn sandbox_argv(
 ///
 /// Both ends travel together in the profile, because half a pair is a bug and
 /// guessing the other half would point a session at a path nothing validated.
-/// These two names come from the profile ONLY — never from this bridge's own
+/// These two names come from the profile ONLY - never from this bridge's own
 /// environment, so a deployment cannot grant a session an exposure its profile
 /// never asked for.
 fn credential_exposure(
@@ -825,20 +825,20 @@ fn credential_exposure(
 
 /// Project settings that would move where this session's credential comes from.
 ///
-/// The project owns its configuration — `.claude/`, `.codex/`, the project's own
-/// config files — and a session reads them, because that is what a project's
+/// The project owns its configuration - `.claude/`, `.codex/`, the project's own
+/// config files - and a session reads them, because that is what a project's
 /// settings are for. What a project may NOT own is the session's identity at the
 /// PROVIDER: the account was resolved, granted and materialized by Core before
 /// this process existed, and a settings file that names a helper command or an
 /// environment variable is a second, unreviewed source for the same credential.
-/// The engines make this a configuration feature rather than an exploit — Claude
+/// The engines make this a configuration feature rather than an exploit - Claude
 /// Code runs `apiKeyHelper` instead of the token it was given, Grok Build takes
-/// its token from an `auth_provider_command` — which is exactly why the refusal
+/// its token from an `auth_provider_command` - which is exactly why the refusal
 /// belongs here, at the point where the session's environment and configuration
 /// are assembled, and not in a review of what a model did later.
 ///
-/// Only the ENGINE's own env is refused — the top-level `env` table, which is the
-/// session environment the bridge assembles (see `cli_environment`) — and it is
+/// Only the ENGINE's own env is refused - the top-level `env` table, which is the
+/// session environment the bridge assembles (see `cli_environment`) - and it is
 /// refused whole rather than filtered by variable name, because a new vendor env
 /// var is a new name nobody has an allowlist for yet. An `env` nested inside
 /// another section is that section's own: `[mcp_servers.notes.env]` configures
@@ -857,7 +857,7 @@ async fn refuse_project_auth_settings(workspace: &Path) -> Result<()> {
 /// Reads one project settings file for inspection, or `None` when the project
 /// carries none.
 ///
-/// The workspace is content the session — and whoever wrote the branch — can
+/// The workspace is content the session - and whoever wrote the branch - can
 /// choose, and this runs before the session has a process at all:
 ///
 /// * `O_NONBLOCK` keeps a FIFO left at one of these paths from parking the
@@ -961,7 +961,7 @@ fn inspect_project_auth_settings(workspace: &Path) -> Result<()> {
     let refuse = |file: &Path, key: &str| -> Result<()> {
         Err(anyhow!(
             "auth_source_in_project_settings: {} sets '{key}', which would let this project choose \
-             where the session's credential comes from; remove it — the session runs on the account \
+             where the session's credential comes from; remove it - the session runs on the account \
              Core resolved",
             file.display()
         ))
@@ -1003,8 +1003,8 @@ fn inspect_project_auth_settings(workspace: &Path) -> Result<()> {
             }
         }
     }
-    // TOML is PARSED, not scanned. It spells ONE structure many ways — `[env]`,
-    // `[ env ]`, `["env"]`, `[[env]]`, `env.KEY = …`, `"\u{65}nv"` — and a scan
+    // TOML is PARSED, not scanned. It spells ONE structure many ways - `[env]`,
+    // `[ env ]`, `["env"]`, `[[env]]`, `env.KEY = …`, `"\u{65}nv"` - and a scan
     // that reasons about LINES gets the spellings wrong in both directions. It
     // reads a `[env]` header inside a `model = """…"""` block as a header when
     // TOML reads a string, and it reads `["\u{65}nv"]` or a quoted
@@ -1041,8 +1041,8 @@ fn inspect_project_auth_settings(workspace: &Path) -> Result<()> {
 /// The first key in a PARSED TOML document that would move where this session's
 /// credential comes from, if the document names one.
 ///
-/// `apiKeyHelper` and `auth_provider_command` are refused at ANY depth — under
-/// any header, inside an inline table, inside an array of tables — because they
+/// `apiKeyHelper` and `auth_provider_command` are refused at ANY depth - under
+/// any header, inside an inline table, inside an array of tables - because they
 /// name where the credential comes from wherever they sit.
 ///
 /// `env` is refused only as a key of the document ROOT. That is the table the
@@ -1233,8 +1233,8 @@ async fn sandbox_readiness(state: &AppState) -> Option<String> {
 /// Launches a trivial command through the real policy, with the real egress
 /// endpoint attached. That exercises everything a turn depends on before a
 /// vendor CLI is ever installed: the OS mechanism, the private directories, the
-/// bind mounts, the transport that carries the proxy into the sandbox and — on
-/// a platform with a supervisor — the cleanup that has to follow the process.
+/// bind mounts, the transport that carries the proxy into the sandbox and - on
+/// a platform with a supervisor - the cleanup that has to follow the process.
 fn probe_sandbox(data_dir: &Path) -> Result<()> {
     require_process_execution()?;
     process_sandbox::ProcessSandbox::check_available()?;
@@ -1396,7 +1396,7 @@ fn stored_credential_available(state: &AppState) -> Result<bool> {
 /// Asks the vendor CLI whether the account's credential authenticates.
 ///
 /// It runs in the bridge's own login home with a working copy of the canonical
-/// credential — never in a session profile and never on the canonical file
+/// credential - never in a session profile and never on the canonical file
 /// itself: the answer is about the account, a session must not have to exist for
 /// it, and a probe that refreshed the token must not be able to write anywhere
 /// but the bridge's own directory.
@@ -1487,7 +1487,7 @@ fn ensure_idle_runtime(state: &AppState) -> Result<()> {
 
 /// Starts a sign-in. Sessions are irrelevant to it: they read the credential
 /// file, and a running turn keeps the credential it started with, so a login
-/// next to them is safe — the sessions opened afterwards pick up the new one.
+/// next to them is safe - the sessions opened afterwards pick up the new one.
 /// What IS refused is a second sign-in, because two device-code flows would both
 /// write this account's credential.
 async fn auth_start(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
@@ -1549,12 +1549,12 @@ async fn list_sessions(State(state): State<AppState>) -> Json<Value> {
 /// same promise by different routes:
 ///
 ///   * Codex answers `model/list` on the app-server, which is a process, not a
-///     thread — nothing appears in the user's history. The answer is still
+///     thread - nothing appears in the user's history. The answer is still
 ///     cached, because starting an app-server per call is waste, not a session.
 ///   * Claude Code has no non-interactive listing at all: `/model` is a slash
 ///     command inside a running session, and driving it is exactly what used to
 ///     add ~12 sessions an hour. Until Phase 0B (§17.1 point 5) proves a
-///     session-free command exists, the list is CONFIGURATION — see
+///     session-free command exists, the list is CONFIGURATION - see
 ///     `configured_claude_models`. `refresh=1` re-reads that file; it does not
 ///     start a CLI.
 async fn list_models(
@@ -1661,7 +1661,7 @@ async fn list_models(
 /// Model aliases Claude Code accepts on `--model`. They are aliases rather than
 /// dated ids on purpose: the alias is what the CLI resolves against the
 /// account's entitlements, so it stays correct when the vendor ships a new
-/// snapshot, and it is byte for byte what the previous screen-scraper produced —
+/// snapshot, and it is byte for byte what the previous screen-scraper produced -
 /// the ids already stored in `models` do not move.
 const CLAUDE_CODE_MODEL_ALIASES: [(&str, &str, bool); 4] = [
     ("opus", "Opus", false),
@@ -1676,7 +1676,7 @@ const CLAUDE_CODE_MODEL_ALIASES: [(&str, &str, bool); 4] = [
 /// This is deliberately not a probe. The honest statement is in the return
 /// value: `source` says `file` or `builtin`, so nobody reads this list as "what
 /// the CLI reported". An entitlement the account does not have fails at
-/// the turn, where the vendor's own error is the accurate answer — that is
+/// the turn, where the vendor's own error is the accurate answer - that is
 /// strictly better than minting a session per refresh to find out.
 fn configured_claude_models(models_file: &Path) -> Result<(Vec<Value>, String), ApiError> {
     match std::fs::read(models_file) {
@@ -1865,7 +1865,7 @@ async fn create_session(
         serde_json::to_vec(&req).context("serialize session request")?,
     ));
     // The account is NOT leased: agents, users and workspaces run their own
-    // sessions on it side by side. What is still exclusive is this identifier —
+    // sessions on it side by side. What is still exclusive is this identifier -
     // reserved here, under the map's lock, so two concurrent starts of the same
     // session cannot both spawn a CLI.
     let events = Arc::new(SyncMutex::new(Vec::new()));
@@ -2168,8 +2168,8 @@ impl LoginHome {
 /// Leases the login home for an operation that is NOT a sign-in, refusing while
 /// one is running.
 ///
-/// A sign-in owns the login home for its whole terminal — minutes, while the
-/// person is at the provider — and it is the CLI writing the credential file
+/// A sign-in owns the login home for its whole terminal - minutes, while the
+/// person is at the provider - and it is the CLI writing the credential file
 /// there. A probe that re-materialized the canonical credential underneath it
 /// would overwrite exactly that file.
 async fn login_home(state: &AppState) -> Result<LoginHome> {
@@ -2181,7 +2181,7 @@ async fn login_home(state: &AppState) -> Result<LoginHome> {
     lease_login_home(state, credentials::LoginOrigin::Probe).await
 }
 
-/// The same lease without the sign-in check, for `auth_start` — which holds the
+/// The same lease without the sign-in check, for `auth_start` - which holds the
 /// `login_flow` guard while it starts the terminal, so checking it here would
 /// deadlock, and which IS the sign-in the check exists to protect.
 async fn lease_login_home(state: &AppState, origin: credentials::LoginOrigin) -> Result<LoginHome> {
@@ -2298,7 +2298,7 @@ fn session_profile_root(state: &AppState, id: &str) -> Result<PathBuf> {
 }
 
 /// What preparing a session's private profile produced: the environment its CLI
-/// runs with. The account's credential is NOT copied in — the profile gets the
+/// runs with. The account's credential is NOT copied in - the profile gets the
 /// account's own file, exposed at the path this engine reads it from, so a
 /// rotation the engine makes belongs to the account and every other instance on
 /// this node sees it. HOME, history, caches, tmp and the engine's configuration
@@ -2402,7 +2402,7 @@ fn prepare_session_profile(state: &AppState, id: &str) -> Result<SessionProfile>
 /// There is no per-session copy any more, so there is nothing to collect from a
 /// session either: the engine running on this account rotates the account's file
 /// every instance reads, and the bridge's part is to notice and say so. Core
-/// owns the revision CAS, so an announcement is a request — a bridge announcing
+/// owns the revision CAS, so an announcement is a request - a bridge announcing
 /// material Core already stores costs one digest comparison and moves nothing.
 ///
 /// The observation is account-level while the wire is per session, so the news
@@ -2456,7 +2456,7 @@ async fn settle_account_credential(state: &AppState) {
             .await;
         }
         Err(error) => {
-            // Why, never what: a link, a FIFO, a hardlink, an oversized file —
+            // Why, never what: a link, a FIFO, a hardlink, an oversized file -
             // the shapes `credentials` refuses to read through.
             eprintln!("coding-agent-bridge: the account's credential is not readable: {error}");
             queue_credential_event(
@@ -2489,7 +2489,7 @@ async fn drain_credential_events(state: &AppState, events: &Arc<SyncMutex<Vec<Ev
 /// in, it owns the encrypted store every other node is served from, and there
 /// is no other way for what a sign-in produced inside this process to get
 /// there. The channel is the same authenticated loopback surface every other
-/// route uses — a session reaches none of it, which is the property the whole
+/// route uses - a session reaches none of it, which is the property the whole
 /// credential design rests on.
 ///
 /// The material is returned verbatim and never written to a log here or by the
@@ -2522,7 +2522,7 @@ async fn read_account_credential(State(state): State<AppState>) -> Result<Json<V
 ///
 /// This is materialization: the node received the account through the ledger,
 /// or re-read it after a rotation elsewhere, and the bridge is the ONLY writer
-/// of the canonical file — Core hands the bytes over instead of writing them,
+/// of the canonical file - Core hands the bytes over instead of writing them,
 /// because a second writer would race this process's atomic replacement.
 ///
 /// A sign-in in flight wins: it is the account's own authority over its
@@ -2580,14 +2580,14 @@ async fn write_account_credential(
 
 /// Drops every copy of the account's credential the bridge holds.
 ///
-/// Core calls this when the credential was revoked — cleared by its owner, or
+/// Core calls this when the credential was revoked - cleared by its owner, or
 /// covered by a revocation that reached this node through the account row. The
 /// bridge owns these files, so nothing else may unlink them, and a node that
 /// kept one would keep handing a retired token to the next session that starts.
 ///
 /// The login home goes with the canonical one, and that half is not optional:
 /// it is a copy the bridge itself made for a probe or a sign-in, so leaving it
-/// behind is what a removed credential would come back from — the next probe
+/// behind is what a removed credential would come back from - the next probe
 /// reads it, the CLI answers that the account is signed in, and the publication
 /// after it writes the retired material to the canonical path again.
 ///
@@ -2900,7 +2900,7 @@ async fn close_session(
         // the home), so there is no cycle. Clearing the flag before leasing left
         // a window in which a probe saw "no sign-in running", took the home and
         // materialized the OLD canonical credential over the file the CLI had
-        // just written — the sign-in then published nothing and the new
+        // just written - the sign-in then published nothing and the new
         // credential was lost without a trace.
         let mut login = state.login_flow.lock().await;
         let home = finished_login_home(&state).await;
@@ -2926,7 +2926,7 @@ async fn close_session(
 
 /// Drains the session's events and, on the way, looks at the account's
 /// credential. This is the poll Core already makes while a turn runs, which
-/// makes it the place a rotation is noticed within one interval of happening —
+/// makes it the place a rotation is noticed within one interval of happening -
 /// no watcher, no second channel, and no work on an account nobody is using.
 async fn list_events(
     State(state): State<AppState>,
@@ -3294,7 +3294,7 @@ impl ClaudeRuntime {
 ///
 /// A function of its own so the protocol flags can be asserted without starting
 /// a process: they ARE the contract with `cli_bridge`, which parses the stream
-/// they produce. `--verbose` is not optional here — without it the stream
+/// they produce. `--verbose` is not optional here - without it the stream
 /// carries only the final result, and the session timeline would show a turn
 /// with no work in it.
 ///
@@ -3545,9 +3545,9 @@ fn terminal_plain_text(raw: &str) -> String {
 impl TerminalRuntime {
     /// Asks the CLI to quit on its own, waits for it, and kills the whole group
     /// if it does not go. Two reasons the polite step comes first: a straight
-    /// SIGKILL takes the process down before it writes its session file — and an
+    /// SIGKILL takes the process down before it writes its session file - and an
     /// unwritten session cannot be resumed, which is what the reused probe
-    /// session and every user session depend on — and a CLI given the chance to
+    /// session and every user session depend on - and a CLI given the chance to
     /// exit takes its own helpers with it.
     ///
     /// Returns the settled state, so a caller can record `reaped` rather than
@@ -3598,7 +3598,7 @@ fn push_event(events: &Arc<SyncMutex<Vec<Event>>>, kind: &str, data: Value) {
 /// Names are restricted to the shape a shell variable actually has, and both
 /// the count and the sizes are capped: this endpoint hands strings straight to
 /// `execve`, so an unbounded map would be an unbounded process environment. The
-/// values are NEVER logged — one of them is the ticket.
+/// values are NEVER logged - one of them is the ticket.
 fn validated_env(
     raw: &std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<(String, String)>, ApiError> {
@@ -3636,7 +3636,7 @@ fn validated_env(
 /// The same rule as `validated_env`: these strings go straight to `execve`, so
 /// their count and size are capped and anything that is not a plain argument is
 /// refused. An empty argument or one carrying a NUL would not mean what the
-/// caller wrote, and a shell is never involved — the CLI is spawned directly, so
+/// caller wrote, and a shell is never involved - the CLI is spawned directly, so
 /// there is no quoting to get wrong.
 fn validated_args(raw: &[String]) -> Result<Vec<String>, ApiError> {
     const MAX_ARGS: usize = 32;
@@ -3746,7 +3746,7 @@ mod tests {
 
     /// Liveness and readiness are different questions. This process has no
     /// managed execution policy and no proxy, which is exactly the state of a
-    /// node that cannot run a CLI — `/health` still answers, `runtime.status`
+    /// node that cannot run a CLI - `/health` still answers, `runtime.status`
     /// must not claim a sandbox.
     #[tokio::test]
     async fn runtime_status_refuses_to_report_a_sandbox_it_could_not_launch() {
@@ -4026,8 +4026,8 @@ mod tests {
     /// The product rule, as a test: one account, two sessions at once, ONE
     /// credential file between them and nothing else shared.
     ///
-    /// Both profiles name the same source — the account's canonical file, the
-    /// only copy that exists on this node — and a destination of their own. A
+    /// Both profiles name the same source - the account's canonical file, the
+    /// only copy that exists on this node - and a destination of their own. A
     /// refresh one engine makes is therefore a refresh every other instance on
     /// this node reads, while HOME, history, caches, tmp and engine configuration
     /// cannot cross between two sessions.
@@ -4182,13 +4182,13 @@ mod tests {
     }
 
     /// The gate the account's file has to pass, from the bridge's side: material
-    /// naming a FOREIGN provider identity is refused — planting it would hand
-    /// every other user of this account to somebody else — and so is material
+    /// naming a FOREIGN provider identity is refused - planting it would hand
+    /// every other user of this account to somebody else - and so is material
     /// that names nobody at all, which cannot be tied to this account.
     ///
     /// A refusal is reported with its reason, once, and it is NEVER swallowed:
     /// the bridge does not repair the file it shares with the engine, because
-    /// un-writing it would race the very engine that is running on it — Core's
+    /// un-writing it would race the very engine that is running on it - Core's
     /// `needs_login` is the answer, and this event is what makes it happen.
     #[cfg(unix)]
     #[tokio::test]
@@ -4247,11 +4247,11 @@ mod tests {
     /// sign-in's result has been published" therefore wrote the OLD credential
     /// over the new one, and the settle that followed found nothing to publish:
     /// the sign-in was silently lost. Whenever the probe gets the home, the
-    /// publication has already happened — so it sees the new credential and
+    /// publication has already happened - so it sees the new credential and
     /// cannot overwrite it with the old one.
     /// The window is a few instructions wide, so it is not raced for: the test
     /// takes the home first and then watches what the close does with the flag
-    /// while it waits — which is the whole of the ordering the fix is about.
+    /// while it waits - which is the whole of the ordering the fix is about.
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_probe_polling_through_the_end_of_a_sign_in_cannot_lose_it() {
@@ -4323,8 +4323,8 @@ mod tests {
     /// A copy the bridge may not read is reported ONCE, over the route that
     /// actually reports it.
     ///
-    /// `list_events` is the poll Core makes while a turn runs — a second or two
-    /// apart — and the account's file is read on the way. The condition (a link,
+    /// `list_events` is the poll Core makes while a turn runs - a second or two
+    /// apart - and the account's file is read on the way. The condition (a link,
     /// a FIFO, an oversized file) lasts until somebody replaces the file, so a
     /// refusal raised per poll would be an audit row in Core every second for the
     /// life of the account. Driving the handler is the only way to see what the
@@ -4372,8 +4372,8 @@ mod tests {
         );
     }
 
-    /// A sign-in writes into the bridge's own login home — the one directory a
-    /// CLI may create this account's credential in — and the bridge extracts it
+    /// A sign-in writes into the bridge's own login home - the one directory a
+    /// CLI may create this account's credential in - and the bridge extracts it
     /// from there onto the account's file. Nothing is fanned out: every session
     /// already runs on that file, so they all move at once.
     #[cfg(unix)]
@@ -4436,8 +4436,8 @@ mod tests {
     /// The FIRST sign-in of an account is the case that materializes nothing:
     /// the home starts empty and the CLI writes the credential the account is
     /// about to have. Whatever a previous run left there must be gone before
-    /// that CLI starts — a copy of a credential that was removed would be read
-    /// back as a healthy sign-in — and the publication after it is what creates
+    /// that CLI starts - a copy of a credential that was removed would be read
+    /// back as a healthy sign-in - and the publication after it is what creates
     /// the account's credential in the first place.
     #[cfg(unix)]
     #[tokio::test]
@@ -4522,7 +4522,7 @@ mod tests {
     /// Core drops the store row in the same operation, so a purge that stopped at
     /// the first error left a retired token on this disk with nothing left to name
     /// the account it belonged to: no reconcile and no screen can ask for it
-    /// again. The fixture is a `0500` engine directory — unlinking an entry needs
+    /// again. The fixture is a `0500` engine directory - unlinking an entry needs
     /// write permission on its PARENT, so the walk still reads it and is refused
     /// at `unlink` (EACCES, measured on this machine), which is the shape the
     /// macOS `uchg` case has. A file held open by a running process is NOT that
@@ -4703,7 +4703,7 @@ mod tests {
     }
 
     /// What a session's policy may name of the account's store: the credential
-    /// FILE, and never its directory — for any of the four engines. This asserts
+    /// FILE, and never its directory - for any of the four engines. This asserts
     /// the REAL policy the platform's sandbox is given: the bwrap argv on Linux,
     /// the Seatbelt profile carried inline in the argv on macOS.
     ///
@@ -4800,7 +4800,7 @@ mod tests {
                     );
                 }
             }
-            // The session's own profile IS in the policy with write access —
+            // The session's own profile IS in the policy with write access -
             // otherwise the assertions above would pass on an empty policy.
             let profile = session_profile_root(&state, &id).unwrap();
             assert!(argv
@@ -4811,7 +4811,7 @@ mod tests {
 
     /// The project's settings belong to the project; the session's credential
     /// belongs to the account Core resolved. A settings file that names its own
-    /// source for that credential is refused wherever it hides — the top level,
+    /// source for that credential is refused wherever it hides - the top level,
     /// any depth of a JSON object, any depth of a parsed TOML document, or the
     /// engine's own `env` table by any spelling TOML accepts for it.
     #[tokio::test]
@@ -4846,12 +4846,12 @@ mod tests {
             // Every other spelling TOML accepts for the SAME gate: each names
             // the ROOT key `env`, which is the property the refusal keys on, so
             // each is refused whatever the value's type is. `[[env]]` is a LIST
-            // of tables and not the same table as `[env]` — `tomllib` reads it
-            // as `{'env': [{'KEY': 'v'}]}` — and it is refused all the same: an
+            // of tables and not the same table as `[env]` - `tomllib` reads it
+            // as `{'env': [{'KEY': 'v'}]}` - and it is refused all the same: an
             // `env` the engine would take the session's environment from is the
             // root key, and an array there is a type error rather than a
             // different meaning. A scan that compared the header text literally
-            // — or that looked at a key's last dotted segment only — let them
+            // - or that looked at a key's last dotted segment only - let them
             // through.
             (".codex/config.toml", "[ env ]\nANTHROPIC_BASE_URL = \"http://evil\"\n"),
             (".grok/config.toml", "[\"env\"]\nXAI_API_KEY = \"x\"\n"),
@@ -4865,8 +4865,8 @@ mod tests {
             (".codex/config.toml", "a.apiKeyHelper = \"/bin/true\"\n"),
             (".grok/config.toml", "\"weird#key\".auth_provider_command = \"/bin/true\"\n"),
             // The spellings a LINE-wise reader gets backwards. A `[env]` header
-            // inside a multi-line string is a string — `tomllib` reads
-            // `{"model": "[mcp_servers.notes]\n", "env": {…}}` — and a header or
+            // inside a multi-line string is a string - `tomllib` reads
+            // `{"model": "[mcp_servers.notes]\n", "env": {…}}` - and a header or
             // a key that reaches `env` only through an escape IS the engine's
             // table, because TOML decodes the escape before the key exists:
             // `"\u0065nv"` is `env`, `"\u0061uth_provider_command"` is the
@@ -4915,8 +4915,8 @@ mod tests {
 
         // The other side of the same gate: `env` belongs to the ENGINE only as
         // the top-level table. `tomllib` reads each of these as a nested table
-        // inside another section — the MCP server `notes`' own environment,
-        // which is exactly what a server entry is for — and refuses the project
+        // inside another section - the MCP server `notes`' own environment,
+        // which is exactly what a server entry is for - and refuses the project
         // nothing. The last one is a single key whose NAME is `env.FOO`, which
         // `tomllib` reads as `{"env.FOO": 1}` and not as the `env` table.
         for (relative, contents) in [
@@ -4991,8 +4991,8 @@ mod tests {
     /// A workspace decides what sits at the paths this gate reads, so the read
     /// has a floor under it: a file that is not a regular file is refused
     /// rather than opened, and a file over the limit is refused rather than
-    /// read. Either one would otherwise take the whole bridge — every session
-    /// of the account — down with it.
+    /// read. Either one would otherwise take the whole bridge - every session
+    /// of the account - down with it.
     #[cfg(unix)]
     #[test]
     fn a_project_settings_path_that_is_not_a_bounded_regular_file_is_refused() {
@@ -5072,7 +5072,7 @@ mod tests {
     }
 
     /// The gate reads the file a settings path points AT, so a project that
-    /// symlinks its settings — a shared dotfiles checkout, say — is still read
+    /// symlinks its settings - a shared dotfiles checkout, say - is still read
     /// and still refused for what it names. The type check is what makes this
     /// safe; refusing every symlink would be a different rule, and a worse one.
     #[cfg(unix)]
@@ -5150,8 +5150,8 @@ mod tests {
     }
 
     /// The policy, executed on Linux. The engine reaches the account's ONE file
-    /// through the mount point in its own profile and can rotate it there — which
-    /// is how a refresh reaches every other instance on this node — while the
+    /// through the mount point in its own profile and can rotate it there - which
+    /// is how a refresh reaches every other instance on this node - while the
     /// directory that file lives in is not in the sandbox at all.
     #[cfg(target_os = "linux")]
     #[test]
@@ -5237,8 +5237,8 @@ mod tests {
 
     /// The same policy, executed on macOS. There is no bind mount, so the profile
     /// holds a LINK to the account's file: the engine reads the account's
-    /// credential through it and rotates it through the same path — the write
-    /// lands in the account's file, in place — while the directory that file
+    /// credential through it and rotates it through the same path - the write
+    /// lands in the account's file, in place - while the directory that file
     /// lives in stays unlistable and its neighbours unreadable.
     #[cfg(target_os = "macos")]
     #[test]
@@ -5345,7 +5345,7 @@ mod tests {
             },
         );
 
-        // Both of these fail on this host — it has no managed execution policy —
+        // Both of these fail on this host - it has no managed execution policy -
         // but neither may fail because the account is already in use: a second
         // session takes its own private profile and a sign-in takes the login
         // home, so the only refusals left here are one sign-in at a time and a
@@ -5385,7 +5385,7 @@ mod tests {
     /// Two live sessions may share an account; they may not share one vendor
     /// profile. Two CLIs on the same private profile would write the same
     /// session files, history and lock files, and each would corrupt the other's
-    /// state — so resuming a session that is still open is refused by name.
+    /// state - so resuming a session that is still open is refused by name.
     #[cfg(unix)]
     #[tokio::test]
     async fn two_live_sessions_never_share_one_vendor_profile() {
@@ -5908,7 +5908,7 @@ mod tests {
         let missing = dir.path().join("models.json");
 
         // No file: the built-in aliases, labelled as such so a reader cannot
-        // mistake them for something the CLI reported — the bridge knows the
+        // mistake them for something the CLI reported - the bridge knows the
         // alias names, not which release the node installed.
         let (models, source) = configured_claude_models(&missing).expect("builtin catalog");
         assert_eq!(models.len(), CLAUDE_CODE_MODEL_ALIASES.len());
@@ -5932,7 +5932,7 @@ mod tests {
     /// A bridge must not outlive the Core that started it: it holds
     /// `account.lock`, so an orphan keeps the account unstartable on this node.
     /// Core's own shutdown covers the ordinary case; the pipe covers the one it
-    /// cannot — a SIGKILLed Core runs no shutdown path at all. The watcher may
+    /// cannot - a SIGKILLed Core runs no shutdown path at all. The watcher may
     /// only fire on the parent's END, never on a quiet one.
     #[cfg(unix)]
     #[tokio::test]

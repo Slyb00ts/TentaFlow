@@ -50,7 +50,7 @@ fn native_package_registers_installs_and_uninstalls() {
 
     // Boot reconcile puts the native packages into the catalog. A manifest
     // that fails to parse is skipped with an error log, so EVERY bundled
-    // native app is asserted here — a broken manifest fails the test, not
+    // native app is asserted here - a broken manifest fails the test, not
     // just the boot log.
     bundled::install_native_packages(&db).expect("native package reconcile");
     for package_id in [
@@ -90,7 +90,7 @@ fn native_package_registers_installs_and_uninstalls() {
     let write_default =
         db::repository::get_permission_default_grant_mode(&db, &instance_id, "benchmark.write")
             .expect("defaults query");
-    assert_eq!(write_default, None, "deny stays implicit — no row");
+    assert_eq!(write_default, None, "deny stays implicit - no row");
 
     // The local node recorded its reconcile outcome in the synced per-node
     // registry (no sync runtime in tests → the "local" fallback id).
@@ -120,7 +120,7 @@ fn native_package_registers_installs_and_uninstalls() {
     let err = install_benchmark_instance(&db, "Drugi").unwrap_err().to_string();
     assert!(err.contains("singleton"), "unexpected error: {err}");
 
-    // Native apps have no separate update path — version follows core.
+    // Native apps have no separate update path - version follows core.
     let err = lifecycle::update_instance(&db, &instance_id, "1.0.0")
         .unwrap_err()
         .to_string();
@@ -158,7 +158,7 @@ fn seeded_defaults_grant_read_through_permission_checker() {
         .is_granted());
 
     // Platform semantics: a freshly installed instance starts DISABLED (same
-    // as WASM addons) — the admin enables it with the toggle. The gate must
+    // as WASM addons) - the admin enables it with the toggle. The gate must
     // see both states.
     let (found, enabled) = db::repository::get_package_instance(&db, "benchmark-studio")
         .expect("gate lookup")
@@ -178,7 +178,7 @@ fn seeded_defaults_grant_read_through_permission_checker() {
 }
 
 /// Registers the generic fixture package in the same catalog/version-store
-/// shape `bundled::install_single_native_package` uses for real apps —
+/// shape `bundled::install_single_native_package` uses for real apps -
 /// needed by the reconcile half of the test below, which (like
 /// `AddonManager::reconcile_synced_addon` does for every native instance)
 /// reads the package's `manifest.toml` off disk before touching `hooks_for`.
@@ -203,15 +203,15 @@ fn register_fixture_package(db: &db::DbPool, version: &str) {
 
 /// H1/H2 regression: drives the TWO real code paths that must reach a native
 /// instance's `on_enable`/`on_disable` hooks, instead of calling
-/// `notify_enabled` directly (which cannot catch either bug — it is the unit
+/// `notify_enabled` directly (which cannot catch either bug - it is the unit
 /// under test, not the caller).
 ///
 /// 1. The dashboard toggle handler (`handlers_addon_lifecycle::addon_toggle`)
-///    — the local-node path, exercised on a freshly installed (disabled)
+///    - the local-node path, exercised on a freshly installed (disabled)
 ///    instance exactly as an admin would use it: enable, no-op re-enable,
 ///    disable.
 /// 2. `AddonManager::reconcile_addon` (the `AddonSyncReconciler` entry point
-///    `sync::runtime` calls after a replicated `addons` row commits) — the
+///    `sync::runtime` calls after a replicated `addons` row commits) - the
 ///    fleet path, with the row's `is_enabled` flipped directly in the DB (as
 ///    a mesh-sync materializer would) rather than through this node's own
 ///    toggle. Before H1, the reconcile's `!addon.is_enabled` branch returned
@@ -332,11 +332,11 @@ async fn addon_toggle_and_sync_reconcile_run_the_native_hooks_everywhere() {
     );
 }
 
-/// W2: TentaBus is `[native] singleton = false` — the first shipped package
+/// W2: TentaBus is `[native] singleton = false` - the first shipped package
 /// where a second install is not merely tolerated but the whole point.
 /// Two installs must land as fully separate instances: distinct addon ids,
-/// distinct on-disk data dirs, and — because `native_init` opens the content
-/// database on install — each with its OWN `tentabus.db` FILE on disk, not
+/// distinct on-disk data dirs, and - because `native_init` opens the content
+/// database on install - each with its OWN `tentabus.db` FILE on disk, not
 /// merely two `addons` rows.
 #[test]
 fn two_tentabus_instances_install_side_by_side() {
@@ -391,7 +391,7 @@ fn two_tentabus_instances_install_side_by_side() {
     );
 
     // Two files existing side by side does not prove two independent SQLite
-    // POOLS — `app_db::open` caches by addon_id, so a bug that resolved both
+    // POOLS - `app_db::open` caches by addon_id, so a bug that resolved both
     // instances to the same cached pool would still pass every assertion
     // above. Write through A's pool and confirm B's pool (opened separately,
     // same process-global registry) sees nothing.

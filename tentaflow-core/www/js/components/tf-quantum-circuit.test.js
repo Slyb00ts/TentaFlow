@@ -3,7 +3,7 @@
 // Description: The parts of <tf-quantum-circuit> that must not drift: the ASAP
 // schedule that turns the IR into a grid (and back), the edits that rewrite the
 // IR, the undo stack, the angle grammar, the SVG export, and the DOM layer that
-// carries focus and ARIA — the canvas is a picture, so nothing is asserted on it.
+// carries focus and ARIA - the canvas is a picture, so nothing is asserted on it.
 // =============================================================================
 
 import '../sdk-runtime/_dom-test-harness.js';
@@ -66,7 +66,7 @@ test('independent gates share a column, dependent ones do not', () => {
 });
 
 test('a two-qubit gate reserves the wires its link crosses', () => {
-  // The cx spans q0..q2, so the X on q1 cannot share the column — its box would
+  // The cx spans q0..q2, so the X on q1 cannot share the column - its box would
   // sit on the vertical link.
   const grid = buildGrid(circuit(3, 0, [gate('Cx', [0, 2]), gate('X', [1])]));
   assert.deepEqual(grid.cells.map((cell) => cell.column), [0, 1]);
@@ -227,7 +227,7 @@ test('every operation in the SVG is its own group with the title first', () => {
   const groups = svg.match(/<g><title>[^<]*<\/title>/g) || [];
   assert.equal(groups.length, 4, 'one group per operation');
   assert.match(groups[0], /<g><title>H q0/);
-  assert.match(groups[1], /<g><title>X q0, q1 — q0 control, q1 target/);
+  assert.match(groups[1], /<g><title>X q0, q1 - q0 control, q1 target/);
 });
 
 test('circuitToSvg escapes the text it puts in a title', () => {

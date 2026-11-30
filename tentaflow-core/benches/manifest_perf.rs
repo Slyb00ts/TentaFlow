@@ -1,5 +1,5 @@
 // =============================================================================
-// File: benches/manifest_perf.rs — M3.W13 manifest parse + validate bench
+// File: benches/manifest_perf.rs - M3.W13 manifest parse + validate bench
 // =============================================================================
 //
 // Target from `notes/tentavision-plan.md` §17.8:
@@ -11,11 +11,11 @@
 //      `[[oauth_provider]]`, `[[alias]]`, `[[gate]]`, `[[vector_namespace]]`,
 //      `[[flow_template]]`, `[[ui_component]]`, `[[uses_alias]]`,
 //      `[[uses_model]]`, `[storage]`, `[resources]`, `[lifecycle]`, etc.
-//   3. `validate_manifest_extensions` — uniqueness checks, enum guards,
+//   3. `validate_manifest_extensions` - uniqueness checks, enum guards,
 //      signature format, semver `sdk_version`, storage/sql_backends coherence.
 //
 // We bench against `addons/sdk-showcase/manifest.toml` (exercises
-// permissions + tools + application/service + storage + vector namespaces —
+// permissions + tools + application/service + storage + vector namespaces -
 // a realistic mid-size addon manifest).
 //
 // Run: `cargo bench --bench manifest_perf -- --quick --noplot`
@@ -31,7 +31,7 @@ const MANIFEST_SRC: &str = include_str!("../addons/sdk-showcase/manifest.toml");
 fn bench_manifest_parse(c: &mut Criterion) {
     let mut group = c.benchmark_group("manifest");
 
-    // Sanity: ensure the manifest still parses before we start the timed loop —
+    // Sanity: ensure the manifest still parses before we start the timed loop -
     // a regression in the schema would otherwise show up as a panic mid-bench.
     parse_manifest_toml(MANIFEST_SRC).expect("sdk-showcase manifest must parse");
 

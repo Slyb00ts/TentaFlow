@@ -1,4 +1,4 @@
-// ============ File: vocabulary.rs — wire-string allow-lists shared by build.rs and runtime ============
+// ============ File: vocabulary.rs - wire-string allow-lists shared by build.rs and runtime ============
 
 // Build-time validator (build.rs) and runtime validator (validate.rs) MUST
 // agree on the legal values for the three capability axes; any drift turns

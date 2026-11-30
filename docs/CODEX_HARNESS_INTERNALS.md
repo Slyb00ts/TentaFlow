@@ -1,15 +1,15 @@
-# Codex CLI — wewnętrzna architektura harnessu (Rust core)
+# Codex CLI - wewnętrzna architektura harnessu (Rust core)
 
 > Źródło: `github.com/openai/codex`, commit `f4278010`, crate `codex-rs/core/`.
-> Cel: zrozumieć, jak codex robi **pętlę agenta bez subflowów** — pojedynczy `loop { ... continue }`
+> Cel: zrozumieć, jak codex robi **pętlę agenta bez subflowów** - pojedynczy `loop { ... continue }`
 > nad jedną, narastającą historią konwersacji. To wzorzec docelowy dla harnessu TentaFlow.
 
 ---
 
-## 1. Widok komponentów — SQ/EQ (Submission Queue / Event Queue)
+## 1. Widok komponentów - SQ/EQ (Submission Queue / Event Queue)
 
 Cała komunikacja UI ↔ silnik idzie przez **dwa kanały**. Pętla submisji nigdy sama nie woła
-modelu — tylko *spawnuje* turę jako osobny task Tokio, więc zostaje responsywna na kolejne
+modelu - tylko *spawnuje* turę jako osobny task Tokio, więc zostaje responsywna na kolejne
 `Op` (przerwania, zatwierdzenia, „steering").
 
 ```mermaid
@@ -22,8 +22,8 @@ flowchart LR
 
     subgraph SESSION["Session  (codex-rs/core/src/session)"]
         direction TB
-        SQ(["SQ — tx_sub/rx_sub<br/>BOUNDED<br/>async_channel"])
-        EQ(["EQ — tx_event/rx_event<br/>UNBOUNDED"])
+        SQ(["SQ - tx_sub/rx_sub<br/>BOUNDED<br/>async_channel"])
+        EQ(["EQ - tx_event/rx_event<br/>UNBOUNDED"])
         SL["submission_loop()<br/>handlers.rs:697<br/>while rx_sub.recv() → match Op"]
         HIST[("Conversation History<br/>append-only<br/>JEDEN akumulator")]
         APPR{{"pending approvals<br/>oneshot channels<br/>w turn_state"}}
@@ -61,7 +61,7 @@ flowchart LR
 
 ---
 
-## 2. Pętla zewnętrzna — od `Op` do tury
+## 2. Pętla zewnętrzna - od `Op` do tury
 
 ```mermaid
 sequenceDiagram
@@ -90,7 +90,7 @@ sequenceDiagram
 
 ---
 
-## 3. ★ PĘTLA AGENTA ★ — iteracja tool-calli bez subflowów (`run_turn`, turn.rs:135)
+## 3. ★ PĘTLA AGENTA ★ - iteracja tool-calli bez subflowów (`run_turn`, turn.rs:135)
 
 To jest sedno. **Jeden `loop`**, jeden akumulator (historia). Każda iteracja: renderuj historię →
 streamuj model → wykonaj tool-calle jako nakładające się futures → dopisz ich wyniki do historii →
@@ -99,7 +99,7 @@ zakończył turę przez `end_turn`, brak „steered" inputu).
 
 ```mermaid
 flowchart TD
-    START([run_turn — wejście]) --> LOOP{{"loop  (turn.rs:202)"}}
+    START([run_turn - wejście]) --> LOOP{{"loop  (turn.rs:202)"}}
 
     LOOP --> DRAIN["1. drain pending input → historia<br/>uruchom input hooks"]
     DRAIN --> BUILD["2. zbuduj prompt z CAŁEJ historii<br/>clone_history().for_prompt()"]
@@ -120,7 +120,7 @@ flowchart TD
 
     STREAM -->|"Completed{end_turn}"| DONE["flush text + token usage<br/>if end_turn==false → needs_follow_up=true<br/>break z wynikiem"]
 
-    DONE --> DRAINIF["4. drain_in_flight()<br/>await KAŻDY tool future<br/>→ record_conversation_items(wynik)<br/>(turn.rs:2255) — tu wyniki wracają do kontekstu"]
+    DONE --> DRAINIF["4. drain_in_flight()<br/>await KAŻDY tool future<br/>→ record_conversation_items(wynik)<br/>(turn.rs:2255) - tu wyniki wracają do kontekstu"]
 
     DRAINIF --> DECIDE{"needs_follow_up ?<br/>= model_needs_follow_up<br/>|| has_pending_input"}
 
@@ -129,7 +129,7 @@ flowchart TD
 
     DECIDE -->|"NIE"| STOPHOOK["run_turn_stop_hooks()"]
     STOPHOOK -->|"hook wstrzykuje kontynuację"| CONTINUE
-    STOPHOOK -->|"brak — koniec"| BREAK([break → zwróć last_agent_message])
+    STOPHOOK -->|"brak - koniec"| BREAK([break → zwróć last_agent_message])
 
     classDef hot fill:#fde68a,stroke:#b45309,stroke-width:2px,color:#000;
     classDef tool fill:#fbcfe8,stroke:#9d174d,color:#000;
@@ -146,7 +146,7 @@ zbierane z powrotem przez `in_flight` / `drain_in_flight` w **tej samej** iterac
 
 ---
 
-## 4. Gating zatwierdzeń (approval / sandbox) — bez deadlocka
+## 4. Gating zatwierdzeń (approval / sandbox) - bez deadlocka
 
 Zatwierdzenie blokuje **tylko future konkretnego toola**, nie pętlę. Bo tura biegnie na osobnym
 tasku, a `submission_loop` dalej drenuje SQ i może dostarczyć decyzję.
@@ -165,7 +165,7 @@ sequenceDiagram
     TF->>TS: insert_pending_approval(id, oneshot tx)
     TF->>EQ: EventMsg::ExecApprovalRequest
     EQ->>UI: pokaż prośbę
-    Note over TF: rx_approve.await — BLOKUJE tylko ten future
+    Note over TF: rx_approve.await - BLOKUJE tylko ten future
     UI->>SQ: submit(Op::ExecApproval{decision})
     SQ->>SL: rx_sub.recv()  (pętla NIE jest zablokowana)
     SL->>TS: notify_approval(id, decision)
@@ -186,9 +186,9 @@ sequenceDiagram
 
 ## 6. Model współbieżności (skrót)
 
-- **1× submission loop** / sesja — drenuje SQ, dispatchuje `Op`, **nigdy** nie woła modelu.
-- **1× turn task** naraz — `ActiveTurn` + `CancellationToken`; nowa tura abortuje starą (`Replaced`).
-- **N× tool task** / sampling pass — `tokio::spawn` per tool, zbierane przez `FuturesOrdered`;
+- **1× submission loop** / sesja - drenuje SQ, dispatchuje `Op`, **nigdy** nie woła modelu.
+- **1× turn task** naraz - `ActiveTurn` + `CancellationToken`; nowa tura abortuje starą (`Replaced`).
+- **N× tool task** / sampling pass - `tokio::spawn` per tool, zbierane przez `FuturesOrdered`;
   równoległość bramkowana `RwLock` (`parallel_execution`).
 - **EQ unbounded** dla `EventMsg`; **oneshot** per zatwierdzenie/prośba o input.
 - Sama iteracja agentowa = **jeden `loop` + `continue`** nad append-only historią.

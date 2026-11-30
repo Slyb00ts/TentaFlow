@@ -20,7 +20,7 @@ use crate::profiling::collectors::{ElevationKind, ProbeResult};
 use crate::profiling::COLLECTOR_REGISTRY;
 
 // =============================================================================
-// validate_sudo — runs `sudo -S -k -v` with piped password under hard timeout.
+// validate_sudo - runs `sudo -S -k -v` with piped password under hard timeout.
 // =============================================================================
 
 static SUDO_VALIDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
@@ -58,7 +58,7 @@ pub async fn validate_sudo(mut password: String) -> ProfilingValidateSudoRespons
     if password.is_empty() {
         return ProfilingValidateSudoResponse {
             ok: false,
-            message: "Haslo nie moze byc puste.".into(),
+            message: "Hasło nie może być puste.".into(),
             reason: "empty".into(),
         };
     }
@@ -66,27 +66,27 @@ pub async fn validate_sudo(mut password: String) -> ProfilingValidateSudoRespons
     match run_sudo_validate(password).await {
         SudoOutcome::Ok => ProfilingValidateSudoResponse {
             ok: true,
-            message: "Sudo dziala.".into(),
+            message: "Sudo działa.".into(),
             reason: "ok".into(),
         },
         SudoOutcome::BadPassword => ProfilingValidateSudoResponse {
             ok: false,
-            message: "Nieprawidlowe haslo sudo.".into(),
+            message: "Nieprawidłowe hasło sudo.".into(),
             reason: "bad_password".into(),
         },
         SudoOutcome::NoSudo => ProfilingValidateSudoResponse {
             ok: false,
-            message: "Polecenie sudo nie jest dostepne na tym hoscie.".into(),
+            message: "Polecenie sudo nie jest dostępne na tym hoście.".into(),
             reason: "no_sudo".into(),
         },
         SudoOutcome::Timeout => ProfilingValidateSudoResponse {
             ok: false,
-            message: "Walidacja sudo przekroczyla limit czasu.".into(),
+            message: "Walidacja sudo przekroczyła limit czasu.".into(),
             reason: "timeout".into(),
         },
         SudoOutcome::SpawnError(e) => ProfilingValidateSudoResponse {
             ok: false,
-            message: format!("Nie mozna uruchomic sudo: {e}"),
+            message: format!("Nie można uruchomić sudo: {e}"),
             reason: "spawn_error".into(),
         },
     }
@@ -157,7 +157,7 @@ async fn run_sudo_validate(mut password: String) -> SudoOutcome {
 }
 
 // =============================================================================
-// collectors_status — registry probe + which() + cache 5s.
+// collectors_status - registry probe + which() + cache 5s.
 // =============================================================================
 
 const STATUS_CACHE_TTL: Duration = Duration::from_secs(5);
@@ -262,7 +262,7 @@ fn compute_collectors_status() -> Vec<ProfilingCollectorStatus> {
             if !available && path.is_some() && supports_platform {
                 available = true;
                 if note.is_none() {
-                    note = Some("Wykryty przez PATH; pelna walidacja przy starcie sesji.".into());
+                    note = Some("Wykryty przez PATH; pełna walidacja przy starcie sesji.".into());
                 }
             }
 
@@ -300,19 +300,19 @@ fn binary_for_collector(id: &str) -> Option<&'static str> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DetectedDistro {
-    /// Arch / Manjaro / EndeavourOS / CachyOS / Garuda — pacman.
+    /// Arch / Manjaro / EndeavourOS / CachyOS / Garuda - pacman.
     Arch,
-    /// Ubuntu / Debian / Pop!_OS / Mint / Elementary — apt.
+    /// Ubuntu / Debian / Pop!_OS / Mint / Elementary - apt.
     Debian,
-    /// Fedora / RHEL / CentOS / Rocky / Alma — dnf.
+    /// Fedora / RHEL / CentOS / Rocky / Alma - dnf.
     Fedora,
-    /// SUSE / openSUSE — zypper.
+    /// SUSE / openSUSE - zypper.
     Suse,
-    /// Alpine — apk.
+    /// Alpine - apk.
     Alpine,
-    /// macOS — brew (lub pre-installed).
+    /// macOS - brew (lub pre-installed).
     MacOs,
-    /// Windows — winget / scoop.
+    /// Windows - winget / scoop.
     Windows,
     /// Linux ale nieznana dystrybucja.
     LinuxUnknown,

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 /// Dane zawarte w tokenie JWT
-/// VULN-004: is_admin USUNIETY z JWT — zawsze sprawdzaj w DB (Zero Trust).
+/// VULN-004: is_admin USUNIETY z JWT - zawsze sprawdzaj w DB (Zero Trust).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     /// Nazwa uzytkownika
@@ -32,7 +32,7 @@ pub fn hash_password(password: &str) -> Result<String> {
     let argon2 = Argon2::default();
     let hash = argon2
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|e| anyhow::anyhow!("Blad hashowania hasla: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd hashowania hasła: {}", e))?;
     Ok(hash.to_string())
 }
 
@@ -72,7 +72,7 @@ fn hex_lower(bytes: &[u8]) -> String {
 /// stored encrypted and replicated only as a sync shared secret (re-encrypted
 /// per node); a plain DB dump without the master key cannot forge keys.
 /// INVARIANT: the pepper is identical across all nodes within an org so a
-/// replicated key verifies everywhere — a joiner adopts the org pepper from the
+/// replicated key verifies everywhere - a joiner adopts the org pepper from the
 /// baseline before issuing or verifying keys. The verifier stays this bare MAC
 /// so a node that predates pepper ids computes the same value for the same
 /// token and a key issued on a newer node verifies there too.
@@ -143,7 +143,7 @@ pub fn verify_api_key_any_pepper(
 }
 
 /// Generuje token JWT dla uzytkownika.
-/// VULN-004: Token NIE zawiera flagi is_admin — sprawdzane w DB przy kazdym requeście.
+/// VULN-004: Token NIE zawiera flagi is_admin - sprawdzane w DB przy kazdym requeście.
 pub fn generate_jwt(
     user_id: &str,
     username: &str,
@@ -153,7 +153,7 @@ pub fn generate_jwt(
 ) -> Result<String> {
     let expiration = chrono::Utc::now()
         .checked_add_signed(chrono::Duration::hours(expiry_hours))
-        .ok_or_else(|| anyhow::anyhow!("Blad obliczania czasu wygasniecia tokenu"))?
+        .ok_or_else(|| anyhow::anyhow!("Błąd obliczania czasu wygaśnięcia tokenu"))?
         .timestamp() as usize;
 
     let claims = Claims {

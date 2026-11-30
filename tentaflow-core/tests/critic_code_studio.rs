@@ -1,4 +1,4 @@
-// ===== File: tests/critic_code_studio.rs — adversarial tests for Code Studio =====
+// ===== File: tests/critic_code_studio.rs - adversarial tests for Code Studio =====
 //
 // Written by a reviewer, not by the author of the feature. Each test pins ONE
 // invariant the plan states in words and the suite does not check in code.
@@ -21,14 +21,14 @@ const PERM_READ: &str = "code_studio.read";
 const PERM_ADMIN: &str = "code_studio.admin";
 
 // =============================================================================
-// 1. Registration — derived from the protocol, not from a second hand list
+// 1. Registration - derived from the protocol, not from a second hand list
 // =============================================================================
 
 /// `dispatch/code_studio.rs` keeps THREE hand-maintained lists of the same
 /// thing: the match arms, the `register_code_studio_variant!` calls and the
 /// `REGISTERED_VARIANTS` slice its own registration test iterates. Only the
 /// first is compiler-checked. The in-crate test walks the third list, so it can
-/// never notice a variant missing from all three — it is self-referential.
+/// never notice a variant missing from all three - it is self-referential.
 ///
 /// This one derives the truth from the protocol source itself, so forgetting an
 /// `inventory::submit!` fails here instead of surfacing as NotImplemented in a
@@ -73,7 +73,7 @@ fn critic_every_protocol_request_variant_resolves_to_a_handler() {
     }
     assert!(
         variants.len() > 60,
-        "the enum scan found only {} request variants — the parser drifted",
+        "the enum scan found only {} request variants - the parser drifted",
         variants.len()
     );
 
@@ -89,7 +89,7 @@ fn critic_every_protocol_request_variant_resolves_to_a_handler() {
     }
     assert!(
         missing.is_empty(),
-        "request variants with no registered handler — the client sees NotImplemented: {missing:?}"
+        "request variants with no registered handler - the client sees NotImplemented: {missing:?}"
     );
 }
 
@@ -101,7 +101,7 @@ fn context(org: OrgContext) -> HandlerContext {
     let state = AppState::for_test();
     // The gates read the app-permission matrix now (P2.3): an enabled
     // code-studio instance is registered and every permission the fixture org
-    // lists becomes a per-user MATRIX grant — a fixture with no permissions
+    // lists becomes a per-user MATRIX grant - a fixture with no permissions
     // is refused by the matrix exactly as org-RBAC used to refuse it. The row
     // carries the real manifest so it is an instance the handlers could open
     // a content database for, not a bare registry entry.
@@ -154,7 +154,7 @@ fn org(user_id: &str, permissions: &[&str]) -> OrgContext {
     }
 }
 
-/// §9.2 — creating a workspace needs `code_studio.read` plus a creator grant.
+/// §9.2 - creating a workspace needs `code_studio.read` plus a creator grant.
 /// `code_studio_dispatch` runs `route_to_owner` FIRST, and that function reads
 /// `node_id` straight off the wire and forwards to it. A caller who holds no
 /// Code Studio permission at all therefore reaches the mesh layer, and the
@@ -235,7 +235,7 @@ fn seed_workspace(ctx: &HandlerContext, id: &str, owner: &str) {
 /// `workspace_settings_update_v1` gates all of it behind one `Access::Lifecycle`
 /// check, so a non-member org administrator can rewrite `autonomy_ceiling`,
 /// `egress_policy`, `target_branch` and `index_enabled` on somebody else's
-/// workspace — the two knobs that decide how much an agent may do unattended
+/// workspace - the two knobs that decide how much an agent may do unattended
 /// and where it may reach.
 #[tokio::test]
 async fn critic_an_org_admin_who_is_not_a_member_cannot_raise_the_autonomy_ceiling() {

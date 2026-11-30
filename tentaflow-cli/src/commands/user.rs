@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tentaflow-cli/src/commands/user.rs
-// Purpose: `tentaflow-cli user assign-role` — single subcommand that mints (or
+// Purpose: `tentaflow-cli user assign-role` - single subcommand that mints (or
 //          replaces) a (user, org) -> role membership row. The same data path
 //          as `org invite`; this command exists so admin runbooks that think
 //          in terms of "give this user a role" do not have to context-switch
@@ -26,7 +26,7 @@ pub enum UserCommand {
     AssignRole {
         user_id: String,
         org_id: String,
-        /// Role name — one of org_admin / org_operator / org_viewer / dpo /
+        /// Role name - one of org_admin / org_operator / org_viewer / dpo /
         /// supervisor (or a literal role_id starting with `role-`).
         #[arg(long)]
         role: String,
@@ -100,7 +100,7 @@ fn run_assign_role(
         Ok(r) => r,
         Err(c) => return c,
     };
-    // `add_membership` is INSERT OR IGNORE — a user who already has a row in
+    // `add_membership` is INSERT OR IGNORE - a user who already has a row in
     // this org keeps their existing role. Implement replace semantics by
     // removing first, then re-adding. The cache invalidation that
     // `remove_membership` triggers covers the swap.

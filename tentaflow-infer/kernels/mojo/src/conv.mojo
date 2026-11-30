@@ -1,11 +1,11 @@
-# ===== File: conv.mojo — 1-D convolution + GELU (Whisper audio encoder stem) =====
+# ===== File: conv.mojo - 1-D convolution + GELU (Whisper audio encoder stem) =====
 
 from std.gpu import block_dim, block_idx, thread_idx
 from std.math import erf, sqrt
 
 
 def _gelu(v: Float32) -> Float32:
-    # Exact erf formulation — matches the PyTorch/Whisper reference closer
+    # Exact erf formulation - matches the PyTorch/Whisper reference closer
     # than the tanh approximation at f16 tolerances.
     return 0.5 * v * (1.0 + erf(v / sqrt(Float32(2.0))))
 
@@ -37,7 +37,7 @@ def conv1d_k3_f16(
       x:      [in_ch, in_t]        (channel rows contiguous in time)
       weight: [out_ch, in_ch, 3]
       out:    [out_ch, out_t]
-    Grid: (ceil(out_t / block), out_ch) — one thread per output sample.
+    Grid: (ceil(out_t / block), out_ch) - one thread per output sample.
     """
     t = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
     oc = Int(block_idx.y)

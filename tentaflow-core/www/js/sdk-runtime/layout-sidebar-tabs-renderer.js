@@ -80,7 +80,7 @@ function requireArray(value, ctx) {
 }
 
 /// Reject any FieldMap key not in `allowedKeys`. Mirror of Rust
-/// `unknown_field(...)` — an addon sending an unknown field MUST error rather
+/// `unknown_field(...)` - an addon sending an unknown field MUST error rather
 /// than have it silently ignored.
 function assertOnlyKnownFields(fields, allowedKeys, componentName) {
   for (const [k] of fields) {
@@ -258,7 +258,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
   ctx.registerCleanup(subscribeBindRef(labelBind, ctx.store, applyLabel));
   link.appendChild(labelEl);
 
-  // InlineBadge count/label is a BindRef — subscribe so a store update to the
+  // InlineBadge count/label is a BindRef - subscribe so a store update to the
   // bound value updates the visible badge (mirrors the reactive label binding).
   const badgeSrc = badgeSource(badgeRaw);
   if (badgeSrc != null) {
@@ -288,7 +288,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
     ctx.registerCleanup(ctx.store.subscribe(activePath, applyActive));
   }
 
-  // Selecting a row re-dispatches the SDK `select` event on the renderer root —
+  // Selecting a row re-dispatches the SDK `select` event on the renderer root -
   // ComponentRenderer installs the addon's `select` handler on the root element,
   // so a non-bubbling event must originate there. __tfReemit keeps it idempotent.
   const onClick = (e) => {
@@ -321,7 +321,7 @@ function renderSidebarItem(item, path, ctx, seenIds, isNested, root) {
 }
 
 // =============================================================================
-// Tabs (0x010B) — tab strip via <tf-tabs> + content_slot region
+// Tabs (0x010B) - tab strip via <tf-tabs> + content_slot region
 // =============================================================================
 
 export const TABS_TAG = 0x010B;
@@ -396,7 +396,7 @@ function renderTabs(component, ctx) {
     applyLabel();
     ctx.registerCleanup(subscribeBindRef(labelBind, ctx.store, applyLabel));
 
-    // InlineBadge count/label is a BindRef — subscribe so a store update to the
+    // InlineBadge count/label is a BindRef - subscribe so a store update to the
     // bound value updates the tab's count attribute reactively.
     if (badgeSrc != null) {
       const applyBadge = () => {
@@ -421,7 +421,7 @@ function renderTabs(component, ctx) {
   applyActive();
   ctx.registerCleanup(subscribeBindRef(activeIdBind, ctx.store, applyActive));
 
-  // tf-tabs emits `change` { value } — convert to the SDK `select` { item_id }.
+  // tf-tabs emits `change` { value } - convert to the SDK `select` { item_id }.
   // ComponentRenderer installs the addon's `select` handler on the renderer root
   // (the returned container), so the non-bubbling event must be dispatched there,
   // not on the nested tf-tabs. __tfReemit keeps the conversion idempotent.

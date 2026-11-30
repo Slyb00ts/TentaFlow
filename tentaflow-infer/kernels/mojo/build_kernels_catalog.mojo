@@ -1,4 +1,4 @@
-# ===== File: build_kernels_catalog.mojo — katalog kerneli AOT Mojo =====
+# ===== File: build_kernels_catalog.mojo - katalog kerneli AOT Mojo =====
 # Compiles every registered kernel for the local GPU arch and dumps PTX into
 # kernels/build/<arch>/<name>.ptx plus manifest.json describing each artifact.
 # Rust (forge-kernels) loads these artifacts; no Mojo runtime ships in the
@@ -907,7 +907,7 @@ def _finalize(out_dir: Path, name: StringSlice) raises -> String:
     # return its manifest fragment.
     #
     # Portability: Mojo emits `.target sm_89` for the local Ada GPU, but PTX JIT
-    # is forward-only — an sm_89 module will NOT load on sm_86 (RTX 3090). The
+    # is forward-only - an sm_89 module will NOT load on sm_86 (RTX 3090). The
     # portable kernels (f16/bf16/int8 mma, attention, gemv, norm, rope, sampling)
     # use only sm_80-level features, so lowering their target floor to sm_80 lets
     # the driver JIT them onto ANY sm_80+ device (3090 sm_86 AND 4090 sm_89) while
@@ -940,7 +940,7 @@ def _finalize_fp8(out_dir: Path, name: StringSlice) raises -> String:
     # Same as `_finalize`, but bump the PTX ISA `.version` to 8.4. Mojo's NVPTX
     # emitter caps sm_89 at 8.1, which ptxas (and the driver's JIT) reject for
     # the fp8 e4m3 m16n8k32 mma (needs >= 8.4). Ada's 4th-gen fp8 tensor cores
-    # are hardware-valid at 8.4, so the committed .ptx is self-contained — the
+    # are hardware-valid at 8.4, so the committed .ptx is self-contained - the
     # driver JIT accepts it with no runtime shim (the shim is only for `mojo
     # run` JIT of scratch/tests). This only lifts an emitter version cap; it
     # does not change kernel semantics.

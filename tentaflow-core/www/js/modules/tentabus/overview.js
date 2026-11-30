@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/overview.js — the Przegląd tab (T01): traffic, busiest topics, alerts, live chart, replica state =====
+// ===== File: modules/tentabus/overview.js - the Przegląd tab (T01): traffic, busiest topics, alerts, live chart, replica state =====
 //
 // Drawn once per state (loading / error / empty instance / populated) and
 // then painted in place on every poll: KPI tiles keep their elements, the

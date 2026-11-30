@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: addon/host_functions/ingest_invoke.rs
-// Opis: Host function `ingest_invoke_v1` (RAG Partia 3 prerequisite) — uruchamia
+// Opis: Host function `ingest_invoke_v1` (RAG Partia 3 prerequisite) - uruchamia
 //       flow-ingest JEDNEGO dokumentu z BINARNYM payloadem. Addon podaje
 //       `doc_id_blob` (referencję do per-instance document store) + mime + nazwę
 //       flow + opcje; core pobiera bajty PO SWOJEJ STRONIE (zero podwójnego
 //       transferu pliku przez ABI), seeduje binarny envelope i dispatchuje flow
 //       `<model>:ingest:document`. To JEDYNA ścieżka wywołania flow-ingestu z
-//       surowym dokumentem (PDF/xlsx/docx/obraz) — `llm_generate` buduje tylko
+//       surowym dokumentem (PDF/xlsx/docx/obraz) - `llm_generate` buduje tylko
 //       tekstową wiadomość. Lustro `doc_parse_v1`: czyta CBOR input, woła
 //       `ModelRuntimeExecutor::execute_ingest`, zwraca CBOR output.
 // Uprawnienia: "document.read" (czyta document store instancji). Audit RiskClass::B.
@@ -43,9 +43,9 @@ fn audit(state: &AddonState, result: &str, reason: Option<&str>) {
 ///
 /// Input CBOR: `IngestInvokeInput { doc_id_blob, mime, model, options_json? }`.
 /// Output CBOR: `IngestInvokeOutput { markdown, chunks, page_count }` (teksty
-/// chunków NIE wracają przez ABI — addon czyta je z przestrzeni `passages` po
+/// chunków NIE wracają przez ABI - addon czyta je z przestrzeni `passages` po
 /// `doc_id`, by duży dokument nie przekroczył capu 8 MiB).
-/// Wymaga `document.read`. Risk class B — dokumenty mogą nieść dane regulowane.
+/// Wymaga `document.read`. Risk class B - dokumenty mogą nieść dane regulowane.
 pub fn ingest_invoke_v1(
     mut caller: WasmCaller<'_, AddonState>,
     input_ptr: i32,
@@ -95,7 +95,7 @@ pub fn ingest_invoke_v1(
     }
 
     // Opcje to opaque JSON z addona (collection_id, graph toggle, params).
-    // Musi być obiektem JSON — wsiąka do flow.meta klucz po kluczu. Pusty/None
+    // Musi być obiektem JSON - wsiąka do flow.meta klucz po kluczu. Pusty/None
     // = brak opcji. Niepoprawny JSON (lub nie-obiekt) odrzucamy, zamiast cicho
     // gubić konfigurację ingestu.
     let options = match input.options_json.as_deref() {
@@ -123,7 +123,7 @@ pub fn ingest_invoke_v1(
     let call_provenance = caller.data().call_provenance.clone();
 
     // Bajty dokumentu pobrane PO STRONIE HOSTA z document store instancji
-    // callera — `read_full_document` widzi tylko dokumenty tej instancji
+    // callera - `read_full_document` widzi tylko dokumenty tej instancji
     // (izolacja per addon_id), więc obcy `doc_id` zwraca NotFound.
     let (document_bytes, _stored_mime) =
         match read_full_document(&org_id, &addon_id, &input.doc_id_blob, user_id.as_deref()) {
@@ -157,7 +157,7 @@ pub fn ingest_invoke_v1(
         document_bytes,
         mime: input.mime,
         options,
-        // Addon zawsze pisze do wlasnego drzewa — hosta nie da sie stad
+        // Addon zawsze pisze do wlasnego drzewa - hosta nie da sie stad
         // przekierowac na cudzy katalog.
         vector_home: None,
         graph_home: None,
@@ -167,11 +167,11 @@ pub fn ingest_invoke_v1(
 
     // Tożsamość callera trafia do `ctx.user` (flow-meta bierze user z `ctx.user`)
     // oraz `ctx.addon_id`/`org_id` (przestrzeń instancji). `AddonState` nie nosi
-    // roli — addon-caller dostaje domyślną rolę `user` (brak admin-bypassu).
+    // roli - addon-caller dostaje domyślną rolę `user` (brak admin-bypassu).
     let caller_user = user_id
         .filter(|id| !id.is_empty())
         .map(|id| crate::auth::acl::UserContext::new(id, "user"));
-    // §2.5 — the per-call stamp on the worker, NOT a hardcoded `Addon`: the
+    // §2.5 - the per-call stamp on the worker, NOT a hardcoded `Addon`: the
     // Admin Scheduler lends the same worker with a `Scheduler` provenance.
     let mut ctx = ExecutionContext::new(
         caller_user,

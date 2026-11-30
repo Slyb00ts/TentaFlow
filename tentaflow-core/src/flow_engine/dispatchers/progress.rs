@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/progress.rs
-// Opis: ProgressSink — engine-agnostic execution progress events (§3.11 C).
+// Opis: ProgressSink - engine-agnostic execution progress events (§3.11 C).
 //       Mirrors MetricsSink: a narrow trait the executor (and, later, the
 //       loop/map/router/child emitters owned by phases 5/6) calls to publish
 //       ephemeral run progress. The event enum is intentionally rich and
@@ -13,7 +13,7 @@
 /// drill into a live run.
 ///
 /// The full variant set is declared up front (phases 3/5/6 emit the
-/// iteration/map/tool/child/router variants from their own — not-yet-existing —
+/// iteration/map/tool/child/router variants from their own - not-yet-existing -
 /// blocks). Phase 4 only emits `NodeStarted` / `NodeFinished` from the executor.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProgressEvent {
@@ -31,7 +31,7 @@ pub enum ProgressEvent {
     /// The streaming producer delivered its first visible token for the current
     /// step. TTFT is `request_started -> first_token` and decoding is
     /// `first_token -> assistant_message`, so this event exists to keep both as
-    /// DIFFERENCES BETWEEN EVENTS — no adapter measures its own latency.
+    /// DIFFERENCES BETWEEN EVENTS - no adapter measures its own latency.
     /// Emitted once per streaming step (per harness iteration), never per run.
     FirstToken { node_id: String },
     /// What a node received and what it returned, as JSON text, so the event
@@ -70,7 +70,7 @@ pub enum ProgressEvent {
     },
     /// A tool call began (phase 3/5 harness emits). `name` is the tool name.
     /// `call_id` pochodzi wprost z wywolania modelu. Bez niego dwa rownolegle
-    /// wywolania tego samego narzedzia sa nierozroznialne — a odkad wywolania jada
+    /// wywolania tego samego narzedzia sa nierozroznialne - a odkad wywolania jada
     /// obok siebie, parowanie po nazwie potrafi zlaczyc start jednego z koncem
     /// drugiego i wyliczyc z tego bzdurny czas.
     ToolCallStarted { call_id: String, name: String },
@@ -104,7 +104,7 @@ pub enum ProgressEvent {
         reason: String,
     },
     /// A run is asking the operator a question and entered `waiting_user`
-    /// (§3.13 A — `core.ask_user` / the `ask_user` block). The dashboard renders
+    /// (§3.13 A - `core.ask_user` / the `ask_user` block). The dashboard renders
     /// the question card from `interaction_id` + `question` + `choices`.
     UserQuestion {
         run_id: String,
@@ -177,7 +177,7 @@ impl std::error::Error for SafeFailure {}
 /// `Send + Sync`, fire-and-forget, never blocks the execution path.
 ///
 /// `scope` is the broadcast key (session id or run id) the production sink
-/// already knows for this run — passing it per-call keeps the sink itself
+/// already knows for this run - passing it per-call keeps the sink itself
 /// stateless and lets one sink serve runs across scopes.
 pub trait ProgressSink: Send + Sync {
     fn emit(&self, scope: &str, event: ProgressEvent);

@@ -20,14 +20,14 @@ const STORAGE_KEY: &str = "tentaflow_browser_keypair";
 fn load_or_generate_keypair() -> Result<SigningKey, String> {
     let storage = window()
         .and_then(|w| w.local_storage().ok().flatten())
-        .ok_or_else(|| "localStorage niedostepny".to_string())?;
+        .ok_or_else(|| "localStorage niedostępny".to_string())?;
 
     if let Some(hex_str) = storage.get_item(STORAGE_KEY).ok().flatten() {
         if !hex_str.is_empty() {
             let bytes = hex::decode(&hex_str).map_err(|e| format!("hex decode: {e}"))?;
             let key_bytes: [u8; 32] = bytes
                 .try_into()
-                .map_err(|_| "klucz musi miec 32 bajty".to_string())?;
+                .map_err(|_| "klucz musi mieć 32 bajty".to_string())?;
             return Ok(SigningKey::from_bytes(&key_bytes));
         }
     }
@@ -75,7 +75,7 @@ pub fn browser_sign(data: &[u8]) -> Result<Vec<u8>, JsError> {
 pub fn browser_reset_identity() -> Result<(), JsError> {
     let storage = window()
         .and_then(|w| w.local_storage().ok().flatten())
-        .ok_or_else(|| JsError::new("localStorage niedostepny"))?;
+        .ok_or_else(|| JsError::new("localStorage niedostępny"))?;
     storage
         .remove_item(STORAGE_KEY)
         .map_err(|e| JsError::new(&format!("remove_item: {e:?}")))?;

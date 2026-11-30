@@ -1,21 +1,21 @@
 // =============================================================================
 // File: tf-terminal.js
-// Description: <tf-terminal> — terminal screen that renders a server-owned VT
+// Description: <tf-terminal> - terminal screen that renders a server-owned VT
 //              cell grid and forwards key presses. The VT100 state machine runs
 //              on the owner node (Code Studio §7.9): the browser receives a cell
 //              grid carrying a revision number, never an escape-sequence stream.
-//              The component therefore parses nothing — it renders and sends.
+//              The component therefore parses nothing - it renders and sends.
 //              Light DOM, styles live in css/controls.css, no external deps.
 //
-//              Attributes: rows, cols (the grid the server currently keeps —
+//              Attributes: rows, cols (the grid the server currently keeps -
 //                drives the minimum screen box), readonly, aria-label.
 //              Properties: revision (read-only), applicationCursor,
 //                bracketedPaste, labels (i18n dict, English fallbacks only).
 //              Methods : applySnapshot(snapshot), applyChanges(patch),
 //                scrollToBottom(), focus().
 //              Events  : "key" (detail {bytes:Uint8Array}), "resize"
-//                (detail {rows, cols} — the grid that fits the current box),
-//                "resync" (detail {have, received} — a revision gap was seen and
+//                (detail {rows, cols} - the grid that fits the current box),
+//                "resync" (detail {have, received} - a revision gap was seen and
 //                nothing was applied; the caller must request a full snapshot).
 //
 // Example: const t = document.querySelector('tf-terminal');
@@ -373,7 +373,7 @@ class TfTerminal extends HTMLElement {
   }
 
   // Full grid replacement. A snapshot older than what is already on screen is
-  // dropped — a late reply must never rewind the terminal.
+  // dropped - a late reply must never rewind the terminal.
   applySnapshot(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return false;
     const revision = Number(snapshot.revision);
@@ -395,7 +395,7 @@ class TfTerminal extends HTMLElement {
   }
 
   // Incremental update: only the listed row indices are rewritten. The revision
-  // must be exactly one past the current one — a gap means rows we never saw,
+  // must be exactly one past the current one - a gap means rows we never saw,
   // so nothing is applied and the caller is told to ask for a snapshot.
   applyChanges(patch) {
     if (!patch || typeof patch !== 'object') return false;
@@ -503,7 +503,7 @@ class TfTerminal extends HTMLElement {
   }
 
   // cursor.row/col index the delivered grid (scrollback included), not the
-  // viewport — the server owns the coordinate system, the browser just paints.
+  // viewport - the server owns the coordinate system, the browser just paints.
   _placeCursor() {
     const el = this._cursorEl;
     if (!el) return;

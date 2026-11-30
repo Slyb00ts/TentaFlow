@@ -41,18 +41,18 @@ docker build --build-arg WXMCP_REF=main -t wxmcpserver .
 WxMCPServer konfiguruje sie przez **global variables** Integration Servera. Co
 najmniej:
 
-- `wxmcp.auth.type` — tryb uwierzytelniania: `OAUTH` | `API_KEY` | `INTERNAL`
+- `wxmcp.auth.type` - tryb uwierzytelniania: `OAUTH` | `API_KEY` | `INTERNAL`
   | `THIRD_PARTY`.
-- `wxmcp.tool.catalog.base.url` — URL katalogu API, z ktorego pakiet generuje
+- `wxmcp.tool.catalog.base.url` - URL katalogu API, z ktorego pakiet generuje
   narzedzia MCP.
 
 Wartosci te ustawia administrator zgodnie z dokumentacja WxMCPServer / MSR.
 Dokladny mechanizm wstrzykiwania tych global variables do dzialajacego
 Integration Servera (np. konsola administracyjna IS, plik konfiguracyjny czy
-zmienne srodowiskowe MSR) zalezy od konfiguracji MSR i nie jest tu zakladany —
+zmienne srodowiskowe MSR) zalezy od konfiguracji MSR i nie jest tu zakladany -
 nalezy postepowac wedlug oficjalnej dokumentacji webMethods.
 
 ## Porty
 
-- **5555** — HTTP Integration Server, endpoint MCP `/mcp`.
-- **9999** — port diagnostyczny Integration Server.
+- **5555** - HTTP Integration Server, endpoint MCP `/mcp`.
+- **9999** - port diagnostyczny Integration Server.

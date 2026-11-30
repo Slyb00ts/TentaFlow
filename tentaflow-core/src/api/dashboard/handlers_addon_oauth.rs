@@ -52,7 +52,7 @@ fn is_admin(ctx: &HandlerContext) -> bool {
     )
 }
 
-/// Wpis audytowy dla akcji OAuth — resource_id ma format "{addon_id}:{provider_id}"
+/// Wpis audytowy dla akcji OAuth - resource_id ma format "{addon_id}:{provider_id}"
 /// albo `{account_id}` dla konta indywidualnego.
 fn audit(
     ctx: &HandlerContext,
@@ -108,7 +108,7 @@ fn to_proto_account(a: repository::DbUserOAuthAccount) -> ProtoAccount {
 }
 
 // =============================================================================
-// 10. AddonOAuthConfigListRequest — Admin
+// 10. AddonOAuthConfigListRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonOAuthConfigListRequest", since = (1, 0))]
@@ -126,7 +126,7 @@ pub fn addon_oauth_config_list(
             ))
         }
     };
-    // Pobieramy wszystkie konta dla addona raz i grupujemy per provider_id —
+    // Pobieramy wszystkie konta dla addona raz i grupujemy per provider_id -
     // unikamy N+1 zapytan przy wielu providerach.
     let all_accounts =
         repository::list_user_oauth_accounts_for_addon(&ctx.state.db, &payload.addon_id)
@@ -170,7 +170,7 @@ pub fn addon_oauth_config_list(
 }
 
 // =============================================================================
-// 11. AddonOAuthConfigSetRequest — Admin
+// 11. AddonOAuthConfigSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonOAuthConfigSetRequest", since = (1, 0))]
@@ -188,13 +188,13 @@ pub async fn addon_oauth_config_set(
             ))
         }
     };
-    // Walidacja nowego pola oauth_mode — tylko 3 dozwolone wartosci.
+    // Walidacja nowego pola oauth_mode - tylko 3 dozwolone wartosci.
     if !matches!(
         payload.oauth_mode.as_str(),
         "global" | "individual" | "none"
     ) {
         return Err(ProtocolError::bad_request(
-            "oauth_mode musi byc global|individual|none",
+            "oauth_mode musi być global|individual|none",
         ));
     }
     // Snapshot starej konfiguracji przed zmiana (do audytu: client_id/redirect_uri/enabled/oauth_mode OLD).
@@ -229,7 +229,7 @@ pub async fn addon_oauth_config_set(
             .map_err(db_err)?
             .map(|c| c.client_secret_encrypted.is_some())
             .unwrap_or(false);
-    // Audit — NIGDY nie logujemy plaintext sekretu, tylko flage zmiany.
+    // Audit - NIGDY nie logujemy plaintext sekretu, tylko flage zmiany.
     let resource_id = format!("{}:{}", payload.addon_id, payload.provider_id);
     audit(
         ctx,
@@ -261,7 +261,7 @@ pub async fn addon_oauth_config_set(
 }
 
 // =============================================================================
-// 12. AddonOAuthConfigClearSecretRequest — Admin
+// 12. AddonOAuthConfigClearSecretRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonOAuthConfigClearSecretRequest", since = (1, 0))]
@@ -307,7 +307,7 @@ pub fn addon_oauth_config_clear_secret(
 }
 
 // =============================================================================
-// 13. AddonOAuthAuthorizeStartRequest — UserSession (individual) / Admin (global)
+// 13. AddonOAuthAuthorizeStartRequest - UserSession (individual) / Admin (global)
 // =============================================================================
 
 #[handler(variant = "AddonOAuthAuthorizeStartRequest", since = (1, 0))]
@@ -329,11 +329,11 @@ pub fn addon_oauth_authorize_start(
     let cfg = repository::get_oauth_config(&ctx.state.db, &payload.addon_id, &payload.provider_id)
         .map_err(db_err)?
         .ok_or_else(|| {
-            ProtocolError::bad_request("OAuth nie skonfigurowany — brak wpisu config")
+            ProtocolError::bad_request("OAuth nie skonfigurowany - brak wpisu config")
         })?;
     if !cfg.enabled || cfg.client_id.is_empty() {
         return Err(ProtocolError::bad_request(
-            "OAuth wylaczony lub brak client_id",
+            "OAuth wyłączony lub brak client_id",
         ));
     }
     // Tryb OAuth pochodzi z konfiguracji admina, NIE z requestu usera.
@@ -353,7 +353,7 @@ pub fn addon_oauth_authorize_start(
     if effective_mode == "global" && !is_admin(ctx) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "global OAuth moze zainicjowac tylko admin",
+            "global OAuth może zainicjować tylko admin",
         ));
     }
     let decls =
@@ -361,7 +361,7 @@ pub fn addon_oauth_authorize_start(
     let decl = decls
         .into_iter()
         .find(|d| d.provider_id == payload.provider_id)
-        .ok_or_else(|| ProtocolError::not_found("provider nie zadeklarowany w manifescie"))?;
+        .ok_or_else(|| ProtocolError::not_found("provider nie zadeklarowany w manifeście"))?;
     let state = oauth::generate_state();
     let (verifier, challenge) = if decl.pkce {
         let v = oauth::generate_code_verifier();
@@ -397,7 +397,7 @@ pub fn addon_oauth_authorize_start(
 }
 
 // =============================================================================
-// 14. AddonOAuthLinkedAccountsRequest — Admin (scope=all) / UserSession (scope=mine)
+// 14. AddonOAuthLinkedAccountsRequest - Admin (scope=all) / UserSession (scope=mine)
 // =============================================================================
 
 #[handler(variant = "AddonOAuthLinkedAccountsRequest", since = (1, 0))]
@@ -438,7 +438,7 @@ pub fn addon_oauth_linked_accounts(
         }
         _ => {
             return Err(ProtocolError::bad_request(
-                "scope musi byc 'all' lub 'mine'",
+                "scope musi być 'all' lub 'mine'",
             ))
         }
     };
@@ -452,7 +452,7 @@ pub fn addon_oauth_linked_accounts(
 }
 
 // =============================================================================
-// 15. AddonOAuthRevokeRequest — UserSession (admin lub wlasciciel)
+// 15. AddonOAuthRevokeRequest - UserSession (admin lub wlasciciel)
 // =============================================================================
 
 #[handler(variant = "AddonOAuthRevokeRequest", since = (1, 0))]
@@ -478,7 +478,7 @@ pub async fn addon_oauth_revoke(
     if !own && !is_admin(ctx) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "tylko wlasciciel lub admin moze revoke",
+            "tylko właściciel lub admin może revoke",
         ));
     }
     // Best-effort revoke u providera (nie blokuje gdy brak revoke_url / blad sieci).
@@ -543,7 +543,7 @@ pub async fn addon_oauth_revoke(
 }
 
 // =============================================================================
-// 16. AddonOAuthReauthorizeRequest — UserSession (wlasciciel)
+// 16. AddonOAuthReauthorizeRequest - UserSession (wlasciciel)
 // =============================================================================
 
 #[handler(variant = "AddonOAuthReauthorizeRequest", since = (1, 0))]
@@ -569,7 +569,7 @@ pub fn addon_oauth_reauthorize(
     if !own && !is_admin(ctx) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "tylko wlasciciel lub admin moze reauth",
+            "tylko właściciel lub admin może reauth",
         ));
     }
     let cfg = repository::get_oauth_config(&ctx.state.db, &account.addon_id, &account.provider_id)

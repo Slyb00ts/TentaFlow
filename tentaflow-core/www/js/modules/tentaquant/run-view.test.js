@@ -4,7 +4,7 @@
 // come from and how honestly that is labelled, the replay of the measured shots
 // (a replay, never a fresh browser sample), the exact-vs-measured numbers of the
 // histogram, the comparison request, and the two files of the scientific package
-// that this screen previews — which must be byte-identical to what the archive
+// that this screen previews - which must be byte-identical to what the archive
 // writes.
 // =============================================================================
 
@@ -98,7 +98,7 @@ test('a recording with no measurement fills only at the very end', () => {
   assert.equal(shotProgress(2, [], 2), 1);
 });
 
-test('the replay scales the runs OWN counts — it never samples again', () => {
+test('the replay scales the runs OWN counts - it never samples again', () => {
   assert.deepEqual(partialCounts({ '00': 512, '11': 512 }, 0.5), { '00': 256, '11': 256 });
   assert.deepEqual(partialCounts({ '00': 512, '11': 512 }, 1), { '00': 512, '11': 512 });
   assert.deepEqual(partialCounts({ '00': 512 }, 0), { '00': 0 });
@@ -272,7 +272,7 @@ test('seeking the strip moves the whole panel, exactly', async () => {
   strip.dispatchEvent(new window.CustomEvent('seek', { detail: { position: 1 } }));
   assert.equal(view.position, 1);
   const sphere = host.querySelector('#tq-evo-bloch tf-bloch-sphere');
-  // After the H the qubit is on the equator — the frame the node recorded.
+  // After the H the qubit is on the equator - the frame the node recorded.
   assert.deepEqual(Array.from(sphere.vector, (v) => Math.round(v * 1000) / 1000), [1, 0, 0]);
   cleanup();
 });

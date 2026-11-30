@@ -125,7 +125,7 @@ echo "Mode:            $MODE"
 # --- Dry run? -----------------------------------------------------------------
 if [[ "$DRY_RUN" == "1" ]]; then
   echo ""
-  echo "Dry run — nothing written or pushed."
+  echo "Dry run - nothing written or pushed."
   exit 0
 fi
 

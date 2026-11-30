@@ -1,4 +1,4 @@
-# Obsługa Gemma 4 w FORGE — stan i plan
+# Obsługa Gemma 4 w FORGE - stan i plan
 
 Model odniesienia: `google/gemma-4-12B-it-qat-q4_0-gguf`
 (`gemma-4-12b-it-qat-q4_0.gguf`, 6,98 GB, 667 tensorów, 48 warstw).
@@ -28,7 +28,7 @@ Rozkład warstw wynikający z wzorca: warstwy o indeksie `% 6 != 5` są LOKALNE
 1 głowica KV). Potwierdzone na tensorach: `blk.0.attn_q` ma 4096 = 16 x 256,
 a `blk.5.attn_q` 8192 = 16 x 512.
 
-**Warstwy globalne nie mają projekcji V — wtedy V = K.** Potwierdzone w
+**Warstwy globalne nie mają projekcji V - wtedy V = K.** Potwierdzone w
 implementacji wzorcowej (`llama.cpp` `ff067f76`, `src/models/gemma4.cpp`):
 
 ```cpp
@@ -44,7 +44,7 @@ Dodatkowo każda warstwa ma dwie normy „sandwich" (`post_attention_norm`,
 ## Referencja i baseline
 
 `llama.cpp` z master (`ff067f76`) zbudowany pod ROCm/gfx1030 w
-`~/llama.cpp-master/build-rocm-master` — OSOBNY worktree i katalog builda, żeby
+`~/llama.cpp-master/build-rocm-master` - OSOBNY worktree i katalog builda, żeby
 nie ruszać buildu `~/llama.cpp/build-rocm`, z którego pochodzą dotychczasowe
 liczby odniesienia dla qwena i Mistrala.
 
@@ -53,7 +53,7 @@ Zmierzone na tym modelu (6900 XT, `-ngl 99`, pp1024/tg128):
 | silnik | prefill | decode |
 |---|--:|--:|
 | llama.cpp `ff067f76` | **1 384,7 tok/s** | **27,4 tok/s** |
-| FORGE | nie uruchamia (patrz plan) | — |
+| FORGE | nie uruchamia (patrz plan) | - |
 
 Wyjście referencyjne (`--temp 0`, prompt „Wymień trzy największe miasta w
 Polsce.”) jest sensowne i po polsku, z widocznym tokiem rozumowania modelu.
@@ -61,11 +61,11 @@ UWAGA: decode 27,4 zmierzone przy zegarze pamięci zatrzaśniętym na 456 MHz
 (patrz `STATUS.md`), więc porównywać wolno tylko z naszym pomiarem w tym samym
 stanie.
 
-## Graf forward — ustalenia z implementacji wzorcowej
+## Graf forward - ustalenia z implementacji wzorcowej
 
 Rzeczy, których NIE DA SIĘ odgadnąć z samych metadanych, a każda zmienia wynik:
 
-1. **`f_attention_scale = 1.0`** — Gemma 4 NIE skaluje przez `1/sqrt(head_dim)`.
+1. **`f_attention_scale = 1.0`** - Gemma 4 NIE skaluje przez `1/sqrt(head_dim)`.
 2. **Embedding wejściowy mnożony przez `sqrt(n_embd)`** (tylko dla wejścia
    tokenowego, nie dla surowych embeddingów obrazu).
 3. **V dostaje CZYSTĄ normalizację RMS bez wagi** (`ggml_rms_norm`), podczas gdy
@@ -74,11 +74,11 @@ Rzeczy, których NIE DA SIĘ odgadnąć z samych metadanych, a każda zmienia wy
    ropowane, V nie.
 5. **Warstwy globalne używają tensora `rope_freqs`** jako `freq_factors`
    (proporcjonalne rope); warstwy z oknem nie.
-6. FFN to **GeGLU z `ggml_gelu`**, czyli przybliżenie tanh — nie dokładny erf.
+6. FFN to **GeGLU z `ggml_gelu`**, czyli przybliżenie tanh - nie dokładny erf.
    Nasz `gelu_mul_f16` jest zgodny.
 7. **`layer_output_scale` mnoży wyjście CAŁEJ warstwy**, po FFN i rezydualu.
 8. Softcapping logitów: `tanh(x / cap) * cap` po `output_norm`, przed samplingiem.
-9. Cache KV jest **przeplatany** (`build_attn_inp_kv_iswa`) — osobny dla warstw z
+9. Cache KV jest **przeplatany** (`build_attn_inp_kv_iswa`) - osobny dla warstw z
    oknem i osobny dla globalnych.
 
 ## Stan: działa, zweryfikowane względem llama.cpp
@@ -107,7 +107,7 @@ przy 176 (referencja liczy w f32 na CPU).
    ciche śmieci, więc błąd nie propagował się jako NaN. Postać
    `1 - 2/(exp(2x)+1)` nasyca się poprawnie.
 4. Ścieżka rozdzielna dekodowania nie nakładała norm sandwich ani
-   `layer_output_scale` — stan rezydualny rozjeżdżał się od drugiej warstwy.
+   `layer_output_scale` - stan rezydualny rozjeżdżał się od drugiej warstwy.
 5. Cache KV był rozmiarowany jedną geometrią (512 elementów na token), a warstwy
    okienne potrzebują 2048. Rozmiar liczy teraz najszersza warstwa
    (`kv_cache_heads`/`kv_cache_head_dim`, jedno źródło prawdy dla puli i cache).
@@ -148,7 +148,7 @@ długości kontekstu praktycznie zniknęła (48,5 tok/s przy ctx 4000).
 
 Po tych zmianach praca pamięciowa decode jest wyczerpana: GEMV wag osiąga
 **466 GB/s**, a głowa logitów **496 GB/s** przy pułapie GDDR6 512 GB/s. Zostaje
-około 2 ms na token narzutu drobnych kerneli — dalsze zyski wymagają zmniejszenia
+około 2 ms na token narzutu drobnych kerneli - dalsze zyski wymagają zmniejszenia
 liczby czytanych bajtów, czyli zmiany kwantyzacji.
 
 #### Prefill: rozbity na składniki
@@ -165,11 +165,11 @@ Zmierzone przez porównanie pełnego kernela z wariantami pomiarowymi
 
 Epilog jest **strukturalny**: Q4_0 ma jedną skalę na 32 wartości, a skale wagi i
 aktywacji różnią się per blok, więc `cvt + mul + fma` musi wejść co 8 `dot4` na
-wyjście — 3/8 = 37,5% narzutu niezależnie od rozmiaru kafla. Zbicie go wymaga
+wyjście - 3/8 = 37,5% narzutu niezależnie od rozmiaru kafla. Zbicie go wymaga
 grubszej granulacji skali aktywacji, czyli zmiany jakości kwantyzacji.
 
 Staging (17,7%) to zapisy do LDS i rozpakowanie półbajtów, nie odczyty globalne
-— szerszy staging (16 B na wątek zamiast 8, waga czytana raz zamiast dwa razy)
+- szerszy staging (16 B na wątek zamiast 8, waga czytana raz zamiast dwa razy)
 wyszedł **wolniejszy** (2948 µs). Układ LDS jest k-parami, bo to on dał
 swojego czasu największy pojedynczy zysk (14→24 TFLOPS), a szersze zapisy
 wymagałyby układu wierszowego, który psuje odczyty w pętli MAC.
@@ -181,10 +181,10 @@ kompilacji (0%), szerszy staging (−1%), `v_dot2_f32_f16` w Q·K uwagi (+1,1%,
 zachowane).
 
 Wniosek: przy tej formule GEMM 41,3 TOPS to praktyczny pułap, a llama.cpp na
-tych samych ograniczeniach osiąga ~46 — różnica siedzi w ręcznym szeregowaniu
+tych samych ograniczeniach osiąga ~46 - różnica siedzi w ręcznym szeregowaniu
 instrukcji, do którego Mojo nie daje dostępu.
 
-#### Backend Vulkan — nie zmierzony
+#### Backend Vulkan - nie zmierzony
 
 llama.cpp z `GGML_VULKAN=ON` buduje się, ale w systemie nie ma sterownika Vulkan
 dla AMD: jedyny zarejestrowany ICD to `nvidia_icd.json` po poprzedniej karcie i
@@ -195,13 +195,13 @@ martwego wpisu NVIDII.
 #### Pułapka buildera złapana po drodze
 
 Zepsuta rejestracja kernela (dwie nazwy w jednym `compile_function`) sprawiła, że
-artefakt `hd256` powstał z ciała `hd128` — pliki były bajtowo identyczne, a Gemma
+artefakt `hd256` powstał z ciała `hd128` - pliki były bajtowo identyczne, a Gemma
 liczyła śmieci bez żadnego błędu. Builder odrzuca teraz artefakty o identycznej
 treści z jasnym komunikatem.
 
 ### Znane braki poza ścieżką Gemmy
 
-`gemm_q6_k_f16` na gfx1030 NIE jest zepsuty — sprawdzone. Wcześniejszy błąd do
+`gemm_q6_k_f16` na gfx1030 NIE jest zepsuty - sprawdzone. Wcześniejszy błąd do
 46% brał się z referencji testu: ścieżka AMD kwantyzuje aktywacje do int8 (q8_1,
 skala na 32 kolumny), a referencja mnożyła wagi przez aktywacje f32. Przy
 syntetycznych wagach Q6_K o dużej amplitudzie (`sc` do ±127) i kasowaniu
@@ -222,14 +222,14 @@ błędów** na gfx1030 przy progu 2%.
 - **Kafel `gemm_q4_0_dot4`** (int8 na `v_dot4_i32_i8`, warianty 64x64/128x64/128x128
   i out_f32). Sprawdzony wobec referencji hosta na trzech kształtach, błąd 4,8e-4
   czyli samo zaokrąglenie f16. Przydaje się każdemu modelowi Q4_0, nie tylko Gemmie.
-- **`gelu_mul_f16`** — GeGLU z przybliżeniem tanh (wariant z referencji Gemmy,
+- **`gelu_mul_f16`** - GeGLU z przybliżeniem tanh (wariant z referencji Gemmy,
   nie dokładny erf).
-- **`gemma4.ron`** — mapa ról tensorów, z `AttnV` jako opcjonalną.
+- **`gemma4.ron`** - mapa ról tensorów, z `AttnV` jako opcjonalną.
 - **Nowe role**: `PostAttnNorm`, `PostFfwNorm`, `LayerOutputScale`.
-- **`AltAttnParams`** w `Hyperparams` — naprzemienna geometria uwagi (wzorzec
+- **`AltAttnParams`** w `Hyperparams` - naprzemienna geometria uwagi (wzorzec
   okien, `head_dim_swa`, `n_kv_heads_swa`, `rope_theta_swa`), plus
   `ffn_activation` i `final_logit_softcap`. Wzorce z GGUF są krótkie i
-  powtarzalne, więc parser rozwija je modulo długość — bez tego geometria od
+  powtarzalne, więc parser rozwija je modulo długość - bez tego geometria od
   siódmej warstwy byłaby zła.
 
 ## Postęp
@@ -237,17 +237,17 @@ błędów** na gfx1030 przy progu 2%.
 - ✅ **Kernele uwagi head_dim 512.** `head_dim` był już parametrem kompilacji, więc
   decode skompilował się od razu. Prefill nie: kafle K i V przy `PT = WARP_SIZE`
   zajmowały **81 920 B LDS wobec limitu 65 536**. `PT` (pozycje na kafel) jest
-  teraz parametrem i hd512 używa połowy fali — LDS 49 152 B, 122 VGPR, bez
+  teraz parametrem i hd512 używa połowy fali - LDS 49 152 B, 122 VGPR, bez
   spillów. PUŁAPKA: przy `PT` mniejszym od fali lane'y powyżej `PT` czytały LDS
   poza `ks`; maskowanie samego wyniku było za późno, odczyt musi być warunkowy.
 - ✅ **Okno przesuwne** w prefillu (maskowanie) i decode (przesunięcie startu
   skanu, więc mniej pracy zamiast więcej). PUŁAPKA: przy oknie kafel może mieć
-  `h > 0` i być CAŁY poza oknem — wtedy wszystkie lane'y mają `NEG_INF`,
+  `h > 0` i być CAŁY poza oknem - wtedy wszystkie lane'y mają `NEG_INF`,
   maksimum nie rośnie ponad wartość startową i `exp(score - m)` daje 1,0
   zamiast 0, czyli softmax dostaje masę z nieistniejących pozycji. Taki kafel
   jest jawnie pomijany.
   Zweryfikowane wobec referencji hosta (softmax w f32, przyczynowy, stronicowany
-  cache): hd256 bez okna 4,5e-5, hd512 5,8e-5 i 3,4e-5, z oknem 8/20/33 —
+  cache): hd256 bez okna 4,5e-5, hd512 5,8e-5 i 3,4e-5, z oknem 8/20/33 -
   wszystkie 3,4e-5..4,5e-5. Pierwszy wynik potwierdza brak regresji na
   hd64/128/256, które dzielą ten kod.
 - ✅ Okno przeprowadzone przez launchery i 7 miejsc wywołania w silniku
@@ -258,7 +258,7 @@ błędów** na gfx1030 przy progu 2%.
 - ✅ **Tokenizer `gemma4`.** To BPE z JAWNĄ tablicą merge'ów (514 906 pozycji),
   ale w kształcie SPM: spacje zamienia normalizator na `▁`, pre-tokenizacja
   dzieli WYŁĄCZNIE po nowych liniach (`[^\n]+|[\n]+`), a tekst jest surowym
-  UTF-8 — BEZ kodowania bajtowego GPT-2. `add_space_prefix` jest w tym modelu
+  UTF-8 - BEZ kodowania bajtowego GPT-2. `add_space_prefix` jest w tym modelu
   wyłączone, więc nie doklejamy `▁` na początku. Wszystkie cztery rzeczy różnią
   go od ścieżki `gpt2` i każda zmienia identyfikatory tokenów.
 - ✅ **Walidacja wag per warstwa** plus wariant `V = K`. `Hyperparams` ma teraz
@@ -268,23 +268,23 @@ błędów** na gfx1030 przy progu 2%.
 
 Model przechodzi dziś **ładowanie, walidację kształtów i budowę tokenizera**, a
 zatrzymuje się dopiero w przebiegu forward:
-`kernel arg offset 18800640 exceeds buffer size 17694720` — czyli offsety w
+`kernel arg offset 18800640 exceeds buffer size 17694720` - czyli offsety w
 grafie liczone są nadal z jednolitej geometrii.
 
-## Zakres cache'u KV — po rozpoznaniu mniejszy, niż zakładałem
+## Zakres cache'u KV - po rozpoznaniu mniejszy, niż zakładałem
 
-`KvCache` trzyma `k: Vec<DevBuffer>` i `v: Vec<DevBuffer>` — **osobny slab na
+`KvCache` trzyma `k: Vec<DevBuffer>` i `v: Vec<DevBuffer>` - **osobny slab na
 warstwę**, a pula stron współdzieli tylko IDENTYFIKATORY stron. Ten sam
 identyfikator może więc wskazywać w każdej warstwie na obszar o innym rozmiarze,
 o ile indeksowanie używa stride'u tej warstwy. Założenie jednolitej geometrii
 siedzi tylko w 13 miejscach: 7 w `kv.rs` (liczenie rozmiaru slabu) i 6 w
 `model.rs` (arytmetyka bajtów przy tieringu, MTP, jedno uruchomienie).
 Zmiana sprowadza się do `KvConfig` z geometrią per warstwa i akcesorów
-`n_kv_heads(layer)` / `head_dim(layer)` — to godziny, nie tygodnie.
+`n_kv_heads(layer)` / `head_dim(layer)` - to godziny, nie tygodnie.
 
 ## Co zostaje, w kolejności
 
-1. ~~Referencja dla warstw bez V.~~ **ZROBIONE** — V = K, patrz wyżej.
+1. ~~Referencja dla warstw bez V.~~ **ZROBIONE** - V = K, patrz wyżej.
 2. ~~Kernele uwagi head_dim 512.~~ **ZROBIONE**, patrz wyżej. Dawniej: Obecne specjalizacje to hd64/hd128/hd256, a
    silnik odrzuca inne wprost (`head_dim {} has no attention specialization`).
    Potrzebne decode i prefill, prawdopodobnie w wariancie split (hd512 z f16 KV
@@ -298,4 +298,4 @@ Zmiana sprowadza się do `KvConfig` z geometrią per warstwa i akcesorów
 5. **Graf forward**: dwie normy sandwich, `layer_output_scale`, GeGLU, dwie
    konfiguracje rope per typ warstwy.
 6. **Softcapping logitów** (`softcap * tanh(x / softcap)`) przed samplingiem.
-7. **Tokenizer `gemma4`** — nowy typ modelu tokenizera w GGUF.
+7. **Tokenizer `gemma4`** - nowy typ modelu tokenizera w GGUF.

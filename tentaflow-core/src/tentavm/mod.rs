@@ -1,25 +1,25 @@
-// ===== File: tentavm/mod.rs — TentaVM, the virtualization application =====
+// ===== File: tentavm/mod.rs - TentaVM, the virtualization application =====
 //
 // A native app on the app platform, and the first one that is NOT a singleton:
 // an installed instance is an environment ("Środowisko", plan §2) with its own
 // registry of machines, its own permission matrix and its own `tentavm.db` on
-// every node. Several environments live side by side and SHARE the hosts —
+// every node. Several environments live side by side and SHARE the hosts -
 // every mesh node is a host in every environment, without an "add host" step.
 //
 // The data is split in two, and the split is the reason both halves exist:
 //
 //   registry (main `tentaflow.db`, synchronized)  what exists and who may
-//       touch it — hosts, connectors, machines, disks, snapshots, jobs. Any
+//       touch it - hosts, connectors, machines, disks, snapshots, jobs. Any
 //       node can answer a list request from its own copy.
 //   instance DB (`tentavm.db`, per node, NEVER synchronized)  what only the
-//       owner node knows or may hold — secrets, provisioning inputs, saga
+//       owner node knows or may hold - secrets, provisioning inputs, saga
 //       state, probe results, event and job histories (`db.rs`).
 //
 // `native_init` runs on every supported node, on install and on every sync
 // reconcile, so it must be idempotent: it opens (creating) the instance
 // database, brings its schema up to date, and publishes THIS node as a host
 // row of the organization. The host row is created by `init` by rule
-// (plan §4.1) — a node is a host because it exists, not because somebody
+// (plan §4.1) - a node is a host because it exists, not because somebody
 // added it.
 
 pub mod access;
@@ -47,7 +47,7 @@ pub const APP_MANIFEST: &str = include_str!("app-manifest.toml");
 /// machine, and a host promising more than it can do is worse than one asking
 /// to be set up.
 ///
-/// It is a PLACEHOLDER, not a verdict — the probe replaces it with
+/// It is a PLACEHOLDER, not a verdict - the probe replaces it with
 /// `probe::host_status`, which is the only thing that can say `unsupported`.
 /// A machine without VT-x reads `needs_install` for as long as this stands,
 /// which is why `native_init` schedules the probe and the dashboard read
@@ -62,7 +62,7 @@ pub fn open_db(main_db: &DbPool, org_id: &str, addon_id: &str) -> Result<DbPool>
 /// One timestamp format for the whole app: RFC 3339, UTC, seconds precision.
 /// `access.rs` compares two of these as STRINGS to decide whether a term has
 /// passed, which is only correct because this shape sorts lexicographically in
-/// the same order it sorts chronologically — so there is exactly one function
+/// the same order it sorts chronologically - so there is exactly one function
 /// that mints them.
 /// The same clock, reachable from the sync arm. Named separately so the two
 /// callers are visible: `now()` is the app's, this is the materializer's.
@@ -76,7 +76,7 @@ pub(crate) fn now() -> String {
 
 /// The name the host card shows. The identity registry is the source of truth
 /// for a node's name, the hostname is what the node calls itself before an
-/// admin renamed it, and the node id is the last resort — the column is NOT
+/// admin renamed it, and the node id is the last resort - the column is NOT
 /// NULL and a card without a name is unusable, so an empty string may never
 /// reach the row.
 fn local_display_name(main_db: &DbPool, node_id: &str) -> String {
@@ -99,14 +99,14 @@ fn local_display_name(main_db: &DbPool, node_id: &str) -> String {
 /// The id of a `node` host IS the mesh node id: the node already carries a
 /// fleet-unique identifier, and minting a second one would only add a mapping
 /// nobody can resolve from a job or a grant. That is also why the caller must
-/// pass a REAL node id — a placeholder would become the primary key of a
+/// pass a REAL node id - a placeholder would become the primary key of a
 /// replicated identity row that nothing ever deletes, and after step 7 two
 /// different nodes would claim it.
 ///
 /// Re-running it must not disturb a node that has already been probed: the
 /// status, the engine list and the capabilities belong to the probe, so the
 /// upsert touches only the name and the ownership, and only when one of them
-/// actually changed — a no-op boot must not produce a registry write that the
+/// actually changed - a no-op boot must not produce a registry write that the
 /// sync ledger would then replicate fleet-wide.
 fn ensure_local_host(main_db: &DbPool, org_id: &str, node_id: &str) -> Result<()> {
     let display_name = local_display_name(main_db, node_id);
@@ -133,7 +133,7 @@ fn ensure_local_host(main_db: &DbPool, org_id: &str, node_id: &str) -> Result<()
             OR vm_hosts.owner_node_id <> excluded.owner_node_id",
         rusqlite::params![node_id, org_id, display_name, INITIAL_HOST_STATUS, now],
     )?;
-    // The registry is replicated, so a row that changed has to leave the node —
+    // The registry is replicated, so a row that changed has to leave the node -
     // a descriptor only says that it MAY. The condition is the row count SQLite
     // itself reports for the upsert, which is the answer to "did the WHERE
     // clause above fire": the no-op-boot rule and the no-op-capture rule are
@@ -151,7 +151,7 @@ fn ensure_local_host(main_db: &DbPool, org_id: &str, node_id: &str) -> Result<()
 }
 
 /// Native init hook: the instance database and this node's host row.
-/// Idempotent — install and every reconcile call it again.
+/// Idempotent - install and every reconcile call it again.
 ///
 /// Without a mesh identity the host row is SKIPPED, not faked. `vm_hosts.id`
 /// of a node host is the node id itself, so a placeholder would mint a
@@ -159,7 +159,7 @@ fn ensure_local_host(main_db: &DbPool, org_id: &str, node_id: &str) -> Result<()
 /// with a working identity would add a second `kind='node'` row next to it and
 /// the partial unique index would not catch it. `sync::runtime::init` failing
 /// does not stop the daemon (`tentaflow/src/main.rs`), so this is a real
-/// production state — and nothing recovers from it on its own. The `init` hook
+/// production state - and nothing recovers from it on its own. The `init` hook
 /// runs on instance install (`lifecycle.rs`) and from `reconcile_synced_addon`,
 /// which fires only on a REPLICATED change to this instance or its package
 /// blob; the daemon has no startup pass over installed native instances (PLAN
@@ -197,7 +197,7 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
             )
         }
         None => tracing::warn!(
-            "native app '{}': TentaVM initialized at {:?} WITHOUT a host row — \
+            "native app '{}': TentaVM initialized at {:?} WITHOUT a host row - \
              this node has no mesh identity (sync runtime not running); the host \
              appears when a replicated change to this instance re-runs init, not \
              on the next boot",
@@ -229,13 +229,13 @@ fn publish_local_host(
 /// Machines are not touched. Uninstalling an environment is a management
 /// decision about TentaFlow, not about the workloads a hypervisor is running:
 /// libvirt/Hyper-V/Incus keep their domains, and the machines' runtime files
-/// (disks, seed, NVRAM, TPM — plan §4.3) live outside the instance data dir
+/// (disks, seed, NVRAM, TPM - plan §4.3) live outside the instance data dir
 /// precisely so this wipe cannot reach them. The host row is org-scoped and
 /// shared by the other environments, so it stays too.
 ///
 /// The registry row is listed as well, and it is the row an admin is most
 /// likely to be surprised by: `lifecycle::uninstall` deletes the `addon_*`
-/// tables and the `addons` row, and NOTHING else — the `vm_*` rows carrying
+/// tables and the `addons` row, and NOTHING else - the `vm_*` rows carrying
 /// this environment's `instance_id` stay in the shared database. Removing
 /// them is a replicated delete, so it belongs to the sync step; until then
 /// the dialog says so out loud instead of implying a clean wipe.
@@ -255,7 +255,7 @@ fn teardown_entries(
         entries.push(TeardownEntry {
             path: guests,
             kind: "tentavm_guest_runtime",
-            description: "machine runtime files of this environment: disks, seed, NVRAM and TPM (kept — the machines keep running)".into(),
+            description: "machine runtime files of this environment: disks, seed, NVRAM and TPM (kept - the machines keep running)".into(),
             removed: false,
             ..Default::default()
         });
@@ -263,8 +263,8 @@ fn teardown_entries(
     entries.push(TeardownEntry {
         // No path: these are ROWS in the shared platform database, and
         // `lifecycle::teardown_plan` sizes every entry it is given. Naming the
-        // main database here made the dialog print its whole size — gigabytes
-        // of other apps' data — as "what this environment leaves behind". An
+        // main database here made the dialog print its whole size - gigabytes
+        // of other apps' data - as "what this environment leaves behind". An
         // empty path measures 0 and prints nothing, which is the honest answer
         // until `TeardownEntry` can say "not a path" (see step 13).
         path: std::path::PathBuf::new(),
@@ -277,7 +277,7 @@ fn teardown_entries(
 }
 
 /// Teardown plan: what removing THIS environment from THIS node takes with it.
-/// Pure — the uninstall dialog calls it on every open.
+/// Pure - the uninstall dialog calls it on every open.
 pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>> {
     Ok(teardown_entries(
         ctx.data_dir.clone(),
@@ -417,7 +417,7 @@ mod tests {
         // shows the admin before they grant a permission, and nothing else
         // checks it: the native install path does not call `validate_manifest`,
         // so lowering `vm.admin` from critical to low is otherwise a silent
-        // edit. `vm.read` is the only permission a fresh install grants —
+        // edit. `vm.read` is the only permission a fresh install grants -
         // everything else is a decision an admin takes per environment.
         let permissions: Vec<(&str, &str, &str)> = manifest
             .declared_permissions

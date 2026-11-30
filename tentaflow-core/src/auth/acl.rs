@@ -9,7 +9,7 @@
 use crate::db::DbPool;
 use anyhow::Result;
 
-/// Kontekst uzytkownika propagowany przez warstwe routingu — pozwala ACL
+/// Kontekst uzytkownika propagowany przez warstwe routingu - pozwala ACL
 /// check-om na zasoby (modele, flowy, addony) na zidentyfikowanie wlasciciela
 /// requestu. `None` = internal caller (np. flow engine wewnetrzne,
 /// reverse_request), ACL jest wtedy skipowane (fail-open).
@@ -42,7 +42,7 @@ impl UserContext {
 }
 
 /// Podmiot egzekwowany na warstwie /v1 (Tier 2). Rozroznia uzytkownika
-/// (z rola — admin-bypass), grupe (bez admin-bypass) oraz klucz API
+/// (z rola - admin-bypass), grupe (bez admin-bypass) oraz klucz API
 /// (wylacznie reguly `subject_type='api_key'`, bez admin-bypass).
 #[derive(Debug, Clone)]
 pub enum Principal {
@@ -52,7 +52,7 @@ pub enum Principal {
 }
 
 /// Sprawdza czy user moze uzyc zasobu `(resource_type, resource_id)`.
-/// user_role pobrane z HandlerContext (JWT claims) — admin omija ACL.
+/// user_role pobrane z HandlerContext (JWT claims) - admin omija ACL.
 /// Wariant Tier1: default ALLOW (public by default).
 pub fn check_access(
     db: &DbPool,
@@ -71,7 +71,7 @@ pub fn check_access(
     )
 }
 
-/// Bezpieczna wersja Tier1 — zwraca true przy bledzie DB (fail-open) zeby
+/// Bezpieczna wersja Tier1 - zwraca true przy bledzie DB (fail-open) zeby
 /// pojedyncza awaria DB nie blokowala calego mesha. Bledy logowane do warn.
 pub fn check_access_safe(
     db: &DbPool,
@@ -87,7 +87,7 @@ pub fn check_access_safe(
                 resource_type,
                 resource_id,
                 user_id,
-                "ACL check failed — fail-open: {}",
+                "ACL check failed - fail-open: {}",
                 e
             );
             true
@@ -95,9 +95,9 @@ pub fn check_access_safe(
     }
 }
 
-/// Egzekucja ACL dla /v1 (Tier 2) — fail-CLOSED. Semantyka default DENY
+/// Egzekucja ACL dla /v1 (Tier 2) - fail-CLOSED. Semantyka default DENY
 /// (patrz `resource_permissions::check_subject_default_deny`). Przy bledzie DB
-/// zwraca `false` (deny) i loguje warn — odwrotnosc `check_access_safe`.
+/// zwraca `false` (deny) i loguje warn - odwrotnosc `check_access_safe`.
 ///
 /// `action` is `"*"` for every resource type whose grants carry no action;
 /// `bus_schema_registry` passes `"read"` or `"write"`.
@@ -122,7 +122,7 @@ pub fn check_v1_access(
                 resource_id,
                 action,
                 ?principal,
-                "v1 ACL check failed — fail-closed (deny): {}",
+                "v1 ACL check failed - fail-closed (deny): {}",
                 e
             );
             false

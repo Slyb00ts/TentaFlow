@@ -8,7 +8,7 @@
 #
 # DLACZEGO TEN KERNEL POWSTAŁ. Profil prefillu ThinkingCap-Qwen3.6-27B Q4_K_M na
 # Radeonie AI PRO R9700 (`rocprofv3 --kernel-trace`) pokazał, że projekcja `down`
-# w Q6_K zjada 25,4% czasu prefillu — 4,66 ms na warstwę wobec 1,43 ms typowej
+# w Q6_K zjada 25,4% czasu prefillu - 4,66 ms na warstwę wobec 1,43 ms typowej
 # projekcji Q4_K o tej samej liczbie mnożeń. Wszystkie pozostałe K-kwanty
 # (Q2_K–Q5_K) miały już kafel WMMA, Q6_K nie, więc jako jedyny liczył się na
 # `v_dot4_i32_i8`.
@@ -69,7 +69,7 @@ def _weight_frag(
     var group = j // 32
     var l = j % 32
 
-    # `d` to DWA BAJTY — trzeba je reinterpretować, a nie rzutować bajt.
+    # `d` to DWA BAJTY - trzeba je reinterpretować, a nie rzutować bajt.
     var d = Float32(
         (weights + superblock + D_OFFSET).bitcast[Float16]().load[
             width=1, alignment=1
@@ -128,7 +128,7 @@ def gemm_q6_k_wmma_tile_impl[
 
     var superblocks = n_cols // SUPERBLOCK
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -141,12 +141,12 @@ def gemm_q6_k_wmma_tile_impl[
         fill=SIMD[DType.float32, 8](0.0)
     )
 
-    # Wagi rozpakowujemy RAZ NA BLOK do LDS — bez tego każda z WAVES_M fal wzdłuż
+    # Wagi rozpakowujemy RAZ NA BLOK do LDS - bez tego każda z WAVES_M fal wzdłuż
     # tokenów dekwantyzowałaby dokładnie te same kolumny.
     #
     # `PAD` rozsuwa wiersze kafla wag w LDS. Bez niego szesnaście linii czyta
     # fragment `b` z adresów odległych o `CHUNK * 2 = 128 B`, czyli dokładnie
-    # o wielokrotność 32 banków — wszystkie trafiają w ten sam bank. Zmierzone
+    # o wielokrotność 32 banków - wszystkie trafiają w ten sam bank. Zmierzone
     # na R9700 (`bench-amd/bench_q6k_wmma_tiles.mojo`, TFLOPS):
     #
     #   rows=5120  cols=17408 T=1024 : pad0 64 | pad8 67 | pad16 67

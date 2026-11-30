@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-markdown-renderer.test.js
-// Opis: Testy Markdown (0x0220) — chunk 3.3d-16.
+// Opis: Testy Markdown (0x0220) - chunk 3.3d-16.
 // =============================================================================
 
 import './_dom-test-harness.js';

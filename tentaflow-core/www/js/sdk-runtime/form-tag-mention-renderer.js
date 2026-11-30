@@ -6,14 +6,14 @@
 // suggestion popover).
 //
 // Both renderers treat the store as the source of truth and are read-only with
-// respect to it — component mutations are intercepted, validated and re-emitted
+// respect to it - component mutations are intercepted, validated and re-emitted
 // in SDK shape (the `__tfReemit` pattern, same as the Combobox/MultiSelect
 // renderers) so the dispatcher never sees component-internal payloads. The host
 // applies the corresponding state patch; the store subscription then re-feeds
 // the component.
 //
 // TagInput store value is an ARRAY of strings (values_path). It emits:
-//   add    { value, tags }   — a tag was added (tags = resulting array)
+//   add    { value, tags }   - a tag was added (tags = resulting array)
 //   remove { value, index, tags }
 //   change { tags, kind: 'array' }
 // MentionInput store value is a string (bind_path); mentions_path is an array

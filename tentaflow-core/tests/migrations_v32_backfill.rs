@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/migrations_v32_backfill.rs
-// Purpose: Verifies F2 P1.a migration v32 (multi_tenant_rbac_org_isolation) —
+// Purpose: Verifies F2 P1.a migration v32 (multi_tenant_rbac_org_isolation) -
 //          creates organizations + roles + org_memberships, seeds org-default
 //          plus the five standard roles, grows org_id on the eight target
 //          tables, backfills pre-existing rows, and stays idempotent across

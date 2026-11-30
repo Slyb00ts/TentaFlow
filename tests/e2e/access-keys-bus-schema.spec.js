@@ -142,7 +142,7 @@ test('write-only Wzory wiadomości key registers but cannot read until read is g
   expect(token).toMatch(/^sk-[0-9a-f]{64}$/);
   await win.locator('#ak-done').click();
 
-  // The stored grant is exactly one WRITE row — no read, no action-blind '*'.
+  // The stored grant is exactly one WRITE row - no read, no action-blind '*'.
   const rows = sqlite(
     // hex(): the sqlite3 shell escapes the U+001F separator on output.
     "SELECT action || '|' || access_level || '|' || hex(resource_id) FROM resource_permissions " +

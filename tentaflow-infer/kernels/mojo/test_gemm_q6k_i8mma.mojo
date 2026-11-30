@@ -1,4 +1,4 @@
-# ===== File: test_gemm_q6k_i8mma.mojo — int8 tensor-core Q6_K prefill GEMM =====
+# ===== File: test_gemm_q6k_i8mma.mojo - int8 tensor-core Q6_K prefill GEMM =====
 # Q6_K changes its scale every SIXTEEN columns while the int8 mma consumes
 # thirty-two, so the tile runs two half-k products on the same fragments. That
 # is the part worth proving: the kernel is compared against a CPU reference that
@@ -6,7 +6,7 @@
 # exactly as `quantize_act_q8_1` does, so any error in the ql/qh split, the
 # scale pairing or the fragment halves shows up as a mismatch.
 #
-# Second contract: bm64 and bm128 must be BIT-identical — same per-element chain.
+# Second contract: bm64 and bm128 must be BIT-identical - same per-element chain.
 from std.gpu.host import DeviceContext
 from src.gemm import gemm_q6_k_i8mma, gemm_q6_k_i8mma_bm64
 from src.gemm import quantize_act_q8_1

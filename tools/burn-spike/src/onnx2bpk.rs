@@ -7,14 +7,14 @@
 //
 // Mechanika (burn-onnx 0.21):
 //   `burn_onnx::ModelGen` przy generowaniu kodu Rust z ONNX zapisuje RÓWNIEŻ
-//   plik `.bpk` z wagami (patrz burn-onnx `graph.rs::with_burnpack` — wywołuje
+//   plik `.bpk` z wagami (patrz burn-onnx `graph.rs::with_burnpack` - wywołuje
 //   `BurnpackStore::write_to_file`). Konwersja czyta inicjalizatory (wagi) z
 //   grafu ONNX i serializuje je do BurnpackStore. Cała operacja dzieje się na
-//   CPU — nie wymaga GPU/backendu.
+//   CPU - nie wymaga GPU/backendu.
 //
 // Narzędzie uruchamia ModelGen do katalogu tymczasowego (produkuje `<stem>.rs`
 // oraz `<stem>.bpk`), po czym kopiuje wynikowy `.bpk` pod wskazaną ścieżkę.
-// Wygenerowany `.rs` jest artefaktem pomocniczym — architektura runtime pochodzi
+// Wygenerowany `.rs` jest artefaktem pomocniczym - architektura runtime pochodzi
 // z zatwierdzonego `tentaflow-core/src/vision/generated/*.rs`.
 
 use std::path::{Path, PathBuf};
@@ -69,7 +69,7 @@ fn run(input: &Path, output: &Path) -> Result<(), String> {
     eprintln!("[onnx2bpk] konwersja {} -> {}", input.display(), output.display());
     let t0 = std::time::Instant::now();
 
-    // ModelGen wewnętrznie panikuje przy niepoprawnym ONNX — łapiemy panikę,
+    // ModelGen wewnętrznie panikuje przy niepoprawnym ONNX - łapiemy panikę,
     // aby zwrócić czytelny błąd zamiast surowego stack-trace.
     let input_owned = input_str.to_string();
     let work_owned = work_dir_str.to_string();

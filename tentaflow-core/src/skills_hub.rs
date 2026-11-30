@@ -1,9 +1,9 @@
-// ===== File: skills_hub.rs — Skills Hub runtime fetch/import + injection scan (Harness §3.2) =====
+// ===== File: skills_hub.rs - Skills Hub runtime fetch/import + injection scan (Harness §3.2) =====
 //
 // Imports a skill on the fly from a public source (a GitHub repo path via the
 // Contents API, or a direct HTTPS URL to a SKILL.md), lands it in quarantine and
 // runs a static injection-pattern scan over the content. Every network fetch
-// goes through the existing public-URL SSRF guard (web_research::reader) — no new
+// goes through the existing public-URL SSRF guard (web_research::reader) - no new
 // HTTP client. Skills are instruction-only: a bundle that ships a `scripts/`
 // path is rejected outright (decision §0). Provenance (repo+path or URL) is
 // recorded in `skills.source_ref` and an `audit_log` entry by the handler.
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::web_research::reader;
 
 /// Body cap for hub fetches (per SKILL.md / per Contents API page). Skills are
-/// instruction markdown — well under the page reader's 8 MiB ceiling.
+/// instruction markdown - well under the page reader's 8 MiB ceiling.
 const HUB_BODY_CAP_BYTES: u64 = 2 * 1024 * 1024;
 const GITHUB_API_HOST: &str = "https://api.github.com";
 
@@ -159,7 +159,7 @@ pub struct ScanFinding {
 /// The verdict the operator sees before approving a quarantined hub skill.
 /// `clean` is false when any finding was raised; the UI surfaces the findings so
 /// an admin can decide. The scan never blocks import (the skill is quarantined
-/// regardless) — it informs the human-in-the-loop approval.
+/// regardless) - it informs the human-in-the-loop approval.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScanVerdict {
     pub clean: bool,
@@ -167,7 +167,7 @@ pub struct ScanVerdict {
 }
 
 impl ScanVerdict {
-    /// True when at least one finding is of `critical` severity — the UI flags
+    /// True when at least one finding is of `critical` severity - the UI flags
     /// these in red and an admin should think twice before approving.
     pub fn has_critical(&self) -> bool {
         self.findings.iter().any(|f| f.severity == "critical")
@@ -177,7 +177,7 @@ impl ScanVerdict {
 // ---------------------------------------------------------------------------
 // Injection / threat patterns (ported from Hermes `skills_guard.THREAT_PATTERNS`,
 // trimmed to what applies to instruction-only markdown). Skills carry no
-// executable scripts — `scripts/` bundles are rejected before the scan — so the
+// executable scripts - `scripts/` bundles are rejected before the scan - so the
 // relevant surface is prompt injection, link/markdown-based exfiltration and
 // hidden text. Each entry is (regex, id, severity, category, description).
 // ---------------------------------------------------------------------------
@@ -331,7 +331,7 @@ fn compiled_patterns() -> &'static [(Regex, &'static RawPattern)] {
 
 /// Scans one file's text for injection patterns and invisible/bidi control
 /// characters. Findings are de-duplicated per (pattern, line). The scan is
-/// advisory — it produces a verdict, it never mutates or rejects.
+/// advisory - it produces a verdict, it never mutates or rejects.
 pub fn scan_text(file: &str, text: &str) -> Vec<ScanFinding> {
     let mut findings = Vec::new();
     for (line_idx, line) in text.lines().enumerate() {
@@ -382,7 +382,7 @@ fn snippet(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Fetch (blocking — callers run this inside spawn_blocking).
+// Fetch (blocking - callers run this inside spawn_blocking).
 // ---------------------------------------------------------------------------
 
 /// Fetches a skill from its source, rejecting any bundle that carries a
@@ -469,7 +469,7 @@ fn fetch_github(
         .any(|e| e.name.eq_ignore_ascii_case("scripts"))
     {
         return Err(anyhow!(
-            "skill bundle contains a scripts/ path — skills are instruction-only and cannot ship executable scripts"
+            "skill bundle contains a scripts/ path - skills are instruction-only and cannot ship executable scripts"
         ));
     }
 
@@ -522,7 +522,7 @@ fn collect_github_dir(
     for entry in entries {
         if entry.name.eq_ignore_ascii_case("scripts") {
             return Err(anyhow!(
-                "skill bundle contains a scripts/ path — skills are instruction-only"
+                "skill bundle contains a scripts/ path - skills are instruction-only"
             ));
         }
         if entry.kind == "file" {
@@ -586,7 +586,7 @@ fn encode_path(path: &str) -> String {
 pub struct SearchResult {
     pub name: String,
     pub description: String,
-    /// `owner/repo/path` — feed straight back into `SkillsHubImportRequest`.
+    /// `owner/repo/path` - feed straight back into `SkillsHubImportRequest`.
     pub source: String,
     pub tags: Vec<String>,
 }
@@ -667,7 +667,7 @@ fn search_github_tap(
                 },
                 Err(_) => continue,
             },
-            // No SKILL.md in this directory — not a skill, skip it.
+            // No SKILL.md in this directory - not a skill, skip it.
             Err(_) => continue,
         };
         let name = md_name.unwrap_or_else(|| dir.name.clone());
@@ -690,7 +690,7 @@ fn search_github_tap(
 }
 
 // ---------------------------------------------------------------------------
-// Default taps (configurable list in settings — handler reads/overrides).
+// Default taps (configurable list in settings - handler reads/overrides).
 // ---------------------------------------------------------------------------
 
 /// Built-in GitHub taps offered when the operator has not configured their own.

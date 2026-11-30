@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/lag_history.rs — persisted per-minute lag / DLQ-depth history
+// File: bus/lag_history.rs - persisted per-minute lag / DLQ-depth history
 //       (SUM/tentabus/PLAN-UI-20260923.md B1b, owner decision 23.09: stored in
 //       the database for 24 h, one sample per minute, survives a restart).
 // =============================================================================
@@ -8,7 +8,7 @@
 // `bus_groups`: what a node measured for an instance is node-local state, like
 // the group rows it is keyed by, so it never enters the Sync Ledger and is
 // removed together with the instance. One row per (org, group, topic) and one
-// per (org, source topic with a DLQ) per sample — aggregated over partitions,
+// per (org, source topic with a DLQ) per sample - aggregated over partitions,
 // which bounds a series at `RETENTION_MS / SAMPLE_INTERVAL` = 1 440 rows.
 //
 // The trend the UI shows ("rośnie od 25 min", "tempo czytania") is derived
@@ -33,7 +33,7 @@ pub const RETENTION_MS: i64 = 24 * 60 * 60 * 1000;
 /// the lag during the gap.
 pub const MAX_SAMPLE_GAP_MS: i64 = 3 * 60 * 1000;
 
-/// Upper bound on the rows one trend computation reads — a full day of one
+/// Upper bound on the rows one trend computation reads - a full day of one
 /// series.
 const TREND_WINDOW_ROWS: i64 = RETENTION_MS / 60_000;
 
@@ -264,7 +264,7 @@ pub fn dlq_series(
     Ok(out)
 }
 
-/// Trend state of one (group, topic) rebuilt from its persisted samples —
+/// Trend state of one (group, topic) rebuilt from its persisted samples -
 /// read once per series when the sampler starts; every later sample is
 /// folded in with `TrendState::push`, without re-reading the table. `None`
 /// for a series with no samples.
@@ -297,7 +297,7 @@ pub fn group_trend_state(
 }
 
 /// Everything the trend needs from a series, kept incrementally: the two
-/// newest samples (for the rate) and the `anchor` — the sample the current
+/// newest samples (for the rate) and the `anchor` - the sample the current
 /// growth started from.
 ///
 /// `rising_since_ms`: the newest samples form a run in which the lag never
@@ -479,7 +479,7 @@ mod tests {
     }
 
     /// Pushing samples one at a time lands on the same trend as folding the
-    /// whole prefix — the sampler relies on it instead of re-reading rows.
+    /// whole prefix - the sampler relies on it instead of re-reading rows.
     #[test]
     fn incremental_state_matches_every_prefix() {
         let series = points(&[

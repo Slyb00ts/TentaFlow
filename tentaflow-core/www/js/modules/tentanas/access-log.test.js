@@ -2,7 +2,7 @@
 // File: modules/tentanas/access-log.test.js
 // Description: The "Dziennik dostępu" card of the Tasks tab (n15, plan-02
 // §5.10) against a fake screen: the four filters narrowing the request the
-// node gets, the state lines that name what is audited and — crucially — what
+// node gets, the state lines that name what is audited and - crucially - what
 // is NOT (the SMB Direct path of an audited share, an NFS export whose events
 // live in the host's audit log), the card hiding itself when nothing audits,
 // and the forwarding dialog of §5.9 sending both targets. Runs under
@@ -206,7 +206,7 @@ test('the forwarding dialog sends both targets and reports what the node refused
     tentaNasAccessLogRequest: answer(),
     tentaNasAlertForwardSetRequest: (p) => {
       sent = p;
-      if (p.syslogTarget === 'siem.local') throw new Error("'siem.local' is not a syslog target — expected host:port");
+      if (p.syslogTarget === 'siem.local') throw new Error("'siem.local' is not a syslog target - expected host:port");
       return answer({ forward: { enabled: true, syslogTarget: p.syslogTarget, webhookUrl: p.webhookUrl, includeAccess: p.includeAccess, pending: 3, lastSentAt: null, lastError: '' } });
     },
   });
@@ -319,7 +319,7 @@ test('the retired node-wide target is shown masked, cannot be edited and can be 
   }
 });
 
-test('a failed send reads as the node words it: not accepted, or the HTTP status — never a socket error', async () => {
+test('a failed send reads as the node words it: not accepted, or the HTTP status - never a socket error', async () => {
   const { forwardErrorText } = await import('./access-log.js');
   assert.equal(forwardErrorText('forward:http_status:404'), 'cel nie przyjął alertu (HTTP 404)');
   assert.equal(forwardErrorText('forward:not_accepted'), 'cel nie przyjął alertu');
@@ -350,7 +350,7 @@ test('a viewer sees the log but not the forwarding button', async () => {
 // and recreates lines whose text did not change: a selection the admin made
 // inside "Audytowane udostępnienia SMB: …" is dropped on the next tick. The
 // truncation line is part of the same block, so the guard has to cover it too
-// — it used to arrive through a second `innerHTML +=`.
+// - it used to arrive through a second `innerHTML +=`.
 test('an unchanged poll leaves the access-log state lines alone', async () => {
   const screen = fakeScreen({ tentaNasAccessLogRequest: answer({ total: 5 }) });
   const body = mount();
@@ -390,7 +390,7 @@ test('a changed access-log state line is still repainted', async () => {
 });
 
 // Critic R3 (round 3): a webhook stored before the https rule is shown as
-// needing a change — and the rest of the target still saves.
+// needing a change - and the rest of the target still saves.
 test('an old http webhook is shown as needing a change and does not block saving', async () => {
   const { screen, dialog, sent } = await openForwarding({ enabled: true, webhookUrl: 'http://old.example.com/…', webhookNeedsMigration: true });
   try {

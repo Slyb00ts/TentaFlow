@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-table-renderer.test.js
-// Opis: Testy Table (0x0211) — chunk 3.3d-6.
+// Opis: Testy Table (0x0211) - chunk 3.3d-6.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -60,14 +60,14 @@ function setup() {
   document.body.innerHTML = '';
 }
 
-/// Mounts a rendered Table wrapper and returns its tf-table shadow root —
+/// Mounts a rendered Table wrapper and returns its tf-table shadow root -
 /// tf-table builds thead/tbody only after connectedCallback.
 function mount(el) {
   document.body.appendChild(el);
   return el.querySelector('tf-table').shadowRoot;
 }
 
-/// Toggles the per-row checkbox tf-table draws in multi mode — a plain row
+/// Toggles the per-row checkbox tf-table draws in multi mode - a plain row
 /// click is an "open" action there and never changes the selection.
 function toggleRow(sr, index, checked) {
   const box = sr.querySelectorAll('tbody tr')[index].querySelector('.tf-table__row-select');
@@ -233,8 +233,8 @@ test('Table selectable=single row click emits selection_change', () => {
   assert(tr.classList.contains('selected'));
 });
 
-// Iteration-5 MAJOR 2: in single mode the highlight is ONE row — picking b
-// after a leaves a unticked — and a page change never shows rows c/d as
+// Iteration-5 MAJOR 2: in single mode the highlight is ONE row - picking b
+// after a leaves a unticked - and a page change never shows rows c/d as
 // selected because a/b sat in those slots before.
 test('Table selectable=single highlights one row and a page change carries no stale highlight', () => {
   setup();
@@ -296,7 +296,7 @@ test('Table selectable=multi merges clicked row into bound selection', () => {
 // MAJOR B (critic 2026-09-22): `transformRows` used to build fresh `{...row}`
 // objects on every rebuild and never set `_selected`, so tf-table's
 // row-sync (which reads `row._selected` as the one source of truth) found no
-// own key on any row and left the DOM tick exactly where it was — on the
+// own key on any row and left the DOM tick exactly where it was - on the
 // SLOT, not the row. Fixed by deriving `_selected` from the `selected_ids`
 // bind in `transformRows` itself, so it now travels with the row.
 
@@ -319,7 +319,7 @@ test('Table MAJOR B: a row selected on page 1 does not leave a tick on an unsele
     pagination: [[0, 2], [1, PATH('page')], [2, false]],
   })));
   const sr = mount(el);
-  // Page 1 shows a, b — select a.
+  // Page 1 shows a, b - select a.
   toggleRow(sr, 0, true);
   // Host writes the selection back, as an addon does on selection_change.
   store.applyPatch({
@@ -331,15 +331,15 @@ test('Table MAJOR B: a row selected on page 1 does not leave a tick on an unsele
     'sanity: a is ticked on page 1',
   );
 
-  // Host advances to page 2 — c, d, neither ever selected.
+  // Host advances to page 2 - c, d, neither ever selected.
   store.applyPatch({
     base_revision: 1, new_revision: 2,
     ops: [{ path: PATH('page'), op: { kind: 'set', value: 2 } }],
   });
   const boxes = sr.querySelectorAll('tbody tr .tf-table__row-select');
   assertEq(boxes.length, 2);
-  assert(!boxes[0].hasAttribute('checked'), 'c must not be ticked — it was never selected');
-  assert(!boxes[1].hasAttribute('checked'), 'd must not be ticked — it was never selected');
+  assert(!boxes[0].hasAttribute('checked'), 'c must not be ticked - it was never selected');
+  assert(!boxes[1].hasAttribute('checked'), 'd must not be ticked - it was never selected');
 });
 
 test('Table MAJOR B: a client-side sort keeps the tick on the selected DATA row, not the DOM slot', () => {
@@ -360,7 +360,7 @@ test('Table MAJOR B: a client-side sort keeps the tick on the selected DATA row,
     selectedIdsBind: { kind: 'bound', path: PATH('sel') },
   })));
   const sr = mount(el);
-  // Row 'a' ("B") sits at slot 0 — select it.
+  // Row 'a' ("B") sits at slot 0 - select it.
   toggleRow(sr, 0, true);
   store.applyPatch({
     base_revision: 0, new_revision: 1,
@@ -372,7 +372,7 @@ test('Table MAJOR B: a client-side sort keeps the tick on the selected DATA row,
   );
 
   // Client-side sort (tf-table's own comparator, no store change): 'A' (row
-  // b) now sorts before 'B' (row a) — rows are recycled by index, so slot 0
+  // b) now sorts before 'B' (row a) - rows are recycled by index, so slot 0
   // now belongs to a different logical row.
   sr.querySelector('th.sortable').click();
   const rows = sr.querySelectorAll('tbody tr');
@@ -480,7 +480,7 @@ test('Table sort_change emits TableColumn id when id != field_path[0]', () => {
     state_revision: 0, truncated: false,
   });
   const engine = makeEngine(store);
-  // Both columns share field_path[0] === 'user' — keys must stay unique.
+  // Both columns share field_path[0] === 'user' - keys must stay unique.
   const cName = col({ id: 'user_name', header: 'Name', sortable: true });
   cName[2] = [2, PATH('user', 'name')];
   const cRole = col({ id: 'user_role', header: 'Role' });
@@ -644,7 +644,7 @@ test('Table column id shadowing row_key_field keeps original key in events', () 
     state_revision: 0, truncated: false,
   });
   const engine = makeEngine(store);
-  // Column id equals row_key_field but reads a DIFFERENT field — the
+  // Column id equals row_key_field but reads a DIFFERENT field - the
   // flattened cell value must not clobber the row identifier.
   const el = engine.render(comp(TABLE_TAG, tableFields({
     columns: [col({ id: 'id', field: 'display_id' })],
@@ -981,7 +981,7 @@ test('Table row_action klik niesie row_id i klucz wiersza do backend params', ()
   // więc listener pozycji nie może zatrzymać propagacji.
   let reachedMenu = 0;
   menuEl.addEventListener('tf-menu-select', () => { reachedMenu += 1; });
-  // Symulacja wyboru pozycji menu — emituje tf-menu-select jak tf-menu-item.
+  // Symulacja wyboru pozycji menu - emituje tf-menu-select jak tf-menu-item.
   const item = menuEl.querySelector('tf-menu-item');
   item.dispatchEvent(new (globalThis.CustomEvent)('tf-menu-select', {
     bubbles: true, detail: { action: 'act-edit' },
@@ -990,7 +990,7 @@ test('Table row_action klik niesie row_id i klucz wiersza do backend params', ()
   assertEq(captured[0].action_id, 'edit_camera');
   // Statyczne params zachowane + wzbogacone o klucz wiersza.
   assertEq(captured[0].params, { mode: 'inline', row_id: 'cam-42', camera_id: 'cam-42' });
-  // Event musi dotrzeć do <tf-menu>, żeby menu się zamknęło — dokładnie raz.
+  // Event musi dotrzeć do <tf-menu>, żeby menu się zamknęło - dokładnie raz.
   assertEq(reachedMenu, 1, 'tf-menu-select musi bubblować do tf-menu (brak stopPropagation)');
 });
 
@@ -1208,7 +1208,7 @@ test('Table expansion follows the row across a sort, not the visible index', () 
     .getAttribute('data-row-id'), 'r1');
 
   // Sort ascending: r2 ("A") becomes the first data row, r1 ("B") second. The
-  // expansion must still belong to r1, now rendered after the second data row —
+  // expansion must still belong to r1, now rendered after the second data row -
   // index-keyed state would instead jump the panel to r2 at index 0.
   sr.querySelector('th.sortable').click();
   const rows = Array.from(sr.querySelectorAll('tbody tr'));
@@ -1239,7 +1239,7 @@ test('Table expansion is dropped when its row leaves the visible set', () => {
   sr.querySelectorAll('.tf-table__expand-toggle')[1].click();
   assertEq(sr.querySelector('.tf-table__expansion-row .tf-table__expanded-region')
     .getAttribute('data-row-id'), 'r2');
-  // Remove r2 from the data set — its expansion must disappear.
+  // Remove r2 from the data set - its expansion must disappear.
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('rows'), op: { kind: 'set', value: [{ id: 'r1', name: 'A' }] } }],
@@ -1339,7 +1339,7 @@ test('Table select-all check selects all visible row ids; uncheck clears', () =>
   assertEq(got, { selected_ids: [], mode: 'multi', select_all: false });
 });
 
-test('Table select-all respects pagination — only visible page ids', () => {
+test('Table select-all respects pagination - only visible page ids', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -1375,7 +1375,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

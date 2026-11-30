@@ -1,4 +1,4 @@
-// ===== File: Ui/A11y.cs — Accessibility + Visibility metadata (spec protocol/ui/a11y.rs) =====
+// ===== File: Ui/A11y.cs - Accessibility + Visibility metadata (spec protocol/ui/a11y.rs) =====
 // Integer-keyed CBOR maps attached to the Component envelope; Option fields
 // are omitted when null, `HiddenForAssistive` is always present.
 

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/flow_install_compile.rs — F1c P5 chunk A install + registry e2e
+// File: tests/flow_install_compile.rs - F1c P5 chunk A install + registry e2e
 // =============================================================================
 //
 // Builds a temporary addon directory with a minimal manifest.toml + one

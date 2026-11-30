@@ -43,7 +43,7 @@ fn scene() -> Vec<[f64; 3]> {
     pts
 }
 
-/// Translation + a small yaw — well-conditioned motion (pure translation over a
+/// Translation + a small yaw - well-conditioned motion (pure translation over a
 /// gridded floor is weakly observable; rotation breaks that degeneracy).
 fn pose_tz(tx: f64, theta: f64) -> Pose {
     let (s, c) = (theta / 2.0).sin_cos();

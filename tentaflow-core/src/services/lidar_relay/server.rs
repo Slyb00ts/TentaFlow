@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/lidar_relay/server.rs — owner side (A) of the LiDAR relay
+// File: services/lidar_relay/server.rs - owner side (A) of the LiDAR relay
 // =============================================================================
 //
 // Runs on the node that physically owns the robot. Decodes the observer's
@@ -40,7 +40,7 @@ fn robot_owned_by_node(
 
 /// Owner-side relay handler. `payload_bytes` is the CBOR
 /// `LidarStreamSubscribePayload` from the observer; `tx` is the BOUNDED bi-stream
-/// sink (each item is one CBOR `LidarStreamFrame` body — `iroh_manager` adds the
+/// sink (each item is one CBOR `LidarStreamFrame` body - `iroh_manager` adds the
 /// `[u32 len]` prefix and writes it). `local_node_id` is this node's mesh id, used
 /// by the org-scope gate.
 ///
@@ -65,7 +65,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
             target: "lidar::relay",
             robot_id = %req.robot_id,
             org_id = %req.org_id,
-            "owner: refused relay — robot not advertised by this node in this org"
+            "owner: refused relay - robot not advertised by this node in this org"
         );
         return;
     }
@@ -82,7 +82,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
         }
     };
 
-    // 1) Seed frame first (if any) — the observer caches it as its dynamic init.
+    // 1) Seed frame first (if any) - the observer caches it as its dynamic init.
     // This MUST be delivered, so we `send().await` (awaitable bounded send) rather
     // than dropping it on a transiently full channel.
     if let Some(init) = handle.init_segment.clone() {
@@ -91,7 +91,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
         }
     }
 
-    // 2) Live frames — drain the broadcast receiver. The `handle` lives on the
+    // 2) Live frames - drain the broadcast receiver. The `handle` lives on the
     // stack so its Drop (on any return below) releases the owner-side refcount.
     let mut receiver = handle.receiver;
     loop {
@@ -114,7 +114,7 @@ pub async fn handle(payload_bytes: Vec<u8>, tx: mpsc::Sender<Vec<u8>>, local_nod
                 }
             },
             // Lagged: this relay fell behind. Close so the observer resubscribes
-            // from a fresh seed frame (latest-wins — never a torn backlog).
+            // from a fresh seed frame (latest-wins - never a torn backlog).
             Err(RecvError::Lagged(_)) => return,
             // Source unregistered (robot slot gone) → close.
             Err(RecvError::Closed) => return,
@@ -134,7 +134,7 @@ async fn send_frame(tx: &mpsc::Sender<Vec<u8>>, data: Vec<u8>) -> Result<(), ()>
 fn try_send_frame(tx: &mpsc::Sender<Vec<u8>>, data: Vec<u8>) -> Result<(), TrySendError<Vec<u8>>> {
     let bytes = match encode_frame(data) {
         Ok(b) => b,
-        // A frame that fails to encode is a permanent error — treat it like a
+        // A frame that fails to encode is a permanent error - treat it like a
         // closed sink so the handler tears down.
         Err(()) => return Err(TrySendError::Closed(Vec::new())),
     };
@@ -176,7 +176,7 @@ mod tests {
 
     /// The owner gate proceeds only when THIS node advertises the robot in the
     /// requested org; a wrong org or wrong owning node is refused (defence in
-    /// depth — the observer gates first, the owner re-checks).
+    /// depth - the observer gates first, the owner re-checks).
     #[test]
     fn gate_owned_in_org_proceeds_others_refused() {
         let robots = vec![

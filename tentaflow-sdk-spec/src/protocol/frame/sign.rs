@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/sign.rs — Ed25519 signature scope (UFP/2 §6.3)
+// File: protocol/frame/sign.rs - Ed25519 signature scope (UFP/2 §6.3)
 // Purpose: compute and verify the Ed25519 signature that covers every
 // immutable field of an Envelope. The hop-mutable `forwarded_via` (field 16)
 // is excluded; `auth.signature` (inside field 13) is replaced by a 64-byte
@@ -120,7 +120,7 @@ pub fn sign_envelope(envelope: &mut Envelope, signing_key: &SigningKey) -> Resul
 /// **IMPORTANT: this function verifies the signature against `auth.subject_id`
 /// but does NOT bind `auth.subject_id` to `source.id`.** Per UFP/2 §11.3, a
 /// well-formed signed envelope MUST satisfy `source.id == auth.subject_id`
-/// when `auth.kind ∈ {NodeIdentity, UserIdentity}` — otherwise an attacker
+/// when `auth.kind ∈ {NodeIdentity, UserIdentity}` - otherwise an attacker
 /// with their own valid Ed25519 keypair could sign an envelope whose `source`
 /// field names a different node. That source/subject binding check lives in
 /// the 4c1g structural validator (`auth_invariants` module) which MUST run
@@ -376,7 +376,7 @@ mod tests {
     fn verify_rejects_missing_signature() {
         let key = fresh_key();
         let env = sample_signed_envelope(&key);
-        // flags say IS_SIGNED but signature absent — receiver MUST reject
+        // flags say IS_SIGNED but signature absent - receiver MUST reject
         let r = verify_envelope(&env);
         assert!(r.is_err());
         assert_eq!(r.unwrap_err().code, FrameErrorCode::InvalidSignature);

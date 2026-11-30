@@ -73,7 +73,7 @@ async function loginAsAdmin(page, { username = 'admin', password = 'admin', port
   await page.locator('#login-submit').click();
 
   // After successful login the router replaces the login card with the main
-  // shell — but on a node that still owes the initial rotation it is the
+  // shell - but on a node that still owes the initial rotation it is the
   // rotation card that appears. Race the two and walk the rotation, otherwise
   // a spec that has just created its node waits out the full timeout here.
   try {
@@ -100,7 +100,7 @@ async function loginAsAdmin(page, { username = 'admin', password = 'admin', port
   // The server refuses a new password equal to the current one
   // (`auth_password_change`), so the rotation needs a different value; the
   // screen then signs in with it and lands on the shell. The card is a fresh
-  // mount, so the current password must be typed again — the field filled
+  // mount, so the current password must be typed again - the field filled
   // before the rotation was a different, detached element.
   const next = rotateTo ?? `${current}-rotated`;
   await page.locator('#login-password input').first().fill(current);

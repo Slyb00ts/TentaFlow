@@ -1,4 +1,4 @@
-// ===== File: attention.rs — launchery uwagi: prefill, decode, KV, RoPE =====
+// ===== File: attention.rs - launchery uwagi: prefill, decode, KV, RoPE =====
 use super::*;
 
 /// Warps per block in attn_decode (must not exceed MAX_WARPS in attention.mojo).
@@ -251,7 +251,7 @@ impl Kernels {
             max_pages,
         )?;
         let caps = self.device.caps();
-        // Wariant `_warp32` zaklada fale 32 watkow — to jest jego caly wymog.
+        // Wariant `_warp32` zaklada fale 32 watkow - to jest jego caly wymog.
         // RDNA tez ma fale 32, wiec pytanie o producenta wysylalo Radeony do
         // wariantu pisanego pod fale 64 i dawalo zle wyniki.
         let warp32 = caps.warp_size == 32;
@@ -512,7 +512,7 @@ impl Kernels {
             }
         }
         // RDNA4: flash attention na jednostce macierzowej. Kafel 16x16 liczy
-        // Q·Kᵀ i P·V przez WMMA zamiast iloczynów skalarnych na linię —
+        // Q·Kᵀ i P·V przez WMMA zamiast iloczynów skalarnych na linię -
         // zmierzone na R9700 (32 głowice Q, 8 KV, head_dim 128):
         //   T=512  738 us -> 327 us (2,25x)
         //   T=1024 2703 us -> 899 us (3,00x)
@@ -522,7 +522,7 @@ impl Kernels {
         // niż f16, więc te przypadki idą dalej starą ścieżką.
         //
         // `head_dim` NALEŻY DO MODELU, więc kernel ma je jako parametr
-        // kompilacji, a nie jako stałą — wybór idzie po `head_dim` z deskryptora
+        // kompilacji, a nie jako stałą - wybór idzie po `head_dim` z deskryptora
         // i po obecności artefaktu tej instancji. Dołożenie kolejnego kształtu
         // to alias w `prefill_wmma.mojo` plus wpis w katalogu; nic tutaj nie
         // trzeba zmieniać i żaden inny model na tym nie ucierpi.
@@ -617,7 +617,7 @@ impl Kernels {
         stream: &Stream,
     ) -> Result<()> {
         // RDNA4 liczy ten sam kafel na jednostce macierzowej. Kontrakt wywołania
-        // jest identyczny — różni się tylko rozkład pracy: 64 zapytania na blok
+        // jest identyczny - różni się tylko rozkład pracy: 64 zapytania na blok
         // czterema falami zamiast 16 zapytań ośmioma. Bez artefaktu zostaje
         // ścieżka skalarna, więc pozostałe karty nic nie tracą.
         let (k, per_block, threads) = match self.artifacts.get("attn_prefill_wmma_pos_hd256") {
@@ -722,7 +722,7 @@ impl Kernels {
     /// n_q_heads); one block of 4 warps owns 64 query rows of one head. `mojo`
     /// selects the portable Mojo kernel (`attn_prefill_fa_mma`,
     /// kernels/mojo/src/prefill.mojo) over the CUDA cubin
-    /// (kernels/cuda/fattn_prefill.cu) — byte-identical tiling contract.
+    /// (kernels/cuda/fattn_prefill.cu) - byte-identical tiling contract.
     #[allow(clippy::too_many_arguments)]
     fn attn_prefill_fa(
         &self,
@@ -843,7 +843,7 @@ impl Kernels {
             // Wariant rozdzielny czyta cache KV RAZ NA GŁOWICĘ Q, więc przy GQA
             // przemiata go tyle razy, ile głowic ma grupa. Wariant dzielony ma tę
             // samą matematykę i ten sam układ partiali, tylko siatkę po głowicach
-            // KV — zmierzone na 32k kontekstu: 22 ms na token w samym dekodzie
+            // KV - zmierzone na 32k kontekstu: 22 ms na token w samym dekodzie
             // uwagi, czyli ~95 GB/s przy 551 GB/s osiągalnych.
             let group = (n_q_heads / n_kv_heads.max(1)).min(n_q_heads);
             let shared = (head_dim == 256 && n_q_heads.is_multiple_of(n_kv_heads.max(1)))
@@ -985,8 +985,8 @@ impl Kernels {
         stream: &Stream,
     ) -> Result<bool> {
         let caps = self.device.caps();
-        // Kernel jest przenośny — `warp.sum`, bariery i LDS, zero intrinsiców
-        // producenta — więc jedynym realnym wymogiem jest fala 32 i pojemność
+        // Kernel jest przenośny - `warp.sum`, bariery i LDS, zero intrinsiców
+        // producenta - więc jedynym realnym wymogiem jest fala 32 i pojemność
         // LDS. Bramka na vendora zostawiała RDNA4 na kaflu PREFILLOWYM, który
         // zrównolegla po TOKENACH: przy T=4 to 24 grupy robocze na 64 CU, każda
         // szeregowo przez cały kontekst. Zmierzone na R9700, kontekst 4672:
@@ -1176,7 +1176,7 @@ impl Kernels {
         stream: &Stream,
     ) -> Result<()> {
         // Blok liczy CZTERY głowice Q z jednego odczytu K/V, więc stosunek GQA
-        // musi być wielokrotnością czwórki — przy 8:1 dwie grupy dzielą jeden
+        // musi być wielokrotnością czwórki - przy 8:1 dwie grupy dzielą jeden
         // strumień i czytają go dwa razy zamiast ośmiu.
         let heads_per_kv = if n_kv_heads == 0 {
             0

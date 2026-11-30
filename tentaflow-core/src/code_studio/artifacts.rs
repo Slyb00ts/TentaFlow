@@ -1,7 +1,7 @@
-// ===== File: code_studio/artifacts.rs — content-addressed store of a workspace =====
+// ===== File: code_studio/artifacts.rs - content-addressed store of a workspace =====
 //
-// Everything bulky a session produces — the canonical input of an operation,
-// a patch hunk, a truncated command output — is stored once under the SHA-256
+// Everything bulky a session produces - the canonical input of an operation,
+// a patch hunk, a truncated command output - is stored once under the SHA-256
 // of its bytes (§13.2) and referenced by digest from the timeline and the
 // operation journal. Two runs that write the same file content therefore cost
 // one blob, and a reference can be verified rather than trusted.
@@ -44,7 +44,7 @@ pub struct GcReport {
 }
 
 /// Stores `bytes` and returns their digest. Storing the same content twice is
-/// one blob and one row — the second call only refreshes `last_used_at`.
+/// one blob and one row - the second call only refreshes `last_used_at`.
 pub fn put(pool: &DbPool, workspace_id: &str, bytes: &[u8], kind: &str) -> Result<ArtifactRef> {
     let sha256 = digest(bytes);
     let path = paths::artifact_path(workspace_id, &sha256)?;
@@ -118,7 +118,7 @@ pub fn release(pool: &DbPool, sha256: &str) -> Result<()> {
     apply_refcount(&conn, sha256, -1)
 }
 
-/// `retain` inside a transaction the caller owns — the reference and the row
+/// `retain` inside a transaction the caller owns - the reference and the row
 /// that holds it must appear together.
 pub fn retain_in_tx(tx: &Transaction<'_>, sha256: &str) -> Result<()> {
     apply_refcount(tx, sha256, 1)
@@ -193,7 +193,7 @@ pub fn gc(pool: &DbPool, workspace_id: &str, older_than: chrono::Duration) -> Re
     Ok(report)
 }
 
-/// Lowercase hex SHA-256 of the bytes — the identity of a blob.
+/// Lowercase hex SHA-256 of the bytes - the identity of a blob.
 fn digest(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
@@ -233,7 +233,7 @@ mod tests {
     use crate::code_studio::workspace_db;
 
     /// The storage category is process-global, so the tests that redirect it
-    /// take this lock — the same convention as `session.rs`.
+    /// take this lock - the same convention as `session.rs`.
 
     struct Fixture {
         _data: tempfile::TempDir,
@@ -390,7 +390,7 @@ mod tests {
                 rusqlite::params![blob.sha256],
             )
             .unwrap();
-            // The refcount drifted below the truth — the referencing table is
+            // The refcount drifted below the truth - the referencing table is
             // what stops the deletion.
             conn.execute(
                 "UPDATE artifacts SET refcount = 0, last_used_at = datetime('now', '-99 days')",

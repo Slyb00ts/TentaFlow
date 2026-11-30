@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Edytor dokumentu + AI diff (D02)</title>
+<title>TentaFlow - Projekty · Edytor dokumentu + AI diff (D02)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* cardIn (nie ma go w shared) — dla menu ⋯ i paneli live */
+  /* cardIn (nie ma go w shared) - dla menu ⋯ i paneli live */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
 
   /* Edytowalny tytuł dokumentu */
@@ -77,7 +77,7 @@
   .ins-block .ins-tag { font-size: 9.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--success); font-weight: 800; }
   .del-mark { background: rgba(239,68,68,0.08); border-left: 3px solid var(--danger); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; padding: 6px 12px; margin-bottom: 10px; font-size: 12px; color: var(--text-3); text-decoration: line-through; opacity: .75; }
 
-  /* Diff-line — numeracja + kontekst (rozszerzenie ponad .add/.del z projekty.css) */
+  /* Diff-line - numeracja + kontekst (rozszerzenie ponad .add/.del z projekty.css) */
   .diff-line .ln { display: inline-block; width: 26px; color: var(--text-3); text-align: right; margin-right: 10px; opacity: .8; }
   .diff-line.ctx { color: var(--text-2); }
 
@@ -178,7 +178,7 @@
 </defs></svg>
 
 <!-- ============================================================= -->
-<!-- D02a — Edytor dokumentu (split-view markdown / podgląd)       -->
+<!-- D02a - Edytor dokumentu (split-view markdown / podgląd)       -->
 <!-- ============================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -230,7 +230,7 @@
           <div class="big-ico"><svg><use href="#i-doc"/></svg></div>
           <div class="d-meta">
             <div class="d-name">
-              <input class="title-edit" value="Instrukcja wdrożenia — Środowisko Staging" aria-label="Tytuł dokumentu">
+              <input class="title-edit" value="Instrukcja wdrożenia - Środowisko Staging" aria-label="Tytuł dokumentu">
               <span class="status-pill warn">w przeglądzie</span>
             </div>
             <div class="d-sub">Folder <b class="text-2">Instrukcje/</b> · wersja <b class="text-2">v4</b> · autor: Anna Kowalska · zapisano 3 min temu</div>
@@ -300,7 +300,7 @@
                 <button class="md-btn" title="Załącz plik"><svg class="icon"><use href="#i-paperclip"/></svg></button>
               </div>
             </div>
-            <textarea class="md-area" spellcheck="false" aria-label="Treść dokumentu (markdown)"># Instrukcja wdrożenia — Środowisko Staging
+            <textarea class="md-area" spellcheck="false" aria-label="Treść dokumentu (markdown)"># Instrukcja wdrożenia - Środowisko Staging
 
 Dokument opisuje krok po kroku uruchomienie **Portalu Klienta B2B**
 na środowisku `staging.portal-b2b.euvic.pl`.
@@ -328,7 +328,7 @@ git checkout release/1.8
 docker compose -f compose.staging.yml up -d
 ```
 
-Po starcie sprawdź `GET /health` — powinno zwrócić `200 OK`.
+Po starcie sprawdź `GET /health` - powinno zwrócić `200 OK`.
 </textarea>
           </div>
 
@@ -339,7 +339,7 @@ Po starcie sprawdź `GET /health` — powinno zwrócić `200 OK`.
               <span class="chip accent ml-auto" style="border-radius:12px;">renderowanie na żywo</span>
             </div>
             <div class="doc-preview-body">
-              <h1>Instrukcja wdrożenia — Środowisko Staging</h1>
+              <h1>Instrukcja wdrożenia - Środowisko Staging</h1>
               <p>Dokument opisuje krok po kroku uruchomienie <b>Portalu Klienta B2B</b> na środowisku <code>staging.portal-b2b.euvic.pl</code>.</p>
               <blockquote>Wymagane uprawnienia: rola <b>Menedżer</b> lub <b>Właściciel</b> projektu.</blockquote>
               <h2>1. Wymagania wstępne</h2>
@@ -360,7 +360,7 @@ Po starcie sprawdź `GET /health` — powinno zwrócić `200 OK`.
               <h2>3. Uruchomienie</h2>
               <pre><code>git checkout release/1.8
 docker compose -f compose.staging.yml up -d</code></pre>
-              <p>Po starcie sprawdź <code>GET /health</code> — powinno zwrócić <code>200 OK</code>.</p>
+              <p>Po starcie sprawdź <code>GET /health</code> - powinno zwrócić <code>200 OK</code>.</p>
             </div>
           </div>
         </div>
@@ -371,12 +371,12 @@ docker compose -f compose.staging.yml up -d</code></pre>
 </section>
 
 <!-- ============================================================= -->
-<!-- D02b — „Popraw z agentem": recenzja różnic (stara/nowa)      -->
+<!-- D02b - „Popraw z agentem": recenzja różnic (stara/nowa)      -->
 <!-- ============================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">D02b</span>
-    <h2>Popraw z agentem — recenzja zmian</h2>
+    <h2>Popraw z agentem - recenzja zmian</h2>
     <div class="desc">Agent „Dokumentalista" proponuje poprawki na podstawie Twojej instrukcji. Widzisz stare i nowe obok siebie, a każdą zmianę zatwierdzasz lub odrzucasz osobno. Nic nie trafia do dokumentu bez Twojej zgody.</div>
   </div>
   <div class="screen-frame">
@@ -424,7 +424,7 @@ docker compose -f compose.staging.yml up -d</code></pre>
         <div class="detail-header">
           <div class="big-ico"><svg><use href="#i-sparkles"/></svg></div>
           <div class="d-meta">
-            <div class="d-name">Instrukcja wdrożenia — Środowisko Staging <span class="status-pill info">tryb poprawek</span></div>
+            <div class="d-name">Instrukcja wdrożenia - Środowisko Staging <span class="status-pill info">tryb poprawek</span></div>
             <div class="d-sub">Propozycja agenta <b class="text-2">Dokumentalista</b> · model: qwen3-27b (alias projektu) · porównanie <b class="text-2">v4 → v5 (propozycja)</b></div>
             <div class="d-badges">
               <span class="chip success"><svg class="icon"><use href="#i-plus"/></svg>2 dodane bloki</span>
@@ -447,7 +447,7 @@ docker compose -f compose.staging.yml up -d</code></pre>
         <div class="section-card">
           <div class="section-card-head" style="margin-bottom:12px;">
             <div class="title"><svg class="icon"><use href="#i-message"/></svg>Instrukcja dla agenta</div>
-            <span class="hint">Opisz zwykłym językiem, co poprawić — agent zaproponuje zmiany</span>
+            <span class="hint">Opisz zwykłym językiem, co poprawić - agent zaproponuje zmiany</span>
           </div>
           <div class="field" style="margin-bottom:10px;">
             <textarea class="textarea" aria-label="Instrukcja dla agenta">Dodaj sekcję o wycofaniu zmian (rollback) i uzupełnij tabelę zmiennych środowiskowych o serwer SMTP używany do powiadomień.</textarea>
@@ -483,7 +483,7 @@ docker compose -f compose.staging.yml up -d</code></pre>
             </div>
             <div class="ar-iter">
               <div class="ar-badge done"><svg class="icon icon-sm"><use href="#i-check"/></svg></div>
-              <div><div class="ar-label">krytyk → llm(refine)</div><div class="ar-detail">spójność kroków wdrożenia i format tabeli — zgodne</div></div>
+              <div><div class="ar-label">krytyk → llm(refine)</div><div class="ar-detail">spójność kroków wdrożenia i format tabeli - zgodne</div></div>
             </div>
           </div>
         </div>
@@ -491,7 +491,7 @@ docker compose -f compose.staging.yml up -d</code></pre>
         <!-- Porównanie obok siebie: obecna vs propozycja -->
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-layers"/></svg>Porównanie wersji — obok siebie</div>
+            <div class="title"><svg class="icon"><use href="#i-layers"/></svg>Porównanie wersji - obok siebie</div>
             <span class="hint">Zielone bloki po prawej to treść dodana przez agenta</span>
           </div>
           <div class="doc-split">
@@ -514,7 +514,7 @@ docker compose -f compose.staging.yml up -d</code></pre>
                 <h2>3. Uruchomienie</h2>
                 <pre><code>git checkout release/1.8
 docker compose -f compose.staging.yml up -d</code></pre>
-                <p>Po starcie sprawdź <code>GET /health</code> — powinno zwrócić <code>200 OK</code>.</p>
+                <p>Po starcie sprawdź <code>GET /health</code> - powinno zwrócić <code>200 OK</code>.</p>
                 <div class="del-mark">(brak sekcji o wycofaniu zmian)</div>
               </div>
             </div>
@@ -532,13 +532,13 @@ docker compose -f compose.staging.yml up -d</code></pre>
                     <tr><td><code>BASE_URL</code></td><td>Adres publiczny portalu</td></tr>
                     <tr><td><code>DB_HOST</code></td><td>Host bazy PostgreSQL</td></tr>
                     <tr><td><code>PAYMENTS_KEY</code></td><td>Klucz bramki płatności</td></tr>
-                    <tr style="background:rgba(34,197,94,0.1)"><td><code>SMTP_HOST</code></td><td>Serwer poczty — powiadomienia e-mail</td></tr>
+                    <tr style="background:rgba(34,197,94,0.1)"><td><code>SMTP_HOST</code></td><td>Serwer poczty - powiadomienia e-mail</td></tr>
                   </tbody>
                 </table>
                 <h2>3. Uruchomienie</h2>
                 <pre><code>git checkout release/1.8
 docker compose -f compose.staging.yml up -d</code></pre>
-                <p>Po starcie sprawdź <code>GET /health</code> — powinno zwrócić <code>200 OK</code>.</p>
+                <p>Po starcie sprawdź <code>GET /health</code> - powinno zwrócić <code>200 OK</code>.</p>
                 <div class="ins-block">
                   <div class="ins-tag">+ dodane przez agenta</div>
                   <h2 style="margin-top:6px;">4. Wycofanie zmian (rollback)</h2>
@@ -574,11 +574,11 @@ docker compose -f compose.staging.yml up -d</code></pre>
             <div class="cc-diff">
               <div class="diff-line ctx"><span class="ln">21</span>| `DB_HOST`      | Host bazy PostgreSQL    |</div>
               <div class="diff-line ctx"><span class="ln">22</span>| `PAYMENTS_KEY` | Klucz bramki płatności  |</div>
-              <div class="diff-line add"><span class="ln">+</span>| `SMTP_HOST`    | Serwer poczty — powiadomienia e-mail |</div>
+              <div class="diff-line add"><span class="ln">+</span>| `SMTP_HOST`    | Serwer poczty - powiadomienia e-mail |</div>
             </div>
           </div>
 
-          <!-- Zmiana 2 (już zaakceptowana — przykład stanu applied) -->
+          <!-- Zmiana 2 (już zaakceptowana - przykład stanu applied) -->
           <div class="change-card applied">
             <div class="cc-head">
               <span class="chip success" style="border-radius:12px;"><svg class="icon"><use href="#i-check"/></svg>zastosowana</span>
@@ -591,7 +591,7 @@ docker compose -f compose.staging.yml up -d</code></pre>
               </div>
             </div>
             <div class="cc-diff">
-              <div class="diff-line ctx"><span class="ln">32</span>Po starcie sprawdź `GET /health` — powinno zwrócić `200 OK`.</div>
+              <div class="diff-line ctx"><span class="ln">32</span>Po starcie sprawdź `GET /health` - powinno zwrócić `200 OK`.</div>
               <div class="diff-line add"><span class="ln">+</span>## 4. Wycofanie zmian (rollback)</div>
               <div class="diff-line add"><span class="ln">+</span></div>
               <div class="diff-line add"><span class="ln">+</span>Jeśli `GET /health` zwraca błąd, wróć do poprzedniego wydania:</div>

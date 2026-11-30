@@ -1,4 +1,4 @@
-# ===== File: llm/patches/dspark/patch_nvfp4_stages.py — nvfp4_ds_mla stage A/B/C patches =====
+# ===== File: llm/patches/dspark/patch_nvfp4_stages.py - nvfp4_ds_mla stage A/B/C patches =====
 # Verbatim replacement payloads from the pinned recipe's
 # recipe/nvfp4/Dockerfile.stage-{a,b,c}, applied sequentially in one pass.
 # Stage A: plumb the "nvfp4_ds_mla" kv-cache dtype through config/torch utils.
@@ -16,7 +16,7 @@ from pathlib import Path
 def _vllm_root() -> Path:
     """Locate the installed vllm package. Asking the interpreter keeps this
     working across a container (/usr/local/.../dist-packages), the older image
-    layout (/opt/env/.../site-packages) and a native venv — a hardcoded path
+    layout (/opt/env/.../site-packages) and a native venv - a hardcoded path
     silently belongs to exactly one of them."""
     if len(sys.argv) > 1:
         p = Path(sys.argv[1])
@@ -24,7 +24,7 @@ def _vllm_root() -> Path:
     try:
         import vllm  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        raise SystemExit(f"nie znajduje pakietu vllm ({exc}) — podaj sciezke argumentem")
+        raise SystemExit(f"nie znajduje pakietu vllm ({exc}) - podaj sciezke argumentem")
     return Path(vllm.__file__).resolve().parent
 
 

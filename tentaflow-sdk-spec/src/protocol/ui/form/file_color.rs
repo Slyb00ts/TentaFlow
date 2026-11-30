@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/file_color.rs — FileInput/ColorPicker (catalog §5)
+// File: protocol/ui/form/file_color.rs - FileInput/ColorPicker (catalog §5)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -26,7 +26,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0318 — FileInput
+// 0x0318 - FileInput
 // -----------------------------------------------------------------------------
 
 /// File picker (catalog §5 0x0318).
@@ -115,7 +115,7 @@ impl FileInput {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0319 — ColorPicker
+// 0x0319 - ColorPicker
 // -----------------------------------------------------------------------------
 
 /// Color picker (catalog §5 0x0319).

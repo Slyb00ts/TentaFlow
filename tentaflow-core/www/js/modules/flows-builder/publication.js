@@ -1,4 +1,4 @@
-// ===== File: modules/flows-builder/publication.js — "Ustawienia przepływu": offer a flow as a /v1 model =====
+// ===== File: modules/flows-builder/publication.js - "Ustawienia przepływu": offer a flow as a /v1 model =====
 //
 // A flow with a publish name is a model of the /v1 API: callers name it in the `model` field. The server
 // trims the name, refuses one that another flow or an active alias already holds, and unpublishes on "".

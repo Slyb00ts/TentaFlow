@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: examples/ort_cuda_probe.rs
-// Opis: Harness walidacyjny FAZY 1 — sprawdza czy inferencja RF-DETR przez crate
+// Opis: Harness walidacyjny FAZY 1 - sprawdza czy inferencja RF-DETR przez crate
 //       `ort` (ONNX Runtime, load-dynamic) uruchamia sie na systemowej CUDA 13.3
 //       przez CUDAExecutionProvider i mierzy realny czas forwardu. Krok
 //       de-riskujacy przed przepisaniem detektora z Burn na ort.
@@ -32,7 +32,7 @@ const WARMUP: usize = 5;
 const ITERS: usize = 30;
 
 fn main() -> anyhow::Result<()> {
-    // Deterministyczny szum wejsciowy (xorshift) — bez zaleznosci od wersji rand.
+    // Deterministyczny szum wejsciowy (xorshift) - bez zaleznosci od wersji rand.
     let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
     let input: Array4<f32> = Array4::from_shape_fn((1, C, H, W), |_| {
         seed ^= seed << 13;
@@ -49,7 +49,7 @@ fn main() -> anyhow::Result<()> {
     if let Some(p) = std::env::var_os("ORT_DYLIB_PATH") {
         println!("ORT_DYLIB_PATH: {}", p.to_string_lossy());
     } else {
-        println!("ORT_DYLIB_PATH: (nie ustawione — ort sprobuje domyslnych sciezek)");
+        println!("ORT_DYLIB_PATH: (nie ustawione - ort sprobuje domyslnych sciezek)");
     }
 
     // Odpytanie ONNX Runtime o dostepne providery (pierwsze wywolanie laduje dylib).

@@ -2,9 +2,9 @@
 // File: modules/org-structure/import-panel.js
 // Description: The import window of the Lista tab (mockup F03): pick a CSV or
 //   XLSX file, choose the mode and the day, run it as a dry run and read the
-//   report — counts, an error card per problem with the decisions the server
+//   report - counts, an error card per problem with the decisions the server
 //   accepts (use the suggested login, leave the seat vacant, skip the row), the
-//   changed and added rows, and a preview of the tree the file leaves — then
+//   changed and added rows, and a preview of the tree the file leaves - then
 //   "Zapisz wszystko". A dry run and an apply are the SAME run on the server,
 //   so the report is what the apply will do; the button stays locked until the
 //   report has no error. Every decision and every change of file, mode or day
@@ -62,16 +62,16 @@ function changeText(change) {
   if (change.field === 'created') return known(`change_created_${entity}`, {}, 'change_unknown');
   if (change.field === 'ended') return known(`change_ended_${entity}`, {}, 'change_unknown');
   const name = known(`field_${change.field}`, {}, 'field_unknown');
-  return `${name}: ${change.before ?? '—'} → ${change.after ?? '—'}`;
+  return `${name}: ${change.before ?? '-'} → ${change.after ?? '-'}`;
 }
 
 function rowListItems(rows) {
   return rows.map((row) => ({
     _id: `r${row.row}`,
     row: row.row,
-    what: row.person || row.positionCode || row.unitCode || '—',
-    where: [row.unitCode, row.positionCode].filter(Boolean).join(' · ') || '—',
-    changes: (row.changes ?? []).map(changeText).join('; ') || '—',
+    what: row.person || row.positionCode || row.unitCode || '-',
+    where: [row.unitCode, row.positionCode].filter(Boolean).join(' · ') || '-',
+    changes: (row.changes ?? []).map(changeText).join('; ') || '-',
   }));
 }
 
@@ -86,7 +86,7 @@ function endedRows(report) {
 
 /**
  * Opens the import window. `day` is the organization's today (the default of "od kiedy"), `unitTypes` names the
- * types in the preview, `onApplied()` runs after an apply that saved — the caller reloads the structure.
+ * types in the preview, `onApplied()` runs after an apply that saved - the caller reloads the structure.
  * Returns the tf-window.
  */
 export function openImportPanel({ day, unitTypes = [], onApplied }) {
@@ -345,7 +345,7 @@ export function openImportPanel({ day, unitTypes = [], onApplied }) {
       chart = document.createElement('tf-org-tree');
       chart.classList.add('org-imp-tree');
       // Units, not people: a whole file's worth of cards does not fit a preview at a readable size, while a
-      // frame per unit does — the same call the chart makes for a large structure.
+      // frame per unit does - the same call the chart makes for a large structure.
       chart.mode = 'units';
       host.replaceChildren(chart);
       chart.labels = treeLabels();
@@ -459,7 +459,7 @@ export function openImportPanel({ day, unitTypes = [], onApplied }) {
     const items = endedItems(s.report);
     const shown = items.slice(0, ENDED_IN_CONFIRM).map((item) => {
       const kind = known(`ended_kind_${item.kind}`, {}, 'ended_kind_unknown');
-      const who = item.holders.length ? ` — ${item.holders.join(', ')}` : '';
+      const who = item.holders.length ? ` - ${item.holders.join(', ')}` : '';
       return `${kind} ${item.code ? `${item.name} (${item.code})` : item.name}${who}`;
     });
     if (items.length > shown.length) shown.push(it('end_confirm_more', { count: items.length - shown.length }));

@@ -3,7 +3,7 @@
 // Description: The three things <tf-mime-output> must never get wrong: which
 // representation of a bundle it picks, what survives the HTML allowlist, and
 // how the TentaQuant payloads (counts, state, probabilities, circuit,
-// traceback) turn into components — plus the collapse that keeps one long
+// traceback) turn into components - plus the collapse that keeps one long
 // output from eating the notebook. The mime STRINGS are checked here too: they
 // are a contract with the T1 executor, which writes the same bundle server
 // side, and a rename on one side alone renders blank instead of failing.
@@ -170,8 +170,8 @@ test('amplitudeRows reads the flat interleaved vector and drops the zeros', () =
   assert.equal(rows[0].phase, 0);
 });
 
-// `top` entries are AmplitudeGroup objects — `{index, amplitude: [re, im],
-// partners}` — because num-complex serialises a complex as a two-element tuple.
+// `top` entries are AmplitudeGroup objects - `{index, amplitude: [re, im],
+// partners}` - because num-complex serialises a complex as a two-element tuple.
 test('amplitudeRows also reads the sparse top-k of a keyframe, biggest first', () => {
   const rows = amplitudeRows({
     top: [

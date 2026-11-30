@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: lifecycle_signal.rs
 // Opis: Globalny broadcast-channel dla eventow cyklu zycia aplikacji
-//       (Resume/Pause). Uzywane glownie na iOS — po wybudzeniu apki z suspendu
+//       (Resume/Pause). Uzywane glownie na iOS - po wybudzeniu apki z suspendu
 //       poszczegolne podsystemy (unified_server, iroh mesh) musza sie
 //       odswiezyc: rebindowac TCP listener, force-reconnect peerow itd.
 //       Nadawca: tentaflow_on_resume/pause FFI (tentaflow-mobile/core).
@@ -26,7 +26,7 @@ static CHANNEL: OnceLock<broadcast::Sender<LifecycleEvent>> = OnceLock::new();
 
 fn channel() -> &'static broadcast::Sender<LifecycleEvent> {
     CHANNEL.get_or_init(|| {
-        // Pojemnosc 16 — eventy sa rzadkie (co sekundy/minuty), 16 wystarczy
+        // Pojemnosc 16 - eventy sa rzadkie (co sekundy/minuty), 16 wystarczy
         // zeby subscriber opozniony o jedna iteracje nie dostal Lagged.
         let (tx, _rx) = broadcast::channel(16);
         tx

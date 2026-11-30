@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tf-robot-view.js — live 3D robot (real articulated Go2 model).
+// File: tf-robot-view.js - live 3D robot (real articulated Go2 model).
 // Purpose: show the Go2 quadruped articulated from the live joint angles
 // published in telemetry (`joints[12]`, order FR/FL/RR/RL × hip/thigh/calf) +
 // base orientation (rpy). The mesh is the real Go2 URDF (assets/go2/go2.urdf)
@@ -30,7 +30,7 @@ const LEG_JOINTS = [
 ];
 const JOINT_KINDS = ['hip', 'thigh', 'calf'];
 
-// Procedural fallback geometry (metres) — approximate, enough to read posture.
+// Procedural fallback geometry (metres) - approximate, enough to read posture.
 const BODY_LEN = 0.38;
 const BODY_WID = 0.12;
 const BODY_HT = 0.10;
@@ -303,7 +303,7 @@ class TfRobotView extends HTMLElement {
     this._usingFallback = false;
   }
 
-  // Procedural box quadruped — identical posture semantics to the real model so
+  // Procedural box quadruped - identical posture semantics to the real model so
   // joint motion still reads correctly when the glTF assets are unavailable.
   _buildFallback() {
     const legMat = new THREE.MeshStandardMaterial({ color: 0x818cf8, metalness: 0.2, roughness: 0.5 });

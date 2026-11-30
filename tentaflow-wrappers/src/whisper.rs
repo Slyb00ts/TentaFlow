@@ -277,7 +277,7 @@ impl WhisperRuntime {
             });
         }
 
-        // Language whisper actually decoded with — explicit or auto-detected
+        // Language whisper actually decoded with - explicit or auto-detected
         // (whisper.cpp sets `state->lang_id` on both paths).
         let detected_language = {
             let lang_id = unsafe { sys::whisper_full_lang_id(self.ctx.ptr) };

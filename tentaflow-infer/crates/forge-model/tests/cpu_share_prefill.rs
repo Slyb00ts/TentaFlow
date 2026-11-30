@@ -1,10 +1,10 @@
-// ===== File: cpu_share_prefill.rs — what the CPU's share of prefill is worth =====
+// ===== File: cpu_share_prefill.rs - what the CPU's share of prefill is worth =====
 //
 // EKS-A7 established that CPU and GPU sum on this chip and wired the row split
 // into the variant registry. This measures what it is worth END TO END, per
 // prompt length, and confirms the negative control: decode must not gain.
 //
-// The measurement is INTERLEAVED — off, on, off, on within one process — because
+// The measurement is INTERLEAVED - off, on, off, on within one process - because
 // the machine drifts. Two separate runs would compare two temperatures and
 // attribute the difference to the split. Interleaving also means an unrelated
 // load on the machine degrades both arms rather than only the one that ran
@@ -12,7 +12,7 @@
 
 #![cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
 
-// Wspólna wyrocznia — tu używamy tylko miary zgodności logitów, reszta
+// Wspólna wyrocznia - tu używamy tylko miary zgodności logitów, reszta
 // (fikstura mlx) jest dla innych testów.
 #[cfg(feature = "ane")]
 #[allow(dead_code)]
@@ -34,7 +34,7 @@ const CHECKPOINT: &str = concat!(
 const PROMPTS: [usize; 4] = [128, 256, 512, 1024];
 
 /// Decode steps for the negative control. Short, because the claim is a
-/// direction (no gain), not a precise figure — `how_fast_decode_runs` owns that.
+/// direction (no gain), not a precise figure - `how_fast_decode_runs` owns that.
 const DECODE_STEPS: usize = 24;
 
 fn checkpoint() -> Option<std::path::PathBuf> {
@@ -126,7 +126,7 @@ fn what_the_cpu_share_is_worth_in_prefill() {
 
 /// The negative control. Decode is bandwidth-bound on shared memory, so adding
 /// compute cannot help and was measured to cost 14% when forced. The split must
-/// therefore never engage here — this asserts the direction, so that a future
+/// therefore never engage here - this asserts the direction, so that a future
 /// change to the registry cannot quietly let decode into the split.
 #[test]
 #[ignore]
@@ -167,7 +167,7 @@ fn the_cpu_share_does_not_reach_decode() {
     let drift = (shared_rate / alone_rate - 1.0).abs();
     assert!(
         drift < 0.10,
-        "dekodowanie zmieniło się o {:.1}% po włączeniu podziału — \
+        "dekodowanie zmieniło się o {:.1}% po włączeniu podziału - \
          forma dekodowania nie powinna się do niego kwalifikować",
         drift * 100.0
     );
@@ -176,7 +176,7 @@ fn the_cpu_share_does_not_reach_decode() {
 // ---- Trzecie ramię: Neural Engine (cecha `ane`) ----------------------------
 //
 // Katalog modeli CoreML podaje `FORGE_ANE_DIR` (wynik tools/ane-export). Bez
-// niego testy z tej sekcji liczą tylko dwa ramiona i mówią o tym — brak
+// niego testy z tej sekcji liczą tylko dwa ramiona i mówią o tym - brak
 // katalogu nie jest błędem, jest brakiem pomiaru.
 
 #[cfg(feature = "ane")]
@@ -234,7 +234,7 @@ fn attach_ane(model: &mut Dense<MetalExec>, dir: &std::path::Path) -> forge_kern
     report
 }
 
-/// Wolne i wired strony z `vm_stat` — stan maszyny, nie procesu. Ramię ANE
+/// Wolne i wired strony z `vm_stat` - stan maszyny, nie procesu. Ramię ANE
 /// to pamięć wired (wagi + bufory programu), więc to jedyna miara, która
 /// mówi, ile ANE naprawdę kosztuje.
 #[cfg(feature = "ane")]
@@ -361,7 +361,7 @@ fn what_the_three_units_are_worth_in_prefill() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(3);
 
-    // `FORGE_BENCH_PROMPTS=512,1024` zawęża długości — do profilowania
+    // `FORGE_BENCH_PROMPTS=512,1024` zawęża długości - do profilowania
     // jednego przypadku bez płacenia za pozostałe.
     let prompts: Vec<usize> = std::env::var("FORGE_BENCH_PROMPTS")
         .ok()
@@ -369,7 +369,7 @@ fn what_the_three_units_are_worth_in_prefill() {
         .unwrap_or_else(|| vec![256, 512, 1024]);
 
     // Liczniki ramienia ANE po jednym ramieniu: ile predict, ile czasu w
-    // nich i ile czekania — to mówi, czy ANE jest wolne, czy tylko późne.
+    // nich i ile czekania - to mówi, czy ANE jest wolne, czy tylko późne.
     let ane_report =
         |model: &mut Dense<MetalExec>, what: &str, want: usize, secs: f64, faults: (i64, i64)| {
             let st = model.exec_mut().ane_stats();
@@ -440,7 +440,7 @@ fn what_the_three_units_are_worth_in_prefill() {
         let alone = alone.min(alone_again);
         let rate = |s: Option<f64>| match s {
             Some(s) => format!("{:.1} tok/s", want as f64 / s),
-            None => "—".to_string(),
+            None => "-".to_string(),
         };
         eprintln!(
             "| {want} | {} | {} | {} | {} |",
@@ -452,7 +452,7 @@ fn what_the_three_units_are_worth_in_prefill() {
     }
 }
 
-/// Bramka K3: logity z trzema ramionami wobec samego GPU — ten sam argmax i
+/// Bramka K3: logity z trzema ramionami wobec samego GPU - ten sam argmax i
 /// błąd poniżej 0,4% rozpiętości. Prompt 512, bo to środek zakresu kształtów
 /// ANE i pierwszy, przy którym k/v też wchodzą w podział.
 #[cfg(feature = "ane")]
@@ -549,7 +549,7 @@ fn the_ane_share_does_not_reach_decode() {
     let drift = (shared_rate / alone_rate - 1.0).abs();
     assert!(
         drift < 0.10,
-        "dekodowanie zmieniło się o {:.1}% po włączeniu ogona ANE — \
+        "dekodowanie zmieniło się o {:.1}% po włączeniu ogona ANE - \
          forma dekodowania nie powinna się do niego kwalifikować",
         drift * 100.0
     );

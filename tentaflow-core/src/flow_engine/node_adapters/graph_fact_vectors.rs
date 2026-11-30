@@ -1,6 +1,6 @@
 // =============================================================================
 // File: flow_engine/node_adapters/graph_fact_vectors.rs
-// Purpose: GraphFactVectorsNodeAdapter (NODE_TYPE="graph_fact_vectors") — keeps
+// Purpose: GraphFactVectorsNodeAdapter (NODE_TYPE="graph_fact_vectors") - keeps
 //          one vector per fact in use, so a question can find the facts it is
 //          about by meaning instead of by the names it happens to spell out.
 //          Every fact of the collection that has no vector yet is written as
@@ -9,8 +9,8 @@
 //
 //          The block runs last in the graph branch of an ingest (after
 //          `graph_extract` and `graph_conflicts`) and shares their gates. A
-//          vector whose fact is gone is not removed here — the store cannot be
-//          listed — but by the reader that finds it (`rag_graph_facts`).
+//          vector whose fact is gone is not removed here - the store cannot be
+//          listed - but by the reader that finds it (`rag_graph_facts`).
 // =============================================================================
 
 use anyhow::{anyhow, Result};

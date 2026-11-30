@@ -206,7 +206,7 @@ public struct PaddleOCRVLConfig: Codable, Sendable {
             visionConfig = PaddleOCRVLVisionConfig()
         }
 
-        // Pola LLM sa na TOP-LEVEL config.json (brak `text_config`) — dekodujemy
+        // Pola LLM sa na TOP-LEVEL config.json (brak `text_config`) - dekodujemy
         // PaddleOCRVLTextConfig z calego configu.
         let textConfig: PaddleOCRVLTextConfig
         if let textDict = raw["text_config"] as? [String: Any] {

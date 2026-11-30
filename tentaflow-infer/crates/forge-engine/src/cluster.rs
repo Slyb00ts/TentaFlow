@@ -1,12 +1,12 @@
-// ===== File: cluster.rs — kontekst wykonawczy na wielu kartach =====
+// ===== File: cluster.rs - kontekst wykonawczy na wielu kartach =====
 //
 // Fundament, którego wymaga KAŻDA technika podziału: tensor parallel, pipeline,
 // sekwencyjny prefill i expert parallel. Trzyma otwarte karty, ich strumienie i
 // zdarzenia oraz otwarty dostęp P2P, a wołającemu daje dwie operacje, na których
 // stoi cała reszta:
 //
-//   `exchange` — kopia aktywacji między kartami,
-//   `wait_for` — druga karta czeka na wynik pierwszej BEZ powrotu do hosta.
+//   `exchange` - kopia aktywacji między kartami,
+//   `wait_for` - druga karta czeka na wynik pierwszej BEZ powrotu do hosta.
 //
 // Dlaczego to jest osobny moduł, a nie kod w silniku: podział pracy planuje
 // `topology`, wykonuje go silnik, a `cluster` odpowiada wyłącznie za to, żeby
@@ -25,7 +25,7 @@ pub struct ClusterDevice {
     /// Zdarzenie zapisywane na `stream`, na które czekają pozostałe karty.
     pub done: Event,
     /// Artefakty kerneli tej KONKRETNEJ karty. Przy kartach różnych
-    /// architektur każda dostaje swój zestaw — to był główny powód, dla którego
+    /// architektur każda dostaje swój zestaw - to był główny powód, dla którego
     /// katalog jest zakresowany architekturą.
     pub kernels: forge_kernels::Kernels,
 }
@@ -49,7 +49,7 @@ pub struct ReduceRank<'a> {
     /// Bez niego redukcja symetryczna ma wyścig: ranga, która skończyła
     /// dodawanie, rusza do następnej warstwy i NADPISUJE swoją sumę cząstkową,
     /// podczas gdy druga wciąż ją czyta. Objawia się to rozjazdem jednego
-    /// przebiegu na kilka — czyli wyglądem różnicy zaokrąglenia, nie błędu.
+    /// przebiegu na kilka - czyli wyglądem różnicy zaokrąglenia, nie błędu.
     pub read_done: &'a Event,
     /// Suma cząstkowa tej rangi w f32; `None`, gdy nie liczyła tego fragmentu.
     pub part: Option<&'a forge_hal::DevBuffer>,
@@ -57,7 +57,7 @@ pub struct ReduceRank<'a> {
 
 /// Jeden punkt redukcji: sumy cząstkowe rang zebrane na jednej karcie.
 ///
-/// Opisuje JEDEN punkt redukcji, a nie stan klastra — dzięki temu ten sam
+/// Opisuje JEDEN punkt redukcji, a nie stan klastra - dzięki temu ten sam
 /// prymityw obsługuje dekodowanie (`elems = hidden`) i batch
 /// (`elems = tokens * hidden`), bo `T` jest parametrem, a nie osobną ścieżką.
 pub struct Reduction<'a> {
@@ -101,7 +101,7 @@ pub struct Cluster {
 
 impl Cluster {
     /// Otwiera pierwsze `count` widocznych kart i próbuje otworzyć P2P między
-    /// każdą parą. Brak P2P NIE jest błędem — jest informacją dla planera,
+    /// każdą parą. Brak P2P NIE jest błędem - jest informacją dla planera,
     /// dlatego trafia do `peer_access`, a nie do `Err`.
     pub fn open(count: usize, pools: PoolSizes) -> Result<Self> {
         if count == 0 {
@@ -146,7 +146,7 @@ impl Cluster {
     ///
     /// Tak wchodzi się w klaster z wnętrza silnika. Otwarcie karty modelu po raz
     /// drugi dałoby drugi komplet pul pamięci i drugi zestaw artefaktów kerneli
-    /// na tej samej karcie — a bufory silnika i tak muszą być tymi samymi
+    /// na tej samej karcie - a bufory silnika i tak muszą być tymi samymi
     /// buforami, na których liczy klaster.
     pub fn attach(
         primary: Arc<dyn Device>,
@@ -216,7 +216,7 @@ impl Cluster {
     }
 
     /// Kopiuje `bytes` bajtów z bufora karty `from` do bufora karty `to`.
-    /// Kopia jest zlecana na strumieniu ŹRÓDŁA — to ta karta wie, kiedy dane są
+    /// Kopia jest zlecana na strumieniu ŹRÓDŁA - to ta karta wie, kiedy dane są
     /// gotowe.
     #[allow(clippy::too_many_arguments)]
     pub fn exchange(
@@ -251,7 +251,7 @@ impl Cluster {
     ///
     /// Istnieje dlatego, że karta, na której stoi model, pracuje strumieniem
     /// silnika, a nie własnym strumieniem klastra. Zlecenie kopii na tym samym
-    /// strumieniu, co reszta kroku, oszczędza parę zdarzeń w obie strony —
+    /// strumieniu, co reszta kroku, oszczędza parę zdarzeń w obie strony -
     /// zmierzone 15 us za parę, przy 110 us liczenia całego bloku FFN.
     #[allow(clippy::too_many_arguments)]
     pub fn exchange_on(
@@ -278,7 +278,7 @@ impl Cluster {
     }
 
     /// Sprawia, że karta `waiter` czeka na zakończenie bieżącej pracy karty
-    /// `signaller` — bez synchronizacji hosta. To jest ta operacja, która
+    /// `signaller` - bez synchronizacji hosta. To jest ta operacja, która
     /// decyduje o opłacalności tensor parallel.
     pub fn wait_for(&self, waiter: usize, signaller: usize) -> Result<()> {
         if waiter == signaller {
@@ -309,14 +309,14 @@ impl Cluster {
     /// Zbiera sumy cząstkowe rang na jednej karcie i domyka je jednym wynikiem.
     ///
     /// To jest operacja, którą macierz WIERSZOWO równoległa kończy KAŻDĄ ścieżkę
-    /// przez warstwę — `attn_output`, `ssm_out` i `ffn_down`. Kontrakt liczbowy:
+    /// przez warstwę - `attn_output`, `ssm_out` i `ffn_down`. Kontrakt liczbowy:
     /// każda ranga akumuluje swój fragment w f32, suma idzie w f32 i DOPIERO
     /// wynik jest zawężany do f16, czyli z jednym zaokrągleniem, tak jak na
     /// jednej karcie.
     ///
     /// Ostatnia ranga domyka redukcję TYM SAMYM uruchomieniem, którym zawęża do
     /// f16. Osobne dodawanie i osobne zawężenie kosztowały dwa uruchomienia na
-    /// warstwę, czyli 130 na token — więcej niż cała wymiana aktywacji między
+    /// warstwę, czyli 130 na token - więcej niż cała wymiana aktywacji między
     /// kartami, która na tym stanowisku trwa 5,5 us.
     pub fn reduce_partials(&self, sum: PartialSum<'_>) -> Result<()> {
         let ranks: Vec<ReduceRank<'_>> = self
@@ -351,7 +351,7 @@ impl Cluster {
     }
 
     /// Mierzy możliwości każdej karty tym samym testem. Format wag musi być
-    /// tym, którym model faktycznie pojedzie — stosunek mocy kart zależy od
+    /// tym, którym model faktycznie pojedzie - stosunek mocy kart zależy od
     /// niego i potrafi się odwrócić.
     pub fn calibrate(
         &self,
@@ -372,7 +372,7 @@ impl Cluster {
     ///
     /// Kolejne podziały (FFN, projekcje DeltaNet, głowa logitów) planują
     /// pojemność z tego samego profilu. Bez odświeżenia każdy z nich uważałby
-    /// całą pulę za wolną, a karta modelu — mająca i tak najmniej luzu —
+    /// całą pulę za wolną, a karta modelu - mająca i tak najmniej luzu -
     /// obiecywałaby to samo miejsce trzy razy.
     pub fn refresh_free(&self, caps: &mut [crate::multi_gpu::DeviceCapability]) {
         for (index, entry) in self.devices.iter().enumerate() {
@@ -385,7 +385,7 @@ impl Cluster {
         }
     }
 
-    /// Czeka na wszystkie karty. Wyłącznie do granic kroku i do testów — w
+    /// Czeka na wszystkie karty. Wyłącznie do granic kroku i do testów - w
     /// pętli warstw używa się `wait_for`.
     pub fn synchronize(&self) -> Result<()> {
         for entry in &self.devices {
@@ -397,7 +397,7 @@ impl Cluster {
 
 /// Otwiera dostęp P2P między każdą parą kart i mówi, czy KAŻDA para się widzi.
 ///
-/// Brak P2P NIE jest błędem — jest informacją dla planera, bo bez niego wymiana
+/// Brak P2P NIE jest błędem - jest informacją dla planera, bo bez niego wymiana
 /// idzie przez hosta i technika oparta na łączu przestaje się opłacać.
 pub fn enable_peer_mesh(devices: &[Arc<dyn Device>]) -> bool {
     let mut peer_access = true;
@@ -417,7 +417,7 @@ pub fn enable_peer_mesh(devices: &[Arc<dyn Device>]) -> bool {
                     to = peer,
                     to_name = devices[to].caps().name,
                     %error,
-                    "karty nie widzą swojej pamięci — wymiana pójdzie wolniejszą drogą"
+                    "karty nie widzą swojej pamięci - wymiana pójdzie wolniejszą drogą"
                 );
                 peer_access = false;
             }
@@ -429,13 +429,13 @@ pub fn enable_peer_mesh(devices: &[Arc<dyn Device>]) -> bool {
 /// Zbiera sumy cząstkowe rang na jednej karcie i domyka je jednym wynikiem.
 ///
 /// To jest operacja, którą macierz WIERSZOWO równoległa kończy KAŻDĄ ścieżkę
-/// przez warstwę — `attn_output`, `ssm_out` i `ffn_down`. Kontrakt liczbowy:
+/// przez warstwę - `attn_output`, `ssm_out` i `ffn_down`. Kontrakt liczbowy:
 /// każda ranga akumuluje swój fragment w f32, suma idzie w f32 i DOPIERO wynik
 /// jest zawężany do f16, czyli z jednym zaokrągleniem, tak jak na jednej karcie.
 ///
 /// Ostatnia ranga domyka redukcję TYM SAMYM uruchomieniem, którym zawęża do f16.
 /// Osobne dodawanie i osobne zawężenie kosztowały dwa uruchomienia na warstwę,
-/// czyli 130 na token — więcej niż cała wymiana aktywacji między kartami, która
+/// czyli 130 na token - więcej niż cała wymiana aktywacji między kartami, która
 /// na tym stanowisku trwa 5,5 us.
 pub fn reduce_partials(sum: Reduction<'_>) -> Result<()> {
     let rank = |index: usize| -> Result<&ReduceRank<'_>> {
@@ -462,7 +462,7 @@ pub fn reduce_partials(sum: Reduction<'_>) -> Result<()> {
             .and_then(|r| r.part)
             .ok_or_else(|| ForgeError::Scheduler(format!("brak sumy cząstkowej rangi {index}")))
     };
-    // Kopia idzie strumieniem ŹRÓDŁA — to ta ranga wie, kiedy jej suma jest
+    // Kopia idzie strumieniem ŹRÓDŁA - to ta ranga wie, kiedy jej suma jest
     // gotowa; karta zbierająca dowiaduje się o tym ze zdarzenia.
     let bring = |index: usize, destination: &forge_hal::DevBuffer| -> Result<()> {
         let source = rank(index)?;
@@ -522,13 +522,13 @@ pub fn reduce_partials(sum: Reduction<'_>) -> Result<()> {
 ///
 /// Wariant zbierający (`reduce_partials`) zwozi cząstki na jedną kartę, dodaje i
 /// rozgłasza wynik. To są trzy uruchomienia i dwie zależności między kartami na
-/// KAŻDY punkt redukcji, czyli przy 64 warstwach i dwóch punktach — setki
+/// KAŻDY punkt redukcji, czyli przy 64 warstwach i dwóch punktach - setki
 /// uruchomień na token. A podatek od liczby uruchomień jest wspólny dla obu rang
 /// i NIE maleje od dołożenia karty, więc to on decyduje, czy podział coś daje.
 ///
 /// Tutaj nie ma ani kopii, ani rozgłoszenia: dostęp P2P sprawia, że kernel rangi
 /// `r` może zdereferencjonować bufor rangi `s`, więc każda ranga liczy pełną
-/// sumę u siebie. Rangi przestają czekać na siebie po kolei — obie ruszają, gdy
+/// sumę u siebie. Rangi przestają czekać na siebie po kolei - obie ruszają, gdy
 /// tylko cudza cząstka jest gotowa.
 ///
 /// Kontrakt liczbowy zostaje ten sam: dodawanie idzie w f32, a zawężenie do f16
@@ -536,7 +536,7 @@ pub fn reduce_partials(sum: Reduction<'_>) -> Result<()> {
 ///
 /// The reduction is ONE launch per rank and per point, whatever the rank count:
 /// the kernel takes a pointer table (`sources`), so the work does not grow
-/// with the world size. The previous shape did grow — three or more ranks ran
+/// with the world size. The previous shape did grow - three or more ranks ran
 /// N-1 dependent additions into a private accumulator and then a separate cast,
 /// which on four cards put 12.7 us of launch-and-wait in front of every 20 KiB
 /// read and made TP4 slower than TP2.
@@ -555,7 +555,7 @@ pub fn all_reduce_f16(
         )));
     }
     // Najpierw KAŻDA ranga ogłasza, że jej cząstka jest zapisana. Dopiero potem
-    // ktokolwiek czeka — inaczej ranga zerowa czekałaby na zdarzenie, którego
+    // ktokolwiek czeka - inaczej ranga zerowa czekałaby na zdarzenie, którego
     // druga jeszcze nie zapisała, i redukcja by się zserializowała.
     for rank in ranks {
         rank.device.record_event(rank.done, rank.stream)?;

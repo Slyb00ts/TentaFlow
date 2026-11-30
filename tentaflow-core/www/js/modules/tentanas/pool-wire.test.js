@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;
@@ -185,7 +185,7 @@ test('the layout plan\'s warning codes arrive through the real decoder and are w
 });
 
 // Owner decision (wave 7): the pool detail offers "Odłącz stary dysk" only on a
-// leaf the node marked `detachable` — a `#[serde(default)]` field an older
+// leaf the node marked `detachable` - a `#[serde(default)]` field an older
 // decoder would drop, and the button with it.
 test('a leaf the node marks detachable keeps the mark through the real decoder', { skip }, async () => {
   const pool = { ...POOL, vdevs: [{ ...POOL.vdevs[0], disks: POOL.vdevs[0].disks.map((d, i) => ({ ...d, detachable: i === 0 })) }] };

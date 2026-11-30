@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/ml-studio-mac-mlx-deploy.spec.js
-// Description: LIVE e2e — deploy an MLX model on the Mac mini (Node C) and chat
+// Description: LIVE e2e - deploy an MLX model on the Mac mini (Node C) and chat
 //              with it, ENTIRELY over the binary protocol (no REST /v1). The
 //              merged safetensors model was built on Node B and transferred to C
 //              (~/mlx-models/ft-b9323d8b). A model record on C points node_id→C
@@ -76,7 +76,7 @@ async function shot(page, file) {
       if (!flags.canChat) {
         if (!flags.canDeploy) throw new Error(`model nie pokazuje Wdróż (canDeploy=${flags.canDeploy})`);
         await page.getByText('Wdróż', { exact: true }).first().click();
-        // Deploy ładuje MLX (988 MB safetensors) — poczekaj aż pojawi się „Zapytaj".
+        // Deploy ładuje MLX (988 MB safetensors) - poczekaj aż pojawi się „Zapytaj".
         await page.waitForFunction((prefix) => {
           const t = document.querySelector('#ml-studio-models-table tf-table');
           const r = (t?.rows || []).find((x) => String(x._modelId || '').startsWith(prefix));
@@ -84,7 +84,7 @@ async function shot(page, file) {
         }, MODEL_PREFIX, { timeout: 180000 });
       }
       await shot(page, '02-deployed.png');
-      step('2. Deploy MLX na Macu (binary „Wdróż" → service_manifest_deploy)', true, 'model wdrożony — akcja „Zapytaj" dostępna');
+      step('2. Deploy MLX na Macu (binary „Wdróż" → service_manifest_deploy)', true, 'model wdrożony - akcja „Zapytaj" dostępna');
     } catch (e) {
       await shot(page, '02-FAIL.png');
       step('2. Deploy MLX na Macu', false, `Błąd: ${e.message}`);
@@ -131,7 +131,7 @@ async function shot(page, file) {
     console.log('\n=== KONSOLA ==='); console.log(`JS errors: ${consoleErrors.length}`);
     consoleErrors.slice(0, 15).forEach((e) => console.log('  JS> ' + e));
     console.log('\n=== PODSUMOWANIE ===');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK: ${allPass ? 'PASS' : 'FAIL'}`);
     await browser.close();

@@ -67,7 +67,7 @@ function normalizeUse(u) {
 
 // Provides is a reverse view: this addon's OWN aliases. The addon-detail
 // context carries no such list, so we derive it from modelAliasListRequest
-// filtered by owner — the same ownership heuristic the Bindings tab uses
+// filtered by owner - the same ownership heuristic the Bindings tab uses
 // until ModelAliasEntry exposes owner_addon_id. Addons can only own aliases
 // (not models), so there is no models-provided section.
 async function loadProvides() {
@@ -169,7 +169,7 @@ function useToRow(r, kind) {
       status: r.required ? 'err' : 'info',
       label: I18n.t(r.required ? 'addon_access.required' : 'addon_access.optional'),
     },
-    reason: r.reason || '—',
+    reason: r.reason || '-',
     visibility: visibilityChip(r.ownerVisibility),
     grant: grantChip(r.grantStatus),
   };
@@ -249,7 +249,7 @@ async function decide(kind, target, decision) {
 }
 
 // Applies server-returned transitions ({addonId, before, after}) to the local
-// model. The server is authoritative on the final state — reconcile against it
+// model. The server is authoritative on the final state - reconcile against it
 // rather than trusting the optimistic guess.
 function applyTransitions(transitions) {
   for (const t of transitions) {

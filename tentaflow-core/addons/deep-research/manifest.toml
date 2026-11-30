@@ -21,14 +21,14 @@ risk = "critical"
 
 [[permission]]
 id = "llm"
-display_name = "Model jezykowy"
-description = "Streszcza kazda przeczytana strone osobnym wywolaniem modelu, zeby surowa tresc nie trafiala do kontekstu agenta."
+display_name = "Model językowy"
+description = "Streszcza każdą przeczytaną stronę osobnym wywołaniem modelu, żeby surowa treść nie trafiała do kontekstu agenta."
 risk = "medium"
 
 [[permission]]
 id = "flow_blocks"
 display_name = "Research flow blocks"
-description = "Udostepnia wyszukiwanie i czytanie stron jako bloki flow buildera."
+description = "Udostępnia wyszukiwanie i czytanie stron jako bloki flow buildera."
 risk = "medium"
 
 [visibility]
@@ -49,7 +49,7 @@ auto_start = false
 id = "search_web"
 read_only = true
 display_name = "Szukaj w internecie"
-description = "Wyszukuje publiczne strony przez skonfigurowany provider search i zwraca liste wynikow."
+description = "Wyszukuje publiczne strony przez skonfigurowany provider search i zwraca listę wyników."
 keywords = ["search", "web", "internet", "research"]
 
 [[tool.parameter]]
@@ -61,19 +61,19 @@ required = true
 [[tool.parameter]]
 name = "limit"
 param_type = "number"
-description = "Maksymalna liczba wynikow, 1-10."
+description = "Maksymalna liczba wyników, 1-10."
 required = false
 
 [[tool.parameter]]
 name = "provider"
 param_type = "object"
-description = "Opcjonalny wybor providera. ZOSTAW PUSTE, zeby Core sam wybral lokalny SearXNG, zdalny SearXNG przez mesh albo publiczny DuckDuckGo. Gdy podajesz jawnie, uzyj obiektu z polem kind: {\"kind\":\"duckduckgo\"} albo {\"kind\":\"searxng\",\"base_url\":\"http://host:port\"}. Sam napis \"duckduckgo\" lub \"searxng\" tez zadziala."
+description = "Opcjonalny wybór providera. ZOSTAW PUSTE, żeby Core sam wybrał lokalny SearXNG, zdalny SearXNG przez mesh albo publiczny DuckDuckGo. Gdy podajesz jawnie, użyj obiektu z polem kind: {\"kind\":\"duckduckgo\"} albo {\"kind\":\"searxng\",\"base_url\":\"http://host:port\"}. Sam napis \"duckduckgo\" lub \"searxng\" też zadziała."
 required = false
 
 [[tool]]
 id = "fetch_url"
 read_only = true
-display_name = "Pobierz strone"
+display_name = "Pobierz stronę"
 description = "Pobiera publiczny URL HTTP/HTTPS i ekstrahuje czytelny tekst."
 keywords = ["fetch", "read", "url", "page"]
 
@@ -86,14 +86,14 @@ required = true
 [[tool.parameter]]
 name = "max_chars"
 param_type = "number"
-description = "Maksymalna dlugosc tekstu w odpowiedzi."
+description = "Maksymalna długość tekstu w odpowiedzi."
 required = false
 
 [[tool]]
 id = "read_search_results"
 read_only = true
 display_name = "Czytaj wyniki wyszukiwania"
-description = "Wyszukuje publiczne strony i czyta tresc wybranych wynikow bez syntezy LLM."
+description = "Wyszukuje publiczne strony i czyta treść wybranych wyników bez syntezy LLM."
 keywords = ["deep", "research", "sources", "read", "content"]
 
 [[tool.parameter]]
@@ -111,14 +111,14 @@ required = false
 [[tool.parameter]]
 name = "provider"
 param_type = "object"
-description = "Opcjonalny wybor providera. ZOSTAW PUSTE, zeby Core sam wybral lokalny SearXNG, zdalny SearXNG przez mesh albo publiczny DuckDuckGo. Gdy podajesz jawnie, uzyj obiektu z polem kind: {\"kind\":\"duckduckgo\"} albo {\"kind\":\"searxng\",\"base_url\":\"http://host:port\"}. Sam napis \"duckduckgo\" lub \"searxng\" tez zadziala."
+description = "Opcjonalny wybór providera. ZOSTAW PUSTE, żeby Core sam wybrał lokalny SearXNG, zdalny SearXNG przez mesh albo publiczny DuckDuckGo. Gdy podajesz jawnie, użyj obiektu z polem kind: {\"kind\":\"duckduckgo\"} albo {\"kind\":\"searxng\",\"base_url\":\"http://host:port\"}. Sam napis \"duckduckgo\" lub \"searxng\" też zadziała."
 required = false
 
 [[tool]]
 id = "research_query"
 read_only = true
 display_name = "Zbadaj zapytanie"
-description = "Wyszukuje jedno zapytanie, czyta najlepsze wyniki i zwraca ustalenia z KAZDEJ strony osobno, juz streszczone pod zadane pytanie. Uzyj tego zamiast czytania stron samodzielnie: surowa tresc nie wchodzi do rozmowy. Mozesz wywolac to narzedzie kilka razy w jednej turze, po jednym zapytaniu na wywolanie — beda wykonane rownolegle."
+description = "Wyszukuje jedno zapytanie, czyta najlepsze wyniki i zwraca ustalenia z KAŻDEJ strony osobno, już streszczone pod zadane pytanie. Użyj tego zamiast czytania stron samodzielnie: surowa treść nie wchodzi do rozmowy. Możesz wywołać to narzędzie kilka razy w jednej turze, po jednym zapytaniu na wywołanie - będą wykonane równolegle."
 
 [[tool.parameter]]
 name = "query"
@@ -129,17 +129,17 @@ required = true
 [[tool.parameter]]
 name = "question"
 param_type = "string"
-description = "Pytanie, pod ktore streszczana jest kazda strona. Domyslnie samo zapytanie."
+description = "Pytanie, pod które streszczana jest każda strona. Domyślnie samo zapytanie."
 required = false
 
 [[tool.parameter]]
 name = "read_limit"
 param_type = "number"
-description = "Ile stron przeczytac i strescic (domyslnie 3). Kazda strona to jedno wywolanie modelu."
+description = "Ile stron przeczytać i streścić (domyślnie 3). Każda strona to jedno wywołanie modelu."
 required = false
 
 [[tool.parameter]]
 name = "search_limit"
 param_type = "number"
-description = "Ile wynikow wyszukiwania rozwazyc jako kandydatow (domyslnie 10)."
+description = "Ile wyników wyszukiwania rozważyć jako kandydatów (domyślnie 10)."
 required = false

@@ -16,7 +16,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;
@@ -139,10 +139,10 @@ test('a folder\'s measured size, its age and the reason for a missing one surviv
     const cell = (name) => host.querySelector(`.nas-folders .fr[data-folder="${name}"] [data-f="folder-used"]`);
     assert.equal(cell('filmy').textContent, '3.8 TiB');
     assert.match(cell('filmy').getAttribute('title'), /^Zmierzono 2 h temu/);
-    assert.equal(cell('foto').textContent, '—');
+    assert.equal(cell('foto').textContent, '-');
     assert.match(cell('foto').getAttribute('title'), /za dużo plików/);
     assert.match(cell('foto').getAttribute('title'), /5 min/);
-    assert.equal(cell('muzyka').textContent, '—');
+    assert.equal(cell('muzyka').textContent, '-');
     assert.match(cell('muzyka').getAttribute('title'), /Jeszcze nie zmierzono/);
   } finally {
     screen.dispose();

@@ -602,7 +602,7 @@ test('Split resizable drag clamps flex-basis to min/max', () => {
   assertEq(primary.style.flexBasis, '100px'); // clamped to min_primary
   document.dispatchEvent(new MouseEvent('pointerup', {}));
   document.dispatchEvent(new MouseEvent('pointermove', { clientX: 500 }));
-  // After pointerup the drag is finished — no further resizing.
+  // After pointerup the drag is finished - no further resizing.
   assertEq(primary.style.flexBasis, '100px');
 });
 
@@ -639,7 +639,7 @@ test('Split destroy removes document drag listeners', () => {
   assertEq(primary.style.flexBasis, '300px');
   engine.destroy(el);
   document.dispatchEvent(new MouseEvent('pointermove', { clientX: 550 }));
-  // Listeners are unhooked on destroy — basis stays frozen.
+  // Listeners are unhooked on destroy - basis stays frozen.
   assertEq(primary.style.flexBasis, '300px');
 });
 
@@ -736,12 +736,12 @@ test('destroy on Flex root unhooks bound child subscriptions', () => {
       },
     ],
   });
-  // Po destroy subskrypcja dziecka jest zwolniona — tekst nie zmienia się.
+  // Po destroy subskrypcja dziecka jest zwolniona - tekst nie zmienia się.
   assertEq(labelEl.textContent, 'first');
 });
 
 // ============================================================================
-// BoxStyle (spec §1.5) — shared container styling
+// BoxStyle (spec §1.5) - shared container styling
 // ============================================================================
 
 // BoxStyle FieldMap: 0=margin, 1=padding, 2=border, 3=background, 4=radius,
@@ -818,7 +818,7 @@ test('BoxStyle rejects duplicate keys in nested FieldMaps', () => {
     [1, [[0, pxSpace(4)]]],
     [1, [[0, pxSpace(8)]]],
   ])));
-  // Duplicate edge inside EdgeValues (margin.top twice — first-wins forbidden).
+  // Duplicate edge inside EdgeValues (margin.top twice - first-wins forbidden).
   assertThrows(() => engine.render(flexWithStyle([
     [0, [[0, pxSpace(4)], [0, pxSpace(8)]]],
   ])));
@@ -870,7 +870,7 @@ test('Grid and Stack accept BoxStyle field', () => {
 });
 
 // ============================================================================
-// Box (0x0115) — style(6), direction(7), gap(8), align(9), justify(10)
+// Box (0x0115) - style(6), direction(7), gap(8), align(9), justify(10)
 // ============================================================================
 
 test('Box renders flex behavior + BoxStyle', () => {
@@ -937,7 +937,7 @@ test('Box rejects invalid direction and unknown field key', () => {
 test('bootstrap registers atomic + containers renderers idempotentnie', () => {
   _clearComponentRendererRegistry();
   bootstrapSdkRuntime();
-  // Druga inwokacja — nie rzuca duplicate-register.
+  // Druga inwokacja - nie rzuca duplicate-register.
   bootstrapSdkRuntime();
   // Tag z atomic (SPACER) + tag z containers (FLEX) muszą być widoczne.
   const engine = makeEngine();
@@ -1123,7 +1123,7 @@ function reportResults() {
   }
   lines.push('');
   lines.push(
-    `${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`
+    `${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`
   );
   return { pass, fail, text: lines.join('\n') };
 }

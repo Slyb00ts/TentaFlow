@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-timeline.js
-// Description: <tf-timeline> — vertical activity stream with colored dots,
+// Description: <tf-timeline> - vertical activity stream with colored dots,
 //              tag chips and timestamps. Light DOM.
 // Example: const tl = document.querySelector('tf-timeline');
 //          tl.entries = [{title:'Created', time:'10:30', dotColor:'#22c55e'}];

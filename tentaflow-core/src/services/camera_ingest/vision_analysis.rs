@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/vision_analysis.rs — always-on CV analysis loop
+// File: services/camera_ingest/vision_analysis.rs - always-on CV analysis loop
 // =============================================================================
 //
 // Per-camera always-on CV analysis driven by the camera's configurable
@@ -45,7 +45,7 @@ use crate::vision::runners::get_coco_detector;
 use crate::vision::runners::{get_classifier, get_ocr};
 use tentaflow_protocol::{CameraCvResult, CvDetection, CvOcrMode};
 
-/// Floor interval for `analysis_fps = 0` (unlimited). ~30 fps native cadence —
+/// Floor interval for `analysis_fps = 0` (unlimited). ~30 fps native cadence -
 /// a hard floor so the loop never busy-spins waiting on frames; inference on CPU
 /// is the real ceiling anyway.
 const UNLIMITED_INTERVAL: Duration = Duration::from_millis(33);
@@ -67,16 +67,16 @@ fn interval_for_fps(fps: u32) -> Duration {
 
 /// Slot executora runtime współdzielony z routerem (`Router.executor`).
 /// Ustawiany raz przez `set_runtime_slot` przy inicjalizacji routera; sam slot
-/// jest `RwLock<Option<..>>`, więc executor może pojawić się później — pętla
+/// jest `RwLock<Option<..>>`, więc executor może pojawić się później - pętla
 /// silnika czyta go świeżo co iterację i CZEKA (retry z krótkim snem), dopóki
 /// nie jest wpięty. Etapy pipeline'u rozwiązują modele WYŁĄCZNIE przez executor
-/// (aliasy katalogowe) — nie ma ścieżki bezpośredniej do singletonów.
+/// (aliasy katalogowe) - nie ma ścieżki bezpośredniej do singletonów.
 fn runtime_slot_cell() -> &'static OnceLock<ModelRuntimeSlot> {
     static S: OnceLock<ModelRuntimeSlot> = OnceLock::new();
     &S
 }
 
-/// Wpina slot executora routera do silnika analizy. Idempotentne — pierwszy
+/// Wpina slot executora routera do silnika analizy. Idempotentne - pierwszy
 /// zapis wygrywa (router tworzy jeden slot na proces).
 pub fn set_runtime_slot(slot: ModelRuntimeSlot) {
     let _ = runtime_slot_cell().set(slot);
@@ -89,7 +89,7 @@ fn runtime_executor() -> Option<Arc<ModelRuntimeExecutor>> {
         .and_then(|s| s.read().as_ref().cloned())
 }
 
-/// Ostrzeżenie ograniczone do jednego wpisu na ~30 s per klucz — błąd executora
+/// Ostrzeżenie ograniczone do jednego wpisu na ~30 s per klucz - błąd executora
 /// może dotyczyć każdej klatki, więc bez limitu log byłby zalany przy
 /// 10 fps × N kamer.
 fn warn_throttled(key: &'static str, msg: &str) {
@@ -143,12 +143,12 @@ fn crop_rgb(frame: &[u8], frame_w: u32, x0: u32, y0: u32, cw: u32, ch: u32) -> V
 /// caller feeds the model the exact bytes it produced.
 ///
 /// Zero-copy crops (`frame_device` = `Some`, `frame` empty): the crop is cut
-/// straight off the DEVICE NV12 surface — only the small crop sub-rectangle is
-/// downloaded, never the full 4K frame — via
+/// straight off the DEVICE NV12 surface - only the small crop sub-rectangle is
+/// downloaded, never the full 4K frame - via
 /// [`super::fakefile::DeviceCropsFrame::crop_detection_rgb`], which reuses the
 /// SAME host `crop_nv12` on the downloaded sub-frame so the RGB is bit-identical
 /// to the host path. On any map/download error it falls back to the host `frame`
-/// (which the caller materialized) — never loses enrichment.
+/// (which the caller materialized) - never loses enrichment.
 fn crop_for_detection(
     frame: &[u8],
     frame_device: Option<&super::fakefile::DeviceCropsFrame>,
@@ -212,7 +212,7 @@ fn verify_crops_counter() -> &'static AtomicU64 {
 /// VERIFY gate (`[vision] zerocopy_crops_verify`): for the first few crops, cut
 /// the SAME detection rect from the full host-downloaded NV12 frame and assert the
 /// RGB is byte-identical to the zero-copy device crop (`device_rgb`). Correctness
-/// gate for the per-crop device path. Logged, never panics — a mismatch surfaces
+/// gate for the per-crop device path. Logged, never panics - a mismatch surfaces
 /// without killing a live camera. No-op when the gate is off or no device
 /// frame is present.
 #[allow(clippy::too_many_arguments)]
@@ -297,7 +297,7 @@ fn nv12_to_rgb_if_needed(
 
 /// Piksele cropu detekcji z opcjonalnym paddingiem (ułamek szer./wys. boxa,
 /// z każdej strony, zaklamrowany do granic klatki). Bbox detektora często
-/// UCINA prawą część tablicy — padding pod OCR łapie uciętą część. Zwraca
+/// UCINA prawą część tablicy - padding pod OCR łapie uciętą część. Zwraca
 /// `(x0, y0, cw, ch)` albo `None`, gdy box (przed lub po paddingu) jest
 /// mniejszy niż 8 px w którymkolwiek wymiarze.
 fn padded_crop_rect(
@@ -333,7 +333,7 @@ fn padded_crop_rect(
 }
 
 /// Okno flush time-batchingu: co ~8 ms robimy flush z tym, co aktualnie jest w
-/// `pending`, NIEZALEŻNIE od tego ile się nazbierało — batch NIE musi być pełny.
+/// `pending`, NIEZALEŻNIE od tego ile się nazbierało - batch NIE musi być pełny.
 /// Wcześniejszy flush (bez czekania na okno) następuje tylko, gdy jakaś grupa
 /// (alias, threshold) osiągnie pełny chunk `MODEL_BATCH`. Krótkie okno trzyma
 /// latencję nisko przy MAŁEJ liczbie kamer: klatka nie czeka na dopełnienie
@@ -359,7 +359,7 @@ const CFG_RECHECK: Duration = Duration::from_secs(3);
 const EXECUTOR_WAIT: Duration = Duration::from_millis(200);
 
 /// After this much continuous waiting for the executor the engine escalates
-/// to `error!` — a bootstrap should fill the slot in well under 30 s, so a
+/// to `error!` - a bootstrap should fill the slot in well under 30 s, so a
 /// longer wait means analysis is silently stalled.
 const EXECUTOR_STALL_ERROR_AFTER: Duration = Duration::from_secs(30);
 
@@ -368,7 +368,7 @@ const EXECUTOR_STALL_ERROR_EVERY: Duration = Duration::from_secs(300);
 
 /// A detection forward that hangs (blocked on a lock/resource, GPU idle) leaves
 /// its job in `jobs`, and the per-camera ordering gate then blocks EVERY new
-/// frame of that camera until it clears — observed as a 2–4 min analysis outage
+/// frame of that camera until it clears - observed as a 2–4 min analysis outage
 /// (emitted+coalesced frozen, overlay blank). Nothing aborts a stuck
 /// `spawn_blocking`, so the loop force-evicts any job older than this, freeing the
 /// gate; a fresh forward spawns on a free inflight permit and analysis resumes in
@@ -379,26 +379,26 @@ const FORWARD_STALL_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// One registered camera's scheduling state inside the shared engine.
 struct CamSlot {
-    /// Camera-level `cameras.analysis_fps` — the fallback cadence for frame
+    /// Camera-level `cameras.analysis_fps` - the fallback cadence for frame
     /// stages that do not set their own `fps`.
     fps: u32,
-    /// Last good parsed pipeline. `None` until the first successful resolve —
+    /// Last good parsed pipeline. `None` until the first successful resolve -
     /// the camera does no analysis without a pipeline.
     pipeline: Option<Arc<CvPipeline>>,
-    /// Raw `(pipeline_id, pipeline_json)` of the installed pipeline — cheap
+    /// Raw `(pipeline_id, pipeline_json)` of the installed pipeline - cheap
     /// change detection without reparsing on every recheck.
     pipeline_raw: Option<(String, String)>,
     /// Per frame-stage next deadline (stage_id → due time).
     stage_due: HashMap<String, std::time::Instant>,
     next_cfg_check: std::time::Instant,
-    /// Last config warning already logged — resolve/parse failures repeat
+    /// Last config warning already logged - resolve/parse failures repeat
     /// every recheck, so we warn once per DISTINCT message, not per tick.
     last_cfg_err: Option<String>,
     /// Detection zones (`cameras.zones_json`), parsed into normalized polygons.
     /// EMPTY = no zones = whole frame live. Shared with each frame job by
     /// `Arc` clone so the hot path never re-parses or copies point data.
     zones: Arc<Vec<Vec<(f32, f32)>>>,
-    /// Raw zones JSON of the parsed value — cheap change detection on recheck.
+    /// Raw zones JSON of the parsed value - cheap change detection on recheck.
     zones_raw: String,
 }
 
@@ -459,7 +459,7 @@ pub async fn drain() {
         let abort = handle.abort_handle();
         // Bounded await: forwardy kończą się w dziesiątkach ms; po limicie abort
         // jako fallback. WTEDY biegnący `spawn_blocking` może jeszcze trwać na puli
-        // blocking — jest to jednak ograniczone (pula sesji ort serializuje per
+        // blocking - jest to jednak ograniczone (pula sesji ort serializuje per
         // sesja) i zdarza się tylko przy realnie zawieszonym forwardzie.
         if tokio::time::timeout(FORWARD_DRAIN_TIMEOUT, handle)
             .await
@@ -487,7 +487,7 @@ pub async fn drain() {
     // those cameras after a restart.
     cold_state().lock().unwrap().clear();
     cold_bytes().store(0, AtomicOrdering::Relaxed);
-    // Cache wzbogacania trzyma stan/OCR per (camera_id, stage_id, track_id) —
+    // Cache wzbogacania trzyma stan/OCR per (camera_id, stage_id, track_id) -
     // po drainie tracki znikaja (tracker::clear resetuje licznik id), wiec stare
     // wpisy musza zniknac, by nie przypisac stanu do przypadkiem powtorzonego id.
     enrich_cache()
@@ -521,9 +521,9 @@ fn start_engine_once() {
 
 /// Reads a camera's runtime config from the core DB on the blocking pool:
 /// `analysis_fps` plus the resolved `(pipeline_id, pipeline_json)` pair.
-/// The pipeline result distinguishes "resolved to nothing" (`Ok(None)` — no
+/// The pipeline result distinguishes "resolved to nothing" (`Ok(None)` - no
 /// pipeline exists at all, camera stops analyzing) from a resolve FAILURE
-/// (`Err` — DB error, keep the last good pipeline).
+/// (`Err` - DB error, keep the last good pipeline).
 async fn resolve_camera_config(
     camera_id: &str,
 ) -> (u32, Result<Option<(String, String)>, String>, String) {
@@ -559,7 +559,7 @@ async fn resolve_camera_config(
 /// (warned once per distinct message), `Ok(None)` clears it (no analysis).
 /// Parses `cameras.zones_json` into normalized polygons. Shape:
 /// `[[[x,y],[x,y],...], ...]` with every coordinate in `0.0..=1.0`. Anything
-/// malformed is skipped rather than failing the camera — a bad zone must never
+/// malformed is skipped rather than failing the camera - a bad zone must never
 /// take analysis down, it just does not constrain it. Polygons with fewer than
 /// three points cannot bound an area and are dropped.
 fn parse_zone_polygons(raw: &str) -> Vec<Vec<(f32, f32)>> {
@@ -593,7 +593,7 @@ fn parse_zone_polygons(raw: &str) -> Vec<Vec<(f32, f32)>> {
 }
 
 /// Ray-casting point-in-polygon on normalized coordinates. Points exactly on an
-/// edge may land either way — irrelevant for a hand-drawn operator zone.
+/// edge may land either way - irrelevant for a hand-drawn operator zone.
 fn point_in_polygon(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
     let mut inside = false;
     let n = poly.len();
@@ -611,7 +611,7 @@ fn point_in_polygon(x: f32, y: f32, poly: &[(f32, f32)]) -> bool {
 
 /// Keeps only detections whose box CENTRE falls inside at least one zone. With
 /// no zones every detection passes, so cameras without drawn zones behave
-/// exactly as before. Applied to the raw detector output — an out-of-zone box
+/// exactly as before. Applied to the raw detector output - an out-of-zone box
 /// never reaches tracking, enrichment (OCR/classify), the overlay or the event
 /// recorder, so a zone also buys back the per-frame budget it excludes.
 fn retain_in_zones(dets: &mut Vec<Detection>, zones: &[Vec<(f32, f32)>]) {
@@ -637,7 +637,7 @@ fn apply_camera_config(
         return;
     };
     slot.fps = fps;
-    // Reparse zones only when the stored JSON actually changed — the recheck
+    // Reparse zones only when the stored JSON actually changed - the recheck
     // runs on every camera every few seconds.
     if slot.zones_raw != zones_raw {
         let parsed = parse_zone_polygons(&zones_raw);
@@ -710,7 +710,7 @@ fn apply_camera_config(
 }
 
 /// Jedna klatka jednego etapu `frame` czekająca w buforze hot path. Batch
-/// grupuje pozycje po `(alias, threshold)` — jeden forward nigdy nie miesza
+/// grupuje pozycje po `(alias, threshold)` - jeden forward nigdy nie miesza
 /// modeli. `job_id` wskazuje wspólny [`FrameJob`] klatki (etapy tej samej
 /// klatki scala jedna publikacja).
 struct PendingItem {
@@ -723,7 +723,7 @@ struct PendingItem {
 
 /// Jedna zaanalizowana klatka kamery: wspólny bufor RGB + zbiorcze wyniki
 /// wszystkich etapów `frame` pipeline'u. Publikacja (FAZA 1) i zdarzenie cold
-/// path powstają dopiero, gdy WSZYSTKIE etapy klatki mają wynik — jedna
+/// path powstają dopiero, gdy WSZYSTKIE etapy klatki mają wynik - jedna
 /// wiadomość overlay per przeanalizowana klatka.
 struct FrameJob {
     camera_id: String,
@@ -789,7 +789,7 @@ struct FrameJob {
     /// Kiedy job trafił do `jobs` (in-flight). Bramka kolejności blokuje kolejne
     /// klatki kamery, dopóki jej job tu wisi; gdy forward inferencji zawiśnie na
     /// locku/zasobie, job nigdy się nie domyka i analiza kamery STOI na minuty.
-    /// Pętla po [`FORWARD_STALL_TIMEOUT`] siłą usuwa taki job — bramka się zwalnia
+    /// Pętla po [`FORWARD_STALL_TIMEOUT`] siłą usuwa taki job - bramka się zwalnia
     /// i analiza rusza w sekundę (zawieszony forward, gdy w końcu skończy, trafia
     /// na brak joba w `stage_completed` i jest pomijany).
     submitted_at: std::time::Instant,
@@ -802,7 +802,7 @@ struct FrameJob {
 struct ForwardOutput {
     alias: String,
     detect_ms: u32,
-    /// Wynik executora spłaszczony do `String` błędu — `Send` i prosty do
+    /// Wynik executora spłaszczony do `String` błędu - `Send` i prosty do
     /// przeniesienia przez granicę zadania (log identyczny z dawnym inline).
     outcome: Result<CameraCvResult, String>,
     /// Boxy pojazdow per klatka batcha (kolejnosc == kolejnosc batcha), policzone
@@ -813,7 +813,7 @@ struct ForwardOutput {
 }
 
 /// Górny limit współbieżnych forwardów. Odzwierciedla sufit puli sesji ort
-/// (`ort_common::MAX_SESSIONS_PER_MODEL` = 16) — więcej równoległych forwardów
+/// (`ort_common::MAX_SESSIONS_PER_MODEL` = 16) - więcej równoległych forwardów
 /// niż sesji nie ma sensu (i tak czekałyby na slot puli). Zdefiniowany lokalnie,
 /// bo pula ort istnieje tylko pod `vision-ort`, a ten limit musi
 /// obowiązywać na każdej ścieżce.
@@ -837,7 +837,7 @@ fn resolve_inflight_limit(inflight: Option<usize>, detector_sessions: usize) -> 
 }
 
 /// Grouping key that keeps a detect flush batch homogeneous: `None` for RGB
-/// (executor path), `Some(color-bits)` for NV12 (device path — the bits pin the
+/// (executor path), `Some(color-bits)` for NV12 (device path - the bits pin the
 /// YUV→RGB matrix so one `detect_batch_gpu` call applies a single conversion).
 /// Without the ort GPU features NV12 frames are never produced, so every frame
 /// keys as RGB.
@@ -855,7 +855,7 @@ fn detect_batch_key(_fmt: &super::fakefile::DetectFrameFormat) -> Option<(u32, u
     None
 }
 
-/// Sentinel batch key for the zero-copy DEVICE detect path — distinct from RGB
+/// Sentinel batch key for the zero-copy DEVICE detect path - distinct from RGB
 /// (`None`) and any NV12 colorimetry key, so a device job never groups into an
 /// RGB/NV12 flush batch (its input is a preprocessed device tensor, not pixels).
 #[cfg(feature = "vision-ort")]
@@ -973,7 +973,7 @@ async fn run_nv12_detect_forward(
 /// Runs a batch of zero-copy DEVICE detect frames: each carries an owned,
 /// already-preprocessed `[1,3,560,560]` device tensor (produced from the NVDEC
 /// surface in the appsink callback), so this ONLY runs the ORT forward + decode
-/// (`detect_device_tensor`) — no preprocess. Results mirror the executor's Detect
+/// (`detect_device_tensor`) - no preprocess. Results mirror the executor's Detect
 /// op so `apply_forward_result` treats every detect path alike. Each tensor is a
 /// separate device buffer, so they run one at a time (n=1) rather than as one
 /// concatenated ORT input; the batch just amortizes the loop bookkeeping.
@@ -1016,7 +1016,7 @@ async fn run_device_detect_forward(
     Ok(batch)
 }
 
-/// Runs the YOLOX vehicle detector on a batch of NV12 detect frames — the
+/// Runs the YOLOX vehicle detector on a batch of NV12 detect frames - the
 /// PARALLEL half of the NV12 detect closure's `tokio::join!`. Its own ort pool
 /// gives independent CUDA streams, so this overlaps the RF-DETR forward. Any
 /// failure (model absent, forward error) degrades to an all-empty result, so
@@ -1065,8 +1065,8 @@ async fn run_nv12_vehicle_forward(
 }
 
 /// Runs the YOLOX vehicle detector on a batch of RGB detect frames (the device
-/// zero-copy path has no YOLO-usable pixels — its `OwnedDeviceTensor` is already
-/// RF-DETR-normalized at 560 — so the launcher passes the full-res RGB `frame`
+/// zero-copy path has no YOLO-usable pixels - its `OwnedDeviceTensor` is already
+/// RF-DETR-normalized at 560 - so the launcher passes the full-res RGB `frame`
 /// here instead). Same degrade-to-empty guard as the NV12 path.
 #[cfg(feature = "vision-ort")]
 async fn run_rgb_vehicle_forward(frames: Vec<CvFrameLocal>) -> Vec<Vec<Detection>> {
@@ -1106,8 +1106,8 @@ async fn run_rgb_vehicle_forward(frames: Vec<CvFrameLocal>) -> Vec<Vec<Detection
 /// Stosuje wynik JEDNEGO batcha forwardu z powrotem na pętli: routuje detekcje
 /// do właściwych jobów po `job_id` każdego [`PendingItem`] (batch może obejmować
 /// wiele kamer) i domyka etapy przez [`stage_completed`]. Panika/abort zadania
-/// forwardu NIGDY nie może zostawić otwartych etapów — inaczej ordering gate
-/// (jeden job/kamera) zablokowałby te kamery na zawsze — więc błąd joina domyka
+/// forwardu NIGDY nie może zostawić otwartych etapów - inaczej ordering gate
+/// (jeden job/kamera) zablokowałby te kamery na zawsze - więc błąd joina domyka
 /// wszystkie pozycje batcha jako porażkę.
 fn apply_forward_result(
     jobs: &mut HashMap<u64, FrameJob>,
@@ -1174,7 +1174,7 @@ fn apply_forward_result(
 }
 
 /// Odbiera jeden ukończony forward z [`tokio::task::JoinSet`] i stosuje go na
-/// pętli. Batch trzymany jest po stronie pętli pod `task Id` (mapa `inflight`) —
+/// pętli. Batch trzymany jest po stronie pętli pod `task Id` (mapa `inflight`) -
 /// więc nawet gdy zadanie spanikuje, znamy jego pozycje i domykamy je jako
 /// porażkę zamiast wyciekać otwarte etapy.
 fn apply_joined(
@@ -1199,7 +1199,7 @@ fn apply_joined(
 /// Non-blocking: stosuje WSZYSTKIE już-ukończone forwardy z JoinSetu bez czekania
 /// na trwające. Wołane na początku sekcji flush KAŻDEJ iteracji, więc ukończony
 /// forward jest zaaplikowany (`stage_completed`/`finalize_job`/publish) ZANIM
-/// pętla zarezerwuje permit i spawnie kolejny — między tym drenażem a spawnem nie
+/// pętla zarezerwuje permit i spawnie kolejny - między tym drenażem a spawnem nie
 /// ma awaitu, więc żaden forward nie ukończy się „pomiędzy". Przy K=1 przywraca
 /// dokładną semantykę inline-await: spawn → czekaj → zastosuj → spawn następny.
 fn drain_ready_forwards(
@@ -1219,7 +1219,7 @@ fn drain_ready_forwards(
 const FORWARD_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Flaga graceful-shutdown pętli silnika. `drain` ją ustawia, a pętla po jej
-/// zauważeniu dokańcza WSZYSTKIE trwające forwardy (await, nie abort — abort nie
+/// zauważeniu dokańcza WSZYSTKIE trwające forwardy (await, nie abort - abort nie
 /// anuluje biegnącego `spawn_blocking`, więc GPU-forward mógłby nałożyć się na
 /// restart) i wychodzi. Reset przy starcie pętli (`start_engine_once`) i na końcu
 /// `drain`, żeby kolejny start nie wystartował od razu w trybie shutdown.
@@ -1247,7 +1247,7 @@ async fn engine_loop() {
     // forward nie zostaje osierocony i jego bufor klatki jest zwalniany.
     let mut forwards: tokio::task::JoinSet<ForwardOutput> = tokio::task::JoinSet::new();
     // Batch każdego trwającego forwardu (routing wyników) trzymany po stronie pętli
-    // pod `task Id` — panika zadania nie gubi pozycji do domknięcia.
+    // pod `task Id` - panika zadania nie gubi pozycji do domknięcia.
     let mut inflight: HashMap<tokio::task::Id, Vec<PendingItem>> = HashMap::new();
     info!(
         "[vision_analysis] cross-camera inference engine started (model_batch={MODEL_BATCH}, max_batch_wait={}ms, inflight={k})",
@@ -1255,10 +1255,10 @@ async fn engine_loop() {
     );
 
     // Bufor akumulacyjny time-batchingu: NOWE klatki due-etapów zbierane między
-    // flushami. FIFO — flush bierze najstarsze pozycje wybranej grupy.
+    // flushami. FIFO - flush bierze najstarsze pozycje wybranej grupy.
     let mut pending: Vec<PendingItem> = Vec::new();
     // Klatki w trakcie analizy (job_id → FrameJob). Job żyje, dopóki którys z
-    // jego etapów czeka w `pending` — otwarty job blokuje przyjęcie kolejnej
+    // jego etapów czeka w `pending` - otwarty job blokuje przyjęcie kolejnej
     // klatki TEJ KAMERY (ordering gate, patrz pętla zbierania klatek).
     let mut jobs: HashMap<u64, FrameJob> = HashMap::new();
     let mut next_job_id: u64 = 0;
@@ -1280,7 +1280,7 @@ async fn engine_loop() {
         // Anti-stall: force-evict any job whose forward has been in flight past
         // FORWARD_STALL_TIMEOUT. A hung forward otherwise keeps the job in `jobs`,
         // and the ordering gate below (`jobs.values().any(camera_id == id)`) then
-        // blocks every new frame of that camera indefinitely — the multi-minute
+        // blocks every new frame of that camera indefinitely - the multi-minute
         // "analysis stopped, overlay blank" outage. Evicting frees the gate; the
         // next iteration spawns a fresh forward on a free inflight permit.
         {
@@ -1301,14 +1301,14 @@ async fn engine_loop() {
                     camera_id = %cam,
                     age_ms,
                     open_stages = ?open,
-                    "[vision_analysis] forward stalled — evicting job to unblock the camera (a detection forward hung on a lock/resource; ordering gate was blocking every new frame)"
+                    "[vision_analysis] forward stalled - evicting job to unblock the camera (a detection forward hung on a lock/resource; ordering gate was blocking every new frame)"
                 );
                 jobs.remove(&job_id);
             }
         }
 
-        // Graceful shutdown (drain): dokończ WSZYSTKIE trwające forwardy —
-        // awaitem, nie abortem — aplikując ich wyniki (finalne publikacje), po
+        // Graceful shutdown (drain): dokończ WSZYSTKIE trwające forwardy -
+        // awaitem, nie abortem - aplikując ich wyniki (finalne publikacje), po
         // czym wyjdź. Abort anulowałby tylko async-task; biegnący `spawn_blocking`
         // GPU-forward trwałby dalej i mógłby nałożyć się na restart, więc czekamy
         // aż realnie się zakończą (K przestaje wtedy ograniczać starą pracę GPU).
@@ -1380,16 +1380,16 @@ async fn engine_loop() {
 
         // Re-read changed configs (fps + pipeline) outside the lock. This runs
         // BEFORE the executor gate, so pipelines keep refreshing while the
-        // engine waits — the moment the slot arrives, analysis starts instantly.
+        // engine waits - the moment the slot arrives, analysis starts instantly.
         for id in &recheck {
             let (fps, resolved, zones_raw) = resolve_camera_config(id).await;
             apply_camera_config(id, fps, resolved, zones_raw, now);
         }
 
-        // Etapy rozwiązują modele TYLKO przez executor — pusty slot (bootstrap,
+        // Etapy rozwiązują modele TYLKO przez executor - pusty slot (bootstrap,
         // router jeszcze się inicjalizuje) = czekaj, nie analizuj i nie crashuj.
         // Po [`EXECUTOR_STALL_ERROR_AFTER`] ciągłego czekania eskalujemy do
-        // `error!` (powtarzany co [`EXECUTOR_STALL_ERROR_EVERY`]) — cichy brak
+        // `error!` (powtarzany co [`EXECUTOR_STALL_ERROR_EVERY`]) - cichy brak
         // analizy CV to awaria, nie szum.
         let Some(executor) = runtime_executor() else {
             let since = *executor_wait_since.get_or_insert(now);
@@ -1421,13 +1421,13 @@ async fn engine_loop() {
         // Dołóż do `pending` NOWE klatki wszystkich due-etapów (async snapshot).
         // Czas przechwycenia klatki (`captured_ms`, unix epoch ms) + `pts_ns`
         // niesiemy razem z ramka az do publish, zeby overlay kotwiczyl detekcje
-        // na wlasciwej klatce. Jedna kamera pobiera JEDNĄ klatkę per tick —
+        // na wlasciwej klatce. Jedna kamera pobiera JEDNĄ klatkę per tick -
         // wszystkie jej due-etapy analizują TĘ SAMĄ klatkę (wspólny FrameJob),
         // więc ich wyniki scala jedna publikacja.
         for (id, pipeline, due_stages, zones) in &due {
             // Ordering gate: jedna klatka w locie per KAMERA (przez wszystkie
             // etapy). Szybszy etap nie może otworzyć joba dla captured_ms T+1,
-            // dopóki wieloetapowy job T jest otwarty — inaczej starszy merge
+            // dopóki wieloetapowy job T jest otwarty - inaczej starszy merge
             // (T) opublikowałby się PO nowszym (T+1) i cofnął overlay w czasie.
             // Przy jednym etapie detect to dokładnie dawne "max 1 klatka w
             // locie per kamera" (odrzucamy, nie kolejkujemy).
@@ -1529,8 +1529,8 @@ async fn engine_loop() {
         }
 
         // Warunek flush: pełny chunk MODEL_BATCH JEDNEJ grupy (alias, threshold)
-        // — cross-camera przy wielu kamerach albo nazbierane klatki jednej
-        // kamery — ALBO upłynęło okno MAX_BATCH_WAIT od najstarszej pozycji
+        // - cross-camera przy wielu kamerach albo nazbierane klatki jednej
+        // kamery - ALBO upłynęło okno MAX_BATCH_WAIT od najstarszej pozycji
         // (bound latencji przy małej liczbie kamer; flushuje grupę najstarszej).
         // P1: zastosuj wszystkie GOTOWE forwardy zanim uformujemy/wypuścimy nowy
         // batch. Gwarantuje, że wynik ukończonego forwardu jest zaaplikowany
@@ -1564,7 +1564,7 @@ async fn engine_loop() {
             // czekaj do najbliższego z (a) deadline najwcześniejszego jeszcze-niedue
             // etapu / cfg-checku, (b) deadline flushu pending (`added +
             // MAX_BATCH_WAIT`), LUB do zakończenia któregoś trwającego forwardu
-            // (zwolni slot; wynik stosujemy na pętli — jedyny właściciel `jobs`).
+            // (zwolni slot; wynik stosujemy na pętli - jedyny właściciel `jobs`).
             // Clamp [IDLE_POLL_MIN, IDLE_POLL_MAX] trzyma pętlę responsywną.
             let mut wait = earliest_next
                 .map(|t| t.saturating_duration_since(now_flush))
@@ -1574,7 +1574,7 @@ async fn engine_loop() {
             }
             let wait = wait.clamp(IDLE_POLL_MIN, IDLE_POLL_MAX);
             // Precondycja `!forwards.is_empty()`: pusty JoinSet rozwiązuje
-            // `join_next_with_id` natychmiast na `None` — bez guarda select
+            // `join_next_with_id` natychmiast na `None` - bez guarda select
             // busy-spinowałby. Gdy pusty, tylko sleep prowadzi oczekiwanie.
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
@@ -1591,7 +1591,7 @@ async fn engine_loop() {
         // failover), while an NV12 batch is device-preprocessed locally by ONE
         // `detect_batch_gpu` call that applies a SINGLE YUV→RGB matrix. Items
         // whose key differs from the first selected item stay in `pending` for
-        // the next flush (same as group-overflow — never dropped). In a uniform
+        // the next flush (same as group-overflow - never dropped). In a uniform
         // deployment every camera shares the ingest path, so this filters
         // nothing; it only guards a mixed transition (a camera falling back to
         // CPU while another is NV12).
@@ -1624,7 +1624,7 @@ async fn engine_loop() {
             }
         };
 
-        // Wyjmij wybrane pozycje (indeksy rosnące — usuwamy od końca, kolejność
+        // Wyjmij wybrane pozycje (indeksy rosnące - usuwamy od końca, kolejność
         // FIFO zachowana). Nadmiar grupy zostaje w pending na kolejny flush.
         let mut batch: Vec<PendingItem> = Vec::with_capacity(indices.len());
         for &i in indices.iter().rev() {
@@ -1668,7 +1668,7 @@ async fn engine_loop() {
             let threshold = batch[0].threshold;
             let n = batch.len().max(1) as u32;
             // Zero-copy DEVICE detect: the detect input is an already-RF-DETR-
-            // preprocessed device tensor (560, ImageNet-normalized) — there are NO
+            // preprocessed device tensor (560, ImageNet-normalized) - there are NO
             // YOLO-usable raw pixels here without downloading the surface (the very
             // cost this path avoids). Vehicle detection therefore degrades to empty
             // on the zero-copy path; use NV12/RGB ingest for per-truck association.
@@ -1773,7 +1773,7 @@ async fn engine_loop() {
         let mut frames: Vec<CvFrameLocal> = Vec::with_capacity(batch.len());
         for it in &batch {
             if let Some(job) = jobs.get(&it.job_id) {
-                // Detect forward consumes the (GPU-scaled) detector frame — 560
+                // Detect forward consumes the (GPU-scaled) detector frame - 560
                 // hits the detector's copy fast-path and skips the CPU resize.
                 frames.push(CvFrameLocal {
                     data: job.detect_frame.clone(),
@@ -1790,18 +1790,18 @@ async fn engine_loop() {
             for item in &batch {
                 stage_completed(&mut jobs, item, None, None, &cold);
             }
-            // Slot był tylko zarezerwowany — brak forwardu, drop zwalnia go od razu.
+            // Slot był tylko zarezerwowany - brak forwardu, drop zwalnia go od razu.
             drop(permit);
             continue;
         }
 
         // HOT PATH: one batched detect per (alias, threshold) group through the
         // executor (resolve aliasu + failover/mesh). Sam FORWARD biegnie
-        // współbieżnie (do K naraz) w spawnowanym zadaniu — pula sesji ort jest
+        // współbieżnie (do K naraz) w spawnowanym zadaniu - pula sesji ort jest
         // `&self` + Send+Sync, więc równoległe detekty liczą się na osobnych
         // sesjach GPU bez korupcji (Chunki 1-3). APLIKACJA wyników wraca na
         // pętlę przez `join_next`, więc `jobs`/tracker/enrich-cache ma nadal
-        // jednego właściciela — współbieżny jest WYŁĄCZNIE forward. `detect_ms`
+        // jednego właściciela - współbieżny jest WYŁĄCZNIE forward. `detect_ms`
         // liczony jak dotąd: łączny czas wywołania / liczba klatek batcha.
         let alias = batch[0].alias.clone();
         let threshold = batch[0].threshold;
@@ -1809,20 +1809,20 @@ async fn engine_loop() {
         let n = batch.len().max(1) as u32;
         // Vehicle detector runs on a CLONE of the SAME detect frames (Arc-cheap),
         // concurrently with the executor detect (own ort pool). Only on the ort
-        // path — the Burn path has no YOLOX vehicle graph.
+        // path - the Burn path has no YOLOX vehicle graph.
         #[cfg(feature = "vision-ort")]
         let vehicle_frames = frames.clone();
         let handle = forwards.spawn(async move {
-            // Permit trzymany przez CAŁY forward — dropuje się z zadaniem (koniec
+            // Permit trzymany przez CAŁY forward - dropuje się z zadaniem (koniec
             // lub abort przy drainie), zwalniając slot Semaphore.
             let _permit = permit;
             let request = CameraCvRequest {
                 model: alias.clone(),
                 op: CameraCvOpLocal::Detect { frames, threshold },
             };
-            // Wywolanie systemowe (silnik kamer) — brak tozsamosci uzytkownika,
+            // Wywolanie systemowe (silnik kamer) - brak tozsamosci uzytkownika,
             // swiezy kontekst per wywolanie (jak w vision_impl).
-            // §2.5 — the camera pipeline, with no human in the loop. One batch
+            // §2.5 - the camera pipeline, with no human in the loop. One batch
             // carries frames from SEVERAL cameras, so there is no single camera
             // id to name: the actor is the detect stage itself.
             let mut ctx = RuntimeContext::new(
@@ -1867,7 +1867,7 @@ async fn engine_loop() {
 /// Domyka jeden etap `frame` klatki: przy sukcesie nadaje track_id (tracker per
 /// (kamera, etap)), dokłada świeże wpisy cache wzbogacania i zapisuje wynik do
 /// joba; przy błędzie tylko odnotowuje porażkę. Gdy to był ostatni otwarty etap
-/// klatki — finalizuje job (publikacja FAZY 1 + ewentualne zdarzenie cold path).
+/// klatki - finalizuje job (publikacja FAZY 1 + ewentualne zdarzenie cold path).
 fn stage_completed(
     jobs: &mut HashMap<u64, FrameJob>,
     item: &PendingItem,
@@ -1885,7 +1885,7 @@ fn stage_completed(
     // detect stage of a multi-stage frame wins (all share the frame).
     if let Some(mut veh) = vehicles {
         // Zones gate the WHOLE frame: a vehicle outside every drawn zone is not
-        // detected at all — no track, no overlay box, no event, no reads.
+        // detected at all - no track, no overlay box, no event, no reads.
         retain_in_zones(&mut veh, &job.zones);
         if !veh.is_empty() {
             tracker::update(
@@ -1911,7 +1911,7 @@ fn stage_completed(
             );
             // Cache wzbogacania (per (kamera, cold-stage, track)): stan/OCR NIE
             // zmieniaja sie klatka-po-klatce, a tracki maja stabilne id. Swieze
-            // wpisy przypisujemy OD RAZU w hot path — boxy FAZY 1 niosa stan
+            // wpisy przypisujemy OD RAZU w hot path - boxy FAZY 1 niosa stan
             // natychmiast, bez czekania na cold path.
             apply_cached_enrichment(&job.camera_id, &job.pipeline, &item.stage_id, &mut dets);
             job.detect_ms_total += detect_ms;
@@ -1950,7 +1950,7 @@ fn force_detect_enabled() -> bool {
 /// an exact pattern is used as-is) so [`cv_pipeline::class_matches`] accepts it
 /// for ANY pipeline. The bbox sweeps horizontally with `captured_ms` so
 /// consecutive frames carry distinct scene signatures and the cold-path
-/// coalescer does not drop them — worst-case per-frame enrichment load.
+/// coalescer does not drop them - worst-case per-frame enrichment load.
 fn synthesize_forced_detections(pipeline: &CvPipeline, captured_ms: u64) -> Vec<Detection> {
     let mut classes: Vec<String> = Vec::new();
     for stage in cv_pipeline::cold_stages(pipeline) {
@@ -2056,10 +2056,10 @@ fn compute_zone_motion(
 }
 
 /// Finalizacja klatki po domknięciu wszystkich jej etapów `frame`: scala wyniki
-/// etapów w JEDNĄ publikację overlay (FAZA 1, kolejność etapów pipeline'u) i —
-/// dla niepustych zestawów — oddaje ramkę do cold path (FAZA 2, wzbogacenie).
+/// etapów w JEDNĄ publikację overlay (FAZA 1, kolejność etapów pipeline'u) i -
+/// dla niepustych zestawów - oddaje ramkę do cold path (FAZA 2, wzbogacenie).
 fn finalize_job(mut job: FrameJob, cold: &mpsc::Sender<DetectionEvent>) {
-    // Kazdy etap klatki zawiódł — jak dawna porażka detektora: nic nie
+    // Kazdy etap klatki zawiódł - jak dawna porażka detektora: nic nie
     // publikujemy (overlay zostaje przy poprzedniej ramce, zero czyszczenia).
     if job.results.is_empty() {
         return;
@@ -2069,7 +2069,7 @@ fn finalize_job(mut job: FrameJob, cold: &mpsc::Sender<DetectionEvent>) {
     // Bench-only forced enrichment load (`set_force_detect`, off by
     // default): when the real detector left this frame empty, inject synthetic
     // detections into the frame-stage results so the REAL cold path runs. This
-    // MUST land here — before the empty-set gate below — because the cold event
+    // MUST land here - before the empty-set gate below - because the cold event
     // is only created for a non-empty publication, so an injection inside
     // `run_cold_stages` would never be reached for an empty frame.
     if force_detect_enabled() && job.results.iter().all(|(_, d)| d.is_empty()) {
@@ -2085,14 +2085,14 @@ fn finalize_job(mut job: FrameJob, cold: &mpsc::Sender<DetectionEvent>) {
     // FAZA 1 (hot, natychmiast): publikuj scalone detekcje wszystkich etapów
     // klatki od razu, jeszcze przed wzbogaceniem. Overlay kotwiczy je po
     // `captured_ms`, wiec boxy lądują na wlasciwej klatce z opoznieniem samego
-    // dekodu + inferencji, a nie +OCR. Pusty zestaw tez publikujemy — czysci
+    // dekodu + inferencji, a nie +OCR. Pusty zestaw tez publikujemy - czysci
     // overlay bez czekania na cold path. FAZA 1 zna tylko sume czasow detekcji;
     // pelny `proc_ms` publikuje FAZA 2, nadpisujac ramke dla tego samego
     // captured_ms. Boxy pojazdow doklejamy TYLKO do publikacji overlayu (front
     // rysuje ramki cieżarowek), NIE do `merged` uzytego do sygnatury/eventu.
     let mut overlay = merged.clone();
     overlay.extend(job.vehicles.iter().cloned());
-    // Directional zone motion for this frame — the event recorder's trigger. Runs
+    // Directional zone motion for this frame - the event recorder's trigger. Runs
     // on the host luma; the device zero-copy path yields a non-moving default.
     let motion = compute_zone_motion(
         &job.camera_id,
@@ -2107,7 +2107,7 @@ fn finalize_job(mut job: FrameJob, cold: &mpsc::Sender<DetectionEvent>) {
         job.captured_ms,
         job.pts_ns,
         job.detect_ms_total,
-        // FAZA 1: hot overlay only — signs are NOT yet stamped with `vehicle_id`
+        // FAZA 1: hot overlay only - signs are NOT yet stamped with `vehicle_id`
         // and enrichment is cache-only, so the event recorder must NOT bucket
         // these (they would flood the unassigned `vehicle_id = 0` bucket).
         false,
@@ -2160,7 +2160,7 @@ fn finalize_job(mut job: FrameJob, cold: &mpsc::Sender<DetectionEvent>) {
 }
 
 /// Mapuje detekcję surface'u CameraCv na typ magistrali detekcji. Pola
-/// wzbogacenia/śledzenia startują puste — nadaje je tracker (track_id, vx, vy)
+/// wzbogacenia/śledzenia startują puste - nadaje je tracker (track_id, vx, vy)
 /// i cold path (stan, tekst).
 fn detection_from_cv(d: CvDetection) -> Detection {
     Detection {
@@ -2184,7 +2184,7 @@ fn detection_from_cv(d: CvDetection) -> Detection {
 const COLD_QUEUE_CAP: usize = 32;
 
 /// One detection frame handed from the hot detector to the cold enrichment path.
-/// Cold path niesie WYLACZNIE niepuste ramki (FAZA 2 — wzbogacenie): puste
+/// Cold path niesie WYLACZNIE niepuste ramki (FAZA 2 - wzbogacenie): puste
 /// zestawy publikuje juz FAZA 1 w hot loopie (czyszczenie overlay), wiec nigdy
 /// tu nie trafiaja i nie zajmuja pamieci ani slotu.
 struct DetectionEvent {
@@ -2201,23 +2201,23 @@ struct DetectionEvent {
     /// Pixel layout of `frame` (`Rgb24` or GPU-resident `Nv12`). Cold enrichment
     /// cuts crops with [`crop_nv12`] for NV12, keeping the RGB crop path unchanged.
     frame_format: super::fakefile::DetectFrameFormat,
-    /// Czas przechwycenia klatki (unix epoch ms) — propagowany do publish jako
+    /// Czas przechwycenia klatki (unix epoch ms) - propagowany do publish jako
     /// `ts_ms`, zeby overlay kotwiczyl detekcje na wlasciwej klatce.
     captured_ms: u64,
-    /// PTS klatki w osi mediów (nanosekundy) — propagowany do publish jako
+    /// PTS klatki w osi mediów (nanosekundy) - propagowany do publish jako
     /// `pts_ns`, wspolna oś czasu z init-segmentem MSE (`mux_base_pts_ns`).
     pts_ns: Option<u64>,
     /// Suma czasów forwardów etapów `frame` (ms) zmierzona w FAZIE 1 (hot).
     /// Niesiona do FAZY 2, gdzie sumuje sie z `enrich_ms` w pelny `proc_ms`.
     detect_ms: u32,
-    /// Pipeline kamery z chwili analizy — cold path interpretuje jego etapy
+    /// Pipeline kamery z chwili analizy - cold path interpretuje jego etapy
     /// `stage` (classify/ocr/embed) bez ponownego resolve.
     pipeline: Arc<CvPipeline>,
     /// Wyniki etapów `frame` tej klatki: (stage_id, detekcje). Etapy cold
     /// wybieraja rodzica po `stage_id`; publikacja scala grupy w kolejności
     /// etapów pipeline'u.
     stage_dets: Vec<(String, Vec<Detection>)>,
-    /// Boxy pojazdow (trakowane) TEJ klatki — cold path asocjuje znaki do nich.
+    /// Boxy pojazdow (trakowane) TEJ klatki - cold path asocjuje znaki do nich.
     vehicles: Vec<Detection>,
 }
 
@@ -2258,7 +2258,7 @@ fn ensure_cold_started() -> mpsc::Sender<DetectionEvent> {
 const COALESCE_REFRESH: Duration = Duration::from_secs(2);
 const BBOX_BUCKET: f32 = 0.02;
 /// Total frame bytes allowed in flight on the cold path (memory bound that makes
-/// the queue cap meaningful — the count cap alone could pin GiBs of RGB frames).
+/// the queue cap meaningful - the count cap alone could pin GiBs of RGB frames).
 const COLD_BYTE_BUDGET: usize = 256 * 1024 * 1024;
 
 /// Per-camera cold-path scheduling state.
@@ -2266,7 +2266,7 @@ struct ColdCamState {
     last_sig: u64,
     last_emit: Instant,
     in_flight: bool,
-    /// Freshest frame that arrived while `in_flight` — held (not dropped) and
+    /// Freshest frame that arrived while `in_flight` - held (not dropped) and
     /// promoted by `release_cold` when the current enrichment finishes, so the
     /// overlay always converges to the LATEST scene instead of stalling on the
     /// one that happened to win the slot. `(sig, event)`; a newer arrival
@@ -2294,7 +2294,7 @@ struct ColdMetrics {
     /// latest-pending this is the only "inflight drop": one held frame per camera
     /// survives, older held frames are dropped in favour of the freshest.
     dropped_inflight: AtomicU64,
-    /// Frames HELD as the freshest pending (not lost — enriched when the slot frees).
+    /// Frames HELD as the freshest pending (not lost - enriched when the slot frees).
     pended: AtomicU64,
     dropped_full: AtomicU64,
     dropped_budget: AtomicU64,
@@ -2329,18 +2329,18 @@ fn detection_sig(dets: &[Detection]) -> u64 {
 
 /// Outcome of the cold admission gate.
 enum ColdAdmit {
-    /// Slot reserved — send this event to the consumer now.
+    /// Slot reserved - send this event to the consumer now.
     Send(DetectionEvent),
-    /// Camera busy — event stored as the freshest pending; `release_cold` will
+    /// Camera busy - event stored as the freshest pending; `release_cold` will
     /// promote it when the current enrichment finishes. Nothing to send now.
     Held,
-    /// Coalesced (identical recent scene) or over byte budget — genuinely skipped.
+    /// Coalesced (identical recent scene) or over byte budget - genuinely skipped.
     Dropped,
 }
 
 /// Coalesce + rate-limit + byte-budget gate with LATEST-PENDING backpressure.
 /// When the camera is idle it reserves the slot and returns `Send(ev)`. When the
-/// camera is already enriching, it does NOT drop the frame — it keeps `ev` as the
+/// camera is already enriching, it does NOT drop the frame - it keeps `ev` as the
 /// per-camera freshest pending (`Held`), so the overlay converges to the latest
 /// scene rather than stalling on whichever frame won the slot. Only identical
 /// recent scenes (coalesce) and budget overflow are truly `Dropped`. Per-camera
@@ -2363,7 +2363,7 @@ fn admit_or_pend_cold(sig: u64, frame_bytes: usize, ev: DetectionEvent) -> ColdA
         }
         // Keep the FRESHEST frame. Replacing an older pending drops the superseded
         // one (real loss); a first pending is merely held. Pending frames are NOT
-        // byte-reserved here (≤1 per camera bounds memory) — reservation happens
+        // byte-reserved here (≤1 per camera bounds memory) - reservation happens
         // in `release_cold` at promotion, matching that run's later release.
         if entry.pending.is_some() {
             metrics()
@@ -2475,7 +2475,7 @@ impl Drop for ColdSlot {
 
 /// Cold path (FAZA 2): interpretuje etapy `stage` pipeline'u (classify → stan,
 /// ocr → tekst) na cropach detekcji rodzica, publikuje wzbogacony zestaw dla
-/// TEGO SAMEGO `captured_ms` co FAZA 1 — overlay podmienia surowe boxy na
+/// TEGO SAMEGO `captured_ms` co FAZA 1 - overlay podmienia surowe boxy na
 /// wzbogacone etykiety. Gdy kamera ma przypisany flow analizy
 /// (`analysis_flow_id`), flow biegnie PO etapach cold pipeline'u i dostaje w
 /// meta już wzbogacone detekcje; publikacja flow może je nadpisać
@@ -2484,7 +2484,7 @@ impl Drop for ColdSlot {
 /// the cross-camera inference batcher only ever saw one frame's crops per window;
 /// running up to `COLD_WORKERS` events at once lets crops from many cameras coalesce
 /// into one big GPU forward per model. Per-camera in-flight is still 1 (admit_cold)
-/// and the byte budget still bounds memory — this only widens CROSS-camera concurrency.
+/// and the byte budget still bounds memory - this only widens CROSS-camera concurrency.
 fn cold_workers() -> usize {
     crate::vision::settings::get().cold_workers.clamp(1, 1024)
 }
@@ -2516,8 +2516,8 @@ async fn cold_consumer(mut rx: mpsc::Receiver<DetectionEvent>) {
                 mut vehicles,
             } = ev;
             let bytes = frame.len();
-            // RAII: releases this camera's in-flight slot + bytes on drop — including
-            // an unwind if publish/enrich panics — so a camera can never be wedged.
+            // RAII: releases this camera's in-flight slot + bytes on drop - including
+            // an unwind if publish/enrich panics - so a camera can never be wedged.
             let slot = ColdSlot {
                 camera_id: camera_id.clone(),
                 bytes,
@@ -2538,7 +2538,7 @@ async fn cold_consumer(mut rx: mpsc::Receiver<DetectionEvent>) {
             .await;
             let enrich_ms = enrich_start.elapsed().as_millis() as u32;
             let proc_ms = detect_ms + enrich_ms;
-            // Feed the ingest session's periodic metrics line — these timings are
+            // Feed the ingest session's periodic metrics line - these timings are
             // otherwise measured and thrown away.
             super::stage_metrics::record(&camera_id, detect_ms, enrich_ms);
             // Enriched signs now carry `vehicle_id`. Publish them WITH the vehicle
@@ -2557,7 +2557,7 @@ async fn cold_consumer(mut rx: mpsc::Receiver<DetectionEvent>) {
                 captured_ms,
                 pts_ns,
                 proc_ms,
-                // FAZA 2: signs now carry final `vehicle_id` + OCR/stan enrichment —
+                // FAZA 2: signs now carry final `vehicle_id` + OCR/stan enrichment -
                 // this is the ONLY publish the event recorder buckets per vehicle.
                 true,
                 merged.clone(),
@@ -2655,7 +2655,7 @@ async fn camera_flow_id(camera_id: &str) -> Option<String> {
     flow_id
 }
 
-/// §2.5 — the camera entry point's stamp, as one named function so it is
+/// §2.5 - the camera entry point's stamp, as one named function so it is
 /// testable and so there is a single place that decides what a camera run
 /// reports as.
 ///
@@ -2677,7 +2677,7 @@ fn camera_flow_request_meta(camera_id: &str) -> crate::flow_engine::dispatcher::
 /// RGB frame as an Image blob, builds the initial envelope (payload = Image, meta
 /// carries the pipeline-enriched detections + camera id), dispatches by flow id
 /// and publishes the resulting detections back to the bus so the live overlay
-/// reflects the flow's enrichment/verdict. Errors are logged, never fatal — the
+/// reflects the flow's enrichment/verdict. Errors are logged, never fatal - the
 /// cold path keeps draining and the slot is released by the caller's `ColdSlot`.
 async fn run_camera_flow(
     disp: Arc<crate::flow_engine::dispatcher::FlowDispatcher>,
@@ -2706,7 +2706,7 @@ async fn run_camera_flow(
     };
     // Ephemeral frame store: the frame lives in memory only for the duration of
     // this flow run (read by the flow's nodes via the composite ctx.blobs) and is
-    // deleted below — it never touches the durable blob store / disk.
+    // deleted below - it never touches the durable blob store / disk.
     let frame_blobs = disp.frame_blobs();
     let blob_ref = match frame_blobs.put(frame.to_vec(), "image/x-rgb24").await {
         Ok(r) => r,
@@ -2778,7 +2778,7 @@ fn publish_flow_detections(
         Some(v) => match serde_json::from_value::<Vec<Detection>>(v.clone()) {
             Ok(dets) => Some(dets),
             Err(e) => {
-                // The flow left a detections value the overlay can't read — fall
+                // The flow left a detections value the overlay can't read - fall
                 // back to the detector boxes rather than silently dropping them.
                 warn!("[vision_analysis] flow {camera_id}: meta[detections] unparseable, publishing original: {e}");
                 None
@@ -2792,7 +2792,7 @@ fn publish_flow_detections(
         pts_ns,
         proc_ms,
         // Flow overlay: OCR-enriched but NOT vehicle-stamped (the flow engine has
-        // no vehicle association), so it feeds the overlay only — never bucketing.
+        // no vehicle association), so it feeds the overlay only - never bucketing.
         false,
         enriched.unwrap_or(original),
         detection_bus::MotionSignal::default(),
@@ -2805,13 +2805,13 @@ fn publish_flow_detections(
 /// ponownie (odswiezenie), co lapie realne zmiany (np. tablica zmienila stan).
 const ENRICH_TTL: Duration = Duration::from_secs(3);
 
-/// Wiek, po ktorym wpis cache jest usuwany przy ewikcji — wyrazniej dluzszy niz
+/// Wiek, po ktorym wpis cache jest usuwany przy ewikcji - wyrazniej dluzszy niz
 /// `ENRICH_TTL`, by track, ktory chwilowo zniknal i wrocil, wciaz mial swoj stan.
 const ENRICH_CACHE_EVICT_AGE: Duration = Duration::from_secs(10);
 
 /// Co ile zapisow do cache uruchamiamy ewikcje przestarzalych wpisow. Ewikcja
 /// licznikowa (analogicznie do leak-fixu trackera) trzyma mape ograniczona bez
-/// osobnego watku — martwe tracki znikaja przy okazji kolejnych zapisow.
+/// osobnego watku - martwe tracki znikaja przy okazji kolejnych zapisow.
 const ENRICH_EVICT_EVERY: usize = 256;
 
 /// Wynik jednego etapu cold dla jednego tracku. Po przejściu na batchowanie każda
@@ -2819,13 +2819,13 @@ const ENRICH_EVICT_EVERY: usize = 256;
 /// więc `stan` jest nakładany bezpośrednio i NIE jest już cache'owany. Jedynym
 /// stanem cross-frame trzymanym w tej strukturze jest histogram głosów OCR.
 ///
-/// `tekst` niesie AKTUALNIE zwycięski odczyt OCR PO BRAMCE pewności+zgodności —
+/// `tekst` niesie AKTUALNIE zwycięski odczyt OCR PO BRAMCE pewności+zgodności -
 /// nie surowy odczyt jednej klatki. `tekst_conf` to średnia pewność zwycięzcy
 /// (0..1). `tekst_votes` to CONFIDENCE-WEIGHTED histogram głosów per track: OCR
 /// chwieje się o ±1 znak klatka-do-klatki (OKR7408↔ORR7408↔DRR7408); poprawne
 /// znaki są stałe i czytane z wysoką pewnością, więc ważone głosowanie wygrywa
 /// prawdziwą tablicę, a niepewny szum (tablica zasłonięta/rozmyta) nie zbiera ani
-/// dużej wagi, ani zgody — bramka zwraca wtedy "nieczytelna" (`None`) zamiast
+/// dużej wagi, ani zgody - bramka zwraca wtedy "nieczytelna" (`None`) zamiast
 /// zmyślonego numeru. `at` datuje ostatnie dotknięcie wpisu.
 #[derive(Clone)]
 struct CachedEnrich {
@@ -2856,7 +2856,7 @@ struct VoteOutcome {
     confidence: Option<f32>,
 }
 
-/// Proces-wide stan glosowania OCR kluczowany po (camera_id, stage_id, track_id) —
+/// Proces-wide stan glosowania OCR kluczowany po (camera_id, stage_id, track_id) -
 /// stage_id to etap COLD pipeline'u, wiec dwa etapy OCR nad tym samym rodzicem nie
 /// koliduja. Trzyma histogram glosow per track (`tekst_votes`) + aktualnego
 /// zwyciezce; classify NIE jest juz cache'owany (kazda klatka liczy od zera).
@@ -2866,7 +2866,7 @@ fn enrich_cache() -> &'static Mutex<HashMap<(String, String, u32), CachedEnrich>
 }
 
 /// Zwraca swiezy (`at.elapsed() < ENRICH_TTL`) wpis cache dla (etap, track) albo
-/// `None` (brak wpisu lub przeterminowany). Klon jest tani — `stan` to zwykle
+/// `None` (brak wpisu lub przeterminowany). Klon jest tani - `stan` to zwykle
 /// 0-2 stringi.
 fn enrich_cache_fresh(camera_id: &str, stage_id: &str, track_id: u32) -> Option<CachedEnrich> {
     let cache = enrich_cache().lock().unwrap_or_else(|e| e.into_inner());
@@ -2884,7 +2884,7 @@ const OCR_VOTE_MAX_VARIANTS: usize = 8;
 
 /// Górny limit sumy zliczonych odczytów per track. Klamrowanie utrzymuje głos
 /// adaptacyjnym: gdy tablica realnie się zmieni (nowy pojazd dostał to samo
-/// track_id), stary zwycięzca nie może prowadzić w nieskończoność — po dojściu
+/// track_id), stary zwycięzca nie może prowadzić w nieskończoność - po dojściu
 /// do limitu histogram jest wykładniczo wygaszany, więc nowe odczyty przejmują
 /// prowadzenie.
 const OCR_VOTE_MAX_TOTAL: u32 = 30;
@@ -2943,7 +2943,7 @@ fn ocr_vote(
         }
         None => {
             if votes.len() >= OCR_VOTE_MAX_VARIANTS {
-                // Wyrzuć najlżejszy wariant, by ograniczyć mapę — wobble rodzi
+                // Wyrzuć najlżejszy wariant, by ograniczyć mapę - wobble rodzi
                 // tylko kilka wariantów, więc ewikcja odpala się rzadko.
                 if let Some(pos) = votes
                     .iter()
@@ -2966,7 +2966,7 @@ fn ocr_vote(
 }
 
 /// Applies the confidence+agreement gate to a track's current weighted votes
-/// WITHOUT adding a read — used both after a vote and when a frame produced no
+/// WITHOUT adding a read - used both after a vote and when a frame produced no
 /// read (the winner may still be strong enough from earlier frames). Returns the
 /// gated winner or an unreadable outcome.
 fn gate_votes(
@@ -3024,7 +3024,7 @@ fn gate_votes(
 /// COLD, ścieżka OCR: pod JEDNYM lockiem wciela jeden odczyt (string + pewność)
 /// do CONFIDENCE-WEIGHTED histogramu głosów tracku, stosuje bramkę
 /// pewności+zgodności i zwraca aktualnego zwycięzcę (albo `None` = nieczytelna).
-/// W odróżnieniu od classify OCR nie jest cache-skipowany — re-czytamy co cykl
+/// W odróżnieniu od classify OCR nie jest cache-skipowany - re-czytamy co cykl
 /// cold (GPU-tani ~2-3 ms) i pozwalamy ważonemu głosowaniu ustabilizować
 /// chwiejny znak. `read == None` (odczyt niezwalidowany/nieudany) NIE jest
 /// głosowany, ale wciąż PRZELICZA bramkę nad dotychczasowymi głosami (zwycięzca
@@ -3090,7 +3090,7 @@ fn apply_stage_output(det: &mut Detection, output: Option<CvStageOutput>, value:
 
 /// HOT: przypisuje detekcjom etapu `detect_stage_id` aktualnego zwyciezce
 /// glosowania OCR (`enrich_cache_fresh`) dla etapow cold, ktore maja ten etap za
-/// rodzica — box FAZY 1 niesie ustabilizowany `tekst` natychmiast, bez czekania na
+/// rodzica - box FAZY 1 niesie ustabilizowany `tekst` natychmiast, bez czekania na
 /// cold path. Classify nie jest juz cache'owany, wiec `stan` domalowuje dopiero
 /// FAZA 2 (swiezy odczyt per klatka).
 fn apply_cached_enrichment(
@@ -3126,7 +3126,7 @@ fn apply_cached_enrichment(
 // -----------------------------------------------------------------------------
 //
 // When a track's plate/ADR OCR winner reaches a NEW best confidence, we snapshot
-// the WHOLE camera frame (downscaled), NOT a crop — the operator wants the scene
+// the WHOLE camera frame (downscaled), NOT a crop - the operator wants the scene
 // where the plate/ADR is clearly visible. The snap ref rides the `Detection`
 // (`tekst_thumb_ref`) to the event recorder, which promotes it into the
 // `recordings.plate_thumb_ref`/`adr_thumb_ref` list thumbnail. Capture is
@@ -3139,7 +3139,7 @@ fn apply_cached_enrichment(
 const THUMB_MAX_EDGE: u32 = 480;
 
 /// A read must beat the track's previous best confidence by at least this margin
-/// to trigger a fresh thumbnail save — bounds churn from frame-to-frame jitter.
+/// to trigger a fresh thumbnail save - bounds churn from frame-to-frame jitter.
 const THUMB_CONF_IMPROVE_MARGIN: f32 = 0.03;
 
 /// Per-(camera, ocr_mode, track) best OCR confidence for which a thumbnail was
@@ -3186,7 +3186,7 @@ fn thumb_should_capture(camera_id: &str, mode_key: &str, track_id: u32, conf: f3
 /// snapshotting every frame.
 const SCENE_THUMB_INTERVAL: Duration = Duration::from_secs(3);
 
-/// True at most once per [`SCENE_THUMB_INTERVAL`] per camera — so a vehicle
+/// True at most once per [`SCENE_THUMB_INTERVAL`] per camera - so a vehicle
 /// present but unread (no plate/ADR) still yields a full-frame thumbnail.
 fn scene_thumb_should_capture(camera_id: &str) -> bool {
     static LAST: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
@@ -3211,7 +3211,7 @@ fn scene_thumb_should_capture(camera_id: &str) -> bool {
 /// panel renders. Attribution goes to the camera's owning addon/org/retention
 /// (same identity the event recorder uses), so the thumbnail lives in the same
 /// tenant scope as the clip. Returns the snapshot ref on success, `None` on any
-/// failure (a missing thumbnail degrades to a placeholder — never fatal to
+/// failure (a missing thumbnail degrades to a placeholder - never fatal to
 /// enrichment). On a DB-insert failure the just-written file is purged so no
 /// orphan is left behind, mirroring the host-function snapshot path.
 async fn save_event_thumbnail(camera_id: &str, rgb24: &[u8], w: u32, h: u32) -> Option<String> {
@@ -3313,7 +3313,7 @@ struct VehicleBox {
 ///      by (a) larger containment fraction `area(s∩v)/area(s)`, then (b) smaller
 ///      vehicle area (the tighter box is the real owner), then (c) smaller
 ///      `vehicle_id` (stable, deterministic).
-///   2. FALLBACK — no vehicle contains the center: the vehicle with the largest
+///   2. FALLBACK - no vehicle contains the center: the vehicle with the largest
 ///      overlap fraction, accepted only if it is ≥ [`MIN_VEHICLE_OVERLAP`].
 ///   3. Otherwise `0` (unassigned): kept for overlay, excluded from per-truck
 ///      grouping.
@@ -3401,7 +3401,7 @@ fn assign_vehicle(sign_bbox: &[f32; 4], vehicles: &[VehicleBox]) -> u32 {
 /// their own track_id as `vehicle_id` (self-assignment) so the overlay/grouping
 /// is uniform. Called at the TAIL of `run_cold_stages` (the full frame is known
 /// and enrichment is done). No-op when `vehicles` is empty (degrades to today's
-/// single-bag behavior — every sign keeps `vehicle_id = 0`).
+/// single-bag behavior - every sign keeps `vehicle_id = 0`).
 fn stamp_vehicle_ids(stage_dets: &mut [(String, Vec<Detection>)], vehicles: &[VehicleBox]) {
     for (_, dets) in stage_dets.iter_mut() {
         for det in dets.iter_mut() {
@@ -3480,11 +3480,11 @@ async fn cold_stage_forward(
                 _ => cold_stage_per_crop(executor, model, op, ocr_mode.clone(), items).await,
             }
         }
-        // ADR placards: submit every crop to the cross-camera ADR batcher — the
+        // ADR placards: submit every crop to the cross-camera ADR batcher - the
         // rows of ALL placards (from all cameras) run as ONE forward instead of one
         // tiny 2-row forward per placard. A crop the CRNN could not read (or whose
         // UN failed the `snap_adr` catalog snap) keeps today's per-crop executor
-        // path, which retries the CRNN and then falls back to PP-OCRv5 — exactly
+        // path, which retries the CRNN and then falls back to PP-OCRv5 - exactly
         // `ocr_adr_local`'s semantics, so no read is ever lost to batching.
         #[cfg(all(
             feature = "vision-ort",
@@ -3539,9 +3539,9 @@ async fn cold_stage_forward(
 /// `params.ocr_mode`), embed → jawny skip z warn-once. Wszystkie cropy etapu ida
 /// JEDNYM zbatchowanym forwardem gdy alias rozwiazuje sie do lokalnego silnika
 /// (`classify_batch`/`read_batch`); inaczej per-crop fallback przez executor
-/// (`cold_stage_per_crop`). Kazda klatka czyta OD ZERA — brak cache-skipu, jedynym
+/// (`cold_stage_per_crop`). Kazda klatka czyta OD ZERA - brak cache-skipu, jedynym
 /// stanem cross-frame jest histogram glosow OCR. Zaden blad nie wychodzi na
-/// zewnatrz — etap bez wyniku zostawia pole puste. Na koncu asocjuje kazdy
+/// zewnatrz - etap bez wyniku zostawia pole puste. Na koncu asocjuje kazdy
 /// znak/tablice z pojazdem (`stamp_vehicle_ids`).
 async fn run_cold_stages(
     camera_id: &str,
@@ -3563,7 +3563,7 @@ async fn run_cold_stages(
         stamp_vehicle_ids(stage_dets, &vehicle_boxes(vehicles));
         return;
     };
-    // Wzbogacenie budowane od zera z cache/forwardow etapow — hot path zdazyl
+    // Wzbogacenie budowane od zera z cache/forwardow etapow - hot path zdazyl
     // juz przypisac swieze wpisy cache tej samej klatce (FAZA 1), wiec reset
     // chroni przed zdublowanym `stan` przy ponownym `extend`.
     for (_, dets) in stage_dets.iter_mut() {
@@ -3578,8 +3578,8 @@ async fn run_cold_stages(
     // borrow nothing from `stage_dets` and can overlap. The pipeline validator's
     // depth-2 invariant (`cv_pipeline::validate`: a crop stage may only hang off a
     // detect/frame stage, never another crop stage) guarantees no cold stage reads
-    // another cold stage's output — the crops select on `bbox`/`klasa`/`track_id`,
-    // which cold stages never write — so the stages are provably independent.
+    // another cold stage's output - the crops select on `bbox`/`klasa`/`track_id`,
+    // which cold stages never write - so the stages are provably independent.
     let mut plans: Vec<ColdStagePlan> = Vec::new();
     for stage in cv_pipeline::cold_stages(pipeline) {
         let CvStageInput::Stage {
@@ -3591,7 +3591,7 @@ async fn run_cold_stages(
         };
         if stage.op == CvOp::Embed {
             // Jedyny dopuszczony brak wykonania: walidator przyjmuje op=embed,
-            // ale silnik nie ma jeszcze operacji Embed na surface CameraCv —
+            // ale silnik nie ma jeszcze operacji Embed na surface CameraCv -
             // etap jest JAWNIE pomijany (nigdy cicho).
             warn_once(
                 &format!("embed:{}", stage.stage_id),
@@ -3603,7 +3603,7 @@ async fn run_cold_stages(
             continue;
         }
         let op = stage.op;
-        // Tylko classify/ocr wzbogacaja — detect nie ma tu forwardu (embed
+        // Tylko classify/ocr wzbogacaja - detect nie ma tu forwardu (embed
         // odfiltrowany wyzej), wiec pomijamy caly etap bez zbierania cropow.
         if !matches!(op, CvOp::Classify | CvOp::Ocr) {
             continue;
@@ -3620,7 +3620,7 @@ async fn run_cold_stages(
         // Zbierz WSZYSTKIE pasujace klasami detekcje tego etapu w JEDNA liste
         // (indeks detekcji + crop Arc + wymiary + klasa do logu). NIE ma juz
         // skipu cache po tracku: kazda klatka czyta od zera (zly pierwszy odczyt
-        // nie moze sie utrwalic) — jedynym stanem cross-frame jest histogram
+        // nie moze sie utrwalic) - jedynym stanem cross-frame jest histogram
         // glosow OCR (`enrich_cache_vote_ocr`). `items` niesie dane WLASNE, wiec
         // batchowany forward / fallback nie pozycza `dets` przez await; wyniki
         // nakladamy mutowalnie PO obliczeniu (indeks wraca po pozycji w `items`).
@@ -3646,12 +3646,12 @@ async fn run_cold_stages(
         }
 
         // Czy alias etapu rozwiazuje sie do LOKALNEGO wbudowanego silnika, ktory
-        // umiemy zbatchowac jednym forwardem? Jesli tak — omijamy per-crop
+        // umiemy zbatchowac jednym forwardem? Jesli tak - omijamy per-crop
         // indirection egzekutora i wolamy singleton wprost (`classify_batch` /
-        // `read_batch`). Jesli nie (mesh/zdalny/onnx-cv/tryb ADR) — fallback na
+        // `read_batch`). Jesli nie (mesh/zdalny/onnx-cv/tryb ADR) - fallback na
         // istniejaca sciezke per-crop przez `execute_camera_cv`.
         let engine = {
-            // §2.5 — a resolver PROBE (does this alias land on a local embedded
+            // §2.5 - a resolver PROBE (does this alias land on a local embedded
             // engine?), not a dispatch: nothing is executed under this context.
             let mut ctx = RuntimeContext::new(
                 None,
@@ -3720,7 +3720,7 @@ async fn run_cold_stages(
             CvOcrMode::Plate | CvOcrMode::Generic => "plate",
         };
         // Lazily built full-scene RGB frame (whole camera image), produced at most
-        // once per stage and only when a capture actually fires — the NV12
+        // once per stage and only when a capture actually fires - the NV12
         // download/convert on the zero-copy path is not free.
         for ((idx, _, _, _, _), value) in plan.items.iter().zip(outputs) {
             let det = &mut dets[*idx];
@@ -3737,7 +3737,7 @@ async fn run_cold_stages(
                 // Snapshot the WHOLE downscaled frame (not the crop) as the event
                 // thumbnail: on a new best read for this track, OR on the per-camera
                 // scene throttle so an event ALWAYS gets a photo even when the plate/
-                // ADR is never read (a vehicle is present — this OCR stage is running
+                // ADR is never read (a vehicle is present - this OCR stage is running
                 // on its placard/plate detection). Never overwrite a thumb already
                 // captured for this detection.
                 let want_best = conf
@@ -3766,7 +3766,7 @@ async fn run_cold_stages(
     // fires inside an OCR stage, so a truck whose plate/ADR is never read (or one
     // that shows only stickers) would get no picture. If no detection captured a
     // thumbnail this frame, snapshot the whole scene once (per-camera throttled)
-    // and attach it to the largest vehicle box — else the first sign — so the
+    // and attach it to the largest vehicle box - else the first sign - so the
     // recorder always promotes a list thumbnail.
     let any_thumb = stage_dets
         .iter()
@@ -3827,7 +3827,7 @@ fn cold_full_rgb(
 /// COLD fallback per-crop: gdy alias etapu NIE rozwiazuje sie do lokalnego
 /// batchowalnego silnika (mesh/zdalny/onnx-cv/ADR), kazdy crop idzie osobno przez
 /// `execute_camera_cv` (`classify_crop`/`ocr_crop`). Forwardy lecą RÓWNOLEGLE
-/// (`join_all`) — pule sesji sa concurrency-safe, wiec latencja etapu to max(crop)
+/// (`join_all`) - pule sesji sa concurrency-safe, wiec latencja etapu to max(crop)
 /// zamiast sum(crops). Zwraca `CachedEnrich` per crop w kolejnosci `items`.
 async fn cold_stage_per_crop(
     executor: &Arc<ModelRuntimeExecutor>,
@@ -3858,7 +3858,7 @@ async fn cold_stage_per_crop(
                 CvOp::Detect | CvOp::Embed => (Vec::new(), None),
             };
             // The executor path (mesh/remote/PP-OCRv5) carries NO per-read
-            // confidence — its `CameraCvResult::Text` has already passed the
+            // confidence - its `CameraCvResult::Text` has already passed the
             // engine's own validation (`waliduj_tablice_pl` / `snap_adr`), so a
             // hit is treated as fully confident (`1.0`) for the vote. It then
             // still gates on AGREEMENT, matching the pre-confidence behavior of
@@ -3969,7 +3969,7 @@ async fn read_batch_local(crops: &[(Arc<[u8]>, u32, u32)]) -> Option<Vec<(Option
 /// ALL cameras aggregate into one `AdrOcr::read_adr_batch` forward instead of a
 /// tiny 2-row forward per placard. The raw `(kemler, un)` read gets the same
 /// `snap_adr` catalog snap as `ocr_adr_local`; a per-crop `None` (nothing read /
-/// UN not in the catalog) is a RESULT — the caller re-routes just those crops
+/// UN not in the catalog) is a RESULT - the caller re-routes just those crops
 /// through the per-crop executor path to keep the PP-OCRv5 fallback. Outer
 /// `None` (batcher unavailable / any submit error) → the caller falls back
 /// per-crop for the whole stage (never loses enrichment). `submit_all` blocks
@@ -4031,7 +4031,7 @@ async fn read_batch_local(crops: &[(Arc<[u8]>, u32, u32)]) -> Option<Vec<(Option
 }
 
 /// COLD: klasyfikacja stanu jednego cropu przez executor (alias etapu).
-/// `None` = etap bez wyniku (blad executora / nieoczekiwany wariant) — nigdy
+/// `None` = etap bez wyniku (blad executora / nieoczekiwany wariant) - nigdy
 /// blad na zewnatrz.
 async fn classify_crop(
     executor: &Arc<ModelRuntimeExecutor>,
@@ -4051,7 +4051,7 @@ async fn classify_crop(
             },
         },
     };
-    // §2.5 — camera cold path; the crop helper knows its stage, not the camera.
+    // §2.5 - camera cold path; the crop helper knows its stage, not the camera.
     let mut ctx = RuntimeContext::new(
         None,
         FlowOrigin::Camera,
@@ -4074,8 +4074,8 @@ async fn classify_crop(
 }
 
 /// COLD: OCR jednego cropu przez executor (alias etapu, tryb z parametrow
-/// etapu). Sukces z `tekst = None` znaczy "nic nie rozpoznano" — to wynik,
-/// nie blad. `None` przy bledzie executora — nigdy blad na zewnatrz.
+/// etapu). Sukces z `tekst = None` znaczy "nic nie rozpoznano" - to wynik,
+/// nie blad. `None` przy bledzie executora - nigdy blad na zewnatrz.
 async fn ocr_crop(
     executor: &Arc<ModelRuntimeExecutor>,
     alias: &str,
@@ -4096,7 +4096,7 @@ async fn ocr_crop(
             mode,
         },
     };
-    // §2.5 — camera cold path; the crop helper knows its stage, not the camera.
+    // §2.5 - camera cold path; the crop helper knows its stage, not the camera.
     let mut ctx = RuntimeContext::new(
         None,
         FlowOrigin::Camera,
@@ -4420,7 +4420,7 @@ mod tests {
     }
 
     /// Histogram jest ograniczony: >OCR_VOTE_MAX_VARIANTS różnych stringów nie
-    /// rozdyma mapy — najlżejszy wariant wypada.
+    /// rozdyma mapy - najlżejszy wariant wypada.
     #[test]
     fn ocr_vote_bounds_variant_count() {
         let mut votes: Vec<TekstVote> = Vec::new();
@@ -4430,7 +4430,7 @@ mod tests {
         assert!(votes.len() <= OCR_VOTE_MAX_VARIANTS);
     }
 
-    /// Pipeline jednoetapowy (jeden `detect` na klatce) — minimum do złożenia
+    /// Pipeline jednoetapowy (jeden `detect` na klatce) - minimum do złożenia
     /// [`FrameJob`] w testach domykania.
     fn detect_pipeline(stage: &str) -> CvPipeline {
         CvPipeline {
@@ -4555,7 +4555,7 @@ mod tests {
     }
 
     /// Ordering gate: kamera z otwartym jobem NIE przyjmuje drugiej klatki, więc
-    /// nawet przy K współbieżnych forwardach jedna kamera ma ≤1 klatkę w locie —
+    /// nawet przy K współbieżnych forwardach jedna kamera ma ≤1 klatkę w locie -
     /// jej publikacje pozostają monotoniczne po `captured_ms`.
     #[test]
     fn ordering_gate_blocks_second_frame_while_camera_job_open() {
@@ -4568,7 +4568,7 @@ mod tests {
 
     /// K>1 poza kolejnością: dwie kamery, po jednej klatce w locie (ordering gate
     /// gwarantuje ≤1 job/kamera). Forwardy kończą się W ODWROTNEJ kolejności
-    /// (młodsza kamera pierwsza) — wynik każdego routuje się do WŁASNEGO joba po
+    /// (młodsza kamera pierwsza) - wynik każdego routuje się do WŁASNEGO joba po
     /// `job_id`, więc publikacja niesie `captured_ms` tej właśnie kamery. Dowodzi,
     /// że współbieżne, nie-w-kolejności zakończenia nie mieszają strumieni kamer
     /// i nie regresują per-kamerowej kolejności publikacji.
@@ -4601,7 +4601,7 @@ mod tests {
             added: Instant::now(),
         };
 
-        // Kamera B (młodsza klatka, job_id=2) kończy PIERWSZA — celowo poza
+        // Kamera B (młodsza klatka, job_id=2) kończy PIERWSZA - celowo poza
         // kolejnością względem starszej kamery A.
         apply_forward_result(&mut jobs, vec![item_b], Ok(empty_detections()), &cold_tx);
         assert!(jobs.contains_key(&1), "job kamery A wciąż otwarty");
@@ -4616,7 +4616,7 @@ mod tests {
     }
 
     /// Panika/abort zadania forwardu (`JoinError`) NIE może zostawić otwartych
-    /// etapów — inaczej ordering gate zablokowałby kamerę na zawsze. Błąd joina
+    /// etapów - inaczej ordering gate zablokowałby kamerę na zawsze. Błąd joina
     /// domyka wszystkie pozycje batcha jako porażkę i finalizuje job.
     #[test]
     fn join_error_closes_batch_stages_no_leak() {
@@ -4634,7 +4634,7 @@ mod tests {
         // Symulacja porażki joina: cała pozycja domknięta jako porażka. Job bez
         // żadnego udanego etapu finalizuje się bez publikacji (results puste).
         apply_forward_result(&mut jobs, vec![item], Ok(force_error_output()), &cold_tx);
-        assert!(jobs.is_empty(), "job domknięty mimo błędu — brak wycieku");
+        assert!(jobs.is_empty(), "job domknięty mimo błędu - brak wycieku");
     }
 
     fn force_error_output() -> ForwardOutput {
@@ -4647,7 +4647,7 @@ mod tests {
     }
 
     /// P1: gdy forward ukończy się, jego permit jest zwolniony ZANIM wynik zostanie
-    /// zaaplikowany — to okno, które drenaż-przed-acquire zamyka. Test dowodzi obu
+    /// zaaplikowany - to okno, które drenaż-przed-acquire zamyka. Test dowodzi obu
     /// faktów (permit wolny + wynik wciąż w JoinSet) oraz dyscypliny „apply przed
     /// acquire": po zastosowaniu wyniku permit jest ponownie dostępny.
     #[tokio::test]
@@ -4727,7 +4727,7 @@ mod tests {
         );
     }
 
-    /// P2: graceful-drain AWAITuje trwający (wolny) forward do końca i APLIKUJE go —
+    /// P2: graceful-drain AWAITuje trwający (wolny) forward do końca i APLIKUJE go -
     /// nie porzuca/abortuje. Dowód: job z 50 ms forwardem finalizuje się po pętli
     /// `join_next_with_id().await` (ta sama pętla co w silniku na shutdown).
     #[tokio::test]
@@ -4760,7 +4760,7 @@ mod tests {
         );
     }
 
-    /// §2.5 — the camera entry point stamps `camera` origin and names the CAMERA
+    /// §2.5 - the camera entry point stamps `camera` origin and names the CAMERA
     /// as a system actor, with no user behind it. Drives the production builder
     /// `run_camera_flow` uses, so changing the entry point's stamp fails here;
     /// constructing a `FlowRequestMeta` in the test body and asserting its own

@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Tier | 0 (MVP) / 1 / 2 |
-| HTML | `<tf-nazwa>` — `www/js/components/tf-nazwa.js`, style `controls.css` linie … |
-| Protokół addonów | `0x0…` `NazwaKomponentu` — `docs/ADDON_UI_COMPONENT_CATALOG_v1.md` §… |
-| Natywny (TentaEngine) | `tenta_ui_widgets::Nazwa` — status: planowany / w toku / gotowy |
+| HTML | `<tf-nazwa>` - `www/js/components/tf-nazwa.js`, style `controls.css` linie … |
+| Protokół addonów | `0x0…` `NazwaKomponentu` - `docs/ADDON_UI_COMPONENT_CATALOG_v1.md` §… |
+| Natywny (TentaEngine) | `tenta_ui_widgets::Nazwa` - status: planowany / w toku / gotowy |
 | Status dokumentu | draft / reviewed |
 
 Jedno zdanie: do czego służy i kiedy go **nie** używać (co użyć zamiast).
@@ -30,7 +30,7 @@ Tabela: wariant → wygląd → kiedy używać. Nazwy wariantów = enumy sdk-spe
 ## Rozmiary
 
 `sm` / `md` / `lg` → wysokość (`control.height`), typografia (`TextStyle`), odstępy,
-rozmiar ikony (`IconSize`). Minimalny cel dotykowy 44 px — jak go osiąga wariant `sm`.
+rozmiar ikony (`IconSize`). Minimalny cel dotykowy 44 px - jak go osiąga wariant `sm`.
 
 ## Stany
 

@@ -1,4 +1,4 @@
-# ADR number OCR — our own trained reader
+# ADR number OCR - our own trained reader
 
 A small, dedicated CRNN that reads the digit rows of ADR hazard plates (Kemler
 identification number on top, UN number on bottom) on dangerous-goods tank
@@ -23,7 +23,7 @@ start. The service is `ocr-training`
 (`tentaflow-containers/training/python/ocr-training/`): it collects rows from the
 project's **approved** COCO annotations, mixes them with synthetic rows generated
 on the fly (the deployment's `adr-list.json` pairs are the label source) and
-exports `adr_ocr.onnx` + `adr_ocr_alphabet.txt` — the two files this runtime
+exports `adr_ocr.onnx` + `adr_ocr_alphabet.txt` - the two files this runtime
 loads.
 
 The CRNN definition (`model.py`) and the synthetic generator (`gen_synth.py`)
@@ -34,7 +34,7 @@ reader was trained 100% on synthetic data, which is now just the
 
 ## Files
 
-- `eval.py` — honest evaluation harness against real crops vs the PP-OCRv5
+- `eval.py` - honest evaluation harness against real crops vs the PP-OCRv5
   baseline (expects a `real_crops/`, `labels.tsv`, `adr-list.json` next to it;
   eval data is provided separately and never committed).
-- `RAPORT.md` — measured results and honest limitations.
+- `RAPORT.md` - measured results and honest limitations.

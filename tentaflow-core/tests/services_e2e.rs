@@ -1,4 +1,4 @@
-// ============ File: services_e2e.rs — light integration tests for the unified services pipeline ============
+// ============ File: services_e2e.rs - light integration tests for the unified services pipeline ============
 //
 // These tests exercise the public surface that survived the N6/N7 refactor:
 //
@@ -9,7 +9,7 @@
 //   * `MeshServicesRegistry` accepts remote announces, exposes them
 //     through `all_remote()`, and forgets a node on disconnect.
 //
-// We intentionally do not spin up the full `Supervisor` — its constructor
+// We intentionally do not spin up the full `Supervisor` - its constructor
 // pulls in tokio watch channels, the live-handles cache, and a port allocator
 // the rest of the binary owns. The supervisor's first-tick contract is
 // covered by its own unit tests (`services::supervisor::tests`).
@@ -42,7 +42,7 @@ fn test_db() -> db::DbPool {
     Arc::new(db::Db::from_connection(conn))
 }
 
-// Deterministyczny cipher dla `deploy()` — testy nie zapisuja sekretu HF, wiec
+// Deterministyczny cipher dla `deploy()` - testy nie zapisuja sekretu HF, wiec
 // klucz zerowy wystarcza do rozwiazania (pustego) `hf_token`.
 fn test_cipher() -> tentaflow_core::crypto::SettingsCipher {
     tentaflow_core::crypto::SettingsCipher::new(&[0u8; 32])
@@ -321,12 +321,12 @@ async fn mesh_registry_remove_node_invalidates_remote_entries() {
 
 /// External deploy must reject manifests without `[deploy.external]`. The
 /// strategy ships in N7.5 and has no other place to be exercised end-to-end
-/// without a live Ollama daemon — this test guards the manifest gate.
+/// without a live Ollama daemon - this test guards the manifest gate.
 #[tokio::test]
 async fn external_deploy_rejects_manifest_without_external_section() {
     let db = test_db();
     let ports = Arc::new(PortAllocator::new((45_500, 45_599), Default::default()).unwrap());
-    // Embedded manifest — no [deploy.external].
+    // Embedded manifest - no [deploy.external].
     let manifest = dummy_embedded_manifest("emb-no-external");
 
     let job = create_deploy_job(

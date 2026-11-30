@@ -2,7 +2,7 @@
 // Plik: vision/mod.rs
 // Opis: Silniki vision (detekcja twarzy, emocje, pose) wkompilowane w binarke.
 //       Backend: tract-onnx (pure Rust ONNX runtime), bez ABI hell i bez Cargo
-//       features — kompiluje sie na linux/macos/windows/ios/android.
+//       features - kompiluje sie na linux/macos/windows/ios/android.
 //
 //       Kazdy silnik implementuje wlasciwy trait (FaceDetector /
 //       EmotionClassifier / PoseEstimator). Dispatcher (`load_engine`) bierze
@@ -64,12 +64,12 @@ pub mod classifier_stan;
 // Cross-camera dynamic-batching inference front-end. Aggregates state/plate/adr
 // crops from ALL cameras into one big batched forward per model (ort/TRT path).
 #[cfg(feature = "inference-vision-gpu")]
+pub mod depth_anything;
+#[cfg(feature = "inference-vision-gpu")]
 pub mod detector_rfdetr;
 #[cfg(all(feature = "inference-vision-gpu", feature = "vision-ort"))]
 pub mod inference_batcher;
-#[cfg(feature = "inference-vision-gpu")]
-pub mod depth_anything;
-// YOLOX-tiny COCO detector — vehicles run in parallel with RF-DETR (own ort
+// YOLOX-tiny COCO detector - vehicles run in parallel with RF-DETR (own ort
 // pool) so each ADR/plate/sticker can be associated to the vehicle it sits on;
 // persons feed the camera privacy probe.
 #[cfg(all(feature = "inference-vision-gpu", feature = "vision-ort"))]
@@ -78,32 +78,32 @@ pub mod detector_coco;
 #[cfg(all(feature = "inference-vision-gpu", feature = "vision-ort"))]
 pub mod face_yunet;
 // Real-image fixtures shared by the detector tests.
-#[cfg(all(test, feature = "inference-vision-gpu", feature = "vision-ort"))]
-mod test_frames;
 #[cfg(feature = "inference-vision-gpu")]
 pub mod ocr_plate;
+#[cfg(all(test, feature = "inference-vision-gpu", feature = "vision-ort"))]
+mod test_frames;
 // Shared OCR crop pre-processing: perspective deskew (angled plates) + env-gated
 // crop dumps. Feeds both the plate and ADR readers before the model.
 #[cfg(feature = "inference-vision-gpu")]
 pub mod ocr_prep;
 // Process-wide runner singletons (detector / COCO / face / classifier / OCR). Shared
-// by the camera analysis engine, the flow vision node, local CV and the batcher —
+// by the camera analysis engine, the flow vision node, local CV and the batcher -
 // none of which requires the `camera` ingest feature to exist.
 #[cfg(feature = "inference-vision-gpu")]
 pub mod runners;
 
-// Apple Vision OCR (VNRecognizeTextRequest) — ZAWSZE skompilowany na macOS/iOS,
+// Apple Vision OCR (VNRecognizeTextRequest) - ZAWSZE skompilowany na macOS/iOS,
 // bez feature flag (jak apple-tts). Systemowy silnik, nie wymaga modelu na dysku.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple_ocr;
 
-// PaddleOCR-VL (MLX) — parser dokumentow (tekst + struktura tabel + wzory) przez
+// PaddleOCR-VL (MLX) - parser dokumentow (tekst + struktura tabel + wzory) przez
 // libMLXBridge.dylib. Zawsze na macOS/iOS (target_os, bez feature flag), jak
 // apple_ocr. Rejestruje sie jako DocumentParser przy deployu `paddle-ocr-mlx`.
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod paddle_ocr_mlx;
 
-// PaddleOCR PP-OCRv5 (det -> cls -> rec) przez tract-onnx — embedded OCR runner
+// PaddleOCR PP-OCRv5 (det -> cls -> rec) przez tract-onnx - embedded OCR runner
 // dla nie-Apple (Linux/Windows). Ten sam trait OcrRunner co apple-ocr; pure tract
 // (jak reszta vision), wiec kompiluje sie w domyslnym buildzie bez feature flag.
 // Na macOS/iOS OCR pokrywa apple_ocr (Vision), wiec tam modulu nie wlaczamy.
@@ -147,7 +147,7 @@ pub struct FaceDetection {
 pub struct EmotionResult {
     pub label: String,
     pub probabilities: Vec<(String, f32)>,
-    /// Valence/arousal — continuous affect space. HSEmotion nie ma tego
+    /// Valence/arousal - continuous affect space. HSEmotion nie ma tego
     /// wyjscia → None.
     pub valence: Option<f32>,
     pub arousal: Option<f32>,
@@ -169,14 +169,14 @@ pub struct PoseDetection {
     pub keypoints: Vec<PoseKeypoint>,
 }
 
-/// Detector twarzy — wspolny trait dla SCRFD, YOLOv8-face.
+/// Detector twarzy - wspolny trait dla SCRFD, YOLOv8-face.
 pub trait FaceDetector: Send + Sync {
-    /// `image_rgb` — pixele RGB w kolejnosci row-major (height * width * 3).
-    /// `width`/`height` — wymiary `image_rgb`.
+    /// `image_rgb` - pixele RGB w kolejnosci row-major (height * width * 3).
+    /// `width`/`height` - wymiary `image_rgb`.
     fn detect(&self, image_rgb: &[u8], width: u32, height: u32) -> Result<Vec<FaceDetection>>;
 }
 
-/// Klasyfikator emocji — HSEmotion.
+/// Klasyfikator emocji - HSEmotion.
 pub trait EmotionClassifier: Send + Sync {
     fn classify(&self, face_crop_rgb: &[u8], width: u32, height: u32) -> Result<EmotionResult>;
 }
@@ -185,12 +185,12 @@ pub trait PoseEstimator: Send + Sync {
     fn estimate(&self, image_rgb: &[u8], width: u32, height: u32) -> Result<Vec<PoseDetection>>;
 }
 
-/// In-process OCR runner — wspolny kontrakt dla zamiennych silnikow OCR
+/// In-process OCR runner - wspolny kontrakt dla zamiennych silnikow OCR
 /// (Apple Vision, a w przyszlosci inne natywne backendy). Mirror `FaceDetector`
 /// itp.: `&self` + interior mutability w implementacji, zeby jeden runner
 /// mogl byc dzielony przez VisionDispatcher i camera-enrich bez `&mut`.
 ///
-/// `crop_rgb` — tightly-packed RGB24 (`cw*ch*3`). `None` = nic nie odczytano.
+/// `crop_rgb` - tightly-packed RGB24 (`cw*ch*3`). `None` = nic nie odczytano.
 pub trait OcrRunner: Send + Sync {
     /// Zwraca ODRĘBNE linie tekstu posortowane góra→dół (tak jak wewnętrzny
     /// pipeline det→rec je sortuje). Baza dla `read` (konkatenacja) oraz dla
@@ -198,7 +198,7 @@ pub trait OcrRunner: Send + Sync {
     /// z numerem UN osobno). Pusty `Vec` = nic nie odczytano.
     fn read_lines(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Vec<String>>;
 
-    /// `crop_rgb` — tightly-packed RGB24 (`cw*ch*3`). `None` = nic nie odczytano.
+    /// `crop_rgb` - tightly-packed RGB24 (`cw*ch*3`). `None` = nic nie odczytano.
     /// Domyślnie łączy linie z [`read_lines`] spacjami.
     fn read(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Option<String>> {
         let lines = self.read_lines(crop_rgb, cw, ch)?;
@@ -210,7 +210,7 @@ pub trait OcrRunner: Send + Sync {
     }
 }
 
-/// Globalny, nadpisywalny in-process OCR runner. Domyslnie `None` —
+/// Globalny, nadpisywalny in-process OCR runner. Domyslnie `None` -
 /// VisionDispatcher uzywa wtedy wbudowanego Burn `PlateOcr` (gated
 /// `inference-vision-gpu`). Deploy `apple-ocr` ustawia tu silnik Apple Vision
 /// przez `set_ocr_runner`, dzieki czemu OCR dziala na macOS/iOS bez
@@ -258,7 +258,7 @@ pub fn ensure_camera_ocr_runner() {
 /// `parse_document` (executor `dispatch_documents_blocking`), tylko liczony
 /// lokalnie. Ustawiany przez deploy embedded `paddle-ocr-mlx` na Apple, dzięki
 /// czemu `documents.infer`/`vision_parse` działają identycznie jak przez
-/// serwis HTTP — bez feature flag, zawsze dostępne na macOS/iOS.
+/// serwis HTTP - bez feature flag, zawsze dostępne na macOS/iOS.
 pub trait DocumentParser: Send + Sync {
     /// Zwraca markdown strony. `mime` opisuje format wejścia (image/png itp.).
     fn parse(&self, image_bytes: &[u8], mime: &str) -> Result<String>;
@@ -286,7 +286,7 @@ pub fn clear_document_parser() {
     *document_parser_slot().write() = None;
 }
 
-/// Identyfikator silnika vision — odpowiada `engine.id` z manifestu TOML.
+/// Identyfikator silnika vision - odpowiada `engine.id` z manifestu TOML.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VisionEngineKind {
     Yolov8Face,
@@ -330,7 +330,7 @@ impl VisionEngineKind {
     }
 }
 
-/// Tagged Arc — registry trzyma jednorodny typ a inference dispatcher
+/// Tagged Arc - registry trzyma jednorodny typ a inference dispatcher
 /// matchuje per-kind przy zapytaniu.
 pub enum LoadedEngine {
     FaceDetector(Arc<dyn FaceDetector>),
@@ -348,7 +348,7 @@ impl Clone for LoadedEngine {
     }
 }
 
-/// Globalny registry zaladowanych silnikow — `OnceLock` lazy init, `RwLock`
+/// Globalny registry zaladowanych silnikow - `OnceLock` lazy init, `RwLock`
 /// dla per-deploy upsert. Klucz: `service_name` (typowo `tentaflow-<engine>-<rand>`),
 /// zeby kilka instancji tego samego enginu na jednym hoscie nie sie nadpisywalo.
 static REGISTRY: OnceLock<RwLock<HashMap<String, LoadedEngine>>> = OnceLock::new();
@@ -369,7 +369,7 @@ pub fn unregister_engine(service_name: &str) -> bool {
 }
 
 /// Zwraca clone Arc-a do FaceDetectora pod `service_name`. Inne traity
-/// (`Emotion`, `Pose`) maja wlasne gettery — Rust nie pozwala na
+/// (`Emotion`, `Pose`) maja wlasne gettery - Rust nie pozwala na
 /// `dyn Trait` downcast, wiec rozdzielamy. None gdy klucz nie istnieje
 /// albo jego LoadedEngine jest innego typu.
 pub fn get_face_detector(service_name: &str) -> Option<Arc<dyn FaceDetector>> {
@@ -435,7 +435,7 @@ pub fn model_path_for(kind: VisionEngineKind) -> Option<std::path::PathBuf> {
     }
 }
 
-/// Wynik inference w jednolitym formacie — uzywany przez dispatch handler,
+/// Wynik inference w jednolitym formacie - uzywany przez dispatch handler,
 /// niezalezne od ktorego silnika (FaceDetector / Emotion / Pose).
 #[derive(Debug, Clone)]
 pub enum InferOutput {
@@ -444,7 +444,7 @@ pub enum InferOutput {
     Emotion(EmotionResult),
 }
 
-/// Inference dispatch — bierze service_name z registry i wola odpowiedni
+/// Inference dispatch - bierze service_name z registry i wola odpowiedni
 /// trait na obrazku RGB. Bezstanowe; wszystkie silniki sa Send+Sync wiec
 /// caller moze to wywolywac z dowolnego watka tokio bez extra synchronizacji.
 pub fn infer(service_name: &str, image_rgb: &[u8], width: u32, height: u32) -> Result<InferOutput> {
@@ -460,7 +460,7 @@ pub fn infer(service_name: &str, image_rgb: &[u8], width: u32, height: u32) -> R
     let guard = registry().read();
     let engine = guard
         .get(service_name)
-        .ok_or_else(|| anyhow!("vision: brak zaladowanego silnika '{}'", service_name))?;
+        .ok_or_else(|| anyhow!("vision: brak załadowanego silnika '{}'", service_name))?;
     match engine {
         LoadedEngine::FaceDetector(d) => {
             Ok(InferOutput::Faces(d.detect(image_rgb, width, height)?))

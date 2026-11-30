@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TentaFlow — Meeting Live View (mockup)</title>
+<title>TentaFlow - Meeting Live View (mockup)</title>
 <style>
 /* =============================================================================
-   CSS variables & base — zrzut z tentaflow-core/www/css/style.css
+   CSS variables & base - zrzut z tentaflow-core/www/css/style.css
    (sekcje :root, .tf-screen*, .tf-detail-header, .tf-section-card,
     .tf-accounts-table, .tf-breadcrumb, status-pill, role-pill).
-   Dodane style specyficzne dla Meeting Live — .meet-*.
+   Dodane style specyficzne dla Meeting Live - .meet-*.
    ============================================================================= */
 
 :root {
@@ -252,7 +252,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 }
 
 /* =============================================================================
-   Meeting Live — specyficzny layout
+   Meeting Live - specyficzny layout
    ============================================================================= */
 
 .meet-live-grid {
@@ -265,7 +265,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   .meet-live-grid { grid-template-columns: 1fr; }
 }
 
-/* Główna sekcja z tabami (lewa kolumna) — identyczny wygląd tf-section-card */
+/* Główna sekcja z tabami (lewa kolumna) - identyczny wygląd tf-section-card */
 .meet-main .tf-section-card { padding: 0; }
 .meet-main .tf-tabs { margin: 0 0 0 0; padding: 0 16px; }
 .meet-main .meet-tab-body {
@@ -307,7 +307,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   line-height: 1.55;
 }
 
-/* Inline karta AI — wykryty action item */
+/* Inline karta AI - wykryty action item */
 .meet-ai-detect {
   display: flex; gap: 12px;
   padding: 10px 14px;
@@ -400,7 +400,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
   margin-top: 14px;
 }
 
-/* Sidebar — uczestnicy, AI summary, backend */
+/* Sidebar - uczestnicy, AI summary, backend */
 .meet-side .tf-section-card { padding: 14px 16px; }
 
 .meet-participant {
@@ -470,7 +470,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 .meet-ai-action .arrow { color: var(--text-3); }
 .meet-ai-action .task { color: var(--text-2); flex: 1; min-width: 0; }
 
-/* Backend — key-value */
+/* Backend - key-value */
 .meet-kv { display: flex; flex-direction: column; gap: 6px; }
 .meet-kv-row {
   display: flex; align-items: center; justify-content: space-between;
@@ -515,7 +515,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 <body>
 
 <!-- =============================================================================
-     Meeting Live View — mockup finalny do zatwierdzenia.
+     Meeting Live View - mockup finalny do zatwierdzenia.
      Semantyka: header (jak detail-header users.js) + 2-kolumny
      (taby/transkrypt po lewej, sidebar po prawej) + sticky footer.
      ============================================================================= -->
@@ -686,7 +686,7 @@ body { display: flex; flex-direction: column; overflow: hidden; }
                   <span class="tf-chip success">known</span>
                   <span class="meet-entry-conf">conf 93%</span>
                 </div>
-                <div class="meet-entry-text">OK, to ja finalizuję dokumentację mesh-pair flow, ale bez deadline'u na razie — kończę jak skończę.</div>
+                <div class="meet-entry-text">OK, to ja finalizuję dokumentację mesh-pair flow, ale bez deadline'u na razie - kończę jak skończę.</div>
               </div>
             </div>
 
@@ -770,8 +770,8 @@ body { display: flex; flex-direction: column; overflow: hidden; }
             <div class="meet-ai-sub-label">Kluczowe decyzje</div>
             <ul class="meet-summary-list">
               <li>Fix routingu QUIC ma być gotowy dziś do 16:00 (Krystian).</li>
-              <li>Review PR Tomka obejmuje SPEAKER_04 — do doprecyzowania po enrollmencie.</li>
-              <li>Dokumentacja mesh-pair flow bez deadline'u — best effort.</li>
+              <li>Review PR Tomka obejmuje SPEAKER_04 - do doprecyzowania po enrollmencie.</li>
+              <li>Dokumentacja mesh-pair flow bez deadline'u - best effort.</li>
             </ul>
 
             <div class="meet-summary-update">Aktualizacja 12 s temu · qwen-3.5-0.8b</div>

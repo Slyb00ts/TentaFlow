@@ -1,19 +1,19 @@
 // =============================================================================
-// File: bus/schema_registry/registry.rs — subject/version lifecycle (F3)
+// File: bus/schema_registry/registry.rs - subject/version lifecycle (F3)
 // =============================================================================
 // SUM/tentabus/PLAN-F3.md §2/§9. This is the org-scoped CRUD half of the
 // schema registry: subject registration/versioning/deprecation/deletion and
-// "what is the effective schema for this topic's binding right now" — all
+// "what is the effective schema for this topic's binding right now" - all
 // on top of `db/repository.rs`'s `bus_schema_subject_*`/`bus_schema_version_*`
 // functions (track A) and `SchemaKindOps` (this module's sibling files,
 // `compile`/`check_compatibility`/`derive_subschema`). Free functions taking
 // `&DbPool`, same shape as `bus::field_policies::{set_policy,delete_policy,
-// list_policies}` — authorization is the dispatch layer's job, never this
+// list_policies}` - authorization is the dispatch layer's job, never this
 // module's (every function here trusts its caller already checked
 // `bus.admin`/site-Admin as appropriate for the operation).
 //
 // Owner decision 3 (delete hard-rejects while a topic binds the subject) is
-// enforced in `delete` below by scanning `bus_topic_list` directly — the
+// enforced in `delete` below by scanning `bus_topic_list` directly - the
 // registry has no reason to depend on `bus::topics` for this, a raw
 // `schema_id` string comparison against every topic row in the org is
 // exactly the check PLAN-F3 §9.3 describes and needs nothing from that
@@ -31,7 +31,7 @@ use super::{
     SchemaType, Spellings, Syntax, TextRules, MAX_SCHEMA_TEXT_BYTES,
 };
 
-/// Longest a subject name may be — mirrors `bus::topics::MAX_TOPIC_NAME_LEN`
+/// Longest a subject name may be - mirrors `bus::topics::MAX_TOPIC_NAME_LEN`
 /// in spirit (an admin-chosen identifier, not user content), picked
 /// independently since a subject is not a topic and has no DLQ-prefix budget
 /// to protect.
@@ -111,9 +111,9 @@ fn modify_subject(
     })
 }
 
-/// Subject-level view — `SchemaSubjectListRequest`'s wire response, and
+/// Subject-level view - `SchemaSubjectListRequest`'s wire response, and
 /// `bus::topics`' binding guard (via a direct `bus_schema_subject_get`, not
-/// this struct — that guard only needs the row, not the derived
+/// this struct - that guard only needs the row, not the derived
 /// `latest_version`).
 #[derive(Debug)]
 pub struct SubjectInfo {
@@ -127,7 +127,7 @@ pub struct SubjectInfo {
     pub updated_at_ms: i64,
 }
 
-/// One version's metadata (no `schema_text` — `SchemaVersionListRequest`'s
+/// One version's metadata (no `schema_text` - `SchemaVersionListRequest`'s
 /// response is metadata-only per PLAN-F3 §6.1; `get` below returns the text).
 #[derive(Debug)]
 pub struct VersionInfo {
@@ -154,17 +154,17 @@ fn version_info(row: &DbBusSchemaVersion, deprecated: &[DeprecatedVersion]) -> V
 }
 
 /// One entry of `bus_schema_subjects.deprecated_versions_json`: what
-/// happened to one version, named by number AND content — a number freed by
+/// happened to one version, named by number AND content - a number freed by
 /// a hard delete and taken by a new registration is another version.
 ///
 /// The list lives on the subject row, not on the version: version rows
 /// replicate insert-if-absent and never change, the subject row replicates
-/// LWW — and this list as a union on top of that
+/// LWW - and this list as a union on top of that
 /// (`core_materializer::apply_bus_schema_subject`), taking the later of each
 /// stamp. A deprecation is never taken back, so a union loses none; a hard
 /// delete is recorded as `removed_at` (a tombstone) rather than by dropping
 /// the entry, so a deprecation still travelling from a node that had not
-/// seen the delete stays covered by it — and a version registered again with
+/// seen the delete stays covered by it - and a version registered again with
 /// the same content under the freed number starts active. An entry
 /// deprecates its version while `deprecated_at` is later than any
 /// `removed_at` (`is_active`).
@@ -201,7 +201,7 @@ fn ledger_stamp() -> u64 {
     repository::bus_topic_generation_at(&crate::sync::runtime::core_hlc_now())
 }
 
-/// The wall-clock milliseconds of a packed stamp — what a reader is shown.
+/// The wall-clock milliseconds of a packed stamp - what a reader is shown.
 fn stamp_wall_ms(stamp: u64) -> i64 {
     (stamp >> 16) as i64
 }
@@ -234,8 +234,8 @@ pub fn encode_deprecated_versions(list: Vec<DeprecatedVersion>) -> String {
 }
 
 /// The union of two lists: one entry per (version, content) with the later
-/// of each stamp. Every tombstone is kept — dropping one would let a late
-/// deprecation of that content revive — so the list grows with the
+/// of each stamp. Every tombstone is kept - dropping one would let a late
+/// deprecation of that content revive - so the list grows with the
 /// distinct contents a number has held, which hard deletes alone produce.
 pub fn merge_deprecated_versions(
     a: Vec<DeprecatedVersion>,
@@ -293,7 +293,7 @@ fn record_version_event(
 
 /// The version a binding validates against, out of `versions` sorted by
 /// version: the highest one that is not deprecated. When the whole subject
-/// is deprecated, or every version is, the latest version keeps validating —
+/// is deprecated, or every version is, the latest version keeps validating -
 /// deprecation only stops new use, it never switches validation off
 /// (owner decision 23.09, "Wycofanie wzoru").
 fn effective_version<'a>(
@@ -350,7 +350,7 @@ pub struct RegisterOutcome {
     pub old_spelling_kept: Spellings,
 }
 
-/// The version a topic's `schema_id` binding currently resolves to — the
+/// The version a topic's `schema_id` binding currently resolves to - the
 /// subject's highest non-deprecated version (PLAN-F3 §3, `effective_version`).
 /// Deprecation is only a marker (owner decision 23.09, "Wycofanie wzoru"): a
 /// deprecated subject keeps validating every topic already bound to it with
@@ -358,7 +358,7 @@ pub struct RegisterOutcome {
 /// version; a deprecated VERSION is skipped while a newer or older active
 /// one exists. `resolve_effective` returns `None` only
 /// for a missing subject or one with zero versions (registration failed/
-/// raced) — "nothing to validate against", which `publish` turns into a loud
+/// raced) - "nothing to validate against", which `publish` turns into a loud
 /// `SchemaNotFound`, never a silent "validation off".
 #[derive(Debug)]
 pub struct EffectiveSchema {
@@ -480,9 +480,9 @@ pub fn get(
 
 /// Test-only interleave hooks for `register`. `#[cfg(test)]` throughout, so
 /// neither this cell nor any of the call sites below exist in a release
-/// build. They exist because `register`'s `VersionSlotTaken` retry — and,
+/// build. They exist because `register`'s `VersionSlotTaken` retry - and,
 /// past it, the double-loss arm that is the only way two concurrent
-/// `register` calls reach `compensate` — is reachable only when callers sit
+/// `register` calls reach `compensate` - is reachable only when callers sit
 /// inside the same window at the same time, and nothing outside this module
 /// can park a caller there.
 #[cfg(test)]
@@ -636,7 +636,7 @@ pub fn register(
     let now = crate::bus::now_ms();
     let existing = repository::bus_schema_subject_get(db, instance_id, org_id, subject)?;
 
-    // The checks an existing subject puts a registration through — run on
+    // The checks an existing subject puts a registration through - run on
     // the row read here, and again on the row a concurrent registration
     // created when this one loses the insert below.
     let existing_subject_compatibility = |row: &DbBusSchemaSubject| {
@@ -748,7 +748,7 @@ pub fn register(
     let next_version = latest.as_ref().map(|v| v.version + 1).unwrap_or(1);
     let schema_ref_id = schema_ref_id_for(org_id, subject, &hash);
 
-    // The slot is decided, nothing is written yet — the exact window a
+    // The slot is decided, nothing is written yet - the exact window a
     // concurrent registration has to be inside for both to claim the same
     // version number (`test_hooks`' own doc).
     #[cfg(test)]
@@ -756,7 +756,7 @@ pub fn register(
 
     // Not transactional (review finding #7): `db/repository.rs` has no
     // helper that spans a subject upsert, a version insert, AND both their
-    // sync write-captures in one atomic unit — every repository function
+    // sync write-captures in one atomic unit - every repository function
     // here manages its own connection acquire/drop/capture, and building
     // that helper would be a much larger repository-wide change than this
     // fix warrants. Every REJECTABLE check (name/size/compile/dedup/
@@ -765,7 +765,7 @@ pub fn register(
     // insert after it. That window only matters for a subject THIS CALL
     // just created (`is_new_subject`): if `bus_schema_version_insert` then
     // fails, best-effort delete the subject row again rather than leaving
-    // a version-less subject behind — an EXISTING subject is never written
+    // a version-less subject behind - an EXISTING subject is never written
     // by a registration, so there is nothing to undo for it.
     let mut is_new_subject = existing.is_none();
     let mut subject_generation = existing.as_ref().map_or(0, |row| row.generation);
@@ -774,8 +774,8 @@ pub fn register(
     // copy read above would undo a deprecation or compatibility change made
     // since. A registration that finds the subject created meanwhile by a
     // concurrent one goes on as a registration onto that existing subject:
-    // its checks, its stored compatibility mode — against the version the
-    // concurrent registration may have written already — and no rollback of
+    // its checks, its stored compatibility mode - against the version the
+    // concurrent registration may have written already - and no rollback of
     // a row this call did not create.
     if is_new_subject {
         let subject_row = DbBusSchemaSubject {
@@ -823,13 +823,13 @@ pub fn register(
     };
     // Best-effort compensation for `is_new_subject`: delete the subject row
     // this call just created, logging (never masking) a secondary failure.
-    // Not called for `ContentHashCollision` below — that means a CONCURRENT
+    // Not called for `ContentHashCollision` below - that means a CONCURRENT
     // registration of the identical content won the race and its version
     // row already exists, so the subject is NOT version-less, it is simply
     // owned by the other writer now; deleting it would destroy real data.
     //
     // Review finding #2b: `is_new_subject` alone used to be enough to
-    // delete unconditionally — but it only reflects what THIS call's own
+    // delete unconditionally - but it only reflects what THIS call's own
     // read saw at the START, before any writes. A concurrent registration
     // of the identical subject can commit ITS version between this call's
     // subject upsert and its own (failing) version insert; deleting the
@@ -855,7 +855,7 @@ pub fn register(
             }
             Ok(_) => {
                 // A concurrent registration's version now occupies this
-                // subject — no longer version-less, so leave it in place
+                // subject - no longer version-less, so leave it in place
                 // rather than destroying real data (review finding #2b).
             }
             Err(e) => {
@@ -880,7 +880,7 @@ pub fn register(
         }
         Err(BusSchemaVersionInsertError::ContentHashCollision { .. }) => {
             // Lost a race with a concurrent identical registration; the
-            // winner's row is now authoritative — report IT, not an error.
+            // winner's row is now authoritative - report IT, not an error.
             return match repository::bus_schema_version_by_content_hash(
                 db,
                 instance_id,
@@ -902,13 +902,13 @@ pub fn register(
         Err(BusSchemaVersionInsertError::VersionSlotTaken { .. }) => {
             #[cfg(test)]
             test_hooks::fire(test_hooks::Stage::SlotTaken, subject, next_version);
-            // Review finding #2: lost a race for this exact version slot —
+            // Review finding #2: lost a race for this exact version slot -
             // most often two concurrent registrations of a brand-new
             // subject both computing "version 1" from the same
             // `latest == None` read. Re-read the latest version (now
             // reflecting whatever the concurrent writer just committed),
             // re-run the compatibility check against IT, and retry the
-            // insert ONCE. `schema_ref_id` never needs recomputing here —
+            // insert ONCE. `schema_ref_id` never needs recomputing here -
             // it is content-hash-derived (`schema_ref_id_for`), not
             // slot-derived, so it is unaffected by which slot wins.
             let retried_latest =
@@ -918,7 +918,7 @@ pub fn register(
             }
             let retried_version = retried_latest.map(|v| v.version + 1).unwrap_or(1);
 
-            // The retry's slot is decided and still unwritten — the window
+            // The retry's slot is decided and still unwritten - the window
             // a further concurrent registration has to claim
             // `retried_version` in for this call to lose twice and reach
             // `compensate` below (`test_hooks`' own doc).
@@ -972,7 +972,7 @@ pub fn register(
                 Err(BusSchemaVersionInsertError::VersionSlotTaken { .. }) => {
                     // A second consecutive loss is contention this call
                     // does not retry further (PLAN-F3 review finding #2:
-                    // "retry once") — the caller can simply register again.
+                    // "retry once") - the caller can simply register again.
                     compensate(db);
                     return Err(BusServiceError::Db(format!(
                         "schema registry: the version slot for subject '{subject}' was taken \
@@ -1107,7 +1107,7 @@ pub fn warn_about_stored_hidden_characters(db: &DbPool) {
 }
 
 /// Changes a subject's compatibility mode. Rejects a deprecated subject (review
-/// finding #8) — same check `register` already applies; a deprecated
+/// finding #8) - same check `register` already applies; a deprecated
 /// subject accepts no new versions, so changing the mode it would apply
 /// them under is a dangling, pointless write, and `deprecate_only`'s own
 /// contract ("stops new bindings/versions") would otherwise have a hole.
@@ -1148,7 +1148,7 @@ pub fn set_compatibility(
 /// `effective_version` for what validation then uses). Owner decision 3
 /// (SUM/tentabus/PLAN-F3.md §9.3): a hard delete while a topic in the org
 /// still has `schema_id == subject` is rejected, listing the offending
-/// topics — `deprecate_only` is the soft alternative that leaves existing
+/// topics - `deprecate_only` is the soft alternative that leaves existing
 /// bindings (and their validation) intact and simply stops new ones
 /// (`bus::topics`' binding guard checks `deprecated_at_ms`, `register`
 /// refuses a new version).
@@ -1201,8 +1201,8 @@ pub fn delete(
     }
 
     if deprecate_only {
-        // A deprecation removes nothing — every version stays stored and the
-        // latest keeps validating — so the "removed" list is empty.
+        // A deprecation removes nothing - every version stays stored and the
+        // latest keeps validating - so the "removed" list is empty.
         let mut changed = false;
         modify_subject(db, instance_id, org_id, subject, |_, row| {
             if row.deprecated_at_ms.is_some() {
@@ -1220,7 +1220,7 @@ pub fn delete(
         return Ok(Vec::new());
     }
 
-    // Hard delete only (whole subject or a single version) — the binding
+    // Hard delete only (whole subject or a single version) - the binding
     // guard never applies to `deprecate_only`, which always succeeds
     // (`F3-deprecate-only`, SUM/tentabus/DECYZJE-2026-09-22.md: "Oznaczenie
     // wersji schematu jako wycofanej działa zawsze; twarde usunięcie
@@ -1273,7 +1273,7 @@ pub fn delete(
 }
 
 /// Every subject of the org that at least one topic is bound to, mapped to
-/// those topics' names (sorted) — the set the hard-delete guard refuses on
+/// those topics' names (sorted) - the set the hard-delete guard refuses on
 /// and `BusSchemaSubjectWire::used_by_topics` reports. One topic-list read
 /// for the whole org, however many subjects the caller then looks up.
 pub fn topics_by_subject(
@@ -1395,7 +1395,7 @@ mod tests {
         // re-registered content, and would let a genuinely different
         // schema later claim the vacated slot's id.
         // `Compatibility::None` isolates this from the compatibility
-        // matrix (covered separately) — deleting v1 and reintroducing it
+        // matrix (covered separately) - deleting v1 and reintroducing it
         // while v2 (which relaxes `additionalProperties`) is latest would
         // otherwise fail the default Backward check for unrelated reasons.
         let db = fresh_db();
@@ -1749,7 +1749,7 @@ mod tests {
     }
 
     /// Owner decision 23.09 ("Wycofanie wzoru"): deprecation is a marker
-    /// only — the subject keeps resolving to its latest version, so topics
+    /// only - the subject keeps resolving to its latest version, so topics
     /// bound to it keep validating.
     #[test]
     fn deprecate_only_keeps_resolving_to_the_latest_version() {
@@ -1788,7 +1788,7 @@ mod tests {
 
     /// `F3-deprecate-only` (SUM/tentabus/DECYZJE-2026-09-22.md): marking a
     /// subject deprecated must ALWAYS succeed, even while a topic still
-    /// binds it — only a HARD delete stays blocked in that case. The
+    /// binds it - only a HARD delete stays blocked in that case. The
     /// original bug ran the bound-topics guard before the `deprecate_only`
     /// branch could ever return, so this reproduces the exact shape of the
     /// test right above it (a topic bound to the subject) but asserts the
@@ -1830,7 +1830,7 @@ mod tests {
                 .is_some(),
             "the bound topic keeps validating against the deprecated subject"
         );
-        // The binding itself is untouched — the bound topic keeps validating,
+        // The binding itself is untouched - the bound topic keeps validating,
         // only NEW bindings/versions are refused from here on.
         assert_eq!(
             crate::bus::topics::get_topic(&db, "tentabus-00000001", "org-1", "orders.events")
@@ -2520,7 +2520,7 @@ mod tests {
     fn register_rolls_back_a_brand_new_subject_when_its_first_version_insert_fails() {
         // Review finding #7: `register` upserts the subject row before
         // inserting its first version. If that insert then fails, a
-        // subject with ZERO versions must not survive the call — best-
+        // subject with ZERO versions must not survive the call - best-
         // effort compensation deletes it again.
         let db = fresh_db();
         let new_text = r#"{"type":"object","properties":{"z":{"type":"string"}},
@@ -2528,7 +2528,7 @@ mod tests {
         let hash = content_hash(new_text);
         let colliding_id = schema_ref_id_for("org-1", "new-subject", &hash);
 
-        // Seed a DIFFERENT subject that already occupies `colliding_id` —
+        // Seed a DIFFERENT subject that already occupies `colliding_id` -
         // forces `bus_schema_version_insert` to fail with
         // `SchemaRefIdCollision` the moment `register` tries to claim the
         // same id for "new-subject"'s very first version.
@@ -2590,14 +2590,14 @@ mod tests {
     /// Serializes every test that installs a `test_hooks` hook. That cell is
     /// process-global and the lib test binary runs its tests in parallel, so
     /// two tests installing at once would each silently overwrite the
-    /// other's hook — and a `register` that never meets its hook simply
+    /// other's hook - and a `register` that never meets its hook simply
     /// stops reproducing the interleave its test was written for, which
     /// surfaces as a baffling assertion failure rather than as a race.
     /// Poisoning is recovered rather than propagated: one failing hook test
     /// must fail alone, not take every other one down with it.
     static HOOK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// Installs `hook` and guarantees it is cleared again — on the normal
+    /// Installs `hook` and guarantees it is cleared again - on the normal
     /// path AND on the unwind from a failed assertion or a panicking worker
     /// thread, so a red test can never leave the process-global cell
     /// installed for the rest of the binary. Holds `HOOK_TEST_LOCK` for the
@@ -2628,8 +2628,8 @@ mod tests {
 
     /// A meeting point for `parties` threads that CANNOT hang the test
     /// binary. `std::sync::Barrier::wait` has no timed form: if one
-    /// `register` call returns before reaching its fire point — any `?`
-    /// above it — its peer blocks in the barrier forever, the `join` below
+    /// `register` call returns before reaching its fire point - any `?`
+    /// above it - its peer blocks in the barrier forever, the `join` below
     /// blocks with it, and `cargo test` never terminates. A hung suite that
     /// no per-test timeout can break is strictly worse than a red test, so
     /// this gate panics on timeout instead: the waiting thread fails, `join`
@@ -2669,7 +2669,7 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             assert!(
                 !wait_result.timed_out(),
-                "gate '{what}': fewer than {parties} parties arrived within {GATE_TIMEOUT:?} — \
+                "gate '{what}': fewer than {parties} parties arrived within {GATE_TIMEOUT:?} - \
                  the interleave under test never formed, most likely because a concurrent \
                  register returned before reaching its fire point"
             );
@@ -2707,7 +2707,7 @@ mod tests {
             let slot_taken_hits = Arc::clone(&slot_taken_hits);
             let hook: test_hooks::Hook = Arc::new(move |stage, subject: &str, version| {
                 // The hook cell is process-global and this binary runs its
-                // tests in parallel — react only to THIS test's subject.
+                // tests in parallel - react only to THIS test's subject.
                 if subject != SUBJECT {
                     return;
                 }
@@ -2789,7 +2789,7 @@ mod tests {
 
         // Final state of a race both callers survived: one subject row, two
         // contiguous versions, both texts intact. These say nothing about
-        // `compensate` — see this test's own doc for why.
+        // `compensate` - see this test's own doc for why.
         let subjects = list_subjects(&db, "tentabus-00000001", "org-1").unwrap();
         assert_eq!(
             subjects.len(),
@@ -2810,7 +2810,7 @@ mod tests {
             "stored versions must be contiguous and ordered, with no gap left by the loser"
         );
 
-        // Both writers' content survived — neither row was lost, replaced,
+        // Both writers' content survived - neither row was lost, replaced,
         // or overwritten by the other.
         let mut texts: Vec<String> = stored
             .iter()
@@ -2830,7 +2830,7 @@ mod tests {
     fn a_loser_whose_retry_also_loses_leaves_the_winners_rows_alone() {
         // Review finding #2b, in the interleave it was written for.
         // `register` upserts the subject row before inserting its first
-        // version and deletes that row again if the insert fails — but
+        // version and deletes that row again if the insert fails - but
         // `is_new_subject` only records what THIS call read at the START.
         // Here both callers read "subject does not exist", the winner then
         // commits version 1 under it, and the loser's own retry fails.
@@ -2845,7 +2845,7 @@ mod tests {
         // computed its retry slot (`Stage::RetrySlotDecided`), and the hook
         // writes into exactly that slot the row a further concurrent
         // registration would have committed. The retried insert then comes
-        // back `VersionSlotTaken` a second time — the one arm that runs
+        // back `VersionSlotTaken` a second time - the one arm that runs
         // `compensate` and then returns the "taken concurrently twice in a
         // row" error, so a call returning that error is itself the proof
         // that compensation ran.
@@ -2948,7 +2948,7 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .clone(),
             vec![2u32],
-            "the loser must have retried onto slot 2 — the slot the stand-in registration \
+            "the loser must have retried onto slot 2 - the slot the stand-in registration \
              then took from it"
         );
 
@@ -2970,7 +2970,7 @@ mod tests {
         match loser_err {
             BusServiceError::Db(msg) => assert!(
                 msg.contains("twice in a row"),
-                "the loser must fail through the double-loss arm — the only arm that runs \
+                "the loser must fail through the double-loss arm - the only arm that runs \
                  `compensate` on this interleave: {msg}"
             ),
             other => panic!("expected the double-loss Db error, got {other:?}"),
@@ -3104,7 +3104,7 @@ mod tests {
     }
 
     /// Owner decision 23.09: with every version deprecated the topic still
-    /// validates — against the latest one.
+    /// validates - against the latest one.
     #[test]
     fn with_every_version_deprecated_the_latest_keeps_validating() {
         let db = three_versions();
@@ -3275,8 +3275,8 @@ mod tests {
     }
 
     /// A deprecation made while a registration is between reading the
-    /// subject and writing its version — of a version, and of the whole
-    /// subject — survives the registration: it no longer writes the subject
+    /// subject and writing its version - of a version, and of the whole
+    /// subject - survives the registration: it no longer writes the subject
     /// row back from the copy it read.
     #[test]
     fn a_registration_never_writes_back_a_deprecation_made_meanwhile() {
@@ -3327,7 +3327,7 @@ mod tests {
     }
 
     /// Two first registrations of one subject race: the other creates it
-    /// (default `Backward`, v1) while this one — asking for `None` — sits
+    /// (default `Backward`, v1) while this one - asking for `None` - sits
     /// between reading "no subject" and inserting it. This one then goes on
     /// as a registration onto an existing subject: an explicit compatibility
     /// that differs from the stored mode is refused, and nothing is written.

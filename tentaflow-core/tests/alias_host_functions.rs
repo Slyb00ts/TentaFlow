@@ -1,14 +1,14 @@
 // =============================================================================
 // File: tests/alias_host_functions.rs
 // Purpose: Integration tests for readonly alias host functions (F1a M1.W5
-//          Chunk C — alias_get_v1, alias_list_owned_v1). Drives the same
+//          Chunk C - alias_get_v1, alias_list_owned_v1). Drives the same
 //          internal logic as the WASM host function wrappers via
 //          `host_functions::aliases::test_api`, covering: get-with-stats,
 //          list-owned filtering, payload limits, alias_id format validation,
 //          cross-addon stat visibility.
 //
 //          Alias lifecycle (create/deactivate) is no longer addon-callable
-//          — it runs at install/uninstall time via
+//          - it runs at install/uninstall time via
 //          `addon::install_manifest_aliases`. Setup here writes alias rows
 //          directly through `repository::create_or_reactivate_model_alias_with_active`.
 // =============================================================================
@@ -217,7 +217,7 @@ fn alias_list_owned_excludes_manual_aliases() {
 }
 
 // =============================================================================
-// CR-002: stat visibility — addon stats are private to the owner
+// CR-002: stat visibility - addon stats are private to the owner
 // =============================================================================
 
 #[test]
@@ -343,7 +343,7 @@ fn alias_list_available_joins_target_methods_and_status() {
 #[test]
 fn alias_list_available_surfaces_pending_without_alias_row() {
     let db = make_core_db();
-    // Consumer declared a uses_alias whose owner is not installed yet — the
+    // Consumer declared a uses_alias whose owner is not installed yet - the
     // join is empty on the alias side, status stays pending, but the entry is
     // still surfaced honestly with a null target_model.
     insert_uses_alias(&db, "consumer", "absent-alias", "pending", false);

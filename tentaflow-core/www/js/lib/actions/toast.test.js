@@ -1,6 +1,6 @@
 // =============================================================================
 // File: lib/actions/toast.test.js
-// Description: The undo toast — its button calls onUndo once, a refusal is
+// Description: The undo toast - its button calls onUndo once, a refusal is
 //   reported, the toast leaves after the timeout.
 // =============================================================================
 

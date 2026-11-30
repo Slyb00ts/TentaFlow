@@ -1,14 +1,14 @@
 // =============================================================================
-// File: audit/chain.rs — Merkle hash chain helpers for `audit_log` (F1b P4).
+// File: audit/chain.rs - Merkle hash chain helpers for `audit_log` (F1b P4).
 //
 // Every audit row written through `audit_log_with_risk` stores two BLOBs:
-//   - `prev_hash` (32 B) — copy of the previous row's `hash`, or all-zero for
+//   - `prev_hash` (32 B) - copy of the previous row's `hash`, or all-zero for
 //     the genesis row.
-//   - `hash` (32 B) — `SHA256(canonical(row) || prev_hash)`.
+//   - `hash` (32 B) - `SHA256(canonical(row) || prev_hash)`.
 //
 // A verifier walks rows in id order, recomputes each row's `hash` from its
 // stored content + the predecessor's `hash`, and reports any mismatch. The
-// hash is unsalted on purpose — anyone with DB read can verify, no extra
+// hash is unsalted on purpose - anyone with DB read can verify, no extra
 // secret material to manage.
 //
 // Canonical serialization: the columns participating in the hash are
@@ -26,7 +26,7 @@ pub type ChainHash = [u8; 32];
 /// All-zero predecessor hash for the genesis row.
 pub const GENESIS_PREV_HASH: ChainHash = [0u8; 32];
 
-/// Canonical row fields participating in the hash. Order matters — changing
+/// Canonical row fields participating in the hash. Order matters - changing
 /// the layout invalidates every chained row already on disk, so a future
 /// version bump should arrive with an explicit migration.
 #[derive(Debug, Clone)]
@@ -52,7 +52,7 @@ pub struct AuditRowHashInput<'a> {
 }
 
 /// Canonical byte representation of an audit row for hashing. Stable across
-/// rustc versions and platforms — just `\0`-joined UTF-8.
+/// rustc versions and platforms - just `\0`-joined UTF-8.
 pub fn canonical_row_bytes(input: &AuditRowHashInput<'_>) -> Vec<u8> {
     let parts: [&str; 17] = [
         input.user_id.unwrap_or(""),
@@ -130,7 +130,7 @@ pub fn latest_chain_hash(conn: &rusqlite::Connection) -> rusqlite::Result<Option
 /// Compute the (prev_hash, hash) pair for an audit row that is about to be
 /// inserted. Returned as `Vec<u8>` (32 B each) for direct binding to
 /// `rusqlite::params!`. The caller MUST hold the same DB lock for the
-/// duration of "compute + INSERT" so the chain stays linearizable — the
+/// duration of "compute + INSERT" so the chain stays linearizable - the
 /// shared `DbPool` Mutex already provides this for every writer reachable
 /// from `AddonState.db` or `repository::acquire`.
 pub fn compute_chain_for_insert(
@@ -201,7 +201,7 @@ mod tests {
     #[test]
     fn nul_separator_collision_resistant() {
         // Ensure the `\0` separator prevents a `(addon_id="ab", action="cd")`
-        // row from colliding with `(addon_id="a", action="bcd")` — without
+        // row from colliding with `(addon_id="a", action="bcd")` - without
         // the separator both would serialize to "abcd...".
         let row_a = AuditRowHashInput {
             user_id: None,

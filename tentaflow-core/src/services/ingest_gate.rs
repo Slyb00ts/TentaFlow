@@ -1,8 +1,8 @@
-// ===== File: services/ingest_gate.rs — one concurrency bound for document ingest =====
+// ===== File: services/ingest_gate.rs - one concurrency bound for document ingest =====
 //
 // Extraction plus embedding of several documents at once holds hundreds of MiB
 // of chunk text and vectors, so ingestion needs a ceiling. Project Studio had
-// one (a job-level semaphore) and the RAG addon had none — the same pipeline
+// one (a job-level semaphore) and the RAG addon had none - the same pipeline
 // bounded on one path and unbounded on the other.
 //
 // The bound lives at `ModelRuntimeExecutor::execute_ingest`, the single choke
@@ -30,7 +30,7 @@ pub async fn acquire() -> Option<SemaphorePermit<'static>> {
     semaphore().acquire().await.ok()
 }
 
-/// Whether a caller would have to wait. Only a hint for progress reporting —
+/// Whether a caller would have to wait. Only a hint for progress reporting -
 /// the answer can change before `acquire()` runs, so it must never gate work.
 pub fn would_wait() -> bool {
     semaphore().available_permits() == 0
@@ -110,7 +110,7 @@ mod tests {
     }
 
     /// An ingest that panics must not take its slot with it. The permit is held
-    /// across the whole flow, so a leak here does not fail one document — it
+    /// across the whole flow, so a leak here does not fail one document - it
     /// shrinks the gate for the life of the process, one panic at a time, until
     /// nothing ingests at all.
     #[tokio::test]

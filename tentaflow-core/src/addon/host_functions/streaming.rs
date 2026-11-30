@@ -1,11 +1,11 @@
-// ============ File: streaming.rs — Streaming host functions (M1.W7 F1a TentaVision) ============
+// ============ File: streaming.rs - Streaming host functions (M1.W7 F1a TentaVision) ============
 //
 // Three host functions bridging the `services::streaming::StreamingBus` to WASM:
-//   - `stream_subscribe_v1` — register a new subscriber against a camera
-//   - `stream_next_v1`      — bounded-await poll for the next message
-//   - `stream_close_v1`     — drop subscriber + unsubscribe
+//   - `stream_subscribe_v1` - register a new subscriber against a camera
+//   - `stream_next_v1`      - bounded-await poll for the next message
+//   - `stream_close_v1`     - drop subscriber + unsubscribe
 //
-// Frame bytes are never inlined in `stream_next` output — the addon only sees
+// Frame bytes are never inlined in `stream_next` output - the addon only sees
 // `frame_ref`+metadata, and the actual byte payload moves to a service via the
 // `service_call_v1` PickupToken flow. This keeps a 30 fps × 1080p stream from
 // crushing the host↔guest copy path.
@@ -57,17 +57,17 @@ struct SubscriberSlot {
     /// the subscriber.
     camera_id: String,
     stream_id: StreamId,
-    /// `Arc<tokio::sync::Mutex<…>>` — `stream_next` is sync from the host side
+    /// `Arc<tokio::sync::Mutex<…>>` - `stream_next` is sync from the host side
     /// (it goes through `run_async`) but mutates the subscriber's receiver, so
     /// concurrent calls on the same stream_id must serialize.
     subscriber: Arc<tokio::sync::Mutex<StreamSubscriber>>,
 }
 
 impl Drop for SubscriberSlot {
-    /// RAII cleanup — fires on EVERY registry removal (explicit `stream_close`,
+    /// RAII cleanup - fires on EVERY registry removal (explicit `stream_close`,
     /// `CameraOffline`/`Closed` eviction in `stream_next`, quota-clear tests).
-    /// Removing the bus entry here — rather than relying on the lazy
-    /// broadcast-only reap — guarantees `list_subscribers` shrinks promptly
+    /// Removing the bus entry here - rather than relying on the lazy
+    /// broadcast-only reap - guarantees `list_subscribers` shrinks promptly
     /// when a viewer disconnects, so the RTSP session tick detaches its
     /// expensive on-demand RGB convert branch instead of running it forever.
     fn drop(&mut self) {
@@ -123,7 +123,7 @@ fn audit(
     );
 }
 
-/// Parses `camera:<camera_id>` — returns the trailing camera id. F1a only
+/// Parses `camera:<camera_id>` - returns the trailing camera id. F1a only
 /// understands the `camera:` prefix; anything else maps to `Operation`.
 fn parse_target(target: &str) -> Result<&str, AbiError> {
     target.strip_prefix("camera:").ok_or(AbiError::Operation)
@@ -211,7 +211,7 @@ pub fn stream_subscribe_v1(
     let addon_id = caller.data().addon_id.clone();
     let db = caller.data().db.clone();
 
-    // Ownership enforcement — F1a forbids cross-addon subscribes. Result mapped
+    // Ownership enforcement - F1a forbids cross-addon subscribes. Result mapped
     // to `NotFound` so an addon cannot enumerate cameras owned by peers.
     match get_camera_for_addon(&db, &addon_id, &camera_id, caller.data().org_id.as_deref()) {
         Ok(Some(_)) => {}
@@ -237,7 +237,7 @@ pub fn stream_subscribe_v1(
         }
     }
 
-    // Quota enforcement BEFORE we allocate a new subscriber on the bus —
+    // Quota enforcement BEFORE we allocate a new subscriber on the bus -
     // otherwise the channel + drop counter outlive the reject path.
     let registry = subscribers();
     if registry.len() >= MAX_STREAMS_GLOBAL {
@@ -435,7 +435,7 @@ pub fn stream_next_v1(
             )
         }
         NextOutcome::Message(StreamMessage::CameraOffline { reason }) => {
-            // Camera left the bus — evict the subscriber slot so future
+            // Camera left the bus - evict the subscriber slot so future
             // calls fail fast with StreamNotFound.
             subscribers().remove(&(addon_id, input.stream_id.clone()));
             let out = StreamNextOutput::camera_offline(reason.clone());
@@ -596,7 +596,7 @@ pub fn stream_close_v1(
 }
 
 // =============================================================================
-// Test helpers (hidden) — let integration tests poke the registry
+// Test helpers (hidden) - let integration tests poke the registry
 // =============================================================================
 
 #[doc(hidden)]
@@ -633,7 +633,7 @@ pub mod test_api {
         super::stream_id_valid(s)
     }
 
-    /// Direct subscribe entry that skips the wasmtime caller — used by
+    /// Direct subscribe entry that skips the wasmtime caller - used by
     /// integration tests to build a subscriber slot without standing up a
     /// full instance.
     #[doc(hidden)]
@@ -684,7 +684,7 @@ mod tests {
     fn slot_drop_unsubscribes_from_bus() {
         // subscribe_for_test registers a bus subscriber AND a registry slot.
         // Removing the slot must fire the RAII `Drop` guard and clear the bus
-        // entry immediately — with NO broadcast — so `list_subscribers` (which
+        // entry immediately - with NO broadcast - so `list_subscribers` (which
         // gates the on-demand RGB convert branch) shrinks the moment the
         // viewer's slot goes away.
         let addon = format!("addon-drop-{}", uuid::Uuid::new_v4());

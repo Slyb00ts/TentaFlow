@@ -1,5 +1,5 @@
 # =============================================================================
-# File: tests/test_contract.py — contract tests of the test-runner service:
+# File: tests/test_contract.py - contract tests of the test-runner service:
 # health, an api item against a local mock server, allowlist rejection,
 # cancel, artifact path-traversal rejection and secret-never-on-disk.
 # Run: pytest tests/test_contract.py (from the bundle directory).
@@ -22,7 +22,7 @@ import pytest
 BUNDLE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BUNDLE_DIR))
 
-# The manager wipes its work root on startup — keep tests away from any real
+# The manager wipes its work root on startup - keep tests away from any real
 # runner state and skip the browser download.
 _WORK_DIR = tempfile.mkdtemp(prefix="tf-test-runner-")
 os.environ["TEST_RUNNER_WORK_DIR"] = os.path.join(_WORK_DIR, "runs")
@@ -37,7 +37,7 @@ SECRET = "s3cr3t-token-do-not-persist"
 
 
 class _MockHandler(BaseHTTPRequestHandler):
-    def do_GET(self):  # noqa: N802 — http.server API
+    def do_GET(self):  # noqa: N802 - http.server API
         if self.path == "/public":
             body = b"<html><body>ok</body></html>"
             self.send_response(200)
@@ -144,7 +144,7 @@ def test_api_item_against_mock_server(client, mock_server):
     downloaded = client.get(f"/runs/{job_id}/artifacts/{log['rel_path']}")
     assert downloaded.status_code == 200
 
-    # The secret must never touch the job directory — scan every file the
+    # The secret must never touch the job directory - scan every file the
     # runner wrote for this job.
     job_dir = Path(os.environ["TEST_RUNNER_WORK_DIR"]) / job_id
     for path in job_dir.rglob("*"):

@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: server.py
-# Opis: Qwen3-ASR STT — OpenAI-zgodny /v1/audio/transcriptions (multipart).
+# Opis: Qwen3-ASR STT - OpenAI-zgodny /v1/audio/transcriptions (multipart).
 #       Uzywa pakietu `qwen-asr` (Qwen3ASRModel), bo Qwen3-ASR NIE jest w
 #       mainline transformers (config ma model_type=qwen3_asr, auto_map=None).
 #       Ten sam plik dziala w native venv i w kontenerze Docker.

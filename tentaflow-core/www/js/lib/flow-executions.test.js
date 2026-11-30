@@ -1,4 +1,4 @@
-// ===== File: lib/flow-executions.test.js — the Flows execution history: correlation column and the way to the timeline =====
+// ===== File: lib/flow-executions.test.js - the Flows execution history: correlation column and the way to the timeline =====
 
 import { window } from '../modules/tentabus/_test-setup.js';
 import { test } from 'node:test';
@@ -28,7 +28,7 @@ test('a run with a correlation shows it shortened with the whole id in its title
 
 test('a run without a correlation shows a dash and no link', () => {
   const host = table([{ id: '4d0a9e13', status: 'failed', startedAtEpoch: 1, completedAtEpoch: null, correlationId: null }]);
-  assert.equal(host.querySelector('.exec-correlation').textContent, '—');
+  assert.equal(host.querySelector('.exec-correlation').textContent, '-');
   assert.equal(host.querySelector('.exec-timeline-link'), null);
   assert.match(host.querySelector('tbody tr').lastElementChild.textContent, /brak/);
 });

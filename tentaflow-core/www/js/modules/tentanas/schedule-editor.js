@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/schedule-editor.js — the NasSchedule form (cadence + time) and the single-schedule editor window used by scrub, snapshot and SMART schedules =====
+// ===== File: modules/tentanas/schedule-editor.js - the NasSchedule form (cadence + time) and the single-schedule editor window used by scrub, snapshot and SMART schedules =====
 //
 // One schedule shape drives every recurring task of the node
 // (`{ every, hour, minute, weekday, day }`), so the fields are rendered by one
@@ -104,7 +104,7 @@ export function readScheduleFields(root, prefix) {
 
 /**
  * Editor window for one schedule with an enabled switch (scrub of a pool,
- * n06/n15). `onSave({ enabled, schedule })` runs on confirm and may throw —
+ * n06/n15). `onSave({ enabled, schedule })` runs on confirm and may throw -
  * the window then stays open with the error on the button row.
  */
 export function openScheduleEditor({ title, subtitle = '', icon = 'clock', schedule, enabled = true, allowed = EVERY_OPTIONS, note = '', onSave }) {

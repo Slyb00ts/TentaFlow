@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: eks_a9_ane.swift
-// Opis: EKS-A9 — czy Apple Neural Engine (przez CoreML) może być trzecią
+// Opis: EKS-A9 - czy Apple Neural Engine (przez CoreML) może być trzecią
 //       jednostką liczącą prefill równolegle z GPU (Metal) i CPU (Accelerate).
 //       Mierzy: narzut jednego predict, czas i TFLOPS wycinka FFN 7B na ANE
 //       dla wag fp16 / int4 / LUT4, przydział operacji przez MLComputePlan,
@@ -54,7 +54,7 @@ func thermalState() -> String {
     }
 }
 
-/// `pmset -g therm` — odpowiednik odczytu zegara pamięci z protokołu AMD.
+/// `pmset -g therm` - odpowiednik odczytu zegara pamięci z protokołu AMD.
 func pmsetTherm() -> String {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
@@ -223,7 +223,7 @@ func computePlanSummary(_ name: String, units: MLComputeUnits) -> String {
 
 /// GEMM C[M,N] = A[M,K]·B[K,N] na simdgroup_matrix (fragmenty 8×8 ładowane
 /// wprost z pamięci urządzenia, 4 simdgrupy na kafel 64×64, akumulacja f32).
-/// To nie jest kernel produkcyjny — ma realistycznie obciążyć GPU tym samym
+/// To nie jest kernel produkcyjny - ma realistycznie obciążyć GPU tym samym
 /// rodzajem pracy co prefill, żeby zmierzyć, czy ANE mu przeszkadza.
 let gemmSource = """
 #include <metal_stdlib>
@@ -417,7 +417,7 @@ final class CpuGemm {
 
 // --------------------------------------------------------------- nagłówek
 
-print("# EKS-A9 — ANE jako trzecia jednostka prefillu (pomiar lokalny)")
+print("# EKS-A9 - ANE jako trzecia jednostka prefillu (pomiar lokalny)")
 print("")
 let osv = ProcessInfo.processInfo.operatingSystemVersionString
 print("maszyna: Apple M1, \(osv), CoreML przez Swift, katalog modeli `\(modelsDir.lastPathComponent)`")
@@ -591,7 +591,7 @@ if want("plan") {
         print("| ffn_img_T\(t)_int4 | cpuAndNeuralEngine | \(computePlanSummary("ffn_img_T\(t)_int4", units: .cpuAndNeuralEngine)) |")
     }
     print("")
-    print("powermetrics (ane_power/gpu_power): wymaga sudo z hasłem na tej maszynie — pominięte.")
+    print("powermetrics (ane_power/gpu_power): wymaga sudo z hasłem na tej maszynie - pominięte.")
     print("")
 }
 
@@ -616,7 +616,7 @@ if want("io") {
                 let input = try makeInput(model, rows: t, x: x)
                 let ra = try measureUs { _ = try predict(model, input) }
                 baseUs = ra.us
-                print(String(format: "| %d | (a) MLMultiArray CoreML | **%.0f** | %.1f%% | %@ | — |",
+                print(String(format: "| %d | (a) MLMultiArray CoreML | **%.0f** | %.1f%% | %@ | - |",
                              t, ra.us, ra.spread, validMark(ra.spread)))
 
                 // (a2) bufory wyrównane do strony, wyjście przez outputBackings.
@@ -784,7 +784,7 @@ if want("concurrent") {
             let loss = solo[w.name].map { (1 - r.med / $0) * 100 }
             print(String(format: "| %@ | %@ | **%.3f** | %.1f%% | %@ | %@ |",
                          label, w.name, r.med, r.spread, validMark(r.spread),
-                         workers.count == 1 ? "—" : String(format: "%.1f%%", loss ?? 0)))
+                         workers.count == 1 ? "-" : String(format: "%.1f%%", loss ?? 0)))
         }
         logTherm("po „\(label)”")
         pause(20)

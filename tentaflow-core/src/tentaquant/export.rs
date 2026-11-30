@@ -1,4 +1,4 @@
-// ===== File: tentaquant/export.rs — the scientific package of one run =====
+// ===== File: tentaquant/export.rs - the scientific package of one run =====
 //
 // Plan §13.6 asks for ONE `.zip` a person can attach to a paper: the raw
 // numbers, the state vector in a form NumPy opens without a helper, the
@@ -7,13 +7,13 @@
 // Two rules shape everything here, and both are about trust:
 //
 //   * `method.md` IS GENERATED, NOT WRITTEN. Every line of it comes from a
-//     stored row — the run, its metrics, its source. Nothing is inferred, no
+//     stored row - the run, its metrics, its source. Nothing is inferred, no
 //     number is recomputed for the note, and a fact the run did not store is
 //     absent instead of guessed. That is what makes the note reproducible: run
 //     the export twice on the same row and the note is identical.
 //   * A PART IS WHOLE OR ABSENT. A state vector over the §18 decision 9
 //     ceiling is a refusal of the whole export, never a truncated
-//     `statevector.npz` — a file that opens and holds half a state is worse
+//     `statevector.npz` - a file that opens and holds half a state is worse
 //     than no file, because nothing downstream can tell.
 //
 // The archive is built with the `zip` crate, the same one the Project Studio
@@ -52,7 +52,7 @@ const ENTRY_CITATION_BIB: &str = "citation.bib";
 /// reader writes.
 const NPZ_MEMBER: &str = "statevector.npy";
 
-/// Everything the package is built from — all of it read from stored rows.
+/// Everything the package is built from - all of it read from stored rows.
 pub struct ExportInputs<'a> {
     pub run: &'a RunRecord,
     pub metrics: Option<RunMetrics>,
@@ -79,8 +79,8 @@ pub enum ExportError {
     Internal(anyhow::Error),
 }
 
-/// Everything that fails with `?` inside the builder — a zip write, a JSON
-/// encoding — is a fault of ours. A refusal is never raised this way: it is
+/// Everything that fails with `?` inside the builder - a zip write, a JSON
+/// encoding - is a fault of ours. A refusal is never raised this way: it is
 /// constructed explicitly, so the two can never be confused by a `?` added
 /// later.
 impl From<anyhow::Error> for ExportError {
@@ -92,7 +92,7 @@ impl From<anyhow::Error> for ExportError {
 /// The whole export as ONE blocking step: read the run's stored artifacts,
 /// build the archive and put it in the content store.
 ///
-/// It belongs on a blocking thread in one piece — the state artifact alone
+/// It belongs on a blocking thread in one piece - the state artifact alone
 /// reaches the storage ceiling, and parsing it, deflating it and writing it
 /// back are all work no async reactor thread may do.
 pub fn package(
@@ -133,7 +133,7 @@ pub fn build(
 
     // The one condition that fails the WHOLE export: a state over the §18
     // decision 9 ceiling. It is measured with `state_json_bytes`, the SAME
-    // quantity the store gate uses, so both refuse exactly the same states —
+    // quantity the store gate uses, so both refuse exactly the same states -
     // measuring the packed `.npy` here instead would set a looser second
     // policy and accept a row the laboratory would never have written.
     // Checked before a single byte is written, so a refusal never leaves a
@@ -236,7 +236,7 @@ fn counts_json(counts: &StoredCounts) -> Result<String> {
     }))?)
 }
 
-/// `bitstring,count,probability` — the three columns a spreadsheet and a
+/// `bitstring,count,probability` - the three columns a spreadsheet and a
 /// plotting script both expect. Bitstrings are `0`/`1` only, so no quoting
 /// rule can ever apply to them.
 fn counts_csv(counts: &StoredCounts) -> String {
@@ -248,7 +248,7 @@ fn counts_csv(counts: &StoredCounts) -> String {
     csv
 }
 
-/// One `.npy` member inside a zip container — that IS the `.npz` format.
+/// One `.npy` member inside a zip container - that IS the `.npz` format.
 fn statevector_npz(amplitudes: &[Complex64], element: usize) -> Result<Vec<u8>> {
     let buffer = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(buffer);
@@ -260,7 +260,7 @@ fn statevector_npz(amplitudes: &[Complex64], element: usize) -> Result<Vec<u8>> 
 ///
 /// The format is a magic string, a version, a little-endian `u16` header
 /// length and a Python dict literal terminated by a newline and padded with
-/// spaces so that the DATA starts at a multiple of 64 bytes — that padding is
+/// spaces so that the DATA starts at a multiple of 64 bytes - that padding is
 /// the whole reason a hand-rolled writer is worth a test: get it wrong and
 /// NumPy reads the array shifted rather than refusing the file.
 pub fn npy_complex(amplitudes: &[Complex64], element: usize) -> Vec<u8> {
@@ -298,7 +298,7 @@ fn field(md: &mut String, name: &str, value: &str) {
 /// stored none of a section gets no section rather than a row of dashes.
 fn method_md(inputs: &ExportInputs<'_>) -> String {
     let run = inputs.run;
-    let mut md = format!("# Method note — run `{}`\n\n", run.id);
+    let mut md = format!("# Method note - run `{}`\n\n", run.id);
     md.push_str(
         "Generated from the stored record of this run. Every value below is read from the \
          laboratory's database; nothing is recomputed or inferred.\n\n",
@@ -387,7 +387,7 @@ fn method_md(inputs: &ExportInputs<'_>) -> String {
 }
 
 /// A BibTeX entry keyed by the run, citing the run id and the date it started
-/// — the two facts that identify it. `note` repeats the target, because a run
+/// - the two facts that identify it. `note` repeats the target, because a run
 /// is only reproducible together with the tier that executed it.
 fn citation_bib(inputs: &ExportInputs<'_>) -> String {
     let run = inputs.run;
@@ -484,7 +484,7 @@ mod tests {
     }
 
     /// The header is the half of `.npy` a hand-rolled writer gets wrong: the
-    /// dtype, the shape and — above all — the padding that puts the data at a
+    /// dtype, the shape and - above all - the padding that puts the data at a
     /// multiple of 64 bytes. This decodes it the way NumPy does.
     #[test]
     fn the_npy_header_decodes_and_the_data_starts_aligned() {
@@ -613,7 +613,7 @@ mod tests {
 
     /// The size rule of §18 decision 9: over the ceiling the WHOLE export is
     /// refused, so no archive can ever hold a truncated state vector. The
-    /// ceiling is the store's own — a state this large is one the laboratory
+    /// ceiling is the store's own - a state this large is one the laboratory
     /// would not have written, so the row can only come from somewhere the
     /// store gate did not run, and the export refuses it rather than packing
     /// whatever bytes it holds.

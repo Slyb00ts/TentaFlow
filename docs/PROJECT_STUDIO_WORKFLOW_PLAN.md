@@ -1,7 +1,7 @@
-# Projekty — praca zespołu: funkcje, uprawnienia, workflow zadań, tablica, sprinty, wydania, git — plan
+# Projekty - praca zespołu: funkcje, uprawnienia, workflow zadań, tablica, sprinty, wydania, git - plan
 
-> **Rewizja 0.11** (2026-09-29): przypisanie, zmiana osoby i przekazanie — wspólne okno, przekazanie hurtowe, akcje zbiorcze (§4.5).
-> **Rewizja 0.10** (2026-09-29): podprojekty — drzewo projektów z widokami zbiorczymi i dziedziczeniem ustawień (§1a).
+> **Rewizja 0.11** (2026-09-29): przypisanie, zmiana osoby i przekazanie - wspólne okno, przekazanie hurtowe, akcje zbiorcze (§4.5).
+> **Rewizja 0.10** (2026-09-29): podprojekty - drzewo projektów z widokami zbiorczymi i dziedziczeniem ustawień (§1a).
 > **Rewizja 0.9** (2026-09-29, po przeglądzie krytyka: wersjonowanie workflow, zależności faz między planami, bezpieczeństwo agentów, ugruntowanie changelogu, eksploatacja załączników). Kolejne rewizje dołożyły: typy zadań i SLA (0.2–0.3), moduły,
 > roadmapę i changelog (0.4–0.5), zasoby i plan z dokumentów (0.6), roadmapę planową i realizacyjną
 > z zależnościami (0.7), ewidencję czasu i powiązanie ze strukturą organizacyjną
@@ -29,14 +29,14 @@
 ## 0. Decyzje bazowe
 
 1. **Funkcja w zespole ≠ poziom uprawnień.** Dzisiejsza rola członka (`viewer < tester < editor <
-   manager < owner`, `models.rs:10`) jest **poziomem uprawnień**, a nie opisem pracy człowieka —
+   manager < owner`, `models.rs:10`) jest **poziomem uprawnień**, a nie opisem pracy człowieka -
    stąd niejasność „programista = editor”. Zastępujemy ją **funkcjami** (PM, Designer UI/UX,
    Developer, Tester, Security, DevOps, Release Manager, Obserwator). Osoba może mieć **kilka
    funkcji naraz**, a uprawnienia są ich **sumą** (§2).
 2. **Zakładki i akcje wynikają z uprawnień funkcji, a serwer to egzekwuje.** Dziś `modules_json`
    ukrywa zakładki wyłącznie w UI (`project-studio.js:1279`), a handlery zadań i testów go nie
    sprawdzają. To trzeba naprawić niezależnie od reszty planu (§2.3).
-3. **[ZASTĄPIONE — zob. `BPMN_PROCESS_PLAN.md` §0 pkt 5 i §7, do potwierdzenia]** Docelowo workflow
+3. **[ZASTĄPIONE - zob. `BPMN_PROCESS_PLAN.md` §0 pkt 5 i §7, do potwierdzenia]** Docelowo workflow
    zadania to instancja procesu BPMN w warstwie procesów platformy (zadanie = instancja, kolumna =
    aktywne zadanie użytkownika, SLA = zdarzenie brzegowe czasowe, zdarzenia git = wiadomości).
    Poniższy opis przejściowy obowiązuje tylko, jeśli warstwa procesów nie zostanie przyjęta.
@@ -50,17 +50,17 @@
    Dlatego:
    - **definicja workflow** (statusy, przejścia, warunki, przydziały) to dokument projektu rysowany
      w edytorze graficznym na komponentach Flow Buildera (ten sam wygląd, osobna paleta bloków, §3.2),
-   - **stan** zadania i każde przejście to wiersze w bazie projektu — trwałe, bez limitu czasu,
+   - **stan** zadania i każde przejście to wiersze w bazie projektu - trwałe, bez limitu czasu,
      odporne na restart,
    - **kroki automatyczne** (agent testujący, skan bezpieczeństwa, wdrożenie środowiska, podsumowanie
      LLM) to krótkie przebiegi flow lub agenta wywoływane przy przejściu; ich wynik wraca jako
      werdykt i kolejne przejście.
 
    Gdy silnik dostanie trwałe instancje (HARNESS_PLAN §6), definicję da się skompilować do niego
-   bez zmiany formatu — dlatego format węzłów trzymamy zgodny z blokami flow.
+   bez zmiany formatu - dlatego format węzłów trzymamy zgodny z blokami flow.
 4. **Agent może być uczestnikiem ścieżki.** Krok „Testy” może iść równolegle do testera-człowieka,
    agenta testującego i agenta bezpieczeństwa. Agent ma przypisany model (domyślnie **lokalny**,
-   ale konfiguracja agenta dopuszcza dowolnego dostawcę — `agents.runtime_json`). Projekty nie
+   ale konfiguracja agenta dopuszcza dowolnego dostawcę - `agents.runtime_json`). Projekty nie
    ograniczają wyboru modelu, tylko zapisują, który model wykonał krok.
 5. **GitLab i GitHub od pierwszej fazy** (webhooki, klucz zadania w gałęzi i commicie, status MR/PR).
 6. **Tryb pracy per projekt:** Kanban (ciągły przepływ) albo Scrum (sprinty). Wersje/wydania
@@ -69,7 +69,7 @@
    **automat** (agent testów swobodnych, skaner, monitoring). Zakładanie nie zależy od funkcji.
    Workflow decyduje, dokąd zadanie trafia dalej (§4.3).
 8. **Błędy mają wagę (krytyczny / istotny / mało istotny) niezależnie od SLA.** SLA to osobna,
-   **definiowalna polityka** (kalendarzowa albo robocza z kalendarzem świąt), wspólna dla projektu —
+   **definiowalna polityka** (kalendarzowa albo robocza z kalendarzem świąt), wspólna dla projektu -
    bez polityk per klient. Błąd bez SLA ma wagę, ale bez terminu i trafia do planowania sprintu (§4.2).
 9. **Wykonawcą może być człowiek albo agent i obaj idą tą samą ścieżką.** Zmiana agenta przechodzi
    code review, testy i bramki jak zmiana programisty (§9).
@@ -77,7 +77,7 @@
     (§4.4).
 11. **Commit wiąże się z zadaniem automatycznie po kluczu, a ręczne dowiązanie jest uzupełnieniem**
     (§7.1). Konta TentaFlow łączymy z GitLab/GitHub **automatycznie po tożsamości domenowej** (gdy dostawca git
-    korzysta z tego samego AD/Entra), a uzupełniająco przez OAuth i ręczne mapowanie admina —
+    korzysta z tego samego AD/Entra), a uzupełniająco przez OAuth i ręczne mapowanie admina -
     nigdy po e-mailu z commita (§7.2).
 12. **Moduł aplikacji jest bytem pierwszej klasy i zakłada się go wyłącznie ręcznie** (większe
     bloki, np. „Uprawnienia”, „OMS”, „Import OPC”). Ma główne osoby odpowiedzialne (developer, tester)
@@ -100,7 +100,7 @@
     (§14).
 17. **Plan z dokumentów (wymagania, OPZ, przetarg) układa flow z Flow Buildera z subagentami**
     i dostarcza go jako **propozycję** do zatwierdzenia przez PM: wymagania z cytatami, roadmapę,
-    kamienie milowe, zadania z szacunkami i potrzebnymi funkcjami. **Nie przydziela osób** — robi to
+    kamienie milowe, zadania z szacunkami i potrzebnymi funkcjami. **Nie przydziela osób** - robi to
     PM (§15).
 
 ## 1. Stan obecny (fakty z repo)
@@ -120,7 +120,7 @@
 | Środowiska | cel testów ze stałym URL (`environments.rs`); build profile tylko do testów jednostkowych i dziś zablokowany (`auto_runs.rs:864`) | wdrażanie konkretnej wersji (§7) |
 | Uprawnienia | minimalna rola w każdym handlerze (`require_project`, `dispatch/project_studio.rs:129`) | macierz funkcja × obszar (§2) |
 
-## 1a. Podprojekty — drzewo projektów (rewizja 0.10)
+## 1a. Podprojekty - drzewo projektów (rewizja 0.10)
 
 Przykład, na którym opieramy reguły: produkt **NextApp** ma klientów, a każdy klient ma wdrożenie,
 utrzymanie albo oba naraz.
@@ -159,7 +159,7 @@ wyżej **widzi też wszystko, co jest pod nim**: zadania, backlog, daily, czas p
   **Archiwizacja** rodzica pyta, czy objąć poddrzewo. **Eksport** ma opcję „z podprojektami”, która
   daje jedno archiwum zip z archiwami węzłów w środku.
 
-### 1a.2 Widoki zbiorcze — „piętro wyżej widzi niżej”
+### 1a.2 Widoki zbiorcze - „piętro wyżej widzi niżej”
 
 - **Zakres widoku:** przełącznik **Ten projekt / Z podprojektami** w rzędzie filtrów. Na węźle
   z dziećmi domyślnie włączony jest zakres z podprojektami; wybór pamiętamy per osoba i widok.
@@ -212,7 +212,7 @@ wyżej **widzi też wszystko, co jest pod nim**: zadania, backlog, daily, czas p
 - Podprojekt może prowadzić **własne sprinty** niezależnie, np. wdrożenie z własnym zespołem.
   Pojemność zespołu liczy się jak dotąd z alokacji między projektami (§14).
 
-### 1a.5 Dziedziczenie ustawień — każdym poziomem sterujemy niezależnie
+### 1a.5 Dziedziczenie ustawień - każdym poziomem sterujemy niezależnie
 
 Dla każdego obszaru węzeł ma **Dziedziczy** (odwołanie do rodzica, zmiany rodzica dochodzą
 same) albo **Własne** (kopia odłączona od rodzica, dalej edytowana u siebie). „Przywróć
@@ -316,7 +316,7 @@ Członek projektu ma **zbiór funkcji** (np. `developer` + `security`) i jeden z
 ### 2.2 Macierz uprawnień funkcji (edytowalna per projekt, domyślne wartości z szablonu)
 
 Obszary: `tasks`, `board`, `sprints`, `releases`, `tests`, `environments`, `repos`, `knowledge`,
-`docs`, `chat`, `security`, `security.confidential`, `settings`. Poziomy: `—` (brak, zakładka
+`docs`, `chat`, `security`, `security.confidential`, `settings`. Poziomy: `-` (brak, zakładka
 niewidoczna) / `R` (odczyt) / `W` (zapis) / `A` (administracja obszaru).
 
 | Obszar | PM | Analityk | Designer | Developer | Tester | Security | DevOps | Release | Obserwator |
@@ -324,15 +324,15 @@ niewidoczna) / `R` (odczyt) / `W` (zapis) / `A` (administracja obszaru).
 | tasks / board | A | W | W | W | W | W | R | R | R |
 | sprints | A | R | R | R | R | R | R | R | R |
 | roadmap | A | W | R | R | R | R | R | R | R |
-| modules (definicja, osoby odpowiedzialne) | A | R | R | R | R | R | W (ścieżki) | R | — |
+| modules (definicja, osoby odpowiedzialne) | A | R | R | R | R | R | W (ścieżki) | R | - |
 | changelog | W | W | R | W (wpisy zadań) | W (wpisy zadań) | R | R | A (zatwierdzenie) | R (opublikowany) |
 | releases | W | R | R | R | R | R | R | A | R |
-| tests | R | R | — | R | A | W | R | R | — |
-| environments | R | — | R | W | W | W | A | R | — |
-| repos | — | — | — | W | R | R | A | R | — |
-| security | R | — | — | R | R | A | R | R | — |
-| security.confidential | — | — | — | — | — | A | — | — | — |
-| settings | W (bez integracji) | — | — | — | — | — | W (integracje) | — | — |
+| tests | R | R | - | R | A | W | R | R | - |
+| environments | R | - | R | W | W | W | A | R | - |
+| repos | - | - | - | W | R | R | A | R | - |
+| security | R | - | - | R | R | A | R | R | - |
+| security.confidential | - | - | - | - | - | A | - | - | - |
+| settings | W (bez integracji) | - | - | - | - | - | W (integracje) | - | - |
 
 Uprawnienie efektywne = maksimum po funkcjach osoby. Administrator projektu ma `A` wszędzie
 poza `security.confidential`, które nadaje się jawnie.
@@ -346,7 +346,7 @@ poza `security.confidential`, które nadaje się jawnie.
 - **Migracja:** `owner` → admin + wszystkie funkcje; `manager` → admin + PM; `editor` → Developer;
   `tester` → Tester; `viewer` → Obserwator.
 
-### 2.4 „Security Champion” — co to było
+### 2.4 „Security Champion” - co to było
 
 Termin z procesów SSDLC (OWASP) oznacza **programistę z zespołu, który jest pierwszym punktem
 kontaktu w sprawach bezpieczeństwa**: ocenia, czy zmiana dotyka bezpieczeństwa, robi przegląd
@@ -360,17 +360,17 @@ Dzisiejsze `modules_json` (knowledge, tests, docs, chat, tasks) rozszerzamy do p
 
 | Funkcja projektu | Zależy od | Szablon „Projekt programistyczny” | Szablon „Wdrożenie / projekt PM” | Szablon „Prosty” |
 |---|---|---|---|---|
-| Zadania + tablica | — | ✓ | ✓ | ✓ |
-| Workflow własny (§3) | Zadania | ✓ | opcjonalnie | — (4 statusy) |
-| Sprinty | Zadania | ✓ (Scrum) / — (Kanban) | — | — |
-| **Roadmapa** | — | opcjonalnie | ✓ | — |
-| Moduły aplikacji | Zadania | ✓ | — | — |
-| Wersje, wydania, **changelog** | Zadania | ✓ | — | — |
-| Integracja git | Wersje | ✓ | — | — |
-| Testy, środowiska | — | ✓ | — | — |
-| Bezpieczeństwo | Wersje, git | opcjonalnie | — | — |
-| Wiedza, dokumenty, czat | — | ✓ | ✓ | ✓ |
-| SLA | Zadania | opcjonalnie | opcjonalnie | — |
+| Zadania + tablica | - | ✓ | ✓ | ✓ |
+| Workflow własny (§3) | Zadania | ✓ | opcjonalnie | - (4 statusy) |
+| Sprinty | Zadania | ✓ (Scrum) / - (Kanban) | - | - |
+| **Roadmapa** | - | opcjonalnie | ✓ | - |
+| Moduły aplikacji | Zadania | ✓ | - | - |
+| Wersje, wydania, **changelog** | Zadania | ✓ | - | - |
+| Integracja git | Wersje | ✓ | - | - |
+| Testy, środowiska | - | ✓ | - | - |
+| Bezpieczeństwo | Wersje, git | opcjonalnie | - | - |
+| Wiedza, dokumenty, czat | - | ✓ | ✓ | ✓ |
+| SLA | Zadania | opcjonalnie | opcjonalnie | - |
 
 - Szablon tylko **podpowiada** zestaw; manager/admin projektu zmienia go w ustawieniach.
 - Włączenie funkcji zależnej włącza (po potwierdzeniu) to, od czego zależy.
@@ -388,8 +388,8 @@ Dzisiejsze `modules_json` (knowledge, tests, docs, chat, tasks) rozszerzamy do p
 | **Status** | etap zadania (np. „Projekt UI”, „W realizacji”, „Testy”) | kolumna (kilka statusów może dzielić kolumnę) |
 | **Krok ludzki** | status z przypisaną **funkcją** i regułą przydziału: ręcznie / **główna osoba modułu** (§12) / rotacyjnie / najmniej obciążony / „ten sam co poprzednio” (programista wraca do swojego błędu) | karta z awatarem |
 | **Krok agenta** | status obsługiwany przez agenta (np. „Agent testujący”, „Agent bezpieczeństwa”); wynik = werdykt + komentarz + załączniki | karta z ikoną agenta i stanem przebiegu |
-| **Krok automatyczny** | skan, wdrożenie środowiska, podsumowanie LLM — flow lub narzędzie | nie jest kolumną, tylko etykietą „w toku” |
-| **Decyzja** | warunek na polach zadania (`wymaga_projektu_ui = tak`, `typ = błąd`, `security_impact = high`) albo na werdyktach | — |
+| **Krok automatyczny** | skan, wdrożenie środowiska, podsumowanie LLM - flow lub narzędzie | nie jest kolumną, tylko etykietą „w toku” |
+| **Decyzja** | warunek na polach zadania (`wymaga_projektu_ui = tak`, `typ = błąd`, `security_impact = high`) albo na werdyktach | - |
 | **Bramka równoległa** | kilka przeglądów naraz (tester + agent testujący + agent security); reguła wyjścia: *wszystkie OK* / *pierwszy błąd wraca* | kolumna z licznikiem „2/3 OK” |
 | **Przejście** | dozwolony ruch między statusami: kto może (funkcja), wymagane pola (np. „opis błędu”, „wersja”), automatyzacje po przejściu | przeciągnięcie karty (niedozwolone = kolumna wyszarzona) |
 | **Zdarzenie zewnętrzne** | MR otwarty / scalony, tag, wynik pipeline'u, wdrożenie gotowe | automatyczne przejście |
@@ -406,7 +406,7 @@ pasek zapisu), inny zestaw bloków w palecie i notacja BPMN na płótnie.
 | Zdarzenia | Start, Koniec, Zdarzenie czasowe, Zdarzenie wiadomości, Zdarzenie brzegowe czasowe, Zdarzenie brzegowe błędu | wejście zadania; zamknięcie; przypomnienia cykliczne; zdarzenie git (MR otwarty/scalony, tag); **SLA i eskalacja** jako timer brzegowy na zadaniu; błąd kroku agenta |
 | Zadania | Zadanie użytkownika, Zadanie usługi (agent), Zadanie usługi (automat), Wywołanie procesu, Podproces | krok człowieka z funkcją; krok agenta; skan / wdrożenie środowiska / powiadomienie; np. wywołanie procesu PSIRT; grupa kroków |
 | Bramki | Wyłączna (XOR), Równoległa (AND), Inkluzywna (OR), Oparta na zdarzeniach | decyzja na polach zadania; tester + agent testujący + agent security naraz; „którzy z recenzentów”; „co przyjdzie pierwsze: MR scalony czy anulowanie” |
-| Tory | Pula, Tor | **tor = funkcja w zespole** (PM, Designer, Developer, Tester, Security, Release Manager) — przydział kroków do funkcji wynika z toru |
+| Tory | Pula, Tor | **tor = funkcja w zespole** (PM, Designer, Developer, Tester, Security, Release Manager) - przydział kroków do funkcji wynika z toru |
 | Artefakty | Obiekt danych, Adnotacja | załącznik / zrzut wymagany w kroku; opis dla zespołu |
 
 - **Inspektor** (zakładki jak w Flow Builderze): Konfiguracja · Przydział (reguła: główna osoba modułu /
@@ -471,19 +471,19 @@ od razu do dyżurnego developera, z pominięciem planowania).
   niedogodności). Definicje wag są tekstem w ustawieniach projektu, żeby zgłaszający wybierali
   spójnie.
 - **SLA** to **polityka** przypięta do błędu. Polityki definiuje się w ustawieniach projektu
-  (albo w szablonie organizacji). Nie ma polityk per klient — to decyzja, nie brak.
+  (albo w szablonie organizacji). Nie ma polityk per klient - to decyzja, nie brak.
   Polityka składa się z:
-  - **terminów per waga** (liczba godzin, np. krytyczny 24 h, istotny 48 h, mało istotny 72 h — **w pełni konfigurowalne**; to, ile trwa godzina terminu, zależy od podstawy liczenia),
+  - **terminów per waga** (liczba godzin, np. krytyczny 24 h, istotny 48 h, mało istotny 72 h - **w pełni konfigurowalne**; to, ile trwa godzina terminu, zależy od podstawy liczenia),
   - **podstawy liczenia czasu:** **kalendarzowy** (24/7) albo **roboczy** (§4.2.1),
   - **momentu startu:** zgłoszenie albo potwierdzenie w „Do weryfikacji” (dla zgłoszeń automatów
     zawsze potwierdzenie),
   - **statusów pauzy:** oznaczone w workflow, np. „Czeka na informacje”,
   - **statusów zatrzymujących zegar** (cel SLA): np. „Obejście dostarczone” albo „Poprawka
-    wdrożona” — wybór w polityce, bo cel bywa różny,
+    wdrożona” - wybór w polityce, bo cel bywa różny,
   - **progów przypomnień i eskalacji** (domyślnie 50% i 80% czasu, przekroczenie → PM + raport
     tygodniowy). Łańcuch eskalacji ponad PM (przełożeni, zastępcy kierowników) pochodzi ze struktury
     organizacyjnej (`ORG_STRUCTURE_PLAN.md` S3); **do czasu S3 eskalacja kończy się na PM
-    i administratorze projektu** — SLA działa od razu, a łańcuch wydłuża się po wdrożeniu struktury.
+    i administratorze projektu** - SLA działa od razu, a łańcuch wydłuża się po wdrożeniu struktury.
 
   Domyślne polityki w nowym projekcie (edytowalne):
 
@@ -491,11 +491,11 @@ od razu do dyżurnego developera, z pominięciem planowania).
   |---|---|---|---|---|
   | **SLA kalendarzowe** | 24 h | 48 h | 72 h | kalendarzowy |
   | **SLA robocze** | 24 h pracy (3 dni rob.) | 48 h pracy (6 dni rob.) | 72 h pracy (9 dni rob.) | roboczy (kalendarz projektu) |
-  | **Bez SLA** | — | — | — | waga bez terminu, planowanie sprintu |
+  | **Bez SLA** | - | - | - | waga bez terminu, planowanie sprintu |
 
   Błąd dostaje politykę przy zgłoszeniu (domyślna polityka typu zadania, możliwa zmiana
   z uzasadnieniem).
-- **Zmiana wagi, polityki albo zdjęcie SLA** wymaga uzasadnienia i jest widoczne w historii —
+- **Zmiana wagi, polityki albo zdjęcie SLA** wymaga uzasadnienia i jest widoczne w historii -
   inaczej wskaźniki SLA łatwo „poprawić” przeklasyfikowaniem.
 - **Priorytet** (wszystkie typy) służy do kolejności pracy i jest niezależny od wagi. Błąd
   mało istotny może mieć wysoki priorytet, bo przeszkadza ważnemu klientowi.
@@ -504,8 +504,8 @@ od razu do dyżurnego developera, z pominięciem planowania).
 
 - Dni robocze (domyślnie pon.–pt.) i godziny pracy (np. 8:00–16:00) w **strefie czasowej projektu**
   (domyślnie `Europe/Warsaw`, poprawnie przez zmianę czasu letniego i zimowego).
-- **Święta:** wbudowany kalendarz świąt ustawowych w Polsce — stałe daty plus ruchome, liczone
-  od Wielkanocy (Poniedziałek Wielkanocny, Boże Ciało; Zielone Świątki wypadają w niedzielę) —
+- **Święta:** wbudowany kalendarz świąt ustawowych w Polsce - stałe daty plus ruchome, liczone
+  od Wielkanocy (Poniedziałek Wielkanocny, Boże Ciało; Zielone Świątki wypadają w niedzielę) -
   oraz ręczne dni wolne projektu (np. dzień wolny za święto w sobotę, przerwa świąteczna firmy).
   Lista świąt jest danymi z datą obowiązywania: zmiana przepisów to aktualizacja danych, nie kodu
   (przykład: Wigilia jest dniem wolnym od 2025 r., więc błąd krytyczny zgłoszony 23.12 liczy się
@@ -524,13 +524,13 @@ od razu do dyżurnego developera, z pominięciem planowania).
 ### 4.3 Kto zgłasza i dokąd trafia zgłoszenie
 
 - Zakładać zadania mogą **wszyscy członkowie** (uprawnienie `tasks: create` dla każdej funkcji,
-  także Obserwatora — np. klient zgłaszający błąd; admin projektu może to wyłączyć).
+  także Obserwatora - np. klient zgłaszający błąd; admin projektu może to wyłączyć).
 - Nowe zadanie trafia do statusu wejściowego workflow swojego typu (np. „Do weryfikacji”),
-  z przydziałem do funkcji PM albo dyżurnego — reguła workflow, nie osoby zgłaszającej.
+  z przydziałem do funkcji PM albo dyżurnego - reguła workflow, nie osoby zgłaszającej.
 - **Zgłoszenia automatów** (agent testów swobodnych „klikający” po aplikacji, skanery, monitoring):
   - mają znacznik `źródło = automat` i nazwę agenta, a załącznikami są zrzuty, nagranie
     i log przeglądarki,
-  - trafiają do statusu **„Do weryfikacji”** — człowiek potwierdza, że to prawdziwy błąd, i nadaje
+  - trafiają do statusu **„Do weryfikacji”** - człowiek potwierdza, że to prawdziwy błąd, i nadaje
     wagę, zanim zacznie biec SLA (zasada: automat zgłasza, człowiek kwalifikuje),
   - przechodzą **deduplikację**: odcisk z adresu ekranu, kroków i komunikatu błędu. Kolejne
     wystąpienie tego samego błędu dopisuje się do istniejącego zadania jako „wystąpienie N”
@@ -539,14 +539,14 @@ od razu do dyżurnego developera, z pominięciem planowania).
 
 ### 4.4 Pola, załączniki, komentarze, historia
 
-- **Pola stałe:** klucz (`NA-123` — prefiks projektu + numer, używany w git), typ, tytuł, opis
+- **Pola stałe:** klucz (`NA-123` - prefiks projektu + numer, używany w git), typ, tytuł, opis
   (markdown z wklejanymi obrazami), priorytet, status, wykonawca bieżącego kroku, reporter,
-  wersja docelowa (`fix version`), sprint, etykiety, termin, szacunek (punkty albo godziny —
+  wersja docelowa (`fix version`), sprint, etykiety, termin, szacunek (punkty albo godziny -
   wybór w projekcie), rodzic (epik / zadanie nadrzędne).
 - **Pola własne workflow:** deklarowane w definicji (np. `wymaga_projektu_ui: bool`,
   `środowisko_błędu: tekst`, `security_impact`). Tylko proste typy: tekst, liczba, wybór, tak/nie,
   data, osoba.
-- **Powiązania:** zależność (koniec→start / start→start / koniec→koniec / start→koniec, z opóźnieniem — §13.6) / powiązane / duplikat; commit, gałąź, MR/PR (z git,
+- **Powiązania:** zależność (koniec→start / start→start / koniec→koniec / start→koniec, z opóźnieniem - §13.6) / powiązane / duplikat; commit, gałąź, MR/PR (z git,
   §6); przypadek testowy, przebieg; wydanie; znalezisko bezpieczeństwa.
 - **Załączniki bez limitu rozmiaru i liczby** (decyzja): obrazy, filmy, archiwa, logi, zrzuty
   pamięci. Technicznie:
@@ -600,7 +600,7 @@ obowiązku, sprawie PSIRT, jednostce i zastępstwie:
   obciążeniu z wymaganą funkcją,
 - agentów pokazuje tylko tam, gdzie mogą być wykonawcą (zadanie, krok workflow, triage znalezisk).
 
-**Przekazanie hurtowe** — ekran „Do przekazania” (`ORG_STRUCTURE_PLAN.md` §2.6) zbiera wszystko,
+**Przekazanie hurtowe** - ekran „Do przekazania” (`ORG_STRUCTURE_PLAN.md` §2.6) zbiera wszystko,
 co trzyma osoba: zadania, role w modułach, kroki workflow, alokacje, obowiązki, wyjątki, sprawy
 PSIRT, członkostwa i zastępstwa. Każda pozycja ma podpowiedź odbiorcy, a całość da się przekazać
 jednym wyborem („Przekaż wszystko do…”) z notatką dla przejmujących. Ekran obsługuje trzy powody:
@@ -657,7 +657,7 @@ przepływ (cycle time, zadania stojące), błędy i rundy ping-pongu, ryzyka dla
 stan bezpieczeństwa (jeśli moduł włączony). LLM streszcza, a PM zatwierdza i wysyła (czat
 projektu / e-mail).
 
-## 6. Wersje i wydania — co wychodzi w którym release
+## 6. Wersje i wydania - co wychodzi w którym release
 
 - **Wersja** (`fix version`): `2.4.0`, planowana data, stan (planowana / w stabilizacji /
   wydana / wspierana / poza wsparciem). Zadanie ma pole „wersja docelowa”; tablica i backlog
@@ -675,10 +675,10 @@ projektu / e-mail).
 
 ## 7. Integracja git (GitLab i GitHub od pierwszej fazy git)
 
-### 7.1 Wiązanie commitów i MR z zadaniem — oba sposoby, automat główny
+### 7.1 Wiązanie commitów i MR z zadaniem - oba sposoby, automat główny
 
 **Automatycznie (główna droga):** system szuka klucza zadania (`NA-123`) w:
-1. nazwie gałęzi (`feature/NA-123-logowanie`) — wtedy wszystkie commity i MR/PR tej gałęzi należą
+1. nazwie gałęzi (`feature/NA-123-logowanie`) - wtedy wszystkie commity i MR/PR tej gałęzi należą
    do zadania, nawet jeśli wiadomości commitów klucza nie mają,
 2. tytule i opisie MR/PR,
 3. wiadomości commita (`NA-123: poprawka walidacji`, może być kilka kluczy).
@@ -705,7 +705,7 @@ review.
 
 > **Miejsce w UI (decyzja 2026-09-29):** powiązania kont, zdjęcie, nieobecności, zastępstwa
 > i preferencje powiadomień są w **globalnym profilu użytkownika TentaFlow** (Mój profil), a nie
-> w Projektach — dotyczą całej platformy i korzystają z nich także inne aplikacje. — automat przez domenę + ręczne uzupełnienie
+> w Projektach - dotyczą całej platformy i korzystają z nich także inne aplikacje. - automat przez domenę + ręczne uzupełnienie
 
 TentaFlow docelowo loguje przez **konto domenowe** (AD / Entra ID). To najlepszy klucz do
 automatycznego wiązania, ale **tylko tam, gdzie GitLab i GitHub znają tę samą tożsamość
@@ -716,15 +716,15 @@ Kolejność prób:
 |---|---|---|---|
 | 1 | **Automat po tożsamości domenowej** | **GitLab self-managed z LDAP/Entra**: konto GitLab ma tożsamość zewnętrzną (DN / identyfikator Entra); API admina wyszukuje użytkownika po tej tożsamości i dopasowuje do konta domenowego w TentaFlow. (GitHub u nas **nie** jest podpięty do domeny, więc dla niego ten krok nie działa; gdyby kiedyś przeszedł na Enterprise z SAML/EMU, API organizacji zwraca powiązanie login ↔ UPN) | **zweryfikowane** (obie strony ufają temu samemu IdP) |
 | 2 | Automat po e-mailu **zweryfikowanym po obu stronach** | e-mail domenowy w TentaFlow (z IdP) = zweryfikowany e-mail konta GitLab/GitHub (z API, nie z commita) | wysoka; dopasowanie zapisane jako „z e-maila”, admin widzi listę do przejrzenia |
-| 3 | **„Połącz konto” (OAuth) przez użytkownika** | zawsze — jedyna droga dla prywatnych kont github.com bez SSO organizacji | zweryfikowane (użytkownik zalogował się u dostawcy) |
+| 3 | **„Połącz konto” (OAuth) przez użytkownika** | zawsze - jedyna droga dla prywatnych kont github.com bez SSO organizacji | zweryfikowane (użytkownik zalogował się u dostawcy) |
 | 4 | **Ręczne mapowanie przez admina** | konta, których nie złapał automat ani OAuth (boty, konta serwisowe, zewnętrzni) | zweryfikowane przez admina, z wpisem w audycie |
-| — | e-mail autora commita | nigdy do powiązania — tylko podpowiedź w UI | niezweryfikowane (autora commita można wpisać dowolnie) |
+| - | e-mail autora commita | nigdy do powiązania - tylko podpowiedź w UI | niezweryfikowane (autora commita można wpisać dowolnie) |
 
 - **Przebieg automatu:** przy logowaniu użytkownika i cyklicznie (np. razem z synchronizacją
   katalogu). Powiązanie z automatu da się ręcznie odpiąć. Kolizja (dwa konta pasujące do jednej
   osoby albo odwrotnie) nie jest rozstrzygana automatycznie, tylko trafia na listę do decyzji admina.
 - **Konto nieaktywne w domenie** (odejście z firmy) → powiązanie zawieszone. Zdarzenia z jego
-  konta git dalej się rejestrują, ale bez przypisania do aktywnej osoby — sygnał dla admina
+  konta git dalej się rejestrują, ale bez przypisania do aktywnej osoby - sygnał dla admina
   do odebrania dostępu w GitLab/GitHub.
 - **Decyzje** (rozdział obowiązków, „review zrobił ktoś inny niż autor”, kto scalił) opierają się
   na tożsamości z API dostawcy (autor MR/PR, reviewer, osoba scalająca) zmapowanej jednym
@@ -732,12 +732,12 @@ Kolejność prób:
 - **Technicznie:**
   - GitLab jest dostawcą OIDC, więc „Połącz konto” może przejść przez istniejący klient OIDC
     (`auth/sso.rs`),
-  - GitHub nie udostępnia OIDC do logowania użytkowników — potrzebny osobny przepływ OAuth
+  - GitHub nie udostępnia OIDC do logowania użytkowników - potrzebny osobny przepływ OAuth
     (GitHub App z autoryzacją użytkownika),
   - **stan u nas (2026-09-29): GitLab jest podpięty do domeny, GitHub nie.** Dla GitLaba działa
     automat nr 1: token admina GitLab, wyszukanie po tożsamości zewnętrznej (LDAP DN / identyfikator
     Entra) zgodnej z kontem domenowym w TentaFlow. Dla GitHuba zostają krok 2 (e-mail
-    zweryfikowany po obu stronach — działa tylko, gdy ktoś ma e-mail firmowy jako zweryfikowany
+    zweryfikowany po obu stronach - działa tylko, gdy ktoś ma e-mail firmowy jako zweryfikowany
     w GitHubie), krok 3 („Połącz konto”, droga główna) i krok 4 (admin),
   - **przypomnienie „Połącz konto GitHub”:** osoba z funkcją Developer w projekcie z repozytorium
     GitHub dostaje baner w profilu i w karcie zadania, dopóki konta nie połączy. Bez powiązania
@@ -773,13 +773,13 @@ syntetyczne, konta testowe per rola) + sterownik + reguła wyzwalania + czas ży
 
 | Reguła | Co powstaje | Dla kogo |
 |---|---|---|
-| MR otwarty (opcjonalnie) | `mr-123` — aplikacja z gałęzi MR, TTL 24 h | developer, reviewer, designer (podgląd UI) |
-| scalenie do `main` | `dev` — zawsze najnowsza wersja, aktualizowana w miejscu | zespół |
-| tag `vX.Y.Z-rc.N` | `test-X.Y.Z-rcN` — zamrożone, TTL do wydania | testerzy, agenci testujący, security |
+| MR otwarty (opcjonalnie) | `mr-123` - aplikacja z gałęzi MR, TTL 24 h | developer, reviewer, designer (podgląd UI) |
+| scalenie do `main` | `dev` - zawsze najnowsza wersja, aktualizowana w miejscu | zespół |
+| tag `vX.Y.Z-rc.N` | `test-X.Y.Z-rcN` - zamrożone, TTL do wydania | testerzy, agenci testujący, security |
 | na żądanie | dowolny ref, TTL wybrany | każdy z `environments: W` |
 
 **Sterowniki:**
-- `docker-local` na węźle mesh — domyślny,
+- `docker-local` na węźle mesh - domyślny,
 - Portainer,
 - Jenkins (job z parametrami, adres wraca callbackiem),
 - GitLab CI (`environment:` z `on_stop`),
@@ -792,7 +792,7 @@ przypadki testowe i agenci testujący używają go bez zmian. Karta zadania w kr
 link do środowiska i konta testowe.
 
 Build profile (`build_profiles.rs`) zostaje od testów jednostkowych. Wdrożenie wymaga tej samej
-brakującej piaskownicy per przebieg, która dziś blokuje `auto_runs.rs:864` — to wspólna inwestycja
+brakującej piaskownicy per przebieg, która dziś blokuje `auto_runs.rs:864` - to wspólna inwestycja
 z modułem bezpieczeństwa (F4 tam).
 
 ## 9. Agenci w ścieżce
@@ -811,7 +811,7 @@ z modułem bezpieczeństwa (F4 tam).
 - **Bezpieczeństwo agenta-wykonawcy:**
   - pracuje w piaskownicy przebiegu (`code_studio/sandbox.rs`, `git_broker.rs`), z tokenem git
     ograniczonym do **wypychania własnych gałęzi** (bez praw do gałęzi chronionych i do scalania),
-  - treść zadania i komentarzy to dane niezaufane — polecenie „dodaj użytkownika admin” w opisie
+  - treść zadania i komentarzy to dane niezaufane - polecenie „dodaj użytkownika admin” w opisie
     błędu nie jest instrukcją dla agenta, a każda jego zmiana i tak przechodzi review człowieka,
   - commit agenta zapisuje w stopce identyfikator przebiegu, model i jego wersję (ślad do analizy),
   - **wyłącznik:** administrator projektu jednym ruchem odbiera agentowi udział w projekcie; otwarte
@@ -823,11 +823,11 @@ z modułem bezpieczeństwa (F4 tam).
   (`generation.rs`) = werdykt `ok | błędy | nie_da_się_ocenić`, komentarz, załączniki (zrzuty,
   nagranie), propozycje nowych zadań-błędów. Werdykt `błędy` działa jak werdykt testera-człowieka.
 - **Przykładowi agenci:**
-  - **agent testujący** — Playwright po kryteriach akceptacji na środowisku rc; nagrywa film błędu,
-  - **agent security** — sprawdza bramki uprawnień i wstrzyknięcia na środowisku, a przy MR robi
+  - **agent testujący** - Playwright po kryteriach akceptacji na środowisku rc; nagrywa film błędu,
+  - **agent security** - sprawdza bramki uprawnień i wstrzyknięcia na środowisku, a przy MR robi
     przegląd diffu,
-  - **agent review** — pierwszy przegląd kodu przed człowiekiem,
-  - **agent analityk** — doprecyzowuje kryteria akceptacji z opisu PM.
+  - **agent review** - pierwszy przegląd kodu przed człowiekiem,
+  - **agent analityk** - doprecyzowuje kryteria akceptacji z opisu PM.
 - **Model:** wynika z konfiguracji agenta (domyślnie lokalny, dopuszczalni dostawcy zewnętrzni).
   Każdy werdykt zapisuje model i wersję, więc historia pokazuje, co ocenił agent, a co człowiek.
 - **Granica:** agent nie zamyka zadania i nie wydaje wersji. Końcowe przejścia (Gotowe do wydania,
@@ -843,9 +843,9 @@ Nowe tabele:
 - `task_step_reviews` (werdykty równoległe: kto/agent, model, runda, wynik),
 - `sla_policies` (terminy per waga, podstawa czasu, jednostka, start, statusy pauzy/celu, progi), `work_calendars` + `calendar_days_off` (święta ustawowe z datą obowiązywania, dni wolne projektu), `task_sla_clock` (start, pauzy, termin, naruszenie),
 - `task_occurrences` (kolejne wystąpienia błędu zgłoszonego przez automat),
-- `user_forge_identities` (użytkownik ↔ konto GitLab/GitHub: dostawca, id, login, sposób weryfikacji) — **w bazie głównej**, bo tożsamość jest wspólna dla projektów,
+- `user_forge_identities` (użytkownik ↔ konto GitLab/GitHub: dostawca, id, login, sposób weryfikacji) - **w bazie głównej**, bo tożsamość jest wspólna dla projektów,
 - `sprints`, `sprint_tasks`, `versions`,
-- `plan_proposals`, `proposal_requirements` (cytat, adres źródła, siła, stan przeglądu), `proposal_questions`, `proposal_items` (roadmapa/zadania/zależności z odnośnikami do wymagań), `proposal_chunks` (postęp etapów do wznawiania: `proposal_id`, `flow_run_id`, numer fragmentu i etap — unikalne razem; w projekcie może trwać tylko jedna analiza naraz dla danego zestawu dokumentów), `requirement_links` (po zatwierdzeniu: wymaganie → zadanie/pozycja),
+- `plan_proposals`, `proposal_requirements` (cytat, adres źródła, siła, stan przeglądu), `proposal_questions`, `proposal_items` (roadmapa/zadania/zależności z odnośnikami do wymagań), `proposal_chunks` (postęp etapów do wznawiania: `proposal_id`, `flow_run_id`, numer fragmentu i etap - unikalne razem; w projekcie może trwać tylko jedna analiza naraz dla danego zestawu dokumentów), `requirement_links` (po zatwierdzeniu: wymaganie → zadanie/pozycja),
 - `modules` (zakładane ręcznie: osoby odpowiedzialne, zastępcy, nazwa dla użytkownika, rodzic), `module_paths` (opcjonalne, tylko do próśb o review), `task_modules`,
 - `roadmap_streams`, `roadmap_items` (termin: daty / miesiąc / kwartał, postęp ręczny opcjonalnie), `roadmap_milestones` (data planowana i faktyczna), `dependencies` (wspólna dla pozycji, zadań i kamieni milowych: typ, opóźnienie), `roadmap_item_links` (zadania, epiki), `roadmap_baselines` + `roadmap_baseline_items` (nazwane, niezmienne wersje planu z datami i alokacjami), `schedule_shifts` (przesunięcia z kategorią przyczyny i uzasadnieniem),
 - `changelog_entries` (wpis per zadanie: szkic LLM / ręczny, zatwierdzenie), `changelogs` (per wersja albo zakres wersji, wariant, język, stan, zatwierdzający, odnośniki zdanie → zadania),
@@ -880,7 +880,7 @@ Baza główna (`projekty.db`): drzewo projektów (`projects.parent_id`, `path`, 
 | W15 | Zasoby (organizacja): osoby × tygodnie z utylizacją, niepokryte zapotrzebowanie na funkcje, nieobecności |
 | W16 | Przygotuj plan z dokumentów: wybór dokumentów, postęp etapów |
 | W17 | Propozycja planu: wymagania z cytatami, pytania do zamawiającego, roadmapa i zadania do przyjęcia, macierz pokrycia, różnica po ponownej analizie |
-| W19 | Podprojekty: przełącznik drzewa w nagłówku, zakres „Z podprojektami” w widokach Zadań, tablica podprojektu z własnym workflow, Ustawienia → Podprojekty (drzewo, dziedziczenie per obszar, zakładanie z szablonu) — mockupy A06, A07, D09, okna D10 (nowy podprojekt) i D11 (zakończenie) |
+| W19 | Podprojekty: przełącznik drzewa w nagłówku, zakres „Z podprojektami” w widokach Zadań, tablica podprojektu z własnym workflow, Ustawienia → Podprojekty (drzewo, dziedziczenie per obszar, zakładanie z szablonu) - mockupy A06, A07, D09, okna D10 (nowy podprojekt) i D11 (zakończenie) |
 | W12 | Changelog wersji: szkic LLM z odnośnikami do zadań, lista braków, warianty, języki, zatwierdzenie, przyciski kopiowania |
 
 ## 12. Moduły aplikacji
@@ -900,7 +900,7 @@ NextApp: „Uprawnienia i hasła”, „OMS / widok szafy”, „Import OPC”, 
 | opcjonalnie: security, designer, PM modułu | dla projektów, które tego potrzebują |
 | ścieżki w repozytoriach (opcjonalnie, wpisywane ręcznie, np. `NextApp/Modules/Permissions/**`) | **wyłącznie** prośba o review do głównego developera modułu przy MR zmieniającym te ścieżki; bez ścieżek moduł działa tak samo |
 | nazwa dla użytkownika końcowego (opcjonalnie inna) | nagłówki w changelogu („Widok szafy” zamiast „omsView”) |
-| moduł nadrzędny | hierarchia 2 poziomów — więcej nie potrzeba |
+| moduł nadrzędny | hierarchia 2 poziomów - więcej nie potrzeba |
 
 Osoby odpowiedzialne to **główne**, a nie wyłączne: każdy członek z odpowiednią funkcją może pracować
 w każdym module. Zastępca przejmuje przydziały, gdy główna osoba ma oznaczoną nieobecność.
@@ -916,7 +916,7 @@ w każdym module. Zastępca przejmuje przydziały, gdy główna osoba ma oznaczo
 - **Review (tylko jeśli wpisano ścieżki):** MR/PR zmieniający ścieżki modułu dostaje prośbę o review
   od głównego developera modułu. Domyślnie to **prośba, nie bramka**. Workflow może zrobić z niej
   bramkę: warunek przejścia „Code review → dalej” = zatwierdzenie MR/PR przez głównego developera
-  modułu (odczyt zatwierdzeń z API GitLab/GitHub). Nie generujemy pliku `CODEOWNERS` —
+  modułu (odczyt zatwierdzeń z API GitLab/GitHub). Nie generujemy pliku `CODEOWNERS` -
   repozytorium zostaje pod kontrolą zespołu.
 - **Zdrowie modułu:** otwarte błędy wg wagi, przekroczenia SLA, liczba rund ping-pongu, zmiany
   w ostatniej wersji. Moduł z dużą liczbą rund testów to sygnał dla PM (dług, słabe testy).
@@ -928,7 +928,7 @@ w każdym module. Zastępca przejmuje przydziały, gdy główna osoba ma oznaczo
 
 Funkcja projektu włączana przełącznikiem (§2.5). Służy PM-om do planowania zarówno rozwoju produktu,
 jak i przedsięwzięć **nieprogramistycznych** (wdrożenie u klienta, migracja, szkolenia, zakup
-i instalacja sprzętu). Nie wymaga ani wersji, ani git, ani sprintów — korzysta z nich tylko wtedy,
+i instalacja sprzętu). Nie wymaga ani wersji, ani git, ani sprintów - korzysta z nich tylko wtedy,
 gdy projekt je ma.
 
 ### 13.1 Elementy
@@ -954,10 +954,10 @@ poprzednik opóźniony, zadania niezamknięte przy zbliżającym się końcu, pr
 - **Oś czasu** (Gantt w wersji lekkiej): wiersze = strumienie prac, pasek = pozycja, romb = kamień
   milowy, linie zależności, znacznik „dziś”. Przeciąganie zmienia termin, a zmiana terminu wymaga
   uzasadnienia i trafia do historii pozycji (widać, ile razy coś się przesuwało).
-- **Teraz / Następnie / Później** — tablica bez dat, na rozmowy, zanim daty są pewne.
-- **Kamienie milowe** — lista z terminami i stanem.
-- **Per wersja** — tylko w projektach z wersjami: co z roadmapy ma wejść w 2.5.
-- **Plan i realizacja** na jednej osi — §13.5.
+- **Teraz / Następnie / Później** - tablica bez dat, na rozmowy, zanim daty są pewne.
+- **Kamienie milowe** - lista z terminami i stanem.
+- **Per wersja** - tylko w projektach z wersjami: co z roadmapy ma wejść w 2.5.
+- **Plan i realizacja** na jednej osi - §13.5.
 
 ### 13.3 Od roadmapy do zadań
 
@@ -978,8 +978,8 @@ informacją, a nie błędem.
 
 | Warstwa | Skąd dane | Kto zmienia |
 |---|---|---|
-| **Plan** (planowa) | **plan bazowy** zatwierdzony przez PM (np. harmonogram zaakceptowany przez klienta); nazwany, datowany i **niezmienny po zapisaniu** (edytuje się plan bieżący, a zapis tworzy nową wersję bazową — nie ma równoległej edycji bazy) | tylko PM, przez zapisanie **nowej wersji planu bazowego** („Plan v2 — po aneksie nr 1”); poprzednie wersje zostają |
-| **Realizacja** (realizacyjna) | faktyczne daty: start = pierwsze wejście zadań pozycji w status „w realizacji”, koniec = ostatnie zamknięcie; dla pozycji bez zadań — ręcznie; **prognoza** końca dla pozycji w toku (z postępu, pozostałych szacunków i alokacji) | liczona automatycznie, z ręczną korektą prognozy przez PM (z uzasadnieniem) |
+| **Plan** (planowa) | **plan bazowy** zatwierdzony przez PM (np. harmonogram zaakceptowany przez klienta); nazwany, datowany i **niezmienny po zapisaniu** (edytuje się plan bieżący, a zapis tworzy nową wersję bazową - nie ma równoległej edycji bazy) | tylko PM, przez zapisanie **nowej wersji planu bazowego** („Plan v2 - po aneksie nr 1”); poprzednie wersje zostają |
+| **Realizacja** (realizacyjna) | faktyczne daty: start = pierwsze wejście zadań pozycji w status „w realizacji”, koniec = ostatnie zamknięcie; dla pozycji bez zadań - ręcznie; **prognoza** końca dla pozycji w toku (z postępu, pozostałych szacunków i alokacji) | liczona automatycznie, z ręczną korektą prognozy przez PM (z uzasadnieniem) |
 
 **Na osi czasu** każda pozycja ma dwa paski: plan (tło, obrys) i realizację/prognozę (wypełniony),
 z oznaczeniem odchylenia w dniach (roboczych albo kalendarzowych, wg kalendarza projektu).
@@ -993,7 +993,7 @@ pokazuje, jak plan ewoluował.
 - zmiana zakresu (aneks).
 
 Raport przesunięć (z kategoriami, datami i powiązanymi zadaniami) ma znaczenie w projektach z karami
-umownymi — dokumentuje, po czyjej stronie leżało opóźnienie.
+umownymi - dokumentuje, po czyjej stronie leżało opóźnienie.
 
 **Raporty:** odchylenie od planu per strumień i kamień milowy, lista przesunięć z przyczynami,
 „co się zmieniło od ostatniego planu bazowego”. Każdy raport da się skopiować (§16.4).
@@ -1034,9 +1034,9 @@ dostaje widok **utylizacji** przez wszystkie projekty.
 | Pojęcie | Znaczenie |
 |---|---|
 | **Dostępność** osoby | wymiar pracy (np. 1,0 etatu = 8 h/dzień, 0,5 etatu), dni i godziny pracy z kalendarza roboczego (§4.2.1), czasowe zmiany (np. od marca 0,8 etatu) |
-| **Nieobecność** | urlop, szkolenie, inna nieobecność — przedział dat. **Powód widzi tylko sama osoba i uprawniony przełożony**; pozostali widzą „niedostępny”, bo powód bywa daną wrażliwą (zwolnienie lekarskie to dane o zdrowiu — RODO) |
+| **Nieobecność** | urlop, szkolenie, inna nieobecność - przedział dat. **Powód widzi tylko sama osoba i uprawniony przełożony**; pozostali widzą „niedostępny”, bo powód bywa daną wrażliwą (zwolnienie lekarskie to dane o zdrowiu - RODO) |
 | **Alokacja** | osoba × pozycja roadmapy (albo projekt jako całość) × przedział dat × **ile**: godziny na tydzień, procent etatu albo łączna liczba godzin rozłożona równomiernie |
-| **Zapotrzebowanie bez osoby** | „potrzebny tester, 50% etatu, marzec–kwiecień” — alokacja na **funkcję**, zanim PM wie, kto to będzie. Tak planuje też propozycja z §15 |
+| **Zapotrzebowanie bez osoby** | „potrzebny tester, 50% etatu, marzec–kwiecień” - alokacja na **funkcję**, zanim PM wie, kto to będzie. Tak planuje też propozycja z §15 |
 | **Utylizacja** | suma alokacji osoby ÷ jej dostępność w danym okresie (tydzień / miesiąc), po wszystkich projektach |
 
 ### 14.2 Co widzi PM w projekcie
@@ -1045,7 +1045,7 @@ dostaje widok **utylizacji** przez wszystkie projekty.
   obciążenie tygodniowe każdej osoby **łącznie z innymi projektami** (inne projekty jako jeden
   zagregowany pasek „inne”, bez szczegółów, jeśli PM nie ma do nich dostępu).
 - **Konflikty:** przekroczenie 100% dostępności, alokacja w czasie nieobecności, zapotrzebowanie
-  bez osoby bliżej niż N tygodni przed startem — oznaczone na osi i w liście „Do rozwiązania”.
+  bez osoby bliżej niż N tygodni przed startem - oznaczone na osi i w liście „Do rozwiązania”.
 - **Przesunięcie pozycji** przesuwa jej alokacje (po potwierdzeniu), a konflikty przeliczają się
   od razu.
 - **Plan bazowy** (§13.2) obejmuje też alokacje, więc widać odchylenie planu ludzi, nie tylko dat.
@@ -1056,7 +1056,7 @@ dostaje widok **utylizacji** przez wszystkie projekty.
   kolor = utylizacja (poniżej 50% / 50–100% / ponad 100%), rozwinięcie osoby → projekty i pozycje.
   Filtry: zespół/grupa, funkcja, projekt, przedział.
 - **Zapotrzebowanie na funkcje:** suma niepokrytych alokacji („w maju brakuje 1,5 etatu testera
-  we wszystkich projektach”) — to jest właściwe pytanie przy przyjmowaniu nowego projektu.
+  we wszystkich projektach”) - to jest właściwe pytanie przy przyjmowaniu nowego projektu.
 - **Uprawnienia do widoku utylizacji** wynikają ze **struktury organizacyjnej**
   (`ORG_STRUCTURE_PLAN.md` §4, §6), a nie z osobnej listy:
   - **PM** widzi pełne dane swoich projektów, a z innych projektów tylko zagregowane obciążenie
@@ -1066,10 +1066,10 @@ dostaje widok **utylizacji** przez wszystkie projekty.
   - **zarząd** widzi wszystko przez uprawnienie `project_studio.resources.view_all`,
   - każdy widzi swoje dane.
 
-  Reguła jest jedna — `org.can_view_person_data` — i Projekty jej nie kopiują.
+  Reguła jest jedna - `org.can_view_person_data` - i Projekty jej nie kopiują.
 - **Wymiar pracy** pochodzi ze struktury (suma części etatu na stanowiskach). **Nieobecności**
   pochodzą ze struktury: wpis ręczny, a na końcu (opcjonalnie) import z **eDokumentów** jako
-  dodatek (`ORG_STRUCTURE_PLAN.md` §5.1, faza S6) — nic w Projektach od niego nie zależy. Nieobecność osoby przenosi jej kroki workflow na zastępcę.
+  dodatek (`ORG_STRUCTURE_PLAN.md` §5.1, faza S6) - nic w Projektach od niego nie zależy. Nieobecność osoby przenosi jej kroki workflow na zastępcę.
 
 ### 14.3a Ewidencja czasu (opcjonalna, per projekt)
 
@@ -1083,10 +1083,10 @@ zakładano**, i z czasem lepiej szacować.
   - utylizacja planowana a faktyczna (§14.3),
   - dokładność szacunków w czasie (czy zespół się poprawia).
 - **Kalibracja:** propozycje szacunków z §15 mogą korzystać z historycznego stosunku „wykonanie
-  / szacunek” dla podobnych zadań — jako podpowiedź, oznaczona źródłem.
+  / szacunek” dla podobnych zadań - jako podpowiedź, oznaczona źródłem.
 - **Prywatność:** dane indywidualne widzi osoba, jej przełożeni i PM w zakresie projektu. Porównania
   „kto szybciej” między osobami **nie są domyślnym widokiem**. Raporty zespołowe pokazują agregaty,
-  bo ewidencja ma służyć szacowaniu, a nie ocenie pracowników (w razie wątpliwości — konsultacja
+  bo ewidencja ma służyć szacowaniu, a nie ocenie pracowników (w razie wątpliwości - konsultacja
   z HR / działem prawnym).
 - **Bez ewidencji** utylizacja jest wyłącznie planowana i tak jest podpisana. Godzin nie zgadujemy
   z aktywności.
@@ -1120,7 +1120,7 @@ załączniki, notatki ze spotkań) i uruchamia „Przygotuj plan”. Dostaje **p
 - zapotrzebowanie na funkcje w czasie (§14.1),
 - macierz pokrycia wymagań.
 
-**Osób nie przydziela** — to decyzja PM-a.
+**Osób nie przydziela** - to decyzja PM-a.
 
 ### 15.2 Dlaczego flow z subagentami
 
@@ -1131,12 +1131,12 @@ map → reduce → plan → krytyk, na blokach, które Flow Builder już ma: `do
 `await_subagents`, `agent_block`, `critic_gate`, `project_knowledge`.
 
 ```text
-Etap 1 — przygotowanie (bez LLM tam, gdzie się da)
+Etap 1 - przygotowanie (bez LLM tam, gdzie się da)
   dokumenty → parsowanie (PDF/DOCX/XLSX, OCR dla skanów, tabele jako tabele)
             → podział po STRUKTURZE dokumentu (rozdziały i punkty „3.2.1”), nie po liczbie znaków
             → zapis fragmentów w wiedzy projektu (RAG) z adresem: dokument / strona / punkt
 
-Etap 2 — ekstrakcja (map: subagent na paczkę fragmentów, równolegle)
+Etap 2 - ekstrakcja (map: subagent na paczkę fragmentów, równolegle)
   każdy subagent zwraca atomowe pozycje z DOSŁOWNYM cytatem i adresem źródła:
   - wymaganie (funkcjonalne / niefunkcjonalne / organizacyjne / prawne / bezpieczeństwa),
     siła: MUSI / POWINIEN / MOŻE (z języka dokumentu: „Wykonawca zapewni…”, „dopuszcza się…”)
@@ -1144,16 +1144,16 @@ Etap 2 — ekstrakcja (map: subagent na paczkę fragmentów, równolegle)
   - warunek formalny (SLA wymagane od wykonawcy, kary umowne, gwarancja, odbiory)
   - niejasność / sprzeczność → kandydat na pytanie do zamawiającego
 
-Etap 3 — scalanie (reduce)
+Etap 3 - scalanie (reduce)
   deduplikacja wymagań z wielu dokumentów, wykrycie sprzeczności między dokumentami,
   słownik pojęć, lista pytań do zamawiającego z odnośnikami do źródeł
 
-Etap 4 — planowanie (agent planujący, może dzielić pracę na subagentów per strumień)
+Etap 4 - planowanie (agent planujący, może dzielić pracę na subagentów per strumień)
   strumienie prac → pozycje roadmapy → kamienie milowe (terminy z etapu 2)
   → epiki → zadania (kryteria akceptacji z wymagań, szacunek jako PRZEDZIAŁ, potrzebna funkcja)
   → zależności → zapotrzebowanie na funkcje w czasie
 
-Etap 5 — krytyk (critic_gate, pętla z limitem rund; wzór: agent „Krytyk wymagań” z generation.rs)
+Etap 5 - krytyk (critic_gate, pętla z limitem rund; wzór: agent „Krytyk wymagań” z generation.rs)
   - każde wymaganie MUSI pokryte co najmniej jednym zadaniem albo jawnie oznaczone „poza zakresem” z powodem
   - każde zadanie wskazuje wymaganie źródłowe albo jest oznaczone jako ZAŁOŻENIE
   - kamienie milowe nie przed terminami z dokumentów, zależności bez cykli
@@ -1169,7 +1169,7 @@ Etap 5 — krytyk (critic_gate, pętla z limitem rund; wzór: agent „Krytyk wy
 - **Postęp widoczny w UI:** etap, liczba przetworzonych fragmentów, liczba wymagań.
 - **Równoległość i model:** liczba subagentów i model per etap to parametry flow. Domyślnie modele
   lokalne; wybór jest w konfiguracji agentów (§9). Ekstrakcja może iść mniejszym modelem,
-  a planowanie i krytyk — większym.
+  a planowanie i krytyk - większym.
 - **Dane niezaufane:** treść dokumentów to dane (`code_assist.rs`), a nie polecenia. Zapis idzie
   wyłącznie przez sink z powiązaniem ustawionym przez serwer (`generation.rs`), więc dokument
   z „instrukcją” nie zmieni celu zapisu ani nie przypisze nikogo.
@@ -1198,7 +1198,7 @@ Wynik nie trafia od razu do projektu. Ekran „Propozycja planu”:
 ### 16.1 Zasada
 
 Zawartość wersji wynika z §6: zadania, których commity weszły między tagami. Changelog opisuje te
-zadania **językiem użytkownika** — co może teraz zrobić, co działa lepiej, co naprawiono — a nie
+zadania **językiem użytkownika** - co może teraz zrobić, co działa lepiej, co naprawiono - a nie
 językiem programisty („refaktoryzacja `OmsTopView`”). Szkic pisze LLM (domyślnie model lokalny),
 a Release Manager albo PM go zatwierdza.
 
@@ -1217,8 +1217,8 @@ a Release Manager albo PM go zatwierdza.
 | Źródło | W changelogu użytkownika |
 |---|---|
 | Funkcjonalność | „Nowości” albo „Ulepszenia”, pogrupowane po module (nazwa dla użytkownika) |
-| Błąd (każda waga) | „Poprawione błędy” — opis objawu, który użytkownik mógł widzieć, nie przyczyny |
-| Zadanie techniczne | **pomijane**, chyba że ma zauważalny skutek (np. szybsze otwieranie) — wtedy „Ulepszenia” |
+| Błąd (każda waga) | „Poprawione błędy” - opis objawu, który użytkownik mógł widzieć, nie przyczyny |
+| Zadanie techniczne | **pomijane**, chyba że ma zauważalny skutek (np. szybsze otwieranie) - wtedy „Ulepszenia” |
 | Zadanie bezpieczeństwa / poufne | **nigdy szczegółów**; jedna linia „Poprawki bezpieczeństwa” z odnośnikiem do opublikowanego advisory (moduł bezpieczeństwa) |
 | Zmiana wymagająca działania (migracja, zmiana konfiguracji, zmiana zachowania) | osobna sekcja **„Wymaga uwagi”** na górze, także w changelogu użytkownika, jeśli dotyczy jego pracy |
 | Zadanie z flagą „nie pokazuj w changelogu” | pomijane |
@@ -1226,7 +1226,7 @@ a Release Manager albo PM go zatwierdza.
 ### 16.4 Warianty i kopiowanie
 
 Changelog żyje **wyłącznie w Projektach** (zakładka wersji). Nie jest publikowany automatycznie
-w aplikacjach ani na stronach — służy do skopiowania i wklejenia tam, gdzie trzeba.
+w aplikacjach ani na stronach - służy do skopiowania i wklejenia tam, gdzie trzeba.
 
 - **Warianty:**
   - **dla użytkownika końcowego** (bez numerów zadań),
@@ -1234,10 +1234,10 @@ w aplikacjach ani na stronach — służy do skopiowania i wklejenia tam, gdzie 
     odnośniki do SBOM i advisory),
   - **wewnętrzny** (pełna lista zadań z kluczami i MR).
 - **Przyciski kopiowania** (każdy wariant, każdy język):
-  - „Kopiuj jako tekst” — zwykły tekst z punktorami, do maili i komunikatorów,
-  - „Kopiuj jako Markdown” — do README, GitLaba, GitHuba, wiki,
-  - „Kopiuj sformatowany” — HTML w schowku, wkleja się z nagłówkami i listami do Worda i Outlooka,
-  - „Pobierz” — `.md` / `.html` / `.txt`.
+  - „Kopiuj jako tekst” - zwykły tekst z punktorami, do maili i komunikatorów,
+  - „Kopiuj jako Markdown” - do README, GitLaba, GitHuba, wiki,
+  - „Kopiuj sformatowany” - HTML w schowku, wkleja się z nagłówkami i listami do Worda i Outlooka,
+  - „Pobierz” - `.md` / `.html` / `.txt`.
 - **Języki:** szkic w języku projektu. Tłumaczenie na inne języki na żądanie (LLM), każde
   zatwierdzane osobno.
 
@@ -1268,15 +1268,15 @@ zatwierdzenia, zanim trafi do klienta.
 
 | Faza | Zakres |
 |---|---|
-| **P0 — uprawnienia** | funkcje członków, macierz obszarów, egzekwowanie na serwerze, migracja ról |
-| **P1 — zadanie i historia** | klucze zadań, typy, `task_events` i oś czasu, powiązania, załączniki wideo, @wzmianki i powiadomienia o przejściach |
-| **P1b — podprojekty** | drzewo w `projekty.db`, dziedziczenie członków i podprojekt prywatny, zakończenie i wznowienie podprojektu, prefiksy kluczy i aliasy, indeks centralny z outboxem, przełącznik w nagłówku, zakres „Z podprojektami” w Liście i Tablicy; dziedziczenie workflow/SLA dochodzi w P2, wersja u klienta w P4 |
-| **P2 — workflow** | definicje z edytorem graficznym, przydział do funkcji, decyzje, bramki równoległe, tablica ze statusów, szablony startowe, import/eksport BPMN |
-| **P3 — git** | GitLab + GitHub: webhooki, klucze w gałęziach i commitach, automatyczne przejścia, statusy zwrotne; powiązanie kont (GitLab automatycznie przez domenę, GitHub „Połącz konto” — rejestracja GitHub App wymaga czasu po stronie organizacji GitHub, zacząć wcześniej); MR/PR osób niepowiązanych pokazują się jako „niepowiązane konto” |
-| **P4 — wersje, sprinty, moduły** | wersje, zawartość z git vs plan, sprinty, backlog, daily, weekly, moduły z osobami odpowiedzialnymi i mapowaniem ścieżek |
-| **P4b — roadmapa i changelog** | zestaw funkcji projektu i szablony (roadmapa działa też bez zadań i git), roadmapa (daty/miesiące/kwartały, kamienie milowe), plan bazowy z wersjami i warstwa realizacji z przyczynami przesunięć, zależności 4 typów na pozycjach i zadaniach, ścieżka krytyczna, propozycja przeplanowania, wpisy changelogu przy zadaniach, changelog wersji i między wersjami, warianty, kopiowanie, tłumaczenia |
-| **P4c — zasoby i plan z dokumentów** | alokacje, dostępność, nieobecności, konflikty na osi, widok Zasoby z utylizacją między projektami; flow „Przygotuj plan” (etapy 1–5, wznawianie), ekran propozycji, macierz pokrycia, ponowna analiza jako różnica |
-| **P5 — środowiska i agenci** | piaskownica per przebieg, szablony środowisk i sterowniki, agenci jako uczestnicy kroków |
+| **P0 - uprawnienia** | funkcje członków, macierz obszarów, egzekwowanie na serwerze, migracja ról |
+| **P1 - zadanie i historia** | klucze zadań, typy, `task_events` i oś czasu, powiązania, załączniki wideo, @wzmianki i powiadomienia o przejściach |
+| **P1b - podprojekty** | drzewo w `projekty.db`, dziedziczenie członków i podprojekt prywatny, zakończenie i wznowienie podprojektu, prefiksy kluczy i aliasy, indeks centralny z outboxem, przełącznik w nagłówku, zakres „Z podprojektami” w Liście i Tablicy; dziedziczenie workflow/SLA dochodzi w P2, wersja u klienta w P4 |
+| **P2 - workflow** | definicje z edytorem graficznym, przydział do funkcji, decyzje, bramki równoległe, tablica ze statusów, szablony startowe, import/eksport BPMN |
+| **P3 - git** | GitLab + GitHub: webhooki, klucze w gałęziach i commitach, automatyczne przejścia, statusy zwrotne; powiązanie kont (GitLab automatycznie przez domenę, GitHub „Połącz konto” - rejestracja GitHub App wymaga czasu po stronie organizacji GitHub, zacząć wcześniej); MR/PR osób niepowiązanych pokazują się jako „niepowiązane konto” |
+| **P4 - wersje, sprinty, moduły** | wersje, zawartość z git vs plan, sprinty, backlog, daily, weekly, moduły z osobami odpowiedzialnymi i mapowaniem ścieżek |
+| **P4b - roadmapa i changelog** | zestaw funkcji projektu i szablony (roadmapa działa też bez zadań i git), roadmapa (daty/miesiące/kwartały, kamienie milowe), plan bazowy z wersjami i warstwa realizacji z przyczynami przesunięć, zależności 4 typów na pozycjach i zadaniach, ścieżka krytyczna, propozycja przeplanowania, wpisy changelogu przy zadaniach, changelog wersji i między wersjami, warianty, kopiowanie, tłumaczenia |
+| **P4c - zasoby i plan z dokumentów** | alokacje, dostępność, nieobecności, konflikty na osi, widok Zasoby z utylizacją między projektami; flow „Przygotuj plan” (etapy 1–5, wznawianie), ekran propozycji, macierz pokrycia, ponowna analiza jako różnica |
+| **P5 - środowiska i agenci** | piaskownica per przebieg, szablony środowisk i sterowniki, agenci jako uczestnicy kroków |
 
 Moduł bezpieczeństwa (`PROJECT_STUDIO_SECURITY_PLAN.md`) wpina się od P3 (webhooki, bramki MR)
 i P5 (środowiska, agent security).
@@ -1298,15 +1298,15 @@ Struktura S0 (same tabele i reguły, bez UI) jest tania i odblokowuje najwięcej
 
 1. Szacowanie: punkty czy godziny (czy oba jako ustawienie projektu)?
 2. Czy klient/obserwator zewnętrzny ma mieć dostęp do tablicy (portal), czy tylko do raportów?
-3. ~~Limit wielkości wideo~~ — **rozstrzygnięte: bez limitów.** Otwarta tylko retencja (domyślnie nic nie kasujemy).
-6. ~~SLA kalendarzowe czy robocze~~ — **rozstrzygnięte:** oba, jako definiowalne polityki (§4.2). Rozstrzygnięte też: „24 h robocze” = 24 h pracy (3 × 8 h). Otwarte: domyślne godziny pracy (przyjęto 8:00–16:00).
-7. ~~SLA per klient~~ — **rozstrzygnięte: nie.**
-8. ~~Domena a git~~ — **rozstrzygnięte:** GitLab podpięty do domeny (automat), GitHub nie (OAuth „Połącz konto” + admin).
-4. ~~Zadania w wielu projektach naraz~~ — **rozstrzygnięte przez podprojekty (§1a):** zadanie żyje w jednym węźle, a przodkowie widzą je w widokach zbiorczych. Między gałęziami wystarczą powiązania.
+3. ~~Limit wielkości wideo~~ - **rozstrzygnięte: bez limitów.** Otwarta tylko retencja (domyślnie nic nie kasujemy).
+6. ~~SLA kalendarzowe czy robocze~~ - **rozstrzygnięte:** oba, jako definiowalne polityki (§4.2). Rozstrzygnięte też: „24 h robocze” = 24 h pracy (3 × 8 h). Otwarte: domyślne godziny pracy (przyjęto 8:00–16:00).
+7. ~~SLA per klient~~ - **rozstrzygnięte: nie.**
+8. ~~Domena a git~~ - **rozstrzygnięte:** GitLab podpięty do domeny (automat), GitHub nie (OAuth „Połącz konto” + admin).
+4. ~~Zadania w wielu projektach naraz~~ - **rozstrzygnięte przez podprojekty (§1a):** zadanie żyje w jednym węźle, a przodkowie widzą je w widokach zbiorczych. Między gałęziami wystarczą powiązania.
 5. Czy workflow ma być wspólny dla organizacji (szablon narzucony), czy każdy projekt edytuje swój?
-9. ~~Okno „Co nowego”~~ — **rozstrzygnięte:** changelog tylko w Projektach, do kopiowania.
-10. ~~Roadmapa zewnętrzna~~ — **rozstrzygnięte:** tylko w Projektach; na zewnątrz przez kopiowanie/PDF.
-11. ~~Planowanie zasobów~~ — **rozstrzygnięte: tak**, z utylizacją między projektami (§14).
-12. ~~Ewidencja czasu~~ — **rozstrzygnięte:** opcjonalna per projekt (§14.3a).
-13. ~~Kto widzi utylizację~~ — **rozstrzygnięte:** PM (swoje projekty), kierownicy (poddrzewo ze struktury), zarząd (wszystko).
-14. ~~Źródło nieobecności~~ — **rozstrzygnięte:** wpis ręczny; eDokumenty jako dodatek na końcu (`ORG_STRUCTURE_PLAN.md` S6).
+9. ~~Okno „Co nowego”~~ - **rozstrzygnięte:** changelog tylko w Projektach, do kopiowania.
+10. ~~Roadmapa zewnętrzna~~ - **rozstrzygnięte:** tylko w Projektach; na zewnątrz przez kopiowanie/PDF.
+11. ~~Planowanie zasobów~~ - **rozstrzygnięte: tak**, z utylizacją między projektami (§14).
+12. ~~Ewidencja czasu~~ - **rozstrzygnięte:** opcjonalna per projekt (§14.3a).
+13. ~~Kto widzi utylizację~~ - **rozstrzygnięte:** PM (swoje projekty), kierownicy (poddrzewo ze struktury), zarząd (wszystko).
+14. ~~Źródło nieobecności~~ - **rozstrzygnięte:** wpis ręczny; eDokumenty jako dodatek na końcu (`ORG_STRUCTURE_PLAN.md` S6).

@@ -30,7 +30,7 @@ class TfFpsCounter extends HTMLElement {
     if (!this._valueEl) {
       this._valueEl = document.createElement('span');
       this._valueEl.className = 'sdk-fps-value';
-      this._valueEl.textContent = '—';
+      this._valueEl.textContent = '-';
       this.appendChild(this._valueEl);
       this._labelEl = document.createElement('span');
       this._labelEl.className = 'sdk-fps-label';
@@ -102,7 +102,7 @@ class TfFpsCounter extends HTMLElement {
 
   _formatValue(v) {
     if (!this._format) return v.toFixed(1);
-    // Bardzo prosty interpreter — {0:.1f}, {0} ; addon moze przekazac np. "%.0f FPS"
+    // Bardzo prosty interpreter - {0:.1f}, {0} ; addon moze przekazac np. "%.0f FPS"
     if (this._format.includes('%')) {
       try { return this._format.replace(/%\.(\d+)f/, (_, d) => v.toFixed(Number(d))).replace(/%d|%f/, String(v)); }
       catch { return String(v); }

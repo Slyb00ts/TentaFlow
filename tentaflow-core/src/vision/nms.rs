@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: vision/nms.rs
 // Opis: Non-Maximum Suppression dla detekcji bounding boxow. Klasyczny
-//       greedy IoU-based NMS — sortujemy po score malejaco, zachowujemy
+//       greedy IoU-based NMS - sortujemy po score malejaco, zachowujemy
 //       boxy ktorych IoU z juz przyjetymi jest < threshold.
 //
 //       Implementacja jest sync (CPU bound) i alokuje raz Vec<bool> o

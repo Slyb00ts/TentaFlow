@@ -1,9 +1,9 @@
-// ===== File: flow_engine/node_adapters/subflow.rs — SubflowNodeAdapter
+// ===== File: flow_engine/node_adapters/subflow.rs - SubflowNodeAdapter
 // (node_type "subflow", category logic). General-purpose flow composition: runs
 // another flow as the body of this one via the shared SubflowRunner. The current
 // envelope is the child's trigger input; the child's final envelope is returned
 // as this block's output, with the child artifacts re-exported under the
-// `subflow.{node_id}.` prefix (artifacts are add-only — the prefix avoids
+// `subflow.{node_id}.` prefix (artifacts are add-only - the prefix avoids
 // colliding with the parent's keys). Recursion is bounded by a depth cap and a
 // visited-flow cycle guard that live in ExecutionContext, not envelope.meta, so
 // a WASM addon node that rewrites the whole envelope cannot zero them out.
@@ -34,7 +34,7 @@ impl SubflowNodeAdapter {
         Self { runner }
     }
 
-    /// Reads the target flow id from node config. Required — a subflow block
+    /// Reads the target flow id from node config. Required - a subflow block
     /// with no `flow_id` is a misconfiguration, so this is a node error rather
     /// than a silent passthrough.
     fn flow_id(node: &FlowNode) -> Result<String> {
@@ -65,7 +65,7 @@ impl SubflowNodeAdapter {
     }
 
     /// Resolves the runner, runs the recursion guards, and builds the child
-    /// trigger envelope + clamped child context — the setup shared by `execute`
+    /// trigger envelope + clamped child context - the setup shared by `execute`
     /// (blocking) and `produce_stream` (streaming forward). Returns the resolved
     /// flow id, the child input envelope, the runner handle, and the child ctx.
     fn prepare<'a>(
@@ -88,12 +88,12 @@ impl SubflowNodeAdapter {
                 "subflow: max nesting depth {MAX_SUBFLOW_DEPTH} reached (flow '{flow_id}')"
             ));
         }
-        // Cycle guard (§3.10): the flow id is on the visited stack path — this
+        // Cycle guard (§3.10): the flow id is on the visited stack path - this
         // also covers a block referencing its own enclosing flow (self-ref),
         // since the enclosing flow id was pushed by the level above.
         if ctx.subflow_visited.iter().any(|v| v == &flow_id) {
             return Err(anyhow!(
-                "subflow: cycle detected — flow '{flow_id}' already on the call path"
+                "subflow: cycle detected - flow '{flow_id}' already on the call path"
             ));
         }
 
@@ -182,7 +182,7 @@ impl NodeAdapter for SubflowNodeAdapter {
     }
 }
 
-/// §3.11 B — when a flow wires this block's `stream` output port, the subflow is
+/// §3.11 B - when a flow wires this block's `stream` output port, the subflow is
 /// the parent's stream producer: it forwards the child flow's own stream
 /// producer output token-by-token. The child runs in streaming mode via
 /// `SubflowRunner::run_streaming`; a child without a streaming end-shape falls
@@ -488,7 +488,7 @@ mod tests {
         .to_string()
     }
 
-    /// §3.11 B — `subflow.produce_stream` forwards the child flow's stream
+    /// §3.11 B - `subflow.produce_stream` forwards the child flow's stream
     /// producer output token-by-token (the child runs in streaming mode).
     #[tokio::test]
     async fn produce_stream_forwards_child_stream() {
@@ -542,7 +542,7 @@ mod tests {
         assert!(saw_finish, "client never got finish_reason=Stop");
     }
 
-    /// A non-streaming child flow still produces a stream via `produce_stream` —
+    /// A non-streaming child flow still produces a stream via `produce_stream` -
     /// the runner wraps the blocking result as one terminal delta.
     #[tokio::test]
     async fn produce_stream_wraps_non_streaming_child() {

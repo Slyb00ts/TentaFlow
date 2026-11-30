@@ -50,7 +50,7 @@ function categorizeSource(source) {
 }
 
 // Mapuje category -> dominujacy ProfileSourceFlags bit. Source moze nie miec
-// wlasnego mapowania jezeli backend uzywa wielu wewnetrznie — UI dziala na
+// wlasnego mapowania jezeli backend uzywa wielu wewnetrznie - UI dziala na
 // poziomie agregowanym (CPU sampling vs CPU util sa osobnymi sources, ale
 // generuja te same flagi gdy zaznaczone).
 function sourceToFlag(source) {
@@ -160,7 +160,7 @@ async function startSession({ scope, nodeId, elevationPassword }) {
 }
 
 // Wasm-glue nie eksponuje osobnego `profilingTestElevation` (backend nie ma
-// dedykowanego endpointu w binary protocol). Walidujemy lokalnie — sukces
+// dedykowanego endpointu w binary protocol). Walidujemy lokalnie - sukces
 // dopiero potwierdzi sie przy rzeczywistym `profilingStart` jezeli sudo
 // password byl bledny (collectorsSkipped przyjdzie z reason='sudo_failed').
 async function testElevation(password) {
@@ -172,7 +172,7 @@ async function testElevation(password) {
 }
 
 // =============================================================================
-// ProfilingLaunchModal — programowy controller dla tresci modalu.
+// ProfilingLaunchModal - programowy controller dla tresci modalu.
 // =============================================================================
 
 export class ProfilingLaunchModal {
@@ -181,7 +181,7 @@ export class ProfilingLaunchModal {
    * @param {object} opts
    * @param {string} opts.nodeId
    * @param {Array} opts.availableSources [{ id, label, description, status, vendor?, deviceIndex?, requiresElevation }]
-   * @param {object=} opts.preselectGpu { deviceIndex, vendor? } — gdy podane,
+   * @param {object=} opts.preselectGpu { deviceIndex, vendor? } - gdy podane,
    *        modal startuje z zaznaczonym tylko jednym source'em GPU (tym
    *        dotyczacym `deviceIndex`). User moze nadal odznaczyc/zaznaczyc
    *        cokolwiek przed startem.
@@ -199,7 +199,7 @@ export class ProfilingLaunchModal {
     this.nodeId = nodeId;
     // Filter out sources globalnie wylaczone w Profile Permissions (per browser).
     // Unavailable po stronie backendu zostawiamy zeby user widzial dlaczego cos
-    // nie dziala — disabled-by-user usuwamy z UI calkowicie.
+    // nie dziala - disabled-by-user usuwamy z UI calkowicie.
     const disabled = new Set(getDisabledSources());
     this.sources = availableSources.filter((s) => !disabled.has(s.id));
     this.onLaunched = typeof onLaunched === 'function' ? onLaunched : null;
@@ -232,7 +232,7 @@ export class ProfilingLaunchModal {
 
     // Domyslnie zaznacz wszystkie 'available' (bez 'unavailable').
     // Wyjatek: gdy preselectGpu, GPU sources sa odznaczone poza tym pasujacym
-    // do device-indeksu — user moze i tak je domyslnie wlaczyc po reviewie.
+    // do device-indeksu - user moze i tak je domyslnie wlaczyc po reviewie.
     for (const s of this.sources) {
       if (s.status === 'unavailable') continue;
       if (this.preselectGpu && sourceToFlag(s) === SOURCE_FLAGS.GPU) {
@@ -320,7 +320,7 @@ export class ProfilingLaunchModal {
         // 'cancel' / 'close' -> tf-window default closes
       });
       win.addEventListener('close-request', () => {
-        // jezeli zamykane bez sukcesu — odpowiedz z launched=false
+        // jezeli zamykane bez sukcesu - odpowiedz z launched=false
       });
     });
 
@@ -346,7 +346,7 @@ export class ProfilingLaunchModal {
     est.className = 'est estimate-foot';
     est.id = 'profiling-estimate-foot';
     est.style.flex = '1';
-    est.textContent = I18n.t('profiling.launch.estimated_unknown') || 'Estimated storage: — · overhead: —';
+    est.textContent = I18n.t('profiling.launch.estimated_unknown') || 'Estimated storage: - · overhead: -';
 
     const cancel = document.createElement('tf-button');
     cancel.setAttribute('variant', 'ghost');
@@ -519,7 +519,7 @@ export class ProfilingLaunchModal {
     wrap.id = 'pl-elevation-field';
     const inputType = this.elevationVisible ? 'text' : 'password';
 
-    // Liczba źródeł wymagających elevacji — pokazujemy w treści alertu, żeby
+    // Liczba źródeł wymagających elevacji - pokazujemy w treści alertu, żeby
     // user wiedział czego konkretnie dotyczy żądanie hasła.
     const elevSources = this.sources.filter((s) =>
       this.selected.has(s.id) && (s.status === 'needs_sudo' || s.status === 'needs_admin')
@@ -556,7 +556,7 @@ export class ProfilingLaunchModal {
           </svg>
         </div>
         <div class="a-body">
-          <strong>${escapeHtml(countLine)}</strong> — ${escapeHtml(elevNames)}.
+          <strong>${escapeHtml(countLine)}</strong> - ${escapeHtml(elevNames)}.
           ${explainHtml}
         </div>
       </div>
@@ -801,7 +801,7 @@ export class ProfilingLaunchModal {
   }
 
   _validate() {
-    // Auto-fill label gdy puste — nie blokujemy startu z powodu braku etykiety,
+    // Auto-fill label gdy puste - nie blokujemy startu z powodu braku etykiety,
     // user pisze ja opcjonalnie. `session-YYYYMMDD-HHMMSS` jest deterministyczny
     // i czytelny w liscie sesji.
     if (!this.label || !this.label.trim()) {
@@ -891,7 +891,7 @@ export class ProfilingLaunchModal {
       const scope = this._buildScope();
       console.log('[profiling-launch] starting session:', { nodeId: this.nodeId, scope });
       const elevationPassword = this.elevationPassword || undefined;
-      // Zapisz do permissions store (in-memory, per-tab) — kolejna sesja
+      // Zapisz do permissions store (in-memory, per-tab) - kolejna sesja
       // uniknie pytania o haslo dopoki uzytkownik nie zamknie zakladki.
       if (elevationPassword) setSudoPassword(elevationPassword);
       const resp = await startSession({ scope, nodeId: this.nodeId, elevationPassword });
@@ -919,7 +919,7 @@ export class ProfilingLaunchModal {
       foot.style.color = 'var(--tf-danger, #ef4444)';
       foot.style.fontWeight = '600';
     }
-    // Globalny banner u gory modala — persistent dopoki user nie kliknie zamkniecia
+    // Globalny banner u gory modala - persistent dopoki user nie kliknie zamkniecia
     // ani nie wystartuje sesji ponownie. Mockup-friendly (czerwone tlo, biala czcionka).
     let banner = document.getElementById('pl-error-banner');
     if (!banner) {

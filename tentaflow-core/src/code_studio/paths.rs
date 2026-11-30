@@ -1,4 +1,4 @@
-// ===== File: code_studio/paths.rs — directory layout of a workspace on its owner node =====
+// ===== File: code_studio/paths.rs - directory layout of a workspace on its owner node =====
 //
 // Metadata paths derive from workspace IDs. Session files use either a
 // managed worktree or an administrator-approved immutable location binding;
@@ -25,7 +25,7 @@ use crate::paths::{category_dir, StorageCategory};
 
 /// Accepts exactly what `uuid::Uuid::new_v4().to_string()` produces plus the
 /// slug-ish ids used in tests: lowercase hex/alphanumerics and dashes. It is
-/// deliberately narrower than "no traversal" — a whitelist cannot be defeated
+/// deliberately narrower than "no traversal" - a whitelist cannot be defeated
 /// by an encoding trick the way a blacklist can.
 pub fn validate_workspace_id(workspace_id: &str) -> Result<()> {
     if workspace_id.is_empty() || workspace_id.len() > 64 {
@@ -58,7 +58,7 @@ pub fn workspace_dir(workspace_id: &str) -> Result<PathBuf> {
 }
 
 /// The reference clone. It holds the git metadata and is NEVER mounted into a
-/// sandbox — sessions get worktrees, and git runs in the broker outside them.
+/// sandbox - sessions get worktrees, and git runs in the broker outside them.
 pub fn repo_dir(workspace_id: &str) -> Result<PathBuf> {
     Ok(workspace_dir(workspace_id)?.join("repo"))
 }
@@ -85,7 +85,7 @@ pub fn session_worktree_dir(workspace_id: &str, session_id: &str) -> Result<Path
 pub fn integration_worktree_dir(workspace_id: &str, session_id: &str) -> Result<PathBuf> {
     validate_session_id(session_id)?;
     // `_` cannot appear in a session id, so this name can never be the WORKING
-    // worktree of another session — which `<id>-int` could be, for a session
+    // worktree of another session - which `<id>-int` could be, for a session
     // literally called `<id>-int`.
     Ok(worktrees_dir(workspace_id)?.join(format!("{session_id}_int")))
 }
@@ -167,7 +167,7 @@ fn restrict_permissions(_dir: &Path) -> Result<()> {
 /// inside one test module only protects that module against itself: another
 /// module's test could clear the override mid-run and leave the first one
 /// resolving paths under a temporary directory that no longer exists. That is
-/// not theoretical — it produced a `git init` failing to write its own config.
+/// not theoretical - it produced a `git init` failing to write its own config.
 #[cfg(test)]
 pub(crate) fn test_data_dir_guard() -> std::sync::MutexGuard<'static, ()> {
     static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());

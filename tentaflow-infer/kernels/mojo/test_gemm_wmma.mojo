@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: test_gemm_wmma.mojo
-# Opis: Test złoty GEMM-u Q8_0 na WMMA — porównuje z tą samą matematyką liczoną
+# Opis: Test złoty GEMM-u Q8_0 na WMMA - porównuje z tą samą matematyką liczoną
 #       na hoście w int32 i f32, na kształtach z ogonami po T i po wierszach.
 # Przykład: pixi run mojo run -I . test_gemm_wmma.mojo
 # =============================================================================
@@ -28,7 +28,7 @@ def build_and_check(ctx: DeviceContext, n_tokens: Int, n_rows: Int, n_cols: Int)
     for r in range(n_rows):
         for b in range(blocks):
             base = (r * blocks + b) * QBYTES
-            # Skala jako f16 zapisany bajtowo — dokładnie jak w GGUF.
+            # Skala jako f16 zapisany bajtowo - dokładnie jak w GGUF.
             scale = Float16(0.01 + 0.003 * Float64((r + b) % 7))
             bits = bitcast[DType.uint16, 1](SIMD[DType.float16, 1](scale))[0]
             wb[base] = UInt8(bits & 0xFF)
@@ -150,7 +150,7 @@ def build_and_check(ctx: DeviceContext, n_tokens: Int, n_rows: Int, n_cols: Int)
                 var isum: Int32 = 0
                 base = (r * blocks + b) * QBYTES
                 for i in range(QK):
-                    # Bajt wagi to kod ZE ZNAKIEM — reinterpretacja, nie konwersja:
+                    # Bajt wagi to kod ZE ZNAKIEM - reinterpretacja, nie konwersja:
                     # `cast` z UInt8 zacisnąłby 200 do 127 i referencja byłaby zła.
                     wq = Int32(
                         bitcast[DType.int8, 1](SIMD[DType.uint8, 1](wb[base + 2 + i]))[0]
@@ -201,7 +201,7 @@ def build_and_check(ctx: DeviceContext, n_tokens: Int, n_rows: Int, n_cols: Int)
         "najgorszy blad wzgledny:",
         worst,
     )
-    # Wyjście jest f16, więc próg mieści JEDNO zaokrąglenie wyniku i nic więcej —
+    # Wyjście jest f16, więc próg mieści JEDNO zaokrąglenie wyniku i nic więcej -
     # zła kolejność akumulacji albo pomylony układ fragmentu dałyby rzędy wielkości.
     if worst > 2e-3:
         raise Error("GEMM WMMA rozjezdza sie z referencja")

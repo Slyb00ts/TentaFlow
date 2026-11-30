@@ -1,12 +1,12 @@
-// ===== File: nvdec_branch_probe.rs — why does the real NVDEC branch deliver no frames? =====
+// ===== File: nvdec_branch_probe.rs - why does the real NVDEC branch deliver no frames? =====
 //
 // `nvdec_probe` proved the decoder works (filesrc → h264parse → nvh264dec decodes
 // a 4K clip in 346 ms). Production still demotes every NVDEC attempt with "no
 // frames within warmup window", so the fault is in the BRANCH TOPOLOGY around the
 // decoder, not the decoder.
 //
-// This rebuilds the production shapes from `rtsp.rs` — the real rtspsrc front
-// (rtspsrc → capsfilter → rtp_tee → queue_branch_a) plus each decode tail — and
+// This rebuilds the production shapes from `rtsp.rs` - the real rtspsrc front
+// (rtspsrc → capsfilter → rtp_tee → queue_branch_a) plus each decode tail - and
 // counts buffers at each appsink. It runs against a LOCAL RTSP server serving a
 // recorded clip, never the production camera.
 //
@@ -193,7 +193,7 @@ fn probe(url: &str, topo: Topology, transport: &str) -> Result<String, String> {
     match topo {
         Topology::Cpu => {
             // decodebin handles depay+parse+decode itself, linked dynamically on
-            // its own pad-added — the production CPU floor.
+            // its own pad-added - the production CPU floor.
             let depay = mk("rtph264depay")?;
             let decodebin = mk("decodebin")?;
             let convert = mk("videoconvert")?;
@@ -373,7 +373,7 @@ fn arm_dynamic_decoder(
             .structure(0)
             .and_then(|s| s.get::<String>("encoding-name").ok())
             .unwrap_or_default();
-        println!("  notify::caps encoding={encoding} — building NVDEC chain");
+        println!("  notify::caps encoding={encoding} - building NVDEC chain");
         match link_decoder(&pipeline, &queue_a, &downstream) {
             Ok(()) => println!("  NVDEC chain linked"),
             Err(e) => println!("  NVDEC chain link FAILED: {e}"),

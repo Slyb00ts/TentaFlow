@@ -21,19 +21,19 @@
 #
 # WYNIK (sm_121a, zweryfikowany tym probem):
 #
-#   skale A — pas `4*r + q` niesie skale wiersza:
+#   skale A - pas `4*r + q` niesie skale wiersza:
 #       q = 0 -> wiersz r        (r = 0..7)
 #       q = 1 -> wiersz r + 8
 #       q = 2, 3 -> nie licza sie
 #     `thread-id` NIEPARZYSTY przesuwa te pare: wtedy licza pasy q = 2, 3,
 #     odwzorowane tak samo (q=2 -> wiersz r, q=3 -> wiersz r+8).
 #
-#   skale B — pas `4*n` niesie skale kolumny n (n = 0..7); pozostale pasy nie
+#   skale B - pas `4*n` niesie skale kolumny n (n = 0..7); pozostale pasy nie
 #     licza sie. `thread-id` dziala tak samo jak dla A.
 #
 #   bajt rejestru = blok K. Bajt j odpowiada wartosciom k = 16*j .. 16*j+15,
 #     po obu stronach. Caly rejestr `.b32` jest zuzywany, wiec `byte-id` NIE MA
-#     ZNACZENIA przy `scale_vec::4X` — sprawdzone dla bid = 0..3.
+#     ZNACZENIA przy `scale_vec::4X` - sprawdzone dla bid = 0..3.
 #
 # Stad uklad do zapakowania w GEMM-ie: skale A ida do pasow 4r i 4r+1 (wiersze
 # r i r+8), skale B do pasow 4n, oba po cztery bajty na 64 wartosci K.

@@ -1,4 +1,4 @@
-// ===== File: modules/tentaquant/format.js — labels, permissions and timestamps shared by the TentaQuant screen and its lab/project views =====
+// ===== File: modules/tentaquant/format.js - labels, permissions and timestamps shared by the TentaQuant screen and its lab/project views =====
 //
 // Everything the views render goes through the same helpers so a role, a
 // people count or a timestamp reads identically on the laboratory tiles, the
@@ -83,8 +83,8 @@ export function canEditProject(project) {
 
 // Which laboratory the `#/tentaquant` route opens (plan §19.8): the list when
 // there is a choice to make, straight into the lab when there is not. An
-// explicit `?instance=` always wins — that is what an apps-home tile and a
-// bookmark carry — and an instance that is not in the list (uninstalled,
+// explicit `?instance=` always wins - that is what an apps-home tile and a
+// bookmark carry - and an instance that is not in the list (uninstalled,
 // access revoked) falls back to the list rather than to an empty screen.
 export function chooseEntryLab(labs, requestedInstanceId) {
   const list = Array.isArray(labs) ? labs : [];
@@ -101,7 +101,7 @@ export function chooseEntryLab(labs, requestedInstanceId) {
 // pair decides the section: what I own, what somebody handed me by name, and
 // what the whole laboratory reads. A project published to the lab reaches every
 // member as `viewer`, so an explicit editor share on it still counts as shared
-// with me — the stronger role is the reason I see more than the others do.
+// with me - the stronger role is the reason I see more than the others do.
 export function sectionOf(project) {
   if (project.myRole === 'owner') return 'mine';
   if (project.visibility === 'lab' && project.myRole === 'viewer') return 'lab';
@@ -127,7 +127,7 @@ export function parseServerTs(s) {
 
 export function fmtDate(s) {
   const d = parseServerTs(s);
-  if (!d) return '—';
+  if (!d) return '-';
   return d.toLocaleString(I18n.getLanguage(), { dateStyle: 'short', timeStyle: 'short' });
 }
 
@@ -168,7 +168,7 @@ export function errMessage(e) {
 //
 // The three quantum components ship English fallbacks only (they are generic
 // `tf-*` elements), so the screen hands them its own translations. The key sets
-// mirror the components' DEFAULT_LABELS exactly — a key added there without one
+// mirror the components' DEFAULT_LABELS exactly - a key added there without one
 // here silently falls back to English, which the i18n parity test cannot see.
 
 const CIRCUIT_LABEL_KEYS = [
@@ -228,7 +228,7 @@ export function viewportAllowsEditing() {
 }
 
 /// Reports every crossing of the editing breakpoint and answers with the
-/// unsubscribe the view calls when it goes away — a rotated phone must not keep
+/// unsubscribe the view calls when it goes away - a rotated phone must not keep
 /// the editor it was mounted with.
 export function watchEditViewport(onChange) {
   if (!window.matchMedia) return () => {};

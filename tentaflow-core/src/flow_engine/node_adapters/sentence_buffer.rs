@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/sentence_buffer.rs
-// Opis: SentenceBufferNodeAdapter — re-chunkuje streaming LLM tekst z granularności
+// Opis: SentenceBufferNodeAdapter - re-chunkuje streaming LLM tekst z granularności
 //       per-token (raw z backendu) na granularność per-zdanie. Konsumuje
 //       EnvelopeDelta::Llm, buforuje text_delta per choice, emituje pełne zdanie
 //       jako jeden EnvelopeDelta::Llm gdy wykryje terminator (.!?…;\n) albo
@@ -8,7 +8,7 @@
 //       w Flow Builderze, żeby downstream dostawał całe zdania (lepsze cleaning +
 //       TTS niż cięcie w połowie słowa).
 //
-//       Ten node jest na ścieżce tekst-do-mowy — reasoning_delta i tool_calls
+//       Ten node jest na ścieżce tekst-do-mowy - reasoning_delta i tool_calls
 //       NIE są forwardowane (spójne z tts_stream_bridge, który też bierze tylko
 //       text_delta). Gałąź tekst-do-bąbla idzie LLM→output bezpośrednio, z
 //       pominięciem tego bloku.
@@ -29,7 +29,7 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "sentence_buffer";
 
-/// Sentence terminators — spójne z tts_stream_bridge / pii_filter.
+/// Sentence terminators - spójne z tts_stream_bridge / pii_filter.
 const SENTENCE_TERMINATORS: &[char] = &['.', '!', '?', '…', ';', '\n'];
 
 /// Maks znaków bufora przed forced flush, gdy zdanie nie ma terminatora
@@ -67,7 +67,7 @@ impl NodeAdapter for SentenceBufferNodeAdapter {
         ]
     }
 
-    /// Blocking fallback — gdy node użyty poza stream chain'em. Pełny tekst jest
+    /// Blocking fallback - gdy node użyty poza stream chain'em. Pełny tekst jest
     /// już kompletny, więc buforowanie zdań to no-op; passthrough payloadu.
     async fn execute(
         &self,
@@ -123,7 +123,7 @@ impl StreamingNodeAdapter for SentenceBufferNodeAdapter {
                         }
                         if eof {
                             // Drain pozostałych buforów (po jednym choice na
-                            // iterację), bez finish_reason — final marker idzie
+                            // iterację), bez finish_reason - final marker idzie
                             // osobnym pustym chunkiem na końcu.
                             if let Some(idx) = buffers.keys().next().copied() {
                                 let text = buffers.remove(&idx).unwrap();
@@ -185,7 +185,7 @@ impl StreamingNodeAdapter for SentenceBufferNodeAdapter {
                                 continue;
                             }
                             Some(Ok(other)) => {
-                                // Nie-Llm delta — passthrough defensywny.
+                                // Nie-Llm delta - passthrough defensywny.
                                 return Some((
                                     Ok(other),
                                     (upstream, buffers, max_chars, eof, emitted_final),
@@ -274,7 +274,7 @@ mod tests {
 
     #[tokio::test]
     async fn flushes_remainder_without_terminator_on_eof() {
-        // Brak terminatora — reszta wypływa na EOF jako jedno zdanie.
+        // Brak terminatora - reszta wypływa na EOF jako jedno zdanie.
         let got = collect_text(
             &SentenceBufferNodeAdapter,
             &node(json!({})),

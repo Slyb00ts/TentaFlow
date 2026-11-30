@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-slider.js
-// Description: <tf-slider> — styled range input. Emits 'input' (continuous) and
+// Description: <tf-slider> - styled range input. Emits 'input' (continuous) and
 //              'change' (on release) with detail.value. Reflects .value property.
 //              `aria-label` is forwarded to the inner range input, which is the
 //              element a screen reader actually focuses.

@@ -1,4 +1,4 @@
-// ============ File: services/registry.rs — in-memory cache of deployed services backed by services ============
+// ============ File: services/registry.rs - in-memory cache of deployed services backed by services ============
 
 use anyhow::{Context, Result};
 use std::collections::HashMap;

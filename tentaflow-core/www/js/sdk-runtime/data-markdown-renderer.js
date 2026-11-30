@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: sdk-runtime/data-markdown-renderer.js
-// Opis: Renderer Markdown (0x0220) — chunk 3.3d-16. Safe constrained
+// Opis: Renderer Markdown (0x0220) - chunk 3.3d-16. Safe constrained
 // markdown parser: only features listed in allowed_features are rendered;
-// all others pass through as escaped text. Zero innerHTML — every element
+// all others pass through as escaped text. Zero innerHTML - every element
 // is built via createElement + textContent.
 //
 // Supported features: heading, list, code_block, blockquote, table, link,

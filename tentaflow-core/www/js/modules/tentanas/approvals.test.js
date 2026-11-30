@@ -80,7 +80,7 @@ test('the pending list names the operation, who asked and when it expires', asyn
 
 // Wave-4 critic minor 12: a config import from an export the fleet has no
 // node name for arrives with no subject (the node drops the id at the read
-// boundary) — the row says nothing rather than a blank or an id.
+// boundary) - the row says nothing rather than a blank or an id.
 test('a config import with no node name shows no subject, not an id', async () => {
   const screen = fakeScreen({
     tentaNasApprovalsListRequest: { approvals: [pending({ operation: 'config_import', subject: '' })], settings: settings() },
@@ -90,7 +90,7 @@ test('a config import with no node name shows no subject, not an id', async () =
   await refresh();
   await flush();
   const row = body.querySelector('#nas-approvals-table').rows[0];
-  assert.equal(row.subject, '—');
+  assert.equal(row.subject, '-');
   assert.match(row.operation, /Import konfiguracji/);
   screen.dispose();
 });
@@ -99,7 +99,7 @@ test('a config import with no node name shows no subject, not an id', async () =
 // name. `requestedBy`/`decidedBy` used to be printed raw, so an account the
 // server could not resolve (deleted, or one that exists only on the node that
 // forwarded the request) showed its UUID in the open. Both columns must route
-// through `jobAuthor` — the UUID becomes "nieznane konto" and is not even a
+// through `jobAuthor` - the UUID becomes "nieznane konto" and is not even a
 // tooltip (owner's rule: no ids in the GUI), and a system author (the scheduler) reads as its translated name
 // with no tooltip at all.
 test('an unresolved account reads "nieznane konto" and its id goes nowhere; the scheduler is not a UUID', async () => {
@@ -147,7 +147,7 @@ test('the author of a request gets no approve button, only the reason why', asyn
 test('etykiety Elastic opisują operację zatwierdzenia', () => {
   assert.equal(operationLabel('elastic_create'), 'Tworzenie Elastic Array');
   assert.equal(operationLabel('elastic_restore'), 'Przywracanie montowania Elastic Array');
-  // Uzbrojenie harmonogramu jest osobną operacją od pojedynczego przebiegu —
+  // Uzbrojenie harmonogramu jest osobną operacją od pojedynczego przebiegu -
   // bez tej pozycji etykieta degraduje się do ogólnego „Operacja", które nie
   // mówi zatwierdzającemu nic o tym, na co się zgadza.
   assert.equal(operationLabel('elastic_schedule'), 'Uzbrojenie harmonogramu Elastic');
@@ -160,7 +160,7 @@ test('etykiety Elastic opisują operację zatwierdzenia', () => {
 // The hand-written test above named three operations and passed while
 // `elastic_fix` (a repair that overwrites blocks), `elastic_add_disk` (a disk
 // gets formatted) and `elastic_destroy` (an array stops serving) all rendered
-// as the generic „Operacja" — the three where the approving admin most needs
+// as the generic „Operacja" - the three where the approving admin most needs
 // to be told what they are agreeing to. A list of constants cannot be kept in
 // step by hand, so the source is the list.
 test('every operation the node can park has its own label', () => {
@@ -301,7 +301,7 @@ test('the fleet switch shows where its value came from and saves the new one', a
   await flush();
 
   // One admin, nothing waiting: the card keeps out of the way, and it says
-  // why the switch is off and what that means for protected snapshots — the
+  // why the switch is off and what that means for protected snapshots - the
   // owner's 2026-09-03 ruling, so the note names the red path the release
   // takes instead of promising a protection nobody could ever lift.
   assert.equal(body.querySelector('#nas-approvals-card').hidden, true);
@@ -349,7 +349,7 @@ test('a parked answer reports that nothing ran instead of opening a job log', as
   let done = 0;
   followResponse(screen, { approval: pending({ requestId: 'r-7' }) }, () => { done += 1; }, 'nie pokazuj tego');
   await flush();
-  assert.equal(screen.jobLogs.length, 0, 'there is no job — nothing executed');
+  assert.equal(screen.jobLogs.length, 0, 'there is no job - nothing executed');
   assert.equal(done, 1, 'the view still refreshes');
   const win = [...document.querySelectorAll('tf-window')].pop();
   assert.match(win.textContent, /Nic jeszcze nie zostało wykonane/);
@@ -449,7 +449,7 @@ test('a coded approval detail is worded in the reader language, in all five loca
 });
 
 // Wave-6 critic MAJOR 1: a repair the node could not name at all is worded
-// without a disk — never the node's sentence, never a slot.
+// without a disk - never the node's sentence, never a slot.
 test('a parked repair with no disk name or number still reads in words', async () => {
   const screen = fakeScreen({ tentaNasApprovalsListRequest: {
     approvals: [pending({ operation: 'elastic_fix', subject: 'media', detail: 'writes back … on a data disk of the array', detailReasons: [{ code: 'elastic_fix', params: { disk: '', number: '' } }] })],
@@ -467,9 +467,9 @@ test('a parked repair with no disk name or number still reads in words', async (
 
 // Wave 6: every parked request carries its detail as a code with parameters
 // beside the node's English (`detailReasons`). The row words it in the
-// approver's language — the schedule's cadence with the schedule editor's own
+// approver's language - the schedule's cadence with the schedule editor's own
 // formatter, a repair's disk by its number when the node cannot name it,
-// never its slot — and the English is only the sub-line's tooltip.
+// never its slot - and the English is only the sub-line's tooltip.
 test('a parked detail is worded from its code in all five locales, the English only in the tooltip', async () => {
   const { I18n } = await import('./_test-setup.js');
   const english = 'arms the schedule: scrub parity of array media, daily at 03:00';
@@ -516,8 +516,8 @@ test('a parked detail is worded from its code in all five locales, the English o
 });
 
 // Critic wave 6, MINOR 10: the config-import approval words the schedules it
-// overwrites from the node's `[task, subject]` pairs — never the plan's own
-// "scrub tank, smart" — and falls back on the node's list when the pairs do
+// overwrites from the node's `[task, subject]` pairs - never the plan's own
+// "scrub tank, smart" - and falls back on the node's list when the pairs do
 // not cover every overwritten item.
 test('a config-import approval words the overwritten schedules in the reader\'s language', async () => {
   const { I18n } = await import('./_test-setup.js');
@@ -544,7 +544,7 @@ test('a config-import approval words the overwritten schedules in the reader\'s 
 });
 
 // Wave 10 (n18d): a stop of a node's sharing tells the approver which shares
-// and targets stop BY NAME — the asking organisation's — with another
+// and targets stop BY NAME - the asking organisation's - with another
 // organisation's only counted, in all five locales, and a node without a
 // name is named in words, never by an id.
 test('a sharing-stop approval names the node, its shares and targets, and counts other organisations', async () => {
@@ -559,11 +559,11 @@ test('a sharing-stop approval names the node, its shares and targets, and counts
   });
   try {
     for (const [language, expected, label] of [
-      ['pl', 'Zatrzymuje udostępnianie na węźle helios — udziały: media, projekty, 2 udziały innych organizacji; targety: vm-store — a potem wyłącza TentaNas na całej flocie. Lista pochodzi z chwili zgłoszenia — przy zatrzymaniu węzeł ustala ją na nowo.', 'Zatrzymanie udostępniania i wyłączenie TentaNas'],
-      ['en', 'Stops sharing on node helios — shares: media, projekty, 2 shares of other organisations; targets: vm-store — then disables TentaNas on the whole fleet. The list is as of the request — the node reads it again when it stops sharing.', 'Stop sharing and disable TentaNas'],
-      ['de', 'Stoppt die Freigabe auf Knoten helios — Freigaben: media, projekty, 2 Freigaben anderer Organisationen; Targets: vm-store — und deaktiviert dann TentaNas in der ganzen Flotte. Die Liste gibt den Stand der Anfrage wieder — beim Stoppen ermittelt der Knoten sie neu.', 'Freigabe stoppen und TentaNas deaktivieren'],
-      ['fr', 'Arrête le partage sur le nœud helios — partages : media, projekty, 2 partages d\'autres organisations ; cibles : vm-store — puis désactive TentaNas sur toute la flotte. La liste date de la demande — à l’arrêt, le nœud la détermine à nouveau.', 'Arrêter le partage et désactiver TentaNas'],
-      ['es', 'Detiene la compartición en el nodo helios — recursos compartidos: media, projekty, 2 recursos compartidos de otras organizaciones; destinos: vm-store — y después desactiva TentaNas en toda la flota. La lista refleja el momento de la solicitud: al detener, el nodo la vuelve a determinar.', 'Detener la compartición y desactivar TentaNas'],
+      ['pl', 'Zatrzymuje udostępnianie na węźle helios - udziały: media, projekty, 2 udziały innych organizacji; targety: vm-store - a potem wyłącza TentaNas na całej flocie. Lista pochodzi z chwili zgłoszenia - przy zatrzymaniu węzeł ustala ją na nowo.', 'Zatrzymanie udostępniania i wyłączenie TentaNas'],
+      ['en', 'Stops sharing on node helios - shares: media, projekty, 2 shares of other organisations; targets: vm-store - then disables TentaNas on the whole fleet. The list is as of the request - the node reads it again when it stops sharing.', 'Stop sharing and disable TentaNas'],
+      ['de', 'Stoppt die Freigabe auf Knoten helios - Freigaben: media, projekty, 2 Freigaben anderer Organisationen; Targets: vm-store - und deaktiviert dann TentaNas in der ganzen Flotte. Die Liste gibt den Stand der Anfrage wieder - beim Stoppen ermittelt der Knoten sie neu.', 'Freigabe stoppen und TentaNas deaktivieren'],
+      ['fr', 'Arrête le partage sur le nœud helios - partages : media, projekty, 2 partages d\'autres organisations ; cibles : vm-store - puis désactive TentaNas sur toute la flotte. La liste date de la demande - à l’arrêt, le nœud la détermine à nouveau.', 'Arrêter le partage et désactiver TentaNas'],
+      ['es', 'Detiene la compartición en el nodo helios - recursos compartidos: media, projekty, 2 recursos compartidos de otras organizaciones; destinos: vm-store - y después desactiva TentaNas en toda la flota. La lista refleja el momento de la solicitud: al detener, el nodo la vuelve a determinar.', 'Detener la compartición y desactivar TentaNas'],
     ]) {
       await I18n.setLanguage(language);
       assert.equal(approvalDetail(approval()).text, expected, language);
@@ -572,7 +572,7 @@ test('a sharing-stop approval names the node, its shares and targets, and counts
     await I18n.setLanguage('pl');
     assert.equal(
       approvalDetail(approval({ node: '', shares: '', targets: '', other_shares: '0' })).text,
-      'Zatrzymuje udostępnianie na węźle bez nazwy — udziały: brak; targety: brak — a potem wyłącza TentaNas na całej flocie. Lista pochodzi z chwili zgłoszenia — przy zatrzymaniu węzeł ustala ją na nowo.',
+      'Zatrzymuje udostępnianie na węźle bez nazwy - udziały: brak; targety: brak - a potem wyłącza TentaNas na całej flocie. Lista pochodzi z chwili zgłoszenia - przy zatrzymaniu węzeł ustala ją na nowo.',
     );
     // Counts that are not numbers are not worded: the node's sentence is.
     assert.equal(approvalDetail(approval({ other_shares: 'x' })).text, 'stops sharing on helios: …');

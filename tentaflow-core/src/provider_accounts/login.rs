@@ -1,4 +1,4 @@
-// ===== File: provider_accounts/login.rs — the provider sign-in, driven from Core =====
+// ===== File: provider_accounts/login.rs - the provider sign-in, driven from Core =====
 //
 // A sign-in is the vendor CLI's own device-code flow, run by the account's
 // bridge inside a PTY: the CLI prints a verification URL, the person opens it,
@@ -78,12 +78,12 @@ struct Flow {
     plan_label: Option<String>,
     message_key: Option<String>,
     /// When the flow was started. The driver closes a flow that runs past
-    /// `FLOW_TIMEOUT`, but a driver that never got there — its task cancelled,
-    /// or the whole runtime torn down under it — would otherwise leave an entry
+    /// `FLOW_TIMEOUT`, but a driver that never got there - its task cancelled,
+    /// or the whole runtime torn down under it - would otherwise leave an entry
     /// nothing can ever finish.
     started_at: Instant,
     /// When the flow reached `succeeded` or `failed`. A finished flow is kept
-    /// only long enough for the dashboard that started it to read the outcome —
+    /// only long enough for the dashboard that started it to read the outcome -
     /// see `FINISHED_RETENTION`.
     finished_at: Option<Instant>,
 }
@@ -104,7 +104,7 @@ fn flows() -> &'static Flows {
 ///
 /// It is what makes a poll forwardable without asking the wire where to go. A
 /// login id names its node, but taking that name from the request would let
-/// anybody address any peer through this node — one probe per guess, each one
+/// anybody address any peer through this node - one probe per guess, each one
 /// an audited operation on the far side. A forward now needs a record this node
 /// wrote itself, for the person who is asking.
 struct RemoteFlow {
@@ -147,7 +147,7 @@ pub fn runs_here(login_id: &str) -> bool {
 ///
 /// `None` is "this node knows of no such sign-in of yours", which is the same
 /// answer for an id that never existed, for somebody else's and for one this
-/// node never forwarded — a login id must not be a way to address a peer.
+/// node never forwarded - a login id must not be a way to address a peer.
 pub fn remote_node_of(login_id: &str, actor_user_id: &str) -> Option<String> {
     sweep();
     let remote = remote_flows().lock().ok()?;
@@ -203,7 +203,7 @@ fn read_flow(login_id: &str, actor_user_id: &str) -> Result<LoginSnapshot> {
         .get(login_id)
         .ok_or_else(|| anyhow!("this sign-in is not running on this node"))?;
     // A sign-in is the one operation that puts a credential behind somebody's
-    // name, so it answers to the person who started it and to nobody else —
+    // name, so it answers to the person who started it and to nobody else -
     // not even to an administrator, who has their own flow to start.
     if flow.actor_user_id != actor_user_id {
         return Err(anyhow!("this sign-in belongs to another user"));
@@ -358,7 +358,7 @@ const TRANSCRIPT_TAIL_CHARS: usize = 600;
 
 /// A sign-in that never showed an address, with what the CLI printed. The
 /// operator is told to read the node's logs, so the logs have to hold the
-/// reason — a sandbox that could not start or a CLI that could not reach its
+/// reason - a sandbox that could not start or a CLI that could not reach its
 /// provider says so on the terminal, and nowhere else.
 fn no_address(what: &str, transcript: &str) -> anyhow::Error {
     static ANSI: OnceLock<regex::Regex> = OnceLock::new();
@@ -396,7 +396,7 @@ async fn flow_failed(bridge: &BridgeHandle, bridge_flow_id: &str) -> bool {
 ///
 /// Terminal escape sequences are stripped by the bridge for Claude and left in
 /// place for the others, so the scan stops at whitespace AND at the escape
-/// byte — a URL with a colour reset glued to its tail is not a URL anybody can
+/// byte - a URL with a colour reset glued to its tail is not a URL anybody can
 /// open.
 fn first_url(transcript: &str) -> Option<String> {
     let start = transcript.find("https://")?;
@@ -454,7 +454,7 @@ pub fn status(login_id: &str, actor_user_id: &str) -> Result<LoginSnapshot> {
 }
 
 /// Abandons a sign-in: the terminal is closed and the flow forgotten. The
-/// account keeps whatever credential it had — a cancelled sign-in changes
+/// account keeps whatever credential it had - a cancelled sign-in changes
 /// nothing.
 pub async fn cancel(login_id: &str, actor_user_id: &str) -> Result<()> {
     sweep();
@@ -610,8 +610,8 @@ async fn drive(
 /// Releases the runs this sign-in just made runnable (C01).
 ///
 /// A finished sign-in is the ANSWER to every paused "connect your account"
-/// question about the same (engine, principal): the fact the question named —
-/// the account now exists and works — is now true, so each parked delegation can
+/// question about the same (engine, principal): the fact the question named -
+/// the account now exists and works - is now true, so each parked delegation can
 /// resolve its account again and continue from the step it stopped on. Parked
 /// asks about another engine, or belonging to somebody else, are left waiting.
 ///
@@ -687,7 +687,7 @@ async fn adopt_credential(
 }
 
 /// Forgets the flows of an account that is going away, so a deleted account
-/// leaves no sign-in that could still store a credential for it — and no record
+/// leaves no sign-in that could still store a credential for it - and no record
 /// that would let a poll be forwarded to a node still running one.
 pub fn forget_account(account_id: &str) {
     if let Ok(mut flows) = flows().lock() {
@@ -730,7 +730,7 @@ mod tests {
     /// A `codex login` that cannot reach the provider prints the endpoint it
     /// failed to call, so the first address in the terminal is not always an
     /// address anybody can open. The outcome the bridge reports decides, not the
-    /// text — measured against the real CLI, which produced exactly this
+    /// text - measured against the real CLI, which produced exactly this
     /// transcript with no network path to the provider.
     #[tokio::test]
     async fn a_failed_sign_in_never_hands_back_the_url_it_could_not_reach() {
@@ -919,8 +919,8 @@ mod tests {
             "a freshly finished flow is not swept with it"
         );
 
-        // A flow whose driver never reached its own deadline — the task was
-        // cancelled, or the runtime went down under it — is finished by nobody
+        // A flow whose driver never reached its own deadline - the task was
+        // cancelled, or the runtime went down under it - is finished by nobody
         // and would otherwise stay in the map for the life of the process.
         flows().lock().unwrap().insert(
             "node-2:abandoned".to_string(),

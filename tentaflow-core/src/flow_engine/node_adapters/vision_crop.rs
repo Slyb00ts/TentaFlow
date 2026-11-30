@@ -2,7 +2,7 @@
 // Plik: flow_engine/node_adapters/vision_crop.rs
 // Opis: Wspólny helper kadrowania detekcji dla węzłów wizyjnych (vision_ocr /
 //       vision_classify). Wycina ciasny RGB24 crop wg znormalizowanego bbox
-//       detekcji, tak jak robi to hardcoded enrich path — jeden kod, jeden test.
+//       detekcji, tak jak robi to hardcoded enrich path - jeden kod, jeden test.
 // =============================================================================
 
 /// A tightly-packed RGB24 crop plus its pixel dimensions.
@@ -13,7 +13,7 @@ pub struct RgbCrop {
 }
 
 /// Minimum crop edge (px). Sub-8px crops carry no readable plate/placard and
-/// would only waste an inference call — skipped (matches the enrich path).
+/// would only waste an inference call - skipped (matches the enrich path).
 const MIN_CROP_EDGE: u32 = 8;
 
 /// Cuts a crop from a full RGB24 frame for one detection's normalized bbox

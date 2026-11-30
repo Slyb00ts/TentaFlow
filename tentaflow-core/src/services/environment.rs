@@ -1,18 +1,18 @@
 // =============================================================================
-// File: services/environment.rs — node environment identity (ROADMAP Z12)
+// File: services/environment.rs - node environment identity (ROADMAP Z12)
 // =============================================================================
 //
 // A node's environment (Dev/Test/Prod) is an identity attribute, not a
-// separate instance — one mesh, but direct sync only ever happens between
+// separate instance - one mesh, but direct sync only ever happens between
 // nodes declaring the SAME environment (enforced independently in the sync
 // envelope + ledger admission `sync::ledger`, the pairing handshake
 // `net::iroh::pairing`, and the alias resolver
 // `services::runtime::resolver`). This module is the single place that reads
-// and writes the two `settings` keys that carry that identity — every other
+// and writes the two `settings` keys that carry that identity - every other
 // call site goes through here rather than hard-coding the key strings.
 //
 // Not to be confused with Project Studio's `environments.rs` (test-runner
-// target environments, `env_type ∈ {web, api}`) — a completely different,
+// target environments, `env_type ∈ {web, api}`) - a completely different,
 // unrelated concept that happens to share the English word.
 // =============================================================================
 
@@ -23,7 +23,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 use crate::db::{repository, DbPool};
 
 /// `settings` key holding the node's declared environment (`dev`/`test`/
-/// `prod`). Generic key-value table — no migration needed to add it. Missing
+/// `prod`). Generic key-value table - no migration needed to add it. Missing
 /// key = `NodeEnvironment::default()` (Prod), the conservative choice for a
 /// pre-Z12 installation.
 pub const NODE_ENVIRONMENT_SETTING_KEY: &str = "node_environment";
@@ -36,7 +36,7 @@ pub const NODE_ENVIRONMENT_SETTING_KEY: &str = "node_environment";
 pub const ENVIRONMENT_ISOLATION_STRICT_SETTING_KEY: &str = "environment_isolation";
 
 /// Reads the local node's declared environment from `settings`, defaulting to
-/// `Prod` when the key is absent or holds an unrecognized value — fail closed
+/// `Prod` when the key is absent or holds an unrecognized value - fail closed
 /// toward the tightest routing/sync boundary rather than guessing.
 pub fn get_node_environment(pool: &DbPool) -> NodeEnvironment {
     repository::get_setting(pool, NODE_ENVIRONMENT_SETTING_KEY)
@@ -48,7 +48,7 @@ pub fn get_node_environment(pool: &DbPool) -> NodeEnvironment {
 
 /// Persists the node's declared environment. Callers are responsible for the
 /// accompanying ledger wipe+reseed (`sync::runtime::switch_node_environment`)
-/// — this function only updates the `settings` row.
+/// - this function only updates the `settings` row.
 pub fn set_node_environment(pool: &DbPool, environment: NodeEnvironment) -> Result<()> {
     repository::set_setting(pool, NODE_ENVIRONMENT_SETTING_KEY, environment.as_str())
 }

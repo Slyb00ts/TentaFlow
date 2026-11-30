@@ -1,4 +1,4 @@
-// ===== File: tensor.rs — host-resident runtime tensor for the ONNX executor =====
+// ===== File: tensor.rs - host-resident runtime tensor for the ONNX executor =====
 //
 // Values flowing through the interpreter are host tensors: a dtype, a shape and
 // a row-major little-endian byte buffer. Compute-heavy ops upload the relevant

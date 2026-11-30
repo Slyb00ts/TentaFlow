@@ -1,4 +1,4 @@
-# EKS-A2 — przepustowość `simdgroup_matrix` na Apple M4
+# EKS-A2 - przepustowość `simdgroup_matrix` na Apple M4
 
 **Sprzęt:** Apple M4 (bazowy), 10 rdzeni GPU, 16 GiB unified, macOS 26.5.2, Metal 4.
 **Kod:** `tools/eks-apple/eks_a2.swift`, uruchamiany `tools/eks-apple/run.sh a2`.
@@ -27,7 +27,7 @@ na tych samych rdzeniach shaderów, bez dedykowanej ścieżki. Dedykowane akcele
 neuronowe pojawiają się dopiero w M5.
 
 **Skutek dla planu:** prefill na Apple jest ograniczony ALU, a nie formatem wag.
-Kwantyzacja pomaga tam **wyłącznie po stronie pamięci** — nie skraca liczenia. Wcześniejsze
+Kwantyzacja pomaga tam **wyłącznie po stronie pamięci** - nie skraca liczenia. Wcześniejsze
 oszacowanie ~250 tok/s (skalowanie 14,8 TFLOP/s z M4 Max po liczbie rdzeni) okazało się
 trafne z dokładnością **6%**, więc cel prefillu **≥ 175 tok/s = 67% sufitu** zostaje bez zmian,
 ale przestaje być hipotezą.
@@ -43,7 +43,7 @@ przy 2560), choć rósł liniowo z liczbą iteracji.
 
 Przyczyna: cała arytmetyka pętli była **identyczna dla każdego wątku**. Operandy były
 stałymi, więc obliczenie jest jednorodne w obrębie fali, a kompilator przenosi je na
-ścieżkę skalarną — wykonuje raz zamiast raz na lane. Naprawa to jedna linia:
+ścieżkę skalarną - wykonuje raz zamiast raz na lane. Naprawa to jedna linia:
 
 ```metal
 float4 b = float4(0.999999f + float(gid) * 1e-12f);   // operand zależny od wątku
@@ -64,7 +64,7 @@ w zestawie regresyjnym:
 **Kontrola pomiaru macierzowego.** Ta sama wątpliwość dotyczyła głównego pomiaru, więc
 został powtórzony z operandami **ładowanymi z pamięci i różnymi dla każdej fali**
 (`simdgroup_load` z bufora indeksowanego numerem grupy i fali). Wynik: 3,75 / 3,83 / 3,96
-TFLOPS dla 40 / 160 / 640 grup, czas rosnący liniowo z siatką i z liczbą iteracji — czyli
+TFLOPS dla 40 / 160 / 640 grup, czas rosnący liniowo z siatką i z liczbą iteracji - czyli
 **identycznie jak w wariancie ze stałymi**. Pomiar macierzowy pułapce nie podlegał: operacja
 na kaflu 8×8 jest z natury per-fala, nie jednorodna skalarnie.
 
@@ -75,7 +75,7 @@ na kaflu 8×8 jest z natury per-fala, nie jednorodna skalarnie.
 ### 3.1. Instrukcja macierzowa
 
 Jedna `simdgroup_multiply_accumulate` na kaflu 8×8×8 to 1024 operacje zmiennoprzecinkowe.
-Pętla nie dotyka pamięci — mierzy sufit arytmetyczny.
+Pętla nie dotyka pamięci - mierzy sufit arytmetyczny.
 
 | wariant | akumulatory | grup | mediana [ms] | IQR | TFLOPS |
 |---|--:|--:|--:|--:|--:|
@@ -116,7 +116,7 @@ Wpływ rozmiaru siatki (f16 → f16, 4 akumulatory): 40 grup → 3,45 TFLOPS,
 4. **Prefill na Apple jest ograniczony ALU, nie formatem wag.** Przy 1,28× przewagi
    instrukcji macierzowej i braku sprzętowego fp8 (emulowany, 0,94× fp16) oraz fp4 nie ma
    czego szukać w niższej precyzji obliczeń. Kwantyzacja daje na Apple wyłącznie
-   oszczędność pamięci — i to jest cała jej rola w tym silniku na tej platformie.
+   oszczędność pamięci - i to jest cała jej rola w tym silniku na tej platformie.
 
 ---
 
@@ -124,7 +124,7 @@ Wpływ rozmiaru siatki (f16 → f16, 4 akumulatory): 40 grup → 3,45 TFLOPS,
 
 - **Odstęp między sufitem instrukcji a realnym GEMM.** Tu zmierzono wyłącznie tempo
   wydawania instrukcji przy operandach rezydentnych. Realny kernel dokłada ruch przez
-  pamięć, staging w pamięci grupy roboczej i dekwantyzację. Ile z 3,94 TFLOPS zostaje —
+  pamięć, staging w pamięci grupy roboczej i dekwantyzację. Ile z 3,94 TFLOPS zostaje -
   rozstrzyga dopiero pierwszy kernel GEMM w fazie NA2 i to on ustali, czy cel
   ≥ 175 tok/s (67% sufitu) jest ostry, czy luźny.
 - **Kształt kafla.** Zmierzono kafel 8×8×8 w izolacji; dobór `M×N×K` na poziomie kernela

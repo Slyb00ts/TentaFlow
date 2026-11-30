@@ -1,7 +1,7 @@
 // =============================================================================
 // File: lib/md-lite.test.js
 // Description: The dashboard's markdown renderer. It is the one renderer every
-// screen uses — chat bubbles, addon mime outputs and the TentaQuant notebook —
+// screen uses - chat bubbles, addon mime outputs and the TentaQuant notebook -
 // so the block rules (headings, lists, paragraphs) are pinned here together
 // with the two features that were always there: code fences and <think> blocks.
 // =============================================================================

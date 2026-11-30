@@ -1,13 +1,13 @@
 // =============================================================================
 // File: tentavm.rs
-// Purpose: Binary CBOR protocol for TentaVM — the virtualization app. Phase 0
+// Purpose: Binary CBOR protocol for TentaVM - the virtualization app. Phase 0
 //          covers what the dashboard needs before a single machine exists:
 //          the environment summary (P01), the host list and one host (H01/H02),
 //          the environment probe that decides whether an engine can run at all
 //          (H04), the job list, one job and its cancellation (Z01), per-host
 //          grants (H06), the environment settings, and the two writes the P01
 //          inbox needs to stay usable: filing an access request and deferring
-//          an item. Every request carries `instance_id` — one node
+//          an item. Every request carries `instance_id` - one node
 //          runs several TentaVM environments side by side, and the row sets of
 //          machines, jobs, grants and settings are partitioned by it. Requests
 //          that touch a specific host also carry `host_id`; the dispatcher
@@ -28,7 +28,7 @@ use crate::features::FeatureState;
 
 /// One substitution for a `VmText`. `name` is the placeholder as it appears in
 /// the translation ("host", "count", "image"), `value` is already-formatted
-/// data — a host name, a number, a version — never a translated word.
+/// data - a host name, a number, a version - never a translated word.
 ///
 /// Two things the renderer has to get right, because `www/js/i18n.js` is
 /// stricter than this shape looks. `I18n.t(key, vars)` takes an OBJECT and
@@ -48,7 +48,7 @@ pub struct VmTextParam {
 /// A sentence the node composes but does NOT translate: `key` names the i18n
 /// entry under the app's `tentavm` namespace and `params` fills its
 /// placeholders. Every human-readable string this module produces travels this
-/// way, so the wire never freezes one language — the same rule that removed a
+/// way, so the wire never freezes one language - the same rule that removed a
 /// stored `title` from `vm_jobs`.
 ///
 /// An empty `key` means "no text"; a reader must render nothing, not the empty
@@ -95,7 +95,7 @@ pub struct VmEngine {
 /// 'snapshot_memory' | 'snapshot_revert' | 'save_restore' | 'console_vnc' |
 /// 'console_serial' | 'gpu_passthrough' | 'exec' | 'stats' | 'clone' |
 /// 'template'. When `supported` is false the UI keeps the action visible and
-/// disabled with `reason` as its explanation — never silently missing.
+/// disabled with `reason` as its explanation - never silently missing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VmCapability {
     pub id: String,
@@ -108,7 +108,7 @@ pub struct VmCapability {
 /// TentaVM) | 'connector_host' (a host reached through an external connector).
 /// `status` is 'ready' | 'needs_install' | 'maintenance' | 'unreachable' |
 /// 'unsupported' | 'unknown'. `your_role` is the caller's own grant on this
-/// host — '' | 'view' | 'deploy' | 'manage' (§7.1) — and drives the card's
+/// host - '' | 'view' | 'deploy' | 'manage' (§7.1) - and drives the card's
 /// "Twoje uprawnienia" bar as well as which actions the card offers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct VmHost {
@@ -119,7 +119,7 @@ pub struct VmHost {
     pub external_ref: Option<String>,
     pub display_name: String,
     pub status: String,
-    /// Why the host is in that status — the text G01 and the host card show,
+    /// Why the host is in that status - the text G01 and the host card show,
     /// as a key plus its data ("host.unreachable" + `last_seen`).
     pub status_reason: VmText,
     pub online: bool,
@@ -135,7 +135,7 @@ pub struct VmHost {
     /// `PeerVirtInfo` (load is telemetry and has no business in the ledger).
     ///
     /// So a reader must treat ZERO as "not measured here", never as "this host
-    /// has no memory" — and the same holds for the local host between an
+    /// has no memory" - and the same holds for the local host between an
     /// install and its first probe. `status` is what says which: a host that
     /// is not `ready` may legitimately have nothing measured yet. There is no
     /// `measured_at` field, which is also why a node reports capacity from an
@@ -146,7 +146,7 @@ pub struct VmHost {
     /// `VERSION_ID` on Arch/CachyOS, and inventing one would be worse.
     pub os_version: String,
     pub arch: String,
-    /// Logical CPUs, not physical cores — this is what an overcommit ratio is
+    /// Logical CPUs, not physical cores - this is what an overcommit ratio is
     /// computed against.
     pub cpu_cores: u32,
     pub cpu_used_pct: f64,
@@ -155,7 +155,7 @@ pub struct VmHost {
     /// still be given, and counting it as used draws every idle Linux host at
     /// nearly full.
     pub ram_used_bytes: u64,
-    /// The filesystem the machines' disks land on, not the root one — with one
+    /// The filesystem the machines' disks land on, not the root one - with one
     /// caveat the reader has to know: the node measures it through an
     /// enumeration that does not list every mount point (measured: 4 of 32 on
     /// one machine), so a pool on its own filesystem can be reported as the
@@ -176,7 +176,7 @@ pub struct VmHost {
 // Environment probe
 // =============================================================================
 
-/// What the probe found out about hardware virtualization on the host — the
+/// What the probe found out about hardware virtualization on the host - the
 /// facts the mesh heartbeat republishes as `PeerVirtInfo` so Mesh can tell
 /// whether TentaVM can run there without asking TentaVM. `cpu_flag` is 'vmx' |
 /// 'svm' | 'apple_vz' | 'hyperv' | '' (none found).
@@ -193,13 +193,13 @@ pub struct VmVirtSupport {
     /// re-running privileged reads per device later (§8.1).
     pub rebar: bool,
     pub sysfb: bool,
-    /// Shown when `hardware_virtualization` is false — the reason the host
+    /// Shown when `hardware_virtualization` is false - the reason the host
     /// cannot run machines at all, which P00 repeats as its empty state.
     pub detail: VmText,
 }
 
 /// The full probe result of one host (§8.1). `package_manager` is 'apt' |
-/// 'dnf' | 'pacman' | 'zypper' | 'winget' | 'brew' | '' (unknown — install is
+/// 'dnf' | 'pacman' | 'zypper' | 'winget' | 'brew' | '' (unknown - install is
 /// disabled). `libvirt_daemon_mode` is 'monolithic' | 'modular' | '' and picks
 /// which units the installer enables. `security_module` is 'selinux' |
 /// 'apparmor' | 'none'.
@@ -225,7 +225,7 @@ pub struct VmHostEnvironment {
     /// with subuid/subgid and linger enabled (§8.3).
     pub tentavm_account: bool,
     pub watchdog_device: bool,
-    /// The `FeatureSpec` table of §8.2 evaluated here — the same wire shape
+    /// The `FeatureSpec` table of §8.2 evaluated here - the same wire shape
     /// every app that installs system dependencies uses (`features::FeatureState`).
     /// TentaVM's ids are 'kvm_base' | 'guest_tools' | 'incus' |
     /// 'podman_rootless' | 'docker' | 'nvidia_container_toolkit' | 'k3s' |
@@ -233,7 +233,7 @@ pub struct VmHostEnvironment {
     pub features: Vec<FeatureState>,
     pub engines: Vec<VmEngine>,
     pub capabilities: Vec<VmCapability>,
-    /// Union of the `packages` of every feature that is not 'ok' — the "Do
+    /// Union of the `packages` of every feature that is not 'ok' - the "Do
     /// zainstalowania na <host> (6)" block of M02 and H04.
     pub missing_packages: Vec<String>,
     /// Installing what is missing restarts the TentaFlow service on this host,
@@ -270,14 +270,14 @@ pub struct VmJobLogLine {
     pub text: String,
 }
 
-/// One row of `vm_jobs` (§4.1) — every field but `label`, `guest_name` and
+/// One row of `vm_jobs` (§4.1) - every field but `label`, `guest_name` and
 /// `host_name` is a column of that table. `state` is 'queued' | 'running' |
 /// 'waiting_restart' (the saga's `restart_self` step is in flight and the UI
 /// resubscribes after the service comes back) | 'succeeded' | 'failed' |
 /// 'cancelled'. `cancel_semantics` is 'none' (the job cannot be stopped) |
 /// 'cooperative' (it stops at the next step boundary, finished steps stand) |
 /// 'compensating' (finished steps are rolled back), which is exactly what
-/// `JobCancelRequest` promises for this job — the UI reads the semantics off
+/// `JobCancelRequest` promises for this job - the UI reads the semantics off
 /// the row instead of guessing per `kind`.
 ///
 /// `vm_jobs` stores no title, and none is invented here: `label` is a key plus
@@ -293,7 +293,7 @@ pub struct VmJobLogLine {
 /// | `guest_delete` | `job.guest_delete` | `guest` | `vm_guests.name`, captured into `steps_json` at creation so an expired row does not blank the history |
 /// | `migration` | `job.migration` | `guest`, `from`, `to` | both host joins |
 /// | `snapshot` | `job.snapshot` | `guest`, `snapshot` | `vm_guests.name` + `steps_json` |
-/// | `image_fetch` | `job.image_fetch` | `image` | `steps_json` — step `fetch`, key `image`; `vm_jobs` has no image column |
+/// | `image_fetch` | `job.image_fetch` | `image` | `steps_json` - step `fetch`, key `image`; `vm_jobs` has no image column |
 ///
 /// Where a source says `steps_json`, the contract is the step's own parameter
 /// map: step id `fetch` carries `image`, step id `delete` carries `guest`,
@@ -311,7 +311,7 @@ pub struct VmJob {
     /// 'guest_delete' | 'migration' | 'snapshot' | 'image_fetch'. Phase 0
     /// produces only the first two; the rest arrive with their drivers.
     pub kind: String,
-    /// The row's own title, never empty — see the table above.
+    /// The row's own title, never empty - see the table above.
     pub label: VmText,
     pub guest_id: Option<String>,
     /// `vm_guests.name` of `guest_id`, joined by the answering node; empty
@@ -330,7 +330,7 @@ pub struct VmJob {
     pub cancel_semantics: String,
     pub resume_after_restart: bool,
     /// What the engine or the package manager actually said, verbatim and
-    /// untranslated — a diagnostic to copy into a bug report, not a sentence
+    /// untranslated - a diagnostic to copy into a bug report, not a sentence
     /// for the user, so it is a `String` and not a `VmText`.
     pub error: String,
     pub created_by: String,
@@ -358,7 +358,7 @@ pub struct VmHostGrant {
     pub granted_at: String,
 }
 
-/// One cell the H06 matrix writes back. An empty `role` removes the grant —
+/// One cell the H06 matrix writes back. An empty `role` removes the grant -
 /// the matrix always sends the full desired state of the host, never a diff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VmHostGrantInput {
@@ -389,15 +389,15 @@ pub struct VmGrantCandidate {
 /// `state` is 'pending' | 'approved' | 'rejected' | 'expired' and is COMPUTED,
 /// never stored: the store keeps an immutable request row and an append-only
 /// set of decision rows, and the state is a function of that set plus the
-/// clock. That is what makes two administrators deciding at once converge —
+/// clock. That is what makes two administrators deciding at once converge -
 /// a rejection anywhere wins, so every node folds the same answer whatever
-/// order the operations arrive in — and it is why a peer can never send this
+/// order the operations arrive in - and it is why a peer can never send this
 /// field: there is no column behind it.
 ///
 /// `expires_at` is on the wire deliberately. Without it a browser can show
 /// neither "wygasa za" nor the difference between an expired request and a
 /// refused one, and it would offer a decision button on a row the server
-/// refuses — the decision handler declines a request whose term has passed.
+/// refuses - the decision handler declines a request whose term has passed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct VmAccessRequest {
     pub request_id: String,
@@ -407,7 +407,7 @@ pub struct VmAccessRequest {
     pub reason: String,
     /// The requester's `user_id`, not their login: a login is renameable and a
     /// key computed from one stops being stable. No foreign key, like every
-    /// other subject column of this registry — the row replicates to nodes that
+    /// other subject column of this registry - the row replicates to nodes that
     /// may not hold the account.
     pub requested_by: String,
     /// Display name joined by the answering node, so an inbox need not join the
@@ -416,7 +416,7 @@ pub struct VmAccessRequest {
     pub requested_at: String,
     pub expires_at: String,
     pub state: String,
-    /// Who decided, and how — empty while `state` is 'pending' or 'expired'.
+    /// Who decided, and how - empty while `state` is 'pending' or 'expired'.
     /// A decision that LOST (an approval outranked by a rejection) stays in the
     /// store as its own row and is what the audit reads; these three fields
     /// carry the decision that won.
@@ -429,7 +429,7 @@ pub struct VmAccessRequest {
 // Settings
 // =============================================================================
 
-/// `vm_instance_settings` (§4.1) as one document — the environment settings
+/// `vm_instance_settings` (§4.1) as one document - the environment settings
 /// screen reads and writes the whole set, so a partial update cannot lose a
 /// key it never rendered. `visibility` is 'all' (hosts without a grant stay
 /// visible) | 'granted' (they are hidden). `default_size_preset` is 's' | 'm'
@@ -467,7 +467,7 @@ pub struct VmInstanceSettings {
 /// and `inbox.<kind>.cta`, filling all three from the same `params`.
 ///
 /// There is no inbox TABLE and the item carries no ready sentence: every kind
-/// but `access_request` is derived on demand — `admin_consent` from
+/// but `access_request` is derived on demand - `admin_consent` from
 /// `vm_host_settings`, `host_restart` / `service_restart` from the pending
 /// saga step, `credential_expired` from `vm_connectors.last_probe_at`,
 /// `host_unreachable` from `vm_hosts.status`, `job_failed` from `vm_jobs`.
@@ -481,12 +481,12 @@ pub struct VmInboxItem {
     /// (`InboxSnoozeRequest`) is keyed by it and nothing else: no inbox table
     /// exists, so every item is derived on demand and a producer that made
     /// `item_id` from a timestamp or a row counter would hand the snooze a key
-    /// that never comes back. The shape to use is `<kind>:<host_id|job_id>` —
+    /// that never comes back. The shape to use is `<kind>:<host_id|job_id>` -
     /// the identity of the thing the item is ABOUT.
     pub item_id: String,
     pub kind: String,
     /// Substitutions for the three strings named by `kind`: 'host', 'guest',
-    /// 'user', 'count', 'job' — whichever that kind's translations use.
+    /// 'user', 'count', 'job' - whichever that kind's translations use.
     pub params: Vec<VmTextParam>,
     pub host_id: Option<String>,
     pub host_name: String,
@@ -494,7 +494,7 @@ pub struct VmInboxItem {
     pub requested_by: String,
     pub requested_at: String,
     /// A dashboard route fragment the tile navigates to, never a URL and never
-    /// a label — the CTA's text comes from `kind`.
+    /// a label - the CTA's text comes from `kind`.
     pub cta_route: String,
     /// A high-risk item opened on a node that is not operator-flagged: the
     /// mobile inbox shows it read-only with `read_only_reason` instead of a
@@ -505,7 +505,7 @@ pub struct VmInboxItem {
 
 /// The P01 tiles plus everything the first-run variant (P00) needs to decide
 /// which empty state to draw. `local_host_status` and the two `local_*` fields
-/// below it are the probe verdict of the node the browser is talking to —
+/// below it are the probe verdict of the node the browser is talking to -
 /// "gotowy" / "brakuje: qemu, libvirt, swtpm" / "niewspierany: brak VT-x".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct VmSummary {
@@ -520,13 +520,13 @@ pub struct VmSummary {
     pub inbox: Vec<VmInboxItem>,
     /// The caller holds `vm.create`; without it P00 offers "Poproś
     /// administratora". What that button WRITES is designed in step 6 together
-    /// with `vm_host_grants` — a request that an admin on another node decides
+    /// with `vm_host_grants` - a request that an admin on another node decides
     /// needs the ownership and convergence rules of the registry, which do not
-    /// exist yet — so phase 0 carries the flag and not the write.
+    /// exist yet - so phase 0 carries the flag and not the write.
     pub can_create_guest: bool,
     pub local_host_id: Option<String>,
     pub local_host_status: String,
-    /// `FeatureState.id`s of the environment features this node still needs —
+    /// `FeatureState.id`s of the environment features this node still needs -
     /// the ids listed at `VmHostEnvironment.features`, not package names: what
     /// a feature is called in a package manager is one distribution's answer
     /// and this field is read by a browser that has an i18n entry per id.
@@ -557,7 +557,7 @@ pub struct VmSummary {
 // =============================================================================
 
 /// Every TentaVM request/response. Ciborium tags variants by NAME, but the
-/// order is still the contract — append-only, never insert or reorder — and no
+/// order is still the contract - append-only, never insert or reorder - and no
 /// variant or field may be renamed without updating the frontend and the pin
 /// tests below (`tentavm_wire_enums_are_pinned`,
 /// `tentavm_wire_struct_fields_are_pinned`, `tentavm_wire_golden`).
@@ -622,7 +622,7 @@ pub enum TentaVmPayload {
     JobsListResponse {
         jobs: Vec<VmJob>,
     },
-    /// Forwarded to the job's owner node — `vm_job_logs` never leaves it.
+    /// Forwarded to the job's owner node - `vm_job_logs` never leaves it.
     JobGetRequest {
         instance_id: String,
         job_id: String,
@@ -645,7 +645,7 @@ pub enum TentaVmPayload {
         /// `vm.admin`); without it H06 renders read-only.
         can_edit: bool,
     },
-    /// The complete desired grant set of one host — rows absent from `grants`
+    /// The complete desired grant set of one host - rows absent from `grants`
     /// are removed. Answers with `HostGrantsListResponse`, so the matrix
     /// redraws from what was actually stored.
     HostGrantsSetRequest {
@@ -679,7 +679,7 @@ pub enum TentaVmPayload {
         job_id: String,
     },
     /// "Później" on one inbox item: hide it from this user's inbox for
-    /// `snooze_secs`. The window is the caller's decision (P01 sends 24 h) —
+    /// `snooze_secs`. The window is the caller's decision (P01 sends 24 h) -
     /// there is no stored default to fall back to, so the field is required
     /// rather than treating zero as a mode. Answers with `SummaryResponse`,
     /// which is the honest confirmation here: this write changes the CALLER's
@@ -691,7 +691,7 @@ pub enum TentaVmPayload {
     },
 
     // ----- access requests (P00), appended at END -----
-    /// "Poproś administratora" — files one request. `scope` and the pair
+    /// "Poproś administratora" - files one request. `scope` and the pair
     /// (`host_id`, `role`) follow `VmAccessRequest`; the node supplies
     /// `requested_at` and `expires_at` from its own clock and policy, because a
     /// requester choosing their own term would choose forever.
@@ -714,7 +714,7 @@ pub enum TentaVmPayload {
     /// `content_digest` binds the decision to the row that was SHOWN (§15:
     /// "wiążą zgodę z hashem planu pokazanego użytkownikowi"). The stored row
     /// is immutable, so the requester cannot swap the text under the reader;
-    /// what this catches is the other case — an administrator deciding from a
+    /// what this catches is the other case - an administrator deciding from a
     /// list their node had not yet caught up on, where the row they read and
     /// the row they are deciding about differ by replication rather than by
     /// anybody's edit.
@@ -742,14 +742,14 @@ mod tests {
 
     /// This very file, read at compile time. The byte goldens pin a few
     /// SHAPES; the declaration goldens pin the top-level `pub struct` and
-    /// `pub enum` declarations of THIS file — names, order, field types and
-    /// the serde attributes that rewrite either — and nothing beyond it.
+    /// `pub enum` declarations of THIS file - names, order, field types and
+    /// the serde attributes that rewrite either - and nothing beyond it.
     /// `crate::wire_pin` documents what that does and does not reach, and
     /// which of its assumptions `assert_parseable` proves rather than asserts.
     const SOURCE: &str = include_str!("tentavm.rs");
 
     /// The parser's five assumptions, checked against this module rather than
-    /// stated about it — see `wire_pin::assert_parseable` for the list. The
+    /// stated about it - see `wire_pin::assert_parseable` for the list. The
     /// fifth is the recount of enum variants: a shape the collector drops
     /// fails here instead of quietly shrinking a digest.
     #[test]
@@ -760,7 +760,7 @@ mod tests {
     /// Every `pub enum` of the module. `TentaVmPayload` is the only one today;
     /// reading the whole SET rather than that one name is deliberate, so the
     /// next domain enum is covered the day it is declared and not the day
-    /// someone remembers — a domain enum is a wire contract exactly like the
+    /// someone remembers - a domain enum is a wire contract exactly like the
     /// payload one, since ciborium tags its variants by name and encodes their
     /// fields as a map.
     #[test]
@@ -785,7 +785,7 @@ mod tests {
             assert_eq!(
                 item.members.len(),
                 *count,
-                "'{name}' variant COUNT changed. Appending is fine — update the count and the digest here in the same commit. Live entries:\n{}",
+                "'{name}' variant COUNT changed. Appending is fine - update the count and the digest here in the same commit. Live entries:\n{}",
                 entries.join("\n")
             );
             assert_eq!(
@@ -797,12 +797,12 @@ mod tests {
         }
     }
 
-    /// The payload STRUCTS, pinned the same way — the half the byte goldens
+    /// The payload STRUCTS, pinned the same way - the half the byte goldens
     /// never touch. `VmHost` alone carries 28 fields the dashboard reads by
     /// name. Each field enters the digest as `name: Type` together with its
     /// serde attributes, and the STRUCT's own attributes lead the list, so
-    /// `#[serde(rename_all = "camelCase")]` — which renames every key at once
-    /// from above the declaration — fails here just like a single renamed
+    /// `#[serde(rename_all = "camelCase")]` - which renames every key at once
+    /// from above the declaration - fails here just like a single renamed
     /// field.
     #[test]
     fn tentavm_wire_struct_fields_are_pinned() {
@@ -818,7 +818,7 @@ mod tests {
             name_digest(&names),
             0x3460_42ed_ad16_2d06,
             "wire struct NAMES or their DECLARATION ORDER changed. Reordering two struct \
-             blocks does not move the wire — only field and variant order does — so \
+             blocks does not move the wire - only field and variant order does - so \
              that case is a safe digest update, not a break. Live structs:\n{}",
             names.join("\n")
         );
@@ -853,7 +853,7 @@ mod tests {
             assert_eq!(
                 item.members.len(),
                 *count,
-                "'{name}' field COUNT changed. Adding a field with #[serde(default)] is the supported move — update the count and digest here. Live entries:\n{}",
+                "'{name}' field COUNT changed. Adding a field with #[serde(default)] is the supported move - update the count and digest here. Live entries:\n{}",
                 entries.join("\n")
             );
             assert_eq!(
@@ -908,7 +908,7 @@ mod tests {
     }
 
     /// The three request fields the dashboard is allowed to omit must decode
-    /// from the encoder's minimal JSON — that is what `#[serde(default)]`
+    /// from the encoder's minimal JSON - that is what `#[serde(default)]`
     /// buys, and the wasm codec builds every request from exactly such an
     /// object.
     #[test]
@@ -939,7 +939,7 @@ mod tests {
         );
 
         // Every other request has only required fields, so an empty object
-        // must NOT decode — a dashboard that forgets `instance_id` has to fail
+        // must NOT decode - a dashboard that forgets `instance_id` has to fail
         // at the codec, not silently address the wrong environment. The same
         // holds for a snooze without a window: there is no stored default for
         // it to mean.
@@ -1183,7 +1183,7 @@ mod tests {
         assert_eq!(back, body);
     }
 
-    /// Jobs, grants and settings — the three write-capable families of phase 0.
+    /// Jobs, grants and settings - the three write-capable families of phase 0.
     /// The grant and settings writes answer with the READ response, so both
     /// directions are pinned here.
     #[test]

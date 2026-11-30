@@ -9,7 +9,7 @@
 id = "go2"
 name = "Unitree Go2"
 version = "0.1.0"
-description = "Sterowanie robotem czworonożnym Unitree Go2 (Air) — ruch, pozy, akcje, telemetria, kamera, lidar przez WebRTC LAN."
+description = "Sterowanie robotem czworonożnym Unitree Go2 (Air) - ruch, pozy, akcje, telemetria, kamera, lidar przez WebRTC LAN."
 category = "robotics"
 keywords = ["robot", "quadruped", "unitree", "go2", "webrtc"]
 author = "TentaFlow"
@@ -33,7 +33,7 @@ tick_interval_ms = 100
 # Default per-tick fuel (5M) is too low for the LiDAR voxel decode: a real Go2
 # frame is ~32k occupied points, and decoding the bitfield into the packed
 # canonical buffer on the tick exceeds 5M WASM instructions → "out of fuel" trap
-# (kills the tick — telemetry survives via crash-isolation, but lidar never
+# (kills the tick - telemetry survives via crash-isolation, but lidar never
 # publishes). 50M is generous headroom and still a hard anti-runaway bound
 # (a tick is a few ms even at this budget).
 tick_fuel_budget = 50000000
@@ -66,7 +66,7 @@ icon = "robot"
 transports = ["webrtc-lan"]  # how the controller reaches the robot
 
 # Connection parameters the Robots app collects when registering a robot of this
-# type (renders a generic typed form — each robot declares its own fields).
+# type (renders a generic typed form - each robot declares its own fields).
 [[robot.connection_param]]
 key = "ip"
 label = "Adres IP robota"
@@ -113,13 +113,13 @@ aes_key = { type = "string", label = "Klucz AES-128 robota (dla firmware >= 1.1.
 privacy_face_blur = { type = "bool", label = "Anonimizacja: zamazuj głowy wszystkich osób na obrazie kamery", default = "true" }
 privacy_person_detect = { type = "bool", label = "Detekcja osób na żywo (ramki na podglądzie kamery)", default = "false" }
 
-# What the robot can do — lets the Robots app / Flow Builder expose controls,
+# What the robot can do - lets the Robots app / Flow Builder expose controls,
 # status tiles and sensor previews uniformly across robot types.
 [robot.capabilities]
 locomotion = true                 # Move(vx, vy, vyaw) + SpeedLevel
 poses = true                      # StandUp/StandDown/RecoveryStand/BalanceStand/Sit/Euler/BodyHeight/FootRaiseHeight/Pose
 # Full implemented action surface. Acrobatics (dance1/dance2/scrape/front_flip/
-# front_jump/front_pounce) are high-risk and may be firmware/Air-locked — the
+# front_jump/front_pounce) are high-risk and may be firmware/Air-locked - the
 # rich `actions_meta` from go2.status tags each with a risk tier so the UI gates them.
 actions = [
     "hello", "stretch", "sit", "stand_up", "stand_down", "recovery_stand",
@@ -167,7 +167,7 @@ risk = "medium"
 [[permission]]
 id = "lidar.publish"
 display_name = "Publikacja chmury punktów LiDAR i pozycji robota"
-description = "Publikacja kanonicznej, niezależnej od producenta ramki chmury punktów (spakowane f32) oraz pozycji robota z odometrii do hosta — podgląd 3D i umieszczanie chmury głębi z kamery."
+description = "Publikacja kanonicznej, niezależnej od producenta ramki chmury punktów (spakowane f32) oraz pozycji robota z odometrii do hosta - podgląd 3D i umieszczanie chmury głębi z kamery."
 risk = "low"
 
 [[permission]]

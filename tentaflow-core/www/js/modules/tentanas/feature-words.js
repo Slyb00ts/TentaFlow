@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/feature-words.js — the Environment rows and the Elastic capabilities in the reader's language =====
+// ===== File: modules/tentanas/feature-words.js - the Environment rows and the Elastic capabilities in the reader's language =====
 //
 // The node sends each feature row's detail twice: its own English sentence
 // (`detail`, a tooltip at most) and the same thing as codes with parameters

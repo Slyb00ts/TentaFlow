@@ -300,7 +300,7 @@ fn execute_read_search_results_request(
             Ok(page) if is_navigation_page(&page.text) => {
                 // Read fine, carries nothing to read. A landing page returns its
                 // own menu, and taking the first N results meant a research
-                // finding held "Store Shop Mac iPad iPhone" — non-empty and
+                // finding held "Store Shop Mac iPad iPhone" - non-empty and
                 // worthless, which reads as success. Skipping lets the next
                 // candidate, usually the article the query was really about,
                 // take its place.
@@ -329,7 +329,7 @@ fn execute_read_search_results_request(
 
 /// Whether extracted text is a navigation menu rather than content.
 ///
-/// Menus are many very short lines — one or two words per link — while prose
+/// Menus are many very short lines - one or two words per link - while prose
 /// runs long and carries sentence punctuation. Averaging words per line
 /// separates the two cleanly and needs no tuning per site, unlike the extractor
 /// quality scores, which are on different scales for the static and browser
@@ -337,7 +337,7 @@ fn execute_read_search_results_request(
 fn is_navigation_page(text: &str) -> bool {
     // Judge the OPENING of the page, not its whole body. A caller quotes the
     // first characters, so that is the part that decides whether the page is
-    // worth quoting — and averaging over everything hid the problem: apple.com
+    // worth quoting - and averaging over everything hid the problem: apple.com
     // opens with 131 lines of menu, then enough later text to pull the whole
     // page's average above any sane threshold, so the check passed a page whose
     // usable part was pure navigation.

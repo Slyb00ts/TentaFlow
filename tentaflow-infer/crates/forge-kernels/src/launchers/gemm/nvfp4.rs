@@ -1,4 +1,4 @@
-// ===== File: gemm/nvfp4.rs — GEMM/GEMV na NVFP4 (compressed-tensors i GGUF) =====
+// ===== File: gemm/nvfp4.rs - GEMM/GEMV na NVFP4 (compressed-tensors i GGUF) =====
 use super::*;
 
 /// GEMV NVFP4 z jedną falą na wiersz; `GEMV_WAVE_ROWS` w `src/nvfp4.mojo`.
@@ -445,7 +445,7 @@ impl Kernels {
             ));
         }
         // Wariant „fala na wiersz" zmierzył 493 GB/s wobec 133 GB/s wariantu
-        // blokowego na kształcie 17408x5120 — wiersz ma kilka kilobajtów, więc
+        // blokowego na kształcie 17408x5120 - wiersz ma kilka kilobajtów, więc
         // workgroup 256 wątków na wiersz płacił za redukcję przez cały blok
         // więcej, niż kosztowało samo liczenie.
         if self.artifacts.has(GEMV_NVFP4_WAVE) {
@@ -479,7 +479,7 @@ impl Kernels {
         self.device.launch(k, &cfg, &args, stream)
     }
 
-    /// `gemv_nvfp4_gguf_f16` na wierszach wskazanych przesunięciami bajtowymi —
+    /// `gemv_nvfp4_gguf_f16` na wierszach wskazanych przesunięciami bajtowymi -
     /// ścieżka MoE liczy projekcje token po tokenie wewnątrz większych buforów.
     #[allow(clippy::too_many_arguments)]
     pub fn gemv_nvfp4_gguf_f16_at(
@@ -601,7 +601,7 @@ impl Kernels {
         let caps = self.device.caps();
         let nvidia = forge_types::nvidia_warp32(caps.vendor, caps.warp_size);
         // Wariant przenośny liczy FALĘ NA WIERSZ, tak jak `gemv_q8_0_out_f32_v2`.
-        // Poprzedni dawał JEDEN workgroup na wiersz słownika — dla głowy MTP to
+        // Poprzedni dawał JEDEN workgroup na wiersz słownika - dla głowy MTP to
         // 248320 grup roboczych i 111 GB/s, wobec 597 GB/s wariantu Q8_0.
         let name = if nvidia {
             "gemm_nvfp4_gguf_out_f32_b1_nvidia"
@@ -771,7 +771,7 @@ impl Kernels {
             Nvfp4GgufLayout::TileN128K64 => "gemv_nvfp4_tile128_coop_q8_1_f16",
         };
         // Zlozenie do czterech projekcji w JEDNO uruchomienie: poza narzutem
-        // uruchomienia liczy sie siatka — waska projekcja mierzy 425 GB/s wobec
+        // uruchomienia liczy sie siatka - waska projekcja mierzy 425 GB/s wobec
         // 960 GB/s szerokiej, bo nie ma czym wypelnic karty. Razem daja siatke
         // o sumie wierszy.
         if !tile_layout
@@ -843,12 +843,12 @@ impl Kernels {
         Ok(())
     }
 
-    /// `gemv_nvfp4_gguf_q8_1_f16` z wynikiem w f32 — dla sum CZĄSTKOWYCH.
+    /// `gemv_nvfp4_gguf_q8_1_f16` z wynikiem w f32 - dla sum CZĄSTKOWYCH.
     ///
     /// Podział kolumnowy między karty daje na każdej karcie fragment iloczynu,
     /// który dopiero po zsumowaniu jest wierszem wyniku. Wariant f16 gubiłby na
     /// tym bity przy każdej karcie, a wariant `..._out_f32_wave` liczy aktywację
-    /// w f16 zamiast przez dp4a — czyli wolniej niż ścieżka jednokartowa, którą
+    /// w f16 zamiast przez dp4a - czyli wolniej niż ścieżka jednokartowa, którą
     /// podział ma przyspieszać, a nie zastępować.
     pub fn gemv_nvfp4_gguf_q8_1_out_f32(
         &self,
@@ -1053,7 +1053,7 @@ impl Kernels {
     /// Istnieje po to, żeby macierz WIERSZOWO równoległa podziału na rangi mogła
     /// liczyć prefill przy pełnym `T`. Rodzina `gemm_nvfp4_gguf_out_f32_b*`
     /// przyjmuje wyłącznie `B = 2/4/8/16`, a `T = 16` leży POD progiem, przy
-    /// którym wchodzi kafel macierzowy — zmierzone 37,25 s wobec 3,84 s przy
+    /// którym wchodzi kafel macierzowy - zmierzone 37,25 s wobec 3,84 s przy
     /// T = 32 na prompcie 820 tokenów.
     ///
     /// The tile family exists on both matrix units: `mma` on NVIDIA, WMMA on
@@ -1085,7 +1085,7 @@ impl Kernels {
             if self.device.caps().vendor == forge_types::Vendor::Nvidia {
                 // The tiled BN128 variant reads the activations `rows / 128`
                 // times instead of `rows / 64`, but needs a full tile of tokens
-                // to pay for its wider block — the same threshold the f16 family
+                // to pay for its wider block - the same threshold the f16 family
                 // applies in `nvfp4_gguf_dispatch`.
                 if n_tokens >= 256
                     && n_tokens.is_multiple_of(128)
@@ -1409,7 +1409,7 @@ impl Kernels {
         }
         // Karty bez jednostki macierzowej: kafel int8 na `v_dot4_i32_i8`.
         // Wartości e2m1 są wielokrotnościami 0,5, więc podwojone są całkowite i
-        // iloczyn wychodzi dokładnie — patrz `nvfp4_codes8`.
+        // iloczyn wychodzi dokładnie - patrz `nvfp4_codes8`.
         if let Some(tile) = self.gemm_nvfp4_dot4_tile(rows, cols, n_tokens) {
             let (xq, xd, _) = self.prequant_q8_1(x, cols, n_tokens, stream)?;
             let k = self.artifacts.get(tile.name)?;
@@ -1469,7 +1469,7 @@ impl Kernels {
     }
 
     /// Kafel `gemm_nvfp4_dot4`, albo `None` na NVIDII i dla kształtów, które
-    /// obsługują wyspecjalizowane gemv batchowe (do 16 tokenów) — tam kafel
+    /// obsługują wyspecjalizowane gemv batchowe (do 16 tokenów) - tam kafel
     /// prefillowy liczyłby w większości odrzucane wiersze.
     fn gemm_nvfp4_dot4_tile(&self, rows: usize, cols: usize, n_tokens: usize) -> Option<DotTile> {
         if self.device.caps().vendor == forge_types::Vendor::Nvidia {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/scheduler.rs — per-invocation DAG orchestrator
+// File: flow_runtime/scheduler.rs - per-invocation DAG orchestrator
 // =============================================================================
 //
 // One `FlowScheduler` exists per process (initialised by core boot via
@@ -14,7 +14,7 @@
 //       the documented backpressure policy (PM decision Q3).
 //   5.  Per-operator tokio task spawned in topological order. Each operator
 //       reads from every inbound edge and forwards to outbound edges using
-//       the chunk-B passthrough semantics — chunk C swaps these for the
+//       the chunk-B passthrough semantics - chunk C swaps these for the
 //       real Source/Predict/Threshold/Branch/Aggregate/Sink bodies.
 //   6.  Sinks append every record they receive to a shared `Vec<toml::Value>`
 //       (`sink_outputs`). When all operator tasks finish the vec is encoded
@@ -62,7 +62,7 @@ pub const DEFAULT_CONCURRENCY_CAP: usize = 10;
 pub const EDGE_BUFFER_CAPACITY: usize = 100;
 
 /// Upper bound for the sync wait window. PM decision Q2. Values above this
-/// are clamped silently — `flow_invoke_v1` already validates the input
+/// are clamped silently - `flow_invoke_v1` already validates the input
 /// shape and a host call that holds the wasmtime thread for >30 s blocks
 /// every other addon's host calls on the same worker.
 pub const MAX_SYNC_WAIT_MS: u32 = 30_000;
@@ -137,7 +137,7 @@ pub struct FlowScheduler {
     event_bus: PlMutex<Option<Arc<EventBus>>>,
     /// Late-bound `ModelRuntimeExecutor` (A1 §0.4). Predict-by-alias routes
     /// through it for availability-aware failover (embedded/local/remote)
-    /// — the same path `/v1` uses. `None` until `set_executor`; Predict then
+    /// - the same path `/v1` uses. `None` until `set_executor`; Predict then
     /// keeps the legacy dispatch-by-name behavior.
     executor: PlMutex<Option<Arc<crate::services::runtime::executor::ModelRuntimeExecutor>>>,
 }
@@ -148,7 +148,7 @@ static GLOBAL: OnceLock<Arc<FlowScheduler>> = OnceLock::new();
 /// removes the in-flight entry on drop so a panic anywhere between
 /// reservation and the normal finalize path cannot leak a slot. Move the
 /// guard into the spawned background task whenever the invocation outlives
-/// the caller frame (e.g. `wait_ms` timeout) — dropping it early would free
+/// the caller frame (e.g. `wait_ms` timeout) - dropping it early would free
 /// the slot before the DAG actually finishes.
 struct CapGuard {
     scheduler: Arc<FlowScheduler>,
@@ -198,7 +198,7 @@ impl FlowScheduler {
         self.concurrency_overrides.lock().remove(addon_id);
     }
 
-    /// Looks up the effective cap for an addon — manifest override when
+    /// Looks up the effective cap for an addon - manifest override when
     /// present, `DEFAULT_CONCURRENCY_CAP` otherwise.
     pub fn effective_concurrency_cap(&self, addon_id: &str) -> usize {
         self.concurrency_overrides
@@ -209,7 +209,7 @@ impl FlowScheduler {
     }
 
     /// Late-bind the service manager handle. Called once from core boot
-    /// after `Router::new`. Subsequent calls overwrite — production wiring
+    /// after `Router::new`. Subsequent calls overwrite - production wiring
     /// triggers this exactly once; rebinding is harmless because the handle
     /// is read on every operator dispatch.
     pub fn set_service_manager(&self, sm: Arc<ServiceManager>) {
@@ -232,7 +232,7 @@ impl FlowScheduler {
     }
 
     /// Snapshot of the service manager handle. `None` until `set_service_manager`
-    /// is called — operators raising side effects against it must surface a
+    /// is called - operators raising side effects against it must surface a
     /// clean `Internal` error in that case.
     pub fn service_manager(&self) -> Option<Arc<ServiceManager>> {
         self.service_manager.lock().clone()
@@ -258,7 +258,7 @@ impl FlowScheduler {
         let _ = GLOBAL.set(Arc::new(Self::new(db)));
     }
 
-    /// Returns the global instance. Panics only if `init` was never called —
+    /// Returns the global instance. Panics only if `init` was never called -
     /// boot code wires this up before any host function can fire.
     pub fn global() -> Arc<FlowScheduler> {
         GLOBAL
@@ -347,9 +347,9 @@ impl FlowScheduler {
         .map_err(|e| InvokeError::Internal(format!("join error: {e}")))?;
 
         if let Err(e) = insert_res {
-            // Roll back the reservation — we never started the DAG. The guard
+            // Roll back the reservation - we never started the DAG. The guard
             // is dropped here implicitly when this function returns, freeing
-            // the slot and clearing the in-flight entry (which is empty —
+            // the slot and clearing the in-flight entry (which is empty -
             // nothing was inserted yet).
             drop(guard);
             return Err(InvokeError::Db(e.to_string()));
@@ -360,7 +360,7 @@ impl FlowScheduler {
             Ok(e) => e,
             Err(e) => {
                 // Guard drops here → slot released, in_flight entry never
-                // existed. DB row stays 'running' — boot recovery will sweep.
+                // existed. DB row stays 'running' - boot recovery will sweep.
                 drop(guard);
                 return Err(e);
             }
@@ -417,13 +417,13 @@ impl FlowScheduler {
         match wait {
             Ok(Ok(status)) => Ok(status),
             Ok(Err(join_err)) => {
-                // Task panicked — finalize must have already marked failed,
+                // Task panicked - finalize must have already marked failed,
                 // but we still surface a synthetic error so the caller sees
                 // something meaningful instead of a stale 'running'.
                 Err(InvokeError::Internal(format!("task panic: {join_err}")))
             }
             Err(_elapsed) => {
-                // Timeout — task is still alive (the guard moved into the
+                // Timeout - task is still alive (the guard moved into the
                 // spawned future keeps the slot reserved until the DAG
                 // finishes). Return current DB state.
                 self.status(&invocation_id, addon_id).await
@@ -493,7 +493,7 @@ impl FlowScheduler {
                 Ok(())
             }
             None => {
-                // Verify the invocation exists for this addon — terminal
+                // Verify the invocation exists for this addon - terminal
                 // invocations are not in the in-flight map but still exist
                 // in DB, so cancelling them is a quiet success.
                 let _ = self.status(invocation_id, addon_id).await?;
@@ -956,7 +956,7 @@ impl FlowScheduler {
 }
 
 // -----------------------------------------------------------------------------
-// Operator runtime — dispatches to flow_runtime::operators::*.
+// Operator runtime - dispatches to flow_runtime::operators::*.
 // -----------------------------------------------------------------------------
 
 pub(crate) enum OperatorOutcome {

@@ -1,12 +1,12 @@
 // =============================================================================
 // File: sdk-runtime/form-wrappers-renderer.js
 // Description: Renderers for the container-typed Form components:
-//   - FormField   (0x031A) — label+hint+error+required+child+layout
-//   - FormGroup   (0x031B) — collapsible group with optional title/description
-//   - FormSection (0x031C) — section with heavier heading + divider_top
-//   - Form        (0x031D) — submit scope + validators + prevent_default_submit
+//   - FormField   (0x031A) - label+hint+error+required+child+layout
+//   - FormGroup   (0x031B) - collapsible group with optional title/description
+//   - FormSection (0x031C) - section with heavier heading + divider_top
+//   - Form        (0x031D) - submit scope + validators + prevent_default_submit
 //
-// All of them render child Component(s) recursively through ctx.renderChild —
+// All of them render child Component(s) recursively through ctx.renderChild -
 // the engine owns cleanup propagation. Form intercepts the native form submit
 // and emits `submit_form` / `reset_form` events carrying scope_id.
 //
@@ -126,7 +126,7 @@ function parseFormValidator(raw, ctx) {
 }
 
 /// Component shape validation (recursive child). The engine validates fully on
-/// render — here we only check the minimum: an object with a numeric tag.
+/// render - here we only check the minimum: an object with a numeric tag.
 function assertComponentShape(c, ctx) {
   if (!c || typeof c !== 'object' || Array.isArray(c)) {
     throw new TypeError(`${ctx}: Component must be object`);
@@ -202,7 +202,7 @@ function renderFormField(component, ctx) {
     const apply = () => {
       const v = resolveBindRef(errorBind, ctx.store);
       const text = typeof v === 'string' && v.length > 0 ? v : null;
-      // aria-describedby update — drop errId on clear, add it on set.
+      // aria-describedby update - drop errId on clear, add it on set.
       // Set-based to avoid duplicates across repeated transitions.
       const current = childEl.getAttribute('aria-describedby');
       const ids = current ? current.split(/\s+/).filter(Boolean) : [];
@@ -258,7 +258,7 @@ function renderFormGroup(component, ctx) {
   childrenRaw.forEach((c, i) => assertComponentShape(c, `FormGroup.children[${i}]`));
   const spacing = requireEnum(ctx.readField(component.fields, 5), SPACING_TOKENS, 'FormGroup.spacing');
 
-  // collapsible=false with an expanded BindRef is contradictory — expanded
+  // collapsible=false with an expanded BindRef is contradictory - expanded
   // only makes sense when collapsible=true.
   if (!collapsible && expandedBind != null) {
     throw new TypeError('FormGroup.expanded only valid when collapsible=true');
@@ -471,10 +471,10 @@ function renderForm(component, ctx) {
   wrapper.classList.add(`tf-form--layout-${layout}`);
   wrapper.setAttribute('data-scope-id', scopeId);
   // Native submit is blocked when prevent_default_submit=true; submission goes
-  // through the handler dispatch — Form never performs a native POST.
+  // through the handler dispatch - Form never performs a native POST.
   wrapper.setAttribute('novalidate', '');
 
-  // Render children FIRST — the disabledBind apply() must see the already
+  // Render children FIRST - the disabledBind apply() must see the already
   // attached controls to set disabled on them.
   for (let i = 0; i < childrenRaw.length; i++) {
     wrapper.appendChild(ctx.renderChild(childrenRaw[i]));
@@ -482,7 +482,7 @@ function renderForm(component, ctx) {
 
   let disabledActive = false;
   if (disabledBind != null) {
-    // The `data-tf-form-disabled` marker means WE (Form) set disabled — on
+    // The `data-tf-form-disabled` marker means WE (Form) set disabled - on
     // flip OFF only those entries are cleared, never disabled state owned by
     // child renderers (per-field bindings). tf-* form components reflect
     // their `disabled` attribute onto their internal native controls.
@@ -498,7 +498,7 @@ function renderForm(component, ctx) {
       const inputs = wrapper.querySelectorAll(FORM_CONTROL_SELECTOR);
       inputs.forEach((i) => {
         if (disabledActive) {
-          // Never override pre-existing disabled — when a child has its own
+          // Never override pre-existing disabled - when a child has its own
           // disabled BindRef, flip OFF must not cancel it.
           if (!i.hasAttribute('disabled')) {
             i.setAttribute('disabled', '');

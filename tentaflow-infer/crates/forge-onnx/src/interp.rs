@@ -1,4 +1,4 @@
-// ===== File: interp.rs — hybrid CPU/GPU graph interpreter for the ONNX subset =====
+// ===== File: interp.rs - hybrid CPU/GPU graph interpreter for the ONNX subset =====
 //
 // Executes an ONNX graph node by node in topological (file) order. Tensor
 // arithmetic (Conv, LSTM, activations, magnitude, reduction) is dispatched to
@@ -358,7 +358,7 @@ impl Session {
         }
         let seq = x.shape[0];
         let input_size = x.shape[2];
-        // W [num_dir, 4h, input], R [num_dir, 4h, hidden] — squeeze direction.
+        // W [num_dir, 4h, input], R [num_dir, 4h, hidden] - squeeze direction.
         let num_dir = w.shape.first().copied().unwrap_or(1);
         if num_dir != 1 {
             return Err(ForgeError::Unsupported("LSTM: only 1 direction".into()));

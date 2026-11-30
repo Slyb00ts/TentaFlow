@@ -1,4 +1,4 @@
-// ===== File: api.rs — OpenAI request/response types + pure request validation =====
+// ===== File: api.rs - OpenAI request/response types + pure request validation =====
 // Everything here is transport-only and unit-testable without a GPU: parse
 // the wire shapes, validate them, and produce the sampling spec the engine
 // consumes. Unknown request fields are accepted and ignored by serde.
@@ -33,7 +33,7 @@ impl StopSpec {
     }
 }
 
-/// OpenAI `stream_options` — only `include_usage` is meaningful here.
+/// OpenAI `stream_options` - only `include_usage` is meaningful here.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct StreamOptions {
     #[serde(default)]
@@ -108,7 +108,7 @@ pub struct ChatCompletionRequest {
     /// GBNF/EBNF grammar passthrough (non-standard; constrains the output).
     #[serde(default)]
     pub grammar: Option<String>,
-    /// Zmienne podawane szablonowi jinja modelu obok `messages`/`tools` —
+    /// Zmienne podawane szablonowi jinja modelu obok `messages`/`tools` -
     /// tak samo jak w vLLM i SGLang. Rodzina Qwen3 czyta stąd
     /// `enable_thinking`, Granite `controls`; bez tego jedynym sposobem na
     /// wyłączenie rozumowania jest doklejanie `/no_think` do treści.
@@ -474,7 +474,7 @@ impl ChatCompletionRequest {
 
     /// Whether tools are rendered into the template and parsed out of the
     /// output. "required" and named forcing both render+parse (like "auto");
-    /// the forcing itself is applied via constrained decoding — see
+    /// the forcing itself is applied via constrained decoding - see
     /// [`ChatCompletionRequest::tool_forcing`].
     pub fn tool_mode(&self) -> Result<ToolMode, ApiError> {
         let has_tools = self.has_tools()?;

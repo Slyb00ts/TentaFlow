@@ -1,4 +1,4 @@
-// ===== File: gemm/quantized/mod.rs — kwantyzacje GGUF, jedna rodzina na modul =====
+// ===== File: gemm/quantized/mod.rs - kwantyzacje GGUF, jedna rodzina na modul =====
 use super::super::*;
 
 mod i_quants;

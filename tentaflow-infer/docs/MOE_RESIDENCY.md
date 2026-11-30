@@ -21,12 +21,12 @@ warstwę, top-8).
 Rozróżnienie jest istotne, bo z niego wynika cała reszta konstrukcji.
 
 **VRAM ↔ RAM.** Obie warstwy kernel czyta wprost, więc przeniesienie eksperta
-niczego nie umożliwia — tylko przyspiesza. Może się więc odbywać rzadko, w tle,
+niczego nie umożliwia - tylko przyspiesza. Może się więc odbywać rzadko, w tle,
 i być dowolnie zachowawcze. Runda przeglądu zapada co 128 tokenów dekodowania i
 przenosi najwyżej 8 ekspertów w całym modelu.
 
 **RAM ↔ NVMe.** Dysku żaden kernel nie zaadresuje, więc trafienie w eksperta
-leżącego na dysku MUSI go najpierw ściągnąć — a żeby wiedzieć, w kogo trafiono,
+leżącego na dysku MUSI go najpierw ściągnąć - a żeby wiedzieć, w kogo trafiono,
 trzeba odczytać wybór routera na hoście. Warstwa z choćby jednym ekspertem na
 dysku traci przez to ścieżkę dekodowania bez odczytu wstecznego. To jest cena za
 to, że model w ogóle się mieści, i nie da się jej uniknąć.
@@ -48,7 +48,7 @@ w = wtab[ids[sel]]        # zamiast: w = w_base + ids[sel]*rows_per_expert*strid
 Wybór nadal zapada na urządzeniu, więc ścieżka bez stronicowania zachowuje zero
 odczytów wstecznych. Odczyt tablicy jest jednolity dla całego bloku, czyli jeden
 zależny dostęp na blok. Dodatkowo blok z VRAM i blok z pamięci hosta wyglądają dla
-kernela identycznie — mieszanie warstw nie wymaga ani jednej gałęzi w kodzie GPU.
+kernela identycznie - mieszanie warstw nie wymaga ani jednej gałęzi w kodzie GPU.
 
 Zgodność bitowa obu wariantów (i tego z pamięci hosta) jest sprawdzana w
 `crates/forge-kernels/tests/moe_expert_table.rs` przeciwko dotychczasowym kernelom
@@ -56,7 +56,7 @@ okna wierszy.
 
 ## Sloty, nie realokacje
 
-Pula wag jest areną bump — nie zwalnia pojedynczych bloków, więc migracja przez
+Pula wag jest areną bump - nie zwalnia pojedynczych bloków, więc migracja przez
 realokację jest niemożliwa. Zamiast tego rezydencja operuje na **stałym inwentarzu
 slotów**: uchwyty buforów powstają raz przy ładowaniu i nigdy nie zmieniają
 adresu, a migracja przenosi wyłącznie bajty i przepisuje wpis tablicy.
@@ -66,7 +66,7 @@ dwóch slotów jest zawsze legalna.
 
 Eksmisja na rzecz eksperta z dysku jest darmowa: wagi są tylko do odczytu, więc
 kopia na dysku pozostaje aktualna. Ofiara, która nigdy na dysku nie była, jest
-tam dopisywana raz — przy pierwszym wyparciu.
+tam dopisywana raz - przy pierwszym wyparciu.
 
 ## Podział jest proporcjonalny, nie „kto pierwszy"
 
@@ -87,17 +87,17 @@ Każdy stos zachowuje przy tym minimum `2 * top_k` slotów rezydentnych. Bez teg
 warstwa nie miałaby dokąd ściągnąć wybranych ekspertów, a przy dokładnie `top_k`
 kolejny token wypierałby to, co właśnie zostało wczytane.
 
-Wagi inne niż eksperci są odejmowane z góry, bo nie mają dokąd się wynieść — to
+Wagi inne niż eksperci są odejmowane z góry, bo nie mają dokąd się wynieść - to
 one, a nie eksperci, wywalały ładowanie, gdy eksperci zabrali całą pamięć.
 
 ## Popularność
 
-Kernel routera zlicza wybory ekspertów atomowo w rezydentnym liczniku — to jedyne
+Kernel routera zlicza wybory ekspertów atomowo w rezydentnym liczniku - to jedyne
 miejsce w systemie, które wie, kto jest gorący, a koszt to `top_k` atomowych
 dodań na warstwę na token. Licznik jest odczytywany i zerowany raz na rundę.
 
 Popularność jest wykładnicza (EMA, współczynnik 0,75), bo rozkład trafień dryfuje
-razem z treścią rozmowy — suma od startu zamroziłaby układ na pierwszym temacie.
+razem z treścią rozmowy - suma od startu zamroziłaby układ na pierwszym temacie.
 
 Zamiana wymaga przewagi 1,25×. Bez tego progu dwaj sąsiedzi w rankingu
 przerzucaliby się w kółko. Limit 8 zamian na rundę jest **globalny**: limit per
@@ -105,13 +105,13 @@ projekcja przepuściłby przy 61 warstwach setki przeniesień naraz.
 
 ## Stronicowanie z dysku
 
-Chybienia całej warstwy — `top_k` ekspertów razy trzy projekcje — są znane naraz,
+Chybienia całej warstwy - `top_k` ekspertów razy trzy projekcje - są znane naraz,
 zaraz po odczycie wyboru routera. Idą więc jednym zgłoszeniem przez 8 wątków
 `pread`, prosto do przypiętej pamięci slotu (bez bufora pośredniego). NVMe oddaje
 pełną przepustowość dopiero przy głębokiej kolejce; po kolei płaciłoby się sumę
 opóźnień zamiast najdłuższego z nich.
 
-Cache stron systemu jest włączony celowo — wolny RAM ponad budżetem przypiętym
+Cache stron systemu jest włączony celowo - wolny RAM ponad budżetem przypiętym
 staje się dzięki temu darmową czwartą warstwą, a `O_DIRECT` by go odciął.
 
 Prefill ściąga sumę ekspertów całego kawałka jednym zgłoszeniem, o ile suma mieści
@@ -134,7 +134,7 @@ poprawności: rezydencja nie ma prawa zmienić ani jednego tokena.
 
 Interpretacja: 39% modelu na dysku kosztuje 3,5× względem pełnego VRAM i 1,4×
 względem układu bez dysku. To jest cena za uruchomienie modelu, który się nie
-mieści — nie za przyspieszenie takiego, który się mieści. Rezydencja nie włącza
+mieści - nie za przyspieszenie takiego, który się mieści. Rezydencja nie włącza
 się sama: bez `--weight-host-gb` i `--weight-spill-dir` brak pamięci pozostaje
 błędem ładowania.
 

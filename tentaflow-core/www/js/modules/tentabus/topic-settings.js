@@ -1,6 +1,6 @@
-// ===== File: modules/tentabus/topic-settings.js — a topic's Ustawienia section: values to read and the five "Zmień" windows =====
+// ===== File: modules/tentabus/topic-settings.js - a topic's Ustawienia section: values to read and the five "Zmień" windows =====
 //
-// The page shows each setting as "label — value" with one sentence of what it
+// The page shows each setting as "label - value" with one sentence of what it
 // means; a value the page does not change carries a lock and the reason. Each
 // card's "Zmień" opens a modal tf-window with only that card's settings and a
 // "Co się stanie po zapisaniu" line computed from what the server will really
@@ -81,7 +81,7 @@ export function quorumOf(rf) {
 
 /**
  * Pauses the consumer's program is handed between `attempts` tries, first
- * pause `baseMs`, doubling, capped at one minute — `attempts - 1` values.
+ * pause `baseMs`, doubling, capped at one minute - `attempts - 1` values.
  */
 export function backoffSchedule(baseMs, attempts) {
   const out = [];
@@ -109,8 +109,8 @@ export function storageFacts(partitions) {
 
 /**
  * "Co się stanie" of the retention window, as sentences. Shortening removes
- * roughly the share of the data older than the new period — traffic is
- * assumed even over time, hence "ok." — at the next sweep.
+ * roughly the share of the data older than the new period - traffic is
+ * assumed even over time, hence "ok." - at the next sweep.
  */
 export function retentionImpact({ current, next, facts, nowMs = Date.now() }) {
   const lines = [];
@@ -172,7 +172,7 @@ export function writeImpact({ current, next, rf }) {
   return lines;
 }
 
-/** "ok. 2 s, 4 s i 8 s" — the pauses of a retry schedule. */
+/** "ok. 2 s, 4 s i 8 s" - the pauses of a retry schedule. */
 export function pausesText(schedule) {
   const list = new Intl.ListFormat(I18n.getLanguage(), { type: 'conjunction' }).format(schedule.map(fmtDuration));
   return list;
@@ -245,7 +245,7 @@ export function whoCanChange(adminLabels) {
 // The section
 // ---------------------------------------------------------------------------
 
-/** One "label — value" line of a settings card, with its hint or its lock and reason. */
+/** One "label - value" line of a settings card, with its hint or its lock and reason. */
 export function valueRow(label, value, note, lock = false) {
   const noteHtml = note
     ? (lock ? `<div class="tb-vr-lock">${sprite('lock')}<span>${escapeHtml(note)}</span></div>` : `<div class="tb-vr-hint">${escapeHtml(note)}</div>`)
@@ -253,7 +253,7 @@ export function valueRow(label, value, note, lock = false) {
   return `<div class="tb-vrow"><div class="tb-vr-label">${escapeHtml(label)}</div><div><div class="tb-vr-value">${escapeHtml(value)}</div>${noteHtml}</div></div>`;
 }
 
-/** A settings card: its title, its value lines and — for an administrator — "Zmień". */
+/** A settings card: its title, its value lines and - for an administrator - "Zmień". */
 export function settingsCard(key, icon, title, rows, canAdmin) {
   return `
     <div class="section-card" data-card="${key}">

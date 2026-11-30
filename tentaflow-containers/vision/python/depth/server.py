@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: server.py
-# Opis: Serwer FastAPI dla szacowania głębi (monocular depth) — Depth Anything V2
+# Opis: Serwer FastAPI dla szacowania głębi (monocular depth) - Depth Anything V2
 #       (relatywny i metryczny), ZoeDepth i MiDaS (Intel DPT) przez `transformers`
 #       `pipeline("depth-estimation")`.
 #       Model wybiera env MODEL (repo HF z presetu). Wystawia POST /v1/depth oraz
@@ -31,7 +31,7 @@ from transformers import pipeline
 # (mapowanie z kamery wymaga metrów; dobre też dla zwykłego /v1/depth).
 MODEL = os.environ.get("MODEL", "Intel/zoedepth-nyu-kitti")
 # Modele metryczne (Depth Anything V2 *-Metric-*, ZoeDepth) zwracają metry;
-# pozostałe — głębię względną. Mapowanie z kamery wymaga modelu metrycznego.
+# pozostałe - głębię względną. Mapowanie z kamery wymaga modelu metrycznego.
 IS_METRIC = any(k in MODEL.lower() for k in ("metric", "zoedepth"))
 
 _DATA_URL_RE = re.compile(r"^data:[^;,]*(;base64)?,(?P<payload>.*)$", re.DOTALL)
@@ -50,7 +50,7 @@ class InputImage(BaseModel):
 
 
 class DepthRequest(BaseModel):
-    # `model` jest opcjonalne — serwis już uruchomiony z konkretnym MODEL; pole
+    # `model` jest opcjonalne - serwis już uruchomiony z konkretnym MODEL; pole
     # istnieje dla zgodności z routingiem /v1/* (Core resolves po nazwie modelu).
     model: str | None = None
     input: list[InputImage]
@@ -67,7 +67,7 @@ def _ensure_pipe() -> None:
             _state["pipe"] = pipeline(
                 "depth-estimation", model=MODEL, device=device, trust_remote_code=True
             )
-        except Exception as exc:  # noqa: BLE001 — zapamiętaj błąd, zgłoś w /v1/depth
+        except Exception as exc:  # noqa: BLE001 - zapamiętaj błąd, zgłoś w /v1/depth
             _state["error"] = str(exc)
             raise
 
@@ -101,7 +101,7 @@ def _decode_image(url: str) -> Image.Image:
 def health() -> dict:
     # READINESS, not liveness: TentaFlow's deploy probe treats any 2xx as "ready",
     # so we must return non-2xx until the pipeline is actually loaded (otherwise the
-    # service is marked Running while /v1/depth still 503s) — or on a load failure.
+    # service is marked Running while /v1/depth still 503s) - or on a load failure.
     if _state["pipe"] is None:
         detail = _state["error"] or "loading"
         raise HTTPException(status_code=503, detail=f"not ready: {detail}")
@@ -113,7 +113,7 @@ def depth(req: DepthRequest) -> dict:
     if _state["pipe"] is None:
         if _state["error"]:
             raise HTTPException(status_code=503, detail=f"Model load failed: {_state['error']}")
-        raise HTTPException(status_code=503, detail="Model jeszcze się ładuje — spróbuj ponownie.")
+        raise HTTPException(status_code=503, detail="Model jeszcze się ładuje - spróbuj ponownie.")
     if not req.input:
         raise HTTPException(status_code=400, detail="Brak obrazów w 'input'.")
     pipe = _state["pipe"]

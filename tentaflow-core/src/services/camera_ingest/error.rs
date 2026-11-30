@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/error.rs — error type for camera ingest layer
+// File: services/camera_ingest/error.rs - error type for camera ingest layer
 // =============================================================================
 
 use thiserror::Error;

@@ -1,4 +1,4 @@
-// ===== File: tests/code_studio_lifecycle_e2e.rs — the whole Code Studio cycle, from nothing =====
+// ===== File: tests/code_studio_lifecycle_e2e.rs - the whole Code Studio cycle, from nothing =====
 //
 // The acceptance criterion of the feature, stated as one sentence by the person
 // who ordered it:
@@ -6,12 +6,12 @@
 //   "from an empty state one can: create a workspace on a chosen node, clone a
 //    repository through the broker, open a session, have the agent change code,
 //    see the change as a patch set, accept it per hunk, commit, push after an
-//    explicit confirmation and merge through the integration worktree — and a
+//    explicit confirmation and merge through the integration worktree - and a
 //    Core failure at any moment leaves a resumable state, not a half-dead one."
 //
 // Everything below runs against the REAL `git` binary and a REAL bare
-// repository, and goes through `dispatch::code_studio` — the same path the
-// dashboard uses — so a step that only works when called from inside the crate
+// repository, and goes through `dispatch::code_studio` - the same path the
+// dashboard uses - so a step that only works when called from inside the crate
 // fails here.
 //
 // Two properties of the environment are worth stating up front, because they
@@ -22,7 +22,7 @@
 //    / `git-receive-pack` locally. A `file://` remote is IMPOSSIBLE by design:
 //    `remote_policy::validate_remote` accepts only `https` and `ssh`, and the
 //    broker additionally pins `GIT_ALLOW_PROTOCOL=https:ssh`, so git itself
-//    would refuse it. Nothing about the transfer is faked — the git wire
+//    would refuse it. Nothing about the transfer is faked - the git wire
 //    protocol really runs and the bare repository really receives the objects.
 //
 // 2. `code_studio::paths::test_data_dir_guard()` is `#[cfg(test)] pub(crate)`
@@ -77,8 +77,8 @@ fn env_guard() -> MutexGuard<'static, ()> {
 }
 
 /// The ssh transport the broker will use. Written once per test process and
-/// exported before any git command runs, so every later invocation — including
-/// the ones the broker spawns from a blocking thread — inherits it.
+/// exported before any git command runs, so every later invocation - including
+/// the ones the broker spawns from a blocking thread - inherits it.
 ///
 /// The shim drops the `[user@]host` argument and executes the command git asked
 /// for. That is a LOCAL hop for a REAL git wire conversation: the objects still
@@ -395,7 +395,7 @@ async fn allow_once(fx: &Fixture, capability: &str) {
 }
 
 /// Builds a workspace cloned from a real bare repository and opens a session in
-/// it — through the handlers, exactly as the dashboard does.
+/// it - through the handlers, exactly as the dashboard does.
 async fn fixture() -> Option<Fixture> {
     let guard = env_guard();
     if !git_available() {
@@ -435,7 +435,7 @@ async fn fixture() -> Option<Fixture> {
             ssh_host_fingerprint: None,
             default_branch: Some("main".into()),
             // `auto_edit` is the ceiling a trusted_native workspace may hold,
-            // and it is what makes `fs_write` run without a prompt — the agent
+            // and it is what makes `fs_write` run without a prompt - the agent
             // edits, the human reviews (§9.5).
             autonomy_ceiling: "auto_edit".into(),
             egress_policy: "org_approved".into(),
@@ -594,7 +594,7 @@ async fn the_whole_cycle_runs_from_an_empty_state_to_a_merged_target_branch() {
         file.hunks.len()
     );
     // The header is metadata and travels in its own field. A body that repeated
-    // it forced every renderer to recognise row 0 and drop it — and to keep it
+    // it forced every renderer to recognise row 0 and drop it - and to keep it
     // out of the line numbering, which is where a diff view breaks silently.
     for hunk in &file.hunks {
         assert!(
@@ -673,7 +673,7 @@ async fn the_whole_cycle_runs_from_an_empty_state_to_a_merged_target_branch() {
 
     // The invariant under test: the commit is built from the ACCEPTED BLOBS,
     // not from the worktree. So the worktree is poisoned behind the handlers'
-    // back — exactly what an agent that kept typing would do — and the commit
+    // back - exactly what an agent that kept typing would do - and the commit
     // must be unaffected by it.
     let poison = "POISON FROM THE WORKTREE\n";
     std::fs::write(fx.worktree().join(REPO_FILE), poison).expect("poison the worktree");
@@ -1034,7 +1034,7 @@ async fn the_whole_cycle_runs_from_an_empty_state_to_a_merged_target_branch() {
 //
 // One turn is not the interesting case. A session commits, keeps working and
 // commits again, and everything the second turn does is measured against what
-// the first one published — so these two tests take the branch apart with real
+// the first one published - so these two tests take the branch apart with real
 // git afterwards and ask history, not the database, whether that happened.
 
 /// Writes one file through the handlers, the way the agent's `fs_write` does.
@@ -1339,7 +1339,7 @@ async fn a_rejected_file_is_gone_from_the_worktree_and_from_the_next_review() {
 // A crash cannot be produced in-process, so the state a `kill -9` leaves is
 // reproduced exactly: the journal row is opened with the SAME shape the handler
 // opens it with, the real effect is performed, and the row is never closed.
-// Reconciliation is then asked what it makes of it — which is the thing under
+// Reconciliation is then asked what it makes of it - which is the thing under
 // test, not `begin`.
 
 /// The journal entry `dispatch::code_studio::file_write_v1` opens for a new
@@ -1410,7 +1410,7 @@ fn interrupted_push(fx: &Fixture, pool: &DbPool) -> String {
                 refname,
                 oid: tip.clone(),
             },
-            // A remote reference is not verifiable from this node — which is
+            // A remote reference is not verifiable from this node - which is
             // exactly why a push is journalled without a postcondition.
             postcondition: Postcondition::None,
             profile: None,
@@ -1427,7 +1427,7 @@ fn interrupted_push(fx: &Fixture, pool: &DbPool) -> String {
 
 /// §13.1: an interrupted `fs_write` is fully described by the content it was
 /// going to leave behind, so a restart must be able to PROVE it happened and
-/// close the row — never hand it to a person.
+/// close the row - never hand it to a person.
 #[tokio::test]
 async fn an_interrupted_file_write_is_settled_by_reconciliation() {
     let Some(fx) = fixture().await else { return };
@@ -1450,7 +1450,7 @@ async fn an_interrupted_file_write_is_settled_by_reconciliation() {
         "an fs_write whose content is on disk was reconciled to '{}' \
          (completed={}, retryable={}, unknown={}). Its postcondition carries a git blob SHA-1 \
          (`code_studio::fs::blob_sha`, 40 hex), while `WorktreeProbe::blob_is` compares a plain \
-         SHA-256 of the file bytes — the two can never be equal, so every interrupted write is \
+         SHA-256 of the file bytes - the two can never be equal, so every interrupted write is \
          handed to a human",
         settled.status.slug(),
         report.completed(),
@@ -1459,7 +1459,7 @@ async fn an_interrupted_file_write_is_settled_by_reconciliation() {
     );
 }
 
-/// A push cannot be verified from this node, so §13.1 sends it to a PERSON —
+/// A push cannot be verified from this node, so §13.1 sends it to a PERSON -
 /// and the person's decision is the only way out. That is the resumable state:
 /// an explicit question, not a row nobody will ever look at again.
 #[tokio::test]
@@ -1565,7 +1565,7 @@ async fn the_boot_recovery_pass_settles_the_operation_journal() {
         still_open.is_empty(),
         "the boot recovery pass left {} operation(s) open: {still_open:?}. \
          `reconcile_code_studio` runs provisioning, projection, session and terminal recovery but \
-         never calls `code_studio::operations::reconcile`, which has no production caller at all — \
+         never calls `code_studio::operations::reconcile`, which has no production caller at all - \
          so every effect interrupted by a crash stays 'pending' forever and no operation ever \
          reaches the 'unknown' queue a person is supposed to work through",
         still_open.len()
@@ -1601,7 +1601,7 @@ fn git_env_ok(args: &[&str], extra: &[(&str, &str)]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// Moves `main` on with a commit this session did not make — a colleague
+/// Moves `main` on with a commit this session did not make - a colleague
 /// pushing to the shared branch. Plumbing only, so no worktree of the workspace
 /// is touched: the merge under test needs two sides that changed the SAME lines,
 /// and that is the only way to reach a genuine conflict.
@@ -1758,7 +1758,7 @@ fn reconnect(fx: &Fixture) -> HandlerContext {
 
 /// §11.6 pkt 3: a conflicted merge holds its worktree WITH the conflicting files
 /// recorded. They used to exist only in the answer to the merge call, so a
-/// reload knew a conflict was open — the integration worktree is `held` — and
+/// reload knew a conflict was open - the integration worktree is `held` - and
 /// had nothing to put under the heading.
 #[tokio::test]
 async fn the_conflicting_paths_of_a_merge_survive_a_reload() {
@@ -1857,7 +1857,7 @@ async fn the_conflicting_paths_of_a_merge_survive_a_reload() {
 /// accepted, and a run that could not start is a second fact next to it.
 ///
 /// No agent run manager is installed in a test binary, so the harness run really
-/// cannot start — the exact situation in which the sentence used to disappear:
+/// cannot start - the exact situation in which the sentence used to disappear:
 /// it lived in a local variable, `start_session_run` answered `NotAvailable`,
 /// and the timeline never learnt that a person had said anything.
 #[tokio::test]
@@ -1920,7 +1920,7 @@ async fn a_turn_reaches_the_timeline_even_when_no_run_starts() {
 /// real difference. Delegated work was outside per-hunk review entirely.
 ///
 /// The vendor process is the one part of that path a build machine cannot run,
-/// so what is reproduced here is its EFFECT — bytes appearing in the session
+/// so what is reproduced here is its EFFECT - bytes appearing in the session
 /// worktree with no tool call behind them. Everything after that is the real
 /// path: the recomputation the block now performs when the turn ends, the wire
 /// read the dashboard does, and the per-hunk decision.
@@ -1959,7 +1959,7 @@ async fn work_a_delegation_wrote_straight_to_disk_reaches_the_review() {
         "nothing has journalled the vendor's write yet, so the set is still empty"
     );
 
-    // What the block now does when the turn ends — same set, same frozen base.
+    // What the block now does when the turn ends - same set, same frozen base.
     let refreshed =
         patch::rescan_patch_set(&pool, &broker, &opened.id).expect("settle the delegation's work");
     assert_eq!(refreshed.id, opened.id);

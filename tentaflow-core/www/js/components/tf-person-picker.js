@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-person-picker.js
-// Description: <tf-person-picker> — searchable listbox of people and (optionally)
+// Description: <tf-person-picker> - searchable listbox of people and (optionally)
 //   agents for assigning, reassigning and handing work over. Each row shows an
 //   avatar with initials, the name, the function, a load badge (>= 90 % warns,
 //   > 100 % is "overloaded"), an absence tag and a suggestion tag. Suggested
@@ -8,7 +8,7 @@
 //
 //   Data in:  `.items = [{ id, name, role?, initials?, kind?: 'person'|'agent',
 //             load?: number, absence?: string, suggestion?: string,
-//             disabled?: string }]` — every string arrives already formatted
+//             disabled?: string }]` - every string arrives already formatted
 //             and translated by the caller; `disabled` is the reason shown as
 //             the row tooltip. `.value` = selected id (single) or ids (with the
 //             `multiple` attribute).

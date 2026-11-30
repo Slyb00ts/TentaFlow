@@ -1,4 +1,4 @@
-// === File: mesh/proto_conv.rs — PeerRegistry snapshots -> tentaflow_protocol::Mesh* ===
+// === File: mesh/proto_conv.rs - PeerRegistry snapshots -> tentaflow_protocol::Mesh* ===
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

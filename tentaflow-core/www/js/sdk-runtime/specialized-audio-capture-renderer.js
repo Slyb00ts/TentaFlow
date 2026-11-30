@@ -1,6 +1,6 @@
 // =============================================================================
 // File: sdk-runtime/specialized-audio-capture-renderer.js
-// Description: Renderer for AudioCapture (0x0612) — microphone capture control
+// Description: Renderer for AudioCapture (0x0612) - microphone capture control
 // for addon panels. Records the user's voice (push-to-talk or VAD), uploads the
 // finished WAV utterance through the addon document-upload channel and emits the
 // component's `action_id` with a doc-ref (never the audio bytes). Reuses the
@@ -15,16 +15,19 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { ApiBinary } from '../protocol/api-binary-shim.js';
+import { I18n } from '../i18n.js';
 import {
   MIC_DEFAULTS, floatToWav, rmsOf, openMicSource,
 } from '../lib/mic-capture.js';
+
+const t = (key, vars) => I18n.t(`sdk_runtime.${key}`, vars);
 
 export const AUDIO_CAPTURE_TAG = 0x0612;
 const AC_FIELD_KEYS = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 const AC_MODES = new Set(['push_to_talk', 'vad']);
 const AC_VARIANTS = new Set(['standalone', 'docked']);
 
-// 256 KiB upload chunk — same as the FileInput host uploader (fits one WS frame
+// 256 KiB upload chunk - same as the FileInput host uploader (fits one WS frame
 // with room to spare).
 const UPLOAD_CHUNK_SIZE = 256 * 1024;
 
@@ -59,7 +62,7 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
 }
 
 /// Chunked upload of one WAV utterance to the addon document store. Bytes never
-/// enter an event detail — the addon receives only the returned `doc_ref`. The
+/// enter an event detail - the addon receives only the returned `doc_ref`. The
 /// host gates the upload on the addon's `audio.capture` permission and rejects
 /// with `PolicyDenied` when absent.
 async function uploadUtterance(addonId, wavBytes) {
@@ -79,7 +82,7 @@ async function uploadUtterance(addonId, wavBytes) {
       mime: 'audio/wav',
       seq,
       totalChunks,
-      // Trusted source marker — set ONLY by this AudioCapture renderer, never by
+      // Trusted source marker - set ONLY by this AudioCapture renderer, never by
       // guest addon code. The host gates `audio_capture` uploads on the addon's
       // `audio.capture` permission (see dispatch/addon_document_upload.rs).
       source: 'audio_capture',
@@ -142,7 +145,7 @@ function renderAudioCapture(component, ctx) {
   button.type = 'button';
   button.classList.add('tf-audio-capture__button');
   button.setAttribute('aria-label',
-    mode === 'push_to_talk' ? 'Hold to talk' : 'Toggle voice capture');
+    t(mode === 'push_to_talk' ? 'audio_hold_aria' : 'audio_toggle_aria'));
 
   const icon = document.createElement('span');
   icon.classList.add('tf-audio-capture__icon');
@@ -158,7 +161,7 @@ function renderAudioCapture(component, ctx) {
 
   const label = document.createElement('span');
   label.classList.add('tf-audio-capture__label');
-  label.textContent = mode === 'push_to_talk' ? 'Przytrzymaj, aby mówić' : 'Rozpocznij nagrywanie';
+  label.textContent = t(mode === 'push_to_talk' ? 'audio_hold_to_talk' : 'audio_start');
 
   wrapper.appendChild(makeWave(false));
   wrapper.appendChild(label);
@@ -191,7 +194,7 @@ function renderAudioCapture(component, ctx) {
   const setStatus = (text) => { status.textContent = text || ''; };
   // Ambient listening prompts are redundant in the docked variant (the
   // recording chip + pulse rings already convey the state) and would overlap
-  // the dock's neighbours — only errors/transfers surface there.
+  // the dock's neighbours - only errors/transfers surface there.
   const setAmbientStatus = (text) => {
     setStatus(variant === 'docked' ? '' : text);
   };
@@ -234,12 +237,12 @@ function renderAudioCapture(component, ctx) {
   // Upload + emit of ONE captured utterance (already WAV-encoded). Runs on the
   // serialized delivery chain, so utterances reach the addon in seq order.
   const deliverUtterance = async (wav, durationMs, seq) => {
-    setStatus('Wysyłanie…');
+    setStatus(t('audio_sending'));
     try {
       const docRef = await uploadUtterance(addonId, wav);
       if (destroyed) return;
       if (docRef == null) {
-        setStatus('Nie udało się zapisać nagrania.');
+        setStatus(t('audio_save_failed'));
         return;
       }
       setStatus('');
@@ -247,15 +250,15 @@ function renderAudioCapture(component, ctx) {
     } catch (err) {
       if (destroyed) return;
       if (err && err.code === 'PolicyDenied') {
-        // Host refused the audio upload — the addon lacks `audio.capture`.
+        // Host refused the audio upload - the addon lacks `audio.capture`.
         // Disable the control and explain via tooltip.
         permissionDenied = true;
         button.disabled = true;
-        button.title = 'Brak uprawnienia audio.capture — poproś administratora o zgodę.';
-        setStatus('Brak uprawnienia audio.capture.');
+        button.title = t('audio_permission_hint');
+        setStatus(t('audio_permission_missing'));
         stopMic();
       } else {
-        setStatus('Błąd wysyłania nagrania.');
+        setStatus(t('audio_send_failed'));
         console.warn('[audio-capture] upload failed:', err?.message ?? err);
       }
     }
@@ -280,11 +283,11 @@ function renderAudioCapture(component, ctx) {
     for (const f of frames) { merged.set(f, off); off += f.length; }
     const sampleRate = mic.frameSampleRate;
     const durationMs = (totalSamples / sampleRate) * 1000;
-    if (durationMs < minSpeechMs) return; // too short — false positive
+    if (durationMs < minSpeechMs) return; // too short - false positive
 
     const wav = floatToWav(merged, sampleRate, 16000);
     if (!addonId) {
-      setStatus('Brak kontekstu addonu — nagrania nie wysłano.');
+      setStatus(t('audio_no_addon'));
       return;
     }
     const seq = utteranceSeq;
@@ -343,7 +346,7 @@ function renderAudioCapture(component, ctx) {
           }
           speechStartIdx = startIdx;
           setRecordingFlag(true);
-          setAmbientStatus('Słucham…');
+          setAmbientStatus(t('audio_listening'));
         }
       } else {
         silenceAccum = 0;
@@ -362,11 +365,11 @@ function renderAudioCapture(component, ctx) {
 
   const startMic = async () => {
     if (mic || permissionDenied) return;
-    setStatus('Uruchamianie mikrofonu…');
+    setStatus(t('audio_mic_starting'));
     try {
       mic = await openMicSource({ onFrame });
     } catch (err) {
-      setStatus('Brak dostępu do mikrofonu.');
+      setStatus(t('audio_mic_denied'));
       console.warn('[audio-capture] getUserMedia failed:', err?.message ?? err);
       return;
     }
@@ -402,8 +405,8 @@ function renderAudioCapture(component, ctx) {
     await startMic();
     if (!mic) return;
     vadActive = true;
-    label.textContent = 'Zatrzymaj nagrywanie';
-    setAmbientStatus('Czekam na mowę…');
+    label.textContent = t('audio_stop');
+    setAmbientStatus(t('audio_waiting_speech'));
     publishActive(true);
   };
 
@@ -418,7 +421,7 @@ function renderAudioCapture(component, ctx) {
     }
     stopMic();
     setStatus('');
-    label.textContent = 'Rozpocznij nagrywanie';
+    label.textContent = t('audio_start');
     publishActive(false);
   };
 
@@ -483,7 +486,7 @@ function renderAudioCapture(component, ctx) {
     ctx.registerCleanup(ctx.store.subscribe(activePath, applyActive));
   }
 
-  // Reactive disabled — addon-controlled, ORed with a host permission denial.
+  // Reactive disabled - addon-controlled, ORed with a host permission denial.
   if (disabledBind != null) {
     const applyDisabled = () => {
       const v = resolveBindRef(disabledBind, ctx.store);

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/host_functions/mod.rs
-// Opis: Rejestracja host functions w Wasmtime Linker — definiuje API dostepne
+// Opis: Rejestracja host functions w Wasmtime Linker - definiuje API dostepne
 //       dla addonow WASM. Kazda host function sprawdza uprawnienia, loguje
 //       do audit trail i operuje na liniowej pamieci WASM.
 // =============================================================================
@@ -72,7 +72,7 @@ pub const ABI_ERR_TIMEOUT: i32 = -3;
 pub const ABI_ERR_RATE_LIMIT: i32 = -4;
 /// Zasob nie znaleziony
 pub const ABI_ERR_NOT_FOUND: i32 = -5;
-/// Bufor za maly — wartosc zwrotna to wymagany rozmiar
+/// Bufor za maly - wartosc zwrotna to wymagany rozmiar
 pub const ABI_ERR_BUFFER_TOO_SMALL: i32 = -6;
 
 // =============================================================================
@@ -138,7 +138,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "config_get_v1", config::config_get_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja config_get_v1: {e}"))?;
 
-    // --- Shared state API (A3 — host-side AddonStateStore, per-addon scope) ---
+    // --- Shared state API (A3 - host-side AddonStateStore, per-addon scope) ---
     linker
         .func_wrap("tentaflow", "state_get_v1", state::state_get_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja state_get_v1: {e}"))?;
@@ -291,7 +291,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "tool_register", tool_register)
         .map_err(|e| anyhow::anyhow!("Rejestracja tool_register: {e}"))?;
 
-    // --- Image API (resize RGB24 — SIMD downscale dla addonow vision) ---
+    // --- Image API (resize RGB24 - SIMD downscale dla addonow vision) ---
     linker
         .func_wrap(
             "tentaflow",
@@ -322,7 +322,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "service_request", service::service_request)
         .map_err(|e| anyhow::anyhow!("Rejestracja service_request: {e}"))?;
 
-    // --- Services catalog read-only (F2 P2.a — M16 v2 dropdown + node res) ---
+    // --- Services catalog read-only (F2 P2.a - M16 v2 dropdown + node res) ---
     linker
         .func_wrap("tentaflow", "service_list_v1", services::service_list_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja service_list_v1: {e}"))?;
@@ -339,7 +339,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "oauth_get_token", oauth::oauth_get_token)
         .map_err(|e| anyhow::anyhow!("Rejestracja oauth_get_token: {e}"))?;
 
-    // --- SQL API (F1a M1.W4 — per-addon SQLite z migracjami) ---
+    // --- SQL API (F1a M1.W4 - per-addon SQLite z migracjami) ---
     linker
         .func_wrap("tentaflow", "sql_exec_v1", sql::sql_exec_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja sql_exec_v1: {e}"))?;
@@ -353,12 +353,12 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "sql_transaction_v1", sql::sql_transaction_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja sql_transaction_v1: {e}"))?;
 
-    // --- Policy/Gate API (F1c P4 — DPIA/FRIA claim engine) ---
+    // --- Policy/Gate API (F1c P4 - DPIA/FRIA claim engine) ---
     linker
         .func_wrap("tentaflow", "gate_check_v1", gate::gate_check_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja gate_check_v1: {e}"))?;
 
-    // --- Flow API (F1c P5 — DAG flow runtime: invoke/status/cancel) ---
+    // --- Flow API (F1c P5 - DAG flow runtime: invoke/status/cancel) ---
     linker
         .func_wrap("tentaflow", "flow_invoke_v1", flow::flow_invoke_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja flow_invoke_v1: {e}"))?;
@@ -369,7 +369,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "flow_cancel_v1", flow::flow_cancel_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja flow_cancel_v1: {e}"))?;
 
-    // --- Vector API (F1c P3 — embedded usearch HNSW + mmap) ---
+    // --- Vector API (F1c P3 - embedded usearch HNSW + mmap) ---
     {
         linker
             .func_wrap("tentaflow", "vector_upsert_v1", vector::vector_upsert_v1)
@@ -389,12 +389,12 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .map_err(|e| anyhow::anyhow!("Rejestracja vector_delete_v1: {e}"))?;
     }
 
-    // --- Document parse API (RAG E1.2 — vision OBRAZ → markdown + bloki) ---
+    // --- Document parse API (RAG E1.2 - vision OBRAZ → markdown + bloki) ---
     linker
         .func_wrap("tentaflow", "doc_parse_v1", doc_parse::doc_parse_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja doc_parse_v1: {e}"))?;
 
-    // --- Ingest-as-flow API (RAG Partia 3 — binarny dokument → flow rag:ingest) ---
+    // --- Ingest-as-flow API (RAG Partia 3 - binarny dokument → flow rag:ingest) ---
     linker
         .func_wrap(
             "tentaflow",
@@ -403,7 +403,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         )
         .map_err(|e| anyhow::anyhow!("Rejestracja ingest_invoke_v1: {e}"))?;
 
-    // --- Document/blob store API (RAG E1.3 — per-instancja upload pliku) ---
+    // --- Document/blob store API (RAG E1.3 - per-instancja upload pliku) ---
     linker
         .func_wrap("tentaflow", "document_put_v1", document::document_put_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja document_put_v1: {e}"))?;
@@ -421,7 +421,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         .func_wrap("tentaflow", "document_list_v1", document::document_list_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja document_list_v1: {e}"))?;
 
-    // --- Graph API (RAG 0.2 — embedded CozoDB per-addon per-collection graphs) ---
+    // --- Graph API (RAG 0.2 - embedded CozoDB per-addon per-collection graphs) ---
     #[cfg(feature = "graph")]
     {
         linker
@@ -452,7 +452,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .map_err(|e| anyhow::anyhow!("Rejestracja graph_delete_v1: {e}"))?;
     }
 
-    // --- Alias API (F1a M1.W5 — readonly: alias_get / alias_list_owned) ---
+    // --- Alias API (F1a M1.W5 - readonly: alias_get / alias_list_owned) ---
     linker
         .func_wrap("tentaflow", "alias_get_v1", aliases::alias_get_v1)
         .map_err(|e| anyhow::anyhow!("Rejestracja alias_get_v1: {e}"))?;
@@ -471,7 +471,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
         )
         .map_err(|e| anyhow::anyhow!("Rejestracja alias_list_available_v1: {e}"))?;
 
-    // --- Camera API (F1a M1.W6 — TentaVision camera ingest) ---
+    // --- Camera API (F1a M1.W6 - TentaVision camera ingest) ---
     #[cfg(feature = "camera")]
     {
         linker
@@ -604,7 +604,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             )
             .map_err(|e| anyhow::anyhow!("Rejestracja camera_credentials_rotate_v1: {e}"))?;
 
-        // --- Streaming API (F1a M1.W7 — TentaVision frame bus + PickupToken) ---
+        // --- Streaming API (F1a M1.W7 - TentaVision frame bus + PickupToken) ---
         linker
             .func_wrap(
                 "tentaflow",
@@ -619,7 +619,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             .func_wrap("tentaflow", "stream_close_v1", streaming::stream_close_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja stream_close_v1: {e}"))?;
 
-        // --- Bus API (M3b — TentaBus addon host functions, PLAN §6.4) ---
+        // --- Bus API (M3b - TentaBus addon host functions, PLAN §6.4) ---
         linker
             .func_wrap("tentaflow", "bus_publish_v1", bus::bus_publish_v1)
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_publish_v1: {e}"))?;
@@ -652,7 +652,7 @@ pub fn register_host_functions(linker: &mut WasmLinker<AddonState>) -> Result<()
             )
             .map_err(|e| anyhow::anyhow!("Rejestracja bus_consume_close_v1: {e}"))?;
 
-        // --- Recording API (F1a M1.W8 — TentaVision recording manager + frame_url) ---
+        // --- Recording API (F1a M1.W8 - TentaVision recording manager + frame_url) ---
         linker
             .func_wrap(
                 "tentaflow",
@@ -901,7 +901,7 @@ pub fn get_memory(caller: &mut WasmCaller<'_, AddonState>) -> Option<WasmMemory>
     caller.get_export("memory")?.into_memory()
 }
 
-/// Loguje operacje do audit log w DB (backward-compat — deleguje do
+/// Loguje operacje do audit log w DB (backward-compat - deleguje do
 /// `audit_log_with_risk` z RiskClass::Unclassified). Uzywane przez host
 /// functions sprzed F1a (storage, http, llm, ui, events, secrets, ...).
 pub fn audit_log(
@@ -926,11 +926,11 @@ pub fn audit_log(
 }
 
 /// Loguje operacje do audit log z pelnym kontekstem F1a:
-/// - `risk_class` — klasyfikacja RODO wpisu (A/B/C/unclassified).
-/// - `related_claim_id` — powiazany claim (gate evaluation, F2).
-/// - `request_id` — korelacja wielu wpisow w obrebie jednego wywolania.
+/// - `risk_class` - klasyfikacja RODO wpisu (A/B/C/unclassified).
+/// - `related_claim_id` - powiazany claim (gate evaluation, F2).
+/// - `request_id` - korelacja wielu wpisow w obrebie jednego wywolania.
 ///
-/// Wpisy klasy B/C maja indeks partial w DB — szybkie kwerendy zgodnosciowe.
+/// Wpisy klasy B/C maja indeks partial w DB - szybkie kwerendy zgodnosciowe.
 #[allow(clippy::too_many_arguments)]
 pub fn audit_log_with_risk(
     state: &AddonState,
@@ -949,7 +949,7 @@ pub fn audit_log_with_risk(
     drop(lock_wait);
     let _audit_timer = crate::services::pipeline_rate::timer("host.audit_write", &state.addon_id);
     if let Ok(conn) = writer {
-        // F1b P4 (DoD-15) — extend each row with a Merkle hash linked to the
+        // F1b P4 (DoD-15) - extend each row with a Merkle hash linked to the
         // previous row's hash. The single writer connection serializes us against
         // every other writer, so the SELECT(latest hash) + INSERT pair is
         // atomic without an explicit transaction. Pre-bind the timestamp the
@@ -986,7 +986,7 @@ pub fn audit_log_with_risk(
                 }
             };
 
-        // F2 P1.b — `org_id` is written to the row but NOT folded into the
+        // F2 P1.b - `org_id` is written to the row but NOT folded into the
         // chain hash. Extending `AuditRowHashInput` would invalidate every
         // pre-F2 chained row on disk; a column-only addition keeps the
         // verifier compatible with historical rows. Fallback to
@@ -1015,9 +1015,9 @@ fn fnv1a_hash(s: &str) -> i64 {
     super::utils::fnv1a_hash(s)
 }
 
-/// Sprawdza uprawnienie addonu — zwraca true jesli przyznane.
-/// Uprawnienia sa boolean (przyznane/nieprzyznane) — bez poziomow dostepu.
-/// CR-006: Brak user_id nie powoduje automatycznego przyznania uprawnien —
+/// Sprawdza uprawnienie addonu - zwraca true jesli przyznane.
+/// Uprawnienia sa boolean (przyznane/nieprzyznane) - bez poziomow dostepu.
+/// CR-006: Brak user_id nie powoduje automatycznego przyznania uprawnien -
 /// wymaga jawnego ustawienia flagi is_system_call.
 pub fn check_permission(state: &AddonState, permission_type: &str, resource: Option<&str>) -> bool {
     // Najpierw sprawdz czy addon deklaruje to uprawnienie
@@ -1025,7 +1025,7 @@ pub fn check_permission(state: &AddonState, permission_type: &str, resource: Opt
         return false;
     }
 
-    // Jesli brak user_id — sprawdz czy to jawne wywolanie systemowe
+    // Jesli brak user_id - sprawdz czy to jawne wywolanie systemowe
     let user_id = match state.user_id.as_deref() {
         Some(id) => id,
         None => {
@@ -1042,7 +1042,7 @@ pub fn check_permission(state: &AddonState, permission_type: &str, resource: Opt
 }
 
 // =============================================================================
-// Tool register — host function
+// Tool register - host function
 // =============================================================================
 
 /// Host function: rejestruje narzedzie addonu (dla LLM tool calling)

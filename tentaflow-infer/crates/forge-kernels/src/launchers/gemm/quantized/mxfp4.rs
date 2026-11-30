@@ -1,4 +1,4 @@
-// ===== File: mxfp4.rs — GGUF MXFP4 =====
+// ===== File: mxfp4.rs - GGUF MXFP4 =====
 use super::*;
 
 impl Kernels {

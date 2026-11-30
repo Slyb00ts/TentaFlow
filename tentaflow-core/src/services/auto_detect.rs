@@ -1,11 +1,11 @@
-// ============ File: services/auto_detect.rs — best-effort discovery of external daemons at startup ============
+// ============ File: services/auto_detect.rs - best-effort discovery of external daemons at startup ============
 //
 // Some engines run as user-installed daemons (e.g. Ollama). On boot we look for
 // their binary in `PATH` and probe their default endpoint; if both succeed and
 // no `services` row already references that engine_id, we register it as an
 // `External` service so routing can use it without a manual deploy step.
 //
-// Failures are silent and non-fatal — auto-detect is convenience, not a
+// Failures are silent and non-fatal - auto-detect is convenience, not a
 // requirement. Any error is logged at `warn` and the rest of startup proceeds.
 
 use std::sync::Arc;
@@ -28,7 +28,7 @@ pub async fn auto_register_ollama(
     ports: Arc<PortAllocator>,
     settings_cipher: &crate::crypto::SettingsCipher,
 ) -> Result<Option<i64>> {
-    // 1. Manifest must be in the registry — it carries the canonical
+    // 1. Manifest must be in the registry - it carries the canonical
     //    detection_endpoint and detection_health_path.
     let reg = registry();
     let manifest = match reg.by_id("ollama") {
@@ -75,7 +75,7 @@ pub async fn auto_register_ollama(
     }
 
     // 4. Already registered? `engine_id` plus deploy_method=External is the
-    //    natural primary key for an external row — at most one per engine.
+    //    natural primary key for an external row - at most one per engine.
     let already = {
         let conn = db
             .read()
@@ -127,7 +127,7 @@ pub async fn auto_register_ollama(
             Ok(Some(outcome.endpoint.handle.id))
         }
         Err(DeployError::Other(msg)) if msg.contains("unreachable") => {
-            // Daemon went down between our probe and the strategy probe — fine.
+            // Daemon went down between our probe and the strategy probe - fine.
             tracing::debug!("auto_detect: ollama became unreachable mid-deploy: {}", msg);
             Ok(None)
         }

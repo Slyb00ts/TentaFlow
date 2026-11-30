@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lidar/icp.rs — robust point-to-point ICP on SE(3) (KISS-ICP style).
+// File: lidar/icp.rs - robust point-to-point ICP on SE(3) (KISS-ICP style).
 // Purpose: align a downsampled scan to the local VoxelMap. Point-to-point (no
 // surface normals needed) with a Huber robust weight and a max-correspondence
 // gate. Gauss-Newton on the se(3) tangent with a LEFT perturbation:

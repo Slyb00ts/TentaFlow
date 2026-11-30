@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-server: OpenAI-compatible HTTP frontend =====
+# ===== File: Cargo.toml - forge-server: OpenAI-compatible HTTP frontend =====
 [package]
 name = "forge-server"
 version.workspace = true

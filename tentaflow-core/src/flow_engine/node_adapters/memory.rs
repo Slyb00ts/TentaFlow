@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/memory.rs
-// Opis: MemoryNodeAdapter — query/store w grafie wiedzy przez MemoryStore.
+// Opis: MemoryNodeAdapter - query/store w grafie wiedzy przez MemoryStore.
 //       Tryb "query" (default): pobiera kontekst dla payload.Text i dopisuje
 //       jako System message do envelope.context.system_prompts. Tryb "store":
 //       zapisuje payload.Text do memory engine'u. Plan v4.2 D1: brak
-//       cross-node lookupu — query/store budowane wyłącznie z inputs[0]
+//       cross-node lookupu - query/store budowane wyłącznie z inputs[0]
 //       envelope + node config + ctx.session_id.
 // =============================================================================
 
@@ -176,7 +176,7 @@ impl NodeAdapter for MemoryNodeAdapter {
                 };
                 let _receipt = ctx.memory.store(record).await?;
                 // Store mode: passthrough envelope. Outcome może iść w meta
-                // gdyby adapter chciał raportować — dziś tylko side effect.
+                // gdyby adapter chciał raportować - dziś tylko side effect.
                 let out: FlowEnvelope = (**envelope).clone();
                 Ok(out)
             }

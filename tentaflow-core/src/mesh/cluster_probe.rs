@@ -93,7 +93,7 @@ pub fn same_subnet(ip_a: &str, mask_a: &str, ip_b: &str, mask_b: &str) -> bool {
     net_a == net_b
 }
 
-/// Filtruj pary interfejsow — zostaw tylko te w tym samym subnecie
+/// Filtruj pary interfejsow - zostaw tylko te w tym samym subnecie
 pub fn filter_reachable_pairs(nodes: &[Vec<NodeInterface>]) -> Vec<(NodeInterface, NodeInterface)> {
     let mut pairs = Vec::new();
 
@@ -113,7 +113,7 @@ pub fn filter_reachable_pairs(nodes: &[Vec<NodeInterface>]) -> Vec<(NodeInterfac
 }
 
 // =============================================================================
-// Strategia probing — najszybszy interfejs per para
+// Strategia probing - najszybszy interfejs per para
 // =============================================================================
 
 /// Dla kazdej pary nodow posortuj interfejsy od najszybszego.
@@ -244,7 +244,7 @@ pub fn optimal_assignment(probe_results: &[PairProbeResult]) -> DetectionResult 
     }
 
     // Per-node assignment: interfejs na ktorym node widzi WSZYSTKIE inne nody
-    // Jesli nie ma takiego — interfejs z najwyzsza suma bandwidth
+    // Jesli nie ma takiego - interfejs z najwyzsza suma bandwidth
     let all_node_ids: Vec<String> = {
         let mut ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for r in probe_results {
@@ -304,7 +304,7 @@ pub fn optimal_assignment(probe_results: &[PairProbeResult]) -> DetectionResult 
                 .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
                 .map(|(iface, _)| (*iface).clone())
         } else {
-            // Brak interfejsu widocznego dla wszystkich — wybierz z najwyzsza suma bandwidth
+            // Brak interfejsu widocznego dla wszystkich - wybierz z najwyzsza suma bandwidth
             iface_bandwidth
                 .iter()
                 .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
@@ -354,7 +354,7 @@ pub fn optimal_assignment(probe_results: &[PairProbeResult]) -> DetectionResult 
         "partial".to_string()
     };
 
-    let is_mixed = false; // Nie uzywamy mixed — jest jedna konfiguracja
+    let is_mixed = false; // Nie uzywamy mixed - jest jedna konfiguracja
 
     DetectionResult {
         assignments,
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn test_same_subnet_different_masks() {
-        // /24 i /16 — bardziej restrykcyjna maska (/24) decyduje
+        // /24 i /16 - bardziej restrykcyjna maska (/24) decyduje
         assert!(same_subnet(
             "192.168.1.10",
             "255.255.255.0",

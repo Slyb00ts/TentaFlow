@@ -1,4 +1,4 @@
-// ===== File: checkpoint.rs — one way in, whatever the checkpoint is =====
+// ===== File: checkpoint.rs - one way in, whatever the checkpoint is =====
 //
 // A model on disk is a directory of safetensors with a `config.json`, or a
 // single `.gguf` file, or an MLX export that looks like the first but packs its
@@ -9,7 +9,7 @@
 // So that decision is made once, here, and everything above sees the same two
 // things: a `ModelDescriptor` that answers "which tensor plays which role", and
 // a `TensorSource` that answers "give me its bytes". A model built on top of
-// those never learns which format it was loaded from — which is the point, and
+// those never learns which format it was loaded from - which is the point, and
 // the reason a second loader per platform is a bug rather than a feature.
 
 use std::path::Path;
@@ -34,7 +34,7 @@ enum Store {
     Gguf(Box<Gguf>),
     SafeTensors {
         st: Box<ShardedSafeTensors>,
-        /// Kept because `MlxSource` is built from it on every borrow — the
+        /// Kept because `MlxSource` is built from it on every borrow - the
         /// quantization config lives in the same JSON as the architecture.
         config: String,
     },
@@ -73,7 +73,7 @@ impl Checkpoint {
     /// The reader for this checkpoint's tensors.
     ///
     /// Borrowed rather than stored, because a source is a thin view over the
-    /// backing store — and because which source applies is a property of the
+    /// backing store - and because which source applies is a property of the
     /// store, not a choice the caller should be able to get wrong.
     pub fn source(&self) -> Box<dyn TensorSource + '_> {
         match &self.store {
@@ -82,7 +82,7 @@ impl Checkpoint {
                 Some(mlx) => Box::new(mlx),
                 // Schemat kwantyzacji jest własnością CHECKPOINTU, a nie
                 // wołającego. Wpisane tu na sztywno `None` znaczyło, że NVFP4
-                // z compressed-tensors czytało się jako brak tensora — czyli
+                // z compressed-tensors czytało się jako brak tensora - czyli
                 // że tą drogą nie dawało się go wczytać w ogóle.
                 None => Box::new(StSource {
                     st,

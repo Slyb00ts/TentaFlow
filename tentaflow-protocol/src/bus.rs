@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus.rs — TentaBus M1 wire protocol (SUM/tentabus/PLAN.md §6.2)
+// File: bus.rs - TentaBus M1 wire protocol (SUM/tentabus/PLAN.md §6.2)
 // =============================================================================
 //
 // One `MessageBody::BusBody(BusPayload)` variant carries the whole family
-// (topics, groups, DLQ, ACL, quotas, message preview, stats) — same pack
+// (topics, groups, DLQ, ACL, quotas, message preview, stats) - same pack
 // pattern as `BenchmarkPayload`/`EventsPayload`: `MessageBody` is tagged by
 // variant NAME, not index, so this crate is free to add/append `BusPayload`
 // variants without touching `SCHEMA_VERSION` again as long as they land at
@@ -13,7 +13,7 @@
 // to diff against PLAN.md).
 //
 // Every enum-ish topic/group/ACL field crosses the wire as a plain `String`
-// (never a shared Rust enum) — `tentaflow-protocol` has no dependency on
+// (never a shared Rust enum) - `tentaflow-protocol` has no dependency on
 // `tentaflow-core::bus`, and the strings already match the `as_str()`/
 // `parse()` convention `tentaflow-core/src/bus/topics.rs` uses to persist
 // the same fields to SQLite, so the dispatch layer's translation is a
@@ -22,10 +22,10 @@
 // `Vec<u8>` fields use `#[serde(with = "serde_bytes")]` (CBOR byte string,
 // one bulk copy) per this crate's existing convention (`project_studio.rs`,
 // `mesh.rs`). An OPTIONAL byte field (record key) is modeled as a plain,
-// possibly-empty `Vec<u8>` rather than `Option<Vec<u8>>` — matching every
+// possibly-empty `Vec<u8>` rather than `Option<Vec<u8>>` - matching every
 // other byte field in this file rather than introducing a second pattern
 // (`serde_bytes` has no direct `Option<Vec<u8>>` support without a custom
-// shim) — an empty key is otherwise meaningless for `PublishRecord` anyway
+// shim) - an empty key is otherwise meaningless for `PublishRecord` anyway
 // (PLAN §3.1 dedup/partitioning both need a real key to do anything).
 //
 // New struct fields MUST carry `#[serde(default)]` (PLAN §6.2) so a peer
@@ -52,7 +52,7 @@ pub const CORRELATION_ID_MAX_LEN: usize = 128;
 
 /// Partial topic settings for `TopicCreateRequest`/`TopicUpdateRequest`.
 /// Every field absent (`None`) means "use the server default" on create, or
-/// "leave unchanged" on update — same semantics as `bus::topics::
+/// "leave unchanged" on update - same semantics as `bus::topics::
 /// TopicOptions`, which this maps to 1:1 in the dispatch handler.
 #[derive(Debug, Clone, Default, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusTopicOptionsWire {
@@ -67,7 +67,7 @@ pub struct BusTopicOptionsWire {
     pub cleanup_policy: Option<String>,
     /// 'at_least_once'. `'fire_and_forget'` still parses (topics persisted
     /// before the server started refusing it carry the string), but a
-    /// create/update that SENDS it is rejected — the mode is not
+    /// create/update that SENDS it is rejected - the mode is not
     /// implemented and every topic is served at-least-once. See
     /// `bus::topics::reject_fire_and_forget` in tentaflow-core.
     #[serde(default)]
@@ -94,10 +94,10 @@ pub struct BusTopicOptionsWire {
     pub acks: Option<String>,
     /// Advanced override, wins over `durability_class` below when both are
     /// set. 'os' | 'fsync_batch' | 'fsync_batch_full' | 'fsync_interval:<ms>'
-    /// (`<ms>` is 1-1000, e.g. 'fsync_interval:50' — owner decision B), OR
+    /// (`<ms>` is 1-1000, e.g. 'fsync_interval:50' - owner decision B), OR
     /// the sentinel `'auto'`. `'auto'` is never a stored/valid
     /// `DurabilityPolicy` and never round-trips back out on a
-    /// `BusTopicConfigWire`/`BusTopicSummaryWire` — on `TopicUpdateRequest`
+    /// `BusTopicConfigWire`/`BusTopicSummaryWire` - on `TopicUpdateRequest`
     /// it means "stop overriding, clear any explicit policy and go back to
     /// whatever `durability_class` says" (resolved from `durability_class`
     /// below IF also given in the SAME request, otherwise from this
@@ -110,7 +110,7 @@ pub struct BusTopicOptionsWire {
     /// `durability` policy server-side per node environment when
     /// `durability` itself is unset: 'standard' | 'critical'. Absent means
     /// "use the server default" on create ('standard'), or "leave
-    /// unchanged" on update — same `Option` semantics as every other field
+    /// unchanged" on update - same `Option` semantics as every other field
     /// here.
     #[serde(default)]
     pub durability_class: Option<String>,
@@ -125,7 +125,7 @@ pub struct BusTopicOptionsWire {
     pub description: Option<String>,
 }
 
-/// Full topic config as read back after create/update/detail — mirrors
+/// Full topic config as read back after create/update/detail - mirrors
 /// `bus::topics::TopicConfig` field-for-field. `org_id` is deliberately
 /// absent: it is always the caller's own org (single-tenant per session),
 /// never a cross-org value a client could spoof into a create/update.
@@ -152,16 +152,16 @@ pub struct BusTopicConfigWire {
     /// | 'fsync_interval:50' (owner decision B).
     pub durability: String,
     /// Coarse class the resolved `durability` policy above corresponds to
-    /// (owner decision B, `topics::TopicConfig::durability_class()`) —
+    /// (owner decision B, `topics::TopicConfig::durability_class()`) -
     /// 'standard' | 'critical'. v143: the STORED class when one is
-    /// persisted, else derived from `durability`'s policy family — see
+    /// persisted, else derived from `durability`'s policy family - see
     /// `durability_explicit` below to tell which case this is.
     #[serde(default)]
     pub durability_class: String,
     /// v143 (`SUM/tentabus/KRYTYK-M1-R5.md` R5-1/R5-7): `true` iff
     /// `durability` is an explicit override, i.e. no class is currently
     /// stored for this topic (`topics::TopicConfig::durability_explicit()`)
-    /// — the honest signal an "(explicit policy)" UI label needs, which
+    /// - the honest signal an "(explicit policy)" UI label needs, which
     /// `durability_class` alone cannot provide (it always has SOME value,
     /// stored or derived, and cannot tell the two apart on its own).
     #[serde(default)]
@@ -187,7 +187,7 @@ pub struct BusTopicConfigWire {
 }
 
 /// One row of `TopicListResponse`. Deliberately narrower than
-/// `BusTopicConfigWire` — a list view needs enough to render PLAN's M01
+/// `BusTopicConfigWire` - a list view needs enough to render PLAN's M01
 /// table (name, partitions, retention, replication, environment) without
 /// forcing every row through the full config struct; `TopicDetailRequest`
 /// returns the full config for one topic.
@@ -202,11 +202,11 @@ pub struct BusTopicSummaryWire {
     pub cleanup_policy: String,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
-    /// `true` for a `__dlq.*` topic — the UI filters/badges these instead
+    /// `true` for a `__dlq.*` topic - the UI filters/badges these instead
     /// of hiding them, per PLAN §3.3 ("DLQ jest topikiem, nie osobnym
     /// ekranem").
     pub is_dlq: bool,
-    /// Resolved policy string (`BusTopicConfigWire::durability`'s doc) —
+    /// Resolved policy string (`BusTopicConfigWire::durability`'s doc) -
     /// v143 follow-up to `SUM/tentabus/KRYTYK-M1-R5.md` R5-1: the M01
     /// topic list previously had no durability information at all, so
     /// every row silently fell back to a UI-side "standard" guess
@@ -215,7 +215,7 @@ pub struct BusTopicSummaryWire {
     /// failing.
     #[serde(default)]
     pub durability: String,
-    /// `BusTopicConfigWire::durability_class`'s doc — 'standard' |
+    /// `BusTopicConfigWire::durability_class`'s doc - 'standard' |
     /// 'critical'.
     #[serde(default)]
     pub durability_class: String,
@@ -223,7 +223,7 @@ pub struct BusTopicSummaryWire {
     #[serde(default)]
     pub durability_explicit: bool,
     /// The topic's declared payload content type (`BusTopicConfigWire::
-    /// content_type`) — lets the topic list show "HL7 v2 · JSON · XML"
+    /// content_type`) - lets the topic list show "HL7 v2 · JSON · XML"
     /// without a `TopicDetail` round trip per row. Empty on a peer built
     /// before this field existed.
     #[serde(default)]
@@ -239,7 +239,7 @@ pub struct BusTopicSummaryWire {
 /// offset / total records ever appended and still retained) is read from
 /// `BusService::partition_stats` (follow-up toru P, task 3), the same
 /// no-consumer-session read-only introspection call `earliest_offset`/
-/// `size_bytes`/`segments` below now come from too — `TopicDetail` no
+/// `size_bytes`/`segments` below now come from too - `TopicDetail` no
 /// longer needs to open a throwaway probe consumer per partition to report
 /// this.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -248,25 +248,25 @@ pub struct BusPartitionInfoWire {
     pub log_end_offset: u64,
     /// Oldest offset still retained on this partition (PLAN §6.2 "wykryj
     /// lukę retencji"). `0` on a peer built before this field existed
-    /// (`#[serde(default)]`) — indistinguishable from a genuinely empty
+    /// (`#[serde(default)]`) - indistinguishable from a genuinely empty
     /// partition, which is the same ambiguity `PeekResult`'s callers already
     /// accept.
     #[serde(default)]
     pub earliest_offset: u64,
     /// Sum of this partition's SEALED segments only (`PartitionStats`'
-    /// doc — the still-growing active segment has no byte-length getter on
-    /// the engine's public surface yet) — a lower bound on real disk usage,
+    /// doc - the still-growing active segment has no byte-length getter on
+    /// the engine's public surface yet) - a lower bound on real disk usage,
     /// not an exact figure.
     #[serde(default)]
     pub size_bytes: u64,
     /// Number of sealed (rolled, immutable) segments backing this
-    /// partition — lets the UI distinguish "one small active segment" from
+    /// partition - lets the UI distinguish "one small active segment" from
     /// "many rolled segments retention has not caught up with yet".
     #[serde(default)]
     pub segments: u32,
     /// M2 (PLAN-M2 §1f), additive: this partition's current leader, `None`
     /// only when the coordinator itself does not know it yet (mid
-    /// election) — never `None` on a peer built before this field existed
+    /// election) - never `None` on a peer built before this field existed
     /// (`#[serde(default)]` decodes that as `None` too, indistinguishable
     /// from "unknown"; the M03 UI must treat both the same way).
     #[serde(default)]
@@ -275,20 +275,20 @@ pub struct BusPartitionInfoWire {
     /// that has never had a leader election.
     #[serde(default)]
     pub leader_epoch: u32,
-    /// `len(isr)` — `1` for an RF=1 topic (this node only).
+    /// `len(isr)` - `1` for an RF=1 topic (this node only).
     #[serde(default)]
     pub isr_count: u32,
-    /// `len(replicas)` — `1` for an RF=1 topic.
+    /// `len(replicas)` - `1` for an RF=1 topic.
     #[serde(default)]
     pub replica_count: u32,
     /// M2 (PLAN-M2 §1f), additive: the REAL high watermark, now that
-    /// `hw` and `leo` can diverge under RF>=3 (K-M2-1) — `log_end_offset`
+    /// `hw` and `leo` can diverge under RF>=3 (K-M2-1) - `log_end_offset`
     /// above keeps its M1 meaning (this node's own log tail) so no
     /// existing caller's semantics silently change; this field is the new,
     /// separately-tracked one the M06/M03 UI reads instead.
     #[serde(default)]
     pub high_watermark: u64,
-    /// Timestamp of the record at `earliest_offset` — "najstarsza
+    /// Timestamp of the record at `earliest_offset` - "najstarsza
     /// wiadomość z …". `None` for an empty partition, for a caller without
     /// read access to the topic, and on a peer built before this field
     /// existed.
@@ -296,7 +296,7 @@ pub struct BusPartitionInfoWire {
     pub earliest_timestamp_ms: Option<i64>,
 }
 
-/// One row of `TopicDetailResponse.groups` — a consumer group's summed lag
+/// One row of `TopicDetailResponse.groups` - a consumer group's summed lag
 /// across every partition of the ONE topic being detailed (PLAN M03's
 /// "Partycje i repliki"/overview KPI), not the group's lag on every topic
 /// it subscribes to (see `GroupDetailResponse` for the per-partition,
@@ -330,11 +330,11 @@ pub struct BusGroupSummaryWire {
     /// node cannot measure it (the caller may not read the topic, or it holds
     /// no replica of a partition; a replica measures it from its own high
     /// watermark and the offsets that reached it, so it can trail the leader)
-    /// and on a peer built before this field existed — never a guessed `0`.
+    /// and on a peer built before this field existed - never a guessed `0`.
     #[serde(default)]
     pub lag_total: Option<u64>,
     /// Whether the caller may pause/resume this group and move its reading
-    /// place — the same rule as `TopicDetailResponse.access.can_admin`
+    /// place - the same rule as `TopicDetailResponse.access.can_admin`
     /// (Admin on the group's topic AND the caller's org Admin role), so the
     /// consumer list never offers an action the server would refuse. `false`
     /// from a peer built before this field existed.
@@ -356,7 +356,7 @@ pub struct BusGroupSummaryWire {
     pub from_replica: bool,
 }
 
-/// One partition's state for `GroupDetailResponse` — `committed_offset` is
+/// One partition's state for `GroupDetailResponse` - `committed_offset` is
 /// DERIVED (`high_watermark - lag`, both read live off the engine), not
 /// stored directly, because `bus::mod`'s public surface exposes lag but not
 /// a raw committed-offset getter outside a `ConsumerHandle`'s own owner.
@@ -399,7 +399,7 @@ pub enum BusOffsetResetMode {
         offset: u64,
     },
     /// Resets to the first offset whose record timestamp is `>= ts_ms`
-    /// (PLAN M04's 4th mode, follow-up toru P task 4) — resolved via
+    /// (PLAN M04's 4th mode, follow-up toru P task 4) - resolved via
     /// `BusService::resolve_offset_for_timestamp`, which wraps the engine's
     /// `PartitionReader::fetch_from_timestamp`. Appended as this enum's last
     /// variant (this crate's append-only convention) rather than inserted
@@ -433,7 +433,7 @@ pub struct BusMessagePreviewWire {
     pub key: Vec<u8>,
     pub headers: Vec<BusHeaderWire>,
     /// Truncated to the per-record preview budget the dispatch handler
-    /// enforces (PLAN §6.2) — never the full payload for a `BlobRef`-backed
+    /// enforces (PLAN §6.2) - never the full payload for a `BlobRef`-backed
     /// record (see `is_blob_ref`).
     #[serde(with = "serde_bytes")]
     pub payload_preview: Vec<u8>,
@@ -454,12 +454,12 @@ pub struct BusMessagePreviewWire {
 }
 
 /// Per-partition `MessagesBrowse`/`DlqList` metadata (follow-up toru P,
-/// task 1) — one entry per partition the request actually read, sourced
+/// task 1) - one entry per partition the request actually read, sourced
 /// from `BusService::peek`'s `PeekResult.high_watermark`/`earliest_offset`
 /// (the SAME partition snapshot `records` came from, no second round trip).
 /// `has_more`/`next_offset` here are the PER-PARTITION equivalents of this
 /// result's own top-level `has_more`/`next_offset` (kept for the existing
-/// UI, see that field's doc) — a client that wants to keep paging one
+/// UI, see that field's doc) - a client that wants to keep paging one
 /// partition at a time (rather than restarting the whole multi-partition
 /// browse) uses these instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -477,7 +477,7 @@ pub struct BusBrowsePartitionInfoWire {
 }
 
 /// One `(partition, offset)` starting point for a `MessagesBrowseRequest`/
-/// `DlqListRequest.from_offsets` (follow-up toru P task 1) — lets a client
+/// `DlqListRequest.from_offsets` (follow-up toru P task 1) - lets a client
 /// resume EACH partition from wherever it last left off, instead of the
 /// single scalar `from_offset` applied identically to every partition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -490,19 +490,19 @@ pub struct BusPartitionOffsetWire {
 pub struct BusMessagesBrowseResultWire {
     pub records: Vec<BusMessagePreviewWire>,
     /// `true` when more records exist past `records.last()` (the request's
-    /// `limit`/1 MiB budget was hit before the partition ran out) — the UI's
+    /// `limit`/1 MiB budget was hit before the partition ran out) - the UI's
     /// cue to offer "load more" starting at `next_offset`. Aggregate across
     /// every partition the request read (`true` iff ANY partition has more)
-    /// — kept exactly as before for the existing UI; see `partitions` for
+    /// - kept exactly as before for the existing UI; see `partitions` for
     /// the per-partition breakdown.
     pub has_more: bool,
-    /// Aggregate "resume here" scalar — kept exactly as before (the highest
+    /// Aggregate "resume here" scalar - kept exactly as before (the highest
     /// `next_offset` across every partition read) for the existing UI's
     /// scalar `from_offset` follow-up request; see `partitions` for the
     /// per-partition equivalents a client should prefer once it understands
     /// them.
     pub next_offset: u64,
-    /// Per-partition breakdown (follow-up toru P task 1) — empty on a peer
+    /// Per-partition breakdown (follow-up toru P task 1) - empty on a peer
     /// built before this field existed (`#[serde(default)]`).
     #[serde(default)]
     pub partitions: Vec<BusBrowsePartitionInfoWire>,
@@ -519,7 +519,7 @@ pub struct BusDlqRecordWire {
     /// `dlq.source_offset`, `dlq.group_id`, `dlq.attempts`,
     /// `dlq.first_failed_at_ms`, `dlq.last_failed_at_ms`, `dlq.reason`,
     /// `dlq.error_message`) plus whatever non-`tf.*` headers the original
-    /// record carried (`bus::dlq::build_dlq_record`'s doc) — never `tf.*`.
+    /// record carried (`bus::dlq::build_dlq_record`'s doc) - never `tf.*`.
     pub headers: Vec<BusHeaderWire>,
     #[serde(with = "serde_bytes")]
     pub payload_preview: Vec<u8>,
@@ -535,7 +535,7 @@ pub struct BusDlqListResultWire {
     pub records: Vec<BusDlqRecordWire>,
     pub has_more: bool,
     pub next_offset: u64,
-    /// See `BusMessagesBrowseResultWire::partitions`'s doc — same shape,
+    /// See `BusMessagesBrowseResultWire::partitions`'s doc - same shape,
     /// same follow-up.
     #[serde(default)]
     pub partitions: Vec<BusBrowsePartitionInfoWire>,
@@ -545,11 +545,11 @@ pub struct BusDlqListResultWire {
 // ACL (SUM/tentabus/DECYZJE-2026-09-22.md, `topic-acl-actions`:
 // `resource_permissions` with `resource_type = "topic"`, migration 168 adds
 // an `action` column so a subject can hold independent read/write/admin
-// grants instead of one row applying to every action — see the
+// grants instead of one row applying to every action - see the
 // authorizer's doc for the full priority chain)
 // =============================================================================
 
-/// A peer that predates migration 168 never sends `action` — defaulting to
+/// A peer that predates migration 168 never sends `action` - defaulting to
 /// `'*'` reproduces the only meaning a row could have back then (applies to
 /// every action), so an old `AclSetRequest` still behaves exactly as before.
 fn default_acl_action() -> String {
@@ -558,14 +558,14 @@ fn default_acl_action() -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusAclEntryWire {
-    /// 'user' | 'group' | 'api_key' | 'addon' (migration 177 — an addon is
+    /// 'user' | 'group' | 'api_key' | 'addon' (migration 177 - an addon is
     /// its own kind of subject, never a user with the same id).
     pub subject_type: String,
     pub subject_id: String,
     /// 'allow' | 'deny'.
     pub access_level: String,
     /// 'read' | 'write' | 'admin' | '*' (matches every action). Absent on
-    /// a pre-168 wire payload — decodes to `'*'` via `default_acl_action`.
+    /// a pre-168 wire payload - decodes to `'*'` via `default_acl_action`.
     #[serde(default = "default_acl_action")]
     pub action: String,
     /// Display name of the subject (user name, group name, API key name).
@@ -578,7 +578,7 @@ pub struct BusAclEntryWire {
 }
 
 // =============================================================================
-// Field policies (SUM/tentabus/POLITYKI-POL.md — per-field access control,
+// Field policies (SUM/tentabus/POLITYKI-POL.md - per-field access control,
 // distinct from the coarse per-topic ACL above: a subject can be ALLOWED on
 // a topic's ACL yet still be restricted to a subset of its fields by a
 // field policy). One `BusFieldPolicyWire` mirrors one `bus_field_policies`
@@ -688,7 +688,7 @@ pub struct BusFieldHashKeyWire {
 }
 
 // =============================================================================
-// Schema registry (SUM/tentabus/PLAN-F3.md §2 — a versioned, org-scoped
+// Schema registry (SUM/tentabus/PLAN-F3.md §2 - a versioned, org-scoped
 // schema subject/version pair. `BusSchemaSubjectWire` mirrors one
 // `bus_schema_subjects` row (`schema_registry::registry::SubjectInfo`),
 // `BusSchemaVersionWire` mirrors one immutable `bus_schema_versions` row
@@ -712,7 +712,7 @@ pub struct BusSchemaSubjectWire {
     pub created_by: Option<String>,
     pub created_at_ms: i64,
     pub updated_at_ms: i64,
-    /// Topics of this org whose `schema_id` names this subject — the same
+    /// Topics of this org whose `schema_id` names this subject - the same
     /// set the hard-delete guard refuses on. Empty on a peer built before
     /// this field existed.
     #[serde(default)]
@@ -756,14 +756,14 @@ pub struct BusQuotaWire {
     /// REAL configured rate instead of an unconditional `None`. Kept as
     /// `Option` (rather than promoted to a plain `u32`/`u64`) so a client
     /// that round-trips a value read from an OLDER server (which really did
-    /// always send `None` here) does not have to invent a fake number —
+    /// always send `None` here) does not have to invent a fake number -
     /// `None` still means "unknown", `Some(0)` still means "unlimited" per
     /// `bus::quota`'s token-bucket convention.
     #[serde(default)]
     pub produce_msgs_per_sec: Option<u32>,
     #[serde(default)]
     pub produce_bytes_per_sec: Option<u64>,
-    /// `QuotaManager::max_groups` (follow-up toru P task 6 — promoted into
+    /// `QuotaManager::max_groups` (follow-up toru P task 6 - promoted into
     /// `bus::quota::QuotaConfig` itself). `0` on a peer built before this
     /// field existed; a real `max_groups` of `0` is not otherwise a valid
     /// configured value in practice (it would refuse every `open_consumer`
@@ -775,20 +775,20 @@ pub struct BusQuotaWire {
 }
 
 // =============================================================================
-// Stats (PLAN §6.2 `StatsSubscribe`/`StatsEvent` — delivered here as a
+// Stats (PLAN §6.2 `StatsSubscribe`/`StatsEvent` - delivered here as a
 // polling snapshot instead; see the dispatch handler's doc for why the
 // `SubscriptionRegistry` push path was not wired for M1)
 // =============================================================================
 
 /// Per-topic breakdown for `BusStatsSnapshotWire.topics` (follow-up toru P
-/// task 3 — M01's KPI cards/per-topic charts, previously impossible with
+/// task 3 - M01's KPI cards/per-topic charts, previously impossible with
 /// only the org-wide counts above). Rates come from `BusService::
 /// topic_rates` (an in-memory 1s window, PLAN §6.2's polling cadence is 3s
 /// so this is always at least one full window old); `total_bytes_on_disk`
 /// sums `BusService::partition_stats` across every partition (SEALED
 /// segments only, see that struct's doc); `total_lag` sums every group
 /// subscribed to this topic; `dlq_depth` is the records still waiting in
-/// the derived `__dlq.<topic>` topic — `high_watermark - earliest` summed
+/// the derived `__dlq.<topic>` topic - `high_watermark - earliest` summed
 /// across its partitions MINUS the records discarded there (`DlqDiscard`),
 /// `0` when that topic does not exist yet (it has never needed its DLQ) or
 /// for a `__dlq.*` row itself.
@@ -813,7 +813,7 @@ pub struct BusTopicStatsWire {
     pub dlq_last_at_ms: Option<i64>,
 }
 
-/// One consumer group's state in `BusStatsSnapshotWire.groups` — the lag the
+/// One consumer group's state in `BusStatsSnapshotWire.groups` - the lag the
 /// snapshot already measures per group, instead of only its per-topic sum.
 /// `lag_rising_since_ms`/`consume_rate_per_min` come from the persisted
 /// per-minute history (`LagHistoryRequest`), so they need at least two
@@ -822,7 +822,7 @@ pub struct BusTopicStatsWire {
 pub struct BusGroupStatsWire {
     pub group: String,
     pub topic: String,
-    /// See `BusGroupSummaryWire::lag_total`'s doc — `None` means not
+    /// See `BusGroupSummaryWire::lag_total`'s doc - `None` means not
     /// measurable on this node, never `0`.
     #[serde(default)]
     pub lag_total: Option<u64>,
@@ -870,7 +870,7 @@ pub struct BusStatsSnapshotWire {
     #[serde(default)]
     pub total_lag: u64,
     /// Org-wide sum of `BusTopicStatsWire::dlq_depth` (discarded records
-    /// excluded) — the exact figure
+    /// excluded) - the exact figure
     /// the M01 DLQ badge previously had to approximate as "number of topics
     /// with a non-empty DLQ" (POSTEP.md's "Tor U" gap).
     #[serde(default)]
@@ -883,17 +883,17 @@ pub struct BusStatsSnapshotWire {
     #[serde(default)]
     pub topics: Vec<BusTopicStatsWire>,
     /// Per consumer group (hidden `tf-*` groups excluded, same as
-    /// `GroupList`) — empty on a peer built before this field existed.
+    /// `GroupList`) - empty on a peer built before this field existed.
     #[serde(default)]
     pub groups: Vec<BusGroupStatsWire>,
 }
 
 // =============================================================================
-// Capabilities (PLAN §8.1 introspection — follow-up toru P task 5)
+// Capabilities (PLAN §8.1 introspection - follow-up toru P task 5)
 // =============================================================================
 
 /// The calling session's own effective bus permissions for its current org
-/// — `can_read`/`can_write`/`can_admin` mirror `bus.read`/`bus.write`/
+/// - `can_read`/`can_write`/`can_admin` mirror `bus.read`/`bus.write`/
 /// `bus.admin` exactly as `dispatch/bus.rs`'s `require_read`/`require_admin`
 /// check them; `is_site_admin` mirrors the SEPARATE, coarser `#[policy
 /// (Admin)]` tier `OffsetReset`/`AclSet`/`Quota*` require (a site admin, not
@@ -907,7 +907,7 @@ pub struct BusCapabilitiesWire {
     pub can_admin: bool,
     pub is_site_admin: bool,
     /// Replication factor a topic created now without an explicit
-    /// `replication_factor` gets — the SAME resolution `create_topic`
+    /// `replication_factor` gets - the SAME resolution `create_topic`
     /// applies (min(3, healthy same-environment nodes) once replication is
     /// wired, otherwise 1). `0` on a peer built before this field existed.
     #[serde(default)]
@@ -923,7 +923,7 @@ pub struct BusCapabilitiesWire {
     #[serde(default)]
     pub content_types: Vec<String>,
     /// `schema_type` values this server can validate payloads against
-    /// (every `SchemaType`) — "Dodaj wzór" offers exactly these.
+    /// (every `SchemaType`) - "Dodaj wzór" offers exactly these.
     #[serde(default)]
     pub schema_types: Vec<String>,
     /// Read-side field policy actions this server applies beyond showing a
@@ -935,7 +935,7 @@ pub struct BusCapabilitiesWire {
     /// whole or not at all). Empty on a peer built before this field existed.
     #[serde(default)]
     pub binary_field_actions: Vec<String>,
-    /// The caller's organisation every call of this session runs in — the
+    /// The caller's organisation every call of this session runs in - the
     /// middle part of a topic right's id and the `?org_id=` of the REST
     /// address a system is given with its key. Empty on a peer built before
     /// this field existed.
@@ -947,7 +947,7 @@ pub struct BusCapabilitiesWire {
 }
 
 /// The calling session's effective rights on ONE topic
-/// (`TopicDetailResponse.access`) — the topic-level ACL resolved by the same
+/// (`TopicDetailResponse.access`) - the topic-level ACL resolved by the same
 /// authorizer `publish`/`fetch`/admin calls use, with `can_admin` also
 /// requiring the instance double lock (`bus.admin` + org Admin role).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -958,7 +958,7 @@ pub struct BusTopicAccessWire {
 }
 
 // =============================================================================
-// M2 replication wire types (SUM/tentabus/PLAN-M2.md §1f) — node cards, the
+// M2 replication wire types (SUM/tentabus/PLAN-M2.md §1f) - node cards, the
 // per-partition role matrix, and failover history for the M06 "Partycje i
 // repliki"/replication view. Adding to `BusPayload` alone never forces a
 // `SCHEMA_VERSION` bump: `MessageBody` tags by variant name, not by index
@@ -966,14 +966,14 @@ pub struct BusTopicAccessWire {
 // =============================================================================
 
 /// One node's replication-relevant state (mirrors `bus::ReplicaNodeInfo`
-/// 1:1) — the M06 node cards (role counts, reachability, last heartbeat).
+/// 1:1) - the M06 node cards (role counts, reachability, last heartbeat).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusReplicaNodeWire {
     pub node_id: String,
     pub label: String,
     /// 'dev' | 'test' | 'prod' (`NodeEnvironment::as_str()`, this crate has
     /// no dependency on `tentaflow-core::bus` so the enum never crosses the
-    /// wire directly — same convention as `BusTopicConfigWire.environment`).
+    /// wire directly - same convention as `BusTopicConfigWire.environment`).
     pub environment: String,
     pub is_local: bool,
     pub reachable: bool,
@@ -994,7 +994,7 @@ pub struct BusReplicaNodeWire {
     pub forwarding: Option<String>,
 }
 
-/// One replica's lag behind the leader (mirrors `bus::ReplicaLagInfo`) —
+/// One replica's lag behind the leader (mirrors `bus::ReplicaLagInfo`) -
 /// e.g. "lag 87 MiB > 64 MiB" in the M06 role matrix.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusReplicaLagWire {
@@ -1005,8 +1005,8 @@ pub struct BusReplicaLagWire {
 }
 
 /// One partition's replica/role snapshot (mirrors `bus::PartitionReplicaInfo`
-/// 1:1, except `unavailable_reason` crosses as a plain string tag —
-/// 'no_assignment' | 'epoch_fenced' | 'no_isr' — same string-not-enum
+/// 1:1, except `unavailable_reason` crosses as a plain string tag -
+/// 'no_assignment' | 'epoch_fenced' | 'no_isr' - same string-not-enum
 /// convention as every other enum-ish field in this file).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusPartitionReplicaWire {
@@ -1026,7 +1026,7 @@ pub struct BusPartitionReplicaWire {
     pub preferred_leader_node_id: Option<String>,
 }
 
-/// One failover event (M06 timeline) — sourced from `audit_log`'s
+/// One failover event (M06 timeline) - sourced from `audit_log`'s
 /// `bus.leader.failover` entries (PLAN-M2 §1f: no dedicated table).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct BusFailoverEventWire {
@@ -1039,7 +1039,7 @@ pub struct BusFailoverEventWire {
     pub to_epoch: u32,
     pub duration_ms: u64,
     pub reason: String,
-    /// Display name of whoever triggered the change — set for a manual
+    /// Display name of whoever triggered the change - set for a manual
     /// leader transfer, `None` for an automatic failover and on a peer
     /// built before this field existed.
     #[serde(default)]
@@ -1047,7 +1047,7 @@ pub struct BusFailoverEventWire {
 }
 
 // =============================================================================
-// Lag history (B1b) — persisted per-minute samples, 24 h, node-local
+// Lag history (B1b) - persisted per-minute samples, 24 h, node-local
 // =============================================================================
 
 /// One per-minute sample of a consumer group's position on one topic.
@@ -1091,13 +1091,13 @@ pub struct BusTopicDlqSeriesWire {
 }
 
 // =============================================================================
-// BusEnvelope — the instance-selection wrapper (plan-app-platform §3.1)
+// BusEnvelope - the instance-selection wrapper (plan-app-platform §3.1)
 // =============================================================================
 
 /// Every TentaBus request/response names its instance. Not `Option`: an
 /// unaddressed bus request has no meaning once instances exist, and a silent
 /// default is exactly the cross-instance leak plan-app-platform forbids.
-/// `MessageBody::BusBody` carries this struct — not a bare `BusPayload` —
+/// `MessageBody::BusBody` carries this struct - not a bare `BusPayload` -
 /// for BOTH directions: a response echoes the SAME `instance_id` its request
 /// named (`dispatch::bus::bus_dispatch` does the echoing), so a client with
 /// two open instance screens can attribute a late reply to the right one.
@@ -1105,17 +1105,17 @@ pub struct BusTopicDlqSeriesWire {
 pub struct BusEnvelope {
     /// Addon instance id (`tentabus-<8hex>`). Validated shape-only on this
     /// side of the wire (`tentaflow_core::bus::instance::BusInstanceId::
-    /// parse`) — existence/enabled/permission are the dispatch gate's job.
+    /// parse`) - existence/enabled/permission are the dispatch gate's job.
     pub instance_id: String,
     pub payload: BusPayload,
 }
 
 // =============================================================================
-// BusPayload — one MessageBody variant for the whole family
+// BusPayload - one MessageBody variant for the whole family
 // =============================================================================
 
 // =============================================================================
-// TB-04 K5 — spreading topic leaders between nodes: the plan ("Rozłóż
+// TB-04 K5 - spreading topic leaders between nodes: the plan ("Rozłóż
 // prowadzenie") and its application.
 // =============================================================================
 
@@ -1257,14 +1257,14 @@ pub enum BusPayload {
         /// aware of `from_offsets` still gets correct (if coarser) behavior.
         #[serde(default)]
         from_offset: Option<u64>,
-        /// Per-partition starting offsets (follow-up toru P task 1) — a
+        /// Per-partition starting offsets (follow-up toru P task 1) - a
         /// partition not listed here starts at its own earliest retained
         /// offset (NOT at `from_offset`, which only applies when this whole
         /// list is empty). Empty by default (`#[serde(default)]`) so a peer
         /// built before this field existed still decodes.
         #[serde(default)]
         from_offsets: Vec<BusPartitionOffsetWire>,
-        /// Clamped server-side to 100 (PLAN §6.2) — applies to the TOTAL
+        /// Clamped server-side to 100 (PLAN §6.2) - applies to the TOTAL
         /// record count across every partition read, same as before.
         limit: u32,
         /// Server-side partition filter (R3-2 follow-up, `KRYTYK-M1-R3.md`):
@@ -1289,19 +1289,19 @@ pub enum BusPayload {
     },
 
     DlqListRequest {
-        /// The SOURCE topic (e.g. `orders.created`) — the handler derives
+        /// The SOURCE topic (e.g. `orders.created`) - the handler derives
         /// `__dlq.orders.created` itself, matching every other DLQ request
         /// below, so the UI never has to know/construct the `__dlq.`
         /// prefix.
         source_topic: String,
         #[serde(default)]
         from_offset: Option<u64>,
-        /// See `MessagesBrowseRequest::from_offsets`'s doc — same
+        /// See `MessagesBrowseRequest::from_offsets`'s doc - same
         /// semantics, applied to the derived `__dlq.<source_topic>` topic.
         #[serde(default)]
         from_offsets: Vec<BusPartitionOffsetWire>,
         limit: u32,
-        /// See `MessagesBrowseRequest::partition`'s doc — same semantics,
+        /// See `MessagesBrowseRequest::partition`'s doc - same semantics,
         /// applied to the derived `__dlq.<source_topic>` topic.
         #[serde(default)]
         partition: Option<u32>,
@@ -1312,7 +1312,7 @@ pub enum BusPayload {
         /// next (older) page. `false` (default, and every peer built before
         /// this field existed) keeps the oldest-first paging. Combined with
         /// the scalar `from_offset` the request is rejected
-        /// (`bus.invalid_argument`) — one shared bound would skip records.
+        /// (`bus.invalid_argument`) - one shared bound would skip records.
         #[serde(default)]
         newest_first: bool,
     },
@@ -1335,7 +1335,7 @@ pub enum BusPayload {
     DlqDiscardResponse,
     DlqRetryAllRequest {
         source_topic: String,
-        /// Bounded batch (PLAN §6.2) — clamped server-side to 500.
+        /// Bounded batch (PLAN §6.2) - clamped server-side to 500.
         max_records: u32,
     },
     DlqRetryAllResponse {
@@ -1362,7 +1362,7 @@ pub enum BusPayload {
         /// reverting the subject to default-allow).
         access_level: String,
         /// 'read' | 'write' | 'admin' | '*' (matches every action).
-        /// Defaults to `'*'` for a pre-168 caller — see
+        /// Defaults to `'*'` for a pre-168 caller - see
         /// `BusAclEntryWire::action`'s doc.
         #[serde(default = "default_acl_action")]
         action: String,
@@ -1385,7 +1385,7 @@ pub enum BusPayload {
         produce_msgs_per_sec: u32,
         produce_bytes_per_sec: u64,
         /// `None` = leave `max_groups` unchanged (follow-up toru P task
-        /// 6/7) — `#[serde(default)]` so a peer built before this field
+        /// 6/7) - `#[serde(default)]` so a peer built before this field
         /// existed decodes as `None`, i.e. "unchanged", never a silent
         /// reset to some arbitrary default.
         #[serde(default)]
@@ -1396,7 +1396,7 @@ pub enum BusPayload {
     },
 
     /// Permission introspection for the UI (follow-up toru P task 5, PLAN's
-    /// "brak introspekcji uprawnień w UI" gap) — one round trip on module
+    /// "brak introspekcji uprawnień w UI" gap) - one round trip on module
     /// mount so the dashboard can show/hide admin-only controls for an org
     /// admin (not just a site admin) instead of gating everything on
     /// `is_site_admin` alone. Computed with the SAME `PermissionMatrix`/
@@ -1407,13 +1407,13 @@ pub enum BusPayload {
         capabilities: BusCapabilitiesWire,
     },
 
-    // ===== M2 replication (PLAN-M2 §1f) — `#[policy(UserSession)]`,
+    // ===== M2 replication (PLAN-M2 §1f) - `#[policy(UserSession)]`,
     // `bus.read` (`bus_dispatch`) =====
     /// Node cards + partition role matrix + failover history for the M06
     /// "Partycje i repliki" view. `topic: None` means every topic in the
     /// caller's org; `Some(name)` narrows `partitions` (and, for the
     /// RF=1-no-coordinator fallback, `nodes`' role counts too) to that one
-    /// topic — see `dispatch::bus::replica_list_v1`'s doc for exactly what
+    /// topic - see `dispatch::bus::replica_list_v1`'s doc for exactly what
     /// an absent `ReplicationCoordinator` returns.
     ReplicaListRequest {
         #[serde(default)]
@@ -1425,7 +1425,7 @@ pub enum BusPayload {
         failovers: Vec<BusFailoverEventWire>,
     },
 
-    // ===== M2 replication (PLAN-M2 §1f) — `#[policy(Admin)]` (site admin
+    // ===== M2 replication (PLAN-M2 §1f) - `#[policy(Admin)]` (site admin
     // tier, `bus_dispatch_admin`) =====
     /// Admin-triggered replica-set change: one partition (`partition:
     /// Some(n)`) or the whole topic (`partition: None`).
@@ -1450,7 +1450,7 @@ pub enum BusPayload {
         leader_epoch: u32,
     },
 
-    // ===== SUM/tentabus/POLITYKI-POL.md / POLITYKI-POL-FORMATY.md (F0) —
+    // ===== SUM/tentabus/POLITYKI-POL.md / POLITYKI-POL-FORMATY.md (F0) -
     // field-level access policies. List follows the ACL precedent above
     // (`bus_dispatch`, UserSession transport tier, org-admin checked inside
     // the handler); Set/Delete follow AclSetRequest's precedent (routed
@@ -1468,14 +1468,14 @@ pub enum BusPayload {
         subject_id: String,
         /// 'write' | 'read'.
         direction: String,
-        /// Every field the rule shows — as it is, masked or hashed.
+        /// Every field the rule shows - as it is, masked or hashed.
         fields: Vec<String>,
         #[serde(default)]
         required_fields: Vec<String>,
         /// Fields of `fields` a READ rule shows masked / hashed (JSON, XML and
         /// HL7 v2 topics only; refused on a write rule, on a binary topic and
-        /// for a field in both lists or outside `fields`). `None` — a client
-        /// from before masking, which sends only `fields` — keeps the masks
+        /// for a field in both lists or outside `fields`). `None` - a client
+        /// from before masking, which sends only `fields` - keeps the masks
         /// and hashes the stored rule already has (narrowed to `fields`);
         /// `Some(vec![])` removes them. A client that knows the fields sends
         /// `Some` always.
@@ -1511,7 +1511,7 @@ pub enum BusPayload {
     },
     FieldPolicyDeleteResponse,
 
-    // ===== SUM/tentabus/PLAN-F3.md §6 — schema registry. Reads (List
+    // ===== SUM/tentabus/PLAN-F3.md §6 - schema registry. Reads (List
     // subjects/versions, Get, DerivedGet) follow the field-policy list
     // precedent above (`bus_dispatch`, UserSession transport tier,
     // `bus.admin` checked inside the handler); writes (Register,
@@ -1536,7 +1536,7 @@ pub enum BusPayload {
         schema: BusSchemaVersionWire,
         schema_text: String,
     },
-    /// Derives a read-projected sub-schema from a stored field policy —
+    /// Derives a read-projected sub-schema from a stored field policy -
     /// does NOT accept a raw `allowed_fields` list from the wire (PLAN-F3
     /// §5.4: a caller enumerating fields via this endpoint's response shape
     /// would let anyone with read access binary-search the full schema
@@ -1594,13 +1594,13 @@ pub enum BusPayload {
         #[serde(default)]
         version: Option<u32>,
         /// `#[serde(default)]` (review finding #10) so a legacy encoder
-        /// that predates this field — or any encoder that only ever sends
-        /// a hard delete — decodes it as `false`, not a decode error.
+        /// that predates this field - or any encoder that only ever sends
+        /// a hard delete - decodes it as `false`, not a decode error.
         #[serde(default)]
         deprecate_only: bool,
     },
     SchemaDeleteResponse {
-        /// Versions actually deleted — empty for a deprecation, which
+        /// Versions actually deleted - empty for a deprecation, which
         /// removes nothing (every version stays and keeps validating).
         removed_versions: Vec<u32>,
         /// `true` when the request was `deprecate_only`: the subject is now
@@ -1609,14 +1609,14 @@ pub enum BusPayload {
         deprecated: bool,
     },
 
-    // ===== B1b (PLAN-UI-20260923) — persisted lag / DLQ history. `bus.read`,
+    // ===== B1b (PLAN-UI-20260923) - persisted lag / DLQ history. `bus.read`,
     // series the caller may not consume are left out. =====
     /// At least one of `topic`/`group` is REQUIRED (`bus.invalid_argument`
     /// otherwise): a whole-instance answer would carry up to 1 440 samples
     /// for every group. `since_ms` absent = everything retained (24 h).
-    /// Size bound: at most 64 group series (by group, then topic — see
+    /// Size bound: at most 64 group series (by group, then topic - see
     /// `LagHistoryResponse::truncated`) plus the topic's one DLQ series,
-    /// each ≤ 1 440 samples of three integers — a few MB at worst, well
+    /// each ≤ 1 440 samples of three integers - a few MB at worst, well
     /// inside the 16 MiB frame limit.
     LagHistoryRequest {
         #[serde(default)]
@@ -1636,7 +1636,7 @@ pub enum BusPayload {
         truncated: bool,
     },
 
-    // ===== U3 (PLAN-UI-20260923) — consumer reading place. =====
+    // ===== U3 (PLAN-UI-20260923) - consumer reading place. =====
     /// READ-ONLY lookup (`bus.read` + Consume on `topic`) of the first offset
     /// of `partition` whose record timestamp is `>= ts_ms`, or the high
     /// watermark when no record is that recent. It lets the dashboard state
@@ -1651,7 +1651,7 @@ pub enum BusPayload {
         offset: u64,
     },
 
-    // ===== B3 (PLAN-UI-20260923) — subject picker and "how does … see it".
+    // ===== B3 (PLAN-UI-20260923) - subject picker and "how does … see it".
     // Both are admin tier (`bus.admin` + org Admin). =====
     /// Users, groups or addons an administrator can name in a topic's access
     /// list or data-hiding rules, from the caller's organization only.
@@ -1694,7 +1694,7 @@ pub enum BusPayload {
         limited_by_caller: bool,
         /// `true` when a rule in play hashes a field and this node holds no key
         /// of the organization yet (it comes from an operator node), so that
-        /// field is hidden in the preview instead of hashed — a different cause
+        /// field is hidden in the preview instead of hashed - a different cause
         /// than `limited_by_caller`, and a different way out.
         #[serde(default)]
         hash_key_missing: bool,
@@ -1736,7 +1736,7 @@ pub enum BusPayload {
     SchemaForRecordGetResponse {
         schema: BusRecordSchemaWire,
     },
-    /// F4 B6: the top-level field names of a binary pattern (read tier) — what
+    /// F4 B6: the top-level field names of a binary pattern (read tier) - what
     /// a data-hiding rule on a topic checked with it may name. `version`
     /// `None` = the version the topic validates with.
     SchemaFieldsGetRequest {
@@ -1753,7 +1753,7 @@ pub enum BusPayload {
         fields: Vec<String>,
     },
 
-    // ===== TB-04 K5 — spreading topic leaders (`bus_dispatch`, org-admin
+    // ===== TB-04 K5 - spreading topic leaders (`bus_dispatch`, org-admin
     // checked inside the handler like `LeaderTransferRequest`) =====
     /// The plan that would even out the leaders of the caller's organisation:
     /// which topics move where, what each node leads before and after, and
@@ -1785,7 +1785,7 @@ mod tests {
     use crate::MessageBody;
 
     /// Round-trips one `BusPayload` variant through `MessageBody::BusBody` +
-    /// CBOR encode/decode, asserting the decoded value matches the original —
+    /// CBOR encode/decode, asserting the decoded value matches the original -
     /// same shape as every other payload family's
     /// `message_body_*_round_trip` test in this crate. Wraps in a
     /// `BusEnvelope` with a fixed test instance id (plan-app-platform §3.1)
@@ -1946,7 +1946,7 @@ mod tests {
     /// v143: `durability_explicit` on `BusTopicConfigWire` and the three
     /// durability fields on `BusTopicSummaryWire` all round-trip, and the
     /// `durability: "auto"` update sentinel is just a plain string on the
-    /// wire (`TopicUpdateRequest` never itself validates it — that is
+    /// wire (`TopicUpdateRequest` never itself validates it - that is
     /// `dispatch/bus.rs`'s job).
     #[test]
     fn topic_config_durability_explicit_round_trips() {
@@ -2262,7 +2262,7 @@ mod tests {
     }
 
     /// A pre-168 peer's `AclSetRequest`/`BusAclEntryWire` (no `action` field
-    /// on the wire) must decode to `'*'` — the only meaning either shape
+    /// on the wire) must decode to `'*'` - the only meaning either shape
     /// ever had before this rung.
     #[test]
     fn acl_wire_shapes_without_action_field_default_to_wildcard() {
@@ -2368,7 +2368,7 @@ mod tests {
     }
 
     /// `#[serde(default)]` on every new `BusStatsSnapshotWire` field means a
-    /// peer built before they existed still decodes — regression guard for
+    /// peer built before they existed still decodes - regression guard for
     /// follow-up toru P task 3.
     #[test]
     fn stats_snapshot_new_fields_default_when_absent() {
@@ -2460,7 +2460,7 @@ mod tests {
 
     /// `#[serde(default)]` on `QuotaSetRequest.max_groups` means a peer
     /// built before that field existed still decodes as `None` ("leave
-    /// unchanged") — regression guard for follow-up toru P task 6/7.
+    /// unchanged") - regression guard for follow-up toru P task 6/7.
     #[test]
     fn quota_set_request_max_groups_defaults_to_none_when_absent() {
         #[derive(SerdeSerialize)]
@@ -2497,7 +2497,7 @@ mod tests {
     }
 
     /// `#[serde(default)]` on `from_offset` means a peer built before that
-    /// field existed still decodes — regression guard for the M08 "podgląd
+    /// field existed still decodes - regression guard for the M08 "podgląd
     /// komunikatów" preview's optional starting offset. Mirrors
     /// `message_body.rs`'s `robot_entry_legacy_decode_without_actions_meta_
     /// defaults_empty` pattern: a hand-rolled enum with the OLD field set
@@ -2530,7 +2530,7 @@ mod tests {
     }
 
     /// `#[serde(default)]` on `partition` means a peer built before the
-    /// R3-2 server-side partition filter existed still decodes — regression
+    /// R3-2 server-side partition filter existed still decodes - regression
     /// guard for `KRYTYK-M1-R3.md` R3-2 (`SUM/tentabus/POSTEP.md` "Decyzje
     /// po R3"). Mirrors `messages_browse_from_offset_defaults_when_absent`.
     #[test]
@@ -2697,7 +2697,7 @@ mod tests {
             failovers: vec![sample_failover_event()],
         });
         // Empty response (RF=1, no coordinator, no failovers yet) must also
-        // round-trip cleanly — the single-node fallback shape.
+        // round-trip cleanly - the single-node fallback shape.
         round_trip(BusPayload::ReplicaListResponse {
             nodes: vec![],
             partitions: vec![],
@@ -3273,7 +3273,7 @@ mod tests {
 
     /// A peer built before `FieldPolicySetRequest.required_fields` existed
     /// must still decode a message that omits it, as `"leave/omit ==
-    /// empty"` rather than a hard decode failure — same additive-field
+    /// empty"` rather than a hard decode failure - same additive-field
     /// contract as every other `#[serde(default)]` field in this crate.
     #[test]
     fn field_policy_set_required_fields_defaults_when_absent() {
@@ -3348,7 +3348,7 @@ mod tests {
 
     /// Review finding #10: `SchemaDeleteRequest.deprecate_only` must decode
     /// as `false` (a hard delete, the pre-existing behavior) when a legacy
-    /// encoder omits it entirely — same additive-field contract as
+    /// encoder omits it entirely - same additive-field contract as
     /// `field_policy_set_required_fields_defaults_when_absent` above.
     #[test]
     fn schema_delete_request_deprecate_only_defaults_when_absent() {
@@ -3381,7 +3381,7 @@ mod tests {
 
     /// `BusPartitionInfoWire`'s M2 additive fields (PLAN-M2 §1f) must default
     /// to the same "unknown"/RF=1-neutral values a pre-M2 peer's encoding
-    /// implies — same guard shape as `messages_browse_partition_defaults_
+    /// implies - same guard shape as `messages_browse_partition_defaults_
     /// to_none_when_absent` above, applied to `TopicDetailResponse`'s
     /// per-partition wire instead of a request field.
     #[test]
@@ -3438,13 +3438,13 @@ mod tests {
     }
 
     // =========================================================================
-    // B1 / B1b (SUM/tentabus/PLAN-UI-20260923.md) — every field added there
+    // B1 / B1b (SUM/tentabus/PLAN-UI-20260923.md) - every field added there
     // is `#[serde(default)]`; each test below encodes the shape a peer built
     // BEFORE the field existed sends and decodes it with today's types.
     // =========================================================================
 
-    /// Encodes `value`, drops `fields` from the top-level map — the shape a
-    /// peer built before those fields existed sends — and decodes it back.
+    /// Encodes `value`, drops `fields` from the top-level map - the shape a
+    /// peer built before those fields existed sends - and decodes it back.
     fn decode_without<T>(value: &T, fields: &[&str]) -> T
     where
         T: SerdeSerialize + serde::de::DeserializeOwned,
@@ -4256,7 +4256,7 @@ mod tests {
         ];
         assert_eq!(
             live, pinned,
-            "BusPayload variants were renamed, reordered or inserted mid-enum — append only"
+            "BusPayload variants were renamed, reordered or inserted mid-enum - append only"
         );
     }
 }

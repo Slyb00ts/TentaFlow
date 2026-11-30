@@ -20,8 +20,8 @@ async function api(page, action, payload) {
   }, [action, payload === undefined ? null : payload]);
 }
 
-/// Registers an OpenAI-compatible endpoint as an external provider — the call
-/// the deploy wizard makes — and waits until the node can route to it.
+/// Registers an OpenAI-compatible endpoint as an external provider - the call
+/// the deploy wizard makes - and waits until the node can route to it.
 async function registerModelProvider(page, model, { repo = 'harness-test' } = {}) {
   const nodes = await api(page, 'meshNodeListRequest');
   const first = (nodes?.nodes ?? [])[0] ?? {};
@@ -48,8 +48,8 @@ async function registerModelProvider(page, model, { repo = 'harness-test' } = {}
 
 /// A native APP (code-studio, projekty, …): every request family passes the app gate, and a
 /// node where the instance is missing or disabled answers `AppUnavailable`
-/// before any handler runs. Installs and enables it from the node catalog — the
-/// path the Addons screen takes — instead of writing a row the dashboard would
+/// before any handler runs. Installs and enables it from the node catalog - the
+/// path the Addons screen takes - instead of writing a row the dashboard would
 /// never create.
 async function ensureNativeApp(page, packageId) {
   const catalog = await api(page, 'addonCatalogListRequest');
@@ -151,7 +151,7 @@ async function sessionRuns(page, scope) {
   return body?.runs ?? [];
 }
 
-/// Accepts every hunk of every patch set still open for review — the call the
+/// Accepts every hunk of every patch set still open for review - the call the
 /// Changes pane makes. Returns the paths it accepted.
 async function acceptOpenReviews(page, scope) {
   const body = await api(page, 'codeStudioPatchSetsListRequest', scope).catch(() => null);

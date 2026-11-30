@@ -17,10 +17,10 @@ TOON examples:
 - `@outlook.list_emails|filter=isRead eq false`
 
 Parameters:
-- **folder** — inbox (default), sent, drafts, deleted, junk, archive
-- **limit** — number of emails (default: 20, max: 50)
-- **skip** — pagination offset
-- **filter** — OData filter (e.g. "isRead eq false", "hasAttachments eq true")
+- **folder** - inbox (default), sent, drafts, deleted, junk, archive
+- **limit** - number of emails (default: 20, max: 50)
+- **skip** - pagination offset
+- **filter** - OData filter (e.g. "isRead eq false", "hasAttachments eq true")
 
 ### outlook.read_email
 Read a specific email with full content and attachments.
@@ -33,7 +33,7 @@ TOON examples:
 - `@outlook.read_email|message_id=AAMk...`
 
 Parameters:
-- **message_id*** — email message ID (from list_emails or search_emails)
+- **message_id*** - email message ID (from list_emails or search_emails)
 
 ### outlook.search_emails
 Search emails by content, subject or sender.
@@ -47,10 +47,10 @@ TOON examples:
 - `@outlook.search_emails|query=project Alpha|from_date=2026-03-01`
 
 Parameters:
-- **query*** — search phrase
-- **folder** — folder to search in (default: all)
-- **from_date** — start date in ISO 8601 format
-- **has_attachment** — filter only emails with attachments
+- **query*** - search phrase
+- **folder** - folder to search in (default: all)
+- **from_date** - start date in ISO 8601 format
+- **has_attachment** - filter only emails with attachments
 
 ### outlook.send_email
 Send a new email message.
@@ -65,11 +65,11 @@ TOON examples:
 - `#MISSING@outlook.send_email|to=kate|subject=?|body=?`
 
 Parameters:
-- **to*** — recipient email address (or comma-separated list)
-- **subject*** — email subject
-- **body*** — email body text
-- **cc** — CC addresses (comma-separated)
-- **is_html** — HTML body format (default: false)
+- **to*** - recipient email address (or comma-separated list)
+- **subject*** - email subject
+- **body*** - email body text
+- **cc** - CC addresses (comma-separated)
+- **is_html** - HTML body format (default: false)
 
 Note: ALWAYS confirm content, subject and recipient with user before sending.
 
@@ -84,8 +84,8 @@ TOON examples:
 - `@outlook.reply_email|message_id=AAMk...|body=Thank you, confirmed.`
 
 Parameters:
-- **message_id*** — ID of the message to reply to
-- **body*** — reply body text
+- **message_id*** - ID of the message to reply to
+- **body*** - reply body text
 
 Note: ALWAYS confirm reply content with user before sending.
 
@@ -112,8 +112,8 @@ TOON examples:
 - `@outlook.get_attachment|message_id=AAMk...|attachment_id=AAMk...`
 
 Parameters:
-- **message_id*** — email message ID
-- **attachment_id*** — attachment ID (from read_email)
+- **message_id*** - email message ID
+- **attachment_id*** - attachment ID (from read_email)
 
 ## Scenarios
 
@@ -138,7 +138,7 @@ Parameters:
 ```
 
 ## Notes
-- Always use list_emails or search_emails before read_email — you need the message_id
+- Always use list_emails or search_emails before read_email - you need the message_id
 - Never send an email without explicit user confirmation
 - If user is not logged in, inform about OAuth login requirement
-- Email preview is limited to 200 chars — use read_email for full content
+- Email preview is limited to 200 chars - use read_email for full content

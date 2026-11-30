@@ -1,4 +1,4 @@
-// ===== File: metal_q4k.rs — raw Q4_K matrix units against affine Q4_K =====
+// ===== File: metal_q4k.rs - raw Q4_K matrix units against affine Q4_K =====
 
 #![cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
 

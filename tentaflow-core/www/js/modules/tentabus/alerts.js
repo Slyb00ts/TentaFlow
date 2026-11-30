@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/alerts.js — the Przegląd alerts, computed from the stats snapshot, the lag history trend and the replica state =====
+// ===== File: modules/tentabus/alerts.js - the Przegląd alerts, computed from the stats snapshot, the lag history trend and the replica state =====
 //
 // Pure functions (PLAN-UI-20260923 U0, thresholds P4 as decided 23.09):
 //   - a consumer "nie nadąża" when its lag has been growing for at least
@@ -37,7 +37,7 @@ export const lagSeriesKey = (group, topic) => `${group}\u0000${topic}`;
  * Whether a lag is still growing, from its per-minute history (oldest
  * first, `{ atMs, lagTotal }`): the newest sample is recent and above the one
  * before it. A backlog that stopped growing has been "waiting" since the
- * growth began, not "rising" — the wording has to say which.
+ * growth began, not "rising" - the wording has to say which.
  */
 export function lagWording(samples, nowMs) {
   const list = samples || [];
@@ -53,7 +53,7 @@ export function isPausedWithBacklog(group) {
   return Boolean(group?.paused) && !group.keyGone && measured(group.lagTotal) && Number(group.lagTotal) > 0;
 }
 
-/** Consumers with anything waiting — the "Odbiorcy z opóźnieniem" tile. */
+/** Consumers with anything waiting - the "Odbiorcy z opóźnieniem" tile. */
 export function delayedGroups(groups) {
   return (groups || []).filter((g) => !g.keyGone && measured(g.lagTotal) && Number(g.lagTotal) > 0);
 }

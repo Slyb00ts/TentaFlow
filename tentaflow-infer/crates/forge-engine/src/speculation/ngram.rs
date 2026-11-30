@@ -1,9 +1,9 @@
-// ===== File: speculation/ngram.rs — self-drafting n-gram proposer (hash-map index) =====
+// ===== File: speculation/ngram.rs - self-drafting n-gram proposer (hash-map index) =====
 //! llama.cpp-style n-gram lookup over the sequence's OWN history: maps of
 //! 4/3/2/1-gram → recent follower positions, longest gram wins, candidate
 //! occurrences are ranked by how far the match extends backwards. Observe is
 //! O(1) amortized (4 bounded map inserts), propose is a constant number of
-//! map probes plus bounded comparisons — microseconds either way.
+//! map probes plus bounded comparisons - microseconds either way.
 
 use std::collections::HashMap;
 
@@ -35,7 +35,7 @@ pub struct NgramProposer {
     /// Shortest gram allowed to seed a draft. A higher floor ignores weak
     /// 1-/2-gram coincidences (ubiquitous in ordinary prose, where they draft
     /// noise the verifier rejects) and only speculates on longer, genuinely
-    /// recurring context — repeated/structured/code/RAG text. `new()` keeps the
+    /// recurring context - repeated/structured/code/RAG text. `new()` keeps the
     /// permissive floor of 1.
     min_gram: usize,
 }

@@ -1,4 +1,4 @@
-// ============ File: simulation.rs — isolated deterministic BPMN simulation store ============
+// ============ File: simulation.rs - isolated deterministic BPMN simulation store ============
 
 use std::cell::RefCell;
 use std::collections::{hash_map::Entry, BTreeMap, HashMap, HashSet};

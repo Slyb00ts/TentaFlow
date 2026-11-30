@@ -32,7 +32,7 @@ pub const EMBEDDINGS_PER_SPEAKER: usize = 8;
 /// Krotsze wypowiedzi (<2s) daja niestabilne embeddingi.
 pub const PROMOTION_SAMPLE_MIN_DURATION_MS: u64 = 2000;
 
-/// Minimalny SNR sample (dB) — filtruje szum, oddechy, krzyki.
+/// Minimalny SNR sample (dB) - filtruje szum, oddechy, krzyki.
 pub const PROMOTION_SAMPLE_MIN_SNR_DB: f32 = 12.0;
 
 /// Minimalna liczba kwalifikujacych sie sample (>= min_duration, >= min_snr).
@@ -42,20 +42,20 @@ pub const PROMOTION_MIN_QUALITY_SAMPLES: usize = 5;
 pub const PROMOTION_MIN_TOTAL_DURATION_MS: u64 = 15_000;
 
 /// Minimalna wewnetrzna cos similarity miedzy kwalifikujacymi sie sample.
-/// Musi odpowiadac voice_profile::MIN_INTRA_SIMILARITY — bo inaczej tracker
+/// Musi odpowiadac voice_profile::MIN_INTRA_SIMILARITY - bo inaczej tracker
 /// akceptuje samples ktore potem enroll_profile odrzuca (promotion fail).
 /// Niski prog 0.30: sprawdzane TOP-K najlepszych sample po wstepnym dropout
 /// outlierow w promote_speaker, nie wszystkie quality samples.
 pub const PROMOTION_MIN_INTRA_SIMILARITY: f32 = 0.50;
 
-/// Sample w trackerze — embedding + metadata uzywane do decyzji promocyjnej.
+/// Sample w trackerze - embedding + metadata uzywane do decyzji promocyjnej.
 #[derive(Debug, Clone)]
 pub struct TrackedSample {
     /// L2-znormalizowany embedding [192 × f32]
     pub embedding: Vec<f32>,
     /// Dlugosc oryginalnego audio z ktorego wyciagniety (ms)
     pub duration_ms: u64,
-    /// Szacowane SNR (dB) — wyzsze = czystszy sygnal
+    /// Szacowane SNR (dB) - wyzsze = czystszy sygnal
     pub snr_db: f32,
 }
 
@@ -74,7 +74,7 @@ struct MeetingSpeaker {
     db_id: Option<i64>,
     /// Label typu "SPEAKER_00"
     label: String,
-    /// Okno ostatnich embeddingow (L2-znormalizowane) — szybki matching
+    /// Okno ostatnich embeddingow (L2-znormalizowane) - szybki matching
     recent: VecDeque<Vec<f32>>,
     /// WSZYSTKIE samples uzyskane dla tego speakera w tym meetingu (z metadata).
     /// Persystowane do DB, uzywane przy promocji jako zrodlo voice_profile_samples.
@@ -131,7 +131,7 @@ impl MeetingSpeaker {
     }
 }
 
-/// Powod odrzucenia auto-promocji — uzywany do diagnostycznego logowania.
+/// Powod odrzucenia auto-promocji - uzywany do diagnostycznego logowania.
 #[derive(Debug)]
 enum PromotionReject {
     NotEnoughQualitySamples { got: usize, need: usize },
@@ -190,7 +190,7 @@ fn select_best_k_by_centroid(
     result
 }
 
-/// Helper: liczy srednia cos similarity miedzy samples (dla refs — zero-copy).
+/// Helper: liczy srednia cos similarity miedzy samples (dla refs - zero-copy).
 fn intra_similarity_refs(samples: &[&Vec<f32>]) -> f32 {
     if samples.len() < 2 {
         return 1.0;
@@ -210,7 +210,7 @@ fn intra_similarity_refs(samples: &[&Vec<f32>]) -> f32 {
     }
 }
 
-/// Format BLOB voice_temp_speakers.embeddings_blob — wersja 2.
+/// Format BLOB voice_temp_speakers.embeddings_blob - wersja 2.
 ///
 ///   [u32 magic = 0xFFFFFFFF][u32 version = 2][u32 count]
 ///   [count × {192 × f32 LE embedding + u32 LE duration_ms + f32 LE snr_db}]
@@ -279,8 +279,8 @@ fn decode_samples_blob(blob: &[u8]) -> Vec<TrackedSample> {
         out
     } else {
         // Legacy v1 format: [u32 count][count × 192 × f32]
-        // (Nie ma tu metadata, wiec wrappujemy z zero SNR/duration — te samples
-        // NIE sa kwalifikowalne do promocji, co jest OK — user robiac meeting
+        // (Nie ma tu metadata, wiec wrappujemy z zero SNR/duration - te samples
+        // NIE sa kwalifikowalne do promocji, co jest OK - user robiac meeting
         // po upgrade mial juz upgradowany kod).
         let count = first as usize;
         let expected = 4 + count * 192 * 4;
@@ -309,7 +309,7 @@ pub struct MeetingSpeakerTracker {
     max_speakers: usize,
 }
 
-/// Wynik track — label + czy to nowy speaker + czy nastapila promocja
+/// Wynik track - label + czy to nowy speaker + czy nastapila promocja
 #[derive(Debug, Clone)]
 pub struct TrackResult {
     pub label: String,
@@ -322,7 +322,7 @@ pub struct TrackResult {
 }
 
 impl MeetingSpeakerTracker {
-    /// Tworzy nowy tracker dla meetingu. Jesli meeting_id juz byl w DB —
+    /// Tworzy nowy tracker dla meetingu. Jesli meeting_id juz byl w DB -
     /// laduje istniejacy stan (np. bot sie re-polaczyl w trakcie).
     pub fn load_or_new(
         pool: &DbPool,
@@ -379,7 +379,7 @@ impl MeetingSpeakerTracker {
     /// Dopasowuje embedding do istniejacego speakera albo tworzy nowego.
     /// Zapisuje zmianę do DB natychmiast (nie trzeba wołać flush).
     ///
-    /// Zwraca TrackResult ze informacja czy nastapila promocja — wtedy caller
+    /// Zwraca TrackResult ze informacja czy nastapila promocja - wtedy caller
     /// moze re-matchnac przez match_to_profiles zeby uzyskac nowa etykiete
     /// (np. "KNOWN_SPEAKER_01") juz dla tej samej wypowiedzi.
     pub fn track(
@@ -453,7 +453,7 @@ impl MeetingSpeakerTracker {
                 (label, true, self.speakers.len() - 1)
             }
             Some(idx) => {
-                // Limit osiagniety — forced match do najblizszego
+                // Limit osiagniety - forced match do najblizszego
                 let spk = &mut self.speakers[idx];
                 spk.recent.push_back(normalized);
                 while spk.recent.len() > EMBEDDINGS_PER_SPEAKER {
@@ -507,7 +507,7 @@ impl MeetingSpeakerTracker {
             );
         }
 
-        // Po persist — sprawdz czy ten speaker dorobil sie na promocje
+        // Po persist - sprawdz czy ten speaker dorobil sie na promocje
         let mut promoted = false;
         match self.speakers[idx].promotion_candidates() {
             Ok(quality_idx_list) => match self.promote_speaker(pool, idx, &quality_idx_list) {
@@ -550,7 +550,7 @@ impl MeetingSpeakerTracker {
         })
     }
 
-    /// Zwraca nastepny wolny label dla temp speakera — omija te
+    /// Zwraca nastepny wolny label dla temp speakera - omija te
     /// ktore juz zostaly promowane (zeby nie dostac SPEAKER_00 dwa razy).
     fn next_speaker_label(&self) -> String {
         let mut used: Vec<usize> = self
@@ -584,7 +584,7 @@ impl MeetingSpeakerTracker {
     ) -> Result<Option<i64>> {
         let spk = &self.speakers[spk_idx];
 
-        // Pick top-K sampli najbardziej spojnych z centroidem — drop outlierow.
+        // Pick top-K sampli najbardziej spojnych z centroidem - drop outlierow.
         // WeSpeaker dla niektorych glosow daje wariancje ~0.15-0.20 miedzy
         // utterance, wiec nawet same-speaker moze miec jeden odstajacy sample.
         // Wybieramy PROMOTION_MIN_QUALITY_SAMPLES najblizszych centroidu.
@@ -770,7 +770,7 @@ mod tests {
     #[test]
     fn load_after_save_restores_state() {
         let pool = test_pool();
-        // Dwa naprawde rozne embeddingi (orthogonal) — zeby tracker zrobil
+        // Dwa naprawde rozne embeddingi (orthogonal) - zeby tracker zrobil
         // dwoch speakerow, nie jednego z ktorego potem nie odzyskamy danych.
         let emb_a: Vec<f32> = {
             let mut v = vec![0.0_f32; 192];
@@ -790,7 +790,7 @@ mod tests {
             tracker.flush_all(&pool).unwrap();
         }
 
-        // Reload — powinno byc 2 speakerow z zachowanymi counts
+        // Reload - powinno byc 2 speakerow z zachowanymi counts
         let loaded = MeetingSpeakerTracker::load_or_new(&pool, "meet-2", 0.5, 10).unwrap();
         assert_eq!(loaded.speaker_count(), 2);
         let snaps = loaded.snapshot();
@@ -834,7 +834,7 @@ mod tests {
 
     #[test]
     fn decode_blob_v1_legacy_format() {
-        // v1: [u32 count][count × 192 × f32] — bez metadata
+        // v1: [u32 count][count × 192 × f32] - bez metadata
         let count: u32 = 2;
         let mut blob = Vec::new();
         blob.extend_from_slice(&count.to_le_bytes());
@@ -855,21 +855,21 @@ mod tests {
         let pool = test_pool();
         let mut tracker = MeetingSpeakerTracker::load_or_new(&pool, "meet-promo", 0.5, 10).unwrap();
 
-        // Sample which always matches itself (constant embedding) — symuluje
+        // Sample which always matches itself (constant embedding) - symuluje
         // ten sam mowca w 6 dluzszych wypowiedziach.
         let same_voice = dummy_emb(0.0);
 
-        // 5 samples — kazdy 3s, SNR 18 → quality. Po 5 powinno byc gotowe do promocji.
+        // 5 samples - kazdy 3s, SNR 18 → quality. Po 5 powinno byc gotowe do promocji.
         for i in 0..5 {
             let r = tracker.track(&pool, &same_voice, 3000, 18.0).unwrap();
-            // Pierwsze 4 — bez promocji
+            // Pierwsze 4 - bez promocji
             if i < 4 {
                 assert!(!r.promoted, "iter {i}: promoted too early: {:?}", r);
                 assert_eq!(r.label, "SPEAKER_00");
             }
         }
 
-        // Po 5 quality samples — total 15s, intra=1.0 → spelnia kryteria.
+        // Po 5 quality samples - total 15s, intra=1.0 → spelnia kryteria.
         // Piate wywolanie powinno juz wygenerowac promocje.
         // (Sprawdzimy na 5tym wywolaniu)
         // Reset i sprawdz 5te dokladnie:

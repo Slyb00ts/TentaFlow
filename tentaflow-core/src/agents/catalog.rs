@@ -1,4 +1,4 @@
-// ===== File: agents/catalog.rs — Tool catalog resolution: given an agent's
+// ===== File: agents/catalog.rs - Tool catalog resolution: given an agent's
 // tools_json allowlist + a run principal, produce the LlmToolSpec list the
 // model sees. Result = (addon tools ∩ allowlist ∩ "llm" permission for the
 // principal) ∪ (core.* builtins in the allowlist). (Harness §3.1, §3.3). =====
@@ -22,7 +22,7 @@ use super::principal::AgentPrincipal;
 pub enum AllowlistEntry {
     /// Exact `addon_id.tool_name`.
     Tool { addon_id: String, tool_name: String },
-    /// `addon_id.*` — every tool of one addon.
+    /// `addon_id.*` - every tool of one addon.
     AddonWildcard { addon_id: String },
     /// `core.<tool>` builtin.
     Core(CoreToolName),
@@ -131,7 +131,7 @@ impl ToolCatalog {
     ///
     /// `is_permitted(addon_id)` must return the "llm" permission decision for
     /// the run principal. An unattended run (`principal.user_id == None`) admits
-    /// NO addon tools — only core builtins — because there is no user to check.
+    /// NO addon tools - only core builtins - because there is no user to check.
     ///
     /// `can_spawn` gates the sub-agent control builtins (agent_spawn/wait/list/
     /// cancel): they appear only when the running agent may spawn children
@@ -178,7 +178,7 @@ impl ToolCatalog {
 mod tests {
     use super::*;
 
-    /// A tool of an INSTANCE `{package_id}-{8 hex}` — the shape every installed
+    /// A tool of an INSTANCE `{package_id}-{8 hex}` - the shape every installed
     /// addon really has.
     fn instance_tool(package_id: &str, suffix: &str, tool_name: &str) -> ToolDefinition {
         ToolDefinition {
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn code_studio_names_parse_and_a_typo_admits_nothing() {
         // The allowlist is the first sieve of §10: every Code Studio verb must
-        // resolve, and a name that is not a known builtin must admit NOTHING —
+        // resolve, and a name that is not a known builtin must admit NOTHING -
         // not the tool, and not a silent passthrough to the addon dispatcher.
         for tool in CoreToolName::all().iter().filter(|t| t.is_code_studio()) {
             assert_eq!(
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn a_read_only_agent_never_surfaces_a_write_verb() {
         // §15: the separation of duties is the allowlist, and no permission
-        // check can widen it — `is_permitted` is consulted for ADDON tools only.
+        // check can widen it - `is_permitted` is consulted for ADDON tools only.
         let reviewer = r#"["core.fs_read","core.fs_grep","core.git_read"]"#;
         let specs =
             ToolCatalog::resolve(reviewer, &AgentPrincipal::user("u1"), &[], true, |_| true);
@@ -402,7 +402,7 @@ mod tests {
             "deep-research-043b6b64.search_web",
             Some("deep-research")
         ));
-        // The sibling instance of the SAME package stays out — knowing the
+        // The sibling instance of the SAME package stays out - knowing the
         // package must not widen an entry that named one instance.
         assert!(!tool_in_allowlist(
             json,
@@ -463,7 +463,7 @@ mod tests {
 
     #[test]
     fn permission_is_still_checked_per_instance_not_per_package() {
-        // A package entry widens the ALLOWLIST; it must not widen the grant —
+        // A package entry widens the ALLOWLIST; it must not widen the grant -
         // permissions are granted to an installed instance.
         let tools = vec![
             instance_tool("deep-research", "043b6b64", "search_web"),

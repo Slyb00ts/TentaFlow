@@ -1,8 +1,8 @@
-// ===== File: modules/tentaquant/settings.js — Q12, the Ustawienia tab of one laboratory =====
+// ===== File: modules/tentaquant/settings.js - Q12, the Ustawienia tab of one laboratory =====
 //
 // Three cards, each backed by something Core stores and enforces today:
 //
-//   * Kurs     the course ranking switch — `quant.instruct` decides it (§10.2).
+//   * Kurs     the course ranking switch - `quant.instruct` decides it (§10.2).
 //   * Limity   the browser and Core qubit ceilings and how many T1 runs the
 //              laboratory executes at once; every member reads them, only
 //              `quant.admin` changes them. These are the numbers `Target::List`
@@ -34,8 +34,8 @@ import '/js/components/tf-input.js';
 import '/js/components/tf-toggle.js';
 
 /// The limits a card edits, with the bounds the server validates them against
-/// (`validate_settings`). The server stays the authority — Core's own ceiling is
-/// lower than 40 and it says so in the refusal — these only keep the control
+/// (`validate_settings`). The server stays the authority - Core's own ceiling is
+/// lower than 40 and it says so in the refusal - these only keep the control
 /// from offering nonsense.
 export const LIMIT_FIELDS = [
   { key: 'maxQubitsBrowser', min: 1, max: 40 },
@@ -67,7 +67,7 @@ export function buildSettings(current, patch) {
 }
 
 /// One typed limit as a whole number inside its bounds, or null when it is not
-/// one — the Save button stays down on null rather than the server answering a
+/// one - the Save button stays down on null rather than the server answering a
 /// refusal for a half-typed value.
 export function parseLimit(field, text) {
   const raw = String(text ?? '').trim();

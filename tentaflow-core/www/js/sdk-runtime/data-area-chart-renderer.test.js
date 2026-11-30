@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-area-chart-renderer.test.js
-// Opis: Testy AreaChart (0x0218) — chunk 3.3d-9.
+// Opis: Testy AreaChart (0x0218) - chunk 3.3d-9.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -404,7 +404,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

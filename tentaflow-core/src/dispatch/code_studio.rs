@@ -1,6 +1,6 @@
 // =============================================================================
 // File: dispatch/code_studio.rs
-// Purpose: Binary API handlers of Code Studio — the workspace registry
+// Purpose: Binary API handlers of Code Studio - the workspace registry
 //          (create, list, detail, retry, archive, delete, settings, secret),
 //          members and the org-level create grant, the workspace allowlist,
 //          work sessions (list, open, close, autonomy) and the read-only git
@@ -80,7 +80,7 @@ const NON_SESSION_CAPABILITIES: &[Capability] =
 /// The rule itself belongs to the PEP (`may_store_always_grant` refuses system
 /// and mandatory-interactive capabilities); this only strips the two that are
 /// not session capabilities at all. Enforced at WRITE time, not merely ignored
-/// on read — §9.3 rule 5.
+/// on read - §9.3 rule 5.
 fn is_allowlistable(cap: Capability) -> bool {
     pep::may_store_always_grant(cap) && !NON_SESSION_CAPABILITIES.contains(&cap)
 }
@@ -137,7 +137,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 const PACKAGE_ID: &str = "code-studio";
 
 // App-platform gate (P2.3): availability (installed + enabled instance) and
-// access come from the addon permission matrix — the org-RBAC role strings
+// access come from the addon permission matrix - the org-RBAC role strings
 // with the same ids are inert. Workspace roles stay app-internal.
 fn require_read(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
     let org = require_org(ctx)?;
@@ -152,7 +152,7 @@ fn require_admin(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 }
 
 /// The §25.4 administrator overlay (metadata + lifecycle, never content).
-/// Decided by the matrix — org admins pass via the checker's admin bypass,
+/// Decided by the matrix - org admins pass via the checker's admin bypass,
 /// and the grant is delegable to non-admins.
 fn is_admin(ctx: &HandlerContext) -> bool {
     super::app_gate::require_app_permission(ctx, PACKAGE_ID, PERM_ADMIN).is_ok()
@@ -175,7 +175,7 @@ enum Access {
 
 /// Loads the workspace and enforces the access gate.
 ///
-/// Returns the record plus the caller's membership role — `None` means the
+/// Returns the record plus the caller's membership role - `None` means the
 /// administrator overlay applied, which every caller must treat as "metadata
 /// only". A non-member without the overlay always gets NotFound.
 fn require_workspace(
@@ -216,7 +216,7 @@ fn require_workspace(
 ///
 /// A request that names a remote workspace is forwarded by the dispatcher
 /// before any handler sees it (`route_to_owner`), so reaching this check with a
-/// foreign record means the forward was not possible — no mesh, no trust, or a
+/// foreign record means the forward was not possible - no mesh, no trust, or a
 /// call whose owner-side twin does not exist. The message names the node that
 /// can serve it either way.
 fn require_local(ctx: &HandlerContext, record: &WorkspaceRecord) -> Result<(), ProtocolError> {
@@ -247,7 +247,7 @@ fn open_workspace_pool(record: &WorkspaceRecord) -> Result<DbPool, ProtocolError
 }
 
 /// Loads a session and refuses anyone else's. Sessions are private per user
-/// (§5.3) — an administrator gets the same NotFound as a stranger, because a
+/// (§5.3) - an administrator gets the same NotFound as a stranger, because a
 /// session holds the person's unfinished work and their conversation with the
 /// agent.
 fn require_own_session(
@@ -298,7 +298,7 @@ fn node_supports_container(_ctx: &HandlerContext) -> bool {
 }
 
 /// How network policy is REALLY enforced here (§7.6). Computed from the node,
-/// never accepted from the wire — a client that could name its own enforcement
+/// never accepted from the wire - a client that could name its own enforcement
 /// could promise filtering the node cannot perform.
 fn resolve_egress_enforcement(exec_mode: ExecMode) -> EgressEnforcement {
     egress::detect_enforcement(exec_mode, &egress::node_capabilities())
@@ -307,7 +307,7 @@ fn resolve_egress_enforcement(exec_mode: ExecMode) -> EgressEnforcement {
 /// The combinations §9.5 refuses, enforced here rather than in the wizard: the
 /// binary protocol is reachable without the UI, so hiding an option is not
 /// validation. The rules themselves live in `egress::validate_policy`, which is
-/// also what the egress gateway consults — one statement of the policy, two
+/// also what the egress gateway consults - one statement of the policy, two
 /// callers.
 fn validate_workspace_policy(
     exec_mode: ExecMode,
@@ -331,7 +331,7 @@ fn validate_workspace_policy(
 
 fn parse_exec_mode(raw: &str) -> Result<(ExecMode, bool), ProtocolError> {
     if raw.trim().is_empty() {
-        // §7.1: omitting the field is never an invisible choice — the caller
+        // §7.1: omitting the field is never an invisible choice - the caller
         // records the resolved mode in the audit event.
         return Ok((ExecMode::ProcessSandbox, true));
     }
@@ -408,7 +408,7 @@ fn local_node_info(ctx: &HandlerContext) -> WorkspaceNodeInfo {
 /// Every value here is the NODE'S OWN report, which is why the picker can show
 /// a peer's answer instead of the Core's guess: only the node itself can probe
 /// its launchd domain or its container runtime. `None` means it reported
-/// nothing — an older build, or one that has not probed yet — and nothing is
+/// nothing - an older build, or one that has not probed yet - and nothing is
 /// never turned into support, because that offers a mode the node then refuses.
 #[derive(Debug, Clone, Copy, Default)]
 struct AdvertisedIsolation {
@@ -418,7 +418,7 @@ struct AdvertisedIsolation {
 }
 
 impl AdvertisedIsolation {
-    /// What a peer row reports. The local row never comes through here — this
+    /// What a peer row reports. The local row never comes through here - this
     /// node's own answer is measured (see `node_info`), so a stale local entry
     /// cannot stand in for a probe.
     fn from_peer(peer: &crate::mesh::peer_store::MeshPeerInfo) -> Self {
@@ -442,7 +442,7 @@ impl AdvertisedIsolation {
 /// The process-sandbox answer follows the same rule, one step further: the
 /// OWNER's own probe is what the user sees (measured here for this node, read
 /// off `advertised` for a peer), and the create path re-runs that probe before
-/// it provisions — a stale `true` therefore costs a refused create, never a
+/// it provisions - a stale `true` therefore costs a refused create, never a
 /// workspace that cannot be isolated.
 fn node_info(
     ctx: &HandlerContext,
@@ -494,7 +494,7 @@ fn node_info(
         process_sandbox_reason,
         // Namespace isolation is what a container sandbox buys; without a
         // confirmed runtime there is no mechanism to claim, so the expectation
-        // stays `unrestricted` — the same conservative direction as the flag.
+        // stays `unrestricted` - the same conservative direction as the flag.
         egress_enforcement: if supports_container == Some(true) {
             EgressEnforcement::Namespace.slug().to_string()
         } else {
@@ -508,7 +508,7 @@ fn node_info(
 /// peer the mesh currently knows.
 ///
 /// A workspace runs only on its owner node (§3), which is exactly why the node
-/// has to be chosen when it is created — "set it up on the server, work on it
+/// has to be chosen when it is created - "set it up on the server, work on it
 /// from the laptop and the phone" is the ordinary case, not an exotic one. An
 /// unpaired peer never appears: without trust there is no assertion path to it,
 /// so offering it would be a promise the wizard cannot keep.
@@ -583,7 +583,7 @@ fn open_sessions_of(
 }
 
 /// The same count for DISPLAY. A workspace whose runtime database cannot be
-/// read shows no sessions rather than failing the whole list — but the §25.3
+/// read shows no sessions rather than failing the whole list - but the §25.3
 /// quota never uses this value, because a count that turns an unreadable
 /// database into "zero open sessions" is a gate that opens on failure.
 fn open_session_count(record: &WorkspaceRecord, user_id: &str) -> SessionCounts {
@@ -602,7 +602,7 @@ fn open_session_count(record: &WorkspaceRecord, user_id: &str) -> SessionCounts 
 /// a second walk of the same tree: a display that counts differently from the
 /// gate tells the user they have room where the gate refuses, or the reverse.
 /// A measurement that could not complete reports as absent, never as a smaller
-/// number — a truncated sum is indistinguishable from a small workspace and
+/// number - a truncated sum is indistinguishable from a small workspace and
 /// would read as free space that does not exist.
 fn workspace_disk_usage(workspace_id: &str) -> u64 {
     match cs_fs::workspace_disk_usage(workspace_id) {
@@ -722,7 +722,7 @@ fn session_to_wire(record: SessionRecord) -> SessionInfo {
 /// the synced platform tables, so forwarding them would buy a round trip and a
 /// new failure mode for data this node already holds. What is listed is exactly
 /// the set whose handler reaches for the workspace's runtime database, its
-/// worktree or its sandbox — the calls that end at `require_local`.
+/// worktree or its sandbox - the calls that end at `require_local`.
 ///
 /// An unlisted variant falls through to the local handler, which is right for a
 /// response, for a stream request (answered by `stream_handlers`) and for a
@@ -986,7 +986,7 @@ fn route_target(payload: &CodeStudioPayload) -> Option<(&str, &str)> {
 /// with the sandbox as it stands.
 ///
 /// Root on the node is the operator's: the org Admin ROLE is required, not a
-/// Code Studio permission the matrix could delegate — the same line TentaNas
+/// Code Studio permission the matrix could delegate - the same line TentaNas
 /// draws for its privilege channel. The answer is the probe run AFTER the
 /// repair, so the caller shows what is true now.
 async fn process_sandbox_repair_v1(
@@ -1080,16 +1080,16 @@ fn sandbox_repair_error(error: crate::tentanas::broker::BrokerError) -> Protocol
 /// the dispatcher and not in sixty handlers. `RemoteProxy` carries no decision
 /// logic of its own: it mints the caller's assertion, ships the bytes, and the
 /// owner node authorizes the call from scratch through this same dispatcher.
-/// Forwarding is an ACTION taken for the caller — it mints an assertion, opens
-/// a mesh stream and spends the owner node's time — so the caller has to be
+/// Forwarding is an ACTION taken for the caller - it mints an assertion, opens
+/// a mesh stream and spends the owner node's time - so the caller has to be
 /// entitled to it before it happens. Authorizing after the forward would make
 /// the dispatcher an oracle: four distinguishable answers (unknown workspace,
 /// no mesh, untrusted peer, real response) tell a stranger whether a workspace
 /// exists and which node holds it, and every probe costs an outbound request.
 ///
-/// The gate here is deliberately the WEAKEST one any handler applies —
+/// The gate here is deliberately the WEAKEST one any handler applies -
 /// `code_studio.read` plus membership, or the administrator's metadata overlay
-/// — so it can never admit less than the handler that follows it. The handler
+/// - so it can never admit less than the handler that follows it. The handler
 /// then authorizes from scratch, on this node or on the owner's.
 async fn route_to_owner(
     payload: &CodeStudioPayload,
@@ -1102,9 +1102,9 @@ async fn route_to_owner(
         return Ok(None);
     }
     // Creating a workspace names a NODE, not a workspace: the registry row does
-    // not exist yet, and provisioning — the directory, the git repository, the
+    // not exist yet, and provisioning - the directory, the git repository, the
     // runtime database, the authoritative `egress_enforcement` and the vault the
-    // credential is sealed into — all belong to the node that will run it.
+    // credential is sealed into - all belong to the node that will run it.
     if let CodeStudioPayload::WorkspaceCreateRequest { node_id, .. } = payload {
         let node_id = node_id.trim();
         if node_id.is_empty() || node_id == &*ctx.state.local_node_id {
@@ -1151,7 +1151,7 @@ pub async fn code_studio_dispatch(
         _ => return Err(ProtocolError::bad_request("expected CodeStudioBody")),
     };
 
-    // §3 — a workspace runs on its owner node and only there. Everything below
+    // §3 - a workspace runs on its owner node and only there. Everything below
     // this line therefore acts on a LOCAL workspace.
     if let Some(response) = route_to_owner(payload, ctx).await? {
         return Ok(response);
@@ -1729,7 +1729,7 @@ fn workspaces_list_v1(
             let role = my_roles.get(&record.id).copied();
             let member_count = member_counts.get(&record.id).copied().unwrap_or(0);
             // Sessions are private per user, so a workspace the caller is not a
-            // member of holds none of theirs — and opening its runtime database
+            // member of holds none of theirs - and opening its runtime database
             // to learn that would evict a live pool from a cache of 16.
             let sessions = if role.is_some() && record.node_id.as_str() == &*ctx.state.local_node_id
             {
@@ -1986,7 +1986,7 @@ async fn workspace_create_v1(
     let workspace_id = uuid::Uuid::new_v4().to_string();
 
     // §7.1 / §24: the resolved execution mode is recorded BEFORE the row is
-    // written, so an unaudited workspace cannot come into existence — not even
+    // written, so an unaudited workspace cannot come into existence - not even
     // if the insert succeeds and this node dies immediately afterwards.
     audit(
         ctx,
@@ -2097,7 +2097,7 @@ async fn workspace_create_v1(
 
 /// Runs (or resumes) the provisioning saga off the request path. The workspace
 /// is `provisioning` until it finishes and the UI follows it with
-/// `WorkspaceGetRequest` — §6 forbids a half-built workspace that reports
+/// `WorkspaceGetRequest` - §6 forbids a half-built workspace that reports
 /// `active`.
 fn spawn_provisioning(ctx: &HandlerContext, record: WorkspaceRecord) {
     let db = ctx.state.db.clone();
@@ -2397,7 +2397,7 @@ fn workspace_settings_update_v1(
     // `workspace_settings`, which §9.2 gives to the OWNER and to nobody else.
     // The two are gated separately: raising `autonomy_ceiling` or loosening
     // `egress_policy` decides how much an agent may do unattended and where it
-    // may reach — that is a security policy write, not lifecycle, and the
+    // may reach - that is a security policy write, not lifecycle, and the
     // administrator overlay of §25.4 is "metadata and lifecycle, never content".
     let (record, role) = require_workspace(ctx, org, workspace_id, Access::Lifecycle)?;
     let is_owner = role.is_some_and(|actual| actual >= WorkspaceRole::Owner);
@@ -2432,7 +2432,7 @@ fn workspace_settings_update_v1(
     let enforcement = EgressEnforcement::from_slug(&record.egress_enforcement)
         .ok_or_else(|| ProtocolError::internal("workspace has an unknown egress enforcement"))?;
     // The execution mode is immutable (§9.5), so it is re-read from the record
-    // and validated against — the update statement below never names the
+    // and validated against - the update statement below never names the
     // column, and the wire has no field for it either.
     validate_workspace_policy(
         exec_mode,
@@ -2588,7 +2588,7 @@ fn workspace_member_set_v1(
     let org = require_read(ctx)?;
     let role = parse_role(role)?;
     // §25.4: content is reached by JOINING the members table, and an
-    // administrator may put THEMSELVES there. That is the whole override — the
+    // administrator may put THEMSELVES there. That is the whole override - the
     // row records who added it, so the owner sees it in the member list, and
     // the audit entry is hash-chained and cannot be removed.
     let admin_self_join = is_admin(ctx) && user_id == org.user_id;
@@ -2909,7 +2909,7 @@ async fn session_open_v1(
     // `session::open_session`, which claims the slot atomically; this check runs
     // first only so an exhausted quota answers `Conflict` instead of the
     // internal error a failed claim maps to. It therefore reads the same
-    // constant and the same counting rule — a second threshold here would be a
+    // constant and the same counting rule - a second threshold here would be a
     // gate that can disagree with the one that actually decides.
     let quota = record
         .quota_sessions
@@ -2964,14 +2964,14 @@ async fn session_open_v1(
 ///
 /// The pin is the ENFORCED pipeline (§16.2 C): planning argues with a critic
 /// before anything is built, an implementer never works without a tester behind
-/// it, and a critic judges the result against the original request — each as an
+/// it, and a critic judges the result against the original request - each as an
 /// ordinary block on the canvas, so an operator who wants the plain tool loop
 /// edits the graph rather than asking for a setting.
 ///
 /// The id comes from the seed rather than a copy here: the seeded graph and the
 /// session pin are two halves of one contract (§16), and a second literal is a
 /// second thing to forget. Which agent and which account the run uses is NOT
-/// part of the pin — a session opened before the operator re-pointed an agent
+/// part of the pin - a session opened before the operator re-pointed an agent
 /// keeps running the agent as it is now, because `delegate_cli` reads the
 /// target from the agent at run time.
 fn resolve_harness_flow(db: &DbPool) -> Result<(String, String), ProtocolError> {
@@ -3064,7 +3064,7 @@ fn session_autonomy_set_v1(
 ) -> Result<MessageBody, ProtocolError> {
     let org = require_read(ctx)?;
     // §25.1: lowering is free, raising needs `session_open`, which is the
-    // editor role — so the gate is the same one that opened the session.
+    // editor role - so the gate is the same one that opened the session.
     let (record, _) = require_workspace(
         ctx,
         org,
@@ -3280,7 +3280,7 @@ struct Scope {
     registry: DbPool,
     /// Agent run this call belongs to. A request from a person at a socket
     /// belongs to none, and that is what makes a run-scoped grant unusable
-    /// here — it was given for a run, not for the session.
+    /// here - it was given for a run, not for the session.
     run_id: Option<String>,
 }
 
@@ -3310,7 +3310,7 @@ impl Scope {
         SessionRoot::open_session(&self.record.id, &self.session.id).map_err(fs_error)
     }
 
-    /// Tip of the session branch — the base of every patch set and of every
+    /// Tip of the session branch - the base of every patch set and of every
     /// diff the UI shows.
     ///
     /// Resolved from git on every call, exactly as `tools::current_patch_set`
@@ -3329,7 +3329,7 @@ impl Scope {
 
 /// Resolves a session-scoped request. Membership is checked at `min`, the
 /// workspace has to be local and active, and the session has to be the
-/// caller's own — an administrator gets the same NotFound as a stranger (§25.4).
+/// caller's own - an administrator gets the same NotFound as a stranger (§25.4).
 fn session_scope(
     ctx: &HandlerContext,
     org: &OrgContext,
@@ -3426,8 +3426,8 @@ fn workspace_runtime(record: &WorkspaceRecord) -> Result<Arc<WorkspaceRuntime>, 
     }
     let runtime = Arc::new(WorkspaceRuntime {
         // The SAME executor the agent's tool surface uses: two instances mean
-        // two sets of concurrency permits — "four commands at once" per caller
-        // rather than per workspace — and a cancel that cannot find the command
+        // two sets of concurrency permits - "four commands at once" per caller
+        // rather than per workspace - and a cancel that cannot find the command
         // it is asked to stop.
         executor: Executor::for_workspace(&record.id),
         terminal_leases: Mutex::new(HashMap::new()),
@@ -3443,7 +3443,7 @@ fn terminal_registry(record: &WorkspaceRecord) -> Result<Arc<TerminalRegistry>, 
 }
 
 /// Execution mode of a workspace. One parse site, because everything that
-/// branches on the mode — mount enforcement, egress promise, autonomy ceiling —
+/// branches on the mode - mount enforcement, egress promise, autonomy ceiling -
 /// has to agree on the answer.
 fn exec_mode_of(record: &WorkspaceRecord) -> Result<ExecMode, ProtocolError> {
     ExecMode::from_slug(&record.exec_mode)
@@ -3480,8 +3480,8 @@ fn sandbox_error(error: SandboxError) -> ProtocolError {
         // Fail-closed, and that is the WHOLE answer: `cow` is the one real
         // boundary of the native mode, so a layer that cannot be built refuses
         // the command instead of running it on the live worktree. There is no
-        // escalation to `rw` — no capability names one and no code performs
-        // one — because a degrade would let a command write into the tree a
+        // escalation to `rw` - no capability names one and no code performs
+        // one - because a degrade would let a command write into the tree a
         // reviewer is reading, and that is a feature with its own review
         // consequences, not a missing branch of this gate.
         SandboxError::CowUnavailable { reason, .. } => ProtocolError::new(
@@ -3530,7 +3530,7 @@ fn interaction_id(session_id: &str, cap: Capability, pattern: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
-/// A suspended operation — the ONE answer this family gives when the PEP puts a
+/// A suspended operation - the ONE answer this family gives when the PEP puts a
 /// question to a person, so a client has a single branch to write instead of
 /// one per verb. The message names the approval so the UI can point at the
 /// pending card.
@@ -3538,7 +3538,7 @@ fn interaction_id(session_id: &str, cap: Capability, pattern: &str) -> String {
 /// A suspended call journals no operation, which is why it cannot answer with a
 /// success body: `op_id` would have to carry the approval id, and an approval
 /// id is not an op id (§13.1). `GitCommitResponse`'s `review_required` is a
-/// different thing and stays — gate 5a does not ask a permission question, it
+/// different thing and stays - gate 5a does not ask a permission question, it
 /// OPENS a patch set, and the answer carries the set to decide on.
 fn approval_required(approval_id: &str, summary: &str) -> ProtocolError {
     ProtocolError::new(
@@ -3560,8 +3560,8 @@ fn require_allow(gate: Gate) -> Result<pep::SandboxProfile, ProtocolError> {
 
 /// The single authorization path of every session operation.
 ///
-/// Everything the PEP needs is gathered first — role, autonomy, standing
-/// permissions, whether a decision is waiting to be acted on — and the verdict
+/// Everything the PEP needs is gathered first - role, autonomy, standing
+/// permissions, whether a decision is waiting to be acted on - and the verdict
 /// is then honoured whole: an `Allow` carries the profile the operation must
 /// run in, an `AskUser` suspends it behind a real `approvals` row, and a `Deny`
 /// comes back with the PEP's own reason.
@@ -3668,7 +3668,7 @@ fn granted_profile(
             Err(ProtocolError::new(ProtocolErrorCode::PolicyDenied, reason))
         }
         // Reached when a permission was given but a DIFFERENT gate still holds
-        // the call — a commit approved before its review was decided, for
+        // the call - a commit approved before its review was decided, for
         // instance. The PEP's own summary says which, and the one-shot is spent
         // either way, so the answer is fail-closed: ask again.
         Decision::AskUser { summary, .. } => {
@@ -3805,7 +3805,7 @@ fn record_approval(
             .write()
             .map_err(|e| db_error("record_approval", anyhow::anyhow!("{e}")))?;
         // The TARGET is stored as the pattern a grant would be written from
-        // (§9.1 — the object of a permission is capability + target) next to
+        // (§9.1 - the object of a permission is capability + target) next to
         // the digest that recognizes the same question again. Without the
         // pattern the decision path has nothing to store and falls back to `*`,
         // which turns "yes, run cargo" into "yes, run anything".
@@ -3845,14 +3845,14 @@ fn record_approval(
 ///
 /// A suspended tool call, a `delegate_cli` turn and a vendor CLI's own request
 /// all park on the interaction registry, and the `approvals` row records the id
-/// they park on — so answering the card IS the resume, and without this the
+/// they park on - so answering the card IS the resume, and without this the
 /// dashboard's only answer channel decided a row nobody was reading.
 ///
 /// Three outcomes are all normal and none of them is an error:
-///   * the id belongs to no registered interaction — the card came from the
+///   * the id belongs to no registered interaction - the card came from the
 ///     dashboard's own request path (`record_approval` mints a deterministic
 ///     id, not a registry one), which re-sends the request itself;
-///   * the id was registered but the awaiter is gone — the run timed out or was
+///   * the id was registered but the awaiter is gone - the run timed out or was
 ///     cancelled while the person deliberated;
 ///   * the reply lands and the run continues.
 /// The caller reports the difference instead of failing on it.
@@ -3905,7 +3905,7 @@ fn session_grants_match(
 /// that binding every `allow_for_run` an operator ever gave would keep
 /// authorizing calls for the whole life of the session, which is the session
 /// scope the operator deliberately did not choose. A request that arrives
-/// without a run — everything the UI sends directly — can therefore never match
+/// without a run - everything the UI sends directly - can therefore never match
 /// one, which is the fail-closed reading.
 fn run_grant_match(
     scope: &Scope,
@@ -3961,7 +3961,7 @@ fn begin_op(
     input: OperationInput,
     precondition: operations::Precondition,
     postcondition: Postcondition,
-    // Profile the PEP resolved this effect to run in — `None` for the effects
+    // Profile the PEP resolved this effect to run in - `None` for the effects
     // that never enter a sandbox (a worktree write, a git object operation).
     profile: Option<pep::SandboxProfile>,
 ) -> Result<String, ProtocolError> {
@@ -4084,7 +4084,7 @@ fn record_patch_edit(
 // =============================================================================
 
 /// Parses a wire path and answers the PEP's containment question at the same
-/// time. A path that escapes the worktree is not rejected here — it is handed
+/// time. A path that escapes the worktree is not rejected here - it is handed
 /// to the PEP as an out-of-bounds target, so the refusal comes from the one
 /// place that is allowed to refuse.
 fn parse_target_path(raw: &str) -> (Option<RelPath>, Target) {
@@ -4745,7 +4745,7 @@ fn git_commit_v1(
     };
     match gate(&scope, Capability::GitCommit, &target, Some(&branch))? {
         // Gate 5a: the agent did the right thing, the human decision is what is
-        // missing — so the answer is a REVIEW, not a refusal, and the patch set
+        // missing - so the answer is a REVIEW, not a refusal, and the patch set
         // it opens is the thing to decide on.
         Gate::Ask {
             kind: AskKind::PatchReview,
@@ -4771,7 +4771,7 @@ fn git_commit_v1(
                     files: set.files.len() as u32,
                 },
             )?;
-            // §9.5 — in `autonomous`, and only where the workspace says so, the
+            // §9.5 - in `autonomous`, and only where the workspace says so, the
             // acceptance itself may be automatic. The gate above still ran and
             // the patch set still exists, so the commit below is built from
             // accepted blobs like every other one.
@@ -4811,7 +4811,7 @@ fn git_commit_v1(
         } => Err(approval_required(&approval_id, &summary)),
         // The review is the interaction: accepting it decides the approval gate
         // 5a opened, and the next call arrives here. Nothing about the commit
-        // reads the worktree — the content comes from the accepted blobs.
+        // reads the worktree - the content comes from the accepted blobs.
         Gate::Allow(_) => {
             // A patch set id off the wire is not an authorisation: it has to be
             // a WORK review of THIS session, so it is resolved through the
@@ -4833,7 +4833,7 @@ fn git_commit_v1(
 ///
 /// Nothing here reads the worktree: the content comes from `accepted_blob_sha`,
 /// which is why the same body serves the human review and the automatic
-/// acceptance of §9.5 — an auto-accepted commit that took a different route
+/// acceptance of §9.5 - an auto-accepted commit that took a different route
 /// would be the one commit in the system whose content nobody froze.
 fn commit_accepted_blobs(
     ctx: &HandlerContext,
@@ -4936,14 +4936,14 @@ fn commit_accepted_blobs(
     }))
 }
 
-/// §9.5 — whether this workspace lets an `autonomous` session decide its own
+/// §9.5 - whether this workspace lets an `autonomous` session decide its own
 /// reviews.
 ///
 /// The switch is the workspace-level standing permission for `review_decide`
 /// (§9.1 `always`, `code_workspace_allowlist`), not a new setting: that table
 /// already IS "what this workspace permits without asking", writing to it is
 /// owner-only and audited, and an absent row is the OFF the plan asks for as
-/// the default. The mode is an AND with it — a standing grant alone never
+/// the default. The mode is an AND with it - a standing grant alone never
 /// accepts anything below `autonomous`, and a session above the workspace
 /// ceiling cannot exist (`Scope::autonomy`).
 ///
@@ -4958,7 +4958,7 @@ fn review_is_decided_automatically(scope: &Scope) -> Result<bool, ProtocolError>
 
 /// Accepts a whole patch set on the operator's behalf (§9.5).
 ///
-/// It goes through `patch::decide` — the SAME call the human review makes — so
+/// It goes through `patch::decide` - the SAME call the human review makes - so
 /// every file ends up with an `accepted_blob_sha` and the commit that follows is
 /// built from frozen blobs. An acceptance that wrote the patch set's status
 /// itself would leave the commit reading the worktree, which is the one thing
@@ -4993,7 +4993,7 @@ fn auto_accept_review(
         ));
     }
     // The question gate 5a opened has just been answered, so it must not stay
-    // pending — a review card nobody can decide any more.
+    // pending - a review card nobody can decide any more.
     set_approval_status(scope, approval_id, "expired")?;
     append_event(
         scope,
@@ -5074,7 +5074,7 @@ fn git_push_v1(
     let org = require_read(ctx)?;
     let scope = session_scope(ctx, org, workspace_id, session_id, WorkspaceRole::Owner)?;
     if set_upstream {
-        // Not "unimplemented" — unsupportable by the design the broker exists
+        // Not "unimplemented" - unsupportable by the design the broker exists
         // for. An upstream binds a branch to a remote NAME, and a name is
         // resolved out of the repository's own config when git dials it. §11.4
         // requires the dialed address to be the one the policy check judged, so
@@ -5089,7 +5089,7 @@ fn git_push_v1(
         ));
     }
     let branch = scope.session.branch.clone();
-    // §11.4 — the address policy belongs to the REMOTE, so it is applied to the
+    // §11.4 - the address policy belongs to the REMOTE, so it is applied to the
     // url this push will really use, including one the request named instead of
     // the workspace's own. DNS is resolved again here rather than trusted from
     // provisioning time: a name that answered with a public address when the
@@ -5101,8 +5101,8 @@ fn git_push_v1(
     };
     // `git_push` is mandatory-interactive: it asks every time, whatever grants
     // exist and whatever the autonomy mode is (§9.3 rule 5). A suspended call
-    // answers like every other one in this family — an error naming the
-    // approval — because it journals no operation and therefore has no `op_id`
+    // answers like every other one in this family - an error naming the
+    // approval - because it journals no operation and therefore has no `op_id`
     // to put in a successful body.
     require_allow(gate(&scope, Capability::GitPush, &target, Some(&branch))?)?;
 
@@ -5276,7 +5276,7 @@ fn git_sync_v1(
 }
 
 /// Divergence of a branch from its upstream, or `(0, 0)` when git records no
-/// upstream — which is the truth for a session branch that has never been
+/// upstream - which is the truth for a session branch that has never been
 /// pushed, not a placeholder.
 fn divergence(broker: &Broker, handle: &RepoHandle, branch: &str) -> (u32, u32) {
     broker
@@ -5432,7 +5432,7 @@ fn git_merge_v1(
 enum MergePublish {
     Merged,
     /// The target branch moved after the reviewed merge was computed, so the
-    /// whole attempt is void — never a silent retry on a fresh base.
+    /// whole attempt is void - never a silent retry on a fresh base.
     StaleBase,
     Failed,
 }
@@ -5563,8 +5563,8 @@ fn insert_integration_worktree(
     Ok(())
 }
 
-/// Decodes the stored conflict list. A row written before v8 — or by a clean
-/// merge — has none, which is the same answer as an empty list to every reader.
+/// Decodes the stored conflict list. A row written before v8 - or by a clean
+/// merge - has none, which is the same answer as an empty list to every reader.
 fn decode_conflict_paths(stored: Option<String>) -> Vec<String> {
     stored
         .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
@@ -5603,7 +5603,7 @@ fn read_worktree(scope: &Scope, worktree_id: &str) -> Result<Option<WorktreeInfo
 ///
 /// The patch set is resolved SERVER-SIDE from the merge operation this session
 /// holds open: §11.6 step 5 requires a human to have seen THIS merge result,
-/// and a set id off the wire proves nothing about which tree was decided — a
+/// and a set id off the wire proves nothing about which tree was decided - a
 /// work review of the session branch would publish unreviewed content onto the
 /// target branch.
 fn git_merge_finalize_v1(
@@ -5691,7 +5691,7 @@ fn git_merge_finalize_v1(
                 &finalize_op,
                 ProtocolError::internal(message.clone()),
             );
-            // A moved target tip is not a failure of the merge — it is the
+            // A moved target tip is not a failure of the merge - it is the
             // compare-and-swap doing its job, and the caller re-merges.
             let stale = message.contains("expected") || message.contains("changed");
             return Ok(cs(CodeStudioPayload::GitMergeFinalizeResponse {
@@ -5989,7 +5989,7 @@ async fn patch_decide_v1(
         return Err(ProtocolError::not_found("patch set not found"));
     }
 
-    // §16.3 — "revise this" is neither an acceptance nor a rejection: nothing is
+    // §16.3 - "revise this" is neither an acceptance nor a rejection: nothing is
     // applied and nothing is thrown away, the set stays open and the agent gets
     // another run carrying the reviewer's notes. It therefore decides the WHOLE
     // set; mixing it with an acceptance in one request would leave the set half
@@ -6211,7 +6211,7 @@ async fn request_revision_v1(
 
     Ok(cs(CodeStudioPayload::PatchDecideResponse {
         patch_set_id: set.id.clone(),
-        // The set is untouched on purpose — the agent is working on it again.
+        // The set is untouched on purpose - the agent is working on it again.
         status: set.status.clone(),
         conflicted_paths: Vec::new(),
     }))
@@ -6441,7 +6441,7 @@ fn approvals_list_v1(
             // Stored as the JSON of the very struct the answer carries, so the
             // card describes the question as it was asked. A row written before
             // the column existed, or one whose JSON no longer parses, reads as
-            // "no account description" — the card then falls back to the
+            // "no account description" - the card then falls back to the
             // summary rather than failing the whole poll.
             let account: Option<AskAccountInfo> = row
                 .get::<_, Option<String>>(12)?
@@ -6455,8 +6455,8 @@ fn approvals_list_v1(
                 capability,
                 summary: row.get(3)?,
                 detail: row.get(4)?,
-                // Two patch sets can be open at once — a work set and a merge
-                // set — so a review question names the one it decides instead
+                // Two patch sets can be open at once - a work set and a merge
+                // set - so a review question names the one it decides instead
                 // of leaving the UI to guess "the newest open".
                 patch_set_id: row.get(11)?,
                 target_digest: row.get(5)?,
@@ -6525,13 +6525,13 @@ fn approval_decide_v1(
         ));
     }
 
-    // The account card is not a permission (C01). Its slug names the QUESTION —
-    // "this run has no account for the engine" — and not an operation the PEP
+    // The account card is not a permission (C01). Its slug names the QUESTION -
+    // "this run has no account for the engine" - and not an operation the PEP
     // could ever authorize, which is why it is not a `Capability` and has no
     // scopes: connecting the account is what answers it, and that is done in
     // A02, not here. `deny` is still accepted, because a person must be able to
     // stop a turn that cannot proceed; the parked delegation reads it exactly as
-    // it reads a timeout — "no account" — and the orchestrator is told.
+    // it reads a timeout - "no account" - and the orchestrator is told.
     if capability == pep::ACCOUNT_LOGIN_CAPABILITY {
         if decision != "deny" {
             return Err(ProtocolError::bad_request(
@@ -6560,7 +6560,7 @@ fn approval_decide_v1(
         .ok_or_else(|| ProtocolError::internal("approval names an unknown capability"))?;
 
     // §9.3 rule 5: a mandatory-interactive capability has exactly ONE available
-    // outcome, `allow_once`. Every standing scope — workspace, session, run —
+    // outcome, `allow_once`. Every standing scope - workspace, session, run -
     // is refused HERE, at the write, not quietly ignored when it is read back:
     // a refusal that lives only in the reader is a refusal the next reader
     // forgets.
@@ -6579,12 +6579,12 @@ fn approval_decide_v1(
     // A run-scoped grant needs a run to attach to. An approval raised by an
     // OPERATOR action (a commit from the Changes pane, a push from the git
     // panel) belongs to no run, so storing `allow_for_run` there would write a
-    // grant that authorizes nothing — and the very next click would ask again,
+    // grant that authorizes nothing - and the very next click would ask again,
     // which reads as the gate ignoring the answer. Refuse it instead, and say
     // which scopes do apply.
     if decision == "allow_for_run" && waiting_run.is_none() {
         return Err(ProtocolError::bad_request(
-            "this approval belongs to no agent run, so 'allow_for_run' would              bind to nothing — answer 'allow_once', 'allow_for_session' or              'always'",
+            "this approval belongs to no agent run, so 'allow_for_run' would              bind to nothing - answer 'allow_once', 'allow_for_session' or              'always'",
         ));
     }
     // The stored answer is only as good as the target it names. A pattern the
@@ -6598,7 +6598,7 @@ fn approval_decide_v1(
         "always" => {
             // §9.2 keeps every durable workspace-scope policy write with the
             // owner, and `allowlist_remove_v1` lets only the owner take one
-            // back — so an editor answering their own card must not be able to
+            // back - so an editor answering their own card must not be able to
             // install one binding everybody else's sessions.
             if scope.role < WorkspaceRole::Owner {
                 return Err(ProtocolError::new(
@@ -6651,7 +6651,7 @@ fn approval_decide_v1(
     let resumed = resume_parked_run(&interaction_id, decision);
     // A card raised BY A RUN that nothing was waiting on means the run gave up
     // before the person answered (§9.3 timeouts). The decision is recorded
-    // either way — it still binds the next call — but the operator must not be
+    // either way - it still binds the next call - but the operator must not be
     // left believing the agent has resumed, so the answer says so (`resumed`)
     // and so does the audit trail.
     match waiting_run.as_deref().filter(|id| !id.is_empty()) {
@@ -6771,7 +6771,7 @@ const MAX_REVISION_RUNS: i64 = 10;
 /// The workspace and the session are NOT parameters of the agent's tools: they
 /// are minted here into `envelope.meta` (`code_session`) and the run inherits
 /// them, exactly as Project Studio mints `ps_generation`. A model can therefore
-/// never point a write at another person's worktree — it has no way to name one.
+/// never point a write at another person's worktree - it has no way to name one.
 async fn start_session_run(
     ctx: &HandlerContext,
     scope: &Scope,
@@ -6781,7 +6781,7 @@ async fn start_session_run(
     parent_run_id: Option<&str>,
 ) -> Result<String, ProtocolError> {
     let org = require_org(ctx)?;
-    // §16.6 — the session runs the graph it was PINNED to. Resolving it here
+    // §16.6 - the session runs the graph it was PINNED to. Resolving it here
     // fails the turn when that graph is gone, instead of starting a run against
     // whatever the harness happens to look like today.
     let resolved = tools::resolve_session_flow(&ctx.state.db, &scope.session).map_err(|e| {
@@ -6892,8 +6892,8 @@ async fn start_session_run(
     Ok(run_id)
 }
 
-/// How long the watcher waits for one run. On expiry the run KEEPS executing —
-/// `await_run` never cancels — and the session row is left alone rather than
+/// How long the watcher waits for one run. On expiry the run KEEPS executing -
+/// `await_run` never cancels - and the session row is left alone rather than
 /// being marked failed for a run that is still working.
 const RUN_WATCH_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -6918,7 +6918,7 @@ fn watch_session_run(
                     let error = run
                         .exit_reason
                         .filter(|reason| reason.starts_with("error:"));
-                    // §17.3 — what the turn cost, taken from the run the manager
+                    // §17.3 - what the turn cost, taken from the run the manager
                     // settled. The harness is the only measurer of the native path,
                     // so a row that does not copy it here has no other source.
                     let accounting = (run.prompt_tokens, run.completion_tokens, run.model);
@@ -7040,8 +7040,8 @@ fn session_runs_v1(
     let org = require_read(ctx)?;
     let scope = session_scope(ctx, org, workspace_id, session_id, WorkspaceRole::Viewer)?;
     // Why a run ended the way it did lives in the timeline, not in the row
-    // (§13.3). Without it the console shows a bare 'failed' and the reason —
-    // 'credential_missing', an exhausted budget, a refused approval — is only
+    // (§13.3). Without it the console shows a bare 'failed' and the reason -
+    // 'credential_missing', an exhausted budget, a refused approval - is only
     // reachable with a SQL client.
     let reasons = events::run_failure_reasons(&scope.pool, &scope.session.id)
         .map_err(|e| db_error("run_failure_reasons", e))?;
@@ -7050,8 +7050,8 @@ fn session_runs_v1(
         .read()
         .map_err(|e| db_error("runs_list", anyhow::anyhow!("{e}")))?;
     // The account each run's CLI actually ran on (C02). `cli_instances` is the
-    // durable record of that — written when the instance starts, from the
-    // account the delegation resolved — while `agents.runtime_json` says only
+    // durable record of that - written when the instance starts, from the
+    // account the delegation resolved - while `agents.runtime_json` says only
     // what SHOULD resolve now, which is not the same claim: an operator may
     // rebind the agent after the run, and a chip that followed the binding would
     // relabel finished work.
@@ -7079,7 +7079,7 @@ fn session_runs_v1(
                 status: row.get(6)?,
                 started_at: row.get(7)?,
                 finished_at: row.get(8)?,
-                // §17.3 — copied onto the row when the run settles: the flow
+                // §17.3 - copied onto the row when the run settles: the flow
                 // measures a harness turn, the adapter a delegated CLI run.
                 prompt_tokens: row.get::<_, i64>(9)?.max(0) as u64,
                 completion_tokens: row.get::<_, i64>(10)?.max(0) as u64,
@@ -7126,7 +7126,7 @@ fn session_runs_v1(
 /// A run with no CLI instance has no entry, and that absence is the answer for
 /// every agent that runs an LLM: there is no provider account behind it, and a
 /// chip that named one would be a fabrication. Rows written before the account
-/// column existed carry an empty id and are read the same way — an unnamed
+/// column existed carry an empty id and are read the same way - an unnamed
 /// account is not an account named `''`.
 ///
 /// The instance list is walked oldest-first and later rows overwrite earlier
@@ -7179,8 +7179,8 @@ fn run_accounts(
 ///
 /// The message is journalled BEFORE the run is started, and that order is the
 /// point. A run can fail to start for reasons that have nothing to do with what
-/// the person wrote — no model deployed, the pinned harness gone, the run
-/// manager down — and starting first meant the sentence was carried in a local
+/// the person wrote - no model deployed, the pinned harness gone, the run
+/// manager down - and starting first meant the sentence was carried in a local
 /// variable that died with the error. §13.3 makes the timeline the source of
 /// truth and §13.1 wants a failure to leave a resumable state, not silence, so
 /// the turn is a fact from the moment it is accepted and a failed start is a
@@ -7365,7 +7365,7 @@ async fn session_cancel_v1(
 /// caller keeps by withholding write tools and `none` is not kept at all.
 /// Recording the requested profile as though it were enforcement is exactly the
 /// fiction §7.6 exists to prevent, so the event says which of the two the row
-/// describes — the same distinction the sandbox row makes with
+/// describes - the same distinction the sandbox row makes with
 /// `runtime_ref IS NULL`.
 fn audited_access(mode: ExecMode, profile: pep::SandboxProfile) -> (String, String) {
     match mode {
@@ -7645,8 +7645,8 @@ fn exec_cancel_v1(
 
 /// Reads back what a command printed (§7.8).
 ///
-/// The transcript is the artifact the operation was closed with — the same
-/// bytes the audit trail mirrors, redacted when they were written — so this is
+/// The transcript is the artifact the operation was closed with - the same
+/// bytes the audit trail mirrors, redacted when they were written - so this is
 /// a lookup, not a second capture, and there is no path by which the two could
 /// tell different stories. A command still running has no artifact yet: it
 /// answers with its status and an empty tail, which is not the same claim as
@@ -7795,7 +7795,7 @@ fn terminal_open_v1(
             cwd: opened.exec.cwd.clone(),
             exit_code: None,
             // A terminal names no mount on the wire; the PEP alone decides it,
-            // so there is no request to compare against — but the shell still
+            // so there is no request to compare against - but the shell still
             // has to say whether what is typed into it survives.
             requested_mount_access: String::new(),
             writes_discarded: granted.mount == MountAccess::CopyOnWrite,
@@ -7987,7 +7987,7 @@ fn terminal_snapshot_v1(
 ///
 /// Layout: bits 0-7 style flags, 8-15 foreground, 16-23 background, 24-25 the
 /// two "is default" markers. A 24-bit colour is folded onto the xterm-256 cube,
-/// which is the standard lossy mapping — carrying two true-colour triples plus
+/// which is the standard lossy mapping - carrying two true-colour triples plus
 /// the flags does not fit in a word, and splitting a cell across two values
 /// would double the size of every screen update.
 fn pack_rows(lines: &[crate::code_studio::terminal::GridRow]) -> Vec<TerminalCellRow> {
@@ -8168,7 +8168,7 @@ fn index_unavailable(detail: &str) -> ProtocolError {
 }
 
 /// The workspace's index, built on the owner node against the shared
-/// `rag-embeddings` alias — the same embedding space Project Studio uses, so
+/// `rag-embeddings` alias - the same embedding space Project Studio uses, so
 /// code and project knowledge are never two incompatible vector spaces.
 fn workspace_index(
     ctx: &HandlerContext,
@@ -8264,7 +8264,7 @@ async fn code_search_v1(
     let org = require_read(ctx)?;
     let scope = session_scope(ctx, org, workspace_id, session_id, WorkspaceRole::Viewer)?;
     // The prefix is a path the caller named, so it is bounded where every other
-    // path argument is bounded — by the PEP, under the capability that owns the
+    // path argument is bounded - by the PEP, under the capability that owns the
     // index rather than under `fs_read`.
     let target = if path_prefix.is_empty() {
         Target::Path {
@@ -8532,7 +8532,7 @@ fn repo_tree_v1(
 // =============================================================================
 
 /// `#[handler]` registers the dispatcher under the family name, which no frame
-/// ever carries — `variant_name_of` reports the concrete variant. Each request
+/// ever carries - `variant_name_of` reports the concrete variant. Each request
 /// variant therefore needs its own registry entry pointing at the same
 /// dispatch wrapper, or `dispatch::find` answers NotImplemented.
 macro_rules! register_code_studio_variant {
@@ -8843,8 +8843,8 @@ mod tests {
         /// long as this test's `Data`/`AddonData` redirects must stand.
         /// `paths::PATH_OVERRIDES` is ONE slot per category for the whole test
         /// binary, so without this every other test that redirects a category
-        /// — `dispatch::tentavm`'s instance-data root, `paths`'s own tests, and
-        /// the next Code Studio test — is a competing writer, and the loser
+        /// - `dispatch::tentavm`'s instance-data root, `paths`'s own tests, and
+        /// the next Code Studio test - is a competing writer, and the loser
         /// reads somebody else's tempdir. Measured: three
         /// `dispatch::tentavm::tests` failed only when run beside this module.
         _overrides: std::sync::MutexGuard<'static, ()>,
@@ -9087,7 +9087,7 @@ mod tests {
         }
         assert!(
             variants.len() > 60,
-            "the enum scan found only {} request variants — the parser drifted",
+            "the enum scan found only {} request variants - the parser drifted",
             variants.len()
         );
         variants
@@ -9104,7 +9104,7 @@ mod tests {
             assert_eq!(
                 handler.required_auth,
                 crate::dispatch::SessionAuthKind::UserSession,
-                "{registered} must stay at UserSession — membership is checked per handler"
+                "{registered} must stay at UserSession - membership is checked per handler"
             );
         }
     }
@@ -9518,7 +9518,7 @@ mod tests {
     /// only defensible because each handler authorizes for itself. This is that
     /// claim executed rather than asserted: a session holding NO Code Studio
     /// permission reaches none of the sixty-seven, including the three that
-    /// administer a workspace — delete, secret and the org-level create grant.
+    /// administer a workspace - delete, secret and the org-level create grant.
     #[tokio::test]
     async fn no_variant_acts_for_a_session_without_the_code_studio_permission() {
         let _guard = paths::test_data_dir_guard();
@@ -9599,7 +9599,7 @@ mod tests {
     }
 
     /// A stranger must not be able to tell someone else's workspace from a
-    /// missing one — PolicyDenied would confirm the id exists.
+    /// missing one - PolicyDenied would confirm the id exists.
     #[test]
     fn a_non_member_gets_not_found_rather_than_policy_denied() {
         let _guard = paths::test_data_dir_guard();
@@ -9616,8 +9616,8 @@ mod tests {
         release();
     }
 
-    /// §25.4: the administrator overlay is metadata and lifecycle. Content —
-    /// here the session list — stays behind real membership.
+    /// §25.4: the administrator overlay is metadata and lifecycle. Content -
+    /// here the session list - stays behind real membership.
     #[test]
     fn an_administrator_sees_metadata_but_not_content() {
         let _guard = paths::test_data_dir_guard();
@@ -9643,7 +9643,7 @@ mod tests {
     }
 
     /// §9.5: `trusted_native` promises no isolation, so it cannot carry the
-    /// autonomous ceiling — hiding the option in the wizard is not validation.
+    /// autonomous ceiling - hiding the option in the wizard is not validation.
     #[tokio::test]
     async fn trusted_native_cannot_be_autonomous() {
         let _guard = paths::test_data_dir_guard();
@@ -9687,7 +9687,7 @@ mod tests {
     }
 
     /// Container mode without an image cannot be provisioned, and the test node
-    /// has no container engine at all — either way the request is refused
+    /// has no container engine at all - either way the request is refused
     /// before anything is written.
     #[tokio::test]
     async fn container_mode_without_an_image_is_refused() {
@@ -9931,7 +9931,7 @@ mod tests {
         seed_workspace(&fx.ctx, "ws-private", "u-owner", ExecMode::TrustedNative);
         activate(&fx.ctx, "ws-private");
         // The administrator joins the members table, which is the only way to
-        // content (§25.4) — and even then the sessions stay someone else's.
+        // content (§25.4) - and even then the sessions stay someone else's.
         repository::upsert_member(
             &fx.ctx.state.db,
             "ws-private",
@@ -10022,7 +10022,7 @@ mod tests {
         release();
     }
 
-    /// A workspace owned by another node is not silently handled here — the
+    /// A workspace owned by another node is not silently handled here - the
     /// caller learns which node can serve it.
     #[test]
     fn a_workspace_owned_by_another_node_says_so() {
@@ -10039,7 +10039,7 @@ mod tests {
             .expect("move workspace");
         }
 
-        // Reached directly, the handler still refuses by name — the dispatcher
+        // Reached directly, the handler still refuses by name - the dispatcher
         // forwards before a handler ever sees a foreign workspace.
         let err = sessions_list_v1(&fx.ctx, "ws-remote").expect_err("must refuse");
         assert_eq!(err.code, ProtocolErrorCode::NotAvailable);
@@ -10143,7 +10143,7 @@ mod tests {
     }
 
     /// A provisioned workspace with one open session, or `None` when git is not
-    /// installed — the repository half of Code Studio cannot be faked.
+    /// installed - the repository half of Code Studio cannot be faked.
     fn live(workspace_id: &str, ceiling: AutonomyMode, autonomy: AutonomyMode) -> Option<Live> {
         if !git_available() {
             eprintln!("skipping: git is not installed");
@@ -10210,7 +10210,7 @@ mod tests {
     }
 
     /// §9.3 gate 5a: a commit without an accepted patch set is NOT a refusal.
-    /// It opens the review — and nothing is committed until a person decides.
+    /// It opens the review - and nothing is committed until a person decides.
     #[test]
     fn a_commit_without_an_accepted_patch_set_opens_a_review() {
         let _guard = paths::test_data_dir_guard();
@@ -10266,7 +10266,7 @@ mod tests {
         release();
     }
 
-    /// After the acceptance the same call commits — from the ACCEPTED BLOBS,
+    /// After the acceptance the same call commits - from the ACCEPTED BLOBS,
     /// not from whatever the worktree holds by then.
     #[tokio::test]
     async fn an_accepted_review_commits_the_accepted_blobs() {
@@ -10375,7 +10375,7 @@ mod tests {
         release();
     }
 
-    /// §9.5 — in `autonomous` the ACCEPTANCE of the review may be automatic,
+    /// §9.5 - in `autonomous` the ACCEPTANCE of the review may be automatic,
     /// per workspace and off until somebody turns it on. What does not change is
     /// where the content comes from: the commit is still built from the patch
     /// set's accepted blobs, so the record of what was committed exists even
@@ -10471,7 +10471,7 @@ mod tests {
         release();
     }
 
-    /// §11.4 — the address policy belongs to the REMOTE, so it has to be applied
+    /// §11.4 - the address policy belongs to the REMOTE, so it has to be applied
     /// to the url the push will really use. A session names that url, and
     /// without this check the broker handed the string straight to git.
     #[test]
@@ -10722,7 +10722,7 @@ mod tests {
     ///
     /// Two halves, because the PEP rule alone proves nothing about reach: no
     /// verb of the agent's tool surface maps onto it (`tools::capability_of`),
-    /// and no handler here gates on it — so nothing can even ask.
+    /// and no handler here gates on it - so nothing can even ask.
     #[test]
     fn git_worktree_is_out_of_reach_for_agents_and_terminals() {
         for tool in crate::agents::CoreToolName::all().iter().copied() {
@@ -10763,7 +10763,7 @@ mod tests {
     }
 
     /// A path that climbs out of the worktree is refused by the POLICY ENGINE,
-    /// with the boundary as the reason — not by a string check somewhere on the
+    /// with the boundary as the reason - not by a string check somewhere on the
     /// way in.
     #[test]
     fn a_write_outside_the_worktree_is_refused() {
@@ -10837,8 +10837,8 @@ mod tests {
 
     /// Answering the card RESUMES the run that is parked on it.
     ///
-    /// The console has exactly one answer channel — `codeStudioApprovalDecideRequest`
-    /// — and it used to update the row, append the event and return, never
+    /// The console has exactly one answer channel - `codeStudioApprovalDecideRequest`
+    /// - and it used to update the row, append the event and return, never
     /// touching the interaction the row itself names. So a suspended tool call,
     /// a `delegate_cli` turn and a vendor CLI's request all sat until their
     /// timeout while the operator looked at an approval they had already
@@ -10906,8 +10906,8 @@ mod tests {
 
     /// One decision, one `approval_decided` event.
     ///
-    /// Two writers used to append it under two idempotency keys — the handler
-    /// as `approval:<id>:decided`, the suspended call as `approval-dec:<id>` —
+    /// Two writers used to append it under two idempotency keys - the handler
+    /// as `approval:<id>:decided`, the suspended call as `approval-dec:<id>` -
     /// so every answered card produced two entries on the timeline, one of them
     /// attributed to the run's own user rather than to the person who decided.
     /// Both now go through `tools::settle_approval`, and the entry follows the
@@ -10971,7 +10971,7 @@ mod tests {
     /// storing the hard-coded pattern `"*"` for both `always` and
     /// `allow_for_session`. Since `pattern_matches("*", _)` is unconditionally
     /// true, a human who approved ONE command has silently granted every command
-    /// of that capability — `allow_for_session` for the whole session, `always`
+    /// of that capability - `allow_for_session` for the whole session, `always`
     /// for the whole WORKSPACE and every member of it, permanently.
     ///
     /// The agent-side twin gets this right: `code_studio::tools::persist_grant`
@@ -11020,12 +11020,12 @@ mod tests {
         );
     }
 
-    /// §9.2 puts `workspace_settings` — every durable workspace-scope policy
-    /// write — at owner only, and `allowlist_set_v1` enforces it
+    /// §9.2 puts `workspace_settings` - every durable workspace-scope policy
+    /// write - at owner only, and `allowlist_set_v1` enforces it
     /// (`Access::Member(WorkspaceRole::Owner)`). `approval_decide_v1` is gated
     /// at `WorkspaceRole::Editor` and writes the SAME table, so an editor
     /// answering their own approval card installs a standing workspace-wide
-    /// allowlist row that binds the owner's sessions too — and cannot remove it
+    /// allowlist row that binds the owner's sessions too - and cannot remove it
     /// afterwards, because `allowlist_remove_v1` is owner-only.
     #[test]
     fn adversarial_an_editor_writes_a_workspace_wide_standing_grant() {
@@ -11075,7 +11075,7 @@ mod tests {
         );
     }
 
-    /// §9.5 — the session mode never exceeds the workspace ceiling, and the
+    /// §9.5 - the session mode never exceeds the workspace ceiling, and the
     /// ceiling is not a value copied into the session at open time: lowering it
     /// has to stop work that is already running, otherwise "the ceiling" is a
     /// promise about future sessions only.
@@ -11123,7 +11123,7 @@ mod tests {
 
     /// §9.4 exempts a RUNNING PROCESS from re-authorization, not a new call.
     /// Typing into an open shell is a new call, so it passes the PEP like every
-    /// other one — gating only `terminal_open` would leave a shell accepting
+    /// other one - gating only `terminal_open` would leave a shell accepting
     /// commands after the mode was lowered or the grant revoked.
     #[test]
     fn terminal_input_and_resize_pass_the_policy_engine() {
@@ -11307,7 +11307,7 @@ mod tests {
     /// copy-on-write workplace. Taking the word and dropping the meaning is the
     /// bug: `rm` reports `exit 0`, the file is still there, and nothing in the
     /// answer distinguishes that from a deletion. The narrowing is refused
-    /// nowhere — a request may always be narrowed — but it is STATED, in the
+    /// nowhere - a request may always be narrowed - but it is STATED, in the
     /// answer and in the timeline, as two fields a caller can branch on.
     #[tokio::test]
     async fn a_command_narrowed_to_cow_says_its_writes_were_discarded() {
@@ -11322,7 +11322,7 @@ mod tests {
         write_file(&live, "scratch.txt", "keep me\n", None);
 
         // Every mode asks before a command, so the grant is the human half of
-        // §9.3 — the point of the test is the profile, not the gate.
+        // §9.3 - the point of the test is the profile, not the gate.
         let scope = live.scope();
         let interaction = interaction_id(&scope.session.id, Capability::Exec, "sh");
         let approval_id = record_approval(&scope, Capability::Exec, "sh", &interaction, "run 'rm'")
@@ -11418,7 +11418,7 @@ mod tests {
 
     /// Reading the output of a finished command answers with its lines. Before
     /// this request existed, the transcript was reachable only as an artifact
-    /// digest in a timeline row, which no client can dereference — the caller
+    /// digest in a timeline row, which no client can dereference - the caller
     /// could see THAT a command printed something and never what.
     #[tokio::test]
     async fn the_output_of_a_finished_command_can_be_read_back() {
@@ -11530,7 +11530,7 @@ mod tests {
     }
 
     /// Indexing is a per-workspace switch (§14). A workspace that has it off
-    /// says so instead of failing, and a rebuild for one is refused by name —
+    /// says so instead of failing, and a rebuild for one is refused by name -
     /// an empty result would read as "nothing matched", which is a different
     /// and much worse answer.
     #[test]
@@ -11592,7 +11592,7 @@ mod tests {
 
     /// A call for a workspace this node does not own must go through the proxy,
     /// not end at a local refusal. The test node carries no mesh, so the proxy
-    /// stops at its FIRST step — and that step is what proves the routing ran:
+    /// stops at its FIRST step - and that step is what proves the routing ran:
     /// `require_local` would have named the owner node instead.
     #[tokio::test]
     async fn a_request_for_a_remote_workspace_is_routed_to_its_owner() {
@@ -11854,7 +11854,7 @@ mod tests {
     }
 
     /// A peer built before the container flag, or one that has not probed, is
-    /// UNKNOWN — `None`, never `false`. Both keep the mode unchoosable, but only
+    /// UNKNOWN - `None`, never `false`. Both keep the mode unchoosable, but only
     /// `false` is the node's word for "I have no runtime", and a picker that
     /// printed that for a node which never spoke would be inventing a fact.
     #[test]
@@ -11875,7 +11875,7 @@ mod tests {
 
     /// A peer that reports it CAN isolate a process is selectable for
     /// `process_sandbox`. Before the advertisement existed every remote row was
-    /// `None`, which the picker reads as a refusal — so a node that fully
+    /// `None`, which the picker reads as a refusal - so a node that fully
     /// supported the mode could never be chosen for it.
     #[test]
     fn a_remote_node_is_offered_the_sandbox_it_advertises() {
@@ -11948,7 +11948,7 @@ mod tests {
     }
 
     /// A peer built before the advertisement, or one that has not probed, is
-    /// UNKNOWN — never `true` (the mode would be offered and then refused) and
+    /// UNKNOWN - never `true` (the mode would be offered and then refused) and
     /// never a fabricated cause.
     #[test]
     fn a_peer_that_advertises_nothing_stays_unknown() {
@@ -12054,7 +12054,7 @@ mod tests {
     }
 
     /// Without a mesh there is nothing to pair with, so the picker offers this
-    /// node and nothing else — an unpaired peer is never a choice.
+    /// node and nothing else - an unpaired peer is never a choice.
     #[test]
     fn the_node_catalog_offers_no_peer_without_a_mesh() {
         let _guard = paths::test_data_dir_guard();
@@ -12123,7 +12123,7 @@ mod tests {
             return;
         };
         write_file(&live, "src/main.rs", "fn main() {}\n", None);
-        // A write does not open a patch set — gate 5a does, when the agent
+        // A write does not open a patch set - gate 5a does, when the agent
         // reaches for `git_commit` without an accepted one (§9.3). Asking for a
         // revision therefore starts from the review the gate opened.
         let MessageBody::CodeStudioBody(CodeStudioPayload::GitCommitResponse {
@@ -12245,7 +12245,7 @@ mod tests {
             return;
         };
         write_file(&live, "src/main.rs", "fn main() {}\n", None);
-        // A write does not open a patch set — gate 5a does, when the agent
+        // A write does not open a patch set - gate 5a does, when the agent
         // reaches for `git_commit` without an accepted one (§9.3). Asking for a
         // revision therefore starts from the review the gate opened.
         let MessageBody::CodeStudioBody(CodeStudioPayload::GitCommitResponse {
@@ -12359,7 +12359,7 @@ mod tests {
     }
 
     /// The workspace tile counts sessions blocked on a question separately from
-    /// sessions that are merely open — they are different facts (§19, K01).
+    /// sessions that are merely open - they are different facts (§19, K01).
     #[test]
     fn the_workspace_tile_separates_waiting_sessions_from_open_ones() {
         let _guard = paths::test_data_dir_guard();
@@ -12400,7 +12400,7 @@ mod tests {
     }
 
     /// The test above seeds `waiting_user` into the column, so it proves the
-    /// counter READS the column — not that anything ever writes it. It did not:
+    /// counter READS the column - not that anything ever writes it. It did not:
     /// `events::verify_projection` was the only producer and by contract runs at
     /// coordinator start, so a session blocked on a live question still reported
     /// `idle` and the workspace tile was pinned at zero. This walks the real
@@ -12510,7 +12510,7 @@ mod tests {
         activate(&fx.ctx, "ws-sync-allow");
 
         allowlist_set_v1(&fx.ctx, "ws-sync-allow", "net_egress", "crates.io*").expect("set");
-        // The replication key is the (workspace, capability, pattern) triple —
+        // The replication key is the (workspace, capability, pattern) triple -
         // the table's rowid is node-local and would name different rows on two
         // nodes.
         assert!(captured(

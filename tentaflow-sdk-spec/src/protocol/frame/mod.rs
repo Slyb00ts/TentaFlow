@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/mod.rs — UFP/2 wire types (Krok 4c1a, no crypto)
+// File: protocol/frame/mod.rs - UFP/2 wire types (Krok 4c1a, no crypto)
 // Purpose: Envelope, NodeAddress, Auth, Flags, Channel, Kind types per
 // docs/UNIFIED_FRAME_PROTOCOL_v2.md v0.9. This chunk introduces ONLY the
 // data carriers and their canonical CBOR encode/decode.

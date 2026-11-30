@@ -1,4 +1,4 @@
-# Dwie karty AMD, dwa modele, dwa silniki — pomiar
+# Dwie karty AMD, dwa modele, dwa silniki - pomiar
 
 > **UWAGA HISTORYCZNA.** Liczby FORGE w tabelach niżej powstały PRZED naprawą
 > RoPE (commit `e7c4d7c7`) i opisują silnik, który dla rodziny Llama liczył złą
@@ -15,7 +15,7 @@ nie kwantyzacji.
 
 ## Gemma 4 12B QAT (`gemma-4-12B-it-qat-UD-Q4_K_XL`, 6,24 GiB)
 
-Mimo nazwy pliku dominującym formatem tensorów jest **Q4_0**, nie Q4_K —
+Mimo nazwy pliku dominującym formatem tensorów jest **Q4_0**, nie Q4_K -
 llama.cpp też raportuje ten model jako `Q4_0`. Ścieżka Q4_K go nie dotyczy.
 
 | pomiar | 6900 XT | 7900 XT | 7900/6900 |
@@ -38,7 +38,7 @@ llama.cpp też raportuje ten model jako `Q4_0`. Ścieżka Q4_K go nie dotyczy.
 
 **1. Stosunek mocy tych kart zależy od formatu wag, nie tylko od rodzaju pracy.**
 Wcześniejsza kalibracja mierzyła zawsze NVFP4 i dawała 1 : 8,8 na korzyść
-7900 XT. Dla Q4_K te SAME karty dają 0,95 : 1 — odwrotnie. Oba pomiary są
+7900 XT. Dla Q4_K te SAME karty dają 0,95 : 1 - odwrotnie. Oba pomiary są
 poprawne i opisują różne ścieżki: NVFP4 ma na 7900 XT kernel WMMA, a 6900 XT bez
 jednostki macierzowej kończy się na wsadzie T=16; Q4_K nie ma kernela WMMA w
 ogóle, więc obie karty liczą go na `dot4`, gdzie szybsza jest 6900 XT.
@@ -61,11 +61,11 @@ llama.cpp liczy Q4_K na WMMA. Stąd 1261 wobec 2017 tok/s (Gemma) i 1599 wobec
 (89% i 103% wyniku llama.cpp). Dekodowanie FORGE trzyma poziom: 100-105% na
 Gemmie, 91-93% na Bieliku.
 
-## Pokrycie kwantyzacji — audyt
+## Pokrycie kwantyzacji - audyt
 
 Sprawdzone wykonawczo na `qwen3-0.6b` w jedenastu kwantyzacjach, obie karty.
 Na AMD startuje **wyłącznie Q8_0 i Q4_K**. Reszta kończy się błędem
-`kernel not loaded: gemm_<format>_f16_bm64` — IDENTYCZNIE na obu kartach, więc
+`kernel not loaded: gemm_<format>_f16_bm64` - IDENTYCZNIE na obu kartach, więc
 to nie jest regresja 7900 XT.
 
 Artefakty GEMM w katalogu (liczba plików):
@@ -92,20 +92,20 @@ a=8xfloat16, b=4xfloat16, c=4xfloat32, and d=4xfloat32
 Wszystkie 20 ciał `gemm_*_impl` w `src/gemm.mojo` woła `mma()` z fragmentem
 NVIDIA `m16n8k16` (8 połówek na linię dla A, 4 dla B). WMMA na RDNA3 ma inny
 fragment: `16x16x16`, 16 połówek na linię i akumulator 8xf32. To nie jest różnica
-jednej instrukcji, tylko innego układu danych na linię — dotyczy ładowania
+jednej instrukcji, tylko innego układu danych na linię - dotyczy ładowania
 aktywacji, wag i zapisu wyniku.
 
 Markery `# arch: nvidia` przy tych wpisach dodałem 2026-07-27 razem z
 mechanizmem zakresowania katalogu. Nie one są przyczyną: artefaktów AMD dla tych
 formatów nie było NIGDY (`git log` na plikach `build/gfx1100/gemm_q5_k_f16.hsaco`
-— zero commitów). Markery ZAPISAŁY istniejącą lukę, nie stworzyły jej.
+- zero commitów). Markery ZAPISAŁY istniejącą lukę, nie stworzyły jej.
 
 ### Czego to wymaga
 
 Q8_0 i NVFP4 mają już warianty WMMA (`src/gemm_wmma.mojo`,
 `src/nvfp4_gguf_wmma.mojo`) zrobione dokładnie tą drogą: dekwantyzacja zostaje,
 wymieniony jest fragment, mnożenie i zapis. Pozostałe formaty potrzebują tego
-samego szkieletu — jednego wspólnego kafla WMMA sparametryzowanego funkcją
+samego szkieletu - jednego wspólnego kafla WMMA sparametryzowanego funkcją
 „rozpakuj 16 kolumn wiersza", do którego każdy format wnosi tylko własne
 rozpakowanie. Rozpakowania te już istnieją w odpowiednich `gemm_*_impl`.
 
@@ -125,7 +125,7 @@ Q4_K ścieżkę WMMA na 7900 XT, czyli zamyka lukę prefillu z punktu 2.
 - llama.cpp `pp512`/`tg128` to jego własny protokół pomiaru; liczby FORGE to
   mediana z 5 powtórzeń po rozgrzewce. Zgodność protokołów nie była wymuszana.
 
-## Poprawność — znaleziony i naprawiony błąd RoPE
+## Poprawność - znaleziony i naprawiony błąd RoPE
 
 Sprawdzenie wyjścia po pomiarach pokazało, że FORGE odpowiada inaczej niż
 llama.cpp. Porównanie warstwa po warstwie z `llama-eval-callback` (ślad
@@ -136,7 +136,7 @@ Przyczyna: silnik wszędzie stosował RoPE w stylu NeoX (pary `(i, i + d/2)`),
 podczas gdy rodzina Llama wymaga rotacji przeplatanej (pary `(2i, 2i+1)`).
 Policzona ręcznie rotacja przeplatana z wartości sprzed RoPE dała dokładnie
 liczbę z llama.cpp. Błąd nie ruszał pozycji zerowej (kąt = 0), więc model
-odpowiadał poprawnie na prompt jednotokenowy i rozjeżdżał się od drugiego —
+odpowiadał poprawnie na prompt jednotokenowy i rozjeżdżał się od drugiego -
 i dlatego długo wyglądał jak problem konkretnego modelu.
 
 Poprawka przestawia raz przy ładowaniu wiersze Q i K w kolejność
@@ -151,17 +151,17 @@ przeplataną, a `Q·K` jest niewrażliwe na wspólną permutację wymiarów.
 Dotyczyło to KAŻDEGO modelu rodziny Llama i Mistral, na NVIDII tak samo jak na
 AMD. Qwen, Gemma i DeepSeek używają NeoX i były poprawne.
 
-## Po naprawie RoPE — Bielik Q4_K, prefill 512 / decode 128
+## Po naprawie RoPE - Bielik Q4_K, prefill 512 / decode 128
 
 | | 6900 XT | 7900 XT |
 |---|--:|--:|
 | prefill | 1648,8 tok/s | **2408,9 tok/s** |
 | decode | 75,6 tok/s | 92,1 tok/s |
 
-Wydajność względem pomiarów sprzed poprawki jest niezmieniona — permutacja
+Wydajność względem pomiarów sprzed poprawki jest niezmieniona - permutacja
 wykonuje się raz przy ładowaniu wag.
 
-## Kernel WMMA dla Q4_K — dodany i zweryfikowany
+## Kernel WMMA dla Q4_K - dodany i zweryfikowany
 
 `kernels/mojo/src/gemm_q4_k_wmma.mojo`: kafelkowany GEMM czytający surowe
 superbloki GGML Q4_K 144 B na jednostkach macierzowych RDNA3, zakres
@@ -181,7 +181,7 @@ Zysk na Bieliku Q4_K, 7900 XT, prefill 512 tokenów:
 | | przed | po | zmiana |
 |---|--:|--:|--:|
 | FORGE prefill | 1598,9 tok/s | **2374,4 tok/s** | **+48,5%** |
-| llama.cpp prefill | 3002,6 tok/s | 3002,6 tok/s | — |
+| llama.cpp prefill | 3002,6 tok/s | 3002,6 tok/s | - |
 | udział llama.cpp | 53% | **79%** | |
 
 6900 XT bez zmian (1647,8 → 1662,2), poprawnie: RDNA2 nie ma WMMA i zostaje na
@@ -190,11 +190,11 @@ Zysk na Bieliku Q4_K, 7900 XT, prefill 512 tokenów:
 Zastrzeżenie: ten zysk dotyczy szybkości ścieżki liczenia. Dla samego Bielika
 wynik końcowy pozostaje błędny z powodu opisanego wyżej, niezależnego błędu.
 
-## Audyt warunków „tylko NVIDIA" — 2026-07-29
+## Audyt warunków „tylko NVIDIA" - 2026-07-29
 
 Zestaw testów FORGE nigdy wcześniej nie wykonał się na Radeonach: `forge-engine`,
 `forge-server`, `forge-whisper` i `forge-onnx` nie miały flagi wyboru backendu, a
-32 pliki testów i przykładów tworzyły `CudaDevice` wprost. Skutek uboczny — dziewięć
+32 pliki testów i przykładów tworzyły `CudaDevice` wprost. Skutek uboczny - dziewięć
 plików testowych `forge-server` nie kompilowało się od czasu dodania pola
 `layer_range`, bo nikt ich nie budował.
 
@@ -227,20 +227,20 @@ Osobno naprawiony rozjazd semantyki w HAL, zamaskowany komentarzem twierdzącym,
 | strumienie | NonBlocking | blokujące |
 
 Tryb globalny unieważnia przechwytywanie przy każdej ryzykownej operacji w CAŁYM
-procesie, także w innym wątku, który o grafie nic nie wie — stąd błędy 906/901
+procesie, także w innym wątku, który o grafie nic nie wie - stąd błędy 906/901
 tam, gdzie ta sama praca na NVIDII przechodziła.
 
 ### Warunki producenta, które zostają
 
-- **Wybór zestawu wbudowanego** (`select_embedded_set`) — zgodność w przód PTX
+- **Wybór zestawu wbudowanego** (`select_embedded_set`) - zgodność w przód PTX
   jest własnością CUDA; `hsaco` wymaga dokładnego ISA.
-- **`fused_decode_available`** — decyzja z POMIARU, nie z ostrożności: kernele
+- **`fused_decode_available`** - decyzja z POMIARU, nie z ostrożności: kernele
   `gemv_norm_*` przeliczają normę w każdej grupie roboczej i na gfx1030 dają
   181 GB/s wobec 466 GB/s zwykłego GEMV. Rozdzielenie normy i GEMV dało tam
   67,2 → 78,6 tok/s.
-- **NVFP4 CT** (repack/decode/prefill/TileN128K64) — ścieżka formatu
+- **NVFP4 CT** (repack/decode/prefill/TileN128K64) - ścieżka formatu
   compressed-tensors pisana pod instrukcje NVIDII.
-- **Rollouty eksperymentalne** (hybrydowy prefill B2, MTP+n-gram) — bramki
+- **Rollouty eksperymentalne** (hybrydowy prefill B2, MTP+n-gram) - bramki
   wdrożeniowe, nie zdolności sprzętu.
 
 ## Naprawiona usterka: host wyprzedzał GPU i nadpisywał przypięte bufory
@@ -255,16 +255,16 @@ Memory access fault by GPU node-2 ... Reason: Page not present or supervisor pri
 
 Kolejne obserwacje zawężały problem, aż wskazały jedno miejsce:
 
-1. **Próg to 32 tokeny** — tyle mieści jedna strona KV. Krótszy prompt przechodził.
+1. **Próg to 32 tokeny** - tyle mieści jedna strona KV. Krótszy prompt przechodził.
 2. **Niedeterministycznie**, około 2 na 3 uruchomienia, i niezależnie od trasy
-   prefillu (layer-major, batched, sekwencyjna — wszystkie padały tak samo).
+   prefillu (layer-major, batched, sekwencyjna - wszystkie padały tak samo).
 3. **`AMD_SERIALIZE_KERNEL=3` usuwał błąd.** To wyklucza zły indeks w kernelu i
    wskazuje na kolejność.
-4. **Adres błędu leżał 48 KiB przed początkiem puli KV** — czyli kernel policzył
+4. **Adres błędu leżał 48 KiB przed początkiem puli KV** - czyli kernel policzył
    adres z indeksu strony `-1`, wartownika wpisów niewypełnionych.
-5. **Zastąpienie wartownika `-1` powtórzoną ważną stroną usuwało błąd** — dowód,
+5. **Zastąpienie wartownika `-1` powtórzoną ważną stroną usuwało błąd** - dowód,
    że kernel czyta wpis spoza ważnego zakresu.
-6. Kernel czyta jednak `position < seq_lens[seq]`, więc zakres był poprawny —
+6. Kernel czyta jednak `position < seq_lens[seq]`, więc zakres był poprawny -
    chyba że `seq_len` na urządzeniu WYPRZEDZAŁ tablicę stron.
 
 ### Przyczyna
@@ -276,7 +276,7 @@ zanim poprzednia kopia zdążyła się wykonać, więc na urządzenie trafiały 
 z przyszłości: `seq_len` rósł szybciej niż tablica stron, a kernel sięgał po
 stronę `-1`.
 
-Dekodowanie tego nie ujawniało, bo synchronizuje się co token po logity —
+Dekodowanie tego nie ujawniało, bo synchronizuje się co token po logity -
 host nie ma jak wyprzedzić GPU. Prefill nie synchronizuje się aż do ostatniego
 tokenu i wyprzedza o setki kroków.
 
@@ -285,13 +285,13 @@ tokenu i wyprzedza o setki kroków.
 Przypięte bufory pośrednie mają pierścień 64 slotów i zdarzenie na każdy z nich;
 slot wolno nadpisać dopiero po potwierdzeniu, że jego kopia dotarła. Ten sam
 wzorzec był już w kodzie dla prefillu layer-major
-(`HYBRID_HOST_STAGING_SLOTS`) — brakowało go w ścieżce per token.
+(`HYBRID_HOST_STAGING_SLOTS`) - brakowało go w ścieżce per token.
 
 ### Drugi wyścig: wiersz embeddingu
 
 Po naprawie awaria zniknęła, ale model odpowiadał bełkotem (`" to to to to"`).
 Ta sama przyczyna, inny bufor: `pinned_embed` też był pojedynczy, więc token
-dostawał embedding następnego. Rozstrzygnął test porównawczy — z
+dostawał embedding następnego. Rozstrzygnął test porównawczy - z
 `AMD_SERIALIZE_KERNEL=3` odpowiedź była poprawna, bez niego bełkot. Po objęciu
 embeddingu tym samym pierścieniem oba wyjścia są identyczne.
 
@@ -306,7 +306,7 @@ Prompt 170 tokenów przechodzi 5/5, 28 tok/s. Modele gęste bez zmian
 (Bielik 7B 121,8 tok/s, Bielik 11B 83,9, Gemma 12B QAT 105,2, Nemo 12B 55,9).
 Cały zestaw testów: 724 przechodzi, 0 porażek.
 
-## Persistent scan DeltaNet — zweryfikowany na AMD, bez zysku
+## Persistent scan DeltaNet - zweryfikowany na AMD, bez zysku
 
 Po naprawie wyścigów dało się wreszcie sprawdzić bramkę
 `supports_deltanet_gated_scan_persistent_d128_f16`, która wymagała NVIDII.
@@ -314,11 +314,11 @@ Qwen3.6-27B, prompt 582 tokeny, RX 7900 XT:
 
 | tryb | czas | wyjście |
 |---|---|---|
-| `chunked` | 21,07 s | — |
+| `chunked` | 21,07 s | - |
 | `persistent` | 20,98 s | **identyczne co do bajtu** |
 
 Zgodność wyjścia potwierdza poprawność, więc bramka pyta teraz o falę 32, a nie
-o producenta. Zysku prędkości na RDNA3 NIE MA (0,4%, w granicach szumu) — w
+o producenta. Zysku prędkości na RDNA3 NIE MA (0,4%, w granicach szumu) - w
 odróżnieniu od NVIDII, gdzie dokumentacja podaje 2,60-2,63x na samym skanie.
 
 ## Hybrydowy prefill na AMD: to format checkpointu, nie producent
@@ -335,7 +335,7 @@ mediana z 5 powtórzeń:
 prefill token po tokenie (prefill w tempie dekodowania), NVFP4 wchodzi na
 ścieżkę layer-major.
 
-Dlaczego — `hybrid_prefill_extended_structural_capable` wymaga, żeby KAŻDA waga
+Dlaczego - `hybrid_prefill_extended_structural_capable` wymaga, żeby KAŻDA waga
 FFN była `DevWeight::NvFp4Gguf`. Dla Q4_K_M jest to fałsz na dowolnej karcie,
 więc na NVIDII ten sam plik też zszedłby na prefill po tokenie. Backend AMD nie
 jest tu blokowany: `hybrid_prefill_t128_backend_capable` przyjmuje
@@ -344,7 +344,7 @@ jest tu blokowany: `hybrid_prefill_t128_backend_capable` przyjmuje
 zbudowane dla gfx1100.
 
 Odniesienie z `CLAUDE.md` dla tego samego checkpointu NVFP4 na RTX 4090 to
-2498,5 tok/s prefillu — RX 7900 XT osiąga **31% tego wyniku**. To jest realny
+2498,5 tok/s prefillu - RX 7900 XT osiąga **31% tego wyniku**. To jest realny
 stosunek tych kart, a nie awaria ścieżki.
 
 Model odpowiada poprawnie:
@@ -370,7 +370,7 @@ kwantyzacji, ale jest osobną, dużą pracą.
 | `deltanet_value_key` | 4,6% | 96 |
 
 Drugi wpis był błędem doboru: bez artefaktu flash-attention layer-major schodził
-na `Exact`, czyli liczył CAŁY chunk kernelem dekodowania — 21 ms na wywołanie.
+na `Exact`, czyli liczył CAŁY chunk kernelem dekodowania - 21 ms na wywołanie.
 Wariant prefillowy `attn_prefill_device_pos_f16_hd256` jest zbudowany dla
 gfx1100 i nikt do niego nie prowadził. Po zmianie zejścia awaryjnego:
 
@@ -381,20 +381,20 @@ gfx1100 i nikt do niego nie prowadził. Po zmianie zejścia awaryjnego:
 
 Wyjście identyczne co do bajtu z obydwoma wariantami.
 
-Następny cel to same GEMM-y NVFP4 — 66% czasu, około 40% szczytu WMMA tej karty.
+Następny cel to same GEMM-y NVFP4 - 66% czasu, około 40% szczytu WMMA tej karty.
 
 ## Q4_K na modelu hybrydowym: 28,4 → 724,9 tok/s
 
 Pytanie „a co z Q4_K" odsłoniło dwie usterki bramkowania. Q4_K na modelach
 GESTYCH byl caly czas w porzadku (Bielik 7B 1474,8 tok/s prefillu, Gemma 12B
-1168,8) — zalamywal sie wylacznie na hybrydowym.
+1168,8) - zalamywal sie wylacznie na hybrydowym.
 
 ### 1. Batchowy prefill bramkowany formatem glowy verifiera
 
 `prefill_hybrid` wybieral sciezke batchowa przez `validate_hybrid_speculation_target()`,
 ktore wymaga glowy logitow F16 albo Q8_0. GGUF Q4_K_M ma z konwencji llama.cpp
 glowe **Q6_K**, wiec KAZDY hybrydowy model Q4_K_M schodzil na prefill token po
-tokenie — na dowolnej karcie, takze NVIDII.
+tokenie - na dowolnej karcie, takze NVIDII.
 
 Wymog F16/Q8_0 nalezy do verifiera, ktory liczy logity dla T pozycji naraz.
 Prefill zwraca logity wylacznie ostatniego tokenu zwykla sciezka `logits_gemv`,
@@ -402,13 +402,13 @@ obslugujaca kazdy format. Rozdzielone: batchowy prefill ma wlasny predykat
 `hybrid_batched_prefill_capable()`. Efekt: **28,4 → 198,3 tok/s**.
 
 Przy okazji profilowanie w `bench` powielalo decyzje o trasie i pytalo starego
-walidatora — rezerwowalo spany na inna sciezke, niz sie wykonywala, i przerywalo
+walidatora - rezerwowalo spany na inna sciezke, niz sie wykonywala, i przerywalo
 pomiar bledem. Oba miejsca uzywaja teraz tego samego predykatu.
 
 ### 2. Chunk zabetonowany na 32
 
 Dla modeli bez NVFP4 `resolve_hybrid_prefill_chunk_size` zwracalo SZTYWNE 32.
-Wieksze chunki dzialaja i sa wyraznie szybsze — Qwen3.6-27B Q4_K_M, prefill 2048
+Wieksze chunki dzialaja i sa wyraznie szybsze - Qwen3.6-27B Q4_K_M, prefill 2048
 na RX 7900 XT:
 
 | chunk | prefill |
@@ -433,10 +433,10 @@ sciezka NVFP4. Automat wybiera 1024.
 Wyjscie identyczne co do bajtu z referencja token-po-tokenie. Q4_K jest teraz na
 86% wyniku NVFP4 zamiast 3%.
 
-## RDNA4 (Radeon AI PRO R9700, gfx1201) — jednostka macierzowa
+## RDNA4 (Radeon AI PRO R9700, gfx1201) - jednostka macierzowa
 
 Mojo nie umie wygenerowac WMMA dla gfx12: `Cannot select: intrinsic
-llvm.amdgcn.wmma.f32.16x16x16.f16`. Powod jest konkretny — RDNA4 ma WLASNE
+llvm.amdgcn.wmma.f32.16x16x16.f16`. Powod jest konkretny - RDNA4 ma WLASNE
 warianty tych intrinsikow, o polowe mniejsze fragmenty na linie:
 
 | operand | RDNA3 (gfx11) | RDNA4 (gfx12) |
@@ -449,7 +449,7 @@ Uklad akumulatora zmierzylem sonda na karcie, a nie przyjalem z dokumentacji:
 RDNA3 przeplata wiersze co drugi (`i*2 + polowa fali`), RDNA4 daje kazdej
 polowie fali osiem KOLEJNYCH wierszy (`8*polowa + i`); kolumna w obu to
 `lane % 16`. Pierwsza wersja zakladala uklad RDNA3 i test zloty pokazal blad
-wzgledny 42 — stad sonda zamiast kolejnego zgadywania. Roznica siedzi teraz w
+wzgledny 42 - stad sonda zamiast kolejnego zgadywania. Roznica siedzi teraz w
 `arch_wmma.mojo` (`wmma_acc_row`), a kernele jej nie widza.
 
 Wszystkie testy zlote AMD przechodza na gfx1201 z bledem na poziomie
@@ -464,13 +464,13 @@ kwantyzacji (4,8e-4 dla Q8_0, ulamek jednostki dla Q2_K–Q5_K).
 
 Dla Q8_0 przenosna sciezka `dot4` na RDNA4 jest wiec SZYBSZA od jednostki
 macierzowej. Czesc straty zabralo czytanie fragmentow: kernel ladowal 16 bajtow
-na linie (wymog RDNA3), z czego RDNA4 potrzebuje 8 — po zejsciu do 8 bajtow
+na linie (wymog RDNA3), z czego RDNA4 potrzebuje 8 - po zejsciu do 8 bajtow
 (`_row_frag_i8`, parametr `preselected` prymitywu) Q8_0 wrocilo z 1777 do 1838
 tok/s, ale nie do 2047.
 
 Nastepny krok jest wiec dispatch, nie kolejny kernel: wybor sciezki dla Q8_0 na
 gfx12 musi isc za POMIAREM, tak jak juz idzie wybor ukladu NVFP4. Do tego czasu
-Q8_0 prefill jest o 10% wolniejszy niz przed wlaczeniem WMMA — swiadomie
+Q8_0 prefill jest o 10% wolniejszy niz przed wlaczeniem WMMA - swiadomie
 zapisane, bo Q4_K zyskalo w tym samym ruchu 45%.
 
 Decode nie zmienil sie w zadnym z formatow (65,0 i 89,0 tok/s): to sciezka
@@ -488,7 +488,7 @@ kodu, nie z dokumentacji:
 | **fp8 (E4M3) -> f32** | `v_wmma_f32_16x16x16_fp8_fp8` | **dostepne, NIEUZYWANE** |
 | **bf8 (E5M2) -> f32** | `v_wmma_f32_16x16x16_bf8_bf8` | **dostepne, NIEUZYWANE** |
 | **iu4 x iu4 -> i32, K=32** | `v_wmma_i32_16x16x32_iu4` | **dostepne, NIEUZYWANE** |
-| bf16 | — | probowana sygnatura `v8bf16` sie nie lowerowala; nierozstrzygniete |
+| bf16 | - | probowana sygnatura `v8bf16` sie nie lowerowala; nierozstrzygniete |
 
 Dwie z nich sa bezposrednio na scieżce, ktora juz mamy:
 
@@ -496,19 +496,19 @@ Dwie z nich sa bezposrednio na scieżce, ktora juz mamy:
 liczymy `iu8`, czyli placimy i za rozpakowanie, i za polowe wykorzystania
 instrukcji. `v_wmma_i32_16x16x32_iu4` bierze dwa razy wiecej K na instrukcje i
 nie wymaga rozpakowania. Q4_K jest juz dzis naszym najszybszym prefillem
-(2279 tok/s) — to jest miejsce, gdzie moze isc wyraznie wyzej.
+(2279 tok/s) - to jest miejsce, gdzie moze isc wyraznie wyzej.
 
 **fp8.** `DeviceCaps.fp8_native` jest w `hip.rs` ZASZYTE NA `false` dla kazdej
 karty HIP, z komentarzem „RDNA4 dopiero wprowadza FP8, wykrycie dopiszemy razem
 z kernelami". Dlatego `forge` melduje przy starcie „auto fp8mod niedostepny dla
-urzadzenia" — nie dlatego, ze karta nie umie, tylko dlatego, ze nikt jej o to nie
+urzadzenia" - nie dlatego, ze karta nie umie, tylko dlatego, ze nikt jej o to nie
 zapytal. Silnik ma juz cala sciezke modularnego prefillu FP8 (`build_fp8_ffn`,
 `fp8mod-ffn`), zbudowana pod NVIDIE.
 
 Kolejnosc, ktora te pomiary wyznaczaja:
 1. dispatch Q8_0 na gfx12 wedlug pomiaru (odzyskac 10%, patrz wyzej),
-2. `iu4` dla Q4_K/Q4_0 — najwiekszy zysk na formacie, ktorego uzywamy najczesciej,
-3. FP8: wykrycie w HAL + kernele gfx12, dopiero razem — samo odblokowanie flagi
+2. `iu4` dla Q4_K/Q4_0 - najwiekszy zysk na formacie, ktorego uzywamy najczesciej,
+3. FP8: wykrycie w HAL + kernele gfx12, dopiero razem - samo odblokowanie flagi
    wlaczyloby sciezke bez artefaktow dla tej architektury.
 
 ### Czego dokladnie brakuje do FP8 na RDNA4
@@ -518,7 +518,7 @@ Sprawdzone, a nie zalozone:
 - Artefaktow FP8 dla gfx1201 jest **17**: kwantyzacja aktywacji, pakowanie,
   `kv_append_batch_fp8`, uwaga prefill/decode FP8, `gemv_fp8_*`. Te sa przenosne
   i JUZ SIE ZBUDOWALY.
-- Brakuje **11** — wszystkie oznaczone `# arch: nvidia:sm_89+`, i wszystkie to
+- Brakuje **11** - wszystkie oznaczone `# arch: nvidia:sm_89+`, i wszystkie to
   GEMM. To jest cala luka: mnozenie macierzy FP8 mamy tylko na `mma` NVIDII.
 - Cache KV w FP8 jest osobno zablokowany: `--kv-cache fp8` konczy sie „requires
   the fused decode path", a sciezka fused jest swiadomie wylaczona poza NVIDIA
@@ -528,10 +528,10 @@ Wniosek: **nie da sie tego obejsc flaga.** Samo ustawienie `fp8_native = true`
 zamienilo by czysty komunikat „niedostepne" w blad wykonania, bo kernela GEMM
 FP8 dla tej architektury po prostu nie ma. Trudna czesc jest natomiast za nami:
 `v_wmma_f32_16x16x16_fp8_fp8` kompiluje sie z naszego lancucha i wychodzi w
-kodzie — czyli droga to napisanie kernela GEMM FP8 na tym intrinsiku, a dopiero
+kodzie - czyli droga to napisanie kernela GEMM FP8 na tym intrinsiku, a dopiero
 potem wykrycie w HAL.
 
-## Optymalizacja pod jedną R9700 — co dało ile
+## Optymalizacja pod jedną R9700 - co dało ile
 
 Wszystko zmierzone na Bieliku 7B, prompt 2048, jedna karta:
 
@@ -543,7 +543,7 @@ Wszystko zmierzone na Bieliku 7B, prompt 2048, jedna karta:
 | flash attention na WMMA | **3026** | **2833** |
 | **razem** | **+47,8%** | **+79,9%** |
 
-Decode nie zmienił się (65,0 i 89,2 tok/s) — to ścieżka GEMV, ograniczona pasmem
+Decode nie zmienił się (65,0 i 89,2 tok/s) - to ścieżka GEMV, ograniczona pasmem
 pamięci, której żaden z tych kroków nie dotyka.
 
 Kolejność wyznaczył PROFIL, nie intuicja. `rocprofv3 --kernel-trace` na prefillu
@@ -566,18 +566,18 @@ samych 49 MB wag `gate/up`. Zmierzone (T=1024, TOPS):
 ### Flash attention na WMMA
 
 `attn_prefill` trzyma jeden klucz na linię i liczy pełny iloczyn 128-elementowy
-na `v_dot2_f32_f16`. To już była szybka ścieżka skalarna — dalej można było
+na `v_dot2_f32_f16`. To już była szybka ścieżka skalarna - dalej można było
 wyłącznie jednostką macierzową, a to znaczy INNY rozkład pracy między liniami,
 czyli osobny kernel, nie `comptime if`.
 
 `prefill_wmma.mojo` liczy Q·Kᵀ i P·V kaflami 16x16. Jedyna nieoczywistość:
 wynik Q·Kᵀ wychodzi w układzie akumulatora (zapytanie rozrzucone po `e`), a P·V
-potrzebuje P w układzie operandu A (zapytanie w `lane%16`) — przejście idzie
+potrzebuje P w układzie operandu A (zapytanie w `lane%16`) - przejście idzie
 przez 512 B pamięci współdzielonej na falę.
 
 Zmierzone (32 głowice Q, 8 KV, head_dim 128): T=512 **2,25x**, T=1024 **3,00x**,
 T=2048 **3,28x**. Przewaga rośnie z długością sekwencji, bo koszt uwagi rośnie
-kwadratowo — widać to na prefillu całego modelu: przy 8192 tokenach nadal
+kwadratowo - widać to na prefillu całego modelu: przy 8192 tokenach nadal
 2351 tok/s, podczas gdy przed zmianami 4096 dawało 1874.
 
 Zakres: `head_dim == 128`, cache f16, bez okna przesuwnego. Pozostałe kształty

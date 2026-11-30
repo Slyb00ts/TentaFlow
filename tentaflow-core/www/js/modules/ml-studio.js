@@ -1,4 +1,4 @@
-// ===== File: ml-studio.js — ML Studio dashboard module (project list, wizard, detail) =====
+// ===== File: ml-studio.js - ML Studio dashboard module (project list, wizard, detail) =====
 // Talks to Core over the binary protocol via MessageBody::MlStudioBody:
 //   ProjectsListRequest / ProjectTypesListRequest / ProjectCreateRequest /
 //   ProjectDetailRequest. Renders the project list (p00) and create wizard (p01)
@@ -35,6 +35,10 @@ import '/js/components/tf-alert.js';
 import '/js/components/tf-checkbox.js';
 import '/js/components/tf-key-value.js';
 
+// Module-local lookups in the `ml_studio` namespace; `trh` is the HTML/attribute-safe form.
+const tr = (key, vars) => I18n.t(`ml_studio.${key}`, vars);
+const trh = (key, vars) => escapeHtml(tr(key, vars));
+
 let projects = [];
 let projectTypes = [];
 let activeTypeFilter = 'all';
@@ -48,7 +52,7 @@ let currentUser = null;
 
 // Konfiguracja fine-tuningu LLM per projekt (zakładka „Model bazowy"), żeby
 // zakładka „Trening" mogła odczytać wybór modelu/metody/hiperparametrów. Klucz =
-// projectId. Trzymane w pamięci modułu — krótko żyjący wybór kreatora, nie stan
+// projectId. Trzymane w pamięci modułu - krótko żyjący wybór kreatora, nie stan
 // backendu (ten powstaje dopiero po starcie treningu jako runId).
 const ftConfig = {};
 
@@ -66,7 +70,7 @@ function stopFtPolling() {
 
 // Interwał pollingu statusu eksportu modelu FT do GGUF (jeden modal na raz).
 // Czyszczony przy zamknięciu modala oraz w unmount, żeby żaden timer nie wisiał
-// po wyjściu z widoku — analogicznie do stopFtPolling treningu live.
+// po wyjściu z widoku - analogicznie do stopFtPolling treningu live.
 let ftExportPollTimer = null;
 
 function stopFtExportPolling() {
@@ -90,10 +94,10 @@ function stopJobsPolling() {
 
 // Human label + sprite per project role. Owner is rendered as an accent badge,
 // the rest as info badges / chips (matches p02 legend).
-const ROLE_LABEL = {
-  owner: 'Właściciel',
-  editor: 'Edytor',
-  viewer: 'Przeglądający',
+const ROLE_LABEL_KEY = {
+  owner: 'role.owner',
+  editor: 'role.editor',
+  viewer: 'role.viewer',
 };
 const ROLE_ICON = {
   owner: 'crown',
@@ -102,7 +106,8 @@ const ROLE_ICON = {
 };
 
 function roleLabel(role) {
-  return ROLE_LABEL[String(role || '').toLowerCase()] || role || '—';
+  const key = ROLE_LABEL_KEY[String(role || '').toLowerCase()];
+  return key ? tr(key) : (role || '-');
 }
 
 // Per-type icon (sprite id) and the placeholder tab map for the project detail.
@@ -126,6 +131,27 @@ const TYPE_TABS = {
   distillation: ['Model bazowy', 'Dane', 'Trening', 'Modele'],
 };
 
+// Tab ids are internal identifiers compared in code; the visible label comes from i18n.
+const TAB_LABEL_KEY = {
+  'Przegląd': 'tab.overview',
+  'Schemat': 'tab.schema',
+  'Dane': 'tab.data',
+  'Anotacje': 'tab.annotations',
+  'Trening': 'tab.training',
+  'Treningi': 'tab.runs',
+  'Modele': 'tab.models',
+  'Model bazowy': 'tab.base_model',
+  'Ewaluacja': 'tab.evaluation',
+  'Trenuj': 'tab.train',
+  'Cechy': 'tab.features',
+  'Anomalie': 'tab.anomalies',
+  'Zasoby': 'tab.resources',
+};
+
+function tabLabel(id) {
+  return tr(TAB_LABEL_KEY[id]);
+}
+
 function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
 }
@@ -134,9 +160,31 @@ function typeIcon(slug) {
   return TYPE_ICON[slug] || 'brain';
 }
 
+// Core sends the type catalogue with Polish texts; known slugs are translated
+// here and a slug this build does not know keeps the text Core sent.
+const TYPE_LABEL_KEY = {
+  recognition: 'type.recognition',
+  ft_llm: 'type.ft_llm',
+  ft_vision_audio: 'type.ft_vision_audio',
+  tabular_anomaly: 'type.tabular_anomaly',
+  distillation: 'type.distillation',
+};
+const TYPE_DESCRIPTION_KEY = {
+  recognition: 'type.recognition_desc',
+  ft_llm: 'type.ft_llm_desc',
+  ft_vision_audio: 'type.ft_vision_audio_desc',
+  tabular_anomaly: 'type.tabular_anomaly_desc',
+  distillation: 'type.distillation_desc',
+};
+
 function typeLabel(slug) {
+  if (TYPE_LABEL_KEY[slug]) return tr(TYPE_LABEL_KEY[slug]);
   const t = projectTypes.find((pt) => pt.slug === slug);
   return t ? t.label : slug;
+}
+
+function typeDescription(type) {
+  return TYPE_DESCRIPTION_KEY[type.slug] ? tr(TYPE_DESCRIPTION_KEY[type.slug]) : type.description;
 }
 
 // Maps a free-form backend status string onto a tf-badge tone.
@@ -152,28 +200,28 @@ function statusTone(status) {
   return 'accent';
 }
 
-// Polish label for a backend status slug, shown on the status pill. Unknown
+// Label key for a backend status slug, shown on the status pill. Unknown
 // values fall back to the raw string so we never hide real backend states.
-const STATUS_LABEL = {
-  active: 'aktywny',
-  ready: 'gotowy',
-  done: 'gotowy',
-  draft: 'szkic',
-  training: 'trening',
-  running: 'w toku',
-  error: 'błąd',
-  failed: 'błąd',
-  archived: 'zarchiwizowany',
-  paused: 'wstrzymany',
-  cancelled: 'anulowany',
-  cancelling: 'anulowanie',
-  syncing: 'transfer danych',
+const STATUS_LABEL_KEY = {
+  active: 'status.active',
+  ready: 'status.ready',
+  done: 'status.ready',
+  draft: 'status.draft',
+  training: 'status.training',
+  running: 'status.running',
+  error: 'status.error',
+  failed: 'status.error',
+  archived: 'status.archived',
+  paused: 'status.paused',
+  cancelled: 'status.cancelled',
+  cancelling: 'status.cancelling',
+  syncing: 'status.syncing',
 };
 
 function statusLabel(status) {
   const s = String(status || '').toLowerCase();
-  if (!s) return '—';
-  return STATUS_LABEL[s] || status;
+  if (!s) return '-';
+  return STATUS_LABEL_KEY[s] ? tr(STATUS_LABEL_KEY[s]) : status;
 }
 
 const MlStudioScreen = {
@@ -199,14 +247,14 @@ const MlStudioScreen = {
       <div class="page-header">
         <div>
           <h1>${sprite('brain')} ML Studio</h1>
-          <div class="sub" id="ml-studio-sub">Projekty — jednostki pracy ML (dane, schemat, treningi, modele)</div>
+          <div class="sub" id="ml-studio-sub">${trh('list.subtitle')}</div>
         </div>
         <div class="actions" id="ml-studio-actions">
-          <tf-button variant="ghost" icon="refresh" id="ml-studio-refresh">Odśwież</tf-button>
-          <tf-button variant="outline" icon="cpu" id="ml-studio-jobs">Joby</tf-button>
-          <tf-button variant="outline" icon="cloud" id="ml-studio-import">Importuj projekt</tf-button>
-          <tf-button variant="outline" icon="external-link" id="ml-studio-import-url">Importuj z URL</tf-button>
-          <tf-button variant="primary" icon="plus" id="ml-studio-new">Nowy projekt</tf-button>
+          <tf-button variant="ghost" icon="refresh" id="ml-studio-refresh">${trh('refresh')}</tf-button>
+          <tf-button variant="outline" icon="cpu" id="ml-studio-jobs">${trh('jobs.title')}</tf-button>
+          <tf-button variant="outline" icon="cloud" id="ml-studio-import">${trh('list.import_project')}</tf-button>
+          <tf-button variant="outline" icon="external-link" id="ml-studio-import-url">${trh('list.import_url')}</tf-button>
+          <tf-button variant="primary" icon="plus" id="ml-studio-new">${trh('list.new_project')}</tf-button>
         </div>
       </div>
 
@@ -294,7 +342,7 @@ async function loadAll() {
     if (sub) {
       const owned = projects.filter(isOwnerProject).length;
       const shared = projects.length - owned;
-      sub.textContent = `Moje (${owned}) · Udostępnione (${shared})`;
+      sub.textContent = tr('list.sub_counts', { owned, shared });
     }
   } catch (err) {
     projects = [];
@@ -302,11 +350,11 @@ async function loadAll() {
       list.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać projektów');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('list.load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       const retry = document.createElement('tf-button');
       retry.setAttribute('variant', 'primary');
-      retry.textContent = 'Spróbuj ponownie';
+      retry.textContent = tr('retry');
       retry.addEventListener('click', loadAll);
       empty.appendChild(retry);
       list.appendChild(empty);
@@ -318,10 +366,10 @@ async function loadAll() {
 function renderFilters() {
   const el = byId('ml-studio-filters');
   if (!el) return;
-  const all = { id: 'all', label: 'Wszystkie', icon: 'list', count: projects.length, active: activeTypeFilter === 'all' };
+  const all = { id: 'all', label: tr('list.filter_all'), icon: 'list', count: projects.length, active: activeTypeFilter === 'all' };
   const typeFilters = projectTypes.map((t) => ({
     id: t.slug,
-    label: t.label,
+    label: typeLabel(t.slug),
     icon: typeIcon(t.slug),
     count: projects.filter((p) => p.projectType === t.slug).length,
     active: activeTypeFilter === t.slug,
@@ -374,7 +422,7 @@ async function ensureCurrentUser() {
 }
 
 // authMe niesie userId jako 16 SUROWYCH BAJTÓW, a członkowie projektu mają
-// user_id jako kanoniczny string UUID — bez konwersji porównanie uid === selfId
+// user_id jako kanoniczny string UUID - bez konwersji porównanie uid === selfId
 // nigdy by nie pasowało, więc tu zamieniamy bajty na kanoniczny UUID.
 function currentUserId() {
   if (!currentUser) return '';
@@ -400,7 +448,7 @@ function isCurrentUserAdmin() {
   return String(currentUser?.role ?? '').toLowerCase() === 'admin';
 }
 
-// Adds the "Administracja › Zasoby" entry to the project list header — only for
+// Adds the "Administracja › Zasoby" entry to the project list header - only for
 // admins. Inserted once `currentUser` is known (after loadAll resolves AuthMe).
 function renderAdminEntry() {
   const actions = byId('ml-studio-actions');
@@ -410,7 +458,7 @@ function renderAdminEntry() {
   btn.id = 'ml-studio-admin-resources';
   btn.setAttribute('variant', 'outline');
   btn.setAttribute('icon', 'host');
-  btn.textContent = 'Administracja › Zasoby';
+  btn.textContent = tr('list.admin_resources');
   btn.addEventListener('click', () => Router.navigate('ml-studio', { admin: 'resources' }));
   actions.insertBefore(btn, actions.firstChild);
 }
@@ -427,12 +475,12 @@ function renderList() {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'brain');
-    empty.setAttribute('title', projects.length ? 'Brak projektów dla tego typu' : 'Brak projektów');
-    empty.setAttribute('message', 'Utwórz pierwszy projekt kreatorem — typ projektu określa dalsze kroki.');
+    empty.setAttribute('title', tr(projects.length ? 'list.empty_for_type' : 'list.empty'));
+    empty.setAttribute('message', tr('list.empty_message'));
     const btn = document.createElement('tf-button');
     btn.setAttribute('variant', 'primary');
     btn.setAttribute('icon', 'plus');
-    btn.textContent = 'Nowy projekt';
+    btn.textContent = tr('list.new_project');
     btn.addEventListener('click', () => Router.navigate('ml-studio', { create: '1' }));
     empty.appendChild(btn);
     host.appendChild(empty);
@@ -444,13 +492,13 @@ function renderList() {
 
   // "Moje projekty" zawsze pokazuje kartę „Nowy projekt"; sekcja „Udostępnione
   // mi" pojawia się tylko gdy są jakieś projekty z rolą gościa.
-  let html = sectionHead('crown', 'Moje projekty', mine.length, 'accent',
-    'jesteś właścicielem — pełen dostęp i zarządzanie udostępnianiem');
+  let html = sectionHead('crown', tr('list.section_mine'), mine.length, 'accent',
+    tr('list.section_mine_sub'));
   html += `<div class="ml-studio-grid">${mine.map((p) => projectCard(p, true)).join('')}${newProjectCard()}</div>`;
 
   if (shared.length) {
-    html += sectionHead('share', 'Udostępnione mi', shared.length, 'info',
-      'projekty, do których zaprosił Cię właściciel — działasz wg nadanej roli');
+    html += sectionHead('share', tr('list.section_shared'), shared.length, 'info',
+      tr('list.section_shared_sub'));
     html += `<div class="ml-studio-grid">${shared.map((p) => projectCard(p, false)).join('')}</div>`;
   }
 
@@ -493,11 +541,11 @@ function projectCard(p, owned) {
   let ownerStrip;
   let shareBtn = '';
   if (owned) {
-    ownerStrip = `<div class="ml-studio-card-owner">${sprite('crown')} Właściciel: Ty</div>`;
-    shareBtn = `<tf-button variant="ghost" size="sm" icon="share" class="ml-studio-card-share" data-share-id="${escapeAttr(id)}" title="Udostępnij projekt" aria-label="Udostępnij projekt"></tf-button>`;
+    ownerStrip = `<div class="ml-studio-card-owner">${sprite('crown')} ${trh('list.owner_you')}</div>`;
+    shareBtn = `<tf-button variant="ghost" size="sm" icon="share" class="ml-studio-card-share" data-share-id="${escapeAttr(id)}" title="${trh('list.share_project')}" aria-label="${trh('list.share_project')}"></tf-button>`;
   } else {
     const role = projectRole(p);
-    ownerStrip = `<div class="ml-studio-card-owner">${sprite('crown')} Właściciel: inny użytkownik
+    ownerStrip = `<div class="ml-studio-card-owner">${sprite('crown')} ${trh('list.owner_other')}
       <tf-chip status="info" icon="${escapeAttr(ROLE_ICON[role] || 'eye')}" label="${escapeAttr(roleLabel(role))}"></tf-chip></div>`;
   }
 
@@ -507,20 +555,20 @@ function projectCard(p, owned) {
       <div class="ml-studio-card-top">
         <div class="ml-studio-card-ico">${sprite(typeIcon(slug))}</div>
         <div class="ml-studio-card-id">
-          <div class="ml-studio-card-name">${escapeHtml(p.name || '(bez nazwy)')}</div>
+          <div class="ml-studio-card-name">${escapeHtml(p.name || tr('unnamed'))}</div>
           <div class="ml-studio-card-type">${escapeHtml(typeLabel(slug))}</div>
         </div>
         <tf-badge tone="${statusTone(p.status)}" value="${escapeAttr(statusLabel(p.status))}"></tf-badge>
       </div>
       ${ownerStrip}
-      <p class="ml-studio-card-desc">${escapeHtml(p.description || 'Bez opisu.')}</p>
+      <p class="ml-studio-card-desc">${escapeHtml(p.description || tr('list.no_description'))}</p>
       <div class="ml-studio-card-stats">
-        <div class="ml-studio-stat"><div class="v">${datasetCount}</div><div class="l">datasety</div></div>
-        <div class="ml-studio-stat"><div class="v">${modelCount}</div><div class="l">modele</div></div>
-        <div class="ml-studio-stat"><div class="v">${trainingCount}</div><div class="l">treningi</div></div>
+        <div class="ml-studio-stat"><div class="v">${datasetCount}</div><div class="l">${trh('list.stat_datasets')}</div></div>
+        <div class="ml-studio-stat"><div class="v">${modelCount}</div><div class="l">${trh('list.stat_models')}</div></div>
+        <div class="ml-studio-stat"><div class="v">${trainingCount}</div><div class="l">${trh('list.stat_runs')}</div></div>
       </div>
       <div class="ml-studio-card-foot">
-        <span class="ml-studio-card-meta">${sprite('clock')} edytowany ${escapeHtml(updated)}</span>
+        <span class="ml-studio-card-meta">${sprite('clock')} ${trh('list.edited', { when: updated })}</span>
       </div>
     </article>
   `;
@@ -531,22 +579,22 @@ function newProjectCard() {
     <tf-button variant="outline" full-width class="ml-studio-new" data-new-project>
       <span class="ml-studio-new-ico">${sprite('plus')}</span>
       <span class="ml-studio-new-body">
-        <span class="ml-studio-new-title">Nowy projekt</span>
-        <span class="ml-studio-new-sub">Kreator: nazwa → opis → typ projektu</span>
+        <span class="ml-studio-new-title">${trh('list.new_project')}</span>
+        <span class="ml-studio-new-sub">${trh('list.new_project_sub')}</span>
       </span>
     </tf-button>
   `;
 }
 
 // =============================================================================
-// Kreator projektu (p01) — 4-krokowy wizard: nazwa/opis → typ → dane → podsumowanie.
+// Kreator projektu (p01) - 4-krokowy wizard: nazwa/opis → typ → dane → podsumowanie.
 // Typ projektu determinuje dalsze kroki WEWNĄTRZ projektu (TYPE_TABS), więc krok 2
 // pokazuje edukacyjną mapę "co dalej". Stan żyje lokalnie w domknięciu, dzięki czemu
 // re-render kroku zachowuje wpisane wartości.
 // =============================================================================
 
 // Typy fine-tuningowe wybierają model bazowy/nauczyciela dopiero w samym projekcie,
-// nie w kreatorze — krok 4 dodaje dla nich osobną notkę zamiast udawać wybór modelu.
+// nie w kreatorze - krok 4 dodaje dla nich osobną notkę zamiast udawać wybór modelu.
 const FT_TYPES = new Set(['ft_llm', 'ft_vision_audio', 'distillation']);
 
 async function showCreateWizard() {
@@ -559,11 +607,11 @@ async function showCreateWizard() {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Lista typów projektów niedostępna');
-    empty.setAttribute('message', 'Nie udało się pobrać typów projektów z Core — wróć do listy i odśwież.');
+    empty.setAttribute('title', tr('wizard.types_unavailable'));
+    empty.setAttribute('message', tr('wizard.types_unavailable_message'));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
-    back.textContent = 'Wróć do projektów';
+    back.textContent = tr('wizard.back_to_projects');
     back.addEventListener('click', () => Router.navigate('ml-studio'));
     empty.appendChild(back);
     host.appendChild(empty);
@@ -579,10 +627,10 @@ async function showCreateWizard() {
   };
 
   const STEP_META = [
-    { label: 'Nazwa i opis', desc: 'Krok 1' },
-    { label: 'Typ projektu', desc: 'Krok 2' },
-    { label: 'Dane i źródła', desc: 'Krok 3' },
-    { label: 'Schemat / model', desc: 'Krok 4' },
+    { label: tr('wizard.step_name'), desc: tr('wizard.step_n', { n: 1 }) },
+    { label: tr('wizard.step_type'), desc: tr('wizard.step_n', { n: 2 }) },
+    { label: tr('wizard.step_data'), desc: tr('wizard.step_n', { n: 3 }) },
+    { label: tr('wizard.step_schema'), desc: tr('wizard.step_n', { n: 4 }) },
   ];
 
   host.innerHTML = `
@@ -590,7 +638,7 @@ async function showCreateWizard() {
       <div class="ml-studio-breadcrumb">
         <span class="ml-studio-crumb">ML Studio</span>
         ${sprite('chevron-right')}
-        <span class="ml-studio-crumb current">Nowy projekt</span>
+        <span class="ml-studio-crumb current">${trh('list.new_project')}</span>
       </div>
     </div>
 
@@ -605,7 +653,7 @@ async function showCreateWizard() {
   const bodyEl = byId('ml-studio-wizard-body');
   const actionsEl = byId('ml-studio-wizard-actions');
 
-  // Plan kroków wewnątrz projektu dla wybranego typu — używany i w mapie "co dalej"
+  // Plan kroków wewnątrz projektu dla wybranego typu - używany i w mapie "co dalej"
   // (krok 2), i w podsumowaniu (krok 4). To realny TYPE_TABS, nie wymyślona lista.
   function typePlan(slug) {
     return TYPE_TABS[slug] || ['Dane', 'Trening', 'Modele'];
@@ -613,7 +661,7 @@ async function showCreateWizard() {
 
   function planFlowHtml(slug) {
     return typePlan(slug)
-      .map((s) => `<span class="ml-studio-ns-pill">${escapeHtml(s)}</span>`)
+      .map((s) => `<span class="ml-studio-ns-pill">${escapeHtml(tabLabel(s))}</span>`)
       .join(`<span class="ml-studio-ns-arrow">${sprite('chevron-right')}</span>`);
   }
 
@@ -639,15 +687,15 @@ async function showCreateWizard() {
     }).join('');
   }
 
-  // Krok 2 — panel "co dalej" pod kafelkami: aktualizuje się przy zmianie typu.
+  // Krok 2 - panel "co dalej" pod kafelkami: aktualizuje się przy zmianie typu.
   function renderNextSteps() {
     const panel = byId('ml-studio-wiz-nextsteps');
     if (!panel) return;
     const lbl = typeLabel(state.type);
     panel.innerHTML = `
-      <div class="ml-studio-ns-title">${sprite('info')} Co dalej dla typu „${escapeHtml(lbl)}”</div>
+      <div class="ml-studio-ns-title">${sprite('info')} ${trh('wizard.next_for_type', { type: lbl })}</div>
       <div class="ml-studio-ns-flow">${planFlowHtml(state.type)}</div>
-      <p class="ml-studio-ns-note">Wybrany typ determinuje kolejne kroki wewnątrz projektu — inny typ prowadzi do innej ścieżki pracy.</p>
+      <p class="ml-studio-ns-note">${trh('wizard.type_note')}</p>
     `;
   }
 
@@ -655,10 +703,10 @@ async function showCreateWizard() {
     if (state.step === 1) {
       bodyEl.innerHTML = `
         <div class="ml-studio-form">
-          <tf-input id="ml-studio-wiz-name" label="Nazwa projektu" required
-            placeholder="np. Rozpoznawanie znaków ADR" value="${escapeAttr(state.name)}"></tf-input>
-          <tf-textarea id="ml-studio-wiz-desc" label="Opis" rows="3"
-            placeholder="Krótko: cel projektu i dane wejściowe." value="${escapeAttr(state.description)}"></tf-textarea>
+          <tf-input id="ml-studio-wiz-name" label="${trh('wizard.project_name')}" required
+            placeholder="${trh('wizard.project_name_placeholder')}" value="${escapeAttr(state.name)}"></tf-input>
+          <tf-textarea id="ml-studio-wiz-desc" label="${escapeAttr(I18n.t('common.description'))}" rows="3"
+            placeholder="${trh('wizard.description_placeholder')}" value="${escapeAttr(state.description)}"></tf-textarea>
         </div>
       `;
       byId('ml-studio-wiz-name')?.addEventListener('input', (e) => { state.name = e.target.value; });
@@ -675,8 +723,8 @@ async function showCreateWizard() {
               <tf-radio card value="${escapeAttr(t.slug)}">
                 <span class="tf-radio-card-group__icon">${sprite(typeIcon(t.slug))}</span>
                 <span class="tf-radio-card-group__body">
-                  <span class="tf-radio-card-group__title">${escapeHtml(t.label)}</span>
-                  <span class="tf-radio-card-group__description">${escapeHtml(t.description)}</span>
+                  <span class="tf-radio-card-group__title">${escapeHtml(typeLabel(t.slug))}</span>
+                  <span class="tf-radio-card-group__description">${escapeHtml(typeDescription(t))}</span>
                 </span>
               </tf-radio>
             `).join('')}
@@ -698,15 +746,15 @@ async function showCreateWizard() {
       bodyEl.innerHTML = `
         <div class="ml-studio-wiz-data">
           <tf-file-input id="ml-studio-wiz-file" accept=".csv,.xlsx"
-            label="Przeciągnij plik lub kliknij"></tf-file-input>
+            label="${trh('drop_file')}"></tf-file-input>
           <div id="ml-studio-wiz-file-info" class="ml-studio-wiz-file-info" ${hasFile ? '' : 'hidden'}></div>
           <div class="ml-studio-wiz-sources">
             <tf-chip status="ok" icon="check" label="CSV"></tf-chip>
             <tf-chip status="ok" icon="check" label="XLSX"></tf-chip>
-            <tf-chip status="info" label="Baza danych · wkrótce" class="ml-studio-wiz-source-soon"></tf-chip>
-            <tf-chip status="info" label="API · wkrótce" class="ml-studio-wiz-source-soon"></tf-chip>
+            <tf-chip status="info" label="${trh('wizard.source_db_soon')}" class="ml-studio-wiz-source-soon"></tf-chip>
+            <tf-chip status="info" label="${trh('wizard.source_api_soon')}" class="ml-studio-wiz-source-soon"></tf-chip>
           </div>
-          <p class="ml-studio-wiz-hint">${sprite('info')} Dane możesz też dodać później w zakładce Dane — ten krok jest opcjonalny.</p>
+          <p class="ml-studio-wiz-hint">${sprite('info')} ${trh('wizard.data_optional_hint')}</p>
         </div>
       `;
       const fileInfo = byId('ml-studio-wiz-file-info');
@@ -716,14 +764,14 @@ async function showCreateWizard() {
         fileInfo.innerHTML = `
           <span class="ml-studio-wiz-file-name">${sprite('database')} ${escapeHtml(state.file.name)}</span>
           <span class="ml-studio-wiz-file-size">${formatFileSize(state.file.size)}</span>
-          <tf-button variant="ghost" size="sm" icon="trash" id="ml-studio-wiz-file-remove">Usuń</tf-button>
+          <tf-button variant="ghost" size="sm" icon="trash" id="ml-studio-wiz-file-remove">${escapeHtml(I18n.t('common.delete'))}</tf-button>
         `;
         byId('ml-studio-wiz-file-remove')?.addEventListener('click', () => {
           state.file = null;
           renderFileInfo();
         });
       };
-      // tf-file-input emituje `change` z detail.files (FileList) — tf-file-input.js.
+      // tf-file-input emituje `change` z detail.files (FileList) - tf-file-input.js.
       byId('ml-studio-wiz-file')?.addEventListener('change', (e) => {
         const files = e.detail?.files;
         state.file = files && files.length ? files[0] : null;
@@ -733,33 +781,33 @@ async function showCreateWizard() {
       return;
     }
 
-    // Krok 4 — podsumowanie. Zero fałszywych kontrolek: schemat kolumn wykrywa się
+    // Krok 4 - podsumowanie. Zero fałszywych kontrolek: schemat kolumn wykrywa się
     // dopiero z pliku po utworzeniu projektu (zakładka Dane), więc piszemy to wprost.
     const dataStatus = state.file
-      ? `plik „${escapeHtml(state.file.name)}” (${formatFileSize(state.file.size)}) zostanie wgrany i sprofilowany po utworzeniu projektu`
-      : 'dane dodasz później w zakładce Dane';
+      ? tr('wizard.data_file', { name: state.file.name, size: formatFileSize(state.file.size) })
+      : tr('wizard.data_later');
     const ftNote = FT_TYPES.has(state.type)
       ? `<div class="ml-studio-wiz-summary-note">${sprite('info')} ${
           state.type === 'distillation'
-            ? 'Model bazowy studenta wybierzesz w zakładce „Model bazowy”, a nauczyciela (generuje odpowiedzi) w zakładce „Dane”.'
-            : 'Model bazowy wybierzesz już w projekcie — w zakładce „Model bazowy”.'
+            ? trh('wizard.ft_note_distillation')
+            : trh('wizard.ft_note')
         }</div>`
       : '';
     bodyEl.innerHTML = `
       <div class="ml-studio-wiz-summary">
-        <div class="ml-studio-wiz-summary-title">${sprite('check')} Co otrzymasz</div>
+        <div class="ml-studio-wiz-summary-title">${sprite('check')} ${trh('wizard.summary_title')}</div>
         <dl class="ml-studio-wiz-summary-list">
-          <dt>Nazwa projektu</dt>
-          <dd>${escapeHtml(state.name || '—')}</dd>
-          <dt>Typ projektu</dt>
+          <dt>${trh('wizard.project_name')}</dt>
+          <dd>${escapeHtml(state.name || '-')}</dd>
+          <dt>${trh('wizard.step_type')}</dt>
           <dd><tf-badge tone="accent" value="${escapeAttr(typeLabel(state.type))}"></tf-badge></dd>
-          <dt>Plan kroków</dt>
+          <dt>${trh('wizard.step_plan')}</dt>
           <dd><div class="ml-studio-ns-flow">${planFlowHtml(state.type)}</div></dd>
-          <dt>Dane</dt>
-          <dd>${dataStatus}</dd>
+          <dt>${trh('tab.data')}</dt>
+          <dd>${escapeHtml(dataStatus)}</dd>
         </dl>
         ${ftNote}
-        <p class="ml-studio-wiz-hint">${sprite('info')} Schemat kolumn jest wykrywany z pliku po utworzeniu projektu (w zakładce Dane) — nic nie jest predefiniowane na tym etapie.</p>
+        <p class="ml-studio-wiz-hint">${sprite('info')} ${trh('wizard.schema_hint')}</p>
       </div>
     `;
   }
@@ -768,12 +816,12 @@ async function showCreateWizard() {
     const isFirst = state.step === 1;
     const isLast = state.step === 4;
     actionsEl.innerHTML = `
-      <tf-button variant="ghost" id="ml-studio-wiz-cancel">Anuluj</tf-button>
+      <tf-button variant="ghost" id="ml-studio-wiz-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
       <div class="ml-studio-wiz-actions-right">
-        <tf-button variant="ghost" icon="chevron-left" id="ml-studio-wiz-back" ${isFirst ? 'disabled' : ''}>Wstecz</tf-button>
+        <tf-button variant="ghost" icon="chevron-left" id="ml-studio-wiz-back" ${isFirst ? 'disabled' : ''}>${escapeHtml(I18n.t('common.back'))}</tf-button>
         ${isLast
-          ? `<tf-button variant="primary" icon="check" id="ml-studio-wiz-create">Utwórz projekt</tf-button>`
-          : `<tf-button variant="primary" trailing-icon="chevron-right" id="ml-studio-wiz-next">Dalej</tf-button>`}
+          ? `<tf-button variant="primary" icon="check" id="ml-studio-wiz-create">${trh('wizard.create')}</tf-button>`
+          : `<tf-button variant="primary" trailing-icon="chevron-right" id="ml-studio-wiz-next">${escapeHtml(I18n.t('common.next'))}</tf-button>`}
       </div>
     `;
     byId('ml-studio-wiz-cancel')?.addEventListener('click', () => Router.navigate('ml-studio'));
@@ -782,7 +830,7 @@ async function showCreateWizard() {
     });
     byId('ml-studio-wiz-next')?.addEventListener('click', () => {
       if (state.step === 1 && !state.name.trim()) {
-        toast('Podaj nazwę projektu.', 'error');
+        toast(tr('wizard.name_required'), 'error');
         return;
       }
       state.step += 1;
@@ -796,7 +844,7 @@ async function showCreateWizard() {
     if (!state.name.trim()) {
       state.step = 1;
       renderAll();
-      toast('Podaj nazwę projektu.', 'error');
+      toast(tr('wizard.name_required'), 'error');
       return;
     }
     createBtn?.setAttribute('loading', '');
@@ -812,13 +860,13 @@ async function showCreateWizard() {
       if (state.file && newId) {
         await uploadDataset(newId, state.file);
       }
-      toast('Projekt utworzony', 'success');
+      toast(tr('wizard.created'), 'success');
       if (newId) Router.navigate('ml-studio', { projectId: newId });
       else Router.navigate('ml-studio');
     } catch (err) {
       createBtn?.removeAttribute('loading');
       createBtn?.removeAttribute('disabled');
-      toast(`Tworzenie projektu: ${err.message}`, 'error');
+      toast(tr('wizard.create_failed', { error: err.message }), 'error');
     }
   }
 
@@ -833,9 +881,9 @@ async function showCreateWizard() {
 
 function formatFileSize(bytes) {
   const n = Number(bytes);
-  if (!Number.isFinite(n) || n <= 0) return '—';
-  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toLocaleString('pl-PL', { maximumFractionDigits: 1 })} MB`;
-  if (n >= 1024) return `${(n / 1024).toLocaleString('pl-PL', { maximumFractionDigits: 1 })} KB`;
+  if (!Number.isFinite(n) || n <= 0) return '-';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 })} MB`;
+  if (n >= 1024) return `${(n / 1024).toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 })} KB`;
   return `${formatNumber(n)} B`;
 }
 
@@ -857,11 +905,11 @@ async function showDetail(projectId, focus = {}) {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Nie udało się wczytać projektu');
-    empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+    empty.setAttribute('title', tr('detail.load_failed'));
+    empty.setAttribute('message', err.message || tr('protocol_error'));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
-    back.textContent = 'Wróć do listy';
+    back.textContent = tr('detail.back_to_list');
     back.addEventListener('click', () => Router.navigate('ml-studio'));
     empty.appendChild(back);
     host.appendChild(empty);
@@ -873,12 +921,12 @@ function renderDetail(host, p, focus = {}) {
   const slug = p.projectType ?? '';
   // Wejście „w szczegóły joba" z panelu Joby: przekazany runId ma otworzyć
   // zakładkę Trening i wznowić dla niego widok LIVE (zamiast formularza startu).
-  // Konsumowane jednorazowo — kolejne ręczne wejścia w Trening pokażą już setup.
+  // Konsumowane jednorazowo - kolejne ręczne wejścia w Trening pokażą już setup.
   const focusRunId = focus && focus.runId ? String(focus.runId) : '';
   let focusKind = focus && focus.kind ? String(focus.kind) : '';
   let pendingFocusRunId = focusRunId;
   // "Przegląd" jest zawsze pierwszą zakładką (stan projektu na jednym ekranie),
-  // a "Zasoby" zawsze ostatnią (§11.3 — zasoby mesh przydzielone projektowi).
+  // a "Zasoby" zawsze ostatnią (§11.3 - zasoby mesh przydzielone projektowi).
   // Żaden wpis TYPE_TABS nie zawiera "Przegląd", więc bez duplikatów.
   const tabs = ['Przegląd', ...(TYPE_TABS[slug] || ['Dane', 'Treningi', 'Modele']), 'Zasoby'];
   const recognition = slug === 'recognition';
@@ -892,30 +940,30 @@ function renderDetail(host, p, focus = {}) {
   const createdRel = formatRelative(p.createdAt);
   const synced = p.synced === true;
   const headerBadges = [
-    `<tf-chip status="accent" icon="${escapeAttr(typeIcon(slug))}" label="typ: ${escapeAttr(typeLabel(slug))}"></tf-chip>`,
-    createdRel !== '—' ? `<tf-chip icon="clock" label="utworzony ${escapeAttr(createdRel)}"></tf-chip>` : '',
-    `<tf-chip status="info" icon="grid-2x2" label="schemat: —"></tf-chip>`,
-    synced ? `<tf-chip status="ok" icon="network" label="zsynchronizowano z mesh"></tf-chip>` : '',
+    `<tf-chip status="accent" icon="${escapeAttr(typeIcon(slug))}" label="${trh('detail.chip_type', { type: typeLabel(slug) })}"></tf-chip>`,
+    createdRel !== '-' ? `<tf-chip icon="clock" label="${trh('detail.chip_created', { when: createdRel })}"></tf-chip>` : '',
+    `<tf-chip status="info" icon="grid-2x2" label="${trh('detail.chip_schema_none')}"></tf-chip>`,
+    synced ? `<tf-chip status="ok" icon="network" label="${trh('detail.chip_synced')}"></tf-chip>` : '',
   ].join('');
 
   // Recognition gets data-centric header actions (add photos → Dane, annotate →
   // Anotacje); other types keep the owner-only access action.
   const headerActions = recognition
     ? `<span slot="actions">
-         <tf-button variant="outline" icon="plus" id="ml-studio-hdr-data">Dodaj zdjęcia</tf-button>
-         <tf-button variant="primary" icon="edit" id="ml-studio-hdr-annot">Anotuj</tf-button>
+         <tf-button variant="outline" icon="plus" id="ml-studio-hdr-data">${trh('detail.add_photos')}</tf-button>
+         <tf-button variant="primary" icon="edit" id="ml-studio-hdr-annot">${trh('detail.annotate')}</tf-button>
        </span>`
     : (isOwnerProject(p)
-      ? `<span slot="actions"><tf-button variant="outline" icon="share" id="ml-studio-manage-access">Zarządzaj dostępem</tf-button></span>`
+      ? `<span slot="actions"><tf-button variant="outline" icon="share" id="ml-studio-manage-access">${trh('manage_access')}</tf-button></span>`
       : '');
 
   host.innerHTML = `
     <div class="ml-studio-detail-top">
-      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-back">Projekty</tf-button>
+      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-back">${trh('detail.back_projects')}</tf-button>
     </div>
 
     <tf-detail-header
-      title="${escapeAttr(p.name || '(bez nazwy)')}"
+      title="${escapeAttr(p.name || tr('unnamed'))}"
       subtitle="${escapeAttr(p.description || typeLabel(slug))}"
       icon="${escapeAttr(typeIcon(slug))}">
       <span slot="badges" id="ml-studio-hdr-badges">
@@ -926,7 +974,7 @@ function renderDetail(host, p, focus = {}) {
     </tf-detail-header>
 
     <tf-tabs id="ml-studio-tabs" value="ml-tab-0">
-      ${tabs.map((t, i) => `<tf-tab id="ml-tab-${i}" label="${escapeAttr(t)}"></tf-tab>`).join('')}
+      ${tabs.map((t, i) => `<tf-tab id="ml-tab-${i}" label="${escapeAttr(tabLabel(t))}"></tf-tab>`).join('')}
     </tf-tabs>
 
     <div id="ml-studio-tab-panel" class="ml-studio-tab-panel"></div>
@@ -953,7 +1001,7 @@ function renderDetail(host, p, focus = {}) {
       if (stats.images) setCount('Anotacje', `${stats.annotated}/${stats.images}`);
       const schemaBadge = byId('ml-studio-hdr-badges')?.querySelector('tf-chip[icon="grid-2x2"]');
       if (schemaBadge && stats.classes != null) {
-        schemaBadge.setAttribute('label', `schemat: ${stats.classes} ${plural(stats.classes, 'klasa', 'klasy', 'klas')}`);
+        schemaBadge.setAttribute('label', tr('detail.chip_schema_classes', { count: stats.classes }));
       }
     });
   }
@@ -962,7 +1010,7 @@ function renderDetail(host, p, focus = {}) {
   // Pozwala skrótom z zakładki "Przegląd" przełączać aktywną zakładkę:
   // tf-tabs przyjmuje value="ml-tab-N" i sam wyemituje `change`, ale tutaj
   // wołamy renderPanel wprost, bo ustawienie value nie zawsze re-emituje event.
-  // `focus` (opcjonalne) pozwala wejść w zakładkę Trening z konkretnym runem —
+  // `focus` (opcjonalne) pozwala wejść w zakładkę Trening z konkretnym runem -
   // tak historia treningów otwiera podgląd trwającego joba.
   const selectTab = (label, focusRun = null) => {
     const i = tabs.indexOf(label);
@@ -979,7 +1027,7 @@ function renderDetail(host, p, focus = {}) {
     const panel = byId('ml-studio-tab-panel');
     if (!panel) return;
     // Każde przełączenie zakładki zatrzymuje polling treningu FT oraz eksportu
-    // GGUF — żaden interwał nie przeżywa wyjścia z zakładki.
+    // GGUF - żaden interwał nie przeżywa wyjścia z zakładki.
     stopFtPolling();
     stopFtExportPolling();
     const idx = Number(String(tabId ?? '').replace('ml-tab-', ''));
@@ -1045,8 +1093,8 @@ function renderDetail(host, p, focus = {}) {
     panel.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', typeIcon(slug));
-    empty.setAttribute('title', label);
-    empty.setAttribute('message', 'Ta zakładka jest w przygotowaniu — kolejny plaster modułu ML Studio podłączy tu dane i akcje dla tego typu projektu.');
+    empty.setAttribute('title', tabLabel(label));
+    empty.setAttribute('message', tr('detail.tab_pending'));
     panel.appendChild(empty);
   };
   // tf-tabs re-emits the selection as `change` with detail.value = tab id
@@ -1055,7 +1103,7 @@ function renderDetail(host, p, focus = {}) {
   tabsEl?.addEventListener('change', (e) => {
     renderPanel(e.detail?.value);
   });
-  // Domyślnie „Przegląd"; przy wejściu w szczegóły joba — od razu „Trening"
+  // Domyślnie „Przegląd"; przy wejściu w szczegóły joba - od razu „Trening"
   // (wznowienie widoku LIVE dla przekazanego runId).
   const initialTab = (focusRunId && tabs.indexOf('Trening') >= 0) ? 'Trening' : 'Przegląd';
   if (initialTab !== 'Przegląd') selectTab(initialTab);
@@ -1063,7 +1111,7 @@ function renderDetail(host, p, focus = {}) {
 }
 
 // =============================================================================
-// Zakładka "Przegląd" — stan projektu na jednym ekranie: KPI z pochodzeniem,
+// Zakładka "Przegląd" - stan projektu na jednym ekranie: KPI z pochodzeniem,
 // członkowie, przydzielone zasoby mesh, ostatnie joby, modele projektu i skróty
 // do pozostałych zakładek. Każde wywołanie API jest izolowane w try/catch, więc
 // niedostępny endpoint degraduje do pustej sekcji zamiast wywalać całą zakładkę.
@@ -1071,10 +1119,10 @@ function renderDetail(host, p, focus = {}) {
 
 // Status joba/modelu → para {tone, label} dla tf-badge. Reużywa istniejących
 // helperów statusTone/statusLabel, ale domyka kilka slugów specyficznych dla
-// jobów treningowych (succeeded/finished), których nie pokrywa STATUS_LABEL.
+// jobów treningowych (succeeded/finished), których nie pokrywa STATUS_LABEL_KEY.
 function runBadge(status) {
   const s = String(status || '').toLowerCase();
-  if (s === 'succeeded' || s === 'finished' || s === 'completed') return { tone: 'success', label: 'gotowy' };
+  if (s === 'succeeded' || s === 'finished' || s === 'completed') return { tone: 'success', label: tr('status.ready') };
   return { tone: statusTone(s), label: statusLabel(s) };
 }
 
@@ -1120,21 +1168,21 @@ function runProgressMeta(r) {
 // values render as an em-dash so the tile layout stays stable.
 function modelMetricTiles(model) {
   const m = parseMetrics(model.metricsJson);
-  const fmt = (v) => (v == null ? '—' : v.toFixed(3));
+  const fmt = (v) => (v == null ? '-' : v.toFixed(3));
   const map50 = metricNum(m, 'map50', 'mAP50', 'map_50', 'mAP@50');
   const map5095 = metricNum(m, 'map5095', 'map50_95', 'map_50_95', 'mAP50-95', 'mAP@50-95');
   const classes = metricNum(m, 'num_classes', 'numClasses', 'classes');
   return [
     { val: fmt(map50), lbl: 'mAP@50' },
     { val: fmt(map5095), lbl: 'mAP@50-95' },
-    { val: classes == null ? '—' : String(classes), lbl: 'klasy' },
+    { val: classes == null ? '-' : String(classes), lbl: tr('metric_classes') },
   ];
 }
 
 // Recognition project stats from the COCO dataset: image count, class count
 // (background id 0 excluded, mirroring the annotate tab) and annotated-image
 // count (images with at least one annotation). Returns null on any failure so
-// callers degrade to "—" instead of throwing.
+// callers degrade to "-" instead of throwing.
 async function fetchRecogStats(pid) {
   try {
     const dsResp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
@@ -1157,12 +1205,12 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
   const pid = projectId(p);
   panel.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
 
-  // KPI domenowe z payloadu projektu — liczba członków uzupełniana po pobraniu.
+  // KPI domenowe z payloadu projektu - liczba członków uzupełniana po pobraniu.
   const datasetCount = p.datasetCount ?? 0;
   const modelCount = p.modelCount ?? 0;
   const trainingCount = p.trainingCount ?? 0;
 
-  // Członkowie — potrzebni także do KPI "Członkowie", więc pobieramy najpierw.
+  // Członkowie - potrzebni także do KPI "Członkowie", więc pobieramy najpierw.
   let members = [];
   try {
     const resp = await ApiBinary.one('mlStudioProjectMembersListRequest', { projectId: pid });
@@ -1180,7 +1228,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
   const recognition = slug === 'recognition';
 
   // value can carry an inline <span class="small"> suffix (e.g. "42%"), so it is
-  // injected as raw HTML — callers must pre-escape any dynamic text.
+  // injected as raw HTML - callers must pre-escape any dynamic text.
   const kpi = (icon, label, valueHtml, deltaText, deltaClass = '') => `
     <div class="ml-studio-kpi">
       <div class="label">${sprite(icon)}${escapeHtml(label)}</div>
@@ -1192,16 +1240,16 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
   // they start as placeholders and are patched once fetchRecogStats resolves.
   const kpiGrid = recognition
     ? `<div class="ml-studio-kpi-grid">
-        ${kpi('image', 'Zdjęcia', '<span id="ml-studio-kpi-images">—</span>', 'z zakładki Dane')}
-        ${kpi('grid-2x2', 'Klasy', '<span id="ml-studio-kpi-classes">—</span>', 'ze schematu projektu')}
-        ${kpi('chart-line', 'Oznaczone', '<span id="ml-studio-kpi-annot">—</span>', 'wczytywanie…', 'up')}
-        ${kpi('catalog', 'Modele', escapeHtml(String(modelCount)), 'wersje wytrenowane w projekcie')}
+        ${kpi('image', tr('ov.kpi_images'), '<span id="ml-studio-kpi-images">-</span>', tr('ov.from_data_tab'))}
+        ${kpi('grid-2x2', tr('ov.kpi_classes'), '<span id="ml-studio-kpi-classes">-</span>', tr('ov.from_schema'))}
+        ${kpi('chart-line', tr('ov.kpi_annotated'), '<span id="ml-studio-kpi-annot">-</span>', tr('ov.loading'), 'up')}
+        ${kpi('catalog', tr('tab.models'), escapeHtml(String(modelCount)), tr('ov.kpi_models_sub'))}
       </div>`
     : `<div class="ml-studio-kpi-grid">
-        ${kpi('image', 'Datasety', escapeHtml(String(datasetCount)), 'z zakładki Dane')}
-        ${kpi('catalog', 'Modele', escapeHtml(String(modelCount)), 'wytrenowane wersje w projekcie')}
-        ${kpi('brain', 'Treningi', escapeHtml(String(trainingCount)), 'uruchomione joby treningowe')}
-        ${kpi('users', 'Członkowie', escapeHtml(String(members.length)), 'właściciel + osoby z dostępem')}
+        ${kpi('image', tr('ov.kpi_datasets'), escapeHtml(String(datasetCount)), tr('ov.from_data_tab'))}
+        ${kpi('catalog', tr('tab.models'), escapeHtml(String(modelCount)), tr('ov.kpi_models_sub'))}
+        ${kpi('brain', tr('tab.runs'), escapeHtml(String(trainingCount)), tr('ov.kpi_runs_sub'))}
+        ${kpi('users', tr('ov.kpi_members'), escapeHtml(String(members.length)), tr('ov.kpi_members_sub'))}
       </div>`;
 
   // Mini-lista członków: awatar z inicjałów, nazwa = displayName (fallback userId), rola jako tf-chip.
@@ -1215,7 +1263,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       <div class="ml-studio-member-chip">
         <div class="m-av">${escapeHtml(initialsFromId(name))}</div>
         <div>
-          <div class="m-nm">${escapeHtml(name || '—')}${isSelf ? ' <span class="ml-studio-member-self">(Ty)</span>' : ''}</div>
+          <div class="m-nm">${escapeHtml(name || '-')}${isSelf ? ` <span class="ml-studio-member-self">${trh('you_suffix')}</span>` : ''}</div>
           <div class="m-rl">${escapeHtml(formatRelative(m.createdAt))}</div>
         </div>
         <tf-chip status="${tone}" icon="${escapeAttr(ROLE_ICON[role] || 'eye')}" label="${escapeAttr(roleLabel(role))}"></tf-chip>
@@ -1225,11 +1273,11 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
   const membersSection = `
     <div class="ml-studio-section-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('users')} Członkowie projektu <span class="ml-studio-section-sub">— właściciel i osoby z dostępem</span></div>
-        ${owner ? '<tf-button variant="ghost" icon="share" id="ml-studio-ov-share">Zarządzaj dostępem</tf-button>' : ''}
+        <div class="title">${sprite('users')} ${trh('ov.members_title')} <span class="ml-studio-section-sub">${trh('ov.members_sub')}</span></div>
+        ${owner ? `<tf-button variant="ghost" icon="share" id="ml-studio-ov-share">${trh('manage_access')}</tf-button>` : ''}
       </div>
       <div class="ml-studio-members-row" id="ml-studio-ov-members">
-        ${memberChips || '<span class="ml-studio-section-sub">Brak członków do wyświetlenia.</span>'}
+        ${memberChips || `<span class="ml-studio-section-sub">${trh('ov.members_empty')}</span>`}
       </div>
     </div>`;
 
@@ -1238,40 +1286,40 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     ${membersSection}
     <div class="ml-studio-section-card" id="ml-studio-ov-resources-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('host')} Zasoby przydzielone <span class="ml-studio-section-sub">— GPU/nody dostępne dla treningu</span></div>
-        <tf-button variant="ghost" icon="host" id="ml-studio-ov-resources-admin">Zarządzaj (admin)</tf-button>
+        <div class="title">${sprite('host')} ${trh('ov.resources_title')} <span class="ml-studio-section-sub">${trh('ov.resources_sub')}</span></div>
+        <tf-button variant="ghost" icon="host" id="ml-studio-ov-resources-admin">${trh('ov.resources_manage')}</tf-button>
       </div>
       <div id="ml-studio-ov-resources"></div>
     </div>
     <div class="ml-studio-section-card" id="ml-studio-ov-runs-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('clock')} Ostatnie joby <span class="ml-studio-section-sub">— tylko tego projektu</span></div>
+        <div class="title">${sprite('clock')} ${trh('ov.recent_jobs_title')} <span class="ml-studio-section-sub">${trh('ov.recent_jobs_sub')}</span></div>
       </div>
       <div id="ml-studio-ov-runs"></div>
     </div>
     <div class="ml-studio-section-card" id="ml-studio-ov-models-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('catalog')} Modele projektu <span class="ml-studio-section-sub">— wersje wyprodukowane tutaj</span></div>
+        <div class="title">${sprite('catalog')} ${trh('ov.models_title')} <span class="ml-studio-section-sub">${trh('ov.models_sub')}</span></div>
       </div>
       <div id="ml-studio-ov-models"></div>
     </div>
     <div class="ml-studio-section-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('transform')} Przenieś projekt <span class="ml-studio-section-sub">— eksport do archiwum i import na innym nodzie (poza mesh)</span></div>
-        <tf-button variant="outline" icon="download" id="ml-studio-ov-export">Eksportuj projekt</tf-button>
+        <div class="title">${sprite('transform')} ${trh('ov.move_title')} <span class="ml-studio-section-sub">${trh('ov.move_sub')}</span></div>
+        <tf-button variant="outline" icon="download" id="ml-studio-ov-export">${trh('ov.export_project')}</tf-button>
       </div>
-      <p class="ml-studio-section-sub">Spakuj projekt (schemat, dane, opcjonalnie modele i historię treningów) do pobieralnego archiwum, a następnie zaimportuj je na innym nodzie TentaFlow, który nie jest w tym samym meshu.</p>
+      <p class="ml-studio-section-sub">${trh('ov.move_text')}</p>
     </div>
     <div class="ml-studio-section-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('share')} Udostępnij projekt <span class="ml-studio-section-sub">— import bezpośrednio z innej instancji przez URL (poza mesh)</span></div>
-        <tf-button variant="outline" icon="share" id="ml-studio-ov-share-project">Udostępnij projekt</tf-button>
+        <div class="title">${sprite('share')} ${trh('list.share_project')} <span class="ml-studio-section-sub">${trh('ov.share_sub')}</span></div>
+        <tf-button variant="outline" icon="share" id="ml-studio-ov-share-project">${trh('list.share_project')}</tf-button>
       </div>
-      <p class="ml-studio-section-sub">Wygeneruj link do manifestu tego projektu. Operator drugiej instancji wkleja go razem z kluczem API w „Importuj z URL", a projekt ląduje u niego jako nowy, lokalny projekt — bez ręcznego pobierania archiwum.</p>
+      <p class="ml-studio-section-sub">${trh('ov.share_text')}</p>
     </div>
     <div class="ml-studio-section-card">
       <div class="ml-studio-section-card-head">
-        <div class="title">${sprite('play')} Szybkie skróty</div>
+        <div class="title">${sprite('play')} ${trh('ov.shortcuts_title')}</div>
       </div>
       <div class="ml-studio-shortcut-grid" id="ml-studio-ov-shortcuts"></div>
     </div>
@@ -1280,20 +1328,20 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
   byId('ml-studio-ov-export')?.addEventListener('click', () => openProjectExportModal(p));
   byId('ml-studio-ov-share-project')?.addEventListener('click', () => openProjectShareModal(p));
 
-  // Akcje członków (owner): zarządzanie dostępem + "Zaproś" — oba na ekran share.
+  // Akcje członków (owner): zarządzanie dostępem + "Zaproś" - oba na ekran share.
   byId('ml-studio-ov-share')?.addEventListener('click', shareNav);
   if (owner) {
     const inviteBtn = document.createElement('tf-button');
     inviteBtn.setAttribute('variant', 'outline');
     inviteBtn.setAttribute('icon', 'plus');
-    inviteBtn.textContent = 'Zaproś';
+    inviteBtn.textContent = tr('ov.invite');
     inviteBtn.addEventListener('click', shareNav);
     byId('ml-studio-ov-members')?.appendChild(inviteBtn);
   }
   byId('ml-studio-ov-resources-admin')?.addEventListener('click', adminNav);
 
-  // Recognition KPI patch — fill image/class counts and the annotated-% tile
-  // once the COCO dataset stats resolve (placeholders stay "—" on failure).
+  // Recognition KPI patch - fill image/class counts and the annotated-% tile
+  // once the COCO dataset stats resolve (placeholders stay "-" on failure).
   if (recognition) {
     fetchRecogStats(pid).then((stats) => {
       if (!stats) return;
@@ -1306,12 +1354,12 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         const pct = stats.images ? Math.round((stats.annotated / stats.images) * 100) : 0;
         annotEl.innerHTML = `${pct}<span class="small">%</span>`;
         const deltaEl = annotEl.closest('.ml-studio-kpi')?.querySelector('.delta');
-        if (deltaEl) deltaEl.textContent = `${stats.annotated} / ${stats.images} zdjęć z anotacji`;
+        if (deltaEl) deltaEl.textContent = tr('ov.annotated_of', { annotated: stats.annotated, images: stats.images });
       }
     });
   }
 
-  // Zasoby przydzielone — istniejący endpoint member-dostępny.
+  // Zasoby przydzielone - istniejący endpoint member-dostępny.
   try {
     const resp = await ApiBinary.one('mlStudioProjectResourcesRequest', { projectId: pid });
     const grants = Array.isArray(resp.grants) ? resp.grants : [];
@@ -1320,12 +1368,12 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       if (!grants.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'host');
-        empty.setAttribute('title', 'Brak przydzielonych zasobów mesh');
-        empty.setAttribute('message', 'Ten projekt nie ma jeszcze przydzielonych zasobów. Przydziela je administrator z puli mesh.');
+        empty.setAttribute('title', tr('ov.resources_empty'));
+        empty.setAttribute('message', tr('ov.resources_empty_message'));
         const btn = document.createElement('tf-button');
         btn.setAttribute('variant', 'primary');
         btn.setAttribute('icon', 'host');
-        btn.textContent = 'Przejdź do Zasobów';
+        btn.textContent = tr('ov.go_to_resources');
         btn.addEventListener('click', adminNav);
         empty.appendChild(btn);
         host.appendChild(empty);
@@ -1333,20 +1381,20 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         const table = document.createElement('tf-table');
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
-          <tf-column key="resource" label="Zasób"></tf-column>
+          <tf-column key="resource" label="${trh('col_resource')}"></tf-column>
           <tf-column key="node" label="Node"></tf-column>
-          <tf-column key="quota" label="Limit"></tf-column>
-          <tf-column key="status" label="Status" renderer="html"></tf-column>
+          <tf-column key="quota" label="${trh('col_limit')}"></tf-column>
+          <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
         `;
         table.rows = grants.map((g) => {
           const resourceRef = String(g.resourceRef ?? '');
           const resourceKind = String(g.resourceKind ?? '');
           const nid = String(g.nodeId ?? '');
           return {
-            resource: resourceRef || resourceKind || '—',
-            node: g.hostname || (nid ? nid.slice(0, 12) : '—'),
-            quota: g.quota ? String(g.quota) : '—',
-            status: '<tf-badge tone="success" value="przydzielone"></tf-badge>',
+            resource: resourceRef || resourceKind || '-',
+            node: g.hostname || (nid ? nid.slice(0, 12) : '-'),
+            quota: g.quota ? String(g.quota) : '-',
+            status: `<tf-badge tone="success" value="${trh('ov.granted')}"></tf-badge>`,
           };
         });
         host.appendChild(table);
@@ -1357,13 +1405,13 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     if (host) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'host');
-      empty.setAttribute('title', 'Brak przydzielonych zasobów mesh');
-      empty.setAttribute('message', 'Nie udało się odczytać przydziałów zasobów dla tego projektu.');
+      empty.setAttribute('title', tr('ov.resources_empty'));
+      empty.setAttribute('message', tr('ov.resources_load_failed'));
       host.appendChild(empty);
     }
   }
 
-  // Ostatnie joby treningowe — max 5 najnowszych.
+  // Ostatnie joby treningowe - max 5 najnowszych.
   try {
     const resp = await ApiBinary.one('mlStudioTrainingRunsListRequest', { projectId: pid });
     const runs = Array.isArray(resp.runs) ? resp.runs : [];
@@ -1372,24 +1420,24 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       if (!runs.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'brain');
-        empty.setAttribute('title', 'Brak treningów');
-        empty.setAttribute('message', 'Uruchom trening w zakładce Trenuj/Trening — joby tego projektu pojawią się tutaj.');
+        empty.setAttribute('title', tr('ov.runs_empty'));
+        empty.setAttribute('message', tr('ov.runs_empty_message'));
         host.appendChild(empty);
       } else {
         const table = document.createElement('tf-table');
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
           <tf-column key="job" label="Job" renderer="html"></tf-column>
-          <tf-column key="progress" label="Postęp" renderer="html"></tf-column>
-          <tf-column key="result" label="Wynik" renderer="html"></tf-column>
-          <tf-column key="time" label="Czas"></tf-column>
+          <tf-column key="progress" label="${trh('col_progress')}" renderer="html"></tf-column>
+          <tf-column key="result" label="${trh('col_result')}" renderer="html"></tf-column>
+          <tf-column key="time" label="${trh('col_time')}"></tf-column>
         `;
         table.rows = runs.slice(0, 5).map((r) => {
           const runId = String(r.runId ?? '');
           const b = runBadge(r.status);
           const meta = runProgressMeta(r);
           return {
-            job: `<span class="ml-studio-mono">${escapeHtml(runId.slice(0, 8) || '—')}</span>`,
+            job: `<span class="ml-studio-mono">${escapeHtml(runId.slice(0, 8) || '-')}</span>`,
             progress: `<div class="ml-studio-progress-cell"><div class="ml-studio-progress${meta.done ? ' done' : ''}"><span style="width:${meta.pct}%"></span></div><span class="pct">${meta.pct}%</span></div>`,
             result: meta.metric != null
               ? `<tf-chip status="ok" icon="check" label="${escapeAttr(meta.metric)}"></tf-chip>`
@@ -1405,8 +1453,8 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     if (host) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'brain');
-      empty.setAttribute('title', 'Brak treningów');
-      empty.setAttribute('message', 'Uruchom trening w zakładce Trenuj/Trening — joby tego projektu pojawią się tutaj.');
+      empty.setAttribute('title', tr('ov.runs_empty'));
+      empty.setAttribute('message', tr('ov.runs_empty_message'));
       host.appendChild(empty);
     }
   }
@@ -1420,8 +1468,8 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       if (!models.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'catalog');
-        empty.setAttribute('title', 'Brak modeli');
-        empty.setAttribute('message', 'Modele pojawią się tutaj po udanym treningu.');
+        empty.setAttribute('title', tr('ov.models_empty'));
+        empty.setAttribute('message', tr('ov.models_empty_message'));
         host.appendChild(empty);
       } else {
         // Model cards: icon + name + status chip + framework/base sub + a row of
@@ -1430,8 +1478,8 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
         grid.className = 'ml-studio-model-card-grid';
         grid.innerHTML = models.map((m) => {
           const b = runBadge(m.status);
-          const name = String(m.name ?? m.modelId ?? '—');
-          const framework = String(m.framework ?? '') || '—';
+          const name = String(m.name ?? m.modelId ?? '-');
+          const framework = String(m.framework ?? '') || '-';
           const base = String(m.baseModel ?? '').trim();
           const sub = base ? `${framework} · ${base}` : framework;
           const tiles = modelMetricTiles(m).map((t) =>
@@ -1446,7 +1494,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
                 </div>
               </div>
               <div class="mc-metrics">${tiles}</div>
-              <div class="ml-studio-origin">${sprite('external-link')} Rejestr modeli · źródło: ten projekt</div>
+              <div class="ml-studio-origin">${sprite('external-link')} ${trh('ov.model_origin')}</div>
             </div>`;
         }).join('');
         host.appendChild(grid);
@@ -1457,8 +1505,8 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     if (host) {
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'catalog');
-      empty.setAttribute('title', 'Brak modeli');
-      empty.setAttribute('message', 'Modele pojawią się tutaj po udanym treningu.');
+      empty.setAttribute('title', tr('ov.models_empty'));
+      empty.setAttribute('message', tr('ov.models_empty_message'));
       host.appendChild(empty);
     }
   }
@@ -1478,21 +1526,21 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
     };
     const shortcutDesc = (label) => {
       if (label === 'Dane') {
-        return slug === 'distillation' ? 'generowanie par Q→A (teacher) / import' : 'import i profil danych';
+        return tr(slug === 'distillation' ? 'ov.sc_data_distill' : 'ov.sc_data');
       }
-      if (label === 'Schemat') return 'klasy i atrybuty';
-      if (label === 'Anotacje') return 'studio anotacji';
-      if (label === 'Zasoby') return 'GPU/nody mesh projektu';
-      if (label === 'Treningi' || label === 'Trening') return 'uruchom i śledź treningi';
-      if (label === 'Trenuj') return 'uruchom nowy trening';
-      if (label === 'Modele') return 'wytrenowane wersje';
-      if (label === 'Ewaluacja') return 'metryki i porównania';
-      if (label === 'Model bazowy') return 'wybór modelu i metody';
-      return 'przejdź do zakładki';
+      if (label === 'Schemat') return tr('ov.sc_schema');
+      if (label === 'Anotacje') return tr('ov.sc_annotations');
+      if (label === 'Zasoby') return tr('ov.sc_resources');
+      if (label === 'Treningi' || label === 'Trening') return tr('ov.sc_runs');
+      if (label === 'Trenuj') return tr('ov.sc_train');
+      if (label === 'Modele') return tr('ov.sc_models');
+      if (label === 'Ewaluacja') return tr('ov.sc_evaluation');
+      if (label === 'Model bazowy') return tr('ov.sc_base_model');
+      return tr('ov.sc_default');
     };
     tabs.filter((t) => t !== 'Przegląd').forEach((label) => {
       // Kafel-skrót jest blokiem nawigacyjnym (jak <a> w mockupie), nie prymitywem
-      // UI — daje pełną kontrolę nad układem ikona+tytuł. Dostępność: role=button
+      // UI - daje pełną kontrolę nad układem ikona+tytuł. Dostępność: role=button
       // + obsługa klawiatury (Enter/Spacja), bo to element interaktywny.
       const card = document.createElement('div');
       card.className = 'ml-studio-shortcut-card';
@@ -1501,7 +1549,7 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
       card.innerHTML = `
         <div class="sc-ico">${sprite(shortcutIcon(label))}</div>
         <div class="sc-text">
-          <div class="sc-title">${escapeHtml(label)}</div>
+          <div class="sc-title">${escapeHtml(tabLabel(label))}</div>
           <div class="sc-desc">${escapeHtml(shortcutDesc(label))}</div>
         </div>`;
       const go = () => selectTab(label);
@@ -1515,19 +1563,22 @@ async function renderOverviewTab(panel, p, { tabs, selectTab }) {
 }
 
 // =============================================================================
-// "Dane" tab — data provenance: upload a tabular file, list datasets, and show
+// "Dane" tab - data provenance: upload a tabular file, list datasets, and show
 // the column profile (type/unique/missing/examples) read straight from the file.
 // Everything shown here comes from the backend profile; nothing is predefined.
 // =============================================================================
 
 // Backend columnType slug → human label + chip status (mirrors t-dane type-pill).
-const COLUMN_TYPE_LABEL = {
-  categorical: 'kategoria',
-  integer: 'całkowita',
-  float: 'zmiennoprzecinkowa',
-  date: 'data',
-  text: 'tekst',
+const COLUMN_TYPE_LABEL_KEY = {
+  categorical: 'data.type_categorical',
+  integer: 'data.type_integer',
+  float: 'data.type_float',
+  date: 'data.type_date',
+  text: 'data.type_text',
 };
+function columnTypeLabel(slug) {
+  return COLUMN_TYPE_LABEL_KEY[slug] ? tr(COLUMN_TYPE_LABEL_KEY[slug]) : slug;
+}
 const COLUMN_TYPE_STATUS = {
   categorical: 'accent',
   integer: 'info',
@@ -1544,39 +1595,39 @@ function datasetKindLabel(kind) {
   const k = String(kind || '').toLowerCase();
   if (k === 'csv') return 'CSV';
   if (k === 'xlsx') return 'XLSX';
-  return kind ? String(kind).toUpperCase() : '—';
+  return kind ? String(kind).toUpperCase() : '-';
 }
 
 function nameFromFilename(filename) {
   const base = String(filename || '').replace(/\.[^.]+$/, '').trim();
-  return base || String(filename || 'zbiór');
+  return base || String(filename || tr('data.default_name'));
 }
 
 function renderDataTab(panel, pid) {
   panel.innerHTML = `
     <div class="ml-studio-data">
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('cloud')} Źródło danych
-          <span class="ml-studio-data-hint">Formaty: .csv · .xlsx · pierwszy wiersz = nagłówki kolumn</span>
+        <div class="ml-studio-data-head">${sprite('cloud')} ${trh('data.source_title')}
+          <span class="ml-studio-data-hint">${trh('data.source_hint')}</span>
         </div>
-        <tf-file-input id="ml-studio-data-file" accept=".csv,.xlsx,.jsonl,.json,.zip" label="Przeciągnij plik lub kliknij, aby wgrać"></tf-file-input>
+        <tf-file-input id="ml-studio-data-file" accept=".csv,.xlsx,.jsonl,.json,.zip" label="${trh('data.drop_upload')}"></tf-file-input>
       </section>
 
       <div class="ml-studio-data-origin">
         <div class="ml-studio-data-origin-ico">${sprite('info')}</div>
         <div>
-          <div class="ml-studio-data-origin-title">Kolumny i typy są CZYTANE z Twojego pliku — nic nie jest predefiniowane.</div>
-          <p class="ml-studio-data-origin-text">Każdy wiersz profilu poniżej to jedna kolumna z Twojego pliku. Typ, liczba unikalnych wartości, % braków i liczba klas zostały policzone z zawartości — to one są źródłem dalszych kroków (np. „wykryto N klas").</p>
+          <div class="ml-studio-data-origin-title">${trh('data.origin_title')}</div>
+          <p class="ml-studio-data-origin-text">${trh('data.origin_text')}</p>
         </div>
       </div>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('database')} Wgrane zbiory</div>
+        <div class="ml-studio-data-head">${sprite('database')} ${trh('data.uploaded_title')}</div>
         <div id="ml-studio-datasets"></div>
       </section>
 
       <section class="ml-studio-data-card" id="ml-studio-profile-card" hidden>
-        <div class="ml-studio-data-head">${sprite('grid-rows')} Profil kolumn — wykryto z nagłówków pliku
+        <div class="ml-studio-data-head">${sprite('grid-rows')} ${trh('data.profile_title')}
           <span class="ml-studio-data-hint" id="ml-studio-profile-meta"></span>
         </div>
         <div id="ml-studio-profile"></div>
@@ -1585,7 +1636,7 @@ function renderDataTab(panel, pid) {
   `;
 
   const fileInput = byId('ml-studio-data-file');
-  // tf-file-input emits `change` with detail.files (FileList) — tf-file-input.js:70.
+  // tf-file-input emits `change` with detail.files (FileList) - tf-file-input.js:70.
   fileInput?.addEventListener('change', async (e) => {
     const files = e.detail?.files;
     const file = files && files.length ? files[0] : null;
@@ -1600,7 +1651,7 @@ function renderDataTab(panel, pid) {
 const CHUNK_SIZE = 256 * 1024;
 
 async function uploadDataset(pid, file) {
-  const filename = file.name || 'zbiór';
+  const filename = file.name || tr('data.default_name');
   try {
     if (file.size <= CHUNK_SIZE) {
       const buf = await file.arrayBuffer();
@@ -1636,11 +1687,11 @@ async function uploadDataset(pid, file) {
         bytes: slice,
       });
       const pct = Math.round(((seq + 1) / totalChunks) * 100);
-      toast(`Wgrywanie „${filename}": ${pct}% (${seq + 1}/${totalChunks})`, 'info', 1500);
+      toast(tr('data.upload_progress', { name: filename, pct, done: seq + 1, total: totalChunks }), 'info', 1500);
     }
     await onDatasetUploaded(pid, filename, resp);
   } catch (err) {
-    toast(`Wgrywanie pliku: ${err.message}`, 'error');
+    toast(tr('data.upload_failed', { error: err.message }), 'error');
   }
 }
 
@@ -1679,7 +1730,7 @@ function pollRecogBuild(pid, buildId, prog) {
         st = await ApiBinary.one('mlStudioRecogBuildStatusRequest', { buildId });
       } catch (err) {
         if (prog) prog.textContent = '';
-        toast(`Budowa datasetu: ${err.message}`, 'error');
+        toast(tr('data.build_failed', { error: err.message }), 'error');
         resolve();
         return;
       }
@@ -1691,21 +1742,21 @@ function pollRecogBuild(pid, buildId, prog) {
         const imgs = st.imageCount ?? 0;
         const cats = st.categoryCount ?? 0;
         if (prog) prog.textContent = '';
-        toast(`Dataset zbudowany: ${imgs} obrazów, ${cats} klas.`, 'success');
+        toast(tr('data.build_done', { images: imgs, classes: cats }), 'success');
         loadDatasets(pid);
         resolve();
         return;
       }
       if (status === 'failed') {
         if (prog) prog.textContent = '';
-        toast(`Budowa datasetu: ${st.error || 'nieznany błąd'}`, 'error');
+        toast(tr('data.build_failed', { error: st.error || tr('unknown_error') }), 'error');
         resolve();
         return;
       }
       if (prog) {
         prog.textContent = total
-          ? `Przetwarzanie ${doneN} / ${total} (klatek: ${frames})…`
-          : 'Budowanie datasetu (dekodowanie HEIC, klatki z wideo)…';
+          ? tr('data.build_progress', { done: doneN, total, frames })
+          : tr('data.build_starting');
       }
       setTimeout(tick, 2000);
     };
@@ -1723,7 +1774,7 @@ function pollRecogAutolabel(jobId, prog, onDone) {
         st = await ApiBinary.one('mlStudioRecogAutolabelStatusRequest', { jobId });
       } catch (err) {
         if (prog) prog.textContent = '';
-        toast(`Auto-etykietowanie: ${err.message}`, 'error');
+        toast(tr('autolabel.failed', { error: err.message }), 'error');
         resolve();
         return;
       }
@@ -1735,12 +1786,11 @@ function pollRecogAutolabel(jobId, prog, onDone) {
       if (status === 'succeeded') {
         if (prog) prog.textContent = '';
         if (dets === 0) {
-          const hint = skippedUnknown > 0
-            ? `0 wykryć — ${skippedUnknown} pominięto (klasy spoza datasetu), sprawdź model`
-            : '0 wykryć — sprawdź próg/model';
-          toast(`Auto-etykietowanie zakończone: ${hint}.`, 'warning');
+          toast(skippedUnknown > 0
+            ? tr('autolabel.done_none_skipped', { skipped: skippedUnknown })
+            : tr('autolabel.done_none'), 'warning');
         } else {
-          toast(`Auto-etykietowanie zakończone: ${dets} wykryć na ${total} obrazach.`, 'success');
+          toast(tr('autolabel.done', { detections: dets, total }), 'success');
         }
         if (onDone) { try { await onDone(); } catch (_) {} }
         resolve();
@@ -1748,11 +1798,11 @@ function pollRecogAutolabel(jobId, prog, onDone) {
       }
       if (status === 'failed') {
         if (prog) prog.textContent = '';
-        toast(`Auto-etykietowanie: ${st.error || 'nieznany błąd'}`, 'error');
+        toast(tr('autolabel.failed', { error: st.error || tr('unknown_error') }), 'error');
         resolve();
         return;
       }
-      if (prog) prog.textContent = `Auto-etykietowanie ${doneN} / ${total} (wykryć: ${dets})…`;
+      if (prog) prog.textContent = tr('autolabel.progress', { done: doneN, total, detections: dets });
       setTimeout(tick, 2000);
     };
     tick();
@@ -1760,7 +1810,7 @@ function pollRecogAutolabel(jobId, prog, onDone) {
 }
 
 async function onDatasetUploaded(pid, filename, resp) {
-  toast(`Wgrano „${filename}" — sprofilowano`, 'success');
+  toast(tr('data.uploaded', { name: filename }), 'success');
   await loadDatasets(pid);
   const datasetId = resp?.datasetId
     ?? resp?.dataset?.datasetId;
@@ -1783,8 +1833,8 @@ async function loadDatasets(pid) {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Nie udało się wczytać zbiorów');
-    empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+    empty.setAttribute('title', tr('data.load_failed'));
+    empty.setAttribute('message', err.message || tr('protocol_error'));
     host.appendChild(empty);
   }
 }
@@ -1794,8 +1844,8 @@ function renderDatasetsTable(host, datasets) {
   if (!datasets.length) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'database');
-    empty.setAttribute('title', 'Brak danych');
-    empty.setAttribute('message', 'Wgraj plik CSV/XLSX — system odczyta jego nagłówki i zbuduje profil kolumn.');
+    empty.setAttribute('title', I18n.t('common.no_data'));
+    empty.setAttribute('message', tr('data.empty_message'));
     host.appendChild(empty);
     return;
   }
@@ -1803,17 +1853,17 @@ function renderDatasetsTable(host, datasets) {
   const table = document.createElement('tf-table');
   table.setAttribute('variant', 'lined');
   table.innerHTML = `
-    <tf-column key="name" label="Nazwa"></tf-column>
-    <tf-column key="kind" label="Typ pliku" renderer="html"></tf-column>
-    <tf-column key="rowCount" label="Wiersze" renderer="num"></tf-column>
-    <tf-column key="columnCount" label="Kolumny" renderer="num"></tf-column>
-    <tf-column key="createdAt" label="Data"></tf-column>
+    <tf-column key="name" label="${escapeAttr(I18n.t('common.name'))}"></tf-column>
+    <tf-column key="kind" label="${trh('data.col_file_type')}" renderer="html"></tf-column>
+    <tf-column key="rowCount" label="${trh('data.col_rows')}" renderer="num"></tf-column>
+    <tf-column key="columnCount" label="${trh('data.col_columns')}" renderer="num"></tf-column>
+    <tf-column key="createdAt" label="${trh('col_date')}"></tf-column>
   `;
   table.rows = datasets.map((d) => {
     const id = d.datasetId ?? '';
     return {
       _datasetId: String(id),
-      name: d.name || '(bez nazwy)',
+      name: d.name || tr('unnamed'),
       kind: `<span class="tf-chip info">${escapeHtml(datasetKindLabel(d.kind))}</span>`,
       rowCount: formatNumber(d.rowCount),
       columnCount: formatNumber(d.columnCount),
@@ -1840,8 +1890,8 @@ async function loadProfile(datasetId) {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Nie udało się wczytać profilu');
-    empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+    empty.setAttribute('title', tr('data.profile_load_failed'));
+    empty.setAttribute('message', err.message || tr('protocol_error'));
     host.appendChild(empty);
   }
 }
@@ -1857,12 +1907,14 @@ function renderProfile(profile) {
   const columnCount = profile.columnCount ?? 0;
   const scannedRows = profile.scannedRows ?? 0;
   const truncated = profile.truncated ?? false;
-  const format = profile.format ? datasetKindLabel(profile.format) : '—';
+  const format = profile.format ? datasetKindLabel(profile.format) : '-';
   const columns = Array.isArray(profile.columns) ? profile.columns : [];
 
   if (meta) {
-    let text = `${formatNumber(rowCount)} wierszy · ${formatNumber(columnCount)} kolumn · ${format} · przeskanowano ${formatNumber(scannedRows)} wierszy`;
-    if (truncated) text += ' (próbka obcięta)';
+    let text = tr('data.profile_meta', {
+      rows: formatNumber(rowCount), columns: formatNumber(columnCount), format, scanned: formatNumber(scannedRows),
+    });
+    if (truncated) text += ` ${tr('data.profile_truncated')}`;
     meta.textContent = text;
   }
 
@@ -1870,8 +1922,8 @@ function renderProfile(profile) {
   if (!columns.length) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'grid-rows');
-    empty.setAttribute('title', 'Brak kolumn w profilu');
-    empty.setAttribute('message', 'Plik nie zawiera rozpoznawalnych kolumn.');
+    empty.setAttribute('title', tr('data.profile_empty'));
+    empty.setAttribute('message', tr('data.profile_empty_message'));
     host.appendChild(empty);
     return;
   }
@@ -1879,11 +1931,11 @@ function renderProfile(profile) {
   const table = document.createElement('tf-table');
   table.setAttribute('variant', 'lined');
   table.innerHTML = `
-    <tf-column key="name" label="Kolumna" renderer="html"></tf-column>
-    <tf-column key="type" label="Typ" renderer="html"></tf-column>
-    <tf-column key="unique" label="Unikalne" renderer="num"></tf-column>
-    <tf-column key="missing" label="% braków" renderer="html"></tf-column>
-    <tf-column key="examples" label="Przykłady" renderer="html"></tf-column>
+    <tf-column key="name" label="${trh('data.col_column')}" renderer="html"></tf-column>
+    <tf-column key="type" label="${escapeAttr(I18n.t('common.type'))}" renderer="html"></tf-column>
+    <tf-column key="unique" label="${trh('data.col_unique')}" renderer="num"></tf-column>
+    <tf-column key="missing" label="${trh('data.col_missing')}" renderer="html"></tf-column>
+    <tf-column key="examples" label="${trh('data.col_examples')}" renderer="html"></tf-column>
   `;
   table.rows = columns.map((col) => profileRow(col));
   host.appendChild(table);
@@ -1891,7 +1943,7 @@ function renderProfile(profile) {
 
 function profileRow(col) {
   const slug = columnTypeSlug(col);
-  const typeLabel = COLUMN_TYPE_LABEL[slug] || slug;
+  const typeLabel = columnTypeLabel(slug);
   const status = COLUMN_TYPE_STATUS[slug] || 'info';
   const uniqueCount = col.uniqueCount ?? 0;
   const uniqueCapped = col.uniqueCapped ?? false;
@@ -1902,20 +1954,20 @@ function profileRow(col) {
   const missingPct = (missingRatio * 100).toFixed(1).replace('.', ',');
   const missClass = missingRatio > 0.01 ? 'ml-studio-miss-warn' : 'ml-studio-miss-ok';
 
-  // Categorical columns expose their detected classes — this is the provenance of
+  // Categorical columns expose their detected classes - this is the provenance of
   // "wykryto N klas" downstream, so surface the value/count breakdown inline.
   let nameExtra = '';
   if (slug === 'categorical' && classes.length) {
     const list = classes
       .map((c) => `${escapeHtml(String(c.value ?? ''))} (${formatNumber(c.count ?? 0)})`)
       .join(', ');
-    nameExtra = `<div class="ml-studio-col-classes">${sprite('info')} wykryto ${classes.length} ${plural(classes.length, 'klasę', 'klasy', 'klas')}: ${list}</div>`;
+    nameExtra = `<div class="ml-studio-col-classes">${sprite('info')} ${trh('data.classes_detected', { count: classes.length })} ${list}</div>`;
   }
 
   const uniqueText = `${formatNumber(uniqueCount)}${uniqueCapped ? '+' : ''}`;
   const examplesHtml = examples.length
     ? examples.slice(0, 4).map((v) => `<span class="ml-studio-col-example">${escapeHtml(String(v))}</span>`).join('')
-    : '<span class="ml-studio-col-example ml-studio-col-example-empty">—</span>';
+    : '<span class="ml-studio-col-example ml-studio-col-example-empty">-</span>';
 
   return {
     name: `<span class="ml-studio-col-name">${escapeHtml(String(col.name ?? ''))}</span>${nameExtra}`,
@@ -1928,12 +1980,12 @@ function profileRow(col) {
 
 function formatNumber(value) {
   const n = Number(value);
-  if (!Number.isFinite(n)) return String(value ?? '—');
-  return n.toLocaleString('pl-PL');
+  if (!Number.isFinite(n)) return String(value ?? '-');
+  return n.toLocaleString(I18n.getLanguage());
 }
 
 // =============================================================================
-// "Trenuj" tab — tabular training: pick dataset → pick target column (origin of
+// "Trenuj" tab - tabular training: pick dataset → pick target column (origin of
 // "wykryto N klas" from the dataset profile) → engine card → leaderboard with
 // real metrics from mlStudioTabularTrainRequest. Everything is read from the
 // backend; the leaderboard rows are the actual trained models.
@@ -1946,11 +1998,11 @@ function isRegressionColumn(col) {
 }
 
 function taskLabel(task) {
-  return task === 'regression' ? 'regresja' : 'klasyfikacja';
+  return tr(task === 'regression' ? 'train.task_regression' : 'train.task_classification');
 }
 
 // =============================================================================
-// Fine-tuning LLM (typ projektu ft_llm) — zakładki „Model bazowy" (f00+f01) i
+// Fine-tuning LLM (typ projektu ft_llm) - zakładki „Model bazowy" (f00+f01) i
 // „Trening" (f02). Wybór modelu/metody/hiperparametrów trafia do ftConfig[pid],
 // a zakładka Trening startuje asynchroniczny job (mlStudioFtTrainStartRequest) i
 // odpytuje postęp co 2 s (mlStudioFtTrainStatusRequest) z krzywą loss.
@@ -1961,11 +2013,11 @@ function taskLabel(task) {
 const FT_BASE_MODELS = [
   {
     // Qwen2.5 (arch qwen2) działa z pinowanym transformers==4.46.3 i jest bez bramki.
-    // Qwen3.5 (qwen3_5) wymagałby nowszego transformers (łańcuch trl/peft) — świadomie
+    // Qwen3.5 (qwen3_5) wymagałby nowszego transformers (łańcuch trl/peft) - świadomie
     // rekomendujemy model, który trenuje się out-of-box na obecnym backendzie.
     id: 'Qwen/Qwen2.5-0.5B-Instruct',
     name: 'Qwen2.5-0.5B',
-    sub: 'Mały, szybki, bez bramki — zalecany start (działa out-of-box)',
+    subKey: 'ft.model_qwen05_sub',
     params: '0.5 B',
     context: '32k',
     license: 'Apache-2.0',
@@ -1975,7 +2027,7 @@ const FT_BASE_MODELS = [
   {
     id: 'meta-llama/Llama-3.2-1B',
     name: 'Llama-3.2-1B',
-    sub: 'Kompaktowy bazowy Llama — dobry kompromis jakość/koszt',
+    subKey: 'ft.model_llama1_sub',
     params: '1 B',
     context: '128k',
     license: 'Llama 3.2 Comm.',
@@ -1984,7 +2036,7 @@ const FT_BASE_MODELS = [
   {
     id: 'Qwen/Qwen2.5-7B',
     name: 'Qwen2.5-7B',
-    sub: 'Większy bazowy — wyższa jakość kosztem VRAM i czasu',
+    subKey: 'ft.model_qwen7_sub',
     params: '7 B',
     context: '128k',
     license: 'Apache-2.0',
@@ -1992,22 +2044,22 @@ const FT_BASE_MODELS = [
   },
 ];
 
-// Parametryzacja (oś 2) — karty z badge szacowanej VRAM. Wartości jak w f01.
+// Parametryzacja (oś 2) - karty z badge szacowanej VRAM. Wartości jak w f01.
 const FT_METHODS = [
-  { id: 'qlora', name: 'QLoRA', desc: '4-bit baza + adaptery LoRA. Najniższa VRAM. Wymaga GPU CUDA (Linux/Windows) — na Apple/CPU degraduje do LoRA.', vram: '~8 GB', tone: 'low', lora: true },
-  { id: 'lora', name: 'LoRA', desc: 'Baza 16-bit + adaptery. Lepsza jakość niż QLoRA.', vram: '~16 GB', tone: 'mid', lora: true },
-  { id: 'dora', name: 'DoRA', desc: 'LoRA z dekompozycją wagi — wyższa wierność.', vram: '~18 GB', tone: 'high', lora: true },
-  { id: 'full', name: 'Full', desc: 'Pełny fine-tune wszystkich wag. Najlepsza jakość.', vram: '~24 GB', tone: 'max', lora: false },
+  { id: 'qlora', name: 'QLoRA', descKey: 'ft.method_qlora_desc', vram: '~8 GB', tone: 'low', lora: true },
+  { id: 'lora', name: 'LoRA', descKey: 'ft.method_lora_desc', vram: '~16 GB', tone: 'mid', lora: true },
+  { id: 'dora', name: 'DoRA', descKey: 'ft.method_dora_desc', vram: '~18 GB', tone: 'high', lora: true },
+  { id: 'full', name: 'Full', descKey: 'ft.method_full_desc', vram: '~24 GB', tone: 'max', lora: false },
 ];
 
 // Cel treningu (oś 1).
 // W projekcie destylacji WSZYSTKIE trzy cele są destylacją (uczeń uczy się od
-// nauczyciela) — różnią się SYGNAŁEM: odpowiedzi (SFT) / preferencje (DPO) /
+// nauczyciela) - różnią się SYGNAŁEM: odpowiedzi (SFT) / preferencje (DPO) /
 // rozkład-logity (KD). To nie są alternatywy dla destylacji, tylko jej tryby.
 const FT_OBJECTIVES = [
-  { id: 'sft', name: 'SFT', desc: 'Na ODPOWIEDZIACH — uczeń imituje odpowiedzi nauczyciela (pary wejście→wyjście).' },
-  { id: 'dpo', name: 'DPO', desc: 'Na PREFERENCJACH — uczeń uczy się „lepsza>gorsza" (chosen/rejected od nauczyciela).' },
-  { id: 'kd', name: 'KD', desc: 'Na LOGITACH — uczeń dopasowuje rozkład nauczyciela (soft labels, GKD; nauczyciel obecny przy treningu).' },
+  { id: 'sft', name: 'SFT', descKey: 'ft.objective_sft_desc' },
+  { id: 'dpo', name: 'DPO', descKey: 'ft.objective_dpo_desc' },
+  { id: 'kd', name: 'KD', descKey: 'ft.objective_kd_desc' },
 ];
 
 // Hiperparametry: domyślne + zakres dla tf-input type=number. lora=true → pole
@@ -2016,12 +2068,17 @@ const FT_HYPERPARAMS = [
   { key: 'learningRate', label: 'learning rate', def: 2e-4, step: '0.00001', min: 0 },
   { key: 'batchSize', label: 'batch size', def: 8, step: '1', min: 1 },
   { key: 'gradAccumSteps', label: 'grad accum', def: 4, step: '1', min: 1 },
-  { key: 'epochs', label: 'epoki', def: 3, step: '1', min: 1 },
+  { key: 'epochs', labelKey: 'hp.epochs', def: 3, step: '1', min: 1 },
   { key: 'loraR', label: 'LoRA r (rank)', def: 16, step: '1', min: 1, lora: true },
   { key: 'loraAlpha', label: 'LoRA alpha', def: 32, step: '1', min: 1, lora: true },
   { key: 'loraDropout', label: 'LoRA dropout', def: 0.05, step: '0.01', min: 0, lora: true },
   { key: 'maxSeqLen', label: 'max seq len', def: 512, step: '1', min: 1 },
 ];
+
+// A hyperparameter row carries either a technical `label` or a translatable `labelKey`.
+function hpLabel(h) {
+  return h.labelKey ? tr(h.labelKey) : h.label;
+}
 
 // Domyślna konfiguracja FT dla projektu, w którym jej jeszcze nie ma.
 function defaultFtConfig() {
@@ -2037,7 +2094,7 @@ function defaultFtConfig() {
   };
 }
 
-// Konfiguracja fine-tuningu persystuje w localStorage per projekt — bez tego
+// Konfiguracja fine-tuningu persystuje w localStorage per projekt - bez tego
 // „Zapisz konfigurację" ginęło po reloadzie (config był tylko w RAM). Merge z
 // defaultami toleruje starsze zapisy bez nowych pól.
 const FT_CONFIG_LS_PREFIX = 'ml-studio-ft-config:';
@@ -2046,12 +2103,12 @@ function persistFtConfig(pid) {
   try {
     if (ftConfig[pid]) localStorage.setItem(FT_CONFIG_LS_PREFIX + pid, JSON.stringify(ftConfig[pid]));
   } catch (_) {
-    // localStorage niedostępny (tryb prywatny) — config zostaje w pamięci sesji.
+    // localStorage niedostępny (tryb prywatny) - config zostaje w pamięci sesji.
   }
 }
 
 // Ładuje zapisany config z localStorage do pamięci (bez defaultów). Zwraca true,
-// gdy istniał zapis — Trening używa tego, by odróżnić „nigdy nie konfigurowano"
+// gdy istniał zapis - Trening używa tego, by odróżnić „nigdy nie konfigurowano"
 // (pusty stan) od „skonfigurowano wcześniej" (hydratacja po reloadzie).
 function hydrateFtConfig(pid) {
   if (ftConfig[pid]) return true;
@@ -2062,12 +2119,12 @@ function hydrateFtConfig(pid) {
       const def = defaultFtConfig();
       const savedHp = saved && typeof saved.hyperparams === 'object' && saved.hyperparams;
       // Deep-merge `hyperparams`: częściowy/stary zapis (albo null) nie może wyzerować
-      // nowych pól — inaczej summary/payload dostają undefined, a null crashuje zakładkę.
+      // nowych pól - inaczej summary/payload dostają undefined, a null crashuje zakładkę.
       ftConfig[pid] = { ...def, ...saved, hyperparams: { ...def.hyperparams, ...(savedHp || {}) } };
       return true;
     }
   } catch (_) {
-    // uszkodzony/niedostępny wpis — traktuj jak brak konfiguracji
+    // uszkodzony/niedostępny wpis - traktuj jak brak konfiguracji
   }
   return false;
 }
@@ -2082,8 +2139,8 @@ function getFtConfig(pid) {
 
 // Etykieta źródła modelu (chip pochodzenia).
 function ftSourceChip(source) {
-  if (source === 'serwis') return '<span class="ml-studio-ft-origin serwis">dostępny w serwisie</span>';
-  return '<span class="ml-studio-ft-origin hf">pobierany z HuggingFace</span>';
+  if (source === 'serwis') return `<span class="ml-studio-ft-origin serwis">${trh('ft.source_service')}</span>`;
+  return `<span class="ml-studio-ft-origin hf">${trh('ft.source_hf')}</span>`;
 }
 
 function methodLabel(id) {
@@ -2095,33 +2152,33 @@ function objectiveLabel(id) {
 }
 
 // =============================================================================
-// Zakładka „Dane" (destylacja) — generowanie datasetu par (question, answer).
+// Zakładka „Dane" (destylacja) - generowanie datasetu par (question, answer).
 // Źródło pytań: generacja modelem z celu usera ALBO import istniejącego datasetu.
 // Wybrany TEACHER generuje odpowiedzi. Backend: MlStudioDistillGenerate + polling.
 // =============================================================================
 async function renderDistillDataTab(panel, p) {
   const pid = projectId(p);
-  panel.innerHTML = `<div class="ml-studio-loading">Ładowanie…</div>`;
+  panel.innerHTML = `<div class="ml-studio-loading">${escapeHtml(I18n.t('common.loading'))}</div>`;
 
   let models = [];
   let datasets = [];
   try {
     const [ml, dss] = await Promise.all([
       ApiBinary.list('modelListRequest', { arrayKey: 'models' }).catch(() => []),
-      // .one (nie .list) — .list nie forwarduje projectId do żądania, przez co
+      // .one (nie .list) - .list nie forwarduje projectId do żądania, przez co
       // padało „project not found" i selektory datasetów (import + edytor) były puste.
       ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid })
         .then((r) => (Array.isArray(r.datasets) ? r.datasets : []))
         .catch(() => []),
     ]);
-    // Modele generacyjne (kategoria 'llm') — teacher i model generujący pytania
+    // Modele generacyjne (kategoria 'llm') - teacher i model generujący pytania
     // odpowiadają na prompt. Datalist to PODPOWIEDZI; pole przyjmuje też dowolny
     // alias/model spoza listy (np. zewnętrzny endpoint).
     const catOf = (m) => String(m.category || '').toLowerCase();
     models = (Array.isArray(ml) ? ml : []).filter((m) => catOf(m) === 'llm');
     datasets = Array.isArray(dss) ? dss : [];
   } catch (e) {
-    /* best effort — pola przyjmują dowolny alias/model */
+    /* best effort - pola przyjmują dowolny alias/model */
   }
 
   const modelNames = [...new Set(models.map((m) => m.name || m.id).filter(Boolean))];
@@ -2132,80 +2189,80 @@ async function renderDistillDataTab(panel, p) {
 
   panel.innerHTML = `
     <div class="ml-studio-distill-data">
-      <h3>Generowanie datasetu destylacji</h3>
-      <p class="ml-studio-hint">Zbierz PYTANIA (wygeneruj modelem z celu albo zaimportuj z datasetu), a wybrany TEACHER wygeneruje ODPOWIEDZI. Wynik: pary (pytanie, odpowiedź) do treningu ucznia.</p>
+      <h3>${trh('distill.title')}</h3>
+      <p class="ml-studio-hint">${trh('distill.intro')}</p>
 
-      <label class="ml-studio-field-label">Źródło pytań</label>
+      <label class="ml-studio-field-label">${trh('distill.question_source')}</label>
       <div class="ml-studio-source-toggle" style="display:flex;gap:8px;margin-bottom:8px;">
-        <tf-button id="ml-distill-src-generate" variant="primary" size="sm">Generuj modelem</tf-button>
-        <tf-button id="ml-distill-src-import" variant="ghost" size="sm">Import z datasetu</tf-button>
+        <tf-button id="ml-distill-src-generate" variant="primary" size="sm">${trh('distill.src_generate')}</tf-button>
+        <tf-button id="ml-distill-src-import" variant="ghost" size="sm">${trh('distill.src_import')}</tf-button>
       </div>
 
       <div id="ml-distill-generate-box">
-        <label class="ml-studio-field-label">Cel / co wygenerować (prompt dla modelu)</label>
-        <tf-textarea id="ml-distill-prompt" rows="3" placeholder="np. Wygeneruj pytania o ekstrakcję encji i relacji z polskiego tekstu prawnego"></tf-textarea>
+        <label class="ml-studio-field-label">${trh('distill.goal_label')}</label>
+        <tf-textarea id="ml-distill-prompt" rows="3" placeholder="${trh('distill.goal_placeholder')}"></tf-textarea>
         <div style="display:flex;gap:12px;">
-          <div style="flex:2;"><label class="ml-studio-field-label">Model generujący pytania</label>
-            <input list="ml-distill-models" id="ml-distill-qmodel" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);" placeholder="alias/model (puste = teacher)"></div>
-          <div style="flex:1;"><label class="ml-studio-field-label">Ile pytań</label>
+          <div style="flex:2;"><label class="ml-studio-field-label">${trh('distill.question_model')}</label>
+            <input list="ml-distill-models" id="ml-distill-qmodel" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);" placeholder="${trh('distill.question_model_placeholder')}"></div>
+          <div style="flex:1;"><label class="ml-studio-field-label">${trh('distill.num_questions')}</label>
             <tf-input id="ml-distill-num" type="number" value="10"></tf-input></div>
         </div>
       </div>
 
       <div id="ml-distill-import-box" hidden>
-        <label class="ml-studio-field-label">Dataset źródłowy (pytania)</label>
-        <select id="ml-distill-srcds" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);">${datasetOptions || '<option value="">— brak datasetów —</option>'}</select>
-        <label class="ml-studio-field-label">Pole/kolumna z pytaniem</label>
-        <tf-input id="ml-distill-field" placeholder="question / prompt (puste = auto)"></tf-input>
+        <label class="ml-studio-field-label">${trh('distill.source_dataset')}</label>
+        <select id="ml-distill-srcds" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);">${datasetOptions || `<option value="">${trh('distill.no_datasets')}</option>`}</select>
+        <label class="ml-studio-field-label">${trh('distill.question_field')}</label>
+        <tf-input id="ml-distill-field" placeholder="${trh('distill.question_field_placeholder')}"></tf-input>
       </div>
 
       <hr style="margin:14px 0;border:none;border-top:1px solid var(--border);">
-      <label class="ml-studio-field-label">Wariant treningu (decyduje o kształcie danych)</label>
+      <label class="ml-studio-field-label">${trh('distill.variant_label')}</label>
       <div style="display:flex;gap:8px;margin:2px 0 6px;">
         <tf-button id="ml-distill-obj-sft" variant="primary" size="small">SFT</tf-button>
         <tf-button id="ml-distill-obj-kd" variant="ghost" size="small">KD</tf-button>
         <tf-button id="ml-distill-obj-dpo" variant="ghost" size="small">DPO</tf-button>
       </div>
-      <p class="ml-studio-hint" id="ml-distill-obj-hint" style="margin:0 0 10px;">SFT/KD: pary pytanie→odpowiedź (teacher). Wybierz ten sam wariant co w zakładce „Model bazowy".</p>
+      <p class="ml-studio-hint" id="ml-distill-obj-hint" style="margin:0 0 10px;">${trh('distill.obj_hint_sft')}</p>
 
-      <label class="ml-studio-field-label">Teacher — model generujący ODPOWIEDZI (etykiety treningowe)</label>
-      <input list="ml-distill-models" id="ml-distill-teacher" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);" placeholder="np. gpt-5-5 albo dowolny alias/model tentaflow">
+      <label class="ml-studio-field-label">${trh('distill.teacher_label')}</label>
+      <input list="ml-distill-models" id="ml-distill-teacher" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);" placeholder="${trh('distill.teacher_placeholder')}">
       <datalist id="ml-distill-models">${modelOptions}</datalist>
 
-      <label class="ml-studio-field-label">Instrukcja dla teachera (opcjonalna)</label>
-      <tf-textarea id="ml-distill-instr" rows="2" placeholder="np. Wyodrębnij encje i relacje w formacie E|nazwa|typ / R|head|rel|tail"></tf-textarea>
+      <label class="ml-studio-field-label">${trh('distill.teacher_instruction')}</label>
+      <tf-textarea id="ml-distill-instr" rows="2" placeholder="${trh('distill.teacher_instruction_placeholder')}"></tf-textarea>
 
       <div id="ml-distill-dpo-box" hidden>
-        <label class="ml-studio-field-label">Model ODRZUCAJĄCY — generuje GORSZĄ odpowiedź (DPO)</label>
-        <input list="ml-distill-models" id="ml-distill-rejmodel" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);" placeholder="słabszy/bazowy model (puste = teacher z instrukcją „gorzej")">
-        <label class="ml-studio-field-label">Instrukcja dla modelu odrzucającego (opcjonalna)</label>
-        <tf-textarea id="ml-distill-rejinstr" rows="2" placeholder="np. Odpowiedz krótko i ogólnikowo, pomiń szczegóły i uzasadnienie"></tf-textarea>
+        <label class="ml-studio-field-label">${trh('distill.rejecting_model')}</label>
+        <input list="ml-distill-models" id="ml-distill-rejmodel" class="ml-studio-model-input" style="width:100%;box-sizing:border-box;display:block;padding:8px;margin:2px 0 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--text);" placeholder="${trh('distill.rejecting_model_placeholder')}">
+        <label class="ml-studio-field-label">${trh('distill.rejecting_instruction')}</label>
+        <tf-textarea id="ml-distill-rejinstr" rows="2" placeholder="${trh('distill.rejecting_instruction_placeholder')}"></tf-textarea>
       </div>
       <div style="display:flex;gap:12px;">
-        <div style="flex:1;"><label class="ml-studio-field-label">Temperatura</label><tf-input id="ml-distill-temp" type="number" value="0.2"></tf-input></div>
-        <div style="flex:1;"><label class="ml-studio-field-label">Max tokenów</label><tf-input id="ml-distill-maxtok" type="number" value="768"></tf-input></div>
+        <div style="flex:1;"><label class="ml-studio-field-label">${trh('distill.temperature')}</label><tf-input id="ml-distill-temp" type="number" value="0.2"></tf-input></div>
+        <div style="flex:1;"><label class="ml-studio-field-label">${trh('distill.max_tokens')}</label><tf-input id="ml-distill-maxtok" type="number" value="768"></tf-input></div>
       </div>
 
-      <label class="ml-studio-field-label">Nazwa datasetu</label>
-      <tf-input id="ml-distill-name" value="destylacja-${Date.now()}"></tf-input>
+      <label class="ml-studio-field-label">${trh('distill.dataset_name')}</label>
+      <tf-input id="ml-distill-name" value="${trh('distill.default_name')}-${Date.now()}"></tf-input>
 
       <div class="ml-studio-actions" style="margin-top:12px;">
-        <tf-button id="ml-distill-go" variant="primary">Generuj dataset</tf-button>
+        <tf-button id="ml-distill-go" variant="primary">${trh('distill.generate')}</tf-button>
       </div>
       <div id="ml-distill-progress" style="margin-top:14px;" hidden></div>
 
       <hr style="margin:20px 0;border:none;border-top:1px solid var(--border);">
-      <label class="ml-studio-field-label">Podgląd i ręczna edycja datasetu</label>
-      <p class="ml-studio-hint" style="margin:0 0 8px;">Wczytaj istniejący dataset, żeby zobaczyć wygenerowane pary i ręcznie dodać/poprawić/usunąć wiersze. Kolumny dobierają się do formatu (SFT/KD: pytanie·odpowiedź; DPO: prompt·lepsza·gorsza).</p>
+      <label class="ml-studio-field-label">${trh('distill.edit_title')}</label>
+      <p class="ml-studio-hint" style="margin:0 0 8px;">${trh('distill.edit_hint')}</p>
       <div style="display:flex;gap:8px;align-items:center;margin:2px 0 8px;">
         <tf-select id="ml-distill-edit-ds" style="flex:1;"></tf-select>
-        <tf-button id="ml-distill-edit-load" variant="outline">Wczytaj</tf-button>
+        <tf-button id="ml-distill-edit-load" variant="outline">${trh('distill.load')}</tf-button>
       </div>
       <div id="ml-distill-edit-meta" class="ml-studio-hint" style="margin:0 0 8px;display:none;padding:8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);"></div>
       <div id="ml-distill-edit-rows"></div>
       <div id="ml-distill-edit-actions" style="display:none;gap:8px;margin-top:10px;">
-        <tf-button id="ml-distill-edit-add" variant="ghost">+ Dodaj wiersz</tf-button>
-        <tf-button id="ml-distill-edit-save" variant="primary">Zapisz zmiany</tf-button>
+        <tf-button id="ml-distill-edit-add" variant="ghost">${trh('distill.add_row')}</tf-button>
+        <tf-button id="ml-distill-edit-save" variant="primary">${trh('save_changes')}</tf-button>
       </div>
       <div id="ml-distill-edit-status" class="ml-studio-hint" style="margin-top:6px;"></div>
     </div>`;
@@ -2223,7 +2280,7 @@ async function renderDistillDataTab(panel, p) {
 
   // Wariant treningu: SFT/KD -> pary Q&A; DPO -> trójki (prompt, chosen, rejected).
   // Synchronizujemy z ZAPISANĄ konfiguracją „Model bazowy" (spójny cel treningu),
-  // ale przez hydrateFtConfig — NIE getFtConfig, bo ten tworzy domyślny config i
+  // ale przez hydrateFtConfig - NIE getFtConfig, bo ten tworzy domyślny config i
   // omijałby guard „Skonfiguruj fine-tuning" w Treningu. hydrateFtConfig ładuje
   // tylko realny zapis z localStorage (albo nic → zostajemy na sft, bez mutacji).
   let objective = 'sft';
@@ -2232,9 +2289,9 @@ async function renderDistillDataTab(panel, p) {
   }
   if (!['sft', 'kd', 'dpo'].includes(objective)) objective = 'sft';
   const OBJ_HINTS = {
-    sft: 'SFT — destylacja na ODPOWIEDZIACH: generujemy pary pytanie→odpowiedź (teacher). Uczeń imituje odpowiedzi.',
-    kd: 'KD — destylacja na LOGITACH: generujemy pary pytanie→odpowiedź; przy treningu teacher (wskaż go jako nauczyciela) dopasowuje rozkład.',
-    dpo: 'DPO — destylacja na PREFERENCJACH: generujemy trójki (prompt, lepsza, gorsza) — teacher lepszą, model odrzucający gorszą.',
+    sft: tr('distill.obj_hint_sft'),
+    kd: tr('distill.obj_hint_kd'),
+    dpo: tr('distill.obj_hint_dpo'),
   };
   const setObjective = (o) => {
     objective = o;
@@ -2251,12 +2308,12 @@ async function renderDistillDataTab(panel, p) {
   byId('ml-distill-go')?.addEventListener('click', async () => {
     const teacher = String(byId('ml-distill-teacher')?.value || '').trim();
     if (!teacher) {
-      toast('Podaj model teacher', 'error');
+      toast(tr('distill.teacher_required'), 'error');
       return;
     }
     const payload = {
       projectId: pid,
-      datasetName: String(byId('ml-distill-name')?.value || '').trim() || `destylacja-${Date.now()}`,
+      datasetName: String(byId('ml-distill-name')?.value || '').trim() || `${tr('distill.default_name')}-${Date.now()}`,
       questionSource: source,
       teacherModel: teacher,
       answerInstruction: String(byId('ml-distill-instr')?.value || '').trim() || undefined,
@@ -2273,14 +2330,14 @@ async function renderDistillDataTab(panel, p) {
       payload.questionModel = String(byId('ml-distill-qmodel')?.value || '').trim() || undefined;
       payload.numQuestions = Math.max(1, Math.min(500, Number(byId('ml-distill-num')?.value || 10) | 0));
       if (!payload.generatePrompt) {
-        toast('Podaj cel/prompt', 'error');
+        toast(tr('distill.goal_required'), 'error');
         return;
       }
     } else {
       payload.sourceDatasetId = String(byId('ml-distill-srcds')?.value || '');
       payload.questionField = String(byId('ml-distill-field')?.value || '').trim() || undefined;
       if (!payload.sourceDatasetId) {
-        toast('Wybierz dataset źródłowy', 'error');
+        toast(tr('distill.source_dataset_required'), 'error');
         return;
       }
     }
@@ -2289,7 +2346,7 @@ async function renderDistillDataTab(panel, p) {
       const resp = await ApiBinary.one('mlStudioDistillGenerateRequest', payload);
       pollDistill(resp.datasetId);
     } catch (e) {
-      toast(`Błąd startu: ${e.message}`, 'error');
+      toast(tr('start_error', { error: e.message }), 'error');
       byId('ml-distill-go')?.removeAttribute('disabled');
     }
   });
@@ -2303,7 +2360,7 @@ async function renderDistillDataTab(panel, p) {
       try {
         st = await ApiBinary.one('mlStudioDistillGenerateStatusRequest', { datasetId });
       } catch (e) {
-        box.innerHTML = `<span class="ml-studio-err">Błąd pollingu: ${escapeHtml(e.message)}</span>`;
+        box.innerHTML = `<span class="ml-studio-err">${trh('distill.poll_error', { error: e.message })}</span>`;
         return;
       }
       const done = st.done || 0;
@@ -2311,12 +2368,12 @@ async function renderDistillDataTab(panel, p) {
       const pct = total ? Math.round((done / total) * 100) : 0;
       const samples = Array.isArray(st.samples) ? st.samples : [];
       box.innerHTML = `
-        <div>Status: <strong>${escapeHtml(st.status || '')}</strong> ${total ? `(${done}/${total}, ${pct}%)` : ''}</div>
+        <div>${escapeHtml(I18n.t('common.status'))}: <strong>${escapeHtml(st.status || '')}</strong> ${total ? `(${done}/${total}, ${pct}%)` : ''}</div>
         ${st.error ? `<div class="ml-studio-err">${escapeHtml(st.error)}</div>` : ''}
         <div class="ml-studio-progress-bar" style="height:8px;background:var(--surface-2);border-radius:4px;overflow:hidden;margin:6px 0;"><div style="width:${pct}%;height:100%;background:var(--accent);"></div></div>
         ${samples.length ? `<div class="ml-studio-distill-samples">${samples.map((s) => `<div class="qa" style="border:1px solid var(--border);border-radius:6px;padding:8px;margin:6px 0;"><div style="font-weight:600;">${escapeHtml(s.question || '')}</div><div style="opacity:0.85;margin-top:4px;white-space:pre-wrap;">${s.rejected ? '✓ ' : ''}${escapeHtml(s.answer || '')}</div>${s.rejected ? `<div style="opacity:0.7;margin-top:4px;white-space:pre-wrap;color:var(--danger,#c66);">✗ ${escapeHtml(s.rejected)}</div>` : ''}</div>`).join('')}</div>` : ''}`;
       if (st.status === 'completed') {
-        toast('Dataset gotowy — zakładka Trening', 'success');
+        toast(tr('distill.ready'), 'success');
         byId('ml-distill-go')?.removeAttribute('disabled');
         return;
       }
@@ -2350,7 +2407,7 @@ async function renderDistillDataTab(panel, p) {
     const del = document.createElement('tf-button');
     del.setAttribute('variant', 'ghost');
     del.setAttribute('icon', 'trash');
-    del.setAttribute('title', 'Usuń wiersz');
+    del.setAttribute('title', tr('distill.delete_row'));
     del.style.alignSelf = 'center';
     del.addEventListener('click', () => row.remove());
     row.appendChild(del);
@@ -2373,25 +2430,25 @@ async function renderDistillDataTab(panel, p) {
   };
 
   const editMeta = byId('ml-distill-edit-meta');
-  const OBJ_LABEL = { sft: 'SFT (na odpowiedziach)', dpo: 'DPO (na preferencjach)', kd: 'KD (na logitach)' };
+  const OBJ_LABEL = { sft: tr('distill.obj_sft'), dpo: tr('distill.obj_dpo'), kd: tr('distill.obj_kd') };
   const renderMeta = (metaStr) => {
     let m = null;
     try { m = metaStr ? JSON.parse(metaStr) : null; } catch (_) { m = null; }
     if (!m || typeof m !== 'object') { editMeta.style.display = 'none'; return; }
     const parts = [];
-    if (m.objective) parts.push(`wariant: <strong>${escapeHtml(OBJ_LABEL[m.objective] || String(m.objective).toUpperCase())}</strong>`);
-    if (m.teacher_model) parts.push(`nauczyciel: <strong>${escapeHtml(m.teacher_model)}</strong>`);
-    if (m.question_source) parts.push(`źródło pytań: ${escapeHtml(m.question_source)}${m.question_model ? ` (model: ${escapeHtml(m.question_model)})` : ''}`);
-    if (m.rejected_model) parts.push(`model odrzucający: ${escapeHtml(m.rejected_model)}`);
-    if (m.generate_prompt) parts.push(`cel: „${escapeHtml(String(m.generate_prompt).slice(0, 140))}”`);
-    editMeta.innerHTML = parts.length ? `Pochodzenie — ${parts.join(' · ')}` : '';
+    if (m.objective) parts.push(`${trh('distill.meta_variant')} <strong>${escapeHtml(OBJ_LABEL[m.objective] || String(m.objective).toUpperCase())}</strong>`);
+    if (m.teacher_model) parts.push(`${trh('distill.meta_teacher')} <strong>${escapeHtml(m.teacher_model)}</strong>`);
+    if (m.question_source) parts.push(`${trh('distill.meta_question_source')} ${escapeHtml(m.question_source)}${m.question_model ? ` (${trh('distill.meta_model')} ${escapeHtml(m.question_model)})` : ''}`);
+    if (m.rejected_model) parts.push(`${trh('distill.meta_rejecting')} ${escapeHtml(m.rejected_model)}`);
+    if (m.generate_prompt) parts.push(trh('distill.meta_goal', { text: String(m.generate_prompt).slice(0, 140) }));
+    editMeta.innerHTML = parts.length ? `${trh('distill.meta_origin')} - ${parts.join(' · ')}` : '';
     editMeta.style.display = parts.length ? 'block' : 'none';
   };
 
   byId('ml-distill-edit-load')?.addEventListener('click', async () => {
     const dsid = String(byId('ml-distill-edit-ds')?.value || '');
-    if (!dsid) { toast('Wybierz dataset', 'error'); return; }
-    editStatus.textContent = 'Wczytywanie…';
+    if (!dsid) { toast(tr('distill.select_dataset'), 'error'); return; }
+    editStatus.textContent = tr('distill.loading');
     try {
       // limit chroni przeglądarkę (rozmiar odpowiedzi + liczba textarea). Dobrany
       // wysoko, bo datasety destylacji są zwykle małe; gdy total > limit, ładujemy
@@ -2401,7 +2458,7 @@ async function renderDistillDataTab(panel, p) {
       const raw = Array.isArray(resp.rows) ? resp.rows : [];
       const parsed = raw.map((r) => { try { return JSON.parse(r); } catch (_) { return null; } })
         .filter((o) => o && typeof o === 'object');
-      // UNIA kluczy ze WSZYSTKICH wierszy (nie tylko [0]) — inaczej pola obecne
+      // UNIA kluczy ze WSZYSTKICH wierszy (nie tylko [0]) - inaczej pola obecne
       // tylko w dalszych wierszach nie byłyby renderowane i przepadłyby przy zapisie.
       const keySet = new Set();
       parsed.forEach((o) => Object.keys(o).forEach((k) => keySet.add(k)));
@@ -2415,45 +2472,45 @@ async function renderDistillDataTab(panel, p) {
       const total = resp.total ?? parsed.length;
       // Blokujemy zapis w dwóch przypadkach: (a) załadowano tylko część dużego
       // datasetu (zapis nadpisałby resztę); (b) dataset w trakcie generacji
-      // (pending) — zapis oznaczyłby go jako completed i kolidował z tłem.
+      // (pending) - zapis oznaczyłby go jako completed i kolidował z tłem.
       editTruncated = total > parsed.length;
       editPending = !!resp.pending;
       const saveBtn = byId('ml-distill-edit-save');
       if (editTruncated || editPending) saveBtn?.setAttribute('disabled', 'true');
       else saveBtn?.removeAttribute('disabled');
       editStatus.textContent = editPending
-        ? 'Dataset w trakcie generacji — podgląd tylko; edycja/zapis po zakończeniu.'
+        ? tr('distill.edit_pending')
         : editTruncated
-          ? `Wczytano ${parsed.length} z ${total} — dataset za duży na pełną edycję w GUI; ZAPIS WYŁĄCZONY (nadpisałby resztę).`
-          : `Wczytano ${parsed.length} wierszy (kolumny: ${editCols.join(' · ')}).`;
+          ? tr('distill.edit_truncated', { loaded: parsed.length, total })
+          : tr('distill.edit_loaded', { count: parsed.length, columns: editCols.join(' · ') });
     } catch (e) {
-      editStatus.textContent = 'Błąd wczytywania: ' + (e.message || e);
+      editStatus.textContent = tr('distill.load_error', { error: e.message || e });
     }
   });
 
   byId('ml-distill-edit-add')?.addEventListener('click', () => addRowEl(null));
 
   byId('ml-distill-edit-save')?.addEventListener('click', async () => {
-    if (!editDatasetId) { toast('Najpierw wczytaj dataset', 'error'); return; }
-    if (editTruncated) { toast('Zapis wyłączony — załadowano tylko część datasetu (nadpisałby resztę).', 'error'); return; }
-    if (editPending) { toast('Dataset w trakcie generacji — edycja możliwa po zakończeniu.', 'error'); return; }
+    if (!editDatasetId) { toast(tr('distill.load_first'), 'error'); return; }
+    if (editTruncated) { toast(tr('distill.save_disabled_truncated'), 'error'); return; }
+    if (editPending) { toast(tr('distill.save_disabled_pending'), 'error'); return; }
     const rows = collectRows();
-    editStatus.textContent = 'Zapisywanie…';
+    editStatus.textContent = tr('saving');
     try {
       const resp = await ApiBinary.one('mlStudioDatasetRowsSaveRequest', { datasetId: editDatasetId, rows });
-      editStatus.textContent = `Zapisano ${resp.rowCount ?? rows.length} wierszy.`;
-      toast('Dataset zapisany', 'success');
+      editStatus.textContent = tr('distill.rows_saved', { count: resp.rowCount ?? rows.length });
+      toast(tr('distill.dataset_saved'), 'success');
     } catch (e) {
-      editStatus.textContent = 'Błąd zapisu: ' + (e.message || e);
-      toast('Błąd zapisu datasetu', 'error');
+      editStatus.textContent = tr('save_error', { error: e.message || e });
+      toast(tr('distill.dataset_save_failed'), 'error');
     }
   });
 
   // Populacja tf-select datasetów (tf-select przyjmuje opcje przez setOptions).
   byId('ml-distill-edit-ds')?.setOptions?.(
-    [{ label: '— wybierz dataset —', value: '' }].concat(
+    [{ label: tr('distill.select_dataset_option'), value: '' }].concat(
       datasets.map((d) => ({
-        label: d.name || '(bez nazwy)',
+        label: d.name || tr('unnamed'),
         value: String(d.datasetId || d.id || ''),
       })),
     ),
@@ -2462,7 +2519,7 @@ async function renderDistillDataTab(panel, p) {
 }
 
 // =============================================================================
-// Zakładka „Model bazowy" — f00 (wybór modelu) + f01 (metoda i hiperparametry).
+// Zakładka „Model bazowy" - f00 (wybór modelu) + f01 (metoda i hiperparametry).
 // Auto-zapis do ftConfig[pid] przy każdej zmianie, plus jawny przycisk „Zapisz".
 // =============================================================================
 function renderFtModelTab(panel, p) {
@@ -2475,14 +2532,14 @@ function renderFtModelTab(panel, p) {
             data-model="${escapeAttr(m.id)}" aria-pressed="${cfg.baseModel === m.id}">
       <div class="ml-studio-train-engine-ico">${sprite('brain')}</div>
       <div class="ml-studio-train-engine-body">
-        <div class="ml-studio-train-engine-title">${escapeHtml(m.name)}${m.recommended ? ' <span class="ml-studio-ft-rec">zalecany</span>' : ''}</div>
-        <p class="ml-studio-train-engine-text">${escapeHtml(m.sub)}</p>
+        <div class="ml-studio-train-engine-title">${escapeHtml(m.name)}${m.recommended ? ` <span class="ml-studio-ft-rec">${trh('ft.recommended')}</span>` : ''}</div>
+        <p class="ml-studio-train-engine-text">${trh(m.subKey)}</p>
         <div class="ml-studio-ft-spec">
-          <span class="sp">parametry<b>${escapeHtml(m.params)}</b></span>
-          <span class="sp">kontekst<b>${escapeHtml(m.context)}</b></span>
-          <span class="sp">licencja<b>${escapeHtml(m.license)}</b></span>
+          <span class="sp">${trh('ft.spec_params')}<b>${escapeHtml(m.params)}</b></span>
+          <span class="sp">${trh('ft.spec_context')}<b>${escapeHtml(m.context)}</b></span>
+          <span class="sp">${trh('ft.spec_license')}<b>${escapeHtml(m.license)}</b></span>
         </div>
-        <div class="ml-studio-ft-origin-row">${ftSourceChip(m.source)}<span class="ml-studio-ft-cap">capability: generacja LLM</span></div>
+        <div class="ml-studio-ft-origin-row">${ftSourceChip(m.source)}<span class="ml-studio-ft-cap">${trh('ft.cap_llm')}</span></div>
       </div>
     </button>
   `).join('');
@@ -2493,11 +2550,11 @@ function renderFtModelTab(panel, p) {
             data-model="__custom__" aria-pressed="${customSelected}">
       <div class="ml-studio-train-engine-ico">${sprite('plus')}</div>
       <div class="ml-studio-train-engine-body">
-        <div class="ml-studio-train-engine-title">Własny z HuggingFace</div>
-        <p class="ml-studio-train-engine-text">Wskaż dowolne repo HF zdolne do generacji LLM.</p>
-        <tf-input id="ml-studio-ft-custom-repo" placeholder="np. Qwen/Qwen2.5-0.5B-Instruct"
+        <div class="ml-studio-train-engine-title">${trh('ft.custom_title')}</div>
+        <p class="ml-studio-train-engine-text">${trh('ft.custom_text')}</p>
+        <tf-input id="ml-studio-ft-custom-repo" placeholder="${trh('example_value', { value: 'Qwen/Qwen2.5-0.5B-Instruct' })}"
                   value="${escapeAttr(cfg.customRepo || '')}"></tf-input>
-        <div class="ml-studio-ft-origin-row">${ftSourceChip('hf')}<span class="ml-studio-ft-cap">capability sprawdzany po podaniu repo</span></div>
+        <div class="ml-studio-ft-origin-row">${ftSourceChip('hf')}<span class="ml-studio-ft-cap">${trh('ft.cap_checked_later')}</span></div>
       </div>
     </button>
   `;
@@ -2506,7 +2563,7 @@ function renderFtModelTab(panel, p) {
     <button type="button" class="ml-studio-ft-axis-card${cfg.objective === o.id ? ' selected' : ''}"
             data-objective="${escapeAttr(o.id)}" aria-pressed="${cfg.objective === o.id}">
       <div class="ml-studio-ft-axis-name">${escapeHtml(o.name)}</div>
-      <p class="ml-studio-ft-axis-desc">${escapeHtml(o.desc)}</p>
+      <p class="ml-studio-ft-axis-desc">${trh(o.descKey)}</p>
     </button>
   `).join('');
 
@@ -2515,7 +2572,7 @@ function renderFtModelTab(panel, p) {
             data-method="${escapeAttr(m.id)}" aria-pressed="${cfg.method === m.id}">
       <div class="ml-studio-train-engine-body">
         <div class="ml-studio-train-engine-title">${escapeHtml(m.name)}</div>
-        <p class="ml-studio-train-engine-text">${escapeHtml(m.desc)}</p>
+        <p class="ml-studio-train-engine-text">${trh(m.descKey)}</p>
         <span class="ml-studio-ft-vram ${escapeAttr(m.tone)}">${escapeHtml(m.vram)} VRAM</span>
       </div>
     </button>
@@ -2523,7 +2580,7 @@ function renderFtModelTab(panel, p) {
 
   const hpInputs = FT_HYPERPARAMS.map((h) => `
     <div class="ml-studio-ft-hp-field${h.lora ? ' ml-studio-ft-lora-field' : ''}">
-      <tf-input type="number" label="${escapeAttr(h.label)}" id="ml-studio-ft-hp-${escapeAttr(h.key)}"
+      <tf-input type="number" label="${escapeAttr(hpLabel(h))}" id="ml-studio-ft-hp-${escapeAttr(h.key)}"
                 value="${escapeAttr(String(cfg.hyperparams[h.key]))}" min="${escapeAttr(String(h.min))}" step="${escapeAttr(h.step)}"></tf-input>
     </div>
   `).join('');
@@ -2531,8 +2588,8 @@ function renderFtModelTab(panel, p) {
   panel.innerHTML = `
     <div class="ml-studio-ft">
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('package')} Model bazowy
-          <span class="ml-studio-data-hint">model, który dotrenujemy na danych z zakładki „Dane"</span>
+        <div class="ml-studio-data-head">${sprite('package')} ${trh('tab.base_model')}
+          <span class="ml-studio-data-hint">${trh('ft.base_model_hint')}</span>
         </div>
         <div class="ml-studio-train-engine-grid ml-studio-ft-model-grid" id="ml-studio-ft-models">
           ${modelCards}
@@ -2541,26 +2598,26 @@ function renderFtModelTab(panel, p) {
       </section>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('tune')} Metoda treningu
-          <span class="ml-studio-data-hint">dwie osie: cel × parametryzacja</span>
+        <div class="ml-studio-data-head">${sprite('tune')} ${trh('ft.method_title')}
+          <span class="ml-studio-data-hint">${trh('ft.method_hint')}</span>
         </div>
-        <div class="ml-studio-ft-axis-label">Oś 1 — Cel${isDistill ? ' <span class="ml-studio-data-hint">— wszystkie to tryby DESTYLACJI, różni je sygnał od nauczyciela (odpowiedzi / preferencje / logity)</span>' : ''}</div>
+        <div class="ml-studio-ft-axis-label">${trh('ft.axis_objective')}${isDistill ? ` <span class="ml-studio-data-hint">${trh('ft.axis_objective_distill')}</span>` : ''}</div>
         <div class="ml-studio-ft-axis-grid" id="ml-studio-ft-objectives">${objectiveCards}</div>
         <div class="ml-studio-ft-teacher-field" id="ml-studio-ft-teacher-field"
              style="${cfg.objective === 'kd' ? '' : 'display:none'};margin:8px 0 4px">
-          <tf-input label="Model-nauczyciel (repo HF)" id="ml-studio-ft-teacher"
+          <tf-input label="${trh('ft.teacher_label')}" id="ml-studio-ft-teacher"
                     value="${escapeAttr(cfg.teacherModel || '')}"
-                    placeholder="np. Qwen/Qwen2.5-7B-Instruct"
-                    hint="Większy, mocniejszy model — student uczy się jego rozkładu (KD)."></tf-input>
+                    placeholder="${trh('example_value', { value: 'Qwen/Qwen2.5-7B-Instruct' })}"
+                    hint="${trh('ft.teacher_hint')}"></tf-input>
         </div>
-        <div class="ml-studio-ft-axis-label">Oś 2 — Parametryzacja</div>
+        <div class="ml-studio-ft-axis-label">${trh('ft.axis_method')}</div>
         <div class="ml-studio-train-engine-grid ml-studio-ft-method-grid" id="ml-studio-ft-methods">${methodCards}</div>
         <div class="ml-studio-ft-combo" id="ml-studio-ft-combo"></div>
       </section>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('tune')} Hiperparametry
-          <span class="ml-studio-data-hint">sensowne domyślne — dostosuj w razie potrzeby</span>
+        <div class="ml-studio-data-head">${sprite('tune')} ${trh('hp.title')}
+          <span class="ml-studio-data-hint">${trh('hp.hint')}</span>
         </div>
         <div class="ml-studio-ft-hp-grid" id="ml-studio-ft-hp">${hpInputs}</div>
       </section>
@@ -2568,13 +2625,13 @@ function renderFtModelTab(panel, p) {
       <div class="ml-studio-data-origin">
         <div class="ml-studio-data-origin-ico">${sprite('info')}</div>
         <div>
-          <div class="ml-studio-data-origin-title">Dane treningowe wgrywasz w zakładce „Dane".</div>
-          <p class="ml-studio-data-origin-text">Fine-tuning używa wgranego zbioru (JSONL lub CSV z kolumnami <code>text</code> albo <code>prompt</code>+<code>response</code>). Backend sam parsuje format. Trening uruchamiasz w zakładce „Trening".</p>
+          <div class="ml-studio-data-origin-title">${trh('ft.data_origin_title')}</div>
+          <p class="ml-studio-data-origin-text">${tr('ft.data_origin_text')}</p>
         </div>
       </div>
 
       <div class="ml-studio-train-actions">
-        <tf-button variant="primary" icon="check" id="ml-studio-ft-save">Zapisz konfigurację</tf-button>
+        <tf-button variant="primary" icon="check" id="ml-studio-ft-save">${trh('ft.save_config')}</tf-button>
       </div>
     </div>
   `;
@@ -2589,7 +2646,7 @@ function renderFtModelTab(panel, p) {
     `;
   };
 
-  // Pola LoRA nie mają sensu przy Full fine-tune — chowamy je w tym trybie.
+  // Pola LoRA nie mają sensu przy Full fine-tune - chowamy je w tym trybie.
   const updateLoraVisibility = () => {
     const hide = cfg.method === 'full';
     panel.querySelectorAll('.ml-studio-ft-lora-field').forEach((el) => {
@@ -2669,11 +2726,11 @@ function renderFtModelTab(panel, p) {
 
   byId('ml-studio-ft-save')?.addEventListener('click', () => {
     if (cfg.baseModel === '__custom__' && !String(cfg.customRepo || '').trim()) {
-      toast('Podaj repo HuggingFace dla modelu „Własny".', 'error');
+      toast(tr('ft.custom_repo_required'), 'error');
       return;
     }
     persistFtConfig(pid);
-    toast('Zapisano konfigurację fine-tuningu.', 'success');
+    toast(tr('ft.config_saved'), 'success');
   });
 
   updateCombo();
@@ -2687,7 +2744,7 @@ function ftEffectiveBaseModel(cfg) {
 }
 
 // =============================================================================
-// Zakładka „Trening" (f02) — podsumowanie konfiguracji, wybór datasetu, start
+// Zakładka „Trening" (f02) - podsumowanie konfiguracji, wybór datasetu, start
 // jobu i widok LIVE z pollingiem statusu (pasek postępu, KPI, krzywa loss).
 // =============================================================================
 function renderFtTrainTab(panel, p, { selectTab }) {
@@ -2702,8 +2759,8 @@ function renderFtTrainTab(panel, p, { selectTab }) {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać zbiorów');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('data.load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       panel.appendChild(empty);
     });
 }
@@ -2714,21 +2771,21 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
     panel.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'database');
-    empty.setAttribute('title', 'Brak zbioru treningowego');
-    empty.setAttribute('message', 'Najpierw wgraj zbiór treningowy w zakładce „Dane" (JSONL lub CSV z kolumnami text albo prompt+response).');
+    empty.setAttribute('title', tr('ft.no_dataset'));
+    empty.setAttribute('message', tr('ft.no_dataset_message'));
     panel.appendChild(empty);
     return;
   }
   // Brak konfiguracji → kierujemy do zakładki Model bazowy. Najpierw próba
-  // hydratacji zapisanego configu (localStorage) — po reloadzie/nowej sesji
+  // hydratacji zapisanego configu (localStorage) - po reloadzie/nowej sesji
   // wcześniej zapisana konfiguracja wraca zamiast pustego stanu.
   hydrateFtConfig(pid);
   if (!ftConfig[pid]) {
     panel.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'sparkle');
-    empty.setAttribute('title', 'Skonfiguruj fine-tuning');
-    empty.setAttribute('message', 'Skonfiguruj model i metodę w zakładce „Model bazowy", zanim uruchomisz trening.');
+    empty.setAttribute('title', tr('ft.configure_first'));
+    empty.setAttribute('message', tr('ft.configure_first_message'));
     panel.appendChild(empty);
     return;
   }
@@ -2736,29 +2793,29 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
   const cfg = ftConfig[pid];
   const datasetOptions = datasets.map((d) => ({
     value: String(d.datasetId ?? ''),
-    label: d.name || '(bez nazwy)',
+    label: d.name || tr('unnamed'),
   }));
   const onlyOne = datasetOptions.length === 1;
 
   panel.innerHTML = `
     <div class="ml-studio-ft">
       <section class="ml-studio-data-card" id="ml-studio-ft-setup">
-        <div class="ml-studio-data-head">${sprite('cpu')} Konfiguracja treningu
-          <span class="ml-studio-data-hint">podsumowanie z zakładki „Model bazowy"</span>
+        <div class="ml-studio-data-head">${sprite('cpu')} ${trh('train.config_title')}
+          <span class="ml-studio-data-hint">${trh('ft.config_summary_hint')}</span>
         </div>
         <div class="ml-studio-ft-summary">
-          <div class="ml-studio-ft-sum-line"><span class="k">Model bazowy</span><span class="v">${escapeHtml(ftEffectiveBaseModel(cfg) || '(brak)')}</span></div>
-          <div class="ml-studio-ft-sum-line"><span class="k">Metoda</span><span class="v">${escapeHtml(objectiveLabel(cfg.objective))} × ${escapeHtml(methodLabel(cfg.method))}</span></div>
-          <div class="ml-studio-ft-sum-line"><span class="k">Hiperparametry</span><span class="v">lr ${escapeHtml(String(cfg.hyperparams.learningRate))} · batch ${escapeHtml(String(cfg.hyperparams.batchSize))} · ${escapeHtml(String(cfg.hyperparams.epochs))} epoki</span></div>
+          <div class="ml-studio-ft-sum-line"><span class="k">${trh('tab.base_model')}</span><span class="v">${escapeHtml(ftEffectiveBaseModel(cfg) || tr('none_paren'))}</span></div>
+          <div class="ml-studio-ft-sum-line"><span class="k">${trh('ft.method')}</span><span class="v">${escapeHtml(objectiveLabel(cfg.objective))} × ${escapeHtml(methodLabel(cfg.method))}</span></div>
+          <div class="ml-studio-ft-sum-line"><span class="k">${trh('hp.title')}</span><span class="v">${trh('ft.hp_summary', { lr: cfg.hyperparams.learningRate, batch: cfg.hyperparams.batchSize, epochs: cfg.hyperparams.epochs })}</span></div>
         </div>
-        ${onlyOne ? '' : '<tf-select id="ml-studio-ft-dataset" label="Zbiór treningowy"></tf-select>'}
+        ${onlyOne ? '' : `<tf-select id="ml-studio-ft-dataset" label="${trh('train.dataset')}"></tf-select>`}
         <div class="ml-studio-ft-resources" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:8px">
-          <tf-select id="ml-studio-ft-node" label="Node treningowy" style="flex:1;min-width:200px"></tf-select>
-          <tf-input type="number" id="ml-studio-ft-gpus" label="GPU (0 = wszystkie)" value="0" min="0" max="64" step="1" style="width:150px"></tf-input>
-          <tf-toggle id="ml-studio-ft-multirig" label="Multi-rig (rozproszony)"></tf-toggle>
+          <tf-select id="ml-studio-ft-node" label="${trh('train.node')}" style="flex:1;min-width:200px"></tf-select>
+          <tf-input type="number" id="ml-studio-ft-gpus" label="${trh('train.gpus_all')}" value="0" min="0" max="64" step="1" style="width:150px"></tf-input>
+          <tf-toggle id="ml-studio-ft-multirig" label="${trh('train.multirig')}"></tf-toggle>
         </div>
         <div class="ml-studio-train-actions">
-          <tf-button variant="primary" icon="play" id="ml-studio-ft-run">Uruchom trening</tf-button>
+          <tf-button variant="primary" icon="play" id="ml-studio-ft-run">${trh('train.start')}</tf-button>
         </div>
       </section>
 
@@ -2781,9 +2838,9 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
   cfg.multiRig = Boolean(cfg.multiRig);
   const nodeSel = byId('ml-studio-ft-node');
   if (nodeSel) {
-    nodeSel.setOptions([{ value: '', label: 'Lokalnie (ten node)' }], cfg.targetNodeId);
+    nodeSel.setOptions([{ value: '', label: tr('train.node_local') }], cfg.targetNodeId);
     ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).then((nodes) => {
-      const opts = [{ value: '', label: 'Lokalnie (ten node)' }];
+      const opts = [{ value: '', label: tr('train.node_local') }];
       (nodes || []).forEach((n) => {
         const id = n.nodeId;
         if (!id) return;
@@ -2804,20 +2861,20 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
   byId('ml-studio-ft-run')?.addEventListener('click', async () => {
     const baseModel = ftEffectiveBaseModel(cfg);
     if (!baseModel) {
-      toast('Brak modelu bazowego — uzupełnij go w zakładce „Model bazowy".', 'error');
+      toast(tr('ft.base_model_missing'), 'error');
       return;
     }
     if (!datasetId) {
-      toast('Wybierz zbiór treningowy.', 'error');
+      toast(tr('train.dataset_required'), 'error');
       return;
     }
     const teacherModel = (cfg.teacherModel || '').trim();
     if (cfg.objective === 'kd' && !teacherModel) {
-      toast('KD wymaga modelu-nauczyciela (repo HF).', 'error');
+      toast(tr('ft.kd_teacher_required'), 'error');
       return;
     }
     if (cfg.multiRig && !cfg.targetNodeId) {
-      toast('Multi-rig (rozproszony) wymaga wybrania noda zdalnego jako master.', 'error');
+      toast(tr('train.multirig_needs_node'), 'error');
       return;
     }
     const runBtn = byId('ml-studio-ft-run');
@@ -2851,14 +2908,14 @@ function renderFtTrainContent(panel, p, pid, datasets, { selectTab }) {
       };
       const resp = await ApiBinary.one('mlStudioFtTrainStartRequest', payload);
       const runId = resp.runId;
-      if (!runId) throw new Error('Backend nie zwrócił runId.');
+      if (!runId) throw new Error(tr('train.no_run_id'));
       // Po starcie chowamy konfigurację i pokazujemy widok LIVE z pollingiem.
       const setup = byId('ml-studio-ft-setup');
       if (setup) setup.hidden = true;
       startFtLive(byId('ml-studio-ft-live'), runId, { selectTab });
     } catch (err) {
       runBtn?.removeAttribute('disabled');
-      toast(`Start treningu: ${err.message}`, 'error');
+      toast(tr('train.start_failed', { error: err.message }), 'error');
     }
   });
 }
@@ -2871,17 +2928,17 @@ function startFtLive(host, runId, { selectTab }) {
   stopFtPolling();
   host.innerHTML = `
     <section class="ml-studio-data-card ml-studio-ft-live">
-      <div class="ml-studio-data-head">${sprite('cpu')} Trening na żywo
-        <span class="ml-studio-ft-status" id="ml-studio-ft-status-badge"><tf-badge tone="warning" value="trening trwa"></tf-badge></span>
+      <div class="ml-studio-data-head">${sprite('cpu')} ${trh('train.live_title')}
+        <span class="ml-studio-ft-status" id="ml-studio-ft-status-badge"><tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge></span>
       </div>
       <div class="ml-studio-ft-progress">
-        <div class="ml-studio-ft-progress-meta" id="ml-studio-ft-progress-meta">krok 0</div>
+        <div class="ml-studio-ft-progress-meta" id="ml-studio-ft-progress-meta">${trh('train.step_n', { step: 0 })}</div>
         <tf-progress-bar id="ml-studio-ft-progress-bar" value="0" tone="accent"></tf-progress-bar>
       </div>
       <div class="ml-studio-ft-kpi-grid" id="ml-studio-ft-kpi"></div>
       <div class="ml-studio-ft-chart-wrap">
         <div class="ml-studio-ft-chart-head">
-          <span class="ml-studio-ft-chart-title">Krzywa loss</span>
+          <span class="ml-studio-ft-chart-title">${trh('train.loss_curve')}</span>
           <span class="ml-studio-ft-chart-legend">
             <span class="lg"><span class="sw train"></span>train</span>
             <span class="lg"><span class="sw eval"></span>eval</span>
@@ -2895,16 +2952,16 @@ function startFtLive(host, runId, { selectTab }) {
 
   const renderStatus = (st) => {
     const status = String(st.status || 'running');
-    // Faza transferu datasetu przez mesh (trening na zdalnym węźle) — pasek B/s.
+    // Faza transferu datasetu przez mesh (trening na zdalnym węźle) - pasek B/s.
     if (status === 'syncing') {
       const syncPhase = String(st.syncPhase ?? 'syncing');
       const sent = Number(st.syncBytesSent ?? 0);
       const tot = Number(st.syncBytesTotal ?? 0);
       const rate = Number(st.syncRateBps ?? 0);
       const pct = tot > 0 ? Math.max(0, Math.min(100, Math.round((sent / tot) * 100))) : 0;
-      const phaseLabel = syncPhase === 'zipping' ? 'pakowanie datasetu'
-        : syncPhase === 'starting' ? 'uruchamianie treningu na nodzie'
-        : 'transfer datasetu przez mesh';
+      const phaseLabel = escapeHtml(tr(syncPhase === 'zipping' ? 'train.sync_zipping'
+        : syncPhase === 'starting' ? 'train.sync_starting'
+        : 'train.sync_transfer'));
       const meta = byId('ml-studio-ft-progress-meta');
       const bar = byId('ml-studio-ft-progress-bar');
       if (meta) {
@@ -2916,12 +2973,12 @@ function startFtLive(host, runId, { selectTab }) {
       const kpi = byId('ml-studio-ft-kpi');
       if (kpi) {
         kpi.innerHTML = `
-          <div class="ml-studio-ft-kpi"><div class="lbl">wysłano</div><div class="val">${fmtBytes(sent)}</div></div>
-          <div class="ml-studio-ft-kpi"><div class="lbl">rozmiar</div><div class="val">${fmtBytes(tot)}</div></div>
-          <div class="ml-studio-ft-kpi"><div class="lbl">prędkość</div><div class="val">${fmtRate(rate)}</div></div>`;
+          <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_sent')}</div><div class="val">${fmtBytes(sent)}</div></div>
+          <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_size')}</div><div class="val">${fmtBytes(tot)}</div></div>
+          <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_speed')}</div><div class="val">${fmtRate(rate)}</div></div>`;
       }
       const badge = byId('ml-studio-ft-badge');
-      if (badge) badge.innerHTML = '<tf-badge tone="info" value="transfer danych"></tf-badge>';
+      if (badge) badge.innerHTML = `<tf-badge tone="info" value="${trh('status.syncing')}"></tf-badge>`;
       return;
     }
     const step = Number(st.step ?? 0);
@@ -2930,15 +2987,15 @@ function startFtLive(host, runId, { selectTab }) {
     const evalLoss = st.evalLoss;
     const curve = Array.isArray(st.lossCurve) ? (st.lossCurve) : [];
 
-    // Pasek postępu — gdy znamy totalSteps liczymy procent, inaczej spinner.
+    // Pasek postępu - gdy znamy totalSteps liczymy procent, inaczej spinner.
     const meta = byId('ml-studio-ft-progress-meta');
     const bar = byId('ml-studio-ft-progress-bar');
     if (totalSteps > 0) {
       const pct = Math.max(0, Math.min(100, Math.round((step / totalSteps) * 100)));
-      if (meta) meta.textContent = `krok ${step} / ${totalSteps} · ${pct}%`;
+      if (meta) meta.textContent = `${tr('train.step_of', { step, total: totalSteps })} · ${pct}%`;
       if (bar) bar.setAttribute('value', String(pct));
     } else if (meta) {
-      meta.innerHTML = `<tf-spinner size="sm"></tf-spinner> trwa — krok ${step}`;
+      meta.innerHTML = `<tf-spinner size="sm"></tf-spinner> ${trh('train.running_step', { step })}`;
       if (bar) bar.setAttribute('value', '0');
     }
 
@@ -2946,9 +3003,9 @@ function startFtLive(host, runId, { selectTab }) {
     const kpi = byId('ml-studio-ft-kpi');
     if (kpi) {
       kpi.innerHTML = `
-        <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '—'}</div></div>
-        <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '—'}</div></div>
-        <div class="ml-studio-ft-kpi"><div class="lbl">krok</div><div class="val">${step}${totalSteps > 0 ? ' / ' + totalSteps : ''}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${step}${totalSteps > 0 ? ' / ' + totalSteps : ''}</div></div>
       `;
     }
 
@@ -2959,9 +3016,9 @@ function startFtLive(host, runId, { selectTab }) {
     // Badge statusu.
     const badge = byId('ml-studio-ft-status-badge');
     if (badge) {
-      if (status === 'succeeded') badge.innerHTML = '<tf-badge tone="success" value="zakończony"></tf-badge>';
-      else if (status === 'failed') badge.innerHTML = '<tf-badge tone="danger" value="błąd"></tf-badge>';
-      else badge.innerHTML = '<tf-badge tone="warning" value="trening trwa"></tf-badge>';
+      if (status === 'succeeded') badge.innerHTML = `<tf-badge tone="success" value="${trh('train.badge_finished')}"></tf-badge>`;
+      else if (status === 'failed') badge.innerHTML = `<tf-badge tone="danger" value="${trh('status.error')}"></tf-badge>`;
+      else badge.innerHTML = `<tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge>`;
     }
 
     if (status === 'succeeded') {
@@ -2970,19 +3027,19 @@ function startFtLive(host, runId, { selectTab }) {
       if (done) {
         done.hidden = false;
         done.innerHTML = `
-          <div class="ml-studio-ft-done-msg">${sprite('check')} Trening zakończony — model dostępny w zakładce „Modele".</div>
-          <tf-button variant="outline" icon="layers" id="ml-studio-ft-goto-models">Przejdź do Modele</tf-button>
+          <div class="ml-studio-ft-done-msg">${sprite('check')} ${trh('train.done_message')}</div>
+          <tf-button variant="outline" icon="layers" id="ml-studio-ft-goto-models">${trh('train.goto_models')}</tf-button>
         `;
         byId('ml-studio-ft-goto-models')?.addEventListener('click', () => selectTab && selectTab('Modele'));
       }
-      toast('Fine-tuning zakończony.', 'success');
+      toast(tr('ft.finished'), 'success');
     } else if (status === 'failed') {
       stopFtPolling();
-      toast(`Trening nieudany: ${st.error || 'nieznany błąd'}`, 'error');
+      toast(tr('train.failed', { error: st.error || tr('unknown_error') }), 'error');
       const done = byId('ml-studio-ft-done');
       if (done) {
         done.hidden = false;
-        done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(st.error || 'Trening zakończył się błędem.')}</div>`;
+        done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(st.error || tr('train.failed_generic'))}</div>`;
       }
     }
   };
@@ -2993,7 +3050,7 @@ function startFtLive(host, runId, { selectTab }) {
       renderStatus(st);
     } catch (err) {
       stopFtPolling();
-      toast(`Polling statusu: ${err.message}`, 'error');
+      toast(tr('train.poll_failed', { error: err.message }), 'error');
     }
   };
 
@@ -3012,7 +3069,7 @@ function renderLossChart(curve) {
     }))
     .filter((c) => Number.isFinite(c.step));
   if (points.length < 2) {
-    return '<div class="ml-studio-ft-chart-empty">Krzywa pojawi się po pierwszych krokach treningu.</div>';
+    return `<div class="ml-studio-ft-chart-empty">${trh('train.loss_curve_empty')}</div>`;
   }
 
   const W = 600;
@@ -3052,7 +3109,7 @@ function renderLossChart(curve) {
   const grid = [40, 100, 160].map((gy) => `<line x1="0" y1="${gy}" x2="${W}" y2="${gy}" class="grid"/>`).join('');
 
   return `
-    <svg class="ml-studio-ft-loss-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Krzywa loss">
+    <svg class="ml-studio-ft-loss-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${trh('train.loss_curve')}">
       <g>${grid}</g>
       ${trainPath ? `<path class="line train" d="${trainPath}"/>` : ''}
       ${evalPath ? `<path class="line eval" d="${evalPath}"/>` : ''}
@@ -3061,53 +3118,53 @@ function renderLossChart(curve) {
 }
 
 // =============================================================================
-// Recognition (RF-DETR) — zakładki detekcji obiektów. Dataset COCO podajemy
+// Recognition (RF-DETR) - zakładki detekcji obiektów. Dataset COCO podajemy
 // PRZEZ ŚCIEŻKĘ do katalogu na serwerze (zbiory obrazów >> limit ramki WS).
 // =============================================================================
 
 const RECOG_VARIANTS = [
-  { id: 'nano', name: 'Nano', desc: 'Najszybszy, najmniejszy — szybki PoC.' },
-  { id: 'small', name: 'Small', desc: 'Kompromis szybkość/jakość.' },
-  { id: 'medium', name: 'Medium', desc: 'Lepsza jakość, większy koszt.' },
-  { id: 'base', name: 'Base', desc: 'Domyślny — dobra jakość (560px).' },
-  { id: 'large', name: 'Large', desc: 'Najlepsza jakość, najwięcej VRAM.' },
+  { id: 'nano', name: 'Nano', descKey: 'recog.variant_nano' },
+  { id: 'small', name: 'Small', descKey: 'recog.variant_balanced' },
+  { id: 'medium', name: 'Medium', descKey: 'recog.variant_medium' },
+  { id: 'base', name: 'Base', descKey: 'recog.variant_base' },
+  { id: 'large', name: 'Large', descKey: 'recog.variant_large' },
 ];
 
 const RECOG_HP = [
-  { key: 'epochs', label: 'epoki', def: 50, step: '1', min: 1 },
+  { key: 'epochs', labelKey: 'hp.epochs', def: 50, step: '1', min: 1 },
   { key: 'batchSize', label: 'batch size', def: 4, step: '1', min: 1 },
   { key: 'gradAccum', label: 'grad accum', def: 4, step: '1', min: 1 },
   { key: 'learningRate', label: 'learning rate', def: 1e-4, step: '0.00001', min: 0 },
-  { key: 'resolution', label: 'rozdzielczość', def: 576, step: '32', min: 224 },
+  { key: 'resolution', labelKey: 'hp.resolution', def: 576, step: '32', min: 224 },
 ];
 
 // Warianty backbone'u klasyfikatora atrybutu (timm). Kolejność = od najlżejszego
 // do najlepszej jakości; opisy trzymają się konwencji kart RF-DETR.
 const CLF_VARIANTS = [
-  { id: 'mobilenetv4', name: 'MobileNetV4', desc: 'Lekki — najszybszy, najmniejszy model.' },
-  { id: 'efficientnet_b0', name: 'EfficientNet-B0', desc: 'Kompromis szybkość/jakość.' },
-  { id: 'resnet50', name: 'ResNet-50', desc: 'Najlepsza jakość, większy koszt.' },
+  { id: 'mobilenetv4', name: 'MobileNetV4', descKey: 'recog.clf_mobilenet' },
+  { id: 'efficientnet_b0', name: 'EfficientNet-B0', descKey: 'recog.variant_balanced' },
+  { id: 'resnet50', name: 'ResNet-50', descKey: 'recog.clf_resnet' },
 ];
 
 // Hiperparametry klasyfikatora (osobny zestaw niż detekcja). freezeBackbone jest
 // przełącznikiem bool i trzymany jest poza tą listą (renderowany jako tf-toggle).
 const CLF_HP = [
-  { key: 'epochs', label: 'epoki', def: 40, step: '1', min: 1 },
+  { key: 'epochs', labelKey: 'hp.epochs', def: 40, step: '1', min: 1 },
   { key: 'batchSize', label: 'batch size', def: 32, step: '1', min: 1 },
   { key: 'learningRate', label: 'learning rate', def: 0.0003, step: '0.0001', min: 0 },
-  { key: 'imageSize', label: 'rozmiar obrazu', def: 224, step: '32', min: 96 },
+  { key: 'imageSize', labelKey: 'hp.image_size', def: 224, step: '32', min: 96 },
 ];
 
 // Hiperparametry czytnika OCR (CRNN + CTC). `syntheticPerEpoch` to liczba wierszy
 // syntetycznych na epokę (0 = tylko realne odczyty), `realRepeat` ile razy realne
-// wiersze powtarzamy w epoce — ręcznych odczytów jest z natury mało, bez powtórzeń
+// wiersze powtarzamy w epoce - ręcznych odczytów jest z natury mało, bez powtórzeń
 // syntetyk by je zdominował.
 const OCR_HP = [
-  { key: 'epochs', label: 'epoki', def: 30, step: '1', min: 1 },
+  { key: 'epochs', labelKey: 'hp.epochs', def: 30, step: '1', min: 1 },
   { key: 'batchSize', label: 'batch size', def: 64, step: '1', min: 1 },
   { key: 'learningRate', label: 'learning rate', def: 0.001, step: '0.0001', min: 0 },
-  { key: 'syntheticPerEpoch', label: 'próbki syntetyczne / epokę', def: 20000, step: '1000', min: 0 },
-  { key: 'realRepeat', label: 'powtórzenia realnych', def: 8, step: '1', min: 1 },
+  { key: 'syntheticPerEpoch', labelKey: 'hp.synthetic_per_epoch', def: 20000, step: '1000', min: 0 },
+  { key: 'realRepeat', labelKey: 'hp.real_repeat', def: 8, step: '1', min: 1 },
 ];
 
 const recogCfg = {};
@@ -3138,7 +3195,7 @@ function getRecogCfg(pid) {
   return recogCfg[pid];
 }
 
-// Zakładka "Dane" dla recognition — układ z mockupu a-dane.html:
+// Zakładka "Dane" dla recognition - układ z mockupu a-dane.html:
 // źródło danych (upload/folder/kamera) → dropzone/ścieżka → galeria miniatur →
 // podział train/val/test (liczony jak trener) → tabela zarejestrowanych zbiorów.
 // Wszystkie realne ścieżki ingestu (build-from-files, build-from-folder,
@@ -3150,98 +3207,98 @@ function renderRecogDataTab(panel, p) {
     <div class="ml-studio-data">
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('cloud')} Źródło danych
-          <span class="ml-studio-data-hint">upload · folder na serwerze · kamera TentaFlow</span>
+        <div class="ml-studio-data-head">${sprite('cloud')} ${trh('data.source_title')}
+          <span class="ml-studio-data-hint">${trh('rdata.source_hint')}</span>
         </div>
-        <p class="ml-studio-data-origin-text" style="margin:0 0 12px">Wybierz skąd pochodzą zdjęcia. Obrazy są kopiowane, HEIC dekodowane, a z wideo wycinane klatki — powstaje dataset COCO gotowy do anotacji i treningu.</p>
+        <p class="ml-studio-data-origin-text" style="margin:0 0 12px">${trh('rdata.source_text')}</p>
 
         <div class="ml-studio-source-tiles" id="ml-studio-source-tiles">
           <button type="button" class="ml-studio-source-tile" data-source="upload">
             <span class="st-ico">${sprite('cloud')}</span>
-            <span class="st-name">Upload plików</span>
-            <span class="st-desc">Przeciągnij JPG/PNG/HEIC lub wskaż pliki z dysku.</span>
+            <span class="st-name">${trh('rdata.tile_upload')}</span>
+            <span class="st-desc">${trh('rdata.tile_upload_desc')}</span>
           </button>
           <button type="button" class="ml-studio-source-tile" data-source="folder">
             <span class="st-ico">${sprite('folder')}</span>
-            <span class="st-name">Z folderu (na serwerze)</span>
-            <span class="st-desc">Import całego katalogu obrazów/wideo z noda.</span>
+            <span class="st-name">${trh('rdata.tile_folder')}</span>
+            <span class="st-desc">${trh('rdata.tile_folder_desc')}</span>
           </button>
           <button type="button" class="ml-studio-source-tile" data-source="camera">
             <span class="st-ico">${sprite('record')}</span>
-            <span class="st-name">Kamera TentaFlow</span>
-            <span class="st-desc">Klatki z kamery na żywo przez TentaVision.</span>
+            <span class="st-name">${trh('rdata.tile_camera')}</span>
+            <span class="st-desc">${trh('rdata.tile_camera_desc')}</span>
           </button>
           <button type="button" class="ml-studio-source-tile" data-source="recordings">
             <span class="st-ico">${sprite('record')}</span>
-            <span class="st-name">Import z nagrań TentaVision</span>
-            <span class="st-desc">Wytnij klatki z nagrań i dołącz do istniejącego zbioru — z auto-etykietami modeli.</span>
+            <span class="st-name">${trh('rdata.tile_recordings')}</span>
+            <span class="st-desc">${trh('rdata.tile_recordings_desc')}</span>
           </button>
         </div>
 
         <div class="ml-studio-source-body" id="ml-studio-source-upload">
           <div class="ml-studio-dropzone" id="ml-studio-dropzone">
             <span class="dz-ico">${sprite('cloud')}</span>
-            <span class="dz-title">Upuść zdjęcia tutaj lub kliknij, aby wczytać</span>
-            <span class="dz-sub">Obsługiwane: JPG, PNG, HEIC, MP4, MOV · z wideo wycinane są klatki</span>
+            <span class="dz-title">${trh('rdata.drop_title')}</span>
+            <span class="dz-sub">${trh('rdata.drop_sub')}</span>
             <span class="dz-formats">
               <span class="tf-chip">JPG</span><span class="tf-chip">PNG</span><span class="tf-chip">HEIC</span><span class="tf-chip">MP4</span><span class="tf-chip">MOV</span>
             </span>
-            <tf-file-input id="ml-studio-recog-build-files" class="ml-studio-dropzone-input" accept=".jpg,.jpeg,.png,.heic,.mp4,.mov" multiple label="Wybierz pliki"></tf-file-input>
+            <tf-file-input id="ml-studio-recog-build-files" class="ml-studio-dropzone-input" accept=".jpg,.jpeg,.png,.heic,.mp4,.mov" multiple label="${trh('rdata.choose_files')}"></tf-file-input>
           </div>
         </div>
 
         <div class="ml-studio-source-body" id="ml-studio-source-folder" hidden>
-          <tf-input id="ml-studio-recog-build-srcdir" label="Folder na serwerze (ścieżka)" placeholder="np. /mnt/dane/adr"></tf-input>
-          <p class="ml-studio-data-hint" style="margin:6px 0 0">Core czyta media wprost z dysku noda — nic nie jest wgrywane przez przeglądarkę.</p>
+          <tf-input id="ml-studio-recog-build-srcdir" label="${trh('rdata.folder_label')}" placeholder="${trh('example_value', { value: '/mnt/data/adr' })}"></tf-input>
+          <p class="ml-studio-data-hint" style="margin:6px 0 0">${trh('rdata.folder_hint')}</p>
         </div>
 
         <div class="ml-studio-source-body" id="ml-studio-source-camera" hidden>
           <div class="ml-studio-callout">
             <span class="co-ico">${sprite('info')}</span>
-            <p>Pobieranie klatek z kamer na żywo odbywa się w <strong>TentaVision</strong> — tam wybierzesz kamerę i zapiszesz nagrania jako materiał źródłowy, a następnie wczytasz je tutaj jako folder na serwerze. Bezpośrednie wpięcie kamery w ML Studio nie jest jeszcze podłączone.</p>
+            <p>${tr('rdata.camera_callout')}</p>
           </div>
         </div>
 
         <div class="ml-studio-source-body" id="ml-studio-source-recordings" hidden>
           <div class="ml-studio-callout">
             <span class="co-ico">${sprite('info')}</span>
-            <p>Wybierz nagrania z <strong>TentaVision</strong>, wytnij z nich klatki i dołącz do <strong>istniejącego, oznaczonego zbioru</strong>. Nowe klatki mogą zostać wstępnie oznaczone przez modele (tablice ADR, tablice rejestracyjne, naklejki i ich stan) — człowiek tylko poprawia. Zatwierdzona praca pozostaje nietknięta.</p>
+            <p>${tr('rdata.recordings_callout')}</p>
           </div>
           <div style="margin-top:12px">
-            <tf-button variant="primary" icon="plus" id="ml-studio-recog-recordings-open">Wybierz nagrania i importuj…</tf-button>
+            <tf-button variant="primary" icon="plus" id="ml-studio-recog-recordings-open">${trh('rdata.recordings_open')}</tf-button>
           </div>
         </div>
 
         <div class="ml-studio-source-fields" id="ml-studio-source-fields">
-          <tf-input id="ml-studio-recog-build-name" label="Nazwa datasetu" placeholder="np. ADR z terenu" style="flex:1;min-width:200px"></tf-input>
-          <tf-input id="ml-studio-recog-build-fps" type="number" label="Klatki/s z wideo" value="5" min="1" max="60" style="min-width:140px"></tf-input>
-          <tf-button variant="primary" icon="plus" id="ml-studio-recog-build">Zbuduj dataset</tf-button>
+          <tf-input id="ml-studio-recog-build-name" label="${trh('distill.dataset_name')}" placeholder="${trh('rdata.build_name_placeholder')}" style="flex:1;min-width:200px"></tf-input>
+          <tf-input id="ml-studio-recog-build-fps" type="number" label="${trh('rdata.video_fps')}" value="5" min="1" max="60" style="min-width:140px"></tf-input>
+          <tf-button variant="primary" icon="plus" id="ml-studio-recog-build">${trh('rdata.build')}</tf-button>
         </div>
         <div id="ml-studio-recog-build-progress" class="ml-studio-data-hint" style="margin-top:8px"></div>
 
         <details class="ml-studio-coco-register">
-          <summary>${sprite('database')} Mam już katalog COCO na serwerze — zarejestruj bez budowania</summary>
-          <p class="ml-studio-data-origin-text" style="margin:10px 0">Zbiory detekcji to dziesiątki/setki MB obrazów — podajesz ŚCIEŻKĘ do katalogu COCO (z <code>_annotations.coco.json</code>), nie wgrywasz bajtów. Klasy i liczba obrazów są czytane z plików COCO.</p>
+          <summary>${sprite('database')} ${trh('rdata.coco_summary')}</summary>
+          <p class="ml-studio-data-origin-text" style="margin:10px 0">${tr('rdata.coco_text')}</p>
           <div class="ml-studio-source-fields">
-            <tf-input id="ml-studio-recog-path" label="Ścieżka katalogu COCO" placeholder="/home/.../dataset_aug" style="flex:1;min-width:260px"></tf-input>
-            <tf-input id="ml-studio-recog-name" label="Nazwa (opcjonalnie)" placeholder="np. ADR" style="min-width:180px"></tf-input>
-            <tf-button variant="secondary" icon="plus" id="ml-studio-recog-register">Zarejestruj dataset</tf-button>
+            <tf-input id="ml-studio-recog-path" label="${trh('rdata.coco_path')}" placeholder="/home/.../dataset_aug" style="flex:1;min-width:260px"></tf-input>
+            <tf-input id="ml-studio-recog-name" label="${trh('rdata.name_optional')}" placeholder="${trh('example_value', { value: 'ADR' })}" style="min-width:180px"></tf-input>
+            <tf-button variant="secondary" icon="plus" id="ml-studio-recog-register">${trh('rdata.register')}</tf-button>
           </div>
         </details>
       </section>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('image')} Galeria podglądu
-          <span class="ml-studio-data-hint" id="ml-studio-gallery-meta">—</span>
+        <div class="ml-studio-data-head">${sprite('image')} ${trh('rdata.gallery_title')}
+          <span class="ml-studio-data-hint" id="ml-studio-gallery-meta">-</span>
         </div>
         <div class="ml-studio-gallery" id="ml-studio-gallery"></div>
       </section>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('grid-2x2')} Podział TRAIN / VAL / TEST
-          <span class="ml-studio-data-hint">liczony przez trener (deterministyczny stride, bez RNG)</span>
+        <div class="ml-studio-data-head">${sprite('grid-2x2')} ${trh('rdata.split_title')}
+          <span class="ml-studio-data-hint">${trh('rdata.split_hint')}</span>
         </div>
-        <p class="ml-studio-data-origin-text" style="margin:0 0 12px">Trener tworzy efemeryczny split: co 7. obraz trafia do <strong>val</strong>, przedostatni z siódemki do <strong>test</strong>, reszta to <strong>train</strong>. Liczby poniżej są wyliczone z liczby wgranych obrazów — nie wpisywane ręcznie.</p>
+        <p class="ml-studio-data-origin-text" style="margin:0 0 12px">${tr('rdata.split_text')}</p>
         <div class="ml-studio-split-bar" id="ml-studio-split-bar">
           <span class="seg-train" style="width:0%"></span>
           <span class="seg-val" style="width:0%"></span>
@@ -3251,7 +3308,7 @@ function renderRecogDataTab(panel, p) {
       </section>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('database')} Zarejestrowane zbiory</div>
+        <div class="ml-studio-data-head">${sprite('database')} ${trh('rdata.registered_title')}</div>
         <div id="ml-studio-datasets"></div>
       </section>
     </div>
@@ -3272,7 +3329,7 @@ function renderRecogDataTab(panel, p) {
     });
     for (const [key, el] of Object.entries(sourceBodies)) { if (el) el.hidden = key !== src; }
     // Kamera oraz import z nagrań nie budują datasetu tą ścieżką (nagrania mają
-    // własny modal) — chowamy pola budowy, by nie udawać akcji.
+    // własny modal) - chowamy pola budowy, by nie udawać akcji.
     const externalPath = src === 'camera' || src === 'recordings';
     if (buildFields) buildFields.hidden = externalPath;
     if (buildProgress) buildProgress.hidden = externalPath;
@@ -3289,7 +3346,7 @@ function renderRecogDataTab(panel, p) {
     const files = e.detail?.files;
     recogBuildFiles = files && files.length ? Array.from(files) : [];
     const prog = byId('ml-studio-recog-build-progress');
-    if (prog) prog.textContent = recogBuildFiles.length ? `Wybrano plików: ${recogBuildFiles.length}` : '';
+    if (prog) prog.textContent = recogBuildFiles.length ? tr('rdata.files_selected', { count: recogBuildFiles.length }) : '';
   });
 
   byId('ml-studio-recog-build')?.addEventListener('click', async () => {
@@ -3306,8 +3363,8 @@ function renderRecogDataTab(panel, p) {
     // A server folder path makes the file picker optional: when given, Core reads
     // media straight from disk and no upload happens.
     const sourceDir = (byId('ml-studio-recog-build-srcdir')?.value || '').trim();
-    if (!sourceDir && !files.length) { toast('Wybierz pliki lub podaj folder na serwerze.', 'error'); return; }
-    if (!name) { toast('Podaj nazwę datasetu.', 'error'); return; }
+    if (!sourceDir && !files.length) { toast(tr('rdata.files_or_folder_required'), 'error'); return; }
+    if (!name) { toast(tr('rdata.name_required'), 'error'); return; }
     const btn = byId('ml-studio-recog-build');
     const prog = byId('ml-studio-recog-build-progress');
     btn?.setAttribute('disabled', '');
@@ -3315,26 +3372,26 @@ function renderRecogDataTab(panel, p) {
       if (!sourceDir) {
         const total = files.length;
         for (let i = 0; i < total; i += 1) {
-          if (prog) prog.textContent = `Wysyłanie ${i + 1} / ${total}: ${files[i].name}`;
+          if (prog) prog.textContent = tr('rdata.sending', { done: i + 1, total, name: files[i].name });
           await stageRecogMedia(pid, files[i]);
         }
       }
-      if (prog) prog.textContent = 'Uruchamianie budowy datasetu…';
+      if (prog) prog.textContent = tr('rdata.build_launching');
       const resp = await ApiBinary.one('mlStudioRecogBuildDatasetRequest', {
         projectId: pid, datasetName: name, fps, sourceDir: sourceDir || undefined,
       });
       const buildId = resp.buildId ?? '';
       if (resp.error || !buildId) {
-        toast(`Budowa datasetu: ${resp.error || 'nie udało się uruchomić'}`, 'error');
+        toast(tr('data.build_failed', { error: resp.error || tr('rdata.build_not_started') }), 'error');
         if (prog) prog.textContent = '';
         return;
       }
-      // Budowa biegnie ASYNCHRONICZNIE w tle — odpytuj postęp do zakończenia.
+      // Budowa biegnie ASYNCHRONICZNIE w tle - odpytuj postęp do zakończenia.
       await pollRecogBuild(pid, buildId, prog);
       recogBuildFiles = [];
       loadDataPreview(pid);
     } catch (err) {
-      toast(`Budowa datasetu: ${err.message}`, 'error');
+      toast(tr('data.build_failed', { error: err.message }), 'error');
       if (prog) prog.textContent = '';
     } finally {
       btn?.removeAttribute('disabled');
@@ -3344,7 +3401,7 @@ function renderRecogDataTab(panel, p) {
   byId('ml-studio-recog-register')?.addEventListener('click', async () => {
     const path = (byId('ml-studio-recog-path')?.value || '').trim();
     const name = (byId('ml-studio-recog-name')?.value || '').trim();
-    if (!path) { toast('Podaj ścieżkę katalogu COCO.', 'error'); return; }
+    if (!path) { toast(tr('rdata.coco_path_required'), 'error'); return; }
     const btn = byId('ml-studio-recog-register');
     btn?.setAttribute('disabled', '');
     try {
@@ -3352,11 +3409,11 @@ function renderRecogDataTab(panel, p) {
       const d = resp.dataset || {};
       const classes = d.columnCount ?? 0;
       const imgs = d.rowCount ?? 0;
-      toast(`Dataset zarejestrowany: ${imgs} obrazów, ${classes} klas.`, 'success');
+      toast(tr('rdata.registered', { images: imgs, classes }), 'success');
       loadDatasets(pid);
       loadDataPreview(pid);
     } catch (err) {
-      toast(`Rejestracja datasetu: ${err.message}`, 'error');
+      toast(tr('rdata.register_failed', { error: err.message }), 'error');
     } finally {
       btn?.removeAttribute('disabled');
     }
@@ -3413,11 +3470,11 @@ async function loadDataPreview(pid) {
           <div class="ss-foot">${foot}</div>
         </div>`;
       splitStats.innerHTML = total > 0
-        ? card('Wgrane', s.total, datasetName ? escapeHtml(datasetName) : 'wszystkie obrazy')
-          + card('Train', s.train, 'do treningu RF-DETR', 'train')
-          + card('Val', s.val, 'metryki w czasie treningu', 'val')
-          + card('Test', s.test, 'końcowa ewaluacja', 'test')
-        : `<div class="ml-studio-data-hint">Podział pojawi się po wczytaniu pierwszego datasetu.</div>`;
+        ? card(trh('rdata.split_uploaded'), s.total, datasetName ? escapeHtml(datasetName) : trh('rdata.split_all_images'))
+          + card('Train', s.train, trh('rdata.split_train_foot'), 'train')
+          + card('Val', s.val, trh('rdata.split_val_foot'), 'val')
+          + card('Test', s.test, trh('rdata.split_test_foot'), 'test')
+        : `<div class="ml-studio-data-hint">${trh('rdata.split_empty')}</div>`;
     }
   };
 
@@ -3429,12 +3486,12 @@ async function loadDataPreview(pid) {
       if (gallery) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'image');
-        empty.setAttribute('title', 'Brak obrazów');
-        empty.setAttribute('message', 'Wgraj pliki, wskaż folder na serwerze lub zarejestruj katalog COCO — miniatury pojawią się tutaj.');
+        empty.setAttribute('title', tr('rdata.no_images'));
+        empty.setAttribute('message', tr('rdata.no_images_message'));
         gallery.innerHTML = '';
         gallery.appendChild(empty);
       }
-      if (galleryMeta) galleryMeta.textContent = '0 obrazów';
+      if (galleryMeta) galleryMeta.textContent = tr('rdata.images_count', { n: 0, count: 0 });
       renderSplit(0, '');
       return;
     }
@@ -3446,7 +3503,7 @@ async function loadDataPreview(pid) {
     const imgResp = await ApiBinary.one('mlStudioRecogImagesListRequest', { datasetId });
     const images = JSON.parse(imgResp.imagesJson ?? '[]');
     const total = images.length;
-    if (galleryMeta) galleryMeta.textContent = `${formatNumber(total)} obrazów${datasetName ? ' · ' + escapeHtml(datasetName) : ''}`;
+    if (galleryMeta) galleryMeta.textContent = `${tr('rdata.images_count', { n: formatNumber(total), count: total })}${datasetName ? ' · ' + escapeHtml(datasetName) : ''}`;
     renderSplit(total, datasetName);
 
     if (gallery) {
@@ -3460,7 +3517,7 @@ async function loadDataPreview(pid) {
         </div>`).join('')
         + (overflow > 0 ? `<div class="ml-studio-thumb more">+${overflow}</div>` : '');
 
-      // Lazy-load miniatur (base64) — pojedyncze żądania per obraz, bez blokowania.
+      // Lazy-load miniatur (base64) - pojedyncze żądania per obraz, bez blokowania.
       for (const im of shown) {
         const cell = gallery.querySelector(`.ml-studio-thumb[data-image-id="${CSS.escape(String(im.image_id))}"]`);
         if (!cell) continue;
@@ -3486,7 +3543,7 @@ function openRecogImportRecordingsModal(pid) {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'xxl');
-  modal.setAttribute('title', 'Import klatek z nagrań TentaVision');
+  modal.setAttribute('title', tr('rec.modal_title'));
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -3532,9 +3589,9 @@ function openRecogImportRecordingsModal(pid) {
   };
 
   const PHASE_LABELS = {
-    extracting: 'Ekstrakcja klatek…',
-    labeling: 'Etykietowanie klatek…',
-    publishing: 'Publikacja do zbioru…',
+    extracting: tr('rec.phase_extracting'),
+    labeling: tr('rec.phase_labeling'),
+    publishing: tr('rec.phase_publishing'),
   };
 
   const refKey = (r) => r.recordingRef ?? '';
@@ -3542,7 +3599,7 @@ function openRecogImportRecordingsModal(pid) {
 
   const formatDuration = (ms) => {
     const s = Math.round(Number(ms) / 1000);
-    if (!Number.isFinite(s) || s <= 0) return '—';
+    if (!Number.isFinite(s) || s <= 0) return '-';
     const m = Math.floor(s / 60);
     const sec = s % 60;
     return m > 0 ? `${m} min ${sec} s` : `${sec} s`;
@@ -3593,18 +3650,18 @@ function openRecogImportRecordingsModal(pid) {
   const updatePreflight = () => {
     const pf = preflight();
     const selcount = body.querySelector('#ml-studio-rec-selcount');
-    if (selcount) selcount.textContent = pf.chosen ? `Wybrano: ${formatNumber(pf.chosen)}` : 'Nic nie wybrano';
+    if (selcount) selcount.textContent = pf.chosen ? tr('rec.selected_count', { count: formatNumber(pf.chosen) }) : tr('rec.nothing_selected');
     const kv = body.querySelector('#ml-studio-rec-preflight');
     if (kv) {
       kv.entries = [
-        { key: 'Wybrane nagrania', value: formatNumber(pf.chosen) },
+        { key: tr('rec.pf_selected'), value: formatNumber(pf.chosen) },
         {
-          key: 'Klipy × fps',
+          key: tr('rec.pf_clips'),
           value: pf.clips
-            ? `${formatNumber(pf.clips)} × ${state.fps} fps → ~${formatNumber(pf.clipFrames)} klatek${pf.unknownClips ? ` (+${pf.unknownClips} o nieznanej długości)` : ''}`
-            : '—',
+            ? `${tr('rec.pf_clips_value', { clips: formatNumber(pf.clips), fps: state.fps, frames: formatNumber(pf.clipFrames) })}${pf.unknownClips ? ` ${tr('rec.pf_unknown_clips', { count: pf.unknownClips })}` : ''}`
+            : '-',
         },
-        { key: 'Razem klatek (szac.)', value: `~${formatNumber(pf.totalFrames)}${pf.unknownClips ? ' + nieznane' : ''}` },
+        { key: tr('rec.pf_total'), value: `~${formatNumber(pf.totalFrames)}${pf.unknownClips ? ` ${tr('rec.pf_plus_unknown')}` : ''}` },
       ];
     }
     const startBtn = footer.querySelector('#ml-studio-rec-start');
@@ -3623,26 +3680,26 @@ function openRecogImportRecordingsModal(pid) {
       const ref = refKey(r);
       const created = Number(r.createdAt ?? 0);
       const dur = durationOf(r);
-      const durText = dur == null ? 'nieznana długość' : formatDuration(dur);
+      const durText = dur == null ? tr('rec.unknown_length') : formatDuration(dur);
       const f = estFrames(r, state.fps);
-      const framesText = f == null ? 'nieznana długość' : `~${formatNumber(f)}`;
+      const framesText = f == null ? tr('rec.unknown_length') : `~${formatNumber(f)}`;
       const plate = r.plateText;
       const adr = r.adrText;
       const thumbUrl = r.thumbUrl ?? '';
       const preview = thumbUrl
         ? `<img src="${escapeAttr(thumbUrl)}" loading="lazy" alt="" style="width:72px;height:44px;object-fit:cover;border-radius:6px;display:block;background:var(--surface-2)">`
-        : `<div style="width:72px;height:44px;border-radius:6px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;color:var(--text-3,#888);font-size:10px">brak</div>`;
+        : `<div style="width:72px;height:44px;border-radius:6px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;color:var(--text-3,#888);font-size:10px">${trh('rec.no_preview')}</div>`;
       return {
         recordingRef: ref,
         sel: checkCell(selected.has(ref)),
         preview,
-        camera: String(r.cameraId ?? '—'),
-        created: created ? new Date(created).toLocaleString('pl-PL') : '—',
+        camera: String(r.cameraId ?? '-'),
+        created: created ? new Date(created).toLocaleString(I18n.getLanguage()) : '-',
         duration: durText,
         frames: framesText,
         size: formatFileSize(r.fileSizeBytes),
-        plate: plate ? String(plate) : '—',
-        adr: adr ? String(adr) : '—',
+        plate: plate ? String(plate) : '-',
+        adr: adr ? String(adr) : '-',
       };
     });
     const cbAll = body.querySelector('#ml-studio-rec-selectall');
@@ -3656,25 +3713,25 @@ function openRecogImportRecordingsModal(pid) {
   };
 
   const renderError = (message) => {
-    body.innerHTML = `<div class="ml-studio-export-error">${sprite('alert')} <span>${escapeHtml(message || 'Import nie powiódł się.')}</span></div>`;
-    footer.innerHTML = '<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>';
+    body.innerHTML = `<div class="ml-studio-export-error">${sprite('alert')} <span>${escapeHtml(message || tr('rec.import_failed'))}</span></div>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
   const renderProgress = () => {
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0">
-        <div id="ml-studio-rec-phase" style="text-align:left">Ekstrakcja klatek…</div>
+        <div id="ml-studio-rec-phase" style="text-align:left">${trh('rec.phase_extracting')}</div>
         <tf-progress-bar id="ml-studio-rec-bar" value="0" tone="accent"></tf-progress-bar>
         <tf-key-value id="ml-studio-rec-counts"></tf-key-value>
       </div>
     `;
-    footer.innerHTML = '<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>';
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
   // Per-recording outcomes on completion (and on failure). A skipped clip (missing
-  // or purged file) stays visible with its verbatim reason — never collapsed away.
+  // or purged file) stays visible with its verbatim reason - never collapsed away.
   const renderOutcomes = (st) => {
     const failed = String(st.status || '') === 'failed';
     const outcomes = Array.isArray(st.outcomes) ? st.outcomes : [];
@@ -3687,24 +3744,24 @@ function openRecogImportRecordingsModal(pid) {
       <div style="display:flex;flex-direction:column;gap:12px">
         <div style="display:flex;align-items:center;gap:8px">
           ${failed ? sprite('alert') : sprite('check')}
-          <strong>${failed ? 'Import zakończony z błędem' : 'Import zakończony'}</strong>
-          <tf-badge tone="${failed ? 'danger' : 'success'}" value="${failed ? 'Błąd' : 'Gotowe'}"></tf-badge>
+          <strong>${trh(failed ? 'rec.done_failed' : 'rec.done')}</strong>
+          <tf-badge tone="${failed ? 'danger' : 'success'}" value="${escapeAttr(I18n.t(failed ? 'common.error' : 'common.ok'))}"></tf-badge>
         </div>
-        ${failed && errMsg ? `<tf-alert tone="danger" title="Błąd serwera" message="${escapeAttr(errMsg)}"></tf-alert>` : ''}
+        ${failed && errMsg ? `<tf-alert tone="danger" title="${trh('server_error')}" message="${escapeAttr(errMsg)}"></tf-alert>` : ''}
         <tf-key-value id="ml-studio-rec-summary"></tf-key-value>
         <div id="ml-studio-rec-outcomes-host"></div>
       </div>
     `;
-    footer.innerHTML = '<tf-button variant="primary" data-transfer-close>Zamknij</tf-button>';
+    footer.innerHTML = `<tf-button variant="primary" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
 
     const sum = body.querySelector('#ml-studio-rec-summary');
     if (sum) {
       sum.entries = [
-        { key: 'Klatki wycięte', value: formatNumber(framesExtracted) },
-        { key: 'Klatki oznaczone', value: formatNumber(framesLabeled) },
-        { key: 'Obrazy dodane (NIEzatwierdzone)', value: formatNumber(imagesAdded) },
-        { key: 'Wykrycia', value: formatNumber(detections) },
+        { key: tr('rec.frames_extracted'), value: formatNumber(framesExtracted) },
+        { key: tr('rec.frames_labeled'), value: formatNumber(framesLabeled) },
+        { key: tr('rec.images_added_unapproved'), value: formatNumber(imagesAdded) },
+        { key: tr('rec.detections'), value: formatNumber(detections) },
       ];
     }
     const host = body.querySelector('#ml-studio-rec-outcomes-host');
@@ -3712,35 +3769,35 @@ function openRecogImportRecordingsModal(pid) {
       if (!outcomes.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'info');
-        empty.setAttribute('title', 'Brak rozbicia per nagranie');
-        empty.setAttribute('message', 'Serwer nie zwrócił szczegółów dla poszczególnych nagrań.');
+        empty.setAttribute('title', tr('rec.no_breakdown'));
+        empty.setAttribute('message', tr('rec.no_breakdown_message'));
         host.appendChild(empty);
       } else {
         const table = document.createElement('tf-table');
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
-          <tf-column key="stan" label="Stan" renderer="chip"></tf-column>
-          <tf-column key="recording" label="Nagranie"></tf-column>
-          <tf-column key="frames" label="Klatki" renderer="num"></tf-column>
-          <tf-column key="detections" label="Wykrycia" renderer="num"></tf-column>
-          <tf-column key="skippedFrames" label="Pominięte klatki" renderer="num"></tf-column>
-          <tf-column key="reason" label="Powód pominięcia"></tf-column>
+          <tf-column key="stan" label="${trh('rec.col_state')}" renderer="chip"></tf-column>
+          <tf-column key="recording" label="${trh('rec.col_recording')}"></tf-column>
+          <tf-column key="frames" label="${trh('rec.col_frames')}" renderer="num"></tf-column>
+          <tf-column key="detections" label="${trh('rec.detections')}" renderer="num"></tf-column>
+          <tf-column key="skippedFrames" label="${trh('rec.col_skipped_frames')}" renderer="num"></tf-column>
+          <tf-column key="reason" label="${trh('rec.col_skip_reason')}"></tf-column>
         `;
         table.rows = outcomes.map((o) => {
           const skipped = o.skipped ?? null;
           return {
-            stan: skipped ? { status: 'warn', label: 'pominięto' } : { status: 'ok', label: 'ok' },
-            recording: String(o.recordingRef ?? '—'),
+            stan: skipped ? { status: 'warn', label: tr('rec.skipped') } : { status: 'ok', label: 'ok' },
+            recording: String(o.recordingRef ?? '-'),
             frames: formatNumber(o.frames ?? 0),
             detections: formatNumber(o.detections ?? 0),
             skippedFrames: formatNumber(o.skippedFrames ?? 0),
-            reason: skipped ? String(skipped) : '—',
+            reason: skipped ? String(skipped) : '-',
           };
         });
         host.appendChild(table);
       }
     }
-    // Odśwież galerię/statystyki zakładki „Dane" — doszły nowe obrazy do zbioru.
+    // Odśwież galerię/statystyki zakładki „Dane" - doszły nowe obrazy do zbioru.
     loadDataPreview(pid);
   };
 
@@ -3752,7 +3809,7 @@ function openRecogImportRecordingsModal(pid) {
         st = await ApiBinary.one('mlStudioRecogImportRecordingsStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || 'Błąd protokołu importu.');
+        renderError(err.message || tr('rec.protocol_error'));
         return;
       }
       if (!modal.isConnected) return;
@@ -3767,17 +3824,17 @@ function openRecogImportRecordingsModal(pid) {
       const phaseEl = body.querySelector('#ml-studio-rec-phase');
       // Known phases map to a friendly label; any other non-empty phase string
       // (e.g. "pobieranie z węzła NodeB") is shown verbatim, never blanked.
-      if (phaseEl) phaseEl.textContent = PHASE_LABELS[phase] || (phase || 'Przetwarzanie…');
+      if (phaseEl) phaseEl.textContent = PHASE_LABELS[phase] || (phase || tr('processing'));
       const bar = body.querySelector('#ml-studio-rec-bar');
       if (bar) bar.setAttribute('value', String(recTotal ? Math.min(100, Math.round((recDone / recTotal) * 100)) : 0));
       const kv = body.querySelector('#ml-studio-rec-counts');
       if (kv) {
         kv.entries = [
-          { key: 'Nagrania', value: `${formatNumber(recDone)} / ${formatNumber(recTotal)}` },
-          { key: 'Klatki wycięte', value: formatNumber(st.framesExtracted ?? 0) },
-          { key: 'Klatki oznaczone', value: formatNumber(st.framesLabeled ?? 0) },
-          { key: 'Obrazy dodane', value: formatNumber(st.imagesAdded ?? 0) },
-          { key: 'Wykrycia', value: formatNumber(st.detections ?? 0) },
+          { key: tr('rec.recordings'), value: `${formatNumber(recDone)} / ${formatNumber(recTotal)}` },
+          { key: tr('rec.frames_extracted'), value: formatNumber(st.framesExtracted ?? 0) },
+          { key: tr('rec.frames_labeled'), value: formatNumber(st.framesLabeled ?? 0) },
+          { key: tr('rec.images_added'), value: formatNumber(st.imagesAdded ?? 0) },
+          { key: tr('rec.detections'), value: formatNumber(st.detections ?? 0) },
         ];
       }
       setTimeout(tick, PROJECT_TRANSFER_POLL_MS);
@@ -3787,8 +3844,8 @@ function openRecogImportRecordingsModal(pid) {
 
   const startImport = async () => {
     const refs = Array.from(selected);
-    if (!refs.length) { toast('Wybierz przynajmniej jedno nagranie.', 'error'); return; }
-    if (!state.targetDatasetId) { toast('Wybierz zbiór docelowy.', 'error'); return; }
+    if (!refs.length) { toast(tr('rec.select_one'), 'error'); return; }
+    if (!state.targetDatasetId) { toast(tr('rec.select_target'), 'error'); return; }
     const autolabel = modal.querySelector('#ml-studio-rec-autolabel')?.checked === true;
     const startBtn = footer.querySelector('#ml-studio-rec-start');
     if (startBtn) startBtn.setAttribute('disabled', '');
@@ -3806,11 +3863,11 @@ function openRecogImportRecordingsModal(pid) {
       jobId = resp.jobId;
     } catch (err) {
       if (startBtn) startBtn.removeAttribute('disabled');
-      toast(err.message || 'Nie udało się uruchomić importu.', 'error');
+      toast(err.message || tr('rec.start_failed'), 'error');
       return;
     }
     if (!jobId) {
-      renderError('Serwer nie zwrócił identyfikatora zadania importu.');
+      renderError(tr('rec.no_job_id'));
       return;
     }
     renderProgress();
@@ -3825,7 +3882,7 @@ function openRecogImportRecordingsModal(pid) {
     const cams = Array.from(new Set(
       state.recordings.map((r) => String(r.cameraId ?? '')).filter(Boolean),
     ));
-    const opts = [{ value: '', label: 'Wszystkie kamery' }, ...cams.map((c) => ({ value: c, label: c }))];
+    const opts = [{ value: '', label: tr('rec.all_cameras') }, ...cams.map((c) => ({ value: c, label: c }))];
     camSel.setOptions(opts, state.cameraFilter || '');
   };
 
@@ -3846,10 +3903,10 @@ function openRecogImportRecordingsModal(pid) {
       state.recordings = Array.isArray(recResp.items) ? recResp.items : [];
     } catch (err) {
       if (!modal.isConnected) return;
-      // Node unreachable / not trusted / timeout — show the server error verbatim
+      // Node unreachable / not trusted / timeout - show the server error verbatim
       // and leave the table empty instead of crashing the modal.
       if (errHost) {
-        errHost.innerHTML = `<tf-alert tone="danger" title="Nie udało się wczytać nagrań z noda" message="${escapeAttr(err.message || 'Błąd protokołu.')}"></tf-alert>`;
+        errHost.innerHTML = `<tf-alert tone="danger" title="${trh('rec.node_load_failed')}" message="${escapeAttr(err.message || tr('protocol_error_short'))}"></tf-alert>`;
       }
     }
     applyCameraOptions();
@@ -3860,27 +3917,27 @@ function openRecogImportRecordingsModal(pid) {
     const noDatasets = state.datasets.length === 0;
     const noRecordings = state.recordings.length === 0;
     body.innerHTML = `
-      <p class="ml-studio-export-intro">Wytnij klatki z nagrań TentaVision i dołącz je do <strong>istniejącego</strong> zbioru oznaczeń. Nowe klatki mogą zostać wstępnie oznaczone przez modele (tablice ADR, tablice rejestracyjne, naklejki i ich stan) — człowiek tylko poprawia. Zatwierdzona praca pozostaje nietknięta.</p>
-      ${noDatasets ? '<tf-alert tone="warning" title="Brak zbioru docelowego" message="Ten import tylko UZUPEŁNIA istniejący zbiór COCO. Zarejestruj lub zbuduj dataset w zakładce „Dane", zanim zaimportujesz klatki z nagrań."></tf-alert>' : ''}
+      <p class="ml-studio-export-intro">${tr('rec.intro')}</p>
+      ${noDatasets ? `<tf-alert tone="warning" title="${trh('rec.no_target_title')}" message="${trh('rec.no_target_message')}"></tf-alert>` : ''}
       <div style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
-        <tf-select id="ml-studio-rec-dataset" label="Zbiór docelowy (istniejący)" placeholder="wybierz zbiór COCO"></tf-select>
-        <tf-select id="ml-studio-rec-source" label="Źródło nagrań"></tf-select>
+        <tf-select id="ml-studio-rec-dataset" label="${trh('rec.target_dataset')}" placeholder="${trh('rec.target_dataset_placeholder')}"></tf-select>
+        <tf-select id="ml-studio-rec-source" label="${trh('rec.source')}"></tf-select>
         <div id="ml-studio-rec-source-hint"></div>
         <div id="ml-studio-rec-source-error"></div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
-          <tf-select id="ml-studio-rec-camera" label="Kamera" style="min-width:180px"></tf-select>
-          <tf-input id="ml-studio-rec-from" type="date" label="Od dnia" style="min-width:150px"></tf-input>
-          <tf-input id="ml-studio-rec-to" type="date" label="Do dnia" style="min-width:150px"></tf-input>
+          <tf-select id="ml-studio-rec-camera" label="${trh('rec.camera')}" style="min-width:180px"></tf-select>
+          <tf-input id="ml-studio-rec-from" type="date" label="${trh('rec.date_from')}" style="min-width:150px"></tf-input>
+          <tf-input id="ml-studio-rec-to" type="date" label="${trh('rec.date_to')}" style="min-width:150px"></tf-input>
         </div>
         <div style="display:flex;align-items:center;gap:12px">
-          <tf-checkbox id="ml-studio-rec-selectall" label="Zaznacz wszystkie widoczne"></tf-checkbox>
+          <tf-checkbox id="ml-studio-rec-selectall" label="${trh('rec.select_all_visible')}"></tf-checkbox>
           <span id="ml-studio-rec-selcount" style="font-size:12px;color:var(--text-3,#888)"></span>
         </div>
-        ${noRecordings && !state.sourceNodeId ? '<tf-alert tone="info" message="Brak nagrań TentaVision do zaimportowania."></tf-alert>' : ''}
+        ${noRecordings && !state.sourceNodeId ? `<tf-alert tone="info" message="${trh('rec.no_recordings')}"></tf-alert>` : ''}
         <div id="ml-studio-rec-table-host" style="overflow-x:auto"></div>
         <div style="display:flex;gap:24px;flex-wrap:wrap">
           <div>
-            <div style="font-size:12px;font-weight:600;margin-bottom:4px">Klatki na sekundę (klipy)</div>
+            <div style="font-size:12px;font-weight:600;margin-bottom:4px">${trh('rec.fps_label')}</div>
             <tf-segmented id="ml-studio-rec-fps" value="5">
               <option value="1">1</option>
               <option value="3">3</option>
@@ -3889,28 +3946,28 @@ function openRecogImportRecordingsModal(pid) {
             </tf-segmented>
           </div>
           <div>
-            <div style="font-size:12px;font-weight:600;margin-bottom:4px">Auto-etykietowanie</div>
+            <div style="font-size:12px;font-weight:600;margin-bottom:4px">${trh('rec.autolabel')}</div>
             <div style="display:flex;align-items:center;gap:8px">
               <tf-toggle id="ml-studio-rec-autolabel" checked></tf-toggle>
-              <span style="font-size:12px;color:var(--text-3,#888)">wstępne oznaczenia modeli — punkt startu do poprawy</span>
+              <span style="font-size:12px;color:var(--text-3,#888)">${trh('rec.autolabel_hint')}</span>
             </div>
           </div>
           <div>
-            <div style="font-size:12px;font-weight:600;margin-bottom:4px">Kolizja nazw</div>
+            <div style="font-size:12px;font-weight:600;margin-bottom:4px">${trh('rec.collision')}</div>
             <tf-segmented id="ml-studio-rec-collision" value="suffix">
-              <option value="suffix">Sufiks</option>
-              <option value="skip">Pomiń</option>
+              <option value="suffix">${trh('rec.collision_suffix')}</option>
+              <option value="skip">${trh('rec.collision_skip')}</option>
             </tf-segmented>
-            <div style="font-size:11px;color:var(--text-3,#888);max-width:280px;margin-top:4px">Nadpisywania nie ma świadomie — istniejący obraz może już nieść zatwierdzoną pracę człowieka.</div>
+            <div style="font-size:11px;color:var(--text-3,#888);max-width:280px;margin-top:4px">${trh('rec.collision_hint')}</div>
           </div>
         </div>
         <tf-key-value id="ml-studio-rec-preflight"></tf-key-value>
-        <tf-alert tone="info" message="Nowe klatki trafiają jako NIEzatwierdzone (do przeglądu). Auto-etykiety to punkt startu, nie ostateczna prawda. Istniejąca, zatwierdzona praca pozostaje nietknięta."></tf-alert>
+        <tf-alert tone="info" message="${trh('rec.unapproved_note')}"></tf-alert>
       </div>
     `;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-transfer-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="download" id="ml-studio-rec-start" disabled>Importuj klatki</tf-button>
+      <tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="download" id="ml-studio-rec-start" disabled>${trh('rec.import_frames')}</tf-button>
     `;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     footer.querySelector('#ml-studio-rec-start')?.addEventListener('click', startImport);
@@ -3931,13 +3988,13 @@ function openRecogImportRecordingsModal(pid) {
     const renderSourceHint = () => {
       if (!srcHint) return;
       srcHint.innerHTML = state.sourceNodeId
-        ? '<tf-alert tone="info" message="Nagrania zostaną pobrane z wybranego noda przez mesh, a klatki wyodrębnione i oznaczone lokalnie."></tf-alert>'
+        ? `<tf-alert tone="info" message="${trh('rec.source_hint')}"></tf-alert>`
         : '';
     };
     if (srcSel?.setOptions) {
       const trusted = state.peers.filter(isTrustedPeer);
       const opts = [
-        { value: '', label: 'Ten node (lokalny)' },
+        { value: '', label: tr('rec.source_local') },
         ...trusted.map((p) => ({
           value: peerNodeIdHex(p),
           label: p.displayName || peerNodeIdHex(p).slice(0, 12),
@@ -3991,13 +4048,13 @@ function openRecogImportRecordingsModal(pid) {
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
         <tf-column key="sel" label="" renderer="html"></tf-column>
-        <tf-column key="preview" label="Podgląd" renderer="html"></tf-column>
-        <tf-column key="camera" label="Kamera"></tf-column>
-        <tf-column key="created" label="Data i czas"></tf-column>
-        <tf-column key="duration" label="Długość"></tf-column>
-        <tf-column key="frames" label="Klatki (szac.)"></tf-column>
-        <tf-column key="size" label="Rozmiar" renderer="num"></tf-column>
-        <tf-column key="plate" label="Rejestracja"></tf-column>
+        <tf-column key="preview" label="${escapeAttr(I18n.t('common.preview'))}" renderer="html"></tf-column>
+        <tf-column key="camera" label="${trh('rec.camera')}"></tf-column>
+        <tf-column key="created" label="${trh('rec.col_datetime')}"></tf-column>
+        <tf-column key="duration" label="${trh('rec.col_duration')}"></tf-column>
+        <tf-column key="frames" label="${trh('rec.col_frames_est')}"></tf-column>
+        <tf-column key="size" label="${trh('col_size')}" renderer="num"></tf-column>
+        <tf-column key="plate" label="${trh('rec.col_plate')}"></tf-column>
         <tf-column key="adr" label="ADR"></tf-column>
       `;
       table.addEventListener('row-click', (e) => {
@@ -4014,11 +4071,11 @@ function openRecogImportRecordingsModal(pid) {
 
   const loadInitial = async () => {
     body.innerHTML = '<div class="ml-studio-loading"><tf-spinner></tf-spinner></div>';
-    footer.innerHTML = '<tf-button variant="ghost" data-transfer-close>Anuluj</tf-button>';
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     try {
       // Peers are optional context for the source picker: a failed call or an empty
-      // mesh must not break the modal — we just fall back to the local-only option.
+      // mesh must not break the modal - we just fall back to the local-only option.
       const peersP = ApiBinary.one('meshPeersListRequest', {})
         .then((r) => (Array.isArray(r.peers) ? r.peers : []))
         .catch(() => []);
@@ -4034,7 +4091,7 @@ function openRecogImportRecordingsModal(pid) {
       state.peers = peers;
     } catch (err) {
       if (!modal.isConnected) return;
-      renderError(err.message || 'Nie udało się wczytać nagrań.');
+      renderError(err.message || tr('rec.load_failed'));
       return;
     }
     renderForm();
@@ -4045,13 +4102,13 @@ function openRecogImportRecordingsModal(pid) {
   loadInitial();
 }
 
-// Zakładka "Anotacje" — edytor bboxów COCO: galeria obrazów + płótno z rysowaniem,
+// Zakładka "Anotacje" - edytor bboxów COCO: galeria obrazów + płótno z rysowaniem,
 // przesuwaniem, resize (uchwyty), zmianą klasy, usuwaniem; zapis do COCO.
-// Zakładka "Anotacje" rozpoznawania — układ 3-kolumnowy (port z mockupu
+// Zakładka "Anotacje" rozpoznawania - układ 3-kolumnowy (port z mockupu
 // r02-anotacja.html, namespaced prefiksami ml-studio-annotate-):
-//   LEWA   — postęp datasetu + lista obrazów ze statusem ramek,
-//   CENTRUM— płótno z edytowalnymi ramkami (rysowanie/przesuwanie/skala),
-//   PRAWA  — pre-label modelem (RF-DETR działa, OWLv2/Qwen3-VL „wkrótce"),
+//   LEWA   - postęp datasetu + lista obrazów ze statusem ramek,
+//   CENTRUM- płótno z edytowalnymi ramkami (rysowanie/przesuwanie/skala),
+//   PRAWA  - pre-label modelem (RF-DETR działa, OWLv2/Qwen3-VL „wkrótce"),
 //            klasy ze schematu (kolor + skrót cyfrowy) oraz panel atrybutów
 //            zaznaczonej ramki generowany z atrybutów klasy w schemacie.
 // Klasy i atrybuty pochodzą ze schematu projektu (mlStudioSchemaGetRequest);
@@ -4059,7 +4116,7 @@ function openRecogImportRecordingsModal(pid) {
 function renderRecogAnnotateTab(panel, p) {
   const pid = projectId(p);
   // Stan edytora. `boxes[i]` niesie też `score`/`predicted` (ramki z pre-labelu)
-  // oraz `attributes` (wartości atrybutów ze schematu) — round-trip przez COCO.
+  // oraz `attributes` (wartości atrybutów ze schematu) - round-trip przez COCO.
   const S = {
     datasetId: '', images: [], categories: [], curIdx: -1,
     origW: 0, origH: 0, boxes: [], sel: -1, dirty: false,
@@ -4069,11 +4126,11 @@ function renderRecogAnnotateTab(panel, p) {
 
   // Modele pre-label: tylko RF-DETR jest podpięty pod wbudowany autolabel.
   // OWLv2 i Qwen3-VL pojawiają się w pickerze (zgodnie z mockupem), ale są
-  // oznaczone „wkrótce" i wyłączone — żaden klik nie udaje działania.
+  // oznaczone „wkrótce" i wyłączone - żaden klik nie udaje działania.
   const PRELABEL_MODELS = [
-    { id: 'rf-detr', name: 'RF-DETR', meta: 'detekcja boxów · ramki + klasa', ready: true },
-    { id: 'owlv2', name: 'OWLv2', meta: 'open-vocab · po opisie tekstowym', ready: false },
-    { id: 'qwen3-vl', name: 'Qwen3-VL', meta: 'multimodal · ramki + atrybuty (OCR)', ready: false },
+    { id: 'rf-detr', name: 'RF-DETR', meta: tr('annotate.model_rfdetr'), ready: true },
+    { id: 'owlv2', name: 'OWLv2', meta: tr('annotate.model_owlv2'), ready: false },
+    { id: 'qwen3-vl', name: 'Qwen3-VL', meta: tr('annotate.model_qwen3vl'), ready: false },
   ];
 
   panel.innerHTML = `
@@ -4085,8 +4142,8 @@ function renderRecogAnnotateTab(panel, p) {
             <tf-progress-bar id="ml-studio-annotate-progress" value="0"></tf-progress-bar>
             <span class="ml-studio-annotate-pct" id="ml-studio-annotate-pct">0%</span>
           </div>
-          <div class="ml-studio-annotate-progress-meta" id="ml-studio-annotate-progress-meta">0 z 0 oznaczonych</div>
-          <tf-select id="ml-studio-annotate-dataset" label="Dataset COCO"></tf-select>
+          <div class="ml-studio-annotate-progress-meta" id="ml-studio-annotate-progress-meta">${trh('annotate.progress_meta', { labeled: 0, total: 0, approved: 0 })}</div>
+          <tf-select id="ml-studio-annotate-dataset" label="${trh('annotate.dataset_coco')}"></tf-select>
           <div class="ml-studio-annotate-task-list" id="ml-studio-annotate-task-list"></div>
         </aside>
 
@@ -4096,23 +4153,23 @@ function renderRecogAnnotateTab(panel, p) {
         </section>
 
         <aside class="ml-studio-annotate-side" id="ml-studio-annotate-side">
-          <tf-button class="ml-studio-prelabel-btn" id="ml-studio-annotate-prelabel" variant="primary" icon="zap">Pre-oznacz modelem</tf-button>
+          <tf-button class="ml-studio-prelabel-btn" id="ml-studio-annotate-prelabel" variant="primary" icon="zap">${trh('annotate.prelabel')}</tf-button>
           <span class="ml-studio-data-hint" id="ml-studio-annotate-prelabel-prog"></span>
 
           <div class="ml-studio-annotate-card">
-            <div class="ml-studio-annotate-card-title">Model wstępnie oznaczający (z serwisu)</div>
+            <div class="ml-studio-annotate-card-title">${trh('annotate.prelabel_model')}</div>
             <div class="ml-studio-annotate-models" id="ml-studio-annotate-models"></div>
-            <tf-input id="ml-studio-annotate-threshold" type="number" label="Próg detekcji" value="0.5" min="0.5" max="1" step="0.05"></tf-input>
-            <p class="ml-studio-annotate-card-note">Predykcje pojawią się jako kropkowane ramki — akceptuj (klik) lub popraw.</p>
+            <tf-input id="ml-studio-annotate-threshold" type="number" label="${trh('annotate.threshold')}" value="0.5" min="0.5" max="1" step="0.05"></tf-input>
+            <p class="ml-studio-annotate-card-note">${trh('annotate.prelabel_note')}</p>
           </div>
 
           <div class="ml-studio-annotate-card">
-            <div class="ml-studio-annotate-card-title">${sprite('grid-2x2')} Klasy (ze schematu)</div>
+            <div class="ml-studio-annotate-card-title">${sprite('grid-2x2')} ${trh('annotate.classes_title')}</div>
             <div class="ml-studio-annotate-classes" id="ml-studio-annotate-classes"></div>
           </div>
 
           <div class="ml-studio-annotate-card" id="ml-studio-annotate-attrs">
-            <div class="ml-studio-annotate-card-title">Atrybuty zaznaczonej ramki</div>
+            <div class="ml-studio-annotate-card-title">${trh('annotate.attrs_title')}</div>
             <div id="ml-studio-annotate-attrs-body"></div>
           </div>
         </aside>
@@ -4134,7 +4191,7 @@ function renderRecogAnnotateTab(panel, p) {
     try {
       const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: pid });
       const list = (resp.datasets || []).filter((d) => (d.kind || '') === 'coco_path');
-      const opts = list.map((d) => ({ value: d.datasetId, label: `${d.name} (${d.rowCount ?? 0} obr.)` }));
+      const opts = list.map((d) => ({ value: d.datasetId, label: tr('annotate.dataset_option', { name: d.name, count: d.rowCount ?? 0 }) }));
       if (sel?.setOptions) sel.setOptions(opts, opts.length ? opts[0].value : null);
       if (opts.length) { S.datasetId = opts[0].value; await loadImages(); }
       sel?.addEventListener('change', async (e) => { S.datasetId = e.detail?.value || sel.value; await loadImages(); });
@@ -4156,7 +4213,7 @@ function renderRecogAnnotateTab(panel, p) {
     } catch { S.dicts = []; }
   }
 
-  // Klasy do panelu prawego + mapy nazwa↔kolor: ze schematu, a gdy pusty —
+  // Klasy do panelu prawego + mapy nazwa↔kolor: ze schematu, a gdy pusty -
   // z kategorii COCO datasetu (zgodnie z zasiewem zakładki Schemat).
   function effectiveClasses() {
     if (S.schemaClasses.length) {
@@ -4191,7 +4248,7 @@ function renderRecogAnnotateTab(panel, p) {
         </div>
         ${m.ready
           ? (m.id === S.prelabelModel ? `<span class="m-check">${sprite('check')}</span>` : '')
-          : '<tf-chip status="warning" label="wkrótce"></tf-chip>'}
+          : `<tf-chip status="warning" label="${trh('soon')}"></tf-chip>`}
       </div>`).join('');
     host.querySelectorAll('.ml-studio-model-pick').forEach((el) => {
       const id = el.getAttribute('data-model');
@@ -4203,23 +4260,23 @@ function renderRecogAnnotateTab(panel, p) {
 
   // ----- Pre-label (RF-DETR) -----
   byId('ml-studio-annotate-prelabel')?.addEventListener('click', async () => {
-    if (S.prelabelModel !== 'rf-detr') { toast('Wybrany model nie jest jeszcze podpięty.', 'error'); return; }
-    if (!S.datasetId) { toast('Wybierz dataset COCO.', 'error'); return; }
+    if (S.prelabelModel !== 'rf-detr') { toast(tr('annotate.model_not_wired'), 'error'); return; }
+    if (!S.datasetId) { toast(tr('annotate.select_dataset'), 'error'); return; }
     const btn = byId('ml-studio-annotate-prelabel');
     const prog = byId('ml-studio-annotate-prelabel-prog');
     btn.setAttribute('disabled', '');
     try {
       const resp = await ApiBinary.one('mlStudioRecogAutolabelRequest', { datasetId: S.datasetId, threshold: S.threshold, mode: 'only_empty' });
-      if (resp.status === 'failed' || resp.error) throw new Error(resp.error || 'start nieudany');
+      if (resp.status === 'failed' || resp.error) throw new Error(resp.error || tr('annotate.start_failed'));
       const jobId = resp.jobId;
-      if (prog) prog.textContent = 'Pre-oznaczanie…';
+      if (prog) prog.textContent = tr('annotate.prelabeling');
       await pollRecogAutolabel(jobId, prog, async () => {
         await loadImages();
         if (S.curIdx >= 0) await selectImage(S.curIdx);
       });
     } catch (err) {
       if (prog) prog.textContent = '';
-      toast(`Pre-oznaczanie: ${err.message}`, 'error');
+      toast(tr('annotate.prelabel_failed', { error: err.message }), 'error');
     } finally {
       btn.removeAttribute('disabled');
     }
@@ -4236,7 +4293,7 @@ function renderRecogAnnotateTab(panel, p) {
       renderTaskList();
       renderClassPanel();
       if (S.images.length) selectImage(0);
-      else { byId('ml-studio-annotate-stage').innerHTML = '<div class="ml-studio-ft-chart-empty">Brak obrazów w datasecie.</div>'; }
+      else { byId('ml-studio-annotate-stage').innerHTML = `<div class="ml-studio-ft-chart-empty">${trh('annotate.no_images')}</div>`; }
     } catch (err) { host.innerHTML = `<div class="ml-studio-ft-done-msg error">${escapeHtml(err.message)}</div>`; }
   }
 
@@ -4247,24 +4304,21 @@ function renderRecogAnnotateTab(panel, p) {
     const pct = total ? Math.round((labeled / total) * 100) : 0;
     byId('ml-studio-annotate-progress')?.setAttribute('value', String(pct));
     byId('ml-studio-annotate-pct').textContent = `${pct}%`;
-    byId('ml-studio-annotate-progress-meta').textContent = I18n.t('ml_studio.annotate.progress_meta', { labeled, total, approved });
+    byId('ml-studio-annotate-progress-meta').textContent = tr('annotate.progress_meta', { labeled, total, approved });
   }
 
   function imageStatus(im, i) {
     if (i === S.curIdx) {
       const n = S.boxes.length ? S.boxes.length : (im.ann_count || 0);
-      return `${I18n.t('ml_studio.annotate.editing_now')}${n ? ` · ${boxCount(n)}` : ''}`;
+      return `${tr('annotate.editing_now')}${n ? ` · ${boxCount(n)}` : ''}`;
     }
     const n = im.ann_count || 0;
-    if (im.approved) return `${I18n.t('ml_studio.annotate.approved')}${n ? ` · ${boxCount(n)}` : ''}`;
-    return n > 0 ? boxCount(n) : I18n.t('ml_studio.annotate.unlabeled');
+    if (im.approved) return `${tr('annotate.approved')}${n ? ` · ${boxCount(n)}` : ''}`;
+    return n > 0 ? boxCount(n) : tr('annotate.unlabeled');
   }
 
-  // Polski zachowuje deklinację (ramka/ramki/ramek); pozostałe języki używają
-  // zlokalizowanego szablonu „{n} boxes".
-  function plRamki(n) { return n === 1 ? 'ramka' : (n >= 2 && n <= 4 ? 'ramki' : 'ramek'); }
   function boxCount(n) {
-    return I18n.getLanguage() === 'pl' ? `${n} ${plRamki(n)}` : I18n.t('ml_studio.annotate.boxes', { n });
+    return tr('annotate.box_count', { n });
   }
 
   function renderTaskList() {
@@ -4299,7 +4353,7 @@ function renderRecogAnnotateTab(panel, p) {
         <span class="c-name">${escapeHtml(c.name)}</span>
         ${i < 9 ? `<span class="c-key">${i + 1}</span>` : ''}
       </div>`).join('')
-      + `<a class="ml-studio-class-add" href="#/ml-studio/${escapeAttr(pid)}?tab=schemat">${sprite('plus')} Dodaj klasę w schemacie</a>`;
+      + `<a class="ml-studio-class-add" href="#/ml-studio/${escapeAttr(pid)}?tab=schemat">${sprite('plus')} ${trh('annotate.add_class')}</a>`;
     host.querySelectorAll('.ml-studio-class-row').forEach((el) => {
       el.addEventListener('click', () => assignClass(el.getAttribute('data-class')));
     });
@@ -4307,15 +4361,15 @@ function renderRecogAnnotateTab(panel, p) {
 
   // Przypisuje klasę o danej nazwie zaznaczonej ramce (po cat_id z kategorii COCO).
   function assignClass(name) {
-    if (S.sel < 0) { toast('Najpierw zaznacz ramkę.', 'error'); return; }
+    if (S.sel < 0) { toast(tr('annotate.select_box_first'), 'error'); return; }
     const cat = S.categories.find((c) => c.name === name);
-    if (!cat) { toast('Klasa nie ma odpowiednika w kategoriach datasetu.', 'error'); return; }
+    if (!cat) { toast(tr('annotate.class_not_in_dataset'), 'error'); return; }
     S.boxes[S.sel].category_id = cat.id; S.dirty = true;
     drawBoxes(); renderAttrPanel();
   }
 
   function maybeLeave(fn) {
-    if (S.dirty && !confirm('Masz niezapisane zmiany. Porzucić je?')) return;
+    if (S.dirty && !confirm(tr('annotate.discard_confirm'))) return;
     fn();
   }
 
@@ -4360,8 +4414,8 @@ function renderRecogAnnotateTab(panel, p) {
       <tf-button id="ml-studio-annotate-next" variant="ghost" icon="chevron-right"></tf-button>
       <span class="ml-studio-annotate-filemeta">${escapeHtml(im?.file_name || '')} · ${S.origW}×${S.origH}</span>
       <div class="ml-studio-annotate-save-group">
-        <tf-button id="ml-studio-annotate-save" variant="secondary" icon="download">${escapeHtml(I18n.t('ml_studio.annotate.save'))}</tf-button>
-        <tf-button id="ml-studio-annotate-save-approve" variant="primary" icon="check">${escapeHtml(I18n.t('ml_studio.annotate.save_and_approve'))}</tf-button>
+        <tf-button id="ml-studio-annotate-save" variant="secondary" icon="download">${trh('annotate.save')}</tf-button>
+        <tf-button id="ml-studio-annotate-save-approve" variant="primary" icon="check">${trh('annotate.save_and_approve')}</tf-button>
       </div>`;
     byId('ml-studio-annotate-prev').addEventListener('click', () => maybeLeave(() => selectImage(S.curIdx - 1)));
     byId('ml-studio-annotate-next').addEventListener('click', () => maybeLeave(() => selectImage(S.curIdx + 1)));
@@ -4372,7 +4426,7 @@ function renderRecogAnnotateTab(panel, p) {
   function renderStage(src) {
     const stage = byId('ml-studio-annotate-stage');
     // The SVG overlay must cover the image's RENDERED rectangle exactly, not the
-    // whole stage — otherwise letterboxing (which changes on window resize) shifts
+    // whole stage - otherwise letterboxing (which changes on window resize) shifts
     // and scales the boxes off the picture. A shrink-to-image wrapper makes the SVG
     // share the image's box, so boxes stay pinned to the picture at any size.
     stage.innerHTML = `
@@ -4382,7 +4436,7 @@ function renderRecogAnnotateTab(panel, p) {
       </div>`;
     const svg = byId('annot-svg');
     // Property assignment (NOT addEventListener) so re-rendering the stage can never
-    // stack duplicate handlers — stacked pointerdown listeners would create one box
+    // stack duplicate handlers - stacked pointerdown listeners would create one box
     // per past render on a single click. Pointer capture routes move/up back to the
     // svg even when the pointer leaves it, so no leaky global window listener is needed.
     svg.onpointerdown = (ev) => { try { svg.setPointerCapture(ev.pointerId); } catch (_) {} onDown(ev); };
@@ -4432,7 +4486,7 @@ function renderRecogAnnotateTab(panel, p) {
       S.drag = { mode: 'resize', handle: t.getAttribute('data-handle'), orig: { ...S.boxes[S.sel] } };
     } else if (t.hasAttribute && t.hasAttribute('data-box')) {
       S.sel = Number(t.getAttribute('data-box'));
-      // Klik w predykcję akceptuje ją (solid) — pierwszy klik zaznacza, akceptacja
+      // Klik w predykcję akceptuje ją (solid) - pierwszy klik zaznacza, akceptacja
       // dzieje się przy zwolnieniu bez przeciągnięcia (onUp).
       S.drag = { mode: 'move', startX: p0.x, startY: p0.y, orig: { ...S.boxes[S.sel] }, wasPredicted: S.boxes[S.sel].predicted };
       renderAttrPanel();
@@ -4471,7 +4525,7 @@ function renderRecogAnnotateTab(panel, p) {
     else if (S.drag.mode === 'move' && b && S.drag.wasPredicted) {
       // Klik bez przeciągnięcia w ramkę-predykcję = akceptacja (staje się solid).
       const moved = ev && (Math.abs((toOrig(ev).x) - S.drag.startX) > 2 || Math.abs((toOrig(ev).y) - S.drag.startY) > 2);
-      if (!moved) { b.predicted = false; b.score = null; S.dirty = true; toast('Ramka zaakceptowana.', 'success'); }
+      if (!moved) { b.predicted = false; b.score = null; S.dirty = true; toast(tr('annotate.box_accepted'), 'success'); }
     }
     S.drag = null; drawBoxes(); renderAttrPanel();
   }
@@ -4483,7 +4537,7 @@ function renderRecogAnnotateTab(panel, p) {
     const host = byId('ml-studio-annotate-attrs-body');
     if (!host) return;
     if (S.sel < 0 || !S.boxes[S.sel]) {
-      host.innerHTML = '<p class="ml-studio-annotate-card-note">Zaznacz ramkę, aby ustawić jej klasę i atrybuty.</p>';
+      host.innerHTML = `<p class="ml-studio-annotate-card-note">${trh('annotate.select_box_hint')}</p>`;
       return;
     }
     const box = S.boxes[S.sel];
@@ -4492,16 +4546,16 @@ function renderRecogAnnotateTab(panel, p) {
     const catOpts = S.categories.map((c) => `<option value="${c.id}"${c.id === box.category_id ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
     const attrs = cls?.attributes || [];
     const fieldsHtml = attrs.map((a, ai) => recogAttrFieldHtml(a, ai, box)).join('')
-      || '<p class="ml-studio-annotate-card-note">Ta klasa nie ma atrybutów w schemacie.</p>';
+      || `<p class="ml-studio-annotate-card-note">${trh('annotate.class_no_attrs')}</p>`;
     host.innerHTML = `
       <div class="ml-studio-annotate-attr-head">
         <span class="c-swatch" style="background:${escapeAttr(swatch)}"></span>
-        <span>Ramka: <strong>${escapeHtml(catName(box.category_id))}</strong>${box.predicted ? ' <tf-chip status="warning" label="predykcja"></tf-chip>' : ''}</span>
+        <span>${trh('annotate.box_prefix')} <strong>${escapeHtml(catName(box.category_id))}</strong>${box.predicted ? ` <tf-chip status="warning" label="${trh('annotate.prediction')}"></tf-chip>` : ''}</span>
         <tf-button id="ml-studio-annotate-del" variant="ghost" icon="trash" class="ml-studio-annotate-attr-del"></tf-button>
       </div>
-      <tf-select id="ml-studio-annot-cat" label="Klasa ramki">${catOpts}</tf-select>
+      <tf-select id="ml-studio-annot-cat" label="${trh('annotate.box_class')}">${catOpts}</tf-select>
       <div class="ml-studio-annotate-attr-fields">${fieldsHtml}</div>
-      <tf-button id="ml-studio-annotate-confirm" variant="primary" icon="check" class="ml-studio-annotate-confirm">Zatwierdź ramkę</tf-button>`;
+      <tf-button id="ml-studio-annotate-confirm" variant="primary" icon="check" class="ml-studio-annotate-confirm">${trh('annotate.confirm_box')}</tf-button>`;
     byId('ml-studio-annot-cat')?.addEventListener('change', (e) => {
       const v = Number(e.detail?.value ?? box.category_id);
       box.category_id = v; box.attributes = {}; S.dirty = true; drawBoxes(); renderAttrPanel();
@@ -4511,7 +4565,7 @@ function renderRecogAnnotateTab(panel, p) {
     });
     byId('ml-studio-annotate-confirm')?.addEventListener('click', () => {
       box.predicted = false; box.score = null; S.dirty = true; drawBoxes(); renderAttrPanel();
-      toast('Ramka zatwierdzona.', 'success');
+      toast(tr('annotate.box_confirmed'), 'success');
     });
     bindAttrFields(attrs, box);
   }
@@ -4524,10 +4578,10 @@ function renderRecogAnnotateTab(panel, p) {
     let field = '';
     if (a.type === 'list') {
       const opts = (a.list?.values || []).map((o) => `<option value="${escapeAttr(o)}"${o === v ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('');
-      field = `<tf-select data-attr="${escapeAttr(a.name)}"><option value="">—</option>${opts}</tf-select>`;
+      field = `<tf-select data-attr="${escapeAttr(a.name)}"><option value="">-</option>${opts}</tf-select>`;
     } else if (a.type === 'classifier') {
       const opts = (a.classifier?.values || []).map((o) => `<option value="${escapeAttr(o)}"${o === v ? ' selected' : ''}>${escapeHtml(o)}</option>`).join('');
-      field = `<tf-select data-attr="${escapeAttr(a.name)}"><option value="">—</option>${opts}</tf-select>`;
+      field = `<tf-select data-attr="${escapeAttr(a.name)}"><option value="">-</option>${opts}</tf-select>`;
     } else if (a.type === 'number') {
       const n = a.number || {};
       const minA = n.min != null && n.min !== '' ? ` min="${escapeAttr(n.min)}"` : '';
@@ -4580,7 +4634,7 @@ function renderRecogAnnotateTab(panel, p) {
     if (!cols.length) { host.innerHTML = ''; return; }
     const keyCol = cols[0].key;
     const row = rows.find((r) => String(r[keyCol] ?? '').trim() === String(value).trim());
-    if (!row) { host.innerHTML = `<span class="ml-studio-annotate-attr-lookup-miss">brak w słowniku „${escapeHtml(dict.name)}"</span>`; return; }
+    if (!row) { host.innerHTML = `<span class="ml-studio-annotate-attr-lookup-miss">${trh('annotate.lookup_miss', { name: dict.name })}</span>`; return; }
     const mapped = cols.slice(1).map((c) => escapeHtml(String(row[c.key] ?? ''))).filter(Boolean).join(' · ');
     host.innerHTML = `<span class="ml-studio-annotate-attr-lookup-hit">${sprite('check')} ${escapeHtml(String(value))} → ${mapped}</span>`;
   }
@@ -4601,13 +4655,13 @@ function renderRecogAnnotateTab(panel, p) {
       const resp = await ApiBinary.one('mlStudioRecogSaveAnnotationsRequest', {
         datasetId: S.datasetId, imageId: S.images[S.curIdx].image_id, annotationsJson: JSON.stringify(anns), approve,
       });
-      if (!resp.ok) throw new Error(resp.error || 'zapis nieudany');
+      if (!resp.ok) throw new Error(resp.error || tr('annotate.save_failed'));
       S.dirty = false;
       S.images[S.curIdx].ann_count = anns.length;
       if (approve) S.images[S.curIdx].approved = true;
       renderProgress(); renderTaskList();
-      toast(I18n.t(approve ? 'ml_studio.annotate.saved_approved' : 'ml_studio.annotate.saved'), 'success');
-    } catch (err) { toast(`${I18n.t('ml_studio.annotate.save')}: ${err.message}`, 'error'); }
+      toast(tr(approve ? 'annotate.saved_approved' : 'annotate.saved'), 'success');
+    } catch (err) { toast(`${tr('annotate.save')}: ${err.message}`, 'error'); }
     finally { btn?.removeAttribute('disabled'); btnApprove?.removeAttribute('disabled'); }
   }
 
@@ -4630,7 +4684,7 @@ function renderRecogAnnotateTab(panel, p) {
 // Zakładka "Schemat" dla recognition: edytor klas i atrybutów rozpoznawania.
 // Lewa kolumna to lista klas (kolor/kształt/liczba atrybutów), prawa to edytor
 // wybranej klasy + jej atrybuty (lista/tekst/OCR/liczba/klasyfikator). Schemat
-// jest opakiem w backendzie (CBOR string) — frontend jest jego właścicielem i
+// jest opakiem w backendzie (CBOR string) - frontend jest jego właścicielem i
 // serializuje go do `schemaJson`. Gdy schemat jest pusty, klasy są zasiewane z
 // istniejących kategorii COCO projektu, żeby użytkownik od razu widział swoje
 // realne klasy (zasiew żyje w pamięci do kliknięcia "Zapisz schemat").
@@ -4638,29 +4692,29 @@ function renderRecogAnnotateTab(panel, p) {
 // Słowniki lookup (OCR) są osobnym zasobem backendu i edytowane przez modal:
 // nazwa + tabela kolumn/wierszy zapisywana jako `rowsJson`.
 
-// Stała paleta kolorów klas — zgodna z mockupem r01-schemat. Cyklowana przy
+// Stała paleta kolorów klas - zgodna z mockupem r01-schemat. Cyklowana przy
 // zasiewie z kategorii COCO, oferowana jako szybki wybór w edytorze klasy.
 const RECOG_SCHEMA_PALETTE = ['#a78bfa', '#60a5fa', '#22c55e', '#f59e0b', '#ef4444'];
 
 // Typy atrybutów: id + etykieta + ikona + krótki opis (dla pickera) oraz ton
 // badge'a (klasa CSS .ml-studio-attr-type-badge.<id>) używanego w wierszu atrybutu.
 const RECOG_ATTR_TYPES = [
-  { id: 'list', label: 'Lista wyboru', icon: 'list', desc: 'jedna z wartości' },
-  { id: 'text', label: 'Tekst', icon: 'file-text', desc: 'dowolny ciąg' },
-  { id: 'ocr', label: 'OCR', icon: 'search', desc: 'odczyt z ramki' },
-  { id: 'number', label: 'Liczba', icon: 'pi', desc: 'wartość num.' },
-  { id: 'classifier', label: 'Klasyfikator', icon: 'model', desc: 'osobny model' },
+  { id: 'list', labelKey: 'schema.type_list', icon: 'list', descKey: 'schema.type_list_desc' },
+  { id: 'text', labelKey: 'schema.type_text', icon: 'file-text', descKey: 'schema.type_text_desc' },
+  { id: 'ocr', labelKey: 'schema.type_ocr', icon: 'search', descKey: 'schema.type_ocr_desc' },
+  { id: 'number', labelKey: 'schema.type_number', icon: 'pi', descKey: 'schema.type_number_desc' },
+  { id: 'classifier', labelKey: 'schema.type_classifier', icon: 'model', descKey: 'schema.type_classifier_desc' },
 ];
 
-// Wyprowadza z schematu projektu listę CELÓW treningu — w jednym projekcie może
+// Wyprowadza z schematu projektu listę CELÓW treningu - w jednym projekcie może
 // powstać wiele modeli. Zawsze zwraca detekcję, a dodatkowo po jednym celu na
 // każdy atrybut nadający się do osobnego modelu:
 //   - klasyfikator: atrybut typu `list` lub `classifier` o ≥2 wartościach,
-//   - OCR: atrybut typu `ocr` (faza 2 — w UI element może być disabled).
-// Atrybut o tej samej nazwie może wystąpić w wielu klasach — agregujemy jego
+//   - OCR: atrybut typu `ocr` (faza 2 - w UI element może być disabled).
+// Atrybut o tej samej nazwie może wystąpić w wielu klasach - agregujemy jego
 // klasy źródłowe (cropy trenujemy z ramek tych klas) i sumę wartości.
 // `cocoCategories` (opcjonalne) zawęża klasy źródłowe do realnie istniejących
-// kategorii datasetu; gdy puste — bierzemy wszystkie klasy schematu.
+// kategorii datasetu; gdy puste - bierzemy wszystkie klasy schematu.
 function deriveTrainTargets(schema, cocoCategories) {
   const targets = [{ task: 'detection' }];
   const classes = (schema && Array.isArray(schema.classes)) ? schema.classes : [];
@@ -4693,9 +4747,9 @@ function deriveTrainTargets(schema, cocoCategories) {
 
 // Kształt ramki klasy → ikona (segmented control + ikona przy wierszu klasy).
 const RECOG_SHAPES = [
-  { id: 'box', label: 'Box', icon: 'grid-2x2' },
-  { id: 'polygon', label: 'Poligon', icon: 'branch' },
-  { id: 'point', label: 'Punkt', icon: 'record-dot' },
+  { id: 'box', labelKey: 'schema.shape_box', icon: 'grid-2x2' },
+  { id: 'polygon', labelKey: 'schema.shape_polygon', icon: 'branch' },
+  { id: 'point', labelKey: 'schema.shape_point', icon: 'record-dot' },
 ];
 
 function recogShapeIcon(shape) {
@@ -4705,27 +4759,27 @@ function recogShapeIcon(shape) {
 
 function recogAttrTypeLabel(type) {
   const t = RECOG_ATTR_TYPES.find((x) => x.id === type);
-  return t ? t.label : type;
+  return t ? tr(t.labelKey) : type;
 }
 
-// Krótki opis atrybutu dla wiersza (preview) — zależny od typu, bez OCR słownika
+// Krótki opis atrybutu dla wiersza (preview) - zależny od typu, bez OCR słownika
 // (ten dostaje osobny blok detail + podgląd tabeli).
 function recogAttrSummary(attr) {
   switch (attr.type) {
     case 'list':
-      return (attr.list?.values || []).join(' / ') || '—';
+      return (attr.list?.values || []).join(' / ') || '-';
     case 'classifier': {
       const vals = (attr.classifier?.values || []).join(' / ');
       const m = attr.classifier?.model || '';
-      return [m && `model: ${m}`, vals].filter(Boolean).join(' · ') || '—';
+      return [m && `${tr('distill.meta_model')} ${m}`, vals].filter(Boolean).join(' · ') || '-';
     }
     case 'number': {
       const n = attr.number || {};
       const range = [n.min, n.max].every((v) => v != null && v !== '') ? `${n.min}…${n.max}` : '';
-      return [range, n.unit].filter(Boolean).join(' ') || '—';
+      return [range, n.unit].filter(Boolean).join(' ') || '-';
     }
     case 'text':
-      return 'dowolny tekst';
+      return tr('schema.any_text');
     default:
       return '';
   }
@@ -4733,7 +4787,7 @@ function recogAttrSummary(attr) {
 
 function renderRecogSchemaTab(panel, p, { selectTab }) {
   const pid = projectId(p);
-  // Stan edytora schematu — żyje w domknięciu zakładki. `classes` jest in-memory
+  // Stan edytora schematu - żyje w domknięciu zakładki. `classes` jest in-memory
   // do zapisu; `selected` to indeks wybranej klasy; `dicts`/`models` to cache
   // zasobów backendu; `adding` przechowuje roboczy stan formularza atrybutu.
   const S = {
@@ -4746,16 +4800,16 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     <div class="ml-studio-schema">
       <div class="ml-studio-schema-toolbar">
         <span class="ml-studio-schema-toolbar-hint" id="ml-studio-schema-dirty"></span>
-        <tf-button variant="primary" icon="download" id="ml-studio-schema-save">Zapisz schemat</tf-button>
+        <tf-button variant="primary" icon="download" id="ml-studio-schema-save">${trh('schema.save')}</tf-button>
       </div>
       <div class="ml-studio-schema-layout">
         <aside class="ml-studio-schema-classes">
-          <div class="ml-studio-schema-classes-head" id="ml-studio-schema-classes-head">Klasy (0)</div>
+          <div class="ml-studio-schema-classes-head" id="ml-studio-schema-classes-head">${trh('schema.classes_count', { count: 0 })}</div>
           <div id="ml-studio-schema-class-list"></div>
           <button type="button" class="ml-studio-schema-add-class" id="ml-studio-schema-add-class">
-            ${sprite('plus')} Dodaj klasę
+            ${sprite('plus')} ${trh('schema.add_class')}
           </button>
-          <p class="ml-studio-schema-classes-note">Nowa klasa: nazwa (snake_case), kolor i kształt ramki. Atrybuty dodasz po jej wybraniu.</p>
+          <p class="ml-studio-schema-classes-note">${trh('schema.add_class_note')}</p>
         </aside>
         <div class="ml-studio-schema-editor" id="ml-studio-schema-editor"></div>
       </div>
@@ -4765,12 +4819,12 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
   const markDirty = () => {
     S.dirty = true;
     const el = byId('ml-studio-schema-dirty');
-    if (el) el.textContent = 'Niezapisane zmiany';
+    if (el) el.textContent = tr('schema.unsaved');
   };
 
   function renderClassList() {
     const head = byId('ml-studio-schema-classes-head');
-    if (head) head.textContent = `Klasy (${S.classes.length})`;
+    if (head) head.textContent = tr('schema.classes_count', { count: S.classes.length });
     const host = byId('ml-studio-schema-class-list');
     if (!host) return;
     host.innerHTML = S.classes.map((c, i) => `
@@ -4778,7 +4832,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
         <span class="ml-studio-schema-class-swatch" style="background:${escapeAttr(c.color)}"></span>
         <span class="ml-studio-schema-class-name">${escapeHtml(c.name)}</span>
         <span class="ml-studio-schema-class-shape">${sprite(recogShapeIcon(c.shape))}</span>
-        <span class="ml-studio-schema-class-attrs">${(c.attributes || []).length} atr.</span>
+        <span class="ml-studio-schema-class-attrs">${trh('schema.attr_count', { count: (c.attributes || []).length })}</span>
       </button>`).join('');
     host.querySelectorAll('.ml-studio-schema-class').forEach((el) => {
       el.addEventListener('click', () => {
@@ -4798,8 +4852,8 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       host.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'grid-2x2');
-      empty.setAttribute('title', 'Brak klas w schemacie');
-      empty.setAttribute('message', 'Dodaj pierwszą klasę po lewej, aby zdefiniować co model wykrywa i jakie ma atrybuty.');
+      empty.setAttribute('title', tr('schema.empty'));
+      empty.setAttribute('message', tr('schema.empty_message'));
       host.appendChild(empty);
       return;
     }
@@ -4809,28 +4863,28 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
               data-color="${escapeAttr(col)}" style="background:${escapeAttr(col)}" aria-label="${escapeAttr(col)}"></button>`).join('');
 
     const attrRows = (c.attributes || []).map((a, ai) => recogAttrRowHtml(a, ai)).join('')
-      || '<p class="ml-studio-schema-classes-note" style="padding:4px 2px">Brak atrybutów. Dodaj pierwszy poniżej.</p>';
+      || `<p class="ml-studio-schema-classes-note" style="padding:4px 2px">${trh('schema.no_attrs')}</p>`;
 
     host.innerHTML = `
       <section class="ml-studio-data-card">
         <div class="ml-studio-schema-editor-head">
           <div class="ml-studio-schema-editor-title">
             <span class="ml-studio-schema-class-swatch" style="background:${escapeAttr(c.color)}"></span>
-            Klasa: <span class="mono" style="color:var(--accent-2)">${escapeHtml(c.name)}</span>
+            ${trh('schema.class_prefix')} <span class="mono" style="color:var(--accent-2)">${escapeHtml(c.name)}</span>
           </div>
-          <tf-button variant="danger" icon="trash" id="ml-studio-schema-del-class">Usuń klasę</tf-button>
+          <tf-button variant="danger" icon="trash" id="ml-studio-schema-del-class">${trh('schema.delete_class')}</tf-button>
         </div>
         <div class="ml-studio-schema-class-props">
-          <tf-input id="ml-studio-schema-class-name" class="mono" label="Nazwa klasy" value="${escapeAttr(c.name)}"
-                    hint="Identyfikator techniczny (snake_case). Trafi do eksportu COCO/JSONL."></tf-input>
+          <tf-input id="ml-studio-schema-class-name" class="mono" label="${trh('schema.class_name')}" value="${escapeAttr(c.name)}"
+                    hint="${trh('schema.class_name_hint')}"></tf-input>
           <div class="ml-studio-schema-field">
-            <label class="ml-studio-schema-label">Kolor ramki</label>
+            <label class="ml-studio-schema-label">${trh('schema.box_color')}</label>
             <div class="ml-studio-color-swatches">${colorPicks}</div>
           </div>
           <div class="ml-studio-schema-field">
-            <label class="ml-studio-schema-label">Kształt</label>
+            <label class="ml-studio-schema-label">${trh('schema.shape')}</label>
             <tf-segmented id="ml-studio-schema-shape" value="${escapeAttr(c.shape)}">
-              ${RECOG_SHAPES.map((s) => `<option value="${escapeAttr(s.id)}">${escapeHtml(s.label)}</option>`).join('')}
+              ${RECOG_SHAPES.map((s) => `<option value="${escapeAttr(s.id)}">${trh(s.labelKey)}</option>`).join('')}
             </tf-segmented>
           </div>
         </div>
@@ -4838,10 +4892,10 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
 
       <section class="ml-studio-data-card">
         <div class="ml-studio-schema-editor-head">
-          <div class="ml-studio-schema-editor-title">${sprite('list')} Atrybuty klasy
-            <span class="text-3" style="font-weight:400">— odczytywane dla każdej ramki</span>
+          <div class="ml-studio-schema-editor-title">${sprite('list')} ${trh('schema.attrs_title')}
+            <span class="text-3" style="font-weight:400">${trh('schema.attrs_sub')}</span>
           </div>
-          <tf-button variant="outline" icon="plus" id="ml-studio-schema-add-attr">Dodaj atrybut</tf-button>
+          <tf-button variant="outline" icon="plus" id="ml-studio-schema-add-attr">${trh('schema.add_attr')}</tf-button>
         </div>
         <div id="ml-studio-schema-attr-list">${attrRows}</div>
         <div id="ml-studio-schema-attr-form"></div>
@@ -4849,7 +4903,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     `;
 
     byId('ml-studio-schema-del-class')?.addEventListener('click', () => {
-      if (!confirm(`Usunąć klasę „${c.name}" wraz z atrybutami?`)) return;
+      if (!confirm(tr('schema.delete_class_confirm', { name: c.name }))) return;
       S.classes.splice(S.selected, 1);
       S.selected = Math.max(0, S.selected - 1);
       S.adding = null;
@@ -4898,24 +4952,24 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       const dict = o.lookup_dict_id ? S.dicts.find((d) => d.dictId === o.lookup_dict_id) : null;
       detail = `
         <div class="ml-studio-attr-detail">
-          <span class="dk">Model OCR</span><span class="dv mono">${escapeHtml(o.model || '—')}</span>
-          <span class="dk">Walidacja formatu</span><span class="dv mono">${escapeHtml(o.format_regex || '—')}</span>
-          <span class="dk">Lookup / słownik</span><span class="dv">${dict ? escapeHtml(dict.name) : 'brak'}${dict ? ` · braki: ${o.on_missing === 'reject' ? 'odrzuć ramkę' : 'zapisz surowy kod'}` : ''}</span>
+          <span class="dk">${trh('schema.ocr_model')}</span><span class="dv mono">${escapeHtml(o.model || '-')}</span>
+          <span class="dk">${trh('schema.format_validation')}</span><span class="dv mono">${escapeHtml(o.format_regex || '-')}</span>
+          <span class="dk">${trh('schema.lookup_dict')}</span><span class="dv">${dict ? escapeHtml(dict.name) : trh('schema.none')}${dict ? ` · ${trh(o.on_missing === 'reject' ? 'schema.missing_reject' : 'schema.missing_keep_raw')}` : ''}</span>
         </div>
         ${dict ? recogLookupPreviewHtml(dict) : ''}`;
     } else {
       const summary = recogAttrSummary(a);
       if (summary) {
-        detail = `<div class="ml-studio-attr-detail"><span class="dk">${escapeHtml(a.type === 'number' ? 'zakres' : a.type === 'classifier' ? 'klasyfikator' : a.type === 'list' ? 'wartości' : 'wartość')}</span><span class="dv">${escapeHtml(summary)}</span></div>`;
+        detail = `<div class="ml-studio-attr-detail"><span class="dk">${trh(a.type === 'number' ? 'schema.detail_range' : a.type === 'classifier' ? 'schema.detail_classifier' : a.type === 'list' ? 'schema.detail_values' : 'schema.detail_value')}</span><span class="dv">${escapeHtml(summary)}</span></div>`;
       }
     }
     return `
       <div class="ml-studio-attr-row" data-attr-idx="${ai}">
         <div class="ml-studio-attr-head">
           <span class="ml-studio-attr-name">${escapeHtml(a.name)}</span>
-          <span class="ml-studio-attr-type-badge ${escapeAttr(a.type)}">${sprite(typeMeta.icon)}${escapeHtml(typeMeta.label)}</span>
+          <span class="ml-studio-attr-type-badge ${escapeAttr(a.type)}">${sprite(typeMeta.icon)}${trh(typeMeta.labelKey)}</span>
           <span class="ml-studio-attr-actions">
-            <tf-button variant="ghost" icon="trash" data-attr-del="${ai}" aria-label="Usuń atrybut"></tf-button>
+            <tf-button variant="ghost" icon="trash" data-attr-del="${ai}" aria-label="${trh('schema.delete_attr')}"></tf-button>
           </span>
         </div>
         ${detail}
@@ -4933,7 +4987,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       `<tr>${cols.map((col) => `<td>${escapeHtml(String(r[col.key] ?? ''))}</td>`).join('')}</tr>`).join('');
     return `
       <div class="ml-studio-lookup-wrap">
-        <div class="ml-studio-lookup-head">${sprite('catalog')} Słownik lookup: ${escapeHtml(dict.name)} (${Math.min(4, rows.length)} z ${rows.length})</div>
+        <div class="ml-studio-lookup-head">${sprite('catalog')} ${trh('schema.lookup_preview', { name: dict.name, shown: Math.min(4, rows.length), total: rows.length })}</div>
         <table class="ml-studio-lookup-table"><thead><tr>${head}</tr></thead><tbody>${preview}</tbody></table>
       </div>`;
   }
@@ -4950,7 +5004,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     });
   }
 
-  // Formularz dodawania atrybutu — nazwa + picker typu + pola zależne od typu.
+  // Formularz dodawania atrybutu - nazwa + picker typu + pola zależne od typu.
   function renderAttrForm(c) {
     const host = byId('ml-studio-schema-attr-form');
     if (!host || !S.adding) { if (host) host.innerHTML = ''; return; }
@@ -4959,24 +5013,24 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     const typeOpts = RECOG_ATTR_TYPES.map((t) => `
       <button type="button" class="ml-studio-attr-type-opt${a.type === t.id ? ' selected' : ''}" data-type="${escapeAttr(t.id)}">
         <span class="ato-ico">${sprite(t.icon)}</span>
-        <span class="ato-name">${escapeHtml(t.label)}</span>
-        <span class="ato-desc">${escapeHtml(t.desc)}</span>
+        <span class="ato-name">${trh(t.labelKey)}</span>
+        <span class="ato-desc">${trh(t.descKey)}</span>
       </button>`).join('');
 
     host.innerHTML = `
       <div class="ml-studio-attr-add">
-        <h4 class="ml-studio-attr-add-title">${sprite('plus')} Nowy atrybut</h4>
-        <p class="ml-studio-schema-classes-note" style="margin:0 0 12px">Krok 1: nadaj nazwę. Krok 2: wybierz typ — od typu zależą dodatkowe pola.</p>
-        <tf-input id="ml-studio-schema-attr-name" class="mono" label="Nazwa atrybutu" value="${escapeAttr(a.name)}"
-                  placeholder="np. numer, klasa, stan…" hint="snake_case. Pojawi się w panelu anotacji dla każdej ramki tej klasy."></tf-input>
+        <h4 class="ml-studio-attr-add-title">${sprite('plus')} ${trh('schema.new_attr')}</h4>
+        <p class="ml-studio-schema-classes-note" style="margin:0 0 12px">${trh('schema.new_attr_note')}</p>
+        <tf-input id="ml-studio-schema-attr-name" class="mono" label="${trh('schema.attr_name')}" value="${escapeAttr(a.name)}"
+                  placeholder="${trh('schema.attr_name_placeholder')}" hint="${trh('schema.attr_name_hint')}"></tf-input>
         <div class="ml-studio-schema-field">
-          <label class="ml-studio-schema-label">Typ atrybutu</label>
+          <label class="ml-studio-schema-label">${trh('schema.attr_type')}</label>
           <div class="ml-studio-attr-type-pick">${typeOpts}</div>
         </div>
         <div id="ml-studio-schema-attr-config"></div>
         <div class="ml-studio-attr-add-foot">
-          <tf-button variant="ghost" id="ml-studio-schema-attr-cancel">Anuluj</tf-button>
-          <tf-button variant="primary" icon="check" id="ml-studio-schema-attr-confirm">Dodaj atrybut do klasy</tf-button>
+          <tf-button variant="ghost" id="ml-studio-schema-attr-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+          <tf-button variant="primary" icon="check" id="ml-studio-schema-attr-confirm">${trh('schema.add_attr_to_class')}</tf-button>
         </div>
       </div>
     `;
@@ -4997,8 +5051,8 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     });
 
     byId('ml-studio-schema-attr-confirm')?.addEventListener('click', () => {
-      if (!a.name) { toast('Podaj nazwę atrybutu.', 'error'); return; }
-      if ((c.attributes || []).some((x) => x.name === a.name)) { toast('Atrybut o tej nazwie już istnieje.', 'error'); return; }
+      if (!a.name) { toast(tr('schema.attr_name_required'), 'error'); return; }
+      if ((c.attributes || []).some((x) => x.name === a.name)) { toast(tr('schema.attr_exists'), 'error'); return; }
       c.attributes = c.attributes || [];
       c.attributes.push(buildAttrFromForm(a));
       S.adding = null;
@@ -5043,13 +5097,13 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     if (!host || !S.adding) return;
     const a = S.adding;
 
-    if (a.type === 'text') { host.innerHTML = '<p class="ml-studio-schema-classes-note" style="margin:0">Tekst nie wymaga dodatkowych pól.</p>'; return; }
+    if (a.type === 'text') { host.innerHTML = `<p class="ml-studio-schema-classes-note" style="margin:0">${trh('schema.text_no_fields')}</p>`; return; }
 
     if (a.type === 'list') {
       host.innerHTML = `
         <div class="ml-studio-schema-field">
-          <label class="ml-studio-schema-label">Wartości listy</label>
-          <tf-tag-input id="ml-studio-schema-list-values" placeholder="dopisz wartość i Enter"></tf-tag-input>
+          <label class="ml-studio-schema-label">${trh('schema.list_values')}</label>
+          <tf-tag-input id="ml-studio-schema-list-values" placeholder="${trh('schema.tag_placeholder')}"></tf-tag-input>
         </div>`;
       const ti = byId('ml-studio-schema-list-values');
       if (ti) { ti.tags = a.list.values; ti.addEventListener('change', (e) => { a.list.values = e.detail?.tags || []; }); }
@@ -5062,7 +5116,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
         <div class="ml-studio-schema-config-grid">
           <tf-input id="ml-studio-schema-num-min" type="number" label="Min" value="${escapeAttr(String(n.min))}"></tf-input>
           <tf-input id="ml-studio-schema-num-max" type="number" label="Max" value="${escapeAttr(String(n.max))}"></tf-input>
-          <tf-input id="ml-studio-schema-num-unit" label="Jednostka" value="${escapeAttr(n.unit)}" placeholder="np. °C"></tf-input>
+          <tf-input id="ml-studio-schema-num-unit" label="${trh('schema.unit')}" value="${escapeAttr(n.unit)}" placeholder="${trh('example_value', { value: '°C' })}"></tf-input>
         </div>`;
       byId('ml-studio-schema-num-min')?.addEventListener('input', (e) => { n.min = e.target?.value ?? e.detail?.value ?? ''; });
       byId('ml-studio-schema-num-max')?.addEventListener('input', (e) => { n.max = e.target?.value ?? e.detail?.value ?? ''; });
@@ -5074,15 +5128,15 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       host.innerHTML = `
         <div class="ml-studio-schema-config-card">
           <div class="ml-studio-schema-config-grid two">
-            <tf-select id="ml-studio-schema-cls-model" label="Model klasyfikatora"></tf-select>
+            <tf-select id="ml-studio-schema-cls-model" label="${trh('schema.classifier_model')}"></tf-select>
             <div class="ml-studio-schema-field">
-              <label class="ml-studio-schema-label">Wartości (klasy)</label>
-              <tf-tag-input id="ml-studio-schema-cls-values" placeholder="dopisz wartość i Enter"></tf-tag-input>
+              <label class="ml-studio-schema-label">${trh('schema.classifier_values')}</label>
+              <tf-tag-input id="ml-studio-schema-cls-values" placeholder="${trh('schema.tag_placeholder')}"></tf-tag-input>
             </div>
           </div>
         </div>`;
       const sel = byId('ml-studio-schema-cls-model');
-      const opts = [{ value: '', label: '— wybierz model —' }].concat(S.classifierModels.map((m) => ({ value: m.id, label: `${m.name} (${m.source || 'serwis'})` })));
+      const opts = [{ value: '', label: tr('schema.select_model') }].concat(S.classifierModels.map((m) => ({ value: m.id, label: `${m.name} (${m.source || tr('schema.source_service')})` })));
       sel?.setOptions(opts, a.classifier.model || '');
       sel?.addEventListener('change', (e) => { a.classifier.model = e.detail?.value || ''; });
       const ti = byId('ml-studio-schema-cls-values');
@@ -5092,25 +5146,25 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
 
     // OCR
     const o = a.ocr;
-    const dictOpts = [{ value: '', label: '— wybierz słownik —' }]
+    const dictOpts = [{ value: '', label: tr('schema.select_dict') }]
       .concat(S.dicts.map((d) => ({ value: d.dictId, label: d.name })))
-      .concat([{ value: '__new__', label: '+ Utwórz nowy słownik…' }]);
+      .concat([{ value: '__new__', label: tr('schema.create_dict') }]);
     host.innerHTML = `
       <div class="ml-studio-schema-config-card">
-        <div class="ml-studio-schema-config-badge"><span class="ml-studio-attr-type-badge ocr">${sprite('search')}Konfiguracja OCR</span></div>
+        <div class="ml-studio-schema-config-badge"><span class="ml-studio-attr-type-badge ocr">${sprite('search')}${trh('schema.ocr_config')}</span></div>
         <div class="ml-studio-schema-config-grid two">
-          <tf-select id="ml-studio-schema-ocr-model" label="Model OCR"></tf-select>
-          <tf-input id="ml-studio-schema-ocr-regex" class="mono" label="Walidacja formatu (regex, opcjonalnie)" value="${escapeAttr(o.format_regex)}" placeholder="^\\d{2,3}$"></tf-input>
+          <tf-select id="ml-studio-schema-ocr-model" label="${trh('schema.ocr_model')}"></tf-select>
+          <tf-input id="ml-studio-schema-ocr-regex" class="mono" label="${trh('schema.format_validation_optional')}" value="${escapeAttr(o.format_regex)}" placeholder="^\\d{2,3}$"></tf-input>
         </div>
         <div class="ml-studio-schema-toggle-row">
           <tf-toggle id="ml-studio-schema-ocr-lookup"${o.lookup_enabled ? ' checked' : ''}></tf-toggle>
-          <span><strong>Dołącz słownik (lookup)</strong> — mapuje odczytany kod na dodatkowe pola</span>
+          <span>${tr('schema.lookup_toggle')}</span>
         </div>
         <div id="ml-studio-schema-ocr-lookup-fields"></div>
       </div>`;
 
     const modelSel = byId('ml-studio-schema-ocr-model');
-    const modelOpts = [{ value: '', label: '— wybierz model —' }].concat(S.ocrModels.map((m) => ({ value: m.id, label: `${m.name} (${m.source || 'serwis'})` })));
+    const modelOpts = [{ value: '', label: tr('schema.select_model') }].concat(S.ocrModels.map((m) => ({ value: m.id, label: `${m.name} (${m.source || tr('schema.source_service')})` })));
     modelSel?.setOptions(modelOpts, o.model || '');
     modelSel?.addEventListener('change', (e) => { o.model = e.detail?.value || ''; });
     byId('ml-studio-schema-ocr-regex')?.addEventListener('input', (e) => { o.format_regex = e.target?.value ?? e.detail?.value ?? ''; });
@@ -5126,10 +5180,10 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       if (!ocr.lookup_enabled) { lh.innerHTML = ''; return; }
       lh.innerHTML = `
         <div class="ml-studio-schema-config-grid two" style="margin-top:10px">
-          <tf-select id="ml-studio-schema-ocr-dict" label="Tabela słownika"></tf-select>
-          <tf-select id="ml-studio-schema-ocr-onmissing" label="Zachowanie przy braku w słowniku">
-            <option value="keep_raw">Zapisz surowy kod, oznacz „nieznany"</option>
-            <option value="reject">Odrzuć ramkę do ręcznej weryfikacji</option>
+          <tf-select id="ml-studio-schema-ocr-dict" label="${trh('schema.dict_table')}"></tf-select>
+          <tf-select id="ml-studio-schema-ocr-onmissing" label="${trh('schema.on_missing')}">
+            <option value="keep_raw">${trh('schema.on_missing_keep_raw')}</option>
+            <option value="reject">${trh('schema.on_missing_reject')}</option>
           </tf-select>
         </div>`;
       const dictSel = byId('ml-studio-schema-ocr-dict');
@@ -5149,28 +5203,28 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
   function openDictEditor(existing, onSaved) {
     const dict = existing
       ? { dictId: existing.dictId, name: existing.name, body: safeParse(existing.rowsJson) }
-      : { dictId: '', name: '', body: { columns: [{ key: 'code', label: 'kod' }, { key: 'un', label: 'numer UN' }, { key: 'material', label: 'nazwa materiału' }], rows: [] } };
+      : { dictId: '', name: '', body: { columns: [{ key: 'code', label: tr('dict.col_code') }, { key: 'un', label: tr('dict.col_un') }, { key: 'material', label: tr('dict.col_material') }], rows: [] } };
 
     const modal = document.createElement('tf-modal');
     modal.setAttribute('open', '');
-    modal.setAttribute('title', existing ? 'Edytuj słownik lookup' : 'Nowy słownik lookup');
+    modal.setAttribute('title', tr(existing ? 'dict.edit_title' : 'dict.new_title'));
     modal.innerHTML = `
       <div slot="body" class="ml-studio-dict-editor">
-        <tf-input id="ml-studio-dict-name" label="Nazwa słownika" value="${escapeAttr(dict.name)}" placeholder="np. un_kody"></tf-input>
+        <tf-input id="ml-studio-dict-name" label="${trh('dict.name')}" value="${escapeAttr(dict.name)}" placeholder="${trh('example_value', { value: 'un_codes' })}"></tf-input>
         <div class="ml-studio-schema-field">
-          <label class="ml-studio-schema-label">Kolumny (klucz : etykieta)</label>
+          <label class="ml-studio-schema-label">${trh('dict.columns')}</label>
           <div id="ml-studio-dict-cols"></div>
-          <tf-button variant="ghost" icon="plus" id="ml-studio-dict-add-col">Dodaj kolumnę</tf-button>
+          <tf-button variant="ghost" icon="plus" id="ml-studio-dict-add-col">${trh('dict.add_column')}</tf-button>
         </div>
         <div class="ml-studio-schema-field">
-          <label class="ml-studio-schema-label">Wiersze</label>
+          <label class="ml-studio-schema-label">${trh('data.col_rows')}</label>
           <div id="ml-studio-dict-rows"></div>
-          <tf-button variant="ghost" icon="plus" id="ml-studio-dict-add-row">Dodaj wiersz</tf-button>
+          <tf-button variant="ghost" icon="plus" id="ml-studio-dict-add-row">${trh('dict.add_row')}</tf-button>
         </div>
       </div>
       <div slot="footer">
-        <tf-button variant="ghost" id="ml-studio-dict-cancel">Anuluj</tf-button>
-        <tf-button variant="primary" icon="download" id="ml-studio-dict-save">Zapisz słownik</tf-button>
+        <tf-button variant="ghost" id="ml-studio-dict-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+        <tf-button variant="primary" icon="download" id="ml-studio-dict-save">${trh('dict.save')}</tf-button>
       </div>
     `;
     document.body.appendChild(modal);
@@ -5179,9 +5233,9 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       const h = modal.querySelector('#ml-studio-dict-cols');
       h.innerHTML = dict.body.columns.map((col, i) => `
         <div class="ml-studio-dict-col-row" data-col="${i}">
-          <tf-input class="mono ml-studio-dict-col-key" value="${escapeAttr(col.key)}" placeholder="klucz"></tf-input>
-          <tf-input class="ml-studio-dict-col-label" value="${escapeAttr(col.label)}" placeholder="etykieta"></tf-input>
-          <tf-button variant="ghost" icon="trash" data-del-col="${i}" aria-label="Usuń kolumnę"></tf-button>
+          <tf-input class="mono ml-studio-dict-col-key" value="${escapeAttr(col.key)}" placeholder="${trh('dict.key_placeholder')}"></tf-input>
+          <tf-input class="ml-studio-dict-col-label" value="${escapeAttr(col.label)}" placeholder="${trh('dict.label_placeholder')}"></tf-input>
+          <tf-button variant="ghost" icon="trash" data-del-col="${i}" aria-label="${trh('dict.delete_column')}"></tf-button>
         </div>`).join('');
       h.querySelectorAll('[data-del-col]').forEach((b) => b.addEventListener('click', () => {
         dict.body.columns.splice(Number(b.getAttribute('data-del-col')), 1); renderCols(); renderRows();
@@ -5197,7 +5251,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       h.innerHTML = dict.body.rows.map((r, ri) => `
         <div class="ml-studio-dict-data-row" data-row="${ri}" style="grid-template-columns:repeat(${dict.body.columns.length}, 1fr) auto">
           ${dict.body.columns.map((col) => `<tf-input class="mono" data-key="${escapeAttr(col.key)}" value="${escapeAttr(String(r[col.key] ?? ''))}" placeholder="${escapeAttr(col.label || col.key)}"></tf-input>`).join('')}
-          <tf-button variant="ghost" icon="trash" data-del-row="${ri}" aria-label="Usuń wiersz"></tf-button>
+          <tf-button variant="ghost" icon="trash" data-del-row="${ri}" aria-label="${trh('distill.delete_row')}"></tf-button>
         </div>`).join('');
       h.querySelectorAll('[data-del-row]').forEach((b) => b.addEventListener('click', () => {
         dict.body.rows.splice(Number(b.getAttribute('data-del-row')), 1); renderRows();
@@ -5221,17 +5275,17 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     modal.addEventListener('close', close);
     modal.querySelector('#ml-studio-dict-save')?.addEventListener('click', async () => {
       const name = String(modal.querySelector('#ml-studio-dict-name')?.value || '').trim();
-      if (!name) { toast('Podaj nazwę słownika.', 'error'); return; }
+      if (!name) { toast(tr('dict.name_required'), 'error'); return; }
       try {
         const resp = await ApiBinary.one('mlStudioLookupDictSaveRequest', {
           projectId: pid, dictId: dict.dictId || '', name, rowsJson: JSON.stringify(dict.body),
         });
         const newId = resp.dictId ?? dict.dictId;
         await loadDicts();
-        toast('Słownik zapisany.', 'success');
+        toast(tr('dict.saved'), 'success');
         close();
         if (onSaved) onSaved(newId);
-      } catch (err) { toast(`Słownik: ${err.message}`, 'error'); }
+      } catch (err) { toast(tr('dict.save_failed', { error: err.message }), 'error'); }
     });
   }
 
@@ -5259,7 +5313,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
   }
 
   // Zasiew klas z istniejących kategorii COCO projektu, gdy schemat jest pusty.
-  // Pomija kategorię id 0 jeśli istnieje więcej niż jedna (placeholder/tło) —
+  // Pomija kategorię id 0 jeśli istnieje więcej niż jedna (placeholder/tło) -
   // zgodnie z logiką defaultCat w zakładce Anotacje.
   async function seedClassesFromCoco() {
     try {
@@ -5279,7 +5333,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
 
   byId('ml-studio-schema-add-class')?.addEventListener('click', () => {
     const idx = S.classes.length;
-    S.classes.push({ name: `klasa_${idx + 1}`, color: RECOG_SCHEMA_PALETTE[idx % RECOG_SCHEMA_PALETTE.length], shape: 'box', attributes: [] });
+    S.classes.push({ name: `${tr('schema.default_class_name')}_${idx + 1}`, color: RECOG_SCHEMA_PALETTE[idx % RECOG_SCHEMA_PALETTE.length], shape: 'box', attributes: [] });
     S.selected = idx;
     S.adding = null;
     markDirty();
@@ -5294,9 +5348,9 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
       await ApiBinary.one('mlStudioSchemaSaveRequest', { projectId: pid, schemaJson: JSON.stringify({ classes: S.classes }) });
       S.dirty = false;
       const el = byId('ml-studio-schema-dirty');
-      if (el) el.textContent = 'Zapisano';
-      toast('Schemat zapisany.', 'success');
-    } catch (err) { toast(`Zapis schematu: ${err.message}`, 'error'); }
+      if (el) el.textContent = I18n.t('common.saved');
+      toast(tr('schema.saved'), 'success');
+    } catch (err) { toast(tr('schema.save_failed', { error: err.message }), 'error'); }
     finally { btn?.removeAttribute('disabled'); }
   });
 
@@ -5309,7 +5363,7 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
     } catch { schema = {}; }
     if (Array.isArray(schema.classes) && schema.classes.length) {
       S.classes = schema.classes.map((c) => ({
-        name: c.name || 'klasa', color: c.color || RECOG_SCHEMA_PALETTE[0], shape: c.shape || 'box',
+        name: c.name || tr('schema.default_class_name'), color: c.color || RECOG_SCHEMA_PALETTE[0], shape: c.shape || 'box',
         attributes: Array.isArray(c.attributes) ? c.attributes : [],
       }));
     } else {
@@ -5321,23 +5375,21 @@ function renderRecogSchemaTab(panel, p, { selectTab }) {
   })();
 }
 
-// Etykiety celu treningu w segmented control (kolejność jak w deriveTrainTargets).
-const TRAIN_TARGET_LABELS = {
-  detection: 'Detekcja',
-  classifier: 'Klasyfikator',
-  ocr: 'OCR',
+// Label keys of a training track: the target segmented control (order as in
+// deriveTrainTargets) and the run history share them.
+const TRAIN_KIND_LABEL_KEY = {
+  detection: 'train.kind_detection',
+  classifier: 'schema.type_classifier',
+  ocr: 'schema.type_ocr',
+  llm: 'train.kind_llm',
 };
 
-// Etykieta toru treningu w historii runów.
-const TRAIN_KIND_LABELS = {
-  detection: 'Detekcja',
-  classifier: 'Klasyfikator',
-  ocr: 'OCR',
-  llm: 'LLM',
-};
+function trainKindLabel(kind) {
+  return TRAIN_KIND_LABEL_KEY[kind] ? tr(TRAIN_KIND_LABEL_KEY[kind]) : kind;
+}
 
 // Statusy runu, przy których trening jeszcze żyje (transfer datasetu przez mesh
-// liczy się jako trwający — job na węźle B jeszcze nie wystartował).
+// liczy się jako trwający - job na węźle B jeszcze nie wystartował).
 const ACTIVE_RUN_STATUSES = ['running', 'syncing'];
 
 // Tor treningu runu: z `config_json.kind` (detection|classifier|ocr|llm). Wpisy
@@ -5360,20 +5412,20 @@ function liveOptsForKind(kind, selectTab) {
       selectTab,
       metricLabel: 'macro-F1',
       statusRequest: 'mlStudioGenericTrainStatusRequest',
-      liveTitle: 'Trening klasyfikatora na żywo',
+      liveTitle: tr('train.live_classifier'),
     };
   }
   if (k === 'ocr') {
     return {
       selectTab,
-      metricLabel: 'exact-match (realne)',
+      metricLabel: tr('train.metric_exact_real'),
       metricKey: 'val_exact_real',
-      extraMetrics: [{ key: 'val_exact_synth', label: 'exact-match (syntet.)' }],
+      extraMetrics: [{ key: 'val_exact_synth', label: tr('train.metric_exact_synth') }],
       statusRequest: 'mlStudioGenericTrainStatusRequest',
-      liveTitle: 'Trening czytnika OCR na żywo',
+      liveTitle: tr('train.live_ocr'),
     };
   }
-  return { selectTab, liveTitle: 'Trening detekcji na żywo' };
+  return { selectTab, liveTitle: tr('train.live_detection') };
 }
 
 // Zakładka "Trening" dla recognition: wybór CELU (detekcja / klasyfikator / OCR)
@@ -5391,25 +5443,25 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     <div class="ml-studio-ft">
       <div id="ml-studio-recog-setup">
         <section class="ml-studio-data-card">
-          <div class="ml-studio-data-head">${sprite('model')} Cel treningu
-            <span class="ml-studio-data-hint">wybierz co trenujesz — w jednym projekcie może powstać wiele modeli</span>
+          <div class="ml-studio-data-head">${sprite('model')} ${trh('train.target_title')}
+            <span class="ml-studio-data-hint">${trh('train.target_hint')}</span>
           </div>
           <div class="ml-studio-target-seg" id="ml-studio-train-target" role="tablist"></div>
         </section>
         <section class="ml-studio-data-card">
-          <div class="ml-studio-data-head">${sprite('database')} Zbiór treningowy (COCO)</div>
-          <tf-select id="ml-studio-recog-dataset" label="Dataset" placeholder="wybierz zarejestrowany dataset COCO"></tf-select>
+          <div class="ml-studio-data-head">${sprite('database')} ${trh('train.dataset_coco')}</div>
+          <tf-select id="ml-studio-recog-dataset" label="Dataset" placeholder="${trh('train.dataset_coco_placeholder')}"></tf-select>
           <div id="ml-studio-recog-classes" class="ml-studio-data-origin-text" style="margin-top:8px"></div>
         </section>
         <section class="ml-studio-data-card">
-          <div class="ml-studio-data-head">${sprite('services')} Node treningu (mesh)
-            <span class="ml-studio-data-hint">trening lokalnie albo na zdalnym nodzie (Node B); dataset COCO musi być widoczny na wybranym nodzie</span>
+          <div class="ml-studio-data-head">${sprite('services')} ${trh('train.node_mesh')}
+            <span class="ml-studio-data-hint">${trh('train.node_mesh_hint')}</span>
           </div>
           <tf-select id="ml-studio-recog-node" label="Node"></tf-select>
         </section>
         <div id="ml-studio-train-form"></div>
         <div class="ml-studio-ft-actions">
-          <tf-button variant="primary" icon="play" id="ml-studio-recog-run">Uruchom trening</tf-button>
+          <tf-button variant="primary" icon="play" id="ml-studio-recog-run">${trh('train.start')}</tf-button>
         </div>
       </div>
       <div id="ml-studio-recog-live"></div>
@@ -5437,7 +5489,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     } catch (_) { active = null; }
     if (!active) return;
     const setup = byId('ml-studio-recog-setup');
-    // Użytkownik mógł w tym czasie wystartować własny trening — wtedy widok live
+    // Użytkownik mógł w tym czasie wystartować własny trening - wtedy widok live
     // już stoi i nie wolno go podmieniać.
     if (!setup || setup.hidden) return;
     setup.hidden = true;
@@ -5462,7 +5514,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       const suffix = '';
       return `<button type="button" role="tab" data-target="${task}"
         class="ml-studio-target-seg-btn${on ? ' selected' : ''}"
-        aria-selected="${on}"${dis ? ' disabled' : ''}>${escapeHtml(TRAIN_TARGET_LABELS[task])}${suffix}</button>`;
+        aria-selected="${on}"${dis ? ' disabled' : ''}>${escapeHtml(trainKindLabel(task))}${suffix}</button>`;
     }).join('');
     host.querySelectorAll('.ml-studio-target-seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -5498,22 +5550,22 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       <button type="button" class="ml-studio-ft-axis-card${cfg.variant === v.id ? ' selected' : ''}"
               data-variant="${escapeAttr(v.id)}" aria-pressed="${cfg.variant === v.id}">
         <div class="ml-studio-ft-axis-name">${escapeHtml(v.name)}</div>
-        <p class="ml-studio-ft-axis-desc">${escapeHtml(v.desc)}</p>
+        <p class="ml-studio-ft-axis-desc">${trh(v.descKey)}</p>
       </button>`).join('');
     const hpInputs = RECOG_HP.map((h) => `
       <div class="ml-studio-ft-hp-field">
-        <tf-input type="number" label="${escapeAttr(h.label)}" id="ml-studio-recog-hp-${escapeAttr(h.key)}"
+        <tf-input type="number" label="${escapeAttr(hpLabel(h))}" id="ml-studio-recog-hp-${escapeAttr(h.key)}"
                   value="${escapeAttr(String(cfg.hyperparams[h.key]))}" min="${escapeAttr(String(h.min))}" step="${escapeAttr(h.step)}"></tf-input>
       </div>`).join('');
     return `
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('image')} Wariant modelu RF-DETR</div>
+        <div class="ml-studio-data-head">${sprite('image')} ${trh('train.rfdetr_variant')}</div>
         <div class="ml-studio-ft-axis-grid" id="ml-studio-recog-variants">${variantCards}</div>
       </section>
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('tune')} Hiperparametry</div>
+        <div class="ml-studio-data-head">${sprite('tune')} ${trh('hp.title')}</div>
         <div class="ml-studio-ft-hp-grid">${hpInputs}</div>
-        <p class="ml-studio-ft-hp-hint">Rozdzielczość zostanie zaokrąglona do wielokrotności 32 (nano/small/medium) lub 56 (base/large — backbone DINOv2).</p>
+        <p class="ml-studio-ft-hp-hint">${trh('train.resolution_hint')}</p>
       </section>`;
   }
 
@@ -5541,30 +5593,30 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       <button type="button" class="ml-studio-ft-axis-card${cfg.clfVariant === v.id ? ' selected' : ''}"
               data-variant="${escapeAttr(v.id)}" aria-pressed="${cfg.clfVariant === v.id}">
         <div class="ml-studio-ft-axis-name">${escapeHtml(v.name)}</div>
-        <p class="ml-studio-ft-axis-desc">${escapeHtml(v.desc)}</p>
+        <p class="ml-studio-ft-axis-desc">${trh(v.descKey)}</p>
       </button>`).join('');
     const hpInputs = CLF_HP.map((h) => `
       <div class="ml-studio-ft-hp-field">
-        <tf-input type="number" label="${escapeAttr(h.label)}" id="ml-studio-clf-hp-${escapeAttr(h.key)}"
+        <tf-input type="number" label="${escapeAttr(hpLabel(h))}" id="ml-studio-clf-hp-${escapeAttr(h.key)}"
                   value="${escapeAttr(String(cfg.clfHyperparams[h.key]))}" min="${escapeAttr(String(h.min))}" step="${escapeAttr(h.step)}"></tf-input>
       </div>`).join('');
     return `
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('model')} Atrybut do klasyfikacji</div>
-        <tf-select id="ml-studio-train-attr" label="Atrybut"></tf-select>
-        <tf-select id="ml-studio-train-source-class" label="Klasa źródłowa cropów" style="margin-top:8px"></tf-select>
+        <div class="ml-studio-data-head">${sprite('model')} ${trh('train.clf_attr_title')}</div>
+        <tf-select id="ml-studio-train-attr" label="${trh('train.attribute')}"></tf-select>
+        <tf-select id="ml-studio-train-source-class" label="${trh('train.source_class')}" style="margin-top:8px"></tf-select>
         <div id="ml-studio-train-labels" class="ml-studio-data-origin-text" style="margin-top:8px"></div>
       </section>
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('image')} Wariant klasyfikatora</div>
+        <div class="ml-studio-data-head">${sprite('image')} ${trh('train.clf_variant')}</div>
         <div class="ml-studio-ft-axis-grid" id="ml-studio-clf-variants">${variantCards}</div>
       </section>
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('tune')} Hiperparametry</div>
+        <div class="ml-studio-data-head">${sprite('tune')} ${trh('hp.title')}</div>
         <div class="ml-studio-ft-hp-grid">${hpInputs}</div>
         <div class="ml-studio-schema-toggle-row" style="margin-top:10px">
           <tf-toggle id="ml-studio-clf-freeze"${cfg.clfHyperparams.freezeBackbone ? ' checked' : ''}></tf-toggle>
-          <span><strong>Zamroź backbone</strong> — trenuje tylko głowicę klasyfikatora (szybciej, mniej danych)</span>
+          <span>${tr('train.freeze_backbone')}</span>
         </div>
       </section>`;
   }
@@ -5572,22 +5624,22 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
   function ocrFormHtml() {
     const hpInputs = OCR_HP.map((h) => `
       <div class="ml-studio-ft-hp-field">
-        <tf-input type="number" label="${escapeAttr(h.label)}" id="ml-studio-ocr-hp-${escapeAttr(h.key)}"
+        <tf-input type="number" label="${escapeAttr(hpLabel(h))}" id="ml-studio-ocr-hp-${escapeAttr(h.key)}"
                   value="${escapeAttr(String(cfg.ocrHyperparams[h.key]))}" min="${escapeAttr(String(h.min))}" step="${escapeAttr(h.step)}"></tf-input>
       </div>`).join('');
     return `
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('search')} Atrybut z odczytem
-          <span class="ml-studio-data-hint">wartość atrybutu OCR jest etykietą wierszy tablicy (format &lt;górny&gt;/&lt;dolny&gt;, np. 99/3257)</span>
+        <div class="ml-studio-data-head">${sprite('search')} ${trh('train.ocr_attr_title')}
+          <span class="ml-studio-data-hint">${trh('train.ocr_attr_hint')}</span>
         </div>
-        <tf-select id="ml-studio-ocr-attr" label="Atrybut"></tf-select>
-        <tf-select id="ml-studio-ocr-source-class" label="Klasa źródłowa wycinków" style="margin-top:8px"></tf-select>
+        <tf-select id="ml-studio-ocr-attr" label="${trh('train.attribute')}"></tf-select>
+        <tf-select id="ml-studio-ocr-source-class" label="${trh('train.source_class')}" style="margin-top:8px"></tf-select>
         <div id="ml-studio-ocr-labels" class="ml-studio-data-origin-text" style="margin-top:8px"></div>
       </section>
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('tune')} Hiperparametry</div>
+        <div class="ml-studio-data-head">${sprite('tune')} ${trh('hp.title')}</div>
         <div class="ml-studio-ft-hp-grid">${hpInputs}</div>
-        <p class="ml-studio-ft-hp-hint">Czytnik uczy się na zatwierdzonych odczytach zmieszanych z wierszami syntetycznymi generowanymi z katalogu ADR wdrożenia. Sam model (CRNN + CTC, wejście 32×128) nie ma wariantów — po treningu Core eksportuje adr_ocr.onnx z alfabetem.</p>
+        <p class="ml-studio-ft-hp-hint">${trh('train.ocr_hint')}</p>
       </section>`;
   }
 
@@ -5608,7 +5660,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     const syncSource = () => {
       current = attrs.find((t) => t.attribute === cfg.ocrAttribute) || attrs[0];
       const srcSel = byId('ml-studio-ocr-source-class');
-      const srcOpts = [{ value: '', label: 'Wszystkie klasy' }, ...(current.sourceClasses || []).map((c) => ({ value: c, label: c }))];
+      const srcOpts = [{ value: '', label: tr('train.all_classes') }, ...(current.sourceClasses || []).map((c) => ({ value: c, label: c }))];
       // Domyślnie pierwsza klasa niosąca ten atrybut: OCR ma sens dla KONKRETNEJ
       // tablicy, a nie dla wycinków wszystkich klas naraz.
       if (!srcOpts.some((o) => o.value === cfg.ocrSourceClass)) {
@@ -5617,9 +5669,10 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       if (srcSel?.setOptions) srcSel.setOptions(srcOpts, cfg.ocrSourceClass);
       const info = byId('ml-studio-ocr-labels');
       if (info) {
-        info.innerHTML = `Etykiety bierzemy z atrybutu <strong>${escapeHtml(cfg.ocrAttribute)}</strong>`
-          + ` ramek klasy <strong>${escapeHtml(cfg.ocrSourceClass || 'wszystkich klas')}</strong>`
-          + ' — tylko z obrazów <strong>zatwierdzonych</strong> w edytorze.';
+        info.innerHTML = tr('train.ocr_labels_info', {
+          attr: escapeHtml(cfg.ocrAttribute),
+          cls: escapeHtml(cfg.ocrSourceClass || tr('train.all_classes_of')),
+        });
       }
     };
 
@@ -5659,10 +5712,10 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     const syncSourceAndLabels = () => {
       current = attrs.find((t) => t.attribute === cfg.attribute) || attrs[0];
       const srcSel = byId('ml-studio-train-source-class');
-      // Opcja "Wszystkie klasy" (wartość "") na górze i domyślnie wybrana — serwis
+      // Opcja "Wszystkie klasy" (wartość "") na górze i domyślnie wybrana - serwis
       // traktuje pusty sourceClass jako dowolną kategorię i trenuje na cropach ze
       // wszystkich klas mających dany atrybut.
-      const srcOpts = [{ value: '', label: 'Wszystkie klasy' }, ...(current.sourceClasses || []).map((c) => ({ value: c, label: c }))];
+      const srcOpts = [{ value: '', label: tr('train.all_classes') }, ...(current.sourceClasses || []).map((c) => ({ value: c, label: c }))];
       if (!srcOpts.some((o) => o.value === cfg.sourceClass)) cfg.sourceClass = '';
       if (srcSel?.setOptions) srcSel.setOptions(srcOpts, cfg.sourceClass);
       else if (srcSel) srcSel.innerHTML = srcOpts.map((o) => `<option value="${escapeAttr(o.value)}"${o.value === cfg.sourceClass ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('');
@@ -5700,7 +5753,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
   }
 
   // Podgląd etykiet klasyfikatora: liczba klas + wartości; jeśli profil datasetu
-  // zawiera liczności per wartość — dokładamy je w nawiasie.
+  // zawiera liczności per wartość - dokładamy je w nawiasie.
   function renderClfLabels(target) {
     const box = byId('ml-studio-train-labels');
     if (!box || !target) return;
@@ -5711,7 +5764,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       return n != null ? `${escapeHtml(v)} (${n})` : escapeHtml(v);
     });
     box.innerHTML = values.length
-      ? `${sprite('info')} ${values.length} klas: ${parts.join(' / ')}`
+      ? `${sprite('info')} ${tr('train.classes_list', { count: values.length, list: parts.join(' / ') })}`
       : '';
   }
 
@@ -5734,7 +5787,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       datasetList = list;
       const sel = byId('ml-studio-recog-dataset');
       if (sel) {
-        sel.innerHTML = list.map((d) => `<option value="${escapeAttr(d.datasetId)}">${escapeHtml(d.name)} (${d.rowCount ?? 0} obr.)</option>`).join('');
+        sel.innerHTML = list.map((d) => `<option value="${escapeAttr(d.datasetId)}">${trh('train.dataset_option', { name: d.name, count: d.rowCount ?? 0 })}</option>`).join('');
         if (list.length) {
           cfg.datasetId = cfg.datasetId || (list[0].datasetId);
           sel.value = cfg.datasetId;
@@ -5746,7 +5799,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
         showRecogClasses(list, cfg.datasetId);
         if (cfg.target === 'classifier') renderClfLabels(clfTargets().find((t) => t.attribute === cfg.attribute));
       });
-    } catch (_) { /* brak datasetów — select pusty */ }
+    } catch (_) { /* brak datasetów - select pusty */ }
   })();
 
   function showRecogClasses(list, dsId) {
@@ -5758,7 +5811,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     const classes = (prof && prof.classes) || [];
     const splits = (prof && prof.splits) || [];
     box.innerHTML = classes.length
-      ? `${sprite('info')} ${classes.length} klas: ${classes.map(escapeHtml).join(', ')} · splity: ${splits.map(escapeHtml).join('/')}`
+      ? `${sprite('info')} ${tr('train.classes_splits', { count: classes.length, list: classes.map(escapeHtml).join(', '), splits: splits.map(escapeHtml).join('/') })}`
       : '';
   }
 
@@ -5766,14 +5819,14 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
   (async () => {
     const nodeSel = byId('ml-studio-recog-node');
     if (!nodeSel) return;
-    const opts = [{ value: '', label: 'Lokalnie (ten node)' }];
+    const opts = [{ value: '', label: tr('train.node_local') }];
     try {
       const resp = await ApiBinary.one('meshNodeListRequest');
       for (const n of (resp.nodes || [])) {
         const id = String(n.nodeId ?? '');
-        if (id) opts.push({ value: id, label: `${n.hostname || id.slice(0, 12)} (zdalny)` });
+        if (id) opts.push({ value: id, label: tr('train.node_remote', { name: n.hostname || id.slice(0, 12) }) });
       }
-    } catch (_) { /* brak mesh — tylko lokalnie */ }
+    } catch (_) { /* brak mesh - tylko lokalnie */ }
     if (typeof nodeSel.setOptions === 'function') nodeSel.setOptions(opts, '');
     else nodeSel.innerHTML = opts.map((o) => `<option value="${escapeAttr(o.value)}">${escapeHtml(o.label)}</option>`).join('');
     nodeSel.addEventListener('change', (e) => { cfg.targetNodeId = e.detail?.value || nodeSel.value || ''; });
@@ -5803,12 +5856,12 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
     renderTargetForm();
   })();
 
-  // Wstępny render (do wczytania schematu — tylko detekcja).
+  // Wstępny render (do wczytania schematu - tylko detekcja).
   renderTargetSeg();
   renderTargetForm();
 
   byId('ml-studio-recog-run')?.addEventListener('click', async () => {
-    if (!cfg.datasetId) { toast('Wybierz zarejestrowany dataset COCO.', 'error'); return; }
+    if (!cfg.datasetId) { toast(tr('train.coco_required'), 'error'); return; }
     const btn = byId('ml-studio-recog-run');
     btn?.setAttribute('disabled', '');
     try {
@@ -5816,7 +5869,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
       let liveOpts = liveOptsForKind('detection', selectTab);
       if (cfg.target === 'classifier') {
         const target = clfTargets().find((t) => t.attribute === cfg.attribute);
-        if (!target) throw new Error('Wybierz atrybut do klasyfikacji.');
+        if (!target) throw new Error(tr('train.clf_attr_required'));
         const resp = await ApiBinary.one('mlStudioClassifierTrainStartRequest', {
           projectId: pid,
           datasetId: cfg.datasetId,
@@ -5836,7 +5889,7 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
         runId = resp.runId;
         liveOpts = liveOptsForKind('classifier', selectTab);
       } else if (cfg.target === 'ocr') {
-        if (!cfg.ocrAttribute) throw new Error('Wybierz atrybut z odczytem OCR.');
+        if (!cfg.ocrAttribute) throw new Error(tr('train.ocr_attr_required'));
         const resp = await ApiBinary.one('mlStudioOcrTrainStartRequest', {
           projectId: pid,
           datasetId: cfg.datasetId,
@@ -5870,13 +5923,13 @@ function renderRecogTrainTab(panel, p, { selectTab, focusRunId = '', focusKind =
         });
         runId = resp.runId;
       }
-      if (!runId) throw new Error('Backend nie zwrócił runId.');
+      if (!runId) throw new Error(tr('train.no_run_id'));
       const setup = byId('ml-studio-recog-setup');
       if (setup) setup.hidden = true;
       startRecogLive(byId('ml-studio-recog-live'), runId, liveOpts);
     } catch (err) {
       btn?.removeAttribute('disabled');
-      toast(`Start treningu: ${err.message}`, 'error');
+      toast(tr('train.start_failed', { error: err.message }), 'error');
     }
   });
 }
@@ -5901,7 +5954,7 @@ function downscaleImageToB64(file, maxDim) {
       const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
       resolve({ b64: dataUrl.split(',')[1] || '', mime: 'image/jpeg' });
     };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('nie można wczytać obrazu')); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(tr('detect.image_load_failed'))); };
     img.src = url;
   });
 }
@@ -5918,7 +5971,7 @@ function fmtBytes(n) {
 // Prędkość transferu (bajty/s) → czytelne /s.
 function fmtRate(bps) {
   const r = Number(bps) || 0;
-  return r > 0 ? `${fmtBytes(r)}/s` : '—';
+  return r > 0 ? `${fmtBytes(r)}/s` : '-';
 }
 
 // Czas trwania w sekundach → mm:ss (poniżej godziny) lub hh:mm:ss (powyżej).
@@ -5933,10 +5986,10 @@ function fmtDuration(seconds) {
 }
 
 // Szacowany czas do końca w sekundach → przyjazny opis („~12 min", „~45 s",
-// „~1 h 5 min"). Zwraca '—' dla braku/wartości niedodatnich.
+// „~1 h 5 min"). Zwraca '-' dla braku/wartości niedodatnich.
 function fmtEta(seconds) {
   const s = Number(seconds);
-  if (!Number.isFinite(s) || s <= 0) return '—';
+  if (!Number.isFinite(s) || s <= 0) return '-';
   if (s < 90) return `~${Math.round(s)} s`;
   const totalMin = Math.round(s / 60);
   if (totalMin < 60) return `~${totalMin} min`;
@@ -5949,28 +6002,28 @@ function fmtEta(seconds) {
 // pokazuje pełne MB, żeby drobne joby nie wyświetlały „0,0 GB".
 function fmtGb(mb) {
   const m = Number(mb);
-  if (!Number.isFinite(m) || m <= 0) return '—';
+  if (!Number.isFinite(m) || m <= 0) return '-';
   if (m < 1024) return `${Math.round(m)} MB`;
-  return `${(m / 1024).toLocaleString('pl-PL', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
+  return `${(m / 1024).toLocaleString(I18n.getLanguage(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
 }
 
 // Etykiety etapów treningu (pole `stage` z backendu). Nieznany slug pokazujemy
 // dosłownie, żeby nie ukrywać realnego stanu przekazanego przez Core.
-const STAGE_LABEL = {
-  init: 'inicjalizacja',
-  loading: 'wczytywanie danych',
-  warmup: 'rozgrzewka',
-  training: 'trening',
-  validating: 'walidacja',
-  saving: 'zapis modelu',
-  exporting: 'eksport',
-  finalizing: 'finalizacja',
+const STAGE_LABEL_KEY = {
+  init: 'stage.init',
+  loading: 'stage.loading',
+  warmup: 'stage.warmup',
+  training: 'stage.training',
+  validating: 'stage.validating',
+  saving: 'stage.saving',
+  exporting: 'stage.exporting',
+  finalizing: 'stage.finalizing',
 };
 
 function stageLabel(stage) {
   const s = String(stage || '').toLowerCase();
   if (!s) return '';
-  return STAGE_LABEL[s] || stage;
+  return STAGE_LABEL_KEY[s] ? tr(STAGE_LABEL_KEY[s]) : stage;
 }
 
 function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', statusRequest = 'mlStudioRecogTrainStatusRequest', liveTitle = '', metricKey = '', extraMetrics = [] } = {}) {
@@ -5979,23 +6032,23 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
   // Klasyfikator raportuje przez generyczny status (curve:[{epoch,metricName,value}])
   // i inną metrykę główną (macro-F1); detekcja zostaje przy mAP@50 + train loss.
   const isGeneric = statusRequest !== 'mlStudioRecogTrainStatusRequest';
-  const headTitle = liveTitle || (isGeneric ? 'Trening klasyfikatora na żywo' : 'Trening detekcji na żywo');
+  const headTitle = liveTitle || tr(isGeneric ? 'train.live_classifier' : 'train.live_detection');
   host.innerHTML = `
     <section class="ml-studio-data-card ml-studio-ft-live">
       <div class="ml-studio-data-head">${sprite('cpu')} ${escapeHtml(headTitle)}
-        <span class="ml-studio-ft-status" id="ml-studio-recog-badge"><tf-badge tone="warning" value="trening trwa"></tf-badge></span>
+        <span class="ml-studio-ft-status" id="ml-studio-recog-badge"><tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge></span>
         <span class="tf-toolbar-spacer"></span>
-        <tf-button variant="danger" icon="close" id="ml-studio-recog-cancel">Anuluj trening</tf-button>
+        <tf-button variant="danger" icon="close" id="ml-studio-recog-cancel">${trh('train.cancel')}</tf-button>
       </div>
       <div class="ml-studio-ft-progress">
-        <div class="ml-studio-ft-progress-meta" id="ml-studio-recog-meta">epoka 0</div>
+        <div class="ml-studio-ft-progress-meta" id="ml-studio-recog-meta">${trh('train.epoch_n', { epoch: 0 })}</div>
         <tf-progress-bar id="ml-studio-recog-bar" value="0" tone="accent"></tf-progress-bar>
         <div class="ml-studio-live-info" id="ml-studio-recog-info" hidden></div>
       </div>
       <div class="ml-studio-ft-kpi-grid" id="ml-studio-recog-kpi"></div>
       <div class="ml-studio-ft-chart-wrap">
         <div class="ml-studio-ft-chart-head">
-          <span class="ml-studio-ft-chart-title">Krzywa: train loss + ${escapeHtml(metricLabel)}</span>
+          <span class="ml-studio-ft-chart-title">${trh('train.curve_title', { metric: metricLabel })}</span>
           <span class="ml-studio-ft-chart-legend">
             <span class="lg"><span class="sw train"></span>train loss</span>
             <span class="lg"><span class="sw eval"></span>${escapeHtml(metricLabel)}</span>
@@ -6024,9 +6077,9 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       const tot = Number(st.syncBytesTotal ?? 0);
       const rate = Number(st.syncRateBps ?? 0);
       const pct = tot > 0 ? Math.max(0, Math.min(100, Math.round((sent / tot) * 100))) : 0;
-      const phaseLabel = syncPhase === 'zipping' ? 'pakowanie datasetu'
-        : syncPhase === 'starting' ? 'uruchamianie treningu na nodzie'
-        : 'transfer datasetu przez mesh';
+      const phaseLabel = escapeHtml(tr(syncPhase === 'zipping' ? 'train.sync_zipping'
+        : syncPhase === 'starting' ? 'train.sync_starting'
+        : 'train.sync_transfer'));
       const meta = byId('ml-studio-recog-meta');
       const bar = byId('ml-studio-recog-bar');
       if (meta) {
@@ -6038,27 +6091,27 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       const kpi = byId('ml-studio-recog-kpi');
       if (kpi) {
         kpi.innerHTML = `
-          <div class="ml-studio-ft-kpi"><div class="lbl">wysłano</div><div class="val">${fmtBytes(sent)}</div></div>
-          <div class="ml-studio-ft-kpi"><div class="lbl">rozmiar</div><div class="val">${fmtBytes(tot)}</div></div>
-          <div class="ml-studio-ft-kpi"><div class="lbl">prędkość</div><div class="val">${fmtRate(rate)}</div></div>
+          <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_sent')}</div><div class="val">${fmtBytes(sent)}</div></div>
+          <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_size')}</div><div class="val">${fmtBytes(tot)}</div></div>
+          <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_speed')}</div><div class="val">${fmtRate(rate)}</div></div>
         `;
       }
       const chart = byId('ml-studio-recog-chart');
-      if (chart) chart.innerHTML = `<div class="ml-studio-ft-sync-note">${sprite('cloud')} Dataset przenoszony na node treningowy przez mesh. Trening ruszy po zmaterializowaniu danych.</div>`;
+      if (chart) chart.innerHTML = `<div class="ml-studio-ft-sync-note">${sprite('cloud')} ${trh('train.sync_note')}</div>`;
       const badge = byId('ml-studio-recog-badge');
-      if (badge) badge.innerHTML = '<tf-badge tone="info" value="transfer danych"></tf-badge>';
+      if (badge) badge.innerHTML = `<tf-badge tone="info" value="${trh('status.syncing')}"></tf-badge>`;
       return;
     }
     const epoch = Number(st.epoch ?? 0);
     const total = Number(st.totalEpochs ?? 0);
     // Znormalizuj krzywą do wspólnego kształtu {epoch, loss, metric}. Detekcja ma
     // pola per-punkt (trainLoss/map50); generyczny status ma [{epoch,metricName,value}]
-    // — punkty z metricName zawierającym „loss" idą na oś strat, reszta na metrykę.
+    // - punkty z metricName zawierającym „loss" idą na oś strat, reszta na metrykę.
     const rawCurve = Array.isArray(st.curve) ? st.curve : [];
     let curve;
     let loss;
     let metricVal;
-    // Ostatnia wartość każdej metryki po nazwie — dla dodatkowych kafli KPI toru
+    // Ostatnia wartość każdej metryki po nazwie - dla dodatkowych kafli KPI toru
     // (np. OCR raportuje exact-match osobno na realnych i syntetycznych wierszach).
     const lastByName = new Map();
     if (isGeneric) {
@@ -6074,7 +6127,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
         if (name.includes('loss')) slot.trainLoss = val;
         // Tor może raportować kilka metryk poza stratą (OCR: exact-match na
         // realnych i na syntetycznych wierszach). `metricKey` wskazuje TĘ, która
-        // jest metryką główną — bez tego na krzywej lądowałaby przypadkowa
+        // jest metryką główną - bez tego na krzywej lądowałaby przypadkowa
         // (ostatnia w kolejności zapisu).
         else if (metricKey) { if (name === metricKey.toLowerCase()) slot.map50 = val; }
         else slot.map50 = val;
@@ -6092,14 +6145,14 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
     const bar = byId('ml-studio-recog-bar');
     if (total > 0) {
       const pct = Math.max(0, Math.min(100, Math.round((epoch / total) * 100)));
-      if (meta) meta.textContent = `epoka ${epoch} / ${total} · ${pct}%`;
+      if (meta) meta.textContent = tr('train.epoch_of', { epoch, total, pct });
       if (bar) bar.setAttribute('value', String(pct));
     } else if (meta) {
-      meta.innerHTML = `<tf-spinner size="sm"></tf-spinner> trwa — epoka ${epoch}`;
+      meta.innerHTML = `<tf-spinner size="sm"></tf-spinner> ${trh('train.running_epoch', { epoch })}`;
     }
 
     // Nowe pola statusu (backend doda; toleruj brak): etap, czas trwania, ETA i
-    // pamięć GPU joba. ETA bierzemy z `eta_s`, a gdy go nie ma — liczymy sami z
+    // pamięć GPU joba. ETA bierzemy z `eta_s`, a gdy go nie ma - liczymy sami z
     // tempa zmian epoki mierzonego między pollami.
     const stage = stageLabel(st.stage);
     const elapsedS = Number(st.elapsedS);
@@ -6125,9 +6178,9 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
     const info = byId('ml-studio-recog-info');
     if (info) {
       const items = [];
-      if (stage) items.push({ ico: 'zap', lbl: 'etap', val: stage });
-      if (total > 0) items.push({ ico: 'clock', lbl: 'epoka', val: `${epoch} / ${total}` });
-      items.push({ ico: 'clock', lbl: 'czas', val: fmtDuration(elapsedShown) });
+      if (stage) items.push({ ico: 'zap', lbl: tr('train.info_stage'), val: stage });
+      if (total > 0) items.push({ ico: 'clock', lbl: tr('train.kpi_epoch'), val: `${epoch} / ${total}` });
+      items.push({ ico: 'clock', lbl: tr('train.info_time'), val: fmtDuration(elapsedShown) });
       items.push({ ico: 'clock', lbl: 'ETA', val: fmtEta(etaS) });
       if (Number.isFinite(gpuMemMb) && gpuMemMb > 0) {
         items.push({ ico: 'cpu', lbl: 'VRAM', val: fmtGb(gpuMemMb) });
@@ -6143,24 +6196,24 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
     if (kpi) {
       const extra = extraMetrics.map((m) => {
         const v = lastByName.get(String(m.key).toLowerCase());
-        return `<div class="ml-studio-ft-kpi"><div class="lbl">${escapeHtml(m.label)}</div><div class="val">${Number.isFinite(v) ? Number(v).toFixed(4) : '—'}</div></div>`;
+        return `<div class="ml-studio-ft-kpi"><div class="lbl">${escapeHtml(m.label)}</div><div class="val">${Number.isFinite(v) ? Number(v).toFixed(4) : '-'}</div></div>`;
       }).join('');
       kpi.innerHTML = `
-        <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${loss != null ? Number(loss).toFixed(4) : '—'}</div></div>
-        <div class="ml-studio-ft-kpi"><div class="lbl">${escapeHtml(metricLabel)}</div><div class="val">${metricVal != null ? Number(metricVal).toFixed(4) : '—'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${loss != null ? Number(loss).toFixed(4) : '-'}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${escapeHtml(metricLabel)}</div><div class="val">${metricVal != null ? Number(metricVal).toFixed(4) : '-'}</div></div>
         ${extra}
-        <div class="ml-studio-ft-kpi"><div class="lbl">epoka</div><div class="val">${epoch}${total > 0 ? ' / ' + total : ''}</div></div>
+        <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_epoch')}</div><div class="val">${epoch}${total > 0 ? ' / ' + total : ''}</div></div>
       `;
     }
     const chart = byId('ml-studio-recog-chart');
     if (chart) chart.innerHTML = renderRecogChart(curve);
     const badge = byId('ml-studio-recog-badge');
     if (badge) {
-      if (status === 'succeeded') badge.innerHTML = '<tf-badge tone="success" value="zakończony"></tf-badge>';
-      else if (status === 'failed') badge.innerHTML = '<tf-badge tone="danger" value="błąd"></tf-badge>';
-      else if (status === 'cancelled') badge.innerHTML = '<tf-badge tone="neutral" value="anulowany"></tf-badge>';
-      else if (status === 'cancelling') badge.innerHTML = '<tf-badge tone="warning" value="anulowanie…"></tf-badge>';
-      else badge.innerHTML = '<tf-badge tone="warning" value="trening trwa"></tf-badge>';
+      if (status === 'succeeded') badge.innerHTML = `<tf-badge tone="success" value="${trh('train.badge_finished')}"></tf-badge>`;
+      else if (status === 'failed') badge.innerHTML = `<tf-badge tone="danger" value="${trh('status.error')}"></tf-badge>`;
+      else if (status === 'cancelled') badge.innerHTML = `<tf-badge tone="neutral" value="${trh('status.cancelled')}"></tf-badge>`;
+      else if (status === 'cancelling') badge.innerHTML = `<tf-badge tone="warning" value="${trh('train.badge_cancelling')}"></tf-badge>`;
+      else badge.innerHTML = `<tf-badge tone="warning" value="${trh('train.badge_running')}"></tf-badge>`;
     }
     // Job domknięty → nie ma czego anulować.
     const cancelBtn = byId('ml-studio-recog-cancel');
@@ -6170,7 +6223,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       const done = byId('ml-studio-recog-done');
       if (done) {
         done.hidden = false;
-        done.innerHTML = `<div class="ml-studio-ft-done-msg">${sprite('close')} Trening anulowany — model nie powstał.</div>`;
+        done.innerHTML = `<div class="ml-studio-ft-done-msg">${sprite('close')} ${trh('train.cancelled_message')}</div>`;
       }
     }
     if (status === 'succeeded') {
@@ -6178,42 +6231,42 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       const done = byId('ml-studio-recog-done');
       if (done) {
         done.hidden = false;
-        done.innerHTML = `<div class="ml-studio-ft-done-msg">${sprite('check')} Trening zakończony — model w zakładce „Modele".</div>
-          <tf-button variant="outline" icon="layers" id="ml-studio-recog-goto-models">Przejdź do Modele</tf-button>`;
+        done.innerHTML = `<div class="ml-studio-ft-done-msg">${sprite('check')} ${trh('train.done_message')}</div>
+          <tf-button variant="outline" icon="layers" id="ml-studio-recog-goto-models">${trh('train.goto_models')}</tf-button>`;
         byId('ml-studio-recog-goto-models')?.addEventListener('click', () => selectTab && selectTab('Modele'));
       }
-      toast(isGeneric ? 'Trening klasyfikatora zakończony.' : 'Trening detekcji zakończony.', 'success');
+      toast(tr(isGeneric ? 'train.finished_classifier' : 'train.finished_detection'), 'success');
     } else if (status === 'failed') {
       stopFtPolling();
-      toast(`Trening nieudany: ${st.error || 'nieznany błąd'}`, 'error');
+      toast(tr('train.failed', { error: st.error || tr('unknown_error') }), 'error');
       const done = byId('ml-studio-recog-done');
-      if (done) { done.hidden = false; done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(st.error || 'Trening zakończył się błędem.')}</div>`; }
+      if (done) { done.hidden = false; done.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(st.error || tr('train.failed_generic'))}</div>`; }
     }
   };
 
   byId('ml-studio-recog-cancel')?.addEventListener('click', async () => {
     const btn = byId('ml-studio-recog-cancel');
     if (!(await confirmDialog({
-      title: 'Anulować trening?',
-      lead: 'Trening zostanie przerwany, a model z tego przebiegu nie powstanie.',
-      consequences: ['Job zwalnia GPU', 'Zebrane epoki przepadają', 'Run zostaje w historii jako anulowany'],
-      confirmLabel: 'Anuluj trening',
-      cancelLabel: 'Zostaw trening',
+      title: tr('train.cancel_title'),
+      lead: tr('train.cancel_lead'),
+      consequences: [tr('train.cancel_c1'), tr('train.cancel_c2'), tr('train.cancel_c3')],
+      confirmLabel: tr('train.cancel'),
+      cancelLabel: tr('train.cancel_keep'),
       variant: 'danger',
     }))) return;
     btn?.setAttribute('disabled', '');
     try {
       const resp = await ApiBinary.one('mlStudioTrainCancelRequest', { runId });
       if (resp.cancelled === false) {
-        toast('Trening już się zakończył.', 'info');
+        toast(tr('train.already_finished'), 'info');
       } else {
-        toast('Anulowanie zgłoszone — job zwalnia GPU.', 'success');
+        toast(tr('train.cancel_requested'), 'success');
         const badge = byId('ml-studio-recog-badge');
-        if (badge) badge.innerHTML = '<tf-badge tone="warning" value="anulowanie…"></tf-badge>';
+        if (badge) badge.innerHTML = `<tf-badge tone="warning" value="${trh('train.badge_cancelling')}"></tf-badge>`;
       }
     } catch (err) {
       btn?.removeAttribute('disabled');
-      toast(`Anulowanie treningu: ${err.message}`, 'error');
+      toast(tr('train.cancel_failed', { error: err.message }), 'error');
     }
   });
 
@@ -6223,7 +6276,7 @@ function startRecogLive(host, runId, { selectTab, metricLabel = 'mAP@50', status
       renderStatus(st);
     } catch (err) {
       stopFtPolling();
-      toast(`Polling statusu: ${err.message}`, 'error');
+      toast(tr('train.poll_failed', { error: err.message }), 'error');
     }
   };
   poll();
@@ -6237,7 +6290,7 @@ function renderRecogChart(curve) {
     .map((c) => ({ epoch: Number(c.epoch ?? 0), loss: c.trainLoss, map: c.map50 }))
     .filter((c) => Number.isFinite(c.epoch));
   if (points.length < 2) {
-    return '<div class="ml-studio-ft-chart-empty">Krzywa pojawi się po pierwszych epokach treningu.</div>';
+    return `<div class="ml-studio-ft-chart-empty">${trh('train.curve_empty_epochs')}</div>`;
   }
   const W = 600, H = 220, padX = 8, padY = 12;
   const epochs = points.map((p) => p.epoch);
@@ -6267,7 +6320,7 @@ function renderRecogChart(curve) {
   const mapPath = pathFor((p) => p.map, yMap);
   const grid = [40, 100, 160].map((gy) => `<line x1="0" y1="${gy}" x2="${W}" y2="${gy}" class="grid"/>`).join('');
   return `
-    <svg class="ml-studio-ft-loss-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Krzywa treningu detekcji">
+    <svg class="ml-studio-ft-loss-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${trh('train.curve_aria')}">
       <g>${grid}</g>
       ${lossPath ? `<path class="line train" d="${lossPath}"/>` : ''}
       ${mapPath ? `<path class="line eval" d="${mapPath}"/>` : ''}
@@ -6276,7 +6329,7 @@ function renderRecogChart(curve) {
 }
 
 // =============================================================================
-// Widok "Joby" — przegląd uruchomionych treningów w całym ML Studio.
+// Widok "Joby" - przegląd uruchomionych treningów w całym ML Studio.
 // Woła mlStudioJobsOverviewRequest → { jobs:[...], gpu:{...} }, renderuje nagłówek
 // GPU (VRAM + util) i tabelę jobów, auto-odświeżanie co ~3,5 s. Klik w job otwiera
 // projekt i wznawia jego widok LIVE (Router → showDetail z runId).
@@ -6285,9 +6338,9 @@ function renderRecogChart(curve) {
 // Etykieta typu joba (pole `kind`): tolerujemy warianty PL/EN z backendu.
 function jobKindLabel(kind) {
   const k = String(kind || '').toLowerCase();
-  if (k.includes('klas') || k === 'classifier') return 'klasyfikator';
-  if (k.includes('detek') || k === 'detection') return 'detekcja';
-  return kind || '—';
+  if (k.includes('klas') || k === 'classifier') return tr('schema.detail_classifier');
+  if (k.includes('detek') || k === 'detection') return tr('vision.op_detect');
+  return kind || '-';
 }
 
 async function showJobsOverview() {
@@ -6297,15 +6350,15 @@ async function showJobsOverview() {
 
   host.innerHTML = `
     <div class="ml-studio-detail-top">
-      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-jobs-back">Projekty</tf-button>
+      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-jobs-back">${trh('detail.back_projects')}</tf-button>
     </div>
     <div class="page-header">
       <div>
-        <h1>${sprite('cpu')} Joby</h1>
-        <div class="sub">Uruchomione treningi w ML Studio — obciążenie GPU i postęp na żywo</div>
+        <h1>${sprite('cpu')} ${trh('jobs.title')}</h1>
+        <div class="sub">${trh('jobs.subtitle')}</div>
       </div>
       <div class="actions">
-        <tf-button variant="ghost" icon="refresh" id="ml-studio-jobs-refresh">Odśwież</tf-button>
+        <tf-button variant="ghost" icon="refresh" id="ml-studio-jobs-refresh">${trh('refresh')}</tf-button>
       </div>
     </div>
     <div id="ml-studio-jobs-gpu" class="ml-studio-jobs-gpu"></div>
@@ -6345,7 +6398,7 @@ async function showJobsOverview() {
         </div>
         <div class="ml-studio-gpu-metric">
           <div class="ml-studio-gpu-metric-row">
-            <span class="ml-studio-gpu-metric-lbl">Wykorzystanie</span>
+            <span class="ml-studio-gpu-metric-lbl">${trh('jobs.utilization')}</span>
             <span class="ml-studio-gpu-metric-val">${Number.isFinite(util) ? Math.round(util) : 0}%</span>
           </div>
           <tf-progress-bar value="${Number.isFinite(util) ? Math.max(0, Math.min(100, Math.round(util))) : 0}" tone="success"></tf-progress-bar>
@@ -6361,8 +6414,8 @@ async function showJobsOverview() {
       listBox.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'cpu');
-      empty.setAttribute('title', 'Brak uruchomionych jobów');
-      empty.setAttribute('message', 'Gdy uruchomisz trening w dowolnym projekcie, pojawi się tu jego postęp na żywo.');
+      empty.setAttribute('title', tr('jobs.empty'));
+      empty.setAttribute('message', tr('jobs.empty_message'));
       listBox.appendChild(empty);
       return;
     }
@@ -6371,11 +6424,11 @@ async function showJobsOverview() {
     const table = document.createElement('tf-table');
     table.setAttribute('variant', 'lined');
     table.innerHTML = `
-      <tf-column key="project" label="Projekt" renderer="html"></tf-column>
-      <tf-column key="kind" label="Typ"></tf-column>
-      <tf-column key="variant" label="Wariant"></tf-column>
-      <tf-column key="status" label="Status" renderer="html"></tf-column>
-      <tf-column key="progress" label="Postęp" renderer="html"></tf-column>
+      <tf-column key="project" label="${trh('col_project')}" renderer="html"></tf-column>
+      <tf-column key="kind" label="${escapeAttr(I18n.t('common.type'))}"></tf-column>
+      <tf-column key="variant" label="${trh('col_variant')}"></tf-column>
+      <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
+      <tf-column key="progress" label="${trh('col_progress')}" renderer="html"></tf-column>
       <tf-column key="eta" label="ETA"></tf-column>
       <tf-column key="vram" label="VRAM"></tf-column>
     `;
@@ -6393,13 +6446,15 @@ async function showJobsOverview() {
       const progressHtml = total > 0
         ? `<div class="ml-studio-job-progress"><tf-progress-bar value="${pct}" tone="accent"></tf-progress-bar>
              <span class="ml-studio-job-progress-txt">${epoch} / ${total} · ${pct}%</span></div>`
-        : `<span class="ml-studio-job-progress-txt">${stage || '—'}</span>`;
+        : `<span class="ml-studio-job-progress-txt">${stage || '-'}</span>`;
       return {
         runId,
         projectId: pid,
         kind: jobKindLabel(kind),
-        project: `<div class="ml-studio-job-project"><span class="ml-studio-job-name">${escapeHtml(j.projectName ?? '(projekt)')}</span>${stage ? `<span class="ml-studio-job-stage">${escapeHtml(stage)}</span>` : ''}</div>`,
-        variant: escapeHtml(String(j.variant ?? '—')) || '—',
+        // The wire value: the resumed live view picks its track from it, the label is display only.
+        _kind: String(kind),
+        project: `<div class="ml-studio-job-project"><span class="ml-studio-job-name">${escapeHtml(j.projectName ?? tr('jobs.project_fallback'))}</span>${stage ? `<span class="ml-studio-job-stage">${escapeHtml(stage)}</span>` : ''}</div>`,
+        variant: escapeHtml(String(j.variant ?? '-')) || '-',
         status: `<tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge>`,
         progress: progressHtml,
         eta: fmtEta(etaS),
@@ -6410,7 +6465,7 @@ async function showJobsOverview() {
       const row = e.detail?.row;
       if (!row || !row.projectId) return;
       stopJobsPolling();
-      Router.navigate('ml-studio', { projectId: row.projectId, runId: row.runId, kind: row.kind });
+      Router.navigate('ml-studio', { projectId: row.projectId, runId: row.runId, kind: row._kind });
     });
     listBox.appendChild(table);
   };
@@ -6428,11 +6483,11 @@ async function showJobsOverview() {
         listBox.innerHTML = '';
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'alert');
-        empty.setAttribute('title', 'Nie udało się wczytać jobów');
-        empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+        empty.setAttribute('title', tr('jobs.load_failed'));
+        empty.setAttribute('message', err.message || tr('protocol_error'));
         const retry = document.createElement('tf-button');
         retry.setAttribute('variant', 'primary');
-        retry.textContent = 'Spróbuj ponownie';
+        retry.textContent = tr('retry');
         retry.addEventListener('click', () => showJobsOverview());
         empty.appendChild(retry);
         listBox.appendChild(empty);
@@ -6446,14 +6501,14 @@ async function showJobsOverview() {
 }
 
 // =============================================================================
-// Zakładka "Modele" — lista wytrenowanych modeli projektu (wszystkie typy).
+// Zakładka "Modele" - lista wytrenowanych modeli projektu (wszystkie typy).
 // Pusto → tf-empty-state; inaczej tf-table z metrykami z metricsJson.
 // =============================================================================
 
 // Wyciąga skrótowe metryki z metricsJson modelu (np. "acc 0.94" / "loss 1.2").
-// Zwraca pusty string, gdy JSON nie zawiera znanych pól — wtedy kolumna pokaże "—".
+// Zwraca pusty string, gdy JSON nie zawiera znanych pól - wtedy kolumna pokaże "-".
 // Formatuje loss tak, by mikroskopijna niezerowa wartość (przeuczenie na małym
-// zbiorze daje ~1e-6) nie zaokrąglała się do „0.00" — to myli z brakiem metryki
+// zbiorze daje ~1e-6) nie zaokrąglała się do „0.00" - to myli z brakiem metryki
 // albo zepsutym modelem. Bardzo małe wartości pokazujemy w notacji wykładniczej.
 function formatLoss(n) {
   if (n !== 0 && Math.abs(n) < 0.005) return n.toExponential(1);
@@ -6480,15 +6535,15 @@ function modelMetricsSummary(metricsJson) {
 
 // Etykieta silnika modelu (kolumna „Silnik" w tabeli Modele). Nieznany silnik
 // pokazujemy surowo, żeby nie ukrywać nowych typów backendu.
-const FRAMEWORK_LABELS = {
-  rfdetr: 'Detekcja RF-DETR',
-  'classifier-timm': 'Klasyfikator atrybutu',
-  'ocr-crnn': 'Czytnik OCR (CRNN + CTC)',
-  'ocr-paddle': 'OCR',
+const FRAMEWORK_LABEL_KEY = {
+  rfdetr: 'models.fw_rfdetr',
+  'classifier-timm': 'models.fw_classifier',
+  'ocr-crnn': 'models.fw_ocr_crnn',
+  'ocr-paddle': 'schema.type_ocr',
 };
 function frameworkLabel(fw) {
   const f = String(fw ?? '');
-  return FRAMEWORK_LABELS[f] || (f || '—');
+  return FRAMEWORK_LABEL_KEY[f] ? tr(FRAMEWORK_LABEL_KEY[f]) : (f || '-');
 }
 
 function renderModelsTab(panel, p) {
@@ -6501,8 +6556,8 @@ function renderModelsTab(panel, p) {
       if (!models.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'catalog');
-        empty.setAttribute('title', 'Brak modeli');
-        empty.setAttribute('message', 'Brak modeli — pojawią się po udanym treningu.');
+        empty.setAttribute('title', tr('models.empty'));
+        empty.setAttribute('message', tr('ov.models_empty_message'));
         panel.appendChild(empty);
         return;
       }
@@ -6510,7 +6565,7 @@ function renderModelsTab(panel, p) {
       card.className = 'ml-studio-section-card';
       card.innerHTML = `
         <div class="ml-studio-section-card-head">
-          <div class="title">${sprite('catalog')} Modele <span class="ml-studio-section-sub">— wytrenowane wersje w projekcie</span></div>
+          <div class="title">${sprite('catalog')} ${trh('tab.models')} <span class="ml-studio-section-sub">${trh('models.sub')}</span></div>
         </div>
         <div id="ml-studio-models-table"></div>
       `;
@@ -6520,18 +6575,18 @@ function renderModelsTab(panel, p) {
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
         <tf-column key="model" label="Model"></tf-column>
-        <tf-column key="framework" label="Silnik"></tf-column>
-        <tf-column key="baseModel" label="Model bazowy"></tf-column>
-        <tf-column key="status" label="Status" renderer="html"></tf-column>
-        <tf-column key="metrics" label="Metryki"></tf-column>
-        <tf-column key="createdAt" label="Utworzony"></tf-column>
+        <tf-column key="framework" label="${trh('models.col_engine')}"></tf-column>
+        <tf-column key="baseModel" label="${trh('tab.base_model')}"></tf-column>
+        <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
+        <tf-column key="metrics" label="${trh('models.col_metrics')}"></tf-column>
+        <tf-column key="createdAt" label="${trh('models.col_created')}"></tf-column>
       `;
       table.rows = models.map((m) => {
         const b = runBadge(m.status);
         const metrics = modelMetricsSummary(m.metricsJson);
         const modelId = String(m.modelId ?? '');
         const baseModel = String(m.baseModel ?? '');
-        const modelName = String(m.name ?? (modelId || '—'));
+        const modelName = String(m.name ?? (modelId || '-'));
         // Stan z metryk: wdrożony (`inference_model_name`) oraz wyeksportowany
         // do GGUF (`export_status=succeeded` + `gguf_path`).
         let deployed = false;
@@ -6539,7 +6594,7 @@ function renderModelsTab(panel, p) {
         let exported = false;
         try {
           const mj = JSON.parse(m.metricsJson ?? '{}');
-          // „Zapytaj" tylko gdy serwis REALNIE serwuje model — status jest
+          // „Zapytaj" tylko gdy serwis REALNIE serwuje model - status jest
           // rekoncyliowany po żywym serwisie (patrz reconcile_local_inference_status).
           // Sama obecność `inference_model_name` nie wystarcza: serwis mógł paść
           // albo zostać usunięty (status → „failed") i czat by się wywalił.
@@ -6552,11 +6607,11 @@ function renderModelsTab(panel, p) {
         return {
           model: modelName,
           framework: frameworkLabel(framework),
-          baseModel: baseModel || '—',
+          baseModel: baseModel || '-',
           status: `<tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge>`,
-          metrics: metrics || '—',
+          metrics: metrics || '-',
           createdAt: formatRelative(m.createdAt),
-          // Pola pomocnicze do buildera akcji (nie kolumny — tf-table ich nie renderuje).
+          // Pola pomocnicze do buildera akcji (nie kolumny - tf-table ich nie renderuje).
           _modelId: modelId,
           _modelName: modelName,
           // Model detekcji (RF-DETR) → akcja „Wykryj"; model FT (adapter, niepuste
@@ -6565,7 +6620,7 @@ function renderModelsTab(panel, p) {
           _isRecog: framework === 'rfdetr',
           _framework: framework,
           // Modele wizyjne (RF-DETR / klasyfikator timm) można opublikować do
-          // rejestru vision_models — pipeline'y kamer użyją ich bez rekompilacji.
+          // rejestru vision_models - pipeline'y kamer użyją ich bez rekompilacji.
           _canPublishVision: Boolean(modelId && (framework === 'rfdetr' || framework === 'classifier-timm' || framework === 'ocr-crnn')),
           _canExport: Boolean(modelId && framework !== 'rfdetr' && (baseModel.trim().length > 0 || framework === 'classifier-timm')),
           _canChat: Boolean(modelId && deployed),
@@ -6574,12 +6629,12 @@ function renderModelsTab(panel, p) {
         };
       });
       // Per-wierszowy builder akcji tf-table: zwraca realny Element z własnym
-      // handlerem klika — działa w shadow DOM (delegacja z light DOM by nie złapała).
+      // handlerem klika - działa w shadow DOM (delegacja z light DOM by nie złapała).
       table.rowActions = (row, idx, currentRow) => {
         if (!row) return null;
         // Handlers must read the row that occupies this slot at event time: an
         // identical-markup actions cell is kept across re-renders, so `row` can
-        // be stale. Markup below may still use `row` — it renders immediately.
+        // be stale. Markup below may still use `row` - it renders immediately.
         const live = () => currentRow?.() ?? row;
         const publishBtn = () => {
           const pub = document.createElement('tf-button');
@@ -6587,8 +6642,8 @@ function renderModelsTab(panel, p) {
           pub.setAttribute('variant', 'outline');
           pub.setAttribute('icon', 'eye');
           // Czytnik OCR nie trafia do rejestru kamer, tylko podmienia czytnik
-          // ADR węzła — przycisk nie może obiecywać czegoś innego.
-          pub.textContent = row._framework === 'ocr-crnn' ? 'Ustaw jako czytnik ADR' : 'Publikuj do kamer';
+          // ADR węzła - przycisk nie może obiecywać czegoś innego.
+          pub.textContent = tr(row._framework === 'ocr-crnn' ? 'vision.set_adr_reader' : 'vision.publish_to_cameras');
           pub.addEventListener('click', () => openVisionPublishPanel(p, live(), () => renderModelsTab(panel, p)));
           return pub;
         };
@@ -6599,7 +6654,7 @@ function renderModelsTab(panel, p) {
           btn.setAttribute('size', 'sm');
           btn.setAttribute('variant', 'outline');
           btn.setAttribute('icon', 'image');
-          btn.textContent = 'Wykryj na zdjęciu';
+          btn.textContent = tr('detect.button');
           btn.addEventListener('click', () => { const r = live(); openRecogDetectPanel(p, r._modelId, r._modelName); });
           wrap.appendChild(btn);
           wrap.appendChild(publishBtn());
@@ -6616,7 +6671,7 @@ function renderModelsTab(panel, p) {
           exp.setAttribute('size', 'sm');
           exp.setAttribute('variant', 'outline');
           exp.setAttribute('icon', 'package');
-          exp.textContent = 'Eksportuj GGUF';
+          exp.textContent = tr('export.button');
           exp.addEventListener('click', () => { const r = live(); openFtExportPanel(p, r._modelId, r._modelName); });
           wrap.appendChild(exp);
           return wrap;
@@ -6629,7 +6684,7 @@ function renderModelsTab(panel, p) {
           ask.setAttribute('size', 'sm');
           ask.setAttribute('variant', 'primary');
           ask.setAttribute('icon', 'sparkle');
-          ask.textContent = 'Zapytaj';
+          ask.textContent = tr('chat.ask');
           ask.addEventListener('click', () => { const r = live(); openFtChatPanel(r._modelId, r._modelName); });
           wrap.appendChild(ask);
           if (row._canExport) {
@@ -6637,7 +6692,7 @@ function renderModelsTab(panel, p) {
             exp.setAttribute('size', 'sm');
             exp.setAttribute('variant', 'outline');
             exp.setAttribute('icon', 'package');
-            exp.textContent = 'Eksportuj GGUF';
+            exp.textContent = tr('export.button');
             exp.addEventListener('click', () => { const r = live(); openFtExportPanel(p, r._modelId, r._modelName); });
             wrap.appendChild(exp);
           }
@@ -6651,19 +6706,19 @@ function renderModelsTab(panel, p) {
           dep.setAttribute('size', 'sm');
           dep.setAttribute('variant', 'primary');
           dep.setAttribute('icon', 'cpu');
-          dep.textContent = 'Wdróż';
+          dep.textContent = tr('deploy.button');
           dep.addEventListener('click', () => { const r = live(); deployFtModel(r._modelId, r._modelName, () => renderModelsTab(panel, p), p); });
           wrap.appendChild(dep);
           return wrap;
         }
-        // Deploy w toku — nie oferuj równoległego eksportu/wdrożenia; pokaż stan.
+        // Deploy w toku - nie oferuj równoległego eksportu/wdrożenia; pokaż stan.
         if (row._deploying) {
           const dep = document.createElement('tf-button');
           dep.setAttribute('size', 'sm');
           dep.setAttribute('variant', 'outline');
           dep.setAttribute('icon', 'cpu');
           dep.setAttribute('disabled', '');
-          dep.textContent = 'Wdrażanie…';
+          dep.textContent = tr('deploy.deploying');
           return dep;
         }
         if (!row._canExport) return null;
@@ -6671,7 +6726,7 @@ function renderModelsTab(panel, p) {
         btn.setAttribute('size', 'sm');
         btn.setAttribute('variant', 'outline');
         btn.setAttribute('icon', 'package');
-        btn.textContent = 'Eksportuj GGUF';
+        btn.textContent = tr('export.button');
         btn.addEventListener('click', () => { const r = live(); openFtExportPanel(p, r._modelId, r._modelName); });
         return btn;
       };
@@ -6683,13 +6738,13 @@ function renderModelsTab(panel, p) {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać modeli');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('models.load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       panel.appendChild(empty);
     });
 }
 
-// Sekcja „Modele wizyjne" — rejestr vision_models (dynamiczne ONNX serwowane
+// Sekcja „Modele wizyjne" - rejestr vision_models (dynamiczne ONNX serwowane
 // przez silnik onnx-cv w pipeline'ach kamer). Rejestr jest wspólny dla całej
 // organizacji; publikacja z tabeli modeli powyżej dodaje tu wiersz.
 function renderVisionRegistrySection(panel, p) {
@@ -6697,8 +6752,8 @@ function renderVisionRegistrySection(panel, p) {
   card.className = 'ml-studio-section-card';
   card.innerHTML = `
     <div class="ml-studio-section-card-head">
-      <div class="title">${sprite('eye')} Modele wizyjne <span class="ml-studio-section-sub">— rejestr modeli kamer (onnx-cv, cała organizacja)</span></div>
-      <tf-button size="sm" variant="ghost" icon="share" data-vision-share>Udostępnij</tf-button>
+      <div class="title">${sprite('eye')} ${trh('vision.title')} <span class="ml-studio-section-sub">${trh('vision.sub')}</span></div>
+      <tf-button size="sm" variant="ghost" icon="share" data-vision-share>${trh('vision.share')}</tf-button>
     </div>
     <div data-vision-registry-body></div>
   `;
@@ -6712,24 +6767,24 @@ function renderVisionRegistrySection(panel, p) {
       if (!models.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'eye');
-        empty.setAttribute('title', 'Brak modeli wizyjnych');
-        empty.setAttribute('message', 'Opublikuj wytrenowany model detekcji lub klasyfikacji, aby pipeline\'y kamer mogły go używać.');
+        empty.setAttribute('title', tr('vision.empty'));
+        empty.setAttribute('message', tr('vision.empty_message'));
         body.appendChild(empty);
         return;
       }
       const table = document.createElement('tf-table');
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
-        <tf-column key="name" label="Nazwa"></tf-column>
-        <tf-column key="op" label="Operacja"></tf-column>
-        <tf-column key="source" label="Źródło"></tf-column>
-        <tf-column key="classes" label="Klasy"></tf-column>
+        <tf-column key="name" label="${escapeAttr(I18n.t('common.name'))}"></tf-column>
+        <tf-column key="op" label="${trh('vision.col_op')}"></tf-column>
+        <tf-column key="source" label="${trh('vision.col_source')}"></tf-column>
+        <tf-column key="classes" label="${trh('vision.col_classes')}"></tf-column>
         <tf-column key="sha" label="SHA-256"></tf-column>
-        <tf-column key="createdAt" label="Dodany"></tf-column>
+        <tf-column key="createdAt" label="${trh('vision.col_added')}"></tf-column>
       `;
       table.rows = models.map((m) => ({
         name: String(m.modelName ?? ''),
-        op: String(m.op ?? '') === 'detect' ? 'detekcja' : 'klasyfikacja',
+        op: tr(String(m.op ?? '') === 'detect' ? 'vision.op_detect' : 'train.task_classification'),
         source: String(m.source ?? ''),
         classes: String((m.classes || []).length),
         sha: String(m.sha256 ?? '').slice(0, 12),
@@ -6738,7 +6793,7 @@ function renderVisionRegistrySection(panel, p) {
       }));
       table.rowActions = (row, idx, currentRow) => {
         if (!row) return null;
-        // Read the row occupying this slot at event time — an identical-markup
+        // Read the row occupying this slot at event time - an identical-markup
         // actions cell survives re-renders, so `row` may point at a stale model.
         const live = () => currentRow?.() ?? row;
         const wrap = document.createElement('div');
@@ -6748,23 +6803,23 @@ function renderVisionRegistrySection(panel, p) {
         share.setAttribute('size', 'sm');
         share.setAttribute('variant', 'ghost');
         share.setAttribute('icon', 'share');
-        share.textContent = 'Udostępnij';
+        share.textContent = tr('vision.share');
         share.addEventListener('click', () => openVisionShareModal(live()._modelName));
         const del = document.createElement('tf-button');
         del.setAttribute('size', 'sm');
         del.setAttribute('variant', 'danger');
         del.setAttribute('icon', 'trash');
-        del.textContent = 'Usuń';
+        del.textContent = I18n.t('common.delete');
         del.addEventListener('click', async () => {
           const modelName = live()._modelName;
-          if (!window.confirm(`Usunąć model wizyjny „${modelName}" z rejestru?`)) return;
+          if (!window.confirm(tr('vision.delete_confirm', { name: modelName }))) return;
           try {
             const resp = await ApiBinary.one('mlStudioVisionModelDeleteRequest', { modelName });
-            if (!resp.ok) throw new Error(resp.error || 'usunięcie odrzucone');
-            toast(`Model „${modelName}" usunięty z rejestru`, 'success');
+            if (!resp.ok) throw new Error(resp.error || tr('vision.delete_rejected'));
+            toast(tr('vision.deleted', { name: modelName }), 'success');
             renderModelsTab(panel, p);
           } catch (err) {
-            toast(`Usuwanie modelu: ${err.message}`, 'error');
+            toast(tr('vision.delete_failed', { error: err.message }), 'error');
           }
         });
         wrap.appendChild(share);
@@ -6774,7 +6829,7 @@ function renderVisionRegistrySection(panel, p) {
       body.appendChild(table);
     })
     .catch((err) => {
-      body.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} Rejestr modeli wizyjnych: ${escapeHtml(err.message || String(err))}</div>`;
+      body.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.registry_error', { error: err.message || String(err) })}</div>`;
     });
 }
 
@@ -6790,21 +6845,19 @@ function openVisionShareModal(bundleRef = 'vision-all') {
   const single = ref !== 'vision-all';
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
-  modal.setAttribute('title', single ? `Udostępnij model „${ref}"` : 'Udostępnij modele wizyjne');
+  modal.setAttribute('title', single ? tr('vision.share_title_single', { name: ref }) : tr('vision.share_title_all'));
   modal.setAttribute('size', 'md');
   modal.innerHTML = `
     <div slot="body">
-      <p class="ml-studio-export-intro">${single
-        ? `Inna instancja TentaFlow może zaimportować ten pojedynczy model (bez parowania mesh). Wklej poniższy URL manifestu w kreatorze deployu drugiej instancji (krok „Model" → zakładka „Własny") razem z kluczem API utworzonym na TEJ instancji.`
-        : `Inna instancja TentaFlow może pobrać stąd bundle modeli wizyjnych bez parowania mesh. Wklej poniższy URL manifestu w kreatorze deployu drugiej instancji (krok „Model" → zakładka „Własny") razem z kluczem API utworzonym na TEJ instancji.`}</p>
+      <p class="ml-studio-export-intro">${trh(single ? 'vision.share_intro_single' : 'vision.share_intro_all')}</p>
       <div class="form-group">
-        <tf-input id="ml-studio-vision-share-url" label="URL manifestu (gotowy do wklejenia)" value="${escapeAttr(manifestUrl)}" readonly></tf-input>
+        <tf-input id="ml-studio-vision-share-url" label="${trh('vision.share_url_label')}" value="${escapeAttr(manifestUrl)}" readonly></tf-input>
       </div>
-      <p class="ml-studio-share-hint">${sprite('info')} Dostęp wymaga klucza API typu „Ogólny" z zakresem <code>model_bundle</code> (<code>${escapeHtml(ref)}</code>) — utwórz go w „Dostęp i klucze API". Klucz jest przesyłany jako nagłówek <code>Authorization: Bearer</code> i każdy dostęp trafia do audytu.</p>
+      <p class="ml-studio-share-hint">${sprite('info')} ${tr('vision.share_hint', { ref: escapeHtml(ref) })}</p>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-vision-share-close>Zamknij</tf-button>
-      <tf-button variant="primary" icon="copy" id="ml-studio-vision-share-copy">Kopiuj URL</tf-button>
+      <tf-button variant="ghost" data-vision-share-close>${escapeHtml(I18n.t('common.close'))}</tf-button>
+      <tf-button variant="primary" icon="copy" id="ml-studio-vision-share-copy">${trh('vision.copy_url')}</tf-button>
     </div>
   `;
   document.body.appendChild(modal);
@@ -6814,17 +6867,17 @@ function openVisionShareModal(bundleRef = 'vision-all') {
   modal.addEventListener('close', close);
   modal.querySelector('#ml-studio-vision-share-copy')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(manifestUrl);
-    toast('URL manifestu skopiowany', 'success');
+    toast(tr('vision.url_copied'), 'success');
   });
 }
 
 // Publikacja wytrenowanego modelu do rejestru vision_models. Dla RF-DETR bez
-// wyeksportowanego ONNX Core sam uruchamia eksport na serwisie treningowym —
+// wyeksportowanego ONNX Core sam uruchamia eksport na serwisie treningowym -
 // to może potrwać kilka minut, więc modal pokazuje stan i nie polega na kliku.
 function openVisionPublishPanel(p, row, onDone) {
   const modelId = row._modelId;
   if (!modelId) return;
-  // Czytnik OCR nie idzie przez rejestr vision — runtime ładuje go po stałych
+  // Czytnik OCR nie idzie przez rejestr vision - runtime ładuje go po stałych
   // nazwach plików, więc nazwa/alias/próg/operacja są dla niego bez znaczenia.
   const isOcr = row._framework === 'ocr-crnn';
   const op = row._framework === 'rfdetr' ? 'detect' : 'classify';
@@ -6834,25 +6887,25 @@ function openVisionPublishPanel(p, row, onDone) {
     .replace(/^-+|-+$/g, '');
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
-  modal.setAttribute('title', isOcr ? `Ustaw jako czytnik ADR — ${row._modelName}` : `Publikuj do kamer — ${row._modelName}`);
+  modal.setAttribute('title', `${tr(isOcr ? 'vision.set_adr_reader' : 'vision.publish_to_cameras')} - ${row._modelName}`);
   modal.setAttribute('size', 'md');
   const bodyHtml = isOcr
-    ? `<p class="ml-studio-export-intro">Model zastąpi czytnik tablic ADR tego noda: pliki <code>adr_ocr.onnx</code> i <code>adr_ocr_alphabet.txt</code> trafią do katalogu modeli wizji, a pipeline kamer zacznie ich używać od razu — bez restartu i bez rejestru (ten czytnik ładuje się po stałej nazwie, nie po aliasie). Poprzedni czytnik zostanie nadpisany.</p>`
-    : `<p class="ml-studio-export-intro">Model trafi do rejestru modeli wizyjnych (silnik onnx-cv). Pipeline'y kamer wskazują go przez alias lub bezpośrednio po nazwie — bez rekompilacji. Jeśli ONNX nie był jeszcze wyeksportowany, eksport uruchomi się automatycznie (RF-DETR: kilka minut).</p>
-      <tf-input id="ml-studio-vision-name" label="Nazwa w rejestrze (a-z, 0-9, -, _)" value="${escapeAttr(suggested)}"></tf-input>
-      <tf-select id="ml-studio-vision-op" label="Operacja" value="${op}" disabled>
-        <option value="${op}">${op === 'detect' ? 'detekcja (RF-DETR)' : 'klasyfikacja (softmax)'}</option>
+    ? `<p class="ml-studio-export-intro">${tr('vision.publish_intro_ocr')}</p>`
+    : `<p class="ml-studio-export-intro">${trh('vision.publish_intro')}</p>
+      <tf-input id="ml-studio-vision-name" label="${trh('vision.registry_name')}" value="${escapeAttr(suggested)}"></tf-input>
+      <tf-select id="ml-studio-vision-op" label="${trh('vision.col_op')}" value="${op}" disabled>
+        <option value="${op}">${trh(op === 'detect' ? 'vision.op_detect_rfdetr' : 'vision.op_classify_softmax')}</option>
       </tf-select>
-      ${op === 'detect' ? '<tf-input type="number" id="ml-studio-vision-threshold" label="Domyślny próg pewności" value="0.5" min="0" max="1" step="0.05"></tf-input>' : ''}
-      <tf-input id="ml-studio-vision-alias" label="Alias (opcjonalnie, np. tentavision-detect)"></tf-input>`;
+      ${op === 'detect' ? `<tf-input type="number" id="ml-studio-vision-threshold" label="${trh('vision.default_threshold')}" value="0.5" min="0" max="1" step="0.05"></tf-input>` : ''}
+      <tf-input id="ml-studio-vision-alias" label="${trh('vision.alias_label')}"></tf-input>`;
   modal.innerHTML = `
     <div slot="body">
       ${bodyHtml}
       <div id="ml-studio-vision-publish-status" style="margin-top:10px"></div>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-vision-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="eye" id="ml-studio-vision-go">${isOcr ? 'Ustaw czytnik' : 'Publikuj'}</tf-button>
+      <tf-button variant="ghost" data-vision-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="eye" id="ml-studio-vision-go">${trh(isOcr ? 'vision.set_reader' : 'vision.publish')}</tf-button>
     </div>
   `;
   document.body.appendChild(modal);
@@ -6865,18 +6918,18 @@ function openVisionPublishPanel(p, row, onDone) {
   go?.addEventListener('click', async () => {
     const status = modal.querySelector('#ml-studio-vision-publish-status');
     // Dla OCR nazwa nie jest używana po stronie serwera (brak wpisu w rejestrze),
-    // ale pole payloadu jest wymagane — wysyłamy stałą, czytelną w logach.
+    // ale pole payloadu jest wymagane - wysyłamy stałą, czytelną w logach.
     const modelName = isOcr
       ? 'adr-ocr'
       : String(modal.querySelector('#ml-studio-vision-name')?.value || '').trim();
     if (!isOcr && !/^[a-z0-9-_]+$/.test(modelName)) {
-      if (status) status.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} Nazwa musi pasować do [a-z0-9-_]+.</div>`;
+      if (status) status.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.name_invalid')}</div>`;
       return;
     }
     const thresholdRaw = modal.querySelector('#ml-studio-vision-threshold')?.value;
     const alias = String(modal.querySelector('#ml-studio-vision-alias')?.value || '').trim();
     go.setAttribute('disabled', '');
-    if (status) status.innerHTML = '<tf-spinner></tf-spinner> publikacja (eksport ONNX może potrwać kilka minut)…';
+    if (status) status.innerHTML = `<tf-spinner></tf-spinner> ${trh('vision.publishing')}`;
     try {
       const resp = await ApiBinary.action('mlStudioVisionModelPublishRequest', {
         modelId,
@@ -6885,13 +6938,13 @@ function openVisionPublishPanel(p, row, onDone) {
         threshold: op === 'detect' && thresholdRaw !== undefined && thresholdRaw !== '' ? Number(thresholdRaw) : null,
         alias: alias || null,
       }, { timeoutMs: 20 * 60 * 1000 });
-      if (!resp.ok) throw new Error(resp.error || 'publikacja odrzucona');
-      toast(isOcr ? 'Czytnik ADR zaktualizowany' : `Model „${modelName}" opublikowany do rejestru kamer`, 'success');
+      if (!resp.ok) throw new Error(resp.error || tr('vision.publish_rejected'));
+      toast(isOcr ? tr('vision.adr_reader_updated') : tr('vision.published', { name: modelName }), 'success');
       close();
       if (typeof onDone === 'function') onDone();
     } catch (err) {
       go.removeAttribute('disabled');
-      if (status) status.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} Publikacja nieudana: ${escapeHtml(err.message || String(err))}</div>`;
+      if (status) status.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('vision.publish_failed', { error: err.message || String(err) })}</div>`;
     }
   });
 }
@@ -6902,19 +6955,19 @@ function openRecogDetectPanel(p, modelId, modelName) {
   if (!modelId) return;
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
-  modal.setAttribute('title', `Detekcja — ${modelName}`);
+  modal.setAttribute('title', `${tr('train.kind_detection')} - ${modelName}`);
   modal.setAttribute('size', 'lg');
   modal.innerHTML = `
     <div slot="body">
-      <p class="ml-studio-export-intro">Wgraj zdjęcie — model wykryje obiekty i zwróci klasy + ramki. Duże zdjęcia są automatycznie zmniejszane (do 1280 px) przed wysłaniem.</p>
+      <p class="ml-studio-export-intro">${trh('detect.intro')}</p>
       <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px">
-        <tf-file-input id="ml-studio-detect-file" accept="image/*" label="Zdjęcie do detekcji" style="flex:1;min-width:240px"></tf-file-input>
-        <tf-input type="number" id="ml-studio-detect-threshold" label="Próg pewności" value="0.5" min="0" max="1" step="0.05" style="width:140px"></tf-input>
+        <tf-file-input id="ml-studio-detect-file" accept="image/*" label="${trh('detect.file_label')}" style="flex:1;min-width:240px"></tf-file-input>
+        <tf-input type="number" id="ml-studio-detect-threshold" label="${trh('detect.threshold')}" value="0.5" min="0" max="1" step="0.05" style="width:140px"></tf-input>
       </div>
       <div id="ml-studio-detect-result"></div>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-detect-close>Zamknij</tf-button>
+      <tf-button variant="ghost" data-detect-close>${escapeHtml(I18n.t('common.close'))}</tf-button>
     </div>
   `;
   document.body.appendChild(modal);
@@ -6930,12 +6983,12 @@ function openRecogDetectPanel(p, modelId, modelName) {
     const file = files && files.length ? files[0] : null;
     if (!file) return;
     const result = modal.querySelector('#ml-studio-detect-result');
-    if (result) result.innerHTML = '<tf-spinner></tf-spinner> przygotowanie obrazu…';
+    if (result) result.innerHTML = `<tf-spinner></tf-spinner> ${trh('detect.preparing')}`;
     try {
       // Detekcja działa w rozdzielczości ≤640 px, więc zmniejszamy zdjęcie po
-      // stronie klienta (≤1280 px JPEG) — szybciej i nie przekracza limitu ramki WS.
+      // stronie klienta (≤1280 px JPEG) - szybciej i nie przekracza limitu ramki WS.
       const { b64, mime } = await downscaleImageToB64(file, 1280);
-      if (result) result.innerHTML = '<tf-spinner></tf-spinner> detekcja…';
+      if (result) result.innerHTML = `<tf-spinner></tf-spinner> ${trh('detect.running')}`;
       const threshold = Number(modal.querySelector('#ml-studio-detect-threshold')?.value ?? 0.5);
       const resp = await ApiBinary.one('mlStudioRecogDetectRequest', { modelId, threshold, imageB64: b64 });
       if (resp.error) throw new Error(resp.error);
@@ -6943,7 +6996,7 @@ function openRecogDetectPanel(p, modelId, modelName) {
       try { dets = JSON.parse(resp.detectionsJson ?? '[]'); } catch (_) { dets = []; }
       renderDetections(result, b64, mime, dets, resp.width, resp.height);
     } catch (err) {
-      if (result) result.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} Detekcja nieudana: ${escapeHtml(err.message || String(err))}</div>`;
+      if (result) result.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('detect.failed', { error: err.message || String(err) })}</div>`;
     }
   });
 }
@@ -6952,7 +7005,7 @@ function openRecogDetectPanel(p, modelId, modelName) {
 function renderDetections(host, b64, mime, dets, width, height) {
   if (!host) return;
   if (!dets.length) {
-    host.innerHTML = '<div class="ml-studio-ft-done-msg">Brak detekcji powyżej progu — obniż próg pewności i spróbuj ponownie.</div>';
+    host.innerHTML = `<div class="ml-studio-ft-done-msg">${trh('detect.none')}</div>`;
     return;
   }
   const W = width || 1000, H = height || 1000;
@@ -6963,13 +7016,13 @@ function renderDetections(host, b64, mime, dets, width, height) {
       fill="none" stroke="hsl(${hue} 90% 55%)" stroke-width="${Math.max(2, W / 300)}"/>
       <text x="${x1}" y="${Math.max(12, y1 - 4)}" fill="hsl(${hue} 90% 55%)" font-size="${Math.max(12, W / 50)}" font-weight="700">${escapeHtml(d.class_name ?? '')} ${(Number(d.score) * 100).toFixed(0)}%</text>`;
   }).join('');
-  const list = dets.map((d) => `<li><strong>${escapeHtml(d.class_name ?? '')}</strong> — ${(Number(d.score) * 100).toFixed(1)}%</li>`).join('');
+  const list = dets.map((d) => `<li><strong>${escapeHtml(d.class_name ?? '')}</strong> - ${(Number(d.score) * 100).toFixed(1)}%</li>`).join('');
   host.innerHTML = `
     <div style="position:relative;max-width:100%;border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden">
       <img src="data:${mime || 'image/jpeg'};base64,${b64}" style="display:block;width:100%;height:auto"/>
       <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%">${boxes}</svg>
     </div>
-    <div class="ml-studio-data-head" style="margin-top:10px">${sprite('check')} Wykryto ${dets.length} obiektów</div>
+    <div class="ml-studio-data-head" style="margin-top:10px">${sprite('check')} ${trh('detect.found', { count: dets.length })}</div>
     <ul class="ml-studio-detect-list">${list}</ul>
   `;
 }
@@ -6977,7 +7030,7 @@ function renderDetections(host, b64, mime, dets, width, height) {
 // Wdrożenie wyeksportowanego modelu FT do inferencji (bez ponownego eksportu).
 // Deploy ZDALNY jest DETACHOWANY w Core: odpowiedź „deploying" wraca natychmiast,
 // a transfer artefaktu + start serwisu biegnie w tle. Modal NIE polega na timeoucie
-// requestu — po „deploying" odpytuje metryki modelu i pokazuje fazę/pasek B/s
+// requestu - po „deploying" odpytuje metryki modelu i pokazuje fazę/pasek B/s
 // (transfer ma watchdog STALL: 0 B/s przez ~30s = błąd, ale aktywny transfer nigdy
 // nie pada). Po „deployed" flip na „Zapytaj"; po „failed" pokaz błąd i wróć do „Wdróż".
 // Wybór innego węzła → Core przenosi artefakt przez mesh (np. model MLX z B na Mac C).
@@ -6985,17 +7038,17 @@ async function deployFtModel(modelId, modelName, onDone, project) {
   if (!modelId) return;
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
-  modal.setAttribute('title', `Wdróż model — ${modelName}`);
+  modal.setAttribute('title', tr('deploy.title', { name: modelName }));
   modal.setAttribute('size', 'md');
   modal.innerHTML = `
     <div slot="body">
-      <p class="ml-studio-export-intro">Wybierz node docelowy. „Node modelu" wdraża tam, gdzie powstał artefakt. Inny node → Core przeniesie artefakt przez mesh (np. model MLX na Mac mini).</p>
-      <tf-select id="ml-studio-deploy-node" label="Node docelowy"></tf-select>
+      <p class="ml-studio-export-intro">${trh('deploy.intro')}</p>
+      <tf-select id="ml-studio-deploy-node" label="${trh('deploy.target_node')}"></tf-select>
       <div id="ml-studio-deploy-status" style="margin-top:10px"></div>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-deploy-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="cpu" id="ml-studio-deploy-go">Wdróż</tf-button>
+      <tf-button variant="ghost" data-deploy-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="cpu" id="ml-studio-deploy-go">${trh('deploy.button')}</tf-button>
     </div>
   `;
   document.body.appendChild(modal);
@@ -7006,9 +7059,9 @@ async function deployFtModel(modelId, modelName, onDone, project) {
 
   let targetNodeId = '';
   const sel = modal.querySelector('#ml-studio-deploy-node');
-  sel?.setOptions([{ value: '', label: 'Node modelu (domyślnie)' }], '');
+  sel?.setOptions([{ value: '', label: tr('deploy.model_node_default') }], '');
   ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }).then((nodes) => {
-    const opts = [{ value: '', label: 'Node modelu (domyślnie)' }];
+    const opts = [{ value: '', label: tr('deploy.model_node_default') }];
     (nodes || []).forEach((n) => {
       const id = n.nodeId ?? '';
       const host = n.hostname ?? n.host ?? id.slice(0, 12);
@@ -7019,7 +7072,7 @@ async function deployFtModel(modelId, modelName, onDone, project) {
   sel?.addEventListener('change', (e) => { targetNodeId = e.detail?.value || sel.value || ''; });
 
   // Odpytuje metryki modelu (faza/postęp transferu) i renderuje status w modalu.
-  // Zwraca obiekt metryk modelu lub null. NIE polega na timeoucie — czyta realny
+  // Zwraca obiekt metryk modelu lub null. NIE polega na timeoucie - czyta realny
   // stan zapisany przez detachowany deploy w tle (transferring→deploying→deployed/failed).
   const pollModelMetrics = async () => {
     const pid = project ? projectId(project) : '';
@@ -7043,22 +7096,22 @@ async function deployFtModel(modelId, modelName, onDone, project) {
       const pct = tot > 0 ? Math.max(0, Math.min(100, Math.round((sent / tot) * 100))) : 0;
       const detail = tot > 0
         ? `${fmtBytes(sent)} / ${fmtBytes(tot)} · ${pct}% · ${fmtRate(rate)}`
-        : 'transfer artefaktu na node docelowy…';
-      st.innerHTML = `<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>Transfer artefaktu — ${detail}</span></div>`;
+        : tr('deploy.transfer_pending');
+      st.innerHTML = `<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>${trh('deploy.transfer', { detail })}</span></div>`;
     } else {
-      st.innerHTML = '<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>Uruchamianie serwisu na nodzie docelowym…</span></div>';
+      st.innerHTML = `<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>${trh('deploy.starting_service')}</span></div>`;
     }
   };
 
   modal.querySelector('#ml-studio-deploy-go')?.addEventListener('click', async () => {
     const st = modal.querySelector('#ml-studio-deploy-status');
     modal.querySelector('#ml-studio-deploy-go')?.setAttribute('disabled', '');
-    if (st) st.innerHTML = '<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>Zlecam wdrożenie…</span></div>';
+    if (st) st.innerHTML = `<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>${trh('deploy.requesting')}</span></div>`;
     let resp;
     try {
       resp = await ApiBinary.one('mlStudioFtDeployRequest', { modelId, targetNodeId });
     } catch (err) {
-      toast(`Wdrożenie nieudane: ${err.message}`, 'error');
+      toast(tr('deploy.failed', { error: err.message }), 'error');
       if (st) st.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(err.message)}</div>`;
       modal.querySelector('#ml-studio-deploy-go')?.removeAttribute('disabled');
       return;
@@ -7066,20 +7119,20 @@ async function deployFtModel(modelId, modelName, onDone, project) {
     const status = String(resp?.status || '');
     // „deployed" = deploy lokalny (synchroniczny) zakończony od razu.
     if (status === 'deployed') {
-      toast(`Model „${resp?.modelName || modelName}" wdrożony`, 'success');
+      toast(tr('deploy.deployed', { name: resp?.modelName || modelName }), 'success');
       close();
       if (typeof onDone === 'function') onDone();
       return;
     }
-    // „deploying" = deploy zdalny detachowany — polling fazy/postępu w tle.
+    // „deploying" = deploy zdalny detachowany - polling fazy/postępu w tle.
     if (status !== 'deploying') {
-      const msg = String(resp?.error ?? '') || 'Nieoczekiwany stan wdrożenia';
+      const msg = String(resp?.error ?? '') || tr('deploy.unexpected_state');
       toast(msg, 'error');
       if (st) st.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(msg)}</div>`;
       modal.querySelector('#ml-studio-deploy-go')?.removeAttribute('disabled');
       return;
     }
-    // Polling do skutku — transfer ma własny watchdog STALL po stronie Core,
+    // Polling do skutku - transfer ma własny watchdog STALL po stronie Core,
     // więc tu NIE narzucamy sztywnego deadline; czekamy aż stan przejdzie w
     // „deployed" albo „failed". Pasek B/s aktualizowany z metryk modelu.
     if (st) renderDeployPhase(st, { inference_status: 'transferring' });
@@ -7088,13 +7141,13 @@ async function deployFtModel(modelId, modelName, onDone, project) {
       const mj = await pollModelMetrics();
       const phase = String(mj?.inference_status ?? 'deploying');
       if (phase === 'deployed') {
-        toast(`Model „${resp?.modelName || modelName}" wdrożony — odpytaj go przyciskiem „Zapytaj"`, 'success');
+        toast(tr('deploy.deployed_ask', { name: resp?.modelName || modelName }), 'success');
         close();
         if (typeof onDone === 'function') onDone();
         return;
       }
       if (phase === 'failed') {
-        const msg = String(mj?.inference_error ?? '') || 'Wdrożenie nieudane';
+        const msg = String(mj?.inference_error ?? '') || tr('deploy.failed_generic');
         toast(msg, 'error');
         if (st) st.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${escapeHtml(msg)}</div>`;
         modal.querySelector('#ml-studio-deploy-go')?.removeAttribute('disabled');
@@ -7108,26 +7161,26 @@ async function deployFtModel(modelId, modelName, onDone, project) {
 }
 
 // Czat z wdrożonym modelem FT (test/„użyj"). Modal: prompt → mlStudioFtChatRequest
-// → odpowiedź. Gdy model żyje na innym węźle mesh, Core proxuje przez MlChat —
+// → odpowiedź. Gdy model żyje na innym węźle mesh, Core proxuje przez MlChat -
 // dla UI to ta sama akcja. Pierwsze zapytanie może chwilę potrwać (ładowanie GGUF).
 function openFtChatPanel(modelId, modelName) {
   if (!modelId) return;
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
-  modal.setAttribute('title', `Zapytaj model — ${modelName}`);
+  modal.setAttribute('title', `${tr('chat.ask_model')} - ${modelName}`);
   modal.setAttribute('size', 'lg');
   modal.innerHTML = `
     <div slot="body">
-      <p class="ml-studio-export-intro">Wpisz zapytanie — model odpowie przez lokalny silnik inferencji (a gdy żyje na innym nodzie mesh, Core proxuje zapytanie do niego). Pierwsza odpowiedź może chwilę potrwać (ładowanie modelu).</p>
-      <tf-textarea id="ml-studio-chat-input" rows="3" placeholder="np. Czy nalepka ADR jest poprawnie naklejona?"></tf-textarea>
+      <p class="ml-studio-export-intro">${trh('chat.intro')}</p>
+      <tf-textarea id="ml-studio-chat-input" rows="3" placeholder="${trh('chat.placeholder')}"></tf-textarea>
       <div style="display:flex;gap:8px;align-items:center;margin:10px 0">
-        <tf-input type="number" id="ml-studio-chat-maxtok" label="Maks. tokenów" value="256" min="1" max="2048" step="16" style="width:160px"></tf-input>
-        <tf-button variant="primary" icon="sparkle" id="ml-studio-chat-send" style="align-self:flex-end">Zapytaj</tf-button>
+        <tf-input type="number" id="ml-studio-chat-maxtok" label="${trh('chat.max_tokens')}" value="256" min="1" max="2048" step="16" style="width:160px"></tf-input>
+        <tf-button variant="primary" icon="sparkle" id="ml-studio-chat-send" style="align-self:flex-end">${trh('chat.ask')}</tf-button>
       </div>
       <div id="ml-studio-chat-answer"></div>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-chat-close>Zamknij</tf-button>
+      <tf-button variant="ghost" data-chat-close>${escapeHtml(I18n.t('common.close'))}</tf-button>
     </div>
   `;
   document.body.appendChild(modal);
@@ -7140,24 +7193,24 @@ function openFtChatPanel(modelId, modelName) {
     const input = modal.querySelector('#ml-studio-chat-input');
     const message = String(input?.value ?? '').trim();
     const answerHost = modal.querySelector('#ml-studio-chat-answer');
-    if (!message) { toast('Wpisz zapytanie', 'info'); return; }
+    if (!message) { toast(tr('chat.empty_prompt'), 'info'); return; }
     const maxTokens = Number(modal.querySelector('#ml-studio-chat-maxtok')?.value ?? 256);
     const btn = modal.querySelector('#ml-studio-chat-send');
     btn?.setAttribute('disabled', '');
-    if (answerHost) answerHost.innerHTML = '<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>Generowanie odpowiedzi…</span></div>';
+    if (answerHost) answerHost.innerHTML = `<div class="ml-studio-export-deploy-progress"><tf-spinner size="sm"></tf-spinner><span>${trh('chat.generating')}</span></div>`;
     try {
       const resp = await ApiBinary.one('mlStudioFtChatRequest', { modelId, message, maxTokens });
       if (resp?.error) throw new Error(resp.error);
       const answer = String(resp?.answer ?? '').trim();
       if (answerHost) {
         answerHost.innerHTML = answer
-          ? `<div class="ml-studio-data-head" style="margin-top:6px">${sprite('sparkle')} Odpowiedź modelu</div><pre class="ml-studio-chat-text" style="white-space:pre-wrap;word-break:break-word;background:var(--surface-2,#1a1f2b);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin:6px 0 0;font-family:inherit"></pre>`
-          : `<div class="ml-studio-ft-done-msg">Model nie zwrócił treści — zwiększ liczbę tokenów lub spróbuj ponownie.</div>`;
+          ? `<div class="ml-studio-data-head" style="margin-top:6px">${sprite('sparkle')} ${trh('chat.answer')}</div><pre class="ml-studio-chat-text" style="white-space:pre-wrap;word-break:break-word;background:var(--surface-2,#1a1f2b);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px;margin:6px 0 0;font-family:inherit"></pre>`
+          : `<div class="ml-studio-ft-done-msg">${trh('chat.empty_answer')}</div>`;
         const pre = answerHost.querySelector('.ml-studio-chat-text');
         if (pre) pre.textContent = answer;
       }
     } catch (err) {
-      if (answerHost) answerHost.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} Zapytanie nieudane: ${escapeHtml(err.message || String(err))}</div>`;
+      if (answerHost) answerHost.innerHTML = `<div class="ml-studio-ft-done-msg error">${sprite('alert')} ${trh('chat.failed', { error: err.message || String(err) })}</div>`;
     } finally {
       btn?.removeAttribute('disabled');
     }
@@ -7178,7 +7231,7 @@ function openFtExportPanel(p, modelId, modelName) {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'md');
-  modal.setAttribute('title', `Eksport do GGUF — ${modelName || modelId}`);
+  modal.setAttribute('title', `${tr('export.title')} - ${modelName || modelId}`);
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -7197,7 +7250,7 @@ function openFtExportPanel(p, modelId, modelName) {
     modal.remove();
   }, { once: true });
 
-  // Zamknięcie z przycisków footera — zdejmuje atrybut i emituje 'close',
+  // Zamknięcie z przycisków footera - zdejmuje atrybut i emituje 'close',
   // żeby zadziałał wspólny handler sprzątający (tf-modal nie ma publicznego close()).
   const closeModal = () => {
     modal.removeAttribute('open');
@@ -7207,19 +7260,19 @@ function openFtExportPanel(p, modelId, modelName) {
   // Widok 1: wybór formatu kwantyzacji + akcja startu eksportu.
   const renderForm = () => {
     body.innerHTML = `
-      <p class="ml-studio-export-intro">Wybierz precyzję pliku GGUF. Adapter LoRA zostanie scalony z modelem bazowym i przekonwertowany do jednego pliku <code>.gguf</code> gotowego dla llama.cpp.</p>
+      <p class="ml-studio-export-intro">${tr('export.intro')}</p>
       <tf-radio-group id="ml-studio-export-outtype" name="ml-studio-export-outtype" value="q4_k_m">
-        <tf-radio value="q4_k_m" label="GGUF Q4_K_M (4-bit)" hint="Najmniejszy plik dobrej jakości — zalecane do deployu."></tf-radio>
-        <tf-radio value="q5_k_m" label="GGUF Q5_K_M (5-bit)" hint="Większy niż Q4, lepsza jakość."></tf-radio>
-        <tf-radio value="q6_k" label="GGUF Q6_K (6-bit)" hint="Bliski q8_0 jakością, mniejszy plik."></tf-radio>
-        <tf-radio value="q8_0" label="GGUF q8_0 (8-bit)" hint="Nieznaczna utrata jakości, większy plik."></tf-radio>
-        <tf-radio value="f16" label="GGUF f16 (pełna precyzja)" hint="Największy plik, bez utraty jakości względem wag bazowych."></tf-radio>
-        <tf-radio value="mlx" label="MLX (Apple safetensors)" hint="Model do silnika MLX na macOS/Apple Silicon — deploy np. na Mac mini."></tf-radio>
+        <tf-radio value="q4_k_m" label="GGUF Q4_K_M (4-bit)" hint="${trh('export.hint_q4')}"></tf-radio>
+        <tf-radio value="q5_k_m" label="GGUF Q5_K_M (5-bit)" hint="${trh('export.hint_q5')}"></tf-radio>
+        <tf-radio value="q6_k" label="GGUF Q6_K (6-bit)" hint="${trh('export.hint_q6')}"></tf-radio>
+        <tf-radio value="q8_0" label="GGUF q8_0 (8-bit)" hint="${trh('export.hint_q8')}"></tf-radio>
+        <tf-radio value="f16" label="${trh('export.label_f16')}" hint="${trh('export.hint_f16')}"></tf-radio>
+        <tf-radio value="mlx" label="MLX (Apple safetensors)" hint="${trh('export.hint_mlx')}"></tf-radio>
       </tf-radio-group>
     `;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-export-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="package" id="ml-studio-export-start">Eksportuj do GGUF</tf-button>
+      <tf-button variant="ghost" data-export-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="package" id="ml-studio-export-start">${trh('export.start')}</tf-button>
     `;
     footer.querySelector('[data-export-close]')?.addEventListener('click', () => closeModal());
     byId('ml-studio-export-start')?.addEventListener('click', startExport);
@@ -7230,85 +7283,85 @@ function openFtExportPanel(p, modelId, modelName) {
     body.innerHTML = `
       <div class="ml-studio-export-progress">
         <tf-spinner size="md"></tf-spinner>
-        <div class="ml-studio-export-progress-text">Eksportowanie — scalanie adaptera i konwersja do GGUF…</div>
+        <div class="ml-studio-export-progress-text">${trh('export.progress')}</div>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="ghost" data-export-close>Zamknij</tf-button>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-export-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-export-close]')?.addEventListener('click', () => closeModal());
   };
 
-  // Widok 3: wynik — ścieżka pliku na węźle + rozmiar + akcja deployu do inferencji.
+  // Widok 3: wynik - ścieżka pliku na węźle + rozmiar + akcja deployu do inferencji.
   const renderResult = (st) => {
     const ggufPath = String(st.ggufPath ?? '');
     const size = formatFileSize(st.sizeBytes);
     body.innerHTML = `
       <div class="ml-studio-export-result">
         <div class="ml-studio-export-result-head">
-          ${sprite('check')} <span>Eksport zakończony</span>
-          <tf-badge tone="success" value="Gotowe"></tf-badge>
+          ${sprite('check')} <span>${trh('export.finished')}</span>
+          <tf-badge tone="success" value="${trh('export.badge_done')}"></tf-badge>
         </div>
         <div class="ml-studio-export-result-row">
-          <span class="lbl">Plik GGUF</span>
-          <span class="ml-studio-mono ml-studio-export-path">${escapeHtml(ggufPath || '—')}</span>
+          <span class="lbl">${trh('export.gguf_file')}</span>
+          <span class="ml-studio-mono ml-studio-export-path">${escapeHtml(ggufPath || '-')}</span>
         </div>
         <div class="ml-studio-export-result-row">
-          <span class="lbl">Rozmiar</span>
+          <span class="lbl">${trh('col_size')}</span>
           <span class="val">${size}</span>
         </div>
-        <p class="ml-studio-export-note">Plik GGUF zapisany na nodzie — gotowy do pobrania/deployu.</p>
+        <p class="ml-studio-export-note">${trh('export.saved_note')}</p>
         <div class="ml-studio-export-deploy" id="ml-studio-export-deploy"></div>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="primary" data-export-close>Zamknij</tf-button>`;
+    footer.innerHTML = `<tf-button variant="primary" data-export-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-export-close]')?.addEventListener('click', () => closeModal());
     renderDeployIdle();
   };
 
-  // Sekcja deployu wewnątrz widoku wyniku — stan początkowy z przyciskiem.
+  // Sekcja deployu wewnątrz widoku wyniku - stan początkowy z przyciskiem.
   const renderDeployIdle = () => {
     const slot = byId('ml-studio-export-deploy');
     if (!slot) return;
     slot.innerHTML = `
-      <tf-button variant="primary" icon="cpu" id="ml-studio-export-deploy-btn">Deploy do inferencji</tf-button>
+      <tf-button variant="primary" icon="cpu" id="ml-studio-export-deploy-btn">${trh('export.deploy_button')}</tf-button>
     `;
     byId('ml-studio-export-deploy-btn')?.addEventListener('click', startDeploy);
   };
 
-  // Stan w trakcie wdrażania — spinner, przycisk zablokowany przez podmianę widoku.
+  // Stan w trakcie wdrażania - spinner, przycisk zablokowany przez podmianę widoku.
   const renderDeploying = () => {
     const slot = byId('ml-studio-export-deploy');
     if (!slot) return;
     slot.innerHTML = `
       <div class="ml-studio-export-deploy-progress">
         <tf-spinner size="sm"></tf-spinner>
-        <span>Wdrażanie modelu do inferencji…</span>
+        <span>${trh('export.deploying')}</span>
       </div>
     `;
   };
 
-  // Sukces wdrożenia — nazwa modelu (mono) + jak go odpytać.
+  // Sukces wdrożenia - nazwa modelu (mono) + jak go odpytać.
   const renderDeploySuccess = (name) => {
     const slot = byId('ml-studio-export-deploy');
     if (!slot) return;
     const safe = escapeHtml(name || modelName || modelId);
     slot.innerHTML = `
       <div class="ml-studio-export-deploy-ok">
-        ${sprite('check')} <span>Model wdrożony do inferencji jako «<code class="ml-studio-mono">${safe}</code>». Odpytaj go niżej albo przez API <code class="ml-studio-mono">/v1</code>.</span>
+        ${sprite('check')} <span>${tr('export.deployed_as', { name: safe })}</span>
       </div>
-      <tf-button variant="primary" icon="sparkle" id="ml-studio-deploy-chat-btn" style="margin-top:8px">Zapytaj model</tf-button>
+      <tf-button variant="primary" icon="sparkle" id="ml-studio-deploy-chat-btn" style="margin-top:8px">${trh('chat.ask_model')}</tf-button>
     `;
     byId('ml-studio-deploy-chat-btn')?.addEventListener('click', () => openFtChatPanel(modelId, name || modelName));
   };
 
-  // Błąd wdrożenia — komunikat + ponowienie akcji.
+  // Błąd wdrożenia - komunikat + ponowienie akcji.
   const renderDeployError = (message) => {
     const slot = byId('ml-studio-export-deploy');
     if (!slot) return;
     slot.innerHTML = `
       <div class="ml-studio-export-deploy-error">
-        ${sprite('alert')} <span>Wdrożenie nieudane: ${escapeHtml(message || 'nieznany błąd.')}</span>
+        ${sprite('alert')} <span>${trh('deploy.failed', { error: message || tr('unknown_error') })}</span>
       </div>
-      <tf-button variant="ghost" icon="cpu" id="ml-studio-export-deploy-btn">Spróbuj ponownie</tf-button>
+      <tf-button variant="ghost" icon="cpu" id="ml-studio-export-deploy-btn">${trh('retry')}</tf-button>
     `;
     byId('ml-studio-export-deploy-btn')?.addEventListener('click', startDeploy);
   };
@@ -7326,12 +7379,12 @@ function openFtExportPanel(p, modelId, modelName) {
       if (status === 'deploying' || status === 'deployed') {
         renderDeploySuccess(resp?.modelName);
       } else {
-        const msg = String(resp?.error ?? '') || 'Nieoczekiwany stan wdrożenia.';
+        const msg = String(resp?.error ?? '') || tr('deploy.unexpected_state');
         toast(msg, 'error');
         renderDeployError(msg);
       }
     } catch (err) {
-      const msg = err.message || 'Nie udało się wdrożyć modelu.';
+      const msg = err.message || tr('deploy.failed_generic');
       toast(msg, 'error');
       renderDeployError(msg);
     }
@@ -7340,14 +7393,14 @@ function openFtExportPanel(p, modelId, modelName) {
   const renderError = (message) => {
     body.innerHTML = `
       <div class="ml-studio-export-error">
-        ${sprite('alert')} <span>${escapeHtml(message || 'Eksport nie powiódł się.')}</span>
+        ${sprite('alert')} <span>${escapeHtml(message || tr('export.failed'))}</span>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="ghost" data-export-close>Zamknij</tf-button>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-export-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-export-close]')?.addEventListener('click', () => closeModal());
   };
 
-  // Polling statusu co 2s — kończy się na succeeded/failed (czyści interwał).
+  // Polling statusu co 2s - kończy się na succeeded/failed (czyści interwał).
   const startPolling = () => {
     stopFtExportPolling();
     const poll = async () => {
@@ -7356,7 +7409,7 @@ function openFtExportPanel(p, modelId, modelName) {
         st = await ApiBinary.one('mlStudioFtExportStatusRequest', { modelId });
       } catch (err) {
         stopFtExportPolling();
-        renderError(err.message || 'Błąd protokołu ML Studio.');
+        renderError(err.message || tr('protocol_error'));
         return;
       }
       const status = String(st.status || 'running');
@@ -7365,7 +7418,7 @@ function openFtExportPanel(p, modelId, modelName) {
         renderResult(st);
       } else if (status === 'failed') {
         stopFtExportPolling();
-        const msg = String(st.error ?? '') || 'Eksport nie powiódł się.';
+        const msg = String(st.error ?? '') || tr('export.failed');
         toast(msg, 'error');
         renderError(msg);
       }
@@ -7384,11 +7437,11 @@ function openFtExportPanel(p, modelId, modelName) {
         renderProgress();
         startPolling();
       } else {
-        renderError('Nieoczekiwany stan eksportu.');
+        renderError(tr('export.unexpected_state'));
       }
     } catch (err) {
       if (startBtn) startBtn.removeAttribute('disabled');
-      toast(err.message || 'Nie udało się uruchomić eksportu.', 'error');
+      toast(err.message || tr('export.start_failed'), 'error');
     }
   };
 
@@ -7406,7 +7459,7 @@ function openFtExportPanel(p, modelId, modelName) {
 // =============================================================================
 
 // Interwał odpytywania statusu eksportu/importu. Każdy tick jest guardowany przez
-// modal.isConnected — po zamknięciu modala pętla przestaje się wznawiać.
+// modal.isConnected - po zamknięciu modala pętla przestaje się wznawiać.
 const PROJECT_TRANSFER_POLL_MS = 1500;
 
 // Cztery próby wznowienia uploadu z rosnącym backoffem. Licznik prób jest zerowany
@@ -7420,7 +7473,7 @@ function openProjectExportModal(project) {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'md');
-  modal.setAttribute('title', `Eksport projektu — ${project.name || pid}`);
+  modal.setAttribute('title', `${tr('pexport.title')} - ${project.name || pid}`);
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -7442,27 +7495,27 @@ function openProjectExportModal(project) {
   // Widok 1: wybór zawartości archiwum + start eksportu.
   const renderForm = () => {
     body.innerHTML = `
-      <p class="ml-studio-export-intro">Spakuj projekt do archiwum, które przeniesiesz na inny node TentaFlow — także spoza tego meshu. Schemat i dane są zawsze w paczce; modele i historię treningów dołączasz opcjonalnie.</p>
+      <p class="ml-studio-export-intro">${trh('pexport.intro')}</p>
       <div style="display:flex;flex-direction:column;gap:12px">
         <div class="ml-studio-transfer-opt" style="display:flex;align-items:flex-start;gap:12px">
           <tf-toggle id="ml-studio-export-models"></tf-toggle>
           <span class="ml-studio-transfer-opt-text" style="display:flex;flex-direction:column;gap:2px;cursor:pointer">
-            <span style="font-size:13.5px;font-weight:600">Dołącz modele</span>
-            <span style="font-size:12px;color:var(--text-3,#888)">Wytrenowane wersje wyprodukowane w tym projekcie.</span>
+            <span style="font-size:13.5px;font-weight:600">${trh('pexport.include_models')}</span>
+            <span style="font-size:12px;color:var(--text-3,#888)">${trh('pexport.include_models_hint')}</span>
           </span>
         </div>
         <div class="ml-studio-transfer-opt" style="display:flex;align-items:flex-start;gap:12px">
           <tf-toggle id="ml-studio-export-history"></tf-toggle>
           <span class="ml-studio-transfer-opt-text" style="display:flex;flex-direction:column;gap:2px;cursor:pointer">
-            <span style="font-size:13.5px;font-weight:600">Dołącz historię treningów</span>
-            <span style="font-size:12px;color:var(--text-3,#888)">Metryki i przebiegi jobów treningowych.</span>
+            <span style="font-size:13.5px;font-weight:600">${trh('pexport.include_history')}</span>
+            <span style="font-size:12px;color:var(--text-3,#888)">${trh('pexport.include_history_hint')}</span>
           </span>
         </div>
       </div>
     `;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-transfer-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="download" id="ml-studio-export-start">Eksportuj</tf-button>
+      <tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="download" id="ml-studio-export-start">${trh('pexport.start')}</tf-button>
     `;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     footer.querySelector('#ml-studio-export-start')?.addEventListener('click', startExport);
@@ -7476,16 +7529,16 @@ function openProjectExportModal(project) {
     });
   };
 
-  // Widok 2: skeleton postępu — patchowany co tick, żeby pasek nie migotał.
+  // Widok 2: skeleton postępu - patchowany co tick, żeby pasek nie migotał.
   const renderProgress = () => {
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0">
-        <div class="ml-studio-export-progress-text" style="text-align:left" id="ml-studio-export-phase">Pakowanie projektu…</div>
+        <div class="ml-studio-export-progress-text" style="text-align:left" id="ml-studio-export-phase">${trh('pexport.packing')}</div>
         <tf-progress-bar id="ml-studio-export-bar" value="0" tone="accent"></tf-progress-bar>
         <div class="ml-studio-export-note" id="ml-studio-export-bytes"></div>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
@@ -7498,31 +7551,31 @@ function openProjectExportModal(project) {
     if (bytesEl) bytesEl.textContent = bytesText;
   };
 
-  // Widok 3: archiwum gotowe — rozmiar + akcja pobrania natywnym downloaderem.
+  // Widok 3: archiwum gotowe - rozmiar + akcja pobrania natywnym downloaderem.
   const renderResult = (st, signedUrl) => {
     const sizeText = formatFileSize(st.archiveBytes);
     body.innerHTML = `
       <div class="ml-studio-export-result">
-        <div class="ml-studio-export-result-head">${sprite('check')} <span>Archiwum gotowe</span> <tf-badge tone="success" value="Gotowe"></tf-badge></div>
-        <p class="ml-studio-export-note">Pobierz paczkę i wgraj ją na docelowym nodzie przez „Importuj projekt". Link do pobrania jest jednorazowy i wygasa — pobierz teraz.</p>
-        <div class="ml-studio-export-result-row"><span class="lbl">Rozmiar archiwum</span><span class="val">${escapeHtml(sizeText)}</span></div>
+        <div class="ml-studio-export-result-head">${sprite('check')} <span>${trh('pexport.ready')}</span> <tf-badge tone="success" value="${trh('export.badge_done')}"></tf-badge></div>
+        <p class="ml-studio-export-note">${trh('pexport.ready_note')}</p>
+        <div class="ml-studio-export-result-row"><span class="lbl">${trh('pexport.archive_size')}</span><span class="val">${escapeHtml(sizeText)}</span></div>
       </div>
     `;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>
-      <tf-button variant="primary" icon="download" id="ml-studio-export-download">Pobierz archiwum</tf-button>
+      <tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>
+      <tf-button variant="primary" icon="download" id="ml-studio-export-download">${trh('pexport.download')}</tf-button>
     `;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     footer.querySelector('#ml-studio-export-download')?.addEventListener('click', () => {
       // Natywny downloader: streaming na dysk, wznawialny. Signed URL niesie token
-      // HMAC — nie logujemy go i nie umieszczamy w widocznym DOM.
+      // HMAC - nie logujemy go i nie umieszczamy w widocznym DOM.
       window.location.href = signedUrl;
     });
   };
 
   const renderError = (message) => {
-    body.innerHTML = `<div class="ml-studio-export-error">${sprite('alert')} <span>${escapeHtml(message || 'Eksport nie powiódł się.')}</span></div>`;
-    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>`;
+    body.innerHTML = `<div class="ml-studio-export-error">${sprite('alert')} <span>${escapeHtml(message || tr('export.failed'))}</span></div>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
@@ -7534,12 +7587,12 @@ function openProjectExportModal(project) {
         st = await ApiBinary.one('mlStudioProjectExportStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || 'Błąd protokołu eksportu.');
+        renderError(err.message || tr('pexport.protocol_error'));
         return;
       }
       if (!modal.isConnected) return;
       const status = String(st.status || 'running');
-      const phase = String(st.phase ?? '') || 'Pakowanie projektu…';
+      const phase = String(st.phase ?? '') || tr('pexport.packing');
       const bytesTotal = Number(st.bytesTotal ?? 0);
       const bytesDone = Number(st.bytesDone ?? 0);
       const filesTotal = Number(st.filesTotal ?? 0);
@@ -7549,9 +7602,9 @@ function openProjectExportModal(project) {
         : (filesTotal > 0 ? Math.min(100, Math.round((filesDone / filesTotal) * 100)) : 0);
       const bytesText = bytesTotal > 0
         ? `${formatFileSize(bytesDone)} / ${formatFileSize(bytesTotal)}`
-        : (filesTotal > 0 ? `${filesDone} / ${filesTotal} plików` : '');
+        : (filesTotal > 0 ? tr('pexport.files_progress', { done: filesDone, total: filesTotal }) : '');
       if (status === 'failed') {
-        renderError(String(st.error ?? '') || 'Eksport nie powiódł się.');
+        renderError(String(st.error ?? '') || tr('export.failed'));
         return;
       }
       const signedUrl = st.signedUrl ?? '';
@@ -7560,7 +7613,7 @@ function openProjectExportModal(project) {
         return;
       }
       if (status === 'succeeded') {
-        renderError('Eksport zakończony, ale serwer nie udostępnił linku do pobrania.');
+        renderError(tr('pexport.no_link'));
         return;
       }
       updateProgress(phase, pct, bytesText);
@@ -7582,11 +7635,11 @@ function openProjectExportModal(project) {
       jobId = resp.jobId;
     } catch (err) {
       if (startBtn) startBtn.removeAttribute('disabled');
-      toast(err.message || 'Nie udało się uruchomić eksportu.', 'error');
+      toast(err.message || tr('export.start_failed'), 'error');
       return;
     }
     if (!jobId) {
-      renderError('Serwer nie zwrócił identyfikatora zadania eksportu.');
+      renderError(tr('pexport.no_job_id'));
       return;
     }
     renderProgress();
@@ -7602,7 +7655,7 @@ function openProjectImportModal() {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'lg');
-  modal.setAttribute('title', 'Import projektu z archiwum');
+  modal.setAttribute('title', tr('pimport.title'));
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -7636,17 +7689,17 @@ function openProjectImportModal() {
   };
 
   // Etap 1: wybór pliku archiwum. `notice` (opcjonalny) tłumaczy, czemu wróciliśmy
-  // tu z etapu uploadu — plik pozostaje wybrany, więc showPicked od razu go pokaże.
+  // tu z etapu uploadu - plik pozostaje wybrany, więc showPicked od razu go pokaże.
   const renderPick = (notice) => {
     body.innerHTML = `
       ${notice ? `<tf-alert tone="warning" message="${escapeAttr(notice)}"></tf-alert>` : ''}
-      <p class="ml-studio-export-intro">Wgraj archiwum projektu wyeksportowane na innym nodzie. Duże pliki są wysyłane fragmentami i wznawiane po zerwaniu połączenia.</p>
-      <tf-file-input id="ml-studio-import-file" accept=".zip" label="Przeciągnij archiwum .zip lub kliknij, aby wybrać"></tf-file-input>
+      <p class="ml-studio-export-intro">${trh('pimport.intro')}</p>
+      <tf-file-input id="ml-studio-import-file" accept=".zip" label="${trh('pimport.file_label')}"></tf-file-input>
       <div class="ml-studio-transfer-picked" id="ml-studio-import-picked" style="margin-top:10px;font-size:13px;color:var(--text-2,#aaa);display:flex;align-items:center;gap:6px"></div>
     `;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-transfer-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="cloud" id="ml-studio-import-upload" disabled>Wyślij archiwum</tf-button>
+      <tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="cloud" id="ml-studio-import-upload" disabled>${trh('pimport.upload')}</tf-button>
     `;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     const uploadBtn = footer.querySelector('#ml-studio-import-upload');
@@ -7669,16 +7722,16 @@ function openProjectImportModal() {
     uploadBtn?.addEventListener('click', () => { if (state.file) runUpload(); });
   };
 
-  // Etap 2: skeleton postępu uploadu — patchowany, nie re-renderowany (bez migotania).
+  // Etap 2: skeleton postępu uploadu - patchowany, nie re-renderowany (bez migotania).
   const renderUploadProgress = () => {
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0">
-        <div class="ml-studio-export-progress-text" style="text-align:left" id="ml-studio-import-phase">Wysyłanie archiwum…</div>
+        <div class="ml-studio-export-progress-text" style="text-align:left" id="ml-studio-import-phase">${trh('pimport.uploading')}</div>
         <tf-progress-bar id="ml-studio-import-bar" value="0" tone="accent"></tf-progress-bar>
         <div class="ml-studio-export-note" id="ml-studio-import-bytes"></div>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="ghost" icon="close" id="ml-studio-import-cancel">Anuluj wysyłanie</tf-button>`;
+    footer.innerHTML = `<tf-button variant="ghost" icon="close" id="ml-studio-import-cancel">${trh('pimport.cancel_upload')}</tf-button>`;
     footer.querySelector('#ml-studio-import-cancel')?.addEventListener('click', async () => {
       await cancelServerSide(state.uploadId);
       closeModal();
@@ -7700,7 +7753,7 @@ function openProjectImportModal() {
     if (!file) return;
     renderUploadProgress();
 
-    // Hoisted i identyczne przez cały transfer, także po wznowieniu — serwer
+    // Hoisted i identyczne przez cały transfer, także po wznowieniu - serwer
     // odrzuca wznowienie z inną nazwą/liczbą chunków/rozmiarem. uploadId wolno
     // wymienić TYLKO gdy odłożony plik przepadł (pełny restart od zera).
     const filename = file.name || 'projekt.zip';
@@ -7730,7 +7783,7 @@ function openProjectImportModal() {
       if (!modal.isConnected) return;
 
       // Wszystkie chunki już po stronie serwera (np. po wznowieniu seq z
-      // receivedChunks) — potwierdź finalizację zamiast wysyłać pusty fragment.
+      // receivedChunks) - potwierdź finalizację zamiast wysyłać pusty fragment.
       if (seq >= totalChunks) {
         complete = await confirmComplete();
         if (!modal.isConnected) return;
@@ -7738,12 +7791,12 @@ function openProjectImportModal() {
         if (attempt >= IMPORT_RETRY_DELAYS_MS.length) {
           await cancelServerSide(state.uploadId);
           if (!modal.isConnected) return;
-          renderPick(`Serwer nie potwierdził kompletności archiwum po ${IMPORT_RETRY_DELAYS_MS.length} próbach. Spróbuj ponownie.`);
+          renderPick(tr('pimport.not_confirmed', { count: IMPORT_RETRY_DELAYS_MS.length }));
           return;
         }
         const delay = IMPORT_RETRY_DELAYS_MS[attempt];
         attempt += 1;
-        setUploadPhase('Finalizacja po stronie serwera…');
+        setUploadPhase(tr('pimport.finalizing'));
         await sleep(delay);
         continue;
       }
@@ -7756,7 +7809,7 @@ function openProjectImportModal() {
         chunkBytes = new Uint8Array(await file.slice(start, end).arrayBuffer());
       } catch (err) {
         if (!modal.isConnected) return;
-        renderPick(`Nie udało się odczytać pliku z dysku: ${err.message || 'błąd odczytu'}. Wybierz archiwum ponownie.`);
+        renderPick(tr('pimport.read_failed', { error: err.message || tr('pimport.read_error') }));
         return;
       }
 
@@ -7771,13 +7824,13 @@ function openProjectImportModal() {
         sentBytes = resp.receivedBytes ?? end;
         complete = resp.complete === true;
         attempt = 0; // reset po każdym udanym chunku
-        setUploadPhase('Wysyłanie archiwum…');
+        setUploadPhase(tr('pimport.uploading'));
         setUploadProgress(pct(), bytesText());
         // Gdy to był ostatni chunk bez flagi `complete`, finalizację potwierdza
         // strażnik na górze pętli (confirmComplete), nie wysyłając pustego chunku.
       } catch (err) {
         if (!modal.isConnected) return;
-        // NIE ponawiaj tego samego seq na ślepo — serwer mógł dopisać chunk, zanim
+        // NIE ponawiaj tego samego seq na ślepo - serwer mógł dopisać chunk, zanim
         // transport padł. Zapytaj o prawdę serwera i wznów od receivedChunks.
         let st = null;
         try {
@@ -7793,17 +7846,17 @@ function openProjectImportModal() {
           break;
         }
         if (st && st.exists === false) {
-          // Odłożony plik przepadł — transfer trzeba zacząć od nowa. Plik zostaje
+          // Odłożony plik przepadł - transfer trzeba zacząć od nowa. Plik zostaje
           // wybrany; startujemy od seq 0 ze świeżym uploadId.
           state.uploadId = freshUploadId();
           seq = 0; sentBytes = 0; attempt = 0;
-          setUploadPhase('Odłożony plik przepadł na serwerze — zaczynam wysyłkę od nowa…');
+          setUploadPhase(tr('pimport.restarting'));
           setUploadProgress(0, bytesText());
           continue;
         }
         let resumed = false;
         if (st && (st.receivedChunks != null)) {
-          // Serwer zna postęp — wznów od jego pozycji i pokaż to uczciwie.
+          // Serwer zna postęp - wznów od jego pozycji i pokaż to uczciwie.
           seq = st.receivedChunks ?? seq;
           sentBytes = st.receivedBytes ?? seq * CHUNK_SIZE;
           setUploadProgress(pct(), bytesText());
@@ -7812,15 +7865,15 @@ function openProjectImportModal() {
         if (attempt >= IMPORT_RETRY_DELAYS_MS.length) {
           await cancelServerSide(state.uploadId);
           if (!modal.isConnected) return;
-          renderPick(`Wysyłanie przerwane po ${IMPORT_RETRY_DELAYS_MS.length} próbach wznowienia. Sprawdź połączenie i spróbuj ponownie.`);
+          renderPick(tr('pimport.upload_aborted', { count: IMPORT_RETRY_DELAYS_MS.length }));
           return;
         }
         const delay = IMPORT_RETRY_DELAYS_MS[attempt];
         attempt += 1;
         const secs = Math.round(delay / 1000);
         setUploadPhase(resumed
-          ? `Wznawiam od ${pct()}% (próba ${attempt}/${IMPORT_RETRY_DELAYS_MS.length}, za ${secs} s)…`
-          : `Połączenie zerwane — ponawiam (próba ${attempt}/${IMPORT_RETRY_DELAYS_MS.length}) za ${secs} s…`);
+          ? tr('pimport.resuming', { pct: pct(), attempt, max: IMPORT_RETRY_DELAYS_MS.length, secs })
+          : tr('pimport.retrying', { attempt, max: IMPORT_RETRY_DELAYS_MS.length, secs }));
         await sleep(delay);
         if (!modal.isConnected) return;
         continue;
@@ -7828,7 +7881,7 @@ function openProjectImportModal() {
     }
 
     if (!modal.isConnected) return;
-    setUploadPhase('Archiwum wysłane — analizuję zawartość…');
+    setUploadPhase(tr('pimport.analysing'));
     setUploadProgress(100, bytesText());
     await loadPreview();
   };
@@ -7841,7 +7894,7 @@ function openProjectImportModal() {
       preview = await ApiBinary.one('mlStudioProjectImportPreviewRequest', { uploadId: state.uploadId });
     } catch (err) {
       if (!modal.isConnected) return;
-      renderPick(`Nie udało się odczytać zawartości archiwum: ${err.message || 'błąd protokołu'}.`);
+      renderPick(tr('pimport.preview_failed', { error: err.message || tr('protocol_error_short') }));
       return;
     }
     if (!modal.isConnected) return;
@@ -7851,8 +7904,8 @@ function openProjectImportModal() {
 
   // Etap 3: inwentarz paczki + wybór trybu importu (nowy projekt / scalenie).
   const renderPreview = (preview) => {
-    const projName = preview.projectName ?? '(bez nazwy)';
-    const projTypeSlug = preview.projectType ?? '—';
+    const projName = preview.projectName ?? tr('unnamed');
+    const projTypeSlug = preview.projectType ?? '-';
     const datasets = Array.isArray(preview.datasets) ? preview.datasets : [];
     const classes = Array.isArray(preview.classes) ? preview.classes : [];
     const hasModels = preview.hasModels === true;
@@ -7860,19 +7913,19 @@ function openProjectImportModal() {
     const totalBytes = preview.totalUncompressedBytes ?? 0;
     const missing = Array.isArray(preview.missingArtifacts)
       ? (preview.missingArtifacts) : [];
-    const archiveVersion = preview.archiveVersion ?? '—';
+    const archiveVersion = preview.archiveVersion ?? '-';
 
     const classChips = classes.length
       ? classes.map((c) => `<tf-chip label="${escapeAttr(String(c))}"></tf-chip>`).join('')
-      : '<span class="ml-studio-section-sub">brak zdefiniowanych klas</span>';
+      : `<span class="ml-studio-section-sub">${trh('pimport.no_classes')}</span>`;
 
     const missingText = missing.map((m) => {
       const path = m.path ?? '';
       const reason = m.reason ?? '';
-      return reason ? `${path} — ${reason}` : String(path);
+      return reason ? `${path} - ${reason}` : String(path);
     }).join(' · ');
     const missingAlert = missing.length
-      ? `<tf-alert tone="warning" title="Brakujące artefakty w archiwum" message="${escapeAttr(missingText)}"></tf-alert>`
+      ? `<tf-alert tone="warning" title="${trh('pimport.missing_artifacts')}" message="${escapeAttr(missingText)}"></tf-alert>`
       : '';
 
     body.innerHTML = `
@@ -7882,23 +7935,23 @@ function openProjectImportModal() {
           <div class="title">${sprite('catalog')} ${escapeHtml(String(projName))}</div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
-          <tf-chip status="accent" icon="brain" label="typ: ${escapeAttr(String(projTypeSlug))}"></tf-chip>
-          <tf-chip icon="database" label="${datasets.length} ${escapeAttr(plural(datasets.length, 'dataset', 'datasety', 'datasetów'))}"></tf-chip>
-          <tf-chip icon="grid-2x2" label="${classes.length} ${escapeAttr(plural(classes.length, 'klasa', 'klasy', 'klas'))}"></tf-chip>
-          ${hasModels ? '<tf-chip status="ok" icon="catalog" label="modele"></tf-chip>' : ''}
-          ${hasHistory ? '<tf-chip status="ok" icon="clock" label="historia treningów"></tf-chip>' : ''}
-          <tf-chip icon="info" label="wersja archiwum: ${escapeAttr(String(archiveVersion))}"></tf-chip>
-          <tf-chip icon="cloud" label="rozmiar: ${escapeAttr(formatFileSize(totalBytes))}"></tf-chip>
+          <tf-chip status="accent" icon="brain" label="${trh('pimport.chip_type', { type: projTypeSlug })}"></tf-chip>
+          <tf-chip icon="database" label="${trh('pimport.chip_datasets', { count: datasets.length })}"></tf-chip>
+          <tf-chip icon="grid-2x2" label="${trh('pimport.chip_classes', { count: classes.length })}"></tf-chip>
+          ${hasModels ? `<tf-chip status="ok" icon="catalog" label="${trh('pimport.chip_models')}"></tf-chip>` : ''}
+          ${hasHistory ? `<tf-chip status="ok" icon="clock" label="${trh('pimport.chip_history')}"></tf-chip>` : ''}
+          <tf-chip icon="info" label="${trh('pimport.chip_version', { version: archiveVersion })}"></tf-chip>
+          <tf-chip icon="cloud" label="${trh('pimport.chip_size', { size: formatFileSize(totalBytes) })}"></tf-chip>
         </div>
         <div id="ml-studio-import-datasets"></div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px">${classChips}</div>
       </div>
 
       <div class="ml-studio-section-card" style="margin-top:12px">
-        <div class="ml-studio-section-card-head"><div class="title">${sprite('play')} Jak zaimportować?</div></div>
+        <div class="ml-studio-section-card-head"><div class="title">${sprite('play')} ${trh('pimport.how')}</div></div>
         <tf-segmented id="ml-studio-import-mode" value="new_project">
-          <option value="new_project">Nowy projekt</option>
-          <option value="merge">Scal z istniejącym</option>
+          <option value="new_project">${trh('pimport.mode_new')}</option>
+          <option value="merge">${trh('pimport.mode_merge')}</option>
         </tf-segmented>
         <div id="ml-studio-import-mode-body" style="display:flex;flex-direction:column;gap:10px;margin-top:12px"></div>
       </div>
@@ -7907,17 +7960,17 @@ function openProjectImportModal() {
     const dsHost = body.querySelector('#ml-studio-import-datasets');
     if (dsHost) {
       if (!datasets.length) {
-        dsHost.innerHTML = '<span class="ml-studio-section-sub">Archiwum nie zawiera datasetów.</span>';
+        dsHost.innerHTML = `<span class="ml-studio-section-sub">${trh('pimport.no_datasets')}</span>`;
       } else {
         const table = document.createElement('tf-table');
         table.setAttribute('variant', 'lined');
         table.innerHTML = `
           <tf-column key="name" label="Dataset"></tf-column>
-          <tf-column key="images" label="Obrazy" renderer="num"></tf-column>
-          <tf-column key="annotations" label="Anotacje" renderer="num"></tf-column>
+          <tf-column key="images" label="${trh('pimport.col_images')}" renderer="num"></tf-column>
+          <tf-column key="annotations" label="${trh('pimport.col_annotations')}" renderer="num"></tf-column>
         `;
         table.rows = datasets.map((d) => ({
-          name: String(d.name ?? d.datasetId ?? '—'),
+          name: String(d.name ?? d.datasetId ?? '-'),
           images: Number(d.imageCount ?? 0),
           annotations: Number(d.annotationCount ?? 0),
         }));
@@ -7930,36 +7983,36 @@ function openProjectImportModal() {
       if (!modeBody) return;
       if (mode === 'merge') {
         modeBody.innerHTML = `
-          <tf-select id="ml-studio-import-target-project" label="Projekt docelowy"></tf-select>
-          <tf-select id="ml-studio-import-target-dataset" label="Dataset docelowy"></tf-select>
-          <p class="ml-studio-section-sub">Scalanie dołoży dane z archiwum do wybranego datasetu. Serwer odrzuci scalanie, jeśli archiwum deklaruje klasę, której nie ma w projekcie docelowym.</p>
+          <tf-select id="ml-studio-import-target-project" label="${trh('pimport.target_project')}"></tf-select>
+          <tf-select id="ml-studio-import-target-dataset" label="${trh('pimport.target_dataset')}"></tf-select>
+          <p class="ml-studio-section-sub">${trh('pimport.merge_note')}</p>
         `;
         const projSel = modeBody.querySelector('#ml-studio-import-target-project');
         const dsSel = modeBody.querySelector('#ml-studio-import-target-dataset');
         const projOptions = projects.map((p) => ({ value: projectId(p), label: p.name || projectId(p) }));
         projSel?.setOptions(projOptions, projOptions.length ? projOptions[0].value : null);
         const loadTargetDatasets = async (targetPid) => {
-          dsSel?.setOptions([{ value: '', label: 'Wczytywanie…' }]);
+          dsSel?.setOptions([{ value: '', label: I18n.t('common.loading') }]);
           try {
             const resp = await ApiBinary.one('mlStudioDatasetsListRequest', { projectId: targetPid });
             const list = Array.isArray(resp.datasets) ? resp.datasets : [];
             if (!modal.isConnected) return;
             const opts = list.map((d) => ({
               value: String(d.datasetId ?? ''),
-              label: String(d.name ?? d.datasetId ?? '—'),
+              label: String(d.name ?? d.datasetId ?? '-'),
             }));
-            dsSel?.setOptions(opts.length ? opts : [{ value: '', label: 'Brak datasetów w projekcie' }], opts.length ? opts[0].value : '');
+            dsSel?.setOptions(opts.length ? opts : [{ value: '', label: tr('pimport.no_project_datasets') }], opts.length ? opts[0].value : '');
           } catch (_) {
             if (!modal.isConnected) return;
-            dsSel?.setOptions([{ value: '', label: 'Nie udało się wczytać datasetów' }]);
+            dsSel?.setOptions([{ value: '', label: tr('pimport.datasets_load_failed') }]);
           }
         };
         if (projOptions.length) loadTargetDatasets(projOptions[0].value);
         projSel?.addEventListener('change', (e) => loadTargetDatasets(e.detail.value));
       } else {
         modeBody.innerHTML = `
-          <tf-input id="ml-studio-import-name" label="Nazwa nowego projektu (opcjonalnie)" placeholder="${escapeAttr(String(projName))}"></tf-input>
-          <p class="ml-studio-section-sub">Powstanie nowy projekt z zawartości archiwum. Pusta nazwa = nazwa z archiwum.</p>
+          <tf-input id="ml-studio-import-name" label="${trh('pimport.new_name')}" placeholder="${escapeAttr(String(projName))}"></tf-input>
+          <p class="ml-studio-section-sub">${trh('pimport.new_note')}</p>
         `;
       }
     };
@@ -7967,8 +8020,8 @@ function openProjectImportModal() {
     body.querySelector('#ml-studio-import-mode')?.addEventListener('change', (e) => renderModeBody(e.detail.value));
 
     footer.innerHTML = `
-      <tf-button variant="ghost" icon="close" id="ml-studio-import-preview-cancel">Anuluj import</tf-button>
-      <tf-button variant="primary" icon="check" id="ml-studio-import-apply">Zaimportuj</tf-button>
+      <tf-button variant="ghost" icon="close" id="ml-studio-import-preview-cancel">${trh('pimport.cancel_import')}</tf-button>
+      <tf-button variant="primary" icon="check" id="ml-studio-import-apply">${trh('pimport.apply')}</tf-button>
     `;
     footer.querySelector('#ml-studio-import-preview-cancel')?.addEventListener('click', async () => {
       await cancelServerSide(state.uploadId);
@@ -7981,12 +8034,12 @@ function openProjectImportModal() {
   const renderApplyProgress = () => {
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0">
-        <div class="ml-studio-export-progress-text" style="text-align:left" id="ml-studio-import-apply-phase">Import w toku…</div>
+        <div class="ml-studio-export-progress-text" style="text-align:left" id="ml-studio-import-apply-phase">${trh('pimport.in_progress')}</div>
         <tf-progress-bar id="ml-studio-import-apply-bar" value="0" tone="accent"></tf-progress-bar>
         <div class="ml-studio-export-note" id="ml-studio-import-apply-bytes"></div>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
@@ -7998,12 +8051,12 @@ function openProjectImportModal() {
         st = await ApiBinary.one('mlStudioProjectImportStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || 'Błąd protokołu importu.');
+        renderError(err.message || tr('rec.protocol_error'));
         return;
       }
       if (!modal.isConnected) return;
       const status = String(st.status || 'running');
-      const phase = String(st.phase ?? '') || 'Import w toku…';
+      const phase = String(st.phase ?? '') || tr('pimport.in_progress');
       const bytesTotal = Number(st.bytesTotal ?? 0);
       const bytesDone = Number(st.bytesDone ?? 0);
       const filesTotal = Number(st.filesTotal ?? 0);
@@ -8013,17 +8066,17 @@ function openProjectImportModal() {
         : (filesTotal > 0 ? Math.min(100, Math.round((filesDone / filesTotal) * 100)) : 0);
       const bytesText = bytesTotal > 0
         ? `${formatFileSize(bytesDone)} / ${formatFileSize(bytesTotal)}`
-        : (filesTotal > 0 ? `${filesDone} / ${filesTotal} plików` : '');
+        : (filesTotal > 0 ? tr('pexport.files_progress', { done: filesDone, total: filesTotal }) : '');
       if (status === 'failed') {
-        renderError(String(st.error ?? '') || 'Import nie powiódł się.');
+        renderError(String(st.error ?? '') || tr('pimport.failed'));
         return;
       }
       if (status === 'succeeded') {
         const phaseEl = body.querySelector('#ml-studio-import-apply-phase');
-        if (phaseEl) phaseEl.textContent = 'Import zakończony.';
+        if (phaseEl) phaseEl.textContent = tr('pimport.finished');
         const bar = body.querySelector('#ml-studio-import-apply-bar');
         if (bar) bar.setAttribute('value', '100');
-        toast('Projekt zaimportowany.', 'success');
+        toast(tr('pimport.imported'), 'success');
         closeModal();
         loadAll();
         return;
@@ -8046,7 +8099,7 @@ function openProjectImportModal() {
       const targetProjectId = modal.querySelector('#ml-studio-import-target-project')?.value || '';
       const targetDatasetId = modal.querySelector('#ml-studio-import-target-dataset')?.value || '';
       if (!targetProjectId) {
-        toast('Wybierz projekt docelowy do scalenia.', 'error');
+        toast(tr('pimport.target_required'), 'error');
         return;
       }
       payload.targetProjectId = targetProjectId;
@@ -8064,12 +8117,12 @@ function openProjectImportModal() {
     } catch (err) {
       if (applyBtn) applyBtn.removeAttribute('disabled');
       // Uczciwość scalania: serwer odrzuca import, gdy archiwum deklaruje klasę,
-      // której brak w celu — komunikat serwera pokazujemy DOSŁOWNIE, nie połykamy.
-      toast(err.message || 'Nie udało się rozpocząć importu.', 'error');
+      // której brak w celu - komunikat serwera pokazujemy DOSŁOWNIE, nie połykamy.
+      toast(err.message || tr('pimport.start_failed'), 'error');
       return;
     }
     if (!jobId) {
-      renderError('Serwer nie zwrócił identyfikatora zadania importu.');
+      renderError(tr('rec.no_job_id'));
       return;
     }
     renderApplyProgress();
@@ -8077,8 +8130,8 @@ function openProjectImportModal() {
   };
 
   const renderError = (message) => {
-    body.innerHTML = `<div class="ml-studio-export-error">${sprite('alert')} <span>${escapeHtml(message || 'Import nie powiódł się.')}</span></div>`;
-    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>`;
+    body.innerHTML = `<div class="ml-studio-export-error">${sprite('alert')} <span>${escapeHtml(message || tr('pimport.failed'))}</span></div>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
@@ -8088,7 +8141,7 @@ function openProjectImportModal() {
 }
 
 // Strona źródłowa udostępniania: pokazuje bazowy URL manifestu projektu do
-// wklejenia na drugiej instancji. Autoryzacją jest wyłącznie klucz API — URL
+// wklejenia na drugiej instancji. Autoryzacją jest wyłącznie klucz API - URL
 // NIE niesie żadnego tokenu (nie mintujemy tu podpisanych linków `?token=`).
 function openProjectShareModal(project) {
   const pid = projectId(project);
@@ -8099,18 +8152,18 @@ function openProjectShareModal(project) {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'md');
-  modal.setAttribute('title', `Udostępnij projekt — ${projName}`);
+  modal.setAttribute('title', `${tr('pshare.title')} - ${projName}`);
   modal.innerHTML = `
     <div slot="body">
-      <p class="ml-studio-export-intro">Inna instancja TentaFlow może zaimportować ten projekt bez parowania mesh. Podaj operatorowi drugiej instancji poniższy URL manifestu oraz klucz API — u niego wkleja je w „Importuj z URL". Projekt powstanie tam jako NOWY, lokalny projekt należący do osoby importującej.</p>
+      <p class="ml-studio-export-intro">${trh('pshare.intro')}</p>
       <div class="form-group">
-        <tf-input id="ml-studio-project-share-url" label="URL manifestu (gotowy do wklejenia)" value="${escapeAttr(manifestUrl)}" readonly></tf-input>
+        <tf-input id="ml-studio-project-share-url" label="${trh('vision.share_url_label')}" value="${escapeAttr(manifestUrl)}" readonly></tf-input>
       </div>
-      <tf-alert tone="info" message="Dostęp wymaga klucza API typu „Ogólny" z zakresem ml_studio_export ograniczonym do TEGO projektu — utwórz go w „Dostęp i klucze API". Klucz jest przesyłany jako nagłówek Authorization: Bearer, a URL sam w sobie nie daje dostępu (brak tokenu w linku). Każdy dostęp trafia do audytu."></tf-alert>
+      <tf-alert tone="info" message="${trh('pshare.key_note')}"></tf-alert>
     </div>
     <div slot="footer">
-      <tf-button variant="ghost" data-project-share-close>Zamknij</tf-button>
-      <tf-button variant="primary" icon="copy" id="ml-studio-project-share-copy">Kopiuj URL</tf-button>
+      <tf-button variant="ghost" data-project-share-close>${escapeHtml(I18n.t('common.close'))}</tf-button>
+      <tf-button variant="primary" icon="copy" id="ml-studio-project-share-copy">${trh('vision.copy_url')}</tf-button>
     </div>
   `;
   document.body.appendChild(modal);
@@ -8120,7 +8173,7 @@ function openProjectShareModal(project) {
   modal.addEventListener('close', close);
   modal.querySelector('#ml-studio-project-share-copy')?.addEventListener('click', () => {
     navigator.clipboard?.writeText(manifestUrl);
-    toast('URL manifestu skopiowany', 'success');
+    toast(tr('vision.url_copied'), 'success');
   });
 }
 
@@ -8132,7 +8185,7 @@ function openProjectRemoteImportModal() {
   const modal = document.createElement('tf-modal');
   modal.setAttribute('variant', 'modal');
   modal.setAttribute('size', 'lg');
-  modal.setAttribute('title', 'Import projektu z innej instancji');
+  modal.setAttribute('title', tr('premote.title'));
 
   const body = document.createElement('div');
   body.setAttribute('slot', 'body');
@@ -8156,49 +8209,49 @@ function openProjectRemoteImportModal() {
   };
 
   const renderError = (message) => {
-    body.innerHTML = `<tf-alert tone="danger">${escapeHtml(message || 'Import nie powiódł się.')}</tf-alert>`;
+    body.innerHTML = `<tf-alert tone="danger">${escapeHtml(message || tr('pimport.failed'))}</tf-alert>`;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>
-      <tf-button variant="outline" icon="external-link" id="ml-studio-remote-back">Wróć do formularza</tf-button>
+      <tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>
+      <tf-button variant="outline" icon="external-link" id="ml-studio-remote-back">${trh('premote.back_to_form')}</tf-button>
     `;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     footer.querySelector('#ml-studio-remote-back')?.addEventListener('click', () => renderForm());
   };
 
   // Widok (a): URL + klucz API + opcjonalna nazwa. Przycisk "Importuj" startuje
-  // import od razu — bez etapu podglądu. Zachowujemy wpisane wartości, gdy
+  // import od razu - bez etapu podglądu. Zachowujemy wpisane wartości, gdy
   // wracamy tu po błędzie.
   const renderForm = () => {
     body.innerHTML = `
-      <p class="ml-studio-export-intro">Wklej URL manifestu udostępnionego projektu z drugiej instancji oraz klucz API, który tam otrzymałeś. Import pobierze archiwum ze zdalnej instancji i utworzy u Ciebie NOWY, lokalny projekt. Pusta nazwa = nazwa z manifestu.</p>
+      <p class="ml-studio-export-intro">${trh('premote.intro')}</p>
       <div style="display:flex;flex-direction:column;gap:12px">
-        <tf-input id="ml-studio-remote-url" label="URL manifestu" placeholder="https://inna-instancja:8090/ml-studio/share/&lt;id&gt;/manifest" value="${escapeAttr(state.url)}"></tf-input>
-        <tf-input id="ml-studio-remote-key" type="password" label="Klucz API (Bearer)" value="${escapeAttr(state.apiKey)}"></tf-input>
-        <tf-input id="ml-studio-remote-name" label="Nazwa nowego projektu (opcjonalnie)" value="${escapeAttr(state.nameOverride)}"></tf-input>
+        <tf-input id="ml-studio-remote-url" label="${trh('premote.url_label')}" placeholder="${trh('premote.url_placeholder')}" value="${escapeAttr(state.url)}"></tf-input>
+        <tf-input id="ml-studio-remote-key" type="password" label="${trh('premote.api_key')}" value="${escapeAttr(state.apiKey)}"></tf-input>
+        <tf-input id="ml-studio-remote-name" label="${trh('pimport.new_name')}" value="${escapeAttr(state.nameOverride)}"></tf-input>
       </div>
       <div id="ml-studio-remote-form-msg" style="margin-top:10px"></div>
     `;
     footer.innerHTML = `
-      <tf-button variant="ghost" data-transfer-close>Anuluj</tf-button>
-      <tf-button variant="primary" icon="download" id="ml-studio-remote-import">Importuj</tf-button>
+      <tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="download" id="ml-studio-remote-import">${trh('pimport.apply')}</tf-button>
     `;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
     footer.querySelector('#ml-studio-remote-import')?.addEventListener('click', runImport);
   };
 
-  // Widok (b): postęp importu — fazy + pasek bajtów; spinner gdy bajtów brak.
+  // Widok (b): postęp importu - fazy + pasek bajtów; spinner gdy bajtów brak.
   const renderImportProgress = () => {
     body.innerHTML = `
       <div style="display:flex;flex-direction:column;gap:10px;padding:6px 0">
         <div class="ml-studio-export-progress-text" style="text-align:left;display:flex;align-items:center;gap:8px" id="ml-studio-remote-phase-row">
           <tf-spinner id="ml-studio-remote-spinner"></tf-spinner>
-          <span id="ml-studio-remote-phase">Łączenie…</span>
+          <span id="ml-studio-remote-phase">${trh('premote.connecting')}</span>
         </div>
         <tf-progress-bar id="ml-studio-remote-bar" value="0" tone="accent" hidden></tf-progress-bar>
         <div class="ml-studio-export-note" id="ml-studio-remote-bytes"></div>
       </div>
     `;
-    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>Zamknij</tf-button>`;
+    footer.innerHTML = `<tf-button variant="ghost" data-transfer-close>${escapeHtml(I18n.t('common.close'))}</tf-button>`;
     footer.querySelector('[data-transfer-close]')?.addEventListener('click', () => closeModal());
   };
 
@@ -8206,10 +8259,9 @@ function openProjectRemoteImportModal() {
   // może przyjść pod różnymi nazwami zawierającymi "import".
   const phaseLabel = (phase) => {
     const p = String(phase || '').toLowerCase();
-    if (p === 'connecting' || p === 'connect') return 'Łączenie…';
-    if (p === 'downloading' || p === 'download') return 'Pobieranie archiwum…';
-    if (p.includes('import') || p === 'unpacking' || p === 'importing') return 'Import…';
-    return p ? 'Import…' : 'Łączenie…';
+    if (p === 'connecting' || p === 'connect') return tr('premote.connecting');
+    if (p === 'downloading' || p === 'download') return tr('premote.downloading');
+    return tr(p ? 'premote.importing' : 'premote.connecting');
   };
 
   const pollImport = (jobId) => {
@@ -8220,7 +8272,7 @@ function openProjectRemoteImportModal() {
         st = await ApiBinary.one('mlStudioRemoteImportStatusRequest', { jobId });
       } catch (err) {
         if (!modal.isConnected) return;
-        renderError(err.message || 'Błąd protokołu importu.');
+        renderError(err.message || tr('rec.protocol_error'));
         return;
       }
       if (!modal.isConnected) return;
@@ -8233,12 +8285,12 @@ function openProjectRemoteImportModal() {
       if (status === 'failed') {
         // Błędy zdalne (zły klucz = denied, nieosiągalny host, niezgodność sha
         // lub klas) przechodzą tu i pokazujemy je dosłownie.
-        renderError(String(st.error ?? '') || 'Import nie powiódł się.');
+        renderError(String(st.error ?? '') || tr('pimport.failed'));
         return;
       }
       if (status === 'succeeded') {
-        body.innerHTML = `<tf-alert tone="success">Projekt zaimportowany z innej instancji.</tf-alert>`;
-        toast('Projekt zaimportowany z innej instancji.', 'success');
+        body.innerHTML = `<tf-alert tone="success">${trh('premote.imported')}</tf-alert>`;
+        toast(tr('premote.imported'), 'success');
         closeModal();
         loadAll();
         return;
@@ -8270,11 +8322,11 @@ function openProjectRemoteImportModal() {
     const msg = body.querySelector('#ml-studio-remote-form-msg');
     const showMsg = (text) => { if (msg) msg.innerHTML = `<tf-alert tone="danger">${escapeHtml(text)}</tf-alert>`; };
     if (!/^https:\/\/\S+/i.test(state.url)) {
-      showMsg('Podaj poprawny URL manifestu (https://…).');
+      showMsg(tr('premote.url_invalid'));
       return;
     }
     if (!state.apiKey) {
-      showMsg('Podaj klucz API.');
+      showMsg(tr('premote.api_key_required'));
       return;
     }
 
@@ -8289,11 +8341,11 @@ function openProjectRemoteImportModal() {
     } catch (err) {
       if (!modal.isConnected) return;
       if (importBtn) importBtn.removeAttribute('disabled');
-      showMsg(err.message || 'Nie udało się rozpocząć importu.');
+      showMsg(err.message || tr('pimport.start_failed'));
       return;
     }
     if (!jobId) {
-      renderError('Serwer nie zwrócił identyfikatora zadania importu.');
+      renderError(tr('rec.no_job_id'));
       return;
     }
     renderImportProgress();
@@ -8306,7 +8358,7 @@ function openProjectRemoteImportModal() {
 }
 
 // =============================================================================
-// Zakładka "Treningi" — historia jobów treningowych projektu. Klik w wiersz
+// Zakładka "Treningi" - historia jobów treningowych projektu. Klik w wiersz
 // pokazuje pod tabelą KPI wybranego runa i krzywą loss z metrics_history
 // (mlStudioFtTrainStatusRequest działa dla KAŻDEGO runa, też zakończonego).
 // =============================================================================
@@ -8321,8 +8373,8 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
       if (!runs.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'brain');
-        empty.setAttribute('title', 'Brak treningów');
-        empty.setAttribute('message', 'Brak treningów — uruchom job w zakładce Trenuj/Trening.');
+        empty.setAttribute('title', tr('runs.empty'));
+        empty.setAttribute('message', tr('runs.empty_message'));
         panel.appendChild(empty);
         return;
       }
@@ -8331,13 +8383,13 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
       card.className = 'ml-studio-section-card';
       card.innerHTML = `
         <div class="ml-studio-section-card-head">
-          <div class="title">${sprite('clock')} Treningi <span class="ml-studio-section-sub">— kliknij wiersz, aby zobaczyć krzywą loss</span></div>
+          <div class="title">${sprite('clock')} ${trh('tab.runs')} <span class="ml-studio-section-sub">${trh('runs.sub')}</span></div>
         </div>
         <div id="ml-studio-runs-table"></div>
       `;
       panel.appendChild(card);
 
-      // Sekcja szczegółów wybranego runa — wypełniana po kliknięciu wiersza.
+      // Sekcja szczegółów wybranego runa - wypełniana po kliknięciu wiersza.
       const detail = document.createElement('div');
       detail.id = 'ml-studio-run-detail';
       detail.hidden = true;
@@ -8347,10 +8399,10 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
         <tf-column key="run" label="Run" renderer="html"></tf-column>
-        <tf-column key="kind" label="Tor"></tf-column>
-        <tf-column key="status" label="Status" renderer="html"></tf-column>
-        <tf-column key="started" label="Start"></tf-column>
-        <tf-column key="finished" label="Koniec"></tf-column>
+        <tf-column key="kind" label="${trh('runs.col_track')}"></tf-column>
+        <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
+        <tf-column key="started" label="${trh('runs.col_start')}"></tf-column>
+        <tf-column key="finished" label="${trh('runs.col_end')}"></tf-column>
         <tf-column key="actions" label="" renderer="html"></tf-column>
       `;
       table.rows = runs.map((r) => {
@@ -8363,19 +8415,19 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
         // jedyne wejście w postęp ginęło po wyjściu z zakładki Trening.
         const actions = activeRun
           ? `<div class="tf-toolbar" style="gap:6px;margin:0">
-               <tf-button variant="outline" size="sm" icon="cpu" data-live="${escapeAttr(runId)}">Podgląd</tf-button>
-               <tf-button variant="danger" size="sm" icon="close" data-cancel="${escapeAttr(runId)}">Anuluj</tf-button>
+               <tf-button variant="outline" size="sm" icon="cpu" data-live="${escapeAttr(runId)}">${escapeHtml(I18n.t('common.preview'))}</tf-button>
+               <tf-button variant="danger" size="sm" icon="close" data-cancel="${escapeAttr(runId)}">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
              </div>`
           : '';
         return {
           runId,
           runKind: kind,
           activeRun,
-          run: `<span class="ml-studio-mono">${escapeHtml(runId.slice(0, 8) || '—')}</span>`,
-          kind: TRAIN_KIND_LABELS[kind] || kind,
+          run: `<span class="ml-studio-mono">${escapeHtml(runId.slice(0, 8) || '-')}</span>`,
+          kind: trainKindLabel(kind),
           status: `<tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge>`,
           started: formatRelative(r.startedAt),
-          finished: finished ? formatRelative(finished) : '—',
+          finished: finished ? formatRelative(finished) : '-',
           actions,
         };
       });
@@ -8392,7 +8444,7 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
           e.stopPropagation();
           const runId = liveBtn.getAttribute('data-live');
           const row = runs.find((r) => String(r.runId ?? '') === runId);
-          // Podgląd żyje w zakładce Trening — tam jest widok live i jego polling.
+          // Podgląd żyje w zakładce Trening - tam jest widok live i jego polling.
           if (selectTab) selectTab('Trening', { runId, kind: runKind(row || {}) });
           return;
         }
@@ -8400,11 +8452,11 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
         if (!cancelBtn) return;
         e.stopPropagation();
         if (!(await confirmDialog({
-          title: 'Anulować trening?',
-          lead: 'Trening zostanie przerwany, a model z tego przebiegu nie powstanie.',
-          consequences: ['Job zwalnia GPU', 'Zebrane epoki przepadają', 'Run zostaje w historii jako anulowany'],
-          confirmLabel: 'Anuluj trening',
-          cancelLabel: 'Zostaw trening',
+          title: tr('train.cancel_title'),
+          lead: tr('train.cancel_lead'),
+          consequences: [tr('train.cancel_c1'), tr('train.cancel_c2'), tr('train.cancel_c3')],
+          confirmLabel: tr('train.cancel'),
+          cancelLabel: tr('train.cancel_keep'),
           variant: 'danger',
         }))) return;
         cancelBtn.setAttribute('disabled', '');
@@ -8412,10 +8464,10 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
           const resp = await ApiBinary.one('mlStudioTrainCancelRequest', {
             runId: cancelBtn.getAttribute('data-cancel'),
           });
-          toast(resp.cancelled === false ? 'Trening już się zakończył.' : 'Anulowanie zgłoszone.', resp.cancelled === false ? 'info' : 'success');
+          toast(tr(resp.cancelled === false ? 'train.already_finished' : 'runs.cancel_requested'), resp.cancelled === false ? 'info' : 'success');
         } catch (err) {
           cancelBtn.removeAttribute('disabled');
-          toast(`Anulowanie treningu: ${err.message}`, 'error');
+          toast(tr('train.cancel_failed', { error: err.message }), 'error');
           return;
         }
         renderRunsTab(panel, p, { selectTab });
@@ -8426,8 +8478,8 @@ function renderRunsTab(panel, p, { selectTab } = {}) {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać treningów');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('runs.load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       panel.appendChild(empty);
     });
 }
@@ -8452,13 +8504,13 @@ function renderRunDetail(host, runId) {
             <div class="title">${sprite('brain')} Run <span class="ml-studio-mono">${escapeHtml(String(runId).slice(0, 8))}</span> <tf-badge tone="${b.tone}" value="${escapeAttr(b.label)}"></tf-badge></div>
           </div>
           <div class="ml-studio-ft-kpi-grid">
-            <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '—'}</div></div>
-            <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '—'}</div></div>
-            <div class="ml-studio-ft-kpi"><div class="lbl">krok</div><div class="val">${step}${totalSteps > 0 ? ' / ' + totalSteps : ''}</div></div>
+            <div class="ml-studio-ft-kpi"><div class="lbl">train loss</div><div class="val">${trainLoss != null ? Number(trainLoss).toFixed(4) : '-'}</div></div>
+            <div class="ml-studio-ft-kpi"><div class="lbl">eval loss</div><div class="val">${evalLoss != null ? Number(evalLoss).toFixed(4) : '-'}</div></div>
+            <div class="ml-studio-ft-kpi"><div class="lbl">${trh('train.kpi_step')}</div><div class="val">${step}${totalSteps > 0 ? ' / ' + totalSteps : ''}</div></div>
           </div>
           <div class="ml-studio-ft-chart-wrap">
             <div class="ml-studio-ft-chart-head">
-              <span class="ml-studio-ft-chart-title">Krzywa loss</span>
+              <span class="ml-studio-ft-chart-title">${trh('train.loss_curve')}</span>
               <span class="ml-studio-ft-chart-legend">
                 <span class="lg"><span class="sw train"></span>train</span>
                 <span class="lg"><span class="sw eval"></span>eval</span>
@@ -8473,8 +8525,8 @@ function renderRunDetail(host, runId) {
       host.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać szczegółów');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('runs.detail_load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       host.appendChild(empty);
     });
 }
@@ -8492,8 +8544,8 @@ function renderTrainTab(panel, pid) {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać zbiorów');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('data.load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       panel.appendChild(empty);
     });
 }
@@ -8503,8 +8555,8 @@ function renderTrainContent(panel, pid, datasets) {
     panel.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'database');
-    empty.setAttribute('title', 'Brak danych do treningu');
-    empty.setAttribute('message', 'Najpierw wgraj dane w zakładce „Dane" — system odczyta kolumny i klasy, na których uczy się model.');
+    empty.setAttribute('title', tr('tab_train.empty'));
+    empty.setAttribute('message', tr('tab_train.empty_message'));
     panel.appendChild(empty);
     return;
   }
@@ -8512,34 +8564,34 @@ function renderTrainContent(panel, pid, datasets) {
   panel.innerHTML = `
     <div class="ml-studio-train">
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('star')} Dane i cel
-          <span class="ml-studio-data-hint">wybierz zbiór, a potem kolumnę, którą model ma przewidywać</span>
+        <div class="ml-studio-data-head">${sprite('star')} ${trh('tab_train.data_title')}
+          <span class="ml-studio-data-hint">${trh('tab_train.data_hint')}</span>
         </div>
         <div class="ml-studio-train-pickers">
-          <tf-select id="ml-studio-train-dataset" label="Zbiór danych"></tf-select>
-          <tf-select id="ml-studio-train-target" label="Kolumna-cel (co przewidywać)" disabled></tf-select>
-          <tf-select id="ml-studio-train-task" label="Typ zadania" disabled>
-            <option value="classification">klasyfikacja</option>
-            <option value="regression">regresja</option>
+          <tf-select id="ml-studio-train-dataset" label="${trh('tab_train.dataset')}"></tf-select>
+          <tf-select id="ml-studio-train-target" label="${trh('tab_train.target_column')}" disabled></tf-select>
+          <tf-select id="ml-studio-train-task" label="${trh('tab_train.task_type')}" disabled>
+            <option value="classification">${trh('train.task_classification')}</option>
+            <option value="regression">${trh('train.task_regression')}</option>
           </tf-select>
         </div>
         <div id="ml-studio-train-callout"></div>
       </section>
 
       <section class="ml-studio-data-card">
-        <div class="ml-studio-data-head">${sprite('cpu')} Silnik treningu
-          <span class="ml-studio-data-hint">wybierz, czym wytrenować model — szybkim silnikiem natywnym albo automatycznym AutoML</span>
+        <div class="ml-studio-data-head">${sprite('cpu')} ${trh('tab_train.engine_title')}
+          <span class="ml-studio-data-hint">${trh('tab_train.engine_hint')}</span>
         </div>
         <div class="ml-studio-train-engine-grid" id="ml-studio-train-engine-grid">
           <button type="button" class="ml-studio-train-engine-card selected" data-engine="rust" aria-pressed="true">
             <div class="ml-studio-train-engine-ico">${sprite('cpu')}</div>
             <div class="ml-studio-train-engine-body">
-              <div class="ml-studio-train-engine-title">Klasyczny ML (Rust)</div>
-              <p class="ml-studio-train-engine-text">Drzewa decyzyjne + regresja (smartcore), uczone natywnie w Rust — szybko, on-device, bez GPU.</p>
+              <div class="ml-studio-train-engine-title">${trh('tab_train.engine_rust')}</div>
+              <p class="ml-studio-train-engine-text">${trh('tab_train.engine_rust_text')}</p>
               <div class="ml-studio-train-engine-tags">
                 <tf-chip status="accent" label="Rust"></tf-chip>
                 <tf-chip status="info" label="on-device"></tf-chip>
-                <tf-chip status="info" label="bez GPU"></tf-chip>
+                <tf-chip status="info" label="${trh('tab_train.no_gpu')}"></tf-chip>
               </div>
             </div>
           </button>
@@ -8547,7 +8599,7 @@ function renderTrainContent(panel, pid, datasets) {
             <div class="ml-studio-train-engine-ico ml-studio-train-engine-ico-automl">${sprite('sparkle')}</div>
             <div class="ml-studio-train-engine-body">
               <div class="ml-studio-train-engine-title">AutoML (AutoGluon)</div>
-              <p class="ml-studio-train-engine-text">Automatyczny ensemble (LightGBM/CatBoost/XGBoost…) z leaderboardem — najwyższa jakość. Python, NVIDIA/CPU.</p>
+              <p class="ml-studio-train-engine-text">${trh('tab_train.engine_automl_text')}</p>
               <div class="ml-studio-train-engine-tags">
                 <tf-chip status="accent" label="AutoML"></tf-chip>
                 <tf-chip status="info" label="Python"></tf-chip>
@@ -8558,7 +8610,7 @@ function renderTrainContent(panel, pid, datasets) {
           </button>
         </div>
         <div class="ml-studio-train-actions">
-          <tf-button variant="primary" icon="play" id="ml-studio-train-run" disabled>Trenuj</tf-button>
+          <tf-button variant="primary" icon="play" id="ml-studio-train-run" disabled>${trh('tab.train')}</tf-button>
         </div>
       </section>
 
@@ -8572,7 +8624,7 @@ function renderTrainContent(panel, pid, datasets) {
     </div>
   `;
 
-  // Local selection state — datasetId / its profile / chosen target column / task
+  // Local selection state - datasetId / its profile / chosen target column / task
   // / selected training engine ('rust' is always available, 'autogluon' only when
   // the AutoGluon service is running in the mesh).
   const state = { datasetId: '', profile: null, target: '', task: 'classification', engine: 'rust' };
@@ -8585,7 +8637,7 @@ function renderTrainContent(panel, pid, datasets) {
   datasetSel?.setOptions(
     datasets.map((d) => ({
       value: String(d.datasetId ?? ''),
-      label: d.name || '(bez nazwy)',
+      label: d.name || tr('unnamed'),
     })),
     null,
   );
@@ -8615,20 +8667,20 @@ function renderTrainContent(panel, pid, datasets) {
       state.profile = resp.profile || resp;
       const columns = Array.isArray(state.profile.columns) ? state.profile.columns : [];
       if (!columns.length) {
-        toast('Ten zbiór nie ma rozpoznanych kolumn.', 'error');
+        toast(tr('tab_train.no_columns'), 'error');
         return;
       }
       targetSel?.setOptions(
         columns.map((c) => ({
           value: String(c.name ?? ''),
-          label: `${c.name ?? ''} · ${COLUMN_TYPE_LABEL[columnTypeSlug(c)] || columnTypeSlug(c)}`,
+          label: `${c.name ?? ''} · ${columnTypeLabel(columnTypeSlug(c))}`,
         })),
         null,
       );
       targetSel.value = '';
       targetSel?.removeAttribute('disabled');
     } catch (err) {
-      toast(`Profil zbioru: ${err.message}`, 'error');
+      toast(tr('tab_train.profile_failed', { error: err.message }), 'error');
     }
   });
 
@@ -8692,7 +8744,7 @@ async function setupEnginePicker(state) {
   });
 
   // Resolve AutoGluon availability from the live service list. On any error we keep
-  // the card disabled with a hint — the user can still train on Rust.
+  // the card disabled with a hint - the user can still train on Rust.
   try {
     const services = await ApiBinary.list('serviceListRequest', { arrayKey: 'services' });
     const running = (Array.isArray(services) ? services : []).some((s) =>
@@ -8704,20 +8756,24 @@ async function setupEnginePicker(state) {
       if (hint) hint.hidden = true;
     } else if (autoCard) {
       autoCard.setAttribute('disabled', '');
-      showEngineHint(hint, 'Uruchom serwis „AutoGluon (Tabular AutoML)" w');
+      showEngineHint(hint, 'tab_train.automl_start_hint');
     }
   } catch (err) {
     if (autoCard) autoCard.setAttribute('disabled', '');
-    showEngineHint(hint, 'Nie udało się sprawdzić serwisów — uruchom „AutoGluon (Tabular AutoML)" w');
+    showEngineHint(hint, 'tab_train.automl_check_failed');
   }
 }
 
-// Renders the "uruchom serwis w Serwisach" hint with a real link into the Serwisy
-// module (SPA navigation, not an href the hash-less router would ignore).
-function showEngineHint(hint, prefix) {
+// Renders the "start the service in Services" hint with a real link into the
+// Services module (SPA navigation, not an href the hash-less router would ignore).
+// The sentence is escaped whole and the link is put in afterwards, so each
+// language places it where its grammar needs it.
+function showEngineHint(hint, key) {
   if (!hint) return;
   hint.hidden = false;
-  hint.innerHTML = `${sprite('info')} ${escapeHtml(prefix)} <button type="button" class="ml-studio-train-engine-hint-link">Serwisach</button>.`;
+  const linkMark = '\u0000';
+  const link = `<button type="button" class="ml-studio-train-engine-hint-link">${trh('tab_train.services_link')}</button>`;
+  hint.innerHTML = `${sprite('info')} ${trh(key, { link: linkMark }).replace(linkMark, link)}`;
   hint.querySelector('.ml-studio-train-engine-hint-link')?.addEventListener('click', (e) => {
     e.stopPropagation();
     Router.navigate('services');
@@ -8731,7 +8787,7 @@ function renderTrainCallout(col, task) {
   const host = byId('ml-studio-train-callout');
   if (!host) return;
   const slug = columnTypeSlug(col);
-  const typeLbl = COLUMN_TYPE_LABEL[slug] || slug;
+  const typeLbl = columnTypeLabel(slug);
   const classes = Array.isArray(col.classes) ? col.classes : [];
 
   let body;
@@ -8740,20 +8796,20 @@ function renderTrainCallout(col, task) {
       .map((c) => `<span class="ml-studio-train-class">${escapeHtml(String(c.value ?? ''))} <span class="ml-studio-train-class-n">(${formatNumber(c.count ?? 0)})</span></span>`)
       .join('');
     body = `
-      <div class="ml-studio-train-callout-title">${sprite('info')} Wykryto: <strong>KATEGORIA</strong>, ${classes.length} ${plural(classes.length, 'klasa', 'klasy', 'klas')}</div>
+      <div class="ml-studio-train-callout-title">${sprite('info')} ${tr('tab_train.detected_category', { count: classes.length })}</div>
       <div class="ml-studio-train-classes">${list}</div>
-      <div class="ml-studio-train-callout-note">→ <strong>klasyfikacja</strong>. Liczba klas to policzone unikalne wartości w tej kolumnie — nie ustawienie systemu.</div>
+      <div class="ml-studio-train-callout-note">${tr('tab_train.note_classes')}</div>
     `;
   } else if (task === 'classification') {
     const uniqueCount = col.uniqueCount ?? 0;
     body = `
-      <div class="ml-studio-train-callout-title">${sprite('info')} Wykryto: <strong>${escapeHtml(typeLbl)}</strong>, ${formatNumber(uniqueCount)} unikalnych wartości</div>
-      <div class="ml-studio-train-callout-note">→ <strong>klasyfikacja</strong>. Każda unikalna wartość kolumny-celu staje się klasą.</div>
+      <div class="ml-studio-train-callout-title">${sprite('info')} ${tr('tab_train.detected_unique', { type: escapeHtml(typeLbl), n: escapeHtml(formatNumber(uniqueCount)), count: Number(uniqueCount) })}</div>
+      <div class="ml-studio-train-callout-note">${tr('tab_train.note_unique')}</div>
     `;
   } else {
     body = `
-      <div class="ml-studio-train-callout-title">${sprite('info')} Wykryto: <strong>${escapeHtml(typeLbl)}</strong> (liczba ciągła)</div>
-      <div class="ml-studio-train-callout-note">→ <strong>regresja</strong>. Model przewiduje wartość liczbową, nie klasę.</div>
+      <div class="ml-studio-train-callout-title">${sprite('info')} ${tr('tab_train.detected_continuous', { type: escapeHtml(typeLbl) })}</div>
+      <div class="ml-studio-train-callout-note">${tr('tab_train.note_regression')}</div>
     `;
   }
   host.innerHTML = `<div class="ml-studio-train-callout">${body}</div>`;
@@ -8761,13 +8817,13 @@ function renderTrainCallout(col, task) {
 
 async function runTraining(pid, state, runBtn) {
   if (!state.datasetId || !state.target) {
-    toast('Wybierz zbiór i kolumnę-cel.', 'error');
+    toast(tr('tab_train.select_required'), 'error');
     return;
   }
   runBtn.setAttribute('loading', '');
   runBtn.setAttribute('disabled', '');
   if (state.engine === 'autogluon') {
-    toast('Trening AutoML może potrwać — uruchamiam serwis…', 'info');
+    toast(tr('tab_train.automl_wait'), 'info');
   }
   try {
     const resp = await ApiBinary.one('mlStudioTabularTrainRequest', {
@@ -8778,9 +8834,9 @@ async function runTraining(pid, state, runBtn) {
       engine: state.engine,
     });
     renderLeaderboard(resp, state);
-    toast('Trening zakończony — leaderboard gotowy', 'success');
+    toast(tr('tab_train.finished'), 'success');
   } catch (err) {
-    toast(`Trening: ${err.message}`, 'error');
+    toast(tr('tab_train.failed', { error: err.message }), 'error');
   } finally {
     runBtn.removeAttribute('loading');
     runBtn.removeAttribute('disabled');
@@ -8789,14 +8845,14 @@ async function runTraining(pid, state, runBtn) {
 
 function fmtMetric(value) {
   const n = Number(value);
-  if (!Number.isFinite(n)) return '—';
-  return n.toLocaleString('pl-PL', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  if (!Number.isFinite(n)) return '-';
+  return n.toLocaleString(I18n.getLanguage(), { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 
 function fmtSecs(value) {
   const n = Number(value);
-  if (!Number.isFinite(n)) return '—';
-  return `${n.toLocaleString('pl-PL', { maximumFractionDigits: 1 })} s`;
+  if (!Number.isFinite(n)) return '-';
+  return `${n.toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 })} s`;
 }
 
 function renderLeaderboard(resp, state) {
@@ -8824,7 +8880,7 @@ function renderLeaderboard(resp, state) {
   const best = rows.find((m) => bestModelId && modelId(m) === bestModelId) || rows[0];
 
   if (meta) {
-    let text = `${rows.length} ${plural(rows.length, 'model', 'modele', 'modeli')} · cel = ${escapeHtml(state.target)} · ${taskLabel(state.task)}`;
+    let text = tr('tab_train.result_meta', { count: rows.length, target: state.target, task: taskLabel(state.task) });
     if (runId) text += ` · run ${runId.slice(0, 8)}`;
     meta.textContent = text;
   }
@@ -8832,15 +8888,15 @@ function renderLeaderboard(resp, state) {
   if (bestHost) {
     bestHost.innerHTML = '';
     if (best) {
-      const name = String(best.modelName ?? '—');
+      const name = String(best.modelName ?? '-');
       const cards = isRegression
-        ? `<tf-stat-card label="Najlepszy model" value="${escapeAttr(name)}" icon="star"></tf-stat-card>
+        ? `<tf-stat-card label="${trh('tab_train.best_model')}" value="${escapeAttr(name)}" icon="star"></tf-stat-card>
            <tf-stat-card label="RMSE" value="${escapeAttr(fmtMetric(best.rmse ?? best.RMSE))}" icon="bar-chart"></tf-stat-card>
-           <tf-stat-card label="Czas treningu" value="${escapeAttr(fmtSecs(best.trainSecs))}" icon="clock"></tf-stat-card>`
-        : `<tf-stat-card label="Najlepszy model" value="${escapeAttr(name)}" icon="star"></tf-stat-card>
-           <tf-stat-card label="Dokładność" value="${escapeAttr(fmtMetric(best.accuracy))}" icon="check"></tf-stat-card>
+           <tf-stat-card label="${trh('tab_train.train_time')}" value="${escapeAttr(fmtSecs(best.trainSecs))}" icon="clock"></tf-stat-card>`
+        : `<tf-stat-card label="${trh('tab_train.best_model')}" value="${escapeAttr(name)}" icon="star"></tf-stat-card>
+           <tf-stat-card label="${trh('tab_train.accuracy')}" value="${escapeAttr(fmtMetric(best.accuracy))}" icon="check"></tf-stat-card>
            <tf-stat-card label="F1 (macro)" value="${escapeAttr(fmtMetric(best.f1Macro))}" icon="bar-chart"></tf-stat-card>
-           <tf-stat-card label="Czas treningu" value="${escapeAttr(fmtSecs(best.trainSecs))}" icon="clock"></tf-stat-card>`;
+           <tf-stat-card label="${trh('tab_train.train_time')}" value="${escapeAttr(fmtSecs(best.trainSecs))}" icon="clock"></tf-stat-card>`;
       bestHost.innerHTML = cards;
     }
   }
@@ -8849,8 +8905,8 @@ function renderLeaderboard(resp, state) {
   if (!rows.length) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Brak wyników treningu');
-    empty.setAttribute('message', 'Silnik nie zwrócił żadnego modelu — sprawdź, czy zbiór ma dość danych dla wybranego celu.');
+    empty.setAttribute('title', tr('tab_train.no_results'));
+    empty.setAttribute('message', tr('tab_train.no_results_message'));
     host.appendChild(empty);
     return;
   }
@@ -8861,26 +8917,26 @@ function renderLeaderboard(resp, state) {
   table.innerHTML = isRegression
     ? `
       <tf-column key="model" label="Model" renderer="html"></tf-column>
-      <tf-column key="framework" label="Silnik"></tf-column>
+      <tf-column key="framework" label="${trh('models.col_engine')}"></tf-column>
       <tf-column key="rmse" label="RMSE" renderer="num"></tf-column>
-      <tf-column key="trainSecs" label="Czas" renderer="num"></tf-column>
+      <tf-column key="trainSecs" label="${trh('col_time')}" renderer="num"></tf-column>
     `
     : `
       <tf-column key="model" label="Model" renderer="html"></tf-column>
-      <tf-column key="framework" label="Silnik"></tf-column>
-      <tf-column key="accuracy" label="Dokładność" renderer="num"></tf-column>
+      <tf-column key="framework" label="${trh('models.col_engine')}"></tf-column>
+      <tf-column key="accuracy" label="${trh('tab_train.accuracy')}" renderer="num"></tf-column>
       <tf-column key="f1Macro" label="F1 (macro)" renderer="num"></tf-column>
-      <tf-column key="trainSecs" label="Czas" renderer="num"></tf-column>
+      <tf-column key="trainSecs" label="${trh('col_time')}" renderer="num"></tf-column>
     `;
   table.rows = rows.map((m) => {
-    const name = String(m.modelName ?? '—');
+    const name = String(m.modelName ?? '-');
     const isBest = bestId && modelId(m) === bestId;
     const nameHtml = isBest
-      ? `<span class="ml-studio-train-best-row">${sprite('star')} <strong>${escapeHtml(name)}</strong> <tf-chip status="accent" label="najlepszy"></tf-chip></span>`
+      ? `<span class="ml-studio-train-best-row">${sprite('star')} <strong>${escapeHtml(name)}</strong> <tf-chip status="accent" label="${trh('tab_train.best_chip')}"></tf-chip></span>`
       : `<span>${escapeHtml(name)}</span>`;
     const row = {
       model: nameHtml,
-      framework: String(m.framework ?? '—') || '—',
+      framework: String(m.framework ?? '-') || '-',
       trainSecs: fmtSecs(m.trainSecs),
     };
     if (isRegression) {
@@ -8895,7 +8951,7 @@ function renderLeaderboard(resp, state) {
 }
 
 // =============================================================================
-// Sharing screen (p02) — members table, invite form, role legend.
+// Sharing screen (p02) - members table, invite form, role legend.
 // Owner-only controls (invite / remove / role change) are gated by the
 // project's isOwner flag confirmed against the current user's membership.
 // =============================================================================
@@ -8920,11 +8976,11 @@ async function showShare(pid) {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Nie udało się wczytać udostępniania');
-    empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+    empty.setAttribute('title', tr('share.load_failed'));
+    empty.setAttribute('message', err.message || tr('protocol_error'));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
-    back.textContent = 'Wróć do projektu';
+    back.textContent = tr('share.back_to_project');
     back.addEventListener('click', () => Router.navigate('ml-studio', { projectId: pid }));
     empty.appendChild(back);
     host.appendChild(empty);
@@ -8941,41 +8997,41 @@ function renderShare(host, project, members) {
 
   host.innerHTML = `
     <div class="ml-studio-detail-top">
-      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-share-back">Wróć do projektu</tf-button>
+      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-share-back">${trh('share.back_to_project')}</tf-button>
     </div>
 
     <tf-detail-header
-      title="Udostępnianie — ${escapeAttr(project.name || '(bez nazwy)')}"
-      subtitle="Zarządzaj członkami projektu i ich rolami. Domyślnie projekt jest prywatny."
+      title="${trh('share.title', { name: project.name || tr('unnamed') })}"
+      subtitle="${trh('share.subtitle')}"
       icon="${escapeAttr(typeIcon(slug))}">
       <span slot="badges">
-        <tf-badge tone="${isOwner ? 'accent' : 'info'}" value="${isOwner ? 'Właściciel: Ty' : roleLabel(projectRole(project))}"></tf-badge>
-        <tf-badge tone="info" value="${memberCount} ${plural(memberCount, 'członek', 'członków', 'członków')}"></tf-badge>
-        ${pendingCount ? `<tf-badge tone="warning" value="${pendingCount} oczekuje"></tf-badge>` : ''}
+        <tf-badge tone="${isOwner ? 'accent' : 'info'}" value="${escapeAttr(isOwner ? tr('list.owner_you') : roleLabel(projectRole(project)))}"></tf-badge>
+        <tf-badge tone="info" value="${trh('share.member_count', { count: memberCount })}"></tf-badge>
+        ${pendingCount ? `<tf-badge tone="warning" value="${trh('share.pending_count', { count: pendingCount })}"></tf-badge>` : ''}
       </span>
     </tf-detail-header>
 
     <section class="ml-studio-share-card">
-      <div class="ml-studio-share-head">${sprite('users')} Członkowie projektu</div>
+      <div class="ml-studio-share-head">${sprite('users')} ${trh('share.members_title')}</div>
       <tf-table id="ml-studio-members" variant="lined">
-        <tf-column key="user" label="Użytkownik" renderer="html"></tf-column>
-        <tf-column key="role" label="Rola" renderer="html"></tf-column>
-        <tf-column key="status" label="Status" renderer="html"></tf-column>
-        <tf-column key="invitedBy" label="Dodany przez"></tf-column>
-        <tf-column key="createdAt" label="Data"></tf-column>
+        <tf-column key="user" label="${trh('share.col_user')}" renderer="html"></tf-column>
+        <tf-column key="role" label="${trh('share.col_role')}" renderer="html"></tf-column>
+        <tf-column key="status" label="${escapeAttr(I18n.t('common.status'))}" renderer="html"></tf-column>
+        <tf-column key="invitedBy" label="${trh('share.col_added_by')}"></tf-column>
+        <tf-column key="createdAt" label="${trh('col_date')}"></tf-column>
       </tf-table>
     </section>
 
     ${isOwner ? inviteSection() : ''}
 
     <section class="ml-studio-share-card">
-      <div class="ml-studio-share-head">${sprite('info')} Co potrafi każda rola</div>
+      <div class="ml-studio-share-head">${sprite('info')} ${trh('share.roles_title')}</div>
       <div class="ml-studio-role-legend">
-        ${roleLegendItem('owner', 'Pełnia uprawnień + zarządzanie dostępem: zaprasza, usuwa członków, zmienia role, usuwa projekt. Jeden na projekt (twórca).')}
-        ${roleLegendItem('editor', 'Pracuje na projekcie: dane, schemat, anotacja, uruchamianie treningu i eksport. Nie zarządza dostępem.')}
-        ${roleLegendItem('viewer', 'Tylko podgląd: dane, schemat, wyniki i modele. Nie zmienia anotacji ani nie uruchamia treningu.')}
+        ${roleLegendItem('owner', tr('share.role_owner_desc'))}
+        ${roleLegendItem('editor', tr('share.role_editor_desc'))}
+        ${roleLegendItem('viewer', tr('share.role_viewer_desc'))}
       </div>
-      ${isOwner ? '' : '<p class="ml-studio-share-hint">' + sprite('info') + ' Zarządzanie dostępem (zaproszenia, role, usuwanie) jest dostępne tylko dla właściciela projektu.</p>'}
+      ${isOwner ? '' : `<p class="ml-studio-share-hint">${sprite('info')} ${trh('share.owner_only')}</p>`}
     </section>
   `;
 
@@ -8988,17 +9044,17 @@ function renderShare(host, project, members) {
 function inviteSection() {
   return `
     <section class="ml-studio-share-card">
-      <div class="ml-studio-share-head">${sprite('mail')} Zaproś do projektu</div>
+      <div class="ml-studio-share-head">${sprite('mail')} ${trh('share.invite_title')}</div>
       <div class="ml-studio-invite-row">
-        <tf-input id="ml-studio-invite-user" label="Identyfikator użytkownika"
-          placeholder="np. user-1a2b lub login" hint="Podaj identyfikator użytkownika TentaFlow (lookup po nazwie dorobimy później)."></tf-input>
-        <tf-select id="ml-studio-invite-role" label="Rola" value="editor">
-          <option value="editor">Edytor</option>
-          <option value="viewer">Przeglądający</option>
+        <tf-input id="ml-studio-invite-user" label="${trh('share.user_id')}"
+          placeholder="${trh('share.user_id_placeholder')}" hint="${trh('share.user_id_hint')}"></tf-input>
+        <tf-select id="ml-studio-invite-role" label="${trh('share.col_role')}" value="editor">
+          <option value="editor">${trh('role.editor')}</option>
+          <option value="viewer">${trh('role.viewer')}</option>
         </tf-select>
-        <tf-button variant="primary" icon="send" id="ml-studio-invite-send">Wyślij zaproszenie</tf-button>
+        <tf-button variant="primary" icon="send" id="ml-studio-invite-send">${trh('share.send_invite')}</tf-button>
       </div>
-      <p class="ml-studio-share-hint">${sprite('info')} Zaproszony zobaczy projekt na swoim koncie i będzie działał wg roli. Rola „Właściciel" nie jest nadawana przez zaproszenie.</p>
+      <p class="ml-studio-share-hint">${sprite('info')} ${trh('share.invite_hint')}</p>
     </section>
   `;
 }
@@ -9032,26 +9088,26 @@ function renderMembersTable(pid, project, members, isOwner) {
 
     const userHtml = `
       <div class="ml-studio-member-cell">
-        <span class="ml-studio-member-id">${escapeHtml(name || '—')}${isSelf ? ' <span class="ml-studio-member-self">(Ty)</span>' : ''}</span>
+        <span class="ml-studio-member-id">${escapeHtml(name || '-')}${isSelf ? ` <span class="ml-studio-member-self">${trh('you_suffix')}</span>` : ''}</span>
       </div>`;
 
     // Owner role is always a static badge; for the rest the owner gets an inline
     // tf-select to change the role, everyone else sees a read-only chip.
     let roleHtml;
     if (role === 'owner') {
-      roleHtml = `<tf-chip status="accent" icon="crown" label="Właściciel"></tf-chip>`;
+      roleHtml = `<tf-chip status="accent" icon="crown" label="${trh('role.owner')}"></tf-chip>`;
     } else if (isOwner && status !== 'invited') {
       roleHtml = `<tf-select class="ml-studio-role-pick" data-user-id="${escapeAttr(uid)}" value="${escapeAttr(role || 'viewer')}">
-          <option value="editor">Edytor</option>
-          <option value="viewer">Przeglądający</option>
+          <option value="editor">${trh('role.editor')}</option>
+          <option value="viewer">${trh('role.viewer')}</option>
         </tf-select>`;
     } else {
       roleHtml = `<tf-chip status="info" icon="${escapeAttr(ROLE_ICON[role] || 'eye')}" label="${escapeAttr(roleLabel(role))}"></tf-chip>`;
     }
 
     const statusHtml = status === 'invited'
-      ? `<tf-chip status="warn" dot label="oczekuje"></tf-chip>`
-      : `<tf-chip status="ok" dot label="aktywny"></tf-chip>`;
+      ? `<tf-chip status="warn" dot label="${trh('share.status_pending')}"></tf-chip>`
+      : `<tf-chip status="ok" dot label="${trh('status.active')}"></tf-chip>`;
 
     return {
       _userId: uid,
@@ -9060,7 +9116,7 @@ function renderMembersTable(pid, project, members, isOwner) {
       user: userHtml,
       role: roleHtml,
       status: statusHtml,
-      invitedBy: invitedBy ? String(invitedBy) : (role === 'owner' ? '— (twórca)' : '—'),
+      invitedBy: invitedBy ? String(invitedBy) : (role === 'owner' ? tr('share.creator') : '-'),
       createdAt: formatDate(m.createdAt),
     };
   });
@@ -9074,13 +9130,13 @@ function renderMembersTable(pid, project, members, isOwner) {
       if (row._role === 'owner') {
         const note = document.createElement('span');
         note.className = 'ml-studio-member-note';
-        note.textContent = 'nie można usunąć';
+        note.textContent = tr('share.cannot_remove');
         return note;
       }
       const btn = document.createElement('tf-button');
       btn.setAttribute('variant', 'ghost');
       btn.setAttribute('icon', 'trash');
-      btn.textContent = row._status === 'invited' ? 'Cofnij' : 'Usuń';
+      btn.textContent = row._status === 'invited' ? tr('share.revoke') : I18n.t('common.delete');
       btn.addEventListener('click', () => removeMember(pid, live()._userId));
       return btn;
     };
@@ -9090,7 +9146,7 @@ function renderMembersTable(pid, project, members, isOwner) {
 
   // Inline role selects live in tf-table's (open) shadow DOM, so a single
   // delegated listener on the shadow root catches their bubbling `change`
-  // CustomEvent (detail.value, tf-select.js:114-117) — host-level binding would
+  // CustomEvent (detail.value, tf-select.js:114-117) - host-level binding would
   // never see them across the shadow boundary.
   if (isOwner && table.shadowRoot && !table._mlRoleBound) {
     table._mlRoleBound = true;
@@ -9110,17 +9166,17 @@ function bindInviteForm(pid) {
     const inviteeUserId = byId('ml-studio-invite-user')?.value?.trim() || '';
     const role = byId('ml-studio-invite-role')?.value || 'editor';
     if (!inviteeUserId) {
-      toast('Podaj identyfikator użytkownika.', 'error');
+      toast(tr('share.user_id_required'), 'error');
       return;
     }
     sendBtn.setAttribute('loading', '');
     try {
       await ApiBinary.one('mlStudioProjectInviteRequest', { projectId: pid, inviteeUserId, role });
-      toast('Zaproszenie wysłane', 'success');
+      toast(tr('share.invite_sent'), 'success');
       await showShare(pid);
     } catch (err) {
       sendBtn.removeAttribute('loading');
-      toast(`Zaproszenie: ${err.message}`, 'error');
+      toast(tr('share.invite_failed', { error: err.message }), 'error');
     }
   });
 }
@@ -9128,33 +9184,33 @@ function bindInviteForm(pid) {
 async function removeMember(pid, userId) {
   try {
     await ApiBinary.one('mlStudioProjectMemberRemoveRequest', { projectId: pid, userId });
-    toast('Członek usunięty', 'success');
+    toast(tr('share.member_removed'), 'success');
     await showShare(pid);
   } catch (err) {
-    toast(`Usuwanie: ${err.message}`, 'error');
+    toast(tr('share.remove_failed', { error: err.message }), 'error');
   }
 }
 
 async function setMemberRole(pid, userId, role) {
   try {
     await ApiBinary.one('mlStudioProjectMemberRoleSetRequest', { projectId: pid, userId, role });
-    toast('Rola zmieniona', 'success');
+    toast(tr('share.role_changed'), 'success');
     await showShare(pid);
   } catch (err) {
-    toast(`Zmiana roli: ${err.message}`, 'error');
+    toast(tr('share.role_change_failed', { error: err.message }), 'error');
   }
 }
 
 // =============================================================================
-// Mesh resource allocation (§11.3) — admin screen: pool of mesh nodes, allocate
+// Mesh resource allocation (§11.3) - admin screen: pool of mesh nodes, allocate
 // a resource to a subject (user/group/project), and the active grants table.
 // Pool comes from MeshNodeListRequest; grants from the ML Studio backend.
 // =============================================================================
 
-const SUBJECT_KIND_LABEL = {
-  user: 'Osoba',
-  group: 'Grupa',
-  project: 'Projekt',
+const SUBJECT_KIND_LABEL_KEY = {
+  user: 'res.subject_user',
+  group: 'res.subject_group',
+  project: 'col_project',
 };
 const RESOURCE_KIND_LABEL = {
   gpu: 'GPU',
@@ -9170,7 +9226,7 @@ function nodeIdOf(n) {
 }
 function nodeHostname(n) {
   const id = nodeIdOf(n);
-  return n.hostname || (id ? id.slice(0, 12) : '(nieznany)');
+  return n.hostname || (id ? id.slice(0, 12) : tr('res.unknown_node'));
 }
 function nodeGpus(n) {
   return Array.isArray(n.gpus) ? n.gpus : [];
@@ -9190,8 +9246,8 @@ function nodeRamMb(n) {
 
 function formatMbGb(mb) {
   const n = Number(mb);
-  if (!Number.isFinite(n) || n <= 0) return '—';
-  if (n >= 1024) return `${(n / 1024).toLocaleString('pl-PL', { maximumFractionDigits: 1 })} GB`;
+  if (!Number.isFinite(n) || n <= 0) return '-';
+  if (n >= 1024) return `${(n / 1024).toLocaleString(I18n.getLanguage(), { maximumFractionDigits: 1 })} GB`;
   return `${formatNumber(n)} MB`;
 }
 
@@ -9205,11 +9261,11 @@ async function showResourcesAdmin() {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'lock');
-    empty.setAttribute('title', 'Tylko dla administratora');
-    empty.setAttribute('message', 'Przydział zasobów mesh jest dostępny wyłącznie dla administratora.');
+    empty.setAttribute('title', tr('res.admin_only'));
+    empty.setAttribute('message', tr('res.admin_only_message'));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
-    back.textContent = 'Wróć do projektów';
+    back.textContent = tr('wizard.back_to_projects');
     back.addEventListener('click', () => Router.navigate('ml-studio'));
     empty.appendChild(back);
     host.appendChild(empty);
@@ -9233,15 +9289,15 @@ async function showResourcesAdmin() {
     host.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'alert');
-    empty.setAttribute('title', 'Nie udało się wczytać zasobów');
-    empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+    empty.setAttribute('title', tr('res.load_failed'));
+    empty.setAttribute('message', err.message || tr('protocol_error'));
     const back = document.createElement('tf-button');
     back.setAttribute('variant', 'primary');
-    back.textContent = 'Wróć do projektów';
+    back.textContent = tr('wizard.back_to_projects');
     back.addEventListener('click', () => Router.navigate('ml-studio'));
     empty.appendChild(back);
     host.appendChild(empty);
-    toast(`Zasoby: ${err.message}`, 'error');
+    toast(`${tr('tab.resources')}: ${err.message}`, 'error');
   }
 }
 
@@ -9250,47 +9306,47 @@ function renderResourcesAdmin(host, nodes, grants) {
 
   host.innerHTML = `
     <div class="ml-studio-detail-top">
-      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-res-back">Projekty</tf-button>
+      <tf-button variant="ghost" icon="chevron-left" id="ml-studio-res-back">${trh('detail.back_projects')}</tf-button>
     </div>
 
     <tf-detail-header
-      title="Zasoby mesh"
-      subtitle="Przydzielanie zasobów obliczeniowych z puli mesh osobom, grupom i projektom. Domyślnie nikt nie ma zasobów."
+      title="${trh('res.title')}"
+      subtitle="${trh('res.subtitle')}"
       icon="host">
       <span slot="badges">
-        <tf-badge tone="info" value="${nodes.length} ${plural(nodes.length, 'node', 'nody', 'nodów')}"></tf-badge>
+        <tf-badge tone="info" value="${trh('res.node_count', { count: nodes.length })}"></tf-badge>
         <tf-badge tone="accent" value="${totalGpus} GPU"></tf-badge>
       </span>
     </tf-detail-header>
 
     <section class="ml-studio-res-card">
-      <div class="ml-studio-res-head">${sprite('host')} Pula zasobów mesh — wszystkie nody</div>
+      <div class="ml-studio-res-head">${sprite('host')} ${trh('res.pool_title')}</div>
       <div id="ml-studio-res-pool" class="ml-studio-res-pool"></div>
     </section>
 
     <section class="ml-studio-res-card">
-      <div class="ml-studio-res-head">${sprite('plus')} Przydziel zasób</div>
+      <div class="ml-studio-res-head">${sprite('plus')} ${trh('res.grant_title')}</div>
       <div class="ml-studio-res-form">
-        <tf-select id="ml-studio-res-subject-kind" label="Komu" value="project">
-          <option value="user">Osoba</option>
-          <option value="group">Grupa</option>
-          <option value="project">Projekt</option>
+        <tf-select id="ml-studio-res-subject-kind" label="${trh('res.to_whom')}" value="project">
+          <option value="user">${trh('res.subject_user')}</option>
+          <option value="group">${trh('res.subject_group')}</option>
+          <option value="project">${trh('col_project')}</option>
         </tf-select>
         <div id="ml-studio-res-subject-field"></div>
         <tf-select id="ml-studio-res-node" label="Node"></tf-select>
-        <tf-select id="ml-studio-res-kind" label="Rodzaj zasobu" value="gpu">
+        <tf-select id="ml-studio-res-kind" label="${trh('res.resource_kind')}" value="gpu">
           <option value="gpu">GPU</option>
           <option value="cpu">CPU</option>
           <option value="ram">RAM</option>
         </tf-select>
         <div id="ml-studio-res-ref-field"></div>
-        <tf-input id="ml-studio-res-quota" label="Limit (quota)" placeholder="np. 1 GPU / 10 h / 8 GB" hint="Jednostka zależy od rodzaju zasobu."></tf-input>
-        <tf-button variant="primary" icon="check" id="ml-studio-res-grant">Przydziel</tf-button>
+        <tf-input id="ml-studio-res-quota" label="${trh('res.quota')}" placeholder="${trh('example_value', { value: '1 GPU / 10 h / 8 GB' })}" hint="${trh('res.quota_hint')}"></tf-input>
+        <tf-button variant="primary" icon="check" id="ml-studio-res-grant">${trh('res.grant')}</tf-button>
       </div>
     </section>
 
     <section class="ml-studio-res-card">
-      <div class="ml-studio-res-head">${sprite('list')} Aktywne przydziały</div>
+      <div class="ml-studio-res-head">${sprite('list')} ${trh('res.active_grants')}</div>
       <div id="ml-studio-res-grants"></div>
     </section>
   `;
@@ -9308,8 +9364,8 @@ function renderResourcePool(pool, nodes) {
     pool.innerHTML = '';
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'host');
-    empty.setAttribute('title', 'Brak nodów w mesh');
-    empty.setAttribute('message', 'Sparuj node w sekcji Mesh, aby udostępnić jego zasoby do przydziału.');
+    empty.setAttribute('title', tr('res.no_nodes'));
+    empty.setAttribute('message', tr('res.no_nodes_message'));
     pool.appendChild(empty);
     return;
   }
@@ -9322,7 +9378,7 @@ function renderResourcePool(pool, nodes) {
             <span class="ml-studio-res-gpu-name">${sprite('chip')} ${escapeHtml(gpuName(g))}</span>
             <tf-chip status="info" label="${escapeAttr(formatMbGb(gpuVramMb(g)))} VRAM"></tf-chip>
           </div>`).join('')
-      : `<div class="ml-studio-res-gpu ml-studio-res-gpu-empty">${sprite('info')} brak GPU</div>`;
+      : `<div class="ml-studio-res-gpu ml-studio-res-gpu-empty">${sprite('info')} ${trh('res.no_gpu')}</div>`;
     return `
       <article class="ml-studio-res-node">
         <div class="ml-studio-res-node-top">
@@ -9331,7 +9387,7 @@ function renderResourcePool(pool, nodes) {
         </div>
         <div class="ml-studio-res-gpus">${gpuRows}</div>
         <div class="ml-studio-res-node-foot">
-          <tf-chip status="ok" icon="cpu" label="${nodeCpuCount(n) || '—'} CPU"></tf-chip>
+          <tf-chip status="ok" icon="cpu" label="${nodeCpuCount(n) || '-'} CPU"></tf-chip>
           <tf-chip status="ok" icon="ram" label="${escapeAttr(formatMbGb(nodeRamMb(n)))} RAM"></tf-chip>
         </div>
       </article>
@@ -9357,11 +9413,11 @@ function bindResourceForm(nodes) {
     if (!field) return;
     const kind = kindSel?.value || 'project';
     if (kind === 'project') {
-      const opts = projects.map((p) => `<option value="${escapeAttr(projectId(p))}">${escapeHtml(p.name || '(bez nazwy)')}</option>`).join('');
-      field.innerHTML = `<tf-select id="ml-studio-res-subject" label="Projekt">${opts}</tf-select>`;
+      const opts = projects.map((p) => `<option value="${escapeAttr(projectId(p))}">${escapeHtml(p.name || tr('unnamed'))}</option>`).join('');
+      field.innerHTML = `<tf-select id="ml-studio-res-subject" label="${trh('col_project')}">${opts}</tf-select>`;
     } else {
-      const hint = kind === 'user' ? 'id użytkownika' : 'id grupy';
-      field.innerHTML = `<tf-input id="ml-studio-res-subject" label="Identyfikator" placeholder="np. user-1a2b" hint="${escapeAttr(hint)}"></tf-input>`;
+      const hint = tr(kind === 'user' ? 'res.user_id_hint' : 'res.group_id_hint');
+      field.innerHTML = `<tf-input id="ml-studio-res-subject" label="${trh('res.identifier')}" placeholder="${trh('example_value', { value: 'user-1a2b' })}" hint="${escapeAttr(hint)}"></tf-input>`;
     }
   };
 
@@ -9376,7 +9432,7 @@ function bindResourceForm(nodes) {
         const ref = String(g.uuid ?? g.gpuId ?? g.index ?? i);
         return `<option value="${escapeAttr(ref)}">${escapeHtml(gpuName(g))} · ${escapeHtml(formatMbGb(gpuVramMb(g)))}</option>`;
       }).join('');
-      field.innerHTML = `<tf-select id="ml-studio-res-ref" label="Karta GPU">${opts}</tf-select>`;
+      field.innerHTML = `<tf-select id="ml-studio-res-ref" label="${trh('res.gpu_card')}">${opts}</tf-select>`;
     } else {
       field.innerHTML = '';
     }
@@ -9397,11 +9453,11 @@ function bindResourceForm(nodes) {
     const resourceRef = byId('ml-studio-res-ref')?.value || '';
     const quota = byId('ml-studio-res-quota')?.value?.trim() || '';
     if (!subjectId) {
-      toast('Wskaż podmiot przydziału (osobę, grupę lub projekt).', 'error');
+      toast(tr('res.subject_required'), 'error');
       return;
     }
     if (!nodeId) {
-      toast('Wybierz node z puli mesh.', 'error');
+      toast(tr('res.node_required'), 'error');
       return;
     }
     grantBtn.setAttribute('loading', '');
@@ -9409,11 +9465,11 @@ function bindResourceForm(nodes) {
       await ApiBinary.one('mlStudioResourceGrantCreateRequest', {
         subjectKind, subjectId, nodeId, resourceKind, resourceRef, quota,
       });
-      toast('Zasób przydzielony', 'success');
+      toast(tr('res.granted'), 'success');
       await showResourcesAdmin();
     } catch (err) {
       grantBtn.removeAttribute('loading');
-      toast(`Przydział: ${err.message}`, 'error');
+      toast(tr('res.grant_failed', { error: err.message }), 'error');
     }
   });
 }
@@ -9421,7 +9477,7 @@ function bindResourceForm(nodes) {
 function grantNodeLabel(g) {
   const nid = String(g.nodeId ?? '');
   const node = resourceNodes.find((n) => nodeIdOf(n) === nid);
-  return node ? nodeHostname(node) : (nid ? nid.slice(0, 12) : '—');
+  return node ? nodeHostname(node) : (nid ? nid.slice(0, 12) : '-');
 }
 
 function renderGrantsTable(host, grants) {
@@ -9430,8 +9486,8 @@ function renderGrantsTable(host, grants) {
   if (!grants.length) {
     const empty = document.createElement('tf-empty-state');
     empty.setAttribute('icon', 'lock');
-    empty.setAttribute('title', 'Brak przydziałów');
-    empty.setAttribute('message', 'Domyślnie nikt nie ma zasobów. Użyj formularza powyżej, aby przydzielić zasób mesh.');
+    empty.setAttribute('title', tr('res.no_grants'));
+    empty.setAttribute('message', tr('res.no_grants_message'));
     host.appendChild(empty);
     return;
   }
@@ -9439,37 +9495,37 @@ function renderGrantsTable(host, grants) {
   const table = document.createElement('tf-table');
   table.setAttribute('variant', 'lined');
   table.innerHTML = `
-    <tf-column key="subject" label="Podmiot" renderer="html"></tf-column>
-    <tf-column key="resource" label="Zasób" renderer="html"></tf-column>
-    <tf-column key="quota" label="Limit"></tf-column>
-    <tf-column key="grantedBy" label="Przydzielił"></tf-column>
-    <tf-column key="createdAt" label="Data"></tf-column>
+    <tf-column key="subject" label="${trh('res.col_subject')}" renderer="html"></tf-column>
+    <tf-column key="resource" label="${trh('col_resource')}" renderer="html"></tf-column>
+    <tf-column key="quota" label="${trh('col_limit')}"></tf-column>
+    <tf-column key="grantedBy" label="${trh('res.col_granted_by')}"></tf-column>
+    <tf-column key="createdAt" label="${trh('col_date')}"></tf-column>
   `;
   table.rows = grants.map((g) => {
     const kind = String(g.subjectKind ?? '').toLowerCase();
     const subjectId = String(g.subjectId ?? '');
     const resourceKind = String(g.resourceKind ?? '').toLowerCase();
     const resourceRef = String(g.resourceRef ?? '');
-    const subjectHtml = `<span class="ml-studio-res-subject-cell"><tf-chip status="info" label="${escapeAttr(SUBJECT_KIND_LABEL[kind] || kind || '—')}"></tf-chip> ${escapeHtml(subjectId || '—')}</span>`;
-    const resLabel = RESOURCE_KIND_LABEL[resourceKind] || resourceKind || '—';
+    const subjectHtml = `<span class="ml-studio-res-subject-cell"><tf-chip status="info" label="${escapeAttr(SUBJECT_KIND_LABEL_KEY[kind] ? tr(SUBJECT_KIND_LABEL_KEY[kind]) : (kind || '-'))}"></tf-chip> ${escapeHtml(subjectId || '-')}</span>`;
+    const resLabel = RESOURCE_KIND_LABEL[resourceKind] || resourceKind || '-';
     const resourceHtml = `<span class="ml-studio-res-resource-cell">${sprite('host')} ${escapeHtml(grantNodeLabel(g))} · <strong>${escapeHtml(resLabel)}</strong>${resourceRef ? ` · ${escapeHtml(resourceRef)}` : ''}</span>`;
     return {
       _grantId: String(g.grantId ?? ''),
       subject: subjectHtml,
       resource: resourceHtml,
-      quota: g.quota ? String(g.quota) : '—',
-      grantedBy: String(g.grantedBy ?? '—'),
+      quota: g.quota ? String(g.quota) : '-',
+      grantedBy: String(g.grantedBy ?? '-'),
       createdAt: formatDate(g.createdAt),
     };
   });
   table.rowActions = (row, idx, currentRow) => {
-    // The grant id must come from the row in this slot at event time — a reused
+    // The grant id must come from the row in this slot at event time - a reused
     // actions cell would otherwise revoke whatever grant was here first.
     const live = () => currentRow?.() ?? row;
     const btn = document.createElement('tf-button');
     btn.setAttribute('variant', 'ghost');
     btn.setAttribute('icon', 'trash');
-    btn.textContent = 'Cofnij';
+    btn.textContent = tr('share.revoke');
     btn.addEventListener('click', () => revokeGrant(live()._grantId));
     return btn;
   };
@@ -9480,14 +9536,14 @@ async function revokeGrant(grantId) {
   if (!grantId) return;
   try {
     await ApiBinary.one('mlStudioResourceGrantRevokeRequest', { grantId });
-    toast('Przydział cofnięty', 'success');
+    toast(tr('res.revoked'), 'success');
     await showResourcesAdmin();
   } catch (err) {
-    toast(`Cofanie: ${err.message}`, 'error');
+    toast(tr('res.revoke_failed', { error: err.message }), 'error');
   }
 }
 
-// Project detail "Zasoby" section — read-only view of the grants allocated to a
+// Project detail "Zasoby" section - read-only view of the grants allocated to a
 // project. Non-admins see a hint to ask an admin; admins get a shortcut to the
 // allocation screen.
 function renderResourcesTab(panel, pid) {
@@ -9499,15 +9555,13 @@ function renderResourcesTab(panel, pid) {
       if (!grants.length) {
         const empty = document.createElement('tf-empty-state');
         empty.setAttribute('icon', 'host');
-        empty.setAttribute('title', 'Brak przydzielonych zasobów');
-        empty.setAttribute('message', isCurrentUserAdmin()
-          ? 'Ten projekt nie ma przydzielonych zasobów mesh. Przejdź do ekranu Zasoby, aby je przydzielić.'
-          : 'Ten projekt nie ma przydzielonych zasobów mesh — poproś administratora o przydział.');
+        empty.setAttribute('title', tr('res.project_empty'));
+        empty.setAttribute('message', tr(isCurrentUserAdmin() ? 'res.project_empty_admin' : 'res.project_empty_user'));
         if (isCurrentUserAdmin()) {
           const btn = document.createElement('tf-button');
           btn.setAttribute('variant', 'primary');
           btn.setAttribute('icon', 'host');
-          btn.textContent = 'Przejdź do Zasobów';
+          btn.textContent = tr('ov.go_to_resources');
           btn.addEventListener('click', () => Router.navigate('ml-studio', { admin: 'resources' }));
           empty.appendChild(btn);
         }
@@ -9517,21 +9571,21 @@ function renderResourcesTab(panel, pid) {
       const table = document.createElement('tf-table');
       table.setAttribute('variant', 'lined');
       table.innerHTML = `
-        <tf-column key="resource" label="Zasób" renderer="html"></tf-column>
-        <tf-column key="quota" label="Limit"></tf-column>
-        <tf-column key="grantedBy" label="Przydzielił"></tf-column>
-        <tf-column key="createdAt" label="Data"></tf-column>
+        <tf-column key="resource" label="${trh('col_resource')}" renderer="html"></tf-column>
+        <tf-column key="quota" label="${trh('col_limit')}"></tf-column>
+        <tf-column key="grantedBy" label="${trh('res.col_granted_by')}"></tf-column>
+        <tf-column key="createdAt" label="${trh('col_date')}"></tf-column>
       `;
       table.rows = grants.map((g) => {
         const resourceKind = String(g.resourceKind ?? '').toLowerCase();
         const resourceRef = String(g.resourceRef ?? '');
         const nid = String(g.nodeId ?? '');
-        const resLabel = RESOURCE_KIND_LABEL[resourceKind] || resourceKind || '—';
-        const nodeLabel = g.hostname || (nid ? nid.slice(0, 12) : '—');
+        const resLabel = RESOURCE_KIND_LABEL[resourceKind] || resourceKind || '-';
+        const nodeLabel = g.hostname || (nid ? nid.slice(0, 12) : '-');
         return {
           resource: `<span class="ml-studio-res-resource-cell">${sprite('host')} ${escapeHtml(nodeLabel)} · <strong>${escapeHtml(resLabel)}</strong>${resourceRef ? ` · ${escapeHtml(resourceRef)}` : ''}</span>`,
-          quota: g.quota ? String(g.quota) : '—',
-          grantedBy: String(g.grantedBy ?? '—'),
+          quota: g.quota ? String(g.quota) : '-',
+          grantedBy: String(g.grantedBy ?? '-'),
           createdAt: formatDate(g.createdAt),
         };
       });
@@ -9541,43 +9595,34 @@ function renderResourcesTab(panel, pid) {
       panel.innerHTML = '';
       const empty = document.createElement('tf-empty-state');
       empty.setAttribute('icon', 'alert');
-      empty.setAttribute('title', 'Nie udało się wczytać zasobów projektu');
-      empty.setAttribute('message', err.message || 'Błąd protokołu ML Studio.');
+      empty.setAttribute('title', tr('res.project_load_failed'));
+      empty.setAttribute('message', err.message || tr('protocol_error'));
       panel.appendChild(empty);
     });
 }
 
 function formatDate(value) {
-  if (!value) return '—';
+  if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('pl-PL');
+  return date.toLocaleString(I18n.getLanguage());
 }
 
 // Relative "X temu" label for the card footer (matches the mockup, which shows a
 // single "edytowany 12 min temu" line). Falls back to absolute date for old rows.
 function formatRelative(value) {
-  if (!value) return '—';
+  if (!value) return '-';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   const diffSec = Math.round((Date.now() - date.getTime()) / 1000);
-  if (diffSec < 0) return 'przed chwilą';
-  if (diffSec < 60) return 'przed chwilą';
+  if (diffSec < 60) return tr('time.just_now');
   const min = Math.floor(diffSec / 60);
-  if (min < 60) return `${min} min temu`;
+  if (min < 60) return tr('time.minutes_ago', { count: min });
   const hours = Math.floor(min / 60);
-  if (hours < 24) return `${hours} ${plural(hours, 'godz.', 'godz.', 'godz.')} temu`;
+  if (hours < 24) return tr('time.hours_ago', { count: hours });
   const days = Math.floor(hours / 24);
-  if (days < 7) return `${days} ${plural(days, 'dzień', 'dni', 'dni')} temu`;
-  return date.toLocaleDateString('pl-PL');
-}
-
-function plural(n, one, few, many) {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (n === 1) return one;
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) return few;
-  return many;
+  if (days < 7) return tr('time.days_ago', { count: days });
+  return date.toLocaleDateString(I18n.getLanguage());
 }
 
 export default MlStudioScreen;

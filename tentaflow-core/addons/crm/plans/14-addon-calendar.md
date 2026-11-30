@@ -1,4 +1,4 @@
-# 14 · Addon — Calendar
+# 14 · Addon - Calendar
 
 **Mockup:** [L1 Kalendarz tydzień](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/l01-calendar.html)
 
@@ -7,9 +7,9 @@
 **Connector** do zewnętrznego kalendarza (Outlook/Microsoft 365, Google Calendar, iCloud) + warstwa kontekstu biznesowego (spotkanie ↔ deal/contact/firma). NIE budujemy własnego klienta kalendarza.
 
 Wartość dodana TentaFlow:
-1. **Meeting brief AI** — przed spotkaniem wyświetla streszczenie historii klienta + ostatnie ustalenia + sugerowaną agendę
+1. **Meeting brief AI** - przed spotkaniem wyświetla streszczenie historii klienta + ostatnie ustalenia + sugerowaną agendę
 2. **Auto-link** wydarzeń do dealów na podstawie uczestników
-3. **Meeting assistant** — gdy mamy transkrypcję (z osobnego serwisu), wyciąga obiekcje/wymagania/next steps i proponuje update deala
+3. **Meeting assistant** - gdy mamy transkrypcję (z osobnego serwisu), wyciąga obiekcje/wymagania/next steps i proponuje update deala
 4. **Calendar view** wpięty w deal/contact detail jako contribution
 
 ## Domeny i encje
@@ -40,7 +40,7 @@ Wartość dodana TentaFlow:
 | `start_at`, `end_at` | TIMESTAMP | |
 | `is_all_day` | BOOL | |
 | `organizer_email` | TEXT | |
-| `linked_resources` | JSONB | Lista `{type, id}` — autodetektowane lub manualne |
+| `linked_resources` | JSONB | Lista `{type, id}` - autodetektowane lub manualne |
 | `meeting_kind` | ENUM | `internal | client_demo | client_followup | sales_call | other` (auto-classify) |
 | `has_transcript` | BOOL | Czy z meeting bot |
 | `transcript_file_id` | UUID FK → documents.files | |
@@ -89,7 +89,7 @@ External calendar (Outlook/Google) creates event
 
 ## UI surfaces
 
-### L1 — Calendar tydzień
+### L1 - Calendar tydzień
 
 **Layout:** sidebar (foldery/kalendarze toggle) + grid tygodniowy.
 
@@ -97,11 +97,11 @@ External calendar (Outlook/Google) creates event
 
 1. **Nawigacja:** ←/Dziś/→ (top right)
 2. **Toggle widoku:** Dziś / Tydzień / Miesiąc
-3. **Toggle kalendarzy** w sidebar: mój / zespół / sale konf — wybór skąd ładować
+3. **Toggle kalendarzy** w sidebar: mój / zespół / sale konf - wybór skąd ładować
 4. **Klik wydarzenia** → modal detail (uczestnicy, brief AI, linked deal, akcje)
-5. **„+" (top right)** → nowy event (lokalny — sync do zewnętrznego kalendarza)
+5. **„+" (top right)** → nowy event (lokalny - sync do zewnętrznego kalendarza)
 6. **Drag-drop wydarzenia** → reschedule (push do zewnętrznego)
-7. **Pasek z briefem AI** dla najbliższego eventu pod kalendarzem — szybki preview
+7. **Pasek z briefem AI** dla najbliższego eventu pod kalendarzem - szybki preview
 
 ### Modal detail eventu
 
@@ -127,16 +127,16 @@ External calendar (Outlook/Google) creates event
 **Queries:**
 - `calendar.list_events(filter: {user_id?, start_after?, start_before?, linked_resource?})`
 - `calendar.get_event(id)`
-- `calendar.list_events_for_resource(linked_resource)` — view contribution helper
-- `calendar.find_free_slots(participants[], duration_min, range)` — dla AI tool propose_meeting
+- `calendar.list_events_for_resource(linked_resource)` - view contribution helper
+- `calendar.find_free_slots(participants[], duration_min, range)` - dla AI tool propose_meeting
 
 **Actions:**
 - `calendar.connect_account(provider, oauth_code)` (act)
 - `calendar.sync_now(user_id)` (act)
-- `calendar.create_event(input)` (act, required — push do zewnętrznego)
+- `calendar.create_event(input)` (act, required - push do zewnętrznego)
 - `calendar.update_event(id, input)` (act, required)
 - `calendar.cancel_event(id)` (act, required)
-- `calendar.link_to_resource(event_id, linked_resource)` (act — ręczny link)
+- `calendar.link_to_resource(event_id, linked_resource)` (act - ręczny link)
 - `calendar.accept_ai_extracted_actions(event_id, action_ids[])` (act, required)
 
 **Views:**
@@ -155,10 +155,10 @@ External calendar (Outlook/Google) creates event
 - `calendar.event_linked_to_deal`
 
 **AI Tools:**
-- `calendar.propose_meeting(participants[], duration_min, preferred_range)` (draft, 1-click) — 3 sloty
-- `calendar.generate_meeting_brief(event_id)` (read) — generuje brief
-- `calendar.summarize_meeting(event_id)` (read) — używa transcript jeśli jest
-- `calendar.extract_actions_from_transcript(transcript_file_id)` (read) — wyciąga obiekcje / next steps
+- `calendar.propose_meeting(participants[], duration_min, preferred_range)` (draft, 1-click) - 3 sloty
+- `calendar.generate_meeting_brief(event_id)` (read) - generuje brief
+- `calendar.summarize_meeting(event_id)` (read) - używa transcript jeśli jest
+- `calendar.extract_actions_from_transcript(transcript_file_id)` (read) - wyciąga obiekcje / next steps
 
 ## Consumed contracts
 
@@ -181,10 +181,10 @@ create_signal = []  # post-meeting summary jako signal w inbox
 
 ## Permissions
 
-- Mój kalendarz — widoczny tylko dla mnie
-- Kalendarz zespołu — dla osób na tym samym poziomie/sekcji org structure
-- Linked events do deala — visibility z deala
-- Transcript — tylko uczestnicy meetingu + manager (z org)
+- Mój kalendarz - widoczny tylko dla mnie
+- Kalendarz zespołu - dla osób na tym samym poziomie/sekcji org structure
+- Linked events do deala - visibility z deala
+- Transcript - tylko uczestnicy meetingu + manager (z org)
 
 ## Provider integrations (sync technique)
 
@@ -193,7 +193,7 @@ create_signal = []  # post-meeting summary jako signal w inbox
 | Outlook / M365 | Microsoft Graph API | Webhook subscriptions + polling fallback |
 | Google Calendar | Google Calendar API | Push notifications + sync token |
 | iCloud | CalDAV | Polling (CalDAV nie ma push) |
-| Manual | — | UI only (events tworzone w TentaFlow, brak sync) |
+| Manual | - | UI only (events tworzone w TentaFlow, brak sync) |
 
 OAuth flow: user łączy konto raz, tokens trzymane szyfrowane. Sync co 5 min (incremental).
 
@@ -206,31 +206,31 @@ IntrApp nie miał kalendarza zintegrowanego. Wszystko nowe. Migracja:
 ## Implementation order
 
 1. Schema: calendar_accounts, events, event_attendees, meeting_briefs.
-2. OAuth flow dla Outlook (priorytet — najpopularniejszy enterprise).
+2. OAuth flow dla Outlook (priorytet - najpopularniejszy enterprise).
 3. Sync worker (incremental, z conflict resolution po external_etag).
-4. UI L1 read-only — wyświetlanie eventów z bazy.
+4. UI L1 read-only - wyświetlanie eventów z bazy.
 5. Auto-link AI: po sync match uczestnika po email → linked_person_id, potem `linked_resources` na bazie aktywnych deali.
 6. Host fn read.
-7. UI L1 — create/update event z push do zewnętrznego.
+7. UI L1 - create/update event z push do zewnętrznego.
 8. Modal detail event.
 9. View contributions sidebar dla CRM/Contacts.
 10. AI tool propose_meeting (free slots finder).
 11. Meeting brief generator (T-30min cron + on-demand).
 12. Post-meeting workflow: AI summary + extract actions.
 13. Google Calendar integration.
-14. CalDAV (iCloud) — opcj.
-15. Meeting transcript ingestion (z osobnego serwisu meeting_bot — pomijamy szczegóły, ale integracja przez upload do documents + event_id link).
+14. CalDAV (iCloud) - opcj.
+15. Meeting transcript ingestion (z osobnego serwisu meeting_bot - pomijamy szczegóły, ale integracja przez upload do documents + event_id link).
 
 ## Otwarte decyzje
 
-1. **Dwukierunkowy sync** — edycja w TentaFlow pushuje do Outlook (i odwrotnie)? Rekomendacja: **tak, ale z conflict resolution** (jeśli ten sam event zmieniony równolegle w obu, nowszy timestamp wygrywa, drugi staje się audit log entry).
+1. **Dwukierunkowy sync** - edycja w TentaFlow pushuje do Outlook (i odwrotnie)? Rekomendacja: **tak, ale z conflict resolution** (jeśli ten sam event zmieniony równolegle w obu, nowszy timestamp wygrywa, drugi staje się audit log entry).
 
-2. **Cykliczne wydarzenia (RRULE)** — full support czy uproszczenie? Rekomendacja: **read-only support na MVP** (wyświetlamy poprawnie), edycja recurringów w external client.
+2. **Cykliczne wydarzenia (RRULE)** - full support czy uproszczenie? Rekomendacja: **read-only support na MVP** (wyświetlamy poprawnie), edycja recurringów w external client.
 
-3. **Privacy events** — jeśli user oznaczy event jako private w Outlook, czy widać go w TentaFlow? Rekomendacja: **respect privacy flag, pokazujemy tylko „Busy" placeholder**.
+3. **Privacy events** - jeśli user oznaczy event jako private w Outlook, czy widać go w TentaFlow? Rekomendacja: **respect privacy flag, pokazujemy tylko „Busy" placeholder**.
 
-4. **Sale konferencyjne** — czy traktujemy je jako oddzielne kalendarze (zasoby do rezerwacji)? Rekomendacja: **integracja z Outlook rooms na bazie standardowych M365 features, nie własna implementacja**.
+4. **Sale konferencyjne** - czy traktujemy je jako oddzielne kalendarze (zasoby do rezerwacji)? Rekomendacja: **integracja z Outlook rooms na bazie standardowych M365 features, nie własna implementacja**.
 
-5. **Meeting bot integration** — kto generuje transcript? Rekomendacja: **osobny addon `meeting-bot`** (już istnieje w designs jako koncept) który nagrywa, transkrybuje, i publikuje przez event. Calendar tylko consumer.
+5. **Meeting bot integration** - kto generuje transcript? Rekomendacja: **osobny addon `meeting-bot`** (już istnieje w designs jako koncept) który nagrywa, transkrybuje, i publikuje przez event. Calendar tylko consumer.
 
-6. **Email invitations** — czy TentaFlow wysyła zaproszenia (ICS) czy zostawiamy external clientowi? Rekomendacja: **delegujemy do external** — tworzymy event w Outlook, on rozsyła ICS.
+6. **Email invitations** - czy TentaFlow wysyła zaproszenia (ICS) czy zostawiamy external clientowi? Rekomendacja: **delegujemy do external** - tworzymy event w Outlook, on rozsyła ICS.

@@ -1,10 +1,10 @@
 // =============================================================================
-// File: bus/replication/glue.rs — M2 wave-2 factories (PLAN-M2 §1e, agent G)
+// File: bus/replication/glue.rs - M2 wave-2 factories (PLAN-M2 §1e, agent G)
 // =============================================================================
 //
 // Wires RL's `PartitionLeader`/`run_follower_stream` (`leader.rs`) and RF's
 // `run_follower_stream` (`follower.rs`) into `manager.rs`'s narrow
-// `LeaderHandleFactory`/`FollowerRunnerFactory`/`ReplAudit` traits — the
+// `LeaderHandleFactory`/`FollowerRunnerFactory`/`ReplAudit` traits - the
 // three traits `ReplicationManager` (agent EL) was built to accept
 // concrete implementations of without ever depending on this file's types
 // directly.
@@ -12,7 +12,7 @@
 // `PartitionProvider` (below) is the CONTRACT with agent S: `bus/mod.rs`'s
 // `BusService` implements it (wave 2, concurrent with this file), and
 // `init.rs` receives it as `Arc<dyn PartitionProvider>`. Nothing in this
-// file depends on `BusService` by name — only on this trait — so the two
+// file depends on `BusService` by name - only on this trait - so the two
 // files compile independently and only need to agree on this shape.
 //
 // DIAL DIRECTION / RECONNECT OWNERSHIP (reconciling PLAN-M2 §1b item 2's
@@ -24,8 +24,8 @@
 // `LeaderHandleFactory::spawn`. Reconnect on a LATER failure is this
 // file's job, not the manager's: `GlueLeaderHandle` owns one supervisor
 // task per follower that runs `leader::run_follower_stream` to completion,
-// and on any exit other than a terminal one (`Ok(())` — the partition's
-// `Partition` is gone — or `Err(Detached)`) re-dials via the SAME
+// and on any exit other than a terminal one (`Ok(())` - the partition's
+// `Partition` is gone - or `Err(Detached)`) re-dials via the SAME
 // `Transport` with backoff (500 ms, doubling, capped at 5 s, reset on a
 // successful `HelloAck`). This is the only reading under which "per
 // replica stream task with reconnect/backoff" and "the manager opens
@@ -106,7 +106,7 @@ const RESTART_STAND_GRACE: Duration = Duration::from_secs(60);
 const LONE_CANDIDATE_PROBE: Duration = Duration::from_secs(3);
 
 /// Mirrors `dispatch/bus.rs`'s private `BUS_FAILOVER_AUDIT_ACTION` (agent
-/// P) byte-for-byte — that constant is not `pub` (it lives in a different
+/// P) byte-for-byte - that constant is not `pub` (it lives in a different
 /// crate-internal module this file must not otherwise depend on), so the
 /// two are kept in sync by contract, not by a shared symbol. Covered by
 /// this file's own `failover_audit_row_matches_the_dispatch_contract` test
@@ -117,7 +117,7 @@ const BUS_FAILOVER_AUDIT_ACTION: &str = "bus.leader.failover";
 // ===== Contract with agent S ================================================
 
 /// This node's bridge from `bus::replication` into `BusService`'s engine
-/// handles and local (K-M2-5) stores — the ONLY thing standing between
+/// handles and local (K-M2-5) stores - the ONLY thing standing between
 /// this crate-internal module and `bus::mod::BusService`, so the two can
 /// be implemented/tested independently. `BusService` implements this
 /// trait (agent S, wave 2, concurrent with this file); `init.rs` receives
@@ -128,14 +128,14 @@ pub trait PartitionProvider: Send + Sync {
     /// every partition it opens) belongs to. W5 review finding D1/finding 8
     /// (round 2): `ReplicationInitConfig` now takes its own explicit
     /// `instance_id: BusInstanceId` field rather than deriving one from
-    /// this provider — `init` VALIDATES the two agree (bails if they do
+    /// this provider - `init` VALIDATES the two agree (bails if they do
     /// not) instead of reading this as the sole source of truth. This
     /// getter remains the one real source of instance id `ReplicationManagerConfig`
     /// itself is built from (`init.rs` copies `cfg.instance_id`, already
     /// checked against this value, into it).
     fn instance_id(&self) -> &str;
     /// Opens (or returns the already-open, shared) engine handle for one
-    /// partition. Cheap to call repeatedly — `Partition` is `Arc`-backed
+    /// partition. Cheap to call repeatedly - `Partition` is `Arc`-backed
     /// (`tentaflow-bus`'s own doc) and `BusService` is expected to cache
     /// handles itself (PLAN-M2 §1e's `partition_handle_lru`), so this is
     /// never the first place a handle gets opened from cold.
@@ -175,7 +175,7 @@ pub trait PartitionProvider: Send + Sync {
     /// The topic's configured ack level (`bus::topics::Acks`), driving
     /// `PartitionLeader`'s engine-visible `high_watermark` pacing
     /// (`PartitionLeader::new`'s own doc). `None` when the topic is
-    /// unknown to this node at spawn time — the caller falls back to
+    /// unknown to this node at spawn time - the caller falls back to
     /// `Acks::Quorum` (PLAN §7.1's own default for RF > 1).
     fn topic_acks(&self, org: &str, topic: &str) -> Option<Acks>;
 }
@@ -185,23 +185,23 @@ pub trait PartitionProvider: Send + Sync {
 /// `LeaderHandleFactory` impl over `leader::PartitionLeader` +
 /// `leader::run_follower_stream`. One instance per node, shared across
 /// every partition this node leads (mirrors `metrics::LeaderMetrics`'s own
-/// "node-wide gauges" shape — `metrics` here is one `Arc` handed to every
+/// "node-wide gauges" shape - `metrics` here is one `Arc` handed to every
 /// `PartitionLeader` this factory spawns).
 pub struct GlueLeaderFactory {
     local_node_id: String,
     local_env: NodeEnvironment,
-    /// Review finding F1a: a `Weak`, not an `Arc` — the STRONG form used to
+    /// Review finding F1a: a `Weak`, not an `Arc` - the STRONG form used to
     /// close a reference cycle with `bus::mod::BusService` all by itself.
     /// `bus::native::native_on_enable` hands this factory
     /// `service.clone()` (as `Arc<dyn PartitionProvider>`), and the SAME
     /// `ReplicationManager` this factory ends up inside of is ALSO stored,
     /// strongly, in that exact `BusService`'s own `replication` field
-    /// (`svc.set_replication`, `init.rs`) — `BusService -> ReplicationManager
+    /// (`svc.set_replication`, `init.rs`) - `BusService -> ReplicationManager
     /// -> (this factory) -> BusService`, entirely self-contained, so no
     /// external `Arc` drop (the engine registry's own entry, `native_on_
     /// disable`'s `REPLICATION_MANAGERS` entry) could ever bring the
     /// refcount to zero. Every use site below `upgrade()`s and treats a
-    /// failed upgrade as "the engine has already been torn down, stop" —
+    /// failed upgrade as "the engine has already been torn down, stop" -
     /// never a panic, since a supervisor task can legitimately outlive the
     /// engine by a few poll ticks during shutdown.
     provider: Weak<dyn PartitionProvider>,
@@ -261,9 +261,9 @@ impl LeaderHandleFactory for GlueLeaderFactory {
 }
 
 /// Whether `spawn_with_epoch_mode` stamps the partition's `leader_epoch`
-/// synchronously before returning (`Sync` — the startup/assignment-poll
+/// synchronously before returning (`Sync` - the startup/assignment-poll
 /// path, unchanged behavior) or defers it to a spawned task with the
-/// supervisors awaiting it (`Deferred` — the promotion path).
+/// supervisors awaiting it (`Deferred` - the promotion path).
 #[derive(Clone, Copy)]
 enum EpochStamp {
     Sync,
@@ -278,12 +278,12 @@ impl GlueLeaderFactory {
         epoch_stamp: EpochStamp,
     ) -> Result<Box<dyn LeaderHandle>, ReplError> {
         // Review finding F1a: the engine may already be gone (a disable
-        // racing a promotion/assignment-poll call into this factory) — an
+        // racing a promotion/assignment-poll call into this factory) - an
         // `Internal` error here is the same "no coordinator, caller
         // degrades" shape every other `PartitionProvider` failure in this
         // function already produces, not a new failure class.
         let provider = self.provider.upgrade().ok_or_else(|| {
-            ReplError::Internal("partition provider dropped — engine already stopped".to_string())
+            ReplError::Internal("partition provider dropped - engine already stopped".to_string())
         })?;
         let partition = provider.partition(
             &assignment.org_id,
@@ -295,14 +295,14 @@ impl GlueLeaderFactory {
         // by ack-quorum bookkeeping (`PartitionLeader::recompute_hw`), not
         // the engine's own M1 `FollowLeo` default (PLAN-M2 §1a's
         // `HwTracking` contract). Under `Deferred` both engine stamps move
-        // into `ensure_leader_epoch_stamped` below — the caller must not
+        // into `ensure_leader_epoch_stamped` below - the caller must not
         // block on the writer thread here (see `spawn_deferred`'s doc).
         // RF=1 keeps the engine's own `FollowLeo` default: with a single
         // replica the leader IS the whole ISR, so a local append is already
         // committed and `high_watermark` must track `log_end_offset`.
         // `Manual` here would freeze `high_watermark` at 0 forever, because
         // `PartitionLeader::recompute_hw` is driven ONLY by follower ACKs and
-        // ISR changes and never by a local append (its own doc) — with no
+        // ISR changes and never by a local append (its own doc) - with no
         // followers, nothing would ever call it. Symptom when this was
         // unguarded: records append and the on-disk log grows, but every
         // partition reports `0-0` and the message browser stays empty, so a
@@ -380,13 +380,13 @@ impl GlueLeaderFactory {
             });
         }
 
-        // Every OTHER replica gets a supervisor — the reconnect loop is
+        // Every OTHER replica gets a supervisor - the reconnect loop is
         // the ONLY dialer (see `manager.rs`'s NON-NEGOTIABLE note:
         // `apply_assignment` and the promotion path hand NO streams, so a
         // dead peer's dial can never delay the registry insert). A handed
         // stream covers its supervisor's first dial attempt; a replica
         // with no handed stream gets a stream-less supervisor that dials
-        // via the transport itself. Self is never a target — the leader
+        // via the transport itself. Self is never a target - the leader
         // does not dial itself.
         let mut no_stream_replicas: Vec<String> = assignment
             .replicas
@@ -443,12 +443,12 @@ struct GlueLeaderShared {
     replica_count: usize,
     /// Shared with the shrink-base seed task, which skips a stopped handle.
     stopped: Arc<AtomicBool>,
-    /// Current sender for each follower's `Truncate` request channel —
+    /// Current sender for each follower's `Truncate` request channel -
     /// swapped on every reconnect (a fresh `mpsc` channel per attempt,
     /// since `run_follower_stream` consumes its receiver by value and a
     /// finished attempt's receiver cannot be reused). A `send_truncate`
     /// call that races a reconnect (lands between the old attempt ending
-    /// and the new one registering its sender) is simply dropped — an
+    /// and the new one registering its sender) is simply dropped - an
     /// acceptable loss for a rare, admin/promotion-triggered, retried-by-
     /// nature request (K-M2-1 truncate targets are re-derived from a
     /// fresh `LeoQuery` on the next election attempt if this one is
@@ -469,7 +469,7 @@ struct GlueLeaderShared {
     ///
     /// A leader that dials out and is told "I am following epoch N, yours
     /// is older" has been handed authoritative evidence that its own
-    /// leadership is finished — the epoch is minted through the ledger and
+    /// leadership is finished - the epoch is minted through the ledger and
     /// only ever grows. Recorded here rather than acted on in place
     /// because the registry entry (and the decision to step down) belongs
     /// to `ReplicationManager`, which reads this on its lease tick
@@ -499,7 +499,7 @@ impl GlueLeaderShared {
         };
         let partition = self.partition.clone();
         // Same RF=1 rule as the synchronous stamp path in
-        // `spawn_with_epoch_mode` — see its comment for why `Manual` on a
+        // `spawn_with_epoch_mode` - see its comment for why `Manual` on a
         // single-replica partition freezes `high_watermark` at 0.
         let single_replica = self.replica_count <= 1;
         let result = tokio::task::spawn_blocking(move || {
@@ -539,7 +539,7 @@ impl GlueLeaderShared {
     /// reach it confirm it, and a majority confirming commits the
     /// earlier-term records below it without a record consumers would see
     /// (`PartitionLeader::recompute_hw`). Only the serving handle claims,
-    /// once the partition recognizes the term — whichever of the two comes
+    /// once the partition recognizes the term - whichever of the two comes
     /// last runs this; a spare never serves, and the partition refuses any
     /// term but the one it has stamped. Blocking (a writer round trip and an
     /// fsync), so always on a blocking thread, never under the registry
@@ -566,7 +566,7 @@ impl GlueLeaderShared {
     }
 }
 
-/// Review finding F1a: `provider` is a `Weak` here too — a producer-mark
+/// Review finding F1a: `provider` is a `Weak` here too - a producer-mark
 /// lookup is best-effort (`PartitionProvider::producer_mark_for`'s own
 /// doc: "`None` when the lookup has already aged the entry out"), so an
 /// engine that has since been torn down folds into that SAME "no mark"
@@ -668,7 +668,7 @@ fn group_snapshot_lookup(
 /// One follower's reconnect-supervised stream lifecycle (module doc's
 /// "DIAL DIRECTION / RECONNECT OWNERSHIP" section): runs `leader::
 /// run_follower_stream` to completion, then either stops for good
-/// (`Ok(())` — the `Partition`'s `subscribe_leo` sender is gone; or
+/// (`Ok(())` - the `Partition`'s `subscribe_leo` sender is gone; or
 /// `Err(Detached)`) or re-dials `node_id` via `transport` with backoff and
 /// tries again. `initial` is the already-open stream `LeaderHandleFactory::
 /// spawn` was handed for the first attempt only; every attempt after that
@@ -767,7 +767,7 @@ fn spawn_follower_supervisor(
                         return;
                     }
                     // A peer refusing this leader's `Hello` with a NEWER
-                    // epoch is proof this node's leadership is over — the
+                    // epoch is proof this node's leadership is over - the
                     // epoch was minted through the ledger and only grows.
                     // Without recording it, a restarted ex-leader whose own
                     // ledger copy is still behind dials every peer, collects
@@ -930,13 +930,13 @@ impl LeaderHandle for GlueLeaderHandle {
 
     /// T1's finding (4): every OTHER replica not currently in the live
     /// ISR, with a human-readable reason (K-M2-2/PLAN-M2 §1f's
-    /// `BusReplicaLagWire`) — computed live from `PartitionLeader`'s own
+    /// `BusReplicaLagWire`) - computed live from `PartitionLeader`'s own
     /// per-follower bookkeeping (`follower_state`) rather than cached off
     /// a transient `IsrEvent`, so a subscriber that misses one broadcast
     /// still sees the correct CURRENT reason on the next `snapshot()`
     /// call. A replica this leader has never seen a `Hello` from (or
     /// whose stream already ended and was `remove_follower`'d) has no
-    /// `FollowerState` at all — reported as `"disconnected"` rather than
+    /// `FollowerState` at all - reported as `"disconnected"` rather than
     /// silently omitted, since it is still a member of the replica set.
     fn lagging(&self) -> Vec<ReplicaLagInfo> {
         let leader = &self.0.leader;
@@ -992,7 +992,7 @@ impl LeaderHandle for GlueLeaderHandle {
     }
 
     /// Blocks the CALLING (non-async) thread in `PartitionLeader::
-    /// await_acks_blocking` — PLAN-M2 §1e's `ReplicationCoordinator::
+    /// await_acks_blocking` - PLAN-M2 §1e's `ReplicationCoordinator::
     /// await_acks` is a synchronous trait method on `BusService::publish`'s
     /// synchronous path. A plain condvar wait: no thread, no runtime and no
     /// Tokio awareness per call, so it can neither trip a "blocking inside a
@@ -1024,8 +1024,8 @@ impl LeaderHandle for GlueLeaderHandle {
 
     fn stop(&self) {
         self.0.stopped.store(true, Ordering::SeqCst);
-        // First: every demotion — a newer or equal-epoch leader's Hello, a
-        // step-down, a rebuild — ends here, and a publish admitted while this
+        // First: every demotion - a newer or equal-epoch leader's Hello, a
+        // step-down, a rebuild - ends here, and a publish admitted while this
         // handle served must not land once it has. Only what `open_writes`
         // opened, once.
         {
@@ -1045,7 +1045,7 @@ impl LeaderHandle for GlueLeaderHandle {
         // timeout.
         self.0.leader.close_ack_waiters();
         // PLAN-M2 §1e item 1: only a single-replica (RF=1) partition
-        // reverts to the engine's own M1 `FollowLeo` default on stop — a
+        // reverts to the engine's own M1 `FollowLeo` default on stop - a
         // multi-replica partition stopping here means a NEW leader is
         // about to (or already did) take over feeding, and that new
         // leader's own `spawn` will set `HwTracking::Manual` again; there
@@ -1055,7 +1055,7 @@ impl LeaderHandle for GlueLeaderHandle {
         if self.0.replica_count <= 1 {
             self.0.partition.set_hw_tracking(HwTracking::FollowLeo);
         }
-        // `init::stop`'s "flush" half: best-effort — a failed flush here
+        // `init::stop`'s "flush" half: best-effort - a failed flush here
         // just means the NEXT periodic `hw_persist_interval`/roll/shutdown
         // flush (`tentaflow-bus`'s own `meta.rs` doc) picks it up instead;
         // never worth failing shutdown over.
@@ -1070,7 +1070,7 @@ impl LeaderHandle for GlueLeaderHandle {
 pub struct GlueFollowerFactory {
     local_node_id: String,
     local_env: NodeEnvironment,
-    /// Review finding F1a — see `GlueLeaderFactory::provider`'s doc for why
+    /// Review finding F1a - see `GlueLeaderFactory::provider`'s doc for why
     /// this must be `Weak`, not `Arc`.
     provider: Weak<dyn PartitionProvider>,
     config: FollowerConfig,
@@ -1161,7 +1161,7 @@ impl GlueFollowerFactory {
 impl GlueFollowerFactory {
     fn open_partition(&self, assignment: &PartitionAssignment) -> Result<Partition, ReplError> {
         let provider = self.provider.upgrade().ok_or_else(|| {
-            ReplError::Internal("partition provider dropped — engine already stopped".to_string())
+            ReplError::Internal("partition provider dropped - engine already stopped".to_string())
         })?;
         provider.partition(
             &assignment.org_id,
@@ -1268,7 +1268,7 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
         leader_send: BusSend,
     ) -> Result<Box<dyn FollowerRunner>, ReplError> {
         let provider = self.provider.upgrade().ok_or_else(|| {
-            ReplError::Internal("partition provider dropped — engine already stopped".to_string())
+            ReplError::Internal("partition provider dropped - engine already stopped".to_string())
         })?;
         let partition = provider.partition(
             &assignment.org_id,
@@ -1316,7 +1316,7 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
 
         let task = tokio::spawn(async move {
             // `hello` is the SAME `Hello` `ReplicationManager::accept_stream`
-            // already read off `leader_recv` to route the stream here —
+            // already read off `leader_recv` to route the stream here -
             // `run_follower_stream_with_hello`, not `run_follower_stream`,
             // so this never reads a second `Hello` the leader is never
             // going to send (wave-3, agent G2's fix for the double-read
@@ -1353,9 +1353,9 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                 // stated sooner: the leader half of this bidi pair is gone, and
                 // this node is still a `Follower` for this assignment, so the
                 // authority it was following no longer exists to refresh
-                // anything. Without this the flag stayed `false` — it was only
+                // anything. Without this the flag stayed `false` - it was only
                 // ever set on `Ok(LeaseExpired)`, which requires a still-alive
-                // stream to wait out `leader_lease_ms` — while a graceful leader
+                // stream to wait out `leader_lease_ms` - while a graceful leader
                 // stop closes the stream and produces `Err(transport EOF)`
                 // instead, so `check_leases` (the ONLY election trigger) found
                 // nothing due and a stopped leader was never replaced. Measured
@@ -1365,12 +1365,12 @@ impl FollowerRunnerFactory for GlueFollowerFactory {
                 //
                 // This is a wake-up, not a verdict: `check_leases` still gates
                 // on `role == Follower` + still-in-ISR + no attempt in flight,
-                // and an intentional teardown never reaches here — `stop()`
+                // and an intentional teardown never reaches here - `stop()`
                 // aborts this task before the match runs. `Detached`,
                 // `EpochFenced`, `HelloRejected` and `OffsetGap` stay
                 // deliberately quiet (topic gone, a newer leader already exists,
                 // the refusal is the answer, and the manager re-`Hello`s a gap
-                // — none of those is a failover).
+                // - none of those is a failover).
                 Err(e) => {
                     task_lease_expired.store(true, Ordering::SeqCst);
                     tracing::warn!(leader = %node_id, error = %e, "replication: follower stream error");
@@ -1482,14 +1482,14 @@ impl FollowerRunner for GlueFollowerRunner {
 /// Real `ReplAudit`: writes `bus.leader.failover` rows to `repository::
 /// log_audit` per the EXACT contract `dispatch/bus.rs`'s
 /// `BUS_FAILOVER_AUDIT_ACTION` doc specifies (agent P). `transfer`/
-/// `evicted` are deliberately NO-OPS — see each method's own doc for why
+/// `evicted` are deliberately NO-OPS - see each method's own doc for why
 /// making them real would double-write, not add coverage.
 pub struct AuditLogReplAudit {
     db: DbPool,
     local_node_id: String,
     /// plan-app-platform §1.6: which TentaBus instance's failovers this
     /// writes. Empty when the caller named none (`new`), in which case the
-    /// row carries the literal `-` — the same "no value" token the
+    /// row carries the literal `-` - the same "no value" token the
     /// contract already uses for `from_node`.
     instance_id: String,
 }
@@ -1498,7 +1498,7 @@ impl AuditLogReplAudit {
     /// Instance-ANONYMOUS constructor, for callers with no instance id in
     /// scope (this file's own tests, benches). Its rows carry
     /// `instance_id=-`: honest, but not enough to tell two instances'
-    /// failovers apart on a node running several — anything wiring a real
+    /// failovers apart on a node running several - anything wiring a real
     /// `ReplicationManager` should use `for_instance`.
     pub fn new(db: DbPool, local_node_id: impl Into<String>) -> Self {
         Self::for_instance(db, local_node_id, "")
@@ -1506,9 +1506,9 @@ impl AuditLogReplAudit {
 
     /// plan-app-platform §1.6: names the TentaBus instance these rows
     /// belong to. Nothing else on a `bus.leader.failover` row is
-    /// instance-scoped — `resource` is the topic and `node_id` is the new
+    /// instance-scoped - `resource` is the topic and `node_id` is the new
     /// leader, and two instances on one node can host the very same
-    /// org/topic/partition triple — so `instance_id` in `details` is the
+    /// org/topic/partition triple - so `instance_id` in `details` is the
     /// only thing that separates their failovers in the audit log.
     pub fn for_instance(
         db: DbPool,
@@ -1536,7 +1536,7 @@ impl ReplAudit for AuditLogReplAudit {
         duration_ms: u64,
         reason: &str,
     ) {
-        // `instance_id` LEADS — the same leading identity component
+        // `instance_id` LEADS - the same leading identity component
         // `ReplHello` puts first, and it keeps `reason` the contract's
         // trailing field (`ReplAudit::failover`'s own doc). Adding a key is
         // safe for every existing reader: `dispatch/bus.rs`'s
@@ -1570,11 +1570,11 @@ impl ReplAudit for AuditLogReplAudit {
     /// NO-OP. `dispatch/bus.rs`'s `leader_transfer_v1` admin handler
     /// (agent P) already writes exactly one `bus.leader.transfer` row per
     /// call, unconditionally, right after `ReplicationCoordinator::
-    /// transfer_leader` returns `Ok` — and `ReplicationManager::
+    /// transfer_leader` returns `Ok` - and `ReplicationManager::
     /// transfer_leader` (`manager.rs`) is that handler's ONLY production
     /// call path (there is no autonomous/coordinator-initiated transfer
     /// trigger anywhere in this build, unlike `failover`, whose sole
-    /// trigger — a lease-expiry election — has no RPC-layer writer at
+    /// trigger - a lease-expiry election - has no RPC-layer writer at
     /// all). Making this real would therefore double every transfer's
     /// audit trail, not add a row for a path that currently has none.
     fn transfer(
@@ -1668,13 +1668,13 @@ mod tests {
     // ---- fakes ---------------------------------------------------------
 
     /// One NODE's `PartitionProvider`: its own temp-dir-backed engine
-    /// partitions and fjall stores, keyed by (org, topic, partition) —
+    /// partitions and fjall stores, keyed by (org, topic, partition) -
     /// enough to stand in for `BusService` (agent S, the real implementor)
     /// without depending on it at all (that crate-internal circular
     /// dependency is exactly what `PartitionProvider` exists to avoid, per
     /// this file's module doc). A real cluster is N separate `BusService`
     /// processes, each with its own on-disk partition directories under
-    /// its own `TENTAFLOW_HOME` — this fake mirrors that by giving EACH
+    /// its own `TENTAFLOW_HOME` - this fake mirrors that by giving EACH
     /// simulated node (leader, f1, f2 below) its OWN `FakeNodeProvider`
     /// instance, never a shared one: sharing one across nodes would make
     /// "replication" trivially true (leader and follower reading the same
@@ -1727,7 +1727,7 @@ mod tests {
             let dir = tempfile::tempdir().expect("temp dir");
             // `Durability::Os` (no explicit fsync): this fake exercises
             // replication WIRING/logic, not the engine's own durability
-            // guarantees (`tentaflow-bus`'s own tests own that) — 100+
+            // guarantees (`tentaflow-bus`'s own tests own that) - 100+
             // sequential, individually-awaited appends across 3 partitions
             // per `leader_and_two_followers_...` below would otherwise pay
             // for 100+ real fsyncs serially, at the mercy of whatever else
@@ -1737,7 +1737,7 @@ mod tests {
             // Leaked deliberately: the partition directory must outlive
             // this fake's own lifetime for the duration of the test
             // process, and `Partition::open` already holds an exclusive
-            // lock on it — the OS reclaims the tmp dir at process exit
+            // lock on it - the OS reclaims the tmp dir at process exit
             // like every other test in this crate that does this.
             std::mem::forget(dir);
             guard.insert(key, part.clone());
@@ -1766,7 +1766,7 @@ mod tests {
         }
     }
 
-    /// A `Transport` that always fails — enough to prove a leader-side
+    /// A `Transport` that always fails - enough to prove a leader-side
     /// supervisor backs off instead of busy-looping, without a real
     /// second endpoint to dial.
     struct DeadTransport;
@@ -1844,7 +1844,7 @@ mod tests {
     }
 
     /// 1 leader + 2 followers, EACH with its own `FakeNodeProvider` (own
-    /// partition directory — see that fake's own doc for why sharing one
+    /// partition directory - see that fake's own doc for why sharing one
     /// across nodes would make this test meaningless), wired over
     /// `tokio::io::duplex`: 100 batches published through the leader's own
     /// partition handle must land byte-identically on both followers' own
@@ -1855,7 +1855,7 @@ mod tests {
     /// wave 3 spent two paragraphs explaining why it could not PASS at all
     /// (kept as history, because both diagnoses were load-bearing for the fix):
     ///
-    /// - wave 2 blamed host starvation — budgets of 10 s/30 s exceeded with
+    /// - wave 2 blamed host starvation - budgets of 10 s/30 s exceeded with
     ///   near-zero process CPU time, ~20 threads each parked on a correctly
     ///   armed primitive, three other `cargo test` processes on 10 cores
     ///   (`uptime` load 15-231 during that session). That reading was right
@@ -1863,7 +1863,7 @@ mod tests {
     /// - the actual blocker (`acks=quorum` feed-path defect, T1 wave 3):
     ///   `FakeNodeProvider::topic_acks` has no entry for `orders`, so
     ///   `spawn`'s `unwrap_or(Acks::Quorum)` picked the one acks level whose
-    ///   target state was unreachable — the `high_watermark`-bounded feeder
+    ///   target state was unreachable - the `high_watermark`-bounded feeder
     ///   sent nothing, so the two followers sat at `leo == 0`, so `hw` stayed
     ///   `nth_largest(isr_leos, 2) == 0`, so `acked_nodes >= 2` at offset 100
     ///   never existed at any load. Shrinking the ISR was no way out either
@@ -1874,7 +1874,7 @@ mod tests {
     ///
     /// Un-ignored on that fix, and the starvation note is retired too: the run
     /// that closed it finished in 1.29 s on this same contended host (load
-    /// 8-11, swap still recovering), so the budgets were never the problem —
+    /// 8-11, swap still recovering), so the budgets were never the problem -
     /// the unreachable target state was. `tests/bus_replication_three_node.rs`'s
     /// module doc carries the same defect at cluster scale.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1914,7 +1914,7 @@ mod tests {
         // Every `*Factory::spawn` below stamps `Partition::set_leader_epoch`/
         // `flush_meta`, which round-trip through that partition's OWN
         // writer OS thread via a blocking `std::sync::mpsc` wait
-        // (`tentaflow-bus`'s `send_and_wait_via_writer_thread` doc) —
+        // (`tentaflow-bus`'s `send_and_wait_via_writer_thread` doc) -
         // routed through `spawn_blocking` here rather than called inline
         // on this test's own top-level task, so that wait always runs on
         // a genuine blocking-pool thread instead of competing with
@@ -1937,7 +1937,7 @@ mod tests {
         // (module doc), so it must do accept_stream's own job of reading
         // the leader's opening `Hello` off the wire itself before handing
         // the (now Hello-consumed) stream to `FollowerRunnerFactory::
-        // spawn` — exactly the contract `accept_stream` follows in
+        // spawn` - exactly the contract `accept_stream` follows in
         // production (wave-3, agent G2's fix for the double-Hello-read
         // bug: `spawn` itself must NOT read a second one).
         let (mut f1_follower_recv, f1_follower_send) = f1_follower_half;
@@ -1998,7 +1998,7 @@ mod tests {
                 }
                 // `await_acks` is BLOCKING (it parks on a condvar), so
                 // without an explicit yield this loop never returns
-                // `Pending` — and a `tokio::time::timeout` wrapped around a
+                // `Pending` - and a `tokio::time::timeout` wrapped around a
                 // future that never yields can never fire. A run where
                 // quorum does not arrive (followers starved by a parallel
                 // build on the same host) then hangs the whole test binary
@@ -2017,11 +2017,11 @@ mod tests {
         // caught up.
         let f1_part = provider_f1.partition("org-1", "orders", 0, 0).unwrap();
         let f2_part = provider_f2.partition("org-1", "orders", 0, 0).unwrap();
-        // The catch-up budget is DERIVED, not a magic constant — the fixed
+        // The catch-up budget is DERIVED, not a magic constant - the fixed
         // 5 s window flaked under load (measured 25/100 and 48/100 at
         // expiry). Derivation: each batch's end-to-end cost is bounded by
         // the finest timer in the replication loop (the follower's
-        // `ack_interval`, 20 ms here — one ack cadence per leo wake ->
+        // `ack_interval`, 20 ms here - one ack cadence per leo wake ->
         // duplex feed -> append), and the load history of this test shows
         // per-batch bursts reaching ~5x that cadence before the scheduler
         // lets the feeder run. Budget = a 2 s base (stream setup, ack
@@ -2089,7 +2089,7 @@ mod tests {
     /// encoded a real defect: `PartitionLeader::recompute_hw` runs only on
     /// follower ACKs and ISR changes, never on a local append, so a sole
     /// replica had nothing to ever move its `high_watermark` off 0. Observed
-    /// in the W9 UI pass — 852 B of records on disk in an RF=1 topic while
+    /// in the W9 UI pass - 852 B of records on disk in an RF=1 topic while
     /// every partition reported `0-0` and the message browser stayed empty.
     #[tokio::test]
     async fn spawn_leaves_single_replica_on_follow_leo_and_stamps_epoch() {
@@ -2133,7 +2133,7 @@ mod tests {
         assert_eq!(part.leader_epoch(), 9);
         assert_eq!(part.hw_tracking(), HwTracking::Manual);
 
-        // RF>1 must NOT revert on stop — a new leader is taking over and will
+        // RF>1 must NOT revert on stop - a new leader is taking over and will
         // set `Manual` itself (`stop()`'s own doc, PLAN-M2 §1e item 1).
         handle.stop();
         assert_eq!(part.hw_tracking(), HwTracking::Manual);
@@ -2143,7 +2143,7 @@ mod tests {
     /// 5 and admitted a publish; a peer's Hello at the same epoch wins the
     /// tie and this leader is stopped (`accept_hello`'s fence). The epoch
     /// number is still 5, so only the end of the leadership stint can refuse
-    /// the admitted write — it would otherwise land at the follower log end,
+    /// the admitted write - it would otherwise land at the follower log end,
     /// stamped 5, beside the winner's own record at the same offset.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stopped_leader_handle_refuses_writes_it_admitted_at_the_same_epoch() {
@@ -2407,7 +2407,7 @@ mod tests {
     /// `a` wrote 0..20 in term 3 and `b` holds all of it; `c` fell behind at
     /// 12. `a` is re-elected in term 4 with `c` and re-feeds it the term-3
     /// records. Stamped with the stream's term, `c` recorded them as term-4
-    /// records and outranked `b` — winning, it would cut `b`'s acknowledged
+    /// records and outranked `b` - winning, it would cut `b`'s acknowledged
     /// records. Each record keeps the epoch it was written in, so `c` ranks
     /// no higher than `b`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2501,7 +2501,7 @@ mod tests {
     /// with `c` and nobody publishes. A majority holds 0..3, but `b`'s later
     /// term still outranks `c`'s log: shown to consumers now, 0..3 would be
     /// cut the moment `a` died and `b` won. They stay hidden until `a`
-    /// serves, claims its term and `c` confirms it — after which `c`
+    /// serves, claims its term and `c` confirms it - after which `c`
     /// outranks `b`, and 0..3 are visible without anyone publishing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn re_fed_earlier_term_records_are_shown_only_once_a_later_term_cannot_retract_them() {
@@ -2706,8 +2706,8 @@ mod tests {
     }
 
     /// A follower no leader has dialed must outwait a LIVE leader's longest
-    /// redial — the runner lease plus the leader's reconnect backoff and a
-    /// connect — or every follower restart would elect over a healthy one.
+    /// redial - the runner lease plus the leader's reconnect backoff and a
+    /// connect - or every follower restart would elect over a healthy one.
     #[test]
     fn the_undialed_lease_outlasts_a_live_leaders_longest_redial() {
         let cluster = FakeNodeProvider::new();
@@ -2722,8 +2722,8 @@ mod tests {
     }
 
     /// The local log a runner-less entry answers and stands with carries the
-    /// epoch its records were written under — not the epoch a later leader
-    /// stamped — and its committed offset; cutting it to that offset leaves
+    /// epoch its records were written under - not the epoch a later leader
+    /// stamped - and its committed offset; cutting it to that offset leaves
     /// exactly the majority-held prefix.
     #[tokio::test]
     async fn the_local_log_reports_its_written_epoch_and_cuts_to_its_committed_offset() {
@@ -2782,7 +2782,7 @@ mod tests {
         // `ReplicationManager::accept_stream`'s own contract: it already
         // read this exact `Hello` off the wire before routing here, so
         // `spawn`/`run_follower_stream_with_hello` must not read a second
-        // one) rather than written over the wire for an internal read —
+        // one) rather than written over the wire for an internal read -
         // this test constructs the SAME value a real leader would send.
         let hello = crate::bus::replication::frames::ReplHello {
             instance_id: a.instance_id.clone(),
@@ -2802,7 +2802,7 @@ mod tests {
 
         // `mark_leader_disconnected` only has any effect once the stream
         // is past its `HelloAck` reply and inside the main select loop
-        // where `disconnect_hint` is watched (`follower.rs`'s own doc) —
+        // where `disconnect_hint` is watched (`follower.rs`'s own doc) -
         // wait for that reply before asserting anything below.
         match crate::bus::replication::frames::read_frame(&mut leader_recv)
             .await
@@ -2832,7 +2832,7 @@ mod tests {
 
     /// `AuditLogReplAudit::failover` must produce EXACTLY the `dispatch/
     /// bus.rs` `BUS_FAILOVER_AUDIT_ACTION` contract's details format, plus
-    /// the `instance_id` key §1.6 adds — parsed the same way `dispatch/
+    /// the `instance_id` key §1.6 adds - parsed the same way `dispatch/
     /// bus.rs`'s own `parse_audit_kv` would.
     #[test]
     fn failover_audit_row_matches_the_dispatch_contract() {
@@ -2882,7 +2882,7 @@ mod tests {
     }
 
     /// A caller that named no instance (`new`) must still emit the KEY,
-    /// with the same `-` token `from_node` uses for "no value" — a reader
+    /// with the same `-` token `from_node` uses for "no value" - a reader
     /// can then tell "this build does not know" apart from "this row
     /// predates the key", which a silently omitted key could not.
     #[test]
@@ -2948,7 +2948,7 @@ mod tests {
         assert_eq!(parse_audit_kv(&details).get("from_node"), Some(&"-"));
     }
 
-    /// `transfer`/`evicted` must not write anything — see their own doc
+    /// `transfer`/`evicted` must not write anything - see their own doc
     /// comments for why (avoiding a double row against `dispatch/bus.rs`/
     /// `dispatch/environment.rs`'s own writers).
     #[test]

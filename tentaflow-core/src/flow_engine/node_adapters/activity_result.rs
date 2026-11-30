@@ -1,4 +1,4 @@
-// ============ File: activity_result.rs — explicit validated terminal activity results for blocking flows ============
+// ============ File: activity_result.rs - explicit validated terminal activity results for blocking flows ============
 
 use anyhow::{anyhow, ensure, Context, Result};
 use async_trait::async_trait;

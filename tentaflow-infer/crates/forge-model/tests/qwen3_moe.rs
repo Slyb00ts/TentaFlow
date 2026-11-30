@@ -1,4 +1,4 @@
-// ===== File: qwen3_moe.rs — a mixture-of-experts checkpoint, end to end =====
+// ===== File: qwen3_moe.rs - a mixture-of-experts checkpoint, end to end =====
 //
 // Qwen3-30B-A3B is the first checkpoint on this path that is not a dense llama,
 // and it brings three things at once: a query projection wider than the
@@ -8,7 +8,7 @@
 //
 // Two gates, and they answer different questions. The comparison against the
 // host reference says the arithmetic is the same arithmetic. The English
-// continuation says the result is a MODEL — two implementations of the same
+// continuation says the result is a MODEL - two implementations of the same
 // misunderstanding would agree with each other and still say nothing.
 
 #[allow(dead_code)]
@@ -141,7 +141,7 @@ fn the_mixture_continues_a_factual_prompt() {
 /// The prompt is 20 tokens and that number is load-bearing: above a threshold
 /// the executor stops routing token by token and REORDERS the step so each
 /// expert multiplies its own block of rows at once. A five-token prompt would
-/// leave that route uncompared against anything — which is how it could ship
+/// leave that route uncompared against anything - which is how it could ship
 /// wrong and still produce Polish.
 #[test]
 #[ignore = "wymaga karty NVIDIA i checkpointu Qwen3-MoE; wzorzec liczy minutami na token"]
@@ -179,8 +179,8 @@ fn the_mixture_agrees_with_the_host_reference() {
 
     // The same prompt, one token at a time: below the threshold every step
     // routes token by token, so this is the OTHER route through the same
-    // weights. Comparing the two routes to each other says nothing on its own —
-    // two copies of one mistake agree — but the grouped side has just been
+    // weights. Comparing the two routes to each other says nothing on its own -
+    // two copies of one mistake agree - but the grouped side has just been
     // pinned to the f32 reference above, so agreeing with it pins this one too.
     gpu.reset(SLOT).expect("reset");
     for &token in &prompt {
@@ -208,7 +208,7 @@ fn compare(what: &str, gpu: &Dense<CudaExec>, cpu: &Dense<HostExec>) {
 ///
 /// Held by the RECORDING COUNT rather than by tokens, deliberately. The
 /// released region stays mapped, so a stale recording reads and writes its own
-/// now-unowned scratch and keeps answering correctly — right up until that
+/// now-unowned scratch and keeps answering correctly - right up until that
 /// memory is handed to something else. A token comparison would pass today and
 /// say nothing about the invariant that has to hold.
 #[test]

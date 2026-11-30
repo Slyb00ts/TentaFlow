@@ -37,10 +37,10 @@ const PRINTED = 'Witaj z Code Studio';
 
 // A model turn plus a python run is slower than a UI click; give the agent
 // room without letting a wedged harness hang the suite. A REAL model is a
-// different order of magnitude — a 27B at ~20 tok/s spends minutes on a
-// tool-heavy turn — so the budget scales with what is actually answering.
-// Measured, not guessed: the pinned harness is the FORCED PIPELINE — planner,
-// critic, implementer, tester, critic — so one user turn is five sub-runs, each
+// different order of magnitude - a 27B at ~20 tok/s spends minutes on a
+// tool-heavy turn - so the budget scales with what is actually answering.
+// Measured, not guessed: the pinned harness is the FORCED PIPELINE - planner,
+// critic, implementer, tester, critic - so one user turn is five sub-runs, each
 // looping over its own tool calls. Against the scripted model that is seconds;
 // against a 27B at ~21 tok/s a single turn ran 617 s and was still making
 // progress (median gap between model calls 14.6 s) when a 10-minute budget
@@ -57,11 +57,11 @@ test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
   if (!binaryExists()) {
-    test.skip(true, 'tentaflow binary not built — run cargo build (debug is enough)');
+    test.skip(true, 'tentaflow binary not built - run cargo build (debug is enough)');
   }
   // TF_E2E_MODEL_URL swaps the fixed script for a REAL model server. The
   // proxy records the same `calls` the script did, so every assertion below
-  // keeps its meaning — only now the decisions are the model's, not ours.
+  // keeps its meaning - only now the decisions are the model's, not ours.
   model = liveModelRequested()
     ? startLiveModel()
     : startScriptedModel({
@@ -102,7 +102,7 @@ async function api(page, action, payload) {
 
 const scope = () => ({ workspaceId, sessionId });
 
-// Registers the scripted endpoint as an `openai-compatible` external provider —
+// Registers the scripted endpoint as an `openai-compatible` external provider -
 // the same call the deploy wizard makes (engine-deploy-wizard.js:3379).
 async function registerScriptedProvider(page) {
   const nodes = await api(page, 'meshNodeListRequest');
@@ -127,7 +127,7 @@ async function registerScriptedProvider(page) {
 /// by deleting the pipeline blocks in the graph, which is the seam the product
 /// deliberately offers instead of a setting (`resolve_harness_flow`).
 ///
-/// A session pins `cs-harness-critic`, the enforced pipeline — planner, critic,
+/// A session pins `cs-harness-critic`, the enforced pipeline - planner, critic,
 /// implementer, tester, critic. That is five sub-runs per user turn, and it is
 /// built for a strong cloud model: measured against a local 27B it ran 60 model
 /// calls and started 12 sub-runs in 30 minutes without settling, so a test that
@@ -139,7 +139,7 @@ async function usePlainHarness(page) {
   const pinned = await api(page, 'flowGetRequest', { flowId: 'cs-harness-critic' }).catch(() => null);
   const json = pinned?.flow?.flowJson ?? pinned?.flowJson;
   if (!json) {
-    console.warn('[e2e] cs-harness-critic not found — the pinned pipeline stays in place');
+    console.warn('[e2e] cs-harness-critic not found - the pinned pipeline stays in place');
     return;
   }
   const graph = JSON.parse(json);
@@ -163,7 +163,7 @@ async function openSession(page) {
 
 
 // Answers every pending approval the way an operator would. Autonomy `normal`
-// gates fs_write and exec, so a turn simply parks until somebody decides — the
+// gates fs_write and exec, so a turn simply parks until somebody decides - the
 // PEP working as designed (plan §9.3). `allow_for_run` keeps the grant scoped
 // to this run instead of leaking into the workspace allowlist.
 /// Answers every approval pending RIGHT NOW and returns how many. Unlike
@@ -172,7 +172,7 @@ async function openSession(page) {
 ///
 /// A real model takes as many steps as it likes and may delegate to a
 /// subagent, so approvals keep arriving throughout the turn. Answering only at
-/// fixed points leaves the run parked in `waiting_user` forever — which is what
+/// fixed points leaves the run parked in `waiting_user` forever - which is what
 /// an inattentive user would cause, not a product defect.
 async function drainApprovals(page, { decision = 'allow_for_run' } = {}) {
   const body = await api(page, 'codeStudioApprovalsListRequest', scope()).catch(() => null);
@@ -211,7 +211,7 @@ async function approvePending(page, { deadlineMs = 60_000, decision = 'allow_for
 // The run
 // ---------------------------------------------------------------------------
 
-test.describe('Code Studio — cały harness od promptu do commita', () => {
+test.describe('Code Studio - cały harness od promptu do commita', () => {
   test('rejestruje skryptowany model jako dostawcę zewnętrznego', async ({ page }) => {
     await loginAsAdmin(page, { port: PORT });
     await registerScriptedProvider(page);
@@ -234,9 +234,9 @@ test.describe('Code Studio — cały harness od promptu do commita', () => {
     // Regression for the "first turn of a fresh install dies" defect: the seed
     // leaves every code agent with model = NULL and the llm block carries none
     // of its own, so before the fix the first session failed with
-    //   "llm adapter: no model — node config 'model' nor envelope.meta['model']"
+    //   "llm adapter: no model - node config 'model' nor envelope.meta['model']"
     // agent_context now falls back to the platform default, so we deliberately
-    // do NOT bind a model here — the turn in the next test must work anyway.
+    // do NOT bind a model here - the turn in the next test must work anyway.
     const listResp = await api(page, 'agentsListRequest', {});
     const agents = JSON.parse(listResp?.agentsJson ?? '[]');
     const codeAgents = agents.filter((a) => String(a.name ?? '').startsWith('code-'));
@@ -282,7 +282,7 @@ test.describe('Code Studio — cały harness od promptu do commita', () => {
     await page.locator('[data-action="next"]').first().click();
     await page.locator('[data-action="next"]').first().click();
 
-    // Step 3: source stays "empty" — provisioning creates the initial commit,
+    // Step 3: source stays "empty" - provisioning creates the initial commit,
     // so the workspace has a base_commit without touching the network. The
     // footer keeps a single forward button: on the last step `next` relabels to
     // "Create workspace" but the action stays the same (code-studio.js:1159).
@@ -325,7 +325,7 @@ test.describe('Code Studio — cały harness od promptu do commita', () => {
     const tl = await api(page, 'codeStudioSessionTimelineRequest', scope()).catch(() => null);
     console.log('[diag] timeline tail:', JSON.stringify((tl?.events ?? tl?.items ?? []).slice(-8)));
 
-    // 1) The harness really called the tools — these rows come from tool_exec,
+    // 1) The harness really called the tools - these rows come from tool_exec,
     //    not from the model's prose.
     await expect(view.locator('.t-name', { hasText: /^fs_write$/ }).first())
       .toBeVisible({ timeout: TURN_TIMEOUT });
@@ -417,11 +417,11 @@ test.describe('Code Studio — cały harness od promptu do commita', () => {
     // Accepting a review does NOT commit on its own: `commit_accepted_blobs` is
     // reached from the git_commit path (dispatch/code_studio.rs:4759), which
     // then picks up the already-accepted set. So ask for the commit the way the
-    // operator does — this is also what proves §11.5, because the commit is
+    // operator does - this is also what proves §11.5, because the commit is
     // assembled from the accepted blobs rather than from the worktree.
     // Under autonomy `normal` the commit itself is gated too: the first call
     // comes back as `approval_required` (a Conflict, not a failure). Answer it
-    // and ask again — that is the operator's path, and it proves the gate.
+    // and ask again - that is the operator's path, and it proves the gate.
     const commitOnce = () => api(page, 'codeStudioGitCommitRequest', {
       ...scope(),
       message: 'feat: add hello.py\n\nAccepted in review by the e2e operator.',
@@ -433,7 +433,7 @@ test.describe('Code Studio — cały harness od promptu do commita', () => {
         .toContain('approval_required');
       // `allow_for_run` is scoped to an agent run; this commit is operator-
       // initiated and belongs to none. The server now REFUSES that combination
-      // instead of storing a grant that binds to nothing — assert the refusal,
+      // instead of storing a grant that binds to nothing - assert the refusal,
       // then answer with a scope that actually applies.
       const refused = await api(page, 'codeStudioApprovalsListRequest', scope())
         .then((b) => (b?.approvals ?? []).find((a) => (a.status ?? '') === 'pending'))
@@ -452,7 +452,7 @@ test.describe('Code Studio — cały harness od promptu do commita', () => {
 
     // git_commit is systemowe: the coordinator builds the commit from the
     // accepted blobs. A new commit on top of the provisioning one is the whole
-    // promise of §11.5 — what was reviewed is what was committed.
+    // promise of §11.5 - what was reviewed is what was committed.
     await expect.poll(async () => {
       const body = await api(page, 'codeStudioGitLogRequest', { ...scope(), limit: 50 });
       return (body?.commits ?? []).length;

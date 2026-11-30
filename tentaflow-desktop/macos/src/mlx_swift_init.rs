@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mlx_swift_init.rs
-// Opis: Bootstrap MLXBridge.dylib — laduje libMLXBridge.dylib przy starcie
+// Opis: Bootstrap MLXBridge.dylib - laduje libMLXBridge.dylib przy starcie
 //       desktop bin, wyciaga symbole C-ABI (MLXBridge_loadModel, ...) i
 //       rejestruje je w tentaflow_register_mlx_swift z tentaflow-core.
 //
@@ -20,7 +20,7 @@ use anyhow::{Context, Result};
 use libloading::{Library, Symbol};
 use tracing::{info, warn};
 
-/// Sygnatury Swift @_cdecl funkcji — musza pasowac do MLXBridge.swift.
+/// Sygnatury Swift @_cdecl funkcji - musza pasowac do MLXBridge.swift.
 type LoadModelFn = unsafe extern "C" fn(*const c_char, *mut c_void) -> i32;
 type UnloadModelFn = unsafe extern "C" fn(*const c_char, *mut c_void);
 type GenerateFn = unsafe extern "C" fn(
@@ -51,14 +51,14 @@ unsafe extern "C" {
 }
 
 /// Lokalizuje libMLXBridge.dylib w typowych miejscach. Zwraca pierwsza
-/// istniejaca lokalizacje albo None gdy nie znaleziono — wtedy startup
+/// istniejaca lokalizacje albo None gdy nie znaleziono - wtedy startup
 /// kontynuuje bez Swift bridge (degradacja do mlx-models / CPU).
 fn locate_dylib() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
 
     let candidates = [
-        // Obok wynikowego binarki — kopiuje tam build.rs.
+        // Obok wynikowego binarki - kopiuje tam build.rs.
         exe_dir.join("libMLXBridge.dylib"),
         // .build SwiftPM (gdy ktos buduje recznie).
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -72,10 +72,10 @@ fn locate_dylib() -> Option<PathBuf> {
 
 /// Laduje libMLXBridge.dylib i rejestruje 4 callbacki w tentaflow-core.
 /// Wolane raz przy starcie desktop bin. Jezeli zwraca Err, MlxSwiftEngine
-/// nie bedzie dzialal — fallback na inne backendy (llama.cpp, CPU).
+/// nie bedzie dzialal - fallback na inne backendy (llama.cpp, CPU).
 pub fn init() -> Result<()> {
     let dylib_path = locate_dylib().context(
-        "Nie znaleziono libMLXBridge.dylib — sprawdz czy `cargo build` wywolal swift build, \
+        "Nie znaleziono libMLXBridge.dylib - sprawdź czy `cargo build` wywołał swift build, \
          albo skopiuj dylib obok binarki tentaflow-desktop.",
     )?;
 
@@ -110,7 +110,7 @@ pub fn init() -> Result<()> {
     };
 
     // SAFETY: Wskazniki funkcji `Symbol` zostaja przypisane do `'static Library`
-    // — pointer pozostaje wazny do konca programu.
+    // - pointer pozostaje wazny do konca programu.
     let context = unsafe { get_context_fn() };
     if context.is_null() {
         warn!("[mlx-swift] MLXBridge_getContext zwrocil NULL");
@@ -121,6 +121,6 @@ pub fn init() -> Result<()> {
         tentaflow_register_mlx_swift(*load_fn, *unload_fn, *generate_fn, *model_info_fn, context);
     }
 
-    info!("[mlx-swift] Bridge zarejestrowany — MLX inferencja idzie przez mlx-swift");
+    info!("[mlx-swift] Bridge zarejestrowany - MLX inferencja idzie przez mlx-swift");
     Ok(())
 }

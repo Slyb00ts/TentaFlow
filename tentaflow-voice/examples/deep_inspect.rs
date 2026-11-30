@@ -1,4 +1,4 @@
-// Deep inspect — zaglada do struktury ONNX bardziej niz tylko initializers
+// Deep inspect - zaglada do struktury ONNX bardziej niz tylko initializers
 use prost::Message;
 use std::env;
 use std::fs;

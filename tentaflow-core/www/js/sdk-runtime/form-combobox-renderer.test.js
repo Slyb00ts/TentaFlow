@@ -57,13 +57,13 @@ function mount(el) {
   return el;
 }
 
-/// Deterministic timer stub — debounce tests flush manually instead of
+/// Deterministic timer stub - debounce tests flush manually instead of
 /// waiting on real timers.
 function withFakeTimers(fn) {
   const timers = [];
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
-  // Ids start at 1 — debounce code treats the handle as truthy.
+  // Ids start at 1 - debounce code treats the handle as truthy.
   globalThis.setTimeout = (cb, ms) => {
     timers.push({ cb, ms, cancelled: false });
     return timers.length;
@@ -198,7 +198,7 @@ test('Combobox typing filters options + opens popover', () => {
   assertEq(opts[2].hidden, true);   // Cherry
 });
 
-test('Combobox min_search_chars gate — popover does NOT open below the limit', () => {
+test('Combobox min_search_chars gate - popover does NOT open below the limit', () => {
   setup();
   const engine = makeEngine();
   const el = mount(engine.render(comp(COMBOBOX_TAG, cbFields({
@@ -402,7 +402,7 @@ test('Combobox disabled BindRef disables input + clear', () => {
   }))));
   assertEq(el.querySelector('input').disabled, true);
   assertEq(el.querySelector('.tf-combobox-clear').disabled, true);
-  // Flip OFF — input enabled again.
+  // Flip OFF - input enabled again.
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('lock'), op: { kind: 'set', value: false } }],
@@ -511,7 +511,7 @@ test('Combobox raw component change never reaches listeners (only SDK shape)', (
   el.querySelector('.tf-combobox-option').dispatchEvent(
     new (globalThis.MouseEvent || globalThis.Event)('mousedown', { bubbles: true, cancelable: true })
   );
-  // Exactly ONE event in the SDK shape — never the raw {value: idx, label}.
+  // Exactly ONE event in the SDK shape - never the raw {value: idx, label}.
   assertEq(shapes, [{ value: 'a', kind: 'tstr' }]);
 });
 
@@ -728,7 +728,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

@@ -138,7 +138,7 @@ pub struct OrgDiffItem {
 /// day (the operations are dated writes, so nothing switches over at night).
 ///
 /// States: `draft` (being written), `pending` (waits for the approval),
-/// `approved` (approved, not applied — transient), `applied` (its operations are
+/// `approved` (approved, not applied - transient), `applied` (its operations are
 /// in the structure, dated), `withdrawn`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OrgChangeSet {

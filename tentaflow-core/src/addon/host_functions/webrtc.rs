@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addon/host_functions/webrtc.rs
-// Purpose: Generic webrtc.* host ABI — exposes the vendor-agnostic
+// Purpose: Generic webrtc.* host ABI - exposes the vendor-agnostic
 //          tentaflow-hardware WebRtcChannel to WASM addons as a dumb pipe. The
 //          addon drives signaling (offer out / answer in) and the data channel
 //          (send / poll-drain); the host owns the native peer. Robot-specific
@@ -141,7 +141,7 @@ fn lookup(addon_id: &str, channel_id: &str) -> Option<Arc<ChannelEntry>> {
         .and_then(|inner| inner.get(channel_id).map(|e| e.clone()))
 }
 
-/// Poison-safe per-channel lock — serializes set_answer/send/drain/close on one
+/// Poison-safe per-channel lock - serializes set_answer/send/drain/close on one
 /// channel so concurrent host calls can't race the staging buffer or teardown.
 fn lock_ops(entry: &ChannelEntry) -> std::sync::MutexGuard<'_, DrainPending> {
     entry.ops.lock().unwrap_or_else(|p| p.into_inner())
@@ -183,14 +183,14 @@ fn remove_bound_camera(addon_id: &str, entry: &ChannelEntry) {
 /// address the kernel routes to that peer from. The routing table is exact
 /// where a subnet guess is not: two NICs can carry the peer's /24 at once (a
 /// cluster link and the robot's Wi-Fi). The mesh transport's interface policy
-/// (`mesh.bind_ipv4`, excluded interfaces) does not apply to that answer — it
+/// (`mesh.bind_ipv4`, excluded interfaces) does not apply to that answer - it
 /// decides what the MESH advertises, and a link hidden from the mesh is often
 /// exactly the one a robot is reached over.
 ///
 /// Without a routable peer: host IPv4s kept by the mesh `AddrFilterSnapshot`
 /// (`keep_transport_ip`), narrowed to the peer's /24 when `prefer_same_subnet`
 /// is on and that leaves anything. Empty result = no usable IPv4 (create() then
-/// keeps default gathering — fail open, never brick the connect).
+/// keeps default gathering - fail open, never brick the connect).
 fn compute_ice_allowlist(
     db: &crate::db::DbPool,
     peer_ipv4: Option<&str>,
@@ -230,7 +230,7 @@ fn compute_ice_allowlist(
 }
 
 /// The local address the kernel would send from to reach `peer`. `connect()` on
-/// an unbound UDP socket only resolves the route and source address — nothing is
+/// an unbound UDP socket only resolves the route and source address - nothing is
 /// sent. `None` when there is no route.
 fn route_source_ipv4(peer: std::net::Ipv4Addr) -> Option<std::net::Ipv4Addr> {
     let sock = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)).ok()?;
@@ -582,7 +582,7 @@ pub fn webrtc_send_v1(
         }
     });
     if res.is_err() {
-        // dc not open / send failed — addon polls state.dc_open and retries.
+        // dc not open / send failed - addon polls state.dc_open and retries.
         return AbiError::Operation.as_i32();
     }
     let out = WebRtcStatusOutput { ok: true };
@@ -598,7 +598,7 @@ pub fn webrtc_send_v1(
 }
 
 // =============================================================================
-// webrtc_drain_v1 — retry-safe via per-channel staging buffer
+// webrtc_drain_v1 - retry-safe via per-channel staging buffer
 // =============================================================================
 
 pub fn webrtc_drain_v1(
@@ -758,7 +758,7 @@ pub fn webrtc_close_v1(
     )
 }
 
-/// Deterministic teardown of every channel owned by an addon — called from
+/// Deterministic teardown of every channel owned by an addon - called from
 /// `AddonManager::unregister_addon_runtime` on disable / uninstall / unload.
 pub fn cleanup_addon_channels(addon_id: &str) {
     let reg = channels();

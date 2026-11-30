@@ -57,7 +57,7 @@ fn create_org(db: &DbPool, name: &str, slug: &str) -> String {
         .org_id
 }
 
-/// Mirrors how a pooled worker's `AddonState` is configured for a call —
+/// Mirrors how a pooled worker's `AddonState` is configured for a call -
 /// only the fields relevant to `check_permission` matter here.
 fn make_state(
     db: DbPool,
@@ -95,7 +95,7 @@ fn make_state(
 }
 
 // =============================================================================
-// directory_users — org scoping
+// directory_users - org scoping
 // =============================================================================
 
 #[test]
@@ -176,7 +176,7 @@ fn users_carry_group_ids_and_no_credentials() {
 }
 
 // =============================================================================
-// directory_groups — org-scoped member counts
+// directory_groups - org-scoped member counts
 // =============================================================================
 
 #[test]
@@ -228,7 +228,7 @@ fn groups_without_members_in_caller_org_are_not_returned() {
     assert!(ids_a.contains(&g_a.as_str()));
     assert!(!ids_a.contains(&g_empty.as_str()));
 
-    // Org B has no members in either group — neither name/description may
+    // Org B has no members in either group - neither name/description may
     // leak cross-tenant (not even with a zero count).
     let out_b = test_api::groups(&db, &org_b).unwrap();
     let ids_b: Vec<&str> = out_b.groups.iter().map(|x| x.id.as_str()).collect();
@@ -269,7 +269,7 @@ fn org_returns_default_org_and_not_found_for_ghost() {
 }
 
 // =============================================================================
-// Permission gate — directory.read
+// Permission gate - directory.read
 // =============================================================================
 
 #[test]

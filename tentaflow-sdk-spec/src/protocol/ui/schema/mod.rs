@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/schema/mod.rs — codegen schema (machine-readable catalog)
+// File: protocol/ui/schema/mod.rs - codegen schema (machine-readable catalog)
 // Consumed by `tentaflow-sdk-gen` (Krok 2) and SDK generator backends (Krok 6).
 // Auto-generated `data.rs` is re-built by `scripts/gen_schema.py`.
 // =============================================================================
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn union_registry_known_wire_kinds_match_catalog() {
         // Spot-check unions whose wire_kinds came from manual overrides or
-        // computed helpers — guards against future regressions in the
+        // computed helpers - guards against future regressions in the
         // generator.
         let by_name = |n: &str| {
             ALL_TAGGED_UNIONS
@@ -437,7 +437,7 @@ mod tests {
 
     #[test]
     fn registry_covers_all_chunks() {
-        // Sanity counts per chunk — keeps the generator output honest.
+        // Sanity counts per chunk - keeps the generator output honest.
         let by_section = |s: &'static str| ALL_COMPONENTS.iter().filter(|c| c.section == s).count();
         assert_eq!(by_section(section::MOLECULES), 12, "§2 Molecules");
         assert_eq!(by_section(section::LAYOUT), 19, "§3 Layout");

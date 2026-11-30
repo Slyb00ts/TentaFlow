@@ -1,8 +1,8 @@
 // =============================================================================
 // File: router.test.js
 // Description: The router's leave guard. `unmount` is TOLD, not asked, so a
-// screen holding work that exists nowhere else — the TentaQuant notebook keeps
-// its cells in the open view until a save lands — needs one place to refuse a
+// screen holding work that exists nowhere else - the TentaQuant notebook keeps
+// its cells in the open view until a save lands - needs one place to refuse a
 // navigation. `canUnmount` is that place, and these cases pin what a refusal
 // does: no teardown, no mount, and an address bar that still names the screen
 // the user is actually on.
@@ -71,7 +71,7 @@ test('re-mounting the same screen is not a leave and is never refused', async ()
   asked.length = 0;
 
   // The shell repaints itself onto the same view after a language change, and
-  // it has already emptied #main by then — a guard that could refuse here would
+  // it has already emptied #main by then - a guard that could refuse here would
   // leave the user looking at nothing.
   release = false;
   assert.equal(await Router.navigate('guarded'), true);

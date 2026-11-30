@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Konta agentów · Agent: silnik i konto (G01)</title>
+<title>TentaFlow - Konta agentów · Agent: silnik i konto (G01)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/accounts.css?v=2">
@@ -63,7 +63,7 @@
   <div class="screen-header">
     <span class="num">G01</span>
     <h2>Szczegóły agenta · Konfiguracja</h2>
-    <div class="desc">Kopia ekranu agenci-20260822/A02 — zmienia się WYŁĄCZNIE sekcja „Model i generowanie”: wybór Model LLM / Aplikacja CLI oraz konto globalne albo konto użytkownika. Reszta konfiguracji agenta bez zmian.</div>
+    <div class="desc">Kopia ekranu agenci-20260822/A02 - zmienia się WYŁĄCZNIE sekcja „Model i generowanie”: wybór Model LLM / Aplikacja CLI oraz konto globalne albo konto użytkownika. Reszta konfiguracji agenta bez zmian.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -94,7 +94,7 @@
       </aside>
 
       <main class="main">
-        <!-- breadcrumb — ten sam wzorzec co szczegóły addonu -->
+        <!-- breadcrumb - ten sam wzorzec co szczegóły addonu -->
         <div class="breadcrumb">
           <!-- wraca na A01 -->
           <span class="crumb" onclick="location.href='a01-lista.html'">Agenci</span>
@@ -102,7 +102,7 @@
           <span class="crumb current">Generator scenariuszy</span>
         </div>
 
-        <!-- detail-header — kanoniczny nagłówek aplikacji -->
+        <!-- detail-header - kanoniczny nagłówek aplikacji -->
         <div class="detail-header">
           <div class="big-ico bot"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4M8 4h8"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg></div>
           <div class="d-meta">
@@ -166,9 +166,9 @@
 
 Zasady:
 1. Analizuj przekazane wymagania sekcja po sekcji; dla każdej ścieżki biznesowej zaproponuj przypadki pozytywne, negatywne i brzegowe.
-2. Zanim napiszesz scenariusze, sprawdź wiedzę projektu (project_search) — istniejące przypadki pomijaj, duplikaty oznaczaj.
+2. Zanim napiszesz scenariusze, sprawdź wiedzę projektu (project_search) - istniejące przypadki pomijaj, duplikaty oznaczaj.
 3. Gdy wymaganie jest niejednoznaczne, zadaj pytanie użytkownikowi (ask_user) zamiast zgadywać.
-4. Każdy przypadek zapisuj przez project_case_save — jeden przypadek = jedno wywołanie.
+4. Każdy przypadek zapisuj przez project_case_save - jeden przypadek = jedno wywołanie.
 5. Język przypadków: {{jezyk}}. Format: kroki akcja/oczekiwany rezultat.</textarea>
             <div class="pe-foot">
               <span class="pe-count">682 znaki · ok. 170 tokenów</span>
@@ -214,7 +214,7 @@ Zasady:
                 <option>minimal</option>
                 <option>maximal</option>
               </select>
-              <div class="hint">Temperatura nie dotyczy aplikacji CLI — pole ukryte.</div>
+              <div class="hint">Temperatura nie dotyczy aplikacji CLI - pole ukryte.</div>
             </div>
           </div>
           <div class="field" style="margin-bottom:0;">
@@ -222,10 +222,10 @@ Zasady:
             <div class="pick">
               <div class="pick-card">
                 <h4><span class="toggle"></span> Konto globalne</h4>
-                <p>Zawsze to samo, wskazane konto organizacji — niezależnie od tego, kto prowadzi sesję.</p>
+                <p>Zawsze to samo, wskazane konto organizacji - niezależnie od tego, kto prowadzi sesję.</p>
                 <select class="select" style="margin-top:8px" disabled>
-                  <option>Claude Code — firma (zespol@euvic.pl)</option>
-                  <option>Claude Code — klucz API (CI)</option>
+                  <option>Claude Code - firma (zespol@euvic.pl)</option>
+                  <option>Claude Code - klucz API (CI)</option>
                 </select>
               </div>
               <div class="pick-card sel">

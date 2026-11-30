@@ -1,11 +1,11 @@
-// ===== File: regex.rs — regex (common subset) → grammar AST =====
+// ===== File: regex.rs - regex (common subset) → grammar AST =====
 // Compiles a regular expression to the same grammar AST as GBNF/JSON-schema,
 // so the identical automaton enforces it. Supported: literals, `.`
 // (any-but-newline), character classes `[...]` with ranges/negation and the
 // shorthands `\d \w \s \D \W \S`, groups `(...)`/`(?:...)`, alternation `|`,
 // and the quantifiers `* + ?` and `{n}` / `{n,}` / `{n,m}` (an optional
 // trailing lazy `?` is accepted and ignored). Anchors `^`/`$` are accepted and
-// ignored — a constrained decode always matches the full generated span.
+// ignored - a constrained decode always matches the full generated span.
 // Backreferences, lookarounds and named groups are not supported.
 
 use forge_types::{ForgeError, Result};

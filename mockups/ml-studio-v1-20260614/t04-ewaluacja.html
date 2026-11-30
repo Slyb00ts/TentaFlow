@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: t04-ewaluacja.html — Ewaluacja modelu na teście (metryki, macierz pomyłek,
+     Plik: t04-ewaluacja.html - Ewaluacja modelu na teście (metryki, macierz pomyłek,
            per-klasa, ważność cech), wariant anomalii i deploy z manifestem TOML.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Ewaluacja i deploy</title>
+<title>TentaFlow - ML Studio · Ewaluacja i deploy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -63,7 +63,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Ewaluacja i deploy</h1>
+  <h1>ML Studio - Ewaluacja i deploy</h1>
   <p class="lead">
     Ostatni krok: ocena wybranego modelu na <strong>zbiorze testowym</strong> (nigdy nie widzianym podczas treningu),
     wyjaśnienie które cechy decydowały, oraz wdrożenie. Manifest TOML generowany na końcu opisuje dokładnie, co i jak
@@ -72,7 +72,7 @@
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-target"/></svg>Metryki na teście</h3>
-      <p>F1/Acc/ROC-AUC liczone na 15% danych odłożonych na sam koniec — uczciwa ocena.</p>
+      <p>F1/Acc/ROC-AUC liczone na 15% danych odłożonych na sam koniec - uczciwa ocena.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-grid"/></svg>Macierz i cechy</h3>
@@ -88,7 +88,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">T4</span>
-    <h2>Ewaluacja i deploy — metryki, macierz, ważność cech, manifest (zakładka „Ewaluacja”)</h2>
+    <h2>Ewaluacja i deploy - metryki, macierz, ważność cech, manifest (zakładka „Ewaluacja”)</h2>
     <div class="desc">stat-cards · macierz pomyłek · per-klasa · feature importance · anomalie · deploy.</div>
   </div>
 
@@ -183,7 +183,7 @@
               <div class="cm-cell heatmap-cell lvl-1">20</div>
               <div class="cm-cell diag heatmap-cell lvl-2">199<span class="cm-sub">poprawne</span></div>
             </div>
-            <div class="text-xs text-3 mt-md">Najczęstsza pomyłka: 34 przesyłki „średnie” sklasyfikowane jako „niskie” — typowe dla sąsiednich klas ryzyka.</div>
+            <div class="text-xs text-3 mt-md">Najczęstsza pomyłka: 34 przesyłki „średnie” sklasyfikowane jako „niskie” - typowe dla sąsiednich klas ryzyka.</div>
           </section>
 
           <!-- Per-klasa -->
@@ -200,7 +200,7 @@
                 <tr><td class="fw-700">wysokie</td><td class="mono">0.881</td><td class="mono">0.900</td><td class="mono fw-700">0.890</td><td class="mono text-2">221</td></tr>
               </tbody>
             </table>
-            <div class="text-xs text-3 mt-md">Klasa „wysokie” ma najniższe F1 — to najrzadsza klasa (221 wierszy w teście). Dlatego optymalizowaliśmy F1 makro, nie accuracy.</div>
+            <div class="text-xs text-3 mt-md">Klasa „wysokie” ma najniższe F1 - to najrzadsza klasa (221 wierszy w teście). Dlatego optymalizowaliśmy F1 makro, nie accuracy.</div>
           </section>
         </div>
 
@@ -225,7 +225,7 @@
         <!-- WARIANT ANOMALIE -->
         <section class="section-card ml-enter ml-enter-3" style="border-color:rgba(245,158,11,0.4);">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-anomaly"/></svg>Wariant: wykrywanie anomalii — czujniki temperatury cysterny</div>
+            <div class="title"><svg class="icon"><use href="#i-anomaly"/></svg>Wariant: wykrywanie anomalii - czujniki temperatury cysterny</div>
             <span class="chip warning"><span class="dot"></span>7 anomalii ponad próg 0.82</span>
           </div>
           <p class="section-sub">Jeśli silnikiem był IsolationForest (nie AutoML), ewaluacja wygląda inaczej: szereg czasowy ze scoringiem i progiem zamiast macierzy klas.</p>

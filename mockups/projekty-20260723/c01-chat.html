@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Chat projektu (C01)</title>
+<title>TentaFlow - Projekty · Chat projektu (C01)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
@@ -142,7 +142,7 @@
   <div class="screen-header">
     <span class="num">C01</span>
     <h2>Chat projektu</h2>
-    <div class="desc">Rozmawiaj z projektem w języku naturalnym. Asystent odpowiada w oparciu o bazę wiedzy i cytuje źródła — z odpowiedzi możesz utworzyć zadanie w projekcie. Rozmowy są prywatne — widzisz tylko własne.</div>
+    <div class="desc">Rozmawiaj z projektem w języku naturalnym. Asystent odpowiada w oparciu o bazę wiedzy i cytuje źródła - z odpowiedzi możesz utworzyć zadanie w projekcie. Rozmowy są prywatne - widzisz tylko własne.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -221,7 +221,7 @@
             <div class="chat-list-head">
               <!-- akcja inline: nowa rozmowa (czyści panel po prawej, brak okna) -->
               <button class="btn btn-primary btn-sm" style="width:100%; justify-content:center;"><svg class="icon"><use href="#i-plus"/></svg>Nowa rozmowa</button>
-              <div style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-3); margin-top:6px; padding:0 2px;"><svg class="icon" style="width:11px; height:11px;"><use href="#i-eye"/></svg>Rozmowy są prywatne — widzisz tylko własne</div>
+              <div style="display:flex; align-items:center; gap:5px; font-size:10.5px; color:var(--text-3); margin-top:6px; padding:0 2px;"><svg class="icon" style="width:11px; height:11px;"><use href="#i-eye"/></svg>Rozmowy są prywatne - widzisz tylko własne</div>
             </div>
             <div class="search-box" style="margin-bottom:6px;">
               <svg class="icon"><use href="#i-search"/></svg>
@@ -320,11 +320,11 @@
                 <div class="cm-av"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg></div>
                 <div class="cm-col">
                   <div class="chat-bubble">
-                    W portalu B2B płatność kartą przechodzi przez zewnętrznego operatora (bramka Przelewy24), a portal <b>nie przechowuje pełnych danych karty</b> — zapisywany jest wyłącznie token płatności oraz 4 ostatnie cyfry <a class="chat-cite" href="#src1" title="Specyfikacja API v2.pdf, s. 24">1</a>.
+                    W portalu B2B płatność kartą przechodzi przez zewnętrznego operatora (bramka Przelewy24), a portal <b>nie przechowuje pełnych danych karty</b> - zapisywany jest wyłącznie token płatności oraz 4 ostatnie cyfry <a class="chat-cite" href="#src1" title="Specyfikacja API v2.pdf, s. 24">1</a>.
                     <br><br>
                     Kluczowe wymagania:
                     <br>• Transakcja musi być autoryzowana w trybie 3‑D Secure 2 dla kwot powyżej 250 zł <a class="chat-cite" href="#src1" title="Specyfikacja API v2.pdf, s. 26">1</a>.
-                    <br>• Dane karty nie mogą trafiać do logów aplikacji ani do bazy wiedzy — obowiązuje maskowanie PAN <a class="chat-cite" href="#src2" title="Wymagania bezpieczeństwa.docx, rozdz. 4.2">2</a>.
+                    <br>• Dane karty nie mogą trafiać do logów aplikacji ani do bazy wiedzy - obowiązuje maskowanie PAN <a class="chat-cite" href="#src2" title="Wymagania bezpieczeństwa.docx, rozdz. 4.2">2</a>.
                     <br>• Endpoint <span class="mono">POST /orders/{id}/payment</span> przyjmuje wyłącznie token bramki, nigdy surowego numeru karty <a class="chat-cite" href="#src3" title="openapi.yaml">3</a>.
                     <br><br>
                     Podsumowując: dane karty są poza zakresem systemu (PCI‑DSS SAQ‑A), a checkout operuje na tokenach.

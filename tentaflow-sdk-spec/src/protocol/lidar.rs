@@ -1,7 +1,7 @@
 // =============================================================================
-// File: protocol/lidar.rs — canonical, vendor-agnostic LiDAR point-cloud frame
+// File: protocol/lidar.rs - canonical, vendor-agnostic LiDAR point-cloud frame
 // Purpose: a FIXED little-endian binary layout for a single point-cloud frame.
-// The bulk (points) is packed f32 — NOT CBOR — so a robot addon can emit tens
+// The bulk (points) is packed f32 - NOT CBOR - so a robot addon can emit tens
 // of thousands of points per frame with one preallocated buffer and a single
 // WASM->host copy, never touching JSON on the metered service tick. Every robot
 // driver addon (Go2 today, others later) decodes its vendor-specific sensor
@@ -17,20 +17,20 @@
 /// body layout, so a stale v1 decoder fails closed instead of misreading offsets.
 pub const LIDAR_FRAME_VERSION: u8 = 2;
 
-/// Layout tag: 3 little-endian f32 per point — interleaved `[x, y, z]` (meters).
+/// Layout tag: 3 little-endian f32 per point - interleaved `[x, y, z]` (meters).
 pub const LIDAR_LAYOUT_XYZ: u8 = 3;
-/// Layout tag: 4 little-endian f32 per point — interleaved `[x, y, z, intensity]`.
+/// Layout tag: 4 little-endian f32 per point - interleaved `[x, y, z, intensity]`.
 pub const LIDAR_LAYOUT_XYZI: u8 = 4;
 // Tag 5 is RETIRED: it was a short-lived INTERLEAVED i16 variant `[ix,iy,iz,…]`.
 // Planar got its own tag (6) so any leftover interleaved frame fails closed in the
 // decoder instead of being misread as three planes. Do not reuse value 5.
 //
-/// Layout tag: i16 grid indices in PLANAR order — all `ix` (point_count × i16),
+/// Layout tag: i16 grid indices in PLANAR order - all `ix` (point_count × i16),
 /// then all `iy`, then all `iz`. Reconstruct world meters as
 /// `coord[k] = origin[k] + idx[k] * resolution`. Half the wire bytes of `XYZ`
 /// (6 vs 12 B/point) and LOSSLESS for grid-aligned sources (voxel maps). Planar
-/// (not interleaved) so each component plane is a long, low-entropy run — `iy`/`iz`
-/// barely change along a scan row — which `LIDAR_FLAG_LZ4_BODY` then compresses far
+/// (not interleaved) so each component plane is a long, low-entropy run - `iy`/`iz`
+/// barely change along a scan row - which `LIDAR_FLAG_LZ4_BODY` then compresses far
 /// better than interleaved `[ix,iy,iz,…]` (where fast-varying `ix` breaks the runs).
 pub const LIDAR_LAYOUT_XYZ_I16_PLANAR: u8 = 6;
 
@@ -71,7 +71,7 @@ pub const LIDAR_HEADER_LEN: usize = 44;
 
 /// Byte offset of the `host_send_us` i64 field inside the fixed header. The host
 /// pump overwrites these 8 LE bytes in place just before broadcasting, so it must
-/// not hardcode the offset — reuse this constant.
+/// not hardcode the offset - reuse this constant.
 pub const LIDAR_HOST_SEND_US_OFFSET: usize = 20;
 
 /// Parsed/serializable view of the fixed frame header. `layout` is the f32
@@ -174,7 +174,7 @@ impl LidarFrameHeader {
 
     /// Parse a header from the first `LIDAR_HEADER_LEN` bytes of `bytes`.
     /// Returns `None` if the slice is too short, the version is unknown, the
-    /// reserved field is non-zero, or the layout tag is not recognized — a
+    /// reserved field is non-zero, or the layout tag is not recognized - a
     /// malformed header is rejected rather than interpreted loosely.
     pub fn decode_header(bytes: &[u8]) -> Option<LidarFrameHeader> {
         if bytes.len() < LIDAR_HEADER_LEN {

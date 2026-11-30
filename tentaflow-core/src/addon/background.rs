@@ -1,8 +1,8 @@
-// ===== File: addon/background.rs — an addon's own tool, run off the caller's thread =====
+// ===== File: addon/background.rs - an addon's own tool, run off the caller's thread =====
 //
 // A service addon's tick is one blocking call into its WASM instance; anything
 // slow inside it (reaching a robot that does not answer: up to a minute of
-// network timeouts) stalls every later tick — telemetry, sensors, watchdogs.
+// network timeouts) stalls every later tick - telemetry, sensors, watchdogs.
 // An addon hands such work to the host instead: the host runs one of the
 // addon's OWN tools on a regular worker instance and the tick returns at once.
 //

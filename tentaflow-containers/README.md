@@ -1,6 +1,6 @@
 # tentaflow-containers
 
-Definicje silnikow AI integrowanych z TentaFlow — kontenery Docker, natywne
+Definicje silnikow AI integrowanych z TentaFlow - kontenery Docker, natywne
 binarki i bundle Pythonowe, zorganizowane w 12 kategorii funkcjonalnych.
 
 ## Struktura katalogu
@@ -46,17 +46,17 @@ ma silniki danego typu. Pusty `_services/` z `.gitkeep` jest w kazdej kategorii.
 
 Kazdy kontener Docker sklada sie z:
 
-- **Silnik AI** (vLLM, whisper.cpp, Sherpa, XTTS itp.) — uruchamiany w kontenerze,
+- **Silnik AI** (vLLM, whisper.cpp, Sherpa, XTTS itp.) - uruchamiany w kontenerze,
   nasluchuje na `localhost` (wewnatrz kontenera) na wlasnym API HTTP.
-- **Sidecar QUIC** (`tentaflow-sidecar`) — generyczna binarka Rust, nasluchuje
+- **Sidecar QUIC** (`tentaflow-sidecar`) - generyczna binarka Rust, nasluchuje
   QUIC na porcie 5000, tlumaczy QUIC/CBOR ↔ lokalne HTTP silnika. Rola wybierana
   przez `/data/config.toml`. Dzieki temu kazdy kontener uzywa tej samej binarki
   a roznia sie tylko silnikiem i konfiguracja.
 - **Dockerfile** multistage: builder + runtime.
-- **entrypoint.sh** — startuje silnik w tle + sidecar na pierwszym planie.
-- **config.default.toml** — rola + aliasy modelow + upstream URL.
+- **entrypoint.sh** - startuje silnik w tle + sidecar na pierwszym planie.
+- **config.default.toml** - rola + aliasy modelow + upstream URL.
 
-Sidecar zyje w `tentaflow-containers/sidecar/` jako wspolny crate Rust —
+Sidecar zyje w `tentaflow-containers/sidecar/` jako wspolny crate Rust -
 kazdy Dockerfile go kopiuje przez `COPY tentaflow-containers/sidecar /build/...`
 i buduje raz per obraz.
 
@@ -88,8 +88,8 @@ i buduje raz per obraz.
 ```
 
 Zmienne srodowiskowe:
-- `REGISTRY` — registry docelowe (domyslnie `ghcr.io/slyb00ts`)
-- `TAG` — tag obrazu (domyslnie `latest`)
+- `REGISTRY` - registry docelowe (domyslnie `ghcr.io/slyb00ts`)
+- `TAG` - tag obrazu (domyslnie `latest`)
 
 ### Natywne binarki
 
@@ -112,9 +112,9 @@ identyfikator, kategoria, warianty deployment (`docker`/`native`/`python-bundle`
 wymagania GPU, mapa portow, aliasy modeli. `tentaflow-core/build.rs` odczytuje
 wszystkie manifesty przy `cargo build`, waliduje 9 regul semantycznych i generuje:
 
-- Rust const w `$OUT_DIR/services_generated.rs` — uzywany przez
+- Rust const w `$OUT_DIR/services_generated.rs` - uzywany przez
   `tentaflow-core/src/services/manifest/registry.rs`
-- JS module `tentaflow-core/www/js/generated/services-manifest.js` —
+- JS module `tentaflow-core/www/js/generated/services-manifest.js` -
   konsumowany przez `www/js/modules/catalog/manifest-store.js` w GUI
 
 Pelna specyfikacja: [`_schema/SCHEMA.md`](./_schema/SCHEMA.md) (sekcje, pola,
@@ -125,11 +125,11 @@ edytorze: [`_schema/schema.json`](./_schema/schema.json).
 
 Kazdy `[[variant]]` typu `docker` ma dwie opcje instalacji:
 
-- **Build** — lokalny `docker build` z `[variant.build].context_path`. Zawsze
+- **Build** - lokalny `docker build` z `[variant.build].context_path`. Zawsze
   dostepne (Free).
-- **Download** — pull prebuilt image z `[variant.download].image`. Wymaga
+- **Download** - pull prebuilt image z `[variant.download].image`. Wymaga
   TentaFlow Pro (sprawdzane przez `tentaflow-core/src/license/checker.rs`).
-  W v1 wszystkie `download.enabled = false` — infrastruktura przygotowana
+  W v1 wszystkie `download.enabled = false` - infrastruktura przygotowana
   pod Pro, zadne obrazy nie sa publikowane.
 
 ### Jak dodac nowy silnik
@@ -137,7 +137,7 @@ Kazdy `[[variant]]` typu `docker` ma dwie opcje instalacji:
 Procedura krok po kroku w `_schema/SCHEMA.md` (sekcja "Jak dodac nowy silnik").
 W skrocie: utworz katalog buildu (`docker/<id>/` lub `native/<id>/` lub
 `python/<id>/`), napisz `_services/<id>.toml` zgodny ze schema, uruchom
-`cargo build` w `tentaflow-core/` — walidator zaakceptuje albo zwroci blad.
+`cargo build` w `tentaflow-core/` - walidator zaakceptuje albo zwroci blad.
 
 ## Deploy
 

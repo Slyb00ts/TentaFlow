@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/recording.rs — GET /recordings/<ref> signed-URL handler
+// File: api/recording.rs - GET /recordings/<ref> signed-URL handler
 // =============================================================================
 //
 // Public, addon-facing endpoint that returns the bytes of a snapshot PNG or
@@ -8,7 +8,7 @@
 // `UrlScope::Recording`; the `ref` path component and the `?ref=` query
 // parameter must match. Multi-use within TTL is allowed (60-3600 s).
 //
-// Every fetch — ok, denied, expired, missing, purged — writes a row to
+// Every fetch - ok, denied, expired, missing, purged - writes a row to
 // `audit_log` with `action='recording_url_access'` and `risk_class` copied
 // from the row's `retention_class`. This keeps the chain-of-custody bound to
 // the addon that originally saved the artifact even though the HTTP layer
@@ -24,7 +24,7 @@ use crate::services::recording::recording_base_dir;
 use crate::services::signed_urls::{SignedUrlError, SignedUrlIssuer};
 
 /// Strict reference-format gate. Snapshot refs are `snap_<uuid>`, segment
-/// refs are `clip_<uuid>` — anything else is impossible to reach via the
+/// refs are `clip_<uuid>` - anything else is impossible to reach via the
 /// issuer and would only cost a futile DB SELECT + HMAC verify.
 pub fn validate_ref_format(ref_id: &str) -> bool {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
@@ -100,19 +100,19 @@ impl RecordingOutcome {
 /// Wire-mapped by the HTTP layer to 200 / 206 / 403 / 404 / 500.
 #[derive(Debug)]
 pub enum RecordingFileOutcome {
-    /// Open handle + size — the HTTP layer STREAMS it (optionally a byte range),
+    /// Open handle + size - the HTTP layer STREAMS it (optionally a byte range),
     /// so a multi-GB clip never lands in memory and `<video>` can seek.
     Ok { file: tokio::fs::File, size: u64 },
-    /// File row exists in DB but the on-disk file is gone — wire-mapped to 404
+    /// File row exists in DB but the on-disk file is gone - wire-mapped to 404
     /// rather than 500 because the caller's signed URL is now stale.
     FileMissing,
-    /// On-disk file size disagrees with the size recorded in the DB row —
+    /// On-disk file size disagrees with the size recorded in the DB row -
     /// corruption / tampering signal, surfaces as 500 with audit error.
     FileIntegrityError,
     /// Generic IO failure (permissions, FS error other than NotFound).
     IoError,
     /// `file_path` from DB resolves outside the recordings base dir, or the
-    /// target is a symlink. Indicates DB tampering — surfaces as 403.
+    /// target is a symlink. Indicates DB tampering - surfaces as 403.
     PathTraversal,
 }
 
@@ -163,7 +163,7 @@ impl RecordingFileOutcome {
 }
 
 /// Parsed query parameters for `/recordings/<ref>?token=&exp=&ref=`. Values
-/// are URL-decoded into owned strings — the issuer's `query_string()` helper
+/// are URL-decoded into owned strings - the issuer's `query_string()` helper
 /// %-encodes `+` / `/` / `=` in the base64 token, so the raw query bytes are
 /// not directly usable as the signature material.
 #[derive(Debug, Default)]
@@ -376,7 +376,7 @@ pub async fn read_recording_file(
 /// Inner step kept separate so the path-containment / canonicalisation logic
 /// can be exercised without touching `audit_log`.
 async fn read_recording_file_inner(file_path: &str, expected_size: i64) -> RecordingFileOutcome {
-    // Reject symlinks BEFORE canonicalize — canonicalize would silently
+    // Reject symlinks BEFORE canonicalize - canonicalize would silently
     // resolve them. The recorder never writes symlinks, so a symlink in the
     // `file_path` column means the DB has been tampered with.
     match tokio::fs::symlink_metadata(file_path).await {
@@ -398,7 +398,7 @@ async fn read_recording_file_inner(file_path: &str, expected_size: i64) -> Recor
 
     // Containment check. Strict production rule: canonical path must live
     // under canonical(recording_base_dir()). The segment scan is an extra
-    // defence-in-depth — both must agree. A DB-tampered `/etc/passwd`, or
+    // defence-in-depth - both must agree. A DB-tampered `/etc/passwd`, or
     // a planted `/some/other/.tentaflow/recordings/blob` outside the real
     // base, are rejected.
     //
@@ -440,7 +440,7 @@ async fn read_recording_file_inner(file_path: &str, expected_size: i64) -> Recor
 /// fail the prefix check in production).
 ///
 /// Falls back to segment-scan-only if the base directory cannot be resolved
-/// or canonicalised — this branch is only taken when HOME is mid-flight
+/// or canonicalised - this branch is only taken when HOME is mid-flight
 /// mutated by parallel test setup. The traversal vector `/etc/passwd` fails
 /// the segment scan regardless, so the security guarantee is preserved.
 async fn path_within_recordings_base(canonical: &std::path::Path) -> bool {
@@ -517,7 +517,7 @@ fn audit_recording_file_access(
     }
 }
 
-/// Cap user-agent to 256 chars — defensive: clients can send arbitrary
+/// Cap user-agent to 256 chars - defensive: clients can send arbitrary
 /// headers, and we don't want to bloat `audit_log.details` JSON.
 fn truncate_ua(ua: &str) -> String {
     ua.chars().take(256).collect()

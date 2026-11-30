@@ -13,7 +13,7 @@ use tracing::{info, warn};
 
 use crate::db::DbPool;
 
-/// Domyslny port Ray GCS — ten sam, ktorego uzywa deploy.
+/// Domyslny port Ray GCS - ten sam, ktorego uzywa deploy.
 const RAY_PORT: u16 = 6379;
 
 /// Pomocnik: aktualizuje status serwisu powiazanego z danym deploymentem klastra.
@@ -50,10 +50,10 @@ fn update_service_status_for_deployment(
 
 /// Rekoncyliacja przy starcie procesu.
 ///
-/// `deploying` — deploy byl w trakcie wykonywania w zadanym tokio tasku, ktory
+/// `deploying` - deploy byl w trakcie wykonywania w zadanym tokio tasku, ktory
 /// zginal. Oznaczamy jako `failed`.
 ///
-/// `running`, `starting`, `stopped` — po restarcie serwera silnik nie serwuje od razu,
+/// `running`, `starting`, `stopped` - po restarcie serwera silnik nie serwuje od razu,
 /// ale zamiast porzucac deployment jako trwale `stopped`, oznaczamy go jako `degraded`
 /// i pozwalamy petli zdrowia na weryfikacje obecnosci peerow w mesh i automatyczny start.
 pub fn reconcile_on_startup(db: &DbPool) {
@@ -62,7 +62,7 @@ pub fn reconcile_on_startup(db: &DbPool) {
         for d in deploying {
             info!(
                 deployment_cluster_id = %d.deployment_cluster_id,
-                "cluster health: deploy przerwany restartem procesu — deploying -> failed"
+                "cluster health: deploy przerwany restartem procesu - deploying -> failed"
             );
             let _ = crate::db::repository::set_cluster_deployment_status(
                 db,
@@ -86,7 +86,7 @@ pub fn reconcile_on_startup(db: &DbPool) {
             info!(
                 deployment_cluster_id = %d.deployment_cluster_id,
                 old_status = %d.status,
-                "cluster health: rekoncyliacja po starcie — oczekiwanie na gotowosc mesh -> degraded"
+                "cluster health: rekoncyliacja po starcie - oczekiwanie na gotowosc mesh -> degraded"
             );
             let _ = crate::db::repository::set_cluster_deployment_status(
                 db,
@@ -202,7 +202,7 @@ pub fn spawn_health_loop(
                         info!(
                             deployment_cluster_id = %d.deployment_cluster_id,
                             offline_peer = %offline_peer,
-                            "cluster health: peer offline w mesh — oznaczam degraded i czekam na polaczenie noda"
+                            "cluster health: peer offline w mesh - oznaczam degraded i czekam na polaczenie noda"
                         );
                         let _ = crate::db::repository::set_cluster_deployment_status(
                             &db,
@@ -251,7 +251,7 @@ pub fn spawn_health_loop(
 
                     warn!(
                         deployment_cluster_id = %d.deployment_cluster_id,
-                        "cluster health: proces serwowania dziala ponad 5 minut bez wystawienia portu — resetuje"
+                        "cluster health: proces serwowania dziala ponad 5 minut bez wystawienia portu - resetuje"
                     );
                 }
 
@@ -265,7 +265,7 @@ pub fn spawn_health_loop(
 
                 info!(
                     deployment_cluster_id = %d.deployment_cluster_id,
-                    "cluster health: wszyscy partnerzy online w mesh — uruchamiam zsynchronizowany restart klastra"
+                    "cluster health: wszyscy partnerzy online w mesh - uruchamiam zsynchronizowany restart klastra"
                 );
                 last_start_attempt.insert(d.deployment_cluster_id.clone(), std::time::Instant::now());
 

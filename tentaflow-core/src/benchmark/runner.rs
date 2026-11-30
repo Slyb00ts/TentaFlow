@@ -1,4 +1,4 @@
-// ===== File: benchmark/runner.rs — executes a benchmark run: targets × scenarios, aggregates and persists results, emits progress =====
+// ===== File: benchmark/runner.rs - executes a benchmark run: targets × scenarios, aggregates and persists results, emits progress =====
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -24,7 +24,7 @@ use super::types::{
 pub type ProgressFn = Arc<dyn Fn(BenchEvent) + Send + Sync>;
 
 /// Runs one benchmark run to completion. Targets execute strictly one after
-/// another (never in parallel with each other) — concurrent targets would
+/// another (never in parallel with each other) - concurrent targets would
 /// contend for the same GPUs/network and skew every number.
 /// Cancellation: `cancel` is checked between requests; a cancelled run keeps
 /// the results persisted so far and finishes with status 'cancelled'.
@@ -184,7 +184,7 @@ async fn execute(
 
 /// Single 1-token generation whose only purpose is to record WHERE an
 /// in-process target actually landed (backend kind + serving node) and to fail
-/// loudly up front when the model cannot be reached at all — otherwise a
+/// loudly up front when the model cannot be reached at all - otherwise a
 /// mistyped model name only surfaces as a wall of error samples minutes later.
 /// Deliberately not run for HTTP targets: their address is the target.
 async fn probe_route(
@@ -226,7 +226,7 @@ fn run_scenario_variants(
         message: format!("{} variants collected", outcomes.len()),
     });
     for outcome in outcomes {
-        // A cancelled variant may come back with zero samples — nothing to store.
+        // A cancelled variant may come back with zero samples - nothing to store.
         if outcome.samples.is_empty() {
             continue;
         }

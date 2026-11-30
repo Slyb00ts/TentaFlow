@@ -1,5 +1,5 @@
 /* =============================================================================
-   org-structure-handover.css — the handover screen "Do przekazania" (mockup
+   org-structure-handover.css - the handover screen "Do przekazania" (mockup
    F07) of the org structure and its counter in the header. Layout only:
    controls are tf-* components styled by controls.css. Nothing here clips
    text: every cell wraps, so a long task title or a long German label grows

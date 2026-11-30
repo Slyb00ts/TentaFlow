@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bin/self_test.rs — verify a `catalog-manifest/v1.cbor` payload
+// File: bin/self_test.rs - verify a `catalog-manifest/v1.cbor` payload
 //
 // Reads a manifest from stdin (or `--file <path>`), decodes it as a
 // `ManifestEnvelope`, then runs three checks:
-//   1) standalone invariant validation (no registry — wire grammar +
+//   1) standalone invariant validation (no registry - wire grammar +
 //      ComponentRef / Enum / Inline target resolution + uniqueness),
 //   2) equivalence vs the in-process registry,
 //   3) byte-canonical re-encoding round-trip.

@@ -1,4 +1,4 @@
-// ===== File: parse/lower.rs — abstract semantic graph to circuit IR =====
+// ===== File: parse/lower.rs - abstract semantic graph to circuit IR =====
 
 use std::collections::HashMap;
 use std::f64::consts::{E, PI, TAU};

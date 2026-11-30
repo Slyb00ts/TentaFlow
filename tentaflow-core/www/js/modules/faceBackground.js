@@ -107,7 +107,7 @@ export const FaceBackground = {
   },
 
   /**
-   * Embed mode — creates a <tf-face> element inside the given container.
+   * Embed mode - creates a <tf-face> element inside the given container.
    * `fullscreen` lets the face fill and scale to its host (the host decides the
    * geometry in CSS); `track` is the tf-face tracking list ("pointer", "gyro").
    * Returns a handle compatible with the old embed() API.

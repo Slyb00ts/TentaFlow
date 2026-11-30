@@ -5,7 +5,7 @@
 # =============================================================================
 
 # --- Nemotron-OCR na CUDA ---
-# Wariant devel (nie runtime) — pakiet nemotron-ocr buduje rozszerzenie CUDA
+# Wariant devel (nie runtime) - pakiet nemotron-ocr buduje rozszerzenie CUDA
 # (torch CUDAExtension), wiec nvcc/toolkit CUDA musi byc dostepny przy instalacji.
 FROM nvidia/cuda:13.0.3-cudnn-devel-ubuntu24.04
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -17,10 +17,10 @@ RUN python3 -m venv /opt/ocr-venv
 ENV PATH="/opt/ocr-venv/bin:$PATH"
 RUN pip install --no-cache-dir --upgrade pip wheel
 
-# torch+torchvision cu130 dla B300 (sm_103) — domyslny PyPI to wariant CPU/cu129.
+# torch+torchvision cu130 dla B300 (sm_103) - domyslny PyPI to wariant CPU/cu129.
 # Instalujemy je PRZED pakietem nemotron-ocr, zeby pip uznal torch>=2.8 /
 # torchvision>=0.23 za spelnione i NIE nadpisal ich wariantem CPU z PyPI.
-# nvidia/nemotron-ocr-v1 to NIE model transformers — to pakiet z wlasnym
+# nvidia/nemotron-ocr-v1 to NIE model transformers - to pakiet z wlasnym
 # pipeline'em (detector+recognizer+relational) i rozszerzeniem C++ budowanym
 # przez hatch_build.py, dlatego instalujemy go ze zrodel HF z --no-build-isolation
 # (build widzi juz zainstalowany torch). Wagi .pth pobiera pipeline w runtime.

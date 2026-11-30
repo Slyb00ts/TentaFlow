@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: db/legal_documents.rs
-// Opis: F2 P8.a repo for the `legal_documents` table — RODO/GDPR PDF artifacts.
+// Opis: F2 P8.a repo for the `legal_documents` table - RODO/GDPR PDF artifacts.
 //       Every read / write filters by `org_id` so a caller can never touch
 //       another tenant's documents (org isolation invariant). The variant
 //       enum is owned by `services::legal::RodoVariant`.
@@ -69,7 +69,7 @@ const COLS: &str = "id, org_id, variant, generated_at, generated_by_user_id, \
 
 /// Insert a new legal document. The row id is minted here (UUIDv4) and
 /// returned to the caller; `revoked_at` is always NULL on insert. The CHECK
-/// constraints on `id` and `content_hash` are enforced by SQLite — a malformed
+/// constraints on `id` and `content_hash` are enforced by SQLite - a malformed
 /// hash surfaces as a constraint violation, not as silent corruption.
 pub fn insert(conn: &Connection, doc: &NewLegalDocument) -> Result<String> {
     let id = Uuid::new_v4().to_string();
@@ -162,7 +162,7 @@ pub fn set_signed_url_ref(conn: &Connection, doc_id: &str, org_id: &str, ref_: &
 /// whether to re-revoke or short-circuit.
 /// Soft-delete the row. Idempotent at the SQL level: the `revoked_at IS NULL`
 /// guard ensures a second revoke of the same `(doc_id, org_id)` updates zero
-/// rows and returns `Ok(RevokeOutcome::AlreadyRevoked)` — the original
+/// rows and returns `Ok(RevokeOutcome::AlreadyRevoked)` - the original
 /// timestamp and audit trail stay untouched. Callers distinguish a genuinely
 /// missing row via the pre-check (`get_by_id`).
 pub fn revoke(conn: &Connection, doc_id: &str, org_id: &str, now_ms: i64) -> Result<RevokeOutcome> {
@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(got.pdf_path, new.pdf_path);
         assert_eq!(got.signed_url_ref, None);
         assert_eq!(got.revoked_at, None);
-        // UUIDv4 shape — 36 chars, dashes at the canonical offsets.
+        // UUIDv4 shape - 36 chars, dashes at the canonical offsets.
         assert_eq!(id.len(), 36);
         assert_eq!(id.as_bytes()[8], b'-');
         assert_eq!(id.as_bytes()[13], b'-');
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn insert_rejects_unknown_membership() {
         let conn = open_test_conn();
-        // No membership seeded for u-ghost — composite FK must reject.
+        // No membership seeded for u-ghost - composite FK must reject.
         let mut new = make_doc("org-default", RodoVariant::Short, 1);
         new.generated_by_user_id = "u-ghost".into();
         let err = insert(&conn, &new).unwrap_err();
@@ -368,7 +368,7 @@ mod tests {
         );
         let got = get_by_id(&conn, &id, "org-default").unwrap().unwrap();
         assert_eq!(got.revoked_at, Some(42));
-        // Cross-tenant revoke matches zero rows — surfaced as AlreadyRevoked at
+        // Cross-tenant revoke matches zero rows - surfaced as AlreadyRevoked at
         // this layer; the service layer's `get_by_id` pre-check turns the
         // cross-tenant case into NotFound before we ever reach here.
         assert_eq!(
@@ -390,7 +390,7 @@ mod tests {
             revoke(&conn, &id, "org-default", 99).unwrap(),
             RevokeOutcome::AlreadyRevoked
         );
-        // Original timestamp preserved — the second revoke did not overwrite.
+        // Original timestamp preserved - the second revoke did not overwrite.
         let got = get_by_id(&conn, &id, "org-default").unwrap().unwrap();
         assert_eq!(got.revoked_at, Some(42));
     }

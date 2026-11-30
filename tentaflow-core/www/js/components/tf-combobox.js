@@ -1,14 +1,16 @@
 // =============================================================================
 // File: tf-combobox.js
-// Description: <tf-combobox> — autocomplete input with dropdown suggestions.
+// Description: <tf-combobox> - autocomplete input with dropdown suggestions.
 //   Attributes: placeholder, value, disabled, label, clearable, min-chars,
 //   free-input.
 //   Property: .options (array of {value, label, description, icon, group,
 //   disabled}); icon may be a string or a DOM Element (e.g. an SVG node).
-//   Events: change (detail: {value, label} — value/label are null on clear,
+//   Events: change (detail: {value, label} - value/label are null on clear,
 //   free-input commits on Enter or change carry {value: <raw text>, label: null, free: true}),
 //   input (detail: {query}).
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfCombobox extends HTMLElement {
   static get observedAttributes() {
@@ -40,7 +42,7 @@ class TfCombobox extends HTMLElement {
     if (!this._wrap) {
       this._build();
       // Options assigned before the element was connected could not render
-      // yet (popover did not exist) — materialize them now.
+      // yet (popover did not exist) - materialize them now.
       if (this._options.length > 0) this._rebuildOptions();
     }
     this._update();
@@ -66,7 +68,7 @@ class TfCombobox extends HTMLElement {
     const next = v ?? '';
     this._committedText = next;
     this.setAttribute('value', next);
-    // Never clobber in-progress typing — mirror only when not focused.
+    // Never clobber in-progress typing - mirror only when not focused.
     if (this._input && document.activeElement !== this._input) this._input.value = next;
     this._syncClear();
   }
@@ -122,7 +124,7 @@ class TfCombobox extends HTMLElement {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'tf-combobox-clear';
-    clearBtn.setAttribute('aria-label', 'Clear selection');
+    clearBtn.setAttribute('aria-label', I18n.t('components.clear_selection'));
     clearBtn.textContent = '×';
     clearBtn.hidden = true;
     clearBtn.addEventListener('click', (e) => {
@@ -232,7 +234,7 @@ class TfCombobox extends HTMLElement {
         const iconEl = document.createElement('span');
         iconEl.className = 'tf-combobox-option-icon';
         // Icons may arrive as ready DOM nodes (e.g. SVG built by an icon
-        // renderer) — append them instead of stringifying.
+        // renderer) - append them instead of stringifying.
         if (opt.icon && typeof opt.icon === 'object' && opt.icon.nodeType === 1) {
           iconEl.appendChild(opt.icon);
         } else {

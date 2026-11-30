@@ -1,15 +1,15 @@
 // =============================================================================
 // Plik: addon/host_functions/abi_helpers.rs
 // Opis: Wspolne pomocnicze funkcje ABI uzywane przez host functions F1a:
-//       - PayloadKind + enforce_payload_size — limity per kategoria API
-//       - write_output_with_retry_semantics — ujednolicony out_cap retry
+//       - PayloadKind + enforce_payload_size - limity per kategoria API
+//       - write_output_with_retry_semantics - ujednolicony out_cap retry
 //         pattern wg planu v0.5.3 §6.2.Y.
 // =============================================================================
 
 use super::super::errors::AbiError;
 use super::super::runtime::{AsContextMut, WasmMemory};
 
-/// Kategoria payloadu host function — determinuje maksymalny rozmiar bajtow.
+/// Kategoria payloadu host function - determinuje maksymalny rozmiar bajtow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PayloadKind {
     /// service_call: dane do mikroserwisu QUIC (max 8 MB).
@@ -22,18 +22,18 @@ pub enum PayloadKind {
     /// zapytania; SDK robi retry na `OutputBufferTooSmall` przy większych
     /// odpowiedziach (np. szeroki PageRank/neighbors).
     GraphItem,
-    /// ui_render — drzewo komponentow (max 2 MB).
+    /// ui_render - drzewo komponentow (max 2 MB).
     UiRender,
-    /// secret_set / secret_get — wartosc (max 64 KB).
+    /// secret_set / secret_get - wartosc (max 64 KB).
     Secret,
-    /// document_* — metadane kawałka (doc_id, mime, indeksy). Sam bajty pliku
+    /// document_* - metadane kawałka (doc_id, mime, indeksy). Sam bajty pliku
     /// jadą OSOBNYM ptr/len (nie w CBOR), więc 64 KB na metadane wystarcza z
     /// zapasem i NIE ogranicza rozmiaru wgrywanego dokumentu.
     DocumentMeta,
-    /// stt_transcribe — audio inline w CBOR (max 25 MB, lustro limitu REST
+    /// stt_transcribe - audio inline w CBOR (max 25 MB, lustro limitu REST
     /// `/v1/audio/transcriptions`).
     AudioInline,
-    /// bus_publish_v1 / bus_consume_next_v1 — wsadowy batch rekordow bus
+    /// bus_publish_v1 / bus_consume_next_v1 - wsadowy batch rekordow bus
     /// (max 8 MB, PLAN §6.4: do 1000 rekordow x 1 KiB w jednym wywolaniu).
     BusBatch,
 }
@@ -107,14 +107,14 @@ pub fn write_output_with_retry_semantics(
     let actual_len = actual_data.len();
 
     if actual_len > out_cap as usize {
-        // Bufor za maly — zapisz wymagany rozmiar i zwroc retry.
+        // Bufor za maly - zapisz wymagany rozmiar i zwroc retry.
         if !write_u32_le(memory, &mut *store, out_len_ptr, actual_len as u32) {
             return AbiError::Operation.as_i32();
         }
         return AbiError::OutputBufferTooSmall.as_i32();
     }
 
-    // Bufor wystarczy — zapisz dane.
+    // Bufor wystarczy - zapisz dane.
     let start = out_ptr as usize;
     // checked_add chroni przed wrap-around na 32-bit hostach (ARMv7 mobile).
     let end = match start.checked_add(actual_len) {

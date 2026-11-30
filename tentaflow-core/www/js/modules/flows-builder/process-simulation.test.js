@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-simulation.test.js — simulated Service steps: waits, fixtures, verdicts, refusals ============
+// ============ File: flows-builder/process-simulation.test.js - simulated Service steps: waits, fixtures, verdicts, refusals ============
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';

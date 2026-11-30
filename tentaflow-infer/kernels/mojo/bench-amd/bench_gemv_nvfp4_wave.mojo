@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_gemv_nvfp4_wave.mojo
-# Opis: A/B GEMV NVFP4 dla decode — wariant „workgroup na wiersz" wobec „fala na
+# Opis: A/B GEMV NVFP4 dla decode - wariant „workgroup na wiersz" wobec „fala na
 #       wiersz", na kształtach projekcji Qwen3.6-27B. Sprawdza też zgodność
 #       obu wariantów.
 # Przykład: pixi run mojo run -I . bench-amd/bench_gemv_nvfp4_wave.mojo

@@ -1,19 +1,19 @@
 // =============================================================================
-// File: services/camera_ingest/gesture.rs — gestures on robot cameras
+// File: services/camera_ingest/gesture.rs - gestures on robot cameras
 // =============================================================================
 //
 // For every LOCAL robot whose operator turned "Gesty" on, one task per camera
 // takes every new frame and follows EVERYONE in view: the person detector
 // (YOLOX) finds each person, the pose model (MoveNet, 17 body points) reads each
-// person from their own crop — a single-person model fed a frame with several
-// people mixes their limbs — and the hands are followed from frame to frame
+// person from their own crop - a single-person model fed a frame with several
+// people mixes their limbs - and the hands are followed from frame to frame
 // (MediaPipe hand landmarks; the palm detector searches only near wrists still
 // missing a hand). Each hand is given to the person it belongs to, hands without
 // a person are paired when side by side, and every person and pair has its own
 // recognizer for two gestures over time:
 //
-//   * wave  — a raised hand swinging side to side → the robot says hello;
-//   * heart — a finger heart, two hands joined into a heart, or both arms making
+//   * wave  - a raised hand swinging side to side → the robot says hello;
+//   * heart - a finger heart, two hands joined into a heart, or both arms making
 //             a heart over the head → the robot answers with its heart.
 //
 // The reaction goes through the robot addon as a system action, so the addon's
@@ -59,7 +59,7 @@ const WAVE_MIN_SWING: f32 = 0.3;
 /// 30–60°. Landmark jitter of a still hand stays within a few degrees.
 const WAVE_MIN_TILT: f32 = 0.3;
 /// A hand lowered or lost for this long ends the raise. Shorter gaps are a fast
-/// swing blurring the hand, or a keypoint misread for a few frames — at the
+/// swing blurring the hand, or a keypoint misread for a few frames - at the
 /// camera's full frame rate those come every few frames during a real wave and
 /// must not restart the count.
 const WAVE_GAP_MS: u64 = 400;
@@ -74,7 +74,7 @@ const GESTURE_COOLDOWN_MS: u64 = 8000;
 const ANY_REACTION_GAP_MS: u64 = 4000;
 /// How long the recognized gesture's name stays on the overlay.
 const LABEL_MS: u64 = 2500;
-/// No reaction while an operator drives the robot by hand — a gesture answer
+/// No reaction while an operator drives the robot by hand - a gesture answer
 /// must not cut into manual control.
 const MANUAL_CONTROL_QUIET: Duration = Duration::from_secs(5);
 
@@ -193,8 +193,8 @@ fn side(a: Pt, b: Pt, p: Pt) -> f32 {
 }
 
 /// Korean finger heart: the bent index finger and the thumb cross near their
-/// tips, the other fingers folded. "Cross" is literal — the thumb's tip and its
-/// base lie on opposite sides of the index finger — so a plain pinch (holding a
+/// tips, the other fingers folded. "Cross" is literal - the thumb's tip and its
+/// base lie on opposite sides of the index finger - so a plain pinch (holding a
 /// pen or a card corner), where the thumb only meets the index tip, is not one.
 fn finger_heart(h: &Hand) -> bool {
     let size = hand_size(h);
@@ -215,7 +215,7 @@ fn finger_heart(h: &Hand) -> bool {
 }
 
 /// Two hands joined into a heart: index tips touch at the top, thumb tips touch
-/// at the bottom point, with the heart's opening between them — steepled or
+/// at the bottom point, with the heart's opening between them - steepled or
 /// praying hands (fingers pressed together) have no opening.
 fn two_hand_heart(a: &Hand, b: &Hand) -> bool {
     let size = (hand_size(a) + hand_size(b)) / 2.0;
@@ -234,7 +234,7 @@ fn two_hand_heart(a: &Hand, b: &Hand) -> bool {
 }
 
 /// Both arms making a heart over the head: wrists joined above the top of the
-/// head, elbows raised above the shoulders and spread wider than them — hands
+/// head, elbows raised above the shoulders and spread wider than them - hands
 /// clasped behind the head keep the wrists lower and the elbows down.
 fn arms_heart(body: &Body) -> bool {
     let (Some(nose), Some(sw)) = (body[NOSE], shoulder_width(body)) else {
@@ -289,8 +289,8 @@ fn arm(body: &Body, hands: &[Hand], wrist: usize, elbow: usize, shoulder: usize)
     let (Some(e), Some(s), Some(sw)) = (body[elbow], body[shoulder], shoulder_width(body)) else {
         return Arm::Lost;
     };
-    // This arm's hand: its wrist next to the pose model's (lagging) wrist, or —
-    // with that wrist lost — within a forearm of the elbow.
+    // This arm's hand: its wrist next to the pose model's (lagging) wrist, or -
+    // with that wrist lost - within a forearm of the elbow.
     let (anchor, reach) = match body[wrist] {
         Some(w) => (w, sw),
         None => (e, 1.2 * sw),
@@ -304,7 +304,7 @@ fn arm(body: &Body, hands: &[Hand], wrist: usize, elbow: usize, shoulder: usize)
     let Some(w) = hand.map(|h| h.landmarks[H_MIDDLE_MCP]).or(body[wrist]) else {
         return Arm::Lost;
     };
-    // Raised: the hand above the elbow AND the shoulder — a hand at the ear or the
+    // Raised: the hand above the elbow AND the shoulder - a hand at the ear or the
     // chin (a phone call, a thinking pose) stays below the shoulder line.
     if w.y < e.y && w.y < s.y {
         Arm::Raised { x: w.x - e.x, unit: sw }
@@ -317,7 +317,7 @@ fn arm(body: &Body, hands: &[Hand], wrist: usize, elbow: usize, shoulder: usize)
 /// an arm's.
 const HAND_SIZES_PER_SHOULDER: f32 = 4.0;
 
-/// An open hand with the fingers up — the waving hand.
+/// An open hand with the fingers up - the waving hand.
 fn open_upright(h: &Hand) -> bool {
     let (w, m) = (h.landmarks[H_WRIST], h.landmarks[H_MIDDLE_MCP]);
     let size = hand_size(h);
@@ -328,8 +328,8 @@ fn open_upright(h: &Hand) -> bool {
     w.y - m.y > 0.5 * size && extended >= 3
 }
 
-/// The wave read from the hand alone — an open hand, fingers up, moving side to
-/// side — whether or not the pose model sees the person. Of several such hands
+/// The wave read from the hand alone - an open hand, fingers up, moving side to
+/// side - whether or not the pose model sees the person. Of several such hands
 /// the one nearest the hand followed so far is taken, so two hands are never
 /// mixed into one swing; otherwise the highest one.
 fn waving_hand(hands: &[Hand], previous_x: Option<f32>) -> (Arm, Arm) {
@@ -462,14 +462,14 @@ impl ArmSeries {
 pub struct Recognizer {
     /// The waving hand itself, read from the hand tracker: where it is…
     hand: ArmSeries,
-    /// …and how it leans — the wave rocked at the wrist.
+    /// …and how it leans - the wave rocked at the wrist.
     tilt: ArmSeries,
-    /// The arms of the pose model — for a hand too far or too blurred to track.
+    /// The arms of the pose model - for a hand too far or too blurred to track.
     left: ArmSeries,
     right: ArmSeries,
     heart_since: Option<u64>,
     /// Frames with a raised hand and the most swings one raise reached, since
-    /// the last [`Recognizer::take_wave_stats`] — how close people come to a wave.
+    /// the last [`Recognizer::take_wave_stats`] - how close people come to a wave.
     raised_frames: u32,
     peak_reversals: usize,
 }
@@ -591,7 +591,7 @@ fn hand_regions(body: &Body) -> Vec<(Region, usize)> {
 const MAX_PEOPLE: usize = 6;
 /// Person boxes the detector is less sure of are not analysed.
 const MIN_PERSON_SCORE: f32 = 0.4;
-/// Most hands followed at once — two per analysed person.
+/// Most hands followed at once - two per analysed person.
 const MAX_HANDS: usize = 2 * MAX_PEOPLE;
 /// A person box continues last frame's person when the two overlap this much.
 const PERSON_MATCH_IOU: f32 = 0.3;
@@ -606,7 +606,7 @@ const BODY_BOX_SLACK: f32 = 0.2;
 const GROUP_FORGET_MS: u64 = 2000;
 /// A hand's landmarks span at most this many hand sizes (wrist → middle base, a
 /// real open hand spans ~2.2); beyond it the landmarker drew a "hand" over
-/// something that is not one — a sleeve, a torso.
+/// something that is not one - a sleeve, a torso.
 const MAX_HAND_SPAN: f32 = 3.5;
 /// A hand is at most this many of its person's shoulder widths (a real one ~0.45).
 const MAX_HAND_PER_SHOULDER: f32 = 0.9;
@@ -778,7 +778,7 @@ enum GroupKey {
 }
 
 /// One frame split into what each recognizer sees: every person with the hands
-/// that are theirs (at most two), and hands without a person — those near each
+/// that are theirs (at most two), and hands without a person - those near each
 /// other paired, since a two-hand heart is two hands side by side.
 fn group_hands(people: &[Person], hands: &[TrackedHand]) -> Vec<(GroupKey, Option<Body>, Vec<Hand>)> {
     let mut own: Vec<Vec<&TrackedHand>> = vec![Vec::new(); people.len()];
@@ -842,7 +842,7 @@ const ENGINE_ID: &str = "gesture-cv";
 /// Download the gesture models when they are missing, so turning gestures on is
 /// all a user does on a new machine. Pinned upstream files are sha256-checked.
 /// When an admin points `vision_bundle_base_url` at another node's
-/// `/models/manifest/`, the files come from that node instead — the way a node
+/// `/models/manifest/`, the files come from that node instead - the way a node
 /// without internet access gets them. Idempotent.
 async fn install_models() -> anyhow::Result<()> {
     let engine = crate::services::manifest::registry()
@@ -852,7 +852,7 @@ async fn install_models() -> anyhow::Result<()> {
     crate::vision::camera_cv_models::ensure_bundle(ENGINE_ID, &base, None, None).await
 }
 
-/// Loaded models; `None` (with a warning) when they cannot be loaded — the worker
+/// Loaded models; `None` (with a warning) when they cannot be loaded - the worker
 /// keeps idling and retries after a while.
 fn load_models() -> Option<Arc<Models>> {
     use crate::vision::camera_cv_models::{HAND_LANDMARK_FILE, MOVENET_FILE, PALM_DETECTION_FILE};
@@ -884,7 +884,7 @@ fn shared_people() -> &'static parking_lot::Mutex<SharedPeople> {
     PEOPLE.get_or_init(Default::default)
 }
 
-/// Frames of person boxes kept per camera — the host branch trails the probe by
+/// Frames of person boxes kept per camera - the host branch trails the probe by
 /// a few frames at most.
 const SHARED_PEOPLE_FRAMES: usize = 32;
 
@@ -976,7 +976,7 @@ impl std::ops::AddAssign for StageTimes {
 /// Side of the square image handed to MoveNet (it resizes to its own input).
 const POSE_CROP: u32 = 256;
 
-/// The whole frame as a square, letterboxed — the palm search for someone so
+/// The whole frame as a square, letterboxed - the palm search for someone so
 /// close to the camera that the person detector sees no body.
 fn full_frame_region(w: u32, h: u32) -> Region {
     let side = w.max(h) as f32;
@@ -1028,7 +1028,7 @@ fn estimate_pose(models: &Models, rgb: &[u8], w: u32, h: u32, region: Region) ->
         }))
 }
 
-/// Runs `jobs` at once, one thread each — the models sit in session pools, so
+/// Runs `jobs` at once, one thread each - the models sit in session pools, so
 /// poses of several people, hand trackings and palm searches overlap on the GPU
 /// instead of queuing. Results keep the order of `jobs`.
 fn run_parallel<T, F>(jobs: Vec<F>) -> Vec<T>
@@ -1146,7 +1146,7 @@ fn analyze(
         }
     }
     // Nobody the detector sees and no hand: someone close to the camera shows
-    // only hands — search the whole frame, where such hands are large.
+    // only hands - search the whole frame, where such hands are large.
     if people.is_empty() && hands.is_empty() {
         missing.push(full_frame_region(w, h));
     }

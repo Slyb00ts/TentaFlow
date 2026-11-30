@@ -1,4 +1,4 @@
-// ===== File: modules/sla/assign-window.js — "Przypisz politykę SLA": one policy (or none) for one flow =====
+// ===== File: modules/sla/assign-window.js - "Przypisz politykę SLA": one policy (or none) for one flow =====
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { openFormWindow } from '/js/lib/actions/form-window.js';

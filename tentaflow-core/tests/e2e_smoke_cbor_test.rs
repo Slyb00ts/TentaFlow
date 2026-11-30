@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e_smoke_cbor_test.rs
-// E2E smoke test — validates the full CBOR UI pipeline against the bundled
+// E2E smoke test - validates the full CBOR UI pipeline against the bundled
 // sdk-showcase addon: PanelShell on on_start, "increment" action producing
 // StatePatch, and all CBOR canonical and decodable by tentaflow-sdk-spec.
 // =============================================================================
@@ -141,7 +141,7 @@ fn on_start_emits_canonical_panel_shell_then_initial_slot_content() {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     store.data().event_bus.set_dispatch_sender(tx);
 
-    // Call on_start — addon emits PanelShell + initial SlotContent.
+    // Call on_start - addon emits PanelShell + initial SlotContent.
     let on_start = instance
         .get_typed_func::<(), i32>(&mut store, "on_start")
         .expect("on_start export");
@@ -164,7 +164,7 @@ fn on_start_emits_canonical_panel_shell_then_initial_slot_content() {
         other => panic!("expected PanelShell, got tag {:?}", other.tag()),
     }
 
-    // The default tab content must follow immediately — without it the
+    // The default tab content must follow immediately - without it the
     // content slot stays on its Loading placeholder until a tab click.
     match &payloads[1] {
         UiPayload::SlotContent(content) => {
@@ -364,13 +364,13 @@ fn cbor_roundtrip_bit_identical() {
     );
     let original = cache.get(&key).unwrap().clone();
 
-    // Decode then re-encode — must produce identical bytes (canonical determinism).
+    // Decode then re-encode - must produce identical bytes (canonical determinism).
     let payload: UiPayload = minicbor::decode(&original).unwrap();
     let mut re_encoded = Vec::new();
     minicbor::encode(&payload, &mut re_encoded).unwrap();
     assert_eq!(
         original, re_encoded,
-        "re-encoded CBOR differs from original — not canonical"
+        "re-encoded CBOR differs from original - not canonical"
     );
 }
 
@@ -448,7 +448,7 @@ fn call_panel_open(
 /// Regression: closing and reopening the panel resets the host-side expected
 /// state revision (open_panel → revision 0, fresh epoch). The addon must adopt
 /// the new epoch in on_panel_open, restart its own revision counter and stop
-/// advancing it on rejected patches — otherwise every StatePatch after reopen
+/// advancing it on rejected patches - otherwise every StatePatch after reopen
 /// is rejected with "state revision mismatch".
 #[test]
 fn panel_reopen_resets_state_revision() {
@@ -460,7 +460,7 @@ fn panel_reopen_resets_state_revision() {
     let (mut store, instance, ui_panels) = create_instance(db.clone(), Some("reopen-user"));
 
     // With a concrete user_id the system-call permission bypass does not
-    // apply — grant the "ui" permission as an addon default.
+    // apply - grant the "ui" permission as an addon default.
     db.write()
         .unwrap()
         .execute(
@@ -553,7 +553,7 @@ fn panel_reopen_resets_state_revision() {
         }
     }
 
-    // The next patch must be ACCEPTED with the reset revision (0 → 1) — this
+    // The next patch must be ACCEPTED with the reset revision (0 → 1) - this
     // is exactly the case that previously failed with "state revision
     // mismatch: expected 0, got <drifted>".
     call_increment(&mut store, &instance);
@@ -564,7 +564,7 @@ fn panel_reopen_resets_state_revision() {
             .unwrap()
             .state_revision,
         1,
-        "StatePatch after reopen was rejected — revision did not reset"
+        "StatePatch after reopen was rejected - revision did not reset"
     );
 
     let cache = ui_panels.read();

@@ -2,7 +2,7 @@
 // File: modules/org-structure/history-api.js
 // Description: The Historia tab's calls (OrgStructureBody::History*, ::ChangeSet*)
 //   and the ONE place the planned reorganizations are read and written from the
-//   screen — the edit mode uses these functions to "save as a planned
+//   screen - the edit mode uses these functions to "save as a planned
 //   reorganization" (see history-bridge.js), so a change set is never built by
 //   hand anywhere else.
 //

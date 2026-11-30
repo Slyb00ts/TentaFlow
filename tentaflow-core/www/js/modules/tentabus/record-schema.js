@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/record-schema.js — the schema a record of a binary topic was encoded under, on demand =====
+// ===== File: modules/tentabus/record-schema.js - the schema a record of a binary topic was encoded under, on demand =====
 //
 // A record of an Avro, Protobuf or Thrift topic carries `schemaRefId`: the id of
 // the schema its bytes are written under. For a reader whose rule hides fields

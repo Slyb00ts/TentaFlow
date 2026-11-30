@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tf-input.js
-// Opis: Komponent <tf-input> — label + input + hint/error w light DOM. Wspiera
+// Opis: Komponent <tf-input> - label + input + hint/error w light DOM. Wspiera
 //       wariant z ikona (icon="search"), typ (text/email/password), disabled,
 //       oraz slot="label" dla zlozonego labela (np. tekst + <tf-chip>).
 //       Reflektuje .value do atrybutu i emituje "input"/"change".
@@ -92,7 +92,7 @@ class TfInput extends HTMLElement {
     }
     group.appendChild(label);
 
-    // wrap jest uzywany zawsze — ale pokazujemy ikone tylko jesli jest atrybut icon
+    // wrap jest uzywany zawsze - ale pokazujemy ikone tylko jesli jest atrybut icon
     const wrap = document.createElement('div');
     wrap.className = 'tf-input-wrap';
 
@@ -132,7 +132,7 @@ class TfInput extends HTMLElement {
       document.createElementNS('http://www.w3.org/2000/svg', 'use')
     );
 
-    // Adornments tekstowe — prefix przed inputem, suffix po nim.
+    // Adornments tekstowe - prefix przed inputem, suffix po nim.
     const prefixEl = document.createElement('span');
     prefixEl.className = 'tf-input-prefix';
     prefixEl.setAttribute('aria-hidden', 'true');
@@ -221,7 +221,7 @@ class TfInput extends HTMLElement {
     else this._input.removeAttribute('required');
 
     if (this.hasAttribute('autofocus') && document.activeElement !== this._input) {
-      // autofocus dziala tylko przy pierwszym mount — kolejne re-mounty wymagaja recznego focus()
+      // autofocus dziala tylko przy pierwszym mount - kolejne re-mounty wymagaja recznego focus()
       queueMicrotask(() => this._input?.focus());
     }
 
@@ -338,7 +338,7 @@ class TfInput extends HTMLElement {
   }
 
   _onInput(e) {
-    // Stop the inner <input>'s native "input" from bubbling past the host —
+    // Stop the inner <input>'s native "input" from bubbling past the host -
     // otherwise consumers listening on the host see two "input" events (the
     // native one has no detail, so handlers doing `e.detail.value` throw or
     // `e.detail?.value ?? ''` clobbers state).
@@ -361,7 +361,7 @@ class TfInput extends HTMLElement {
 
   _onFocus() {
     this._group.classList.add('tf-focused');
-    // label flash — przywrocenie stanu nastapi po 220ms
+    // label flash - przywrocenie stanu nastapi po 220ms
     clearTimeout(this._focusTimer);
     this._focusTimer = setTimeout(() => {
       this._group.classList.remove('tf-focused');
@@ -373,7 +373,7 @@ class TfInput extends HTMLElement {
   }
 
   _onChildrenMutated() {
-    // Jesli pojawil sie nowy slot="label" po mount — przenosimy go do labela.
+    // Jesli pojawil sie nowy slot="label" po mount - przenosimy go do labela.
     const slotLabelEl = this.querySelector(':scope > [slot="label"]');
     if (slotLabelEl) {
       slotLabelEl.removeAttribute('slot');

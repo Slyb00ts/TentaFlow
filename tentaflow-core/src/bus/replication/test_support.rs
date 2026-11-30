@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus/replication/test_support.rs — shared `#[cfg(test)]` mesh fixture
+// File: bus/replication/test_support.rs - shared `#[cfg(test)]` mesh fixture
 // =============================================================================
 //
 // `make_test_mesh_manager` used to be copy-pasted three times (this
-// module's own tests, `init.rs`'s tests, and `bus::native`'s tests) — all
+// module's own tests, `init.rs`'s tests, and `bus::native`'s tests) - all
 // three needed the exact same loopback, discovery-disabled
 // `IrohMeshManager` and had drifted into small path-qualification/literal
 // differences that carried no behavioral meaning. Consolidated here so all

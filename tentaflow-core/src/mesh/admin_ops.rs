@@ -1,5 +1,5 @@
 // =============================================================================
-// File: admin_ops.rs — domain operations for mesh pairing and trust management
+// File: admin_ops.rs - domain operations for mesh pairing and trust management
 // =============================================================================
 
 use std::net::{IpAddr, SocketAddr};
@@ -38,7 +38,7 @@ fn pending_init_lock(node_id: &str) -> Arc<AsyncMutex<()>> {
         .clone()
 }
 
-/// Constant-time PIN compare. Lengths must match — for 6-digit PINs they always
+/// Constant-time PIN compare. Lengths must match - for 6-digit PINs they always
 /// do, but the guard keeps the function safe for any future caller.
 fn pin_eq(a: &str, b: &str) -> bool {
     if a.len() != b.len() {
@@ -97,7 +97,7 @@ pub fn mirror_trusted_peer_to_registry(
 /// dial dawcy na ALPN_BASELINE, sekwencja `BaselineElect` -> `BaselineAck` ->
 /// `BaselineHeader` + `BaselineChunk`*, zlozenie i atomowy import przez
 /// `core_baseline::run_baseline_adopt`. Gdy lokalny nod jest DAWCA, zapisuje
-/// tylko role — to dawca odpowiada na przychodzacy `BaselineElect` snapshotem
+/// tylko role - to dawca odpowiada na przychodzacy `BaselineElect` snapshotem
 /// (handler ALPN_BASELINE w `iroh_manager`).
 ///
 /// Elekcja i stan single-flight sa utrwalane SYNCHRONICZNIE (blokuja split-brain
@@ -124,7 +124,7 @@ fn begin_baseline_adopt_after_confirm(
     // answered with a snapshot; the data-holder's reciprocal pull is refused by
     // the empty peer (it is not the rightful donor), so content flows one way:
     // data-holder -> empty node. Two populated nodes auto-pairing do NOT auto-
-    // adopt (the would-be joiner's pull is refused both ways) — merging two
+    // adopt (the would-be joiner's pull is refused both ways) - merging two
     // populated nodes stays an explicit admin action (`admin_start_baseline_adopt`).
     match begin_adopt_atomic(
         db,
@@ -146,7 +146,7 @@ fn begin_baseline_adopt_after_confirm(
 
     info!(
         peer = %remote_node_id,
-        "baseline adopt: arming as JOINER — pulling peer baseline in background (donor settled by content)"
+        "baseline adopt: arming as JOINER - pulling peer baseline in background (donor settled by content)"
     );
     if let Some(qm) = quic_mesh.clone() {
         let donor_node_id = remote_node_id.to_string();
@@ -157,7 +157,7 @@ fn begin_baseline_adopt_after_confirm(
     } else {
         warn!(
             peer = %remote_node_id,
-            "baseline adopt: brak mesh managera — joiner wznowi pull przy starcie"
+            "baseline adopt: brak mesh managera - joiner wznowi pull przy starcie"
         );
     }
 }
@@ -169,14 +169,14 @@ fn begin_baseline_adopt_after_confirm(
 /// We retry SPECIFICALLY that not-yet-resolved case with a bounded backoff (~capped at
 /// roughly a minute), succeeding as soon as the hints land. Any other error (or exhausting
 /// the retries) falls through to the durable `Elected` state, which the startup resume
-/// finishes — so this only shortens the common "hints arrive late" delay, never replaces
+/// finishes - so this only shortens the common "hints arrive late" delay, never replaces
 /// the resume fallback.
 async fn pull_baseline_with_hint_retry(
     qm: &Arc<IrohMeshManager>,
     donor_node_id: &str,
     epoch_seen: u64,
 ) {
-    // Backoff schedule between attempts: 2s, 4s, 8s, 16s, 16s — ~46s total wall time,
+    // Backoff schedule between attempts: 2s, 4s, 8s, 16s, 16s - ~46s total wall time,
     // bounded so a genuinely absent donor does not retry forever (startup resume covers it).
     const BACKOFF_SECS: [u64; 5] = [2, 4, 8, 16, 16];
     let mut attempt = 0usize;
@@ -213,7 +213,7 @@ async fn pull_baseline_with_hint_retry(
                         attempt,
                         delay_secs = delay,
                         reason = %es,
-                        "baseline adopt: transient pull error — retrying"
+                        "baseline adopt: transient pull error - retrying"
                     );
                     tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
                     continue;
@@ -299,7 +299,7 @@ fn is_safe_remote_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => !v4.is_link_local(),
         IpAddr::V6(v6) => {
-            // fe80::/10 — link local. `is_unicast_link_local` jest unstable, robimy recznie.
+            // fe80::/10 - link local. `is_unicast_link_local` jest unstable, robimy recznie.
             let seg0 = v6.segments()[0];
             (seg0 & 0xffc0) != 0xfe80
         }
@@ -343,7 +343,7 @@ fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
     let host = parsed.host_str().ok_or_else(|| {
         AdminError::new(AdminErrorKind::BadRequest, "remote_relay_url missing host")
     })?;
-    // Direct IP literal — apply SSRF guard.
+    // Direct IP literal - apply SSRF guard.
     if let Ok(ip) = host.parse::<IpAddr>() {
         if !is_safe_remote_ip(ip) {
             return Err(AdminError::new(
@@ -352,7 +352,7 @@ fn validate_remote_relay_url(url_str: &str) -> Result<(), AdminError> {
             ));
         }
     } else {
-        // DNS name — apply same charset rules as hostname validation.
+        // DNS name - apply same charset rules as hostname validation.
         validate_hostname(host)?;
     }
     Ok(())
@@ -393,12 +393,12 @@ pub struct InitiateOutcome {
     pub completed: bool,
 }
 
-/// Wynik potwierdzenia parowania — zaufany identyfikator dla GUI.
+/// Wynik potwierdzenia parowania - zaufany identyfikator dla GUI.
 pub struct ConfirmOutcome {
     pub trusted_node_id: String,
 }
 
-/// Klasa bledu operacji admina mesh — mapowana na `ProtocolError` w warstwie
+/// Klasa bledu operacji admina mesh - mapowana na `ProtocolError` w warstwie
 /// dispatch. Trzymamy ja niezaleznie od `ProtocolError`, zeby `mesh::admin_ops`
 /// nie zalezalo od `tentaflow-protocol`.
 #[derive(Debug)]
@@ -435,7 +435,7 @@ impl std::fmt::Display for AdminError {
 
 impl std::error::Error for AdminError {}
 
-/// Walidacja identyfikatora — chroni przed path-traversal i znakami kontrolnymi.
+/// Walidacja identyfikatora - chroni przed path-traversal i znakami kontrolnymi.
 fn is_valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() < 256
@@ -565,7 +565,7 @@ pub async fn initiate_pairing(
     if let Ok(Some(_)) = db::repository::get_pending_pairing(pool, remote_node_id) {
         return Err(AdminError::new(
             AdminErrorKind::AlreadyPending,
-            "pairing already in progress for this node — wait or reject",
+            "pairing already in progress for this node - wait or reject",
         ));
     }
 
@@ -583,7 +583,7 @@ pub async fn initiate_pairing(
             let _ = db::repository::delete_pending_pairing(&security.db, remote_node_id);
             return Err(AdminError::new(
                 AdminErrorKind::MeshUnavailable,
-                "Mesh manager niedostepny",
+                "Mesh manager niedostępny",
             ));
         }
     };
@@ -620,7 +620,7 @@ pub async fn initiate_pairing(
             let _ = db::repository::delete_pending_pairing(&security.db, remote_node_id);
             return Err(AdminError::new(
                 AdminErrorKind::DeliveryFailed,
-                "failed to deliver PairingRequest — node may be unreachable",
+                "failed to deliver PairingRequest - node may be unreachable",
             ));
         }
     } else {
@@ -679,7 +679,7 @@ pub async fn initiate_pairing(
                     let _ = db::repository::delete_pending_pairing(&security.db, remote_node_id);
                     return Err(AdminError::new(
                         AdminErrorKind::AlreadyPending,
-                        "Zdalny node nie potwierdzil zaproszenia QR — sprawdz czy PIN i kod sa nadal aktualne",
+                        "Zdalny node nie potwierdził zaproszenia QR - sprawdź czy PIN i kod są nadal aktualne",
                     ));
                 }
                 store_pending_contact_hints(&security.db, remote_node_id, &remote_hints)
@@ -694,7 +694,7 @@ pub async fn initiate_pairing(
                 let _ = db::repository::delete_pending_pairing(&security.db, remote_node_id);
                 return Err(AdminError::new(
                     AdminErrorKind::DeliveryFailed,
-                    "Nie udało się wysłać PairingRequest — node może nie być osiągalny",
+                    "Nie udało się wysłać PairingRequest - node może nie być osiągalny",
                 ));
             }
         }
@@ -707,7 +707,7 @@ pub async fn initiate_pairing(
 }
 
 /// Potwierdza parowanie (rate-limit PIN, walidacja, sync kluczy w tle).
-/// Hostname pobierany z `peer_store` po sparowaniu — eliminuje duplikat pola
+/// Hostname pobierany z `peer_store` po sparowaniu - eliminuje duplikat pola
 /// w protokole. Fallback do pustego stringa gdy peer nieznany.
 pub async fn confirm_pairing(
     security: &Arc<MeshSecurity>,
@@ -741,12 +741,12 @@ pub async fn confirm_pairing(
     if !security.check_pin_rate_limit(remote_node_id) {
         return Err(AdminError::new(
             AdminErrorKind::RateLimited,
-            "too many attempts — wait before retrying",
+            "too many attempts - wait before retrying",
         ));
     }
 
     // CR-001: gate on stored_pin presence. If pending pairing expired or never
-    // existed, we MUST refuse — silently accepting None lets an attacker who
+    // existed, we MUST refuse - silently accepting None lets an attacker who
     // knows node_id bypass PIN validation entirely.
     let expected = security
         .get_pending_pin(remote_node_id)
@@ -755,7 +755,7 @@ pub async fn confirm_pairing(
         .ok_or_else(|| AdminError::new(AdminErrorKind::BadPin, "no pending pairing"))?;
 
     let provided = pin.unwrap_or("");
-    // CR-006: constant-time compare — counter is managed by check_pin_rate_limit.
+    // CR-006: constant-time compare - counter is managed by check_pin_rate_limit.
     if !pin_eq(provided, &expected) {
         return Err(AdminError::new(AdminErrorKind::BadPin, "invalid PIN"));
     }
@@ -769,7 +769,7 @@ pub async fn confirm_pairing(
     if remote_public_key.is_empty() {
         return Err(AdminError::new(
             AdminErrorKind::BadRequest,
-            "missing initiator public key — cannot confirm pairing",
+            "missing initiator public key - cannot confirm pairing",
         ));
     }
 
@@ -777,7 +777,7 @@ pub async fn confirm_pairing(
 
     // The peer's declared environment (ROADMAP Z12, P1-2) was persisted when
     // its pairing request first arrived (`MeshSecurity::receive_pairing_
-    // request`) — this manual-confirm path has no direct access to that
+    // request`) - this manual-confirm path has no direct access to that
     // original request/response, so it reads the value back rather than
     // defaulting silently.
     let peer_environment = security
@@ -814,7 +814,7 @@ pub async fn confirm_pairing(
     // Receiver-side election: arm the single-flight baseline-adopt state BEFORE any
     // unreliable network send/bootstrap below. The peer is already trusted and the
     // pending row is cleared, so if a send fails afterwards the receiver still has a
-    // durable `Elected` row that krok 2 can resume from — instead of a trusted peer
+    // durable `Elected` row that krok 2 can resume from - instead of a trusted peer
     // with no adopt state and no retry. `decide_roles` is pure, so both ends compute
     // the identical donor/joiner split.
     begin_baseline_adopt_after_confirm(&security.db, remote_node_id, quic_mesh);
@@ -947,7 +947,7 @@ pub fn revoke_trust(
         None,
         "trust_revoked",
         None,
-        Some(&format!("Cofnieto zaufanie dla {} przez admina", node_id)),
+        Some(&format!("Cofnięto zaufanie dla {} przez admina", node_id)),
         None,
         Some(node_id),
     );
@@ -972,9 +972,9 @@ pub fn revoke_trust(
         let revoked_id = node_id.to_string();
         security.mark_revoking(node_id);
         tokio::spawn(async move {
-            // Wyslij PRZED revoke — klucze szyfrowania jeszcze istnieja. Wariant
+            // Wyslij PRZED revoke - klucze szyfrowania jeszcze istnieja. Wariant
             // ACKED: czekamy (do 5s) az peer potwierdzi odbior, zanim ponizej
-            // zamkniemy polaczenie — inaczej `Connection::close` moze porzucic
+            // zamkniemy polaczenie - inaczej `Connection::close` moze porzucic
             // jeszcze niedostarczona notyfikacje (quinn: finish() nie czeka na peera).
             if let Err(e) = qm
                 .send_ufp2_to_peer_acked(
@@ -1006,7 +1006,7 @@ pub fn revoke_trust(
             sec.clear_revoking(&revoked_id);
             // Disconnect DOPIERO po ACK-owanej notyfikacji i unpair. Bariera ACK
             // (send_ufp2_to_peer_acked) gwarantuje, ze peer odebral TrustRevoked
-            // zanim tu zamkniemy polaczenie — bez tego `Connection::close` moze
+            // zanim tu zamkniemy polaczenie - bez tego `Connection::close` moze
             // porzucic niedostarczone dane. Bez disconnectu heartbeat peera
             // trzymalby polaczenie QUIC otwarte w nieskonczonosc (zajety slot).
             qm.disconnect_peer(&revoked_id).await;
@@ -1058,7 +1058,7 @@ mod baseline_adopt_admin_tests {
 
     /// Buduje MeshSecurity z jednym zaufanym peerem `donor` (valid Ed25519 key
     /// pozyczony z drugiej, niezależnej tożsamości). Zwraca takze node_id
-    /// donora — node_id to pierwsze 64 znaki hex klucza (VULN-M5).
+    /// donora - node_id to pierwsze 64 znaki hex klucza (VULN-M5).
     fn security_with_trusted_donor(db: &DbPool) -> (Arc<MeshSecurity>, String) {
         let security = Arc::new(MeshSecurity::new(db.clone(), test_cipher()).unwrap());
         let other_db = setup_test_db();
@@ -1165,7 +1165,7 @@ pub fn admin_start_baseline_adopt(
     if donor_node_id == local_node_id {
         return Err(AdminError::new(
             AdminErrorKind::BadRequest,
-            "donor == local node — nie ma od kogo adoptowac",
+            "donor == local node - nie ma od kogo adoptować",
         ));
     }
     if !security.is_trusted(donor_node_id) {
@@ -1176,7 +1176,7 @@ pub fn admin_start_baseline_adopt(
     }
 
     let donor_epoch = crate::sync::runtime::core_epoch();
-    // Admin wskazuje dawce jawnie — proposed_donor wymusza role.
+    // Admin wskazuje dawce jawnie - proposed_donor wymusza role.
     let (donor, _joiner) = decide_roles(local_node_id, donor_node_id, Some(donor_node_id));
     let role = local_role(local_node_id, &donor);
     if role != BaselineRole::Joiner {
@@ -1199,7 +1199,7 @@ pub fn admin_start_baseline_adopt(
         Ok(BeginOutcome::Resume(_)) => {
             return Ok(AdoptStartOutcome {
                 started: false,
-                message: "adopcja juz w toku z tym dawca — wznawiam".to_string(),
+                message: "adopcja już w toku z tym dawcą - wznawiam".to_string(),
             });
         }
         Err(e) => {
@@ -1217,7 +1217,7 @@ pub fn admin_start_baseline_adopt(
         "baseline_adopt_started",
         None,
         Some(&format!(
-            "Admin rozpoczal adopcje baseline'u od dawcy {donor_node_id}"
+            "Admin rozpoczął adopcję baseline'u od dawcy {donor_node_id}"
         )),
         None,
         Some(donor_node_id),
@@ -1238,12 +1238,12 @@ pub fn admin_start_baseline_adopt(
     } else {
         warn!(
             donor = %donor_node_id,
-            "baseline adopt (admin): brak mesh managera — joiner wznowi pull przy starcie"
+            "baseline adopt (admin): brak mesh managera - joiner wznowi pull przy starcie"
         );
     }
 
     Ok(AdoptStartOutcome {
         started: true,
-        message: "adopcja rozpoczeta".to_string(),
+        message: "adopcja rozpoczęta".to_string(),
     })
 }

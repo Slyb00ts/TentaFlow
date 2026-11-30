@@ -158,8 +158,8 @@ async function openWebSocket(baseUrl, jwtToken, timeoutMs = 10_000) {
   const ws = protocols.length > 0 ? new WebSocket(url, protocols) : new WebSocket(url);
   ws.binaryType = 'arraybuffer';
 
-  // A socket that neither opens nor errors — a peer that accepted the TCP
-  // connection and then went away mid-handshake — used to leave this promise
+  // A socket that neither opens nor errors - a peer that accepted the TCP
+  // connection and then went away mid-handshake - used to leave this promise
   // pending for the life of the page, and with it every caller waiting on the
   // client. `onerror` is not guaranteed to fire, so the deadline is the only
   // thing that turns a vanished server into a rejection.

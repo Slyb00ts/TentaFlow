@@ -1,26 +1,26 @@
-// ============ File: addon/host_functions/flow.rs — F1c P5 flow_invoke / status / cancel ============
+// ============ File: addon/host_functions/flow.rs - F1c P5 flow_invoke / status / cancel ============
 //
 // Three host functions exposing the `flow_runtime` DAG executor to addons:
 //
-//   * `flow_invoke_v1(flow_id, input, wait_ms)` — start a flow declared in
+//   * `flow_invoke_v1(flow_id, input, wait_ms)` - start a flow declared in
 //     the addon manifest. `wait_ms = 0` returns the live `running` status
 //     immediately; values > 0 await completion up to `MAX_SYNC_WAIT_MS`
 //     (30 s) before returning the current row from `flow_invocations`.
-//   * `flow_status_v1(invocation_id)` — read the authoritative DB row for
+//   * `flow_status_v1(invocation_id)` - read the authoritative DB row for
 //     one invocation. Cross-addon lookups return NotFound (the scheduler
 //     filters every query by `addon_id`).
-//   * `flow_cancel_v1(invocation_id)` — request cooperative cancellation.
+//   * `flow_cancel_v1(invocation_id)` - request cooperative cancellation.
 //     Idempotent: cancelling a finished invocation is a quiet success.
 //
 // All three calls require the `flow.invoke` permission (manifest-declared
-// like every other addon permission — no global catalog seed). Risk class
+// like every other addon permission - no global catalog seed). Risk class
 // is `B` for invoke (flow operators may emit events / call services) and
 // `B` for status/cancel as well (the operations expose RODO-tracked DAG
 // state).
 //
 // Wire format: CBOR on both sides (structs in `tentaflow-sdk-spec`). The opaque
 // flow-operator payload still rides inside the CBOR input/output as TOML text
-// (`input_toml` / `result_toml`) — that is the flow runtime's own data-plane
+// (`input_toml` / `result_toml`) - that is the flow runtime's own data-plane
 // contract, not the host-fn ABI format. The output of invoke/status mirrors the
 // `InvocationStatus` shape returned by `FlowScheduler` so the addon SDK can
 // decode a single struct regardless of which call produced the row.
@@ -51,7 +51,7 @@ const ACTION_STATUS: &str = "flow.status";
 const ACTION_CANCEL: &str = "flow.cancel";
 
 // =============================================================================
-// Wire payloads — defined in `tentaflow-sdk-spec` (CBOR). The flow-operator
+// Wire payloads - defined in `tentaflow-sdk-spec` (CBOR). The flow-operator
 // data plane (`input_toml` / `result_toml`) crosses inside those structs as
 // opaque TOML text; it is the flow runtime's own contract, not the host-fn ABI
 // serialization format. The conversion to the scheduler's `toml::Value`
@@ -96,7 +96,7 @@ fn audit(
 }
 
 // =============================================================================
-// Wire framing — payloads are typically a few hundred bytes (invocation ids
+// Wire framing - payloads are typically a few hundred bytes (invocation ids
 // + status text); the Secret bucket's 64 KiB ceiling is the right input cap.
 // Input is read + decoded from CBOR by the size-checking shared helper; output
 // is encoded via the standard out_cap retry helper so the SDK can resize on
@@ -159,7 +159,7 @@ pub fn map_invoke_error(err: &InvokeError) -> (AbiError, &'static str) {
 }
 
 /// Runs the scheduler call on the current tokio runtime. The host-fn entry
-/// points are sync wasmtime callbacks executing on a tokio worker thread —
+/// points are sync wasmtime callbacks executing on a tokio worker thread -
 /// `block_in_place` lets us re-enter the runtime without parking the worker.
 fn block_on_runtime<F, T>(fut: F) -> T
 where
@@ -206,7 +206,7 @@ pub fn dispatch_invoke(
         }
     };
 
-    // P7: per-user audit attribution — propagate the operator's user_id from
+    // P7: per-user audit attribution - propagate the operator's user_id from
     // AddonState into flow_invocations so DoD-9 / DoD-10 reports can attribute
     // the invocation to the human actor instead of `actor=system`. System
     // callers (is_system_call=true with no user_id) record NULL.
@@ -245,7 +245,7 @@ pub fn dispatch_invoke(
     }
 }
 
-/// Pure invoke path — used by the host-fn dispatcher AND by integration
+/// Pure invoke path - used by the host-fn dispatcher AND by integration
 /// tests that build their own scheduler. Skips permission + audit so tests
 /// can target the scheduler→ABI mapping in isolation.
 pub fn run_invoke(
@@ -298,7 +298,7 @@ pub fn run_invoke_in_run(
     }
 }
 
-/// Pure status path — see `run_invoke` for the rationale.
+/// Pure status path - see `run_invoke` for the rationale.
 pub fn run_status(
     scheduler: &std::sync::Arc<FlowScheduler>,
     invocation_id: &str,
@@ -311,7 +311,7 @@ pub fn run_status(
     }
 }
 
-/// Pure cancel path — see `run_invoke` for the rationale.
+/// Pure cancel path - see `run_invoke` for the rationale.
 pub fn run_cancel(
     scheduler: &std::sync::Arc<FlowScheduler>,
     invocation_id: &str,
@@ -577,7 +577,7 @@ pub fn flow_cancel_v1(
 }
 
 // =============================================================================
-// Test surface — exposes the pure dispatch helpers + error-mapping for
+// Test surface - exposes the pure dispatch helpers + error-mapping for
 // integration tests that bypass the wasmtime caller.
 // =============================================================================
 

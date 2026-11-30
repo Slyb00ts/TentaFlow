@@ -1,13 +1,13 @@
 // =============================================================================
-// File: tentanas/elastic.rs — the Elastic Array model (plan-02 §5.3): mergerfs
+// File: tentanas/elastic.rs - the Elastic Array model (plan-02 §5.3): mergerfs
 // over cache + data disks, SnapRAID parity over the data disks, and a mover
 // that carries files from one to the other underneath a path that never
 // changes.
 //
 // What lives here and what does not:
-//   * here — the model, the layout refusals, the state/verdict function the
+//   * here - the model, the layout refusals, the state/verdict function the
 //     apply path filters on, the protection window, and when the mover is due;
-//   * `tentanas_helper::elastic` — the privileged plan those decisions produce
+//   * `tentanas_helper::elastic` - the privileged plan those decisions produce
 //     (mkfs, mounts, the snapraid config, sync/scrub), rendered by one
 //     function so the preview and the action cannot disagree;
 //   * create/restore korzystają z transakcji NAS i journala helpera; odczyt
@@ -33,35 +33,42 @@
 //    verdict that would ACT on a missing measurement refuses instead. The
 //    sharpest case is `BranchProbe::mounted`: reading `None` as "not mounted"
 //    would mount a union over empty directories and send every client write to
-//    the root filesystem — the §3.4 empty-share trap with the whole data path
+//    the root filesystem - the §3.4 empty-share trap with the whole data path
 //    behind it.
 // =============================================================================
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
+use super::refusal::{require, DiskWords, Refusal};
+use super::{db as store, jobs, CodedText};
+use crate::db::DbPool;
+use crate::profiling::collectors::elevation::ElevationToken;
+use anyhow::{anyhow, ensure, Result};
+use std::sync::{Arc, Mutex, OnceLock};
 use tentaflow_protocol::features::FeatureState;
 use tentaflow_protocol::tentanas::{
     NasDisk, NasElasticArray, NasElasticBranch, NasElasticCapabilities, NasElasticFolder,
-    NasElasticImportCandidate, NasElasticImportMember, NasElasticParity, NasElasticPendingAdd, NasElasticPlan,
-    NasElasticProtection,
-    NasElasticRefusal, NasHealthReason, NasMoverRun, NasMoverSettings, NasSchedule, NasSnapraidRun,
-    NasSnapraidState,
+    NasElasticImportCandidate, NasElasticImportMember, NasElasticParity, NasElasticPendingAdd,
+    NasElasticPlan, NasElasticProtection, NasElasticRefusal, NasHealthReason, NasMoverRun,
+    NasMoverSettings, NasSchedule, NasSnapraidRun, NasSnapraidState,
 };
 use tentanas_helper::elastic::{
     cache_branch_path, config_path, data_branch_path, parity_file_path, parity_mount_path,
     union_path, Branch as SpecBranch, ElasticSpec, MergerfsOptions, MoverRules,
     ParityDisk as SpecParity, SnapraidOptions, Tools,
 };
-use anyhow::{anyhow, ensure, Result};
-use tentanas_helper::elastic::{ElasticCreateSpec, ElasticDiskSpec, ElasticJournalEntry, ElasticJournalsResult, ElasticUnreadableJournal, ElasticConflict, ElasticOwner, ElasticResult, ElasticRole, ElasticStage, ElasticClaimsResult, ElasticServiceMode};
-use tentanas_helper::elastic::{ElasticCacheAge, ElasticDissolveResult, ElasticMoverIssueKind, ElasticMoverPhase, ElasticMoverResult, ElasticMoverRun, ElasticSnapraidKind, ElasticSnapraidOutcome, ElasticSnapraidResult};
+use tentanas_helper::elastic::{
+    ElasticCacheAge, ElasticDissolveResult, ElasticMoverIssueKind, ElasticMoverPhase,
+    ElasticMoverResult, ElasticMoverRun, ElasticSnapraidKind, ElasticSnapraidOutcome,
+    ElasticSnapraidResult,
+};
+use tentanas_helper::elastic::{
+    ElasticClaimsResult, ElasticConflict, ElasticCreateSpec, ElasticDiskSpec, ElasticJournalEntry,
+    ElasticJournalsResult, ElasticOwner, ElasticResult, ElasticRole, ElasticServiceMode,
+    ElasticStage, ElasticUnreadableJournal,
+};
 use tentanas_helper::HelperCommand;
-use crate::db::DbPool;
-use crate::profiling::collectors::elevation::ElevationToken;
-use super::{db as store, jobs, CodedText};
-use super::refusal::{require, DiskWords, Refusal};
-use std::sync::{Arc, Mutex, OnceLock};
 
 /// The machine kind of §5.3, next to a ZFS pool's `zfs`. The SPEC fixes the
 /// spelling: "Elastic Array" in prose, `elastic-array` on the wire, and never
@@ -80,7 +87,7 @@ pub const SNAPRAID_FEATURE_ID: &str = "snapraid";
 /// a cooldown is real and cheap to reach: a cache full of files that are all
 /// open, or all younger than the age rule, cannot be drained, so every tick
 /// would see the same threshold crossed, start another mover job, and get the
-/// same nothing — a job list full of no-ops hammering the disks. The direction
+/// same nothing - a job list full of no-ops hammering the disks. The direction
 /// of the guess is what makes it acceptable: too long only delays a move the
 /// scheduled run would make anyway, too short costs disk churn during exactly
 /// the period the array is under pressure.
@@ -88,7 +95,7 @@ pub const SNAPRAID_FEATURE_ID: &str = "snapraid";
 /// The age probe (`ElasticCacheAge`) is paced by the same interval: it walks
 /// the whole cache and scans every process's descriptors, as root, and a file
 /// that became old enough a few minutes ago loses nothing by waiting for the
-/// next probe — it is on the cache either way.
+/// next probe - it is on the cache either way.
 pub const MOVER_RETRIGGER_COOLDOWN: Duration = Duration::from_secs(20 * 60);
 
 /// How many age thresholds a file may wait on the cache before the node calls
@@ -107,13 +114,13 @@ pub const PARITY_ERRORS_WINDOW_DAYS: u32 = 30;
 
 /// The most rows the parity window may return. The window itself is selected
 /// BY DATE (`db::elastic_arrays`), so this is only a guard against a
-/// pathological array pulling an unbounded result set — it never decides the
+/// pathological array pulling an unbounded result set - it never decides the
 /// window, and it is not the display history's retention.
 ///
 /// Why it cannot cut into the window: the fastest cadence the product
 /// schedules is a nightly sync plus a weekly scrub, about 1.14 runs a day, so
-/// 30 days holds roughly 34 runs. 200 rows is about 5.8x that — some 175 days
-/// at the same cadence — so an array would have to run maintenance nearly six
+/// 30 days holds roughly 34 runs. 200 rows is about 5.8x that - some 175 days
+/// at the same cadence - so an array would have to run maintenance nearly six
 /// times faster than the fastest supported schedule before the cap could reach
 /// the far edge of a 30-day window.
 ///
@@ -154,7 +161,7 @@ pub struct ParityRow {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FolderRow {
     pub name: String,
-    /// 'yes' | 'no' | 'only' — see `CachePolicy`.
+    /// 'yes' | 'no' | 'only' - see `CachePolicy`.
     pub cache_policy: String,
     pub share_id: String,
     pub share_label: String,
@@ -169,7 +176,7 @@ pub struct FolderRow {
 /// create policy; mechanically it cannot be, and pretending otherwise would
 /// mean a folder set to "no" silently still receiving every new file on the
 /// cache. So: new files always land on the cache while a cache exists, and
-/// what the folder decides is how fast — or whether — they leave it.
+/// what the folder decides is how fast - or whether - they leave it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CachePolicy {
     /// The default: the age and free-space rules decide.
@@ -177,7 +184,7 @@ pub enum CachePolicy {
     /// Moved down on the first run whatever the age rule says.
     No,
     /// Never moved down. The bytes stay on the cache, and therefore stay
-    /// outside parity for as long as the folder exists — which is why
+    /// outside parity for as long as the folder exists - which is why
     /// `protection` counts them separately and says so.
     Only,
 }
@@ -207,7 +214,7 @@ impl CachePolicy {
 /// folder rules and 16 KiB of names, and the wire carries this list on every
 /// read of the array. A union with more entries than this is a union nobody
 /// can administer one row at a time, and a truncated list would be read as
-/// "these are the folders" — so the listing answers UNKNOWN at the cap, the
+/// "these are the folders" - so the listing answers UNKNOWN at the cap, the
 /// same way `PARITY_ERRORS_MAX_ROWS` refuses to report a possibly truncated
 /// window as a count.
 pub const FOLDERS_MAX_ROWS: usize = 256;
@@ -215,7 +222,7 @@ pub const FOLDERS_MAX_ROWS: usize = 256;
 /// Whether `name` can be ONE top-level folder of a union.
 ///
 /// It is the single-segment half of the helper's own `mover_folder_valid`,
-/// which is what finally accepts these names as mover rules — a name this
+/// which is what finally accepts these names as mover rules - a name this
 /// accepts and the helper refuses would be a policy an admin could store and
 /// no run could honour.
 pub fn folder_name_valid(name: &str) -> bool {
@@ -235,11 +242,11 @@ pub fn folder_name_valid(name: &str) -> bool {
 /// mounts are made `/mnt/<array>` is an ordinary, empty directory of the ROOT
 /// filesystem, and `read_dir` on it succeeds and yields nothing. Reading that
 /// as "this array has no folders" would publish an empty Foldery table for an
-/// array that is full of them — the §3.4 empty-share trap, one screen up.
+/// array that is full of them - the §3.4 empty-share trap, one screen up.
 /// A union that genuinely holds nothing reads unknown too, which costs an
 /// admin one sentence and cannot cost anybody a folder.
 ///
-/// A name this node cannot publish faithfully — not UTF-8, or past the cap —
+/// A name this node cannot publish faithfully - not UTF-8, or past the cap -
 /// also yields `None` rather than a list with a hole in it: a hole is exactly
 /// where a pinned folder would go missing.
 fn read_union_folders(union: &std::path::Path) -> Option<BTreeSet<String>> {
@@ -363,7 +370,7 @@ pub struct SnapraidConfig {
 /// Two arms and not one boolean, because the two are the difference this
 /// whole feature keeps having to make: a folder the node LOOKED FOR and did
 /// not find is a typo an admin should fix, while a folder nobody could look
-/// for is a mount that is not up — and answering the second as the first
+/// for is a mount that is not up - and answering the second as the first
 /// would tell an admin their folder does not exist.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FolderPolicyRefusal {
@@ -377,10 +384,7 @@ pub enum FolderPolicyRefusal {
 /// is unreadable: it is in `folders` either way (see `folders_of`), so an
 /// admin can always take a pin back off, which is the one edit that must not
 /// depend on a mount being up.
-pub fn folder_policy_refusal(
-    array: &ElasticArrayRow,
-    folder: &str,
-) -> Option<FolderPolicyRefusal> {
+pub fn folder_policy_refusal(array: &ElasticArrayRow, folder: &str) -> Option<FolderPolicyRefusal> {
     if array.folders.iter().any(|f| f.name == folder) {
         return None;
     }
@@ -412,12 +416,12 @@ pub struct ElasticArrayRow {
     pub branches: Vec<BranchRow>,
     pub parity: Vec<ParityRow>,
     pub folders: Vec<FolderRow>,
-    /// Whether `folders` is the array's real top level — see `folders_of`.
+    /// Whether `folders` is the array's real top level - see `folders_of`.
     /// `false` is unknown, never "none", and `Default` starts there because a
     /// row nobody has looked at has looked at nothing.
     pub folders_known: bool,
     pub mover: MoverConfig,
-    /// The mover runs this node has RECORDED, newest first — n11's history
+    /// The mover runs this node has RECORDED, newest first - n11's history
     /// strip. Empty means "nothing recorded", which is why the strip says that
     /// in words rather than printing a zero beside a populated last run.
     pub mover_history: Vec<NasMoverRun>,
@@ -445,7 +449,7 @@ pub struct ElasticArrayRow {
     /// undo must reuse, and the one disk a helper answer may count beyond the
     /// spec (`answered_spec`).
     pub pending_add: Option<ElasticDiskSpec>,
-    /// The last state this node persisted, and why — carried the way
+    /// The last state this node persisted, and why - carried the way
     /// `TargetRow::state`/`state_detail` are, so an array switched off by an
     /// import keeps the sentence that explains it.
     pub state: String,
@@ -460,7 +464,9 @@ pub struct ElasticArrayRow {
 
 impl ElasticArrayRow {
     pub fn persisted_spec(&self) -> Result<&ElasticCreateSpec> {
-        self.create_spec.as_ref().ok_or_else(|| anyhow!("The array has no persisted intent"))
+        self.create_spec
+            .as_ref()
+            .ok_or_else(|| anyhow!("The array has no persisted intent"))
     }
 
     pub fn data(&self) -> impl Iterator<Item = &BranchRow> {
@@ -476,13 +482,13 @@ impl ElasticArrayRow {
     }
 
     /// The identity every other Elastic table keys on. `None` for a row whose
-    /// persisted intention could not be read — such a row has no schedule to
+    /// persisted intention could not be read - such a row has no schedule to
     /// match either, so the scheduler skips it rather than guessing.
     pub fn array_id(&self) -> Option<&str> {
         self.create_spec.as_ref().map(|s| s.array_id.as_str())
     }
 
-    /// The helper's spec for this row — the single bridge between the model
+    /// The helper's spec for this row - the single bridge between the model
     /// and the plan. Every plan, preview and privileged step goes through it,
     /// so the row and the thing that runs cannot describe two different
     /// arrays.
@@ -585,13 +591,13 @@ pub struct BranchProbe {
     /// §3.4 forbids fstab: TentaNas is the only thing that mounts these
     /// branches, so after every reboot all of them are unmounted. With
     /// `mounted` as the only fact, `Some(false)` meant "cold start" and "the
-    /// disk is dead" at once — and the verdict, unable to tell them apart,
+    /// disk is dead" at once - and the verdict, unable to tell them apart,
     /// had to freeze. `Apply` was reachable only once every branch was
     /// already mounted, which is the one state in which there is nothing left
     /// to mount. The plan that exists to mount them could never be run.
     ///
     /// That is `targets::kernel_can_serve` again, exactly: "the modules load
-    /// only once the modules are loaded". The fix is the same one §5.5 made —
+    /// only once the modules are loaded". The fix is the same one §5.5 made -
     /// the verdict asks whether this node CAN do the thing, not whether it
     /// has already been done. Here that question is "is the disk there?".
     pub device_present: Option<bool>,
@@ -601,7 +607,7 @@ pub struct BranchProbe {
 }
 
 impl BranchProbe {
-    /// A branch whose disk is present and whose filesystem is not mounted —
+    /// A branch whose disk is present and whose filesystem is not mounted -
     /// the state of every branch of every array right after a reboot.
     pub fn cold() -> Self {
         Self {
@@ -671,7 +677,7 @@ pub struct ArrayObservation {
     /// very read, keyed by mountpoint like `probes`. A LIVE name: it is the
     /// device as it is now, so it names a member the node's inventory does
     /// not hold yet (right after a core start, before the first sampler
-    /// pass) — see the naming rule at `disks::ShownDiskName`.
+    /// pass) - see the naming rule at `disks::ShownDiskName`.
     pub kernel_names: BTreeMap<String, String>,
 }
 
@@ -684,7 +690,7 @@ impl ArrayObservation {
     ///
     /// Shared by the full read and by the scheduler's cache-pressure check so
     /// the two cannot disagree about which path a branch's free space is
-    /// filed under — `mover_trigger` looks the cache up by exactly the path
+    /// filed under - `mover_trigger` looks the cache up by exactly the path
     /// this writes, and a second copy of this mapping that drifted would make
     /// the trigger read every cache as unmeasured and silently never fire.
     fn record_disks(
@@ -698,7 +704,12 @@ impl ArrayObservation {
                 ElasticRole::Cache => cache_branch_path(array_name, "c1"),
                 ElasticRole::Parity(i) => parity_mount_path(array_name, i),
             };
-            if let Some(name) = disk.kernel_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            if let Some(name) = disk
+                .kernel_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+            {
                 self.kernel_names.insert(path.clone(), name.to_string());
             }
             self.probes.insert(
@@ -729,7 +740,7 @@ impl ArrayObservation {
 pub enum Disposition {
     /// Mount the branches and the union, keep them mounted.
     Apply,
-    /// Take the union and the branches down. The admin disabled the array —
+    /// Take the union and the branches down. The admin disabled the array -
     /// and that is the ONLY thing that produces this verdict. Nothing about a
     /// disk, a tool or a measurement unmounts a live union: taking the union
     /// down cuts every share on it, so it happens because a person asked.
@@ -761,13 +772,16 @@ pub fn array_state(
     installed: &dyn Fn(&str) -> bool,
 ) -> (&'static str, CodedText, Disposition) {
     if !array.enabled {
-        // A row that ARRIVED disabled keeps the sentence it arrived with —
+        // A row that ARRIVED disabled keeps the sentence it arrived with -
         // the config import writes reasons an admin has to read into exactly
         // this field. A row an admin STOPPED keeps nothing: its old detail
         // described a running array. The carried sentence is the importer's
         // and has no code: the screen shows it as written.
         let carried = if array.state == "disabled" {
-            CodedText { text: array.state_detail.clone(), reasons: array.state_reasons.clone() }
+            CodedText {
+                text: array.state_detail.clone(),
+                reasons: array.state_reasons.clone(),
+            }
         } else {
             CodedText::default()
         };
@@ -790,7 +804,7 @@ pub fn array_state(
 
     if !installed(MERGERFS_FEATURE_ID) {
         // Freeze, not Remove. A union that is already mounted keeps serving
-        // — the mount does not need the binary any more — and unmounting a
+        // - the mount does not need the binary any more - and unmounting a
         // live array because a package check came back negative would take
         // every share on it away for nothing.
         return (
@@ -809,8 +823,8 @@ pub fn array_state(
             CodedText::new(
                 "snapraid_unusable",
                 &[],
-                "snapraid is not usable on this node — it is missing, or installed and not \
-                 working (see the Environment tab) — so the parity disks of this array protect \
+                "snapraid is not usable on this node - it is missing, or installed and not \
+                 working (see the Environment tab) - so the parity disks of this array protect \
                  nothing until it is",
             ),
             Disposition::Freeze,
@@ -821,7 +835,7 @@ pub fn array_state(
     //
     // THREE readings, three different sentences, two different verdicts. The
     // version that had only `mounted` collapsed the first two into one and
-    // deadlocked the whole feature — see `BranchProbe::device_present`.
+    // deadlocked the whole feature - see `BranchProbe::device_present`.
     //
     //   mounted            nothing to do
     //   not mounted, disk present   this node CAN mount it: Apply
@@ -872,14 +886,17 @@ pub fn array_state(
              writes to the root filesystem"
         };
         let mut params = members_params(&gone);
-        params.push(("union", if serving { "serving" } else { "down" }.to_string()));
+        params.push((
+            "union",
+            if serving { "serving" } else { "down" }.to_string(),
+        ));
         return (
             "error",
             CodedText::new(
                 "branches_gone",
                 &params,
                 format!(
-                    "{} {} not on this node — {consequence}",
+                    "{} {} not on this node - {consequence}",
                     members_text(&gone),
                     if gone.len() == 1 { "is" } else { "are" }
                 ),
@@ -897,7 +914,7 @@ pub fn array_state(
                 "branches_mountable",
                 &members_params(&mountable),
                 format!(
-                    "{} {} present and not mounted yet — the next reconcile mounts {} and then \
+                    "{} {} present and not mounted yet - the next reconcile mounts {} and then \
                      the union",
                     members_text(&mountable),
                     if mountable.len() == 1 { "is" } else { "are" },
@@ -910,21 +927,25 @@ pub fn array_state(
 
     if observed.union_mounted != Some(true) {
         // Not an error: nothing is wrong, this node simply has not done it
-        // yet — the array was saved a moment ago, or the node has just
+        // yet - the array was saved a moment ago, or the node has just
         // booted. The next reconcile mounts it.
         return (
             "pending",
             CodedText::new(
                 "union_not_mounted",
                 &[],
-                "saved, but this node is not serving the union yet — the next reconcile mounts it",
+                "saved, but this node is not serving the union yet - the next reconcile mounts it",
             ),
             Disposition::Apply,
         );
     }
 
     let detail = if array.parity.is_empty() {
-        CodedText::new("no_parity", &[], "no parity disk: a disk failure loses that disk's files")
+        CodedText::new(
+            "no_parity",
+            &[],
+            "no parity disk: a disk failure loses that disk's files",
+        )
     } else {
         CodedText::default()
     };
@@ -943,15 +964,37 @@ struct ArrayMember {
 /// Every mountpoint the array needs, with the member it belongs to.
 fn mountpoints_of(array: &ElasticArrayRow, observed: &ArrayObservation) -> Vec<ArrayMember> {
     let mut out = Vec::new();
-    let member = |mountpoint: String, role: &'static str, disk_id: &str, slot: &str, number: usize| {
-        let name = member_shown_name(observed.kernel_names.get(&mountpoint).map(String::as_str), disk_id, slot, number);
-        ArrayMember { mountpoint, role, name }
-    };
+    let member =
+        |mountpoint: String, role: &'static str, disk_id: &str, slot: &str, number: usize| {
+            let name = member_shown_name(
+                observed.kernel_names.get(&mountpoint).map(String::as_str),
+                disk_id,
+                slot,
+                number,
+            );
+            ArrayMember {
+                mountpoint,
+                role,
+                name,
+            }
+        };
     for (i, branch) in array.data().enumerate() {
-        out.push(member(data_branch_path(&array.name, &branch.name), "data", &branch.disk_id, &branch.name, i + 1));
+        out.push(member(
+            data_branch_path(&array.name, &branch.name),
+            "data",
+            &branch.disk_id,
+            &branch.name,
+            i + 1,
+        ));
     }
     for (i, branch) in array.cache().enumerate() {
-        out.push(member(cache_branch_path(&array.name, &branch.name), "cache", &branch.disk_id, &branch.name, i + 1));
+        out.push(member(
+            cache_branch_path(&array.name, &branch.name),
+            "cache",
+            &branch.disk_id,
+            &branch.name,
+            i + 1,
+        ));
     }
     for parity in &array.parity {
         out.push(member(
@@ -967,7 +1010,7 @@ fn mountpoints_of(array: &ElasticArrayRow, observed: &ArrayObservation) -> Vec<A
 
 /// The name a state sentence gives one member: the kernel name its mount
 /// was found under, else the one the live inventory has for its disk. A
-/// stored array's branch is keyed by its SLOT ('d1', 'c1', 'parity1' — the
+/// stored array's branch is keyed by its SLOT ('d1', 'c1', 'parity1' - the
 /// directory under the branch root), and a slot is not a name an admin has
 /// ever seen: a member neither knows by a kernel name is "#<its number>",
 /// which the screen words as "data disk no. 2". A branch row that already
@@ -1091,14 +1134,16 @@ impl BranchNames {
 }
 
 /// Whether `rest` (what follows a matched branch path) goes on in the same
-/// path segment — `…/data/d1_old`, `…/data/d1-bak`, `…/data/d1.bak` — so the
+/// path segment - `…/data/d1_old`, `…/data/d1-bak`, `…/data/d1.bak` - so the
 /// match was a PREFIX of another directory, not the branch (critic wave 7,
 /// MINOR 12). A '.' ending a sentence does not continue it.
 fn continues_path_segment(rest: &str) -> bool {
     let mut chars = rest.chars();
     match chars.next() {
         Some(c) if c.is_ascii_alphanumeric() || c == '_' || c == '-' => true,
-        Some('.') => chars.next().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        Some('.') => chars
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
         _ => false,
     }
 }
@@ -1109,7 +1154,9 @@ fn continues_path_segment(rest: &str) -> bool {
 /// bytes of `tail` they replace.
 fn unknown_branch(tail: &str) -> (String, usize) {
     let body = &tail[BRANCH_ROOT.len()..];
-    let end = body.find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | ')')).unwrap_or(body.len());
+    let end = body
+        .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | ',' | ';' | ')'))
+        .unwrap_or(body.len());
     let parts: Vec<&str> = body[..end].splitn(4, '/').collect();
     let array = parts.first().copied().unwrap_or_default();
     match parts.as_slice() {
@@ -1117,7 +1164,10 @@ fn unknown_branch(tail: &str) -> (String, usize) {
             let used = BRANCH_ROOT.len() + array.len() + 1 + role.len() + 1 + slot.len();
             (format!("a {role} disk of {array}"), used)
         }
-        _ => (format!("the branches of {array}"), BRANCH_ROOT.len() + array.len()),
+        _ => (
+            format!("the branches of {array}"),
+            BRANCH_ROOT.len() + array.len(),
+        ),
     }
 }
 
@@ -1128,8 +1178,11 @@ fn members_params(members: &[ArrayMember]) -> Vec<(&'static str, String)> {
     ["data", "cache", "parity"]
         .into_iter()
         .filter_map(|role| {
-            let names: Vec<&str> =
-                members.iter().filter(|m| m.role == role).map(|m| m.name.as_str()).collect();
+            let names: Vec<&str> = members
+                .iter()
+                .filter(|m| m.role == role)
+                .map(|m| m.name.as_str())
+                .collect();
             (!names.is_empty()).then(|| (role, names.join(",")))
         })
         .collect()
@@ -1148,7 +1201,7 @@ pub fn branch_alert_key(array: &str, disk: &str) -> String {
 
 /// The protection alert: files have waited on the cache, outside parity, past
 /// `cache_stuck_after_secs`, and the node is not moving them. Pending files on
-/// their own never raise it — see `cache_stuck_verdict`.
+/// their own never raise it - see `cache_stuck_verdict`.
 pub fn protection_alert_key(array: &str) -> String {
     format!("elastic:{array}:protection")
 }
@@ -1208,7 +1261,10 @@ pub fn conflict_alert(array: &str, conflicts: &[ElasticConflict]) -> Option<stor
                 ("data", Some(disk)) => format!("at the same path on data disk {disk}"),
                 _ => "on one of the array's disks".to_string(),
             };
-            format!("{}: visible version {}, the other version: {other}", conflict.path, conflict.visible)
+            format!(
+                "{}: visible version {}, the other version: {other}",
+                conflict.path, conflict.visible
+            )
         })
         .collect::<Vec<_>>()
         .join("; ");
@@ -1235,7 +1291,7 @@ const QUARANTINE_PREFIX: &str = ".tentanas-quarantine-";
 /// Where the other version of a conflicted file is, as the helper's `kept`
 /// path says it: `('quarantine', cache disk)` for a quarantined original in
 /// a cache branch's root, `('data', data disk)` for a copy under a data
-/// branch, and `('branch', None)` for a path of any other shape — still
+/// branch, and `('branch', None)` for a path of any other shape - still
 /// said to be on the array's disks, and still never shown.
 fn kept_place(array: &str, kept: &str) -> (&'static str, Option<String>) {
     let root = format!("{}{array}/", tentanas_helper::elastic::BRANCH_ROOT);
@@ -1250,17 +1306,25 @@ fn kept_place(array: &str, kept: &str) -> (&'static str, Option<String>) {
         return ("branch", None);
     }
     match role {
-        "cache" if !tail.contains('/') && tail.starts_with(QUARANTINE_PREFIX) => ("quarantine", Some(disk.to_string())),
+        "cache" if !tail.contains('/') && tail.starts_with(QUARANTINE_PREFIX) => {
+            ("quarantine", Some(disk.to_string()))
+        }
         "data" => ("data", Some(disk.to_string())),
         _ => ("branch", None),
     }
 }
 
 /// Raises or resolves the conflict alert from one observation of the array.
-pub fn record_conflict_alert(db: &DbPool, array: &str, conflicts: &[ElasticConflict]) -> Result<()> {
+pub fn record_conflict_alert(
+    db: &DbPool,
+    array: &str,
+    conflicts: &[ElasticConflict],
+) -> Result<()> {
     let key = conflict_alert_key(array);
     match conflict_alert(array, conflicts) {
-        Some(text) => store::raise_coded_alert(db, &key, "warning", "elastic-array", array, &text).map(|_| ()),
+        Some(text) => {
+            store::raise_coded_alert(db, &key, "warning", "elastic-array", array, &text).map(|_| ())
+        }
         None => store::resolve_alert(db, &key),
     }
 }
@@ -1274,7 +1338,7 @@ pub fn parity_alert_key(array: &str) -> String {
 ///
 /// The delete path closes each of them. Without this an array that is
 /// dissolved leaves its alerts open forever, with a drill-down to something
-/// that no longer exists — the same defect `targets::forget_alerts` was added
+/// that no longer exists - the same defect `targets::forget_alerts` was added
 /// for, and the reason this returns the WHOLE set rather than the ones that
 /// happen to be open.
 pub fn alert_keys(array: &ElasticArrayRow) -> Vec<String> {
@@ -1299,14 +1363,14 @@ pub fn alert_keys(array: &ElasticArrayRow) -> Vec<String> {
 ///
 /// The sentence this feeds is fixed by the SPEC and is a SIZE, never a
 /// duration: "18 GiB na cache bez parity (czeka na mover)". "Unsynced for 3 h"
-/// is banned there and the reason is worth writing down — it says nothing
+/// is banned there and the reason is worth writing down - it says nothing
 /// about how much is at risk, and it reads as an alarm on a perfectly healthy
 /// array whose mover runs hourly, which is the state such an array is in most
 /// of the time.
 ///
 /// OPEN DISAGREEMENT BETWEEN TWO DOCUMENTS, RECORDED HERE AND NOT SETTLED.
 /// n11 shows 18 GiB beside a cache the same screen reports as 218 GiB used,
-/// and labels the 18 "świeże zapisy, reguła wieku > 2 h" — i.e. the SLICE the
+/// and labels the 18 "świeże zapisy, reguła wieku > 2 h" - i.e. the SLICE the
 /// next mover run would take. This function returns ALL used cache bytes,
 /// which on that same array is 218 GiB: twelve times more.
 ///
@@ -1319,8 +1383,8 @@ pub fn alert_keys(array: &ElasticArrayRow) -> Vec<String> {
 /// direction and the reason this one is left as it is.
 ///
 /// The coordinator is settling it with the owner. Whoever closes it: the
-/// tests below use fixtures where the two numbers coincide — an empty cache,
-/// or a cache holding only fresh writes — so nothing in this repository
+/// tests below use fixtures where the two numbers coincide - an empty cache,
+/// or a cache holding only fresh writes - so nothing in this repository
 /// currently fails whichever reading is wrong. Whichever wins, give it a
 /// fixture where the two differ.
 ///
@@ -1328,13 +1392,13 @@ pub fn alert_keys(array: &ElasticArrayRow) -> Vec<String> {
 /// pozostają poza tą odpornością, co opisują status i liczniki niechronionych bajtów.
 pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasElasticProtection {
     // Cache bytes are unprotected BY CONSTRUCTION: the cache is not a snapraid
-    // data disk (it cannot be — the mover moves blocks out from under it), so
+    // data disk (it cannot be - the mover moves blocks out from under it), so
     // nothing on it is covered whatever the last sync did.
     //
     // This figure is OURS, and MEASURED (2026-09-06, snapraid 14.7) it has to
     // be: 12 MiB were written to a data disk without a sync and `snapraid
     // status` came back byte for byte identical to the run before the write.
-    // snapraid simply does not report unsynced data there — only `diff` sees
+    // snapraid simply does not report unsynced data there - only `diff` sees
     // a change, and it is expensive. So an implementation that asked snapraid
     // "how much is unprotected" would get a confident, unchanged, WRONG
     // answer, which is the worst shape this model can take.
@@ -1342,7 +1406,7 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
     //
     // The cache is OPTIONAL (§5.3). Starting this at `None` and only ever
     // writing it inside the loop meant an array with no cache disk fell out
-    // with `None` — "not measured" — for a quantity that needs no
+    // with `None` - "not measured" - for a quantity that needs no
     // measurement: zero cache disks hold zero unprotected bytes, and that is
     // a fact, not a gap. The whole array then rendered `unknown`: a grey card
     // and a dash on the Protection KPI, with a sentence blaming a measurement
@@ -1407,11 +1471,12 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
     // carry it too. 18 GiB measured on cache is a certain figure; "parity
     // availability could not be measured" is an uncertain one, and letting
     // the uncertain one silence the certain one is the same mistake this
-    // model refuses everywhere else. The status still says `unknown` there —
-    // nothing confirmed parity, and that stands — but the sentence no longer
+    // model refuses everywhere else. The status still says `unknown` there -
+    // nothing confirmed parity, and that stands - but the sentence no longer
     // drops what this node does know.
-    let window_clause: Option<String> =
-        if cache_bytes.is_some_and(|bytes| bytes > 0) || observed.parity_stale {
+    let window_clause: Option<String> = if cache_bytes.is_some_and(|bytes| bytes > 0)
+        || observed.parity_stale
+    {
         // Both halves can be open at once, and either may be open while the
         // other is merely unmeasured. A known-bad fact outranks an unmeasured
         // one, so this arm sits ABOVE the unknown cache: saying only "the
@@ -1428,14 +1493,16 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
         // and a sentence that claims otherwise beside a 0 B figure is exactly
         // the confident-zero this model exists to refuse (protocol: a confident
         // 0 next to "unprotected bytes" is worse than no answer). `parity_stale`
-        // still guards the arm — an unconfirmed sync is not "protected" — but
+        // still guards the arm - an unconfirmed sync is not "protected" - but
         // it no longer selects a sentence that asserts a quantity.
-        let waiting = "on the cache without parity (waiting for the mover): the next sync, which the \
+        let waiting =
+            "on the cache without parity (waiting for the mover): the next sync, which the \
              mover starts right after moving, closes the protection";
         let unmeasured = "this node has not measured how much waits on the cache";
         let moved = "files the mover already moved are outside parity too: their coupled sync did \
              not confirm protection, and only the next successful sync closes it";
-        let unconfirmed = "the coupled sync did not confirm protection; only the next successful sync closes it";
+        let unconfirmed =
+            "the coupled sync did not confirm protection; only the next successful sync closes it";
         let cache_clause = if cache_bytes.is_some_and(|bytes| bytes > 0) {
             Some(waiting)
         } else if cache_bytes.is_none() {
@@ -1464,14 +1531,14 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
                 unconfirmed.to_string()
             }
         };
-            Some(detail)
-        } else {
-            None
-        };
+        Some(detail)
+    } else {
+        None
+    };
     // PLACEMENT IS DELIBERATE AND OWNER-APPROVED (2026-09-12). This arm is
     // tested BEFORE `cache_bytes.is_none()` below, so an array whose cache
     // could not be measured but whose parity the helper confirms is STALE
-    // renders `window_open` — a confirmed open window — rather than `unknown`.
+    // renders `window_open` - a confirmed open window - rather than `unknown`.
     // A known bad fact outranks an unmeasured one, and hiding a confirmed open
     // window behind "unknown" is less honest to the operator, not more.
     //
@@ -1510,7 +1577,9 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
     } else if fault_tolerance.map(usize::from) != Some(array.parity.len()) {
         (
             "unknown",
-            with_window("a parity disk is missing; the full configured protection is not available"),
+            with_window(
+                "a parity disk is missing; the full configured protection is not available",
+            ),
         )
     } else if let Some(detail) = window_clause.clone() {
         ("window_open", detail)
@@ -1529,7 +1598,7 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
         // `parity_stale`, and the helper keeps `parity_stale` true exactly when
         // `stale_parity_bytes` is `Some`, so a `None` here cannot arrive from a
         // real observation. It is reachable only from a directly-constructed
-        // `ArrayObservation` — kept so a hand-built one degrades to "unknown"
+        // `ArrayObservation` - kept so a hand-built one degrades to "unknown"
         // rather than borrowing the sentence below.
         (
             "unknown",
@@ -1538,7 +1607,7 @@ pub fn protection(array: &ElasticArrayRow, observed: &ArrayObservation) -> NasEl
     } else {
         (
             // THE HONEST FLOOR. `moved_unsynced_bytes == Some(0)` means exactly
-            // one thing: the MOVER left nothing outside the last sync — it is
+            // one thing: the MOVER left nothing outside the last sync - it is
             // derived from `!parity_stale`, and `stale_parity_bytes` is written
             // by the mover and by nobody else. It is NOT a measurement of the
             // array's contents. mergerfs `create` is mount-wide MFS (§5.3
@@ -1585,7 +1654,7 @@ pub enum MoverTrigger {
     /// whatever the cache holds and whatever window a schedule sets, because
     /// until it runs the array's Sync and Scrub stay refused.
     Settle,
-    /// Nothing to do — or nothing this node is allowed to conclude.
+    /// Nothing to do - or nothing this node is allowed to conclude.
     None,
 }
 
@@ -1594,7 +1663,7 @@ pub enum MoverTrigger {
 pub const SETTLE_ATTEMPTS: u32 = 4;
 
 /// Whether the node may start a settling run now. Each failed run doubles the
-/// wait — one cooldown, then two, then four — and after `SETTLE_ATTEMPTS`
+/// wait - one cooldown, then two, then four - and after `SETTLE_ATTEMPTS`
 /// failures in a row nothing more starts on its own: a coupled Sync failing on
 /// a dying disk would otherwise read the whole array every twenty minutes,
 /// for ever. A run that succeeds resets the count; so does an admin's run.
@@ -1602,7 +1671,8 @@ pub fn settling_due(array: &ElasticArrayRow, clock: &MoverClock) -> bool {
     if array.mover_failed_runs >= SETTLE_ATTEMPTS {
         return false;
     }
-    let wait = MOVER_RETRIGGER_COOLDOWN.saturating_mul(1 << array.mover_failed_runs.saturating_sub(1).min(8));
+    let wait = MOVER_RETRIGGER_COOLDOWN
+        .saturating_mul(1 << array.mover_failed_runs.saturating_sub(1).min(8));
     clock.idle_for(&array.name, wait)
 }
 
@@ -1620,8 +1690,12 @@ pub fn restricted_to_schedule(array: &ElasticArrayRow) -> bool {
 /// it being on the cache. Never below one cooldown per multiple, so an array
 /// with no age rule (`min_age_secs = 0`) is not called stuck within minutes.
 fn automatic_move_budget_secs(array: &ElasticArrayRow) -> u64 {
-    CACHE_STUCK_AGE_MULTIPLE
-        .saturating_mul(array.mover.min_age_secs.max(MOVER_RETRIGGER_COOLDOWN.as_secs()))
+    CACHE_STUCK_AGE_MULTIPLE.saturating_mul(
+        array
+            .mover
+            .min_age_secs
+            .max(MOVER_RETRIGGER_COOLDOWN.as_secs()),
+    )
 }
 
 /// How long the oldest file may wait on the cache before the stuck alert.
@@ -1631,7 +1705,13 @@ fn automatic_move_budget_secs(array: &ElasticArrayRow) -> u64 {
 /// daily window a file written just after the slot legitimately waits a day.
 pub fn cache_stuck_after_secs(array: &ElasticArrayRow) -> u64 {
     let window = restricted_to_schedule(array)
-        .then(|| array.mover.schedule.as_ref().and_then(super::scheduler::cadence_minutes))
+        .then(|| {
+            array
+                .mover
+                .schedule
+                .as_ref()
+                .and_then(super::scheduler::cadence_minutes)
+        })
         .flatten()
         .map(|minutes| u64::try_from(minutes).unwrap_or(0).saturating_mul(60))
         .unwrap_or(0);
@@ -1641,8 +1721,8 @@ pub fn cache_stuck_after_secs(array: &ElasticArrayRow) -> u64 {
 /// Whether the last recorded run finished having moved nothing.
 ///
 /// Such a run is evidence that what the probe calls due cannot be moved right
-/// now — the data disks have no room above minfreespace, or a path collides
-/// with another branch — and those are facts the probe does not see. Starting
+/// now - the data disks have no room above minfreespace, or a path collides
+/// with another branch - and those are facts the probe does not see. Starting
 /// the same run every cooldown would walk the cache, scan every process's
 /// descriptors and wake the data disks three times an hour to move nothing, so
 /// the age trigger backs off (`mover_trigger`).
@@ -1684,7 +1764,11 @@ pub fn mover_trigger(
         return MoverTrigger::None;
     }
     if array.mover_settles_unresolved {
-        return if settling_due(array, clock) { MoverTrigger::Settle } else { MoverTrigger::None };
+        return if settling_due(array, clock) {
+            MoverTrigger::Settle
+        } else {
+            MoverTrigger::None
+        };
     }
     for branch in array.cache() {
         let probe = observed.probe(&cache_branch_path(&array.name, &branch.name));
@@ -1698,7 +1782,10 @@ pub fn mover_trigger(
     }
     let aged = observed.cache_age.is_some_and(|age| age.due_files > 0);
     let backing_off = last_run_moved_nothing(array)
-        && !clock.idle_for(&array.name, Duration::from_secs(automatic_move_budget_secs(array)));
+        && !clock.idle_for(
+            &array.name,
+            Duration::from_secs(automatic_move_budget_secs(array)),
+        );
     if aged && !restricted_to_schedule(array) && !backing_off {
         return MoverTrigger::FilesAged;
     }
@@ -1724,7 +1811,7 @@ pub enum CacheStuckVerdict {
 /// are the normal state of an array with a cache and must not look like a
 /// fault. It fires only when the oldest file outside pinned folders is older
 /// than `cache_stuck_after_secs` AND this pass did not start a run for it, and
-/// it clears on the first probe that finds no file that old — including an
+/// it clears on the first probe that finds no file that old - including an
 /// empty cache. The detail names the most likely reason, so the admin knows
 /// whether to free space, close a file, or resolve an operation.
 pub fn cache_stuck_verdict(
@@ -1740,15 +1827,27 @@ pub fn cache_stuck_verdict(
         return CacheStuckVerdict::Keep;
     }
     let (cause, reason) = if array.unresolved_operation {
-        ("unresolved_operation", "an unresolved operation of this array holds the mover back")
+        (
+            "unresolved_operation",
+            "an unresolved operation of this array holds the mover back",
+        )
     } else if age.due_files == 0 {
-        ("files_busy", "the oldest files are open or tied to a failed move, so they cannot be moved")
+        (
+            "files_busy",
+            "the oldest files are open or tied to a failed move, so they cannot be moved",
+        )
     } else if restricted_to_schedule(array) {
-        ("schedule_window", "moving is restricted to the schedule's window")
+        (
+            "schedule_window",
+            "moving is restricted to the schedule's window",
+        )
     } else if last_run_moved_nothing(array) {
         ("last_run_moved_nothing", "the last move took no file off the cache (check its result in the task history, e.g. no space on the data disks)")
     } else {
-        ("not_started", "the automatic move could not start (check the array's state)")
+        (
+            "not_started",
+            "the automatic move could not start (check the array's state)",
+        )
     };
     CacheStuckVerdict::Raise(
         store::AlertText::new(
@@ -1825,7 +1924,7 @@ impl MoverClock {
 
     /// Whether the age probe may run again: at most once per cooldown per
     /// array. A poisoned mutex answers `false`, for the reason `cooled_down`
-    /// gives — an unknown clock must not turn the pacing off.
+    /// gives - an unknown clock must not turn the pacing off.
     pub fn probe_due(&self, array: &str) -> bool {
         let Ok(at) = self.probed.lock() else {
             return false;
@@ -1844,14 +1943,14 @@ impl MoverClock {
     }
 
     /// Whether the cooldown has expired. An array that has never run is
-    /// cooled down — the first trigger must not wait.
+    /// cooled down - the first trigger must not wait.
     ///
     /// A POISONED MUTEX ANSWERS `false`, not `true`. The two "no answer"
     /// cases here are not the same: a missing mark means "this array has
     /// never run", which is a fact and lets the first trigger through, while
     /// a poisoned lock means a thread panicked holding it and this clock's
     /// contents are unknown. Answering `true` there would DISABLE the
-    /// cooldown for every array from that moment on — a panic anywhere would
+    /// cooldown for every array from that moment on - a panic anywhere would
     /// turn the guard against retrigger storms off, permanently, and the
     /// symptom would be a node spawning mover jobs in a loop with nothing in
     /// the log to connect it to the panic. Failing closed only ever delays a
@@ -1862,14 +1961,14 @@ impl MoverClock {
 
     /// Moves an existing mark back in time so a test can reach the far side of
     /// the cooldown. It REQUIRES the mark to exist and says so if it does not
-    /// — a version that silently created one would pass just as happily
+    /// - a version that silently created one would pass just as happily
     /// against a `started` that recorded nothing.
     #[cfg(test)]
     pub(crate) fn rewind_for_test(&self, array: &str, by: Duration) {
         let mut at = self.started.lock().expect("mover clock");
         let mark = at
             .get_mut(array)
-            .unwrap_or_else(|| panic!("{array} has no mark to rewind — `started` did not record"));
+            .unwrap_or_else(|| panic!("{array} has no mark to rewind - `started` did not record"));
         *mark = Instant::now() - by;
     }
 }
@@ -1884,7 +1983,7 @@ impl MoverClock {
 /// (XFS/ext4 keep no per-directory total), and the walk is not free: measured
 /// (2026-09-25, XFS on NVMe) at 0.9-1.6 µs per entry warm, i.e. ~0.5 s per
 /// 300 000 files, while a cold walk of HDD branches costs a seek per
-/// directory and per inode cluster — minutes for a large library, and every
+/// directory and per inode cluster - minutes for a large library, and every
 /// sleeping data disk spun up. Six hours keeps the figure within one working
 /// day of the truth without waking an idle array's disks more than four
 /// times a day. A mover run does not make it stale: it moves a folder's
@@ -1908,7 +2007,7 @@ pub enum FolderFigure {
     Bytes(u64),
     Gap(tentanas_helper::elastic::ElasticFolderGap),
     /// A folder whose NAME the helper's walk refuses (a control character,
-    /// over 255 bytes — an NFS client can create one). It is left out of the
+    /// over 255 bytes - an NFS client can create one). It is left out of the
     /// request so it cannot take the other folders' figures down with it.
     NameRefused,
 }
@@ -1917,7 +2016,7 @@ pub enum FolderFigure {
 #[derive(Debug, Clone, Default)]
 struct FolderUsageReading {
     /// The last SUCCESSFUL measurement: when (process clock, and RFC 3339 for
-    /// the wire) and each folder's figure. A later failure keeps it — an old
+    /// the wire) and each folder's figure. A later failure keeps it - an old
     /// figure with its date is truer than none.
     measured: Option<(Instant, String, BTreeMap<String, FolderFigure>)>,
     /// When the last attempt failed, and it failed after `measured`.
@@ -1935,7 +2034,7 @@ struct StoredFolderUsage {
     figures: BTreeMap<String, FolderFigure>,
 }
 
-/// Whether a reading holds a gap that says a branch was not mounted — a
+/// Whether a reading holds a gap that says a branch was not mounted - a
 /// passing state, measured again after `FOLDER_USAGE_RETRY` (MINOR 5).
 fn has_unmounted_gap(figures: &BTreeMap<String, FolderFigure>) -> bool {
     figures
@@ -1948,10 +2047,10 @@ fn has_unmounted_gap(figures: &BTreeMap<String, FolderFigure>) -> bool {
 ///
 /// Held in memory, and each successful measurement is also written to the
 /// node's settings (critic wave 7, MINOR 8): a restart would otherwise walk
-/// every array again on its first pass — each deploy spinning up every HDD
+/// every array again on its first pass - each deploy spinning up every HDD
 /// branch. The pass seeds an array it has no reading of from that record
 /// (`seed`), with the record's own age, so the six-hour pacing survives the
-/// restart. A READ NEVER MEASURES — `fill_folder_usage` only copies what is
+/// restart. A READ NEVER MEASURES - `fill_folder_usage` only copies what is
 /// here onto the wire, and only the scheduler's pass (`run_folder_usage_pass`)
 /// walks, at most once per `FOLDER_USAGE_EVERY`.
 #[derive(Debug, Default)]
@@ -1974,10 +2073,20 @@ impl FolderUsageCache {
     /// Whether `folders` of this array should be measured now: never measured,
     /// the last measurement older than `every`, or a folder it did not cover
     /// (or its own failure) older than `retry`. A poisoned lock answers
-    /// `false` — an unknown cache must not turn the pacing off.
-    pub fn due(&self, array_id: &str, folders: &BTreeSet<String>, every: Duration, retry: Duration) -> bool {
-        let Ok(readings) = self.readings.lock() else { return false };
-        let Some(reading) = readings.get(array_id) else { return true };
+    /// `false` - an unknown cache must not turn the pacing off.
+    pub fn due(
+        &self,
+        array_id: &str,
+        folders: &BTreeSet<String>,
+        every: Duration,
+        retry: Duration,
+    ) -> bool {
+        let Ok(readings) = self.readings.lock() else {
+            return false;
+        };
+        let Some(reading) = readings.get(array_id) else {
+            return true;
+        };
         if reading.failed_at.is_some_and(|at| at.elapsed() < retry) {
             return false;
         }
@@ -1993,8 +2102,14 @@ impl FolderUsageCache {
 
     /// Records a pass's outcome; a successful one is returned in its
     /// persisted form for the caller to store.
-    fn record(&self, array_id: &str, outcome: Result<BTreeMap<String, FolderFigure>, ()>) -> Option<StoredFolderUsage> {
-        let Ok(mut readings) = self.readings.lock() else { return None };
+    fn record(
+        &self,
+        array_id: &str,
+        outcome: Result<BTreeMap<String, FolderFigure>, ()>,
+    ) -> Option<StoredFolderUsage> {
+        let Ok(mut readings) = self.readings.lock() else {
+            return None;
+        };
         let reading = readings.entry(array_id.to_string()).or_default();
         match outcome {
             Ok(figures) => {
@@ -2004,7 +2119,10 @@ impl FolderUsageCache {
                 // `FOLDER_USAGE_RETRY`, not after six hours (MINOR 5).
                 let unmounted = has_unmounted_gap(&figures);
                 let measured_at = super::db::now();
-                let stored = StoredFolderUsage { measured_at: measured_at.clone(), figures: figures.clone() };
+                let stored = StoredFolderUsage {
+                    measured_at: measured_at.clone(),
+                    figures: figures.clone(),
+                };
                 reading.measured = Some((Instant::now(), measured_at, figures));
                 reading.failed_at = unmounted.then(Instant::now);
                 Some(stored)
@@ -2021,15 +2139,32 @@ impl FolderUsageCache {
     /// has a reading, the record is missing or unreadable, or its date is in
     /// the future (a clock step): the array is then simply measured.
     fn seed(&self, db: &DbPool, array_id: &str) {
-        if self.readings.lock().map_or(true, |readings| readings.contains_key(array_id)) {
+        if self
+            .readings
+            .lock()
+            .map_or(true, |readings| readings.contains_key(array_id))
+        {
             return;
         }
-        let Ok(Some(text)) = store::setting(db, &format!("{FOLDER_USAGE_SETTING}{array_id}")) else { return };
-        let Ok(stored) = serde_json::from_str::<StoredFolderUsage>(&text) else { return };
-        let Ok(at) = chrono::DateTime::parse_from_rfc3339(&stored.measured_at) else { return };
-        let Ok(age) = (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).to_std() else { return };
-        let Some(instant) = Instant::now().checked_sub(age) else { return };
-        let Ok(mut readings) = self.readings.lock() else { return };
+        let Ok(Some(text)) = store::setting(db, &format!("{FOLDER_USAGE_SETTING}{array_id}"))
+        else {
+            return;
+        };
+        let Ok(stored) = serde_json::from_str::<StoredFolderUsage>(&text) else {
+            return;
+        };
+        let Ok(at) = chrono::DateTime::parse_from_rfc3339(&stored.measured_at) else {
+            return;
+        };
+        let Ok(age) = (chrono::Utc::now() - at.with_timezone(&chrono::Utc)).to_std() else {
+            return;
+        };
+        let Some(instant) = Instant::now().checked_sub(age) else {
+            return;
+        };
+        let Ok(mut readings) = self.readings.lock() else {
+            return;
+        };
         let reading = readings.entry(array_id.to_string()).or_default();
         if reading.measured.is_none() && reading.failed_at.is_none() {
             reading.failed_at = has_unmounted_gap(&stored.figures).then_some(instant);
@@ -2072,8 +2207,14 @@ fn folder_usage_wire(
                 G::OverBudget => super::disks::coded_reason(
                     "folder_usage_over_budget",
                     &[
-                        ("entries", tentanas_helper::elastic::USAGE_ENTRY_LIMIT.to_string()),
-                        ("minutes", (tentanas_helper::elastic::USAGE_DEADLINE_SECS / 60).to_string()),
+                        (
+                            "entries",
+                            tentanas_helper::elastic::USAGE_ENTRY_LIMIT.to_string(),
+                        ),
+                        (
+                            "minutes",
+                            (tentanas_helper::elastic::USAGE_DEADLINE_SECS / 60).to_string(),
+                        ),
                     ],
                 ),
                 G::Unreadable => super::disks::coded_reason("folder_usage_unreadable", &[]),
@@ -2081,21 +2222,29 @@ fn folder_usage_wire(
             };
             (None, None, vec![reason])
         }
-        Some((_, FolderFigure::NameRefused)) => {
-            (None, None, vec![super::disks::coded_reason("folder_usage_name_refused", &[])])
-        }
+        Some((_, FolderFigure::NameRefused)) => (
+            None,
+            None,
+            vec![super::disks::coded_reason("folder_usage_name_refused", &[])],
+        ),
         // Not covered by any measurement: a failure says so; otherwise the
         // folder simply waits for its first one.
-        None if reading.is_some_and(|r| r.failed_at.is_some()) => {
-            (None, None, vec![super::disks::coded_reason("folder_usage_failed", &[])])
-        }
+        None if reading.is_some_and(|r| r.failed_at.is_some()) => (
+            None,
+            None,
+            vec![super::disks::coded_reason("folder_usage_failed", &[])],
+        ),
         None => (None, None, pending()),
     }
 }
 
 /// Copies the cached measurement of `array` onto its wire folders. Reads the
-/// cache and nothing else — it is on the n11 poll.
-pub fn fill_folder_usage(wire: &mut NasElasticArray, array: &ElasticArrayRow, cache: &FolderUsageCache) {
+/// cache and nothing else - it is on the n11 poll.
+pub fn fill_folder_usage(
+    wire: &mut NasElasticArray,
+    array: &ElasticArrayRow,
+    cache: &FolderUsageCache,
+) {
     for folder in wire.folders.iter_mut() {
         let (bytes, at, reasons) = folder_usage_wire(cache, array.array_id(), &folder.name);
         folder.used_bytes = bytes;
@@ -2131,7 +2280,8 @@ impl FolderUsageProber for HelperFolderUsageProber<'_> {
             owner: spec.owner.clone(),
             folders: folders.to_vec(),
         };
-        let (out, _) = super::broker::run_privileged(self.db, &command, None, FOLDER_USAGE_TIMEOUT).await?;
+        let (out, _) =
+            super::broker::run_privileged(self.db, &command, None, FOLDER_USAGE_TIMEOUT).await?;
         ensure!(
             out.success() && out.stdout.len() < 256 * 1024,
             "The array's folders could not be measured (code {})",
@@ -2148,10 +2298,16 @@ fn folder_figures(
     folders: &[String],
     usage: tentanas_helper::elastic::ElasticFolderUsage,
 ) -> Result<BTreeMap<String, FolderFigure>> {
-    ensure!(usage.folders.len() == folders.len(), "the folder measurement does not answer the question asked");
+    ensure!(
+        usage.folders.len() == folders.len(),
+        "the folder measurement does not answer the question asked"
+    );
     let mut figures = BTreeMap::new();
     for (asked, answer) in folders.iter().zip(usage.folders) {
-        ensure!(&answer.name == asked, "the folder measurement does not answer the question asked");
+        ensure!(
+            &answer.name == asked,
+            "the folder measurement does not answer the question asked"
+        );
         let figure = match (answer.bytes, answer.gap) {
             (Some(bytes), None) => FolderFigure::Bytes(bytes),
             (None, Some(gap)) => FolderFigure::Gap(gap),
@@ -2165,7 +2321,7 @@ fn folder_figures(
 /// Measures the folders of every array that is due (`FolderUsageCache::due`).
 ///
 /// Skipped: a disabled array, one whose create has not completed, one whose
-/// folder list is unknown or empty, and one with an operation running — a
+/// folder list is unknown or empty, and one with an operation running - a
 /// Restore or a disk replacement changes the very mounts the walk reads.
 pub(crate) async fn run_folder_usage_pass(
     db: &DbPool,
@@ -2174,7 +2330,9 @@ pub(crate) async fn run_folder_usage_pass(
     prober: &impl FolderUsageProber,
 ) {
     for array in arrays {
-        let Some(array_id) = array.array_id() else { continue };
+        let Some(array_id) = array.array_id() else {
+            continue;
+        };
         if !array.enabled
             || array.state == "creating"
             || array.creation_unfinished
@@ -2190,9 +2348,9 @@ pub(crate) async fn run_folder_usage_pass(
         // folder used to make the helper refuse the whole request, so the
         // array had no figures at all, retried every 30 min for ever
         // (MINOR 6). It gets a reason of its own; the others are measured.
-        let (folders, refused): (Vec<String>, Vec<String>) = all
-            .into_iter()
-            .partition(|name| tentanas_helper::elastic::validate_usage_folders(std::slice::from_ref(name)).is_ok());
+        let (folders, refused): (Vec<String>, Vec<String>) = all.into_iter().partition(|name| {
+            tentanas_helper::elastic::validate_usage_folders(std::slice::from_ref(name)).is_ok()
+        });
         if !cache.due(array_id, &set, FOLDER_USAGE_EVERY, FOLDER_USAGE_RETRY) {
             continue;
         }
@@ -2200,31 +2358,49 @@ pub(crate) async fn run_folder_usage_pass(
             Ok(false) => {}
             Ok(true) => continue,
             Err(e) => {
-                tracing::warn!("tentanas folder usage: operations of {} unreadable: {e}", array.name);
+                tracing::warn!(
+                    "tentanas folder usage: operations of {} unreadable: {e}",
+                    array.name
+                );
                 continue;
             }
         }
         let measured = if folders.is_empty() {
             Ok(BTreeMap::new())
         } else {
-            prober.measure(array, &folders).await.and_then(|usage| folder_figures(&folders, usage))
+            prober
+                .measure(array, &folders)
+                .await
+                .and_then(|usage| folder_figures(&folders, usage))
         };
         let outcome = match measured {
             Ok(mut figures) => {
-                figures.extend(refused.iter().map(|name| (name.clone(), FolderFigure::NameRefused)));
+                figures.extend(
+                    refused
+                        .iter()
+                        .map(|name| (name.clone(), FolderFigure::NameRefused)),
+                );
                 Ok(figures)
             }
             Err(e) => {
-                tracing::warn!("tentanas folder usage: folders of {} not measured: {e}", array.name);
+                tracing::warn!(
+                    "tentanas folder usage: folders of {} not measured: {e}",
+                    array.name
+                );
                 Err(())
             }
         };
         if let Some(stored) = cache.record(array_id, outcome) {
-            let stored = serde_json::to_string(&stored).map_err(anyhow::Error::from).and_then(|text| {
-                store::set_setting(db, &format!("{FOLDER_USAGE_SETTING}{array_id}"), &text)
-            });
+            let stored = serde_json::to_string(&stored)
+                .map_err(anyhow::Error::from)
+                .and_then(|text| {
+                    store::set_setting(db, &format!("{FOLDER_USAGE_SETTING}{array_id}"), &text)
+                });
             if let Err(e) = stored {
-                tracing::warn!("tentanas folder usage: reading of {} not stored: {e}", array.name);
+                tracing::warn!(
+                    "tentanas folder usage: reading of {} not stored: {e}",
+                    array.name
+                );
             }
         }
     }
@@ -2260,13 +2436,13 @@ pub fn spawn_folder_usage_pass(db: &DbPool, arrays: Vec<ElasticArrayRow>) {
 /// The device a branch is mounted by: `/dev/disk/by-id/…` when this node
 /// publishes one, the kernel name only as a fallback.
 ///
-/// `BranchRow::device` documented this and `plan_layout` did not do it — it
+/// `BranchRow::device` documented this and `plan_layout` did not do it - it
 /// copied `NasDisk::path`, which is `/dev/sdg`. Kernel names are assigned in
 /// discovery order and a controller that enumerates differently after a
 /// reboot renames them. `plan_mount` runs unattended on exactly that reboot,
 /// would mount whatever now answers to `sdg` into the branch directory of the
 /// disk that used to, and mergerfs would serve the result as part of the
-/// array — with snapraid's parity computed against the disk that is no longer
+/// array - with snapraid's parity computed against the disk that is no longer
 /// there. The ZFS path in this same application has gone through
 /// `zfs::stable_device_path` from the start; there is no reason for this one
 /// to be the exception, and every reason for it not to be.
@@ -2276,7 +2452,12 @@ fn branch_device(disk: &NasDisk) -> String {
 
 /// A refusal, built where the rule lives so the sentence and the machine code
 /// cannot drift apart.
-fn refuse(code: &str, disk: &NasDisk, params: &[(&str, String)], detail: String) -> NasElasticRefusal {
+fn refuse(
+    code: &str,
+    disk: &NasDisk,
+    params: &[(&str, String)],
+    detail: String,
+) -> NasElasticRefusal {
     NasElasticRefusal {
         code: code.to_string(),
         disk_id: disk.disk_id.clone(),
@@ -2288,12 +2469,15 @@ fn refuse(code: &str, disk: &NasDisk, params: &[(&str, String)], detail: String)
 
 /// A refusal's parameters, as the wire carries them.
 fn refusal_params(params: &[(&str, String)]) -> BTreeMap<String, String> {
-    params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    params
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect()
 }
 
 /// `conflicting_owner` as a code the wizard words: the kind of owner
 /// ('spare' | 'pool' | 'md' | 'system' | 'mounted' | 'used' | 'remote') and the name it
-/// goes by ('' when it has none). One rule, two spellings — kept beside the
+/// goes by ('' when it has none). One rule, two spellings - kept beside the
 /// sentence so the two cannot drift.
 pub fn conflicting_owner_code(disk: &NasDisk) -> Option<(&'static str, String)> {
     let named = |name: Option<&String>| name.cloned().unwrap_or_default();
@@ -2317,7 +2501,7 @@ pub fn conflicting_owner_code(disk: &NasDisk) -> Option<(&'static str, String)> 
 /// §5.3: a disk in an Elastic Array cannot be in a ZFS pool or be a spare. The
 /// conflicting owner is NAMED, because "this disk is in use" sends an admin
 /// hunting and "this disk is in the pool tank" does not. The inventory's
-/// `role` is the authority — it is derived from what `lsblk` and `zpool`
+/// `role` is the authority - it is derived from what `lsblk` and `zpool`
 /// actually report, not from what this app remembers writing.
 ///
 /// ONE rule (wave-6 critic MINOR 9): the sentence is worded from
@@ -2325,14 +2509,28 @@ pub fn conflicting_owner_code(disk: &NasDisk) -> Option<(&'static str, String)> 
 /// cannot disagree about whether a disk is in use.
 pub fn conflicting_owner(disk: &NasDisk) -> Option<String> {
     let (kind, name) = conflicting_owner_code(disk)?;
-    let named = |with: String, without: &str| if name.is_empty() { without.to_string() } else { with };
+    let named = |with: String, without: &str| {
+        if name.is_empty() {
+            without.to_string()
+        } else {
+            with
+        }
+    };
     Some(match kind {
         "spare" => named(format!("a hot spare of pool {name}"), "a hot spare"),
-        "pool" => named(format!("a member of ZFS pool {name}"), "a member of a ZFS pool"),
-        "md" => named(format!("a member of md array {name}"), "a member of an md array"),
+        "pool" => named(
+            format!("a member of ZFS pool {name}"),
+            "a member of a ZFS pool",
+        ),
+        "md" => named(
+            format!("a member of md array {name}"),
+            "a member of an md array",
+        ),
         "system" => "carrying this node's running system".to_string(),
         "mounted" => named(format!("mounted at {name}"), "mounted"),
-        "remote" => "a remote disk (an iSCSI/NVMe-oF LUN this node reaches as a client)".to_string(),
+        "remote" => {
+            "a remote disk (an iSCSI/NVMe-oF LUN this node reaches as a client)".to_string()
+        }
         _ => "holding a filesystem or partitions".to_string(),
     })
 }
@@ -2343,7 +2541,7 @@ pub fn conflicting_owner(disk: &NasDisk) -> Option<String> {
 /// Identity, in falling order of how much it proves: a WWN is assigned by the
 /// device itself, a serial by its maker, and the `/dev` path is the weakest of
 /// the three but catches a list that simply repeats an entry. Empty strings
-/// prove nothing and are skipped — two disks that both report no serial are
+/// prove nothing and are skipped - two disks that both report no serial are
 /// not the same disk, and a check that concluded they were would refuse
 /// perfectly good arrays on cheap hardware.
 pub fn same_device(a: &NasDisk, b: &NasDisk) -> Option<String> {
@@ -2362,14 +2560,14 @@ pub fn same_device(a: &NasDisk, b: &NasDisk) -> Option<String> {
 
 /// Everything that stops this layout from being created.
 ///
-/// A hard refusal with a named reason, never a warning — §5.3 is explicit
+/// A hard refusal with a named reason, never a warning - §5.3 is explicit
 /// about the parity rule, and a warning an admin can click past on a parity
 /// disk that is too small produces an array whose parity silently protects
 /// nothing.
 ///
 /// `taken` is the disk ids already claimed by other arrays on this node, which
 /// the inventory cannot know until the store exists. `reserved` is every name
-/// already mounted under `/mnt/` — the ZFS pools and the other arrays.
+/// already mounted under `/mnt/` - the ZFS pools and the other arrays.
 pub fn layout_refusals(
     name: &str,
     data: &[NasDisk],
@@ -2452,7 +2650,10 @@ pub fn layout_refusals(
                 out.push(refuse(
                     "disk_repeated",
                     disk,
-                    &[("first_role", previous.to_string()), ("role", role.to_string())],
+                    &[
+                        ("first_role", previous.to_string()),
+                        ("role", role.to_string()),
+                    ],
                     format!("{} is picked as {previous} and as {role}", disk.name),
                 ));
             }
@@ -2514,7 +2715,7 @@ pub fn layout_refusals(
                     "disk_in_use",
                     disk,
                     &[("owner", kind.to_string()), ("owner_name", owner_name), ("role", role.to_string())],
-                    format!("{} is {owner} — a disk belongs to one of them, not both (the {role} role of this array would erase it)", disk.name),
+                    format!("{} is {owner} - a disk belongs to one of them, not both (the {role} role of this array would erase it)", disk.name),
                 ));
             }
         }
@@ -2528,8 +2729,8 @@ pub fn layout_refusals(
     // MEASURED (2026-09-06, snapraid 14.7): snapraid does NOT check this. A
     // 64 MiB parity file was configured against a 200 MiB data disk holding
     // 40 MiB, and the sync succeeded (`Resizing...`). The measurement is
-    // narrow — it shows there is no capacity check at configuration time and
-    // none at sync time while the data still fits — but the consequence is
+    // narrow - it shows there is no capacity check at configuration time and
+    // none at sync time while the data still fits - but the consequence is
     // not: THIS REFUSAL IS THE ONLY WARNING THE ADMIN EVER GETS. snapraid
     // will refuse once the data outgrows the parity disk, months later, at
     // the moment the array most needs to be protected. Hence a refusal here
@@ -2540,7 +2741,10 @@ pub fn layout_refusals(
                 out.push(refuse(
                     "parity_too_small",
                     disk,
-                    &[("size", disk.size_bytes.to_string()), ("largest", largest.to_string())],
+                    &[
+                        ("size", disk.size_bytes.to_string()),
+                        ("largest", largest.to_string()),
+                    ],
                     format!(
                         "{} holds {} and the largest data disk holds {}: a parity disk must be \
                          at least as large as the largest data disk, or it cannot cover it",
@@ -2556,21 +2760,28 @@ pub fn layout_refusals(
 }
 
 /// Things an admin should know and may still choose, as the node's English
-/// (`warnings`, for an older screen) — one sentence per code of
+/// (`warnings`, for an older screen) - one sentence per code of
 /// `layout_warning_codes`.
 fn layout_warnings(data: &[NasDisk], parity: &[NasDisk], cache: &[NasDisk]) -> Vec<String> {
-    layout_warning_codes(data, parity, cache).iter().map(layout_warning_sentence).collect()
+    layout_warning_codes(data, parity, cache)
+        .iter()
+        .map(layout_warning_sentence)
+        .collect()
 }
 
 /// The same warnings as CODES the wizard words in the reader's language:
-/// - `no_parity` {} — no protection at all;
-/// - `parity_tight` {disk} — a parity disk only just as large as the largest
+/// - `no_parity` {} - no protection at all;
+/// - `parity_tight` {disk} - a parity disk only just as large as the largest
 ///   data disk;
-/// - `no_cache` {} — nothing for the mover to do;
-/// - `unhealthy_disks` {disks} — kernel names SMART warns about, comma-separated;
-/// - `mixed_sizes` {} — the data disks differ in size, which is the point of
+/// - `no_cache` {} - nothing for the mover to do;
+/// - `unhealthy_disks` {disks} - kernel names SMART warns about, comma-separated;
+/// - `mixed_sizes` {} - the data disks differ in size, which is the point of
 ///   this array kind.
-pub fn layout_warning_codes(data: &[NasDisk], parity: &[NasDisk], cache: &[NasDisk]) -> Vec<NasHealthReason> {
+pub fn layout_warning_codes(
+    data: &[NasDisk],
+    parity: &[NasDisk],
+    cache: &[NasDisk],
+) -> Vec<NasHealthReason> {
     let mut out = Vec::new();
     if parity.is_empty() {
         out.push(super::disks::coded_reason("no_parity", &[]));
@@ -2578,12 +2789,15 @@ pub fn layout_warning_codes(data: &[NasDisk], parity: &[NasDisk], cache: &[NasDi
     // A parity disk exactly the size of the largest data disk passes the hard
     // rule and can still come up short: the parity FILE lives on a
     // filesystem, and the filesystem's own metadata takes space the file
-    // cannot have. Not a refusal — it may well fit — but it is the failure an
+    // cannot have. Not a refusal - it may well fit - but it is the failure an
     // admin discovers weeks later, on the first sync that fills the disk.
     if let Some(largest) = data.iter().map(|d| d.size_bytes).max() {
         for disk in parity {
             if disk.size_bytes >= largest && disk.size_bytes < largest + largest / 100 {
-                out.push(super::disks::coded_reason("parity_tight", &[("disk", disk.name.clone())]));
+                out.push(super::disks::coded_reason(
+                    "parity_tight",
+                    &[("disk", disk.name.clone())],
+                ));
             }
         }
     }
@@ -2598,10 +2812,13 @@ pub fn layout_warning_codes(data: &[NasDisk], parity: &[NasDisk], cache: &[NasDi
         .map(|d| d.name.as_str())
         .collect();
     if !unhealthy.is_empty() {
-        out.push(super::disks::coded_reason("unhealthy_disks", &[("disks", unhealthy.join(", "))]));
+        out.push(super::disks::coded_reason(
+            "unhealthy_disks",
+            &[("disks", unhealthy.join(", "))],
+        ));
     }
     // Mixed sizes are the POINT of this array kind, so they are not warned
-    // about the way a ZFS vdev warns about them — the note says the opposite
+    // about the way a ZFS vdev warns about them - the note says the opposite
     // of the ZFS one on purpose.
     if data.len() > 1 {
         let smallest = data.iter().map(|d| d.size_bytes).min().unwrap_or(0);
@@ -2618,25 +2835,31 @@ pub fn layout_warning_codes(data: &[NasDisk], parity: &[NasDisk], cache: &[NasDi
 fn layout_warning_sentence(code: &NasHealthReason) -> String {
     let param = |key: &str| super::disks::reason_param(code, key).to_string();
     match code.code.as_str() {
-        "no_parity" => "no parity disk: this array has no protection at all, and losing one data disk \
+        "no_parity" => {
+            "no parity disk: this array has no protection at all, and losing one data disk \
              loses that disk's files"
-            .to_string(),
+                .to_string()
+        }
         "parity_tight" => format!(
             "{} is only just as large as the largest data disk: the parity file has to \
              fit on a filesystem, and its metadata may leave too little room",
             param("disk")
         ),
-        "no_cache" => "no cache disk: there is nothing for the mover to do, and new files are written \
+        "no_cache" => {
+            "no cache disk: there is nothing for the mover to do, and new files are written \
              straight to the data disks"
-            .to_string(),
+                .to_string()
+        }
         "unhealthy_disks" => format!(
             "SMART warnings on {}: building an array on a disk that is already failing starts \
              it degraded",
             param("disks")
         ),
-        "mixed_sizes" => "the data disks are different sizes, and every byte of each of them is used: \
+        "mixed_sizes" => {
+            "the data disks are different sizes, and every byte of each of them is used: \
              that is what this array kind is for"
-            .to_string(),
+                .to_string()
+        }
         other => other.to_string(),
     }
 }
@@ -2644,7 +2867,7 @@ fn layout_warning_sentence(code: &NasHealthReason) -> String {
 /// The wizard's whole answer for a set of picked disks.
 ///
 /// `tools` is injected so a preview can be rendered on a node that does not
-/// have mergerfs or snapraid installed yet — refusing to SHOW an admin the
+/// have mergerfs or snapraid installed yet - refusing to SHOW an admin the
 /// plan because the tool is missing is backwards, since the plan is what tells
 /// them to install it.
 #[allow(clippy::too_many_arguments)]
@@ -2666,9 +2889,13 @@ pub fn plan_layout(
     // THE FILESYSTEM WAS NEVER CHECKED, and an empty refusal list is the
     // protocol's word for "the create button is live". A request naming
     // `btrfs` used to sail past every rule here, fail inside `plan_create`,
-    // land in the `Err` arm below — and come back with NO refusals and an
+    // land in the `Err` arm below - and come back with NO refusals and an
     // enabled button over a plan that cannot run.
-    let wanted = if filesystem.is_empty() { "xfs" } else { filesystem };
+    let wanted = if filesystem.is_empty() {
+        "xfs"
+    } else {
+        filesystem
+    };
     if !tentanas_helper::elastic::FILESYSTEMS.contains(&wanted) {
         refusals.push(NasElasticRefusal {
             code: "filesystem_invalid".to_string(),
@@ -2739,7 +2966,7 @@ pub fn plan_layout(
     };
 
     // A refused layout gets NO plan and NO wipe list. The two are the same
-    // decision: the plan is what would run, and nothing would run — offering
+    // decision: the plan is what would run, and nothing would run - offering
     // the steps next to the refusal invites the reading that they are one
     // click away.
     let (steps_preview, wiped) = if refusals.is_empty() {
@@ -2749,7 +2976,7 @@ pub fn plan_layout(
                 tentanas_helper::elastic::wiped_devices(&steps),
             ),
             // A spec the helper refuses after the model accepted it is a
-            // disagreement between the two — and it has to become a REFUSAL,
+            // disagreement between the two - and it has to become a REFUSAL,
             // not a sentence in the preview box. The protocol says an empty
             // `refusals` means the create button is live, so leaving this arm
             // without one offered the admin a button over a plan the node had
@@ -2783,7 +3010,7 @@ pub fn plan_layout(
     }
 }
 
-/// `4.0 TB` — decimal, the way a disk is sold and the way the wizard names it.
+/// `4.0 TB` - decimal, the way a disk is sold and the way the wizard names it.
 fn human_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "kB", "MB", "GB", "TB"];
     let mut value = bytes as f64;
@@ -2823,7 +3050,7 @@ pub enum ToolHealth {
 /// machine's default flags (`-march=native -O3 -flto`) SEGFAULTS on `status`
 /// and on `sync`, while `snapraid --version` answers perfectly happily. So
 /// "the binary is present and prints a version" is not evidence that parity
-/// works — and a snapraid that crashes is a snapraid that never reports a
+/// works - and a snapraid that crashes is a snapraid that never reports a
 /// parity error, which means an array that LOOKS protected and is not. That
 /// is the worst thing this application can display. Rebuilding at plain `-O2`
 /// fixed it completely, and the AUR package's own self-test caught it, which
@@ -2839,12 +3066,12 @@ pub fn probe_config(dir: &std::path::Path) -> String {
     let dir = dir.display();
     // One `push_str` per line, not a multi-line `format!`.
     //
-    // The `format!` version indented every directive by nine spaces — the
+    // The `format!` version indented every directive by nine spaces - the
     // continuation's own leading whitespace, which is inside the literal.
     // MEASURED (2026-09-06, snapraid 14.7): snapraid parses an indented
     // config exactly as it parses a flush one, so nothing would ever have
     // gone wrong at run time and nothing would ever have said so. The only
-    // thing it broke was the assertion sharp enough to see it — a
+    // thing it broke was the assertion sharp enough to see it - a
     // `starts_with("data ")` count, which read 0. The loop beside it used
     // `contains("data probe ")`, which indentation is invisible to. That is
     // the lesson worth more than the fix: `contains` passes, `starts_with`
@@ -2873,10 +3100,13 @@ pub fn probe_args(config: &std::path::Path) -> Vec<String> {
 pub fn probe_verdict(code: i32, stdout: &str, stderr: &str) -> ToolHealth {
     // Two spellings of "killed by a signal" reach us: `broker::run_unprivileged`
     // reports -1 when the child had no exit status, and a shell-style wrapper
-    // reports 128 + signo — 139 for SIGSEGV, which is what was measured.
+    // reports 128 + signo - 139 for SIGSEGV, which is what was measured.
     if code < 0 || code >= 128 {
         let signal = (code >= 128).then(|| (code - 128).to_string());
-        let words = signal.as_ref().map(|n| format!(" by signal {n}")).unwrap_or_default();
+        let words = signal
+            .as_ref()
+            .map(|n| format!(" by signal {n}"))
+            .unwrap_or_default();
         let params: Vec<(&str, String)> = signal.into_iter().map(|n| ("signal", n)).collect();
         return ToolHealth::Broken(CodedText::new("snapraid_killed", &params, format!(
             "snapraid is installed but was killed{words} while reading a trivial configuration. A build made with -march=native -O3 -flto is known to segfault on `status` and `sync`; rebuilding at -O2 fixes it. Until then this node cannot sync or scrub and its parity would never report an error, so the array would look protected and would not be."
@@ -2905,7 +3135,7 @@ pub fn probe_verdict(code: i32, stdout: &str, stderr: &str) -> ToolHealth {
 // =============================================================================
 
 // The output borrows from `features`, never from `id`, and with two input
-// lifetimes the compiler cannot guess that — E0106. Naming it is the fix;
+// lifetimes the compiler cannot guess that - E0106. Naming it is the fix;
 // eliding it broke the whole crate for every session sharing this tree.
 fn feature<'a>(features: &'a [FeatureState], id: &str) -> Option<&'a FeatureState> {
     features.iter().find(|f| f.id == id)
@@ -2913,11 +3143,14 @@ fn feature<'a>(features: &'a [FeatureState], id: &str) -> Option<&'a FeatureStat
 
 /// Whether this node can run an Elastic Array, from the Environment probes
 /// rather than from an assumption.
-pub fn capabilities(features: &[FeatureState], has_mkfs: &dyn Fn(&str) -> bool) -> NasElasticCapabilities {
+pub fn capabilities(
+    features: &[FeatureState],
+    has_mkfs: &dyn Fn(&str) -> bool,
+) -> NasElasticCapabilities {
     let mergerfs = feature(features, MERGERFS_FEATURE_ID);
     let snapraid = feature(features, SNAPRAID_FEATURE_ID);
     // Only `ok` counts. A row the health probe downgraded to `broken` is
-    // present, versioned and unusable, and it must not read as a capability —
+    // present, versioned and unusable, and it must not read as a capability -
     // see `probe_verdict` for why a snapraid that crashes is worse than one
     // that is missing.
     let ok = |f: Option<&FeatureState>| f.is_some_and(|f| f.status == "ok");
@@ -2930,11 +3163,14 @@ pub fn capabilities(features: &[FeatureState], has_mkfs: &dyn Fn(&str) -> bool) 
 
     // One coded part per missing capability, and the node's English beside
     // it for the tooltip. A tool's part names the tool and its Environment
-    // status ('missing', 'broken', …) — the words the Environment tab already
-    // has for that row — rather than carrying the row's own sentence, which
+    // status ('missing', 'broken', …) - the words the Environment tab already
+    // has for that row - rather than carrying the row's own sentence, which
     // the tab words from its own codes.
     let mut detail = CodedText::default();
-    for (tool, row) in [(MERGERFS_FEATURE_ID, mergerfs), (SNAPRAID_FEATURE_ID, snapraid)] {
+    for (tool, row) in [
+        (MERGERFS_FEATURE_ID, mergerfs),
+        (SNAPRAID_FEATURE_ID, snapraid),
+    ] {
         if ok(row) {
             continue;
         }
@@ -2942,9 +3178,20 @@ pub fn capabilities(features: &[FeatureState], has_mkfs: &dyn Fn(&str) -> bool) 
             Some(f) => CodedText::new(
                 "elastic_tool_unavailable",
                 &[("tool", tool.to_string()), ("status", f.status.clone())],
-                format!("{tool}: {}", if f.detail.is_empty() { f.status.as_str() } else { f.detail.as_str() }),
+                format!(
+                    "{tool}: {}",
+                    if f.detail.is_empty() {
+                        f.status.as_str()
+                    } else {
+                        f.detail.as_str()
+                    }
+                ),
             ),
-            None => CodedText::new("elastic_tool_not_probed", &[("tool", tool.to_string())], format!("{tool}: not probed")),
+            None => CodedText::new(
+                "elastic_tool_not_probed",
+                &[("tool", tool.to_string())],
+                format!("{tool}: not probed"),
+            ),
         });
     }
     if filesystems.is_empty() {
@@ -2990,9 +3237,13 @@ pub fn free_disks(disks: &[NasDisk], taken: &BTreeSet<String>) -> Vec<NasDisk> {
 ///
 /// The rows name members by slot (`d1`, `parity1`) because that is what the
 /// branch directory and the snapraid entry are called, and `device` is a
-/// by-uuid path — neither is a disk anybody can find in a shelf, and both
+/// by-uuid path - neither is a disk anybody can find in a shelf, and both
 /// used to be printed as the disk's name.
-fn member_disk_name(disks: &BTreeMap<String, NasDisk>, disk_id: &str, observed: Option<&str>) -> String {
+fn member_disk_name(
+    disks: &BTreeMap<String, NasDisk>,
+    disk_id: &str,
+    observed: Option<&str>,
+) -> String {
     let inventory = disks.get(disk_id).map(|d| d.name.clone());
     match super::disks::pick_shown_name(inventory, observed, || None) {
         super::disks::ShownDiskName::Live(name) => name,
@@ -3001,7 +3252,7 @@ fn member_disk_name(disks: &BTreeMap<String, NasDisk>, disk_id: &str, observed: 
 }
 
 /// Adds the name a member was LAST seen under to every member no live source
-/// could name — the third step of the naming rule. The screen marks it as
+/// could name - the third step of the naming rule. The screen marks it as
 /// last-known; it is never put into `disk_name`, which is the device now.
 pub(crate) fn fill_last_known_names(
     array: &mut NasElasticArray,
@@ -3009,17 +3260,35 @@ pub(crate) fn fill_last_known_names(
 ) {
     let fill = |disk_name: &str, disk_id: &str, into: &mut String| {
         if disk_name.is_empty() {
-            *into = last_known(disk_id).map(|n| n.trim().to_string()).unwrap_or_default();
+            *into = last_known(disk_id)
+                .map(|n| n.trim().to_string())
+                .unwrap_or_default();
         }
     };
-    for branch in array.data_disks.iter_mut().chain(array.cache_disks.iter_mut()) {
-        fill(&branch.disk_name, &branch.disk_id, &mut branch.disk_last_name);
+    for branch in array
+        .data_disks
+        .iter_mut()
+        .chain(array.cache_disks.iter_mut())
+    {
+        fill(
+            &branch.disk_name,
+            &branch.disk_id,
+            &mut branch.disk_last_name,
+        );
     }
     for parity in array.parity_disks.iter_mut() {
-        fill(&parity.disk_name, &parity.disk_id, &mut parity.disk_last_name);
+        fill(
+            &parity.disk_name,
+            &parity.disk_id,
+            &mut parity.disk_last_name,
+        );
     }
     if let Some(pending) = array.pending_add_disk.as_mut() {
-        fill(&pending.disk_name, &pending.disk_id, &mut pending.disk_last_name);
+        fill(
+            &pending.disk_name,
+            &pending.disk_id,
+            &mut pending.disk_last_name,
+        );
     }
 }
 
@@ -3046,7 +3315,9 @@ fn branch_to_protocol(
             observed.kernel_names.get(&mountpoint).map(String::as_str),
         ),
         disk_last_name: String::new(),
-        kind: disk.map(|d| d.kind.clone()).unwrap_or_else(|| "unknown".to_string()),
+        kind: disk
+            .map(|d| d.kind.clone())
+            .unwrap_or_else(|| "unknown".to_string()),
         role: branch.role.clone(),
         filesystem: array.filesystem.clone(),
         mountpoint,
@@ -3065,7 +3336,9 @@ fn branch_to_protocol(
 
 pub(crate) fn mover_to_protocol(run: &ElasticMoverRun) -> NasMoverRun {
     let outcome = match run.phase {
-        ElasticMoverPhase::Announced | ElasticMoverPhase::Moving | ElasticMoverPhase::Syncing => "running",
+        ElasticMoverPhase::Announced | ElasticMoverPhase::Moving | ElasticMoverPhase::Syncing => {
+            "running"
+        }
         // Stopped with something unresolved; the union keeps serving, and the
         // next run finishes or reverses what it left.
         ElasticMoverPhase::NeedsAttention if run.finished_at.is_none() => "needs_attention",
@@ -3098,7 +3371,11 @@ pub(crate) fn mover_to_protocol(run: &ElasticMoverRun) -> NasMoverRun {
             "skipped {}, refused {}: {issues}",
             run.skipped_files, run.refused_files
         );
-        detail = if detail.is_empty() { summary } else { format!("{detail}; {summary}") };
+        detail = if detail.is_empty() {
+            summary
+        } else {
+            format!("{detail}; {summary}")
+        };
     }
     // Records the helper could neither finish nor withdraw stay listed until
     // an admin acknowledges them; the wire carries them in the detail.
@@ -3124,10 +3401,20 @@ pub(crate) fn mover_to_protocol(run: &ElasticMoverRun) -> NasMoverRun {
         } else {
             String::new()
         };
-        let listed = if records.is_empty() { String::new() } else { format!(": {records}") };
-        let summary =
-            format!("stuck records: {}{hidden}{listed}{evicted}", run.stuck_records.len());
-        detail = if detail.is_empty() { summary } else { format!("{detail}; {summary}") };
+        let listed = if records.is_empty() {
+            String::new()
+        } else {
+            format!(": {records}")
+        };
+        let summary = format!(
+            "stuck records: {}{hidden}{listed}{evicted}",
+            run.stuck_records.len()
+        );
+        detail = if detail.is_empty() {
+            summary
+        } else {
+            format!("{detail}; {summary}")
+        };
     }
     NasMoverRun {
         started_at: run.started_at.clone(),
@@ -3172,7 +3459,8 @@ pub(crate) fn snapraid_outcome_to_protocol(outcome: ElasticSnapraidOutcome) -> S
         ElasticSnapraidOutcome::Refused => "refused",
         ElasticSnapraidOutcome::Partial => "partial",
         ElasticSnapraidOutcome::NothingRepaired => "nothing_repaired",
-    }.to_string()
+    }
+    .to_string()
 }
 
 /// One array as the wire carries it.
@@ -3230,7 +3518,7 @@ pub fn to_protocol(
     //
     // It is summed PER BRANCH, and that is not a style choice. MEASURED
     // (2026-09-06, mergerfs 2.42.0): `df` on the union reports one branch,
-    // not the total — so the obvious implementation, one `statfs` on
+    // not the total - so the obvious implementation, one `statfs` on
     // `/mnt/<array>`, would understate a three-disk array by two thirds and
     // look perfectly plausible doing it. `ArrayObservation` has no field to
     // hold a union statfs, so this is the only sum there can be.
@@ -3241,7 +3529,14 @@ pub fn to_protocol(
     };
 
     let protection = protection(array, observed);
-    let health = health_of(&protection, &data_disks, &cache_disks, &parity_disks, state.0, observed.conflicts.len());
+    let health = health_of(
+        &protection,
+        &data_disks,
+        &cache_disks,
+        &parity_disks,
+        state.0,
+        observed.conflicts.len(),
+    );
 
     NasElasticArray {
         name: array.name.clone(),
@@ -3296,13 +3591,26 @@ pub fn to_protocol(
         snapraid: NasSnapraidState {
             installed: snapraid_installed,
             version: snapraid_version.to_string(),
-            config_path: if array.parity.is_empty() { String::new() } else { config_path(&array.name) },
-            last_sync: array.last_sync_run.clone().or_else(|| observed.last_sync_at.as_ref().map(|at| tentaflow_protocol::tentanas::NasSnapraidRun {
-                kind: "sync".to_string(), started_at: String::new(), finished_at: Some(at.clone()),
-                outcome: "ok".to_string(), detail: "The helper's confirmed checkpoint; not a measurement of later writes".to_string(),
-                errors: None,
-                ..Default::default()
-            })),
+            config_path: if array.parity.is_empty() {
+                String::new()
+            } else {
+                config_path(&array.name)
+            },
+            last_sync: array.last_sync_run.clone().or_else(|| {
+                observed.last_sync_at.as_ref().map(|at| {
+                    tentaflow_protocol::tentanas::NasSnapraidRun {
+                        kind: "sync".to_string(),
+                        started_at: String::new(),
+                        finished_at: Some(at.clone()),
+                        outcome: "ok".to_string(),
+                        detail:
+                            "The helper's confirmed checkpoint; not a measurement of later writes"
+                                .to_string(),
+                        errors: None,
+                        ..Default::default()
+                    }
+                })
+            }),
             last_scrub: array.last_scrub_run.clone(),
             history: array.snapraid_history.clone(),
             sync_schedule: array.snapraid.sync_schedule.clone(),
@@ -3396,7 +3704,7 @@ fn add_step_code(step: tentanas_helper::elastic::ElasticAddStep) -> &'static str
 ///
 /// THE CORE OFFERS EXACTLY WHAT THE HELPER ACCEPTS. `parity_run_available`
 /// is the core's own admission (`db::parity_admission`) AND the helper's
-/// (`maintenance_admission`) over the very facts this answer reports — a
+/// (`maintenance_admission`) over the very facts this answer reports - a
 /// Scrub admitted means a Sync admitted with the acknowledgement, the
 /// helper's gate being one rule for both. The acknowledgement is asked for
 /// whenever the helper would refuse the Sync without it.
@@ -3409,14 +3717,23 @@ fn apply_helper_gates(wire: &mut NasElasticArray, result: &ElasticResult) {
     // The helper's own recorded fault is THE fault an acknowledgement names
     // (its gate compares exactly this id); the history's only when the
     // helper records none.
-    if maintenance_admission(&facts, &ElasticSnapraidKind::Sync, None) == Err(ElasticRefusal::FaultUnacknowledged) {
+    if maintenance_admission(&facts, &ElasticSnapraidKind::Sync, None)
+        == Err(ElasticRefusal::FaultUnacknowledged)
+    {
         wire.sync_needs_acknowledgement = true;
-        if let Some(tentanas_helper::elastic::ElasticAttention::ParityRun { operation_id, .. }) = &result.attention {
+        if let Some(tentanas_helper::elastic::ElasticAttention::ParityRun {
+            operation_id, ..
+        }) = &result.attention
+        {
             wire.sync_fault_id = operation_id.clone();
         }
     }
     if let Some(pending) = wire.pending_add_disk.as_mut() {
-        if let Some(add) = result.pending_add.as_ref().filter(|add| add.disk_id == pending.disk_id) {
+        if let Some(add) = result
+            .pending_add
+            .as_ref()
+            .filter(|add| add.disk_id == pending.disk_id)
+        {
             pending.step = add_step_code(add.step).to_string();
             pending.in_union = add.in_union;
             pending.undo_possible = add.undo_possible;
@@ -3425,7 +3742,7 @@ fn apply_helper_gates(wire: &mut NasElasticArray, result: &ElasticResult) {
 }
 
 /// Parity errors over the COMPLETED sync and scrub runs that finished inside
-/// `PARITY_ERRORS_WINDOW_DAYS` — the same window the wire advertises.
+/// `PARITY_ERRORS_WINDOW_DAYS` - the same window the wire advertises.
 ///
 /// All three counters are summed. The helper parses the same three keys for
 /// both kinds (`summary:error_file|error_io|error_data`) and already treats any
@@ -3438,7 +3755,7 @@ fn apply_helper_gates(wire: &mut NasElasticArray, result: &ElasticResult) {
 /// before it read a block, is not evidence either way; nor is one that finished
 /// without reporting any counter at all.
 ///
-/// The runs come from `parity_window_runs`, which the store selects by DATE —
+/// The runs come from `parity_window_runs`, which the store selects by DATE -
 /// `snapraid_history` is the short display list and would let an error that is
 /// still inside the window rotate out behind newer clean runs, turning this
 /// into a green zero that nothing measured. If that date query ever comes back
@@ -3474,12 +3791,19 @@ fn parity_errors_in_window(
         }
         // A partial Sync's file errors are the files that changed while it ran,
         // not damage: only its io and data counters say anything about parity.
-        let file_errors = if run.outcome == "partial" { Some(0) } else { run.errors_file };
+        let file_errors = if run.outcome == "partial" {
+            Some(0)
+        } else {
+            run.errors_file
+        };
         let counted = [file_errors, run.errors_io, run.errors_data];
         if counted.iter().all(Option::is_none) {
             continue;
         }
-        let found = counted.into_iter().flatten().fold(0u64, u64::saturating_add);
+        let found = counted
+            .into_iter()
+            .flatten()
+            .fold(0u64, u64::saturating_add);
         total = Some(total.unwrap_or(0).saturating_add(found));
     }
     total
@@ -3491,7 +3815,7 @@ fn parity_errors_in_window(
 /// SEPARATE from `repair_evidence` because the two answer opposite questions:
 /// this one is about whether the operation is POSSIBLE, that one about whether
 /// it is WARRANTED. A repair writes back the blocks a scrub marked bad, and
-/// `maintenance_guard` requires every data disk present and mounted to do it —
+/// `maintenance_guard` requires every data disk present and mounted to do it -
 /// so a dead data disk, which is the very situation a repair is reached for, is
 /// the one situation in which it cannot run at all. Disk replacement is
 /// WITHDRAWN (round 4), so the honest answer is to say what has to happen first
@@ -3502,7 +3826,8 @@ pub fn repair_blocker(array: &NasElasticArray) -> Option<Refusal> {
     // fault, never over an unfinished add or a cause only a Restore
     // addresses (`maintenance_admission`), and a button it then refuses
     // reads to an admin as a fault.
-    let refuse = |code, text: String| Refusal::not_available(code, text).param("array", &array.name);
+    let refuse =
+        |code, text: String| Refusal::not_available(code, text).param("array", &array.name);
     match array.attention.as_str() {
         "add_disk" => {
             return Some(refuse(
@@ -3519,8 +3844,8 @@ pub fn repair_blocker(array: &NasElasticArray) -> Option<Refusal> {
         _ => (),
     }
     for member in &array.data_disks {
-        // Named as the screen names it — `sdg`, or the member's part in the
-        // array when the inventory lost it — never by the slot key.
+        // Named as the screen names it - `sdg`, or the member's part in the
+        // array when the inventory lost it - never by the slot key.
         let words = DiskWords::member(&member.name, &member.disk_name);
         if member.device_present == Some(false) {
             return Some(
@@ -3570,38 +3895,38 @@ pub fn repair_blocker(array: &NasElasticArray) -> Option<Refusal> {
 /// nothing and then report success.
 ///
 /// The history arrives newest first, so a successful repair seen BEFORE an
-/// unsuccessful run is one that came after it — the same rule
+/// unsuccessful run is one that came after it - the same rule
 /// `db::UNRESOLVED_ELASTIC_OPERATION` applies in SQL, over the same rows.
 fn unresolved_parity_run(array: &NasElasticArray) -> Option<&NasSnapraidRun> {
     unresolved_parity_fault(&array.snapraid.history)
 }
 
 /// The same rule over the history alone, so the two callers that hold
-/// different shapes of the same rows — the protocol array the UI and the
-/// dispatch read, and the store row the scheduler holds — cannot drift apart.
+/// different shapes of the same rows - the protocol array the UI and the
+/// dispatch read, and the store row the scheduler holds - cannot drift apart.
 ///
 /// The SCHEDULER needs it to keep an unattended Sync off an array whose scrub
 /// reported errors nothing has repaired. MEASURED on rig11 (snapraid 13.0-1,
 /// `scratchpad/f1probe/run3.sh`, cases f1-f3): a Sync does NOT cost the marked
-/// blocks their repairability — it sees an unchanged file as `equal`, writes no
+/// blocks their repairability - it sees an unchanged file as `equal`, writes no
 /// parity for it, and `-e fix` still recovers the block afterwards
 /// (`error_recovered:1`). An unchanged file the scrub could not READ (EIO)
 /// survives it too: the Sync ends `equal`, the content file still lists it,
 /// and `fix -f` restores it afterwards (M3 f4, raw logs in the design
 /// repository's reviews/artifacts/elastic-measurements-2026-09-24). An earlier
 /// probe that reported such files "removed from the content file" had DELETED
-/// the file — ordinary Sync behaviour, not a cost of the fault. What a Sync
+/// the file - ordinary Sync behaviour, not a cost of the fault. What a Sync
 /// DOES finalise is the state of every file deleted or changed since the
 /// previous Sync, a damaged one included: its earlier version can no longer be
 /// restored from parity, and cases stay unmeasured (an unreadable file that
 /// also changed, a disk degrading during the Sync). That is why an unattended
-/// Sync is refused here while a manual one is not — an admin who is told can
+/// Sync is refused here while a manual one is not - an admin who is told can
 /// decide, the cadence cannot.
 ///
 /// WHAT ENDS IT (M2 of the release review): the cure, never the passing of
-/// time. A successful repair (`fix` ok), or a clean full scrub (`scrub` ok) —
+/// time. A successful repair (`fix` ok), or a clean full scrub (`scrub` ok) -
 /// positive evidence that nothing is marked any more. And for a scrub that
-/// counted FILE errors only (no data errors), a later successful Sync — the
+/// counted FILE errors only (no data errors), a later successful Sync - the
 /// same rule `db::UNRESOLVED_ELASTIC_OPERATION` applies to the operation row.
 /// Such an error marks no block, so `-e fix` has nothing to recover; the
 /// Sync over it keeps the file in content (M3 f4), and a later `fix -f`
@@ -3614,7 +3939,9 @@ pub fn unresolved_parity_fault(history: &[NasSnapraidRun]) -> Option<&NasSnaprai
         match (run.kind.as_str(), run.outcome.as_str()) {
             ("fix" | "scrub", "ok") => return None,
             ("sync", "ok") => synced_since = true,
-            ("scrub", "failed" | "needs_attention") if run.errors.is_some_and(|errors| errors > 0) => {
+            ("scrub", "failed" | "needs_attention")
+                if run.errors.is_some_and(|errors| errors > 0) =>
+            {
                 if synced_since && run.errors_data == Some(0) {
                     return None;
                 }
@@ -3630,14 +3957,14 @@ pub fn unresolved_parity_fault(history: &[NasSnapraidRun]) -> Option<&NasSnaprai
 /// as the code the schedule row records (`pominięto: reason:<code>`) and the
 /// screen words (`schedules.skip_<code>`), so an admin reading the schedule
 /// sees why a slot did nothing instead of finding a silent gap:
-/// - `elastic_scrub_errors_unrepaired` — a scrub counted errors nothing has
+/// - `elastic_scrub_errors_unrepaired` - a scrub counted errors nothing has
 ///   repaired (`unresolved_parity_fault`);
-/// - `elastic_parity_fault_unacknowledged` — a scrub that failed without
+/// - `elastic_parity_fault_unacknowledged` - a scrub that failed without
 ///   counting anything (its log broke), or a repair that failed. The helper
 ///   records both as the array's cause and refuses every Sync that does not
 ///   acknowledge it (minor 8 of the release review): starting one per slot
 ///   only added a refused run to the history each time.
-/// Either ends as the fault does — a successful repair or a clean scrub —
+/// Either ends as the fault does - a successful repair or a clean scrub -
 /// and the uncounted one also with a successful (confirmed) Sync, after
 /// which the helper holds no cause.
 pub fn scheduled_sync_blocker(history: &[NasSnapraidRun]) -> Option<&'static str> {
@@ -3647,7 +3974,9 @@ pub fn scheduled_sync_blocker(history: &[NasSnapraidRun]) -> Option<&'static str
     for run in history {
         match (run.kind.as_str(), run.outcome.as_str()) {
             ("fix" | "scrub", "ok") | ("sync", "ok" | "partial") => return None,
-            ("scrub" | "fix", "failed" | "needs_attention") => return Some("elastic_parity_fault_unacknowledged"),
+            ("scrub" | "fix", "failed" | "needs_attention") => {
+                return Some("elastic_parity_fault_unacknowledged")
+            }
             _ => (),
         }
     }
@@ -3668,7 +3997,7 @@ pub fn repair_alert_key(array: &str) -> String {
 /// the two filtered forms measured not to revert users' data
 /// (`tentanas_helper::elastic::FixScope`): the blocks a Scrub marked bad on a
 /// disk in use, or the missing files of a replaced, empty disk. On an array
-/// that reports nothing wrong there is nothing for either to do. The bar here is therefore evidence, not permission —
+/// that reports nothing wrong there is nothing for either to do. The bar here is therefore evidence, not permission -
 /// and the evidence has to be about PARITY, because parity is what the repair
 /// recovers from. An array with none of it has nothing a repair could recover,
 /// and the admin's next step is a scrub, which is what the refusal says.
@@ -3695,12 +4024,15 @@ fn health_of(
     conflicts: usize,
 ) -> (&'static str, String) {
     if state == "unknown" {
-        return ("unknown", "this node could not measure this array".to_string());
+        return (
+            "unknown",
+            "this node could not measure this array".to_string(),
+        );
     }
     // A DISK THAT IS GONE is critical. A disk that is merely not mounted yet
     // is not: after every reboot every branch of every array is unmounted,
     // and painting that red would make the normal state of a healthy node
-    // look like a failure — the same conflation that deadlocked the verdict.
+    // look like a failure - the same conflation that deadlocked the verdict.
     let gone: Vec<&str> = data
         .iter()
         .chain(cache.iter())
@@ -3708,7 +4040,10 @@ fn health_of(
         .map(|b| b.name.as_str())
         .collect();
     if !gone.is_empty() {
-        return ("critical", format!("{} is not on this node", gone.join(", ")));
+        return (
+            "critical",
+            format!("{} is not on this node", gone.join(", ")),
+        );
     }
     let parity_gone: Vec<&str> = parity
         .iter()
@@ -3734,7 +4069,7 @@ fn health_of(
         return (
             "warning",
             format!(
-                "{} is present and not mounted yet — the array is not serving until the \
+                "{} is present and not mounted yet - the array is not serving until the \
                  next reconcile",
                 cold.join(", ")
             ),
@@ -3767,7 +4102,8 @@ pub fn validate_observation(spec: &ElasticCreateSpec, result: &ElasticResult) ->
         "The helper's answer is about another intent or owner"
     );
     ensure!(
-        result.disks.len() == spec.data.len() + usize::from(spec.cache.is_some()) + spec.parity.len(),
+        result.disks.len()
+            == spec.data.len() + usize::from(spec.cache.is_some()) + spec.parity.len(),
         "The helper's answer does not observe every disk of the array"
     );
     if let Some(service) = &result.service {
@@ -3783,7 +4119,9 @@ pub fn validate_observation(spec: &ElasticCreateSpec, result: &ElasticResult) ->
     // not an identity mismatch of a member.
     if let Some(add) = &result.pending_add {
         ensure!(
-            spec.data.last().is_some_and(|last| last.disk_id == add.disk_id)
+            spec.data
+                .last()
+                .is_some_and(|last| last.disk_id == add.disk_id)
                 && add.branch == tentanas_helper::elastic::data_branch_name(spec.data.len()),
             "The unfinished add does not name the last data disk"
         );
@@ -3809,13 +4147,17 @@ pub fn validate_observation(spec: &ElasticCreateSpec, result: &ElasticResult) ->
             ),
             ElasticRole::Cache => ("cache", 1, spec.cache.as_ref()),
         };
-        let expected = expected.ok_or_else(|| anyhow!("The helper's answer names a role the array does not have"))?;
+        let expected = expected
+            .ok_or_else(|| anyhow!("The helper's answer names a role the array does not have"))?;
         ensure!(
             seen.insert((role, index)),
             "The helper's answer repeats a role"
         );
         if Some(disk.role) == unconfirmed_slot {
-            ensure!(disk.mounted != Some(true), "A mounted disk without a confirmed format");
+            ensure!(
+                disk.mounted != Some(true),
+                "A mounted disk without a confirmed format"
+            );
             continue;
         }
         ensure!(
@@ -3853,35 +4195,76 @@ pub fn validate_observation(spec: &ElasticCreateSpec, result: &ElasticResult) ->
     if let Some(run) = &result.last_mover {
         tentanas_helper::elastic::validate_elastic_uuid(&run.operation_id)?;
         tentanas_helper::elastic::validate_elastic_uuid(&run.resume_operation_id)?;
-        ensure!(run.operation_id != spec.operation_id, "A mover run cannot stand in for Create");
-        ensure!(run.resume_operation_id != run.operation_id && run.resume_operation_id != spec.operation_id,
-            "The mover's resume needs an operation of its own");
+        ensure!(
+            run.operation_id != spec.operation_id,
+            "A mover run cannot stand in for Create"
+        );
+        ensure!(
+            run.resume_operation_id != run.operation_id
+                && run.resume_operation_id != spec.operation_id,
+            "The mover's resume needs an operation of its own"
+        );
         let mover_started = chrono::DateTime::parse_from_rfc3339(&run.started_at)?;
-        let mover_finished = run.finished_at.as_ref().map(|at| chrono::DateTime::parse_from_rfc3339(at)).transpose()?;
-        ensure!(mover_finished.is_none_or(|finished| finished >= mover_started),
-            "The mover run ends before it starts");
+        let mover_finished = run
+            .finished_at
+            .as_ref()
+            .map(|at| chrono::DateTime::parse_from_rfc3339(at))
+            .transpose()?;
+        ensure!(
+            mover_finished.is_none_or(|finished| finished >= mover_started),
+            "The mover run ends before it starts"
+        );
         // A run ends at Complete, or as NeedsAttention once the next run (or
         // the Resume of an older helper's Hold) closed it.
-        ensure!(matches!(run.phase, ElasticMoverPhase::Complete | ElasticMoverPhase::NeedsAttention)
-            || run.finished_at.is_none(),
-            "An unfinished mover run cannot have an end time");
+        ensure!(
+            matches!(
+                run.phase,
+                ElasticMoverPhase::Complete | ElasticMoverPhase::NeedsAttention
+            ) || run.finished_at.is_none(),
+            "An unfinished mover run cannot have an end time"
+        );
         if run.phase == ElasticMoverPhase::Complete {
-            ensure!(run.finished_at.is_some(), "A completed mover run without an end time");
+            ensure!(
+                run.finished_at.is_some(),
+                "A completed mover run without an end time"
+            );
         }
         let reported = |kind| run.issues.iter().filter(|issue| issue.kind == kind).count() as u64;
-        ensure!(reported(ElasticMoverIssueKind::Skipped) <= run.skipped_files
-            && reported(ElasticMoverIssueKind::Refused) <= run.refused_files,
-            "The mover reports more files than its counters");
+        ensure!(
+            reported(ElasticMoverIssueKind::Skipped) <= run.skipped_files
+                && reported(ElasticMoverIssueKind::Refused) <= run.refused_files,
+            "The mover reports more files than its counters"
+        );
         if let Some(sync) = &run.coupled_sync {
-            ensure!(sync.kind == ElasticSnapraidKind::Sync, "The mover's sync has the wrong kind");
-            ensure!(sync.operation_id == run.operation_id, "The mover's sync belongs to another operation");
+            ensure!(
+                sync.kind == ElasticSnapraidKind::Sync,
+                "The mover's sync has the wrong kind"
+            );
+            ensure!(
+                sync.operation_id == run.operation_id,
+                "The mover's sync belongs to another operation"
+            );
             tentanas_helper::elastic::validate_elastic_uuid(&sync.operation_id)?;
             let sync_started = chrono::DateTime::parse_from_rfc3339(&sync.started_at)?;
-            let sync_finished = sync.finished_at.as_ref().map(|at| chrono::DateTime::parse_from_rfc3339(at)).transpose()?;
-            ensure!(sync_started >= mover_started, "The mover's sync starts before the mover");
-            ensure!(sync_finished.is_none_or(|finished| finished >= sync_started), "The sync ends before it starts");
-            ensure!(mover_finished.is_none_or(|finished| sync_finished.is_some_and(|sync_end| sync_end <= finished)),
-                "The sync ends outside the mover run");
+            let sync_finished = sync
+                .finished_at
+                .as_ref()
+                .map(|at| chrono::DateTime::parse_from_rfc3339(at))
+                .transpose()?;
+            ensure!(
+                sync_started >= mover_started,
+                "The mover's sync starts before the mover"
+            );
+            ensure!(
+                sync_finished.is_none_or(|finished| finished >= sync_started),
+                "The sync ends before it starts"
+            );
+            ensure!(
+                mover_finished.is_none_or(
+                    |finished| sync_finished.is_some_and(|sync_end| sync_end <= finished)
+                ),
+                "The sync ends outside the mover run"
+            );
             if run.phase == ElasticMoverPhase::Complete {
                 // A Sync that met files changing under it completes a run too:
                 // parity stays marked out of date and the next Sync covers them.
@@ -3893,22 +4276,34 @@ pub fn validate_observation(spec: &ElasticCreateSpec, result: &ElasticResult) ->
                 let changed_files = sync.outcome == ElasticSnapraidOutcome::Partial
                     && partial_sync_counters(sync)
                     && result.parity_stale;
-                ensure!(sync_finished.is_some() && (clean || changed_files),
-                    "A completed mover run without a successful sync");
+                ensure!(
+                    sync_finished.is_some() && (clean || changed_files),
+                    "A completed mover run without a successful sync"
+                );
             }
         }
     }
-    ensure!(result.parity_stale == result.stale_parity_bytes.is_some(),
-        "An inconsistent stale-parity flag");
-    ensure!(!result.restart_required || result.stage != ElasticStage::Ready,
-        "An array waiting for a restart is not ready");
-    for record in result.stuck_records.iter()
-        .chain(result.last_mover.iter().flat_map(|run| run.stuck_records.iter()))
-    {
+    ensure!(
+        result.parity_stale == result.stale_parity_bytes.is_some(),
+        "An inconsistent stale-parity flag"
+    );
+    ensure!(
+        !result.restart_required || result.stage != ElasticStage::Ready,
+        "An array waiting for a restart is not ready"
+    );
+    for record in result.stuck_records.iter().chain(
+        result
+            .last_mover
+            .iter()
+            .flat_map(|run| run.stuck_records.iter()),
+    ) {
         tentanas_helper::elastic::validate_elastic_uuid(&record.operation_id)?;
     }
     if result.parity_stale {
-        ensure!(!spec.parity.is_empty(), "Stale parity on an array without parity");
+        ensure!(
+            !spec.parity.is_empty(),
+            "Stale parity on an array without parity"
+        );
     }
     if result.stage == ElasticStage::Ready {
         if let Some(service) = &result.service {
@@ -3951,12 +4346,22 @@ pub fn validate_result(spec: &ElasticCreateSpec, result: &ElasticResult) -> Resu
     Ok(())
 }
 
-pub async fn claims(db: &DbPool, name: Option<&str>, explicit: Option<&ElevationToken>) -> Result<ElasticClaimsResult> {
-    let (out, _) = super::broker::run_privileged(db,
-        &HelperCommand::ElasticClaims { name: name.map(str::to_string) }, explicit,
-        Duration::from_secs(30)).await?;
-    // The helper's refusal names what stopped it — an unreadable journal, by
-    // its array id — and that sentence is the only way the admin learns which
+pub async fn claims(
+    db: &DbPool,
+    name: Option<&str>,
+    explicit: Option<&ElevationToken>,
+) -> Result<ElasticClaimsResult> {
+    let (out, _) = super::broker::run_privileged(
+        db,
+        &HelperCommand::ElasticClaims {
+            name: name.map(str::to_string),
+        },
+        explicit,
+        Duration::from_secs(30),
+    )
+    .await?;
+    // The helper's refusal names what stopped it - an unreadable journal, by
+    // its array id - and that sentence is the only way the admin learns which
     // file to look at.
     ensure!(
         out.success() && out.stdout.len() < 64 * 1024,
@@ -3965,16 +4370,34 @@ pub async fn claims(db: &DbPool, name: Option<&str>, explicit: Option<&Elevation
         helper_detail(&out.stderr)
     );
     let result: ElasticClaimsResult = serde_json::from_str(&out.stdout)?;
-    ensure!(name.is_none() || (result.name_claimed.is_some() && result.namespace_clear.is_some()),
-        "The namespace's availability was not confirmed");
+    ensure!(
+        name.is_none() || (result.name_claimed.is_some() && result.namespace_clear.is_some()),
+        "The namespace's availability was not confirmed"
+    );
     Ok(result)
 }
 
-pub fn claimed_disk_ids(disks: &[NasDisk], claims: &[tentanas_helper::elastic::ElasticClaim]) -> BTreeSet<String> {
-    disks.iter().filter(|disk| claims.iter().any(|claim| claim.disk_id == disk.disk_id
-        || claim.wwn.as_ref().is_some_and(|w| !w.is_empty() && disk.wwn.as_ref() == Some(w))
-        || claim.serial.as_ref().is_some_and(|s| !s.is_empty() && *s == disk.serial)))
-        .map(|disk| disk.disk_id.clone()).collect()
+pub fn claimed_disk_ids(
+    disks: &[NasDisk],
+    claims: &[tentanas_helper::elastic::ElasticClaim],
+) -> BTreeSet<String> {
+    disks
+        .iter()
+        .filter(|disk| {
+            claims.iter().any(|claim| {
+                claim.disk_id == disk.disk_id
+                    || claim
+                        .wwn
+                        .as_ref()
+                        .is_some_and(|w| !w.is_empty() && disk.wwn.as_ref() == Some(w))
+                    || claim
+                        .serial
+                        .as_ref()
+                        .is_some_and(|s| !s.is_empty() && *s == disk.serial)
+            })
+        })
+        .map(|disk| disk.disk_id.clone())
+        .collect()
 }
 
 // =============================================================================
@@ -3984,13 +4407,13 @@ pub fn claimed_disk_ids(disks: &[NasDisk], claims: &[tentanas_helper::elastic::E
 // WHY this exists, measured and not hypothetical: re-provisioning the addon
 // gives it a new `org_id`/`addon_id`. The arrays created under the previous
 // identity keep their disks, keep their journals and keep serving their
-// unions, while the new database starts empty — and every read of an Elastic
+// unions, while the new database starts empty - and every read of an Elastic
 // Array is scoped by owner, so nothing in the product can reach them. Their
 // member disks then show in the Disks tab as "occupied" by nothing, and the
 // only action ever offered for such a disk was to erase it.
 //
 // THE IDENTITY QUESTION, and it is the whole feature. A disk_id is a path, a
-// WWN and a serial say "the same hardware came back" — none of the three says
+// WWN and a serial say "the same hardware came back" - none of the three says
 // the filesystem on it is still the array's. The journal records the
 // filesystem UUID it formatted each branch with (`expected_uuid`), so that
 // UUID against the live one is the only thing that may authorise an adoption.
@@ -4004,30 +4427,39 @@ pub fn claimed_disk_ids(disks: &[NasDisk], claims: &[tentanas_helper::elastic::E
 // fails every Inspect, Restore, Sync and mover on it. So `import_apply`
 // re-owns the journal through the helper FIRST and writes the row second.
 
-/// Every member of a journal spec with its place in the array — the slot the
+/// Every member of a journal spec with its place in the array - the slot the
 /// array's own rows give it (`d1`, `c1`, `parity1`), its role and, for
-/// parity, its level — plus the serial the journal recorded. The kernel name
+/// parity, its level - plus the serial the journal recorded. The kernel name
 /// is left empty: only the scan knows whether the disk is here at all.
 ///
 /// The place travels as DATA (`NasElasticImportMember`), never as a sentence:
 /// the import dialog words it with the same helper the Elastic detail screen
 /// names its members with, in the admin's own language.
 fn member_names(spec: &ElasticCreateSpec) -> Vec<(NasElasticImportMember, &ElasticDiskSpec)> {
-    let place = |slot: String, role: &str, index: Option<u8>, disk: &ElasticDiskSpec| NasElasticImportMember {
-        name: slot,
-        role: role.to_string(),
-        index,
-        disk_name: String::new(),
-        serial: disk.serial.clone().unwrap_or_default(),
+    let place = |slot: String, role: &str, index: Option<u8>, disk: &ElasticDiskSpec| {
+        NasElasticImportMember {
+            name: slot,
+            role: role.to_string(),
+            index,
+            disk_name: String::new(),
+            serial: disk.serial.clone().unwrap_or_default(),
+        }
     };
     spec.data
         .iter()
         .enumerate()
         .map(|(i, disk)| (place(format!("d{}", i + 1), "data", None, disk), disk))
-        .chain(spec.cache.iter().map(|disk| (place("c1".to_string(), "cache", None, disk), disk)))
+        .chain(
+            spec.cache
+                .iter()
+                .map(|disk| (place("c1".to_string(), "cache", None, disk), disk)),
+        )
         .chain(spec.parity.iter().enumerate().map(|(i, disk)| {
             let level = u8::try_from(i + 1).unwrap_or(u8::MAX);
-            (place(format!("parity{}", i + 1), "parity", Some(level), disk), disk)
+            (
+                place(format!("parity{}", i + 1), "parity", Some(level), disk),
+                disk,
+            )
         }))
         .collect()
 }
@@ -4038,24 +4470,24 @@ fn member_names(spec: &ElasticCreateSpec) -> Vec<(NasElasticImportMember, &Elast
 ///
 /// The journal is owned by the instance asking.
 pub const OWNER_KIND_THIS_INSTANCE: &str = "this_instance";
-/// By another TentaNas instance of the SAME organisation as the one asking —
+/// By another TentaNas instance of the SAME organisation as the one asking -
 /// the ordinary case after a re-provisioning inside one organisation. Only in
 /// this case may the owner's instance be named (`owner_instance_name`): the
 /// admin asking is a member of that organisation.
 pub const OWNER_KIND_THIS_ORG: &str = "this_org";
-/// By an organisation this node has NO record of — in practice disks carried
+/// By an organisation this node has NO record of - in practice disks carried
 /// over from another machine, whose journal names that machine's tenant.
 /// Such a journal stays visible and adoptable (with the re-own warning):
 /// whoever holds the disks in this node holds them, and no tenant HERE is
-/// being overruled. Nothing about that owner is named — not the organisation,
-/// not the instance — because this node cannot tell whose it is, and an id is
+/// being overruled. Nothing about that owner is named - not the organisation,
+/// not the instance - because this node cannot tell whose it is, and an id is
 /// not a name anyway.
 pub const OWNER_KIND_OTHER_INSTALLATION: &str = "other_installation";
 /// By ANOTHER ORGANISATION THAT EXISTS ON THIS NODE. The owner's rule
 /// (2026-09-22): such a journal is invisible to the asking tenant. It is not
 /// offered by the import scan, the adoption refuses it as it refuses a journal
 /// that does not exist, and the wipe of one of its disks is refused without
-/// naming the array — if a tenant may not adopt another tenant's array, it
+/// naming the array - if a tenant may not adopt another tenant's array, it
 /// may not destroy it either (OWASP A01). The code itself reaches the client
 /// only as the wipe refusal `journal_other_org`; its array name, role and ids
 /// never do.
@@ -4063,18 +4495,26 @@ pub const OWNER_KIND_OTHER_ORG_ON_NODE: &str = "other_org_on_node";
 
 /// The owner kind of a journal, judged against the instance that asks and
 /// the organisations this node has a record of (`orgs_on_node`, every row of
-/// the platform's `organizations` table whatever its status — see
+/// the platform's `organizations` table whatever its status - see
 /// `orgs_on_node` in the dispatch module for why a deleted one still counts).
 ///
 /// The organisation decides first: a journal of another organisation is never
 /// "this instance" even when the addon id happens to be this one's (the
 /// TentaNas package is one instance per node, shared by every organisation on
 /// it, so an equal addon id says nothing about the tenant). Only then does it
-/// matter whether that other organisation lives here — a tenant of this node
+/// matter whether that other organisation lives here - a tenant of this node
 /// (hidden) or somebody this node has never heard of (disks moved in).
-pub fn owner_kind(owner: &ElasticOwner, asking: &ElasticOwner, orgs_on_node: &BTreeSet<String>) -> &'static str {
+pub fn owner_kind(
+    owner: &ElasticOwner,
+    asking: &ElasticOwner,
+    orgs_on_node: &BTreeSet<String>,
+) -> &'static str {
     if owner.org_id == asking.org_id {
-        if owner.addon_id == asking.addon_id { OWNER_KIND_THIS_INSTANCE } else { OWNER_KIND_THIS_ORG }
+        if owner.addon_id == asking.addon_id {
+            OWNER_KIND_THIS_INSTANCE
+        } else {
+            OWNER_KIND_THIS_ORG
+        }
     } else if orgs_on_node.contains(&owner.org_id) {
         OWNER_KIND_OTHER_ORG_ON_NODE
     } else {
@@ -4088,7 +4528,7 @@ pub fn owner_kind(owner: &ElasticOwner, asking: &ElasticOwner, orgs_on_node: &BT
 ///
 /// Another tenant's org and addon ids are opaque, but they are still that
 /// tenant's identifiers, and a node shared by several tenants hands none of
-/// them to the admin of another (OWASP A01) — not in a sentence and not in a
+/// them to the admin of another (OWASP A01) - not in a sentence and not in a
 /// tooltip. Nothing on the client needs them: the adoption request names the
 /// array and the retyped name only, and the node reads the previous owner
 /// from the journal itself (`import_apply`).
@@ -4106,20 +4546,26 @@ pub(crate) fn owner_ids_for(kind: &str, owner: &ElasticOwner) -> (String, String
 /// array's filesystem", and the remedies differ.
 fn same_hardware(disk: &NasDisk, member: &ElasticDiskSpec) -> bool {
     member.disk_id == disk.disk_id
-        || member.wwn.as_ref().is_some_and(|w| !w.is_empty() && disk.wwn.as_ref() == Some(w))
-        || member.serial.as_ref().is_some_and(|s| !s.is_empty() && *s == disk.serial)
+        || member
+            .wwn
+            .as_ref()
+            .is_some_and(|w| !w.is_empty() && disk.wwn.as_ref() == Some(w))
+        || member
+            .serial
+            .as_ref()
+            .is_some_and(|s| !s.is_empty() && *s == disk.serial)
 }
 
 /// What an import scan answers: one candidate per journal on this node.
 ///
 /// `known` is `(array_id, name)` of every array this node already has a row
-/// for, whatever the owner — an array with a row is not offered a second time,
+/// for, whatever the owner - an array with a row is not offered a second time,
 /// and neither is one whose NAME a different array already holds, because that
 /// name is UNIQUE in the database and the adoption could not be written.
 ///
 /// A journal of another organisation that lives on this node is NOT a
 /// candidate at all (`OWNER_KIND_OTHER_ORG_ON_NODE`): it is dropped here,
-/// before anything of it — name, members, status — becomes part of the
+/// before anything of it - name, members, status - becomes part of the
 /// answer, and because `import_selection` only ever picks from this list, the
 /// adoption refuses it with the same sentence as a journal that is not there.
 pub fn import_candidates(
@@ -4133,13 +4579,22 @@ pub fn import_candidates(
     // A journal the node cannot load is listed, never hidden (A7 of the second
     // review): with its spec when that much could be read, by its file name
     // otherwise, and always with the node's reason and nothing to adopt.
-    let reason = |array_id: &str| unreadable.iter().find(|journal| journal.array_id == array_id).map(|journal| journal.reason.clone());
+    let reason = |array_id: &str| {
+        unreadable
+            .iter()
+            .find(|journal| journal.array_id == array_id)
+            .map(|journal| journal.reason.clone())
+    };
     let unlisted = unreadable
         .iter()
-        .filter(|journal| !entries.iter().any(|entry| entry.spec.array_id == journal.array_id))
+        .filter(|journal| {
+            !entries
+                .iter()
+                .any(|entry| entry.spec.array_id == journal.array_id)
+        })
         .map(|journal| NasElasticImportCandidate {
             array_id: journal.array_id.clone(),
-            // Nothing could be read, so there is no NAME — and the file name
+            // Nothing could be read, so there is no NAME - and the file name
             // is the array's UUID, which is not one. The dialog names the row
             // by its state and keeps the id in a tooltip.
             name: String::new(),
@@ -4149,7 +4604,9 @@ pub fn import_candidates(
         });
     entries
         .iter()
-        .filter(|entry| owner_kind(&entry.spec.owner, owner, orgs_on_node) != OWNER_KIND_OTHER_ORG_ON_NODE)
+        .filter(|entry| {
+            owner_kind(&entry.spec.owner, owner, orgs_on_node) != OWNER_KIND_OTHER_ORG_ON_NODE
+        })
         .map(|entry| {
             let spec = &entry.spec;
             let members = member_names(spec);
@@ -4164,16 +4621,20 @@ pub fn import_candidates(
                         .is_some_and(|uuid| uuid.eq_ignore_ascii_case(&member.expected_uuid))
                 }) {
                     matched += 1;
-                } else if let Some(present) = disks.iter().find(|disk| same_hardware(disk, member)) {
+                } else if let Some(present) = disks.iter().find(|disk| same_hardware(disk, member))
+                {
                     // The hardware is here and the array's filesystem is not:
                     // either somebody reused the disk or it was wiped. Both
                     // mean adopting it would claim bytes that are no longer
                     // the array's. The disk is HERE, so it has the name the
                     // Disks tab shows for it.
-                    disks_reused.push(NasElasticImportMember { disk_name: present.name.clone(), ..place });
+                    disks_reused.push(NasElasticImportMember {
+                        disk_name: present.name.clone(),
+                        ..place
+                    });
                 } else {
                     // Gone, so no kernel name: the dialog says its part in the
-                    // array and the serial printed on the drive — the one
+                    // array and the serial printed on the drive - the one
                     // thing that finds it in a shelf.
                     disks_missing.push(place);
                 }
@@ -4250,7 +4711,12 @@ pub fn import_candidates(
                 // Unknown is not "not mounted": the helper answers `None` when
                 // it could not read the mount table at all.
                 union_mounted: entry.union_mounted.unwrap_or(false),
-                status: if reason(&spec.array_id).is_some() { "unreadable" } else { status }.to_string(),
+                status: if reason(&spec.array_id).is_some() {
+                    "unreadable"
+                } else {
+                    status
+                }
+                .to_string(),
                 detail: reason(&spec.array_id).unwrap_or(detail),
             }
         })
@@ -4284,8 +4750,9 @@ pub fn import_selection<'a>(
         // words, and the dialog already lists it in the admin's language
         // from the scan's structured members.
         _ => {
-            let total =
-                candidate.disks_matched as usize + candidate.disks_missing.len() + candidate.disks_reused.len();
+            let total = candidate.disks_matched as usize
+                + candidate.disks_missing.len()
+                + candidate.disks_reused.len();
             let reused = candidate
                 .disks_reused
                 .iter()
@@ -4314,13 +4781,19 @@ pub fn import_selection<'a>(
 
 /// The journal the request names is not in this node's scan (any more).
 fn journal_gone() -> Refusal {
-    Refusal::not_found("elastic_journal_gone", "This node no longer sees the array's journal; scan again")
+    Refusal::not_found(
+        "elastic_journal_gone",
+        "This node no longer sees the array's journal; scan again",
+    )
 }
 
 /// A retyped name that is not the name: the one refusal every
 /// retype-to-confirm request answers a typo with.
 pub fn confirm_mismatch() -> Refusal {
-    Refusal::bad_request("confirm_mismatch", "the typed confirmation does not match the name")
+    Refusal::bad_request(
+        "confirm_mismatch",
+        "the typed confirmation does not match the name",
+    )
 }
 
 /// The helper's refusal line, bounded. The broker already caps stderr, and a
@@ -4329,14 +4802,24 @@ fn helper_detail(stderr: &str) -> String {
     let line = stderr.trim().lines().next().unwrap_or_default();
     // A coded refusal (helper 0.17.4) becomes a sentence of the core's own
     // refusal: its English sentence, never a second wire inside the first.
-    let line = match line.strip_prefix("tentanas-helper: ").and_then(|rest| rest.split_once(": ")) {
+    let line = match line
+        .strip_prefix("tentanas-helper: ")
+        .and_then(|rest| rest.split_once(": "))
+    {
         Some((label, text)) if tentanas_helper::refusal::is_wire(text) => {
-            format!("tentanas-helper: {label}: {}", tentanas_helper::refusal::sentence(text))
+            format!(
+                "tentanas-helper: {label}: {}",
+                tentanas_helper::refusal::sentence(text)
+            )
         }
         _ => line.to_string(),
     };
     let text: String = line.chars().take(200).collect();
-    if text.is_empty() { "the helper gave no reason".to_string() } else { text }
+    if text.is_empty() {
+        "the helper gave no reason".to_string()
+    } else {
+        text
+    }
 }
 
 /// The journals of every owner on this node. Privileged even though it reads
@@ -4359,7 +4842,11 @@ pub async fn journals(
     super::refusal::require(out.success() && out.stdout.len() < 512 * 1024, || {
         Refusal::not_available(
             "elastic_journals_unreadable",
-            format!("The array journals cannot be read (code {}): {}", out.code, helper_detail(&out.stderr)),
+            format!(
+                "The array journals cannot be read (code {}): {}",
+                out.code,
+                helper_detail(&out.stderr)
+            ),
         )
     })?;
     let result: ElasticJournalsResult = serde_json::from_str(&out.stdout)?;
@@ -4383,7 +4870,7 @@ pub async fn import_scan(
 
 /// The journals and the candidates made of them, from ONE read. The apply
 /// path needs both: the candidate for its gate, and the journal for the
-/// previous owner's ids — which go to the server log only, and which a
+/// previous owner's ids - which go to the server log only, and which a
 /// candidate of another installation deliberately does not carry
 /// (`owner_ids_for`).
 async fn scan_journals(
@@ -4407,7 +4894,7 @@ async fn scan_journals(
 }
 
 /// Adopts one scanned array. Verifies again on its own measurement, re-owns
-/// the journal, then writes the row — in that order, because a row whose
+/// the journal, then writes the row - in that order, because a row whose
 /// journal still names the previous owner describes an array this instance
 /// cannot operate.
 ///
@@ -4428,7 +4915,7 @@ pub async fn import_apply(
     // The previous owner, for the SERVER LOG only, from the journal itself:
     // the candidate blanks another installation's ids (`owner_ids_for`), and
     // a candidate that passed the gate always has its journal in this read.
-    // Nothing the admin reads carries these ids — not the array's state, not
+    // Nothing the admin reads carries these ids - not the array's state, not
     // the job log (`store::elastic_import`).
     let previous = journals
         .arrays
@@ -4450,7 +4937,11 @@ pub async fn import_apply(
     super::refusal::require(out.success() && out.stdout.len() < 64 * 1024, || {
         Refusal::not_available(
             "elastic_adopt_failed",
-            format!("The array journal cannot be taken over (code {}): {}", out.code, helper_detail(&out.stderr)),
+            format!(
+                "The array journal cannot be taken over (code {}): {}",
+                out.code,
+                helper_detail(&out.stderr)
+            ),
         )
         .param("array", &name)
     })?;
@@ -4468,7 +4959,7 @@ pub async fn import_apply(
     )?;
     store::elastic_import(db, &spec, started_by)?;
     // The audit of WHO the array was taken from. Ids are an operator's
-    // business, so they go where the operator reads — the node's log — and
+    // business, so they go where the operator reads - the node's log - and
     // never onto a screen another tenant's admin may be looking at.
     tracing::info!(
         array_id,
@@ -4483,20 +4974,32 @@ pub async fn import_apply(
     Ok(name)
 }
 
-async fn execute_job(h: &jobs::JobHandle, spec: ElasticCreateSpec, operation_id: String,
-    run: impl std::future::Future<Output = Result<super::broker::CommandOutput>>) -> Result<()> {
+async fn execute_job(
+    h: &jobs::JobHandle,
+    spec: ElasticCreateSpec,
+    operation_id: String,
+    run: impl std::future::Future<Output = Result<super::broker::CommandOutput>>,
+) -> Result<()> {
     let result = async {
         let out = run.await?;
-        ensure!(out.success(), "The Elastic helper exited with code {}",out.code);
-        ensure!(out.stdout.len() < 64 * 1024, "The Elastic answer exceeds its size limit");
+        ensure!(
+            out.success(),
+            "The Elastic helper exited with code {}",
+            out.code
+        );
+        ensure!(
+            out.stdout.len() < 64 * 1024,
+            "The Elastic answer exceeds its size limit"
+        );
         let result: ElasticResult = serde_json::from_str(&out.stdout)?;
         // A Restore of an array an add is unfinished on answers with the
         // add's disk counted (K5); the add itself is what finishes it.
         let pinned = store::unfinished_elastic_add_disk(h.db(), &spec.owner, &spec.array_id)?;
         validate_result(&answered_spec(&spec, pinned.as_ref(), &result)?, &result)?;
-        Ok::<_,anyhow::Error>(result)
-    }.await;
-    let key = format!("elastic:{}:restore",spec.array_id);
+        Ok::<_, anyhow::Error>(result)
+    }
+    .await;
+    let key = format!("elastic:{}:restore", spec.array_id);
     match result {
         Ok(result) => {
             store::finish_elastic_operation(h.db(), &spec.owner, &operation_id, Ok(&result))?;
@@ -4512,13 +5015,24 @@ async fn execute_job(h: &jobs::JobHandle, spec: ElasticCreateSpec, operation_id:
                     .unwrap_or("The array needs intervention; its reservations are kept");
                 // The helper's own text, when it gave one, is shown as-is;
                 // without it the screen words the default itself.
-                let text = store::AlertText::new("elastic_needs_attention", "The array needs intervention", detail)
-                    .param("array", &spec.name);
+                let text = store::AlertText::new(
+                    "elastic_needs_attention",
+                    "The array needs intervention",
+                    detail,
+                )
+                .param("array", &spec.name);
                 let text = match result.detail.as_deref() {
                     Some(helper) => text.param("helper_detail", helper),
                     None => text,
                 };
-                store::raise_coded_alert(h.db(), &key, "warning", "elastic-array", &spec.name, &text)?;
+                store::raise_coded_alert(
+                    h.db(),
+                    &key,
+                    "warning",
+                    "elastic-array",
+                    &spec.name,
+                    &text,
+                )?;
                 // Create and Restore share this body; a Create runs under the
                 // intent's own operation id, a Restore under a fresh one, so
                 // the words say which of the two ended this way (critic wave
@@ -4540,11 +5054,25 @@ async fn execute_job(h: &jobs::JobHandle, spec: ElasticCreateSpec, operation_id:
             let detail = format!("{error}; a lost answer does not prove that I/O stopped");
             store::finish_elastic_operation(h.db(), &spec.owner, &operation_id, Err(&detail))?;
             // Refused as busy, nothing ran: no alert, and the caller asks again.
-            if !error.to_string().contains(tentanas_helper::elastic::ELASTIC_BUSY) {
-                let text = store::AlertText::new("elastic_result_unconfirmed", "The array's result is not confirmed", &detail)
-                    .param("array", &spec.name)
-                    .param("error", &error);
-                store::raise_coded_alert(h.db(), &key, "warning", "elastic-array", &spec.name, &text)?;
+            if !error
+                .to_string()
+                .contains(tentanas_helper::elastic::ELASTIC_BUSY)
+            {
+                let text = store::AlertText::new(
+                    "elastic_result_unconfirmed",
+                    "The array's result is not confirmed",
+                    &detail,
+                )
+                .param("array", &spec.name)
+                .param("error", &error);
+                store::raise_coded_alert(
+                    h.db(),
+                    &key,
+                    "warning",
+                    "elastic-array",
+                    &spec.name,
+                    &text,
+                )?;
             }
             Err(error)
         }
@@ -4568,9 +5096,9 @@ pub fn snapraid_disk(kind: &ElasticSnapraidKind) -> Option<&str> {
 }
 
 /// The helper command of one SnapRAID run. `acknowledge_parity_fault` is
-/// carried into a Sync only — the admin's confirm of a Sync over a recorded
+/// carried into a Sync only - the admin's confirm of a Sync over a recorded
 /// Scrub or Repair fault, naming that fault's operation, which the helper
-/// refuses without it — and is meaningless for the other two kinds, which
+/// refuses without it - and is meaningless for the other two kinds, which
 /// never carry it.
 pub fn snapraid_command(
     owner: &ElasticOwner,
@@ -4647,14 +5175,12 @@ pub fn refusal_error(code: &str) -> Option<String> {
         "add_joined",
         "disk_absent",
     ];
-    CODES.contains(&code).then(|| format!("refusal:elastic_{code}"))
+    CODES
+        .contains(&code)
+        .then(|| format!("refusal:elastic_{code}"))
 }
 
-pub fn dissolve_command(
-    owner: &ElasticOwner,
-    array_id: &str,
-    operation_id: &str,
-) -> HelperCommand {
+pub fn dissolve_command(owner: &ElasticOwner, array_id: &str, operation_id: &str) -> HelperCommand {
     HelperCommand::ElasticDestroy {
         owner: owner.clone(),
         array_id: array_id.into(),
@@ -4697,9 +5223,9 @@ pub fn validate_snapraid_result(
     match run.outcome {
         // A REFUSAL WROTE NOTHING (I5), whatever stage the array stands in:
         // the helper answers its admission gate with the journal exactly as
-        // it read it — an array that needs attention for a cause the run does
+        // it read it - an array that needs attention for a cause the run does
         // not resolve, one with an intent pending, one an add is unfinished
-        // on — and the core closes the run `failed` with the array untouched.
+        // on - and the core closes the run `failed` with the array untouched.
         ElasticSnapraidOutcome::Refused => {
             ensure!(
                 run.exit_code.is_none()
@@ -4744,7 +5270,7 @@ pub fn validate_snapraid_result(
                     && result.state.last_run.as_ref() == Some(run)
                     && run.exit_code == Some(0)
                     // A REPAIR reports the errors it repaired, so its counters
-                    // are its work and not its failure — demanding three zeroes
+                    // are its work and not its failure - demanding three zeroes
                     // here would reject every run that actually rebuilt
                     // anything. Its success is the exit code plus the array
                     // coming back Ready, which is what `perform_maintenance`
@@ -4780,11 +5306,9 @@ pub fn validate_snapraid_result(
                     "A repair writes no sync checkpoint"
                 );
                 ensure!(
-                    spec.data
-                        .iter()
-                        .enumerate()
-                        .any(|(index, _)| tentanas_helper::elastic::data_branch_name(index + 1)
-                            == *disk),
+                    spec.data.iter().enumerate().any(|(index, _)| {
+                        tentanas_helper::elastic::data_branch_name(index + 1) == *disk
+                    }),
                     "The repair names a disk the array does not have"
                 );
             }
@@ -4812,7 +5336,7 @@ pub fn validate_snapraid_result(
         }
         // A repair that ran to its end and wrote NOTHING. It is only ever a
         // repair, it reports what it found, and the array is exactly as it was
-        // — which is what keeps the fault it was started for in place.
+        // - which is what keeps the fault it was started for in place.
         ElasticSnapraidOutcome::NothingRepaired => {
             ensure!(
                 repairing
@@ -4846,7 +5370,12 @@ async fn execute_snapraid_job(
     // While an add is pinned the helper's journal counts its disk too, and a
     // run refused over it answers about THAT array (K5).
     let pinned = store::unfinished_elastic_add_disk(h.db(), &spec.owner, &spec.array_id)?;
-    validate_snapraid_result(&answered_spec(spec, pinned.as_ref(), &result.state)?, operation_id, kind, &result)?;
+    validate_snapraid_result(
+        &answered_spec(spec, pinned.as_ref(), &result.state)?,
+        operation_id,
+        kind,
+        &result,
+    )?;
     store::record_snapraid_result(h.db(), &spec.owner, operation_id, &result)?;
     // A REFUSAL is worded by the screen from its closed code: the helper
     // changed nothing, and the reason is what the admin acts on.
@@ -4860,14 +5389,26 @@ async fn execute_snapraid_job(
     // coded the outcome itself (0.17.4: "nothing was repaired", errors it
     // cannot recover) is more precise than the generic code, so its refusal
     // is the error as it came.
-    let succeeded = matches!(result.run.outcome, ElasticSnapraidOutcome::Succeeded | ElasticSnapraidOutcome::Partial);
-    if let Some(coded) = result.run.detail.as_deref().filter(|detail| !succeeded && tentanas_helper::refusal::is_wire(detail)) {
+    let succeeded = matches!(
+        result.run.outcome,
+        ElasticSnapraidOutcome::Succeeded | ElasticSnapraidOutcome::Partial
+    );
+    if let Some(coded) = result
+        .run
+        .detail
+        .as_deref()
+        .filter(|detail| !succeeded && tentanas_helper::refusal::is_wire(detail))
+    {
         return Err(anyhow!("{coded}"));
     }
     require(succeeded, || {
         Refusal::not_available(
             "elastic_snapraid_failed",
-            result.run.detail.as_deref().unwrap_or("The SnapRAID run did not succeed"),
+            result
+                .run
+                .detail
+                .as_deref()
+                .unwrap_or("The SnapRAID run did not succeed"),
         )
     })?;
     Ok(())
@@ -4893,10 +5434,10 @@ pub fn mover_command(
 
 /// The mover's answer, against the intent that asked for it.
 ///
-/// The SHAPE of `last_mover` — both uuids canonical, the resume distinct from
+/// The SHAPE of `last_mover` - both uuids canonical, the resume distinct from
 /// the run and from Create, the times in order, an unfinished run without a
 /// finish time, and the coupled sync belonging to this operation and sitting
-/// inside the mover's own window — is already enforced by
+/// inside the mover's own window - is already enforced by
 /// `validate_observation`, which every Elastic answer passes through. This
 /// routes the mover result through that same validator instead of growing a
 /// second one that could drift from it.
@@ -4906,7 +5447,7 @@ pub fn validate_mover_result(
     result: &ElasticMoverResult,
 ) -> Result<()> {
     // A completed run leaves the array serving, so it is held to the full
-    // `Ready` contract — which is what proves no Hold stands and the union is
+    // `Ready` contract - which is what proves no Hold stands and the union is
     // read-write; one that stopped part-way is only an observation.
     if result.run.phase == ElasticMoverPhase::Complete {
         validate_result(spec, &result.state)?;
@@ -4922,7 +5463,10 @@ pub fn validate_mover_result(
     // operation id, so it cannot tell this answer apart from an older run the
     // helper still reports as `last_mover`. Without it a mover job could be
     // closed by the result of the previous one.
-    ensure!(run.operation_id == operation_id, "The mover answer is about another operation");
+    ensure!(
+        run.operation_id == operation_id,
+        "The mover answer is about another operation"
+    );
     ensure!(
         result.state.last_mover.as_ref() == Some(run),
         "The mover result is not the array's state"
@@ -4935,7 +5479,10 @@ pub fn validate_mover_result(
     // next run with something unresolved. Anything still moving is the helper
     // failing to deliver a verdict.
     ensure!(
-        matches!(run.phase, ElasticMoverPhase::Complete | ElasticMoverPhase::NeedsAttention),
+        matches!(
+            run.phase,
+            ElasticMoverPhase::Complete | ElasticMoverPhase::NeedsAttention
+        ),
         "The helper delivered no terminal mover result"
     );
     Ok(())
@@ -4956,7 +5503,10 @@ async fn execute_mover_job(
     validate_mover_result(spec, operation_id, &result)?;
     store::record_mover_result(h.db(), &spec.owner, operation_id, &result)?;
     if let Err(error) = record_conflict_alert(h.db(), &spec.name, &result.state.conflicts) {
-        tracing::warn!("tentanas mover: conflict alert of {} not recorded: {error}", spec.name);
+        tracing::warn!(
+            "tentanas mover: conflict alert of {} not recorded: {error}",
+            spec.name
+        );
     }
     // Worded by the screen from the code, the helper's sentence as its
     // tooltip (a coded one reads as its sentence: one code per line).
@@ -5040,7 +5590,8 @@ pub fn spawn_snapraid(
 ) -> Result<tentaflow_protocol::tentanas::NasJob> {
     let spec = array.persisted_spec()?.clone();
     let operation_id = uuid::Uuid::now_v7().to_string();
-    let acknowledge_parity_fault = acknowledge_parity_fault.filter(|_| kind == ElasticSnapraidKind::Sync);
+    let acknowledge_parity_fault =
+        acknowledge_parity_fault.filter(|_| kind == ElasticSnapraidKind::Sync);
     let intent = jobs::ElasticJobIntent::Snapraid {
         owner: spec.owner.clone(),
         array_id: spec.array_id.clone(),
@@ -5056,8 +5607,13 @@ pub fn spawn_snapraid(
         Some(intent),
         None,
         move |h| async move {
-            let command =
-                snapraid_command(&spec.owner, &spec.array_id, &operation_id, &kind, acknowledge_parity_fault.as_deref());
+            let command = snapraid_command(
+                &spec.owner,
+                &spec.array_id,
+                &operation_id,
+                &kind,
+                acknowledge_parity_fault.as_deref(),
+            );
             let run = jobs::run_step(
                 &h,
                 &command,
@@ -5092,8 +5648,8 @@ pub fn spec_with_added_disk(
 /// The core's spec is the array WITHOUT an add that has not finished: the
 /// member row is written only once the add succeeds. The helper's journal
 /// grows the moment the add starts, so while an add is pinned
-/// (`db::unfinished_elastic_add_disk`) every answer about the array — an
-/// inspection, a Restore, a SnapRAID run, a refusal — may count one data disk
+/// (`db::unfinished_elastic_add_disk`) every answer about the array - an
+/// inspection, a Restore, a SnapRAID run, a refusal - may count one data disk
 /// more. That answer is valid exactly then, and only for the pinned disk; any
 /// other member count is an answer about some other array.
 pub fn answered_spec(
@@ -5107,13 +5663,15 @@ pub fn answered_spec(
     }
     match pinned {
         Some(disk) if result.disks.len() == members + 1 => spec_with_added_disk(spec, disk),
-        _ => Err(anyhow!("The helper's answer does not observe every disk of the array")),
+        _ => Err(anyhow!(
+            "The helper's answer does not observe every disk of the array"
+        )),
     }
 }
 
 /// `answered_spec` for a RECORDED answer, which may be older than the spec:
 /// a run recorded before an add succeeded describes the array with fewer
-/// data disks. Such a record is judged against the array as it was then —
+/// data disks. Such a record is judged against the array as it was then -
 /// the spec's own data disks, in slot order, less the ones added since.
 pub fn recorded_spec(
     spec: &ElasticCreateSpec,
@@ -5123,7 +5681,9 @@ pub fn recorded_spec(
     let members = member_count(spec);
     if result.disks.len() < members && members - result.disks.len() < spec.data.len() {
         let mut earlier = spec.clone();
-        earlier.data.truncate(spec.data.len() - (members - result.disks.len()));
+        earlier
+            .data
+            .truncate(spec.data.len() - (members - result.disks.len()));
         return Ok(earlier);
     }
     answered_spec(spec, pinned, result)
@@ -5131,8 +5691,8 @@ pub fn recorded_spec(
 
 /// The array one slot's disk replaced by another produces, validated as a
 /// whole. It is the same shape `spec_with_added_disk` has, and for the same
-/// reason: the rules that matter — identity uniqueness, the device ceiling,
-/// the sizes — are rules about the ARRAY, not about the disk.
+/// reason: the rules that matter - identity uniqueness, the device ceiling,
+/// the sizes - are rules about the ARRAY, not about the disk.
 pub fn spec_with_replaced_disk(
     spec: &ElasticCreateSpec,
     branch: &str,
@@ -5202,7 +5762,9 @@ pub fn validate_replace_result(
     );
     validate_result(spec_after, &result.state)?;
     let (rebuild_id, sync_id) = operation_ids;
-    let rebuild_kind = ElasticSnapraidKind::Fix { disk: branch.to_string() };
+    let rebuild_kind = ElasticSnapraidKind::Fix {
+        disk: branch.to_string(),
+    };
     ensure!(
         result.rebuild.operation_id == rebuild_id && result.rebuild.kind == rebuild_kind,
         "The rebuild answer is about another operation"
@@ -5218,7 +5780,10 @@ pub fn validate_replace_result(
         "The disk rebuild did not succeed"
     );
     ensure!(
-        matches!(result.sync.outcome, ElasticSnapraidOutcome::Succeeded | ElasticSnapraidOutcome::Partial),
+        matches!(
+            result.sync.outcome,
+            ElasticSnapraidOutcome::Succeeded | ElasticSnapraidOutcome::Partial
+        ),
         "The sync after the rebuild did not succeed"
     );
     // The array's own state has to agree that the Sync is the last one it ran.
@@ -5232,11 +5797,14 @@ pub fn validate_replace_result(
 /// Why a REPLACEMENT is pointless on this slot, or `None` when it is the
 /// operation the slot needs. It reads the OBSERVED array, like
 /// `repair_blocker`, because presence is a measurement and not a database
-/// column — and it answers only when there IS a measurement: an array whose
+/// column - and it answers only when there IS a measurement: an array whose
 /// disk is gone often cannot be inspected at all after a boot, and that
 /// silence must not be read as "the disk is fine".
 pub fn replacement_blocker(array: &NasElasticArray, branch: &str) -> Option<String> {
-    let slot = array.data_disks.iter().find(|member| member.name == branch)?;
+    let slot = array
+        .data_disks
+        .iter()
+        .find(|member| member.name == branch)?;
     if slot.device_present == Some(true) && slot.health != "failing" {
         return Some(format!(
             "disk '{branch}' is present on this node and reports no failure: if it has errors, \
@@ -5300,7 +5868,12 @@ pub fn spawn_replace_disk(
             // A rebuild reads every other disk of the array and writes a whole
             // disk: it takes as long as the array is large, so it gets the same
             // day-long ceiling the other Elastic operations have.
-            let run = jobs::run_step(&h, &command, explicit.as_deref(), Duration::from_secs(24 * 60 * 60));
+            let run = jobs::run_step(
+                &h,
+                &command,
+                explicit.as_deref(),
+                Duration::from_secs(24 * 60 * 60),
+            );
             execute_replace_disk_job(
                 &h,
                 &spec_before,
@@ -5329,9 +5902,17 @@ async fn execute_replace_disk_job(
     let key = format!("elastic:{}:replace-disk", spec_after.array_id);
     let result = async {
         let out = run.await?;
-        ensure!(out.success(), "The Elastic helper exited with code {}", out.code);
-        ensure!(out.stdout.len() < 256 * 1024, "The Elastic answer exceeds its size limit");
-        let result: tentanas_helper::elastic::ElasticReplaceResult = serde_json::from_str(&out.stdout)?;
+        ensure!(
+            out.success(),
+            "The Elastic helper exited with code {}",
+            out.code
+        );
+        ensure!(
+            out.stdout.len() < 256 * 1024,
+            "The Elastic answer exceeds its size limit"
+        );
+        let result: tentanas_helper::elastic::ElasticReplaceResult =
+            serde_json::from_str(&out.stdout)?;
         validate_replace_result(spec_after, branch, disk, snapraid_ids, &result)?;
         Ok::<_, anyhow::Error>(result)
     }
@@ -5362,15 +5943,26 @@ async fn execute_replace_disk_job(
             // The JOURNAL, not this row, is what a repeat resumes from: the
             // helper swapped the slot's identity before it formatted anything,
             // so this operation is closed as needing attention and the same
-            // command may be asked again with the SAME identity — which the
+            // command may be asked again with the SAME identity - which the
             // request row above is what records.
             let _ = spec_before;
             let detail = format!("{error}; the disk replacement was not confirmed");
             store::finish_elastic_operation(h.db(), &spec_after.owner, operation_id, Err(&detail))?;
-            let text = store::AlertText::new("elastic_replace_unconfirmed", "The disk replacement is not confirmed", &detail)
-                .param("array", &spec_after.name)
-                .param("error", &error);
-            store::raise_coded_alert(h.db(), &key, "warning", "elastic-array", &spec_after.name, &text)?;
+            let text = store::AlertText::new(
+                "elastic_replace_unconfirmed",
+                "The disk replacement is not confirmed",
+                &detail,
+            )
+            .param("array", &spec_after.name)
+            .param("error", &error);
+            store::raise_coded_alert(
+                h.db(),
+                &key,
+                "warning",
+                "elastic-array",
+                &spec_after.name,
+                &text,
+            )?;
             Err(error)
         }
     }
@@ -5403,9 +5995,9 @@ enum AddVerdict {
 }
 
 /// Reads one add's answer. WHICH array the answer describes decides which
-/// spec validates it: a refusal answers with the array as it was — without
+/// spec validates it: a refusal answers with the array as it was - without
 /// the disk, or with the disk when it is some OTHER add's resume that was
-/// refused — and a run that got through answers with the disk. Holding a
+/// refused - and a run that got through answers with the disk. Holding a
 /// refusal to `spec_after` replaced its own sentence with "Niepełny zestaw
 /// obserwacji dysków", which told the admin the helper was inconsistent
 /// instead of telling them why it said no.
@@ -5441,8 +6033,15 @@ async fn execute_add_disk_job(
     let key = format!("elastic:{}:add-disk", spec_after.array_id);
     let verdict = async {
         let out = run.await?;
-        ensure!(out.success(), "The Elastic helper exited with code {}", out.code);
-        ensure!(out.stdout.len() < 64 * 1024, "The Elastic answer exceeds its size limit");
+        ensure!(
+            out.success(),
+            "The Elastic helper exited with code {}",
+            out.code
+        );
+        ensure!(
+            out.stdout.len() < 64 * 1024,
+            "The Elastic answer exceeds its size limit"
+        );
         let result: ElasticResult = serde_json::from_str(&out.stdout)?;
         add_disk_verdict(spec_before, spec_after, result)
     }
@@ -5465,15 +6064,26 @@ async fn execute_add_disk_job(
         // The job's error is a code the screen words; the helper's own text
         // stays with the operation row and the alert (node text).
         Ok(AddVerdict::Stopped(result)) => {
-            let detail = result
-                .detail
-                .unwrap_or_else(|| "The disk add needs intervention; its reservations are kept".into());
+            let detail = result.detail.unwrap_or_else(|| {
+                "The disk add needs intervention; its reservations are kept".into()
+            });
             let detail = format!("{detail}; the disk was not added to the array");
             store::finish_elastic_operation(h.db(), &spec_after.owner, operation_id, Err(&detail))?;
-            let text = store::AlertText::new("elastic_add_disk_unconfirmed", "The disk add is not confirmed", &detail)
-                .param("array", &spec_after.name)
-                .param("error", &detail);
-            store::raise_coded_alert(h.db(), &key, "warning", "elastic-array", &spec_after.name, &text)?;
+            let text = store::AlertText::new(
+                "elastic_add_disk_unconfirmed",
+                "The disk add is not confirmed",
+                &detail,
+            )
+            .param("array", &spec_after.name)
+            .param("error", &detail);
+            store::raise_coded_alert(
+                h.db(),
+                &key,
+                "warning",
+                "elastic-array",
+                &spec_after.name,
+                &text,
+            )?;
             return Err(anyhow!(ADD_STOPPED));
         }
         Ok(AddVerdict::Joined(result)) => {
@@ -5494,10 +6104,21 @@ async fn execute_add_disk_job(
         Err(error) => {
             let detail = format!("{error}; the disk was not added to the array");
             store::finish_elastic_operation(h.db(), &spec_after.owner, operation_id, Err(&detail))?;
-            let text = store::AlertText::new("elastic_add_disk_unconfirmed", "The disk add is not confirmed", &detail)
-                .param("array", &spec_after.name)
-                .param("error", &error);
-            store::raise_coded_alert(h.db(), &key, "warning", "elastic-array", &spec_after.name, &text)?;
+            let text = store::AlertText::new(
+                "elastic_add_disk_unconfirmed",
+                "The disk add is not confirmed",
+                &detail,
+            )
+            .param("array", &spec_after.name)
+            .param("error", &error);
+            store::raise_coded_alert(
+                h.db(),
+                &key,
+                "warning",
+                "elastic-array",
+                &spec_after.name,
+                &text,
+            )?;
             Err(error)
         }
     }
@@ -5527,8 +6148,12 @@ pub fn spawn_add_disk(
         Some(intent),
         None,
         move |h| async move {
-            let command =
-                add_disk_command(&spec_after.owner, &spec_after.array_id, &operation_id, &disk);
+            let command = add_disk_command(
+                &spec_after.owner,
+                &spec_after.array_id,
+                &operation_id,
+                &disk,
+            );
             let run = jobs::run_step(
                 &h,
                 &command,
@@ -5552,8 +6177,15 @@ async fn execute_add_disk_abort_job(
     let key = format!("elastic:{}:add-disk", spec.array_id);
     let answer = async {
         let out = run.await?;
-        ensure!(out.success(), "The Elastic helper exited with code {}", out.code);
-        ensure!(out.stdout.len() < 64 * 1024, "The Elastic answer exceeds its size limit");
+        ensure!(
+            out.success(),
+            "The Elastic helper exited with code {}",
+            out.code
+        );
+        ensure!(
+            out.stdout.len() < 64 * 1024,
+            "The Elastic answer exceeds its size limit"
+        );
         let result: ElasticResult = serde_json::from_str(&out.stdout)?;
         validate_observation(&answered_spec(spec, Some(disk), &result)?, &result)?;
         Ok::<_, anyhow::Error>(result)
@@ -5621,7 +6253,12 @@ pub fn spawn_add_disk_abort(
         None,
         move |h| async move {
             let command = add_disk_abort_command(&spec.owner, &spec.array_id, &operation_id, &disk);
-            let run = jobs::run_step(&h, &command, explicit.as_deref(), Duration::from_secs(60 * 60));
+            let run = jobs::run_step(
+                &h,
+                &command,
+                explicit.as_deref(),
+                Duration::from_secs(60 * 60),
+            );
             execute_add_disk_abort_job(&h, &spec, &operation_id, &disk, run).await
         },
     )
@@ -5630,8 +6267,8 @@ pub fn spawn_add_disk_abort(
 /// The dissolve's answer, against the array that asked for it.
 ///
 /// `data_kept` is checked rather than assumed: it is the promise the dialog
-/// made to the admin — the disks keep their filesystems and the array import
-/// takes the array back — and a helper that ever stopped keeping them must
+/// made to the admin - the disks keep their filesystems and the array import
+/// takes the array back - and a helper that ever stopped keeping them must
 /// fail the job instead of having the promise quietly become false.
 pub fn validate_dissolve_result(
     spec: &ElasticCreateSpec,
@@ -5645,13 +6282,19 @@ pub fn validate_dissolve_result(
             && result.operation_id == operation_id,
         "The dissolve answer is about another array or operation"
     );
-    ensure!(result.data_kept, "The helper did not confirm that the data is kept");
+    ensure!(
+        result.data_kept,
+        "The helper did not confirm that the data is kept"
+    );
     ensure!(
         result.released.first().map(String::as_str)
             == Some(tentanas_helper::elastic::union_path(&spec.name).as_str()),
         "The dissolve did not release the union first"
     );
-    ensure!(result.steps.len() < 64 * 1024, "The dissolve plan exceeds its size limit");
+    ensure!(
+        result.steps.len() < 64 * 1024,
+        "The dissolve plan exceeds its size limit"
+    );
     Ok(())
 }
 
@@ -5663,8 +6306,15 @@ async fn execute_dissolve_job(
     run: impl std::future::Future<Output = Result<super::broker::CommandOutput>>,
 ) -> Result<()> {
     let out = run.await?;
-    ensure!(out.success(), "The Elastic helper exited with code {}", out.code);
-    ensure!(out.stdout.len() < 64 * 1024, "The Elastic answer exceeds its size limit");
+    ensure!(
+        out.success(),
+        "The Elastic helper exited with code {}",
+        out.code
+    );
+    ensure!(
+        out.stdout.len() < 64 * 1024,
+        "The Elastic answer exceeds its size limit"
+    );
     let result: ElasticDissolveResult = serde_json::from_str(&out.stdout)?;
     validate_dissolve_result(spec, operation_id, &result)?;
     for line in result.steps.lines() {
@@ -5724,58 +6374,110 @@ pub fn spawn_dissolve(
     )
 }
 
-pub async fn create_job(h: jobs::JobHandle, spec: ElasticCreateSpec,
-    explicit: Option<Arc<ElevationToken>>) -> Result<()> {
-    let command = HelperCommand::ElasticCreate { operation: spec.clone() };
-    let run = jobs::run_step(&h,&command,explicit.as_deref(),Duration::from_secs(24 * 60 * 60));
+pub async fn create_job(
+    h: jobs::JobHandle,
+    spec: ElasticCreateSpec,
+    explicit: Option<Arc<ElevationToken>>,
+) -> Result<()> {
+    let command = HelperCommand::ElasticCreate {
+        operation: spec.clone(),
+    };
+    let run = jobs::run_step(
+        &h,
+        &command,
+        explicit.as_deref(),
+        Duration::from_secs(24 * 60 * 60),
+    );
     execute_job(&h, spec.clone(), spec.operation_id.clone(), run).await
 }
 
 /// The ONE command a restore job sends. After a reboot the helper answers a
 /// private array nothing but a Restore or a Resume
 /// (`tentanas_helper::elastic::runs_after_a_boot`), so a restore job that sent
-/// anything first — an Inspect to look before it acts — would fail on every
+/// anything first - an Inspect to look before it acts - would fail on every
 /// array at every startup. A Hold an older helper's mover left is released by
 /// the helper's Restore itself.
 pub fn restore_command(spec: &ElasticCreateSpec) -> HelperCommand {
-    HelperCommand::ElasticRestore { array_id: spec.array_id.clone(), owner: spec.owner.clone() }
+    HelperCommand::ElasticRestore {
+        array_id: spec.array_id.clone(),
+        owner: spec.owner.clone(),
+    }
 }
 
-pub fn spawn_restore(db: &DbPool, array: &ElasticArrayRow, started_by: &str,
+pub fn spawn_restore(
+    db: &DbPool,
+    array: &ElasticArrayRow,
+    started_by: &str,
     explicit: Option<Arc<ElevationToken>>,
-    completion: Option<tokio::sync::oneshot::Sender<Result<()>>>) -> Result<tentaflow_protocol::tentanas::NasJob> {
+    completion: Option<tokio::sync::oneshot::Sender<Result<()>>>,
+) -> Result<tentaflow_protocol::tentanas::NasJob> {
     let spec = array.persisted_spec()?.clone();
     let operation_id = uuid::Uuid::now_v7().to_string();
-    let intent = jobs::ElasticJobIntent::Restore { owner: spec.owner.clone(),
-        array_id: spec.array_id.clone(), operation_id: operation_id.clone() };
-    jobs::spawn(db,"elastic_restore",&array.name,started_by,Some(intent),completion,move |h| async move {
-        let command = restore_command(&spec);
-        let run = jobs::run_step(&h,&command,explicit.as_deref(),Duration::from_secs(24 * 60 * 60));
-        execute_job(&h,spec,operation_id,run).await
-    })
+    let intent = jobs::ElasticJobIntent::Restore {
+        owner: spec.owner.clone(),
+        array_id: spec.array_id.clone(),
+        operation_id: operation_id.clone(),
+    };
+    jobs::spawn(
+        db,
+        "elastic_restore",
+        &array.name,
+        started_by,
+        Some(intent),
+        completion,
+        move |h| async move {
+            let command = restore_command(&spec);
+            let run = jobs::run_step(
+                &h,
+                &command,
+                explicit.as_deref(),
+                Duration::from_secs(24 * 60 * 60),
+            );
+            execute_job(&h, spec, operation_id, run).await
+        },
+    )
 }
 
 async fn observe_array(db: &DbPool, array: &ElasticArrayRow) -> Result<ElasticResult> {
     let spec = array.persisted_spec()?;
-    let (out, _) = super::broker::run_privileged(db, &HelperCommand::ElasticInspect {
-        array_id: spec.array_id.clone(),owner:spec.owner.clone() }, None,Duration::from_secs(30)).await?;
-    ensure!(out.success() && out.stdout.len() < 64 * 1024, "The array could not be read");
+    let (out, _) = super::broker::run_privileged(
+        db,
+        &HelperCommand::ElasticInspect {
+            array_id: spec.array_id.clone(),
+            owner: spec.owner.clone(),
+        },
+        None,
+        Duration::from_secs(30),
+    )
+    .await?;
+    ensure!(
+        out.success() && out.stdout.len() < 64 * 1024,
+        "The array could not be read"
+    );
     let result: ElasticResult = serde_json::from_str(&out.stdout)?;
-    validate_observation(&answered_spec(spec, array.pending_add.as_ref(), &result)?, &result)?;
+    validate_observation(
+        &answered_spec(spec, array.pending_add.as_ref(), &result)?,
+        &result,
+    )?;
     Ok(result)
 }
 
 /// Whether the helper answers about an array whose pinned add it no longer
 /// holds: the array counted without the disk, no add recorded as the cause,
 /// none reported unfinished. That is an undo (or a 0.13.0 refusal) whose end
-/// the core did not get to record — a core restart during the undo job
+/// the core did not get to record - a core restart during the undo job
 /// (`fail_orphaned_jobs`) leaves exactly this (M4 of the release review).
 pub fn add_undone_by_helper(array: &ElasticArrayRow, result: &ElasticResult) -> bool {
-    let Ok(spec) = array.persisted_spec() else { return false };
+    let Ok(spec) = array.persisted_spec() else {
+        return false;
+    };
     array.pending_add.is_some()
         && result.disks.len() == member_count(spec)
         && result.pending_add.is_none()
-        && !matches!(result.attention, Some(tentanas_helper::elastic::ElasticAttention::AddDisk { .. }))
+        && !matches!(
+            result.attention,
+            Some(tentanas_helper::elastic::ElasticAttention::AddDisk { .. })
+        )
 }
 
 /// Settles such an add from the helper's own answer, and re-reads the row so
@@ -5785,7 +6487,9 @@ fn reconcile_undone_add(db: &DbPool, array: &mut ElasticArrayRow, result: &Elast
     if !add_undone_by_helper(array, result) {
         return;
     }
-    let Ok(spec) = array.persisted_spec().cloned() else { return };
+    let Ok(spec) = array.persisted_spec().cloned() else {
+        return;
+    };
     match store::settle_undone_add(db, &spec.owner, &spec.array_id, result) {
         Ok(()) => {
             if let Ok(Some(fresh)) = store::elastic_array(db, &spec.owner, &array.name) {
@@ -5800,9 +6504,15 @@ fn reconcile_undone_add(db: &DbPool, array: &mut ElasticArrayRow, result: &Elast
 /// add no longer pinned (finished and undone since): its extra slot is
 /// dropped before the record is judged, so one old row cannot make the whole
 /// array unreadable (minor 6 of the release review).
-pub fn strip_unpinned_slot(spec: &ElasticCreateSpec, pinned: Option<&ElasticDiskSpec>, result: &mut ElasticResult) {
+pub fn strip_unpinned_slot(
+    spec: &ElasticCreateSpec,
+    pinned: Option<&ElasticDiskSpec>,
+    result: &mut ElasticResult,
+) {
     if pinned.is_none() && result.disks.len() == member_count(spec) + 1 {
-        let extra = u16::try_from(spec.data.len() + 1).ok().map(ElasticRole::Data);
+        let extra = u16::try_from(spec.data.len() + 1)
+            .ok()
+            .map(ElasticRole::Data);
         result.disks.retain(|disk| Some(disk.role) != extra);
         result.pending_add = None;
     }
@@ -5811,8 +6521,8 @@ pub fn strip_unpinned_slot(spec: &ElasticCreateSpec, pinned: Option<&ElasticDisk
 /// What a mover run would find on this array's cache right now, measured by the
 /// helper without moving anything, under the rules a run would use.
 ///
-/// Expensive by construction — a root walk of the whole cache and of every
-/// process's descriptors — which is why the scheduler calls it at most once per
+/// Expensive by construction - a root walk of the whole cache and of every
+/// process's descriptors - which is why the scheduler calls it at most once per
 /// `MOVER_RETRIGGER_COOLDOWN` per array and never while an operation runs.
 pub async fn observe_cache_age(db: &DbPool, array: &ElasticArrayRow) -> Result<ElasticCacheAge> {
     let spec = array.persisted_spec()?;
@@ -5852,45 +6562,59 @@ pub async fn observe_cache(db: &DbPool, array: &ElasticArrayRow) -> Result<Array
     Ok(observed)
 }
 
-fn observed_protocol(array: &ElasticArrayRow, disks: &BTreeMap<String,NasDisk>,
-    result: Result<ElasticResult>, features: &[FeatureState]) -> NasElasticArray {
+fn observed_protocol(
+    array: &ElasticArrayRow,
+    disks: &BTreeMap<String, NasDisk>,
+    result: Result<ElasticResult>,
+    features: &[FeatureState],
+) -> NasElasticArray {
     let mut observed = ArrayObservation::default();
     let mut failure;
     let mut root_stage = None;
     let helper = result.as_ref().ok().cloned();
     match result {
         Ok(result) => {
-            observed.mount_table_known = result.union_mounted.is_some()
-                && result.disks.iter().all(|d| d.mounted.is_some());
+            observed.mount_table_known =
+                result.union_mounted.is_some() && result.disks.iter().all(|d| d.mounted.is_some());
             observed.union_mounted = result.union_mounted;
             observed.last_sync_at = result.sync_completed_at;
             observed.parity_stale = result.parity_stale;
             // Not stale is the helper AFFIRMING that no mover-moved bytes are
-            // outstanding — a measurement, not a gap. `None` here would make
+            // outstanding - a measurement, not a gap. `None` here would make
             // every healthy array read "unknown" and the protected arm dead.
-            observed.moved_unsynced_bytes =
-                if result.parity_stale { result.stale_parity_bytes } else { Some(0) };
+            observed.moved_unsynced_bytes = if result.parity_stale {
+                result.stale_parity_bytes
+            } else {
+                Some(0)
+            };
             // Parity errors come from the runs themselves, over the window the
-            // wire advertises — see `parity_errors_in_window`.
+            // wire advertises - see `parity_errors_in_window`.
             observed.parity_errors = parity_errors_in_window(array, chrono::Utc::now());
             observed.last_mover = result.last_mover.clone();
             observed.conflicts = result.conflicts.clone();
             root_stage = Some(result.stage);
             // The helper's own sentence has no code: the screen says that the
             // helper reported a failure, and the sentence is its tooltip.
-            failure = result.detail.map(|detail| CodedText::new("helper_failed", &[], detail)).or_else(|| {
-                if result.stage == ElasticStage::Ready
-                    && result.service.as_ref().is_some_and(|service| {
-                        service.mode != ElasticServiceMode::Online
-                            || service.pending
-                            || result.union_readonly != Some(false)
-                    })
-                {
-                    Some(CodedText::new("service_not_online", &[], "the service did not confirm online read-write mode"))
-                } else {
-                    None
-                }
-            });
+            failure = result
+                .detail
+                .map(|detail| CodedText::new("helper_failed", &[], detail))
+                .or_else(|| {
+                    if result.stage == ElasticStage::Ready
+                        && result.service.as_ref().is_some_and(|service| {
+                            service.mode != ElasticServiceMode::Online
+                                || service.pending
+                                || result.union_readonly != Some(false)
+                        })
+                    {
+                        Some(CodedText::new(
+                            "service_not_online",
+                            &[],
+                            "the service did not confirm online read-write mode",
+                        ))
+                    } else {
+                        None
+                    }
+                });
             // A recovery after a boot stopped part-way: only a reboot retries it.
             // The code says the one thing the admin must do; the cause the
             // helper gave stays in the sentence.
@@ -5923,15 +6647,23 @@ fn observed_protocol(array: &ElasticArrayRow, disks: &BTreeMap<String,NasDisk>,
     }
     let installed = |id: &str| features.iter().any(|f| f.id == id && f.status == "ok");
     let snapraid = features.iter().find(|f| f.id == SNAPRAID_FEATURE_ID);
-    let (mut state, mut detail, _) = array_state(array,&observed,&installed);
+    let (mut state, mut detail, _) = array_state(array, &observed, &installed);
     if let Some(stage) = root_stage {
         if stage != ElasticStage::Ready {
             state = "needs_attention";
             detail = failure.unwrap_or_else(|| {
-                CodedText::new("checkpoint_unfinished", &[], "the helper left a checkpoint unfinished")
+                CodedText::new(
+                    "checkpoint_unfinished",
+                    &[],
+                    "the helper left a checkpoint unfinished",
+                )
             });
         } else if array.state != "active" {
-            state = if array.state == "creating" { "creating" } else { "needs_attention" };
+            state = if array.state == "creating" {
+                "creating"
+            } else {
+                "needs_attention"
+            };
             // A sentence the database holds (an operation's own words) has
             // no code; the empty one is the node's own and has.
             detail = if array.state_detail.is_empty() {
@@ -5945,15 +6677,24 @@ fn observed_protocol(array: &ElasticArrayRow, disks: &BTreeMap<String,NasDisk>,
                 // error: `operation_failed` {operation}; a lost supervision:
                 // `supervision_lost`), so the screen words it and keeps the
                 // stored sentence for the tooltip.
-                CodedText { text: array.state_detail.clone(), reasons: array.state_reasons.clone() }
+                CodedText {
+                    text: array.state_detail.clone(),
+                    reasons: array.state_reasons.clone(),
+                }
             };
         }
     } else {
         state = "unknown";
         detail = failure.unwrap_or_default();
     }
-    let mut wire = to_protocol(array,disks,&observed,installed(SNAPRAID_FEATURE_ID),
-        snapraid.and_then(|f| f.version.as_deref()).unwrap_or(""),(state,detail.text.as_str()));
+    let mut wire = to_protocol(
+        array,
+        disks,
+        &observed,
+        installed(SNAPRAID_FEATURE_ID),
+        snapraid.and_then(|f| f.version.as_deref()).unwrap_or(""),
+        (state, detail.text.as_str()),
+    );
     wire.state_reasons = detail.reasons;
     if let Some(result) = &helper {
         apply_helper_gates(&mut wire, result);
@@ -5962,20 +6703,27 @@ fn observed_protocol(array: &ElasticArrayRow, disks: &BTreeMap<String,NasDisk>,
 }
 
 pub async fn list(db: &DbPool, owner: &ElasticOwner) -> Result<Vec<NasElasticArray>> {
-    let rows = store::elastic_arrays(db,owner)?;
+    let rows = store::elastic_arrays(db, owner)?;
     let environment = super::environment::cached_or_probe(db).await;
-    let features = environment.as_ref().map(|e| e.features.as_slice()).unwrap_or(&[]);
-    let disks = super::disks::snapshot().0.into_iter().map(|d| (d.disk_id.clone(),d)).collect();
+    let features = environment
+        .as_ref()
+        .map(|e| e.features.as_slice())
+        .unwrap_or(&[]);
+    let disks = super::disks::snapshot()
+        .0
+        .into_iter()
+        .map(|d| (d.disk_id.clone(), d))
+        .collect();
     let mut arrays = Vec::with_capacity(rows.len());
     for mut array in rows {
         let observed = match &environment {
-            Ok(_) => observe_array(db,&array).await,
+            Ok(_) => observe_array(db, &array).await,
             Err(error) => Err(anyhow!("The environment was not measured: {error}")),
         };
         if let Ok(result) = &observed {
             reconcile_undone_add(db, &mut array, result);
         }
-        let mut wire = observed_protocol(&array,&disks,observed,features);
+        let mut wire = observed_protocol(&array, &disks, observed, features);
         fill_folder_usage(&mut wire, &array, FolderUsageCache::global());
         fill_last_known_names(&mut wire, |id| store::disk_last_name(db, id).ok().flatten());
         arrays.push(wire);
@@ -5984,7 +6732,7 @@ pub async fn list(db: &DbPool, owner: &ElasticOwner) -> Result<Vec<NasElasticArr
 }
 
 pub async fn get(db: &DbPool, owner: &ElasticOwner, name: &str) -> Result<Option<NasElasticArray>> {
-    Ok(list(db,owner).await?.into_iter().find(|a| a.name == name))
+    Ok(list(db, owner).await?.into_iter().find(|a| a.name == name))
 }
 
 async fn restore_startup_rows<F>(rows: &[ElasticArrayRow], start: F) -> Result<()>
@@ -5999,7 +6747,7 @@ where
 
 /// How many times a startup Restore the helper refused as busy is asked again,
 /// and how long it waits before each. Something else held the node lock for a
-/// moment — a UI read, another owner's command — and nothing ran.
+/// moment - a UI read, another owner's command - and nothing ran.
 const STARTUP_BUSY_ATTEMPTS: u32 = 6;
 const STARTUP_BUSY_WAIT: Duration = Duration::from_secs(10);
 
@@ -6021,7 +6769,7 @@ static STARTUP_RESTORES: std::sync::atomic::AtomicUsize = std::sync::atomic::Ato
 static STARTUP_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Whether a startup restore queue is still running. The scheduler's Elastic
-/// passes wait for it (A1 of the second review) — but never longer than
+/// passes wait for it (A1 of the second review) - but never longer than
 /// `STARTUP_GATE_MAX`, because a queue stuck on one array must not stop every
 /// other array's Sync, Scrub and mover (W-C of the third review).
 pub fn startup_restores_pending() -> bool {
@@ -6044,7 +6792,9 @@ pub(crate) struct StartupRestores;
 
 impl StartupRestores {
     pub(crate) fn begin() -> Self {
-        let mut since = STARTUP_SINCE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut since = STARTUP_SINCE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if STARTUP_RESTORES.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
             *since = Some(Instant::now());
         }
@@ -6054,7 +6804,9 @@ impl StartupRestores {
 
 impl Drop for StartupRestores {
     fn drop(&mut self) {
-        let mut since = STARTUP_SINCE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut since = STARTUP_SINCE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if STARTUP_RESTORES.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) == 1 {
             *since = None;
         }
@@ -6075,58 +6827,66 @@ where
 {
     static STARTUP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _startup = STARTUP.lock().await;
-    // Every array is attempted: one array that cannot come back — refused,
-    // failed, its job not accepted — must not keep every array after it down.
+    // Every array is attempted: one array that cannot come back - refused,
+    // failed, its job not accepted - must not keep every array after it down.
     // Each failure is already recorded on its own job and alert; this collects
     // them. Only a completion that never arrives stops the queue: the job's end
     // is then unknown, and its helper may still hold the node lock the next
     // restore needs.
     let mut failures = Vec::new();
     for row in rows {
-      let mut attempt = 1;
-      loop {
-        let (completion, finished) = tokio::sync::oneshot::channel();
-        if let Err(error) = start(row, completion) {
-            tracing::warn!("tentanas Elastic startup: {}: {error}", row.name);
-            failures.push(format!("{}: {error}", row.name));
-            break;
-        }
-        // BOUNDED (W-C): a job that never answers is one array's failure, not
-        // the node's. Its helper may still hold the node lock, so the arrays
-        // after it meet a busy refusal — which is retried above.
-        let answer = match tokio::time::timeout(restore_wait, finished).await {
-            Ok(answer) => answer,
-            Err(_) => {
-                let text = format!("{}: the restore did not answer within {restore_wait:?}", row.name);
-                tracing::warn!("tentanas Elastic startup: {text}");
-                failures.push(text);
-                break;
-            }
-        };
-        match answer {
-            Ok(Ok(())) => {}
-            // Refused as busy: nothing ran. It is asked again, a few times, so
-            // one lock collision does not leave the array unrestored.
-            Ok(Err(error))
-                if error.to_string().contains(tentanas_helper::elastic::ELASTIC_BUSY)
-                    && attempt < STARTUP_BUSY_ATTEMPTS =>
-            {
-                tracing::info!("tentanas Elastic startup: {}: helper busy, attempt {attempt}", row.name);
-                attempt += 1;
-                tokio::time::sleep(busy_wait).await;
-                continue;
-            }
-            Ok(Err(error)) => {
+        let mut attempt = 1;
+        loop {
+            let (completion, finished) = tokio::sync::oneshot::channel();
+            if let Err(error) = start(row, completion) {
                 tracing::warn!("tentanas Elastic startup: {}: {error}", row.name);
                 failures.push(format!("{}: {error}", row.name));
+                break;
             }
-            Err(_) => {
-                failures.push(format!("{}: the restore's end was not confirmed", row.name));
-                return Err(anyhow::anyhow!(failures.join("; ")));
+            // BOUNDED (W-C): a job that never answers is one array's failure, not
+            // the node's. Its helper may still hold the node lock, so the arrays
+            // after it meet a busy refusal - which is retried above.
+            let answer = match tokio::time::timeout(restore_wait, finished).await {
+                Ok(answer) => answer,
+                Err(_) => {
+                    let text = format!(
+                        "{}: the restore did not answer within {restore_wait:?}",
+                        row.name
+                    );
+                    tracing::warn!("tentanas Elastic startup: {text}");
+                    failures.push(text);
+                    break;
+                }
+            };
+            match answer {
+                Ok(Ok(())) => {}
+                // Refused as busy: nothing ran. It is asked again, a few times, so
+                // one lock collision does not leave the array unrestored.
+                Ok(Err(error))
+                    if error
+                        .to_string()
+                        .contains(tentanas_helper::elastic::ELASTIC_BUSY)
+                        && attempt < STARTUP_BUSY_ATTEMPTS =>
+                {
+                    tracing::info!(
+                        "tentanas Elastic startup: {}: helper busy, attempt {attempt}",
+                        row.name
+                    );
+                    attempt += 1;
+                    tokio::time::sleep(busy_wait).await;
+                    continue;
+                }
+                Ok(Err(error)) => {
+                    tracing::warn!("tentanas Elastic startup: {}: {error}", row.name);
+                    failures.push(format!("{}: {error}", row.name));
+                }
+                Err(_) => {
+                    failures.push(format!("{}: the restore's end was not confirmed", row.name));
+                    return Err(anyhow::anyhow!(failures.join("; ")));
+                }
             }
+            break;
         }
-        break;
-      }
     }
     if failures.is_empty() {
         Ok(())
@@ -6136,8 +6896,8 @@ where
 }
 
 /// The startup queue's order. A4 of the second review: share configs are
-/// written once after the arrays are back — a share's state reads whether its
-/// union is mounted — whatever the restores ended with, and while the queue
+/// written once after the arrays are back - a share's state reads whether its
+/// union is mounted - whatever the restores ended with, and while the queue
 /// still holds the scheduler's Elastic passes, so a share an older core
 /// generated gains the veto that keeps the mover's temporary and quarantined
 /// files out of SMB clients' reach before anything moves.
@@ -6163,43 +6923,79 @@ where
 pub const STARTED_BY_STARTUP: &str = "startup";
 
 pub fn start_restore(main_db: DbPool, db: DbPool, owner: ElasticOwner) {
-    static STARTING: OnceLock<Mutex<BTreeSet<(String,String)>>> = OnceLock::new();
-    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return; };
+    static STARTING: OnceLock<Mutex<BTreeSet<(String, String)>>> = OnceLock::new();
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
     let starting = STARTING.get_or_init(|| Mutex::new(BTreeSet::new()));
-    let key = (owner.org_id.clone(),owner.addon_id.clone());
-    if !starting.lock().unwrap_or_else(|p| p.into_inner()).insert(key.clone()) { return; }
+    let key = (owner.org_id.clone(), owner.addon_id.clone());
+    if !starting
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .insert(key.clone())
+    {
+        return;
+    }
     // Taken HERE, before the task is spawned: the scheduler's first tick may
     // run on another thread the moment it is, and it must already wait.
     let pending = StartupRestores::begin();
     runtime.spawn(async move {
         let _pending = pending;
         let outcome = async {
-            if !super::instance_should_run(&main_db,&db) { return Ok(()); }
-            let rows = store::elastic_arrays(&db,&owner)?;
+            if !super::instance_should_run(&main_db, &db) {
+                return Ok(());
+            }
+            let rows = store::elastic_arrays(&db, &owner)?;
             let status = super::elevation::status(&db).await;
-            let allowed = status.mode == "helper" && status.helper_state == "ok" && status.core_compatible;
+            let allowed =
+                status.mode == "helper" && status.helper_state == "ok" && status.core_compatible;
             if allowed {
                 return restore_then_rewrite_shares(
                     restore_startup_rows(&rows, |row, completion| {
-                        if !super::instance_should_run(&main_db,&db) {
+                        if !super::instance_should_run(&main_db, &db) {
                             anyhow::bail!("The instance is not active; the restore stopped");
                         }
-                        spawn_restore(&db,row,STARTED_BY_STARTUP,None,Some(completion))
+                        spawn_restore(&db, row, STARTED_BY_STARTUP, None, Some(completion))
                     }),
-                    || super::shares::apply(&db, &main_db, &owner.addon_id, None, super::shares::ApplyTrigger::Startup),
-                ).await;
+                    || {
+                        super::shares::apply(
+                            &db,
+                            &main_db,
+                            &owner.addon_id,
+                            None,
+                            super::shares::ApplyTrigger::Startup,
+                        )
+                    },
+                )
+                .await;
             }
             for row in rows {
                 let spec = row.persisted_spec()?;
-                let text = store::AlertText::new("elastic_restore_waiting", "The array is waiting to be restored",
-                    "No unattended root channel; an explicit Restore is required").param("array", &row.name);
-                store::raise_coded_alert(&db,&format!("elastic:{}:restore",spec.array_id),"warning",
-                    "elastic-array",&row.name,&text)?;
+                let text = store::AlertText::new(
+                    "elastic_restore_waiting",
+                    "The array is waiting to be restored",
+                    "No unattended root channel; an explicit Restore is required",
+                )
+                .param("array", &row.name);
+                store::raise_coded_alert(
+                    &db,
+                    &format!("elastic:{}:restore", spec.array_id),
+                    "warning",
+                    "elastic-array",
+                    &row.name,
+                    &text,
+                )?;
             }
-            Ok::<_,anyhow::Error>(())
-        }.await;
-        if let Err(error) = outcome { tracing::warn!("tentanas Elastic startup: {error}"); }
-        starting.lock().unwrap_or_else(|p| p.into_inner()).remove(&key);
+            Ok::<_, anyhow::Error>(())
+        }
+        .await;
+        if let Err(error) = outcome {
+            tracing::warn!("tentanas Elastic startup: {error}");
+        }
+        starting
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&key);
     });
 }
 
@@ -6236,14 +7032,15 @@ pub(crate) mod tests {
             finished_at: Some("2026-09-08T01:10:00Z".into()),
             // A scrub that ended without success and counted errors is what
             // marks blocks for a repair to write back.
-            errors: (kind == "scrub" && matches!(outcome, "failed" | "needs_attention")).then_some(7),
+            errors: (kind == "scrub" && matches!(outcome, "failed" | "needs_attention"))
+                .then_some(7),
             ..Default::default()
         }
     }
 
     /// THE DEFECT THIS PINS: a repair was armed by `unresolved_operation`,
     /// which is equally true for a mover that stopped part-way and for an
-    /// add-disk that failed — so the product offered to overwrite a data disk
+    /// add-disk that failed - so the product offered to overwrite a data disk
     /// from parity over a mover's problem, and called it
     /// "nierozwiązana operacja parity". A parity repair needs parity evidence.
     #[test]
@@ -6268,7 +7065,8 @@ pub(crate) mod tests {
             let mut hurt = observed_array();
             hurt.snapraid.history = vec![parity_run("scrub", outcome)];
             assert!(
-                repair_evidence(&hurt).is_some_and(|why| why.contains("scrub") && why.contains('7')),
+                repair_evidence(&hurt)
+                    .is_some_and(|why| why.contains("scrub") && why.contains('7')),
                 "{outcome}: {:?}",
                 repair_evidence(&hurt)
             );
@@ -6281,13 +7079,21 @@ pub(crate) mod tests {
         // reporting window arms a repair.
         let mut failed_sync = observed_array();
         failed_sync.snapraid.history = vec![parity_run("sync", "failed")];
-        assert_eq!(repair_evidence(&failed_sync), None, "a failed sync marks no blocks");
+        assert_eq!(
+            repair_evidence(&failed_sync),
+            None,
+            "a failed sync marks no blocks"
+        );
         let mut uncounted = observed_array();
         uncounted.snapraid.history = vec![tentaflow_protocol::tentanas::NasSnapraidRun {
             errors: Some(0),
             ..parity_run("scrub", "failed")
         }];
-        assert_eq!(repair_evidence(&uncounted), None, "a scrub that found nothing marks nothing");
+        assert_eq!(
+            repair_evidence(&uncounted),
+            None,
+            "a scrub that found nothing marks nothing"
+        );
         let mut counted = observed_array();
         counted.snapraid.parity_errors = Some(4);
         assert_eq!(
@@ -6306,11 +7112,17 @@ pub(crate) mod tests {
         // A repair that wrote NOTHING settles nothing: the scrub's marks stand
         // and the repair is still what the array needs.
         let mut nothing = observed_array();
-        nothing.snapraid.history = vec![parity_run("fix", "nothing_repaired"), parity_run("scrub", "failed")];
-        assert!(repair_evidence(&nothing).is_some(), "a repair that did nothing did not settle the scrub");
+        nothing.snapraid.history = vec![
+            parity_run("fix", "nothing_repaired"),
+            parity_run("scrub", "failed"),
+        ];
+        assert!(
+            repair_evidence(&nothing).is_some(),
+            "a repair that did nothing did not settle the scrub"
+        );
 
         // The history arrives NEWEST FIRST, so a successful repair above an
-        // unsuccessful run is one that came after it and settled it — the rule
+        // unsuccessful run is one that came after it and settled it - the rule
         // `db::UNRESOLVED_ELASTIC_OPERATION` applies in SQL over the same rows.
         let mut healed = observed_array();
         healed.snapraid.history = vec![parity_run("fix", "ok"), parity_run("scrub", "failed")];
@@ -6321,13 +7133,16 @@ pub(crate) mod tests {
             parity_run("fix", "ok"),
             parity_run("scrub", "failed"),
         ];
-        assert!(repair_evidence(&hurt_again).is_some(), "a newer fault stands again");
+        assert!(
+            repair_evidence(&hurt_again).is_some(),
+            "a newer fault stands again"
+        );
     }
 
     /// DL1 of the third review: a repair that recovered NOTHING must not read
     /// as a success. snapraid reports such a run "Everything OK" with exit 0
     /// (measured on rig11: `-e fix` with no scrub behind it), so the product
-    /// has to judge it by its counters — and then leave the array, its state
+    /// has to judge it by its counters - and then leave the array, its state
     /// and the fault that armed the repair exactly as they were, WITHOUT
     /// turning the repair itself into an unresolved operation that only a
     /// successful repair could clear.
@@ -6362,11 +7177,18 @@ pub(crate) mod tests {
             &db,
             &spec.owner,
             &scrub_id,
-            &snapraid_result(&spec, &scrub_id, ElasticSnapraidKind::Scrub, ElasticSnapraidOutcome::Failed),
+            &snapraid_result(
+                &spec,
+                &scrub_id,
+                ElasticSnapraidKind::Scrub,
+                ElasticSnapraidOutcome::Failed,
+            ),
         )
         .unwrap();
         store::finish_job(&db, &scrub.job_id, "failed", Some("data_error")).unwrap();
-        let hurt = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        let hurt = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         assert_eq!(hurt.state, "needs_attention");
         assert!(hurt.unresolved_operation);
 
@@ -6393,22 +7215,33 @@ pub(crate) mod tests {
             }),
         )
         .unwrap();
-        let mut result = snapraid_result(&spec, &repair_id, kind.clone(), ElasticSnapraidOutcome::Failed);
+        let mut result = snapraid_result(
+            &spec,
+            &repair_id,
+            kind.clone(),
+            ElasticSnapraidOutcome::Failed,
+        );
         result.run.outcome = ElasticSnapraidOutcome::NothingRepaired;
         result.run.exit_code = Some(0);
         result.run.detail = Some("nic nie naprawiono: parity nie ma zaznaczonych błędów".into());
-        // The array is exactly as the scrub left it — that is the point.
+        // The array is exactly as the scrub left it - that is the point.
         result.state.stage = ElasticStage::NeedsAttention;
         result.state.detail = Some("scrub zgłosił błędy danych".into());
         result.state.last_run = Some(result.run.clone());
-        validate_snapraid_result(&spec, &repair_id, &kind, &result).expect("a recorded run with nothing done");
+        validate_snapraid_result(&spec, &repair_id, &kind, &result)
+            .expect("a recorded run with nothing done");
         store::record_snapraid_result(&db, &spec.owner, &repair_id, &result).unwrap();
         store::finish_job(&db, &job.job_id, "failed", None).unwrap();
 
-        let after = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        let after = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         // NOT a success, and the scrub's fault still holds the array.
         assert_eq!(after.state, "needs_attention");
-        assert!(after.unresolved_operation, "the scrub that found the errors still stands");
+        assert!(
+            after.unresolved_operation,
+            "the scrub that found the errors still stands"
+        );
         let repair_state: String = db
             .read()
             .unwrap()
@@ -6418,7 +7251,10 @@ pub(crate) mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(repair_state, "failed", "and the repair is not itself an unresolved operation");
+        assert_eq!(
+            repair_state, "failed",
+            "and the repair is not itself an unresolved operation"
+        );
         assert_eq!(after.snapraid_history[0].outcome, "nothing_repaired");
         // The repair is still the way forward: the scrub's marks are what a
         // repair writes back, and nothing has written them.
@@ -6430,10 +7266,13 @@ pub(crate) mod tests {
             "13.0",
             ("needs_attention", ""),
         );
-        assert!(repair_evidence(&wire).is_some(), "the repair is still offered");
+        assert!(
+            repair_evidence(&wire).is_some(),
+            "the repair is still offered"
+        );
     }
 
-    /// Two data disks, parity and a cache — an array a slot can be replaced in.
+    /// Two data disks, parity and a cache - an array a slot can be replaced in.
     pub(crate) fn replaceable_spec(name: &str) -> ElasticCreateSpec {
         let mut spec = mover_spec(name);
         let mut second = spec.data[0].clone();
@@ -6468,15 +7307,26 @@ pub(crate) mod tests {
         assert_eq!(after.data[1], spec.data[1]);
         assert_eq!((&after.cache, &after.parity), (&spec.cache, &spec.parity));
         assert_eq!(
-            (after.name.as_str(), after.array_id.as_str(), after.operation_id.as_str()),
-            (spec.name.as_str(), spec.array_id.as_str(), spec.operation_id.as_str())
+            (
+                after.name.as_str(),
+                after.array_id.as_str(),
+                after.operation_id.as_str()
+            ),
+            (
+                spec.name.as_str(),
+                spec.array_id.as_str(),
+                spec.operation_id.as_str()
+            )
         );
         // The second slot is a different slot.
         let second = spec_with_replaced_disk(&spec, "d2", &fresh).expect("the other slot");
         assert_eq!((&second.data[0], &second.data[1]), (&spec.data[0], &fresh));
         // A slot the array does not have.
         assert!(spec_with_replaced_disk(&spec, "d9", &fresh).is_err());
-        assert!(spec_with_replaced_disk(&spec, "c1", &fresh).is_err(), "a cache disk is not a data slot");
+        assert!(
+            spec_with_replaced_disk(&spec, "c1", &fresh).is_err(),
+            "a cache disk is not a data slot"
+        );
         // SIZES: at least what the slot held, never more than parity covers.
         let mut small = fresh.clone();
         small.bytes = spec.data[0].bytes - 1;
@@ -6504,24 +7354,28 @@ pub(crate) mod tests {
         let spec = replaceable_spec("rebuilt");
         let fresh = fresh_disk("rebuilt", spec.data[0].bytes);
         let after = spec_with_replaced_disk(&spec, "d1", &fresh).expect("after");
-        let (rebuild_id, sync_id) = (uuid::Uuid::now_v7().to_string(), uuid::Uuid::now_v7().to_string());
-        let run = |operation_id: &str, kind: ElasticSnapraidKind, outcome: ElasticSnapraidOutcome| {
-            tentanas_helper::elastic::ElasticSnapraidRun {
-                operation_id: operation_id.into(),
-                kind,
-                started_at: "2026-09-17T18:00:00Z".into(),
-                finished_at: Some("2026-09-17T19:00:00Z".into()),
-                outcome,
-                exit_code: Some(0),
-                total_blocks: Some(313),
-                checked_blocks: None,
-                accessed_mb: Some(1),
-                errors_file: None,
-                errors_io: None,
-                errors_data: None,
-                detail: Some("naprawiono 313 bloków".into()),
-            }
-        };
+        let (rebuild_id, sync_id) = (
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+        );
+        let run =
+            |operation_id: &str, kind: ElasticSnapraidKind, outcome: ElasticSnapraidOutcome| {
+                tentanas_helper::elastic::ElasticSnapraidRun {
+                    operation_id: operation_id.into(),
+                    kind,
+                    started_at: "2026-09-17T18:00:00Z".into(),
+                    finished_at: Some("2026-09-17T19:00:00Z".into()),
+                    outcome,
+                    exit_code: Some(0),
+                    total_blocks: Some(313),
+                    checked_blocks: None,
+                    accessed_mb: Some(1),
+                    errors_file: None,
+                    errors_io: None,
+                    errors_data: None,
+                    detail: Some("naprawiono 313 bloków".into()),
+                }
+            };
         let good = |rebuild: ElasticSnapraidOutcome, sync: ElasticSnapraidOutcome| {
             let mut state = ready_result(&after);
             let sync_run = run(&sync_id, ElasticSnapraidKind::Sync, sync);
@@ -6530,16 +7384,38 @@ pub(crate) mod tests {
                 state,
                 branch: "d1".into(),
                 disk: fresh.clone(),
-                rebuild: run(&rebuild_id, ElasticSnapraidKind::Fix { disk: "d1".into() }, rebuild),
+                rebuild: run(
+                    &rebuild_id,
+                    ElasticSnapraidKind::Fix { disk: "d1".into() },
+                    rebuild,
+                ),
                 sync: sync_run,
             }
         };
         let ids = (rebuild_id.as_str(), sync_id.as_str());
-        validate_replace_result(&after, "d1", &fresh, ids, &good(ElasticSnapraidOutcome::Succeeded, ElasticSnapraidOutcome::Succeeded))
-            .expect("a rebuild and a sync");
+        validate_replace_result(
+            &after,
+            "d1",
+            &fresh,
+            ids,
+            &good(
+                ElasticSnapraidOutcome::Succeeded,
+                ElasticSnapraidOutcome::Succeeded,
+            ),
+        )
+        .expect("a rebuild and a sync");
         // A Sync that skipped files changing under it is still a Sync.
-        validate_replace_result(&after, "d1", &fresh, ids, &good(ElasticSnapraidOutcome::Succeeded, ElasticSnapraidOutcome::Partial))
-            .expect("a partial sync");
+        validate_replace_result(
+            &after,
+            "d1",
+            &fresh,
+            ids,
+            &good(
+                ElasticSnapraidOutcome::Succeeded,
+                ElasticSnapraidOutcome::Partial,
+            ),
+        )
+        .expect("a partial sync");
         // A REBUILD THAT WROTE NOTHING is not a rebuild.
         for outcome in [
             ElasticSnapraidOutcome::NothingRepaired,
@@ -6548,23 +7424,46 @@ pub(crate) mod tests {
             ElasticSnapraidOutcome::Refused,
         ] {
             assert!(
-                validate_replace_result(&after, "d1", &fresh, ids, &good(outcome, ElasticSnapraidOutcome::Succeeded)).is_err(),
+                validate_replace_result(
+                    &after,
+                    "d1",
+                    &fresh,
+                    ids,
+                    &good(outcome, ElasticSnapraidOutcome::Succeeded)
+                )
+                .is_err(),
                 "{outcome:?}"
             );
         }
-        assert!(validate_replace_result(&after, "d1", &fresh, ids, &good(ElasticSnapraidOutcome::Succeeded, ElasticSnapraidOutcome::Failed)).is_err());
+        assert!(validate_replace_result(
+            &after,
+            "d1",
+            &fresh,
+            ids,
+            &good(
+                ElasticSnapraidOutcome::Succeeded,
+                ElasticSnapraidOutcome::Failed
+            )
+        )
+        .is_err());
         // Another slot, another disk, another operation: all refused.
-        let accepted = good(ElasticSnapraidOutcome::Succeeded, ElasticSnapraidOutcome::Succeeded);
+        let accepted = good(
+            ElasticSnapraidOutcome::Succeeded,
+            ElasticSnapraidOutcome::Succeeded,
+        );
         assert!(validate_replace_result(&after, "d2", &fresh, ids, &accepted).is_err());
         assert!(validate_replace_result(&after, "d1", &spec.data[1], ids, &accepted).is_err());
-        assert!(validate_replace_result(&after, "d1", &fresh, (&sync_id, &rebuild_id), &accepted).is_err());
+        assert!(
+            validate_replace_result(&after, "d1", &fresh, (&sync_id, &rebuild_id), &accepted)
+                .is_err()
+        );
         // And the array the answer describes has to be the array WITH the new
         // disk: the spec from before the swap no longer validates it.
         assert!(validate_replace_result(&spec, "d1", &fresh, ids, &accepted).is_err());
     }
 
     /// A repair WRITES the disk it names, so a data disk that is missing or
-    /// unmounted makes it impossible — and that is the very state a repair is
+    /// unmounted makes it impossible - and that is the very state a repair is
     /// reached for. The blocker is what turns that into a sentence the admin
     /// can act on instead of the helper's `precondition_failed` after a job
     /// has already been started.
@@ -6573,20 +7472,28 @@ pub(crate) mod tests {
         assert_eq!(repair_blocker(&observed_array()), None);
 
         // The fixture's member is not in any inventory, so the sentence names
-        // its part in the array — never the slot key `d1`.
+        // its part in the array - never the slot key `d1`.
         let mut absent = observed_array();
         absent.data_disks[0].device_present = Some(false);
-        let why = repair_blocker(&absent).expect("an absent member blocks the repair").wire();
+        let why = repair_blocker(&absent)
+            .expect("an absent member blocks the repair")
+            .wire();
         assert!(
-            why.starts_with("refusal:elastic_repair_disk_absent?array=media&data=1 ") && !why.contains("d1"),
+            why.starts_with("refusal:elastic_repair_disk_absent?array=media&data=1 ")
+                && !why.contains("d1"),
             "{why}"
         );
 
         let mut cold = observed_array();
         cold.data_disks[0].mounted = Some(false);
         cold.data_disks[0].disk_name = "sdg".into();
-        let why = repair_blocker(&cold).expect("an unmounted member blocks the repair").wire();
-        assert!(why.starts_with("refusal:elastic_repair_disk_unmounted?array=media&disk=sdg "), "{why}");
+        let why = repair_blocker(&cold)
+            .expect("an unmounted member blocks the repair")
+            .wire();
+        assert!(
+            why.starts_with("refusal:elastic_repair_disk_unmounted?array=media&disk=sdg "),
+            "{why}"
+        );
 
         // Both are tri-states and only `Some(false)` counts: `None` is
         // "nothing looked", the state of every array on a node whose disks
@@ -6610,8 +7517,11 @@ pub(crate) mod tests {
     #[test]
     fn a_replacement_is_refused_while_the_slot_still_has_its_disk() {
         let present = observed_array();
-        assert!(replacement_blocker(&present, "d1").is_some_and(|why| why.contains("is present")
-            && why.contains("repair it from parity")));
+        assert!(
+            replacement_blocker(&present, "d1").is_some_and(
+                |why| why.contains("is present") && why.contains("repair it from parity")
+            )
+        );
 
         // GONE: the case the operation exists for.
         let mut absent = observed_array();
@@ -6625,7 +7535,7 @@ pub(crate) mod tests {
         assert_eq!(replacement_blocker(&failing, "d1"), None);
 
         // UNMEASURED IS NOT PRESENT: `None` is "nothing looked", which is the
-        // state of an array whose disks have not been read — the blocker only
+        // state of an array whose disks have not been read - the blocker only
         // answers on a measurement.
         let mut unmeasured = observed_array();
         unmeasured.data_disks[0].device_present = None;
@@ -6639,27 +7549,81 @@ pub(crate) mod tests {
 
     pub(crate) fn create_spec(name: &str) -> ElasticCreateSpec {
         let disk = |role: &str| tentanas_helper::elastic::ElasticDiskSpec {
-            disk_id:format!("{name}-{role}"),wwn:Some(format!("wwn-{name}-{role}")),
-            serial:Some(format!("serial-{name}-{role}")),bytes:32 * 1024 * 1024 * 1024,
-            expected_uuid:uuid::Uuid::new_v4().to_string(),
+            disk_id: format!("{name}-{role}"),
+            wwn: Some(format!("wwn-{name}-{role}")),
+            serial: Some(format!("serial-{name}-{role}")),
+            bytes: 32 * 1024 * 1024 * 1024,
+            expected_uuid: uuid::Uuid::new_v4().to_string(),
         };
-        ElasticCreateSpec { array_id:uuid::Uuid::new_v4().to_string(),
-            operation_id:uuid::Uuid::new_v4().to_string(),owner:ElasticOwner {org_id:"org".into(),addon_id:"nas".into()},
-            name:name.into(),filesystem:tentanas_helper::elastic::ElasticFilesystem::Ext4,
-            data:vec![disk("data")],cache:None,parity:vec![disk("parity")] }
+        ElasticCreateSpec {
+            array_id: uuid::Uuid::new_v4().to_string(),
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            owner: ElasticOwner {
+                org_id: "org".into(),
+                addon_id: "nas".into(),
+            },
+            name: name.into(),
+            filesystem: tentanas_helper::elastic::ElasticFilesystem::Ext4,
+            data: vec![disk("data")],
+            cache: None,
+            parity: vec![disk("parity")],
+        }
     }
 
     pub(crate) fn ready_result(spec: &ElasticCreateSpec) -> ElasticResult {
-        ElasticResult { array_id:spec.array_id.clone(),operation_id:spec.operation_id.clone(),owner:spec.owner.clone(),
-            stage:ElasticStage::Ready,union_mounted:Some(true),service:None,union_readonly:None,sync_completed_at:Some(store::now()),detail:None,last_run:None,last_mover:None,stale_parity_bytes:None,parity_stale:false,stuck_records:Vec::new(),stuck_hidden:0,stuck_evicted:0,restart_required:false,conflicts:Vec::new(),
-            attention:None,operation_pending:false,transfer_open:false,pending_add:None,refused:None,
-            disks:spec.data.iter().enumerate().map(|(i,d)| (ElasticRole::Data((i+1) as u16),d))
-                .chain(spec.cache.iter().map(|d| (ElasticRole::Cache,d)))
-                .chain(spec.parity.iter().enumerate().map(|(i,d)| (ElasticRole::Parity((i+1) as u8),d)))
-                .map(|(role,d)| tentanas_helper::elastic::ElasticDiskObservation { role,
-                    kernel_name:Some("sdz".into()),device:Some("/dev/sdz".into()),observed_uuid:Some(d.expected_uuid.clone()),
-                    filesystem:Some(spec.filesystem.as_str().into()),device_present:Some(true),mounted:Some(true),
-                size_bytes:Some(d.bytes),used_bytes:Some(4096),free_bytes:Some(d.bytes-4096),detail:None }).collect() }
+        ElasticResult {
+            array_id: spec.array_id.clone(),
+            operation_id: spec.operation_id.clone(),
+            owner: spec.owner.clone(),
+            stage: ElasticStage::Ready,
+            union_mounted: Some(true),
+            service: None,
+            union_readonly: None,
+            sync_completed_at: Some(store::now()),
+            detail: None,
+            last_run: None,
+            last_mover: None,
+            stale_parity_bytes: None,
+            parity_stale: false,
+            stuck_records: Vec::new(),
+            stuck_hidden: 0,
+            stuck_evicted: 0,
+            restart_required: false,
+            conflicts: Vec::new(),
+            attention: None,
+            operation_pending: false,
+            transfer_open: false,
+            pending_add: None,
+            refused: None,
+            disks: spec
+                .data
+                .iter()
+                .enumerate()
+                .map(|(i, d)| (ElasticRole::Data((i + 1) as u16), d))
+                .chain(spec.cache.iter().map(|d| (ElasticRole::Cache, d)))
+                .chain(
+                    spec.parity
+                        .iter()
+                        .enumerate()
+                        .map(|(i, d)| (ElasticRole::Parity((i + 1) as u8), d)),
+                )
+                .map(
+                    |(role, d)| tentanas_helper::elastic::ElasticDiskObservation {
+                        role,
+                        kernel_name: Some("sdz".into()),
+                        device: Some("/dev/sdz".into()),
+                        observed_uuid: Some(d.expected_uuid.clone()),
+                        filesystem: Some(spec.filesystem.as_str().into()),
+                        device_present: Some(true),
+                        mounted: Some(true),
+                        size_bytes: Some(d.bytes),
+                        used_bytes: Some(4096),
+                        free_bytes: Some(d.bytes - 4096),
+                        detail: None,
+                    },
+                )
+                .collect(),
+        }
     }
 
     #[test]
@@ -6718,7 +7682,7 @@ pub(crate) mod tests {
         assert_eq!(sync.errors_data, Some(1));
         // Observation never SYNTHESISES history: what the helper reports live is
         // `last_run`, and the strip carries only what this node recorded. The
-        // row under test has recorded nothing, so the strip is empty — and the
+        // row under test has recorded nothing, so the strip is empty - and the
         // panel says "brak przebiegów" in words rather than printing a zero.
         assert!(wire.mover.history.is_empty());
 
@@ -6736,7 +7700,12 @@ pub(crate) mod tests {
             counts_known: true,
             ..Default::default()
         }];
-        let wire = observed_protocol(&recorded, &BTreeMap::new(), Err(anyhow!("brak pomiaru")), &[]);
+        let wire = observed_protocol(
+            &recorded,
+            &BTreeMap::new(),
+            Err(anyhow!("brak pomiaru")),
+            &[],
+        );
         assert_eq!(wire.mover.history.len(), 1);
         assert_eq!(wire.mover.history[0].moved_bytes, 12 * 1024 * 1024 * 1024);
     }
@@ -6750,8 +7719,12 @@ pub(crate) mod tests {
         let cache_only = protection(&array, &all_mounted(&array, eighteen_gib));
         assert_eq!(cache_only.status, "window_open");
         assert!(cache_only.detail.contains(canon), "{}", cache_only.detail);
-        assert!(!cache_only.detail.contains("the mover already moved"), "{}", cache_only.detail);
-        // Only the moved half — and the cache is MEASURED as empty, so nothing
+        assert!(
+            !cache_only.detail.contains("the mover already moved"),
+            "{}",
+            cache_only.detail
+        );
+        // Only the moved half - and the cache is MEASURED as empty, so nothing
         // may claim files are waiting on it.
         let mut moved = all_mounted(&array, 0);
         moved.parity_stale = true;
@@ -6759,8 +7732,16 @@ pub(crate) mod tests {
         let moved_only = protection(&array, &moved);
         assert_eq!(moved_only.status, "window_open");
         assert_eq!(moved_only.cache_unprotected_bytes, Some(0));
-        assert!(moved_only.detail.contains("the mover already moved"), "{}", moved_only.detail);
-        assert!(!moved_only.detail.contains("on the cache"), "pusty cache nie czeka: {}", moved_only.detail);
+        assert!(
+            moved_only.detail.contains("the mover already moved"),
+            "{}",
+            moved_only.detail
+        );
+        assert!(
+            !moved_only.detail.contains("on the cache"),
+            "pusty cache nie czeka: {}",
+            moved_only.detail
+        );
         // Both halves: the cache half must not promise the window closes for
         // files whose coupled sync already failed.
         let mut both = all_mounted(&array, eighteen_gib);
@@ -6771,7 +7752,11 @@ pub(crate) mod tests {
         assert_eq!(open.cache_unprotected_bytes, Some(eighteen_gib));
         assert_eq!(open.moved_unsynced_bytes, Some(4096));
         assert!(open.detail.contains(canon), "{}", open.detail);
-        assert!(open.detail.contains("the mover already moved"), "{}", open.detail);
+        assert!(
+            open.detail.contains("the mover already moved"),
+            "{}",
+            open.detail
+        );
         // The fourth combination: the cache figure is unknown AND the moved
         // half is known bad. The known fact must survive, beside the bytes the
         // card shows for it.
@@ -6789,12 +7774,30 @@ pub(crate) mod tests {
             },
         );
         let unmeasured = protection(&array, &blind);
-        assert_eq!(unmeasured.cache_unprotected_bytes, None, "figura cache pozostaje nieznana");
+        assert_eq!(
+            unmeasured.cache_unprotected_bytes, None,
+            "figura cache pozostaje nieznana"
+        );
         assert_eq!(unmeasured.moved_unsynced_bytes, Some(4096));
-        assert_eq!(unmeasured.status, "window_open", "znany zły fakt bije niezmierzony");
-        assert!(unmeasured.detail.contains("the mover already moved"), "{}", unmeasured.detail);
-        assert!(unmeasured.detail.contains("has not measured"), "{}", unmeasured.detail);
-        assert!(!unmeasured.detail.contains(canon), "nie wiadomo, ile czeka: {}", unmeasured.detail);
+        assert_eq!(
+            unmeasured.status, "window_open",
+            "znany zły fakt bije niezmierzony"
+        );
+        assert!(
+            unmeasured.detail.contains("the mover already moved"),
+            "{}",
+            unmeasured.detail
+        );
+        assert!(
+            unmeasured.detail.contains("has not measured"),
+            "{}",
+            unmeasured.detail
+        );
+        assert!(
+            !unmeasured.detail.contains(canon),
+            "nie wiadomo, ile czeka: {}",
+            unmeasured.detail
+        );
         // A stale sync with NOTHING measured as moved must not claim moved
         // files, whatever the cache half says.
         let quantity = "przeniesione przez mover";
@@ -6804,9 +7807,21 @@ pub(crate) mod tests {
         let waiting_only = protection(&array, &nothing_moved);
         assert_eq!(waiting_only.status, "window_open");
         assert_eq!(waiting_only.moved_unsynced_bytes, Some(0));
-        assert!(waiting_only.detail.contains(canon), "{}", waiting_only.detail);
-        assert!(!waiting_only.detail.contains(quantity), "zero nie jest ilością: {}", waiting_only.detail);
-        assert!(waiting_only.detail.contains("did not confirm protection"), "{}", waiting_only.detail);
+        assert!(
+            waiting_only.detail.contains(canon),
+            "{}",
+            waiting_only.detail
+        );
+        assert!(
+            !waiting_only.detail.contains(quantity),
+            "zero nie jest ilością: {}",
+            waiting_only.detail
+        );
+        assert!(
+            waiting_only.detail.contains("did not confirm protection"),
+            "{}",
+            waiting_only.detail
+        );
         // Both halves at zero: an empty cache and a stale sync that moved
         // nothing. Neither sentence may assert a quantity.
         let mut both_zero = all_mounted(&array, 0);
@@ -6814,10 +7829,17 @@ pub(crate) mod tests {
         both_zero.moved_unsynced_bytes = Some(0);
         let silent = protection(&array, &both_zero);
         assert_eq!(silent.status, "window_open");
-        assert_eq!((silent.cache_unprotected_bytes, silent.moved_unsynced_bytes), (Some(0), Some(0)));
+        assert_eq!(
+            (silent.cache_unprotected_bytes, silent.moved_unsynced_bytes),
+            (Some(0), Some(0))
+        );
         assert!(!silent.detail.contains("on the cache"), "{}", silent.detail);
         assert!(!silent.detail.contains(quantity), "{}", silent.detail);
-        assert!(silent.detail.contains("did not confirm protection"), "{}", silent.detail);
+        assert!(
+            silent.detail.contains("did not confirm protection"),
+            "{}",
+            silent.detail
+        );
         // An unmeasured cache beside a stale sync that moved nothing says both
         // of those things and claims neither figure.
         let mut blind_zero = both_zero.clone();
@@ -6838,10 +7860,22 @@ pub(crate) mod tests {
         clean.moved_unsynced_bytes = Some(0);
         let protected = protection(&array, &clean);
         assert_eq!(protected.status, "protected", "{}", protected.detail);
-        assert!(!protected.detail.contains("measurement showed"), "{}", protected.detail);
+        assert!(
+            !protected.detail.contains("measurement showed"),
+            "{}",
+            protected.detail
+        );
         assert_eq!(blind_silent.cache_unprotected_bytes, None);
-        assert!(blind_silent.detail.contains("has not measured"), "{}", blind_silent.detail);
-        assert!(!blind_silent.detail.contains(quantity), "{}", blind_silent.detail);
+        assert!(
+            blind_silent.detail.contains("has not measured"),
+            "{}",
+            blind_silent.detail
+        );
+        assert!(
+            !blind_silent.detail.contains(quantity),
+            "{}",
+            blind_silent.detail
+        );
         // The banned phrasing stays banned in every combination, every sentence
         // on this card is in one language, and all of them read as fragments
         // that follow a figure.
@@ -6858,10 +7892,19 @@ pub(crate) mod tests {
             // A size and a mechanism, never a duration (wave 15: the canon is
             // English, so the banned words are the English ones), and no
             // Polish left behind in any of them.
-            assert!(!detail.contains("hour") && !detail.contains("unsynced"), "{detail}");
-            assert!(!detail.chars().any(|c| "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".contains(c)), "{detail}");
             assert!(
-                detail.chars().next().is_some_and(|first| !first.is_uppercase()),
+                !detail.contains("hour") && !detail.contains("unsynced"),
+                "{detail}"
+            );
+            assert!(
+                !detail.chars().any(|c| "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ".contains(c)),
+                "{detail}"
+            );
+            assert!(
+                detail
+                    .chars()
+                    .next()
+                    .is_some_and(|first| !first.is_uppercase()),
                 "zdania tej karty zaczynają się małą literą: {detail}"
             );
         }
@@ -6892,10 +7935,16 @@ pub(crate) mod tests {
             for row in [&array, &no_parity] {
                 let detail = protection(row, observed).detail;
                 assert!(
-                    detail.chars().next().is_some_and(|first| !first.is_uppercase()),
+                    detail
+                        .chars()
+                        .next()
+                        .is_some_and(|first| !first.is_uppercase()),
                     "{detail}"
                 );
-                assert!(!detail.contains("godz") && !detail.contains("niezsynchronizowan"), "{detail}");
+                assert!(
+                    !detail.contains("godz") && !detail.contains("niezsynchronizowan"),
+                    "{detail}"
+                );
             }
         }
     }
@@ -6956,8 +8005,15 @@ pub(crate) mod tests {
         )];
         let wire = observed_protocol(&row, &BTreeMap::new(), Ok(result), &[]);
         assert_eq!(wire.snapraid.parity_errors, Some(0));
-        assert_eq!(wire.snapraid.parity_errors_window_days, PARITY_ERRORS_WINDOW_DAYS);
-        assert_eq!(wire.protection.status, "protected", "{}", wire.protection.detail);
+        assert_eq!(
+            wire.snapraid.parity_errors_window_days,
+            PARITY_ERRORS_WINDOW_DAYS
+        );
+        assert_eq!(
+            wire.protection.status, "protected",
+            "{}",
+            wire.protection.detail
+        );
         assert_eq!(wire.protection.fault_tolerance, Some(1));
     }
 
@@ -6990,7 +8046,12 @@ pub(crate) mod tests {
             ("nic nie sprawdzało", Vec::new()),
             (
                 "tylko przebieg starszy niż okno",
-                vec![snapraid_run("scrub", "ok", older, (Some(0), Some(0), Some(0)))],
+                vec![snapraid_run(
+                    "scrub",
+                    "ok",
+                    older,
+                    (Some(0), Some(0), Some(0)),
+                )],
             ),
             (
                 "przebieg wciąż trwa",
@@ -6998,18 +8059,28 @@ pub(crate) mod tests {
             ),
             // A terminal timestamp is not enough: a run that was cancelled or
             // refused before it read a block says nothing, even with counters.
-            // MIN-4: the store cannot emit "cancelled" — `elastic_runs` writes
-            // only ok / refused / failed / needs_attention / running — so this
+            // MIN-4: the store cannot emit "cancelled" - `elastic_runs` writes
+            // only ok / refused / failed / needs_attention / running - so this
             // case is a GUARD on the outcome filter for whoever adds an outcome
             // later, NOT end-to-end coverage of a state production can reach.
             // The "refused" case below is the reachable one.
             (
                 "przebieg anulowany (strażnik filtru, nieosiągalny ze store)",
-                vec![snapraid_run("scrub", "cancelled", inside, (Some(0), Some(0), Some(0)))],
+                vec![snapraid_run(
+                    "scrub",
+                    "cancelled",
+                    inside,
+                    (Some(0), Some(0), Some(0)),
+                )],
             ),
             (
                 "przebieg odrzucony",
-                vec![snapraid_run("sync", "refused", inside, (Some(0), Some(0), Some(0)))],
+                vec![snapraid_run(
+                    "sync",
+                    "refused",
+                    inside,
+                    (Some(0), Some(0), Some(0)),
+                )],
             ),
             (
                 "przebieg skończył się bez liczników",
@@ -7048,7 +8119,12 @@ pub(crate) mod tests {
                 )
             })
             .collect();
-        history.push(snapraid_run("scrub", "failed", Some(edge), (Some(0), Some(0), Some(4))));
+        history.push(snapraid_run(
+            "scrub",
+            "failed",
+            Some(edge),
+            (Some(0), Some(0), Some(4)),
+        ));
         assert!(
             history.len() > 20,
             "the fixture must be longer than the display history's retention"
@@ -7065,7 +8141,7 @@ pub(crate) mod tests {
     }
 
     /// A window that came back at the cap may be missing its oldest rows, so it
-    /// cannot prove a zero — it answers unknown instead.
+    /// cannot prove a zero - it answers unknown instead.
     #[test]
     fn a_window_at_the_row_cap_is_unknown_rather_than_a_confident_zero() {
         let clean: Vec<_> = (1..=i64::from(PARITY_ERRORS_MAX_ROWS))
@@ -7086,7 +8162,11 @@ pub(crate) mod tests {
             Some(0),
             "one row below the cap the window is whole and still measures"
         );
-        assert_eq!(wire.protection.status, "protected", "{}", wire.protection.detail);
+        assert_eq!(
+            wire.protection.status, "protected",
+            "{}",
+            wire.protection.detail
+        );
 
         let (mut row, result) = healthy_pair("at-the-cap");
         row.parity_window_runs = clean;
@@ -7124,7 +8204,10 @@ pub(crate) mod tests {
         let spec = create_spec("restart-required");
         let mut result = ready_result(&spec);
         result.restart_required = true;
-        assert!(validate_observation(&spec, &result).is_err(), "Ready nie czeka na restart");
+        assert!(
+            validate_observation(&spec, &result).is_err(),
+            "Ready nie czeka na restart"
+        );
         result.stage = ElasticStage::NeedsAttention;
         result.detail = Some("mount: Input/output error".into());
         validate_observation(&spec, &result).expect("stan oczekujący na restart");
@@ -7132,7 +8215,10 @@ pub(crate) mod tests {
         row.create_spec = Some(spec);
         let wire = observed_protocol(&row, &BTreeMap::new(), Ok(result.clone()), &[]);
         assert_eq!(wire.state, "needs_attention");
-        assert_eq!(wire.state_detail, "the node has to be restarted: mount: Input/output error");
+        assert_eq!(
+            wire.state_detail,
+            "the node has to be restarted: mount: Input/output error"
+        );
         // The prefix comes from the flag, never from recognising a word in the
         // helper's own sentence: a cause that happens to mention a restart is
         // still prefixed exactly once.
@@ -7148,18 +8234,23 @@ pub(crate) mod tests {
         let mut coded = mentions;
         coded.detail = Some("refusal:elastic_disk_missing A disk of the array is absent".into());
         let wire = observed_protocol(&row, &BTreeMap::new(), Ok(coded), &[]);
-        assert_eq!(wire.state_detail, "the node has to be restarted: A disk of the array is absent");
+        assert_eq!(
+            wire.state_detail,
+            "the node has to be restarted: A disk of the array is absent"
+        );
     }
 
     /// A3 of the second review: a file a stuck record left in two versions
-    /// makes the array's health a warning — never "ok" — and the alert names
+    /// makes the array's health a warning - never "ok" - and the alert names
     /// the file, where clients see it and where the other version is. With
     /// the second version gone the health and the alert clear.
     #[test]
     fn a_file_left_in_two_versions_is_a_warning_and_an_alert_naming_both_places() {
         let spec = mover_spec("conflicted");
         let db = settled_database(&spec);
-        let array = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        let array = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         let conflict = ElasticConflict {
             operation_id: uuid::Uuid::now_v7().to_string(),
             path: "docs/report.odt".into(),
@@ -7167,14 +8258,24 @@ pub(crate) mod tests {
             kept: "/mnt/tentanas-branches/conflicted/cache/c1/.tentanas-quarantine-x-1".into(),
         };
         let _ = array;
-        let protected = NasElasticProtection { status: "protected".into(), ..Default::default() };
+        let protected = NasElasticProtection {
+            status: "protected".into(),
+            ..Default::default()
+        };
         assert_eq!(health_of(&protected, &[], &[], &[], "active", 0).0, "ok");
         let (health, reason) = health_of(&protected, &[], &[], &[], "active", 1);
         assert_eq!(health, "warning");
         assert!(reason.contains("two versions"), "{reason}");
         let mut result = ready_result(&spec);
         result.conflicts = vec![conflict.clone()];
-        let observed = observed_protocol(&store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap(), &BTreeMap::new(), Ok(result), &[]);
+        let observed = observed_protocol(
+            &store::elastic_array(&db, &spec.owner, &spec.name)
+                .unwrap()
+                .unwrap(),
+            &BTreeMap::new(),
+            Ok(result),
+            &[],
+        );
         assert!(
             observed.health_reason.contains("left in two versions"),
             "the observation carries the conflicts to the health: {} {}",
@@ -7185,25 +8286,44 @@ pub(crate) mod tests {
             store::list_alerts(db, true)
                 .unwrap()
                 .into_iter()
-                .filter(|alert| alert.subject_id == spec.name && alert.title.starts_with("Files kept in two versions"))
+                .filter(|alert| {
+                    alert.subject_id == spec.name
+                        && alert.title.starts_with("Files kept in two versions")
+                })
                 .collect::<Vec<_>>()
         };
         record_conflict_alert(&db, &spec.name, &[conflict.clone()]).unwrap();
         let alerts = conflict_alerts(&db);
         assert_eq!(alerts.len(), 1);
-        for place in ["docs/report.odt", "/mnt/conflicted/docs/report.odt", "a quarantined copy on cache disk c1"] {
-            assert!(alerts[0].detail.contains(place), "{place}: {}", alerts[0].detail);
+        for place in [
+            "docs/report.odt",
+            "/mnt/conflicted/docs/report.odt",
+            "a quarantined copy on cache disk c1",
+        ] {
+            assert!(
+                alerts[0].detail.contains(place),
+                "{place}: {}",
+                alerts[0].detail
+            );
         }
         // Wave-4 critic M2: the quarantine name carries the operation's uuid,
         // and the node's sentence never carries it.
-        assert!(!alerts[0].detail.contains(".tentanas-quarantine-"), "{}", alerts[0].detail);
+        assert!(
+            !alerts[0].detail.contains(".tentanas-quarantine-"),
+            "{}",
+            alerts[0].detail
+        );
         // Coded: the count, and each file's three paths as data.
         assert_eq!(alerts[0].code, "elastic_conflict");
         assert_eq!(alerts[0].params.get("count").map(String::as_str), Some("1"));
         assert_eq!(alerts[0].reasons.len(), 1);
         assert_eq!(alerts[0].reasons[0].code, "conflict_file");
         assert_eq!(
-            alerts[0].reasons[0].params.clone().into_iter().collect::<Vec<_>>(),
+            alerts[0].reasons[0]
+                .params
+                .clone()
+                .into_iter()
+                .collect::<Vec<_>>(),
             vec![
                 ("kept_disk".to_string(), "c1".to_string()),
                 ("kept_kind".to_string(), "quarantine".to_string()),
@@ -7233,7 +8353,12 @@ pub(crate) mod tests {
     fn the_other_version_of_a_conflicted_file_is_named_by_its_disk_never_by_its_quarantine_name() {
         let uuid = "01a0cf8c-5a61-7283-8410-924a0fceb01f";
         assert_eq!(
-            kept_place("media", &format!("/mnt/tentanas-branches/media/cache/nvme2n1/.tentanas-quarantine-{uuid}-3")),
+            kept_place(
+                "media",
+                &format!(
+                    "/mnt/tentanas-branches/media/cache/nvme2n1/.tentanas-quarantine-{uuid}-3"
+                )
+            ),
             ("quarantine", Some("nvme2n1".to_string()))
         );
         assert_eq!(
@@ -7256,27 +8381,45 @@ pub(crate) mod tests {
             visible: "/mnt/media/docs/a.odt".into(),
             kept,
         };
-        let text = conflict_alert("media", &[
-            conflict(format!("/mnt/tentanas-branches/media/cache/nvme2n1/.tentanas-quarantine-{uuid}-3")),
-            conflict("/srv/elsewhere/a.odt".into()),
-        ])
+        let text = conflict_alert(
+            "media",
+            &[
+                conflict(format!(
+                    "/mnt/tentanas-branches/media/cache/nvme2n1/.tentanas-quarantine-{uuid}-3"
+                )),
+                conflict("/srv/elsewhere/a.odt".into()),
+            ],
+        )
         .expect("an alert");
-        assert!(!text.detail.contains(uuid) && !text.detail.contains("/srv/elsewhere"), "{}", text.detail);
+        assert!(
+            !text.detail.contains(uuid) && !text.detail.contains("/srv/elsewhere"),
+            "{}",
+            text.detail
+        );
         for line in &text.reasons {
             assert!(
-                line.params.iter().filter(|(k, _)| k.as_str() != "kept_path").all(|(_, v)| !v.contains(uuid)),
+                line.params
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "kept_path")
+                    .all(|(_, v)| !v.contains(uuid)),
                 "{:?}",
                 line.params
             );
         }
         // The quarantined copy can be copied by its path (the row's "copy
-        // path" control); a place outside this array's branches cannot —
+        // path" control); a place outside this array's branches cannot -
         // it could name another array.
         assert_eq!(
             text.reasons[0].params.get("kept_path").map(String::as_str),
-            Some(format!("/mnt/tentanas-branches/media/cache/nvme2n1/.tentanas-quarantine-{uuid}-3").as_str())
+            Some(
+                format!("/mnt/tentanas-branches/media/cache/nvme2n1/.tentanas-quarantine-{uuid}-3")
+                    .as_str()
+            )
         );
-        assert_eq!(text.reasons[1].params.get("kept_kind").map(String::as_str), Some("branch"));
+        assert_eq!(
+            text.reasons[1].params.get("kept_kind").map(String::as_str),
+            Some("branch")
+        );
         assert!(!text.reasons[1].params.contains_key("kept_disk"));
         assert!(!text.reasons[1].params.contains_key("kept_path"));
     }
@@ -7289,7 +8432,12 @@ pub(crate) mod tests {
             path_sha256: "0".repeat(64),
             target: Some("d1".into()),
             temporary: None,
-            source: tentanas_helper::elastic::ElasticFilePin { device: 1, inode: 2, size: Some(3), sha256: None },
+            source: tentanas_helper::elastic::ElasticFilePin {
+                device: 1,
+                inode: 2,
+                size: Some(3),
+                sha256: None,
+            },
             temporary_copy: None,
             destination: None,
             reason: "rekord nierozwiązany: EIO".into(),
@@ -7316,11 +8464,17 @@ pub(crate) mod tests {
         };
         let wire = mover_to_protocol(&run);
         assert_eq!(wire.outcome, "partial");
-        assert!(wire.detail.contains("stuck records: 1: foto/a.jpg"), "{}", wire.detail);
+        assert!(
+            wire.detail.contains("stuck records: 1: foto/a.jpg"),
+            "{}",
+            wire.detail
+        );
         let mut evicted = run.clone();
         evicted.stuck_evicted = 3;
         assert!(
-            mover_to_protocol(&evicted).detail.contains("evicted from the skip list: 3"),
+            mover_to_protocol(&evicted)
+                .detail
+                .contains("evicted from the skip list: 3"),
             "{}",
             mover_to_protocol(&evicted).detail
         );
@@ -7340,11 +8494,17 @@ pub(crate) mod tests {
         let mut summarised = run.clone();
         summarised.stuck_hidden = 2;
         assert!(
-            mover_to_protocol(&summarised).detail.contains("stuck records: 1 (+2 without a full record)"),
+            mover_to_protocol(&summarised)
+                .detail
+                .contains("stuck records: 1 (+2 without a full record)"),
             "{}",
             mover_to_protocol(&summarised).detail
         );
-        assert!(wire.detail.contains(MOVER_TEST_OPERATION), "{}", wire.detail);
+        assert!(
+            wire.detail.contains(MOVER_TEST_OPERATION),
+            "{}",
+            wire.detail
+        );
     }
 
     #[test]
@@ -7362,8 +8522,12 @@ pub(crate) mod tests {
             started_at: store::now(),
             ..Default::default()
         };
-        store::insert_job(&db, &job, Some(&jobs::ElasticJobIntent::Create(spec.clone())))
-            .expect("rezerwacja testowa");
+        store::insert_job(
+            &db,
+            &job,
+            Some(&jobs::ElasticJobIntent::Create(spec.clone())),
+        )
+        .expect("rezerwacja testowa");
         let row = store::elastic_array(&db, &spec.owner, &spec.name)
             .expect("odczyt macierzy")
             .expect("utrwalona macierz");
@@ -7566,9 +8730,18 @@ pub(crate) mod tests {
                 detail: Some("sync failed".into()),
             }),
         });
-        assert!(validate_observation(&spec, &result).is_err(), "Sync obcej operacji");
-        result.last_mover.as_mut().unwrap().coupled_sync.as_mut().unwrap().operation_id =
-            MOVER_TEST_OPERATION.into();
+        assert!(
+            validate_observation(&spec, &result).is_err(),
+            "Sync obcej operacji"
+        );
+        result
+            .last_mover
+            .as_mut()
+            .unwrap()
+            .coupled_sync
+            .as_mut()
+            .unwrap()
+            .operation_id = MOVER_TEST_OPERATION.into();
         validate_observation(&spec, &result).expect("Sync tej samej operacji");
     }
 
@@ -7634,11 +8807,46 @@ pub(crate) mod tests {
         };
         let cases = [
             (run(ElasticMoverPhase::Moving, None, 0, 0), "running"),
-            (run(ElasticMoverPhase::NeedsAttention, None, 0, 0), "needs_attention"),
-            (run(ElasticMoverPhase::NeedsAttention, Some("2026-09-08T01:05:00Z"), 0, 0), "failed"),
-            (run(ElasticMoverPhase::Complete, Some("2026-09-08T01:05:00Z"), 0, 0), "ok"),
-            (run(ElasticMoverPhase::Complete, Some("2026-09-08T01:05:00Z"), 1, 0), "partial"),
-            (run(ElasticMoverPhase::Complete, Some("2026-09-08T01:05:00Z"), 0, 2), "partial"),
+            (
+                run(ElasticMoverPhase::NeedsAttention, None, 0, 0),
+                "needs_attention",
+            ),
+            (
+                run(
+                    ElasticMoverPhase::NeedsAttention,
+                    Some("2026-09-08T01:05:00Z"),
+                    0,
+                    0,
+                ),
+                "failed",
+            ),
+            (
+                run(
+                    ElasticMoverPhase::Complete,
+                    Some("2026-09-08T01:05:00Z"),
+                    0,
+                    0,
+                ),
+                "ok",
+            ),
+            (
+                run(
+                    ElasticMoverPhase::Complete,
+                    Some("2026-09-08T01:05:00Z"),
+                    1,
+                    0,
+                ),
+                "partial",
+            ),
+            (
+                run(
+                    ElasticMoverPhase::Complete,
+                    Some("2026-09-08T01:05:00Z"),
+                    0,
+                    2,
+                ),
+                "partial",
+            ),
         ];
         for (mover, outcome) in cases {
             let mut result = ready_result(&spec);
@@ -7649,12 +8857,22 @@ pub(crate) mod tests {
             assert_eq!(wire.outcome, outcome, "{:?}", mover.phase);
             if mover.refused_files > 0 {
                 assert!(wire.detail.contains("refused 2"), "{}", wire.detail);
-                assert!(wire.detail.contains("foto/link-0.jpg: mover odmawia symlinku"), "{}", wire.detail);
+                assert!(
+                    wire.detail
+                        .contains("foto/link-0.jpg: mover odmawia symlinku"),
+                    "{}",
+                    wire.detail
+                );
             } else {
                 assert!(wire.detail.is_empty(), "{}", wire.detail);
             }
         }
-        let mut overreported = run(ElasticMoverPhase::Complete, Some("2026-09-08T01:05:00Z"), 0, 1);
+        let mut overreported = run(
+            ElasticMoverPhase::Complete,
+            Some("2026-09-08T01:05:00Z"),
+            0,
+            1,
+        );
         overreported.refused_files = 0;
         let mut result = ready_result(&spec);
         result.last_mover = Some(overreported);
@@ -7747,7 +8965,7 @@ pub(crate) mod tests {
         ElasticSnapraidResult { state, run }
     }
 
-    /// A spec with a cache branch — the only shape a mover run makes sense on.
+    /// A spec with a cache branch - the only shape a mover run makes sense on.
     pub(crate) fn mover_spec(name: &str) -> ElasticCreateSpec {
         let mut spec = create_spec(name);
         spec.cache = Some(tentanas_helper::elastic::ElasticDiskSpec {
@@ -7883,16 +9101,40 @@ pub(crate) mod tests {
             started_at: store::now(),
             ..Default::default()
         };
-        store::insert_job(&db, &create, Some(&jobs::ElasticJobIntent::Create(spec.clone()))).unwrap();
-        store::finish_elastic_operation(&db, &spec.owner, &spec.operation_id, Ok(&ready_result(&spec)))
-            .unwrap();
+        store::insert_job(
+            &db,
+            &create,
+            Some(&jobs::ElasticJobIntent::Create(spec.clone())),
+        )
+        .unwrap();
+        store::finish_elastic_operation(
+            &db,
+            &spec.owner,
+            &spec.operation_id,
+            Ok(&ready_result(&spec)),
+        )
+        .unwrap();
         store::finish_job(&db, &create.job_id, "succeeded", None).unwrap();
 
-        let mut row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        let mut row = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         row.folders = vec![
-            FolderRow { name: "foto".into(), cache_policy: "only".into(), ..Default::default() },
-            FolderRow { name: "backup".into(), cache_policy: "no".into(), ..Default::default() },
-            FolderRow { name: "filmy".into(), cache_policy: "yes".into(), ..Default::default() },
+            FolderRow {
+                name: "foto".into(),
+                cache_policy: "only".into(),
+                ..Default::default()
+            },
+            FolderRow {
+                name: "backup".into(),
+                cache_policy: "no".into(),
+                ..Default::default()
+            },
+            FolderRow {
+                name: "filmy".into(),
+                cache_policy: "yes".into(),
+                ..Default::default()
+            },
         ];
         row.mover = MoverConfig {
             min_age_secs: 3600,
@@ -7914,8 +9156,14 @@ pub(crate) mod tests {
             )
             .unwrap();
         let HelperCommand::ElasticMover {
-            operation_id, resume_operation_id, rules, coupled_sync, array_id, ..
-        } = serde_json::from_str(&request).unwrap() else {
+            operation_id,
+            resume_operation_id,
+            rules,
+            coupled_sync,
+            array_id,
+            ..
+        } = serde_json::from_str(&request).unwrap()
+        else {
             panic!("zapisano inną intencję niż mover")
         };
         assert_eq!(array_id, spec.array_id);
@@ -7923,7 +9171,7 @@ pub(crate) mod tests {
         assert_ne!(operation_id, resume_operation_id);
         assert_ne!(resume_operation_id, spec.operation_id);
         assert_ne!(operation_id, spec.operation_id);
-        // The folders' cache policies ARE the rules — nothing rebuilds them later.
+        // The folders' cache policies ARE the rules - nothing rebuilds them later.
         assert_eq!(rules.pinned_folders, vec!["foto".to_string()]);
         assert_eq!(rules.eager_folders, vec!["backup".to_string()]);
         assert_eq!(rules.min_age_secs, 3600);
@@ -7946,14 +9194,29 @@ pub(crate) mod tests {
             started_at: store::now(),
             ..Default::default()
         };
-        store::insert_job(&db, &create, Some(&jobs::ElasticJobIntent::Create(spec.clone()))).unwrap();
-        store::finish_elastic_operation(&db, &spec.owner, &spec.operation_id, Ok(&ready_result(spec))).unwrap();
+        store::insert_job(
+            &db,
+            &create,
+            Some(&jobs::ElasticJobIntent::Create(spec.clone())),
+        )
+        .unwrap();
+        store::finish_elastic_operation(
+            &db,
+            &spec.owner,
+            &spec.operation_id,
+            Ok(&ready_result(spec)),
+        )
+        .unwrap();
         store::finish_job(&db, &create.job_id, "succeeded", None).unwrap();
         db
     }
 
     fn reply(value: &impl serde::Serialize) -> Result<super::super::broker::CommandOutput> {
-        Ok(super::super::broker::CommandOutput { code: 0, stdout: serde_json::to_string(value).unwrap(), stderr: String::new() })
+        Ok(super::super::broker::CommandOutput {
+            code: 0,
+            stdout: serde_json::to_string(value).unwrap(),
+            stderr: String::new(),
+        })
     }
 
     /// M4 of the 2026-09-17 review: the age probe walks a cache under the
@@ -7995,24 +9258,52 @@ pub(crate) mod tests {
                     operation_id: operation_id.clone(),
                 },
             };
-            jobs::spawn(&db, &format!("elastic_{kind}"), &spec.name, "test", Some(intent), Some(completion), move |h| async move {
-                let run = async move { Err::<super::super::broker::CommandOutput, _>(anyhow!(error)) };
-                match kind {
-                    "mover" => execute_mover_job(&h, &work_spec, &work_id, run).await,
-                    "sync" => execute_snapraid_job(&h, &work_spec, &work_id, &ElasticSnapraidKind::Sync, run).await,
-                    _ => execute_job(&h, work_spec, work_id, run).await,
-                }
-            })
+            jobs::spawn(
+                &db,
+                &format!("elastic_{kind}"),
+                &spec.name,
+                "test",
+                Some(intent),
+                Some(completion),
+                move |h| async move {
+                    let run = async move {
+                        Err::<super::super::broker::CommandOutput, _>(anyhow!(error))
+                    };
+                    match kind {
+                        "mover" => execute_mover_job(&h, &work_spec, &work_id, run).await,
+                        "sync" => {
+                            execute_snapraid_job(
+                                &h,
+                                &work_spec,
+                                &work_id,
+                                &ElasticSnapraidKind::Sync,
+                                run,
+                            )
+                            .await
+                        }
+                        _ => execute_job(&h, work_spec, work_id, run).await,
+                    }
+                },
+            )
             .unwrap();
-            let outcome = tokio::time::timeout(Duration::from_secs(2), finished).await.unwrap().unwrap();
+            let outcome = tokio::time::timeout(Duration::from_secs(2), finished)
+                .await
+                .unwrap()
+                .unwrap();
             assert!(outcome.is_err(), "{kind}");
-            let array = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+            let array = store::elastic_array(&db, &spec.owner, &spec.name)
+                .unwrap()
+                .unwrap();
             assert_eq!(array.state, "active", "{kind}");
             assert!(!array.unresolved_operation, "{kind}");
             let state: String = db
                 .read()
                 .unwrap()
-                .query_row("SELECT state FROM nas_elastic_operations WHERE operation_id=?1", [&operation_id], |r| r.get(0))
+                .query_row(
+                    "SELECT state FROM nas_elastic_operations WHERE operation_id=?1",
+                    [&operation_id],
+                    |r| r.get(0),
+                )
                 .unwrap();
             assert_eq!(state, "failed", "{kind}");
         }
@@ -8025,25 +9316,40 @@ pub(crate) mod tests {
     async fn a_mover_whose_sync_met_changing_files_completes_and_blames_no_operation() {
         let spec = mover_spec("partial-mover");
         let db = settled_database(&spec);
-        let (operation_id, resume_id) = (uuid::Uuid::now_v7().to_string(), uuid::Uuid::now_v7().to_string());
-        let mut result = mover_result(&spec, &operation_id, &resume_id, ElasticMoverPhase::Complete, true);
+        let (operation_id, resume_id) = (
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+        );
+        let mut result = mover_result(
+            &spec,
+            &operation_id,
+            &resume_id,
+            ElasticMoverPhase::Complete,
+            true,
+        );
         {
             let sync = result.run.coupled_sync.as_mut().unwrap();
             sync.outcome = ElasticSnapraidOutcome::Partial;
             sync.exit_code = Some(1);
             sync.errors_file = Some(3);
-            sync.detail = Some("pliki zmieniały się podczas Sync; parity obejmie je następny Sync".into());
+            sync.detail =
+                Some("pliki zmieniały się podczas Sync; parity obejmie je następny Sync".into());
         }
         result.state.stale_parity_bytes = Some(42);
         result.state.parity_stale = true;
         result.state.last_mover = Some(result.run.clone());
-        validate_mover_result(&spec, &operation_id, &result).expect("a partial Sync completes a run");
+        validate_mover_result(&spec, &operation_id, &result)
+            .expect("a partial Sync completes a run");
         let mut unmarked = result.clone();
         unmarked.state.stale_parity_bytes = None;
         unmarked.state.parity_stale = false;
-        assert!(validate_mover_result(&spec, &operation_id, &unmarked).is_err(), "parity must stay marked stale");
+        assert!(
+            validate_mover_result(&spec, &operation_id, &unmarked).is_err(),
+            "parity must stay marked stale"
+        );
         let (completion, finished) = tokio::sync::oneshot::channel();
-        let (work_spec, work_id, work_result) = (spec.clone(), operation_id.clone(), result.clone());
+        let (work_spec, work_id, work_result) =
+            (spec.clone(), operation_id.clone(), result.clone());
         jobs::spawn(
             &db,
             "elastic_mover",
@@ -8058,18 +9364,34 @@ pub(crate) mod tests {
                 coupled_sync: true,
             }),
             Some(completion),
-            move |h| async move { execute_mover_job(&h, &work_spec, &work_id, async { reply(&work_result) }).await },
+            move |h| async move {
+                execute_mover_job(&h, &work_spec, &work_id, async { reply(&work_result) }).await
+            },
         )
         .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), finished).await.unwrap().unwrap().expect("job");
-        let array = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), finished)
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("job");
+        let array = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         assert_eq!(array.state, "active");
-        assert!(!array.unresolved_operation, "nothing for the stuck alert to blame");
+        assert!(
+            !array.unresolved_operation,
+            "nothing for the stuck alert to blame"
+        );
         assert_eq!(array.mover_history[0].outcome, "partial");
         assert_eq!(mover_to_protocol(&result.run).outcome, "partial");
         let CacheStuckVerdict::Raise(store::AlertText { detail, .. }) = cache_stuck_verdict(
             &array,
-            &ElasticCacheAge { due_files: 0, due_bytes: 0, held_files: 1, oldest_secs: Some(10 * 86_400) },
+            &ElasticCacheAge {
+                due_files: 0,
+                due_bytes: 0,
+                held_files: 1,
+                oldest_secs: Some(10 * 86_400),
+            },
             false,
         ) else {
             panic!("a file ten days old is past the threshold");
@@ -8085,26 +9407,40 @@ pub(crate) mod tests {
         let spec = create_spec("partial-sync");
         let db = settled_database(&spec);
         let operation_id = uuid::Uuid::now_v7().to_string();
-        let mut result = snapraid_result(&spec, &operation_id, ElasticSnapraidKind::Sync, ElasticSnapraidOutcome::Succeeded);
+        let mut result = snapraid_result(
+            &spec,
+            &operation_id,
+            ElasticSnapraidKind::Sync,
+            ElasticSnapraidOutcome::Succeeded,
+        );
         result.run.outcome = ElasticSnapraidOutcome::Partial;
         result.run.exit_code = Some(1);
         result.run.errors_file = Some(9815);
-        result.run.detail = Some("pliki zmieniały się podczas Sync; parity obejmie je następny Sync".into());
+        result.run.detail =
+            Some("pliki zmieniały się podczas Sync; parity obejmie je następny Sync".into());
         result.state.sync_completed_at = Some("2026-09-01T00:00:00Z".into());
         result.state.stale_parity_bytes = Some(0);
         result.state.parity_stale = true;
         result.state.last_run = Some(result.run.clone());
-        validate_snapraid_result(&spec, &operation_id, &ElasticSnapraidKind::Sync, &result).expect("partial");
+        validate_snapraid_result(&spec, &operation_id, &ElasticSnapraidKind::Sync, &result)
+            .expect("partial");
         let mut claimed = result.clone();
         claimed.state.sync_completed_at = claimed.run.finished_at.clone();
-        assert!(validate_snapraid_result(&spec, &operation_id, &ElasticSnapraidKind::Sync, &claimed).is_err(),
-            "a partial Sync writes no checkpoint");
+        assert!(
+            validate_snapraid_result(&spec, &operation_id, &ElasticSnapraidKind::Sync, &claimed)
+                .is_err(),
+            "a partial Sync writes no checkpoint"
+        );
         let mut io = result.clone();
         io.run.errors_io = Some(1);
         io.state.last_run = Some(io.run.clone());
-        assert!(validate_snapraid_result(&spec, &operation_id, &ElasticSnapraidKind::Sync, &io).is_err());
+        assert!(
+            validate_snapraid_result(&spec, &operation_id, &ElasticSnapraidKind::Sync, &io)
+                .is_err()
+        );
         let (completion, finished) = tokio::sync::oneshot::channel();
-        let (work_spec, work_id, work_result) = (spec.clone(), operation_id.clone(), result.clone());
+        let (work_spec, work_id, work_result) =
+            (spec.clone(), operation_id.clone(), result.clone());
         jobs::spawn(
             &db,
             "elastic_sync",
@@ -8119,17 +9455,37 @@ pub(crate) mod tests {
             }),
             Some(completion),
             move |h| async move {
-                execute_snapraid_job(&h, &work_spec, &work_id, &ElasticSnapraidKind::Sync, async { reply(&work_result) }).await
+                execute_snapraid_job(
+                    &h,
+                    &work_spec,
+                    &work_id,
+                    &ElasticSnapraidKind::Sync,
+                    async { reply(&work_result) },
+                )
+                .await
             },
         )
         .unwrap();
-        tokio::time::timeout(Duration::from_secs(2), finished).await.unwrap().unwrap().expect("job");
-        let array = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), finished)
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("job");
+        let array = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         assert_eq!(array.state, "active");
         assert!(!array.unresolved_operation);
         assert_eq!(array.snapraid_history[0].outcome, "partial");
-        assert!(array.last_sync_run.is_none(), "a partial Sync is not the last complete one");
-        assert_eq!(parity_errors_in_window(&array, chrono::Utc::now()), Some(0), "changed files are not parity errors");
+        assert!(
+            array.last_sync_run.is_none(),
+            "a partial Sync is not the last complete one"
+        );
+        assert_eq!(
+            parity_errors_in_window(&array, chrono::Utc::now()),
+            Some(0),
+            "changed files are not parity errors"
+        );
     }
 
     #[tokio::test]
@@ -8147,8 +9503,12 @@ pub(crate) mod tests {
                 started_at: store::now(),
                 ..Default::default()
             };
-            store::insert_job(&db, &create, Some(&jobs::ElasticJobIntent::Create(spec.clone())))
-                .unwrap();
+            store::insert_job(
+                &db,
+                &create,
+                Some(&jobs::ElasticJobIntent::Create(spec.clone())),
+            )
+            .unwrap();
             store::finish_elastic_operation(
                 &db,
                 &spec.owner,
@@ -8222,19 +9582,32 @@ pub(crate) mod tests {
             let terminal = store::job(&db, &job.job_id).unwrap().unwrap();
             assert_eq!(
                 terminal.status,
-                if case == "complete" { "succeeded" } else { "failed" },
+                if case == "complete" {
+                    "succeeded"
+                } else {
+                    "failed"
+                },
                 "{case}"
             );
             // Wave 15: a run left unfinished is a coded job error (the
             // helper's sentence, or the English default, as its detail).
             if case == "attention" {
                 let error = terminal.error.clone().unwrap_or_default();
-                assert!(error.starts_with("refusal:elastic_mover_unfinished "), "{error}");
+                assert!(
+                    error.starts_with("refusal:elastic_mover_unfinished "),
+                    "{error}"
+                );
             }
-            let array = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+            let array = store::elastic_array(&db, &spec.owner, &spec.name)
+                .unwrap()
+                .unwrap();
             assert_eq!(
                 array.state,
-                if case == "complete" { "active" } else { "needs_attention" },
+                if case == "complete" {
+                    "active"
+                } else {
+                    "needs_attention"
+                },
                 "{case}"
             );
             let state: String = db
@@ -8248,18 +9621,26 @@ pub(crate) mod tests {
                 .unwrap();
             assert_eq!(
                 state,
-                if case == "complete" { "succeeded" } else { "needs_attention" },
+                if case == "complete" {
+                    "succeeded"
+                } else {
+                    "needs_attention"
+                },
                 "{case}"
             );
             // THE LEAK THIS GUARDS: a 'mover' row must never be read as a
-            // SnapRAID run — not in the display history, not as the last sync
+            // SnapRAID run - not in the display history, not as the last sync
             // or scrub, and not inside the parity-error window, where it would
             // turn an unmeasured window into a confident green zero.
             assert!(array.snapraid_history.is_empty(), "{case}");
             assert!(array.parity_window_runs.is_empty(), "{case}");
             assert!(array.last_sync_run.is_none(), "{case}");
             assert!(array.last_scrub_run.is_none(), "{case}");
-            assert_eq!(parity_errors_in_window(&array, chrono::Utc::now()), None, "{case}");
+            assert_eq!(
+                parity_errors_in_window(&array, chrono::Utc::now()),
+                None,
+                "{case}"
+            );
         }
     }
 
@@ -8357,20 +9738,22 @@ pub(crate) mod tests {
     fn result_requires_complete_unique_roles_and_confirmed_ready() {
         let spec = create_spec("result");
         let good = ready_result(&spec);
-        validate_result(&spec,&good).unwrap();
+        validate_result(&spec, &good).unwrap();
         for mutation in 0..8 {
             let mut bad = good.clone();
             match mutation {
                 0 => bad.owner.org_id = "foreign".into(),
                 1 => bad.operation_id = uuid::Uuid::new_v4().to_string(),
-                2 => { bad.disks.pop(); },
+                2 => {
+                    bad.disks.pop();
+                }
                 3 => bad.disks[1].role = ElasticRole::Data(1),
                 4 => bad.disks[0].observed_uuid = Some(uuid::Uuid::new_v4().to_string()),
                 5 => bad.disks[0].mounted = None,
                 6 => bad.union_mounted = None,
                 _ => bad.sync_completed_at = None,
             }
-            assert!(validate_result(&spec,&bad).is_err(),"{mutation}");
+            assert!(validate_result(&spec, &bad).is_err(), "{mutation}");
         }
     }
 
@@ -8391,15 +9774,30 @@ pub(crate) mod tests {
         assert!(validate_result(&spec, &missing).is_err());
 
         let mut wrong_uuid = good.clone();
-        wrong_uuid.disks.iter_mut().find(|disk| disk.role == ElasticRole::Cache).unwrap().observed_uuid = Some(uuid::Uuid::new_v4().to_string());
+        wrong_uuid
+            .disks
+            .iter_mut()
+            .find(|disk| disk.role == ElasticRole::Cache)
+            .unwrap()
+            .observed_uuid = Some(uuid::Uuid::new_v4().to_string());
         assert!(validate_result(&spec, &wrong_uuid).is_err());
 
         let mut wrong_filesystem = good.clone();
-        wrong_filesystem.disks.iter_mut().find(|disk| disk.role == ElasticRole::Cache).unwrap().filesystem = Some("xfs".into());
+        wrong_filesystem
+            .disks
+            .iter_mut()
+            .find(|disk| disk.role == ElasticRole::Cache)
+            .unwrap()
+            .filesystem = Some("xfs".into());
         assert!(validate_result(&spec, &wrong_filesystem).is_err());
 
         let mut foreign_role = good;
-        foreign_role.disks.iter_mut().find(|disk| disk.role == ElasticRole::Cache).unwrap().role = ElasticRole::Data(99);
+        foreign_role
+            .disks
+            .iter_mut()
+            .find(|disk| disk.role == ElasticRole::Cache)
+            .unwrap()
+            .role = ElasticRole::Data(99);
         assert!(validate_result(&spec, &foreign_role).is_err());
     }
 
@@ -8468,7 +9866,7 @@ pub(crate) mod tests {
 
     /// n11 names each member by a LIVE kernel name: the inventory's for its
     /// `disk_id` first, then the one the helper resolved the member's device
-    /// to in the same read — which is what names every member right after a
+    /// to in the same read - which is what names every member right after a
     /// core start, before the inventory's first pass. The slot and the
     /// by-uuid path are keys and never a name.
     #[test]
@@ -8477,7 +9875,11 @@ pub(crate) mod tests {
         let data_id = spec.data[0].disk_id.clone();
         let inventory: BTreeMap<String, NasDisk> = [(
             data_id.clone(),
-            NasDisk { disk_id: data_id, name: "sdg".into(), ..Default::default() },
+            NasDisk {
+                disk_id: data_id,
+                name: "sdg".into(),
+                ..Default::default()
+            },
         )]
         .into_iter()
         .collect();
@@ -8491,9 +9893,21 @@ pub(crate) mod tests {
         parity.kernel_name = Some("sdo".into());
         let wire = observed_protocol(&row, &inventory, Ok(result.clone()), &features);
         // The inventory wins where it has the disk…
-        assert_eq!((wire.data_disks[0].name.as_str(), wire.data_disks[0].disk_name.as_str()), ("d1", "sdg"));
+        assert_eq!(
+            (
+                wire.data_disks[0].name.as_str(),
+                wire.data_disks[0].disk_name.as_str()
+            ),
+            ("d1", "sdg")
+        );
         // …and the helper's live observation names the one it does not hold.
-        assert_eq!((wire.parity_disks[0].name.as_str(), wire.parity_disks[0].disk_name.as_str()), ("p1", "sdo"));
+        assert_eq!(
+            (
+                wire.parity_disks[0].name.as_str(),
+                wire.parity_disks[0].disk_name.as_str()
+            ),
+            ("p1", "sdo")
+        );
         assert_eq!(wire.parity_disks[0].device_present, Some(true));
 
         // An EMPTY inventory (a core that has just started): every present
@@ -8511,16 +9925,26 @@ pub(crate) mod tests {
     }
 
     /// The third step of the naming rule: a member no live source names gets
-    /// the name it was last seen under — in its OWN field, so the screen can
+    /// the name it was last seen under - in its OWN field, so the screen can
     /// say "last seen as", and never in `disk_name`.
     #[test]
     fn a_member_no_live_source_names_carries_its_last_known_name_apart() {
         let mut array = NasElasticArray {
             data_disks: vec![
-                NasElasticBranch { disk_id: "wwn-live".into(), disk_name: "sdg".into(), ..Default::default() },
-                NasElasticBranch { disk_id: "wwn-gone".into(), ..Default::default() },
+                NasElasticBranch {
+                    disk_id: "wwn-live".into(),
+                    disk_name: "sdg".into(),
+                    ..Default::default()
+                },
+                NasElasticBranch {
+                    disk_id: "wwn-gone".into(),
+                    ..Default::default()
+                },
             ],
-            parity_disks: vec![NasElasticParity { disk_id: "wwn-never".into(), ..Default::default() }],
+            parity_disks: vec![NasElasticParity {
+                disk_id: "wwn-never".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         fill_last_known_names(&mut array, |id| match id {
@@ -8528,9 +9952,27 @@ pub(crate) mod tests {
             "wwn-gone" => Some("sdq".into()),
             _ => None,
         });
-        assert_eq!((array.data_disks[0].disk_name.as_str(), array.data_disks[0].disk_last_name.as_str()), ("sdg", ""));
-        assert_eq!((array.data_disks[1].disk_name.as_str(), array.data_disks[1].disk_last_name.as_str()), ("", "sdq"));
-        assert_eq!((array.parity_disks[0].disk_name.as_str(), array.parity_disks[0].disk_last_name.as_str()), ("", ""));
+        assert_eq!(
+            (
+                array.data_disks[0].disk_name.as_str(),
+                array.data_disks[0].disk_last_name.as_str()
+            ),
+            ("sdg", "")
+        );
+        assert_eq!(
+            (
+                array.data_disks[1].disk_name.as_str(),
+                array.data_disks[1].disk_last_name.as_str()
+            ),
+            ("", "sdq")
+        );
+        assert_eq!(
+            (
+                array.parity_disks[0].disk_name.as_str(),
+                array.parity_disks[0].disk_last_name.as_str()
+            ),
+            ("", "")
+        );
     }
 
     #[test]
@@ -8835,34 +10277,59 @@ pub(crate) mod tests {
             let error = result.expect_err("the failure is reported").to_string();
             assert!(error.starts_with("first: "), "{error}");
             assert!(!error.contains("second"), "{error}");
-            assert_eq!(calls, 2, "failure={failure}: the second array is still attempted");
+            assert_eq!(
+                calls, 2,
+                "failure={failure}: the second array is still attempted"
+            );
             let jobs = store::list_jobs(&db, 10).unwrap();
             assert_eq!(jobs.len(), 2);
-            let status = |subject: &str| jobs.iter().find(|job| job.subject == subject).unwrap().status.clone();
-            assert_eq!(status("first"), if failure == 2 { "running" } else { "failed" });
+            let status = |subject: &str| {
+                jobs.iter()
+                    .find(|job| job.subject == subject)
+                    .unwrap()
+                    .status
+                    .clone()
+            };
+            assert_eq!(
+                status("first"),
+                if failure == 2 { "running" } else { "failed" }
+            );
             assert_eq!(status("second"), "succeeded");
-            assert!(jobs.iter().all(|job| !jobs::running().lock().unwrap().contains_key(&job.job_id)));
+            assert!(jobs
+                .iter()
+                .all(|job| !jobs::running().lock().unwrap().contains_key(&job.job_id)));
         }
     }
 
     /// A1 of the second review: a startup Restore the helper refused as busy
-    /// ran nothing, and is asked again — a few times — instead of leaving the
+    /// ran nothing, and is asked again - a few times - instead of leaving the
     /// array down until an admin notices.
     #[tokio::test]
     async fn a_startup_restore_refused_as_busy_is_asked_again() {
-        let rows = vec![ElasticArrayRow { name: "first".into(), ..Default::default() }];
+        let rows = vec![ElasticArrayRow {
+            name: "first".into(),
+            ..Default::default()
+        }];
         for busy_answers in [2u32, 99] {
             let mut calls = 0u32;
-            let result = restore_startup_rows_waiting(&rows, Duration::ZERO, Duration::from_secs(60), |_, completion| {
-                calls += 1;
-                let answer = if calls <= busy_answers {
-                    Err(anyhow!("elastic_restore exited with 69: {} Resource temporarily unavailable", tentanas_helper::elastic::ELASTIC_BUSY))
-                } else {
-                    Ok(())
-                };
-                completion.send(answer).unwrap();
-                Ok(tentaflow_protocol::tentanas::NasJob::default())
-            })
+            let result = restore_startup_rows_waiting(
+                &rows,
+                Duration::ZERO,
+                Duration::from_secs(60),
+                |_, completion| {
+                    calls += 1;
+                    let answer = if calls <= busy_answers {
+                        Err(anyhow!(
+                            "elastic_restore exited with 69: {} Resource temporarily unavailable",
+                            tentanas_helper::elastic::ELASTIC_BUSY
+                        ))
+                    } else {
+                        Ok(())
+                    };
+                    completion.send(answer).unwrap();
+                    Ok(tentaflow_protocol::tentanas::NasJob::default())
+                },
+            )
             .await;
             if busy_answers == 2 {
                 result.expect("restored on the third attempt");
@@ -8874,11 +10341,18 @@ pub(crate) mod tests {
         }
         // Any other failure is not asked again.
         let mut calls = 0;
-        let result = restore_startup_rows_waiting(&rows, Duration::ZERO, Duration::from_secs(60), |_, completion| {
-            calls += 1;
-            completion.send(Err(anyhow!("konfiguracja niezgodna z journalem"))).unwrap();
-            Ok(tentaflow_protocol::tentanas::NasJob::default())
-        })
+        let result = restore_startup_rows_waiting(
+            &rows,
+            Duration::ZERO,
+            Duration::from_secs(60),
+            |_, completion| {
+                calls += 1;
+                completion
+                    .send(Err(anyhow!("konfiguracja niezgodna z journalem")))
+                    .unwrap();
+                Ok(tentaflow_protocol::tentanas::NasJob::default())
+            },
+        )
         .await;
         assert!(result.is_err());
         assert_eq!(calls, 1);
@@ -8887,31 +10361,54 @@ pub(crate) mod tests {
     /// W-C of the third review: a Restore that never answers is one array's
     /// failure, not the node's. The queue gives up on it, attempts the next
     /// array, and the scheduler's Elastic passes stop waiting for a queue that
-    /// has been running too long — otherwise no Sync, Scrub or mover of any
+    /// has been running too long - otherwise no Sync, Scrub or mover of any
     /// array runs for up to the 24 h job timeout and no cache is drained.
     #[tokio::test]
     async fn a_startup_restore_that_never_answers_is_bounded_and_so_is_the_gate() {
         let rows = vec![
-            ElasticArrayRow { name: "hangs".into(), ..Default::default() },
-            ElasticArrayRow { name: "second".into(), ..Default::default() },
+            ElasticArrayRow {
+                name: "hangs".into(),
+                ..Default::default()
+            },
+            ElasticArrayRow {
+                name: "second".into(),
+                ..Default::default()
+            },
         ];
         // The sender is KEPT: the job neither finishes nor is dropped.
         let mut held = Vec::new();
         let mut calls = Vec::new();
-        let result = restore_startup_rows_waiting(&rows, Duration::ZERO, Duration::ZERO, |row, completion| {
-            calls.push(row.name.clone());
-            held.push(completion);
-            Ok(tentaflow_protocol::tentanas::NasJob::default())
-        })
+        let result = restore_startup_rows_waiting(
+            &rows,
+            Duration::ZERO,
+            Duration::ZERO,
+            |row, completion| {
+                calls.push(row.name.clone());
+                held.push(completion);
+                Ok(tentaflow_protocol::tentanas::NasJob::default())
+            },
+        )
         .await;
-        let error = result.expect_err("the hanging array is reported").to_string();
-        assert!(error.contains("hangs") && error.contains("did not answer"), "{error}");
-        assert_eq!(calls, vec!["hangs".to_string(), "second".to_string()], "the next array is still attempted");
+        let error = result
+            .expect_err("the hanging array is reported")
+            .to_string();
+        assert!(
+            error.contains("hangs") && error.contains("did not answer"),
+            "{error}"
+        );
+        assert_eq!(
+            calls,
+            vec!["hangs".to_string(), "second".to_string()],
+            "the next array is still attempted"
+        );
         assert_eq!(held.len(), 2, "no completion was ever answered");
         // The gate: pending while the queue is young, open once it is too old.
         let pending = StartupRestores::begin();
         assert!(startup_restores_pending_for(Duration::from_secs(600)));
-        assert!(!startup_restores_pending_for(Duration::ZERO), "a stuck queue does not hold the passes for ever");
+        assert!(
+            !startup_restores_pending_for(Duration::ZERO),
+            "a stuck queue does not hold the passes for ever"
+        );
         drop(pending);
         assert!(!startup_restores_pending_for(Duration::from_secs(600)));
     }
@@ -8927,7 +10424,11 @@ pub(crate) mod tests {
             let result = restore_then_rewrite_shares(
                 async {
                     order.lock().unwrap().push("restore");
-                    if restore_fails { Err(anyhow!("restore")) } else { Ok(()) }
+                    if restore_fails {
+                        Err(anyhow!("restore"))
+                    } else {
+                        Ok(())
+                    }
                 },
                 || async {
                     assert!(startup_restores_pending(), "the passes still wait");
@@ -8944,13 +10445,19 @@ pub(crate) mod tests {
 
     /// A job the store refuses for one array is that array's failure: the
     /// next array is attempted. Only a completion that never arrives stops the
-    /// queue, because the job's end — and whether its helper still holds the
-    /// node lock — is then unknown.
+    /// queue, because the job's end - and whether its helper still holds the
+    /// node lock - is then unknown.
     #[tokio::test]
     async fn startup_rows_go_on_after_a_refused_job_and_stop_only_without_a_completion() {
         let rows = vec![
-            ElasticArrayRow { name: "first".into(), ..Default::default() },
-            ElasticArrayRow { name: "second".into(), ..Default::default() },
+            ElasticArrayRow {
+                name: "first".into(),
+                ..Default::default()
+            },
+            ElasticArrayRow {
+                name: "second".into(),
+                ..Default::default()
+            },
         ];
         for missing_completion in [false, true] {
             let mut calls = 0;
@@ -8970,7 +10477,10 @@ pub(crate) mod tests {
                 assert!(error.contains("end was not confirmed"), "{error}");
             } else {
                 assert_eq!(calls, 2);
-                assert!(error.contains("first: Odmowa") && error.contains("second: Odmowa"), "{error}");
+                assert!(
+                    error.contains("first: Odmowa") && error.contains("second: Odmowa"),
+                    "{error}"
+                );
             }
         }
     }
@@ -8978,18 +10488,23 @@ pub(crate) mod tests {
     /// C1 of the 2026-09-17 review, pinned against the helper's OWN admission
     /// rule rather than a faked answer: after a reboot the helper answers a
     /// private array only the commands `runs_after_a_boot` names, and the
-    /// restore job — the startup one and "Przywróć" alike — sends exactly one
+    /// restore job - the startup one and "Przywróć" alike - sends exactly one
     /// command, which must be one of them. An Inspect sent first made every
     /// array fail at every startup.
     #[test]
     fn the_restore_job_sends_only_a_command_the_helper_runs_after_a_boot() {
         let spec = mover_spec("after-boot");
         let command = restore_command(&spec);
-        assert!(tentanas_helper::elastic::runs_after_a_boot(&command), "{command:?}");
-        assert!(!tentanas_helper::elastic::runs_after_a_boot(&HelperCommand::ElasticInspect {
-            array_id: spec.array_id.clone(),
-            owner: spec.owner.clone(),
-        }));
+        assert!(
+            tentanas_helper::elastic::runs_after_a_boot(&command),
+            "{command:?}"
+        );
+        assert!(!tentanas_helper::elastic::runs_after_a_boot(
+            &HelperCommand::ElasticInspect {
+                array_id: spec.array_id.clone(),
+                owner: spec.owner.clone(),
+            }
+        ));
     }
 
     /// The array becomes active after a mover only on a result that proves it
@@ -8998,8 +10513,17 @@ pub(crate) mod tests {
     #[test]
     fn a_complete_mover_result_under_a_hold_or_a_readonly_union_is_refused() {
         let spec = mover_spec("held-result");
-        let (operation_id, resume_id) = (uuid::Uuid::now_v7().to_string(), uuid::Uuid::now_v7().to_string());
-        let mut clean = mover_result(&spec, &operation_id, &resume_id, ElasticMoverPhase::Complete, true);
+        let (operation_id, resume_id) = (
+            uuid::Uuid::now_v7().to_string(),
+            uuid::Uuid::now_v7().to_string(),
+        );
+        let mut clean = mover_result(
+            &spec,
+            &operation_id,
+            &resume_id,
+            ElasticMoverPhase::Complete,
+            true,
+        );
         validate_mover_result(&spec, &operation_id, &clean).expect("serving");
         let mut held = clean.clone();
         held.state.stage = ElasticStage::NeedsAttention;
@@ -9016,7 +10540,10 @@ pub(crate) mod tests {
             pending: false,
         });
         clean.state.union_readonly = Some(true);
-        assert!(validate_mover_result(&spec, &operation_id, &clean).is_err(), "a read-only union is no release");
+        assert!(
+            validate_mover_result(&spec, &operation_id, &clean).is_err(),
+            "a read-only union is no release"
+        );
         clean.state.union_readonly = Some(false);
         validate_mover_result(&spec, &operation_id, &clean).expect("released and serving");
     }
@@ -9160,16 +10687,23 @@ pub(crate) mod tests {
                 // Only a run the helper JUDGED and reported as failed takes the
                 // array with it. A run with no result at all is interrupted and
                 // leaves the array exactly as it was (W-D of the third review).
-                if matches!(case, "failed" | "coded") { "needs_attention" } else { "active" },
+                if matches!(case, "failed" | "coded") {
+                    "needs_attention"
+                } else {
+                    "active"
+                },
                 "{case}"
             );
             // Wave 15: a run the helper judged failed is a coded job error.
             if case == "failed" {
                 let error = terminal.error.clone().unwrap_or_default();
-                assert!(error.starts_with("refusal:elastic_snapraid_failed"), "{error}");
+                assert!(
+                    error.starts_with("refusal:elastic_snapraid_failed"),
+                    "{error}"
+                );
             }
             // Wave 16: the helper's own code is more precise than the generic
-            // one, and it is the job's error as it came — one wire, never a
+            // one, and it is the job's error as it came - one wire, never a
             // wire inside another's sentence.
             if case == "coded" {
                 assert_eq!(terminal.error.as_deref(), Some(CODED_RUN_DETAIL), "{case}");
@@ -9204,10 +10738,14 @@ pub(crate) mod tests {
                     Some(job.job_id.as_str())
                 );
                 // A real, completed, clean sync inside the window IS the
-                // measurement — this is the production path by which an array
+                // measurement - this is the production path by which an array
                 // becomes "protected", through a job rather than a fixture.
                 assert_eq!(wire.snapraid.parity_errors, Some(0));
-                assert_eq!(wire.protection.status, "protected", "{}", wire.protection.detail);
+                assert_eq!(
+                    wire.protection.status, "protected",
+                    "{}",
+                    wire.protection.detail
+                );
             }
             if case == "persist" {
                 db.write()
@@ -9219,8 +10757,11 @@ pub(crate) mod tests {
                     .unwrap()
                     .unwrap();
                 // Core lost the job after its result was recorded: the run is
-                // interrupted, and it holds nothing up — the next Sync settles it.
-                assert_eq!(reopened.snapraid_history[0].outcome, store::INTERRUPTED_OUTCOME);
+                // interrupted, and it holds nothing up - the next Sync settles it.
+                assert_eq!(
+                    reopened.snapraid_history[0].outcome,
+                    store::INTERRUPTED_OUTCOME
+                );
                 assert!(!reopened.unresolved_operation);
                 assert!(reopened.last_sync_run.is_none());
             }
@@ -9235,24 +10776,69 @@ pub(crate) mod tests {
             let db = Arc::new(crate::db::Db::from_connection(conn));
             let spec = create_spec("malformed");
             let work_spec = spec.clone();
-            let job = jobs::spawn(&db,"elastic_create",&spec.name,"test",
-                Some(jobs::ElasticJobIntent::Create(spec.clone())),None,move |h| async move {
-                    execute_job(&h,work_spec.clone(),work_spec.operation_id.clone(),async {
-                        Ok(super::super::broker::CommandOutput { code:0,stdout:reply.into(),stderr:String::new() })
-                    }).await
-                }).unwrap();
-            tokio::time::timeout(Duration::from_secs(2),async {
+            let job = jobs::spawn(
+                &db,
+                "elastic_create",
+                &spec.name,
+                "test",
+                Some(jobs::ElasticJobIntent::Create(spec.clone())),
+                None,
+                move |h| async move {
+                    execute_job(
+                        &h,
+                        work_spec.clone(),
+                        work_spec.operation_id.clone(),
+                        async {
+                            Ok(super::super::broker::CommandOutput {
+                                code: 0,
+                                stdout: reply.into(),
+                                stderr: String::new(),
+                            })
+                        },
+                    )
+                    .await
+                },
+            )
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(2), async {
                 loop {
-                    if store::job(&db,&job.job_id).unwrap().unwrap().finished_at.is_some() { break; }
+                    if store::job(&db, &job.job_id)
+                        .unwrap()
+                        .unwrap()
+                        .finished_at
+                        .is_some()
+                    {
+                        break;
+                    }
                     tokio::task::yield_now().await;
                 }
-            }).await.unwrap();
-            assert_eq!(store::job(&db,&job.job_id).unwrap().unwrap().status,"failed");
-            assert_eq!(store::elastic_array(&db,&spec.owner,&spec.name).unwrap().unwrap().state,"needs_attention");
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                store::job(&db, &job.job_id).unwrap().unwrap().status,
+                "failed"
+            );
+            assert_eq!(
+                store::elastic_array(&db, &spec.owner, &spec.name)
+                    .unwrap()
+                    .unwrap()
+                    .state,
+                "needs_attention"
+            );
             let conn = db.read().unwrap();
-            let state:String = conn.query_row("SELECT state FROM nas_elastic_operations",[],|r| r.get(0)).unwrap();
-            assert_eq!(state,"needs_attention");
-            assert_eq!(conn.query_row("SELECT COUNT(*) FROM nas_elastic_disk_aliases",[],|r|r.get::<_,i64>(0)).unwrap(),6);
+            let state: String = conn
+                .query_row("SELECT state FROM nas_elastic_operations", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(state, "needs_attention");
+            assert_eq!(
+                conn.query_row("SELECT COUNT(*) FROM nas_elastic_disk_aliases", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+                6
+            );
         }
     }
 
@@ -9263,14 +10849,21 @@ pub(crate) mod tests {
         let spec = mover_spec("restore-halfway");
         let db = settled_database(&spec);
         let operation_id = uuid::Uuid::now_v7().to_string();
-        assert_ne!(operation_id, spec.operation_id, "a Restore runs under its own operation");
+        assert_ne!(
+            operation_id, spec.operation_id,
+            "a Restore runs under its own operation"
+        );
         let mut answer = ready_result(&spec);
         answer.stage = ElasticStage::NeedsAttention;
         answer.detail = None;
         let stdout = serde_json::to_string(&answer).unwrap();
         let (completion, finished) = tokio::sync::oneshot::channel();
         let (work_spec, work_id) = (spec.clone(), operation_id.clone());
-        let job = jobs::spawn(&db, "elastic_restore", &spec.name, "test",
+        let job = jobs::spawn(
+            &db,
+            "elastic_restore",
+            &spec.name,
+            "test",
             Some(jobs::ElasticJobIntent::Restore {
                 owner: spec.owner.clone(),
                 array_id: spec.array_id.clone(),
@@ -9279,13 +10872,30 @@ pub(crate) mod tests {
             Some(completion),
             move |h| async move {
                 execute_job(&h, work_spec, work_id, async {
-                    Ok(super::super::broker::CommandOutput { code: 0, stdout, stderr: String::new() })
-                }).await
-            }).unwrap();
-        let outcome = tokio::time::timeout(Duration::from_secs(2), finished).await.unwrap().unwrap();
+                    Ok(super::super::broker::CommandOutput {
+                        code: 0,
+                        stdout,
+                        stderr: String::new(),
+                    })
+                })
+                .await
+            },
+        )
+        .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(2), finished)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(outcome.is_err());
-        let error = store::job(&db, &job.job_id).unwrap().unwrap().error.unwrap_or_default();
-        assert!(error.starts_with("refusal:elastic_restore_needs_attention "), "{error}");
+        let error = store::job(&db, &job.job_id)
+            .unwrap()
+            .unwrap()
+            .error
+            .unwrap_or_default();
+        assert!(
+            error.starts_with("refusal:elastic_restore_needs_attention "),
+            "{error}"
+        );
     }
 
     /// Critic wave 15, MINOR 2: a Create the helper answers with an array
@@ -9302,20 +10912,54 @@ pub(crate) mod tests {
         validate_result(&spec, &answer).expect("a legal answer that needs attention");
         let stdout = serde_json::to_string(&answer).unwrap();
         let work_spec = spec.clone();
-        let job = jobs::spawn(&db, "elastic_create", &spec.name, "test",
-            Some(jobs::ElasticJobIntent::Create(spec.clone())), None, move |h| async move {
-                execute_job(&h, work_spec.clone(), work_spec.operation_id.clone(), async {
-                    Ok(super::super::broker::CommandOutput { code: 0, stdout, stderr: String::new() })
-                }).await
-            }).unwrap();
+        let job = jobs::spawn(
+            &db,
+            "elastic_create",
+            &spec.name,
+            "test",
+            Some(jobs::ElasticJobIntent::Create(spec.clone())),
+            None,
+            move |h| async move {
+                execute_job(
+                    &h,
+                    work_spec.clone(),
+                    work_spec.operation_id.clone(),
+                    async {
+                        Ok(super::super::broker::CommandOutput {
+                            code: 0,
+                            stdout,
+                            stderr: String::new(),
+                        })
+                    },
+                )
+                .await
+            },
+        )
+        .unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if store::job(&db, &job.job_id).unwrap().unwrap().finished_at.is_some() { break; }
+                if store::job(&db, &job.job_id)
+                    .unwrap()
+                    .unwrap()
+                    .finished_at
+                    .is_some()
+                {
+                    break;
+                }
                 tokio::task::yield_now().await;
             }
-        }).await.unwrap();
-        let error = store::job(&db, &job.job_id).unwrap().unwrap().error.unwrap_or_default();
-        assert!(error.starts_with("refusal:elastic_create_needs_attention "), "{error}");
+        })
+        .await
+        .unwrap();
+        let error = store::job(&db, &job.job_id)
+            .unwrap()
+            .unwrap()
+            .error
+            .unwrap_or_default();
+        assert!(
+            error.starts_with("refusal:elastic_create_needs_attention "),
+            "{error}"
+        );
     }
 
     fn disk(name: &str, size: u64) -> NasDisk {
@@ -9439,7 +11083,7 @@ pub(crate) mod tests {
         true
     }
 
-    /// The verdict table, one row at a time — and every assertion is on the
+    /// The verdict table, one row at a time - and every assertion is on the
     /// VERDICT as well as the state, because the apply path filters on the
     /// verdict and a state string alone would let a wrong action through
     /// while the chip looked right.
@@ -9448,8 +11092,8 @@ pub(crate) mod tests {
     /// after every reboot every branch of every array is unmounted; if that
     /// state does not judge `Apply`, `plan_mount` can never run and the array
     /// never comes back. An earlier version of this test asserted the
-    /// opposite — it pinned `error`/`Freeze` on a cold boot as though it were
-    /// intended — which is why the deadlock survived a review: the test
+    /// opposite - it pinned `error`/`Freeze` on a cold boot as though it were
+    /// intended - which is why the deadlock survived a review: the test
     /// measured correctly and checked the wrong property.
     #[test]
     fn a_cold_boot_judges_apply_so_the_array_can_come_back() {
@@ -9484,7 +11128,7 @@ pub(crate) mod tests {
         }
 
         // Branches up, union still down: also `Apply`, with a different
-        // sentence — there is one thing left to do.
+        // sentence - there is one thing left to do.
         let mut branches_up = cold.clone();
         for probe in branches_up.probes.values_mut() {
             probe.mounted = Some(true);
@@ -9493,7 +11137,7 @@ pub(crate) mod tests {
         assert_eq!((state, verdict), ("pending", Disposition::Apply));
         assert!(detail.contains("union"), "{detail}");
 
-        // One branch unmounted under a LIVE union — somebody unmounted a disk
+        // One branch unmounted under a LIVE union - somebody unmounted a disk
         // by hand. Still `Apply`: mounting it back is a repair, not a risk.
         let mut one_off = healthy.clone();
         one_off
@@ -9501,7 +11145,10 @@ pub(crate) mod tests {
             .insert(data_branch_path("media", "sdh"), BranchProbe::cold());
         let (state, detail, verdict) = array_state(&a, &one_off, &installed_all);
         assert_eq!((state, verdict), ("pending", Disposition::Apply));
-        assert!(detail.contains("sdh") && !detail.contains("sdg"), "{detail}");
+        assert!(
+            detail.contains("sdh") && !detail.contains("sdg"),
+            "{detail}"
+        );
     }
 
     /// The most important asymmetry in the file: a missing branch never
@@ -9548,7 +11195,7 @@ pub(crate) mod tests {
     }
 
     /// Wave 6: every state sentence travels as a code the screen words, with
-    /// the members it names as parameters per role — never a slot name. The
+    /// the members it names as parameters per role - never a slot name. The
     /// English stays the node's (log, tooltip).
     #[test]
     fn the_state_detail_is_coded_with_its_members_per_role() {
@@ -9556,10 +11203,20 @@ pub(crate) mod tests {
             detail
                 .reasons
                 .iter()
-                .map(|r| (r.code.clone(), r.params.clone().into_iter().collect::<Vec<_>>()))
+                .map(|r| {
+                    (
+                        r.code.clone(),
+                        r.params.clone().into_iter().collect::<Vec<_>>(),
+                    )
+                })
                 .collect::<Vec<_>>()
         };
-        let p = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        let p = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect::<Vec<_>>()
+        };
         let a = array();
         let healthy = all_mounted(&a, 0);
 
@@ -9571,38 +11228,87 @@ pub(crate) mod tests {
         let (_, detail, _) = array_state(&a, &cold, &installed_all);
         assert_eq!(
             codes(&detail),
-            vec![("branches_mountable".to_string(), p(&[("cache", "nvme2n1"), ("data", "sdg,sdh"), ("parity", "sdj")]))]
+            vec![(
+                "branches_mountable".to_string(),
+                p(&[("cache", "nvme2n1"), ("data", "sdg,sdh"), ("parity", "sdj")])
+            )]
         );
 
         let mut gone = healthy.clone();
-        gone.probes.insert(data_branch_path("media", "sdh"), BranchProbe::device_gone());
+        gone.probes
+            .insert(data_branch_path("media", "sdh"), BranchProbe::device_gone());
         let (_, detail, _) = array_state(&a, &gone, &installed_all);
-        assert_eq!(codes(&detail), vec![("branches_gone".to_string(), p(&[("data", "sdh"), ("union", "serving")]))]);
+        assert_eq!(
+            codes(&detail),
+            vec![(
+                "branches_gone".to_string(),
+                p(&[("data", "sdh"), ("union", "serving")])
+            )]
+        );
         gone.union_mounted = Some(false);
         let (_, detail, _) = array_state(&a, &gone, &installed_all);
-        assert_eq!(codes(&detail), vec![("branches_gone".to_string(), p(&[("data", "sdh"), ("union", "down")]))]);
+        assert_eq!(
+            codes(&detail),
+            vec![(
+                "branches_gone".to_string(),
+                p(&[("data", "sdh"), ("union", "down")])
+            )]
+        );
 
         let mut unknown = healthy.clone();
-        unknown.probes.insert(cache_branch_path("media", "nvme2n1"), BranchProbe { mounted: None, ..Default::default() });
+        unknown.probes.insert(
+            cache_branch_path("media", "nvme2n1"),
+            BranchProbe {
+                mounted: None,
+                ..Default::default()
+            },
+        );
         let (_, detail, _) = array_state(&a, &unknown, &installed_all);
-        assert_eq!(codes(&detail), vec![("branches_unknown".to_string(), p(&[("cache", "nvme2n1")]))]);
+        assert_eq!(
+            codes(&detail),
+            vec![("branches_unknown".to_string(), p(&[("cache", "nvme2n1")]))]
+        );
 
         let mut up_union_down = healthy.clone();
         up_union_down.union_mounted = Some(false);
         let (_, detail, _) = array_state(&a, &up_union_down, &installed_all);
-        assert_eq!(codes(&detail), vec![("union_not_mounted".to_string(), vec![])]);
+        assert_eq!(
+            codes(&detail),
+            vec![("union_not_mounted".to_string(), vec![])]
+        );
 
-        let blind = ArrayObservation { mount_table_known: false, ..healthy.clone() };
-        assert_eq!(codes(&array_state(&a, &blind, &installed_all).1), vec![("mount_table_unknown".to_string(), vec![])]);
+        let blind = ArrayObservation {
+            mount_table_known: false,
+            ..healthy.clone()
+        };
+        assert_eq!(
+            codes(&array_state(&a, &blind, &installed_all).1),
+            vec![("mount_table_unknown".to_string(), vec![])]
+        );
         let no_mergerfs = |id: &str| id != MERGERFS_FEATURE_ID;
-        assert_eq!(codes(&array_state(&a, &healthy, &no_mergerfs).1), vec![("mergerfs_missing".to_string(), vec![])]);
+        assert_eq!(
+            codes(&array_state(&a, &healthy, &no_mergerfs).1),
+            vec![("mergerfs_missing".to_string(), vec![])]
+        );
         let no_snapraid = |id: &str| id != SNAPRAID_FEATURE_ID;
-        assert_eq!(codes(&array_state(&a, &healthy, &no_snapraid).1), vec![("snapraid_unusable".to_string(), vec![])]);
+        assert_eq!(
+            codes(&array_state(&a, &healthy, &no_snapraid).1),
+            vec![("snapraid_unusable".to_string(), vec![])]
+        );
         let mut unprotected = a.clone();
         unprotected.parity.clear();
         let observed = all_mounted(&unprotected, 0);
-        assert_eq!(codes(&array_state(&unprotected, &observed, &installed_all).1), vec![("no_parity".to_string(), vec![])]);
-        assert!(array_state(&a, &healthy, &installed_all).1.reasons.is_empty(), "a healthy array says nothing");
+        assert_eq!(
+            codes(&array_state(&unprotected, &observed, &installed_all).1),
+            vec![("no_parity".to_string(), vec![])]
+        );
+        assert!(
+            array_state(&a, &healthy, &installed_all)
+                .1
+                .reasons
+                .is_empty(),
+            "a healthy array says nothing"
+        );
 
         // A stored array keys its members by SLOT ('d1', 'c1', 'parity1'),
         // which no admin has seen. A member neither mounted nor in the live
@@ -9610,7 +11316,11 @@ pub(crate) mod tests {
         let mut stored = a.clone();
         for (i, branch) in stored.branches.iter_mut().enumerate() {
             branch.disk_id = format!("id-slot-{i}");
-            branch.name = if branch.role == "cache" { "c1".to_string() } else { format!("d{}", i + 1) };
+            branch.name = if branch.role == "cache" {
+                "c1".to_string()
+            } else {
+                format!("d{}", i + 1)
+            };
         }
         stored.parity[0].name = "parity1".to_string();
         stored.parity[0].disk_id = "id-slot-parity".to_string();
@@ -9618,24 +11328,41 @@ pub(crate) mod tests {
         for probe in stored_cold.probes.values_mut() {
             *probe = BranchProbe::cold();
         }
-        stored_cold.kernel_names.insert(data_branch_path("media", "d2"), "sdh".to_string());
+        stored_cold
+            .kernel_names
+            .insert(data_branch_path("media", "d2"), "sdh".to_string());
         let (_, detail, _) = array_state(&stored, &stored_cold, &installed_all);
         assert_eq!(
             codes(&detail),
-            vec![("branches_mountable".to_string(), p(&[("cache", "#1"), ("data", "#1,sdh"), ("parity", "#1")]))]
+            vec![(
+                "branches_mountable".to_string(),
+                p(&[("cache", "#1"), ("data", "#1,sdh"), ("parity", "#1")])
+            )]
         );
         for slot in ["d1", "d2", "c1", "parity1"] {
-            assert!(!detail.text.split(|c: char| !c.is_alphanumeric()).any(|w| w == slot), "{slot} in: {detail}");
+            assert!(
+                !detail
+                    .text
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|w| w == slot),
+                "{slot} in: {detail}"
+            );
         }
     }
 
     /// Wave-6 critic MINOR 9: a disk in use is refused on ONE rule. For
     /// every inventory role, the refusal, the code it carries and the
-    /// sentence agree — a role that one of them forgot would let the create
+    /// sentence agree - a role that one of them forgot would let the create
     /// format a disk something else owns.
     #[test]
     fn a_disk_in_use_is_refused_on_one_rule_and_worded_from_it() {
-        let base = NasDisk { disk_id: "id-sdf".into(), name: "sdf".into(), size_bytes: 8 * TB, health: "ok".into(), ..Default::default() };
+        let base = NasDisk {
+            disk_id: "id-sdf".into(),
+            name: "sdf".into(),
+            size_bytes: 8 * TB,
+            health: "ok".into(),
+            ..Default::default()
+        };
         let cases = [
             ("free", "", None, None),
             ("pool_member", "", Some("tank"), Some("pool")),
@@ -9650,18 +11377,41 @@ pub(crate) mod tests {
                 role: role.into(),
                 vdev_role: vdev_role.into(),
                 member_of: member_of.map(str::to_string),
-                mountpoints: if role == "mounted" { vec!["/srv".into()] } else { Vec::new() },
+                mountpoints: if role == "mounted" {
+                    vec!["/srv".into()]
+                } else {
+                    Vec::new()
+                },
                 ..base.clone()
             };
             let code = conflicting_owner_code(&disk);
             assert_eq!(code.as_ref().map(|c| c.0), owner, "{role}/{vdev_role}");
-            assert_eq!(conflicting_owner(&disk).is_some(), code.is_some(), "{role}: the sentence and the rule disagree");
-            let refusals = layout_refusals("media", &[disk.clone()], &[], &[], &BTreeSet::new(), &BTreeSet::new());
+            assert_eq!(
+                conflicting_owner(&disk).is_some(),
+                code.is_some(),
+                "{role}: the sentence and the rule disagree"
+            );
+            let refusals = layout_refusals(
+                "media",
+                &[disk.clone()],
+                &[],
+                &[],
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+            );
             let in_use = refusals.iter().find(|r| r.code == "disk_in_use");
-            assert_eq!(in_use.is_some(), code.is_some(), "{role}: refused iff the rule says in use");
+            assert_eq!(
+                in_use.is_some(),
+                code.is_some(),
+                "{role}: refused iff the rule says in use"
+            );
             if let Some(r) = in_use {
                 assert_eq!(r.params.get("owner").map(String::as_str), owner);
-                assert!(r.detail.contains(&conflicting_owner(&disk).unwrap()), "{}", r.detail);
+                assert!(
+                    r.detail.contains(&conflicting_owner(&disk).unwrap()),
+                    "{}",
+                    r.detail
+                );
             }
         }
     }
@@ -9682,28 +11432,66 @@ pub(crate) mod tests {
         let parity = [disk("sdd", 8 * TB, "ok")];
         let codes = layout_warning_codes(&data, &parity, &[]);
         let words: Vec<&str> = codes.iter().map(|c| c.code.as_str()).collect();
-        assert_eq!(words, vec!["parity_tight", "no_cache", "unhealthy_disks", "mixed_sizes"]);
+        assert_eq!(
+            words,
+            vec!["parity_tight", "no_cache", "unhealthy_disks", "mixed_sizes"]
+        );
         assert_eq!(codes[0].params.get("disk").map(String::as_str), Some("sdd"));
-        assert_eq!(codes[2].params.get("disks").map(String::as_str), Some("sdc"));
+        assert_eq!(
+            codes[2].params.get("disks").map(String::as_str),
+            Some("sdc")
+        );
         let sentences = layout_warnings(&data, &parity, &[]);
         assert_eq!(sentences.len(), codes.len(), "one sentence per code");
-        assert!(sentences[2].contains("SMART warnings on sdc"), "{sentences:?}");
+        assert!(
+            sentences[2].contains("SMART warnings on sdc"),
+            "{sentences:?}"
+        );
         assert_eq!(layout_warning_codes(&data, &[], &[])[0].code, "no_parity");
 
         let small = [disk("sde", 4 * TB, "ok")];
-        let refusals = layout_refusals("media", &data, &small, &[], &BTreeSet::new(), &BTreeSet::new());
-        let too_small = refusals.iter().find(|r| r.code == "parity_too_small").expect("refused");
+        let refusals = layout_refusals(
+            "media",
+            &data,
+            &small,
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        let too_small = refusals
+            .iter()
+            .find(|r| r.code == "parity_too_small")
+            .expect("refused");
         assert_eq!(too_small.disk_name, "sde");
-        assert_eq!(too_small.params.get("size").map(String::as_str), Some(&*(4 * TB).to_string()));
-        assert_eq!(too_small.params.get("largest").map(String::as_str), Some(&*(8 * TB).to_string()));
+        assert_eq!(
+            too_small.params.get("size").map(String::as_str),
+            Some(&*(4 * TB).to_string())
+        );
+        assert_eq!(
+            too_small.params.get("largest").map(String::as_str),
+            Some(&*(8 * TB).to_string())
+        );
 
         let mut member = disk("sdf", 8 * TB, "ok");
         member.role = "pool_member".to_string();
         member.member_of = Some("tank".to_string());
-        let refusals = layout_refusals("media", &[member], &[], &[], &BTreeSet::new(), &BTreeSet::new());
-        let in_use = refusals.iter().find(|r| r.code == "disk_in_use").expect("refused");
+        let refusals = layout_refusals(
+            "media",
+            &[member],
+            &[],
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
+        let in_use = refusals
+            .iter()
+            .find(|r| r.code == "disk_in_use")
+            .expect("refused");
         let param = |k: &str| in_use.params.get(k).map(String::as_str);
-        assert_eq!((param("owner"), param("owner_name"), param("role")), (Some("pool"), Some("tank"), Some("data")));
+        assert_eq!(
+            (param("owner"), param("owner_name"), param("role")),
+            (Some("pool"), Some("tank"), Some("data"))
+        );
     }
 
     /// Unknown is not "not mounted", and the two produce different sentences.
@@ -9736,7 +11524,7 @@ pub(crate) mod tests {
         assert_ne!(down_detail, detail);
 
         // A branch that is not mounted and whose DISK nobody looked at is
-        // also unknown — the third reading, and the one that keeps
+        // also unknown - the third reading, and the one that keeps
         // `device_present: None` from being read as "the disk is there".
         let mut unlooked = all_mounted(&a, 0);
         unlooked.probes.insert(
@@ -9773,11 +11561,15 @@ pub(crate) mod tests {
         a.state_detail = "some stale sentence about a running array".to_string();
         let (state, detail, verdict) = array_state(&a, &healthy, &installed_all);
         assert_eq!((state, verdict), ("disabled", Disposition::Remove));
-        assert!(detail.is_empty(), "a stopped array drops its old detail: {detail}");
+        assert!(
+            detail.is_empty(),
+            "a stopped array drops its old detail: {detail}"
+        );
 
         // An imported row keeps the reason it arrived with.
         a.state = "disabled".to_string();
-        a.state_detail = "switched off by the import: the cache disk is not on this node".to_string();
+        a.state_detail =
+            "switched off by the import: the cache disk is not on this node".to_string();
         let (_, detail, _) = array_state(&a, &healthy, &installed_all);
         assert!(detail.contains("import"), "{detail}");
 
@@ -9805,7 +11597,7 @@ pub(crate) mod tests {
     #[test]
     fn the_unprotected_window_is_measured_in_bytes_and_never_guessed() {
         let a = array();
-        // 18 GiB on the cache — the canonical figure of the mockups.
+        // 18 GiB on the cache - the canonical figure of the mockups.
         let eighteen_gib = 18 * 1024 * 1024 * 1024;
         let p = protection(&a, &all_mounted(&a, eighteen_gib));
         assert_eq!(p.cache_unprotected_bytes, Some(eighteen_gib));
@@ -9813,7 +11605,8 @@ pub(crate) mod tests {
         assert_eq!(p.fault_tolerance, Some(1));
         assert_eq!(p.protected_as_of.as_deref(), Some("2026-09-06T14:06:00Z"));
         assert!(
-            p.detail.contains("on the cache without parity (waiting for the mover)"),
+            p.detail
+                .contains("on the cache without parity (waiting for the mover)"),
             "the sentence the UI builds has to come from here: {}",
             p.detail
         );
@@ -9834,12 +11627,14 @@ pub(crate) mod tests {
         // it is not a scan of the array, and an MFS write landing straight on a
         // data branch is invisible to every probe this node has.
         assert!(
-            p.detail.contains("the mover left no data outside the last sync"),
+            p.detail
+                .contains("the mover left no data outside the last sync"),
             "{}",
             p.detail
         );
         assert!(
-            p.detail.contains("protection covers the state of the last sync"),
+            p.detail
+                .contains("protection covers the state of the last sync"),
             "the sentence has to name the vintage of what is protected: {}",
             p.detail
         );
@@ -9849,7 +11644,7 @@ pub(crate) mod tests {
             p.detail
         );
 
-        // An unreadable cache disk makes the figure unknown — NOT a partial
+        // An unreadable cache disk makes the figure unknown - NOT a partial
         // sum, which would understate the risk.
         let mut blind = all_mounted(&a, eighteen_gib);
         blind.probes.insert(
@@ -9901,15 +11696,19 @@ pub(crate) mod tests {
     }
 
     /// MAJ-2: a MEASURED open window must not be silenced by an UNMEASURED
-    /// fault tolerance. The status stays `unknown` — nothing confirmed parity,
-    /// and that is the more serious fact — but the sentence still carries the
+    /// fault tolerance. The status stays `unknown` - nothing confirmed parity,
+    /// and that is the more serious fact - but the sentence still carries the
     /// 18 GiB the card is already showing beside it.
     #[test]
     fn a_measured_open_window_survives_an_unmeasured_fault_tolerance() {
         let a = array();
         let eighteen_gib = 18 * 1024 * 1024 * 1024;
         let canon = "on the cache without parity (waiting for the mover)";
-        for case in ["parity_errors_unknown", "mounts_unknown", "parity_unreadable"] {
+        for case in [
+            "parity_errors_unknown",
+            "mounts_unknown",
+            "parity_unreadable",
+        ] {
             let mut observed = all_mounted(&a, eighteen_gib);
             match case {
                 "parity_errors_unknown" => observed.parity_errors = None,
@@ -9941,7 +11740,7 @@ pub(crate) mod tests {
         }
         // The missing-parity arm is reachable with an open window too: two
         // parity disks, one gone, is a MEASURED tolerance of 1 against 2
-        // configured — and the cache figure beside it must survive that.
+        // configured - and the cache figure beside it must survive that.
         let mut two = array();
         two.parity.push(ParityRow {
             disk_id: "id-sdk".to_string(),
@@ -9955,7 +11754,11 @@ pub(crate) mod tests {
         let p = protection(&two, &gone);
         assert_eq!(p.fault_tolerance, Some(1));
         assert_eq!(p.status, "unknown");
-        assert!(p.detail.contains("a parity disk is missing"), "{}", p.detail);
+        assert!(
+            p.detail.contains("a parity disk is missing"),
+            "{}",
+            p.detail
+        );
         assert!(
             p.detail.contains(canon),
             "a measured window must survive a missing parity disk: {}",
@@ -9975,11 +11778,14 @@ pub(crate) mod tests {
         let mut closed = all_mounted(&a, 0);
         closed.parity_errors = None;
         let p = protection(&a, &closed);
-        assert_eq!(p.detail, "parity availability and correctness are not fully measured");
+        assert_eq!(
+            p.detail,
+            "parity availability and correctness are not fully measured"
+        );
     }
 
     /// OWNER DECISION (2026-09-12), pinned: a cache this node could NOT measure,
-    /// beside parity the helper confirms is stale, is a `window_open` — not an
+    /// beside parity the helper confirms is stale, is a `window_open` - not an
     /// `unknown`. The confirmed fact outranks the missing measurement, and the
     /// sentence carries both. This differs from the last committed behaviour,
     /// where the unmeasured-cache arm won; it is accepted, and this test is what
@@ -10013,7 +11819,11 @@ pub(crate) mod tests {
                 p.detail
             );
             // Both halves are said: the cache is unmeasured AND parity is stale.
-            assert!(p.detail.contains("has not measured"), "{case}: {}", p.detail);
+            assert!(
+                p.detail.contains("has not measured"),
+                "{case}: {}",
+                p.detail
+            );
             assert!(
                 p.detail.contains("did not confirm protection")
                     || p.detail.contains("the mover already moved"),
@@ -10034,7 +11844,10 @@ pub(crate) mod tests {
     fn an_array_with_no_cache_reports_zero_unprotected_bytes() {
         let mut a = array();
         a.branches.retain(|b| b.role != "cache");
-        assert!(!a.parity.is_empty(), "parity is kept, or the test proves nothing");
+        assert!(
+            !a.parity.is_empty(),
+            "parity is kept, or the test proves nothing"
+        );
 
         let p = protection(&a, &all_mounted(&a, 0));
         assert_eq!(
@@ -10189,7 +12002,10 @@ pub(crate) mod tests {
         );
 
         // Plenty of room: nothing fires.
-        assert_eq!(mover_trigger(&a, &all_mounted(&a, 0), &clock), MoverTrigger::None);
+        assert_eq!(
+            mover_trigger(&a, &all_mounted(&a, 0), &clock),
+            MoverTrigger::None
+        );
 
         // An unmeasured cache does NOT fire. Starting a privileged job that
         // moves files because a free-space figure could not be read is acting
@@ -10212,8 +12028,15 @@ pub(crate) mod tests {
         // below the threshold the mover runs whatever the schedule says.
         let mut restricted = array();
         restricted.mover.schedule_enabled = true;
-        restricted.mover.schedule = Some(NasSchedule { every: "daily".into(), hour: 3, ..Default::default() });
-        assert_eq!(mover_trigger(&restricted, &pressed, &fresh), MoverTrigger::CacheLow);
+        restricted.mover.schedule = Some(NasSchedule {
+            every: "daily".into(),
+            hour: 3,
+            ..Default::default()
+        });
+        assert_eq!(
+            mover_trigger(&restricted, &pressed, &fresh),
+            MoverTrigger::CacheLow
+        );
         // A switched-off array never fires, however full the cache is.
         let mut off = array();
         off.enabled = false;
@@ -10221,15 +12044,26 @@ pub(crate) mod tests {
         // Nor does one with no cache to drain.
         let mut cacheless = array();
         cacheless.branches.retain(|b| b.role != "cache");
-        assert_eq!(mover_trigger(&cacheless, &pressed, &fresh), MoverTrigger::None);
+        assert_eq!(
+            mover_trigger(&cacheless, &pressed, &fresh),
+            MoverTrigger::None
+        );
     }
 
     fn aged(due_files: u64, oldest_secs: Option<u64>) -> ElasticCacheAge {
-        ElasticCacheAge { due_files, due_bytes: due_files * 1024, held_files: 0, oldest_secs }
+        ElasticCacheAge {
+            due_files,
+            due_bytes: due_files * 1024,
+            held_files: 0,
+            oldest_secs,
+        }
     }
 
     fn with_age(observed: ArrayObservation, age: ElasticCacheAge) -> ArrayObservation {
-        ArrayObservation { cache_age: Some(age), ..observed }
+        ArrayObservation {
+            cache_age: Some(age),
+            ..observed
+        }
     }
 
     /// The owner's rule (2026-09-17): an array with a cache moves its files to
@@ -10248,7 +12082,10 @@ pub(crate) mod tests {
             MoverTrigger::FilesAged
         );
         // Only fresh files: waiting on the cache is what they are there for.
-        assert_eq!(mover_trigger(&a, &with_age(roomy.clone(), aged(0, Some(60))), &clock), MoverTrigger::None);
+        assert_eq!(
+            mover_trigger(&a, &with_age(roomy.clone(), aged(0, Some(60))), &clock),
+            MoverTrigger::None
+        );
         // Not measured is not "aged".
         assert_eq!(mover_trigger(&a, &roomy, &clock), MoverTrigger::None);
 
@@ -10267,7 +12104,11 @@ pub(crate) mod tests {
         let mut cacheless = array();
         cacheless.branches.retain(|b| b.role != "cache");
         assert_eq!(
-            mover_trigger(&cacheless, &with_age(all_mounted(&cacheless, 0), aged(3, Some(9_000))), &MoverClock::new()),
+            mover_trigger(
+                &cacheless,
+                &with_age(all_mounted(&cacheless, 0), aged(3, Some(9_000))),
+                &MoverClock::new()
+            ),
             MoverTrigger::None
         );
     }
@@ -10277,12 +12118,23 @@ pub(crate) mod tests {
     #[test]
     fn a_switched_on_schedule_restricts_the_age_trigger_but_not_a_switched_off_one() {
         let mut a = array();
-        a.mover.schedule = Some(NasSchedule { every: "daily".into(), hour: 3, ..Default::default() });
+        a.mover.schedule = Some(NasSchedule {
+            every: "daily".into(),
+            hour: 3,
+            ..Default::default()
+        });
         let observed = with_age(all_mounted(&a, 0), aged(3, Some(9_000)));
-        assert_eq!(mover_trigger(&a, &observed, &MoverClock::new()), MoverTrigger::FilesAged, "saved but off");
+        assert_eq!(
+            mover_trigger(&a, &observed, &MoverClock::new()),
+            MoverTrigger::FilesAged,
+            "saved but off"
+        );
         a.mover.schedule_enabled = true;
         assert!(restricted_to_schedule(&a));
-        assert_eq!(mover_trigger(&a, &observed, &MoverClock::new()), MoverTrigger::None);
+        assert_eq!(
+            mover_trigger(&a, &observed, &MoverClock::new()),
+            MoverTrigger::None
+        );
     }
 
     /// A run that moved nothing is evidence the due files cannot move now (no
@@ -10291,22 +12143,39 @@ pub(crate) mod tests {
     #[test]
     fn after_a_run_that_moved_nothing_the_age_trigger_backs_off() {
         let mut a = array();
-        a.mover_history = vec![NasMoverRun { outcome: "ok".into(), moved_files: 0, ..Default::default() }];
+        a.mover_history = vec![NasMoverRun {
+            outcome: "ok".into(),
+            moved_files: 0,
+            ..Default::default()
+        }];
         let observed = with_age(all_mounted(&a, 0), aged(3, Some(9_000)));
         let clock = MoverClock::new();
         // Nothing started in this process yet: the one retry is allowed.
-        assert_eq!(mover_trigger(&a, &observed, &clock), MoverTrigger::FilesAged);
+        assert_eq!(
+            mover_trigger(&a, &observed, &clock),
+            MoverTrigger::FilesAged
+        );
         clock.started(&a.name);
         clock.rewind_for_test(&a.name, MOVER_RETRIGGER_COOLDOWN + Duration::from_secs(1));
-        assert_eq!(mover_trigger(&a, &observed, &clock), MoverTrigger::None, "cooled down, still backing off");
+        assert_eq!(
+            mover_trigger(&a, &observed, &clock),
+            MoverTrigger::None,
+            "cooled down, still backing off"
+        );
         clock.rewind_for_test(&a.name, Duration::from_secs(4 * 7_200 + 1));
-        assert_eq!(mover_trigger(&a, &observed, &clock), MoverTrigger::FilesAged);
+        assert_eq!(
+            mover_trigger(&a, &observed, &clock),
+            MoverTrigger::FilesAged
+        );
         // A run that moved something is no reason to wait.
         a.mover_history[0].moved_files = 5;
         let clock = MoverClock::new();
         clock.started(&a.name);
         clock.rewind_for_test(&a.name, MOVER_RETRIGGER_COOLDOWN + Duration::from_secs(1));
-        assert_eq!(mover_trigger(&a, &observed, &clock), MoverTrigger::FilesAged);
+        assert_eq!(
+            mover_trigger(&a, &observed, &clock),
+            MoverTrigger::FilesAged
+        );
     }
 
     /// The stuck alert fires on AGE past its threshold and nothing else: a
@@ -10319,12 +12188,26 @@ pub(crate) mod tests {
         assert_eq!(cache_stuck_after_secs(&a), 8 * 3_600);
         let limit = cache_stuck_after_secs(&a);
         // Lots of pending data, all of it younger than the threshold.
-        assert_eq!(cache_stuck_verdict(&a, &aged(500, Some(limit - 1)), false), CacheStuckVerdict::Clear);
-        assert_eq!(cache_stuck_verdict(&a, &ElasticCacheAge::default(), false), CacheStuckVerdict::Clear);
+        assert_eq!(
+            cache_stuck_verdict(&a, &aged(500, Some(limit - 1)), false),
+            CacheStuckVerdict::Clear
+        );
+        assert_eq!(
+            cache_stuck_verdict(&a, &ElasticCacheAge::default(), false),
+            CacheStuckVerdict::Clear
+        );
         // Past it, with a run starting for the files: neither opened nor closed.
-        assert_eq!(cache_stuck_verdict(&a, &aged(2, Some(limit)), true), CacheStuckVerdict::Keep);
+        assert_eq!(
+            cache_stuck_verdict(&a, &aged(2, Some(limit)), true),
+            CacheStuckVerdict::Keep
+        );
         // Past it with nothing started: raised, and the reason is named.
-        let held = ElasticCacheAge { due_files: 0, due_bytes: 0, held_files: 1, oldest_secs: Some(limit + 3_600) };
+        let held = ElasticCacheAge {
+            due_files: 0,
+            due_bytes: 0,
+            held_files: 1,
+            oldest_secs: Some(limit + 3_600),
+        };
         match cache_stuck_verdict(&a, &held, false) {
             CacheStuckVerdict::Raise(text) => {
                 assert!(text.title.contains("media"), "{}", text.title);
@@ -10347,34 +12230,61 @@ pub(crate) mod tests {
             other => panic!("expected a raise, got {other:?}"),
         }
         a.unresolved_operation = true;
-        let CacheStuckVerdict::Raise(text) = cache_stuck_verdict(&a, &aged(2, Some(limit)), false) else {
+        let CacheStuckVerdict::Raise(text) = cache_stuck_verdict(&a, &aged(2, Some(limit)), false)
+        else {
             panic!("an unresolved operation past the threshold is stuck");
         };
-        assert!(text.detail.contains("an unresolved operation"), "{}", text.detail);
-        assert_eq!(text.params.get("cause").map(String::as_str), Some("unresolved_operation"));
+        assert!(
+            text.detail.contains("an unresolved operation"),
+            "{}",
+            text.detail
+        );
+        assert_eq!(
+            text.params.get("cause").map(String::as_str),
+            Some("unresolved_operation")
+        );
         // A minute later the sentence reads the same, so the coded row must
-        // too — or every probe would rewrite the open alert.
-        let CacheStuckVerdict::Raise(later) = cache_stuck_verdict(&a, &aged(2, Some(limit + 59)), false) else {
+        // too - or every probe would rewrite the open alert.
+        let CacheStuckVerdict::Raise(later) =
+            cache_stuck_verdict(&a, &aged(2, Some(limit + 59)), false)
+        else {
             panic!("still stuck");
         };
-        assert_eq!(later, text, "a probe a minute later leaves the alert as it was");
+        assert_eq!(
+            later, text,
+            "a probe a minute later leaves the alert as it was"
+        );
 
         // No age rule still leaves four cooldowns; a daily window adds a day.
         a.mover.min_age_secs = 0;
-        assert_eq!(cache_stuck_after_secs(&a), 4 * MOVER_RETRIGGER_COOLDOWN.as_secs());
+        assert_eq!(
+            cache_stuck_after_secs(&a),
+            4 * MOVER_RETRIGGER_COOLDOWN.as_secs()
+        );
         a.mover.min_age_secs = 7_200;
-        a.mover.schedule = Some(NasSchedule { every: "daily".into(), hour: 3, ..Default::default() });
+        a.mover.schedule = Some(NasSchedule {
+            every: "daily".into(),
+            hour: 3,
+            ..Default::default()
+        });
         a.mover.schedule_enabled = true;
         assert_eq!(cache_stuck_after_secs(&a), 8 * 3_600 + 86_400);
     }
 
-    /// The parity rule of §5.3, as a REFUSAL with the disk named — the exact
+    /// The parity rule of §5.3, as a REFUSAL with the disk named - the exact
     /// case n08b's step 3 shows.
     #[test]
     fn a_parity_disk_smaller_than_the_largest_data_disk_is_refused_by_name() {
         let data = vec![disk("sdl", 8 * TB), disk("sdn", 4 * TB)];
         let small = vec![disk("sdo", 4 * TB)];
-        let refusals = layout_refusals("archiwum", &data, &small, &[], &BTreeSet::new(), &BTreeSet::new());
+        let refusals = layout_refusals(
+            "archiwum",
+            &data,
+            &small,
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
         let parity = refusals
             .iter()
             .find(|r| r.code == "parity_too_small")
@@ -10384,9 +12294,16 @@ pub(crate) mod tests {
         assert!(parity.detail.contains("8.0 TB"), "{}", parity.detail);
         assert!(parity.detail.contains("4.0 TB"), "{}", parity.detail);
 
-        // Equal is enough — the rule is "at least as large", not "larger".
+        // Equal is enough - the rule is "at least as large", not "larger".
         let equal = vec![disk("sdm", 8 * TB)];
-        let refusals = layout_refusals("archiwum", &data, &equal, &[], &BTreeSet::new(), &BTreeSet::new());
+        let refusals = layout_refusals(
+            "archiwum",
+            &data,
+            &equal,
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
         assert!(
             !refusals.iter().any(|r| r.code == "parity_too_small"),
             "{refusals:?}"
@@ -10401,7 +12318,14 @@ pub(crate) mod tests {
 
         // Both parity disks are judged, not just the first.
         let mixed = vec![disk("sdm", 8 * TB), disk("sdo", 4 * TB)];
-        let refusals = layout_refusals("archiwum", &data, &mixed, &[], &BTreeSet::new(), &BTreeSet::new());
+        let refusals = layout_refusals(
+            "archiwum",
+            &data,
+            &mixed,
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        );
         let named: Vec<&str> = refusals
             .iter()
             .filter(|r| r.code == "parity_too_small")
@@ -10441,7 +12365,11 @@ pub(crate) mod tests {
                 .unwrap_or_else(|| panic!("{name} was not refused: {refusals:?}"))
         };
         assert_eq!(by("sda").code, "disk_in_use");
-        assert!(by("sda").detail.contains("ZFS pool tank"), "{}", by("sda").detail);
+        assert!(
+            by("sda").detail.contains("ZFS pool tank"),
+            "{}",
+            by("sda").detail
+        );
         // The spare is reported AS a spare, not as an ordinary pool member:
         // an admin told "member of tank" would go looking in the data vdevs.
         assert!(
@@ -10449,16 +12377,37 @@ pub(crate) mod tests {
             "{}",
             by("sdb").detail
         );
-        assert!(by("sdc").detail.contains("running system"), "{}", by("sdc").detail);
+        assert!(
+            by("sdc").detail.contains("running system"),
+            "{}",
+            by("sdc").detail
+        );
 
         // An array already holding the disk refuses it too, with its own code
-        // path — the inventory cannot know about other arrays.
+        // path - the inventory cannot know about other arrays.
         let free = disk("sdd", 8 * TB);
         let taken: BTreeSet<String> = ["id-sdd".to_string()].into_iter().collect();
-        let refusals = layout_refusals("archiwum", &[free.clone()], &[], &[], &taken, &BTreeSet::new());
-        assert!(refusals.iter().any(|r| r.detail.contains("another Elastic Array")));
+        let refusals = layout_refusals(
+            "archiwum",
+            &[free.clone()],
+            &[],
+            &[],
+            &taken,
+            &BTreeSet::new(),
+        );
+        assert!(refusals
+            .iter()
+            .any(|r| r.detail.contains("another Elastic Array")));
         // …and with nothing taken, the same disk passes.
-        assert!(layout_refusals("archiwum", &[free], &[], &[], &BTreeSet::new(), &BTreeSet::new()).is_empty());
+        assert!(layout_refusals(
+            "archiwum",
+            &[free],
+            &[],
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new()
+        )
+        .is_empty());
     }
 
     /// An array may not take the mountpoint of a ZFS pool.
@@ -10473,8 +12422,7 @@ pub(crate) mod tests {
         let pools: BTreeSet<String> = ["tank".to_string(), "media".to_string()]
             .into_iter()
             .collect();
-        let refusals =
-            layout_refusals("media", &data, &[], &[], &BTreeSet::new(), &pools);
+        let refusals = layout_refusals("media", &data, &[], &[], &BTreeSet::new(), &pools);
         let taken = refusals
             .iter()
             .find(|r| r.code == "name_taken")
@@ -10492,14 +12440,21 @@ pub(crate) mod tests {
     fn layout_refuses_internal_mount_roots_but_accepts_distinct_name() {
         let data = vec![disk("sdg", 8 * TB)];
         for name in ["tentanas", "tentanas-branches"] {
-            let refusals = layout_refusals(
-                name, &data, &[], &[], &BTreeSet::new(), &BTreeSet::new(),
-            );
-            assert!(refusals.iter().any(|refusal| refusal.code == "name_invalid"));
+            let refusals =
+                layout_refusals(name, &data, &[], &[], &BTreeSet::new(), &BTreeSet::new());
+            assert!(refusals
+                .iter()
+                .any(|refusal| refusal.code == "name_invalid"));
         }
         assert!(layout_refusals(
-            "tentanas-data", &data, &[], &[], &BTreeSet::new(), &BTreeSet::new(),
-        ).is_empty());
+            "tentanas-data",
+            &data,
+            &[],
+            &[],
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+        )
+        .is_empty());
     }
 
     #[test]
@@ -10539,11 +12494,33 @@ pub(crate) mod tests {
                 );
 
                 if first_role == 2 && second_role == 2 {
-                    assert!(plan.refusals.iter().any(|refusal| refusal.code == "too_many_cache_disks"), "{:?}", plan.refusals);
+                    assert!(
+                        plan.refusals
+                            .iter()
+                            .any(|refusal| refusal.code == "too_many_cache_disks"),
+                        "{:?}",
+                        plan.refusals
+                    );
                 } else {
-                    assert_eq!(plan.refusals.len(), 1, "{first_role}/{second_role}/{identity}: {:?}", plan.refusals);
+                    assert_eq!(
+                        plan.refusals.len(),
+                        1,
+                        "{first_role}/{second_role}/{identity}: {:?}",
+                        plan.refusals
+                    );
                 }
-                let refusal = plan.refusals.iter().find(|refusal| refusal.code == if first_role == 0 && second_role == 0 { "data_disks_same_device" } else { "disk_repeated" }).unwrap();
+                let refusal = plan
+                    .refusals
+                    .iter()
+                    .find(|refusal| {
+                        refusal.code
+                            == if first_role == 0 && second_role == 0 {
+                                "data_disks_same_device"
+                            } else {
+                                "disk_repeated"
+                            }
+                    })
+                    .unwrap();
                 assert_eq!(
                     refusal.code,
                     if first_role == 0 && second_role == 0 {
@@ -10614,7 +12591,10 @@ pub(crate) mod tests {
 
     #[test]
     fn layout_plan_rejects_more_than_one_cache_disk() {
-        let disks: Vec<NasDisk> = ["sdx", "sdy", "sdz"].into_iter().map(|name| disk(name, 8 * TB)).collect();
+        let disks: Vec<NasDisk> = ["sdx", "sdy", "sdz"]
+            .into_iter()
+            .map(|name| disk(name, 8 * TB))
+            .collect();
         let plan = plan_layout(
             "media",
             "xfs",
@@ -10626,7 +12606,10 @@ pub(crate) mod tests {
             &[],
             &Tools::for_preview(),
         );
-        assert!(plan.refusals.iter().any(|r| r.code == "too_many_cache_disks"));
+        assert!(plan
+            .refusals
+            .iter()
+            .any(|r| r.code == "too_many_cache_disks"));
     }
 
     #[test]
@@ -10675,8 +12658,8 @@ pub(crate) mod tests {
     /// Two inventory rows that are one piece of hardware are refused as data
     /// disks.
     ///
-    /// MEASURED (2026-09-06, snapraid 14.7): snapraid refuses this itself —
-    /// `Disks 'X' and 'Y' are on the same device.` — but only on the first
+    /// MEASURED (2026-09-06, snapraid 14.7): snapraid refuses this itself -
+    /// `Disks 'X' and 'Y' are on the same device.` - but only on the first
     /// sync, which is after every disk has been erased. `disk_repeated` does
     /// not catch it, because the two rows have different ids; what they share
     /// is a WWN, a serial or a path.
@@ -10698,11 +12681,22 @@ pub(crate) mod tests {
             .iter()
             .find(|r| r.code == "data_disks_same_device")
             .expect("one device behind two rows has to be refused");
-        assert!(same.detail.contains("sdg") && same.detail.contains("sdh"), "{}", same.detail);
-        assert!(same.detail.contains("WWN"), "the shared identity is named: {}", same.detail);
-        // The ids differ, so `disk_repeated` genuinely does not see this —
+        assert!(
+            same.detail.contains("sdg") && same.detail.contains("sdh"),
+            "{}",
+            same.detail
+        );
+        assert!(
+            same.detail.contains("WWN"),
+            "the shared identity is named: {}",
+            same.detail
+        );
+        // The ids differ, so `disk_repeated` genuinely does not see this -
         // which is the reason the new rule exists.
-        assert!(!refusals.iter().any(|r| r.code == "disk_repeated"), "{refusals:?}");
+        assert!(
+            !refusals.iter().any(|r| r.code == "disk_repeated"),
+            "{refusals:?}"
+        );
 
         // A serial and a bare device path catch it too.
         let mut a2 = disk("sdg", 8 * TB);
@@ -10712,7 +12706,10 @@ pub(crate) mod tests {
         assert!(same_device(&a2, &b2).is_some());
         let mut c = disk("sdg", 8 * TB);
         c.name = "sdz".to_string();
-        assert!(same_device(&disk("sdg", 8 * TB), &c).is_some(), "same /dev path");
+        assert!(
+            same_device(&disk("sdg", 8 * TB), &c).is_some(),
+            "same /dev path"
+        );
 
         // …and two ordinary disks that simply report nothing are NOT the same
         // device. This is the assertion that keeps the rule from refusing
@@ -10748,7 +12745,11 @@ pub(crate) mod tests {
         // every healthy node broken, and it is the only assertion here that
         // fails against that implementation.
         assert_eq!(
-            probe_verdict(1, "Self-test...\nYou must have at least 2 'content' files in different disks.", ""),
+            probe_verdict(
+                1,
+                "Self-test...\nYou must have at least 2 'content' files in different disks.",
+                ""
+            ),
             ToolHealth::Working,
             "exit 1 is what a WORKING snapraid returns on this probe"
         );
@@ -10772,7 +12773,10 @@ pub(crate) mod tests {
             let ToolHealth::Broken(why) = probe_verdict(code, "Self-test...", "") else {
                 panic!("a snapraid killed by a signal is not working (code {code})");
             };
-            assert!(why.text.contains("-O2"), "the fix has to be in the sentence: {why:?}");
+            assert!(
+                why.text.contains("-O2"),
+                "the fix has to be in the sentence: {why:?}"
+            );
             assert!(
                 why.text.contains("look protected"),
                 "and so has the consequence: {why:?}"
@@ -10783,16 +12787,25 @@ pub(crate) mod tests {
         let ToolHealth::Broken(why) = probe_verdict(139, "", "") else {
             unreachable!()
         };
-        assert!(why.text.contains("signal 11"), "SIGSEGV should be named: {why:?}");
-        assert_eq!(why.reasons[0].params.get("signal").map(String::as_str), Some("11"));
+        assert!(
+            why.text.contains("signal 11"),
+            "SIGSEGV should be named: {why:?}"
+        );
+        assert_eq!(
+            why.reasons[0].params.get("signal").map(String::as_str),
+            Some("11")
+        );
 
         // `Self-test...` is NOT the discriminator: both builds print it, so a
         // verdict that keyed on it would call the crashing build healthy.
-        assert_eq!(probe_verdict(139, "Self-test...", ""), probe_verdict(139, "", ""));
+        assert_eq!(
+            probe_verdict(139, "Self-test...", ""),
+            probe_verdict(139, "", "")
+        );
     }
 
     /// The probe's configuration is one snapraid gets far enough into to
-    /// crash — which is the only thing that makes the probe worth running.
+    /// crash - which is the only thing that makes the probe worth running.
     #[test]
     fn the_probe_config_reaches_snapraids_own_diagnostics() {
         let dir = std::path::Path::new("/tmp/probe");
@@ -10806,7 +12819,8 @@ pub(crate) mod tests {
         assert_eq!(directive("data "), 1, "{text}");
         assert_eq!(directive("blocksize "), 1, "{text}");
         assert!(
-            text.lines().all(|l| l.is_empty() || !l.starts_with(char::is_whitespace)),
+            text.lines()
+                .all(|l| l.is_empty() || !l.starts_with(char::is_whitespace)),
             "no directive may be indented:\n{text}"
         );
         assert!(text.contains("/tmp/probe/"), "{text}");
@@ -10880,16 +12894,26 @@ pub(crate) mod tests {
         // owner's node (2026-09-15), where those three names are real array
         // members: `sdl is not among the disks the plan erases:
         // ["/dev/disk/by-id/wwn-0x5000cca0bef1bcce", …]`.
-        let mut expected: Vec<String> =
-            [disk("sdl", 8 * TB), disk("sdn", 4 * TB), disk("sdm", 8 * TB)]
-                .iter()
-                .map(branch_device)
-                .collect();
+        let mut expected: Vec<String> = [
+            disk("sdl", 8 * TB),
+            disk("sdn", 4 * TB),
+            disk("sdm", 8 * TB),
+        ]
+        .iter()
+        .map(branch_device)
+        .collect();
         expected.sort();
         let mut got = wiped.clone();
         got.sort();
-        assert_eq!(got, expected, "the plan erases exactly the three disks it was given");
-        assert!(plan.steps_preview.contains("WIPE"), "{}", plan.steps_preview);
+        assert_eq!(
+            got, expected,
+            "the plan erases exactly the three disks it was given"
+        );
+        assert!(
+            plan.steps_preview.contains("WIPE"),
+            "{}",
+            plan.steps_preview
+        );
         assert!(
             plan.steps_preview.contains("/mnt/archiwum"),
             "the union has to be in the plan: {}",
@@ -10923,7 +12947,7 @@ pub(crate) mod tests {
     ///
     /// The protocol says an empty `refusals` means the create button is live.
     /// The version without these checks let `btrfs` through every rule, fail
-    /// inside the helper, and come back with no refusals at all — an enabled
+    /// inside the helper, and come back with no refusals at all - an enabled
     /// button over a plan the node had already declined to build. Each
     /// assertion below fails against that version.
     #[test]
@@ -10946,7 +12970,10 @@ pub(crate) mod tests {
 
         let refused = plan("btrfs", &[]);
         assert!(
-            refused.refusals.iter().any(|r| r.code == "filesystem_invalid"),
+            refused
+                .refusals
+                .iter()
+                .any(|r| r.code == "filesystem_invalid"),
             "{:?}",
             refused.refusals
         );
@@ -10956,7 +12983,7 @@ pub(crate) mod tests {
         );
 
         // Known filesystem, absent mkfs: a different code, because it is a
-        // different thing to fix — install a package, not pick another
+        // different thing to fix - install a package, not pick another
         // filesystem.
         let unavailable = plan("ext4", &["xfs".to_string()]);
         assert!(
@@ -10967,7 +12994,10 @@ pub(crate) mod tests {
             "{:?}",
             unavailable.refusals
         );
-        assert!(unavailable.refusals.iter().all(|r| r.code != "filesystem_invalid"));
+        assert!(unavailable
+            .refusals
+            .iter()
+            .all(|r| r.code != "filesystem_invalid"));
 
         // Available: no refusal at all, and the plan is built.
         let ok = plan("ext4", &["xfs".to_string(), "ext4".to_string()]);
@@ -10975,7 +13005,7 @@ pub(crate) mod tests {
         assert!(!ok.steps_preview.is_empty());
 
         // An empty availability list means nobody probed, and that must not
-        // refuse everything — otherwise a node whose Environment tab has not
+        // refuse everything - otherwise a node whose Environment tab has not
         // run yet could never create an array.
         let unprobed = plan("ext4", &[]);
         assert!(unprobed.refusals.is_empty(), "{:?}", unprobed.refusals);
@@ -10983,7 +13013,11 @@ pub(crate) mod tests {
         // An empty filesystem is the wizard's default, not an error.
         let defaulted = plan("", &[]);
         assert!(defaulted.refusals.is_empty(), "{:?}", defaulted.refusals);
-        assert!(defaulted.steps_preview.contains("mkfs.xfs"), "{}", defaulted.steps_preview);
+        assert!(
+            defaulted.steps_preview.contains("mkfs.xfs"),
+            "{}",
+            defaulted.steps_preview
+        );
     }
 
     /// The union's REAL top level, joined with the policies this node stored.
@@ -10997,7 +13031,7 @@ pub(crate) mod tests {
         for name in ["filmy", "foto", "backup", "lost+found"] {
             std::fs::create_dir(union.path().join(name)).expect("mkdir");
         }
-        // Files at the union root are not folders — snapraid's own content
+        // Files at the union root are not folders - snapraid's own content
         // file sits there on every array with parity.
         std::fs::write(union.path().join("snapraid.content"), b"x").expect("write");
         let stored = BTreeMap::from([
@@ -11021,7 +13055,9 @@ pub(crate) mod tests {
         assert_eq!(filmy.cache_policy, "yes");
         assert_eq!(filmy.share_id, "share-1");
         assert_eq!(filmy.share_label, "Filmy");
-        assert!(folders.iter().all(|f| f.name == "filmy" || f.share_id.is_empty()));
+        assert!(folders
+            .iter()
+            .all(|f| f.name == "filmy" || f.share_id.is_empty()));
 
         let mut row = array();
         row.folders = folders;
@@ -11029,12 +13065,14 @@ pub(crate) mod tests {
         let rules = row.mover_rules();
         assert_eq!(rules.pinned_folders, vec!["foto".to_string()]);
         assert_eq!(rules.eager_folders, vec!["backup".to_string()]);
-        rules.validate().expect("the helper accepts what discovery produced");
+        rules
+            .validate()
+            .expect("the helper accepts what discovery produced");
     }
 
     /// The distinction the rest of this file makes about bytes, made about
     /// folders: §3.4 forbids fstab, so before TentaNas mounts the branches
-    /// `/mnt/<array>` is an ordinary EMPTY directory of the root filesystem —
+    /// `/mnt/<array>` is an ordinary EMPTY directory of the root filesystem -
     /// and a `read_dir` of it succeeds. Reading that as "this array has no
     /// folders" would publish an empty table for an array full of them.
     #[test]
@@ -11051,7 +13089,7 @@ pub(crate) mod tests {
         assert_eq!(folders.len(), 1);
         assert_eq!(folders[0].cache_policy, "only");
 
-        // 2. The union directory exists and is empty — the cold-boot shape,
+        // 2. The union directory exists and is empty - the cold-boot shape,
         //    and the one that reads as a successful measurement of zero.
         let empty = tempfile::TempDir::new().expect("tempdir");
         let (cold, cold_known) = folders_of(empty.path(), &stored, &shares);
@@ -11119,13 +13157,22 @@ pub(crate) mod tests {
         for good in ["foto", "Moje Filmy", ".ukryty", "a-b_c.d"] {
             assert!(folder_name_valid(good), "{good}");
         }
-        for bad in ["", ".", "..", "a/b", "/foto", "foto\n", "foto\0", &"x".repeat(256)] {
+        for bad in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "/foto",
+            "foto\n",
+            "foto\0",
+            &"x".repeat(256),
+        ] {
             assert!(!folder_name_valid(bad), "{bad:?}");
         }
     }
 
     /// The row is the single source of the spec, and the spec is what the
-    /// plan is built from — so a folder's cache policy reaches the mover
+    /// plan is built from - so a folder's cache policy reaches the mover
     /// rules and the cache reaches the union.
     #[test]
     fn the_row_produces_a_spec_whose_union_holds_the_cache_and_the_data_disks() {
@@ -11142,7 +13189,7 @@ pub(crate) mod tests {
         assert_eq!(spec.parity.len(), 1);
         assert_eq!(spec.snapraid.scrub_percent, 8);
 
-        // The folders' cache policies become mover rules and nothing else —
+        // The folders' cache policies become mover rules and nothing else -
         // mergerfs cannot express them.
         let rules = a.mover_rules();
         assert_eq!(rules.pinned_folders, vec!["foto".to_string()]);
@@ -11166,7 +13213,7 @@ pub(crate) mod tests {
     }
 
     /// An array owns every alert key it could open, so dissolving it can
-    /// close all of them — including the per-disk ones.
+    /// close all of them - including the per-disk ones.
     #[test]
     fn an_array_owns_one_alert_key_per_disk_plus_its_two_array_wide_ones() {
         let a = array();
@@ -11182,7 +13229,10 @@ pub(crate) mod tests {
         }
         // Keys are per array as well as per disk: two arrays with a disk of
         // the same name do not share one row.
-        assert_ne!(branch_alert_key("media", "sdg"), branch_alert_key("archiwum", "sdg"));
+        assert_ne!(
+            branch_alert_key("media", "sdg"),
+            branch_alert_key("archiwum", "sdg")
+        );
     }
 
     /// The wire shape carries the measurements it has and admits the ones it
@@ -11200,7 +13250,14 @@ pub(crate) mod tests {
         // cannot see is 'unknown', never 'ok'.
         let observed = all_mounted(&a, 18 * 1024 * 1024 * 1024);
         let state = array_state(&a, &observed, &installed_all);
-        let wire = to_protocol(&a, &disks, &observed, true, "12.3", (state.0, state.1.text.as_str()));
+        let wire = to_protocol(
+            &a,
+            &disks,
+            &observed,
+            true,
+            "12.3",
+            (state.0, state.1.text.as_str()),
+        );
 
         assert_eq!(wire.kind, "elastic-array");
         assert_eq!(wire.union_path, "/mnt/media");
@@ -11217,7 +13274,7 @@ pub(crate) mod tests {
         // not capacity. And it is the SUM of the branches: MEASURED
         // (2026-09-06, mergerfs 2.42.0) `df` on the union would have reported
         // one branch, i.e. 4 TB, so a union-derived figure and this one
-        // differ by a whole disk — which is what makes this assertion able to
+        // differ by a whole disk - which is what makes this assertion able to
         // see the mistake at all.
         assert_eq!(wire.usable_bytes, Some(8 * TB));
         assert_eq!(
@@ -11227,14 +13284,20 @@ pub(crate) mod tests {
         );
         assert!(wire.data_disks.iter().all(|b| b.size_bytes == Some(4 * TB)));
         assert_eq!(wire.cache_size_bytes, Some(1_000_000_000_000));
-        assert_eq!(wire.protection.cache_unprotected_bytes, Some(18 * 1024 * 1024 * 1024));
+        assert_eq!(
+            wire.protection.cache_unprotected_bytes,
+            Some(18 * 1024 * 1024 * 1024)
+        );
         assert_eq!(wire.snapraid.parity_errors, Some(0));
-        assert_eq!(wire.snapraid.config_path, "/etc/tentanas/snapraid-media.conf");
+        assert_eq!(
+            wire.snapraid.config_path,
+            "/etc/tentanas/snapraid-media.conf"
+        );
         assert_eq!(wire.folders.len(), 3);
         assert_eq!(wire.folders[0].path, "/mnt/media/filmy");
 
         // One unreadable data branch makes the CAPACITY unknown rather than
-        // smaller — a total that silently dropped a disk would be wrong in the
+        // smaller - a total that silently dropped a disk would be wrong in the
         // direction nobody notices.
         let mut partial = observed.clone();
         partial.probes.insert(
@@ -11273,10 +13336,21 @@ pub(crate) mod tests {
             started_at: store::now(),
             ..Default::default()
         };
-        store::insert_job(&db, &job, Some(&jobs::ElasticJobIntent::Create(spec.clone()))).unwrap();
-        let saved = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        store::insert_job(
+            &db,
+            &job,
+            Some(&jobs::ElasticJobIntent::Create(spec.clone())),
+        )
+        .unwrap();
+        let saved = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         let mut result = ready_result(&spec);
-        let measured_cache = result.disks.iter_mut().find(|disk| disk.role == ElasticRole::Cache).unwrap();
+        let measured_cache = result
+            .disks
+            .iter_mut()
+            .find(|disk| disk.role == ElasticRole::Cache)
+            .unwrap();
         measured_cache.size_bytes = None;
         measured_cache.used_bytes = None;
         measured_cache.free_bytes = None;
@@ -11290,7 +13364,7 @@ pub(crate) mod tests {
     ///
     /// The point of the test is the ORDER: an unmounted data disk outranks
     /// everything else, because a union with a hole in it is the fault an
-    /// admin has to see first — and a green card over one would be the
+    /// admin has to see first - and a green card over one would be the
     /// quietest possible way to lose files.
     #[test]
     fn the_card_status_reports_the_worst_thing_it_can_see() {
@@ -11377,14 +13451,35 @@ pub(crate) mod tests {
     #[test]
     fn capabilities_code_each_missing_part() {
         let code = |code: &str, params: &[(&str, &str)]| {
-            super::super::disks::coded_reason(code, &params.iter().map(|(k, v)| (*k, v.to_string())).collect::<Vec<_>>())
+            super::super::disks::coded_reason(
+                code,
+                &params
+                    .iter()
+                    .map(|(k, v)| (*k, v.to_string()))
+                    .collect::<Vec<_>>(),
+            )
         };
         let features = vec![
-            FeatureState { id: MERGERFS_FEATURE_ID.to_string(), status: "ok".to_string(), ..Default::default() },
-            FeatureState { id: SNAPRAID_FEATURE_ID.to_string(), status: "broken".to_string(), detail: "killed".to_string(), ..Default::default() },
+            FeatureState {
+                id: MERGERFS_FEATURE_ID.to_string(),
+                status: "ok".to_string(),
+                ..Default::default()
+            },
+            FeatureState {
+                id: SNAPRAID_FEATURE_ID.to_string(),
+                status: "broken".to_string(),
+                detail: "killed".to_string(),
+                ..Default::default()
+            },
         ];
         let caps = capabilities(&features, &|_| true);
-        assert_eq!(caps.reasons, vec![code("elastic_tool_unavailable", &[("tool", "snapraid"), ("status", "broken")])]);
+        assert_eq!(
+            caps.reasons,
+            vec![code(
+                "elastic_tool_unavailable",
+                &[("tool", "snapraid"), ("status", "broken")]
+            )]
+        );
         assert_eq!(caps.detail, "snapraid: killed");
 
         let caps = capabilities(&[], &|_| false);
@@ -11399,28 +13494,54 @@ pub(crate) mod tests {
 
         // Everything there: no reason, no sentence.
         let all_ok = vec![
-            FeatureState { id: MERGERFS_FEATURE_ID.to_string(), status: "ok".to_string(), ..Default::default() },
-            FeatureState { id: SNAPRAID_FEATURE_ID.to_string(), status: "ok".to_string(), ..Default::default() },
+            FeatureState {
+                id: MERGERFS_FEATURE_ID.to_string(),
+                status: "ok".to_string(),
+                ..Default::default()
+            },
+            FeatureState {
+                id: SNAPRAID_FEATURE_ID.to_string(),
+                status: "ok".to_string(),
+                ..Default::default()
+            },
         ];
         let caps = capabilities(&all_ok, &|fs| fs == "ext4");
-        assert!(caps.reasons.is_empty() && caps.detail.is_empty(), "{caps:?}");
+        assert!(
+            caps.reasons.is_empty() && caps.detail.is_empty(),
+            "{caps:?}"
+        );
     }
 
     fn branch_names_array() -> ElasticArrayRow {
         let mut branches: Vec<BranchRow> = (1..=10)
-            .map(|i| BranchRow { disk_id: format!("id-d{i}"), name: format!("d{i}"), role: "data".to_string(), ..Default::default() })
+            .map(|i| BranchRow {
+                disk_id: format!("id-d{i}"),
+                name: format!("d{i}"),
+                role: "data".to_string(),
+                ..Default::default()
+            })
             .collect();
-        branches.push(BranchRow { disk_id: "id-c1".to_string(), name: "c1".to_string(), role: "cache".to_string(), ..Default::default() });
+        branches.push(BranchRow {
+            disk_id: "id-c1".to_string(),
+            name: "c1".to_string(),
+            role: "cache".to_string(),
+            ..Default::default()
+        });
         ElasticArrayRow {
             name: "media".to_string(),
             branches,
-            parity: vec![ParityRow { disk_id: "id-p1".to_string(), name: "parity1".to_string(), index: 1, ..Default::default() }],
+            parity: vec![ParityRow {
+                disk_id: "id-p1".to_string(),
+                name: "parity1".to_string(),
+                index: 1,
+                ..Default::default()
+            }],
             ..Default::default()
         }
     }
 
     /// R2-3: a sentence with a branch path names the member, never its slot
-    /// directory — `d1`, `d10` and `parity/1` included, for a known array and
+    /// directory - `d1`, `d10` and `parity/1` included, for a known array and
     /// an unknown one alike.
     #[test]
     fn branch_paths_in_a_sentence_name_the_disk_not_the_slot() {
@@ -11439,25 +13560,42 @@ pub(crate) mod tests {
                     parity parity disk no. 1:/snapraid.parity; \
                     gone a data disk of other:/y"
         );
-        for slot in ["/d1", "/d2", "/d7", "/d10", "/c1", "/parity/1", "tentanas-branches"] {
+        for slot in [
+            "/d1",
+            "/d2",
+            "/d7",
+            "/d10",
+            "/c1",
+            "/parity/1",
+            "tentanas-branches",
+        ] {
             assert!(!named.contains(slot), "{slot} left in: {named}");
         }
         // A sentence without a branch path is returned as it is.
-        assert_eq!(names.name("mkfs.xfs failed on sdb"), "mkfs.xfs failed on sdb");
+        assert_eq!(
+            names.name("mkfs.xfs failed on sdb"),
+            "mkfs.xfs failed on sdb"
+        );
         // Critic wave 7, MINOR 12: a directory that merely starts like a
         // branch is not that branch; a sentence's full stop ends one.
         assert_eq!(
             names.name("left /mnt/tentanas-branches/media/data/d1_old/x and /mnt/tentanas-branches/media/data/d1.bak"),
             "left a data disk of media:/x and a data disk of media"
         );
-        assert_eq!(names.name("mounted /mnt/tentanas-branches/media/data/d1."), "mounted data disk no. 1.");
+        assert_eq!(
+            names.name("mounted /mnt/tentanas-branches/media/data/d1."),
+            "mounted data disk no. 1."
+        );
 
         // What this read observed names the member first, as in the state
         // sentence.
         let array = branch_names_array();
         let mut observed = ArrayObservation::default();
-        observed.kernel_names.insert(data_branch_path("media", "d2"), "sdg".to_string());
-        let named = BranchNames::for_array(&array, &observed).name("io error at /mnt/tentanas-branches/media/data/d2/f");
+        observed
+            .kernel_names
+            .insert(data_branch_path("media", "d2"), "sdg".to_string());
+        let named = BranchNames::for_array(&array, &observed)
+            .name("io error at /mnt/tentanas-branches/media/data/d2/f");
         assert_eq!(named, "io error at data disk sdg:/f");
     }
 
@@ -11492,8 +13630,14 @@ pub(crate) mod tests {
             bytes: 32 * 1024 * 1024 * 1024,
             expected_uuid: uuid::Uuid::new_v4().to_string(),
         });
-        spec.owner = ElasticOwner { org_id: "orgtentanas-rig11".into(), addon_id: "addontentanas".into() };
-        ElasticJournalEntry { spec, union_mounted: Some(true) }
+        spec.owner = ElasticOwner {
+            org_id: "orgtentanas-rig11".into(),
+            addon_id: "addontentanas".into(),
+        };
+        ElasticJournalEntry {
+            spec,
+            union_mounted: Some(true),
+        }
     }
 
     /// The live inventory a member of `entry` would produce: same hardware
@@ -11522,7 +13666,10 @@ pub(crate) mod tests {
     }
 
     fn this_addon() -> ElasticOwner {
-        ElasticOwner { org_id: "org-default".into(), addon_id: "tentanas-8dd19dc4".into() }
+        ElasticOwner {
+            org_id: "org-default".into(),
+            addon_id: "tentanas-8dd19dc4".into(),
+        }
     }
 
     #[test]
@@ -11536,19 +13683,33 @@ pub(crate) mod tests {
         let candidate = &candidates[0];
         assert_eq!(candidate.status, "importable");
         assert_eq!(candidate.disks_matched, 3, "2 data + 1 parity");
-        assert_eq!((candidate.data_disks, candidate.parity_disks, candidate.cache_disks), (2, 1, 0));
+        assert_eq!(
+            (
+                candidate.data_disks,
+                candidate.parity_disks,
+                candidate.cache_disks
+            ),
+            (2, 1, 0)
+        );
         assert!(candidate.disks_missing.is_empty() && candidate.disks_reused.is_empty());
         assert!(candidate.union_mounted, "the union is still published");
-        // The dialog has to be able to say whose storage this is — in words.
+        // The dialog has to be able to say whose storage this is - in words.
         assert!(candidate.owner_foreign);
         // Another organisation's journal: a code, and nothing of that tenant
-        // — no name, and not its ids either, not even for a tooltip.
+        // - no name, and not its ids either, not even for a tooltip.
         assert_eq!(candidate.owner_kind, OWNER_KIND_OTHER_INSTALLATION);
         assert_eq!(candidate.owner_instance_name, "");
-        assert_eq!((candidate.owner_org_id.as_str(), candidate.owner_addon_id.as_str()), ("", ""));
+        assert_eq!(
+            (
+                candidate.owner_org_id.as_str(),
+                candidate.owner_addon_id.as_str()
+            ),
+            ("", "")
+        );
         assert!(candidate.detail.contains("re-owns"), "{}", candidate.detail);
         assert!(
-            !candidate.detail.contains("addontentanas") && !candidate.detail.contains("orgtentanas"),
+            !candidate.detail.contains("addontentanas")
+                && !candidate.detail.contains("orgtentanas"),
             "no owner id in the sentence: {}",
             candidate.detail
         );
@@ -11559,22 +13720,43 @@ pub(crate) mod tests {
     fn a_member_whose_filesystem_uuid_changed_refuses_the_adoption_and_is_named_as_reused() {
         let entry = lost_journal("media");
         let mut disks = member_disks(&entry);
-        // The disk came back — same serial, same WWN — carrying somebody
+        // The disk came back - same serial, same WWN - carrying somebody
         // else's filesystem. Hardware identity says "present", and that is
         // exactly the evidence an adoption may not act on.
         disks[0].fs_uuid = Some(uuid::Uuid::new_v4().to_string());
-        let candidates = import_candidates(&[entry.clone()], &[], &disks, &[], &this_addon(), &no_orgs());
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &[],
+            &disks,
+            &[],
+            &this_addon(),
+            &no_orgs(),
+        );
         let candidate = &candidates[0];
 
         assert_eq!(candidate.status, "incomplete");
         assert_eq!(candidate.disks_matched, 2);
-        assert_eq!(candidate.disks_reused.len(), 1, "{:?}", candidate.disks_reused);
-        assert!(candidate.disks_missing.is_empty(), "{:?}", candidate.disks_missing);
+        assert_eq!(
+            candidate.disks_reused.len(),
+            1,
+            "{:?}",
+            candidate.disks_reused
+        );
+        assert!(
+            candidate.disks_missing.is_empty(),
+            "{:?}",
+            candidate.disks_missing
+        );
         // The disk is present, so it carries the name the Disks tab shows for
-        // it, and its place in the array as data — never `d1 · <disk_id>`.
+        // it, and its place in the array as data - never `d1 · <disk_id>`.
         let reused = &candidate.disks_reused[0];
         assert_eq!(
-            (reused.name.as_str(), reused.role.as_str(), reused.index, reused.disk_name.as_str()),
+            (
+                reused.name.as_str(),
+                reused.role.as_str(),
+                reused.index,
+                reused.disk_name.as_str()
+            ),
             ("d1", "data", None, disks[0].name.as_str()),
             "the refusal names the disk"
         );
@@ -11588,7 +13770,10 @@ pub(crate) mod tests {
             )),
             "{refusal}"
         );
-        assert!(!refusal.contains("media-data"), "no disk id in the refusal: {refusal}");
+        assert!(
+            !refusal.contains("media-data"),
+            "no disk id in the refusal: {refusal}"
+        );
 
         // And the same disk present with NO readable signature at all is not
         // read as a match either.
@@ -11609,14 +13794,36 @@ pub(crate) mod tests {
         let disks = member_disks(&entry);
         let lost = "4b4b4b4b-4b4b-4b4b-8b4b-4b4b4b4b4b4b";
         let unreadable = [
-            ElasticUnreadableJournal { array_id: entry.spec.array_id.clone(), reason: "journal: unknown variant `exploded`".into() },
-            ElasticUnreadableJournal { array_id: lost.into(), reason: "journal: EOF while parsing".into() },
+            ElasticUnreadableJournal {
+                array_id: entry.spec.array_id.clone(),
+                reason: "journal: unknown variant `exploded`".into(),
+            },
+            ElasticUnreadableJournal {
+                array_id: lost.into(),
+                reason: "journal: EOF while parsing".into(),
+            },
         ];
-        let candidates = import_candidates(&[entry.clone()], &unreadable, &disks, &[], &this_addon(), &no_orgs());
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &unreadable,
+            &disks,
+            &[],
+            &this_addon(),
+            &no_orgs(),
+        );
         assert_eq!(candidates.len(), 2);
-        assert_eq!((candidates[0].status.as_str(), candidates[0].detail.as_str()), ("unreadable", "journal: unknown variant `exploded`"));
+        assert_eq!(
+            (candidates[0].status.as_str(), candidates[0].detail.as_str()),
+            ("unreadable", "journal: unknown variant `exploded`")
+        );
         assert_eq!(candidates[0].name, "archiwum");
-        assert_eq!((candidates[1].array_id.as_str(), candidates[1].status.as_str()), (lost, "unreadable"));
+        assert_eq!(
+            (
+                candidates[1].array_id.as_str(),
+                candidates[1].status.as_str()
+            ),
+            (lost, "unreadable")
+        );
         // The file name is the array's UUID, and a UUID is not a name.
         assert_eq!(candidates[1].name, "");
         assert!(candidates[1].detail.contains("EOF"));
@@ -11634,7 +13841,7 @@ pub(crate) mod tests {
         assert_eq!(candidate.status, "incomplete");
         assert_eq!(candidate.disks_matched, 2);
         // Gone means no kernel name: its place in the array and the serial on
-        // the drive, as data the dialog words — never a Polish sentence, and
+        // the drive, as data the dialog words - never a Polish sentence, and
         // never the journal's disk id.
         assert_eq!(
             candidate.disks_missing,
@@ -11662,7 +13869,8 @@ pub(crate) mod tests {
 
         let by_id = import_candidates(
             &[entry.clone()],
-            &[], &disks,
+            &[],
+            &disks,
             &[(entry.spec.array_id.clone(), "produkt".to_string())],
             &owner,
             &no_orgs(),
@@ -11671,17 +13879,25 @@ pub(crate) mod tests {
         assert!(import_selection(&by_id, &entry.spec.array_id, "produkt").is_err());
 
         // A DIFFERENT array already holds the name. The name column is UNIQUE
-        // per node, so the adoption could not be written — and the sentence
+        // per node, so the adoption could not be written - and the sentence
         // has to say which of the two reasons it is.
         let by_name = import_candidates(
             &[entry.clone()],
-            &[], &disks,
-            &[("11111111-1111-4111-8111-111111111111".to_string(), "produkt".to_string())],
+            &[],
+            &disks,
+            &[(
+                "11111111-1111-4111-8111-111111111111".to_string(),
+                "produkt".to_string(),
+            )],
             &owner,
             &no_orgs(),
         );
         assert_eq!(by_name[0].status, "already_known");
-        assert!(by_name[0].detail.contains("already uses this name"), "{}", by_name[0].detail);
+        assert!(
+            by_name[0].detail.contains("already uses this name"),
+            "{}",
+            by_name[0].detail
+        );
     }
 
     /// The array that already holds the name may be ANOTHER organisation's
@@ -11693,32 +13909,54 @@ pub(crate) mod tests {
         let entry = lost_journal("ksiegowosc");
         let clash = import_candidates(
             &[entry.clone()],
-            &[], &member_disks(&entry),
-            &[("22222222-2222-4222-8222-222222222222".to_string(), "ksiegowosc".to_string())],
+            &[],
+            &member_disks(&entry),
+            &[(
+                "22222222-2222-4222-8222-222222222222".to_string(),
+                "ksiegowosc".to_string(),
+            )],
             &this_addon(),
             &no_orgs(),
         );
         assert_eq!(clash[0].status, "already_known");
-        assert!(!clash[0].detail.contains("ksiegowosc"), "{}", clash[0].detail);
+        assert!(
+            !clash[0].detail.contains("ksiegowosc"),
+            "{}",
+            clash[0].detail
+        );
         assert!(!clash[0].detail.contains("22222222"), "{}", clash[0].detail);
     }
 
     #[test]
     fn the_apply_gate_refuses_a_mistyped_name_and_an_array_the_fresh_scan_no_longer_sees() {
         let entry = lost_journal("media");
-        let candidates = import_candidates(&[entry.clone()], &[], &member_disks(&entry), &[], &this_addon(), &no_orgs());
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &[],
+            &member_disks(&entry),
+            &[],
+            &this_addon(),
+            &no_orgs(),
+        );
 
         let typo = import_selection(&candidates, &entry.spec.array_id, "Media")
             .expect_err("the retyped name must match exactly")
             .to_string();
-        assert_eq!(typo, "refusal:confirm_mismatch The typed confirmation does not match the name");
+        assert_eq!(
+            typo,
+            "refusal:confirm_mismatch The typed confirmation does not match the name"
+        );
 
         // Nothing is adopted on a name alone: the array is addressed by id,
         // and an id the fresh scan does not carry is gone.
-        let vanished = import_selection(&candidates, "11111111-1111-4111-8111-111111111111", "media")
-            .expect_err("an array with no journal cannot be adopted")
-            .to_string();
-        assert!(vanished.starts_with("refusal:elastic_journal_gone "), "{vanished}");
+        let vanished =
+            import_selection(&candidates, "11111111-1111-4111-8111-111111111111", "media")
+                .expect_err("an array with no journal cannot be adopted")
+                .to_string();
+        assert!(
+            vanished.starts_with("refusal:elastic_journal_gone "),
+            "{vanished}"
+        );
     }
 
     #[test]
@@ -11727,13 +13965,31 @@ pub(crate) mod tests {
         // journal owner is already ours, so there is nothing to re-own.
         let mut entry = lost_journal("media");
         entry.spec.owner = this_addon();
-        let candidates = import_candidates(&[entry.clone()], &[], &member_disks(&entry), &[], &this_addon(), &no_orgs());
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &[],
+            &member_disks(&entry),
+            &[],
+            &this_addon(),
+            &no_orgs(),
+        );
 
         assert_eq!(candidates[0].status, "importable");
-        assert!(!candidates[0].owner_foreign, "this instance's own journal is not foreign");
+        assert!(
+            !candidates[0].owner_foreign,
+            "this instance's own journal is not foreign"
+        );
         assert_eq!(candidates[0].owner_kind, OWNER_KIND_THIS_INSTANCE);
-        assert!(!candidates[0].detail.contains("re-owns"), "{}", candidates[0].detail);
-        assert!(candidates[0].detail.contains("already names this instance"), "{}", candidates[0].detail);
+        assert!(
+            !candidates[0].detail.contains("re-owns"),
+            "{}",
+            candidates[0].detail
+        );
+        assert!(
+            candidates[0].detail.contains("already names this instance"),
+            "{}",
+            candidates[0].detail
+        );
     }
 
     /// The owner ids reach the client only for the asking organisation's own
@@ -11741,16 +13997,38 @@ pub(crate) mod tests {
     #[test]
     fn owner_ids_are_sent_only_for_an_owner_of_the_asking_organisation() {
         let mut entry = lost_journal("media");
-        entry.spec.owner = ElasticOwner { org_id: this_addon().org_id, addon_id: "tentanas-old".into() };
-        let candidates = import_candidates(&[entry.clone()], &[], &member_disks(&entry), &[], &this_addon(), &no_orgs());
+        entry.spec.owner = ElasticOwner {
+            org_id: this_addon().org_id,
+            addon_id: "tentanas-old".into(),
+        };
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &[],
+            &member_disks(&entry),
+            &[],
+            &this_addon(),
+            &no_orgs(),
+        );
         assert_eq!(candidates[0].owner_kind, OWNER_KIND_THIS_ORG);
         assert_eq!(
-            (candidates[0].owner_org_id.as_str(), candidates[0].owner_addon_id.as_str()),
+            (
+                candidates[0].owner_org_id.as_str(),
+                candidates[0].owner_addon_id.as_str()
+            ),
             ("org-default", "tentanas-old")
         );
-        let other = ElasticOwner { org_id: "org-b".into(), addon_id: "nas-9".into() };
-        assert_eq!(owner_ids_for(OWNER_KIND_OTHER_INSTALLATION, &other), (String::new(), String::new()));
-        assert_eq!(owner_ids_for(OWNER_KIND_THIS_INSTANCE, &other), ("org-b".to_string(), "nas-9".to_string()));
+        let other = ElasticOwner {
+            org_id: "org-b".into(),
+            addon_id: "nas-9".into(),
+        };
+        assert_eq!(
+            owner_ids_for(OWNER_KIND_OTHER_INSTALLATION, &other),
+            (String::new(), String::new())
+        );
+        assert_eq!(
+            owner_ids_for(OWNER_KIND_THIS_INSTANCE, &other),
+            ("org-b".to_string(), "nas-9".to_string())
+        );
     }
 
     /// A parity member keeps its level and a cache member its role, so the
@@ -11767,7 +14045,12 @@ pub(crate) mod tests {
             vec![
                 ("d1".to_string(), "data".to_string(), None, String::new()),
                 ("d2".to_string(), "data".to_string(), None, String::new()),
-                ("parity1".to_string(), "parity".to_string(), Some(1), String::new()),
+                (
+                    "parity1".to_string(),
+                    "parity".to_string(),
+                    Some(1),
+                    String::new()
+                ),
             ]
         );
     }
@@ -11777,12 +14060,30 @@ pub(crate) mod tests {
     /// "another installation" even under this very addon id.
     #[test]
     fn a_journal_owner_kind_is_decided_by_the_organisation_first() {
-        let asking = ElasticOwner { org_id: "org-a".into(), addon_id: "nas-1".into() };
-        let owner = |org: &str, addon: &str| ElasticOwner { org_id: org.into(), addon_id: addon.into() };
-        assert_eq!(owner_kind(&owner("org-a", "nas-1"), &asking, &no_orgs()), OWNER_KIND_THIS_INSTANCE);
-        assert_eq!(owner_kind(&owner("org-a", "nas-0"), &asking, &no_orgs()), OWNER_KIND_THIS_ORG);
-        assert_eq!(owner_kind(&owner("org-b", "nas-1"), &asking, &no_orgs()), OWNER_KIND_OTHER_INSTALLATION);
-        assert_eq!(owner_kind(&owner("org-b", "nas-9"), &asking, &no_orgs()), OWNER_KIND_OTHER_INSTALLATION);
+        let asking = ElasticOwner {
+            org_id: "org-a".into(),
+            addon_id: "nas-1".into(),
+        };
+        let owner = |org: &str, addon: &str| ElasticOwner {
+            org_id: org.into(),
+            addon_id: addon.into(),
+        };
+        assert_eq!(
+            owner_kind(&owner("org-a", "nas-1"), &asking, &no_orgs()),
+            OWNER_KIND_THIS_INSTANCE
+        );
+        assert_eq!(
+            owner_kind(&owner("org-a", "nas-0"), &asking, &no_orgs()),
+            OWNER_KIND_THIS_ORG
+        );
+        assert_eq!(
+            owner_kind(&owner("org-b", "nas-1"), &asking, &no_orgs()),
+            OWNER_KIND_OTHER_INSTALLATION
+        );
+        assert_eq!(
+            owner_kind(&owner("org-b", "nas-9"), &asking, &no_orgs()),
+            OWNER_KIND_OTHER_INSTALLATION
+        );
     }
 
     /// The split of 2026-09-22: another organisation is judged by whether
@@ -11790,20 +14091,41 @@ pub(crate) mod tests {
     /// one it has not is somebody else's machine (visible, adoptable).
     #[test]
     fn another_org_is_other_org_on_node_only_when_this_node_has_a_record_of_it() {
-        let asking = ElasticOwner { org_id: "org-a".into(), addon_id: "nas-1".into() };
-        let owner = |org: &str, addon: &str| ElasticOwner { org_id: org.into(), addon_id: addon.into() };
+        let asking = ElasticOwner {
+            org_id: "org-a".into(),
+            addon_id: "nas-1".into(),
+        };
+        let owner = |org: &str, addon: &str| ElasticOwner {
+            org_id: org.into(),
+            addon_id: addon.into(),
+        };
         let orgs: BTreeSet<String> = ["org-a".to_string(), "org-b".to_string()].into();
-        assert_eq!(owner_kind(&owner("org-b", "nas-1"), &asking, &orgs), OWNER_KIND_OTHER_ORG_ON_NODE);
-        assert_eq!(owner_kind(&owner("org-c", "nas-1"), &asking, &orgs), OWNER_KIND_OTHER_INSTALLATION);
+        assert_eq!(
+            owner_kind(&owner("org-b", "nas-1"), &asking, &orgs),
+            OWNER_KIND_OTHER_ORG_ON_NODE
+        );
+        assert_eq!(
+            owner_kind(&owner("org-c", "nas-1"), &asking, &orgs),
+            OWNER_KIND_OTHER_INSTALLATION
+        );
         // The asking org's own journals are never "another org", whatever
         // the set holds.
-        assert_eq!(owner_kind(&owner("org-a", "nas-1"), &asking, &orgs), OWNER_KIND_THIS_INSTANCE);
-        assert_eq!(owner_kind(&owner("org-a", "nas-0"), &asking, &orgs), OWNER_KIND_THIS_ORG);
-        assert_eq!(owner_ids_for(OWNER_KIND_OTHER_ORG_ON_NODE, &owner("org-b", "nas-1")), (String::new(), String::new()));
+        assert_eq!(
+            owner_kind(&owner("org-a", "nas-1"), &asking, &orgs),
+            OWNER_KIND_THIS_INSTANCE
+        );
+        assert_eq!(
+            owner_kind(&owner("org-a", "nas-0"), &asking, &orgs),
+            OWNER_KIND_THIS_ORG
+        );
+        assert_eq!(
+            owner_ids_for(OWNER_KIND_OTHER_ORG_ON_NODE, &owner("org-b", "nas-1")),
+            (String::new(), String::new())
+        );
     }
 
     /// Another organisation of this node: its journal is not a candidate at
-    /// all — no row, so no name, no members, no status — and an adoption that
+    /// all - no row, so no name, no members, no status - and an adoption that
     /// names its array id anyway (a guessed or remembered id) is refused with
     /// the same sentence as a journal that does not exist.
     #[test]
@@ -11814,33 +14136,68 @@ pub(crate) mod tests {
             own.spec.owner = this_addon();
             own
         };
-        let disks: Vec<NasDisk> = member_disks(&entry).into_iter().chain(member_disks(&mine)).collect();
+        let disks: Vec<NasDisk> = member_disks(&entry)
+            .into_iter()
+            .chain(member_disks(&mine))
+            .collect();
         let orgs: BTreeSet<String> = [this_addon().org_id, entry.spec.owner.org_id.clone()].into();
 
-        let candidates = import_candidates(&[entry.clone(), mine.clone()], &[], &disks, &[], &this_addon(), &orgs);
-        assert_eq!(candidates.len(), 1, "only this org's own journal: {candidates:?}");
+        let candidates = import_candidates(
+            &[entry.clone(), mine.clone()],
+            &[],
+            &disks,
+            &[],
+            &this_addon(),
+            &orgs,
+        );
+        assert_eq!(
+            candidates.len(),
+            1,
+            "only this org's own journal: {candidates:?}"
+        );
         assert_eq!(candidates[0].array_id, mine.spec.array_id);
         let wire = serde_json::to_string(&candidates).unwrap();
-        assert!(!wire.contains("\"media\"") && !wire.contains(&entry.spec.array_id), "the name is never sent: {wire}");
+        assert!(
+            !wire.contains("\"media\"") && !wire.contains(&entry.spec.array_id),
+            "the name is never sent: {wire}"
+        );
 
-        let refusal = import_selection(&candidates, &entry.spec.array_id, "media").unwrap_err().to_string();
-        assert!(refusal.starts_with("refusal:elastic_journal_gone "), "refused like a journal that is not there: {refusal}");
+        let refusal = import_selection(&candidates, &entry.spec.array_id, "media")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refusal.starts_with("refusal:elastic_journal_gone "),
+            "refused like a journal that is not there: {refusal}"
+        );
         assert!(!refusal.contains("media"), "{refusal}");
     }
 
     /// An organisation this node has NO record of (the disks came from
-    /// another machine): listed, adoptable, with the re-own sentence — and
+    /// another machine): listed, adoptable, with the re-own sentence - and
     /// still without its ids.
     #[test]
     fn a_journal_of_an_org_unknown_to_this_node_is_listed_and_adoptable() {
         let entry = lost_journal("media");
         let orgs: BTreeSet<String> = [this_addon().org_id, "org-other-tenant".to_string()].into();
-        let candidates = import_candidates(&[entry.clone()], &[], &member_disks(&entry), &[], &this_addon(), &orgs);
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &[],
+            &member_disks(&entry),
+            &[],
+            &this_addon(),
+            &orgs,
+        );
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].name, "media");
         assert_eq!(candidates[0].status, "importable");
         assert_eq!(candidates[0].owner_kind, OWNER_KIND_OTHER_INSTALLATION);
-        assert_eq!((candidates[0].owner_org_id.as_str(), candidates[0].owner_addon_id.as_str()), ("", ""));
+        assert_eq!(
+            (
+                candidates[0].owner_org_id.as_str(),
+                candidates[0].owner_addon_id.as_str()
+            ),
+            ("", "")
+        );
         assert!(import_selection(&candidates, &entry.spec.array_id, "media").is_ok());
     }
 
@@ -11848,15 +14205,28 @@ pub(crate) mod tests {
     fn an_unreadable_mount_table_never_reads_as_an_unmounted_union() {
         let mut entry = lost_journal("media");
         entry.union_mounted = None;
-        let candidates = import_candidates(&[entry.clone()], &[], &member_disks(&entry), &[], &this_addon(), &no_orgs());
-        assert!(!candidates[0].union_mounted, "unknown is rendered as 'not claimed to be mounted'");
-        assert_eq!(candidates[0].status, "importable", "and it does not block the adoption");
+        let candidates = import_candidates(
+            &[entry.clone()],
+            &[],
+            &member_disks(&entry),
+            &[],
+            &this_addon(),
+            &no_orgs(),
+        );
+        assert!(
+            !candidates[0].union_mounted,
+            "unknown is rendered as 'not claimed to be mounted'"
+        );
+        assert_eq!(
+            candidates[0].status, "importable",
+            "and it does not block the adoption"
+        );
     }
 
     // ----- recovery out of needs_attention (helper 0.14.0) --------------------
 
-    /// Runs one job body to its end under the real `jobs::spawn` wrapper —
-    /// the one that closes the job row with `finish_job` — and returns the
+    /// Runs one job body to its end under the real `jobs::spawn` wrapper -
+    /// the one that closes the job row with `finish_job` - and returns the
     /// body's outcome.
     async fn run_job<F, Fut>(
         db: &DbPool,
@@ -11870,8 +14240,20 @@ pub(crate) mod tests {
         Fut: std::future::Future<Output = Result<()>> + Send + 'static,
     {
         let (completion, finished) = tokio::sync::oneshot::channel();
-        jobs::spawn(db, kind, subject, "test", Some(intent), Some(completion), body).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), finished).await.unwrap().unwrap()
+        jobs::spawn(
+            db,
+            kind,
+            subject,
+            "test",
+            Some(intent),
+            Some(completion),
+            body,
+        )
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), finished)
+            .await
+            .unwrap()
+            .unwrap()
     }
 
     /// A manual Sync, Scrub or Fix that FAILED, as helper 0.14.0 answers it
@@ -11885,7 +14267,12 @@ pub(crate) mod tests {
         kind: ElasticSnapraidKind,
         counted: bool,
     ) -> ElasticSnapraidResult {
-        let mut answer = snapraid_result(spec, operation_id, kind.clone(), ElasticSnapraidOutcome::Failed);
+        let mut answer = snapraid_result(
+            spec,
+            operation_id,
+            kind.clone(),
+            ElasticSnapraidOutcome::Failed,
+        );
         if !counted {
             answer.run.outcome = ElasticSnapraidOutcome::NeedsAttention;
             answer.run.exit_code = Some(0);
@@ -11936,11 +14323,24 @@ pub(crate) mod tests {
             kind: kind.clone(),
             acknowledge_parity_fault: None,
         };
-        let (work_spec, work_id, work_kind, work_answer) =
-            (spec.clone(), operation_id.to_string(), kind.clone(), answer.clone());
-        run_job(db, &format!("elastic_{}", snapraid_kind(kind)), &spec.name, intent, move |h| async move {
-            execute_snapraid_job(&h, &work_spec, &work_id, &work_kind, async move { reply(&work_answer) }).await
-        })
+        let (work_spec, work_id, work_kind, work_answer) = (
+            spec.clone(),
+            operation_id.to_string(),
+            kind.clone(),
+            answer.clone(),
+        );
+        run_job(
+            db,
+            &format!("elastic_{}", snapraid_kind(kind)),
+            &spec.name,
+            intent,
+            move |h| async move {
+                execute_snapraid_job(&h, &work_spec, &work_id, &work_kind, async move {
+                    reply(&work_answer)
+                })
+                .await
+            },
+        )
         .await
     }
 
@@ -11959,20 +14359,39 @@ pub(crate) mod tests {
             maintenance_admission(&facts, kind, acknowledged).is_ok()
         };
         // The acknowledgement the screen's confirm would send is the fault id
-        // the core puts on the wire — and THAT is what the helper checks.
+        // the core puts on the wire - and THAT is what the helper checks.
         let confirmed = Some(wire.sync_fault_id.as_str());
         // A Scrub, and a Sync with the confirm: offered exactly when admitted.
-        assert_eq!(wire.parity_run_available, admits(&ElasticSnapraidKind::Scrub, None), "{label}: scrub");
-        assert_eq!(wire.parity_run_available, admits(&ElasticSnapraidKind::Sync, confirmed), "{label}: confirmed sync");
+        assert_eq!(
+            wire.parity_run_available,
+            admits(&ElasticSnapraidKind::Scrub, None),
+            "{label}: scrub"
+        );
+        assert_eq!(
+            wire.parity_run_available,
+            admits(&ElasticSnapraidKind::Sync, confirmed),
+            "{label}: confirmed sync"
+        );
         // A Sync offered without the confirm is one the helper admits without it,
         if wire.parity_run_available && !wire.sync_needs_acknowledgement {
-            assert!(admits(&ElasticSnapraidKind::Sync, None), "{label}: plain sync offered but refused");
+            assert!(
+                admits(&ElasticSnapraidKind::Sync, None),
+                "{label}: plain sync offered but refused"
+            );
         }
         // and whenever the helper would refuse the plain Sync, the core asks.
-        if !admits(&ElasticSnapraidKind::Sync, None) && facts.attention.is_some_and(|cause| {
-            matches!(cause, tentanas_helper::elastic::ElasticAttention::ParityRun { .. })
-        }) {
-            assert!(wire.sync_needs_acknowledgement, "{label}: the confirm is not asked for");
+        if !admits(&ElasticSnapraidKind::Sync, None)
+            && facts.attention.is_some_and(|cause| {
+                matches!(
+                    cause,
+                    tentanas_helper::elastic::ElasticAttention::ParityRun { .. }
+                )
+            })
+        {
+            assert!(
+                wire.sync_needs_acknowledgement,
+                "{label}: the confirm is not asked for"
+            );
         }
         // A repair the dispatch would start is one the helper admits.
         let fix = ElasticSnapraidKind::Fix { disk: "d1".into() };
@@ -11993,12 +14412,30 @@ pub(crate) mod tests {
     async fn after_every_failed_parity_run_the_core_offers_exactly_what_the_helper_admits() {
         let fix = ElasticSnapraidKind::Fix { disk: "d1".into() };
         for (label, kind, counted, attention, needs_confirm) in [
-            ("sync failed", ElasticSnapraidKind::Sync, true, "sync_failed", false),
-            ("scrub counted errors", ElasticSnapraidKind::Scrub, true, "scrub_failed", true),
+            (
+                "sync failed",
+                ElasticSnapraidKind::Sync,
+                true,
+                "sync_failed",
+                false,
+            ),
+            (
+                "scrub counted errors",
+                ElasticSnapraidKind::Scrub,
+                true,
+                "scrub_failed",
+                true,
+            ),
             // The log broke its contract and counted nothing: no repair
             // evidence in the history, and still the helper's recorded cause
             // asks for the confirm.
-            ("scrub broke its log", ElasticSnapraidKind::Scrub, false, "scrub_failed", true),
+            (
+                "scrub broke its log",
+                ElasticSnapraidKind::Scrub,
+                false,
+                "scrub_failed",
+                true,
+            ),
             ("repair failed", fix.clone(), true, "fix_failed", true),
         ] {
             let spec = create_spec("recover");
@@ -12007,15 +14444,20 @@ pub(crate) mod tests {
             let answer = helper_failed_run(&spec, &operation_id, kind.clone(), counted);
             let outcome = run_snapraid_answer(&db, &spec, &operation_id, &kind, &answer).await;
             assert!(outcome.is_err(), "{label}");
-            let row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+            let row = store::elastic_array(&db, &spec.owner, &spec.name)
+                .unwrap()
+                .unwrap();
             assert_eq!(row.state, "needs_attention", "{label}");
             let wire = observed_protocol(&row, &BTreeMap::new(), Ok(answer.state.clone()), &[]);
             assert_eq!(wire.attention, attention, "{label}");
-            assert!(wire.parity_run_available, "{label}: the array has a way out");
+            assert!(
+                wire.parity_run_available,
+                "{label}: the array has a way out"
+            );
             assert_eq!(wire.sync_needs_acknowledgement, needs_confirm, "{label}");
             if needs_confirm {
                 // The id the confirm will name is the run that recorded the
-                // fault — the helper's own cause.
+                // fault - the helper's own cause.
                 assert_eq!(wire.sync_fault_id, operation_id, "{label}");
             }
             assert_core_offers_what_the_helper_admits(label, &row, &wire, &answer.state);
@@ -12024,36 +14466,62 @@ pub(crate) mod tests {
 
     /// I5 for a parity run: a run the helper's gate REFUSED closes `failed`
     /// with its code as the job's error, the array keeps its state, and no
-    /// unresolved row is left — a refused repair used to add one each time.
+    /// unresolved row is left - a refused repair used to add one each time.
     #[tokio::test]
     async fn a_gate_refusal_closes_failed_and_leaves_nothing_unresolved() {
         use tentanas_helper::elastic::{ElasticAttention, ElasticRefusal};
         let fix = ElasticSnapraidKind::Fix { disk: "d1".into() };
-        let cases: Vec<(&str, ElasticSnapraidKind, ElasticRefusal, Box<dyn FnOnce(&mut ElasticResult)>)> = vec![
-            ("repair over a pending intent", fix.clone(), ElasticRefusal::OperationPending, Box::new(|state| {
-                state.stage = ElasticStage::NeedsAttention;
-                state.operation_pending = true;
-            })),
-            ("sync over a scrub fault", ElasticSnapraidKind::Sync, ElasticRefusal::FaultUnacknowledged, Box::new(|state| {
-                state.stage = ElasticStage::NeedsAttention;
-                state.attention = Some(ElasticAttention::ParityRun {
-                    operation_id: uuid::Uuid::now_v7().to_string(),
-                    kind: ElasticSnapraidKind::Scrub,
-                });
-            })),
-            ("scrub over a failed restore", ElasticSnapraidKind::Scrub, ElasticRefusal::AttentionOther, Box::new(|state| {
-                state.stage = ElasticStage::NeedsAttention;
-                state.attention = Some(ElasticAttention::Other);
-            })),
+        let cases: Vec<(
+            &str,
+            ElasticSnapraidKind,
+            ElasticRefusal,
+            Box<dyn FnOnce(&mut ElasticResult)>,
+        )> = vec![
+            (
+                "repair over a pending intent",
+                fix.clone(),
+                ElasticRefusal::OperationPending,
+                Box::new(|state| {
+                    state.stage = ElasticStage::NeedsAttention;
+                    state.operation_pending = true;
+                }),
+            ),
+            (
+                "sync over a scrub fault",
+                ElasticSnapraidKind::Sync,
+                ElasticRefusal::FaultUnacknowledged,
+                Box::new(|state| {
+                    state.stage = ElasticStage::NeedsAttention;
+                    state.attention = Some(ElasticAttention::ParityRun {
+                        operation_id: uuid::Uuid::now_v7().to_string(),
+                        kind: ElasticSnapraidKind::Scrub,
+                    });
+                }),
+            ),
+            (
+                "scrub over a failed restore",
+                ElasticSnapraidKind::Scrub,
+                ElasticRefusal::AttentionOther,
+                Box::new(|state| {
+                    state.stage = ElasticStage::NeedsAttention;
+                    state.attention = Some(ElasticAttention::Other);
+                }),
+            ),
         ];
         for (label, kind, refusal, facts) in cases {
             let spec = create_spec("refused");
             let db = settled_database(&spec);
             let operation_id = uuid::Uuid::now_v7().to_string();
             let answer = helper_refused_run(&spec, &operation_id, kind.clone(), refusal, facts);
-            let error = run_snapraid_answer(&db, &spec, &operation_id, &kind, &answer).await.unwrap_err();
+            let error = run_snapraid_answer(&db, &spec, &operation_id, &kind, &answer)
+                .await
+                .unwrap_err();
             let code = format!("refusal:elastic_{}", refusal.as_str());
-            assert_eq!(error.to_string(), code, "{label}: the job's error is the code the screen words");
+            assert_eq!(
+                error.to_string(),
+                code,
+                "{label}: the job's error is the code the screen words"
+            );
             let (state, stored): (String, String) = db
                 .read()
                 .unwrap()
@@ -12063,12 +14531,28 @@ pub(crate) mod tests {
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .unwrap();
-            assert_eq!((state.as_str(), stored.as_str()), ("failed", code.as_str()), "{label}");
-            let row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+            assert_eq!(
+                (state.as_str(), stored.as_str()),
+                ("failed", code.as_str()),
+                "{label}"
+            );
+            let row = store::elastic_array(&db, &spec.owner, &spec.name)
+                .unwrap()
+                .unwrap();
             assert_eq!(row.state, "active", "{label}: the array is untouched");
-            assert!(!row.unresolved_operation, "{label}: nothing is left unresolved");
-            let refused = row.snapraid_history.first().expect("the refused run is listed");
-            assert_eq!((refused.outcome.as_str(), refused.detail.as_str()), ("refused", refusal.as_str()), "{label}");
+            assert!(
+                !row.unresolved_operation,
+                "{label}: nothing is left unresolved"
+            );
+            let refused = row
+                .snapraid_history
+                .first()
+                .expect("the refused run is listed");
+            assert_eq!(
+                (refused.outcome.as_str(), refused.detail.as_str()),
+                ("refused", refusal.as_str()),
+                "{label}"
+            );
             let wire = observed_protocol(&row, &BTreeMap::new(), Ok(answer.state.clone()), &[]);
             assert_core_offers_what_the_helper_admits(label, &row, &wire, &answer.state);
         }
@@ -12088,9 +14572,13 @@ pub(crate) mod tests {
         let mut state = ready_result(spec_after);
         state.stage = ElasticStage::NeedsAttention;
         state.detail = Some("krok dodawania dysku nie powiódł się".into());
-        state.attention = Some(ElasticAttention::AddDisk { disk_id: disk.disk_id.clone(), joined });
+        state.attention = Some(ElasticAttention::AddDisk {
+            disk_id: disk.disk_id.clone(),
+            joined,
+        });
         let slot = ElasticRole::Data(spec_after.data.len() as u16);
-        let mounted = in_union == Some(true) || step == tentanas_helper::elastic::ElasticAddStep::Join;
+        let mounted =
+            in_union == Some(true) || step == tentanas_helper::elastic::ElasticAddStep::Join;
         for observation in state.disks.iter_mut().filter(|d| d.role == slot) {
             observation.mounted = Some(mounted);
             if !formatted {
@@ -12130,10 +14618,24 @@ pub(crate) mod tests {
             disk: disk.clone(),
         };
         let spec_after = spec_with_added_disk(spec, disk).unwrap();
-        let (before, id, work_disk, work_answer) = (spec.clone(), operation_id.clone(), disk.clone(), answer.clone());
-        let outcome = run_job(db, "elastic_add_disk", &spec.name, intent, move |h| async move {
-            execute_add_disk_job(&h, &before, &spec_after, &id, &work_disk, async move { reply(&work_answer) }).await
-        })
+        let (before, id, work_disk, work_answer) = (
+            spec.clone(),
+            operation_id.clone(),
+            disk.clone(),
+            answer.clone(),
+        );
+        let outcome = run_job(
+            db,
+            "elastic_add_disk",
+            &spec.name,
+            intent,
+            move |h| async move {
+                execute_add_disk_job(&h, &before, &spec_after, &id, &work_disk, async move {
+                    reply(&work_answer)
+                })
+                .await
+            },
+        )
         .await;
         (operation_id, outcome)
     }
@@ -12151,10 +14653,24 @@ pub(crate) mod tests {
             operation_id: operation_id.clone(),
             disk: disk.clone(),
         };
-        let (work_spec, id, work_disk, work_answer) = (spec.clone(), operation_id.clone(), disk.clone(), answer.clone());
-        let outcome = run_job(db, "elastic_add_disk_abort", &spec.name, intent, move |h| async move {
-            execute_add_disk_abort_job(&h, &work_spec, &id, &work_disk, async move { reply(&work_answer) }).await
-        })
+        let (work_spec, id, work_disk, work_answer) = (
+            spec.clone(),
+            operation_id.clone(),
+            disk.clone(),
+            answer.clone(),
+        );
+        let outcome = run_job(
+            db,
+            "elastic_add_disk_abort",
+            &spec.name,
+            intent,
+            move |h| async move {
+                execute_add_disk_abort_job(&h, &work_spec, &id, &work_disk, async move {
+                    reply(&work_answer)
+                })
+                .await
+            },
+        )
         .await;
         (operation_id, outcome)
     }
@@ -12162,13 +14678,17 @@ pub(crate) mod tests {
     fn operation_state(db: &DbPool, operation_id: &str) -> String {
         db.read()
             .unwrap()
-            .query_row("SELECT state FROM nas_elastic_operations WHERE operation_id=?1", [operation_id], |r| r.get(0))
+            .query_row(
+                "SELECT state FROM nas_elastic_operations WHERE operation_id=?1",
+                [operation_id],
+                |r| r.get(0),
+            )
             .unwrap()
     }
 
     /// C2's first wedge (K3/K4, I5): an add the helper REFUSED before its
     /// journal grew closes `failed`, keeps the array's state, raises no add
-    /// alert and pins nothing — so a different disk is admitted at once, by
+    /// alert and pins nothing - so a different disk is admitted at once, by
     /// the core and by the helper alike.
     #[tokio::test]
     async fn a_refused_add_closes_failed_and_pins_nothing() {
@@ -12180,22 +14700,37 @@ pub(crate) mod tests {
         answer.refused = Some(ElasticRefusal::DiskClaimed);
         answer.detail = Some("dysk pełni w tej macierzy inną rolę".into());
         let (operation_id, outcome) = run_add_answer(&db, &spec, &disk, &answer).await;
-        assert_eq!(outcome.unwrap_err().to_string(), "refusal:elastic_disk_claimed");
+        assert_eq!(
+            outcome.unwrap_err().to_string(),
+            "refusal:elastic_disk_claimed"
+        );
         assert_eq!(operation_state(&db, &operation_id), "failed");
-        let row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+        let row = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
         assert_eq!(row.state, "active", "a refusal is not a fault");
         assert!(!row.unresolved_operation);
         assert!(row.pending_add.is_none());
-        assert!(store::unfinished_elastic_add_disk(&db, &spec.owner, &spec.array_id).unwrap().is_none());
         assert!(
-            store::list_alerts(&db, true).unwrap().iter().all(|alert| alert.code != "elastic_add_disk_unconfirmed"),
+            store::unfinished_elastic_add_disk(&db, &spec.owner, &spec.array_id)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store::list_alerts(&db, true)
+                .unwrap()
+                .iter()
+                .all(|alert| alert.code != "elastic_add_disk_unconfirmed"),
             "no add alert for a refusal"
         );
         // The helper admits another disk as a FRESH add over the same facts,
         // and so does the core.
         let mut other = fresh_disk("refused-add-other", 16 * 1024 * 1024 * 1024);
         other.disk_id = "refused-add-other".into();
-        assert_eq!(add_disk_admission(&answer.admission(), spec.data.last(), &other), Ok(ElasticAddAdmission::Fresh));
+        assert_eq!(
+            add_disk_admission(&answer.admission(), spec.data.last(), &other),
+            Ok(ElasticAddAdmission::Fresh)
+        );
         let wire = observed_protocol(&row, &BTreeMap::new(), Ok(answer.clone()), &[]);
         assert!(wire.pending_add_disk.is_none() && wire.attention.is_empty());
         let job = tentaflow_protocol::tentanas::NasJob {
@@ -12220,7 +14755,7 @@ pub(crate) mod tests {
     }
 
     /// K5: the ONE rule for a helper answer's member count. The spec, or the
-    /// spec with the PINNED add's disk — never an extra disk nothing pinned,
+    /// spec with the PINNED add's disk - never an extra disk nothing pinned,
     /// never two. An add that stopped before its filesystem was confirmed is
     /// observable although its disk carries nothing of the array yet.
     #[test]
@@ -12233,22 +14768,36 @@ pub(crate) mod tests {
         assert_eq!(answered_spec(&spec, Some(&disk), &grown).unwrap(), after);
         validate_observation(&answered_spec(&spec, Some(&disk), &grown).unwrap(), &grown)
             .expect("an unformatted pending slot is not an identity mismatch");
-        assert!(answered_spec(&spec, None, &grown).is_err(), "N+1 without a pinned add");
+        assert!(
+            answered_spec(&spec, None, &grown).is_err(),
+            "N+1 without a pinned add"
+        );
         let mut other = disk.clone();
         other.expected_uuid = uuid::Uuid::new_v4().to_string();
         assert!(
-            validate_observation(&answered_spec(&spec, Some(&other), &grown).unwrap(), &grown).is_ok(),
+            validate_observation(&answered_spec(&spec, Some(&other), &grown).unwrap(), &grown)
+                .is_ok(),
             "an unconfirmed slot carries no identity to compare"
         );
         let mut twice = grown.clone();
         let mut extra = twice.disks.last().unwrap().clone();
         extra.role = ElasticRole::Data(3);
         twice.disks.push(extra);
-        assert!(answered_spec(&spec, Some(&disk), &twice).is_err(), "N+2 is another array");
-        assert_eq!(answered_spec(&spec, Some(&disk), &ready_result(&spec)).unwrap(), spec);
+        assert!(
+            answered_spec(&spec, Some(&disk), &twice).is_err(),
+            "N+2 is another array"
+        );
+        assert_eq!(
+            answered_spec(&spec, Some(&disk), &ready_result(&spec)).unwrap(),
+            spec
+        );
         // A MOUNTED slot is a confirmed one: an unconfirmed slot may not claim it.
         let mut mounted = grown.clone();
-        for observation in mounted.disks.iter_mut().filter(|d| d.role == ElasticRole::Data(2)) {
+        for observation in mounted
+            .disks
+            .iter_mut()
+            .filter(|d| d.role == ElasticRole::Data(2))
+        {
             observation.mounted = Some(true);
         }
         assert!(validate_observation(&after, &mounted).is_err());
@@ -12258,7 +14807,10 @@ pub(crate) mod tests {
         assert!(validate_observation(&after, &foreign).is_err());
         // An older record, from before the add succeeded, is judged against
         // the array it described.
-        assert_eq!(recorded_spec(&after, None, &ready_result(&spec)).unwrap(), spec);
+        assert_eq!(
+            recorded_spec(&after, None, &ready_result(&spec)).unwrap(),
+            spec
+        );
     }
 
     /// C2's second wedge (K4-K7, I4, I6): an add that stopped part-way, at
@@ -12270,14 +14822,32 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn an_unfinished_add_is_pinned_and_resumed_or_undone_as_the_helper_admits() {
         use tentanas_helper::elastic::{
-            add_disk_admission, add_undo_admission, maintenance_admission, ElasticAddAdmission, ElasticAddStep,
-            ElasticRefusal,
+            add_disk_admission, add_undo_admission, maintenance_admission, ElasticAddAdmission,
+            ElasticAddStep, ElasticRefusal,
         };
         for (label, step, formatted, joined, in_union) in [
-            ("mkfs stopped", ElasticAddStep::Format, false, false, Some(false)),
-            ("mount failed", ElasticAddStep::Mount, true, false, Some(false)),
+            (
+                "mkfs stopped",
+                ElasticAddStep::Format,
+                false,
+                false,
+                Some(false),
+            ),
+            (
+                "mount failed",
+                ElasticAddStep::Mount,
+                true,
+                false,
+                Some(false),
+            ),
             ("join failed", ElasticAddStep::Join, true, true, Some(false)),
-            ("final sync failed", ElasticAddStep::Sync, true, true, Some(true)),
+            (
+                "final sync failed",
+                ElasticAddStep::Sync,
+                true,
+                true,
+                Some(true),
+            ),
         ] {
             let spec = create_spec("grow");
             let db = settled_database(&spec);
@@ -12287,20 +14857,36 @@ pub(crate) mod tests {
             let (first, outcome) = run_add_answer(&db, &spec, &disk, &stopped).await;
             assert!(outcome.is_err(), "{label}");
             assert_eq!(operation_state(&db, &first), "needs_attention", "{label}");
-            let row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
-            assert_eq!(row.pending_add.as_ref(), Some(&disk), "{label}: the add is pinned");
+            let row = store::elastic_array(&db, &spec.owner, &spec.name)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                row.pending_add.as_ref(),
+                Some(&disk),
+                "{label}: the add is pinned"
+            );
             let wire = observed_protocol(&row, &BTreeMap::new(), Ok(stopped.clone()), &[]);
-            let pending = wire.pending_add_disk.clone().expect("the screen sees the unfinished add");
+            let pending = wire
+                .pending_add_disk
+                .clone()
+                .expect("the screen sees the unfinished add");
             assert_eq!(pending.disk_id, disk.disk_id, "{label}");
             assert_eq!(pending.step, add_step_code(step), "{label}");
             assert_eq!(wire.attention, "add_disk", "{label}");
             // The resume offered is the resume the helper admits; any other
             // disk is refused by both.
             let facts = stopped.admission();
-            assert_eq!(add_disk_admission(&facts, after.data.last(), &disk), Ok(ElasticAddAdmission::Resume), "{label}");
+            assert_eq!(
+                add_disk_admission(&facts, after.data.last(), &disk),
+                Ok(ElasticAddAdmission::Resume),
+                "{label}"
+            );
             let mut other = fresh_disk("grow-other", 16 * 1024 * 1024 * 1024);
             other.disk_id = "grow-other".into();
-            assert_eq!(add_disk_admission(&facts, after.data.last(), &other), Err(ElasticRefusal::AttentionAddDisk));
+            assert_eq!(
+                add_disk_admission(&facts, after.data.last(), &other),
+                Err(ElasticRefusal::AttentionAddDisk)
+            );
             let job = |disk: &ElasticDiskSpec| {
                 (
                     tentaflow_protocol::tentanas::NasJob {
@@ -12320,9 +14906,16 @@ pub(crate) mod tests {
                 )
             };
             let (other_job, other_intent) = job(&other);
-            assert!(store::insert_job(&db, &other_job, Some(&other_intent)).is_err(), "{label}: another disk");
+            assert!(
+                store::insert_job(&db, &other_job, Some(&other_intent)).is_err(),
+                "{label}: another disk"
+            );
             // The undo offered is the undo the helper takes.
-            assert_eq!(pending.undo_possible, add_undo_admission(joined, in_union).is_ok(), "{label}");
+            assert_eq!(
+                pending.undo_possible,
+                add_undo_admission(joined, in_union).is_ok(),
+                "{label}"
+            );
             // No parity run over an unfinished add, on either side.
             assert!(!wire.parity_run_available, "{label}");
             assert_eq!(
@@ -12335,11 +14928,21 @@ pub(crate) mod tests {
             let mut refused = stopped.clone();
             refused.refused = Some(ElasticRefusal::OperationPending);
             let (retry, outcome) = run_add_answer(&db, &spec, &disk, &refused).await;
-            assert_eq!(outcome.unwrap_err().to_string(), "refusal:elastic_operation_pending", "{label}");
-            assert_eq!(operation_state(&db, &retry), "failed", "{label}");
-            assert_eq!(operation_state(&db, &first), "needs_attention", "{label}: still pinned");
             assert_eq!(
-                store::unfinished_elastic_add_disk(&db, &spec.owner, &spec.array_id).unwrap().as_ref(),
+                outcome.unwrap_err().to_string(),
+                "refusal:elastic_operation_pending",
+                "{label}"
+            );
+            assert_eq!(operation_state(&db, &retry), "failed", "{label}");
+            assert_eq!(
+                operation_state(&db, &first),
+                "needs_attention",
+                "{label}: still pinned"
+            );
+            assert_eq!(
+                store::unfinished_elastic_add_disk(&db, &spec.owner, &spec.array_id)
+                    .unwrap()
+                    .as_ref(),
                 Some(&disk),
                 "{label}"
             );
@@ -12347,25 +14950,42 @@ pub(crate) mod tests {
             if pending.undo_possible {
                 // THE UNDO removes the slot: the helper's array is the core's
                 // again, nothing pins it, and the array is active.
-                let (undo, outcome) = run_abort_answer(&db, &spec, &disk, &ready_result(&spec)).await;
+                let (undo, outcome) =
+                    run_abort_answer(&db, &spec, &disk, &ready_result(&spec)).await;
                 outcome.expect(label);
                 assert_eq!(operation_state(&db, &undo), "succeeded", "{label}");
-                assert_eq!(operation_state(&db, &first), "failed", "{label}: the add is closed as history");
-                let row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
+                assert_eq!(
+                    operation_state(&db, &first),
+                    "failed",
+                    "{label}: the add is closed as history"
+                );
+                let row = store::elastic_array(&db, &spec.owner, &spec.name)
+                    .unwrap()
+                    .unwrap();
                 assert!(row.pending_add.is_none(), "{label}");
                 assert_eq!(row.state, "active", "{label}");
                 assert!(!row.unresolved_operation, "{label}");
-                assert_eq!(row.data().count(), 1, "{label}: the member row was never written");
+                assert_eq!(
+                    row.data().count(),
+                    1,
+                    "{label}: the member row was never written"
+                );
             } else {
                 // Once the disk may have joined, the helper refuses the undo,
                 // and the add stays pinned for its resume.
                 let mut joined_refusal = stopped.clone();
                 joined_refusal.refused = Some(ElasticRefusal::AddJoined);
                 let (undo, outcome) = run_abort_answer(&db, &spec, &disk, &joined_refusal).await;
-                assert_eq!(outcome.unwrap_err().to_string(), "refusal:elastic_add_joined", "{label}");
+                assert_eq!(
+                    outcome.unwrap_err().to_string(),
+                    "refusal:elastic_add_joined",
+                    "{label}"
+                );
                 assert_eq!(operation_state(&db, &undo), "failed", "{label}");
                 assert_eq!(
-                    store::unfinished_elastic_add_disk(&db, &spec.owner, &spec.array_id).unwrap().as_ref(),
+                    store::unfinished_elastic_add_disk(&db, &spec.owner, &spec.array_id)
+                        .unwrap()
+                        .as_ref(),
                     Some(&disk),
                     "{label}"
                 );
@@ -12387,40 +15007,71 @@ pub(crate) mod tests {
     }
 
     /// M2 of the release review: the acknowledgement requirement, the
-    /// repair's evidence and the scheduled Sync's skip end with the CURE — a
+    /// repair's evidence and the scheduled Sync's skip end with the CURE - a
     /// clean full scrub, a successful repair, or for file errors alone the
-    /// Sync that drops them — and not before. A Sync alone does not end data
+    /// Sync that drops them - and not before. A Sync alone does not end data
     /// errors: their marks stay repairable across it.
     #[test]
     fn a_parity_fault_ends_with_its_cure_and_not_before() {
         let data_fault = history_run("scrub", "failed", Some(3));
         let file_fault = history_run("scrub", "failed", Some(0));
-        let (sync_ok, scrub_ok, fix_ok) =
-            (history_run("sync", "ok", None), history_run("scrub", "ok", Some(0)), history_run("fix", "ok", None));
+        let (sync_ok, scrub_ok, fix_ok) = (
+            history_run("sync", "ok", None),
+            history_run("scrub", "ok", Some(0)),
+            history_run("fix", "ok", None),
+        );
         let fix_failed = history_run("fix", "failed", Some(1));
         // (newest first, fault still stands)
         for (label, history, stands) in [
             ("data errors", vec![data_fault.clone()], true),
-            ("data errors, then an acknowledged Sync", vec![sync_ok.clone(), data_fault.clone()], true),
-            ("data errors, Sync, then a clean scrub", vec![scrub_ok.clone(), sync_ok.clone(), data_fault.clone()], false),
-            ("data errors, then a repair", vec![fix_ok.clone(), data_fault.clone()], false),
+            (
+                "data errors, then an acknowledged Sync",
+                vec![sync_ok.clone(), data_fault.clone()],
+                true,
+            ),
+            (
+                "data errors, Sync, then a clean scrub",
+                vec![scrub_ok.clone(), sync_ok.clone(), data_fault.clone()],
+                false,
+            ),
+            (
+                "data errors, then a repair",
+                vec![fix_ok.clone(), data_fault.clone()],
+                false,
+            ),
             ("file errors only", vec![file_fault.clone()], true),
-            ("file errors only, then the Sync that drops them", vec![sync_ok.clone(), file_fault.clone()], false),
+            (
+                "file errors only, then the Sync that drops them",
+                vec![sync_ok.clone(), file_fault.clone()],
+                false,
+            ),
             ("a repair failed", vec![fix_failed.clone()], true),
-            ("a repair failed, then a clean scrub", vec![scrub_ok.clone(), fix_failed.clone()], false),
+            (
+                "a repair failed, then a clean scrub",
+                vec![scrub_ok.clone(), fix_failed.clone()],
+                false,
+            ),
         ] {
             assert_eq!(sync_acknowledgement_needed(&history), stands, "{label}");
-            assert_eq!(scheduled_sync_blocker(&history).is_some(), stands, "{label}: cadence");
+            assert_eq!(
+                scheduled_sync_blocker(&history).is_some(),
+                stands,
+                "{label}: cadence"
+            );
         }
         // The id an acknowledgement names is the fault's own run.
-        assert_eq!(unacknowledged_fault(&[sync_ok, data_fault.clone()]).and_then(|r| r.operation_id.clone()), data_fault.operation_id);
+        assert_eq!(
+            unacknowledged_fault(&[sync_ok, data_fault.clone()])
+                .and_then(|r| r.operation_id.clone()),
+            data_fault.operation_id
+        );
     }
 
     /// M4 of the release review: a core restart during an undo that the
     /// helper completed left the add pinned and the undo row orphaned; the
     /// only offer was then the resume, which formats and adds the very disk
-    /// the admin took out. The helper's own answer — the array without the
-    /// disk, no add recorded — settles it on the next read.
+    /// the admin took out. The helper's own answer - the array without the
+    /// disk, no add recorded - settles it on the next read.
     #[tokio::test]
     async fn an_undo_the_core_lost_is_settled_from_the_helpers_answer() {
         use tentanas_helper::elastic::ElasticAddStep;
@@ -12452,8 +15103,14 @@ pub(crate) mod tests {
         )
         .unwrap();
         store::fail_orphaned_jobs(&db).unwrap();
-        let mut row = store::elastic_array(&db, &spec.owner, &spec.name).unwrap().unwrap();
-        assert_eq!(row.pending_add.as_ref(), Some(&disk), "still pinned after the restart");
+        let mut row = store::elastic_array(&db, &spec.owner, &spec.name)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.pending_add.as_ref(),
+            Some(&disk),
+            "still pinned after the restart"
+        );
         // The helper, meanwhile, finished the undo.
         let undone = ready_result(&spec);
         assert!(add_undone_by_helper(&row, &undone));
@@ -12465,7 +15122,10 @@ pub(crate) mod tests {
         assert!(!row.unresolved_operation);
         assert_eq!(operation_state(&db, &first), "failed");
         let wire = observed_protocol(&row, &BTreeMap::new(), Ok(undone), &[]);
-        assert!(wire.pending_add_disk.is_none(), "no resume is offered for a disk the admin took out");
+        assert!(
+            wire.pending_add_disk.is_none(),
+            "no resume is offered for a disk the admin took out"
+        );
     }
 
     /// Minor 6 of the release review: a run recorded while an add was pinned
@@ -12477,14 +15137,31 @@ pub(crate) mod tests {
         let disk = fresh_disk("old-record", 16 * 1024 * 1024 * 1024);
         let after = spec_with_added_disk(&spec, &disk).unwrap();
         let id = uuid::Uuid::now_v7().to_string();
-        let mut record = snapraid_result(&after, &id, ElasticSnapraidKind::Scrub, ElasticSnapraidOutcome::Refused);
+        let mut record = snapraid_result(
+            &after,
+            &id,
+            ElasticSnapraidKind::Scrub,
+            ElasticSnapraidOutcome::Refused,
+        );
         record.run.detail = Some("attention_add_disk".into());
-        assert!(validate_snapraid_result(&spec, &id, &ElasticSnapraidKind::Scrub, &record).is_err());
+        assert!(
+            validate_snapraid_result(&spec, &id, &ElasticSnapraidKind::Scrub, &record).is_err()
+        );
         strip_unpinned_slot(&spec, None, &mut record.state);
-        validate_snapraid_result(&recorded_spec(&spec, None, &record.state).unwrap(), &id, &ElasticSnapraidKind::Scrub, &record)
-            .expect("the record reads without the slot");
+        validate_snapraid_result(
+            &recorded_spec(&spec, None, &record.state).unwrap(),
+            &id,
+            &ElasticSnapraidKind::Scrub,
+            &record,
+        )
+        .expect("the record reads without the slot");
         // While the add is pinned nothing is stripped.
-        let mut pinned = snapraid_result(&after, &id, ElasticSnapraidKind::Scrub, ElasticSnapraidOutcome::Refused);
+        let mut pinned = snapraid_result(
+            &after,
+            &id,
+            ElasticSnapraidKind::Scrub,
+            ElasticSnapraidOutcome::Refused,
+        );
         strip_unpinned_slot(&spec, Some(&disk), &mut pinned.state);
         assert_eq!(pinned.state.disks.len(), member_count(&after));
     }

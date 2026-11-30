@@ -56,7 +56,7 @@ async function fetchActive(nodeId) {
 }
 
 // =============================================================================
-// ProfileRecPill — komponent. Renderuje sie w istniejacym slot DOM
+// ProfileRecPill - komponent. Renderuje sie w istniejacym slot DOM
 // (topbar d-actions). Auto-show/hide w zaleznosci od stanu sesji.
 // =============================================================================
 

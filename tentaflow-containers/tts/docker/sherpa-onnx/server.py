@@ -26,7 +26,7 @@ logging.basicConfig(level=logging.INFO)
 
 MODEL_REPO = os.environ.get("MODEL") or os.environ.get("MODEL_REPO")
 if not MODEL_REPO:
-    raise RuntimeError("Brak env MODEL/MODEL_REPO — nie wiadomo ktore repo VITS pobrac.")
+    raise RuntimeError("Brak env MODEL/MODEL_REPO - nie wiadomo ktore repo VITS pobrac.")
 
 
 def _build_tts(repo: str) -> sherpa_onnx.OfflineTts:

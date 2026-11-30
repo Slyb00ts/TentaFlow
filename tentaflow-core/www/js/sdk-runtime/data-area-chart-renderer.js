@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-area-chart-renderer.js
-// Opis: Renderer AreaChart (0x0218) — mapper na komponent <tf-area-chart>.
+// Opis: Renderer AreaChart (0x0218) - mapper na komponent <tf-area-chart>.
 // Waliduje CBOR FieldMap (series/axes/legend/tooltip/zoom/brush/height/
 // stacking/opacity), resolves dane z store i mostkuje eventy SDK. Stacking
 // (none/stacked/percent) i rysowanie żyją w tf-area-chart.js.
@@ -58,7 +58,7 @@ function renderAreaChart(component, ctx) {
   if (stacking === 'percent' && yAxis.scale !== 'linear') {
     throw new TypeError('AreaChart.stacking=percent requires y_axis.scale=linear');
   }
-  // Stacking is additive — incompatible with a log value axis.
+  // Stacking is additive - incompatible with a log value axis.
   if ((stacking === 'stacked' || stacking === 'percent') && yAxis.scale === 'log') {
     throw new TypeError(`AreaChart.stacking=${stacking} incompatible with y_axis.scale=log`);
   }

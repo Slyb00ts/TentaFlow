@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UnifiedTimeline — fixture demo</title>
+<title>UnifiedTimeline - fixture demo</title>
 <link rel="stylesheet" href="/css/style.css">
 <link rel="stylesheet" href="/css/controls.css">
 <link rel="stylesheet" href="/css/profile-timeline.css">
@@ -21,7 +21,7 @@
 </head>
 <body>
 <div id="root">
-  <h1>UnifiedTimeline — fixture demo (300 events, 5s span)</h1>
+  <h1>UnifiedTimeline - fixture demo (300 events, 5s span)</h1>
   <div id="container"></div>
   <div class="log" id="log"></div>
 </div>
@@ -61,7 +61,7 @@ const stacks = [
 
 const events = [];
 
-// CPU per-core util — 8 cores, 100 samples each
+// CPU per-core util - 8 cores, 100 samples each
 for (let core = 0; core < 8; core++) {
   for (let i = 0; i < 100; i++) {
     const t = Math.floor((i / 100) * DURATION);
@@ -297,7 +297,7 @@ async function main() {
       log(`using inline fixture (${events.length} events)`);
     }
   } catch (err) {
-    log(`using inline fixture (${events.length} events) — ${err.message}`);
+    log(`using inline fixture (${events.length} events) - ${err.message}`);
   }
   const { UnifiedTimeline } = await import('/js/modules/profile-timeline.js');
   const tl = new UnifiedTimeline(document.getElementById('container'), payload);

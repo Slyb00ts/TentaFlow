@@ -85,7 +85,7 @@ test('shortening the retention says what goes, about how much, and that consumer
     facts,
     nowMs: now,
   }).map(norm);
-  assert.equal(lines[0], 'Wiadomości starsze niż 14 dni znikną przy najbliższym sprzątaniu (działa co 5 min) — ok. 16,0 GB z 30,0 GB. Zasady zgodności organizacji mogą kazać trzymać je dłużej.');
+  assert.equal(lines[0], 'Wiadomości starsze niż 14 dni znikną przy najbliższym sprzątaniu (działa co 5 min) - ok. 16,0 GB z 30,0 GB. Zasady zgodności organizacji mogą kazać trzymać je dłużej.');
   assert.match(lines[1], /nie będą już mogli wrócić/);
 });
 
@@ -182,7 +182,7 @@ test('the section for an administrator: five cards with "Zmień", locks with the
   const text = norm(el.textContent);
   assert.match(text, /Jak długo trzymać wiadomości30 dni/);
   assert.match(text, /Kiedy zapis jest potwierdzonygdy zapisze większość kopiiZapis czeka, aż wiadomość będzie na 2 z 3 nodów\./);
-  assert.match(text, /wizyta \(JSON Schema\)Sprawdzana jest zawsze najnowsza wersja — teraz 3\./);
+  assert.match(text, /wizyta \(JSON Schema\)Sprawdzana jest zawsze najnowsza wersja - teraz 3\./);
   assert.match(text, /OpisWyniki z pracowni RTGWidać go pod nazwą topiku\./);
   assert.match(text, /UtworzyłAnna Kowalska/);
   assert.equal(el.querySelectorAll('.tb-vr-lock').length, 5, 'author, cleanup, copies, durability, content kind');

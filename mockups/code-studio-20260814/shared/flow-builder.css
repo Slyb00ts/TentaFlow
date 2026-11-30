@@ -1,5 +1,5 @@
 /* =============================================================================
-   flow-builder.css — komponenty Flow Buildera przeniesione z
+   flow-builder.css - komponenty Flow Buildera przeniesione z
    tentaflow-core/www/css/flows-builder.css. Jedyna różnica: tam zmienne mają
    prefiks --tf-*, tu są tokeny zestawu mockupów. Nazwy klas, wymiary, kolory
    nodów, siatka i animacja krawędzi zostają, żeby makieta pokazywała ten
@@ -17,7 +17,7 @@
 
 /* Ikony sprite'a są konturowe (stroke-based). Goły <svg> bez klasy .icon
    dostaje domyślne fill:black, więc bez tej reguły ikony w builderze są
-   czarnymi plamami — tak samo jak w tentaflow-core/www/css/flows-builder.css. */
+   czarnymi plamami - tak samo jak w tentaflow-core/www/css/flows-builder.css. */
 .fb-shell svg:not(.icon) { fill: none; stroke: currentColor; stroke-width: 2;
   stroke-linecap: round; stroke-linejoin: round; }
 .fb-shell svg.fb-edges { stroke: none; }
@@ -126,7 +126,7 @@
 .fb-node-row .fb-val { color: var(--text); font-family: var(--cs-mono); font-size: 10.5px;
   flex: 1; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---- Porty (condition ma dokładnie true/false — config.js:901) ---- */
+/* ---- Porty (condition ma dokładnie true/false - config.js:901) ---- */
 .fb-port { position: absolute; width: 16px; height: 16px; border-radius: 50%; background: var(--bg);
   border: 2px solid var(--node-color, var(--accent-1)); z-index: 2; }
 .fb-port-in { left: -9px; }

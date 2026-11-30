@@ -1,13 +1,13 @@
 /* =============================================================================
-   File: code-studio.css — Code Studio module layer
-   Visual language: "a console with a soul" — a dense event stream like a
+   File: code-studio.css - Code Studio module layer
+   Visual language: "a console with a soul" - a dense event stream like a
    terminal application, but with full typography, statuses and the animations
    of a living process. Animations follow connection-overlay.css /
    update-overlay.css (spring cubic-bezier(.34,1.56,.64,1), dot pulse) and
    flows-builder (flow along an edge).
 
    The sheet also dresses the markup produced by code-studio-session.js and
-   code-studio-panes.js — the class vocabulary below is the contract between
+   code-studio-panes.js - the class vocabulary below is the contract between
    all three files.
    ============================================================================= */
 
@@ -30,7 +30,7 @@
 /* ============================ SHELL ====================================== */
 
 /* The session console owns the whole viewport: the top bar and the bottom
-   chrome (composer, tab bar) are pinned, and only the middle scrolls — the
+   chrome (composer, tab bar) are pinned, and only the middle scrolls - the
    stream and the dock body. Same escape from .main padding that .chat-shell
    already uses. */
 .main:has(.cs-session-view:not([hidden])) {
@@ -62,7 +62,7 @@
   --cs-fab-lane: 50px;
 }
 
-/* Phone chrome does not exist on a wide screen — otherwise the workspace sheet
+/* Phone chrome does not exist on a wide screen - otherwise the workspace sheet
    positions against the page and covers the view. */
 .cs-mtop,
 .cs-mtabs,
@@ -149,7 +149,7 @@
 .cs-proj[selected] .tf-option-row__label { color: #fff; }
 .cs-proj .tf-option-row__sub { font-size: 10.5px; color: var(--text-3); font-family: var(--cs-mono); }
 
-/* Status dot — one dictionary for the whole module */
+/* Status dot - one dictionary for the whole module */
 .cs-dot {
   width: 8px;
   height: 8px;
@@ -194,7 +194,7 @@
 }
 @keyframes csBadgePop { from { transform: scale(.4); opacity: 0; } to { transform: none; opacity: 1; } }
 
-/* The dashed frame marks "this adds one more of the things next to it" — the
+/* The dashed frame marks "this adds one more of the things next to it" - the
    only part of the look tf-button does not carry on its own. */
 .cs-proj-add .tf-btn {
   border-style: dashed;
@@ -224,7 +224,7 @@
 }
 
 /* One row, always. The session actions ("Stop" above all) are the reason the
-   head exists — a chip that does not fit gives way to them instead of pushing
+   head exists - a chip that does not fit gives way to them instead of pushing
    them onto a second line. */
 .cs-stage-head {
   display: flex;
@@ -257,7 +257,7 @@
 .cs-stage-head > tf-tooltip { flex-shrink: 0; }
 
 /* The way OUT of a session on a wide screen. The phone has its own exit in
-   `.cs-mtop`, which is display:none above 900px — without this button a desktop
+   `.cs-mtop`, which is display:none above 900px - without this button a desktop
    operator who opened a session had no visible way back to the workspace. */
 .cs-stage-exit { margin-inline-start: -4px; }
 .cs-stage-head .spacer { flex: 1 1 0; min-width: 0; }
@@ -298,14 +298,14 @@
   scrollbar-width: thin;
 }
 /* LOAD-BEARING: in a height-bounded flex column children default to
-   flex-shrink:1, so the browser SQUEEZES every message and card vertically —
+   flex-shrink:1, so the browser SQUEEZES every message and card vertically -
    text gets clipped and blocks grow their own scrollbars. Conversation items
    must take the height their content measures; the container scrolls. */
 .cs-stream > * { flex-shrink: 0; }
 .cs-stream::-webkit-scrollbar { width: 7px; }
 .cs-stream::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 
-/* Turn marker — a thin rule with a label */
+/* Turn marker - a thin rule with a label */
 .cs-turn {
   display: flex;
   align-items: center;
@@ -319,7 +319,7 @@
 }
 .cs-turn::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
-/* Event row — base */
+/* Event row - base */
 .ev { animation: csEvIn .3s ease-out both; border-radius: 8px; }
 @keyframes csEvIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
@@ -374,7 +374,7 @@
 }
 @keyframes csCaret { 50% { opacity: 0; } }
 
-/* Reasoning — muted */
+/* Reasoning - muted */
 .ev-think {
   padding: 3px 2px 7px 10px;
   font-size: 12px;
@@ -386,7 +386,7 @@
   margin: 2px 0 8px;
 }
 
-/* Tool call — the heart of the console */
+/* Tool call - the heart of the console */
 .ev-tool {
   display: flex;
   align-items: center;
@@ -429,7 +429,7 @@
   background: rgba(239, 68, 68, .16);
   color: var(--cs-err);
 }
-/* An amber pill for a row that succeeded and still has to be doubted — the red
+/* An amber pill for a row that succeeded and still has to be doubted - the red
    default is the outcome word of a failure. */
 .ev-tool .t-state.warn { background: rgba(245, 158, 11, .18); color: var(--cs-ask); }
 .ev-tool .t-arg { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -445,7 +445,7 @@
 }
 .ev-tool .t-go .icon { width: 11px; height: 11px; }
 /* "exit 0" and "the worktree changed" are two different claims, so the second
-   one gets a full-width sentence of its own inside the row — an annotation
+   one gets a full-width sentence of its own inside the row - an annotation
    squeezed between the argument and the clock is exactly what a reader skips. */
 .ev-tool.has-warn { flex-wrap: wrap; row-gap: 4px; border-color: rgba(245, 158, 11, .32); background: rgba(245, 158, 11, .06); }
 .ev-tool .t-warn {
@@ -475,7 +475,7 @@
 .ev-tool.err  .t-ico { color: var(--cs-err); border-color: rgba(239, 68, 68, .3);  background: rgba(239, 68, 68, .08); }
 .ev-tool.wait .t-ico { color: var(--cs-ask); border-color: rgba(245, 158, 11, .3); background: rgba(245, 158, 11, .08); }
 
-/* A running tool — sweeping sheen + spinning icon */
+/* A running tool - sweeping sheen + spinning icon */
 .ev-tool.run { border-color: rgba(99, 102, 241, .3); background: rgba(99, 102, 241, .05); }
 .ev-tool.run .t-ico { color: var(--accent-1); border-color: rgba(99, 102, 241, .4); background: rgba(99, 102, 241, .12); }
 .ev-tool.run .t-ico .icon { animation: csSpin 1.1s linear infinite; }
@@ -491,7 +491,7 @@
 @keyframes csSpin { to { transform: rotate(360deg); } }
 @keyframes csSweep { to { transform: translateX(100%); } }
 
-/* Completion mark — springy pop */
+/* Completion mark - springy pop */
 .t-done { color: var(--cs-ok); width: 13px; height: 13px; animation: csPop .32s var(--cs-spring) both; }
 @keyframes csPop { from { transform: scale(.3); opacity: 0; } to { transform: none; opacity: 1; } }
 
@@ -710,7 +710,7 @@
 .cs-composer-bar .spacer { flex: 1; }
 .cs-hint-keys { font-size: 10.5px; color: var(--text-3); font-family: var(--cs-mono); }
 
-/* Status bar under the composer — "what is happening right now" */
+/* Status bar under the composer - "what is happening right now" */
 .cs-nowbar {
   display: flex;
   align-items: center;
@@ -727,7 +727,7 @@
 
 /* ============ AGENT QUESTION INSIDE THE COMPOSER ========================= */
 /* Rule: you answer WHERE you type. The question does not become a card lost in
-   history — it takes over the input, on desktop and phone alike. Only a short
+   history - it takes over the input, on desktop and phone alike. Only a short
    anchor stays in the stream. */
 
 .cs-composer.asking {
@@ -765,14 +765,14 @@
   color: var(--text-3);
   font-size: 10px;
 }
-/* Chevron and option counter are only needed where options collapse (phone) —
+/* Chevron and option counter are only needed where options collapse (phone) -
    on desktop they would be a dead control. */
 .cs-answer-head .chev,
 .cs-answer-head .optn { display: none; }
 .cs-answer-q { padding: 11px 12px 9px; font-size: 13.5px; line-height: 1.55; color: var(--text); font-weight: 600; }
 /* The option column is height-capped, so a long list is cut at the card edge.
    The two `local` layers ride the content and mask the two `scroll` layers, so
-   the fade appears only while an option is still hidden above or below — the
+   the fade appears only while an option is still hidden above or below - the
    same idiom `.tf-diff__body` uses for its horizontal edges. Without it the
    fourth option of a decision card simply ends at a border. */
 .cs-answer-opts {
@@ -860,7 +860,7 @@
 }
 .sa:hover { border-color: var(--border-hover); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
 .sa.focused { border-color: var(--accent-1); box-shadow: 0 0 0 1px var(--accent-1), var(--glow-indigo); }
-/* Left progress rail — "flows" while the agent works, like a flow-builder edge */
+/* Left progress rail - "flows" while the agent works, like a flow-builder edge */
 .sa.run::before {
   content: '';
   position: absolute;
@@ -1113,7 +1113,7 @@
 .cs-wsbtn .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-wsbtn .cs-proj-badge { margin-left: 1px; }
 
-/* Workspace sheet — slides down FROM THE TOP, because the button that opens it
+/* Workspace sheet - slides down FROM THE TOP, because the button that opens it
    also sits at the top. Sliding up from the bottom forced the thumb to travel
    the whole screen between the tap and the choice. */
 .cs-sheet {
@@ -1169,7 +1169,7 @@
 /* =========================================================================
    THE STAGE IS THE MAIN CONTENT WINDOW
    The dock is a navigator (lists: subagents, tree, changes, git) and whatever
-   you pick opens in the stage — a 372 px column is too little for reading
+   you pick opens in the stage - a 372 px column is too little for reading
    code, a diff or a terminal.
    ========================================================================= */
 
@@ -1188,7 +1188,7 @@
 .cs-stage-bar .cs-stage-tabs { flex: 1; min-width: 0; }
 .cs-stage-bar .cs-stage-exit { align-self: center; }
 
-/* Stage panes — exactly one visible */
+/* Stage panes - exactly one visible */
 .cs-spane { display: none; flex-direction: column; flex: 1; min-height: 0; }
 .cs-shell[data-stage="konsola"]  .cs-spane[data-spane="konsola"],
 .cs-shell[data-stage="plik"]     .cs-spane[data-spane="plik"],
@@ -1358,7 +1358,7 @@
   .cs-shell { grid-template-rows: auto 1fr auto; overflow: hidden; }
   .cs-sheet, .cs-scrim { display: block; }
 
-  /* The horizontal workspace bar disappears — a top button replaces it. */
+  /* The horizontal workspace bar disappears - a top button replaces it. */
   .cs-projects { display: none; }
 
   /* `.cs-mtop` carries the exit on a phone, so the stage one would be a second
@@ -1386,15 +1386,15 @@
   }
   .cs-mtop .ttl .t2 { display: block; font-size: 10px; color: var(--text-3); font-family: var(--cs-mono); }
 
-  /* One column: either the stage or the dock — never one below the other. */
+  /* One column: either the stage or the dock - never one below the other. */
   .cs-body { grid-template-columns: 1fr; grid-template-rows: 1fr; min-height: 0; }
   .cs-stage { border-right: 0; min-height: 0; }
   .cs-dock { min-height: 0; }
-  /* Dock tabs sit on top on desktop — on a phone the bottom bar replaces them. */
+  /* Dock tabs sit on top on desktop - on a phone the bottom bar replaces them. */
   .cs-dock-tabs { display: none; }
   .cs-dock-body { padding: 10px 11px 12px; }
 
-  /* The stage header disappears on a phone — its content is already in the top
+  /* The stage header disappears on a phone - its content is already in the top
      bar, and every row taken back is a row more of conversation. */
   .cs-stage-head { display: none; }
   .cs-stream { padding: 12px 11px 6px; }
@@ -1404,19 +1404,19 @@
   .cs-composer { padding: 8px 11px 10px; position: relative; }
   .cs-nowbar { font-size: 10.5px; padding: 6px 11px; }
 
-  /* A tool call wraps onto two lines instead of clipping the argument — on a
+  /* A tool call wraps onto two lines instead of clipping the argument - on a
      narrow screen the tool name alone says nothing. */
   .ev-tool { flex-wrap: wrap; row-gap: 2px; padding: 6px 8px; }
   .ev-tool .t-arg { flex-basis: 100%; padding-left: 29px; white-space: normal; word-break: break-word; }
   .ev-tool .t-meta { margin-left: auto; }
   .ev-detail { margin-left: 8px; font-size: 10.5px; }
 
-  /* The question is ALWAYS visible together with its options — an active
+  /* The question is ALWAYS visible together with its options - an active
      question may not have a hidden state. The options are one horizontally
      scrollable row of chips: ~48 px instead of ~290 px, so the conversation
      keeps about 60% of the screen. */
   .cs-answer-head .chev { display: block; }
-  /* The chip row is scrolled, so the head has to say how many options exist —
+  /* The chip row is scrolled, so the head has to say how many options exist -
      a bare number left "4" next to a title and read as anything but a count. */
   .cs-answer-head .optn {
     display: inline-flex;
@@ -1473,9 +1473,9 @@
   .cs-answer-opt .tf-option-row__label { font-size: 12px; }
   .cs-answer-opt .tf-option-row__sub { display: none; }
 
-  /* The chevron expands the DESCRIPTIONS — inside the layout, not above it:
+  /* The chevron expands the DESCRIPTIONS - inside the layout, not above it:
      the cards go back to a column with a height cap and their own scroll. */
-  /* Expanded, the cards become a capped column again — and the cap cuts the
+  /* Expanded, the cards become a capped column again - and the cap cuts the
      list, so the vertical scroll fade comes back with it. */
   .cs-answer.expanded .cs-answer-opts {
     flex-direction: column;
@@ -1505,7 +1505,7 @@
     pointer-events: none;
   }
 
-  /* Composer bar: paperclip, mode and send stay — the key hint and the word
+  /* Composer bar: paperclip, mode and send stay - the key hint and the word
      "Mode" are pure loss at 390 px. */
   .cs-composer-bar .cs-hint-keys { display: none; }
   .ev-patch-files { padding: 6px 6px 2px; }
@@ -1515,12 +1515,12 @@
   .cs-term { border: 0; border-radius: 0; flex: 1; min-height: 0; overflow: auto; font-size: 11px; }
   .recon { grid-template-columns: 1fr; }
 
-  /* Bottom bar — pinned, switches the view above itself. Its chrome (top
+  /* Bottom bar - pinned, switches the view above itself. Its chrome (top
      border, background, home-indicator inset, 46 px cells) comes from
      tf-tabs[variant="bar"][safe-area]. */
   .cs-mtabs { display: flex; }
 
-  /* "Back to the root agent" shortcut — floats over the content when you are
+  /* "Back to the root agent" shortcut - floats over the content when you are
      somewhere else. It overlaps NOTHING: wherever it is shown, both columns
      under it give up the same lane, so a pane footer, a dock action row and the
      last rows of any list all end above the pill instead of under it. */
@@ -1564,7 +1564,7 @@
     96% { transform: translateY(-2px); }
   }
 
-  /* Stage tabs disappear — the bottom bar drives them */
+  /* Stage tabs disappear - the bottom bar drives them */
   .cs-stage-tabs { display: none; }
 
   /* Content views show the stage, list views show the dock. Git is a CONTENT
@@ -1699,7 +1699,7 @@
 
 /* =========================================================================
    WORKSPACE LIST, WIZARD AND SETTINGS (W01 / W02 / X)
-   Regular scrolling pages inside .main's own padding — only the session
+   Regular scrolling pages inside .main's own padding - only the session
    console goes full bleed.
    ========================================================================= */
 
@@ -1724,7 +1724,7 @@
   gap: 12px;
   margin-bottom: 12px;
 }
-/* A KPI row is a summary, not a hero band — the shared card pads for a
+/* A KPI row is a summary, not a hero band - the shared card pads for a
    dashboard tile, which pushed the first record below the fold. */
 .cs-kpi-grid .tf-stat-card { padding: 13px 18px; }
 
@@ -1738,7 +1738,7 @@
 
 /* ---- Phone: the list must show workspaces, not chrome ------------------- */
 @media (max-width: 900px) {
-  /* Two even columns instead of one stacked control per row — a bar whose rows
+  /* Two even columns instead of one stacked control per row - a bar whose rows
      end at different x reads as an accident. The title owns its own row. */
   .cs-listbar {
     display: grid;
@@ -1901,7 +1901,7 @@
 .cs-section.danger { border-color: rgba(239, 68, 68, .3); }
 .cs-section.danger > h3 { color: var(--cs-err); }
 
-/* An immutable field is shown, never hidden — with the reason next to it. */
+/* An immutable field is shown, never hidden - with the reason next to it. */
 .cs-readonly-field {
   display: flex;
   align-items: center;
@@ -1971,7 +1971,7 @@
 @media (max-width: 900px) {
   .cs-form-row { grid-template-columns: 1fr; }
   /* A window footer on a phone is thumb territory, and the default button box
-     is 38px — six short of the target every other phone control here meets. */
+     is 38px - six short of the target every other phone control here meets. */
   .cs-window-foot .tf-btn { min-height: 44px; }
 }
 
@@ -1979,7 +1979,7 @@
    SESSION SURFACE EXTRAS
    Markup produced by code-studio-session.js and code-studio-panes.js. It lives
    in this sheet, not in a second one, so the console keeps a single visual
-   vocabulary — the mockup covers the rest of it above.
+   vocabulary - the mockup covers the rest of it above.
    ========================================================================= */
 
 /* Slots the panes fill in place, so an update never redraws the whole pane.
@@ -2044,7 +2044,7 @@
   text-align: left;
 }
 /* tf-button collects everything that is not an icon into ONE span, so the row
-   itself lives in that span — without this the label cannot grow and the
+   itself lives in that span - without this the label cannot grow and the
    counter cannot reach the right edge. */
 .cs-rowbtn .tf-btn > span {
   display: flex;
@@ -2092,7 +2092,7 @@
   .cs-rowbtn .tf-btn { min-height: 44px; padding: 8px 10px; }
 }
 
-/* Worktree row (K03 dock): identifier, what it is, and its state — three
+/* Worktree row (K03 dock): identifier, what it is, and its state - three
    fields that must not run into one another, and a state chip that stays
    inside the 372 px column. */
 .wt {
@@ -2130,7 +2130,7 @@
 .git-commit .gmsg,
 .git-commit .gmeta { display: block; overflow-wrap: anywhere; }
 
-/* Tab strip of open files inside the file pane — pinned, never squeezed. */
+/* Tab strip of open files inside the file pane - pinned, never squeezed. */
 .cs-file-tabs { flex-shrink: 0; }
 
 /* Inspector: runs, operation journal, session grants */
@@ -2241,7 +2241,7 @@
 }
 
 /* "Ask for a revision" box under the change list. It opens on the action, so
-   the class rule must yield to `hidden` — a bare `display: flex` outranks the
+   the class rule must yield to `hidden` - a bare `display: flex` outranks the
    user-agent rule and would keep the textarea on screen from the start. */
 .cs-revise-box[hidden] { display: none; }
 .cs-revise-box {
@@ -2256,13 +2256,13 @@
 }
 
 /* =========================================================================
-   G01 — OWNER NODE UNREACHABLE
+   G01 - OWNER NODE UNREACHABLE
    A projection of connectivity, never a stored status: the card is the shared
    connection overlay (connection-overlay.css) wearing the module's variant, so
    the ring, the log and the countdown are not written twice.
    ========================================================================= */
 
-/* The shell dims instead of blurring — the stream behind the card stays
+/* The shell dims instead of blurring - the stream behind the card stays
    readable, which is the whole point of "this is not a lost session". */
 .cs-shell.go-dimmed {
   filter: saturate(.6) brightness(.7);
@@ -2276,7 +2276,7 @@
 .conn-overlay.go-conn .conn-retry-ring .fill { stroke: var(--cs-ask); }
 .conn-overlay.go-conn .conn-retry-ring .countdown { color: var(--cs-ask); }
 
-/* "The session lives on" — the one sentence the overlay exists to deliver. */
+/* "The session lives on" - the one sentence the overlay exists to deliver. */
 .go-keep {
   display: flex;
   gap: 10px;

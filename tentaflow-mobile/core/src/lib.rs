@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: Glowny modul biblioteki TentaFlow Mobile — punkty wejscia dla iOS
+// Opis: Glowny modul biblioteki TentaFlow Mobile - punkty wejscia dla iOS
 //       (extern "C") i Android (JNI). Uruchamia serwisy Core w tle
 //       oraz lokalny server HTTPS dla dashboardu WebView na porcie 8090.
 // =============================================================================
@@ -21,13 +21,13 @@ use tentaflow_core::config::NodeConfig;
 use tracing::{info, error};
 
 // =============================================================================
-// Punkt wejscia iOS — wywolywany z Obj-C/Swift bridge
+// Punkt wejscia iOS - wywolywany z Obj-C/Swift bridge
 // =============================================================================
 
 #[cfg(target_os = "ios")]
 #[no_mangle]
 pub extern "C" fn tentaflow_mobile_start() {
-    // Panic hook — loguj komunikat paniku do NSLog (widoczne w Xcode console)
+    // Panic hook - loguj komunikat paniku do NSLog (widoczne w Xcode console)
     std::panic::set_hook(Box::new(|info| {
         let msg = if let Some(s) = info.payload().downcast_ref::<&str>() {
             s.to_string()
@@ -48,7 +48,7 @@ pub extern "C" fn tentaflow_mobile_start() {
 }
 
 // =============================================================================
-// Punkt wejscia Android — wywolywany z JNI
+// Punkt wejscia Android - wywolywany z JNI
 // =============================================================================
 
 #[cfg(target_os = "android")]
@@ -124,14 +124,14 @@ pub extern "C" fn Java_ai_tentaflow_mobile_NativeLib_onMemoryWarning(
 // Wspolna logika uruchamiania
 // =============================================================================
 
-/// Uruchamia aplikacje mobilna — serwisy Core w tle + HTTPS server.
+/// Uruchamia aplikacje mobilna - serwisy Core w tle + HTTPS server.
 /// Na iOS wywolywane z didFinishLaunchingWithOptions (main thread).
 /// Serwisy startuja w osobnym watku, funkcja NIE blokuje.
 fn start_app(data_dir_override: Option<std::path::PathBuf>) -> Result<()> {
     // Logging specyficzny dla platformy
     platform::init_logging();
 
-    info!("start_app() — init_logging OK");
+    info!("start_app() - init_logging OK");
 
     // Instalacja rustls crypto provider (wymagane przed QUIC mesh)
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -161,7 +161,7 @@ fn start_app(data_dir_override: Option<std::path::PathBuf>) -> Result<()> {
     // Konfiguracja dla trybu mobilnego
     let config = create_mobile_config(&data_dir);
 
-    // Uruchom serwisy w osobnym watku — NIE blokuj main thread iOS
+    // Uruchom serwisy w osobnym watku - NIE blokuj main thread iOS
     std::thread::spawn(move || {
         info!("Tworzenie tokio runtime...");
         let runtime = match tokio::runtime::Runtime::new() {
@@ -175,7 +175,7 @@ fn start_app(data_dir_override: Option<std::path::PathBuf>) -> Result<()> {
         info!("Uruchamianie serwisow Core...");
         match runtime.block_on(runtime::start_services(config)) {
             Ok(handles) => {
-                info!("Serwisy Core uruchomione — HTTPS na porcie 8090");
+                info!("Serwisy Core uruchomione - HTTPS na porcie 8090");
                 // The node runs on the runtime's workers until the host app's
                 // terminate callback stops it.
                 runtime::keep(runtime, handles);
@@ -189,7 +189,7 @@ fn start_app(data_dir_override: Option<std::path::PathBuf>) -> Result<()> {
         info!("Runtime dziala w tle");
     });
 
-    info!("start_app() zakonczony — serwisy startuja w tle");
+    info!("start_app() zakonczony - serwisy startuja w tle");
     Ok(())
 }
 
@@ -197,8 +197,8 @@ fn start_app(data_dir_override: Option<std::path::PathBuf>) -> Result<()> {
 fn create_mobile_config(data_dir: &std::path::Path) -> NodeConfig {
     use tentaflow_core::config::*;
 
-    // Backend inferencji — llamacpp na obu platformach
-    // (na iOS dostepny tez mlx-swift bridge — rejestrowany z poziomu Swift)
+    // Backend inferencji - llamacpp na obu platformach
+    // (na iOS dostepny tez mlx-swift bridge - rejestrowany z poziomu Swift)
     let inference_backend = "llamacpp";
 
     NodeConfig {
@@ -249,7 +249,7 @@ fn create_mobile_config(data_dir: &std::path::Path) -> NodeConfig {
             enabled: true,
             port: 8090,
             static_peers: vec![],
-            // iOS blokuje raw multicast bez Apple entitlementa — swarm-discovery
+            // iOS blokuje raw multicast bez Apple entitlementa - swarm-discovery
             // dostaje EHOSTUNREACH. LAN discovery robi NativeDiscovery.swift
             // przez systemowy mDNSResponder (NWBrowser/NetService) i karmi
             // iroh przez FFI tentaflow_mobile_add_discovered_peer.

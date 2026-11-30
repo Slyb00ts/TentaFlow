@@ -1,4 +1,4 @@
-// ===== File: mlx_affine_golden.rs — MLX affine decode against MLX itself =====
+// ===== File: mlx_affine_golden.rs - MLX affine decode against MLX itself =====
 //
 // The fixture is produced by tools/mlx-oracle/gen_fixtures.py from a real
 // checkpoint using mx.dequantize. It is an oracle, not a second reading of our
@@ -6,8 +6,8 @@
 // state, and a wrong guess yields plausible-looking garbage with no error.
 //
 // Two independent checks per tensor:
-//   1. integers alone (scale=1, bias=0) — BIT EXACT, this pins the packing;
-//   2. the full affine decode — this pins the direction of the bias, the field
+//   1. integers alone (scale=1, bias=0) - BIT EXACT, this pins the packing;
+//   2. the full affine decode - this pins the direction of the bias, the field
 //      where DeepSeek multiplies, compressed-tensors divides and MLX adds.
 
 use half::{bf16, f16};
@@ -181,7 +181,7 @@ fn unpacking_matches_mlx_bit_exact() {
                 assert_eq!(
                     got.to_bits(),
                     want.to_bits(),
-                    "{}: element {i} — rozpakowanie różni się od MLX ({got} wobec {want})",
+                    "{}: element {i} - rozpakowanie różni się od MLX ({got} wobec {want})",
                     c.name
                 );
             }
@@ -219,7 +219,7 @@ fn affine_decode_matches_mlx() {
             // The decoder works in f32; MLX returns the checkpoint dtype. Comparing
             // raw f32 bits would measure the width of the accumulator, not the
             // correctness of the formula, so the comparison happens after one
-            // rounding to bf16 — and there it must be EXACT. A bias applied with
+            // rounding to bf16 - and there it must be EXACT. A bias applied with
             // the wrong sign or a scale applied by division cannot survive this.
             let mut mismatches = 0usize;
             let mut worst = 0f32;
@@ -264,7 +264,7 @@ fn affine_decode_matches_mlx() {
 fn repacking_to_q4_1_changes_the_layout_and_nothing_else() {
     // To jest bramka pod uruchamianie modeli MLX na CUDA i HIP BEZ nowego
     // kernela: silnik ma już dwadzieścia trzy kernele Q4_1, a Q4_1 liczy to
-    // samo, co MLX affine — `q * skala + przesunięcie`. Jedyne, co się różni,
+    // samo, co MLX affine - `q * skala + przesunięcie`. Jedyne, co się różni,
     // to układ bitów, więc przepakowanie musi być zamianą układu i niczym
     // więcej. Porównanie jest wobec ścieżki MLX, która sama jest przypięta do
     // MLX bit w bit testem wyżej.
@@ -294,7 +294,7 @@ fn repacking_to_q4_1_changes_the_layout_and_nothing_else() {
                 assert_eq!(
                     g.to_bits(),
                     w.to_bits(),
-                    "{}: element {i} — przepakowanie zmieniło wartość ({g} wobec {w})",
+                    "{}: element {i} - przepakowanie zmieniło wartość ({g} wobec {w})",
                     c.name
                 );
             }

@@ -7,7 +7,7 @@
 #       crashu, OOM-killerze czy braku pradu silniki PRZEZYWAJA: trzymaja porty i
 #       VRAM, przez co kolejny start daje "port zajety -> Failed" i odpala to samo
 #       po kilka razy (duplikaty). Ten skrypt, uruchomiony GDY TENTAFLOW NIE DZIALA,
-#       usuwa wszystkie osierocone procesy/kontenery — wtedy nic nie jest legalnie
+#       usuwa wszystkie osierocone procesy/kontenery - wtedy nic nie jest legalnie
 #       sledzone, wiec jest bezpieczny. Pomyslany jako ExecStartPre albo recznie
 #       przed startem binarki.
 # Przyklad: ./scripts/reconcile-orphans.sh            # sprzata
@@ -35,7 +35,7 @@ run() {
 # Gdy ktos LISTENuje na porcie Core, ubicie silnikow zabilo by zywe uslugi i
 # zostawilo Core z martwymi endpointami. Sprzatamy tylko przy WYLACZONYM Core.
 if ss -tln 2>/dev/null | grep -qE "[:.]${TF_PORT}\b"; then
-  log "TentaFlow nasluchuje na :${TF_PORT} — Core dziala. ODMAWIAM sprzatania."
+  log "TentaFlow nasluchuje na :${TF_PORT} - Core dziala. ODMAWIAM sprzatania."
   log "Najpierw zatrzymaj Core (SIGINT/SIGTERM), potem uruchom ten skrypt."
   exit 1
 fi
@@ -45,7 +45,7 @@ fi
 # sciezce runtime + faktycznym entrypoincie (bin/python|bin/uvicorn|app/server.py),
 # zeby NIE zlapac procesu ktory jedynie WSPOMINA ten katalog (np. cwd, arg). Po
 # wylaczeniu Core kazdy taki proces jest osierocony (PPID=1). Grupowy kill (lider
-# sesji po setsid — lapie tez workery, np. resource_tracker vLLM) + per-PID.
+# sesji po setsid - lapie tez workery, np. resource_tracker vLLM) + per-PID.
 mapfile -t NATIVE_PIDS < <(
   pgrep -f 'cache/bundle-instances/[^ ]+/(bin/python|bin/uvicorn|app/server\.py)' 2>/dev/null || true
 )
@@ -84,7 +84,7 @@ if command -v docker >/dev/null 2>&1; then
     log "brak osieroconych kontenerow silnikow"
   fi
 else
-  log "docker niedostepny — pomijam kontenery"
+  log "docker niedostepny - pomijam kontenery"
 fi
 
 log "gotowe."

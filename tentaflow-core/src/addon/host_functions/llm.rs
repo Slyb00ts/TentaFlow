@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: addon/host_functions/llm.rs
-// Opis: Host functions LLM API — generowanie tekstu (synchroniczne i strumieniowe).
+// Opis: Host functions LLM API - generowanie tekstu (synchroniczne i strumieniowe).
 //       Addon wywoluje te funkcje aby korzystac z modeli LLM dostepnych w Core.
 // Uprawnienia: "llm" (wywolanie LLM), "llm_model" z resource=<model_name>
-//              (per-model whitelist). Fail-closed — brak uprawnienia przerywa
+//              (per-model whitelist). Fail-closed - brak uprawnienia przerywa
 //              operacje zanim trafi do backendu inferencji.
 // =============================================================================
 
@@ -31,12 +31,12 @@ use crate::api::openai::types::{
     ChatCompletionRequest, EmbeddingInput, EmbeddingRequest, Message, MessageContent,
 };
 
-/// MemGraphRAG D5 — twardy cap liczby par aliasow encji przepuszczanych z opcji wywolania do
+/// MemGraphRAG D5 - twardy cap liczby par aliasow encji przepuszczanych z opcji wywolania do
 /// flow.meta (`entity_aliases`). Alias-rewrite seedow PPR to retrieval-side ulatwienie; addon
 /// nie moze wstrzyknac nieograniczonej listy do meta flow. Reszta degraduje do braku rewrite.
 const ENTITY_ALIASES_META_CAP: usize = 256;
 
-/// MemGraphRAG eq. 19 (Information Density) — twardy cap liczby wpisow rzadkosci encji
+/// MemGraphRAG eq. 19 (Information Density) - twardy cap liczby wpisow rzadkosci encji
 /// (`entity_density = [{id, density}]`) przepuszczanych z opcji wywolania do flow.meta.
 /// Mapa to retrieval-side ulatwienie (skalowanie P_init relevance); addon nie moze
 /// wstrzyknac nieograniczonej listy do meta flow. Lustro capu addon-side, ale GRANICA
@@ -49,7 +49,7 @@ const ENTITY_DENSITY_META_CAP: usize = 512;
 
 /// Autoryzuje wywolanie LLM: uprawnienie "llm", bramka aliasow (F1a §6.6),
 /// wlasne modele engine-flow addonu oraz per-model "llm_model" dla surowych
-/// nadpisan. Fail-closed — kazda odmowa jest audytowana pod `action` i mapowana
+/// nadpisan. Fail-closed - kazda odmowa jest audytowana pod `action` i mapowana
 /// na kod ABI. Wspoldzielone przez `llm_generate` i `llm_generate_stream_start`,
 /// zeby semantyka autoryzacji nie rozjezdzala sie miedzy sciezkami.
 fn authorize_llm_call(
@@ -106,13 +106,13 @@ fn authorize_llm_call(
 
     // Model engine-flow nalezacy do wolajacego addonu (np. "rag-...:query")
     // jest jego wlasnym, opublikowanym flow zarejestrowanym w FlowDispatcher
-    // jako "<addon_id>:<flow_id>" — nie jest surowym nadpisaniem modelu, wiec
+    // jako "<addon_id>:<flow_id>" - nie jest surowym nadpisaniem modelu, wiec
     // nie wymaga permission "llm_model". Wewnetrzne node'y flow autoryzuja
     // swoje aliasy osobno w kontekscie wykonania flow.
     let owns_model = model.starts_with(&format!("{addon_id}:"));
 
     // Raw model override: gate on the per-model permission. Aliases skip
-    // this — they passed the alias gate above.
+    // this - they passed the alias gate above.
     if !is_alias && !owns_model && !check_permission(state, "llm_model", Some(model)) {
         audit_log(
             state,
@@ -128,7 +128,7 @@ fn authorize_llm_call(
     Ok(())
 }
 
-/// RAG E2.0 — wąska allowlista opcji wywołania przepuszczana do flow.meta:
+/// RAG E2.0 - wąska allowlista opcji wywołania przepuszczana do flow.meta:
 /// `collection_id` (str), `top_k` (dodatnia liczba całkowita), `graph_enabled`
 /// (bool), `entity_aliases` i `entity_density` (listy z capem). Reszta opcji NIE
 /// jest przepuszczana, żeby addon nie wstrzyknął dowolnych pól w meta flow.
@@ -165,7 +165,7 @@ fn build_flow_meta(
             serde_json::Value::Bool(enabled),
         );
     }
-    // MemGraphRAG D5 — alias-rewrite seedow grafu (R5, TYLKO retrieval-side). Addon RAG
+    // MemGraphRAG D5 - alias-rewrite seedow grafu (R5, TYLKO retrieval-side). Addon RAG
     // przekazuje aktywne aliasy encji `[{alias, canonical}]`; `rag_graph_seed` przepisuje
     // alias->canonical na seedach PPR. Twardy cap (ENTITY_ALIASES_META_CAP) chroni meta
     // przed wstrzyknieciem ogromnej listy. Tylko poprawne pary str->str przechodza.
@@ -195,7 +195,7 @@ fn build_flow_meta(
             );
         }
     }
-    // MemGraphRAG eq. 19 — Information Density seedow grafu (retrieval-side). Addon RAG
+    // MemGraphRAG eq. 19 - Information Density seedow grafu (retrieval-side). Addon RAG
     // przekazuje znormalizowane IDF encji `[{id, density∈[0,1]}]`; `rag_graph_facts` skaluje
     // nim P_init relevance. Twardy cap (ENTITY_DENSITY_META_CAP) + walidacja ksztaltu chronia
     // meta przed wstrzyknieciem ogromnej/zlej listy. Tylko poprawne `id` (str) + skonczone
@@ -280,7 +280,7 @@ fn build_messages(options: Option<&serde_json::Value>, prompt: String) -> Vec<Me
 }
 
 // =============================================================================
-// llm_generate — synchroniczne generowanie tekstu
+// llm_generate - synchroniczne generowanie tekstu
 // =============================================================================
 
 /// Host function: generuje tekst za pomoca LLM (synchronicznie).
@@ -339,7 +339,7 @@ pub fn llm_generate(
     }
 
     let addon_id = caller.data().addon_id.clone();
-    // §2.5 — the per-call stamp on the worker, NOT a hardcoded `Addon`: the
+    // §2.5 - the per-call stamp on the worker, NOT a hardcoded `Addon`: the
     // Admin Scheduler lends the same worker with a `Scheduler` provenance, and a
     // scheduled run must not be reported as an addon acting on its own.
     let call_provenance = caller.data().call_provenance.clone();
@@ -401,7 +401,7 @@ pub fn llm_generate(
             .and_then(|v| v.as_u64())
             .map(|v| v as u32);
 
-        // Alias przekazujemy bez zmian — dispatcher embeddingów rozwiązuje aliasy
+        // Alias przekazujemy bez zmian - dispatcher embeddingów rozwiązuje aliasy
         // tak samo jak ścieżka czatu (`try_dispatch` po nazwie modelu).
         let request = EmbeddingRequest {
             model: model_name.clone().unwrap_or_else(|| "default".to_string()),
@@ -619,7 +619,7 @@ pub fn llm_generate(
 }
 
 // =============================================================================
-// StreamManager — rejestr aktywnych strumieni LLM per addon
+// StreamManager - rejestr aktywnych strumieni LLM per addon
 // =============================================================================
 
 /// Zdarzenie strumienia LLM przekazywane z pump-taska do `stream_next`.
@@ -631,14 +631,14 @@ pub(crate) enum LlmStreamEvent {
 }
 
 /// Slot aktywnego strumienia. Drop slotu (cancel / reap / unload) zamyka
-/// receiver — pump-task widzi Closed przy `send` i porzuca strumien backendu,
+/// receiver - pump-task widzi Closed przy `send` i porzuca strumien backendu,
 /// co anuluje generacje (CancelOnDropStream w warstwie routingu).
 struct LlmStreamSlot {
-    /// `stream_next` jest sync po stronie hosta, ale mutuje receiver — rownolegle
+    /// `stream_next` jest sync po stronie hosta, ale mutuje receiver - rownolegle
     /// wywolania na tym samym callback_id musza sie serializowac.
     receiver: Arc<tokio::sync::Mutex<mpsc::Receiver<LlmStreamEvent>>>,
     abort: tokio::task::AbortHandle,
-    /// Ostatni `stream_next` — podstawa reapowania bezczynnych strumieni.
+    /// Ostatni `stream_next` - podstawa reapowania bezczynnych strumieni.
     last_activity: Arc<parking_lot::Mutex<Instant>>,
     /// Ustawiane przez `stream_next` na czas draina (moze trwac do
     /// `LLM_STREAM_MAX_WAIT_MS`). Reaper NIE usuwa slotow `in_use`, wiec aktywnie
@@ -655,7 +655,7 @@ impl Drop for LlmStreamSlot {
 }
 
 /// Panic-safe RAII guard flagi `in_use`. Ustawiony po `in_use=true`, w Drop
-/// zawsze przywraca `in_use=false` — niezaleznie czy `stream_next` wroci Ok/Err,
+/// zawsze przywraca `in_use=false` - niezaleznie czy `stream_next` wroci Ok/Err,
 /// czy panika w drainie odwinie stos. Bez tego wisząca flaga na stale wykluczyla
 /// slot z reapera (wyciek).
 struct InUseGuard {
@@ -688,7 +688,7 @@ const LLM_STREAM_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
 
 type LlmStreamKey = (String, i32);
 
-/// Caly rejestr pod JEDNYM lockiem — czyni sekcje krytyczna reap+count+insert
+/// Caly rejestr pod JEDNYM lockiem - czyni sekcje krytyczna reap+count+insert
 /// atomowa (P1-2: rownolegle `stream_start` nie moga przekroczyc kwoty). Lock
 /// jest trzymany WYLACZNIE dla szybkich operacji na mapie; drain strumienia
 /// (blocking await) dzieje sie PO sklonowaniu `Arc`ow i zwolnieniu locka.
@@ -704,7 +704,7 @@ fn llm_streams() -> &'static parking_lot::Mutex<HashMap<LlmStreamKey, LlmStreamS
 
 fn next_callback_id() -> i32 {
     // Callback_id musi byc > 0 (0/ujemne to kody bledow ABI). Po przekreceniu
-    // licznika wracamy do 1 — kolizja wymagalaby ~2^31 zywych slotow.
+    // licznika wracamy do 1 - kolizja wymagalaby ~2^31 zywych slotow.
     loop {
         let id = LLM_CALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
         if id > 0 {
@@ -715,7 +715,7 @@ fn next_callback_id() -> i32 {
 }
 
 /// Usuwa strumienie bez aktywnosci przez `LLM_STREAM_IDLE_TIMEOUT`. Slot
-/// `in_use` (aktywnie pollowany) jest POMIJANY (P2-1) — jego `last_activity`
+/// `in_use` (aktywnie pollowany) jest POMIJANY (P2-1) - jego `last_activity`
 /// moze byc stary w trakcie dlugiego draina, ale to nie znaczy porzucenie.
 /// Wolane pod trzymanym lockiem rejestru.
 fn reap_idle_locked(streams: &mut HashMap<LlmStreamKey, LlmStreamSlot>) {
@@ -727,7 +727,7 @@ fn reap_idle_locked(streams: &mut HashMap<LlmStreamKey, LlmStreamSlot>) {
 }
 
 /// Background-sweeper: periodycznie reapuje porzucone strumienie (P1-3). Guest
-/// Drop nie jest gwarantowany przy wycieku, wiec host MUSI mieć wlasny sweeper —
+/// Drop nie jest gwarantowany przy wycieku, wiec host MUSI mieć wlasny sweeper -
 /// inaczej porzucony `LlmStream` zostawia slot + pump-task + strumien backendu
 /// zywy w nieskonczonosc (pelny mpsc parkuje pompe na zawsze). Uruchamiany raz.
 fn ensure_sweeper_started() {
@@ -746,7 +746,7 @@ fn ensure_sweeper_started() {
     });
 }
 
-/// Sprzata wszystkie strumienie addonu — wolane przy stop/unload instancji.
+/// Sprzata wszystkie strumienie addonu - wolane przy stop/unload instancji.
 pub fn cleanup_addon_streams(addon_id: &str) {
     llm_streams().lock().retain(|(aid, _), _| aid != addon_id);
 }
@@ -836,7 +836,7 @@ async fn drain_stream_batch(
         }
     } else {
         match tokio::time::timeout(timeout, rx.recv()).await {
-            Err(_) => return out, // timeout — pusta partia, addon polluje dalej
+            Err(_) => return out, // timeout - pusta partia, addon polluje dalej
             Ok(None) => {
                 mark_aborted(&mut out);
                 return out;
@@ -867,7 +867,7 @@ async fn drain_stream_batch(
 }
 
 // =============================================================================
-// llm_generate_stream_start — rozpoczecie strumieniowego generowania
+// llm_generate_stream_start - rozpoczecie strumieniowego generowania
 // =============================================================================
 
 /// Host function: rozpoczyna strumieniowe generowanie tekstu.
@@ -915,7 +915,7 @@ pub fn llm_generate_stream_start(
         None
     };
 
-    // Sprawdz uprawnienia + bramka aliasow + per-model "llm_model" — ta sama
+    // Sprawdz uprawnienia + bramka aliasow + per-model "llm_model" - ta sama
     // semantyka co llm_generate (wspolny helper).
     if let Err(code) =
         authorize_llm_call(caller.data(), "llm.generate_stream", model_name.as_deref())
@@ -924,12 +924,12 @@ pub fn llm_generate_stream_start(
     }
 
     let addon_id = caller.data().addon_id.clone();
-    // §2.5 — the per-call stamp on the worker, NOT a hardcoded `Addon`: the
+    // §2.5 - the per-call stamp on the worker, NOT a hardcoded `Addon`: the
     // Admin Scheduler lends the same worker with a `Scheduler` provenance, and a
     // scheduled run must not be reported as an addon acting on its own.
     let call_provenance = caller.data().call_provenance.clone();
 
-    // Rate limit tokenow LLM — jak w llm_generate; zuzycie realne rejestruje
+    // Rate limit tokenow LLM - jak w llm_generate; zuzycie realne rejestruje
     // stream_next per partia.
     if let Some(ref rate_limiter) = caller.data().rate_limiter {
         if rate_limiter
@@ -967,7 +967,7 @@ pub fn llm_generate_stream_start(
         }
     };
 
-    // Pump-task musi zyc na runtime tokio — host function jest wolana z watku
+    // Pump-task musi zyc na runtime tokio - host function jest wolana z watku
     // workerow tokio, wiec Handle::try_current() jest dostepny.
     let handle = match tokio::runtime::Handle::try_current() {
         Ok(h) => h,
@@ -1036,7 +1036,7 @@ pub fn llm_generate_stream_start(
 
     // Compliance: zdarzenie AI startuje w route_chat_completion_stream i jest
     // domykane przez ComplianceAuditStream po skonsumowaniu / porzuceniu
-    // strumienia — identycznie jak dla klienta SSE.
+    // strumienia - identycznie jak dla klienta SSE.
     let compliance_context = crate::compliance::ai_gateway::AiGatewayContext {
         parent_run: call_provenance.parent.clone(),
         org_id: caller.data().org_id.clone(),
@@ -1085,7 +1085,7 @@ pub fn llm_generate_stream_start(
                                             .is_err()
                                     {
                                         // Konsument porzucil strumien (cancel /
-                                        // reap / unload) — drop strumienia
+                                        // reap / unload) - drop strumienia
                                         // backendu anuluje generacje.
                                         return;
                                     }
@@ -1136,20 +1136,20 @@ pub fn llm_generate_stream_start(
                 "denied",
                 Some("streams_quota_per_addon"),
             );
-            // Ujemna wartosc — nie koliduje z callback_id (>0).
+            // Ujemna wartosc - nie koliduje z callback_id (>0).
             -e.as_i32()
         }
     }
 }
 
 // =============================================================================
-// llm_generate_stream_next — pobranie kolejnej partii fragmentow strumienia
+// llm_generate_stream_next - pobranie kolejnej partii fragmentow strumienia
 // =============================================================================
 
 /// Host function: pobiera kolejna PARTIE fragmentow strumienia LLM.
 ///
 /// ABI (CBOR):
-/// - input: `LlmStreamNextInput { callback_id, timeout_ms }` — timeout dotyczy
+/// - input: `LlmStreamNextInput { callback_id, timeout_ms }` - timeout dotyczy
 ///   pierwszego fragmentu partii i jest clampowany do 30 s
 /// - output: `LlmStreamNextOutput { chunks, finished, finish_reason?, error? }`
 /// - Zwraca: AbiError (0 = OK); po `finished == true` callback_id jest niewazny
@@ -1210,7 +1210,7 @@ pub fn llm_generate_stream_next(
                 // Guard RAII: KAZDA sciezka wyjscia (Ok/Err/timeout/finished oraz
                 // panika w drainie) czysci `in_use` w Drop. Bez tego panika miedzy
                 // set(true) a set(false) zostawilaby slot na stale `in_use=true`,
-                // wiec sweeper pomijalby go w nieskonczonosc (wyciek — dokladnie
+                // wiec sweeper pomijalby go w nieskonczonosc (wyciek - dokladnie
                 // czemu mial zapobiegac P1-3).
                 (slot.receiver.clone(), InUseGuard::new(slot.in_use.clone()))
             }
@@ -1269,7 +1269,7 @@ pub fn llm_generate_stream_next(
 }
 
 // =============================================================================
-// llm_generate_stream_cancel — jawne zamkniecie strumienia
+// llm_generate_stream_cancel - jawne zamkniecie strumienia
 // =============================================================================
 
 /// Host function: anuluje strumien LLM i zwalnia zasoby (slot + pump-task).
@@ -1384,7 +1384,7 @@ mod tests {
 
     #[test]
     fn llm_generate_denied_without_permission() {
-        // Addon bez "llm" — wszystkie 3 host functions (generate, stream_start, stream_next) odrzucaja.
+        // Addon bez "llm" - wszystkie 3 host functions (generate, stream_start, stream_next) odrzucaja.
         let state = make_state(vec!["storage".to_string()]);
         assert!(
             !check_permission(&state, "llm", None),
@@ -1402,12 +1402,12 @@ mod tests {
     }
 
     // =========================================================================
-    // StreamManager — testy rejestru strumieni LLM
+    // StreamManager - testy rejestru strumieni LLM
     // =========================================================================
 
     fn spawn_idle_task() -> (mpsc::Receiver<LlmStreamEvent>, tokio::task::AbortHandle) {
         let (_tx, rx) = mpsc::channel::<LlmStreamEvent>(4);
-        // Task-pustak trzymajacy _tx przy zyciu nie jest potrzebny — testy
+        // Task-pustak trzymajacy _tx przy zyciu nie jest potrzebny - testy
         // rejestru operuja na slotach, nie na pompie.
         let task = tokio::spawn(async {
             tokio::time::sleep(Duration::from_secs(3600)).await;
@@ -1500,7 +1500,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn stream_manager_reap_skips_in_use_streams() {
         // P2-1: slot oznaczony `in_use` NIE moze byc zreapowany mimo starego
-        // last_activity — inaczej aktywnie pollowany strumien (drain do 30s)
+        // last_activity - inaczej aktywnie pollowany strumien (drain do 30s)
         // zostalby ubity spod nog.
         let addon = format!("inuse-{}", uuid::Uuid::new_v4());
         let (rx, abort) = spawn_idle_task();
@@ -1567,7 +1567,7 @@ mod tests {
         assert!(out.chunks.is_empty());
         assert!(
             !out.finished,
-            "timeout to NIE koniec strumienia — addon polluje dalej"
+            "timeout to NIE koniec strumienia - addon polluje dalej"
         );
     }
 

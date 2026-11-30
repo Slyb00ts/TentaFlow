@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Tłumacz — Mockupy v1</title>
+<title>Tłumacz - Mockupy v1</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -27,13 +27,13 @@
 
 <div class="index-page">
   <h1>Tłumacz</h1>
-  <p class="subtitle">Addon tłumaczeń dla TentaFlow — w pełni lokalny (Bielik&nbsp;4.5B przez llama.cpp + Whisper Large&nbsp;v3), zero danych wysyłanych na zewnątrz. Dwa tryby: <strong>Tekst</strong> (dwa duże panele, streaming tłumaczenia token-po-tokenie) i <strong>Na&nbsp;żywo</strong> (mowa → Whisper → Bielik → napisy słowo po słowie, z udostępnianiem sesji drugiej osobie kodem/linkiem). Mockupy v1.</p>
+  <p class="subtitle">Addon tłumaczeń dla TentaFlow - w pełni lokalny (Bielik&nbsp;4.5B przez llama.cpp + Whisper Large&nbsp;v3), zero danych wysyłanych na zewnątrz. Dwa tryby: <strong>Tekst</strong> (dwa duże panele, streaming tłumaczenia token-po-tokenie) i <strong>Na&nbsp;żywo</strong> (mowa → Whisper → Bielik → napisy słowo po słowie, z udostępnianiem sesji drugiej osobie kodem/linkiem). Mockupy v1.</p>
 
   <div class="intro" style="margin:0 0 28px;padding:0;">
     <div class="rules">
       <div class="rule">
         <h3><svg class="icon"><use href="#i-text"/></svg>Dwa tryby, jeden addon</h3>
-        <p>Segmented switch „Tekst / Na żywo" z animowanym gradientowym pillem. Tryb tekstowy stawia na przestrzeń (panele min. 420px), tryb na żywo — na mikrofon i strumień napisów.</p>
+        <p>Segmented switch „Tekst / Na żywo" z animowanym gradientowym pillem. Tryb tekstowy stawia na przestrzeń (panele min. 420px), tryb na żywo - na mikrofon i strumień napisów.</p>
       </div>
       <div class="rule">
         <h3><svg class="icon"><use href="#i-mic"/></svg>Pipeline lokalny STT → LLM</h3>
@@ -41,14 +41,14 @@
       </div>
       <div class="rule">
         <h3><svg class="icon"><use href="#i-eye"/></svg>Napisy dla drugiej osoby</h3>
-        <p>Nadawca udostępnia sesję kodem (np. <code>TRX-4F2K</code>) — widz dostaje minimalistyczny, niemal pełnoekranowy widok dużych napisów z opcjonalnym oryginałem.</p>
+        <p>Nadawca udostępnia sesję kodem (np. <code>TRX-4F2K</code>) - widz dostaje minimalistyczny, niemal pełnoekranowy widok dużych napisów z opcjonalnym oryginałem.</p>
       </div>
     </div>
   </div>
 
   <div class="index-grid">
     <a class="index-card" href="m01-text-translate.html"><div class="id">M1</div><h3><svg class="icon"><use href="#i-text"/></svg>Tłumacz tekstu</h3><p>Dwa duże panele źródło → wynik, pill-selecty języków z autodetekcją, swap ⇄, streaming z caretem i shimmerem, badge modelu z metrykami tok/s, przycisk „Przetłumacz" + auto-tłumaczenie.</p></a>
-    <a class="index-card" href="m02-live-subtitles.html"><div class="id">M2</div><h3><svg class="icon"><use href="#i-mic"/></svg>Na żywo — nadawca</h3><p>Gradientowy mikrofon z falami i waveformem, napisy słowo po słowie z wygasającą historią EN + PL, panel udostępniania sesji (kod, link, licznik widzów) i status pipeline Whisper → Bielik.</p></a>
+    <a class="index-card" href="m02-live-subtitles.html"><div class="id">M2</div><h3><svg class="icon"><use href="#i-mic"/></svg>Na żywo - nadawca</h3><p>Gradientowy mikrofon z falami i waveformem, napisy słowo po słowie z wygasającą historią EN + PL, panel udostępniania sesji (kod, link, licznik widzów) i status pipeline Whisper → Bielik.</p></a>
     <a class="index-card" href="m03-live-viewer.html"><div class="id">M3</div><h3><svg class="icon"><use href="#i-eye"/></svg>Widok widza</h3><p>Niemal pełnoekranowe napisy 31px na dole, animacja słów, poprzednia linia wygaszona, pasek z parą języków „EN → PL", statusem „Na żywo", A− / A+ i togglem oryginału. Plus stan oczekiwania.</p></a>
     <a class="index-card" href="m04-settings.html"><div class="id">M4</div><h3><svg class="icon"><use href="#i-sliders"/></svg>Ustawienia</h3><p>Wybór modeli LLM/STT z mesh (z pulsującym statusem serwisu), domyślna para języków, autodetekcja języka mowy, suwak opóźnienia napisów i toggle historii tłumaczeń.</p></a>
   </div>

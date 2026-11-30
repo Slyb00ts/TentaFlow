@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/streaming.rs — streaming host-function ABI payloads
+// File: protocol/streaming.rs - streaming host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // three `stream_*_v1` host functions (`stream_subscribe`, `stream_next`,
 // `stream_close`). Shared verbatim by the core host (decode input / encode
@@ -20,7 +20,7 @@ use minicbor::{Decode, Encode};
 // -----------------------------------------------------------------------------
 
 /// Input for `stream_subscribe_v1`. `target` is `camera:<camera_id>` for F1a;
-/// `filter` is optional — when absent the host applies the default
+/// `filter` is optional - when absent the host applies the default
 /// `StreamFilter` (no fps cap, no skipping).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -93,13 +93,13 @@ pub const STREAM_NEXT_KIND_TIMEOUT: &str = "timeout";
 pub const STREAM_NEXT_KIND_STREAM_CLOSED: &str = "stream_closed";
 
 /// Output of `stream_next_v1`. `kind` selects which set of fields is populated:
-///   - `frame` — `frame_ref` + frame metadata (`camera_id` .. `timestamp_unix_ms`),
-///   - `drop` — `count` (frames dropped by the bus backpressure),
-///   - `camera_offline` — `reason`,
-///   - `timeout` — no extra fields,
-///   - `stream_closed` — no extra fields.
+///   - `frame` - `frame_ref` + frame metadata (`camera_id` .. `timestamp_unix_ms`),
+///   - `drop` - `count` (frames dropped by the bus backpressure),
+///   - `camera_offline` - `reason`,
+///   - `timeout` - no extra fields,
+///   - `stream_closed` - no extra fields.
 ///
-/// Frame bytes are never inlined here — only `frame_ref` + metadata travel to
+/// Frame bytes are never inlined here - only `frame_ref` + metadata travel to
 /// the addon; the actual buffer moves through a service via `service_call_v1`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/operators/predict.rs — alias-gated model inference call
+// File: flow_runtime/operators/predict.rs - alias-gated model inference call
 // =============================================================================
 //
 // Per-record dispatch over `services::service_call::dispatch`. The operator
@@ -7,7 +7,7 @@
 // owns permission/rate-limit/audit/pickup-token semantics.
 //
 // The alias resolve happens per record (not once at start) so a midstream
-// alias revoke is observed on the very next record — closing a TOCTOU
+// alias revoke is observed on the very next record - closing a TOCTOU
 // window where `dispatch` would otherwise fall back to a same-named live
 // service when the alias becomes `Ok(None)`. The first record's resolve
 // also serves as the fail-fast check on bad params.
@@ -64,7 +64,7 @@ pub async fn run(
                 // revoke that lands between record N and N+1 must reject
                 // record N+1 even though the operator already started.
                 // `Ok(None)` from resolve means the alias no longer exists
-                // — without this check `dispatch` would treat the name as
+                // - without this check `dispatch` would treat the name as
                 // a concrete service and call it directly.
                 match crate::db::repository::resolve_model_alias_for_addon(
                     &ctx.db,

@@ -1,4 +1,4 @@
-// ============ File: protocol/project-task-wire.test.js — P1 task and media CBOR contract ============
+// ============ File: protocol/project-task-wire.test.js - P1 task and media CBOR contract ============
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

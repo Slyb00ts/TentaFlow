@@ -2,7 +2,7 @@
 // File: modules/org-structure/edit-ops.test.js
 // Description: The operations of the edit mode's draft: what the builders write
 //   into an operation (the names `orgBatchRequest` takes, clearing by the wire's
-//   own field names), and how a draft list folds them — a second edit of the same
+//   own field names), and how a draft list folds them - a second edit of the same
 //   thing merges, a move replaces the earlier move, an edit of something the draft
 //   creates goes into its creating operation, ending such a thing removes it with
 //   everything that depended on it.

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/camera_metadata.rs — ONVIF analytics metadata host-function
+// File: protocol/camera_metadata.rs - ONVIF analytics metadata host-function
 // ABI payloads. Single source of truth for the CBOR request/response structs of
 // the three `camera_metadata_*_v1` host functions. Shared verbatim by the core
 // host (decode input / encode output) and the addon SDK (encode input / decode

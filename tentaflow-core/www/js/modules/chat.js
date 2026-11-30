@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/chat.js — User-facing Chat app.
+// File: modules/chat.js - User-facing Chat app.
 // Layout (mockups/chat-20261024): [conversation list | top bar of three equal
 // cells (Decode, TTFT, Chat|Audio) / body / composer]. The body is a
 // virtualized message list in text mode and the face stage (chat-audio-view.js)
@@ -9,7 +9,7 @@
 // host stays full width and the scrollbar sits at the edge of the screen.
 // The decode speed and TTFT in the bar come only from the stream of the
 // active conversation (lib/chat-metrics.js), never from node-wide counters.
-// Conversations: persisted locally (localStorage) — server history API is
+// Conversations: persisted locally (localStorage) - server history API is
 // a future addition.
 // =============================================================================
 
@@ -28,7 +28,7 @@ import '/js/components/tf-agent-activity.js';
 import { activityLabels, attachAgentActivity } from '/js/lib/agent-activity-bridge.js';
 
 const STORAGE_KEY = 'tentaflow_chat_conversations_v1';
-// The seeded "Default Chat" flow (db/seed.rs) — the same id on every node.
+// The seeded "Default Chat" flow (db/seed.rs) - the same id on every node.
 // Chat has no flow picker: every turn, typed or spoken, runs on this one.
 const DEFAULT_CHAT_FLOW_ID = '00000000-0000-4000-8000-000000000010';
 const MAX_INPUT_CHARS = 4096;
@@ -119,7 +119,7 @@ function saveConversations() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
   } catch {
-    // Quota exceeded — drop oldest half, retry once.
+    // Quota exceeded - drop oldest half, retry once.
     conversations = conversations.slice(-Math.ceil(conversations.length / 2));
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations)); } catch { /* give up */ }
   }
@@ -544,7 +544,7 @@ function pushMessage(conv, msg) {
   if (conv.mode === 'audio' && conv.id === activeConvId) audioView?.render(conv);
 }
 
-// Direct call (no rAF) — background tabs throttle rAF to <1Hz in Chrome, which
+// Direct call (no rAF) - background tabs throttle rAF to <1Hz in Chrome, which
 // would stall token rendering when the user switches away.
 // Streamed text reaches storage while it arrives, so a reload mid-answer keeps
 // the fragment the interrupted state promises.
@@ -607,7 +607,7 @@ function updateMetrics() {
   const metrics = conv ? metricsFor(conv) : null;
   const stats = metrics ? metrics.stats() : null;
 
-  byId('m-cur').textContent = stats ? fmtRate(stats.cur, lang()) : '—';
+  byId('m-cur').textContent = stats ? fmtRate(stats.cur, lang()) : '-';
   const sub = byId('m-sub');
   if (!stats) {
     sub.innerHTML = '';
@@ -624,7 +624,7 @@ function updateMetrics() {
     : `${head}${richText(t('tip_empty'))}`;
 
   hero.classList.toggle('has-data', !!stats);
-  byId('m-ttft').textContent = metrics?.ttftMs ? String(metrics.ttftMs) : '—';
+  byId('m-ttft').textContent = metrics?.ttftMs ? String(metrics.ttftMs) : '-';
   byId('m-ttft-unit').hidden = !metrics?.ttftMs;
 }
 
@@ -830,7 +830,7 @@ function runTextTurn(conv, userMsg, assistantMsg) {
   tn.fresh = true;
   attachUnsub(tn, ApiBinary.subscribe(
     'chatStreamRequest',
-    // conv.id is the flow session id — lets conversation_history / memory nodes
+    // conv.id is the flow session id - lets conversation_history / memory nodes
     // in Default Chat key off the conversation. modelId stays empty on purpose:
     // the models come from the flow's blocks.
     { modelId: '', userMessage: composePrompt(userMsg), flowId: defaultChatFlow.id, sessionId: conv.id },
@@ -860,7 +860,7 @@ function runTextTurn(conv, userMsg, assistantMsg) {
         }
         assistantMsg.streaming = false;
         assistantMsg.status = '';
-        // ChatStreamEnd.text is the whole text from the server — used when the
+        // ChatStreamEnd.text is the whole text from the server - used when the
         // joined deltas are empty (lost chunks).
         if (tn.fresh && typeof end?.text === 'string' && end.text !== '') {
           assistantMsg.text = end.text;
@@ -1561,7 +1561,7 @@ const ChatScreen = {
                 <tf-tooltip block align="start" side="bottom" delay="120">
                   <div class="chat-metric is-decode" id="chat-decode" tabindex="0">
                     <div class="chat-metric__k">${sprite('gauge')}<span>${escapeHtml(t('metric_decode'))}</span><span class="lbl-full"> · ${escapeHtml(t('metric_scope'))}</span><span class="chat-metric__info">${sprite('info')}</span></div>
-                    <div class="chat-metric__v"><b id="m-cur">—</b><small>${escapeHtml(t('perf_decode'))}</small></div>
+                    <div class="chat-metric__v"><b id="m-cur">-</b><small>${escapeHtml(t('perf_decode'))}</small></div>
                     <div class="chat-metric__sub" id="m-sub"></div>
                     <svg class="chat-metric__spark" id="m-spark" viewBox="0 0 64 22" aria-hidden="true"></svg>
                   </div>
@@ -1569,7 +1569,7 @@ const ChatScreen = {
                 </tf-tooltip>
                 <div class="chat-metric" id="chat-ttft" tabindex="0" title="${escapeHtml(t('metric_ttft_hint'))}">
                   <div class="chat-metric__k">${escapeHtml(t('perf_ttft'))}</div>
-                  <div class="chat-metric__v"><b id="m-ttft">—</b><small id="m-ttft-unit" hidden>ms</small></div>
+                  <div class="chat-metric__v"><b id="m-ttft">-</b><small id="m-ttft-unit" hidden>ms</small></div>
                 </div>
                 <div class="top-actions">
                   <tf-segmented id="chat-mode" size="md" value="text" aria-label="${escapeHtml(t('mode_aria'))}">
@@ -1624,7 +1624,7 @@ const ChatScreen = {
       refreshList();
     }).catch(() => {});
 
-    // Chat runs on ONE flow — the seeded Default Chat. Resolve it by its stable
+    // Chat runs on ONE flow - the seeded Default Chat. Resolve it by its stable
     // id; the `isDefault` flag is the fallback for an installation whose admin
     // moved the default onto another flow.
     try {
@@ -1645,7 +1645,7 @@ const ChatScreen = {
 
     byId('chat-mode')?.addEventListener('change', (e) => switchMode(e.detail?.value === 'audio' ? 'audio' : 'text'));
 
-    // Esc closes the conversation drawer first, then returns audio mode to text —
+    // Esc closes the conversation drawer first, then returns audio mode to text -
     // the keyboard way out for anyone who does not find the end-call button.
     escKeyHandler = (e) => {
       if (e.key !== 'Escape' || document.querySelector('tf-window')) return;
@@ -1658,7 +1658,7 @@ const ChatScreen = {
     pageHideHandler = () => { if (turn) saveConversations(); };
     window.addEventListener('pagehide', pageHideHandler);
 
-    // Push-to-talk — Space in audio mode (outside text fields) overrides the VAD:
+    // Push-to-talk - Space in audio mode (outside text fields) overrides the VAD:
     // held = speech, released = end of utterance. Helps in noisy rooms where the
     // adaptive threshold fails.
     spaceKeydownHandler = (e) => {

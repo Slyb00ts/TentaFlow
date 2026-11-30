@@ -1,6 +1,6 @@
 // =============================================================================
-// File: modules/settings-user.js — User-level preferences (language). Backed by
-// I18n (localStorage-persisted) — synced with backend via /api/me/preferences.
+// File: modules/settings-user.js - User-level preferences (language). Backed by
+// I18n (localStorage-persisted) - synced with backend via /api/me/preferences.
 // =============================================================================
 
 import { I18n, SUPPORTED_LANGS } from '/js/i18n.js';

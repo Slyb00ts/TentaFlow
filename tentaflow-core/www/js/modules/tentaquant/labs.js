@@ -1,4 +1,4 @@
-// ===== File: modules/tentaquant/labs.js — Q01, the laboratories the caller may enter =====
+// ===== File: modules/tentaquant/labs.js - Q01, the laboratories the caller may enter =====
 //
 // One instance of the `tentaquant` package is one laboratory, so this view is
 // the instance list of LabList: name, the people the matrix admits, the role it

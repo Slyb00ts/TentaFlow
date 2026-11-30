@@ -27,7 +27,7 @@ pub trait LanguageAdapter: Send + Sync {
     fn export_on_event(&self) -> &str;
 
     /// Export name for the panel-open handler. Called on a running instance
-    /// when the user opens a panel — the addon emits PanelShell/SlotContent
+    /// when the user opens a panel - the addon emits PanelShell/SlotContent
     /// without restarting. Signature: (panel_id_ptr, panel_id_len, epoch) -> i32.
     fn export_on_panel_open(&self) -> &str;
 
@@ -40,7 +40,7 @@ pub trait LanguageAdapter: Send + Sync {
 }
 
 // =============================================================================
-// Rust adapter (current default — bare export names, no init overhead)
+// Rust adapter (current default - bare export names, no init overhead)
 // =============================================================================
 
 pub struct RustAdapter;

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/feedback/mod.rs — §7 Feedback components (0x0501-0x050F)
+// File: protocol/ui/feedback/mod.rs - §7 Feedback components (0x0501-0x050F)
 // 15 typed: Alert/Banner/Callout/Toast/Hint/Skeleton/Spinner/LoadingBar/Modal/
 // Drawer/Popover/Sheet/GateScreen/ConfirmationDialog/OfflineBanner.
 // =============================================================================

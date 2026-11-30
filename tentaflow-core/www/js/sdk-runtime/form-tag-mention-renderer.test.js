@@ -57,7 +57,7 @@ function comp(tag, fields, extra = {}) {
 function setup() {
   _clearComponentRendererRegistry();
   bootstrapSdkRuntime();
-  // The renderer under test is not yet wired into bootstrap — register it here.
+  // The renderer under test is not yet wired into bootstrap - register it here.
   registerFormTagMentionRenderers();
   document.body.innerHTML = '';
 }
@@ -115,7 +115,7 @@ function seededTagEngine(tags) {
 }
 
 // ============================================================================
-// TagInput — render / happy path
+// TagInput - render / happy path
 // ============================================================================
 
 test('TagInput renders tf-tag-input host', () => {
@@ -265,7 +265,7 @@ test('TagInput max_tags=0 throws', () => {
 });
 
 // ============================================================================
-// MentionInput — render / happy path
+// MentionInput - render / happy path
 // ============================================================================
 
 test('MentionInput renders tf-mention-input host', () => {
@@ -412,7 +412,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

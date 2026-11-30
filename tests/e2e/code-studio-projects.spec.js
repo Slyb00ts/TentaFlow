@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tests/e2e/code-studio-projects.spec.js
 // Description: The Code Studio ↔ Project Studio link (plan §20). A project that
-//              is linked to a workspace may read the repository — but only as a
+//              is linked to a workspace may read the repository - but only as a
 //              PINNED COMMIT, never as a live path on the owner node, because
 //              repeatability is the whole point: a test run must be able to say
 //              which code it tested.
@@ -101,7 +101,7 @@ test.describe('Code Studio ↔ Projekty', () => {
     }, { timeout: 90_000, message: 'workspace never reached active' }).toBe('active');
 
     // `template` and `modules` are validated against fixed sets
-    // (project_studio/mod.rs:40-41) — an empty template is refused.
+    // (project_studio/mod.rs:40-41) - an empty template is refused.
     const created = await api(page, 'projectStudioProjectCreateRequest', {
       name: PROJECT,
       description: 'Projekt testujący kod z workspace Code Studio.',
@@ -136,7 +136,7 @@ test.describe('Code Studio ↔ Projekty', () => {
     await loginAsAdmin(page, { port: PORT });
 
     // Git reads are session-scoped, so open one to reach the log. The commit it
-    // reports is the provisioning commit — exactly what a project would pin.
+    // reports is the provisioning commit - exactly what a project would pin.
     const sessionId = await openSession(page, PORT, { workspaceName: WORKSPACE, workspaceId });
 
     const log = await api(page, 'codeStudioGitLogRequest', { workspaceId, sessionId, limit: 5 })
@@ -147,7 +147,7 @@ test.describe('Code Studio ↔ Projekty', () => {
     const commitId = commit.id ?? commit.commitId ?? commit.oid;
 
     // The field is `commit` (protocol/code_studio.rs:1551), and the project is
-    // identified separately — visibility comes from the link, not from the caller.
+    // identified separately - visibility comes from the link, not from the caller.
     const tree = await api(page, 'codeStudioRepoTreeRequest', {
       workspaceId, projectId, commit: commitId, pathPrefix: '', limit: 200,
     }).catch((e) => ({ err: String(e) }));

@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: addon/host_functions/events.rs
-// Opis: Host functions Event API — subskrypcja i publikacja eventow.
+// Opis: Host functions Event API - subskrypcja i publikacja eventow.
 //       Addon subskrybuje eventy; Core wywola guest export on_event() przy dostarczeniu.
-// Uprawnienia: "events" z resource=<event_type> (per-typ event). Fail-closed —
+// Uprawnienia: "events" z resource=<event_type> (per-typ event). Fail-closed -
 //              brak uprawnienia blokuje zarowno subscribe jak i publish.
 // =============================================================================
 
@@ -16,7 +16,7 @@ use crate::addon::event_bus::EventSubscriber;
 use crate::addon::runtime;
 
 // =============================================================================
-// event_subscribe — subskrypcja eventu
+// event_subscribe - subskrypcja eventu
 // =============================================================================
 
 /// Host function: subskrybuje typ eventu.
@@ -120,7 +120,7 @@ pub fn event_subscribe(
 }
 
 // =============================================================================
-// event_publish — publikacja eventu
+// event_publish - publikacja eventu
 // =============================================================================
 
 /// Host function: publikuje event na bus.

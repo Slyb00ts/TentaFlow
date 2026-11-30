@@ -1,4 +1,4 @@
-// ===== File: fp8_row_gemv.rs — GEMV na wagach FP8 ze skalą na wiersz =====
+// ===== File: fp8_row_gemv.rs - GEMV na wagach FP8 ze skalą na wiersz =====
 //
 // Kernel istnieje dla DeepSeeka V4, którego wagi nieekspertowe są w E4M3 z
 // osobną skalą na wiersz. Wariant zapisujący f32 obsługiwał dotąd tylko głowę
@@ -6,7 +6,7 @@
 // osobnym przejściem po całym wyjściu.
 //
 // Test porównuje z referencją policzoną na CPU w f32. Zgodność jest przybliżona,
-// bo kernel akumuluje w innej kolejności i zapisuje w f16 — próg dobrany tak, by
+// bo kernel akumuluje w innej kolejności i zapisuje w f16 - próg dobrany tak, by
 // mieścić te dwa efekty, a nie mieścić pomylonej skali ani zamienionych wymiarów.
 
 use std::sync::Arc;
@@ -62,7 +62,7 @@ fn fp8_row_gemv_matches_cpu_reference() {
     let (rows, cols) = (129usize, 1024usize);
 
     // Wagi obejmujące cały zakres kodów E4M3 poza NaN, plus skale wierszowe
-    // rozrzucone o kilka rzędów wielkości — pomylona skala nie przejdzie.
+    // rozrzucone o kilka rzędów wielkości - pomylona skala nie przejdzie.
     let weight: Vec<u8> = (0..rows * cols)
         .map(|i| {
             let code = ((i * 37 + 11) % 255) as u8;

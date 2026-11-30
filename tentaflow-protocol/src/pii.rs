@@ -3,7 +3,7 @@
 // Opis: Inner-enum pack dla operacji na regulach PII. Spakowany w jednym
 //       slocie `MessageBody::PiiRuleBody`, zeby jedna funkcja zajmowala
 //       jeden wariant i enum MessageBody zostal czytelny (limitu 256
-//       wariantow NIE ma — ciborium taguje po NAZWIE).
+//       wariantow NIE ma - ciborium taguje po NAZWIE).
 //       Pattern: `ProfilingPayload`.
 // =============================================================================
 

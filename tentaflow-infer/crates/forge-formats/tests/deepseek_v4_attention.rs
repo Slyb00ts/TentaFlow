@@ -1,4 +1,4 @@
-// ===== File: deepseek_v4_attention.rs — ścieżka Q/KV uwagi wobec oracle'a =====
+// ===== File: deepseek_v4_attention.rs - ścieżka Q/KV uwagi wobec oracle'a =====
 //
 // Test przypina semantykę miksera DeepSeeka V4, zanim powstaną kernele GPU.
 // Wzorzec pochodzi z implementacji referencyjnej modelu (`inference/model.py`),
@@ -7,7 +7,7 @@
 //
 // Cztery rzeczy, w których łatwo się pomylić, a które nie krzyczą przy pomyłce:
 //
-//  1. rope obraca pary SĄSIADUJĄCE (2i, 2i+1), a nie połówki wektora — układ
+//  1. rope obraca pary SĄSIADUJĄCE (2i, 2i+1), a nie połówki wektora - układ
 //     NeoX, którego używa reszta FORGE, dałby inne, ale wciąż „sensowne" liczby,
 //  2. rope obejmuje tylko OSTATNIE 64 wymiary głowicy z 512,
 //  3. Q dostaje DRUGĄ normalizację RMS, per głowica i BEZ wagi, już po projekcji,
@@ -207,7 +207,7 @@ fn load_oracle() -> Option<Oracle> {
 }
 
 /// Waga FP8 wczytana przez PRODUKCYJNĄ konwersję na skalę wierszową i rozwinięta
-/// do f32 — tak, jak zobaczy ją kernel.
+/// do f32 - tak, jak zobaczy ją kernel.
 fn load_row_scaled(st: &ShardedSafeTensors, name: &str) -> (Vec<f32>, usize, usize) {
     let info = st.tensor(name).expect(name);
     let (rows, cols) = (info.shape[0], info.shape[1]);
@@ -264,7 +264,7 @@ fn rms_norm(x: &[f32], weight: &[f32], eps: f32) -> Vec<f32> {
     x.iter().zip(weight).map(|(v, w)| w * (v * inv)).collect()
 }
 
-/// Częstotliwości rope z interpolacją YaRN — `original_seq_len == 0` wyłącza ją.
+/// Częstotliwości rope z interpolacją YaRN - `original_seq_len == 0` wyłącza ją.
 fn rope_freqs(
     dim: usize,
     base: f32,
@@ -297,7 +297,7 @@ fn rope_freqs(
     freqs
 }
 
-/// Obraca pary SĄSIADUJĄCE (2i, 2i+1) — nie połówki wektora.
+/// Obraca pary SĄSIADUJĄCE (2i, 2i+1) - nie połówki wektora.
 fn apply_rope(slice: &mut [f32], freqs: &[f32], pos: usize) {
     for (i, freq) in freqs.iter().enumerate() {
         let angle = pos as f32 * freq;
@@ -395,7 +395,7 @@ fn neox_rope_layout_would_be_caught() {
     }
     assert!(
         relative_l2(&neox, &paired) > 1e-2,
-        "oba układy rope dają ten sam wynik — test nie odróżniłby pomyłki"
+        "oba układy rope dają ten sam wynik - test nie odróżniłby pomyłki"
     );
 }
 
@@ -486,7 +486,7 @@ fn moe_gate_matches_the_reference_implementation() {
     }
 }
 
-/// SwiGLU eksperta obcina bramkę TYLKO od góry, a wejście obustronnie — i robi
+/// SwiGLU eksperta obcina bramkę TYLKO od góry, a wejście obustronnie - i robi
 /// to PRZED mnożeniem. Test liczy jednego prawdziwego eksperta NVFP4 od wagi po
 /// wyjście, więc waliduje też przepakowanie.
 #[test]
@@ -527,7 +527,7 @@ fn expert_swiglu_matches_the_reference_implementation() {
 /// Ścieżka wyjścia uwagi. Dwie rzeczy odróżniają ją od zwykłej projekcji O:
 ///
 ///  1. na ostatnich 64 wymiarach głowicy nakładane jest rope ODWROTNE (sprzężenie
-///     tego samego obrotu) — pomyłka w znaku daje wynik wyglądający sensownie,
+///     tego samego obrotu) - pomyłka w znaku daje wynik wyglądający sensownie,
 ///  2. wyjście jest dzielone na 8 grup, każda mnożona przez WŁASNY blok `wo_a`,
 ///     a dopiero złączenie wchodzi w `wo_b`. Potraktowanie `wo_a` jako jednej
 ///     macierzy daje poprawny kształt i błędne liczby.
@@ -583,7 +583,7 @@ fn apply_inverse_rope(slice: &mut [f32], freqs: &[f32], pos: usize) {
 }
 
 /// Symulacja kwantyzacji aktywacji do FP8 z zaokrągleniem skali do potęgi
-/// dwójki — model był tak trenowany (QAT), więc pominięcie tego kroku zmienia
+/// dwójki - model był tak trenowany (QAT), więc pominięcie tego kroku zmienia
 /// wartości wchodzące do cache'u KV.
 fn act_quant_inplace(values: &mut [f32], block: usize) {
     for group in values.chunks_mut(block) {
@@ -661,7 +661,7 @@ fn kv_compressor_matches_the_reference_implementation() {
     let mut got = Vec::with_capacity(blocks * d);
     for block in 0..blocks {
         // Okno: przy zakładce pierwsze `ratio` pozycji bierze DRUGĄ połowę
-        // wymiarów poprzedniego bloku, a dalsze — pierwszą połowę bieżącego.
+        // wymiarów poprzedniego bloku, a dalsze - pierwszą połowę bieżącego.
         let window = if overlap { 2 * ratio } else { ratio };
         let mut win_kv = vec![0f32; window * d];
         let mut win_sc = vec![f32::NEG_INFINITY; window * d];
@@ -724,7 +724,7 @@ fn hadamard(values: &mut [f32]) {
         }
         step *= 2;
     }
-    // Rotacja liczy się w f32, ale wynik wraca do bf16 — referencja trzyma ten
+    // Rotacja liczy się w f32, ale wynik wraca do bf16 - referencja trzyma ten
     // tensor w bf16, a zaokrąglenie potrafi przesunąć maksimum grupy przez
     // granicę potęgi dwójki i zmienić skalę całej grupy przy kwantyzacji FP4.
     let scale = (n as f32).sqrt().recip();
@@ -760,8 +760,8 @@ fn to_bf16(v: f32) -> f32 {
     f32::from_bits((bits + round) & 0xFFFF_0000)
 }
 
-/// Indekser rzadkiej uwagi. Ma własny kompresor — z rotacją Hadamarda i
-/// kwantyzacją FP4 zamiast FP8 — a wynik punktowania to `relu(q·k)` ważone per
+/// Indekser rzadkiej uwagi. Ma własny kompresor - z rotacją Hadamarda i
+/// kwantyzacją FP4 zamiast FP8 - a wynik punktowania to `relu(q·k)` ważone per
 /// głowica i zsumowane. Pominięcie rotacji albo kwantyzacji daje wartości tego
 /// samego rzędu, ale inny wybór pozycji.
 #[test]
@@ -884,10 +884,10 @@ fn sparse_indexer_matches_the_reference_implementation() {
 /// Rzadka uwaga po zebranych indeksach. Dwa szczegóły, które przy pomyłce dają
 /// wynik wyglądający poprawnie:
 ///
-///  1. indeks `-1` oznacza pozycję zamaskowaną — jej wynik to `-inf`, a wektor
+///  1. indeks `-1` oznacza pozycję zamaskowaną - jej wynik to `-inf`, a wektor
 ///     wartości zero; potraktowanie go jako zwykłego indeksu czyta cudzy wiersz,
 ///  2. kotwica (`attn_sink`) wchodzi WYŁĄCZNIE do mianownika softmaxu, jako
-///     dodatkowy logit o zerowym wektorze wartości — nie do licznika.
+///     dodatkowy logit o zerowym wektorze wartości - nie do licznika.
 #[test]
 fn sparse_attention_matches_the_reference_implementation() {
     let Some(oracle) = load_oracle() else {
@@ -1087,7 +1087,7 @@ fn hyper_connections_match_the_reference_implementation() {
 
 /// Ścieżka DEKODOWANIA kompresora: token po tokenie, ze stanem okna między
 /// krokami. Wpis skompresowany powstaje dopiero co `ratio` tokenów, a przy
-/// zakładce stan przesuwa się o okno — sloty `[0, ratio)` trzymają poprzednie
+/// zakładce stan przesuwa się o okno - sloty `[0, ratio)` trzymają poprzednie
 /// okno, `[ratio, 2*ratio)` bieżące. Rope bierze pozycję POCZĄTKU okna, nie
 /// tokenu, który je domknął.
 #[test]
@@ -1185,7 +1185,7 @@ fn kv_compressor_decode_matches_the_reference_implementation() {
     );
 }
 
-/// Głowa wyjściowa. Redukcja kopii HC jest tu PROSTSZA niż w bloku — sama
+/// Głowa wyjściowa. Redukcja kopii HC jest tu PROSTSZA niż w bloku - sama
 /// sigmoida, bez Sinkhorna i bez macierzy mieszającej. Logity liczone są tylko
 /// dla ostatniej pozycji.
 #[test]
@@ -1241,7 +1241,7 @@ fn output_head_matches_the_reference_implementation() {
 }
 
 /// Trzy pierwsze warstwy routują przez tablicę `token -> eksperci`, a nie przez
-/// wynik bramki. Wynik nadal jest liczony — bierze się z niego WAGI dla
+/// wynik bramki. Wynik nadal jest liczony - bierze się z niego WAGI dla
 /// wybranych ekspertów, tylko wybór pochodzi z tablicy. Pominięcie tego
 /// rozróżnienia daje poprawne wagi przy błędnych ekspertach.
 #[test]

@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/routes.js — the TentaBus address: which instance, tab and object the screen shows =====
+// ===== File: modules/tentabus/routes.js - the TentaBus address: which instance, tab and object the screen shows =====
 //
 // `#/tentabus?instance=…&tab=…&topic=…&section=…&group=…&gtopic=…&subject=…` is written with the router's
 // own `replaceParams` (no history entry per click, no second router) and read

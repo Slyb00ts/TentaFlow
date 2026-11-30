@@ -2,7 +2,7 @@
 // Plik: routing/audio_stream.rs
 // Opis: Bridge `StreamingExecution` (CBOR `EnvelopeDelta::Audio`) na strumień
 //       SSE z base64-zakodowanymi audio chunkami. Używany przez
-//       `/v1/audio/speech/flow-stream` (Krok 5) — flow_engine streaming
+//       `/v1/audio/speech/flow-stream` (Krok 5) - flow_engine streaming
 //       kanał audio dla flowów z `tts_stream_bridge` lub blocking TTS-as-flow.
 // =============================================================================
 
@@ -22,9 +22,9 @@ use crate::flow_engine::executor::StreamingExecution;
 /// ```
 ///
 /// `EnvelopeDelta::Llm` na audio sink to misconfig (np. blocking flow który
-/// zwrócił Text payload zamiast Audio) — emitujemy frame z `error` żeby klient
+/// zwrócił Text payload zamiast Audio) - emitujemy frame z `error` żeby klient
 /// mógł zaraportować, ale stream zamykamy normalnie. Outcome receiver jest
-/// spawnowany w background — handler audio sink nie czeka na finalizera, tail
+/// spawnowany w background - handler audio sink nie czeka na finalizera, tail
 /// usage chunk nie ma sensu dla audio (klient i tak dostał `finish_reason` w
 /// ostatniej ramce audio).
 pub fn envelope_stream_to_audio_chunks(
@@ -61,16 +61,16 @@ pub fn envelope_stream_to_audio_chunks(
                 });
                 vec![Ok(Frame::data(Bytes::from(format!("data: {}\n\n", json))))]
             }
-            // Audio sink dostał LLM delta — flow misconfig. Klient nie dostanie
+            // Audio sink dostał LLM delta - flow misconfig. Klient nie dostanie
             // bytes; emit error frame, niech operator widzi w logach po stronie
             // serwera (`tracing::warn!`) i w SSE error event po stronie klienta.
             Ok(EnvelopeDelta::Llm(_)) => {
                 tracing::warn!(
-                    "audio sink received Llm delta — flow musi mieć tts node w trybie \
+                    "audio sink received Llm delta - flow musi mieć tts node w trybie \
                      streaming albo blocking output FlowValue::Audio"
                 );
                 let json = serde_json::json!({
-                    "error": "audio sink received Llm delta — flow misconfig"
+                    "error": "audio sink received Llm delta - flow misconfig"
                 });
                 vec![Ok(Frame::data(Bytes::from(format!("data: {}\n\n", json))))]
             }
@@ -159,7 +159,7 @@ mod tests {
         assert_eq!(frames[1], "data: [DONE]\n\n");
     }
 
-    /// LLM delta na audio sink to misconfig — emit error frame, ale stream
+    /// LLM delta na audio sink to misconfig - emit error frame, ale stream
     /// zamykany normalnie żeby klient HTTP dostał spójny shutdown.
     #[tokio::test]
     async fn llm_delta_emits_error_frame() {

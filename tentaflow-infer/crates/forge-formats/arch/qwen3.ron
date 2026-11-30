@@ -1,4 +1,4 @@
-// ===== File: qwen3.ron — Qwen3 tensor-role map (GGUF + HF naming) =====
+// ===== File: qwen3.ron - Qwen3 tensor-role map (GGUF + HF naming) =====
 (
     name: "qwen3",
     gguf_arch: "qwen3",

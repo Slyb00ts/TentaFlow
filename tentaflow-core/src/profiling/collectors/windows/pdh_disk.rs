@@ -1,12 +1,12 @@
 // =============================================================================
-// File: collectors/windows/pdh_disk.rs — Windows PDH PhysicalDisk I/O collector
+// File: collectors/windows/pdh_disk.rs - Windows PDH PhysicalDisk I/O collector
 // at 2 Hz. Counters per discovered instance (excluding `_Total`):
 //   \PhysicalDisk(N)\Disk Read Bytes/sec
 //   \PhysicalDisk(N)\Disk Write Bytes/sec
 //   \PhysicalDisk(N)\Disk Reads/sec
 //   \PhysicalDisk(N)\Disk Writes/sec
 //   \PhysicalDisk(N)\Avg. Disk sec/Transfer   (multiplied by 1000 to ms)
-// Note: PDH exposes only an average await — true p99 needs ETW DiskIo and is
+// Note: PDH exposes only an average await - true p99 needs ETW DiskIo and is
 // out of scope for the no-Admin path; we surface the average in `await_ms_p99`
 // and document the substitution in the RawCapture metadata.
 // =============================================================================

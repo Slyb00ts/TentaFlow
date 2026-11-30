@@ -1,4 +1,4 @@
-// ============ File: project_studio/media.rs — bounded attachment IO and durable video previews ============
+// ============ File: project_studio/media.rs - bounded attachment IO and durable video previews ============
 
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};

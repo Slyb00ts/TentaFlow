@@ -1,10 +1,10 @@
-// ===== File: api/tentaquant_artifact.rs — GET /tentaquant/artifacts/<ref> =====
+// ===== File: api/tentaquant_artifact.rs - GET /tentaquant/artifacts/<ref> =====
 //
 // Serves ONE blob out of one laboratory's content store: a run's counts, its
 // state vector, its recorded evolution or its scientific package (plan §9.4,
 // §11.1 `RunArtifact`).
 // This is the same deliberate exception the Project Studio export endpoint is
-// — a 64 MiB state vector does not belong in a framed protocol message — and
+// - a 64 MiB state vector does not belong in a framed protocol message - and
 // it is authenticated the same way: an HMAC signed URL, scope
 // `UrlScope::TentaQuantArtifact`, minted by the protocol handler that already
 // proved the caller may read that run.
@@ -12,10 +12,10 @@
 // The reference IS the identity: `tqart_<org>_<instance>_<sha256>`. Org and
 // instance ids are path segments, so both go through the sandbox's own
 // validator before they are joined, and the blob is named by its content hash
-// — a reference cannot point at anything but a file in that laboratory's
+// - a reference cannot point at anything but a file in that laboratory's
 // `files/` directory, and cannot be forged without the signing key.
 //
-// Every fetch — ok, denied, missing, traversal — writes an `audit_log` row.
+// Every fetch - ok, denied, missing, traversal - writes an `audit_log` row.
 // An HMAC-only endpoint has no authenticated principal, so source IP and user
 // agent are the forensic record.
 
@@ -32,7 +32,7 @@ pub const ROUTE_PREFIX: &str = "/tentaquant/artifacts/";
 /// data, but it IS somebody's work: it is classified as internal, not public.
 const AUDIT_RISK_CLASS: &str = "internal";
 
-/// Seconds a minted link stays valid — the ceiling of the scope, so the run
+/// Seconds a minted link stays valid - the ceiling of the scope, so the run
 /// view can keep a tab open without re-minting on every redraw.
 const URL_TTL_SECS: u64 = 3600;
 
@@ -51,7 +51,7 @@ pub fn artifact_ref(org_id: &str, instance_id: &str, sha256: &str) -> String {
 
 /// Splits a reference back into its three parts, or `None` when it is not one.
 ///
-/// Org and instance ids match `^[a-z0-9][a-z0-9-]{0,63}$` — no underscore —
+/// Org and instance ids match `^[a-z0-9][a-z0-9-]{0,63}$` - no underscore -
 /// which is what makes `_` an unambiguous separator here.
 pub fn parse_ref(reference: &str) -> Option<(String, String, String)> {
     let rest = reference.strip_prefix("tqart_")?;
@@ -139,7 +139,7 @@ pub enum ArtifactFileOutcome {
     Ok {
         bytes: Vec<u8>,
     },
-    /// The blob is gone — retention swept it, or the laboratory was removed.
+    /// The blob is gone - retention swept it, or the laboratory was removed.
     FileMissing,
     /// The resolved path is not a regular file inside the instance's store.
     PathTraversal,
@@ -253,7 +253,7 @@ pub fn handle_artifact_url(
 
 /// Reads the blob and audits the file step. Artifacts are bounded by the run
 /// executor's own storage ceiling, so the body is read whole rather than
-/// streamed — there is no range to resume across.
+/// streamed - there is no range to resume across.
 pub async fn read_artifact(
     pool: &DbPool,
     artifact_ref: &str,
@@ -304,8 +304,8 @@ async fn read_artifact_inner(artifact_ref: &str) -> ArtifactFileOutcome {
 /// run's scientific package.
 ///
 /// No shape here is markup. The gallery tile used to be an SVG served from
-/// this origin — markup a top-level navigation would have executed as a
-/// document — and it is gone: a tile is now a handful of numbers on the run
+/// this origin - markup a top-level navigation would have executed as a
+/// document - and it is gone: a tile is now a handful of numbers on the run
 /// row that the client draws itself (§18 decision 27). Nothing this endpoint
 /// serves can become a scriptable document, which is why the sandbox policy
 /// that guarded the SVG went with it.
@@ -321,7 +321,7 @@ pub fn artifact_headers(bytes: &[u8]) -> ArtifactHeaders {
             content_type: "application/json",
             content_disposition: None,
         },
-        // "PK\x03\x04" — the local file header every zip starts with.
+        // "PK\x03\x04" - the local file header every zip starts with.
         Some(&b'P') if bytes.starts_with(b"PK\x03\x04") => ArtifactHeaders {
             content_type: "application/zip",
             content_disposition: Some("attachment"),
@@ -440,7 +440,7 @@ mod tests {
     }
 
     /// The scientific package is a download, and nothing this endpoint serves
-    /// is markup any more — an SVG would be a scriptable document on the
+    /// is markup any more - an SVG would be a scriptable document on the
     /// dashboard's own origin, and the tile that used to be one is now drawn
     /// by the client from `runs.tile_json`.
     #[test]

@@ -1,4 +1,4 @@
-// ===== File: bus/correlation.rs — correlation id validation, minting and
+// ===== File: bus/correlation.rs - correlation id validation, minting and
 // header lookup (TB-02). The id is an untrusted label: attribution comes from
 // `tf.actor`/`tf.org`, and every search over it is scoped by org and ACL.
 

@@ -1,5 +1,5 @@
 # =============================================================================
-# Manifest serwisu RF-DETR ADR — detekcja oznaczeń ADR na cysternach.
+# Manifest serwisu RF-DETR ADR - detekcja oznaczeń ADR na cysternach.
 # Embedded native: model ONNX ładowany przez ONNX Runtime (ort, EP
 # TensorRT/CUDA/CPU). Wagi pobierane deploy-time z release URL (model_preset.repo);
 # konfiguracja klas jest wbudowana w binarkę.

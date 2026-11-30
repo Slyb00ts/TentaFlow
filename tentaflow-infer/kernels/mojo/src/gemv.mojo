@@ -1,4 +1,4 @@
-# ===== File: gemv.mojo — fused dequant matrix-vector kernels (decode path) =====
+# ===== File: gemv.mojo - fused dequant matrix-vector kernels (decode path) =====
 # Decode GEMV is memory-bound: weights stream once per token, so dequant fuses
 # into the dot product and never materializes f16 weights. One block per output
 # row; threads stride over quant blocks and reduce at the end.

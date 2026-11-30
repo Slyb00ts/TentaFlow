@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/tentaquant/views.test.js
 // Description: The filtering and ordering the two list views apply before they
-// render — the laboratory grid (Q01) and the project sections (Q03). Both are
+// render - the laboratory grid (Q01) and the project sections (Q03). Both are
 // pure functions of the wire rows, so a search or a sort can be checked without
 // a DOM.
 // =============================================================================

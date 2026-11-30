@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/camera.rs — camera host-function ABI payloads
+// File: protocol/camera.rs - camera host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // ten `camera_*_v1` host functions. Shared verbatim by the core host (decode
 // input / encode output) and the addon SDK (encode input / decode output) so
@@ -87,7 +87,7 @@ impl CameraAddInput {
     }
 }
 
-/// Input carrying a single `camera_id` — shared by `get` / `remove` /
+/// Input carrying a single `camera_id` - shared by `get` / `remove` /
 /// `snapshot` / `health`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -96,7 +96,7 @@ pub struct CameraIdInput {
     pub camera_id: String,
 }
 
-/// Detection zones of a camera — normalized polygons serialized as JSON,
+/// Detection zones of a camera - normalized polygons serialized as JSON,
 /// mirroring the `cameras.zones_json` column. An empty list means "analyse the
 /// whole frame".
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -108,7 +108,7 @@ pub struct CameraZonesOut {
     pub zones_json: String,
 }
 
-/// Input for `camera_zones_set_v1` — replaces the whole polygon set.
+/// Input for `camera_zones_set_v1` - replaces the whole polygon set.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraZonesSetInput {
@@ -118,7 +118,7 @@ pub struct CameraZonesSetInput {
     pub zones_json: String,
 }
 
-/// Input for `camera_update_v1`. Every field except `camera_id` is optional —
+/// Input for `camera_update_v1`. Every field except `camera_id` is optional -
 /// only present fields are patched.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -258,7 +258,7 @@ pub struct CameraListOut {
     pub camera: Vec<CameraInfoOut>,
 }
 
-/// Input for `camera_grant_v1` — creates a cross-addon read grant. `level` is
+/// Input for `camera_grant_v1` - creates a cross-addon read grant. `level` is
 /// an allowlisted access level (currently only `"read"`).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -271,7 +271,7 @@ pub struct CameraGrantInput {
     pub level: String,
 }
 
-/// Input for `camera_revoke_v1` — removes a previously issued grant.
+/// Input for `camera_revoke_v1` - removes a previously issued grant.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraRevokeInput {
@@ -304,7 +304,7 @@ pub struct CameraGrantInfo {
     pub created_by: String,
 }
 
-/// Input for `camera_grants_list_v1` — the camera whose grants to list.
+/// Input for `camera_grants_list_v1` - the camera whose grants to list.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct CameraGrantListInput {
@@ -331,7 +331,7 @@ pub struct CameraAnalysisFlowOut {
     pub name: String,
 }
 
-/// Output of `camera_analysis_flows_list_v1` — the active flows assignable as a
+/// Output of `camera_analysis_flows_list_v1` - the active flows assignable as a
 /// camera's analysis flow (scoped to `service_type='camera_analysis'`).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -366,7 +366,7 @@ pub struct CameraCvPipelinesOut {
     pub pipelines: Vec<CameraCvPipelineSummary>,
 }
 
-/// Input carrying a single pipeline id — shared by `camera_cv_pipeline_get_v1`
+/// Input carrying a single pipeline id - shared by `camera_cv_pipeline_get_v1`
 /// and `camera_cv_pipeline_delete_v1`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -375,7 +375,7 @@ pub struct CameraCvPipelineIdInput {
     pub id: String,
 }
 
-/// Output of `camera_cv_pipeline_get_v1` — one pipeline with its full JSON
+/// Output of `camera_cv_pipeline_get_v1` - one pipeline with its full JSON
 /// body (`{"stages":[...]}` per `cv_pipeline::CvPipeline`).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -534,7 +534,7 @@ pub struct LocalCameraDeviceOut {
 }
 
 /// Output of `camera_local_devices_v1`. An empty list is a valid result on
-/// platforms without enumeration support — it is not an error.
+/// platforms without enumeration support - it is not an error.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct LocalCameraDevicesOut {

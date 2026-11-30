@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/lists.rs — BulletList/Timeline (catalog §4)
+// File: protocol/ui/data/lists.rs - BulletList/Timeline (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;

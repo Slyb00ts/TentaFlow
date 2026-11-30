@@ -1,11 +1,11 @@
-// ===== File: modules/tentaquant/dialogs.js — Q04 "Nowy projekt" and Q05 "Udostępnij projekt" =====
+// ===== File: modules/tentaquant/dialogs.js - Q04 "Nowy projekt" and Q05 "Udostępnij projekt" =====
 //
 // Both windows edit ONE project and talk to the laboratory through the screen's
 // `tq()` request helper, so the instance id and the mesh forwarding are decided
 // in one place.
 //
 // Sharing follows ML Studio (§18 decision 15): the creator owns the project, it
-// is private until shared, and a share is `editor` or `viewer` — never lab
+// is private until shared, and a share is `editor` or `viewer` - never lab
 // membership, which lives in the instance's permission matrix in Addons. A share
 // to somebody the matrix does not admit is accepted and stored DORMANT, and the
 // window says so instead of showing an access that does not exist.
@@ -25,7 +25,7 @@ import { T, sprite, fmtDate, errMessage, initials, has } from '/js/modules/tenta
 // =============================================================================
 
 /// Opens one of this screen's sheet windows and answers with the action that
-/// closed it — `null` when it was dismissed without one.
+/// closed it - `null` when it was dismissed without one.
 ///
 /// The settle hangs off the window LEAVING THE DOM, not off the `action` event:
 /// Escape, the header X and the router's stray-overlay sweep all close a window
@@ -68,7 +68,7 @@ export function openTqModal({ title, icon = 'file-text', width = 520, body, foot
 }
 
 // =============================================================================
-// Q04 — new project
+// Q04 - new project
 // =============================================================================
 
 export function openNewProjectWindow(screen) {
@@ -162,7 +162,7 @@ export function openNewProjectWindow(screen) {
 }
 
 // =============================================================================
-// Q05 — share a project
+// Q05 - share a project
 // =============================================================================
 
 // How many rows one search asks for. The server clamps to its own ceiling; this
@@ -182,7 +182,7 @@ function shareRowsHtml(project, shares, meId) {
         </div>
       </td>
       <td><tf-chip status="accent" icon="crown" label="${escapeAttr(T('share.owner_chip'))}"></tf-chip></td>
-      <td class="mono">—</td>
+      <td class="mono">-</td>
       <td class="mono">${escapeHtml(fmtDate(project.createdAt))}</td>
       <td class="tq-cell-right"><span class="text-3 text-xs">${escapeHtml(T('share.owner_note'))}</span></td>
     </tr>`;
@@ -203,7 +203,7 @@ function shareRowsHtml(project, shares, meId) {
           <option value="viewer">${escapeHtml(T('share.role_viewer'))}</option>
         </tf-select>
       </td>
-      <td>${escapeHtml(s.grantedBy || '—')}</td>
+      <td>${escapeHtml(s.grantedBy || '-')}</td>
       <td class="mono">${escapeHtml(fmtDate(s.grantedAt))}</td>
       <td class="tq-cell-right">
         ${s.hasLabAccess ? '' : `<tf-chip status="warn" label="${escapeAttr(T('share.dormant_chip'))}" title="${escapeAttr(T('share.dormant_hint'))}"></tf-chip>`}
@@ -374,7 +374,7 @@ export function openShareWindow(screen, projectId) {
   };
 
   // The directory search. It runs against the whole organization, so it is a
-  // request per query rather than one list filtered locally — the answer is
+  // request per query rather than one list filtered locally - the answer is
   // bounded by the server and the searchbox debounces the typing.
   const runSearch = async () => {
     if (search.busy || search.pending === null) return;
@@ -409,8 +409,8 @@ export function openShareWindow(screen, projectId) {
     runSearch();
   };
 
-  // A person the laboratory does not admit is offered anyway — the share is
-  // stored dormant and an administrator can grant the access later — so the row
+  // A person the laboratory does not admit is offered anyway - the share is
+  // stored dormant and an administrator can grant the access later - so the row
   // carries the warning instead of disappearing.
   const candidateHtml = (u) => `
     <div class="tq-candidate${u.inLab ? '' : ' is-outside'}" data-candidate="${escapeAttr(u.userId)}" role="button" tabindex="0">
@@ -457,7 +457,7 @@ export function openShareWindow(screen, projectId) {
 
   const wire = () => {
     // Every change is written by its own request the moment it is made, so the
-    // window closes rather than saves — a "Zapisz" button would have nothing
+    // window closes rather than saves - a "Zapisz" button would have nothing
     // left to do.
     win.querySelector('[data-act="close"]').addEventListener('click', () => win.close(true));
     wirePeople();

@@ -1,14 +1,14 @@
 // =============================================================================
-// File: examples/gpu_preprocess_smoke.rs — GPU-resident preprocess correctness+speed gate
+// File: examples/gpu_preprocess_smoke.rs - GPU-resident preprocess correctness+speed gate
 // =============================================================================
 //
 // Loads the real state classifier, builds K synthetic RGB crops of varied sizes,
 // then runs BOTH paths on the same crops:
-//   * `classify_batch`     — CPU preprocess → ORT (host input tensor),
-//   * `classify_batch_gpu` — fused CUDA resize+normalize → ORT device tensor
+//   * `classify_batch`     - CPU preprocess → ORT (host input tensor),
+//   * `classify_batch_gpu` - fused CUDA resize+normalize → ORT device tensor
 //                            (zero host→device copy).
 // It ASSERTS the GPU labels match the CPU labels (the bit-parity correctness
-// gate — if the kernel's bilinear/normalize drifts, logits drift and argmax
+// gate - if the kernel's bilinear/normalize drifts, logits drift and argmax
 // flips), then times N iterations of each and prints CPU vs GPU-resident
 // ms/batch + speedup. Exits non-zero on a correctness mismatch.
 //

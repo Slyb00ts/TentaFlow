@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/subagent_status.rs — SubagentStatusNodeAdapter
+// ===== File: flow_engine/node_adapters/subagent_status.rs - SubagentStatusNodeAdapter
 // (node_type "subagent_status", category logic, 1-in/1-out). Deterministic,
 // graph-driven counterpart to the `core.agent_list` tool: a NON-blocking snapshot
 // of the caller's child runs. It calls AgentRunManager::handle_agent_list and
@@ -46,7 +46,7 @@ impl SubagentStatusNodeAdapter {
     ) -> Result<FlowEnvelope> {
         let output_variable = Self::output_variable(node);
 
-        // §2.5 — the run inherits the flow context's provenance verbatim; nothing
+        // §2.5 - the run inherits the flow context's provenance verbatim; nothing
         // here derives an actor from `user_id`.
         let principal = AgentPrincipal::new(
             ctx.user_id.clone(),
@@ -146,7 +146,7 @@ mod tests {
     }
 
     /// Runner gated on a watch flag so a spawned child stays active (queued/
-    /// running) until the test releases it — `subagent_status` must see it listed.
+    /// running) until the test releases it - `subagent_status` must see it listed.
     struct GatedRunner {
         rx: watch::Receiver<bool>,
     }

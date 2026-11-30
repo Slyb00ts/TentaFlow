@@ -65,7 +65,7 @@ async function sample(page, read) {
   return seen;
 }
 
-test.describe('Addon panel — bound controls never bounce back', () => {
+test.describe('Addon panel - bound controls never bounce back', () => {
   test('toggles and a select keep the user value while the addon catches up', async ({ page }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);

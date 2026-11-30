@@ -1,18 +1,18 @@
 // =============================================================================
 // File: addon/host_functions/services.rs
-// F2 P2.a — addon-facing read-only views over the runtime service catalog
+// F2 P2.a - addon-facing read-only views over the runtime service catalog
 // and per-node hardware resources. Two host functions:
-//   * service_list_v1   — filters the mesh-wide service registry (local
+//   * service_list_v1   - filters the mesh-wide service registry (local
 //                          snapshot + every reachable peer) for the M16 v2
 //                          dropdown / addon orchestration code.
-//   * node_resources_get_v1 — CPU/RAM/GPU snapshot for the named node. Only
+//   * node_resources_get_v1 - CPU/RAM/GPU snapshot for the named node. Only
 //                              the local node is materialised today; remote
 //                              peers will fold in once `NodeInfo` heartbeats
 //                              carry live CPU/RAM (current heartbeat schema
 //                              is unstable, so cross-node returns NotFound).
 //
 // Both require `service.read` permission, risk class C. Services are
-// organisation-global by design (admin-registered, see F2 plan §P1.c.4) —
+// organisation-global by design (admin-registered, see F2 plan §P1.c.4) -
 // the org_id is still threaded into audit so an org admin can see who
 // inspected the catalog from their tenancy.
 // =============================================================================
@@ -29,7 +29,7 @@ use super::{audit_log_with_risk, check_permission, get_memory, AddonState, WasmC
 use crate::addon::errors::AbiError;
 use crate::audit::RiskClass;
 
-/// Required permission for both host functions. Risk class C — read-only.
+/// Required permission for both host functions. Risk class C - read-only.
 const PERM_SERVICE_READ: &str = "service.read";
 
 // ---------------------------------------------------------------------------
@@ -60,7 +60,7 @@ pub fn service_list_v1(
         return AbiError::Permission.as_i32();
     }
 
-    // Empty input (input_len == 0) is allowed — returns the unfiltered list.
+    // Empty input (input_len == 0) is allowed - returns the unfiltered list.
     let input: ServiceListInput = if input_len == 0 {
         ServiceListInput::default()
     } else {
@@ -218,7 +218,7 @@ pub fn node_resources_get_v1(
         };
 
     // Resolve which node the caller asked about. We materialise resources
-    // only for the local node — remote peers do not yet broadcast a stable
+    // only for the local node - remote peers do not yet broadcast a stable
     // hardware snapshot we can return. Resolve the local id via the router,
     // falling back to the heartbeat collector if the registry has not been
     // wired (boot, tests).
@@ -244,7 +244,7 @@ pub fn node_resources_get_v1(
     let gpu = node_info.gpu_info.first().map(|g| {
         // VRAM totals come from the static `NodeInfo` payload; live used/util
         // come from the fast metrics refresh. Align them by index when
-        // possible — fallback to the static row when fast metrics is empty.
+        // possible - fallback to the static row when fast metrics is empty.
         let live = metrics.gpus.first();
         GpuOut {
             name: g.name.clone(),
@@ -312,12 +312,12 @@ fn audit_service(state: &AddonState, action: &str, result: &str, reason: Option<
 }
 
 // =============================================================================
-// Public test surface — invoked from `tests/service_list_host_fn.rs`
+// Public test surface - invoked from `tests/service_list_host_fn.rs`
 // =============================================================================
 
 /// Re-exports the internal logic under a stable name so integration tests
 /// can drive permission gating + filtering without standing up a WASM Store.
-/// Marked `#[doc(hidden)]` — not part of the addon-facing API.
+/// Marked `#[doc(hidden)]` - not part of the addon-facing API.
 #[doc(hidden)]
 pub mod test_api {
     use crate::services::mesh_registry::MeshServicesRegistry;

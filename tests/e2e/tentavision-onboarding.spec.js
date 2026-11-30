@@ -116,7 +116,7 @@ async function fillField(page, fieldId, value) {
   await page.waitForTimeout(150);
 }
 
-test.describe('TentaVision Onboarding — 4-step wizard with persisted outcomes', () => {
+test.describe('TentaVision Onboarding - 4-step wizard with persisted outcomes', () => {
   test('walk wizard, persist outcomes, camera appears in Cameras, summary on reopen', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);
@@ -127,7 +127,7 @@ test.describe('TentaVision Onboarding — 4-step wizard with persisted outcomes'
     await openTab(page, 'onboarding');
     await expect(page.locator('.addon-app-shell').getByText('Witaj w TentaVision').first())
       .toBeVisible({ timeout: 10000 });
-    await expect(page.locator('.addon-app-shell').getByText('Krok 1 — Rola wdrożenia').first())
+    await expect(page.locator('.addon-app-shell').getByText('Krok 1 - Rola wdrożenia').first())
       .toBeVisible({ timeout: 10000 });
     await page.screenshot({ path: `${SHOT_DIR}/onboarding-step1.png`, fullPage: true });
 
@@ -135,20 +135,20 @@ test.describe('TentaVision Onboarding — 4-step wizard with persisted outcomes'
     await clickButtonByText(page, 'Dalej: profil prawny');
 
     // --- Step 2: legal profile. ---
-    await expect(page.locator('.addon-app-shell').getByText('Krok 2 — Profil prawny').first())
+    await expect(page.locator('.addon-app-shell').getByText('Krok 2 - Profil prawny').first())
       .toBeVisible({ timeout: 10000 });
     await pickOption(page, 'Komercja prywatna');
     await clickButtonByText(page, 'Dalej: pierwsza kamera');
 
     // --- Step 3: first camera. ---
-    await expect(page.locator('.addon-app-shell').getByText('Krok 3 — Pierwsza kamera').first())
+    await expect(page.locator('.addon-app-shell').getByText('Krok 3 - Pierwsza kamera').first())
       .toBeVisible({ timeout: 10000 });
     await fillField(page, 'onb_camera_name', CAM_NAME);
     await fillField(page, 'onb_camera_url', CAM_RTSP);
     await clickButtonByText(page, 'Dalej: presety');
 
     // --- Step 4: presets, then finish. ---
-    await expect(page.locator('.addon-app-shell').getByText('Krok 4 — Presety detektorów').first())
+    await expect(page.locator('.addon-app-shell').getByText('Krok 4 - Presety detektorów').first())
       .toBeVisible({ timeout: 10000 });
     await pickOption(page, 'Bezpieczeństwo');
     await clickButtonByText(page, 'Zakończ konfigurację');

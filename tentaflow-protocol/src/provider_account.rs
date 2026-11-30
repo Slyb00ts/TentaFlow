@@ -1,6 +1,6 @@
 // =============================================================================
 // File: provider_account.rs
-// Purpose: Binary CBOR protocol for agent provider accounts — the identity a
+// Purpose: Binary CBOR protocol for agent provider accounts - the identity a
 //          CLI agent (Claude Code, Codex, Grok Build, Muse Code) runs as, and
 //          the per-node runtime that can host it. One family for the admin
 //          screens A01–A04, the node matrix N01 and the user's own list U01.
@@ -9,7 +9,7 @@
 //          and travels through the Sync Ledger, so the same account is usable
 //          from every node of the org. That is why nothing here names a node
 //          except where a node is the SUBJECT of the request (login, install,
-//          runtime state) — the account itself has no node.
+//          runtime state) - the account itself has no node.
 //
 //          Core resolves every human-readable name (`owner_display_name`,
 //          `node_name`, `user_display_name`, `agent_name`, grant
@@ -17,7 +17,7 @@
 //          never renders a bare UUID as a title.
 //
 //          Append-only, and a rename is the one change that breaks every
-//          deployed peer while the round-trip tests stay green — ciborium tags
+//          deployed peer while the round-trip tests stay green - ciborium tags
 //          by NAME. A field added later MUST carry `#[serde(default)]`, or a
 //          peer that omits it stops decoding.
 // Example: MessageBody::ProviderAccountBody(
@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 /// One account as the admin list (A01) and the detail window (A03) read it.
 ///
-/// `credential_revision` is 0 when no credential has ever been stored — that,
+/// `credential_revision` is 0 when no credential has ever been stored - that,
 /// not `status`, is what tells the UI whether "Zaloguj" is a first login or a
 /// re-login. The material itself never appears here in any shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -61,8 +61,8 @@ pub struct ProviderAccountInfo {
     ///
     /// It is what tells A03's two no-home states apart. An account that was never
     /// homed has a complete session list on the answering node; one whose home
-    /// was deleted may still be running its sessions on that machine — it left
-    /// the registry over expired trust, not because it stopped — so the empty
+    /// was deleted may still be running its sessions on that machine - it left
+    /// the registry over expired trust, not because it stopped - so the empty
     /// session cell must say "no data" instead of "Brak aktywnych sesji.".
     ///
     /// There is deliberately no `home_lost_node_name`: no node can resolve a
@@ -77,7 +77,7 @@ pub struct ProviderAccountInfo {
     pub agent_count: u32,
     pub updated_at: String,
     /// Nodes that have materialized this account's credential AS MEASURED BY
-    /// THE ANSWERING NODE — A01's "Używane na".
+    /// THE ANSWERING NODE - A01's "Używane na".
     ///
     /// `provider_account_node_state` is node-local and stays out of the ledger
     /// (it is a measurement, not a decision), so this is what the answering node
@@ -86,8 +86,8 @@ pub struct ProviderAccountInfo {
     /// nothing reported", not "nowhere".
     #[serde(default)]
     pub used_on: Vec<AccountUsageNode>,
-    /// How many turns one account may run at the same time on one node. 0 —
-    /// what an account has until somebody sets it — means no limit, which is
+    /// How many turns one account may run at the same time on one node. 0 -
+    /// what an account has until somebody sets it - means no limit, which is
     /// exactly how accounts behaved before this field existed.
     ///
     /// It is an account-wide decision and replicates with the account; the
@@ -95,7 +95,7 @@ pub struct ProviderAccountInfo {
     #[serde(default)]
     pub max_sessions: i64,
     /// How many different people hold `session_count` sessions on the answering
-    /// node — A01's "5 · 3 osoby". Measured where the sessions are counted, and
+    /// node - A01's "5 · 3 osoby". Measured where the sessions are counted, and
     /// for the same reason local to the answering node.
     #[serde(default)]
     pub session_user_count: u32,
@@ -110,19 +110,19 @@ pub struct GrantEntry {
     pub display_name: String,
     /// How many people a group grant covers; `None` for a user or org subject.
     pub member_count: Option<u32>,
-    /// Who granted it, resolved to a name — A04's "Nadał". `None` when the
+    /// Who granted it, resolved to a name - A04's "Nadał". `None` when the
     /// grant names an actor this node cannot resolve (a peer's administrator
     /// who never replicated here); the raw id is deliberately not sent in its
     /// place, because the column would then read as a person.
     #[serde(default)]
     pub granted_by_name: Option<String>,
     /// When the grant was made. Empty on a request, which is a full replace and
-    /// carries no history — the server stamps it.
+    /// carries no history - the server stamps it.
     #[serde(default)]
     pub granted_at: String,
 }
 
-/// One live session on an account (A03). Runtime state, never replicated — a
+/// One live session on an account (A03). Runtime state, never replicated - a
 /// remote account's sessions are read from the node that holds them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AccountSessionInfo {
@@ -177,7 +177,7 @@ pub struct MyAccountInfo {
     pub can_login: bool,
     pub can_delete: bool,
     pub last_used_at: Option<String>,
-    /// 'api_key' | 'provider_login' — U01 offers "Zaloguj" for one and "Wklej
+    /// 'api_key' | 'provider_login' - U01 offers "Zaloguj" for one and "Wklej
     /// klucz" for the other, and `can_login` alone cannot tell them apart.
     #[serde(default)]
     pub credential_kind: String,
@@ -203,20 +203,20 @@ pub struct RuntimeNodeInfo {
     /// run agents is shown, and shown as unusable, instead of being hidden.
     /// `None` is "not measured here": only the node itself can probe its own
     /// sandbox, so a remote node answers this from its own runtime report and
-    /// stays unknown until it does — the same contract `WorkspaceNodeInfo`
+    /// stays unknown until it does - the same contract `WorkspaceNodeInfo`
     /// already uses for `supports_process_sandbox`.
     pub sandbox_capable: Option<bool>,
     pub receives_accounts: bool,
     pub engines: Vec<RuntimeEngineInfo>,
     /// How many accounts this node holds a credential for, as counted by the
-    /// ANSWERING node from its own `provider_account_node_state` — which is
+    /// ANSWERING node from its own `provider_account_node_state` - which is
     /// node-local and not replicated, so a remote row reads 0 until that node
     /// answers for itself.
     pub account_count: u32,
     /// Operating system of the node ('linux' / 'macos' / …), N01's sub-line.
     /// `None` for a node that has not reported one, for the same reason
     /// `sandbox_capable` stays unknown: only a node knows what it runs, and
-    /// nothing replicates it — a peer stays unknown until the matrix is read on
+    /// nothing replicates it - a peer stays unknown until the matrix is read on
     /// that peer.
     #[serde(default)]
     pub os: Option<String>,
@@ -298,7 +298,7 @@ pub enum ProviderAccountPayload {
     },
     /// `scope` is 'global' (admin) or 'user' (anybody, for themselves).
     /// `owner_user_id` is ignored for a global account and defaults to the
-    /// caller for a user account — a user cannot mint an account for somebody
+    /// caller for a user account - a user cannot mint an account for somebody
     /// else, and the handler, not this shape, is what enforces it.
     AccountCreateRequest {
         engine_id: String,
@@ -440,7 +440,7 @@ mod tests {
 
     /// This very file, read at compile time. The byte goldens pin a few
     /// SHAPES; the declaration goldens pin the top-level `pub struct` and
-    /// `pub enum` declarations of THIS file — names, order, field types and
+    /// `pub enum` declarations of THIS file - names, order, field types and
     /// the serde attributes that rewrite either.
     const SOURCE: &str = include_str!("provider_account.rs");
 
@@ -473,7 +473,7 @@ mod tests {
             assert_eq!(
                 item.members.len(),
                 *count,
-                "'{name}' variant COUNT changed. Appending is fine — update the count and the \
+                "'{name}' variant COUNT changed. Appending is fine - update the count and the \
                  digest here in the same commit. Live entries:\n{}",
                 entries.join("\n")
             );
@@ -530,7 +530,7 @@ mod tests {
                 item.members.len(),
                 *count,
                 "'{name}' field COUNT changed. Adding a field with #[serde(default)] is the \
-                 supported move — update the count and digest here. Live entries:\n{}",
+                 supported move - update the count and digest here. Live entries:\n{}",
                 entries.join("\n")
             );
             assert_eq!(
@@ -576,7 +576,7 @@ mod tests {
         assert_eq!(decoded, MessageBody::ProviderAccountBody(req));
 
         // An empty struct variant encodes as a map, NOT as the bare string a
-        // unit variant would produce — that difference is the whole reason
+        // unit variant would produce - that difference is the whole reason
         // `RuntimeListRequest` is declared `{}`.
         let runtime = ProviderAccountPayload::RuntimeListRequest {};
         assert_eq!(
@@ -587,7 +587,7 @@ mod tests {
     }
 
     /// `ProviderAccountInfo::max_sessions` is an account decision that
-    /// replicates with the account, so it has to survive the wire — and it
+    /// replicates with the account, so it has to survive the wire - and it
     /// arrived after the struct did, so a payload that predates it has to
     /// decode to the documented "no limit" rather than fail. The field-count
     /// digest above cannot see either: it pins the declaration, not a value.
@@ -618,7 +618,7 @@ mod tests {
         );
         assert_eq!(accounts[0].max_sessions, 4);
 
-        // The same document with the field removed — what a peer built before
+        // The same document with the field removed - what a peer built before
         // this field existed sends.
         let bytes = crate::cbor::encode(&account).expect("encode");
         let mut value: ciborium::value::Value = crate::cbor::decode(&bytes).expect("decode");
@@ -642,7 +642,7 @@ mod tests {
     }
 
     /// `home_lost_node_id` arrived after the struct did, so a payload from a peer
-    /// that predates it has to decode — and decode to `None`, which is exactly
+    /// that predates it has to decode - and decode to `None`, which is exactly
     /// what it means: a peer that never had the column has no account whose home
     /// it recorded as lost. If the default flipped, every account of an older
     /// peer would arrive claiming its home had been deleted.
@@ -673,7 +673,7 @@ mod tests {
         );
         assert_eq!(accounts[0].home_lost_node_id.as_deref(), Some("gone-node"));
 
-        // The same struct with the field removed — what a peer built before the
+        // The same struct with the field removed - what a peer built before the
         // marker existed sends.
         let bytes = crate::cbor::encode(&account).expect("encode");
         let mut value: ciborium::value::Value = crate::cbor::decode(&bytes).expect("decode");
@@ -697,7 +697,7 @@ mod tests {
     }
 
     /// `RuntimeNodeInfo::is_local` arrived after the struct did, so a matrix
-    /// encoded by a peer that predates it has to decode — and decode to FALSE.
+    /// encoded by a peer that predates it has to decode - and decode to FALSE.
     /// That default is what the UI reads as "not this machine": if it flipped,
     /// every remote row of an older peer's matrix would claim to be the node
     /// the operator is looking at, and A03 would label the wrong row.
@@ -725,7 +725,7 @@ mod tests {
         );
         assert!(nodes[0].is_local);
 
-        // The same struct with the field removed — what a peer built before the
+        // The same struct with the field removed - what a peer built before the
         // marker existed sends.
         let bytes = crate::cbor::encode(&node).expect("encode");
         let mut value: ciborium::value::Value = crate::cbor::decode(&bytes).expect("decode");

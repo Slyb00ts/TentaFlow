@@ -45,8 +45,8 @@ impl std::error::Error for DbError {}
 /// SQLite w trybie WAL pozwala na wielu równoległych czytelników i JEDNEGO
 /// pisarza. Dawniej cały runtime dzielił jedno `Mutex<Connection>`, więc każdy
 /// odczyt serializował się za niezwiązanym zapisem. Tu:
-/// - `read()` wydaje połączenie z puli r2d2 (`query_only`) — odczyty idą równolegle,
-/// - `write()` bierze jedyne połączenie pisarza spod `Mutex` — zapisy serializują się
+/// - `read()` wydaje połączenie z puli r2d2 (`query_only`) - odczyty idą równolegle,
+/// - `write()` bierze jedyne połączenie pisarza spod `Mutex` - zapisy serializują się
 ///   między sobą (nieuniknione w SQLite), ale NIE blokują odczytów.
 ///
 /// Bazy in-memory (testy) też dostają pulę: `init()` używa nazwanej shared-cache
@@ -59,7 +59,7 @@ pub struct Db {
     read_pool: Option<r2d2::Pool<SqliteConnectionManager>>,
 }
 
-/// Wynik `Db::read()` — połączenie z puli albo (dla in-memory) uchwyt pisarza.
+/// Wynik `Db::read()` - połączenie z puli albo (dla in-memory) uchwyt pisarza.
 /// Dereferencuje do `Connection`, więc kod wołający używa go jak dawnego guarda.
 pub enum ReadGuard<'a> {
     Pooled(r2d2::PooledConnection<SqliteConnectionManager>),
@@ -115,14 +115,14 @@ impl Db {
     ///
     /// The point is what `from_connection` cannot give such a database. With no
     /// read pool `read()` hands back the WRITER MUTEX, so every query serialises
-    /// against every write on that file — which is exactly the contention a
+    /// against every write on that file - which is exactly the contention a
     /// separate database was supposed to escape. WAL already allows many
     /// readers next to one writer; this adds the reader connections that make
     /// use of it.
     ///
-    /// Read connections are sized and initialised exactly as [`init`] does —
+    /// Read connections are sized and initialised exactly as [`init`] does -
     /// same core-scaled clamp, same lazy `min_idle(1)`, same acquisition
-    /// timeout, same `query_only=ON` initialiser — so a side database cannot
+    /// timeout, same `query_only=ON` initialiser - so a side database cannot
     /// drift into different pool behaviour than the main one.
     pub fn with_read_pool(writer: Connection, db_path: &Path) -> Result<Self> {
         let read_size = read_pool_size();
@@ -149,12 +149,12 @@ pub(crate) fn read_pool_size() -> u32 {
 /// How long a read waits for a free pooled connection before `DbError`.
 pub(crate) const READ_POOL_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Globalny uchwyt do poola — ustawiony w `init()`. Pozwala modulom ktore nie
+/// Globalny uchwyt do poola - ustawiony w `init()`. Pozwala modulom ktore nie
 /// dostaja DbPool przez argumenty (np. transcript_store wolany z reverse_request)
 /// na zapis trwaly do SQLite bez przekazywania referencji przez polowe stacku.
 static GLOBAL_POOL: OnceLock<DbPool> = OnceLock::new();
 
-/// Ustawia globalny pool — wolane raz, w `init()`. Kolejne wywolania ignorowane.
+/// Ustawia globalny pool - wolane raz, w `init()`. Kolejne wywolania ignorowane.
 fn set_global_pool(pool: DbPool) {
     let _ = GLOBAL_POOL.set(pool);
 }
@@ -164,7 +164,7 @@ pub fn global_pool() -> Option<DbPool> {
     GLOBAL_POOL.get().cloned()
 }
 
-/// Wymusza WAL checkpoint — migruje wszystkie strony z pliku -wal do glownej
+/// Wymusza WAL checkpoint - migruje wszystkie strony z pliku -wal do glownej
 /// bazy i obciąż WAL. Wolac przy shutdown zeby nie zostawiac niesfl ushowanych
 /// zmian (wazne szczegolnie po SIGKILL).
 pub fn checkpoint_wal(pool: &DbPool) -> Result<()> {
@@ -189,13 +189,13 @@ fn init_read_connection(conn: &mut Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Otwiera ISTNIEJĄCĄ bazę wyłącznie do odczytu — dla odchudzonych procesów
+/// Otwiera ISTNIEJĄCĄ bazę wyłącznie do odczytu - dla odchudzonych procesów
 /// roboczych (vision workers), które współdzielą plik SQLite core'a przez WAL.
 /// Brak migracji, seeda i pisarza: nawet slot `Db::write()` dostaje połączenie
 /// otwarte z `SQLITE_OPEN_READONLY` + `query_only=ON`, więc każda próba zapisu
 /// kończy się błędem SQLite zamiast złamać dyscyplinę single-writer (core jest
 /// jedynym pisarzem). Nie instaluje FlowScheduler-a ani innych singletonów
-/// runtime'u core'a — tylko pool + `set_global_pool` (moduły czytające przez
+/// runtime'u core'a - tylko pool + `set_global_pool` (moduły czytające przez
 /// `global_pool()` działają; piszące dostają twardy błąd, celowo).
 pub fn init_read_only(db_path: &Path) -> Result<DbPool> {
     info!("Otwieranie bazy danych read-only: {:?}", db_path);
@@ -207,7 +207,7 @@ pub fn init_read_only(db_path: &Path) -> Result<DbPool> {
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
 
-    // Slot "pisarza" — używany tylko jako fallback `Db::write()`; otwarty
+    // Slot "pisarza" - używany tylko jako fallback `Db::write()`; otwarty
     // read-only, więc wołający zapis dostaje błąd zamiast zapisu.
     let mut writer_slot = Connection::open_with_flags(&target, flags)?;
     init_read_connection(&mut writer_slot)?;
@@ -235,7 +235,7 @@ pub fn init_read_only(db_path: &Path) -> Result<DbPool> {
 static MEMORY_DB_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Buduje opis połączenia dla podanej ścieżki. Dla `:memory:` (lub pustej ścieżki)
-/// zwraca URI nazwanej shared-cache bazy in-memory — wszystkie połączenia otwarte na
+/// zwraca URI nazwanej shared-cache bazy in-memory - wszystkie połączenia otwarte na
 /// tym URI (pisarz + pula odczytu) współdzielą TĘ SAMĄ bazę, o ile choć jedno
 /// połączenie żyje. Dla realnej ścieżki na dysku zwraca ją bez zmian (produkcja).
 ///
@@ -263,7 +263,7 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     let (target, is_memory) = connection_target(db_path);
 
     // Pisarz otwiera bazę z flagą URI tylko dla in-memory (dysk nie potrzebuje URI).
-    // To połączenie żyje w `Db.writer` przez cały czas życia puli — dla shared-cache
+    // To połączenie żyje w `Db.writer` przez cały czas życia puli - dla shared-cache
     // bazy in-memory utrzymuje ją przy życiu (zniknęłaby, gdyby ostatnie połączenie
     // się zamknęło).
     let writer_flags = if is_memory {
@@ -276,9 +276,9 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     let conn = Connection::open_with_flags(&target, writer_flags)?;
 
     // Pragmy wydajnosciowe SQLite. cache_size=-65536 (64MB) dla high-throughput
-    // mesh_topology upsertow i per-request metryk. busy_timeout=5000 — pod mesh
+    // mesh_topology upsertow i per-request metryk. busy_timeout=5000 - pod mesh
     // gossip burstem writery z roznych taskow moga kolidowac; bez timeoutu SQLITE_BUSY
-    // wraca natychmiast. wal_autocheckpoint=2000 (8MB) — checkpoint rzadziej,
+    // wraca natychmiast. wal_autocheckpoint=2000 (8MB) - checkpoint rzadziej,
     // mniej fsync na tick.
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;\
@@ -294,11 +294,11 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     // Uruchom migracje
     migrations::run(&conn)?;
 
-    // F2 P1.b — migrate any pre-F2 `~/.tentaflow/addons/<addon_id>/`
+    // F2 P1.b - migrate any pre-F2 `~/.tentaflow/addons/<addon_id>/`
     // directories into the new per-org layout
     // `~/.tentaflow/orgs/org-default/addons/<addon_id>/`. Runs once after
     // migrations have populated the DB column; subsequent boots find the
-    // legacy root gone and return Ok(0). Failure is logged, not fatal —
+    // legacy root gone and return Ok(0). Failure is logged, not fatal -
     // an addon whose dir refuses to move will surface a config error at
     // first runtime access, which is easier to diagnose than a boot abort.
     if let Some(home) = dirs::home_dir() {
@@ -309,13 +309,13 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
             ),
             Ok(_) => {}
             Err(e) => tracing::warn!(
-                "lifecycle: legacy addon dir migration partial: {} — manual cleanup may be required",
+                "lifecycle: legacy addon dir migration partial: {} - manual cleanup may be required",
                 e
             ),
         }
     }
 
-    // F1c P5 — flow_invocations rows left in `status='running'` after a
+    // F1c P5 - flow_invocations rows left in `status='running'` after a
     // crash/restart can never be finalized by a live scheduler, so reconcile
     // them to `failed/core_restart` before the new process begins issuing
     // invocations.
@@ -328,7 +328,7 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     // Seed domyslnych danych
     seed::seed_defaults(&conn)?;
 
-    // Pula odczytu — osobne połączenia do tego samego pliku. WAL pozwala im czytać
+    // Pula odczytu - osobne połączenia do tego samego pliku. WAL pozwala im czytać
     // równolegle z pisarzem. Rozmiar skalowany do liczby rdzeni, ale TWARDO ograniczony:
     // na maszynach o dużej liczbie rdzeni (np. DGX, setki rdzeni) niesprowadzony rozmiar
     // tworzyłby setki połączeń, a `build()` z domyślnym `min_idle == max_size` otwierałby
@@ -357,7 +357,7 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
     });
     set_global_pool(pool.clone());
 
-    // F1c P5 chunk B — install the flow scheduler singleton with the same
+    // F1c P5 chunk B - install the flow scheduler singleton with the same
     // pool the rest of the runtime uses. Idempotent: a second `init` (test
     // harnesses, integration suites) leaves the original instance in place.
     crate::flow_runtime::scheduler::FlowScheduler::init(pool.clone());

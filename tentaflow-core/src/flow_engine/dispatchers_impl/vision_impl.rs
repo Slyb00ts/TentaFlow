@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/vision_impl.rs
-// Opis: VisionDispatcherImpl — backuje węzły vision flow przez
+// Opis: VisionDispatcherImpl - backuje węzły vision flow przez
 //       `ModelRuntimeExecutor::execute_camera_cv` (FAZA 4): alias z requestu
 //       jest resolvowany przez katalog (`ServiceSurface::CameraCv`) z pełnym
 //       failover/mesh-forward. Gdy slot executora jest pusty (bootstrap/testy),
 //       spada na bezpośrednią ścieżkę do procesowych singletonów Burn (te same
-//       modele co zawsze-włączony silnik kamer — brak drugiej kopii na GPU).
+//       modele co zawsze-włączony silnik kamer - brak drugiej kopii na GPU).
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -35,7 +35,7 @@ impl VisionDispatcherImpl {
     }
 
     /// Leniwie czyta slot executora. `None` = bootstrap/testy przed wpięciem
-    /// executora — caller spada wtedy na bezpośrednią ścieżkę singletonów.
+    /// executora - caller spada wtedy na bezpośrednią ścieżkę singletonów.
     fn runtime(&self) -> Option<Arc<ModelRuntimeExecutor>> {
         self.runtime.read().as_ref().cloned()
     }
@@ -51,7 +51,7 @@ fn frame_from(rgb: Vec<u8>, width: u32, height: u32) -> CvFrameLocal {
     }
 }
 
-/// Kontekst runtime dla wywołania CV z flow — węzły vision nie niosą
+/// Kontekst runtime dla wywołania CV z flow - węzły vision nie niosą
 /// tożsamości użytkownika, ale caller addon przechodzi do resolvera
 /// (widoczność aliasów / permission gating).
 fn runtime_ctx(caller_addon_id: Option<String>, provenance: CallProvenance) -> RuntimeContext {
@@ -79,7 +79,7 @@ fn executor_failure(what: &str, e: ExecutorError) -> anyhow::Error {
 }
 
 /// OCR przez executor: alias → resolve → local/mesh dispatch. Tryb `Plate`
-/// jest jedynym wariantem osiągalnym z flow — `VisionOcrRequest` nie niesie
+/// jest jedynym wariantem osiągalnym z flow - `VisionOcrRequest` nie niesie
 /// klasy tablicy (ADR ma dedykowaną ścieżkę w silniku kamer).
 async fn ocr_via_executor(
     executor: Arc<ModelRuntimeExecutor>,
@@ -107,7 +107,7 @@ async fn ocr_via_executor(
     }
 }
 
-/// Klasyfikacja stanu przez executor — lustro `ocr_via_executor`.
+/// Klasyfikacja stanu przez executor - lustro `ocr_via_executor`.
 async fn classify_via_executor(
     executor: Arc<ModelRuntimeExecutor>,
     req: VisionClassifyRequest,
@@ -135,7 +135,7 @@ async fn classify_via_executor(
 
 /// Próbuje rozpoznac tekst przez nadpisany in-process OCR runner (np.
 /// `apple-ocr`). Zwraca `Some(result)` gdy runner jest ustawiony (i jego wynik),
-/// `None` gdy zaden override nie jest zarejestrowany — caller spada wtedy na
+/// `None` gdy zaden override nie jest zarejestrowany - caller spada wtedy na
 /// wbudowany Burn `PlateOcr`. Dziala niezaleznie od `inference-vision-gpu`.
 async fn try_override_ocr(req: &VisionOcrRequest) -> Option<Result<Option<String>>> {
     let runner = crate::vision::get_ocr_runner()?;
@@ -162,7 +162,7 @@ async fn ocr_direct(req: VisionOcrRequest) -> Result<Option<String>> {
         rgb, width, height, ..
     } = req;
     // ort: pulowany `&self` runner (spawn_blocking, poza wątkiem Burn/wgpu);
-    // Burn: `Arc<Mutex<_>>` — zablokuj przed forwardem.
+    // Burn: `Arc<Mutex<_>>` - zablokuj przed forwardem.
     #[cfg(feature = "vision-ort")]
     let out = tokio::task::spawn_blocking(move || runner.read(&rgb, width, height))
         .await
@@ -195,7 +195,7 @@ async fn classify_direct(req: VisionClassifyRequest) -> Result<Vec<String>> {
         rgb, width, height, ..
     } = req;
     // ort: pulowany `&self` runner (spawn_blocking, poza wątkiem Burn/wgpu);
-    // Burn: `Arc<Mutex<_>>` — zablokuj przed forwardem.
+    // Burn: `Arc<Mutex<_>>` - zablokuj przed forwardem.
     #[cfg(feature = "vision-ort")]
     let out = tokio::task::spawn_blocking(move || runner.classify(&rgb, width, height))
         .await

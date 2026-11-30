@@ -1,11 +1,11 @@
-# ===== File: gemm.mojo — batched prefill GEMM: Y[T,rows] = X[T,cols] · W^T =====
+# ===== File: gemm.mojo - batched prefill GEMM: Y[T,rows] = X[T,cols] · W^T =====
 # Tensor-core decomposition: one block computes a BM x 64 output tile
 # (BM tokens x 64 weight rows) with m16n8k16 f16 mma. Two instantiations per
 # weight format: BM=128 (8 warps) for tall grids and BM=64 (4 warps) whose
 # doubled token-block count keeps small shapes (few weight rows and/or short
-# chunks) from starving the SMs — the launcher picks per shape; both produce
+# chunks) from starving the SMs - the launcher picks per shape; both produce
 # BIT-IDENTICAL outputs (same per-element mma chain). X streams row-major
-# ([token][col], the natural activation layout — no transpose pass) through
+# ([token][col], the natural activation layout - no transpose pass) through
 # cp.async into shared memory; A fragments come from non-transposed ldmatrix
 # over the [m][k] tile. W rows are staged n-major (a W row IS the mma B
 # fragment, non-transposed ldmatrix). Both smem tiles are double-buffered so
@@ -2873,7 +2873,7 @@ def gemm_q8_0_out_f32_impl[BM: Int, NW: Int](
 # MMQ contract (q8_1-quantized activation tile, native weight codes, per-32-block
 # scale/min), with the inner K=32 MAC on the int8 tensor cores via
 # mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 (2x the f16-TC MAC throughput,
-# zero dequant bandwidth — the only path that beats the f16 GEMM on Ada; dp4a on
+# zero dequant bandwidth - the only path that beats the f16 GEMM on Ada; dp4a on
 # the CUDA cores was measured ~1.8x slower). The s8x s8 -> s32 tile covers one full
 # Q-block per instruction; each block's s32 accumulators are scaled to f32 and
 # summed (block scales differ, so accumulation is f32 outside the tensor op).
@@ -2934,7 +2934,7 @@ def quantize_act_q8_1(
     n_cols: Int,
     n_tokens: Int,
 ):
-    """Pre-pass: quantize activation x[T, K] to q8_1 — int8 codes into `xq`
+    """Pre-pass: quantize activation x[T, K] to q8_1 - int8 codes into `xq`
     ([T, K] row-major), the per-32-block scale `d` into `xd` and `d*Σcodes`
     into `xsm`. The scale buffers are BLOCK-major [K/32, T] so the GEMM's
     per-token scale loads (consecutive lanes = consecutive tokens) coalesce;
@@ -3018,7 +3018,7 @@ def gemm_i8mma_tile_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
     t_end: Int,
 ):
     # `n_tokens` is the STRIDE of the per-block activation scales, which are
-    # laid out block-major (`xd_g[stage * n_tokens + token]`) — it is not only a
+    # laid out block-major (`xd_g[stage * n_tokens + token]`) - it is not only a
     # bound. `t_end` is the bound: the last token this tile may stage or write.
     # The two differ for a grouped launch, where a tile owns one expert's slice
     # of a much longer activation; passing that slice's end as the stride reads
@@ -3043,14 +3043,14 @@ def gemm_i8mma_tile_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
     # The barrier is what this width buys. At one sub-block per stage the tile
     # crossed a barrier every 32 columns and the profiler charged 3,65 stalled
     # instructions per issue to waiting at it, against a matrix unit running at
-    # 6% of peak — the tile was not short of bandwidth or of arithmetic, it was
+    # 6% of peak - the tile was not short of bandwidth or of arithmetic, it was
     # short of work between synchronizations. A Q4_K SUPERBLOCK is the natural
     # width: its 144 bytes are contiguous, its eight sub-blocks share one header,
     # and four staging threads take a quarter of it each. Half a superblock per
     # stage keeps the whole tile inside 48 KiB WITHOUT the second buffer, which
     # is the trade: two barriers per stage instead of one, a quarter as many
     # stages. A Q8_0 block is 34 bytes and carries its own scale, so there is no
-    # superblock to widen to — it stays at one.
+    # superblock to widen to - it stays at one.
     comptime KS = 1 if FMT == 0 else 4
     comptime TILE_K = 32 * KS
     # W staging: 4 threads per row -> NTHREADS/4 rows per pass.
@@ -3070,7 +3070,7 @@ def gemm_i8mma_tile_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
     wq = stack_allocation[
         BN * TILE_K, Int8, alignment=64, address_space = AddressSpace.SHARED
     ]()
-    # Scales in PAIRS — (d, d*sum) per token, (d*scale, dmin*min) per row —
+    # Scales in PAIRS - (d, d*sum) per token, (d*scale, dmin*min) per row -
     # because the tile reads them together and the shared pipe counts
     # INSTRUCTIONS. Kept apart, twelve of the sixteen shared reads per stage
     # were scale bookkeeping against four of actual matrix data, and the
@@ -3122,7 +3122,7 @@ def gemm_i8mma_tile_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
 
     # Stage-ahead prefetch registers (raw global reads). X now arrives already
     # q8_1-quantized (quantize_act_q8_1 pre-pass), so staging is a pure int8
-    # copy — no per-block requant in the hot kernel.
+    # copy - no per-block requant in the hot kernel.
     var xcodes = InlineArray[SIMD[DType.int8, 32], X_PASSES](
         fill=SIMD[DType.int8, 32](0)
     )
@@ -3200,7 +3200,7 @@ def gemm_i8mma_tile_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
                 # row cover its 144 bytes end to end: [header|chunk0..3]. Taking
                 # a chunk at a time instead cut the row into five short runs 1152
                 # bytes apart, each paying for an L2 line it used a quarter of.
-                # All four read the header — same 16 bytes, so the coalescer
+                # All four read the header - same 16 bytes, so the coalescer
                 # broadcasts them, and each thread then owns the scales of the
                 # two sub-blocks its own chunk carries.
                 if sidx % 2 == 0:
@@ -3321,7 +3321,7 @@ def gemm_i8mma_tile_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
 
         # int8 tensor-core MAC over this stage's KS 32-column blocks. Fragments
         # load via ld_matrix (b16 view: 32 int8/row = 16 b16), one warp-wide
-        # instruction each instead of per-thread scalar loads — the f16 kernel's
+        # instruction each instead of per-thread scalar loads - the f16 kernel's
         # lever. MT_PER_WARP A fragments are reused across all NT_PER_WARP
         # n-tiles, and the whole stage runs between two barriers.
         comptime for kk in range(KS):
@@ -3515,7 +3515,7 @@ def gemm_i8mma_grouped_impl[BM: Int, BN: Int, NW: Int, FMT: Int](
     """Every expert of a routed step, in ONE launch.
 
     A mixture prefill used to launch one GEMM per expert per projection, and
-    each of those covered a dozen blocks — a card with dozens of multiprocessors
+    each of those covered a dozen blocks - a card with dozens of multiprocessors
     sat mostly idle while they ran one after another. Here `block_idx.y` indexes
     a TILE, the tile says which expert it belongs to and which rows of the
     grouped activation it owns, and the grid spans every expert at once.
@@ -3552,7 +3552,7 @@ def gemm_q6_k_grouped_impl[BM: Int, NW: Int](
     n_cols: Int,
     n_rows: Int,
 ):
-    """Every expert of a routed step in one launch — the Q6_K half of it.
+    """Every expert of a routed step in one launch - the Q6_K half of it.
 
     Same construction as `gemm_i8mma_grouped_impl`; a mixture whose stacks are
     Q4_K for gate and up and Q6_K for down needs both, and one of them grouped
@@ -3581,7 +3581,7 @@ def gemm_mxfp4_gguf_grouped_impl[BM: Int, NW: Int](
     n_cols: Int,
     n_rows: Int,
 ):
-    """Every expert of a routed step in one launch — the MXFP4 half of it.
+    """Every expert of a routed step in one launch - the MXFP4 half of it.
 
     Same construction as `gemm_i8mma_grouped_impl`. A hybrid whose expert stacks
     are MXFP4 needs this one; without it the wide route refuses the very
@@ -3608,7 +3608,7 @@ comptime gemm_q8_0_i8mma_grouped = gemm_i8mma_grouped_impl[64, 64, 8, 0]
 comptime gemm_q4_k_i8mma_grouped = gemm_i8mma_grouped_impl[64, 64, 8, 1]
 
 # A decode step gives a tile three or four rows, a prefill chunk gives it a
-# hundred — and at that width the tile stops being short of rows and starts
+# hundred - and at that width the tile stops being short of rows and starts
 # being short of arithmetic per unpacked byte. A weight sub-block is staged
 # once and multiplied by every token in the tile, so twice the tokens halves
 # what the unpacking costs per row: measured 1,75x per row on the mixture's

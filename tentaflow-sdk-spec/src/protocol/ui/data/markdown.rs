@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/markdown.rs — Markdown/DataDefinitionList/JsonViewer (catalog §4)
+// File: protocol/ui/data/markdown.rs - Markdown/DataDefinitionList/JsonViewer (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -27,7 +27,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0220 — Markdown
+// 0x0220 - Markdown
 // -----------------------------------------------------------------------------
 
 /// Trusted markdown source renderer (catalog §4 0x0220). Allows headings,
@@ -80,7 +80,7 @@ impl Markdown {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0221 — DataDefinitionList
+// 0x0221 - DataDefinitionList
 // -----------------------------------------------------------------------------
 
 /// `<dl>` semantic term/definition list (catalog §4 0x0221).
@@ -120,7 +120,7 @@ impl DataDefinitionList {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0222 — JsonViewer
+// 0x0222 - JsonViewer
 // -----------------------------------------------------------------------------
 
 /// Read-only JSON tree explorer (catalog §4 0x0222).

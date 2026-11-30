@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/macos/mod.rs — macOS-only profile collectors. Each submodule
+// File: collectors/macos/mod.rs - macOS-only profile collectors. Each submodule
 // pairs a `ProfileCollector` (child-process driver) with a `CollectorParser`.
 // The structs themselves are always compiled (so the registry can list them on
 // any host); their probes report `Unavailable` and `start` errors out on

@@ -1,9 +1,9 @@
-// ===== File: flow_engine/node_adapters/agent_block.rs — AgentNodeAdapter
+// ===== File: flow_engine/node_adapters/agent_block.rs - AgentNodeAdapter
 // (node_type "agent", category service). The agent as a Flow Builder block (§0
-// requirement). THIN by design: it contains NO loop — the loop is a Flow
+// requirement). THIN by design: it contains NO loop - the loop is a Flow
 // Builder flow. The block sets meta.agent_id and runs the agent's harness flow
 // (agents.flow_id, default the seeded "Agent Run" flow) via the shared
-// SubflowRunner — exactly what a `subflow` block prefilled with that flow id
+// SubflowRunner - exactly what a `subflow` block prefilled with that flow id
 // would do. Only the summary returns to the parent (Codex-review pattern): the
 // inner loop's full conversation (context.messages, the harness control signals)
 // is dropped, the parent envelope keeps its own context, and the result surfaces
@@ -76,7 +76,7 @@ impl AgentNodeAdapter {
         Self { service, runner }
     }
 
-    /// Reads the agent id from node config. Required — an agent block with no
+    /// Reads the agent id from node config. Required - an agent block with no
     /// `agent_id` is a misconfiguration.
     fn agent_id(node: &FlowNode) -> Result<String> {
         node.config
@@ -88,7 +88,7 @@ impl AgentNodeAdapter {
     }
 
     /// Clamps the harness flow's deadline to `min(agent.timeout_secs, remaining
-    /// flow deadline)` (§3.7) — a misbehaving harness must not run past the
+    /// flow deadline)` (§3.7) - a misbehaving harness must not run past the
     /// agent's configured budget, mirroring how `subflow` clamps to `timeout_ms`.
     /// A non-positive `timeout_secs` leaves the parent deadline untouched.
     fn clamp_deadline(timeout_secs: i64, parent: Option<Instant>) -> Option<Instant> {
@@ -103,7 +103,7 @@ impl AgentNodeAdapter {
 
     /// Resolves the agent + runner, runs the recursion guards, and builds the
     /// harness flow's trigger envelope (with `meta.agent_id` stamped) + the
-    /// budget-clamped child context — the setup shared by `execute` (blocking)
+    /// budget-clamped child context - the setup shared by `execute` (blocking)
     /// and `produce_stream` (streaming forward). Returns the resolved harness
     /// flow id, the child input envelope, the runner, and the child ctx.
     async fn prepare(
@@ -161,7 +161,7 @@ impl AgentNodeAdapter {
         }
         if ctx.subflow_visited.iter().any(|v| v == &flow_id) {
             return Err(anyhow!(
-                "agent: cycle detected — agent flow '{flow_id}' already on the call path"
+                "agent: cycle detected - agent flow '{flow_id}' already on the call path"
             ));
         }
 
@@ -242,7 +242,7 @@ impl NodeAdapter for AgentNodeAdapter {
 
         // Codex-review pattern: only the summary returns. The parent keeps its
         // OWN envelope as the base (its context, variables, artifacts) and the
-        // agent block surfaces just the final answer as a fresh Text payload —
+        // agent block surfaces just the final answer as a fresh Text payload -
         // the harness loop's full conversation (context.messages) and internal
         // control signals (harness_done, loop_*) do NOT leak upward.
         let final_text = child_final.payload.as_text().unwrap_or("").to_string();
@@ -281,14 +281,14 @@ impl NodeAdapter for AgentNodeAdapter {
     }
 }
 
-/// §3.11 B — when a flow wires this block's `stream` output port, the agent
+/// §3.11 B - when a flow wires this block's `stream` output port, the agent
 /// block is the parent's stream producer: it forwards the agent harness flow's
 /// stream (the harness flow's `loop` is the producer) token-by-token. The
 /// harness flow runs via `SubflowRunner::run_streaming`; a harness flow without
 /// a streaming end-shape falls back to one terminal delta. The executor's
 /// producer finalizer aggregates the forwarded deltas into the parent outcome,
 /// so the harness flow's own outcome receiver is dropped here. Unlike the
-/// blocking `execute`, the streaming path forwards the harness deltas directly —
+/// blocking `execute`, the streaming path forwards the harness deltas directly -
 /// the per-iteration conversation never enters the parent envelope because the
 /// deltas only carry the final answer text the harness loop streams out.
 #[async_trait]
@@ -374,7 +374,7 @@ mod tests {
     /// decides, because the two harnesses are not interchangeable: an LLM loop
     /// cannot drive a CLI agent, and `delegate_cli` has nothing to delegate for
     /// an LLM agent. A runtime this node cannot interpret is a refusal here
-    /// rather than a harness chosen at random — the operator would otherwise
+    /// rather than a harness chosen at random - the operator would otherwise
     /// read a failure about the flow while the broken thing is the agent.
     #[test]
     fn the_fallback_harness_follows_the_agents_runtime() {
@@ -938,7 +938,7 @@ mod tests {
         .to_string()
     }
 
-    /// §3.11 B — `agent.produce_stream` forwards the agent harness flow's stream.
+    /// §3.11 B - `agent.produce_stream` forwards the agent harness flow's stream.
     /// The harness flow's producer streams the final answer; the agent block
     /// pipes those deltas straight out.
     #[tokio::test]
@@ -993,7 +993,7 @@ mod tests {
         assert!(saw_finish, "client never got finish_reason=Stop");
     }
 
-    /// A disabled agent never streams — `produce_stream` errors at the guard.
+    /// A disabled agent never streams - `produce_stream` errors at the guard.
     #[tokio::test]
     async fn produce_stream_disabled_agent_is_error() {
         let pool = db();

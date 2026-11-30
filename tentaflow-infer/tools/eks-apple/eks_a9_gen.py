@@ -84,7 +84,7 @@ def blockwise_const(q, scale, bias, name, offset_dtype):
     """Stała 4-bitowa przez constexpr_blockwise_shift_scale (opset iOS18):
     output = scale·(data − offset). Dla offset f16: offset = −bias/scale (bit-w-bit
     to samo co q·scale+bias tylko z dokładnością f16 ilorazu). Dla offset uint4:
-    zero-point całkowity z = round(−bias/scale) ∈ [0,15], q przeliczone od nowa —
+    zero-point całkowity z = round(−bias/scale) ∈ [0,15], q przeliczone od nowa -
     NIE jest bit-exact wobec MLX."""
     scale32 = scale.astype(np.float32)
     if offset_dtype == "fp16":
@@ -103,7 +103,7 @@ def blockwise_const(q, scale, bias, name, offset_dtype):
 
 
 def affine16_const(w, name):
-    """Kontrola: constexpr_affine_dequantize (opset iOS16) — w coremltools 9.0 ten op
+    """Kontrola: constexpr_affine_dequantize (opset iOS16) - w coremltools 9.0 ten op
     przyjmuje wyłącznie int8/uint8 (4-bit dopiero w iOS18), więc kontrola jest int8
     symetryczna per-channel (skala na wiersz, zero_point 0)."""
     w32 = w.astype(np.float32)
@@ -187,7 +187,7 @@ def palettize_lut4(model):
 
 def set_image_io(model, t_rows):
     """Przełącza wejście i wyjście na obraz OneComponent16Half [T wierszy, 4096 kolumn].
-    Graf MIL zostaje ten sam ([1,1,T,4096] fp16) — zmienia się tylko opis interfejsu,
+    Graf MIL zostaje ten sam ([1,1,T,4096] fp16) - zmienia się tylko opis interfejsu,
     dokładnie tak, jak robi to ct.convert z ImageType."""
     spec = model.get_spec()
     for feat in list(spec.description.input) + list(spec.description.output):
@@ -205,7 +205,7 @@ def extract_dense_weights(model):
         if op.op_type == "const" and op.name in ("w_gate", "w_up", "w_down"):
             found[op.name] = np.asarray(op.outputs[0].val, dtype=np.float32)
     if len(found) != 3:
-        # Nazwy mogły zostać zmienione przez passy — dopasuj po kształcie i kolejności.
+        # Nazwy mogły zostać zmienione przez passy - dopasuj po kształcie i kolejności.
         by_shape = [(op.name, np.asarray(op.outputs[0].val, dtype=np.float32))
                     for op in dense._mil_program.functions["main"].operations
                     if op.op_type == "const" and op.outputs[0].val is not None
@@ -266,7 +266,7 @@ def main():
         # Wariant obrazowy (IOSurface): ten sam graf, wejście/wyjście jako obraz f16.
         img = set_image_io(quantize_int4(convert(build_ffn_program(t, weights, rank4=True))), t)
         sizes[f"ffn_img_T{t}_int4"] = save_and_compile(img, out_dir, f"ffn_img_T{t}_int4")
-        # Ten sam graf rank-4, ale z wejściem MLMultiArray — para kontrolna dla (a) vs (b).
+        # Ten sam graf rank-4, ale z wejściem MLMultiArray - para kontrolna dla (a) vs (b).
         arr4 = quantize_int4(convert(build_ffn_program(t, weights, rank4=True)))
         sizes[f"ffn_r4_T{t}_int4"] = save_and_compile(arr4, out_dir, f"ffn_r4_T{t}_int4")
 
@@ -303,7 +303,7 @@ def main_a10():
         x = rng.normal(0.0, 1.0, (t, D_MODEL)).astype(np.float16)
         x.tofile(os.path.join(out_dir, f"x_T{t}.f16.bin"))
 
-    # Sonda 0.1: różnica reprezentacji — dekwantyzacja coremltools (scale·(q−offset_f16))
+    # Sonda 0.1: różnica reprezentacji - dekwantyzacja coremltools (scale·(q−offset_f16))
     # wobec wzoru MLX (q·scale+bias) na tych samych q/scale/bias.
     for wname, w in zip(["w_gate", "w_up", "w_down"], weights):
         q, sc, b = quantize_affine_group(w)

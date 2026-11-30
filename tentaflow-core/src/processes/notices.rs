@@ -1,4 +1,4 @@
-// ============ File: notices.rs — BPMN B4.3 incident notices: queued by the database, pushed as private live events ============
+// ============ File: notices.rs - BPMN B4.3 incident notices: queued by the database, pushed as private live events ============
 
 use std::collections::HashMap;
 

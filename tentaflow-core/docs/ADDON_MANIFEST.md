@@ -1,9 +1,9 @@
-# Manifest TOML — dokumentacja struktury `manifest.toml` dla addonow TentaFlow
+# Manifest TOML - dokumentacja struktury `manifest.toml` dla addonow TentaFlow
 
 Kazdy addon TentaFlow ma w katalogu glownym plik `manifest.toml` opisujacy
 metadane, deklaracje storage, aliasow AI, gate'ow prawnych, narzedzi LLM,
 regul sieciowych oraz custom komponentow UI. Parser TOML znajduje sie w
-`src/addon/lifecycle.rs::parse_manifest_toml`; struktury Rust — w
+`src/addon/lifecycle.rs::parse_manifest_toml`; struktury Rust - w
 `src/addon/mod.rs::AddonManifest` i `src/addon/manifest.rs`.
 
 Ten dokument opisuje **wszystkie** sekcje (zarowno klasyczne, jak rozszerzenia
@@ -18,10 +18,10 @@ F1a wprowadzone dla TentaVision i kazdego dalszego enterprise addona).
 - Wszystkie identyfikatory (`id`, `name` w `[[vector_namespace]]`) sa **stringami
   case-sensitive**. Konwencja: kebab-case (np. `tentavision-yolo`,
   `d4-historical`, `tv-video-grid`).
-- Zadne pole nie wymaga ucieczki polskich znakow — pliki sa traktowane jako UTF-8.
+- Zadne pole nie wymaga ucieczki polskich znakow - pliki sa traktowane jako UTF-8.
 - Niezadeklarowane sekcje sa pomijane bez bledu (kompatybilnosc wsteczna).
 - Rdzen odrzuca natomiast **legacy** sekcje (np. `[permissions]` z listami
-  kategorii zamiast `[[permission]]`) — patrz `LEGACY_SECTIONS` w `lifecycle.rs`.
+  kategorii zamiast `[[permission]]`) - patrz `LEGACY_SECTIONS` w `lifecycle.rs`.
 
 ### Wersjonowanie SDK
 
@@ -32,7 +32,7 @@ SDK (rejekcja install gdy mismatch) jest realizowane w M0.W2.
 
 ---
 
-## `[addon]` — metadane podstawowe
+## `[addon]` - metadane podstawowe
 
 Wymagane: `id`, `version`. Pozostale pola opcjonalne ale silnie zalecane.
 
@@ -55,7 +55,7 @@ sdk_version = ">=0.2.0"            # opcjonalny semver range, F1a
 
 ---
 
-## `[application]` — rejestracja jako aplikacja w Apps launcher
+## `[application]` - rejestracja jako aplikacja w Apps launcher
 
 Gdy obecna, addon pojawia sie w glownym menu GUI obok katalogu addonow.
 
@@ -69,7 +69,7 @@ sort_order = 100            # mniejsza wartosc = wyzej w liscie
 
 ---
 
-## `[service]` — tryb ciagly (background tick)
+## `[service]` - tryb ciagly (background tick)
 
 Aktywuje dedykowany tokio task, ktory wola `on_tick(timestamp_ms)` co
 `tick_interval_ms`. Stop_addon anuluje task.
@@ -84,7 +84,7 @@ tick_timeout_ms = 1000          # hard deadline w ms; watchdog → trap
 
 ---
 
-## `[[permission]]` — granularne uprawnienia
+## `[[permission]]` - granularne uprawnienia
 
 Jedyne zrodlo prawdy dla uprawnien. Stare formaty (`[permissions]` z listami,
 `[[addon_permissions]]`) sa odrzucane.
@@ -110,13 +110,13 @@ host-functions. Znane identyfikatory uzywane przez rdzen i addony:
 | `cameras.write` | Add/update/remove kamer, test_connection, credentials_rotate, discover. |
 | `cameras.snapshot` | Pobranie pojedynczej klatki z aktywnej kamery. |
 
-Lista nie jest wymuszana whitelista — rdzen akceptuje dowolny string speniajacy
+Lista nie jest wymuszana whitelista - rdzen akceptuje dowolny string speniajacy
 walidacje (`[a-z0-9._-]+`), ale host-functions same odrzucaja `permission_denied`
 jesli addon zazada operacji bez odpowiedniej deklaracji.
 
 ---
 
-## `[[oauth_provider]]` — providery OAuth
+## `[[oauth_provider]]` - providery OAuth
 
 ```toml
 [[oauth_provider]]
@@ -132,7 +132,7 @@ pkce = true                     # default true
 
 ---
 
-## `[[tool]]` — narzedzia LLM (tool calling)
+## `[[tool]]` - narzedzia LLM (tool calling)
 
 ```toml
 [[tool]]
@@ -152,7 +152,7 @@ Parametry sa skladane przez parser w JSON Schema (`parameters_schema`).
 
 ---
 
-## `[[network_rule]]` — TCP/UDP allowlist
+## `[[network_rule]]` - TCP/UDP allowlist
 
 ```toml
 [[network_rule]]
@@ -169,7 +169,7 @@ uzyciem; niezatwierdzone reguly zwracaja `ABI_ERR_NETWORK_RULE_NOT_APPROVED`.
 
 ---
 
-## `[visibility]` — widocznosc w GUI
+## `[visibility]` - widocznosc w GUI
 
 ```toml
 [visibility]
@@ -180,7 +180,7 @@ default_groups = []
 
 ---
 
-## `[resources]` — limity zasobow
+## `[resources]` - limity zasobow
 
 ```toml
 [resources]
@@ -194,7 +194,7 @@ llm_tokens_per_minute = 200000
 
 ---
 
-## `[storage]` — KV + SQL (F1a)
+## `[storage]` - KV + SQL (F1a)
 
 Deklaruje warstwy persistence addona. KV (per-addon namespace w hostowej
 SQLite) jest domyslnie wlaczony; SQL wymaga jawnej deklaracji backendow.
@@ -222,7 +222,7 @@ faktyczna instalacja na wezle bez Postgres zostanie odrzucona przez F1a installe
 
 ---
 
-## `[[alias]]` — aliasy AI (F1a)
+## `[[alias]]` - aliasy AI (F1a)
 
 Globalne aliasy AI deklarowane przez addon. Przy instalacji rdzen wywoluje
 `create_or_reactivate_model_alias` w tabeli `model_aliases`. Jesli
@@ -250,7 +250,7 @@ allowed_consumers = ["sharepoint-rag"]       # wymagane gdy visibility=restricte
 
 **Walidacja:** duplikaty `id` w obrebie jednego manifestu sa bledem
 (`Duplicate alias id: ...`). Gate `id` referowany przez `[[alias]].gate` nie
-musi byc zaspokojony w momencie install — jesli nie jest, alias jest tworzony
+musi byc zaspokojony w momencie install - jesli nie jest, alias jest tworzony
 nieaktywnie.
 
 ### Visibility i consumers (model dwukierunkowych uprawnien)
@@ -269,17 +269,17 @@ Aliasy NIE moga byc tworzone ani deaktywowane przez addon w runtime. Cykl
 zycia aliasow to wylacznie hooki install/uninstall/upgrade w core
 (`install_manifest_aliases` / `deactivate_aliases_owned_by_addon` / upgrade
 diff w F1b/F2). Host functions widoczne dla addona to readonly:
-`alias_get_v1`, `alias_list_owned_v1` — zob. `ADDON_HOST_FUNCTIONS.md`
+`alias_get_v1`, `alias_list_owned_v1` - zob. `ADDON_HOST_FUNCTIONS.md`
 sekcja "Aliases (readonly)".
 
 ---
 
-## `[[uses_alias]]` — konsumowanie aliasow innych addonow (F1a)
+## `[[uses_alias]]` - konsumowanie aliasow innych addonow (F1a)
 
 Addon deklaruje, ze chce wywolywac alias ktorego ownerem jest inny addon
 (albo alias `manual` utworzony przez admina). **Bez tej deklaracji** resolver
 aliasow odrzuci `service_call` z `ABI_ERR_PERMISSION` (1) i wpisze do audit
-`result=permission_denied`. Sama deklaracja nie wystarczy — admin/UI musi
+`result=permission_denied`. Sama deklaracja nie wystarczy - admin/UI musi
 przyznac grant (auto przy `visibility="public"` aliasu, manual przy
 `"restricted"`, niemozliwy przy `"private"`).
 
@@ -292,20 +292,20 @@ reason = "Reuse Teams meeting STT model for video subtitle generation."
 
 | Pole | Typ | Wymagane | Default | Opis |
 |------|-----|----------|---------|------|
-| `id` | string | tak | — | `alias_id` aliasu, ktorego addon chce uzywac |
+| `id` | string | tak | - | `alias_id` aliasu, ktorego addon chce uzywac |
 | `required` | bool | nie | `false` | `true` = bez grantu lifecycle install blokuje start addona; `false` = addon musi sam sobie poradzic z brakiem grantu (np. wylaczyc feature) |
-| `reason` | string | nie | `""` | Czytelne uzasadnienie po angielsku — pokazywane adminowi w wizard install i w panelu grantow |
+| `reason` | string | nie | `""` | Czytelne uzasadnienie po angielsku - pokazywane adminowi w wizard install i w panelu grantow |
 
 **Walidacja:** duplikaty `id` w `[[uses_alias]]` jednego manifestu = blad.
 
 ---
 
-## `[[uses_model]]` — konsumowanie konkretnych modeli (F1a)
+## `[[uses_model]]` - konsumowanie konkretnych modeli (F1a)
 
-Bezposredni dostep do modelu (z pominieciem aliasu) — rzadko uzywane,
+Bezposredni dostep do modelu (z pominieciem aliasu) - rzadko uzywane,
 preferowana sciezka to alias + `service_call`. Owner modelu to **zawsze**
 `system` (model wbudowany) albo `manual:<admin_id>` (model dodany recznie
-przez admina) — addon **nigdy nie jest ownerem modelu**. Stad model ma tylko
+przez admina) - addon **nigdy nie jest ownerem modelu**. Stad model ma tylko
 dwa stany visibility: `restricted` i `public` (brak `private`).
 
 ```toml
@@ -317,7 +317,7 @@ reason = "Direct fallback when alias routing has no available target."
 
 | Pole | Typ | Wymagane | Default | Opis |
 |------|-----|----------|---------|------|
-| `id` | string | tak | — | `model_id` z rejestru modeli core |
+| `id` | string | tak | - | `model_id` z rejestru modeli core |
 | `required` | bool | nie | `false` | Analogicznie do `[[uses_alias]]` |
 | `reason` | string | nie | `""` | Uzasadnienie dla admina |
 
@@ -354,11 +354,11 @@ reason = "Encode meeting slide screenshots for retrieval."
 
 ---
 
-## `[[gate]]` — bramki claims-based (F1a)
+## `[[gate]]` - bramki claims-based (F1a)
 
 Definicja gate'a prawno-biznesowego. Pola `required_claims` to **lista
 wymagan**, ktore policy engine (F2) sprawdza przy probie uzycia chronionego
-zasobu. F1a tylko parsuje i waliduje strukturalnie typy claimow — sama logika
+zasobu. F1a tylko parsuje i waliduje strukturalnie typy claimow - sama logika
 sprawdzania klaimow zywie w policy engine F2.
 
 ```toml
@@ -389,9 +389,9 @@ required_claims = [
 
 ---
 
-## `[[vector_namespace]]` — namespace wektorowe (F1a)
+## `[[vector_namespace]]` - namespace wektorowe (F1a)
 
-Addon deklaruje swoje przestrzenie embeddingow. F1a tylko parsuje — vector API
+Addon deklaruje swoje przestrzenie embeddingow. F1a tylko parsuje - vector API
 host functions (`vector_upsert`, `vector_search`, `vector_count`,
 `vector_delete`) sa stubami do F1c/F2.
 
@@ -409,7 +409,7 @@ gate = "d4-historical"          # opcjonalny gate
 
 ---
 
-## `[[flow_template]]` — szablony Flow (F1a)
+## `[[flow_template]]` - szablony Flow (F1a)
 
 Lista szablonow Flow dostarczanych przez addon. **Opt-in install:** admin
 moze je zaimportowac do flow-engine po instalacji addona (UI M15 krok 4/5).
@@ -427,7 +427,7 @@ description = "frame → yolo → ocr → ADR validator → event"
 
 ---
 
-## `[[ui_component]]` — custom komponenty UI (F1a)
+## `[[ui_component]]` - custom komponenty UI (F1a)
 
 Addon moze dostarczyc wlasne web components do osadzania w panelach.
 
@@ -461,9 +461,9 @@ po to, by przyklad z `notes/tentavision-plan.md` parsowal sie 1:1.
 
 ---
 
-## `[gpu]` — wymagania GPU (info-only, F1a)
+## `[gpu]` - wymagania GPU (info-only, F1a)
 
-Czysto informacyjna sekcja — rdzen nie blokuje instalacji na tej podstawie,
+Czysto informacyjna sekcja - rdzen nie blokuje instalacji na tej podstawie,
 ale install wizard moze ostrzegac admina.
 
 ```toml
@@ -474,7 +474,7 @@ notes = "Dla pelnego profilu D2+D5 zalecane 24 GB; D4 wymaga osobnego node-a"
 
 ---
 
-## `[config.schema]` — konfiguracja eksponowana adminowi
+## `[config.schema]` - konfiguracja eksponowana adminowi
 
 Adminowi wyswietlane w panelu addona jako form pole-per-klucz.
 
@@ -500,9 +500,9 @@ Lifecycle installer wykonuje kolejno:
    - `storage.sql=true ⇒ sql_backends` niepuste,
    - `signature` `[[ui_component]]` w formacie `ed25519:<base64>`,
    - typy claimow w `[[gate]].required_claims[*].type`.
-4. **Weryfikacja sygnatur UI componentow** (F1c packaging) — Ed25519 nad bundle JS.
+4. **Weryfikacja sygnatur UI componentow** (F1c packaging) - Ed25519 nad bundle JS.
 5. **Sprawdzenie legacy sekcji** (`[permissions]`, `[[addon_permissions]]`)
-   — jesli obecne, install rejected z bledem migracji.
+   - jesli obecne, install rejected z bledem migracji.
 
 | Pole | Dozwolone wartosci |
 |------|--------------------|
@@ -522,7 +522,7 @@ Lifecycle installer wykonuje kolejno:
 Wszystkie nowe sekcje sa **opcjonalne**. Addony z istniejacymi manifestami
 (`sdk-showcase`, `teams-bot`, `embeddings-chunker`, `sharepoint-rag`,
 `outlook`, `teams`, `malicious-addon`) parsuja sie bez modyfikacji i bez
-uzyskania nowych funkcji — `m.aliases`, `m.gates`, `m.vector_namespaces`,
+uzyskania nowych funkcji - `m.aliases`, `m.gates`, `m.vector_namespaces`,
 `m.flow_templates`, `m.ui_components` sa puste, `m.storage` i `m.gpu` to
 `None`.
 
@@ -542,20 +542,20 @@ liczniki sa zgodne.
 
 ---
 
-## Migration guide — istniejacy addon -> rozszerzenia F1a
+## Migration guide - istniejacy addon -> rozszerzenia F1a
 
 Jesli addon dzis trzyma aliasy AI hard-coded w kodzie WASM (np. teams-bot ma
 `TEAMS_BOT_ALIASES` na stale w `src/lib.rs`), migracja do `[[alias]]`:
 
 1. W `manifest.toml` dodaj `[[alias]]` z odpowiednim `id`, `display_name`,
    `methods`, `suggested_default`.
-2. Usun hard-coded stale z kodu addona — przy starcie addon woła
+2. Usun hard-coded stale z kodu addona - przy starcie addon woła
    `alias_get(id)` (M0.W2 stub, M1.W6 pelna implementacja) zamiast trzymac
    nazwy na stale.
 3. Przy install rdzen automatycznie tworzy aliasy w `model_aliases`; admin
    wiaze je z konkretnymi modelami przez UI M16.
 
-Podobnie dla `[[vector_namespace]]` — addony, ktore dzis zakladaja namespace
+Podobnie dla `[[vector_namespace]]` - addony, ktore dzis zakladaja namespace
 ad-hoc (np. wstawiajac do hostowego storage z kluczem `vectors:foo:...`),
 migruja na deklaratywne namespace + `vector_*` host functions w F2.
 
@@ -594,7 +594,7 @@ tentaflow-cli addon validate <sciezka>
 | Pliki referowane | `flow_template.path`, `ui_component.src`, `storage.migrations_dir/*.sql` -> bład gdy brak |
 | WASM binary | `addon.wasm_file` -> tylko ostrzezenie (build artifact w `target/wasm32-wasip1/release/`) |
 
-### Przyklad — OK
+### Przyklad - OK
 
 ```
 $ tentaflow-cli addon validate ./addons/tentavision
@@ -614,7 +614,7 @@ OK  SDK version: >=0.2.0 kompatybilne z core 0.2.0
 Wynik: manifest poprawny. Mozna instalowac.
 ```
 
-### Przyklad — bład
+### Przyklad - bład
 
 ```
 $ tentaflow-cli addon validate ./broken-addon
@@ -626,7 +626,7 @@ OK  Permissions: 0 zadeklarowane
 
 BŁĄD Bład parsowania manifestu: Duplicate alias id: tentavision-yolo
 
-Wynik: 1 bład — manifest niepoprawny, NIE instaluj.
+Wynik: 1 bład - manifest niepoprawny, NIE instaluj.
 ```
 
 ### Exit codes

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/recording/mod.rs — public API for recording manager (M1.W8)
+// File: services/recording/mod.rs - public API for recording manager (M1.W8)
 // =============================================================================
 //
 // PNG snapshots are always available. MP4 segments require the `camera`
@@ -38,7 +38,7 @@ pub struct SavedRecording {
     pub duration_ms: Option<u32>,
     pub width: Option<u32>,
     pub height: Option<u32>,
-    /// Container/codec hint — `"png"` for snapshots, `None` for segments
+    /// Container/codec hint - `"png"` for snapshots, `None` for segments
     /// because we don't probe mp4 metadata in F1a.
     pub pixel_format: Option<String>,
     pub hash_sha256: String,

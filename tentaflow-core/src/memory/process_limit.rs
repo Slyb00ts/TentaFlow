@@ -1,5 +1,5 @@
 // =============================================================================
-// File: memory/process_limit.rs — the memory ceiling iOS grants this process
+// File: memory/process_limit.rs - the memory ceiling iOS grants this process
 // =============================================================================
 // iOS terminates an app (jetsam) once its physical footprint reaches a per-app
 // limit that sits far below physical RAM and depends on the device and on the
@@ -34,7 +34,7 @@ pub const JETSAM_RESERVE_BYTES: u64 = 256 * 1024 * 1024;
 /// Memory accounting of this process against its jetsam limit, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProcessMemory {
-    /// `phys_footprint` — the figure jetsam compares against the limit.
+    /// `phys_footprint` - the figure jetsam compares against the limit.
     pub footprint_bytes: u64,
     /// The per-app limit: current footprint plus the remaining headroom.
     pub limit_bytes: u64,

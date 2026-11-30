@@ -50,7 +50,7 @@ sherpa-rs-sys = { workspace = true, optional = true }
 
 # whisper.cpp NIE istnieje na Apple: tam STT idzie przez MLX-whisper. Wpis jest
 # odciety targetem, wiec feature `whisper` wlaczony na macOS/iOS nie ma czego
-# zaciagnac i jest no-opem — platformowy warunek pilnuje build system, a nie
+# zaciagnac i jest no-opem - platformowy warunek pilnuje build system, a nie
 # pamiec tego, kto sklada liste features.
 [target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 whisper-rs-sys = { workspace = true, optional = true }

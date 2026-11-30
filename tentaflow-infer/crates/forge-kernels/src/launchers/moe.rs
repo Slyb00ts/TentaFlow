@@ -1,4 +1,4 @@
-// ===== File: moe.rs — launchery MoE: router, bramka, redukcja ekspertow =====
+// ===== File: moe.rs - launchery MoE: router, bramka, redukcja ekspertow =====
 use super::*;
 
 impl Kernels {
@@ -230,7 +230,7 @@ impl Kernels {
     /// expert.
     ///
     /// The sum walks `j` in the order the router chose, as the per-token route
-    /// did, but keeps it in f32 across all `top_k` and rounds to f16 once —
+    /// did, but keeps it in f32 across all `top_k` and rounds to f16 once -
     /// where folding expert by expert rounded after each one. Toward the f32
     /// reference, not away from it.
     #[allow(clippy::too_many_arguments)]
@@ -279,21 +279,21 @@ impl Kernels {
     /// Every expert's slice of one projection, in ONE launch.
     ///
     /// Replaces a loop that launched a GEMM per expert. Each of those covered
-    /// about a dozen blocks — a card with dozens of multiprocessors ran them one
-    /// after another and sat mostly idle — where this spans every expert's tiles
+    /// about a dozen blocks - a card with dozens of multiprocessors ran them one
+    /// after another and sat mostly idle - where this spans every expert's tiles
     /// at once. The tile arrays say, per block, which expert it reads and which
     /// rows of the grouped activation it owns; they are built where the grouping
     /// is decided, because that is where the row counts are known.
     ///
     /// `quant` picks the kernel exactly as the ungrouped table does, and the
-    /// tile it runs is the same tile — grouping chooses `(row0, t0)` per block
+    /// tile it runs is the same tile - grouping chooses `(row0, t0)` per block
     /// instead of per launch, and changes no arithmetic.
     ///
     /// NOT every format wants this, and the two answers are opposite enough
     /// that only measurement settles it. On GB10 at a 512-token prompt the one
     /// grid is worth 7,6× for the int8 tiles (Qwen3-30B: 1473 against 194 tok/s
     /// launching the same kernel tile by tile). MXFP4 was measured at 1,3×
-    /// AGAINST grouping — for a single decode step, where a grid touching every
+    /// AGAINST grouping - for a single decode step, where a grid touching every
     /// expert loses more in locality than it gains in occupancy. A prompt is
     /// the opposite shape and the same tile wins there.
     /// A grouped block's activation in whatever form the stack's format reads.
@@ -367,7 +367,7 @@ impl Kernels {
             .scalar(cols as i64)
             .scalar(rows as i64);
         // The int8 tiles read per-block activation scales laid out block-major,
-        // so they need the length of the WHOLE grouped activation as a stride —
+        // so they need the length of the WHOLE grouped activation as a stride -
         // the tile's own end is a separate bound and travels in `tiles`.
         let args = if int8 {
             args.scalar(selections as i64)
@@ -382,7 +382,7 @@ impl Kernels {
     /// The decode counterpart of `gemm_grouped_experts`, and the same lesson:
     /// the per-selection route launched `3·top_k` kernels a layer and each
     /// covered a handful of blocks, so they queued behind one another over a
-    /// mostly idle card. Here `block_idx.y` IS the selection — it picks the
+    /// mostly idle card. Here `block_idx.y` IS the selection - it picks the
     /// expert out of `ids`, the token row that feeds it, and the slice of `y`
     /// it writes.
     ///
@@ -437,7 +437,7 @@ impl Kernels {
     /// The six-bit twin of `gemv_q4_k_dp4a_f16_gidx`, and it exists because
     /// Q4_K_M splits ONE expert between the two: six bits on `ffn_down`, four
     /// on gate and up. Without it half a mixture's down projections took the
-    /// f16 route, which dequantizes a superblock before multiplying — measured
+    /// f16 route, which dequantizes a superblock before multiplying - measured
     /// 126 GB/s against 179 for the four-bit half of the same shape.
     #[allow(clippy::too_many_arguments)]
     pub fn gemv_q6_k_dp4a_f16_gidx(
@@ -511,7 +511,7 @@ impl Kernels {
     /// Gate, up and the gate function of every selection, in ONE launch.
     ///
     /// `false` when this format has no such kernel, and the caller then runs
-    /// the two projections and the elementwise gate separately — the same
+    /// the two projections and the elementwise gate separately - the same
     /// answer for three times the launches and twice the activation staging.
     #[allow(clippy::too_many_arguments)]
     pub fn gemv_silu_gidx_batch(
@@ -573,7 +573,7 @@ impl Kernels {
         stream: &Stream,
     ) -> Result<()> {
         // Rows one block covers, mirroring the single-selection launchers these
-        // wrap — the batched kernel only adds a grid dimension. Ścieżki dp4a
+        // wrap - the batched kernel only adds a grid dimension. Ścieżki dp4a
         // liczą osiem wierszy na warp z jednego stagingu aktywacji, pozostałe
         // po jednym.
         let rows_per_block: u32 = match quant {
@@ -584,7 +584,7 @@ impl Kernels {
         let name = match quant {
             QuantKind::Q4K => "gemv_q4_k_dp4a_f16_gidx_batch",
             // The integer route stages the activation in shared memory, so it
-            // is the wide step that cannot take it — not the format.
+            // is the wide step that cannot take it - not the format.
             QuantKind::Q6K if cols <= Self::DP4A_MAX_COLS => "gemv_q6_k_dp4a_f16_gidx_batch",
             QuantKind::Q6K => "gemv_q6_k_f16_gidx_batch",
             QuantKind::MXFP4 => "gemv_mxfp4_f16_gidx_batch",
@@ -616,14 +616,14 @@ impl Kernels {
 /// the grouped activation it owns.
 ///
 /// One entry per tile of `BM` rows. Carried as a struct because the three
-/// arrays are meaningless apart — a mismatch between them multiplies one
+/// arrays are meaningless apart - a mismatch between them multiplies one
 /// expert's weights by another expert's tokens, which answers fluently.
 pub struct GroupedTiles<'a> {
     pub expert: &'a DevBuffer,
     pub first: &'a DevBuffer,
     pub end: &'a DevBuffer,
     pub count: usize,
-    /// Rows one tile covers — the stride the table was built with, and so the
+    /// Rows one tile covers - the stride the table was built with, and so the
     /// tile the launch has to pick. One table serves all three projections.
     pub rows: usize,
 }
@@ -644,7 +644,7 @@ pub enum GroupedAct<'a> {
     },
 }
 
-/// The value the int8 and Q6_K tiles use, and the WIDEST any tile uses — so it
+/// The value the int8 and Q6_K tiles use, and the WIDEST any tile uses - so it
 /// is the right size for the tile table, and the wrong stride to build it with
 /// unless every projection of the layer is that wide. See `grouped_tile_rows`.
 pub const GROUPED_TILE_ROWS: usize = 64;
@@ -712,7 +712,7 @@ impl Kernels {
         })
     }
 
-    /// Whether every projection of a routed layer can take the wide tile — the
+    /// Whether every projection of a routed layer can take the wide tile - the
     /// three have to share one tile table, so one missing artifact keeps all
     /// three narrow.
     fn supports_grouped_wide(&self, quants: [QuantKind; 3]) -> bool {
@@ -727,7 +727,7 @@ impl Kernels {
     /// A wide tile computes a row about 1,75x faster, because a staged weight
     /// sub-block is multiplied by twice as many tokens before it is dropped. So
     /// it wins as long as its padding does not inflate the row count by more
-    /// than that — and the test keeps most of that margin as slack, since the
+    /// than that - and the test keeps most of that margin as slack, since the
     /// ratio was measured on one card against one mixture.
     pub fn grouped_tile_stride(&self, starts: &[u32], quants: [QuantKind; 3]) -> usize {
         let rows_at = |wide: bool| {
@@ -759,7 +759,7 @@ impl Kernels {
     /// through `gemm_grouped_experts`.
     ///
     /// MXFP4 answers on the block-scaled matrix unit, which needs its
-    /// quantizer as well as its tile — hence a capability of its own.
+    /// quantizer as well as its tile - hence a capability of its own.
     pub fn supports_grouped_experts(&self, quant: QuantKind) -> bool {
         if quant == QuantKind::MXFP4 {
             return self.supports_mxf4_grouped();
@@ -775,7 +775,7 @@ impl Kernels {
     ///
     /// A tile does NOT loop over tokens: it covers its own width from
     /// `tile_first` and stops. So the tile table has to be built with exactly
-    /// this stride — built wider, the rows past it belong to no launch and are
+    /// this stride - built wider, the rows past it belong to no launch and are
     /// folded into their tokens as whatever the scratch last held.
     pub fn grouped_tile_rows(&self, quant: QuantKind, wide: bool) -> usize {
         self.grouped_variant(quant, wide)

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: MLXSwiftEngine.swift
-// Opis: Natywny silnik inferencji MLX na iOS — wrapper na MLXLLM framework.
+// Opis: Natywny silnik inferencji MLX na iOS - wrapper na MLXLLM framework.
 //       Rejestruje callbacks w Rust core przez FFI.
 // =============================================================================
 
@@ -117,7 +117,7 @@ private final class PromptCacheStore: @unchecked Sendable {
     }
 }
 
-/// Silnik MLX na iOS — ladowanie modeli i generowanie tekstu
+/// Silnik MLX na iOS - ladowanie modeli i generowanie tekstu
 class MLXSwiftEngine: @unchecked Sendable {
     static let shared = MLXSwiftEngine()
 
@@ -138,7 +138,7 @@ class MLXSwiftEngine: @unchecked Sendable {
     private let promptCaches = PromptCacheStore()
 
     private init() {
-        // Ustaw limit cache GPU — maly limit na iOS zeby nie wyczerpac pamieci
+        // Ustaw limit cache GPU - maly limit na iOS zeby nie wyczerpac pamieci
         MLX.GPU.set(cacheLimit: 64 * 1024 * 1024)
     }
 
@@ -214,7 +214,7 @@ class MLXSwiftEngine: @unchecked Sendable {
         llmModels.removeValue(forKey: path)
         stateLock.unlock()
         // Zwolnij globalny MLX GPU cache (zwolnione bufory trzymane do reuse).
-        // Bez tego wymiana modeli (residency eviction) zostawia bufory w cache —
+        // Bez tego wymiana modeli (residency eviction) zostawia bufory w cache -
         // przy wielokrotnych przeladowaniach pamiec rosnie az do jetsam.
         MLX.GPU.clearCache()
     }
@@ -235,7 +235,7 @@ class MLXSwiftEngine: @unchecked Sendable {
         // Liczniki i predkosci faz sa niezerowe tylko na finalnym wywolaniu
         // (isFinal=true) i pochodza z realnych pomiarow MLX
         // (GenerateCompletionInfo), nie z wall-clock TTFT. Kontrakt musi byc
-        // identyczny z macOS MLXBridge — Rust ma jeden typ callbacku dla obu.
+        // identyczny z macOS MLXBridge - Rust ma jeden typ callbacku dla obu.
         tokenCallback: @escaping (String, Bool, Int, Int, Double, Double) -> Void
     ) -> Int32 {
         // Queue behind a running generation BEFORE resolving the model, so
@@ -329,7 +329,7 @@ class MLXSwiftEngine: @unchecked Sendable {
                     // Flaga OOM w scope `perform` (jak `lastOutput`).
                     var lastOutput = ""
                     var memExceeded = false
-                    // Licznik wygenerowanych tokenow — mutowany w token-closure,
+                    // Licznik wygenerowanych tokenow - mutowany w token-closure,
                     // zwracany na koncu (MLX nie oddaje go w GenerateCompletionInfo).
                     var genCount = 0
                     let sampler = RecordingSampler(base: parameters.sampler())
@@ -429,7 +429,7 @@ class MLXSwiftEngine: @unchecked Sendable {
 }
 
 // =============================================================================
-// C callbacks — wywolywane z Rust przez FFI
+// C callbacks - wywolywane z Rust przez FFI
 // =============================================================================
 
 /// C callback: zaladuj model
@@ -498,6 +498,6 @@ private func swiftModelInfo(modelPath: UnsafePointer<CChar>?, context: UnsafeMut
 
     guard let json = engine.modelInfo(path: path) else { return nil }
 
-    // Alokuj C string — Rust musi go zwolnic przez free()
+    // Alokuj C string - Rust musi go zwolnic przez free()
     return strdup(json)
 }

@@ -41,7 +41,7 @@ done
 if [[ "$HAS_PARALLEL" -eq 0 ]]; then
   GPU_COUNT=$(nvidia-smi -L 2>/dev/null | wc -l || echo 1)
   [[ "$GPU_COUNT" -lt 1 ]] && GPU_COUNT=1
-  echo "[entrypoint] wykryto $GPU_COUNT GPU — auto TP/PP"
+  echo "[entrypoint] wykryto $GPU_COUNT GPU - auto TP/PP"
   # TP musi dzielic num_attention_heads, PP musi dzielic num_hidden_layers.
   # Dla 3/6 GPU lepiej TP=2 x PP=3 niz TP=3.
   case "$GPU_COUNT" in

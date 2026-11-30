@@ -1,4 +1,4 @@
-// ===== File: routing/gemma_tools.rs — Gemma 4 conversations that carry tools, rendered the
+// ===== File: routing/gemma_tools.rs - Gemma 4 conversations that carry tools, rendered the
 // way the model's own chat template renders them: declarations in the system turn, calls and
 // their responses inside the model turn, strings between `<|"|>` tokens. =====
 //

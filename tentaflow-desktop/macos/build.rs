@@ -6,7 +6,7 @@
 //       czego wolac FFI callbackow.
 //
 //       Wlaczone tylko gdy feature `mlx-swift-bridge` jest aktywne (default na
-//       macOS ARM64) — feature wlacza w tentaflow-core flag `inference-mlx`,
+//       macOS ARM64) - feature wlacza w tentaflow-core flag `inference-mlx`,
 //       ktory rejestruje MlxSwiftEngine. Inne platformy pomijaja Swift build.
 // =============================================================================
 
@@ -46,17 +46,17 @@ fn main() {
     );
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_MLX_SWIFT_BRIDGE");
 
-    // 1. Resolve dependencies (idempotent — szybkie gdy juz mamy w cache).
+    // 1. Resolve dependencies (idempotent - szybkie gdy juz mamy w cache).
     let resolve_status = Command::new("swift")
         .args(["package", "resolve"])
         .current_dir(&package_dir)
         .status()
-        .expect("Nie udalo sie odpalic `swift package resolve` — zainstaluj Xcode CLI tools");
+        .expect("Nie udalo sie odpalic `swift package resolve` - zainstaluj Xcode CLI tools");
     if !resolve_status.success() {
         panic!("swift package resolve nieudane");
     }
 
-    // 2. Build release — zwraca .build/<triple>/release/libMLXBridge.dylib
+    // 2. Build release - zwraca .build/<triple>/release/libMLXBridge.dylib
     let build_status = Command::new("swift")
         .args(["build", "-c", "release"])
         .current_dir(&package_dir)
@@ -78,7 +78,7 @@ fn main() {
     let dylib_path = dylib_dir.join("libMLXBridge.dylib");
     if !dylib_path.exists() {
         panic!(
-            "swift build zakonczyl sie OK ale brak {} — sprawdz `swift build -c release` w {}",
+            "swift build zakonczyl sie OK ale brak {} - sprawdz `swift build -c release` w {}",
             dylib_path.display(),
             package_dir.display()
         );
@@ -134,12 +134,12 @@ fn main() {
         println!("cargo:warning=MLXBridge: skopiowano mlx.metallib obok dylib + binarki");
     } else {
         println!(
-            "cargo:warning=MLXBridge: BRAK metalliba {} — MLX nie znajdzie Metal biblioteki (sprawdz mlx-swift_Cmlx.bundle)",
+            "cargo:warning=MLXBridge: BRAK metalliba {} - MLX nie znajdzie Metal biblioteki (sprawdz mlx-swift_Cmlx.bundle)",
             metallib_src.display()
         );
     }
 
-    // 5. Linker hints — Rust binary linkowany dynamically z MLXBridge.
+    // 5. Linker hints - Rust binary linkowany dynamically z MLXBridge.
     //    @loader_path = katalog bin po install. Przy `cargo run` rpath
     //    pokazuje target/release/.
     println!("cargo:rustc-link-search=native={}", dylib_dir.display());

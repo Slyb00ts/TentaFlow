@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: build.sh — compile the CUDA MMQ kernel to a committed cubin =====
+# ===== File: build.sh - compile the CUDA MMQ kernel to a committed cubin =====
 #
 # The raw-CUDA kernel families in FORGE (ADR-0001 exceptions; see
 # docs/CODEGEN_PROOF.md). Run BESIDE the Mojo build (`pixi run mojo
@@ -11,7 +11,7 @@
 # Mojo PTX paths instead.
 #
 # Requires nvcc on PATH. sm_89 matches the committed build/sm_89 convention and
-# gets offline ptxas scheduling (the whole point — a cubin, not JIT PTX).
+# gets offline ptxas scheduling (the whole point - a cubin, not JIT PTX).
 #
 # Usage: kernels/cuda/build.sh [sm_arch]   (default sm_89)
 set -euo pipefail
@@ -21,7 +21,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${HERE}/../mojo/build/${ARCH}"
 mkdir -p "${OUT}"
 
-# W4A8 (int4-weight x int8-activation) prefill GEMM — QServe dense_kernel0 in-tree
+# W4A8 (int4-weight x int8-activation) prefill GEMM - QServe dense_kernel0 in-tree
 # (ADR-0001 exception, MIT). Committed cubin, loaded via the same cuModuleLoadData
 # path. Non-default: routed only under FORGE_GEMM=w4a8 (see forge-kernels).
 nvcc -arch="${ARCH}" -cubin -O3 \

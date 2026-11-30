@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: sdk-runtime/layout-cards-renderers.js
 // Opis: Rendererzy 4 cards Layout (Faza 6 Krok 3.3a-3):
-//   - Card        (tag 0x0106) — <tf-section-card plain> z tf-card--* tokens
-//   - SectionCard (tag 0x0107) — <tf-section-card> web component z title/icon
-//   - Collapsible (tag 0x010D) — expandable section, handler "open"/"close"
-//   - Accordion   (tag 0x010E) — multi-Collapsible z mutex mode
+//   - Card        (tag 0x0106) - <tf-section-card plain> z tf-card--* tokens
+//   - SectionCard (tag 0x0107) - <tf-section-card> web component z title/icon
+//   - Collapsible (tag 0x010D) - expandable section, handler "open"/"close"
+//   - Accordion   (tag 0x010E) - multi-Collapsible z mutex mode
 // Spec ref: `tentaflow-sdk-spec/src/protocol/ui/layout/cards.rs`.
 // =============================================================================
 
@@ -95,7 +95,7 @@ function assertOnlyKnownObjectKeys(obj, allowedKeys, ctx) {
 
 function assertOnlyKnownFieldMapKeys(fields, allowedKeys, ctx) {
   if (!Array.isArray(fields)) throw new TypeError(`${ctx}: expected FieldMap`);
-  // Mirror of Rust `ensure_no_duplicate_keys` — duplicates would silently
+  // Mirror of Rust `ensure_no_duplicate_keys` - duplicates would silently
   // resolve first-wins in readField, so reject them outright.
   const seen = new Set();
   for (const entry of fields) {
@@ -110,7 +110,7 @@ function assertOnlyKnownFieldMapKeys(fields, allowedKeys, ctx) {
   }
 }
 
-/// BorderToken z `inline.rs` — tagged union `none/hairline/thin/strong/accent{tone}`.
+/// BorderToken z `inline.rs` - tagged union `none/hairline/thin/strong/accent{tone}`.
 /// Walidacja per-variant + zwrocenie CSS class fragment.
 function borderTokenToClass(border, ctx) {
   if (!border || typeof border !== 'object') {
@@ -231,7 +231,7 @@ function renderCard(component, ctx) {
     el.setAttribute('role', 'button');
     el.setAttribute('tabindex', '0');
     // A11y: na div'ie z role=button klawiatura NIE generuje natywnego
-    // click'a — Enter/Space musza explicite go syntetyzowac.
+    // click'a - Enter/Space musza explicite go syntetyzowac.
     const onKey = (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -248,7 +248,7 @@ function renderCard(component, ctx) {
 }
 
 // =============================================================================
-// SectionCard (0x0107) — uses <tf-section-card> web component
+// SectionCard (0x0107) - uses <tf-section-card> web component
 // =============================================================================
 
 export const SECTION_CARD_TAG = 0x0107;
@@ -328,11 +328,11 @@ function renderSectionCard(component, ctx) {
     'SectionCard.accent'
   );
 
-  // Use <tf-section-card> web component — do NOT add .tf-card on host,
+  // Use <tf-section-card> web component - do NOT add .tf-card on host,
   // the component creates its own styled inner div.
   const el = document.createElement('tf-section-card');
 
-  // Parytet z Card: pola padding(6)/gap(7) z buildera muszą realnie działać —
+  // Parytet z Card: pola padding(6)/gap(7) z buildera muszą realnie działać -
   // bez tych klas host ignorował wartości i odstępy nigdy nie były stosowane.
   el.classList.add(`tf-card--padding-${padding}`);
   el.classList.add(`tf-card--gap-${gap}`);
@@ -347,7 +347,7 @@ function renderSectionCard(component, ctx) {
   const offTitle = subscribeBindRef(titleBind, ctx.store, applyTitle);
   ctx.registerCleanup(offTitle);
 
-  // Reactive subtitle — placed under the title via the subtitle slot
+  // Reactive subtitle - placed under the title via the subtitle slot
   if (subtitleBind != null) {
     const subEl = document.createElement('div');
     subEl.classList.add('tf-section-card__subtitle');
@@ -356,7 +356,7 @@ function renderSectionCard(component, ctx) {
     el.appendChild(subEl);
   }
 
-  // Header actions — spec allows Button (0x0401) only
+  // Header actions - spec allows Button (0x0401) only
   if (headerActions.length > 0) {
     const actions = document.createElement('div');
     actions.classList.add('tf-section-card__actions');
@@ -586,7 +586,7 @@ function renderAccordion(component, ctx) {
     }
     if (mode === 'single' && ids.length > 1) {
       console.warn(
-        `[accordion] mode='single' but expanded_ids has ${ids.length} entries — using first`
+        `[accordion] mode='single' but expanded_ids has ${ids.length} entries - using first`
       );
       ids = ids.slice(0, 1);
     }

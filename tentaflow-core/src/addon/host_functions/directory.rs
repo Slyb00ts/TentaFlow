@@ -6,12 +6,12 @@
 //
 // All four host functions:
 //   * require the "directory.read" permission (fail-closed, audit per outcome);
-//   * are output-only (no input payload) — the host derives the scope from
+//   * are output-only (no input payload) - the host derives the scope from
 //     the instance's AddonState (org_id, defaulting to `org-default` for
 //     system/boot starts, same convention as sql.rs / vector.rs);
 //   * return CBOR structs from `tentaflow-sdk-spec::directory`.
 //
-// Org membership is materialized in `org_memberships` — the startup seed
+// Org membership is materialized in `org_memberships` - the startup seed
 // guarantees every active `user_accounts` row has a membership row in
 // `org-default` (see db/seed.rs), so a plain JOIN is the correct scoping.
 // =============================================================================
@@ -30,7 +30,7 @@ use crate::addon::errors::AbiError;
 use crate::audit::RiskClass;
 use crate::db::DbPool;
 
-/// Required permission for all directory host functions. Risk class B —
+/// Required permission for all directory host functions. Risk class B -
 /// read-only access to ordinary personal data (names, e-mail addresses).
 pub const PERM_DIRECTORY_READ: &str = "directory.read";
 
@@ -202,7 +202,7 @@ pub fn directory_org_v1(
 // Query layer (shared with the integration tests via `test_api`)
 // ---------------------------------------------------------------------------
 
-/// Org scope for the call — `None` means a system/boot instance, which the
+/// Org scope for the call - `None` means a system/boot instance, which the
 /// whole host-fn layer treats as `org-default` (same rule as sql.rs et al.).
 fn caller_org_id(state: &AddonState) -> String {
     state
@@ -217,7 +217,7 @@ fn list_org_users(db: &DbPool, org_id: &str) -> Result<DirectoryUsersOutput, Abi
     let conn = db.read().map_err(|_| AbiError::Operation)?;
 
     // One pass over group_members for the whole org instead of a per-user
-    // subquery — the users list is the hot shape for share pickers.
+    // subquery - the users list is the hot shape for share pickers.
     let mut groups_by_user: HashMap<String, Vec<String>> = HashMap::new();
     {
         let mut stmt = conn
@@ -276,7 +276,7 @@ fn list_org_users(db: &DbPool, org_id: &str) -> Result<DirectoryUsersOutput, Abi
     Ok(DirectoryUsersOutput { users })
 }
 
-/// Groups visible to `org_id` (`repository::list_org_groups` — scoped by
+/// Groups visible to `org_id` (`repository::list_org_groups` - scoped by
 /// the org's active members, the only org link a platform-global group has).
 fn list_org_groups(db: &DbPool, org_id: &str) -> Result<DirectoryGroupsOutput, AbiError> {
     let groups = crate::db::repository::list_org_groups(db, org_id)
@@ -348,12 +348,12 @@ fn audit_directory(state: &AddonState, action: &str, result: &str, reason: Optio
 }
 
 // =============================================================================
-// Public test surface — invoked from `tests/directory_host_functions.rs`
+// Public test surface - invoked from `tests/directory_host_functions.rs`
 // =============================================================================
 
 /// Re-exports the query layer under stable names so integration tests can
 /// drive org scoping + shapes without standing up a WASM Store. Compiled out
-/// of production builds — the raw queries bypass `check_permission` + audit,
+/// of production builds - the raw queries bypass `check_permission` + audit,
 /// so they must not be reachable outside `test-support` (the test target sets
 /// `required-features = ["test-support"]` in Cargo.toml).
 #[cfg(any(test, feature = "test-support"))]

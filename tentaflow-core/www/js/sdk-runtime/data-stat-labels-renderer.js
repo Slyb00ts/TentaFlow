@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: sdk-runtime/data-stat-labels-renderer.js
-// Opis: Renderery stat + label komponentow §4 Data Display — chunk 3.3d-2:
-//   - KeyValue  (0x0207) — <tf-key-value> z reaktywnymi keyNode/valueNode
-//   - StatCard  (0x0208) — <tf-stat-card> web component z trend/footnote
-//   - Stat      (0x0209) — <tf-stat-card size=...> compact variant
-//   - Badge     (0x020A) — status/count pill z count overflow (max)
-//   - Chip      (0x020B) — <tf-chip> z label/removable/lead avatar
-//   - Tag       (0x020C) — <tf-chip variant="tag"> static read-only label
+// Opis: Renderery stat + label komponentow §4 Data Display - chunk 3.3d-2:
+//   - KeyValue  (0x0207) - <tf-key-value> z reaktywnymi keyNode/valueNode
+//   - StatCard  (0x0208) - <tf-stat-card> web component z trend/footnote
+//   - Stat      (0x0209) - <tf-stat-card size=...> compact variant
+//   - Badge     (0x020A) - status/count pill z count overflow (max)
+//   - Chip      (0x020B) - <tf-chip> z label/removable/lead avatar
+//   - Tag       (0x020C) - <tf-chip variant="tag"> static read-only label
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/{stat,labels}.rs.
 // =============================================================================
@@ -105,7 +105,7 @@ function assertValueFormat(fmt, ctx, locale) {
   try {
     formatValue(0, fmt, locale);
   } catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat — ${err && err.message ? err.message : err}`);
+    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
   }
 }
 
@@ -335,7 +335,7 @@ function renderFootnoteBlock(fn, ctx) {
 }
 
 // =============================================================================
-// StatCard (0x0208) — uses <tf-stat-card> web component
+// StatCard (0x0208) - uses <tf-stat-card> web component
 // =============================================================================
 
 export const STAT_CARD_TAG = 0x0208;
@@ -417,7 +417,7 @@ function renderStatCard(component, ctx) {
   // Trend mapped to delta/delta-type attributes
   if (trend) applyTrendAttributes(el, trend, ctx);
 
-  // Footnote appended as light-DOM child — tf-stat-card preserves
+  // Footnote appended as light-DOM child - tf-stat-card preserves
   // pre-existing children after its generated content
   if (footnote) {
     const fnEl = renderFootnoteBlock(footnote, ctx);
@@ -446,7 +446,7 @@ function renderStat(component, ctx) {
   const trend = parseTrend(ctx.readField(component.fields, 3), 'Stat.trend');
   const size = requireEnum(ctx.readField(component.fields, 4), STAT_SIZES, 'Stat.size');
 
-  // Compact <tf-stat-card size=...> variant — no card chrome
+  // Compact <tf-stat-card size=...> variant - no card chrome
   const el = document.createElement('tf-stat-card');
   el.setAttribute('size', size);
 

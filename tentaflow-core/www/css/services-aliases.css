@@ -1,5 +1,5 @@
 /* ============================================================================
- * services-aliases.css — M16 admin UI for model aliases (Services → Aliasy).
+ * services-aliases.css - M16 admin UI for model aliases (Services → Aliasy).
  * Layout: 7-column grid (alias / owner / target+fallback / strategy / visibility
  * / active / actions) + inline edit panel with drag-to-reorder fallbacks.
  * Used exclusively by `js/modules/services.js`, aliases tab.
@@ -106,7 +106,7 @@
   display: flex; flex-direction: column; gap: 14px;
   transition: border-left-color 0.2s;
 }
-/* Niezapisany draft — warning border + badge sygnalizuja ze D&D reorder lub
+/* Niezapisany draft - warning border + badge sygnalizuja ze D&D reorder lub
  * inne zmiany nie zostaly jeszcze utrwalone przez Zapisz. */
 .svc-alias-edit.unsaved {
   border-left-color: var(--warning);

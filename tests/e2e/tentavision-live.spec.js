@@ -2,11 +2,11 @@
 // File: tests/e2e/tentavision-live.spec.js
 // Description: E2E for the TentaVision "Live view" tab. Proves: empty state with
 //              a "Dodaj kamerę" CTA before any camera exists, one tile per REAL
-//              camera (from the per-addon SQLite cameras table) — an online one
+//              camera (from the per-addon SQLite cameras table) - an online one
 //              with its name + status overlay, an offline one as a placeholder
 //              that says there is no preview, the 1/4/9/16 grid-size segmented
 //              control, and that the chosen grid size persists across a full panel
-//              reopen (fresh context) — it is written to the settings table.
+//              reopen (fresh context) - it is written to the settings table.
 //              ONLINE tiles render a real `<tf-video-stream>` (SDK VideoStream →
 //              MSE over the BINARY `streamSubscribeRequest`; the dashboard
 //              renderer also attaches the binary detection overlay). OFFLINE tiles
@@ -125,7 +125,7 @@ async function openTab(page, tabId) {
     .toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Live view — real camera grid + grid-size persistence', () => {
+test.describe('TentaVision Live view - real camera grid + grid-size persistence', () => {
   test('empty state CTA, real tiles, grid-size persists', async ({ page, browser }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);
@@ -155,7 +155,7 @@ test.describe('TentaVision Live view — real camera grid + grid-size persistenc
     await expect(page.locator('.addon-app-shell').getByText('online', { exact: true }).first()).toBeVisible();
     const offlineTile = page.locator('.addon-app-shell tf-empty-state', { hasText: 'C-12 magazyn' });
     await expect(offlineTile).toHaveCount(1);
-    await expect(offlineTile).toContainText('Offline — brak podglądu');
+    await expect(offlineTile).toContainText('Offline - brak podglądu');
     // The segmented grid-size control is present.
     await expect(page.locator('.addon-app-shell tf-segmented').first()).toBeVisible({ timeout: 10000 });
     await page.screenshot({ path: `${SHOT_DIR}/live-grid.png`, fullPage: true });
@@ -171,7 +171,7 @@ test.describe('TentaVision Live view — real camera grid + grid-size persistenc
       .toBeVisible({ timeout: 10000 });
 
     // The manual "Odśwież" button re-renders the grid; it must not emit console
-    // errors (and never opens a REST route — the rewrite is binary-only).
+    // errors (and never opens a REST route - the rewrite is binary-only).
     const refreshBtn = page.locator('.addon-app-shell tf-button', { hasText: 'Odśwież' }).first();
     await expect(refreshBtn).toBeVisible({ timeout: 10000 });
     await refreshBtn.click();
@@ -205,7 +205,7 @@ test.describe('TentaVision Live view — real camera grid + grid-size persistenc
     await page2.screenshot({ path: `${SHOT_DIR}/live-persist.png`, fullPage: true });
 
     // No live-stream WebSocket is opened (honest placeholder), so there must be
-    // zero console errors — in particular no 401s.
+    // zero console errors - in particular no 401s.
     expect(errors, diagnostics(errors, proc)).toEqual([]);
     expect(errors2, diagnostics(errors2, proc)).toEqual([]);
     await context2.close();

@@ -1,6 +1,6 @@
-// ===== File: cuda_vs_reference.rs — the CUDA executor against the host oracle =====
+// ===== File: cuda_vs_reference.rs - the CUDA executor against the host oracle =====
 //
-// The same `Dense`, the same checkpoint, the same operations — computed twice
+// The same `Dense`, the same checkpoint, the same operations - computed twice
 // by two executors that share nothing below the contract. One reads GGUF
 // superblocks with Mojo kernels on the GPU; the other rewrites them into the
 // affine triple and multiplies them in scalar f32 on the CPU. Neither decoder
@@ -9,13 +9,13 @@
 // Why the reference and not the recorded mlx-lm logits: the fixture belongs to
 // the MLX 4-bit export of Bielik, and these kernels read the source's blocks
 // rather than the affine triple, so they cannot be pointed at that checkpoint
-// at all. The GGUF build is the same MODEL but not the same WEIGHTS — Q4_K_M
+// at all. The GGUF build is the same MODEL but not the same WEIGHTS - Q4_K_M
 // is a different quantization, so its logits are legitimately different
 // numbers, and holding them to a fixture recorded from another quantization
 // would be measuring the quantization. The reference answers any input, which
 // is what §4 of docs/ZADANIE_CUDA_EXECUTOR.md calls the more important half.
 
-// Wspólny moduł niesie też fiksturę mlx-lm, której ten plik nie używa — a
+// Wspólny moduł niesie też fiksturę mlx-lm, której ten plik nie używa - a
 // każdy plik testowy jest osobną binarką, więc kompilator liczy jej martwość
 // osobno dla każdego z nich.
 #[allow(dead_code)]
@@ -28,7 +28,7 @@ use forge_hal::{cuda::CudaDevice, PoolSizes};
 use forge_kernels::{CudaExec, HostExec};
 use forge_model::dense::{Dense, Feed};
 
-/// The GGUF build of Bielik. Found by extension rather than by name — the file
+/// The GGUF build of Bielik. Found by extension rather than by name - the file
 /// is named by whoever published it, and a hardcoded name turns a rename into
 /// "no checkpoint, skipping".
 fn checkpoint() -> Option<PathBuf> {
@@ -59,7 +59,7 @@ fn q8_checkpoint() -> Option<PathBuf> {
         })
 }
 
-/// The card, or nothing — and the difference between "nothing" and "busy".
+/// The card, or nothing - and the difference between "nothing" and "busy".
 ///
 /// A test that skips when the device fails to open reports a pass for a machine
 /// whose card was merely taken by the previous run. So the two cases are told
@@ -93,7 +93,7 @@ fn pools() -> PoolSizes {
 /// Both forms matter and they are different kernels: the tile multiplies a
 /// block of tokens at once, the step reads the whole matrix for one column.
 /// Testing only the second would leave prefill unmeasured, and prefill is where
-/// a wrong causal mask or a wrong position hides — a single token has neither.
+/// a wrong causal mask or a wrong position hides - a single token has neither.
 const PROMPT: [u32; 6] = [1, 4234, 8123, 302, 15, 991];
 
 /// Slot cache'u, w którym siedzą testy jednosekwencyjne.
@@ -127,7 +127,7 @@ fn the_cuda_executor_agrees_with_the_host_reference() {
     let gpu_first = gpu.prefill(SLOT, &PROMPT).expect("prefill CUDA");
     let took = t.elapsed().as_secs_f64();
     // Throughput and not just the wall clock, because "prefill in 0.25 s" is
-    // only comparable against a prompt of the same length — and the number this
+    // only comparable against a prompt of the same length - and the number this
     // path has to be held to is tokens per second.
     eprintln!(
         "CUDA: prefill {} tokenów w {took:.3} s = {:.0} tok/s",
@@ -141,7 +141,7 @@ fn the_cuda_executor_agrees_with_the_host_reference() {
     assert_eq!(gpu_first, cpu_first, "prefill wybrał inny token");
 
     // Dekodowanie: forma wektorowa, i pierwszy krok, który CZYTA cache
-    // zapisany przez prefill — para rozdziela błąd arytmetyki od błędu cache'u.
+    // zapisany przez prefill - para rozdziela błąd arytmetyki od błędu cache'u.
     let mut token = gpu_first;
     for step in 1..=2 {
         let feed = [Feed { slot: SLOT, token }];
@@ -153,13 +153,13 @@ fn the_cuda_executor_agrees_with_the_host_reference() {
     }
 }
 
-/// Ten sam prompt kaflem i po tokenie — długi, bo krótki niczego nie wybiera.
+/// Ten sam prompt kaflem i po tokenie - długi, bo krótki niczego nie wybiera.
 ///
 /// Wybór wariantu mnożenia zależy od liczby tokenów, więc test na sześciu
 /// tokenach sprawdza JEDEN kafel z kilku. Ta klasa błędu właśnie się tu
 /// zdarzyła po stronie Metalu: podział produktu z CPU wchodzi od 256 tokenów i
 /// mnożył sześciobitowe wagi samą młodszą połówką kodu, a test na siedmiu
-/// tokenach nigdy tam nie wchodził — GGUF Bielika dawał płynną, błędną
+/// tokenach nigdy tam nie wchodził - GGUF Bielika dawał płynną, błędną
 /// polszczyznę na każdym prompcie, jaki ktokolwiek by napisał.
 ///
 /// Wzorzec hostowy nie może tego pilnować, bo prefill 256 tokenów kosztuje go
@@ -186,7 +186,7 @@ fn the_batched_form_agrees_with_the_single_steps() {
     // Prawdziwy tekst, powtórzony aż przekroczy KAFEL wykonawcy. Dłuższy prompt
     // dokłada drugą rzecz do sprawdzenia: licznik pozycji między kaflami. Kafel
     // drugi musi zacząć tam, gdzie skończył pierwszy, a maska przyczynowa i
-    // RoPE liczą się od pozycji bezwzględnej — pomyłka o jeden kafel nie jest
+    // RoPE liczą się od pozycji bezwzględnej - pomyłka o jeden kafel nie jest
     // awarią, tylko innym tekstem.
     let unit = tokenizer.encode(PARAGRAPH, true).expect("tokenizacja");
     let mut prompt = unit.clone();
@@ -234,7 +234,7 @@ fn the_batched_form_agrees_with_the_single_steps() {
     // kolejności, a przy 300 tokenach kontekstu jest co sumować.
     assert!(
         err < 0.05,
-        "{:.3}% rozpiętości — kafel liczy co innego niż kroki",
+        "{:.3}% rozpiętości - kafel liczy co innego niż kroki",
         err * 100.0
     );
 }
@@ -244,7 +244,7 @@ fn the_batched_form_agrees_with_the_single_steps() {
 /// Różni się od `common::agrees` w JEDNYM miejscu i celowo: tam wzorcem jest
 /// mlx-lm, więc wybrany token JEST odpowiedzią i musi się zgadzać co do
 /// identyfikatora. Tutaj obie strony to nasze kernele, dzielące tę samą
-/// arytmetykę i różniące się wyłącznie kolejnością sumowania — więc pierwsze
+/// arytmetykę i różniące się wyłącznie kolejnością sumowania - więc pierwsze
 /// miejsce podlega tej samej regule remisu co dalsze: zamiana jest wyjaśniona
 /// wtedy, gdy błąd TEGO przebiegu na TYCH DWÓCH logitach wystarcza, żeby je
 /// odwrócić. Token naprawdę inny tego nie przejdzie: dzieli go od sąsiada
@@ -263,7 +263,7 @@ fn same_arithmetic(what: &str, got: &[f32], want: &[f32]) {
         assert!(
             separation <= slack,
             "{what}: miejsce {rank} zamienione, a druga droga dzieli je o \
-             {separation:.4} przy błędzie {slack:.4} na tej parze — to nie jest remis"
+             {separation:.4} przy błędzie {slack:.4} na tej parze - to nie jest remis"
         );
     }
     assert!(
@@ -276,8 +276,8 @@ fn same_arithmetic(what: &str, got: &[f32], want: &[f32]) {
 /// Każdy lane wsadu musi liczyć to, co ta sama sekwencja liczy sama.
 ///
 /// To jest cały kontrakt lane'ów. Sekwencje dzielą jedno mnożenie i jedną
-/// tablicę stron, więc każda pomyłka w adresowaniu — wiersz aktywacji, strona
-/// cache'u, długość kontekstu — objawia się tym, że lane odpowiada na cudzy
+/// tablicę stron, więc każda pomyłka w adresowaniu - wiersz aktywacji, strona
+/// cache'u, długość kontekstu - objawia się tym, że lane odpowiada na cudzy
 /// prompt. Odpowiedź na cudzy prompt jest poprawną polszczyzną, więc nic poza
 /// porównaniem z przebiegiem samotnym tego nie złapie.
 ///
@@ -285,10 +285,10 @@ fn same_arithmetic(what: &str, got: &[f32], want: &[f32]) {
 /// samotnego. Samotny liczy innym kernelem niż wsad, więc oba zaokrąglają
 /// inaczej; przy porównaniu samych ciągów tokenów jeden remis rozjeżdża resztę
 /// przebiegu i test przestaje mówić o adresowaniu, a zaczyna o tym, czy dobrano
-/// szczęśliwy prompt — zmierzone: na wersji, na której ten test przechodził,
+/// szczęśliwy prompt - zmierzone: na wersji, na której ten test przechodził,
 /// zmiana jednego identyfikatora w promptach wystarczała, żeby przestał.
 /// Karmienie wsadu tokenem samotnego zamyka tę pętlę: każdy krok liczy się z
-/// tego samego stanu, więc różnica może być tylko zaokrągleniem TEGO kroku — a
+/// tego samego stanu, więc różnica może być tylko zaokrągleniem TEGO kroku - a
 /// lane czytający cudze strony rozjeżdża się o całą rozpiętość, nie o
 /// zaokrąglenie (podstawiony cudzy token daje tu 14,7% wobec 1,6% zgodnych).
 ///
@@ -352,8 +352,8 @@ where
     // To jest ostrzejsze niż porównanie z przebiegiem samotnym i z innego
     // powodu: samotny liczy innym kernelem, więc różni się o zaokrąglenie, a
     // dwa ustawienia tego samego wsadu liczą tym samym kernelem i muszą wyjść
-    // co do bitu. Każda pomyłka w adresowaniu — wiersz aktywacji, wiersz
-    // tablicy stron, długość kontekstu — jedzie z permutacją i wychodzi tutaj.
+    // co do bitu. Każda pomyłka w adresowaniu - wiersz aktywacji, wiersz
+    // tablicy stron, długość kontekstu - jedzie z permutacją i wychodzi tutaj.
     let order: Vec<usize> = (0..prompts.len()).collect();
     let logits = |model: &mut Dense<E>, order: &[usize]| -> Vec<Vec<f32>> {
         for (slot, prompt) in prompts.iter().enumerate() {
@@ -369,7 +369,7 @@ where
             .collect();
         model.decode(&feed).expect("krok permutacji");
         // Slot `order[lane]` siedzi w wierszu `lane`, więc wynik wraca na
-        // miejsce slotu — inaczej porównywalibyśmy permutację z permutacją.
+        // miejsce slotu - inaczej porównywalibyśmy permutację z permutacją.
         let mut by_slot = vec![Vec::new(); order.len()];
         for (lane, &slot) in order.iter().enumerate() {
             by_slot[slot] = model.logits(lane).expect("logity lane'a");
@@ -417,7 +417,7 @@ fn cuda_lanes_match_solo_runs() {
     );
 
     // Ile to daje. Dekodowanie czyta całą macierz na krok, więc lane'y dzielą
-    // ten odczyt — i to jest jedyny powód, dla którego istnieją. Liczba, a nie
+    // ten odczyt - i to jest jedyny powód, dla którego istnieją. Liczba, a nie
     // założenie: gdyby wsad nic nie dawał, ta linia by to powiedziała.
     for lanes in [1usize, prompts.len()] {
         let feed: Vec<Feed> = (0..lanes).map(|slot| Feed { slot, token: 991 }).collect();
@@ -440,7 +440,7 @@ fn cuda_lanes_match_solo_runs() {
 
 /// Ten sam kontrakt na wzorcu.
 ///
-/// Wzorzec jest wyrocznią, więc musi umieć to, co ma sprawdzać — a wsad, którego
+/// Wzorzec jest wyrocznią, więc musi umieć to, co ma sprawdzać - a wsad, którego
 /// nikt nigdy nie uruchomił na wzorcu, jest wsadem sprawdzonym wyłącznie wobec
 /// samego siebie. Prompty są tu skrajnie krótkie, bo ten sam przebieg kosztuje
 /// wzorzec sekundy na token.
@@ -468,7 +468,7 @@ niemal doszczętnie i odbudowana w kolejnych dekadach.";
 /// Wynik ma być JĘZYKIEM.
 ///
 /// Zgodność ze wzorcem mówi, że oba liczą to samo, ale nie mówi, że to samo
-/// jest modelem — dwie implementacje tej samej pomyłki dałyby ten sam wynik.
+/// jest modelem - dwie implementacje tej samej pomyłki dałyby ten sam wynik.
 /// Ten test dokłada jedyne kryterium, którego nie da się spełnić przez
 /// przypadek: prompt po polsku ma dostać ciąg dalszy po polsku, przez prawdziwy
 /// tokenizator tego pliku i przez podział promptu na kafle.
@@ -501,7 +501,7 @@ fn the_cuda_executor_continues_a_polish_prompt() {
     );
 
     // Polskie znaki diakrytyczne albo spacje: cokolwiek, co odróżnia zdanie od
-    // powtarzanego tokenu. Kryterium celowo słabe — mocnym jest test wyżej, ten
+    // powtarzanego tokenu. Kryterium celowo słabe - mocnym jest test wyżej, ten
     // ma złapać wynik, który jest liczbowo spójny, a językowo niczym.
     assert!(
         text.split_whitespace().count() >= 3,
@@ -517,12 +517,12 @@ fn the_cuda_executor_continues_a_polish_prompt() {
 ///
 /// Próg jest luźniejszy niż bitowy i musi być: wzorzec liczy wszystko w f32, a
 /// ścieżka GPU trzyma aktywacje w f16 i wagi norm w f16 zamiast f32 źródła. To
-/// są RÓŻNE zaokrąglenia tej samej formuły. Rozjazd samej formuły — permutacja
-/// RoPE, maska przyczynowa, zła grupa kwantyzacji — wychodzi natomiast na
+/// są RÓŻNE zaokrąglenia tej samej formuły. Rozjazd samej formuły - permutacja
+/// RoPE, maska przyczynowa, zła grupa kwantyzacji - wychodzi natomiast na
 /// tokenie, i dlatego token jest sprawdzany osobno i na równość.
 ///
 /// Zmierzone na tym checkpoincie: prefill 0,019%, krok dekodowania 0,572%.
-/// Te dwie liczby RÓŻNIĄ się o rząd wielkości nie przez przypadek — kafel
+/// Te dwie liczby RÓŻNIĄ się o rząd wielkości nie przez przypadek - kafel
 /// prefillu mnoży aktywacje w f16, a dekodowanie kwantyzuje je do int8, bo
 /// przemiata wagi raz na cały wsad. Próg musi mieścić tę drugą.
 fn compare(what: &str, gpu: &Dense<CudaExec>, cpu: &Dense<HostExec>) {
@@ -561,7 +561,7 @@ fn q8_0_agrees_with_the_host_reference() {
 /// NVFP4 z safetensors idzie TĄ SAMĄ ścieżką co NVFP4 z GGUF-a.
 ///
 /// Format przychodzi w trzech tensorach i jest przepakowywany przy wczytaniu do
-/// bloków — te same liczby co do bitu, czego pilnuje osobny test w
+/// bloków - te same liczby co do bitu, czego pilnuje osobny test w
 /// `forge-formats`. Ten sprawdza drugą połowę: że po tej granicy wykonawca i
 /// wzorzec naprawdę liczą nim model, a nie tylko go przyjmują.
 ///
@@ -605,13 +605,13 @@ fn nvfp4_from_safetensors_agrees_with_the_reference() {
     let _ = cpu_first;
 }
 
-/// Ten sam CZOŁOWY ZBIÓR i ta sama skala błędu — bez wymogu kolejności.
+/// Ten sam CZOŁOWY ZBIÓR i ta sama skala błędu - bez wymogu kolejności.
 ///
 /// Słabsze niż `compare` i muszę powiedzieć dlaczego, zamiast rozluźnić próg po
 /// cichu: na tym checkpoincie obie strony zgadzają się na 0,999% rozpiętości i
 /// dają tę samą piątkę, ale dwa czołowe logity są w remisie i zamieniają się
 /// miejscami. Q4_K_M daje w tym samym teście 0,027%, więc różnica jest realna i
-/// NIE JEST WYJAŚNIONA — osadzenia i głowa są tu BF16, a wykonawca zwęża je do
+/// NIE JEST WYJAŚNIONA - osadzenia i głowa są tu BF16, a wykonawca zwęża je do
 /// f16, czego wzorzec świadomie nie robi; czy to jest ta przyczyna, nie zostało
 /// pokazane. Test pilnuje więc tego, co sprawdzone, i zostawia pytanie otwarte
 /// zamiast udawać, że go nie ma.

@@ -3,13 +3,13 @@
 // Description: The planned reorganizations of the Historia tab (mockup F04,
 //   "Reorganizacja planowana"): a card per reorganization with what it would
 //   change (a dry run on the server, on today's structure), who prepared it and
-//   who has to approve it, and the actions — "Zatwierdź reorganizację" (another
+//   who has to approve it, and the actions - "Zatwierdź reorganizację" (another
 //   administrator than the author), "Wyślij do zatwierdzenia", "Edytuj w trybie
 //   edycji" (handed to the edit mode through history-bridge.js, with a basic
 //   editor of its own when there is none) and "Wycofaj reorganizację".
 //   Only for `org.admin`: a plan names people and moves before anyone is told.
 //   Every refusal is a typed error the window shows in place; nothing here
-//   decides who may approve — the server does, and the disabled button only says why.
+//   decides who may approve - the server does, and the disabled button only says why.
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
@@ -152,9 +152,9 @@ export function createReorgPanel({
   }
 
   function approvalHtml(set) {
-    const author = `<div class="org-reorg-row"><span>${escapeHtml(t('author', { name: set.authorName || '—' }))}</span></div>`;
+    const author = `<div class="org-reorg-row"><span>${escapeHtml(t('author', { name: set.authorName || '-' }))}</span></div>`;
     if (set.state === 'applied') {
-      return `${author}<div class="org-reorg-row"><span>${escapeHtml(t('approver', { name: set.approverName || '—' }))}</span><tf-chip status="ok" icon="check">${escapeHtml(t('state.applied'))}</tf-chip></div>`;
+      return `${author}<div class="org-reorg-row"><span>${escapeHtml(t('approver', { name: set.approverName || '-' }))}</span><tf-chip status="ok" icon="check">${escapeHtml(t('state.applied'))}</tf-chip></div>`;
     }
     if (set.state === 'pending') {
       return `${author}<div class="org-reorg-row"><span>${escapeHtml(soleAdmin ? t('sole_admin_note') : t('appr_pending'))}</span><tf-chip status="warn" dot>${escapeHtml(t('state.pending'))}</tf-chip></div>`;

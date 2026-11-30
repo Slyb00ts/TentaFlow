@@ -1,8 +1,8 @@
-// ===== File: modules/tentanas/access-log.js — the "Dziennik dostępu" of the Tasks tab (n15) and the forwarding settings of the alert pipeline (plan-02 §5.10/§5.9) =====
+// ===== File: modules/tentanas/access-log.js - the "Dziennik dostępu" of the Tasks tab (n15) and the forwarding settings of the alert pipeline (plan-02 §5.10/§5.9) =====
 //
 // What the node collected from `vfs_full_audit`, with the four filters §5.10
 // names: user, share, operation, result. The filter values come from the
-// ANSWER, not from a list in the browser — the node knows what it actually
+// ANSWER, not from a list in the browser - the node knows what it actually
 // logged, and offering an operation nothing ever wrote would be a filter that
 // can only return nothing.
 //
@@ -149,11 +149,11 @@ export function wireAccessLog(screen, body) {
 
     table.rows = shown.map((e) => ({
       at: `<span class="tf-table__cell--mono">${escapeHtml(fmtDate(e.at))}</span>`,
-      user: `<span class="tf-table__cell--mono">${escapeHtml(e.user || '—')}</span>${
+      user: `<span class="tf-table__cell--mono">${escapeHtml(e.user || '-')}</span>${
         e.client ? `<div class="tf-table__cell-sub tf-table__cell-sub--mono">${escapeHtml(e.client)}</div>` : ''}`,
       share: `<span class="tf-table__cell--mono">${escapeHtml(e.share)}</span>`,
       operation: `<span class="tf-table__cell--mono">${escapeHtml(e.operation)}</span>`,
-      target: `<span class="tf-table__cell--mono">${escapeHtml(e.target || '—')}</span>`,
+      target: `<span class="tf-table__cell--mono">${escapeHtml(e.target || '-')}</span>`,
       result: `<tf-chip size="sm" dot status="${e.result === 'fail' ? 'err' : 'ok'}" label="${escapeAttr(T('access.result_' + (e.result === 'fail' ? 'fail' : 'ok')))}"></tf-chip>${
         e.detail ? `<div class="tf-table__cell-sub">${escapeHtml(e.detail)}</div>` : ''}`,
     }));
@@ -190,8 +190,8 @@ export function wireAccessLog(screen, body) {
 
 /**
  * A failed send as the node reports it: a neutral code, never a socket error
- * or an address (the node keeps those in its own log). Anything else — an
- * older node's raw text — reads as "not accepted" too.
+ * or an address (the node keeps those in its own log). Anything else - an
+ * older node's raw text - reads as "not accepted" too.
  */
 export function forwardErrorText(code) {
   const status = /^forward:http_status:(\d{3})$/.exec(String(code || ''))?.[1];
@@ -224,14 +224,14 @@ function readTarget(win, prefix) {
 }
 
 // The retired node-wide target (owner decision, wave 9b round 2): shown as
-// it is — masked — and deletable, never editable.
+// it is - masked - and deletable, never editable.
 function nodeTargetHtml(node) {
   const target = [node.syslogTarget, node.webhookUrl].filter(Boolean).join(', ');
   return `
       <div class="section-title mt-md">${escapeHtml(T('access.forward_node_title'))}</div>
       <div class="hint">${escapeHtml(T('access.forward_node_scope'))}</div>
       <div class="toggle-card">
-        <div class="tc-text"><span class="mono">${escapeHtml(target || '—')}</span><span class="tc-sub">${escapeHtml(T(node.enabled ? 'access.forward_node_state_on' : 'access.forward_node_state_off'))}</span></div>
+        <div class="tc-text"><span class="mono">${escapeHtml(target || '-')}</span><span class="tc-sub">${escapeHtml(T(node.enabled ? 'access.forward_node_state_on' : 'access.forward_node_state_off'))}</span></div>
         <tf-button size="sm" variant="danger" icon="trash" data-act="delete-node">${escapeHtml(T('access.forward_node_delete'))}</tf-button>
       </div>`;
 }
@@ -241,13 +241,13 @@ function nodeTargetHtml(node) {
  *
  * The first section is the admin's OWN organisation's target, set once for
  * the whole fleet: it receives that organisation's alerts, the node-wide
- * alerts every organisation sees (disks, pools) and — when switched on — the
+ * alerts every organisation sees (disks, pools) and - when switched on - the
  * access log of that organisation's own shares. Never another tenant's row
  * (`tentanas/forward.rs`).
  *
  * The second section appears only while the RETIRED node-wide target from
  * before exists: it keeps sending node-wide alerts only, as it always did,
- * it is shown masked and it can only be deleted — nothing edits it or
+ * it is shown masked and it can only be deleted - nothing edits it or
  * creates a new one (owner decision, wave 9b). The organisation's own target
  * already receives the node-wide alerts.
  *

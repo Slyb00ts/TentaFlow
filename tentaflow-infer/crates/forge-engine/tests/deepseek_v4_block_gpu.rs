@@ -1,4 +1,4 @@
-// ===== File: deepseek_v4_block_gpu.rs — hyper-connections bloku na GPU =====
+// ===== File: deepseek_v4_block_gpu.rs - hyper-connections bloku na GPU =====
 //
 // Blok DeepSeeka V4 nie ma zwykłego rezyduum: strumień to `hc_mult` kopii stanu.
 // Wejście podbloku powstaje przez ważoną redukcję tych kopii, a wyjście wraca

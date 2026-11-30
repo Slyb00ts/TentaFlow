@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/conversation_history.rs
-// Opis: ConversationHistoryNodeAdapter — pobiera ostatnie N wiadomości z
+// Opis: ConversationHistoryNodeAdapter - pobiera ostatnie N wiadomości z
 //       ConversationHistoryStore i wstrzykuje je do envelope.context.messages
 //       (przed dotychczasowymi). This node is read-only: it records
 //       `history_base_len` in meta (count of replayed rows) so a downstream
 //       `persist_turn` node can compute the turn delta and write the WHOLE turn
 //       (user input, assistant reply, tool results, multimodal) durably. The
-//       old "append the user text here" side effect is gone — it only ever
+//       old "append the user text here" side effect is gone - it only ever
 //       captured a Text payload and dropped the assistant reply and tool
 //       results, so durable persistence now lives entirely in `persist_turn`.
 // =============================================================================
@@ -60,15 +60,15 @@ fn fit_history(history: &mut Vec<ChatMessage>, per_message: Option<usize>, total
 
 /// Meta key carrying the number of messages replayed from the durable store.
 /// `persist_turn` reads it as the delta boundary: only `messages[base..]` is a
-/// new turn that must be written. Engine plumbing — not user-facing.
+/// new turn that must be written. Engine plumbing - not user-facing.
 pub const HISTORY_BASE_LEN_META: &str = "history_base_len";
 
 pub struct ConversationHistoryNodeAdapter;
 
 /// `envelope.meta` key naming the conversation a run continues, when it is not
 /// the run's own session. A background agent run is its own session (the run
-/// id), so a caller whose turns belong to one longer conversation — a Code
-/// Studio session — names it here, and history and persistence both follow it.
+/// id), so a caller whose turns belong to one longer conversation - a Code
+/// Studio session - names it here, and history and persistence both follow it.
 pub const CONVERSATION_META_KEY: &str = "conversation_id";
 
 /// The conversation this node reads or writes: the node's own config, then the
@@ -187,7 +187,7 @@ impl NodeAdapter for ConversationHistoryNodeAdapter {
 
         let mut out: FlowEnvelope = (**envelope).clone();
         // Plan v4.2 D1: cross-node lookup zabity, więc wstrzykujemy historię
-        // PRZED istniejącymi messages — zachowujemy chronologię (najstarsza
+        // PRZED istniejącymi messages - zachowujemy chronologię (najstarsza
         // pierwsza). Inline system prompts z envelope.context.system_prompts
         // dochodzą później w llm adapter.
         let mut new_msgs = history;
@@ -333,7 +333,7 @@ mod tests {
         assert_eq!(*fake.appended.lock().unwrap(), 0);
     }
 
-    /// A run without a conversation is an error by default — a chat flow that
+    /// A run without a conversation is an error by default - a chat flow that
     /// forgot its session must fail loudly, not silently lose its memory.
     #[tokio::test]
     async fn missing_session_is_an_error_by_default() {

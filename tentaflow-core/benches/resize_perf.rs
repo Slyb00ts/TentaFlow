@@ -2,7 +2,7 @@
 // Plik: benches/resize_perf.rs
 // Opis: Benchmark perf resizera RGB24 (vision::resize) na realnych zdjeciach
 //       ADR PoC vs image::imageops::resize (Triangle). Mierzy downscale do
-//       560x560 i 1280x720 — czas/obraz i przepustowosc MPx/s.
+//       560x560 i 1280x720 - czas/obraz i przepustowosc MPx/s.
 // =============================================================================
 
 use std::hint::black_box;
@@ -18,7 +18,7 @@ use tentaflow_core::vision::resize::resize_rgb;
 /// montowanego dysku), bench loguje i konczy bez panic.
 const ADR_DIR: &str = "/mnt/abyss/Files/Dokumenty/Praca/Euvic/Tematy/ADR/PoC AI/Zdjęcia/5";
 
-/// Zdjecia do benchu — kilka klatek ~5152x3864.
+/// Zdjecia do benchu - kilka klatek ~5152x3864.
 const SAMPLES: &[&str] = &["DSCN9751.JPG", "DSCN9752.JPG", "DSCN9753.JPG"];
 
 /// Wczytuje i dekoduje zdjecie do (RGB24 bytes, w, h).
@@ -39,7 +39,7 @@ fn bench_resize(c: &mut Criterion) {
     }
 
     if images.is_empty() {
-        eprintln!("resize_perf: brak zdjec ADR w {ADR_DIR} — bench pominiety (zamontuj dysk)");
+        eprintln!("resize_perf: brak zdjec ADR w {ADR_DIR} - bench pominiety (zamontuj dysk)");
         return;
     }
 

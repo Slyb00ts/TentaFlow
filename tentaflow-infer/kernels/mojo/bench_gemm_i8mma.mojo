@@ -1,4 +1,4 @@
-# ===== File: bench_gemm_i8mma.mojo — isolated int8 tensor-core prefill GEMM TOPS =====
+# ===== File: bench_gemm_i8mma.mojo - isolated int8 tensor-core prefill GEMM TOPS =====
 # Pre-quantizes the activation tile once (quantize_act_q8_1) then times the
 # gemm_i8mma path (bm128 + bm64) at the dominant FFN/attn prefill shapes and
 # reports achieved INT8 TOPS (2*M*N*K integer MACs / time) against the 184-TOPS

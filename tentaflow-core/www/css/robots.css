@@ -1,6 +1,6 @@
 /* =============================================================================
    Plik: robots.css
-   Opis: Style modułu Roboty — dwa widoki: LISTA (siatka kart ze statusem,
+   Opis: Style modułu Roboty - dwa widoki: LISTA (siatka kart ze statusem,
          KPI, szybkim sterowaniem i chipami możliwości) oraz SZCZEGÓŁY
          (pasek narzędzi, 4 KPI, rząd akcji, zakładki: przegląd / kamera /
          LiDAR 3D / sterowanie / informacje / log) z kafelkami kamery, kafelkiem
@@ -409,7 +409,7 @@
   padding: 8px 12px;
 }
 
-/* Kafelek głębi LiDAR — canvas renderera wgpu. */
+/* Kafelek głębi LiDAR - canvas renderera wgpu. */
 .robots-voxel {
   position: relative;
   width: 100%;
@@ -484,7 +484,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Telemetria — lista klucz/wartość. */
+/* Telemetria - lista klucz/wartość. */
 .robots-kv {
   display: grid;
   grid-template-columns: auto 1fr;
@@ -505,7 +505,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Sterowanie — grupy i rzędy przycisków. */
+/* Sterowanie - grupy i rzędy przycisków. */
 .robots-controls {
   display: flex;
   flex-direction: column;
@@ -726,7 +726,7 @@
   word-break: break-word;
 }
 
-/* Geo-anchor panel (Informacje) — pin the scene to real-world coordinates. */
+/* Geo-anchor panel (Informacje) - pin the scene to real-world coordinates. */
 .robots-geo-hint {
   margin: 0 0 12px;
   color: var(--tf-text-muted, #8a93a6);
@@ -754,7 +754,7 @@
 }
 
 /* =============================================================================
-   Shared map view ("Mapa scen") — combined real-world map of all robots.
+   Shared map view ("Mapa scen") - combined real-world map of all robots.
    ========================================================================== */
 .robots-map {
   display: flex;

@@ -26,7 +26,7 @@ use tentaflow_core::deploy::python_venv::{deploy_with_logs, NativeDeployRequest}
 
 const HEALTH_TIMEOUT_SECS: u64 = 600; // 10 min na ladowanie modelu
                                       // sglang/vllm/trtllm robia JIT compile triton kerneli przy pierwszym chat
-                                      // request — moze trwac kilka min. Drugi request bedzie szybki (cached).
+                                      // request - moze trwac kilka min. Drugi request bedzie szybki (cached).
 const SMOKE_REQUEST_TIMEOUT_SECS: u64 = 600;
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
@@ -61,7 +61,7 @@ async fn main() -> Result<()> {
         // przy budowaniu requestu (vllm /v1/chat/completions wymaga model name).
         std::env::set_var("MODEL", m);
     }
-    // Coqui XTTS v2 wymaga jawnej akceptacji licencji CPML — bez tego
+    // Coqui XTTS v2 wymaga jawnej akceptacji licencji CPML - bez tego
     // `from TTS.api import TTS; TTS(...)` rzuca exception przy pierwszym
     // call'u i serwer pada zanim odpowie na health probe.
     if engine == "xtts" {
@@ -72,13 +72,13 @@ async fn main() -> Result<()> {
     std::env::set_var("UV_HTTP_TIMEOUT", "600");
     // sglang 0.5.10+ zalezy od flash-attn-4 ktory jest pre-release (>=4.0.0b4).
     // Bez UV_PRERELEASE=allow uv resolver odrzuca i deploy pada na install
-    // glownego pakietu. Allow obejmuje wszystkie silniki — pre-release deps
+    // glownego pakietu. Allow obejmuje wszystkie silniki - pre-release deps
     // zdarzaja sie regularnie w nowoczesnym ML stacku (vllm, trtllm itd.).
     std::env::set_var("UV_PRERELEASE", "allow");
     // tensorrt-llm wewnetrznie ladowal UCX (InfiniBand transport) i probowal
     // alokowac registered memory; bez `ulimit -l unlimited` proba `ibv_reg_mr`
     // pada, a serwer zostaje w petli logow bez odpowiedzi. Wymuszamy TCP-only
-    // transport — szkodzi tylko gdy ktos REALNIE chce IB, czego w smoke tescie
+    // transport - szkodzi tylko gdy ktos REALNIE chce IB, czego w smoke tescie
     // RTX 4090 nie testujemy.
     if engine == "tensorrt-llm" {
         env.insert("UCX_TLS".to_string(), "tcp".to_string());
@@ -86,16 +86,16 @@ async fn main() -> Result<()> {
             "OMPI_MCA_opal_cuda_support".to_string(),
             "false".to_string(),
         );
-        // Wymus loopback tylko — bez tego trtllm/MPI prubuje dialowac na docker
+        // Wymus loopback tylko - bez tego trtllm/MPI prubuje dialowac na docker
         // bridge (172.17.0.1) i ginie z "Connection timed out" na port 1027.
         env.insert("OMPI_MCA_btl_tcp_if_include".to_string(), "lo".to_string());
         env.insert("OMPI_MCA_oob_tcp_if_include".to_string(), "lo".to_string());
-        // Single-GPU bez MPI runtime — trtllm wymusi sam tp=1 ale to ucisza
+        // Single-GPU bez MPI runtime - trtllm wymusi sam tp=1 ale to ucisza
         // MPI socket discovery przy starcie.
         env.insert("OMPI_MCA_btl".to_string(), "self,vader,tcp".to_string());
     }
     // sglang specific env (TVM_FFI_GPU_BACKEND=cuda) jest teraz w bundle.toml
-    // [launch.env] — domyslny dla wszystkich deployow przez GUI rowniez.
+    // [launch.env] - domyslny dla wszystkich deployow przez GUI rowniez.
     if let Ok(token) = std::env::var("HF_TOKEN") {
         env.insert("HF_TOKEN".to_string(), token);
     }
@@ -120,7 +120,7 @@ async fn main() -> Result<()> {
 
     let started_at = Instant::now();
     // deploy_with_logs jest blokujace (uruchamia uv/git/python sync). W tokio
-    // runtime trzeba owinac w spawn_blocking — inaczej panicuje przy dropie
+    // runtime trzeba owinac w spawn_blocking - inaczej panicuje przy dropie
     // wewnetrznych blocking runtime'ow.
     let req_for_deploy = req.clone();
     let log_sink_clone = log_sink.clone();
@@ -150,7 +150,7 @@ async fn main() -> Result<()> {
 
     // Subprocess silnika (uvicorn / vllm / sglang / trtllm) ma piped stdout +
     // stderr (Stdio::piped() w spawn_engine). Bez aktywnego czytania pipe
-    // moze sie zapelnic i proces zawiesi sie cicho — a my nie zobaczymy
+    // moze sie zapelnic i proces zawiesi sie cicho - a my nie zobaczymy
     // dlaczego nie odpowiada na health probe. Spawnujemy 2 watki ktore
     // forwarduja kazda linie do naszego stderr z prefiksem [engine].
     use std::io::{BufRead, BufReader};
@@ -175,7 +175,7 @@ async fn main() -> Result<()> {
     let healthy = match wait_for_health(&base_url, HEALTH_TIMEOUT_SECS).await {
         Ok(probe) => {
             eprintln!(
-                "+++ health OK po {:.1}s — probe '{}' zwrocil 200",
+                "+++ health OK po {:.1}s - probe '{}' zwrocil 200",
                 started_at.elapsed().as_secs_f32(),
                 probe
             );
@@ -202,7 +202,7 @@ async fn main() -> Result<()> {
         .status();
     let _ = running.child.kill();
     let _ = running.child.wait();
-    // Drugi sweep — dziadek-dzieci (np. vllm.engine spawnowany przez api_server,
+    // Drugi sweep - dziadek-dzieci (np. vllm.engine spawnowany przez api_server,
     // ktorzy biegna z `--port <N>` w argv). Pattern musi zawierac caly fragment
     // bo pkill nie traktuje "--" jako separatora.
     let port_pattern = format!("port {}", running.internal_port);
@@ -258,7 +258,7 @@ async fn run_smoke(base_url: &str, engine: &str) -> bool {
     };
 
     // Detekcja typu API po zachowaniu /v1/models. LLM bundli (sglang/vllm)
-    // zwraca OpenAI-compatible — wol /v1/chat/completions. STT/TTS pominiete
+    // zwraca OpenAI-compatible - wol /v1/chat/completions. STT/TTS pominiete
     // (kazdy ma wlasny custom endpoint, smoke ograniczony do health check).
     let category = engine_category(engine);
     eprintln!("--- smoke test ({} / {}) ---", engine, category);

@@ -1,4 +1,4 @@
-// ===== File: formats.rs — which kernel multiplies which quantization =====
+// ===== File: formats.rs - which kernel multiplies which quantization =====
 
 use super::{CudaExec, Quantized};
 
@@ -12,7 +12,7 @@ use forge_types::{ForgeError, QuantKind, Result};
 /// Ta tabela jest przeniesiona z `forge-engine::model::quant_dispatch`, gdzie
 /// powstała po tym, jak cztery rodziny GEMV rozjechały się na dwudziestu jeden
 /// ramionach i Q4_K trafiło w jednej ścieżce na inny kernel niż w drugiej.
-/// Należy do wykonawcy, bo to on wie, czym mnoży — a dodanie kwantyzacji jest
+/// Należy do wykonawcy, bo to on wie, czym mnoży - a dodanie kwantyzacji jest
 /// tu jednym wierszem.
 ///
 /// `match` nie ma gałęzi „reszta": kwantyzacja spoza tabeli ma się TU odbić, a
@@ -157,7 +157,7 @@ block_formats! {
     IQ1M   => gemv_iq1_m_f16  , gemm_iq1_m_f16_at  , gemv_iq1_m_out_f32;
     }
     // Kernele NVFP4 biorą skalar całego tensora, bo w bloku siedzi tylko
-    // czterobitowy wykładnik na szesnaście wartości — reszta zakresu jest w tym
+    // czterobitowy wykładnik na szesnaście wartości - reszta zakresu jest w tym
     // jednym mnożniku. To różnica w TREŚCI wywołania, nie w nazwie kernela, i
     // dlatego osobna sekcja, a nie kolejny wiersz.
     scaled {

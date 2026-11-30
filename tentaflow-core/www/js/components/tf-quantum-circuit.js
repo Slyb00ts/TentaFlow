@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-quantum-circuit.js
-// Description: <tf-quantum-circuit> — the circuit editor of TentaQuant
+// Description: <tf-quantum-circuit> - the circuit editor of TentaQuant
 //              (plan §13.2, §13.4; mockups Q06/Q07/Q15). Qubit rows × moment
 //              columns painted on a <canvas>, with a DOM grid layered on top so
 //              that focus, ARIA and the keyboard are real elements and not a
@@ -10,23 +10,23 @@
 //              the wasm facade's parse() returns it, and `state` (Bloch vectors)
 //              is pushed in by the host.
 //
-//              The grid is an ASAP schedule of the IR — the layout is derived,
+//              The grid is an ASAP schedule of the IR - the layout is derived,
 //              never stored (plan §6.1 keeps layout_json outside the IR), so a
 //              gate dropped on an idle wire settles into the earliest column in
 //              which its qubits are free.
 //
-//  Properties: circuit  — IR JSON {numQubits, numClbits, qubitRegisters,
+//  Properties: circuit  - IR JSON {numQubits, numClbits, qubitRegisters,
 //                         clbitRegisters, ops}; assigning it resets undo.
-//              state    — a Bloch payload: the flat `blochVectors()` array, a
+//              state    - a Bloch payload: the flat `blochVectors()` array, a
 //                         keyframe's nested `bloch: [[x,y,z], ...]`, or either
 //                         wrapped in `{bloch}`; drawn as a per-wire readout at
 //                         the right edge.
-//              step     — how many columns have been applied; earlier columns
+//              step     - how many columns have been applied; earlier columns
 //                         render dimmed, the step column highlighted.
-//              playhead — fractional column position for the evolution
+//              playhead - fractional column position for the evolution
 //                         animation (§13.6); null hides the head.
-//              selection — array of op indices; also settable by the user.
-//              labels   — i18n dict, English fallbacks only (see DEFAULT_LABELS).
+//              selection - array of op indices; also settable by the user.
+//              labels   - i18n dict, English fallbacks only (see DEFAULT_LABELS).
 //  Attributes: readonly, palette="none" (hide the built-in palette),
 //              min-columns, aria-label.
 //  Methods   : undo(), redo(), deleteOps(indices), duplicateOp(index), toSvg(),
@@ -35,9 +35,9 @@
 //              operation; Enter or double-click opens the cell popover, which
 //              edits angles, re-pairs the control and target of a 2-qubit gate
 //              and re-points a measurement at another classical bit.
-//  Events    : "change"        detail {circuit} — after every edit,
+//  Events    : "change"        detail {circuit} - after every edit,
 //              "select"        detail {indices},
-//              "column-click"  detail {column} — the step slider's partner.
+//              "column-click"  detail {column} - the step slider's partner.
 //
 // Example: const qc = document.querySelector('tf-quantum-circuit');
 //          qc.circuit = (await parse(source)).circuit;
@@ -88,7 +88,7 @@ const DEFAULT_LABELS = {
 };
 
 // ---------------------------------------------------------------------------
-// Gate catalogue — the stdgates.inc subset the IR carries (tentaflow-quantum
+// Gate catalogue - the stdgates.inc subset the IR carries (tentaflow-quantum
 // lowers ccx/cswap/u1/u2/u3/phase/cphase into exactly this set).
 // `tone` selects a --tf-q-gate-* colour; `control` marks operand 0 as the
 // control dot; `target` picks the glyph drawn on operand 1.
@@ -128,7 +128,7 @@ export const META_OPS = ['Measure', 'Reset', 'Barrier'];
 
 /// Which ink reads on a gate box. The amber rotations and the grey utility
 /// boxes are light enough that white text disappears on them, so the ink is
-/// chosen by the FILL and not by the theme — the same rule holds for the dark
+/// chosen by the FILL and not by the theme - the same rule holds for the dark
 /// dashboard and for the light publication export.
 function gateTextColor(tone, colors) {
   return tone === 'rot' || tone === 'plain' ? colors.inkOnLight : colors.inkOnDark;
@@ -174,7 +174,7 @@ export function makeGate(id, params = []) {
 }
 
 // ---------------------------------------------------------------------------
-// Angles. The IR carries f64, so a symbolic parameter cannot be stored — the
+// Angles. The IR carries f64, so a symbolic parameter cannot be stored - the
 // editor accepts numbers and pi expressions and rejects everything else rather
 // than silently writing a zero.
 // ---------------------------------------------------------------------------
@@ -328,7 +328,7 @@ function cellOf(op, index, circuit) {
   return null;
 }
 
-/// Schedules the IR into moment columns. Pure — the element only draws it.
+/// Schedules the IR into moment columns. Pure - the element only draws it.
 export function buildGrid(circuit) {
   const source = circuit && typeof circuit === 'object' ? circuit : {};
   const numQubits = Number(source.numQubits) || 0;
@@ -373,7 +373,7 @@ export function cellAt(grid, row, column) {
 
 /// Rebuilds the IR from a scheduled grid: column-major, top row first. Because
 /// the schedule already respects every qubit and clbit dependency, this order
-/// is the same program — for a circuit written in normal form, byte for byte.
+/// is the same program - for a circuit written in normal form, byte for byte.
 export function gridToCircuit(circuit, grid) {
   const ordered = grid.cells.slice().sort((a, b) => (
     a.column - b.column || a.minRow - b.minRow || a.index - b.index
@@ -407,8 +407,8 @@ export function removeOps(circuit, indices) {
   return { ...circuit, ops: (circuit.ops || []).filter((_, i) => !drop.has(i)) };
 }
 
-/// Moves the operation at `index` so the wire it was grabbed by — `at.anchorRow`,
-/// the gate's top wire when the caller names none — lands on `at.row`; every
+/// Moves the operation at `index` so the wire it was grabbed by - `at.anchorRow`,
+/// the gate's top wire when the caller names none - lands on `at.row`; every
 /// other operand travels by the same delta. Dragging a controlled gate by its
 /// target must not shift the pair, so the drag path always names the grabbed row.
 export function moveOp(circuit, index, at) {
@@ -449,7 +449,7 @@ function shiftOpRows(op, shift, numQubits) {
 }
 
 /// Rewrites which wires an operation acts on. Dragging only TRANSLATES a gate
-/// — every operand moves by the same delta — so re-pairing a control with a
+/// - every operand moves by the same delta - so re-pairing a control with a
 /// non-adjacent target, or pointing a measurement at another classical bit,
 /// has to be an edit of its own. Rejects anything the IR cannot hold (a repeated
 /// qubit, a wire outside the register), leaving the circuit untouched.
@@ -545,7 +545,7 @@ function clone(value) {
 }
 
 // ---------------------------------------------------------------------------
-// Descriptions — one source for the ARIA label, the popover title and the SVG
+// Descriptions - one source for the ARIA label, the popover title and the SVG
 // <title>, so the screen reader and the export never disagree.
 // ---------------------------------------------------------------------------
 
@@ -556,7 +556,7 @@ export function describeCell(cell, labels = DEFAULT_LABELS) {
     const name = info ? info.label : cell.id;
     const params = cell.params.length ? `(${cell.params.map(formatAngle).join(', ')})` : '';
     const roles = info && info.arity === 2 && info.control
-      ? ` — q${cell.qubits[0]} ${labels.control}, q${cell.qubits[1]} ${labels.target}`
+      ? ` - q${cell.qubits[0]} ${labels.control}, q${cell.qubits[1]} ${labels.target}`
       : '';
     const guard = (cell.op.conditions || []).length ? `, ${labels.conditional}` : '';
     return `${name}${params} ${qubits}${roles}${guard}`;
@@ -758,7 +758,7 @@ class TfQuantumCircuit extends HTMLElement {
   get state() { return this._state; }
 
   /// The evolution animation pushes a new state every frame, so this refreshes
-  /// the wire readouts and repaints — it never rebuilds the grid.
+  /// the wire readouts and repaints - it never rebuilds the grid.
   set state(value) {
     const bloch = blochVectorList(value);
     this._state = bloch.length ? { bloch } : null;
@@ -838,7 +838,7 @@ class TfQuantumCircuit extends HTMLElement {
     this._emitChange();
   }
 
-  /// Deletes the named operations — the Delete key's edit, exposed because a
+  /// Deletes the named operations - the Delete key's edit, exposed because a
   /// host with its own gate-properties panel (Q07) must not reach for the
   /// `circuit` setter: that resets the undo history the user just built.
   deleteOps(indices) {
@@ -1011,7 +1011,7 @@ class TfQuantumCircuit extends HTMLElement {
     if (grid.numClbits) this._gridEl.appendChild(this._classicalRow(columns));
   }
 
-  /// The classical register is a readable wire, not an editable one — nothing
+  /// The classical register is a readable wire, not an editable one - nothing
   /// is dropped on it. It still emits a cell per column, because a row that
   /// declares role="row" inside an aria-colcount grid and then carries only its
   /// header reads to assistive tech as a row whose cells are missing.
@@ -1117,7 +1117,7 @@ class TfQuantumCircuit extends HTMLElement {
   }
 
   /// Emitted whether or not a state is set, so the readout column exists from
-  /// the first render — the animation then swaps these nodes in place instead
+  /// the first render - the animation then swaps these nodes in place instead
   /// of rebuilding the grid sixty times a second.
   _readoutCell(row) {
     const bloch = this._state && this._state.bloch;
@@ -1422,8 +1422,8 @@ class TfQuantumCircuit extends HTMLElement {
   }
 
   /// Builds the operation a palette entry stands for. A 2-qubit gate takes the
-  /// next wire as its second operand — dropping it on the last wire wraps to
-  /// the first — and the operand pickers in the cell popover (Enter or
+  /// next wire as its second operand - dropping it on the last wire wraps to
+  /// the first - and the operand pickers in the cell popover (Enter or
   /// double-click) then move either end onto any other wire.
   _buildOp(id, row) {
     const numQubits = this._grid.numQubits;

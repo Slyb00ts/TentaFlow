@@ -1,8 +1,8 @@
-// ===== File: mma_fp4.rs — the block-scaled FP4 op, before anything uses it =====
+// ===== File: mma_fp4.rs - the block-scaled FP4 op, before anything uses it =====
 //
 // GB10 executes `mma.sync.aligned.m16n8k64...kind::mxf4.block_scale` natively.
 // Nothing in the catalogue emitted it, because the capability check in the HAL
-// said the part did not have it — it does, on the `a`-suffixed target.
+// said the part did not have it - it does, on the `a`-suffixed target.
 //
 // A wrong fragment layout does not fail: it produces numbers. So the layout is
 // established here, against arithmetic done on the host, before any tile is
@@ -50,8 +50,8 @@ fn decode(code: u8) -> f32 {
 
 /// Where lane `l`'s A nibble `(reg, slot)` sits in the 16x64 operand.
 ///
-/// Byte layout is the m16n8k32 E4M3 one already working next door — sixteen
-/// bytes per lane in four registers — with each byte now holding two values,
+/// Byte layout is the m16n8k32 E4M3 one already working next door - sixteen
+/// bytes per lane in four registers - with each byte now holding two values,
 /// low nibble first. That is what halving the element width and doubling k
 /// means, and it is the assumption this file exists to confirm.
 fn a_index(lane: usize, reg: usize, slot: usize) -> (usize, usize) {
@@ -219,8 +219,8 @@ fn the_block_scaled_op_computes_the_product() {
 /// Derived, not assumed. A one-at-a-time sweep over all 32 lanes and all four
 /// bytes of both scale words, against operands of all ones so any departure
 /// from 64 per cell is the scale and nothing else, gave exactly this: the
-/// selector `{0, 0}` reads BYTES 0 AND 1 — the pair `scale_vec::2X` asks for,
-/// one per 32 columns — and reads them from the threads of each quad whose
+/// selector `{0, 0}` reads BYTES 0 AND 1 - the pair `scale_vec::2X` asks for,
+/// one per 32 columns - and reads them from the threads of each quad whose
 /// index is 0 (B) or 0 and 1 (A, which needs sixteen rows rather than eight).
 /// Bytes 2 and 3 of the word are never read under this selector.
 fn a_scale_lane(row: usize) -> usize {
@@ -261,7 +261,7 @@ fn pack_scales(
 /// The whole instruction, scales included, against the host.
 ///
 /// The first gate held both scale operands at 2^0, which leaves the largest
-/// part of a block-scaled mma untested — a scale routed to the wrong row is
+/// part of a block-scaled mma untested - a scale routed to the wrong row is
 /// exactly the failure that produces plausible logits. Here every row of A and
 /// every column of B carries its own pair of exponents, and the comparison is
 /// still exact: powers of two times multiples of 0.5 stay representable.
@@ -339,7 +339,7 @@ fn ue4m3(code: u8) -> f32 {
     }
 }
 
-/// The per-16 E4M3 form — the one a `NVFP4Gguf` block already has on disk.
+/// The per-16 E4M3 form - the one a `NVFP4Gguf` block already has on disk.
 ///
 /// Four scale bytes per row instead of two, so this also settles whether the
 /// selector reads all four bytes under `scale_vec::4X` or keeps reading the
@@ -404,7 +404,7 @@ fn the_block_scaled_op_applies_per_16_scales() {
 /// Pytanie jest jedno: czy cztery bity idą szybciej niż osiem i niż szesnaście.
 /// Odpowiedź decyduje, czy warto budować kafel FP4 dla wag w układzie GGUF,
 /// które dziś dekwantyzują się do f16 i mnożą kaflem f16. Mierzone jest samo
-/// TEMPO WYDAWANIA instrukcji, z operandami w rejestrach — kafel wniósłby ruch
+/// TEMPO WYDAWANIA instrukcji, z operandami w rejestrach - kafel wniósłby ruch
 /// pamięci, którego te rodziny nie dzielą, więc zaciemniłby porównanie.
 #[test]
 #[ignore = "pomiar przepustowości; wymaga GPU z blokowo-skalowanym FP4"]

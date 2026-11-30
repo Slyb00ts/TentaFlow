@@ -1,4 +1,4 @@
-// ===== File: ml_studio/build_recog_dataset.rs — build COCO dataset from raw media =====
+// ===== File: ml_studio/build_recog_dataset.rs - build COCO dataset from raw media =====
 //
 // Recognition projects train on COCO directories. Until now the only way to get
 // one was to point at a pre-built `coco_path` on disk. This module lets the user
@@ -7,7 +7,7 @@
 // dimensions and an empty-annotation `_annotations.coco.json` (the fixed 17 ADR
 // categories). Annotations are filled later by auto-label + the manual editor.
 //
-// Building decodes HEIC and runs ffmpeg per video — for hundreds of clips this is
+// Building decodes HEIC and runs ffmpeg per video - for hundreds of clips this is
 // MINUTES of work, so (like RF-DETR training in `train_recognition.rs`) it runs as
 // an async background job: the request returns a build id immediately and the UI
 // polls `BuildProgress`. One build per project at a time; an overall timeout and
@@ -46,7 +46,7 @@ const CATEGORIES: &[&str] = &[
     "nalepka_nieznana",
 ];
 
-// Server-side caps — UI caps are bypassable, so these are the real limits enforced
+// Server-side caps - UI caps are bypassable, so these are the real limits enforced
 // in Rust before any tool runs.
 pub(crate) const FPS_MIN: u32 = 1;
 pub(crate) const FPS_MAX: u32 = 30;
@@ -63,7 +63,7 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
 /// build slot forever), so each subprocess is wrapped in the OS `timeout` command.
 const PER_FILE_TIMEOUT_SECS: u64 = 600;
 
-// Staging quota — a per-project cap enforced as uploads complete, plus a TTL that
+// Staging quota - a per-project cap enforced as uploads complete, plus a TTL that
 // reaps stale staging dirs (mirrors the chunked-upload TTL in dispatch).
 const STAGING_MAX_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const STAGING_MAX_FILES: usize = 4000;
@@ -197,13 +197,13 @@ pub fn stage_file(project_id: &str, filename: &str, bytes: &[u8]) -> Result<Path
     let (used_bytes, used_files) = staging_usage(&dir);
     if used_files + 1 > STAGING_MAX_FILES {
         anyhow::bail!(
-            "limit plików w poczekalni projektu osiągnięty ({} plików) — zbuduj dataset, aby zwolnić miejsce",
+            "limit plików w poczekalni projektu osiągnięty ({} plików) - zbuduj dataset, aby zwolnić miejsce",
             STAGING_MAX_FILES
         );
     }
     if used_bytes.saturating_add(bytes.len() as u64) > STAGING_MAX_BYTES {
         anyhow::bail!(
-            "limit rozmiaru poczekalni projektu osiągnięty ({} GB) — zbuduj dataset, aby zwolnić miejsce",
+            "limit rozmiaru poczekalni projektu osiągnięty ({} GB) - zbuduj dataset, aby zwolnić miejsce",
             STAGING_MAX_BYTES / (1024 * 1024 * 1024)
         );
     }
@@ -374,7 +374,7 @@ pub fn spawn_build(
         }
     }
     if !try_claim_project(&project_id) {
-        anyhow::bail!("budowa datasetu dla tego projektu już trwa — poczekaj na jej zakończenie");
+        anyhow::bail!("budowa datasetu dla tego projektu już trwa - poczekaj na jej zakończenie");
     }
 
     let build_id = uuid::Uuid::new_v4().to_string();
@@ -390,7 +390,7 @@ pub fn spawn_build(
     tokio::spawn(async move {
         let bid = build_id_task.clone();
         let pid = project_id.clone();
-        // Heavy fs/tool work is blocking — keep it off the async worker.
+        // Heavy fs/tool work is blocking - keep it off the async worker.
         let result = tokio::task::spawn_blocking(move || {
             run_build(
                 &build_id_task,
@@ -476,7 +476,7 @@ fn run_build(
     sources.sort();
     if sources.len() > MAX_SOURCE_FILES {
         anyhow::bail!(
-            "za dużo plików źródłowych ({}, limit {}) — podziel budowę na mniejsze partie",
+            "za dużo plików źródłowych ({}, limit {}) - podziel budowę na mniejsze partie",
             sources.len(),
             MAX_SOURCE_FILES
         );
@@ -514,7 +514,7 @@ fn run_build(
         if frames_total > MAX_TOTAL_FRAMES {
             let _ = std::fs::remove_dir_all(&tmp_dir);
             anyhow::bail!(
-                "budowa wygenerowałaby ponad {} obrazów — zmniejsz fps lub liczbę plików",
+                "budowa wygenerowałaby ponad {} obrazów - zmniejsz fps lub liczbę plików",
                 MAX_TOTAL_FRAMES
             );
         }
@@ -562,13 +562,13 @@ fn run_build(
     ) {
         Ok(d) => d,
         Err(err) => {
-            // Built files are orphaned without a DB row — remove them; staging stays.
+            // Built files are orphaned without a DB row - remove them; staging stays.
             let _ = std::fs::remove_dir_all(&coco_dir);
             anyhow::bail!("rejestracja datasetu w bazie nieudana: {}", err);
         }
     };
 
-    // Staging consumed only after the dataset is durably registered — and never
+    // Staging consumed only after the dataset is durably registered - and never
     // for a server-folder build, where the source is the user's own data.
     if use_staging {
         let _ = std::fs::remove_dir_all(&staging);
@@ -701,8 +701,8 @@ pub(crate) fn extract_video_frames(
     // Pattern uses %04d → up to 9999 frames per clip; start at 1.
     let pattern = out_dir.join(format!("{}_f%04d.jpg", stem));
     // Wrapped in OS `timeout` so a corrupt clip can't hang the build. stderr is
-    // captured (loglevel=error) so the real decode failure — e.g. a missing moov
-    // atom — surfaces in the per-recording skip reason instead of the server log.
+    // captured (loglevel=error) so the real decode failure - e.g. a missing moov
+    // atom - surfaces in the per-recording skip reason instead of the server log.
     let output = std::process::Command::new("timeout")
         .arg(PER_FILE_TIMEOUT_SECS.to_string())
         .arg("ffmpeg")

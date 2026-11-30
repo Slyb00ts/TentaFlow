@@ -2,7 +2,7 @@
 id = "searxng"
 category = "tools"
 name = "SearXNG"
-description_pl = "Prywatny metasearch engine dla web research i addonow LLM."
+description_pl = "Prywatny metasearch engine dla web research i addonów LLM."
 description_en = "Private metasearch engine for web research and LLM addons."
 homepage = "https://docs.searxng.org/"
 license = "AGPL-3.0-or-later"

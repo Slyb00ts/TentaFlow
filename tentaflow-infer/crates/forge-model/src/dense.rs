@@ -1,7 +1,7 @@
-// ===== File: dense.rs — a dense decoder as an order of operations =====
+// ===== File: dense.rs - a dense decoder as an order of operations =====
 //
 // One token in, one row of logits out. The layer order, the position handling
-// and the mapping from a checkpoint's roles onto weights live here — and
+// and the mapping from a checkpoint's roles onto weights live here - and
 // NOTHING else does. There is no buffer, no stream and no device in this file,
 // and that is not tidiness: a model that holds buffers is a model for one card,
 // which is how this repository ended up with two files describing the same
@@ -36,7 +36,7 @@ pub struct Dense<E> {
     layers: Vec<LayerIds>,
     final_norm: WeightId,
     lm_head: WeightId,
-    /// Pozycja każdego slotu cache'u — ile tokenów już w nim leży.
+    /// Pozycja każdego slotu cache'u - ile tokenów już w nim leży.
     ///
     /// Tablica, a nie jedno pole, bo wykonawca trzyma tyle niezależnych
     /// sekwencji, ile slotów zadeklarował. Dopóki było jedno pole, wsad nie
@@ -64,7 +64,7 @@ pub enum AneProj {
 ///
 /// Kształt idzie razem z indeksem, bo strona ANE zna tylko własny stały
 /// kształt: żeby sprawdzić, że ogon `ane_rows` wierszy modelu CoreML pasuje do
-/// wagi, musi wiedzieć, ile ta waga ma wierszy — a wykonawca nie odda tego
+/// wagi, musi wiedzieć, ile ta waga ma wierszy - a wykonawca nie odda tego
 /// modelowi, bo model nie ma jak o to zapytać bez bufora.
 ///
 /// Definicja mieszka tu, a nie w `forge-kernels`: model nie zależy od
@@ -117,7 +117,7 @@ struct AttnIds {
     /// answers unmodified.
     q_gate: Option<WeightId>,
     k: WeightId,
-    /// Normy Q i K per głowica. `None` dla architektur, które ich nie mają —
+    /// Normy Q i K per głowica. `None` dla architektur, które ich nie mają -
     /// llama i Bielik normalizują wyłącznie strumień rezydualny.
     q_norm: Option<WeightId>,
     k_norm: Option<WeightId>,
@@ -194,7 +194,7 @@ impl<E: Executor + WeightStore> Dense<E> {
         // uwagi adresują `heads / kv_heads` zapytań na klucz. Niepodzielność
         // rozjeżdża to adresowanie, a nie zatrzymuje kernela.
         //
-        // Iloczyn `heads * head_dim` NIE musi natomiast równać się `hidden` —
+        // Iloczyn `heads * head_dim` NIE musi natomiast równać się `hidden` -
         // przez ten warunek stała tu wcześniej odmowa. W llamie i w Bieliku obie
         // liczby są równe, ale Qwen3-MoE ma 4096 wobec 2048, więc równość jest
         // własnością tamtych checkpointów, a nie architektury gęstej.
@@ -226,7 +226,7 @@ impl<E: Executor + WeightStore> Dense<E> {
         if let Some(m) = moe {
             // The executor sizes its expert scratch from `inter`, so a stack
             // built for another width would be read with the wrong stride. The
-            // shared expert may be NARROWER — its own stacks say how wide — but
+            // shared expert may be NARROWER - its own stacks say how wide - but
             // never wider than the scratch it writes into.
             if m.moe_intermediate_size != shape.inter as usize
                 || m.shared_intermediate_size > shape.inter as usize
@@ -260,7 +260,7 @@ impl<E: Executor + WeightStore> Dense<E> {
             v_heads: s.dt_rank as u32,
         });
         // Which layers keep a cache is read from the SAME role the mixer is
-        // chosen by, so the two cannot disagree — and if they somehow did, the
+        // chosen by, so the two cannot disagree - and if they somehow did, the
         // first `KvAppend` would name a layer with no cache rather than write
         // into another layer's.
         let attends: Vec<bool> = desc
@@ -454,13 +454,13 @@ impl<E: Executor + WeightStore> Dense<E> {
         self.shape
     }
 
-    /// Projekcje każdej warstwy z ich kształtami — to, co strona CoreML
+    /// Projekcje każdej warstwy z ich kształtami - to, co strona CoreML
     /// potrzebuje, żeby związać swoje modele z wagami wykonawcy.
     ///
     /// Siedem wpisów na warstwę z uwagą i gęstym FFN, w kolejności `AneProj`.
     /// Warstwy rekurencyjne (DeltaNet) i mieszankowe (MoE) nie dają wpisów:
     /// nie ma dla nich modelu ANE, a wpis bez modelu byłby obietnicą bez
-    /// pokrycia. Kształty są tymi, które podano wykonawcy przy wczytywaniu —
+    /// pokrycia. Kształty są tymi, które podano wykonawcy przy wczytywaniu -
     /// Q i O są prostokątne, gdy głowice nie wypełniają `hidden`.
     pub fn projection_bindings(&self) -> Vec<AneBinding> {
         let (h, qw, kvw, inter) = (
@@ -511,7 +511,7 @@ impl<E: Executor + WeightStore> Dense<E> {
         self.tile.max_lanes
     }
 
-    /// The executor underneath. Its knobs are its own — how a product is split
+    /// The executor underneath. Its knobs are its own - how a product is split
     /// between the units of one chip is a property of that chip, and a model
     /// that could set it would be a model for that chip.
     pub fn exec_mut(&mut self) -> &mut E {
@@ -569,7 +569,7 @@ impl<E: Executor + WeightStore> Dense<E> {
     ///
     /// This is the batched step: every sequence contributes one row to the same
     /// projections, so the weights are read ONCE for all of them instead of
-    /// once each. That is the whole reason lanes exist — decoding is bandwidth
+    /// once each. That is the whole reason lanes exist - decoding is bandwidth
     /// bound, and its bandwidth is the weights.
     pub fn decode(&mut self, feed: &[Feed]) -> Result<Vec<u32>> {
         let lanes = self.lanes_of(feed, 1)?;
@@ -654,7 +654,7 @@ impl<E: Executor + WeightStore> Dense<E> {
     /// One code path for a prompt chunk and for a batched decode step. Both the
     /// lane count and the token count reach the kernels as arguments, and at one
     /// lane of one token every kernel does exactly what it did before lanes
-    /// existed — which is what makes the agreement between the forms testable
+    /// existed - which is what makes the agreement between the forms testable
     /// rather than assumed.
     fn forward(&mut self, tokens: &[u32], step: &Step) -> Result<()> {
         if step.tokens() > self.tile.max_tokens {
@@ -710,7 +710,7 @@ impl<E: Executor + WeightStore> Dense<E> {
 
     /// Jedna warstwa jako CIĄG OPERACJI.
     ///
-    /// Zwraca dane, a nie wykonuje — dzięki temu ten sam opis da się później
+    /// Zwraca dane, a nie wykonuje - dzięki temu ten sam opis da się później
     /// przepisać przed wykonaniem (złączyć, przestawić, dobrać wariant) bez
     /// dotykania modelu, i dzięki temu model nie ma czym nazwać bufora.
     fn layer_ops(&self, index: usize, step: &Step) -> Vec<Op> {
@@ -746,7 +746,7 @@ impl<E: Executor + WeightStore> Dense<E> {
                 // Normy głowic wchodzą MIĘDZY projekcję a RoPE i tylko wtedy, gdy
                 // architektura je ma. Kolejność nie jest dowolna: RoPE obraca pary
                 // wymiarów głowicy, więc normalizacja po obrocie normalizowałaby
-                // liczby, które już niosą pozycję — nadal poprawnie wyglądające, i
+                // liczby, które już niosą pozycję - nadal poprawnie wyglądające, i
                 // nadal złe.
                 let head_norms = [
                     a.q_norm.map(|w| (w, Act::Query, s.heads)),
@@ -784,7 +784,7 @@ impl<E: Executor + WeightStore> Dense<E> {
                     },
                 ]);
                 // AFTER attention and before the output projection. Applied
-                // earlier it would scale the query rather than the answer —
+                // earlier it would scale the query rather than the answer -
                 // still fluent, still another model.
                 ops.extend(a.q_gate.map(|_| Op::SigmoidMul {
                     act: Act::Attn,
@@ -815,8 +815,8 @@ impl<E: Executor + WeightStore> Dense<E> {
                 step: step.clone(),
             },
         ]);
-        // Both forms end the same way — a projection into `Proj` and one
-        // residual add — so the mixture is a drop-in for the four operations a
+        // Both forms end the same way - a projection into `Proj` and one
+        // residual add - so the mixture is a drop-in for the four operations a
         // dense block spends there.
         match l.ffn {
             Ffn::Dense { gate, up, down } => ops.extend([
@@ -878,7 +878,7 @@ fn quant<E: WeightStore>(
 /// The query projection, and its output gate when the checkpoint stores one.
 ///
 /// A gated architecture keeps both in ONE tensor of twice the width,
-/// interleaved per head — so this is where the file's single tensor becomes the
+/// interleaved per head - so this is where the file's single tensor becomes the
 /// model's two projections. `head_dim` arrives as `Some` exactly when the
 /// architecture gates, rather than as a flag plus a width, because those two
 /// can disagree and this cannot.
@@ -932,7 +932,7 @@ fn query<E: WeightStore>(
     Ok((hand(q)?, Some(hand(gate)?)))
 }
 
-/// The same, for a weight that is not quantized — the norms.
+/// The same, for a weight that is not quantized - the norms.
 fn plain<E: WeightStore>(exec: &mut E, src: &dyn TensorSource, name: &str) -> Result<WeightId> {
     exec.put_plain(src.fetch(name)?.0)
 }
@@ -941,7 +941,7 @@ fn plain<E: WeightStore>(exec: &mut E, src: &dyn TensorSource, name: &str) -> Re
 ///
 /// All four weights or none: a layer carrying three of them is refused rather
 /// than computed as a mixture without a shared expert. That refusal covers the
-/// dangerous case too — a shared expert whose per-token gate is missing is not
+/// dangerous case too - a shared expert whose per-token gate is missing is not
 /// a shared expert with weight 1.0, and the two would otherwise be one `None`.
 fn shared_expert<E: WeightStore>(
     exec: &mut E,
@@ -988,7 +988,7 @@ fn shared_expert<E: WeightStore>(
 ///
 /// Absence is an answer here, not a failure: llama has no per-head norm and
 /// Qwen3 does. The role is looked up in the layer's own map, so a checkpoint
-/// that declares it gets it loaded and one that does not gets `None` — and
+/// that declares it gets it loaded and one that does not gets `None` - and
 /// `check_roles` has already refused anything in between.
 fn optional<E: WeightStore>(
     exec: &mut E,
@@ -1010,7 +1010,7 @@ fn optional<E: WeightStore>(
 /// model choosing for both would be choosing against one of them.
 ///
 /// `rope` carries the head width when the rows still need permuting, and
-/// nothing when they do not — an `Option` rather than a `bool` plus a width,
+/// nothing when they do not - an `Option` rather than a `bool` plus a width,
 /// because those two can disagree and this cannot.
 fn fetch_quant(
     src: &dyn TensorSource,
@@ -1021,7 +1021,7 @@ fn fetch_quant(
 ) -> Result<QuantWeight> {
     let w = match src.fetch_affine(name)? {
         // Źródło, które trzyma postać afiniczną natywnie, przestawia wiersze
-        // już przy konwersji — `stores_original_rope_order` jest tam fałszem, a
+        // już przy konwersji - `stores_original_rope_order` jest tam fałszem, a
         // to ono włącza `rope`. Gdyby kiedyś powstało źródło z obiema tymi
         // właściwościami, ma się zatrzymać TUTAJ, a nie po cichu pominąć
         // permutację: brak permutacji daje płynny, całkowicie inny tekst.
@@ -1036,7 +1036,7 @@ fn fetch_quant(
         }
         // NVFP4 z compressed-tensors przychodzi w trzech tensorach. Sprowadzamy
         // je przy WCZYTANIU do jednobuforowych bloków GGUF, bo to ta sama
-        // kwantyzacja i te same liczby co do bitu — a wtedy jest zwykłym
+        // kwantyzacja i te same liczby co do bitu - a wtedy jest zwykłym
         // wierszem tabeli wykonawcy zamiast własną ścieżką. Instrukcja FP4
         // Blackwella jest jedna dla obu układów, więc konwersja niczego nie
         // zamyka; `Layout` zostaje w typie, żeby dało się kiedyś NIE konwertować.
@@ -1053,7 +1053,7 @@ fn fetch_quant(
                     scales: None,
                     // Kernele mnożą przez ODWROTNOŚĆ: `weight_global_scale` to
                     // dzielnik użyty przy kwantyzacji. Pomylenie strony daje
-                    // rozjazd o kwadrat skalara — i logity NaN.
+                    // rozjazd o kwadrat skalara - i logity NaN.
                     global: Some(1.0 / nv.global_scale),
                 },
                 quant: QuantKind::NVFP4Gguf,
@@ -1106,19 +1106,19 @@ fn fetch_quant(
     Ok(w)
 }
 
-/// What this model COMPUTES, held against what the checkpoint DECLARES —
+/// What this model COMPUTES, held against what the checkpoint DECLARES -
 /// before a single weight goes to the device.
 ///
 /// Both directions matter and only one of them is obvious.
 ///
 /// A missing role is the ordinary answer "this architecture has a different
 /// FFN", and it used to be a bare `no entry found for key` from indexing the
-/// role map — a panic that names neither the role nor the layer.
+/// role map - a panic that names neither the role nor the layer.
 ///
 /// A role this model does NOT read is the dangerous one, because it used to be
 /// nothing at all. Qwen3 requires a per-head normalization of Q and K; `Dense`
 /// never asks for it, so such a checkpoint would load and compute WITHOUT it.
-/// The result is fluent, wrong text — the same class as the RoPE permutation,
+/// The result is fluent, wrong text - the same class as the RoPE permutation,
 /// and the same reason it is checked rather than remembered.
 ///
 /// Both gaps are reported together, because a loader that reveals one missing
@@ -1138,7 +1138,7 @@ fn check_roles(
         };
         // And its token mixer is one of two, answered the same way: only a
         // recurrent layer has an SSM in-projection. Asking per LAYER and not
-        // per model is the whole point — Qwen3.6 alternates them three to one.
+        // per model is the whole point - Qwen3.6 alternates them three to one.
         let mixer = if layer.contains_key(&WeightRole::SsmInProj) {
             DELTA_ROLES
         } else {
@@ -1161,7 +1161,7 @@ fn check_roles(
         }
         if !ignored.is_empty() {
             why.push_str(&format!(
-                "; niesie role {ignored:?}, których ten model nie czyta — policzenie go \
+                "; niesie role {ignored:?}, których ten model nie czyta - policzenie go \
                  bez nich dałoby inny model, a nie błąd"
             ));
         }
@@ -1256,7 +1256,7 @@ mod tests {
         assert_eq!(s.kv_width(), 1024);
         assert!((s.attn_scale() - 0.088_388).abs() < 1e-5);
         // Bielik wypełnia głowicami całą szerokość ukrytą, więc obie szerokości
-        // są tu równe — i właśnie dlatego trzeba je liczyć osobno. Póki ta
+        // są tu równe - i właśnie dlatego trzeba je liczyć osobno. Póki ta
         // równość była asercją, żaden checkpoint bez niej nie mógł wejść.
         assert_eq!(s.attn_width(), 4096);
         assert_eq!(s.attn_width(), s.hidden);
@@ -1310,7 +1310,7 @@ mod tests {
         assert!(format!("{err}").contains("FfnGate"), "{err}");
 
         // A mixture missing one stack must not fall back to being read as a
-        // dense block — the router is what decides which shape it is.
+        // dense block - the router is what decides which shape it is.
         let mut lame = with(MOE_FFN_ROLES);
         lame.retain(|r| *r != WeightRole::FfnUpExps);
         let err = check(&lame).expect_err("niepełna mieszanka przeszła");

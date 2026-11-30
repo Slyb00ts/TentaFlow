@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# File: llm/native/tentaforge/server — native launcher of the TentaForge engine.
+# File: llm/native/tentaforge/server - native launcher of the TentaForge engine.
 # Purpose: exec `tenta serve` (OpenAI-compatible HTTP) from the engine a deploy
 #          built. A DEPLOY (TENTAFLOW_DEPLOY=1) fetches the engine's newest
 #          public source and builds `tenta` when that source moved; every later

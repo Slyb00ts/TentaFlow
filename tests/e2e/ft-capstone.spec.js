@@ -7,7 +7,7 @@
 //   (custom HF Qwen) → Trening LoRA/SFT epochs=1 (polling do succeeded + krzywa
 //   loss) → Modele → Eksport GGUF q8_0 → Deploy do inferencji (alias) → odpytanie
 //   modelu FT przez REST /v1/chat/completions. Zrzuty @1440 i @390 do
-//   /tmp/ft-capstone-shots/. Standalone node — NIE spawnuje binarki.
+//   /tmp/ft-capstone-shots/. Standalone node - NIE spawnuje binarki.
 // =============================================================================
 
 const fs = require('fs');
@@ -18,7 +18,7 @@ const { chromium } = require('playwright');
 const BASE = 'https://localhost:8095';
 const SHOT = '/tmp/ft-capstone-shots';
 const CSV = '/tmp/ft-sample.csv';
-// Tier 2 REST (/v1/*) wymaga API key z założenia (dashboard NIGDY nie używa REST —
+// Tier 2 REST (/v1/*) wymaga API key z założenia (dashboard NIGDY nie używa REST -
 // chodzi po binarnym protokole). Klucz prowizjonujemy wprost w SQLite dla power1
 // (hash = sha256(klucz), zgodnie z dashboard::auth::hash_api_key). Ścieżka pliku
 // klucza opcjonalnie z env, inaczej mint inline.
@@ -79,7 +79,7 @@ async function shotBoth(page, base) {
       await page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
       // Przechwyć odpowiedź authMe/authLogin (binarny WS dekodowany w JS) przez hook
-      // na obiekcie window — ApiBinary zwraca zdekodowany obiekt; podsłuchamy rolę
+      // na obiekcie window - ApiBinary zwraca zdekodowany obiekt; podsłuchamy rolę
       // wprost z UI po zalogowaniu (profil) oraz z localStorage/usera.
       const userInput = page.locator('#login-username input').first();
       await userInput.waitFor({ state: 'visible', timeout: 20000 });
@@ -127,7 +127,7 @@ async function shotBoth(page, base) {
       if (!facts.navPresent) {
         step('1. Login power1 → rola power_user + nav ML Studio', false,
           `REGRESJA: nav-item ML Studio NIE istnieje. role=${role || '(brak)'} profil=${profileLabel || '(brak)'}`);
-        throw new Error('Brak nav ML Studio — przerwanie (nie obchodzę przez Router.navigate).');
+        throw new Error('Brak nav ML Studio - przerwanie (nie obchodzę przez Router.navigate).');
       }
 
       await navItem.first().click();
@@ -136,7 +136,7 @@ async function shotBoth(page, base) {
 
       // Decydujące dowody power_user: authMe.role === 'power_user' ORAZ obecny nav
       // ML Studio (gated na isPowerUser w app.js). Etykieta profilu jest tylko
-      // informacyjna — profile.js mapuje power_user na "Użytkownik" (luka labelingu).
+      // informacyjna - profile.js mapuje power_user na "Użytkownik" (luka labelingu).
       const rolePass = role === 'power_user';
       const pass = rolePass && facts.navPresent;
       step('1. Login power1 → rola power_user + nav ML Studio', pass,
@@ -167,13 +167,13 @@ async function shotBoth(page, base) {
       await shotBoth(page, '02-wizard-krok2-typ');
       await page.locator('#ml-studio-wiz-next').click();
 
-      // Krok 3: dane — upload CSV przez natywny input tf-file-input
+      // Krok 3: dane - upload CSV przez natywny input tf-file-input
       await page.waitForSelector('#ml-studio-wiz-file', { timeout: 10000 });
       const nativeFile = page.locator('#ml-studio-wiz-file input.tf-file-input-native').first();
       await nativeFile.waitFor({ state: 'attached', timeout: 10000 });
       await nativeFile.setInputFiles(CSV);
       // Playwright setInputFiles na ukrytym natywnym input nie zawsze wyzwala własny
-      // `change` tf-file-input — dorzucamy CustomEvent(change, detail.files), na który
+      // `change` tf-file-input - dorzucamy CustomEvent(change, detail.files), na który
       // nasłuchuje kreator (ml-studio.js: byId('ml-studio-wiz-file').on('change')).
       await page.evaluate(() => {
         const fi = document.querySelector('#ml-studio-wiz-file');
@@ -208,7 +208,7 @@ async function shotBoth(page, base) {
 
       if (outcome !== 'tabs' || !(await page.locator('#ml-studio-tabs').count())) {
         step('2. Kreator → projekt ft_llm "FT Capstone" + upload CSV', false,
-          `Backend odrzucił utworzenie projektu. Toast UI: "${toastTxt || '(brak — cicha porażka)'}"`);
+          `Backend odrzucił utworzenie projektu. Toast UI: "${toastTxt || '(brak - cicha porażka)'}"`);
         throw new Error(`Tworzenie projektu nie powiodło się (toast="${toastTxt}")`);
       }
 
@@ -311,7 +311,7 @@ async function shotBoth(page, base) {
       throw e;
     }
 
-    // ---- Krok 3c: zakładka Modele — model widoczny ----
+    // ---- Krok 3c: zakładka Modele - model widoczny ----
     let modelName = '';
     try {
       const modelsTab = page.locator('#ml-studio-tabs tf-tab[label="Modele"]');
@@ -347,7 +347,7 @@ async function shotBoth(page, base) {
       await exportBtn.waitFor({ state: 'attached', timeout: 10000 });
       await exportBtn.click();
 
-      // Modal eksportu — outtype q8_0 jest domyślny; klik Eksportuj.
+      // Modal eksportu - outtype q8_0 jest domyślny; klik Eksportuj.
       await page.waitForSelector('#ml-studio-export-start', { timeout: 10000 });
       await page.waitForTimeout(300);
       await shotBoth(page, '10-modal-eksport');
@@ -368,7 +368,7 @@ async function shotBoth(page, base) {
       facts.ggufSize = exp.size;
       await shotBoth(page, '11-eksport-wynik');
 
-      const pass = !!exp.path && exp.path !== '—';
+      const pass = !!exp.path && exp.path !== '-';
       step('4. Eksport GGUF q8_0 → succeeded', pass,
         `ścieżka="${exp.path}" rozmiar="${exp.size}"`);
     } catch (e) {
@@ -407,7 +407,7 @@ async function shotBoth(page, base) {
       const alias = facts.alias;
       if (!alias) throw new Error('brak aliasu z kroku 5');
 
-      // Mint API key dla power1 (sha256 = hash_api_key) — REST /v1/* go wymaga.
+      // Mint API key dla power1 (sha256 = hash_api_key) - REST /v1/* go wymaga.
       const apiKey = `tf-e2e-capstone-${Date.now()}`;
       const apiHash = crypto.createHash('sha256').update(apiKey).digest('hex');
       const apiPrefix = apiKey.slice(0, 8);
@@ -418,7 +418,7 @@ async function shotBoth(page, base) {
       );
       facts.apiKey = apiPrefix + '…';
 
-      // Embedded ładowanie GGUF może potrwać — polling do ~90s.
+      // Embedded ładowanie GGUF może potrwać - polling do ~90s.
       let answer = '';
       let lastErr = '';
       const deadline = Date.now() + 95000;
@@ -442,7 +442,7 @@ async function shotBoth(page, base) {
           }
           lastErr = out.slice(0, 200);
           if (/model.*not.*found|nie.*znalezion/i.test(out)) {
-            // model jeszcze się ładuje — czekaj.
+            // model jeszcze się ładuje - czekaj.
           }
         } catch (e) { lastErr = String(e.message).slice(0, 200); }
         await page.waitForTimeout(4000);
@@ -473,7 +473,7 @@ async function shotBoth(page, base) {
     console.log(`  odpowiedź FT: ${facts.ftAnswer || '(brak)'}`);
 
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     console.log(`NAZWA PROJEKTU: ${PROJECT_NAME}`);

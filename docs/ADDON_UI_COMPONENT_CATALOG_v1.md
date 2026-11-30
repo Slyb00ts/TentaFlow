@@ -1,18 +1,18 @@
 # Addon UI Component Catalog v1
 
-> Status: **v1.0 — zaakceptowany przez codex review (7 rund)** (2026-05-21)
+> Status: **v1.0 - zaakceptowany przez codex review (7 rund)** (2026-05-21)
 > Owner: addon platform team
 > Companion: `ADDON_BINARY_PROTOCOL_v1.md` (wire protocol)
 > `catalog_version: 1`
 
-## ⚠ Implementation Directives — MUST be followed
+## ⚠ Implementation Directives - MUST be followed
 
 Pełne dyrektywy w `ADDON_BINARY_PROTOCOL_v1.md` §"Implementation Directives". Podsumowanie:
 
 1. **Production-ready, NOT MVP.** Każdy commit ready do produkcji.
-2. **Zero stubów** — żadnych `todo!()`, `unimplemented!()`, mock responses, fake values, empty bodies, scaffolding.
+2. **Zero stubów** - żadnych `todo!()`, `unimplemented!()`, mock responses, fake values, empty bodies, scaffolding.
 3. **Zero backward compatibility.** Stare komponenty (`tf-button`, `tf-input`, etc. + obecny `addon-app.js` renderer + `tentaflow-ui-schema` w obecnej formie) są **usuwane** podczas implementacji nowych. Brak aliasów, brak feature flags.
-4. **Usuwaj stary kod razem z nowym** — każdy migration commit usuwa stary kod w tym samym commicie.
+4. **Usuwaj stary kod razem z nowym** - każdy migration commit usuwa stary kod w tym samym commicie.
 5. **Single source of truth = `tentaflow-sdk-spec` + canonical manifest.** Brak duplikatów.
 6. **Brak parallel-stack scaffolding.** Stary i nowy nie istnieją obok siebie.
 7. **Fix dokument przed implementacją** jeśli wymaganie się zmienia.
@@ -172,7 +172,7 @@ BindSpec (deklaracja reactivnego bindingu na komponencie):
 
 ### 1.5 Cross-referenced types
 
-**Optional-field convention** (powtórzenie z protokołu §4): pola oznaczone `or null` w schemach §1.5 są encodowane jako **klucz nieobecny** w CBOR mapie gdy wartość = None. CBOR `null` (0xf6) NIE jest emitowany; decodery odrzucają explicit null. Dla pól `action_id` / `local_action` w `BreadcrumbItem` i `SidebarItem`: wzajemnie wykluczające się — dokładnie jedno (lub żadne) może być obecne; obecność obu naraz → reject na decode.
+**Optional-field convention** (powtórzenie z protokołu §4): pola oznaczone `or null` w schemach §1.5 są encodowane jako **klucz nieobecny** w CBOR mapie gdy wartość = None. CBOR `null` (0xf6) NIE jest emitowany; decodery odrzucają explicit null. Dla pól `action_id` / `local_action` w `BreadcrumbItem` i `SidebarItem`: wzajemnie wykluczające się - dokładnie jedno (lub żadne) może być obecne; obecność obu naraz → reject na decode.
 
 Następujące types są używane jako pola w wielu komponentach. Dwie kategorie:
 
@@ -184,7 +184,7 @@ Następujące types są używane jako pola w wielu komponentach. Dwie kategorie:
 - **Inline form** (`InlineChip`, `InlineBadge`): prosta struct bez tag/id/handlers, używana w polach takich jak `Header.meta_chips: array<InlineChip>` lub `MenuItem.badge: InlineBadge or null`. Wbudowane formy są przedstawione w sekcji "Uproszczone inline forms" poniżej.
 - **Component form** (`ComponentRef<Chip>` z tag 0x020B, `ComponentRef<Badge>` z tag 0x020A): pełen Component z handlerami, używany jako child w layoutach (np. w `Cluster.children`).
 
-Pole katalogu MUSI explicit wybrać jedną z tych form. Validator strict porównuje — wymieszanie odrzucane.
+Pole katalogu MUSI explicit wybrać jedną z tych form. Validator strict porównuje - wymieszanie odrzucane.
 
 **Uproszczone inline forms (dozwolone w polach inline struct types):**
 
@@ -196,7 +196,7 @@ Badge (uproszczona inline form, gdy używana w polu MenuItem.badge / NavTab.badg
   count: BindRef<u32> or null
   icon: IconRef or null
   pulse: bool
-  # NIE ma tag/id/handlers — jest pure inline strukturalny
+  # NIE ma tag/id/handlers - jest pure inline strukturalny
 
 Chip (uproszczona inline form, gdy używana w polu Header.meta_chips itd.):
   variant: ChipVariant
@@ -277,7 +277,7 @@ EdgeValues:                                                                 // p
   1: right           SpaceValue or null
   2: bottom          SpaceValue or null
   3: left            SpaceValue or null
-  // Skróty all/x/y rozwiązują buildery SDK — wire niesie wyłącznie krawędzie.
+  // Skróty all/x/y rozwiązują buildery SDK - wire niesie wyłącznie krawędzie.
 
 BorderEdges:
   0: top             BorderSide or null
@@ -346,7 +346,7 @@ ChartTooltip:
 BreadcrumbItem:
   label: BindRef<tstr>
   icon: IconRef or null
-  action_id: tstr or null                                                   // jeśli klikabilny — backend Action
+  action_id: tstr or null                                                   // jeśli klikabilny - backend Action
   local_action: LocalAction or null                                         // alternatywa do action_id (jeden z dwóch)
   is_current: bool                                                          // last item, not clickable
 
@@ -590,7 +590,7 @@ HeatmapBucket:
   label: BindRef<tstr> or null
 
 GaugeThreshold:
-  value: f64                                                                // straight numeric field — f64 dla Value-roundtrip compatibility
+  value: f64                                                                // straight numeric field - f64 dla Value-roundtrip compatibility
   tone: Tone
   label: BindRef<tstr> or null
 
@@ -705,16 +705,16 @@ ChartAxisScale (enum, tstr):
 **Konwencja typów w polach komponentów (strict, no shortcuts):**
 
 Każde pole musi explicit deklarować:
-- `IconRef`, `AvatarRef`, `BreadcrumbItem`, `MenuItem`, `Badge` (inline), `Chip` (inline), … — **inline struct** (CBOR map bez tag/id)
-- `ComponentRef<X>` (gdzie X = nazwa komponentu Component-instance, np. `ComponentRef<Button>`) — pełen Component z odpowiednim `tag` (`Component.tag == tag_of(X)`)
+- `IconRef`, `AvatarRef`, `BreadcrumbItem`, `MenuItem`, `Badge` (inline), `Chip` (inline), … - **inline struct** (CBOR map bez tag/id)
+- `ComponentRef<X>` (gdzie X = nazwa komponentu Component-instance, np. `ComponentRef<Button>`) - pełen Component z odpowiednim `tag` (`Component.tag == tag_of(X)`)
 
-**Brak skrótów** w v1.0. Wszystkie pola w katalogu używają explicit `ComponentRef<X>` lub `InlineX`. Generator `tentaflow-sdk-gen` enforce'uje wymóg — emit'uje błąd jeśli zobaczy bare `Button` / `Chip` / `Select` itd. w polu komponentu (bez `ComponentRef<...>` lub `Inline...` prefiksu).
+**Brak skrótów** w v1.0. Wszystkie pola w katalogu używają explicit `ComponentRef<X>` lub `InlineX`. Generator `tentaflow-sdk-gen` enforce'uje wymóg - emit'uje błąd jeśli zobaczy bare `Button` / `Chip` / `Select` itd. w polu komponentu (bez `ComponentRef<...>` lub `Inline...` prefiksu).
 
 **Aliasy w v1.0:**
 - `InlineBadge` = Badge w inline form (§1.5), `InlineChip` = Chip w inline form (§1.5)
 - `ComponentRef<X>` = pełen Component instance z `tag == tag_of(X)`
 
-Validator porównuje strict — jeśli pole oczekuje inline Chip ale dostanie pełen Component z tagiem 0x020B → reject. Odwrotnie też.
+Validator porównuje strict - jeśli pole oczekuje inline Chip ale dostanie pełen Component z tagiem 0x020B → reject. Odwrotnie też.
 
 ### 1.55 Event payloads per EventKind
 
@@ -862,7 +862,7 @@ Component (CBOR map z integer keys):
 ```
 
 ```
-EventKind (canonical enum, tstr — definicja używana przez protokół i katalog):
+EventKind (canonical enum, tstr - definicja używana przez protokół i katalog):
   # podstawowe interakcje
   "click" | "double_click" | "long_press" | "context_menu"
   # form
@@ -926,7 +926,7 @@ Visibility:
 
 Sztywny layout, addon wypełnia sloty + parametry. Te komponenty narzucają wygląd całkowicie.
 
-### 0x0001 — `Header`
+### 0x0001 - `Header`
 
 Top-of-page identifier addona/sekcji (jak na mockup TentaVision).
 
@@ -943,7 +943,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0002 — `PageHeader`
+### 0x0002 - `PageHeader`
 
 Generic page-level header (większy niż Header).
 
@@ -957,7 +957,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0003 — `EmptyState`
+### 0x0003 - `EmptyState`
 
 Brak danych / pierwsze użycie ekran.
 
@@ -972,7 +972,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0004 — `SectionHeader`
+### 0x0004 - `SectionHeader`
 
 Nagłówek wewnątrz panelu/karty.
 
@@ -985,7 +985,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0005 — `Toolbar`
+### 0x0005 - `Toolbar`
 
 Bar z search + filters + segmented + actions.
 
@@ -1000,7 +1000,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0006 — `AppShell`
+### 0x0006 - `AppShell`
 
 Top-level layout dla addon application panels (sidebar + content).
 
@@ -1014,7 +1014,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0007 — `LoginShell`
+### 0x0007 - `LoginShell`
 
 Centred container dla login/auth flows.
 
@@ -1028,7 +1028,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0008 — `ErrorBoundary`
+### 0x0008 - `ErrorBoundary`
 
 Standardized error display.
 
@@ -1042,7 +1042,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0009 — `WelcomeHero`
+### 0x0009 - `WelcomeHero`
 
 Onboarding/welcome screen z dużą grafiką + CTA.
 
@@ -1051,12 +1051,12 @@ Fields:
   0: illustration    IconRef                        // duża ikona/illustracja
   1: title           BindRef<tstr>
   2: subtitle        BindRef<tstr>
-  3: features        array<FeatureItem>             // max 5 — { icon, title, description }
+  3: features        array<FeatureItem>             // max 5 - { icon, title, description }
   4: primary_action  ComponentRef<Button>
   5: secondary_action ComponentRef<Button> or null
 ```
 
-### 0x000A — `StatGroup`
+### 0x000A - `StatGroup`
 
 Grid 2-6 StatCard'ów z synced spacing.
 
@@ -1068,7 +1068,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x000B — `WizardShell`
+### 0x000B - `WizardShell`
 
 Multi-step wizard layout.
 
@@ -1083,7 +1083,7 @@ Handlers:
   "step_change":   Handler                         // emitted gdy current_step_id się zmienia
 ```
 
-### 0x000C — `Inspector`
+### 0x000C - `Inspector`
 
 Right-rail detail panel (jak Figma right panel).
 
@@ -1103,7 +1103,7 @@ Handlers: none
 
 Free-form composition. Addon układa kompozycje, każdy primitive ma sztywne style.
 
-### 0x0101 — `Flex`
+### 0x0101 - `Flex`
 
 Flex container z explicit flex spec.
 
@@ -1118,11 +1118,11 @@ Fields:
   6: padding         Spacing or null
   7: background      BackgroundToken or null        // "none" | "subtle" | "muted" | "accent"
   8: radius          RadiusToken or null
-  9: style           BoxStyle or null               // §1.5 — nadpisuje pola tokenowe
+  9: style           BoxStyle or null               // §1.5 - nadpisuje pola tokenowe
 Handlers: none
 ```
 
-### 0x0102 — `Grid`
+### 0x0102 - `Grid`
 
 CSS Grid container.
 
@@ -1147,7 +1147,7 @@ GridCol (discriminated union, always CBOR map z `kind`):
   - { kind: "px", value: u32 }
 ```
 
-### 0x0103 — `Stack`
+### 0x0103 - `Stack`
 
 Vertical Flex column z wbudowanymi defaults (gap="md", align="stretch").
 
@@ -1161,7 +1161,7 @@ Fields:
   5: style           BoxStyle or null               // §1.5
 ```
 
-### 0x0104 — `Cluster`
+### 0x0104 - `Cluster`
 
 Horizontal flow z auto-wrap (chips, badges grouped naturally).
 
@@ -1173,7 +1173,7 @@ Fields:
   3: children        array<Component>
 ```
 
-### 0x0105 — `Split`
+### 0x0105 - `Split`
 
 2-column split z resizable divider.
 
@@ -1205,7 +1205,7 @@ SplitSize (discriminated union, always CBOR map z `kind`):
   - { kind: "percent", value: f64 }                                  // 0.0..=100.0 (finite, non-NaN)
 ```
 
-### 0x0106 — `Card`
+### 0x0106 - `Card`
 
 Generic container z paddingiem, border-radius, optional shadow.
 
@@ -1227,7 +1227,7 @@ Handlers:
   "click":           Handler (if clickable=true)
 ```
 
-### 0x0107 — `SectionCard`
+### 0x0107 - `SectionCard`
 
 Card z built-in SectionHeader.
 
@@ -1251,7 +1251,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0108 — `Divider`
+### 0x0108 - `Divider`
 
 Horizontal or vertical line.
 
@@ -1263,7 +1263,7 @@ Fields:
   3: label           BindRef<tstr> or null          // text in middle
 ```
 
-### 0x0109 — `Spacer`
+### 0x0109 - `Spacer`
 
 Empty space (preferred dla layout adjustments zamiast inline padding).
 
@@ -1273,7 +1273,7 @@ Fields:
   1: axis            SpacerAxis                     // "x" | "y" | "both"
 ```
 
-### 0x010A — `Sidebar`
+### 0x010A - `Sidebar`
 
 Vertical nav container (typowo dla AppShell.sidebar_slot).
 
@@ -1286,7 +1286,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x010B — `Tabs`
+### 0x010B - `Tabs`
 
 Horizontal tabs z content area.
 
@@ -1301,7 +1301,7 @@ Handlers:
   "select":          Handler                         // emitted z params { id: tstr }
 ```
 
-### 0x010C — `NavTabs`
+### 0x010C - `NavTabs`
 
 Page-level navigation tabs (różni się od Tabs że pełni rolę routingu, nie content swapping).
 
@@ -1315,7 +1315,7 @@ Handlers:
   "select":          Handler                         // emitted z params { id, panel_id }
 ```
 
-### 0x010D — `Collapsible`
+### 0x010D - `Collapsible`
 
 Expandable/collapsible section.
 
@@ -1330,7 +1330,7 @@ Handlers:
   "close":           Handler
 ```
 
-### 0x010E — `Accordion`
+### 0x010E - `Accordion`
 
 Wielokrotny Collapsible z mutex/multi-open behavior.
 
@@ -1341,7 +1341,7 @@ Fields:
   2: expanded_ids    BindRef<array<tstr>>
 ```
 
-### 0x010F — `Tooltip`
+### 0x010F - `Tooltip`
 
 Hover/focus popup z krótkim opisem.
 
@@ -1353,7 +1353,7 @@ Fields:
   3: max_width_px    u16
 ```
 
-### 0x0110 — `Breadcrumb`
+### 0x0110 - `Breadcrumb`
 
 Path navigation.
 
@@ -1364,7 +1364,7 @@ Fields:
   2: max_items       u8                             // collapse middle if exceeds (default 5)
 ```
 
-### 0x0111 — `Pagination`
+### 0x0111 - `Pagination`
 
 Page selector.
 
@@ -1378,14 +1378,14 @@ Handlers:
   "change":          Handler                         // params { page: u32 }
 ```
 
-### 0x0112 — `ScrollContainer`
+### 0x0112 - `ScrollContainer`
 
 Scrollable area z opcjonalnymi sticky headers.
 
 ```
 Fields:
   0: orientation     ScrollOrientation              // "vertical" | "horizontal" | "both"
-  1: height          DimensionToken                 // schema in §1.5 — always CBOR map z `kind`
+  1: height          DimensionToken                 // schema in §1.5 - always CBOR map z `kind`
   2: max_height      DimensionToken or null
   3: children        array<Component>
   4: sticky_header_slot tstr or null
@@ -1394,12 +1394,12 @@ Handlers:
   "scroll_end":      Handler                         // infinite scroll trigger
 ```
 
-### 0x0115 — `Box`
+### 0x0115 - `Box`
 
 Uniwersalny, przezroczysty kontener („div"): kontrola dziecka wewnątrz
 Flex/Cluster (grow/align_self/width/margin), pełne stylowanie pudełka przez
 `BoxStyle` (§1.5) i opcjonalne proste zachowanie flex dla własnych dzieci.
-Wszystkie pola opcjonalne — pusty Box renderuje się jako goły `div.tf-box`.
+Wszystkie pola opcjonalne - pusty Box renderuje się jako goły `div.tf-box`.
 
 ```
 Fields:
@@ -1409,7 +1409,7 @@ Fields:
   3: padding         Spacing or null                // token na wszystkie krawędzie
   4: margin          Spacing or null                // token na wszystkie krawędzie
   5: children        array<Component>
-  6: style           BoxStyle or null               // §1.5 — margin/padding/border/bg/radius/wymiary/overflow
+  6: style           BoxStyle or null               // §1.5 - margin/padding/border/bg/radius/wymiary/overflow
   7: direction       FlexDirection or null          // dowolne z 7-10 włącza display:flex
   8: gap             Spacing or null
   9: align           FlexAlign or null
@@ -1421,7 +1421,7 @@ Handlers: none
 
 ## 4. Data Display (0x0200–0x02FF)
 
-### 0x0201 — `Text`
+### 0x0201 - `Text`
 
 Pojedynczy string text.
 
@@ -1437,7 +1437,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0202 — `Heading`
+### 0x0202 - `Heading`
 
 Semantic heading (h1-h6).
 
@@ -1449,9 +1449,9 @@ Fields:
   3: align           TextAlign or null
 ```
 
-### 0x0203 — `Paragraph`
+### 0x0203 - `Paragraph`
 
-Multi-line text z markdown-light support (bold, italic, code inline, links — sanitized).
+Multi-line text z markdown-light support (bold, italic, code inline, links - sanitized).
 
 ```
 Fields:
@@ -1463,9 +1463,9 @@ Fields:
 Handlers: none
 ```
 
-### 0x0204 — `RichText`
+### 0x0204 - `RichText`
 
-Bardziej ograniczony niż Paragraph — sanitized HTML subset.
+Bardziej ograniczony niż Paragraph - sanitized HTML subset.
 
 ```
 Fields:
@@ -1475,7 +1475,7 @@ Fields:
   3: max_height_px   u16 or null                    // overflow scroll if exceeds
 ```
 
-### 0x0205 — `MonoBlock`
+### 0x0205 - `MonoBlock`
 
 Preformatted text (no syntax highlighting).
 
@@ -1487,7 +1487,7 @@ Fields:
   3: copyable        bool                            // top-right copy button
 ```
 
-### 0x0206 — `CodeBlock`
+### 0x0206 - `CodeBlock`
 
 Z syntax highlighting.
 
@@ -1501,7 +1501,7 @@ Fields:
   5: highlight_lines array<u32>
 ```
 
-### 0x0207 — `KeyValue`
+### 0x0207 - `KeyValue`
 
 2-column display (label : value list).
 
@@ -1513,7 +1513,7 @@ Fields:
   3: label_width     Spacing or null                 // dla "horizontal"
 ```
 
-### 0x0208 — `StatCard`
+### 0x0208 - `StatCard`
 
 Big-number metric card.
 
@@ -1532,7 +1532,7 @@ Handlers:
   "click":           Handler (if clickable)
 ```
 
-### 0x0209 — `Stat`
+### 0x0209 - `Stat`
 
 Smaller stat (jako pojedyncza wartość bez ramki).
 
@@ -1545,7 +1545,7 @@ Fields:
   4: size            StatSize                        // "sm" | "md" | "lg"
 ```
 
-### 0x020A — `Badge`
+### 0x020A - `Badge`
 
 Pill z text (status, count).
 
@@ -1560,7 +1560,7 @@ Fields:
   6: pulse           bool                              // animation
 ```
 
-### 0x020B — `Chip`
+### 0x020B - `Chip`
 
 Tag/filter chip (większy niż Badge, może być interactive).
 
@@ -1580,7 +1580,7 @@ Handlers:
   "remove":          Handler (jeśli removable)
 ```
 
-### 0x020C — `Tag`
+### 0x020C - `Tag`
 
 Static tag (read-only label, mniejszy niż Chip).
 
@@ -1591,7 +1591,7 @@ Fields:
   2: size            TagSize                          // "xs" | "sm" | "md"
 ```
 
-### 0x020D — `Avatar`
+### 0x020D - `Avatar`
 
 User avatar (image, initials, or icon).
 
@@ -1600,11 +1600,11 @@ Fields:
   0: source          AvatarSource                    // { kind: "image", ref: tstr } | { kind: "initials", initials: tstr } | { kind: "icon", icon: IconRef }
   1: size            AvatarSize                       // "xs" | "sm" | "md" | "lg" | "xl"
   2: shape           AvatarShape                      // "circle" | "rounded" | "square"
-  3: status          AvatarStatus or null             // "online" | "offline" | "busy" | "away" — small indicator
+  3: status          AvatarStatus or null             // "online" | "offline" | "busy" | "away" - small indicator
   4: tone            Tone or null                     // background dla initials/icon variants
 ```
 
-### 0x020E — `AvatarGroup`
+### 0x020E - `AvatarGroup`
 
 Stack of avatars with overflow.
 
@@ -1616,7 +1616,7 @@ Fields:
   3: size            AvatarSize
 ```
 
-### 0x020F — `BulletList`
+### 0x020F - `BulletList`
 
 Simple bullet/numbered list.
 
@@ -1628,7 +1628,7 @@ Fields:
   3: density         Density
 ```
 
-### 0x0210 — `Timeline`
+### 0x0210 - `Timeline`
 
 Chronological events display.
 
@@ -1643,7 +1643,7 @@ Handlers:
   "item_click":      Handler                           // params { id }
 ```
 
-### 0x0211 — `Table`
+### 0x0211 - `Table`
 
 Powerful data table.
 
@@ -1676,7 +1676,7 @@ TableColumn:
   id: tstr
   header: BindRef<tstr>
   field_path: array<PathSegment>                       // relative to row
-  width: TableColumnWidth                              // schema w §1.5 — always CBOR map z `kind`
+  width: TableColumnWidth                              // schema w §1.5 - always CBOR map z `kind`
   render: ColumnRender                                 // "text" | "number" | "currency" | "badge" | "chip" | "avatar" | "icon" | "stat" | "actions" | "custom_component"
   format: ValueFormat or null
   align: TextAlign or null
@@ -1684,7 +1684,7 @@ TableColumn:
   hidden_by_default: bool
 ```
 
-### 0x0212 — `List`
+### 0x0212 - `List`
 
 Wirtualna/non-virtualna lista (lżejsza niż Table).
 
@@ -1701,7 +1701,7 @@ Handlers:
   "item_click":      Handler                           // params { id, index }
 ```
 
-### 0x0213 — `Tree`
+### 0x0213 - `Tree`
 
 Hierarchical data tree.
 
@@ -1718,7 +1718,7 @@ Handlers:
   "select":          Handler
 ```
 
-### 0x0214 — `EmptyCell`
+### 0x0214 - `EmptyCell`
 
 Placeholder dla nullish values w listach/tabelach.
 
@@ -1727,7 +1727,7 @@ Fields:
   0: variant         EmptyCellVariant                 // "dash" | "em_dash" | "n_a" | "none" | "loading"
 ```
 
-### 0x0215 — `Sparkline`
+### 0x0215 - `Sparkline`
 
 Inline mini chart.
 
@@ -1741,7 +1741,7 @@ Fields:
   5: show_min_max    bool
 ```
 
-### 0x0216 — `LineChart`
+### 0x0216 - `LineChart`
 
 Full line chart.
 
@@ -1760,7 +1760,7 @@ Handlers:
   "range_select":    Handler                           // emit gdy zoom changes
 ```
 
-### 0x0217 — `BarChart`
+### 0x0217 - `BarChart`
 
 ```
 Fields:
@@ -1773,7 +1773,7 @@ Fields:
   6: height_px       u16
 ```
 
-### 0x0218 — `AreaChart`
+### 0x0218 - `AreaChart`
 
 Like LineChart ale z filled area below.
 
@@ -1794,7 +1794,7 @@ Handlers:
   "range_select":    Handler
 ```
 
-### 0x0219 — `PieChart`
+### 0x0219 - `PieChart`
 
 ```
 Fields:
@@ -1806,7 +1806,7 @@ Fields:
   5: height_px       u16
 ```
 
-### 0x021A — `StackedBar`
+### 0x021A - `StackedBar`
 
 Horizontal stacked bar (used for capacity displays).
 
@@ -1819,7 +1819,7 @@ Fields:
   4: height_px       u16
 ```
 
-### 0x021B — `Heatmap`
+### 0x021B - `Heatmap`
 
 Grid colored by value (mockup #39 z kamerami/godzinami).
 
@@ -1828,7 +1828,7 @@ Fields:
   0: rows            array<HeatmapRow>                // { id, label }
   1: columns         array<HeatmapColumn>             // { id, label }
   2: cells_path      StatePath                        // array<{ row_id, col_id, value, tone? }>
-  3: scale           HeatmapScale                     // schema w §1.5 — linear { min, max, color_from, color_to } | logarithmic { min, max, base } | categorical { buckets: array<HeatmapBucket{threshold, tone, label?}> }
+  3: scale           HeatmapScale                     // schema w §1.5 - linear { min, max, color_from, color_to } | logarithmic { min, max, base } | categorical { buckets: array<HeatmapBucket{threshold, tone, label?}> }
   4: legend_position HeatmapLegendPosition            // "top_right" | "bottom" | "none"
   5: cell_size_px    u16
   6: tooltip         bool
@@ -1837,15 +1837,15 @@ Handlers:
   "cell_hover":      Handler
 ```
 
-### 0x021C — `Gauge`
+### 0x021C - `Gauge`
 
 Circular/arc gauge.
 
 ```
 Fields:
   0: value           BindRef<f64>
-  1: min             f64                              // naked numeric — f64 dla Value-roundtrip
-  2: max             f64                              // naked numeric — f64
+  1: min             f64                              // naked numeric - f64 dla Value-roundtrip
+  2: max             f64                              // naked numeric - f64
   3: thresholds      array<GaugeThreshold>            // { value: f64, tone, label? }
   4: variant         GaugeVariant                     // "circular" | "arc" | "semi"
   5: label           BindRef<tstr> or null
@@ -1853,14 +1853,14 @@ Fields:
   7: size_px         u16
 ```
 
-### 0x021D — `ProgressBar`
+### 0x021D - `ProgressBar`
 
 Linear progress (different from Gauge).
 
 ```
 Fields:
   0: value           BindRef<f64>                     // 0..1 or 0..max
-  1: max             f64                              // default 1.0 (naked numeric — f64 dla Value-roundtrip)
+  1: max             f64                              // default 1.0 (naked numeric - f64 dla Value-roundtrip)
   2: variant         ProgressVariant                   // "default" | "striped" | "indeterminate"
   3: tone            Tone
   4: show_label      bool
@@ -1868,7 +1868,7 @@ Fields:
   6: size            ProgressSize                      // "xs" | "sm" | "md" | "lg"
 ```
 
-### 0x021E — `RatingDisplay`
+### 0x021E - `RatingDisplay`
 
 Star/heart/numeric rating display.
 
@@ -1881,7 +1881,7 @@ Fields:
   4: precision       RatingPrecision                   // "full" | "half" | "decimal"
 ```
 
-### 0x021F — `Diff`
+### 0x021F - `Diff`
 
 Text diff display.
 
@@ -1895,7 +1895,7 @@ Fields:
   5: show_line_numbers bool
 ```
 
-### 0x0220 — `Markdown`
+### 0x0220 - `Markdown`
 
 Trusted markdown source render (różni się od Paragraph że pozwala na headings, lists, tables, code blocks).
 
@@ -1911,7 +1911,7 @@ Fields:
   3: link_target     LinkTarget                       // "self" | "blank_via_command"
 ```
 
-### 0x0221 — `DataDefinitionList`
+### 0x0221 - `DataDefinitionList`
 
 `<dl>` semantic list (term/definition pairs).
 
@@ -1921,7 +1921,7 @@ Fields:
   1: layout          DlLayout                         // "stacked" | "two_column"
 ```
 
-### 0x0222 — `JsonViewer`
+### 0x0222 - `JsonViewer`
 
 Read-only JSON tree explorer.
 
@@ -1933,9 +1933,9 @@ Fields:
   3: searchable      bool
 ```
 
-### 0x0223 — `CalendarMonth`
+### 0x0223 - `CalendarMonth`
 
-Static month view (no editing — for date_picker use form component).
+Static month view (no editing - for date_picker use form component).
 
 ```
 Fields:
@@ -1947,7 +1947,7 @@ Handlers:
   "day_click":       Handler                           // params { date }
 ```
 
-### 0x0225 — `VisuallyHidden`
+### 0x0225 - `VisuallyHidden`
 
 A11y-only text/content (screen-reader-only). Wizualnie ukryte, ale obecne w accessibility tree.
 
@@ -1958,7 +1958,7 @@ Fields:
 Handlers: none
 ```
 
-### 0x0226 — `LiveRegion` (Rust type: `LiveRegionComponent`)
+### 0x0226 - `LiveRegion` (Rust type: `LiveRegionComponent`)
 
 Stand-alone live region dla status announcements (różni się od inline ARIA live na komponencie). Typed Rust struct nazwany `LiveRegionComponent` żeby uniknąć kolizji z `LiveRegion` token enum (§1.1).
 
@@ -1973,9 +1973,9 @@ Fields:
 Handlers: none
 ```
 
-Use case: addon chce announce'ować "Zapisano kamerę C-25" do screen readerów po backend action — bez tworzenia visible toast.
+Use case: addon chce announce'ować "Zapisano kamerę C-25" do screen readerów po backend action - bez tworzenia visible toast.
 
-### 0x0224 — `Image`
+### 0x0224 - `Image`
 
 Inline image z signed_url_ref.
 
@@ -1986,7 +1986,7 @@ Fields:
   2: width           DimensionToken or null
   3: height          DimensionToken or null
   4: fit             ImageFit                         // "cover" | "contain" | "fill" | "none"
-  5: aspect_ratio    AspectRatio or null              // schema in §1.5 — always CBOR map z `kind`
+  5: aspect_ratio    AspectRatio or null              // schema in §1.5 - always CBOR map z `kind`
   6: radius          RadiusToken or null
   7: clickable       bool
   8: lazy_load       bool
@@ -1998,7 +1998,7 @@ Handlers:
 
 ## 5. Form (0x0300–0x03FF)
 
-### 0x0301 — `Input`
+### 0x0301 - `Input`
 
 Text input (single line).
 
@@ -2045,7 +2045,7 @@ ValidationRule (enum):
   - { kind: "custom", id: tstr }                       // addon defines custom validator
 ```
 
-### 0x0302 — `Textarea`
+### 0x0302 - `Textarea`
 
 Multi-line input.
 
@@ -2074,7 +2074,7 @@ Handlers:
   "blur":            Handler
 ```
 
-### 0x0303 — `Select`
+### 0x0303 - `Select`
 
 Single-value dropdown.
 
@@ -2094,7 +2094,7 @@ Handlers:
   "change":          Handler                          // params { value }
 ```
 
-### 0x0304 — `MultiSelect`
+### 0x0304 - `MultiSelect`
 
 Multi-value chip-based select.
 
@@ -2116,7 +2116,7 @@ Handlers:
   "change":          Handler                          // params { selected: array<SelectValue> }
 ```
 
-### 0x0305 — `Combobox`
+### 0x0305 - `Combobox`
 
 Filterable input z autocomplete.
 
@@ -2141,7 +2141,7 @@ Handlers:
   "input":           Handler                          // emitted on each filter keystroke
 ```
 
-### 0x0306 — `Autocomplete`
+### 0x0306 - `Autocomplete`
 
 Like Combobox ale z free_input always true i remote search default.
 
@@ -2156,7 +2156,7 @@ Fields:
   6: label           BindRef<tstr> or null
 ```
 
-### 0x0307 — `SearchBox`
+### 0x0307 - `SearchBox`
 
 Specialized search input (for toolbars).
 
@@ -2170,7 +2170,7 @@ Fields:
   5: on_search_action_id tstr or null                // backend action
 ```
 
-### 0x0308 — `TagInput`
+### 0x0308 - `TagInput`
 
 Multiple values displayed as chips inside input.
 
@@ -2184,7 +2184,7 @@ Fields:
   5: dedupe          bool
 ```
 
-### 0x0309 — `MentionInput`
+### 0x0309 - `MentionInput`
 
 Like Textarea ale z @ trigger dla mention autocomplete.
 
@@ -2197,7 +2197,7 @@ Fields:
   4: placeholder     BindRef<tstr> or null
 ```
 
-### 0x030A — `Toggle`
+### 0x030A - `Toggle`
 
 Switch (on/off).
 
@@ -2214,7 +2214,7 @@ Handlers:
   "change":          Handler                          // params { value: bool }
 ```
 
-### 0x030B — `Checkbox`
+### 0x030B - `Checkbox`
 
 Standard checkbox z label.
 
@@ -2228,7 +2228,7 @@ Fields:
   5: size            CheckboxSize
 ```
 
-### 0x030C — `Radio`
+### 0x030C - `Radio`
 
 Single radio button.
 
@@ -2241,7 +2241,7 @@ Fields:
   4: disabled        BindRef<bool> or null
 ```
 
-### 0x030D — `RadioGroup`
+### 0x030D - `RadioGroup`
 
 Group of Radios z shared state.
 
@@ -2254,7 +2254,7 @@ Fields:
   4: density         Density
 ```
 
-### 0x030E — `RadioCardGroup`
+### 0x030E - `RadioCardGroup`
 
 Like RadioGroup ale options są pełne karty (with icon + title + description).
 
@@ -2266,7 +2266,7 @@ Fields:
   3: variant         RadioCardVariant                // "default" | "compact" | "feature"
 ```
 
-### 0x030F — `Slider`
+### 0x030F - `Slider`
 
 Single-handle slider.
 
@@ -2286,7 +2286,7 @@ Handlers:
   "commit":          Handler                         // on release
 ```
 
-### 0x0310 — `RangeSlider`
+### 0x0310 - `RangeSlider`
 
 Two-handle slider (min/max).
 
@@ -2308,7 +2308,7 @@ Handlers:
   "commit":          Handler
 ```
 
-### 0x0311 — `SliderRow`
+### 0x0311 - `SliderRow`
 
 Inline slider z label/value display po prawej.
 
@@ -2328,7 +2328,7 @@ Handlers:
   "commit":          Handler
 ```
 
-### 0x0312 — `NumericInput`
+### 0x0312 - `NumericInput`
 
 Number input with up/down spinners.
 
@@ -2346,7 +2346,7 @@ Fields:
   9: locale_aware    bool                             // decimal separator from locale
 ```
 
-### 0x0313 — `CurrencyInput`
+### 0x0313 - `CurrencyInput`
 
 Specialized NumericInput dla currency.
 
@@ -2367,7 +2367,7 @@ Handlers:
   "change":          Handler
 ```
 
-### 0x0314 — `DatePicker`
+### 0x0314 - `DatePicker`
 
 Single date select.
 
@@ -2385,7 +2385,7 @@ Fields:
   9: placeholder     BindRef<tstr> or null
 ```
 
-### 0x0315 — `DateRangePicker`
+### 0x0315 - `DateRangePicker`
 
 Two dates (from/to).
 
@@ -2408,7 +2408,7 @@ Handlers:
   "change":          Handler
 ```
 
-### 0x0316 — `TimePicker`
+### 0x0316 - `TimePicker`
 
 ```
 Fields:
@@ -2419,7 +2419,7 @@ Fields:
   4: label           BindRef<tstr> or null
 ```
 
-### 0x0317 — `DateTimePicker`
+### 0x0317 - `DateTimePicker`
 
 Combined date + time.
 
@@ -2441,7 +2441,7 @@ Handlers:
   "change":          Handler
 ```
 
-### 0x0318 — `FileInput`
+### 0x0318 - `FileInput`
 
 File picker (single or multiple).
 
@@ -2454,7 +2454,7 @@ Fields:
   4: multiple        bool
   5: drag_and_drop   bool
   6: capture         FileCapture or null              // mobile: "user" | "environment"
-  7: upload_action_id tstr                            // backend handler — receives Stream
+  7: upload_action_id tstr                            // backend handler - receives Stream
   8: label           BindRef<tstr> or null
   9: hint            BindRef<tstr> or null
 Handlers:
@@ -2464,7 +2464,7 @@ Handlers:
   "upload_error":    Handler
 ```
 
-### 0x0319 — `ColorPicker`
+### 0x0319 - `ColorPicker`
 
 ```
 Fields:
@@ -2475,7 +2475,7 @@ Fields:
   4: label           BindRef<tstr> or null
 ```
 
-### 0x031A — `FormField`
+### 0x031A - `FormField`
 
 Wrapper for any form input z labelem/hintem/error w jednolitej strukturze.
 
@@ -2489,7 +2489,7 @@ Fields:
   5: layout          FormFieldLayout                  // "stacked" | "horizontal"
 ```
 
-### 0x031B — `FormGroup`
+### 0x031B - `FormGroup`
 
 Group of FormFields z optional collapsible section header.
 
@@ -2503,7 +2503,7 @@ Fields:
   5: spacing         Spacing
 ```
 
-### 0x031C — `FormSection`
+### 0x031C - `FormSection`
 
 Like FormGroup but heavier (z divider + bigger heading).
 
@@ -2516,14 +2516,14 @@ Fields:
   4: divider_top     bool                              // default true
 ```
 
-### 0x031D — `Form`
+### 0x031D - `Form`
 
 Explicit form container z submit scope. Zbiera fields ze swoich descendants i emituje atomic submit event.
 
 ```
 Fields:
   0: children        array<Component>                 // form fields + sections + actions
-  1: scope_id        tstr                              // unique within panel — fields w innych Forms są ignored
+  1: scope_id        tstr                              // unique within panel - fields w innych Forms są ignored
   2: validators      array<FormValidator>             // form-level (cross-field) validators
   3: prevent_default_submit bool                       // block Enter submit (force explicit button click)
   4: layout          FormLayout                        // "stacked" | "horizontal" | "compact"
@@ -2546,7 +2546,7 @@ Fields w obrębie `<Form>` mają access do form scope (umożliwia odwołanie po 
 
 ## 6. Action (0x0400–0x04FF)
 
-### 0x0401 — `Button`
+### 0x0401 - `Button`
 
 Standard button (referenced as `Button` w innych komponentach).
 
@@ -2566,7 +2566,7 @@ Handlers:
   "click":           Handler                          // typically Backend or Both
 ```
 
-### 0x0402 — `IconButton`
+### 0x0402 - `IconButton`
 
 Button bez label, tylko icon.
 
@@ -2583,7 +2583,7 @@ Handlers:
   "click":           Handler
 ```
 
-### 0x0403 — `ButtonGroup`
+### 0x0403 - `ButtonGroup`
 
 Grouped buttons z shared style.
 
@@ -2594,7 +2594,7 @@ Fields:
   2: attached        bool                             // visually joined
 ```
 
-### 0x0404 — `LinkButton`
+### 0x0404 - `LinkButton`
 
 Looks like a link, behaves like a button.
 
@@ -2609,9 +2609,9 @@ Handlers:
   "click":           Handler
 ```
 
-### 0x0405 — `Link`
+### 0x0405 - `Link`
 
-Standard text link. **NIE ma raw `href`** — link wykorzystuje handlers + Command pipeline (zgodne z security model). Renderowany jako `<a>` z `href="#"` + click handler która emituje backend Action lub local Navigate.
+Standard text link. **NIE ma raw `href`** - link wykorzystuje handlers + Command pipeline (zgodne z security model). Renderowany jako `<a>` z `href="#"` + click handler która emituje backend Action lub local Navigate.
 
 ```
 Fields:
@@ -2626,7 +2626,7 @@ Handlers:
 
 External URLs są **zawsze** validated przez `Command::NavigateExternal` pipeline (protokół §13.2). Brak shortcut'u w komponencie Link.
 
-### 0x0406 — `MenuButton`
+### 0x0406 - `MenuButton`
 
 Button z dropdown menu.
 
@@ -2641,7 +2641,7 @@ Handlers:
   "select":          Handler                          // params { id }
 ```
 
-### 0x0407 — `Menu`
+### 0x0407 - `Menu`
 
 Standalone menu (typically inside Popover).
 
@@ -2653,7 +2653,7 @@ Handlers:
   "select":          Handler
 ```
 
-### 0x0408 — `ActionBar`
+### 0x0408 - `ActionBar`
 
 Bar of actions (right-aligned typically).
 
@@ -2665,7 +2665,7 @@ Fields:
   3: sticky          bool                             // sticks to bottom of container
 ```
 
-### 0x0409 — `SegmentedControl`
+### 0x0409 - `SegmentedControl`
 
 Toggle-like multi-option selector.
 
@@ -2679,7 +2679,7 @@ Handlers:
   "change":          Handler
 ```
 
-### 0x040A — `FilterChips`
+### 0x040A - `FilterChips`
 
 Row of selectable chips (search filter).
 
@@ -2693,7 +2693,7 @@ Handlers:
   "change":          Handler                          // params { selected_ids }
 ```
 
-### 0x040B — `WizardFooter`
+### 0x040B - `WizardFooter`
 
 Navigation footer dla wizardów (prev/next/cancel).
 
@@ -2706,7 +2706,7 @@ Fields:
   4: extra_actions   array<ComponentRef<Button>>                    // left side
 ```
 
-### 0x040C — `Fab`
+### 0x040C - `Fab`
 
 Floating action button.
 
@@ -2725,7 +2725,7 @@ Handlers:
 
 ## 7. Feedback (0x0500–0x05FF)
 
-### 0x0501 — `Alert`
+### 0x0501 - `Alert`
 
 Inline alert message.
 
@@ -2742,7 +2742,7 @@ Handlers:
   "dismiss":         Handler
 ```
 
-### 0x0502 — `Banner`
+### 0x0502 - `Banner`
 
 Full-width attention bar (typowo na górze strony).
 
@@ -2756,7 +2756,7 @@ Fields:
   5: position        BannerPosition                   // "top" | "inline"
 ```
 
-### 0x0503 — `Callout`
+### 0x0503 - `Callout`
 
 Inline note (lighter than Alert).
 
@@ -2765,10 +2765,10 @@ Fields:
   0: tone            Tone
   1: icon            IconRef or null
   2: title           BindRef<tstr> or null
-  3: content         array<Component>                 // body — paragraphs, lists
+  3: content         array<Component>                 // body - paragraphs, lists
 ```
 
-### 0x0504 — `Toast`
+### 0x0504 - `Toast`
 
 (Generated via Command::Toast, ale jako embedded inline display:)
 
@@ -2782,7 +2782,7 @@ Fields:
   5: action_id       tstr or null
 ```
 
-### 0x0505 — `Hint`
+### 0x0505 - `Hint`
 
 Subtle help text.
 
@@ -2793,7 +2793,7 @@ Fields:
   2: tone            Tone                             // typowo "muted"
 ```
 
-### 0x0506 — `Skeleton`
+### 0x0506 - `Skeleton`
 
 Loading placeholder.
 
@@ -2806,7 +2806,7 @@ Fields:
   4: lines           u8                               // dla "text" variant
 ```
 
-### 0x0507 — `Spinner`
+### 0x0507 - `Spinner`
 
 Loading spinner.
 
@@ -2818,7 +2818,7 @@ Fields:
   3: variant         SpinnerVariant                   // "default" | "ring" | "dots" | "bars"
 ```
 
-### 0x0508 — `LoadingBar`
+### 0x0508 - `LoadingBar`
 
 Top-of-page progress indicator.
 
@@ -2829,7 +2829,7 @@ Fields:
   2: tone            Tone
 ```
 
-### 0x0509 — `Modal`
+### 0x0509 - `Modal`
 
 Modal dialog (always w overlay slot).
 
@@ -2847,7 +2847,7 @@ Handlers:
   "close":           Handler
 ```
 
-### 0x050A — `Drawer`
+### 0x050A - `Drawer`
 
 Side panel (slides in from edge).
 
@@ -2863,7 +2863,7 @@ Handlers:
   "close":           Handler
 ```
 
-### 0x050B — `Popover`
+### 0x050B - `Popover`
 
 Floating panel anchored to component.
 
@@ -2876,7 +2876,7 @@ Fields:
   4: arrow           bool
 ```
 
-### 0x050C — `Sheet`
+### 0x050C - `Sheet`
 
 Bottom sheet (mobile-style, mounted in overlay).
 
@@ -2890,7 +2890,7 @@ Fields:
   5: dismissible     bool
 ```
 
-### 0x050D — `GateScreen`
+### 0x050D - `GateScreen`
 
 Full-screen permission/auth gate.
 
@@ -2903,7 +2903,7 @@ Fields:
   4: variant         GateVariant                      // "auth_required" | "permission_denied" | "rate_limited" | "maintenance"
 ```
 
-### 0x050F — `OfflineBanner`
+### 0x050F - `OfflineBanner`
 
 Specialized banner shown when connection lost.
 
@@ -2916,7 +2916,7 @@ Handlers:
   "retry":           Handler
 ```
 
-### 0x050E — `ConfirmationDialog`
+### 0x050E - `ConfirmationDialog`
 
 Specialized Modal dla destructive confirmations.
 
@@ -2941,7 +2941,7 @@ Handlers:
 
 Komponenty wymagające custom rendering (canvas, video, 3D, maps, code editor).
 
-### 0x0601 — `Canvas2D`
+### 0x0601 - `Canvas2D`
 
 Generic Canvas2D rendering surface z draw commands.
 
@@ -2977,9 +2977,9 @@ DrawCommand (enum):
   - { kind: "gradient", ... }
 ```
 
-### 0x0602 — `WebGLSurface`
+### 0x0602 - `WebGLSurface`
 
-WebGL2 rendering surface dla custom 3D/2D shaders. Ograniczona w v1 — addon dostarcza shaders i geometrię.
+WebGL2 rendering surface dla custom 3D/2D shaders. Ograniczona w v1 - addon dostarcza shaders i geometrię.
 
 ```
 Fields:
@@ -2997,23 +2997,23 @@ Handlers:
   "pointer_down":    Handler
   "pointer_move":    Handler
   "wheel":           Handler
-  "frame":           Handler                          // emitted before each render — addon updates uniforms
+  "frame":           Handler                          // emitted before each render - addon updates uniforms
 ```
 
 **Bezpieczeństwo i limity (enforce'owane przez frontend):**
-- GLSL shaders walidowane przez ANGLE shader validator (parse + statyczna analiza). Loop counters MUSZĄ mieć compile-time bounded iterations (no unbounded `while(true)`) — wymagane przez WebGL2 spec, dodatkowo wymuszane przez `loop_iteration_limit = 256` per loop.
+- GLSL shaders walidowane przez ANGLE shader validator (parse + statyczna analiza). Loop counters MUSZĄ mieć compile-time bounded iterations (no unbounded `while(true)`) - wymagane przez WebGL2 spec, dodatkowo wymuszane przez `loop_iteration_limit = 256` per loop.
 - Max textures per surface: 16. Max texture dimensions: 4096×4096. Max draw calls per frame: 1024.
 - Max buffer size: 32 MB per surface.
 - Frame rate cap 60 default; 120 wymaga user permission `webgl.high_framerate`.
-- **No readPixels access** dla addon code — frontend wykonuje rendering ale nie eksponuje pixel buffer addonowi (chroni przed canvas fingerprinting cross-content).
+- **No readPixels access** dla addon code - frontend wykonuje rendering ale nie eksponuje pixel buffer addonowi (chroni przed canvas fingerprinting cross-content).
 - WebGL extensions: tylko whitelisted (`EXT_color_buffer_float`, `OES_texture_float`, `WEBGL_compressed_texture_*`). Inne wymagają per-extension permission.
 - GPU watchdog: jeśli render frame > 100 ms → reset context, emituje `stream_error` event.
 - WebGL context loss handled gracefully (re-init on demand z `frame` event).
-- Brak cross-origin texture loading — wszystkie images muszą być z host `signed_url_ref`.
+- Brak cross-origin texture loading - wszystkie images muszą być z host `signed_url_ref`.
 
-### 0x0603 — `WGPUSurface`
+### 0x0603 - `WGPUSurface`
 
-WebGPU rendering surface — najnowsza GPU API, dla compute + advanced graphics. Ograniczona w v1.
+WebGPU rendering surface - najnowsza GPU API, dla compute + advanced graphics. Ograniczona w v1.
 
 ```
 Fields:
@@ -3042,13 +3042,13 @@ Handlers:
 - Max storage buffer per pipeline: 16 MB.
 - WebGPU adapter request gated user permission `webgpu.use` (per origin).
 - **Unsupported features → reject** (no silent fallback). Jeśli adapter nie wspiera deklarowanej feature, surface emituje `stream_error` z code.
-- `timestamp-query` feature wymaga osobnej permission `webgpu.timing` — risk side-channel timing leaks. Default off.
+- `timestamp-query` feature wymaga osobnej permission `webgpu.timing` - risk side-channel timing leaks. Default off.
 - `shader-f16` permission `webgpu.f16`.
 - Compute pipelines: max 8 dispatch calls per `frame` event, max dispatch size 65535×65535×64.
 - GPU watchdog: 100 ms timeout per frame. Repeated timeouts → context loss + addon notified.
-- Brak `mapAsync` z host pamięci do addona — addon nie czyta GPU buffers bezpośrednio.
+- Brak `mapAsync` z host pamięci do addona - addon nie czyta GPU buffers bezpośrednio.
 
-### 0x0604 — `VideoStream`
+### 0x0604 - `VideoStream`
 
 MSE-based fMP4 video player.
 
@@ -3069,7 +3069,7 @@ Handlers:
   "loaded":          Handler
 ```
 
-### 0x0605 — `LiveCameraTile`
+### 0x0605 - `LiveCameraTile`
 
 Specialized for surveillance camera live view (z statusem, FPS overlay, fullscreen).
 
@@ -3087,7 +3087,7 @@ Handlers:
   "fullscreen":      Handler
 ```
 
-### 0x0606 — `MapView`
+### 0x0606 - `MapView`
 
 Geographic map (Leaflet-based abstraction).
 
@@ -3110,7 +3110,7 @@ Handlers:
   "pan_end":         Handler
 ```
 
-### 0x0607 — `CodeEditor`
+### 0x0607 - `CodeEditor`
 
 CodeMirror-based code editor.
 
@@ -3135,7 +3135,7 @@ Handlers:
   "save_shortcut":   Handler                          // Ctrl+S
 ```
 
-### 0x0608 — `Terminal`
+### 0x0608 - `Terminal`
 
 Read-only terminal (xterm.js-based, no input).
 
@@ -3150,7 +3150,7 @@ Fields:
   6: max_buffer_lines u32                             // default 10000
 ```
 
-### 0x0609 — `Audio`
+### 0x0609 - `Audio`
 
 Audio player.
 
@@ -3167,7 +3167,7 @@ Handlers:
   "ended":           Handler
 ```
 
-### 0x060A — `IFrame`
+### 0x060A - `IFrame`
 
 Sandboxed iframe (dla embeddable content). Heavily restricted.
 
@@ -3187,14 +3187,14 @@ Fields:
 - Default sandbox = empty (no scripts, no forms). User explicit opt-in dla każdej permission.
 - **Forbidden sandbox tokens (NIGDY dozwolone):** `allow-same-origin` (would break addon isolation), `allow-top-navigation` (could escape addon UI), `allow-popups-to-escape-sandbox`.
 - **Allowed sandbox tokens (opt-in per addon manifest):** `allow-scripts`, `allow-forms`, `allow-popups` (sandboxed), `allow-modals`.
-- Cookies/storage: zawsze partitioned (CHIPS) — iframe nie współdzieli z parent ani z innym iframem.
+- Cookies/storage: zawsze partitioned (CHIPS) - iframe nie współdzieli z parent ani z innym iframem.
 - CSP: `frame-src` ograniczone do allowlisted hosts. Strict `script-src` w iframe context.
-- `postMessage` z iframe do parent: addon **nie** odbiera tych messages bezpośrednio. Jeśli potrzebne — frontend musi mieć explicit handler routing przez host signed message bus.
+- `postMessage` z iframe do parent: addon **nie** odbiera tych messages bezpośrednio. Jeśli potrzebne - frontend musi mieć explicit handler routing przez host signed message bus.
 - Referrer policy: domyślnie `no-referrer`.
 - Frame ancestors: iframe nie może embed'ować TentaFlow (anti-clickjacking).
 - Permissions Policy: kamera/mikrofon/geolocation default `none`, wymaga per-feature permission.
 
-### 0x060B — `ImageGallery`
+### 0x060B - `ImageGallery`
 
 Grid of images z lightbox.
 
@@ -3210,7 +3210,7 @@ Handlers:
   "image_click":     Handler                          // params { id }
 ```
 
-### 0x060C — `Carousel`
+### 0x060C - `Carousel`
 
 Slideshow.
 
@@ -3226,7 +3226,7 @@ Fields:
   7: gestures        CarouselGestures                 // "swipe" | "arrows_only" | "none"
 ```
 
-### 0x060D — `PdfViewer`
+### 0x060D - `PdfViewer`
 
 Inline PDF viewer.
 
@@ -3239,7 +3239,7 @@ Fields:
   4: searchable      bool
 ```
 
-### 0x060E — `FpsCounter`
+### 0x060E - `FpsCounter`
 
 Specialized small component dla telemetry overlay.
 
@@ -3250,7 +3250,7 @@ Fields:
   2: history_secs    u8                              // sparkline history
 ```
 
-### 0x060F — `StepProgress`
+### 0x060F - `StepProgress`
 
 Visual stepper for wizards.
 
@@ -3264,9 +3264,9 @@ Handlers:
   "step_click":      Handler
 ```
 
-### 0x0611 — `VirtualizedLog`
+### 0x0611 - `VirtualizedLog`
 
-Long-stream structured event log (różni się od Terminal — typed events, filterable, color-coded by level).
+Long-stream structured event log (różni się od Terminal - typed events, filterable, color-coded by level).
 
 ```
 Fields:
@@ -3302,7 +3302,7 @@ LogLevel (enum, tstr):
 
 Performance: virtualized scrolling (rendered only visible rows + ~10 buffer), efficient append, copy-on-write event buffer.
 
-### 0x0610 — `Stopwatch`
+### 0x0610 - `Stopwatch`
 
 Live timer display.
 
@@ -3313,12 +3313,12 @@ Fields:
   2: tone            Tone
 ```
 
-### 0x0612 — `AudioCapture`
+### 0x0612 - `AudioCapture`
 
 Mikrofon w panelu addona. Nagrywa wypowiedź użytkownika (push-to-talk lub VAD),
 uploaduje gotowy WAV przez kanał document-upload i emituje `action_id` z
 referencją nagrania (bajty audio NIGDY nie jadą w evencie). Host wymaga
-uprawnienia `audio.capture` — addon bez grantu nie dostaje audio (fail-closed).
+uprawnienia `audio.capture` - addon bez grantu nie dostaje audio (fail-closed).
 
 ```
 Fields:
@@ -3337,7 +3337,7 @@ Fields:
 
 Komponenty specyficzne dla TentaFlow lub klas addonów. Tag space available dla future expansion.
 
-### 0x0701 — `PermissionMatrix`
+### 0x0701 - `PermissionMatrix`
 
 Grid permissions × roles.
 
@@ -3353,7 +3353,7 @@ Handlers:
   "bulk_apply":      Handler
 ```
 
-### 0x0702 — `NetworkRuleEditor`
+### 0x0702 - `NetworkRuleEditor`
 
 Specjalizowany dla manifestowych network rules.
 
@@ -3368,7 +3368,7 @@ Handlers:
   "approve_rule":    Handler
 ```
 
-### 0x0703 — `RelationGraph`
+### 0x0703 - `RelationGraph`
 
 Graph visualization (Canvas 2D, force-directed) dla Contacts/CRM/Notes.
 
@@ -3379,14 +3379,14 @@ Fields:
   2: layout          GraphLayout                      // "force_directed" | "hierarchical" | "radial" | "manual"
   3: interactive     bool
   4: max_nodes       u32                              // cap dla performance
-  5: selected_path   StatePath or null                // bound tstr — id zaznaczonego noda; addon może sterować/kasować highlight bez re-renderu
+  5: selected_path   StatePath or null                // bound tstr - id zaznaczonego noda; addon może sterować/kasować highlight bez re-renderu
 Handlers:
   "node_click":      Handler                          // params { node_id }
   "edge_click":      Handler                          // params { edge_id }
   "deselect":        Handler                          // klik w tło wyczyścił zaznaczenie
 ```
 
-### 0x0704 — `AlarmFeed`
+### 0x0704 - `AlarmFeed`
 
 Real-time alarm/event feed.
 
@@ -3399,7 +3399,7 @@ Fields:
   4: filter_tones    array<Tone>                      // selected filters
 ```
 
-### 0x0705 — `WeeklyScheduleGrid`
+### 0x0705 - `WeeklyScheduleGrid`
 
 Calendar week view z events.
 
@@ -3416,7 +3416,7 @@ Handlers:
   "event_drop":      Handler                          // drag-drop reschedule
 ```
 
-### 0x0706 — `AccessMatrix`
+### 0x0706 - `AccessMatrix`
 
 Cells of users × resources access grants.
 
@@ -3433,7 +3433,7 @@ Handlers:
   "bulk_apply":      Handler
 ```
 
-### 0x0707 — `ReqCard`
+### 0x0707 - `ReqCard`
 
 Specialized card dla "requirement" displays (mockup #58 area).
 
@@ -3450,7 +3450,7 @@ Handlers:
   "click":           Handler
 ```
 
-### 0x0708 — `DecisionRow`
+### 0x0708 - `DecisionRow`
 
 Vertical row z multiple option cards.
 
@@ -3464,7 +3464,7 @@ Handlers:
   "select":          Handler
 ```
 
-### 0x0709 — `Inbox`
+### 0x0709 - `Inbox`
 
 Notification/message inbox feed.
 
@@ -3479,7 +3479,7 @@ Handlers:
   "mark_read":       Handler
 ```
 
-### 0x070A — `RuntimeStatusGrid`
+### 0x070A - `RuntimeStatusGrid`
 
 Dashboard tile grid dla runtime stats (mockup).
 
@@ -3514,7 +3514,7 @@ Każdy komponent jest validated po stronie core'a (decoded payload) i frontend (
 
 - Dodanie nowego komponentu → bump catalog_version, fields existing components bez zmian
 - Dodanie nowego pola do existing component → bump catalog_version, field MUST be optional
-- **Usunięcie komponentu lub zmiana semantyki** → bump major (catalog_version 2) — wymaga protokół_version bump też
+- **Usunięcie komponentu lub zmiana semantyki** → bump major (catalog_version 2) - wymaga protokół_version bump też
 - **Enum variant addition** → bump catalog_version, addons referring to old enums unaffected
 
 Wszystkie SDK MUSZĄ implementować catalog_version compatibility check przy handshake.
@@ -3526,7 +3526,7 @@ Catalog ma deterministyczny **wire-equivalent representation** który jest źró
 **Canonical catalog manifest** (osobny artefakt generowany przez `tentaflow-sdk-gen`):
 
 - Format: **CBOR Core Deterministic Encoding** (RFC 8949 §4.2.1, ten sam profil co protokół §2.1)
-- Zawartość: pełna lista komponentów z tag, name, field schema (typed), allowed handler events, accessibility constraints — wszystko jako structured data
+- Zawartość: pełna lista komponentów z tag, name, field schema (typed), allowed handler events, accessibility constraints - wszystko jako structured data
 - Excluded: markdown prose, comments, examples
 - Field ordering w manifeście: integer keys per komponent sorted ascending, components sorted by tag
 
@@ -3554,7 +3554,7 @@ Wysyłany w `ProtocolHello.capabilities_requested[]`. Core porównuje z własnym
 
 Wszystkie blockers ABI z poprzednich rund codex review **rozwiązane w v0.3**:
 
-- ✅ Cross-component types — explicit common types w §1.5
+- ✅ Cross-component types - explicit common types w §1.5
 - ✅ Brakujące komponenty: `Form` (0x031D), `VisuallyHidden` (0x0225), `LiveRegion` (0x0226), `VirtualizedLog` (0x0611), `OfflineBanner` (0x050F) dodane
 - ✅ Field-level ValidationRule (§1.5) explicit
 - ✅ EventPayload per EventKind (§1.55) explicit
@@ -3564,12 +3564,12 @@ Wszystkie blockers ABI z poprzednich rund codex review **rozwiązane w v0.3**:
 
 Pozostałe residual risks (jawne, do egzekwowania przez codegen i validator, nie blokujące implementacji):
 
-1. **Canonical manifest jest źródłem prawdy.** Ten dokument (markdown) jest **specyfikacją czytelną dla człowieka** — wartość binding ma `tentaflow-sdk-spec` Rust crate + wygenerowany przez `tentaflow-sdk-gen` `catalog-manifest/v1.cbor`. W każdym konflikcie dokument vs manifest → **manifest wygrywa**. Manifest jest commitowany do repo i versioned.
+1. **Canonical manifest jest źródłem prawdy.** Ten dokument (markdown) jest **specyfikacją czytelną dla człowieka** - wartość binding ma `tentaflow-sdk-spec` Rust crate + wygenerowany przez `tentaflow-sdk-gen` `catalog-manifest/v1.cbor`. W każdym konflikcie dokument vs manifest → **manifest wygrywa**. Manifest jest commitowany do repo i versioned.
 
-   **Stan w repo (2026-05-21):** stub directory `tentaflow-sdk-spec/` (z `README.md` + pusty `catalog-manifest/`) został utworzony. Pełny crate + wygenerowany `v1.cbor` powstaje w pierwszej iteracji implementacji Fazy 6 (krok 3 `Następne kroki`). Markdown spec (ten dokument) jest autoritative do momentu gdy manifest zostanie wygenerowany — wtedy autoritative source jest manifest.
-2. **WebGL/WGPU/Canvas2D enforcement po stronie frontend:** Core nie ma pełnego GPU stacku do walidacji shader limits — frontend (jako trusted execution environment dla rendering, ale untrusted dla user data input) enforce'uje. Mitygacja: shadery są validated po obu stronach (core robi parsing/static analysis przez naga/ANGLE bindings przed dispatch, frontend egzekwuje runtime limits). User-supplied data idąca przez addon→shader uniforms jest tylko czytana przez addon, nie pisana po frontend boundary.
-3. **DNS rebinding TOCTOU** dla `NavigateExternal` — accepted residual z opcjonalnym `proxy_mode = "always"` w manifeście jako mitygacja. Default `proxy_mode = "off"` (browser-side resolution).
-4. **Component count w tabeli §0.** Tabela podaje liczby — autoritative count jest w canonical manifest (`tentaflow-sdk-gen --emit catalog-stats`). Markdown tabela jest informational i może drift'ować +/-3 — implementator referuje do manifestu, nie tabeli.
+   **Stan w repo (2026-05-21):** stub directory `tentaflow-sdk-spec/` (z `README.md` + pusty `catalog-manifest/`) został utworzony. Pełny crate + wygenerowany `v1.cbor` powstaje w pierwszej iteracji implementacji Fazy 6 (krok 3 `Następne kroki`). Markdown spec (ten dokument) jest autoritative do momentu gdy manifest zostanie wygenerowany - wtedy autoritative source jest manifest.
+2. **WebGL/WGPU/Canvas2D enforcement po stronie frontend:** Core nie ma pełnego GPU stacku do walidacji shader limits - frontend (jako trusted execution environment dla rendering, ale untrusted dla user data input) enforce'uje. Mitygacja: shadery są validated po obu stronach (core robi parsing/static analysis przez naga/ANGLE bindings przed dispatch, frontend egzekwuje runtime limits). User-supplied data idąca przez addon→shader uniforms jest tylko czytana przez addon, nie pisana po frontend boundary.
+3. **DNS rebinding TOCTOU** dla `NavigateExternal` - accepted residual z opcjonalnym `proxy_mode = "always"` w manifeście jako mitygacja. Default `proxy_mode = "off"` (browser-side resolution).
+4. **Component count w tabeli §0.** Tabela podaje liczby - autoritative count jest w canonical manifest (`tentaflow-sdk-gen --emit catalog-stats`). Markdown tabela jest informational i może drift'ować +/-3 - implementator referuje do manifestu, nie tabeli.
 
 ## 14. Następne kroki
 

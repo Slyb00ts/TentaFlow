@@ -1,4 +1,4 @@
-// ===== File: arch.rs — declarative architecture registry: tensor roles + hyperparams =====
+// ===== File: arch.rs - declarative architecture registry: tensor roles + hyperparams =====
 //
 // Each supported architecture is described by an embedded RON file mapping
 // tensor-name templates (`{layer}` placeholder) to semantic weight roles for
@@ -63,9 +63,9 @@ pub enum WeightRole {
     OutputNorm,
     LmHead,
     /// Dzielniki częstotliwości rope (`rope_freqs`) używane przez warstwy
-    /// globalne Gemmy 4 — rope proporcjonalne. Tensor f32 o długości head_dim/2.
+    /// globalne Gemmy 4 - rope proporcjonalne. Tensor f32 o długości head_dim/2.
     RopeFreqs,
-    /// Norma PO bloku uwagi, przed rezydualem (rodzina Gemma — „sandwich norm”).
+    /// Norma PO bloku uwagi, przed rezydualem (rodzina Gemma - „sandwich norm”).
     PostAttnNorm,
     /// Norma PO bloku FFN, przed rezydualem (rodzina Gemma).
     PostFfwNorm,
@@ -74,7 +74,7 @@ pub enum WeightRole {
     /// MoE router (`ffn_gate_inp`): logits over experts, [n_expert, hidden].
     FfnGateInp,
     /// MoE stacked expert projections ([n_expert, inter, hidden] resp.
-    /// [n_expert, hidden, inter], quantized) — indexed per selected expert.
+    /// [n_expert, hidden, inter], quantized) - indexed per selected expert.
     FfnGateExps,
     FfnUpExps,
     FfnDownExps,
@@ -173,7 +173,7 @@ impl Hyperparams {
         }
     }
 
-    /// Liczba głowic KV warstwy `layer` — jak wyżej.
+    /// Liczba głowic KV warstwy `layer` - jak wyżej.
     pub fn n_kv_heads_at(&self, layer: usize) -> usize {
         match &self.alt_attn {
             Some(alt) if alt.sliding.get(layer).copied().unwrap_or(false) => alt.n_kv_heads_swa,
@@ -189,7 +189,7 @@ impl Hyperparams {
         }
     }
 
-    /// Największy `head_dim` w modelu — do wymiarowania buforów aktywacji,
+    /// Największy `head_dim` w modelu - do wymiarowania buforów aktywacji,
     /// które muszą pomieścić każdą warstwę.
     pub fn max_head_dim(&self) -> usize {
         match &self.alt_attn {
@@ -205,7 +205,7 @@ impl Hyperparams {
 
     /// Największa szerokość projekcji K (lub V) w modelu. Liczona per warstwa,
     /// bo największa liczba głowic i największy `head_dim` mogą być w RÓŻNYCH
-    /// warstwach — iloczyn maksimów zawyżyłby bufor.
+    /// warstwach - iloczyn maksimów zawyżyłby bufor.
     pub fn max_kv_dim(&self) -> usize {
         let global = self.n_kv_heads * self.head_dim;
         match &self.alt_attn {
@@ -217,7 +217,7 @@ impl Hyperparams {
     /// Geometria, na którą rozmiarowany jest cache KV: musi pomieścić
     /// NAJSZERSZĄ warstwę modelu. Przy naprzemiennej uwadze (Gemma 4) warstwy
     /// różnią się liczbą głowic KV i szerokością głowicy, a każda adresuje swój
-    /// slab własnymi wymiarami — mieści się wtedy w tym zakresie. Dla modeli
+    /// slab własnymi wymiarami - mieści się wtedy w tym zakresie. Dla modeli
     /// jednorodnych zwraca dokładnie `n_kv_heads` i `head_dim`.
     pub fn kv_cache_head_dim(&self) -> usize {
         self.max_head_dim()
@@ -421,7 +421,7 @@ pub struct AltAttnParams {
 /// nie deklaruje (wtedy wszystkie warstwy mają jedną geometrię).
 ///
 /// Wzorce w GGUF są KRÓTKIE i powtarzalne: Gemma 4 ma 48 warstw, ale
-/// `sliding_window_pattern` liczy 6 pozycji, a `head_count_kv` też 6 — trzeba je
+/// `sliding_window_pattern` liczy 6 pozycji, a `head_count_kv` też 6 - trzeba je
 /// rozwinąć modulo długość, inaczej wychodzi zła geometria od siódmej warstwy.
 fn parse_alt_attn(gguf: &Gguf, arch: &str, block_count: usize) -> Option<AltAttnParams> {
     let key = |suffix: &str| format!("{arch}.{suffix}");
@@ -588,7 +588,7 @@ pub struct Hyperparams {
     /// greedy wybiera je i generacja się rozjeżdża (referencja llama.cpp wstawia
     /// tę maskę jako wejście grafu).
     pub suppress_tokens: Vec<u32>,
-    /// V przechodzi CZYSTĄ normalizację RMS (bez wagi) przed zapisem do cache —
+    /// V przechodzi CZYSTĄ normalizację RMS (bez wagi) przed zapisem do cache -
     /// rodzina Gemma. Realizowane wektorem jedynek, żeby nie mnożyć kerneli.
     pub v_rms_norm: bool,
     /// Gated-DeltaNet / SSM parameters for hybrid architectures (`qwen35moe`);
@@ -891,7 +891,7 @@ fn build_moe_mtp(
 
 /// Sprawdza, czy zakres etapu pipeline'u mieści się w modelu. Wydzielone z
 /// `restrict_layers`, żeby dało się to przetestować bez budowania całego
-/// deskryptora — sama arytmetyka granic jest tu jedyną rzeczą, która może się
+/// deskryptora - sama arytmetyka granic jest tu jedyną rzeczą, która może się
 /// pomylić.
 pub fn check_pipeline_range(total: usize, first: usize, count: usize) -> Result<()> {
     if count == 0 {
@@ -912,7 +912,7 @@ impl ModelDescriptor {
     /// Podstawa pipeline parallel: każdy etap ładuje WYŁĄCZNIE swoje warstwy,
     /// więc model większy od jednej karty mieści się na kilku. Etap, który nie
     /// zawiera warstwy zerowej, nie potrzebuje embeddingu, a etap bez ostatniej
-    /// — normy końcowej i głowy; o tym decyduje już wołający, bo tylko on wie,
+    /// - normy końcowej i głowy; o tym decyduje już wołający, bo tylko on wie,
     /// czy jest pierwszy albo ostatni.
     pub fn restrict_layers(&mut self, first: usize, count: usize) -> Result<()> {
         check_pipeline_range(self.layers.len(), first, count)?;
@@ -931,7 +931,7 @@ impl ModelDescriptor {
     /// stosuje rotację przeplataną; Qwen, Gemma i DeepSeek używają NeoX.
     /// Pomylenie tych dwóch definicji nie psuje pozycji zerowej (kąt = 0), więc
     /// model odpowiada poprawnie na prompt jednotokenowy i rozjeżdża się dopiero
-    /// od drugiego tokenu — dokładnie tak objawiał się błąd znaleziony
+    /// od drugiego tokenu - dokładnie tak objawiał się błąd znaleziony
     /// 2026-07-28 przez porównanie z `llama-eval-callback`.
     pub fn rope_interleaved(&self) -> bool {
         matches!(self.arch.as_str(), "llama" | "mistral" | "muse_glimmer")
@@ -1108,7 +1108,7 @@ impl ModelDescriptor {
         // QK-norm granularity: OLMoE normalizes the whole q/k projection, so its
         // attn_q_norm vector spans n_heads*head_dim; Qwen3 normalizes per head,
         // so its vector spans head_dim. Read the resolved tensor's element count.
-        // Porównanie musi używać head_dim WARSTWY 0 — przy naprzemiennej
+        // Porównanie musi używać head_dim WARSTWY 0 - przy naprzemiennej
         // geometrii (Gemma 4) warstwy okienne mają węższe głowice niż globalne,
         // a pomyłka tutaj normalizuje całą projekcję wagą długości jednej
         // głowicy i czyta poza bufor.
@@ -1205,7 +1205,7 @@ impl ModelDescriptor {
             .collect();
         for layer in &mut self.layers {
             layer.retain(|role, template| match optional.get(role) {
-                // Rola per ekspert jest szablonem — obecność sprawdzamy na
+                // Rola per ekspert jest szablonem - obecność sprawdzamy na
                 // eksperice zero, bo albo warstwa ma komplet, albo żadnego.
                 Some(true) => exists(&template.replace("{expert}", "0")),
                 Some(false) => exists(template),
@@ -1413,8 +1413,8 @@ fn build_qwen35_hybrid(gguf: &Gguf, spec: &ArchSpec) -> Result<ModelDescriptor> 
     };
     // A descriptor DESCRIBES the file; whether a given runtime can compute the
     // speculation head is that runtime's answer, given where it builds it. This
-    // check used to stand here and refused the whole checkpoint — including its
-    // forty trunk layers, which have nothing to do with MTP — so a MoE hybrid
+    // check used to stand here and refused the whole checkpoint - including its
+    // forty trunk layers, which have nothing to do with MTP - so a MoE hybrid
     // could not be opened by anything, and `build_moe_mtp` below was unreachable.
     let mtp = if moe.is_some() {
         build_moe_mtp(gguf, block_count, nextn)?
@@ -2199,7 +2199,7 @@ mod pipeline_tests {
 // MTP i batch przechodzą przez ten sam kod na mniejszym kształcie, zamiast
 // wymagać osobnego wpięcia każda z osobna.
 //
-// Ten moduł nie dzieli wag — opisuje WYŁĄCZNIE, co komu przypada, i odmawia,
+// Ten moduł nie dzieli wag - opisuje WYŁĄCZNIE, co komu przypada, i odmawia,
 // gdy kształt się nie dzieli. Wszystko, co dzieli wagi, ma się o niego pytać.
 
 /// Przydział rangi w podziale tensor-parallel.
@@ -2240,7 +2240,7 @@ impl TpShard {
 }
 
 impl Hyperparams {
-    /// Hiperparametry JEDNEJ rangi. Odmawia zamiast dobierać po cichu — podział,
+    /// Hiperparametry JEDNEJ rangi. Odmawia zamiast dobierać po cichu - podział,
     /// który nie wychodzi, ma się zatrzymać przy starcie, a nie policzyć co
     /// innego.
     pub fn shard(&self, shard: TpShard) -> Result<Self> {
@@ -2264,7 +2264,7 @@ impl Hyperparams {
         out.n_heads = shard.split("n_heads", self.n_heads, 1)?;
         if !out.n_heads.is_multiple_of(out.n_kv_heads) {
             return Err(fmt_err(format!(
-                "tensor parallel: po podziale zostaje {} głowic Q na {} KV — grupa GQA \
+                "tensor parallel: po podziale zostaje {} głowic Q na {} KV - grupa GQA \
                  musi zostać cała na jednej randze",
                 out.n_heads, out.n_kv_heads
             )));
@@ -2287,13 +2287,13 @@ impl SsmParams {
     /// V do głowicy K przez MODULO (`deltanet_repeat_qk_f16` liczy
     /// `source = index % key_dim`), więc CIĄGŁY zakres głowic V nie pokrywa się z
     /// żadnym zakresem głowic K. Ranga, która dostała V 24-47 i K 8-15, sięga
-    /// głowicą V 39 po głowicę K 7 — której nie ma. Nie ma z tego błędu ani
+    /// głowicą V 39 po głowicę K 7 - której nie ma. Nie ma z tego błędu ani
     /// asercji, tylko tekst-śmieć.
     ///
     /// Dlatego podział idzie po KLASACH RESZTY: ranga bierze głowice K
     /// `[r*n_k/W, (r+1)*n_k/W)` oraz te głowice V, których reszta z dzielenia
     /// przez `n_k` wpada w ten zakres. Odpowiada to `n_v / n_k` ciągłym
-    /// przebiegom — patrz `TpShard::v_head_runs`.
+    /// przebiegom - patrz `TpShard::v_head_runs`.
     pub fn shard(&self, shard: TpShard) -> Result<Self> {
         if shard.world == 1 {
             return Ok(self.clone());
@@ -2462,7 +2462,7 @@ mod tp_shard_tests {
 /// Geometria bloku kwantyzacji: ile wartości i ile bajtów zajmuje jeden blok.
 ///
 /// Podział tensor-parallel tnie macierze bez dekwantyzacji, więc musi znać
-/// dokładnie tę jedną rzecz. Lista jest świadomie WĄSKA — to formaty, w których
+/// dokładnie tę jedną rzecz. Lista jest świadomie WĄSKA - to formaty, w których
 /// leżą checkpointy objęte podziałem. Każdy inny ma tu paść głośno, a nie zostać
 /// pocięty regułą, której nikt nie sprawdził na danych.
 pub fn block_geometry(quant: QuantKind) -> Result<(usize, usize)> {
@@ -2528,7 +2528,7 @@ impl BlockMatrix<'_> {
     /// klasami reszty (`TpShard::v_head_order`), więc ranga dostaje kilka
     /// rozłącznych przebiegów, które muszą trafić do wag dokładnie w tej
     /// kolejności, w jakiej numeruje je kernel. Odwrotna kolejność nie daje
-    /// błędu — daje cudze wagi pod właściwą głowicą.
+    /// błędu - daje cudze wagi pod właściwą głowicą.
     pub fn take_rows(&self, ranges: &[(usize, usize)]) -> Result<Vec<u8>> {
         let (_, _, row_bytes) = self.geometry()?;
         let mut out = Vec::with_capacity(
@@ -2692,7 +2692,7 @@ impl TpShard {
     /// Plan cięcia tensora danej roli dla architektury hybrydowej `qwen35`.
     ///
     /// Liczony z PEŁNYCH hiperparametrów, bo opisuje wycinek pełnej macierzy.
-    /// Rola nieznana temu podziałowi jest BŁĘDEM, a nie cichą replikacją —
+    /// Rola nieznana temu podziałowi jest BŁĘDEM, a nie cichą replikacją -
     /// tensor, o którym nikt nie pomyślał, replikowany po cichu daje model,
     /// który liczy poprawnie i czyta dwa razy więcej, więc nikt tego nie zauważy
     /// poza brakiem przyspieszenia.
@@ -2707,7 +2707,7 @@ impl TpShard {
         let one = |first: usize, count: usize| vec![(first, count)];
         Ok(match role {
             // Uwaga. Projekcja Q niesie na głowicę DWA bloki `head_dim`, bo
-            // druga połowa to bramka wyjścia (`attn_gated`) — wycinek musi objąć
+            // druga połowa to bramka wyjścia (`attn_gated`) - wycinek musi objąć
             // obie, inaczej ranga dostałaby bramkę cudzej głowicy.
             WeightRole::AttnQ => {
                 let per = q_per * head_dim * if p.attn_gated { 2 } else { 1 };
@@ -2721,7 +2721,7 @@ impl TpShard {
                 let per = q_per * head_dim;
                 RoleShard::Cols(one(self.rank * per, per))
             }
-            // FFN: `gate`/`up` kolumnowo, `down` wierszowo — granice pokrywają
+            // FFN: `gate`/`up` kolumnowo, `down` wierszowo - granice pokrywają
             // się co do wiersza, więc kolumny `down` to dokładnie ten kawałek
             // wymiaru pośredniego, który ta ranga policzyła.
             WeightRole::FfnGate | WeightRole::FfnUp => {
@@ -2758,7 +2758,7 @@ impl TpShard {
                 };
                 match role {
                     // Wejściowa projekcja niesie q, k i v jedno za drugim, więc
-                    // ranga bierze TRZY grupy zakresów w tej właśnie kolejności —
+                    // ranga bierze TRZY grupy zakresów w tej właśnie kolejności -
                     // taki układ ma jej lokalny `conv_dim`.
                     WeightRole::SsmInProj | WeightRole::SsmConv1d => {
                         let mut ranges = vec![
@@ -2965,7 +2965,7 @@ mod role_shard_tests {
         else {
             panic!("in_proj dzieli się po wierszach");
         };
-        // q, k, potem trzy przebiegi v — dokładnie ten układ ma lokalny conv_dim.
+        // q, k, potem trzy przebiegi v - dokładnie ten układ ma lokalny conv_dim.
         assert_eq!(ranges.len(), 5);
         assert_eq!(ranges[0], (8 * 128, 8 * 128));
         assert_eq!(ranges[1], (2048 + 8 * 128, 8 * 128));

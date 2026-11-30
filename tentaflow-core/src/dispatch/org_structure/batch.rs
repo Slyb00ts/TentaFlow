@@ -70,7 +70,7 @@ fn is_batch_op(request: &P) -> bool {
 }
 
 /// Every field of the request that holds the id of a unit type, unit,
-/// position, assignment or external person — the fields a temporary id can
+/// position, assignment or external person - the fields a temporary id can
 /// stand in. Role ids are not here: no operation of a batch makes a role.
 fn id_slots(request: &mut P) -> Vec<(IdKind, &mut String)> {
     use IdKind::*;

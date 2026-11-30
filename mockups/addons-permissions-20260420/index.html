@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Addons (WASM) — pełny mockup docelowy</title>
+<title>TentaFlow - Addons (WASM) - pełny mockup docelowy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -400,7 +400,7 @@ img { display: block; }
   font-size: 11px; font-weight: 700; color: var(--accent-2);
 }
 
-/* End-user view — app card grid */
+/* End-user view - app card grid */
 .myapps-grid {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px;
 }
@@ -555,7 +555,7 @@ img { display: block; }
 
 <!-- =========== INTRO =========== -->
 <div class="intro">
-  <h1>Addons (WASM) — docelowy model uprawnień i OAuth</h1>
+  <h1>Addons (WASM) - docelowy model uprawnień i OAuth</h1>
   <p class="lead">
     Trzy niezależne, nakładające się osie: <strong>kto widzi addon</strong> (visibility / grupa), <strong>co może robić</strong>
     (function-level permissions per grupa) i <strong>czyim kontem to się loguje</strong> (OAuth global vs individual).
@@ -565,11 +565,11 @@ img { display: block; }
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-eye"/></svg>Visibility (widoczność)</h3>
-      <p>Admin wybiera, które <strong>grupy</strong> w ogóle widzą addon w katalogu. Grupa bez widoczności — addon nie istnieje dla niej.</p>
+      <p>Admin wybiera, które <strong>grupy</strong> w ogóle widzą addon w katalogu. Grupa bez widoczności - addon nie istnieje dla niej.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Function permissions</h3>
-      <p>Dla każdej grupy — macierz funkcji addona (czytaj, pisz, usuwaj...). Grupa X tylko czyta Teams; Grupa Y czyta i pisze.</p>
+      <p>Dla każdej grupy - macierz funkcji addona (czytaj, pisz, usuwaj...). Grupa X tylko czyta Teams; Grupa Y czyta i pisze.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-link"/></svg>OAuth mode</h3>
@@ -584,7 +584,7 @@ img { display: block; }
 <section class="screen">
   <div class="screen-header">
     <span class="num">1</span>
-    <h2>Addons — lista (widok administratora)</h2>
+    <h2>Addons - lista (widok administratora)</h2>
     <div class="desc">Grid kart z rozszerzonymi badge'ami: runtime · liczba perms · tryb OAuth · liczba grup z dostępem. Filtrowanie po kategorii, runtime i trybie OAuth.</div>
   </div>
   <div class="screen-frame">
@@ -756,7 +756,7 @@ img { display: block; }
 </section>
 
 <!-- =================================================================== -->
-<!-- SCREEN 2: DETAIL — VISIBILITY TAB                                    -->
+<!-- SCREEN 2: DETAIL - VISIBILITY TAB                                    -->
 <!-- =================================================================== -->
 <section class="screen">
   <div class="screen-header">
@@ -865,7 +865,7 @@ img { display: block; }
 </section>
 
 <!-- =================================================================== -->
-<!-- SCREEN 3: DETAIL — PERMISSIONS TAB                                   -->
+<!-- SCREEN 3: DETAIL - PERMISSIONS TAB                                   -->
 <!-- =================================================================== -->
 <section class="screen">
   <div class="screen-header">
@@ -924,7 +924,7 @@ img { display: block; }
         </div>
 
         <div class="section-card">
-          <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Macierz uprawnień — teams-bot</h3>
+          <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Macierz uprawnień - teams-bot</h3>
           <div class="section-sub">Kolumny = funkcje zadeklarowane w manifeście addona. Wiersze = user groups. Kliknij komórkę żeby przełączyć allow / deny / inherit.</div>
 
           <table class="perm-matrix">
@@ -951,9 +951,9 @@ img { display: block; }
                 <td><div class="group-name">Customer Support</div><div class="group-meta">12 użytkowników · visible: tak</div></td>
                 <td class="func"><div class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></div></td>
                 <td class="func"><div class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
               </tr>
               <tr>
                 <td><div class="group-name">Engineering</div><div class="group-meta">5 użytkowników · visible: tak</div></td>
@@ -965,11 +965,11 @@ img { display: block; }
               </tr>
               <tr style="opacity:0.6;">
                 <td><div class="group-name">Finance</div><div class="group-meta">3 użytkowników · visible: NIE (zablokowane)</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
-                <td class="func"><div class="perm-btn inherit">—</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
+                <td class="func"><div class="perm-btn inherit">-</div></td>
               </tr>
               <tr style="background:rgba(99,102,241,0.05);">
                 <td><div class="group-name" style="color:var(--accent-2);">Default (fallback)</div><div class="group-meta">używane gdy inherit w grupie</div></td>
@@ -983,9 +983,9 @@ img { display: block; }
           </table>
 
           <div class="legend">
-            <div class="li"><span class="dot allow"></span>allow — jawnie pozwala</div>
-            <div class="li"><span class="dot deny"></span>deny — jawnie blokuje</div>
-            <div class="li"><span class="dot inherit"></span>inherit — bierze z Default (fallback)</div>
+            <div class="li"><span class="dot allow"></span>allow - jawnie pozwala</div>
+            <div class="li"><span class="dot deny"></span>deny - jawnie blokuje</div>
+            <div class="li"><span class="dot inherit"></span>inherit - bierze z Default (fallback)</div>
             <div class="li" style="margin-left:auto;">Ostatnia zmiana: Admin Krystian · 2026-04-20 08:14</div>
           </div>
         </div>
@@ -1010,13 +1010,13 @@ img { display: block; }
 </section>
 
 <!-- =================================================================== -->
-<!-- SCREEN 4: DETAIL — OAUTH TAB                                         -->
+<!-- SCREEN 4: DETAIL - OAUTH TAB                                         -->
 <!-- =================================================================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">4</span>
     <h2>Detail → OAuth configuration</h2>
-    <div class="desc">Wybór trybu: global (admin konfiguruje jedno konto, wszyscy z niego korzystają) vs individual (każdy user loguje się swoim kontem). Przełączenie trybu wymaga potwierdzenia — zmienia zachowanie dla wszystkich obecnie połączonych.</div>
+    <div class="desc">Wybór trybu: global (admin konfiguruje jedno konto, wszyscy z niego korzystają) vs individual (każdy user loguje się swoim kontem). Przełączenie trybu wymaga potwierdzenia - zmienia zachowanie dla wszystkich obecnie połączonych.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -1143,7 +1143,7 @@ img { display: block; }
 </section>
 
 <!-- =================================================================== -->
-<!-- SCREEN 5: DETAIL — LINKED ACCOUNTS TAB (ADMIN VIEW)                  -->
+<!-- SCREEN 5: DETAIL - LINKED ACCOUNTS TAB (ADMIN VIEW)                  -->
 <!-- =================================================================== -->
 <section class="screen">
   <div class="screen-header">
@@ -1292,7 +1292,7 @@ img { display: block; }
 </section>
 
 <!-- =================================================================== -->
-<!-- SCREEN 6: USER VIEW — MY CONNECTED ACCOUNTS                          -->
+<!-- SCREEN 6: USER VIEW - MY CONNECTED ACCOUNTS                          -->
 <!-- =================================================================== -->
 <section class="screen">
   <div class="screen-header">
@@ -1320,7 +1320,7 @@ img { display: block; }
 
         <div class="alert info">
           <svg class="icon"><use href="#i-info"/></svg>
-          <div><strong>Co to są połączone konta?</strong> Niektóre addony (np. Teams, Google Calendar) działają w Twoim imieniu — potrzebują Twojego osobistego tokena OAuth. Tutaj zarządzasz tymi połączeniami. Możesz je w każdej chwili odłączyć.</div>
+          <div><strong>Co to są połączone konta?</strong> Niektóre addony (np. Teams, Google Calendar) działają w Twoim imieniu - potrzebują Twojego osobistego tokena OAuth. Tutaj zarządzasz tymi połączeniami. Możesz je w każdej chwili odłączyć.</div>
         </div>
 
         <div class="myapps-grid">
@@ -1453,7 +1453,7 @@ img { display: block; }
 <section class="screen">
   <div class="screen-header">
     <span class="num">∞</span>
-    <h2>Model danych backend — nowe tabele / rozszerzenia manifestu</h2>
+    <h2>Model danych backend - nowe tabele / rozszerzenia manifestu</h2>
     <div class="desc">Co dodać do bazy + addon.toml żeby to działało.</div>
   </div>
   <div class="screen-frame" style="padding:24px 28px;">

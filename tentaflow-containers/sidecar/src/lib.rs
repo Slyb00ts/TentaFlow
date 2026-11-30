@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: Publiczny interfejs sidecara — eksportuje moduly uzywane przez
+// Opis: Publiczny interfejs sidecara - eksportuje moduly uzywane przez
 //       integration tests (tests/*.rs) oraz binarke (main.rs).
 // =============================================================================
 

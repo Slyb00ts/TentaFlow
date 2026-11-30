@@ -1,10 +1,10 @@
 // =============================================================================
-// File: examples/adr_rowtrim_ab.rs — A/B row content-trim on real ADR crops
+// File: examples/adr_rowtrim_ab.rs - A/B row content-trim on real ADR crops
 // =============================================================================
 //
 // Measures the `[vision] adr_row_trim` row content-trim (adr_ocr) on REAL
 // captured placard crops. For every `adr_*_raw.png` in the dump dir it runs
-// `AdrOcr::read_adr` twice — trim OFF then trim ON — and reports per-crop
+// `AdrOcr::read_adr` twice - trim OFF then trim ON - and reports per-crop
 // (kemler, un) both ways, how many reads CHANGED, and how many land on the known
 // ground truth for this batch (kemler == "99", un == "3257"). The captured batch
 // is a single "99"/"3257" placard, so those counts are the arbiter of the fix.
@@ -122,7 +122,7 @@ fn main() -> Result<()> {
     println!("regressed (OFF GT -> ON wrong): {regressed}");
     if off_un_ok > on_un_ok {
         println!(
-            "WARNING: bottom-row regression — un==\"{GT_UN}\" dropped {} with trim ON",
+            "WARNING: bottom-row regression - un==\"{GT_UN}\" dropped {} with trim ON",
             off_un_ok - on_un_ok
         );
     }

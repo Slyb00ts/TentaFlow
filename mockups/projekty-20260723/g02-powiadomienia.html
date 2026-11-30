@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Panel powiadomień (dzwonek) (G02)</title>
+<title>TentaFlow - Projekty · Panel powiadomień (dzwonek) (G02)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
@@ -10,23 +10,23 @@
   /* animacja wejścia panelu (dropdown przy dzwonku) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
 
-  /* scrim pod panelem — panel czyta się jako overlay nad przygaszonym ekranem, ekran bazowy zostaje ostry */
+  /* scrim pod panelem - panel czyta się jako overlay nad przygaszonym ekranem, ekran bazowy zostaje ostry */
   .screen-frame { position: relative; }
   .notif-backdrop { position: absolute; inset: 0; background: rgba(5,8,24,0.45); z-index: 30; }
 
-  /* kotwiczenie panelu do dzwonka — dzwonek i dropdown ponad scrimem, wyrównane do prawej krawędzi przycisku */
+  /* kotwiczenie panelu do dzwonka - dzwonek i dropdown ponad scrimem, wyrównane do prawej krawędzi przycisku */
   .bell-wrap { position: relative; z-index: 60; }
   .bell-wrap .notif-panel { top: calc(100% + 12px); right: 0; }
 
   /* dzwonek w stanie otwartym */
   .icon-btn.open { background: var(--accent-glow); color: var(--accent-2); border-color: var(--accent-1); }
 
-  /* nagłówek panelu — tytuł + akcje zbiorcze */
+  /* nagłówek panelu - tytuł + akcje zbiorcze */
   .np-title { display: flex; align-items: center; }
   .np-head-actions { display: flex; align-items: center; gap: 6px; }
   .np-list { max-height: 344px; overflow-y: auto; }
 
-  /* wiersz powiadomienia — ikona typu + treść + akcje per-wiersz */
+  /* wiersz powiadomienia - ikona typu + treść + akcje per-wiersz */
   .notif-item { align-items: flex-start; }
   .ni-ico { width: 28px; height: 28px; border-radius: 50%; background: var(--bg-3); color: var(--text-2);
     display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
@@ -125,7 +125,7 @@
   <div class="screen-header">
     <span class="num">G02</span>
     <h2>Panel powiadomień (dzwonek)</h2>
-    <div class="desc">Dzwonek w nagłówku projektu z otwartym panelem powiadomień: przydziały przypadków, zakończone przebiegi, nowe usterki, środowiska do zatwierdzenia i wyniki generowań — z akcjami oznacz i odrzuć.</div>
+    <div class="desc">Dzwonek w nagłówku projektu z otwartym panelem powiadomień: przydziały przypadków, zakończone przebiegi, nowe usterki, środowiska do zatwierdzenia i wyniki generowań - z akcjami oznacz i odrzuć.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -162,7 +162,7 @@
           <span class="crumb current">Portal Klienta B2B</span>
         </div>
 
-        <!-- Nagłówek projektu — dzwonek otwiera panel powiadomień -->
+        <!-- Nagłówek projektu - dzwonek otwiera panel powiadomień -->
         <div class="detail-header">
           <div class="big-ico"><svg><use href="#i-folder"/></svg></div>
           <div class="d-meta">
@@ -196,7 +196,7 @@
                     <span class="ni-dot"></span>
                     <div class="ni-ico t-assign"><svg class="icon icon-sm"><use href="#i-user-plus"/></svg></div>
                     <div class="ni-body">
-                      <div class="ni-text"><b>Anna Kowalska</b> przypisała Ci przypadek „Checkout — płatność kartą" w przebiegu <b>#241</b>.</div>
+                      <div class="ni-text"><b>Anna Kowalska</b> przypisała Ci przypadek „Checkout - płatność kartą" w przebiegu <b>#241</b>.</div>
                       <div class="ni-time">3 minuty temu · przejdź do wykonania</div>
                     </div>
                     <div class="ni-actions">
@@ -252,7 +252,7 @@
                     <span class="ni-dot"></span>
                     <div class="ni-ico t-gen"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg></div>
                     <div class="ni-body">
-                      <div class="ni-text"><b>Generator scenariuszy</b> wygenerował 14 przypadków ze źródła „Specyfikacja API v2.pdf" — czekają na przegląd.</div>
+                      <div class="ni-text"><b>Generator scenariuszy</b> wygenerował 14 przypadków ze źródła „Specyfikacja API v2.pdf" - czekają na przegląd.</div>
                       <div class="ni-time">wczoraj, 09:05 · przejrzyj wyniki</div>
                     </div>
                     <div class="ni-actions">
@@ -358,7 +358,7 @@
             <div class="activity-feed">
               <div class="activity-item">
                 <div class="av agent"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg></div>
-                <div class="ac-body"><div class="ac-text"><b>Generator scenariuszy</b> utworzył 14 przypadków manualnych ze źródła „Specyfikacja API v2.pdf" — czekają na przegląd.</div><div class="ac-time">12 minut temu</div></div>
+                <div class="ac-body"><div class="ac-text"><b>Generator scenariuszy</b> utworzył 14 przypadków manualnych ze źródła „Specyfikacja API v2.pdf" - czekają na przegląd.</div><div class="ac-time">12 minut temu</div></div>
               </div>
               <div class="activity-item">
                 <div class="av">MN</div>
@@ -407,7 +407,7 @@
             </div>
             <div class="assistant-box mt-md"><!-- otwiera: T04 -->
               <div class="ab-head"><svg class="icon"><use href="#i-sparkles"/></svg>Generuj testy z wiedzy</div>
-              <div class="text-sm text-2">Masz nowe źródła w bazie wiedzy — wygeneruj z nich testy agentem. <a href="#">Otwórz generowanie →</a></div>
+              <div class="text-sm text-2">Masz nowe źródła w bazie wiedzy - wygeneruj z nich testy agentem. <a href="#">Otwórz generowanie →</a></div>
             </div>
           </div>
         </div>

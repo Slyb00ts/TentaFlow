@@ -162,7 +162,7 @@ final class SensorBridge: NSObject, CLLocationManagerDelegate, ARSessionDelegate
 
     // ----- Głębia (ARKit sceneDepth → chmura punktów świata → LidarFrame) -----
     // UWAGA: mapa buduje się w układzie świata ARKit; georeferencja (WGS84) przez
-    // auto-geo-anchor z GNSS — wyrównanie obu układów to krok na żywym sprzęcie.
+    // auto-geo-anchor z GNSS - wyrównanie obu układów to krok na żywym sprzęcie.
 
     private let depthStride = 8
     private let resolution: Float = 0.05

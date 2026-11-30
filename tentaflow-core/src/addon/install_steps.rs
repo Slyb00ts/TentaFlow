@@ -1,4 +1,4 @@
-// ===== File: addon/install_steps.rs — app steps of a native package's install wizard =====
+// ===== File: addon/install_steps.rs - app steps of a native package's install wizard =====
 //
 // A native package may declare `[[install_step]]` blocks. The Addons install UI
 // renders them after the instance exists and runs each through
@@ -11,7 +11,7 @@
 //   * A failed step never rolls the instance back and is never reported as
 //     success: the wizard shows it as `failed` with the hook's message and a
 //     re-run button, and the instance stays installed. Nothing here persists a
-//     "steps done" flag — the outcome belongs to the run that produced it, so a
+//     "steps done" flag - the outcome belongs to the run that produced it, so a
 //     stale green can never describe a node that has since changed.
 //   * Steps are idempotent and re-runnable. A hook must leave the instance in
 //     the same state whether it runs once or five times, and a re-run after a

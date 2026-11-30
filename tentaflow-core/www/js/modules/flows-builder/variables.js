@@ -3,7 +3,7 @@
 // Opis: Edytor deklaracji zmiennych flow (§3.12 / R10). Prosty panel w oknie
 //       tf-window: tabela {name, type, default?, description?} z dodawaniem i
 //       usuwaniem wierszy. Backend parsuje te deklaracje z sekcji `variables`
-//       flow_json (FlowDefinition.variables) — output_mapping moze pisac tylko
+//       flow_json (FlowDefinition.variables) - output_mapping moze pisac tylko
 //       do zadeklarowanej zmiennej. Pelny edytor io-mapping per node przyjdzie
 //       w fazie 7; tu deklarujemy wylacznie same zmienne.
 // =============================================================================
@@ -12,7 +12,7 @@ import { escapeHtml, escapeAttr } from '/js/utils.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { I18n } from '/js/i18n.js';
 
-// Typy zgodne z FlowDataType (snake_case w wire). `any` jest domyslny — round-
+// Typy zgodne z FlowDataType (snake_case w wire). `any` jest domyslny - round-
 // trippuje legacy flow_json byte-identycznie.
 const VAR_TYPES = ['any', 'text', 'json', 'audio', 'image', 'video', 'embedding', 'other'];
 
@@ -25,7 +25,7 @@ const NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
 /// {name, type, default?, description?}. Resolves z nowa tablica gdy uzytkownik
 /// zapisze, albo `null` gdy anuluje (caller nie zmienia stanu).
 export function openVariablesEditor(current = []) {
-  // Praca na kopii — anulowanie nie moze zmutowac stanu wolajacego.
+  // Praca na kopii - anulowanie nie moze zmutowac stanu wolajacego.
   const rows = current.map((v) => ({
     name: v.name ?? '',
     type: VAR_TYPES.includes(v.type) ? v.type : 'any',

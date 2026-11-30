@@ -1,9 +1,9 @@
-// === File: tentaflow-ui-schema/tests/snapshot.rs — JSON snapshot infrastructure for typed panels ===
+// === File: tentaflow-ui-schema/tests/snapshot.rs - JSON snapshot infrastructure for typed panels ===
 //
 // Backs the P1.b-d migration `json!()` -> typed structs by asserting the
 // typed serialization of common UI primitives matches a hand-written JSON
 // baseline. Field absence (None Options, empty Vecs) is part of the
-// contract, not noise — these snapshots fail if `skip_serializing_if`
+// contract, not noise - these snapshots fail if `skip_serializing_if`
 // stops emitting the same shape the frontend already consumes.
 
 use serde::Serialize;
@@ -25,7 +25,7 @@ use tentaflow_ui_schema::theme::{
 use tentaflow_ui_schema::{PanelTree, UiComponent};
 
 /// Compare a typed value's serialization to a hand-written JSON baseline.
-/// Whitespace and key order are ignored — `serde_json::Value` equality is
+/// Whitespace and key order are ignored - `serde_json::Value` equality is
 /// structural.
 pub fn assert_json_equivalent<T: Serialize>(
     typed_struct: &T,

@@ -1,4 +1,4 @@
-// ===== File: model/arch/dense.rs — gesty blok transformera =====
+// ===== File: model/arch/dense.rs - gesty blok transformera =====
 use super::super::*;
 
 fn pre_residual_norm(
@@ -45,7 +45,7 @@ impl Model {
     /// Batched GEMM over row-major activations x[t][col].
     /// Gęsty blok FFN: `out = down · act(gate·x, up·x)` dla `n_tokens` tokenów.
     ///
-    /// JEDNA implementacja dla wszystkich ścieżek hybrydy — dekodowania,
+    /// JEDNA implementacja dla wszystkich ścieżek hybrydy - dekodowania,
     /// prefillu layer-major, weryfikacji draftu MTP i verifiera segmentowanego.
     /// Wcześniej ten sam blok był przepisany osobno w każdej z nich, przez co
     /// każda zmiana (a podział na karty w szczególności) wymagała wpięcia w
@@ -60,7 +60,7 @@ impl Model {
     ) -> Result<()> {
         let hidden = self.weights.descriptor.params.hidden_size;
         let inter = self.weights.descriptor.params.intermediate_size;
-        // Podział na karty wpina się TUTAJ — w jedynym miejscu, w którym ten blok
+        // Podział na karty wpina się TUTAJ - w jedynym miejscu, w którym ten blok
         // jest liczony. Dzięki temu obejmuje każdą ścieżkę hybrydy naraz i żadna
         // nie może go cicho ominąć.
         if let Some(tp) = &self.tp_ffn {
@@ -138,7 +138,7 @@ impl Model {
                 )?;
             }
         }
-        // Dekodowanie ma własną rodzinę GEMV, prefill kafel GEMM — tak było i tak
+        // Dekodowanie ma własną rodzinę GEMV, prefill kafel GEMM - tak było i tak
         // musi zostać, bo to różne zaokrąglenie i różny wygenerowany tekst.
         if n_tokens == 1 {
             self.row_parallel_gemv(bufs.out, &ffn.down, bufs.act, stream)
@@ -153,7 +153,7 @@ impl Model {
     /// Batchowy prefill liczy warstwę własnym kodem, poza dwoma punktami
     /// redukcji, więc na randze z pociętymi wagami dałby wynik po cichu zły.
     /// Ta ścieżka jest wolniejsza, ale przechodzi przez `dense_decode_*`, czyli
-    /// przez redukcje — i to jest ta sama decyzja, którą podjęła hybryda.
+    /// przez redukcje - i to jest ta sama decyzja, którą podjęła hybryda.
     pub(crate) fn prefill_dense_split(
         &mut self,
         seq: &mut SeqKv,
@@ -253,7 +253,7 @@ impl Model {
             .checked_mul(n_tokens)
             .ok_or_else(|| ForgeError::Scheduler("przepełnienie batch prefill".into()))?;
         // Mixed step: `db` decode rows ride the chunk's GEMMs/norms at row
-        // offset `t`. They stay RAW through the chunk's qk-norm/rope/append —
+        // offset `t`. They stay RAW through the chunk's qk-norm/rope/append -
         // `attn_decode_split` folds its own norm + RoPE + paged append. The
         // caller uploaded their ids into `MixedDecodeRows` and their attention
         // metadata (page tables, seq_lens, positions) into the batch buffers.
@@ -379,7 +379,7 @@ impl Model {
 
         let hidden = p.hidden_size;
         let inter = p.intermediate_size;
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let eps = p.rms_norm_eps;
         let kernels = &self.kernels;
@@ -405,7 +405,7 @@ impl Model {
         trace.start(self.device.as_ref());
 
         // Etap pipeline'u, który nie zaczyna się od warstwy zerowej, dostaje
-        // strumień rezydualny z poprzedniej karty — `pb.h` jest już wypełniony,
+        // strumień rezydualny z poprzedniej karty - `pb.h` jest już wypełniony,
         // więc embeddingu się nie liczy. Granicą etapu jest właśnie `pb.h`, a
         // nie znormalizowane `pb.x`: następny etap normalizuje po swojemu.
         if self.stage_first_layer == 0 {
@@ -420,7 +420,7 @@ impl Model {
             self.normalize_muse_embedding(&pb.h, rows, hidden, stream)?;
         }
         // Rodzina Gemma mnoży embedding przez sqrt(hidden). Norma RMS jest na
-        // to niewrażliwa, ale strumień rezydualny już nie — bez tego wyjście
+        // to niewrażliwa, ale strumień rezydualny już nie - bez tego wyjście
         // jest ciche. Skalowanie dotyczy WYŁĄCZNIE świeżo pobranego embeddingu:
         // etap dalszy dostaje już przeskalowany rezydual i drugie mnożenie
         // rozjechałoby stan.
@@ -493,7 +493,7 @@ impl Model {
             // Prefill outputs must stay [T, dim] contiguous per projection
             // (attention/rope/append index (t*heads+h)*head_dim), so a fused
             // matrix is consumed as three row-window GEMMs into separate
-            // buffers — same weight bytes, no second copy in VRAM.
+            // buffers - same weight bytes, no second copy in VRAM.
             // Format wag i uklad QKV rozstrzygniete raz; dalej trzy identyczne
             // wywolania zamiast dwunastu kombinacji rozpisanych recznie.
             let projs =
@@ -610,7 +610,7 @@ impl Model {
 
             if let KvQuant::Rot { bits, .. } = self.kv.cfg.quant {
                 // Rot: rotate+quant the chunk's rope'd K/V (linear pb.k/pb.v)
-                // straight into the full-history packed store + residual ring —
+                // straight into the full-history packed store + residual ring -
                 // no f16 slab. Packing must land before the attention launch,
                 // which reads the packed store causally.
                 let ring_slots = self
@@ -755,7 +755,7 @@ impl Model {
                     )?;
                 } else if let Some((page_tables, base_positions)) = &segmented {
                     // FA HD128 stoi na `mma` NVIDII. Karty bez tego artefaktu
-                    // liczą ten sam segment przenośnym kaflem — ta sama
+                    // liczą ten sam segment przenośnym kaflem - ta sama
                     // matematyka, inny kernel.
                     if head_dim == 128
                         && kernels
@@ -820,7 +820,7 @@ impl Model {
             }
 
             if let Some(m) = mixed_decode {
-                // Decode rows: RAW q/k/v at row offset `t` — the fused split
+                // Decode rows: RAW q/k/v at row offset `t` - the fused split
                 // kernel applies qk-norm + RoPE, appends each row's K/V to its
                 // own sequence and attends over its pages (batch metadata
                 // uploaded by `mixed_prefill_decode_step`).
@@ -1046,7 +1046,7 @@ impl Model {
                 &self.weights.output_norm
             };
             // This norm feeds the NEXT layer's q/k/v (or, for the last layer, the
-            // logit head — never fused, keeps the f16 hidden state).
+            // logit head - never fused, keeps the f16 hidden state).
             if l + 1 < n_layers && (fp8mod_fuse || fp8mod_ffn_fuse) {
                 pre_residual_norm(
                     kernels,
@@ -1104,7 +1104,7 @@ impl Model {
         Ok(t)
     }
 
-    /// Przepuszcza chunk przez warstwy TEGO etapu i zatrzymuje się na granicy —
+    /// Przepuszcza chunk przez warstwy TEGO etapu i zatrzymuje się na granicy -
     /// bez głowy logitów.
     ///
     /// Etap zerowy pobiera embedding sam; etap dalszy oczekuje, że wołający
@@ -1284,7 +1284,7 @@ impl Model {
         let stream = &self.stream;
         let b = &self.bufs;
         let scale = p.attn_scale_at(0);
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
@@ -1612,7 +1612,7 @@ impl Model {
     /// Warunkiem są WYŁĄCZNIE trzy macierze wierszowo równoległe: ich wynik jest
     /// sumą cząstkową, więc każda potrzebuje GEMM z wyjściem f32 dla dużego `T`.
     /// Format bez takiego kernela (dziś Q4_K i Q6_K) schodzi na prefill
-    /// sekwencyjny — wolniejszy, ale liczący to samo.
+    /// sekwencyjny - wolniejszy, ale liczący to samo.
     pub(crate) fn split_batch_prefill_capable(&self) -> bool {
         let partial_capable = |w: &DevWeight| {
             matches!(
@@ -1652,7 +1652,7 @@ impl Model {
             self.gemv(&b.o_out, gate, &b.x, stream)?;
         }
         // Geometria bywa różna per warstwa (Gemma 4), więc szerokości i
-        // offsety sekcji scalonego q|k|v muszą być liczone W PĘTLI —
+        // offsety sekcji scalonego q|k|v muszą być liczone W PĘTLI -
         // policzone raz dla całego modelu wskazywały poza bufor warstwy.
         let head_dim = p.head_dim_at(l);
         let n_kv_heads = p.n_kv_heads_at(l);
@@ -1670,7 +1670,7 @@ impl Model {
         // then qkv_post fuses the whole q/k-norm + RoPE + kv-append
         // stretch into a second single launch (sections resolved via
         // host-computed byte offsets; rotated K lands directly in the
-        // cache, so the K section of b.qkv is left un-rotated —
+        // cache, so the K section of b.qkv is left un-rotated -
         // nothing reads it after this point).
         let q_buf = match &layer.attn().attn_qkv {
             QkvWeights::Fused(w) => {
@@ -1970,7 +1970,7 @@ impl Model {
                 stream,
             )?;
             self.normalize_muse_embedding(&b.h, 1, hidden, stream)?;
-            // Skalowanie embeddingu (rodzina Gemma) — jak w prefillu.
+            // Skalowanie embeddingu (rodzina Gemma) - jak w prefillu.
             if let Some(factor) = p.embd_scale {
                 kernels.scale_f16(&b.h, hidden, factor, stream)?;
             }
@@ -2027,7 +2027,7 @@ impl Model {
         let stream = &self.stream;
         let b = &self.bufs;
         let scale = p.attn_scale_at(0);
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
@@ -2298,7 +2298,7 @@ impl Model {
                 GateUpWeights::Split { gate, up } => {
                     // Mixed-format gate/up: one gemv_norm per projection, then
                     // the elementwise combine. Rounding matches the fused silu
-                    // kernel — both halves are f16 before it reads them.
+                    // kernel - both halves are f16 before it reads them.
                     self.gemv_norm(&b.gate, gate, &layer.ffn_norm, false, eps, stream)?;
                     self.gemv_norm(&b.up, up, &layer.ffn_norm, false, eps, stream)?;
                     kernels.glu_mul_f16(
@@ -2375,7 +2375,7 @@ impl Model {
             // possible); the rest stay streamed and join the batch through
             // the tier staging attention. The balance pass then guarantees a
             // free page per lane's potential boundary growth, spilling the
-            // globally coldest prefixes — after it, lane residency is fixed.
+            // globally coldest prefixes - after it, lane residency is fixed.
             for seq in seqs.iter_mut() {
                 if !seq.spilled.is_empty() && seq.spilled_page_count() <= self.kv.free_page_count()
                 {
@@ -2492,7 +2492,7 @@ impl Model {
             self.pt_seq = 0;
         } else if self.weights.is_moe() {
             // Wąski krok adresuje eksperty na urządzeniu i daje się nagrać;
-            // szeroki grupuje, a to czyta router na hoście — czego graf zabrania.
+            // szeroki grupuje, a to czyta router na hoście - czego graf zabrania.
             if bucket <= 16 && self.moe_fully_gidx() {
                 self.replay_batch_graph(bucket)?;
             } else {
@@ -2547,7 +2547,7 @@ impl Model {
     /// Whether one scheduler iteration may fold `b` decode rows into a dense
     /// prefill chunk forward (`mixed_prefill_decode_step`).
     pub fn mixed_step_capable(&self, b: usize) -> bool {
-        // The head runs at b(+1) rows — an arbitrary count, so it must be a
+        // The head runs at b(+1) rows - an arbitrary count, so it must be a
         // format whose batched logits path takes any row count (F16/Q8_0
         // GEMMs, Q4_K/Q6_K per-lane GEMV). NvFp4Gguf heads only have
         // power-of-two batch kernels and keep the two-phase iteration.
@@ -2571,8 +2571,8 @@ impl Model {
     /// One mixed step: the `b` decode sequences' tokens ride the prefill
     /// chunk's GEMMs/norms as extra rows (decode attention runs through the
     /// fused split kernel over the batch metadata), so a long prompt no longer
-    /// stalls decode. Returns the decode sequences' next tokens and — when the
-    /// chunk completes the prompt — the prefill sequence's first token.
+    /// stalls decode. Returns the decode sequences' next tokens and - when the
+    /// chunk completes the prompt - the prefill sequence's first token.
     #[allow(clippy::too_many_arguments)]
     pub fn mixed_prefill_decode_step(
         &mut self,
@@ -2644,7 +2644,7 @@ impl Model {
             pt[lane * mpp..lane * mpp + seq.pages.len()].copy_from_slice(&seq.pages);
         }
         {
-            // Pinned H2D like `batched_decode` — pageable `device.write`
+            // Pinned H2D like `batched_decode` - pageable `device.write`
             // staggers the stream with synchronous staging copies.
             let bb = self.batch_bufs.as_ref().expect("provisioned above");
             let meta_host = bb.pinned_meta.host_ptr().expect("pinned mapping");

@@ -1,12 +1,12 @@
-# Plan implementacji — TentaFlow CRM + powiązane addony
+# Plan implementacji - TentaFlow CRM + powiązane addony
 
 Master index do wszystkich planów. Kolejność implementacji od dołu (fundament platformy) ku górze (addony).
 
-**Zasada główna:** każdy plik opisuje co dokładnie ma robić każdy element systemu — wszystkie akcje użytkownika, wszystkie tooly AI, wszystkie kontrakty między addonami. Bez kodu — funkcjonalnie. Plik nie jest gotowy dopóki ktoś czytający nie wie co ma zaimplementować i w jakiej kolejności.
+**Zasada główna:** każdy plik opisuje co dokładnie ma robić każdy element systemu - wszystkie akcje użytkownika, wszystkie tooly AI, wszystkie kontrakty między addonami. Bez kodu - funkcjonalnie. Plik nie jest gotowy dopóki ktoś czytający nie wie co ma zaimplementować i w jakiej kolejności.
 
 ## Zawartość
 
-### Platforma TentaFlow (fundament — musi powstać pierwsze)
+### Platforma TentaFlow (fundament - musi powstać pierwsze)
 
 | # | Plik | Po co |
 |---|---|---|
@@ -29,55 +29,55 @@ Master index do wszystkich planów. Kolejność implementacji od dołu (fundamen
 
 ### Materiały kontekstowe
 
-- [`../LIFECYCLE.md`](../LIFECYCLE.md) — reverse-engineering modułu Projekty z IntrApp
-- [`../PLAN.md`](../PLAN.md) — pierwotny plan strategiczny (filozofia produktu, dekompozycja, mapowanie mockupów)
+- [`../LIFECYCLE.md`](../LIFECYCLE.md) - reverse-engineering modułu Projekty z IntrApp
+- [`../PLAN.md`](../PLAN.md) - pierwotny plan strategiczny (filozofia produktu, dekompozycja, mapowanie mockupów)
 - Mockupy: `~/.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/`
 
 ## Kolejność implementacji (fazy)
 
-### Faza 0 — Platforma rdzeniowa (kilka tygodni)
+### Faza 0 - Platforma rdzeniowa (kilka tygodni)
 
 Bez tego nic dalej nie zadziała.
 
-1. **Roles catalog** ([00](./00-platform-roles-catalog.md)) — CRUD na rolach, kind, flagi, scope.
-2. **Org structure** ([01](./01-platform-org-structure.md)) — drzewo stanowisk + przypisania osób.
-3. **Permissions engine** ([02](./02-platform-permissions.md)) — kalkulator effective access (user + group + org).
-4. **Resource contracts** ([03](./03-platform-resource-contracts.md)) — registry providerów, view contributions, materialized cache.
-5. **AI Tool Broker** ([04](./04-platform-ai-tool-broker.md)) — globalna pula tooli, confirm dialog, audit.
+1. **Roles catalog** ([00](./00-platform-roles-catalog.md)) - CRUD na rolach, kind, flagi, scope.
+2. **Org structure** ([01](./01-platform-org-structure.md)) - drzewo stanowisk + przypisania osób.
+3. **Permissions engine** ([02](./02-platform-permissions.md)) - kalkulator effective access (user + group + org).
+4. **Resource contracts** ([03](./03-platform-resource-contracts.md)) - registry providerów, view contributions, materialized cache.
+5. **AI Tool Broker** ([04](./04-platform-ai-tool-broker.md)) - globalna pula tooli, confirm dialog, audit.
 
-### Faza 1 — Contacts + Activity (fundament addonowy)
+### Faza 1 - Contacts + Activity (fundament addonowy)
 
-6. **Contacts addon** ([10](./10-addon-contacts.md)) — firmy, osoby, relacje, grupy kapitałowe. Wystawia: ResourceDescriptor contact/company + RelationProvider + search.
-7. **Activity addon** ([11](./11-addon-activity.md)) — tasks, reminders, timeline events. Wystawia: PanelContribution dla wszystkich addonów.
+6. **Contacts addon** ([10](./10-addon-contacts.md)) - firmy, osoby, relacje, grupy kapitałowe. Wystawia: ResourceDescriptor contact/company + RelationProvider + search.
+7. **Activity addon** ([11](./11-addon-activity.md)) - tasks, reminders, timeline events. Wystawia: PanelContribution dla wszystkich addonów.
 
-### Faza 2 — CRM minimalny (test adopcji)
+### Faza 2 - CRM minimalny (test adopcji)
 
-8. **CRM minimalny** ([15](./15-addon-crm.md) — sekcje 1-4) — deal entity + stages + timeline + sidebar contribution na contact. Test: czy handlowiec używa.
-9. **Daily Sales Inbox + Command palette ⌘K** — pierwszy ekran handlowca. M1 i M13 z mockupów.
+8. **CRM minimalny** ([15](./15-addon-crm.md) - sekcje 1-4) - deal entity + stages + timeline + sidebar contribution na contact. Test: czy handlowiec używa.
+9. **Daily Sales Inbox + Command palette ⌘K** - pierwszy ekran handlowca. M1 i M13 z mockupów.
 
-### Faza 3 — AI Tools w pracy
+### Faza 3 - AI Tools w pracy
 
 10. **AI tools `crm.create_deal`, `crm.update_deal_from_context`, `email.draft_followup`** + chat sidebar (z [04](./04-platform-ai-tool-broker.md)).
 
-### Faza 4 — Reszta addonów (rozszerzenia)
+### Faza 4 - Reszta addonów (rozszerzenia)
 
 11. **Documents addon** ([12](./12-addon-documents.md)) + PDF renderer kart akceptacji.
-12. **Billing addon** ([13](./13-addon-billing.md)) — koszty, refakturowanie, faktury sprzedaży.
-13. **Calendar connector** ([14](./14-addon-calendar.md)) — Outlook/Google sync + meeting brief AI.
+12. **Billing addon** ([13](./13-addon-billing.md)) - koszty, refakturowanie, faktury sprzedaży.
+13. **Calendar connector** ([14](./14-addon-calendar.md)) - Outlook/Google sync + meeting brief AI.
 
-### Faza 5 — Dashboardy i analityka
+### Faza 5 - Dashboardy i analityka
 
-14. **Dashboardy hierarchiczne** — handlowiec / dyrektor / zarząd na jednym silniku widgetów (z [15](./15-addon-crm.md) sekcje 8-10).
+14. **Dashboardy hierarchiczne** - handlowiec / dyrektor / zarząd na jednym silniku widgetów (z [15](./15-addon-crm.md) sekcje 8-10).
 15. **Forecast workbench + snapshoty** (z [15](./15-addon-crm.md) sekcja 11).
 
-### Faza 6 — Smart workflow
+### Faza 6 - Smart workflow
 
 16. **Smart inbox + AI hygiene** + extraction z maili/spotkań ([15](./15-addon-crm.md) sekcja 12).
 
 ## Co nie jest w scope tego planu
 
 - Timesheets jako osobny moduł (osoby na projekcie idą przez `responsible_persons`, nie przez timesheets)
-- Klient KSeF / e-Faktur (osobny addon `ksef` w przyszłości — tylko punkty styku w Billing)
+- Klient KSeF / e-Faktur (osobny addon `ksef` w przyszłości - tylko punkty styku w Billing)
 - Native e-mail client (Email pozostaje connector + threading)
 - Subprojekty Presales / Realizacja / Utrzymanie (zastępujemy fazami stage'a deala)
 
@@ -85,16 +85,16 @@ Bez tego nic dalej nie zadziała.
 
 Każdy plik addona ma trzymać tę samą strukturę (dla porównywalności):
 
-1. **Cel addona** (1 paragraf) — co i komu daje, czego nie robi.
-2. **Domeny i encje** — pełna lista tabel z polami.
-3. **Lifecycle / state machines** — diagramy stanów dla każdej kluczowej encji.
-4. **UI surfaces** — lista ekranów (z linkiem do mockupu) + dla każdego: jakie akcje, co każda akcja wyzwala, jakie tooly woła.
-5. **Provided contracts** — co addon wystawia innym przez manifest (resources, queries, actions, views, events, ai_tools).
-6. **Consumed contracts** — czego potrzebuje od innych addonów (z konkretnymi grants).
-7. **AI tools** — pełna lista wystawionych tooli ze schemami input/output, polityką confirm/audit.
-8. **Permissions** — kto co widzi / edytuje (z odwołaniem do [02](./02-platform-permissions.md)).
-9. **Migracja z IntrApp** — co stamtąd zachowujemy, mapowanie pól.
-10. **Implementation order** — kroki implementacji w obrębie addona.
-11. **Otwarte decyzje** — co jeszcze trzeba ustalić.
+1. **Cel addona** (1 paragraf) - co i komu daje, czego nie robi.
+2. **Domeny i encje** - pełna lista tabel z polami.
+3. **Lifecycle / state machines** - diagramy stanów dla każdej kluczowej encji.
+4. **UI surfaces** - lista ekranów (z linkiem do mockupu) + dla każdego: jakie akcje, co każda akcja wyzwala, jakie tooly woła.
+5. **Provided contracts** - co addon wystawia innym przez manifest (resources, queries, actions, views, events, ai_tools).
+6. **Consumed contracts** - czego potrzebuje od innych addonów (z konkretnymi grants).
+7. **AI tools** - pełna lista wystawionych tooli ze schemami input/output, polityką confirm/audit.
+8. **Permissions** - kto co widzi / edytuje (z odwołaniem do [02](./02-platform-permissions.md)).
+9. **Migracja z IntrApp** - co stamtąd zachowujemy, mapowanie pól.
+10. **Implementation order** - kroki implementacji w obrębie addona.
+11. **Otwarte decyzje** - co jeszcze trzeba ustalić.
 
 Plik addona powinien być wystarczający żeby ktoś (zespół, agent AI) mógł go zaimplementować bez zaglądania nigdzie indziej poza odwołania do innych planów.

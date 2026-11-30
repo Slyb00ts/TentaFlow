@@ -2,7 +2,7 @@
 id = "template"
 name = "Template Addon"
 version = "0.1.0"
-description = "Demo addon — shows how to create addons for TentaFlow"
+description = "Demo addon - shows how to create addons for TentaFlow"
 author = "TentaFlow"
 license = "MIT"
 min_core_version = "0.1.0"
@@ -13,7 +13,7 @@ keywords = ["template", "demo", "test", "example", "greeting"]
 targets = ["linux_x86_64", "linux_aarch64", "macos_x86_64", "macos_aarch64", "windows_x86_64", "android", "ios"]
 
 [permissions]
-# Wymagane uprawnienia — bez nich addon nie zadziala
+# Wymagane uprawnienia - bez nich addon nie zadziala
 
 [[permissions.required]]
 type = "storage"
@@ -25,7 +25,7 @@ type = "log"
 access = "ro"
 reason = "Logowanie diagnostyczne"
 
-# Opcjonalne uprawnienia — admin moze przyznac lub odmowic
+# Opcjonalne uprawnienia - admin moze przyznac lub odmowic
 
 [[permissions.optional]]
 type = "llm"
@@ -58,7 +58,7 @@ rate_limit_rps = 10
 
 [config_schema]
 type = "object"
-properties.greeting = { type = "string", title = "Powitanie", description = "Tekst powitania (domyslnie 'Czesc')", default = "Czesc" }
+properties.greeting = { type = "string", title = "Powitanie", description = "Tekst powitania (domyślnie 'Cześć')", default = "Cześć" }
 properties.language = { type = "string", title = "Jezyk", enum = ["pl", "en"], default = "pl" }
 
 [tools]
@@ -69,7 +69,7 @@ description = "Returns a greeting message"
 keywords = ["hello", "greeting", "demo", "test", "welcome"]
 parameters = '{"type":"object","properties":{"name":{"type":"string","description":"Name of the person to greet"}}}'
 
-# Reguly sieciowe — deklaracja polaczen wymaganych przez addon
+# Reguly sieciowe - deklaracja polaczen wymaganych przez addon
 # Admin musi zatwierdzic kazda regule przed uzyciem
 # [[network_rules]]
 # id = "my_database"

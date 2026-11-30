@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: auth/rate_limit.rs
 // Opis: In-memory rate limiter dla logowania. Per-username 10 prob/min.
-//       Mapa ograniczona do MAX_TRACKED_KEYS — ewikcja zamiast czyszczenia.
+//       Mapa ograniczona do MAX_TRACKED_KEYS - ewikcja zamiast czyszczenia.
 // =============================================================================
 
 use parking_lot::Mutex;

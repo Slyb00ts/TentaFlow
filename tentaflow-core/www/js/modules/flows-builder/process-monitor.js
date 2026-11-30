@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-monitor.js — authorized process runs, human work and durable history ============
+// ============ File: flows-builder/process-monitor.js - authorized process runs, human work and durable history ============
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';

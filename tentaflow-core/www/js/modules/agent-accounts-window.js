@@ -1,12 +1,12 @@
 // =============================================================================
-// File: modules/agent-accounts-window.js — the two windows of an agent provider
+// File: modules/agent-accounts-window.js - the two windows of an agent provider
 //       account: "new account" (A01 → Dodaj konto, U01 → Połącz) and the account
 //       detail with its Przegląd / Dostęp / Agenci tabs (A03/A04).
 //
 //       Both read and write ONLY through the `ProviderAccountBody` family
 //       (modules/agent-accounts.js). Signing the account in opens the A02
 //       wizard (modules/agent-accounts-login.js), which runs the vendor CLI on
-//       a node — this window never touches credential material itself.
+//       a node - this window never touches credential material itself.
 // =============================================================================
 
 import '/js/components/tf-tabs.js';
@@ -45,7 +45,7 @@ import { openLoginWizard } from '/js/modules/agent-accounts-login.js';
 /**
  * Creates an account and, for an `api_key` engine, stores its key in the same
  * step. `scope` is fixed by the caller: A01 creates shared accounts, U01
- * creates the caller's own — the server mints a personal account for whoever
+ * creates the caller's own - the server mints a personal account for whoever
  * asks, so the window never offers to pick another owner.
  */
 export function openCreateAccountWindow({ engines = [], scope = 'global', onCreated = null } = {}) {
@@ -83,7 +83,7 @@ export function openCreateAccountWindow({ engines = [], scope = 'global', onCrea
     <tf-button variant="primary" data-act="create">${escapeHtml(T('create_submit'))}</tf-button>`;
 
   // `TfWindow.open` resolves only when the window CLOSES and never hands back
-  // the element, so the handle comes from the body node it was given — which is
+  // the element, so the handle comes from the body node it was given - which is
   // in the DOM by the time the call returns.
   TfWindow.open({
     title: T(scope === 'user' ? 'create_title_own' : 'create_title'),
@@ -176,7 +176,7 @@ export function openCreateAccountWindow({ engines = [], scope = 'global', onCrea
  *
  * Nothing else on the wire names the answering node: `RuntimeNodeInfo` carries
  * no id a window could compare against its own, so the server marks its own row
- * and this reads that mark — the same shape the Code Studio node picker and the
+ * and this reads that mark - the same shape the Code Studio node picker and the
  * Benchmark Studio screen already use.
  */
 export function localNodeIdOf(runtimeNodes) {
@@ -193,37 +193,37 @@ export function localNodeIdOf(runtimeNodes) {
  * it under the account's own heading, with an empty table reading "no active
  * sessions", states something false about a machine this node cannot see. The
  * wording therefore follows the scope this window can actually prove, which is
- * what `scope` names — one value per state:
+ * what `scope` names - one value per state:
  *
- * - `home`    — homed here, or a home that was never recorded at all. Homed here
+ * - `home`    - homed here, or a home that was never recorded at all. Homed here
  *               is a claim this node can back: the rows it read ARE the list, and
  *               a NULL home with no loss marker says the same thing, because an
  *               account that was never homed to any node runs wherever it is
  *               first used and has no other list to be missing.
- * - `lost`    — a home was recorded and then LOST. Deleting a node from the
+ * - `lost`    - a home was recorded and then LOST. Deleting a node from the
  *               registry clears the home of every account homed on it
  *               (`delete_sync_node` → `provider_accounts::repository::forget_node_tx`)
  *               and records WHICH node that was in `home_lost_node_id`, which is
  *               the field this state reads. The node was pruned for expired
  *               TRUST, not because the machine stopped, so those sessions may
- *               still be running on it — the cell therefore says "no data", names
+ *               still be running on it - the cell therefore says "no data", names
  *               the node, and says what restores a home. Unpairing is NOT that
  *               cause: the admin revoke (`mesh/admin_ops.rs`) and the
  *               TrustRevoked handling (`mesh/pipeline.rs`) call `sec.unpair` and
  *               never `delete_sync_node`, so a home survives them. The one
  *               production caller of the registry deletion is the trust-expiry
  *               prune in `mesh/pipeline.rs`, which does both.
- * - `remote`  — homed on another node that answers the matrix: this node shows
+ * - `remote`  - homed on another node that answers the matrix: this node shows
  *               its own subset and names the node holding the rest.
- * - `offline` — homed on another node that does not answer: design §H.4's "no
+ * - `offline` - homed on another node that does not answer: design §H.4's "no
  *               data". That node's sessions are unreadable from here, so the
  *               empty cell must not be read as "there are none".
- * - `unknown` — no matrix at hand, so the window cannot even name its own row:
+ * - `unknown` - no matrix at hand, so the window cannot even name its own row:
  *               neither the account's list nor the account living here may be
  *               claimed.
  *
  * `sessions_empty` is a positive claim about the account's sessions, so it is
- * the right wording in exactly the states where this node can see them all —
+ * the right wording in exactly the states where this node can see them all -
  * and nowhere else.
  */
 export function sessionScopePresentation({
@@ -234,7 +234,7 @@ export function sessionScopePresentation({
   // Which node's deletion took the home away, when the home is gone. The two
   // fields are written and cleared together (`forget_node_tx` NULLs the home and
   // sets the marker in one UPDATE; `claim_home_tx` clears the marker with the
-  // home it claims), so the marker is read only while there is no home — a value
+  // home it claims), so the marker is read only while there is no home - a value
   // left behind by a re-home must not outrank a home this node can see.
   const lostHomeId = String(account?.homeLostNodeId ?? '');
   if (!homeNodeId && lostHomeId) {
@@ -256,7 +256,7 @@ export function sessionScopePresentation({
     };
   }
   // A node with no name yet resolves to its own id, and a sentence carrying 64
-  // hex characters names nothing — the short id is the readable form of the
+  // hex characters names nothing - the short id is the readable form of the
   // very same node, not a different one.
   const homeName = String(account?.homeNodeName ?? '').trim();
   const node = !homeName || homeName === homeNodeId ? shortId(homeNodeId) : homeName;
@@ -296,7 +296,7 @@ export function sessionScopePresentation({
 /**
  * Opens the account window. `isAdmin` decides whether the Dostęp tab and the
  * status switch exist at all: granting access and disabling an account are
- * administrator decisions, and the server refuses them anyway — hiding them is
+ * administrator decisions, and the server refuses them anyway - hiding them is
  * what keeps the window honest rather than optimistic.
  */
 export async function openAccountWindow(accountId, {
@@ -326,7 +326,7 @@ export async function openAccountWindow(accountId, {
   const canAccess = isAdmin && !scopeUser;
   // Signing in decides which provider identity the account's runs are
   // attributed to, and the node refuses that on a PERSONAL account from anyone
-  // but its owner — who has their own button in "Moje konta". A window an
+  // but its owner - who has their own button in "Moje konta". A window an
   // administrator opened therefore offers the sign-in on shared accounts only.
   const canLogin = isAdmin && !scopeUser && state.account.credentialKind === 'provider_login';
 
@@ -381,7 +381,7 @@ export async function openAccountWindow(accountId, {
     paint();
   };
 
-  // A02 — the footer's sign-in, whose wording is the whole difference between a
+  // A02 - the footer's sign-in, whose wording is the whole difference between a
   // first login and a repeat: an account that already holds a credential keeps
   // working until the new one lands.
   const loginButton = footer.querySelector('[data-act="login"]');
@@ -416,7 +416,7 @@ export async function openAccountWindow(accountId, {
     const apiKey = account.credentialKind === 'api_key';
     const revision = Number(account.credentialRevision ?? 0);
     const enabled = account.status !== 'disabled';
-    // 0 is "no limit" — the state every account starts in, and the one an
+    // 0 is "no limit" - the state every account starts in, and the one an
     // administrator returns it to by saving 0.
     const limit = Math.max(0, Number(account.maxSessions ?? 0));
     const sessions = sessionScopePresentation({
@@ -428,7 +428,7 @@ export async function openAccountWindow(accountId, {
     pane.innerHTML = `
       <dl class="aa-kv">
         <dt>${escapeHtml(T('kv_provider_account'))}</dt>
-        <dd>${escapeHtml(accountSubtitle(account) || '—')}</dd>
+        <dd>${escapeHtml(accountSubtitle(account) || '-')}</dd>
         <dt>${escapeHtml(T('kv_credential'))}</dt>
         <dd>${escapeHtml(credentialKindLabel(account.credentialKind))} · ${escapeHtml(revision > 0
           ? T('kv_credential_stored')
@@ -567,7 +567,7 @@ export async function openAccountWindow(accountId, {
 
     const error = pane.querySelector('[data-error]');
     // A refusal has to be both readable where the operator is looking and
-    // impossible to miss after the pane scrolled — the server's own message,
+    // impossible to miss after the pane scrolled - the server's own message,
     // never a generic one, because it is what says WHY the write was refused.
     const fail = (err) => {
       const { message, detail } = describeError(err);
@@ -779,7 +779,7 @@ export async function openAccountWindow(accountId, {
               + `<div class="tf-table__cell-sub">${escapeHtml(T('access_whole_org_sub'))}</div>`,
             kind: T('subject_org'),
             granted: grantedByLabel(state.grants.find((g) => g.subjectType === 'org') ?? {}),
-            sessions: '—',
+            sessions: '-',
             _subject: null,
           }]
         : state.subjects.map((grant) => {
@@ -803,8 +803,8 @@ export async function openAccountWindow(accountId, {
             // name next to it would claim a write that has not happened.
             granted: grantedByLabel(state.grants.find((g) => subjectKey(g) === `${type}:${id}`) ?? {}),
             // A group's people are not enumerated here, so its session count is
-            // not known from this response — an em dash, never a zero.
-            sessions: type === 'user' ? String(sessionsByUser.get(id) ?? 0) : '—',
+            // not known from this response - an em dash, never a zero.
+            sessions: type === 'user' ? String(sessionsByUser.get(id) ?? 0) : '-',
             _subject: `${type}:${id}`,
           };
         });
@@ -920,7 +920,7 @@ export async function openAccountWindow(accountId, {
     if (!confirmed) return;
     try {
       // The account is gone from the store either way, so the window closes on
-      // a partial outcome too — the toast is what carries the difference.
+      // a partial outcome too - the toast is what carries the difference.
       reportWriteOutcome(await AgentAccounts.remove(accountId), T('deleted'));
       host.close();
       onChanged?.();

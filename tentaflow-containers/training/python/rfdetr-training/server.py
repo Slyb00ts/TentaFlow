@@ -46,7 +46,7 @@ _VARIANTS = {
 
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()
-# Jeden trening naraz — RF-DETR wysyca GPU; równoległe joby = OOM.
+# Jeden trening naraz - RF-DETR wysyca GPU; równoległe joby = OOM.
 _TRAIN_SLOT = threading.Semaphore(1)
 # Plik, do którego proces potomny treningu zapisuje traceback przed wyjściem.
 _CHILD_ERROR_FILE = "train_error.txt"
@@ -165,7 +165,7 @@ class DetectRequest(BaseModel):
     image_path: Optional[str] = None
 
 
-# Cache załadowanych modeli detekcji per (checkpoint, variant) — RFDETRBase ładuje
+# Cache załadowanych modeli detekcji per (checkpoint, variant) - RFDETRBase ładuje
 # wagi z dysku przy każdej konstrukcji, więc trzymamy je między /detect.
 _DETECT_MODELS: dict[str, Any] = {}
 _DETECT_LOCK = threading.Lock()
@@ -261,7 +261,7 @@ def _train_child(payload: dict[str, Any], output_dir: str) -> None:
     """Ciało treningu wykonywane w PROCESIE POTOMNYM (start metodą "spawn").
 
     `RFDETR.train()` to jedno blokujące wywołanie bez callbacku, więc jedynym
-    natychmiastowym i pewnym sposobem anulowania jest ubicie procesu — to także
+    natychmiastowym i pewnym sposobem anulowania jest ubicie procesu - to także
     zwalnia całą pamięć GPU bez zdawania się na `empty_cache()`. Postęp wraca do
     rodzica przez `metrics.csv`, który RF-DETR zapisuje w `output_dir` (rodzic i tak
     go pollował), więc żaden dodatkowy kanał IPC nie jest potrzebny. Wyjątek trafia
@@ -491,7 +491,7 @@ def status(job_id: str) -> dict[str, Any]:
 def cancel(job_id: str) -> dict[str, Any]:
     """Podnosi flagę anulowania; worker ubija proces potomny treningu przy
     najbliższym obiegu nadzoru (do ~2 s). Job już zakończony wraca z aktualnym
-    statusem i `cancelled: false` — anulowanie nie jest błędem wołającego."""
+    statusem i `cancelled: false` - anulowanie nie jest błędem wołającego."""
     with _JOBS_LOCK:
         st = _JOBS.get(job_id)
         if st is None:

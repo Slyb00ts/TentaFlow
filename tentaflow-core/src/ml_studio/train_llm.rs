@@ -1,7 +1,7 @@
-// ===== File: ml_studio/train_llm.rs — async LLM fine-tuning background task =====
+// ===== File: ml_studio/train_llm.rs - async LLM fine-tuning background task =====
 //
 // Asynchroniczny silnik fine-tuningu LLM ML Studio. W odróżnieniu od treningu
-// tabularnego (`train_autogluon.rs`, synchroniczny — trwa sekundy), trening LLM
+// tabularnego (`train_autogluon.rs`, synchroniczny - trwa sekundy), trening LLM
 // trwa MINUTY, więc NIE może blokować RPC. Handler tworzy run w stanie
 // `running`, wywołuje `spawn_ft_training` i wraca natychmiast; cała robota
 // (start jobu w serwisie ml-training, polling, zapis metryk i modelu) dzieje
@@ -11,7 +11,7 @@
 // idzie przez `crate::db::global_pool()` (nie `ctx.state.db`), a dane ML Studio
 // przez `repository::*` (własny pool przez `global_pool`-niezależny `db::pool()`).
 //
-// HTTP: `ureq` jest klientem BLOKUJĄCYM — wołanie go wprost w async tasku
+// HTTP: `ureq` jest klientem BLOKUJĄCYM - wołanie go wprost w async tasku
 // zablokowałoby worker tokio, więc każde żądanie (POST /train, GET /status) jest
 // opakowane w `tokio::task::spawn_blocking`. Między pollami `tokio::time::sleep`.
 
@@ -35,7 +35,7 @@ const JOB_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Startuje fine-tuning LLM w tle. Run o `run_id` musi już istnieć w stanie
-/// `running` (tworzy go handler). Funkcja zwraca natychmiast — błędy treningu
+/// `running` (tworzy go handler). Funkcja zwraca natychmiast - błędy treningu
 /// lądują w statusie runu (`failed` + metryka/komunikat), nie są propagowane.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_ft_training(
@@ -190,7 +190,7 @@ async fn run_training(
                 let model_name = format!("{}-{}", base_model, method);
                 // LLM fine-tune is not one of the ML 66 lineage-instrumented
                 // tracks (Z9 scope: recognition/classifier/OCR/tabular/
-                // autogluon) — dataset/run linkage stays unset here.
+                // autogluon) - dataset/run linkage stays unset here.
                 let model_id = repository::insert_model(
                     project_id,
                     &model_name,
@@ -224,7 +224,7 @@ fn resolve_endpoint() -> anyhow::Result<String> {
     let conn = pool.read().map_err(|_| anyhow::anyhow!("core db read"))?;
     let svcs = services_repo::services::list_by_category(&conn, "training", Some("ml-training"))?;
     let svc = svcs.into_iter().next().ok_or_else(|| {
-        anyhow::anyhow!("Serwis ml-training niedostępny — uruchom go w Serwisach")
+        anyhow::anyhow!("Serwis ml-training niedostępny - uruchom go w Serwisach")
     })?;
     svc.endpoint_url
         .ok_or_else(|| anyhow::anyhow!("serwis ml-training bez endpointu"))
@@ -240,7 +240,7 @@ fn parse_records(raw: &[u8], kind: &str) -> anyhow::Result<Vec<Record>> {
         return parse_jsonl(raw);
     }
     // Jeśli kind nieznany, spróbuj wykryć JSONL po treści (pierwsza niepusta
-    // linia parsuje się jako obiekt JSON) — inaczej traktuj jak CSV.
+    // linia parsuje się jako obiekt JSON) - inaczej traktuj jak CSV.
     if looks_like_jsonl(raw) {
         return parse_jsonl(raw);
     }
@@ -436,7 +436,7 @@ pub async fn mesh_train_start_llm(run_id: &str, spec_json: &str) -> anyhow::Resu
             );
         }
     }
-    // Format datasetu zachowany z A (jsonl/csv/xlsx) — parser musi go znać.
+    // Format datasetu zachowany z A (jsonl/csv/xlsx) - parser musi go znać.
     let kind = spec
         .get("dataset_kind")
         .and_then(|v| v.as_str())
@@ -483,7 +483,7 @@ pub async fn mesh_train_start_llm(run_id: &str, spec_json: &str) -> anyhow::Resu
 /// A-side WORKER multi-rig: A bierze udział w treningu rozproszonym jako rank>0
 /// (node_rank z `dist`). Czyta LOKALNY dataset, POST /train do LOKALNEGO
 /// ml-training z `dist` (rendezvous na master_addr=węzeł rank-0). Model zapisuje
-/// rank-0 (na węźle B) — tu tylko współliczymy gradienty i logujemy. NIE dotyka
+/// rank-0 (na węźle B) - tu tylko współliczymy gradienty i logujemy. NIE dotyka
 /// rekordu runu (run prowadzi węzeł rank-0 przez ścieżkę zdalnego statusu).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_ft_local_worker(
@@ -512,7 +512,7 @@ pub fn spawn_ft_local_worker(
         {
             // Worker rank>0 padł → cały trening rozproszony jest nieważny.
             // Domykamy run jako failed (B i tak utknie/padnie na rendezvous/DDP).
-            tracing::warn!(run_id = %run_id, error = %e, "multi-rig: lokalny worker (rank>0) padł — run failed");
+            tracing::warn!(run_id = %run_id, error = %e, "multi-rig: lokalny worker (rank>0) padł - run failed");
             let _ = repository::set_training_run_error(
                 &run_id,
                 &format!("multi-rig: lokalny worker (rank>0) padł: {}", e),
@@ -568,7 +568,7 @@ async fn run_local_worker(
     let base = endpoint.trim_end_matches('/').to_string();
     let url = format!("{}/train", base);
     let job_id = tokio::task::spawn_blocking(move || post_train(&url, body)).await??;
-    // Polling do końca — rank>0 nie zapisuje modelu, tylko musi dożyć końca DDP.
+    // Polling do końca - rank>0 nie zapisuje modelu, tylko musi dożyć końca DDP.
     let deadline = tokio::time::Instant::now() + JOB_TIMEOUT;
     let status_url = format!("{}/status/{}", base, job_id);
     loop {
@@ -580,7 +580,7 @@ async fn run_local_worker(
         let st = tokio::task::spawn_blocking(move || get_status(&u)).await??;
         match st.status.as_str() {
             "running" => continue,
-            // Rank>0 tylko dożywa końca DDP — anulowanie rangi 0 kończy i jego.
+            // Rank>0 tylko dożywa końca DDP - anulowanie rangi 0 kończy i jego.
             "cancelled" => return Ok(()),
             "succeeded" => return Ok(()),
             "failed" => anyhow::bail!(st.error.unwrap_or_else(|| "worker failed".into())),
@@ -620,7 +620,7 @@ pub async fn mesh_train_status_llm(run_id: &str) -> anyhow::Result<String> {
     tokio::task::spawn_blocking(move || get_status_raw(&url)).await?
 }
 
-/// Surowy GET /status — zwraca body jako String (proxy statusu do inicjatora A).
+/// Surowy GET /status - zwraca body jako String (proxy statusu do inicjatora A).
 fn get_status_raw(url: &str) -> anyhow::Result<String> {
     let http = http_agent();
     let mut resp = http

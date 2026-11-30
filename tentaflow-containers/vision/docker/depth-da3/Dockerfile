@@ -3,7 +3,7 @@
 # Opis: Kontener Depth Anything 3 (DA3), direct-http. DA3 ma WŁASNY pakiet
 #       (`depth_anything_3` z repo ByteDance-Seed), instalowany dokładnie wg
 #       README projektu: `pip install xformers torch>=2 torchvision` + `pip install
-#       -e .` z klona repo. Baza CUDA devel (nvcc — pakiet może budować rozszerzenia
+#       -e .` z klona repo. Baza CUDA devel (nvcc - pakiet może budować rozszerzenia
 #       CUDA). server.py nasłuchuje HTTP na 0.0.0.0:${PORT}.
 # =============================================================================
 
@@ -21,7 +21,7 @@ RUN pip install --no-cache-dir --upgrade pip wheel setuptools
 RUN pip install --no-cache-dir xformers "torch>=2" torchvision
 
 # Pakiet DA3 z repo (editable wg README), pinowany commit. NORMALNA izolacja builda
-# (DA3 to pakiet hatchling — pip sam dociąga hatchling/hatch-vcs; `--no-build-isolation`
+# (DA3 to pakiet hatchling - pip sam dociąga hatchling/hatch-vcs; `--no-build-isolation`
 # wysypywał build bo venv nie miał hatchling). To ciągnie ciężkie deps DA3
 # (open3d, pycolmap, opencv, e3nn...).
 RUN git clone https://github.com/ByteDance-Seed/depth-anything-3 /opt/depth-anything-3 \

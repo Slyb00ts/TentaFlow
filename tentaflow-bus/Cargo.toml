@@ -8,7 +8,7 @@ edition = "2021"
 # `u64::is_multiple_of` (stable 1.87); `std::fs::File::try_lock` (the
 # partition directory lock) needs 1.89. Pinned to the highest of these.
 rust-version = "1.89"
-description = "TentaBus M0 — segmented append-only log engine (batch/segment/index/partition) plus its benchmark harness. Standalone crate, no workspace membership; consumed by tentaflow-core via a path dependency starting M1."
+description = "TentaBus M0 - segmented append-only log engine (batch/segment/index/partition) plus its benchmark harness. Standalone crate, no workspace membership; consumed by tentaflow-core via a path dependency starting M1."
 publish = false
 
 # M0 scope (PLAN.md §5.4, §9 M0): a local single-node log prototype sized to
@@ -23,7 +23,7 @@ bytes = { workspace = true }
 fjall = { workspace = true }
 lz4_flex = { workspace = true, features = ["safe-encode", "safe-decode"] }
 # True Castagnoli CRC-32C with a hardware-accelerated (SSE4.2/ARMv8) fast
-# path and a portable software fallback — replaces `crc32fast`, which
+# path and a portable software fallback - replaces `crc32fast`, which
 # computed CRC-32/IEEE under a field named `crc32c`.
 crc32c = { workspace = true }
 parking_lot = { workspace = true }
@@ -38,12 +38,12 @@ tracing = { workspace = true }
 # pulls in "rt") is for exactly one thing: `Partition::truncate_to_offset`/
 # `flush_meta`/`set_leader_epoch` are frozen-contract sync fns with no async
 # twin, so a caller already running on a Tokio task (e.g.
-# `bus::replication::follower`) has no choice but to call them directly —
+# `bus::replication::follower`) has no choice but to call them directly -
 # `partition.rs`'s writer-command reply wait uses `tokio::runtime::Handle::
 # try_current()`/`runtime_flavor()` to detect that case and, on a
 # multi-thread runtime, `tokio::task::block_in_place` so this worker's other
 # queued tasks move to a different worker instead of stalling for the (short,
-# control-path-only) duration of the wait — both APIs need this feature.
+# control-path-only) duration of the wait - both APIs need this feature.
 # The control-command reply channel itself is plain `std::sync::mpsc`, not tokio's,
 # specifically because tokio's own `blocking_send`/`blocking_recv` panic
 # unconditionally when called from *any* Tokio runtime context (current-
@@ -55,7 +55,7 @@ tokio = { workspace = true, features = ["sync", "rt-multi-thread"] }
 memmap2 = { workspace = true, optional = true }
 
 # libc is admitted for three performance mechanisms PLAN §5.3.6 calls for
-# and that are otherwise unreachable from safe std — macOS
+# and that are otherwise unreachable from safe std - macOS
 # `F_PREALLOCATE`/`F_FULLFSYNC` and Linux `fallocate`. Unix-only: this
 # crate's other platform branches (Windows pread/pwrite in segment.rs) do
 # not need it, and mobile targets (iOS/Android) fall under the same
@@ -71,7 +71,7 @@ mmap-read = ["dep:memmap2"]
 criterion = { workspace = true, features = ["html_reports"] }
 # "macros" only for `#[tokio::test]` in partition.rs's own unit tests,
 # which reproduce `bus::replication::follower`'s two call shapes
-# (`flavor = "multi_thread"` and the `current_thread` default) — never
+# (`flavor = "multi_thread"` and the `current_thread` default) - never
 # used by production code, hence dev-only rather than added to the main
 # `tokio` entry above.
 tokio = { workspace = true, features = ["macros"] }

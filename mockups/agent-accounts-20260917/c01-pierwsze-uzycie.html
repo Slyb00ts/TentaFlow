@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — Konta agentów · Konsola sesji · pierwsze użycie agenta z kontem użytkownika (C01)</title>
+<title>TentaFlow - Konta agentów · Konsola sesji · pierwsze użycie agenta z kontem użytkownika (C01)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=11">
 <link rel="stylesheet" href="shared/code-studio.css?v=11">
@@ -56,7 +56,7 @@
   <div class="screen-header">
     <div class="num">K01</div>
     <h2>Konsola sesji · pierwsze użycie agenta z kontem użytkownika</h2>
-    <div class="desc">Kopia code-studio-20260814/K01. Brak konta użytkownika używa ISTNIEJĄCEGO wzorca „agent pyta” w kompozytorze — bez nowego rodzaju ekranu.</div>
+    <div class="desc">Kopia code-studio-20260814/K01. Brak konta użytkownika używa ISTNIEJĄCEGO wzorca „agent pyta” w kompozytorze - bez nowego rodzaju ekranu.</div>
   </div>
 
   <div class="screen-frame">
@@ -210,7 +210,7 @@
                 <div class="ev ev-tool ok">
                   <span class="t-ico"><svg class="icon"><use href="#i-search"/></svg></span>
                   <span class="t-name">fs_grep</span>
-                  <span class="t-arg">"/v1/(chat|audio)" — src/api/</span>
+                  <span class="t-arg">"/v1/(chat|audio)" - src/api/</span>
                   <span class="t-meta"><span>7 trafień</span><svg class="icon t-done" style="width:13px;height:13px"><use href="#i-check"/></svg><span>0.4s</span></span>
                 </div>
 
@@ -223,7 +223,7 @@
 
                 <div class="ev ev-detail">router.rs:42  <span class="dim">post("/v1/chat/completions", chat_handler)</span>
 router.rs:43  <span class="dim">post("/v1/audio/transcriptions", stt_handler)</span>
-<span class="dim">— brak /v1/embeddings; routing embeddingów żyje w routing/embeddings.rs</span></div>
+<span class="dim">- brak /v1/embeddings; routing embeddingów żyje w routing/embeddings.rs</span></div>
 
                 <div class="ev ev-say">
                   Endpointy <code>/v1/*</code> są rejestrowane w jednym miejscu, a routing embeddingów już istnieje i jest używany przez RAG. Rozbijam zadanie na cztery kroki i oddaję je specjalistom.
@@ -232,7 +232,7 @@ router.rs:43  <span class="dim">post("/v1/audio/transcriptions", stt_handler)</s
                 <div class="ev ev-tool ok">
                   <span class="t-ico"><svg class="icon"><use href="#i-bot"/></svg></span>
                   <span class="t-name">agent_spawn</span>
-                  <span class="t-arg">code-planner — "plan zmian dla /v1/embeddings"</span>
+                  <span class="t-arg">code-planner - "plan zmian dla /v1/embeddings"</span>
                   <span class="t-meta"><svg class="icon t-done" style="width:13px;height:13px"><use href="#i-check"/></svg><span>38s</span></span>
                 </div>
 
@@ -240,14 +240,14 @@ router.rs:43  <span class="dim">post("/v1/audio/transcriptions", stt_handler)</s
                   <span class="av"><svg class="icon"><use href="#i-list"/></svg></span>
                   <span>
                     <span class="nm">code-planner</span>
-                    <span class="ds">Plan gotowy — 4 kroki, 3 pliki do zmiany, 1 nowy test</span>
+                    <span class="ds">Plan gotowy - 4 kroki, 3 pliki do zmiany, 1 nowy test</span>
                   </span>
                   <span class="go">Zobacz przebieg <svg class="icon" style="width:13px;height:13px"><use href="#i-chevron-r"/></svg></span>
                 </div>
 
                 <div class="cs-turn">Tura 2 · 12:06</div>
 
-                <!-- W strumieniu zostaje tylko kotwica — pełne pytanie przejmuje kompozytor -->
+                <!-- W strumieniu zostaje tylko kotwica - pełne pytanie przejmuje kompozytor -->
                 <div class="ev ev-askmark">
                   <span class="cs-dot ask"></span>
                   <span><span class="q">Wymagane konto:</span> code-implementer używa Twojego konta Claude Code</span>
@@ -257,8 +257,8 @@ router.rs:43  <span class="dim">post("/v1/audio/transcriptions", stt_handler)</s
                 <div class="ev ev-tool run">
                   <span class="t-ico"><svg class="icon"><use href="#i-refresh"/></svg></span>
                   <span class="t-name">agent_spawn</span>
-                  <span class="t-arg">code-implementer — "szkielet handlera + rejestracja trasy"</span>
-                  <span class="t-meta"><span>wstrzymany — czeka na konto</span></span>
+                  <span class="t-arg">code-implementer - "szkielet handlera + rejestracja trasy"</span>
+                  <span class="t-meta"><span>wstrzymany - czeka na konto</span></span>
                 </div>
 
                 <div class="ev ev-say">
@@ -297,7 +297,7 @@ router.rs:43  <span class="dim">post("/v1/audio/transcriptions", stt_handler)</s
                     Wymagane konto
                     <span class="who">code-implementer · Claude Code · konto użytkownika</span>
                   </div>
-                  <div class="cs-answer-q">Ten agent pracuje na koncie Claude Code osoby prowadzącej sesję, a Ty nie masz jeszcze połączonego konta. Połącz je raz — będzie działać w każdym workspace i na każdym nodzie. Konto globalne organizacji nie zostanie użyte zamiast Twojego.</div>
+                  <div class="cs-answer-q">Ten agent pracuje na koncie Claude Code osoby prowadzącej sesję, a Ty nie masz jeszcze połączonego konta. Połącz je raz - będzie działać w każdym workspace i na każdym nodzie. Konto globalne organizacji nie zostanie użyte zamiast Twojego.</div>
                   <div class="cs-answer-opts">
                     <button class="cs-answer-opt">
                       <span class="k">1</span>
@@ -355,7 +355,7 @@ router.rs:43  <span class="dim">post("/v1/audio/transcriptions", stt_handler)</s
 <div class="cl"><span class="ln">14</span>    <span class="tt">Many</span>(<span class="tt">Vec</span>&lt;<span class="tt">String</span>&gt;),</div>
 <div class="cl"><span class="ln">15</span>}</div>
 <div class="cl"><span class="ln">16</span></div>
-<div class="cl"><span class="ln">17</span><span class="tc">// limit wsadu — czeka na decyzję użytkownika</span></div>
+<div class="cl"><span class="ln">17</span><span class="tc">// limit wsadu - czeka na decyzję użytkownika</span></div>
 <div class="cl"><span class="ln">18</span><span class="tk">const</span> <span class="tt">MAX_BATCH</span>: <span class="tt">usize</span> = <span class="tn">64</span>;</div>
 <div class="cl"><span class="ln">19</span></div>
 <div class="cl"><span class="ln">20</span><span class="tk">pub async fn</span> <span class="tf">embeddings_handler</span>(</div>
@@ -444,7 +444,7 @@ test embeddings_rejects_empty ... <span class="pr">ok</span>
 test chat_completions_stream ... <span class="pr">ok</span>
 
 test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
-<span class="dm">— warstwa COW odrzucona, worktree nietknięty</span>
+<span class="dm">- warstwa COW odrzucona, worktree nietknięty</span>
 <span class="pr">piotr@dev-ryzen</span>:<span class="dm">~/cs/tentaflow-core</span>$ <span class="cs-caret" style="vertical-align:-3px"></span>
                 </div>
               </div>
@@ -501,7 +501,7 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
                   </div>
                   <div class="ev ev-tool run">
                     <span class="t-ico"><svg class="icon"><use href="#i-refresh"/></svg></span>
-                    <span class="t-name">fs_edit</span><span class="t-arg">src/api/router.rs — rejestracja trasy</span>
+                    <span class="t-name">fs_edit</span><span class="t-arg">src/api/router.rs - rejestracja trasy</span>
                     <span class="t-meta"><span>12s</span></span>
                   </div>
                   <div class="ev ev-say">Trasa dopisana obok pozostałych <code>/v1/*</code>. Czekam na decyzję o wsadzie, żeby dokończyć kształt odpowiedzi<span class="cs-caret"></span></div>
@@ -657,7 +657,7 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
                   <div class="nav-row" data-open="terminal"><svg class="icon"><use href="#i-terminal"/></svg>bash<span class="n">bezczynna</span></div>
                   <div class="cs-proj-add" style="margin-top:10px;justify-content:center">Nowa sesja</div>
                   <div class="cs-hint-keys" style="margin-top:10px;line-height:1.6">
-                    Powłoka startuje w piaskownicy sesji, w profilu <b>cow</b> — build nie dotknie drzewa roboczego.
+                    Powłoka startuje w piaskownicy sesji, w profilu <b>cow</b> - build nie dotknie drzewa roboczego.
                   </div>
                 </div>
 
@@ -672,7 +672,7 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
             <svg class="icon"><use href="#i-arrow-left"/></svg>Agent główny
           </button>
 
-          <!-- ===== TELEFON: dolny pasek — przełącza widok POWYŻEJ ===== -->
+          <!-- ===== TELEFON: dolny pasek - przełącza widok POWYŻEJ ===== -->
           <nav class="cs-mtabs">
             <button class="cs-mtab active" data-goto="konsola"><svg class="icon"><use href="#i-message"/></svg>Konsola</button>
             <button class="cs-mtab" data-goto="agenci"><svg class="icon"><use href="#i-bot"/></svg>Agenci<span class="cnt">2</span></button>
@@ -699,7 +699,7 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
             <div class="cs-sheet-item">
               <span class="cs-dot idle"></span>
               <span><span class="nm">klient-b2b-portal</span><br><span class="sub">mac-studio · brak sesji</span></span>
-              <span class="st">—</span>
+              <span class="st">-</span>
             </div>
             <div class="cs-sheet-item">
               <span class="cs-dot err"></span>
@@ -740,7 +740,7 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
     document.querySelectorAll('.cs-dock-tab').forEach(function (t) { t.classList.toggle('active', t.dataset.goto === dk); });
   }
 
-  // Nagłówek panelu bierze opis z klikniętej zakładki — jeden panel obsługuje
+  // Nagłówek panelu bierze opis z klikniętej zakładki - jeden panel obsługuje
   // wszystkie otwarte pozycje danej kategorii.
   function applyTitle(tab) {
     var pane = document.querySelector('.cs-spane[data-spane="' + tab.dataset.stage + '"]');
@@ -758,14 +758,14 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
     applyTitle(tab);
   }
 
-  // Dolny pasek (telefon) — ustawia komplet stanu.
+  // Dolny pasek (telefon) - ustawia komplet stanu.
   function setView(v) {
     var m = VIEW[v] || VIEW.konsola;
     shell.dataset.view = v; shell.dataset.stage = m.stage; shell.dataset.dock = m.dock;
     shell.classList.remove('nav-open');
     paint();
   }
-  // Zakładka sceny — zmienia tylko treść w głównym oknie.
+  // Zakładka sceny - zmienia tylko treść w głównym oknie.
   function setStage(st) {
     shell.dataset.stage = st;
     if (st !== 'konsola' && st !== 'subagent') shell.dataset.view = st === 'plik' ? 'pliki' : st;
@@ -841,7 +841,7 @@ test result: <span class="pr">ok</span>. 4 passed; 0 failed; finished in 3.41s
     el.addEventListener('click', function () { shell.classList.toggle('nav-open'); });
   });
 
-  // Arkusz workspace'ów — zjeżdża od góry, spod przycisku który go otwiera.
+  // Arkusz workspace'ów - zjeżdża od góry, spod przycisku który go otwiera.
   function closeSheet() { sheet.classList.remove('open'); scrim.classList.remove('open'); }
   document.querySelectorAll('[data-sheet]').forEach(function (el) {
     el.addEventListener('click', function () {

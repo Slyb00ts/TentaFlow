@@ -106,9 +106,9 @@ async function clickRowAction(page, tableIndex, label, rowIndex = 0) {
   const row = page
     .locator('.addon-app-shell tf-table')
     .nth(tableIndex)
-    .locator('tr', { has: page.locator('tf-button[data-aria-label="Akcje wiersza"]') })
+    .locator('tr', { has: page.locator('tf-button[data-row-actions]') })
     .nth(rowIndex);
-  const kebab = row.locator('tf-button[data-aria-label="Akcje wiersza"]').first();
+  const kebab = row.locator('tf-button[data-row-actions]').first();
   await expect(kebab).toBeVisible({ timeout: 10000 });
   await kebab.scrollIntoViewIfNeeded();
   await kebab.click();
@@ -164,7 +164,7 @@ async function addZone(page, z) {
     .toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Zones — SQLite CRUD + schedule + rules + persistence', () => {
+test.describe('TentaVision Zones - SQLite CRUD + schedule + rules + persistence', () => {
   test('empty state, select camera, add zones, schedule, rules, persist', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);
@@ -197,7 +197,7 @@ test.describe('TentaVision Zones — SQLite CRUD + schedule + rules + persistenc
     await expect(page.locator('.addon-app-shell').getByText('exclude', { exact: true }).first()).toBeVisible();
 
     // --- Toggle a schedule cell (off -> dzień) and confirm it persists below. ---
-    const scheduleCell = page.locator('.addon-app-shell tf-button', { hasText: '—' }).first();
+    const scheduleCell = page.locator('.addon-app-shell tf-button', { hasText: '-' }).first();
     await scheduleCell.scrollIntoViewIfNeeded();
     await scheduleCell.click();
     await page.waitForTimeout(400);
@@ -214,7 +214,7 @@ test.describe('TentaVision Zones — SQLite CRUD + schedule + rules + persistenc
       .toBeVisible({ timeout: 10000 });
     await page.screenshot({ path: `${SHOT_DIR}/zones-list.png`, fullPage: true });
 
-    // --- Delete the exclude zone (2nd row — zones sort by created_at, so the
+    // --- Delete the exclude zone (2nd row - zones sort by created_at, so the
     // include "Peron główny" precedes the exclude "Ławka") via its row kebab. ---
     await clickRowAction(page, 0, 'Usuń', 1);
     // Confirm bar -> explicit Usuń button.

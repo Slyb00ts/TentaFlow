@@ -1,4 +1,4 @@
-// ===== File: process.rs — every CLI child in its own group, recorded, killed and reaped =====
+// ===== File: process.rs - every CLI child in its own group, recorded, killed and reaped =====
 //
 // Defect D2 of the Code Studio plan (§1.2): the bridge used to hold its children
 // in local variables and let a drop "take care of it". It does not. Dropping a
@@ -22,7 +22,7 @@
 //
 // The shape mirrors `code_studio/terminal.rs` in Core (`reap_orphans` over a
 // directory of pid records). The code is not shared because this bridge is a
-// standalone binary that does not link `tentaflow-core` — copying the mechanism
+// standalone binary that does not link `tentaflow-core` - copying the mechanism
 // is the cost of that boundary, and the record format is deliberately the same
 // idea so both are debugged the same way.
 
@@ -319,7 +319,7 @@ fn unix_kill_and_reap(pid: libc::pid_t) -> bool {
 fn wait_for_exit(pid: libc::pid_t, budget: Duration) -> bool {
     let deadline = std::time::Instant::now() + budget;
     loop {
-        // Reap it if it is ours; a non-child returns an error, which is fine —
+        // Reap it if it is ours; a non-child returns an error, which is fine -
         // the existence check below is what decides.
         let mut status = 0;
         unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
@@ -526,7 +526,7 @@ mod tests {
         record.birth_identity.0 = record.birth_identity.0.wrapping_add(1);
         std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
         // A fresh registry is what a restarted bridge has: the record belongs to
-        // nobody it knows, so it is a candidate — and is still spared, because
+        // nobody it knows, so it is a candidate - and is still spared, because
         // the recorded identity no longer matches the live pid.
         let reaped = Registry::new(dir.path()).unwrap().reap_orphans().unwrap();
         assert_eq!(reaped[0].state, ProcessState::Running);

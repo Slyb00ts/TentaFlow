@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/peer_store.rs
-// Opis: In-memory store odkrytych peerow mesh — uzywany przez dashboard API.
+// Opis: In-memory store odkrytych peerow mesh - uzywany przez dashboard API.
 //       Zoptymalizowane pod 1000 peerow: cached list (Arc<Vec>), atomowe
 //       aktualizacje metryk bez klonowania calej kolekcji.
 // =============================================================================
@@ -67,11 +67,11 @@ pub struct MeshPeerInfo {
     /// Whether a container runtime answers on this node. A peer row holds what
     /// that peer ADVERTISED in its `NodeInfo`, copied as received; the local row
     /// reports NOTHING about containers, exactly as it does for the
-    /// process-sandbox fields — this node's own answer reaches its picker from
+    /// process-sandbox fields - this node's own answer reaches its picker from
     /// the live predicate (`container_runtime_available`), which is also what the
     /// wire carries, so a `docker info` signal written here could only ever make
     /// the same node read as two different answers. `None` means "nothing
-    /// reported" — a peer built before the field, or one that has not probed —
+    /// reported" - a peer built before the field, or one that has not probed -
     /// and nothing reported is never read as support.
     #[serde(default)]
     pub docker_available: Option<bool>,
@@ -98,7 +98,7 @@ pub struct MeshPeerInfo {
     /// wyswietlania checkbox'ow per zrodlo na ekranie Profile.
     #[serde(default)]
     pub profiling_collectors_available: Vec<String>,
-    /// Whether the peer can run a workspace in `process_sandbox` — ITS OWN
+    /// Whether the peer can run a workspace in `process_sandbox` - ITS OWN
     /// probe, carried over the mesh in `NodeInfo`. `None` means "nothing
     /// reported": either it does not know the field (an older build) or it has
     /// not probed yet. Nothing reported is never read as consent.
@@ -111,7 +111,7 @@ pub struct MeshPeerInfo {
     pub process_sandbox_cause: Option<tentaflow_protocol::code_studio::ProcessSandboxCause>,
 }
 
-/// Producent GPU — wykrywany po nazwie / PCI; uzywany do gating profilowania
+/// Producent GPU - wykrywany po nazwie / PCI; uzywany do gating profilowania
 /// (np. NVIDIA Nsight Systems wymaga `vendor == Nvidia`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GpuVendor {
@@ -132,7 +132,7 @@ pub struct PeerGpuInfo {
     pub temperature_c: u32,
     pub power_draw_w: Option<f32>,
     pub power_limit_w: Option<f32>,
-    /// Producent GPU — wykrywany po nazwie/PCI. Domyslnie `Other` dopoki
+    /// Producent GPU - wykrywany po nazwie/PCI. Domyslnie `Other` dopoki
     /// detekcja nie jest podlaczona (PR2 doda klasyfikacje).
     pub vendor: GpuVendor,
     /// PCI bus id as nvidia-smi prints it ("00000000:82:00.0"); NVIDIA only.
@@ -142,13 +142,13 @@ pub struct PeerGpuInfo {
     pub uuid: Option<String>,
     #[serde(default)]
     pub fan_speed_percent: Option<u8>,
-    /// Maximum PCIe link generation / lane width — the slot/board capability
+    /// Maximum PCIe link generation / lane width - the slot/board capability
     /// (NVIDIA only). This is what describes the hardware.
     #[serde(default)]
     pub pcie_link_gen: Option<u8>,
     #[serde(default)]
     pub pcie_link_width: Option<u8>,
-    /// Momentary negotiated link — an idle card drops to Gen1, so this only
+    /// Momentary negotiated link - an idle card drops to Gen1, so this only
     /// describes the current power state, never the hardware.
     #[serde(default)]
     pub pcie_link_gen_current: Option<u8>,
@@ -170,7 +170,7 @@ pub struct PeerGpuLink {
     pub p2p_ok: Option<bool>,
 }
 
-/// Informacje o nodzie — wymieniane przez QUIC po polaczeniu
+/// Informacje o nodzie - wymieniane przez QUIC po polaczeniu
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NodeInfo {
     pub node_id: String,
@@ -182,7 +182,7 @@ pub struct NodeInfo {
     /// Static inter-GPU topology; travels with NodeInfo, not the heartbeat.
     #[serde(default)]
     pub gpu_links: Vec<PeerGpuLink>,
-    /// The sender's declared environment (ROADMAP Z12, P2-1) — `NodeInfo` is
+    /// The sender's declared environment (ROADMAP Z12, P2-1) - `NodeInfo` is
     /// exchanged periodically (on connect and again on every reconnect), so
     /// this is the propagation path that keeps `trusted_nodes.environment`
     /// current after the ONE-TIME stamp at pairing confirm time, e.g. after
@@ -191,7 +191,7 @@ pub struct NodeInfo {
     #[serde(default)]
     pub environment: tentaflow_protocol::environment::NodeEnvironment,
     /// Whether the SENDING node can run a `process_sandbox` workspace, by its
-    /// own probe — the sandbox counterpart of what a container runtime tells
+    /// own probe - the sandbox counterpart of what a container runtime tells
     /// the mesh about that node. `None` means "nothing reported": a peer built
     /// before the field, or one that has not probed. Nothing reported is never
     /// read as support (a picker would offer a mode that node then refuses).
@@ -207,7 +207,7 @@ pub struct NodeInfo {
     pub process_sandbox_cause: Option<tentaflow_protocol::code_studio::ProcessSandboxCause>,
     /// Whether the SENDING node can run a `container` workspace, by the same
     /// predicate its create gate uses (`container_runtime_available`). `None`
-    /// means "nothing reported" — a peer built before the field — and nothing
+    /// means "nothing reported" - a peer built before the field - and nothing
     /// reported is never read as support: the wire default of a plain `bool`
     /// cannot express that third state, which is why this one is an `Option`.
     #[serde(default)]
@@ -257,7 +257,7 @@ pub struct HeartbeatMetrics {
     pub cpu_temperature_c: Option<f32>,
     pub swap_total_mb: u64,
     pub swap_used_mb: u64,
-    /// Lista polaczonych peer_ids — do propagacji topologii mesh
+    /// Lista polaczonych peer_ids - do propagacji topologii mesh
     pub connected_peers: Vec<String>,
     /// Aktualna liczba obslugiwanych requestow (inference, ingest, itp.)
     pub active_requests: u32,
@@ -287,7 +287,7 @@ pub struct ModelsSync {
     pub models: Vec<PeerModelInfo>,
 }
 
-/// Wpis w tabeli routingu — jak dotrzec do danego noda
+/// Wpis w tabeli routingu - jak dotrzec do danego noda
 #[derive(Debug, Clone)]
 pub struct RoutingEntry {
     pub next_hop: String,
@@ -295,34 +295,34 @@ pub struct RoutingEntry {
     pub direct: bool,
 }
 
-/// Wspoldzielony store peerow — bezpieczny miedzy watkami.
+/// Wspoldzielony store peerow - bezpieczny miedzy watkami.
 ///
 /// [SCALE] Optymalizacje pod tysiace peerow:
-/// - `peers: DashMap` — lock-free per-shard, 2000 heartbeatow/s nie
+/// - `peers: DashMap` - lock-free per-shard, 2000 heartbeatow/s nie
 ///   szereguje sie na globalnym locku.
-/// - `list_cache: ArcSwap<Vec>` — atomowa publikacja snapshotu, readers
+/// - `list_cache: ArcSwap<Vec>` - atomowa publikacja snapshotu, readers
 ///   nie biora zadnego locka (`load_full` = atomic ptr copy).
-/// - `topology: DashMap` — insert per-peer bez globalnej synchronizacji.
-/// - `routing_table: ArcSwap<HashMap>` — BFS buduje nowa mape i publikuje
+/// - `topology: DashMap` - insert per-peer bez globalnej synchronizacji.
+/// - `routing_table: ArcSwap<HashMap>` - BFS buduje nowa mape i publikuje
 ///   atomowo. Readers (`get_route`) zero-lock.
-/// - `last_heartbeat_ms: DashMap` — mark/clear per-peer lock-free.
+/// - `last_heartbeat_ms: DashMap` - mark/clear per-peer lock-free.
 #[derive(Debug, Clone)]
 pub struct MeshPeerStore {
     peers: Arc<DashMap<String, MeshPeerInfo>>,
     /// Wykrycie przez lokalny mDNS w tym procesie; gossip nie nadaje widoczności LAN.
     lan_discovered: Arc<dashmap::DashSet<String>>,
-    /// Snapshot listy peerow — publikowany atomowo, czytany bez locka.
+    /// Snapshot listy peerow - publikowany atomowo, czytany bez locka.
     list_cache: Arc<ArcSwap<Vec<MeshPeerInfo>>>,
-    /// Flaga dirty — ustawiana przy write, czyszczona przy rebuild cache.
+    /// Flaga dirty - ustawiana przy write, czyszczona przy rebuild cache.
     dirty: Arc<AtomicBool>,
-    /// Topologia mesh — node_id -> lista bezposrednio polaczonych peerow
+    /// Topologia mesh - node_id -> lista bezposrednio polaczonych peerow
     topology: Arc<DashMap<String, Vec<String>>>,
-    /// Tabela routingu — obliczana z topologii BFS, publikowana atomowo.
+    /// Tabela routingu - obliczana z topologii BFS, publikowana atomowo.
     routing_table: Arc<ArcSwap<HashMap<String, RoutingEntry>>>,
     /// Ostatni odebrany heartbeat per peer (unix millis). Liveness timer sprawdza
-    /// aktualnosc — >2s = degraded, >5s = offline + force disconnect.
+    /// aktualnosc - >2s = degraded, >5s = offline + force disconnect.
     last_heartbeat_ms: Arc<DashMap<String, i64>>,
-    /// Flaga dirty dla routing_table — handlery tylko zaznaczaja, periodyczny
+    /// Flaga dirty dla routing_table - handlery tylko zaznaczaja, periodyczny
     /// task wola `maybe_recalculate_routes` i coalesce'uje burst reconnectow.
     routes_dirty: Arc<AtomicBool>,
     /// PR2 shadow: parallel write-through into the new sharded PeerRegistry.
@@ -361,7 +361,7 @@ impl MeshPeerStore {
         self.peer_registry = Some(registry);
     }
 
-    /// Borrow of the optional registry — used by call sites that hold real
+    /// Borrow of the optional registry - used by call sites that hold real
     /// transport context (iroh connection events, pipeline reconnect manager
     /// in PR4) to drive the state machine directly.
     pub fn registry(&self) -> Option<&Arc<PeerRegistry>> {
@@ -369,7 +369,7 @@ impl MeshPeerStore {
     }
 
     /// Parse a hex node id into the registry's [u8; 32] key. Tolerant of
-    /// short/long inputs (returns None) — the shadow stays silent rather
+    /// short/long inputs (returns None) - the shadow stays silent rather
     /// than poisoning the registry on garbage ids.
     fn parse_node_id(node_id: &str) -> Option<[u8; 32]> {
         let mut out = [0u8; 32];
@@ -442,12 +442,12 @@ impl MeshPeerStore {
         else {
             return;
         };
-        // Idempotent on duplicate connect events — registry already reports
+        // Idempotent on duplicate connect events - registry already reports
         // Connected, no need to churn the state machine.
         if reg.is_connected(&id) {
             return;
         }
-        // Hints lookup — if peer_store knows a SocketAddr we encode it on
+        // Hints lookup - if peer_store knows a SocketAddr we encode it on
         // the ActivePath so PR3 reads see the right path kind. Otherwise
         // fall back to an unspecified placeholder; PR4 will replace this
         // with real iroh path data.
@@ -482,7 +482,7 @@ impl MeshPeerStore {
     /// trigger matches the Connected/Degraded variant the state machine
     /// is in. Falls back to the synth counter when the registry has no
     /// live conn_id (e.g. peer never reached Connected before flipping
-    /// to false — possible during early startup races).
+    /// to false - possible during early startup races).
     fn shadow_mark_disconnected(&self, node_id: &str) {
         let (Some(reg), Some(id)) = (self.peer_registry.as_ref(), Self::parse_node_id(node_id))
         else {
@@ -493,14 +493,14 @@ impl MeshPeerStore {
     }
 
     /// Compare key fields between peer_store and the shadow registry and
-    /// log a warning on drift. Debug-only — release builds compile this
+    /// log a warning on drift. Debug-only - release builds compile this
     /// to nothing.
     #[cfg(debug_assertions)]
     fn shadow_consistency_check(&self, node_id: &str, where_: &str) {
         // `update_local_extras` updatuje wpis dla self-node. peer_registry nie
         // dostaje TransportEstablished dla siebie samego (local node nie
         // dialuje siebie), wiec jego `conn_tag` zostaje Offline mimo
-        // `quic_connected=true` w store. Ten "rozjazd" jest by-design — nie
+        // `quic_connected=true` w store. Ten "rozjazd" jest by-design - nie
         // logujemy go co heartbeat.
         if where_ == "update_local_extras" {
             return;
@@ -582,7 +582,7 @@ impl MeshPeerStore {
             .unwrap_or(0);
         self.last_heartbeat_ms.insert(node_id.to_string(), now_ms);
         if let (Some(reg), Some(id)) = (self.peer_registry.as_ref(), Self::parse_node_id(node_id)) {
-            // Auto-create the entry — peer_store mark_heartbeat is a hot
+            // Auto-create the entry - peer_store mark_heartbeat is a hot
             // path that runs before any explicit upsert in some races
             // (HeartbeatReceived can land before PeerConnected).
             reg.ensure_present(id);
@@ -590,7 +590,7 @@ impl MeshPeerStore {
         }
     }
 
-    /// Snapshot ostatnich heartbeatow — (node_id, age_ms).
+    /// Snapshot ostatnich heartbeatow - (node_id, age_ms).
     pub fn heartbeat_ages(&self) -> Vec<(String, i64)> {
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -610,14 +610,14 @@ impl MeshPeerStore {
         // No shadow call needed.
     }
 
-    /// [OPT] Oznacza cache jako nieaktualny — nastepne list() odbuduje.
-    /// Inline — tylko jeden atomic store.
+    /// [OPT] Oznacza cache jako nieaktualny - nastepne list() odbuduje.
+    /// Inline - tylko jeden atomic store.
     #[inline(always)]
     fn mark_dirty(&self) {
         self.dirty.store(true, Ordering::Release);
     }
 
-    /// Zwraca `Cow::Borrowed` gdy hostname juz jest znormalizowany — wiekszosc
+    /// Zwraca `Cow::Borrowed` gdy hostname juz jest znormalizowany - wiekszosc
     /// heartbeatow trafia na ten path bez alokacji.
     fn normalize_hostname(hostname: &str) -> Cow<'_, str> {
         let trimmed = hostname.trim();
@@ -630,7 +630,7 @@ impl MeshPeerStore {
     }
 
     /// Zbiera id-ki disconnected peerow z pasujacym hostname+port (rozne od
-    /// `node_id`). Nie zmienia mapy — caller musi wywolac `peers.remove` dla
+    /// `node_id`). Nie zmienia mapy - caller musi wywolac `peers.remove` dla
     /// kazdego zwroconego id (kazde remove lock-free per-shard).
     fn stale_ids_by_hostname_port(
         peers: &DashMap<String, MeshPeerInfo>,
@@ -760,7 +760,7 @@ impl MeshPeerStore {
             .quic_connected = connected;
         self.mark_dirty();
         // Shadow: ensure entry, then drive the registry state machine. We
-        // synthesise a conn_id internally — PR4 will replace these calls
+        // synthesise a conn_id internally - PR4 will replace these calls
         // with direct registry triggers from iroh_manager carrying real
         // conn_id and ActivePath.
         self.shadow_ensure(node_id);
@@ -799,7 +799,7 @@ impl MeshPeerStore {
         self.shadow_consistency_check(node_id, "set_addresses");
     }
 
-    /// Hostname — ustawiany na podstawie Hello payload od peera lub seed_local.
+    /// Hostname - ustawiany na podstawie Hello payload od peera lub seed_local.
     /// Nigdy nie nadpisuje niepustej wartosci pustym stringiem.
     pub fn set_hostname(&self, node_id: &str, hostname: &str) {
         let hostname = Self::normalize_hostname(hostname);
@@ -854,7 +854,7 @@ impl MeshPeerStore {
             .or_insert_with(|| Self::empty_peer(node_id))
             .os_info = os_info.to_string();
         self.mark_dirty();
-        // os_info has no direct counterpart on PeerEntry — it surfaces only
+        // os_info has no direct counterpart on PeerEntry - it surfaces only
         // via NodeInfoSnapshot (set on update_node_info). Keep the entry
         // present in the registry so PR3 reads see the peer.
         self.shadow_ensure(node_id);
@@ -878,7 +878,7 @@ impl MeshPeerStore {
         }
     }
 
-    /// Zwraca liste peerow (klon Vec — API wymaga owned).
+    /// Zwraca liste peerow (klon Vec - API wymaga owned).
     /// Cache przebudowywany tylko gdy dane sie zmienily (flaga dirty).
     pub fn list(&self) -> Vec<MeshPeerInfo> {
         if self.dirty.load(Ordering::Acquire) {
@@ -889,7 +889,7 @@ impl MeshPeerStore {
         (**self.list_cache.load()).clone()
     }
 
-    /// Arc na cache — zero alokacji na ten klon (tanie shared-ownership).
+    /// Arc na cache - zero alokacji na ten klon (tanie shared-ownership).
     pub fn list_arc(&self) -> Arc<Vec<MeshPeerInfo>> {
         if self.dirty.load(Ordering::Acquire) {
             self.rebuild_cache();
@@ -907,13 +907,13 @@ impl MeshPeerStore {
         self.peers.get(node_id).map(|p| p.clone())
     }
 
-    /// Zwraca tylko hostname — bez klonowania reszty MeshPeerInfo (mnóstwo String/Vec).
+    /// Zwraca tylko hostname - bez klonowania reszty MeshPeerInfo (mnóstwo String/Vec).
     /// Hot path: publish_mesh_peer_status, diagnostyka.
     pub fn get_hostname(&self, node_id: &str) -> Option<String> {
         self.peers.get(node_id).map(|p| p.hostname.clone())
     }
 
-    /// Buduje KnownPeersPayload entries bezposrednio z mapy — omija klonowanie
+    /// Buduje KnownPeersPayload entries bezposrednio z mapy - omija klonowanie
     /// calego Vec<MeshPeerInfo>. Filtruje w locie. Jeden pass, write! zamiast format!
     /// Wywolywane przy kazdym PeerConnected w handle_peer_connected.
     pub fn known_peers_snapshot(
@@ -945,7 +945,7 @@ impl MeshPeerStore {
         out
     }
 
-    /// Snapshot hostname + addresses + port — dla persystencji trusted contact
+    /// Snapshot hostname + addresses + port - dla persystencji trusted contact
     /// hints. Omija klonowanie pozostalych ~20 pol MeshPeerInfo.
     pub fn contact_snapshot(&self, node_id: &str) -> Option<(String, Vec<std::net::IpAddr>, u16)> {
         self.peers
@@ -954,7 +954,7 @@ impl MeshPeerStore {
     }
 
     /// Aktualizuje dane systemowe peera po otrzymaniu NodeInfo przez QUIC.
-    /// Dodatkowo deduplikuje po hostname+port — jesli istnieje disconnected peer
+    /// Dodatkowo deduplikuje po hostname+port - jesli istnieje disconnected peer
     /// o tej samej nazwie hosta i porcie, stary wpis jest usuwany.
     /// Zaktualizuj hostname peera (np. z mDNS TXT records)
     pub fn update_hostname(&self, node_id: &str, hostname: &str) {
@@ -994,7 +994,7 @@ impl MeshPeerStore {
             entry.ram_total_mb = info.ram_total_mb;
             entry.gpu_info = info.gpu_info.clone();
             entry.gpu_links = info.gpu_links.clone();
-            // The peer's own report, stored as received — including the `None`
+            // The peer's own report, stored as received - including the `None`
             // of a peer that advertises nothing.
             entry.supports_process_sandbox = info.supports_process_sandbox;
             entry.process_sandbox_cause = info.process_sandbox_cause;
@@ -1103,7 +1103,7 @@ impl MeshPeerStore {
         self.shadow_consistency_check(node_id, "update_metrics");
     }
 
-    /// Inicjalizuje wpis lokalnego noda — wywoływane przy starcie tentaflow
+    /// Inicjalizuje wpis lokalnego noda - wywoływane przy starcie tentaflow
     /// niezaleznie od config.mesh.enabled. Dzieki temu /api/mesh/nodes zawsze
     /// zwraca przynajmniej local. node_info wypelnione przez node_info_collector.
     pub fn seed_local(
@@ -1137,7 +1137,7 @@ impl MeshPeerStore {
             entry.ram_total_mb = ram_total_mb;
             entry.gpu_info = gpu_info;
             entry.addresses = addresses;
-            // The local row says nothing about containers — see the field's own doc.
+            // The local row says nothing about containers - see the field's own doc.
             entry.docker_available = None;
             entry.docker_version = docker_version;
             if entry.role.is_empty() {
@@ -1201,7 +1201,7 @@ impl MeshPeerStore {
     }
 
     /// Aktualizuje liste modeli propagowanych przez ModelsSync. Nadpisuje
-    /// calkowicie — peer jest zrodlem prawdy dla swoich modeli.
+    /// calkowicie - peer jest zrodlem prawdy dla swoich modeli.
     pub fn update_models(&self, node_id: &str, models: Vec<PeerModelInfo>) {
         let models_for_shadow = models.clone();
         self.peers
@@ -1239,7 +1239,7 @@ impl MeshPeerStore {
                 .entry(node_id.to_string())
                 .or_insert_with(|| Self::empty_peer(node_id));
             entry.addresses = addresses;
-            // The local row says nothing about containers — see the field's own doc.
+            // The local row says nothing about containers - see the field's own doc.
             entry.docker_available = None;
             entry.docker_version = docker_version;
             if !os_info.is_empty() {
@@ -1255,7 +1255,7 @@ impl MeshPeerStore {
         self.shadow_consistency_check(node_id, "update_local_extras");
     }
 
-    /// Aktualizuje topologie mesh — zapisuje liste bezposrednich peerow danego noda
+    /// Aktualizuje topologie mesh - zapisuje liste bezposrednich peerow danego noda
     pub fn update_topology(&self, node_id: &str, connected_peers: Vec<String>) {
         self.topology.insert(node_id.to_string(), connected_peers);
     }
@@ -1268,19 +1268,19 @@ impl MeshPeerStore {
             .collect()
     }
 
-    /// Pobierz routing entry dla noda — None jesli nieosiagalny.
+    /// Pobierz routing entry dla noda - None jesli nieosiagalny.
     /// Zero-lock: ArcSwap::load daje Guard bez mutex'a.
     pub fn get_route(&self, node_id: &str) -> Option<RoutingEntry> {
         self.routing_table.load().get(node_id).cloned()
     }
 
     /// Oznacza routing_table jako wymagajacy przeliczenia. Handlery tylko wolaja
-    /// ten no-op zamiast pelnego BFS — periodyczny task robi faktyczna robote.
+    /// ten no-op zamiast pelnego BFS - periodyczny task robi faktyczna robote.
     pub fn mark_routes_dirty(&self) {
         self.routes_dirty.store(true, Ordering::Release);
     }
 
-    /// Periodyczny tick: jesli flag dirty ustawiony, wykonaj BFS. Idempotentne —
+    /// Periodyczny tick: jesli flag dirty ustawiony, wykonaj BFS. Idempotentne -
     /// zwraca od razu gdy nic sie nie zmienilo. Zaprojektowane do wolania z
     /// jednego taska w tle (nie trzeba synchronizacji miedzy wieloma).
     pub fn maybe_recalculate_routes(&self, local_node_id: &str) {
@@ -1324,7 +1324,7 @@ impl MeshPeerStore {
             }
         }
 
-        // BFS — max 5 hopow (wymagane dla multi-hop mesh).
+        // BFS - max 5 hopow (wymagane dla multi-hop mesh).
         while let Some((current, first_hop, depth)) = queue.pop_front() {
             if depth >= 5 {
                 continue;
@@ -1354,7 +1354,7 @@ impl MeshPeerStore {
         (**self.routing_table.load()).clone()
     }
 
-    /// Upsert minimalnego wpisu peera z TopologyAnnounce — tworzy `MeshPeerInfo`
+    /// Upsert minimalnego wpisu peera z TopologyAnnounce - tworzy `MeshPeerInfo`
     /// jesli nieistnieje, ale NIE nadpisuje metryk/GPU/usluge jesli peer juz znany
     /// z bezposredniej komunikacji. Sluzy do widocznosci nodow osiagalnych przez relay.
     pub fn upsert_gossip_peer(
@@ -1419,7 +1419,7 @@ impl MeshPeerStore {
         self.shadow_consistency_check(node_id, "upsert_gossip_peer");
     }
 
-    /// Tworzy pusty wpis peera — uzywany gdy QUIC polaczyl sie przed mDNS discovery
+    /// Tworzy pusty wpis peera - uzywany gdy QUIC polaczyl sie przed mDNS discovery
     fn empty_peer(node_id: &str) -> MeshPeerInfo {
         MeshPeerInfo {
             node_id: node_id.to_string(),
@@ -1559,7 +1559,7 @@ mod tests {
         }
     }
 
-    /// Heartbeat z polami `nsys_available` / `nsys_version` round-trip CBOR —
+    /// Heartbeat z polami `nsys_available` / `nsys_version` round-trip CBOR -
     /// peer odbierajacy ramke musi widziec capability nadawcy. Walidacja
     /// schematu po dodaniu pol w PR3b (advertisement Nsight w heartbeat).
     #[test]
@@ -1626,7 +1626,7 @@ mod tests {
     /// A peer's own sandbox answer has to reach this node's peer row: the node
     /// picker on THIS node decides whether a remote node may host a
     /// `process_sandbox` workspace from exactly this value, and before the
-    /// field existed every remote row was `None` — read as a refusal.
+    /// field existed every remote row was `None` - read as a refusal.
     #[test]
     fn the_sandbox_advertisement_of_a_peer_survives_the_wire() {
         use tentaflow_protocol::code_studio::ProcessSandboxCause;
@@ -1654,7 +1654,7 @@ mod tests {
             );
         }
 
-        // The cause is what the picker renders, so it has to survive too — and
+        // The cause is what the picker renders, so it has to survive too - and
         // two refusals must stay apart on the far side.
         for cause in [
             ProcessSandboxCause::GuiSessionRequired,
@@ -1703,7 +1703,7 @@ mod tests {
     }
 
     /// A peer built before the fields existed sends a frame without them, and
-    /// it has to decode as UNKNOWN — not as a refusal, and above all not as
+    /// it has to decode as UNKNOWN - not as a refusal, and above all not as
     /// support: the picker would offer a mode that node then refuses.
     #[test]
     fn a_node_info_without_the_isolation_fields_reads_as_unknown() {
@@ -1738,7 +1738,7 @@ mod tests {
     }
 
     /// A peer row carries what that peer advertised, but the LOCAL row carries
-    /// nothing about containers — the picker asks the live predicate instead, so
+    /// nothing about containers - the picker asks the live predicate instead, so
     /// a CLI-derived answer sitting here could only read as a second, disagreeing
     /// one. Both writers have to leave it alone.
     #[test]
@@ -1783,7 +1783,7 @@ mod tests {
         let node_bytes = [7u8; 32];
         let node_id_hex = hex::encode(node_bytes);
 
-        // Register the peer in Disconnected state — the same state liveness
+        // Register the peer in Disconnected state - the same state liveness
         // ends up in (Offline → ScheduleDial → Disconnected) but reachable
         // directly here for the test.
         registry.upsert_discovered(node_bytes, Default::default());

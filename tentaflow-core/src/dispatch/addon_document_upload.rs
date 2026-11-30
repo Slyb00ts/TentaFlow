@@ -1,17 +1,17 @@
 // =============================================================================
-// File: dispatch/addon_document_upload.rs — generic FileInput → addon document store
+// File: dispatch/addon_document_upload.rs - generic FileInput → addon document store
 //
 // Most uploadu plików z paneli UI addonów. Renderer FileInput w panelu addona
 // emituje TYLKO metadane wybranych plików; bajty wgrywa HOST (frontend) dzieląc
 // plik na fragmenty `seq` (0..total_chunks) o wspólnym `upload_id`. Ten handler
 // akumuluje fragmenty w document store instancji `addon_id` i po ostatnim
-// fragmencie zwraca `doc_ref` (id bloba) — addon czyta bajty przez
+// fragmencie zwraca `doc_ref` (id bloba) - addon czyta bajty przez
 // `document_get` / `ingest_document`. Zapis idzie przez TĘ SAMĄ warstwę co
 // host-fn `document_put_v1` (`accept_upload_chunk_host`), więc upload z panelu i
 // odczyt addona współdzielą jeden content-addressed store i jedną serializację.
 //
 // Izolacja multi-tenant (TWARDA): `org_id` bierzemy z uwierzytelnionej sesji
-// (NIE z requestu), `addon_id` walidujemy podwójnie — (1) połączenie MUSI mieć
+// (NIE z requestu), `addon_id` walidujemy podwójnie - (1) połączenie MUSI mieć
 // otwarty panel tego addona (ten sam model własności co ścieżka `Action`), oraz
 // (2) org instancji addona (`instance_org_id`) MUSI równać się org sesji.
 // =============================================================================
@@ -31,7 +31,7 @@ use crate::addon::host_functions::document::{
 
 /// Górny limit liczby fragmentów (zgodny z document store `MAX_TOTAL_CHUNKS`).
 const MAX_TOTAL_CHUNKS: u32 = 100_000;
-/// Maksymalna długość `upload_id` (sanity — trafia do nazwy partiala).
+/// Maksymalna długość `upload_id` (sanity - trafia do nazwy partiala).
 const MAX_UPLOAD_ID_LEN: usize = 128;
 /// Maksymalna długość `mime` (sanity).
 const MAX_MIME_LEN: usize = 255;
@@ -76,7 +76,7 @@ pub fn addon_document_upload_chunk(
         }
     };
 
-    // org z UWIERZYTELNIONEJ sesji — NIGDY z requestu.
+    // org z UWIERZYTELNIONEJ sesji - NIGDY z requestu.
     let org = org_from_session(ctx)?;
     let org_id = org.org_id.clone();
 
@@ -111,7 +111,7 @@ pub fn addon_document_upload_chunk(
         }
     }
 
-    // Izolacja (2): org running-instancji addona MUSI równać się org sesji —
+    // Izolacja (2): org running-instancji addona MUSI równać się org sesji -
     // addon manager trzyma org wpisany przy starcie instancji. Brak instancji →
     // panel nie mógł zostać uruchomiony, więc to stan niespójny → odrzuć.
     let addon_mgr = ctx
@@ -135,7 +135,7 @@ pub fn addon_document_upload_chunk(
         }
     }
 
-    // Sanity sesji: tylko user session (nie API key / mesh) — panel UI istnieje
+    // Sanity sesji: tylko user session (nie API key / mesh) - panel UI istnieje
     // wyłącznie dla użytkownika.
     let user_id = match &ctx.session {
         SessionAuth::UserSession { user_id, .. } => uuid::Uuid::from_bytes(*user_id).to_string(),
@@ -155,7 +155,7 @@ pub fn addon_document_upload_chunk(
     // "application/octet-stream"` ominąłby bramkę. Marker jest niepodrabialny
     // przez guest addon: addon nie kontroluje wywołania kanału upload (robi to
     // zaufany renderer per typ komponentu). Zwykły upload plików (FileInput) ma
-    // `source` puste i NIE wymaga tego uprawnienia — wybór pliku audio to nie
+    // `source` puste i NIE wymaga tego uprawnienia - wybór pliku audio to nie
     // przechwycenie mikrofonu. Gate PRZED dotknięciem store (fail-closed).
     if payload.source == tentaflow_protocol::UPLOAD_SOURCE_AUDIO_CAPTURE
         && !addon_mgr
@@ -172,7 +172,7 @@ pub fn addon_document_upload_chunk(
     // Limit `document_storage_mb` z globalnej DB (jeden punkt prawdy z host-fn).
     let limit_mb = document_storage_limit_mb(&ctx.state.db, &payload.addon_id);
 
-    // Akceptacja fragmentu + ewentualna finalizacja — disk IO + (na ostatnim
+    // Akceptacja fragmentu + ewentualna finalizacja - disk IO + (na ostatnim
     // fragmencie) strumieniowe hashowanie, więc poza async workerem.
     let addon_id = payload.addon_id.clone();
     let upload_id = payload.upload_id.clone();

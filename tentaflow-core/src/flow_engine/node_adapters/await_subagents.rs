@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/await_subagents.rs — AwaitSubagentsNodeAdapter
+// ===== File: flow_engine/node_adapters/await_subagents.rs - AwaitSubagentsNodeAdapter
 // (node_type "await_subagents", category logic, 1-in/1-out). Deterministic,
 // graph-driven counterpart to the `core.agent_wait` tool: a node blocks until
 // the named child runs settle (or the timeout elapses). The run ids come from a
@@ -34,7 +34,7 @@ impl AwaitSubagentsNodeAdapter {
     /// Resolves the run ids to wait on. An explicit `run_ids` config array wins;
     /// otherwise the ids are read from the variable named by `run_ids_var`
     /// (default `spawned_run_ids`, the key `spawn` writes). Accepts a JSON array
-    /// (FlowValue::Json) or a single text id. An empty set is a node error — there
+    /// (FlowValue::Json) or a single text id. An empty set is a node error - there
     /// is nothing to wait on.
     fn resolve_run_ids(node: &FlowNode, envelope: &FlowEnvelope) -> Result<Vec<String>> {
         if let Some(arr) = node.config.get("run_ids").and_then(|v| v.as_array()) {
@@ -94,7 +94,7 @@ impl AwaitSubagentsNodeAdapter {
             .to_string()
     }
 
-    /// Core wait step against an explicit manager — the path `execute` takes once
+    /// Core wait step against an explicit manager - the path `execute` takes once
     /// it has resolved the process-global manager. Split out so a test can drive
     /// it with a manager bound to its own in-memory db.
     async fn await_with(
@@ -109,7 +109,7 @@ impl AwaitSubagentsNodeAdapter {
         let mode = Self::mode(node);
         let output_variable = Self::output_variable(node);
 
-        // §2.5 — the run inherits the flow context's provenance verbatim; nothing
+        // §2.5 - the run inherits the flow context's provenance verbatim; nothing
         // here derives an actor from `user_id`.
         let principal = AgentPrincipal::new(
             ctx.user_id.clone(),
@@ -172,7 +172,7 @@ impl AwaitSubagentsNodeAdapter {
             })
             .collect::<Vec<_>>()
             .join("; ");
-        Err(anyhow!("every awaited sub-agent failed — {reasons}"))
+        Err(anyhow!("every awaited sub-agent failed - {reasons}"))
     }
 
     /// One-line-per-run status summary (no result bodies) for the payload.

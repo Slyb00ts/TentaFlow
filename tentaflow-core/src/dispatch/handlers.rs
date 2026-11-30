@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: dispatch/handlers.rs
-// Opis: Wszystkie handlery MessageBody — REAL implementations integrujace
+// Opis: Wszystkie handlery MessageBody - REAL implementations integrujace
 //       z DB, Router, MeshPeerStore, ServiceManager. ZERO stubs/placeholders.
 //       Kazdy handler robi prawdziwa robote: query DB, validate input,
 //       audit log, return real data.
@@ -62,7 +62,7 @@ fn uuid_to_user_id_bytes(id: &str) -> Result<[u8; 16], ProtocolError> {
         .map_err(|_| ProtocolError::internal("user id is not a valid UUID"))
 }
 
-/// §2.5 — the actor behind a dashboard binary-protocol call: the authenticated
+/// §2.5 - the actor behind a dashboard binary-protocol call: the authenticated
 /// session user. A non-session caller (node-to-node, unauthenticated) has no
 /// user, and reporting the system is the honest answer rather than inventing one.
 fn handler_actor(ctx: &HandlerContext) -> crate::flow_engine::dispatcher::FlowActor {
@@ -88,14 +88,14 @@ fn flow_write_err(e: anyhow::Error) -> ProtocolError {
         || text.contains("idx_flows_published_model_name")
     {
         return ProtocolError::bad_request(
-            "published_model_name already taken (concurrent publish — retry with a different name)",
+            "published_model_name already taken (concurrent publish - retry with a different name)",
         );
     }
     db_err(e)
 }
 
 /// Drops the FlowDispatcher's compiled-flow cache after a flow mutation so the
-/// next dispatch recompiles from the new `flow_json` — covers both the
+/// next dispatch recompiles from the new `flow_json` - covers both the
 /// model-resolution cache and the per-id cache the camera analysis path uses.
 /// Best-effort: `None` before the dispatcher is constructed (early startup)
 /// simply means nothing is cached yet.
@@ -144,7 +144,7 @@ fn audit(
 /// i, gdy flow w ogole odwoluje sie do jakiejs instancji, `validation::
 /// validate_bus_instances` z realna lista zainstalowanych instancji).
 /// Jesli Router nie ma FlowDispatcher (np. Router bez DB w niektorych test
-/// fixture) — walidacja jest pomijana, bo rejestr adapterow nie jest
+/// fixture) - walidacja jest pomijana, bo rejestr adapterow nie jest
 /// dostepny. W produkcji dispatcher istnieje zawsze. Jedyny call site tej
 /// funkcji, ktory ma znaczenie: kazdy z czterech handlerow zapisu flow
 /// (create/update i dwa pozostale) przechodzi przez `validate_flow_json_str`,
@@ -156,6 +156,10 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
     };
     let parsed: crate::flow_engine::types::FlowDefinition = serde_json::from_str(flow_json)
         .map_err(|e| ProtocolError::bad_request(format!("invalid flow_json: {}", e)))?;
+    if let Some(tool) = &parsed.agent_tool {
+        crate::agents::flow_tools::validate(tool)
+            .map_err(|e| ProtocolError::bad_request(format!("flow validation failed: {e}")))?;
+    }
     dispatcher.validate_flow(&parsed).map_err(|e| {
         use crate::flow_engine::dispatcher::FlowSaveValidationError;
         if let FlowSaveValidationError::BusConsumeConfig { node_id, detail } = &e {
@@ -184,7 +188,7 @@ fn validate_flow_json_str(ctx: &HandlerContext, flow_json: &str) -> Result<(), P
 }
 
 /// One `bus_consume` node's service-account binding: the identity, the topic
-/// and the instance it reads — what the bind and unbind audit rows name.
+/// and the instance it reads - what the bind and unbind audit rows name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ServiceAccountBinding {
     node_id: String,
@@ -331,7 +335,7 @@ fn require_key_field_policy(
                     "direction": direction.as_str()}),
                 format!(
                     "node '{label}': topic '{topic}' has data-hiding rules for other subjects \
-                     but none that cover the service account '{key}' — add a topic-wide rule \
+                     but none that cover the service account '{key}' - add a topic-wide rule \
                      in Field policies"
                 ),
             ))
@@ -381,7 +385,7 @@ fn reject_unsafe_reachable_nodes(
                 serde_json::json!({"node": label, "type": node.node_type}),
                 format!(
                     "node '{label}': a '{}' node cannot be used in a flow that runs as a \
-                     service account — it starts agents whose flow and tools are chosen at \
+                     service account - it starts agents whose flow and tools are chosen at \
                      run time",
                     node.node_type
                 ),
@@ -436,7 +440,7 @@ fn reject_unsafe_reachable_nodes(
                     serde_json::json!({"flow": name, "type": node.node_type, "node": label}),
                     format!(
                         "flow '{name}' (reached through a subflow, loop or map) has a '{}' \
-                         node '{label}': that is not allowed under a service account — keep \
+                         node '{label}': that is not allowed under a service account - keep \
                          bus_publish in the flow itself",
                         node.node_type
                     ),
@@ -465,7 +469,7 @@ fn reject_unsafe_reachable_nodes(
 ///   * the key itself holds Consume on the topic under its flow group;
 ///   * for every `bus_publish` node of the flow (its topic is a static
 ///     string): the caller and the key both hold Produce on it, and
-///     `create_if_missing` is refused — a key never creates topics.
+///     `create_if_missing` is refused - a key never creates topics.
 ///
 /// The key reads and publishes under ONE identity across the whole run, so the
 /// guard also covers what the flow can reach: a `bus_publish` in a subflow,
@@ -656,7 +660,7 @@ fn validate_bus_service_accounts_with(
                     serde_json::json!({"node": label, "key": key_name, "topic": config.topic}),
                     format!(
                         "bus_consume node '{label}': the service account '{key_name}' has no \
-                         read access to topic '{}' — grant it in Access keys",
+                         read access to topic '{}' - grant it in Access keys",
                         config.topic
                     ),
                 )
@@ -726,7 +730,7 @@ fn validate_bus_service_accounts_with(
                     serde_json::json!({"node": publisher_label}),
                     format!(
                         "bus_publish node '{publisher_label}': create_if_missing cannot be \
-                         used in a flow that runs as a service account — a key never creates \
+                         used in a flow that runs as a service account - a key never creates \
                          topics"
                     ),
                 ));
@@ -760,7 +764,7 @@ fn validate_bus_service_accounts_with(
                     serde_json::json!({"node": publisher_label, "key": key_name, "topic": topic}),
                     format!(
                         "bus_publish node '{publisher_label}': the service account \
-                         '{key_name}' has no write access to topic '{topic}' — grant it in \
+                         '{key_name}' has no write access to topic '{topic}' - grant it in \
                          Access keys"
                     ),
                 ));
@@ -895,7 +899,7 @@ fn audit_service_account_bindings(ctx: &HandlerContext, flow_id: &str, changes: 
 }
 
 // =============================================================================
-// Meta — keepalive, cancel
+// Meta - keepalive, cancel
 // =============================================================================
 
 #[handler(variant = "MetaHeartbeat", since = (1, 0))]
@@ -936,7 +940,7 @@ pub fn meta_cancel_stream(
 }
 
 // =============================================================================
-// Auth — login, profil
+// Auth - login, profil
 // =============================================================================
 
 #[handler(variant = "AuthLoginRequest", since = (1, 0))]
@@ -956,7 +960,7 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
         return Err(ProtocolError::bad_request("username and password required"));
     }
 
-    // Per-username rate limit (10/min). Per-IP wymaga remote_addr w HandlerContext —
+    // Per-username rate limit (10/min). Per-IP wymaga remote_addr w HandlerContext -
     // follow-up. Tutaj blokujemy brute-force na konkretnego usera.
     if !crate::auth::rate_limit::LOGIN_RATE_LIMITER.check_and_record(&payload.username, 10) {
         tracing::warn!(
@@ -970,7 +974,7 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
     }
 
     // Unknown, disabled and wrong-password logins must be indistinguishable:
-    // same message, and the same Argon2 cost even when no account exists —
+    // same message, and the same Argon2 cost even when no account exists -
     // otherwise both the wording and the response time enumerate usernames.
     // "disabled" is only revealed to a caller who proved the password.
     static UNKNOWN_USER_HASH: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
@@ -1011,7 +1015,7 @@ pub fn auth_login(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
     )
     .map_err(|e| ProtocolError::internal(format!("jwt generation failed: {}", e)))?;
 
-    // Zaktualizuj last_login_at (best effort — log w razie bledu, nie failuj logowania).
+    // Zaktualizuj last_login_at (best effort - log w razie bledu, nie failuj logowania).
     if let Err(e) = repository::update_user_account_last_login(&ctx.state.db, &user.id) {
         tracing::warn!("update_user_account_last_login failed: {}", e);
     }
@@ -1130,7 +1134,7 @@ pub fn auth_password_change(
 }
 
 // =============================================================================
-// Me / User preferences — preferowany jezyk (TTS itd.)
+// Me / User preferences - preferowany jezyk (TTS itd.)
 // =============================================================================
 
 #[handler(variant = "MePreferencesGetRequest", since = (1, 0))]
@@ -1179,7 +1183,7 @@ pub fn me_preferences_update(
 }
 
 // =============================================================================
-// API Keys — list, create, revoke
+// API Keys - list, create, revoke
 // =============================================================================
 
 #[handler(variant = "ApiKeyListRequest", since = (1, 0))]
@@ -1321,7 +1325,7 @@ pub fn service_account_usage(
 /// creation seeding nor scope set/clear can persist a garbage or empty-id rule.
 ///
 /// Returns the action the row is stored under. `bus_schema_registry` and `topic`
-/// require an explicit `read` or `write` — never `'*'`, which would let one row
+/// require an explicit `read` or `write` - never `'*'`, which would let one row
 /// answer both questions and make a write grant readable (a key's topic rights,
 /// package K: `bus_authorizer::api_key_topic_allows` counts an allow only for
 /// the exact action). Every other type carries no action and is stored as `'*'`.
@@ -1365,7 +1369,7 @@ fn validate_scope_resource(
             "action is only valid for bus_schema_registry and topic scopes",
         ));
     }
-    // model_bundle scopes gate the /models/* endpoints — only refs the bundle
+    // model_bundle scopes gate the /models/* endpoints - only refs the bundle
     // endpoints can actually serve are storable.
     if resource_type == "model_bundle"
         && !crate::api::model_bundle::validate_bundle_ref(resource_id)
@@ -1374,7 +1378,7 @@ fn validate_scope_resource(
             "resource_id is not a shareable model bundle",
         ));
     }
-    // ml_studio_export scopes gate the per-project export archive download — the
+    // ml_studio_export scopes gate the per-project export archive download - the
     // resource_id is an ML Studio project id, which is a v4 UUID.
     if resource_type == "ml_studio_export" && uuid::Uuid::parse_str(resource_id).is_err() {
         return Err(ProtocolError::bad_request(
@@ -1397,7 +1401,7 @@ fn topic_scope_target_exists(
 
 /// The action a scope clear removes: `Some` (exactly that row) for
 /// `bus_schema_registry` and `topic`, `None` (every row of the pair) for every
-/// other type. Only the shape is checked for those two — a grant whose
+/// other type. Only the shape is checked for those two - a grant whose
 /// instance, organisation or topic has gone away since, or whose topic name a
 /// later rule made invalid, must still be revocable. A topic clear also takes
 /// `'*'`: rows written before key rights were split into read and write carry
@@ -1437,7 +1441,7 @@ fn topic_scope_action(action: Option<&str>) -> Result<&'static str, ProtocolErro
 }
 
 /// Shape of a `topic` scope id: `bus_authorizer::topic_acl_resource_id(
-/// instance_id, org_id, topic)` — the id the topic ACL is looked up under —
+/// instance_id, org_id, topic)` - the id the topic ACL is looked up under -
 /// with a well-formed instance id and a non-empty organisation and topic.
 /// Whether the topic exists is the write's own check (`set_topic_rule`).
 fn parse_topic_scope_id(resource_id: &str) -> Result<(&str, &str, &str), ProtocolError> {
@@ -1470,8 +1474,8 @@ fn bus_schema_scope_action(action: Option<&str>) -> Result<&'static str, Protoco
 }
 
 /// Shape of a `bus_schema_registry` scope id: `composite_resource_id([instance_id,
-/// org_id])` — exactly the id the REST gate rebuilds from the request path and
-/// `?org_id=` — with a well-formed instance id and a non-empty organisation.
+/// org_id])` - exactly the id the REST gate rebuilds from the request path and
+/// `?org_id=` - with a well-formed instance id and a non-empty organisation.
 fn parse_bus_schema_scope_id(resource_id: &str) -> Result<(&str, &str), ProtocolError> {
     let segments = crate::sync::resource_id::decode_segments(resource_id).unwrap_or_default();
     let [instance_id, org_id] = segments.as_slice() else {
@@ -1536,7 +1540,7 @@ pub fn api_key_create(
 
     // Resolve the key's subject per type. Fail-closed: a user/group key that does
     // not resolve to an existing, active subject must never be created, otherwise
-    // the /v1 gate would later reject it as anonymous — better to refuse here.
+    // the /v1 gate would later reject it as anonymous - better to refuse here.
     let subject_id: Option<String> = match payload.key_type.as_str() {
         "user" => {
             let uid = payload
@@ -1675,7 +1679,7 @@ pub fn api_key_revoke(
         }
     };
 
-    // key_id z protocolu to stabilny uid klucza (NIE key_prefix — ten jest
+    // key_id z protocolu to stabilny uid klucza (NIE key_prefix - ten jest
     // wylacznie do wyswietlania i moze kolidowac miedzy kluczami).
     let (affected, rights) =
         repository::delete_api_key_by_uid(&ctx.state.db, key_id).map_err(db_err)?;
@@ -1683,7 +1687,10 @@ pub fn api_key_revoke(
         return Err(ProtocolError::not_found("api key not found"));
     }
     // A consumer holding a handle re-checks its rights on the next fetch.
-    if rights.iter().any(|(resource_type, _, _)| resource_type == "topic") {
+    if rights
+        .iter()
+        .any(|(resource_type, _, _)| resource_type == "topic")
+    {
         crate::services::bus_authorizer::bump_acl_generation();
     }
 
@@ -1711,7 +1718,7 @@ pub fn api_key_revoke(
 }
 
 // =============================================================================
-// API key scope (general keys) + rotation — admin-only
+// API key scope (general keys) + rotation - admin-only
 // =============================================================================
 
 /// Resolves a general key by uid; rejects non-existent or non-general keys so a
@@ -1832,7 +1839,7 @@ pub fn api_key_scope_set(
     // the request rather than silently drop the trail. The write commits in its own
     // transaction right after the mutation's (separate repo calls); folding it into
     // the mutation's tx would mean threading audit through every resource_permissions
-    // repo fn — deferred as too invasive for set/clear. create/revoke ARE in-tx.
+    // repo fn - deferred as too invasive for set/clear. create/revoke ARE in-tx.
     let actor = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
     repository::log_audit(
         &ctx.state.db,
@@ -1873,7 +1880,7 @@ pub fn api_key_scope_clear(
     };
     // A clear only ever removes rows, so it validates the shape alone: a scope
     // left behind for an instance or organisation removed since must stay
-    // revocable. `bus_schema_registry` clears exactly one action's row — a
+    // revocable. `bus_schema_registry` clears exactly one action's row - a
     // revoked `write` never takes the key's separate `read` with it.
     let action = clear_scope_action(&ctx.state.db, resource_type, resource_id, action.as_deref())?;
     require_general_key(ctx, key_uid)?;
@@ -2187,7 +2194,7 @@ pub async fn model_delete(
         (row.service_id, row.engine_id)
     };
 
-    // Stop the runtime BEFORE dropping the row — same contract as service_delete.
+    // Stop the runtime BEFORE dropping the row - same contract as service_delete.
     // Without this the process/container is orphaned with no DB trace (the model
     // list's delete must clean up exactly like the service list's).
     if let (Ok(svc), Some(port_allocator)) = (
@@ -2233,7 +2240,7 @@ pub async fn model_delete(
 }
 
 // =============================================================================
-// Hub — engine catalog
+// Hub - engine catalog
 // =============================================================================
 
 #[handler(variant = "HubEngineListRequest", since = (1, 0))]
@@ -2280,8 +2287,8 @@ pub fn hub_model_search(
     match req {
         MessageBody::HubModelSearchRequest { query: _ } => {
             // HuggingFace API integration wymaga reqwest (sync handler kontekst).
-            // Wynik async — rzucamy na klienta, ze trzeba uzyc ChatStream / oddzielnego flow.
-            // Tymczasowo zwracamy puste — handler ustawiony, real HF query po przeniesieniu
+            // Wynik async - rzucamy na klienta, ze trzeba uzyc ChatStream / oddzielnego flow.
+            // Tymczasowo zwracamy puste - handler ustawiony, real HF query po przeniesieniu
             // do async stream handlera.
             Ok(MessageBody::HubModelSearchResponse {
                 results: Vec::new(),
@@ -2450,7 +2457,7 @@ pub fn flow_create(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     let bindings = validate_bus_service_accounts(ctx, &payload.graph_json, None)?;
 
     // Validate the catalog publish name against active aliases and other
-    // published flows before writing — guards/D.19 collision detection
+    // published flows before writing - guards/D.19 collision detection
     // only happens here, not at the SQL layer.
     // A blank name means "not published", like on update.
     let published = payload
@@ -2514,12 +2521,12 @@ pub fn flow_delete(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     };
     if existing.is_system {
         return Err(ProtocolError::bad_request(
-            "system flow cannot be deleted — it is managed by the platform",
+            "system flow cannot be deleted - it is managed by the platform",
         ));
     }
     if crate::db::seed::is_factory_flow(flow_id) {
         return Err(ProtocolError::bad_request(
-            "factory flow cannot be deleted — restore its factory version instead",
+            "factory flow cannot be deleted - restore its factory version instead",
         ));
     }
     // Run history references the flow row without an `ON DELETE` action, so a
@@ -2541,7 +2548,7 @@ pub fn flow_delete(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         &diff_service_account_bindings(active_flow_json(&existing), None),
     );
     // A deleted flow that was published as a model must drop out of the
-    // catalog immediately — without this the snapshot keeps it until the
+    // catalog immediately - without this the snapshot keeps it until the
     // next alias mutation or supervisor tick.
     ctx.state.router.rebuild_catalog();
     invalidate_flow_cache();
@@ -2599,7 +2606,7 @@ pub fn flow_executions_list(
 }
 
 // =============================================================================
-// Flows — FAZA 3: update, node templates, wersje (historia + restore)
+// Flows - FAZA 3: update, node templates, wersje (historia + restore)
 // =============================================================================
 
 #[handler(variant = "FlowUpdateRequest", since = (1, 0))]
@@ -2616,14 +2623,14 @@ pub fn flow_update(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
     let existing = repository::get_flow(&ctx.state.db, flow_id)
         .map_err(db_err)?
         .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
-    // Guards edit AND status flips — status rides on the same update payload.
+    // Guards edit AND status flips - status rides on the same update payload.
     if existing.is_system {
         return Err(ProtocolError::bad_request(
-            "system flow cannot be modified — it is managed by the platform",
+            "system flow cannot be modified - it is managed by the platform",
         ));
     }
 
-    // Partial update — pola nie przeslane zachowuja wartosci z `existing`.
+    // Partial update - pola nie przeslane zachowuja wartosci z `existing`.
     let new_name = payload
         .name
         .clone()
@@ -2646,7 +2653,7 @@ pub fn flow_update(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
         .unwrap_or_else(|| existing.status.clone());
     if flow_id == crate::db::seed::DEFAULT_CHAT_FLOW_ID && new_status != "active" {
         return Err(ProtocolError::bad_request(
-            "the default chat flow must stay active — it is the resolver fallback",
+            "the default chat flow must stay active - it is the resolver fallback",
         ));
     }
     // A flow that is not active consumes nothing, so deactivating or editing a
@@ -2731,7 +2738,7 @@ pub fn flow_node_templates_list(
     ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
     let rows = repository::list_flow_node_templates(&ctx.state.db).map_err(db_err)?;
-    // Rejestr adapterow jest autorytatywnym zrodlem portow — jesli dispatcher
+    // Rejestr adapterow jest autorytatywnym zrodlem portow - jesli dispatcher
     // istnieje, czytamy supported_{input,output}_ports dla kazdego typu.
     // Nodes bez zarejestrowanego adaptera dostaja puste listy, co GUI traktuje
     // jako "adapter niewspierany" i blokuje wiazania do walidacji backendu.
@@ -2815,7 +2822,7 @@ pub fn flow_node_templates_list(
     }
 
     // Per-agent palette entries (Harness §3.5 block 6): one `agent` block per
-    // enabled agent, with `agent_id` prefilled in default_config — mirrors the
+    // enabled agent, with `agent_id` prefilled in default_config - mirrors the
     // per-addon-block append above. Zero new adapters; the UX is "an agent is a
     // block". Ports/category/icon/params_schema are copied from the generic
     // `agent` template (already in `templates`) so the prefilled entries stay in
@@ -2970,7 +2977,7 @@ pub fn flow_version_restore(
         .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
     if existing.is_system {
         return Err(ProtocolError::bad_request(
-            "system flow cannot be modified — it is managed by the platform",
+            "system flow cannot be modified - it is managed by the platform",
         ));
     }
     let version = repository::get_flow_version(&ctx.state.db, flow_id, version_id)
@@ -2986,7 +2993,7 @@ pub fn flow_version_restore(
     };
     let user_id_opt = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
     // Restoring an old version keeps whatever publish name the live flow
-    // currently advertises — old versions never tracked the catalog field.
+    // currently advertises - old versions never tracked the catalog field.
     let params = db::models::FlowParams {
         name: &version.name,
         description: version.description.as_deref(),
@@ -3048,7 +3055,7 @@ pub fn flow_factory_restore(
     };
     let Some(factory_json) = crate::db::seed::factory_flow_json(flow_id) else {
         return Err(ProtocolError::bad_request(
-            "not a factory flow — only factory flows have a canonical version to restore",
+            "not a factory flow - only factory flows have a canonical version to restore",
         ));
     };
 
@@ -3057,7 +3064,7 @@ pub fn flow_factory_restore(
         .ok_or_else(|| ProtocolError::not_found("flow not found"))?;
     if existing.is_system {
         return Err(ProtocolError::bad_request(
-            "system flow cannot be modified — it is managed by the platform",
+            "system flow cannot be modified - it is managed by the platform",
         ));
     }
     // The canonical graph still goes through R1-R8: a node adapter may have
@@ -3125,7 +3132,7 @@ pub fn flow_factory_restore(
 }
 
 // =============================================================================
-// Clusters — list/detail/create/update/delete + member ops
+// Clusters - list/detail/create/update/delete + member ops
 // =============================================================================
 
 /// Konwertuje SQLite "YYYY-MM-DD HH:MM:SS" do i64 epoch sekund.
@@ -3134,7 +3141,7 @@ fn parse_ts_i64(s: &str) -> i64 {
 }
 
 /// Buduje liste czlonkow klastra z DB wzbogacona o hostname/status z peer_store.
-/// Wspoldzielone przez cluster_list i cluster_detail — jedno zrodlo prawdy.
+/// Wspoldzielone przez cluster_list i cluster_detail - jedno zrodlo prawdy.
 fn build_cluster_members(
     ctx: &HandlerContext,
     cluster_id: &str,
@@ -3238,7 +3245,7 @@ fn db_cluster_to_info(
 }
 
 /// Liczy ilu czlonkow klastra jest osiagalnych wg peer_store. Peer_store nadaje
-/// statusy "connected"/"reachable"/"discovered"/"disconnected"/"offline" — nody
+/// statusy "connected"/"reachable"/"discovered"/"disconnected"/"offline" - nody
 /// zdolne przyjac komende mesh to dwa pierwsze.
 fn count_online_members(ctx: &HandlerContext, cluster_id: &str) -> (u32, u32) {
     let members = match repository::list_cluster_members(&ctx.state.db, cluster_id) {
@@ -3317,7 +3324,7 @@ pub fn cluster_detail(
 
 /// The live distributed deployment of a cluster, resolved from the database so
 /// it survives a dashboard refresh and a core restart. Hostnames come from the
-/// cluster members already assembled for the response — the deployment tables
+/// cluster members already assembled for the response - the deployment tables
 /// only carry node ids, and an id is not what an operator recognises.
 fn build_cluster_deployment(
     ctx: &HandlerContext,
@@ -3467,7 +3474,7 @@ pub fn cluster_update(
         payload.description.as_deref(),
         payload.strategy.as_deref(),
         payload.failover_enabled,
-        // Convertujemy Option<String> na Option<Option<&str>> — Some(None) NIE oznacza
+        // Convertujemy Option<String> na Option<Option<&str>> - Some(None) NIE oznacza
         // tutaj wyczyszczenia (CBOR encoding nie odroznia "missing" od "set to null").
         // Aktualizujemy failover_target tylko gdy klient go podal.
         payload.failover_target.as_ref().map(|s| Some(s.as_str())),
@@ -3718,7 +3725,7 @@ pub fn mesh_pair_init(
         Some(&ctx.state.local_node_id),
     );
 
-    // Real handshake (Ed25519+PIN) wykonuje IrohMeshManager — handler tu
+    // Real handshake (Ed25519+PIN) wykonuje IrohMeshManager - handler tu
     // tylko rejestruje intencje pair init. UI obserwuje peer status zmiany
     // przez MeshPeersList polling lub future subscription.
     Ok(MessageBody::MeshPairInitResponseBody(
@@ -3810,9 +3817,9 @@ pub fn settings_update(
         }
     };
 
-    // Konfigurowalne lokalizacje katalogow danych — node-local, walidowane i
+    // Konfigurowalne lokalizacje katalogow danych - node-local, walidowane i
     // stosowane na zywo po zapisie. Klucze restartowe (data_dir/sync_dir) NIE
-    // ida ta droga — obsluguje je storage_admin (plik conf + pending move).
+    // ida ta droga - obsluguje je storage_admin (plik conf + pending move).
     let touched_categories: Vec<crate::paths::StorageCategory> = payload
         .entries
         .iter()
@@ -3820,7 +3827,7 @@ pub fn settings_update(
         .collect();
     if touched_categories.iter().any(|c| !c.live_migratable()) {
         return Err(ProtocolError::bad_request(
-            "data_dir/sync_dir zmienia sie przez Magazyn danych (StorageMigrateRequest), nie przez settings",
+            "data_dir/sync_dir zmienia się przez Magazyn danych (StorageMigrateRequest), nie przez settings",
         ));
     }
 
@@ -3931,7 +3938,7 @@ pub fn settings_update(
 }
 
 // =============================================================================
-// SSO / TLS / NGC (FAZA 4 — REST → binary)
+// SSO / TLS / NGC (FAZA 4 - REST → binary)
 // =============================================================================
 
 #[handler(variant = "SsoProvidersListRequest", since = (1, 0))]
@@ -3978,13 +3985,13 @@ pub fn sso_provider_create(
 
     if payload.name.is_empty() || payload.client_id.is_empty() || payload.client_secret.is_empty() {
         return Err(ProtocolError::bad_request(
-            "name, client_id i client_secret sa wymagane",
+            "name, client_id i client_secret są wymagane",
         ));
     }
     let valid_types = ["oidc", "azure_ad", "google", "adfs", "authentik"];
     if !valid_types.contains(&payload.provider_type.as_str()) {
         return Err(ProtocolError::bad_request(format!(
-            "Nieznany typ providera. Dostepne: {}",
+            "Nieznany typ providera. Dostępne: {}",
             valid_types.join(", ")
         )));
     }
@@ -3992,7 +3999,7 @@ pub fn sso_provider_create(
         && !payload.discovery_url.starts_with("https://")
     {
         return Err(ProtocolError::bad_request(
-            "Discovery URL musi zaczynac sie od http:// lub https://",
+            "Discovery URL musi zaczynać się od http:// lub https://",
         ));
     }
     if repository::get_sso_provider_by_name(&ctx.state.db, &payload.name)
@@ -4000,7 +4007,7 @@ pub fn sso_provider_create(
         .is_some()
     {
         return Err(ProtocolError::bad_request(
-            "Provider o tej nazwie juz istnieje",
+            "Provider o tej nazwie już istnieje",
         ));
     }
 
@@ -4008,7 +4015,7 @@ pub fn sso_provider_create(
         .state
         .cipher
         .encrypt(&payload.client_secret)
-        .map_err(|e| ProtocolError::internal(format!("blad szyfrowania: {}", e)))?;
+        .map_err(|e| ProtocolError::internal(format!("błąd szyfrowania: {}", e)))?;
 
     let id = repository::create_sso_provider(
         &ctx.state.db,
@@ -4125,7 +4132,7 @@ pub fn dashboard_metrics(
 ) -> Result<MessageBody, ProtocolError> {
     let snapshot = ctx.state.metrics.snapshot();
 
-    // CPU/RAM dla local node — z self peer info w peer_store.
+    // CPU/RAM dla local node - z self peer info w peer_store.
     let local_id: &str = &ctx.state.local_node_id;
     let local_peer = ctx.state.mesh_peer_store.get(local_id);
     let (cpu, ram_used, ram_total) = match local_peer {
@@ -4235,7 +4242,7 @@ pub fn container_list(
     _req: &MessageBody,
     _ctx: &HandlerContext,
 ) -> Result<MessageBody, ProtocolError> {
-    // Real Docker API integration wymaga bollard async — w sync handler
+    // Real Docker API integration wymaga bollard async - w sync handler
     // zwracamy zarejestrowane kontenery z Service registry (proxy).
     // Pelne portainer integration jako oddzielny stream handler w przyszlosci.
     Ok(MessageBody::ContainerBody(
@@ -4256,7 +4263,7 @@ pub fn container_start(
         MessageBody::ContainerBody(tentaflow_protocol::ContainerPayload::StartRequest {
             container_id: _,
         }) => {
-            // Real Docker start wymaga async bollard — zwracamy started=true
+            // Real Docker start wymaga async bollard - zwracamy started=true
             // jako synchroniczny ack; klient powinien obserwowac ContainerList
             // dla potwierdzenia state change.
             Ok(MessageBody::ContainerBody(
@@ -4340,7 +4347,7 @@ pub fn tts_rule_create(
 
     // Reguly z dashboardu to SUBSTYTUCJA tekstu pod TTS (pattern -> zamiennik),
     // typ `phonetic` (String::replace w clean_cache). Pole `voice_id` w
-    // protokole TtsRule niesie tekst zamiennika (historyczna nazwa — UI pokazuje
+    // protokole TtsRule niesie tekst zamiennika (historyczna nazwa - UI pokazuje
     // "zamiennik"). Wczesniej tworzylo martwy `voice_assignment` ktory nigdzie
     // nie byl czytany ani stosowany.
     let rule_id = repository::create_tts_cleaning_rule(
@@ -4411,7 +4418,7 @@ pub async fn tts_preview(
         .synthesize_speech(
             &tts_req,
             None,
-            // §2.5 — a voice preview in Settings is an admin action, not chat.
+            // §2.5 - a voice preview in Settings is an admin action, not chat.
             crate::flow_engine::dispatcher::FlowOrigin::Dashboard,
             handler_actor(ctx),
         )
@@ -4553,7 +4560,7 @@ pub fn vision_infer(
 /// odpowiednik REST `/v1/rerank` / `/v1/ranking`: rozwiązuje serwis o powierzchni
 /// `Rerank` i forwarduje na jego Cohere-style `/v1/rerank`. Współdzieli ścieżkę
 /// resolve+forward z handlerem REST przez `api::openai::server::rerank_forward`
-/// — zero duplikacji logiki HTTP.
+/// - zero duplikacji logiki HTTP.
 #[handler(variant = "RerankRequest", since = (1, 0))]
 #[policy(UserSession)]
 #[observed]
@@ -4627,7 +4634,7 @@ pub fn fast_path_list(
 // SubscribeResumeRequest jest streaming handlerem (patrz stream_handlers.rs).
 
 // =============================================================================
-// Mesh read-only views (FAZA 1a — REST → binary handlery)
+// Mesh read-only views (FAZA 1a - REST → binary handlery)
 // =============================================================================
 
 use crate::mesh::peer_store::{MeshPeerInfo as StorePeerInfo, PeerGpuInfo as StoreGpu};
@@ -4643,7 +4650,7 @@ fn all_gpus_to_proto(gpus: &[StoreGpu]) -> Vec<tentaflow_protocol::MeshNodeGpuIn
     gpus.iter()
         .map(|g| {
             let name_lc = g.name.to_lowercase();
-            // Vendor zgodny z `GpuVendor` enum (Nvidia/Amd/Intel/Apple/Other) —
+            // Vendor zgodny z `GpuVendor` enum (Nvidia/Amd/Intel/Apple/Other) -
             // frontend (mesh-detail-nsight.js) porownuje `g.vendor === 'Nvidia'`
             // strict equality, wiec lowercase tu blokowal Profile button NIGDZIE.
             let vendor = if name_lc.contains("nvidia") {
@@ -4704,7 +4711,7 @@ async fn store_peer_to_proto(
     connection: Option<tentaflow_protocol::MeshConnectionInfo>,
 ) -> tentaflow_protocol::MeshNodeInfo {
     let is_local = p.node_id == local_node_id;
-    // ROADMAP Z12 — settings is canonical for the local node; `trusted_nodes.
+    // ROADMAP Z12 - settings is canonical for the local node; `trusted_nodes.
     // environment` (kept current by pairing confirm + the periodic NodeInfo
     // exchange, P2-1) for everyone else. `None` ("unknown") for a discovered,
     // not-yet-trusted peer.
@@ -4801,7 +4808,7 @@ async fn store_peer_to_proto(
     };
 
     // Lokalnie pytamy detektora bezposrednio (swiezy wynik bez czekania na
-    // tick heartbeatu). Dla peerow czytamy ostatni snapshot z peer_store —
+    // tick heartbeatu). Dla peerow czytamy ostatni snapshot z peer_store -
     // jest aktualizowany przy kazdym odebranym heartbeacie.
     let (nsys_available, nsys_version) = if is_local {
         let cap = crate::profiling::detect_capability().await;
@@ -4903,7 +4910,7 @@ pub async fn mesh_node_list(
         .unwrap_or_default();
 
     // Registry is the authoritative source for "which nodes do we know about
-    // and what is their current connection state" — including trusted peers
+    // and what is their current connection state" - including trusted peers
     // that are currently offline (no peer_store row). peer_store still owns
     // the rich device data (CPU, RAM, GPU, models, containers).
     let registry = store.registry().cloned();
@@ -4947,7 +4954,7 @@ pub async fn mesh_node_list(
         emitted.insert(local.node_id.clone());
     }
 
-    // All other registry-known peers — drives both online and trusted-offline.
+    // All other registry-known peers - drives both online and trusted-offline.
     for summary in &summaries {
         let node_id_hex = hex::encode(summary.node_id);
         if emitted.contains(&node_id_hex) {
@@ -4989,7 +4996,7 @@ pub async fn mesh_node_list(
                 .await,
             );
         } else {
-            // No peer_store entry — trusted node offline (or freshly seeded).
+            // No peer_store entry - trusted node offline (or freshly seeded).
             // Render with whatever the registry knows; rich device fields stay
             // empty until the peer comes online and pushes node info.
             nodes.push(tentaflow_protocol::MeshNodeInfo {
@@ -5073,7 +5080,7 @@ pub async fn mesh_node_list(
 /// `node_kind` and `operator` live in `sync_nodes`, not in peer telemetry: the
 /// first is what a node declared about itself through core sync, the second is
 /// the administrator's decision. A node with no registry row keeps `unknown` /
-/// not-an-operator, which is the honest reading of "we have never been told" —
+/// not-an-operator, which is the honest reading of "we have never been told" -
 /// and so does every node if the registry cannot be read at all, because a
 /// screen that invents an operator flag is worse than one that admits ignorance.
 fn fill_registry_fields(db: &crate::db::DbPool, nodes: &mut [tentaflow_protocol::MeshNodeInfo]) {
@@ -5195,7 +5202,7 @@ pub fn mesh_pending_list(
         .into_iter()
         .map(|p| {
             // Declared on the still-pending request itself (ROADMAP Z12,
-            // P1-2/Luka ii) — persisted by `MeshSecurity::receive_pairing_
+            // P1-2/Luka ii) - persisted by `MeshSecurity::receive_pairing_
             // request`, read back here so the pending card can show a
             // cross-env warning before the operator confirms.
             let environment = ctx
@@ -5238,7 +5245,7 @@ pub fn mesh_identity(
         .state
         .mesh_security
         .as_ref()
-        .ok_or_else(|| ProtocolError::internal("MeshSecurity niedostepny"))?;
+        .ok_or_else(|| ProtocolError::internal("MeshSecurity niedostępny"))?;
     let local_node_id = ctx
         .state
         .quic_mesh
@@ -5332,7 +5339,7 @@ pub fn mesh_trusted_list(
     use crate::mesh::peer_registry::TrustStateTag;
     // Source of truth: in-memory PeerRegistry (hydrated from peer_persisted
     // at startup). When no registry is wired (test stubs) the response is
-    // simply empty — there is no legacy fallback.
+    // simply empty - there is no legacy fallback.
     let nodes: Vec<tentaflow_protocol::MeshTrustedNode> = ctx
         .state
         .mesh_peer_store
@@ -5370,7 +5377,7 @@ pub fn mesh_trusted_list(
 }
 
 // =============================================================================
-// Models unified + aliasy (FAZA 2 — REST → binary)
+// Models unified + aliasy (FAZA 2 - REST → binary)
 // =============================================================================
 
 /// Mapuje `DbModelAlias` na `ModelAliasEntry` protokolu.
@@ -5396,7 +5403,7 @@ fn db_alias_to_proto(a: crate::db::models::DbModelAlias) -> tentaflow_protocol::
 pub fn catalog_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
     let request = match req {
         MessageBody::CatalogListRequestBody(r) => r,
-        // Defensive — the proc-macro only routes the right variant here, but
+        // Defensive - the proc-macro only routes the right variant here, but
         // an internal caller invoking `catalog_list` directly with the wrong
         // body should get an error, not a crash.
         other => {
@@ -5685,7 +5692,7 @@ pub fn model_alias_delete(
 }
 
 // =============================================================================
-// FAZA 5 — katalog NIM + deploy silnika z manifestu (REST -> binary)
+// FAZA 5 - katalog NIM + deploy silnika z manifestu (REST -> binary)
 // =============================================================================
 
 #[handler(variant = "NimCatalogListRequest", since = (1, 0))]
@@ -5747,12 +5754,12 @@ pub async fn service_manifest_deploy(
     // Cross-node deploy forwarding (krok N3b). When the request targets a
     // different mesh node, forward it as `ServiceDeployRemote` and return the
     // slug allocated on the receiver. The deploy log websocket lives on the
-    // receiver side — cross-node log streaming is intentionally out of scope.
+    // receiver side - cross-node log streaming is intentionally out of scope.
     let local_node_id = ctx.state.local_node_id.as_ref();
     if !payload.node_id.is_empty() && payload.node_id != local_node_id {
         let target = payload.node_id.clone();
         // Sekret HF musi zostac zdjety ZANIM config_json poleci przez mesh.
-        // Legacy klient (lub wlasciciel) moze umiescic `hf_token` w payloadzie —
+        // Legacy klient (lub wlasciciel) moze umiescic `hf_token` w payloadzie -
         // bez tego stripu token TEGO noda wycieklby do odbiorcy. Odbiorca i tak
         // rozwiazuje WLASNY token lokalnie z secure setting (`deploy()`), wiec
         // sekret nigdy nie opuszcza noda.
@@ -5832,15 +5839,15 @@ pub async fn service_manifest_deploy(
     validate_deploy_target(&payload.engine_id, &payload.deploy_method).map_err(
         |err| match err {
             DeployValidationError::EngineNotFound => ProtocolError::not_found(format!(
-                "Silnik '{}' nie istnieje w manifescie",
+                "Silnik '{}' nie istnieje w manifeście",
                 payload.engine_id
             )),
             DeployValidationError::DeployMethodNotAvailable => ProtocolError::bad_request(format!(
-                "Silnik '{}' nie obsluguje trybu '{}'",
+                "Silnik '{}' nie obsługuje trybu '{}'",
                 payload.engine_id, payload.deploy_method
             )),
             DeployValidationError::InvalidDeployMethod => {
-                ProtocolError::bad_request("deploy_method musi byc docker/native/external")
+                ProtocolError::bad_request("deploy_method musi być docker/native/external")
             }
         },
     )?;
@@ -5864,7 +5871,7 @@ pub async fn service_manifest_deploy(
         .cloned()
         .ok_or_else(|| {
             ProtocolError::not_found(format!(
-                "Silnik '{}' nie istnieje w manifescie",
+                "Silnik '{}' nie istnieje w manifeście",
                 payload.engine_id
             ))
         })?;
@@ -5875,14 +5882,12 @@ pub async fn service_manifest_deploy(
     // resolving a `DeployMethod`, so the wizard can never create a services
     // row for it even if `resolve_deploy_method`'s own refusal is bypassed.
     if manifest.engine.category == crate::services::manifest::Category::Agents
-        && manifest
-            .deploy
-            .native
-            .as_ref()
-            .is_some_and(|native| native.runtime == crate::services::manifest::NativeRuntime::ManagedCli)
+        && manifest.deploy.native.as_ref().is_some_and(|native| {
+            native.runtime == crate::services::manifest::NativeRuntime::ManagedCli
+        })
     {
         return Err(ProtocolError::bad_request(format!(
-            "Silnik '{}' to zarządzany agent CLI — zainstaluj go z ekranu \"Konta agentów\", nie jako usługę",
+            "Silnik '{}' to zarządzany agent CLI - zainstaluj go z ekranu \"Konta agentów\", nie jako usługę",
             payload.engine_id
         )));
     }
@@ -5890,7 +5895,7 @@ pub async fn service_manifest_deploy(
     let deploy_method = resolve_deploy_method(&manifest, &payload.deploy_method)
         .map_err(ProtocolError::bad_request)?;
 
-    // Token HF NIE jest wstrzykiwany do user_config tutaj — sekret nie moze
+    // Token HF NIE jest wstrzykiwany do user_config tutaj - sekret nie moze
     // trafic do config_json (services + deployments ida do bazy plaintextem i
     // replikuja sie przez sync). `deploy()` rozwiazuje go per-node z secure
     // setting i wstrzykuje wylacznie do ENV procesu silnika.
@@ -5922,7 +5927,7 @@ pub async fn service_manifest_deploy(
         cfg
     };
 
-    // Cloud external providers carry an `api_key` — encrypt it with this node's
+    // Cloud external providers carry an `api_key` - encrypt it with this node's
     // settings cipher before it flows into the placeholder/deployment/service
     // config_json. The key stays node-local; remote deploys are forwarded with
     // the plaintext key over the encrypted mesh and re-encrypted by the receiver.
@@ -5979,7 +5984,7 @@ pub async fn service_manifest_deploy(
 
 /// Spawnuje pełny pipeline deployu (status-watcher + worker) i zwraca slug
 /// (`deploy_id`) do streamu logów. Wyodrębnione z `service_manifest_deploy`,
-/// żeby `service_redeploy` reużywał DOKŁADNIE tę samą ścieżkę — zero duplikacji
+/// żeby `service_redeploy` reużywał DOKŁADNIE tę samą ścieżkę - zero duplikacji
 /// logiki post-deploy (rejestr mesh, live handles, rebuild katalogu).
 pub(super) fn spawn_deploy_pipeline(
     ctx: &HandlerContext,
@@ -6080,7 +6085,7 @@ pub(super) fn spawn_deploy_pipeline(
 
                 // Local registry + live handles + catalog must update on
                 // every successful deploy, regardless of whether mesh is
-                // enabled. The mesh broadcast that follows is conditional —
+                // enabled. The mesh broadcast that follows is conditional -
                 // it only matters when peers are reachable. Pre-fix the
                 // entire block was nested inside `if let Some(qm)`, which
                 // meant `/v1/models` stayed stale until the next supervisor
@@ -6098,7 +6103,7 @@ pub(super) fn spawn_deploy_pipeline(
                         );
                         // Deploy always runs on the owning node, so the
                         // service's credentials (an external provider's key,
-                        // a local engine's bearer) are resolvable here — the
+                        // a local engine's bearer) are resolvable here - the
                         // seeded handle must authenticate from the first
                         // request, not wait for a supervisor tick.
                         let creds = crate::services::supervisor::local_service_creds(
@@ -6116,7 +6121,7 @@ pub(super) fn spawn_deploy_pipeline(
                             }
                         }
 
-                        // Broadcast delta to peers — only when mesh is up.
+                        // Broadcast delta to peers - only when mesh is up.
                         // Peers' `MeshServicesRegistry` pick the row up here
                         // instead of waiting for the 5-min anti-drift announce.
                         if let Some(qm) = quic_mesh_task {
@@ -6171,7 +6176,7 @@ pub(super) fn spawn_deploy_pipeline(
                 // `stop_checked` PRZED startem workera, a `deploy()` już
                 // wyzerowało pola runtime'u na wierszu (`mark_failed_clear_runtime`).
                 // W pamięci jednak wciąż żyje stary `BackendHandle` (z poprzedniego
-                // udanego deployu) i wpis katalogu — bez ich zdjęcia resolver dalej
+                // udanego deployu) i wpis katalogu - bez ich zdjęcia resolver dalej
                 // routowałby ruch do MARTWEGO endpointu aż do następnego ticku
                 // supervisora (a desktop supervisora nie ma). Lustrzymy ścieżkę
                 // delete: drop live handle + rebuild katalogu. Świeży deploy NIE
@@ -6281,7 +6286,7 @@ pub async fn service_redeploy(
                         engine_id: row.engine_id.clone(),
                         deploy_method: row.deploy_method.as_db_tag().to_string(),
                         node_id: ctx.state.local_node_id.to_string(),
-                        message: format!("engine '{}' nie istnieje w manifescie", row.engine_id),
+                        message: format!("engine '{}' nie istnieje w manifeście", row.engine_id),
                     },
                 ),
             ));
@@ -6319,7 +6324,7 @@ pub async fn service_redeploy(
     };
 
     // (1) Atomowy claim per-service: ustaw status='deploying' tylko gdy serwis
-    // NIE jest już w trakcie redeployu. To serializacja na poziomie bazy —
+    // NIE jest już w trakcie redeployu. To serializacja na poziomie bazy -
     // drugi równoległy klik odbije się jako in_progress, bez insertu drugiego
     // wiersza/kontenera. Stary status czytamy w TEJ SAMEJ transakcji co UPDATE
     // (P2: bez tego współbieżna zmiana statusu między read a claim mogłaby zostać
@@ -6353,7 +6358,7 @@ pub async fn service_redeploy(
 
     // Dwie fazy obsługi błędu po udanym claimie:
     //
-    // `restore_status` — błąd PRZED rozpoczęciem stopu (parse config). Stary
+    // `restore_status` - błąd PRZED rozpoczęciem stopu (parse config). Stary
     // runtime jest NIETKNIĘTY, więc bezpiecznie oddajemy wiersz na poprzedni
     // status (np. z powrotem `running`).
     let restore_status = |status: crate::services_repo::services::ServiceStatus| {
@@ -6361,9 +6366,9 @@ pub async fn service_redeploy(
             let _ = crate::services_repo::services::set_status(&conn, payload.service_id, status);
         }
     };
-    // `mark_dead` — błąd PO UDANYM stopie (np. create_redeploy_job). Stary runtime
+    // `mark_dead` - błąd PO UDANYM stopie (np. create_redeploy_job). Stary runtime
     // jest na pewno UBITY, więc NIE wolno przywracać `running` (DB kłamałaby o żywym
-    // serwisie) — `failed` + czyszczenie stale pól runtime'u (pid/port/endpoint).
+    // serwisie) - `failed` + czyszczenie stale pól runtime'u (pid/port/endpoint).
     let mark_dead = |err_msg: &str| {
         if let Ok(conn) = ctx.state.db.write() {
             let _ = crate::services_repo::services::mark_failed_clear_runtime(
@@ -6373,7 +6378,7 @@ pub async fn service_redeploy(
             );
         }
     };
-    // `mark_failed_alive` — stop NIE potwierdził ubicia (native proces nadal żyje /
+    // `mark_failed_alive` - stop NIE potwierdził ubicia (native proces nadal żyje /
     // kontener nie zniknął). Runtime MOŻE wciąż żyć → `failed`, ale ZACHOWUJEMY
     // pid/port, bo zerowanie ich osierociłoby żywy proces (brak danych do cleanup,
     // a supervisor/redeploy odpaliłby drugi runtime obok).
@@ -6388,7 +6393,7 @@ pub async fn service_redeploy(
     };
 
     // (4) Zły zapisany config_json: nie podstawiamy `{}` (zgubiłoby parametry /
-    // enc api_key i wdrożyłoby pusty serwis) — przywracamy status i raportujemy.
+    // enc api_key i wdrożyłoby pusty serwis) - przywracamy status i raportujemy.
     // To błąd PRZED stopem → runtime nietknięty → restore.
     let user_config: serde_json::Value = match serde_json::from_str(&row.config_json) {
         Ok(cfg) => cfg,
@@ -6412,7 +6417,7 @@ pub async fn service_redeploy(
     // `create_redeploy_job` aktualizuje TEN sam wiersz (nowy active_deploy_id,
     // config_json), a `deploy()`→`commit`→`finish_deploy_in_tx` trafia w ten
     // service_id. Stop już się powiódł (runtime ubity), więc błąd setupu też NIE
-    // restore `running` — wiersz na `failed` + czyszczenie runtime'u.
+    // restore `running` - wiersz na `failed` + czyszczenie runtime'u.
     let job = match crate::services::deploy::create_redeploy_job(
         deploy_method,
         &manifest,
@@ -6482,7 +6487,7 @@ fn resolve_deploy_method(
                 NativeRuntime::Binary => Ok(DeployMethod::NativeBinary),
                 NativeRuntime::PythonBundle => Ok(DeployMethod::NativePythonBundle),
                 // A managed-CLI coding agent (codex/claude-code/grok-build/muse-code) is
-                // never deployed as a `services` row — the caller must have already
+                // never deployed as a `services` row - the caller must have already
                 // refused it earlier (`service_manifest_deploy`), so reaching this arm
                 // means that guard was bypassed. Refuse here too rather than invent a
                 // `DeployMethod` variant for a path that no longer exists.
@@ -6501,7 +6506,7 @@ fn resolve_deploy_method(
 }
 
 // =============================================================================
-// vLLM deploy recommend — TP/PP/ctx/seqs/kv_dtype calculator (Admin only).
+// vLLM deploy recommend - TP/PP/ctx/seqs/kv_dtype calculator (Admin only).
 // Reads HF config.json, runs auto-fit + VRAM estimator from vram_calculator.
 // =============================================================================
 
@@ -6619,13 +6624,13 @@ pub async fn deploy_vllm_recommend(
 
     // GGUF deployuje sie wylacznie na llama.cpp, wiec sciezka GGUF (fetch_gguf_spec)
     // jest wazna tylko gdy rozstrzygniety silnik to LlamaCpp. Mlx/Vllm czytaja
-    // config.json nawet gdy nazwa repo zawiera "gguf" — inaczej zadalyby gguf_file.
+    // config.json nawet gdy nazwa repo zawiera "gguf" - inaczej zadalyby gguf_file.
     let use_gguf_path = raw_gguf && engine == DeployEngine::LlamaCpp;
 
     let (spec, weights_override) = if use_gguf_path {
         let gguf_file = payload.gguf_file.clone().ok_or_else(|| {
             ProtocolError::bad_request(format!(
-                "Model {} wyglada na GGUF ale nie podano sciezki pliku .gguf (gguf_file).",
+                "Model {} wygląda na GGUF ale nie podano ścieżki pliku .gguf (gguf_file).",
                 payload.model
             ))
         })?;
@@ -6634,7 +6639,7 @@ pub async fn deploy_vllm_recommend(
                 .await
                 .map_err(|e| {
                     ProtocolError::not_found(format!(
-                        "Nie udalo sie odczytac metadanych GGUF z {}/{}: {e}",
+                        "Nie udało się odczytać metadanych GGUF z {}/{}: {e}",
                         payload.model, gguf_file
                     ))
                 })?;
@@ -6644,7 +6649,7 @@ pub async fn deploy_vllm_recommend(
             .await
             .map_err(|e| {
                 ProtocolError::not_found(format!(
-                    "Nie udalo sie pobrac config.json z HF: {e}. Sprawdz nazwe modelu i ewentualnie HF token (gated repo)."
+                    "Nie udało się pobrać config.json z HF: {e}. Sprawdź nazwę modelu i ewentualnie HF token (gated repo)."
                 ))
             })?;
         let spec = parse_hf_config_with_override(
@@ -6653,7 +6658,7 @@ pub async fn deploy_vllm_recommend(
             payload.quantization_override.as_deref(),
         )
         .map_err(|e| ProtocolError::bad_request(format!("Parse HF config: {e}")))?;
-        // Dokladny rozmiar wag z safetensors index (metadata.total_size) — gdy
+        // Dokladny rozmiar wag z safetensors index (metadata.total_size) - gdy
         // dostepny, dziala jak override GGUF i omija heurystyke param-count.
         // Brak indexu/sieci -> None, estimated_params (MoE/GQA-swiadomy) jest
         // fallbackiem.
@@ -6672,10 +6677,10 @@ pub async fn deploy_vllm_recommend(
     // DeepSeek V4 serwuje uwagę przez kernel FlashMLA w układzie fp8, który
     // twardo wymaga fp8 kv-cache (vLLM asertuje "FlashMLA fp8 layout only
     // supports fp8 kv-cache" i ubija engine przy `auto`). Gdy user sam nie
-    // wybrał dtype, domyślamy fp8 dla tej rodziny — inaczej każdy deploy V4 pada.
+    // wybrał dtype, domyślamy fp8 dla tej rodziny - inaczej każdy deploy V4 pada.
     // NVFP4: waga w fp4, ale kv-cache w fp8 to sprawdzony sweet-spot (recepty
     // recipes.vllm.ai dla nvfp4 ustawiaja tak samo). Ustawiamy fp8 jako
-    // strukturalny default, gdy user sam nie wybral — inaczej GUI pokazywalo
+    // strukturalny default, gdy user sam nie wybral - inaczej GUI pokazywalo
     // "auto" (fp16 kv) niespojnie z recepta, ktora fp8 dorzucala tylko do
     // surowej komendy.
     let kv_dtype = payload.kv_cache_dtype.clone().unwrap_or_else(|| {
@@ -6721,13 +6726,13 @@ pub async fn deploy_vllm_recommend(
         error: fit_error,
     } = fit;
 
-    // auto_fit nie propaguje typu V cache — ustawiamy go na applied PRZED
+    // auto_fit nie propaguje typu V cache - ustawiamy go na applied PRZED
     // estymacja i builderem argow. Batcha NIE ruszamy: auto_fit dobral ctx wlasnie
     // pod niego, wiec podmiana tutaj kazalaby estymacie ocenic wybor na innym
     // szczycie aktywacji niz ten, dla ktorego zostal policzony.
     applied_input.kv_cache_dtype_v = payload.kv_cache_dtype_v.clone();
 
-    // Over-budget NIE jest twardym bledem requestu — auto_fit zwraca uzywalny
+    // Over-budget NIE jest twardym bledem requestu - auto_fit zwraca uzywalny
     // `applied` (minimalny ctx/seqs), wiec liczymy estymacje i oddajemy
     // kalkulator z `fits=false` + ostrzezeniem. Inaczej kafelek nie mieszczacy
     // sie w VRAM gubil caly kalkulator (user nie widzial rozkladu ani nie mogl
@@ -6745,7 +6750,7 @@ pub async fn deploy_vllm_recommend(
     let mut recommended_env: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
     let mut recipe_applied: Option<String> = None;
-    // Dialekt CLI rozstrzygany z surowej etykiety silnika (NIE z DeployEngine —
+    // Dialekt CLI rozstrzygany z surowej etykiety silnika (NIE z DeployEngine -
     // sglang dzieli fizyke VRAM z vLLM, ale ma wlasne nazwy flag). Gdy dialekt
     // to sglang, generujemy argumenty sglang zamiast vLLM (inaczej kontener
     // odrzuca `--max-model-len` i pada na starcie).
@@ -6834,7 +6839,7 @@ pub async fn deploy_vllm_recommend(
                 // + self-speculative chat template. Upstream recipe albo je gubi
                 // (chat-template `examples/*.jinja` jest dropowany przez build_args, bo
                 // szablon zyje w zrodlach vLLM), albo modelu w ogole nie ma w bazie
-                // recept (RedHatAI 12B). Wymuszamy spojnie dla calej rodziny — dziala
+                // recept (RedHatAI 12B). Wymuszamy spojnie dla calej rodziny - dziala
                 // tez dla recznego deployu gemma-4 nvfp4, nie tylko z prekonfigurowanego
                 // kafelka. Speculative draft dostarcza osobno preset (`speculator_repo`).
                 let model_lc = payload.model.to_lowercase();
@@ -7025,7 +7030,7 @@ pub async fn deploy_vllm_recommend(
 }
 
 // =============================================================================
-// F1a §6.6 — model / alias access control (admin-only).
+// F1a §6.6 - model / alias access control (admin-only).
 // Visibility, consumer grants, and per-addon access reconciliation. Every
 // mutation runs through a repository orchestrator that reconciles dependent
 // `addon_uses_*` rows and writes the audit + change-log inside one tx.
@@ -7538,17 +7543,17 @@ pub fn addon_access_decision(
     ))
 }
 
-/// Generyczny auto-tuner — zwraca typed `parameters` mape per silnik.
+/// Generyczny auto-tuner - zwraca typed `parameters` mape per silnik.
 /// Wizard JS pre-filluje formularz (`tf-parameter-form`) z tej mapy.
 /// Dispatch po `engine_id`:
-///   * vllm/vllm-metal/sglang/tensorrt-llm — uzywa `auto_fit_config` jako
+///   * vllm/vllm-metal/sglang/tensorrt-llm - uzywa `auto_fit_config` jako
 ///     core, mapuje pola na kanoniczne klucze schema parametrow.
-///   * llama-cpp — `ctx_size=0` (pelny kontekst modelu, rozwiazywany z GGUF),
+///   * llama-cpp - `ctx_size=0` (pelny kontekst modelu, rozwiazywany z GGUF),
 ///     `n_gpu_layers=999`, `threads=cpus/2`.
-///   * ollama — defaultowe wartosci context_size/num_gpu/num_thread/num_batch.
-///   * whisper/mlx-whisper — beam_size=5, n_threads=cpus/2.
-///   * mlx — defaultowe max_tokens/temperature/top_p.
-///   * pozostale — pusta mapa.
+///   * ollama - defaultowe wartosci context_size/num_gpu/num_thread/num_batch.
+///   * whisper/mlx-whisper - beam_size=5, n_threads=cpus/2.
+///   * mlx - defaultowe max_tokens/temperature/top_p.
+///   * pozostale - pusta mapa.
 #[handler(variant = "EngineRecommendRequest", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -7582,7 +7587,7 @@ pub async fn engine_recommend(
 
     match engine_id {
         "vllm" | "vllm-metal" | "sglang" | "tensorrt-llm" => {
-            // Reuse auto_fit_config — to samo co stary deploy_vllm_recommend
+            // Reuse auto_fit_config - to samo co stary deploy_vllm_recommend
             // ale wyciagamy tylko typed pola (bez recommended_vllm_args
             // raw stringa). Wymaga tych samych preconditions: model + GPU.
             if payload.model_repo.trim().is_empty() {
@@ -7606,12 +7611,12 @@ pub async fn engine_recommend(
             let config_json = fetch_hf_config(&client, &payload.model_repo, hf_token.as_deref())
                 .await
                 .map_err(|e| {
-                    ProtocolError::not_found(format!("Nie udalo sie pobrac config.json z HF: {e}"))
+                    ProtocolError::not_found(format!("Nie udało się pobrać config.json z HF: {e}"))
                 })?;
             let spec = parse_hf_config_with_override(&config_json, &payload.model_repo, None)
                 .map_err(|e| ProtocolError::bad_request(format!("Parse HF config: {e}")))?;
             // DRUG-5: dokladny rozmiar wag z safetensors index (jak w
-            // deploy_vllm_recommend) — usuwa najwieksza rozbieznosc miedzy
+            // deploy_vllm_recommend) - usuwa najwieksza rozbieznosc miedzy
             // tym prefillem a glownym kalkulatorem (wagi MoE/quant inaczej liczone
             // heurystyka param-count). Auto_fit liczy ta sama fizyke budzetu KV.
             let weights_override =
@@ -7748,12 +7753,12 @@ pub async fn engine_recommend(
         }
         "llama-cpp" => {
             // llama-cpp: load-time params (ctx_size/n_gpu_layers/threads/batch_size).
-            // Bez fetch HF config — uzywamy konserwatywnych defaultow.
+            // Bez fetch HF config - uzywamy konserwatywnych defaultow.
             let cpus = std::thread::available_parallelism()
                 .map(|n| n.get())
                 .unwrap_or(8);
             // 0 = pelny kontekst modelu; rekomendacja nie zaniza okna ponizej
-            // tego, co model uniesie — zawezenie to swiadoma decyzja uzytkownika.
+            // tego, co model uniesie - zawezenie to swiadoma decyzja uzytkownika.
             push(&mut parameters, "ctx_size", serde_json::json!(0));
             push(&mut parameters, "n_gpu_layers", serde_json::json!(999));
             push(
@@ -7802,7 +7807,7 @@ pub async fn engine_recommend(
         }
         _ => {
             // Silnik bez schema parametrow albo bez auto-recommend logic.
-            // Zwracamy pusta mape — wizard fallback do manifest.parameters[].default.
+            // Zwracamy pusta mape - wizard fallback do manifest.parameters[].default.
         }
     }
 
@@ -7815,7 +7820,7 @@ pub async fn engine_recommend(
 }
 
 // =============================================================================
-// Deployments — status + list (stream handler w stream_handlers.rs)
+// Deployments - status + list (stream handler w stream_handlers.rs)
 // =============================================================================
 
 fn deployment_row_to_summary(
@@ -7922,7 +7927,7 @@ pub fn deployment_list(
 }
 
 // =============================================================================
-// Addons + Users listy (FAZA 6 — REST → binary dla badge counts w nav)
+// Addons + Users listy (FAZA 6 - REST → binary dla badge counts w nav)
 // =============================================================================
 
 #[handler(variant = "AddonsListRequest", since = (1, 0))]
@@ -7960,36 +7965,35 @@ pub fn addons_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         // update_available: w katalogu jest nowsza WERSJA pakietu niz przypieta
         // przez instancje (latest = pierwsza z list_package_versions), ALBO ta sama
         // wersja ma inny `bundle_hash` (zmiana tresci manifest/wasm/migracje bez
-        // podbicia numeru — typowe dla addonow wbudowanych). Bez tego drugiego
+        // podbicia numeru - typowe dla addonow wbudowanych). Bez tego drugiego
         // warunku edycja addona pod tym samym numerem wersji bylaby niewidoczna.
         // A native app has no update of its own: its code is part of the core
         // binary, so every core build moves the catalog entry and the instance
-        // already runs it — offering "Update" there only ends in a refusal.
-        let update_available = if a.package_id.is_empty()
-            || a.runtime == crate::addon::NATIVE_RUNTIME
-        {
-            false
-        } else {
-            let newer_version = repository::list_package_versions(&ctx.state.db, &a.package_id)
-                .map_err(db_err)?
-                .first()
-                .map(|latest| latest != &a.package_version)
-                .unwrap_or(false);
-            let content_changed = {
-                let catalog_hash = repository::get_package_bundle_hash(
-                    &ctx.state.db,
-                    &a.package_id,
-                    &a.package_version,
-                )
-                .map_err(db_err)?
-                .unwrap_or_default();
-                let installed_hash =
-                    repository::get_instance_installed_bundle_hash(&ctx.state.db, &a.addon_id)
-                        .map_err(db_err)?;
-                !catalog_hash.is_empty() && catalog_hash != installed_hash
+        // already runs it - offering "Update" there only ends in a refusal.
+        let update_available =
+            if a.package_id.is_empty() || a.runtime == crate::addon::NATIVE_RUNTIME {
+                false
+            } else {
+                let newer_version = repository::list_package_versions(&ctx.state.db, &a.package_id)
+                    .map_err(db_err)?
+                    .first()
+                    .map(|latest| latest != &a.package_version)
+                    .unwrap_or(false);
+                let content_changed = {
+                    let catalog_hash = repository::get_package_bundle_hash(
+                        &ctx.state.db,
+                        &a.package_id,
+                        &a.package_version,
+                    )
+                    .map_err(db_err)?
+                    .unwrap_or_default();
+                    let installed_hash =
+                        repository::get_instance_installed_bundle_hash(&ctx.state.db, &a.addon_id)
+                            .map_err(db_err)?;
+                    !catalog_hash.is_empty() && catalog_hash != installed_hash
+                };
+                newer_version || content_changed
             };
-            newer_version || content_changed
-        };
         let display_name = if a.display_name.is_empty() {
             a.name.clone()
         } else {
@@ -8028,11 +8032,11 @@ pub fn addons_list(_req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 }
 
 // =============================================================================
-// Audit log screen (R-LIST + export CSV + cleanup) — Admin only
+// Audit log screen (R-LIST + export CSV + cleanup) - Admin only
 // =============================================================================
 
 /// Konwertuje proto `AuditLogFilters` do DB `AuditLogFilters`. Pole `search`
-/// nie ma bezposredniego mappingu w DB modelu — stosujemy je jako dodatkowy
+/// nie ma bezposredniego mappingu w DB modelu - stosujemy je jako dodatkowy
 /// post-filter nizej.
 fn proto_filters_to_db(
     f: &tentaflow_protocol::AuditLogFilters,
@@ -8184,7 +8188,7 @@ pub fn scheduler_job_upsert(
     // Stempel org_id z kontekstu uwierzytelnionego admina (blocker 1, R4): KAZDY job
     // tworzony przez dashboard dostaje org tworcy, a nie None. Dashboard nie wysyla org_id
     // (admin UI go nie zna), wiec bez tego stempla conflict_scan RAG biegnie z org_id=None
-    // i omija asercje izolacji w execute_job — call_tool wykonalby sie na dzialajacej
+    // i omija asercje izolacji w execute_job - call_tool wykonalby sie na dzialajacej
     // (mozliwie cudzej/boot/default) instancji. org_context jest snapshotem org sesji,
     // wymagany dla tej sciezki (handler #[policy(Admin)] => zawsze ma sesje uzytkownika).
     let org_id = ctx
@@ -8265,7 +8269,7 @@ pub async fn scheduler_job_run_now(
 }
 
 // =============================================================================
-// Skills registry (Harness plan §3.2) — CRUD over the binary protocol.
+// Skills registry (Harness plan §3.2) - CRUD over the binary protocol.
 // List/Detail are UserSession (Flow Builder reads skills too); writes are
 // Admin-only. Hub import (quarantine + scan) and the curator (report/apply/
 // rollback) live further down this file.
@@ -8295,7 +8299,7 @@ struct SkillFileInput {
     content: String,
 }
 
-/// List projection of `DbSkill` — every index field except `content`, which
+/// List projection of `DbSkill` - every index field except `content`, which
 /// can be 100k chars per row; the editor fetches it via `SkillsDetailRequest`.
 #[derive(serde::Serialize)]
 struct SkillSummary<'a> {
@@ -8423,7 +8427,7 @@ pub fn skills_upsert(
     };
 
     // Addon-sourced skills are owned by the addon package (upgrades overwrite
-    // them, uninstall removes them) — only tags and status are admin-editable.
+    // them, uninstall removes them) - only tags and status are admin-editable.
     if let Some(existing) = &existing {
         if existing.source == "addon" {
             let immutable_changed = input.name != existing.name
@@ -8433,7 +8437,7 @@ pub fn skills_upsert(
                 || input.category.as_deref() != existing.category.as_deref();
             if immutable_changed || input.files.is_some() {
                 return Err(ProtocolError::bad_request(
-                    "addon-sourced skills only allow tag/status edits — fork the skill \
+                    "addon-sourced skills only allow tag/status edits - fork the skill \
                      (SkillsForkRequest) to get an editable user copy",
                 ));
             }
@@ -8553,7 +8557,7 @@ pub fn skills_delete(
         })?;
     if skill.source == "addon" {
         return Err(ProtocolError::bad_request(
-            "addon-sourced skills cannot be deleted — uninstall the addon to remove its skill",
+            "addon-sourced skills cannot be deleted - uninstall the addon to remove its skill",
         ));
     }
     let deleted = repository::delete_skill(&ctx.state.db, &payload.skill_id).map_err(db_err)?;
@@ -8646,7 +8650,7 @@ pub fn skills_fork(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBod
 }
 
 // =============================================================================
-// Skills Hub (Harness plan §3.2 source `hub`) — runtime fetch/install.
+// Skills Hub (Harness plan §3.2 source `hub`) - runtime fetch/install.
 // Import a skill from a public GitHub repo path or a direct SKILL.md URL into
 // quarantine + run a static injection scan; admin approves (→ active) or rejects
 // (→ delete). Every fetch goes through the public-URL SSRF guard. Admin-only.
@@ -8665,7 +8669,7 @@ fn hub_file_is_keepable(path: &str) -> bool {
 
 /// Derives a registry-valid kebab-case skill name from a frontmatter name or a
 /// source-path fallback, then disambiguates against existing rows by appending a
-/// numeric suffix (names are soft-unique — §3.2). Mirrors fallback_skill_name.
+/// numeric suffix (names are soft-unique - §3.2). Mirrors fallback_skill_name.
 fn hub_resolve_name(db: &db::DbPool, preferred: &str) -> Result<String, ProtocolError> {
     let mut base = String::with_capacity(preferred.len());
     for ch in preferred.chars() {
@@ -8979,7 +8983,7 @@ pub fn skills_hub_reject(
 }
 
 // =============================================================================
-// Skills curator (Harness plan §3.2) — report-then-apply collection maintenance.
+// Skills curator (Harness plan §3.2) - report-then-apply collection maintenance.
 // Run produces a structured merge/umbrella/archive proposal (no mutation) anchored
 // to a reversible snapshot; apply executes an admin-approved subset; rollback
 // restores the captured pre-apply rows. The review LLM call goes through the
@@ -9127,7 +9131,7 @@ pub fn skills_curator_rollback(
 ///
 /// `AgentDetail` is the exact mirror of this shape: what `AgentsDetailRequest`
 /// returns can be sent straight back here. The field names MUST stay identical
-/// on both sides — a name that exists only on the read side is silently dropped
+/// on both sides - a name that exists only on the read side is silently dropped
 /// on the write side, and for `tools` that would erase an agent's allowlist,
 /// which is the security boundary between roster agents (§15).
 #[derive(serde::Deserialize)]
@@ -9161,7 +9165,7 @@ struct AgentUpsertInput {
     routable: bool,
     #[serde(default = "default_true")]
     is_enabled: bool,
-    /// `notify` (default) | `continue` — autonomous parent continuation on child
+    /// `notify` (default) | `continue` - autonomous parent continuation on child
     /// completion (Harness §3.6 level 3). Admin-only to set (this handler is
     /// already #[policy(Admin)]); validated against the allowed set on upsert.
     #[serde(default = "default_on_child_complete")]
@@ -9199,7 +9203,7 @@ fn default_runtime() -> serde_json::Value {
     serde_json::json!({ "kind": "llm" })
 }
 
-/// List projection of `DbAgent` — the columns the card grid renders, including
+/// List projection of `DbAgent` - the columns the card grid renders, including
 /// the raw allowlist columns it counts. This is deliberately NOT an upsert
 /// payload (no `system_prompt`, `params`, timeouts or `flow_id`), so it keeps
 /// the storage-level `*_json` names; the round-trippable shape is `AgentDetail`.
@@ -9219,7 +9223,7 @@ struct AgentSummary<'a> {
     updated_at: &'a str,
 }
 
-/// Detail projection of `DbAgent` — field-for-field the shape `agents_upsert`
+/// Detail projection of `DbAgent` - field-for-field the shape `agents_upsert`
 /// reads, so "fetch, change one field, send back" is lossless. The `*_json`
 /// columns are decoded here because they are a storage detail: the wire carries
 /// the allowlist as an array and the skill/param selections as objects, exactly
@@ -9246,7 +9250,7 @@ struct AgentDetail<'a> {
     on_child_complete: &'a str,
     /// `None` = unrestricted delegation; a list = only those agents.
     allowed_agents: Option<Vec<String>>,
-    /// Decoded `agents.runtime_json` — `{"kind":"llm"}` or a CLI runtime with
+    /// Decoded `agents.runtime_json` - `{"kind":"llm"}` or a CLI runtime with
     /// its engine and account binding.
     runtime: serde_json::Value,
     created_at: &'a str,
@@ -9308,7 +9312,7 @@ impl<'a> AgentDetail<'a> {
     }
 }
 
-/// Run-list projection of `DbAgentRun` — every index field except `run_log`,
+/// Run-list projection of `DbAgentRun` - every index field except `run_log`,
 /// which holds the full step timeline and is fetched on demand by
 /// `AgentRunDetailRequest`.
 ///
@@ -9358,7 +9362,7 @@ struct CatalogTool {
     /// Instance-scoped spelling of the same tool (`<instance_id>.<tool>`), empty
     /// when the group has no instance or already IS instance-scoped. An agent
     /// configured before the picker moved to package-scoped names still holds
-    /// this form in `tools_json`, and both admit the tool at run time — so the
+    /// this form in `tools_json`, and both admit the tool at run time - so the
     /// editor must recognise it instead of pruning the selection away.
     #[serde(default)]
     alias: String,
@@ -9376,7 +9380,7 @@ struct CatalogAddonGroup {
     addon_id: String,
     tools: Vec<CatalogTool>,
     /// Human label of the addon INSTANCE (`addons.display_name`, falling back to
-    /// `addons.name`) — the picker shows this instead of the raw instance id.
+    /// `addons.name`) - the picker shows this instead of the raw instance id.
     display_name: String,
     /// Manifest one-liner, so the admin knows what the addon actually does.
     description: String,
@@ -9387,7 +9391,7 @@ struct CatalogAddonGroup {
     /// Instance id backing the group, empty for a catalog package. The picker
     /// prints it under the title; it is NOT what an allowlist entry names.
     instance_id: String,
-    /// Package version, empty when unknown — shown next to the package name.
+    /// Package version, empty when unknown - shown next to the package name.
     version: String,
 }
 
@@ -9454,7 +9458,7 @@ fn build_tools_catalog(ctx: &HandlerContext) -> Result<ToolsCatalog, ProtocolErr
     // One group per installed instance, HEADED BY ITS PACKAGE id. A package-level
     // allowlist entry admits every instance of that package (see
     // `agents::catalog::AllowlistEntry::matches_addon_tool`), so naming the group
-    // after the package is what keeps a selection alive across a reinstall — and
+    // after the package is what keeps a selection alive across a reinstall - and
     // what stops the same addon appearing twice (once live, once as an
     // "uninstalled" catalog package, which is how a real selection ended up
     // rendered as read-only).
@@ -9499,7 +9503,7 @@ fn build_tools_catalog(ctx: &HandlerContext) -> Result<ToolsCatalog, ProtocolErr
         .collect();
     // Catalog packages without an instance: latest version wins (the listing is
     // ordered newest first per package). A package whose id already heads an
-    // instance group is skipped — its live tools are the source of truth.
+    // instance group is skipped - its live tools are the source of truth.
     let mut covered: std::collections::HashSet<String> =
         addons.iter().map(|g| g.addon_id.clone()).collect();
     for row in repository::list_addon_packages(&ctx.state.db).unwrap_or_default() {
@@ -9537,6 +9541,32 @@ fn build_tools_catalog(ctx: &HandlerContext) -> Result<ToolsCatalog, ProtocolErr
             .to_lowercase()
             .cmp(&b.display_name.to_lowercase())
     });
+    // Flows offered as tools form one group under the head their allowlist
+    // entries carry. The editor names the group in the reader's language.
+    let flow_tools: Vec<CatalogTool> = crate::agents::flow_tools::declared(&ctx.state.db)
+        .unwrap_or_default()
+        .iter()
+        .map(|flow| {
+            let spec = flow.spec();
+            CatalogTool {
+                name: spec.name,
+                alias: String::new(),
+                description: spec.description,
+                parameters: spec.parameters,
+            }
+        })
+        .collect();
+    if !flow_tools.is_empty() {
+        addons.push(CatalogAddonGroup {
+            addon_id: crate::agents::flow_tools::FLOW_TOOL_HEAD.to_string(),
+            tools: flow_tools,
+            display_name: String::new(),
+            description: String::new(),
+            installed: true,
+            instance_id: String::new(),
+            version: String::new(),
+        });
+    }
     let core = crate::agents::CoreToolName::all()
         .iter()
         // The completion tool of a process step is granted by the process, not
@@ -9556,7 +9586,7 @@ fn build_tools_catalog(ctx: &HandlerContext) -> Result<ToolsCatalog, ProtocolErr
 }
 
 /// True when the acting session is an admin. Non-admins only ever see their own
-/// runs (Harness §3.3 ACL) — enforced here, never in the UI.
+/// runs (Harness §3.3 ACL) - enforced here, never in the UI.
 pub(crate) fn session_is_admin(ctx: &HandlerContext) -> bool {
     matches!(
         &ctx.session,
@@ -9653,7 +9683,7 @@ pub fn agents_upsert(
     };
 
     // No UNIQUE on name (sync apply across nodes), so soft-uniqueness is checked
-    // here on create and rename only — same contract as skills.
+    // here on create and rename only - same contract as skills.
     let name_changed = existing
         .as_ref()
         .map(|e| e.name != input.name)
@@ -9977,7 +10007,7 @@ pub fn agent_permission_reply(
     let decision = crate::agents::PermissionDecision::parse(&payload.decision)
         .ok_or_else(|| ProtocolError::bad_request("unknown permission decision"))?;
     // An "always" grant is always persisted principal-scoped (tool_exec hardcodes
-    // global=false), and the wire decision set has no global variant — so a
+    // global=false), and the wire decision set has no global variant - so a
     // non-admin reply cannot widen a grant past its own principal. No admin check
     // is needed here; run ownership is enforced by assert_run_reply_access above.
 
@@ -10087,12 +10117,12 @@ pub async fn agent_run_start(
     }
 
     // Attended principal: the run acts as the starting session user (playground
-    // "try it" — the user tests their own agent, so addon tools resolve under
+    // "try it" - the user tests their own agent, so addon tools resolve under
     // their grants); the org snapshot stamps compliance attribution on the row.
     let principal = crate::agents::AgentPrincipal::new(
         Some(user_id.clone()),
         ctx.org_context.as_ref().map(|o| o.org_id.clone()),
-        // §2.5 — the agent playground is a dashboard builder surface, not the
+        // §2.5 - the agent playground is a dashboard builder surface, not the
         // chat/audio conversation surface.
         crate::flow_engine::dispatcher::FlowOrigin::Dashboard,
         crate::flow_engine::dispatcher::FlowActor::user(user_id.clone()),
@@ -10147,7 +10177,7 @@ a gdy propozycja jest gotowa:
 
 W polu "tools" używaj wyłącznie nazw z poniższego katalogu (lub wildcardu <addon_id>.*)."#;
 
-/// Extracts the first balanced `{...}` block from LLM output — models wrap
+/// Extracts the first balanced `{...}` block from LLM output - models wrap
 /// JSON in prose or code fences despite instructions. String-aware so braces
 /// inside quoted values do not unbalance the scan.
 fn extract_first_json_object(text: &str) -> Option<&str> {
@@ -10219,7 +10249,7 @@ pub async fn agent_builder_assist(
         }
     }
 
-    // The LLM picks tools by name: one flat "name — description" line per tool
+    // The LLM picks tools by name: one flat "name - description" line per tool
     // keeps the prompt small, while the sets validate the picks afterwards.
     let catalog = build_tools_catalog(ctx)?;
     let mut tool_lines: Vec<String> = Vec::new();
@@ -10229,12 +10259,12 @@ pub async fn agent_builder_assist(
         valid_addon_ids.insert(group.addon_id.as_str());
         for tool in &group.tools {
             valid_names.insert(tool.name.as_str());
-            tool_lines.push(format!("- {} — {}", tool.name, tool.description));
+            tool_lines.push(format!("- {} - {}", tool.name, tool.description));
         }
     }
     for tool in &catalog.core {
         valid_names.insert(tool.name.as_str());
-        tool_lines.push(format!("- {} — {}", tool.name, tool.description));
+        tool_lines.push(format!("- {} - {}", tool.name, tool.description));
     }
     let system_prompt = format!(
         "{AGENT_BUILDER_SYSTEM_PROMPT}\n\nDostępne narzędzia:\n{}",
@@ -10292,7 +10322,7 @@ pub async fn agent_builder_assist(
         .route_chat_completion(
             request,
             None,
-            // §2.5 — Agent Builder assist is a dashboard builder surface.
+            // §2.5 - Agent Builder assist is a dashboard builder surface.
             crate::flow_engine::dispatcher::FlowOrigin::Dashboard,
             handler_actor(ctx),
             // The organisation the session is acting in; without it the run
@@ -10485,7 +10515,7 @@ pub fn audit_log_cleanup(
         }
     };
     if payload.keep_days < 1 {
-        return Err(ProtocolError::bad_request("keep_days musi byc >= 1"));
+        return Err(ProtocolError::bad_request("keep_days musi być >= 1"));
     }
 
     let deleted =
@@ -10511,7 +10541,7 @@ pub fn audit_log_cleanup(
 }
 
 // =============================================================================
-// IAM — users + groups + resource permissions. Jeden top-level variant
+// IAM - users + groups + resource permissions. Jeden top-level variant
 // IamBody z inner enum IamPayload (zeby zmiescic sie w 256-variant CBOR limit).
 // Wszystkie operacje mutujace wymagaja policy(Admin).
 // =============================================================================
@@ -10631,7 +10661,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         P::ReqDeleteUser { user_id } => {
             // Deleting a user cascades into their provider accounts and the
             // credentials those hold, so the audit trail has to name who ordered
-            // it — the deleted row itself can no longer answer that.
+            // it - the deleted row itself can no longer answer that.
             let actor = require_user_id(ctx).ok().map(|b| user_id_to_uuid(&b));
             repository::delete_user_account(db, user_id, actor.as_deref()).map_err(db_err)?;
             repository::log_audit(
@@ -10648,7 +10678,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             P::ResOk
         }
         P::ReqSetUserGroups { user_id, group_ids } => {
-            // Prosty diff — remove z nieobecnych, add brakujace.
+            // Prosty diff - remove z nieobecnych, add brakujace.
             let current: std::collections::HashSet<String> =
                 repository::get_user_groups(db, user_id)
                     .map_err(db_err)?
@@ -10734,7 +10764,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             access_level,
         } => {
             // This setter writes action-blind `'*'` rows, and a `'*'` row on a
-            // schema-registry scope would answer read AND write at once — the
+            // schema-registry scope would answer read AND write at once - the
             // one thing that scope must never do. Its grants go through the
             // API-key scope handlers, which store read and write separately.
             if resource_type == crate::api::bus_schema_rest::BUS_SCHEMA_REGISTRY_RESOURCE_TYPE {
@@ -10828,7 +10858,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 
         // ---- Organisations ----
         // A soft-deleted organisation keeps its row under its retention
-        // policy, but nothing new may be scoped to it — the same rule
+        // policy, but nothing new may be scoped to it - the same rule
         // `validate_scope_resource` enforces for a key scope.
         P::ReqListOrganizations => {
             let orgs = crate::services::org::list_organizations(db, None)
@@ -10863,7 +10893,7 @@ pub fn iam_dispatch(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 // variant_name_of() zwraca nazwy inner payloadu (np. "IamListUsersRequest"),
 // wiec musimy zarejestrowac iam_dispatch pod kazda z tych nazw. Macro
 // `#[handler]` zarejestrowalo juz entry pod "IamBody" (nieuzywana, ale
-// nieszkodliwa — HashMap i tak jej nie trafi). Wrapper __tentaflow_dispatch_iam_dispatch
+// nieszkodliwa - HashMap i tak jej nie trafi). Wrapper __tentaflow_dispatch_iam_dispatch
 // jest file-private, wiec submit! musi byc w tym samym pliku.
 macro_rules! register_iam_variant {
     ($variant:literal, $metric:literal) => {
@@ -10944,7 +10974,7 @@ register_iam_variant!(
 );
 
 // =============================================================================
-// Apps menu — multiplexed in `AddonUiBody` (256-variant CBOR limit).
+// Apps menu - multiplexed in `AddonUiBody` (256-variant CBOR limit).
 // =============================================================================
 
 #[handler(variant = "AddonUiBody", since = (1, 0))]
@@ -10981,13 +11011,13 @@ pub fn addon_ui_dispatch(
         // from ONE source, pre-filtered, so the frontend keeps no hardcoded
         // tile/nav lists. Zrodlo prawdy: wiersze `addons` z [application] w
         // manifescie. UWAGA: `manifest_json` w DB to RAW manifest.toml string
-        // (nazwa kolumny myli, patrz addon/lifecycle.rs) — parse_manifest_toml.
+        // (nazwa kolumny myli, patrz addon/lifecycle.rs) - parse_manifest_toml.
         P::ReqAppsList => {
             let rows = crate::db::repository::list_addons(&ctx.state.db).map_err(db_err)?;
             let checker = ctx.state.permission_checker.as_ref();
             let mut apps: Vec<tentaflow_protocol::AppEntryWire> = Vec::new();
             for a in rows {
-                // Disabled entries go ONLY to admins (grayed tile) — a regular
+                // Disabled entries go ONLY to admins (grayed tile) - a regular
                 // user must not even learn the app exists.
                 if !a.is_enabled && !is_admin {
                     continue;
@@ -11004,12 +11034,12 @@ pub fn addon_ui_dispatch(
                     continue;
                 };
                 // Multi-instance: etykieta INSTANCJI (display_name), fallback
-                // na tytul manifestu — dwie instancje nie moga byc identyczne.
+                // na tytul manifestu - dwie instancje nie moga byc identyczne.
                 // The frontend prefers `title_key` over `title` when both are
                 // present, so a package-level key would translate BOTH
                 // instances of one package to the same name and undo the
-                // distinction the operator drew at install time ("TentaBus —
-                // test" / "TentaBus — prod" would both read "TentaBus"). A name
+                // distinction the operator drew at install time ("TentaBus -
+                // test" / "TentaBus - prod" would both read "TentaBus"). A name
                 // the operator typed is not translatable and must win, so the
                 // key only rides along when there is no instance name to lose.
                 let (title, title_key) = if a.display_name.is_empty() {
@@ -11028,7 +11058,7 @@ pub fn addon_ui_dispatch(
                 } else {
                     ("wasm".to_string(), app.entry_panel.clone())
                 };
-                // Effective grants for THIS caller — UX hints only, the
+                // Effective grants for THIS caller - UX hints only, the
                 // app_gate re-checks server-side on every request.
                 let permissions = match checker {
                     Some(c) => manifest
@@ -11062,7 +11092,7 @@ pub fn addon_ui_dispatch(
             P::ResAppsList { apps }
         }
 
-        // Superseded by ReqAppsList — the variant stays for wire stability,
+        // Superseded by ReqAppsList - the variant stays for wire stability,
         // but no client ships that sends it any more.
         P::ReqApplicationsList => {
             return Err(ProtocolError::bad_request("superseded by AppsListRequest"));
@@ -11435,7 +11465,7 @@ fn load_network_config(
             .map_err(db_err)?
             .unwrap_or_else(|| crate::net::iroh::relay::DEFAULT_RELAY_URL.to_string());
 
-    // Per-karta exclude — ten sam klucz/format (JSON array) co czyta
+    // Per-karta exclude - ten sam klucz/format (JSON array) co czyta
     // `load_advertise_filters`, zeby GUI i mesh widzialy to samo.
     let excluded_interfaces = repository::get_setting(
         pool,
@@ -11461,7 +11491,7 @@ fn load_network_config(
 /// Jeden handler dispatchuje wszystkie warianty `NetworkPayload`. Macro
 /// `#[handler(variant = "NetworkBody")]` rejestruje go pod "NetworkBody",
 /// a `register_network_variant!` ponizej re-rejestruje pod nazwami inner
-/// payloadu — tak zeby `variant_name_of()` trafialo w HashMap.
+/// payloadu - tak zeby `variant_name_of()` trafialo w HashMap.
 #[handler(variant = "NetworkBody", since = (1, 0))]
 #[policy(Admin)]
 #[observed]
@@ -11664,7 +11694,7 @@ register_network_variant!(
     "NetworkConfigUpdateRequest",
     "tentaflow_ws_handler_network_config_update"
 );
-// Status relay jest informacja read-only dla zwyklych userow na ekranie Mesh —
+// Status relay jest informacja read-only dla zwyklych userow na ekranie Mesh -
 // nie wymaga roli admina. Zwykly UserSession wystarcza.
 register_network_variant!(
     "NetworkRelayStatusRequest",
@@ -11673,7 +11703,7 @@ register_network_variant!(
 );
 
 // =============================================================================
-// Services (Krok N2) — local-only view powered by the unified `services` +
+// Services (Krok N2) - local-only view powered by the unified `services` +
 // `model_registry` tables. Multi-node aggregation lands in Krok N5; for now the
 // list contains only services owned by this node. Every handler is admin-gated
 // because the sidebar is admin-only and the mutations affect runtime processes.
@@ -11762,7 +11792,7 @@ pub fn service_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     let local_node_id = ctx.state.local_node_id.as_ref();
 
     // Klaster (distributed TP) jest reprezentowany WPROST przez per-node wiersze
-    // czlonkow (head + workery), po jednym na nodzie — jak kazdy inny serwis,
+    // czlonkow (head + workery), po jednym na nodzie - jak kazdy inny serwis,
     // tyle ze na wielu nodach. Nie ma osobnej „wizytowki" ani ukrywania czlonkow.
 
     // Local rows first.
@@ -11782,7 +11812,7 @@ pub fn service_list(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     }
     drop(conn);
 
-    // Then merge in every peer's snapshot (krok N3b — single-flat list, GUI
+    // Then merge in every peer's snapshot (krok N3b - single-flat list, GUI
     // groups by `service.node_id`).
     for (_node_id, snapshot) in ctx.state.mesh_services_registry.all_remote() {
         for svc in snapshot {
@@ -11978,7 +12008,7 @@ pub async fn service_delete(
         .await
     {
         return Err(ProtocolError::bad_request(
-            "serwis jest czlonkiem AKTYWNEGO deploymentu klastra — zatrzymaj deployment klastra zamiast kasowac pojedynczy wiersz",
+            "serwis jest członkiem AKTYWNEGO deploymentu klastra - zatrzymaj deployment klastra zamiast kasować pojedynczy wiersz",
         ));
     }
     let port_allocator = ctx.state.port_allocator.clone().ok_or_else(|| {
@@ -12016,7 +12046,7 @@ pub async fn service_delete(
     // prior non-graceful Core exit, so a delete can't leave an untraceable orphan.
     crate::services::deploy::stop_engine_orphans(&svc.engine_id, &keep_ports).await;
 
-    // Service row gone — refresh the catalog so its model entries stop
+    // Service row gone - refresh the catalog so its model entries stop
     // appearing on `/v1/models`. Supervisor reconcile would catch this on
     // its next tick, but desktop has no supervisor and even on the binary
     // a 1s lag here causes confusing GUI state.
@@ -12144,7 +12174,7 @@ pub async fn service_pause(
 
     // When transitioning into paused, actively stop the runtime so the user's
     // intent ("frozen, do not consume resources") is enforced. Unpause does
-    // the inverse only on the bookkeeping side — the user must press Start
+    // the inverse only on the bookkeeping side - the user must press Start
     // to bring the engine back up.
     let mut stop_error: Option<String> = None;
     if payload.paused {
@@ -12504,7 +12534,7 @@ pub async fn service_update(
     let mut respawn_error: Option<String> = None;
 
     if applied.restart_wanted(payload.restart_after_save) {
-        // Stop running runtime — terminate(pid) + release ports.
+        // Stop running runtime - terminate(pid) + release ports.
         if let Some(ports) = ctx.state.port_allocator.clone() {
             if let Err(e) = crate::services::deploy::stop(&svc, ports.clone()).await {
                 tracing::warn!(
@@ -12850,7 +12880,7 @@ pub async fn service_model_selection(
                     if !selected_ids.contains(entry.model_id.as_str()) {
                         continue;
                     }
-                    // Skip entries that supply nothing — never create an all-zero
+                    // Skip entries that supply nothing - never create an all-zero
                     // row that would mask `missing_pricing` in metrics.
                     let patch = crate::db::models::ModelPricingPatch {
                         prompt_per_1k: entry.prompt_per_1k,
@@ -12865,7 +12895,7 @@ pub async fn service_model_selection(
                     if !patch.is_valid() {
                         tracing::warn!(
                             model_id = %entry.model_id,
-                            "service model selection: invalid pricing (non-finite or negative) — skipped"
+                            "service model selection: invalid pricing (non-finite or negative) - skipped"
                         );
                         continue;
                     }
@@ -12885,7 +12915,7 @@ pub async fn service_model_selection(
                 }
             }
             None => {
-                tracing::warn!("service model selection: no org context — pricing skipped");
+                tracing::warn!("service model selection: no org context - pricing skipped");
             }
         }
     }
@@ -13002,7 +13032,7 @@ pub async fn service_oauth_poll(
         ))
     };
 
-    // The flow lives on the node that started it — poll the same node.
+    // The flow lives on the node that started it - poll the same node.
     if let Some(target) = forward_target_node(ctx, &payload.node_id) {
         let cmd = tentaflow_protocol::mesh::MeshCommandType::OauthPoll {
             flow_id: payload.flow_id.clone(),
@@ -13030,7 +13060,7 @@ pub async fn service_oauth_poll(
 }
 
 /// PIDs that belong to the service itself, so the VRAM hint counts only
-/// FOREIGN consumers. An embedded engine has no process of its own — its
+/// FOREIGN consumers. An embedded engine has no process of its own - its
 /// weights sit in Core's address space, so Core's PID is the one to drop.
 fn service_own_pids(db: &crate::db::DbPool, service_id: i64) -> Vec<u32> {
     let Ok(conn) = db.read() else {
@@ -13066,7 +13096,7 @@ pub async fn service_vram_hint(
         }
     };
 
-    // Mesh forward NIE jest zaimplementowany dla VramHint — wymagałby
+    // Mesh forward NIE jest zaimplementowany dla VramHint - wymagałby
     // proxy nvidia-smi przez QUIC. Local only na razie. `node_id` ignored.
     let exclude_pids: Vec<u32> = match payload.exclude_service_id {
         Some(service_id) => service_own_pids(&ctx.state.db, service_id),
@@ -13570,7 +13600,7 @@ mod node_registry_fill_tests {
 /// plan-app-platform §3.3 save-time validation, exercised through the REAL
 /// save path (`validate_flow_json_str`, what `flow_create`/`flow_update` and
 /// the two other save-shaped handlers all call) rather than only at
-/// `flow_engine::validation::validate_bus_instances`'s own unit-test level —
+/// `flow_engine::validation::validate_bus_instances`'s own unit-test level -
 /// a unit test on that helper alone is exactly what let the wiring gap slip
 /// through: `FlowDispatcher::validate_flow` had zero callers until this
 /// module's function was pointed at it.
@@ -13596,12 +13626,12 @@ mod bus_instance_save_validation_tests {
         }
     }
 
-    /// Minimal `addons` row for a TentaBus instance — the shape `db::
+    /// Minimal `addons` row for a TentaBus instance - the shape `db::
     /// repository::list_package_instances` reads (`addon_id`/`package_id`/
     /// `is_enabled`). Lighter than `dispatch::app_gate::test_support::
     /// install_app_instance`, which needs a bundled native manifest for
     /// "tentabus" and a permission checker refresh neither of which this
-    /// test needs — it only exercises the install-membership check, not
+    /// test needs - it only exercises the install-membership check, not
     /// permissions.
     fn install_bus_instance(state: &Arc<AppState>, addon_id: &str) {
         let conn = state.db.write().expect("db lock");
@@ -13615,7 +13645,7 @@ mod bus_instance_save_validation_tests {
 
     /// `bus_consume` -> `bus_transform` (not `output`): `bus_consume`'s
     /// `message` output port is `FlowDataType::Json`, and `output`'s input
-    /// ports are all typed for a specific modality (text/audio/.../other) —
+    /// ports are all typed for a specific modality (text/audio/.../other) -
     /// none of them is `Json` or `Any`, so an edge into `output` would fail
     /// R8 port-type validation before ever reaching the bus-instance check
     /// this test exists for. `bus_transform`'s `in` port is `Any`, so it
@@ -13667,7 +13697,7 @@ mod bus_instance_save_validation_tests {
     }
 
     /// A flow with NO `bus_*` node must save regardless of TentaBus instance
-    /// state — the DB-aware bus-instance check must never even run for it
+    /// state - the DB-aware bus-instance check must never even run for it
     /// (see `FlowDispatcher::validate_flow`'s short-circuit on `validation::
     /// flow_references_a_bus_instance`).
     #[test]

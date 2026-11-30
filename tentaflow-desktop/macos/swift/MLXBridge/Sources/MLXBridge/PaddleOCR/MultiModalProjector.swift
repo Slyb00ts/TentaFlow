@@ -3,7 +3,7 @@ import MLX
 import MLXNN
 
 // =============================================================================
-// Projektor PaddleOCR-VL (mlp_AR) — spatial merge 2x2 patchy + MLP do wymiaru
+// Projektor PaddleOCR-VL (mlp_AR) - spatial merge 2x2 patchy + MLP do wymiaru
 // LM. Port 1:1 z Projector.forward: pre_norm -> rearrange
 // "(t h p1 w p2) d -> (t h w) (p1 p2 d)" -> linear_1 -> gelu -> linear_2.
 // =============================================================================

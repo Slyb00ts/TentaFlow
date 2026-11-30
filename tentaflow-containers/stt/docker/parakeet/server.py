@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: server.py
-# Opis: Maly FastAPI wrapper na NVIDIA NeMo Parakeet — eksponuje
+# Opis: Maly FastAPI wrapper na NVIDIA NeMo Parakeet - eksponuje
 #       OpenAI-compatible /v1/audio/transcriptions (multipart file upload).
 #       Sidecar widzi to jako zwykly endpoint OpenAI i tlumaczy QUIC.
 # =============================================================================
@@ -20,7 +20,7 @@ MODEL_NAME = os.environ.get("NEMO_MODEL", "nvidia/parakeet-tdt-0.6b-v3")
 
 app = FastAPI()
 
-# Lazy-load — pierwszy request przyciaga model
+# Lazy-load - pierwszy request przyciaga model
 _asr_model: Optional["nemo_asr.models.ASRModel"] = None
 
 

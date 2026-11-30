@@ -1,5 +1,5 @@
 // =============================================================================
-// File: mesh/ufp2/discriminators.rs — internal mesh dispatch to UFP/2 mapping
+// File: mesh/ufp2/discriminators.rs - internal mesh dispatch to UFP/2 mapping
 // Purpose: map the internal 1-byte mesh dispatch ids to their UFP/2
 // `(channel, kind)`. Steady-state mesh frames stay on `channel=0x04 Mesh`;
 // sync frames use `channel=0x06 SyncLedger` while still returning the
@@ -41,7 +41,7 @@ pub const fn channel_from_legacy(disc: u8) -> Channel {
 /// currently-migrated `MESH_MSG_*` constant. We refuse to map kinds for
 /// types not yet on the UFP/2 path so a misbehaving sender cannot smuggle
 /// frames through the legacy dispatch table by claiming a discriminator
-/// for an unmigrated message type — the legacy wire is the only valid
+/// for an unmigrated message type - the legacy wire is the only valid
 /// path for those until their 4c2.x migration commit.
 pub fn legacy_from_kind(kind: Kind) -> Option<u8> {
     legacy_from_channel_kind(channels::MESH, kind)
@@ -102,7 +102,7 @@ pub mod sync_kinds {
 ///   SYNC_SNAPSHOT_PULL, SYNC_SNAPSHOT_RESPONSE
 /// - 4c2.6b: NODE_INFO, HELLO, TOPOLOGY_ANNOUNCE, KNOWN_PEERS,
 ///   MODEL_LIST, NODE_LEAVING
-/// - ROUTING_SYNC (broadcast konfiguracji routingu — klastry + czlonkowie)
+/// - ROUTING_SYNC (broadcast konfiguracji routingu - klastry + czlonkowie)
 /// - PROVIDER_CREDENTIALS_SYNC (agent-account credentials, sealed per recipient)
 pub fn is_migrated_to_ufp2_discriminator(disc: u8) -> bool {
     matches!(
@@ -223,13 +223,13 @@ mod tests {
     #[test]
     fn legacy_from_kind_rejects_unmigrated_discriminators() {
         // Bi-stream protocol discriminators (FORWARD_REQ, FORWARD_STREAM_REQ)
-        // never travel as UFP/2 unicast envelopes — sender claiming them on
+        // never travel as UFP/2 unicast envelopes - sender claiming them on
         // the UFP/2 path MUST be rejected.
         assert!(legacy_from_kind(Kind(legacy::MESH_MSG_FORWARD_REQ as u16)).is_none());
         assert!(legacy_from_kind(Kind(legacy::MESH_MSG_FORWARD_STREAM_REQ as u16)).is_none());
         // Camera live relay subscribe is also a bi-stream-only discriminator.
         assert!(legacy_from_kind(Kind(legacy::MESH_MSG_CAMERA_STREAM_SUBSCRIBE as u16)).is_none());
-        // Holes in the 0x10..=0x51 Mesh range — not even legacy.
+        // Holes in the 0x10..=0x51 Mesh range - not even legacy.
         assert!(legacy_from_kind(Kind(0x0017)).is_none());
         assert!(legacy_from_kind(Kind(0x0036)).is_none());
     }
@@ -287,7 +287,7 @@ mod tests {
                 d
             );
         }
-        // Remaining legacy-only mesh types (bi-stream protocol — not
+        // Remaining legacy-only mesh types (bi-stream protocol - not
         // migrated to UFP/2 unicast envelope).
         assert!(!is_migrated_to_ufp2_discriminator(
             legacy::MESH_MSG_FORWARD_REQ
@@ -313,7 +313,7 @@ mod tests {
 
     /// Every kind this catalog publishes on the Mesh channel has to be inside
     /// the Mesh channel's own range, and the bound is READ FROM the spec rather
-    /// than restated here — a hardcoded copy is exactly what let
+    /// than restated here - a hardcoded copy is exactly what let
     /// `PROVIDER_CREDENTIALS_SYNC` be allocated at 0x54, past the bound, where
     /// `validate_channel_kind` dropped every frame before dispatch and the
     /// sender saw a fan-out that silently delivered nothing. A new mesh message

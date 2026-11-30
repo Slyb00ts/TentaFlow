@@ -32,7 +32,7 @@ fn decode_hex_32(hex_str: &str) -> anyhow::Result<[u8; 32]> {
     let mut out = [0u8; 32];
     for (i, byte) in out.iter_mut().enumerate() {
         *byte = u8::from_str_radix(&hex_str[i * 2..i * 2 + 2], 16)
-            .map_err(|e| anyhow::anyhow!("Nieprawidlowy hex: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Nieprawidłowy hex: {}", e))?;
     }
     Ok(out)
 }
@@ -40,7 +40,7 @@ fn decode_hex_32(hex_str: &str) -> anyhow::Result<[u8; 32]> {
 pub(crate) fn generate_signing_key() -> anyhow::Result<ed25519_dalek::SigningKey> {
     let mut seed = Zeroizing::new([0u8; 32]);
     getrandom::fill(seed.as_mut())
-        .map_err(|error| anyhow::anyhow!("Nie udalo sie wylosowac klucza Ed25519: {error}"))?;
+        .map_err(|error| anyhow::anyhow!("Nie udało się wylosować klucza Ed25519: {error}"))?;
     Ok(ed25519_dalek::SigningKey::from_bytes(&seed))
 }
 
@@ -66,7 +66,7 @@ impl SecretsCipher {
     pub fn new(master_key_hex: &str) -> anyhow::Result<Self> {
         let master_key = Zeroizing::new(
             decode_hex_32(master_key_hex)
-                .map_err(|e| anyhow::anyhow!("Nieprawidlowy master key hex: {}", e))?,
+                .map_err(|e| anyhow::anyhow!("Nieprawidłowy master key hex: {}", e))?,
         );
 
         // HKDF-SHA256 key derivation z sol
@@ -91,7 +91,7 @@ impl SecretsCipher {
         let ciphertext = self
             .cipher
             .encrypt(nonce, plaintext.as_bytes())
-            .map_err(|e| anyhow::anyhow!("Blad szyfrowania: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd szyfrowania: {}", e))?;
 
         // nonce (12B) || ciphertext+tag
         let mut combined = Vec::with_capacity(12 + ciphertext.len());
@@ -112,10 +112,10 @@ impl SecretsCipher {
 
         let decoded = B64
             .decode(b64_part)
-            .map_err(|e| anyhow::anyhow!("Nieprawidlowy base64: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Nieprawidłowy base64: {}", e))?;
 
         if decoded.len() < 28 {
-            anyhow::bail!("Zaszyfrowane dane za krotkie (min 28 bajtow)");
+            anyhow::bail!("Zaszyfrowane dane za krótkie (min 28 bajtów)");
         }
 
         let (nonce_bytes, ciphertext) = decoded.split_at(12);
@@ -124,14 +124,14 @@ impl SecretsCipher {
         let plaintext_bytes = self
             .cipher
             .decrypt(nonce, ciphertext)
-            .map_err(|e| anyhow::anyhow!("Blad deszyfrowania: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd deszyfrowania: {}", e))?;
 
         match String::from_utf8(plaintext_bytes) {
             Ok(s) => Ok(s),
             Err(e) => {
                 let mut bytes = e.into_bytes();
                 bytes.zeroize();
-                anyhow::bail!("Odszyfrowane dane nie sa UTF-8")
+                anyhow::bail!("Odszyfrowane dane nie są UTF-8")
             }
         }
     }
@@ -163,7 +163,7 @@ impl SecretsCipher {
 }
 
 // =============================================================================
-// SettingsCipher — szyfrowanie sekretow w tabeli settings
+// SettingsCipher - szyfrowanie sekretow w tabeli settings
 // Master key z pliku na dysku (~/.tentaflow/master.key)
 // =============================================================================
 
@@ -180,7 +180,7 @@ const ENCRYPTED_SETTING_KEYS: &[&str] = &[
     "vision_bundle_api_key",
 ];
 
-/// Okresla sciezke do master key — priorytet: custom_dir, TENTAFLOW_HOME,
+/// Okresla sciezke do master key - priorytet: custom_dir, TENTAFLOW_HOME,
 /// (iOS) document_dir, home_dir, data_dir.
 pub fn master_key_path(custom_dir: Option<&std::path::Path>) -> anyhow::Result<std::path::PathBuf> {
     if let Some(dir) = custom_dir {
@@ -203,7 +203,7 @@ pub fn master_key_path(custom_dir: Option<&std::path::Path>) -> anyhow::Result<s
     if let Some(data) = dirs::data_dir() {
         return Ok(data.join("tentaflow").join("master.key"));
     }
-    anyhow::bail!("Nie mozna okreslic katalogu na master key (brak home_dir i data_dir)")
+    anyhow::bail!("Nie można określić katalogu na master key (brak home_dir i data_dir)")
 }
 
 fn documents_master_key_path() -> Option<std::path::PathBuf> {
@@ -242,7 +242,7 @@ fn move_master_key_out_of_documents(
     write_new_key_file(target, key_hex.trim())?;
     std::fs::remove_file(legacy)?;
     if let Some(dir) = legacy.parent() {
-        // Only succeeds when the directory is empty — anything else the user
+        // Only succeeds when the directory is empty - anything else the user
         // keeps there stays.
         let _ = std::fs::remove_dir(dir);
     }
@@ -299,14 +299,14 @@ pub fn load_or_create_master_key_in(
         let trimmed = key_hex.trim();
         if trimmed.len() != 64 {
             anyhow::bail!(
-                "Master key ma nieprawidlowa dlugosc: {} znakow hex (oczekiwano 64)",
+                "Master key ma nieprawidłową długość: {} znaków hex (oczekiwano 64)",
                 trimmed.len()
             );
         }
         let mut key = [0u8; 32];
         for (i, byte) in key.iter_mut().enumerate() {
             *byte = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16)
-                .map_err(|e| anyhow::anyhow!("Nieprawidlowy hex w master key: {}", e))?;
+                .map_err(|e| anyhow::anyhow!("Nieprawidłowy hex w master key: {}", e))?;
         }
         Ok(key)
     } else {
@@ -325,7 +325,7 @@ pub fn load_or_create_master_key_in(
     }
 }
 
-/// Wrapper do backward compat — uzywa domyslnego katalogu
+/// Wrapper do backward compat - uzywa domyslnego katalogu
 pub fn load_or_create_master_key() -> anyhow::Result<[u8; 32]> {
     load_or_create_master_key_in(None)
 }
@@ -392,7 +392,7 @@ impl SettingsCipher {
         let ciphertext = self
             .cipher
             .encrypt(nonce, plaintext.as_bytes())
-            .map_err(|e| anyhow::anyhow!("Blad szyfrowania: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd szyfrowania: {}", e))?;
 
         let mut combined = Vec::with_capacity(12 + ciphertext.len());
         combined.extend_from_slice(&nonce_bytes);
@@ -413,10 +413,10 @@ impl SettingsCipher {
         let encoded = &stored[4..];
         let combined = B64
             .decode(encoded)
-            .map_err(|e| anyhow::anyhow!("Nieprawidlowy base64: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Nieprawidłowy base64: {}", e))?;
 
         if combined.len() < 28 {
-            anyhow::bail!("Zaszyfrowana wartosc za krotka (min 28 bajtow)");
+            anyhow::bail!("Zaszyfrowana wartość za krótka (min 28 bajtów)");
         }
 
         let (nonce_bytes, ciphertext) = combined.split_at(12);
@@ -425,7 +425,7 @@ impl SettingsCipher {
         let plaintext_bytes = self
             .cipher
             .decrypt(nonce, ciphertext)
-            .map_err(|e| anyhow::anyhow!("Blad deszyfrowania: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd deszyfrowania: {}", e))?;
 
         Ok(String::from_utf8(plaintext_bytes)?)
     }
@@ -434,7 +434,7 @@ impl SettingsCipher {
     ///
     /// AES-GCM authenticates the ciphertext, not its location: a ciphertext
     /// stays valid wherever it is pasted. Anyone with write access to the
-    /// database — and no master key at all — could therefore move a row and
+    /// database - and no master key at all - could therefore move a row and
     /// have it decrypt somewhere it was never meant to be used. `context` is
     /// passed as additional authenticated data, so the row's own identity is
     /// part of what the tag covers and a moved row fails to decrypt.
@@ -452,7 +452,7 @@ impl SettingsCipher {
                     aad: context,
                 },
             )
-            .map_err(|e| anyhow::anyhow!("Blad szyfrowania: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd szyfrowania: {}", e))?;
 
         let mut combined = Vec::with_capacity(12 + ciphertext.len());
         combined.extend_from_slice(&nonce_bytes);
@@ -473,7 +473,7 @@ impl SettingsCipher {
             None => (
                 stored
                     .strip_prefix(ENCRYPTED_PREFIX)
-                    .ok_or_else(|| anyhow::anyhow!("Wartosc nie jest zaszyfrowana"))?,
+                    .ok_or_else(|| anyhow::anyhow!("Wartość nie jest zaszyfrowana"))?,
                 &[][..],
             ),
         };
@@ -481,9 +481,9 @@ impl SettingsCipher {
 
         let combined = B64
             .decode(encoded)
-            .map_err(|e| anyhow::anyhow!("Nieprawidlowy base64: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Nieprawidłowy base64: {}", e))?;
         if combined.len() < 28 {
-            anyhow::bail!("Zaszyfrowana wartosc za krotka (min 28 bajtow)");
+            anyhow::bail!("Zaszyfrowana wartość za krótka (min 28 bajtów)");
         }
         let (nonce_bytes, ciphertext) = combined.split_at(12);
         let nonce = Nonce::from_slice(nonce_bytes);
@@ -497,7 +497,7 @@ impl SettingsCipher {
                     aad,
                 },
             )
-            .map_err(|e| anyhow::anyhow!("Blad deszyfrowania: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd deszyfrowania: {}", e))?;
 
         Ok(BoundPlaintext {
             value: String::from_utf8(plaintext_bytes)?,
@@ -546,7 +546,7 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
     let argon2 = Argon2::default();
     let hash = argon2
         .hash_password(password.as_bytes(), &salt)
-        .map_err(|e| anyhow::anyhow!("Blad hashowania hasla: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd hashowania hasła: {}", e))?;
     Ok(hash.to_string())
 }
 
@@ -701,7 +701,7 @@ mod tests {
             -- `set_setting` replicates allowlisted non-secret keys (e.g.
             -- `jwt_expiry_hours`, ROADMAP: mesh-sync of allowlisted global
             -- settings) via `record_core_capture_tx`, which writes both of
-            -- these tables unconditionally — this manual, pre-migrations
+            -- these tables unconditionally - this manual, pre-migrations
             -- schema needs them too, or the very first `set_setting` call
             -- for an allowlisted key panics with 'no such table' (N8,
             -- ROADMAP Z12 delta-review; production is unaffected because
@@ -743,7 +743,7 @@ mod tests {
         // Wstaw plaintext sekrety
         crate::db::repository::set_setting(&pool, "jwt_secret", "abcdef123456").unwrap();
         crate::db::repository::set_setting(&pool, "node_private_key", "deadbeef").unwrap();
-        // Allowlisted non-secret key (`SHARED_SETTING_KEYS`) — exercises the
+        // Allowlisted non-secret key (`SHARED_SETTING_KEYS`) - exercises the
         // `record_core_capture_tx` side effect this test regressed on (N8).
         crate::db::repository::set_setting(&pool, "jwt_expiry_hours", "24").unwrap();
 
@@ -780,7 +780,7 @@ mod tests {
     /// has `__tentaflow_core_sync_captures`/`core_resource_versions`
     /// available. This proves the write actually lands (not merely "does not
     /// panic") using the SAME minimal schema `migrate_plaintext_secrets_works`
-    /// needs, on a fully-migrated pool this time — pinning that the two
+    /// needs, on a fully-migrated pool this time - pinning that the two
     /// tables are the ONLY missing prerequisite (`db::init` provides both).
     #[test]
     fn set_setting_for_allowlisted_key_records_core_capture_on_migrated_db() {

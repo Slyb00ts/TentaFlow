@@ -43,7 +43,7 @@ const SCENE_PREFIX: &str = "scene:";
 const SCENE_DEPTH_PREFIX: &str = "scene-depth:";
 /// Permission required for `lidar:` stream ids. Reuses the SAME read grant the
 /// `RobotAction::LidarFrame` capability requires, so the pushed point cloud is
-/// gated exactly like the small lidar status — there is no separate `lidar.read`.
+/// gated exactly like the small lidar status - there is no separate `lidar.read`.
 const PERM_ROBOT_TELEMETRY: &str = "robot.telemetry";
 
 /// Hard ceiling on concurrent stream subscriptions per authenticated user.
@@ -64,7 +64,7 @@ fn stream_subs_per_user() -> &'static DashMap<String, Arc<AtomicUsize>> {
 
 /// Limit ROWNOCZESNYCH autoryzacji subscribe per user. Autoryzacja siega do
 /// DB na puli blocking, wiec lawina rownoleglych subscribe'ow jednego klienta
-/// nie moze wysycic puli blocking ani DB — nadmiarowe requesty czekaja na
+/// nie moze wysycic puli blocking ani DB - nadmiarowe requesty czekaja na
 /// semaforze wewnatrz swoich taskow (petla odczytu WS nie jest blokowana).
 const MAX_CONCURRENT_SUBSCRIBE_AUTH: usize = 4;
 
@@ -116,7 +116,7 @@ impl Drop for StreamSlotGuard {
 }
 
 // -----------------------------------------------------------------------------
-// Subscribe — streaming handler. Spawned by the dispatch layer with its own
+// Subscribe - streaming handler. Spawned by the dispatch layer with its own
 // `Subscription` (mpsc) handle; the ws_binary writer drains the mpsc into the
 // socket as IS_STREAM_CHUNK frames terminated by IS_STREAM_END.
 // -----------------------------------------------------------------------------
@@ -161,14 +161,14 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
 
         // Per-stream-prefix permission gate. Camera streams require
         // `camera.read`; any other prefix is rejected pending a dedicated
-        // permission wiring (no implicit allow — fail closed). Gate siega do
+        // permission wiring (no implicit allow - fail closed). Gate siega do
         // rusqlite (sync), wiec biegnie na puli blocking, a nie na watku
         // tokio; per-user semafor ogranicza liczbe ROWNOCZESNYCH autoryzacji,
         // zeby lawina subscribe'ow jednego klienta nie wysycila puli blocking.
         let auth_sem = subscribe_auth_semaphore(&user_id);
         let auth_permit = match auth_sem.acquire_owned().await {
             Ok(p) => p,
-            // Semafor nigdy nie jest zamykany — defensywnie konczymy task.
+            // Semafor nigdy nie jest zamykany - defensywnie konczymy task.
             Err(_) => return,
         };
         let ctx_auth = ctx.clone();
@@ -179,7 +179,7 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
         .await;
         drop(auth_permit);
         // Sprzatanie wpisu semafora: usuwamy tylko gdy nikt inny nie trzyma
-        // Arc (mapa ma jedyna referencje) i wszystkie permity sa wolne —
+        // Arc (mapa ma jedyna referencje) i wszystkie permity sa wolne -
         // inaczej churn wielu uzytkownikow zostawialby wpisy do restartu.
         SUBSCRIBE_AUTH_SEMS
             .get_or_init(DashMap::new)
@@ -209,7 +209,7 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
         // Per-user concurrency cap. Acquired before touching the hub so a
         // rejected request never instantiates a hub source. The guard lives
         // in this task and releases on task end / disconnect.
-        // Held for the lifetime of the streaming task — drop releases the
+        // Held for the lifetime of the streaming task - drop releases the
         // per-user slot back to the pool.
         let _slot = match StreamSlotGuard::acquire(&user_id) {
             Ok(g) => g,
@@ -219,7 +219,7 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             }
         };
 
-        // Tozsamosc subskrybenta w logu — diagnostyka: kto i kiedy podpina
+        // Tozsamosc subskrybenta w logu - diagnostyka: kto i kiedy podpina
         // sie pod stream (ten handler obsluguje wylacznie dashboard binary-WS;
         // relaye mesh i konsumenci systemowi subskrybuja StreamHub innymi
         // sciezkami i loguja u siebie).
@@ -262,9 +262,9 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             }
         };
 
-        // 1) Subscribe ack — carries MIME + whether an init segment follows.
+        // 1) Subscribe ack - carries MIME + whether an init segment follows.
         // `base_pts_ns` niesie offset osi mediów (Branch B) tej samej osi czasu
-        // co PTS detekcji — klient odejmuje go, by zakotwiczyc overlay na klatce.
+        // co PTS detekcji - klient odejmuje go, by zakotwiczyc overlay na klatce.
         let has_init_segment = handle.init_segment.is_some();
         let base_pts_ns = handle.base_pts_ns;
         if push_chunk_async(
@@ -282,7 +282,7 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             return;
         }
 
-        // 2) Init segment — emit before any media chunk. Frontend feeds this
+        // 2) Init segment - emit before any media chunk. Frontend feeds this
         // straight into `SourceBuffer.appendBuffer` for MSE start-up.
         if let Some(init) = handle.init_segment.clone() {
             if push_chunk_async(
@@ -300,13 +300,13 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             }
         }
 
-        // 3) Media chunks — drain the broadcast receiver. The `handle`
+        // 3) Media chunks - drain the broadcast receiver. The `handle`
         // (and its inner SubscriptionHandle) lives on the stack so its
         // Drop runs on task exit, releasing the hub-side refcount.
         let mut receiver = handle.receiver;
         // Live LiDAR is lossy latest-wins. A slow consumer must never (a) back up
-        // the queue — older point clouds are stale, forwarding them only inflates
-        // end-to-end latency frame-by-frame — nor (b) be force-disconnected on
+        // the queue - older point clouds are stale, forwarding them only inflates
+        // end-to-end latency frame-by-frame - nor (b) be force-disconnected on
         // `Lagged`, which surfaced in the UI as the LiDAR toggle cycling off/on.
         // So for `lidar:` we coalesce to the newest buffered frame and drop on
         // backpressure. Camera fMP4 stays strictly lossless (MSE byte-stream
@@ -350,7 +350,7 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
                     .await
                     .is_err()
                     {
-                        // Writer detached — client gone; bail out without an
+                        // Writer detached - client gone; bail out without an
                         // explicit Closed frame (the writer side already
                         // sequenced an envelope-level End).
                         return;
@@ -368,7 +368,7 @@ fn stream_subscribe_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             }
         };
 
-        // 4) Terminal Closed — single payload with a static reason tag.
+        // 4) Terminal Closed - single payload with a static reason tag.
         let _ = push_end_async(
             &sub,
             Some(MessageBody::StreamBody(StreamPayload::Closed(
@@ -391,7 +391,7 @@ inventory::submit! {
 }
 
 // -----------------------------------------------------------------------------
-// Close — synchronous handler. The client emits `StreamCloseRequest` on the
+// Close - synchronous handler. The client emits `StreamCloseRequest` on the
 // SAME correlation id as the original subscribe; cancelling the registry
 // subscription drops the broadcast receiver and trips the streaming task's
 // Drop path, which releases the per-user slot and decrements the hub refcount.
@@ -432,7 +432,7 @@ pub fn stream_close(
 fn user_id_from_ctx(ctx: &HandlerContext) -> Option<String> {
     // Prefer the canonical membership user_id from `OrgContext` (matches the
     // audit-log key the rest of the dispatch layer uses). Fall back to a hex
-    // form of the session user_id bytes if org context is unavailable — the
+    // form of the session user_id bytes if org context is unavailable - the
     // counter only needs a stable per-user discriminator.
     if let Some(org) = &ctx.org_context {
         return Some(org.user_id.clone());
@@ -482,7 +482,7 @@ fn audit_stream_denied(
 /// Build the INTERNAL StreamHub key for a remote relay. Scoped by owner node +
 /// org so a remote relay can never collide with a local `camera:<id>` source or
 /// with another tenant's / another owner's relay for the same camera id. The
-/// client never sees this key — it only ever sends/receives the public
+/// client never sees this key - it only ever sends/receives the public
 /// `camera:<id>` stream id.
 #[cfg(feature = "camera")]
 fn remote_relay_hub_key(camera_id: &str, owner_node: &str, org_id: &str) -> String {
@@ -551,7 +551,7 @@ fn register_local_lidar_source(robot_id: &str) -> String {
 }
 
 /// Idempotently register a `SceneMapStreamSource` factory under the bare hub key
-/// `scene:<robot_id>` for a LOCAL robot — the server-side shared-map source. Mirrors
+/// `scene:<robot_id>` for a LOCAL robot - the server-side shared-map source. Mirrors
 /// `register_local_lidar_source`; the factory builds a fresh source on cold subscribe.
 fn register_local_scene_source(robot_id: &str) -> String {
     let hub_key = format!("{}{}", SCENE_PREFIX, robot_id);
@@ -568,7 +568,7 @@ fn register_local_scene_source(robot_id: &str) -> String {
 /// + org so a remote relay can never collide with a local `lidar:<robot_id>`
 /// source or with another owner's relay for the same robot id. Mirrors the camera
 /// relay's `remote_relay_hub_key` scheme (`<prefix><id>@<owner>#<org>`). The
-/// client never sees this key — it only ever sends/receives the public
+/// client never sees this key - it only ever sends/receives the public
 /// `lidar:<robot_id>` stream id.
 fn remote_lidar_relay_hub_key(robot_id: &str, owner_node: &str, org_id: &str) -> String {
     format!("{}{}@{}#{}", LIDAR_PREFIX, robot_id, owner_node, org_id)
@@ -579,10 +579,10 @@ fn remote_lidar_relay_hub_key(robot_id: &str, owner_node: &str, org_id: &str) ->
 /// Mirror of `camera_admin::remote_camera_owner` but keyed on `robot_id` rather
 /// than `camera_id` (the LiDAR relay is per-robot, not per-camera). The registry
 /// only holds robots announced by trust-paired peers, so a hit implies a trusted
-/// owner — but trust + `robot.telemetry` alone do not scope tenants, so the org
+/// owner - but trust + `robot.telemetry` alone do not scope tenants, so the org
 /// match is REQUIRED to stop a node in org-A reading an org-B robot's LiDAR.
 /// `robot_id` is globally unique with a single owner so 2+ distinct owners should
-/// never occur, but — like the camera path — we fail CLOSED on ambiguity rather
+/// never occur, but - like the camera path - we fail CLOSED on ambiguity rather
 /// than silently routing to whichever owner the registry iteration yields first.
 fn remote_lidar_owner(local_node_id: &str, caller_org_id: &str, robot_id: &str) -> Option<String> {
     let mut owners: Vec<String> = crate::mesh::robot_dispatch::global()
@@ -599,7 +599,7 @@ fn remote_lidar_owner(local_node_id: &str, caller_org_id: &str, robot_id: &str) 
         [only] => Some(only.clone()),
         [] => None,
         // Ambiguous: 2+ trusted nodes (same org) advertise this robot id. Fail
-        // closed, but log so it is diagnosable — count only, never echo any
+        // closed, but log so it is diagnosable - count only, never echo any
         // tenant-probe data beyond the robot_id the caller already supplied.
         many => {
             tracing::warn!(
@@ -617,12 +617,12 @@ fn remote_lidar_owner(local_node_id: &str, caller_org_id: &str, robot_id: &str) 
 /// and, if found, idempotently register a `RemoteLidarStreamSource` factory under
 /// the org/owner-scoped internal hub key. Returns `Some(hub_key)` when a relay is
 /// available (owner resolved + mesh present), so the caller may subscribe under
-/// that key; `None` means deny (unknown robot, no mesh, cross-tenant) — the caller
+/// that key; `None` means deny (unknown robot, no mesh, cross-tenant) - the caller
 /// then masks it as the same NotFound an unknown robot gets, leaking no topology.
 ///
 /// The org-scope gate lives in `remote_lidar_owner` (advertised robot org ==
 /// caller org). The owner node independently re-verifies this before serving
-/// (`lidar_relay::server::robot_owned_by_node`) — defence in depth.
+/// (`lidar_relay::server::robot_owned_by_node`) - defence in depth.
 fn register_remote_lidar_relay(
     ctx: &HandlerContext,
     org: &crate::services::rbac::OrgContext,
@@ -661,8 +661,8 @@ fn register_remote_lidar_relay(
 /// The resolved hub key is the bare `lidar:<robot_id>`. That is collision-safe
 /// because the addon-install id is globally unique with a single owner org
 /// (minted in `addon::lifecycle::unique_instance_id` as `{package_id}-{uuid}`,
-/// and a robot row is single-org), so org-scoping the resolution here — not the
-/// hub key — is sufficient. See the `LidarStreamHub` header for the full invariant.
+/// and a robot row is single-org), so org-scoping the resolution here - not the
+/// hub key - is sufficient. See the `LidarStreamHub` header for the full invariant.
 fn enforce_lidar_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<String, ProtocolError> {
     if robot_id.is_empty() {
         return Err(ProtocolError::bad_request("stream_id missing robot id"));
@@ -700,7 +700,7 @@ fn enforce_lidar_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<Strin
         // in this org). If the owner cannot be resolved (no mesh, untrusted,
         // cross-tenant) the PUBLIC response is the EXACT same NotFound as
         // unknown-in-org so a caller cannot distinguish "remote robot exists" from
-        // "no such robot" — leaking that would expose mesh topology.
+        // "no such robot" - leaking that would expose mesh topology.
         return match remote_lidar_owner(&local_node_id, &org.org_id, robot_id) {
             Some(owner_node) => {
                 match register_remote_lidar_relay(ctx, org, robot_id, &owner_node) {
@@ -731,7 +731,7 @@ fn enforce_lidar_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<Strin
 /// resolve the StreamHub key. Same org + `robot.telemetry` gate and org-scoped,
 /// NotFound-masked resolution as `enforce_lidar_subscribe`. The accumulated map
 /// lives on the OWNING node (it folds that node's robot frames), so a non-local
-/// robot is masked as NotFound for now — cross-node shared-map relay/fusion is a
+/// robot is masked as NotFound for now - cross-node shared-map relay/fusion is a
 /// later phase; the live `lidar:` relay already serves the remote live view.
 fn enforce_scene_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<String, ProtocolError> {
     if robot_id.is_empty() {
@@ -767,8 +767,8 @@ fn enforce_scene_subscribe(ctx: &HandlerContext, robot_id: &str) -> Result<Strin
 }
 
 /// Authorize a CAMERA depth-cloud subscription. `robot_id` is the BASE robot
-/// (e.g. `go2`) — validated like a normal scene subscribe (registered, local,
-/// `robot.telemetry`) — but the registered source is the `<robot_id>-depth` map the
+/// (e.g. `go2`) - validated like a normal scene subscribe (registered, local,
+/// `robot.telemetry`) - but the registered source is the `<robot_id>-depth` map the
 /// depth-mapping loop writes, so the camera cloud streams separately from the LiDAR
 /// map for side-by-side calibration.
 fn enforce_scene_depth_subscribe(
@@ -809,7 +809,7 @@ fn enforce_scene_depth_subscribe(
 
 /// Authorize a subscribe and resolve the INTERNAL StreamHub key to subscribe
 /// under. For local cameras (and the no-camera build) this is the bare public
-/// `stream_id` — with the `#preview` suffix when `preview = true`, matching
+/// `stream_id` - with the `#preview` suffix when `preview = true`, matching
 /// the second factory the camera supervisor registers (transkod 720p pod
 /// kafelki Live view). For a remote relay it is the org/owner-scoped key
 /// returned by `register_remote_camera_relay`; relays ignore `preview` and
@@ -856,7 +856,7 @@ fn enforce_subscribe_permission(
             ) {
                 // Local camera in this org: the hub key is the bare public id
                 // (already org-checked via camera_exists_in_org), plus the
-                // `#preview` suffix for the 720p preview variant — two
+                // `#preview` suffix for the 720p preview variant - two
                 // subscribers with different variants land on two publishers
                 // (two Branch-B gałęzie na tym samym tee).
                 Ok(true) => Ok(if preview {
@@ -1342,7 +1342,7 @@ mod tests {
     /// A remote robot (owned by another node) routes through the cross-node relay
     /// seam. With no mesh handle in `AppState::for_test()` the relay cannot be
     /// registered, so the gate masks it as the SAME NotFound an unknown robot gets
-    /// (`stream_not_registered`) — proving no topology is leaked and it never stubs.
+    /// (`stream_not_registered`) - proving no topology is leaked and it never stubs.
     #[tokio::test]
     async fn lidar_remote_robot_denied_not_found() {
         let robot_id = "go2-stream-remote";
@@ -1374,7 +1374,7 @@ mod tests {
     }
 
     /// `lidar:` without `robot.telemetry` is denied (PolicyDenied), reusing the
-    /// same grant as the L2 fetch path — never a separate `lidar.read`.
+    /// same grant as the L2 fetch path - never a separate `lidar.read`.
     #[tokio::test]
     async fn lidar_subscribe_rejects_missing_telemetry_perm() {
         let robot_id = "go2-stream-perm";
@@ -1405,7 +1405,7 @@ mod tests {
         }
     }
 
-    /// An unknown robot id in the caller's org is masked as NotFound — never
+    /// An unknown robot id in the caller's org is masked as NotFound - never
     /// PolicyDenied or a leak that the id exists in another tenant.
     #[tokio::test]
     async fn lidar_unknown_robot_masked_not_found() {

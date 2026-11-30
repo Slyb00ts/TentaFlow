@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/elevation.rs — Sudo/UAC token wrapper. Zeroizes on drop.
+// File: collectors/elevation.rs - Sudo/UAC token wrapper. Zeroizes on drop.
 // =============================================================================
 
 use std::fmt;
@@ -11,7 +11,7 @@ pub enum ElevationKind {
     None,
     /// POSIX `sudo` (password is held in the token).
     Sudo,
-    /// Windows UAC — granted at process spawn, no in-band secret.
+    /// Windows UAC - granted at process spawn, no in-band secret.
     Admin,
     /// Linux capabilities (`CAP_PERFMON`, `CAP_BPF`, ...) granted via `setcap`
     /// on the binary. No runtime secret.

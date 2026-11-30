@@ -2,7 +2,7 @@
 // File: components/tf-code-editor.value.test.js
 // Description: Replacing the whole document (`value =`) redraws the rows on
 // screen. Per-line versions restart at 0 with every new document, so rows the
-// previous document drew must not be taken for the new one — the rendered
+// previous document drew must not be taken for the new one - the rendered
 // text is checked, not only the `value` property.
 // =============================================================================
 

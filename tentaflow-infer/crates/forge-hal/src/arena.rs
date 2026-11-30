@@ -1,4 +1,4 @@
-// ===== File: arena.rs — VRAM sub-allocators: bump (weights), page slab (KV cache), generation ring (activations) =====
+// ===== File: arena.rs - VRAM sub-allocators: bump (weights), page slab (KV cache), generation ring (activations) =====
 //
 // All three operate on plain byte offsets into a base allocation obtained once
 // at device init, so no driver allocation ever happens in the hot path. They

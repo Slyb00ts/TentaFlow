@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_gemm_nvfp4_wmma_tiles.mojo
-# Opis: Sweep kafli prefillowego GEMM-u NVFP4 na WMMA — na kształtach projekcji
+# Opis: Sweep kafli prefillowego GEMM-u NVFP4 na WMMA - na kształtach projekcji
 #       Qwen3.6-27B. Mierzy TFLOPS, żeby dobór kafla wynikał z pomiaru, a nie
 #       z rachunku na kartce.
 # Przykład: pixi run mojo run -I . bench-amd/bench_gemm_nvfp4_wmma_tiles.mojo

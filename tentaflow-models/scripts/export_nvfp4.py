@@ -76,7 +76,7 @@ def main():
     recipe = QuantizationModifier(targets="Linear", scheme="NVFP4", ignore=["lm_head"])
 
     print("\nKwantyzacja NVFP4 (oneshot)...")
-    # processor=tokenizer wymusza sciezke tekstowa — Qwen3.5 jest multimodalny,
+    # processor=tokenizer wymusza sciezke tekstowa - Qwen3.5 jest multimodalny,
     # a AutoProcessor probowalby zaladowac procesor wideo (wymaga torchvision).
     oneshot(
         model=model,

@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Install wizard · Krok 4 (M15b)</title>
+<title>TentaFlow - Install wizard · Krok 4 (M15b)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -123,7 +123,7 @@
 
 <section class="screen">
   <div class="screen-header">
-    <span class="num">M15b</span><h2>Install wizard · Krok 4/6 — Zewnętrzny dostęp</h2>
+    <span class="num">M15b</span><h2>Install wizard · Krok 4/6 - Zewnętrzny dostęp</h2>
     <div class="desc">Nowy krok wizardu: akceptacja grantów do cudzych aliasów/modeli zadeklarowanych w manifeście (<code>uses_alias</code>, <code>uses_model</code>).</div>
   </div>
   <div class="screen-frame">
@@ -157,7 +157,7 @@
             <div class="big-ico"><svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></div>
             <div style="flex:1">
               <h1>TentaVision <span class="chip">v0.1.0</span></h1>
-              <div class="sub">Krok 4 z 6 — Zewnętrzny dostęp do aliasów i modeli innych addonów</div>
+              <div class="sub">Krok 4 z 6 - Zewnętrzny dostęp do aliasów i modeli innych addonów</div>
             </div>
           </div>
 
@@ -174,11 +174,11 @@
           <section class="section-card" style="background:rgba(96,165,250,0.06);border-color:rgba(96,165,250,0.25)">
             <h3 style="color:var(--info)"><svg class="icon"><use href="#i-info"/></svg>Co zatwierdzasz w tym kroku</h3>
             <div class="text-xs text-2" style="line-height:1.7">
-              TentaVision prosi o dostęp do następujących <strong>aliasów i modeli należących do innych addonów</strong> lub konfiguracji systemowej. Dostęp wymagany dla funkcji oznaczonych <span class="req-badge required">required</span> <strong>blokuje uruchomienie addona</strong> jeśli odrzucisz. Pozycje <span class="req-badge optional">optional</span> są bezpieczne do odrzucenia — addon sam radzi sobie z brakiem (np. fallback do alternatywnej ścieżki).
+              TentaVision prosi o dostęp do następujących <strong>aliasów i modeli należących do innych addonów</strong> lub konfiguracji systemowej. Dostęp wymagany dla funkcji oznaczonych <span class="req-badge required">required</span> <strong>blokuje uruchomienie addona</strong> jeśli odrzucisz. Pozycje <span class="req-badge optional">optional</span> są bezpieczne do odrzucenia - addon sam radzi sobie z brakiem (np. fallback do alternatywnej ścieżki).
             </div>
           </section>
 
-          <!-- Karta 1: PUBLIC — auto-grant -->
+          <!-- Karta 1: PUBLIC - auto-grant -->
           <div class="req-card public">
             <div class="head">
               <svg class="icon icon-lg" style="color:var(--accent-2)"><use href="#i-link"/></svg>
@@ -188,14 +188,14 @@
               <span class="vis-pill public"><svg class="icon"><use href="#i-unlock"/></svg>public</span>
               <span class="req-badge required" style="margin-left:auto">required</span>
             </div>
-            <div class="reason">Transkrypcja audio z mikrofonów kamer do logów BHP — wymagane dla raportu incydentów Art. 207 KP.</div>
+            <div class="reason">Transkrypcja audio z mikrofonów kamer do logów BHP - wymagane dla raportu incydentów Art. 207 KP.</div>
             <div class="auto-info">
               <svg class="icon"><use href="#i-check"/></svg>
-              <div><strong>Grant automatyczny.</strong> Alias jest publiczny — każdy addon z deklaracją <code class="mono">uses_alias</code> dostaje dostęp natychmiast po instalacji. Nie musisz nic robić.</div>
+              <div><strong>Grant automatyczny.</strong> Alias jest publiczny - każdy addon z deklaracją <code class="mono">uses_alias</code> dostaje dostęp natychmiast po instalacji. Nie musisz nic robić.</div>
             </div>
           </div>
 
-          <!-- Karta 2: RESTRICTED REQUIRED — radio -->
+          <!-- Karta 2: RESTRICTED REQUIRED - radio -->
           <div class="req-card required">
             <div class="head">
               <svg class="icon icon-lg" style="color:var(--accent-2)"><use href="#i-cpu"/></svg>
@@ -205,8 +205,8 @@
               <span class="vis-pill restricted"><svg class="icon"><use href="#i-shield"/></svg>restricted</span>
               <span class="req-badge required" style="margin-left:auto">required</span>
             </div>
-            <div class="reason">Wykrywanie upadków u pacjentów geriatrycznych — primary input dla D2 (action recognition). Model wytrenowany na danych medycznych.</div>
-            <div class="text-xs text-3">Model systemowy — admin ma whitelist konsumentów. TentaVision zostanie dodany do listy po Twojej akceptacji.</div>
+            <div class="reason">Wykrywanie upadków u pacjentów geriatrycznych - primary input dla D2 (action recognition). Model wytrenowany na danych medycznych.</div>
+            <div class="text-xs text-3">Model systemowy - admin ma whitelist konsumentów. TentaVision zostanie dodany do listy po Twojej akceptacji.</div>
             <div class="decision-row">
               <label class="decision-radio accept selected">
                 <input type="radio" name="d-yolo-pose" checked>
@@ -225,7 +225,7 @@
             </div>
           </div>
 
-          <!-- Karta 3: RESTRICTED OPTIONAL — radio -->
+          <!-- Karta 3: RESTRICTED OPTIONAL - radio -->
           <div class="req-card optional">
             <div class="head">
               <svg class="icon icon-lg" style="color:var(--accent-2)"><use href="#i-link"/></svg>
@@ -235,7 +235,7 @@
               <span class="vis-pill restricted"><svg class="icon"><use href="#i-shield"/></svg>restricted</span>
               <span class="req-badge optional" style="margin-left:auto">optional</span>
             </div>
-            <div class="reason">Klasyfikacja kontekstu alarmu (skąd, kto, co) dla operatora — opcjonalne wzbogacenie raportu. Bez grantu kontekst tworzony jest z reguł heurystycznych.</div>
+            <div class="reason">Klasyfikacja kontekstu alarmu (skąd, kto, co) dla operatora - opcjonalne wzbogacenie raportu. Bez grantu kontekst tworzony jest z reguł heurystycznych.</div>
             <div class="text-xs text-3">Alias systemowy zarządzany przez administratora TentaFlow.</div>
             <div class="decision-row">
               <label class="decision-radio accept selected">
@@ -249,13 +249,13 @@
                 <input type="radio" name="d-llm">
                 <div>
                   <div class="lname"><svg class="icon" style="color:var(--danger);display:inline"><use href="#i-x"/></svg> Odrzuć</div>
-                  <div class="ldesc">Bezpieczne — addon użyje fallbacku</div>
+                  <div class="ldesc">Bezpieczne - addon użyje fallbacku</div>
                 </div>
               </label>
             </div>
           </div>
 
-          <!-- Karta 4 (bonus): PRIVATE — blokada -->
+          <!-- Karta 4 (bonus): PRIVATE - blokada -->
           <div class="req-card optional" style="opacity:0.85">
             <div class="head">
               <svg class="icon icon-lg" style="color:var(--accent-2)"><use href="#i-link"/></svg>
@@ -265,9 +265,9 @@
               <span class="vis-pill private"><svg class="icon"><use href="#i-lock"/></svg>private</span>
               <span class="req-badge optional" style="margin-left:auto">optional</span>
             </div>
-            <div class="reason">Identyfikacja pracownika po ID karty — alternatywa do D4 face dla deploymentów bez DPIA.</div>
+            <div class="reason">Identyfikacja pracownika po ID karty - alternatywa do D4 face dla deploymentów bez DPIA.</div>
             <div class="private-block">
-              <strong style="color:var(--danger)">Brak dostępu.</strong> Owner <code class="mono">hr-bridge</code> nie udostępnia tego aliasu nikomu (visibility = <code class="mono">private</code>). Skontaktuj się z administratorem hr-bridge aby zmienił visibility na <code class="mono">restricted</code> i dodał TentaVision do whitelisty. Ten krok wizardu pominie tę deklarację — addon wystartuje (optional).
+              <strong style="color:var(--danger)">Brak dostępu.</strong> Owner <code class="mono">hr-bridge</code> nie udostępnia tego aliasu nikomu (visibility = <code class="mono">private</code>). Skontaktuj się z administratorem hr-bridge aby zmienił visibility na <code class="mono">restricted</code> i dodał TentaVision do whitelisty. Ten krok wizardu pominie tę deklarację - addon wystartuje (optional).
             </div>
           </div>
 

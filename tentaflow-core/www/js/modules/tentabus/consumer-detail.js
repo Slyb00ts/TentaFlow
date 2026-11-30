@@ -1,8 +1,8 @@
-// ===== File: modules/tentabus/consumer-detail.js — a consumer's page: title, section menu and one section at a time =====
+// ===== File: modules/tentabus/consumer-detail.js - a consumer's page: title, section menu and one section at a time =====
 //
 // The page lives under the Odbiorcy tab (PROJEKT-SZCZEGOLOW.md): "← Wszyscy
 // odbiorcy", the consumer's name with the one sentence the server can vouch
-// for ("czyta topik …" — a consumer has no description of its own), "Wstrzymaj"
+// for ("czyta topik …" - a consumer has no description of its own), "Wstrzymaj"
 // or "Wznów" on the right, then a vertical section menu (a "Sekcja: …" list
 // on a phone) beside exactly one section:
 //   - Stan: what waits and whether it grows, how fast the consumer reads, its
@@ -104,7 +104,7 @@ export function consumerKpis({ live, detail, topicStats, dlq, samples, nowMs, sl
 
 /** "ok. 400" /s, or per minute for a consumer reading less than one a second. */
 export function rateText(perMin) {
-  if (perMin == null) return { value: '—', suffix: '' };
+  if (perMin == null) return { value: '-', suffix: '' };
   if (perMin === 0) return { value: fmtCount(0), suffix: T('consumer.rate_per_sec') };
   if (perMin < 60) return { value: fmtCount(perMin), suffix: T('consumer.rate_per_min') };
   return { value: T('consumer.rate_about', { count: fmtCount(Math.round(perMin / 60)) }), suffix: T('consumer.rate_per_sec') };
@@ -121,7 +121,7 @@ export function consumerAlerts({ live, kpis, nowMs }) {
   return out;
 }
 
-/** "czyta topik wyniki-badan" — the one description the server can vouch for. */
+/** "czyta topik wyniki-badan" - the one description the server can vouch for. */
 export const consumerSubline = (topic) => T('consumer.reads_topic', { topic });
 
 /** Who may pause this consumer and move its reading place. */
@@ -327,7 +327,7 @@ function tiles(host, k, nowMs) {
       attrs: {
         label: T('consumer.kpi_dlq'),
         icon: 'alert',
-        value: k.dlq ? fmtCount(k.dlq.count) : '—',
+        value: k.dlq ? fmtCount(k.dlq.count) : '-',
         accent: k.dlq?.count > 0 ? 'warning' : null,
         delta: dlqDelta,
         'delta-position': 'under-value',
@@ -462,7 +462,7 @@ function paintStateSection(host, view) {
     cfg ? T('consumer.topic_partitions', { count: fmtCount(cfg.partitions), n: Number(cfg.partitions) || 0 }) : '',
   ].filter(Boolean).join(' · ');
   setText(host.querySelector('[data-role="topic-sub"]'), sub);
-  setText(host.querySelector('[data-role="topic-rate"]'), topicStats ? fmtCount(Number(topicStats.msgsInPerSec) || 0) : '—');
+  setText(host.querySelector('[data-role="topic-rate"]'), topicStats ? fmtCount(Number(topicStats.msgsInPerSec) || 0) : '-');
 }
 
 // ---------------------------------------------------------------------------

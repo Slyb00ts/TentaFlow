@@ -1,6 +1,6 @@
 /* =============================================================================
    Plik: ml-studio.css
-   Opis: Style modułu ML Studio — siatka kart projektów (p00), karty typów
+   Opis: Style modułu ML Studio - siatka kart projektów (p00), karty typów
          w kreatorze (p01) oraz nagłówek + statystyki widoku szczegółu.
    ============================================================================= */
 
@@ -54,7 +54,7 @@
 }
 
 /* Status-pill na karcie jak w mockupie p00: WERSALIKI + kolorowa kropka
-   (kolor dziedziczy z tonu badge'a — zielony dla `aktywny`, itd.). */
+   (kolor dziedziczy z tonu badge'a - zielony dla `aktywny`, itd.). */
 .ml-studio-card-top tf-badge .tf-badge {
   display: inline-flex;
   align-items: center;
@@ -115,7 +115,7 @@
 }
 
 /* Lekkie metryki inline (jak `.pc-stats` w mockupie p00): wartości + małe
-   etykiety w jednym rzędzie, oddzielone tylko cienkim border-top — bez ramek
+   etykiety w jednym rzędzie, oddzielone tylko cienkim border-top - bez ramek
    i tła per metryka. */
 .ml-studio-card-stats {
   display: flex;
@@ -270,7 +270,7 @@
   padding: 24px;
 }
 
-/* Stepper — numerowane kółka, etykiety i linie łączące ze stanami done/active. */
+/* Stepper - numerowane kółka, etykiety i linie łączące ze stanami done/active. */
 .ml-studio-stepper {
   display: flex;
   align-items: flex-start;
@@ -346,7 +346,7 @@
   min-height: 180px;
 }
 
-/* Panel "co dalej" — edukacyjna mapa kroków zależna od typu (krok 2). */
+/* Panel "co dalej" - edukacyjna mapa kroków zależna od typu (krok 2). */
 .ml-studio-next-steps {
   margin-top: 16px;
   padding: 14px 16px;
@@ -398,7 +398,7 @@
   color: var(--text-3);
 }
 
-/* Krok 3 — dane i źródła. */
+/* Krok 3 - dane i źródła. */
 .ml-studio-wiz-data {
   display: grid;
   gap: 14px;
@@ -453,7 +453,7 @@
   flex: 0 0 auto;
 }
 
-/* Krok 4 — podsumowanie. */
+/* Krok 4 - podsumowanie. */
 .ml-studio-wiz-summary {
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -797,7 +797,7 @@
   line-height: 1.55;
 }
 
-/* ---------- Zakładka „Dane” — import + profil kolumn (t-dane) ---------- */
+/* ---------- Zakładka „Dane” - import + profil kolumn (t-dane) ---------- */
 
 .ml-studio-data {
   display: flex;
@@ -880,7 +880,7 @@
 }
 
 /* =============================================================================
-   Zakładka „Dane" rozpoznawania — port mockupu a-dane.html (źródło danych,
+   Zakładka „Dane" rozpoznawania - port mockupu a-dane.html (źródło danych,
    dropzone, galeria miniatur, podział train/val/test). Tokeny TentaFlow.
    ============================================================================= */
 
@@ -1194,7 +1194,7 @@
 }
 
 /* =============================================================================
-   Mesh resource allocation (§11.3) — admin resources screen + project section.
+   Mesh resource allocation (§11.3) - admin resources screen + project section.
    ============================================================================= */
 
 .ml-studio-res-card {
@@ -1305,7 +1305,7 @@
   }
 }
 
-/* ===== "Trenuj" tab — tabular training ===== */
+/* ===== "Trenuj" tab - tabular training ===== */
 
 .ml-studio-train {
   display: flex;
@@ -1532,7 +1532,7 @@
     justify-content: center;
   }
 
-  /* Karty: jedna kolumna — minmax(280px) potrafi przekroczyć wąski ekran. */
+  /* Karty: jedna kolumna - minmax(280px) potrafi przekroczyć wąski ekran. */
   .ml-studio-grid {
     grid-template-columns: 1fr;
   }
@@ -1559,7 +1559,7 @@
     flex-basis: 100%;
   }
 
-  /* Tabele (tf-table) nie rozpychają strony — poziomy scroll w kontenerze. */
+  /* Tabele (tf-table) nie rozpychają strony - poziomy scroll w kontenerze. */
   .ml-studio-tab-panel tf-table,
   .ml-studio-share-card tf-table,
   #ml-studio-datasets tf-table,
@@ -1576,7 +1576,7 @@
   }
 
   /* Zakładka „Dane": kafelki źródła i statystyki splitu w jednej kolumnie,
-     galeria z 8 do 4 kolumn — bez poziomego scrolla. */
+     galeria z 8 do 4 kolumn - bez poziomego scrolla. */
   .ml-studio-source-tiles { grid-template-columns: 1fr; }
   .ml-studio-split-stats { grid-template-columns: repeat(2, 1fr); }
   .ml-studio-gallery { grid-template-columns: repeat(4, 1fr); }
@@ -1960,7 +1960,7 @@
 }
 
 /* =============================================================================
-   Fine-tuning LLM (ft_llm) — zakładki „Model bazowy" (f00+f01) i „Trening" (f02).
+   Fine-tuning LLM (ft_llm) - zakładki „Model bazowy" (f00+f01) i „Trening" (f02).
    Wzorowane na .ml-studio-train-engine-* (karty wyboru), kpi-grid i inline SVG.
    ============================================================================= */
 
@@ -2385,7 +2385,7 @@
 }
 
 @media (max-width: 767px) {
-  /* Wszystkie gridy FT spadają do jednej kolumny — zero poziomego scrolla @390. */
+  /* Wszystkie gridy FT spadają do jednej kolumny - zero poziomego scrolla @390. */
   .ml-studio-ft-axis-grid,
   .ml-studio-ft-hp-grid,
   .ml-studio-ft-model-grid,
@@ -2403,7 +2403,7 @@
 }
 
 /* =============================================================================
-   Eksport modelu FT do GGUF (f03) — modal: wybór outtype, postęp, wynik.
+   Eksport modelu FT do GGUF (f03) - modal: wybór outtype, postęp, wynik.
    Mobile-first: jedna kolumna, brak poziomego scrolla.
    ============================================================================= */
 .ml-studio-muted {
@@ -2558,7 +2558,7 @@
 }
 
 /* =============================================================================
-   Studio anotacji (zakładka "Anotacje") — układ 3-kolumnowy, port z mockupu
+   Studio anotacji (zakładka "Anotacje") - układ 3-kolumnowy, port z mockupu
    r02-anotacja.html. LEWA: postęp + lista obrazów; CENTRUM: płótno z ramkami;
    PRAWA (scroll): pre-label modelem + klasy ze schematu + atrybuty ramki.
    ============================================================================= */
@@ -2693,7 +2693,7 @@
 .ml-studio-class-add:hover { color: var(--accent-2); border-color: var(--accent-1); }
 .ml-studio-class-add .icon { width: 13px; height: 13px; }
 
-/* Panel atrybutów zaznaczonej ramki — wyróżniony obwódką akcentu. */
+/* Panel atrybutów zaznaczonej ramki - wyróżniony obwódką akcentu. */
 #ml-studio-annotate-attrs { border-color: var(--accent-1); box-shadow: 0 0 0 1px var(--accent-1); }
 .ml-studio-annotate-attr-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .ml-studio-annotate-attr-head .c-swatch { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
@@ -2728,7 +2728,7 @@
 }
 
 /* =============================================================================
-   Edytor schematu rozpoznawania (zakładka "Schemat") — port z mockupu
+   Edytor schematu rozpoznawania (zakładka "Schemat") - port z mockupu
    r01-schemat.html, namespaced prefiksami ml-studio-. Lista klas | edytor klasy
    + atrybuty (lista/tekst/OCR/liczba/klasyfikator) + podgląd słownika lookup.
    ============================================================================= */
@@ -2891,7 +2891,7 @@
 }
 
 /* =============================================================================
-   Widok LIVE — pasek meta (etap · epoka · czas · ETA · VRAM) pod paskiem postępu
+   Widok LIVE - pasek meta (etap · epoka · czas · ETA · VRAM) pod paskiem postępu
    ============================================================================= */
 .ml-studio-live-info {
   display: flex;
@@ -2932,7 +2932,7 @@
 }
 
 /* =============================================================================
-   Widok "Joby" — nagłówek GPU + tabela uruchomionych treningów
+   Widok "Joby" - nagłówek GPU + tabela uruchomionych treningów
    ============================================================================= */
 .ml-studio-jobs-gpu {
   margin-bottom: 18px;

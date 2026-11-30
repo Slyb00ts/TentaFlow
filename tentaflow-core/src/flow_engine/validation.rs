@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/validation.rs
 // Opis: Walidacja semantyczna FlowDefinition (plan v4.2). Single source of
-//       truth dla reguł flow — wołane z `CompiledFlow::compile` (defense in
+//       truth dla reguł flow - wołane z `CompiledFlow::compile` (defense in
 //       depth dla load z DB) i z `dispatch/handlers.rs` save flow.
 //       Reguły:
 //         R1. każdy edge.from / edge.to wskazuje na istniejący node
@@ -10,13 +10,13 @@
 //             edge.to_port ∈ input_ports konsumenta
 //         R4. strict 1-input-edge dla każdego non-entry node'a
 //         R5. dokładnie jeden węzeł-entry; entry ∈ {`trigger`,
-//             `on_subagent_complete`, `bus_consume`} — request-driven XOR
+//             `on_subagent_complete`, `bus_consume`} - request-driven XOR
 //             event-driven (sub-agent) XOR event-driven (bus) flow
 //         R6. condition edges (from_port "true"/"false") tylko z node'a
 //             "condition"
-//         R7. streaming end-shape — edge `from_port="stream"` musi prowadzić
+//         R7. streaming end-shape - edge `from_port="stream"` musi prowadzić
 //             do node'a "output" z config.mode="stream". Head łańcucha musi być
-//             zarejestrowanym `StreamProducerAdapter` (§3.11 B — nie zakładamy
+//             zarejestrowanym `StreamProducerAdapter` (§3.11 B - nie zakładamy
 //             już LLM). Co najwyżej jedna gałąź streaming na node (poza output).
 //         R8. edge.data_type zgodny z portem producenta i konsumenta
 //         R10. każda zmienna docelowa `output_mapping` node'a musi być
@@ -27,7 +27,7 @@
 //             region ma jedno wejście i jedno wyjście, a budżet iteracji mieści
 //             się w twardym limicie.
 //
-//       R9 (zgodność typu artefaktu konsument ↔ producent) NIE ISTNIEJE —
+//       R9 (zgodność typu artefaktu konsument ↔ producent) NIE ISTNIEJE -
 //       `node_adapter.rs` deklaruje `produced_artifacts`/`consumed_artifact_types`
 //       jako dokumentację i odkłada regułę na Etap 3. Realny zestaw to
 //       R1–R8 + R10 + R11; "R1–R11" w opisach jest skrótem, nie stanem.
@@ -97,7 +97,7 @@ pub enum FlowValidationError {
         edge_type: FlowDataType,
         port_type: FlowDataType,
     },
-    /// R8: producent.output_port_type vs konsument.input_port_type — oba
+    /// R8: producent.output_port_type vs konsument.input_port_type - oba
     /// konkretne typy, niekompatybilne.
     EdgePortTypesMismatch {
         from_node: String,
@@ -128,7 +128,7 @@ pub enum FlowValidationError {
     /// R7 (§3.12): a stream-producing node declares io-mapping. The streaming
     /// dispatch path drives the producer directly (no executor overlay), so
     /// `input_mapping`/`output_mapping` would silently no-op while the same
-    /// flow's blocking path applies them — rejected to keep the two paths
+    /// flow's blocking path applies them - rejected to keep the two paths
     /// from diverging.
     StreamProducerWithIoMapping {
         node_id: String,
@@ -143,9 +143,9 @@ pub enum FlowValidationError {
         detail: String,
     },
     /// R11: a `loop_back` edge whose two endpoints do not sit in ONE region.
-    /// The kind is not a label but an exemption — it takes the edge out of the
+    /// The kind is not a label but an exemption - it takes the edge out of the
     /// R4 in-degree count, out of the toposort and out of the executor's input
-    /// collection — so an unregioned back edge would be an invisible edge: a
+    /// collection - so an unregioned back edge would be an invisible edge: a
     /// second forward input smuggled past R4, and (via R7's region-exit list) a
     /// waiver of `StreamProducerNotRegistered` for its source.
     LoopBackOutsideRegion {
@@ -157,7 +157,7 @@ pub enum FlowValidationError {
     /// plan-app-platform §3.3 save-time validation: a `bus_consume`/
     /// `bus_publish`/`bus_transform` node's `instance_id` names a TentaBus
     /// instance that is not installed. Only raised for a syntactically
-    /// well-formed id absent from the caller's installed set — a missing or
+    /// well-formed id absent from the caller's installed set - a missing or
     /// malformed `instance_id` is each node's own required-field error, not
     /// this one (see `validate_bus_instances`'s doc).
     UnknownBusInstance {
@@ -180,7 +180,7 @@ pub enum FlowValidationError {
     /// plan-app-platform §3.3 save-time validation: the flow names at least
     /// one `bus_*` instance, but the installed-instance list itself could
     /// not be read (DB error). `FlowDispatcher::validate_flow` fails CLOSED
-    /// on this (same posture as `dispatch::app_gate`'s own DB lookups) —
+    /// on this (same posture as `dispatch::app_gate`'s own DB lookups) -
     /// distinct from `UnknownBusInstance` so the surfaced message tells the
     /// user the LOOKUP failed, not that their instance id is wrong; a flow
     /// with no `bus_*` node is never affected (see `flow_references_a_bus_
@@ -326,7 +326,7 @@ impl fmt::Display for FlowValidationError {
             ),
             Self::MissingBusInstance { node_id, node_type } => write!(
                 f,
-                "node '{node_id}' (type '{node_type}') has no TentaBus instance selected — \
+                "node '{node_id}' (type '{node_type}') has no TentaBus instance selected - \
                  'instance_id' is required and has no default"
             ),
             Self::BusInstanceLookupFailed => write!(
@@ -340,7 +340,7 @@ impl fmt::Display for FlowValidationError {
 
 impl std::error::Error for FlowValidationError {}
 
-/// Entry node types — the three mutually exclusive flow entries. `trigger` is
+/// Entry node types - the three mutually exclusive flow entries. `trigger` is
 /// request-driven; `on_subagent_complete` is event-driven (the subagent reactor
 /// seeds it when a sub-agent run settles); `bus_consume` is event-driven (the
 /// `bus::reactor` seeds it when a fetched batch is ready on its subscribed
@@ -357,7 +357,7 @@ pub fn is_entry_node_type(node_type: &str) -> bool {
 /// reguły niezależne od specyfikacji portów adaptera: R1 (każdy endpoint krawędzi
 /// wskazuje na istniejący node), R5 (dokładnie jeden węzeł-entry), unikalność
 /// node id i niepustość grafu. Używana przy rejestracji engine-flow gdy globalny
-/// dispatcher (rejestr) nie jest jeszcze dostępny — żeby NIGDY nie persystować
+/// dispatcher (rejestr) nie jest jeszcze dostępny - żeby NIGDY nie persystować
 /// strukturalnie niepoprawnego DAG. Gdy rejestr jest dostępny, wołamy pełne
 /// `validate` (R1–R10), które ten podzbiór zawiera.
 pub fn validate_structural(def: &FlowDefinition) -> Result<(), FlowValidationError> {
@@ -406,7 +406,7 @@ pub fn validate(
     let nodes_by_id: HashMap<&str, &crate::flow_engine::types::FlowNode> =
         def.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
 
-    // R5 entry uniqueness — exactly one entry, of either entry kind.
+    // R5 entry uniqueness - exactly one entry, of either entry kind.
     let entry_count = def
         .nodes
         .iter()
@@ -434,7 +434,7 @@ pub fn validate(
     // R1, R3, R4, R6
     let mut incoming_count: HashMap<&str, usize> = HashMap::new();
     // Krawedzie liczone TAKZE per port: wezel z typowanymi wejsciami (llm) moze
-    // przyjac kilka krawedzi, ale dwie na TEN SAM port to nadal blad — drugi
+    // przyjac kilka krawedzi, ale dwie na TEN SAM port to nadal blad - drugi
     // producent zostalby po cichu zignorowany przy skladaniu wejsc.
     let mut incoming_per_port: HashMap<(&str, &str), usize> = HashMap::new();
     for edge in &def.edges {
@@ -489,7 +489,7 @@ pub fn validate(
         }
 
         // R8: typed edge compatibility. Trzy niezależne pary muszą być
-        // compatible. Edge.data_type to deklaracja, NIE konwerter — gdy
+        // compatible. Edge.data_type to deklaracja, NIE konwerter - gdy
         // producent Text a konsument Audio, edge.data_type cokolwiek nie
         // pomoże. `Any` na której kolwiek stronie = wildcard.
         let from_type = from_adapter.output_port_type(&edge.from_port);
@@ -526,15 +526,15 @@ pub fn validate(
         }
 
         // R4 counts only forward edges. The inline loop-region back edge feeds
-        // the entry node a second time but is NOT a structural input — without
+        // the entry node a second time but is NOT a structural input - without
         // this exclusion the entry node would always read as 2-input and fail
         // the 1-input-edge rule.
         //
         // That exemption is earned by the region, so it is checked HERE, at the
         // point where it is granted, and BEFORE R4/R7 read the counts: a
         // `loop_back` edge that does not close one region would otherwise be an
-        // edge nothing sees — not R4, not the toposort, not the executor's
-        // input collection — while still feeding R7's region-exit waiver.
+        // edge nothing sees - not R4, not the toposort, not the executor's
+        // input collection - while still feeding R7's region-exit waiver.
         if edge.is_loop_back() {
             if from_node.region.is_none() || from_node.region != to_node.region {
                 return Err(FlowValidationError::LoopBackOutsideRegion {
@@ -580,7 +580,7 @@ pub fn validate(
         // (lustro combine), więc w runtime zawsze żyje co najwyżej jedna krawędź.
         // Zwolnienie z R4 pozwala kierować nieobsługiwany typ (`unknown`) w ten sam
         // węzeł, który dla tekstu dekoduje treść, a dla nieznanego binarnego rzuca
-        // twardy błąd ingestu — zamiast cichego placeholdera w indeksie.
+        // twardy błąd ingestu - zamiast cichego placeholdera w indeksie.
         if node.node_type == "text_extract" {
             continue;
         }
@@ -588,7 +588,7 @@ pub fn validate(
         // tura multimodalna to LEGALNIE kilka krawedzi naraz: prompt tekstowy z
         // jednej galezi i zdjecie z drugiej skladaja sie na jedna wiadomosc
         // uzytkownika. Bez zwolnienia z R4 obrazu nie da sie podpiac inaczej niz
-        // zamiast tekstu — czyli model dostawalby zdjecie bez pytania.
+        // zamiast tekstu - czyli model dostawalby zdjecie bez pytania.
         //
         // Zwolnienie jest jednak WYLACZNIE od liczby krawedzi na wezel, nie na
         // port: dwa zrodla wpiete w ten sam port to nadal blad, bo `merge_inputs`
@@ -609,7 +609,7 @@ pub fn validate(
             continue;
         }
         // `output` ma 6 typed input portow (text/audio/image/video/embedding
-        // /other) — kazdy branch flow moze emitowac inny typ jednoczesnie
+        // /other) - kazdy branch flow moze emitowac inny typ jednoczesnie
         // (np. text z LLM + audio z TTS w streamingu). Wymaga zwolnienia z
         // 1-input-edge.
         if node.node_type == "output" {
@@ -623,11 +623,11 @@ pub fn validate(
         }
     }
 
-    // R7: streaming end-shape (Stage 3d Krok 2d update — chain support).
+    // R7: streaming end-shape (Stage 3d Krok 2d update - chain support).
     //
     // Reguła: edge `from_port="stream"` może iść albo bezpośrednio do
     // `output(mode=stream)`, albo do streaming-aware node'a (np. pii_filter,
-    // tts_stream_bridge), który dalej feeduje stream chain — chain musi się
+    // tts_stream_bridge), który dalej feeduje stream chain - chain musi się
     // ostatecznie zakończyć na `output(mode=stream)`.
     //
     // - producent stream edge'a może mieć dwa wyjścia (np. `stream` + `full`
@@ -635,7 +635,7 @@ pub fn validate(
     //   może być tylko jeden.
     // - intermediate chain nodes wykrywane przez walk po `from_port="stream"`
     //   edges. Każdy intermediate node MUSI być w streaming_adapters slot
-    //   rejestru (lookup w executor — runtime fail, R7 sprawdza tylko
+    //   rejestru (lookup w executor - runtime fail, R7 sprawdza tylko
     //   strukturę chain'a).
     let stream_edges: Vec<_> = def
         .edges
@@ -646,7 +646,7 @@ pub fn validate(
     // R7 multi-branch guard (luzny dla typed-output node'a):
     //
     // 1. Per-node: max 1 wychodzący edge z `from_port="stream"` POZA
-    //    `output` node — output ma 6 typed input portow i moze przyjac
+    //    `output` node - output ma 6 typed input portow i moze przyjac
     //    rownolegle stream tekstu (LLM→PII→output.text) plus stream
     //    audio (TTS_bridge→output.audio). Stara reguła zakazywała tej
     //    konfiguracji bo runtime executor fold'owal jeden chain;
@@ -673,7 +673,7 @@ pub fn validate(
         if *count > 1 {
             let nt = node_type_by_id.get(node_id).copied().unwrap_or("");
             // Tylko output moze miec wiele wychodzacych stream edges (i nawet
-            // to nie ma sensu — output to terminal sink — ale defensywnie
+            // to nie ma sensu - output to terminal sink - ale defensywnie
             // zostawiamy dziure bo R7 sprawdza tez ze terminal.from_port=
             // stream prowadzi do output, co dla output samego siebie nie
             // ma jak skomponowac).
@@ -689,7 +689,7 @@ pub fn validate(
     // policzymy raz od jego producenta). Multi-producer pozwala na
     // rownolegly stream tekstu i audio do output (output ma 6 typed input
     // portow). Runtime executor jeszcze nie skleja N strumieni w jeden
-    // wynik klienta — to wraca w follow-up; walidacja juz akceptuje
+    // wynik klienta - to wraca w follow-up; walidacja juz akceptuje
     // topologie.
     let producers: Vec<&str> = stream_out_count
         .keys()
@@ -698,7 +698,7 @@ pub fn validate(
         .collect();
     // The exit node of an inline loop region is itself a valid stream producer:
     // the region is the contracted producer unit (its `llm` member is the real
-    // token source). Such a node need not implement `StreamProducerAdapter` —
+    // token source). Such a node need not implement `StreamProducerAdapter` -
     // the executor drives the region's streaming runner. A region exit is the
     // source of that region's `loop_back` edge.
     let region_exit_ids: HashSet<&str> = def
@@ -709,9 +709,9 @@ pub fn validate(
         .collect();
 
     for producer in producers {
-        // §3.11 B — the head of a stream chain must be a registered
+        // §3.11 B - the head of a stream chain must be a registered
         // `StreamProducerAdapter` (LLM is one such producer). R7 no longer
-        // assumes node_type=="llm" — any registered producer is accepted.
+        // assumes node_type=="llm" - any registered producer is accepted.
         let producer_node = nodes_by_id[producer];
         let is_region_exit = region_exit_ids.contains(producer);
         if !is_region_exit && !registry.is_stream_producer(&producer_node.node_type) {
@@ -721,7 +721,7 @@ pub fn validate(
             });
         }
         // §3.12: the streaming dispatch path drives the producer via
-        // `produce_stream(node, ...)` with the raw config — io-mapping never
+        // `produce_stream(node, ...)` with the raw config - io-mapping never
         // overlays there. Forbid it so a savable flow cannot behave one way in
         // blocking dispatch and silently no-op the mapping in streaming.
         if producer_node.config.get("input_mapping").is_some() {
@@ -823,13 +823,13 @@ pub fn validate(
 /// `bus_publish`/`bus_transform` node's `instance_id` must name an INSTALLED
 /// TentaBus instance. `installed` is the caller's already-fetched set of
 /// installed instance ids (e.g. `db::repository::list_package_instances(db,
-/// BusInstanceId::PACKAGE_ID)`'s addon_ids) — kept DB-free like the rest of
+/// BusInstanceId::PACKAGE_ID)`'s addon_ids) - kept DB-free like the rest of
 /// this module's `validate`, so it stays unit-testable without a database;
 /// `FlowDispatcher::validate_flow` is the DB-aware wrapper callers use.
 ///
 /// Deliberately NOT part of `validate()` above: `validate()` has no DB
 /// handle and is also the defense-in-depth check `CompiledFlow::compile`
-/// runs on every load from DB for cheap, in-process re-validation — re-
+/// runs on every load from DB for cheap, in-process re-validation - re-
 /// querying installed instances on every flow load/execution would be a
 /// needless DB round trip for a fact that can only change at
 /// install/uninstall time, far rarer than a flow run. Callers that DO have a
@@ -838,7 +838,7 @@ pub fn validate(
 /// A MISSING or malformed `instance_id` is not this function's job: `Consume
 /// Config::from_config` (bus_consume, parsed by `bus::reactor`) and each
 /// node's own `execute` (bus_publish/bus_transform) already reject that at
-/// their own trust boundary — this only catches a syntactically well-formed
+/// their own trust boundary - this only catches a syntactically well-formed
 /// id that names nothing installed.
 pub fn validate_bus_instances(
     def: &FlowDefinition,
@@ -851,7 +851,7 @@ pub fn validate_bus_instances(
         // Trimmed to match each node adapter's own parse (`bus_publish.rs`'s
         // `topic` pattern: `.map(str::trim)` before `BusInstanceId::parse`).
         // Comparing the RAW value here would reject at save time an id that
-        // the very same flow accepts at run time — a padded id would round
+        // the very same flow accepts at run time - a padded id would round
         // trip through the engine but never get past the save handler.
         let instance_id = instance_id.trim();
         if instance_id.is_empty() {
@@ -875,7 +875,7 @@ pub fn validate_bus_instances(
 /// node has that type AND the key is present as a string. An ABSENT key is
 /// `None` (each node's own `execute`/`from_config` raises the required-field
 /// error at its own trust boundary). An EMPTY string is `Some("")`, NOT
-/// `None` — it must reach `validate_bus_instances` so the save is rejected
+/// `None` - it must reach `validate_bus_instances` so the save is rejected
 /// with `MissingBusInstance` rather than silently stored; an earlier version
 /// of this comment claimed empty was `None`, which the code never did.
 fn bus_node_instance_id(node: &crate::flow_engine::types::FlowNode) -> Option<&str> {
@@ -889,7 +889,7 @@ fn bus_node_instance_id(node: &crate::flow_engine::types::FlowNode) -> Option<&s
 }
 
 /// Whether `def` has at least one `bus_*` node with a (syntactically
-/// present) `instance_id` — `FlowDispatcher::validate_flow` checks this
+/// present) `instance_id` - `FlowDispatcher::validate_flow` checks this
 /// BEFORE querying installed instances, so a flow that names no TentaBus
 /// instance at all is never affected by a `list_package_instances` failure
 /// (it never even runs the query).
@@ -899,9 +899,9 @@ pub fn flow_references_a_bus_instance(def: &FlowDefinition) -> bool {
         .any(|node| bus_node_instance_id(node).is_some())
 }
 
-/// R11 — inline loop-region integrity. Runs after the edge pass, which has
+/// R11 - inline loop-region integrity. Runs after the edge pass, which has
 /// already rejected every `loop_back` edge that does not span ONE region; the
-/// early return on "no node carries a region" is therefore not a hole — a graph
+/// early return on "no node carries a region" is therefore not a hole - a graph
 /// without regions provably has no back edges left. For every distinct
 /// `FlowNode.region` id:
 ///   * exactly one `loop_back` edge, both endpoints in this region;
@@ -1028,7 +1028,7 @@ fn validate_loop_regions(def: &FlowDefinition) -> Result<(), FlowValidationError
 
 /// Shared shape check for io-mapping declarations: the key must hold an object
 /// of `{name: "<CEL string>"}`. Reused for `input_mapping` (R10 does not gate
-/// its keys — they target node config, not variables — but the shape must be
+/// its keys - they target node config, not variables - but the shape must be
 /// well-formed so the executor's overlay cannot misfire silently).
 fn validate_mapping_shape(
     node: &crate::flow_engine::types::FlowNode,
@@ -1082,7 +1082,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // plan-app-platform §3.3 — save-time bus instance validation
+    // plan-app-platform §3.3 - save-time bus instance validation
     // -------------------------------------------------------------------
 
     #[test]
@@ -1133,7 +1133,7 @@ mod tests {
     }
 
     /// A missing `instance_id` is NOT this function's job (it is each node's
-    /// own required-field error at parse/execute time) — `validate_bus_
+    /// own required-field error at parse/execute time) - `validate_bus_
     /// instances` must not raise `UnknownBusInstance` for it.
     #[test]
     fn validate_bus_instances_ignores_a_node_with_no_instance_id_at_all() {
@@ -1151,7 +1151,7 @@ mod tests {
 
     /// The palette default (`db::seed`'s `"instance_id":""` on all three
     /// `bus_*` nodes) must be rejected at SAVE time, and must say the field
-    /// is unset — not "instance '' is not installed", which sent the author
+    /// is unset - not "instance '' is not installed", which sent the author
     /// hunting for a missing installation.
     #[test]
     fn validate_bus_instances_rejects_an_empty_instance_id_as_unset_not_unknown() {
@@ -1224,7 +1224,7 @@ mod tests {
         assert!(flow_references_a_bus_instance(&def));
     }
 
-    /// A flow with NO `bus_*` node — the DB-aware caller must skip the
+    /// A flow with NO `bus_*` node - the DB-aware caller must skip the
     /// installed-instance query entirely for this shape, so a `list_package_
     /// instances` failure can never reject an unrelated flow.
     #[test]
@@ -1241,7 +1241,7 @@ mod tests {
     }
 
     /// A `bus_consume` node with no `instance_id` at all does not count
-    /// either — that shape errors at its OWN required-field boundary
+    /// either - that shape errors at its OWN required-field boundary
     /// (`ConsumeConfig::from_config`), not through the installed-instance
     /// check.
     #[test]
@@ -1258,13 +1258,13 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // R11 — a `loop_back` edge is an EXEMPTION, and it has to be earned
+    // R11 - a `loop_back` edge is an EXEMPTION, and it has to be earned
     // -------------------------------------------------------------------
 
     /// The hole: `kind:"loop_back"` takes an edge out of the R4 in-degree count,
     /// out of Kahn's toposort and out of the executor's input collection. With
     /// no node carrying a `region`, `validate_loop_regions` used to return
-    /// `Ok(())` before looking at a single edge — so labelling a SECOND forward
+    /// `Ok(())` before looking at a single edge - so labelling a SECOND forward
     /// edge `loop_back` smuggled it past R4 and left it dead in the graph.
     #[test]
     fn r11_rejects_a_loop_back_edge_when_no_node_carries_a_region() {
@@ -1289,7 +1289,7 @@ mod tests {
     /// The same hole from the other side: one endpoint in a region, the other
     /// outside. Nothing declares which region such an edge belongs to, and R11's
     /// per-region filter (`touches a member`) would treat it as that region's
-    /// back edge — accepting a "loop" that leaves the region.
+    /// back edge - accepting a "loop" that leaves the region.
     #[test]
     fn r11_rejects_a_loop_back_edge_straddling_the_region_boundary() {
         let def = parse(
@@ -1342,9 +1342,9 @@ mod tests {
     }
 
     /// The stray edge is rejected on its own account, not as a side effect of
-    /// some other rule failing first. This graph is otherwise entirely valid —
+    /// some other rule failing first. This graph is otherwise entirely valid -
     /// a legal streaming shape, R4 satisfied, R7 satisfied (`llm` IS a
-    /// registered producer) — and the ONLY thing wrong with it is a `loop_back`
+    /// registered producer) - and the ONLY thing wrong with it is a `loop_back`
     /// edge that closes no region. That is exactly the shape that used to be
     /// accepted in silence, and the same shape whose source R7 would have
     /// entered into `region_exit_ids` as a stream-producer waiver.
@@ -1362,7 +1362,7 @@ mod tests {
         // Without the stray edge the flow validates.
         validate(&parse(&valid.replace("PLACEHOLDER", "")), &registry())
             .expect("the base flow is a legal streaming shape");
-        // Adding it — and nothing else — must now be an error.
+        // Adding it - and nothing else - must now be an error.
         let err = validate(
             &parse(&valid.replace(
                 "PLACEHOLDER",
@@ -1439,7 +1439,7 @@ mod tests {
     }
 
     /// R5: a flow with TWO entries of mixed kind (trigger + on_subagent_complete)
-    /// is rejected — entries are mutually exclusive.
+    /// is rejected - entries are mutually exclusive.
     #[test]
     fn rejects_trigger_plus_event_entry() {
         let def = parse(
@@ -1460,7 +1460,7 @@ mod tests {
 
     /// An `on_subagent_complete` entry is a source with NO input ports, so any
     /// inbound edge is structurally rejected (R3: the entry has no `to_port` to
-    /// target) — the same guarantee that keeps `trigger` a source.
+    /// target) - the same guarantee that keeps `trigger` a source.
     #[test]
     fn rejects_event_entry_with_incoming_edge() {
         let def = parse(
@@ -1478,11 +1478,11 @@ mod tests {
         );
     }
 
-    /// R5 (M3a): `bus_consume` is the third mutually exclusive entry kind — a
+    /// R5 (M3a): `bus_consume` is the third mutually exclusive entry kind - a
     /// valid sole entry (bus-driven flow), PLAN §6.3. Routed through
     /// `bus_transform` (`Any` input port) rather than straight to `output`:
     /// `bus_consume`'s ports are `Json`-typed and `output` has no `Json`/`Any`
-    /// input port, so a direct edge would fail R3's port-type check, not R5 —
+    /// input port, so a direct edge would fail R3's port-type check, not R5 -
     /// this test isolates R5.
     #[test]
     fn ok_bus_consume_as_sole_entry() {
@@ -1495,7 +1495,7 @@ mod tests {
         validate(&def, &registry()).expect("bus_consume entry must validate as the one entry");
     }
 
-    /// R5: `trigger` + `bus_consume` together is two entries of mixed kind —
+    /// R5: `trigger` + `bus_consume` together is two entries of mixed kind -
     /// rejected the same way `trigger` + `on_subagent_complete` is.
     #[test]
     fn rejects_trigger_plus_bus_consume_entry() {
@@ -1516,7 +1516,7 @@ mod tests {
     }
 
     /// R5: `on_subagent_complete` + `bus_consume` together is also two entries
-    /// of mixed kind — the three entry kinds are pairwise exclusive, not just
+    /// of mixed kind - the three entry kinds are pairwise exclusive, not just
     /// `trigger` against each event kind.
     #[test]
     fn rejects_on_subagent_complete_plus_bus_consume_entry() {
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     /// A `bus_consume` entry is a source with NO input ports, so any inbound
-    /// edge is structurally rejected — same guarantee as `trigger`/
+    /// edge is structurally rejected - same guarantee as `trigger`/
     /// `on_subagent_complete`.
     #[test]
     fn rejects_bus_consume_entry_with_incoming_edge() {
@@ -1577,7 +1577,7 @@ mod tests {
         assert!(matches!(err, FlowValidationError::MultipleInputs { .. }));
     }
 
-    /// Multimodalna tura to LEGALNIE kilka krawedzi do `llm` — ale kazda na INNY
+    /// Multimodalna tura to LEGALNIE kilka krawedzi do `llm` - ale kazda na INNY
     /// port. Tekst z jednej galezi i obraz z drugiej skladaja sie na jedna
     /// wiadomosc uzytkownika; dwa zrodla na tym samym porcie to nadal blad, bo
     /// jedno z nich przepadloby przy skladaniu wejsc.
@@ -1609,7 +1609,7 @@ mod tests {
         assert!(matches!(err, FlowValidationError::UnknownAdapter { .. }));
     }
 
-    /// Streaming shape sanity — LLM bezpośrednio do `output(stream)`.
+    /// Streaming shape sanity - LLM bezpośrednio do `output(stream)`.
     /// Sprawdza R7 streaming end-shape.
     #[test]
     fn ok_streaming_shape() {
@@ -1629,7 +1629,7 @@ mod tests {
         validate(&def, &registry()).unwrap();
     }
 
-    /// §3.12 — R7 rejects a stream producer carrying `input_mapping`: the
+    /// §3.12 - R7 rejects a stream producer carrying `input_mapping`: the
     /// streaming dispatch path drives the producer with the raw config and
     /// never overlays io-mapping, so allowing it would silently diverge from
     /// the blocking path on the same saved flow.
@@ -1662,7 +1662,7 @@ mod tests {
         );
     }
 
-    /// §3.12 — same rejection for `output_mapping` on a stream producer (the
+    /// §3.12 - same rejection for `output_mapping` on a stream producer (the
     /// finalizer never applies output_mapping to the producer either).
     #[test]
     fn rejects_stream_producer_with_output_mapping() {
@@ -1694,7 +1694,7 @@ mod tests {
     }
 
     /// A non-producer node carrying io-mapping in a streaming flow is still
-    /// fine — only the producer is restricted. The pre-producer `llm`-less
+    /// fine - only the producer is restricted. The pre-producer `llm`-less
     /// path applies io-mapping normally.
     #[test]
     fn accepts_io_mapping_on_pre_producer_node_in_streaming_flow() {
@@ -1715,7 +1715,7 @@ mod tests {
         validate(&def, &registry()).unwrap();
     }
 
-    /// §3.11 B — R7 accepts a non-LLM `StreamProducerAdapter` as the head of a
+    /// §3.11 B - R7 accepts a non-LLM `StreamProducerAdapter` as the head of a
     /// stream chain terminating at output(stream).
     #[test]
     fn ok_streaming_shape_non_llm_producer() {
@@ -1740,7 +1740,7 @@ mod tests {
         validate(&def, &r).unwrap();
     }
 
-    /// §3.11 B — R7 rejects a stream edge whose producer node has a `stream`
+    /// §3.11 B - R7 rejects a stream edge whose producer node has a `stream`
     /// output port (so R3 passes) but is NOT registered in the stream-producer
     /// slot. Here the test adapter is registered via plain `register` instead
     /// of `register_stream_producer`.
@@ -1914,7 +1914,7 @@ mod tests {
         );
     }
 
-    /// Stage 3d Krok 2d: R7 update — chain z streaming-aware intermediate
+    /// Stage 3d Krok 2d: R7 update - chain z streaming-aware intermediate
     /// nodes. Validator akceptuje `llm.stream → pii_filter → output(stream)`.
     #[test]
     fn accepts_streaming_chain_with_intermediate_node() {
@@ -1985,7 +1985,7 @@ mod tests {
     /// R7 multi-producer: dwa niezalezne LLM kazdy ze swoim stream chain'em
     /// jest TERAZ DOZWOLONY (output ma 6 typed input portow, moze
     /// jednoczesnie przyjac stream tekstu i stream audio). Walidacja
-    /// akceptuje, runtime executor jeszcze nie skleja N strumieni — to
+    /// akceptuje, runtime executor jeszcze nie skleja N strumieni - to
     /// follow-up. Test pilnuje ze topologia jest legalna od strony
     /// kompilacji.
     #[test]
@@ -2118,7 +2118,7 @@ mod tests {
 
     #[test]
     fn r10_input_mapping_keys_are_not_gated_by_declarations() {
-        // input_mapping targets node config, not variables — must pass even
+        // input_mapping targets node config, not variables - must pass even
         // without a variables section, as long as it is well-formed.
         let def = parse(
             r#"{
@@ -2174,7 +2174,7 @@ mod tests {
         ));
     }
 
-    /// §3.11 B — R7 accepts the three harness stream producers (subflow / loop /
+    /// §3.11 B - R7 accepts the three harness stream producers (subflow / loop /
     /// agent), proving the harness streaming topology validates: Agent Run's
     /// `loop` → output(stream), and Harness's `subflow` → output(stream). The
     /// full registry registers all three as stream producers; a flow wiring
@@ -2185,7 +2185,7 @@ mod tests {
         use crate::flow_engine::dispatcher::build_registry_for_test;
 
         let reg = build_registry_for_test();
-        // (node_type, config-key for the body/flow/agent id) — validation does
+        // (node_type, config-key for the body/flow/agent id) - validation does
         // not dereference these ids, only checks the streaming topology.
         for (producer, cfg) in [
             ("subflow", r#"{"flow_id":"any-id"}"#),

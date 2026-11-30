@@ -1,22 +1,22 @@
-// ===== File: format_table.rs — every row of the format table, against the CPU reference =====
+// ===== File: format_table.rs - every row of the format table, against the CPU reference =====
 //
 // The executor's format table dispatches twenty-two quantizations, but until
 // now four of them had ever been RUN: Q4_K and Q6_K through a Q4_K_M
 // checkpoint, Q8_0 through its own, NVFP4 through a safetensors export. The
 // other eighteen were wired to a kernel name and never asked to compute
-// anything, which is the weakest possible state for this particular table —
+// anything, which is the weakest possible state for this particular table -
 // a row pointing at the wrong kernel produces numbers, not an error, and the
 // two formats it confuses often have the same block size.
 //
 // Gating them on checkpoints does not scale: it would mean one download per
 // format and a quantizer we do not ship. So the gate is hermetic instead. For
-// each format the SAME BYTES are multiplied twice — once by the kernel the
+// each format the SAME BYTES are multiplied twice - once by the kernel the
 // table selects, once by `forge_formats::dequantize_to_f32`, which is the CPU
 // decoder for every one of these formats and shares no code with the Mojo
 // side. Agreement is then evidence about the row rather than about the bytes.
 //
-// Everything goes through the public contract — `WeightStore::put_quant`,
-// `Op`, `Executor::read` — so the test also holds the upload path, the block
+// Everything goes through the public contract - `WeightStore::put_quant`,
+// `Op`, `Executor::read` - so the test also holds the upload path, the block
 // geometry check and the scalar handling, not just the kernel name.
 //
 // LIMITATION, stated rather than hidden: the code bytes are masked to six bits
@@ -52,7 +52,7 @@ const TILE_TOKENS: u32 = 32;
 ///
 /// Spelled out here rather than asked of the executor, for the same reason the
 /// format list is: a copy of its own answer would agree with it about a format
-/// it forgot. What this list changes is only the BOUND — every format still
+/// it forgot. What this list changes is only the BOUND - every format still
 /// runs all three families and is still compared against the CPU decoder.
 const SECOND_FORM: &[QuantKind] = &[
     QuantKind::Q4K,
@@ -65,7 +65,7 @@ const SECOND_FORM: &[QuantKind] = &[
 /// the one that takes a tensor scalar.
 ///
 /// The list is spelled out rather than derived, because deriving it from the
-/// table would make the test agree with the table by construction — including
+/// table would make the test agree with the table by construction - including
 /// about a format the table forgot.
 const FORMATS: &[QuantKind] = &[
     QuantKind::None,
@@ -111,7 +111,7 @@ fn shape() -> DenseShape {
     }
 }
 
-/// The card, or nothing — and "busy" is not "absent".
+/// The card, or nothing - and "busy" is not "absent".
 fn device() -> Option<Arc<CudaDevice>> {
     if CudaDevice::free_vram(0).is_err() {
         eprintln!("pomijam: brak urządzenia CUDA");
@@ -167,7 +167,7 @@ fn blocks(quant: QuantKind, seed: u64) -> Vec<u8> {
         // The one layout whose scale is a bare exponent rather than an f16:
         // MXFP4 puts an E8M0 in byte zero, where 127 means 2^0. Six bits of it
         // means 2^-64, so the mask that keeps every other format finite turns
-        // this one into zeros — which `assert_nontrivial` says out loud rather
+        // this one into zeros - which `assert_nontrivial` says out loud rather
         // than passing. A narrow band around 127 keeps the block varied and
         // the magnitude ordinary.
         for block in out.chunks_exact_mut(block_bytes) {
@@ -197,14 +197,14 @@ fn reference_weight(quant: QuantKind, bytes: &[u8]) -> Vec<f32> {
     w
 }
 
-/// An embedding table in f16 — the only way to place chosen activations into
+/// An embedding table in f16 - the only way to place chosen activations into
 /// `Act::Hidden` through the contract, since no operation writes them directly.
 ///
 /// `scale` exists because these formats do not agree on magnitude. A masked
 /// byte stream decodes to values around 1 in Q8_0 and to values in the
 /// thousands in IQ4_XS, whose block scale is an f16 multiplied by a six-bit
 /// per-group factor. The tile kernel accumulates in f16, so the second case
-/// overflows to infinity at 256 columns — which is a fact about the magnitude
+/// overflows to infinity at 256 columns - which is a fact about the magnitude
 /// of the test's own weights, not about the row. Scaling the activation so the
 /// products land near one keeps the comparison about the format.
 fn embedding(seed: u64, scale: f32) -> (Vec<u8>, Vec<f32>) {
@@ -216,7 +216,7 @@ fn embedding(seed: u64, scale: f32) -> (Vec<u8>, Vec<f32>) {
         .iter()
         .flat_map(|&v| half::f16::from_f32(v).to_le_bytes())
         .collect();
-    // What the kernels will actually see, after f16 rounding — comparing
+    // What the kernels will actually see, after f16 rounding - comparing
     // against the unrounded values would charge the row for the table's error.
     let seen = values
         .iter()
@@ -281,18 +281,18 @@ fn assert_nontrivial(quant: QuantKind, w: &[f32]) {
         .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
     assert!(
         w.iter().all(|v| v.is_finite()),
-        "{quant:?}: wzorzec CPU dał wartość nieskończoną — maska bajtów nie wystarcza dla tego układu"
+        "{quant:?}: wzorzec CPU dał wartość nieskończoną - maska bajtów nie wystarcza dla tego układu"
     );
     assert!(
         hi - lo > 1e-6,
-        "{quant:?}: wzorzec CPU dał macierz stałą ({lo}..{hi}) — ten test by nic nie sprawdził"
+        "{quant:?}: wzorzec CPU dał macierz stałą ({lo}..{hi}) - ten test by nic nie sprawdził"
     );
 }
 
 /// Every row of the table computes the format it names.
 ///
 /// Three passes per format, because the table has three families and a row can
-/// be right in one and wrong in another — which is exactly the failure that
+/// be right in one and wrong in another - which is exactly the failure that
 /// put this table here: Q4_K used to reach a different kernel through the
 /// decode path than through the batch one.
 #[test]
@@ -394,8 +394,8 @@ fn every_format_agrees_with_the_cpu_reference() {
             head * 100.0,
             gemm * 100.0
         );
-        // Loose enough for two roundings of the same formula — the kernels
-        // accumulate in f16 or int8 where the reference stays in f32 — and far
+        // Loose enough for two roundings of the same formula - the kernels
+        // accumulate in f16 or int8 where the reference stays in f32 - and far
         // tighter than a row reaching the wrong format, which misreads the
         // block layout and lands orders of magnitude away.
         //
@@ -407,8 +407,8 @@ fn every_format_agrees_with_the_cpu_reference() {
         // 3–5% of row spread whatever the length of the dot product (measured
         // 5,0% at K=256, 5,0% at 512, 3,6% at 1024), because there is nothing
         // in random data for the exponent to exploit. On a real checkpoint the
-        // same route measures 0,56% — see the Bielik comparison in
-        // `forge-model` — so this bound describes the fixture's regime and not
+        // same route measures 0,56% - see the Bielik comparison in
+        // `forge-model` - so this bound describes the fixture's regime and not
         // the model's.
         for (family, err) in [("GEMV", gemv), ("głowa", head), ("GEMM", gemm)] {
             let bound = if family == "GEMM" && SECOND_FORM.contains(&quant) {

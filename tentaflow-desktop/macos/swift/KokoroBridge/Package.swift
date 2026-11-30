@@ -22,10 +22,10 @@ let package = Package(
     ],
     dependencies: [
         // Native MLX Kokoro vendored jako KokoroSwiftLocal (ta sama tresc co
-        // mlalma/kokoro-ios 1.0.9, ale z poprawnym MLXFast dep — upstream
+        // mlalma/kokoro-ios 1.0.9, ale z poprawnym MLXFast dep - upstream
         // 1.0.9 importowal MLXFast bez deklarowania zaleznosci, co lamie
         // budowanie spod naszego packagea). MisakiSwift i MLXUtilsLibrary
-        // zostaly jako zewnetrzne dep — sa OK.
+        // zostaly jako zewnetrzne dep - sa OK.
         // Same fork and revision as MLXBridge and the iOS app's root pin: one
         // mlx-swift per binary. A revision requirement from this root (and from
         // the local MisakiSwift) overrides MLXUtilsLibrary's version requirement

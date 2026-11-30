@@ -3,7 +3,7 @@
 // Description: The two quantum screens painting under happy-dom: the circuit
 // Studio skeleton (Q07) and the notebook cell column (Q06). The browser
 // simulator may or may not be built, and its absence is one of the states these
-// screens must render honestly — so the assertions cover the markup contract
+// screens must render honestly - so the assertions cover the markup contract
 // (one toolbar, the mockup's two-column layout, the components instead of raw
 // controls) and the absence of every tier that has no backend.
 // =============================================================================
@@ -21,7 +21,7 @@ const {
 const { updateCell } = await import('./cells.js');
 const { makeGate } = await import('../../components/tf-quantum-circuit.js');
 
-// h q[0]; cx q[0], q[1]; c = measure q; — the same fixture the component tests
+// h q[0]; cx q[0], q[1]; c = measure q; - the same fixture the component tests
 // use, so a grid assertion here means the same thing there.
 const gate = (id, qubits) => ({ kind: { Gate: { gate: makeGate(id, []), qubits } }, conditions: [] });
 const BELL = {
@@ -51,7 +51,7 @@ const CELLS = [
 ];
 
 // What `Target::List` answers on a two-node fleet: the browser, Core here, and
-// Core on the other node — which is listed and refused, with the reason on the
+// Core on the other node - which is listed and refused, with the reason on the
 // row, exactly as `tentaquant/targets.rs` writes it.
 const TARGETS = [
   {
@@ -181,7 +181,7 @@ async function until(predicate, what) {
 }
 
 // ---------------------------------------------------------------------------
-// Q07 — the Studio
+// Q07 - the Studio
 // ---------------------------------------------------------------------------
 
 test('the Studio draws one toolbar, the circuit and the state panel of the mockup', () => {
@@ -274,7 +274,7 @@ test('a T1 run streams its histogram and its keyframes into the panel', async ()
   assert.equal(host.querySelector('#tq-studio-state-tier').textContent, 'T1 · Core');
   assert.equal(host.querySelector('#tq-studio-amps').bundle[STATE_MIME].top.length, 1);
   // The distribution the frame carried is drawn next to the state it belongs
-  // to — the measured counts of the run stay in their own card below.
+  // to - the measured counts of the run stay in their own card below.
   assert.equal(host.querySelector('#tq-studio-kf-probs').hidden, false);
   assert.deepEqual(host.querySelector('#tq-studio-kf-hist').bundle[COUNTS_MIME].counts, { '00': 0.5 });
   assert.equal(host.querySelectorAll('#tq-studio-bloch tf-bloch-sphere').length, 2);
@@ -468,7 +468,7 @@ test('the Studio reports the browser simulator exactly when this build lacks it'
   cleanup();
 });
 
-test('a status banner outlives a mode switch — the state panel does not own it', async () => {
+test('a status banner outlives a mode switch - the state panel does not own it', async () => {
   const screen = fakeScreen();
   const host = window.document.createElement('div');
   screen.root.appendChild(host);
@@ -507,7 +507,7 @@ test('the run button counts its shots through the plural forms', () => {
   const host = window.document.createElement('div');
   screen.root.appendChild(host);
   const view = drawStudio(screen, host);
-  // 1024 ends in 24, so Polish takes the "few" form — the reason plurals go
+  // 1024 ends in 24, so Polish takes the "few" form - the reason plurals go
   // through i18n and never through concatenation (CLAUDE.md rule 8).
   assert.equal(host.querySelector('#tq-studio-run').getAttribute('label'), 'Uruchom 1024 shoty');
   screen.studio.shots = 1;
@@ -520,7 +520,7 @@ test('the run button counts its shots through the plural forms', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Q06 — the notebook
+// Q06 - the notebook
 // ---------------------------------------------------------------------------
 
 test('the notebook draws its cells beside the state panel, with add bars between them', async () => {
@@ -579,7 +579,7 @@ test('a circuit cell run on T1 shows its run and moves the panel onto the record
   assert.match(out.textContent, /Otwórz run/);
 
   // The panel follows the last circuit cell, so it is now showing the frames a
-  // node recorded — with the slider that steps between them.
+  // node recorded - with the slider that steps between them.
   assert.equal(host.querySelector('#tq-nb-steps').hidden, false);
   assert.match(host.querySelector('#tq-nb-step-value').textContent, /klatka 1 \/ 1 · H q0/);
   assert.equal(host.querySelectorAll('#tq-nb-bloch tf-bloch-sphere').length, 2);
@@ -608,7 +608,7 @@ test('leaving the notebook mid-run releases the cell that was waiting for it', a
   const running = view.run(id);
   await until(() => screen.subscriptions.length, 'the run stream');
   // Leaving the notebook stops the session without it ever reporting an end, so
-  // nothing but the view itself can release the waiter — and a waiter left
+  // nothing but the view itself can release the waiter - and a waiter left
   // pending stalls "Uruchom wszystko" halfway and holds the closed view, its
   // DOM and the screen behind it.
   view.dispose();
@@ -710,7 +710,7 @@ test('a cell kind this build cannot draw is shown as such and survives a save', 
 });
 
 // ---------------------------------------------------------------------------
-// Q07 — the panel follows the circuit
+// Q07 - the panel follows the circuit
 // ---------------------------------------------------------------------------
 
 test('a new circuit takes the previous circuit’s histogram off the screen', async () => {
@@ -726,7 +726,7 @@ test('a new circuit takes the previous circuit’s histogram off the screen', as
   assert.ok(counts.bundle[COUNTS_MIME], 'the fixture is the bundle the run writes');
   await view.rebuildSimulator();
   assert.equal(view.counts, null, 'the model drops the shots');
-  assert.equal(counts.bundle, null, 'and so does the card — nothing claims to be this circuit’s result');
+  assert.equal(counts.bundle, null, 'and so does the card - nothing claims to be this circuit’s result');
   cleanup();
 });
 
@@ -791,7 +791,7 @@ test('the gate card names the selected operation and offers its two edits', () =
   assert.ok(host.querySelector('[data-act="gate-duplicate"]'));
   assert.ok(host.querySelector('[data-act="gate-delete"]'));
 
-  // Several gates at once: one delete, no duplicate — the copy of a selection
+  // Several gates at once: one delete, no duplicate - the copy of a selection
   // is not an operation the grid defines.
   view.selection = [0, 1];
   view.paintGate();
@@ -860,7 +860,7 @@ test('a state too wide to list says so instead of copying it out of wasm', () =>
   assert.ok(amps.bundle[STATE_MIME], 'the amplitudes are the panel’s own bundle');
   assert.equal(view.sim.copies, 1);
 
-  // One qubit over the ceiling: at 24 — the width the target select promises —
+  // One qubit over the ceiling: at 24 - the width the target select promises -
   // a single repaint would copy 268 MB and build ~16.7M row objects, 60 times a
   // second while the evolution plays.
   const numQubits = MAX_LIVE_STATE_QUBITS + 1;
@@ -929,7 +929,7 @@ test('the saved-at label comes back when an edit is undone', async () => {
   view.markDirty();
   assert.equal(label(), 'niezapisane zmiany');
 
-  // Typing the character away again leaves the notebook clean — and the label
+  // Typing the character away again leaves the notebook clean - and the label
   // has to say so, not keep the warning until the next full redraw.
   view.cells = updateCell(view.cells, id, { source: original });
   view.markDirty();
@@ -939,10 +939,10 @@ test('the saved-at label comes back when an edit is undone', async () => {
 });
 
 // ---------------------------------------------------------------------------
-// Unsaved cells — this view object is the only copy until a save lands
+// Unsaved cells - this view object is the only copy until a save lands
 // ---------------------------------------------------------------------------
 
-/// Answers the leave dialog. The button has to exist — that is asserted — but
+/// Answers the leave dialog. The button has to exist - that is asserted - but
 /// the answer is delivered as tf-window's `action` event rather than a click on
 /// it: happy-dom does not retarget a light-DOM click into the shadow ancestors
 /// of the slot the button is assigned to, so the component's own footer
@@ -957,7 +957,7 @@ async function answerLeave(action) {
   return win;
 }
 
-/// A notebook with one edited markdown cell — the state a tab click may not
+/// A notebook with one edited markdown cell - the state a tab click may not
 /// throw away.
 async function dirtyNotebook(over = {}) {
   const screen = fakeScreen({ projectTab: 'notebook', ...over });
@@ -975,7 +975,7 @@ const saves = (screen) => screen.requests.filter(([kind]) => kind === 'tentaQuan
 test('leaving a dirty notebook asks first, and cancelling keeps every edit', async () => {
   const { screen, view } = await dirtyNotebook();
   // The screen asks through this handle before it disposes the view (a project
-  // tab, the breadcrumb, closing the project — all end in the same dispose).
+  // tab, the breadcrumb, closing the project - all end in the same dispose).
   assert.equal(typeof screen.projectViewGuard, 'function');
 
   const leaving = screen.projectViewGuard();
@@ -1049,7 +1049,7 @@ test('Escape on the leave dialog answers “stay” instead of leaving the scree
   );
   // Escape closes a tf-window without ever emitting an action, so a promise
   // that only the footer can settle would never resolve and every caller of
-  // this guard — a project tab, the breadcrumb — would hang on it.
+  // this guard - a project tab, the breadcrumb - would hang on it.
   pressEscape();
   assert.equal(await leaving, false, 'the screen stays on the notebook');
   assert.match(view.cells[0].source, /wersja robocza/, 'and the edit survives');
@@ -1108,7 +1108,7 @@ test('the picker answers with the notebook that was chosen, read after it closed
   cleanup();
 });
 
-test('the project tab carries the unsaved dot — the toolbar label leaves with the panel', async () => {
+test('the project tab carries the unsaved dot - the toolbar label leaves with the panel', async () => {
   const screen = fakeScreen({ projectTab: 'notebook' });
   // The shell the notebook is drawn into: the tab bar outlives the panel.
   screen.root.innerHTML = `
@@ -1172,7 +1172,7 @@ test('a new markdown cell opens in its editor instead of an empty preview', asyn
 });
 
 // ---------------------------------------------------------------------------
-// Plan §13.5 — a phone reads, it does not edit
+// Plan §13.5 - a phone reads, it does not edit
 // ---------------------------------------------------------------------------
 
 test('below the editing breakpoint the Studio is a preview, whatever the role says', () => {
@@ -1206,7 +1206,7 @@ test('below the editing breakpoint the notebook drops its editing bars', async (
   assert.equal(host.querySelectorAll('.add-cell').length, 0, 'no cell is added with a thumb');
   assert.ok(host.querySelector('.cell [data-act="delete"]').hasAttribute('disabled'));
   assert.ok(host.querySelector('[data-act="save"]').hasAttribute('disabled'));
-  // Reading and running the browser tier stay available — that is the point.
+  // Reading and running the browser tier stay available - that is the point.
   assert.equal(host.querySelector('.cell [data-act="run"]').hasAttribute('disabled'), false);
 
   view.setEditable(true);

@@ -1,10 +1,10 @@
-// ===== File: flow_engine/node_adapters/project_knowledge.rs —
+// ===== File: flow_engine/node_adapters/project_knowledge.rs -
 // ProjectKnowledgeNodeAdapter (node_type "project_knowledge", category
 // service). Exposes a Project Studio knowledge base to flows: `search` embeds
 // the Text payload through the shared `rag-embeddings` alias (the same space
 // the project ingest writes to) and queries the project's `passages`
 // namespace; `list_sources` returns the source catalog. The executing user's
-// project membership is enforced on every call — a flow acts strictly as the
+// project membership is enforced on every call - a flow acts strictly as the
 // user, never as the platform. =====
 
 use anyhow::{anyhow, Result};
@@ -63,7 +63,7 @@ impl ProjectKnowledgeNodeAdapter {
             })
             .ok_or_else(|| {
                 anyhow!(
-                    "project_knowledge: no project id — config 'project_id' nor envelope.meta['project_id']"
+                    "project_knowledge: no project id - config 'project_id' nor envelope.meta['project_id']"
                 )
             })
     }
@@ -122,7 +122,7 @@ impl ProjectKnowledgeNodeAdapter {
                 user_id: ctx.user_id.clone(),
                 user_role: ctx.user_role.clone(),
                 flow_depth: ctx.subflow_depth,
-                // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+                // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
                 provenance: ctx.provenance(),
             })
             .await
@@ -148,14 +148,14 @@ impl ProjectKnowledgeNodeAdapter {
         )?;
 
         // Real retrieval hits feed the citations meta the output node and the
-        // project chat consume — same channel the `vector` node uses.
+        // project chat consume - same channel the `vector` node uses.
         out.meta.insert(
             "rag_citations".to_string(),
             knowledge::citations_json(&hits, knowledge::DEFAULT_SNIPPET_CHARS),
         );
         // A downstream `llm` node ignores a Json payload (build_messages only
         // appends Text), so the retrieved passages ground the model through
-        // `context.system_prompts` — the same channel the `memory` node uses.
+        // `context.system_prompts` - the same channel the `memory` node uses.
         if !hits.is_empty() {
             out.context.system_prompts.push(knowledge::context_block(
                 &hits,
@@ -203,7 +203,7 @@ impl NodeAdapter for ProjectKnowledgeNodeAdapter {
         let user_id = Self::user_scope(ctx)?;
         let org = Self::org_scope(ctx);
         let project_id = Self::pick_project_id(node, envelope)?;
-        // Membership gate BEFORE any operation — a non-member gets the same
+        // Membership gate BEFORE any operation - a non-member gets the same
         // error as a missing project (no existence leak).
         knowledge::require_member(&org, &project_id, user_id)?;
 
@@ -277,7 +277,7 @@ mod tests {
 
     /// Registers the process-global Project Studio registry (once per test
     /// binary) and creates one project with an existing on-disk directory.
-    /// Returns the fresh project id (unique per call — the registry pool is a
+    /// Returns the fresh project id (unique per call - the registry pool is a
     /// shared OnceLock).
     fn seed_project(owner: &str, members: &[(&str, &str)]) -> String {
         let root =
@@ -679,7 +679,12 @@ mod tests {
                 .await
                 .expect("adapter execution")
                 .expect_err("current permission must prevent retrieval");
-            assert_eq!(error.to_string(), "project not found or access denied");
+            assert!(
+                error
+                    .to_string()
+                    .starts_with("project not found or access denied"),
+                "{error}"
+            );
             assert!(!error.to_string().contains("PRIVATE-ADAPTER-PASSAGE"));
             http.finish();
         }

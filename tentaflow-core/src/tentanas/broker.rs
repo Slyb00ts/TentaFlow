@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/broker.rs — the ONLY place TentaNas runs a system command
+// File: tentanas/broker.rs - the ONLY place TentaNas runs a system command
 //       (plan-02 §3.2). Two entry points:
 //
 //       run_unprivileged  argv as the core user, for reads that need no root
@@ -86,7 +86,7 @@ impl CommandOutput {
     }
 }
 
-/// Which privilege channel answered — surfaced in job logs so an admin can
+/// Which privilege channel answered - surfaced in job logs so an admin can
 /// tell "the helper did it" from "the typed password did it".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
@@ -116,7 +116,7 @@ async fn wait_output(
         Err(_) => {
             // Children spawned here carry `kill_on_drop`; a `sudo -S` child
             // from the elevation runner does not, and killing the sudo
-            // wrapper would leave the root process anyway — it finishes on
+            // wrapper would leave the root process anyway - it finishes on
             // its own and the OS reaps it.
             return Err(BrokerError::Timeout {
                 program: program.to_string(),
@@ -132,7 +132,7 @@ async fn wait_output(
 }
 
 /// Runs `program args…` as the core user with a sanitized locale. Non-zero
-/// exit is NOT an error here — probes decide what an exit code means.
+/// exit is NOT an error here - probes decide what an exit code means.
 pub async fn run_unprivileged(
     program: &str,
     args: &[&str],
@@ -151,7 +151,7 @@ pub async fn run_unprivileged(
 }
 
 /// Turns a non-zero exit into `BrokerError::Exit`. Callers whose tool uses
-/// the exit code as a bitmask (smartctl) do NOT go through this — they keep
+/// the exit code as a bitmask (smartctl) do NOT go through this - they keep
 /// the output and read the bits themselves.
 pub fn require_success(program: &str, out: CommandOutput) -> Result<CommandOutput, BrokerError> {
     if out.success() {
@@ -167,7 +167,7 @@ pub fn require_success(program: &str, out: CommandOutput) -> Result<CommandOutpu
 
 /// Runs one catalog command as root. `explicit` is a password sent with the
 /// request (used once, never stored); otherwise the node's configured channel
-/// decides. Returns the output (whatever its exit code — smartctl's is a
+/// decides. Returns the output (whatever its exit code - smartctl's is a
 /// bitmask) and the channel that produced it; a refused channel is an error.
 pub async fn run_privileged(
     db: &DbPool,
@@ -209,7 +209,7 @@ fn catalog(error: tentanas_helper::CatalogError) -> BrokerError {
 /// The helper binary a builtin entry can be run through: the provisioned one,
 /// or the copy shipped next to the core binary. Mode B has nothing installed,
 /// but running OUR binary under `sudo -S` with the admin's password is still
-/// mode B — nothing persistent is granted, every invocation is authorized.
+/// mode B - nothing persistent is granted, every invocation is authorized.
 fn helper_binary() -> Result<String, BrokerError> {
     for candidate in [
         std::path::PathBuf::from(tentanas_helper::HELPER_INSTALL_PATH),
@@ -295,7 +295,7 @@ async fn run_with_stdin(
 /// Runs one catalog command as root with a password the operator has just
 /// typed, for a surface outside TentaNas (the agent sandbox repair). There is
 /// no TentaNas instance behind it, so there is no configured channel to fall
-/// back on and no instance tally to count it in — the catalog, the payload
+/// back on and no instance tally to count it in - the catalog, the payload
 /// check and `sudo -S` are exactly the TentaNas explicit path.
 pub async fn run_with_password(
     command: &HelperCommand,
@@ -338,7 +338,7 @@ async fn explicit_channel(
 ///
 /// `key` appends raw key material after the password line. `sudo -S` reads the
 /// password one byte at a time and stops at the newline, so what follows stays
-/// in the pipe for the child it execs — that is how `zfs load-key` reaches
+/// in the pipe for the child it execs - that is how `zfs load-key` reaches
 /// `keylocation=prompt` without the key ever touching a file or an argv.
 async fn sudo_argv(
     token: &ElevationToken,
@@ -395,7 +395,7 @@ async fn sudo_argv(
 /// line on stdin; the helper resolves it against the same catalog. `key` is
 /// appended after that line and the helper forwards it to the tool or to the
 /// builtin. `token` picks the mode: `None` is mode A's passwordless
-/// `sudo -n`, `Some` is `sudo -S` with the password on the first line —
+/// `sudo -n`, `Some` is `sudo -S` with the password on the first line -
 /// `sudo -S` stops reading at that newline, so the command line and its
 /// payload stay in the pipe for the helper it execs.
 // ----- the version gate: an Elastic command never reaches a helper of another
@@ -471,8 +471,8 @@ pub fn forget_helper_version() {
 ///
 /// SCOPE, deliberately: the ZFS/zpool guards and the share writers are not
 /// gated. They are single commands with a stable argv contract, and the one
-/// thing an older helper does differently with them — reading the Elastic
-/// journals to decide a guard — already fails CLOSED there, because a journal
+/// thing an older helper does differently with them - reading the Elastic
+/// journals to decide a guard - already fails CLOSED there, because a journal
 /// it cannot parse makes it refuse by name. An Elastic operation is the
 /// opposite: an older helper accepts the command and performs an older
 /// sequence (0.12.0 still entered a service Hold for a mover and remounted the
@@ -485,7 +485,7 @@ fn is_elastic(command: &HelperCommand) -> bool {
 }
 
 /// Whether this command WRITES an iSCSI or NVMe-oF target's allowlist or
-/// sessions — the commands whose behaviour a security fix changes inside the
+/// sessions - the commands whose behaviour a security fix changes inside the
 /// helper (0.17.1: an open TPG getting an allowlist is rebuilt, or the ACLs
 /// LIO cached for its former clients keep letting them in). An older helper
 /// accepts them and silently leaves that hole open, so they are gated like
@@ -493,7 +493,7 @@ fn is_elastic(command: &HelperCommand) -> bool {
 ///
 /// NOT the removals (`iscsi_target_remove`, `nvmet_subsystem_remove`): the
 /// delete path drops the row before it calls the helper, so a refused
-/// removal would leave a live export the app no longer knows about — and an
+/// removal would leave a live export the app no longer knows about - and an
 /// older helper removes a target the same way. NOT the session read either.
 fn is_target_write(command: &HelperCommand) -> bool {
     matches!(
@@ -511,7 +511,7 @@ fn is_version_gated(command: &HelperCommand) -> bool {
 ///
 /// UNKNOWN REFUSES, and that is the point of the third arm: a probe that fails
 /// is not evidence that the helper is fine, and the failure modes that produce
-/// it — the file is gone, it is not executable, it hangs — are exactly the ones
+/// it - the file is gone, it is not executable, it hangs - are exactly the ones
 /// where running it blind is worst. An older helper is refused for the same
 /// reason as a newer one: neither speaks this core's sequence.
 fn version_gate(command: &HelperCommand, installed: Option<&str>) -> Result<(), BrokerError> {
@@ -529,7 +529,7 @@ fn version_gate(command: &HelperCommand, installed: Option<&str>) -> Result<(), 
                 "helper_version_mismatch",
                 format!(
                     "The installed helper is version {version} and this core needs {expected}. \
-                     Nothing was started — grant the system privileges again (TentaNas → \
+                     Nothing was started - grant the system privileges again (TentaNas → \
                      Environment → privilege channel) to install the matching helper."
                 ),
             )
@@ -542,7 +542,7 @@ fn version_gate(command: &HelperCommand, installed: Option<&str>) -> Result<(), 
                 "helper_version_unknown",
                 format!(
                     "The installed helper's version could not be read (this core needs \
-                     {expected}). Nothing was started — grant the system privileges again \
+                     {expected}). Nothing was started - grant the system privileges again \
                      (TentaNas → Environment → privilege channel)."
                 ),
             )
@@ -578,7 +578,7 @@ async fn through_helper(
     timeout: Duration,
 ) -> Result<CommandOutput, BrokerError> {
     // THE VERSION GATE, here because this is the only function that execs a
-    // helper builtin and the only one that knows WHICH binary will run — the
+    // helper builtin and the only one that knows WHICH binary will run - the
     // provisioned one, or the copy beside the core in mode B. Every Elastic
     // caller passes through it: the manual handlers, the scheduled passes, the
     // automatic mover, the startup restores and the privileged reads that are
@@ -694,7 +694,7 @@ mod tests {
     /// core necessarily runs against the previous helper until someone
     /// re-provisions. In that window the automatic mover fires on cadence, and
     /// a 0.12.0 helper still entered a service Hold and remounted the union
-    /// read-only for it — while this core no longer carries the release for
+    /// read-only for it - while this core no longer carries the release for
     /// that Hold, because it moved into the helper. Unattended, that is the
     /// freeze this whole series removed.
     #[test]
@@ -706,7 +706,7 @@ mod tests {
         version_gate(&elastic, Some(tentanas_helper::VERSION)).expect("the matching helper runs");
 
         // An OLDER helper is refused, and the refusal names both versions and
-        // the remedy — an admin who is not told cannot fix it.
+        // the remedy - an admin who is not told cannot fix it.
         let older = version_gate(&elastic, Some("0.12.0")).expect_err("an older helper is refused");
         let BrokerError::HelperVersion(why) = &older else {
             panic!("the refusal has to be its own error: {older:?}")
@@ -734,7 +734,7 @@ mod tests {
         assert!(why.contains(HELPER_VERSION_MARKER), "{why}");
 
         // NOT an Elastic command: the share writers and the ZFS guards keep
-        // working on an older helper, deliberately — a single command with a
+        // working on an older helper, deliberately - a single command with a
         // stable argv, and the one thing an older helper does differently with
         // them (reading an Elastic journal it cannot parse) already fails
         // closed on its own side.
@@ -790,11 +790,18 @@ mod tests {
             .find("async fn through_helper(")
             .expect("through_helper moved or was renamed");
         let body = &SOURCE[start..];
-        let gate = body.find("version_gate(command,").expect("the exec path does not ask the gate");
-        let sudo = body.find("Command::new(\"sudo\")").expect("through_helper no longer execs sudo");
-        assert!(gate < sudo, "the gate has to run BEFORE the command is built");
-        // And it is the only exec of a helper builtin: every channel arm — a
-        // one-shot password, the passwordless helper, the armed password —
+        let gate = body
+            .find("version_gate(command,")
+            .expect("the exec path does not ask the gate");
+        let sudo = body
+            .find("Command::new(\"sudo\")")
+            .expect("through_helper no longer execs sudo");
+        assert!(
+            gate < sudo,
+            "the gate has to run BEFORE the command is built"
+        );
+        // And it is the only exec of a helper builtin: every channel arm - a
+        // one-shot password, the passwordless helper, the armed password -
         // funnels through this one function, so one gate covers them all. The
         // count is over PRODUCTION source only (this module's own text mentions
         // the name too), and it is three call sites plus the definition.
@@ -825,8 +832,8 @@ mod tests {
         );
         assert_eq!(cached_version(path, now + VERSION_PROBE_TTL), None, "a stale entry is unknown");
 
-        // A FAILED probe is cached too — otherwise a broken binary would be
-        // re-executed every tick — and it stays "unknown", which refuses.
+        // A FAILED probe is cached too - otherwise a broken binary would be
+        // re-executed every tick - and it stays "unknown", which refuses.
         remember_version(path, None, now);
         assert_eq!(cached_version(path, now), Some(None));
 
@@ -859,7 +866,7 @@ fn recorded_channel(db: &DbPool) -> bool {
 /// every privileged command a job sends on that node is recorded with its
 /// stdin payload (the generated smb.conf include, /etc/exports) and answers
 /// success, and nothing reaches the host. It exists so a job can be run
-/// end to end — the real apply, the real sweep, the real job — without root.
+/// end to end - the real apply, the real sweep, the real job - without root.
 #[cfg(test)]
 pub mod test_channel {
     use std::collections::HashMap;
@@ -874,9 +881,9 @@ pub mod test_channel {
     pub struct Recorder {
         pub calls: Mutex<Vec<(String, Option<String>)>>,
         /// Commands (by `cmd` name) that answer as a FAILED helper run with
-        /// this stderr instead of success — how a test drives an error path.
+        /// this stderr instead of success - how a test drives an error path.
         pub failing: Mutex<HashMap<String, String>>,
-        /// Commands (by `cmd` name) that succeed with this stdout — how a
+        /// Commands (by `cmd` name) that succeed with this stdout - how a
         /// test hands the core the lines a helper run prints.
         pub stdout: Mutex<HashMap<String, String>>,
     }

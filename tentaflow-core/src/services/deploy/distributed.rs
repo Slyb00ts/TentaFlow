@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: services/deploy/distributed.rs
-// Opis: Per-node distributed (multi-node tensor-parallel) deploy — buduje
+// Opis: Per-node distributed (multi-node tensor-parallel) deploy - buduje
 //       komendy `ray start ... && vllm serve ...` (z pelnym shell-quotingiem),
 //       NCCL/RoCE env i `user_config` sterujacy istniejacym potokiem `deploy()`
 //       (docker host-network). Dostarcza tez preflight portow/stale-Ray oraz
@@ -12,7 +12,7 @@
 use serde_json::{json, Map, Value};
 use tentaflow_protocol::mesh::DistributedDeploySpec;
 
-/// Deterministyczna nazwa kontenera distributed-czlonka — identyczna konwencja
+/// Deterministyczna nazwa kontenera distributed-czlonka - identyczna konwencja
 /// co single-node (`tentaflow-<engine>-<port>`), zeby `deploy::stop()` mogl ja
 /// odtworzyc z `engine_id` + `runtime_port` przy teardownie/shutdownie.
 pub fn container_name(engine_id: &str, port: u16) -> String {
@@ -21,7 +21,7 @@ pub fn container_name(engine_id: &str, port: u16) -> String {
 
 /// Czy wiersz serwisu jest czlonkiem distributed-deploymentu (config_json niesie
 /// blok `_distributed`). Takich wierszy NIE wolno kasowac pojedynczo z listy
-/// serwisow (lokalnie ani przez mesh `ServiceDeleteRemote`) — usuniecie workera
+/// serwisow (lokalnie ani przez mesh `ServiceDeleteRemote`) - usuniecie workera
 /// zabija rank calego klastra TP, ktory serwuje na INNYM nodzie. Jedyna legalna
 /// sciezka usuniecia to stop deploymentu klastra (`stop_distributed`), ktora
 /// kasuje wiersze bezposrednio w repo, z pominieciem tego guardu.
@@ -46,7 +46,7 @@ fn member_deployment_id(config_json: &str) -> Option<String> {
 /// Czy deployment wiersza-czlonka jest AKTYWNY z perspektywy TEGO noda: lokalny
 /// kontener z etykieta deploymentu nadal istnieje LUB (na koordynatorze) rekord
 /// `cluster_deployments` jest deploying/running. Osierocony wiersz po deployu,
-/// ktorego nikt juz nie zna (rekord skasowany, kontener zniknal), zwraca false —
+/// ktorego nikt juz nie zna (rekord skasowany, kontener zniknal), zwraca false -
 /// wtedy delete-guard przepuszcza sprzatanie z listy serwisow. Brak id w config
 /// = fail-closed (true), zeby uszkodzony wiersz zywego klastra nie byl kasowalny.
 pub async fn distributed_member_deployment_active(
@@ -93,7 +93,7 @@ pub fn endpoint_url_for(spec: &DistributedDeploySpec) -> Option<String> {
 
 /// POSIX single-quote escaping. Zawija `s` w `'...'`, a kazdy `'` zamienia na
 /// `'\''`. Neutralizuje WSZYSTKIE metaznaki powloki (`;`, `$()`, backtick, `&&`,
-/// spacje), wiec wartosc nie moze wyrwac sie z `sh -c` (OWASP A03 — komenda leci
+/// spacje), wiec wartosc nie moze wyrwac sie z `sh -c` (OWASP A03 - komenda leci
 /// do uprzywilejowanego kontenera host-net/RDMA).
 fn sh_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
@@ -124,7 +124,7 @@ pub enum ClusterMode {
 impl ClusterMode {
     /// Natywny multi-node silnika, bez Raya. Orkiestracja jest wtedy identyczna
     /// dla obu dialektow: worker startuje OD RAZU pelna komende i blokuje sie na
-    /// masterze, a koordynator odpala rank 0 na samym koncu — wiec fazy Ray (GCS,
+    /// masterze, a koordynator odpala rank 0 na samym koncu - wiec fazy Ray (GCS,
     /// gate ClusterReady) nie maja czego sondowac i sa pomijane.
     pub fn is_native_mp(self) -> bool {
         matches!(self, ClusterMode::VllmMp | ClusterMode::SglangMp)
@@ -143,7 +143,7 @@ pub fn cluster_mode(engine_id: &str) -> ClusterMode {
     }
 }
 
-/// Rank czlonka w trybie natywnego mp — koordynator wstrzykuje `_mp_node_rank` do
+/// Rank czlonka w trybie natywnego mp - koordynator wstrzykuje `_mp_node_rank` do
 /// `config_json` spec-a (head=0, workery 1..). Brak klucza = blad (spec zbudowany
 /// przez koordynatora bez rankow nie moze odpalic `--node-rank`).
 fn mp_node_rank(spec: &DistributedDeploySpec) -> Result<u32, String> {
@@ -160,13 +160,13 @@ fn mp_node_rank(spec: &DistributedDeploySpec) -> Result<u32, String> {
 /// `num_speculative_tokens` MUSI rownac sie `dspark_block_size` z config.json
 /// checkpointu, wiec przychodzi z PRESETU, nie z tej funkcji: preview ma 5, a
 /// 0731 deklaruje 7. Blok krotszy niz zadeklarowany daje BLEDNE wyjscie, wiec
-/// wczesniejsze zaszyte 3 leczylo objaw garblingu jego wlasna przyczyna —
+/// wczesniejsze zaszyte 3 leczylo objaw garblingu jego wlasna przyczyna -
 /// wlasciwym lekarstwem jest probabilistyczny draft przy PELNYM bloku.
 /// `--max-num-seqs`/`--max-cudagraph-capture-size` mozna nadpisac przez
 /// `vllm_args` (argparse: ostatnie wystapienie wygrywa).
 fn vllm_mp_engine_args(engine_id: &str, spec_num_tokens: Option<u32>) -> Vec<String> {
     // `vllm-dspark` (prebuilt fork) i `vllm-dspark-src` (vLLM 0.26 ze zrodel)
-    // serwuja ten sam checkpoint tym samym dialektem — profil jest wspolny.
+    // serwuja ten sam checkpoint tym samym dialektem - profil jest wspolny.
     if !matches!(engine_id, "vllm-dspark" | "vllm-dspark-src") {
         return Vec::new();
     }
@@ -181,7 +181,7 @@ fn vllm_mp_engine_args(engine_id: &str, spec_num_tokens: Option<u32>) -> Vec<Str
         "--block-size",
         "256",
         // Przy 12 pula KV wychodzila -25 GiB ("No available memory for the cache
-        // blocks") — capture CUDA-graph rosnie z glebokoscia draftu, a na Sparku
+        // blocks") - capture CUDA-graph rosnie z glebokoscia draftu, a na Sparku
         // idzie z tej samej pamieci unified co wagi.
         "--max-num-seqs",
         "6",
@@ -222,26 +222,26 @@ fn vllm_mp_engine_args(engine_id: &str, spec_num_tokens: Option<u32>) -> Vec<Str
 ///
 /// Kazda z tych flag jest nosna na sm_121 i zadna nie wynika z domyslnych
 /// ustawien sglang:
-///   * `dsa` + `tilelang` — jedyny backend DSA z kernelem NoPE (`tail_dim == 0`).
+///   * `dsa` + `tilelang` - jedyny backend DSA z kernelem NoPE (`tail_dim == 0`).
 ///     GLM-5.3-Flash ma `qk_rope_head_dim = 0`, a `flashinfer_sparse_mla` zaklada
 ///     strone 448+64 z RoPE; warianty `flashmla_*` odpada `index_kpool = 4`.
-///   * `--kv-cache-dtype bfloat16` — TileLang na CUDA obsluguje TYLKO bf16-KV,
+///   * `--kv-cache-dtype bfloat16` - TileLang na CUDA obsluguje TYLKO bf16-KV,
 ///     a samo POMINIECIE flagi nie wystarcza: domyslka DSA wybiera fp8.
-///   * `--disable-shared-experts-fusion` — w tym checkpoincie kwantyzowane sa
+///   * `--disable-shared-experts-fusion` - w tym checkpoincie kwantyzowane sa
 ///     wylacznie eksperci ROUTOWANI; shared expert zostal w BF16, wiec fuzja
 ///     upakowalaby go do bufora NVFP4 i load pada na niezgodnosci ksztaltow.
-///   * `--moe-runner-backend flashinfer_cutlass` — runner NVFP4 sam wybiera
+///   * `--moe-runner-backend flashinfer_cutlass` - runner NVFP4 sam wybiera
 ///     backend datacenter-Blackwell dla `(12, 1)`; `marlin` tez dziala, ale jego
 ///     repack kosztuje ~19 GiB na rank, ktorych tu nie ma.
-///   * `--reasoning-parser glm45` — model otwiera blok rozumowania BEZ tagu
+///   * `--reasoning-parser glm45` - model otwiera blok rozumowania BEZ tagu
 ///     `<think>` (robi to chat template) i zamyka `</think>`. Bez parsera caly
 ///     slad rozumowania laduje w `content`, a `reasoning_content` zostaje null.
-///   * `--tool-call-parser glm47` — GLM-5.x ma inny format niz `glm` (4.5).
+///   * `--tool-call-parser glm47` - GLM-5.x ma inny format niz `glm` (4.5).
 ///     `glm` NIE zwraca bledu: konsumuje wywolanie i oddaje puste `content`
 ///     z `tool_calls: null`, czyli cicha utrata narzedzi.
 ///
 /// `--max-running-requests` jest tu, bo stan rekurencyjny 34 warstw KDA jest
-/// alokowany PER REQUEST i konkuruje z pula KV o te sama pamiec — przy zbyt
+/// alokowany PER REQUEST i konkuruje z pula KV o te sama pamiec - przy zbyt
 /// wysokiej wspolbieznosci sglang konczy na `max_num_reqs=0`. Nadpisywalny przez
 /// `vllm_args` (ostatnie wystapienie wygrywa).
 fn sglang_mp_engine_args(engine_id: &str) -> Vec<String> {
@@ -296,7 +296,7 @@ fn sglang_mp_engine_args(engine_id: &str) -> Vec<String> {
     .collect()
 }
 
-/// Pelna komenda `sglang.launch_server` w trybie sglang-mp — IDENTYCZNA na kazdym
+/// Pelna komenda `sglang.launch_server` w trybie sglang-mp - IDENTYCZNA na kazdym
 /// czlonku poza `--node-rank`. sglang nie ma odpowiednika `--headless`: serwer
 /// HTTP wystawia rank 0, pozostale ranki prowadza tylko swoje shardy TP.
 /// `--dist-init-addr` to ta sama para `ray_head_ip:dist_port` co master TCPStore
@@ -339,7 +339,7 @@ fn build_sglang_mp_serve_command(
     Ok(serve)
 }
 
-/// Pelna komenda `vllm serve` w trybie vllm-mp — IDENTYCZNA na kazdym czlonku
+/// Pelna komenda `vllm serve` w trybie vllm-mp - IDENTYCZNA na kazdym czlonku
 /// poza `--node-rank` i `--headless` (kontrakt natywnego multi-node vLLM).
 /// Master TCPStore = `ray_head_ip:dist_port` (ta sama para co tryb Ray, tylko
 /// konsumowana flagami zamiast przez GCS). KAZDY token jest shell-quote'owany
@@ -399,16 +399,16 @@ fn build_mp_serve_command(
 /// KAZDA interpolowana wartosc jest shell-quote'owana.
 ///
 /// WAZNE (ordering): head startuje TYLKO GCS Ray, po czym `sleep infinity` trzyma
-/// kontener przy zyciu. `vllm serve` NIE jest tu w lancuchu `&&` — gdyby byl,
+/// kontener przy zyciu. `vllm serve` NIE jest tu w lancuchu `&&` - gdyby byl,
 /// ruszylby od razu i ZABLOKOWAL czekajac na N GPU w klastrze Ray, ale worker
 /// dolacza dopiero pozniej → vLLM timeoutuje i head pada. Zamiast tego koordynator
 /// odpala `vllm serve` przez `docker exec` DOPIERO gdy `ray status` pokaze pelny
 /// klaster (patrz `build_serve_command`). Worker = ray join + `--block`.
 ///
 /// Tryby natywnego mp (bez Raya) zachowuja sie identycznie: worker startuje OD
-/// RAZU pelna komende z wlasnym `--node-rank` (worker-first — blokuje sie na
+/// RAZU pelna komende z wlasnym `--node-rank` (worker-first - blokuje sie na
 /// masterze), a head trzyma kontener na `sleep infinity`; komende rank-a 0
-/// (binduje master port) odpala koordynator przez `docker exec` w P5 — czyli
+/// (binduje master port) odpala koordynator przez `docker exec` w P5 - czyli
 /// dokladnie ostatni, jak wymaga tego mp init. vLLM dostaje `--headless` na
 /// workerach, sglang nie ma odpowiednika: tam HTTP wystawia po prostu rank 0.
 fn build_launch_command(spec: &DistributedDeploySpec) -> Result<String, String> {
@@ -505,7 +505,7 @@ pub fn build_serve_command(spec: &DistributedDeploySpec) -> Result<String, Strin
         maxlen = spec.max_model_len,
     );
     // DGX Spark: eager + no-flashinfer-autotune (sm_121). Jedno zrodlo prawdy z
-    // single-node (super::spark_engine_args) — cluster nie-Spark nic nie dostaje.
+    // single-node (super::spark_engine_args) - cluster nie-Spark nic nie dostaje.
     for a in super::spark_engine_args(&spec.engine_id) {
         serve.push(' ');
         serve.push_str(&a);
@@ -534,7 +534,7 @@ fn user_vllm_arg_tokens(spec: &DistributedDeploySpec) -> Result<Vec<String>, Str
     if raw.is_empty() {
         return Ok(Vec::new());
     }
-    shlex::split(&raw).ok_or_else(|| "vllm_args: niezbalansowane cudzyslowy".to_string())
+    shlex::split(&raw).ok_or_else(|| "vllm_args: niezbalansowane cudzysłowy".to_string())
 }
 
 /// NCCL/RoCE env (przepuszczone przez `apply_engine_env` → kontener). OBA twins
@@ -555,7 +555,7 @@ fn nccl_env(spec: &DistributedDeploySpec) -> Map<String, Value> {
     // na GB10 (sm_121a, brak prebuiltu), co blokuje faze profiling w TP init.
     // Dotyczy WYLACZNIE trybu Ray, czyli stockowego vLLM. Silniki mp jada na
     // obrazach per-model (vllm-dspark, sglang-glm53), ktore wypalaja wlasne,
-    // zweryfikowane ustawienia i maja prebuiltowe kernele dla sm_121 — a dla
+    // zweryfikowane ustawienia i maja prebuiltowe kernele dla sm_121 - a dla
     // sglang ta zmienna nie znaczy w ogole nic.
     if cluster_mode(&spec.engine_id) == ClusterMode::Ray {
         m.insert("VLLM_USE_FLASHINFER_SAMPLER".into(), json!("0"));
@@ -575,7 +575,7 @@ fn nccl_env(spec: &DistributedDeploySpec) -> Map<String, Value> {
 }
 
 // =============================================================================
-// P0 "ensure model" — head pobiera model do cache HF (jesli brak), potem
+// P0 "ensure model" - head pobiera model do cache HF (jesli brak), potem
 // koordynator przesyla snapshot na workery przez mesh (patrz `mesh_artifact`).
 // Layout cache = ten sam, ktory serwuje `vllm serve`: `HF_HUB_CACHE=/data/models`
 // (CONTAINER_MODELS_PATH) montowany z `models_root()` → snapshot lezy pod
@@ -599,9 +599,9 @@ fn repo_segment_is_safe(seg: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Czy `model_repo` ma bezpieczna postac HF repo id — DOKLADNIE `org/name` (jeden
+/// Czy `model_repo` ma bezpieczna postac HF repo id - DOKLADNIE `org/name` (jeden
 /// slash, oba segmenty niepuste i tylko `[A-Za-z0-9._-]`). Chroni komende pobierania
-/// (interpolacja do `python -c`) i sciezki cache przed path-traversal/injection —
+/// (interpolacja do `python -c`) i sciezki cache przed path-traversal/injection -
 /// zaden leading/trailing/multiple slash nie przechodzi.
 fn model_repo_is_safe(model_repo: &str) -> bool {
     let mut parts = model_repo.split('/');
@@ -613,7 +613,7 @@ fn model_repo_is_safe(model_repo: &str) -> bool {
 
 /// Czy `engine_id` jest bezpieczny do interpolacji w prefiks obrazu
 /// `tentaflow/{engine_id}` (peer steruje nim przy `EnsureModelLocal`). Allowlist
-/// `[a-z0-9-]`, niepusty — zaden separator sciezki/powloki nie przejdzie.
+/// `[a-z0-9-]`, niepusty - zaden separator sciezki/powloki nie przejdzie.
 fn engine_id_is_safe(engine_id: &str) -> bool {
     !engine_id.is_empty()
         && engine_id
@@ -640,7 +640,7 @@ fn snapshot_complete(dir: &Path) -> bool {
 }
 
 /// Sciezka KOMPLETNEGO snapshotu `model_repo` w lokalnym cache HF, albo `None`
-/// gdy brak/niekompletny. Rozwiazuje rewizje przez `refs/main`, a jak brak — bierze
+/// gdy brak/niekompletny. Rozwiazuje rewizje przez `refs/main`, a jak brak - bierze
 /// najnowszy katalog `snapshots/*`.
 pub fn model_snapshot_dir(model_repo: &str) -> Option<PathBuf> {
     if !model_repo_is_safe(model_repo) {
@@ -673,7 +673,7 @@ pub fn model_snapshot_dir(model_repo: &str) -> Option<PathBuf> {
     snapshot_complete(&candidate).then_some(candidate)
 }
 
-/// Upewnia sie, ze `model_repo` jest w lokalnym cache HF; jesli nie — pobiera go
+/// Upewnia sie, ze `model_repo` jest w lokalnym cache HF; jesli nie - pobiera go
 /// kontenerem silnika (`snapshot_download`) i zwraca sciezke snapshotu. `hf_token`
 /// (gated repo) rozwiazany LOKALNIE u wolajacego (nie leci przez mesh). Docelowy
 /// layout jest identyczny z tym, ktory serwuje `vllm serve` (HF_HUB_CACHE).
@@ -690,7 +690,7 @@ pub async fn ensure_model_downloaded_local(
         return Err(format!("niepoprawny engine_id: {engine_id}"));
     }
     if let Some(dir) = model_snapshot_dir(model_repo) {
-        tracing::info!(model = %model_repo, dir = %dir.display(), "P0: model juz w cache — pomijam pobieranie");
+        tracing::info!(model = %model_repo, dir = %dir.display(), "P0: model juz w cache - pomijam pobieranie");
         return Ok(dir);
     }
     #[cfg(feature = "docker")]
@@ -704,11 +704,11 @@ pub async fn ensure_model_downloaded_local(
     #[cfg(not(feature = "docker"))]
     {
         let _ = (engine_id, hf_token, deployment_cluster_id);
-        Err("tentaflow-core zbudowany bez feature `docker` — nie moge pobrac modelu".to_string())
+        Err("tentaflow-core zbudowany bez feature `docker` - nie mogę pobrać modelu".to_string())
     }
 }
 
-/// Deterministyczna nazwa kontenera pobierania modelu dla danego deploymentu —
+/// Deterministyczna nazwa kontenera pobierania modelu dla danego deploymentu -
 /// pozwala ubic go po stall-timeout (`docker rm -f`) i posprzatac przy teardown.
 /// Sanityzacja do dozwolonych znakow nazwy kontenera Dockera (`[A-Za-z0-9_.-]`).
 pub fn download_container_name(deployment_cluster_id: &str) -> String {
@@ -726,7 +726,7 @@ pub fn download_container_name(deployment_cluster_id: &str) -> String {
 }
 
 /// Best-effort usuniecie kontenera pobierania modelu (stall-kill / teardown).
-/// Ignoruje bledy (kontener moze juz nie istniec — `--rm` sam go czysci po
+/// Ignoruje bledy (kontener moze juz nie istniec - `--rm` sam go czysci po
 /// normalnym zakonczeniu).
 pub async fn remove_download_container(deployment_cluster_id: &str) {
     #[cfg(feature = "docker")]
@@ -743,7 +743,7 @@ pub async fn remove_download_container(deployment_cluster_id: &str) {
     }
 }
 
-/// Sumaryczny rozmiar plikow (bez podazania za symlinkami) w katalogu — mierzy
+/// Sumaryczny rozmiar plikow (bez podazania za symlinkami) w katalogu - mierzy
 /// POSTEP pobierania: bloby HF rosna w `models--org--name/blobs/*`.
 #[cfg(feature = "docker")]
 fn dir_size_bytes(path: &Path) -> u64 {
@@ -770,7 +770,7 @@ fn dir_size_bytes(path: &Path) -> u64 {
 
 /// Pierwszy lokalny obraz Docker silnika (`tentaflow/<engine_id>...`), zdatny do
 /// uruchomienia `python -c snapshot_download`. Cluster deploy vllm-spark buduje
-/// `tentaflow/vllm-spark:<ver>` i cienki `tentaflow/vllm-spark-ray:<ver>` — oba
+/// `tentaflow/vllm-spark:<ver>` i cienki `tentaflow/vllm-spark-ray:<ver>` - oba
 /// maja `huggingface_hub`, wiec dowolny pasujacy tag wystarczy.
 #[cfg(feature = "docker")]
 async fn resolve_download_image(engine_id: &str) -> Option<String> {
@@ -805,7 +805,7 @@ async fn download_model_via_container(
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     // Brak POSTEPU (rozmiar cache nie rosnie i output nie przybywa) przez ten czas
-    // => pobieranie utknelo (np. gated model bez hf_token) — ubijamy kontener.
+    // => pobieranie utknelo (np. gated model bez hf_token) - ubijamy kontener.
     // Duzy model przez wolne lacze pobiera sie legalnie dlugo, wiec progiem jest
     // BRAK POSTEPU, nie calkowity czas.
     const STALL_SECS: u64 = 600;
@@ -814,7 +814,7 @@ async fn download_model_via_container(
 
     // Pobieranie leci w obrazie SILNIKA (ma `python` + huggingface_hub, i to ten
     // sam obraz, ktory pozniej serwuje). Przy PIERWSZYM deployu nowego silnika
-    // obrazu jeszcze nie ma — P0 idzie przed buildem kontenera — wiec budujemy go
+    // obrazu jeszcze nie ma - P0 idzie przed buildem kontenera - wiec budujemy go
     // tutaj. `ensure_engine_image` to ta sama funkcja, ktorej uzywa deploy, wiec
     // build nie moze wyprodukowac innego tagu niz ten, ktory potem wystartuje.
     let image = match resolve_download_image(engine_id).await {
@@ -822,7 +822,7 @@ async fn download_model_via_container(
         None => {
             tracing::info!(
                 engine = %engine_id,
-                "P0: obraz silnika jeszcze nie zbudowany — buduje go przed pobraniem modelu"
+                "P0: obraz silnika jeszcze nie zbudowany - buduje go przed pobraniem modelu"
             );
             crate::services::deploy::docker::ensure_engine_image_by_id(engine_id)
                 .await
@@ -880,7 +880,7 @@ async fn download_model_via_container(
         .map_err(|e| format!("docker run (pobieranie modelu) nieudany: {e}"))?;
 
     let tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
-    // Licznik linii outputu — rosnie => kontener zyje i cos robi (drugi sygnal
+    // Licznik linii outputu - rosnie => kontener zyje i cos robi (drugi sygnal
     // postepu obok rozmiaru cache).
     let line_counter = Arc::new(AtomicU64::new(0));
     let mut drains = Vec::new();
@@ -958,8 +958,8 @@ async fn download_model_via_container(
                             let _ = d.await;
                         }
                         return Err(format!(
-                            "pobieranie modelu {model_repo} utknelo (brak postepu przez {stalled}s) — \
-                             sprawdz hf_token / dostepnosc modelu"
+                            "pobieranie modelu {model_repo} utknęło (brak postępu przez {stalled}s) - \
+                             sprawdź hf_token / dostępność modelu"
                         ));
                     }
                 }
@@ -972,7 +972,7 @@ async fn download_model_via_container(
                         let _ = d.await;
                     }
                     return Err(format!(
-                        "pobieranie modelu {model_repo} przekroczylo gorny limit czasu ({MAX_SECS}s)"
+                        "pobieranie modelu {model_repo} przekroczyło górny limit czasu ({MAX_SECS}s)"
                     ));
                 }
             }
@@ -1030,7 +1030,7 @@ pub fn build_member_config_json(
         json!(build_launch_command(spec)?),
     );
 
-    // Merge NCCL env z ewentualnym engine_env usera (NCCL wygrywa — to kontrakt
+    // Merge NCCL env z ewentualnym engine_env usera (NCCL wygrywa - to kontrakt
     // RDMA klastra, nie da sie go nadpisac z formularza).
     let mut env = cfg
         .get("engine_env")
@@ -1066,11 +1066,11 @@ pub fn build_member_config_json(
 }
 
 // =============================================================================
-// Preflight (P1-4) — czysci stale kontenery Ray z poprzednich prob i sprawdza,
+// Preflight (P1-4) - czysci stale kontenery Ray z poprzednich prob i sprawdza,
 // ze porty head-a sa wolne PRZED startem (host networking nie chroni portow).
 // =============================================================================
 
-/// Usuwa WSZYSTKIE kontenery z etykieta distributed na TYM nodzie — kazdego starego
+/// Usuwa WSZYSTKIE kontenery z etykieta distributed na TYM nodzie - kazdego starego
 /// deploymentu, BIEZACY id wlacznie. Z `--network host` ich procesy trzymaja porty
 /// (torch.distributed master + serve), wiec idempotentny retry tego samego id tez
 /// musi je najpierw usunac, inaczej nowy serve dostanie `EADDRINUSE`. `rm -f`
@@ -1079,13 +1079,13 @@ pub fn build_member_config_json(
 /// DLACZEGO remove-all (nie tylko biezacy id): node ma jeden zestaw GPU, wiec
 /// fizycznie tylko JEDEN distributed deploy moze na nim dzialac naraz. Kazdy
 /// istniejacy kontener distributed MUSI wiec zostac usuniety przed nowym deployem.
-/// Usuniecie kontenera nalezacego do INNEGO deployment_cluster_id nie jest ciche —
+/// Usuniecie kontenera nalezacego do INNEGO deployment_cluster_id nie jest ciche -
 /// logujemy `warn!`, bo to zatrzymanie obcego, rownoleglego deploymentu (ktorego
 /// rekord w DB pozostaje wtedy `running`/stale; sprzatniecie stanu DB tego obcego
-/// deploymentu wymagaloby przekazania `db` do preflight — follow-up).
+/// deploymentu wymagaloby przekazania `db` do preflight - follow-up).
 #[cfg(feature = "docker")]
 /// Removes every distributed container on this node and reports how many were
-/// actually torn down — the caller needs that to know whether it has to wait
+/// actually torn down - the caller needs that to know whether it has to wait
 /// for the freed memory to come back.
 async fn remove_all_distributed_containers(current_deployment_cluster_id: &str) -> usize {
     let Ok(out) = tokio::process::Command::new("docker")
@@ -1121,7 +1121,7 @@ async fn remove_all_distributed_containers(current_deployment_cluster_id: &str) 
             tracing::warn!(
                 removed_deployment = %other_id,
                 current = %current_deployment_cluster_id,
-                "preflight: removing container from a DIFFERENT distributed deployment — only one distributed deploy can run per node (single GPU set)"
+                "preflight: removing container from a DIFFERENT distributed deployment - only one distributed deploy can run per node (single GPU set)"
             );
         }
         let _ = tokio::process::Command::new("docker")
@@ -1148,7 +1148,7 @@ fn mem_available_kib() -> Option<i64> {
 /// `docker rm -f` returns as soon as the container record is gone, but a process
 /// holding ~90 GB needs seconds longer for the kernel to reclaim its pages. An
 /// engine started inside that window measures the memory as still taken and
-/// refuses to start — sglang aborts with "The memory capacity is unbalanced",
+/// refuses to start - sglang aborts with "The memory capacity is unbalanced",
 /// which reads like a misconfiguration and is really this race. On a unified
 /// memory node (DGX Spark) "GPU memory" IS host memory, so the same wait covers
 /// both.
@@ -1192,7 +1192,7 @@ async fn wait_for_memory_release() {
     }
     tracing::warn!(
         mem_available_mib = last / 1024,
-        "preflight: memory was still moving after {}s — starting the engine anyway",
+        "preflight: memory was still moving after {}s - starting the engine anyway",
         MAX_WAIT.as_secs()
     );
 }
@@ -1221,30 +1221,30 @@ async fn host_port_free(port: u16) -> bool {
 pub async fn preflight_member(spec: &DistributedDeploySpec) -> Result<(), String> {
     // Hard cleanup: drop EVERY distributed-label container on this node (any prior
     // deployment, this id included) so host-network ports are released BEFORE the
-    // free-checks below — a leftover process is exactly what makes serve EADDRINUSE.
+    // free-checks below - a leftover process is exactly what makes serve EADDRINUSE.
     if remove_all_distributed_containers(&spec.deployment_cluster_id).await > 0 {
         wait_for_memory_release().await;
     }
 
     // torch.distributed master port (allocated `spec.dist_port`) + serve port must
-    // be free on every member — a leftover process on either silently breaks
+    // be free on every member - a leftover process on either silently breaks
     // `vllm serve` (EADDRINUSE on the TCPStore master, no visible error in detached
     // exec). `host_port_free` retries.
     if !host_port_free(spec.dist_port).await {
         return Err(format!(
-            "port {} zajety przed deployem (leftover proces torch.distributed)",
+            "port {} zajęty przed deployem (leftover proces torch.distributed)",
             spec.dist_port
         ));
     }
     if !host_port_free(spec.port).await {
         return Err(format!(
-            "port serve {} zajety przed deployem (leftover proces)",
+            "port serve {} zajęty przed deployem (leftover proces)",
             spec.port
         ));
     }
     if spec.role == "head" && !host_port_free(spec.ray_port).await {
         return Err(format!(
-            "port GCS Ray {} zajety na hoscie (obcy proces?) — zwolnij go",
+            "port GCS Ray {} zajęty na hoście (obcy proces?) - zwolnij go",
             spec.ray_port
         ));
     }
@@ -1257,14 +1257,14 @@ pub async fn preflight_member(_spec: &DistributedDeploySpec) -> Result<(), Strin
 }
 
 // =============================================================================
-// Readiness (P1-1 / P2-1) — realny pomiar gotowosci head-a.
+// Readiness (P1-1 / P2-1) - realny pomiar gotowosci head-a.
 // =============================================================================
 
 /// Stan gotowosci czlonka distributed-deploymentu NA TYM nodzie.
 #[derive(Debug, Clone)]
 pub struct ReadinessStatus {
     /// Kontener deploymentu na tym nodzie dziala (obraz zbudowany + kontener
-    /// wstal) — gate fazy BUILDU przed odliczaniem GCS/serve.
+    /// wstal) - gate fazy BUILDU przed odliczaniem GCS/serve.
     pub container_running: bool,
     /// GCS Ray nasluchuje (workery moga dolaczyc).
     pub ray_gcs_up: bool,
@@ -1307,7 +1307,7 @@ pub async fn probe_readiness(
     // A finished engine that never answered is a dead deploy, not a slow one.
     let error = match serve_exit_code(deployment_cluster_id).await {
         Some(code) if !serve_ready => Some(format!(
-            "silnik zakonczyl sie z kodem {code} zanim wystawil endpoint"
+            "silnik zakończył się z kodem {code} zanim wystawił endpoint"
         )),
         _ => None,
     };
@@ -1369,7 +1369,7 @@ pub async fn head_container_id(_deployment_cluster_id: &str) -> Option<String> {
 
 /// Sciezka pliku logu `vllm serve` W KONTENERZE head-a. Detached `docker exec -d`
 /// nie ma stdout do odebrania, wiec serve loguje do pliku, ktory pozniej czytamy
-/// przez `serve_log_tail` — bez tego ciche padniecie serve jest niewidoczne.
+/// przez `serve_log_tail` - bez tego ciche padniecie serve jest niewidoczne.
 #[cfg(feature = "docker")]
 const SERVE_LOG_PATH: &str = "/tmp/vllm-serve.log";
 
@@ -1377,14 +1377,14 @@ const SERVE_LOG_PATH: &str = "/tmp/vllm-serve.log";
 /// existence is the only reliable "the engine is gone" signal: the container
 /// itself stays up (its CMD is `sleep infinity`), so container liveness says
 /// nothing, and readiness polling would otherwise sit at `serve_ready=false`
-/// until the full deploy timeout — hours, for a large model.
+/// until the full deploy timeout - hours, for a large model.
 #[cfg(feature = "docker")]
 const SERVE_EXIT_PATH: &str = "/tmp/vllm-serve.exit";
 
 /// Odpala `vllm serve` NA HEADZIE przez `docker exec -d` (detached) DOPIERO gdy
 /// klaster Ray jest kompletny. Env dziedziczone z kontenera (NCCL/RoCE/HF). Blad
 /// gdy kontener head-a nie istnieje albo exec sie nie powiodl. stdout+stderr serve
-/// idzie do `SERVE_LOG_PATH` w kontenerze (detached exec gubi strumienie) — dzieki
+/// idzie do `SERVE_LOG_PATH` w kontenerze (detached exec gubi strumienie) - dzieki
 /// temu `serve_log_tail` pokaze REALNY powod, gdy serve cicho padnie.
 #[cfg(feature = "docker")]
 pub async fn exec_serve_on_head(
@@ -1411,7 +1411,7 @@ pub async fn exec_serve_on_head(
         Ok(())
     } else {
         Err(format!(
-            "docker exec (vllm serve) blad: {}",
+            "docker exec (vllm serve) błąd: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         ))
     }
@@ -1500,7 +1500,7 @@ pub async fn ensure_head_container_running(deployment_cluster_id: &str) -> Resul
             .map_err(|e| format!("docker start error: {e}"))?;
         if !start_out.status.success() {
             return Err(format!(
-                "nie udalo sie wystartowac kontenera head-a: {}",
+                "nie udało się wystartować kontenera head-a: {}",
                 String::from_utf8_lossy(&start_out.stderr)
             ));
         }
@@ -1685,7 +1685,7 @@ async fn http_models_ok(serve_port: u16) -> bool {
 
 /// Liczba aktywnych nodow Ray wg `ray status` uruchomionego W kontenerze head-a
 /// (znalezionym po etykiecie deploymentu + roli). Best-effort (0 gdy nie da sie
-/// odpytac) — twardy gate gotowosci to `serve_ready` (vLLM nie wstanie bez
+/// odpytac) - twardy gate gotowosci to `serve_ready` (vLLM nie wstanie bez
 /// wszystkich workerow), to liczy sie do diagnostyki i wczesnego sygnalu.
 #[cfg(feature = "docker")]
 async fn ray_active_node_count(deployment_cluster_id: &str) -> u32 {
@@ -1750,12 +1750,12 @@ fn parse_ray_active_nodes(text: &str) -> u32 {
 }
 
 // =============================================================================
-// Teardown (P1-2) — propaguje bledy (brak osieroconych kontenerow Ray).
+// Teardown (P1-2) - propaguje bledy (brak osieroconych kontenerow Ray).
 // =============================================================================
 
 /// Tear down kontenerow + wierszy serwisow `deployment_cluster_id` NA TYM nodzie.
 /// Zwraca `(usuniete_service_id, bledy)`. NIEpusta lista bledow = teardown
-/// NIEKOMPLETNY (kontener moze nadal zyc) — caller MUSI zachowac rekord
+/// NIEKOMPLETNY (kontener moze nadal zyc) - caller MUSI zachowac rekord
 /// deploymentu do retry. Idempotentny.
 pub async fn stop_distributed(
     db: &crate::db::DbPool,
@@ -1874,7 +1874,7 @@ mod tests {
 
     #[test]
     fn head_launch_is_ray_head_only_then_sleep() {
-        // Head container command = ray head + sleep (NO vllm serve — that runs
+        // Head container command = ray head + sleep (NO vllm serve - that runs
         // later via docker exec once the cluster is complete).
         let cmd = build_launch_command(&spec("head")).unwrap();
         assert!(cmd.contains("ray start --head --node-ip-address='10.10.10.24' --port=6379"));
@@ -1939,7 +1939,7 @@ mod tests {
         let cmd = build_serve_command(&s).unwrap();
         assert!(cmd.contains("'--swap-space'"));
         // `shlex::split` tnie po bialych znakach, wiec `$(touch /pwned)` to DWA
-        // tokeny — i kazdy z nich osobno ląduje w apostrofach. Wlasciwosc, ktora
+        // tokeny - i kazdy z nich osobno ląduje w apostrofach. Wlasciwosc, ktora
         // ma znaczenie, to nie ksztalt tokenu, tylko brak niecytowanego `$(`,
         // ktorym powloka mogłaby wykonac podstawienie.
         assert!(cmd.contains("'$(touch'"), "cmd: {cmd}");
@@ -2012,7 +2012,7 @@ mod tests {
 
     #[test]
     fn sglang_mp_head_container_waits_for_the_coordinator() {
-        // Rank 0 binds the init address, so it must be the LAST thing started —
+        // Rank 0 binds the init address, so it must be the LAST thing started -
         // the coordinator execs it in P5, not the container entrypoint.
         let cmd = build_launch_command(&sglang_spec("head", 0)).unwrap();
         assert_eq!(cmd, "sleep infinity");
@@ -2029,7 +2029,7 @@ mod tests {
         assert!(cmd.contains("'--dsa-decode-backend' 'tilelang'"));
         // TileLang on CUDA is bf16-KV-only; omitting the flag re-selects fp8.
         assert!(cmd.contains("'--kv-cache-dtype' 'bfloat16'"));
-        // The shared expert stayed BF16 in this checkpoint — fusing it into the
+        // The shared expert stayed BF16 in this checkpoint - fusing it into the
         // NVFP4 buffer fails the load on a shape mismatch.
         assert!(cmd.contains("'--disable-shared-experts-fusion'"));
         assert!(cmd.contains("'--reasoning-parser' 'glm45'"));

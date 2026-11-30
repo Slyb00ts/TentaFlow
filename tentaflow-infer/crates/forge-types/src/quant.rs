@@ -1,4 +1,4 @@
-// ===== File: quant.rs — quantization formats (GGUF quants, GPTQ/AWQ, FP8, NVFP4) =====
+// ===== File: quant.rs - quantization formats (GGUF quants, GPTQ/AWQ, FP8, NVFP4) =====
 
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuantKind {
-    /// Not quantized — plain `DType` elements.
+    /// Not quantized - plain `DType` elements.
     None,
     // GGML legacy blocks (32 elements)
     Q4_0,

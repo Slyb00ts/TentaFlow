@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
 # Plik: filter_jsonl.py
-# Opis: Filtruje output AI — przepuszcza poprawne linie JSONL.
+# Opis: Filtruje output AI - przepuszcza poprawne linie JSONL.
 #       Akceptuje format guard (text+label) i memory/toolcalling (input+output).
 # =============================================================================
 import sys

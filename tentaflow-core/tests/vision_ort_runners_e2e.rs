@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/vision_ort_runners_e2e.rs — ort state classifier + plate OCR e2e
+// File: tests/vision_ort_runners_e2e.rs - ort state classifier + plate OCR e2e
 // =============================================================================
 //
 // Proves the ort-backed camera-CV runners (Workstream-1 Chunk 2) actually load
@@ -13,7 +13,7 @@
 //       --test vision_ort_runners_e2e -- --ignored --nocapture
 //
 // The TensorRT/CUDA EPs register softly, so on a machine without a GPU the run
-// falls back to the CPU EP — the assertions (valid class, non-panicking plate
+// falls back to the CPU EP - the assertions (valid class, non-panicking plate
 // read) hold on any backend.
 
 #![cfg(all(feature = "inference-vision-gpu", feature = "inference-supertonic"))]
@@ -29,7 +29,7 @@ fn gate_home() -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// A synthetic mid-gray RGB24 crop of `w*h` — a fixed, GPU-independent input so
+/// A synthetic mid-gray RGB24 crop of `w*h` - a fixed, GPU-independent input so
 /// the forward exercises the whole preprocess→session.run→postprocess path.
 fn gray_crop(w: u32, h: u32) -> Vec<u8> {
     vec![128u8; (w * h * 3) as usize]
@@ -39,7 +39,7 @@ fn gray_crop(w: u32, h: u32) -> Vec<u8> {
 #[ignore = "needs ort dylib + provisioned vision models; env-gated"]
 fn ort_state_classifier_loads_and_classifies() {
     let Some(home) = gate_home() else {
-        eprintln!("TENTAFLOW_VISION_ORT_TEST unset — skipping");
+        eprintln!("TENTAFLOW_VISION_ORT_TEST unset - skipping");
         return;
     };
     std::env::set_var("TENTAFLOW_HOME", &home);
@@ -72,14 +72,14 @@ fn ort_state_classifier_loads_and_classifies() {
 #[ignore = "needs ort dylib + provisioned vision models; env-gated"]
 fn ort_plate_ocr_loads_and_reads() {
     let Some(home) = gate_home() else {
-        eprintln!("TENTAFLOW_VISION_ORT_TEST unset — skipping");
+        eprintln!("TENTAFLOW_VISION_ORT_TEST unset - skipping");
         return;
     };
     std::env::set_var("TENTAFLOW_HOME", &home);
 
     let ocr = PlateOcr::load().expect("load ort plate OCR");
     // A blank crop is unlikely to be a valid PL plate; the contract is that the
-    // forward + decode + PL validation run without panicking and yield Ok — the
+    // forward + decode + PL validation run without panicking and yield Ok - the
     // synthetic input legitimately validates to `None`.
     let plate = ocr
         .read(&gray_crop(140, 70), 140, 70)

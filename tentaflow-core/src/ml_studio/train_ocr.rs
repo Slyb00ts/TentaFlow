@@ -1,12 +1,12 @@
-// ===== File: ml_studio/train_ocr.rs — async OCR reader training =====
+// ===== File: ml_studio/train_ocr.rs - async OCR reader training =====
 //
 // Asynchroniczny silnik treningu CZYTNIKA OCR tablic (CRNN + CTC) ML Studio.
-// Trening trwa MINUTY, więc — jak detekcja RF-DETR (`train_recognition.rs`) i
-// klasyfikator (`train_classifier.rs`) — NIE może blokować RPC. Handler tworzy run
+// Trening trwa MINUTY, więc - jak detekcja RF-DETR (`train_recognition.rs`) i
+// klasyfikator (`train_classifier.rs`) - NIE może blokować RPC. Handler tworzy run
 // `running`, woła `spawn_ocr_training` i wraca natychmiast; cała robota (start jobu
 // w serwisie `ocr-training`, polling, zapis metryk i modelu) dzieje się w tle.
 //
-// Wycinki, podział na wiersze i etykiety buduje SERWIS Python — Core przekazuje mu
+// Wycinki, podział na wiersze i etykiety buduje SERWIS Python - Core przekazuje mu
 // katalog datasetu COCO (`dataset_dir`), atrybut OCR (`attribute`), klasę źródłową
 // (`source_class`) oraz KATALOG ADR wdrożenia (pary kemler/UN z `adr-list.json`),
 // z którego serwis generuje wiersze syntetyczne. Realnych odczytów jest z natury
@@ -27,7 +27,7 @@ use crate::services_repo;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
 const JOB_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
-/// Eksport buduje model i sprawdza zgodność z ONNX Runtime — własny, dłuższy
+/// Eksport buduje model i sprawdza zgodność z ONNX Runtime - własny, dłuższy
 /// timeout niż pollingowy `HTTP_TIMEOUT`.
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
@@ -334,7 +334,7 @@ fn unpack_coco(zip_bytes: &[u8], dest: &Path) -> anyhow::Result<()> {
 
 // Rejestr jobów OCR uruchomionych PRZEZ MESH na tym nodzie (odbiorca). Mapuje
 // `run_id` (klucz inicjatora Node A) na lokalny job serwisu (base+job_id).
-// Osobny od rejestrów recognition/classifier — router statusu (`is_ocr_mesh_job`)
+// Osobny od rejestrów recognition/classifier - router statusu (`is_ocr_mesh_job`)
 // rozstrzyga, do którego toru należy dany `run_id`.
 static MESH_JOBS: std::sync::OnceLock<
     std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
@@ -476,7 +476,7 @@ fn resolve_endpoint() -> anyhow::Result<String> {
     let svc = svcs
         .into_iter()
         .next()
-        .ok_or_else(|| anyhow::anyhow!("Serwis ocr-training niedostępny — wdróż go w Serwisach"))?;
+        .ok_or_else(|| anyhow::anyhow!("Serwis ocr-training niedostępny - wdróż go w Serwisach"))?;
     svc.endpoint_url
         .ok_or_else(|| anyhow::anyhow!("serwis ocr-training bez endpointu"))
 }

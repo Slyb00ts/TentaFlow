@@ -1,12 +1,12 @@
-// ===== Plik: services/graph/backend.rs — trait GraphBackend + CozoBackend =====
+// ===== Plik: services/graph/backend.rs - trait GraphBackend + CozoBackend =====
 //
 // Abstrakcja silnika grafowego pod warstwą `GraphManager`. `CozoBackend` owija
-// jeden `cozo::DbInstance` na katalog per `(org, addon, collection)` — fizyczna
+// jeden `cozo::DbInstance` na katalog per `(org, addon, collection)` - fizyczna
 // izolacja: jeden plik/katalog = jedna kolekcja. Engine wybierany przy otwarciu
 // wg PLATFORMY:
 //   - natywnie (serwer/desktop/mobile): `sled` (czysto-Rust embedded KV),
 //     opcjonalnie `rocksdb` (feature `graph-rocksdb`, duże grafy na serwerze),
-//   - `wasm32` (dashboard w przeglądarce): TYLKO `mem` — sled NIE kompiluje się
+//   - `wasm32` (dashboard w przeglądarce): TYLKO `mem` - sled NIE kompiluje się
 //     na wasm (fs2/libc/mmap), persystencja w przeglądarce odłożona (snapshot/
 //     export). To NIE jest „sled na wasm".
 //
@@ -14,15 +14,15 @@
 // `sqlite` → `sqlite3-src` z `links="sqlite3"`, co koliduje z naszym `rusqlite`
 // (`bundled`, `libsqlite3-sys`, też `links="sqlite3"`). Cargo zabrania dwóch
 // dostawców tego samego `links`, więc cozo-sqlite NIE może współistnieć z
-// rdzeniem. sled w Cozo jest oznaczony jako *Experimental* — zaakceptowany
+// rdzeniem. sled w Cozo jest oznaczony jako *Experimental* - zaakceptowany
 // świadomie, z idle-close uchwytów (`GraphManager`), bo Cozo NIE przepuszcza
 // konfiguracji sled: `DbInstance::new("sled", path, options)` woła
 // `sled::open(path)` i IGNORUJE `options` (potwierdzone w `cozo-0.7.6/src/lib.rs`
-// i `storage/sled.rs`), a `SledStorage.db` jest prywatny — nie da się wstrzyknąć
+// i `storage/sled.rs`), a `SledStorage.db` jest prywatny - nie da się wstrzyknąć
 // `sled::Config { cache_capacity, flush_every_ms }`. sled domyślnie bierze 1 GiB
 // cache + flush 500ms na KAŻDĄ otwartą bazę, więc zamiast tuningu configu
 // ograniczamy LICZBĘ jednocześnie otwartych baz (LRU/idle-close w
-// `collection.rs`, cap `MAX_OPEN_GRAPHS`) — to jedyna realna dźwignia pamięci
+// `collection.rs`, cap `MAX_OPEN_GRAPHS`) - to jedyna realna dźwignia pamięci
 // przy setkach kolekcji na telefonie.
 //
 // Schemat per kolekcja (relacje Cozo, tworzone leniwie przy `open_or_create`):
@@ -35,7 +35,7 @@
 // (src,dst,weight) jako ważony CSR pod liczenie PPR w Rust (`ppr.rs`).
 //
 // BRAK RAW DATALOG OD ADDONA (finalny rework B1+B2): surowy `graph_query` został
-// usunięty z Etapu 0 — addon nie podaje skryptu. Wszystkie zapytania tutaj buduje
+// usunięty z Etapu 0 - addon nie podaje skryptu. Wszystkie zapytania tutaj buduje
 // HOST z bezpiecznych prymitywów (stała struktura, parametry `$name`), więc nie
 // potrzebują sandbox-watchdoga ani wstrzykiwanego `:timeout` per-zapytanie:
 // `run_query`/`run_query_params` to prosta, synchroniczna ścieżka `run_script
@@ -46,7 +46,7 @@
 // markera O(1)). Stary hard-delete przez `:replace` całej relacji (O(N+E),
 // nieatomowy, obchodził bug `:rm` na sled) został usunięty. Węzły tombstone ORAZ
 // ich incydentne krawędzie są wykluczane ze WSZYSTKICH ścieżek retrievalu
-// (neighbors/pagerank/export_csr/query) — fizyczny purge to późniejsza kompakcja.
+// (neighbors/pagerank/export_csr/query) - fizyczny purge to późniejsza kompakcja.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -125,7 +125,7 @@ impl GraphEngine {
 
     /// Domyślny engine dla tej platformy/buildu. Na wasm32 wyłącznie `mem`
     /// (sled nie kompiluje się na wasm). Natywnie RocksDB gdy wkompilowany
-    /// feature, inaczej sled (NIE błąd — świadomy fallback wg projektu 0.1).
+    /// feature, inaczej sled (NIE błąd - świadomy fallback wg projektu 0.1).
     pub fn default_for_build() -> GraphEngine {
         #[cfg(target_arch = "wasm32")]
         {
@@ -184,7 +184,7 @@ pub trait GraphBackend: Send + Sync {
         provenance_json: &str,
     ) -> Result<()>;
 
-    /// Czy węzeł o danym `id` istnieje. Zapytanie parametryzowane (`$id`) —
+    /// Czy węzeł o danym `id` istnieje. Zapytanie parametryzowane (`$id`) -
     /// żadnego `format!()` z danych addona (poprawka codex pkt 4).
     fn node_exists(&self, id: &str) -> Result<bool>;
 
@@ -217,7 +217,7 @@ pub trait GraphBackend: Send + Sync {
     fn set_edge_props(&self, src: &str, rel: &str, dst: &str, props_json: &str) -> Result<()>;
 
     /// Read-only zapytanie Cozo budowane przez HOST (`Immutable`). Addon NIE
-    /// podaje skryptu — to wewnętrzna ścieżka (pagerank/tombstone-list/export);
+    /// podaje skryptu - to wewnętrzna ścieżka (pagerank/tombstone-list/export);
     /// prosta, synchroniczna, bez watchdoga.
     fn run_query(&self, script: &str) -> Result<NamedRows>;
 
@@ -229,7 +229,7 @@ pub trait GraphBackend: Send + Sync {
         params: BTreeMap<String, cozo::DataValue>,
     ) -> Result<NamedRows>;
 
-    /// Mutowalny skrypt (transakcja) — używany wewnętrznie przez upserty.
+    /// Mutowalny skrypt (transakcja) - używany wewnętrznie przez upserty.
     fn run_tx(&self, script: &str) -> Result<NamedRows>;
 
     /// Sąsiedzi węzła `node` w kierunku `direction` (out/in/both), opcjonalnie
@@ -254,7 +254,7 @@ pub trait GraphBackend: Send + Sync {
     /// ożywia. Zwraca `true`, gdy krawędź istniała.
     fn delete_edge(&self, src: &str, rel: &str, dst: &str) -> Result<bool>;
 
-    /// Eksport krawędzi do CSR (offsets+targets) nad spójnym snapshotem grafu —
+    /// Eksport krawędzi do CSR (offsets+targets) nad spójnym snapshotem grafu -
     /// wejście dla PPR w Rust. Zwraca też listę id węzłów (indeks CSR -> id).
     fn export_edges(&self) -> Result<Csr>;
 }
@@ -293,7 +293,7 @@ impl CozoBackend {
         Ok(backend)
     }
 
-    /// Otwiera ulotną kolekcję w pamięci (`mem` backend) — używane w testach
+    /// Otwiera ulotną kolekcję w pamięci (`mem` backend) - używane w testach
     /// oraz na wasm32 (jedyny działający backend w przeglądarce). Engine
     /// raportowany jako `Mem` (ulotny, bez plików).
     pub fn open_in_memory() -> Result<Self> {
@@ -318,7 +318,7 @@ impl CozoBackend {
     }
 
     /// Uruchamia HOST-budowane read-only zapytanie Cozo synchronicznie
-    /// (`Immutable`). Bez watchdoga/`:timeout` — addon nie podaje skryptu, a koszt
+    /// (`Immutable`). Bez watchdoga/`:timeout` - addon nie podaje skryptu, a koszt
     /// ciężkich prymitywów (pagerank/ppr) jest ograniczony w warstwie host-fn
     /// (clamp iteracji/seedów + cap współbieżności in-flight).
     fn run_immutable(
@@ -332,7 +332,7 @@ impl CozoBackend {
     }
 
     /// Zakłada relacje `nodes` i `edges`, jeśli jeszcze nie istnieją. `:create`
-    /// na istniejącej relacji w Cozo to błąd — wykrywamy istnienie przez
+    /// na istniejącej relacji w Cozo to błąd - wykrywamy istnienie przez
     /// `::relations` i tworzymy tylko brakujące, żeby ponowne otwarcie pliku
     /// nie failowało.
     fn ensure_schema(&self) -> Result<()> {
@@ -375,7 +375,7 @@ impl CozoBackend {
         Ok(())
     }
 
-    /// Lista nazw relacji w tej bazie (`::relations` sys-op — wywoływane tylko
+    /// Lista nazw relacji w tej bazie (`::relations` sys-op - wywoływane tylko
     /// przez host, nigdy przez skrypt addona).
     fn list_relations(&self) -> Result<Vec<String>> {
         let rows =
@@ -385,7 +385,7 @@ impl CozoBackend {
             {
                 Ok(r) => r,
                 // Świeża baza bez żadnych relacji może zwrócić błąd zamiast pustego
-                // zbioru — traktujemy jak „brak relacji".
+                // zbioru - traktujemy jak „brak relacji".
                 Err(_) => return Ok(Vec::new()),
             };
         let name_idx = rows.headers.iter().position(|h| h == "name");
@@ -400,7 +400,7 @@ impl CozoBackend {
     }
 
     /// Liczy wiersze relacji `rel` przez agregację `count` w GŁOWIE reguły
-    /// (poprawna forma agregacji Cozo — agregat w nagłówku grupuje po pozostałych
+    /// (poprawna forma agregacji Cozo - agregat w nagłówku grupuje po pozostałych
     /// zmiennych; bez innych zmiennych liczy całość). `count` w ciele reguły
     /// (`total = count(id)`) NIE istnieje w Cozo 0.7.6.
     fn count_relation(&self, rel: &str) -> Result<u64> {
@@ -409,7 +409,7 @@ impl CozoBackend {
             "edges" => "?[count(src)] := *edges{src, rel, dst}",
             _ => return Err(GraphError::Backend(format!("unknown relation {rel}"))),
         };
-        // Wewnętrzny, mały count w ścieżce zapisu (reconcile/quota) — synchroniczny
+        // Wewnętrzny, mały count w ścieżce zapisu (reconcile/quota) - synchroniczny
         // `Immutable`, jak pozostałe host-budowane zapytania.
         let rows = self
             .db
@@ -674,7 +674,7 @@ impl GraphBackend for CozoBackend {
 
         // Tombstone węzłów-sąsiadów odfiltrowany przez join z *nodes (label),
         // martwe krawędzie (`alive=false`) odfiltrowane przez `alive == true`.
-        // Filtrujemy też tombstone NA SAMYM `$node` przez join — sąsiedztwo
+        // Filtrujemy też tombstone NA SAMYM `$node` przez join - sąsiedztwo
         // węzła tombstone jest puste (korekta B1+B2).
         let script = match direction {
             NeighborDir::Out => format!(
@@ -722,7 +722,7 @@ impl GraphBackend for CozoBackend {
         // props/provenance. Krawędzie incydentne odpadają z retrievalu przez join
         // z `*nodes` na nie-tombstone (patrz `neighbors`/`export_edges`). Stary
         // hard-delete przez `:replace` całej relacji (O(N+E), bug `:rm` na sled)
-        // usunięty — fizyczny purge to późniejsza kompakcja.
+        // usunięty - fizyczny purge to późniejsza kompakcja.
         let mut params = BTreeMap::new();
         params.insert("id".to_string(), cozo::DataValue::from(id));
         params.insert("label".to_string(), cozo::DataValue::from(TOMBSTONE_LABEL));
@@ -818,7 +818,7 @@ impl GraphBackend for CozoBackend {
     }
 }
 
-/// Znacznik czasu w sekundach (epoch, f64) — zapis do kolumny `ts`.
+/// Znacznik czasu w sekundach (epoch, f64) - zapis do kolumny `ts`.
 fn now_ts() -> f64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()

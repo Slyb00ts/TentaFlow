@@ -28,14 +28,14 @@ const CHECK_BULLET_SVG = '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke
  * true = user potwierdzil, false = cancel/close/Esc.
  *
  * @param {Object}   opts
- * @param {string}   opts.title                — naglowek okna (obowiazkowy)
- * @param {string}   opts.lead                 — zdanie prowadzace w body
- * @param {Object}  [opts.peer]                — karta peera {name, id, icon?}
- * @param {string[]}[opts.consequences]        — lista konsekwencji (buletki)
- * @param {string}   opts.confirmLabel         — label przycisku potwierdzenia
- * @param {string}  [opts.cancelLabel]         — label przycisku cancel (domyslnie "Anuluj")
- * @param {string}  [opts.confirmIcon]         — 'trash' | 'check' lub undefined
- * @param {string}  [opts.variant='danger']    — 'danger' | 'primary'
+ * @param {string}   opts.title                - naglowek okna (obowiazkowy)
+ * @param {string}   opts.lead                 - zdanie prowadzace w body
+ * @param {Object}  [opts.peer]                - karta peera {name, id, icon?}
+ * @param {string[]}[opts.consequences]        - lista konsekwencji (buletki)
+ * @param {string}   opts.confirmLabel         - label przycisku potwierdzenia
+ * @param {string}  [opts.cancelLabel]         - label przycisku cancel (domyslnie "Anuluj")
+ * @param {string}  [opts.confirmIcon]         - 'trash' | 'check' lub undefined
+ * @param {string}  [opts.variant='danger']    - 'danger' | 'primary'
  */
 export function confirmDialog({
   title,
@@ -70,9 +70,9 @@ export function confirmDialog({
 
     const win = document.createElement('tf-window');
     win.setAttribute('title', title || '');
-    // Ikona w headerze tf-window — sprite id z #i-*. Dla danger uzywamy alert,
+    // Ikona w headerze tf-window - sprite id z #i-*. Dla danger uzywamy alert,
     // dla primary info. Unikamy drugiej ikony w body (wczesniej byla
-    // dublowana — tf-window renderowal czerwona kropke obok tytulu, a my
+    // dublowana - tf-window renderowal czerwona kropke obok tytulu, a my
     // wrzucalismy trojkat ostrzegawczy w srodek).
     win.setAttribute('icon', variant === 'primary' ? 'info' : 'alert');
     win.setAttribute('buttons', 'close');

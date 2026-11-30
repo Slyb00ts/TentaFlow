@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Zadania: lista + tablica (Z01)</title>
+<title>TentaFlow - Projekty · Zadania: lista + tablica (Z01)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* Z01 — drobiazgi ekranowe (reszta z shared) */
+  /* Z01 - drobiazgi ekranowe (reszta z shared) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
@@ -83,7 +83,7 @@
   .kc-head .kc-add:hover { color: var(--accent-2); border-color: var(--accent-1); }
   .kc-head .kc-add .icon { width: 13px; height: 13px; }
 
-  /* karta kanban — nagłówek z typem + menu, meta */
+  /* karta kanban - nagłówek z typem + menu, meta */
   .kanban-card.crit { border-left: 3px solid var(--danger); }
   .kanban-card .kk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
   .kanban-card .kk-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
@@ -171,12 +171,12 @@
 </defs></svg>
 
 <!-- ============================================================ -->
-<!-- Z01a — ZADANIA: WIDOK LISTY                                   -->
+<!-- Z01a - ZADANIA: WIDOK LISTY                                   -->
 <!-- ============================================================ -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">Z01a</span>
-    <h2>Zadania — Lista</h2>
+    <h2>Zadania - Lista</h2>
     <div class="desc">Wszystkie zadania i usterki projektu w formie tabeli: typ, waga, status, przypisanie, termin i powiązania z przypadkami, przebiegami oraz dokumentami.</div>
   </div>
   <div class="screen-frame">
@@ -305,7 +305,7 @@
             </thead>
             <tbody>
 
-              <!-- DEF-042 — usterka krytyczna, w toku (menu otwarte) -->
+              <!-- DEF-042 - usterka krytyczna, w toku (menu otwarte) -->
               <tr class="crit">
                 <td class="t-title"><div class="tt">Koszyk nie przelicza rabatu B2B</div><div class="t-id">#DEF-042 · z kroku 2 przebiegu #241</div></td>
                 <td><span class="ttype defect"><svg class="icon"><use href="#i-bug"/></svg>usterka</span></td>
@@ -334,7 +334,7 @@
                 </td>
               </tr>
 
-              <!-- DEF-039 — usterka wysoka, do zrobienia -->
+              <!-- DEF-039 - usterka wysoka, do zrobienia -->
               <tr>
                 <td class="t-title"><div class="tt">Błąd 500 przy eksporcie faktury PDF</div><div class="t-id">#DEF-039</div></td>
                 <td><span class="ttype defect"><svg class="icon"><use href="#i-bug"/></svg>usterka</span></td>
@@ -359,11 +359,11 @@
                 </td>
               </tr>
 
-              <!-- TASK-051 — zadanie, przegląd -->
+              <!-- TASK-051 - zadanie, przegląd -->
               <tr>
                 <td class="t-title"><div class="tt">Uzupełnić testy API dla /orders</div><div class="t-id">#TASK-051</div></td>
                 <td><span class="ttype task"><svg class="icon"><use href="#i-check-circle"/></svg>zadanie</span></td>
-                <td><span class="sev-none">—</span></td>
+                <td><span class="sev-none">-</span></td>
                 <td><span class="status-pill warn">przegląd</span></td>
                 <td><span class="who"><span class="av-mini">AK</span>Anna K.</span></td>
                 <td><span class="due"><svg class="icon"><use href="#i-clock"/></svg>30.07.2026</span></td>
@@ -384,7 +384,7 @@
                 </td>
               </tr>
 
-              <!-- DEF-041 — usterka średnia, do zrobienia, nieprzypisana -->
+              <!-- DEF-041 - usterka średnia, do zrobienia, nieprzypisana -->
               <tr>
                 <td class="t-title"><div class="tt">Sesja wygasa zbyt szybko na Staging</div><div class="t-id">#DEF-041</div></td>
                 <td><span class="ttype defect"><svg class="icon"><use href="#i-bug"/></svg>usterka</span></td>
@@ -410,11 +410,11 @@
                 </td>
               </tr>
 
-              <!-- TASK-048 — zadanie, w toku -->
+              <!-- TASK-048 - zadanie, w toku -->
               <tr>
                 <td class="t-title"><div class="tt">Zaktualizować dokumentację logowania SSO</div><div class="t-id">#TASK-048</div></td>
                 <td><span class="ttype task"><svg class="icon"><use href="#i-check-circle"/></svg>zadanie</span></td>
-                <td><span class="sev-none">—</span></td>
+                <td><span class="sev-none">-</span></td>
                 <td><span class="status-pill run">w toku</span></td>
                 <td><span class="who"><span class="av-mini">MN</span>Marek N.</span></td>
                 <td><span class="due"><svg class="icon"><use href="#i-clock"/></svg>29.07.2026</span></td>
@@ -435,7 +435,7 @@
                 </td>
               </tr>
 
-              <!-- DEF-036 — usterka średnia, przegląd -->
+              <!-- DEF-036 - usterka średnia, przegląd -->
               <tr>
                 <td class="t-title"><div class="tt">Brak walidacji pola telefon w formularzu</div><div class="t-id">#DEF-036</div></td>
                 <td><span class="ttype defect"><svg class="icon"><use href="#i-bug"/></svg>usterka</span></td>
@@ -460,7 +460,7 @@
                 </td>
               </tr>
 
-              <!-- DEF-037 — usterka niska, gotowe -->
+              <!-- DEF-037 - usterka niska, gotowe -->
               <tr>
                 <td class="t-title"><div class="tt">Literówka w komunikacie walidacji NIP</div><div class="t-id">#DEF-037</div></td>
                 <td><span class="ttype defect"><svg class="icon"><use href="#i-bug"/></svg>usterka</span></td>
@@ -485,11 +485,11 @@
                 </td>
               </tr>
 
-              <!-- TASK-045 — zadanie, gotowe -->
+              <!-- TASK-045 - zadanie, gotowe -->
               <tr>
                 <td class="t-title"><div class="tt">Przygotować zestaw regresji checkout</div><div class="t-id">#TASK-045</div></td>
                 <td><span class="ttype task"><svg class="icon"><use href="#i-check-circle"/></svg>zadanie</span></td>
-                <td><span class="sev-none">—</span></td>
+                <td><span class="sev-none">-</span></td>
                 <td><span class="status-pill ok">gotowe</span></td>
                 <td><span class="who"><span class="av-mini">AK</span>Anna K.</span></td>
                 <td><span class="due"><svg class="icon"><use href="#i-clock"/></svg>18.07.2026</span></td>
@@ -525,12 +525,12 @@
 </section>
 
 <!-- ============================================================ -->
-<!-- Z01b — ZADANIA: WIDOK TABLICY (KANBAN)                        -->
+<!-- Z01b - ZADANIA: WIDOK TABLICY (KANBAN)                        -->
 <!-- ============================================================ -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">Z01b</span>
-    <h2>Zadania — Tablica</h2>
+    <h2>Zadania - Tablica</h2>
     <div class="desc">Ten sam zbiór zadań w układzie kanban: cztery kolumny stanu, karty z wagą i przypisaniem, przeciągnij kartę między kolumnami, aby zmienić status.</div>
   </div>
   <div class="screen-frame">

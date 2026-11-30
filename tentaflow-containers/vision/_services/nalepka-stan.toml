@@ -1,5 +1,5 @@
 # =============================================================================
-# Manifest serwisu Nalepka-Stan — klasyfikacja stanu nalepek ADR.
+# Manifest serwisu Nalepka-Stan - klasyfikacja stanu nalepek ADR.
 # Embedded native: MobileNetV4 ONNX (model_stan.onnx + zewnętrzne wagi
 # model_stan.onnx.data) ładowany przez ONNX Runtime (ort). Wagi pobierane
 # deploy-time z release URL; konfiguracja klas wbudowana w binarkę.

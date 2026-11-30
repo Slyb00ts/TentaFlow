@@ -1,4 +1,4 @@
-// ===== File: routing/direct_run.rs — a direct model call on the Events log =====
+// ===== File: routing/direct_run.rs - a direct model call on the Events log =====
 //
 // A plain model name is answered by the backend with no flow, so the flow
 // engine never announces a run for it. This records one by hand, in the shape

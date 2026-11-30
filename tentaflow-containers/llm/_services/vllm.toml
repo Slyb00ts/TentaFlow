@@ -1,11 +1,11 @@
-# Manifest serwisu vLLM — serwer LLM z PagedAttention. Native bundle (python),
+# Manifest serwisu vLLM - serwer LLM z PagedAttention. Native bundle (python),
 # CUDA (Linux/Windows) i ROCm (Linux). Dla macOS Apple Silicon uzywamy
 # osobnego silnika `vllm-metal` (plugin MLX) w vllm-metal.toml, bo upstream
 # vLLM nie obsluguje Metal/MLX out-of-the-box.
 
 [engine]
 id = "vllm"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 category = "llm"
 name = "vLLM"
 description_pl = "Serwer LLM z PagedAttention i continuous batching. CUDA (Linux/Windows) albo ROCm (Linux)."
@@ -20,7 +20,7 @@ version = "0.34.0"
 # crashuja w FP8 / Mamba / NVFP4 kernelach. Spark dostaje osobny silnik
 # `vllm-spark` ktory buduje vllm ze zrodel z TORCH_CUDA_ARCH_LIST=12.1a.
 dgx_spark = false
-# Multi-node tensor-parallel deploy supported — the unified deploy wizard offers
+# Multi-node tensor-parallel deploy supported - the unified deploy wizard offers
 # this engine when the deploy target is a cluster.
 cluster_capable = true
 
@@ -30,7 +30,7 @@ platforms = ["linux", "windows"]
 transport = "direct-http"
 
 # Hardware-aware build. torch cu130 ma fat wheels (sm80..sm120), wiec ten sam
-# obraz dziala na Ampere/Ada/Hopper/Blackwell — default_build_args wystarcza,
+# obraz dziala na Ampere/Ada/Hopper/Blackwell - default_build_args wystarcza,
 # Core taguje obraz per arch (vllm:0.34.0-cuda-ampere itd.). Spark ma osobny
 # silnik (vllm-spark, build ze zrodel pod sm_121a).
 [deploy.docker.default_build_args]
@@ -57,11 +57,11 @@ id = "llama-3-1-8b-instruct"
 display_name = "Llama 3.1 8B Instruct"
 repo = "meta-llama/Meta-Llama-3.1-8B-Instruct"
 
-# Bielik PL Minitron 7B NVFP4 + draft 1.5B — gotowy, prekonfigurowany bloczek
+# Bielik PL Minitron 7B NVFP4 + draft 1.5B - gotowy, prekonfigurowany bloczek
 # (TentaFlow). `featured` = wlasny kafelek w katalogu; speculative (draft_model)
 # wlacza sie automatycznie dla featured blokow, wiec deploy jest turnkey
 # (vLLM + NVFP4 + draft, bez konfiguracji w kreatorze). NVFP4 dziala na kazdej
-# karcie NVIDIA — HW-accelerated na Blackwell, software-dequant na starszych.
+# karcie NVIDIA - HW-accelerated na Blackwell, software-dequant na starszych.
 [[model_preset]]
 id = "bielik-pl-minitron-7b-nvfp4"
 display_name = "Bielik PL Minitron 7B (NVFP4 + draft 1.5B)"
@@ -85,7 +85,7 @@ speculator_repo = "google/gemma-4-31B-it-assistant"
 speculator_method = "draft_model"
 speculator_num_tokens = 4
 featured = true
-# Warianty kwantyzacji — wizard pokaze dropdown i podmieni repo HF pod wybor.
+# Warianty kwantyzacji - wizard pokaze dropdown i podmieni repo HF pod wybor.
 # `repo` wyzej = domyslny (nvfp4). Kazdy wariant = inne repo tej samej rodziny.
 [[model_preset.quant_variant]]
 quantization = "nvfp4"

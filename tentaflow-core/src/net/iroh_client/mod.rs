@@ -11,7 +11,7 @@ pub mod client;
 
 pub use client::{IrohServiceClient, IrohServiceConfig};
 
-// Backward-compat aliasy — istniejace callery uzywaja tych nazw:
+// Backward-compat aliasy - istniejace callery uzywaja tych nazw:
 pub use client::IrohServiceClient as QuicClient;
 pub use client::IrohServiceConfig as QuicConfig;
 

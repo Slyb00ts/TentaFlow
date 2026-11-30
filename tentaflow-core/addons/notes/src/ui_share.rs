@@ -3,7 +3,7 @@
 // Purpose: note-sharing modal (mockup n03). The editor's "Udostępnij" button
 //          opens a Modal (body/footer as SlotSemantics::Modal slots, the
 //          tentavision pattern) over a per-session DRAFT kept in the host KV:
-//          live directory suggestions (state-driven — the search box is never
+//          live directory suggestions (state-driven - the search box is never
 //          re-rendered while typing), Osoby/Grupy sections with per-entry
 //          access selects, an org-wide read-only toggle and a graph-impact
 //          callout. "Zapisz dostępy" commits the draft transactionally
@@ -46,7 +46,7 @@ fn sug_path(i: usize, field: &str) -> String {
 }
 
 // =============================================================================
-// Draft (per user+epoch, host KV) — the modal edits this, save commits it.
+// Draft (per user+epoch, host KV) - the modal edits this, save commits it.
 // =============================================================================
 
 #[derive(Debug, Clone, Default)]
@@ -67,7 +67,7 @@ pub(crate) struct ShareDraft {
     pub users: Vec<DraftEntry>,
     pub groups: Vec<DraftEntry>,
     pub org_read: bool,
-    /// Subject added by the LAST pick — its row gets the "nowe" chip.
+    /// Subject added by the LAST pick - its row gets the "nowe" chip.
     pub last_added: String,
 }
 
@@ -260,9 +260,9 @@ pub(crate) fn group_member_label(count: u64) -> String {
 pub(crate) fn org_toggle_label(org_name: Option<&str>) -> String {
     match org_name {
         Some(name) if !name.trim().is_empty() => {
-            format!("Cała organizacja {} — tylko odczyt", name.trim())
+            format!("Cała organizacja {} - tylko odczyt", name.trim())
         }
-        _ => "Cała organizacja — tylko odczyt".to_string(),
+        _ => "Cała organizacja - tylko odczyt".to_string(),
     }
 }
 
@@ -290,7 +290,7 @@ pub(crate) fn summary_label(users: usize, groups: usize, org: bool) -> String {
         parts.push("cała organizacja".to_string());
     }
     if parts.is_empty() {
-        return "Notatka prywatna — nikt inny jej nie zobaczy.".to_string();
+        return "Notatka prywatna - nikt inny jej nie zobaczy.".to_string();
     }
     format!("Udostępniasz: {}", parts.join(" · "))
 }
@@ -484,7 +484,7 @@ fn suggestion_row(i: usize) -> Component {
     );
 
     // Name with the matched query span accent-colored (E3): three bound Text
-    // pieces, so the highlight is structural — never markup inside a string.
+    // pieces, so the highlight is structural - never markup inside a string.
     let name_line = Cluster {
         gap: ui::Spacing::Zero,
         align: FlexAlign::Center,
@@ -534,7 +534,7 @@ fn suggestion_row(i: usize) -> Component {
 
     // Row 0 is always the top match (the filter fills rows top-down), so it
     // carries the "selected card" look (accent border + tinted background) via
-    // the shared Filled+accent-primary styling — mockup n03 first-suggestion.
+    // the shared Filled+accent-primary styling - mockup n03 first-suggestion.
     let highlight = i == 0;
     let mut card = Card {
         variant: if highlight { CardVariant::Filled } else { CardVariant::Outlined },
@@ -568,7 +568,7 @@ fn suggestion_row(i: usize) -> Component {
     crate::ui::with_visible_bound(card, &sug_path(i, "vis"))
 }
 
-/// One committed share row (user or group). Rendered per body render — the
+/// One committed share row (user or group). Rendered per body render - the
 /// access select binds to an overlay-seeded per-row path; its Change carries
 /// the subject identity as static params.
 fn share_row(idx: usize, subject_type: &str, e: &DraftEntry, is_new: bool) -> Component {
@@ -802,7 +802,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
         .expect("SearchBox encode"),
         "Dodaj osobę lub grupę",
     );
-    // Input (per keystroke, debounced by the component) drives suggestions —
+    // Input (per keystroke, debounced by the component) drives suggestions -
     // the response is a pure StatePatch, so focus survives.
     search.handlers = Some(backend(EventKind::Input, "share_suggest"));
 
@@ -903,7 +903,7 @@ fn body_fragment(draft: &ShareDraft) -> (Component, Vec<StateEntry>) {
             content: vec![crate::ui::text_c(
                 "share-callout-text",
                 lit(
-                    "Po udostępnieniu notatka wejdzie do grafu powiązań odbiorców — encje \
+                    "Po udostępnieniu notatka wejdzie do grafu powiązań odbiorców - encje \
                      i podobieństwa policzą się automatycznie. Cofnięcie dostępu usuwa też \
                      jej krawędzie z ich grafu.",
                 ),
@@ -1199,7 +1199,7 @@ pub(crate) fn action_share_close(ctx: &UserCtx) -> JsonValue {
     json!({"ok": true})
 }
 
-/// Live directory suggestions for the search box — pure StatePatch response.
+/// Live directory suggestions for the search box - pure StatePatch response.
 pub(crate) fn action_share_suggest(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let query = params.get("value").and_then(|v| v.as_str()).unwrap_or("");
     let draft = load_draft();
@@ -1292,7 +1292,7 @@ pub(crate) fn action_share_pick(_ctx: &UserCtx, params: &JsonValue) -> JsonValue
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
     let Some(picked) = stored.get(index) else {
-        return json!({"ok": false, "error": "Podpowiedź wygasła — wyszukaj ponownie."});
+        return json!({"ok": false, "error": "Podpowiedź wygasła - wyszukaj ponownie."});
     };
     let is_group = picked["is_group"].as_bool().unwrap_or(false);
     let entry = DraftEntry {
@@ -1341,7 +1341,7 @@ pub(crate) fn action_share_remove(_ctx: &UserCtx, params: &JsonValue) -> JsonVal
     json!({"ok": true})
 }
 
-/// Changes the access level of one draft entry (no re-render needed — the
+/// Changes the access level of one draft entry (no re-render needed - the
 /// select already shows the picked value).
 pub(crate) fn action_share_access(_ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let stype = params.get("stype").and_then(|v| v.as_str()).unwrap_or("");
@@ -1394,7 +1394,7 @@ pub(crate) fn action_share_save(ctx: &UserCtx) -> JsonValue {
 }
 
 // =============================================================================
-// Tests — pure helpers only (no host fns on the native target)
+// Tests - pure helpers only (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]
@@ -1502,7 +1502,7 @@ mod tests {
         assert_eq!(org.access, "read");
         assert!(org.subject_id.is_empty());
         // Owner-only + directory validation runs in db::replace_all_shares
-        // (validate_share_entries) — covered by db.rs tests.
+        // (validate_share_entries) - covered by db.rs tests.
     }
 
     #[test]
@@ -1516,15 +1516,15 @@ mod tests {
     fn org_toggle_label_names_the_organization_when_known() {
         assert_eq!(
             org_toggle_label(Some("Euvic")),
-            "Cała organizacja Euvic — tylko odczyt"
+            "Cała organizacja Euvic - tylko odczyt"
         );
         assert_eq!(
             org_toggle_label(None),
-            "Cała organizacja — tylko odczyt"
+            "Cała organizacja - tylko odczyt"
         );
         assert_eq!(
             org_toggle_label(Some("   ")),
-            "Cała organizacja — tylko odczyt"
+            "Cała organizacja - tylko odczyt"
         );
     }
 

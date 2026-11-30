@@ -89,7 +89,7 @@ const cases = [
     acceptStaleParity: true, sudoPassword: 'test-secret-not-real',
   }],
   // Polityka cache jednego folderu. Wszystkie trzy pola są wymagane, a „yes"
-  // jest powrotem do domyślnej — nie ma tu kształtu „bez wartości".
+  // jest powrotem do domyślnej - nie ma tu kształtu „bez wartości".
   ['ElasticFolderCacheSet', { name: 'archiwum', folder: 'foto', cachePolicy: 'only' },
     { name: 'archiwum', folder: 'foto', cachePolicy: 'only' }],
 ];
@@ -115,7 +115,7 @@ for (const [name, request, expected] of cases) {
 }
 
 // n15's row toggle sends the cadence and no rules. On the real wire they must
-// arrive ABSENT: a `0` would be stored as "move every file, never trigger" —
+// arrive ABSENT: a `0` would be stored as "move every file, never trigger" -
 // settings the admin never chose.
 test('przełącznik movera nie wysyła reguł: nieobecne, nie zerowe', { skip }, () => {
   const envelope = wasm.decodeEnvelope(codec.encode.tentaNasElasticMoverScheduleSetRequest(73, {

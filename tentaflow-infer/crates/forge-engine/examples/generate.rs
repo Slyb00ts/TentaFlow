@@ -1,4 +1,4 @@
-// ===== File: generate.rs — e2e smoke: load a model on the GPU and generate text =====
+// ===== File: generate.rs - e2e smoke: load a model on the GPU and generate text =====
 // Usage:
 //   cargo run -p forge-engine --release --example generate -- <model.gguf|hf-dir> "prompt" [max_tokens]
 

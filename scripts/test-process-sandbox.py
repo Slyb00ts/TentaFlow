@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ============ File: test-process-sandbox.py — Probe a pinned sandbox runtime against synthetic tenant files. ============
+# ============ File: test-process-sandbox.py - Probe a pinned sandbox runtime against synthetic tenant files. ============
 
 import argparse
 import json

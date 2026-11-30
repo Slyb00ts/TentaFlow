@@ -41,7 +41,7 @@ test('asset manifest + sw-version are served with a consistent build hash', asyn
   expect(sw.ok()).toBeTruthy();
   const swText = await sw.text();
   const swHash = (swText.match(/__ASSET_BUILD_HASH\s*=\s*"([0-9a-f]+)"/) || [])[1];
-  // Both artifacts come from the same build.rs pass — hashes MUST match.
+  // Both artifacts come from the same build.rs pass - hashes MUST match.
   expect(swHash).toBe(manHash);
   // sw-version.js must never be HTTP-cached, else the browser misses updates.
   expect(sw.headers()['cache-control']).toContain('no-store');

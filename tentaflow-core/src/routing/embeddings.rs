@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: routing/embeddings.rs
 // Opis: Obsluga zapytan o embeddingi przez FlowDispatcher. Jawny flow gdy
-//       skonfigurowany; gdy brak — model embeddingów wykonywany bezpośrednio na
+//       skonfigurowany; gdy brak - model embeddingów wykonywany bezpośrednio na
 //       executorze (EmbeddingsDispatcherImpl → executor.execute_embeddings).
-//       `route_embeddings_via_quic` to mesh inbound EXEMPT — direct executor
+//       `route_embeddings_via_quic` to mesh inbound EXEMPT - direct executor
 //       żeby zachować ultra-low latency LAN budżet.
 // =============================================================================
 
@@ -17,8 +17,8 @@ use tracing::debug;
 impl Router {
     /// Routuje embeddings request przez flow_engine.
     ///
-    /// Wariant z user context — sprawdza ACL ('model', request.model) zanim
-    /// uderzymy w backend. ACL deny mapuje na ModelNotFound (404) — nie
+    /// Wariant z user context - sprawdza ACL ('model', request.model) zanim
+    /// uderzymy w backend. ACL deny mapuje na ModelNotFound (404) - nie
     /// ujawniamy istnienia modelu klientom bez dostępu (parytet z 4
     /// pozostałymi default HTTP paths).
     pub async fn route_embeddings_for_user(
@@ -160,7 +160,7 @@ impl Router {
         let _ = t;
         Err(crate::error::CoreError::InternalError {
             message: format!(
-                "flow_dispatcher not wired for embeddings model '{}' — DB-less router \
+                "flow_dispatcher not wired for embeddings model '{}' - DB-less router \
                  nie wspiera Universal Flow Gateway",
                 request.model
             ),
@@ -215,9 +215,9 @@ impl Router {
 
         // Mesh re-forward guard: max out the hop counter so any further
         // `enter_hop` call inside the executor's mesh path will reject.
-        // Anti-loop on the protocol-native reverse path — a peer's
+        // Anti-loop on the protocol-native reverse path - a peer's
         // EmbeddingsPayload must land on a local instance, never bounce.
-        // §2.5 — a peer node forwarded this call; the originating user stays on
+        // §2.5 - a peer node forwarded this call; the originating user stays on
         // the initiator's node, so the acting identity here is the mesh peer.
         let mut exec_ctx = ExecutionContext::new(
             None,
@@ -227,7 +227,7 @@ impl Router {
         exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
 
         // EXEMPT-MESH-INBOUND (stage 3d v1.5): protocol-native embeddings
-        // mesh reverse path — peer forwarduje CBOR ModelRequest, my
+        // mesh reverse path - peer forwarduje CBOR ModelRequest, my
         // wykonujemy direct executor żeby zachować ultra-low latency
         // budget (LAN 1-5ms). Plan v1.5 dokumentuje to jako jedyny
         // dozwolony wyjątek od "wszystko przez flow_engine".
@@ -279,7 +279,7 @@ impl Router {
             top_n: payload.top_n.map(|n| n as u32),
         };
 
-        // §2.5 — a peer node forwarded this call; the originating user stays on
+        // §2.5 - a peer node forwarded this call; the originating user stays on
         // the initiator's node, so the acting identity here is the mesh peer.
         let mut exec_ctx = ExecutionContext::new(
             None,

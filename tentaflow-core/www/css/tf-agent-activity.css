@@ -1,5 +1,5 @@
 /* =============================================================================
-   File: tf-agent-activity.css — styles for <tf-agent-activity> (Harness §3.9)
+   File: tf-agent-activity.css - styles for <tf-agent-activity> (Harness §3.9)
    The widget sits above the chat composer: a thin auto-hiding bar that expands
    into a run tree (level 1) and a per-run timeline (level 2), plus question /
    permission cards. Mobile-first; tf-* primitives carry their own styling.

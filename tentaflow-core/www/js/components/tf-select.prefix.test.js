@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-select.prefix.test.js
-// Description: tf-select `prefix` and `dot` — the caption and state dot shown
+// Description: tf-select `prefix` and `dot` - the caption and state dot shown
 // inside the field before the chosen value (the TentaBus instance picker:
 // "● INSTANCJA Produkcja"). The caption is the select's accessible name, the
 // dot follows its tone, and a select without either keeps its old markup.

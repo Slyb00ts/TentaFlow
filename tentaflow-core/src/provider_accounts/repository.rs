@@ -1,15 +1,15 @@
-// ===== File: provider_accounts/repository.rs — CRUD over the account registry =====
+// ===== File: provider_accounts/repository.rs - CRUD over the account registry =====
 //
 // The registry lives in the main database (migration 156) and is carried by the
 // Sync Ledger, so an account added on the desktop is usable from the phone.
 //
 // Five invariants this module enforces rather than documents:
 //   1. every write that touches a REPLICATED row captures it in the SAME
-//      transaction — a committed row without its capture replicates a state
+//      transaction - a committed row without its capture replicates a state
 //      that never existed;
 //   2. `provider_subject` is immutable once set: a different provider identity
 //      under the same account id is a mistake, never a rename;
-//   3. a credential write is a revision CAS, never a blind overwrite — two
+//   3. a credential write is a revision CAS, never a blind overwrite - two
 //      writers minting one revision must not silently pick a winner, because
 //      the loser's token is the one the provider already rotated;
 //   4. a `scope='user'` account answers to its owner and to nobody else. There
@@ -17,7 +17,7 @@
 //      create one;
 //   5. every mutation writes ONE audit row in its own transaction. The capture
 //      journal binds no actor (see `sync_capture.rs`), so `audit_log` is the
-//      only record of who changed a subscription — and a credential is named
+//      only record of who changed a subscription - and a credential is named
 //      there by a SHA-256 fingerprint, never by anything that could rebuild it.
 
 use std::collections::{BTreeSet, HashMap};
@@ -74,7 +74,7 @@ fn sha256_hex(material: &str) -> String {
     hex::encode(Sha256::digest(material.as_bytes()))
 }
 
-/// Identifies WHICH credential is stored without being able to reconstruct it —
+/// Identifies WHICH credential is stored without being able to reconstruct it -
 /// the only way an auditor can tell a rotation from a rewrite of the same key.
 /// Labelled with its algorithm so nobody mistakes it for a provider's own key
 /// fingerprint, exactly as `code_studio::vault::fingerprint_of` does.
@@ -100,15 +100,15 @@ fn local_node_id_tx(tx: &rusqlite::Transaction<'_>) -> Result<Option<String>> {
 ///
 /// The home is the account's single refresher (§C.5) and the copy every other
 /// node's credential is fanned out from, so this is written only where the
-/// credential was DELIBERATELY placed on this node — an administrator pasting a
+/// credential was DELIBERATELY placed on this node - an administrator pasting a
 /// key here, or a provider sign-in finishing here. A node that merely held a copy
 /// never calls this.
 ///
 /// Claiming also CLEARS `home_lost_node_id`: the account has a home again, so the
 /// record of the one it lost stops being true. The marker is SET by
 /// `forget_node_tx`, which NULLs the home in the same UPDATE, and it travels with
-/// the row through the materializer — a copy can therefore arrive carrying a loss
-/// this node never recorded — so the marker goes on every path that leaves this
+/// the row through the materializer - a copy can therefore arrive carrying a loss
+/// this node never recorded - so the marker goes on every path that leaves this
 /// node as the home, the home-already-here return below included.
 fn claim_home_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -147,7 +147,7 @@ fn claim_home_tx(
     .map_err(write_err)?;
     // A FIRST placement is part of the paste or the sign-in that caused it, and
     // those audit themselves. A MOVE takes the refresher role away from another
-    // node — it changes which node every copy is fanned out from — so it is
+    // node - it changes which node every copy is fanned out from - so it is
     // recorded on its own even when no material changed.
     if let Some(from) = previous.filter(|from| *from != local_node) {
         audit_tx(
@@ -170,7 +170,7 @@ fn claim_home_tx(
 /// directions: a rolled-back mutation leaves no entry claiming it happened, and
 /// a committed one can never be missing its entry.
 ///
-/// `resource` is the id the row is about — an account id for the
+/// `resource` is the id the row is about - an account id for the
 /// `provider_account.*` actions, a node id for `agent_runtime.*`. It fills
 /// `resource_type`/`resource_id` as well, so "every audit row about THIS
 /// account" is one indexed query instead of a LIKE over `resource` plus the
@@ -434,8 +434,8 @@ pub fn update_account(
     let mut conn = db.write().map_err(write_err)?;
     let tx = conn.transaction().map_err(write_err)?;
     // Writing a home CLEARS the record of a lost one in the same statement. The
-    // two columns cannot both be set — `forget_node_tx` NULLs the home exactly
-    // when it sets the marker — so a caller that homes an account here must not
+    // two columns cannot both be set - `forget_node_tx` NULLs the home exactly
+    // when it sets the marker - so a caller that homes an account here must not
     // be able to leave "homed at X, X was lost" on the row for the card to show.
     let changed = tx
         .execute(
@@ -566,7 +566,7 @@ fn delete_account_tx(
 // `sync_nodes`: a replicated row can name an entity this node has not
 // materialized yet, and a FK would refuse it (the v125 code_studio precedent).
 // The cleanup a FK would have done therefore has to be performed explicitly,
-// and it has to run in the SAME transaction as the removal that triggers it —
+// and it has to run in the SAME transaction as the removal that triggers it -
 // a user deleted without their accounts leaves a credential nobody owns, and a
 // commit that separates the two can be interrupted between them.
 // =============================================================================
@@ -600,7 +600,7 @@ pub fn forget_user_tx(
     Ok(owned.len())
 }
 
-/// Removes every grant naming one subject — the cleanup a deleted user or group
+/// Removes every grant naming one subject - the cleanup a deleted user or group
 /// would otherwise leave behind as an access rule pointing at nothing.
 pub fn forget_grant_subject_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -638,7 +638,7 @@ pub fn forget_grant_subject_tx(
 /// Removes what a node being deleted from the registry leaves behind: its row
 /// in the agent-runtime matrix (engines cascade, and each is captured as its own
 /// tombstone first), its per-account materialization state, and the `home_node_id`
-/// of every account that pointed at it — an account whose home node is gone is
+/// of every account that pointed at it - an account whose home node is gone is
 /// an account with no home, not an account homed on a node that does not exist.
 ///
 /// That NULL is also the loss of the only evidence a home ever existed, and the
@@ -646,7 +646,7 @@ pub fn forget_grant_subject_tx(
 /// complete session list on this node, while one whose home was deleted may
 /// still be running its sessions on a machine that left the registry over
 /// expired TRUST rather than because it stopped. `home_lost_node_id` records
-/// which node that was — in the same UPDATE, before the capture that carries it,
+/// which node that was - in the same UPDATE, before the capture that carries it,
 /// because a capture reads the row back and a second write could be lost while
 /// the peer still travelled the loss as an ordinary absent home.
 pub fn forget_node_tx(tx: &rusqlite::Transaction<'_>, node_id: &str) -> Result<()> {
@@ -853,7 +853,7 @@ pub fn set_grants(
             ));
         }
         // 'org' means the whole organisation, so it has no subject of its own
-        // and the empty string is its only legal id — otherwise two spellings
+        // and the empty string is its only legal id - otherwise two spellings
         // of "everybody" would be two different primary keys.
         let subject_id = if grant.subject_type == "org" {
             String::new()
@@ -979,7 +979,7 @@ fn validate_grant_subject_tx(
 /// The SQL that decides whether a user reaches a GLOBAL account: they must be a
 /// member of the account's organisation, and a grant must name them directly, a
 /// group they belong to, or the organisation as a whole. Written once because
-/// the list and the single-account check must never disagree — a screen that
+/// the list and the single-account check must never disagree - a screen that
 /// shows an account the runtime then refuses is worse than one that shows
 /// nothing.
 ///
@@ -999,7 +999,7 @@ const GRANTED_TO_USER: &str = "EXISTS (SELECT 1 FROM org_memberships m \
 
 /// Every account the user may run an agent on IN this organisation: their own
 /// `scope='user'` accounts plus the global ones granted to them. An
-/// administrator gets no extra reach here — administering an account is not
+/// administrator gets no extra reach here - administering an account is not
 /// using it.
 ///
 /// The organisation is a parameter rather than a filter the caller applies
@@ -1058,7 +1058,7 @@ pub fn user_may_use_account(
 /// The principal's OWN accounts for one engine, and nothing else: `scope='user'`,
 /// owned by them, oldest name first.
 ///
-/// This is the `mode="user"` lookup, and the narrowness is the point — a granted
+/// This is the `mode="user"` lookup, and the narrowness is the point - a granted
 /// global account is deliberately NOT part of the result, because a run that
 /// asked for the user's own account must refuse rather than be handed somebody
 /// else's subscription. `list_accounts_for_user` is the right query for a UI
@@ -1124,7 +1124,7 @@ pub fn credential_summary(db: &DbPool, account_id: &str) -> Result<Option<Creden
 }
 
 /// `account_id -> (revision, expires_at)` for those of the given accounts that
-/// HAVE a credential. An absent key is revision 0 — never logged in — which is
+/// HAVE a credential. An absent key is revision 0 - never logged in - which is
 /// what tells the list apart from an account whose login merely expired.
 pub fn credential_revisions(
     db: &DbPool,
@@ -1217,7 +1217,7 @@ fn write_credential(
         return Err(anyhow!("provider account '{account_id}' does not exist"));
     };
     // Whether this write is a PLACEMENT of the credential. A local mint (no
-    // expected revision) is one, and it homes the account here — even over an
+    // expected revision) is one, and it homes the account here - even over an
     // existing home when the material is a pasted API key, because that key
     // exists only where an administrator put it and pasting it on another node
     // is the only way such an account can be moved. A provider login is not
@@ -1244,7 +1244,7 @@ fn write_credential(
     // A revoked revision is spent for good. Minting from the stored revision
     // alone would re-issue a number the fleet has already been told to drop, and
     // every node that saw the revocation would refuse the new credential as
-    // covered by it — so a sign-in after a clear starts ABOVE the tombstone.
+    // covered by it - so a sign-in after a clear starts ABOVE the tombstone.
     let revision = expected_revision.unwrap_or_else(|| local_revision.max(revoked_revision) + 1);
     // Storing the SAME material again is a replay of a decision, not a new one.
     // Bumping the revision for it would make every node that already holds this
@@ -1254,13 +1254,13 @@ fn write_credential(
     // The account's STATUS is still settled here. An account that was moved to
     // `needs_login` by a failed identity check is working again the moment its
     // credential is confirmed, and an api_key account whose owner re-pastes the
-    // same key would otherwise stay locked out forever — the early return that
+    // same key would otherwise stay locked out forever - the early return that
     // skipped this was exactly that defect.
     if same_material && (expected_revision.is_none() || revision == local_revision) {
         if placed_here {
             claim_home_tx(&tx, account_id, meta.actor.as_deref())?;
             // This branch writes no material and otherwise captures nothing (the
-            // status change below does its own) — but a placement can still have
+            // status change below does its own) - but a placement can still have
             // moved the home, and that is a row every peer has to see.
             sync_capture::capture_account(&tx, account_id)?;
         }
@@ -1284,8 +1284,8 @@ fn write_credential(
     if revision == local_revision {
         set_status_tx(&tx, account_id, "needs_login")?;
         sync_capture::capture_account(&tx, account_id)?;
-        // A conflict is the one credential outcome an operator has to act on —
-        // two writers minted one revision and the account is now locked out —
+        // A conflict is the one credential outcome an operator has to act on -
+        // two writers minted one revision and the account is now locked out -
         // so it is recorded even though nothing was written.
         audit_tx(
             &tx,
@@ -1367,7 +1367,7 @@ fn write_credential(
 /// Two things can still be new: the provider identity the material names (a
 /// first login through the CAS path carries one) and the account's status. An
 /// account whose stored credential is confirmed is usable, so a `needs_login`
-/// left by an earlier refusal is lifted — `disabled` is not, because that is an
+/// left by an earlier refusal is lifted - `disabled` is not, because that is an
 /// administrator's decision and no credential event may undo it.
 fn reaffirm_credential_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -1448,15 +1448,15 @@ const IDENTITY_REJECTIONS: &[&str] = &["identity_mismatch", "identity_unverifiab
 /// The two identity reasons are not the same measurement, so they do not carry
 /// the same weight:
 ///
-/// * `identity_mismatch` is a comparison that SUCCEEDED and disagreed — the
+/// * `identity_mismatch` is a comparison that SUCCEEDED and disagreed - the
 ///   material the account's file now carries names a provider identity, and it
 ///   is not this account's. One of those is what this account's runs are
 ///   attributed to, and nobody can tell which except by signing in, so ONE is
 ///   enough to ask for a new sign-in;
 /// * `identity_unverifiable` is a comparison that could not be made the second
 ///   time: material that named an account was replaced by material that names
-///   nobody. Only Codex can produce it — its format is the only one that
-///   announces a subject at all — and one of those says nothing about the
+///   nobody. Only Codex can produce it - its format is the only one that
+///   announces a subject at all - and one of those says nothing about the
 ///   credential, since the file may simply be caught between two writes, so it
 ///   takes a SECOND one within a day. That is the shape of a credential that
 ///   keeps failing rather than of one read mid-write.
@@ -1524,7 +1524,7 @@ pub fn clear_credential(db: &DbPool, account_id: &str, actor: Option<&str>) -> R
     if let Some((revision, sha)) = dropped {
         // The revocation mark is what carries the removal to the nodes holding a
         // copy: they never receive material for a revision at or below it, and
-        // they purge what they already have. MAX, never assignment — a clear of
+        // they purge what they already have. MAX, never assignment - a clear of
         // an older revision must not lower a mark a later one already raised.
         tx.execute(
             "UPDATE provider_accounts \
@@ -1562,7 +1562,7 @@ pub fn clear_credential(db: &DbPool, account_id: &str, actor: Option<&str>) -> R
 // answered HERE, where the store is, rather than in the transport:
 //
 //   1. may that node hold a credential at all (`receives_accounts`);
-//   2. is one of the two ends the account's home node — the single refresher;
+//   2. is one of the two ends the account's home node - the single refresher;
 //   3. is the revision above the account's revocation mark.
 // =============================================================================
 
@@ -1590,7 +1590,7 @@ pub struct PublishableCredential {
 ///
 /// An account with NO home is closed in both directions. That state is reached
 /// only by deleting the home node from the registry (`forget_node_tx`), and the
-/// honest answer is that an administrator has to name a new home — not that any
+/// honest answer is that an administrator has to name a new home - not that any
 /// node may start minting.
 pub fn credential_exchange_allowed(
     local_node_id: &str,
@@ -1606,8 +1606,8 @@ pub fn credential_exchange_allowed(
 /// Every credential this node may hand to `peer_node_id`, decrypted.
 ///
 /// Empty for a peer the administrator has not put in the account fleet: that
-/// flag is the gate, and it is applied here — before the material is read out of
-/// the store — rather than only where a bridge would write it.
+/// flag is the gate, and it is applied here - before the material is read out of
+/// the store - rather than only where a bridge would write it.
 pub fn publishable_credentials(
     db: &DbPool,
     cipher: &SettingsCipher,
@@ -1695,8 +1695,8 @@ pub fn publishable_credentials(
 /// to rotate, material for a revision an operator revoked, a peer handing a
 /// credential to a node that was taken out of the account fleet, or a satellite
 /// whose copy trails the home and therefore submits a lower revision than the one
-/// the home already holds. None of those is visible in the resulting state —
-/// nothing changes — so the refusal IS the record.
+/// the home already holds. None of those is visible in the resulting state -
+/// nothing changes - so the refusal IS the record.
 ///
 /// `revision` is what the sender offered; `held_revision` is what this node had
 /// when it refused, and is `None` for a refusal decided before the store was
@@ -1732,7 +1732,7 @@ pub fn record_credential_refusal(
 pub struct StaleCredential {
     pub account_id: String,
     pub revision: i64,
-    /// `revoked` — the fleet cleared this credential; `not_receiving` — this
+    /// `revoked` - the fleet cleared this credential; `not_receiving` - this
     /// node is no longer in the account fleet.
     pub reason: &'static str,
 }
@@ -1743,7 +1743,7 @@ pub struct StaleCredential {
 /// cleared the credential (the mark travels on the account row), or an
 /// administrator took this node out of the account fleet (the flag travels on
 /// the runtime-node row). Neither decision can be enforced by refusing to
-/// RECEIVE something — the material is already here — so it is enforced by
+/// RECEIVE something - the material is already here - so it is enforced by
 /// looking at what is here.
 pub fn stale_local_credentials(db: &DbPool, node_id: &str) -> Result<Vec<StaleCredential>> {
     let receiving = receives_accounts(db, node_id)?;
@@ -1919,14 +1919,14 @@ pub fn last_used_by_user(db: &DbPool, user_id: &str) -> Result<HashMap<String, S
 /// under before is therefore cleared here: `cli_instances` deletes a session's
 /// row when its CLI closes, so a row naming another session for this
 /// conversation is a leftover of a process that is gone, and leaving it would
-/// make the index refuse the LIVE session — the account would stop listing a
+/// make the index refuse the LIVE session - the account would stop listing a
 /// conversation that is running on it.
 ///
 /// An EMPTY vendor id is not a conversation, so it is stored as absent and
 /// never clears another row: two sessions that have each opened no conversation
 /// carry the same empty string, and treating it as this session's binding would
-/// have the second one delete the first — a live session silently dropped from
-/// the account's list — for a conversation neither of them has.
+/// have the second one delete the first - a live session silently dropped from
+/// the account's list - for a conversation neither of them has.
 pub fn upsert_session(db: &DbPool, session: &SessionRecord) -> Result<()> {
     let mut conn = db.write().map_err(write_err)?;
     let tx = conn.transaction().map_err(write_err)?;
@@ -1936,7 +1936,7 @@ pub fn upsert_session(db: &DbPool, session: &SessionRecord) -> Result<()> {
         .filter(|vendor_session_id| !vendor_session_id.trim().is_empty());
     if let Some(vendor_session_id) = vendor_session_id {
         // Only a real vendor id reaches this DELETE, so an empty one can never
-        // clear a row — including a row another session recorded with an empty
+        // clear a row - including a row another session recorded with an empty
         // id of its own.
         tx.execute(
             "DELETE FROM provider_account_sessions \
@@ -2140,7 +2140,7 @@ pub fn set_node_state(
 /// moving the revision it already holds.
 ///
 /// The revision is a claim about what this node was given, and a failure gives
-/// it nothing new. Writing a 0 here — which is what the error paths used to do —
+/// it nothing new. Writing a 0 here - which is what the error paths used to do -
 /// made the node look like one that had never held the credential, so the next
 /// rotation claimed revision 1 against a store already past it: a CAS conflict
 /// that moved the whole shared account to `needs_login` for a transient error.
@@ -2221,12 +2221,12 @@ pub fn list_runtime_nodes(db: &DbPool) -> Result<Vec<RuntimeNodeRecord>> {
 /// Turning the flag OFF on a node that carries nothing else removes the row
 /// instead of storing a `false`. The table's only job is to record decisions,
 /// and "no decision" and "decided no" mean the same thing to every reader of
-/// it — keeping the row would replicate a fact that never changes anything and
+/// it - keeping the row would replicate a fact that never changes anything and
 /// would make the node matrix grow one permanent line per node ever toggled.
 ///
 /// Turning it off is REFUSED while the node is some account's home. The flag is
 /// a gate: the node stops holding credentials, and its copy is purged on the
-/// next reconcile — which on the home node is the copy every other node's is
+/// next reconcile - which on the home node is the copy every other node's is
 /// fanned out FROM. The account would be left with a credential nobody may
 /// publish and, for the accounts whose material exists only there, with none at
 /// all. Signing the account in on another node moves the home, and that is the
@@ -2249,8 +2249,8 @@ pub fn set_receives_accounts(
             .map_err(read_err)?;
         if homed > 0 {
             // The remedy names the operation the kind actually has. Sending an
-            // administrator to a sign-in for a pasted key — or to a key paste for
-            // a subscription — is a dead end, and this refusal is the ONLY thing
+            // administrator to a sign-in for a pasted key - or to a key paste for
+            // a subscription - is a dead end, and this refusal is the ONLY thing
             // standing between them and taking the node out of the fleet.
             let keys: i64 = tx
                 .query_row(
@@ -2315,7 +2315,7 @@ pub fn set_receives_accounts(
 ///
 /// A node with no row has had no decision made about it, and the column's
 /// default is the same answer: no. This is a gate, so the missing row and a
-/// stored `false` must read identically — anything else would make "never
+/// stored `false` must read identically - anything else would make "never
 /// configured" a way past the check.
 pub fn receives_accounts(db: &DbPool, node_id: &str) -> Result<bool> {
     let conn = db.read().map_err(read_err)?;
@@ -2398,7 +2398,7 @@ pub fn clear_engine_state(db: &DbPool, engine_id: &str, actor: Option<&str>) -> 
 /// The node is not a parameter: an engine row is a measurement, and a node can
 /// only measure itself. Letting a caller name the node would let this
 /// installation assert an install state for a peer, which the materializer on
-/// that peer then refuses — the row would exist here and nowhere else.
+/// that peer then refuses - the row would exist here and nowhere else.
 ///
 /// `actor` is the administrator whose request produced the measurement, `None`
 /// when nobody asked (a node reporting its own state). It is audited: an install
@@ -2630,7 +2630,7 @@ mod tests {
     }
 
     /// The captured text of one field, or `None` when the capture carries the
-    /// field as a NULL — which is a value here, not an absence.
+    /// field as a NULL - which is a value here, not an absence.
     fn captured_text(
         fields: &std::collections::BTreeMap<String, crate::sync::ledger::FieldValue>,
         key: &str,
@@ -2745,7 +2745,7 @@ mod tests {
     }
 
     /// Two organisations, one installation: a grant is bounded by the org of
-    /// the account, and a group — which has no organisation of its own — does
+    /// the account, and a group - which has no organisation of its own - does
     /// not carry access across that line.
     #[test]
     fn a_grant_never_reaches_across_organisations() {
@@ -2753,7 +2753,7 @@ mod tests {
         seed_org(&db, OTHER_ORG);
         seed_user(&db, "alice");
         seed_user_in_org(&db, "mallory", OTHER_ORG);
-        // One group with a member from each organisation — the case a group
+        // One group with a member from each organisation - the case a group
         // grant would leak through if membership were not checked.
         seed_group(&db, "platform", &["alice", "mallory"]);
         global_account(&db, "shared");
@@ -3031,7 +3031,7 @@ mod tests {
 
     /// The revision a clear revokes is spent for the whole fleet: a node that
     /// still holds it purges, and nobody may hand it out again. So the sign-in
-    /// after a clear starts ABOVE the mark — minting revision 1 again would be
+    /// after a clear starts ABOVE the mark - minting revision 1 again would be
     /// refused by every node that saw the revocation.
     #[test]
     fn a_sign_in_after_a_clear_mints_above_the_revoked_revision() {
@@ -3078,7 +3078,7 @@ mod tests {
     }
 
     /// A purge is a node-local decision, and the audit row is the only record of
-    /// WHICH node made it and why — the removal itself is never captured, since
+    /// WHICH node made it and why - the removal itself is never captured, since
     /// replicating it would purge everybody's copy. The delete is scoped to this
     /// node's `(account_id, node_id)`: another node's state is a different claim
     /// about the same account and survives.
@@ -3136,8 +3136,8 @@ mod tests {
         );
     }
 
-    /// A purge that removed nothing still purges the NODE STATE — that row names
-    /// a copy the node claims to hold, and it is gone either way — but it
+    /// A purge that removed nothing still purges the NODE STATE - that row names
+    /// a copy the node claims to hold, and it is gone either way - but it
     /// recorded no removal, so it does not claim one in the audit log.
     #[test]
     fn a_purge_that_removed_nothing_writes_no_audit_row() {
@@ -3154,7 +3154,7 @@ mod tests {
     }
 
     /// The node that MINTS a credential nobody has homed yet becomes the
-    /// account's home — the single refresher every other node's copy comes
+    /// account's home - the single refresher every other node's copy comes
     /// from. A home that already exists is never taken over by a mint: moving it
     /// is an administrator's decision, and a node claiming it by rotating would
     /// make two nodes swap ownership back and forth.
@@ -3269,7 +3269,7 @@ mod tests {
     }
 
     /// The provider identity is written once. A second, different one is
-    /// refused — under one account id it would mean a different subscription.
+    /// refused - under one account id it would mean a different subscription.
     #[test]
     fn a_provider_subject_is_immutable_once_set() {
         let db = pool();
@@ -3438,8 +3438,8 @@ mod tests {
         assert!(!delete_account(&db, "shared", Some("admin")).unwrap());
     }
 
-    /// Deleting the user takes their personal accounts — and the credential
-    /// inside them — plus every grant that named them. The shared account they
+    /// Deleting the user takes their personal accounts - and the credential
+    /// inside them - plus every grant that named them. The shared account they
     /// were granted survives; only the grant goes.
     #[test]
     fn deleting_a_user_takes_their_personal_accounts_and_grants() {
@@ -3506,7 +3506,7 @@ mod tests {
     }
 
     /// A node removed from the registry leaves the matrix and stops being
-    /// anybody's home node — an account homed nowhere asks for a new home, an
+    /// anybody's home node - an account homed nowhere asks for a new home, an
     /// account homed on a node that does not exist asks for nothing.
     #[test]
     fn deleting_a_node_clears_its_matrix_row_and_the_accounts_homed_on_it() {
@@ -3565,7 +3565,7 @@ mod tests {
     /// The marker is cleared by the same claim that gives the account a home
     /// again: an account that has a home does not read as one that lost it.
     ///
-    /// The record would otherwise outlive the state it describes — the card
+    /// The record would otherwise outlive the state it describes - the card
     /// would keep saying "the sessions may still be running on the node that
     /// left" about an account another node now refreshes.
     #[test]
@@ -3679,8 +3679,8 @@ mod tests {
 
     /// The same invariant on the OTHER writer of `home_node_id`: an edit that
     /// names a home must not leave the record of a lost one beside it. Today's
-    /// callers are safe by the order they happen to follow — a sign-in claims the
-    /// home through `mint_credential` before it names one — but the invariant
+    /// callers are safe by the order they happen to follow - a sign-in claims the
+    /// home through `mint_credential` before it names one - but the invariant
     /// belongs to the store, not to that order.
     #[test]
     fn an_edit_that_names_a_home_drops_the_record_of_a_lost_one() {
@@ -3748,7 +3748,7 @@ mod tests {
     }
 
     /// The distinction the marker exists for: an account with no recorded home
-    /// never lost one, so NO bookkeeping about a deletion may appear on it — and
+    /// never lost one, so NO bookkeeping about a deletion may appear on it - and
     /// a deletion may only mark the accounts actually homed on the node that
     /// went.
     #[test]
@@ -3934,7 +3934,7 @@ mod tests {
     }
 
     /// An account that a refusal moved to `needs_login` is working again the
-    /// moment its credential is confirmed — re-pasting the SAME api key used to
+    /// moment its credential is confirmed - re-pasting the SAME api key used to
     /// commit before the status was settled, which left the account locked out
     /// with a key that works.
     #[test]
@@ -4197,7 +4197,7 @@ mod tests {
 
         // The refusal names the operation THIS kind can actually perform: a
         // pasted key has no sign-in to move it, so pointing at one would be a
-        // dead end — and the refusal is the only thing standing between the
+        // dead end - and the refusal is the only thing standing between the
         // operator and taking the node out of the fleet.
         let refused = set_receives_accounts(&db, "helios", false, Some("admin"))
             .expect_err("the home of an account may not leave the fleet");
@@ -4225,8 +4225,8 @@ mod tests {
         assert!(sentence.contains("sign those accounts in"), "{sentence}");
         assert!(sentence.contains("paste their API key"), "{sentence}");
 
-        // Once the accounts are homed elsewhere — which is what a sign-in or a
-        // key paste on another node does — the node may leave.
+        // Once the accounts are homed elsewhere - which is what a sign-in or a
+        // key paste on another node does - the node may leave.
         for account_id in ["shared", "subscription"] {
             update_account(
                 &db,
@@ -4245,7 +4245,7 @@ mod tests {
 
     /// The paste IS the move for an API key: the key exists only where an
     /// administrator put it, so pasting the same key on another node has to take
-    /// the home with it or the account can never be moved at all — the refusal
+    /// the home with it or the account can never be moved at all - the refusal
     /// would name a remedy the account does not have.
     #[test]
     fn pasting_an_api_key_on_another_node_moves_the_home() {
@@ -4360,8 +4360,8 @@ mod tests {
     /// the index to collide with: `cli_instances` deletes a session's row when
     /// its CLI closes, which is why a row naming another session for this
     /// conversation is a leftover of a process that is gone. Two sessions of
-    /// one account carry different conversations and both stay — that is the
-    /// concurrency this table exists to allow — and a session that has not
+    /// one account carry different conversations and both stay - that is the
+    /// concurrency this table exists to allow - and a session that has not
     /// opened one yet binds nothing.
     #[test]
     fn a_vendor_conversation_is_recorded_under_one_session_at_a_time() {
@@ -4411,7 +4411,7 @@ mod tests {
 
         // An empty vendor id names no conversation, so it is no session's
         // binding: recording one must not clear the row another session
-        // recorded with an empty id of its own — that row is a live session,
+        // recorded with an empty id of its own - that row is a live session,
         // and deleting it would take it off the account's list while its
         // process is still running. `None` is the same absence.
         upsert_session(&db, &record("s4", Some(""))).unwrap();

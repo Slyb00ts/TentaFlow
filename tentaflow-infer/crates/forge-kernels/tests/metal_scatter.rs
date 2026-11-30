@@ -1,4 +1,4 @@
-// ===== File: metal_scatter.rs — rozrzut ogona ANE do wyjścia projekcji, wobec hosta =====
+// ===== File: metal_scatter.rs - rozrzut ogona ANE do wyjścia projekcji, wobec hosta =====
 //
 // Kernel jest kopią z konwersją, więc jego błędy nie mają kształtu: złe
 // przesunięcie daje bufor o poprawnym rozmiarze wypełniony cudzymi liczbami.

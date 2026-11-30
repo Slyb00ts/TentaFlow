@@ -2,7 +2,7 @@
 // File: services/catalog/guards.rs
 // Pre-write checks for any name that becomes addressable through the public
 // catalog. The catalog id space is shared by service models, published flows,
-// and aliases — these guards make sure two writers never both claim the same
+// and aliases - these guards make sure two writers never both claim the same
 // id, regardless of which side calls first.
 // =============================================================================
 
@@ -103,7 +103,7 @@ pub fn check_flow_publish_collision(
 /// Reject when a deploy is about to create a service model whose name is
 /// already advertised by an active alias or a published flow. Returning
 /// `Ok(())` does not guarantee uniqueness against other concurrent deploys
-/// — the deploy layer holds its own per-engine locking — but it does close
+/// - the deploy layer holds its own per-engine locking - but it does close
 /// the alias/flow ↔ deploy collision window.
 pub fn check_service_deploy_collision(pool: &DbPool, model_name: &str) -> Result<(), GuardError> {
     let trimmed = model_name.trim();
@@ -129,7 +129,7 @@ pub fn check_service_deploy_collision(pool: &DbPool, model_name: &str) -> Result
 }
 
 // -----------------------------------------------------------------------------
-// Internal helpers — small SQL helpers kept here because they are only ever
+// Internal helpers - small SQL helpers kept here because they are only ever
 // called from the guard checks; making them part of the public repository
 // surface would invite reuse for cases that should go through the guard.
 // -----------------------------------------------------------------------------
@@ -289,13 +289,13 @@ mod tests {
     }
 
     /// Surface a draft (non-active) flow that already grabbed a publish
-    /// name as a collision — pre-fix the guard ignored draft rows so a
+    /// name as a collision - pre-fix the guard ignored draft rows so a
     /// hidden draft would silently steal a name when activated.
     #[test]
     fn flow_publish_collision_includes_draft_status() {
         let pool = fresh_db();
         // Mark the seeded LLM flow as draft *and* publishing under the
-        // requested name — that is the regression case.
+        // requested name - that is the regression case.
         {
             let conn = pool.write().unwrap();
             conn.execute(

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/stt.rs
-// Opis: Obsluga zapytan STT — route_audio_transcription (OpenAI API),
+// Opis: Obsluga zapytan STT - route_audio_transcription (OpenAI API),
 //       route_audio_via_protocol (protocol-native z filtrami segmentow),
 //       route_speaker_operation, route_speaker_link_to_memory.
 // =============================================================================
@@ -13,12 +13,12 @@ use tracing::{debug, error};
 
 impl Router {
     /// Routuje audio transcription request przez FlowDispatcher. Gdy admin
-    /// skonfigurował jawny flow — wykonuje go; gdy brak — model STT wykonywany
+    /// skonfigurował jawny flow - wykonuje go; gdy brak - model STT wykonywany
     /// BEZPOŚREDNIO na executorze (bez flow engine).
     /// Backend dispatch (embedded whisper.cpp / MLX, HTTP, QUIC) idzie
     /// przez SttDispatcherImpl → executor.execute_stt. verbose_json
     /// (segments/duration/speakers) propagowany przez envelope.meta.
-    /// Wariant z user context — ACL gate przed dispatch.
+    /// Wariant z user context - ACL gate przed dispatch.
     pub async fn route_audio_transcription_for_user(
         &self,
         request: TranscriptionRequest,
@@ -121,7 +121,7 @@ impl Router {
         // Direct executor.execute_stt fallback wycięty.
         Err(crate::error::CoreError::InternalError {
             message: format!(
-                "flow_dispatcher not wired for stt model '{}' — DB-less router \
+                "flow_dispatcher not wired for stt model '{}' - DB-less router \
                  nie wspiera Universal Flow Gateway",
                 request.model
             ),
@@ -134,7 +134,7 @@ impl Router {
         &self,
         request: TranscriptionRequest,
     ) -> Result<crate::routing::RouteResult<TranscriptionResponse>> {
-        // R6.P3: empty file is a client bug — surface immediately rather
+        // R6.P3: empty file is a client bug - surface immediately rather
         // than dispatch to a backend that will fail or return empty
         // transcription. Mirrors the chat audio guard.
         if request.file.is_empty() {
@@ -149,7 +149,7 @@ impl Router {
 
         // After R3b.8 the legacy `BackendHandle` STT dispatch is gone.
         // Surface a typed error when the executor (and therefore SttRuntime)
-        // is not wired — DB-less router or `Router::start` not run.
+        // is not wired - DB-less router or `Router::start` not run.
         let model_name = request.model.clone();
         let _ = request;
         Err(crate::error::CoreError::AllBackendsUnavailable { model_name }.into())
@@ -217,7 +217,7 @@ impl Router {
                             request_id,
                             result: ModelResult::Error(ErrorInfo {
                                 error_type: ErrorType::InternalError,
-                                message: format!("Blad syntezy mowy: {}", e),
+                                message: format!("Błąd syntezy mowy: {}", e),
                                 details: None,
                             }),
                             metrics: None,
@@ -275,7 +275,7 @@ impl Router {
                 };
 
                 // EXEMPT-MESH-INBOUND (stage 3d v1.5): protocol-native STT
-                // dociera tu z `route_audio_via_protocol` — mesh peer
+                // dociera tu z `route_audio_via_protocol` - mesh peer
                 // forwarduje AudioOperation CBOR przez QUIC. Plan v1.5:
                 // mesh inbound = remote backend call (analogiczny do
                 // HTTP/QUIC service), flow żyje po stronie inicjatora,
@@ -287,7 +287,7 @@ impl Router {
                     Some(executor) => {
                         use crate::services::runtime::context::ExecutionContext;
                         use crate::services::runtime::executor::ExecutorError;
-                        // §2.5 — a peer node forwarded this call; the
+                        // §2.5 - a peer node forwarded this call; the
                         // originating user stays on the initiator's node, so
                         // the acting identity here is the mesh peer.
                         let mut exec_ctx = ExecutionContext::new(
@@ -465,7 +465,7 @@ impl Router {
                             request_id,
                             result: ModelResult::Error(ErrorInfo {
                                 error_type: ErrorType::InternalError,
-                                message: format!("Blad transkrypcji audio: {}", e),
+                                message: format!("Błąd transkrypcji audio: {}", e),
                                 details: None,
                             }),
                             metrics: None,
@@ -773,7 +773,7 @@ impl Router {
                     request_id: request_id.to_string(),
                     result: ModelResult::Error(ErrorInfo {
                         error_type: ErrorType::InternalError,
-                        message: "Serwis STT niedostepny - speaker operations wymagaja QUIC STT"
+                        message: "Serwis STT niedostępny - speaker operations wymagają QUIC STT"
                             .to_string(),
                         details: None,
                     }),
@@ -802,7 +802,7 @@ impl Router {
                     request_id: request_id.to_string(),
                     result: ModelResult::Error(ErrorInfo {
                         error_type: ErrorType::InternalError,
-                        message: format!("Blad komunikacji z STT service: {}", e),
+                        message: format!("Błąd komunikacji z STT service: {}", e),
                         details: None,
                     }),
                     metrics: None,
@@ -929,7 +929,7 @@ impl Router {
 
 /// Szacuje dlugosc audio (ms) z naglowka WAV/RIFF: znajduje `fmt ` (byte_rate)
 /// i `data` (rozmiar) i liczy `data_size / byte_rate`. O(1), bez dekodowania.
-/// Zwraca 0 gdy bufor nie jest poprawnym PCM WAV (np. mp3/ogg) — wtedy licznik
+/// Zwraca 0 gdy bufor nie jest poprawnym PCM WAV (np. mp3/ogg) - wtedy licznik
 /// zda sie na `duration` z odpowiedzi STT.
 fn wav_duration_ms(bytes: &[u8]) -> i64 {
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {

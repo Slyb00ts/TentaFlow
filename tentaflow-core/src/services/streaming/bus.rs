@@ -1,10 +1,10 @@
 // =============================================================================
-// File: services/streaming/bus.rs — broadcast bus implementation
+// File: services/streaming/bus.rs - broadcast bus implementation
 // =============================================================================
 //
 // `StreamingBus` keeps a `DashMap<camera_id, Vec<BusEntry>>`. Each entry owns
 // a bounded `tokio::sync::mpsc` sender and a shared `AtomicU64` drop counter.
-// The hot path (`broadcast`) is non-blocking — `try_send` only.
+// The hot path (`broadcast`) is non-blocking - `try_send` only.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -51,7 +51,7 @@ pub enum StreamMessage {
         frame_ref: RawFrameRef,
         metadata: FrameMetadata,
     },
-    /// Backpressure signal — N frames dropped since the previous delivery.
+    /// Backpressure signal - N frames dropped since the previous delivery.
     Drop { count: u64 },
     /// Camera is going away (removed/error). Subscribers should stop polling.
     CameraOffline { reason: String },
@@ -78,7 +78,7 @@ pub struct StreamSubscriber {
 /// rather than parking the addon forever in `timeout` polls.
 #[derive(Debug)]
 pub enum NextOutcome {
-    /// Real message — frame, drop signal, or camera_offline.
+    /// Real message - frame, drop signal, or camera_offline.
     Message(StreamMessage),
     /// Channel was closed by the bus (camera removed, supervisor exit).
     Closed,
@@ -87,7 +87,7 @@ pub enum NextOutcome {
 }
 
 impl StreamSubscriber {
-    /// Bounded poll. Distinguishes channel-closed from timeout — the host
+    /// Bounded poll. Distinguishes channel-closed from timeout - the host
     /// must treat the two cases differently (evict registry slot vs. let
     /// the addon retry).
     pub async fn next(&mut self, timeout: Duration) -> NextOutcome {
@@ -99,7 +99,7 @@ impl StreamSubscriber {
     }
 
     /// Snapshot of how many frames the bus has dropped for this subscriber
-    /// since the last delivery — exposed for diagnostics/tests.
+    /// since the last delivery - exposed for diagnostics/tests.
     pub fn dropped_pending(&self) -> u64 {
         self.drop_counter.load(Ordering::SeqCst)
     }
@@ -177,7 +177,7 @@ impl StreamingBus {
     /// then drops the key if it became empty. This decouples liveness from
     /// frame flow: `broadcast`'s prune only runs while frames are published
     /// AND `try_send` observes `Closed`, so an idle camera with a stale
-    /// subscriber would otherwise never shrink — keeping the on-demand RGB
+    /// subscriber would otherwise never shrink - keeping the on-demand RGB
     /// convert branch alive long after the viewer disconnected. Called from
     /// `list_subscribers` so the RTSP session tick sees an accurate live set.
     fn prune_dead(&self, camera_id: &str) {
@@ -245,7 +245,7 @@ impl StreamingBus {
 
     /// Send `CameraOffline` to every subscriber and clear the entry. Per
     /// subscriber: try a graceful `send().await` bounded by 100 ms so a hung
-    /// reader cannot block teardown. On timeout we just drop the sender —
+    /// reader cannot block teardown. On timeout we just drop the sender -
     /// the receiver's next poll then returns `None` and signals end-of-stream.
     pub async fn close_camera(&self, camera_id: &str, reason: &str) {
         let entries = match self.inner.remove(camera_id) {
@@ -416,7 +416,7 @@ mod tests {
         let bus = StreamingBus::new();
         // Tiny capacity so we can fill it without reading.
         let mut sub = bus.subscribe_with_capacity("cam1", StreamFilter::default(), 2);
-        // Fill the channel — broadcast many frames without reading.
+        // Fill the channel - broadcast many frames without reading.
         for _ in 0..100 {
             bus.broadcast("cam1", RawFrameRef::new(), mk_meta("cam1"));
         }

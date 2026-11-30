@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use tentaflow_protocol::AuditEvent;
 use tokio::sync::broadcast;
 
-/// Pojemnosc bufora — gdy klient sie laguje, najstarsze sa droppowane.
+/// Pojemnosc bufora - gdy klient sie laguje, najstarsze sa droppowane.
 const CHANNEL_CAPACITY: usize = 256;
 
 static SENDER: OnceLock<broadcast::Sender<AuditEvent>> = OnceLock::new();
@@ -21,13 +21,13 @@ fn channel() -> &'static broadcast::Sender<AuditEvent> {
     })
 }
 
-/// Publikuje event — kazdy aktywny subscriber go dostanie.
+/// Publikuje event - kazdy aktywny subscriber go dostanie.
 /// No-op gdy brak subscriberow (send returns Err, ignorujemy).
 pub fn publish(event: AuditEvent) {
     let _ = channel().send(event);
 }
 
-/// Tworzy nowy receiver — kazdy WS connection wola raz.
+/// Tworzy nowy receiver - kazdy WS connection wola raz.
 pub fn subscribe() -> broadcast::Receiver<AuditEvent> {
     channel().subscribe()
 }

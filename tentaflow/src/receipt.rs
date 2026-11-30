@@ -1,5 +1,5 @@
 // =============================================================================
-// File: receipt.rs — what the installer recorded about this installation
+// File: receipt.rs - what the installer recorded about this installation
 // =============================================================================
 //
 // `tentaflow status` and `tentaflow update` both need facts the binary cannot
@@ -7,7 +7,7 @@
 // prefix and config live, and whether the service runs in the system or the
 // user systemd scope. The installer writes them once, here.
 //
-// Every consumer must work without the file too — a repo build, a tarball
+// Every consumer must work without the file too - a repo build, a tarball
 // unpacked by hand and a `cargo run` all have no receipt, and refusing to
 // report status on those would be worse than reporting less.
 
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 pub struct InstallReceipt {
     /// Version installed, without the leading `v`.
     pub version: String,
-    /// `full` or `slim` — decides which asset an update downloads.
+    /// `full` or `slim` - decides which asset an update downloads.
     pub edition: String,
     /// GPU variant the installer picked or the user chose (`vulkan`, `cuda12`,
     /// `cuda13`, `metal`, or `none` for slim). It is half of the asset name an
@@ -35,7 +35,7 @@ pub struct InstallReceipt {
     pub prefix: PathBuf,
     /// Configuration file the service is started with.
     pub config: PathBuf,
-    /// `TENTAFLOW_HOME` — data, TLS identity, SQLite.
+    /// `TENTAFLOW_HOME` - data, TLS identity, SQLite.
     pub home: PathBuf,
     /// `system`, `user`, or `none` when autostart was declined. On Windows the
     /// service is always a system one.

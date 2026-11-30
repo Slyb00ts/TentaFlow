@@ -1,12 +1,12 @@
-// === File: addon/ui/legacy.rs — pre-2.1 components (15 variants) kept until Chunks 2.2-2.6 land replacements ===
+// === File: addon/ui/legacy.rs - pre-2.1 components (15 variants) kept until Chunks 2.2-2.6 land replacements ===
 
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
-// LegacyComponent — pre-rozszerzenie SDK
+// LegacyComponent - pre-rozszerzenie SDK
 // =============================================================================
 
-/// Komponenty pre-rozszerzenie SDK (UI v1 — sprzed Chunka 2.1). Każdy
+/// Komponenty pre-rozszerzenie SDK (UI v1 - sprzed Chunka 2.1). Każdy
 /// wariant ma swój odpowiednik w nowych kategoriach (DataDisplay/Form/
 /// Action/Specialized) i będzie usunięty w kolejnych chunkach 2.2-2.6.
 /// Addony używające starych nazw (np. TentaVision) renderują się tą ścieżką,
@@ -98,7 +98,7 @@ pub enum LegacyComponent {
         color: String,
     },
 
-    /// Live snapshot tile — host renders `<img>` pointed at signed
+    /// Live snapshot tile - host renders `<img>` pointed at signed
     /// `frame_url(camera_id, ttl_secs)` and refreshes every `ttl_secs/2`.
     LiveCameraTile {
         camera_id: String,
@@ -110,7 +110,7 @@ pub enum LegacyComponent {
         height_px: Option<u32>,
     },
 
-    /// Live fMP4 video stream — front opens binary WS subscription on
+    /// Live fMP4 video stream - front opens binary WS subscription on
     /// `stream_id` and feeds MSE.
     VideoStream {
         stream_id: String,
@@ -138,7 +138,7 @@ pub const LIVE_CAMERA_TILE_TTL_MAX: u32 = 300;
 pub const VIDEO_STREAM_CAMERA_PREFIX: &str = "camera:";
 
 // =============================================================================
-// Validation (kept from ui_framework.rs — identical contract)
+// Validation (kept from ui_framework.rs - identical contract)
 // =============================================================================
 
 /// Walks the tree clamping `LiveCameraTile.ttl_secs` to the 5..=300 range
@@ -194,7 +194,7 @@ pub fn validate_and_normalize(component: &mut LegacyComponent) -> anyhow::Result
 }
 
 /// Camera id contract: `cam_<uuid v4>` (length 40). See ui_framework.rs
-/// pre-2.1 for original docstring — error messages never echo input.
+/// pre-2.1 for original docstring - error messages never echo input.
 pub(super) fn validate_camera_id(id: &str) -> anyhow::Result<()> {
     if id.len() != 40 || !id.starts_with("cam_") {
         anyhow::bail!("LiveCameraTile.camera_id invalid format");

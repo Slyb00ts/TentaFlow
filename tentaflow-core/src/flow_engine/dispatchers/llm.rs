@@ -14,7 +14,7 @@ use tokio_util::sync::CancellationToken;
 use crate::flow_engine::dispatcher::CallProvenance;
 use crate::flow_engine::envelope::{ChatMessage, LlmStreamChunk, LlmToolCall, TokenUsage};
 
-/// Tool advertised to the model — backend-agnostic shape mapped per
+/// Tool advertised to the model - backend-agnostic shape mapped per
 /// candidate to either native OpenAI `tools` or the prompt-mode section
 /// (`services/runtime/tool_calling.rs`). `parameters` is a JSON Schema
 /// object describing the arguments.
@@ -31,21 +31,21 @@ pub struct LlmRequest {
     pub messages: Vec<ChatMessage>,
     pub temperature: Option<f32>,
     pub max_tokens: Option<u32>,
-    /// Etap 2: pozostałe sampling params z `ChatCompletionRequest` —
+    /// Etap 2: pozostałe sampling params z `ChatCompletionRequest` -
     /// adapter LLM czyta je z fallback `node.config -> envelope.meta`.
     pub top_p: Option<f32>,
     pub frequency_penalty: Option<f32>,
     pub presence_penalty: Option<f32>,
     pub stop: Vec<String>,
-    /// Tools offered for this request. Empty = no tool calling — the
+    /// Tools offered for this request. Empty = no tool calling - the
     /// outgoing request carries no `tools` field at all.
     pub tools: Vec<LlmToolSpec>,
     /// Audio na WYJSCIU: glos i kontener. `None` = tylko tekst, i wtedy
-    /// zadanie nie niesie ani `modalities`, ani `audio` — backend bez wsparcia
+    /// zadanie nie niesie ani `modalities`, ani `audio` - backend bez wsparcia
     /// omni odrzuca te pola, wiec nie wysylamy ich "na wszelki wypadek".
     pub audio_out: Option<AudioOut>,
     /// Jak dlugo model ma "myslec" (`low` | `medium` | `high` | `xhigh` | `max`).
-    /// Zestaw poziomow zalezy od MODELU, nie od nas — tu jedzie surowa wartosc,
+    /// Zestaw poziomow zalezy od MODELU, nie od nas - tu jedzie surowa wartosc,
     /// a jej dopuszczalnosc rozstrzyga sie przy skladaniu zadania do konkretnego
     /// backendu. `None` = nie ruszamy ustawienia modelu.
     pub reasoning_effort: Option<String>,
@@ -72,7 +72,7 @@ pub struct LlmRequest {
     /// event's `request_id`). The gateway-aware dispatcher copies it onto the
     /// per-call `compliance_ai_events` row so all rows of one user turn link.
     pub correlation_id: Option<String>,
-    /// §2.5 — server-minted provenance of the flow this call belongs to, copied
+    /// §2.5 - server-minted provenance of the flow this call belongs to, copied
     /// from the node's `ExecutionContext`. Threaded for the same reason as
     /// `flow_depth`: the runtime context the dispatcher builds re-enters the
     /// executor, and an alias resolving onto a flow surface starts THAT flow
@@ -121,7 +121,7 @@ pub struct LlmResponse {
     /// Tool invocations requested by the model. Empty when the backend
     /// answered with plain content only.
     pub tool_calls: Vec<LlmToolCall>,
-    /// Natywne audio modelu omni. Wspolistnieje z `content` — model mowi i
+    /// Natywne audio modelu omni. Wspolistnieje z `content` - model mowi i
     /// pisze w jednej turze, wiec to nie jest alternatywa dla tekstu.
     pub audio: Option<LlmAudioOut>,
     /// Model the backend reports it served (the requested name may be an alias).

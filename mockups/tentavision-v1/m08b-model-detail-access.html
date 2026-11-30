@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Model detail · Dostęp (M8b)</title>
+<title>TentaFlow - Model detail · Dostęp (M8b)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -71,7 +71,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">M8b</span><h2>Modele → yolov8-pose-v3 · Dostęp i konsumenci</h2>
-    <div class="desc">Drill-down do pojedynczego modelu — visibility (restricted/public) + lista addonów-konsumentów + statystyki użycia.</div>
+    <div class="desc">Drill-down do pojedynczego modelu - visibility (restricted/public) + lista addonów-konsumentów + statystyki użycia.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -188,15 +188,15 @@
                 <td class="text-xs">admin.krystian@tentaflow.local</td>
                 <td class="text-xs text-3"><svg class="icon icon-sm"><use href="#i-clock"/></svg> 14 dni temu</td>
                 <td><span class="status-pill ok">granted</span></td>
-                <td class="text-xs text-2">Detekcja upadków u pacjentów geriatrycznych — primary input modelu klasyfikacji</td>
+                <td class="text-xs text-2">Detekcja upadków u pacjentów geriatrycznych - primary input modelu klasyfikacji</td>
                 <td><button class="btn btn-danger btn-sm"><svg class="icon"><use href="#i-trash"/></svg>Usuń</button></td>
               </tr>
               <tr>
                 <td><span class="addon-pill"><svg class="icon"><use href="#i-puzzle"/></svg>ergonomics-watch</span></td>
-                <td class="text-xs">— (zgłoszony przez addon)</td>
+                <td class="text-xs">- (zgłoszony przez addon)</td>
                 <td class="text-xs text-3"><svg class="icon icon-sm"><use href="#i-clock"/></svg> 4 godz. temu</td>
                 <td><span class="status-pill warn">pending</span></td>
-                <td class="text-xs text-2">Analiza postawy operatorów stanowisk produkcyjnych (BHP — Art. 207 KP)</td>
+                <td class="text-xs text-2">Analiza postawy operatorów stanowisk produkcyjnych (BHP - Art. 207 KP)</td>
                 <td class="flex gap-sm" style="border:0">
                   <button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-check"/></svg>Zatwierdź</button>
                   <button class="btn btn-danger btn-sm"><svg class="icon"><use href="#i-x"/></svg>Odrzuć</button>
@@ -207,7 +207,7 @@
                 <td class="text-xs">admin.krystian@tentaflow.local</td>
                 <td class="text-xs text-3"><svg class="icon icon-sm"><use href="#i-clock"/></svg> 8 dni temu</td>
                 <td><span class="status-pill err">denied</span></td>
-                <td class="text-xs text-2">Analiza ruchu klientów w sklepie — odrzucono ze względu na cel niezgodny z DPIA</td>
+                <td class="text-xs text-2">Analiza ruchu klientów w sklepie - odrzucono ze względu na cel niezgodny z DPIA</td>
                 <td><button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-info"/></svg>Zobacz powód</button></td>
               </tr>
             </tbody>
@@ -274,7 +274,7 @@
         <section class="section-card" style="background:rgba(96,165,250,0.06);border-color:rgba(96,165,250,0.25)">
           <h3 style="color:var(--info)"><svg class="icon"><use href="#i-info"/></svg>Jak działa model w modelu uprawnień</h3>
           <div class="text-xs text-2" style="line-height:1.7">
-            Modele są zasobami systemowymi — owner to <em>manual</em> (admin) lub <em>system</em>, nigdy addon. <strong>Consumer</strong> to addon który chce wywoływać ten model — musi w swoim manifeście mieć <code class="mono">[[uses_model]] id = "yolov8-pose-v3"</code>. Visibility kontroluje co się dzieje po deklaracji: <code class="mono">restricted</code> ⇒ pending → admin zatwierdza tutaj; <code class="mono">public</code> ⇒ auto-grant.
+            Modele są zasobami systemowymi - owner to <em>manual</em> (admin) lub <em>system</em>, nigdy addon. <strong>Consumer</strong> to addon który chce wywoływać ten model - musi w swoim manifeście mieć <code class="mono">[[uses_model]] id = "yolov8-pose-v3"</code>. Visibility kontroluje co się dzieje po deklaracji: <code class="mono">restricted</code> ⇒ pending → admin zatwierdza tutaj; <code class="mono">public</code> ⇒ auto-grant.
           </div>
         </section>
 

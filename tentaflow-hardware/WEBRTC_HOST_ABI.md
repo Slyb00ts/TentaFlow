@@ -1,4 +1,4 @@
-# Chunk 1b design — generic `webrtc.*` host ABI for WASM addons
+# Chunk 1b design - generic `webrtc.*` host ABI for WASM addons
 
 Goal: expose the generic `WebRtcChannel` (tentaflow-hardware) to WASM addons as a
 dumb pipe. The addon drives signaling (offer out, it does con_notify/con_ing +
@@ -8,7 +8,7 @@ Core knows nothing robot-specific. Mirrors the proven `streaming.rs` pattern.
 ## Registry & scoping
 - `static CHANNELS: OnceLock<DashMap<(addon_id, channel_id), Arc<WebRtcChannel>>>`.
 - `channel_id` = opaque `"webrtc_<uuid>"`, returned by connect. Every call is
-  scoped to `caller.data().addon_id` — an addon can only touch its own channels.
+  scoped to `caller.data().addon_id` - an addon can only touch its own channels.
 - Quota: `MAX_CHANNELS_PER_ADDON = 8`, `MAX_CHANNELS_GLOBAL = 64` (reject with
   Conflict/RateLimit past the cap).
 - Permission gate: single `webrtc.connect` on every call (open + use). Robot
@@ -40,11 +40,11 @@ bridge (streaming.rs:70). `connect` blocks up to `gather_timeout_ms` (one-time).
 6. `webrtc_close_v1(WebRtcCloseInput) -> WebRtcStatusOutput`
    - in: `channel_id`. removes from registry → Drop closes pc. out: `closed`.
 
-## CBOR protocol structs — tentaflow-sdk-spec/src/protocol/webrtc.rs
+## CBOR protocol structs - tentaflow-sdk-spec/src/protocol/webrtc.rs
 `#[cbor(map)] #[n(N)]`, hand-written (no codegen). One `WebRtcMessage { is_text, data }`.
 `WebRtcStatusOutput { ok }` shared by set_answer/send/close.
 
-## SDK wrappers — addon-sdk/sdk/src/lib.rs
+## SDK wrappers - addon-sdk/sdk/src/lib.rs
 `webrtc_connect(cfg) -> (channel_id, offer_sdp)`, `webrtc_set_answer`, `webrtc_state`,
 `webrtc_send_text`/`webrtc_send_binary`, `webrtc_drain(channel_id, max)`, `webrtc_close`.
 Re-export in prelude. Extern decls + `webrtc.connect` in manifest permissions.
@@ -52,19 +52,19 @@ Re-export in prelude. Extern decls + `webrtc.connect` in manifest permissions.
 ## Cleanup (deterministic, codex-required)
 - `pub fn cleanup_addon_channels(addon_id)` in the host webrtc module: remove all
   registry entries for that addon (Drop closes each pc).
-- Call it from `AddonManager::unregister_addon_runtime` (mod.rs ~1090) — covers
+- Call it from `AddonManager::unregister_addon_runtime` (mod.rs ~1090) - covers
   disable / uninstall / sync-unload / update. Also from `stop_addon` network-close.
 
 ## Inbound model (codex pull-model verdict)
 - Buffering starts at `connect` (on_message registered before answer), so pre-poll
   messages are not missed.
-- ONE consumer per channel (the owning addon) — no shared drain, so no cursor/seq
+- ONE consumer per channel (the owning addon) - no shared drain, so no cursor/seq
   needed for v1; `dropped_count` surfaces overflow loss. Per-message seq deferred.
 - `drain` is destructive but single-owner; the addon's own protocol logic decides
   what to keep (e.g. Go2 validation). No filtered/peek in v1 (note for later if a
   second consumer ever needs it).
 
-## Codex review — folded in (design now implementation-ready)
+## Codex review - folded in (design now implementation-ready)
 1. **Retry-safe drain (Go2-critical).** CBOR output uses retry-on-small-buffer
    (host returns required size, addon repeats). A destructive drain would LOSE
    messages on `OutputBufferTooSmall`. Fix: each registry entry holds a host-side
@@ -94,6 +94,6 @@ Re-export in prelude. Extern decls + `webrtc.connect` in manifest permissions.
   boundary video is a camera handle, never a raw TrackRemote). **In 1b the host
   ABI REJECTS `want_video=true`** (`Unsupported`) so no unconsumed/leaking video
   receiver is created before binding exists. (The native spike still uses
-  `want_video=true` directly on WebRtcChannel — it reads the track itself.)
+  `want_video=true` directly on WebRtcChannel - it reads the track itself.)
 - send-side `buffered_amount` backpressure (webrtc-rs SCTP buffers; add if needed).
 - per-message monotonic seq / peek-ack (only if multi-consumer arrives).

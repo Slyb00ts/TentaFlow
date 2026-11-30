@@ -157,7 +157,7 @@ function seedAlarms(ids) {
   execFileSync('sqlite3', [addonDbPath(), stmts.join('\n')], { encoding: 'utf8' });
 }
 
-test.describe('TentaVision Dashboard — KPIs, alarms, heatmap from SQLite', () => {
+test.describe('TentaVision Dashboard - KPIs, alarms, heatmap from SQLite', () => {
   test('empty dashboard, then populated with real cameras + alarms', async ({ page, browser }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);

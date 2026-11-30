@@ -1,13 +1,13 @@
-// ===== File: segment.rs — append-only log file, roll policy, crash recovery =====
+// ===== File: segment.rs - append-only log file, roll policy, crash recovery =====
 //
 // PLAN.md §2.2/§2.3: one segment is one `{base_offset:020}.log` file, the
 // unit a partition rolls at (configurable, `RollPolicy::default()` is
-// 256 MiB / 1 h / 100k batches — M1-R2 decision 5, down from the original
+// 256 MiB / 1 h / 100k batches - M1-R2 decision 5, down from the original
 // PLAN default of 1 GiB after M0-WYNIKI found preallocation had no
 // measurable effect under real fsync). Writes go through
 // `pwrite` (positional, no shared file cursor) so a future concurrent
-// reader on the same fd — or this same struct used from a single writer
-// thread that never seeks — cannot race a cursor. Recovery only rescans the
+// reader on the same fd - or this same struct used from a single writer
+// thread that never seeks - cannot race a cursor. Recovery only rescans the
 // *active* (last) segment: earlier segments were sealed by a clean roll
 // (fsynced, closed) and PLAN treats them as trustworthy without a scan.
 
@@ -83,7 +83,7 @@ pub fn pwrite_all(file: &File, pos: u64, buf: &[u8]) -> std::io::Result<()> {
 /// Best-effort file-extent preallocation to `len` bytes. Purely a
 /// performance hint: both `device_ceiling`'s prealloc variant and
 /// `Segment::create_new` call this so a growing-file journal-update cost is
-/// not baked into every fsync. Never fails the caller — an unsupported
+/// not baked into every fsync. Never fails the caller - an unsupported
 /// filesystem/platform just gets ordinary grow-on-write behavior, which is
 /// what every path did before this change.
 #[cfg(target_os = "macos")]
@@ -104,7 +104,7 @@ fn preallocate_file(file: &File, len: u64) -> std::io::Result<()> {
     // this cannot corrupt already-durable data.
     let ret = unsafe { libc::fcntl(fd, libc::F_PREALLOCATE, &mut store) };
     if ret == -1 {
-        // Retry without the contiguous-allocation hint — some filesystems
+        // Retry without the contiguous-allocation hint - some filesystems
         // (e.g. non-APFS volumes) reject F_ALLOCATECONTIG but accept a
         // fragmented preallocation.
         store.fst_flags = libc::F_ALLOCATEALL;
@@ -123,7 +123,7 @@ fn preallocate_file(file: &File, len: u64) -> std::io::Result<()> {
     let fd = file.as_raw_fd();
     // SAFETY: `fd` is a valid, open file descriptor owned by `file` for the
     // duration of this call. `fallocate(mode=0)` reserves the byte range
-    // and may extend `st_size` up to `len`, which is fine — `Segment::len`
+    // and may extend `st_size` up to `len`, which is fine - `Segment::len`
     // tracks the *logical* write position independently and never reads
     // file metadata to determine it.
     let ret = unsafe { libc::fallocate(fd, 0, 0, len as libc::off_t) };
@@ -141,9 +141,9 @@ fn preallocate_file(_file: &File, _len: u64) -> std::io::Result<()> {
 }
 
 /// fsyncs a directory so that the directory *entry* for a file just created
-/// in it (or truncated within it) is itself durable — `File::sync_data` /
+/// in it (or truncated within it) is itself durable - `File::sync_data` /
 /// `sync_all` on the file only guarantees the file's own bytes/metadata,
-/// not that the containing directory recorded the name — a crash right
+/// not that the containing directory recorded the name - a crash right
 /// after a confirmed `fsync_batch` append could otherwise make the whole
 /// segment file disappear on reboot even though its data was flushed.
 fn fsync_dir(dir: &Path) -> Result<()> {
@@ -152,7 +152,7 @@ fn fsync_dir(dir: &Path) -> Result<()> {
         .map_err(|e| BusError::io(dir, e))
 }
 
-/// Segment roll thresholds — first one crossed wins (PLAN §2.3).
+/// Segment roll thresholds - first one crossed wins (PLAN §2.3).
 #[derive(Debug, Clone, Copy)]
 pub struct RollPolicy {
     pub max_bytes: u64,
@@ -163,7 +163,7 @@ pub struct RollPolicy {
     /// Defaults to `false` (TentaBus M1-R2 decision 5, `M0-WYNIKI.md`):
     /// benchmarking under real `fsync` found no measurable throughput
     /// benefit from preallocation, while every low-traffic install pays its
-    /// full cost up front — a topic with 8 partitions used to reserve 8 ×
+    /// full cost up front - a topic with 8 partitions used to reserve 8 ×
     /// `max_bytes` on disk (8 GiB at the old 1 GiB default) on its very
     /// first write, regardless of how much data it ever held. Left
     /// configurable rather than removed outright: a deployment that DOES
@@ -179,7 +179,7 @@ impl Default for RollPolicy {
             // below, this bounds how much a single still-growing segment can
             // grow before a crash-recovery rescan (`Segment::
             // open_active_with_recovery`, bounded by `max_bytes`) has to
-            // walk — M1-R2 decision 5.
+            // walk - M1-R2 decision 5.
             max_bytes: 256 * 1024 * 1024,
             max_age: Duration::from_secs(3600),
             max_batches: 100_000,
@@ -189,7 +189,7 @@ impl Default for RollPolicy {
 }
 
 /// One batch found intact during active-segment recovery, with its byte
-/// position — everything the caller needs to rebuild the sparse index for
+/// position - everything the caller needs to rebuild the sparse index for
 /// the rescanned tail without re-reading the file a second time.
 #[derive(Debug, Clone)]
 pub struct RecoveredBatch {
@@ -211,12 +211,12 @@ pub struct TruncateBoundary {
 
 /// Scans a segment file (`base_offset` is this segment's own, `full_len` its
 /// current on-disk length) from byte 0 to find the last batch boundary at
-/// or before `target_offset` — the largest valid `log_end_offset` that does
+/// or before `target_offset` - the largest valid `log_end_offset` that does
 /// not exceed `target_offset`. Reuses the same self-validating offset-chain
 /// and CRC walk `Segment::open_active_with_recovery` performs: batches are
 /// atomic append units, so a `target_offset` that falls *inside* a batch
 /// (rather than exactly on its boundary) discards that whole batch, never a
-/// partial one — the stop condition below is on `next_offset() >
+/// partial one - the stop condition below is on `next_offset() >
 /// target_offset`, not `base_offset >= target_offset`, precisely to keep a
 /// straddling batch out of the retained region instead of half-keeping it.
 ///
@@ -225,8 +225,8 @@ pub struct TruncateBoundary {
 /// either the still-open active segment or a freshly reopened previously-
 /// sealed one without needing a `Segment` in both cases up front. Never
 /// fails: an I/O error or a decode failure partway through is treated the
-/// same as reaching a boundary — stop and report what was validated so
-/// far — matching `open_active_with_recovery`'s own tolerant scan.
+/// same as reaching a boundary - stop and report what was validated so
+/// far - matching `open_active_with_recovery`'s own tolerant scan.
 pub fn scan_truncate_boundary(
     file: &File,
     base_offset: u64,
@@ -256,7 +256,7 @@ pub fn scan_truncate_boundary(
             break;
         }
         if header.next_offset() > target_offset {
-            // This batch (and everything after it) is past the cut —
+            // This batch (and everything after it) is past the cut -
             // stop *before* including it, even though its own
             // `base_offset` may still be `< target_offset`.
             break;
@@ -314,20 +314,20 @@ impl Segment {
     }
 
     /// The raw file handle, for `scan_truncate_boundary`'s positional
-    /// reads. Not exposed for writing through this accessor — every
+    /// reads. Not exposed for writing through this accessor - every
     /// mutation still goes through `Segment`'s own methods.
     pub(crate) fn file(&self) -> &File {
         &self.file
     }
 
     /// Creates a brand-new, empty segment file, preallocated (best-effort)
-    /// to `prealloc_bytes` — the roll policy's `max_bytes`, so the segment
+    /// to `prealloc_bytes` - the roll policy's `max_bytes`, so the segment
     /// occupies its worst-case footprint on disk from the first write
     /// instead of growing (and paying journal/metadata update cost on every
     /// `fsync`) one append at a time. The *logical* length (`len()`)
     /// still starts at 0 and only grows via
-    /// `append` — preallocation never changes what a reader sees as valid
-    /// data. Fails if a file already exists at that base offset — a
+    /// `append` - preallocation never changes what a reader sees as valid
+    /// data. Fails if a file already exists at that base offset - a
     /// partition never overwrites history.
     pub fn create_new(dir: &Path, base_offset: u64, prealloc_bytes: u64) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(|e| BusError::io(dir, e))?;
@@ -358,12 +358,12 @@ impl Segment {
         })
     }
 
-    /// Opens a sealed (non-active) segment without scanning its content —
+    /// Opens a sealed (non-active) segment without scanning its content -
     /// PLAN §2.2 recovery only re-validates the tail of the *last* segment;
     /// earlier segments were rolled cleanly (fsynced, then closed) and are
     /// trusted as-is. `batch_count` is left at 0 here since roll decisions
     /// are only ever made against the active segment. Opened without write
-    /// access — sealed segments are read-only history.
+    /// access - sealed segments are read-only history.
     pub fn open_sealed(dir: &Path, base_offset: u64) -> Result<Self> {
         let path = log_path(dir, base_offset);
         let file = OpenOptions::new()
@@ -382,12 +382,12 @@ impl Segment {
     }
 
     /// Reopens an existing segment file for read+write without scanning its
-    /// content — used only by `Partition::truncate_to_offset` (PLAN-M2
+    /// content - used only by `Partition::truncate_to_offset` (PLAN-M2
     /// §1a) to promote a previously-sealed segment back to active once
     /// truncation has deleted every segment that used to come after it.
     /// Unlike `open_active_with_recovery`, the caller is responsible for
     /// finding and applying the correct boundary itself
-    /// (`scan_truncate_boundary` + `truncate_to_boundary`) — this
+    /// (`scan_truncate_boundary` + `truncate_to_boundary`) - this
     /// constructor only opens the fd; `batch_count` is a placeholder (`0`)
     /// until that call fixes it up.
     pub fn reopen_for_write(dir: &Path, base_offset: u64) -> Result<Self> {
@@ -426,7 +426,7 @@ impl Segment {
     /// downstream. The scan tracks `expected`, starting at this segment's
     /// own `base_offset`, and requires each accepted batch's
     /// `header.base_offset == expected`, then advances `expected` to that
-    /// batch's `next_offset()` — turning an unprotected header into a
+    /// batch's `next_offset()` - turning an unprotected header into a
     /// self-validating chain and stopping recovery exactly where a
     /// corrupted-but-CRC-valid batch would otherwise start.
     ///
@@ -458,7 +458,7 @@ impl Segment {
             }
             let header = match BatchHeader::decode(&hdr_buf) {
                 Ok(h) => h,
-                Err(_) => break, // not a valid batch boundary — stop here
+                Err(_) => break, // not a valid batch boundary - stop here
             };
             let total = BATCH_HEADER_LEN as u64 + header.body_len as u64;
             if pos + total > full_len {
@@ -474,7 +474,7 @@ impl Segment {
             if header.base_offset != expected_offset {
                 // A whole, checksummed batch at the wrong offset is not a
                 // torn write, and cutting the file back here would silently
-                // drop records that may have been acknowledged — see
+                // drop records that may have been acknowledged - see
                 // `BusError::SegmentOffsetMismatch`.
                 return Err(BusError::SegmentOffsetMismatch {
                     path,
@@ -528,7 +528,7 @@ impl Segment {
     /// Whether this segment should be sealed and rolled before the next
     /// append. `created_at` resets on process restart (this struct does not
     /// persist segment creation time across recovery), so the age threshold
-    /// effectively restarts after a crash — acceptable for M0, revisit if
+    /// effectively restarts after a crash - acceptable for M0, revisit if
     /// M1 needs an exact wall-clock roll cadence.
     pub fn should_roll(&self, policy: &RollPolicy) -> bool {
         self.len >= policy.max_bytes
@@ -565,7 +565,7 @@ impl Segment {
     /// Invariant this exists to preserve: a batch must never be simultaneously
     /// (a) reported to its producer as failed and (b) recoverable as valid
     /// log content after a restart. Failing to roll back `len` here after a
-    /// reported failure is exactly how that invariant breaks — bytes stay
+    /// reported failure is exactly how that invariant breaks - bytes stay
     /// "published" via the segment's logical length even though the caller
     /// was told they did not land.
     pub(crate) fn rollback_len(&mut self, len: u64, batches_rolled_back: u32) {
@@ -588,7 +588,7 @@ impl Segment {
 
     /// Physically truncates this segment's file down to `boundary.new_len`
     /// (from `scan_truncate_boundary`), discarding every byte from the
-    /// first dropped batch onward, and fsyncs the result — a truncate is
+    /// first dropped batch onward, and fsyncs the result - a truncate is
     /// exactly as durability-sensitive as a roll (both change what a
     /// restart's crash recovery will see), so it is not left to the next
     /// group's fsync policy to cover.
@@ -601,7 +601,7 @@ impl Segment {
         self.fsync()
     }
 
-    /// `fdatasync`-equivalent durability for the segment's data — the
+    /// `fdatasync`-equivalent durability for the segment's data - the
     /// portable floor every platform supports.
     pub fn fsync(&self) -> Result<()> {
         self.file
@@ -612,10 +612,10 @@ impl Segment {
     /// Stronger durability barrier on macOS/iOS: `fcntl(F_FULLFSYNC)` forces
     /// the drive itself to flush its write cache, unlike `fsync`/`fdatasync`,
     /// which on Apple platforms only pushes data to the drive's volatile
-    /// cache — `sync_data()` alone is not a durability barrier on macOS
+    /// cache - `sync_data()` alone is not a durability barrier on macOS
     /// (PLAN §5.3.6). Falls back to `fsync()` on every other platform and if
     /// the drive/FS rejects the fcntl (e.g. some external/virtual disks
-    /// return `ENOTSUP`) — reported to the caller as the ordinary `fsync()`
+    /// return `ENOTSUP`) - reported to the caller as the ordinary `fsync()`
     /// result in that case rather than failing durability outright.
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub fn fsync_full(&self) -> Result<()> {
@@ -644,7 +644,7 @@ impl Segment {
 
 /// Maps a segment file read-only for `benches/read_perf.rs`'s pread-vs-mmap
 /// comparison (PLAN §2.1: reader mmap is opt-in, decided by that bench's
-/// data, never the default). Not used by `Partition`/`PartitionReader` —
+/// data, never the default). Not used by `Partition`/`PartitionReader` -
 /// M0 keeps the production read path on `pread` until a later milestone
 /// flips the default based on measured numbers.
 #[cfg(feature = "mmap-read")]
@@ -693,7 +693,7 @@ mod tests {
     }
 
     /// `rollback_len` must be able to undo more than one batch in a single
-    /// call — the shape `process_group` needs when a group-commit fsync
+    /// call - the shape `process_group` needs when a group-commit fsync
     /// fails after several jobs landed on the same active segment.
     /// Rolling back must not touch the file itself (the orphaned bytes stay
     /// on disk, past the new logical `len`) and a subsequent append must
@@ -721,7 +721,7 @@ mod tests {
         assert_eq!(seg.batch_count(), 1);
 
         // The physically-written bytes from batch2 are still on disk past
-        // the rolled-back logical length — `rollback_len` never touches
+        // the rolled-back logical length - `rollback_len` never touches
         // the file itself.
         let mut orphaned = vec![0u8; batch2.len()];
         seg.file
@@ -814,7 +814,7 @@ mod tests {
         );
 
         // The recovered segment must still be writable, and the next batch
-        // must land right after the last valid one — no gap, no overlap.
+        // must land right after the last valid one - no gap, no overlap.
         let mut seg = recovered_seg;
         let batch4 = build_batch(10, 1);
         let pos4 = seg.append(&batch4).unwrap();
@@ -857,7 +857,7 @@ mod tests {
         }
         // Append a second, individually well-formed and CRC-correct batch,
         // but built with the wrong base_offset for this chain (10 instead
-        // of the expected 4) — simulating a corrupted `base_offset` field
+        // of the expected 4) - simulating a corrupted `base_offset` field
         // that happens not to affect the body/CRC at all.
         let wrong_chain_batch = build_batch(10, 3);
         let path = log_path(&dir, 0);
@@ -894,7 +894,7 @@ mod tests {
             seg.fsync().unwrap();
             seg.len()
         };
-        // Append fewer than BATCH_HEADER_LEN stray bytes at the tail —
+        // Append fewer than BATCH_HEADER_LEN stray bytes at the tail -
         // stands in for a crash mid-header-write.
         {
             let path = log_path(&dir, 0);

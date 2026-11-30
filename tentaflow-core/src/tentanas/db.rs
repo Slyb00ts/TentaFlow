@@ -1,7 +1,7 @@
 // =============================================================================
-// File: tentanas/db.rs — schema and row access of the per-node `tentanas.db`
+// File: tentanas/db.rs - schema and row access of the per-node `tentanas.db`
 //       (plan-02 §5.2). The file lives in the instance data dir and is opened
-//       through `addon::app_db`; nothing in it is synced — every node keeps
+//       through `addon::app_db`; nothing in it is synced - every node keeps
 //       its own disks, samples, alerts and jobs, the dashboard reaches them
 //       through node forwarding. Settings that must reach other nodes go to
 //       `addon_config` of the instance instead.
@@ -193,7 +193,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     3,
     // File shares and the local Samba accounts they grant to. This is the
     // DESIRED state: `/etc/samba/tentanas.conf` and the exports file are
-    // generated from these rows on every change, never read back — one source
+    // generated from these rows on every change, never read back - one source
     // of truth, no drift (§3.4 "Persystencja po reboocie"). Passwords are not
     // here and never were: the helper hands them to `smbpasswd` and forgets.
     "CREATE TABLE nas_shares (
@@ -299,8 +299,8 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // (§5.9): one column instead of a queue table, because the rows already
     // are the queue and forwarding twice is worse than forwarding late.
     //
-    // `nas_trim_schedules` is the scrub schedule's table shape exactly — same
-    // columns, same reader — because a recurring pool task is the same row
+    // `nas_trim_schedules` is the scrub schedule's table shape exactly - same
+    // columns, same reader - because a recurring pool task is the same row
     // whichever verb it runs.
     "CREATE TABLE nas_access_events (
         event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -332,14 +332,14 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // node writes LIO's and nvmet's configfs from these rows and never reads
     // them back, and it writes them again when the instance starts, because
     // configfs is EMPTY after a reboot. That is the whole reason there is no
-    // `targetcli saveconfig` and no `target.service` anywhere in this app —
+    // `targetcli saveconfig` and no `target.service` anywhere in this app -
     // one source of truth (§3.4 "Persystencja po reboocie").
     //
     // `wwn` is the IQN or NQN clients connect to. UNIQUE because it is also a
     // configfs directory name: two rows claiming one would fight over the
     // same kernel object.
     //
-    // `spec_json` carries the LUNs, portals and port groups — structure the
+    // `spec_json` carries the LUNs, portals and port groups - structure the
     // relational shape would only spread over three more tables that are
     // always read and written together. The INITIATOR allowlist is its own
     // table for the same reason the share grants are: dropping one initiator
@@ -538,7 +538,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     ) WITHOUT ROWID;
     -- The mover's SETTINGS are not a schedule: no cadence, no last run, no
     -- next run. They get their own table so that the EXISTENCE of a row is
-    -- the honest answer to `MoverConfig::configured` — with the values on the
+    -- the honest answer to `MoverConfig::configured` - with the values on the
     -- array row instead, a column holding 7200 could not be told apart from a
     -- column nobody ever wrote, and the panel would present a built-in default
     -- as somebody's decision.
@@ -592,8 +592,8 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // rebuilt (the same shape migration 14 used), so this repeats 14's
     // statement with three kinds added and nothing else changed.
     //
-    // NO index of its own for 'add_disk'. The rule that matters — a second add
-    // of a DIFFERENT disk while one is unfinished — is `reserve_added_disk`'s,
+    // NO index of its own for 'add_disk'. The rule that matters - a second add
+    // of a DIFFERENT disk while one is unfinished - is `reserve_added_disk`'s,
     // and it cannot be an index: a unique index over the unfinished adds would
     // also refuse the RETRY, which has to be allowed, because the failed
     // attempt's request row is the only record of the filesystem UUID its mkfs
@@ -626,8 +626,8 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     16,
     // Where a folder's cache policy lives. Until now `ElasticArrayRow.folders`
     // was built from nothing on every read, so `mover_rules` derived its
-    // `pinned_folders`/`eager_folders` from an empty Vec and the helper — which
-    // honours both — was handed two empty lists for every array that has ever
+    // `pinned_folders`/`eager_folders` from an empty Vec and the helper - which
+    // honours both - was handed two empty lists for every array that has ever
     // existed. §5.3's per-folder switch was typed, transported and executed,
     // and there was no way to create one.
     //
@@ -644,7 +644,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // only in Rust: it becomes a mover rule the helper resolves under the
     // union, so a row holding 'a/b' or '..' would be a path this node handed
     // to a privileged step. `nas_elastic_folders` would have been the obvious
-    // name and is deliberately not used — this table holds a policy per
+    // name and is deliberately not used - this table holds a policy per
     // folder, never the folders themselves, which are discovered by reading
     // the union (`elastic::folders_of`).
     "CREATE TABLE nas_elastic_folder_cache (
@@ -659,7 +659,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     ) WITHOUT ROWID;",
 ), (
     17,
-    // Replacing the disk of one data slot and rebuilding the array onto it —
+    // Replacing the disk of one data slot and rebuilding the array onto it -
     // the operation an array whose disk died needs and the schema had no kind
     // for. A widened CHECK needs the whole table rebuilt, so this repeats
     // migration 15's statement with one kind added and nothing else changed.
@@ -697,7 +697,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // WHICH ORGANISATION a job or an alert belongs to. This database is ONE
     // per node, not one per tenant: TentaNas is a singleton package, every
     // organisation's request resolves to the same instance id, and
-    // `app_db::open` keys its pool by that id alone — so every tenant of the
+    // `app_db::open` keys its pool by that id alone - so every tenant of the
     // node reads these two tables. Elastic Arrays are the one thing a tenant
     // owns (`nas_elastic_arrays.org_id`), and a job or an alert about another
     // tenant's array names that array, its user and its log.
@@ -719,7 +719,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // later `media` share one name in the history. The name match therefore
     // takes only an array that already existed when the row was written
     // (`created_at <= started_at` / `raised_at`); an older row finds no array
-    // and becomes '' — nobody's — instead of org B's. The comparison is
+    // and becomes '' - nobody's - instead of org B's. The comparison is
     // textual and valid because all three columns are written by `now()`,
     // the one fixed-width `YYYY-MM-DDTHH:MM:SSZ` UTC form (a create writes the
     // array's `created_at` from its job's `started_at`, so they are equal).
@@ -749,21 +749,21 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // the default monthly scrub, the same row a new array now gets at creation
     // (`insert_default_scrub_schedule`). Parity SYNC already happens without
     // anyone (the mover's coupled sync); what never happened unless an admin
-    // armed it is the scrub — the read of every block against parity that is
+    // armed it is the scrub - the read of every block against parity that is
     // the only thing finding silent corruption before a disk has to be rebuilt
     // from it.
     //
     // ONCE, BECAUSE IT IS A MIGRATION. The runner records version 19 and never
     // runs it again, so a schedule an admin later disables or changes is never
     // touched by it; `INSERT OR IGNORE` on the `(array_id, kind)` key means an
-    // array that ALREADY has a scrub row — armed, disabled or re-timed by
-    // somebody — keeps it exactly as it is, even here. No marker row of its
+    // array that ALREADY has a scrub row - armed, disabled or re-timed by
+    // somebody - keeps it exactly as it is, even here. No marker row of its
     // own: `app_schema_version` already is that marker, and a second one
     // could only disagree with it.
     //
     // Only arrays WITH PARITY: SnapRAID has nothing to compare against on an
     // array without a parity disk, and `insert_job` refuses its scrub
-    // ("Macierz bez parity nie wykonuje SnapRAID") — a default there would be
+    // ("Macierz bez parity nie wykonuje SnapRAID") - a default there would be
     // a row that fails every month.
     //
     // `next_run_at` stays NULL: the scheduler computes it on its next tick
@@ -790,7 +790,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // through their parent's id, so they need no column of their own.
     //
     // NOT NULL DEFAULT '': every write path stamps the owner; a row that
-    // somehow arrives without one is '' — owned but unknown — and is shown to
+    // somehow arrives without one is '' - owned but unknown - and is shown to
     // NO organisation (the `''` rule of migration 18). Failing closed is the
     // point: a forgotten stamp hides a row, it never hands it to a tenant.
     //
@@ -807,18 +807,18 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     //      would hide a live export from every tenant (see below). No code
     //      path is known to write such an array; the fallback is for the one
     //      nobody knows about.
-    //   2. Everything else — shares on pool datasets, every block target —
+    //   2. Everything else - shares on pool datasets, every block target -
     //      goes to the node's DEFAULT organisation ('org-default',
     //      `services::org::DEFAULT_ORG_ID`, pinned by a test). It is the org
     //      the platform's own migration v32 backfilled every historical row
     //      to, the org this singleton's database lives under
     //      (`app_db::data_dir_org`), and on a node with a single organisation
-    //      it IS that organisation — rig11 on 2026-09-23 has exactly one.
+    //      it IS that organisation - rig11 on 2026-09-23 has exactly one.
     //
     // WHY NOT '' (hidden) for rule 2, as migration 18 did for jobs of a gone
     // array: a job is history, a share is a LIVE export. A share nobody can
     // see is still served by smbd, still mounted fleet-wide, and cannot be
-    // paused, edited or deleted from any tenant's UI — the least manageable
+    // paused, edited or deleted from any tenant's UI - the least manageable
     // state there is. And rule 2 reveals nothing new: every tenant could read
     // and change these rows before this migration; after it, the other
     // tenants lose that access and the default organisation keeps it.
@@ -889,9 +889,9 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     // (`NasHealthReason[]` JSON): see `NasAlert`. Old rows are backfilled
     // only where the code follows from structured columns alone, never from
     // the English text:
-    //   * a parked approval's alert — its request row names the operation
+    //   * a parked approval's alert - its request row names the operation
     //     and the subject;
-    //   * a disk's health alert — its severity IS the grade. An OPEN row is
+    //   * a disk's health alert - its severity IS the grade. An OPEN row is
     //     named by the disk row's name, marked 'last_known': every raise of
     //     an open row rewrote it with the name the disk had then, the disk row
     //     keeps the name it was last seen under, and nothing here proves the
@@ -907,8 +907,8 @@ const MIGRATIONS: &[(i64, &str)] = &[(
     //     target of every organisation into this row, which every tenant
     //     lists (`alerts_for_subject` returns resolved rows too). Its text is
     //     replaced by the neutral one `targets::rewrite_stale_sweep_alert`
-    //     gives an open row at startup — the same title and detail, byte for
-    //     byte (a test pins them to targets.rs) — and coded
+    //     gives an open row at startup - the same title and detail, byte for
+    //     byte (a test pins them to targets.rs) - and coded
     //     'targets_sweep_stale': no count that anyone measured.
     // Every other row keeps code '' and is shown as an uncoded alert.
     "ALTER TABLE nas_disks ADD COLUMN health_reasons TEXT NOT NULL DEFAULT '[]';
@@ -970,16 +970,16 @@ the next reconcile replaces this with the current count'
     // Wave 6: the node's remaining sentences as CODES the screens word in the
     // reader's language, beside the sentence the log and the tooltip keep
     // (`tentanas::CodedText`, the pattern migration 21 gave the alerts).
-    //   * `nas_targets.state_reasons` — `targets::target_state`'s detail as
+    //   * `nas_targets.state_reasons` - `targets::target_state`'s detail as
     //     `NasHealthReason[]` JSON. Old rows keep '[]' until the next apply
     //     judges them again (every reconcile tick), and their sentence is
     //     shown as it is meanwhile.
-    //   * `nas_pending_approvals.detail_reasons` — the parked request's
+    //   * `nas_pending_approvals.detail_reasons` - the parked request's
     //     detail as a code (`tentanas::CodedText`). A row an older build
     //     parked with `text:<code>` in `detail` (the Elastic Sync) gets that
     //     code here, so the screens read one form; every other old row keeps
     //     '[]' and its sentence.
-    //   * `nas_elastic_arrays.state_reasons` — the sentence an array's row
+    //   * `nas_elastic_arrays.state_reasons` - the sentence an array's row
     //     stores: an operation's error ('operation_failed' {operation}, the
     //     operation's kind, found by the error it wrote) or the node's own
     //     "supervision lost" ('supervision_lost'). A stored sentence neither
@@ -1004,7 +1004,7 @@ the next reconcile replaces this with the current count'
        AND state_detail = 'the authentication secret has to be entered again after an import';
     UPDATE nas_targets SET state_reasons = '[{\"code\":\"import_all_interfaces\",\"params\":{}}]'
      WHERE state = 'disabled' AND state_reasons = '[]'
-       AND state_detail = 'this target was exported on every interface (0.0.0.0) — pick an interface of this node before enabling it';
+       AND state_detail = 'this target was exported on every interface (0.0.0.0) - pick an interface of this node before enabling it';
     UPDATE nas_elastic_arrays SET state_reasons = '[{\"code\":\"supervision_lost\",\"params\":{}}]'
      WHERE state_detail = 'Utracono nadzór core; stan zadania nie dowodzi zakończenia I/O';
     UPDATE nas_elastic_arrays
@@ -1060,8 +1060,8 @@ the next reconcile replaces this with the current count'
 ), (
     27,
     // Wave 9b: alert forwarding per organisation. The queue is no longer one
-    // `forwarded_at` mark per row — a node-wide alert now goes to EVERY
-    // organisation's target — but one cursor per target over the rows' own
+    // `forwarded_at` mark per row - a node-wide alert now goes to EVERY
+    // organisation's target - but one cursor per target over the rows' own
     // monotonic keys (`nas_alerts.rowid`: alerts are never deleted;
     // `nas_access_events.event_id`: AUTOINCREMENT). `target` is the
     // organisation id, or '' for the node-wide target kept from before.
@@ -1069,7 +1069,7 @@ the next reconcile replaces this with the current count'
     // sends what was raised while it was on, and a target switched on again
     // starts from that moment instead of replaying the pause.
     //
-    // The node-wide cursor starts where the old queue stood — after the last
+    // The node-wide cursor starts where the old queue stood - after the last
     // node-wide alert already sent, so nothing is sent twice and nothing
     // waiting is dropped. `forwarded_at` stays in the schema, unused.
     "CREATE TABLE nas_forward_cursors (
@@ -1301,7 +1301,7 @@ pub fn store_environment(pool: &DbPool, json: &str, probed_at: &str) -> Result<(
 
 /// Identity of a disk as the inventory last saw it. `smart_json` is the raw
 /// `smartctl --json=c -x` document, the source of attributes and self-tests
-/// on the detail view — it is parsed on demand rather than normalized into
+/// on the detail view - it is parsed on demand rather than normalized into
 /// columns because the attribute table differs per vendor.
 pub struct DiskRow {
     pub disk_id: String,
@@ -1313,7 +1313,7 @@ pub struct DiskRow {
     pub health_reason: String,
     /// SMART's verdict as codes, the ones `health_reason` is the sentence
     /// of (migration 21). Empty for a row written before the column existed,
-    /// and for one whose JSON does not parse — no codes is an honest gap (the
+    /// and for one whose JSON does not parse - no codes is an honest gap (the
     /// screen shows the grade), a guessed code is not.
     pub health_reasons: Vec<NasHealthReason>,
 }
@@ -1392,7 +1392,7 @@ pub fn disk_last_name(pool: &DbPool, disk_id: &str) -> Result<Option<String>> {
         .filter(|name| !name.is_empty()))
 }
 
-/// The kernel name the disk with this serial was last seen under — the most
+/// The kernel name the disk with this serial was last seen under - the most
 /// recently seen one, should two records share a serial. For a by-id link
 /// that ends with a serial (`ata-<model>_<serial>`), when the disk it named
 /// has left the inventory.
@@ -1504,8 +1504,8 @@ pub fn samples_since(pool: &DbPool, disk_id: &str, since: &str) -> Result<Vec<Na
 
 /// The whole history of one disk since `since`: hourly rows for everything
 /// older than the minute window, minute rows after it. The two tables never
-/// overlap — downsampling writes an hour's row in the same call that deletes
-/// its minutes — so a plain concatenation is already ordered and gap-free.
+/// overlap - downsampling writes an hour's row in the same call that deletes
+/// its minutes - so a plain concatenation is already ordered and gap-free.
 pub fn history_since(pool: &DbPool, disk_id: &str, since: &str) -> Result<Vec<NasDiskSample>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
     let mut stmt = conn.prepare_cached(
@@ -1552,7 +1552,7 @@ pub fn attribute_week_ago(pool: &DbPool, disk_id: &str, column: &str) -> Result<
 }
 
 /// Retention (§5.4): 48 h of minute samples, then hourly rows out to 30 days.
-/// Downsampling and pruning are ONE call and one transaction on purpose — an
+/// Downsampling and pruning are ONE call and one transaction on purpose - an
 /// hour whose minutes were deleted before its hourly row was written would be
 /// a permanent hole in the chart.
 pub fn prune_samples(pool: &DbPool) -> Result<usize> {
@@ -1602,7 +1602,7 @@ pub fn prune_samples(pool: &DbPool) -> Result<usize> {
 
 /// A column of JSON the node wrote itself (`params`, `reasons`), read back
 /// leniently: a row that does not parse loses its codes and is shown as an
-/// uncoded alert — its English title and detail are still there — rather
+/// uncoded alert - its English title and detail are still there - rather
 /// than failing the whole alert list over one row.
 fn alert_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NasAlert> {
     let code: String = r.get(9)?;
@@ -1639,7 +1639,7 @@ const ALERT_COLUMNS: &str = "alert_id, severity, subject_kind, subject_id, title
 
 /// What an alert says, in both forms: a code with parameters (and coded
 /// detail lines) that the screens word in the reader's language, and the
-/// node's own English title and detail — the text syslog and webhook
+/// node's own English title and detail - the text syslog and webhook
 /// forwarding send (machine-facing), what an older build shows, and the
 /// tooltip. Every raiser fills both, so neither reader is left without.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1672,7 +1672,7 @@ impl AlertText {
 /// `raise_alert` parameters: `kind` names the subject kind's placeholder and
 /// `subject` the subject id's. See migration 18: NULL for shared hardware, the
 /// owner's org for an alert about an Elastic Array (by the name an EXISTING
-/// array holds right now) or a parked red-path request, and '' — nobody's —
+/// array holds right now) or a parked red-path request, and '' - nobody's -
 /// when that owner cannot be found, so an alert about an array whose row is
 /// gone is never shown to a tenant it might not belong to.
 ///
@@ -1701,15 +1701,15 @@ fn alert_owner_sql(kind: &str, subject: &str) -> String {
 const VISIBLE_TO_ORG_SQL: &str = "(org_id IS NULL OR (org_id = ?1 AND ?1 <> ''))";
 
 /// `VISIBLE_TO_ORG_SQL` plus the '' rows, for the one organisation of a node
-/// that has no other (owner decision, wave 5): a row whose owner is gone —
-/// the jobs and alerts of a dissolved array (migration 18) — can only have
+/// that has no other (owner decision, wave 5): a row whose owner is gone -
+/// the jobs and alerts of a dissolved array (migration 18) - can only have
 /// been that organisation's, and there is nobody to leak it to. From two
 /// organisations up they stay hidden from everyone.
 const VISIBLE_TO_SOLE_ORG_SQL: &str = "(org_id IS NULL OR (?1 <> '' AND (org_id = ?1 OR org_id = '')))";
 
 /// Who reads an org-scoped list: the organisation, and whether it is the ONLY
 /// organisation of this node (`VISIBLE_TO_SOLE_ORG_SQL`). A bare org id is a
-/// viewer on a node with other tenants — the safe default.
+/// viewer on a node with other tenants - the safe default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OrgViewer<'a> {
     pub org_id: &'a str,
@@ -1740,27 +1740,27 @@ impl OrgViewer<'_> {
 
 /// Raises an alert unless an open one with the same `dedupe_key` exists, and
 /// REFRESHES the text of the one that does. Returns true when a new row was
-/// inserted — an already-open alert is not a new event.
+/// inserted - an already-open alert is not a new event.
 ///
 /// WHY the refresh: the detail is where the whole value of some alerts lives.
 /// A portal-drift alert says which interface the address went to; when it
 /// moves again from `lan0` to `mgmt0` while the alert is still open, an
 /// `INSERT OR IGNORE` would leave the admin reading about `lan0` forever.
 /// `raised_at` is deliberately NOT touched for a refresh under the SAME
-/// owner — the condition began when it began, and moving the timestamp would
+/// owner - the condition began when it began, and moving the timestamp would
 /// hide how long it has been true.
 ///
 /// The refresh RE-STAMPS THE OWNER as well. Array alerts are deduplicated by
 /// the array's NAME, a dissolve does not resolve every one of them, and a
 /// name can be taken again by another organisation: without the re-stamp,
-/// org B's condition would rewrite the text of an alert org A still owns —
+/// org B's condition would rewrite the text of an alert org A still owns -
 /// A reading about B's array, B never seeing it. The owner is also a reason
 /// to refresh on its own: identical text raised for a new owner still moves
 /// the row to that owner.
 ///
 /// WHEN THE OWNER CHANGES, `acked_at` and `raised_at` are reset too:
 /// org A may have acknowledged the old condition, and org B's new one must
-/// not arrive pre-acked — B's badge and unacked list would never show it.
+/// not arrive pre-acked - B's badge and unacked list would never show it.
 /// `raised_at` moves to now for the same reason `acked_at` opens: this is a
 /// new condition for the new owner, not a continuation of A's, so its
 /// "since" time must be B's, not A's. Neither is touched when the owner is
@@ -1770,11 +1770,11 @@ impl OrgViewer<'_> {
 /// The SUBJECT is refreshed too. The dedupe key is what identifies the
 /// condition (a target's alert is keyed by its id), while `subject_id` is the
 /// name it is shown and owned by: a target renamed while its alert is open
-/// must not keep naming — and being owned through — the old name.
+/// must not keep naming - and being owned through - the old name.
 ///
 /// The CODES are part of the text (migration 21): a refresh rewrites `code`,
 /// `params` and `reasons` with the English, and a change in any of them is
-/// a reason to refresh — the first pass after an upgrade codes an open row
+/// a reason to refresh - the first pass after an upgrade codes an open row
 /// whose English did not change at all. `params` is a `BTreeMap`, so its
 /// JSON is written in one key order and equal parameters compare equal.
 pub fn raise_coded_alert(
@@ -1790,8 +1790,8 @@ pub fn raise_coded_alert(
     let owner = alert_owner_sql("?5", "?6");
     // Read first, the way `resolve_alert` does (critic RDMA r2, nit c): the
     // judgement re-raises every open target alert on every tick, sweep and
-    // apply, and an open row that already says exactly this — same text,
-    // codes, subject and owner — needs no write connection at all. The
+    // apply, and an open row that already says exactly this - same text,
+    // codes, subject and owner - needs no write connection at all. The
     // condition is the exact negation of the refresh's WHERE below, so
     // whatever that UPDATE would have changed still takes the write path.
     let current: bool = {
@@ -1888,7 +1888,7 @@ pub fn raise_alert(
 
 pub fn resolve_alert(pool: &DbPool, dedupe_key: &str) -> Result<()> {
     // Read first, and only then take a write connection. `evaluate_rows` calls
-    // this for every healthy target on every 20 s tick — on a node with twenty
+    // this for every healthy target on every 20 s tick - on a node with twenty
     // targets and no alerts at all, that used to be twenty SQLite write
     // transactions a minute for nothing, forever. The read is a keyed lookup
     // and the write only happens when there is something to close.
@@ -1913,7 +1913,7 @@ pub fn resolve_alert(pool: &DbPool, dedupe_key: &str) -> Result<()> {
 
 /// The dedupe keys of the OPEN alerts whose key matches the SQL `LIKE`
 /// pattern `like`. For a raiser that owns a family of per-subject keys and
-/// has to close the members it no longer raises — including those of a
+/// has to close the members it no longer raises - including those of a
 /// subject that has since disappeared, which it cannot name any more.
 pub fn open_alert_keys_like(pool: &DbPool, like: &str) -> Result<Vec<String>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -2027,7 +2027,7 @@ pub fn alerts_for_subject(pool: &DbPool, kind: &str, subject_id: &str) -> Result
 }
 
 /// Open, unacknowledged NODE-WIDE alerts (`org_id IS NULL`: disks, pools,
-/// the node's own channel — a target's alert is its organisation's since
+/// the node's own channel - a target's alert is its organisation's since
 /// migration 20). This is the figure the node publishes in its fleet summary,
 /// which lands in the instance's `addon_config` and is read by every tenant
 /// of every node: a count that included a tenant's own alerts would tell the
@@ -2043,7 +2043,7 @@ pub fn count_open_node_alerts(pool: &DbPool) -> Result<u32> {
     )? as u32)
 }
 
-/// Open, unacknowledged alerts one organisation may see — exactly the rows
+/// Open, unacknowledged alerts one organisation may see - exactly the rows
 /// `list_alerts_for_org(pool, org_id, false)` lists (the same visibility
 /// clause), so a badge and the list under it never disagree.
 pub fn count_open_alerts_for_org<'v>(pool: &DbPool, viewer: impl Into<OrgViewer<'v>>) -> Result<u32> {
@@ -2097,7 +2097,7 @@ const JOB_COLUMNS: &str = "job_id, kind, subject, status, progress_pct, started_
 /// 'needs_attention'` test. A scrub that finds errors closes `needs_attention`
 /// and blocks every later sync, scrub, mover and add; `snapraid fix` is what
 /// makes the array whole again, so after it succeeds those rows no longer
-/// describe the array. They are NOT rewritten — a failed scrub happened, and
+/// describe the array. They are NOT rewritten - a failed scrub happened, and
 /// the history says so, and the history decoder is entitled to expect that a
 /// row which carries no validated result reads `needs_attention`. What changes
 /// is only whether they still hold the array.
@@ -2116,7 +2116,7 @@ const JOB_COLUMNS: &str = "job_id, kind, subject, status, progress_pct, started_
 ///   since the last Sync, so when the marked blocks belong to files the users
 ///   have rewritten the repair reports `error_recovered:0` (MEASURED on rig11,
 ///   `x2`: 391 marked, 0 written) and its row is `failed`. The cure it names is
-///   a Sync — and a Sync could not start, because the scrub row held the array.
+///   a Sync - and a Sync could not start, because the scrub row held the array.
 ///   Nothing could ever clear it.
 /// * A Sync or Scrub the helper judged `Failed` left the same permanent state
 ///   with no repair evidence at all, so the product offered the admin nothing.
@@ -2131,8 +2131,8 @@ const JOB_COLUMNS: &str = "job_id, kind, subject, status, progress_pct, started_
 /// a scrub that found errors goes on arming the repair until a repair succeeds.
 ///
 /// A SUCCESSFUL MOVER SUPERSEDES the movers that preceded it, too. A mover run
-/// that stopped with something unresolved — a record in flight, a record it
-/// could neither finish nor reverse, a failed coupled Sync, a lost job — is
+/// that stopped with something unresolved - a record in flight, a record it
+/// could neither finish nor reverse, a failed coupled Sync, a lost job - is
 /// what the NEXT mover run resolves: it finishes or reverses the record,
 /// closes the earlier run into the stuck history and syncs. Requiring a
 /// `fix` for it would be a wedge, because the helper refuses a fix while that
@@ -2144,7 +2144,7 @@ const JOB_COLUMNS: &str = "job_id, kind, subject, status, progress_pct, started_
 /// the helper died. The helper closes such a run as interrupted and marks
 /// parity out of date; a Scrub changed nothing. Nothing about it needs a
 /// repair, and treating it as unresolved blocked the very Sync that resolves
-/// it while the product offered `fix` instead — which reverts users' files.
+/// it while the product offered `fix` instead - which reverts users' files.
 /// A row `fail_orphaned_jobs` closed is interrupted too, even when its body
 /// had recorded a result before core went away: the job never finished, and
 /// the helper's journal, not this row, knows how the run ended. An interrupted
@@ -2241,7 +2241,7 @@ const UNRESOLVED_ELASTIC_OPERATION: &str =
 ///
 /// WHY the scheduler needs this and the admission does not have it: a
 /// failed create closes `needs_attention` (`finish_elastic_operation`), and
-/// `parity_admission` admits a Sync or a Scrub on `needs_attention` — rightly,
+/// `parity_admission` admits a Sync or a Scrub on `needs_attention` - rightly,
 /// for a failed parity run, which is what they settle. On a half-made array
 /// the default scrub (written with the array row) would run all the same.
 const CREATION_UNFINISHED: &str = "EXISTS(SELECT 1 FROM nas_elastic_operations c
@@ -2259,7 +2259,7 @@ const UNRESOLVED_NON_MOVER_OPERATION: &str =
 /// its id need not be a uuid v7, so within one second the pair ordering could
 /// otherwise put it after the run. Nor does a `failed` row (W3 of the second
 /// review): every Elastic command takes the node lock without waiting, so a
-/// run refused as busy — or a Sync refused before it started — is written
+/// run refused as busy - or a Sync refused before it started - is written
 /// `failed` with nothing having run, and one such collision must not turn
 /// the settling off for good.
 const ATTENTION_FROM_MOVER: &str = "EXISTS(
@@ -2271,8 +2271,8 @@ const ATTENTION_FROM_MOVER: &str = "EXISTS(
           AND (n.created_at, n.operation_id) > (l.created_at, l.operation_id)))";
 
 /// Whether a mover run may start on an array in `state`: an active array with
-/// nothing unresolved, or one whose every unresolved operation is a mover run —
-/// the run settles those — and whose needs_attention, if any, is theirs.
+/// nothing unresolved, or one whose every unresolved operation is a mover run -
+/// the run settles those - and whose needs_attention, if any, is theirs.
 /// Returns (may start, something unresolved it would settle).
 fn mover_admission(conn: &Connection, array_id: &str, state: &str) -> Result<(bool, bool)> {
     let flag = |sql: &str| -> Result<bool> {
@@ -2295,7 +2295,7 @@ const UNRESOLVED_OUTSIDE_PARITY: &str =
 /// Whether a Sync or a full Scrub may start on an array in `state`.
 ///
 /// W5/W6 of the fourth review. Before this, both required `active` with
-/// nothing unresolved — and the rows they are the cure for are exactly the ones
+/// nothing unresolved - and the rows they are the cure for are exactly the ones
 /// that take an array out of `active`. A repair whose own detail says "run a
 /// Sync" left the Sync refused, the mover refused with it, and the cache
 /// filling to ENOSPC with parity frozen for good.
@@ -2351,7 +2351,7 @@ pub fn insert_job(pool: &DbPool, job: &NasJob, intent: Option<&ElasticJobIntent>
 ///
 /// ONE RULE FOR THE OWNER: an Elastic job's owner is its array's
 /// organisation, stamped in this same transaction (`stamp_elastic_job_org`),
-/// and a caller may not name another one — an explicit owner on an Elastic
+/// and a caller may not name another one - an explicit owner on an Elastic
 /// kind is refused rather than letting two sources disagree. Every other job
 /// is node-wide (NULL) unless `owner` says whose it is.
 pub fn insert_job_owned(
@@ -2382,7 +2382,7 @@ fn self_test_running_on(conn: &Connection, disk_id: &str) -> Result<bool> {
 /// (`smart_test_batch`, migration 26): `disks` is `(disk_id, kernel name)` in
 /// the order the job will run them. A disk a self-test already runs on is
 /// written 'refused' with the code `self_test_running`, in the SAME
-/// transaction that claims the others — so two batches, or a batch and a
+/// transaction that claims the others - so two batches, or a batch and a
 /// single test, can never both start a test on one disk.
 pub fn insert_job_full(
     pool: &DbPool,
@@ -2413,7 +2413,7 @@ pub fn insert_job_full(
     // detail view and two rapid clicks on it all arrive through this
     // transaction, and only here are the check and the insert one atomic step.
     // Scoped to `smart_test` because no other kind serialises on its subject
-    // this way — a pool takes two scrubs, a dataset two snapshots.
+    // this way - a pool takes two scrubs, a dataset two snapshots.
     // A multi-disk job's line counts as well (`self_test_running_on`).
     if job.kind == "smart_test" {
         require(!self_test_running_on(&tx, &job.subject)?, smart_self_test_running_refusal)?;
@@ -2547,9 +2547,9 @@ pub fn insert_job_full(
                 super::elastic::spec_with_added_disk(&spec, disk)?;
                 // The RESERVATION, in the transaction that opens the operation
                 // and before the helper formats anything: the member row cannot
-                // be written yet — `elastic_spec` cross-checks it against the
+                // be written yet - `elastic_spec` cross-checks it against the
                 // array's persisted intention, which is still the array without
-                // this disk — so the uniqueness rules the row would enforce are
+                // this disk - so the uniqueness rules the row would enforce are
                 // enforced here by hand instead. It also answers whether this
                 // is the RETRY of an add that stopped part-way.
                 let retry = reserve_added_disk(&tx, array_id, disk)?;
@@ -2562,7 +2562,7 @@ pub fn insert_job_full(
                 // the operation needing attention is the add itself: the helper
                 // recorded the slot in its journal before it formatted
                 // anything, so repeating the command is what finishes the work
-                // — and refusing it here would leave a disk half-joined with no
+                // - and refusing it here would leave a disk half-joined with no
                 // way through the product to either finish or undo it.
                 require(
                     if retry {
@@ -2580,14 +2580,19 @@ pub fn insert_job_full(
                 (array_id, operation_id, "add_disk", serde_json::to_string(&command)?)
             }
             // THE UNDO of an unfinished add (K7). It names the pinned add's
-            // own identity — nothing else may be undone, and only the
-            // filesystem that add gave the disk is ever erased — and it is
+            // own identity - nothing else may be undone, and only the
+            // filesystem that add gave the disk is ever erased - and it is
             // admitted on an array that needs attention, because the add
             // needing attention is what it resolves. Whether the disk may
-            // still be taken out is the helper's to decide — its journal's
+            // still be taken out is the helper's to decide - its journal's
             // durable `joined`, which a live read of the union can only add
-            // refusals to — not anything this database knows.
-            ElasticJobIntent::AddDiskAbort { owner, array_id, operation_id, disk } => {
+            // refusals to - not anything this database knows.
+            ElasticJobIntent::AddDiskAbort {
+                owner,
+                array_id,
+                operation_id,
+                disk,
+            } => {
                 let spec = elastic_spec(&tx, owner, array_id)?;
                 anyhow::ensure!(job.kind == "elastic_add_disk_abort" && job.subject == spec.name,
                     "the job does not match the disk add undo intent");
@@ -2614,8 +2619,8 @@ pub fn insert_job_full(
             // operation row, because a failed one wedged the array (only a
             // SUCCEEDED `fix` cleared it, and the helper could not run the
             // command at all). The dispatch handler already refuses before it
-            // reaches a store call; this refusal exists so a future caller —
-            // the scheduler, a retry path, a restored approval — cannot open
+            // reaches a store call; this refusal exists so a future caller -
+            // the scheduler, a retry path, a restored approval - cannot open
             // one behind the handler's back. The variant and its command
             // builder stay, dormant, for the task that finishes the feature;
             // `dispatch::tentanas::elastic_replace_disk` carries the list of
@@ -2676,7 +2681,7 @@ pub fn insert_job_full(
 pub const SMART_BATCH_KIND: &str = "smart_test_batch";
 
 /// A multi-disk SMART job's subject: `<short|long>|all` for the scheduled
-/// run over every disk (n15 "SMART short — wszystkie"), `<short|long>|<kernel
+/// run over every disk (n15 "SMART short - wszystkie"), `<short|long>|<kernel
 /// names>` for a chosen set. The screen words the test kind and "all"; the
 /// names are rebuilt from the job's lines when it is shown.
 pub fn smart_batch_subject(long: bool, names: Option<&[String]>) -> String {
@@ -2768,8 +2773,8 @@ pub fn set_job_progress(pool: &DbPool, job_id: &str, status: &str, pct: Option<u
     Ok(())
 }
 
-/// Whether the error — of the job being closed, or one stored on a `failed`
-/// operation row (`elastic_runs`) — means NOTHING RAN on the array: another
+/// Whether the error - of the job being closed, or one stored on a `failed`
+/// operation row (`elastic_runs`) - means NOTHING RAN on the array: another
 /// Elastic command held the helper's lock
 /// (`tentanas_helper::elastic::ELASTIC_BUSY`; the age probe walks a whole
 /// cache under that lock, so a manual Sync or mover started meanwhile meets
@@ -2804,7 +2809,7 @@ pub fn finish_job(pool: &DbPool, job_id: &str, status: &str, error: Option<&str>
     let at = now();
     let maintenance = snapraid_operation(&tx, job_id)?;
     // A mover job closes its own operation row here, from the result its body
-    // recorded — without this the row would stay 'running' forever and the
+    // recorded - without this the row would stay 'running' forever and the
     // unique running-operation index would lock the array out of every later
     // operation.
     let mover = if maintenance.is_none() { mover_operation(&tx, job_id)? } else { None };
@@ -2852,9 +2857,9 @@ pub fn finish_job(pool: &DbPool, job_id: &str, status: &str, error: Option<&str>
             {
                 ("failed", false, "active")
             }
-            // A REPAIR THAT WROTE NOTHING. It is not a success — the fault it
+            // A REPAIR THAT WROTE NOTHING. It is not a success - the fault it
             // was started for is still there, and the scrub row that reported
-            // it still holds the array — and it is not an unresolved operation
+            // it still holds the array - and it is not an unresolved operation
             // of its own either: an unresolved `fix` is cleared only by a
             // successful `fix`, and a repair cannot succeed until a scrub marks
             // blocks for it, while that scrub needs an array nothing holds. So
@@ -2870,7 +2875,7 @@ pub fn finish_job(pool: &DbPool, job_id: &str, status: &str, error: Option<&str>
                 ("failed", false, "active")
             }
             // INTERRUPTED, not broken (W-D of the third review): a Sync or a
-            // Scrub that recorded no result had no verdict to record — the
+            // Scrub that recorded no result had no verdict to record - the
             // helper died, the job timed out, a precondition refused it. The
             // operation row keeps that as `needs_attention` and reads as
             // interrupted, which blocks nothing; the ARRAY is left exactly as
@@ -2945,8 +2950,8 @@ pub fn finish_job(pool: &DbPool, job_id: &str, status: &str, error: Option<&str>
                 Ok(result)
             });
         // The union serves throughout every run; what differs is whether the
-        // helper resolved everything. Only a Complete result — validated as a
-        // `Ready` array, so without any Hold and with the union read-write —
+        // helper resolved everything. Only a Complete result - validated as a
+        // `Ready` array, so without any Hold and with the union read-write -
         // marks the array active. A run that stopped with something unresolved
         // (a record neither finished nor reversed, a failed Sync) closes as
         // needs_attention and the array says so until an admin looks.
@@ -3082,7 +3087,7 @@ fn snapraid_operation(conn: &Connection, job_id: &str) -> Result<Option<Snapraid
     );
     let command: tentanas_helper::HelperCommand = serde_json::from_str(&request)?;
     // A repair's disk is part of its KIND, and the only record of it is the
-    // stored request — so the kind is read back out of the command and then the
+    // stored request - so the kind is read back out of the command and then the
     // whole command is rebuilt from it and compared. A request whose disk had
     // been edited would fail that comparison exactly as a request whose array
     // had been.
@@ -3142,7 +3147,7 @@ pub fn record_snapraid_result(
 type MoverOperation = (String, ElasticCreateSpec, Option<String>);
 
 /// The running mover operation of one job, with the result candidate its body
-/// recorded. `None` for every job that is not a mover — but a job whose KIND
+/// recorded. `None` for every job that is not a mover - but a job whose KIND
 /// says mover and that has no such row is a contradiction, not a no-op.
 fn mover_operation(conn: &Connection, job_id: &str) -> Result<Option<MoverOperation>> {
     let header: Option<(String, String, String, String, String, Option<String>, String, String)> = conn.query_row(
@@ -3240,7 +3245,7 @@ pub fn list_jobs(pool: &DbPool, limit: u32) -> Result<Vec<NasJob>> {
 }
 
 /// `list_jobs` as one organisation may see it (migration 18): its own jobs
-/// and the node-wide ones, never another tenant's array work — whose subject
+/// and the node-wide ones, never another tenant's array work - whose subject
 /// is that array's name and whose log and author are that tenant's. The
 /// unscoped `list_jobs` stays for the node's own loops.
 pub fn list_jobs_for_org<'v>(pool: &DbPool, viewer: impl Into<OrgViewer<'v>>, limit: u32) -> Result<Vec<NasJob>> {
@@ -3257,7 +3262,7 @@ pub fn list_jobs_for_org<'v>(pool: &DbPool, viewer: impl Into<OrgViewer<'v>>, li
     Ok(rows)
 }
 
-/// One job, when `org_id` may see it. Another tenant's job is `None` — the
+/// One job, when `org_id` may see it. Another tenant's job is `None` - the
 /// same answer as an id that never existed, so a guessed id confirms nothing.
 pub fn job_for_org<'v>(pool: &DbPool, viewer: impl Into<OrgViewer<'v>>, job_id: &str) -> Result<Option<NasJob>> {
     let viewer = viewer.into();
@@ -3273,7 +3278,7 @@ pub fn job_for_org<'v>(pool: &DbPool, viewer: impl Into<OrgViewer<'v>>, job_id: 
 
 /// Stamps an Elastic job with the organisation that owns its array, inside
 /// the transaction that wrote the job. Every Elastic job's subject is its
-/// array's name (unique per node), and the array row exists by now — for a
+/// array's name (unique per node), and the array row exists by now - for a
 /// create or an adoption it was written earlier in this same transaction.
 /// An array that cannot be found stamps '' (nobody's): see migration 18.
 fn stamp_elastic_job_org(tx: &rusqlite::Transaction<'_>, job_id: &str, kind: &str, subject: &str) -> Result<()> {
@@ -3291,12 +3296,12 @@ fn stamp_elastic_job_org(tx: &rusqlite::Transaction<'_>, job_id: &str, kind: &st
 /// Jobs that were `running` when the process died: marked failed on init so
 /// the list never shows a spinner for work nobody is doing.
 ///
-/// KNOWN EXPOSURE — a long self-test job versus this sweep (medium severity,
+/// KNOWN EXPOSURE - a long self-test job versus this sweep (medium severity,
 /// accepted deliberately, not an oversight):
 ///
 /// A SMART self-test job now holds its `running` row for the disk's REAL test
-/// duration — 24.5 h on the captured SAS disk, and up to twice that before the
-/// stall window gives up — where it used to last about two minutes, because the
+/// duration - 24.5 h on the captured SAS disk, and up to twice that before the
+/// stall window gives up - where it used to last about two minutes, because the
 /// poll misread a missing progress percentage as completion. Any core restart,
 /// upgrade or crash inside that window therefore lands here and stamps a
 /// healthy, still-running test `failed` / "interrupted by core restart" while
@@ -3304,7 +3309,7 @@ fn stamp_elastic_job_org(tx: &rusqlite::Transaction<'_>, job_id: &str, kind: &st
 ///
 /// It is not a lost result: the real verdict reaches the disk detail view and
 /// `score_health` as soon as the periodic `refresh_smart` reads the self-test
-/// log again. The operator gets a misleading job row, not a missing answer —
+/// log again. The operator gets a misleading job row, not a missing answer -
 /// which is why this is documented rather than worked around here.
 ///
 /// FOLLOW-UP "short-lived self-test job": the honest fix is that a self-test
@@ -3323,7 +3328,7 @@ pub fn fail_orphaned_jobs(pool: &DbPool) -> Result<usize> {
     let candidates = tx.prepare("SELECT job_id FROM nas_jobs WHERE status IN ('queued','running')")?
         .query_map([],|r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut changed = 0;
-    // Every candidate is failed unconditionally — including a SMART self-test
+    // Every candidate is failed unconditionally - including a SMART self-test
     // whose disk is still testing and will finish hours from now. See the
     // exposure and the "short-lived self-test job" follow-up on this function.
     for job_id in candidates.into_iter().filter(|id| !running.contains_key(id)) {
@@ -3354,7 +3359,7 @@ pub fn fail_orphaned_jobs(pool: &DbPool) -> Result<usize> {
     Ok(changed)
 }
 
-/// The persisted intention of one array, read from its ORIGIN operation — the
+/// The persisted intention of one array, read from its ORIGIN operation - the
 /// create that made it, or the import that adopted it. Migration 14 allows
 /// exactly one of the two per array, so this join still returns a single row.
 fn elastic_spec(conn: &Connection, owner: &ElasticOwner, array_id: &str) -> Result<ElasticCreateSpec> {
@@ -3428,68 +3433,112 @@ pub fn elastic_arrays(pool: &DbPool, owner: &ElasticOwner) -> Result<Vec<super::
     let parity_since = (chrono::Utc::now()
         - chrono::Duration::days(i64::from(super::elastic::PARITY_ERRORS_WINDOW_DAYS) + 1))
     .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-    headers.into_iter().map(|(array_id,state,state_detail,created_at,updated_at,state_reasons)| {
-        // A column that does not read as codes is no codes: the sentence is
-        // still there, and the screen shows it through the id filter.
-        let state_reasons: Vec<NasHealthReason> = serde_json::from_str(&state_reasons).unwrap_or_default();
-        let spec = elastic_spec(&conn, owner, &array_id)?;
-        // The folders are DISCOVERED, not stored: the union is published on
-        // the host, so its real top level is one unprivileged `read_dir` away,
-        // and the stored policies are joined onto it. Doing it here and not in
-        // `elastic::list` is deliberate — every consumer of a row gets the
-        // same folders, the mover that `spawn_mover` derives its rules from
-        // included, and there is one place that could get it wrong.
-        let union = tentanas_helper::elastic::union_path(&spec.name);
-        let (folders, folders_known) = super::elastic::folders_of(
-            std::path::Path::new(&union),
-            &elastic_folder_policies_on(&conn, &array_id)?,
-            &folder_shares_on(&conn, &union)?,
-        );
-        Ok(super::elastic::ElasticArrayRow {
-            folders,
-            folders_known,
-            snapraid_history: elastic_runs(&conn, &spec, None, false, 20, None)?,
-            parity_window_runs: elastic_runs(&conn, &spec, None, false,
-                super::elastic::PARITY_ERRORS_MAX_ROWS, Some(&parity_since))?,
-            last_sync_run: elastic_runs(&conn, &spec, Some("sync"), true, 1, None)?.into_iter().next(),
-            last_scrub_run: elastic_runs(&conn, &spec, Some("scrub"), false, 1, None)?.into_iter().next(),
-            name: spec.name.clone(), enabled: true, filesystem: spec.filesystem.as_str().to_string(),
-            create_policy: "mfs".to_string(),
-            branches: spec.data.iter().enumerate().map(|(i,d)| super::elastic::BranchRow {
-                disk_id: d.disk_id.clone(), name: format!("d{}",i+1),
-                device: format!("/dev/disk/by-uuid/{}",d.expected_uuid), role: "data".to_string(),
-            }).chain(spec.cache.iter().map(|d| super::elastic::BranchRow {
-                disk_id: d.disk_id.clone(), name: "c1".to_string(),
-                device: format!("/dev/disk/by-uuid/{}",d.expected_uuid), role: "cache".to_string(),
-            })).collect(),
-            parity: spec.parity.iter().enumerate().map(|(i,d)| super::elastic::ParityRow {
-                disk_id: d.disk_id.clone(), name: format!("parity{}",i+1),
-                device: format!("/dev/disk/by-uuid/{}",d.expected_uuid), index: (i+1) as u8,
-            }).collect(),
-            mover: elastic_mover_config(&conn, &array_id)?,
-            snapraid: elastic_snapraid_config(&conn, &array_id)?,
-            mover_history: mover_runs(&conn, &spec, super::elastic::MOVER_HISTORY_ROWS)?,
-            // Survives a later operation returning the array to 'active' —
-            // `finish_elastic_operation` only ever touches its OWN row, so a
-            // Restore after a failed sync leaves this standing. It is the
-            // reason the mover is refused, so the wire has to carry it.
-            unresolved_operation: conn.query_row(
-                &format!("SELECT {UNRESOLVED_ELASTIC_OPERATION}"),
-                params![array_id], |r| r.get(0))?,
-            creation_unfinished: conn.query_row(
-                &format!("SELECT {CREATION_UNFINISHED}"),
-                params![array_id], |r| r.get(0))?,
-            mover_settles_unresolved: mover_admission(&conn, &array_id, &state)?.1,
-            // What the button on the screen may offer: a Sync or a Scrub is
-            // admitted on the array a failed parity run left behind, and the UI
-            // must not disable the one action that resolves it.
-            parity_run_available: parity_admission(&conn, &array_id, &state)?,
-            mover_failed_runs: mover_failed_runs(&conn, &array_id)?,
-            pending_add: pinned_add(&conn, &array_id)?,
-            create_spec: Some(spec), state, state_detail, state_reasons, created_at, updated_at,
-            ..Default::default()
-        })
-    }).collect()
+    headers
+        .into_iter()
+        .map(
+            |(array_id, state, state_detail, created_at, updated_at, state_reasons)| {
+                // A column that does not read as codes is no codes: the sentence is
+                // still there, and the screen shows it through the id filter.
+                let state_reasons: Vec<NasHealthReason> =
+                    serde_json::from_str(&state_reasons).unwrap_or_default();
+                let spec = elastic_spec(&conn, owner, &array_id)?;
+                // The folders are DISCOVERED, not stored: the union is published on
+                // the host, so its real top level is one unprivileged `read_dir` away,
+                // and the stored policies are joined onto it. Doing it here and not in
+                // `elastic::list` is deliberate - every consumer of a row gets the
+                // same folders, the mover that `spawn_mover` derives its rules from
+                // included, and there is one place that could get it wrong.
+                let union = tentanas_helper::elastic::union_path(&spec.name);
+                let (folders, folders_known) = super::elastic::folders_of(
+                    std::path::Path::new(&union),
+                    &elastic_folder_policies_on(&conn, &array_id)?,
+                    &folder_shares_on(&conn, &union)?,
+                );
+                Ok(super::elastic::ElasticArrayRow {
+                    folders,
+                    folders_known,
+                    snapraid_history: elastic_runs(&conn, &spec, None, false, 20, None)?,
+                    parity_window_runs: elastic_runs(
+                        &conn,
+                        &spec,
+                        None,
+                        false,
+                        super::elastic::PARITY_ERRORS_MAX_ROWS,
+                        Some(&parity_since),
+                    )?,
+                    last_sync_run: elastic_runs(&conn, &spec, Some("sync"), true, 1, None)?
+                        .into_iter()
+                        .next(),
+                    last_scrub_run: elastic_runs(&conn, &spec, Some("scrub"), false, 1, None)?
+                        .into_iter()
+                        .next(),
+                    name: spec.name.clone(),
+                    enabled: true,
+                    filesystem: spec.filesystem.as_str().to_string(),
+                    create_policy: "mfs".to_string(),
+                    branches: spec
+                        .data
+                        .iter()
+                        .enumerate()
+                        .map(|(i, d)| super::elastic::BranchRow {
+                            disk_id: d.disk_id.clone(),
+                            name: format!("d{}", i + 1),
+                            device: format!("/dev/disk/by-uuid/{}", d.expected_uuid),
+                            role: "data".to_string(),
+                        })
+                        .chain(spec.cache.iter().map(|d| super::elastic::BranchRow {
+                            disk_id: d.disk_id.clone(),
+                            name: "c1".to_string(),
+                            device: format!("/dev/disk/by-uuid/{}", d.expected_uuid),
+                            role: "cache".to_string(),
+                        }))
+                        .collect(),
+                    parity: spec
+                        .parity
+                        .iter()
+                        .enumerate()
+                        .map(|(i, d)| super::elastic::ParityRow {
+                            disk_id: d.disk_id.clone(),
+                            name: format!("parity{}", i + 1),
+                            device: format!("/dev/disk/by-uuid/{}", d.expected_uuid),
+                            index: (i + 1) as u8,
+                        })
+                        .collect(),
+                    mover: elastic_mover_config(&conn, &array_id)?,
+                    snapraid: elastic_snapraid_config(&conn, &array_id)?,
+                    mover_history: mover_runs(&conn, &spec, super::elastic::MOVER_HISTORY_ROWS)?,
+                    // Survives a later operation returning the array to 'active' -
+                    // `finish_elastic_operation` only ever touches its OWN row, so a
+                    // Restore after a failed sync leaves this standing. It is the
+                    // reason the mover is refused, so the wire has to carry it.
+                    unresolved_operation: conn.query_row(
+                        &format!("SELECT {UNRESOLVED_ELASTIC_OPERATION}"),
+                        params![array_id],
+                        |r| r.get(0),
+                    )?,
+                    creation_unfinished: conn.query_row(
+                        &format!("SELECT {CREATION_UNFINISHED}"),
+                        params![array_id],
+                        |r| r.get(0),
+                    )?,
+                    mover_settles_unresolved: mover_admission(&conn, &array_id, &state)?.1,
+                    // What the button on the screen may offer: a Sync or a Scrub is
+                    // admitted on the array a failed parity run left behind, and the UI
+                    // must not disable the one action that resolves it.
+                    parity_run_available: parity_admission(&conn, &array_id, &state)?,
+                    mover_failed_runs: mover_failed_runs(&conn, &array_id)?,
+                    pending_add: pinned_add(&conn, &array_id)?,
+                    create_spec: Some(spec),
+                    state,
+                    state_detail,
+                    state_reasons,
+                    created_at,
+                    updated_at,
+                    ..Default::default()
+                })
+            },
+        )
+        .collect()
 }
 
 /// Reads an array's sync, scrub and repair history.
@@ -3498,8 +3547,8 @@ pub fn elastic_arrays(pool: &DbPool, owner: &ElasticOwner) -> Result<Vec<super::
 /// `now()` writes it, so a caller can ask for a WINDOW instead of a row count.
 ///
 /// A windowed query also drops rows that carry NO finish time. They hold no
-/// measurement the caller could use — an unfinished run is not evidence either
-/// way — and keeping them would let a burst of stuck operations fill the row
+/// measurement the caller could use - an unfinished run is not evidence either
+/// way - and keeping them would let a burst of stuck operations fill the row
 /// cap with rows that say nothing, wedging a card to `unknown` with no visible
 /// cause. Callers that ask by count (`since` = None) still see them, because
 /// the display history is where an unfinished run belongs.
@@ -3665,7 +3714,7 @@ fn elastic_runs(
         // Comparing one against the other is a skew hole: a helper running far
         // enough ahead puts a run inside the window that the query had already
         // dropped, and the rows that remain would answer a confident zero. So a
-        // windowed row carries the stored time — one clock, one comparison, and
+        // windowed row carries the stored time - one clock, one comparison, and
         // no slack to buy. The display history is untouched: it shows the run's
         // own reported finish, which is what an operator asked to see.
         if since.is_some() {
@@ -3682,13 +3731,13 @@ fn elastic_runs(
     Ok(history)
 }
 
-/// One array's RECORDED mover runs, newest first — n11's history strip.
+/// One array's RECORDED mover runs, newest first - n11's history strip.
 ///
 /// Only rows whose stored result decodes and validates are listed. A run with
 /// no trustworthy measurement has no byte count to show, and this strip exists
 /// to say how much each run moved; emitting it with zeroed counters would print
 /// exactly the fabricated zero this feature is shaped against. Such a run is
-/// still visible as the array's state and as `last_run`, so nothing is hidden —
+/// still visible as the array's state and as `last_run`, so nothing is hidden -
 /// only the number nobody measured. A row that fails to decode while NOT closed
 /// as needs_attention is a contradiction and fails the read, the same way
 /// `elastic_runs` treats an inconsistent SnapRAID row.
@@ -3722,7 +3771,7 @@ fn mover_runs(
         match decoded {
             Ok(result) => history.push(super::elastic::mover_to_protocol(&result.run)),
             // A row nothing can read is dropped from the strip rather than
-            // fabricated into a zero — but it must not take the whole array
+            // fabricated into a zero - but it must not take the whole array
             // read down with it either. Failing here made ONE unreadable row
             // render the entire detail screen unloadable, which is strictly
             // worse than showing a shorter history: the two honest options are
@@ -3742,7 +3791,7 @@ pub fn elastic_array(pool: &DbPool, owner: &ElasticOwner, name: &str) -> Result<
     Ok(elastic_arrays(pool, owner)?.into_iter().find(|a| a.name == name))
 }
 
-/// The names of the Elastic Arrays one organisation owns on this node — the
+/// The names of the Elastic Arrays one organisation owns on this node - the
 /// set `disks::hide_other_org_array` keeps names for. By organisation, not by
 /// instance: TentaNas is one instance per node, so the org is the tenant.
 pub fn elastic_array_names_of_org(pool: &DbPool, org_id: &str) -> Result<std::collections::BTreeSet<String>> {
@@ -3757,8 +3806,8 @@ pub fn elastic_array_names_of_org(pool: &DbPool, org_id: &str) -> Result<std::co
 /// Every organisation that owns something on this node: an Elastic Array, a
 /// share or a block target. The set the sole-organisation rule for rows
 /// whose owner is gone is judged against (dispatch `org_viewer`, owner
-/// decision 2026-09-26). A ZFS pool has no owner record — `zpool create`
-/// runs node-wide — so it counts for nobody. A failed read is an error,
+/// decision 2026-09-26). A ZFS pool has no owner record - `zpool create`
+/// runs node-wide - so it counts for nobody. A failed read is an error,
 /// never an empty set: an empty set would make the asker "the only one".
 pub fn orgs_with_resources(pool: &DbPool) -> Result<std::collections::BTreeSet<String>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -3792,7 +3841,7 @@ pub fn elastic_claims(pool: &DbPool) -> Result<Vec<ElasticClaim>> {
 /// order. The create and the import write the same three tables from this, so
 /// the two paths cannot disagree about which slot a disk lands in.
 /// A member disk as a refusal names it: its kernel name while the live
-/// inventory has it, else its place in the array ("danych 2") — never its
+/// inventory has it, else its place in the array ("danych 2") - never its
 /// disk id, WWN or serial (owner's rule: no ids in the GUI, and a refusal is
 /// a toast).
 fn member_words(role: &str, slot: i64, disk: &ElasticDiskSpec) -> DiskWords {
@@ -3849,7 +3898,7 @@ pub(crate) fn replace_withdrawn_refusal() -> Refusal {
     )
 }
 
-/// A repair named a data slot (`d3`) the array does not have — named by its
+/// A repair named a data slot (`d3`) the array does not have - named by its
 /// number, never by the slot key.
 pub(crate) fn no_such_data_disk(slot: &str) -> Refusal {
     let words = match DiskWords::member(slot, "") {
@@ -3918,7 +3967,7 @@ fn insert_elastic_disks(tx: &Connection, spec: &ElasticCreateSpec) -> Result<()>
 ///
 /// It exists because the row cannot be written yet: `elastic_spec` cross-checks
 /// `nas_elastic_disks` against the array's persisted intention, and until the
-/// add closes that intention is still the array WITHOUT this disk — so writing
+/// add closes that intention is still the array WITHOUT this disk - so writing
 /// the row first would make every read of the array fail for the length of the
 /// operation. The reservation is therefore the running operation row, and these
 /// are the checks its `UNIQUE` columns would have made.
@@ -3929,7 +3978,7 @@ fn reserve_added_disk(tx: &Connection, array_id: &str, disk: &ElasticDiskSpec) -
         |r| r.get(0),
     )?;
     // Named by its kernel name while the inventory has it, else by its
-    // model — never by its id. No array is named: it may be another
+    // model - never by its id. No array is named: it may be another
     // organisation's.
     let words = refusal_disk_words(tx, &disk.disk_id);
     require(!claimed, || {
@@ -3963,8 +4012,8 @@ fn reserve_added_disk(tx: &Connection, array_id: &str, disk: &ElasticDiskSpec) -
             .disk(words.clone())
         })?;
     }
-    // Another add of this array that stopped part-way holds the slot and —
-    // more importantly — the filesystem UUID its mkfs was given. A retry has
+    // Another add of this array that stopped part-way holds the slot and -
+    // more importantly - the filesystem UUID its mkfs was given. A retry has
     // to reuse that identity, so a DIFFERENT disk arriving for the same slot
     // is refused here rather than formatting a second device, while the SAME
     // disk is admitted and reported as the retry it is. An add the helper
@@ -3977,8 +4026,8 @@ fn reserve_added_disk(tx: &Connection, array_id: &str, disk: &ElasticDiskSpec) -
         return Ok(false);
     }
     // A RUNNING add is not a resumable one. Treating it as one flipped its row
-    // out of `running` — which is what the partial unique index refuses a
-    // second operation by — and a second helper invocation then raced the first
+    // out of `running` - which is what the partial unique index refuses a
+    // second operation by - and a second helper invocation then raced the first
     // over the same slot: the disk ends up joined to the live union with no
     // member row, because the loser's `finish_elastic_add_disk` finds no
     // running operation of its own. Wait for the verdict instead.
@@ -4021,14 +4070,14 @@ fn reserve_added_disk(tx: &Connection, array_id: &str, disk: &ElasticDiskSpec) -
 /// The question is about the latest attempt and not about "any attempt that
 /// failed": an array that was grown after one failed attempt carries both rows
 /// for ever, and reading the failed one would hand a caller the identity of an
-/// add that a later one already completed — pinning the array to a disk it
+/// add that a later one already completed - pinning the array to a disk it
 /// already holds. So the newest row is read, and the STATE is returned with it
 /// because it decides three different things: a succeeded add holds nothing,
 /// a running one may not be touched, and only a stopped one
 /// (`needs_attention`, the orphan of a core restart included) is resumable.
 ///
 /// A `failed` row is SKIPPED, never read as the newest (K4). It is a refusal
-/// — the helper changed nothing — or an attempt a later one superseded, so it
+/// - the helper changed nothing - or an attempt a later one superseded, so it
 /// holds no slot: reading it would let a refused retry of a stopped add
 /// unpin that add, and the disk would sit half-joined with no way through
 /// the product to finish it. `(created_at, operation_id)` is the ordering for
@@ -4112,7 +4161,7 @@ pub fn unfinished_elastic_replace_disk(
 
 /// Closes a successful replacement: the member row, its aliases and the
 /// array's persisted intention all describe the NEW disk in one transaction,
-/// for the reason `finish_elastic_add_disk` gives — `elastic_spec` refuses an
+/// for the reason `finish_elastic_add_disk` gives - `elastic_spec` refuses an
 /// intention its member rows do not match, so a commit that landed one
 /// without the other would make every later read of this array fail.
 pub fn finish_elastic_replace_disk(
@@ -4243,7 +4292,7 @@ fn pinned_add(conn: &Connection, array_id: &str) -> Result<Option<ElasticDiskSpe
 
 /// Closes an operation the helper REFUSED before it changed anything (I5):
 /// the row is `failed` with the refusal as its error, and the ARRAY is not
-/// touched — no state, no detail. A `failed` add pins nothing
+/// touched - no state, no detail. A `failed` add pins nothing
 /// (`latest_add_disk`), so the array admits another disk at once.
 pub fn refuse_elastic_operation(
     pool: &DbPool,
@@ -4270,7 +4319,7 @@ pub fn refuse_elastic_operation(
 /// pins it (M4 of the release review): the helper answered about the array
 /// WITHOUT the disk, with no add recorded or reported (`elastic::
 /// add_undone_by_helper`). A core restart during a successful undo leaves
-/// exactly that — the undo row orphaned, the add row still pinned — and
+/// exactly that - the undo row orphaned, the add row still pinned - and
 /// without this the only offer left would be the resume, which formats and
 /// adds the very disk the admin took out. The pinned rows close as history,
 /// and the array is `active` again when the helper says Ready and nothing
@@ -4315,8 +4364,8 @@ pub fn settle_undone_add(
 }
 
 /// Closes a successful UNDO of an unfinished add (K7). The pinned add rows
-/// are closed `failed` — the add did stop, and it no longer holds the array
-/// — so nothing pins the slot any more, and the array is `active` again when
+/// are closed `failed` - the add did stop, and it no longer holds the array
+/// - so nothing pins the slot any more, and the array is `active` again when
 /// the helper reports it Ready and nothing else stands unresolved.
 pub fn finish_elastic_add_disk_abort(
     pool: &DbPool,
@@ -4371,7 +4420,7 @@ pub fn finish_elastic_add_disk_abort(
 }
 
 /// Closes a successful add by making the array's persisted intention and its
-/// member rows BOTH describe the array with the new disk — in one transaction.
+/// member rows BOTH describe the array with the new disk - in one transaction.
 ///
 /// They cannot be written apart. `elastic_spec` reads the intention from the
 /// origin operation's `request_json` and then refuses it unless
@@ -4469,7 +4518,7 @@ pub fn finish_elastic_add_disk(
 /// then the array itself.
 ///
 /// Child-before-parent, in one immediate transaction, because every foreign key
-/// into `nas_elastic_arrays` is `ON DELETE RESTRICT` — that is what makes an
+/// into `nas_elastic_arrays` is `ON DELETE RESTRICT` - that is what makes an
 /// array a RESERVATION rather than a note, and it is also why `db::block_elastic_teardown`
 /// refuses an uninstall while any array row stands. This is the only function
 /// that removes one, and it removes nothing else: no filesystem, no journal, no
@@ -4490,7 +4539,7 @@ pub fn delete_elastic_array(pool: &DbPool, owner: &ElasticOwner, array_id: &str)
     if !mine {
         return Ok(false);
     }
-    // Aliases reference the member rows, which reference the array — so the
+    // Aliases reference the member rows, which reference the array - so the
     // order here is the reverse of the order `insert_elastic_disks` wrote them
     // in, and any other order is refused by the keys rather than silently
     // leaving an orphan.
@@ -4520,7 +4569,7 @@ pub fn delete_elastic_array(pool: &DbPool, owner: &ElasticOwner, array_id: &str)
 /// The import scan needs exactly this and not `elastic_arrays`: an array whose
 /// persisted intention no longer reads back fails that function entirely, and
 /// answering "unknown" for such an array would offer to adopt storage this
-/// node already has a row for — the one thing the `disk_id`/`expected_uuid`
+/// node already has a row for - the one thing the `disk_id`/`expected_uuid`
 /// uniqueness is there to prevent. Every owner is included for the same
 /// reason: another addon's row still holds the disks.
 pub fn elastic_array_identities(pool: &DbPool) -> Result<Vec<(String, String)>> {
@@ -4534,7 +4583,7 @@ pub fn elastic_array_identities(pool: &DbPool) -> Result<Vec<(String, String)>> 
 
 /// Adopts an array whose journal this node holds but whose database record it
 /// has lost. `spec` is the journal's own intention with the owner ALREADY
-/// rewritten by the helper — the re-owning is the point of the operation, and
+/// rewritten by the helper - the re-owning is the point of the operation, and
 /// the row is written under `spec.owner`, never under `previous`.
 ///
 /// One immediate transaction, and every uniqueness rule the create path relies
@@ -4543,11 +4592,11 @@ pub fn elastic_array_identities(pool: &DbPool) -> Result<Vec<(String, String)>> 
 /// `(kind, value)`, so a member some other array already holds must refuse
 /// with a sentence naming the disk rather than surface as a raw SQL error.
 ///
-/// The array arrives `active` — it is complete, its disks are verified and its
-/// union may well be serving already — with an EMPTY `state_detail`: the
+/// The array arrives `active` - it is complete, its disks are verified and its
+/// union may well be serving already - with an EMPTY `state_detail`: the
 /// Elastic card and the detail screen print that column as text, and an
 /// adopted array's origin used to be written there as the previous owner's
-/// org/addon ids — machine ids on screen, and possibly another tenant's. The
+/// org/addon ids - machine ids on screen, and possibly another tenant's. The
 /// job row already says the array was adopted (its kind is `elastic_import`),
 /// and who it was taken from is the node's log (`elastic::import_apply`), not
 /// anything this database shows.
@@ -4613,8 +4662,8 @@ pub fn elastic_import(pool: &DbPool, spec: &ElasticCreateSpec, started_by: &str)
         params![spec.array_id,spec.owner.org_id,spec.owner.addon_id,spec.name,
             spec.filesystem.as_str(),at])?;
     insert_elastic_disks(&tx, spec)?;
-    // An adopted array is a new row to THIS node — its old record, and any
-    // schedule an admin set there, is exactly what was lost — so it gets the
+    // An adopted array is a new row to THIS node - its old record, and any
+    // schedule an admin set there, is exactly what was lost - so it gets the
     // default a created one gets.
     insert_default_scrub_schedule(&tx, &spec.array_id)?;
     // The origin operation (migration 14): `elastic_spec` reads the persisted
@@ -4672,7 +4721,7 @@ pub fn finish_elastic_operation(pool: &DbPool, owner: &ElasticOwner, operation_i
 /// The codes of a sentence an operation stores as its array's
 /// `state_detail` (migration 23), as an SQL expression: '[]' when the detail
 /// is empty (the operation succeeded), else `operation_failed` with the
-/// operation's kind — the stored sentence is the operation's error, which
+/// operation's kind - the stored sentence is the operation's error, which
 /// the screen shows only as the tooltip of the worded line.
 fn stored_state_reasons_sql(detail: &str, kind: &str) -> String {
     format!(
@@ -4828,13 +4877,13 @@ pub fn set_pool_schedule(
     Ok(())
 }
 
-/// Gives a schedule row its first `next_run_at`, and ONLY that — the
+/// Gives a schedule row its first `next_run_at`, and ONLY that - the
 /// scheduler's first tick over a row nobody has armed yet.
 ///
 /// WHY not the upsert (`set_pool_schedule` & co.): the tick read the row a
 /// moment earlier, and writing that copy back rewrote `enabled` and the
 /// cadence as they were THEN. An admin who switched the schedule off (or
-/// changed it, or — for snapshots — deleted it) in between had the change
+/// changed it, or - for snapshots - deleted it) in between had the change
 /// silently undone: re-enabled, the old cadence restored, a deleted row
 /// re-inserted. So this is a compare-and-set against the row as it is NOW:
 /// it reads the row's current cadence, computes the slot from THAT with
@@ -4984,7 +5033,7 @@ impl ElasticTask {
     pub const ALL: [Self; 3] = [Self::Mover, Self::Sync, Self::Scrub];
 }
 
-/// One recurring Elastic task of one array — the same shape `PoolScheduleRow`
+/// One recurring Elastic task of one array - the same shape `PoolScheduleRow`
 /// has, keyed by the array instead of the pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ElasticScheduleRow {
@@ -5071,13 +5120,13 @@ pub fn set_elastic_schedule(
     Ok(())
 }
 
-/// The default scrub cadence as the struct the protocol carries — the value of
+/// The default scrub cadence as the struct the protocol carries - the value of
 /// `default_elastic_scrub_schedule_json!`.
 ///
 /// MONTHLY, as the owner decided; the rest is chosen against what the product
 /// already schedules:
 /// - 04:00 local: the hour n11's scrub dialog proposes (`elastic-detail.js`
-///   `scrub: { hour: 4 }`), one hour after the 03:00 it proposes for a sync —
+///   `scrub: { hour: 4 }`), one hour after the 03:00 it proposes for a sync -
 ///   the quiet part of the night, and not on top of a sync an admin arms.
 /// - the 15th, not the 1st: the Tasks tab proposes the monthly LONG SMART
 ///   self-test for the 1st at 04:00 (`tasks.js`). Both read every sector of
@@ -5102,7 +5151,7 @@ pub fn default_elastic_scrub_schedule() -> NasSchedule {
     }
 }
 
-/// Gives one array its default scrub, inside the caller's transaction — the
+/// Gives one array its default scrub, inside the caller's transaction - the
 /// one that writes the array row and its member rows, which must already be
 /// in it: the parity check below reads them.
 ///
@@ -5112,7 +5161,7 @@ pub fn default_elastic_scrub_schedule() -> NasSchedule {
 /// re-armed; there is no path that deletes one short of dissolving the array
 /// (`delete_elastic_array`).
 ///
-/// An array without parity gets nothing — see migration 19.
+/// An array without parity gets nothing - see migration 19.
 fn insert_default_scrub_schedule(tx: &Connection, array_id: &str) -> Result<()> {
     tx.execute(
         concat!(
@@ -5272,7 +5321,7 @@ fn folder_shares_on(
 /// writing 'yes' would create a second spelling of the same state.
 ///
 /// Answers `false` when `FOLDER_POLICY_LIMIT` refused the write and NOTHING
-/// was written — a refusal the caller turns into a sentence, kept apart from
+/// was written - a refusal the caller turns into a sentence, kept apart from
 /// the `Err` of a database that is actually broken. The bound is checked
 /// inside the transaction that writes: counting on one connection and writing
 /// on another is how a limit gets exceeded by exactly the two admins who were
@@ -5314,7 +5363,7 @@ pub fn set_elastic_folder_policy(
 /// The persisted mover configuration of one array, read on a connection the
 /// caller already holds. The cadence and the switch come from the schedule
 /// row, the three rules from the settings row, and each half is absent on its
-/// own — a config import that wrote only a cadence must not make the rules
+/// own - a config import that wrote only a cadence must not make the rules
 /// read as chosen.
 fn elastic_mover_config(
     conn: &Connection,
@@ -5327,7 +5376,7 @@ fn elastic_mover_config(
                 "SELECT {ELASTIC_SCHEDULE_COLUMNS} FROM nas_elastic_schedules
                  WHERE array_id = ?1 AND kind = ?2"
             ),
-            // Bound, not inlined — the same rule the migration comment states,
+            // Bound, not inlined - the same rule the migration comment states,
             // and the reason this table can be shared by three kinds at all.
             params![array_id, ElasticTask::Mover.kind()],
             elastic_schedule_from_row,
@@ -5347,7 +5396,7 @@ fn elastic_mover_config(
 }
 
 /// The persisted SnapRAID cadences of one array. The scrub percentage and age
-/// stay where they were — E2-10 persists schedules, not the scrub tuning.
+/// stay where they were - E2-10 persists schedules, not the scrub tuning.
 fn elastic_snapraid_config(
     conn: &Connection,
     array_id: &str,
@@ -5364,8 +5413,8 @@ fn elastic_snapraid_config(
                 elastic_schedule_from_row,
             )
             .optional()?;
-        // A disabled cadence is still CARRIED — it is saved, it just does not
-        // fire, which is what `schedule.enabled_sub` promises the admin — so
+        // A disabled cadence is still CARRIED - it is saved, it just does not
+        // fire, which is what `schedule.enabled_sub` promises the admin - so
         // the switch travels beside it rather than in place of it.
         let enabled = row.as_ref().is_some_and(|r| r.enabled);
         let schedule = row.map(|r| r.schedule);
@@ -5380,11 +5429,11 @@ fn elastic_snapraid_config(
     Ok(config)
 }
 
-/// Every array of every owner on this node, for the scheduler — which has a
+/// Every array of every owner on this node, for the scheduler - which has a
 /// database and no request, so it cannot be handed an `ElasticOwner` the way
 /// a handler is.
 /// Every Elastic Array of the node as `(name, owning organisation, state)`,
-/// by name — what the disable confirmation needs to name the asking
+/// by name - what the disable confirmation needs to name the asking
 /// organisation's arrays and only count the others.
 pub fn elastic_array_owners(pool: &DbPool) -> Result<Vec<(String, String, String)>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -5530,7 +5579,7 @@ pub fn record_snapshot_run(
 
 /// Records that `snapshot` was held for `protect_days` days. `protected_until`
 /// is what the UI shows: the day the admin asked protection to last until, NOT
-/// a moment ZFS enforces — the hold stays until a four-eyes approval releases
+/// a moment ZFS enforces - the hold stays until a four-eyes approval releases
 /// it, which is the only path this app has (§5.10).
 pub fn record_snapshot_protection(
     pool: &DbPool,
@@ -5564,7 +5613,7 @@ pub fn record_snapshot_protection(
 }
 
 /// Whether the app placed this snapshot's hold recursively. `false` for a
-/// snapshot it never recorded — a hold somebody put there by hand is released
+/// snapshot it never recorded - a hold somebody put there by hand is released
 /// exactly as narrowly as the app knows how, and the release job verifies the
 /// result instead of assuming it.
 pub fn snapshot_protection_recursive(pool: &DbPool, snapshot: &str) -> Result<bool> {
@@ -5592,7 +5641,7 @@ pub fn snapshot_protection(pool: &DbPool) -> Result<std::collections::HashMap<St
 }
 
 /// Forgets the app's record of a protection. Called when an approved release
-/// really took the hold off — leaving the row would make the UI claim a
+/// really took the hold off - leaving the row would make the UI claim a
 /// protection ZFS no longer has.
 pub fn forget_snapshot_protection(pool: &DbPool, snapshot: &str) -> Result<()> {
     let conn = write(pool)?;
@@ -5684,8 +5733,8 @@ pub fn approval(pool: &DbPool, request_id: &str) -> Result<Option<ApprovalRow>> 
         .optional()?)
 }
 
-/// One organisation's approvals, newest first: the open ones, plus — with
-/// `include_closed` — the decided and expired ones, so the list can show
+/// One organisation's approvals, newest first: the open ones, plus - with
+/// `include_closed` - the decided and expired ones, so the list can show
 /// what happened to a request. The organisation is part of the QUERY, not a
 /// filter applied afterwards: the list is capped, and with the cap first
 /// another tenant's requests could fill it and push the caller's own out of
@@ -5708,7 +5757,7 @@ pub fn list_approvals(pool: &DbPool, org_id: &str, include_closed: bool) -> Resu
 }
 
 /// Every PENDING request of one operation on this node, whatever its
-/// organisation — only for the sharing stop, whose foreign rows a platform
+/// organisation - only for the sharing stop, whose foreign rows a platform
 /// admin sees stripped (`approvals::foreign_pending_stops`).
 pub fn list_pending_of_operation(pool: &DbPool, operation: &str) -> Result<Vec<ApprovalRow>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -5794,13 +5843,13 @@ pub fn set_smart_schedule(pool: &DbPool, schedule: &NasSmartSchedule) -> Result<
     set_setting(pool, SETTING_SMART_SCHEDULE, &serde_json::to_string(schedule)?)
 }
 
-/// An admin's save of the SMART schedule — the switch, the two cadences and
-/// the deadlines they arm — applied to the document AS IT IS NOW, in one
+/// An admin's save of the SMART schedule - the switch, the two cadences and
+/// the deadlines they arm - applied to the document AS IT IS NOW, in one
 /// write transaction, and returned as written.
 ///
 /// WHY not read, change, write: the document also holds the scheduler's run
 /// stamps (`last_*_at`), and a tick that ran between the handler's read and
-/// its write used to lose them to the handler's older copy — the Tasks tab
+/// its write used to lose them to the handler's older copy - the Tasks tab
 /// then said a test that did run never had. Only the fields the admin sets
 /// are taken from the save; the stamps are whatever the document holds when
 /// the save lands (`record_smart_tick` is the other half of the same rule).
@@ -5840,7 +5889,7 @@ pub fn save_smart_schedule(
 /// whole copy back. An admin who saved new cadences (or switched the tests
 /// off) between the tick's read and its write lost that save to the tick's
 /// stale copy. Here the document is re-read in the same write transaction:
-/// - the run stamps (`last_*_at`) are the tick's — the tests it started did
+/// - the run stamps (`last_*_at`) are the tick's - the tests it started did
 ///   run, whatever the admin changed since;
 /// - the deadlines (`next_*_at`) are the tick's only while the document still
 ///   holds what the tick read: an admin's save re-armed them for the cadence
@@ -5912,7 +5961,7 @@ pub fn insert_pool_samples(pool: &DbPool, samples: &[PoolSampleInsert<'_>]) -> R
 /// Pool throughput history in the shape the disk detail already uses, so the
 /// dashboard draws both charts with one component. `temperature_c`,
 /// `reallocated_sectors` and `pending_sectors` stay `None`: a pool has no
-/// temperature and no sectors of its own — those belong to its member disks,
+/// temperature and no sectors of its own - those belong to its member disks,
 /// which the Disks tab charts separately. `await_ms` carries the combined
 /// read/write service time, weighted by the IOPS of each direction.
 pub fn pool_samples_since(pool: &DbPool, name: &str, since: &str) -> Result<Vec<NasDiskSample>> {
@@ -5967,7 +6016,7 @@ pub fn prune_pool_samples(pool: &DbPool) -> Result<usize> {
 /// with, and it lives here rather than in three call sites.
 pub const ACCESS_LOG_DAYS: u32 = 30;
 
-/// Where the last collection of `vfs_full_audit` lines stopped — journald's
+/// Where the last collection of `vfs_full_audit` lines stopped - journald's
 /// own cursor, so the next one continues exactly there.
 pub const SETTING_AUDIT_CURSOR: &str = "access_audit_cursor";
 /// When the last collection ran and how it went, so the view can say the log
@@ -6008,7 +6057,7 @@ fn access_event_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<NasAccessEve
 /// MOMENT IT IS COLLECTED (migration 20), in the INSERT itself: the log then
 /// keeps its owner after the share is deleted, and a later share of another
 /// organisation that takes the same name never inherits the old lines. A
-/// line whose share has no row gets '' and is shown to nobody — the
+/// line whose share has no row gets '' and is shown to nobody - the
 /// collector only keeps lines of shares it audits, so that is a share deleted
 /// between the read and the write, not a normal case.
 pub fn insert_access_events(pool: &DbPool, events: &[NasAccessEvent]) -> Result<usize> {
@@ -6055,8 +6104,8 @@ pub struct AccessFilter<'a> {
 }
 
 /// The rows of the access log one organisation may read: the lines of its
-/// own shares (migration 20). An empty org id matches nothing — never the
-/// unowned '' rows — for the same reason `VISIBLE_TO_ORG_SQL` guards it.
+/// own shares (migration 20). An empty org id matches nothing - never the
+/// unowned '' rows - for the same reason `VISIBLE_TO_ORG_SQL` guards it.
 const ACCESS_OF_ORG_SQL: &str = "(org_id = ?6 AND ?6 <> '')";
 
 /// The filtered page plus how many rows the filter matched in total, so the
@@ -6106,7 +6155,7 @@ pub fn access_events(
 }
 
 /// The distinct shares, users and operations present in the retained window,
-/// so the view's filters offer what the node actually logged — for the
+/// so the view's filters offer what the node actually logged - for the
 /// asking organisation's own lines only: a facet list is as much a leak of
 /// another tenant's share and account names as the rows are.
 pub fn access_facets(pool: &DbPool, org_id: &str) -> Result<(Vec<String>, Vec<String>, Vec<String>)> {
@@ -6130,7 +6179,7 @@ pub fn access_facets(pool: &DbPool, org_id: &str) -> Result<(Vec<String>, Vec<St
     ))
 }
 
-/// How many lines of the log belong to `org_id` — the figure under the
+/// How many lines of the log belong to `org_id` - the figure under the
 /// audit card, which would otherwise tell a tenant how busy the others are.
 pub fn access_event_count(pool: &DbPool, org_id: &str) -> Result<u32> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -6142,7 +6191,7 @@ pub fn access_event_count(pool: &DbPool, org_id: &str) -> Result<u32> {
 }
 
 /// Retention of the access log: rows older than `ACCESS_LOG_DAYS` go, and so
-/// do the oldest rows once the table passes `MAX_ACCESS_ROWS` — a busy share
+/// do the oldest rows once the table passes `MAX_ACCESS_ROWS` - a busy share
 /// can produce more lines in a day than a node should keep for a month, and a
 /// log with no ceiling is how an instance database eats a rootfs.
 pub fn prune_access_events(pool: &DbPool) -> Result<usize> {
@@ -6189,7 +6238,7 @@ pub struct ForwardRow {
 pub struct ForwardCursor {
     /// The switch-on this cursor was placed for (the stored setting's).
     pub enabled_at: String,
-    /// Every alert up to this rowid has been sent — or was not this target's.
+    /// Every alert up to this rowid has been sent - or was not this target's.
     pub alert_rowid: i64,
     /// Likewise for the access lines, by `event_id`.
     pub access_id: i64,
@@ -6227,7 +6276,7 @@ pub fn forward_cursor(pool: &DbPool, target: &str) -> Result<Option<ForwardCurso
 
 /// Places a target's cursor for the switch-on at `enabled_at`: what was
 /// raised BEFORE it is not this target's to send. Forwarding sends what
-/// happens while it is on — a target switched on for the first time does not
+/// happens while it is on - a target switched on for the first time does not
 /// receive the node's whole history, and one switched on again does not
 /// receive what happened while it was off.
 pub fn place_forward_cursor(pool: &DbPool, target: &str, enabled_at: &str) -> Result<ForwardCursor> {
@@ -6282,7 +6331,7 @@ pub fn delete_forward_cursor(pool: &DbPool, target: &str) -> Result<()> {
 /// alerts (`org_id IS NULL`); an organisation's target exactly what that
 /// organisation may READ (`VISIBLE_TO_ORG_SQL`): its own alerts and the
 /// node-wide ones. Never another organisation's, never the '' rows whose
-/// owner is gone — the sole-organisation reading of those is a screen rule
+/// owner is gone - the sole-organisation reading of those is a screen rule
 /// and is not extended to a collector outside the product.
 fn alert_scope_sql(target: &str) -> &'static str {
     if target == FORWARD_NODE_TARGET {
@@ -6293,7 +6342,7 @@ fn alert_scope_sql(target: &str) -> &'static str {
 }
 
 /// The next rows `target` has not been sent, oldest first: alerts past its
-/// alert cursor and — for an organisation that asked for them — the access
+/// alert cursor and - for an organisation that asked for them - the access
 /// lines of its OWN shares past its access cursor. The owner filter is part
 /// of the query itself: the owner is stamped by the statement that inserts a
 /// row, so no row can be selected here without it.
@@ -6388,7 +6437,7 @@ pub fn record_forward_error(pool: &DbPool, target: &str, error: &str) -> Result<
 
 /// How many rows still wait to be sent to `target`, so the settings card can
 /// show a backlog instead of a silent stall. Counted in SQL over the same
-/// scope `forward_batch` hands out — another organisation's rows are never
+/// scope `forward_batch` hands out - another organisation's rows are never
 /// in it.
 pub fn forward_pending(pool: &DbPool, target: &str, include_access: bool, cursor: &ForwardCursor) -> Result<u32> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -6469,7 +6518,7 @@ fn share_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ShareRow> {
 }
 
 /// The grants of one share, ordered so the generated `valid users` line is
-/// stable — a config that reshuffles itself would reload smbd for nothing.
+/// stable - a config that reshuffles itself would reload smbd for nothing.
 pub fn share_grants(pool: &DbPool, share_id: &str) -> Result<Vec<NasShareAccess>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
     let mut stmt = conn.prepare_cached(
@@ -6493,9 +6542,9 @@ fn fill_grants(pool: &DbPool, share: &mut ShareRow) -> Result<()> {
     Ok(())
 }
 
-/// EVERY share of the node, whoever owns it. For the node's own work only —
+/// EVERY share of the node, whoever owns it. For the node's own work only -
 /// the generated smb/exports documents, the fleet mount registry, the audit
-/// collector, the source-overlap checks — which must see every export this
+/// collector, the source-overlap checks - which must see every export this
 /// node serves. Anything answering a tenant reads `list_shares_of_org`.
 pub fn list_shares(pool: &DbPool) -> Result<Vec<ShareRow>> {
     let mut shares = {
@@ -6517,7 +6566,7 @@ pub fn list_shares(pool: &DbPool) -> Result<Vec<ShareRow>> {
 /// nothing, never the unowned '' rows.
 const OWNED_BY_SQL: &str = "org_id = ?1 AND ?1 <> ''";
 
-/// The shares `org_id` owns — the only list a tenant is ever shown.
+/// The shares `org_id` owns - the only list a tenant is ever shown.
 pub fn list_shares_of_org(pool: &DbPool, org_id: &str) -> Result<Vec<ShareRow>> {
     let mut shares = {
         let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -6535,7 +6584,7 @@ pub fn list_shares_of_org(pool: &DbPool, org_id: &str) -> Result<Vec<ShareRow>> 
     Ok(shares)
 }
 
-/// Every share's owner, keyed by share id — for the node-wide checks that
+/// Every share's owner, keyed by share id - for the node-wide checks that
 /// must see every share (a source already exported, a name already taken)
 /// and still may not NAME another organisation's share in their answer.
 pub fn share_owners(pool: &DbPool) -> Result<std::collections::HashMap<String, String>> {
@@ -6597,7 +6646,7 @@ fn options_json(share: &ShareRow) -> Result<String> {
 /// nobody granted.
 ///
 /// `org_id` is the OWNER: stamped on insert, never changed by an update, and
-/// an update of a row another organisation owns writes nothing and fails —
+/// an update of a row another organisation owns writes nothing and fails -
 /// the grants are only replaced after the share row itself was accepted, in
 /// the same transaction, so a refused write leaves both untouched.
 pub fn upsert_share(pool: &DbPool, org_id: &str, share: &ShareRow) -> Result<()> {
@@ -6703,8 +6752,8 @@ struct TargetSpec {
 
 /// One block target as the node wants it to be.
 ///
-/// The two secret fields hold what is IN the database — `SettingsCipher`
-/// ciphertext — not a plaintext secret. Nothing in this module decrypts:
+/// The two secret fields hold what is IN the database - `SettingsCipher`
+/// ciphertext - not a plaintext secret. Nothing in this module decrypts:
 /// `targets.rs` does that once, on its way to the helper's stdin.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TargetRow {
@@ -6743,7 +6792,7 @@ pub struct TargetRow {
 }
 
 impl TargetRow {
-    /// Whether the target is allowlisted: the stored flag, or a list — a row
+    /// Whether the target is allowlisted: the stored flag, or a list - a row
     /// built in memory without the flag (a test, an older caller) that
     /// carries initiators is allowlisted all the same, never open.
     pub fn allowlisted(&self) -> bool {
@@ -6790,7 +6839,7 @@ fn target_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<TargetRow> {
     })
 }
 
-/// The allowlist of one target, ordered so the generated configfs is stable —
+/// The allowlist of one target, ordered so the generated configfs is stable -
 /// a plan that reshuffles itself would recreate ACLs for nothing.
 pub fn target_initiators(pool: &DbPool, target_id: &str) -> Result<Vec<String>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -6881,12 +6930,12 @@ pub const SEEN_OFF_LIST_DAYS: i64 = HISTORY_DAYS as i64;
 /// `last_seen_at`), whatever their age: a client can mint a new name per
 /// login, and a real open target has a handful of clients. Bounds what one
 /// client can make the node store to this many rows per target. A name with
-/// a session NOW is never removed — it is also what the sessions table and
+/// a session NOW is never removed - it is also what the sessions table and
 /// its duration are read from.
 pub const SEEN_OFF_LIST_CAP: i64 = 64;
 
 /// One sampler pass over one target: `seen` is EVERY session the node just
-/// read — a MEASURED reading, the caller never calls with an unknown one — as
+/// read - a MEASURED reading, the caller never calls with an unknown one - as
 /// `(initiator, session key, address)`. Returns how many rows it wrote.
 ///
 /// The rules (§4.2, and critic wave 12 MAJOR 2):
@@ -6896,7 +6945,7 @@ pub const SEEN_OFF_LIST_CAP: i64 = 64;
 ///     at least `SEEN_REFRESH_SECS` old, or the address changed;
 ///   * an initiator with an open row that is NOT in the reading has
 ///     disconnected: its row is closed (`SEEN_SESSION_CLOSED`), `last_seen_at`
-///     stays — which is what makes it "Ostatnie połączenie". Without this a
+///     stays - which is what makes it "Ostatnie połączenie". Without this a
 ///     client that came back after a gap under the same key (a reboot of the
 ///     node restarts LIO's session ids at 1; an open target's key is always
 ///     empty) kept its first-ever start as the "at least" of a session minutes
@@ -6961,8 +7010,8 @@ pub fn record_target_seen(pool: &DbPool, target_id: &str, seen: &[(String, Strin
         }
     }
     // The pruning of off-list names (MINOR 10), in the SAME transaction: it
-    // is due only when something was written — a new name is always a write,
-    // so the growth it bounds cannot happen without it — and it adds no
+    // is due only when something was written - a new name is always a write,
+    // so the growth it bounds cannot happen without it - and it adds no
     // transaction of its own to the 20 s tick.
     prune_off_list_seen(&tx, target_id, at)?;
     tx.commit()?;
@@ -7004,9 +7053,9 @@ pub fn target_seen_since(pool: &DbPool) -> Result<String> {
     Ok(setting(pool, "target_seen_since")?.unwrap_or_default())
 }
 
-/// EVERY target of the node, whoever owns it. For the node's own work only —
+/// EVERY target of the node, whoever owns it. For the node's own work only -
 /// the configfs reconcile, the restore after a reboot, the zvol and host-NQN
-/// collision checks — which must see every object in the kernel. Anything
+/// collision checks - which must see every object in the kernel. Anything
 /// answering a tenant reads `list_targets_of_org`.
 pub fn list_targets(pool: &DbPool) -> Result<Vec<TargetRow>> {
     let mut targets = {
@@ -7024,7 +7073,7 @@ pub fn list_targets(pool: &DbPool) -> Result<Vec<TargetRow>> {
     Ok(targets)
 }
 
-/// The shares and block targets NOT owned by `org_id` — every other
+/// The shares and block targets NOT owned by `org_id` - every other
 /// organisation's, and any row nobody owns. For the one check that has to
 /// see them without naming them: whether a pool about to be destroyed holds
 /// another tenant's resources (`pools::holds_resources`, dispatch
@@ -7051,7 +7100,7 @@ pub fn resources_of_other_orgs(pool: &DbPool, org_id: &str) -> Result<(Vec<Share
     Ok((shares, targets))
 }
 
-/// The targets `org_id` owns — the only list a tenant is ever shown.
+/// The targets `org_id` owns - the only list a tenant is ever shown.
 pub fn list_targets_of_org(pool: &DbPool, org_id: &str) -> Result<Vec<TargetRow>> {
     let mut targets = {
         let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -7069,7 +7118,7 @@ pub fn list_targets_of_org(pool: &DbPool, org_id: &str) -> Result<Vec<TargetRow>
     Ok(targets)
 }
 
-/// Every target's owner, keyed by target id — see `share_owners`.
+/// Every target's owner, keyed by target id - see `share_owners`.
 pub fn target_owners(pool: &DbPool) -> Result<std::collections::HashMap<String, String>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
     let mut stmt = conn.prepare_cached("SELECT target_id, org_id FROM nas_targets")?;
@@ -7116,14 +7165,14 @@ pub fn target_by_name(pool: &DbPool, name: &str) -> Result<Option<TargetRow>> {
 ///
 /// `org_id` is the OWNER, with the rule `upsert_share` has: stamped on
 /// insert, never moved, and an update of another organisation's row writes
-/// nothing — neither the row nor its allowlist — and fails.
+/// nothing - neither the row nor its allowlist - and fails.
 pub fn upsert_target(pool: &DbPool, org_id: &str, target: &TargetRow) -> Result<()> {
     anyhow::ensure!(upsert_target_when(pool, org_id, target, None)?, "target not found");
     Ok(())
 }
 
 /// `upsert_target` for an EXISTING row that is written only if its
-/// `updated_at` still reads `expected` — the check and the write are one
+/// `updated_at` still reads `expected` - the check and the write are one
 /// statement, so nothing another request saves in between is overridden
 /// (critic wave 14 R2-NIT-4, "Otwórz dla wszystkich"). `Ok(false)`: the row
 /// changed (or is gone, or is another organisation's), and nothing was
@@ -7143,7 +7192,7 @@ fn upsert_target_when(pool: &DbPool, org_id: &str, target: &TargetRow, expected:
     let tx = conn.transaction()?;
     // The precondition is read INSIDE the write transaction, on the one write
     // connection: nothing can be saved between the check and the write. A
-    // row that is not there (or is another organisation's) is "changed" —
+    // row that is not there (or is another organisation's) is "changed" -
     // a conditional write never inserts. Returning drops the transaction.
     if let Some(expected) = expected {
         let current: Option<String> = tx
@@ -7230,7 +7279,7 @@ fn upsert_target_when(pool: &DbPool, org_id: &str, target: &TargetRow, expected:
 
 /// Consumes a deliberate open (critic wave 14, NIT-6): the first apply that
 /// went through has OPENED the kernel object, so the confirmation that lifts
-/// the helper's backstop is not needed any more and is cleared — the backstop
+/// the helper's backstop is not needed any more and is cleared - the backstop
 /// is armed again for anything that later puts an allowlist in the kernel
 /// behind this row's back. Touches only that column, and only on an open row;
 /// `updated_at` stays (it is the admin's, not the reconcile's).
@@ -7290,7 +7339,7 @@ pub fn target_counts(pool: &DbPool, org_id: &str) -> Result<(u32, u32)> {
 }
 
 /// Total shares of `org_id` and how many of them the last apply left in
-/// `error` — what this node's fleet row shows THAT tenant
+/// `error` - what this node's fleet row shows THAT tenant
 /// (`fleet::scope_local_shares`). There is deliberately no node-wide
 /// variant: the published row is read by every tenant of every node, so it
 /// carries no share count at all.
@@ -7308,8 +7357,8 @@ pub fn share_counts(pool: &DbPool, org_id: &str) -> Result<(u32, u32)> {
 /// The share accounts of `org_id` (migration 20), each with the names of
 /// the shares OF THAT ORGANISATION that grant it. A share account is a node
 /// account (Samba's passdb maps it to a POSIX user), so its NAME is unique on
-/// the node; everything else about it — that it exists, its description,
-/// where it is granted — is its organisation's business.
+/// the node; everything else about it - that it exists, its description,
+/// where it is granted - is its organisation's business.
 pub fn list_share_users(pool: &DbPool, org_id: &str) -> Result<Vec<NasShareUser>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
     let mut stmt = conn.prepare_cached(
@@ -7337,7 +7386,7 @@ pub fn list_share_users(pool: &DbPool, org_id: &str) -> Result<Vec<NasShareUser>
 
 /// Who owns the share account `name`, if it exists at all. Three answers the
 /// callers need apart: `None` (free), the caller's own org (theirs to
-/// change), anything else (taken on this node by another organisation — its
+/// change), anything else (taken on this node by another organisation - its
 /// password must never be set from here).
 pub fn share_user_owner(pool: &DbPool, name: &str) -> Result<Option<String>> {
     let conn = pool.read().map_err(|e| anyhow!("tentanas db read: {e}"))?;
@@ -7391,7 +7440,7 @@ const GRANTED_ELSEWHERE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM nas_share_grant
 ///
 /// WHY it exists: migration 20 gave an account granted in two organisations
 /// to the default one (the only owner it could prove nothing against), and
-/// the account IS one node account — a POSIX user and a Samba passdb entry.
+/// the account IS one node account - a POSIX user and a Samba passdb entry.
 /// Deleting it from the default organisation would silently take the other
 /// organisation's users off their own shares and remove the system account
 /// they log in with. Such an account can only go once nobody else uses it.
@@ -7404,7 +7453,7 @@ pub fn share_user_granted_elsewhere(pool: &DbPool, org_id: &str, name: &str) -> 
     )?)
 }
 
-/// Removes `org_id`'s account and every grant naming it — a grant to an
+/// Removes `org_id`'s account and every grant naming it - a grant to an
 /// account that no longer exists would keep appearing in the generated
 /// `valid users` line. Another organisation's account answers `false`.
 ///
@@ -7514,7 +7563,7 @@ mod tests {
     /// MAJOR A of 2026-09-22: the array's state detail (the Elastic card's
     /// reason line and the detail screen's state row) and the job log (the
     /// job row's sub-text and the job-log window) are all printed as text. An
-    /// adoption writes no owner id into any of them — neither the owner it
+    /// adoption writes no owner id into any of them - neither the owner it
     /// was taken from, which may be another installation's tenant, nor the
     /// adopting one. The audit of who it came from is the server log.
     #[test]
@@ -7557,7 +7606,7 @@ mod tests {
 
         // A different array that wants a disk this one already holds. The
         // UNIQUE columns would refuse it as a raw SQL error; the point of the
-        // pre-check is that the admin is told WHICH disk — by its kernel name
+        // pre-check is that the admin is told WHICH disk - by its kernel name
         // or its place in the array, never by its id (iteration-5 minor 3).
         let mut overlapping = super::super::elastic::tests::create_spec("archiwum");
         overlapping.data[0] = created.data[0].clone();
@@ -7786,8 +7835,8 @@ mod tests {
         // Written the way the SCHEMA-9 BUILD wrote it, by hand: `insert_job` is
         // today's code and writes today's columns (`org_id`, migration 18), which
         // a schema-9 table does not have. Using it here would test that the
-        // current writer can fill an old table — which it never has to, because
-        // the database is always migrated before the app writes — instead of
+        // current writer can fill an old table - which it never has to, because
+        // the database is always migrated before the app writes - instead of
         // what this test is about: a row from back then surviving migration 10.
         {
             let conn = p.write().unwrap();
@@ -8032,7 +8081,7 @@ mod tests {
         )
         .unwrap();
         // A v11 database with real history, including a row closed as
-        // needs_attention — the state a rebuild would be most likely to drop.
+        // needs_attention - the state a rebuild would be most likely to drop.
         for (job, kind, state) in [
             ("job-create", "create", "succeeded"),
             ("job-sync", "sync", "needs_attention"),
@@ -8147,7 +8196,7 @@ mod tests {
             .is_err()
         );
         // Migration 14: 'import' is a legal kind, and the origin index allows
-        // ONE origin per array — this one already has its create, so the
+        // ONE origin per array - this one already has its create, so the
         // adoption row is refused rather than leaving two answers to "where
         // did this array come from".
         conn.execute(
@@ -8329,7 +8378,10 @@ mod tests {
         let p = pool();
         let spec = completed_array(&p, "mover-strip");
         let array = elastic_array(&p, &spec.owner, &spec.name).unwrap().unwrap();
-        assert!(array.mover_history.is_empty(), "nic nie zapisano — nic nie pokazujemy");
+        assert!(
+            array.mover_history.is_empty(),
+            "nic nie zapisano - nic nie pokazujemy"
+        );
 
         // The older run left two files behind; the newer one left nothing.
         recorded_mover_run(&p, &spec, 12 * 1024 * 1024 * 1024, "2026-09-01T00:00:00Z", 2);
@@ -8343,7 +8395,7 @@ mod tests {
         // BOTH arms of the distinction, pinned: `ok` is reserved for a run that
         // left nothing behind, and a run that skipped files is `partial`. A
         // mapping that answered `ok` for the second would be calling an
-        // incomplete run clean — the exact lie this feature exists to prevent.
+        // incomplete run clean - the exact lie this feature exists to prevent.
         assert_eq!(array.mover_history[0].outcome, "ok");
         assert_eq!(array.mover_history[1].outcome, "partial");
         assert_eq!(array.mover_history[1].skipped_files, 2);
@@ -8370,7 +8422,7 @@ mod tests {
             true,
         );
         record_mover_result(&p, &spec.owner, &id, &result).unwrap();
-        // The stored result stops being trustworthy — the state `finish_job`
+        // The stored result stops being trustworthy - the state `finish_job`
         // closes as needs_attention when validation fails.
         p.write()
             .unwrap()
@@ -8410,7 +8462,7 @@ mod tests {
         assert!(blocked.unresolved_operation);
 
         // A successful Restore writes state='active' on the ARRAY and touches
-        // only its own operation row — so the stale one survives, and the state
+        // only its own operation row - so the stale one survives, and the state
         // alone stops being enough to tell whether maintenance may run.
         p.write()
             .unwrap()
@@ -8682,8 +8734,8 @@ mod tests {
         insert_job(&p, &row, Some(&intent)).unwrap();
     }
 
-    /// MIN-3: the window judges the STORED finish time — the one the query
-    /// filtered on — not the finish the helper reported from its own clock.
+    /// MIN-3: the window judges the STORED finish time - the one the query
+    /// filtered on - not the finish the helper reported from its own clock.
     /// Two clocks in one comparison is a skew hole: a helper running far enough
     /// ahead would put a run inside the window that the query had already
     /// dropped, and the rows left behind would answer a confident zero.
@@ -8706,7 +8758,7 @@ mod tests {
         result.run.finished_at = Some(reported.clone());
         // `validate_snapraid_result` requires the state's `last_run` to BE this
         // run, and a succeeded Sync to carry it as the sync checkpoint too, so
-        // all three move together — only the node's own stored column stays at
+        // all three move together - only the node's own stored column stays at
         // `now()`, which is the whole point of the case.
         result.state.last_run = Some(result.run.clone());
         result.state.sync_completed_at = Some(reported.clone());
@@ -8742,7 +8794,7 @@ mod tests {
 
     /// The parity window is a DATE query, not the tail of the display history:
     /// it still carries runs the 20-row display list has already rotated away,
-    /// and a run leaves it because it aged out — never because newer runs
+    /// and a run leaves it because it aged out - never because newer runs
     /// pushed it past a row count.
     #[test]
     fn the_parity_window_is_selected_by_date_and_not_by_the_history_row_count() {
@@ -8787,7 +8839,7 @@ mod tests {
             "the window is bounded by date, so it holds every run inside it"
         );
         // MIN-5: an unfinished run is in the display history and NOT in the
-        // window — it measures nothing, and 200 of them would otherwise fill
+        // window - it measures nothing, and 200 of them would otherwise fill
         // the cap and wedge the card to `unknown` with no visible cause.
         let (running_row, running_intent, running_id) = maintenance(&spec, Kind::Sync);
         insert_job(&p, &running_row, Some(&running_intent)).unwrap();
@@ -8818,7 +8870,7 @@ mod tests {
             carries(&array.parity_window_runs, &oldest),
             "and is still in the parity window, where an error in it cannot hide"
         );
-        // Age that run's stored finish past the window: now it leaves — by date.
+        // Age that run's stored finish past the window: now it leaves - by date.
         let old = (chrono::Utc::now()
             - chrono::Duration::days(
                 i64::from(super::super::elastic::PARITY_ERRORS_WINDOW_DAYS) + 5,
@@ -8881,8 +8933,8 @@ mod tests {
     /// hopeful.
     ///
     /// Why the store and not only the handler: a `replace_disk` row that ends
-    /// anything but `succeeded` is cleared by nothing an admin can run — only a
-    /// succeeded `fix` resolved that kind — so it costs the array every later
+    /// anything but `succeeded` is cleared by nothing an admin can run - only a
+    /// succeeded `fix` resolved that kind - so it costs the array every later
     /// Sync, Scrub, mover run and disk addition. The handler refuses first, but
     /// the scheduler, a retry or a stored approval could still reach
     /// `insert_job`, so the intent itself has to be inadmissible. The whole
@@ -9067,7 +9119,7 @@ mod tests {
         // A SYNC IS THE WAY OUT and stays startable; a MOVER is not and does
         // not. Nothing knows what parity currently covers after a scrub that
         // failed, so a run that moved more bytes out of the cache and synced on
-        // top of that would be building on an unknown — but the Sync that makes
+        // top of that would be building on an unknown - but the Sync that makes
         // parity current again is precisely what the array needs.
         let (out, out_intent, out_id) = maintenance(&spec, Kind::Sync);
         insert_job(&p, &out, Some(&out_intent)).unwrap();
@@ -9098,8 +9150,8 @@ mod tests {
             synced.unresolved_operation,
             "a Sync does not settle a scrub that counted data errors"
         );
-        // A LATER CLEAN FULL SCRUB does settle it — the product scrubs `-p
-        // full`, so a succeeded one is positive evidence over the whole array —
+        // A LATER CLEAN FULL SCRUB does settle it - the product scrubs `-p
+        // full`, so a succeeded one is positive evidence over the whole array -
         // and that is the second way out beside the repair.
         let (clean, clean_intent, clean_id) = maintenance(&spec, Kind::Scrub);
         insert_job(&p, &clean, Some(&clean_intent)).unwrap();
@@ -9132,7 +9184,7 @@ mod tests {
 
     /// THE REASON `delete_elastic_array` exists: every foreign key into
     /// `nas_elastic_arrays` is `ON DELETE RESTRICT`, and
-    /// `block_elastic_teardown` — the first statement of `native_teardown` —
+    /// `block_elastic_teardown` - the first statement of `native_teardown` -
     /// refuses an uninstall while a single array row stands. So before this,
     /// creating one array made the addon permanently un-uninstallable.
     ///
@@ -9241,7 +9293,7 @@ mod tests {
     /// The add's two writes are ONE commit: the member row and the array's
     /// persisted intention. `elastic_spec` refuses the array unless the two
     /// agree, so a commit that landed one without the other would make every
-    /// later read of the array fail — which is exactly what the read-back
+    /// later read of the array fail - which is exactly what the read-back
     /// inside the transaction checks.
     #[test]
     fn a_finished_add_makes_the_spec_and_the_member_rows_agree_in_one_commit() {
@@ -9381,7 +9433,7 @@ mod tests {
     /// AN ADD THAT STOPPED PART-WAY CAN BE FINISHED.
     ///
     /// The helper records the new slot in its own journal before it formats
-    /// anything, so repeating the command is what completes the work — and the
+    /// anything, so repeating the command is what completes the work - and the
     /// repeat must reuse the filesystem UUID the first attempt's mkfs stamped
     /// on the disk, or it would either format a disk that is already a mounted
     /// branch of the array or refuse to mount it. So: the failed attempt is
@@ -9416,8 +9468,8 @@ mod tests {
         insert_job(&p, &first_job, Some(&first_intent)).unwrap();
 
         // A RUNNING add IS NOT A RESUMABLE ONE, and this is the defect that
-        // pins it: treating it as one flipped its row out of `running` — which
-        // is what the partial unique index refuses a second operation by — and
+        // pins it: treating it as one flipped its row out of `running` - which
+        // is what the partial unique index refuses a second operation by - and
         // a second helper invocation then raced the first over the same slot,
         // leaving the disk joined to the live union with no member row, because
         // the loser's `finish_elastic_add_disk` finds no running operation of
@@ -9477,7 +9529,7 @@ mod tests {
         );
         let (second_job, second_intent, second_id) = start(&added);
         insert_job(&p, &second_job, Some(&second_intent)).unwrap();
-        // The retry is now the one in flight, so — like any add in flight — it
+        // The retry is now the one in flight, so - like any add in flight - it
         // is not itself offered as resumable until it stops.
         assert!(
             unfinished_elastic_add_disk(&p, &spec.owner, &spec.array_id).unwrap().is_none(),
@@ -9494,8 +9546,12 @@ mod tests {
                 .unwrap()
         };
         // K4: the stopped attempt keeps holding the add while its resume runs
-        // — a resume the helper refuses must leave the add pinned.
-        assert_eq!(first_state(), "needs_attention", "a resume in flight supersedes nothing yet");
+        // - a resume the helper refuses must leave the add pinned.
+        assert_eq!(
+            first_state(),
+            "needs_attention",
+            "a resume in flight supersedes nothing yet"
+        );
 
         let after_spec =
             super::super::elastic::spec_with_added_disk(hurt.persisted_spec().unwrap(), &added)
@@ -9529,7 +9585,7 @@ mod tests {
 
     /// A repair is a first-class operation of the schema: migration 15 admits
     /// its kind, the history reads it back, and a SUCCESSFUL repair resolves
-    /// the parity operation that reported the damage — without which the scrub
+    /// the parity operation that reported the damage - without which the scrub
     /// row that found the errors would block every later sync, scrub and mover
     /// of an array that is demonstrably healthy again.
     #[test]
@@ -9556,7 +9612,7 @@ mod tests {
         // AND A SYNC IS STILL STARTABLE THERE. It used to be refused, which is
         // the deadlock the fourth review found: the repair's own detail tells
         // the admin to run a Sync, a repair that repairs nothing leaves the
-        // scrub row unresolved, and only a SUCCEEDED repair cleared it — so the
+        // scrub row unresolved, and only a SUCCEEDED repair cleared it - so the
         // array had no action left that could get it out. A Sync and a full
         // Scrub are what settle a parity run that ended badly, so they are
         // admitted on exactly the array such a run left behind.
@@ -9632,7 +9688,7 @@ mod tests {
     ///
     /// It used to resolve every unresolved operation of the array, because the
     /// supersede clause matched on the newer row's success alone: a repair then
-    /// cleared a mover run that stopped part-way and an add-disk that failed —
+    /// cleared a mover run that stopped part-way and an add-disk that failed -
     /// operations parity cannot repair and whose state nothing had settled. The
     /// clause now pairs kinds: a succeeded parity run supersedes parity runs, a
     /// succeeded mover supersedes movers, and a failed add-disk keeps holding
@@ -9654,9 +9710,11 @@ mod tests {
         // mover means nothing knows what parity covers.
         let (blocked, blocked_intent, _) = maintenance(&spec, Kind::Scrub);
         assert!(insert_job(&p, &blocked, Some(&blocked_intent)).is_err());
-        // A REPAIR is admitted there — it writes back blocks a scrub marked and
-        // needs no mover to have finished — and it succeeds.
-        let fix_kind = Kind::Fix { disk: "d1".to_string() };
+        // A REPAIR is admitted there - it writes back blocks a scrub marked and
+        // needs no mover to have finished - and it succeeds.
+        let fix_kind = Kind::Fix {
+            disk: "d1".to_string(),
+        };
         let (fix, fix_intent, fix_id) = maintenance(&spec, fix_kind.clone());
         insert_job(&p, &fix, Some(&fix_intent)).unwrap();
         let mut result =
@@ -9702,7 +9760,7 @@ mod tests {
             .unwrap();
         assert_eq!(unresolved, vec!["mover".to_string()], "only the mover is left");
 
-        // And a succeeded MOVER is what settles it — after which every action
+        // And a succeeded MOVER is what settles it - after which every action
         // is back, the repair having settled the parity side already.
         let second = uuid::Uuid::now_v7().to_string();
         let second_resume = uuid::Uuid::now_v7().to_string();
@@ -9724,11 +9782,11 @@ mod tests {
 
     /// WHICH SUCCEEDED RUN SETTLES WHICH ROW: an interrupted repair is not
     /// settled by a Sync, and a scrub that could only report unreadable files
-    /// is — because for that one a Sync is the only cure the product has.
+    /// is - because for that one a Sync is the only cure the product has.
     ///
     /// The any-to-any version of the clause let a Sync close both, which put
     /// the array back to `active` with its fault intact and left the Repair
-    /// button armed on evidence only a repair could clear — and after twenty
+    /// button armed on evidence only a repair could clear - and after twenty
     /// later runs the row aged out of the history and the arming vanished with
     /// the fault still there (F2 of the fourth review).
     #[test]
@@ -9776,11 +9834,11 @@ mod tests {
         assert!(!elastic_array(&p, &spec.owner, "scoped-settle").unwrap().unwrap().unresolved_operation);
 
         // A SCRUB THAT ONLY LOST FILES: no data error was counted, so there is
-        // no marked block for a repair to write back — `-e fix` reports
+        // no marked block for a repair to write back - `-e fix` reports
         // `error:0 recovered:0` for such a scrub. A later successful Sync
         // settles the row. It drops no UNCHANGED file from the content file
         // (M3 f4: an unchanged unreadable file stays listed and `fix -f`
-        // restores it afterwards) — only the files deleted since the previous
+        // restores it afterwards) - only the files deleted since the previous
         // Sync, as every Sync does. Otherwise the array would keep a fault
         // nothing could clear.
         let (lost, lost_intent, lost_id) = maintenance(&spec, Kind::Scrub);
@@ -9822,7 +9880,7 @@ mod tests {
     /// window in which that happens is unattended: the helper is provisioned by
     /// hand after a core upgrade, so the cadence keeps firing in between. If
     /// each refused tick parked `needs_attention` on the array, the upgrade
-    /// window would cost the array its Sync, its Scrub and its mover as well —
+    /// window would cost the array its Sync, its Scrub and its mover as well -
     /// so a refusal is `failed` with nothing touched, exactly like the helper
     /// being busy.
     #[test]
@@ -9868,7 +9926,7 @@ mod tests {
         assert_eq!(after.state, "active");
         assert!(!after.unresolved_operation, "a refused mover holds nothing either");
 
-        // So the very next run — once the admin has re-provisioned — is
+        // So the very next run - once the admin has re-provisioned - is
         // admitted with no intervening repair, sync or acknowledgement.
         let (again, again_intent, _) = maintenance(&spec, Kind::Sync);
         insert_job(&p, &again, Some(&again_intent)).unwrap();
@@ -9907,7 +9965,7 @@ mod tests {
     }
 
     /// A second self-test on one disk ABORTS the first, so `insert_job`
-    /// refuses it — for the scheduler's short pass, for the manual start and
+    /// refuses it - for the scheduler's short pass, for the manual start and
     /// for two rapid clicks on it alike, because this is the only place where
     /// the check and the insert are one atomic step.
     ///
@@ -10049,7 +10107,7 @@ mod tests {
         // that was there must still be there, and the rows must be untouched.
         // Later migrations are free to ADD indexes (migration 20 adds the
         // owner indexes), so the index list is compared as a superset, not
-        // for equality — equality made this test fail on every new index.
+        // for equality - equality made this test fail on every new index.
         let (indexes_after, settings_after, operations_after) = snapshot(&conn);
         let (indexes_before, settings_before, operations_before) = before;
         let lost: Vec<&String> = indexes_before.iter().filter(|i| !indexes_after.contains(i)).collect();
@@ -10103,7 +10161,7 @@ mod tests {
         let spec = completed_array(&p, "folder-policy");
         let array = elastic_array(&p, &spec.owner, &spec.name).unwrap().unwrap();
         // `/mnt/folder-policy` is not a mounted union on a test host, so the
-        // discovery half is UNKNOWN. That is not "no folders" — see
+        // discovery half is UNKNOWN. That is not "no folders" - see
         // `an_unreadable_union_is_unknown_and_never_zero_folders`.
         assert!(!array.folders_known);
         assert!(array.mover_rules().pinned_folders.is_empty());
@@ -10142,7 +10200,7 @@ mod tests {
     }
 
     /// The one spelling of the default scrub the migration uses and the one
-    /// the create path uses are the same schedule, byte for byte — a drift
+    /// the create path uses are the same schedule, byte for byte - a drift
     /// would give upgraded arrays and new arrays different defaults.
     #[test]
     fn the_default_scrub_json_is_the_default_scrub_schedule() {
@@ -10157,7 +10215,7 @@ mod tests {
     }
 
     /// Owner decision 2026-09-22: a NEW array is scrubbed monthly without
-    /// anyone arming it — the row is written with the array row itself.
+    /// anyone arming it - the row is written with the array row itself.
     #[test]
     fn new_array_gets_the_default_scrub_schedule() {
         let p = pool();
@@ -10177,7 +10235,7 @@ mod tests {
         }
 
         // An array WITHOUT parity has nothing to scrub against, and `insert_job`
-        // would refuse the run every month — so it gets no default.
+        // would refuse the run every month - so it gets no default.
         let mut bare = super::super::elastic::tests::create_spec("bare");
         bare.parity.clear();
         insert_job(&p, &elastic_job(&bare), Some(&ElasticJobIntent::Create(bare.clone()))).unwrap();
@@ -10267,7 +10325,7 @@ mod tests {
         assert_eq!(others, 0);
 
         // A DELETED DEFAULT IS NOT RECREATED: the node starts again (the same
-        // migration runner every open goes through) and the row stays gone —
+        // migration runner every open goes through) and the row stays gone -
         // version 19 is recorded and never runs twice.
         conn.execute("DELETE FROM nas_elastic_schedules WHERE array_id='a-plain'", []).unwrap();
         crate::addon::app_db::run_versioned_migrations(&conn, APP, MIGRATIONS).unwrap();
@@ -10277,7 +10335,7 @@ mod tests {
     }
 
     /// The admin's later choice sticks: a default switched off or re-timed is
-    /// never re-armed — not by a restart of the node, and not by anything else
+    /// never re-armed - not by a restart of the node, and not by anything else
     /// that reads or writes the array.
     #[test]
     fn a_disabled_default_scrub_is_not_rearmed() {
@@ -10352,7 +10410,7 @@ mod tests {
             "limit musi odmówić, nie zapisać"
         );
         // A refusal writes NOTHING, and an edit of a folder already inside the
-        // limit still works — it is not a new row.
+        // limit still works - it is not a new row.
         let array = elastic_array(&p, &spec.owner, &spec.name).unwrap().unwrap();
         assert_eq!(array.folders.len(), FOLDER_POLICY_LIMIT as usize);
         array.mover_rules().validate().expect("helper accepts a full set");
@@ -10475,7 +10533,7 @@ mod tests {
     }
 
     /// Critic wave 14 R2-NIT-4: the conditional write of "Otwórz dla
-    /// wszystkich" writes only the row it read — a save in between, a gone
+    /// wszystkich" writes only the row it read - a save in between, a gone
     /// row or another organisation's row writes nothing, the list included.
     #[test]
     fn a_conditional_target_write_writes_only_the_row_it_read() {
@@ -10790,7 +10848,7 @@ mod tests {
         finish_job(&p, &job.job_id, "succeeded", None).unwrap();
 
         // Nothing configured by anyone: no mover or sync cadence, no decision
-        // claimed — and the one default the product arms by itself, the
+        // claimed - and the one default the product arms by itself, the
         // monthly scrub (owner decision 2026-09-22).
         let before = elastic_arrays(&p, &spec.owner).unwrap().remove(0);
         assert!(!before.mover.configured);
@@ -10825,7 +10883,7 @@ mod tests {
             assert!(row.last_run_at.is_none());
         }
 
-        // Recording one kind's run leaves the other two alone — three rows,
+        // Recording one kind's run leaves the other two alone - three rows,
         // not one row three verbs share.
         record_elastic_schedule_run(
             &p,
@@ -11262,8 +11320,8 @@ mod tests {
     }
 
     /// Migration 22 rebuilds `nas_elastic_operations` to admit the undo's
-    /// kind. A node upgrading from 21 keeps every row as it was — state,
-    /// request, result, error, times — and every index: the one running
+    /// kind. A node upgrading from 21 keeps every row as it was - state,
+    /// request, result, error, times - and every index: the one running
     /// operation per array and the one origin per array are still enforced,
     /// and the new kind is accepted while an unknown one is still refused.
     #[test]
@@ -11401,7 +11459,7 @@ mod tests {
     /// Names are reused: org A dissolved its `media` (the row and its
     /// operations are deleted, the jobs and the alerts stay) and org B later
     /// created its own `media`. The backfill must not hand A's older history
-    /// to B through the name — only an array that existed when the row was
+    /// to B through the name - only an array that existed when the row was
     /// written may claim it, and A's rows become nobody's.
     #[test]
     fn migration_eighteen_does_not_give_a_dissolved_arrays_history_to_the_org_that_reused_its_name() {
@@ -11480,16 +11538,22 @@ mod tests {
         assert_eq!(theirs.len(), 1);
         assert_eq!(theirs[0].alert_id, alert_id, "the same row, re-owned, not a new one");
         // N3: a re-owned alert must not arrive pre-acked with org A's "since"
-        // time — B's badge and unacked list would never show it otherwise.
-        assert!(theirs[0].acked_at.is_none(), "B's condition starts unacknowledged");
-        assert_ne!(theirs[0].raised_at, "2020-01-01T00:00:00Z", "B's \"since\" time is its own, not A's");
+        // time - B's badge and unacked list would never show it otherwise.
+        assert!(
+            theirs[0].acked_at.is_none(),
+            "B's condition starts unacknowledged"
+        );
+        assert_ne!(
+            theirs[0].raised_at, "2020-01-01T00:00:00Z",
+            "B's \"since\" time is its own, not A's"
+        );
         // New text: lands on org B's row only.
         assert!(!raise("org B's disk d2"));
         assert!(list_alerts_for_org(&p, "org-a", true).unwrap().is_empty());
         let seen = list_alerts_for_org(&p, "org-b", true).unwrap();
         assert_eq!(seen.iter().map(|a| a.detail.as_str()).collect::<Vec<_>>(), vec!["org B's disk d2"]);
         // The current owner raising it again changes nothing and adds nothing,
-        // and does NOT reset `raised_at` or `acked_at` again — the owner is
+        // and does NOT reset `raised_at` or `acked_at` again - the owner is
         // unchanged, so the CASE in the refresh must not fire a second time.
         let before_same_owner = list_alerts_for_org(&p, "org-b", true).unwrap();
         assert!(!raise("org B's disk d2"));
@@ -11565,7 +11629,7 @@ mod tests {
 
     /// Org B's share is not in org A's list, not readable by id, cannot be
     /// overwritten by an upsert carrying its id (neither the row nor its
-    /// grants), and cannot be deleted — every answer is the one a missing
+    /// grants), and cannot be deleted - every answer is the one a missing
     /// share gets. The node-wide list the smb/exports generator reads still
     /// holds both, because the node serves both.
     #[test]
@@ -11630,7 +11694,7 @@ mod tests {
     }
 
     /// A share account is a node account: its NAME is taken for everybody,
-    /// but only its organisation lists it, changes it or deletes it — and the
+    /// but only its organisation lists it, changes it or deletes it - and the
     /// shares listed under it are that organisation's only.
     #[test]
     fn another_orgs_share_account_is_neither_listed_nor_changed() {
@@ -11729,7 +11793,7 @@ mod tests {
     }
 
     /// A share on the union of an array whose own owner is EMPTY (critic
-    /// wave 3, MINOR 2) would inherit '' — served by smbd, listed to nobody,
+    /// wave 3, MINOR 2) would inherit '' - served by smbd, listed to nobody,
     /// manageable by nobody. It falls to the default organisation instead, and
     /// the account granted only there and the share's job follow it.
     #[test]
@@ -11858,7 +11922,7 @@ mod tests {
     /// Rows raised before migration 21 are coded only where the code follows
     /// from structured columns: a parked request's alert from its request
     /// row, a disk's health alert from its severity and the disk's recorded
-    /// name — as LAST KNOWN, since nothing proves the disk is still there.
+    /// name - as LAST KNOWN, since nothing proves the disk is still there.
     /// Everything else stays uncoded ('' / '{}' / '[]') and is shown as such;
     /// no English sentence is parsed back into a code.
     #[test]
@@ -11935,7 +11999,7 @@ mod tests {
     }
 
     /// `store_smart` writes the codes beside the sentence it derives from
-    /// them, and `disk_row` reads both back — what a restart seeds from.
+    /// them, and `disk_row` reads both back - what a restart seeds from.
     #[test]
     fn a_smart_read_stores_its_reason_codes_beside_the_sentence() {
         let p = pool();
@@ -11973,7 +12037,7 @@ mod tests {
     /// older build) is coded by the next raise even when its English did not
     /// change, keeping its `raised_at`; an identical raise writes nothing.
     /// Critic RDMA r2, nit c: an identical raise does not even take the
-    /// write connection — the judgement re-raises every open target alert on
+    /// write connection - the judgement re-raises every open target alert on
     /// every tick. Proved on a file database with a read pool: the raise
     /// completes while this thread holds the writer.
     #[test]
@@ -12042,8 +12106,8 @@ mod tests {
         assert_eq!(list_alerts(&p, true).unwrap()[0].params.get("name_source").map(String::as_str), Some("last_known"));
     }
 
-    /// One row whose coded columns do not parse is listed uncoded — its
-    /// English is still there for the fallback — instead of failing the
+    /// One row whose coded columns do not parse is listed uncoded - its
+    /// English is still there for the fallback - instead of failing the
     /// whole list, which would blank the alert table over one row.
     #[test]
     fn an_alert_whose_codes_do_not_parse_is_listed_uncoded() {
@@ -12067,7 +12131,7 @@ mod tests {
 
     /// Every alert TentaNas raises is coded: no production raiser in the
     /// files converted by M1 calls the uncoded `raise_alert`, and every code
-    /// they raise is non-empty and documented on `NasAlert::code` — the list
+    /// they raise is non-empty and documented on `NasAlert::code` - the list
     /// the screens word.
     #[test]
     fn every_alert_kind_tentanas_raises_carries_a_documented_code() {
@@ -12114,8 +12178,8 @@ mod tests {
 
     /// The node-wide sweep alert ('targets:reconcile') of an older build
     /// named other organisations' targets in its detail. Migration 21
-    /// rewrites every such row — the RESOLVED ones too, which the disk and
-    /// alert history still returns — to the neutral text the startup rewrite
+    /// rewrites every such row - the RESOLVED ones too, which the disk and
+    /// alert history still returns - to the neutral text the startup rewrite
     /// in targets.rs gives an open one, and codes it 'targets_sweep_stale'.
     /// Pinned to targets.rs's own constants, so the two never drift apart.
     #[test]
@@ -12166,7 +12230,7 @@ mod tests {
 
     /// A refresh moves the SUBJECT with the text: the dedupe key identifies
     /// the condition (a target's alert is keyed by its id), the subject is
-    /// the name it is shown and owned by — a rename must not leave the open
+    /// the name it is shown and owned by - a rename must not leave the open
     /// alert naming, and owned through, the old name. The row stays the
     /// same row (a rename is not a new event).
     #[test]
@@ -12198,7 +12262,7 @@ mod tests {
     /// Iteration-5 minor 3: an adoption or add refused over a disk another
     /// array holds is a toast, and it named the disk by its id (`wwn-…`) or
     /// by the alias it collided on. It names the disk's place instead when
-    /// the inventory has no name for it — never an id.
+    /// the inventory has no name for it - never an id.
     #[test]
     fn a_member_refusal_names_the_disk_by_its_place_never_by_its_id() {
         let disk = ElasticDiskSpec {
@@ -12257,7 +12321,7 @@ mod tests {
 
     /// The other half of the same race (wave-5 minor, wave 6): the admin's
     /// save read the document, a tick recorded the tests it started, and the
-    /// save wrote its older copy back — the Tasks tab then said a test that
+    /// save wrote its older copy back - the Tasks tab then said a test that
     /// did run never had. The save now lands on the document as it is: the
     /// switch, the cadences and their deadlines are the admin's, the run
     /// stamps whatever the ticks recorded.
@@ -12314,7 +12378,7 @@ mod tests {
             .unwrap();
         }
         // MINOR 6: the alert that older park raised carries the code as its
-        // detail — its tooltip and node-text section.
+        // detail - its tooltip and node-text section.
         conn.execute(
             "INSERT INTO nas_alerts (alert_id, severity, subject_kind, subject_id, title, detail, raised_at, dedupe_key, org_id)
              VALUES ('a-sync', 'warning', 'approval', 'r-sync', 't', 'text:elastic_sync_over_fault', 't0', 'approval:r-sync', 'org-a')",
@@ -12324,7 +12388,7 @@ mod tests {
         // MINOR 7: targets an older import wrote disabled, with its sentences.
         for (id, name, detail) in [
             ("t-secret", "a", "the authentication secret has to be entered again after an import"),
-            ("t-all", "b", "this target was exported on every interface (0.0.0.0) — pick an interface of this node before enabling it"),
+            ("t-all", "b", "this target was exported on every interface (0.0.0.0) - pick an interface of this node before enabling it"),
             ("t-other", "c", "something else"),
         ] {
             conn.execute(
@@ -12395,8 +12459,8 @@ mod tests {
     }
 
     /// MINOR 4: every writer of an array's stored sentence writes its codes
-    /// with it — an operation's error is `operation_failed` {operation}, a
-    /// lost supervision `supervision_lost` — and a success clears both.
+    /// with it - an operation's error is `operation_failed` {operation}, a
+    /// lost supervision `supervision_lost` - and a success clears both.
     #[test]
     fn an_arrays_stored_sentence_is_written_with_its_codes() {
         let p = pool();
@@ -12418,7 +12482,7 @@ mod tests {
 
     /// Owner decision (wave 5): the jobs and alerts of a dissolved array
     /// (owner '' since migration 18) are shown when the node has exactly one
-    /// organisation — they can only have been its own — and stay hidden from
+    /// organisation - they can only have been its own - and stay hidden from
     /// everyone as soon as there are two.
     #[test]
     fn rows_whose_owner_is_gone_are_the_sole_organisations_to_see() {
@@ -12464,7 +12528,7 @@ mod tests {
     /// a self-test on its disk exactly like a `smart_test` job: a batch that
     /// names a disk already testing marks it refused in the transaction that
     /// claims the others, and a single test on a disk a running batch holds
-    /// is refused — until that job has finished with it.
+    /// is refused - until that job has finished with it.
     #[test]
     fn a_batch_line_keeps_a_second_self_test_off_its_disk() {
         let p = pool();
@@ -12479,7 +12543,7 @@ mod tests {
 
         // sdb is the batch's now: a single test on it is refused.
         assert!(insert_job(&p, &plain_job("smart_test", "sn-b"), None).is_err());
-        // So is a second batch's line — refused, not claimed twice.
+        // So is a second batch's line - refused, not claimed twice.
         let second = batch_job();
         insert_job_full(&p, &second, None, None, &[("sn-b".into(), "sdb".into())]).unwrap();
         assert_eq!(job_disks(&p, &second.job_id).unwrap()[0].state, "refused");
@@ -12511,7 +12575,7 @@ mod tests {
 
     /// Migration 27 places the node-wide cursor where the old single queue
     /// stood: after the node-wide alerts already sent, before the first one
-    /// still waiting — so the upgrade neither repeats nor drops a line — and
+    /// still waiting - so the upgrade neither repeats nor drops a line - and
     /// carries the last outcome over. Run against a database that holds the
     /// pre-27 state, the way an upgraded node does.
     #[test]

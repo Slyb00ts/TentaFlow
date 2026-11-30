@@ -64,25 +64,25 @@ const DashboardScreen = {
         <div class="stat-card" id="stat-models">
           <div class="indicator"></div>
           <div class="label">${escapeHtml(I18n.t('home.stat_models'))}</div>
-          <div class="value" id="stat-models-value">—</div>
+          <div class="value" id="stat-models-value">-</div>
           <div class="sub" id="stat-models-sub">${escapeHtml(I18n.t('common.loading'))}</div>
         </div>
         <div class="stat-card" id="stat-mesh">
           ${spriteCorner('network')}
           <div class="label">${escapeHtml(I18n.t('home.stat_mesh'))}</div>
-          <div class="value" id="stat-mesh-value">—</div>
+          <div class="value" id="stat-mesh-value">-</div>
           <div class="sub" id="stat-mesh-sub">${escapeHtml(I18n.t('common.loading'))}</div>
         </div>
         <div class="stat-card" id="stat-flow">
           ${spriteCorner('chevron-right')}
           <div class="label">${escapeHtml(I18n.t('home.stat_flow'))}</div>
-          <div class="value" id="stat-flow-value">—</div>
+          <div class="value" id="stat-flow-value">-</div>
           <div class="sub" id="stat-flow-sub">${escapeHtml(I18n.t('common.loading'))}</div>
         </div>
       </div>
 
       <div class="mesh-section-title">${sprite('dashboard')} ${escapeHtml(I18n.t('home.section_metrics'))}
-        <span class="section-count" id="metrics-rtt">— ms RTT</span>
+        <span class="section-count" id="metrics-rtt">- ms RTT</span>
       </div>
       <div class="stat-grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
         <div class="stat-card">
@@ -152,7 +152,7 @@ const DashboardScreen = {
   async mount() {
     byId('dash-refresh')?.addEventListener('click', () => refresh());
 
-    // Animowana siatka network w hero — lazy import zeby nie opozniac
+    // Animowana siatka network w hero - lazy import zeby nie opozniac
     // pierwszego paint'u ekranow ktore go nie maja.
     try {
       const heroCanvas = byId('hero-network');
@@ -257,7 +257,7 @@ function updateModelStat(models) {
     return;
   }
   const first = models[0];
-  setText('stat-models-value', first.id ?? '—');
+  setText('stat-models-value', first.id ?? '-');
   setText('stat-models-sub', I18n.t('home.stat_models_sub', { count: models.length, engine: first.engineId ?? '' }));
 }
 

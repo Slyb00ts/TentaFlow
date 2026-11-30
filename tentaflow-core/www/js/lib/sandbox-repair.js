@@ -1,4 +1,4 @@
-// ===== File: lib/sandbox-repair.js — repairing a node's agent sandbox from the dashboard =====
+// ===== File: lib/sandbox-repair.js - repairing a node's agent sandbox from the dashboard =====
 //
 // A node whose kernel denies bubblewrap its user namespaces (Ubuntu's AppArmor
 // restriction) cannot run agents, sign in to a provider CLI or host a

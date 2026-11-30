@@ -1,12 +1,12 @@
-// ===== File: flow_engine/io_mapping.rs — generic Camunda-style io-mapping over CEL (HARNESS_PLAN §3.12) =====
+// ===== File: flow_engine/io_mapping.rs - generic Camunda-style io-mapping over CEL (HARNESS_PLAN §3.12) =====
 //
 // One seam, every adapter. The executor wraps each node's `execute` with two
 // optional config-driven steps:
-//   * `input_mapping: {<config_key>: "<CEL>"}` — evaluated against the INBOUND
+//   * `input_mapping: {<config_key>: "<CEL>"}` - evaluated against the INBOUND
 //     envelope BEFORE execute, results overlaid onto the node's config so any
 //     block (incl. `addon.*`) can compute config from variables
 //     (`llm.model = vars.chosen_model`) without touching one adapter.
-//   * `output_mapping: {<variable>: "<CEL>"}` — evaluated against the node's
+//   * `output_mapping: {<variable>: "<CEL>"}` - evaluated against the node's
 //     RESULT envelope AFTER execute, results written into `result.variables`.
 //
 // Both keys live under `node.config`. Absence of either key is a no-op (zero
@@ -28,7 +28,7 @@ const OUTPUT_MAPPING_KEY: &str = "output_mapping";
 
 /// Builds a read-only CEL scope from an envelope. `extras` carry loop/map
 /// locals (`item`, `index`, `iteration`) bound as top-level variables; phase-4
-/// callers pass an empty slice — the loop/map blocks of phase 5 fill it.
+/// callers pass an empty slice - the loop/map blocks of phase 5 fill it.
 pub fn scope_from_envelope<'a>(
     envelope: &'a FlowEnvelope,
     extras: &'a [(&'a str, Value)],
@@ -147,7 +147,7 @@ fn json_to_flow_value(value: Value) -> FlowValue {
     }
 }
 
-/// True when the node declares either io-mapping key — lets the executor skip
+/// True when the node declares either io-mapping key - lets the executor skip
 /// the wrapping work entirely for the common case (most nodes have neither).
 pub fn has_io_mapping(node: &FlowNode) -> bool {
     node.config.get(INPUT_MAPPING_KEY).is_some() || node.config.get(OUTPUT_MAPPING_KEY).is_some()

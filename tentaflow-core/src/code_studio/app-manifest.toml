@@ -1,5 +1,5 @@
 # =============================================================================
-# File: code_studio/app-manifest.toml — native app package for Code Studio.
+# File: code_studio/app-manifest.toml - native app package for Code Studio.
 # Registered into the addon_packages catalog at boot (source = "native");
 # the module itself is compiled into core, there is no wasm bundle.
 # =============================================================================

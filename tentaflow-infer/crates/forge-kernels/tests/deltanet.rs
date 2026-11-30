@@ -1,4 +1,4 @@
-// ===== File: deltanet.rs — Gated-DeltaNet kernels vs forge-formats CPU oracle =====
+// ===== File: deltanet.rs - Gated-DeltaNet kernels vs forge-formats CPU oracle =====
 // The DeltaNet decode kernels (conv+SiLU, per-head L2 norm, the rank-1 gated
 // state scan, output gated-RMSNorm, log-decay / beta gates) must reproduce the
 // forge_formats::deltanet reference within f16 rounding. Skips cleanly with no

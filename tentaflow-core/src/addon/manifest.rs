@@ -3,7 +3,7 @@
 // Opis: Rozszerzone sekcje manifestu addona (storage, alias, gate,
 //       vector_namespace, flow_template, ui_component, gpu) + walidacja
 //       cross-sekcyjna (duplikaty id, enum-y, sygnatury Ed25519, semver).
-//       Parsing TOML zywie w addon::lifecycle::parse_manifest_toml — ten
+//       Parsing TOML zywie w addon::lifecycle::parse_manifest_toml - ten
 //       modul dostarcza typy + validate_manifest_extensions().
 // =============================================================================
 
@@ -41,7 +41,7 @@ pub const CLAIM_TYPES: &[&str] = &["approval", "grant", "deployment_profile", "c
 
 /// Regex sygnatury Ed25519 bundli UI: `ed25519:<base64>`.
 /// Ed25519 signature = 64 bajty raw → base64 z paddingiem `==` to dokladnie
-/// 88 znakow (86 base64 + 2 padding). Strict — nie akceptujemy innej dlugosci.
+/// 88 znakow (86 base64 + 2 padding). Strict - nie akceptujemy innej dlugosci.
 fn signature_regex() -> &'static Regex {
     static RX: OnceLock<Regex> = OnceLock::new();
     RX.get_or_init(|| Regex::new(r"^ed25519:[A-Za-z0-9+/]{86}==$").expect("regex stale poprawny"))
@@ -49,7 +49,7 @@ fn signature_regex() -> &'static Regex {
 
 /// Placeholder z draft manifestu (sekcja 5 planu TentaVision). Pozwalamy na niego
 /// w F1a tylko po to, by przyklad z `notes/tentavision-plan.md` parsowal sie 1:1
-/// — narzedzia packaging w F1c podmieniaja go na rzeczywista sygnature przed
+/// - narzedzia packaging w F1c podmieniaja go na rzeczywista sygnature przed
 /// pakowaniem addona do dystrybucji.
 const SIGNATURE_PLACEHOLDER: &str = "ed25519:<base64-signature-placeholder>";
 
@@ -89,7 +89,7 @@ pub struct StorageConfig {
     pub encryption: String,
 
     /// Zakres izolacji KV: "org" (współdzielony przez wszystkich użytkowników
-    /// organizacji — np. TentaVision: kamery/detekcje są wspólne) lub "user"
+    /// organizacji - np. TentaVision: kamery/detekcje są wspólne) lub "user"
     /// (osobny storage per użytkownik). Default "org". Klucz storage liczony jest
     /// z tego zakresu, NIEZALEŻNIE od instancji WASM, więc pula wielu instancji
     /// obsługujących ten sam zakres widzi te same dane.
@@ -140,7 +140,7 @@ fn default_storage_scope() -> String {
 // =============================================================================
 
 /// Zakres widocznosci aliasu dla addonow konsumenckich (F1a §6.6 v0.6.0).
-/// Domyslnie `Private` — tylko addon-wlasciciel moze zaresolveowac alias.
+/// Domyslnie `Private` - tylko addon-wlasciciel moze zaresolveowac alias.
 /// `Restricted` wymaga jawnego whitelisty w `allowed_consumers`.
 /// `Public` dopuszcza kazdego addona z wpisem w `addon_uses_alias`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,13 +203,13 @@ pub struct AliasSpec {
     /// Zakres widocznosci dla konsumentow. Default `Private`.
     #[serde(default)]
     pub visibility: AliasVisibility,
-    /// Whitelist consumer addon ids — wymagana niepusta dla `visibility="restricted"`,
+    /// Whitelist consumer addon ids - wymagana niepusta dla `visibility="restricted"`,
     /// musi byc pusta dla `private`/`public`.
     #[serde(default)]
     pub allowed_consumers: Vec<String>,
 }
 
-/// Deklaracja `[[uses_alias]]` — addon zaglasza, ze chce uzywac aliasu o danej
+/// Deklaracja `[[uses_alias]]` - addon zaglasza, ze chce uzywac aliasu o danej
 /// nazwie. Alias moze byc owned przez ten sam addon lub inny (cross-addon).
 /// Przy install zapisywane do `addon_uses_alias`; status zalezy od visibility
 /// owner-aliasu i obecnosci wpisu w `model_alias_consumers`.
@@ -225,7 +225,7 @@ pub struct UsesAliasSpec {
     pub reason: String,
 }
 
-/// Analogiczna deklaracja `[[uses_model]]` — bezposredni dostep do modelu
+/// Analogiczna deklaracja `[[uses_model]]` - bezposredni dostep do modelu
 /// (rzadziej niz alias). `id` to free-form model_id (no FK do `models`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsesModelSpec {
@@ -241,7 +241,7 @@ pub struct UsesModelSpec {
 // =============================================================================
 
 /// Pojedynczy wymagany claim w definicji gate. Struktura jest celowo
-/// odluzniona — kazdy claim ma `type`, reszta pol jest opcjonalna i
+/// odluzniona - kazdy claim ma `type`, reszta pol jest opcjonalna i
 /// interpretowana przez policy engine F2 (subject/scope/oneof/...).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClaimRequirement {
@@ -249,19 +249,19 @@ pub struct ClaimRequirement {
     #[serde(rename = "type")]
     pub claim_type: String,
 
-    /// Subject (np. "dpia", "fria") — dla type="approval".
+    /// Subject (np. "dpia", "fria") - dla type="approval".
     #[serde(default)]
     pub subject: Option<String>,
 
-    /// Scope (np. "biometric:historical") — dla type="grant"/"consent".
+    /// Scope (np. "biometric:historical") - dla type="grant"/"consent".
     #[serde(default)]
     pub scope: Option<String>,
 
-    /// Status (np. "signed") — dla type="approval".
+    /// Status (np. "signed") - dla type="approval".
     #[serde(default)]
     pub status: Option<String>,
 
-    /// Konkretna wartosc (np. nazwa profilu) — uzywane przez type="deployment_profile".
+    /// Konkretna wartosc (np. nazwa profilu) - uzywane przez type="deployment_profile".
     #[serde(default)]
     pub value: Option<String>,
 
@@ -279,7 +279,7 @@ pub struct ClaimRequirement {
 }
 
 /// Bramka prawno-biznesowa zdefiniowana przez addon. Lista `required_claims`
-/// jest interpretowana przez policy engine (F2) — F1a tylko parsuje i waliduje
+/// jest interpretowana przez policy engine (F2) - F1a tylko parsuje i waliduje
 /// strukturalnie. Aliasy/permissions/komponenty UI moga referowac gate przez `gate`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GateSpec {
@@ -341,7 +341,7 @@ pub struct VectorFieldSpec {
 // =============================================================================
 
 /// Deklaracja kolekcji grafowej addona (CozoDB, services/graph). Addon MUSI
-/// zadeklarować każdą kolekcję, której używa przez `graph_*` host-fn — to wiąże
+/// zadeklarować każdą kolekcję, której używa przez `graph_*` host-fn - to wiąże
 /// kolekcję z klasą danych RODO i opcjonalnym gate przy instalacji i blokuje
 /// tworzenie ad-hoc kolekcji w runtime (lustro `[[vector_namespace]]`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,7 +360,7 @@ pub struct GraphCollectionSpec {
 // Sekcja [[flow_template]]
 // =============================================================================
 
-/// Szablon Flow dostarczany przez addon (opt-in install — admin moze go
+/// Szablon Flow dostarczany przez addon (opt-in install - admin moze go
 /// zaimportowac do flow-engine po instalacji addona).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowTemplateSpec {
@@ -385,7 +385,7 @@ pub struct FlowTemplateSpec {
 /// przy instalacji instancji jako *published model* o unikalnej-per-instancję
 /// nazwie. Dzięki temu addon może wyzwolić własny flow JAKO MODEL (przez
 /// `llm_generate(model=<published name>)`), a executor przepisuje tożsamość
-/// instancji (`addon_id`/`org_id`) do `ExecutionContext` — węzeł `vector`
+/// instancji (`addon_id`/`org_id`) do `ExecutionContext` - węzeł `vector`
 /// uderza wtedy w przestrzeń wektorową tej instancji (RAG E2.0).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineFlowSpec {
@@ -437,13 +437,13 @@ pub struct UiComponentSpec {
 // Sekcja [publisher]
 // =============================================================================
 
-/// Deklaracja wydawcy addona — Ed25519 public key + display name. Obecnosc
+/// Deklaracja wydawcy addona - Ed25519 public key + display name. Obecnosc
 /// `[publisher]` w manifescie oznacza, ze addon dostarcza zaufane bundle
 /// UI: kazdy `[[ui_component]]` musi miec `signature` weryfikowalny tym
 /// kluczem, a klucz musi byc w trust store (`trusted_publishers` v26).
 ///
 /// Brak `[publisher]` jest dozwolony tylko gdy addon nie deklaruje
-/// `[[ui_component]]` (czysty backend) — w przeciwnym razie install jest
+/// `[[ui_component]]` (czysty backend) - w przeciwnym razie install jest
 /// odrzucany. Polityka default-deny: pusta tabela trust = zaden zewnetrzny
 /// addon z UI nie zainstaluje sie, dopoki admin nie wykona
 /// `tentaflow-cli addon trust-key <pk> --label "..."`.
@@ -454,7 +454,7 @@ pub struct PublisherInfo {
     /// Czytelna nazwa wyswietlana w admin UI / install wizard
     /// (np. "TentaFlow Inc", "ACME Sp. z o.o.").
     pub label: String,
-    /// Opcjonalny kanal kontaktu (email lub URL) — pokazywany przy
+    /// Opcjonalny kanal kontaktu (email lub URL) - pokazywany przy
     /// pytaniu o zaufanie nowego wydawcy.
     #[serde(default)]
     pub contact: Option<String>,
@@ -487,7 +487,7 @@ pub fn validate_publisher_pk_b64(pk_b64: &str) -> Result<()> {
 // Sekcja [gpu] (info-only)
 // =============================================================================
 
-/// Wskazowki adminowi dot. wymagan GPU. Czysto informacyjne — rdzen nie blokuje
+/// Wskazowki adminowi dot. wymagan GPU. Czysto informacyjne - rdzen nie blokuje
 /// instalacji na podstawie tych pol, ale UI install wizard moze ostrzegac.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct GpuInfo {
@@ -500,11 +500,11 @@ pub struct GpuInfo {
 }
 
 // =============================================================================
-// Sekcja [runtime] (F2 P3 — per-addon concurrency / rate-limit overrides)
+// Sekcja [runtime] (F2 P3 - per-addon concurrency / rate-limit overrides)
 // =============================================================================
 
 /// Per-addon overrides for the flow_runtime concurrency cap and
-/// `service_call_v1` rate limit. Both fields are optional — addons that
+/// `service_call_v1` rate limit. Both fields are optional - addons that
 /// omit the section inherit the process-wide defaults
 /// (`flow_runtime::scheduler::DEFAULT_CONCURRENCY_CAP = 10`,
 /// `services::service_call_rate_limit::ServiceCallRateLimitConfig::default()`
@@ -513,7 +513,7 @@ pub struct GpuInfo {
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct RuntimeSection {
     /// Maximum concurrent in-flight `flow.invoke` invocations for this
-    /// addon. Hard ceiling — denials surface as `AbiError::QuotaExceeded`
+    /// addon. Hard ceiling - denials surface as `AbiError::QuotaExceeded`
     /// with audit `risk_class='C'`.
     #[serde(default)]
     pub max_concurrency: Option<u32>,
@@ -712,7 +712,7 @@ pub fn validate_manifest_extensions(
         }
         (None, false) => {
             bail!(
-                "manifest declares {} [[ui_component]] entries but no [publisher] block — \
+                "manifest declares {} [[ui_component]] entries but no [publisher] block - \
                  signed UI bundles require publisher.ed25519_public_key",
                 ui_components.len()
             );
@@ -763,7 +763,7 @@ pub fn validate_graph_collections(collections: &[GraphCollectionSpec]) -> Result
     Ok(())
 }
 
-/// Walidacja nazwy kolekcji grafowej — identyczna reguła co
+/// Walidacja nazwy kolekcji grafowej - identyczna reguła co
 /// `services::vector::namespace::validate_namespace_name`, ale bez zależności od
 /// tamtego (prywatnego) modułu w warstwie manifestu. Publiczna, bo host-fn
 /// `graph.rs` używa jej do odrzucenia złych nazw przed dispatch.
@@ -814,10 +814,10 @@ fn validate_storage(cfg: &StorageConfig) -> Result<()> {
 }
 
 /// Walidacja `[[uses_alias]].id` / `[[uses_model]].id`. Identyfikatory
-/// pochodza z nieprzefiltrowanego TOML — wymagamy formy zgodnej z innymi
+/// pochodza z nieprzefiltrowanego TOML - wymagamy formy zgodnej z innymi
 /// elementami rejestru (lowercase alphanum + `_`/`-`/`.`) i max 128 znakow.
 /// Trim wykonujemy na wejsciu, bo whitespace-only id w TOML to zazwyczaj
-/// blad operatora a nie zamierzona wartosc — odrzucamy zamiast normalizowac.
+/// blad operatora a nie zamierzona wartosc - odrzucamy zamiast normalizowac.
 fn validate_uses_target_id(kind: &str, raw: &str) -> Result<()> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

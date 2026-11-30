@@ -1,4 +1,4 @@
-// ===== File: tests/grade_and_export.rs — grading primitives and the Qiskit exporter =====
+// ===== File: tests/grade_and_export.rs - grading primitives and the Qiskit exporter =====
 
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};

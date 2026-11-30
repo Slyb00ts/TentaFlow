@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-agent-activity.current-line.test.js
-// Description: Tests for the collapsed line of <tf-agent-activity> — what an
+// Description: Tests for the collapsed line of <tf-agent-activity> - what an
 //       operator reads while a turn is in flight. Between two events a run is
 //       waiting on its model, and the line used to call that "idle" for as long
 //       as a generation took; these pin "thinking" with a moving clock, the

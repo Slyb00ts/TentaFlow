@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/services/access.js — shared access-control rendering for the
+// File: modules/services/access.js - shared access-control rendering for the
 //   Services screen. Drives M16b (alias visibility + consumers) and M8b (model
 //   visibility + consumers). Both screens share the same primitives:
 //     - a 3-state (alias) or 2-state (model) visibility tf-segmented
@@ -56,7 +56,7 @@ const WIRE = {
 };
 
 // Visibility option sets per scope. Aliases have the full 3-state model;
-// models are restricted/public only (no per-model "private" — a model with no
+// models are restricted/public only (no per-model "private" - a model with no
 // consumers is simply restricted with an empty whitelist).
 const VISIBILITY_OPTIONS = {
   alias: ['private', 'restricted', 'public'],
@@ -74,7 +74,7 @@ export function visibilityIcon(v) {
 }
 
 // Derive grant state from the consumer timeline. The wire never sends a literal
-// "pending"/"granted" enum — it sends the grant lifecycle timestamps. A row
+// "pending"/"granted" enum - it sends the grant lifecycle timestamps. A row
 // with revokedAt is revoked; with grantedAt (and no revoke) it is granted;
 // with neither it is a self-declared, not-yet-approved request (pending).
 // An explicit grantStatus, when present, wins so a backend that later sends a
@@ -112,7 +112,7 @@ function consumerGrantedBy(c) {
 function formatWhen(c) {
   // Prefer the most recent lifecycle timestamp for the "when" column.
   const raw = c.revokedAt ?? c.grantedAt;
-  if (raw === null || raw === undefined || raw === '') return '—';
+  if (raw === null || raw === undefined || raw === '') return '-';
   // The wire sends Unix SECONDS as a number; Date() expects ms, so numeric
   // values must be scaled. Optimistic updates write ISO strings, left as-is.
   const d = typeof raw === 'number' ? new Date(raw * 1000) : new Date(raw);
@@ -125,7 +125,7 @@ function formatWhen(c) {
 // Returns the effective visibility for a scope/id: the optimistic cache wins
 // (set by a successful aliasVisibilitySetRequest), otherwise the row's own
 // value when it is a real visibility. When the row carries no visibility (the
-// list endpoint does not yet expose it) the result is 'unknown' — never a false
+// list endpoint does not yet expose it) the result is 'unknown' - never a false
 // 'restricted'. A batch alias-visibility list endpoint is a backend follow-up
 // so collapsed rows can show the real state.
 export function effectiveVisibility(scope, id, fromRow) {
@@ -165,7 +165,7 @@ function renderVisibilitySegmented(scope, id, current) {
 
 // Renders the full expandable access panel (visibility + consumer table) for a
 // single alias/model. `current` is the effective visibility, `name` the display
-// label used in the header. The consumer table is populated lazily — on first
+// label used in the header. The consumer table is populated lazily - on first
 // render the cache is empty so a loading state shows; bindAccessEvents triggers
 // the fetch.
 export function renderConsumerPanel(scope, id, name, currentVisibility) {

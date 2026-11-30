@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/audit_user_attribution.rs — F1c-P7 per-user audit attribution
+// File: tests/audit_user_attribution.rs - F1c-P7 per-user audit attribution
 // =============================================================================
 //
 // Validates that an authenticated operator's user_id propagates from
@@ -106,7 +106,7 @@ fn grant_flow_invoke_default(db: &DbPool, addon_id: &str) {
 
 /// Register a single-source DAG in the global flow registry under the given
 /// addon_id. Returns the flow_id the invocation should reference. The exact
-/// shape doesn't matter for this suite — the assertions target row attribution,
+/// shape doesn't matter for this suite - the assertions target row attribution,
 /// not the DAG result.
 fn register_minimal_flow(addon_id: &str) -> String {
     use tentaflow_core::flow_runtime::parser::{compile, parse_flow_definition};
@@ -185,7 +185,7 @@ async fn flow_invoke_records_actor_user_id() {
 }
 
 // -----------------------------------------------------------------------------
-// 2. System-originated invocations (no user) record NULL — provides the
+// 2. System-originated invocations (no user) record NULL - provides the
 //    contrast row DoD-9 / DoD-10 reports need to filter on.
 // -----------------------------------------------------------------------------
 
@@ -196,7 +196,7 @@ async fn flow_invoke_system_call_records_null_user_id() {
     let flow_id = register_minimal_flow(addon_id);
     let sched = Arc::new(FlowScheduler::new(db.clone()));
 
-    // Background / boot path — no authenticated user, system-trusted call.
+    // Background / boot path - no authenticated user, system-trusted call.
     let state = make_state(db.clone(), addon_id, None, true);
     let payload = flow_api::FlowInvokeInput {
         flow_id: flow_id.clone(),
@@ -230,7 +230,7 @@ async fn flow_invoke_system_call_records_null_user_id() {
 }
 
 // -----------------------------------------------------------------------------
-// 3. audit_log_with_risk carries AddonState.user_id — this is the shared write
+// 3. audit_log_with_risk carries AddonState.user_id - this is the shared write
 //    path for every F1c host function (camera credentials rotate, vector,
 //    sql, alias, gate, streaming, ...), so verifying it once at the helper
 //    layer covers every caller without forcing the test to spin up real

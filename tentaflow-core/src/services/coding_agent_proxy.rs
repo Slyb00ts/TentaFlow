@@ -1,4 +1,4 @@
-// ============ File: coding_agent_proxy.rs — Authenticated provider egress for managed agent processes. ============
+// ============ File: coding_agent_proxy.rs - Authenticated provider egress for managed agent processes. ============
 
 use crate::code_studio::egress::proxy::{EgressEventSink, EgressProxy};
 use crate::code_studio::egress::resolver::SystemResolver;

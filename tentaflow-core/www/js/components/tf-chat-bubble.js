@@ -6,6 +6,9 @@
 // Example: <tf-chat-bubble role="assistant" sender="GPT" time="14:30">Hello</tf-chat-bubble>
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
+import { escapeAttr } from '/js/utils.js';
+
 function sprite(id) {
   return `<svg class="icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-${id}"/></svg>`;
 }
@@ -56,16 +59,16 @@ class TfChatBubble extends HTMLElement {
 
     const actions = isUser
       ? `<div class="msg-actions">
-          <button type="button" class="msg-act" data-act="copy" title="Copy">${sprite('copy')}</button>
+          <button type="button" class="msg-act" data-act="copy" title="${escapeAttr(I18n.t('common.copy'))}">${sprite('copy')}</button>
         </div>`
       : `<div class="msg-actions">
-          <button type="button" class="msg-act" data-act="copy" title="Copy">${sprite('copy')}</button>
-          <button type="button" class="msg-act" data-act="regenerate" title="Regenerate">${sprite('refresh')}</button>
+          <button type="button" class="msg-act" data-act="copy" title="${escapeAttr(I18n.t('common.copy'))}">${sprite('copy')}</button>
+          <button type="button" class="msg-act" data-act="regenerate" title="${escapeAttr(I18n.t('common.regenerate'))}">${sprite('refresh')}</button>
         </div>`;
 
     // Live status of the answer being generated ("narzędzie · search_web",
     // "Odpalam 3 agentów"). Sits above the text and disappears with the
-    // `status` attribute when the turn settles — a reader watching a slow
+    // `status` attribute when the turn settles - a reader watching a slow
     // local model otherwise sees a blank bubble and cannot tell work from hang.
     const status = this.getAttribute('status') || '';
     const statusRow = status && !isUser

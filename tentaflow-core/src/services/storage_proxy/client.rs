@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/storage_proxy/client.rs — requester side for central storage.
+// File: services/storage_proxy/client.rs - requester side for central storage.
 // =============================================================================
 
 use std::sync::{Arc, OnceLock};

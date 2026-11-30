@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: TentaFlow Core — wspolna biblioteka dla Router, Desktop i Mobile.
+// Opis: TentaFlow Core - wspolna biblioteka dla Router, Desktop i Mobile.
 // =============================================================================
 
 // Self-alias umozliwia proc-macrom z `tentaflow-macros` uzywac bezwzglednej

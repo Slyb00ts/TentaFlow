@@ -193,7 +193,7 @@ where
     let captures = {
         let conn = pool
             .read()
-            .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
         load_pending_core_captures(&conn, limit)?
     };
     let mut drained = 0usize;
@@ -202,7 +202,7 @@ where
             Ok(Some(op_id)) => {
                 let mut conn = pool
                     .write()
-                    .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
                 mark_core_capture_status(
                     &mut conn,
                     &capture.capture_id,
@@ -216,7 +216,7 @@ where
             Err(e) => {
                 let mut conn = pool
                     .write()
-                    .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
                 mark_core_capture_status(
                     &mut conn,
                     &capture.capture_id,
@@ -238,7 +238,7 @@ where
 pub fn clear_core_capture_journal(pool: &crate::db::DbPool) -> Result<usize> {
     let conn = pool
         .write()
-        .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
     let removed = conn.execute("DELETE FROM __tentaflow_core_sync_captures", [])?;
     Ok(removed)
 }

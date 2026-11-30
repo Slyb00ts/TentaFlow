@@ -1,4 +1,4 @@
-// ============ File: project_studio/task_transfer.rs — durable task movement and relation recovery ============
+// ============ File: project_studio/task_transfer.rs - durable task movement and relation recovery ============
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

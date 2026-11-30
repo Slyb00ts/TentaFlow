@@ -2,7 +2,7 @@
 // Plik: identity.rs
 // Opis: Ladowanie lub generowanie Ed25519 SecretKey dla iroh endpointa sidecara.
 //       Klucz zapisywany na volumenie (`/data/endpoint-key.bin`) zeby sidecar
-//       po restarcie mial ten sam `EndpointId` — router nie musi odnawiac
+//       po restarcie mial ten sam `EndpointId` - router nie musi odnawiac
 //       rejestracji.
 // =============================================================================
 
@@ -14,17 +14,17 @@ use std::path::Path;
 /// Jesli `path` jest `None`, generuje ephemeral key (po restarcie zmienia sie).
 pub fn load_or_generate(path: Option<&str>) -> Result<SecretKey> {
     let Some(path) = path else {
-        tracing::warn!("Brak secret_key_path — generuje ephemeral key (restart = nowy EndpointId)");
+        tracing::warn!("Brak secret_key_path - generuje ephemeral key (restart = nowy EndpointId)");
         return Ok(SecretKey::generate());
     };
 
     let path = Path::new(path);
     if path.exists() {
         let bytes = std::fs::read(path)
-            .with_context(|| format!("nie moge wczytac klucza z {}", path.display()))?;
+            .with_context(|| format!("nie mogę wczytać klucza z {}", path.display()))?;
         if bytes.len() != 32 {
             anyhow::bail!(
-                "plik klucza {} ma {} bajtow, wymagane 32",
+                "plik klucza {} ma {} bajtów, wymagane 32",
                 path.display(),
                 bytes.len()
             );

@@ -120,7 +120,7 @@ function renderBreadcrumb(component, ctx) {
   // location context while hiding the middle.
   const displayItems = collapseBreadcrumbItems(items, maxItems);
 
-  // Clickable entries in DOM order — maps the n-th rendered <a> back to its
+  // Clickable entries in DOM order - maps the n-th rendered <a> back to its
   // original item index and action id.
   const clickableEntries = [];
 
@@ -175,7 +175,7 @@ function renderBreadcrumb(component, ctx) {
   // Delegated capture-phase click: the component rebuilds its anchors on
   // every internal re-render, so per-anchor listeners would go stale.
   // stopPropagation keeps the raw MouseEvent from reaching consumer
-  // listeners on the root — they only ever see our CustomEvent('click')
+  // listeners on the root - they only ever see our CustomEvent('click')
   // with detail.{action_id, item_index}, same as before the migration.
   const onClick = (e) => {
     const anchor = e.target && e.target.closest
@@ -306,7 +306,7 @@ function renderPagination(component, ctx) {
     pageInput.classList.add('tf-pagination__input');
     pageInput.setAttribute('aria-label', 'Go to page');
     const onChange = (e) => {
-      // Native <input> change bubbles — cut it off so the wrapper listener
+      // Native <input> change bubbles - cut it off so the wrapper listener
       // does not receive the raw native event (no detail) before our
       // CustomEvent (with detail.page).
       e.stopPropagation();

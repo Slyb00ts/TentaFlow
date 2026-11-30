@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/intern.rs — Deduplicating interners for names and stack frames.
+// File: collectors/intern.rs - Deduplicating interners for names and stack frames.
 // =============================================================================
 
 use std::collections::HashMap;

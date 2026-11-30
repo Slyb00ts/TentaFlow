@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/gauge.rs — Heatmap/Gauge (catalog §4)
+// File: protocol/ui/data/gauge.rs - Heatmap/Gauge (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -28,7 +28,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x021B — Heatmap
+// 0x021B - Heatmap
 // -----------------------------------------------------------------------------
 
 /// Grid coloured by value (catalog §4 0x021B). Handlers: `"cell_click"`, `"cell_hover"`.
@@ -94,7 +94,7 @@ impl Heatmap {
 }
 
 // -----------------------------------------------------------------------------
-// 0x021C — Gauge
+// 0x021C - Gauge
 // -----------------------------------------------------------------------------
 
 /// Circular / arc / semi gauge (catalog §4 0x021C). `min` / `max` are `f64`

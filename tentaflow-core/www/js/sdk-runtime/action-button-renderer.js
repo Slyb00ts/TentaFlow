@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: sdk-runtime/action-button-renderer.js
-// Opis: Renderer Button (tag 0x0401) — fundament grupy Action (Faza 6
+// Opis: Renderer Button (tag 0x0401) - fundament grupy Action (Faza 6
 // Krok 3.3b-1). Pozostałe komponenty action (IconButton/LinkButton/Fab/
 // ButtonGroup/MenuButton/Menu/ActionBar/SegmentedControl/FilterChips/
 // WizardFooter) lecą w kolejnych sub-chunkach 3.3b-2..3.3b-6.
 //
 // Button: standardowy przycisk z variant/tone/size, reactive label
 // (BindRef), reactive disabled+loading (Option<BindRef>), opcjonalne
-// icon_leading/icon_trailing (IconRef — render odraczany do chunka 3.3d).
+// icon_leading/icon_trailing (IconRef - render odraczany do chunka 3.3d).
 // Click event natywny przechodzi do `Component.handlers` dispatch'a w
 // engine'rze.
 //
@@ -127,7 +127,7 @@ function renderButton(component, ctx) {
     btn.setAttribute('trailing-icon', iconTrailingRaw.name);
   }
 
-  // Label binding — reactive label attribute on tf-button.
+  // Label binding - reactive label attribute on tf-button.
   const applyLabel = () => {
     const v = resolveBindRef(labelBind, ctx.store);
     btn.setAttribute('label', v == null ? '' : String(v));
@@ -155,7 +155,7 @@ function renderButton(component, ctx) {
     ctx.registerCleanup(subscribeBindRef(disabledBind, ctx.store, applyDisabled));
   }
 
-  // Reactive loading — tf-button has no loading state, so we disable and
+  // Reactive loading - tf-button has no loading state, so we disable and
   // set aria-busy on the host element for screen readers.
   if (loadingBind != null) {
     const applyLoading = () => {

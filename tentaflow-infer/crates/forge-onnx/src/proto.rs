@@ -1,13 +1,13 @@
-// ===== File: proto.rs — ONNX protobuf wire-format parser (loader trust boundary) =====
+// ===== File: proto.rs - ONNX protobuf wire-format parser (loader trust boundary) =====
 //
 // A model file is untrusted input (SPEC §9.5). This module decodes the raw
-// protobuf wire format for the ONNX message subset FORGE's executor needs —
-// ModelProto / GraphProto / NodeProto / AttributeProto / TensorProto — with
+// protobuf wire format for the ONNX message subset FORGE's executor needs -
+// ModelProto / GraphProto / NodeProto / AttributeProto / TensorProto - with
 // every length and offset bounds-checked. Parse failures surface as
 // `ForgeError::Format`; there are no panics on malformed input.
 //
 // The decoded structs ARE the graph IR the interpreter walks (nodes, edges by
-// tensor name, initializers, attributes, nested subgraphs) — a small, real IR,
+// tensor name, initializers, attributes, nested subgraphs) - a small, real IR,
 // not a framework. Field numbers follow the canonical onnx.proto schema.
 
 use forge_types::{ForgeError, Result};

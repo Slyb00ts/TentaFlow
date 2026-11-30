@@ -95,10 +95,10 @@ pub struct StorageMigrateRequest {
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct StorageMigrateResponse {
     /// How the request was handled:
-    /// - "live"     — background job started; watch progress via the deploy
+    /// - "live"     - background job started; watch progress via the deploy
     ///                log stream using `job_id`.
-    /// - "switched" — path switched without moving data (effective now).
-    /// - "boot"     — pending move recorded; applies at next start.
+    /// - "switched" - path switched without moving data (effective now).
+    /// - "boot"     - pending move recorded; applies at next start.
     pub mode: String,
     /// Progress-stream id for `mode == "live"` (deployment log stream).
     pub job_id: Option<String>,

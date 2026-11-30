@@ -1,4 +1,4 @@
-// ===== File: gemma4_tokenizer.rs — round-trip tokenizera Gemma 4 z realnego GGUF =====
+// ===== File: gemma4_tokenizer.rs - round-trip tokenizera Gemma 4 z realnego GGUF =====
 
 use forge_formats::gguf::Gguf;
 use forge_tokenize::gguf_vocab;

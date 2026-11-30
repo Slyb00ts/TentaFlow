@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-graph: co model każe zrobić, bez wiedzy czym =====
+# ===== File: Cargo.toml - forge-graph: co model każe zrobić, bez wiedzy czym =====
 [package]
 name = "forge-graph"
 version.workspace = true

@@ -1,4 +1,4 @@
-// ===== File: windows_host.rs — the server as a Windows service (Service Control Manager) =====
+// ===== File: windows_host.rs - the server as a Windows service (Service Control Manager) =====
 //
 // install.ps1 registers `tentaflow.exe --windows-service ...` as the TentaFlow
 // service. The Service Control Manager starts that process and expects it to

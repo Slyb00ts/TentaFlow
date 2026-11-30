@@ -1,7 +1,7 @@
-# Manifest serwisu Classifier Training — serwer treningowy klasyfikatora obrazu
+# Manifest serwisu Classifier Training - serwer treningowy klasyfikatora obrazu
 # (timm). Realne fine-tuningi na wycinkach bbox z datasetu COCO sterowane przez
 # REST API (POST /train). Wariant modelu (mobilenetv4/efficientnet_b0/resnet50),
-# atrybut i dane są parametrem JOBA, nie wybierane przy deployu — requires_model = false.
+# atrybut i dane są parametrem JOBA, nie wybierane przy deployu - requires_model = false.
 
 [engine]
 id = "classifier-training"

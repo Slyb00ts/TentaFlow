@@ -1,14 +1,14 @@
 // =============================================================================
 // File: tests/frame_pickup_cross_node.rs
-// Purpose: F1b P3.C-3 — verify the cross-node pickup outcome mapping (HTTP
+// Purpose: F1b P3.C-3 - verify the cross-node pickup outcome mapping (HTTP
 //          status codes + log_result strings + source_node_id audit column),
 //          and the B-side replay protection contract enforced by the issuer's
 //          mesh_inflight_consume helper.
 //
-// These tests stay below the HTTP layer — they exercise the pure logic in
+// These tests stay below the HTTP layer - they exercise the pure logic in
 // `api::frame_pickup` + `services::pickup_tokens` so they run without a
 // running tokio runtime / iroh manager. A real 2-node mesh round-trip
-// lives in `tests/mesh_frame_proxy_dispatch.rs` (P3.C-1) — this file
+// lives in `tests/mesh_frame_proxy_dispatch.rs` (P3.C-1) - this file
 // proves the local plumbing on the verifying node behaves correctly when
 // fed each of the response variants.
 //

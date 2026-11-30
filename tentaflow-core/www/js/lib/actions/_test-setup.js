@@ -1,4 +1,4 @@
-// ===== File: lib/actions/_test-setup.js — DOM, English strings and window plumbing for the action module tests =====
+// ===== File: lib/actions/_test-setup.js - DOM, English strings and window plumbing for the action module tests =====
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import { readFileSync } from 'node:fs';

@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Agenci · Przebiegi agenta (A05)</title>
+<title>TentaFlow - Agenci · Przebiegi agenta (A05)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/agenci.css?v=1">
@@ -126,7 +126,10 @@
             <option>Ostatnie 30 dni</option>
             <option>Ostatnie 7 dni</option>
             <option>Dzisiaj</option>
+            <option>Cała historia</option>
           </select>
+          <!-- jest w programie: wyszukiwanie w promptach przebiegów -->
+          <div class="search-box"><svg class="icon"><use href="#i-search"/></svg><input type="text" placeholder="Szukaj w promptach…"></div>
           <div class="search-box" style="min-width:200px;">
             <svg class="icon"><use href="#i-search"/></svg>
             <input type="text" placeholder="Szukaj w promptach…">
@@ -189,7 +192,7 @@
               <td class="mono">0 m 38 s</td>
               <td>2/12</td>
               <td class="mono">1,9 tys.</td>
-              <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Scenariusze API /orders — limit czasu narzędzia</td>
+              <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Scenariusze API /orders - limit czasu narzędzia</td>
               <td>Marek Nowak</td>
               <td><button class="btn btn-secondary btn-sm">Szczegóły</button></td>
             </tr>
@@ -197,7 +200,7 @@
               <td class="mono">#171</td>
               <td><span class="status-pill idle">anulowany</span></td>
               <td>12 sie 11:20</td>
-              <td class="mono">—</td>
+              <td class="mono">-</td>
               <td>1/12</td>
               <td class="mono">0,4 tys.</td>
               <td style="max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Test promptu po zmianie konfiguracji</td>
@@ -211,7 +214,7 @@
         <!-- szczegół zaznaczonego przebiegu -->
         <div class="runs-detail" id="run-detail">
           <div class="section-card-head">
-            <div class="title"><svg class="icon" style="color:var(--accent-1);"><use href="#i-activity"/></svg>Przebieg #183 — ukończony</div>
+            <div class="title"><svg class="icon" style="color:var(--accent-1);"><use href="#i-activity"/></svg>Przebieg #183 - ukończony</div>
             <div class="hint">flow_execution 8812 · sub-runs: 1</div>
           </div>
           <div class="runs-detail-grid">
@@ -219,13 +222,13 @@
               <h3><svg class="icon"><use href="#i-check-circle"/></svg>Podsumowanie</h3>
               <div class="kv">
                 <span class="k">Status</span><span class="v"><span class="status-pill ok">ukończony</span></span>
-                <span class="k">Powrót (exit)</span><span class="v mono">completed — wszystkie przypadki zapisane</span>
+                <span class="k">Powrót (exit)</span><span class="v mono">completed - wszystkie przypadki zapisane</span>
                 <span class="k">Prompt</span><span class="v">„Przypadki dla płatności cyklicznych + raport podsumowujący"</span>
                 <span class="k">Wynik</span><span class="v">Zapisano 12 przypadków (5 pozytywnych, 4 negatywne, 3 brzegowe) do generacji GEN-42 projektu Portal Klienta B2B.</span>
                 <span class="k">Inicjator</span><span class="v">Anna Kowalska (czat testowy)</span>
                 <span class="k">Start → koniec</span><span class="v mono">08:15:02 → 08:17:43 (2 m 41 s)</span>
                 <span class="k">Tokeny</span><span class="v mono">18 412 (prompt 2 210 / completion 16 202)</span>
-                <span class="k">Sub-agenci</span><span class="v">#184a Krytyk wymagań — ukończony</span>
+                <span class="k">Sub-agenci</span><span class="v">#184a Krytyk wymagań - ukończony</span>
               </div>
               <div style="display:flex;gap:8px;margin-top:14px;">
                 <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-copy"/></svg>Kopiuj ID</button>
@@ -281,7 +284,7 @@
                 <div class="tl-item">
                   <div class="tl-ico ok"><svg class="icon"><use href="#i-check"/></svg></div>
                   <div class="tl-body">
-                    <div class="tl-title">Zakończono — completed</div>
+                    <div class="tl-title">Zakończono - completed</div>
                     <div class="tl-sub">wynik skrócony w rejestrze; pełny run_log w eksporcie</div>
                     <div class="tl-time">08:17:43</div>
                   </div>

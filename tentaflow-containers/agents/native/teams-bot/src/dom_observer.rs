@@ -1,12 +1,12 @@
 // =============================================================================
-// File: dom_observer.rs — push-based DOM event bridge for the Teams page.
+// File: dom_observer.rs - push-based DOM event bridge for the Teams page.
 //
 // Why:
 //   The previous design polled `Runtime.evaluate` from Rust every 500ms-3s
 //   (`participant_scanner` + `detect_meeting_progress`) to decide whether the
 //   bot was in lobby/joined and which participants existed. Each evaluate is
 //   a CDP roundtrip plus a `document.body.innerText` serialization on the
-//   Chromium side — 50-200ms a pop, plus the polling cadence on top. Result:
+//   Chromium side - 50-200ms a pop, plus the polling cadence on top. Result:
 //   500-3000ms latency between a real DOM change and the GUI noticing it.
 //
 // What this does:
@@ -26,7 +26,7 @@
 //     bierze go jednym `load_full()` zamiast `RwLock.read().await + serde_json
 //     ::to_string` per segment.
 //
-// The matching JS side lives in `browser_inject.js` — a single MutationObserver
+// The matching JS side lives in `browser_inject.js` - a single MutationObserver
 // scheduled through requestAnimationFrame that pushes events when the Teams
 // DOM transitions actually happen.
 // =============================================================================
@@ -66,7 +66,7 @@ const BINDING_NAME: &str = "__tentaflowEvent";
 /// pozwalamy zdziczec gdy Teams "wybuchnie" listą 50 osob.
 const EMIT_CONCURRENCY: usize = 8;
 
-/// Limity sanityzacji rosteru — chronia przed metadata-bomb z zlosliwie
+/// Limity sanityzacji rosteru - chronia przed metadata-bomb z zlosliwie
 /// zbugowanej strony Teams. 500 nazw pokrywa nawet duze wszechfirmowe
 /// town-halle; wczesniej 50 ucinalo realny roster przy 60+ uczestnikach.
 const MAX_ROSTER_NAMES: usize = 500;
@@ -94,13 +94,13 @@ pub enum JoinState {
 enum DomEvent {
     Lobby,
     Joined,
-    /// Pełny snapshot rosteru — JS emituje to raz na DOM scan zamiast
+    /// Pełny snapshot rosteru - JS emituje to raz na DOM scan zamiast
     /// per-tile joined/left. `entries` zawiera *aktualną* listę kafelków
-    /// (poza bot'em — filtrujemy w listenerze po nazwie).
+    /// (poza bot'em - filtrujemy w listenerze po nazwie).
     RosterSnapshot { entries: Vec<RosterTile> },
     ActiveSpeaker { id: Option<String>, name: Option<String> },
     /// Klatka wideo zescrappowana z `<video>` jednego kafelka. JS koduje JPEG
-    /// jako base64 — binding `__tentaflowEvent` nosi tylko JSON, wiec binarka
+    /// jako base64 - binding `__tentaflowEvent` nosi tylko JSON, wiec binarka
     /// musi przejechac base64. W listenerze dekodujemy do `Vec<u8>` raz i
     /// dalej idzie binarnie przez CBOR.
     VideoFrame {
@@ -114,9 +114,9 @@ enum DomEvent {
     Unknown,
 }
 
-/// Pojedynczy kafelek z DOM Teams — surowy zapis z `browser_inject.js`.
+/// Pojedynczy kafelek z DOM Teams - surowy zapis z `browser_inject.js`.
 /// Konwertujemy do `RosterEntry` dopiero przy emit do routera (po filtracji
-/// bot'a i sanityzacji nazwy). Pola `has_*` / `in_*` sa Option<bool> —
+/// bot'a i sanityzacji nazwy). Pola `has_*` / `in_*` sa Option<bool> -
 /// browser_inject.js domyslnie je wystawia, ale defaultujemy do `false`,
 /// zeby starszy injectowany skrypt (po hot-reloadzie samego Rust binarka,
 /// przed odswiezeniem strony Teams) nie wywalil deserializacji.
@@ -136,7 +136,7 @@ struct RosterTile {
 
 /// Pojedynczy rekord przekazywany z listener -> writer. `meeting_key` jest
 /// klonowany per-event (caly listener trzyma jeden String, ale writer spawnuje
-/// async taski rownolegle — kazdy potrzebuje wlasnej kopii).
+/// async taski rownolegle - kazdy potrzebuje wlasnej kopii).
 struct PendingEmit {
     meeting_key: String,
     timestamp_ms: i64,
@@ -145,7 +145,7 @@ struct PendingEmit {
 
 /// Lokalny stan kafelka po deduplikacji rosteru. Agreguje sygnaly
 /// `in_stage`/`in_roster` (ten sam uczestnik moze sie pojawic w obu miejscach
-/// — sceny i panelu People) zamiast raportowac dwa razy.
+/// - sceny i panelu People) zamiast raportowac dwa razy.
 #[derive(Debug, Clone)]
 struct RosterTileMeta {
     name: String,
@@ -166,9 +166,9 @@ impl DomObserver {
     /// Wait for the page to reach `JoinState::Joined`. The wait splits into two
     /// budgets so we don't kill the join when the host just leaves the bot in
     /// lobby for a long time:
-    ///   * `presence_timeout` — max time to see ANY join surface (Lobby or
+    ///   * `presence_timeout` - max time to see ANY join surface (Lobby or
     ///     Joined). If we never even see lobby, Teams is broken; we fail fast.
-    ///   * `lobby_grace` — max time to spend WAITING in lobby. Long enough
+    ///   * `lobby_grace` - max time to spend WAITING in lobby. Long enough
     ///     that a host can admit the bot whenever they get back to the meeting.
     /// Total worst case: presence_timeout + lobby_grace.
     pub async fn wait_for_joined(
@@ -192,7 +192,7 @@ impl DomObserver {
             let remaining = presence_deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 return Err(anyhow!(
-                    "dom_observer: nie wykryto ani lobby ani joined w {:?} — Teams zepsuty?",
+                    "dom_observer: nie wykryto ani lobby ani joined w {:?} - Teams zepsuty?",
                     presence_timeout
                 ));
             }
@@ -211,7 +211,7 @@ impl DomObserver {
             let remaining = lobby_deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
                 return Err(anyhow!(
-                    "dom_observer: lobby trwa dluzej niz {:?} bez admit — host nieobecny",
+                    "dom_observer: lobby trwa dłużej niż {:?} bez admit - host nieobecny",
                     lobby_grace
                 ));
             }
@@ -233,10 +233,10 @@ impl DomObserver {
 
 /// Register the JS binding, subscribe to the resulting CDP events, and spawn
 /// the forwarding tasks. Must be called *before* the page navigates to the
-/// Teams URL — `evaluate_on_new_document` already injects the JS observer,
+/// Teams URL - `evaluate_on_new_document` already injects the JS observer,
 /// and the binding has to exist when that JS runs.
 ///
-/// `speaker_state` jest dalej `RwLock<Option<String>>` — main.rs odczytuje go
+/// `speaker_state` jest dalej `RwLock<Option<String>>` - main.rs odczytuje go
 /// w STT hot path (cheap clone Option<String>), a contention jest praktycznie
 /// zerowy. `roster_snapshot` to ArcSwap: dom_observer publikuje gotowy JSON
 /// po kazdej zmianie `known`, main.rs robi tylko `load_full()`.
@@ -260,7 +260,7 @@ pub async fn start(
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let (state_tx, state_rx) = watch::channel(JoinState::NotYet);
 
-    // Bounded buffor — przy 50+ uczestnikach jeden DOM scan generuje
+    // Bounded buffor - przy 50+ uczestnikach jeden DOM scan generuje
     // 1 RosterSnapshot + N×VideoFrame (1 fps per kafelek z kamera). Po stronie
     // writera trzymamy <= EMIT_CONCURRENCY in-flight, reszta czeka w mpsc.
     // 1024 daje bezpieczny zapas (ok. 32 KB pamieci na slot pointerow), zeby
@@ -282,7 +282,7 @@ pub async fn start(
         let mut known: HashMap<String, RosterTileMeta> = HashMap::new();
         let mut current_speaker: Option<String> = None;
 
-        // Inicjalny snapshot — pusta lista. Bez tego pierwszy STT przed
+        // Inicjalny snapshot - pusta lista. Bez tego pierwszy STT przed
         // pierwszym ParticipantJoined dostalby Default::default() z ArcSwap'a
         // (czyli niezdefiniowany kontrakt).
         listener_roster_snapshot.store(Arc::new("[]".to_string()));
@@ -336,7 +336,7 @@ pub async fn start(
                         DomEvent::RosterSnapshot { entries } => {
                             // Snapshot z JS to UNION sceny + panelu People.
                             // Browser_inject deduplikuje po lower-case nazwie,
-                            // ale dla bezpieczenstwa robimy merge tutaj — gdyby
+                            // ale dla bezpieczenstwa robimy merge tutaj - gdyby
                             // ten sam uczestnik trafil dwa razy (np. ze swoim
                             // `data-tid` w MixedStage i z innym id w roster
                             // panel), agregujemy `in_stage`/`in_roster` flagi.
@@ -346,7 +346,7 @@ pub async fn start(
                                 // Teams dla anonimowych dolaczen dodaje sufix
                                 // " (Unverified)" / " (External)" do display
                                 // name. Bota filtrujemy gdy nazwa jest dokladnie
-                                // jego albo gdy ma sufix " (..." — prefix match
+                                // jego albo gdy ma sufix " (..." - prefix match
                                 // wycinal "Botanik" gdy bot nazywal sie "Bot".
                                 let is_bot = who == listener_bot_name
                                     || who.starts_with(&format!("{} (", listener_bot_name));
@@ -389,7 +389,7 @@ pub async fn start(
                         DomEvent::VideoFrame { participant_id, name, ts_ms, jpeg_b64 } => {
                             // Base64 → bajty raz, na granicy CDP. Przy zlosliwie
                             // wielkim payloadzie (poza limitem) dropujemy bez
-                            // dispatchu — chronimy router przed payload bombem.
+                            // dispatchu - chronimy router przed payload bombem.
                             let jpeg = match base64::engine::general_purpose::STANDARD
                                 .decode(jpeg_b64.as_bytes())
                             {
@@ -432,13 +432,13 @@ pub async fn start(
                             });
                             if current_speaker == who { continue; }
                             current_speaker = who.clone();
-                            // Wpisanie do RwLock<Option<String>> jest swapem — taniej
+                            // Wpisanie do RwLock<Option<String>> jest swapem - taniej
                             // niz utrzymanie kolejnego ArcSwap, a STT hot path i tak
                             // klonuje Option<String> kazdorazowo.
                             *listener_speaker_state.write().await = current_speaker.clone();
                             if let Some(ref n) = current_speaker {
                                 // Active speaker zmienia sie przy kazdym przebiciu
-                                // glosu — przy zywej dyskusji 5-10 razy/min. Info
+                                // glosu - przy zywej dyskusji 5-10 razy/min. Info
                                 // poziom zalewa logi; debug wystarcza do diagnozy.
                                 tracing::debug!(speaker = %n, "dom_observer: active speaker");
                             } else {
@@ -446,7 +446,7 @@ pub async fn start(
                             }
                             // Active speaker jest osobno raportowany do GUI poprzez
                             // następny RosterSnapshot (status="speaking" dla aktualnego
-                            // mówcy). Nie wysyłamy osobnego eventu per zmianę mówcy —
+                            // mówcy). Nie wysyłamy osobnego eventu per zmianę mówcy -
                             // przy żywej dyskusji to byłoby 5-10 RT/min bez wartości
                             // dodanej (snapshot i tak idzie z każdym DOM scan'em).
                         }
@@ -457,7 +457,7 @@ pub async fn start(
         }
     });
 
-    // Drop'nij oryginalny tx — tylko klony w listenerze trzymaja kanal otwarty.
+    // Drop'nij oryginalny tx - tylko klony w listenerze trzymaja kanal otwarty.
     // Gdy listener zakonczy, writer zauwazy `recv() == None` i wyjdzie.
     drop(emit_tx);
 
@@ -476,7 +476,7 @@ pub async fn start(
                     let Some(emit) = maybe else { break; };
                     // Permit ogranicza liczbe rownoleglych QUIC RT do EMIT_CONCURRENCY.
                     // Acquire jest async, ale w praktyce blokuje tylko gdy 8+ emitow
-                    // wisi w locie — wtedy chcemy backpressure, nie spawn floodu.
+                    // wisi w locie - wtedy chcemy backpressure, nie spawn floodu.
                     let permit = match semaphore.clone().acquire_owned().await {
                         Ok(p) => p,
                         Err(_) => break,
@@ -486,7 +486,7 @@ pub async fn start(
                         let _permit = permit;
                         dispatch_emit(&router_inner, emit).await;
                     });
-                    // Gdy taski sie konczą, sprzątaj — bez tego JoinSet rosnie
+                    // Gdy taski sie konczą, sprzątaj - bez tego JoinSet rosnie
                     // przez cala sesje (kazdy zakonczony task zostaje az do drain).
                     while let Some(res) = inflight.try_join_next() {
                         if let Err(e) = res {
@@ -496,7 +496,7 @@ pub async fn start(
                 }
             }
         }
-        // Drainuj pozostale w locie zanim wyjdziemy — inaczej zostaja bez
+        // Drainuj pozostale w locie zanim wyjdziemy - inaczej zostaja bez
         // czekania, czesto odcinajac wlasnie wyslane PairingConfirm/Joined.
         while let Some(res) = inflight.join_next().await {
             if let Err(e) = res {
@@ -509,7 +509,7 @@ pub async fn start(
 }
 
 /// Wpycha lifecycle event do mpsc. Przy pelnym kanale (256 wpisow w locie)
-/// trace warning i drop — to safety valve gdy router wisi i nie chcemy zjesc
+/// trace warning i drop - to safety valve gdy router wisi i nie chcemy zjesc
 /// pamieci listenera.
 fn queue_lifecycle(tx: &mpsc::Sender<PendingEmit>, meeting_key: &str, stage: &str) {
     let event = PendingEmit {
@@ -526,7 +526,7 @@ fn queue_lifecycle(tx: &mpsc::Sender<PendingEmit>, meeting_key: &str, stage: &st
 }
 
 /// Buduje `RosterSnapshot` z aktualnego stanu `known` i wpycha do mpsc.
-/// Wszystkie wpisy mają `status="joined"` — opuszczenie sesji jest reprezentowane
+/// Wszystkie wpisy mają `status="joined"` - opuszczenie sesji jest reprezentowane
 /// przez NIEOBECNOŚĆ wpisu w kolejnym snapshocie (bo to snapshot, nie diff).
 fn queue_roster_snapshot(
     tx: &mpsc::Sender<PendingEmit>,
@@ -535,7 +535,7 @@ fn queue_roster_snapshot(
     bot_name: &str,
 ) {
     // Bot jest filtrowany z DOM rosteru (żeby dom_observer nie raportował go
-    // jako zdalnego uczestnika), ale GUI musi go widzieć — wstrzykujemy go
+    // jako zdalnego uczestnika), ale GUI musi go widzieć - wstrzykujemy go
     // jako pierwszy entry. ID = nazwa bota (stabilne, unikalne w obrębie sesji).
     let mut entries: Vec<RosterEntry> = Vec::with_capacity(known.len() + 1);
     entries.push(RosterEntry {
@@ -565,18 +565,18 @@ fn queue_roster_snapshot(
     };
     if let Err(e) = tx.try_send(event) {
         // Pelny kanal = router stoi i 1024 sloty zalane. Logujemy ERROR
-        // (nie WARN) zeby rozroznic to od pojedynczego retry'a — kolejny
+        // (nie WARN) zeby rozroznic to od pojedynczego retry'a - kolejny
         // snapshot pojdzie automatycznie z nastepnego scan'u, wiec nie
         // tracimy danych dlugofalowo, ale operator musi zobaczyc problem.
         tracing::error!(
-            "dom_observer: roster snapshot queue full (size={}): {} — drop",
+            "dom_observer: roster snapshot queue full (size={}): {} - drop",
             known.len(),
             e
         );
     }
 }
 
-/// Wpycha klatke wideo do mpsc. Drop przy pelnym kanale jest akceptowalny —
+/// Wpycha klatke wideo do mpsc. Drop przy pelnym kanale jest akceptowalny -
 /// wideo idzie 1 fps i kolejna klatka pojdzie za 1s. Liczymy sie z tym, ze
 /// pod ciezkim obciazeniem GUI dostanie nizszy fps zamiast OOM lub stall.
 fn queue_video_frame(
@@ -603,7 +603,7 @@ fn queue_video_frame(
 }
 
 /// Wykonuje pojedynczy `send_meeting_event`. Lock na router jest brany na czas
-/// jednego emit'a — gdy router rekonektuje sie miedzy eventami, nastepny dostanie
+/// jednego emit'a - gdy router rekonektuje sie miedzy eventami, nastepny dostanie
 /// nowy Arc<RouterClient>.
 async fn dispatch_emit(router: &RouterHandle, emit: PendingEmit) {
     let client = {
@@ -621,7 +621,7 @@ async fn dispatch_emit(router: &RouterHandle, emit: PendingEmit) {
 }
 
 /// Przebudowuje JSON snapshot rosteru i atomowo go publikuje. Wykonywane
-/// SYNCHRONICZNIE w listenerze przy kazdej zmianie `known` — alokacja jednego
+/// SYNCHRONICZNIE w listenerze przy kazdej zmianie `known` - alokacja jednego
 /// Vec<String> + `serde_json::to_string` kosztuje ~10us przy 50 nazwach.
 /// Dzieki temu STT hot path bierze gotowy `Arc<String>` jednym `load_full()`.
 fn publish_roster_snapshot(slot: &RosterSnapshotJson, known: &HashMap<String, RosterTileMeta>) {

@@ -18,12 +18,6 @@ import '/js/components/tf-button.js';
 import '/js/components/tf-searchbox.js';
 import '/js/components/tf-chip.js';
 
-// Krotki helper i18n z fallbackiem do angielskiego stringa.
-function t(key, vars, fallback) {
-  const v = I18n.t(key, vars || null);
-  return v === key && fallback != null ? fallback : v;
-}
-
 function fixtureMode() {
   return typeof window !== 'undefined' && window.__TF_PROFILING_FIXTURE === true;
 }
@@ -38,7 +32,7 @@ function escapeHtml(s) {
 }
 
 function formatBytes(b) {
-  if (!Number.isFinite(b) || b <= 0) return '—';
+  if (!Number.isFinite(b) || b <= 0) return '-';
   if (b < 1024) return `${b} B`;
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
   if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(0)} MB`;
@@ -46,35 +40,35 @@ function formatBytes(b) {
 }
 
 function formatDuration(sec) {
-  if (!Number.isFinite(sec) || sec < 0) return '—';
+  if (!Number.isFinite(sec) || sec < 0) return '-';
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
 function formatRelative(unixNs) {
-  if (!Number.isFinite(unixNs) || unixNs <= 0) return '—';
+  if (!Number.isFinite(unixNs) || unixNs <= 0) return '-';
   const ms = Math.floor(unixNs / 1_000_000);
   const diff = Date.now() - ms;
-  if (diff < 60_000) return t('profiling.sessions.rel_just_now', null, 'just now');
-  if (diff < 3600_000) return t('profiling.sessions.rel_min_ago', { n: Math.floor(diff / 60_000) }, `${Math.floor(diff / 60_000)} min ago`);
-  if (diff < 86400_000) return t('profiling.sessions.rel_hours_ago', { n: Math.floor(diff / 3600_000) }, `${Math.floor(diff / 3600_000)} hours ago`);
-  if (diff < 7 * 86400_000) return t('profiling.sessions.rel_days_ago', { n: Math.floor(diff / 86400_000) }, `${Math.floor(diff / 86400_000)} days ago`);
+  if (diff < 60_000) return I18n.t('profiling.sessions.rel_just_now');
+  if (diff < 3600_000) return I18n.t('profiling.sessions.rel_min_ago', { n: Math.floor(diff / 60_000) });
+  if (diff < 86400_000) return I18n.t('profiling.sessions.rel_hours_ago', { n: Math.floor(diff / 3600_000) });
+  if (diff < 7 * 86400_000) return I18n.t('profiling.sessions.rel_days_ago', { n: Math.floor(diff / 86400_000) });
   return new Date(ms).toLocaleDateString();
 }
 
 function formatAbsolute(unixNs) {
-  if (!Number.isFinite(unixNs) || unixNs <= 0) return '—';
+  if (!Number.isFinite(unixNs) || unixNs <= 0) return '-';
   return new Date(Math.floor(unixNs / 1_000_000)).toLocaleString();
 }
 
-// Mockup-style "started" — top line w kolumnie Started.
+// Mockup-style "started" - top line w kolumnie Started.
 //  - dzis: HH:MM:SS
 //  - wczoraj: "Yesterday HH:MM"
 //  - 2-6 dni: "N days ago"
 //  - >7 dni: lokalna data
 function formatStarted(unixNs) {
-  if (!Number.isFinite(unixNs) || unixNs <= 0) return '—';
+  if (!Number.isFinite(unixNs) || unixNs <= 0) return '-';
   const ms = Math.floor(unixNs / 1_000_000);
   const date = new Date(ms);
   const now = new Date();
@@ -89,14 +83,14 @@ function formatStarted(unixNs) {
   if (ms >= startOfYesterday) {
     const hh = String(date.getHours()).padStart(2, '0');
     const mm = String(date.getMinutes()).padStart(2, '0');
-    return t('profiling.sessions.rel_yesterday', { time: `${hh}:${mm}` }, `Yesterday ${hh}:${mm}`);
+    return I18n.t('profiling.sessions.rel_yesterday', { time: `${hh}:${mm}` });
   }
   const daysAgo = Math.floor((startOfToday - ms) / 86400_000) + 1;
-  if (daysAgo < 7) return t('profiling.sessions.rel_days_ago', { n: daysAgo }, `${daysAgo} days ago`);
+  if (daysAgo < 7) return I18n.t('profiling.sessions.rel_days_ago', { n: daysAgo });
   return date.toLocaleDateString();
 }
 
-// Bottom "lc-sub" line — pokazujemy zegarek HH:MM dla starszych wpisow,
+// Bottom "lc-sub" line - pokazujemy zegarek HH:MM dla starszych wpisow,
 // a dla swiezych "N min ago" / "N hours ago" (mockup ma oba warianty).
 function formatStartedSub(unixNs) {
   if (!Number.isFinite(unixNs) || unixNs <= 0) return '';
@@ -118,21 +112,21 @@ function elapsedSeconds(unixNs) {
 
 function statusIcon(status) {
   if (status === 'running') {
-    return `<span class="row-status-ico run" title="${escapeHtml(t('profiling.sessions.status_running', null, 'Running'))}">
+    return `<span class="row-status-ico run" title="${escapeHtml(I18n.t('profiling.sessions.status_running'))}">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></svg>
     </span>`;
   }
   if (status === 'failed') {
-    return `<span class="row-status-ico fail" title="${escapeHtml(t('profiling.sessions.status_failed', null, 'Failed'))}">
+    return `<span class="row-status-ico fail" title="${escapeHtml(I18n.t('profiling.sessions.status_failed'))}">
       <svg viewBox="0 0 24 24"><path d="M18 6L6 18M6 6l12 12"/></svg>
     </span>`;
   }
   if (status === 'partial') {
-    return `<span class="row-status-ico warn" title="${escapeHtml(t('profiling.sessions.status_partial', null, 'Partial'))}">
+    return `<span class="row-status-ico warn" title="${escapeHtml(I18n.t('profiling.sessions.status_partial'))}">
       <svg viewBox="0 0 24 24"><path d="M12 2L2 22h20L12 2z"/><path d="M12 9v6M12 18h.01"/></svg>
     </span>`;
   }
-  return `<span class="row-status-ico ok" title="${escapeHtml(t('profiling.sessions.status_completed', null, 'Completed'))}">
+  return `<span class="row-status-ico ok" title="${escapeHtml(I18n.t('profiling.sessions.status_completed'))}">
     <svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
   </span>`;
 }
@@ -150,21 +144,21 @@ function srcChips(sourcesUsed) {
     let label = s.label || s.id;
     // Dla skipped sources doklej "(skipped)" zgodnie z mockupem, jezeli backend
     // jeszcze nie dolozyl tego do labela.
-    if (isSkipped && !/skipped/i.test(label)) label = `${label} (${t('profiling.sessions.skipped_suffix', null, 'skipped')})`;
+    if (isSkipped && !/skipped/i.test(label)) label = `${label} (${I18n.t('profiling.sessions.skipped_suffix')})`;
     return `<span class="src-chip-mini ${cls}">${escapeHtml(label)}</span>`;
   }).join('');
-  const more = rest > 0 ? `<span class="src-chip-more">${escapeHtml(t('profiling.sessions.more_count', { n: rest }, `+${rest} more`))}</span>` : '';
+  const more = rest > 0 ? `<span class="src-chip-more">${escapeHtml(I18n.t('profiling.sessions.more_count', { n: rest }))}</span>` : '';
   return chips + more;
 }
 
 function getFilters() {
   return [
-    { id: 'all', label: t('profiling.sessions.filter_all', null, 'All') },
-    { id: 'last_24h', label: t('profiling.sessions.filter_last_24h', null, 'Last 24h') },
-    { id: 'this_week', label: t('profiling.sessions.filter_this_week', null, 'This week') },
-    { id: 'has_flamegraph', label: t('profiling.sessions.filter_has_flamegraph', null, 'Has flamegraph') },
-    { id: 'multi_gpu', label: t('profiling.sessions.filter_multi_gpu', null, 'Multi-GPU') },
-    { id: 'failed', label: t('profiling.sessions.filter_failed', null, 'Failed') },
+    { id: 'all', label: I18n.t('profiling.sessions.filter_all') },
+    { id: 'last_24h', label: I18n.t('profiling.sessions.filter_last_24h') },
+    { id: 'this_week', label: I18n.t('profiling.sessions.filter_this_week') },
+    { id: 'has_flamegraph', label: I18n.t('profiling.sessions.filter_has_flamegraph') },
+    { id: 'multi_gpu', label: I18n.t('profiling.sessions.filter_multi_gpu') },
+    { id: 'failed', label: I18n.t('profiling.sessions.filter_failed') },
   ];
 }
 
@@ -264,7 +258,7 @@ function writeDeletedSet(set) {
 }
 
 function showToast(msg, type = 'info') {
-  // Lekki, lokalny toast — globalny system toastow nie jest tu importowany,
+  // Lekki, lokalny toast - globalny system toastow nie jest tu importowany,
   // by uniknac sztywnej zaleznosci. Pokazujemy banner u dolu strony.
   const el = document.createElement('div');
   el.textContent = msg;
@@ -282,7 +276,7 @@ function showToast(msg, type = 'info') {
 }
 
 // =============================================================================
-// ProfilingSessionsView — controller widoku listy sesji.
+// ProfilingSessionsView - controller widoku listy sesji.
 // =============================================================================
 
 export class ProfilingSessionsView {
@@ -303,11 +297,11 @@ export class ProfilingSessionsView {
     this.activeFilter = 'all';
     this.searchTerm = '';
     this.refreshTimer = null;
-    // Tick co 1s — odswieza live elapsed (M:SS / M:SS) dla running sesji bez
+    // Tick co 1s - odswieza live elapsed (M:SS / M:SS) dla running sesji bez
     // pelnego refetcha.
     this.tickTimer = null;
     this.root = null;
-    // Set<sessionId> wybranych do porownania (Compare). Max 2 — przy 3.
+    // Set<sessionId> wybranych do porownania (Compare). Max 2 - przy 3.
     // wybraniu pierwszy zostaje zdjety.
     this.compareSelected = new Set();
   }
@@ -364,7 +358,7 @@ export class ProfilingSessionsView {
     }
   }
 
-  // Aktualizuje DOM tylko dla running sesji (M:SS / M:SS) — bez przerysowania
+  // Aktualizuje DOM tylko dla running sesji (M:SS / M:SS) - bez przerysowania
   // calej tabeli. Dzieki temu countdown jest plynny, a uzytkownik nie traci
   // hover/focus na akcjach.
   _tickRunning() {
@@ -385,26 +379,26 @@ export class ProfilingSessionsView {
   _renderShell() {
     // Layout 1:1 z mockup #03 (sekcja 03 SESSIONS LIST).
     // Toolbar: search | tf-filter-group (chipy) | (margin-auto) Refresh | New
-    // session | Export. Brak breadcrumb/page-title — sa czescia parent screen.
-    const searchPh = escapeHtml(t('profiling.sessions.search_placeholder', null, 'Search by label, session id…'));
-    const compareCount = escapeHtml(t('profiling.sessions.compare_count', { n: 0 }, '0/2 selected'));
-    const compareHint = escapeHtml(t('profiling.sessions.compare_hint', null, 'Pick two completed sessions to compare side-by-side.'));
+    // session | Export. Brak breadcrumb/page-title - sa czescia parent screen.
+    const searchPh = escapeHtml(I18n.t('profiling.sessions.search_placeholder'));
+    const compareCount = escapeHtml(I18n.t('profiling.sessions.compare_count', { n: 0 }));
+    const compareHint = escapeHtml(I18n.t('profiling.sessions.compare_hint'));
     this.root.innerHTML = `
       <div class="tf-section-card">
         <div class="toolbar">
           <tf-searchbox id="ps-search" placeholder="${searchPh}"></tf-searchbox>
           <div class="tf-filter-group" id="ps-filter-chips"></div>
-          <tf-button variant="ghost" size="sm" icon="refresh" id="ps-refresh" style="margin-left:auto;">${escapeHtml(t('profiling.sessions.btn_refresh', null, 'Refresh'))}</tf-button>
-          <tf-button variant="primary" size="sm" icon="plus" id="ps-new">${escapeHtml(t('profiling.sessions.btn_new', null, 'New session'))}</tf-button>
-          <tf-button variant="outline" size="sm" icon="download" id="ps-export">${escapeHtml(t('profiling.sessions.btn_export', null, 'Export'))}</tf-button>
+          <tf-button variant="ghost" size="sm" icon="refresh" id="ps-refresh" style="margin-left:auto;">${escapeHtml(I18n.t('profiling.sessions.btn_refresh'))}</tf-button>
+          <tf-button variant="primary" size="sm" icon="plus" id="ps-new">${escapeHtml(I18n.t('profiling.sessions.btn_new'))}</tf-button>
+          <tf-button variant="outline" size="sm" icon="download" id="ps-export">${escapeHtml(I18n.t('profiling.sessions.btn_export'))}</tf-button>
         </div>
 
         <div id="ps-compare-bar" class="ps-compare-bar hidden">
           <span class="count">${compareCount}</span>
           <span style="color: var(--text-2, #a0a8c8);">${compareHint}</span>
           <span style="flex:1"></span>
-          <tf-button variant="ghost" size="sm" id="ps-compare-clear">${escapeHtml(t('profiling.sessions.compare_clear', null, 'Clear'))}</tf-button>
-          <tf-button variant="primary" size="sm" id="ps-compare-go" disabled>${escapeHtml(t('profiling.sessions.compare_go', null, 'Compare selected'))}</tf-button>
+          <tf-button variant="ghost" size="sm" id="ps-compare-clear">${escapeHtml(I18n.t('profiling.sessions.compare_clear'))}</tf-button>
+          <tf-button variant="primary" size="sm" id="ps-compare-go" disabled>${escapeHtml(I18n.t('profiling.sessions.compare_go'))}</tf-button>
         </div>
 
         <div id="ps-table-wrap"></div>
@@ -471,7 +465,7 @@ export class ProfilingSessionsView {
     }
     bar.classList.remove('hidden');
     const countEl = bar.querySelector('.count');
-    if (countEl) countEl.textContent = t('profiling.sessions.compare_count', { n }, `${n}/2 selected`);
+    if (countEl) countEl.textContent = I18n.t('profiling.sessions.compare_count', { n });
     const goBtn = bar.querySelector('#ps-compare-go');
     if (goBtn) {
       if (n === 2) goBtn.removeAttribute('disabled');
@@ -483,7 +477,7 @@ export class ProfilingSessionsView {
     if (this.compareSelected.has(sessionId)) {
       this.compareSelected.delete(sessionId);
     } else {
-      // Max 2 — gdy juz dwa, zdejmij najstarszy.
+      // Max 2 - gdy juz dwa, zdejmij najstarszy.
       if (this.compareSelected.size >= 2) {
         const first = this.compareSelected.values().next().value;
         this.compareSelected.delete(first);
@@ -515,9 +509,9 @@ export class ProfilingSessionsView {
               <path d="M3 3v18h18"/><path d="M7 14l3-4 4 5 7-9"/>
             </svg>
           </div>
-          <div class="es-title">${escapeHtml(t('profiling.sessions.empty_title', null, 'No profiling sessions yet'))}</div>
-          <div class="es-sub">${escapeHtml(t('profiling.sessions.empty_sub', null, 'Launch your first multi-source profiling session to inspect CPU, GPU, memory and power together.'))}</div>
-          <tf-button variant="primary" icon="record" id="ps-empty-launch">${escapeHtml(t('profiling.sessions.empty_btn', null, 'Launch first profiling'))}</tf-button>
+          <div class="es-title">${escapeHtml(I18n.t('profiling.sessions.empty_title'))}</div>
+          <div class="es-sub">${escapeHtml(I18n.t('profiling.sessions.empty_sub'))}</div>
+          <tf-button variant="primary" icon="record" id="ps-empty-launch">${escapeHtml(I18n.t('profiling.sessions.empty_btn'))}</tf-button>
         </div>
       `;
       const btn = wrap.querySelector('#ps-empty-launch');
@@ -528,8 +522,8 @@ export class ProfilingSessionsView {
     if (filtered.length === 0) {
       wrap.innerHTML = `
         <div class="empty-state">
-          <div class="es-title">${escapeHtml(t('profiling.sessions.empty_filtered_title', null, 'No sessions match current filters'))}</div>
-          <div class="es-sub">${escapeHtml(t('profiling.sessions.empty_filtered_sub', null, 'Try clearing the search or filter chips.'))}</div>
+          <div class="es-title">${escapeHtml(I18n.t('profiling.sessions.empty_filtered_title'))}</div>
+          <div class="es-sub">${escapeHtml(I18n.t('profiling.sessions.empty_filtered_sub'))}</div>
         </div>
       `;
       return;
@@ -541,10 +535,10 @@ export class ProfilingSessionsView {
         <thead>
           <tr>
             <th style="width: 40px"></th>
-            <th>${escapeHtml(t('profiling.sessions.col_label_sources', null, 'Label / sources'))}</th>
-            <th style="width: 14%">${escapeHtml(t('profiling.sessions.col_duration_size', null, 'Duration · Size'))}</th>
-            <th style="width: 14%">${escapeHtml(t('profiling.sessions.col_started', null, 'Started'))}</th>
-            <th class="actions-col" style="width: 16%">${escapeHtml(t('profiling.sessions.col_actions', null, 'Actions'))}</th>
+            <th>${escapeHtml(I18n.t('profiling.sessions.col_label_sources'))}</th>
+            <th style="width: 14%">${escapeHtml(I18n.t('profiling.sessions.col_duration_size'))}</th>
+            <th style="width: 14%">${escapeHtml(I18n.t('profiling.sessions.col_started'))}</th>
+            <th class="actions-col" style="width: 16%">${escapeHtml(I18n.t('profiling.sessions.col_actions'))}</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -557,7 +551,7 @@ export class ProfilingSessionsView {
   _renderRow(s) {
     const sid = escapeHtml(s.session_id);
     const ico = statusIcon(s.status);
-    const labelName = escapeHtml(s.label || t('profiling.sessions.no_label', null, '(no label)'));
+    const labelName = escapeHtml(s.label || I18n.t('profiling.sessions.no_label'));
     const size = formatBytes(s.size_bytes);
     const startedTop = formatStarted(s.started_at_unix_ns);
     const startedSub = formatStartedSub(s.started_at_unix_ns);
@@ -572,11 +566,11 @@ export class ProfilingSessionsView {
     // Status pill widoczny przy nazwie (REC / FAILED / PARTIAL).
     let statusPill = '';
     if (isRunning) {
-      statusPill = `<span class="status-pill danger" style="margin-left:4px;">${escapeHtml(t('profiling.sessions.pill_rec', null, 'REC'))}</span>`;
+      statusPill = `<span class="status-pill danger" style="margin-left:4px;">${escapeHtml(I18n.t('profiling.sessions.pill_rec'))}</span>`;
     } else if (isFailed) {
-      statusPill = `<span class="status-pill danger" style="margin-left:4px;">${escapeHtml(t('profiling.sessions.pill_failed', null, 'FAILED'))}</span>`;
+      statusPill = `<span class="status-pill danger" style="margin-left:4px;">${escapeHtml(I18n.t('profiling.sessions.pill_failed'))}</span>`;
     } else if (isPartial) {
-      statusPill = `<span class="status-pill warn" style="margin-left:4px;">${escapeHtml(t('profiling.sessions.pill_partial', null, 'PARTIAL'))}</span>`;
+      statusPill = `<span class="status-pill warn" style="margin-left:4px;">${escapeHtml(I18n.t('profiling.sessions.pill_partial'))}</span>`;
     }
 
     // Duration · Size cell (mockup):
@@ -590,7 +584,7 @@ export class ProfilingSessionsView {
         : '∞';
       const sizeLabel = Number.isFinite(s.size_bytes) && s.size_bytes > 0
         ? `~${size}`
-        : '—';
+        : '-';
       durationCell = `<span class="ds-duration" data-running-elapsed>${formatDuration(elapsed)} / ${planned}</span><div class="lc-sub">${sizeLabel}</div>`;
     } else {
       durationCell = `<span class="ds-duration">${formatDuration(s.duration_seconds)}</span><div class="lc-sub">${size}</div>`;
@@ -604,9 +598,9 @@ export class ProfilingSessionsView {
       let errMsg = s.error_message || s.failure_reason || '';
       if (!errMsg && Array.isArray(s.sources_used)) {
         const failedSrc = s.sources_used.find((x) => x.status === 'failed' || x.status === 'bad');
-        if (failedSrc) errMsg = `${failedSrc.id || failedSrc.label}: ${failedSrc.message || 'failed'}`;
+        if (failedSrc) errMsg = `${failedSrc.id || failedSrc.label}: ${failedSrc.message || I18n.t('profiling.sessions.session_failed')}`;
       }
-      if (!errMsg) errMsg = t('profiling.sessions.session_failed', null, 'session failed');
+      if (!errMsg) errMsg = I18n.t('profiling.sessions.session_failed');
       labelDetail = `<div class="lc-sub lc-err">${escapeHtml(errMsg)}</div>`;
     } else {
       const chips = srcChips(s.sources_used);
@@ -618,15 +612,15 @@ export class ProfilingSessionsView {
     //  Completed -> Open + Compare + Download + Delete
     //  Partial   -> Open + Re-run with sudo
     //  Failed    -> View logs + Delete
-    const aWatch = escapeHtml(t('profiling.sessions.action_watch', null, 'Watch live'));
-    const aStop = escapeHtml(t('profiling.sessions.action_stop', null, 'Stop'));
-    const aLogs = escapeHtml(t('profiling.sessions.action_logs', null, 'View logs'));
-    const aDelete = escapeHtml(t('profiling.sessions.action_delete', null, 'Delete'));
-    const aOpen = escapeHtml(t('profiling.sessions.action_open', null, 'Open report'));
-    const aCompare = escapeHtml(t('profiling.sessions.action_compare', null, 'Compare'));
-    const aCompareSel = escapeHtml(t('profiling.sessions.action_compare_selected', null, 'Selected for compare'));
-    const aDownload = escapeHtml(t('profiling.sessions.action_download', null, 'Download'));
-    const aRerunSudo = escapeHtml(t('profiling.sessions.action_rerun_sudo', null, 'Re-run with sudo'));
+    const aWatch = escapeHtml(I18n.t('profiling.sessions.action_watch'));
+    const aStop = escapeHtml(I18n.t('profiling.sessions.action_stop'));
+    const aLogs = escapeHtml(I18n.t('profiling.sessions.action_logs'));
+    const aDelete = escapeHtml(I18n.t('profiling.sessions.action_delete'));
+    const aOpen = escapeHtml(I18n.t('profiling.sessions.action_open'));
+    const aCompare = escapeHtml(I18n.t('profiling.sessions.action_compare'));
+    const aCompareSel = escapeHtml(I18n.t('profiling.sessions.action_compare_selected'));
+    const aDownload = escapeHtml(I18n.t('profiling.sessions.action_download'));
+    const aRerunSudo = escapeHtml(I18n.t('profiling.sessions.action_rerun_sudo'));
     let actions = '';
     if (isRunning) {
       actions = `
@@ -727,7 +721,7 @@ export class ProfilingSessionsView {
 
   async _downloadSession(sessionId) {
     if (fixtureMode()) {
-      showToast(t('profiling.sessions.toast_fixture_download', null, 'Fixture mode — download not supported'), 'info');
+      showToast(I18n.t('profiling.sessions.toast_fixture_download'), 'info');
       return;
     }
     try {
@@ -747,59 +741,59 @@ export class ProfilingSessionsView {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
       console.error('failed to download session', err);
-      showToast(t('profiling.sessions.toast_download_failed', null, 'Failed to download session'), 'error');
+      showToast(I18n.t('profiling.sessions.toast_download_failed'), 'error');
     }
   }
 
   async _stopRunning(sessionId) {
     if (fixtureMode()) {
-      showToast(t('profiling.sessions.toast_fixture_stop', null, 'Fixture mode — stop not supported'), 'info');
+      showToast(I18n.t('profiling.sessions.toast_fixture_stop'), 'info');
       return;
     }
     try {
       await profilingStop({ nodeId: this.nodeId, sessionId });
-      showToast(t('profiling.sessions.toast_session_stopped', null, 'Session stopped'), 'success');
+      showToast(I18n.t('profiling.sessions.toast_session_stopped'), 'success');
       await this.refresh();
     } catch (err) {
       console.error('failed to stop session', err);
-      showToast(t('profiling.sessions.toast_stop_failed', null, 'Failed to stop session'), 'error');
+      showToast(I18n.t('profiling.sessions.toast_stop_failed'), 'error');
     }
   }
 
   async _confirmDelete(sessionId) {
     const confirmed = await TfWindow.confirm({
-      title: t('profiling.sessions.delete_confirm_title', null, 'Delete profiling session?'),
-      message: t('profiling.sessions.delete_confirm_msg', { sid: sessionId }, `Session ${sessionId} will be removed permanently.`),
-      description: t('profiling.sessions.delete_confirm_desc', null, 'This cannot be undone.'),
-      confirmLabel: t('profiling.sessions.delete_confirm_ok', null, 'Delete'),
-      cancelLabel: t('profiling.sessions.delete_confirm_cancel', null, 'Cancel'),
+      title: I18n.t('profiling.sessions.delete_confirm_title'),
+      message: I18n.t('profiling.sessions.delete_confirm_msg', { sid: sessionId }),
+      description: I18n.t('profiling.sessions.delete_confirm_desc'),
+      confirmLabel: I18n.t('profiling.sessions.delete_confirm_ok'),
+      cancelLabel: I18n.t('profiling.sessions.delete_confirm_cancel'),
       danger: true,
     });
     if (!confirmed) return;
     try {
       await deleteSession(this.nodeId, sessionId);
-      showToast(t('profiling.sessions.toast_session_deleted', null, 'Session deleted'), 'success');
+      showToast(I18n.t('profiling.sessions.toast_session_deleted'), 'success');
       await this.refresh();
     } catch (err) {
       console.error('failed to delete session', err);
-      showToast(t('profiling.sessions.toast_delete_failed', null, 'Failed to delete session'), 'error');
+      showToast(I18n.t('profiling.sessions.toast_delete_failed'), 'error');
     }
   }
 
-  // Export all eligible sessions — iteruje completed/partial i wyzwala
+  // Export all eligible sessions - iteruje completed/partial i wyzwala
   // pojedyncze tarballe. Backend endpoint dla bulk-zip nie istnieje, ale
   // pojedyncze download'y leca przez juz dziala'jacy profilingDownload.
   async _exportAll() {
     if (fixtureMode()) {
-      showToast(t('profiling.sessions.toast_fixture_export', null, 'Fixture mode — export not supported'), 'info');
+      showToast(I18n.t('profiling.sessions.toast_fixture_export'), 'info');
       return;
     }
     const eligible = this.sessions.filter((s) => s.status === 'completed' || s.status === 'partial');
     if (eligible.length === 0) {
-      showToast(t('profiling.sessions.toast_no_completed', null, 'No completed sessions to export'), 'info');
+      showToast(I18n.t('profiling.sessions.toast_no_completed'), 'info');
       return;
     }
-    showToast(t('profiling.sessions.toast_exporting', { n: eligible.length }, `Exporting ${eligible.length} session(s)…`), 'info');
+    showToast(I18n.t('profiling.sessions.toast_exporting', { n: eligible.length }), 'info');
     let ok = 0;
     for (const s of eligible) {
       try {
@@ -809,12 +803,12 @@ export class ProfilingSessionsView {
         console.error('export: failed for session', s.session_id, err);
       }
     }
-    showToast(t('profiling.sessions.toast_exported', { ok, total: eligible.length }, `Exported ${ok}/${eligible.length} sessions`), ok === eligible.length ? 'success' : 'error');
+    showToast(I18n.t('profiling.sessions.toast_exported', { ok, total: eligible.length }), ok === eligible.length ? 'success' : 'error');
   }
 
   async _openLaunch() {
     if (this.availableSources.length === 0) {
-      showToast(t('profiling.sessions.toast_no_sources', null, 'No profiling sources available on this node'), 'error');
+      showToast(I18n.t('profiling.sessions.toast_no_sources'), 'error');
       return;
     }
     try {
@@ -824,12 +818,12 @@ export class ProfilingSessionsView {
         onLaunched: () => { /* refresh handled below */ },
       });
       if (result.launched) {
-        showToast(t('profiling.sessions.toast_session_started', null, 'Profiling session started'), 'success');
+        showToast(I18n.t('profiling.sessions.toast_session_started'), 'success');
         await this.refresh();
       }
     } catch (err) {
       console.error('launch modal failed', err);
-      showToast(err.message || t('profiling.sessions.toast_launch_failed', null, 'Failed to launch profiling'), 'error');
+      showToast(err.message || I18n.t('profiling.sessions.toast_launch_failed'), 'error');
     }
   }
 }

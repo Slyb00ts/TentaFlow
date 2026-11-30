@@ -1,12 +1,12 @@
 # =============================================================================
 # Plik: probe_nvfp4_mma_golden.mojo
-# Opis: Zloty test natywnego NVFP4 `mma` — pelny kafel przeciw referencji CPU.
+# Opis: Zloty test natywnego NVFP4 `mma` - pelny kafel przeciw referencji CPU.
 # Przyklad: pixi run mojo probe_nvfp4_mma_golden.mojo
 # =============================================================================
 #
 # `probe_nvfp4_mma_layout.mojo` ustalil, gdzie siedza SKALE. Zostaje uklad samych
 # wartosci: czterobitowe fragmenty `m16n8k64`. Hipoteza jest naturalnym
-# rozszerzeniem ukladu osmiobitowego `m16n8k32` — watek `t` ma grupe `g = t/4`
+# rozszerzeniem ukladu osmiobitowego `m16n8k32` - watek `t` ma grupe `g = t/4`
 # i pozycje `q = t%4`:
 #
 #   A (16 x 64): a0 -> wiersz g,   k = 8q + 0..7
@@ -224,7 +224,7 @@ def main() raises:
                         + ", otrzymane " + String(got)
                     )
     if bad == 0:
-        print("ZGADZA SIE — wszystkie", M * N, "elementow co do bitu")
+        print("ZGADZA SIE - wszystkie", M * N, "elementow co do bitu")
         print("hipoteza ukladu fragmentow A i B jest potwierdzona")
     else:
         print("ROZNICE:", bad, "z", M * N)

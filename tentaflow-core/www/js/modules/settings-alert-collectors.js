@@ -3,7 +3,7 @@
 // Description: The platform admin's list of INTERNAL alert collectors
 //              (owner decision 2026-09-26, TentaNas wave 9b round 3). An
 //              organisation's forwarding target may reach public addresses
-//              plus the hosts, addresses and networks on this list — never
+//              plus the hosts, addresses and networks on this list - never
 //              loopback, link-local or a cloud metadata address, listed or
 //              not (the node refuses such an entry). Plain http:// only to an
 //              entry marked "allow http". Stored as the replicated platform

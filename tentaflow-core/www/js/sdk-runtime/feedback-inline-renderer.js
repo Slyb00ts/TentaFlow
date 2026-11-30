@@ -2,10 +2,10 @@
 // File: sdk-runtime/feedback-inline-renderer.js
 // Description: Renderers for inline feedback components: Alert (0x0501),
 // Banner (0x0502), Callout (0x0503), Toast (0x0504), Hint (0x0505),
-// OfflineBanner (0x050F) — chunk 3.3e-1.
+// OfflineBanner (0x050F) - chunk 3.3e-1.
 //
 // Alert uses the <tf-alert> web component and Toast the <tf-toast> web
-// component (declarative, `persistent` — lifecycle is driven by addon state).
+// component (declarative, `persistent` - lifecycle is driven by addon state).
 // Banner/Callout/Hint/OfflineBanner use tone-based BEM modifiers with shared
 // CSS, reactive BindRef fields, optional IconRef, and (where applicable)
 // recursive child rendering via ctx.renderChild(). Dismissible components
@@ -39,7 +39,7 @@ const TONE_TO_ALERT = {
 };
 
 // =============================================================================
-// Alert (0x0501) — uses <tf-alert> web component
+// Alert (0x0501) - uses <tf-alert> web component
 // =============================================================================
 
 export const ALERT_TAG = 0x0501;
@@ -88,7 +88,7 @@ function renderAlert(component, ctx) {
   ctx.registerCleanup(subscribeBindRef(messageBind, ctx.store, applyMessage));
 
   // tf-alert itself dispatches the 'dismiss' CustomEvent on the root element
-  // when its close button is clicked — that IS the SDK event, no bridge.
+  // when its close button is clicked - that IS the SDK event, no bridge.
 
   // Actions go into the slot="actions" container preserved by tf-alert.
   if (actionsRaw != null) {
@@ -227,7 +227,7 @@ function renderCallout(component, ctx) {
 }
 
 // =============================================================================
-// Toast (0x0504) — uses <tf-toast> web component (declarative, persistent:
+// Toast (0x0504) - uses <tf-toast> web component (declarative, persistent:
 // lifecycle is driven by addon state render, not by the auto-dismiss timer)
 // =============================================================================
 

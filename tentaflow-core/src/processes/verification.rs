@@ -1,4 +1,4 @@
-// ===== File: verification.rs — the verification stage of a Service job (test and critic modes) =====
+// ===== File: verification.rs - the verification stage of a Service job (test and critic modes) =====
 //
 // Verification is the second stage of the SAME job, after the work stage: the
 // work result `Completed` goes to a pinned verification flow (`Test`) or to a

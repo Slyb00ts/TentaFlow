@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/reranker.rs
-// Opis: RerankerNodeAdapter — krok retrievalu RAG między vector-search a LLM.
+// Opis: RerankerNodeAdapter - krok retrievalu RAG między vector-search a LLM.
 //       Wejście Json{query, candidates:[{id,text}]} → wyjście Json{ranked:
 //       [{id,score,text}]} posortowane malejąco po score, ucięte do top_n.
 //       Dispatch przez ctx.reranker (alias `rag-reranker`, /v1/rerank).
@@ -20,23 +20,23 @@ const NODE_TYPE: &str = "reranker";
 /// Domyślny alias modelu rerankera (rozwiązywany przez resolver aliasów A1).
 pub const DEFAULT_MODEL_ALIAS: &str = "rag-reranker";
 
-/// Twardy cap liczby kandydatów wysyłanych do cross-encodera (plan §8 — kontrola
+/// Twardy cap liczby kandydatów wysyłanych do cross-encodera (plan §8 - kontrola
 /// wąskiego gardła). Vector-search może zwrócić tysiące kandydatów; reranker
 /// jest drogi, więc obcinamy wejście zanim trafi do modelu.
 const MAX_CANDIDATES: usize = 200;
 
-/// Pojedynczy kandydat z portu wejściowego — `id` zachowywany 1:1 na wyjściu,
+/// Pojedynczy kandydat z portu wejściowego - `id` zachowywany 1:1 na wyjściu,
 /// `text` to treść pasaża wysyłana do rerankera. `doc_id`/`chunk_index` są
 /// opcjonalne (obecne tylko dla wejścia vector-hits RAG); niosą je tu, żeby
 /// po rerankingu odtworzyć cytaty w meta["rag_citations"] w nowej kolejności.
-/// `vector_distance` to surowy dystans z vector-search (mniejszy = blizej) (0.0 poza ścieżką RAG) —
+/// `vector_distance` to surowy dystans z vector-search (mniejszy = blizej) (0.0 poza ścieżką RAG) -
 /// służy do degradacji do kolejności wektorowej gdy reranker jest niedostępny.
 struct Candidate {
     id: String,
     text: String,
     doc_id: serde_json::Value,
     chunk_index: serde_json::Value,
-    /// `path` / `location` of the hit, when its namespace stores them — kept so
+    /// `path` / `location` of the hit, when its namespace stores them - kept so
     /// the rewritten citations still name the file and the place in it.
     place: serde_json::Map<String, serde_json::Value>,
     vector_distance: f32,
@@ -59,7 +59,7 @@ impl Candidate {
 
 /// Kształt wejścia rozpoznany w `parse_input`. RAG vector-hits ma fallback
 /// do kolejności wektorowej (hity niosą `score`); czysty kontrakt
-/// `{query,candidates}` go nie ma (brak vector score) — degradacja nie dotyczy.
+/// `{query,candidates}` go nie ma (brak vector score) - degradacja nie dotyczy.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InputShape {
     Candidates,
@@ -98,14 +98,14 @@ impl RerankerNodeAdapter {
 
     /// Wyciąga `query` + listę kandydatów z payload Json. Adapter toleruje DWA
     /// kształty wejścia:
-    ///   1. kontrakt rerankera `{query, candidates:[{id,text}]}` — query bierze
+    ///   1. kontrakt rerankera `{query, candidates:[{id,text}]}` - query bierze
     ///      z payloadu (`query`),
     ///   2. RAG vector-hits `{hits:[{ref_id, score, fields:{text,doc_id,
-    ///      chunk_index}}]}` — query bierze z `meta["rag_query_text"]` (tekst
+    ///      chunk_index}}]}` - query bierze z `meta["rag_query_text"]` (tekst
     ///      pytania zachowany przez embeddings node, bo po embeddingu payload to
     ///      wektor, nie tekst), a hity mapuje na kandydatów `{id:ref_id,
     ///      text:fields.text}` + niesie doc_id/chunk_index do odtworzenia cytatów.
-    /// Wybór kształtu jest jawny po obecności klucza `candidates`/`hits` — bez
+    /// Wybór kształtu jest jawny po obecności klucza `candidates`/`hits` - bez
     /// zgadywania. `id` opcjonalny w kontrakcie #1 (fallback do pozycji).
     /// Obecność OBU kluczy jednocześnie to niejednoznaczność (realny vector
     /// output nie ma `candidates`) → czytelny błąd zamiast cichego wyboru.
@@ -255,10 +255,10 @@ impl RerankerNodeAdapter {
         Ok((query, candidates))
     }
 
-    /// Bug 2 (degradacja RAG) — gdy reranker niedostępny, buduje wynik z
+    /// Bug 2 (degradacja RAG) - gdy reranker niedostępny, buduje wynik z
     /// kandydatów posortowanych rosnąco po dystansie wektorowym, ucięty do top_n.
     /// Emituje `{ranked:[{id,score,text}]}` ze score=podobienstwo (1 - dystans) oraz
-    /// nadpisuje meta["rag_citations"] (z vector score) — RAG odpowiada dalej.
+    /// nadpisuje meta["rag_citations"] (z vector score) - RAG odpowiada dalej.
     /// Wołane WYŁĄCZNIE na ścieżce vector-hits (gdzie vector_distance jest realny).
     fn degrade_to_vector_order(
         mut out: FlowEnvelope,
@@ -351,7 +351,7 @@ impl NodeAdapter for RerankerNodeAdapter {
         let mut out: FlowEnvelope = (**envelope).clone();
         let is_rag = shape == InputShape::VectorHits;
 
-        // Pusty zestaw kandydatów → pusty wynik (NIE błąd, NIE panic) — flow
+        // Pusty zestaw kandydatów → pusty wynik (NIE błąd, NIE panic) - flow
         // retrievalu może legalnie nie znaleźć nic do zrangowania. Inwariant
         // (bug 1): na ścieżce RAG cytaty ZAWSZE odzwierciedlają to co realnie
         // poszło do LLM. Brak kandydatów = zero cytatów → wyczyść stare
@@ -402,7 +402,7 @@ impl NodeAdapter for RerankerNodeAdapter {
             .map_or(0, |n| n as usize)
             .min(candidates.len());
 
-        // Cap top_n do liczby dostępnych kandydatów — backend nie powinien
+        // Cap top_n do liczby dostępnych kandydatów - backend nie powinien
         // zwrócić więcej wpisów niż dokumentów.
         let effective_top_n = top_n
             .filter(|_| keep_top == 0)
@@ -417,13 +417,13 @@ impl NodeAdapter for RerankerNodeAdapter {
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
             flow_depth: ctx.subflow_depth,
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
         };
 
         // Bug 2 (resilience): gdy dispatch rerankera zawiedzie (wszystkie
         // targety failover `rag-reranker` padły) i jesteśmy na ścieżce RAG,
-        // degradujemy do kolejności vector-score (hity są już vector-scored) —
+        // degradujemy do kolejności vector-score (hity są już vector-scored) -
         // RAG ma odpowiadać także bez rerankera. Czysty kontrakt
         // {query,candidates} nie ma vector score, więc tam błąd jak dotąd.
         let response = match ctx.reranker.rerank(req).await {
@@ -482,10 +482,10 @@ impl NodeAdapter for RerankerNodeAdapter {
             })
             .collect();
 
-        // RAG E2.1 — cytaty mają teraz odzwierciedlać RERANKOWANĄ kolejność i
+        // RAG E2.1 - cytaty mają teraz odzwierciedlać RERANKOWANĄ kolejność i
         // score cross-encodera (lepszy sygnał niż surowy dystans wektorowy).
         // Inwariant (bug 1): na ścieżce vector-hits (RAG) ZAWSZE nadpisujemy
-        // meta["rag_citations"] tym, co realnie poszło do LLM — także pustą
+        // meta["rag_citations"] tym, co realnie poszło do LLM - także pustą
         // listą gdy reranker zwrócił 0 wyników. Inaczej output emitowałby
         // STARE, nierankowane vector-hity stashowane przez vector node.
         // Dla czystego kontraktu {query,candidates} nie dotykamy cytatów.
@@ -544,7 +544,7 @@ mod tests {
 
     /// Reranker który przypisuje score = długość tekstu (krótszy = wyżej gdy
     /// odwrócimy). Zwraca wyniki w kolejności WEJŚCIOWEJ (out-of-order po
-    /// score) — adapter musi sam posortować malejąco.
+    /// score) - adapter musi sam posortować malejąco.
     struct LenReranker {
         last_doc_count: Mutex<usize>,
         last_top_n: Mutex<Option<u32>>,
@@ -580,7 +580,7 @@ mod tests {
         env
     }
 
-    /// RAG E2.1 — envelope w kształcie vector-hits (output vector node) z
+    /// RAG E2.1 - envelope w kształcie vector-hits (output vector node) z
     /// query w meta["rag_query_text"] (stashowanym przez embeddings node).
     fn vector_hits_env(query: &str, hits: serde_json::Value) -> FlowEnvelope {
         let mut env = FlowEnvelope::empty();
@@ -747,7 +747,7 @@ mod tests {
         assert!(err.to_string().contains("must be Json"));
     }
 
-    /// Domyślny stub `StubReranker` (deterministyczny) działa bez nadpisania —
+    /// Domyślny stub `StubReranker` (deterministyczny) działa bez nadpisania -
     /// dowód że inne węzły z `stub_ctx` nie panickują na ctx.reranker.
     #[tokio::test]
     async fn default_stub_reranker_ranks_without_override() {
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(*fake.last_flow_depth.lock().unwrap(), 2);
     }
 
-    /// RAG E2.1 — reranker bierze query z meta["rag_query_text"] i kandydatów z
+    /// RAG E2.1 - reranker bierze query z meta["rag_query_text"] i kandydatów z
     /// vector-hits (`{hits:[{ref_id,fields:{text}}]}`), mapując ref_id→id,
     /// fields.text→text. Bez tego query gubi się po embeddings (payload=wektor).
     #[tokio::test]
@@ -847,7 +847,7 @@ mod tests {
         assert!(err.to_string().contains("rag_query_text"), "był: {err}");
     }
 
-    /// RAG E2.1 — po rerankingu meta["rag_citations"] odzwierciedla RERANKOWANĄ
+    /// RAG E2.1 - po rerankingu meta["rag_citations"] odzwierciedla RERANKOWANĄ
     /// kolejność i score cross-encodera (nie surowy dystans wektorowy). Cytaty
     /// niosą doc_id/chunk_index/text/score z vector hits, ucięte do top_n.
     #[tokio::test]
@@ -922,7 +922,7 @@ mod tests {
         assert!(b.get("path").is_none() && b.get("location").is_none());
     }
 
-    /// Dispatcher który ZAWSZE zawodzi — symuluje padnięcie wszystkich
+    /// Dispatcher który ZAWSZE zawodzi - symuluje padnięcie wszystkich
     /// targetów failover `rag-reranker` (degradacja na ścieżce RAG).
     struct FailingReranker;
 
@@ -933,7 +933,7 @@ mod tests {
         }
     }
 
-    /// Bug 1 — vector-hits gdzie WSZYSTKIE hity są bez `fields.text`:
+    /// Bug 1 - vector-hits gdzie WSZYSTKIE hity są bez `fields.text`:
     /// candidates puste → ranked=[] ORAZ meta["rag_citations"]=[] (NIE stare
     /// vector-hity stashowane przez vector node). Inwariant: cytaty odzwierciedlają
     /// realny kontekst LLM.
@@ -946,7 +946,7 @@ mod tests {
                 {"ref_id": 2, "score": 0.5, "fields": {"text": "", "doc_id": "docB", "chunk_index": 1}},
             ]),
         );
-        // Stare cytaty stashowane przez vector node — muszą zostać wyczyszczone.
+        // Stare cytaty stashowane przez vector node - muszą zostać wyczyszczone.
         env.meta.insert(
             "rag_citations".into(),
             json!([{"doc_id": "stale", "chunk_index": 0, "text": "old", "score": 0.9}]),
@@ -971,7 +971,7 @@ mod tests {
         assert!(cites.is_empty(), "stare cytaty muszą zniknąć: {cites:?}");
     }
 
-    /// Bug 2 — gdy reranker padnie na ścieżce RAG, węzeł degraduje do kolejności
+    /// Bug 2 - gdy reranker padnie na ścieżce RAG, węzeł degraduje do kolejności
     /// kolejności wektorowej (NIE wywraca flow). Wynik = hity posortowane rosnąco
     /// po dystansie (najbliższe pierwsze), ucięte do top_n, + cytaty z podobieństwem.
     #[tokio::test]
@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!(cites[0]["score"].as_f64().unwrap(), (1.0_f32 - 0.3) as f64);
     }
 
-    /// Bug 2 — generyczny kontrakt {query,candidates} (brak vector score) NIE ma
+    /// Bug 2 - generyczny kontrakt {query,candidates} (brak vector score) NIE ma
     /// fallbacku: gdy reranker padnie → błąd flow (jak dotąd).
     #[tokio::test]
     async fn reranker_failure_on_candidates_input_is_error() {
@@ -1028,7 +1028,7 @@ mod tests {
         assert!(err.to_string().contains("dispatcher failed"), "był: {err}");
     }
 
-    /// Bug 3 — wejście z OBOMA `candidates` i `hits` → czytelny błąd
+    /// Bug 3 - wejście z OBOMA `candidates` i `hits` → czytelny błąd
     /// (niejednoznaczność), nie ciche wygranie candidates.
     #[tokio::test]
     async fn both_candidates_and_hits_is_ambiguous_error() {
@@ -1050,7 +1050,7 @@ mod tests {
     }
 
     /// Czysty kontrakt {query,candidates} NIE dotyka meta["rag_citations"]
-    /// (brak pól RAG) — generyczny rerank poza RAG nie wstrzykuje cytatów.
+    /// (brak pól RAG) - generyczny rerank poza RAG nie wstrzykuje cytatów.
     #[tokio::test]
     async fn candidates_input_does_not_touch_citations() {
         let env = payload("q", json!([{"id": "a", "text": "x"}]));

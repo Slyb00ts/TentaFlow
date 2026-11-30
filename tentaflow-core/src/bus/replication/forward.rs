@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/forward.rs — forwarding a publish to the partition
+// File: bus/replication/forward.rs - forwarding a publish to the partition
 //       leader (TB-04 K2)
 // =============================================================================
 //
@@ -8,9 +8,9 @@
 // `ProduceForwardReply`, one fresh bi-stream per request) instead of
 // refusing with `NotLeader`.
 //
-// The leader runs the whole publish pipeline on the forwarded request —
+// The leader runs the whole publish pipeline on the forwarded request -
 // authorization, field policies, schema, quarantine, dedup, quotas and the
-// `tf.*` provenance headers — so every decision about a record is taken where
+// `tf.*` provenance headers - so every decision about a record is taken where
 // its log lives, exactly as for a local publish. The sender has only routed
 // the records to partitions and (as for any publish) validated the batch up
 // front. A forwarded request is never forwarded again: a receiver that no
@@ -20,7 +20,7 @@
 // its own and goes to the leader of the `__dlq.*` partition, whichever node
 // that is, rather than being dropped.
 //
-// SENDER: `BusService::forward_to_leaders` (below) — one request per leader,
+// SENDER: `BusService::forward_to_leaders` (below) - one request per leader,
 // one retry after `NotLeader` once the assignment moved, a bounded wait while
 // an election has no leader yet. RECEIVER: `ForwardedPublishHandler`, which
 // `ReplicationManager::accept_produce_forward` calls after it has checked
@@ -779,8 +779,8 @@ impl BusService {
         // The `SYSTEM_ACTOR` sentinel is the broker's own writer of `__*`
         // topics: the authorizer lets it through there without asking. A peer
         // vouching for it anywhere else is refused whatever the authorizer
-        // would say. Any other actor — a system component named by its own id
-        // included — is judged by the authorizer like a local caller of that
+        // would say. Any other actor - a system component named by its own id
+        // included - is judged by the authorizer like a local caller of that
         // kind.
         let system = ctx.actor.as_deref() == Some(crate::services::bus_authorizer::SYSTEM_ACTOR);
         if system && !topic.starts_with(RESERVED_PREFIX) {
@@ -1001,8 +1001,8 @@ fn chunk_groups(groups: Vec<PendingGroup>) -> Vec<Vec<PendingGroup>> {
 }
 
 impl BusService {
-    /// Delivers `foreign` — the partition groups of a publish this node does
-    /// not lead, as they arrived — to the leaders, and appends what landed to
+    /// Delivers `foreign` - the partition groups of a publish this node does
+    /// not lead, as they arrived - to the leaders, and appends what landed to
     /// `acks`.
     ///
     /// One request per leader (several when the groups do not fit one

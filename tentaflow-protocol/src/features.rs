@@ -4,7 +4,7 @@
 //          that installs system dependencies on a node: the RESULT of
 //          evaluating one `FeatureSpec` on one host. Identical for storage
 //          (TentaNas) and virtualization (TentaVM) because both drive the same
-//          UI — a row that says what is missing, which packages would fix it,
+//          UI - a row that says what is missing, which packages would fix it,
 //          and whether the fix is optional.
 //
 //          The SPEC side (what a feature needs per distribution) has no shared
@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 /// own `FeatureSpec` table ('zfs', 'smb' … for storage; 'kvm_base',
 /// 'podman_rootless' … for virtualization). `status` is 'ok' | 'missing' (a
 /// binary is absent) | 'outdated' (below `required_version`) |
-/// 'missing_module' (the kernel side is absent) | 'no_device' (no hardware —
+/// 'missing_module' (the kernel side is absent) | 'no_device' (no hardware -
 /// the RDMA and VT-x rows). `packages` are what "Install" would pass to the
-/// package manager — shown verbatim before anything runs. `optional` marks a
+/// package manager - shown verbatim before anything runs. `optional` marks a
 /// feature whose absence degrades the app instead of blocking it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FeatureState {
@@ -37,9 +37,9 @@ pub struct FeatureState {
     pub kernel_module: Option<String>,
     pub packages: Vec<String>,
     /// PRESENTATIONAL PROSE, and knowingly not translated yet. The producer
-    /// composes English sentences from a template — `tentanas/environment.rs`
+    /// composes English sentences from a template - `tentanas/environment.rs`
     /// writes `format!("missing: {}", …)`, `format!("found {v}, need at least
-    /// {req}")`, `format!("kernel module {m} not loaded")` — and the browser
+    /// {req}")`, `format!("kernel module {m} not loaded")` - and the browser
     /// prints them verbatim. By the rule this module's siblings follow it
     /// should be an i18n key plus parameters, exactly like `VmText` in
     /// `tentavm.rs`. It is not, because this type is on the wire of a SHIPPED
@@ -59,8 +59,8 @@ pub struct FeatureState {
 mod tests {
     use crate::wire_pin::{self, name_digest};
 
-    /// This very file. `FeatureState` rides in TWO payloads — TentaNas's
-    /// `NasEnvironment` and TentaVM's `VmHostEnvironment` — and lives in
+    /// This very file. `FeatureState` rides in TWO payloads - TentaNas's
+    /// `NasEnvironment` and TentaVM's `VmHostEnvironment` - and lives in
     /// neither module, so neither module's pin can see it. This is where its
     /// nine field names and types are frozen; without it a rename here changes
     /// the wire of a shipped app and every round-trip test still passes,
@@ -91,14 +91,14 @@ mod tests {
         assert_eq!(
             item.members.len(),
             9,
-            "'FeatureState' field COUNT changed — and it changed for TentaNas too. \
+            "'FeatureState' field COUNT changed - and it changed for TentaNas too. \
              Live entries:\n{}",
             entries.join("\n")
         );
         assert_eq!(
             name_digest(&entries),
             0xbf03_26b2_7f48_3cb8,
-            "'FeatureState' field NAMES, TYPES, ORDER or a serde attribute changed — including \
+            "'FeatureState' field NAMES, TYPES, ORDER or a serde attribute changed - including \
              one written above the struct, which renames every key at once. Both TentaNas and \
              TentaVM decode these by name in the browser, and no round-trip test can see the \
              break because it re-encodes with the new declaration. Live entries:\n{}",

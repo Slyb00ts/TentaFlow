@@ -2,7 +2,7 @@
 // File: sdk-runtime/specialized-content-renderer.test.js
 // Description: Tests for ImageGallery (0x060B), Carousel (0x060C), PdfViewer
 // (0x060D), FpsCounter (0x060E), StepProgress (0x060F), Stopwatch (0x0610),
-// VirtualizedLog (0x0611) — chunk 3.3g.
+// VirtualizedLog (0x0611) - chunk 3.3g.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -375,7 +375,7 @@ test('Stopwatch without started_at shows dash', () => {
   ]));
   const time = el.querySelector('.tf-stopwatch__time');
   // No data in store -> dash.
-  assert(time.textContent === '—' || time.textContent.includes('s'), 'dash or 0s');
+  assert(time.textContent === '-' || time.textContent.includes('s'), 'dash or 0s');
   engine.destroy(el);
 });
 

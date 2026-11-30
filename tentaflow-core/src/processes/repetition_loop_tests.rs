@@ -1,4 +1,4 @@
-// ============ File: repetition_loop_tests.rs — file-backed collection and structured-loop regressions ============
+// ============ File: repetition_loop_tests.rs - file-backed collection and structured-loop regressions ============
 
 use std::collections::BTreeMap;
 

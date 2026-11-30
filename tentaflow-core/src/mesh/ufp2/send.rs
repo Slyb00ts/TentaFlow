@@ -1,5 +1,5 @@
 // =============================================================================
-// File: mesh/ufp2/send.rs — UFP/2 mesh sender path
+// File: mesh/ufp2/send.rs - UFP/2 mesh sender path
 // Purpose: turn `(destination_pubkey, MESH_MSG_*, body)` into signed UFP/2
 // envelope wire bytes ready to feed into iroh's `send_to_peer`. Replaces
 // the legacy `[discriminator || raw_body]` shape one message type at a
@@ -22,7 +22,7 @@ use super::codec::{build_envelope, encode_envelope};
 /// - `signing_key`: the node's Ed25519 private key (used to sign the envelope).
 /// - `source_node_pubkey`: the corresponding public key. MUST match
 ///   `signing_key.verifying_key()` or `sign_envelope` returns
-///   `BodyValidationFailed` — sender-side correctness check.
+///   `BodyValidationFailed` - sender-side correctness check.
 /// - `destination_node_pubkey`: the trusted peer's pubkey (looked up from
 ///   the iroh node id by callers).
 /// - `epoch`: current policy_epoch for this org (§6.2 revocation flow).
@@ -148,7 +148,7 @@ mod tests {
         let other = fresh_key();
         let wrong_source = public_key_bytes(&other);
         let dest = [0x22u8; NODE_ID_LEN];
-        // source pubkey passed in does NOT match the signing key — sign
+        // source pubkey passed in does NOT match the signing key - sign
         // rejects this before producing wire bytes.
         let r = build_signed_envelope_wire(
             &key,
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn build_signed_envelope_wire_lower_layer_has_no_discriminator_gate() {
-        // build_signed_envelope_wire itself does NOT gate discriminators —
+        // build_signed_envelope_wire itself does NOT gate discriminators -
         // it's a lower-level builder. The gate is in
         // `IrohMeshManager::send_ufp2_to_peer` via
         // `is_migrated_to_ufp2_discriminator`. This test documents the
@@ -177,7 +177,7 @@ mod tests {
         assert!(is_migrated_to_ufp2_discriminator(
             tentaflow_protocol::mesh::MESH_MSG_TRUST_REVOKED
         ));
-        // Bi-stream types — never go through the UFP/2 unicast send path.
+        // Bi-stream types - never go through the UFP/2 unicast send path.
         assert!(!is_migrated_to_ufp2_discriminator(
             tentaflow_protocol::mesh::MESH_MSG_FORWARD_REQ
         ));

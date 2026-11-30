@@ -1,11 +1,11 @@
 // =============================================================================
-// File: tentanas/datasets.rs — filesystems and zvols of the node's pools
+// File: tentanas/datasets.rs - filesystems and zvols of the node's pools
 //       (plan-02 §5.2, tab "Datasety"). One `zfs list -Hp` gives every row of
 //       the table; `zfs get -Hp all` gives the properties panel with the
 //       source column that tells a local value from an inherited one.
 //
 //       Sizes are exact bytes because of `-p`; the property strings stay in
-//       ZFS spelling ('zstd', '128K', 'off') — the UI shows them verbatim and
+//       ZFS spelling ('zstd', '128K', 'off') - the UI shows them verbatim and
 //       the helper's allowlist accepts exactly those spellings back.
 // =============================================================================
 
@@ -105,7 +105,7 @@ pub fn parse_get(text: &str) -> Vec<(String, NasProperty)> {
         .collect()
 }
 
-/// The `compression` source of every dataset, keyed by dataset name — the one
+/// The `compression` source of every dataset, keyed by dataset name - the one
 /// column `zfs list` cannot give, so the table shows "inherited from tank"
 /// without a `zfs get` per row.
 pub fn parse_compression_sources(text: &str) -> HashMap<String, String> {
@@ -124,7 +124,7 @@ pub fn parse_compression_sources(text: &str) -> HashMap<String, String> {
 // ----- live reads ------------------------------------------------------------------
 
 /// Every filesystem and volume of the node, or of one pool. Recursive by
-/// default — `zfs list` walks the whole tree unless told otherwise.
+/// default - `zfs list` walks the whole tree unless told otherwise.
 pub async fn list(pool: &str) -> Result<Vec<NasDataset>, BrokerError> {
     let mut args = vec!["list", "-Hp", "-t", "filesystem,volume", "-o", LIST_COLUMNS];
     if !pool.is_empty() {

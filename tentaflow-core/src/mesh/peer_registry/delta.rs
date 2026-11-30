@@ -1,4 +1,4 @@
-// === File: peer_registry/delta.rs — change events and read-only snapshot views ===
+// === File: peer_registry/delta.rs - change events and read-only snapshot views ===
 
 use std::sync::Arc;
 use std::time::Instant;

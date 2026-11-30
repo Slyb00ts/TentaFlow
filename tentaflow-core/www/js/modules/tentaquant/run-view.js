@@ -1,7 +1,7 @@
-// ===== File: modules/tentaquant/run-view.js — the full-screen run result (Q15) =====
+// ===== File: modules/tentaquant/run-view.js - the full-screen run result (Q15) =====
 //
 // Plan §13.6 gives a run a second, bigger home than the Q08 table: five views
-// over ONE recording — Ewolucja, Stan, Histogram, Porównanie, Dane i eksport.
+// over ONE recording - Ewolucja, Stan, Histogram, Porównanie, Dane i eksport.
 // They are real tabs and not stacked sections, because each of them owns work
 // (a request, an animation, an export) that must not run while it is off
 // screen.
@@ -17,7 +17,7 @@
 // The measured histogram is REPLAYED, not resampled: the bars fill with the
 // run's own counts as the playhead crosses the measurement step. Drawing a
 // fresh browser sample next to a run id would put numbers on screen that are
-// in no artifact and in no export — the recorded decision under "Napełnianie
+// in no artifact and in no export - the recorded decision under "Napełnianie
 // histogramu" in §13.6.
 
 import { escapeHtml, escapeAttr, formatBytes, toast } from '/js/utils.js';
@@ -71,7 +71,7 @@ export const EXPORT_PARTS = [
 /// picture is a grey square: §13.6 draws pair matrices instead.
 export const MAX_DENSITY_QUBITS = 6;
 
-/// Heaviest bitstring probabilities a state query asks for — enough to fill the
+/// Heaviest bitstring probabilities a state query asks for - enough to fill the
 /// Q-sphere and the amplitude bars of a wide register.
 const STATE_QUERY_TOP_K = 64;
 
@@ -133,7 +133,7 @@ export function storedCounts(bundle) {
   return { counts, shots };
 }
 
-/// The exact distribution of a `-probs+json` output as a bitstring map — the
+/// The exact distribution of a `-probs+json` output as a bitstring map - the
 /// "ideał" series the measured bars are compared against. The payload is an
 /// array indexed by basis state, which is what has to be labelled here.
 export function probabilityMap(bundle) {
@@ -150,7 +150,7 @@ export function probabilityMap(bundle) {
 }
 
 /// The BibTeX entry of the scientific package, byte for byte as
-/// `tentaquant/export.rs::citation_bib` writes it — the button copies what the
+/// `tentaquant/export.rs::citation_bib` writes it - the button copies what the
 /// archive contains, not something that merely resembles it.
 export function citationBib(run) {
   const id = String(run.runId || '');
@@ -161,11 +161,11 @@ export function citationBib(run) {
 }
 
 /// The methodological note of the package. It MIRRORS
-/// `tentaquant/export.rs::method_md` — the same rows, the same order, the same
-/// rule that a value the run did not store gets no row — so the preview here
+/// `tentaquant/export.rs::method_md` - the same rows, the same order, the same
+/// rule that a value the run did not store gets no row - so the preview here
 /// is the file the archive will contain and not a second, prettier document.
 export function methodNote(run, { projectName = '', counts = null } = {}) {
-  const lines = [`# Method note — run \`${run.runId}\``, '',
+  const lines = [`# Method note - run \`${run.runId}\``, '',
     'Generated from the stored record of this run. Every value below is read from the '
     + "laboratory's database; nothing is recomputed or inferred.", '',
     '## Execution', '', '| | |', '|---|---|'];
@@ -235,7 +235,7 @@ class RunResultView {
     this.tab = RESULT_TABS.includes(tab) ? tab : 'evolution';
     this.run = null;
     this.frames = [];
-    /// Where the frames on screen came from — the honest label of §13.6.
+    /// Where the frames on screen came from - the honest label of §13.6.
     this.frameSource = '';
     this.counts = null;
     this.storedCounts = null;
@@ -535,8 +535,8 @@ class RunResultView {
     this.raf = 0;
   }
 
-  /// One animation frame. The clock always runs on real time — a gate takes
-  /// `MS_PER_GATE / speed` whatever the motion preference is — but under
+  /// One animation frame. The clock always runs on real time - a gate takes
+  /// `MS_PER_GATE / speed` whatever the motion preference is - but under
   /// `prefers-reduced-motion` the DRAWN position snaps to the gate boundary, so
   /// the evolution still advances and simply stops gliding (§13.4).
   tick(now) {
@@ -581,7 +581,7 @@ class RunResultView {
     if (this.explain.has('evolution')) {
       const box = panel.querySelector('#tq-explain-evolution');
       // The state the current step started from. For the FIRST step that is
-      // the register before the circuit ran — |0…0⟩ — not "nothing": without it
+      // the register before the circuit ran - |0…0⟩ - not "nothing": without it
       // the opening gate would be reported as having changed nothing.
       const previous = position > 1
         ? readFrame(this.frames[Math.ceil(position) - 2])
@@ -718,7 +718,7 @@ class RunResultView {
   }
 
   /// The state the Stan tab draws: the query's reduced quantities plus whatever
-  /// amplitudes the run kept, in the shape every view of this module reads —
+  /// amplitudes the run kept, in the shape every view of this module reads -
   /// the explanation and the pictures then describe one and the same state.
   stateFrame(amplitudes, numQubits) {
     const query = this.stateQuery || {};
@@ -796,8 +796,8 @@ class RunResultView {
           ${explainToggle('histogram', this.explain.has('histogram'))}`)}
         <tf-shot-histogram id="tq-hist" height="220"></tf-shot-histogram>
         <div class="cmp-metrics">
-          <div class="cmp-metric"><div class="l">${escapeHtml(T('result.metric_tvd'))}</div><div class="v">${escapeHtml(tvd === null ? '—' : tvd.toFixed(3))}</div></div>
-          <div class="cmp-metric"><div class="l">${escapeHtml(T('result.metric_fidelity'))}</div><div class="v">${escapeHtml(fidelity === null ? '—' : fidelity.toFixed(3))}</div></div>
+          <div class="cmp-metric"><div class="l">${escapeHtml(T('result.metric_tvd'))}</div><div class="v">${escapeHtml(tvd === null ? '-' : tvd.toFixed(3))}</div></div>
+          <div class="cmp-metric"><div class="l">${escapeHtml(T('result.metric_fidelity'))}</div><div class="v">${escapeHtml(fidelity === null ? '-' : fidelity.toFixed(3))}</div></div>
           <div class="cmp-metric"><div class="l">${escapeHtml(T('result.metric_shots'))}</div><div class="v">${shots}</div></div>
           <div class="cmp-metric"><div class="l">${escapeHtml(T('result.metric_outcomes'))}</div><div class="v">${Object.keys(this.counts).length}</div></div>
         </div>
@@ -836,7 +836,7 @@ class RunResultView {
   }
 
   /// The convergence series of a variational run, as its tile recorded it. A
-  /// run with no such tile simply has no chart — the series exists nowhere else.
+  /// run with no such tile simply has no chart - the series exists nowhere else.
   convergenceSeries() {
     const raw = this.run.tileJson;
     if (!raw) return null;
@@ -944,7 +944,7 @@ class RunResultView {
       run: `<div class="tf-table__cell-title"><i class="cmp-dot tone-${compareTone(index)}"></i>${escapeHtml(run.label)}</div>`
         + `<div class="tf-table__cell-sub tf-table__cell-sub--mono">${escapeHtml(shortId(run.runId))}</div>`,
       target: run.target,
-      backend: run.backend || '—',
+      backend: run.backend || '-',
       shots: String(Number(run.shots) || 0),
       duration: `${Number(run.durationMs) || 0} ms`,
       tvd: formatMetric(run.totalVariationDistance),
@@ -1028,7 +1028,7 @@ class RunResultView {
   }
 
   /// The "Wyjaśnij" switches are `tf-toggle`s, which answer the pointer AND the
-  /// keyboard with one `change` — so the toggle is followed there and not on a
+  /// keyboard with one `change` - so the toggle is followed there and not on a
   /// raw click, which a key press never produces.
   onChange(event) {
     if (this.disposed || !this.run) return;
@@ -1104,7 +1104,7 @@ function exportResultHtml(result) {
   </div>`;
 }
 
-const formatMetric = (value) => (value === null || value === undefined ? '—' : Number(value).toFixed(3));
+const formatMetric = (value) => (value === null || value === undefined ? '-' : Number(value).toFixed(3));
 
 /// The amplitude groups of a frame, in the shape `tf-state-bars` and
 /// `tf-qsphere` read (`amplitudeRows`' sparse `top` list).
@@ -1124,7 +1124,7 @@ function reducedMotion() {
 // The six result components ship English fallbacks only, exactly like
 // `tf-bloch-sphere`; the screen hands them its own translations. The key lists
 // mirror each component's DEFAULT_LABELS, so a key added there without one here
-// falls back to English — which is why they are enumerated and not derived.
+// falls back to English - which is why they are enumerated and not derived.
 
 const labelsFrom = (namespace, keys) => Object.fromEntries(keys.map((k) => [k, T(`${namespace}.${k}`)]));
 

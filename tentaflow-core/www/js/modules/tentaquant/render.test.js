@@ -3,7 +3,7 @@
 // Description: The three views actually paint under happy-dom, against a fake
 // screen: the laboratory grid (Q01), the laboratory dashboard (Q02) and the
 // project sections (Q03). What is asserted is what the mockups promise and the
-// wire can prove — the tiles, the KPI numbers, the three sections and, just as
+// wire can prove - the tiles, the KPI numbers, the three sections and, just as
 // importantly, the ABSENCE of the cards whose backend does not exist yet.
 // =============================================================================
 
@@ -83,7 +83,7 @@ function fakeScreen(over = {}) {
 const cleanup = () => { window.document.body.innerHTML = ''; };
 
 // ---------------------------------------------------------------------------
-// Q01 — laboratories
+// Q01 - laboratories
 // ---------------------------------------------------------------------------
 
 test('the laboratory grid draws one tile per instance plus the "new laboratory" tile', () => {
@@ -148,7 +148,7 @@ test('the "new laboratory" tile and its toolbar button both open the install rou
 });
 
 // ---------------------------------------------------------------------------
-// Q02 — laboratory dashboard
+// Q02 - laboratory dashboard
 // ---------------------------------------------------------------------------
 
 test('the dashboard shows the four counters LabOverview returns', () => {
@@ -186,7 +186,7 @@ test('a recent project row opens that project', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Q03 — projects
+// Q03 - projects
 // ---------------------------------------------------------------------------
 
 test('the projects tab renders the three sections with their cards', () => {
@@ -268,7 +268,7 @@ test('the footer summarises the three sections', () => {
 });
 
 // ---------------------------------------------------------------------------
-// List views (Q01, Q03) — cells and empty states
+// List views (Q01, Q03) - cells and empty states
 // ---------------------------------------------------------------------------
 
 test('list cells use the controls.css two-line classes, the only ones a tf-table shadow root adopts', () => {

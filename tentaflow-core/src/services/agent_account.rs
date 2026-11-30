@@ -1,15 +1,15 @@
-// ===== File: services/agent_account.rs — the one place a run's account is decided =====
+// ===== File: services/agent_account.rs - the one place a run's account is decided =====
 //
 // An agent that runs a CLI application does not carry an account: it carries an
 // account BINDING (`agents.runtime_json`, migration 156) that names one of two
 // modes. Resolving that binding into a concrete account, an engine and a node
-// is a single decision, made here, for every caller — the delegation node, the
-// console, a chat turn — so that "who ran this and on what" has exactly one
+// is a single decision, made here, for every caller - the delegation node, the
+// console, a chat turn - so that "who ran this and on what" has exactly one
 // answer to read back.
 //
 // The rule that shapes the whole file: a run never SWITCHES mode. `mode="user"`
 // means the account of whoever is running the agent, and when that user has no
-// account of their own for the engine the run is refused — not quietly served by
+// account of their own for the engine the run is refused - not quietly served by
 // a global account, and not quietly served by an API key. Falling back would
 // hand a user somebody else's subscription (or the organisation's key) while
 // telling them the opposite, and no amount of later logging would make that
@@ -19,7 +19,7 @@
 // Refusals are typed, and each one carries a code to the wire, so the console
 // can offer the ONE action that helps: connect an account, ask an
 // administrator, sign in again, or install the runtime on a node. The mapping is
-// not one to one — `AccountDisabled` is an access decision (relogging in cannot
+// not one to one - `AccountDisabled` is an access decision (relogging in cannot
 // undo it) and so reads as a grant denial, while a node that cannot hold the
 // account's current credential reads as a runtime problem. The plan names four
 // codes for what can be said about an ACCOUNT, and those four are the whole
@@ -95,7 +95,7 @@ pub enum AccountRefusal {
     NoAccountForUser { engine_id: String },
     /// The account exists but this principal may not use it.
     NotGranted { account_id: String },
-    /// The account has no usable credential — never signed in, or signed in
+    /// The account has no usable credential - never signed in, or signed in
     /// with a token that has since been revoked or rejected.
     CredentialMissing { account_id: String },
     /// An administrator took the account out of service.
@@ -108,7 +108,7 @@ pub enum AccountRefusal {
     /// decision can read: `provider_account_sessions` never replicates.
     SessionLimitReached {
         account_id: String,
-        /// `0` never reaches here — an account without a limit is admitted.
+        /// `0` never reaches here - an account without a limit is admitted.
         limit: i64,
         open: i64,
     },
@@ -134,8 +134,8 @@ impl AccountRefusal {
     /// `account_relogin_required`, `node_runtime_unavailable`) are what the
     /// resolver says about an ACCOUNT, and they are still the whole vocabulary
     /// of `resolve_run_account`. Two further names cover conditions that are not
-    /// about the account being available — a conversation another account
-    /// opened, and a session limit an operator set — because folding them into
+    /// about the account being available - a conversation another account
+    /// opened, and a session limit an operator set - because folding them into
     /// one of the four would offer the client an action that cannot help
     /// (connecting, signing in again, installing a runtime).
     pub fn code(&self) -> &'static str {
@@ -249,7 +249,7 @@ fn session_limit(db: &DbPool, account_id: &str, max_sessions: i64) -> Result<(),
 /// until the opened session is recorded.
 ///
 /// `resolve_run_account` checks the limit early so a refusal is cheap, but the
-/// session row it counts is only written after the bridge started the CLI —
+/// session row it counts is only written after the bridge started the CLI -
 /// seconds later. Runs that resolve concurrently would all pass that early check
 /// and all start, so the check that decides counts the starts still on their
 /// way as well as the recorded rows. A start is counted until its admission is
@@ -309,7 +309,7 @@ pub fn admit_session(db: &DbPool, account_id: &str) -> Result<SessionAdmission, 
 /// Resolves the account a run of `agent` may use, for `principal`, near
 /// `preferred_node`.
 ///
-/// `preferred_node` is the node the caller would like to run on — the node of
+/// `preferred_node` is the node the caller would like to run on - the node of
 /// the workspace session, say. It is honoured when that node can run the engine
 /// and otherwise reported as `EngineNotInstalled` rather than silently replaced,
 /// because a caller that named a node has a reason to; passing `None` asks for
@@ -376,8 +376,8 @@ pub fn resolve_run_account(
 
     // A03's optional limit (§2.5), off unless an operator set one: `0` is "no
     // limit", which is what every account said before the column existed. What
-    // is counted is the sessions THIS node has open on the account — the rows
-    // `CliBridge::open` writes and `close` deletes — because that is the state a
+    // is counted is the sessions THIS node has open on the account - the rows
+    // `CliBridge::open` writes and `close` deletes - because that is the state a
     // per-node admission decision can see; the table never replicates.
     session_limit(db, &account.account_id, account.max_sessions)?;
 
@@ -398,17 +398,17 @@ pub fn resolve_run_account(
     })
 }
 
-/// What the console needs to SAY about the account an agent names — for the
+/// What the console needs to SAY about the account an agent names - for the
 /// chip on a run (C02) and for the question a refused run raises (C01).
 ///
 /// Deliberately not a `ResolvedAccount`: this is read without deciding whether
-/// the run may use the account, so it exists even when the resolution FAILS —
+/// the run may use the account, so it exists even when the resolution FAILS -
 /// which is exactly the case that has to be described to the person who can fix
 /// it. No node, no credential and no grant are consulted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountLabel {
     /// The account the binding points at, when one can be named. `None` for
-    /// `mode="user"` with no account of that user's own for the engine — the
+    /// `mode="user"` with no account of that user's own for the engine - the
     /// state C01 asks the person to leave.
     pub account_id: Option<String>,
     pub account_name: Option<String>,
@@ -461,7 +461,7 @@ pub fn describe_agent_account(
 /// The account named by `mode="global"`: it must exist, run the SAME engine the
 /// agent claims, be a global account, and be granted to the principal.
 ///
-/// Each of those is a refusal with the same code — to a user they are all "you
+/// Each of those is a refusal with the same code - to a user they are all "you
 /// may not use this account", and the reason belongs in the log, not in a
 /// message the console would have to translate five ways.
 fn global_account(
@@ -496,7 +496,7 @@ fn global_account(
 
 /// The account named by `mode="user"`: the principal's OWN, for this engine.
 ///
-/// Never a granted global account, however many of those the user may use —
+/// Never a granted global account, however many of those the user may use -
 /// that is the fallback this mode exists to forbid.
 fn user_account(
     db: &DbPool,
@@ -519,12 +519,12 @@ fn user_account(
     match accounts.len() {
         0 => Err(missing()),
         1 => Ok(accounts.remove(0)),
-        // Several accounts for one engine is legal — a work subscription and a
+        // Several accounts for one engine is legal - a work subscription and a
         // personal one. Migration 156 has no `is_default` column, so the tie is
         // broken by the only fact that expresses an intent: the account this
         // user ran most recently. The others stay reachable by naming them,
         // which is what an agent bound `mode="global"` to one's own account
-        // does not do — a personal account is not assignable, and the deliberate
+        // does not do - a personal account is not assignable, and the deliberate
         // way to pick one is to keep it as the last used.
         _ => {
             let last_used = store::last_used_by_user(db, user_id).map_err(registry)?;
@@ -713,7 +713,7 @@ mod tests {
     }
 
     /// A node the operator enrolled in the account fleet, with the engine
-    /// installed — the two rows the materializer writes on a receiving node.
+    /// installed - the two rows the materializer writes on a receiving node.
     fn node(db: &DbPool, node_id: &str, engine: &str) {
         let conn = db.write().unwrap();
         conn.execute(
@@ -819,7 +819,7 @@ mod tests {
         node(&db, "node-a", "codex");
 
         // The same agent, bound global, proves the account and the node are
-        // usable — so the refusal below is about the MODE and nothing else.
+        // usable - so the refusal below is about the MODE and nothing else.
         resolve_run_account(
             &db,
             &cli_agent("codex", r#"{"mode":"global","account_id":"acc-global"}"#),
@@ -1120,7 +1120,7 @@ mod tests {
         );
 
         // Now the only node that can run the engine is the one whose last
-        // materialization failed — there is nothing left to fall back to.
+        // materialization failed - there is nothing left to fall back to.
         db.write()
             .unwrap()
             .execute(
@@ -1246,7 +1246,7 @@ mod tests {
     }
 
     /// Several accounts for one engine are legal, and the tie is broken by the
-    /// one the user ran most recently — not by an invented `is_default`.
+    /// one the user ran most recently - not by an invented `is_default`.
     #[test]
     fn the_most_recently_used_personal_account_is_the_one_a_user_binding_takes() {
         let db = db();
@@ -1315,12 +1315,12 @@ mod tests {
 
     /// A03's optional limit (§2.5).
     ///
-    /// The two accounts here differ in ONE thing — whether somebody set a
-    /// limit — and carry the same open sessions, so what the test can tell
+    /// The two accounts here differ in ONE thing - whether somebody set a
+    /// limit - and carry the same open sessions, so what the test can tell
     /// apart is the column and not the session table: the limited account is
     /// refused with its own code, and the account nobody limited resolves
     /// exactly as it did before the column existed. Setting the limit back to 0
-    /// is what removes it, and the value that leaves it alone is `None` — two
+    /// is what removes it, and the value that leaves it alone is `None` - two
     /// different things, which is why the update carries `Option<i64>` and not
     /// "0 means do not touch".
     #[test]
@@ -1349,7 +1349,7 @@ mod tests {
         open_session(&db, "acc-open", "sess-1");
 
         // Nobody set a limit on `acc-open`, so one open session means nothing
-        // to it — the behaviour of every account before this column existed.
+        // to it - the behaviour of every account before this column existed.
         let open = resolve_run_account(
             &db,
             &cli_agent(
@@ -1410,7 +1410,7 @@ mod tests {
 
     /// Two runs that both passed the early check race to the bridge; the
     /// admission that decides counts the one still starting, so only as many
-    /// get through as the limit allows — and a failed start gives its place back.
+    /// get through as the limit allows - and a failed start gives its place back.
     #[test]
     fn concurrent_starts_cannot_overshoot_the_session_limit() {
         let db = db();

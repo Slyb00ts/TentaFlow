@@ -11,7 +11,7 @@ When to use:
 - User explicitly asks to remember something
 - User states a preference or fact about themselves
 - Important decision is made in conversation
-- User corrects AI — store the correction
+- User corrects AI - store the correction
 
 TOON examples:
 - `@memory.memory_store|layer=user|fact=User prefers Rust over Python`
@@ -19,9 +19,9 @@ TOON examples:
 - `@memory.memory_store|layer=global|fact=TentaFlow uses WASM sandboxing for addons`
 
 Parameters:
-- **fact*** — the information to store
-- **layer** — global, project, user, conversation (default: auto-detect)
-- **tags** — comma-separated tags for categorization
+- **fact*** - the information to store
+- **layer** - global, project, user, conversation (default: auto-detect)
+- **tags** - comma-separated tags for categorization
 
 ### memory.memory_recall
 Recall relevant memories for a given context or query.
@@ -38,9 +38,9 @@ TOON examples:
 - `@memory.memory_recall|query=authentication decisions|layers=project`
 
 Parameters:
-- **query*** — what to search for
-- **layers** — which layers to search (default: all)
-- **limit** — max results (default: 10)
+- **query*** - what to search for
+- **layers** - which layers to search (default: all)
+- **limit** - max results (default: 10)
 
 ### memory.memory_search
 Search memories by semantic similarity.
@@ -54,10 +54,10 @@ TOON examples:
 - `@memory.memory_search|query=deployment pipeline|layers=project`
 
 Parameters:
-- **query*** — search query
-- **layers** — which layers (default: all)
-- **type** — fact, decision, correction, preference (default: all)
-- **limit** — max results (default: 10)
+- **query*** - search query
+- **layers** - which layers (default: all)
+- **type** - fact, decision, correction, preference (default: all)
+- **limit** - max results (default: 10)
 
 ### memory.memory_forget
 Remove a specific memory.
@@ -71,8 +71,8 @@ TOON examples:
 - `@memory.memory_forget|node_id=12345`
 
 Parameters:
-- **query** — what to forget (semantic search)
-- **node_id** — specific node ID to remove
+- **query** - what to forget (semantic search)
+- **node_id** - specific node ID to remove
 
 ### memory.memory_correct
 Correct a wrong memory with the right information.
@@ -85,9 +85,9 @@ TOON examples:
 - `@memory.memory_correct|wrong=We use MySQL|correct=We use PostgreSQL 16|source=user_correction`
 
 Parameters:
-- **wrong*** — the incorrect fact
-- **correct*** — the correct fact
-- **source** — user_correction, fact_update (default: user_correction)
+- **wrong*** - the incorrect fact
+- **correct*** - the correct fact
+- **source** - user_correction, fact_update (default: user_correction)
 
 ### memory.memory_summarize
 Generate or retrieve a summary of conversation or topic.
@@ -102,8 +102,8 @@ TOON examples:
 - `@memory.memory_summarize|topic=authentication implementation`
 
 Parameters:
-- **conversation_id** — conversation to summarize (default: current)
-- **topic** — summarize by topic across conversations
+- **conversation_id** - conversation to summarize (default: current)
+- **topic** - summarize by topic across conversations
 
 ### memory.memory_graph_query
 Query the knowledge graph for related facts and connections.
@@ -118,9 +118,9 @@ TOON examples:
 - `@memory.memory_graph_query|node=auth system|relations=Requires,Causes`
 
 Parameters:
-- **node*** — starting concept
-- **depth** — how many hops (default: 2, max: 3)
-- **relations** — filter by relation types
+- **node*** - starting concept
+- **depth** - how many hops (default: 2, max: 3)
+- **relations** - filter by relation types
 
 ### memory.memory_status
 Show memory statistics and health.
@@ -134,7 +134,7 @@ TOON examples:
 - `@memory.memory_status|layer=project`
 
 Parameters:
-- **layer** — specific layer (default: all)
+- **layer** - specific layer (default: all)
 
 ## Scenarios
 
@@ -157,9 +157,9 @@ Parameters:
 ```
 
 ## Notes
-- Memory recall is automatic before every LLM response — no need to call explicitly
+- Memory recall is automatic before every LLM response - no need to call explicitly
 - User corrections have highest priority and are always included in context
-- Conversation layer is temporary — important facts promoted to User/Project during REM
+- Conversation layer is temporary - important facts promoted to User/Project during REM
 - REM consolidation runs every hour in background
-- Graph queries are fast (<5ms) — use them for relationship exploration
-- Vector search is semantic — works across languages
+- Graph queries are fast (<5ms) - use them for relationship exploration
+- Vector search is semantic - works across languages

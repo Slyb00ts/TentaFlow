@@ -1,14 +1,14 @@
 # =============================================================================
 # Plik: prefill_wmma.mojo
 # Opis: Flash attention prefillu na jednostce macierzowej, KV f16. `head_dim`
-#       jest PARAMETREM KOMPILACJI, nie stala modulu — kazdy model ma swoje.
+#       jest PARAMETREM KOMPILACJI, nie stala modulu - kazdy model ma swoje.
 #       Q·Kᵀ i P·V liczy WMMA 16x16x16 zamiast iloczynów skalarnych na linię.
 # Przykład: attn_prefill_wmma_hd128(out, q, k, v, page_table, ...)
 # =============================================================================
 #
 # Dlaczego osobny kernel, a nie `comptime if` w `attn_prefill`: tamten trzyma
 # JEDEN klucz na linię i liczy pełny iloczyn 128-elementowy, a WMMA liczy kafel
-# 16x16 naraz. Różni się cały rozkład pracy między liniami, a nie instrukcja —
+# 16x16 naraz. Różni się cały rozkład pracy między liniami, a nie instrukcja -
 # tego nie da się schować za rozgałęzieniem.
 #
 # UKŁADY, na których to stoi (zmierzone na karcie, patrz `arch_wmma.mojo`):
@@ -18,7 +18,7 @@
 #
 # Stąd jedyna nieoczywistość: wynik Q·Kᵀ wychodzi w układzie D (zapytanie
 # rozrzucone po `e`), a mnożenie P·V potrzebuje P w układzie A (zapytanie w
-# `lane%16`). Przejście między nimi idzie przez pamięć współdzieloną — 512 B na
+# `lane%16`). Przejście między nimi idzie przez pamięć współdzieloną - 512 B na
 # falę, czyli koszt pomijalny wobec kafla.
 
 from std.gpu import block_dim, block_idx, thread_idx
@@ -149,7 +149,7 @@ def attn_prefill_wmma_impl[HD: Int](
 
         # Maksimum i suma PO WIERSZU, czyli po 16 liniach tej samej połowy fali.
         # Wiersz kafla lezy w 16 liniach tej samej polowy fali, wiec redukcja
-        # idzie motylkiem po maskach 1,2,4,8 — nigdy nie przekracza polowy.
+        # idzie motylkiem po maskach 1,2,4,8 - nigdy nie przekracza polowy.
         var rmax = sc
         comptime for e in range(8):
             var v = sc[e]
@@ -177,7 +177,7 @@ def attn_prefill_wmma_impl[HD: Int](
         comptime for c in range(CHUNKS):
             acc[c] = acc[c] * rescale
 
-        # P wychodzi w układzie D, a mnożenie P·V potrzebuje go w układzie A —
+        # P wychodzi w układzie D, a mnożenie P·V potrzebuje go w układzie A -
         # przejście idzie przez pamięć współdzieloną tej fali.
         barrier()
         pw = ps + wid * TILE * TILE
@@ -209,7 +209,7 @@ def attn_prefill_wmma_impl[HD: Int](
 
 # `head_dim` NALEZY DO MODELU, nie do kernela. Instancje sa tu jawne, a launcher
 # wybiera je po `params.head_dim`, wiec dolozenie kolejnego ksztaltu to dopisanie
-# aliasu i wpisu w katalogu — nie edycja stalej, ktora zepsulaby pozostale modele.
+# aliasu i wpisu w katalogu - nie edycja stalej, ktora zepsulaby pozostale modele.
 # Bielik i Mistral maja 128, ThinkingCap-Qwen3.6-27B ma 256.
 comptime attn_prefill_wmma_hd128 = attn_prefill_wmma_impl[128]
 comptime attn_prefill_wmma_hd256 = attn_prefill_wmma_impl[256]
@@ -232,7 +232,7 @@ def attn_prefill_wmma_pos_impl[HD: Int](
 
     Prefill layer-major trzyma długość sekwencji w buforze GPU, bo chunk rusza
     zanim host pozna jej wartość. Odczyt jest skalarny i jednakowy dla całego
-    bloku, więc kompilator trzyma go w rejestrze skalarnym — kafel pracuje bez
+    bloku, więc kompilator trzyma go w rejestrze skalarnym - kafel pracuje bez
     zmian.
     """
     attn_prefill_wmma_impl[HD](

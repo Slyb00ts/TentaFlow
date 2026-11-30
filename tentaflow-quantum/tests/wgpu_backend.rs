@@ -1,9 +1,9 @@
-// ===== File: tests/wgpu_backend.rs — the GPU state-vector backend against the CPU one =====
+// ===== File: tests/wgpu_backend.rs - the GPU state-vector backend against the CPU one =====
 //
 // Plan 6.3 asks for one number from this backend: the same state as the CPU to
 // 1e-5 on the golden set. Everything here is that comparison, on circuits the
 // rest of the suite already trusts (Bell, GHZ, QFT, teleportation, random
-// Clifford and random parametric), plus the paths only a device has — the split
+// Clifford and random parametric), plus the paths only a device has - the split
 // across storage buffers, collapse on the device and sampling from a prefix
 // reduction.
 //
@@ -37,7 +37,7 @@ macro_rules! gpu_or_skip {
         match adapter_report() {
             Ok(report) => report,
             Err(reason) => {
-                eprintln!("SKIPPED: this machine has no usable GPU adapter — {reason}");
+                eprintln!("SKIPPED: this machine has no usable GPU adapter - {reason}");
                 return;
             }
         }
@@ -94,7 +94,7 @@ c[2] = measure q[2];
 "#;
 
 /// Apply a unitary circuit straight to a backend, so a test can drive a backend
-/// the public entry points cannot build — a forced shard split, for instance.
+/// the public entry points cannot build - a forced shard split, for instance.
 fn apply_circuit(backend: &mut dyn Backend, circuit: &Circuit) {
     for step in fuse(&compile(circuit).expect("the circuit compiles")) {
         match step.instruction {
@@ -252,7 +252,7 @@ fn random_clifford_circuits_match_the_cpu() {
 /// `Backend::apply` takes a SLICE so a device can submit one command buffer for
 /// a whole run of gates. Every dispatch in that submission writes the buffer the
 /// next one reads, so this is where a missing barrier between them would show
-/// up — and the scheduler, which submits one gate at a time, would never find
+/// up - and the scheduler, which submits one gate at a time, would never find
 /// it.
 #[test]
 fn a_batch_of_gates_equals_the_same_gates_one_at_a_time() {
@@ -368,7 +368,7 @@ fn sampling_reproduces_the_probability_vector() {
     }
 
     // The shot stream is the caller's, so the same seed on the two devices need
-    // not give the same shots — but the distribution it is drawn from has to be
+    // not give the same shots - but the distribution it is drawn from has to be
     // the same one, which is what this checks.
     let shots = 200_000usize;
     let mut draws: Vec<f64> = (0..shots)

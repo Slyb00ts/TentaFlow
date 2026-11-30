@@ -1,4 +1,4 @@
-// ===== File: tests/gate_algebra.rs — gate matrices, adjoints, powers and single-qubit fusion =====
+// ===== File: tests/gate_algebra.rs - gate matrices, adjoints, powers and single-qubit fusion =====
 
 mod common;
 

@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>CRM — AI chat + confirm (C11)</title>
+<title>CRM - AI chat + confirm (C11)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -60,12 +60,12 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>CRM — AI chat sidebar + confirm dialog (C11)</h1>
+  <h1>CRM - AI chat sidebar + confirm dialog (C11)</h1>
   <p class="lead">
     Pokazuje cały loop AI Action Broker. Lewa kolumna to normalny app-shell CRM. Prawa kolumna to <strong>kontekstowy chat AI</strong>
-    — wie że jestem w fazie Oferta, że właśnie patrzę na deal VW Poznań, że mam 7 spraw w inboxie.
+    - wie że jestem w fazie Oferta, że właśnie patrzę na deal VW Poznań, że mam 7 spraw w inboxie.
     Handlowiec pisze instrukcję, AI woła Tool Broker → broker pokazuje <strong>confirm dialog z diffem</strong> → klik → akcja zapisana + audit log.
-    <strong>LLM nigdy nie pisze do bazy bezpośrednio</strong> — zawsze przez broker z grants i confirm.
+    <strong>LLM nigdy nie pisze do bazy bezpośrednio</strong> - zawsze przez broker z grants i confirm.
   </p>
   <div class="rules">
     <div class="rule"><h3>Tryby AI</h3><p><code>suggest</code> = inline sugestia bez confirm. <code>draft</code> = przygotowuje treść, jedno kliknięcie do akcji. <code>act</code> = mutuje dane → zawsze diff + confirm.</p></div>
@@ -127,7 +127,7 @@
     </div>
   </aside>
 
-      <!-- MAIN — deal in background -->
+      <!-- MAIN - deal in background -->
       <main class="addon-main" style="opacity:0.55;filter:saturate(0.7);">
 
 <div class="addon-topbar">
@@ -156,7 +156,7 @@
           <div class="flex align-center gap-md">
             <div class="av xl company">VW</div>
             <div>
-              <div style="font-size:18px;font-weight:800;">Volkswagen Poznań — Wdrożenie ERP fleet</div>
+              <div style="font-size:18px;font-weight:800;">Volkswagen Poznań - Wdrożenie ERP fleet</div>
               <div class="text-sm text-3">DEAL-2026-0184 · faza Oferta · 480 000 PLN</div>
             </div>
             <div style="margin-left:auto;text-align:right;">
@@ -180,7 +180,7 @@
         </div>
       </main>
 
-      <!-- RIGHT — AI CHAT PANEL (sticky) -->
+      <!-- RIGHT - AI CHAT PANEL (sticky) -->
       <aside style="background:var(--bg-2);border-left:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;position:relative;">
 
         <div class="ai-head" style="border-bottom:1px solid var(--border);">
@@ -205,7 +205,7 @@
           <div class="ai-msg bot">
             <div class="av sm indigo">AI</div>
             <div class="bub">
-              <div class="text-xs text-3" style="margin-bottom:6px;">3 kroki — pierwszy wymaga potwierdzenia, drugi to draft, trzeci zaproponuję.</div>
+              <div class="text-xs text-3" style="margin-bottom:6px;">3 kroki - pierwszy wymaga potwierdzenia, drugi to draft, trzeci zaproponuję.</div>
               <div style="font-size:11px;color:var(--text-3);background:var(--bg);border-left:2px solid var(--accent-1);padding:6px 9px;border-radius:0 4px 4px 0;font-family:ui-monospace,monospace;line-height:1.7;">
                 ✓ <code>billing.find_cost</code>(invoice_number=FV/2026/05/00187) → znaleziono<br>
                 ✓ <code>crm.read_deal</code>(id=DEAL-2026-0184) → wczytano<br>
@@ -217,7 +217,7 @@
 
           <!-- CONFIRM DIALOG inline (act mode) -->
           <div class="diff-card" style="background:var(--bg);border-color:var(--warning);border-left:3px solid var(--warning);">
-            <h4 style="color:var(--warning)"><svg class="icon"><use href="#i-shield"/></svg>Confirm — mutacja danych</h4>
+            <h4 style="color:var(--warning)"><svg class="icon"><use href="#i-shield"/></svg>Confirm - mutacja danych</h4>
             <div class="text-xs text-3" style="margin-bottom:8px;">
               Narzędzie <code>billing.attach_cost_to_deal</code> · risk: mutating · wymagane grants: <code>crm.deal.write</code> + <code>billing.cost.read</code>
             </div>
@@ -239,15 +239,15 @@
           <div class="ai-msg bot">
             <div class="av sm indigo">AI</div>
             <div class="bub">
-              <div style="margin-bottom:6px;"><strong>Draft maila do Magdy</strong> — gotowy, kliknij żeby wysłać:</div>
+              <div style="margin-bottom:6px;"><strong>Draft maila do Magdy</strong> - gotowy, kliknij żeby wysłać:</div>
               <div style="font-size:12px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;line-height:1.6;">
                 <div class="text-xs text-3" style="margin-bottom:4px;">Do: <strong style="color:var(--text-2)">m.wisniewska@vw-poznan.pl</strong> · Temat: <strong style="color:var(--text-2)">Podsumowanie demo + odpowiedź na 3 obiekcje</strong></div>
                 <div style="color:var(--text-2);">
                   Pani Magdo,<br><br>
                   Dziękuję za wczorajsze spotkanie. Wracam z propozycją odpowiedzi na 3 obiekcje:<br><br>
-                  <strong>1. Cena vs Comarch</strong> — moduł fleet ma o 22% więcej funkcji raportowych (porównanie w załączniku).<br>
-                  <strong>2. Wyłączenie modułu CRM</strong> — możemy wystawić ofertę bez CRM, oszczędność 47 000 PLN.<br>
-                  <strong>3. Termin 4 mc.</strong> — proponujemy podejście fazowe: fleet w 3 mc, warsztaty w +2 mc.<br><br>
+                  <strong>1. Cena vs Comarch</strong> - moduł fleet ma o 22% więcej funkcji raportowych (porównanie w załączniku).<br>
+                  <strong>2. Wyłączenie modułu CRM</strong> - możemy wystawić ofertę bez CRM, oszczędność 47 000 PLN.<br>
+                  <strong>3. Termin 4 mc.</strong> - proponujemy podejście fazowe: fleet w 3 mc, warsztaty w +2 mc.<br><br>
                   Pozdrawiam, Anna
                 </div>
               </div>

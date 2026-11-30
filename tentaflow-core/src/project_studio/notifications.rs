@@ -1,6 +1,6 @@
-// ===== File: project_studio/notifications.rs — personal notifications (central projects.db) =====
+// ===== File: project_studio/notifications.rs - personal notifications (central projects.db) =====
 //
-// Rows live in the CENTRAL registry (`notifications` table, schema V1) —
+// Rows live in the CENTRAL registry (`notifications` table, schema V1) -
 // notifications outlive per-project databases and the bell endpoint has no
 // project scope. PRIVACY INVARIANT: every read/write here filters by the
 // authenticated `user_id`; the push event is additionally filtered per

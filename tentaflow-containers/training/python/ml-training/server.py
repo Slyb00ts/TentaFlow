@@ -48,7 +48,7 @@ os.makedirs(ARTIFACTS_ROOT, exist_ok=True)
 
 # Paski postępu tqdm (Trainer ORAZ datasets.map) piszą na stderr. Gdy supervisor
 # zamknie/zapcha pipe → BrokenPipeError ubija trening na etapie _prepare_dataset.
-# Wyłączamy je globalnie — postęp i loss raportujemy przez TrainerCallback do /status.
+# Wyłączamy je globalnie - postęp i loss raportujemy przez TrainerCallback do /status.
 os.environ.setdefault("TQDM_DISABLE", "1")
 os.environ.setdefault("HF_DATASETS_DISABLE_PROGRESS_BARS", "1")
 try:
@@ -57,17 +57,17 @@ try:
 except Exception:
     pass
 
-# Zdalny kod modelu (custom architektury z HF) jest wyłączony domyślnie — to
+# Zdalny kod modelu (custom architektury z HF) jest wyłączony domyślnie - to
 # wykonywanie cudzego Pythona przy ładowaniu wag. Włącz świadomie przez env.
 ALLOW_REMOTE_CODE = os.environ.get("ALLOW_REMOTE_CODE") == "1"
 
 # Stan jobów żyje w pamięci procesu. Artefakty (adapter / merged model) lądują
 # na dysku w `output_dir` (montowany wolumen), więc przeżywają restart serwera,
-# ale metadane statusu nie — to świadomy wybór (job to byt runtime, nie trwały).
+# ale metadane statusu nie - to świadomy wybór (job to byt runtime, nie trwały).
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()
 
-# Jeden trening naraz na proces. Trening LLM wysyca GPU/RAM — równoległe joby
+# Jeden trening naraz na proces. Trening LLM wysyca GPU/RAM - równoległe joby
 # kończą się OOM. Slot jest zwalniany przez serwer gdy proces workera kończy się.
 _TRAIN_SLOT = threading.Semaphore(1)
 
@@ -80,7 +80,7 @@ _CANCEL_GRACE_S = 30
 _PROCS: dict[str, dict[str, Any]] = {}
 
 # Ustawiane TYLKO w trybie workera (podproces torchrun). W trybie serwera puste.
-# Worker pisze snapshot statusu do pliku — ranga > 0 nic nie pisze (jeden plik).
+# Worker pisze snapshot statusu do pliku - ranga > 0 nic nie pisze (jeden plik).
 _STATUS_FILE: Optional[str] = None
 _RANK = int(os.environ.get("RANK", "0"))
 _LOCAL_RANK = int(os.environ.get("LOCAL_RANK", "0"))
@@ -109,7 +109,7 @@ _QUANTIZE_OUTTYPES = {
     "q5_k_m": "Q5_K_M",
     "q6_k": "Q6_K",
 }
-# Eksport MLX/safetensors: scalony model HF (LoRA→base) bez konwersji GGUF —
+# Eksport MLX/safetensors: scalony model HF (LoRA→base) bez konwersji GGUF -
 # silnik MLX na Apple ładuje go wprost.
 _SAFETENSORS_OUTTYPES = ("mlx", "safetensors")
 _ALLOWED_OUTTYPES = _CONVERT_OUTTYPES + tuple(_QUANTIZE_OUTTYPES) + _SAFETENSORS_OUTTYPES
@@ -201,7 +201,7 @@ class JobState:
     error: Optional[str] = None
     output_dir: str = ""
     artifact_path: Optional[str] = None
-    # Żądanie anulowania (`POST /cancel/{job_id}`) — reaper wie, że rc procesu
+    # Żądanie anulowania (`POST /cancel/{job_id}`) - reaper wie, że rc procesu
     # torchrun opisuje ubicie, nie awarię.
     cancel_requested: bool = False
 
@@ -297,7 +297,7 @@ def _update(job_id: str, **changes: Any) -> None:
             setattr(st, key, value)
         snap = st.snapshot()
     # W trybie workera flush snapshotu do pliku statusu (czyta go serwer). Tylko
-    # ranga 0 pisze — pozostałe procesy DDP liczą to samo, jeden plik wystarcza.
+    # ranga 0 pisze - pozostałe procesy DDP liczą to samo, jeden plik wystarcza.
     if _STATUS_FILE and _RANK == 0:
         try:
             tmp = f"{_STATUS_FILE}.tmp"
@@ -341,7 +341,7 @@ def _format_record(record: dict[str, Any], tokenizer) -> str:  # noqa: ANN001
     """Sprowadza heterogeniczny rekord do pojedynczego stringa treningowego.
 
     Obsługiwane kształty: {text}, {prompt,response}, {messages:[{role,content}]}.
-    Dla `messages` używamy chat template tokenizera, gdy jest dostępny — inaczej
+    Dla `messages` używamy chat template tokenizera, gdy jest dostępny - inaczej
     spłaszczamy do "role: content". To samo formatowanie stosuje się do SFT.
     """
     if "text" in record:
@@ -355,7 +355,7 @@ def _format_record(record: dict[str, Any], tokenizer) -> str:  # noqa: ANN001
             )
         return "\n".join(f"{m.get('role', '')}: {m.get('content', '')}" for m in messages)
 
-    # prompt+response ORAZ question+answer (format datasetu destylacji ML Studio) —
+    # prompt+response ORAZ question+answer (format datasetu destylacji ML Studio) -
     # oba mapuja sie na pare user/assistant (chat template gdy dostepny).
     pr_keys = ("prompt", "response") if ("prompt" in record and "response" in record) else None
     if pr_keys is None and "question" in record and "answer" in record:
@@ -410,14 +410,14 @@ def _load_tokenizer(base_model: str):  # noqa: ANN001
     tokenizer = AutoTokenizer.from_pretrained(
         base_model, trust_remote_code=ALLOW_REMOTE_CODE
     )
-    # Qwen/Llama często nie mają pad_token — bez tego collator/padding pada.
+    # Qwen/Llama często nie mają pad_token - bez tego collator/padding pada.
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     return tokenizer
 
 
 def _attn_impl() -> str:
-    """Flash Attention 2 gdy pakiet `flash_attn` jest dostępny — inaczej `sdpa`
+    """Flash Attention 2 gdy pakiet `flash_attn` jest dostępny - inaczej `sdpa`
     (wbudowany w PyTorch fused attention, też szybki). FA2 wymaga GPU bf16/fp16."""
     if not torch.cuda.is_available():
         return "eager"
@@ -596,7 +596,7 @@ def _to_messages(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_kd(req: TrainRequest, job_id: str) -> str:
-    """Knowledge distillation (GKD) — student uczy się rozkładu nauczyciela.
+    """Knowledge distillation (GKD) - student uczy się rozkładu nauczyciela.
     Student = base_model (+LoRA/QLoRA); teacher = req.teacher_model (większy)."""
     from trl import GKDConfig, GKDTrainer
 
@@ -744,11 +744,11 @@ def _update_export(export_id: str, **changes: Any) -> None:
 def _resolve_base_path(base_model: str) -> str:
     """Zwraca lokalną ścieżkę modelu bazowego dla konwertera.
 
-    Najpierw próbuje `from_pretrained(base_model)` (jak trening — model jest w
+    Najpierw próbuje `from_pretrained(base_model)` (jak trening - model jest w
     cache HF_HOME, więc to działa offline). Gdy się nie uda, rozwija repo-id przez
     `snapshot_download(local_files_only=True)` i zwraca ścieżkę katalogu. Sam
     `base_model` (repo-id lub katalog) jest zwracany, bo `from_pretrained` go
-    przyjmuje — pełną ścieżkę zwracamy tylko gdy fallback był konieczny.
+    przyjmuje - pełną ścieżkę zwracamy tylko gdy fallback był konieczny.
     """
     try:
         AutoModelForCausalLM.from_pretrained(
@@ -763,10 +763,10 @@ def _resolve_base_path(base_model: str) -> str:
 
 def _export_worker(req: ExportRequest, export_id: str) -> None:
     # Slot eksportu trzymamy przez całą operację (merge model w RAM) i zwalniamy
-    # w finally — niezależnie od wyniku, żeby nie zablokować kolejnych eksportów.
+    # w finally - niezależnie od wyniku, żeby nie zablokować kolejnych eksportów.
     work: Optional[str] = None
     # Eksport MLX/safetensors: silnik MLX (Apple) ładuje model w formacie HF
-    # safetensors WPROST — nie potrzeba konwersji GGUF ani narzędzi llama.cpp.
+    # safetensors WPROST - nie potrzeba konwersji GGUF ani narzędzi llama.cpp.
     # Produkujemy scalony (LoRA→base) model safetensors i zwracamy KATALOG.
     is_safetensors = req.outtype in _SAFETENSORS_OUTTYPES
     try:
@@ -857,7 +857,7 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
             quant_bin = _find_quantize_bin()
             if quant_bin is None:
                 raise RuntimeError(
-                    "llama-quantize niedostępny — zbuduj go (cmake --target "
+                    "llama-quantize niedostępny - zbuduj go (cmake --target "
                     "llama-quantize) lub ustaw LLAMA_QUANTIZE_BIN; f16/q8_0 nie "
                     "wymagają binarki"
                 )
@@ -866,7 +866,7 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
                 capture_output=True,
                 text=True,
             )
-            # Sprzątamy pośredni f16 niezależnie od wyniku — bywa duży (~1 GB).
+            # Sprzątamy pośredni f16 niezależnie od wyniku - bywa duży (~1 GB).
             try:
                 os.remove(convert_path)
             except OSError:
@@ -954,7 +954,7 @@ def _build_torchrun_cmd(
 ) -> list[str]:
     """Buduje komendę torchrun: single-node (--standalone) lub multi-node
     (--nnodes/--node-rank/--rdzv-endpoint c10d) dla treningu rozproszonego.
-    Non-CUDA (macOS MPS / CPU): brak GPU/DDP — worker leci BEZPOSREDNIO (single-
+    Non-CUDA (macOS MPS / CPU): brak GPU/DDP - worker leci BEZPOSREDNIO (single-
     process), bo torch.distributed.run zaklada wielo-GPU i psuje sie na MPS/CPU."""
     if _DEVICE != "cuda":
         return [
@@ -971,7 +971,7 @@ def _build_torchrun_cmd(
         if not d.master_addr:
             raise ValueError("dist.master_addr wymagany dla nnodes>1")
         # rdzv-id MUSI być wspólny między węzłami (run_id), nie lokalny job_id.
-        # Walidacja: tylko [A-Za-z0-9._-], max 128 — chroni torchrun/log przed
+        # Walidacja: tylko [A-Za-z0-9._-], max 128 - chroni torchrun/log przed
         # śmieciowym/wstrzykniętym wejściem (rdzv_id bywa z zewnątrz).
         rdzv_id = d.rdzv_id or job_id
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", rdzv_id or ""):
@@ -1034,7 +1034,7 @@ def _reap_train(job_id: str) -> None:
             if snap:
                 _apply_snapshot(st, snap)
             if st.cancel_requested:
-                # Proces ubity na żądanie — jego rc/log nie opisuje awarii.
+                # Proces ubity na żądanie - jego rc/log nie opisuje awarii.
                 st.status = "cancelled"
                 st.error = None
             elif st.status == "running":
@@ -1055,7 +1055,7 @@ def train(req: TrainRequest) -> dict[str, Any]:
     if req.objective == "kd" and not (req.teacher_model or "").strip():
         raise HTTPException(400, "objective 'kd' requires 'teacher_model'")
 
-    # Walidacja wejścia PRZED zajęciem slotu/utworzeniem joba — błędne żądanie
+    # Walidacja wejścia PRZED zajęciem slotu/utworzeniem joba - błędne żądanie
     # nie może uruchomić treningu ani zablokować kolejki.
     try:
         _validate_base_model(req.base_model)
@@ -1135,7 +1135,7 @@ def status(job_id: str) -> dict[str, Any]:
         info = _PROCS.get(job_id)
         if st is None:
             raise HTTPException(404, f"unknown job: {job_id}")
-        # Status pisze ranga 0 do pliku — wczytaj najświeższy snapshot. Po statusie
+        # Status pisze ranga 0 do pliku - wczytaj najświeższy snapshot. Po statusie
         # terminalnym (ustawia go reaper) plik nie ma już nic do powiedzenia i nie
         # może cofnąć joba do `running`.
         if info and st.status == "running":
@@ -1153,7 +1153,7 @@ def status(job_id: str) -> dict[str, Any]:
 
 @app.post("/cancel/{job_id}")
 def cancel(job_id: str) -> dict[str, Any]:
-    """Ubija proces torchrun treningu. To jedyny pewny sposób zwolnienia GPU —
+    """Ubija proces torchrun treningu. To jedyny pewny sposób zwolnienia GPU -
     trening biegnie w osobnym procesie (ew. wielu rangach), więc kooperacyjna flaga
     w serwerze nic by nie dała. `SIGTERM`, a po `_CANCEL_GRACE_S` `SIGKILL`; reaper
     zamyka job jako `cancelled`. Job już zakończony wraca z `cancelled: false`."""
@@ -1224,7 +1224,7 @@ def export(req: ExportRequest) -> dict[str, Any]:
         )
         thread.start()
     except BaseException:
-        # Worker, który zwolniłby slot, nigdy nie ruszył — slot musi wrócić.
+        # Worker, który zwolniłby slot, nigdy nie ruszył - slot musi wrócić.
         _EXPORT_SLOT.release()
         raise
 

@@ -2,7 +2,7 @@
 id = "eureka"
 name = "Eureka MF"
 version = "1.0.0"
-description = "Crawler publicznych informacji z systemu Eureka MF z lokalnym SQLite, wznowieniem zrzutu i narzedziami dla LLM."
+description = "Crawler publicznych informacji z systemu Eureka MF z lokalnym SQLite, wznowieniem zrzutu i narzędziami dla LLM."
 category = "legal"
 keywords = ["eureka", "mf", "podatki", "interpretacje", "crawler"]
 author = "TentaFlow"
@@ -76,19 +76,19 @@ required = true
 [[tool.parameter]]
 name = "limit"
 param_type = "number"
-description = "Maksymalna liczba wynikow."
+description = "Maksymalna liczba wyników."
 required = false
 
 [[tool.parameter]]
 name = "offset"
 param_type = "number"
-description = "Offset wynikow."
+description = "Offset wyników."
 required = false
 
 [[tool]]
 id = "get_entry"
 display_name = "Pobierz wpis Eureka"
-description = "Pobiera lub odswieza pojedyncza informacje po identyfikatorze."
+description = "Pobiera lub odświeża pojedynczą informację po identyfikatorze."
 keywords = ["eureka", "entry", "detail"]
 
 [[tool.parameter]]
@@ -106,49 +106,49 @@ required = false
 [[tool]]
 id = "sync_new"
 display_name = "Synchronizuj nowe wpisy"
-description = "Skanuje nowe identyfikatory powyzej ostatniego pobranego wpisu i zapisuje znalezione pozycje."
+description = "Skanuje nowe identyfikatory powyżej ostatniego pobranego wpisu i zapisuje znalezione pozycje."
 keywords = ["eureka", "sync", "daily"]
 
 [[tool.parameter]]
 name = "batch_size"
 param_type = "number"
-description = "Maksymalna liczba prob pobrania w jednym wywolaniu."
+description = "Maksymalna liczba prób pobrania w jednym wywołaniu."
 required = false
 
 [[tool.parameter]]
 name = "max_consecutive_missing"
 param_type = "number"
-description = "Liczba kolejnych brakow konczaca dzienna synchronizacje."
+description = "Liczba kolejnych braków kończąca dzienną synchronizację."
 required = false
 
 [[tool.parameter]]
 name = "max_errors"
 param_type = "number"
-description = "Maksymalna liczba bledow HTTP/SQLite przerywajaca batch."
+description = "Maksymalna liczba błędów HTTP/SQLite przerywająca batch."
 required = false
 
 [[tool]]
 id = "full_dump"
-display_name = "Pelny zrzut Eureka"
-description = "Wykonuje wznawialny zrzut zakresu identyfikatorow Eureka w batchach."
+display_name = "Pełny zrzut Eureka"
+description = "Wykonuje wznawialny zrzut zakresu identyfikatorów Eureka w batchach."
 keywords = ["eureka", "dump", "crawl"]
 
 [[tool.parameter]]
 name = "start_id"
 param_type = "number"
-description = "Poczatkowy identyfikator dla zrzutu."
+description = "Początkowy identyfikator dla zrzutu."
 required = false
 
 [[tool.parameter]]
 name = "end_id"
 param_type = "number"
-description = "Koncowy identyfikator dla zrzutu."
+description = "Końcowy identyfikator dla zrzutu."
 required = false
 
 [[tool.parameter]]
 name = "batch_size"
 param_type = "number"
-description = "Maksymalna liczba identyfikatorow w jednym wywolaniu."
+description = "Maksymalna liczba identyfikatorów w jednym wywołaniu."
 required = false
 
 [[tool.parameter]]
@@ -160,31 +160,31 @@ required = false
 [[tool.parameter]]
 name = "reset"
 param_type = "boolean"
-description = "Resetuje checkpoint pelnego zrzutu."
+description = "Resetuje checkpoint pełnego zrzutu."
 required = false
 
 [[tool.parameter]]
 name = "max_errors"
 param_type = "number"
-description = "Maksymalna liczba bledow HTTP/SQLite przerywajaca batch."
+description = "Maksymalna liczba błędów HTTP/SQLite przerywająca batch."
 required = false
 
 [[tool]]
 id = "retry_failed"
-display_name = "Ponow bledy Eureka"
-description = "Ponawia pobranie wpisow, ktore wczesniej zakonczyly sie bledem."
+display_name = "Ponów błędy Eureka"
+description = "Ponawia pobranie wpisów, które wcześniej zakończyły się błędem."
 keywords = ["eureka", "retry", "errors"]
 
 [[tool.parameter]]
 name = "batch_size"
 param_type = "number"
-description = "Maksymalna liczba ponawianych identyfikatorow."
+description = "Maksymalna liczba ponawianych identyfikatorów."
 required = false
 
 [[tool.parameter]]
 name = "max_errors"
 param_type = "number"
-description = "Maksymalna liczba bledow przerywajaca batch."
+description = "Maksymalna liczba błędów przerywająca batch."
 required = false
 
 [[tool]]
@@ -196,17 +196,17 @@ keywords = ["eureka", "recent", "latest"]
 [[tool.parameter]]
 name = "limit"
 param_type = "number"
-description = "Maksymalna liczba wynikow."
+description = "Maksymalna liczba wyników."
 required = false
 
 [[tool.parameter]]
 name = "offset"
 param_type = "number"
-description = "Offset wynikow."
+description = "Offset wyników."
 required = false
 
 [[tool]]
 id = "stats"
 display_name = "Statystyki Eureka"
-description = "Zwraca liczbe pobranych wpisow i checkpointy synchronizacji."
+description = "Zwraca liczbę pobranych wpisów i checkpointy synchronizacji."
 keywords = ["eureka", "stats"]

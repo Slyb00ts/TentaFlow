@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: sdk-runtime/data-table-renderer.js
-// Opis: Renderer Table (0x0211) — uses <tf-table> + <tf-column> web components.
+// Opis: Renderer Table (0x0211) - uses <tf-table> + <tf-column> web components.
 // Columns mapped to <tf-column> children, data set via .rows property.
 // Sort, pagination, selection (incl. select-all), bulk actions, row actions,
-// row double-click, sticky columns, expandable rows, empty state — all SDK
+// row double-click, sticky columns, expandable rows, empty state - all SDK
 // features wired with reactive bindings.
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/data/tables.rs Table +
@@ -15,6 +15,7 @@ import {
   lookupComponentRenderer,
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef, formatValue } from './bind-resolver.js';
+import { I18n } from '../i18n.js';
 
 const TABLE_VARIANTS = new Set(['default', 'striped', 'borderless', 'compact']);
 const TABLE_SELECT_MODES = new Set(['none', 'single', 'multi']);
@@ -35,7 +36,7 @@ const VALUE_FORMAT_KINDS = new Set([
 const ID_RE = /^[a-z0-9_-]{1,64}$/;
 // Reserved flattened-row property carrying the ORIGINAL row key. transformRows
 // writes formatted cell values under column ids, so a column whose id equals
-// row_key_field would clobber row[rowKeyField] with a display value — every
+// row_key_field would clobber row[rowKeyField] with a display value - every
 // row-key consumer reads this property instead.
 const ROW_KEY_PROP = '__tfRowKey';
 const TEMPLATE_ID_RE = /^[a-z0-9_-]{1,64}$/;
@@ -113,7 +114,7 @@ function assertValueFormat(fmt, ctx, locale) {
   }
   try { formatValue(0, fmt, locale); }
   catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat — ${err && err.message ? err.message : err}`);
+    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
   }
 }
 
@@ -352,7 +353,7 @@ function parseRowActions(rowActions) {
 }
 
 // =============================================================================
-// Table (0x0211) — uses <tf-table> + <tf-column> web components
+// Table (0x0211) - uses <tf-table> + <tf-column> web components
 // =============================================================================
 
 export const TABLE_TAG = 0x0211;
@@ -369,7 +370,7 @@ function renderTable(component, ctx) {
   const colIds = new Set();
   for (const col of columns) {
     // ID_RE already rejects this name (uppercase letters), but the reserved
-    // row-key property must never be writable via a column id — defensive.
+    // row-key property must never be writable via a column id - defensive.
     if (col.id === ROW_KEY_PROP) throw new TypeError(`Table.columns: id '${ROW_KEY_PROP}' is reserved`);
     if (colIds.has(col.id)) throw new TypeError(`Table.columns: duplicate id '${col.id}'`);
     colIds.add(col.id);
@@ -441,7 +442,7 @@ function renderTable(component, ctx) {
   if (stickyColumns > 0) tfTable.stickyColumns = stickyColumns;
 
   // Wrapper div for additional SDK features (bulk actions, pagination, empty
-  // state). It is NOT `.tf-table` — that class belongs to the real <table>
+  // state). It is NOT `.tf-table` - that class belongs to the real <table>
   // emitted by the tf-table component; reusing it here would override the
   // table's `display: table`. The shell stacks toolbar/table/empty/pagination.
   const wrapper = document.createElement('div');
@@ -551,10 +552,12 @@ function renderTable(component, ctx) {
     trigger.setAttribute('variant', 'ghost');
     trigger.setAttribute('size', 'sm');
     // The sprite has no "more-horizontal" symbol, so an icon trigger rendered as
-    // an empty (invisible) button — the row actions menu looked absent. Use a
+    // an empty (invisible) button - the row actions menu looked absent. Use a
     // literal ellipsis glyph so the trigger is always visible without a sprite.
     trigger.textContent = '⋯';
-    trigger.setAttribute('aria-label', 'Akcje wiersza');
+    trigger.setAttribute('aria-label', I18n.t('sdk_runtime.row_actions'));
+    // Language-independent hook for tests; the label above is translated.
+    trigger.setAttribute('data-row-actions', '');
 
     const onTriggerClick = (e) => {
       e.stopPropagation();
@@ -675,7 +678,7 @@ function renderTable(component, ctx) {
       // selection truth (every render syncs each checkbox from it, a click
       // writes it back into the row). This renderer used to hand tf-table
       // fresh `{...row}` objects that never carried the field, so ticks stayed
-      // on whatever DOM slot last had them — a never-selected row on page 2
+      // on whatever DOM slot last had them - a never-selected row on page 2
       // showed ticked, and a sort left the tick on the wrong row (MAJOR B,
       // critic 2026-09-22, probes S1/S2/S4). Setting it here from the
       // canonical `selected_ids` bind on every transform makes the tick follow

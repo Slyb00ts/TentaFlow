@@ -1,8 +1,8 @@
-// ===== File: ml_studio/profile.rs — tabular dataset profiler (CSV/XLSX) =====
+// ===== File: ml_studio/profile.rs - tabular dataset profiler (CSV/XLSX) =====
 //
 // Parses an uploaded tabular file (CSV or XLSX) and profiles every column:
-// detected type, unique count, missing ratio, sample values and — for small
-// categorical columns — the class histogram that feeds the "wykryto N klas"
+// detected type, unique count, missing ratio, sample values and - for small
+// categorical columns - the class histogram that feeds the "wykryto N klas"
 // UI hint. Pure CPU work, no GPU. All failures surface as `anyhow::Error`
 // (never a panic), and hard limits bound memory regardless of input size.
 
@@ -46,7 +46,7 @@ const TYPE_SAMPLE_LIMIT: usize = 1000;
 /// Detected logical type of a column, inferred from a sample of its values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ColumnType {
-    /// Small distinct set relative to row count — treated as a category.
+    /// Small distinct set relative to row count - treated as a category.
     Categorical,
     /// All sampled non-empty values parse as integers.
     Integer,
@@ -252,7 +252,7 @@ fn infer_type(
 /// absolute terms (<= `CATEGORICAL_MAX_CLASSES`) AND shows repetition, i.e. it is
 /// not a near-unique key or free-text column. A capped distinct tracker means
 /// cardinality is high, so never categorical. The absolute cap (not a row
-/// fraction) is the deciding signal — a row-fraction rule wrongly demotes a
+/// fraction) is the deciding signal - a row-fraction rule wrongly demotes a
 /// genuine small category on a small sample (e.g. 3 cities across 4 rows).
 fn is_low_cardinality(unique_count: u64, scanned_rows: u64, distinct_capped: bool) -> bool {
     if distinct_capped {
@@ -281,7 +281,7 @@ fn parse_float(v: &str) -> bool {
 }
 
 /// Heuristic date detector: ISO-like `YYYY-MM-DD` optionally followed by a time,
-/// or `DD/MM/YYYY` / `MM/DD/YYYY` separated by `/` or `.`. Conservative — only
+/// or `DD/MM/YYYY` / `MM/DD/YYYY` separated by `/` or `.`. Conservative - only
 /// digit/separator shapes with plausible field ranges qualify.
 fn parse_date(v: &str) -> bool {
     let date_part = v.split(['T', ' ']).next().unwrap_or(v);

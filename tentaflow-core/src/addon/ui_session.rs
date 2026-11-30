@@ -28,7 +28,7 @@ pub const RESERVED_STATE_ROOTS: &[&str] = &[
 ];
 
 /// Slot id prefix reserved for shell-injected slots (§8.4). Addons must not
-/// declare slots whose id starts with this prefix — those are managed by the
+/// declare slots whose id starts with this prefix - those are managed by the
 /// host shell.
 pub const RESERVED_SLOT_PREFIX: &str = "__shell:";
 
@@ -36,7 +36,7 @@ pub const RESERVED_SLOT_PREFIX: &str = "__shell:";
 const INITIAL_UI_CREDITS: u32 = 256;
 
 // =============================================================================
-// TopicPattern — compiled event topic pattern
+// TopicPattern - compiled event topic pattern
 // =============================================================================
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub enum TopicPatternSegment {
 }
 
 /// Compiled event topic pattern. Segments are separated by `.` in the manifest
-/// declaration; `*` is a single-segment wildcard. No runtime glob — the
+/// declaration; `*` is a single-segment wildcard. No runtime glob - the
 /// pattern is pre-compiled at registration time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TopicPattern {
@@ -103,7 +103,7 @@ pub enum LocalCapability {
 }
 
 // =============================================================================
-// UiCredits — credit-based flow control
+// UiCredits - credit-based flow control
 // =============================================================================
 
 #[derive(Debug, Clone)]
@@ -293,7 +293,7 @@ impl SessionState {
     /// Czy ta sesja (połączenie) ma OTWARTY jakikolwiek panel danego addona.
     /// Generyczny upload plików z panelu nie zna panel_id w protokole, więc
     /// autoryzacja sprawdza, że połączenie faktycznie ma otwarty panel tego
-    /// addona — ten sam model własności co ścieżka `Action` (panel musi być
+    /// addona - ten sam model własności co ścieżka `Action` (panel musi być
     /// otwarty na tym socketcie), bez wiązania uploadu do konkretnego panel_id.
     pub fn has_open_panel_for_addon(&self, addon_id: &str) -> bool {
         self.open_panels.iter().any(|p| p.addon_id == addon_id)
@@ -516,7 +516,7 @@ impl SessionState {
         self.ui_credits.grant(amount);
     }
 
-    /// Returns `true` when the receiver should send a credit grant — i.e.
+    /// Returns `true` when the receiver should send a credit grant - i.e.
     /// when >=50% of the initial credits have been consumed.
     pub fn should_grant_credits(&self) -> bool {
         self.ui_credits.should_grant()
@@ -530,7 +530,7 @@ impl Default for SessionState {
 }
 
 // =============================================================================
-// SessionRegistry — per-WS-connection UI session state
+// SessionRegistry - per-WS-connection UI session state
 // =============================================================================
 
 /// Process-wide registry of UI panel session state, keyed by connection_id.
@@ -576,7 +576,7 @@ impl SessionRegistry {
 
     /// Removes the session for `connection_id` (called on WS disconnect).
     /// Also drops every (addon_id, user_id) → connection_id mapping owned by
-    /// this connection — PanelClose does the same cleanup explicitly, but on
+    /// this connection - PanelClose does the same cleanup explicitly, but on
     /// an abrupt disconnect no PanelClose arrives and stale mappings would
     /// keep routing ticks/renders to a dead connection (`panel_not_open`
     /// warnings) until the same addon+user reopened a panel. Mappings owned
@@ -633,7 +633,7 @@ impl SessionRegistry {
 }
 
 // =============================================================================
-// Global SessionRegistry — accessible from host functions without threading
+// Global SessionRegistry - accessible from host functions without threading
 // through AddonState.
 // =============================================================================
 
@@ -642,7 +642,7 @@ static GLOBAL_SESSION_REGISTRY: OnceLock<Arc<SessionRegistry>> = OnceLock::new()
 /// Initializes the process-wide global registry. Called once at server startup.
 pub fn init_global_registry(registry: Arc<SessionRegistry>) {
     if GLOBAL_SESSION_REGISTRY.set(registry).is_err() {
-        tracing::warn!("init_global_registry called twice — ignoring second call");
+        tracing::warn!("init_global_registry called twice - ignoring second call");
     }
 }
 
@@ -695,7 +695,7 @@ mod tests {
         assert!(e1 < e2);
         assert!(e2 < e3);
 
-        // Close and reopen — epoch must still increase.
+        // Close and reopen - epoch must still increase.
         state.close_panel("a", "p1");
         let e4 = state.open_panel("a", "p1").unwrap();
         assert!(e4 > e3);
@@ -841,7 +841,7 @@ mod tests {
     fn credit_grant_and_should_grant_threshold() {
         let mut state = SessionState::new();
 
-        // Consume less than 50% — should_grant is false.
+        // Consume less than 50% - should_grant is false.
         for _ in 0..(INITIAL_UI_CREDITS / 2 - 1) {
             state.try_consume_credit().unwrap();
         }
@@ -1017,7 +1017,7 @@ mod tests {
     fn grant_credits_saturates() {
         let mut state = SessionState::new();
         state.grant_credits(u32::MAX);
-        // Should not panic on overflow — saturating add.
+        // Should not panic on overflow - saturating add.
         state.grant_credits(1);
         assert!(state.try_consume_credit().is_ok());
     }
@@ -1049,7 +1049,7 @@ mod tests {
         reg.register_addon_connection("contacts", "1", 42);
         assert_eq!(reg.find_connection("contacts", "1"), Some(42));
 
-        // Different user_id — not found.
+        // Different user_id - not found.
         assert!(reg.find_connection("contacts", "2").is_none());
 
         reg.unregister_addon_connection("contacts", "1");

@@ -1,11 +1,11 @@
 // =============================================================================
-// File: bus/schema_registry/mod.rs — per-kind schema operations (F3)
+// File: bus/schema_registry/mod.rs - per-kind schema operations (F3)
 // =============================================================================
 // SUM/tentabus/PLAN-F3.md. A topic may bind a registered, versioned schema
 // subject (`bus_topics.schema_id` = subject name) and opt into
 // `validation = warn | dlq` on publish. This module is the format-specific
 // half: one `SchemaKindOps` implementation per `SchemaType`, structured like
-// `bus::payload_format` — one submodule per kind, deliberately NO shared
+// `bus::payload_format` - one submodule per kind, deliberately NO shared
 // intermediate representation (an Avro sub-schema and a JSON Schema
 // sub-schema have nothing in common structurally).
 //
@@ -14,7 +14,7 @@
 //     for field-policy read projections, version compatibility) by a
 //     HAND-WRITTEN SUBSET validator with zero new dependencies. Any keyword
 //     outside the supported subset is REJECTED at registration time
-//     (`compile`), never silently ignored — a partial validator that skips
+//     (`compile`), never silently ignored - a partial validator that skips
 //     keywords would be worse than none for a compliance-facing feature.
 //   - `avro` (F4 B1), `protobuf` (F4 B2) and `thrift` (F4 B3) validate
 //     binary payloads and are bound to no payload format (they carry their
@@ -52,7 +52,7 @@ mod xsd;
 mod fixtures;
 
 /// Hard cap on registered schema text, checked before compile and before
-/// insert — an admin-supplied schema is a DoS surface (PLAN-F3 R2).
+/// insert - an admin-supplied schema is a DoS surface (PLAN-F3 R2).
 pub const MAX_SCHEMA_TEXT_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -493,7 +493,7 @@ pub trait SchemaKindOps: Send + Sync {
 /// record / designated message / root struct (the same level JSON, XML and
 /// HL7 policies work at). Every method walks the payload with the format's own
 /// strict, bounded, iterative walker (the one `validate` uses), so a record
-/// that is not valid under its writer schema is an `Err` — never a guess —
+/// that is not valid under its writer schema is an `Err` - never a guess -
 /// and the caller's convention is to fail closed. An `Err` never carries a
 /// payload value, only a path and a constraint. The walk is charged to the
 /// caller's [`ValidationBudget`] (a publish batch, a fetch batch), so many
@@ -518,7 +518,7 @@ pub trait SchemaAwareFieldFormat: Send + Sync {
     ) -> Result<BTreeSet<String>, SchemaError>;
 
     /// `payload` re-encoded in the same format and protocol with only the
-    /// top-level fields named in `visible` — exactly what a record written
+    /// top-level fields named in `visible` - exactly what a record written
     /// under the schema `derive_subschema(.., visible)` looks like. A field not
     /// declared by the schema is never kept (the sub-schema cannot describe it).
     fn project(
@@ -593,7 +593,7 @@ pub fn leaking_field_refusal(field: &str) -> String {
 /// Id of the sub-schema a reader with `kept` visible top-level fields gets
 /// for the version of `subject` whose text hashes to `content_hash`
 /// (`blake3(domain | org | subject | content_hash | each kept name)`, `u32`,
-/// `0` — "no schema" — remapped). It is stamped into the records of the
+/// `0` - "no schema" - remapped). It is stamped into the records of the
 /// projection (`FetchedRecordMeta::schema_id`) the way `schema_ref_id_for`'s
 /// id is stamped into a stored record, and resolved back by
 /// `BusService::schema_for_reader`. `kept` must be the fields the projection
@@ -631,7 +631,7 @@ pub fn derived_ref_id_for(
 /// `blake3(org_id | 0 | subject | 0 | content_hash)` truncated to `u32`,
 /// with `0` (reserved: "no schema") remapped. Deriving from `content_hash`
 /// rather than the version NUMBER is deliberate: a version number is a slot,
-/// not content — delete v3 and register different text and the new v3 must
+/// not content - delete v3 and register different text and the new v3 must
 /// NOT inherit the old v3's id (already stamped on old on-disk records; a
 /// consumer resolving that id would then decode the wrong schema). Content
 /// addressing also means two mesh nodes registering the exact same bytes
@@ -642,7 +642,7 @@ pub fn derived_ref_id_for(
 ///
 /// Deliberately takes NO `instance_id`, unlike every other id in the bus:
 /// two instances in one org that register byte-identical text under the
-/// same subject derive the SAME `u32`. That is not a cross-instance leak —
+/// same subject derive the SAME `u32`. That is not a cross-instance leak -
 /// the registry tables are keyed `(instance_id, org_id, subject, …)` and
 /// the uniqueness constraint above is per-instance, so neither instance can
 /// read or clobber the other's row, and a stamped id is only ever resolved
@@ -666,7 +666,7 @@ pub fn schema_ref_id_for(org_id: &str, subject: &str, content_hash: &str) -> u32
     }
 }
 
-/// Hex blake3 of the schema text — `bus_schema_versions.content_hash`,
+/// Hex blake3 of the schema text - `bus_schema_versions.content_hash`,
 /// the dedup key that makes registration idempotent on content.
 pub fn content_hash(schema_text: &str) -> String {
     blake3::hash(schema_text.as_bytes()).to_hex().to_string()
@@ -676,7 +676,7 @@ pub fn content_hash(schema_text: &str) -> String {
 /// cache (PLAN-F3 §4.2). Bumped both by a local registry write
 /// (`registry::register`/`set_compatibility`/`delete`) and by
 /// `sync::core_materializer` applying a replicated `core.bus_schema_subject`
-/// / `core.bus_schema_version` op — `BusService`'s `schema_cache` entry for
+/// / `core.bus_schema_version` op - `BusService`'s `schema_cache` entry for
 /// a subject is valid only as long as its captured generation matches this
 /// counter's current value.
 ///
@@ -688,7 +688,7 @@ pub fn content_hash(schema_text: &str) -> String {
 ///
 /// R6 (accepted, `SUM/tentabus/PLAN-APP-PLATFORM.md`): this counter is
 /// PROCESS-GLOBAL, not per-instance, unlike `schema_ref_id_for`'s content
-/// hash above — a schema edit in instance A bumps the SAME counter instance
+/// hash above - a schema edit in instance A bumps the SAME counter instance
 /// B reads, so it invalidates instance B's compiled-schema cache too, even
 /// though instance B's schema tables were untouched. That is a deliberate
 /// over-invalidation, not a bug: adding an instance dimension here would
@@ -697,16 +697,16 @@ pub fn content_hash(schema_text: &str) -> String {
 /// already the fallback path every cache miss takes.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// Current value of [`GENERATION`] — a `BusService::schema_cache` entry is
+/// Current value of [`GENERATION`] - a `BusService::schema_cache` entry is
 /// still valid iff it was stamped with exactly this value.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
 }
 
 /// Bumps [`GENERATION`]. `AcqRel`/`Acquire` mirrors
-/// `services::bus_authorizer::{bump_acl_generation, ACL_GENERATION}` — the
+/// `services::bus_authorizer::{bump_acl_generation, ACL_GENERATION}` - the
 /// existing precedent for a bus-related cache-invalidation counter in this
-/// codebase — rather than `Relaxed`, so a reader that observes a bumped
+/// codebase - rather than `Relaxed`, so a reader that observes a bumped
 /// generation also observes every write that happened-before the bump (the
 /// row it would recompile against).
 pub fn bump_generation() {

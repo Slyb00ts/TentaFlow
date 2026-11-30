@@ -4,7 +4,7 @@
 //       Czyta argumenty z liniowej pamieci WASM, woła pure-async dispatch
 //       (permissions, rate limit, alias gate, pickup token, QUIC) na biezacym
 //       runtime tokio, zapisuje odpowiedz do guest output bufera. Cała logika
-//       dispatchu zyje w `services::service_call` — operatory flow_runtime
+//       dispatchu zyje w `services::service_call` - operatory flow_runtime
 //       wolają to samo bez przechodzenia przez WASM.
 // =============================================================================
 
@@ -95,7 +95,7 @@ pub fn service_request(
 
     // Legacy AddonRateLimiter (per-resource HttpRequests quota) is charged
     // ONLY when dispatch has cleared permission + alias gate + service-call
-    // limiter — i.e. only on success or on a transport-class failure. Denials
+    // limiter - i.e. only on success or on a transport-class failure. Denials
     // do not consume HttpRequests quota (matches pre-C0 behavior where the
     // legacy check ran after permission and alias gates).
     let charge_legacy_quota = matches!(

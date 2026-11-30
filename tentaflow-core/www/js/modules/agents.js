@@ -1,7 +1,7 @@
-// ===== File: agents.js — Agents module: card list, config-first agent
+// ===== File: agents.js - Agents module: card list, config-first agent
 // detail (breadcrumb → header → tabs), create-only wizard =====
 //
-// Admin/user surface over the `agents` registry — all over the binary protocol
+// Admin/user surface over the `agents` registry - all over the binary protocol
 // (`MessageBody::AgentsBody` via ApiBinary + codec helpers, never REST).
 // Opening an agent lands on its DETAIL view (mockups/agenci-20260822/A02):
 // breadcrumb → detail-header → underline tabs Konfiguracja / Narzędzia i
@@ -82,7 +82,7 @@ const RUN_STATUS_CHIP = {
 
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted'];
 
-// Deterministic card avatar icons — a stable icon per agent name keeps the grid
+// Deterministic card avatar icons - a stable icon per agent name keeps the grid
 // scannable without storing an icon column.
 const CARD_ICONS = ['brain', 'search', 'eye', 'file-text', 'code', 'shield', 'star', 'list', 'globe', 'database', 'zap', 'folder'];
 
@@ -98,7 +98,7 @@ const PERSONAS = [
 
 // Team templates (A09). Prompts reuse the persona presets where the role
 // matches; the extra roles carry their own prompt keys. Tools stay empty on
-// purpose — installed addons differ per node, so the admin picks them in the
+// purpose - installed addons differ per node, so the admin picks them in the
 // editor after the team is created.
 const TEAM_TEMPLATES = [
   {
@@ -194,7 +194,7 @@ const state = {
   enabledFilter: 'all',
   // Mutating flows (upsert/builder-assist) are Admin-only server-side. The role
   // gates whether the create/edit/duplicate/templates/assistant affordances show
-  // at all — a non-admin still gets read-only list + detail.
+  // at all - a non-admin still gets read-only list + detail.
   isAdmin: false,
   // Agent detail (breadcrumb → header → tabs).
   detail: null,
@@ -382,7 +382,7 @@ export default AgentsScreen;
 async function loadAgents() {
   try {
     // The list arrives as a JSON string inside AgentsListResponse, not a
-    // native array — ApiBinary.list() would find no array key and yield [].
+    // native array - ApiBinary.list() would find no array key and yield [].
     const resp = await ApiBinary.one('agentsListRequest', {});
     const rows = JSON.parse(resp.agentsJson ?? '[]');
     state.agents = Array.isArray(rows) ? rows : [];
@@ -499,14 +499,14 @@ function agentIcon(name) {
 }
 
 function formatTimestamp(value) {
-  if (!value) return '—';
+  if (!value) return '-';
   const d = new Date(String(value).includes('T') ? value : String(value).replace(' ', 'T'));
   if (Number.isNaN(d.getTime())) return String(value);
   return d.toLocaleString(I18n.getLanguage(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
 // =============================================================================
-// List (A01) — cards
+// List (A01) - cards
 // =============================================================================
 
 function renderGrid() {
@@ -645,7 +645,7 @@ async function fetchAgentDetail(agentId) {
   return JSON.parse(resp.agentJson ?? 'null');
 }
 
-// A full upsert payload from a detail row — enable/disable and duplicate flows
+// A full upsert payload from a detail row - enable/disable and duplicate flows
 // must round-trip every field, not just the one they change. The detail row is
 // already the upsert shape, so this only applies the overrides.
 function payloadFromDetail(agent, overrides = {}) {
@@ -706,7 +706,7 @@ function uniqueCopyName(baseName) {
   return candidate;
 }
 
-// Duplicate opens the CREATE wizard pre-filled from the source row — the copy
+// Duplicate opens the CREATE wizard pre-filled from the source row - the copy
 // does not exist yet, so the wizard (not inline editing) is the right surface.
 async function duplicateAgent(agentId) {
   try {
@@ -741,7 +741,7 @@ async function deleteAgent(agentId) {
 }
 
 // =============================================================================
-// Detail shell (A02–A05) — breadcrumb → header → tabs → tab body
+// Detail shell (A02–A05) - breadcrumb → header → tabs → tab body
 // =============================================================================
 
 const DETAIL_TABS = [
@@ -783,6 +783,7 @@ async function openDetail(agentId, tab = 'config') {
     temperature: params.temperature ?? '',
     max_tokens: params.max_tokens ?? '',
     reasoning_effort: params.reasoning_effort ?? '',
+    delegate_first: params.delegate_first === true,
     max_iterations: agent.max_iterations ?? 25,
     timeout_secs: agent.timeout_secs ?? 600,
     max_subagents: agent.max_subagents ?? 0,
@@ -881,7 +882,7 @@ async function openDetail(agentId, tab = 'config') {
 }
 
 // Leaving the detail throws the draft away, and the save bar is only rendered on
-// the two tabs that can edit it — from Testowanie or Przebiegi the operator has
+// the two tabs that can edit it - from Testowanie or Przebiegi the operator has
 // no on-screen reminder that anything is unsaved.
 async function leaveDetail() {
   const d = state.detail;
@@ -1005,7 +1006,7 @@ function renderDetailHeader() {
       <div class="d-actions">${adminActions}</div>
     </div>
   `;
-  // The breadcrumb lives outside the header host — update it via the document.
+  // The breadcrumb lives outside the header host - update it via the document.
   const crumbCurrent = document.querySelector('.ag-breadcrumb [data-crumb-current]');
   if (crumbCurrent) crumbCurrent.textContent = agent.display_name || agent.name;
   host.querySelector('[data-hdr-test]')?.addEventListener('click', () => switchDetailTab('test'));
@@ -1035,7 +1036,7 @@ function renderDetailTabs() {
   });
 }
 
-// Updates the Tools tab badge without re-rendering the tab strip itself —
+// Updates the Tools tab badge without re-rendering the tab strip itself -
 // this runs inside a change event bubbling out of that very strip.
 function updateDetailTabCounts() {
   const d = state.detail;
@@ -1047,7 +1048,7 @@ function updateDetailTabCounts() {
 }
 
 // A wildcard is one entry but stands for a whole addon, so it is counted as a
-// selection everywhere — badge, header chip and the summary line alike. Before
+// selection everywhere - badge, header chip and the summary line alike. Before
 // this the summary excluded wildcards and disagreed with the badge on the same
 // screen.
 function selectedToolCount(d) {
@@ -1123,6 +1124,8 @@ async function saveDetailDraft() {
   else params.max_tokens = Number(c.max_tokens);
   if (!c.reasoning_effort) delete params.reasoning_effort;
   else params.reasoning_effort = c.reasoning_effort;
+  if (c.delegate_first) params.delegate_first = true;
+  else delete params.delegate_first;
 
   const payload = {
     id: d.agent.id,
@@ -1159,7 +1162,7 @@ async function saveDetailDraft() {
 
 // `agents.runtime_json` as the backend parses it: an empty model or reasoning
 // level is left OUT rather than sent as "", and a user binding carries no
-// account id at all — it is resolved per run from whoever runs the agent.
+// account id at all - it is resolved per run from whoever runs the agent.
 function draftRuntime(c) {
   if (c.runtime_kind !== 'cli') return { kind: 'llm' };
   const runtime = { kind: 'cli', engine: c.cli_engine };
@@ -1224,7 +1227,7 @@ function updateSaveBar() {
 }
 
 // =============================================================================
-// Tab: Konfiguracja (A02) — inline editable form sections
+// Tab: Konfiguracja (A02) - inline editable form sections
 // =============================================================================
 
 async function loadModelOptions() {
@@ -1241,7 +1244,7 @@ async function loadModelOptions() {
   }
   // A CLI application publishes its models as `<engine_id>/<model>` rows of the
   // same catalog (services/coding_agent.rs). The runtime stores the bare model
-  // id — the name the application itself understands — so the prefix is
+  // id - the name the application itself understands - so the prefix is
   // stripped here rather than saved and stripped at every consumer.
   const cli = new Map();
   for (const m of models) {
@@ -1524,6 +1527,13 @@ function renderConfigTab(body) {
       ${sliderRow('max_subagents', 'label_max_subagents', 'slider_subagents_desc', 0, MAX_SUBAGENTS_CAP, subagents)}
       ${sliderRow('max_spawn_depth', 'label_max_spawn_depth', 'slider_depth_desc', 1, MAX_SPAWN_DEPTH_CAP, spawnDepth)}
       ${renderRoster(d)}
+      <div class="agents-toggle-card">
+        <tf-toggle data-cfg-toggle="delegate_first" ${c.delegate_first ? 'checked' : ''}></tf-toggle>
+        <div>
+          <div class="agents-toggle-name">${escapeHtml(t('label_delegate_first'))}</div>
+          <div class="agents-field-hint">${escapeHtml(t('delegate_first_desc'))}</div>
+        </div>
+      </div>
       <div class="agents-editor-grid agents-limits">
         <tf-input data-cfg="timeout_secs" type="number" label="${escapeAttr(t('label_timeout_secs'))}"
           value="${escapeAttr(String(c.timeout_secs ?? 600))}" min="0"></tf-input>
@@ -1596,7 +1606,7 @@ function wireRuntimeInputs(body) {
   });
 
   // The account select lives INSIDE the "global" card, and its own change
-  // event bubbles through the radio group — so the group's handler has to
+  // event bubbles through the radio group - so the group's handler has to
   // answer only for the group itself, or picking an account would read as
   // picking a mode.
   const modeGroup = body.querySelector('[data-account-mode]');
@@ -1718,7 +1728,7 @@ function updatePromptCount() {
   }
 }
 
-// Rough count for the editor's footer — 4 characters per token is the usual
+// Rough count for the editor's footer - 4 characters per token is the usual
 // English/Polish approximation. It is a budgeting hint, never a billed number
 // (those come from the backend `usage` block).
 function estimateTokens(text) {
@@ -1729,12 +1739,23 @@ function estimateTokens(text) {
 // Tab: Narzędzia i umiejętności (A03)
 // =============================================================================
 
+// Flows offered as tools arrive as one group headed `flow`; the server sends
+// no label for it, because the group is not an addon with a name of its own.
+function nameFlowGroup(group) {
+  if (group?.addon_id !== 'flow') return group;
+  return {
+    ...group,
+    display_name: I18n.t('flow_agent_tool.group'),
+    description: I18n.t('flow_agent_tool.group_desc'),
+  };
+}
+
 async function loadToolsCatalog() {
   try {
     const resp = await ApiBinary.one('toolsCatalogRequest', {});
     const parsed = JSON.parse(resp.toolsJson ?? '{}');
     return {
-      addons: Array.isArray(parsed?.addons) ? parsed.addons : [],
+      addons: (Array.isArray(parsed?.addons) ? parsed.addons : []).map(nameFlowGroup),
       core: Array.isArray(parsed?.core) ? parsed.core : [],
     };
   } catch {
@@ -1756,7 +1777,7 @@ async function renderToolsTab(body) {
   const d = state.detail;
   if (!d || !body) return;
   if (!d.pickersLoaded) {
-    // Drop allowlist entries that no longer exist anywhere — a stale wildcard or
+    // Drop allowlist entries that no longer exist anywhere - a stale wildcard or
     // an uninstalled-and-renamed addon would silently admit nothing.
     const known = new Set(d.catalog.core.map((tool) => tool.name));
     for (const group of d.catalog.addons) {
@@ -1990,7 +2011,7 @@ function renderCoreGroups() {
   wireGroupToggles(host);
 }
 
-// Delegated handlers for collapsible heads + toggles. Re-attached per render —
+// Delegated handlers for collapsible heads + toggles. Re-attached per render -
 // the host element itself is replaced, so no double-binding can occur.
 function wireGroupToggles(host, { readOnly = false } = {}) {
   if (!host) return;
@@ -2022,7 +2043,7 @@ function wireGroupToggles(host, { readOnly = false } = {}) {
       d.selectedTools.delete(wildcard);
       if (instanceWildcard) d.selectedTools.delete(instanceWildcard);
       if (checked) d.selectedTools.add(wildcard);
-      // A wildcard covers the whole addon — individual rows lock while it is on.
+      // A wildcard covers the whole addon - individual rows lock while it is on.
       const group = groupToggle.closest('.agents-tool-group');
       group?.querySelectorAll('tf-toggle[data-tool]').forEach((tg) => {
         if (checked) tg.setAttribute('disabled', '');
@@ -2140,7 +2161,7 @@ function renderSkillsPanel() {
   });
 }
 
-// "pakiet <id> v<version>" — the version is dropped when the catalog has none.
+// "pakiet <id> v<version>" - the version is dropped when the catalog has none.
 function packageLine(group) {
   return group.version
     ? t('tools_package_line_version', { id: group.addon_id, version: group.version })
@@ -2154,7 +2175,7 @@ function addonGroupLabel(group) {
 }
 
 // =============================================================================
-// Tab: Testowanie (A04) — sandbox chat + live run timeline
+// Tab: Testowanie (A04) - sandbox chat + live run timeline
 // =============================================================================
 
 function renderTestTab(body) {
@@ -2332,9 +2353,9 @@ function renderPlaygroundStats() {
   const elapsed = st.startedMs ? Math.round(((st.endedMs ?? Date.now()) - st.startedMs) / 1000) : null;
   const rows = [
     [t('pg_stat_iterations'), cap ? `${st.iteration} / ${cap}` : String(st.iteration)],
-    [t('pg_stat_tokens'), st.tokens ? st.tokens.toLocaleString(I18n.getLanguage()) : '—'],
+    [t('pg_stat_tokens'), st.tokens ? st.tokens.toLocaleString(I18n.getLanguage()) : '-'],
     [t('pg_stat_tool_calls'), String(st.toolCalls)],
-    [t('pg_stat_elapsed'), elapsed == null ? '—' : (elapsed < 60 ? `${elapsed} s` : `${Math.floor(elapsed / 60)} min ${String(elapsed % 60).padStart(2, '0')} s`)],
+    [t('pg_stat_elapsed'), elapsed == null ? '-' : (elapsed < 60 ? `${elapsed} s` : `${Math.floor(elapsed / 60)} min ${String(elapsed % 60).padStart(2, '0')} s`)],
   ];
   host.innerHTML = rows
     .map(([k, v]) => `<span class="k">${escapeHtml(k)}</span><span class="v mono">${escapeHtml(v)}</span>`)
@@ -2374,7 +2395,7 @@ async function startPlaygroundRun(prompt) {
 
   // A slow safety-net poll runs regardless of stream state: broadcasts have no
   // replay, so a run that finishes before the subscription reaches the server
-  // never delivers `child_finished` and the stream is never `push_end`-ed —
+  // never delivers `child_finished` and the stream is never `push_end`-ed -
   // without this the playground would hang on "running…" forever.
   pollPlaygroundRun(pg, runId);
 
@@ -2397,7 +2418,7 @@ async function startPlaygroundRun(prompt) {
           renderPlaygroundTimeline();
           renderPlaygroundStats();
           // The status rides on the typing bubble, so it only becomes visible
-          // when the message list is redrawn — repainting just the timeline
+          // when the message list is redrawn - repainting just the timeline
           // left the line permanently empty.
           if (pg.status !== statusBefore) renderPlaygroundMessages();
           const eventRunId = body.runId;
@@ -2503,7 +2524,7 @@ async function resetPlaygroundSession() {
     try {
       await ApiBinary.action('agentRunCancelRequest', { runId: pg.runId });
     } catch {
-      // A cancel race with a finishing run is fine — the session resets anyway.
+      // A cancel race with a finishing run is fine - the session resets anyway.
     }
   }
   if (pg.unsub) { pg.unsub(); pg.unsub = null; }
@@ -2525,7 +2546,7 @@ function teardownPg() {
 }
 
 // =============================================================================
-// Tab: Przebiegi (A05) — per-agent run history + drill-in
+// Tab: Przebiegi (A05) - per-agent run history + drill-in
 // =============================================================================
 
 async function renderAgentRunsTab(body) {
@@ -2655,7 +2676,7 @@ function renderAgentRunsTable() {
 // `scope` is the same 'global' | 'agent' vocabulary openRunDetail uses: it says
 // WHICH list to refresh after the cancel, because the two tabs own separate
 // hosts and state. The parameter used to be called `reload`, which reads like a
-// boolean — a caller passing `true` would have refreshed nothing at all, with
+// boolean - a caller passing `true` would have refreshed nothing at all, with
 // no error and no visible symptom. Anything outside the two values refreshes
 // nothing on purpose (a cancel driven from somewhere with no list to update).
 async function cancelRun(runId, scope) {
@@ -2713,12 +2734,12 @@ async function openRunDetail(runId, hostId = 'runs-detail-host', scope = 'global
   // Seed the timeline from run_log (durable record), then append live events.
   stepsMap.set(runId, runLogToSteps(run));
   host.innerHTML = renderRunDetail(run);
-  // Wire the detail actions imperatively — innerHTML-injected scripts never run.
+  // Wire the detail actions imperatively - innerHTML-injected scripts never run.
   host.querySelector('[data-run-copy-id]')?.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(String(run.id ?? ''));
       toast(t('run_copy_ok'), 'success');
-    } catch { /* clipboard denied — nothing to recover */ }
+    } catch { /* clipboard denied - nothing to recover */ }
   });
   host.querySelector('[data-run-export]')?.addEventListener('click', () => exportRunLog(run));
   host.querySelector('[data-run-rerun]')?.addEventListener('click', async () => {
@@ -2771,7 +2792,7 @@ async function openRunDetail(runId, hostId = 'runs-detail-host', scope = 'global
       const superseded = scope === 'agent'
         ? (state.detail !== d || d.agentRunsToken !== token)
         : (state.runsSubToken !== token);
-      // A newer request (or unmount) already superseded this one — do not
+      // A newer request (or unmount) already superseded this one - do not
       // publish the handle; close the stream immediately.
       if (superseded) { unsub(); return; }
       if (scope === 'agent') d.agentRunsUnsub = unsub;
@@ -2798,7 +2819,7 @@ function runLogToSteps(run) {
   }));
 }
 
-// A05: a titled head, then a two-column grid — a key/value summary card beside
+// A05: a titled head, then a two-column grid - a key/value summary card beside
 // the replayed event timeline. The action row lives inside the summary card.
 function renderRunDetail(run) {
   const d = state.detail;
@@ -2811,16 +2832,16 @@ function renderRunDetail(run) {
   const kv = [
     [t('runs_col_status'), `<tf-chip status="${RUN_STATUS_CHIP[run.status] || 'info'}">${escapeHtml(runStatusLabel(run.status))}</tf-chip>`],
     [t('runs_col_agent'), escapeHtml(agent.title)],
-    [t('runs_col_exit'), run.exit_reason ? `<span class="mono">${escapeHtml(run.exit_reason)}</span>` : '—'],
-    [t('run_prompt'), run.prompt ? escapeHtml(run.prompt) : '—'],
-    [t('run_result'), run.result ? escapeHtml(run.result) : '—'],
+    [t('runs_col_exit'), run.exit_reason ? `<span class="mono">${escapeHtml(run.exit_reason)}</span>` : '-'],
+    [t('run_prompt'), run.prompt ? escapeHtml(run.prompt) : '-'],
+    [t('run_result'), run.result ? escapeHtml(run.result) : '-'],
     [t('runs_col_initiator'), escapeHtml(runInitiator(run))],
     [t('run_span'), `<span class="mono">${escapeHtml(runSpan(run))}</span>`],
     [t('runs_col_iterations'), `<span class="mono">${escapeHtml(iterationsLabel(run))}</span>`],
     [t('runs_col_tokens'), `<span class="mono">${escapeHtml(String(run.total_tokens ?? 0))}</span>`],
     [t('run_subruns'), subRuns.length
-      ? subRuns.map((r) => `${escapeHtml(shortId(r.id))} — ${escapeHtml(runStatusLabel(r.status))}`).join('<br>')
-      : '—'],
+      ? subRuns.map((r) => `${escapeHtml(shortId(r.id))} - ${escapeHtml(runStatusLabel(r.status))}`).join('<br>')
+      : '-'],
   ];
 
   return `
@@ -2862,11 +2883,11 @@ function runPromptText(run) {
 // Table form of the same text, clamped to one line: a failed run's reason is a
 // whole error chain and would otherwise grow every row to three lines.
 function runPromptCell(run) {
-  const text = runPromptText(run) || '—';
+  const text = runPromptText(run) || '-';
   return `<div class="tf-table__cell-clamp" title="${escapeAttr(text)}">${escapeHtml(text)}</div>`;
 }
 
-// An unattended run (schedule, mesh) carries no principal — that absence is the
+// An unattended run (schedule, mesh) carries no principal - that absence is the
 // information, so it gets its own label instead of an empty cell.
 function runInitiator(run) {
   if (!run.user_id) return t('run_initiator_unattended');
@@ -2876,7 +2897,7 @@ function runInitiator(run) {
 }
 
 // The IAM roster is Admin-only; for everyone else the map stays empty and
-// `runInitiator` falls back — the list only returns their own runs anyway.
+// `runInitiator` falls back - the list only returns their own runs anyway.
 async function loadUserNames() {
   if (!state.isAdmin || state.userNames.size) return;
   try {
@@ -2885,13 +2906,13 @@ async function loadUserNames() {
       const label = u.displayName || u.username || u.email;
       if (u.id && label) state.userNames.set(u.id, label);
     }
-  } catch { /* roster unavailable — the fallback labels stay */ }
+  } catch { /* roster unavailable - the fallback labels stay */ }
 }
 
 function runSpan(run) {
   const start = sqliteTime(run.started_at || run.created_at);
   const end = sqliteTime(run.finished_at);
-  if (start == null) return '—';
+  if (start == null) return '-';
   const fmt = (ms) => new Date(ms).toLocaleTimeString(I18n.getLanguage());
   if (end == null) return `${fmt(start)} → …`;
   return `${fmt(start)} → ${fmt(end)} (${runDuration(run)})`;
@@ -2916,7 +2937,7 @@ function runStatusLabel(status) {
 }
 
 // =============================================================================
-// Top-level Runs tab — live run list + shared timeline + cancel (ACL per
+// Top-level Runs tab - live run list + shared timeline + cancel (ACL per
 // principal is enforced server-side; the list only returns the caller's runs
 // unless they are an admin).
 // =============================================================================
@@ -3025,7 +3046,7 @@ function twoLineCell(title, sub) {
 
 function shortId(id) {
   const raw = String(id ?? '');
-  return raw ? `#${raw.slice(0, 8)}` : '—';
+  return raw ? `#${raw.slice(0, 8)}` : '-';
 }
 
 // Wall-clock length of a run. `started_at`/`finished_at` are SQLite
@@ -3033,7 +3054,7 @@ function shortId(id) {
 function runDuration(run) {
   const start = sqliteTime(run.started_at || run.created_at);
   const end = sqliteTime(run.finished_at) ?? (TERMINAL_RUN_STATUSES.includes(run.status) ? null : Date.now());
-  if (start == null || end == null || end < start) return '—';
+  if (start == null || end == null || end < start) return '-';
   const secs = Math.round((end - start) / 1000);
   if (secs < 60) return `${secs} s`;
   const mins = Math.floor(secs / 60);
@@ -3086,7 +3107,7 @@ function renderRunsTable() {
   const runs = filteredRuns();
   renderTableFooter('runs-table-footer', runs.length, state.runs.length);
   if (!runs.length) {
-    host.innerHTML = `<tf-empty-state icon="clock" title="${escapeAttr(t('runs_empty'))}"></tf-empty-state>`;
+    host.innerHTML = `<tf-empty-state icon="clock" title="${escapeAttr(t('runs_empty_all'))}"></tf-empty-state>`;
     return;
   }
   host.innerHTML = `
@@ -3167,7 +3188,7 @@ function exportRunLog(run) {
 }
 
 // =============================================================================
-// Wizard (A07 mockup) — CREATE-only 3-step window
+// Wizard (A07 mockup) - CREATE-only 3-step window
 // =============================================================================
 
 async function openWizard(agent, { forceCreate = false } = {}) {
@@ -3176,7 +3197,7 @@ async function openWizard(agent, { forceCreate = false } = {}) {
   sweepWindows('wizard');
   sweepWindows('assist');
   // A duplicate prefills the create-only wizard from an existing row; there is
-  // deliberately no edit mode left — editing happens in the agent detail tabs.
+  // deliberately no edit mode left - editing happens in the agent detail tabs.
   const mode = 'create';
 
   const win = document.createElement('tf-window');
@@ -3454,7 +3475,7 @@ function wireWizard() {
   });
 
   // Reasoning levels follow the model, so they are rebuilt on every model
-  // change — there is no single fixed list to show.
+  // change - there is no single fixed list to show.
   const modelSelect = wz.body.querySelector('#agent-wz-model');
   modelSelect?.addEventListener('change', () => refreshReasoningOptions(wz));
   refreshReasoningOptions(wz);
@@ -3600,7 +3621,7 @@ async function saveWizard() {
     },
     // Keep the keys this form does not know about (params_json is a shared
     // bag) and overwrite only these two. An empty field means REMOVAL
-    // klucza, nie zapis pustej wartosci — inaczej backend dostalby "" jako
+    // klucza, nie zapis pustej wartosci - inaczej backend dostalby "" jako
     // poziom rozumowania.
     params: buildAgentParams(wz.sourceParams, field),
     max_iterations: Number.parseInt(field('#agent-wz-max-iterations')?.value, 10) || 25,
@@ -3627,7 +3648,7 @@ async function saveWizard() {
 }
 
 // =============================================================================
-// Wizard step 2 pickers (tool groups + skills) — same universe as the tools
+// Wizard step 2 pickers (tool groups + skills) - same universe as the tools
 // tab (catalog packages included, marked read-only until installed).
 // =============================================================================
 
@@ -3728,7 +3749,7 @@ function renderToolPicker() {
       const checked = e.detail?.checked ?? groupToggle.hasAttribute('checked');
       if (checked) wz.selectedTools.add(wildcard);
       else wz.selectedTools.delete(wildcard);
-      // A wildcard covers the whole addon — individual rows lock while it is on.
+      // A wildcard covers the whole addon - individual rows lock while it is on.
       const group = groupToggle.closest('.agents-tool-group');
       group?.querySelectorAll('tf-toggle[data-tool]').forEach((tg) => {
         if (checked) tg.setAttribute('disabled', '');
@@ -3807,7 +3828,7 @@ function allWizardSkillTags() {
 }
 
 // =============================================================================
-// Builder assistant (A08 mockup) — chat window feeding the wizard OR the open
+// Builder assistant (A08 mockup) - chat window feeding the wizard OR the open
 // detail draft, depending on where it was opened from.
 // =============================================================================
 
@@ -3988,7 +4009,7 @@ function insertAssistProposal() {
 }
 
 // Only entries that exist in the local catalog (or their addon.* wildcards)
-// enter the allowlist — the assistant model may hallucinate tool names.
+// enter the allowlist - the assistant model may hallucinate tool names.
 function filterKnownTools(rawTools, catalog) {
   const known = new Set();
   for (const group of catalog.addons) {
@@ -4131,7 +4152,7 @@ function templateCardHtml(tpl) {
   const agents = tpl.agents.map((a) => `
     <div class="agents-tpl-agent">
       <span class="agents-tpl-agent-ico">${sprite(a.icon)}</span>
-      <span><strong>${escapeHtml(t(a.displayKey))}</strong> — ${escapeHtml(t(a.roleKey))}</span>
+      <span><strong>${escapeHtml(t(a.displayKey))}</strong> - ${escapeHtml(t(a.roleKey))}</span>
     </div>
   `).join('');
   return `

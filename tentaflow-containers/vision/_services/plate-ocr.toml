@@ -1,5 +1,5 @@
 # =============================================================================
-# Manifest serwisu Plate-OCR — odczyt tablic rejestracyjnych.
+# Manifest serwisu Plate-OCR - odczyt tablic rejestracyjnych.
 # Embedded native: fast-plate-ocr ONNX (uint8 NHWC) ładowany przez ONNX
 # Runtime (ort). Wagi pobierane deploy-time z release URL; konfiguracja
 # alfabetu/wymiarów wbudowana w binarkę.

@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: Kontener ComfyUI (image generation) — direct-http, bez sidecara.
+# Opis: Kontener ComfyUI (image generation) - direct-http, bez sidecara.
 # =============================================================================
 
 # Baza CUDA 13 wymagana przez Blackwell B300 (sm_103); torch cu130 dziala wstecz na starszych GPU.

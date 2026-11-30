@@ -1,4 +1,4 @@
-// ===== File: nvfp4.rs — NVFP4 (compressed-tensors nvfp4-pack-quantized) decode + reference dequant =====
+// ===== File: nvfp4.rs - NVFP4 (compressed-tensors nvfp4-pack-quantized) decode + reference dequant =====
 //
 // llm-compressor / compressed-tensors layout, as produced for e.g.
 // Bielik-1.5B-NVFP4: for each Linear weight of shape [rows, cols]
@@ -288,12 +288,12 @@ pub fn dequantize_nvfp4(
 /// Sens jest jeden: rezydencja ekspertów wymaga wagi o JEDNYM buforze bajtów,
 /// a układ źródłowy trzyma pakiety i skale osobno. Po przepakowaniu ekspert
 /// jest samodzielnym blokiem, który da się położyć w VRAM, w pamięci hosta albo
-/// na dysku niezależnie od sąsiadów — i przy okazji wchodzi we wszystkie
+/// na dysku niezależnie od sąsiadów - i przy okazji wchodzi we wszystkie
 /// istniejące kernele NVFP4 bez zmian.
 ///
 /// Operacja jest czystym przestawieniem bajtów: te same skale E4M3 i te same
 /// nibble E2M1, tylko w innej kolejności. Zmienia się wyłącznie parowanie
-/// nibbli — źródło trzyma elementy `2i` i `2i+1` w jednym bajcie, układ GGUF
+/// nibbli - źródło trzyma elementy `2i` i `2i+1` w jednym bajcie, układ GGUF
 /// elementy `i` oraz `i+8` w obrębie szesnastki.
 ///
 /// Skala globalna NIE jest tu zaszywana: wędruje osobno jako `output_scale`,
@@ -338,7 +338,7 @@ pub fn nvfp4_ct_to_gguf_blocks(
     }
     // Dwa kody skali, których układ GGUF nie oddaje wiernie, a które przeszłyby
     // cicho: bit znaku (skale są tam bez znaku, więc szesnastka wag zmieniłaby
-    // znak) oraz 0x7F, czyli NaN w E4M3, mapowany tam na zero — co wyzerowałoby
+    // znak) oraz 0x7F, czyli NaN w E4M3, mapowany tam na zero - co wyzerowałoby
     // całą szesnastkę zamiast zasygnalizować uszkodzony checkpoint.
     if let Some(bad) = scales
         .iter()
@@ -372,7 +372,7 @@ pub fn nvfp4_ct_to_gguf_blocks(
     Ok(out)
 }
 
-/// Dekoduje skalę FP8 E8M0 — sam wykładnik, bez mantysy i bez znaku.
+/// Dekoduje skalę FP8 E8M0 - sam wykładnik, bez mantysy i bez znaku.
 /// `0xFF` to NaN, `0x00` to `2^-127`.
 pub fn f8e8m0_to_f32(byte: u8) -> Option<f32> {
     if byte == 0xFF {
@@ -386,14 +386,14 @@ pub fn f8e8m0_to_f32(byte: u8) -> Option<f32> {
 ///
 /// Motyw: FORGE ma kernel FP8 ze skalą na wiersz, a nie ma z kafelkową. Skala
 /// E8M0 jest czystą potęgą dwójki, więc przesunięcie wagi o `2^-k` zmienia
-/// wyłącznie pole wykładnika — bez straty, dopóki nie zejdzie poniżej zakresu
+/// wyłącznie pole wykładnika - bez straty, dopóki nie zejdzie poniżej zakresu
 /// normalnego. Normalizujemy do MAKSIMUM wiersza, więc przesunięcia idą zawsze
 /// w dół i nic nie przepełnia się w górę.
 ///
 /// Zmierzone na tym checkpoincie: rozrzut skal w obrębie wiersza wynosi
 /// najwyżej jedną potęgę dwójki, więc przesunięcie dotyka najwyżej jednego bitu
 /// wykładnika. Wartości najmniejsze schodzą przy tym do zakresu subnormalnego i
-/// tracą bit mantysy — to jedyna strata tej ścieżki i jest mierzona w teście.
+/// tracą bit mantysy - to jedyna strata tej ścieżki i jest mierzona w teście.
 ///
 /// Zwraca bajty E4M3 wiersz-major oraz jedną skalę f32 na wiersz.
 pub fn deepseek_fp8_to_row_scaled(
@@ -485,7 +485,7 @@ fn e4m3_shift_down(byte: u8, shift: u8) -> Result<u8> {
 /// pułapką: waga nazywa się `weight` (nie `weight_packed`), a skala globalna
 /// `weight_scale_2` MNOŻY wynik, podczas gdy `weight_global_scale`
 /// compressed-tensors przez wynik DZIELI. Podstawienie jednego pod drugie nie
-/// wywala się — daje wagi rzędu 10^6 zamiast 10^-2.
+/// wywala się - daje wagi rzędu 10^6 zamiast 10^-2.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeepseekNvFp4Names {
     pub packed: String,
@@ -510,7 +510,7 @@ impl DeepseekNvFp4Names {
 
 /// Jeden ekspert NVFP4 DeepSeeka przepakowany do jednobuforowego układu GGUF.
 ///
-/// `output_scale` to `weight_scale_2` przeniesione bez zmian — kernele NVFP4
+/// `output_scale` to `weight_scale_2` przeniesione bez zmian - kernele NVFP4
 /// mnożą przez nie wynik GEMV, więc konwencja się zgadza.
 pub struct DeepseekNvFp4Weight {
     pub blocks: Vec<u8>,
@@ -565,7 +565,7 @@ mod tests {
     /// Obie drogi czytają ten sam tensor: jedna dekoduje kody i skale osobno,
     /// druga składa je w blok GGUF i dekoduje go. Jeżeli się rozjeżdżają, to
     /// model wczytany przez konwersję liczy innymi wagami niż ten sam model
-    /// wczytany wprost — a różnica rzędu procenta wygląda w wyniku jak
+    /// wczytany wprost - a różnica rzędu procenta wygląda w wyniku jak
     /// zaokrąglenie i nie jest nim.
     #[test]
     fn the_gguf_repack_decodes_to_the_same_numbers() {
@@ -573,7 +573,7 @@ mod tests {
         let packed: Vec<u8> = (0..rows * cols / 2)
             .map(|i| ((i * 37 + 11) % 256) as u8)
             .collect();
-        // Skale E4M3 bez bitu znaku i bez NaN — konwersja odrzuca oba jawnie.
+        // Skale E4M3 bez bitu znaku i bez NaN - konwersja odrzuca oba jawnie.
         let scales: Vec<u8> = (0..rows * cols / 16)
             .map(|i| (0x30 + (i % 16)) as u8)
             .collect();
@@ -590,7 +590,7 @@ mod tests {
         .expect("dekod bloków");
 
         // Skalar tensora nie mieści się w bloku GGUF, więc dekod bloków go nie
-        // zna — porównanie musi go dołożyć po tej stronie i to jest jedyna
+        // zna - porównanie musi go dołożyć po tej stronie i to jest jedyna
         // dozwolona różnica. DZIELI, bo `weight_global_scale` jest dzielnikiem
         // użytym przy kwantyzacji; pomnożenie zamiast podzielenia daje rozjazd
         // o KWADRAT skalara i wygląda jak zepsuty konwerter, którym nie jest.
@@ -653,7 +653,7 @@ mod tests {
         assert_eq!(from_gguf, reference, "przepakowanie zmieniło wartości");
     }
 
-    /// Skala ujemna i NaN nie mają wiernej reprezentacji w układzie GGUF —
+    /// Skala ujemna i NaN nie mają wiernej reprezentacji w układzie GGUF -
     /// muszą być błędem, a nie cicho obciętym bitem znaku ani cichym zerem.
     #[test]
     fn gguf_repack_rejects_unrepresentable_scales() {
@@ -671,7 +671,7 @@ mod tests {
 
     /// Dowód, że przepakowanie zachowuje WARTOŚCI, a nie tylko układ bajtów:
     /// oba dekodery muszą dać to samo dla każdej pary (kod skali, kod E2M1).
-    /// Układy różnią się wewnętrznie — GGUF trzyma skalę jako UE4M3 połówkowe —
+    /// Układy różnią się wewnętrznie - GGUF trzyma skalę jako UE4M3 połówkowe -
     /// więc zgodność wyniku jest własnością złożenia, nie oczywistością.
     #[test]
     fn gguf_repack_preserves_every_scale_and_value_code() {

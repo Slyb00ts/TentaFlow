@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: rag03-indeks.html — Indeks HNSW RAG: budowa indeksu wektorowego (backend vector_*, parametry M/efConstruction), postęp budowy, statystyki indeksu z pochodzeniem. ===== -->
+<!-- ===== Plik: rag03-indeks.html - Indeks HNSW RAG: budowa indeksu wektorowego (backend vector_*, parametry M/efConstruction), postęp budowy, statystyki indeksu z pochodzeniem. ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Indeks HNSW (RAG)</title>
+<title>TentaFlow - ML Studio · Indeks HNSW (RAG)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -56,11 +56,11 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Indeks HNSW (RAG)</h1>
+  <h1>ML Studio - Indeks HNSW (RAG)</h1>
   <p class="lead">
     Wektory z kroku „Chunking” (<strong>≈ 2 480 fragmentów × 1024 wymiary</strong>) trafiają do indeksu
-    <strong>HNSW</strong> na backendzie <code>vector_*</code>. Wszystkie statystyki tu pokazane — liczba wektorów,
-    wymiar, rozmiar indeksu, czas budowy — wynikają wprost z poprzednich kroków i realnego procesu budowy,
+    <strong>HNSW</strong> na backendzie <code>vector_*</code>. Wszystkie statystyki tu pokazane - liczba wektorów,
+    wymiar, rozmiar indeksu, czas budowy - wynikają wprost z poprzednich kroków i realnego procesu budowy,
     nie są wpisane na sztywno.
   </p>
   <div class="rules">
@@ -70,7 +70,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-vector"/></svg>Wektory z kroku Chunking</h3>
-      <p>2 480 wektorów × 1024 wym. pochodzi z bge-m3 — nic nie jest dokładane „od systemu”.</p>
+      <p>2 480 wektorów × 1024 wym. pochodzi z bge-m3 - nic nie jest dokładane „od systemu”.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-info"/></svg>Pochodzenie statystyk</h3>
@@ -82,7 +82,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">RAG3</span>
-    <h2>Indeks HNSW — budowa indeksu wektorowego, postęp i statystyki (zakładka „Indeks”)</h2>
+    <h2>Indeks HNSW - budowa indeksu wektorowego, postęp i statystyki (zakładka „Indeks”)</h2>
     <div class="desc">Backend vector_* · parametry M / efConstruction · pasek budowy · stat-cards.</div>
   </div>
 
@@ -147,7 +147,7 @@
         <!-- Sekcja 1: Budowa indeksu -->
         <section class="section-card ml-enter ml-enter-1">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-layers"/></svg>Budowa indeksu — backend vector_* (HNSW)</div>
+            <div class="title"><svg class="icon"><use href="#i-layers"/></svg>Budowa indeksu - backend vector_* (HNSW)</div>
             <span class="hint">Indeksuje ≈ 2 480 wektorów z kroku Chunking</span>
           </div>
           <div class="grid-3">
@@ -218,7 +218,7 @@
           </div>
           <div class="text-xs text-3 mt-md" style="line-height:1.6">
             Rozmiar surowych wektorów: 2 480 × 1024 × 4 bajty (float32) ≈ 10,2 MB; graf sąsiedztw HNSW (M=16) dokłada
-            ~1,8 MB metadanych połączeń — stąd łącznie ~12 MB. Czas 38 s zmierzony podczas wstawiania wszystkich wektorów.
+            ~1,8 MB metadanych połączeń - stąd łącznie ~12 MB. Czas 38 s zmierzony podczas wstawiania wszystkich wektorów.
           </div>
         </section>
 

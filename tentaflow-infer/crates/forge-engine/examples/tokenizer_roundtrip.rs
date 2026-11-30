@@ -1,8 +1,8 @@
-// ===== File: tokenizer_roundtrip.rs — kontrola tokenizera i hiperparametrow =====
+// ===== File: tokenizer_roundtrip.rs - kontrola tokenizera i hiperparametrow =====
 //
 // Wypisuje hiperparametry z GGUF oraz koduje i ODKODOWUJE teksty spoza ASCII.
 // Powstal przy diagnozie Bielika, zeby rozstrzygnac, czy zly wynik bierze sie
-// z tokenizacji, czy z liczenia — identyfikatory mozna porownac wprost
+// z tokenizacji, czy z liczenia - identyfikatory mozna porownac wprost
 // z `llama-tokenize`, a hiperparametry z metadanymi pliku.
 use forge_tokenize::Tokenizer;
 
@@ -18,7 +18,7 @@ fn main() -> forge_types::Result<()> {
         "The capital of Japan is",
         "The capital of France is Paris.",
         "Fotosynteza to proces biochemiczny, w ktorym rosliny",
-        "Zażółć gęślą jaźń — ćma, śnieg, źdźbło.",
+        "Zażółć gęślą jaźń - ćma, śnieg, źdźbło.",
         "l'été est déjà là, français",
     ] {
         // `add_special=true` to ta sama ścieżka, którą idzie prompt w `run`,

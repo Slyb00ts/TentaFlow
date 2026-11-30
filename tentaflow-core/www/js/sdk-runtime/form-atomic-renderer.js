@@ -2,9 +2,9 @@
 // Plik: sdk-runtime/form-atomic-renderer.js
 // Opis: Rendererzy atomic form controls uzywajace tf-toggle, tf-checkbox i
 // tf-radio web components:
-//   - Toggle   (0x030A) — tf-toggle switch on/off z reactive bind_path
-//   - Checkbox (0x030B) — tf-checkbox z opcjonalnym indeterminate
-//   - Radio    (0x030C) — tf-radio z SelectValue
+//   - Toggle   (0x030A) - tf-toggle switch on/off z reactive bind_path
+//   - Checkbox (0x030B) - tf-checkbox z opcjonalnym indeterminate
+//   - Radio    (0x030C) - tf-radio z SelectValue
 // Bind_path: StatePath (read-only reactive), write-back chunk 3.6.
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/form/atomic.rs
 // =============================================================================
@@ -329,7 +329,7 @@ function renderCheckbox(component, ctx) {
 
   // tf-checkbox emits 'change' with detail.checked (bubbles:true). The SDK
   // re-emit is dispatched on the SAME element the listener is attached to, so
-  // it MUST carry the `__tfReemit` guard (select-renderer pattern) — without
+  // it MUST carry the `__tfReemit` guard (select-renderer pattern) - without
   // it the listener consumes its own synthetic event and recurses forever.
   // The raw component event is stopImmediatePropagation'd so the dispatcher
   // (registered after us on this element) only ever sees the SDK shape.
@@ -392,7 +392,7 @@ function renderRadio(component, ctx) {
 
   const isDisabledFn = applyDisabledReactive(el, disabledBind, ctx);
 
-  // Reactive checked — tf-radio reads checked state from parent tf-radio-group
+  // Reactive checked - tf-radio reads checked state from parent tf-radio-group
   // via closest('tf-radio-group').value. For standalone usage we track a CSS
   // class to enable visual feedback.
   const applyChecked = () => {

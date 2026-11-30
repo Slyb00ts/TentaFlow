@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/layout/mod.rs — §3 Layout Primitives (0x0100-0x01FF)
+// File: protocol/ui/layout/mod.rs - §3 Layout Primitives (0x0100-0x01FF)
 // Purpose: typed structs for 18 layout components split per-group:
 //   - containers.rs: Flex, Grid, Stack, Cluster, Split, ScrollContainer, Box
 //   - cards.rs:      Card, SectionCard, Collapsible, Accordion
@@ -279,7 +279,7 @@ mod tests {
             style: None,
         };
         let mut c = card.clone().into_component("card").unwrap();
-        // Drop default padding(1), gap(2), radius(3) — try_from must fill defaults.
+        // Drop default padding(1), gap(2), radius(3) - try_from must fill defaults.
         c.fields.0.retain(|(k, _)| *k != 1 && *k != 2 && *k != 3);
         let back = Card::try_from_component(&c).unwrap();
         assert_eq!(back, card);

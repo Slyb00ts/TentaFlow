@@ -120,7 +120,7 @@ test('renders removed and kept entries with sizes and the dependents warning', a
   assert.match(removed[0].textContent, /Dane aplikacji na tym węźle/, 'the entry says in words what and where');
   assert.match(removed[0].textContent, /3\.0 MB/);
   assert.match(kept[0].textContent, /Helper uprawnień/);
-  // MAJOR 3: no path at all — the per-instance ones carry the instance id.
+  // MAJOR 3: no path at all - the per-instance ones carry the instance id.
   assert.doesNotMatch(win.textContent, /0a1b2c3d|\/var\/lib|\/usr\/local/, 'no path, no instance id on screen');
   assert.match(win.querySelector('.alert.warn').textContent, /Backup/);
   assert.match(win.querySelector('.uninstall-total').textContent, /3\.0 MB/);
@@ -257,7 +257,7 @@ test('a fleet uninstall lists every node by its real name, with its own scope, a
   const forwarded = fleetCalls.filter((c) => c.kind === 'addonTeardownPlanRequest' && c.target);
   assert.deepEqual(forwarded.map((c) => c.target), [ATLAS], 'only the reachable node with work is asked');
   assert.match(rowOf(win, ATLAS).textContent, /2 share'y/);
-  assert.match(rowOf(win, ORION).textContent, /węzeł nie odpowiada — odinstalowanie wykona się, gdy wróci/);
+  assert.match(rowOf(win, ORION).textContent, /węzeł nie odpowiada - odinstalowanie wykona się, gdy wróci/);
   assert.match(rowOf(win, TABBIE).textContent, /nic do zrobienia/);
   assert.equal(win.querySelector('tf-button[data-action="confirm"]').textContent, 'Odinstaluj na 3 węzłach');
   win.remove();
@@ -305,7 +305,7 @@ test('after the confirm each node shows its own progress, result and error, word
   const state = (id) => rowOf(win, id).querySelector('[data-role="state-chip"]').getAttribute('label');
   const detail = (id) => rowOf(win, id).querySelector('[data-role="state-detail"]').textContent;
   assert.equal(state(HELIOS), 'odinstalowano z uwagami');
-  assert.equal(detail(HELIOS), 'pule nie zostały wyeksportowane — zostają zaimportowane');
+  assert.equal(detail(HELIOS), 'pule nie zostały wyeksportowane - zostają zaimportowane');
   assert.equal(state(ATLAS), 'nie powiodło się');
   assert.equal(detail(ATLAS), 'na kroku: sprawdzanie macierzy Elastic pod nadzorem');
   assert.equal(state(ORION), 'węzeł nie odpowiada');
@@ -360,7 +360,7 @@ test('MAJOR 1: the confirm stays locked while a node\'s plan is still on its way
   win.remove();
 });
 
-test('MAJOR 1: an offline node with nothing known, or a failed plan, keeps it locked — with a retry on its row', async () => {
+test('MAJOR 1: an offline node with nothing known, or a failed plan, keeps it locked - with a retry on its row', async () => {
   const unknown = { ...fleetPlan, nodes: fleetPlan.nodes.map((n) => (n.nodeId === ORION ? { ...n, lastKnown: false } : n)) };
   let atlasFails = true;
   const win = await openFleet({
@@ -400,10 +400,10 @@ test('MAJOR 1: an offline node whose last published plan blocks keeps it locked 
   win.remove();
 });
 
-test('MAJOR 2: a refusal on this node means nothing went out — the other rows say it never started', async () => {
+test('MAJOR 2: a refusal on this node means nothing went out - the other rows say it never started', async () => {
   const win = await openFleet({
     addonTeardownPlanRequest: (_p, target) => (target === ATLAS ? atlasPlan : fleetPlan),
-    addonUninstallRequest: () => { throw Object.assign(new Error('refusal:teardown_blocked — 2 Elastic Array(s)'), { code: 'Conflict' }); },
+    addonUninstallRequest: () => { throw Object.assign(new Error('refusal:teardown_blocked - 2 Elastic Array(s)'), { code: 'Conflict' }); },
     addonTeardownStatusRequest: (_p, target) => ({ addonId: plan.addonId, state: 'installed', phase: '', warnings: [], target }),
   });
   await flush();
@@ -469,7 +469,7 @@ test('MAJOR A: a peer that would hold the uninstall back is passed by retyping i
   assert.ok(locked(win), 'orion never published');
   const ack = rowOf(win, ORION).querySelector('[data-role="ack"]');
   assert.ok(!ack.hasAttribute('hidden'), 'its row offers to proceed without it');
-  assert.match(ack.textContent, /Wpisz LOST/, 'a node without a name is retyped as LOST — never its id');
+  assert.match(ack.textContent, /Wpisz LOST/, 'a node without a name is retyped as LOST - never its id');
   const input = ack.querySelector('[data-role="ack-input"]');
   input.value = 'orion';
   input.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -528,7 +528,7 @@ test('MAJOR B: the passwords already handed out are taken back when another node
 
 test('MAJOR B: a refusal before anything went out takes every password back', async () => {
   const win = await armedThenStopped({
-    addonUninstallRequest: () => { throw Object.assign(new Error('refusal:teardown_peer_unknown — x'), { code: 'Conflict' }); },
+    addonUninstallRequest: () => { throw Object.assign(new Error('refusal:teardown_peer_unknown - x'), { code: 'Conflict' }); },
     addonTeardownStatusRequest: { addonId: plan.addonId, state: 'installed', phase: '', warnings: [] },
   }, async (w) => {
     w.dispatchEvent(new window.CustomEvent('action', { detail: { action: 'confirm' }, cancelable: true }));
@@ -543,11 +543,11 @@ test('MAJOR C: a connected peer that refuses now is named with its blocker and c
   await flush();
   assert.ok(locked(win));
   assert.ok(rowOf(win, ATLAS).querySelector('[data-role="ack"]').hasAttribute('hidden'), 'no acknowledgement for a node that answers');
-  assert.match(rowOf(win, ATLAS).textContent, /2 macierze Elastic pod nadzorem TentaNas — najpierw je rozwiąż lub przenieś/);
+  assert.match(rowOf(win, ATLAS).textContent, /2 macierze Elastic pod nadzorem TentaNas - najpierw je rozwiąż lub przenieś/);
   win.remove();
 });
 
-test('C4: a failure with no code may have come after replication — the passwords are left to the teardowns', async () => {
+test('C4: a failure with no code may have come after replication - the passwords are left to the teardowns', async () => {
   const win = await armedThenStopped({
     addonUninstallRequest: () => { throw new Error('request timed out'); },
     addonTeardownStatusRequest: { addonId: plan.addonId, state: 'running', phase: 'tentanas_pools', warnings: [] },
@@ -647,7 +647,7 @@ function serverUninstall(serverSaysAbsent) {
   return (payload) => {
     const acked = new Set((payload.acknowledgedNodes || []).filter((a) => a.confirmName === 'zed').map((a) => a.nodeId));
     if (!serverSaysAbsent() && !acked.has(ZED)) {
-      throw Object.assign(new Error('refusal:teardown_peer_unknown — zed has not published what its teardown would refuse'), { code: 'Conflict' });
+      throw Object.assign(new Error('refusal:teardown_peer_unknown - zed has not published what its teardown would refuse'), { code: 'Conflict' });
     }
     return { ok: true };
   };

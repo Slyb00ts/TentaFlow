@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/gate.rs — policy gate-check host-function ABI payloads
+// File: protocol/gate.rs - policy gate-check host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of
 // `gate_check_v1`. Shared verbatim by the core host (decode input / encode
 // output) and the addon SDK (encode input / decode output) so the wire format

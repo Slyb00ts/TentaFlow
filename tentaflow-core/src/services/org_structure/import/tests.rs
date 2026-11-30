@@ -657,7 +657,7 @@ fn a_replace_keeps_what_the_file_mentions_even_on_a_row_it_could_not_use() {
 // Mistakes in the file
 // ---------------------------------------------------------------------------
 
-/// Runs the rows as a dry run and returns the errors as (row, kind) — a
+/// Runs the rows as a dry run and returns the errors as (row, kind) - a
 /// stable way to say "this file has exactly these faults".
 fn faults(f: &Fixture, rows: &[R]) -> Vec<(u32, IssueKind)> {
     kinds(&dry(f, &csv(rows)).errors)

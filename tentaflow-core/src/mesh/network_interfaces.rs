@@ -1,5 +1,5 @@
 // =============================================================================
-// Plik: mesh/network_interfaces.rs — enumeracja IPv4 NIC hosta + filtry advertise dla iroh mesh
+// Plik: mesh/network_interfaces.rs - enumeracja IPv4 NIC hosta + filtry advertise dla iroh mesh
 // =============================================================================
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -8,7 +8,7 @@ use tentaflow_protocol::NetworkInterfaceInfo;
 
 use crate::db::{repository, DbPool};
 
-/// Klucze settings wspoldzielone z dispatch/handlers.rs — pojedyncze zrodlo prawdy
+/// Klucze settings wspoldzielone z dispatch/handlers.rs - pojedyncze zrodlo prawdy
 /// dla nazw, zeby pipeline + handler nie rozjechaly sie po literce.
 pub const SETTING_BIND_MODE: &str = "mesh.bind_mode";
 pub const SETTING_BIND_IPV4: &str = "mesh.bind_ipv4";
@@ -23,7 +23,7 @@ pub const SETTING_PREFER_SAME_SUBNET: &str = "mesh.advertise_prefer_same_subnet"
 pub const SETTING_EXCLUDED_INTERFACES: &str = "mesh.advertise_excluded_interfaces";
 
 /// Buduje snapshot wszystkich interfejsow sieciowych hosta z adresami IPv4.
-/// IPv6 jest pomijane swiadomie — mesh bind/advertise dziala wylacznie po v4.
+/// IPv6 jest pomijane swiadomie - mesh bind/advertise dziala wylacznie po v4.
 pub fn list_interfaces() -> Vec<NetworkInterfaceInfo> {
     netdev::get_interfaces()
         .into_iter()
@@ -72,13 +72,13 @@ pub struct AdvertiseFilters {
     pub excluded_interfaces: Vec<String>,
 }
 
-/// Prosta decyzja po samym IP — dla callerow ktorzy nie znaja kind interfejsu.
+/// Prosta decyzja po samym IP - dla callerow ktorzy nie znaja kind interfejsu.
 pub fn should_advertise_ipv4(ip: Ipv4Addr, f: &AdvertiseFilters) -> bool {
     should_advertise_interface_ipv4(ip, "unknown", f)
 }
 
 /// Decyzja z kontekstem interfejsu: tailscale/wg/tun (kind=="tunnel") przepuszcza
-/// `100.64.0.0/10` nawet gdy `hide_cgnat=true` — tailscale uzywa CGNAT-a jako
+/// `100.64.0.0/10` nawet gdy `hide_cgnat=true` - tailscale uzywa CGNAT-a jako
 /// legalnej wewnetrznej przestrzeni adresowej i schowanie go zepsulo by peering.
 pub fn should_advertise_interface_ipv4(
     ip: Ipv4Addr,
@@ -101,7 +101,7 @@ pub fn should_advertise_interface_ipv4(
 }
 
 /// Gdy znamy IP peera (np. z ostatniego handshake), wypychamy kandydata z tej
-/// samej `/24` na front listy — iroh probuje adresy po kolei, same-subnet daje
+/// samej `/24` na front listy - iroh probuje adresy po kolei, same-subnet daje
 /// sub-milisekundowe RTT vs kilkaset ms dla WAN roundtripu.
 pub fn sort_prefer_same_subnet(addrs: &mut Vec<String>, peer_ip: Option<&str>) {
     let Some(peer_raw) = peer_ip else {
@@ -164,7 +164,7 @@ fn classify_interface(iface: &netdev::Interface) -> String {
 }
 
 // =============================================================================
-// Zakresy IPv4 — manualne zeby uniknac zewnetrznej biblioteki CIDR
+// Zakresy IPv4 - manualne zeby uniknac zewnetrznej biblioteki CIDR
 // =============================================================================
 
 fn is_loopback_v4(ip: Ipv4Addr) -> bool {
@@ -176,14 +176,14 @@ fn is_link_local_v4(ip: Ipv4Addr) -> bool {
     o[0] == 169 && o[1] == 254
 }
 
-/// `172.16.0.0/12` — obejmuje cala prywatna /12 (docker domyslny bridge to
+/// `172.16.0.0/12` - obejmuje cala prywatna /12 (docker domyslny bridge to
 /// 172.17.0.0/16, compose tworzy 172.18+/16, wszystkie mieszcza sie w /12).
 fn is_docker_range_v4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     o[0] == 172 && (o[1] & 0xF0) == 0x10
 }
 
-/// CGNAT `100.64.0.0/10` — od 100.64.0.0 do 100.127.255.255.
+/// CGNAT `100.64.0.0/10` - od 100.64.0.0 do 100.127.255.255.
 fn is_cgnat_v4(ip: Ipv4Addr) -> bool {
     let o = ip.octets();
     o[0] == 100 && (64..=127).contains(&o[1])
@@ -202,7 +202,7 @@ fn parse_ipv4_from_addr(raw: &str) -> Option<Ipv4Addr> {
 }
 
 // =============================================================================
-// MTU — netdev 0.31 nie eksponuje MTU, czytamy z sysfs na Linux, 0 dla pozostalych
+// MTU - netdev 0.31 nie eksponuje MTU, czytamy z sysfs na Linux, 0 dla pozostalych
 // =============================================================================
 
 #[cfg(target_os = "linux")]
@@ -220,7 +220,7 @@ fn read_mtu(_name: &str) -> u32 {
 }
 
 // =============================================================================
-// Integracja z DB — resolve bind + filtry advertise z settings
+// Integracja z DB - resolve bind + filtry advertise z settings
 // =============================================================================
 
 fn parse_bool(raw: Option<String>, default: bool) -> bool {
@@ -368,7 +368,7 @@ pub fn resolve_bind_addr(db: &DbPool, mesh_port: u16) -> SocketAddr {
         _ => {
             tracing::warn!(
                 requested = %raw,
-                "mesh.bind_mode=custom ale bind_ipv4 nieobecny na zadnym interfejsie — fallback 0.0.0.0"
+                "mesh.bind_mode=custom ale bind_ipv4 nieobecny na zadnym interfejsie - fallback 0.0.0.0"
             );
             SocketAddr::from(([0u8, 0, 0, 0], mesh_port))
         }
@@ -385,7 +385,7 @@ pub enum BindModeSnapshot {
 
 /// Migawka calej logiki advertise zebrana RAZ przy starcie pipeline. iroh
 /// `AddrFilter` wymaga closure `Send + Sync + 'static`, wiec nie mozemy
-/// trzymac w niej `DbPool` — zamiast tego materializujemy filtry + mapy NIC
+/// trzymac w niej `DbPool` - zamiast tego materializujemy filtry + mapy NIC
 /// tutaj i `move`'ujemy ten snapshot do filtra. Zmiana ustawien i tak wymaga
 /// restartu mesh pipeline, wiec statyczny snapshot na czas zycia endpointu jest
 /// poprawny.
@@ -403,7 +403,7 @@ pub struct AddrFilterSnapshot {
 
 impl AddrFilterSnapshot {
     /// Czysta decyzja dla pojedynczego IPv4 (bez `TransportAddr`, testowalna).
-    /// Relay nigdy nie przechodzi przez te funkcje — caller przepuszcza relay
+    /// Relay nigdy nie przechodzi przez te funkcje - caller przepuszcza relay
     /// bezwarunkowo, zeby nie zabic fallbacku NAT.
     pub fn keep_transport_ip(&self, ip: Ipv4Addr) -> bool {
         match &self.bind_mode {
@@ -444,7 +444,7 @@ pub fn build_addr_filter_snapshot(db: &DbPool) -> AddrFilterSnapshot {
             .and_then(|raw| raw.parse().ok());
         match parsed {
             Some(ip) => {
-                // Nazwa karty pinowanego adresu — wszystkie jej IP przejda filtr.
+                // Nazwa karty pinowanego adresu - wszystkie jej IP przejda filtr.
                 let names: Vec<String> = name_map
                     .get(&ip)
                     .map(|n| vec![n.clone()])
@@ -452,7 +452,7 @@ pub fn build_addr_filter_snapshot(db: &DbPool) -> AddrFilterSnapshot {
                 if names.is_empty() {
                     tracing::warn!(
                         pinned = %ip,
-                        "mesh.bind_mode=custom: pinowany bind_ipv4 zniknal z interfejsow — filtr odrzuci wszystkie kandydatury IP, transport iroh zejdzie do relay-only"
+                        "mesh.bind_mode=custom: pinowany bind_ipv4 zniknal z interfejsow - filtr odrzuci wszystkie kandydatury IP, transport iroh zejdzie do relay-only"
                     );
                 }
                 (BindModeSnapshot::Custom(ip), names)
@@ -473,7 +473,7 @@ pub fn build_addr_filter_snapshot(db: &DbPool) -> AddrFilterSnapshot {
 }
 
 /// Filtr listy `IpAddr` (typowo z `collect_local_addresses`) przez
-/// `AdvertiseFilters`. IPv6 jest wycinane — mesh advertise dziala tylko po v4.
+/// `AdvertiseFilters`. IPv6 jest wycinane - mesh advertise dziala tylko po v4.
 /// Adresy nieznane w `ipv4_kind_map()` (np. ghost addresses z sysinfo) traktujemy
 /// jak `"unknown"`.
 pub fn filter_advertise_ips(
@@ -679,14 +679,14 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(10, 0, 0, 5)),
         ];
         let out = filter_advertise_ips(&input, &filters, &kind_map, &name_map);
-        // eth3 wykluczony per-karta, eth2 zostaje — mimo ze oba to ethernet.
+        // eth3 wykluczony per-karta, eth2 zostaje - mimo ze oba to ethernet.
         assert_eq!(out, vec![IpAddr::V4(Ipv4Addr::new(192, 168, 1, 10))]);
     }
 
     fn pinned_snapshot() -> AddrFilterSnapshot {
         use std::collections::HashMap;
         // Pin na karcie "eth0" (192.168.1.50); docker + tailscale na osobnych
-        // kartach. eth0 ma drugi adres alias 192.168.1.51 — pin custom musi
+        // kartach. eth0 ma drugi adres alias 192.168.1.51 - pin custom musi
         // przepuscic oba (ta sama karta), ale juz nie docker/tailscale.
         let mut name_map: HashMap<Ipv4Addr, String> = HashMap::new();
         name_map.insert(Ipv4Addr::new(192, 168, 1, 50), "eth0".to_string());
@@ -714,7 +714,7 @@ mod tests {
         assert!(snap.keep_transport_ip(Ipv4Addr::new(192, 168, 1, 51)));
         assert!(!snap.keep_transport_ip(Ipv4Addr::new(172, 17, 0, 1)));
         assert!(!snap.keep_transport_ip(Ipv4Addr::new(100, 100, 1, 1)));
-        // Adres spoza zadnej znanej karty (np. WAN portmap kandydat) — odrzucony.
+        // Adres spoza zadnej znanej karty (np. WAN portmap kandydat) - odrzucony.
         assert!(!snap.keep_transport_ip(Ipv4Addr::new(8, 8, 8, 8)));
     }
 

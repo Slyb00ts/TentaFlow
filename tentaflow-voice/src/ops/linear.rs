@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ops/linear.rs
-// Opis: Linear layer — matvec + bias. Wrapper nad matmul::matvec_f32_simd.
+// Opis: Linear layer - matvec + bias. Wrapper nad matmul::matvec_f32_simd.
 // =============================================================================
 
 use super::matmul::matvec_f32_simd;

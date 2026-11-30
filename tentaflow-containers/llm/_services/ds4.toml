@@ -1,12 +1,12 @@
-# Manifest serwisu ds4 (antirez/ds4) — dedykowany silnik DeepSeek V4 Flash/Pro
+# Manifest serwisu ds4 (antirez/ds4) - dedykowany silnik DeepSeek V4 Flash/Pro
 # w czystym C. NIE jest to wariant llama.cpp: własny graf inferencji, MoE SSD
 # streaming routowanych ekspertów i MTP speculative decoding. Backendy: Metal
-# (macOS), CUDA (Linux — DGX Spark/GB10 oraz generic/Blackwell), ROCm (Strix
+# (macOS), CUDA (Linux - DGX Spark/GB10 oraz generic/Blackwell), ROCm (Strix
 # Halo gfx1151). Single-node; tryb distributed (coordinator/worker, layer split)
 # uruchamiamy przez cluster osobno i dojdzie w kolejnej iteracji.
 #
 # Wdrożenie jako ZEWNĘTRZNY proces (nie embedded): Docker na Linux/CUDA oraz
-# native binary (runtime="binary") na macOS/Linux/Strix Halo — TentaFlow buduje
+# native binary (runtime="binary") na macOS/Linux/Strix Halo - TentaFlow buduje
 # i spawnuje `ds4-server`, mówi do niego po HTTP (OpenAI-compatible). Kwantyzacja
 # w ds4 jest wypalona w pliku GGUF, więc "kwantyzacja" = wybór presetu modelu.
 
@@ -22,7 +22,7 @@ icon = "deepseek"
 default_port = 8000
 api = "openai-compatible"
 version = "main"
-# Silnik istnieje wylacznie po to, zeby serwowac DeepSeek V4 — katalog
+# Silnik istnieje wylacznie po to, zeby serwowac DeepSeek V4 - katalog
 # pokazuje wiec jego presety modeli, a nie kafelek backendu.
 preset_only = true
 
@@ -160,7 +160,7 @@ bindings = [
 
 [[model_preset]]
 id = "deepseek-v4-flash-q2"
-display_name = "DeepSeek V4 Flash — IQ2 (~81 GB, 96/128 GB RAM)"
+display_name = "DeepSeek V4 Flash - IQ2 (~81 GB, 96/128 GB RAM)"
 repo = "q2-imatrix"
 quantization = "IQ2_XXS"
 recommended = true
@@ -168,19 +168,19 @@ featured = true
 
 [[model_preset]]
 id = "deepseek-v4-flash-q2q4"
-display_name = "DeepSeek V4 Flash — IQ2/Q4 mix (~98 GB, 128 GB)"
+display_name = "DeepSeek V4 Flash - IQ2/Q4 mix (~98 GB, 128 GB)"
 repo = "q2-q4-imatrix"
 quantization = "IQ2_XXS+Q4_K"
 
 [[model_preset]]
 id = "deepseek-v4-flash-q4"
-display_name = "DeepSeek V4 Flash — Q4_K (~153 GB, 256 GB+ RAM)"
+display_name = "DeepSeek V4 Flash - Q4_K (~153 GB, 256 GB+ RAM)"
 repo = "q4-imatrix"
 quantization = "Q4_K"
 
 [[model_preset]]
 id = "deepseek-v4-pro-q2"
-display_name = "DeepSeek V4 Pro — IQ2 (~430 GB, 512 GB RAM)"
+display_name = "DeepSeek V4 Pro - IQ2 (~430 GB, 512 GB RAM)"
 repo = "pro-q2-imatrix"
 quantization = "IQ2_XXS"
 featured = true

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/frame_proxy/client.rs — outgoing frame proxy client.
+// File: services/frame_proxy/client.rs - outgoing frame proxy client.
 // =============================================================================
 //
 // Requester side. `fetch_from_peer` registers a oneshot in the pending map
@@ -24,7 +24,7 @@ use tentaflow_protocol::mesh::{
 use crate::mesh::iroh_manager::IrohMeshManager;
 
 /// Default wall-clock timeout for a single fetch. Frame proxy is a
-/// best-effort optimisation — if the peer cannot answer in 5 s the caller
+/// best-effort optimisation - if the peer cannot answer in 5 s the caller
 /// should fall back to surfacing the pickup error (HTTP 404 / 503).
 pub const DEFAULT_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -59,7 +59,7 @@ impl FrameProxyClient {
         }
     }
 
-    /// Number of outstanding requests — diagnostic only.
+    /// Number of outstanding requests - diagnostic only.
     pub fn pending_len(&self) -> usize {
         self.pending.len()
     }
@@ -83,7 +83,7 @@ impl FrameProxyClient {
     /// Called by the mesh event loop when a FrameProxyResponseReceived event
     /// lands. Looks up the request_id and resolves the oneshot. A response
     /// for an unknown request_id (late arrival after timeout, duplicate, or
-    /// stray) is silently dropped — by design the requester owns the
+    /// stray) is silently dropped - by design the requester owns the
     /// timeout contract, not the responder.
     pub fn handle_response(&self, payload: FrameProxyResponsePayload) {
         let request_id = match &payload {
@@ -116,7 +116,7 @@ pub async fn fetch_from_peer(
 
 /// Fetch the peer's MOST RECENT frame for a NODE-LOCAL `camera_id`. The
 /// requester only knows the robot's camera id (camera rows are never synced),
-/// not the peer's opaque `frame_<uuid>` ref — the owner resolves the latest
+/// not the peer's opaque `frame_<uuid>` ref - the owner resolves the latest
 /// frame for that camera. Used by the dashboard live-tile cross-node path.
 pub async fn fetch_latest_for_camera(
     iroh: &IrohMeshManager,
@@ -222,7 +222,7 @@ mod tests {
         let res = tokio::time::timeout(Duration::from_millis(50), rx).await;
         assert!(res.is_err(), "must time out when no response arrives");
         // After timeout the entry is still in the map until cancel() is
-        // called — emulate the fetch_from_peer cleanup path.
+        // called - emulate the fetch_from_peer cleanup path.
         client.cancel("rid-2");
         assert_eq!(client.pending_len(), 0);
     }
@@ -230,7 +230,7 @@ mod tests {
     #[tokio::test]
     async fn test_response_for_unknown_request_id_is_dropped() {
         let client = FrameProxyClient::new();
-        // No register for "rid-orphan" — handle_response must be a no-op.
+        // No register for "rid-orphan" - handle_response must be a no-op.
         client.handle_response(FrameProxyResponsePayload::NotFound {
             raw_ref: "x".into(),
             request_id: "rid-orphan".into(),

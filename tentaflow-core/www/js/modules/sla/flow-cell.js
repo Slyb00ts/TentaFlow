@@ -1,4 +1,4 @@
-// ===== File: modules/sla/flow-cell.js — the "Polityka SLA" cell of the flow list: drawn once, values painted in place =====
+// ===== File: modules/sla/flow-cell.js - the "Polityka SLA" cell of the flow list: drawn once, values painted in place =====
 //
 // The flow list polls. A poll must not rebuild the cell: its chip, its detail
 // line and anything selected in it would blink. So the cell markup carries only
@@ -18,7 +18,7 @@ export function slaCellHtml(flowId, view) {
   if (view.kind === 'system') {
     return `<span style="font-size:12px;color:var(--text-3)" title="${escapeAttr(T('cell.system_title'))}">${escapeHtml(T('cell.system'))}</span>`;
   }
-  if (view.kind === 'none') return '<span style="color:var(--text-3)">—</span>';
+  if (view.kind === 'none') return '<span style="color:var(--text-3)">-</span>';
   const nameStyle = view.kind === 'elsewhere' ? 'font-size:13px;color:var(--text-2)' : 'font-size:13px';
   return `<div data-sla-flow="${escapeAttr(flowId)}" data-sla-kind="${view.kind}" style="${COLUMN_STYLE}">`
     + `<span style="${nameStyle}">${escapeHtml(view.name)}</span>`

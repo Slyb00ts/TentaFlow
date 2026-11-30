@@ -1,4 +1,4 @@
-// ===== File: dispatch/vision_import.rs — custom vision-model import handlers =====
+// ===== File: dispatch/vision_import.rs - custom vision-model import handlers =====
 //
 // Deploy-wizard "Własny (URL + klucz API)" tab: an admin/PowerUser on an
 // UNPAIRED node pastes another instance's `/models/manifest/<ref>` URL plus an
@@ -83,7 +83,7 @@ pub async fn vision_import_fetch_manifest(
         })
         .unwrap_or_default();
     // A single-model registry bundle carries a `model` object; a fixed engine
-    // bundle does not (its runner is compiled in — nothing to import).
+    // bundle does not (its runner is compiled in - nothing to import).
     let model = manifest.get("model").and_then(|m| m.as_object()).map(|m| {
         let classes: Vec<String> = m
             .get("classes_json")
@@ -206,7 +206,7 @@ pub async fn vision_import_model(
     let row = crate::db::repository::VisionModelRow { sha256, ..row };
 
     if let Err(e) = crate::db::repository::register_vision_model(&ctx.state.db, &row, alias) {
-        // Registration refused — remove the files we wrote so a failed import
+        // Registration refused - remove the files we wrote so a failed import
         // leaves nothing orphaned in vision_models_dir().
         for f in &import.written_files {
             let _ = std::fs::remove_file(f);

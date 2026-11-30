@@ -1,4 +1,4 @@
-// ============ File: project_studio/models.rs — persisted rows and project access invariants ============
+// ============ File: project_studio/models.rs - persisted rows and project access invariants ============
 
 mod access;
 pub use access::{
@@ -573,7 +573,7 @@ pub struct GenerationRunRecord {
 // =============================================================================
 
 /// Test environment. `secret_enc` holds the SettingsCipher ciphertext and never
-/// leaves this layer — the wire only ever carries `has_secret`.
+/// leaves this layer - the wire only ever carries `has_secret`.
 #[derive(Debug, Clone)]
 pub struct EnvironmentRecord {
     pub environment_id: String,
@@ -669,7 +669,7 @@ pub struct ProjectF3Kpis {
 // =============================================================================
 
 /// One run schedule. `next_run_at` is `None` for a schedule that will never
-/// fire again (finished one-shot, disabled, breaker tripped) — the due query
+/// fire again (finished one-shot, disabled, breaker tripped) - the due query
 /// compares on it, and an empty string would sort before every timestamp.
 #[derive(Debug, Clone)]
 pub struct ScheduleRecord {
@@ -740,7 +740,7 @@ pub struct ProjectF4Kpis {
     pub ml_links: u32,
 }
 
-/// Personal notification row from the CENTRAL registry (projects.db) —
+/// Personal notification row from the CENTRAL registry (projects.db) -
 /// always queried WHERE user_id = caller.
 #[derive(Debug, Clone)]
 pub struct NotificationRecord {

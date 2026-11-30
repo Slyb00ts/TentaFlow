@@ -1,18 +1,18 @@
-# Addon Binary Protocol v1 — Design Document
+# Addon Binary Protocol v1 - Design Document
 
-> Status: **v1.0 — zaakceptowany przez codex review (7 rund)** (2026-05-21)
+> Status: **v1.0 - zaakceptowany przez codex review (7 rund)** (2026-05-21)
 > Owner: addon platform team
-> Wire format: **CBOR — Core Deterministic Encoding** (RFC 8949 §4.2.1 + §4.2.2)
+> Wire format: **CBOR - Core Deterministic Encoding** (RFC 8949 §4.2.1 + §4.2.2)
 > Replaces: `ui_render_binary` ABI (deprecated, no backward compat)
 > Companion: `ADDON_UI_COMPONENT_CATALOG_v1.md` (lista i schemy komponentów; pisany równolegle)
 
-## ⚠ Implementation Directives — MUST be followed
+## ⚠ Implementation Directives - MUST be followed
 
 **Te wytyczne obowiązują WSZYSTKICH (ludzi i agentów AI) implementujących ten protokół. Brak wyjątków.**
 
 1. **Production-ready, not MVP.** To jest **docelowe produkcyjne** rozwiązanie. Każda linia kodu musi być gotowa do uruchomienia w produkcji od pierwszego commita. Brak skrótów, brak "naprawimy później", brak placeholder logic.
 
-2. **Zero stubów.** Forbidden: `todo!()`, `unimplemented!()`, `// TODO: implement`, empty function bodies returning defaults, mock responses, `panic!("not yet implemented")`, fake values, scaffolded `Ok(())` bez logiki, "we'll wire this up later" struct stubs. Jeśli brakuje zależności — powiedz o tym i przerwij, nie udawaj implementacji.
+2. **Zero stubów.** Forbidden: `todo!()`, `unimplemented!()`, `// TODO: implement`, empty function bodies returning defaults, mock responses, `panic!("not yet implemented")`, fake values, scaffolded `Ok(())` bez logiki, "we'll wire this up later" struct stubs. Jeśli brakuje zależności - powiedz o tym i przerwij, nie udawaj implementacji.
 
 3. **Zero backward compatibility.** Stare SDK (`tentaflow-ui-schema`, `tentaflow-addon-sdk` w obecnej formie, `ui_render_binary` ABI, obecny `addon-app.js` rendering) zostają **usunięte** podczas implementacji. Brak aliasów, brak deprecated wrappers, brak `if old { old_path } else { new_path }`, brak feature flag dla starego zachowania. Czysta nowa implementacja, koniec.
 
@@ -22,9 +22,9 @@
 
 6. **Brak parallel-stack scaffolding.** Nie ma "starej ścieżki" i "nowej ścieżki" istniejących obok siebie nawet tymczasowo. Każda zmiana przepisuje w miejscu. Code review odrzuca PRs które wprowadzają duplikację.
 
-7. **Jeśli nie pasuje do tych dokumentów — fix dokument przed implementacją.** Nie improvizuj odstępstw "bo tak wygodniej". Każda zmiana w protokole/katalogu wymaga update tych docs + ewentualnie regeneracji manifestu.
+7. **Jeśli nie pasuje do tych dokumentów - fix dokument przed implementacją.** Nie improvizuj odstępstw "bo tak wygodniej". Każda zmiana w protokole/katalogu wymaga update tych docs + ewentualnie regeneracji manifestu.
 
-Jeśli którakolwiek z tych dyrektyw jest naruszona w PR — PR jest odrzucany. To są twarde reguły, nie sugestie.
+Jeśli którakolwiek z tych dyrektyw jest naruszona w PR - PR jest odrzucany. To są twarde reguły, nie sugestie.
 
 ---
 
@@ -34,7 +34,7 @@ Specyfikacja binary protokołu komunikacji **addon (WASM/WASI) ↔ TentaFlow cor
 
 - **Granular UI updates** (slot fragments + reactive state patches, zero pełnych re-renderów)
 - **Slot-level sandboxing** (addon pisze tylko do swoich slotów + state namespace)
-- **Multi-language SDK** (Rust/C#/Python/…) — wszystkie produkują **bit-identical** wire encoding (CBOR canonical)
+- **Multi-language SDK** (Rust/C#/Python/…) - wszystkie produkują **bit-identical** wire encoding (CBOR canonical)
 - **Multi-platform hosting** (WASM/WASI dla wszystkich języków, działa na Linux/macOS/Windows/iOS/Android)
 - **Production-ready** od dnia 1 (no MVP shortcuts, no backward compat)
 
@@ -43,30 +43,30 @@ Protokół jest binarny, używa **CBOR (RFC 8949)** z **deterministic encoding**
 ## 1. Zasady projektowe
 
 1. **Single source of truth dla typów:** Rust crate `tentaflow-sdk-spec`. Inne języki dostają codegen.
-2. **CBOR deterministic everywhere** — nie JSON, nie msgpack, nie protobuf.
+2. **CBOR deterministic everywhere** - nie JSON, nie msgpack, nie protobuf.
 3. **Stable identity:** każdy komponent w UI ma `id` deterministyczny w obrębie panelu, frontend trzyma DOM keyed by `id`.
 4. **Slot-as-first-class:** addon NIGDY nie wysyła "całego tree", tylko fragmenty do nazwanych slotów + state patches.
 5. **State patches before component patches:** dane są oddzielone od struktury UI. Zmiana wartości komórki = state patch, nie nowy fragment.
 6. **Local-first interakcje:** modale, drafty inputów, conditional rendering robi frontend bez round-tripu.
 7. **Owner-based sandboxing:** każda struktura wisząca w runtime ma `owner_addon_id`, weryfikowany po stronie hosta autorytatywnie + frontend defense-in-depth.
 8. **Channel separation:** różne klasy komunikacji (UI, host functions, streams, mesh, control) mają osobne tag spaces i polityki.
-9. **Trust boundaries explicit:** trzy granice — Frontend↔Core, Core↔Addon, Core↔Core (mesh). Każda ma osobne validation/audit.
+9. **Trust boundaries explicit:** trzy granice - Frontend↔Core, Core↔Addon, Core↔Core (mesh). Każda ma osobne validation/audit.
 10. **Strict limits:** wszystkie kolekcje, stringi, drzewa mają maksymalne rozmiary. Brak runtime DoS przez gigantyczne payloady.
 11. **Hard versioning:** klient i serwer muszą zgadzać się co do `protocol_version`. Brak forward/backward compatibility w v1.
 
 ## 2. CBOR encoding profile
 
-### 2.1 Obowiązkowy profil — RFC 8949 Core Deterministic Encoding
+### 2.1 Obowiązkowy profil - RFC 8949 Core Deterministic Encoding
 
 Wszystkie wiadomości MUSZĄ być encoded zgodnie z **RFC 8949 §4.2.1 (Core Deterministic Encoding Requirements)** plus **§4.2.2 (preferred serialization for floating-point)**:
 
 - **Integer encoding (§4.2.1):** najmniejsza możliwa reprezentacja (preferred serialization). Wartości `0..=23` → embed w initial byte (1 bajt), `24..=255` → 1+1 bajt, `256..=65535` → 1+2 bajty, itd.
-- **Float encoding (§4.2.2 — shortest-form preferred):** float MUSI być encoded w najmniejszej szerokości która zachowuje wartość bez utraty precyzji. Wartość reprezentowalna bez utraty jako half-precision (16-bit) → `0xf9 XXXX`. W przeciwnym razie próbujemy single (32-bit) → `0xfa XXXXXXXX`. W ostateczności double (64-bit) → `0xfb XXXXXXXXXXXXXXXX`. **`+inf`, `-inf` i `NaN` MUSZĄ być encoded jako half-precision** (`0xf9 7c00`, `0xf9 fc00`, `0xf9 7e00` — canonical NaN bit pattern z RFC 8949 §4.2.2).
+- **Float encoding (§4.2.2 - shortest-form preferred):** float MUSI być encoded w najmniejszej szerokości która zachowuje wartość bez utraty precyzji. Wartość reprezentowalna bez utraty jako half-precision (16-bit) → `0xf9 XXXX`. W przeciwnym razie próbujemy single (32-bit) → `0xfa XXXXXXXX`. W ostateczności double (64-bit) → `0xfb XXXXXXXXXXXXXXXX`. **`+inf`, `-inf` i `NaN` MUSZĄ być encoded jako half-precision** (`0xf9 7c00`, `0xf9 fc00`, `0xf9 7e00` - canonical NaN bit pattern z RFC 8949 §4.2.2).
 - **Map key ordering (§4.2.1 bytewise lexicographic):** klucze map sortowane rosnąco po bajtach **ich własnego CBOR encoding** (nie po raw bytes klucza). Tj. integer klucz `5` encodowany jako `0x05` posortuje się przed text string `"a"` encodowanym jako `0x61 0x61`, bo `0x05 < 0x61`.
 - **No indefinite-length items:** wyłącznie definite-length arrays, maps, byte strings, text strings. Encoder NIE może użyć `0x9f`, `0xbf`, `0x5f`, `0x7f`.
 - **No duplicate map keys.**
 - **Semantic tags:** dozwolone tylko wymienione explicit w §2.3. Wszystkie inne tagi → reject.
-- **No Unicode normalization. Byte-exact text:** SDK NIE wykonuje żadnej formy normalizacji (no NFC, no NFD, no case folding) na żadnym `tstr`. Strings są przekazywane byte-exact od addona do hosta. Konsekwencja: jeśli addon napisze `"café"` w jednym SDK jako NFC (4 codepoints) a w innym SDK jako NFD (5 codepoints), to są **dwie różne wartości** — addon-author odpowiada za consistency. Contract tests używają explicit fixed byte sequences.
+- **No Unicode normalization. Byte-exact text:** SDK NIE wykonuje żadnej formy normalizacji (no NFC, no NFD, no case folding) na żadnym `tstr`. Strings są przekazywane byte-exact od addona do hosta. Konsekwencja: jeśli addon napisze `"café"` w jednym SDK jako NFC (4 codepoints) a w innym SDK jako NFD (5 codepoints), to są **dwie różne wartości** - addon-author odpowiada za consistency. Contract tests używają explicit fixed byte sequences.
 - **Byte strings vs text strings:** binary data (hashes, signatures, UUID, NodeId) → `bstr`. Tekst readable (ids, paths components, messages, action_id) → `tstr`. SDK MUSI walidować że text strings są valid UTF-8 (reject invalid sequences).
 
 ### 2.2 Walidacja determinizmu
@@ -84,7 +84,7 @@ Walidacja po stronie hosta (decode):
 
 ### 2.3 Allowed semantic tags
 
-**Brak semantic tagów dozwolonych w v1.** Wszystkie semantic tagi (0, 1, decimal, bigint, base64, …) są **rejected**. UUID/NodeId/binary IDs są raw `bstr` o ustalonej długości. Timestampy są raw `i64` ms (epoch). Decimals nie istnieją — używamy integer (np. kwoty w groszach jako i64).
+**Brak semantic tagów dozwolonych w v1.** Wszystkie semantic tagi (0, 1, decimal, bigint, base64, …) są **rejected**. UUID/NodeId/binary IDs są raw `bstr` o ustalonej długości. Timestampy są raw `i64` ms (epoch). Decimals nie istnieją - używamy integer (np. kwoty w groszach jako i64).
 
 Powód: semantic tagi w hot path zwiększają cost decode + komplikują canonical equality (różne reprezentacje tej samej wartości). Eliminacja tagów = jeden encoding per wartość.
 
@@ -120,18 +120,18 @@ Kanały są **enforced**: tag z innego kanału w niewłaściwym envelope = `Prot
 **Scope tego dokumentu:** kanały `ui` (§6), `stream` (§7), `control` (§5). Trust boundary: Frontend↔Core, oraz Core↔Addon dla UI dispatch.
 
 **Out of scope tego dokumentu** (są w osobnych specyfikacjach, NIE blokują implementacji UI):
-- Kanał `host_fn` (addon woła `sql.query`, `llm.chat`, `http.request`, `vision.frame_get`, …) — osobny dokument `ADDON_HOST_FUNCTIONS_v1.md`.
-- Kanał `mesh` (inter-node komunikacja TentaFlow peers) — już istniejące `MESH_MSG_*` protocols, do redokumentowania pod CBOR profile w `MESH_PROTOCOL_v1.md`.
+- Kanał `host_fn` (addon woła `sql.query`, `llm.chat`, `http.request`, `vision.frame_get`, …) - osobny dokument `ADDON_HOST_FUNCTIONS_v1.md`.
+- Kanał `mesh` (inter-node komunikacja TentaFlow peers) - już istniejące `MESH_MSG_*` protocols, do redokumentowania pod CBOR profile w `MESH_PROTOCOL_v1.md`.
 
-UI channel jest stand-alone — implementacja może iść do produkcji bez finalizacji host_fn/mesh specs. Reservacje tag space dla nich w envelope.channel zapobiegają kolizjom.
+UI channel jest stand-alone - implementacja może iść do produkcji bez finalizacji host_fn/mesh specs. Reservacje tag space dla nich w envelope.channel zapobiegają kolizjom.
 
 ## 4. Envelope
 
 Każda wiadomość ma envelope. Reprezentacja CBOR: **map z integer keys** (zwarte, deterministyczne).
 
-**Konwencja struktur:** wszystkie struktury CBOR w tym dokumencie (Envelope, Capability, ProtocolHello, ProtocolWelcome, SessionEnd, …) są encodowane jako CBOR maps z **integer keys** (nie tstr). Mapowanie nazwa-pola → integer key jest **źródłowo zdefiniowane w `tentaflow-sdk-spec`** (Rust crate) i automatycznie propagowane do generated SDK przez `tentaflow-sdk-gen`. Doc używa nazw pól dla czytelności; concrete integer assignments są w `src/protocol/*.rs`. Wyjątek: free-form `map<tstr, Value>` (np. `Capability.params`, `Event.payload`) — używa tstr keys, sortowanych bytewise canonical (§2.1).
+**Konwencja struktur:** wszystkie struktury CBOR w tym dokumencie (Envelope, Capability, ProtocolHello, ProtocolWelcome, SessionEnd, …) są encodowane jako CBOR maps z **integer keys** (nie tstr). Mapowanie nazwa-pola → integer key jest **źródłowo zdefiniowane w `tentaflow-sdk-spec`** (Rust crate) i automatycznie propagowane do generated SDK przez `tentaflow-sdk-gen`. Doc używa nazw pól dla czytelności; concrete integer assignments są w `src/protocol/*.rs`. Wyjątek: free-form `map<tstr, Value>` (np. `Capability.params`, `Event.payload`) - używa tstr keys, sortowanych bytewise canonical (§2.1).
 
-**Konwencja opcjonalnych pól:** napis "or null" / "or absent" w schematach pól (`foo: Tstr or null`, `bar: BindRef or null` itd.) oznacza **opcjonalne pole encodowane jako klucz nieobecny w CBOR mapie gdy wartość = None**. **CBOR `null` (major type 7, simple value 22, `0xf6`) NIE jest emitowany** dla optional-absent. Decoder odrzuca explicit `null` w polach mapy. Powód: canonical encoding minimal-size (§2.1 — preferred serialization) + brak dwóch reprezentacji "brak wartości". Wybór binarny: jest klucz / nie ma klucza. Ta sama reguła obowiązuje katalog komponentów (`ADDON_UI_COMPONENT_CATALOG_v1.md`).
+**Konwencja opcjonalnych pól:** napis "or null" / "or absent" w schematach pól (`foo: Tstr or null`, `bar: BindRef or null` itd.) oznacza **opcjonalne pole encodowane jako klucz nieobecny w CBOR mapie gdy wartość = None**. **CBOR `null` (major type 7, simple value 22, `0xf6`) NIE jest emitowany** dla optional-absent. Decoder odrzuca explicit `null` w polach mapy. Powód: canonical encoding minimal-size (§2.1 - preferred serialization) + brak dwóch reprezentacji "brak wartości". Wybór binarny: jest klucz / nie ma klucza. Ta sama reguła obowiązuje katalog komponentów (`ADDON_UI_COMPONENT_CATALOG_v1.md`).
 
 ```
 Envelope (CBOR map):
@@ -139,8 +139,8 @@ Envelope (CBOR map):
   1: channel          (u8, see §3 table)
   2: msg_id           (u64, monotonic per connection)
   3: correlation_id   (u64 or null, jeśli response/event do msg_id)
-  4: ts_ms            (i64, unix epoch ms — server clock truth)
-  5: session_id       (bstr 16 — UUID v4, stabilny przez całe życie sesji włącznie z resume)
+  4: ts_ms            (i64, unix epoch ms - server clock truth)
+  5: session_id       (bstr 16 - UUID v4, stabilny przez całe życie sesji włącznie z resume)
   6: trace_id         (bstr 16 or null, dla distributed tracing)
   7: deadline_ms      (u32 or null, soft TTL od ts_ms do unieważnienia)
   8: priority         (u8: 0=bulk, 1=normal, 2=interactive, 3=control. Default 1.)
@@ -160,7 +160,7 @@ Wszystkie pola wymagane chyba że "or null".
 | 3    | `FLAG_AUDIT_REQUIRED`      | Sensitive operation, audit log obowiązkowy. Set przez host, nie addon. |
 | 4-31 | reserved                   | MUST be zero. |
 
-Batch nie używa flag — `Batch` payload (tag 0x0160) ma jeden envelope dla wszystkich members; per-member granice idą przez `members[].tag` array, nie przez flags.
+Batch nie używa flag - `Batch` payload (tag 0x0160) ma jeden envelope dla wszystkich members; per-member granice idą przez `members[].tag` array, nie przez flags.
 
 ### 4.2 ID monotonicity i namespacing
 
@@ -189,7 +189,7 @@ ProtocolHello:
 CreditBudget:
   ui: u32                        (default 256)
   stream_per_open: u32           (default 32)
-  # control channel exempt — unlimited
+  # control channel exempt - unlimited
 ```
 
 ```
@@ -237,7 +237,7 @@ ResumeStatus (enum):
 
 ResumeMode (enum):
   - "replay"     (Tier A: core re-sends buffered messages from last_received_msg_id+1; DOM and stores unchanged)
-  - "snapshot"   (Tier B: core sends StateSnapshot per open panel; sloty zachowują pre-disconnect DOM content niezależnie od tego co było w buforze — addon może re-issue SlotContent w dowolnym momencie po snapshot; patrz §14.2)
+  - "snapshot"   (Tier B: core sends StateSnapshot per open panel; sloty zachowują pre-disconnect DOM content niezależnie od tego co było w buforze - addon może re-issue SlotContent w dowolnym momencie po snapshot; patrz §14.2)
 
 ServerLimits:
   max_message_bytes: u32             (np. 1 MB)
@@ -246,7 +246,7 @@ ServerLimits:
   max_component_depth: u16           (np. 64)
   max_state_patch_ops: u16           (np. 256)
   max_concurrent_streams: u16        (np. 32)
-  max_queue_per_channel: u32         (np. 1024 — buffer dla flow-controlled messages gdy peer credit = 0)
+  max_queue_per_channel: u32         (np. 1024 - buffer dla flow-controlled messages gdy peer credit = 0)
   default_rate_limit_actions_per_sec: u16
   server_credit_budget: CreditBudget (initial credits które core daje klientowi)
 ```
@@ -284,7 +284,7 @@ Po wysłaniu `ProtocolReject` core zamyka transport. Klient nie może wysłać n
 
 ```
 Heartbeat:
-  (empty payload — timing source = envelope.ts_ms)
+  (empty payload - timing source = envelope.ts_ms)
 
 SessionEnd:
   code: SessionEndCode
@@ -324,7 +324,7 @@ RateLimitScope (enum):
 ```
 CreditGrant:
   channel: u8                    (which channel credits apply to; 0xFF = all channels)
-  credits: u32                   (amount granted; cumulative — peer adds to local credit balance)
+  credits: u32                   (amount granted; cumulative - peer adds to local credit balance)
   rationale: GrantRationale      (enum: InitialAdvertise | Refill | Recovery)
 
 GrantRationale (enum):
@@ -355,7 +355,7 @@ QueueDepth:
 **Initial credits (advertised w ProtocolWelcome.server_limits + analogiczne pole w Hello):**
 - `ui` channel: 256 credits initial, refill on consume
 - `stream` channel: 32 credits per active stream
-- `control` channel: **unlimited** (no flow control — control messages bypass credits, ale są subject to rate limit)
+- `control` channel: **unlimited** (no flow control - control messages bypass credits, ale są subject to rate limit)
 
 **Refill pattern:** receiver grant'uje gdy ≥ 50% credits spent w bieżącym oknie (typowo co kilkadziesiąt messages).
 
@@ -363,9 +363,9 @@ QueueDepth:
 
 **Po resume:** credits są **resetowane** do initial values. Counters credit są per-session, nie persisted.
 
-**Control channel exemption:** Heartbeat, CapabilityRevoked, RateLimitUpdate, Backpressure, QueueDepth, CreditGrant SAME są poza flow control accounting (nie konsumują credits) — inaczej deadlock przy zerowych credits.
+**Control channel exemption:** Heartbeat, CapabilityRevoked, RateLimitUpdate, Backpressure, QueueDepth, CreditGrant SAME są poza flow control accounting (nie konsumują credits) - inaczej deadlock przy zerowych credits.
 
-## 6. UI channel — wiadomości
+## 6. UI channel - wiadomości
 
 Tag space: `0x0100–0x01FF`.
 
@@ -378,10 +378,10 @@ Tag space: `0x0100–0x01FF`.
 | 0x0103 | `PanelReady` | Frontend→Core | Frontend zbudował DOM, gotowy na patche |
 | 0x0104 | `PanelError` | Core→Frontend | Core nie mógł otworzyć panelu (addon error, timeout, permission deny, addon crashed) |
 | 0x0105 | `PanelClose` | Frontend→Core→Addon | User opuszcza panel |
-| 0x0106 | `PanelReset` | Core→Frontend | Pełen refresh panelu — nowy epoch (przydzielony przez core), frontend re-builds shell |
+| 0x0106 | `PanelReset` | Core→Frontend | Pełen refresh panelu - nowy epoch (przydzielony przez core), frontend re-builds shell |
 | 0x0110 | `SlotContent` | Addon→Frontend | Wypełnij/zamień slot fragmentem |
 | 0x0111 | `SlotClear` | Addon→Frontend | Zresetuj slot do default |
-| 0x0112 | `SlotShow` | Addon→Frontend | Pokaż slot (np. modal) — bez podmiany content |
+| 0x0112 | `SlotShow` | Addon→Frontend | Pokaż slot (np. modal) - bez podmiany content |
 | 0x0113 | `SlotHide` | Addon→Frontend | Ukryj slot (np. modal) |
 | 0x0120 | `StateSnapshot` | Addon→Frontend | Pełen snapshot state namespace (po resume / reset) |
 | 0x0121 | `StatePatch` | Addon→Frontend | Granular state mutation (lista ops) |
@@ -417,7 +417,7 @@ PanelOpenContext (core→addon enriches with assigned_epoch):
   assigned_epoch: u64            (set by core, NOT by frontend; addon MUST echo in PanelShell)
 ```
 
-**Panel epoch ownership:** epoch jest przydzielany **wyłącznie przez core**. Frontend NIE wysyła epoch w `PanelOpen` (envelope nie ma tego pola dla tego message type). Addon NIE generuje epoch sam — używa `assigned_epoch` z dispatchowanego `PanelOpenContext`. `PanelReset` jest **wyłącznie inicjowany przez core** (np. po addon crash, po fatal protocol error, po explicit admin trigger). Addon który chce zresetować panel używa innych mechanizmów (StateReset + SlotClear sequences).
+**Panel epoch ownership:** epoch jest przydzielany **wyłącznie przez core**. Frontend NIE wysyła epoch w `PanelOpen` (envelope nie ma tego pola dla tego message type). Addon NIE generuje epoch sam - używa `assigned_epoch` z dispatchowanego `PanelOpenContext`. `PanelReset` jest **wyłącznie inicjowany przez core** (np. po addon crash, po fatal protocol error, po explicit admin trigger). Addon który chce zresetować panel używa innych mechanizmów (StateReset + SlotClear sequences).
 
 Frontend wysyła gdy user nawiguje do panelu addona. Core przydziela epoch, dispatch'uje do addona. Addon ma `default_panel_open_timeout_ms` = 2000 ms na odpowiedź `PanelShell` zanim core wysyła `PanelError{code: AddonTimeout}` do frontendu i unloadduje session state dla tego panelu.
 
@@ -453,7 +453,7 @@ PanelError:
   addon_id: tstr
   panel_id: tstr
   code: ErrorCode                (u16; whitelist from §16)
-  message: tstr                  (developer-facing, ≤ 256 chars; not localised — UI renders i18n by code)
+  message: tstr                  (developer-facing, ≤ 256 chars; not localised - UI renders i18n by code)
 ```
 
 **`PanelReady`** (0x0103, Frontend→Core):
@@ -478,7 +478,7 @@ PanelReset:
   reason: tstr
 ```
 
-Pełen refresh — frontend tear-down obecny shell i czeka na nowy `PanelShell`. Używane gdy addon zmienia layout fundamentalnie (rzadkie).
+Pełen refresh - frontend tear-down obecny shell i czeka na nowy `PanelShell`. Używane gdy addon zmienia layout fundamentalnie (rzadkie).
 
 **`PanelClose`** (0x0105):
 
@@ -498,13 +498,13 @@ PanelClose:
 SlotContent:
   addon_id: tstr
   panel_id: tstr
-  panel_epoch: u64                       (MUST match current epoch — stale rejected)
+  panel_epoch: u64                       (MUST match current epoch - stale rejected)
   slot_id: tstr
   fragment: Component                    (typed tree, root może być dowolny komponent)
   state_overlay: array<StateEntry> or null  (atomic state + fragment update; sortowane po canonical StatePath bytes)
 ```
 
-**Replace strategy:** zawsze REPLACE. Slot ma jedną zawartość naraz. Listy/append idą **wyłącznie** przez `StatePatch` na bound state path. Brak `Append`/`Prepend` w SlotContent — codex caught this, intentional removal.
+**Replace strategy:** zawsze REPLACE. Slot ma jedną zawartość naraz. Listy/append idą **wyłącznie** przez `StatePatch` na bound state path. Brak `Append`/`Prepend` w SlotContent - codex caught this, intentional removal.
 
 Host walidacja przed forward do frontend:
 1. `(addon_id, panel_id, panel_epoch)` matches aktywny panel
@@ -516,18 +516,18 @@ Host walidacja przed forward do frontend:
 
 ### 6.4 State messages
 
-**`StatePath`** — jeden format wszędzie (strukturalny, typed segments). Brak alternatywnego "string form" — eliminuje ambiguity escape character.
+**`StatePath`** - jeden format wszędzie (strukturalny, typed segments). Brak alternatywnego "string form" - eliminuje ambiguity escape character.
 
 ```
 StatePath:
-  segments: array<PathSegment>            (max 32 segments — see §9)
+  segments: array<PathSegment>            (max 32 segments - see §9)
 
 PathSegment (enum):
-  - { kind: "key", value: tstr }          (map key; może zawierać dowolne znaki — protokół nie escape'uje)
+  - { kind: "key", value: tstr }          (map key; może zawierać dowolne znaki - protokół nie escape'uje)
   - { kind: "index", value: u32 }         (array index)
 ```
 
-W miejscach gdzie potrzebny path-keyed lookup w CBOR (np. `StateSnapshot`), używamy **array of `StateEntry { path, value }`**, nigdy `map<StatePath, V>`. CBOR map keys jako złożone struktury są legalne ale problematyczne dla canonical sortowania — eliminujemy.
+W miejscach gdzie potrzebny path-keyed lookup w CBOR (np. `StateSnapshot`), używamy **array of `StateEntry { path, value }`**, nigdy `map<StatePath, V>`. CBOR map keys jako złożone struktury są legalne ale problematyczne dla canonical sortowania - eliminujemy.
 
 **`StateSnapshot`** (0x0120):
 
@@ -538,14 +538,14 @@ StateSnapshot:
   panel_epoch: u64
   state_revision: u64                     (każdy snapshot/patch zwiększa)
   entries: array<StateEntry>              (full namespace as tuples; sortowane po canonical StatePath bytes dla deterministycznego encoding)
-  truncated: bool                         (true jeśli snapshot przekraczał max_message_bytes i był podzielony — patrz §6.4.1)
+  truncated: bool                         (true jeśli snapshot przekraczał max_message_bytes i był podzielony - patrz §6.4.1)
 ```
 
 Używane po resume jeśli core nie mógł odtworzyć patch history. Frontend nadpisuje swój store atomicznie.
 
 #### 6.4.1 Snapshot chunking
 
-Jeśli pełen snapshot przekracza `max_message_bytes`, core wysyła sekwencję `StateSnapshot` messages z `truncated: true` w każdym poza ostatnim. Frontend buforuje, aplikuje atomicznie po otrzymaniu ostatniego (`truncated: false`). Wszystkie chunki mają ten sam `state_revision`. Frontend rzuca chunky jeśli przyjdzie wiadomość z innego revision — czeka na fresh snapshot.
+Jeśli pełen snapshot przekracza `max_message_bytes`, core wysyła sekwencję `StateSnapshot` messages z `truncated: true` w każdym poza ostatnim. Frontend buforuje, aplikuje atomicznie po otrzymaniu ostatniego (`truncated: false`). Wszystkie chunki mają ten sam `state_revision`. Frontend rzuca chunky jeśli przyjdzie wiadomość z innego revision - czeka na fresh snapshot.
 
 **`StatePatch`** (0x0121):
 
@@ -576,7 +576,7 @@ PatchOpKind (enum):
 **Reconciliation rules:**
 - Frontend MUST track `state_revision` per panel.
 - Patch z `base_revision != current_revision` → **reject** with `PatchRejected{ reason: "revision_mismatch", current_revision }`.
-- Core po `PatchRejected` może: re-send `StateSnapshot` (full sync), albo retry patch (jeśli intermediate revisions były tylko local optimistic — rare).
+- Core po `PatchRejected` może: re-send `StateSnapshot` (full sync), albo retry patch (jeśli intermediate revisions były tylko local optimistic - rare).
 - Patch ops aplikują się **atomically** w obrębie jednej wiadomości (all-or-nothing).
 
 **`StateReset`** (0x0122):
@@ -625,7 +625,7 @@ Action:
   params: map<tstr, Value>
   form_values: map<tstr, FormFieldValue> or null
   user_gesture: bool             (true jeśli wynik direct user click/keystroke, false jeśli automated)
-  client_action_id: bstr 16      (idempotency key — retry same client_action_id == replay-safe)
+  client_action_id: bstr 16      (idempotency key - retry same client_action_id == replay-safe)
 
 FormFieldValue:
   value: Value
@@ -642,7 +642,7 @@ ActionAck:
   panel_id: tstr
   panel_epoch: u64
   action_id: tstr                (echo z Action; weryfikowane przez frontend i validator)
-  client_action_id: bstr 16      (echo z Action — idempotency key)
+  client_action_id: bstr 16      (echo z Action - idempotency key)
   status: ActionStatus
 
 ActionStatus (enum):
@@ -666,11 +666,11 @@ ParamEntry:
 
 **Correlation strategy:**
 - Envelope `correlation_id: u64` = `Action.msg_id`. Wszystkie wiadomości generowane w odpowiedzi na konkretną Action (StatePatch, SlotContent, Command, ActionAck) MUSZĄ ustawić `correlation_id` w envelope na `Action.msg_id`. Frontend grupuje efekty per correlation_id.
-- `client_action_id` (bstr 16) jest **idempotency key** — używany do dedup retry. Pojawia się **tylko** w Action (request) i ActionAck (response). Inne messages w response chain (StatePatch/SlotContent/Command) **nie** zawierają client_action_id — ich powiązanie z Action idzie wyłącznie przez envelope.correlation_id.
+- `client_action_id` (bstr 16) jest **idempotency key** - używany do dedup retry. Pojawia się **tylko** w Action (request) i ActionAck (response). Inne messages w response chain (StatePatch/SlotContent/Command) **nie** zawierają client_action_id - ich powiązanie z Action idzie wyłącznie przez envelope.correlation_id.
 
 ### 6.6 Commands
 
-**`Command`** (0x0140) — discriminated union, side-effecty dla frontendu.
+**`Command`** (0x0140) - discriminated union, side-effecty dla frontendu.
 
 ```
 Command (variants):
@@ -687,7 +687,7 @@ Command (variants):
       action_id: tstr or null                                    (jeśli user kliknie action w toast)
     }
   - Navigate { panel_id: tstr, deep_link: tstr or null }         (w obrębie tego addona)
-  - NavigateAddon { addon_id: tstr, panel_id: tstr }             (cross-addon — requires permission "navigation.cross_addon")
+  - NavigateAddon { addon_id: tstr, panel_id: tstr }             (cross-addon - requires permission "navigation.cross_addon")
   - NavigateExternal {
       url: tstr,                                                 (MUST be https:// scheme; other schemes rejected)
       target: NavigateTarget                                     (enum: NewTab | SameTab; mobile: SystemBrowser)
@@ -733,11 +733,11 @@ TopicSegment (enum):
   - { kind: "id", value: tstr }                                  (np. camera_id)
 ```
 
-Klient subscribes przez (oddzielne) host_fn API z compiled patterns (no glob strings z addonów). Topic permissions są **compiled przez admin UI** — addon manifest deklaruje `[[event_publish]] pattern = ["tentavision.alert", "{level}"]`, admin approve'uje. Brak runtime glob escalation.
+Klient subscribes przez (oddzielne) host_fn API z compiled patterns (no glob strings z addonów). Topic permissions są **compiled przez admin UI** - addon manifest deklaruje `[[event_publish]] pattern = ["tentavision.alert", "{level}"]`, admin approve'uje. Brak runtime glob escalation.
 
 ### 6.8 Batch
 
-**`Batch`** (0x0160) — wielokrotne payloady w jednym envelope (jeden msg_id, jeden correlation_id, jeden ts_ms). NIE zagnieżdżone envelopes.
+**`Batch`** (0x0160) - wielokrotne payloady w jednym envelope (jeden msg_id, jeden correlation_id, jeden ts_ms). NIE zagnieżdżone envelopes.
 
 ```
 Batch:
@@ -772,7 +772,7 @@ Dla long-running operations: LLM token streaming, file uploads, video frame stre
 | Tag | Name | Direction | Description |
 |-----|------|-----------|-------------|
 | 0x0301 | `StreamOpen` | initiator → peer | Otwiera stream, deklaruje kind |
-| 0x0302 | `StreamAccepted` | peer → initiator | Echo `stream_id` z `StreamOpen` (peer akceptuje negocjację — brak remappingu id) |
+| 0x0302 | `StreamAccepted` | peer → initiator | Echo `stream_id` z `StreamOpen` (peer akceptuje negocjację - brak remappingu id) |
 | 0x0303 | `StreamRejected` | peer → initiator | Z error code |
 | 0x0310 | `StreamChunk` | bidirectional | Payload chunk |
 | 0x0311 | `StreamProgress` | producer → consumer | Optional progress hint (bytes/items/percentage) |
@@ -793,7 +793,7 @@ StreamOpen:
   reliable: bool                 (default true; false → datagram-mode if supported)
 
 StreamAccepted:
-  stream_id: u32                 (echoes StreamOpen.stream_id — peer confirms negotiation; no remapping)
+  stream_id: u32                 (echoes StreamOpen.stream_id - peer confirms negotiation; no remapping)
 
 StreamRejected:
   stream_id: u32
@@ -804,7 +804,7 @@ StreamChunk:
   stream_id: u32
   sequence: u32                  (chunk index, monotonic, starts at 0)
   data: bstr                     (binary payload OR UTF-8 text for token streams encoded as bstr)
-  end_of_stream: bool            (terminal chunk — equivalent to StreamEnd inline)
+  end_of_stream: bool            (terminal chunk - equivalent to StreamEnd inline)
 
 StreamProgress:
   stream_id: u32
@@ -822,7 +822,7 @@ StreamCancel:
 
 StreamError:
   stream_id: u32
-  code: ErrorCode                (§16 whitelist — typically Resource-class or Internal-class)
+  code: ErrorCode                (§16 whitelist - typically Resource-class or Internal-class)
   message: tstr                  (developer-facing, ≤ 256 chars)
 ```
 
@@ -853,10 +853,10 @@ PanelOwnership:
   declared_actions: set<tstr>                       (z addon manifest declared_actions[panel_id])
   declared_event_publish: set<TopicPattern>
   declared_event_subscribe: set<TopicPattern>
-  declared_local_capabilities: set<LocalCapability> (z manifest — które LocalAction variants może deklarować)
+  declared_local_capabilities: set<LocalCapability> (z manifest - które LocalAction variants może deklarować)
 ```
 
-**State namespace addressing:** state path NIE jest prefixowane addon/panel — wszystkie state paths są **relative do panel scope**. Core zapamiętuje że `(addon_id, panel_id)` ↔ logiczny namespace. Pełen kwalifikowany path (jeśli kiedyś potrzebny do logów/storage) jest `<addon_id>::<panel_id>::<path_segments>`, ale **w wire nigdy się nie pojawia**. Addon nie może wpłynąć na inny namespace bo wszystkie wiadomości od niego są tagged jego `addon_id`+`panel_id` w payload, validator weryfikuje że match z open_panels.
+**State namespace addressing:** state path NIE jest prefixowane addon/panel - wszystkie state paths są **relative do panel scope**. Core zapamiętuje że `(addon_id, panel_id)` ↔ logiczny namespace. Pełen kwalifikowany path (jeśli kiedyś potrzebny do logów/storage) jest `<addon_id>::<panel_id>::<path_segments>`, ale **w wire nigdy się nie pojawia**. Addon nie może wpłynąć na inny namespace bo wszystkie wiadomości od niego są tagged jego `addon_id`+`panel_id` w payload, validator weryfikuje że match z open_panels.
 
 ### 8.2 Validation rules (per message od addona)
 
@@ -865,14 +865,14 @@ Przy odbiorze każdej wiadomości z UI channel od addona przez core:
 1. **CBOR Core Deterministic encoding check:** sortowanie kluczy, integer/float width, no indefinite-length, valid UTF-8, no unknown tags.
 2. **Channel match:** payload tag jest w deklarowanym channel space (envelope.channel = 0x01 → tag 0x01XX).
 3. **Payload schema match:** body pasuje do schema z catalog dla danego tagu.
-4. **Panel exists:** dla messages z `(addon_id, panel_id)` w payload — para musi być w `open_panels`.
+4. **Panel exists:** dla messages z `(addon_id, panel_id)` w payload - para musi być w `open_panels`.
 5. **Panel epoch match:** `panel_epoch` w payload = `PanelOwnership.panel_epoch`. Stale → drop with `Error{StalePanelEpoch}` + audit.
 6. **Slot ownership:** dla SlotContent/SlotClear/SlotShow/SlotHide: `slot_id` ∈ `declared_slots`.
 7. **Action declared:** dla ActionAck: `action_id` ∈ `declared_actions`.
 8. **State path validity:** dla StatePatch/StateReset/initial_state w PanelShell: każdy StatePath ma ≥ 1 segment, ≤ 32 segments, pierwszy segment ≠ reserved root keys (`__system`, `__user`).
 9. **State revision continuity:** dla StatePatch: `base_revision` = `PanelOwnership.state_revision`. Mismatch → `Error{RevisionMismatch}`.
 10. **Event topic permission:** dla Event publish: `topic` matches one of `declared_event_publish` patterns (compiled).
-11. **Local capabilities:** komponenty z handlerami sprawdzane — każdy `LocalAction` variant w handler tree musi być w `declared_local_capabilities` (patrz §10.3).
+11. **Local capabilities:** komponenty z handlerami sprawdzane - każdy `LocalAction` variant w handler tree musi być w `declared_local_capabilities` (patrz §10.3).
 12. **Structural limits:** patrz §9.
 13. **Rate limit:** odpowiedni bucket dla kategorii operation.
 14. **Audit:** każda violation kategorii A/B → `audit_log` z full context.
@@ -885,22 +885,22 @@ State path jest **strukturalny** (typed segments). Validator porównuje **segmen
 
 | segments[0] (type, value) | Status | Notes |
 |---------------------------|--------|-------|
-| `{ kind: "key", value: "__system" }` | RESERVED — read-only przez core | viewport, locale, theme, prefers_reduced_motion |
-| `{ kind: "key", value: "__user" }` | RESERVED — read-only z user.profile.read permission | user_id, display_name, avatar_ref |
+| `{ kind: "key", value: "__system" }` | RESERVED - read-only przez core | viewport, locale, theme, prefers_reduced_motion |
+| `{ kind: "key", value: "__user" }` | RESERVED - read-only z user.profile.read permission | user_id, display_name, avatar_ref |
 | `{ kind: "key", value: "__draft" }` | Writable z LocalAction + StatePatch | UI scratch (form drafts, modal open flags) |
 | `{ kind: "key", value: "__optimistic" }` | Writable z LocalAction + StatePatch | optimistic mutations czekające na backend confirm |
 | `{ kind: "key", value: "__committed" }` | Writable **wyłącznie** z StatePatch (backend) | server-side truth |
 | `{ kind: "key", value: "<any other>" }` | Writable z StatePatch | addon custom domain state |
 | `{ kind: "index", value: N }` | Forbidden as root segment | state root jest map, nie array |
 
-**Klucz literal "__system" w kontekście nie-root** (np. segments[1].value="__system") jest **dozwolony** — tylko root segment ma znaczenie reserved. Klucz literal `"__system.foo"` jako single segment (segments[0] = `{ kind: "key", value: "__system.foo" }`) NIE jest reserved (różny string), ale jest legalny addon namespace key. Validator porównuje byte-exact string equality `value == "__system"`, NIE prefix matching.
+**Klucz literal "__system" w kontekście nie-root** (np. segments[1].value="__system") jest **dozwolony** - tylko root segment ma znaczenie reserved. Klucz literal `"__system.foo"` jako single segment (segments[0] = `{ kind: "key", value: "__system.foo" }`) NIE jest reserved (różny string), ale jest legalny addon namespace key. Validator porównuje byte-exact string equality `value == "__system"`, NIE prefix matching.
 
 Próba write/delete na zarezerwowanej top-level key z disallowed source → `Error{ReservedNamespace}` + audit (B class).
 
 ### 8.4 Reserved slot ids
 
 W global slot space (cross-panel):
-- `__shell:*` — core's own UI chrome (sidebar, breadcrumbs, header). Addon NIGDY nie deklaruje slot z tym prefiksem. PanelShell z takim slot_id → reject w handshake.
+- `__shell:*` - core's own UI chrome (sidebar, breadcrumbs, header). Addon NIGDY nie deklaruje slot z tym prefiksem. PanelShell z takim slot_id → reject w handshake.
 
 ## 9. Strukturalne limity
 
@@ -924,7 +924,7 @@ Limity są **enforce'owane po stronie core'a** dla każdej wiadomości od addona
 | `max_stream_chunk_bytes` | 64 KB | per chunk |
 | `max_open_panels_per_addon` | 8 | per session |
 
-Server limits są **advertised w ProtocolWelcome**. SDK MUST respektować (validate przed wysłaniem) — addon dostaje błąd lokalnie zamiast remote rejection.
+Server limits są **advertised w ProtocolWelcome**. SDK MUST respektować (validate przed wysłaniem) - addon dostaje błąd lokalnie zamiast remote rejection.
 
 ## 10. Komponenty (Component type)
 
@@ -933,13 +933,13 @@ Server limits są **advertised w ProtocolWelcome**. SDK MUST respektować (valid
 ```
 Component (CBOR map):
   0: tag           (u16, stable component discriminant)
-  1: id            (tstr, unique within panel — MUST be set)
+  1: id            (tstr, unique within panel - MUST be set)
   2: fields        (map<u8, Value>, type-specific schema)
   3: handlers      (map<EventKind, Handler> or absent)
   4: bind          (BindSpec or absent)
   5: a11y          (Accessibility or absent)
   6: visibility    (Visibility or absent)
-  7: test_id       (tstr or absent — for e2e tests, NOT exposed to user)
+  7: test_id       (tstr or absent - for e2e tests, NOT exposed to user)
 ```
 
 Pełne schemy każdego komponentu w `ADDON_UI_COMPONENT_CATALOG_v1.md`.
@@ -960,7 +960,7 @@ Pełne schemy każdego komponentu w `ADDON_UI_COMPONENT_CATALOG_v1.md`.
 
 ### 10.2 Accessibility, visibility, bindings
 
-Canonical Accessibility i Visibility — patrz catalog §1.5. Wszystkie pola opcjonalne, używają `BindRef<...>` dla wartości które mogą być dynamiczne. Schemy:
+Canonical Accessibility i Visibility - patrz catalog §1.5. Wszystkie pola opcjonalne, używają `BindRef<...>` dla wartości które mogą być dynamiczne. Schemy:
 
 ```
 Accessibility:
@@ -982,7 +982,7 @@ Visibility:
   display_below_breakpoint: Breakpoint or null
   hidden_for_assistive: bool         (aria-hidden)
 
-BindSpec (canonical definicja — wykorzystywana w obu dokumentach, patrz catalog §1.4):
+BindSpec (canonical definicja - wykorzystywana w obu dokumentach, patrz catalog §1.4):
   - { kind: "text", path: StatePath, format: ValueFormat or null }
   - { kind: "attr", name: tstr, path: StatePath }
   - { kind: "class_toggle", class_name: tstr, path: StatePath, negate: bool }
@@ -1016,7 +1016,7 @@ FailurePolicy (discriminated union):
   - { kind: "revert_optimistic" }                                (rollback the optimistic patch)
   - { kind: "custom", action: LocalAction }                      (run a local action on failure)
 
-StateCondition (discriminated union, non-recursive — keep simple so renderer evaluation stays branchless):
+StateCondition (discriminated union, non-recursive - keep simple so renderer evaluation stays branchless):
   - { kind: "is_truthy", path: StatePath }                       (non-null, non-zero, non-empty-string, non-empty-array)
   - { kind: "is_falsy",  path: StatePath }                       (null, 0, "", [], false)
   - { kind: "equals",     path: StatePath, value: Value }
@@ -1058,8 +1058,8 @@ LocalAction (discriminated union, capability-gated):
 **Local handler limits (enforced w validator):**
 - Total recursion depth ≤ 8 (Sequence/Confirm/Conditional/Debounce nesting)
 - Total steps in tree ≤ 16
-- `Copy` wymaga `user_gesture: true` at outermost handler invocation. Local handlers nie zawierają `NavigateExternal` — external navigation jest zawsze backend `Command::NavigateExternal` (security check w core).
-- `Sequence` max 8 items; recursive Sequence prohibited (linear chains only — sticky check: a Sequence anywhere in the subtree of an outer Sequence is rejected, including across Confirm/Debounce/Conditional then/else)
+- `Copy` wymaga `user_gesture: true` at outermost handler invocation. Local handlers nie zawierają `NavigateExternal` - external navigation jest zawsze backend `Command::NavigateExternal` (security check w core).
+- `Sequence` max 8 items; recursive Sequence prohibited (linear chains only - sticky check: a Sequence anywhere in the subtree of an outer Sequence is rejected, including across Confirm/Debounce/Conditional then/else)
 - Cycles are structurally impossible (Handler is an owned tree of `Box` nodes, no shared references), so no runtime cycle detection is needed
 
 #### 10.3.1 Local handler capability matrix
@@ -1081,18 +1081,18 @@ declarations = [
 Variants nie wymienione w manifeście są **forbidden** dla tego panelu. Validator odrzuca PanelShell/SlotContent zawierający fragment z disallowed local action.
 
 **SetState/DeleteState/Toggle/Increment path restrictions (strict segment[0] check, byte-exact):**
-- Allowed: `segments[0] == { kind: "key", value: "__draft" }` — UI scratch (form drafts, modal open flags, expand state)
-- Allowed: `segments[0] == { kind: "key", value: "__optimistic" }` — optimistic state przed backend confirm
+- Allowed: `segments[0] == { kind: "key", value: "__draft" }` - UI scratch (form drafts, modal open flags, expand state)
+- Allowed: `segments[0] == { kind: "key", value: "__optimistic" }` - optimistic state przed backend confirm
 - Forbidden: any other `segments[0]` value (włącznie z addon-domain keys i `__committed`)
 
 Path do `__committed` jest writable **wyłącznie** przez StatePatch od backend (addon). LocalAction modyfikacja → `Error{PathOwnershipViolation}` w validatorze.
 
 State convention per panel (recommended; validator enforce'uje tylko reserved keys z §8.3):
-- root key `__draft` — local UI scratch (cleared on PanelClose)
-- root key `__optimistic` — optimistic state (cleared after matching ActionAck arrives)
-- root key `__committed` — authoritative state (mutated by StatePatch from addon backend)
-- root keys `__system`, `__user` — reserved (§8.3)
-- inne root keys — addon custom domain (writable przez StatePatch only)
+- root key `__draft` - local UI scratch (cleared on PanelClose)
+- root key `__optimistic` - optimistic state (cleared after matching ActionAck arrives)
+- root key `__committed` - authoritative state (mutated by StatePatch from addon backend)
+- root keys `__system`, `__user` - reserved (§8.3)
+- inne root keys - addon custom domain (writable przez StatePatch only)
 
 ### 10.4 Tone, Variant, Density tokens
 
@@ -1127,7 +1127,7 @@ ValueFormat (discriminated union; authoritative schema in catalog §1.3):
   - { kind: "plain" }                                                            (no format)
 ```
 
-## 11. Action flow — pełny round-trip przykład
+## 11. Action flow - pełny round-trip przykład
 
 User klika "Zapisz" w formularzu dodawania kamery:
 
@@ -1193,7 +1193,7 @@ User klika "Zapisz" w formularzu dodawania kamery:
 - `protocol_version: u16` w envelope. v1 = 1.
 - Hard requirement: klient i serwer muszą się zgadzać dokładnie. v2 nie rozmawia z v1. Connection rejected z `ProtocolReject{ supported:[1] }`.
 - **Brak forward compatibility w fields:** SDK starszej wersji widzący nieznane pole → reject całej wiadomości (strict). Ewolucja przez bump `protocol_version`.
-- Component catalog ma osobny `catalog_version: u32` — bumped niezależnie od protocol_version (ale rzadko). Negocjowane w `ProtocolHello.capabilities_requested`.
+- Component catalog ma osobny `catalog_version: u32` - bumped niezależnie od protocol_version (ale rzadko). Negocjowane w `ProtocolHello.capabilities_requested`.
 
 ## 13. Bezpieczeństwo
 
@@ -1209,17 +1209,17 @@ Trzy explicit granice:
 `NavigateExternal.url` jest validowany przez core przez **multi-step pipeline**:
 
 1. **Scheme check:** MUST be `https://`. `http`, `javascript`, `data`, `file`, `vbscript`, `chrome-extension`, custom schemes → reject + audit (A class).
-2. **Parse & IDNA canonicalize:** URL parsed wg RFC 3986. Hostname canonicalized przez **IDNA 2008** (Unicode → ASCII punycode). Mixed-script attack detection (np. `tеntaflow.io` z cyrillic 'е') — reject jeśli hostname zawiera mixed scripts poza dozwolonymi parami.
+2. **Parse & IDNA canonicalize:** URL parsed wg RFC 3986. Hostname canonicalized przez **IDNA 2008** (Unicode → ASCII punycode). Mixed-script attack detection (np. `tеntaflow.io` z cyrillic 'е') - reject jeśli hostname zawiera mixed scripts poza dozwolonymi parami.
 3. **IP literal check:** jeśli hostname jest IP literal (IPv4 lub IPv6), reject (only DNS names allowed). Implication: `https://192.168.1.5/` → blocked.
-4. **Private/loopback block:** jeśli IDNA hostname resolves do reserved ranges (RFC 1918, RFC 6890 — `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`), reject. Walidacja przez DNS resolve **przed** wysłaniem do klienta — core ma DNS cache z TTL.
+4. **Private/loopback block:** jeśli IDNA hostname resolves do reserved ranges (RFC 1918, RFC 6890 - `127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `::1`, `fc00::/7`), reject. Walidacja przez DNS resolve **przed** wysłaniem do klienta - core ma DNS cache z TTL.
 5. **Port policy:** dozwolone tylko `443` (default https) lub wymienione explicit w manifeście (`[external_navigation] allowed_ports = [443, 8443]`). Inne porty → reject.
 6. **Allowlist matching:** manifest addona deklaruje patterns w `[[external_navigation_allowed]]`:
-    - Exact match: `"docs.tentaflow.io"` — tylko ten host
-    - Wildcard subdomain: `"*.gov.pl"` — matches `foo.gov.pl`, `bar.foo.gov.pl`, ale **NIE** `evilgov.pl` (label boundary enforced — `*` must match ≥1 full DNS label)
-    - **Brak allowlist (empty) = ALL navigation external rejected.** v0.2 mówiła "any https" — to było złe. Default-deny.
-7. **Redirect policy:** dla server-side fetched URLs (np. download proxy) — core może odpowiedzieć HTTP 3xx. Core MUSI follow redirects tylko jeśli destination hostname też przechodzi steps 1-6. Max 3 redirects. Cross-host redirects logowane (D class audit).
+    - Exact match: `"docs.tentaflow.io"` - tylko ten host
+    - Wildcard subdomain: `"*.gov.pl"` - matches `foo.gov.pl`, `bar.foo.gov.pl`, ale **NIE** `evilgov.pl` (label boundary enforced - `*` must match ≥1 full DNS label)
+    - **Brak allowlist (empty) = ALL navigation external rejected.** v0.2 mówiła "any https" - to było złe. Default-deny.
+7. **Redirect policy:** dla server-side fetched URLs (np. download proxy) - core może odpowiedzieć HTTP 3xx. Core MUSI follow redirects tylko jeśli destination hostname też przechodzi steps 1-6. Max 3 redirects. Cross-host redirects logowane (D class audit).
 
-8. **DNS rebinding mitigation:** core's DNS check (step 4) ma znany TOCTOU window — browser może rozwiązać URL inaczej niż core. Dla high-risk navigation core MOŻE wymusić proxy mode (host-side fetch zamiast browser navigation) — flag w manifeście `[external_navigation] proxy_mode = "always"`. W proxy mode core fetcha content, pre-renderuje preview, klient otrzymuje signed URL do downloadu/inline view. Default proxy_mode = "off" — akceptujemy residual TOCTOU risk dla typowej nawigacji (browser sam robi resolution + ma własne anti-rebinding heuristics dla Private Network Access).
+8. **DNS rebinding mitigation:** core's DNS check (step 4) ma znany TOCTOU window - browser może rozwiązać URL inaczej niż core. Dla high-risk navigation core MOŻE wymusić proxy mode (host-side fetch zamiast browser navigation) - flag w manifeście `[external_navigation] proxy_mode = "always"`. W proxy mode core fetcha content, pre-renderuje preview, klient otrzymuje signed URL do downloadu/inline view. Default proxy_mode = "off" - akceptujemy residual TOCTOU risk dla typowej nawigacji (browser sam robi resolution + ma własne anti-rebinding heuristics dla Private Network Access).
 
 `Command::Download.filename`: MUST match `^[a-zA-Z0-9._-]{1,128}$`. No path separators, no shell metacharacters, no null bytes.
 
@@ -1233,7 +1233,7 @@ Trzy explicit granice:
 ### 13.4 Form values trust model
 
 - `form_values` z frontend są **always validated po stronie addona** przeciw deklaracji formularza w PanelShell.
-- `validated_locally: bool` flag jest tylko **hint** — addon NIE może na nim polegać dla security checks.
+- `validated_locally: bool` flag jest tylko **hint** - addon NIE może na nim polegać dla security checks.
 - Walidacja po stronie addona zwraca `ActionStatus::ValidationFailed{ field_errors }` z error per field. Frontend mapuje na error badges przy odpowiednich komponentach.
 
 ### 13.5 Event topic permissions
@@ -1257,7 +1257,7 @@ AuditEntry:
   action: tstr                   (np. "slot_ownership_violation", "rate_limit_exceeded", "url_blocked")
   outcome: AuditOutcome          (enum: Allowed | Denied | Rejected | RateLimited)
   details: map<tstr, Value>
-  risk_class: RiskClass          (enum: A | B | C | D — A = highest)
+  risk_class: RiskClass          (enum: A | B | C | D - A = highest)
 ```
 
 Auditable:
@@ -1267,7 +1267,7 @@ Auditable:
 - Permission denied (B class)
 - Malformed CBOR (DoS attempt indicator) (B class)
 - Oversized payload (B class)
-- Unknown tag (A class — protocol attack indicator)
+- Unknown tag (A class - protocol attack indicator)
 - Stream cancel from peer (D class)
 
 ### 13.7 Resource limits
@@ -1277,7 +1277,7 @@ Auditable:
 - Per-session max addons concurrently running: 32.
 - Per-connection global limits w `ServerLimits` (advertised w `ProtocolWelcome`).
 
-## 14. Reconnect, resume i recovery — unified model
+## 14. Reconnect, resume i recovery - unified model
 
 Jeden spójny model recovery z 3 trybami w zależności od dostępnego state w core.
 
@@ -1293,21 +1293,21 @@ Po TTL → session state usunięty, resume nie możliwy.
 
 Frontend reconnect → `ProtocolHello` z `resume: { prior_session_id, last_received_msg_id }`. Core wybiera **jeden z trzech trybów** based on availability:
 
-**Tier A — full replay (zalecany happy path):**
+**Tier A - full replay (zalecany happy path):**
 - Warunek: session w TTL + replay buffer ma messages od `last_received_msg_id + 1`
 - `ProtocolWelcome.resume_status: { kind: "resumed", next_msg_id, mode: "replay" }`
 - Core re-wysyła buffered messages w kolejności od `last_received_msg_id + 1`
-- Frontend stosuje normalnie — state continues unchanged
+- Frontend stosuje normalnie - state continues unchanged
 
-**Tier B — snapshot fallback:**
+**Tier B - snapshot fallback:**
 - Warunek: session w TTL + open_panels znane + replay buffer overflowed (more messages than buffered) ALE state_revisions znane
 - `ProtocolWelcome.resume_status: { kind: "resumed", next_msg_id, mode: "snapshot" }`
 - Core wysyła `StateSnapshot` per open panel (z current state_revision) zamiast individual patches
 - Frontend nadpisuje stores atomicznie per panel
-- Frontend NIE re-buildi DOM — komponenty z bindings re-render z nowych state values
+- Frontend NIE re-buildi DOM - komponenty z bindings re-render z nowych state values
 - **Sloty zachowują pre-disconnect DOM content** (nie ma reset do default_state). Addon może wysłać `SlotContent` w dowolnym momencie po snapshot żeby zaktualizować slot.
 
-**Tier C — reject (fresh start):**
+**Tier C - reject (fresh start):**
 - Warunek: session past TTL OR core lost session_state OR critical inconsistency
 - `ProtocolWelcome.resume_status: { kind: "rejected", reason }`
 - Frontend tear-down wszystkich open paneli, wysyła `PanelOpen` ponownie per panel które chce otworzyć
@@ -1447,8 +1447,8 @@ Każde SDK (Rust/C#/Python) musi:
 - Mapować wszystkie typy/enumy 1:1 ze `tentaflow-sdk-spec`.
 - **Walidować inputs po stronie addona** przed wysłaniem (krótszy round-trip dla błędów developer; soft check, host zawsze re-validates).
 - Implementować ergonomic builders dla komponentów (idiomatyczne per język).
-- Generować **canonical CBOR** zgodny z RFC 8949 §4.2.1 — biblioteki muszą być skonfigurowane do deterministic mode.
-- Mieć contract test runner — uruchamia common test suite z `tentaflow-sdk-spec/contract-tests/` i sprawdza wynik z host validator binary (CLI).
+- Generować **canonical CBOR** zgodny z RFC 8949 §4.2.1 - biblioteki muszą być skonfigurowane do deterministic mode.
+- Mieć contract test runner - uruchamia common test suite z `tentaflow-sdk-spec/contract-tests/` i sprawdza wynik z host validator binary (CLI).
 
 ## 18. Implementation notes (decisions finalized in v0.3)
 
@@ -1464,17 +1464,17 @@ Wszystkie krytyczne pytania zostały zaadresowane w treści. Decyzje finalized p
 
 5. **Compression:** `compression_zstd` jako optional capability. Stream chunks > 4 KB rozważane do kompresji w v1.1. Nie blokuje v1.0 ship.
 
-6. **Tier B vs Tier A boundary:** core decyduje based on `last_received_msg_id` — jeśli buffer ma wszystkie messages od tego punktu → Tier A. Jeśli był overflow → Tier B. Tier C tylko jeśli TTL minął lub session_state utracony.
+6. **Tier B vs Tier A boundary:** core decyduje based on `last_received_msg_id` - jeśli buffer ma wszystkie messages od tego punktu → Tier A. Jeśli był overflow → Tier B. Tier C tylko jeśli TTL minął lub session_state utracony.
 
 ## 19. Następne kroki
 
-1. **Ten dokument** — review przez codex (drugi round) + akceptacja User.
-2. **`ADDON_UI_COMPONENT_CATALOG_v1.md`** — pełny katalog ~150 komponentów ze schematami (osobny dokument, równolegle review).
-3. **`tentaflow-sdk-spec` crate** — typed Rust definitions zgodne z protokołem.
-4. **`tentaflow-sdk-gen`** — generator self-test (Rust → Rust).
-5. **Frontend reactive store + slot manager** — `tentaflow-core/www/js/runtime/`.
-6. **Host validator + dispatch** — `tentaflow-core/src/addon/protocol/`.
-7. **End-to-end smoke test** — minimalny addon (1 panel, 1 action, 1 state patch).
-8. **Generator backends C# + Python** — po stabilizacji Rust SDK.
-9. **WASI hosting C# + Python** — wasmtime config dla .NET 10 i CPython 3.13.
-10. **Przepisanie TentaVision, Eureka, Contacts, Company Lookup** — na nowy SDK.
+1. **Ten dokument** - review przez codex (drugi round) + akceptacja User.
+2. **`ADDON_UI_COMPONENT_CATALOG_v1.md`** - pełny katalog ~150 komponentów ze schematami (osobny dokument, równolegle review).
+3. **`tentaflow-sdk-spec` crate** - typed Rust definitions zgodne z protokołem.
+4. **`tentaflow-sdk-gen`** - generator self-test (Rust → Rust).
+5. **Frontend reactive store + slot manager** - `tentaflow-core/www/js/runtime/`.
+6. **Host validator + dispatch** - `tentaflow-core/src/addon/protocol/`.
+7. **End-to-end smoke test** - minimalny addon (1 panel, 1 action, 1 state patch).
+8. **Generator backends C# + Python** - po stabilizacji Rust SDK.
+9. **WASI hosting C# + Python** - wasmtime config dla .NET 10 i CPython 3.13.
+10. **Przepisanie TentaVision, Eureka, Contacts, Company Lookup** - na nowy SDK.

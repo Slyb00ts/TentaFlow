@@ -1,12 +1,12 @@
 // =============================================================================
 // File: modules/tentanas/machine-id.test.js
 // Description: `isOpaqueId` and `isDiskIdShape` are the two homes for every
-// identifier shape the owner's rule hides from the screen — but the rule
+// identifier shape the owner's rule hides from the screen - but the rule
 // cuts both ways, so which one a caller uses matters: `isOpaqueId` (UUIDs,
 // long digit-run GUIDs, 64-hex node ids) is safe everywhere because nothing
 // shaped like that is ever a name a human chose, while `isDiskIdShape` (the
 // by-id/by-path prefixes, plus everything `isOpaqueId` covers) must only be
-// applied where the value is known to name a disk — a share, pool, target or
+// applied where the value is known to name a disk - a share, pool, target or
 // dataset can be named `dev-backups`, `usb-backup`, `pci-store` or `2024`,
 // and `isDiskIdShape` would wrongly call every one of those an id.
 // =============================================================================
@@ -19,7 +19,7 @@ const { isOpaqueId, isDiskIdShape, scrubIds } = await import('./machine-id.js');
 
 // Disk-id shapes: the by-id/by-path prefixes `disks.rs` and `zfs.rs` build
 // disk ids and by-id ZFS leaf basenames from. Valid disk ids, but NOT opaque
-// on their own — a caller that only knows the value might be a name (a pool,
+// on their own - a caller that only knows the value might be a name (a pool,
 // share, target, dataset) must not apply this rule to it.
 const DISK_ID_SHAPES = [
   'wwn-0x5000c500a1b2c3d4',
@@ -51,7 +51,7 @@ const OPAQUE_IDS = [
 ];
 
 // Names a human plausibly chose that happen to start with a disk-id prefix,
-// or are all-digit, or are short — a pool/share/target/dataset with one of
+// or are all-digit, or are short - a pool/share/target/dataset with one of
 // these names must stay visible wherever the caller does not know the value
 // is a disk. `isDiskIdShape` still calls the by-id-shaped ones ids (that
 // predicate is only safe in a disk context); `isOpaqueId` must reject all of
@@ -108,8 +108,8 @@ test('empty, null and whitespace-only values are not ids under either rule', () 
 // Wave-4 round-2 critic minor 4: the "Treść węzła" section shows a node's
 // own text, and nothing makes that text name things by name. `scrubIds`
 // takes the ids out of it and leaves every name and number a reader needs.
-// Critic wave 13, MINOR 4: an identity NAMED in prose — the Elastic plan's
-// "same device" refusal says "WWN 0x…" / "serial …" — is an id whatever its
+// Critic wave 13, MINOR 4: an identity NAMED in prose - the Elastic plan's
+// "same device" refusal says "WWN 0x…" / "serial …" - is an id whatever its
 // shape; the words around it stay.
 test('scrubIds hides a WWN or a serial the text names as such', () => {
   const text = 'sdb and sdc are the same device (WWN 0x5000c500a1b2c3d4); sdd repeats serial WD-WCC4E1234567, numer seryjny ZA1B2C3D';

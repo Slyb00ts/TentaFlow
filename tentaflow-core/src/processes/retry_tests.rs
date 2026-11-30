@@ -1,4 +1,4 @@
-// ============ File: retry_tests.rs — BPMN B4.4 retry projection: kind and reason per incident, who may retry, one incident per failing activity ============
+// ============ File: retry_tests.rs - BPMN B4.4 retry projection: kind and reason per incident, who may retry, one incident per failing activity ============
 
 use tentaflow_protocol::processes::{
     ActivityVerification, ProcessIncidentRetry, ProcessInstance, ProcessInstanceAccess,

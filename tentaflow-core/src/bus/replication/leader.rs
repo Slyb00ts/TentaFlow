@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/leader.rs — M2 replication leader (PLAN-M2 §1b)
+// File: bus/replication/leader.rs - M2 replication leader (PLAN-M2 §1b)
 // =============================================================================
 //
 // Owns the leader half of replication for one (org, topic, partition):
@@ -13,21 +13,21 @@
 // feeder loop driven by `Partition::subscribe_leo` (plus
 // `PartitionLeader::subscribe_hw`, whose doc says what it is worth now),
 // concurrent `Ack` intake, heartbeats in
-// silence, and coalesced `ReplOffsets` — ending with
+// silence, and coalesced `ReplOffsets` - ending with
 // a `FollowerStreamError` the caller (manager.rs) uses to decide whether
 // to reconnect (with backoff) or give up for good (`Detached`).
 //
-// RAW-BYTES FEEDER (M2 wave 2, agent G — closes the wave-1 CPU trade-off
+// RAW-BYTES FEEDER (M2 wave 2, agent G - closes the wave-1 CPU trade-off
 // this comment used to document): `PartitionLeader`'s feeder now reads
-// through `PartitionReader::fetch_raw_to_end_of_log`, which — unlike
-// `fetch_from_offset`'s parsed `BatchView` — hands back each batch's exact
+// through `PartitionReader::fetch_raw_to_end_of_log`, which - unlike
+// `fetch_from_offset`'s parsed `BatchView` - hands back each batch's exact
 // on-disk bytes (`RawBatch::bytes`) with zero re-parsing/re-encoding. Every
 // `Batch` frame sent to a follower now carries those bytes UNCHANGED, so a
 // follower's `append_replicated` receives byte-identical batches to the
 // leader's own segment file, matching PLAN-M2 §1b's original "zero
 // re-serialization" intent exactly (wave 1's `reencode_batch`/`BatchBuilder`
-// round trip — one CPU-bound encode/possibly-recompress per follower per
-// batch — is gone).
+// round trip - one CPU-bound encode/possibly-recompress per follower per
+// batch - is gone).
 //
 // LAG-BYTES TRADE-OFF: `FollowerState.lag_bytes` is NOT
 // `leader_leo - follower_leo` measured in bytes (the engine has no
@@ -35,8 +35,8 @@
 // re-reading the whole gap first). It is the leader-side count of wire
 // bytes already SENT to a follower but not yet confirmed by that
 // follower's `Ack.follower_leo` (`InFlightTracker`). Under the case that
-// actually matters for ISR management — a follower falling behind while
-// the leader keeps feeding it — this is an equally faithful measure of
+// actually matters for ISR management - a follower falling behind while
+// the leader keeps feeding it - this is an equally faithful measure of
 // outstanding un-replicated data, and it needs no extra bookkeeping beyond
 // what the feeder already tracks per batch sent.
 
@@ -69,14 +69,14 @@ use crate::bus::AckOutcome;
 /// test wanting faster cadences constructs its own value instead of
 /// mutating shared constants (same pattern `follower.rs`'s
 /// `FollowerConfig` uses).
-/// Diagnostic hook invoked synchronously for every `IsrEvent` — lag-driven
+/// Diagnostic hook invoked synchronously for every `IsrEvent` - lag-driven
 /// shrink/expand from `reconcile_follower`, stream attach/detach from
 /// `register_follower`/`remove_follower` (TentaBus 1C, OTWARTE-POZYCJE.md
 /// `P7-pipeline-flake-open`, added 2026-09-22): before this, no ISR
 /// shrink/expand instrumentation existed anywhere reachable from a bench or
 /// test, which is exactly why the leading hypothesis for `bus_replication`'s
-/// P7 flake — a spurious ISR eviction under scheduler contention on a
-/// shared host — had never been investigated. `LeaderConfig::isr_event_hook`
+/// P7 flake - a spurious ISR eviction under scheduler contention on a
+/// shared host - had never been investigated. `LeaderConfig::isr_event_hook`
 /// defaulting to `None` costs nothing beyond one branch per event; a caller
 /// (e.g. `benches/bus_replication.rs`'s `gate_p7`) installs one to
 /// `eprintln!` every transition with its reason during a measurement window.
@@ -161,7 +161,7 @@ pub enum IsrShrinkReason {
 }
 
 /// ISR membership change (PLAN-M2 §1b item 1: "shrink/expand emit an event
-/// enum (for metrics/UI) — no audit"). `isr_size`/`min_isr` ride along on
+/// enum (for metrics/UI) - no audit"). `isr_size`/`min_isr` ride along on
 /// `Shrink` so a subscriber can tell a routine shrink (still `>= min_isr`)
 /// apart from one that just made the partition unwritable (K-M2-2) without
 /// a second query back into `PartitionLeader`.
@@ -186,7 +186,7 @@ pub enum IsrEvent {
     /// A follower's replication stream ended and the follower was dropped
     /// from this leader's bookkeeping until the supervisor reconnects it
     /// (`remove_follower`). Distinct from `Shrink`: the replica did not fall
-    /// behind, its stream is gone — `reason` is the stream's end cause. A
+    /// behind, its stream is gone - `reason` is the stream's end cause. A
     /// replica that leaves this way contributes nothing to `acks` either,
     /// so without this event a quorum wait failing with `acked=1` and NO
     /// `Shrink` was indistinguishable from a healthy ISR.
@@ -232,7 +232,7 @@ pub type GroupSnapshotLookup = Arc<dyn Fn(bool) -> GroupSnapshot + Send + Sync>;
 /// Per-batch producer-identity side channel (PLAN-M2 §1b item 2): the
 /// service layer (agent S) knows which published batch carried a producer
 /// identity, `PartitionLeader`/the engine's `BatchView` does not (M1's
-/// on-disk batch header has no `producer_id` field — see `frames.rs`'s
+/// on-disk batch header has no `producer_id` field - see `frames.rs`'s
 /// `ReplBatchHeader` doc, K-M2-6). Wrapped in its own tiny struct (rather
 /// than a bare `Option<ReplProducerMark>` return from the lookup) so a
 /// later wave can grow this without changing the lookup's signature.
@@ -332,7 +332,7 @@ fn compute_min_isr(replica_count: usize) -> u32 {
 /// the sleep is never lost (a bare `notify_waiters` stores no permit and
 /// would leave that waiter asleep until some later, unrelated change).
 /// Blocking on a condvar, not a tokio primitive, because the only caller is
-/// `ReplicationCoordinator::await_acks` — a synchronous trait method on the
+/// `ReplicationCoordinator::await_acks` - a synchronous trait method on the
 /// publish path (see `GlueLeaderHandle::await_acks`).
 struct AckWaiters {
     generation: Mutex<u64>,
@@ -392,7 +392,7 @@ impl AckWaiters {
 /// `bus::ReplicationCoordinator` (manager.rs, agent EL).
 pub struct PartitionLeader {
     /// plan-app-platform §1.6: which TentaBus instance this partition
-    /// belongs to — stamped onto every `ReplHello` this leader sends
+    /// belongs to - stamped onto every `ReplHello` this leader sends
     /// (`run_follower_stream`'s own doc), since a `PartitionLeader` has no
     /// other route back to the `ReplicationManager`/`ReplicationManagerConfig::
     /// instance_id` that spawned it (`GlueLeaderFactory::spawn_with_epoch_mode`
@@ -436,7 +436,7 @@ pub struct PartitionLeader {
     /// next coalescing tick (`request_offsets_flush`).
     flush_tx: watch::Sender<u64>,
     /// Wakes every feeder task whenever `recompute_hw` actually moves the
-    /// engine-visible `high_watermark` — see `subscribe_hw`'s doc.
+    /// engine-visible `high_watermark` - see `subscribe_hw`'s doc.
     hw_tx: watch::Sender<u64>,
     /// At RF 2, whether this leader may commit alone since its in-sync set
     /// shrank to itself: the follower acknowledged the shrink, or has been
@@ -462,7 +462,7 @@ pub struct PartitionLeader {
 
 impl PartitionLeader {
     /// `replicas` is the full replica set (RF nodes), stable order,
-    /// INCLUDING `local_node_id` — mirrors `PartitionAssignment::replicas`
+    /// INCLUDING `local_node_id` - mirrors `PartitionAssignment::replicas`
     /// (`assignment.rs`). `acks` is the topic's configured ack level
     /// (`topics::Acks`, PLAN §7.1): it is what drives the engine's own
     /// consumer-visible `high_watermark` (`recompute_hw`); `await_acks`
@@ -488,7 +488,7 @@ impl PartitionLeader {
         let replicas_len = replicas.len();
         let min_isr = compute_min_isr(replicas.len().max(1));
         // Seeded with the current `hw` so a subscription created later only
-        // fires on a FUTURE advance — the same contract
+        // fires on a FUTURE advance - the same contract
         // `Partition::subscribe_leo` gives its own receivers.
         let hw_tx = watch::channel(partition.high_watermark()).0;
         let start_leo = partition.log_end_offset();
@@ -588,19 +588,19 @@ impl PartitionLeader {
         self.partition.high_watermark()
     }
 
-    /// `Partition::committed_offset` — what `recompute_hw` last found on a
+    /// `Partition::committed_offset` - what `recompute_hw` last found on a
     /// majority of the replica set.
     pub fn committed_offset(&self) -> u64 {
         self.partition.committed_offset()
     }
 
-    /// `Partition::log_epoch` — the epoch this leader's own log was last
+    /// `Partition::log_epoch` - the epoch this leader's own log was last
     /// written under, which is not its term until it has appended in it.
     pub fn log_epoch(&self) -> u32 {
         self.partition.log_epoch()
     }
 
-    /// `Partition::record_epoch` — the epoch of this leader's last record,
+    /// `Partition::record_epoch` - the epoch of this leader's last record,
     /// what a follower's log is reconciled against.
     pub fn record_epoch(&self) -> u32 {
         self.partition.record_epoch()
@@ -620,7 +620,7 @@ impl PartitionLeader {
     }
 
     /// `Partition::epoch_at`: the epoch the record at `offset` was first
-    /// written in — what a fed batch tells the follower to record.
+    /// written in - what a fed batch tells the follower to record.
     pub fn epoch_at(&self, offset: u64) -> u32 {
         self.partition.epoch_at(offset)
     }
@@ -662,14 +662,14 @@ impl PartitionLeader {
         v
     }
 
-    /// K-M2-2: `true` once the ISR has shrunk below `min_isr` — the
+    /// K-M2-2: `true` once the ISR has shrunk below `min_isr` - the
     /// signal `preflight` (manager.rs) uses to refuse new writes with
     /// `NotEnoughReplicas` instead of silently degrading durability.
     pub fn below_min_isr(&self) -> bool {
         self.isr_size() < self.min_isr
     }
 
-    /// Whether a majority of the replica set — this leader counted — has
+    /// Whether a majority of the replica set - this leader counted - has
     /// acknowledged within `replica_lag_max_ms`, judged at call time. Not
     /// read off `in_isr`: only the per-follower stream tasks update that, so
     /// a leader whose tasks are wedged would keep an ISR it no longer has.
@@ -856,7 +856,7 @@ impl PartitionLeader {
     }
 
     /// Adds (or re-adds, after a reconnect) a follower to this partition's
-    /// bookkeeping, starting in the ISR — a just-accepted `Hello` already
+    /// bookkeeping, starting in the ISR - a just-accepted `Hello` already
     /// proved the connection is live, and a genuinely far-behind follower
     /// falls back out of the ISR on its own via `reconcile_follower` once
     /// its lag or ack-staleness crosses the configured threshold.
@@ -937,14 +937,14 @@ impl PartitionLeader {
     /// strict lockstep with arrival order on every transport).
     ///
     /// DIVERGENCE GUARD (K-M2-1): a follower can never legitimately report
-    /// an offset or watermark beyond this leader's own chain — everything
+    /// an offset or watermark beyond this leader's own chain - everything
     /// it receives comes from this leader. Values past this leader's own
     /// `log_end_offset`/`high_watermark` mean the follower holds a
     /// DIVERGENT tail (records from a role it no longer has, or from a
     /// leader that was fenced mid-stream). Counting such a leo toward
     /// `recompute_hw` would mark data this leader's chain cannot back as
-    /// committed (`Acks::Leader`'s hw is the max leo), and — measured in
-    /// `tests/bus_replication_three_node.rs`'s truncate scenario — the
+    /// committed (`Acks::Leader`'s hw is the max leo), and - measured in
+    /// `tests/bus_replication_three_node.rs`'s truncate scenario - the
     /// resulting `hw` pushed back to the divergent follower makes the
     /// upcoming K-M2-1 `Truncate` illegal below that phantom watermark,
     /// wedging the replica at its divergent tail forever. The extra
@@ -1037,7 +1037,7 @@ impl PartitionLeader {
     /// K-M2-5: records a consumer-group offset commit for replication.
     /// Fanned out via `subscribe_offset_notes` to every active follower
     /// stream, each of which coalesces its own copy on its own
-    /// `offsets_coalesce_interval` tick — see the module doc.
+    /// `offsets_coalesce_interval` tick - see the module doc.
     pub fn note_offset_commit(&self, group: impl Into<String>, offset: u64, attempts: u32) {
         let _ = self.offset_notes_tx.send(OffsetNote::Commit {
             group: group.into(),
@@ -1099,7 +1099,7 @@ impl PartitionLeader {
     }
 
     /// This leader's own `log_end_offset` plus every in-ISR follower's
-    /// last-reported `leo` — the population `commit_offset_for`/
+    /// last-reported `leo` - the population `commit_offset_for`/
     /// `await_acks` compute an ack-level threshold against. Out-of-ISR
     /// followers are excluded: by definition they are not known to be
     /// caught up, so their reported offset cannot back a durability
@@ -1118,7 +1118,7 @@ impl PartitionLeader {
 
     /// `Acks::All` asks for every in-sync replica, but never fewer than
     /// `availability_quorum`: at RF ≥ 3 an ISR shrunk to the leader alone
-    /// would otherwise let `hw` — what consumers read — run ahead of
+    /// would otherwise let `hw` - what consumers read - run ahead of
     /// anything a failover keeps; at RF ≤ 2 one replica may act alone (the
     /// owner's availability decision, see that function). `Acks::Leader` makes no such promise by definition:
     /// its `hw` is the leader's own log, and a failover may take back what a
@@ -1135,7 +1135,7 @@ impl PartitionLeader {
     }
 
     /// The offset every record below which is on a majority of the replica
-    /// set — counting every follower's acknowledged `leo`, in the ISR or not
+    /// set - counting every follower's acknowledged `leo`, in the ISR or not
     /// (an out-of-ISR follower is merely behind; what it acknowledged is
     /// still on its disk). Independent of `acks`.
     fn majority_offset(&self) -> u64 {
@@ -1145,7 +1145,7 @@ impl PartitionLeader {
         Self::nth_largest(&leos, min_isr_required(self.replicas.len()) as u32)
     }
 
-    /// Whether a majority of the replica set — this leader included — has
+    /// Whether a majority of the replica set - this leader included - has
     /// logs naming this leader's term (`Partition::log_epoch`) that reach
     /// `start`, where the term begins: each is then this leader's chain up
     /// to `start`, and ranks above any log of an earlier term. Exactly this
@@ -1162,7 +1162,7 @@ impl PartitionLeader {
     }
 
     /// The `n`-th largest value in `values` (1-based), or `0` if `n` is
-    /// `0` or exceeds `values.len()` — "not enough replicas have reported
+    /// `0` or exceeds `values.len()` - "not enough replicas have reported
     /// anything yet" is representable as offset `0`, which is always safe
     /// to feed into `Partition::set_high_watermark` (monotonic, never
     /// moves the watermark backwards).
@@ -1189,11 +1189,11 @@ impl PartitionLeader {
     /// (`record_ack`, `reconcile_follower`, follower add/remove).
     fn recompute_hw(&self) {
         // Raft's Figure 8: a majority holding records of an EARLIER term
-        // does not commit them — a node with a later-term log can still win
+        // does not commit them - a node with a later-term log can still win
         // an election over those replicas and replace them. Only once a
-        // majority's logs name this leader's own term — a record of it, or
+        // majority's logs name this leader's own term - a record of it, or
         // the claim a follower confirms when its log reaches where the term
-        // begins — is everything before it safe; until then the committed
+        // begins - is everything before it safe; until then the committed
         // offset stays where the earlier terms left it.
         let term_start = self.term_start();
         if let Some(start) = term_start {
@@ -1205,7 +1205,7 @@ impl PartitionLeader {
         let mut candidate = self.commit_offset_for(self.acks);
         // The same rule for what consumers see. `acks=quorum|all` promise a
         // record read is a record kept; an earlier-term record on a majority
-        // is not kept yet — the stale later-term log that can still win would
+        // is not kept yet - the stale later-term log that can still win would
         // retract it after a consumer read it. So `hw` stays at the committed
         // offset until everything below this term's start is committed.
         // `acks=leader` promises nothing of the kind; at RF = 2 a lone
@@ -1227,7 +1227,7 @@ impl PartitionLeader {
         let after = self.partition.set_high_watermark(candidate);
         // Only a real advance wakes anyone: `set_high_watermark` is a monotonic
         // `fetch_max`, so `after > before` can only mean this call moved it. Two
-        // concurrent recomputes both waking is harmless — `feed` is idempotent
+        // concurrent recomputes both waking is harmless - `feed` is idempotent
         // from the cursor it is given.
         if after > before {
             let _ = self.hw_tx.send(after);
@@ -1240,7 +1240,7 @@ impl PartitionLeader {
     ///
     /// Load-bearing until the wave-3 feed fix, redundant since it: the feeder
     /// used to read through `PartitionReader::fetch_raw_from_offset`, bounded by
-    /// `high_watermark`, and `hw` is `recompute_hw`'s output — moved by ACKs and
+    /// `high_watermark`, and `hw` is `recompute_hw`'s output - moved by ACKs and
     /// by ISR membership changes (`register_follower`, `remove_follower`, the
     /// staleness/lag shrink `reconcile_follower` does from a heartbeat tick) and,
     /// since then, by the first look of a publish waiting for its acks
@@ -1248,7 +1248,7 @@ impl PartitionLeader {
     /// and a feeder armed only by `subscribe_leo` slept through them. Measured
     /// in that state (3-node harness, `acks=leader`, 6 sequential publishes):
     /// leader `hw == leo == 6`, both followers `leo == 0`, streams and
-    /// heartbeats alive — the records simply had no wake left to carry them.
+    /// heartbeats alive - the records simply had no wake left to carry them.
     ///
     /// `feed` now reads through `PartitionReader::fetch_raw_to_end_of_log`, so
     /// whatever is feedable is feedable the moment it is appended and
@@ -1262,7 +1262,7 @@ impl PartitionLeader {
 
     /// Blocks the calling thread (up to `timeout`) until at least
     /// `required` in-ISR replicas have reached `next_offset`, the timeout
-    /// elapses, or `close_ack_waiters` ends the wait — whichever comes
+    /// elapses, or `close_ack_waiters` ends the wait - whichever comes
     /// first. `required` is used exactly as given: the caller
     /// (`manager.rs`'s `ReplicationCoordinator::await_acks`) turns an ack
     /// POLICY into a count itself, since it may honor a level other than
@@ -1303,7 +1303,7 @@ impl PartitionLeader {
     }
 
     /// Fails every pending and future `await_acks_blocking` right away with
-    /// the acks gathered so far — called when this leader's streams are
+    /// the acks gathered so far - called when this leader's streams are
     /// stopped, after which no ack can ever arrive through it.
     pub fn close_ack_waiters(&self) {
         self.ack_waiters.close();
@@ -1342,7 +1342,7 @@ impl PartitionLeader {
 }
 
 /// Bytes this stream has sent to its follower but that follower has not
-/// yet confirmed via `Ack.follower_leo` — see the module doc's
+/// yet confirmed via `Ack.follower_leo` - see the module doc's
 /// "LAG-BYTES TRADE-OFF" note.
 #[derive(Default)]
 struct InFlightTracker {
@@ -1376,7 +1376,7 @@ impl InFlightTracker {
 }
 
 /// Transport/engine failures `run_follower_stream` has no protocol-level
-/// recovery for — the caller (manager.rs) decides whether/when to
+/// recovery for - the caller (manager.rs) decides whether/when to
 /// reconnect (backoff 500 ms -> 5 s per PLAN-M2 §1b item 2), except for
 /// `Detached`, which means "tear this down for good, never retry" (PLAN-M2
 /// §4.1 A5).
@@ -1408,7 +1408,7 @@ pub enum FollowerStreamError {
 // W5 review round 2 finding 2: `pub(crate)` (not private) so `router.rs`'s
 // `route_stream` can log a decoded-but-unexpected frame's KIND without
 // formatting the whole `ReplFrame` (a `Batch { bytes: Bytes }` variant can
-// carry up to `MAX_FRAME_BYTES` = 16 MiB — see `router.rs`'s own call site).
+// carry up to `MAX_FRAME_BYTES` = 16 MiB - see `router.rs`'s own call site).
 pub(crate) fn frame_kind_name(frame: &ReplFrame) -> &'static str {
     match frame {
         ReplFrame::Hello(_) => "Hello",
@@ -1430,10 +1430,10 @@ pub(crate) fn frame_kind_name(frame: &ReplFrame) -> &'static str {
 }
 
 /// Fetches and sends every batch from `follower_cursor` up to this
-/// partition's `log_end_offset` — i.e. including everything not yet committed,
+/// partition's `log_end_offset` - i.e. including everything not yet committed,
 /// which is precisely the point: the follower's ACK of those bytes is what
 /// moves `high_watermark` (PLAN-M2 §4.1 vs. the consumer rule of §4.2, see
-/// `PartitionReader::fetch_raw_to_end_of_log`) — looping until that read
+/// `PartitionReader::fetch_raw_to_end_of_log`) - looping until that read
 /// returns empty (fully caught up). Driven from the initial catch-up before
 /// the main select loop and from every subsequent `subscribe_leo` (or
 /// `subscribe_hw`) wakeup. Returns the follower's new cursor position.
@@ -1559,12 +1559,12 @@ async fn send_heartbeat<W: AsyncWrite + Unpin>(
 /// §1b item 2): sends `Hello`, validates `HelloAck`, registers the
 /// follower with `leader`, then loops feeding batches (driven by
 /// `Partition::subscribe_leo`, with `PartitionLeader::subscribe_hw` pushing
-/// watermark advances no batch carries — see that method's doc), reading
+/// watermark advances no batch carries - see that method's doc), reading
 /// `Ack`s, sending heartbeats in
 /// silence, coalescing `ReplOffsets`, and forwarding `Truncate` requests
-/// from `truncate_rx` — plus cutting a replica that reports a `leo` ahead of
+/// from `truncate_rx` - plus cutting a replica that reports a `leo` ahead of
 /// this node's own back to its authority at handshake (see the `Truncate`
-/// call in the body) — until a terminal condition (`FollowerStreamError`)
+/// call in the body) - until a terminal condition (`FollowerStreamError`)
 /// ends the stream. The caller (manager.rs, agent EL) owns reconnect
 /// backoff and is expected to call this again with a fresh transport for
 /// every `Err` other than `Detached`.
@@ -1588,8 +1588,8 @@ where
     // back: `note_offset_commit`/`note_offset_discarded` broadcast to
     // whoever is subscribed AT SEND TIME (PLAN-M2 §1b item 2's channel is
     // a fan-out, not a replay log), so subscribing any later would leave
-    // a real window — between this stream starting and the handshake
-    // finishing — where a commit noted during that window is silently
+    // a real window - between this stream starting and the handshake
+    // finishing - where a commit noted during that window is silently
     // dropped for this follower instead of merely delayed, which K-M2-5
     // does not allow.
     let mut offset_notes_rx = leader.subscribe_offset_notes();
@@ -1638,7 +1638,7 @@ where
     // K-M2-1 truncate-on-divergence, the half a promotion cannot reach:
     // `execute_promotion_actions`'s `SendTruncate` only ever lands on a
     // replica that was ALREADY dialled by the time this node was promoted
-    // AND answered the election's `LeoQuery` — which is precisely what the
+    // AND answered the election's `LeoQuery` - which is precisely what the
     // plan's own motivating replica is NOT (the old leader, down during the
     // election, rejoining later). Its divergence instead first becomes
     // visible here, in what its ack reports, and it is cut back BEFORE the
@@ -1647,12 +1647,12 @@ where
     // - a log written under this leader's epoch is a prefix or an extension
     //   of this chain; anything above our own `leo` is outside it, and
     //   feeding from there would fetch nothing while our next real append
-    //   arrives as an `OffsetGap` — an endless reconnect loop;
+    //   arrives as an `OffsetGap` - an endless reconnect loop;
     // - a log written under ANOTHER epoch may differ from this chain below
     //   our `leo` as well (an old leader's tail at the offsets this term
     //   wrote its own records to), which no offset comparison can see, so it
-    //   goes back to its own committed offset — every record below that is
-    //   on a majority, this chain included — and is fed again from there.
+    //   goes back to its own committed offset - every record below that is
+    //   on a majority, this chain included - and is fed again from there.
     //   Unless this chain holds records of the follower's last epoch: those
     //   are one leader's, so it agrees with this chain up to where they end
     //   (`LogPosition::kept_end_in`), and only what lies past that goes. A
@@ -1660,7 +1660,7 @@ where
     //   holds too is not cut back to be fed what it had.
     //
     // Epochs here are RECORD epochs (`Partition::record_epoch`) on both
-    // sides, the epoch the last record was written under — not the term a
+    // sides, the epoch the last record was written under - not the term a
     // Hello stamped, and not a claim (`tentaflow_bus::epochs`): a claim holds
     // no record to diverge, and the first record fed at its offset replaces
     // it. A follower from before `follower_log_epoch` is judged by offsets
@@ -1669,7 +1669,7 @@ where
     // A replica whose committed offset is past our `leo` holds acknowledged
     // records this leader lacks. It refuses the `Truncate`
     // (`BusError::TruncateBelowCommitted`, whatever its `hw`) and the stream
-    // ends; refusing to paper over that is deliberate — obeying would lose
+    // ends; refusing to paper over that is deliberate - obeying would lose
     // those records on every replica.
     let authority = LogPosition {
         epoch: leader.record_epoch(),
@@ -1756,7 +1756,7 @@ where
     let mut offsets_ticker = tokio::time::interval(leader.config().offsets_coalesce_interval);
     offsets_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-    // `subscribe_leo` only fires on FUTURE advances — a follower joining
+    // `subscribe_leo` only fires on FUTURE advances - a follower joining
     // an already-ahead leader needs one catch-up feed before the select
     // loop starts, or it would wait for the next unrelated append.
     let mut follower_cursor = feed(
@@ -1780,13 +1780,13 @@ where
         // select checks arms top-to-bottom and would let the heartbeat
         // arm systematically win that race every time, starving
         // `ReplOffsets` forever whenever the two intervals coincide.
-        // Unbiased `select!` picks fairly among whichever arms are ready —
+        // Unbiased `select!` picks fairly among whichever arms are ready -
         // which is exactly why the ack read below must be cancel-safe.
         let heartbeat_due = last_frame_sent_at + heartbeat_interval;
         tokio::select! {
             changed = leo_rx.changed() => {
                 if changed.is_err() {
-                    // The `Partition` (and every sender clone) is gone —
+                    // The `Partition` (and every sender clone) is gone -
                     // nothing left to feed.
                     return Ok(());
                 }
@@ -1803,7 +1803,7 @@ where
             // three-process harness as leader `hw` 1000 at T, followers
             // applying it via the heartbeat at T+501 ms. A follower's `hw`
             // is what it may serve after a promotion and what it reports as
-            // committed, so it is pushed now as a bare heartbeat — only when
+            // committed, so it is pushed now as a bare heartbeat - only when
             // no batch already carried it, so a stream that is still
             // catching up sends nothing extra.
             hw_changed = hw_rx.changed() => {
@@ -1867,7 +1867,7 @@ where
                         // capacity just merges into the next coalesced
                         // frame instead of being replayed note-by-note. A
                         // later commit supersedes a lost one, a lost
-                        // handled-record marker nothing would resend — the
+                        // handled-record marker nothing would resend - the
                         // whole marker set goes out again instead.
                         queue_handled_offsets(
                             &handled_offsets,
@@ -2318,7 +2318,7 @@ mod tests {
     /// leader's own is cut back to that authority BEFORE the first feed.
     /// Without it the follower's claimed `leo` becomes the feed cursor, the
     /// fetch returns nothing, and the leader's next real append arrives at
-    /// that replica as an `OffsetGap` — the stream reconnects forever instead
+    /// that replica as an `OffsetGap` - the stream reconnects forever instead
     /// of converging. This is the only truncate path for a replica a
     /// promotion could not reach (`execute_promotion_actions` can only
     /// `SendTruncate` to a stream it already opened).
@@ -2368,7 +2368,7 @@ mod tests {
             other => panic!("expected Truncate, got {other:?}"),
         }
 
-        // Registered at the clamped offset, not the one it claimed — the
+        // Registered at the clamped offset, not the one it claimed - the
         // feed cursor and every hw computation downstream follow from this.
         let fs = leader
             .follower_state("f1")
@@ -2519,7 +2519,7 @@ mod tests {
     /// A leader that restarts at the same epoch lost its unflushed tail and
     /// wrote new records at those offsets; a follower that holds the old tail
     /// has other contents at the same `(epoch, offset)`. It is cut to what the
-    /// restarted leader started with — at its first handshake with this
+    /// restarted leader started with - at its first handshake with this
     /// incarnation only: after that its records are this leader's own.
     #[tokio::test]
     async fn a_follower_holding_the_tail_a_restarted_leader_lost_is_cut_to_where_it_restarted() {
@@ -2676,7 +2676,7 @@ mod tests {
         let _ = handle.await;
     }
 
-    /// The quorum lease lapses on its own once acks stop — no stream task
+    /// The quorum lease lapses on its own once acks stop - no stream task
     /// has to notice and shrink the ISR first.
     #[tokio::test]
     async fn the_quorum_lease_needs_a_majority_of_recent_acks() {
@@ -2698,7 +2698,7 @@ mod tests {
     }
 
     /// `acks=all` over an ISR shrunk to the leader alone must not let `hw`
-    /// — what consumers read — run past what a majority holds: a failover
+    /// - what consumers read - run past what a majority holds: a failover
     /// keeps only that.
     #[tokio::test]
     async fn acks_all_never_advances_hw_past_a_majority() {
@@ -2725,7 +2725,7 @@ mod tests {
 
     /// The committed offset is majority-derived whatever `acks` says:
     /// `acks=leader` shows consumers everything the leader wrote, but only
-    /// what a follower acknowledged too is committed — the bound replicas
+    /// what a follower acknowledged too is committed - the bound replicas
     /// are reconciled to.
     #[tokio::test]
     async fn the_committed_offset_follows_a_majority_even_under_acks_leader() {
@@ -2750,7 +2750,7 @@ mod tests {
 
     /// Figure 8: re-elected in a new term, this leader feeds a follower
     /// records of the earlier term. A majority holding them does not make
-    /// them committed — a later-term log can still win over those replicas —
+    /// them committed - a later-term log can still win over those replicas -
     /// until a record of the leader's own term is on a majority too.
     #[tokio::test]
     async fn earlier_term_records_are_not_committed_until_a_current_term_record_is() {
@@ -2856,7 +2856,7 @@ mod tests {
 
     /// The same partition left idle: nobody publishes, so no record of the
     /// leader's term ever lands. f2 confirming the term (its log ends where
-    /// the term begins) is what commits 0..3 — and then f2 outranks f1, so
+    /// the term begins) is what commits 0..3 - and then f2 outranks f1, so
     /// what consumers now read is what any next leader keeps.
     #[test]
     fn a_majority_confirming_the_term_shows_earlier_term_records_without_a_publish() {
@@ -2880,8 +2880,8 @@ mod tests {
         assert_eq!(elect(&[("f1", f1), ("f2", f2)]).as_deref(), Some("f2"));
     }
 
-    /// A confirmation below where the term begins, of another term — an
-    /// earlier one, or a later leader's — or from a follower that predates
+    /// A confirmation below where the term begins, of another term - an
+    /// earlier one, or a later leader's - or from a follower that predates
     /// the field is no confirmation.
     #[test]
     fn only_a_confirmation_of_this_term_at_its_start_commits() {
@@ -2954,7 +2954,7 @@ mod tests {
         let part = temp_partition("order");
         // `append_batch`'s sync path blocks on the writer thread's ack via
         // `blocking_recv`, which panics when called from inside a Tokio
-        // runtime (this is a `#[tokio::test]`) — the async twin is the
+        // runtime (this is a `#[tokio::test]`) - the async twin is the
         // correct one to use here, matching `append_batch_async`'s own doc.
         part.append_batch_async(one_record_batch(1)).await.unwrap();
         part.append_batch_async(one_record_batch(1)).await.unwrap();
@@ -3011,8 +3011,8 @@ mod tests {
     /// replicated partition runs `HwTracking::Manual` (`glue.rs`) and
     /// `recompute_hw` moves `hw` only from ACKs and ISR bookkeeping, so the
     /// leader's own appends NEVER commit anything by themselves. The feeder used
-    /// to read through `PartitionReader::fetch_raw_from_offset` — bounded by
-    /// `high_watermark` — and so sent nothing, which meant nothing was ever
+    /// to read through `PartitionReader::fetch_raw_from_offset` - bounded by
+    /// `high_watermark` - and so sent nothing, which meant nothing was ever
     /// ACKed, which meant `hw` never moved: the loop closed over itself and a
     /// quorum topic replicated nothing that was ever published (three-node
     /// suite, `publish_through_leader_replicates_byte_identical_and_hw_follows`,
@@ -3021,7 +3021,7 @@ mod tests {
     /// `feed` reads `fetch_raw_to_end_of_log` now, so the assert that matters
     /// here is the uncomfortable-looking one: both batches must reach the
     /// follower while this leader's `hw` is still `0`. The second half closes
-    /// the loop the other way — the follower's ACK of that uncommitted data is
+    /// the loop the other way - the follower's ACK of that uncommitted data is
     /// what commits it.
     #[tokio::test]
     async fn a_leader_appended_record_is_fed_before_any_high_watermark_advance() {
@@ -3030,7 +3030,7 @@ mod tests {
         // Records of this leader's own term, as it writes them.
         part.set_leader_epoch(TEST_EPOCH).unwrap();
         // `Acks::Quorum` over 3 replicas: `min_isr` is 2, and with only the
-        // leader holding data `nth_largest([leo, ..zeros], 2)` is 0 — nothing
+        // leader holding data `nth_largest([leo, ..zeros], 2)` is 0 - nothing
         // this test does before the ACK can commit anything.
         let leader = make_leader(
             part.clone(),
@@ -3141,7 +3141,7 @@ mod tests {
         let leader = make_leader(part, &["leader", "f1", "f2"], Acks::Leader, fast_config());
         leader.register_follower("f1", 0, 0);
         leader.register_follower("f2", 0, 0);
-        // acks=Leader only ever requires the leader's own leo — no ack
+        // acks=Leader only ever requires the leader's own leo - no ack
         // needed from either follower.
         assert_eq!(leader.high_watermark(), 2);
     }
@@ -3149,13 +3149,13 @@ mod tests {
     // NOTE on `commit_offset_for` vs `high_watermark()` below: this
     // engine build (tentaflow-bus, wave 0) still auto-advances
     // `high_watermark` to `log_end_offset` on every LOCAL append
-    // regardless of any `ReplicationCoordinator` — gating that auto-bump
+    // regardless of any `ReplicationCoordinator` - gating that auto-bump
     // behind partition role is explicitly documented as out of scope for
     // this wave's frozen contract (`Partition::set_high_watermark`'s own
     // doc). `Partition::set_high_watermark` is monotonic (`fetch_max`), so
     // once the engine's own auto-bump has already pushed `high_watermark`
     // to `log_end_offset`, this leader's own (lower, not-yet-quorum-met)
-    // candidate can never be observed through `high_watermark()` — it is
+    // candidate can never be observed through `high_watermark()` - it is
     // clamped away by a `fetch_max` against a value already higher. These
     // two tests exercise `commit_offset_for` (this file's actual quorum
     // computation) directly instead, which is unaffected by that engine
@@ -3303,7 +3303,7 @@ mod tests {
         // engine's actual `high_watermark()`, and this build's engine
         // still auto-advances that to `log_end_offset` on every local
         // append regardless of quorum (see the NOTE above
-        // `hw_advances_for_quorum_acks_after_min_isr_acks`) — the signal
+        // `hw_advances_for_quorum_acks_after_min_isr_acks`) - the signal
         // this test actually cares about, "not enough replicas acked in
         // time", is `acked_nodes < required`.
         assert_eq!(outcome.required, 2);
@@ -3441,11 +3441,11 @@ mod tests {
     }
 
     /// `LeaderConfig::isr_event_hook` must observe every membership
-    /// transition — stream attach/detach as well as lag-driven
-    /// shrink/expand — with the real reason. This is the mechanism `benches/
+    /// transition - stream attach/detach as well as lag-driven
+    /// shrink/expand - with the real reason. This is the mechanism `benches/
     /// bus_replication.rs`'s `gate_p7` installs to make an ISR eviction
     /// visible during a measurement window (TentaBus 1C
-    /// `P7-pipeline-flake-open`) — without this test, "the hook logged
+    /// `P7-pipeline-flake-open`) - without this test, "the hook logged
     /// nothing" could equally mean "no shrink happened" or "the hook never
     /// fires", and those two readings point at opposite root causes. The
     /// detach case is the one the 2026-09-22 P7 run could not see: a torn
@@ -3790,7 +3790,7 @@ mod tests {
         // asserts on: PLAN-M2 §1b defaults both to 500 ms, and a fair
         // (non-`biased`) `select!` over two arms with identical periods
         // only makes a Heartbeat send LESS likely to win every cycle, not
-        // impossible — this test isolates offset coalescing on its own
+        // impossible - this test isolates offset coalescing on its own
         // timeline instead of relying on that probability.
         let mut config = fast_config();
         config.heartbeat_interval = Duration::from_secs(10);

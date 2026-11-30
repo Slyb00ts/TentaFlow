@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Asystent budowy agenta (A04)</title>
+<title>TentaFlow - Projekty · Asystent budowy agenta (A04)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* Okno — animacja wejścia (cardIn nie jest zdefiniowany w shared CSS) */
+  /* Okno - animacja wejścia (cardIn nie jest zdefiniowany w shared CSS) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
   .screen-frame { position: relative; }
   .window { animation: cardIn 0.26s cubic-bezier(0.34,1.56,0.64,1); }
@@ -64,7 +64,7 @@
   /* Etykieta grupy wewnątrz okna */
   .win-group-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-3); font-weight: 800; margin: 18px 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
-  /* Dropdown menu (⋯) — pokazany otwarty na jednej karcie bazy */
+  /* Dropdown menu (⋯) - pokazany otwarty na jednej karcie bazy */
   .card-menu { position: relative; }
   .menu-pop { position: absolute; right: 0; top: 30px; width: 160px; background: var(--bg-2); border: 1px solid var(--border-hover); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); z-index: 5; overflow: hidden; }
   .menu-pop button { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 9px 12px; font-size: 12px; color: var(--text-2); background: transparent; border: 0; cursor: pointer; }
@@ -145,13 +145,13 @@
 </defs></svg>
 
 <!-- ==========================================================================
-     A04a — Asystent budowy agenta: ROZMOWA (stan live, asystent składa prompt)
+     A04a - Asystent budowy agenta: ROZMOWA (stan live, asystent składa prompt)
      Ekran bazowy: lista Agenci → kreator agenta (A02, krok 1) przygaszony.
      ========================================================================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">A04a</span>
-    <h2>Asystent budowy agenta — rozmowa</h2>
+    <h2>Asystent budowy agenta - rozmowa</h2>
     <div class="desc">Wbudowany asystent zadaje kilka prostych pytań i na żywo składa z odpowiedzi gotowy system prompt oraz dobiera narzędzia. Otwarty z kroku 1 kreatora agenta.</div>
   </div>
   <div class="screen-frame">
@@ -248,7 +248,7 @@
 
     </div><!-- /.app -->
 
-    <!-- Warstwa 1: kreator agenta (A02, krok 1) — przygaszony pod oknem asystenta -->
+    <!-- Warstwa 1: kreator agenta (A02, krok 1) - przygaszony pod oknem asystenta -->
     <div class="window-backdrop wb-base">
       <div class="window wizard">
         <div class="window-head">
@@ -284,7 +284,7 @@
           <div class="field">
             <label>Opisz, co ten agent ma robić</label>
             <textarea class="textarea" placeholder="Napisz zwykłym językiem…">Ma czytać wymagania i specyfikacje z bazy wiedzy projektu…</textarea>
-            <span class="hint">Nie musisz znać się na promptach — pisz jak do kolegi z zespołu.</span>
+            <span class="hint">Nie musisz znać się na promptach - pisz jak do kolegi z zespołu.</span>
           </div>
 
           <div class="assistant-box">
@@ -300,7 +300,7 @@
       </div>
     </div>
 
-    <!-- Warstwa 2: OKNO A04 — Asystent budowy agenta (rozmowa, live) -->
+    <!-- Warstwa 2: OKNO A04 - Asystent budowy agenta (rozmowa, live) -->
     <div class="window-backdrop wb-top">
       <div class="window a04">
         <div class="window-head">
@@ -316,7 +316,7 @@
           <div class="asst-chat">
             <div class="chat-msg ai">
               <div class="cm-av"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg></div>
-              <div class="chat-bubble"><span class="role">Asystent</span>Cześć! Zbudujemy agenta krok po kroku. Zacznijmy od najważniejszego — <b>co ten agent ma robić?</b></div>
+              <div class="chat-bubble"><span class="role">Asystent</span>Cześć! Zbudujemy agenta krok po kroku. Zacznijmy od najważniejszego - <b>co ten agent ma robić?</b></div>
             </div>
             <div class="chat-msg user">
               <div class="cm-av">AK</div>
@@ -367,7 +367,7 @@
         </div>
         <div class="window-foot">
           <button class="btn btn-ghost">Anuluj</button>
-          <button class="btn">Pomiń — opiszę sam</button>
+          <button class="btn">Pomiń - opiszę sam</button>
           <button class="btn btn-primary" disabled title="Poczekaj, aż asystent dokończy propozycję"><svg class="icon"><use href="#i-check"/></svg>Wstaw do agenta</button>
         </div>
       </div>
@@ -378,13 +378,13 @@
 
 
 <!-- ==========================================================================
-     A04b — Asystent budowy agenta: GOTOWA PROPOZYCJA (prompt + narzędzia CRUD)
+     A04b - Asystent budowy agenta: GOTOWA PROPOZYCJA (prompt + narzędzia CRUD)
      Ten sam ekran bazowy; asystent skończył i pokazuje wynik do wstawienia.
      ========================================================================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">A04b</span>
-    <h2>Asystent budowy agenta — gotowa propozycja</h2>
+    <h2>Asystent budowy agenta - gotowa propozycja</h2>
     <div class="desc">Wynik rozmowy: gotowy system prompt do wstawienia oraz lista proponowanych narzędzi z pełną edycją. Jednym kliknięciem trafia do kreatora agenta.</div>
   </div>
   <div class="screen-frame">
@@ -505,7 +505,7 @@
       </div>
     </div>
 
-    <!-- Warstwa 2: OKNO A04 — gotowa propozycja -->
+    <!-- Warstwa 2: OKNO A04 - gotowa propozycja -->
     <div class="window-backdrop wb-top">
       <div class="window a04">
         <div class="window-head">
@@ -541,7 +541,7 @@
 
 Dla każdego przypadku podaj: <b>tytuł</b>, <b>warunki wstępne</b>, ponumerowane <b>kroki</b>, <b>oczekiwany rezultat</b> oraz <b>priorytet</b> (P1–P4). Pisz zwięźle, po polsku, językiem zrozumiałym dla testera manualnego.
 
-Nie wymyślaj wymagań spoza dostarczonego kontekstu — gdy czegoś brakuje, oznacz przypadek jako „do doprecyzowania". Skupiaj się na ścieżkach krytycznych (logowanie, koszyk, płatność) i przypadkach brzegowych.</div>
+Nie wymyślaj wymagań spoza dostarczonego kontekstu - gdy czegoś brakuje, oznacz przypadek jako „do doprecyzowania". Skupiaj się na ścieżkach krytycznych (logowanie, koszyk, płatność) i przypadkach brzegowych.</div>
           </div>
 
           <div class="win-group-label">
@@ -551,7 +551,7 @@ Nie wymyślaj wymagań spoza dostarczonego kontekstu — gdy czegoś brakuje, oz
           <div class="tool-row">
             <div class="tr-ico"><svg class="icon"><use href="#i-book"/></svg></div>
             <div>
-              <div class="tr-name">Wiedza projektu — szukaj</div>
+              <div class="tr-name">Wiedza projektu - szukaj</div>
               <div class="tr-sub">core.project_search</div>
             </div>
             <div class="tr-actions">
@@ -561,7 +561,7 @@ Nie wymyślaj wymagań spoza dostarczonego kontekstu — gdy czegoś brakuje, oz
           <div class="tool-row">
             <div class="tr-ico"><svg class="icon"><use href="#i-file"/></svg></div>
             <div>
-              <div class="tr-name">Wiedza projektu — pobierz plik</div>
+              <div class="tr-name">Wiedza projektu - pobierz plik</div>
               <div class="tr-sub">core.project_get_document</div>
             </div>
             <div class="tr-actions">
@@ -591,7 +591,7 @@ Nie wymyślaj wymagań spoza dostarczonego kontekstu — gdy czegoś brakuje, oz
 
           <div class="banner info" style="margin-top:16px;margin-bottom:0;">
             <svg class="icon"><use href="#i-shield"/></svg>
-            <div class="b-text">Narzędzia trafią do kroku <b>2 „Co potrafi"</b>. Dostęp do wiedzy projektu wynika z ról — agent zobaczy tylko to, do czego uprawniony jest jego właściciel.</div>
+            <div class="b-text">Narzędzia trafią do kroku <b>2 „Co potrafi"</b>. Dostęp do wiedzy projektu wynika z ról - agent zobaczy tylko to, do czego uprawniony jest jego właściciel.</div>
           </div>
         </div>
         <div class="window-foot">

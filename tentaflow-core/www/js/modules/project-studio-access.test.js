@@ -1,4 +1,4 @@
-// ============ File: project-studio-access.test.js — Permission, label, and expiry projections used by Project Studio ============
+// ============ File: project-studio-access.test.js - Permission, label, and expiry projections used by Project Studio ============
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

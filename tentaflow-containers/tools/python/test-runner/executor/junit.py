@@ -1,5 +1,5 @@
 # =============================================================================
-# File: executor/junit.py — normalizes pytest-json-report output into the
+# File: executor/junit.py - normalizes pytest-json-report output into the
 # item/step contract shared by all pytest-based kinds (ui/api/security/unit).
 # Also hosts the shared result dataclasses so runner modules stay cycle-free.
 # =============================================================================
@@ -15,7 +15,7 @@ from typing import List, Optional
 MAX_MESSAGE_CHARS = 2000
 
 # pytest test outcome → step status of the runner contract. "xpassed" is a
-# test that was expected to fail but passed — surfaced as failed so authors
+# test that was expected to fail but passed - surfaced as failed so authors
 # notice stale expectations.
 _OUTCOME_MAP = {
     "passed": "passed",

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/access-keys-scopes.js — scope ids for API-key grants that carry
+// File: modules/access-keys-scopes.js - scope ids for API-key grants that carry
 //       an action (the schema registry REST, "Wzory wiadomości", and a topic's
 //       messages)
 // =============================================================================
@@ -77,8 +77,8 @@ export function scopeKey(resourceType, resourceId, action) {
 
 /**
  * Human names for schema-registry scope ids, as a Map from id to
- * `{ instance, org }`. Falls back to the given "removed" texts — never to the
- * raw ids — when an instance or organisation is no longer known. Several
+ * `{ instance, org }`. Falls back to the given "removed" texts - never to the
+ * raw ids - when an instance or organisation is no longer known. Several
  * different removed instances (or organisations) get a running number, so two
  * matrix headers never read the same while meaning different grants.
  */

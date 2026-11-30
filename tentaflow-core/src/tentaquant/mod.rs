@@ -1,11 +1,11 @@
-// ===== File: tentaquant/mod.rs — TentaQuant, the quantum lab application =====
+// ===== File: tentaquant/mod.rs - TentaQuant, the quantum lab application =====
 //
 // A native app on the app platform and the FIRST multi-instance one
-// (`singleton = false`): one instance is one laboratory — a student group, a
+// (`singleton = false`): one instance is one laboratory - a student group, a
 // research team, a company workshop. Each keeps its own `tentaquant.db`, its
 // own content directory and, above all, its own permission matrix, which
 // intersected with that instance's Visibility IS its membership (plan
-// §10.1/§10.2 — `quant.read` is `default = "allow"`, so the matrix alone admits
+// §10.1/§10.2 - `quant.read` is `default = "allow"`, so the matrix alone admits
 // the whole organization and Visibility scopes the lab to its group). Nothing
 // here maintains a member table, and no request resolves "the" instance by
 // package: every request names the lab it means and goes through
@@ -54,14 +54,14 @@ pub fn open_db(main_db: &DbPool, org_id: &str, addon_id: &str) -> Result<DbPool>
     crate::addon::app_db::open(main_db, org_id, addon_id, db::migrate)
 }
 
-/// The instance's own directory — `tentaquant.db` plus the `files/` blob store.
+/// The instance's own directory - `tentaquant.db` plus the `files/` blob store.
 pub fn data_dir(org_id: &str, addon_id: &str) -> Result<std::path::PathBuf> {
     crate::addon::fs_sandbox::addon_data_dir(org_id, addon_id)
         .map_err(|e| anyhow::anyhow!("tentaquant data dir for '{addon_id}': {e:?}"))
 }
 
 /// Native init hook: opens (and thereby creates and migrates) the lab's
-/// database. Idempotent — reconcile calls it again on every boot and enable,
+/// database. Idempotent - reconcile calls it again on every boot and enable,
 /// and a migration failure surfaces here as `init_error` node status instead of
 /// as a failing request much later.
 pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
@@ -101,8 +101,8 @@ pub fn native_install_step(
     }
 }
 
-/// Runs a 2-qubit Bell circuit through the T1 path — the same front end and
-/// simulator crate a lab's runs use, on this node's CPU — and checks the one
+/// Runs a 2-qubit Bell circuit through the T1 path - the same front end and
+/// simulator crate a lab's runs use, on this node's CPU - and checks the one
 /// thing a Bell pair guarantees: only `00` and `11` are ever measured, in a
 /// near-even split. Any `01`/`10` is a simulator fault, not noise, because T1
 /// has none. Read-only and seeded, so safe to repeat.
@@ -165,21 +165,21 @@ fn bell_test() -> Result<InstallStepOutcome> {
     })
 }
 
-/// Teardown plan: everything a lab owns is inside its own instance directory —
+/// Teardown plan: everything a lab owns is inside its own instance directory -
 /// the database, the notebooks' blobs and every run artifact. Pure, because the
 /// uninstall dialog calls it on every open.
 pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>> {
     Ok(vec![TeardownEntry {
         path: ctx.data_dir.clone(),
         kind: "tentaquant_data_dir",
-        description: "laboratory data directory (tentaquant.db: projects, notebooks, runs — and the files/ content store)".into(),
+        description: "laboratory data directory (tentaquant.db: projects, notebooks, runs - and the files/ content store)".into(),
         removed: true,
         ..Default::default()
     }])
 }
 
 /// Native teardown hook: closes THIS lab's pool so the platform can remove its
-/// directory. Other instances of the package keep running — closing them, or
+/// directory. Other instances of the package keep running - closing them, or
 /// wiping anything outside `ctx.data_dir`, would make uninstalling one lab
 /// destroy another.
 pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {

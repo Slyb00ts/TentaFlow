@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: sdk-runtime/layout-atomic-renderers.js
 // Opis: Rendererzy 3 atomic komponentów Layout (Faza 6 Krok 3.3a-1):
-//   - Divider  (tag 0x0108) — pozioma/pionowa linia z opcjonalnym labelem
-//   - Spacer   (tag 0x0109) — puste miejsce w layoucie
-//   - Tooltip  (tag 0x010F) — child + popup content na hover/focus
+//   - Divider  (tag 0x0108) - pozioma/pionowa linia z opcjonalnym labelem
+//   - Spacer   (tag 0x0109) - puste miejsce w layoucie
+//   - Tooltip  (tag 0x010F) - child + popup content na hover/focus
 // Spec ref: `tentaflow-sdk-spec/src/protocol/ui/layout/atomic.rs`.
 // Wszystkie komponenty są plain HTML elementami z CSS classami semantic-
-// token-based — addony NIE wysyłają raw HTML/CSS; renderer mapuje token
+// token-based - addony NIE wysyłają raw HTML/CSS; renderer mapuje token
 // na klasę.
 // =============================================================================
 
@@ -188,7 +188,7 @@ function renderTooltip(component, ctx) {
   childEl.setAttribute('aria-describedby', mergedDescBy);
 
   // Hover + focus pokazują tooltip. Pointer events są standardowe i
-  // nie wymagają eventDispatcher'a — tooltip to UI affordance, addon nie
+  // nie wymagają eventDispatcher'a - tooltip to UI affordance, addon nie
   // dostaje notify on-show.
   const show = () => {
     tooltipEl.removeAttribute('hidden');
@@ -215,7 +215,7 @@ function renderTooltip(component, ctx) {
 // =============================================================================
 
 /// Rejestruje 3 atomic rendererów w globalnym registry component-renderer.
-/// Wywoływane raz w bootstrap'ie panelu (lub w testach — z czystym
+/// Wywoływane raz w bootstrap'ie panelu (lub w testach - z czystym
 /// registry). Idempotentnie skip'uje już zarejestrowane tagi, żeby modul
 /// dało się załadować dwukrotnie bez efektu ubocznego.
 export function registerLayoutAtomicRenderers() {

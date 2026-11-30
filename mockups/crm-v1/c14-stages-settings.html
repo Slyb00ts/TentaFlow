@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>CRM — Stages settings (C14)</title>
+<head><meta charset="UTF-8"><title>CRM - Stages settings (C14)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"></head>
 <body>
@@ -50,7 +50,7 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>CRM — Stages settings (C14)</h1>
+  <h1>CRM - Stages settings (C14)</h1>
   <p class="lead">
     Edytor pipeline. Każda faza: nazwa, prawdopodobieństwo close, wymagane pola (przed przejściem dalej), automatyzacje (eventy → akcje).
     Zmiana stage'u maguje magic-number 100 z IntrAppa zastąpionego <strong>enumem</strong>: <code>lead | qualifying | offer | commit | realization | won | lost</code>. Enum jest stabilny, etykiety UI można lokalizować.
@@ -58,7 +58,7 @@
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">C14</span><h2>Stages settings — pipeline editor</h2><div class="desc">7 faz · 4 automatyzacje aktywne · 3 wymagane pola.</div></div>
+<div class="screen-header"><span class="num">C14</span><h2>Stages settings - pipeline editor</h2><div class="desc">7 faz · 4 automatyzacje aktywne · 3 wymagane pola.</div></div>
 <div class="screen-frame">
 <div class="tf-shell">
 
@@ -129,7 +129,7 @@
 
 <!-- Pipeline preview row -->
 <div class="section-card">
-  <h3>Pipeline — preview</h3>
+  <h3>Pipeline - preview</h3>
   <div class="flex align-center gap-sm" style="overflow-x:auto;padding:8px 0;">
     <div class="stage lead"><span></span>Lead</div><svg class="icon icon-sm text-3"><use href="#i-arrow-right"/></svg>
     <div class="stage qualifying"><span></span>Kwalifikacja</div><svg class="icon icon-sm text-3"><use href="#i-arrow-right"/></svg>
@@ -145,13 +145,13 @@
 <table class="tf-table">
 <thead><tr><th>#</th><th>Nazwa (UI)</th><th>Enum</th><th>Prawd. close</th><th>Wymagane pola</th><th>Automatyzacje</th><th></th></tr></thead>
 <tbody>
-<tr><td><span class="chip" style="font-size:9px">1</span></td><td><strong>Lead</strong></td><td class="mono text-3">lead</td><td>10%</td><td>name, company</td><td><span class="chip muted" style="font-size:9px">—</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
+<tr><td><span class="chip" style="font-size:9px">1</span></td><td><strong>Lead</strong></td><td class="mono text-3">lead</td><td>10%</td><td>name, company</td><td><span class="chip muted" style="font-size:9px">-</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr><td><span class="chip" style="font-size:9px">2</span></td><td><strong>Kwalifikacja</strong></td><td class="mono text-3">qualifying</td><td>25%</td><td>+ value, contact_person</td><td><span class="chip" style="font-size:9px">1</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr><td><span class="chip" style="font-size:9px">3</span></td><td><strong>Oferta</strong></td><td class="mono text-3">offer</td><td>45%</td><td>+ offer_doc, est_close</td><td><span class="chip" style="font-size:9px">2</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr class="row-warning"><td><span class="chip" style="font-size:9px">4</span></td><td><strong>Commit</strong> <span class="chip accent" style="font-size:9px;margin-left:6px">wpływa na forecast zarządu</span></td><td class="mono text-3">commit</td><td>75%</td><td>+ commit=true, acceptance_card</td><td><span class="chip" style="font-size:9px">3</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr class="row-warning"><td><span class="chip" style="font-size:9px">5</span></td><td><strong>Realizacja</strong> <span class="chip warning" style="font-size:9px;margin-left:6px">klon plan→real</span></td><td class="mono text-3">realization</td><td>90%</td><td>+ escalation_complete=true</td><td><span class="chip" style="font-size:9px">2</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr><td><span class="chip" style="font-size:9px">6</span></td><td><strong>Won</strong></td><td class="mono text-3">won</td><td>100%</td><td>+ contract_signed_at</td><td><span class="chip" style="font-size:9px">1</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
-<tr><td><span class="chip" style="font-size:9px">7</span></td><td><strong>Lost</strong></td><td class="mono text-3">lost</td><td>0%</td><td>+ lost_reason</td><td><span class="chip muted" style="font-size:9px">—</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
+<tr><td><span class="chip" style="font-size:9px">7</span></td><td><strong>Lost</strong></td><td class="mono text-3">lost</td><td>0%</td><td>+ lost_reason</td><td><span class="chip muted" style="font-size:9px">-</span></td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 </tbody>
 </table>
 

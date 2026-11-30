@@ -1,4 +1,4 @@
-// ============ File: project-attachment-worker.test.js — Native byte ranges and download backpressure over MessageChannel ============
+// ============ File: project-attachment-worker.test.js - Native byte ranges and download backpressure over MessageChannel ============
 
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';

@@ -1,15 +1,15 @@
-// ===== File: examples/bus_e2e_bench.rs — TentaBus cross-process p99 =====
+// ===== File: examples/bus_e2e_bench.rs - TentaBus cross-process p99 =====
 // ===== publish->consume harness (SUM/tentabus/PLAN.md §5.4 item 5 /       =====
 // ===== OTWARTE-POZYCJE.md `bus-e2e-bench-example-missing`)                =====
 //
 // `benches/bus_path.rs`'s P4 gate measures publish->consume latency
 // IN-PROCESS: one producer thread and one consumer thread inside the same
-// `BusService`, same address space, same scheduler — a real number, but not
+// `BusService`, same address space, same scheduler - a real number, but not
 // what PLAN §5.4 item 5 actually asked for ("miedzyprocesowy pomiar p99
 // publish->consume"). This file is that missing cross-process harness.
 //
 // WHY NOT TWO PROCESSES SHARING ONE ON-DISK `bus_dir` DIRECTLY: that would
-// be the simplest possible design, but it does not work — `Partition::open`
+// be the simplest possible design, but it does not work - `Partition::open`
 // (`tentaflow-bus/src/partition.rs:1522`) takes an EXCLUSIVE advisory flock
 // on the partition directory for the engine's entire lifetime (the same
 // single-writer-per-partition invariant `CLAUDE.md`'s Build & Run section
@@ -17,36 +17,36 @@
 // instead of sharing it. Production only ever has ONE process own a given
 // `BusService`; every other process/client reaches it over the network
 // (Tier 1 binary protocol or Tier 2 REST, per `CLAUDE.md`'s transport
-// section) — never by mapping the same log files from two processes.
+// section) - never by mapping the same log files from two processes.
 //
 // DESIGN: this binary plays THREE roles depending on `BUS_E2E_ROLE`
 // (unset/coordinator, `producer`, `consumer`), all built from the SAME
-// `cargo build --example bus_e2e_bench` artifact — the coordinator
+// `cargo build --example bus_e2e_bench` artifact - the coordinator
 // re-execs `std::env::current_exe()` with that env var set, mirroring the
 // self-reexec pattern `tests/process_three_node_bus_failover.rs` /
 // `tests/process_four_node_sync.rs` use to spawn real OS processes of the
 // same test binary (their own module docs call this out explicitly). Here:
 //   - the COORDINATOR (no env var) owns the one real `BusService` instance
 //     (same construction as `benches/support/mod.rs::bench_world`, inlined
-//     — an example cannot depend on a bench's `mod support`) and creates
+//     - an example cannot depend on a bench's `mod support`) and creates
 //     the topic, then listens on a loopback TCP socket and acts as a tiny
 //     RPC hub: `PUB <timestamp_ms>` -> one `svc.publish` call -> `ACK`;
 //     `FETCH` -> one `handle.fetch(...)` long-poll call -> zero or more
 //     `REC <timestamp_ms>` lines, then `END`.
 //   - the PRODUCER child connects once and, for every message, captures
-//     `now_ms()` **before** sending `PUB <ts>` — that timestamp is what the
+//     `now_ms()` **before** sending `PUB <ts>` - that timestamp is what the
 //     engine stores as the record's `timestamp_ms` (PLAN §6.1's own field),
 //     so the measured window covers the full producer->coordinator IPC hop,
 //     not just the in-process `publish` call.
 //   - the CONSUMER child connects once and long-polls `FETCH` in a loop;
 //     for every `REC <ts>` line it computes `now_ms() - ts` the INSTANT it
-//     parses the line — covering the full engine-fetch->coordinator->
+//     parses the line - covering the full engine-fetch->coordinator->
 //     consumer IPC hop on the receiving side too. It prints one
 //     `RESULT n=.. p50_ms=.. p99_ms=.. p999_ms=.. mean_ms=..` line to stdout
 //     when done; the coordinator captures that line from the child's piped
 //     stdout and re-prints it as this run's answer.
 // Same millisecond-resolution caveat as `bus_path.rs`'s P4 gate (PublishRecord::
-// timestamp_ms/FetchedRecordMeta::timestamp_ms are millisecond fields) — fine
+// timestamp_ms/FetchedRecordMeta::timestamp_ms are millisecond fields) - fine
 // for a cross-process number whose whole point is IPC/scheduling overhead,
 // which dwarfs 1 ms of clock quantization.
 //
@@ -73,14 +73,14 @@ const ROLE_ENV: &str = "BUS_E2E_ROLE";
 const ADDR_ENV: &str = "BUS_E2E_ADDR";
 const TOTAL_ENV: &str = "BUS_E2E_TOTAL";
 const TOPIC: &str = "bus.e2e.bench";
-/// Small record — this harness measures LATENCY, not throughput (that is
+/// Small record - this harness measures LATENCY, not throughput (that is
 /// `bus_path.rs`'s P1). Payload content is irrelevant to the measurement.
 const RECORD_PAYLOAD_BYTES: usize = 256;
 /// Modest total so a default `cargo run --release` finishes in well under a
-/// minute even on a host shared with other agents' builds — this is a
+/// minute even on a host shared with other agents' builds - this is a
 /// harness/example, not a CI gate with its own pass/fail threshold.
 const TOTAL_MESSAGES: usize = 2_000;
-/// Per-`FETCH` long-poll budget on the coordinator's `handle.fetch` call —
+/// Per-`FETCH` long-poll budget on the coordinator's `handle.fetch` call -
 /// large enough that a slow producer does not force the consumer into a
 /// busy-loop of empty `FETCH`/`END` round trips, small enough that the
 /// consumer notices "done" promptly once the producer's last record lands.
@@ -112,7 +112,7 @@ fn record_payload() -> Bytes {
     Bytes::from(buf)
 }
 
-/// Allow-all authorizer — this harness measures the engine/IPC path, not
+/// Allow-all authorizer - this harness measures the engine/IPC path, not
 /// RBAC (same pattern `benches/support/mod.rs::AllowAllAuthorizer` and
 /// `tests/bus_demo_seed.rs` use).
 struct AllowAllAuthorizer;
@@ -285,7 +285,7 @@ fn run_coordinator() -> anyhow::Result<()> {
 }
 
 /// Reads the connection's `HELLO <role>` line and dispatches to the
-/// matching serve loop. Never panics on a protocol error — a malformed
+/// matching serve loop. Never panics on a protocol error - a malformed
 /// child just makes this connection return early, and the coordinator's
 /// own exit-status checks on both children report the real failure.
 fn serve_connection(svc: &Arc<BusService>, ctx: &BusCallContext, stream: TcpStream) {
@@ -474,7 +474,7 @@ fn run_consumer() -> anyhow::Result<()> {
     let mut latencies_ms: Vec<i64> = Vec::with_capacity(total);
     // Generous overall deadline: FETCH_LONG_POLL_MS-bounded round trips times
     // enough iterations to drain `total` records even if the producer is
-    // slow, plus headroom for a shared/loaded host — not a gate threshold.
+    // slow, plus headroom for a shared/loaded host - not a gate threshold.
     let deadline = Instant::now() + Duration::from_secs(120);
     while latencies_ms.len() < total && Instant::now() < deadline {
         writeln!(writer, "FETCH")?;

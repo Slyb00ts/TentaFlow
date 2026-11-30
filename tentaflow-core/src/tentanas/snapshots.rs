@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/snapshots.rs — snapshots and their GFS retention (plan-02
+// File: tentanas/snapshots.rs - snapshots and their GFS retention (plan-02
 //       §5.2, tab "Snapshoty"). `zfs list -t snapshot -Hp` is the whole read
 //       side; the interesting logic is what the scheduler is allowed to
 //       DELETE, which lives here as a pure function over a snapshot list so a
@@ -7,12 +7,12 @@
 //
 //       Naming is the contract between the scheduler and the UI: an automatic
 //       snapshot is `auto-<YYYYMMDD>-<HHMM>-<tier>`. Anything else is manual
-//       and pruning never touches it — neither does it touch a snapshot that
+//       and pruning never touches it - neither does it touch a snapshot that
 //       is held or that a clone still depends on.
 //
 //       Protection (plan-02 §5.10) is that hold: `zfs hold tentanas:protected`.
 //       The matching release lives here too, but only the four-eyes executor
-//       may reach it — so the two rules that follow hold for everything else:
+//       may reach it - so the two rules that follow hold for everything else:
 //       a protected snapshot is only ever destroyed DEFERRED, and a schedule
 //       may not keep less history in a COARSE tier than the protection it
 //       hands out.
@@ -29,14 +29,14 @@ use super::zfs;
 /// `zfs list -t snapshot` columns, in parser order.
 pub const LIST_COLUMNS: &str = "name,used,refer,creation,userrefs,clones,defer_destroy";
 
-/// Retention buckets, coarsest last — the order pruning reports them in.
+/// Retention buckets, coarsest last - the order pruning reports them in.
 pub const TIERS: &[&str] = &["frequent", "hourly", "daily", "weekly", "monthly"];
 
 /// The tiers a schedule's protection covers (owner decision 2026-09-03,
 /// plan-02 §5.10). A `zfs hold` never expires, so protecting a 15-minute tier
 /// for 30 days would pin 2880 snapshots that only an approved release could
 /// ever free: the app protects recovery points, not every tick. A MANUAL
-/// snapshot is unaffected — it is protected whenever the admin asks.
+/// snapshot is unaffected - it is protected whenever the admin asks.
 pub const PROTECTED_TIERS: &[&str] = &["daily", "weekly", "monthly"];
 
 /// Whether a schedule holds the snapshots it takes for `tier`.
@@ -147,14 +147,14 @@ impl Keep {
 
 /// Whether a snapshot may be destroyed by a schedule at all. A hold is an
 /// explicit "do not delete" and a clone makes the snapshot the origin of a
-/// live dataset — destroying either is data loss the schedule never intends.
+/// live dataset - destroying either is data loss the schedule never intends.
 pub fn is_prunable(snapshot: &NasSnapshot) -> bool {
     snapshot.origin == "auto" && snapshot.holds == 0 && snapshot.clones.is_empty()
 }
 
 /// A snapshot ZFS refuses to destroy: the hold is the protection, whoever put
 /// it there. §5.10 gives the app exactly one way to create one and exactly one
-/// to remove one — an approved four-eyes request.
+/// to remove one - an approved four-eyes request.
 pub fn is_protected(snapshot: &NasSnapshot) -> bool {
     snapshot.holds > 0
 }
@@ -162,7 +162,7 @@ pub fn is_protected(snapshot: &NasSnapshot) -> bool {
 // ----- protection (§5.10) -------------------------------------------------------------
 
 /// Taking one snapshot, and holding it when it is protected. One function so
-/// the manual path and the scheduler place the hold identically — and so the
+/// the manual path and the scheduler place the hold identically - and so the
 /// hold is provably part of taking a protected snapshot, not an extra step a
 /// caller may forget.
 pub fn create_commands(
@@ -186,7 +186,7 @@ pub fn create_commands(
 /// Taking the protection off one snapshot. The ONLY caller allowed to build
 /// this is the four-eyes executor (`approvals`): a release the dashboard can
 /// reach directly would make protection a single admin's decision, which is
-/// exactly what §5.10 forbids. `recursive` mirrors how the hold was placed —
+/// exactly what §5.10 forbids. `recursive` mirrors how the hold was placed -
 /// a hold taken with `-r` needs a release with `-r` to come off the children.
 pub fn release_command(snapshot: &str, recursive: bool) -> tentanas_helper::HelperCommand {
     tentanas_helper::HelperCommand::ZfsRelease {
@@ -197,7 +197,7 @@ pub fn release_command(snapshot: &str, recursive: bool) -> tentanas_helper::Help
 
 /// How a snapshot is destroyed. A protected one goes through the DEFERRED
 /// destroy: `zfs destroy` would fail on the hold, and destroying it now is
-/// exactly what the protection forbids — so the destruction is recorded in
+/// exactly what the protection forbids - so the destruction is recorded in
 /// the pool and happens the moment the hold goes away. Everything else is a
 /// plain destroy, which still fails loudly on a dependent clone instead of
 /// silently turning into a pending one.
@@ -244,7 +244,7 @@ pub fn tier_window_days(schedule: &NasSnapshotSchedule, tier: &str) -> Option<f6
 /// The first enabled PROTECTED tier that keeps less history than the
 /// schedule's own protection period, with the days it keeps. Such a tier
 /// would take protected snapshots and then find them past retention while
-/// they are still held — retention could never catch up, and only an approved
+/// they are still held - retention could never catch up, and only an approved
 /// release could free them. Refusing the schedule is the honest answer.
 ///
 /// The fine tiers are never consulted: they hold nothing, so their retention
@@ -262,7 +262,7 @@ pub fn protection_shortfall(schedule: &NasSnapshotSchedule) -> Option<(&'static 
 
 /// The snapshots a pruning pass would destroy: per tier, everything past the
 /// newest `keep` of that tier. Protected snapshots still occupy a retention
-/// slot — they exist and the admin can see them — they are simply never
+/// slot - they exist and the admin can see them - they are simply never
 /// selected for destruction.
 pub fn prune_selection(snapshots: &[NasSnapshot], keep: &Keep) -> Vec<String> {
     let mut doomed = Vec::new();
@@ -323,7 +323,7 @@ const SNAPSHOT_DIR: &str = ".zfs/snapshot";
 /// Joins `relative` under `root` and refuses anything that leaves it. Pure so
 /// the escape rules are tested without a pool: the check is on the RESOLVED
 /// paths, because a symlink inside a snapshot points wherever it pointed when
-/// the snapshot was taken — including out of the pool.
+/// the snapshot was taken - including out of the pool.
 fn resolve_within(root: &Path, relative: &str) -> Result<PathBuf> {
     if relative.starts_with('/') {
         return Err(anyhow!("'{relative}' must be relative to the snapshot root"));
@@ -354,7 +354,7 @@ fn resolve_within(root: &Path, relative: &str) -> Result<PathBuf> {
 /// Lists one directory inside `dataset@name`, as
 /// `<dataset mountpoint>/.zfs/snapshot/<name>/<path>`. Entirely unprivileged:
 /// the snapshot directory is readable by whoever can read the dataset, so
-/// nothing here needs the channel. Directories only, like the share browser —
+/// nothing here needs the channel. Directories only, like the share browser -
 /// the two are the same picker and a returned entry must be somewhere the
 /// caller can descend into.
 pub async fn browse(snapshot: &str, path: &str) -> Result<(String, Vec<NasDirEntry>)> {
@@ -408,7 +408,7 @@ const SNAPSHOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5 *
 
 /// The scheduler's snapshot run: one snapshot per crossed tier. Retention is
 /// a second job the run chains after itself, so the Tasks tab shows what was
-/// taken and what was removed as two lines with their own logs — a failed
+/// taken and what was removed as two lines with their own logs - a failed
 /// prune never looks like a failed snapshot.
 pub fn spawn_auto(
     db: &crate::db::DbPool,
@@ -489,7 +489,7 @@ async fn release_job(
         .any(|s| is_protected(&s));
     if still_held {
         return Err(anyhow!(
-            "{snapshot} still carries a hold — the protection was not lifted"
+            "{snapshot} still carries a hold - the protection was not lifted"
         ));
     }
     super::db::forget_snapshot_protection(h.db(), &snapshot)?;
@@ -512,7 +512,7 @@ async fn auto_job(
     now: chrono::DateTime<chrono::Local>,
 ) -> anyhow::Result<()> {
     if tiers.is_empty() {
-        h.log("every retention tier is disabled — nothing to take");
+        h.log("every retention tier is disabled - nothing to take");
         return Ok(());
     }
     let until = protected_until(now, protect_days);
@@ -537,7 +537,7 @@ async fn auto_job(
             h.log(format!("{snapshot} is protected until {until}"));
         } else if protect_days > 0 {
             h.log(format!(
-                "{snapshot} is not held — the '{tier}' tier is finer than daily"
+                "{snapshot} is not held - the '{tier}' tier is finer than daily"
             ));
         }
     }
@@ -565,7 +565,7 @@ async fn prune_job(
         h.log(format!("{protected} protected snapshots are kept regardless of retention"));
     }
     if doomed.is_empty() {
-        h.log("retention satisfied — nothing to prune");
+        h.log("retention satisfied - nothing to prune");
         h.progress(100);
         return Ok(());
     }
@@ -766,7 +766,7 @@ tank/projekty@auto-20260801-0000-monthly\t15247343616\t18000000000000\t175400640
         // monthly both cover the 30-day window and the schedule is accepted.
         assert_eq!(protection_shortfall(&schedule("15m", keep, 30)), None);
         // The same 30-day protection on a schedule whose only coarse tier
-        // keeps a week IS refused — that week would prune a held snapshot.
+        // keeps a week IS refused - that week would prune a held snapshot.
         let short_daily = Keep {
             frequent: 96 * 30,
             daily: 7,
@@ -778,7 +778,7 @@ tank/projekty@auto-20260801-0000-monthly\t15247343616\t18000000000000\t175400640
             Some(("daily", 7))
         );
         // A schedule with no coarse tier at all is accepted and simply holds
-        // nothing — refusing a legal schedule would be worse, and the run logs
+        // nothing - refusing a legal schedule would be worse, and the run logs
         // per tier what it did not hold.
         let fine_only = Keep {
             frequent: 96,

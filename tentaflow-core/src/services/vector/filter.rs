@@ -1,4 +1,4 @@
-// ============ File: services/vector/filter.rs — universal Filter → backend expr ============
+// ============ File: services/vector/filter.rs - universal Filter → backend expr ============
 //
 // Translates the backend-agnostic `Filter` AST (from tentaflow-sdk-spec, built by
 // addons) into the native filter expression of each backend. zvec and Milvus both
@@ -15,7 +15,7 @@ fn invalid(msg: impl Into<String>) -> VectorError {
     VectorError::InvalidFilter(msg.into())
 }
 
-/// Field names must be plain identifiers — blocks injecting operators/quotes
+/// Field names must be plain identifiers - blocks injecting operators/quotes
 /// through a crafted field name.
 fn validate_field(name: &str) -> Result<()> {
     let ok = !name.is_empty()

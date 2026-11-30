@@ -1,4 +1,4 @@
-// ============ File: legal/mod.rs — F2 P8.a RODO/GDPR legal document module ============
+// ============ File: legal/mod.rs - F2 P8.a RODO/GDPR legal document module ============
 //
 // Foundation for the F2 P8 legal-pack feature. This chunk (P8.a) covers the
 // document variant taxonomy only; the PDF renderer, signed-URL minting and

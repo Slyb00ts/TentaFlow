@@ -1,12 +1,12 @@
 # =============================================================================
-# File: tf-onnx-converter.toml — TF→ONNX model-conversion service manifest
+# File: tf-onnx-converter.toml - TF→ONNX model-conversion service manifest
 # (ROADMAP Z11). Converts a TensorFlow SavedModel/H5 checkpoint to ONNX via
 # tf2onnx, then runs a numeric-compatibility check (original TF model vs
 # converted ONNX model, on the same real test input) so the wizard can refuse
-# an export that diverges beyond the caller-chosen tolerance — same pattern
+# an export that diverges beyond the caller-chosen tolerance - same pattern
 # already used for the OCR track's TF→ONNX export
 # (`tentaflow-core/src/ml_studio/train_ocr.rs`).
-# Infra utility, not itself an inference engine — resource_kind = "infra",
+# Infra utility, not itself an inference engine - resource_kind = "infra",
 # same class as test-runner/browser-renderer/searxng.
 # =============================================================================
 

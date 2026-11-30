@@ -3,7 +3,7 @@
 System projektowy TentaFlow mieszka w katalogu **[`design/`](design/README.md)**.
 
 - Tokeny (kolory, typografia, odstępy, promienie, cienie, ruch, breakpointy):
-  [`design/tokens/tokens.json`](design/tokens/tokens.json) — jedyne źródło wartości.
+  [`design/tokens/tokens.json`](design/tokens/tokens.json) - jedyne źródło wartości.
 - Fundamenty: [`design/foundations/`](design/foundations/) · kontrolki:
   [`design/components/`](design/components/README.md) · wzorce stron:
   [`design/patterns/`](design/patterns/) · platformy: [`design/platforms/`](design/platforms/).

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tests/e2e/mesh-pairing.spec.js
-// Opis: Testy E2E parowania nodow mesh — 4 nody na roznych portach.
+// Opis: Testy E2E parowania nodow mesh - 4 nody na roznych portach.
 //       Testuje pelny flow: discovery, parowanie PIN, TrustedKeysSync,
 //       cofniecie zaufania z propagacja, re-pair, rate limiting.
 // =============================================================================
@@ -169,7 +169,7 @@ async function waitForUntrust(node, targetNodeId, timeoutMs = 20000) {
   return false;
 }
 
-test.describe.serial('Mesh Pairing E2E — 4 nodes', () => {
+test.describe.serial('Mesh Pairing E2E - 4 nodes', () => {
   const nodeIds = {};
   const NAMES = ['A', 'B', 'C', 'D'];
 

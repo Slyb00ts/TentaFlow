@@ -65,7 +65,7 @@ mark_skip()    { SKIPPED+=("$1"); }
 
 detect_distro() {
     if [[ ! -f /etc/os-release ]]; then
-        error "Brak /etc/os-release — nie mozna wykryc dystrybucji."
+        error "Brak /etc/os-release - nie mozna wykryc dystrybucji."
         exit 1
     fi
 
@@ -112,7 +112,7 @@ detect_distro() {
 
 check_sudo() {
     if [[ $EUID -eq 0 ]]; then
-        warn "Skrypt uruchomiony jako root — sudo nie jest wymagane."
+        warn "Skrypt uruchomiony jako root - sudo nie jest wymagane."
         SUDO=""
     else
         if ! command -v sudo &>/dev/null; then
@@ -168,7 +168,7 @@ install_python() {
         ubuntu)
             # Sprawdz czy python3.12 jest dostepny w repo
             if ! apt-cache show python3.12 &>/dev/null 2>&1; then
-                info "Python 3.12 niedostepny w repo — dodaje deadsnakes PPA..."
+                info "Python 3.12 niedostepny w repo - dodaje deadsnakes PPA..."
                 run_cmd "Dodanie deadsnakes PPA" \
                     $SUDO add-apt-repository -y ppa:deadsnakes/ppa || step_ok=false
                 run_cmd "Aktualizacja listy pakietow" \
@@ -194,9 +194,9 @@ install_python() {
                 local sys_py_ver
                 sys_py_ver=$(python3 --version 2>/dev/null | grep -oP '3\.\d+')
                 if [[ "${sys_py_ver}" == "3.12" ]]; then
-                    warn "Systemowy python3 to juz 3.12 — uzywam go."
+                    warn "Systemowy python3 to juz 3.12 - uzywam go."
                 else
-                    info "Python 3.12 niedostepny w repo — probuję z AUR (yay)..."
+                    info "Python 3.12 niedostepny w repo - probuję z AUR (yay)..."
                     if command -v yay &>/dev/null; then
                         run_cmd "Instalacja python312 z AUR" \
                             yay -S --noconfirm python312 || step_ok=false
@@ -274,7 +274,7 @@ install_cuda_toolkit() {
 
     # Sprawdz czy CUDA jest zainstalowana ale nie ma w PATH
     if [[ -x /usr/local/cuda/bin/nvcc ]]; then
-        warn "nvcc znaleziony w /usr/local/cuda/bin/ — dodaje do PATH."
+        warn "nvcc znaleziony w /usr/local/cuda/bin/ - dodaje do PATH."
         setup_cuda_env
         mark_skip "CUDA Toolkit"
         return 0
@@ -297,7 +297,7 @@ install_cuda_toolkit() {
                 rm -f "/tmp/${cuda_keyring}"
                 run_cmd "Aktualizacja listy pakietow" \
                     $SUDO apt update -y || true
-                # Instaluj TYLKO toolkit — bez drivera
+                # Instaluj TYLKO toolkit - bez drivera
                 run_cmd "Instalacja cuda-toolkit-12-8" \
                     $SUDO apt install -y cuda-toolkit-12-8 || step_ok=false
             fi
@@ -311,7 +311,7 @@ install_cuda_toolkit() {
                 || step_ok=false
 
             if $step_ok; then
-                # Instaluj TYLKO toolkit — bez drivera
+                # Instaluj TYLKO toolkit - bez drivera
                 run_cmd "Instalacja cuda-toolkit-12-8" \
                     $SUDO dnf install -y cuda-toolkit-12-8 || step_ok=false
             fi
@@ -399,7 +399,7 @@ setup_venv() {
     elif [[ -x /usr/bin/python3.12 ]]; then
         py_bin="/usr/bin/python3.12"
     else
-        error "Nie znaleziono python3.12 — pomijam tworzenie venv."
+        error "Nie znaleziono python3.12 - pomijam tworzenie venv."
         mark_fail "Python venv"
         return 1
     fi
@@ -448,7 +448,7 @@ install_python_packages() {
             # shellcheck source=/dev/null
             source "${VENV_DIR}/bin/activate"
         else
-            error "Brak aktywnego venv — pomijam instalacje pakietow."
+            error "Brak aktywnego venv - pomijam instalacje pakietow."
             mark_fail "Pakiety Python"
             return 1
         fi
@@ -500,7 +500,7 @@ install_python_packages() {
     if python -c "import torch; assert torch.cuda.is_available(), 'CUDA niedostepna'; print(f'PyTorch {torch.__version__}, CUDA: {torch.version.cuda}, GPU: {torch.cuda.get_device_name(0)}')" 2>/dev/null; then
         ok "PyTorch widzi GPU."
     else
-        warn "PyTorch nie widzi CUDA — moze byc potrzebny restart lub poprawka PATH."
+        warn "PyTorch nie widzi CUDA - moze byc potrzebny restart lub poprawka PATH."
     fi
 
     if $step_ok; then
@@ -521,7 +521,7 @@ build_llama_cpp() {
 
     # Sprawdz czy juz zbudowany
     if [[ -x "${LLAMA_CPP_DIR}/build/bin/llama-quantize" ]]; then
-        warn "llama.cpp juz zbudowane — llama-quantize istnieje."
+        warn "llama.cpp juz zbudowane - llama-quantize istnieje."
         mark_skip "llama.cpp"
         return 0
     fi
@@ -530,7 +530,7 @@ build_llama_cpp() {
 
     # Klonuj repo jesli nie istnieje
     if [[ -d "${LLAMA_CPP_DIR}" ]]; then
-        info "Katalog ${LLAMA_CPP_DIR} juz istnieje — aktualizuje..."
+        info "Katalog ${LLAMA_CPP_DIR} juz istnieje - aktualizuje..."
         run_cmd "git pull llama.cpp" \
             git -C "${LLAMA_CPP_DIR}" pull --ff-only || true
     else
@@ -580,7 +580,7 @@ download_models() {
             # shellcheck source=/dev/null
             source "${VENV_DIR}/bin/activate"
         else
-            error "Brak aktywnego venv — pomijam pobieranie modeli."
+            error "Brak aktywnego venv - pomijam pobieranie modeli."
             mark_fail "Pobranie modeli"
             return 1
         fi
@@ -653,7 +653,7 @@ print_summary() {
 main() {
     echo -e "${BOLD}"
     echo "============================================="
-    echo " TentaFlow — Setup Training Environment"
+    echo " TentaFlow - Setup Training Environment"
     echo " GPU: NVIDIA RTX 3090 x7"
     echo " CUDA wheels: 12.8 | Python: 3.12"
     echo "============================================="

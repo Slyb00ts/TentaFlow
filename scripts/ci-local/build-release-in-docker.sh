@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # =============================================================================
 # File: scripts/ci-local/build-release-in-docker.sh
-# Purpose: Second half of the M0 measurement — the release build itself, against
+# Purpose: Second half of the M0 measurement - the release build itself, against
 #          the native-libs produced by native-libs-in-docker.sh, in the same
 #          container shape (4 vCPU, 16 GB, ubuntu:22.04). Reports wall time,
 #          peak disk, binary size and the resulting NEEDED list.
@@ -27,7 +27,7 @@ case "$EDITION" in
 esac
 
 [ -d "$WORKTREE/native-libs/linux-x86_64" ] || {
-  echo "brak native-libs w $WORKTREE — uruchom najpierw native-libs-in-docker.sh" >&2
+  echo "brak native-libs w $WORKTREE - uruchom najpierw native-libs-in-docker.sh" >&2
   exit 1
 }
 mkdir -p "$CARGO_CACHE/registry" "$CARGO_CACHE/git"
@@ -60,7 +60,7 @@ exec docker run --rm --name "tentaflow-m0-build-$EDITION" \
     rustup target add wasm32-unknown-unknown wasm32-wasip1 >/dev/null
     WASM_VERSION=$("$TENTAFLOW_PYTHON" ../scripts/workspace-version.py wasm-bindgen)
     cargo install wasm-bindgen-cli --version "$WASM_VERSION" --locked >/dev/null 2>&1 \
-      || echo "[ci-local] WARN: wasm-bindgen-cli install failed — dashboard glue would be skipped"
+      || echo "[ci-local] WARN: wasm-bindgen-cli install failed - dashboard glue would be skipped"
 
     step "cargo build --release ($EDITION)"
     time "$TENTAFLOW_PYTHON" ../scripts/cargo-build.py build --release --target x86_64-unknown-linux-gnu '"${FEATURES[*]}"'

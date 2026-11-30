@@ -1,8 +1,8 @@
 // =============================================================================
-// File: services/mesh_keys/mod.rs — in-memory pool of peer-supplied HMAC keys.
+// File: services/mesh_keys/mod.rs - in-memory pool of peer-supplied HMAC keys.
 // =============================================================================
 //
-// F1b P3.B — multi-node mesh sync of the three HMAC issuer keys
+// F1b P3.B - multi-node mesh sync of the three HMAC issuer keys
 // (pickup_token, frame_url, recording_url). After two peers complete pairing
 // (P3.A guarantees on-disk persistence on each side), every node also pushes
 // its current + previous-window HMAC keys to every trust-paired peer over the
@@ -18,17 +18,17 @@
 //                                     ├── frame_url:    Option<PeerKeyState>
 //                                     └── recording_url:Option<PeerKeyState>
 //
-// Storage choice — `RwLock<HashMap>` rather than `DashMap`:
+// Storage choice - `RwLock<HashMap>` rather than `DashMap`:
 //   * Writers (advertise receive, peer disconnect, trust revoke) fire on the
 //     order of seconds-to-minutes. Almost zero contention.
 //   * Hot path is the verifier: `pickup_token_issuer().verify_only()` calls
 //     `verify_keys_for()` on every token. That path takes a single read lock,
 //     collects up to (1 + 2*N_peers) candidate keys into a SmallVec-sized
 //     Vec, and drops the lock before any HMAC work. With N_peers ≤ ~100 the
-//     allocation is a few hundred bytes — cheaper than the DashMap shard
+//     allocation is a few hundred bytes - cheaper than the DashMap shard
 //     traversal we would otherwise pay per scope.
 //
-// Persistence — none. Peer keys live only while the peer is connected; on
+// Persistence - none. Peer keys live only while the peer is connected; on
 // disconnect they are dropped and re-acquired on the next reconnect's
 // advertise. This keeps the trust lifecycle clean: a revoked peer cannot
 // leave stale keys behind on disk.
@@ -60,7 +60,7 @@ pub enum KeyScope {
 }
 
 impl KeyScope {
-    /// Wire-stable scope identifier — matches `services::key_storage` file
+    /// Wire-stable scope identifier - matches `services::key_storage` file
     /// stems. Used as the `scope` field in `HmacKeyEntry`.
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -206,7 +206,7 @@ pub struct MeshKeyPool {
     peers: RwLock<HashMap<String, PerPeerKeys>>,
     /// Per-key-name timestamp of the last successful broadcast (used for the
     /// 5 s rate limit). Keyed by the scope's wire name (`pickup_token`,
-    /// `frame_url`, `recording_url`). Bounded to 3 entries — never grows.
+    /// `frame_url`, `recording_url`). Bounded to 3 entries - never grows.
     last_broadcast: Mutex<HashMap<String, Instant>>,
 }
 
@@ -218,7 +218,7 @@ impl MeshKeyPool {
         }
     }
 
-    /// Replace the `scope` entry for `peer_id` with `state` — used when an
+    /// Replace the `scope` entry for `peer_id` with `state` - used when an
     /// advertise lands. Returns the previous key_id (if any) for logging.
     pub fn upsert(&self, peer_id: &str, scope: KeyScope, state: PeerKeyState) -> Option<[u8; 8]> {
         let mut peers = self.peers.write();
@@ -228,7 +228,7 @@ impl MeshKeyPool {
         old
     }
 
-    /// Drop every scope for `peer_id` — called on disconnect or trust revoke.
+    /// Drop every scope for `peer_id` - called on disconnect or trust revoke.
     pub fn remove_peer(&self, peer_id: &str) {
         self.peers.write().remove(peer_id);
     }
@@ -268,12 +268,12 @@ impl MeshKeyPool {
         out
     }
 
-    /// Diagnostic — number of peers currently contributing to the pool.
+    /// Diagnostic - number of peers currently contributing to the pool.
     pub fn peer_count(&self) -> usize {
         self.peers.read().len()
     }
 
-    /// Diagnostic — number of (peer, scope) entries.
+    /// Diagnostic - number of (peer, scope) entries.
     #[doc(hidden)]
     pub fn entries_for(&self, scope: KeyScope) -> usize {
         self.peers
@@ -299,7 +299,7 @@ impl MeshKeyPool {
         Ok(())
     }
 
-    /// Test-only — reset the per-name cooldown so unit tests do not have to
+    /// Test-only - reset the per-name cooldown so unit tests do not have to
     /// sleep 5 s between cases when reusing the same `MeshKeyPool` instance.
     #[cfg(test)]
     pub(crate) fn reset_rate_limit_for_tests(&self) {
@@ -313,7 +313,7 @@ impl MeshKeyPool {
     /// this fires; see `services::mod`).
     ///
     /// `rotated_name` is one of `pickup_token` / `frame_url` / `recording_url`
-    /// — the wire scope identifier from `KeyScope::as_str()`. It only drives
+    /// - the wire scope identifier from `KeyScope::as_str()`. It only drives
     /// the per-name rate limit and the audit details payload: the payload
     /// itself always carries all three current keys, so peers that missed an
     /// earlier rotation catch up here too.
@@ -327,17 +327,17 @@ impl MeshKeyPool {
         rotated_name: &str,
         iroh_manager: &Arc<IrohMeshManager>,
     ) -> Result<BroadcastResult, BroadcastError> {
-        // Step 1 — rate limit window check, per scope name.
+        // Step 1 - rate limit window check, per scope name.
         self.reserve_rate_limit_slot(rotated_name)?;
 
-        // Step 2 — build + encode the advertise payload from live issuer state.
+        // Step 2 - build + encode the advertise payload from live issuer state.
         let payload = sync::build_local_advertise(local_node_id);
         let bytes = match sync::encode_advertise(&payload) {
             Some(b) => b,
             None => return Err(BroadcastError::BuildPayloadFailed),
         };
 
-        // Step 3 — fan out to every trusted peer in parallel. `broadcast_to_trusted`
+        // Step 3 - fan out to every trusted peer in parallel. `broadcast_to_trusted`
         // returns one (peer_id, Result) tuple per attempted peer.
         let results = iroh_manager
             .broadcast_ufp2_to_trusted(
@@ -380,7 +380,7 @@ pub struct BroadcastHook {
 
 static BROADCAST_HOOK: OnceLock<BroadcastHook> = OnceLock::new();
 
-/// Register the broadcast hook. Idempotent — second call is ignored so a
+/// Register the broadcast hook. Idempotent - second call is ignored so a
 /// mesh restart inside the same process (rare; only tests) keeps the first
 /// handle. Returns `true` when the registration won.
 pub fn register_broadcast_hook(local_node_id: String, iroh: Arc<IrohMeshManager>) -> bool {
@@ -399,7 +399,7 @@ pub fn broadcast_hook() -> Option<&'static BroadcastHook> {
 }
 
 /// Emit one audit row describing the broadcast outcome. Best-effort: a DB
-/// failure here is logged at debug level and otherwise ignored — the
+/// failure here is logged at debug level and otherwise ignored - the
 /// rotation itself has already succeeded on disk, and the broadcast either
 /// landed or didn't independently of audit bookkeeping.
 ///
@@ -489,7 +489,7 @@ pub fn mesh_key_pool() -> &'static Arc<MeshKeyPool> {
     MESH_KEY_POOL.get_or_init(|| Arc::new(MeshKeyPool::new()))
 }
 
-/// 8-byte truncated SHA-256 of a key — used solely for log correlation
+/// 8-byte truncated SHA-256 of a key - used solely for log correlation
 /// ("which key fingerprint did peer X advertise?"). Never used as trust input.
 pub fn short_key_id(key: &[u8; 32]) -> [u8; 8] {
     let digest = Sha256::digest(key);
@@ -630,7 +630,7 @@ mod tests {
             pool.reserve_rate_limit_slot("frame_url"),
             Err(BroadcastError::RateLimited { .. })
         ));
-        // Equivalent to "5 s elapsed" — the production path uses a real clock.
+        // Equivalent to "5 s elapsed" - the production path uses a real clock.
         pool.reset_rate_limit_for_tests();
         assert!(pool.reserve_rate_limit_slot("frame_url").is_ok());
     }

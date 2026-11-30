@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>TentaFlow — Struktura organizacyjna (O1) — FlowBuilder-style</title>
+<head><meta charset="UTF-8"><title>TentaFlow - Struktura organizacyjna (O1) - FlowBuilder-style</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
 /* ======================================================
-   Org Builder — FlowBuilder-style 3-kolumnowy edytor
+   Org Builder - FlowBuilder-style 3-kolumnowy edytor
    ====================================================== */
 .ob-shell {
   display: grid;
@@ -245,7 +245,7 @@
 .ob-port.input { top: -8px; }
 .ob-port.output { bottom: -8px; }
 
-/* Toolbar (góra canvasu — floating) */
+/* Toolbar (góra canvasu - floating) */
 .ob-canvas-toolbar {
   position: absolute;
   top: 14px; left: 14px;
@@ -392,11 +392,11 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>TentaFlow — Struktura organizacyjna (O1) · FlowBuilder-style</h1>
+  <h1>TentaFlow - Struktura organizacyjna (O1) · FlowBuilder-style</h1>
   <p class="lead">
     Edytor inspirowany <strong>FlowBuilderem</strong>: paleta ról po lewej, free-form canvas pośrodku, inspector po prawej.
     <strong>Buduj zależności jak w Flow:</strong> przeciągnij rolę z palety na canvas (powstaje stanowisko), połącz <em>port dolny przełożonego</em> z <em>portem górnym podwładnego</em> = relacja raportowania.
-    Linie ciągłe = główny przełożony, kropkowane = drugi (matrix-parent). Sam edytor jest agnostyczny — addony (CRM/Billing/Activity/Calendar) konsumują strukturę przez host fn <code>org.*</code>.
+    Linie ciągłe = główny przełożony, kropkowane = drugi (matrix-parent). Sam edytor jest agnostyczny - addony (CRM/Billing/Activity/Calendar) konsumują strukturę przez host fn <code>org.*</code>.
   </p>
   <div class="rules">
     <div class="rule"><h3>Paleta = role z katalogu</h3><p>Po lewej kategorie z <a href="o02-roles-catalog.html">O2 Katalogu ról</a> (Management/Sales/Technical/External). Drag-drop tworzy nowe stanowisko z tą rolą.</p></div>
@@ -406,7 +406,7 @@
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">O1</span><h2>Struktura organizacyjna — Org Builder</h2><div class="desc">Smart-In sp. z o.o. · 14 stanowisk · 12 obsadzonych · 2 wakaty · 1 matrix.</div></div>
+<div class="screen-header"><span class="num">O1</span><h2>Struktura organizacyjna - Org Builder</h2><div class="desc">Smart-In sp. z o.o. · 14 stanowisk · 12 obsadzonych · 2 wakaty · 1 matrix.</div></div>
 
 <div class="screen-frame">
 <div class="tf-shell">
@@ -642,7 +642,7 @@
           </div>
           <div class="ob-node-body">
             <div class="ob-node-row"><span class="k">Stanowisko</span><span class="v">CEO / Prezes</span></div>
-            <div class="ob-node-row"><span class="k">Dział</span><span class="v">—</span></div>
+            <div class="ob-node-row"><span class="k">Dział</span><span class="v">-</span></div>
           </div>
           <div class="ob-node-foot">
             <span>od 2018</span>
@@ -703,7 +703,7 @@
           <span class="ob-port output"></span>
         </div>
 
-        <!-- Level 2 — sekcje sprzedaży -->
+        <!-- Level 2 - sekcje sprzedaży -->
         <div class="ob-node" style="left:-44px;top:380px;width:180px;--node-color:#6366f1;">
           <span class="ob-port input"></span>
           <div class="ob-node-header" style="padding:10px 12px 8px;">
@@ -730,7 +730,7 @@
           <span class="ob-port output"></span>
         </div>
 
-        <!-- Level 2 — pod Dyr. Realizacji -->
+        <!-- Level 2 - pod Dyr. Realizacji -->
         <div class="ob-node" style="left:256px;top:380px;width:180px;--node-color:#f59e0b;">
           <span class="ob-port input"></span>
           <div class="ob-node-header" style="padding:10px 12px 8px;">
@@ -749,13 +749,13 @@
             <div class="ob-node-badge" style="width:24px;height:24px;opacity:0.5;">??</div>
             <div class="ob-node-info">
               <div class="ob-node-type">role: konsultant techn.</div>
-              <div class="ob-node-title empty" style="font-size:12px;">— wakat —</div>
+              <div class="ob-node-title empty" style="font-size:12px;">- wakat -</div>
             </div>
           </div>
           <span class="ob-port output" style="opacity:0.4"></span>
         </div>
 
-        <!-- Level 2 — pod Finanse -->
+        <!-- Level 2 - pod Finanse -->
         <div class="ob-node" style="left:536px;top:380px;width:180px;--node-color:#14b8a6;">
           <span class="ob-port input"></span>
           <div class="ob-node-header" style="padding:10px 12px 8px;">
@@ -778,7 +778,7 @@
           </div>
         </div>
 
-        <!-- Level 3 — handlowcy Wschód -->
+        <!-- Level 3 - handlowcy Wschód -->
         <div class="ob-node" style="left:46px;top:540px;width:170px;--node-color:#6366f1;">
           <span class="ob-port input"></span>
           <div class="ob-node-header" style="padding:8px 10px 6px;">
@@ -881,7 +881,7 @@
           </div>
           <div class="ob-insp-row">
             <label>Sekcja</label>
-            <select class="select"><option>—</option></select>
+            <select class="select"><option>-</option></select>
           </div>
         </div>
 

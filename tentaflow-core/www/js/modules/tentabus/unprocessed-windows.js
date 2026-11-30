@@ -1,10 +1,10 @@
-// ===== File: modules/tentabus/unprocessed-windows.js — the windows over unprocessed messages: Pokaż, Ponów, Odrzuć, Ponów wszystkie =====
+// ===== File: modules/tentabus/unprocessed-windows.js - the windows over unprocessed messages: Pokaż, Ponów, Odrzuć, Ponów wszystkie =====
 //
 // What the server does, which each window states before anyone confirms
 // (tentaflow-core/src/bus: `dlq_retry`, `dlq_discard`, `dlq_retry_all_v1`):
 //   - "Ponów" appends the message to the END of its topic as a new message
 //     (after everything written since). Every consumer of the topic gets it
-//     again — also those that processed it the first time — and a consumer
+//     again - also those that processed it the first time - and a consumer
 //     that fails it again counts its attempts from zero. The message leaves
 //     the list; it cannot be retried twice.
 //   - "Odrzuć" takes it off the list for good: nobody can retry it any more.
@@ -43,9 +43,9 @@ export function recordTitle(rec, nowMs = Date.now()) {
   return T('unprocessed.view.title', { partition: fmtCount(rec.sourcePartition), number: fmtCount(rec.sourceOffset) });
 }
 
-/** The "label — value" lines of "Pokaż". */
+/** The "label - value" lines of "Pokaż". */
 export function recordFacts(rec, maxAttempts, nowMs = Date.now()) {
-  const when = (ms) => (ms == null ? '—' : escapeHtml(fmtWhen(ms, nowMs)));
+  const when = (ms) => (ms == null ? '-' : escapeHtml(fmtWhen(ms, nowMs)));
   // A message refused on write never reached the topic: there is no partition, number or attempt to name.
   const facts = [
     rec.atWrite

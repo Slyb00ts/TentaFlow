@@ -1,4 +1,4 @@
-// ===== File: generate.rs — generation loop: prefill, decode, stream, stop =====
+// ===== File: generate.rs - generation loop: prefill, decode, stream, stop =====
 
 use forge_tokenize::{StopMatcher, StreamDecoder, Tokenizer};
 use forge_types::{ForgeError, Result};

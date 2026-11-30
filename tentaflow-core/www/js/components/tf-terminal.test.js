@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-terminal.test.js
-// Description: Tests for <tf-terminal> — the component that renders the
+// Description: Tests for <tf-terminal> - the component that renders the
 // server-owned VT cell grid. Covers the revision contract (in-place row
 // updates, stale revisions dropped, gaps forcing a resync), the SGR/colour
 // mapping and the xterm-256color key encoding.

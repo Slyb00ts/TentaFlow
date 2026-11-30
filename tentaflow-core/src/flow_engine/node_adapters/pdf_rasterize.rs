@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/pdf_rasterize.rs
-// Opis: PdfRasterizeNodeAdapter — przyjmuje PDF (payload Other) i wybiera ścieżkę
+// Opis: PdfRasterizeNodeAdapter - przyjmuje PDF (payload Other) i wybiera ścieżkę
 //       ingestu: PDF z GOTOWĄ warstwą tekstową → szybka ekstrakcja tekstu
 //       (FPDFText) na port `text` (pomija vision = sekundy zamiast minut); skan/
 //       obraz → rasteryzacja stron na obrazy (PNG, port `images`) dla
@@ -25,7 +25,7 @@ const NODE_TYPE: &str = "pdf_rasterize";
 const PAGE_PNG_MIME: &str = "image/png";
 
 /// Klucz meta, pod którym `execute` zapisuje wybraną ścieżkę (`text` albo
-/// `images`). Czytany przez `active_output_ports` — jedno źródło prawdy, brak
+/// `images`). Czytany przez `active_output_ports` - jedno źródło prawdy, brak
 /// ponownej ekstrakcji (lustro `document_router` / `condition`).
 const ROUTE_META_KEY: &str = "pdf_route";
 
@@ -48,7 +48,7 @@ impl PdfRasterizeNodeAdapter {
     }
 
     /// Cap stron z node.config (domyślnie MAX_PDF_PAGES). Nadrzędny cap
-    /// MAX_PDF_PAGES jest i tak egzekwowany przez rasteryzer — node tylko może go
+    /// MAX_PDF_PAGES jest i tak egzekwowany przez rasteryzer - node tylko może go
     /// dodatkowo zacieśnić.
     fn pick_max_pages(node: &FlowNode) -> u32 {
         node.config
@@ -103,10 +103,10 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
     fn output_ports(&self) -> Vec<PortSpec> {
         // Dwa wzajemnie wykluczające się porty (aktywny dokładnie jeden, patrz
         // `active_output_ports`):
-        //   `images` — lista stron-obrazów jako Json (blob-refy) dla vision-parse.
+        //   `images` - lista stron-obrazów jako Json (blob-refy) dla vision-parse.
         //     Engine ma cardinality 1:1 (envelope.rs hard rule 5), więc zamiast N
         //     envelope emitujemy JEDEN z listą; downstream iteruje po `pages`.
-        //   `text` — gotowa warstwa tekstowa PDF (Text) wpięta wprost w combine,
+        //   `text` - gotowa warstwa tekstowa PDF (Text) wpięta wprost w combine,
         //     z pominięciem vision (szybka ścieżka dla PDF z osadzonym tekstem).
         vec![
             PortSpec::new("images", FlowDataType::Json),
@@ -176,7 +176,7 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
             return Ok(out);
         }
 
-        // Rasteryzacja jest blokująca (FFI pdfium + kodowanie PNG) — odpalamy ją w
+        // Rasteryzacja jest blokująca (FFI pdfium + kodowanie PNG) - odpalamy ją w
         // spawn_blocking, zbierając wyrenderowane strony przez sink. Reużywamy
         // `rasterize_pdf_streaming` (executor.rs::execute_documents_pdf): O(1)
         // pamięci na render strony, cap-y anti-DoS po stronie rasteryzera. Tu
@@ -229,7 +229,7 @@ impl NodeAdapter for PdfRasterizeNodeAdapter {
         Ok(out)
     }
 
-    /// Bramkowanie: aktywuje DOKŁADNIE jeden port — ten zapisany w
+    /// Bramkowanie: aktywuje DOKŁADNIE jeden port - ten zapisany w
     /// `meta.pdf_route` przez `execute` (`text` dla PDF z warstwą tekstową,
     /// `images` dla skanu/obrazu). Następnik osiągalny tylko nieaktywnym portem
     /// (cała gałąź vision albo krawędź `text→combine`) staje się Skipped, więc do

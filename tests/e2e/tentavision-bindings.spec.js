@@ -106,7 +106,7 @@ async function slotSelectValue(page, slotId) {
   return sel.locator('select').first().inputValue();
 }
 
-test.describe('TentaVision Bindings — real storage probes + real granted model assignment', () => {
+test.describe('TentaVision Bindings - real storage probes + real granted model assignment', () => {
   test('storage probes, real available-aliases list, per-slot assignment persists across reopen', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);
@@ -115,7 +115,7 @@ test.describe('TentaVision Bindings — real storage probes + real granted model
 
     // --- Bindings tab renders. ---
     await openTab(page, 'bindings');
-    await expect(page.locator('.addon-app-shell').getByText('Storage — wbudowane API TentaFlow').first())
+    await expect(page.locator('.addon-app-shell').getByText('Storage - wbudowane API TentaFlow').first())
       .toBeVisible({ timeout: 10000 });
 
     // --- Built-in API status: SQL + KV + Vector probed live = "dostępny" (ok). ---

@@ -38,7 +38,7 @@
 .profile-compare .pr-breadcrumb .sep { color: var(--pc-text-3); }
 
 /* =========================================================================
-   compare-header — tytuł + akcja Back.
+   compare-header - tytuł + akcja Back.
    ========================================================================= */
 .profile-compare .compare-header {
   display: flex;
@@ -68,7 +68,7 @@
 .profile-compare .compare-actions { display: flex; gap: 8px; }
 
 /* =========================================================================
-   compare-section — wrapper każdej sekcji widoku.
+   compare-section - wrapper każdej sekcji widoku.
    ========================================================================= */
 .profile-compare .compare-section {
   background: var(--pc-bg);
@@ -152,7 +152,7 @@
   font-family: 'JetBrains Mono', ui-monospace, monospace;
 }
 
-/* Delta pills — mockup uses .delta-up (czerwony, gorzej) / .delta-down
+/* Delta pills - mockup uses .delta-up (czerwony, gorzej) / .delta-down
    (zielony, lepiej / spadek). Aliasy .compare-delta.up/.down/.same dla
    spec'a z karty zadania. */
 .profile-compare .delta-up,
@@ -176,7 +176,7 @@
   font-size: 11px;
 }
 
-/* status-pill (lokalna kopia mockup'owa, scope'owana — niezależna od
+/* status-pill (lokalna kopia mockup'owa, scope'owana - niezależna od
    globalnych stylów żeby kolory były stałe w widoku Compare). */
 .profile-compare .status-pill {
   display: inline-flex;
@@ -200,7 +200,7 @@
 }
 
 /* =========================================================================
-   diff-flamegraph — różnicowy SVG flamegraph (mockup section 13).
+   diff-flamegraph - różnicowy SVG flamegraph (mockup section 13).
    ========================================================================= */
 .profile-compare .flame-wrap {
   background: var(--pc-bg-input);
@@ -260,7 +260,7 @@
 }
 
 /* =========================================================================
-   compare-meta-table — tabela metadata sesji A vs B.
+   compare-meta-table - tabela metadata sesji A vs B.
    ========================================================================= */
 .profile-compare .compare-meta-table {
   width: 100%;
@@ -323,7 +323,7 @@
 }
 
 /* =========================================================================
-   Sessions list — multi-select compare bar (used by profiling-sessions.js).
+   Sessions list - multi-select compare bar (used by profiling-sessions.js).
    ========================================================================= */
 .profiling-sessions .ps-compare-bar {
   display: flex;

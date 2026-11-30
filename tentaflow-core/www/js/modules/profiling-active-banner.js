@@ -33,7 +33,7 @@ function formatMS(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-// Fixture state — sztuczna sesja zaczynajaca sie przy pierwszym pollu i
+// Fixture state - sztuczna sesja zaczynajaca sie przy pierwszym pollu i
 // trwajaca 60s. Persisted in module scope (resetowane gdy fixture mode off).
 let fixtureSessionStartedAt = 0;
 let fixtureSessionStopped = false;
@@ -98,7 +98,7 @@ async function stopActive(nodeId, sessionId) {
 }
 
 // =============================================================================
-// ProfilingActiveBanner — komponent.
+// ProfilingActiveBanner - komponent.
 // =============================================================================
 
 export class ProfilingActiveBanner {
@@ -208,7 +208,7 @@ export class ProfilingActiveBanner {
     }
     const tmpl = I18n.t('profiling.banner.elapsed_manual') || '{elapsed} elapsed (manual stop)';
     const elapsedStr = formatMS(elapsedSec);
-    // Wstawiamy markup ozdobnego span'a wokół czesci po liczniku — szukamy
+    // Wstawiamy markup ozdobnego span'a wokół czesci po liczniku - szukamy
     // separatora po pierwszym tokenie {elapsed}, zeby zachowac styl ".of".
     const rendered = tmpl.replace('{elapsed}', elapsedStr);
     const idx = rendered.indexOf(elapsedStr) + elapsedStr.length;
@@ -230,7 +230,7 @@ export class ProfilingActiveBanner {
     const startedMs = sess.started_at_unix_ns / 1_000_000;
     const startedHHMMSS = startedMs > 0
       ? new Date(startedMs).toLocaleTimeString('en-GB', { hour12: false })
-      : '—';
+      : '-';
     const colCount = collectors.length;
     const metaTmpl = colCount === 1
       ? (I18n.t('profiling.banner.session_label') || 'session {sid} · started {time} · {count} collector')
@@ -282,7 +282,7 @@ export class ProfilingActiveBanner {
         location.assign(res.report_url);
         return;
       }
-      // Bez report_url — nawiguj do widoku raportu przez SPA Router.
+      // Bez report_url - nawiguj do widoku raportu przez SPA Router.
       if (window.Router && typeof window.Router.navigate === 'function') {
         window.Router.navigate('profile-report', { nodeId: this.nodeId, sessionId: sid });
       }

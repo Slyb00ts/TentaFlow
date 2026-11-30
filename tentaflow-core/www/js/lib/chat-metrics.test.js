@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib/chat-metrics.test.js — per-conversation decode speed and TTFT maths
+// File: lib/chat-metrics.test.js - per-conversation decode speed and TTFT maths
 // =============================================================================
 
 import { test } from 'node:test';

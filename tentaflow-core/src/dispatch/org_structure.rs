@@ -1,14 +1,14 @@
 // =============================================================================
-// File: dispatch/org_structure.rs — organizational structure: units, positions,
+// File: dispatch/org_structure.rs - organizational structure: units, positions,
 //       reporting lines and assignments over the binary protocol
 // =============================================================================
 //
 // `MessageBody::OrgStructureBody` is the control plane of the structure the
 // permission checks and the projects read. The wire tier is `UserSession`; the
 // real gates are inside:
-//   * reads — every MEMBER of the organization in the session context (docs
+//   * reads - every MEMBER of the organization in the session context (docs
 //     §6.1: the structure is visible to everyone with access to the program);
-//   * writes — `org.admin` only, otherwise `PolicyDenied`.
+//   * writes - `org.admin` only, otherwise `PolicyDenied`.
 // A caller who is not a member of the organization gets `NotFound` for reads
 // and writes alike, so an error code cannot be used to probe another tenant.
 // A validation failure is a normal answer (`WriteResponse { ok: false, .. }`)
@@ -84,7 +84,7 @@ fn db_error(detail: String) -> ProtocolError {
 fn read_error(e: E) -> ProtocolError {
     match e {
         // A position that is not in the snapshot of this organization on the
-        // day is, for the caller, one that does not exist — whether it never
+        // day is, for the caller, one that does not exist - whether it never
         // did or belongs to another tenant.
         E::NotFound { entity, id }
         | E::CrossOrgReference { entity, id }
@@ -389,7 +389,7 @@ fn integrity_report(ctx: &HandlerContext, at: Option<&str>) -> Result<P, Protoco
     })
 }
 
-/// "Przelicz": not a structure change, so no event — but it rewrites the
+/// "Przelicz": not a structure change, so no event - but it rewrites the
 /// permission projection of the whole organization, hence admin only.
 fn recompute(ctx: &HandlerContext) -> Result<P, ProtocolError> {
     let org = require_admin(ctx)?;
@@ -1820,7 +1820,7 @@ impl From<svc::query::StructureView> for wire::OrgStructureView {
     }
 }
 
-// `#[handler]` registers the family name, which no frame carries —
+// `#[handler]` registers the family name, which no frame carries -
 // `variant_name_of` reports the concrete request variant, so each one needs its
 // own registry entry pointing at the same dispatch wrapper. The tier is
 // `UserSession` for all of them; the membership and `org.admin` checks inside

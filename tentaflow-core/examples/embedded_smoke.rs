@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: examples/embedded_smoke.rs
-// Opis: Smoke test embedded inference engines (llama-cpp + whisper) — laduje
+// Opis: Smoke test embedded inference engines (llama-cpp + whisper) - laduje
 //       lokalny GGUF model, generuje krotka odpowiedz, raportuje sukces.
-//       Inny code path niz python_venv::deploy() — embedded engines nie sa
+//       Inny code path niz python_venv::deploy() - embedded engines nie sa
 //       Python bundle, sa wkompilowane przez Cargo features.
 //
 // Uzycie:
@@ -21,7 +21,7 @@
     feature = "inference-whisper"
 )))]
 fn main() {
-    eprintln!("BUILD WITHOUT inference-llamacpp/sherpa/whisper feature — skipping");
+    eprintln!("BUILD WITHOUT inference-llamacpp/sherpa/whisper feature - skipping");
     std::process::exit(78);
 }
 
@@ -47,14 +47,14 @@ async fn run_whisper(
         .load_model(&model_path, None, &WhisperDeployParams::default())
         .await?;
     eprintln!(
-        "+++ loaded in {:.1}s — name={} backend={} device={}",
+        "+++ loaded in {:.1}s - name={} backend={} device={}",
         started.elapsed().as_secs_f32(),
         info.name,
         info.backend,
         info.device,
     );
 
-    // Bez sample audio — tylko sprawdzamy ze model zaladowany. Pelny test
+    // Bez sample audio - tylko sprawdzamy ze model zaladowany. Pelny test
     // wymaga WAV (16 kHz mono int16). Caller moze podac drugi arg dla pelnego
     // testu transkrypcji.
     if let Some(ap) = audio_path {
@@ -73,7 +73,7 @@ async fn run_whisper(
             })
             .await?;
         eprintln!(
-            "+++ transcribe ok in {:.2}s — text={:?} lang={} duration={:.1}s",
+            "+++ transcribe ok in {:.2}s - text={:?} lang={} duration={:.1}s",
             trans_started.elapsed().as_secs_f32(),
             result.text,
             result.language,
@@ -105,7 +105,7 @@ fn run_sherpa(model_dir: std::path::PathBuf) -> anyhow::Result<()> {
     let mut engine = SherpaTtsEngine::new();
     let info = engine.load_model(&model_dir)?;
     eprintln!(
-        "+++ loaded in {:.1}s — name={} backend={}",
+        "+++ loaded in {:.1}s - name={} backend={}",
         started.elapsed().as_secs_f32(),
         info.name,
         info.backend,
@@ -118,7 +118,7 @@ fn run_sherpa(model_dir: std::path::PathBuf) -> anyhow::Result<()> {
         speed: 1.0,
     })?;
     eprintln!(
-        "+++ synthesize ok in {:.2}s — samples={} sample_rate={}",
+        "+++ synthesize ok in {:.2}s - samples={} sample_rate={}",
         gen_started.elapsed().as_secs_f32(),
         result.samples.len(),
         result.sample_rate,
@@ -142,7 +142,7 @@ fn run_sherpa(model_dir: std::path::PathBuf) -> anyhow::Result<()> {
 async fn main() -> anyhow::Result<()> {
     use std::path::PathBuf;
 
-    // Pierwszy arg moze byc 'sherpa' jako tryb TTS — wtedy drugi to dir
+    // Pierwszy arg moze byc 'sherpa' jako tryb TTS - wtedy drugi to dir
     // modelu VITS Piper. Bez 'sherpa' uruchamiamy llama-cpp na GGUF.
     let mut args = std::env::args().skip(1);
     let first = args.next();
@@ -201,7 +201,7 @@ async fn main() -> anyhow::Result<()> {
         let engine = LlamaCppEngine::new();
         let info = engine.load_model(&model_path, Some(99)).await?;
         eprintln!(
-            "+++ loaded in {:.1}s — name={} ctx={} backend={} vram={}MB",
+            "+++ loaded in {:.1}s - name={} ctx={} backend={} vram={}MB",
             started.elapsed().as_secs_f32(),
             info.name,
             info.context_length,
@@ -224,7 +224,7 @@ async fn main() -> anyhow::Result<()> {
         let result = engine.generate(params).await?;
         let gen_elapsed = gen_started.elapsed();
         eprintln!(
-            "+++ generate ok in {:.2}s — text={:?} tokens={}",
+            "+++ generate ok in {:.2}s - text={:?} tokens={}",
             gen_elapsed.as_secs_f32(),
             result.text,
             result.tokens_generated,

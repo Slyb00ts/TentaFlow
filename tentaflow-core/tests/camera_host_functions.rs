@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/camera_host_functions.rs — Camera host functions integration (M1.W6)
+// File: tests/camera_host_functions.rs - Camera host functions integration (M1.W6)
 // =============================================================================
 //
 // Drives the Camera Chunk C surface without standing up a wasmtime caller.
@@ -9,12 +9,12 @@
 //   - Validation helpers exposed through the camera module (vendor whitelist,
 //     fps range, retention class).
 //   - End-to-end add/health/snapshot/remove through the singleton supervisor
-//     (require `assets/test/sample_traffic.mp4` + GStreamer plugins — those
+//     (require `assets/test/sample_traffic.mp4` + GStreamer plugins - those
 //     tests are `#[ignore]` so a developer machine without the asset is not
 //     blocked).
 //   - test_connection happy + sad paths via `camera_ingest::fakefile`.
 //
-// Tests share the process-wide `CameraIngestSupervisor` singleton — every
+// Tests share the process-wide `CameraIngestSupervisor` singleton - every
 // test that touches the supervisor uses a UUID-suffixed camera_id to avoid
 // cross-test interference.
 
@@ -239,7 +239,7 @@ fn test_connection_helper_accepts_regular_file() {
 }
 
 // =============================================================================
-// Supervisor integration — gated on sample mp4 availability
+// Supervisor integration - gated on sample mp4 availability
 // =============================================================================
 
 /// Uniqueizes camera_id across tests sharing the singleton.
@@ -250,10 +250,10 @@ fn uniq(prefix: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervisor_add_and_health_via_test_api() {
     let Some(path) = sample_path() else {
-        eprintln!("skipping — sample mp4 missing");
+        eprintln!("skipping - sample mp4 missing");
         return;
     };
-    // Share the lock with reset-drain tests — otherwise a parallel drain
+    // Share the lock with reset-drain tests - otherwise a parallel drain
     // wipes our session before the health probe finishes.
     let _g = drain_mutex().lock().unwrap();
     let sup = tentaflow_core::addon::host_functions::camera::test_api::supervisor_for_tests()
@@ -374,7 +374,7 @@ async fn supervisor_snapshot_returns_rgb24_frame() {
 }
 
 // =============================================================================
-// Validator unit tests (Issue #3) — camera_id format + display_name + profile
+// Validator unit tests (Issue #3) - camera_id format + display_name + profile
 // =============================================================================
 
 #[test]
@@ -436,7 +436,7 @@ fn profile_valid_lowercase_alnum_dash_underscore() {
 }
 
 // =============================================================================
-// Supervisor singleton — init race + drain reset (Issue #5 + #6)
+// Supervisor singleton - init race + drain reset (Issue #5 + #6)
 // =============================================================================
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -469,7 +469,7 @@ fn drain_mutex() -> &'static std::sync::Mutex<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervisor_reset_drains_sessions_without_dropping_singleton() {
     let Some(path) = sample_path() else {
-        eprintln!("skipping — sample mp4 missing");
+        eprintln!("skipping - sample mp4 missing");
         return;
     };
     let _g = drain_mutex().lock().unwrap();
@@ -521,7 +521,7 @@ async fn supervisor_drain_is_idempotent() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn supervisor_add_then_soft_delete_then_reuse_id() {
     let Some(path) = sample_path() else {
-        eprintln!("skipping — sample mp4 missing");
+        eprintln!("skipping - sample mp4 missing");
         return;
     };
     let _g = drain_mutex().lock().unwrap();
@@ -593,7 +593,7 @@ async fn supervisor_rejects_missing_file_path_fakefile() {
         .await
         .unwrap_err();
     // Either FileNotFound (resolved by fakefile::resolve_file_url) or a
-    // downstream pipeline init error — both are valid "no orphan" outcomes
+    // downstream pipeline init error - both are valid "no orphan" outcomes
     // because the row is never inserted on failure under the Issue #7
     // reorder (supervisor first, DB second).
     assert!(
@@ -643,7 +643,7 @@ async fn supervisor_remove_closes_streaming_bus() {
     use tentaflow_core::services::streaming::{NextOutcome, StreamFilter, StreamMessage};
 
     let Some(path) = sample_path() else {
-        eprintln!("skipping — sample mp4 missing");
+        eprintln!("skipping - sample mp4 missing");
         return;
     };
     let _g = drain_mutex().lock().unwrap();

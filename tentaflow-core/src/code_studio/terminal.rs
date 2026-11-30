@@ -1,4 +1,4 @@
-// ===== File: code_studio/terminal.rs — the terminal's VT state lives on the server =====
+// ===== File: code_studio/terminal.rs - the terminal's VT state lives on the server =====
 //
 // The browser does not receive a byte stream. It receives a GRID OF CELLS with
 // a revision number, and sends keystrokes back. The VT100 machine runs here, on
@@ -25,7 +25,7 @@
 //
 // **Every shell start is an `exec` event.** `TerminalOpened` carries the argv
 // element by element so the redactor can replace a single element before the
-// event is written (§13.4) — a terminal is exactly where a person pastes a
+// event is written (§13.4) - a terminal is exactly where a person pastes a
 // token by mistake.
 //
 // **Output is scrubbed before it reaches a cell, and over LOGICAL lines.** A
@@ -37,7 +37,7 @@
 // Redacting row by row would not be redaction. At 80 columns an autowrapped
 // 40-character token is split across two `GridRow`s, and neither half is long
 // enough for the entropy rule to fire. The scrub therefore runs over the
-// LOGICAL line — a row plus every row it wrapped into — and masks the cells the
+// LOGICAL line - a row plus every row it wrapped into - and masks the cells the
 // span covers, in place, one mask character per original cell. Two consequences
 // were chosen deliberately:
 //
@@ -46,7 +46,7 @@
 //   everything after them.
 // * It runs inside `feed`, under the same lock every reader takes, so there is
 //   no revision in which a complete credential is visible to a snapshot. The
-//   alternative — holding output back until a separator arrives — would delay
+//   alternative - holding output back until a separator arrives - would delay
 //   the echo of every word being typed, which is not a terminal.
 //
 // A PEM block is the one credential that sits in no value position at all, so
@@ -55,7 +55,7 @@
 //
 // Defect D2 of §1.2 is fixed by the orphan record: a terminal writes its pid to
 // disk while it runs, so after a crash the next start finds it, kills it and
-// verifies it is gone. A process that is merely forgotten is not "closed" — and
+// verifies it is gone. A process that is merely forgotten is not "closed" - and
 // a pid is not an identity, so the record also carries what makes the process
 // THAT process, and a pid that has been recycled is never killed.
 
@@ -80,8 +80,8 @@ use super::exec::unix as backend;
 
 /// Windows has no backend in this build: a ConPTY needs `portable-pty`, which
 /// `tentaflow-core` does not link. Every entry point says so rather than
-/// returning a handle that would never produce output, and `pty_open` — the
-/// only way to obtain a handle — fails first, so nothing below it is reachable.
+/// returning a handle that would never produce output, and `pty_open` - the
+/// only way to obtain a handle - fails first, so nothing below it is reachable.
 #[cfg(not(unix))]
 mod backend {
     use std::io;
@@ -167,7 +167,7 @@ pub enum TerminalError {
 // ---------------------------------------------------------------------------
 
 /// A colour as the sequence expressed it. Resolving the palette is the
-/// renderer's job — storing an index keeps a theme change from rewriting
+/// renderer's job - storing an index keeps a theme change from rewriting
 /// scrollback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Color {
@@ -187,7 +187,7 @@ pub mod attrs {
     pub const STRIKE: u16 = 1 << 7;
 }
 
-/// One cell. `ch == '\0'` marks the second half of a double-width character —
+/// One cell. `ch == '\0'` marks the second half of a double-width character -
 /// a renderer skips it, and a copy of the line skips it too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
@@ -250,7 +250,7 @@ pub struct TerminalChanges {
 enum ParserState {
     Ground,
     Escape,
-    /// `ESC (`, `ESC )` … — a charset designation whose next byte is consumed.
+    /// `ESC (`, `ESC )` … - a charset designation whose next byte is consumed.
     EscapeIntermediate,
     Csi,
     /// A CSI with more parameters than are worth keeping; consumed to its end.
@@ -401,7 +401,7 @@ impl Vt {
     /// A row is treated as wrapped when its last cell is not blank, which is
     /// exactly the condition under which `print` wrapped. A line that happens to
     /// fill the last column and then ended is joined with the next one, which
-    /// can only widen what the scrubber looks at — never narrow it.
+    /// can only widen what the scrubber looks at - never narrow it.
     fn logical_line(&self, start: usize) -> (String, Vec<(usize, usize, usize)>, usize) {
         let screen = self.screen();
         let mut text = String::new();
@@ -435,7 +435,7 @@ impl Vt {
     ) -> bool {
         match redact::private_key_marker(text) {
             // The delimiters are not the secret, and keeping them is what makes
-            // the redaction readable — and what carries the state.
+            // the redaction readable - and what carries the state.
             Some(redact::PrivateKeyMarker::Begin) => return true,
             Some(redact::PrivateKeyMarker::End) => return false,
             None => {}
@@ -527,7 +527,7 @@ impl Vt {
         }
     }
 
-    /// A resize rewrites every row, so the whole screen is marked changed —
+    /// A resize rewrites every row, so the whole screen is marked changed -
     /// a client that diffs by row would otherwise keep a stale line width.
     pub fn resize(&mut self, rows: u16, cols: u16) {
         let rows = rows.clamp(1, MAX_ROWS) as usize;
@@ -1220,7 +1220,7 @@ fn extended_color(rest: &[u32]) -> (Option<Color>, usize) {
 }
 
 /// Cell width of a character. Two for the ranges that are double width in every
-/// terminal font; one for everything else, including combining marks — the grid
+/// terminal font; one for everything else, including combining marks - the grid
 /// holds one character per cell, so a mark takes a cell rather than merging
 /// into its neighbour.
 fn char_width(ch: char) -> usize {
@@ -1309,14 +1309,14 @@ struct OrphanRecord {
     terminal_id: String,
     session_id: String,
     pid: i32,
-    /// The argv that was SPAWNED, runtime wrapper included — not the shell argv
+    /// The argv that was SPAWNED, runtime wrapper included - not the shell argv
     /// of the audit event. This record exists to identify a process, and a
     /// `docker exec` prefix is part of what identifies it.
     argv: Vec<String>,
     started_at: String,
     /// What makes this pid THAT process: on Linux the kernel's own start-time
     /// stamp, elsewhere the start time and command line as `ps` reports them.
-    /// `None` means the platform could not tell us — and then nothing is killed.
+    /// `None` means the platform could not tell us - and then nothing is killed.
     #[serde(default)]
     identity: Option<String>,
 }
@@ -1395,7 +1395,7 @@ impl TerminalRegistry {
     /// the terminal cannot outlive or reshape the sandbox it was given.
     ///
     /// `plan` mode is refused here rather than hidden in the UI, and the caller
-    /// receives the `exec` event to journal — a terminal that started without
+    /// receives the `exec` event to journal - a terminal that started without
     /// leaving a trace would be the one execution path with no audit.
     pub fn pty_open(
         &self,
@@ -1466,8 +1466,8 @@ impl TerminalRegistry {
             },
         ) {
             // Without the record a crash would leave this shell running with
-            // nothing pointing at it — exactly the defect the record exists to
-            // prevent — so the terminal does not start at all.
+            // nothing pointing at it - exactly the defect the record exists to
+            // prevent - so the terminal does not start at all.
             backend::kill_and_reap(child.pid);
             backend::close(child.master);
             return Err(TerminalError::Other(e));
@@ -1542,7 +1542,7 @@ impl TerminalRegistry {
 
     /// Closes a terminal: the process group is killed and reaped, the master is
     /// closed and the on-disk record removed. `Reaped` is a fact here, not a
-    /// hope — the state is only set after the process is gone.
+    /// hope - the state is only set after the process is gone.
     pub fn pty_close(
         &self,
         handle: &PtyHandle,
@@ -1647,9 +1647,9 @@ impl TerminalRegistry {
                 match read_record(&path) {
                     Ok(orphan) => {
                         // A pid on its own is not an identity. If the process
-                        // that answers to it now is not the one we started —
+                        // that answers to it now is not the one we started -
                         // recycled pid, or a record whose platform could not
-                        // prove identity — it is left alone: killing a process
+                        // prove identity - it is left alone: killing a process
                         // GROUP by a stale pid takes somebody else's work with
                         // it, and after a reboot that is the normal case.
                         let live = process_identity(orphan.pid);
@@ -1857,7 +1857,7 @@ mod tests {
     #[test]
     fn a_credential_that_scrolled_off_the_screen_is_redacted_in_the_scrollback() {
         // Four rows, so the credential leaves the visible screen inside the very
-        // chunk that wrote it — the end-of-chunk pass never sees it again.
+        // chunk that wrote it - the end-of-chunk pass never sees it again.
         let mut vt = Vt::new(4, 80);
         let mut stream = format!("$ export GIT_TOKEN={PASTED}\r\n");
         for index in 0..20 {
@@ -2380,7 +2380,7 @@ mod tests {
                 argv: vec!["/bin/sh".into()],
                 started_at: chrono::Utc::now().to_rfc3339(),
                 // The record has to identify THIS process, or the reaper
-                // refuses to kill it — which is the whole point of the field.
+                // refuses to kill it - which is the whole point of the field.
                 identity: process_identity(pid),
             },
         )

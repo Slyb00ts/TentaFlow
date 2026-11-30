@@ -1,4 +1,4 @@
-// ===== File: model_profile/llama.rs — rodzina Llama i Mistral =====
+// ===== File: model_profile/llama.rs - rodzina Llama i Mistral =====
 use super::{ModelProfile, ProfileEntry};
 
 pub fn entries() -> Vec<ProfileEntry> {

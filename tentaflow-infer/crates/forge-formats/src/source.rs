@@ -1,15 +1,15 @@
-// ===== File: source.rs — where weights come from, before any device sees them =====
+// ===== File: source.rs - where weights come from, before any device sees them =====
 //
 // A checkpoint is a FILE LAYOUT, not a platform. GGUF, safetensors, NVFP4 and
 // MLX differ in how they name tensors, how they pack them and which quirks they
-// carry — and none of that has anything to do with whether the result will be
+// carry - and none of that has anything to do with whether the result will be
 // multiplied by CUDA or by Metal. So the contract that turns a file into host
 // bytes lives HERE, next to the parsers, and not inside one backend's loader.
 //
 // That placement is the point. It used to live inside forge-engine, which meant
 // the Metal path could not reach it and grew its own ad-hoc reader for exactly
 // one format. Two readers of the same files is how one of them silently misses
-// a quirk the other handles — the Q/K row order below being the obvious one.
+// a quirk the other handles - the Q/K row order below being the obvious one.
 
 use half::f16;
 
@@ -26,7 +26,7 @@ pub trait TensorSource {
     /// Czy zrodlo trzyma wiersze Q/K w ORYGINALNEJ, przeplatanej kolejnosci
     /// rodziny Llama. GGUF tak; HF permutuje je juz przy konwersji, zeby moc
     /// liczyc rotacja NeoX. Kernele RoPE silnika sa NeoX, wiec przestawiac
-    /// wiersze wolno TYLKO dla zrodel, ktore tego nie zrobily — inaczej
+    /// wiersze wolno TYLKO dla zrodel, ktore tego nie zrobily - inaczej
     /// permutacja zostaje nalozona dwa razy i model generuje smieci.
     fn stores_original_rope_order(&self) -> bool {
         false
@@ -46,7 +46,7 @@ pub trait TensorSource {
     }
     /// Wagi 4-bitowe afiniczne w postaci trzech tablic, gdy źródło potrafi je
     /// tak oddać BEZ konwersji. `None` znaczy „zapytaj przez `fetch` i przepisz
-    /// sam" — a nie „ten tensor nie jest afiniczny".
+    /// sam" - a nie „ten tensor nie jest afiniczny".
     ///
     /// Istnieje, bo MLX trzyma dokładnie tę postać natywnie, ze skalami w bf16.
     /// Przepuszczanie go przez format pośredni po to, żeby wszystko wyglądało
@@ -55,7 +55,7 @@ pub trait TensorSource {
         Ok(None)
     }
     /// Rozmiar tensora na dysku, bez jego wczytywania. `None`, gdy źródło nie
-    /// potrafi go podać — wtedy budżet rezydencji ekspertów jest nieznany.
+    /// potrafi go podać - wtedy budżet rezydencji ekspertów jest nieznany.
     fn byte_len(&self, name: &str) -> Option<usize>;
 }
 
@@ -141,7 +141,7 @@ fn fetch_deepseek_weight(st: &ShardedSafeTensors, name: &str) -> Result<Option<H
     // NAZWA skali, nie typ pakietu: NVFP4 ma `.weight_scale` (UE4M3 co 16) oraz
     // `.weight_scale_2`, MXFP4 ma `.scale` (E8M0 co 32). Kody e2m1 są w obu te
     // same, więc MXFP4 przeliczamy na układ NVFP4 i dalej idzie jedna ścieżka
-    // kerneli — przeliczenie jest dokładne, bo E8M0 to czysta potęga dwójki.
+    // kerneli - przeliczenie jest dokładne, bo E8M0 to czysta potęga dwójki.
     if matches!(info.dtype, DType::U8 | DType::I8) {
         let mx = crate::mxfp4::DeepseekMxFp4Names::for_weight(name)?;
         if st.tensor(&mx.scale).is_some() {
@@ -183,7 +183,7 @@ fn fetch_deepseek_weight(st: &ShardedSafeTensors, name: &str) -> Result<Option<H
 
     // Waga FP8 z kafelkową skalą E8M0: skala idzie na wiersze, a różnica
     // wykładników wtapia się w bajty E4M3. Zmierzony błąd wyjścia projekcji to
-    // 4,7e-7 przy jednym bajcie na wagę — wobec 5,4e-3 dla przekwantyzowania na
+    // 4,7e-7 przy jednym bajcie na wagę - wobec 5,4e-3 dla przekwantyzowania na
     // Q8_0 i 13,7 GiB dla materializacji do f16.
     if info.dtype == DType::F8E4M3 {
         let scale_name = format!("{base}.scale");
@@ -592,7 +592,7 @@ impl HostWeight {
             // NVFP4 compressed-tensors: wartości i skale osobno. Wiersze są
             // niezależne w obu (bloki biegną wzdłuż kolumn), więc ta sama
             // permutacja nałożona na oba daje ten sam wynik co dla formatów
-            // jednobuforowych — bez dekwantyzacji.
+            // jednobuforowych - bez dekwantyzacji.
             HostWeight::NvFp4 {
                 packed,
                 scales,

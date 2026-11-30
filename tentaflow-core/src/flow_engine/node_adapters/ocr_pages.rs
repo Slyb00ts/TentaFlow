@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/ocr_pages.rs
-// Opis: OcrPagesNodeAdapter — batch-owy wariant `ocr` dla gałęzi PDF bez
+// Opis: OcrPagesNodeAdapter - batch-owy wariant `ocr` dla gałęzi PDF bez
 //       fan-out. Wejście: Json{pages:[blob_refs]} z `pdf_rasterize`; wyjście:
 //       Json{pages:[{index,markdown}]} (tekst strony w reading-order jako
 //       markdown), wprost konsumowalne przez `document_merge`. Każdą stronę OCR

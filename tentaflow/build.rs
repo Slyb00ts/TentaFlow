@@ -9,7 +9,7 @@
 //        3. Wszystkie platformy: tentaflow-coding-agent-bridge (mostek CLI
 //           agentow) z `tentaflow-containers/agents/native/coding-agent-bridge/`.
 //           Laduje obok `tentaflow`, a services/deploy/managed_cli.rs bierze go
-//           stamtad przy instalacji silnika — wezel nie kompiluje mostka u siebie.
+//           stamtad przy instalacji silnika - wezel nie kompiluje mostka u siebie.
 // =============================================================================
 
 use std::path::PathBuf;
@@ -77,7 +77,7 @@ fn copy_zvec_dylib() {
 // whisper.cpp i llama.cpp NIE dziela juz statycznego ggml: whisper jest
 // izolowanym dylibem z prywatnym (ukrytym) ggml (patrz build-whisper-cpp.sh +
 // whisper-rs-sys/build.rs), wiec znikla potrzeba `--allow-multiple-definition`
-// (Linux) / `/FORCE:MULTIPLE` (MSVC) — symbole ggml_* whispera nie trafiaja juz
+// (Linux) / `/FORCE:MULTIPLE` (MSVC) - symbole ggml_* whispera nie trafiaja juz
 // do glownego linku binarki.
 fn set_platform_link_args() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
@@ -99,7 +99,7 @@ fn set_platform_link_args() {
             // Na macOS dylib zvec ma install name `@rpath/libzvec_c_api.dylib`,
             // wiec binarka potrzebuje absolutnego rpath do zwendorowanego katalogu
             // (analogicznie jak Linux). Rpath @loader_path/target_dir ustawia
-            // build_mlx_bridge — tu chodzi tylko o vendor zvec.
+            // build_mlx_bridge - tu chodzi tylko o vendor zvec.
             add_native_dynamic_rpath();
         }
         _ => {}
@@ -152,7 +152,7 @@ fn copy_native_dynamic_libs() {
         }
     };
 
-    // Usun stare wersjonowane libonnxruntime z targetu zanim skopiujemy aktualne —
+    // Usun stare wersjonowane libonnxruntime z targetu zanim skopiujemy aktualne -
     // po bumpie wersji (np. 1.22.0 -> 1.26.0) zostawalyby OBA pliki, a ort
     // load-dynamic (probe w supertonic.rs) wybralby niedeterministycznie stary.
     if let Ok(target_entries) = std::fs::read_dir(&target_dir) {
@@ -189,7 +189,7 @@ fn copy_native_dynamic_libs() {
 // binarki. whisper-rs-sys linkuje go dynamicznie i liczy na $ORIGIN w runtime,
 // a `copy_native_dynamic_libs` odtwarza tylko strukture katalogow lib-dynamic
 // (whisper-cpp/<variant>/...), wiec sam .so nie laduje plasko tam gdzie szuka
-// loader. Apple pomijamy — tam STT idzie przez MLX, whisper.cpp sie nie linkuje.
+// loader. Apple pomijamy - tam STT idzie przez MLX, whisper.cpp sie nie linkuje.
 fn copy_isolated_whisper_dylib() {
     let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" || target_os == "ios" {
@@ -327,7 +327,7 @@ fn build_mlx_bridge() {
         .unwrap_or(false);
     if !metal_ok {
         panic!(
-            "Brak Metal Toolchain — mlx-swift nie skompiluje kerneli GPU i kazdy \
+            "Brak Metal Toolchain - mlx-swift nie skompiluje kerneli GPU i kazdy \
              model MLX bedzie zwracal belkot. Zainstaluj komponent i przebuduj:\n\
              \n    xcodebuild -downloadComponent MetalToolchain\n\
              \nPotem wyczysc cache metalliba:\n\
@@ -365,7 +365,7 @@ fn build_mlx_bridge() {
             // fails, so inheriting xcodebuild's output loses the one thing
             // anyone needs here. Echo its tail as warnings instead.
             println!(
-                "cargo:warning=tentaflow: xcodebuild nieudane ({}) — Swift MLX bridge nie zbudowany",
+                "cargo:warning=tentaflow: xcodebuild nieudane ({}) - Swift MLX bridge nie zbudowany",
                 out.status
             );
             report_command_tail("xcodebuild", &out.stdout, &out.stderr);
@@ -391,7 +391,7 @@ fn build_mlx_bridge() {
     }
     if !metallib_bundle.exists() {
         println!(
-            "cargo:warning=tentaflow: brak {} — bez metallib MLX nie zadziala",
+            "cargo:warning=tentaflow: brak {} - bez metallib MLX nie zadziala",
             metallib_bundle.display()
         );
         return;
@@ -461,7 +461,7 @@ fn build_kokoro_bridge() {
     );
     println!("cargo:rerun-if-changed={}/Sources", package_dir.display());
 
-    // Zwendorowany MisakiSwift (zaleznosc lokalna KokoroBridge) — jego Resources
+    // Zwendorowany MisakiSwift (zaleznosc lokalna KokoroBridge) - jego Resources
     // (wagi BART us/gb_bart.safetensors + leksykony) trafiaja do bundla
     // MisakiSwift_MisakiSwift. Bez tej obserwacji zmiana wag nie wymusza rebuildu
     // i bundle zostaje nieaktualny (brak wag => Kokoro TTS crashuje na ang. OOV).
@@ -530,8 +530,8 @@ fn build_kokoro_bridge() {
         .arg(&dylib_dest)
         .status();
 
-    // KokoroBridge — w przeciwienstwie do MLXBridge (statyczny, samowystarczalny)
-    // — jest DYNAMICZNIE linkowany: dylib ma @rpath zaleznosci na MLX.framework,
+    // KokoroBridge - w przeciwienstwie do MLXBridge (statyczny, samowystarczalny)
+    // - jest DYNAMICZNIE linkowany: dylib ma @rpath zaleznosci na MLX.framework,
     // Cmlx, MLXNN, MisakiSwift, MLXUtilsLibrary, Numerics (bo MisakiSwift/
     // MLXUtilsLibrary deklaruja `type: .dynamic`). Bez dostarczenia tych
     // frameworkow + resource bundli (KokoroBridge_KokoroSwiftLocal, MisakiSwift,
@@ -593,7 +593,7 @@ fn build_kokoro_bridge() {
 //
 // Buduje binarke `tentaflow-meeting` z `tentaflow-containers/agents/native/teams-bot/`
 // i kopiuje obok glownej binarki tentaflow. Dzieki temu deploy.native runtime=binary
-// znajduje gotowa binarke przy starcie sesji bota — bez osobnego cargo build.
+// znajduje gotowa binarke przy starcie sesji bota - bez osobnego cargo build.
 //
 // Cache target-meeting-bot jest wspoldzielony miedzy profilami glownej binarki
 // i ma osobna blokade Cargo.
@@ -636,7 +636,7 @@ fn build_meeting_bot() {
 
     // Wymus rerun gdy dest_bin znika (np. po `cargo clean` parent crate'u
     // ale child target/ zostal). Bez tego cargo skipowal build.rs na podstawie
-    // rerun-if-changed na bot_dir/src — zmiany src nie bylo, wiec build.rs
+    // rerun-if-changed na bot_dir/src - zmiany src nie bylo, wiec build.rs
     // nie odpalal sie i tentaflow-meeting NIE byl kopiowany do
     // tentaflow/target/release/. Skutek: "Failed to start bot: brak binarki
     // tentaflow-meeting obok tentaflow ani w PATH".
@@ -647,7 +647,7 @@ fn build_meeting_bot() {
         .arg("tentaflow-meeting")
         // Bez `--locked` cargo rozwiazuje zaleznosci od nowa na czystej maszynie
         // (CI), wiec sidecar bral swiezo opublikowana wersje tranzytywnej paczki
-        // — jedna taka (tinyvec 1.13.0) nie kompilowala sie w ogole i wywalala
+        // - jedna taka (tinyvec 1.13.0) nie kompilowala sie w ogole i wywalala
         // caly release. Lock jest w repo i to on decyduje.
         .arg("--locked")
         .arg("--manifest-path")
@@ -663,14 +663,14 @@ fn build_meeting_bot() {
     // ktore stosuje sie do KAZDEGO wywolania cargo w obrebie repo (sub-cargo
     // tez znajduje ten config przez parent traversal). Bez explicit override
     // nested cargo build probowal zapisac do target_shared/, ale parent
-    // cargo trzymal exclusive file lock — deadlock (cargo wisi w 0% CPU).
+    // cargo trzymal exclusive file lock - deadlock (cargo wisi w 0% CPU).
     // env_remove("CARGO_TARGET_DIR") nie pomaga, bo .cargo/config.toml NIE
     // jest env var. Osobny target-meeting-bot omija wspolna blokade.
     let bot_target = manifest_dir.parent().unwrap().join("target-meeting-bot");
     cmd.env("CARGO_TARGET_DIR", &bot_target);
 
     // Wyjscie dziecka trzeba przechwycic: przy `status()` idzie ono na stderr
-    // build skryptu, ktory cargo pokazuje dopiero gdy sam build skrypt padnie —
+    // build skryptu, ktory cargo pokazuje dopiero gdy sam build skrypt padnie -
     // a ten tylko ostrzega. Bez tego jedynym sladem po nieudanym sidecarze byl
     // brak pliku na etapie pakowania, bez podania przyczyny.
     let output = cmd.output();
@@ -679,7 +679,7 @@ fn build_meeting_bot() {
         Ok(o) => {
             report_command_tail("tentaflow-meeting", &o.stdout, &o.stderr);
             panic!(
-                "tentaflow: cargo build tentaflow-meeting nieudane — patrz warningi wyzej. \
+                "tentaflow: cargo build tentaflow-meeting nieudane - patrz warningi wyzej. \
                  Binarka jest wymagana (bot spotkan i pakowanie release)."
             );
         }
@@ -692,7 +692,7 @@ fn build_meeting_bot() {
     let src_bin = inner_target.join(bin_name);
     if !src_bin.exists() {
         panic!(
-            "tentaflow: tentaflow-meeting zbudowany ale brak {} — sprawdz cargo build output",
+            "tentaflow: tentaflow-meeting zbudowany ale brak {} - sprawdz cargo build output",
             src_bin.display()
         );
     }
@@ -728,7 +728,7 @@ fn build_meeting_bot() {
 // budowania na maszynie docelowej.
 //
 // Cache target-coding-agent-bridge jest wspoldzielony miedzy profilami glownej
-// binarki i ma osobna blokade Cargo — ten sam powod co przy target-meeting-bot.
+// binarki i ma osobna blokade Cargo - ten sam powod co przy target-meeting-bot.
 fn build_coding_agent_bridge() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let bridge_dir = manifest_dir
@@ -799,7 +799,7 @@ fn build_coding_agent_bridge() {
         Ok(o) => {
             report_command_tail("tentaflow-coding-agent-bridge", &o.stdout, &o.stderr);
             panic!(
-                "tentaflow: cargo build tentaflow-coding-agent-bridge nieudane — patrz warningi \
+                "tentaflow: cargo build tentaflow-coding-agent-bridge nieudane - patrz warningi \
                  wyzej. Binarka jest wymagana (instalacja silnikow CLI agentow i pakowanie release)."
             );
         }
@@ -813,7 +813,7 @@ fn build_coding_agent_bridge() {
     let src_bin = bridge_target.join(&profile).join(bin_name);
     if !src_bin.exists() {
         panic!(
-            "tentaflow: tentaflow-coding-agent-bridge zbudowany ale brak {} — sprawdz cargo build output",
+            "tentaflow: tentaflow-coding-agent-bridge zbudowany ale brak {} - sprawdz cargo build output",
             src_bin.display()
         );
     }

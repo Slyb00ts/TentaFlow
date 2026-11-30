@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/storage_proxy/mod.rs — binary mesh proxy for central-only storage.
+// File: services/storage_proxy/mod.rs - binary mesh proxy for central-only storage.
 // =============================================================================
 
 mod client;

@@ -1,4 +1,4 @@
-# ===== File: build_attn_decode_split.mojo — isolated AOT build of the split flash-decode kernels =====
+# ===== File: build_attn_decode_split.mojo - isolated AOT build of the split flash-decode kernels =====
 # Usage: cd kernels/mojo && pixi run mojo build_attn_decode_split.mojo
 
 import std.os as os

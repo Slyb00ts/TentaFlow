@@ -1,4 +1,4 @@
-# EKS-A11 — ramię ANE w silniku: cache programów i tryb T256 (Apple M1, 16 GB)
+# EKS-A11 - ramię ANE w silniku: cache programów i tryb T256 (Apple M1, 16 GB)
 
 Dwa pytania po EKS-A10: (1) czy silnik naprawdę nie zapisuje skompilowanych
 programów ANE do cache (hipoteza z EKS-A10 §3: „cache zawiera tylko `model.milhash`,
@@ -17,11 +17,11 @@ termicznych przed ani po żadnym przebiegu (`pmset -g therm`).
 
 | pytanie | odpowiedź |
 |---|---|
-| **cache programów ANE w silniku** | **Działa, nic nie naprawiano.** Skompilowany program z wagami (`model.hwx`, 26,3 MiB `down` / 52,7 MiB `gate_up`) leży w systemowym cache `aned`: `/Library/Caches/com.apple.aned/25G83/ModelAssetsCache/<nazwa procesu>/<hash>/<hash>/model.hwx` (tylko root), a kernel mapuje go przy każdym ładowaniu (`AppleH11ANEInterface aneVnodeSecureLookup: Success … size: 27574272`). `~/Library/Caches/<proces>/com.apple.e5rt.e5bundlecache/` zawiera **w obu procesach** to samo: stub `H13G.e5` (2,4 KB) + `model.anehash` + `model.milhash`. 80 wpisów po 26/52 MiB (`weights/weights.bin`) w cache harnessu pochodzi z **jednego** przebiegu `MLModel.compileModel` z katalogu tymczasowego (21:18) — E5RT skopiował wagi, bo źródło miało zniknąć; pozostałe 400 bundle'i harnessu nie mają wag, tak samo jak silnik. Ładowanie w silniku: 80 modeli w 1,0–1,5 s (12–19 ms/model) = ciepły cache, nie rekompilacja (200–350 ms/model). Komunikat „must re-compile the E5 bundle” nie wystąpił (stdout, stderr, `log stream`). |
-| **T256 wobec GPU+CPU** | **Zysk.** 1024 tokeny: GPU+CPU 130,0 → GPU+CPU+ANE **179,8 tok/s (+38%)**; 512: 121,9 → **199,2 tok/s (+63%)**. Wariant domyślny (wszystkie T, T1024 dla 1024 tokenów): **36,3 tok/s** — thrashing pamięci (wired 8,5 GB, 218 tys. drobnych i 106 twardych błędów stron na prefill, swapins +20 GB w trakcie przebiegu). |
-| **gdzie idzie czas przy T256** | ANE nie jest wąskim gardłem: 320 predict × 6,4 ms = 2,0 s z 5,7 s prefillu 1024, czekanie w `join` 104 ms na cały prefill. Predict trwa 6,1–6,4 ms zamiast 4,4 ms z harnessu (współdzielona magistrala z GPU/CPU), ale i tak ANE stoi bezczynnie 64% czasu — udział ANE (share 0,6 FFN) można podnieść. |
+| **cache programów ANE w silniku** | **Działa, nic nie naprawiano.** Skompilowany program z wagami (`model.hwx`, 26,3 MiB `down` / 52,7 MiB `gate_up`) leży w systemowym cache `aned`: `/Library/Caches/com.apple.aned/25G83/ModelAssetsCache/<nazwa procesu>/<hash>/<hash>/model.hwx` (tylko root), a kernel mapuje go przy każdym ładowaniu (`AppleH11ANEInterface aneVnodeSecureLookup: Success … size: 27574272`). `~/Library/Caches/<proces>/com.apple.e5rt.e5bundlecache/` zawiera **w obu procesach** to samo: stub `H13G.e5` (2,4 KB) + `model.anehash` + `model.milhash`. 80 wpisów po 26/52 MiB (`weights/weights.bin`) w cache harnessu pochodzi z **jednego** przebiegu `MLModel.compileModel` z katalogu tymczasowego (21:18) - E5RT skopiował wagi, bo źródło miało zniknąć; pozostałe 400 bundle'i harnessu nie mają wag, tak samo jak silnik. Ładowanie w silniku: 80 modeli w 1,0–1,5 s (12–19 ms/model) = ciepły cache, nie rekompilacja (200–350 ms/model). Komunikat „must re-compile the E5 bundle” nie wystąpił (stdout, stderr, `log stream`). |
+| **T256 wobec GPU+CPU** | **Zysk.** 1024 tokeny: GPU+CPU 130,0 → GPU+CPU+ANE **179,8 tok/s (+38%)**; 512: 121,9 → **199,2 tok/s (+63%)**. Wariant domyślny (wszystkie T, T1024 dla 1024 tokenów): **36,3 tok/s** - thrashing pamięci (wired 8,5 GB, 218 tys. drobnych i 106 twardych błędów stron na prefill, swapins +20 GB w trakcie przebiegu). |
+| **gdzie idzie czas przy T256** | ANE nie jest wąskim gardłem: 320 predict × 6,4 ms = 2,0 s z 5,7 s prefillu 1024, czekanie w `join` 104 ms na cały prefill. Predict trwa 6,1–6,4 ms zamiast 4,4 ms z harnessu (współdzielona magistrala z GPU/CPU), ale i tak ANE stoi bezczynnie 64% czasu - udział ANE (share 0,6 FFN) można podnieść. |
 
-## 1. Cache programów ANE — co naprawdę jest gdzie
+## 1. Cache programów ANE - co naprawdę jest gdzie
 
 Metoda: `log stream --predicate 'process == "aned" OR subsystem CONTAINS "coreml" OR
 … OR eventMessage CONTAINS "E5"' --style compact` do pliku podczas
@@ -32,12 +32,12 @@ obu binarek; zawartość obu katalogów cache.
 | co | silnik (`cpu_share_prefill-0ba35e45b311095d`) | harness (`eks_a10_multi`) |
 |---|---|---|
 | podpis | adhoc, linker-signed, `Identifier=cpu_share_prefill-0ba35e45b311095d` | adhoc, linker-signed, `Identifier=eks_a10_multi` |
-| `~/Library/Caches/<proces>/com.apple.e5rt.e5bundlecache/25G83/` | 480 wpisów: 240 × `model.milhash` (64 B, wskazuje inny wpis w tym samym cache) + 240 × bundle (`H13G.e5` 2,4 KB, `T{256,512,1024}_ane/model.anehash` 129 B); **0 × `weights.bin`** | 640 wpisów, 480 bundle, **80 × `weights/weights.bin`** — wszystkie z 21:18 (przebieg `compileModel`); 400 bundle bez wag |
+| `~/Library/Caches/<proces>/com.apple.e5rt.e5bundlecache/25G83/` | 480 wpisów: 240 × `model.milhash` (64 B, wskazuje inny wpis w tym samym cache) + 240 × bundle (`H13G.e5` 2,4 KB, `T{256,512,1024}_ane/model.anehash` 129 B); **0 × `weights.bin`** | 640 wpisów, 480 bundle, **80 × `weights/weights.bin`** - wszystkie z 21:18 (przebieg `compileModel`); 400 bundle bez wag |
 | `log stream` przy ładowaniu 80 modeli | 56 (z 80, reszta „messages dropped") × `aneVnodeSecureLookup: Success … /Library/Caches/com.apple.aned/25G83/ModelAssetsCache/cpu_share_prefill-0ba35e45b311095d/…/model.hwx`, rozmiary 27 574 272 i 55 312 384 B | 29 × to samo, `ModelAssetsCache/eks_a10_multi/…` |
 | komunikaty E5RT / „re-compile” | 0 | 0 |
 | ładowanie 80 modeli | 997–1506 ms (T1024), 1270–1353 ms (T256) | 1,0–1,1 s (EKS-A10) |
 
-Wniosek: e5bundlecache nie jest miejscem, gdzie żyje program ANE — jest nim
+Wniosek: e5bundlecache nie jest miejscem, gdzie żyje program ANE - jest nim
 `ModelAssetsCache` demona `aned`, kluczowany **nazwą procesu**. To ma jedną
 konsekwencję dla binarek `cargo test`: każda zmiana hasha w nazwie binarki to
 jednorazowa rekompilacja 80 modeli (~20 s) i kolejne ~3 GB w katalogu roota
@@ -93,13 +93,13 @@ Bramka logitów `the_ane_share_keeps_the_logits` z `FORGE_ANE_SHAPES=256` (512 t
 | 1024 | domyślny | GPU+ANE | 80 / 80 | 13 859 ms | **173 ms** | 2311 ms | 24 252 ms | 155 788 / 3 | 0 / 0 |
 
 Odniesienie bez ANE: GPU 512 = 5063 ms (73 drobnych błędów stron), GPU+CPU 512 =
-4201 ms (41 361 — wątki CPU dotykają slotów), GPU 1024 = 10 250 ms (6), GPU+CPU
+4201 ms (41 361 - wątki CPU dotykają slotów), GPU 1024 = 10 250 ms (6), GPU+CPU
 1024 = 7879 ms (2475–42 251). Twardych błędów stron nie ma nigdzie poza wariantem
 domyślnym.
 
 Uwaga do wariantu domyślnego: przy trzech kształtach jest 240 funkcji na budżet
 120, więc każda zmiana długości promptu to 80 doładowań i 40–80 wypchnięć (1,9 s)
-— to nowa polityka „najmniejszy T na starcie” w połączeniu z pełnym zestawem.
+- to nowa polityka „najmniejszy T na starcie” w połączeniu z pełnym zestawem.
 Z `FORGE_ANE_SHAPES=256` wszystkie 80 funkcji siedzi w budżecie i doładowań nie ma.
 
 ## 5. Pamięć (vm_stat, MiB)
@@ -132,8 +132,8 @@ N=80): wired ponad ~8 GB przy 16 GB → każdy predict płaci błędami stron w 
    domyślny z T1024 pozostaje pułapką pamięciową.
 3. Czas przy T256 zjada GPU+CPU, nie ANE: ANE liczy 2,0 s z 5,7 s prefillu 1024
    (36% zajętości), czekanie w `join` to 104 ms. Predict jest 40% wolniejszy niż
-   w izolacji (6,4 wobec 4,4 ms) — współdzielona magistrala, nie strony (błędy
+   w izolacji (6,4 wobec 4,4 ms) - współdzielona magistrala, nie strony (błędy
    stron drobne 57 tys., ale to slot aktywacji dotykany przez CPU, tyle samo co
    GPU+CPU bez ANE). Następny krok to większy udział ANE (share > 0,6 albo
-   q/k/v/o), bo ma 64% wolnego czasu; drugi — sprawdzić, czy 4 sub-predicty można
+   q/k/v/o), bo ma 64% wolnego czasu; drugi - sprawdzić, czy 4 sub-predicty można
    wysyłać asynchronicznie, żeby ukryć koszt wywołania CoreML (ok. 1–2 ms z 6,4).

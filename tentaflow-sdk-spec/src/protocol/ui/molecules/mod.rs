@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/molecules/mod.rs — §2 Structured Molecules (0x0000-0x00FF)
+// File: protocol/ui/molecules/mod.rs - §2 Structured Molecules (0x0000-0x00FF)
 // Purpose: typed structs for the 12 structured molecules split per-group:
 //   - page.rs:     Header, PageHeader, SectionHeader
 //   - shell.rs:    AppShell, LoginShell, WizardShell
@@ -39,7 +39,7 @@ mod tests {
     use crate::protocol::value::Value;
 
     fn dummy_button(id: &str) -> Component {
-        // §6 0x0401 Button — chunk 1.8d will provide a typed Button; here we
+        // §6 0x0401 Button - chunk 1.8d will provide a typed Button; here we
         // just emit a Component with the Button tag for testing.
         Component {
             tag: 0x0401,
@@ -378,7 +378,7 @@ mod tests {
 
     #[test]
     fn toolbar_rejects_non_searchbox_in_search_slot() {
-        // ComponentRef<SearchBox> (0x0307) — provide a Fab (0x040C) instead.
+        // ComponentRef<SearchBox> (0x0307) - provide a Fab (0x040C) instead.
         let bad = Toolbar {
             search: Some(non_button("nope")), // 0x040C
             filters: vec![],
@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn stat_group_rejects_non_statcard() {
-        // ComponentRef<StatCard> (0x0208) — provide a Fab instead.
+        // ComponentRef<StatCard> (0x0208) - provide a Fab instead.
         let bad = StatGroup {
             stats: vec![non_button("nope")],
             columns: 2,

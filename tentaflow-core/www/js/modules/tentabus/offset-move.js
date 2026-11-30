@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/offset-move.js — "Przesuń miejsce czytania": the window that moves where a consumer reads one partition =====
+// ===== File: modules/tentabus/offset-move.js - "Przesuń miejsce czytania": the window that moves where a consumer reads one partition =====
 //
 // Every message of a partition has the next number. A consumer remembers the
 // number it reads next (`committed`): everything below it is read and
@@ -9,7 +9,7 @@
 // Server facts the window states (tentaflow-core/src/bus):
 //   - the four ways resolve on the server: the oldest message kept, the next
 //     number to be written, a number given here (refused outside the kept
-//     range), or the first message written at the chosen time or later —
+//     range), or the first message written at the chosen time or later -
 //     which the window looks up first (`OffsetForTimestampRequest`) so it can
 //     count exactly what the move does before anyone confirms;
 //   - a program of the consumer that is reading right now takes the new place
@@ -120,7 +120,7 @@ export function moveImpact({ group, place, target, paused, replicated, timeAfter
   })];
   // A time after every kept message resolves to the next number written:
   // the consumer then reads all new messages, also those written before
-  // that time — the card's "o tej godzinie lub później" does not hold.
+  // that time - the card's "o tej godzinie lub później" does not hold.
   if (timeAfterAll) lines.push(T('move.impact_time_after_all'));
   lines.push(T(paused ? 'move.impact_paused' : 'move.impact_live'));
   if (paused && replicated) lines.push(T('consumer.paused_copies'));
@@ -131,7 +131,7 @@ export function moveImpact({ group, place, target, paused, replicated, timeAfter
 /**
  * The "Zapisano" line: the number the server set and what waits in the
  * partition by the page's answer after the move. Not a count against the
- * place the window opened with — the consumer may have read on meanwhile.
+ * place the window opened with - the consumer may have read on meanwhile.
  */
 export function movedText({ partition, after, waiting }) {
   const p = fmtCount(partition);

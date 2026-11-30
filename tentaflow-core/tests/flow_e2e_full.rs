@@ -1,11 +1,11 @@
 // =============================================================================
-// File: tests/flow_e2e_full.rs — F1c-P5 chunk E end-to-end integration
+// File: tests/flow_e2e_full.rs - F1c-P5 chunk E end-to-end integration
 // =============================================================================
 //
 // Full production-shaped lifecycle for a flow-bearing addon:
 //
 //   1. Copy fixtures/test_flow_addon/* into a fresh tempdir.
-//   2. `addon::lifecycle::install(...)` — parses manifest.toml, compiles
+//   2. `addon::lifecycle::install(...)` - parses manifest.toml, compiles
 //      `flows/simple.flow.json`, lands the addon row, registers the
 //      CompiledFlow with the global registry.
 //   3. Build a minimal `AddonState` that carries the `flow.invoke` permission
@@ -89,7 +89,7 @@ fn install_with_unique_id(db: &DbPool, suffix: &str) -> (String, tempfile::TempD
     let tmp = stage_fixture();
     let addon_id = format!("{FIXTURE_ADDON_ID}-{suffix}");
     rewrite_addon_id(tmp.path(), &addon_id);
-    // Pre-clean — protect against leftover registry state from a prior run.
+    // Pre-clean - protect against leftover registry state from a prior run.
     registry::global().unregister_addon(&addon_id);
     lifecycle::install(tmp.path(), db).expect("install must succeed");
     (addon_id, tmp)
@@ -110,7 +110,7 @@ fn rewrite_addon_id(addon_dir: &Path, new_id: &str) {
 }
 
 // -----------------------------------------------------------------------------
-// AddonState fixture — mirrors tests/flow_host_functions.rs::make_state.
+// AddonState fixture - mirrors tests/flow_host_functions.rs::make_state.
 // -----------------------------------------------------------------------------
 
 fn make_state(db: DbPool, addon_id: &str, permissions: Vec<String>) -> AddonState {
@@ -382,7 +382,7 @@ async fn flow_e2e_audit_log_records_invocation_lifecycle() {
         "expected >=1 flow.invoke ok/B row, got {invoke_ok}"
     );
 
-    // Per-operator audit trails — Source emits at least start+completed,
+    // Per-operator audit trails - Source emits at least start+completed,
     // Threshold at least completed, Sink at least completed.
     let source_rows = count_audit_action(&db, &addon_id, "flow.op.source.%");
     assert!(
@@ -441,7 +441,7 @@ async fn flow_e2e_cross_addon_cannot_read_status() {
     );
 
     // B (different addon_id) holds the same permission but queries A's
-    // invocation — scheduler.status() filters by addon_id so this must
+    // invocation - scheduler.status() filters by addon_id so this must
     // surface NotFound at the dispatch layer.
     let state_b = make_state(
         db.clone(),

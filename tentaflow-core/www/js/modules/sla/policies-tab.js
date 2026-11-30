@@ -1,4 +1,4 @@
-// ===== File: modules/sla/policies-tab.js — Przepływy → "Polityki SLA": the list of policies and its row actions =====
+// ===== File: modules/sla/policies-tab.js - Przepływy → "Polityki SLA": the list of policies and its row actions =====
 //
 // Without `sla.manage` (`PolicyListResponse.canManage` false) the tab is a
 // read-only view: no "Nowa polityka" and no buttons in the rows. A policy that

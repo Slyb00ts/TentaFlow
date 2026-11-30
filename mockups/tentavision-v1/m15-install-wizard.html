@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Install TentaVision (M15)</title>
+<title>TentaFlow - Install TentaVision (M15)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -109,7 +109,7 @@
             <div class="big-ico"><svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg></div>
             <div style="flex:1">
               <h1>TentaVision <span class="chip">v0.1.0</span></h1>
-              <div class="sub">Analiza obrazu z kamer — ADR, anomalie zachowań, bagaż, atrybuty, re-id (D4 pod gate)</div>
+              <div class="sub">Analiza obrazu z kamer - ADR, anomalie zachowań, bagaż, atrybuty, re-id (D4 pod gate)</div>
               <div class="flex gap-sm mt-sm">
                 <span class="chip accent">application</span>
                 <span class="chip accent">service tick</span>
@@ -132,9 +132,9 @@
 
           <!-- Krok 3: Deklaracja aliasów AI -->
           <section class="section-card">
-            <h3 style="font-size:16px;text-transform:none;color:var(--text);letter-spacing:0;margin-bottom:6px">Krok 3 — Deklaracja aliasów AI</h3>
+            <h3 style="font-size:16px;text-transform:none;color:var(--text);letter-spacing:0;margin-bottom:6px">Krok 3 - Deklaracja aliasów AI</h3>
             <p class="section-sub">
-              TentaVision <strong>utworzy 6 wpisów</strong> w globalnej tabeli aliasów TentaFlow (<code class="mono">model_aliases</code>). Każdy alias ma sugerowany domyślny target z manifestu — możesz go zostawić lub wyczyścić. <strong>Konkretne przypisanie modeli, fallbacki i strategy konfigurujesz po instalacji</strong> w <strong>Serwisy → Aliasy</strong> (globalne UI TentaFlow). Tu tylko deklarujemy że aliasy mają zostać utworzone.
+              TentaVision <strong>utworzy 6 wpisów</strong> w globalnej tabeli aliasów TentaFlow (<code class="mono">model_aliases</code>). Każdy alias ma sugerowany domyślny target z manifestu - możesz go zostawić lub wyczyścić. <strong>Konkretne przypisanie modeli, fallbacki i strategy konfigurujesz po instalacji</strong> w <strong>Serwisy → Aliasy</strong> (globalne UI TentaFlow). Tu tylko deklarujemy że aliasy mają zostać utworzone.
             </p>
 
             <div class="alias-mapping">
@@ -172,7 +172,7 @@
                 <div class="alias-info">
                   <div class="name">tentavision-action</div>
                   <div class="desc">Klasyfikator akcji (D2) · methods: classify_window</div>
-                  <div class="meta">manifest suggested_default: <em>(pusty — auto_bind po deployu silnika)</em></div>
+                  <div class="meta">manifest suggested_default: <em>(pusty - auto_bind po deployu silnika)</em></div>
                 </div>
                 <div>
                   <span class="chip warning" style="margin-right:4px"><svg class="icon"><use href="#i-warning"/></svg>created with empty target</span>
@@ -245,7 +245,7 @@
             <summary class="text-sm fw-700" style="cursor:pointer;color:var(--text-2);padding:10px;background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius-sm)">Podgląd ukończonych kroków (Permissions + Storage)</summary>
 
             <section class="section-card mt-md">
-              <h3><svg class="icon"><use href="#i-shield"/></svg>Krok 1 — Permissions (ukończone)</h3>
+              <h3><svg class="icon"><use href="#i-shield"/></svg>Krok 1 - Permissions (ukończone)</h3>
               <p class="section-sub">Addon zażądał 14 uprawnień. Zaakceptowano wszystkie.</p>
               <div class="flex gap-sm wrap">
                 <span class="chip success"><svg class="icon"><use href="#i-check"/></svg>service.call <em>(medium)</em></span>
@@ -266,15 +266,15 @@
             </section>
 
             <section class="section-card">
-              <h3><svg class="icon"><use href="#i-database"/></svg>Krok 2 — Storage (ukończone)</h3>
+              <h3><svg class="icon"><use href="#i-database"/></svg>Krok 2 - Storage (ukończone)</h3>
               <p class="section-sub">Manifest deklaruje: KV + SQL (dwa backendy obsługiwane: SQLite, PostgreSQL). Wybrano:</p>
               <table class="tf-table" style="background:transparent;border:0">
                 <tbody>
-                  <tr><td class="text-2 text-sm">KV store</td><td><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>aktywny</span> — wspólna baza TentaFlow (limit 10k kluczy)</td></tr>
-                  <tr><td class="text-2 text-sm">SQL backend</td><td><span class="chip accent">SQLite</span> — per-addon plik <code class="mono text-xs">~/.tentaflow/addons/tentavision/data.db</code></td></tr>
-                  <tr><td class="text-2 text-sm">Dialect</td><td><span class="chip">ANSI</span> — przenośność, można migrować na PostgreSQL później</td></tr>
+                  <tr><td class="text-2 text-sm">KV store</td><td><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>aktywny</span> - wspólna baza TentaFlow (limit 10k kluczy)</td></tr>
+                  <tr><td class="text-2 text-sm">SQL backend</td><td><span class="chip accent">SQLite</span> - per-addon plik <code class="mono text-xs">~/.tentaflow/addons/tentavision/data.db</code></td></tr>
+                  <tr><td class="text-2 text-sm">Dialect</td><td><span class="chip">ANSI</span> - przenośność, można migrować na PostgreSQL później</td></tr>
                   <tr><td class="text-2 text-sm">Migrations</td><td>6 plików w <code class="mono text-xs">migrations/</code> · zostaną uruchomione po finalizacji</td></tr>
-                  <tr><td class="text-2 text-sm">Vector namespaces</td><td>4 namespaces: attributes, plates (B), faces, persons (C — locked)</td></tr>
+                  <tr><td class="text-2 text-sm">Vector namespaces</td><td>4 namespaces: attributes, plates (B), faces, persons (C - locked)</td></tr>
                   <tr><td class="text-2 text-sm">Encryption</td><td><span class="chip success">at-rest</span> (SQLCipher włączony)</td></tr>
                 </tbody>
               </table>
@@ -287,15 +287,15 @@
             <div class="flex col gap-sm">
               <div class="flex align-center gap-sm text-sm">
                 <span class="install-step" style="flex:0;padding:4px 8px;font-size:10px"><span class="num">4</span></span>
-                <strong>Flow templates</strong> — addon dostarcza 3 szablony (tv-realtime-adr, tv-alarm-enrich, tv-evidence-export). Świadomy import opt-in.
+                <strong>Flow templates</strong> - addon dostarcza 3 szablony (tv-realtime-adr, tv-alarm-enrich, tv-evidence-export). Świadomy import opt-in.
               </div>
               <div class="flex align-center gap-sm text-sm">
                 <span class="install-step" style="flex:0;padding:4px 8px;font-size:10px"><span class="num">5</span></span>
-                <strong>Profil prawny</strong> — wybór deployment context (Komercja prywatna / Transport publiczny / Lotnisko / Służby uprawnione). Determinuje dostępność gate D4.
+                <strong>Profil prawny</strong> - wybór deployment context (Komercja prywatna / Transport publiczny / Lotnisko / Służby uprawnione). Determinuje dostępność gate D4.
               </div>
               <div class="flex align-center gap-sm text-sm">
                 <span class="install-step" style="flex:0;padding:4px 8px;font-size:10px"><span class="num">6</span></span>
-                <strong>Pierwsza kamera</strong> — opcjonalne · można dodać teraz lub później przez M3 wizard.
+                <strong>Pierwsza kamera</strong> - opcjonalne · można dodać teraz lub później przez M3 wizard.
               </div>
             </div>
           </div>

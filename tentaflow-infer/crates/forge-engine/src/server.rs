@@ -1,4 +1,4 @@
-// ===== File: server.rs — engine service: request queue + iteration-level scheduler =====
+// ===== File: server.rs - engine service: request queue + iteration-level scheduler =====
 // The GPU worker owns the Model on a dedicated thread and interleaves active
 // sequences one token per iteration (continuous batching semantics; kernel-
 // level batching replaces the inner loop later without changing this API).
@@ -95,7 +95,7 @@ struct Submission {
 /// Cheap cloneable handle; the worker thread ends when all handles drop.
 ///
 /// `tx` jest w `Option`, żeby `Drop` mógł ROZŁĄCZYĆ kanał przed dołączeniem
-/// wątku — inaczej join czekałby na wątek, który nadal widzi żywego nadawcę.
+/// wątku - inaczej join czekałby na wątek, który nadal widzi żywego nadawcę.
 #[derive(Clone)]
 pub struct EngineHandle {
     tx: Option<mpsc::Sender<Submission>>,
@@ -378,7 +378,7 @@ fn parse_dense_prefill_batch(value: Option<&str>) -> Result<DensePrefillBatchMod
     }
 }
 
-/// Wymagania sprzetowe rownego dense prefillu — te same, ktore sprawdza
+/// Wymagania sprzetowe rownego dense prefillu - te same, ktore sprawdza
 /// `Kernels::dense_prefill_batch_capable`. O kompletnosc artefaktow pyta
 /// osobno `rollout_capable`, wiec producent nie ma tu nic do rzeczy.
 fn dense_prefill_auto_backend_capable(warp_size: u32, max_threads_per_block: u32) -> bool {
@@ -773,7 +773,7 @@ pub fn spawn_engine_batched(
         tracing::info!(batched_decode, "hybrydowy batch dekodowania");
         model.preflight_hybrid_state_slots(max_active)?;
         // Pula aktywacji nie zwalnia buforów, więc leniwy wzrost zostawiał w niej
-        // każdy poprzedni komplet — wymiar bierzemy raz, z najszerszego kawałka.
+        // każdy poprzedni komplet - wymiar bierzemy raz, z najszerszego kawałka.
         model.ensure_hybrid_prefill_capacity(prefill_chunk.min(MAX_PREFILL_CHUNK))?;
         if max_active >= 2 && spec.kind() == SpeculationKind::Off && model.hybrid_batch_capable() {
             model.ensure_batch(max_active)?;
@@ -894,9 +894,9 @@ fn worker<'t>(
             return;
         }
 
-        // Admission: KV projection — prompt + max_tokens must fit in pages
+        // Admission: KV projection - prompt + max_tokens must fit in pages
         // (the VRAM pool, or the tier-extended context window when tiering
-        // is on — a tiered sequence only needs its hot working set resident).
+        // is on - a tiered sequence only needs its hot working set resident).
         while active.len() < max_active {
             let reserved_pages = reserved_future_pages(&active, model.tier_enabled());
             let oldest_bypasses = waiting.front().map_or(0, |sub| sub.bypasses);
@@ -1054,7 +1054,7 @@ fn worker<'t>(
         // Cross-sequence tier balance: before the iteration touches the pool,
         // spill the globally coldest pages (across all active sequences) so
         // the upcoming prefill quanta and decode appends fit with the
-        // watermark reserve intact — one long-context request no longer
+        // watermark reserve intact - one long-context request no longer
         // stalls behind neighbors' cold history.
         if model.tier_enabled() {
             let page = model.kv.cfg.page_size;
@@ -1181,7 +1181,7 @@ fn worker<'t>(
         // One scheduler iteration. Prefilling sequences and any CPU-sampled
         // decode sequence advance individually (chunked prefill / one token);
         // every GPU-sampled decode sequence runs through ONE batched forward
-        // pass (`batch_gpu_decode`) — the continuous-batching throughput path.
+        // pass (`batch_gpu_decode`) - the continuous-batching throughput path.
         let has_live_decode = !hybrid_cold_staging
             && active
                 .iter()
@@ -1369,7 +1369,7 @@ fn emit_token(
             })
             .is_err()
     {
-        // Client hung up — cancel generation, free the slot.
+        // Client hung up - cancel generation, free the slot.
         a.dead = true;
         return Ok(StepOutcome::Finished);
     }
@@ -1643,7 +1643,7 @@ fn advance(
         PendingNext::Logits(mut logits) => match &mut a.sampler {
             SeqSampler::Cpu(s) => {
                 // Apply `logit_bias`, suppress EOS below `min_tokens`, then the
-                // grammar mask — every non-conforming token forbidden before
+                // grammar mask - every non-conforming token forbidden before
                 // selection so the sampled id always advances the constraints.
                 apply_logit_bias(&mut logits, &a.logit_bias);
                 suppress_eos(&mut logits, &a.eos_ids, a.generated.len(), a.min_tokens);
@@ -1736,7 +1736,7 @@ fn batch_gpu_decode(
         };
         match emit_token(a, next, None, metrics) {
             // A speculative sequence runs its own draft/verify step here and
-            // never joins the batched (or serial fallback) feed set — the n-gram
+            // never joins the batched (or serial fallback) feed set - the n-gram
             // path is a single-sequence latency win, disabled under batch load.
             Ok(StepOutcome::Continue) => match a.spec_kind {
                 SpeculationKind::HostProposer => speculative_step(model, a, metrics),
@@ -1793,7 +1793,7 @@ fn batch_gpu_decode(
         || model.kv.cfg.quant.is_rot()
         || (model.is_hybrid() && !hybrid_batch);
     // Mixed step: fold this decode step into the oldest pending sequence's
-    // prefill chunk — the decode rows ride the chunk's GEMMs, so a long
+    // prefill chunk - the decode rows ride the chunk's GEMMs, so a long
     // prompt costs the decoding sequences (almost) no ITL. Falls back to the
     // plain paths when the model or the chunk cannot take it.
     if let Some((pidx, quantum)) = mixed_prefill {
@@ -1813,7 +1813,7 @@ fn batch_gpu_decode(
     // single-stream and low-concurrency latency from regressing; the batched
     // path engages once the flat cost amortizes across enough sequences.
     // Rot i MoE bez grupowanych ekspertów utrzymują wiele aktywnych sekwencji,
-    // ale dekodują je pojedynczo — nie mają batchowego forwardu.
+    // ale dekodują je pojedynczo - nie mają batchowego forwardu.
     if (!hybrid_batch && feed_idx.len() < batch_min.max(2)) || serial_only {
         for &i in &feed_idx {
             serial_step(model, &mut active[i]);
@@ -1824,7 +1824,7 @@ fn batch_gpu_decode(
     if hybrid_batch {
         // Grupy zamiast par: mixery i tak są serialne per lane, ale norm, FFN i
         // głowa logitów płacą wtedy raz za odczyt wag zamiast raz na parę.
-        // Szerokość grupy musi trafiać w kernel — patrz `hybrid_group_size`.
+        // Szerokość grupy musi trafiać w kernel - patrz `hybrid_group_size`.
         let mut rest = feed_idx.as_slice();
         while rest.len() >= 2 {
             let take = model.hybrid_group_size(rest.len());
@@ -2015,7 +2015,7 @@ fn mixed_gpu_group(
     let pending = active[pidx].pending_prompt.len();
     let cap = quantum.min(MAX_PREFILL_CHUNK);
     // Wiersze decode liczą się do kwantu, ale skracanie go ma sens TYLKO wtedy,
-    // gdy prompt i tak nie zmieści się w jednym chunku — wtedy nie dokłada
+    // gdy prompt i tak nie zmieści się w jednym chunku - wtedy nie dokłada
     // granicy. Jeśli resztka promptu mieści się w kwancie, skrócenie wymusza
     // DODATKOWY chunk, czyli kolejne pełne przejście po wagach (~11 ms na
     // Bieliku) zamiast jednego kafla GEMM więcej (~6% jednego przejścia).
@@ -2058,7 +2058,7 @@ fn mixed_gpu_group(
     let final_chunk = pf.pending_prompt.is_empty();
     let final_params = if final_chunk {
         let SeqSampler::Gpu(g) = &mut pf.sampler else {
-            // CPU-sampled prompt needs host logits — not producible here;
+            // CPU-sampled prompt needs host logits - not producible here;
             // restore the chunk and let the serial path prefill it.
             for &token in chunk.iter().rev() {
                 pf.pending_prompt.push_front(token);
@@ -2221,14 +2221,14 @@ fn speculative_step(model: &mut Model, a: &mut ActiveSeq<'_>, metrics: &EngineMe
     // graphed single-token decode step is so cheap that a verify only pays off
     // when it can replace several of them. Verifying a short draft would lose
     // (its wasted rejections cost more than the few decodes it could save), so a
-    // draft below the gate falls back to the plain graphed step — this is what
+    // draft below the gate falls back to the plain graphed step - this is what
     // keeps ordinary prose (which only ever yields short coincidental drafts)
     // from regressing.
     if draft.len() < MIN_VERIFY_DRAFT.min(budget) {
         if let Some(s) = &mut a.spec {
             s.cancel_draft();
         }
-        // Short or absent draft — plain single-token greedy step (the
+        // Short or absent draft - plain single-token greedy step (the
         // `serial_step` path), then record the confirmed token in the history.
         let SeqSampler::Gpu(g) = &mut a.sampler else {
             unreachable!("spec sequences are GPU-sampled")
@@ -2269,7 +2269,7 @@ fn speculative_step(model: &mut Model, a: &mut ActiveSeq<'_>, metrics: &EngineMe
 
     // Emit accepted drafts as generated output, in order. A stop / eos / length
     // / hang-up here finishes the sequence (KV is already rolled back to the
-    // accepted prefix) — exactly what sequential decode would have produced.
+    // accepted prefix) - exactly what sequential decode would have produced.
     for &tok in &draft[..accepted] {
         match emit_token(a, tok, None, metrics) {
             Ok(StepOutcome::Continue) => {}

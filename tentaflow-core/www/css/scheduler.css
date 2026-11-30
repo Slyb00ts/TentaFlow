@@ -81,7 +81,7 @@
   color: var(--text-1);
 }
 
-/* Description sits on its own full-width line — in the narrow config column a
+/* Description sits on its own full-width line - in the narrow config column a
    shared grid row squeezed it to one word per line. */
 .scheduler-selected-action > span:last-child {
   flex: 1 1 100%;

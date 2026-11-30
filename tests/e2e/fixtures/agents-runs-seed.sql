@@ -43,7 +43,7 @@ VALUES
 
   ('aaaa0002-0000-4000-8000-000000000002', '11111111-1111-4111-8111-111111111111', NULL, NULL,
    '00000000-0000-4000-8000-000000000002', 'failed',
-   'Scenariusze API /orders — limit czasu narzędzia', NULL,
+   'Scenariusze API /orders - limit czasu narzędzia', NULL,
    'error:tool timeout', 2, 1900, '[]',
    datetime('now', '-3 hours'), datetime('now', '-3 hours', '+38 seconds'), datetime('now', '-3 hours')),
 
@@ -54,7 +54,7 @@ VALUES
    datetime('now', '-4 hours'), datetime('now', '-4 hours', '+12 seconds'), datetime('now', '-4 hours')),
 
   -- Seeded as `running`, but a run nobody supervises is closed as `interrupted`
-  -- by `reconcile_orphan_local_run` on the next boot — which is exactly the
+  -- by `reconcile_orphan_local_run` on the next boot - which is exactly the
   -- state the suite asserts on.
   ('aaaa0004-0000-4000-8000-000000000004', '11111111-1111-4111-8111-111111111111', NULL, NULL,
    '00000000-0000-4000-8000-000000000002', 'running',

@@ -1,4 +1,4 @@
-// ===== File: provider_accounts/credential_sync.rs — the two ends of a credential's travel =====
+// ===== File: provider_accounts/credential_sync.rs - the two ends of a credential's travel =====
 //
 // The mesh transport lives in `mesh/provider_credentials.rs` and the rules in
 // `repository.rs`. What is left is WHEN: a credential that has just been minted
@@ -23,7 +23,7 @@ use crate::provider_accounts::repository as store;
 /// Called right after a local credential write (a sign-in, a pasted API key, a
 /// rotation a bridge published). Spawned rather than awaited: the caller is
 /// answering a user, and fanning out to a peer whose connection is slow is not
-/// that user's business. A node with no mesh — the single-node install — simply
+/// that user's business. A node with no mesh - the single-node install - simply
 /// has nobody to tell.
 pub fn publish_to_fleet() {
     let Some(state) = crate::code_studio::remote_proxy::node_state() else {
@@ -33,7 +33,7 @@ pub fn publish_to_fleet() {
         return;
     };
     // The callers are synchronous functions inside async handlers, so a runtime
-    // is normally right there — but a credential write must never PANIC for
+    // is normally right there - but a credential write must never PANIC for
     // want of one, and a fleet that was not told now is told on the next
     // reconnect by the anti-entropy push.
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
@@ -49,7 +49,7 @@ pub fn publish_to_fleet() {
 /// credential was cleared for the whole organisation (the revocation mark on the
 /// account row), or this node was taken out of the account fleet (the flag on
 /// the runtime-node row). The store row goes and the bridge is told to drop the
-/// file it owns — a purge that left either half behind would leave a retired
+/// file it owns - a purge that left either half behind would leave a retired
 /// token in front of the next session.
 ///
 /// Every stale account is reached even when one of them fails. A bridge failure
@@ -128,7 +128,7 @@ pub async fn reconcile_local(db: &DbPool, node_id: &str) -> Result<usize> {
 /// Drops the bridge copy of an account that no longer exists here.
 ///
 /// The account's own row took its credential row with it through the FK
-/// cascade, so nothing in the store can name this file any more — which is
+/// cascade, so nothing in the store can name this file any more - which is
 /// precisely why it has to be dropped from where the deletion was observed
 /// rather than by the reconcile.
 pub fn spawn_account_drop(account_id: &str) {

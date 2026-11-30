@@ -1,4 +1,4 @@
-// ===== File: lib/sudo-dialog.js — the "type the node's sudo password to fix this" window shared by every screen that repairs a node =====
+// ===== File: lib/sudo-dialog.js - the "type the node's sudo password to fix this" window shared by every screen that repairs a node =====
 //
 // When a node is missing something only root can put right, the dashboard
 // fixes it instead of sending the operator to a terminal: it asks for the

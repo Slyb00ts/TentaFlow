@@ -5,7 +5,7 @@
 //       client's timer starts after the frame is encoded, so a transport stuck
 //       in `connect` left the page waiting forever, while a request that got as
 //       far as the socket timed out normally. The two paths are pinned here as
-//       one rule — every call through the shim ends — together with the two
+//       one rule - every call through the shim ends - together with the two
 //       failures that used to arrive as a bare TypeError from `encode[kind]`.
 //       The modules pull the wasm codec in at import time, so the functions
 //       under test are cut out of the real files and evaluated: the code tested
@@ -106,7 +106,7 @@ test('the deadline is the default when the caller names none', async () => {
     5,
     'a caller-supplied timeout was ignored',
   );
-  // Reading the options must not consume them — the client pops the same
+  // Reading the options must not consume them - the client pops the same
   // argument for its own timer.
   const args = [{}, { _isRequestOptions: true, timeoutMs: 5 }];
   requestedTimeout(args);

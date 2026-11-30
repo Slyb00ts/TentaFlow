@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-skeleton.js
-// Description: <tf-skeleton> — loading skeleton placeholder.
+// Description: <tf-skeleton> - loading skeleton placeholder.
 //   Attributes: variant (text|circle|rect), width, height, lines (for text).
 // =============================================================================
 

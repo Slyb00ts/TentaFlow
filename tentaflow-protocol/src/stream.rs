@@ -1,6 +1,6 @@
 // =============================================================================
 // File: stream.rs
-// Purpose: Binary stream pub/sub protocol — packed into a single
+// Purpose: Binary stream pub/sub protocol - packed into a single
 //          `MessageBody::StreamBody(StreamPayload)` slot so the whole live
 //          streaming surface burns one discriminant of the CBOR 0.8 256-variant
 //          budget (same pattern as `CameraAdminPayload` / `LegalAdminPayload`).
@@ -41,7 +41,7 @@ pub enum StreamPayload {
     CloseRequest(StreamCloseRequest),
     /// Server -> client. Terminal frame for the subscription. `reason` is one
     /// of the static strings `subscriber_lagged`, `source_unregistered`,
-    /// `client_request`, `internal_error` — callers match on the string.
+    /// `client_request`, `internal_error` - callers match on the string.
     Closed(StreamClosedPayload),
 }
 
@@ -50,7 +50,7 @@ pub struct StreamSubscribeRequest {
     /// Hub-registered stream id, e.g. `camera:<uuid>` for the camera tier.
     pub stream_id: String,
     /// `true` = wariant podglądu (transkod 720p/~1,5 Mbit/s) zamiast pełnej
-    /// jakości źródła — kafelki Live view są małe, więc pełny strumień 1080p
+    /// jakości źródła - kafelki Live view są małe, więc pełny strumień 1080p
     /// marnuje pasmo WAN i głodzi WebSocket detekcji na tym samym łączu.
     /// `serde(default)` = `false` (pełna jakość), kompatybilne wstecz ze
     /// starszymi klientami, które pola nie wysyłają. Wariant dotyczy tylko
@@ -66,7 +66,7 @@ pub struct StreamSubscribeResponse {
     pub mime_type: String,
     /// `true` when the next `Frame` will carry `is_init = true`.
     pub has_init_segment: bool,
-    /// Base PTS of the media timeline (nanoseconds) for fMP4 camera streams —
+    /// Base PTS of the media timeline (nanoseconds) for fMP4 camera streams -
     /// the offset the client subtracts from each detection's `pts_ns` to anchor
     /// the overlay on the exact video frame. `None` for streams with no shared
     /// clock with detections (LiDAR, audio, relay).
@@ -81,7 +81,7 @@ pub struct StreamFramePayload {
     pub is_init: bool,
     /// `serde_bytes` so ciborium emits a CBOR byte string (one bulk copy) instead of
     /// a CBOR array-of-integers. Plain `Vec<u8>` via serde encodes each byte as a
-    /// separate CBOR item (~100ns/byte en+decode) — for a ~300KB LiDAR frame / fMP4
+    /// separate CBOR item (~100ns/byte en+decode) - for a ~300KB LiDAR frame / fMP4
     /// chunk that was the dominant push-path latency. Byte string = length-prefixed
     /// bulk on both server encode and wasm decode.
     #[serde(with = "serde_bytes")]

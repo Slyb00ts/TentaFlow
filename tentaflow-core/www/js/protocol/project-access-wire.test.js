@@ -1,4 +1,4 @@
-// ============ File: protocol/project-access-wire.test.js — project access through the actual Wasm codec ============
+// ============ File: protocol/project-access-wire.test.js - project access through the actual Wasm codec ============
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

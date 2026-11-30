@@ -2,7 +2,7 @@
   - generic [ref=f2e3]:
     - generic [ref=f2e4]: G01
     - heading "Szczegóły agenta · Konfiguracja" [level=2] [ref=f2e5]
-    - generic [ref=f2e6]: "Kopia ekranu agenci-20260822/A02 — zmienia się WYŁĄCZNIE sekcja „Model i generowanie”: wybór Model LLM / Aplikacja CLI oraz konto globalne albo konto użytkownika. Reszta konfiguracji agenta bez zmian."
+    - generic [ref=f2e6]: "Kopia ekranu agenci-20260822/A02 - zmienia się WYŁĄCZNIE sekcja „Model i generowanie”: wybór Model LLM / Aplikacja CLI oraz konto globalne albo konto użytkownika. Reszta konfiguracji agenta bez zmian."
   - generic [ref=f2e8]:
     - complementary [ref=f2e9]:
       - generic [ref=f2e10]: TentaFlow
@@ -75,7 +75,7 @@
       - generic [ref=f2e128]:
         - heading "Prompt systemowy" [level=3] [ref=f2e129]
         - generic [ref=f2e131]:
-          - textbox [ref=f2e132]: "Jesteś generatorem przypadków testowych dla zespołu QA. Zasady: 1. Analizuj przekazane wymagania sekcja po sekcji; dla każdej ścieżki biznesowej zaproponuj przypadki pozytywne, negatywne i brzegowe. 2. Zanim napiszesz scenariusze, sprawdź wiedzę projektu (project_search) — istniejące przypadki pomijaj, duplikaty oznaczaj. 3. Gdy wymaganie jest niejednoznaczne, zadaj pytanie użytkownikowi (ask_user) zamiast zgadywać. 4. Każdy przypadek zapisuj przez project_case_save — jeden przypadek = jedno wywołanie. 5. Język przypadków: {{jezyk}}. Format: kroki akcja/oczekiwany rezultat."
+          - textbox [ref=f2e132]: "Jesteś generatorem przypadków testowych dla zespołu QA. Zasady: 1. Analizuj przekazane wymagania sekcja po sekcji; dla każdej ścieżki biznesowej zaproponuj przypadki pozytywne, negatywne i brzegowe. 2. Zanim napiszesz scenariusze, sprawdź wiedzę projektu (project_search) - istniejące przypadki pomijaj, duplikaty oznaczaj. 3. Gdy wymaganie jest niejednoznaczne, zadaj pytanie użytkownikowi (ask_user) zamiast zgadywać. 4. Każdy przypadek zapisuj przez project_case_save - jeden przypadek = jedno wywołanie. 5. Język przypadków: {{jezyk}}. Format: kroki akcja/oczekiwany rezultat."
           - generic [ref=f2e133]:
             - generic [ref=f2e134]: 682 znaki · ok. 170 tokenów
             - generic [ref=f2e135]: "{{jezyk}}"
@@ -110,7 +110,7 @@
               - option "standard" [selected]
               - option "minimal"
               - option "maximal"
-            - generic [ref=f2e162]: Temperatura nie dotyczy aplikacji CLI — pole ukryte.
+            - generic [ref=f2e162]: Temperatura nie dotyczy aplikacji CLI - pole ukryte.
         - generic [ref=f2e163]:
           - generic [ref=f2e164]: Konto
           - generic [ref=f2e165]:
@@ -118,10 +118,10 @@
               - heading "Konto globalne" [level=4] [ref=f2e167]:
                 - generic [ref=f2e168] [cursor=pointer]
                 - text: Konto globalne
-              - paragraph [ref=f2e169]: Zawsze to samo, wskazane konto organizacji — niezależnie od tego, kto prowadzi sesję.
+              - paragraph [ref=f2e169]: Zawsze to samo, wskazane konto organizacji - niezależnie od tego, kto prowadzi sesję.
               - combobox [disabled] [ref=f2e170]:
-                - option "Claude Code — firma (zespol@euvic.pl)" [selected]
-                - option "Claude Code — klucz API (CI)"
+                - option "Claude Code - firma (zespol@euvic.pl)" [selected]
+                - option "Claude Code - klucz API (CI)"
             - generic [ref=f2e171]:
               - heading "Konto użytkownika" [level=4] [ref=f2e172]:
                 - generic [ref=f2e173] [cursor=pointer]

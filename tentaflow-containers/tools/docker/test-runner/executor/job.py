@@ -1,8 +1,8 @@
 # =============================================================================
-# File: executor/job.py — in-memory job manager: item queue with bounded
+# File: executor/job.py - in-memory job manager: item queue with bounded
 # parallelism, per-item timeouts, process-group cancel, artifact collection
 # and thread-safe status snapshots. The environment secret lives ONLY in this
-# process's memory and in the env of spawned test subprocesses — it is never
+# process's memory and in the env of spawned test subprocesses - it is never
 # written to disk or logged.
 # =============================================================================
 
@@ -200,7 +200,7 @@ class JobManager:
         self.jobs: Dict[str, Job] = {}
         self.lock = threading.Lock()
         # Jobs are memory-resident only, so directories left by a previous
-        # process are unreachable garbage — start from a clean root.
+        # process are unreachable garbage - start from a clean root.
         shutil.rmtree(self.work_root, ignore_errors=True)
         self.work_root.mkdir(parents=True, exist_ok=True)
 
@@ -407,7 +407,7 @@ class JobManager:
         environment = job.environment
         env = os.environ.copy()
         # Inherited pytest options could change collection semantics for the
-        # untrusted scripts — drop them for deterministic runs.
+        # untrusted scripts - drop them for deterministic runs.
         env.pop("PYTEST_ADDOPTS", None)
         existing_pythonpath = env.get("PYTHONPATH", "")
         pythonpath = str(self.bundle_dir)
@@ -424,7 +424,7 @@ class JobManager:
                 "TF_ARTIFACTS_DIR": str(artifacts_dir),
             }
         )
-        # Unit items are fully offline — they get neither network nor secret.
+        # Unit items are fully offline - they get neither network nor secret.
         if item.kind == "unit":
             env["TF_NET_BLOCK_ALL"] = "1"
             env.pop("TF_SECRET", None)
@@ -463,7 +463,7 @@ class JobManager:
                 **popen_kwargs,
             )
             with job.lock:
-                # Cancel may have raced with the spawn — kill immediately.
+                # Cancel may have raced with the spawn - kill immediately.
                 if job.cancel_event.is_set():
                     _kill_proc_tree(proc)
                 job.procs[item_id] = proc

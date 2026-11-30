@@ -23,7 +23,7 @@ function renderedElasticCard(array) {
 }
 
 const GiB = 1024 ** 3;
-// `name` is the SLOT and `device` the by-uuid path the node mounts — the
+// `name` is the SLOT and `device` the by-uuid path the node mounts - the
 // production shapes (`db.rs` `elastic_arrays`). `diskName` is the kernel name
 // the node looked up in its inventory, and the only one the screen may show.
 const BY_UUID = '/dev/disk/by-uuid/2a7f1c30-9e64-4b8d-a5f2-71c3e806d914';
@@ -57,7 +57,7 @@ test('the union\'s create policy reads in words, not as the mergerfs code', asyn
 
 // n05 M9: the card names the bytes waiting on the cache outside parity (the
 // node's figure, only when non-zero) as a warning chip in its head, and the
-// mover as n11 states it — and a later paint patches the chip in place.
+// mover as n11 states it - and a later paint patches the chip in place.
 test('the n05 card carries the cache-without-parity chip and the mover row from the node\'s figures', () => {
   const cache = { ...disk, diskId: 'serial-c', name: 'c1', diskName: 'nvme0n1', role: 'cache' };
   const withCache = (bytes) => array({ cacheDisks: [cache], protection: { status: 'protected', faultTolerance: 1, cacheUnprotectedBytes: bytes, protectedAsOf: '2026-09-07 12:00:00' }, mover: {} });
@@ -66,7 +66,7 @@ test('the n05 card carries the cache-without-parity chip and the mover row from 
   assert.ok(chip, 'the chip is there');
   assert.equal(chip.getAttribute('label'), `${fmtOptionalBytes(18 * GiB)} na cache bez parity`);
   assert.equal(chip.getAttribute('status'), 'warn');
-  assert.equal(card.querySelector('[data-f="mover"]').textContent, 'bez ograniczeń — automatycznie');
+  assert.equal(card.querySelector('[data-f="mover"]').textContent, 'bez ograniczeń - automatycznie');
   paintElasticCard(card, withCache(20 * GiB));
   assert.ok(card.querySelector('[data-slot="cache-waiting"] tf-chip') === chip, 'patched in place');
   paintElasticCard(card, withCache(0));
@@ -75,9 +75,9 @@ test('the n05 card carries the cache-without-parity chip and the mover row from 
 });
 
 test('null nie staje się zerem, zaś zmierzone zero pozostaje 0 B', () => {
-  assert.equal(fmtOptionalBytes(null), '—');
-  assert.equal(fmtOptionalBytes(undefined), '—');
-  assert.equal(fmtOptionalBytes(NaN), '—');
+  assert.equal(fmtOptionalBytes(null), '-');
+  assert.equal(fmtOptionalBytes(undefined), '-');
+  assert.equal(fmtOptionalBytes(NaN), '-');
   assert.equal(fmtOptionalBytes(0), '0 B');
   assert.equal(elasticCapacity(array({ usableBytes: null })).free, null);
   assert.equal(elasticCapacity(array()).free, 31 * GiB);
@@ -134,8 +134,8 @@ test('detal ma prawdziwe role, ścieżki, null ochrony oraz działający link dy
   assert.doesNotMatch(body.textContent, /by-uuid|2a7f1c30/);
   assert.equal(cells[0].querySelector('.dc-name [title]').getAttribute('title'), `${BY_UUID} · /mnt/tentanas-branches/media/data/d1`);
   assert.equal(cells[0].querySelector('.disk-kind').textContent, 'HDD');
-  assert.match(body.textContent, /Nowe dane poza sync—/);
-  assert.match(body.textContent, /Błędy parity—/);
+  assert.match(body.textContent, /Nowe dane poza sync-/);
+  assert.match(body.textContent, /Błędy parity-/);
   assert.equal(body.querySelectorAll('.kpi tf-stat-card').length, 4);
   assert.match(body.querySelector('.kpi').textContent, /Cache/);
   assert.equal(body.querySelector('[data-act="restore"]'), null);
@@ -262,7 +262,7 @@ test('zmiana noda podczas sudo nie wysyła starej mutacji; spóźniony Get nie o
 // kernel name or number (never the slot), and keep the English as the
 // tooltip; a poll that brings a new state patches the same line.
 test('the array state is worded from its codes on the card and the pane, the English only in the tooltip', async () => {
-  const english = 'data disk #1, data disk sdh are present and not mounted yet — the next reconcile mounts them and then the union';
+  const english = 'data disk #1, data disk sdh are present and not mounted yet - the next reconcile mounts them and then the union';
   const pending = array({
     state: 'pending',
     stateDetail: english,
@@ -281,7 +281,7 @@ test('the array state is worded from its codes on the card and the pane, the Eng
     assert.equal(line.getAttribute('title'), english);
     current = array({
       state: 'error',
-      stateDetail: 'data disk sdh is not on this node — the union stays down',
+      stateDetail: 'data disk sdh is not on this node - the union stays down',
       stateReasons: [{ code: 'branches_gone', params: { data: 'sdh', union: 'down' } }],
     });
     await poll();
@@ -291,7 +291,7 @@ test('the array state is worded from its codes on the card and the pane, the Eng
     // reader's language, with the sentence as its tooltip.
     current = array({ state: 'disabled', enabled: false, stateDetail: 'switched off by the import: the cache disk is not on this node' });
     await poll();
-    assert.equal(line.textContent, 'Węzeł opisał stan tej macierzy tylko własnymi słowami — szczegóły w podpowiedzi.');
+    assert.equal(line.textContent, 'Węzeł opisał stan tej macierzy tylko własnymi słowami - szczegóły w podpowiedzi.');
     assert.equal(line.getAttribute('title'), 'switched off by the import: the cache disk is not on this node');
   } finally {
     screen.dispose();
@@ -307,7 +307,7 @@ test('a stored array sentence is worded from its code, and an uncoded one never 
     state: 'needs_attention', stateDetail: wwn,
     stateReasons: [{ code: 'operation_failed', params: { operation: 'create' } }],
   })).querySelector('.pc-reason');
-  assert.equal(failed.textContent, 'Operacja „Tworzenie Elastic Array” nie powiodła się — szczegóły w podpowiedzi.');
+  assert.equal(failed.textContent, 'Operacja „Tworzenie Elastic Array” nie powiodła się - szczegóły w podpowiedzi.');
   assert.doesNotMatch(failed.getAttribute('title'), /wwn-0x5000/);
   assert.match(failed.getAttribute('title'), /^mkfs\.xfs failed on /);
   const lost = renderedElasticCard(array({
@@ -316,9 +316,9 @@ test('a stored array sentence is worded from its code, and an uncoded one never 
   })).querySelector('.pc-reason');
   assert.match(lost.textContent, /^Węzeł stracił nadzór nad operacją tej macierzy/);
   const unknownOp = renderedElasticCard(array({ state: 'needs_attention', stateDetail: 'x', stateReasons: [{ code: 'operation_failed', params: { operation: 'replace_disk' } }] })).querySelector('.pc-reason');
-  assert.equal(unknownOp.textContent, 'Operacja na tej macierzy nie powiodła się — szczegóły w podpowiedzi.');
+  assert.equal(unknownOp.textContent, 'Operacja na tej macierzy nie powiodła się - szczegóły w podpowiedzi.');
   const old = renderedElasticCard(array({ state: 'needs_attention', stateDetail: wwn })).querySelector('.pc-reason');
-  assert.equal(old.textContent, 'Węzeł opisał stan tej macierzy tylko własnymi słowami — szczegóły w podpowiedzi.', 'an uncoded stored sentence is said generically');
+  assert.equal(old.textContent, 'Węzeł opisał stan tej macierzy tylko własnymi słowami - szczegóły w podpowiedzi.', 'an uncoded stored sentence is said generically');
   assert.doesNotMatch(old.getAttribute('title'), /wwn-0x5000/, 'and its tooltip goes through the id filter');
   assert.match(old.getAttribute('title'), /^mkfs\.xfs failed on /);
 });
@@ -439,11 +439,11 @@ test('odmowa dirty pozostaje niewykonanym scrub bez zer i nie zmienia ostatniego
   await screen.jobLogs[0].onFinish({ jobId: 'refused', status: 'failed' });
   const history = body.querySelector('.nas-snapraid-history');
   assert.equal(history.querySelector('tf-chip').getAttribute('label'), 'Nie wykonano');
-  assert.match(history.textContent, /— \/ — \/ —/);
-  assert.match(history.textContent, /Kod procesu—/);
+  assert.match(history.textContent, /- \/ - \/ -/);
+  assert.match(history.textContent, /Kod procesu-/);
   assert.equal(history.querySelector('img'), null);
   assert.equal(body.querySelector('[data-act="sync"]').hasAttribute('disabled'), false);
-  assert.match(body.querySelector('.nas-snapraid > .stat-rows').textContent, /Ostatni zakończony scrub—/);
+  assert.match(body.querySelector('.nas-snapraid > .stat-rows').textContent, /Ostatni zakończony scrub-/);
   assert.equal(value.protection.protectedAsOf, '2026-09-07 12:00:00');
   assert.equal(body.querySelector('.kpi tf-stat-card:nth-child(2)').getAttribute('value'), 'Nie zmierzono');
   screen.dispose();
@@ -520,7 +520,7 @@ test('Restore nie obchodzi rozpoczętej maintenance, lecz samo Refused nie bloku
 
 // A Sync or a Scrub a reboot cut off is INTERRUPTED: the node closes it and
 // marks parity out of date, and the next Sync is what settles it. It is not a
-// failure, and it is no evidence for a repair — `snapraid fix` over a disk in
+// failure, and it is no evidence for a repair - `snapraid fix` over a disk in
 // use reverts what users changed since the last Sync.
 test('przerwany sync nie jest błędem ani powodem naprawy', async () => {
   for (const kind of ['sync', 'scrub']) {
@@ -541,7 +541,7 @@ test('a failed run whose detail is a coded error reads as its words in the histo
   const { screen, body } = await mount(array({ state: 'needs_attention', snapraid: { history: [{ kind: 'sync', outcome: 'needs_attention', detail }] } }));
   const text = body.querySelector('.nas-snapraid-history').textContent;
   assert.doesNotMatch(text, /refusal:/);
-  assert.match(text, /Nie udało się potwierdzić wyniku przebiegu, więc macierz wymaga uwagi — The SnapRAID result was not confirmed/);
+  assert.match(text, /Nie udało się potwierdzić wyniku przebiegu, więc macierz wymaga uwagi - The SnapRAID result was not confirmed/);
   screen.dispose();
 });
 
@@ -584,7 +584,7 @@ test('panel movera pokazuje reguły i sprzężony sync, a niezmierzone liczniki 
   assert.match(moverRow(panel, 'Ostatni przebieg').textContent, /42 GiB/);
   assert.match(moverRow(panel, 'Ostatni przebieg').textContent, /sync OK/);
   assert.match(moverRow(panel, 'Przeniesiono').textContent, /42 GiB · 7/);
-  // countsKnown:false — the skipped half was never walked and must not read 0.
+  // countsKnown:false - the skipped half was never walked and must not read 0.
   const skipped = moverRow(panel, 'Pominięto');
   assert.match(skipped.textContent, /nie zmierzono/);
   assert.doesNotMatch(skipped.textContent, /0/);
@@ -628,7 +628,7 @@ test('sekcja przenoszenia nazywa się tym, co robi, i tłumaczy regułę własny
   const explain = panel.querySelector('.nas-mover-explain');
   assert.match(explain.textContent, /Nowe pliki trafiają najpierw na dysk cache/);
   assert.match(explain.textContent, /Node sam przenosi/);
-  // 7200 s and cacheMinFreePct 20 — the same numbers as the rules row, and the
+  // 7200 s and cacheMinFreePct 20 - the same numbers as the rules row, and the
   // cache half is the FILL level, not the free one.
   assert.match(explain.textContent, /starszy niż 2 h/);
   assert.match(explain.textContent, /cache przekroczy 80%/);
@@ -647,7 +647,7 @@ test('bez przebiegu i bez ustawień mover pokazuje kreski, nie zera', async () =
   const { screen, body } = await mount(array({ cacheDisks: [cacheDisk] }));
   const panel = body.querySelector('.nas-mover');
   for (const label of ['Reguły', 'Ostatni przebieg', 'Przeniesiono', 'Pominięto']) {
-    assert.match(moverRow(panel, label).textContent, /—/, label);
+    assert.match(moverRow(panel, label).textContent, /-/, label);
     assert.doesNotMatch(moverRow(panel, label).textContent, /0 B/, label);
   }
   assert.match(panel.querySelector('.mover-hist').textContent, /Brak zarejestrowanych przebiegów/);
@@ -725,7 +725,7 @@ test('nierozwiązana operacja blokuje mover i mówi dlaczego, zamiast zgłaszać
 });
 
 // When every unresolved operation is a mover run, the next mover run is what
-// settles it — and once the node stops retrying on its own, an admin's run is
+// settles it - and once the node stops retrying on its own, an admin's run is
 // the only way on. The button is offered, on an array that needs attention too.
 test('mover rozstrzygający wcześniejsze przebiegi jest dostępny mimo nierozwiązanej operacji', async () => {
   for (const state of ['active', 'needs_attention']) {
@@ -741,7 +741,7 @@ test('mover rozstrzygający wcześniejsze przebiegi jest dostępny mimo nierozwi
 test('nieskonfigurowany mover nie przedstawia domyślnych liczb jako ustawień', async () => {
   const unset = await mount(moverArray());
   const panel = unset.body.querySelector('.nas-mover');
-  assert.match(moverRow(panel, 'Okno przenoszenia').textContent, /bez ograniczeń — automatycznie/);
+  assert.match(moverRow(panel, 'Okno przenoszenia').textContent, /bez ograniczeń - automatycznie/);
   assert.match(moverRow(panel, 'Reguły').textContent, /domyślne:/);
   unset.screen.dispose();
   const set = await mount(moverArray({}, { configured: true, schedule: { every: '1h' } }));
@@ -764,14 +764,14 @@ test('kadencja i reguły movera to dwa osobne fakty na karcie', async () => {
 
   const ruledOnly = await mount(moverArray({}, { schedule: null, configured: true, minAgeSecs: 1800, cacheMinFreePct: 30 }));
   const ruled = ruledOnly.body.querySelector('.nas-mover');
-  assert.match(moverRow(ruled, 'Okno przenoszenia').textContent, /bez ograniczeń — automatycznie/);
+  assert.match(moverRow(ruled, 'Okno przenoszenia').textContent, /bez ograniczeń - automatycznie/);
   assert.doesNotMatch(moverRow(ruled, 'Reguły').textContent, /domyślne:/);
   assert.match(moverRow(ruled, 'Reguły').textContent, /LUB cache > 70%/);
   ruledOnly.screen.dispose();
 });
 
-// A schedule the admin switched off stays saved — that is what the editor
-// promises — so it must not render like a live one.
+// A schedule the admin switched off stays saved - that is what the editor
+// promises - so it must not render like a live one.
 test('wyłączona kadencja SnapRAID mówi, że jest wyłączona', async () => {
   const { screen, body } = await mount(moverArray({
     snapraid: {
@@ -797,7 +797,7 @@ test('okno movera zapisuje kadencję i reguły w jednym żądaniu', async () => 
     { tentaNasElasticMoverScheduleSetRequest: { ok: true } },
   );
   // The header button and the pill BOTH carry this action. The pill is the one
-  // the panel documents as the way in, so it is the one under test — clicking
+  // the panel documents as the way in, so it is the one under test - clicking
   // whichever happens to come first is how a dead pill went unnoticed.
   assert.equal(body.querySelectorAll('[data-act="mover-schedule"]').length, 2, 'przycisk i pigułka');
   click(body.querySelector('.sched-pill[data-act="mover-schedule"]'));
@@ -911,7 +911,7 @@ test('niezerowa ilość danych czekających na cache wygląda jak zwykła warto�
   assert.equal(pending.alarming, false);
   assert.equal(pending.alerts, 0);
   // Unmeasured stays unmeasured rather than becoming a confident zero.
-  assert.equal((await render(null)).text, '—');
+  assert.equal((await render(null)).text, '-');
 });
 
 test('macierz bez cache nie pokazuje linii o danych na cache', async () => {
@@ -994,7 +994,7 @@ test('Restore ponownie sprawdza historię maintenance po oczekiwaniu na sudo', a
   screen.dispose();
 });
 
-// The whole pane is one template, rebuilt on every 5 s poll — which threw away
+// The whole pane is one template, rebuilt on every 5 s poll - which threw away
 // the KPI tiles, the disk cells and any <details> the admin had opened.
 test('an unchanged poll leaves the Elastic pane standing', async () => {
   const screen = fakeScreen({ tentaNasElasticArrayGetRequest: { array: array() } });
@@ -1028,7 +1028,7 @@ test('an unchanged poll leaves the Elastic pane standing', async () => {
 ///
 /// `snapraid fix -d <disk>` writes the named disk back from the parity
 /// checkpoint, so on an array that reports nothing wrong the button's only
-/// possible effect is overwriting healthy data — and on an array with no parity
+/// possible effect is overwriting healthy data - and on an array with no parity
 /// at all the node can only refuse it. Both are checked here against the same
 /// four kinds of evidence `tentanas::elastic::repair_evidence` accepts.
 // The array a repair is actually reached for: a scrub that ended without
@@ -1048,7 +1048,7 @@ const okFix = { kind: 'fix', outcome: 'ok', startedAt: '2026-09-08 02:00:00', fi
 // THE WAY OUT of a parity run that ended badly, and of a repair that repaired
 // nothing: the Sync and the full Scrub stay startable on the array such a run
 // left behind. Without this the screen read `state` plus `unresolvedOperation`
-// and disabled both buttons on exactly the array that needs them — the repair
+// and disabled both buttons on exactly the array that needs them - the repair
 // dialog says "run a Sync", and the Sync was the one thing refused (W5/W6 of
 // the fourth review). And no replacement is offered here either, whatever the
 // array reports, because the feature is withdrawn.
@@ -1096,14 +1096,14 @@ test('naprawa pojawia się tylko przy dowodzie awarii parity i nigdy bez parity'
     [{ parityDisks: [] }, false, 'bez parity nie ma z czego odbudować'],
     [{ snapraid: snapraidWith([failedScrub]) }, true, 'scrub, który zaznaczył błędy, to dowód'],
     // NOT evidence: a scrub that counted nothing, a failed sync, and the
-    // parity-error figure of the reporting window — none of them marks a block
+    // parity-error figure of the reporting window - none of them marks a block
     // in the content file, and a repair only writes marked blocks.
     [{ snapraid: snapraidWith([{ ...failedScrub, errors: 0 }]) }, false, 'scrub bez błędów nic nie zaznaczył'],
     [{ snapraid: snapraidWith([{ ...failedScrub, kind: 'sync' }]) }, false, 'nieudany sync nic nie zaznacza'],
     [{ snapraid: snapraidWith([], 3) }, false, 'liczba błędów w oknie to nie zaznaczone bloki'],
     [{ state: 'needs_attention', snapraid: snapraidWith([failedScrub]) }, true, 'naprawa startuje z needs_attention'],
     // Newest first, so a repair that already succeeded settled the run below
-    // it — the same rule the node applies in SQL over the same rows.
+    // it - the same rule the node applies in SQL over the same rows.
     [{ snapraid: snapraidWith([okFix, failedScrub]) }, false, 'udana naprawa rozwiązała ten przebieg'],
     // NOT parity faults: a stuck mover and a failed add both set
     // `unresolvedOperation`, and offering to overwrite a data disk from parity
@@ -1121,7 +1121,7 @@ test('naprawa pojawia się tylko przy dowodzie awarii parity i nigdy bez parity'
     assert.equal(Boolean(body.querySelector('[data-act="fix"]')), offered, why);
     screen.dispose();
   }
-  // And when it is blocked the reason is the disk, in the admin's words —
+  // And when it is blocked the reason is the disk, in the admin's words -
   // never the helper's `precondition_failed` after a job has been started.
   const blocked = await mount(array({ dataDisks: [{ ...disk, devicePresent: false }], snapraid: snapraidWith([failedScrub]) }));
   assert.match(blocked.body.querySelector('.nas-snapraid').textContent, /nie widać na tym nodzie/);
@@ -1148,8 +1148,8 @@ test('naprawa wymaga przepisania nazwy dysku i wysyła dokładnie jedno żądani
   assert.ok(win, 'okno naprawy jest otwarte');
   // WHAT THE DIALOG PROMISES has to be what `-e fix` does, measured on rig11:
   // it writes back only the blocks the last Scrub marked, in files unchanged
-  // since the last Sync. It said the opposite — that it would overwrite the
-  // named disk from parity and restore files from the last sync — which is the
+  // since the last Sync. It said the opposite - that it would overwrite the
+  // named disk from parity and restore files from the last sync - which is the
   // unfiltered `fix` this app no longer runs, and an admin who believed it
   // would expect deleted files back.
   assert.match(win.textContent, /bloki, które ostatni Scrub oznaczył/);
@@ -1158,7 +1158,7 @@ test('naprawa wymaga przepisania nazwy dysku i wysyła dokładnie jedno żądani
   assert.doesNotMatch(win.textContent, /Odtwarza pliki z ostatniego udanego sync/);
   // The loss line names the disk as the cell does, never by its branch
   // mountpoint, which ends in the internal slot name.
-  assert.match(win.querySelector('.loss-list').textContent, /vdb — oznaczone bloki/);
+  assert.match(win.querySelector('.loss-list').textContent, /vdb - oznaczone bloki/);
   assert.doesNotMatch(win.textContent, /tentanas-branches/);
   const confirm = win.querySelector('[data-action="confirm"]');
   assert.ok(confirm.hasAttribute('disabled'), 'przycisk startuje zablokowany');
@@ -1181,7 +1181,7 @@ test('naprawa wymaga przepisania nazwy dysku i wysyła dokładnie jedno żądani
 
 /// Growing the array: one request, the array name retyped, and the picked disk
 /// carried by id. A disk larger than the array's parity stays VISIBLE with the
-/// reason and cannot be picked — snapraid accepts such a disk and refuses only
+/// reason and cannot be picked - snapraid accepts such a disk and refuses only
 /// once the data has outgrown the parity, so this warning is the only one that
 /// arrives in time.
 test('dodanie dysku przepisuje nazwę macierzy, odmawia dysku większego niż parity i wysyła raz', async () => {
@@ -1252,7 +1252,7 @@ test('rozwiązanie obiecuje zachowanie danych, wymaga przepisania nazwy i wysył
 });
 
 /// A member the helper found NO device for (`devicePresent: false`) arrives
-/// with no live name — that is what a failed or pulled disk looks like. The
+/// with no live name - that is what a failed or pulled disk looks like. The
 /// cell says the disk is missing and which member it was; every sentence names
 /// it by its part in the array; and no repair is offered on it, because
 /// "brak dysku" is nothing an admin can retype to confirm overwriting.
@@ -1281,7 +1281,7 @@ test('członek bez nazwy z inwentarza jest „brakiem dysku” z rolą w macierz
 });
 
 /// The same cell said red "brak dysku" and "Obecny: tak" at once whenever no
-/// name reached it — right after a core start, before the inventory's first
+/// name reached it - right after a core start, before the inventory's first
 /// pass. Absence is the helper's `devicePresent === false` and nothing else;
 /// a present member without a live name is named by its part in the array,
 /// and a remembered name appears only on its own line, marked as last-known,
@@ -1401,7 +1401,7 @@ test('dialog polityki cache ostrzega przy „tylko cache” i zapisuje wybór je
   assert.ok(win, 'okno się otwiera');
   const select = win.querySelector('#nas-folder-policy');
   assert.equal(select.value, 'yes');
-  // Ostrzeżenie pojawia się tam, gdzie admin wybiera — nie tylko w komentarzu.
+  // Ostrzeżenie pojawia się tam, gdzie admin wybiera - nie tylko w komentarzu.
   assert.equal(win.querySelector('#nas-folder-policy-warn').hidden, true);
   select.value = 'only';
   select.dispatchEvent(new window.CustomEvent('change', { detail: { value: 'only' }, bubbles: true }));
@@ -1514,7 +1514,7 @@ test('a poll that changes the mover, the history and the cache figure patches va
     const details = before.run.querySelector('details');
     details.open = true;
     details.dispatchEvent(new window.Event('toggle'));
-    assert.match(moverRow(before.mover, 'Ostatni przebieg').textContent, /—/);
+    assert.match(moverRow(before.mover, 'Ostatni przebieg').textContent, /-/);
     assert.equal(before.run.querySelector('tf-chip').getAttribute('label'), 'Wymaga uwagi');
 
     second = true;
@@ -1617,7 +1617,7 @@ test('błędy parity mówią, z jakiego okna są liczone', async () => {
 // m26 / backlog 2026-09-21: the array detail drew a second breadcrumb bar
 // ("Pule › media") under the shell's "TentaNas › helios". n11 has one bar,
 // so the view hands its tail to the shell exactly as the ZFS pool detail does
-// — before the first read, so a failed read still has the way back.
+// - before the first read, so a failed read still has the way back.
 test('the array detail names its tail in the shell breadcrumb and draws no bar of its own', async () => {
   const screen = fakeScreen({ tentaNasElasticArrayGetRequest: () => { throw new Error('offline'); } });
   screen.array = 'media';
@@ -1641,7 +1641,7 @@ test('the array detail names its tail in the shell breadcrumb and draws no bar o
 
 // F1: a Sync over an unrepaired Scrub or Repair fault costs the files the
 // Scrub could not read (measured on rig11). The button opens a confirm that
-// names that cost, and ONLY that confirm sends the acknowledgement — the node
+// names that cost, and ONLY that confirm sends the acknowledgement - the node
 // and its helper refuse the Sync without it. Without a fault: no confirm, no
 // flag.
 test('Sync przy nienaprawionym błędzie wymaga potwierdzenia kosztu, a tylko ono wysyła zgodę', async () => {
@@ -1684,7 +1684,7 @@ test('Sync przy nienaprawionym błędzie wymaga potwierdzenia kosztu, a tylko on
     assert.equal(document.querySelectorAll('tf-window').length, 1);
     screen.dispose();
   }
-  // M2: the fault ends with its cure — a clean scrub after the Sync, or for
+  // M2: the fault ends with its cure - a clean scrub after the Sync, or for
   // file errors alone the Sync that drops them. Then no confirm is asked.
   const okSync = { kind: 'sync', outcome: 'ok', startedAt: '2026-09-09 01:00:00', finishedAt: '2026-09-09 01:10:00' };
   const okScrub = { kind: 'scrub', outcome: 'ok', errors: 0, startedAt: '2026-09-10 01:00:00', finishedAt: '2026-09-10 01:10:00' };
@@ -1717,8 +1717,8 @@ test('Sync przy nienaprawionym błędzie wymaga potwierdzenia kosztu, a tylko on
 });
 
 // F2: on a parity fault the next steps are listed in the order that costs
-// least — the repair while a scrub's marks wait for it, a scrub, and the Sync
-// last — and the helper's recorded cause is a sentence, never a code.
+// least - the repair while a scrub's marks wait for it, a scrub, and the Sync
+// last - and the helper's recorded cause is a sentence, never a code.
 test('przy błędzie parity kolejne kroki to naprawa, scrub, Sync, a przyczyna jest zdaniem', async () => {
   const { screen, body } = await mount(array({ state: 'needs_attention', attention: 'scrub_failed', syncNeedsAcknowledgement: true, stateDetail: 'narzędzie zgłosiło błędy', snapraid: snapraidWith([failedScrub]) }));
   const steps = [...body.querySelectorAll('.nas-next-steps li')].map((li) => li.textContent);
@@ -1743,8 +1743,8 @@ test('przy błędzie parity kolejne kroki to naprawa, scrub, Sync, a przyczyna j
 const pendingAddDisk = (overrides = {}) => ({ diskId: 'wwn-0x5000c500a1b2c3d4', diskName: 'sdh', diskLastName: '', step: 'mount', inUnion: false, undoPossible: true, ...overrides });
 
 // Minor 1 of the release review: an array the helper holds for a cause only
-// a Restore addresses — a journal an older helper left wedged, which the
-// helper settles on that Restore — offers the Restore even with a failed
+// a Restore addresses - a journal an older helper left wedged, which the
+// helper settles on that Restore - offers the Restore even with a failed
 // parity run in the history.
 test('przyczyna, którą rozwiązuje tylko odtworzenie, udostępnia Odtwórz montowania mimo nieudanego przebiegu', async () => {
   const wedged = await mount(array({ state: 'needs_attention', attention: 'other', parityRunAvailable: false, snapraid: snapraidWith([failedScrub]) }));
@@ -1860,7 +1860,7 @@ test('przyczyny uwagi, kroki dodawania i potwierdzenie Sync są tłumaczone w pi
 
 // n11 "Użycie": the node's last bounded walk of each folder. A poll that
 // brings a new figure writes it into the SAME cell, and a folder with no
-// figure says "—" with the reason as its tooltip, never a zero.
+// figure says "-" with the reason as its tooltip, never a zero.
 test('the folder usage column shows the measured size, patches it in place and words a missing one', async () => {
   const measuredAt = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
   let usage = { usedBytes: 2 * 1024 ** 4, usedMeasuredAt: measuredAt, usedReasons: [] };
@@ -1878,10 +1878,10 @@ test('the folder usage column shows the measured size, patches it in place and w
     const filmy = cell('filmy');
     assert.equal(filmy.textContent, '2.0 TiB');
     assert.match(filmy.getAttribute('title'), /^Zmierzono 3 h temu/);
-    assert.equal(cell('foto').textContent, '—');
+    assert.equal(cell('foto').textContent, '-');
     assert.match(cell('foto').getAttribute('title'), /nie dało się odczytać/);
     // A node too old to send the field: no figure, no reason, no zero.
-    assert.equal(cell('backup').textContent, '—');
+    assert.equal(cell('backup').textContent, '-');
     assert.equal(cell('backup').getAttribute('title'), 'Nie zmierzono');
     assert.match(body.querySelector('.nas-folders .fr-head').textContent, /Użycie/);
 

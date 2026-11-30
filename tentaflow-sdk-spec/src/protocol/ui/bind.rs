@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/bind.rs — StatePath, PathSegment, BindRef, BindSpec
+// File: protocol/ui/bind.rs - StatePath, PathSegment, BindRef, BindSpec
 // Purpose: reactive state path + binding declarations from catalog §1.4 and
 // protocol §6.4. Decoders reject paths > 32 segments (§6 ServerLimits) and
 // foreign per-variant fields in tagged unions.
@@ -319,7 +319,7 @@ impl<C> Encode<C> for BindSpec {
         // avoid runtime sort cost for fixed shapes.
         match self {
             // class_toggle:
-            //   "class_name"(0x6a..) < "kind"(0x64..) — wait, 0x6a > 0x64; recompute.
+            //   "class_name"(0x6a..) < "kind"(0x64..) - wait, 0x6a > 0x64; recompute.
             // Recompute canonical order for involved keys:
             //   "format"      [0x66 66 6f 72 6d 61 74]                      (header 0x66)
             //   "kind"        [0x64 6b 69 6e 64]                            (header 0x64)

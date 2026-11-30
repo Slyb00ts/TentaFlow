@@ -1,6 +1,6 @@
 // =============================================================================
 // File: services/mobile_sensors.rs
-// Purpose: MobileSensorQueue — the hand-off buffer between a mobile device's NATIVE
+// Purpose: MobileSensorQueue - the hand-off buffer between a mobile device's NATIVE
 //          sensor capture (Swift/Kotlin, via the tentaflow-mobile FFI) and the phone
 //          addon's tick. The native layer pushes canonical sample bytes (ImuSample /
 //          GnssFix / BaroSample / a LiDAR depth frame) at sensor rate; the phone

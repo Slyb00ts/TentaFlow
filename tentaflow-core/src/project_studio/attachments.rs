@@ -1,4 +1,4 @@
-// ============ File: project_studio/attachments.rs — canonical owners of stored attachment blobs ============
+// ============ File: project_studio/attachments.rs - canonical owners of stored attachment blobs ============
 
 use std::collections::HashSet;
 

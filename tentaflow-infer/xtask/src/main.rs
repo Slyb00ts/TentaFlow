@@ -1,4 +1,4 @@
-// ===== File: main.rs — xtask entry point: mechanical repository gates =====
+// ===== File: main.rs - xtask entry point: mechanical repository gates =====
 //
 // Usage:
 //   cargo xtask lint                      report violations, non-zero exit on failure
@@ -140,12 +140,12 @@ fn report(
         println!("    dlaczego: {}", rule.why);
         if rule.review_only {
             println!(
-                "    UWAGA: reguła heurystyczna — wynik wymaga przeglądu, nie jest dowodem usterki"
+                "    UWAGA: reguła heurystyczna - wynik wymaga przeglądu, nie jest dowodem usterki"
             );
         }
         for v in hits.iter().take(25) {
             println!(
-                "  {} — {} {} (dozwolone {})",
+                "  {} - {} {} (dozwolone {})",
                 v.path, v.metric, v.unit, v.allowed
             );
             for (line, text) in &v.samples {
@@ -161,7 +161,7 @@ fn report(
         println!("\n=== Nieaktualne wpisy baseline (poprawa bez zaciśnięcia listy) ===");
         for s in stale.iter().take(25) {
             println!(
-                "  {} [{}] — jest {}, lista dopuszcza {}",
+                "  {} [{}] - jest {}, lista dopuszcza {}",
                 s.path, s.rule, s.metric, s.allowed
             );
         }

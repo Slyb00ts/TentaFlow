@@ -19,7 +19,7 @@
 
 #include "qserve_device.inc"
 
-// Non-torch launcher — mirrors gemm_forward_cuda's dispatch (prefill branch:
+// Non-torch launcher - mirrors gemm_forward_cuda's dispatch (prefill branch:
 // num_out_feats > 128 -> CTA_M=128,CTA_N=64,CTA_K=64,WARP 64/32/64,STAGES=4).
 static void w4a8_launch(int8_t* in_feats, int8_t* kernel, int8_t* zeros,
                         int8_t* scales_i8, half2* wscales, half* ascales,

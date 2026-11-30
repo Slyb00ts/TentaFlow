@@ -1,9 +1,9 @@
-// ===== File: vision_worker/cameras.rs — worker-side camera runtime (Stage B) =====
+// ===== File: vision_worker/cameras.rs - worker-side camera runtime (Stage B) =====
 //
 // Executes the core's camera link commands inside a vision worker process:
 //
 //   * AssignCamera → local `CameraIngestSupervisor::add_camera` (or
-//     `restart_camera` when the session already runs — that is also how a
+//     `restart_camera` when the session already runs - that is also how a
 //     credentials rotation reaches a live worker session) + always-on
 //     `vision_analysis::ensure_analysis`. Credentials arrive ENCRYPTED and
 //     are decrypted lazily by the RTSP session through the shared
@@ -13,14 +13,14 @@
 //   * Detections: one forwarder task per assigned camera drains the LOCAL
 //     `detection_bus` into a latest-wins-per-camera coalescing buffer; a
 //     single flush task ships one `DetectionsBatch` per tick. Everything is
-//     `try_send` past the buffer — link backpressure can NEVER stall the
+//     `try_send` past the buffer - link backpressure can NEVER stall the
 //     analysis engine (frames are simply dropped; overlays are latest-wins).
 //   * Health: one task reports every local session's `CameraHealth` on the
-//     heartbeat cadence. The worker never writes the DB — the core merges
+//     heartbeat cadence. The worker never writes the DB - the core merges
 //     these reports into its read paths.
 //   * StreamStart/StreamStop: per-tile pumps mirroring
-//     `camera_relay::server` — subscribe the worker-local StreamHub topic,
-//     ship the init segment (awaited — it must not drop) with its
+//     `camera_relay::server` - subscribe the worker-local StreamHub topic,
+//     ship the init segment (awaited - it must not drop) with its
 //     `base_pts_ns`, then media frames via `try_send` (a full link queue
 //     cuts the pump; the core-side source turns terminal and the tile
 //     resubscribes from a fresh init segment).
@@ -75,7 +75,7 @@ impl WorkerCameraRuntime {
             .context("start worker camera supervisor")?;
         // Per-addon quota is lifted to the global cap: admission control for
         // worker cameras already ran on the core (its own per-addon quota at
-        // add time), and one addon routinely owns a worker's whole shard —
+        // add time), and one addon routinely owns a worker's whole shard -
         // 120 cameras / 3 workers is 40 sessions per worker for one owner.
         let sup = Arc::new(CameraIngestSupervisor::with_caps(
             MAX_CAMERAS_GLOBAL,
@@ -91,7 +91,7 @@ impl WorkerCameraRuntime {
             background: parking_lot::Mutex::new(Vec::new()),
         });
 
-        // Detections flush loop — the ONLY producer of DetectionsBatch.
+        // Detections flush loop - the ONLY producer of DetectionsBatch.
         {
             let pending = Arc::clone(&runtime.pending);
             let out_tx = runtime.out_tx.clone();
@@ -109,7 +109,7 @@ impl WorkerCameraRuntime {
                     };
                     match out_tx.try_send(LinkFrame::DetectionsBatch { frames }) {
                         Ok(()) => {}
-                        // Link congested: drop this tick — the next one
+                        // Link congested: drop this tick - the next one
                         // carries fresher frames anyway (latest-wins).
                         Err(TrySendError::Full(_)) => {
                             debug!("[vision-worker] detections tick dropped (link full)")
@@ -120,7 +120,7 @@ impl WorkerCameraRuntime {
             }));
         }
 
-        // Health report loop — heartbeat cadence, only while sessions exist.
+        // Health report loop - heartbeat cadence, only while sessions exist.
         {
             let sup = Arc::clone(&runtime.sup);
             let out_tx = runtime.out_tx.clone();
@@ -248,7 +248,7 @@ impl WorkerCameraRuntime {
                             };
                             pending.lock().insert(camera_id_owned.clone(), wire);
                         }
-                        // Fell behind the ring — skip to the freshest frame.
+                        // Fell behind the ring - skip to the freshest frame.
                         Err(RecvError::Lagged(_)) => continue,
                         Err(RecvError::Closed) => return,
                     }
@@ -272,7 +272,7 @@ impl WorkerCameraRuntime {
         self.stream_pumps.lock().insert(stream_id, task);
     }
 
-    /// StreamStop: abort the pump — dropping its StreamHub handle releases
+    /// StreamStop: abort the pump - dropping its StreamHub handle releases
     /// the subscriber refcount so the mux branch detaches when unused.
     fn stop_stream(&self, stream_id: u64) {
         if let Some(task) = self.stream_pumps.lock().remove(&stream_id) {
@@ -325,13 +325,13 @@ async fn pump_stream(
         }
     };
 
-    // fMP4 needs the preamble — a source that produced none is unusable.
+    // fMP4 needs the preamble - a source that produced none is unusable.
     let Some(init) = handle.init_segment.clone() else {
         debug!(
             worker_id,
             stream_id,
             topic = %topic,
-            "[vision-worker] no init segment — pump aborted"
+            "[vision-worker] no init segment - pump aborted"
         );
         return;
     };
@@ -358,7 +358,7 @@ async fn pump_stream(
                 match out_tx.try_send(frame) {
                     Ok(()) => {}
                     // Link congested: cut this pump rather than buffering a
-                    // torn stream — the tile resubscribes from a fresh init.
+                    // torn stream - the tile resubscribes from a fresh init.
                     Err(TrySendError::Full(_)) => {
                         debug!(
                             worker_id,
@@ -369,7 +369,7 @@ async fn pump_stream(
                     Err(TrySendError::Closed(_)) => return,
                 }
             }
-            // Fell behind the broadcast ring — a torn fMP4 stream is useless,
+            // Fell behind the broadcast ring - a torn fMP4 stream is useless,
             // cut it (mirrors the relay server).
             Err(RecvError::Lagged(_)) => return,
             // Source unregistered (camera session gone) → close.

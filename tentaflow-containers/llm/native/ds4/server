@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Plik: llm/native/ds4/server — native launcher dla antirez/ds4 (DeepSeek V4).
+# Plik: llm/native/ds4/server - native launcher dla antirez/ds4 (DeepSeek V4).
 # Opis: build-on-first-run (clone + make wg platformy/backendu), pobranie wag
 #       GGUF przez ds4 download_model.sh, exec ds4-server (OpenAI-compatible).
 #       Spawnowany przez BinaryDeploy z env: PORT, MODEL (target download_model.sh),
@@ -125,7 +125,7 @@ if [[ "${DS4_MTP:-off}" == "on" ]]; then
   if [[ -n "$MTP_FILE" ]]; then
     ARGS+=(--mtp "$MTP_FILE" --mtp-draft "${DS4_MTP_DRAFT:-2}")
   else
-    log "WARN: DS4_MTP=on ale nie znaleziono pliku MTP — pomijam"
+    log "WARN: DS4_MTP=on ale nie znaleziono pliku MTP - pomijam"
   fi
 fi
 

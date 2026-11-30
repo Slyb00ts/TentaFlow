@@ -1,45 +1,45 @@
-// ===== File: flow_engine/node_adapters/delegate_cli.rs —
+// ===== File: flow_engine/node_adapters/delegate_cli.rs -
 // DelegateCliNodeAdapter (node_type "delegate_cli", category service,
 // 1-in/1-out). Delegation of one turn to a vendor CLI agent (Codex, Claude
-// Code) — §16.4, §7.5.
+// Code) - §16.4, §7.5.
 //
 // The block owns the whole life of one delegation, and the ORDER of the steps
 // is the security story:
 //
-//   1. the session binding, resolved through `code_studio::tools` — the same
+//   1. the session binding, resolved through `code_studio::tools` - the same
 //      membership, role, autonomy-ceiling and session-status reading a
 //      model-issued tool call gets, not a second one. It comes FIRST so a
 //      non-member learns nothing about the node's engines;
 //   2. WHAT THE RUN DELEGATES TO and WHO PAYS FOR IT, in one step
 //      (`agent_account::resolve_run_account`): the agent named by `meta.agent_id`
 //      carries its runtime, and that runtime names the engine, the model and the
-//      account. Nothing here is a node parameter — one flow serves every
-//      `kind = "cli"` agent — and every way the resolution can fail is one of
+//      account. Nothing here is a node parameter - one flow serves every
+//      `kind = "cli"` agent - and every way the resolution can fail is one of
 //      four refusal codes, which is what the client is told;
-//   3. the Phase 0B gate (`cli_adapter::ensure_engine_verified`) — an engine
+//   3. the Phase 0B gate (`cli_adapter::ensure_engine_verified`) - an engine
 //      nobody verified against a pinned CLI version never starts at all;
-//   4. the egress policy (§17.3) — `local_only` has no vendor CLI, because the
+//   4. the egress policy (§17.3) - `local_only` has no vendor CLI, because the
 //      sandbox has no route and the promise would be empty;
 //   5. the mechanism, from the resolved account's `credential_kind` and never
 //      from a flag or a probe:
-//        * `ApiKey` — the account holds the organization's key. The adapter
+//        * `ApiKey` - the account holds the organization's key. The adapter
 //          holds it IN THIS PROCESS, the CLI is pointed at the adapter and
 //          handed a ticket instead (§7.5), and the meter sits on our own wire,
 //          which is what makes the budget enforceable (§17.3);
-//        * `ProviderLogin` — no key: the account IS a login the CLI already
+//        * `ProviderLogin` - no key: the account IS a login the CLI already
 //          carries on that node. The CLI is then started with NO base URL
 //          override, NO API key and NO private config directory, because each
-//          of those would take that login away — the config directory is where
+//          of those would take that login away - the config directory is where
 //          it lives. Nothing of the turn's provider traffic crosses a socket of
 //          ours, so the budget is what the VENDOR reports (`Spend`), not what
 //          we measured. That gap is §17.3's, and it is named, not hidden;
-//   6. `cli_delegate` past the PEP (`authorize_delegation`) — in BOTH modes,
+//   6. `cli_delegate` past the PEP (`authorize_delegation`) - in BOTH modes,
 //      because the capability is "may this run delegate a turn", not "may this
 //      run be handed a ticket". Holding `net_egress` is not enough;
 //   7. the CLI instance, opened with the wiring of the chosen mode and nothing
 //      else. The account's credential is in neither of them;
 //   8. the event pump, which mirrors the vendor's stream onto the session
-//      timeline and answers its approvals through `code_studio::pep` — the
+//      timeline and answers its approvals through `code_studio::pep` - the
 //      same decision point, via `cli_bridge::resolve_approval`.
 //
 // Whatever happens, step 9 runs: the ticket is revoked with the run, the
@@ -47,7 +47,7 @@
 // CLI instance is closed and reaped, and the run row is settled with a status
 // that matches what actually happened, plus what the turn spent and who
 // counted it. A delegation that ran out of budget or out of time ends
-// `failed`/`timed_out` and says so — it never reports a turn that did not
+// `failed`/`timed_out` and says so - it never reports a turn that did not
 // finish as one that did.
 // =====
 
@@ -125,7 +125,7 @@ impl DelegationConfig {
             .find(|key| node.config.get(*key).is_some())
         {
             return Err(anyhow!(
-                "delegate_cli node '{}': '{key}' is not this block's to choose — the engine, the \
+                "delegate_cli node '{}': '{key}' is not this block's to choose - the engine, the \
                  model and the account come from the agent that runs the flow \
                  (`runtime_json.account`), and one flow serves every CLI agent. Remove it.",
                 node.id
@@ -184,7 +184,7 @@ struct DelegationTarget {
     model: String,
     /// The agent that runs this turn. Recorded on the account session the
     /// bridge opens, so an account's open conversations name the agent behind
-    /// them — the workspace session alone cannot say which of several agents in
+    /// them - the workspace session alone cannot say which of several agents in
     /// one workspace is running.
     agent_id: String,
 }
@@ -203,7 +203,7 @@ impl DelegationTarget {
         let model = cli.model.ok_or_else(|| {
             anyhow!(
                 "delegate_cli: agent '{}' names no model, and a delegation is bound to exactly \
-                 one model — set the model on the agent",
+                 one model - set the model on the agent",
                 agent.id
             )
         })?;
@@ -216,7 +216,7 @@ impl DelegationTarget {
 
     /// Spellings of the agent's model a ticket accepts. All of them come from
     /// OUR catalog convention (`<engine>/<id>` and the bare id), so this is
-    /// deliberately not a guess about how a vendor aliases its own names — that
+    /// deliberately not a guess about how a vendor aliases its own names - that
     /// half is `cli_adapter::ticket_model_binding`, which resolves an alias like
     /// `sonnet` to the dated ids the CLI really sends. Anything outside both is
     /// refused with `model_not_allowed`, loudly.
@@ -277,16 +277,16 @@ impl AdapterEventSink for TimelineSink {
 
 /// One release action, run either on the normal path or from `Drop`.
 ///
-/// A node's future is DROPPED when the executor stops waiting on it — a
-/// deadline, a cancelled flow — and a dropped future runs nothing after its
+/// A node's future is DROPPED when the executor stops waiting on it - a
+/// deadline, a cancelled flow - and a dropped future runs nothing after its
 /// current `await`. Without this, every step 8 of the header was skipped: the
 /// `cli` run row stayed `running` forever, the `cli_instances` row stayed
 /// `ready`, the bridge session stayed open, and the `claude`/`codex` process
 /// kept running, holding a worktree and a provider credential.
 ///
 /// `Drop` cannot await, and that is what decides the shape here. The releases
-/// that are synchronous — revoking the run's ticket, aborting the adapter task,
-/// settling the run row in an already-open SQLite pool — happen inline. The one
+/// that are synchronous - revoking the run's ticket, aborting the adapter task,
+/// settling the run row in an already-open SQLite pool - happen inline. The one
 /// that needs the network, telling the bridge to close the instance (which is
 /// what reaps the vendor process), is handed to a detached task; when there is
 /// no runtime left to spawn on, the row is marked `failed` synchronously so the
@@ -327,7 +327,7 @@ impl Drop for Release {
 ///
 /// The two are returned together on purpose: a caller cannot open a run row and
 /// forget the cancellation path, which is exactly how a `cli` run stayed
-/// `running` for the life of the process — and with it `sessions.status`.
+/// `running` for the life of the process - and with it `sessions.status`.
 fn open_run(
     pool: &DbPool,
     session_id: &str,
@@ -390,7 +390,7 @@ fn open_run(
 ///
 /// The token columns are settled here rather than left at zero because that is
 /// what §17.3 asks to be storable. A delegation on a self-authenticated engine
-/// writes the VENDOR's numbers into the same columns the metered path writes —
+/// writes the VENDOR's numbers into the same columns the metered path writes -
 /// `usage.source`, the timeline's `cli_delegation_authorized` event and the
 /// block's own output are what keep the two provenances apart.
 ///
@@ -457,7 +457,7 @@ fn finish_run(
 /// The rollup carries USAGE, not money: `session_runs.cost_usd` (the amount the
 /// PROVIDER stated, or NULL) stays in the workspace DB, which never travels
 /// through the Sync Ledger. A turn with no provider-quoted cost therefore
-/// reaches Analytics as usage whose cost is not derived from `model_pricing` —
+/// reaches Analytics as usage whose cost is not derived from `model_pricing` -
 /// see `CLI_DELEGATION_BACKEND`. `usage_missing_count` marks a FINISHED turn
 /// whose token spending nobody observed: the metered path always counts on our
 /// own wire, while the provider-reported one has numbers only when the vendor
@@ -468,7 +468,7 @@ fn finish_run(
 /// a row attributed to a remote bridge node would be one nobody ever syncs. The
 /// id comes from the same `settings` key the flusher compares against; a node
 /// that never recorded its identity writes the empty id and its rows stay local
-/// and unpublished — a gap in the fleet's numbers, never a misattribution.
+/// and unpublished - a gap in the fleet's numbers, never a misattribution.
 fn record_delegation_metrics(
     main_db: &DbPool,
     account: &ResolvedAccount,
@@ -570,7 +570,7 @@ impl Spend<'_> {
                     format!(
                         "the provider reports {spent} tokens against a ceiling of \
                          {budget_tokens}. The engine holds its own credential, so nothing cut its \
-                         traffic mid-request the way the metered path does — the CLI is stopped \
+                         traffic mid-request the way the metered path does - the CLI is stopped \
                          here, at the next event"
                     )
                 })
@@ -591,11 +591,11 @@ struct DelegationUsage {
     /// here: there is no price feed on the node, and a derived number would look
     /// measured while being a guess.
     cost_usd: Option<f64>,
-    /// Time the PROVIDER said it spent answering. `None` on the metered path —
+    /// Time the PROVIDER said it spent answering. `None` on the metered path -
     /// the adapter counts tokens, requests and bytes, and reporting a duration
     /// it never timed would be inventing a field.
     api_duration_ms: Option<u64>,
-    /// `DelegationAuth::usage_source` — 'adapter' or 'provider_reported'.
+    /// `DelegationAuth::usage_source` - 'adapter' or 'provider_reported'.
     source: &'static str,
 }
 
@@ -639,8 +639,8 @@ struct Pumped {
     approvals: u32,
     denied_approvals: u32,
     /// What the vendor said it spent while the turn ran. Accumulated in both
-    /// modes — it is free, and it is the only usage figure that exists in one of
-    /// them — but it only ENFORCES a budget under `Spend::ReportedByProvider`.
+    /// modes - it is free, and it is the only usage figure that exists in one of
+    /// them - but it only ENFORCES a budget under `Spend::ReportedByProvider`.
     reported: ProviderReportedUsage,
 }
 
@@ -747,7 +747,7 @@ async fn pump(
                 // The account's credential rotated under this session: the
                 // provider handed the CLI a new refresh token and retired the
                 // old one. The store has to follow, or every other node keeps
-                // materializing a token that is already dead — and the run goes
+                // materializing a token that is already dead - and the run goes
                 // on regardless, because it is holding the new one.
                 BridgeEvent::CredentialChanged {
                     engine_id, sha256, ..
@@ -828,8 +828,8 @@ fn append_message(pool: &DbPool, instance: &CliInstance, text: &str, ordinal: u6
 /// why there is no second place where `cli_delegate` is decided.
 ///
 /// The host is passed as allowlisted because the provider this engine reaches is
-/// the one an administrator recorded — in the vault row, or in the login the CLI
-/// already carries — and `ensure_engine_verified` has already refused every
+/// the one an administrator recorded - in the vault row, or in the login the CLI
+/// already carries - and `ensure_engine_verified` has already refused every
 /// engine that decision was never made for. `local_only`, the one policy that
 /// forbids a provider outright, was refused before this.
 async fn authorize_delegation(
@@ -877,7 +877,7 @@ async fn authorize_delegation(
     // The operator answered for THIS run, so that is the grant the PEP is told
     // about. Everything else is re-decided from the same context rather than
     // skipped, which keeps the role, the autonomy mode and the boundary in
-    // force — an approval buys none of those.
+    // force - an approval buys none of those.
     Ok(pep::SessionCtx {
         run_granted: true,
         ..session_ctx
@@ -888,7 +888,7 @@ async fn authorize_delegation(
 ///
 /// `issue_ticket` re-runs the decision rather than trusting this caller, so an
 /// `Ask` reaching here means the answer did not authorize what it was asked
-/// about — which is a refusal, not a second question.
+/// about - which is a refusal, not a second question.
 fn mint_ticket(
     tickets: &TicketRegistry,
     granted: &pep::SessionCtx,
@@ -925,7 +925,7 @@ impl Delegation<'_> {
     /// The empty pair is the whole mechanism of `ProviderLogin`, not an
     /// omission: `ANTHROPIC_BASE_URL` would move the traffic off the account,
     /// an API key variable would be preferred over the login, and a private
-    /// `CLAUDE_CONFIG_DIR` is the login's own directory — set it and the CLI
+    /// `CLAUDE_CONFIG_DIR` is the login's own directory - set it and the CLI
     /// starts logged out. So the process inherits the bridge's environment and
     /// sees exactly the account the operator already has on this node.
     fn cli_wiring(&self) -> (Vec<(String, String)>, Vec<String>) {
@@ -988,7 +988,7 @@ async fn start_adapter_for(
         AdapterConfig {
             // Loopback: the bridge service is itself loopback-only
             // (`services::coding_agent`), so the CLI it spawns lives on this
-            // host. On a shared loopback the TICKET is the peer check (§7.6) —
+            // host. On a shared loopback the TICKET is the peer check (§7.6) -
             // which is exactly why it is mandatory and scoped to one run.
             bind_addr: ([127, 0, 0, 1], 0).into(),
             engine_id: engine_id.clone(),
@@ -1066,7 +1066,7 @@ impl NodeAdapter for DelegateCliNodeAdapter {
             .unwrap_or_default()
             .to_string();
         let prompt = delegation_prompt(envelope).ok_or_else(|| {
-            anyhow!("delegate_cli: there is nothing to delegate — the input carries no task text")
+            anyhow!("delegate_cli: there is nothing to delegate - the input carries no task text")
         })?;
 
         let service = self
@@ -1101,7 +1101,7 @@ impl NodeAdapter for DelegateCliNodeAdapter {
 
         let bound = tools::bind(&call_ctx).await?;
 
-        // Step 2 — what this run delegates to, and who pays for it. One
+        // Step 2 - what this run delegates to, and who pays for it. One
         // resolution, from the agent's own runtime and the run's principal: the
         // engine, the model and the account all come out of it, and there is no
         // fallback to another account because a silent substitution is how a run
@@ -1116,14 +1116,14 @@ impl NodeAdapter for DelegateCliNodeAdapter {
             ctx.actor(),
         )
         .with_correlation_id(ctx.correlation_id.clone());
-        // Step 3 — §17.3: under `local_only` the sandbox has no route, so a
+        // Step 3 - §17.3: under `local_only` the sandbox has no route, so a
         // vendor CLI is not "degraded", it is absent. Checked BEFORE the account
         // is asked for: a workspace that cannot reach a provider must not park a
         // run on a sign-in that would change nothing about its outcome.
         if bound.workspace.egress_policy == "local_only" {
             return Err(anyhow!(
                 "delegate_cli: workspace '{}' runs under the 'local_only' egress policy, which \
-                 has no vendor CLI agent (§17.3) — the sandbox has no route to a provider and \
+                 has no vendor CLI agent (§17.3) - the sandbox has no route to a provider and \
                  pretending otherwise would be a promise without a mechanism",
                 bound.workspace.name
             ));
@@ -1163,7 +1163,7 @@ impl NodeAdapter for DelegateCliNodeAdapter {
         .await;
         settle_if_cancelled.disarm();
 
-        // Step 8b — the vendor writes to the worktree with its OWN file calls,
+        // Step 8b - the vendor writes to the worktree with its OWN file calls,
         // so nothing went through `fs_write` and nothing was journalled into
         // the set opened above: without this it would reach the review empty
         // while `git diff` showed the change. Recomputing it here, on the base
@@ -1186,7 +1186,7 @@ impl NodeAdapter for DelegateCliNodeAdapter {
                     &target.model,
                 );
                 // What the turn spent is also usage of a PROVIDER ACCOUNT, which
-                // Analytics breaks down per account — the same fact the session
+                // Analytics breaks down per account - the same fact the session
                 // row holds, recorded once into the mesh-replicated rollup so a
                 // remote UI sees it. The workspace DB itself never syncs.
                 record_delegation_metrics(
@@ -1274,7 +1274,7 @@ impl NodeAdapter for DelegateCliNodeAdapter {
 
 /// Says so when a half-finished turn's changes could not be made reviewable.
 /// The delegation's own failure is the fact the caller is owed, so this cannot
-/// replace it — but partial work silently missing from the review is exactly
+/// replace it - but partial work silently missing from the review is exactly
 /// the state D5 was about, and it must not be invisible.
 fn warn_unreviewable(refreshed: &Result<PatchSet>, patch_set_id: &str) {
     if let Err(error) = refreshed {
@@ -1325,14 +1325,14 @@ fn refusal_error(refusal: AccountRefusal) -> anyhow::Error {
 /// resolved: the run is parked on the interaction registry, the question reaches
 /// the console through the approvals row `suspend_for_account` writes, and a
 /// successful sign-in for the same (engine, principal) pair wakes this future.
-/// Every other refusal is returned at once — offering a sign-in for a disabled
+/// Every other refusal is returned at once - offering a sign-in for a disabled
 /// account, a revoked grant or a node without the engine would send the person
 /// to fix something that is not broken.
 ///
 /// Waking resolves the account AGAIN instead of trusting the wake-up: the only
 /// fact a sign-in proves is that the account works now, and this second resolve
 /// is what checks it, including the grant and the node. The turn itself is not
-/// re-planned — this is the same await, on the same envelope, at the same step —
+/// re-planned - this is the same await, on the same envelope, at the same step -
 /// so nothing already spent is spent twice and no step is repeated.
 async fn account_with_login_ask(
     call_ctx: &ToolCallCtx<'_>,
@@ -1371,7 +1371,7 @@ async fn account_with_login_ask(
                     AccountRefusal::CredentialMissing { account_id } => Some(account_id.clone()),
                     _ => None,
                 },
-                // The account the binding names, when it names one that exists —
+                // The account the binding names, when it names one that exists -
                 // the difference between "connect one" and "sign in again".
                 account_name: label.account_name.clone(),
                 user_id: call_ctx.user_id.to_string(),
@@ -1393,7 +1393,7 @@ async fn account_with_login_ask(
 }
 
 /// What the card says the run is waiting for. English, like every other
-/// server-composed summary the console shows — the client renders the frame
+/// server-composed summary the console shows - the client renders the frame
 /// around it (`ask.account.body`) in the reader's own language.
 fn prompt_for_account(agent_name: &str, engine_id: &str, refusal: &AccountRefusal) -> String {
     let engine = provider_accounts::engine(engine_id)
@@ -1420,7 +1420,7 @@ struct RecordedTurn {
 /// Deliberately NOT filtered by account: a run that would continue a
 /// conversation another account opened has to be REFUSED (§2.5), and the
 /// account is the only thing that tells the two apart. The adapter path is
-/// excluded (`ticket_id IS NULL`) — a metered run presents a ticket rather than
+/// excluded (`ticket_id IS NULL`) - a metered run presents a ticket rather than
 /// a provider login, so its conversation is not one this path resumes.
 fn recorded_provider_turn(pool: &DbPool, session_id: &str) -> Result<Option<RecordedTurn>> {
     use rusqlite::OptionalExtension;
@@ -1477,7 +1477,7 @@ fn write_turn_lock(worktree: &std::path::Path) -> std::sync::Arc<tokio::sync::Mu
 /// turn: `pep::Capability::minimum_role` puts every writing capability at
 /// `Editor` and above, and the CLI's own tool calls are decided by that same
 /// PEP, so a viewer cannot change a byte of the worktree however the vendor
-/// asks. That is the reading half of §2.5 — a reviewer or a tester in the same
+/// asks. That is the reading half of §2.5 - a reviewer or a tester in the same
 /// worktree keeps working while a writer runs.
 fn acquire_write_turn(
     worktree: &std::path::Path,
@@ -1491,7 +1491,7 @@ fn acquire_write_turn(
         Ok(guard) => Ok(Some(guard)),
         Err(_) => Err(anyhow!(
             "delegate_cli: another writing turn is already running in this worktree ({}); a \
-             worktree is written by one turn at a time — wait for that turn to finish, or stop it",
+             worktree is written by one turn at a time - wait for that turn to finish, or stop it",
             worktree.display()
         )),
     }
@@ -1583,7 +1583,7 @@ async fn delegate(
     prompt: &str,
     ctx: &ExecutionContext,
 ) -> Result<Report> {
-    // Step 4 — what pays for the turn. A function of the ACCOUNT's credential
+    // Step 4 - what pays for the turn. A function of the ACCOUNT's credential
     // kind, not of a probe: an API key means the adapter meters the run, a
     // provider login means the vendor does. Nothing here can move a run from
     // one mode to the other after the account was resolved.
@@ -1606,7 +1606,7 @@ async fn delegate(
         }
     }
 
-    // Step 5 — the PEP, in both modes, before anything is started or spent.
+    // Step 5 - the PEP, in both modes, before anything is started or spent.
     let granted = authorize_delegation(call_ctx, bound, &target.engine).await?;
     let _ = events::append(
         &bound.pool,
@@ -1660,8 +1660,8 @@ async fn delegate(
         DelegationAuth::ProviderLogin => None,
     };
 
-    // The ticket dies with the run — a stolen one is worthless the moment the
-    // delegation ends (§7.5) — and stopping the adapter is what drops the
+    // The ticket dies with the run - a stolen one is worthless the moment the
+    // delegation ends (§7.5) - and stopping the adapter is what drops the
     // organization's credential out of this process. Both are synchronous, so
     // they run from the guard's `Drop` on every path, including the one where
     // this future is abandoned mid-turn.
@@ -1769,7 +1769,7 @@ async fn run_delegation(
             match recorded_provider_turn(&bound.pool, &bound.session.id)? {
                 // Plan §2.5: resuming with another account is a refusal, not a
                 // conversation migrated to a different subscription. The vendor's
-                // thread belongs to the account that opened it — continuing it here
+                // thread belongs to the account that opened it - continuing it here
                 // would put one account's work on another account's bill, and the
                 // account filter this lookup used to carry would have hidden the
                 // switch behind a silently fresh conversation.
@@ -1871,7 +1871,7 @@ async fn drive_turn(
 ) -> Result<Pumped> {
     // A CLI approval is about the filesystem or about a command, so the
     // standing permissions are read PER CAPABILITY AND TARGET, at the moment
-    // the question arrives — an `fs_write` allowlist entry must never answer
+    // the question arrives - an `fs_write` allowlist entry must never answer
     // for an `exec`, and a grant earned for `cargo` must not answer for `curl`.
     // The label is `cli_bridge`'s, which is also the one the approval row
     // stores, so a permission is read under the name it was written with. The
@@ -1954,8 +1954,8 @@ mod tests {
     ///
     /// This stands in for the VENDOR PROCESS, which is the only part of the
     /// path a machine without `codex`/`claude` installed cannot run. Everything
-    /// under test — `CliBridge`, `pump`, `resolve_approval`, the PEP, the
-    /// ticket registry, the timeline — is the real implementation, reached over
+    /// under test - `CliBridge`, `pump`, `resolve_approval`, the PEP, the
+    /// ticket registry, the timeline - is the real implementation, reached over
     /// a real socket through the real `services::coding_agent` proxy with its
     /// loopback and transport checks in force.
     struct StubBridge {
@@ -2137,14 +2137,14 @@ mod tests {
     /// A registry database whose account resolution runs against the stub.
     ///
     /// The stub is registered as the RUNNING bridge of a per-call account, which
-    /// is the only owner a bridge has now — a bridge exists because an account's
+    /// is the only owner a bridge has now - a bridge exists because an account's
     /// runtime was started for it, and the account, not a service row, is what
     /// `resolve_bridge` addresses. The account id is derived from the stub's own
     /// port so two tests running in parallel can never reach each other's
     /// bridge: the registry is process-global and the tests are not serialized.
     ///
     /// The credential kind is `provider_login` because that is the mode whose
-    /// whole wiring — no adapter, no ticket — is decided by the account alone,
+    /// whole wiring - no adapter, no ticket - is decided by the account alone,
     /// so a test that reaches the bridge is proving the resolution, not the
     /// adapter.
     fn db_with_bridge(engine: &str, addr: SocketAddr) -> (crate::db::DbPool, ResolvedAccount) {
@@ -2217,7 +2217,7 @@ mod tests {
             has_accepted_patch_set: false,
             allowlisted: false,
             // A standing grant so the ticket is minted without an operator; the
-            // PEP is still what decides — this is the state it decides from.
+            // PEP is still what decides - this is the state it decides from.
             session_granted: true,
             run_granted: false,
         }
@@ -2335,7 +2335,7 @@ mod tests {
     /// The whole `kind=cli` chain, with nothing handed to it: an agent whose
     /// `runtime_json` names an account in the REGISTRY, resolved against the
     /// replicated tables, into a node, and from there to the bridge that runs
-    /// THAT account — which then answers a real turn.
+    /// THAT account - which then answers a real turn.
     ///
     /// Every other test here starts from a `ResolvedAccount` built by hand,
     /// which is exactly the state that cannot catch an id that never travelled:
@@ -2596,7 +2596,7 @@ mod tests {
     /// pinned the leg between them: that a refusal the resolver decides is not
     /// caught, wrapped or dropped on its way out of the block, which is the only
     /// place a client can read it. Everything handed to `execute` here is the
-    /// real thing — the binding comes off the envelope, the workspace and the
+    /// real thing - the binding comes off the envelope, the workspace and the
     /// session out of the registry (through `code_studio::tools`, the same bind
     /// a model-issued tool call goes through), the agent out of `agents`, and the
     /// account out of the account tables.
@@ -2612,7 +2612,7 @@ mod tests {
     /// the interaction registry (that park is what the console's card is drawn
     /// from) and resolves the account AGAIN once someone answers. So the second
     /// case is driven with an answer, and the code this test reads back is the
-    /// one the SECOND resolve decides — the run had already been past
+    /// one the SECOND resolve decides - the run had already been past
     /// `resolve_run_account` when it parked, and nothing was re-planned to get
     /// here.
     #[tokio::test]
@@ -2760,13 +2760,13 @@ mod tests {
 
     /// Answers the account ask a parked run is waiting on, the way a successful
     /// sign-in does (C01): an allowing reply on the ask that names the engine.
-    /// Returns whether there was an ask to answer — a run that never asked has
+    /// Returns whether there was an ask to answer - a run that never asked has
     /// nothing to wake, and the caller asserts on that.
     ///
     /// The filter is deliberately narrow. `execute` is the only path in the
     /// crate that registers an `AccountLogin` ask (the registry's own tests use
     /// their own instance), and it leaves `run_id` empty when the envelope
-    /// carries no `agent_run_id` — which is this fixture. Both conditions
+    /// carries no `agent_run_id` - which is this fixture. Both conditions
     /// together can only be the run under test, so a test running beside this
     /// one cannot answer for it.
     async fn allow_the_first_account_ask() -> bool {
@@ -3039,7 +3039,7 @@ mod tests {
     /// block gives up instead of polling a CLI whose traffic is already cut.
     ///
     /// The overrun is recorded by the real `TicketRegistry` off a real ticket
-    /// minted through the real PEP — nothing here is a stand-in for the budget.
+    /// minted through the real PEP - nothing here is a stand-in for the budget.
     #[tokio::test]
     async fn an_exhausted_budget_stops_the_delegation() {
         let _guard = cs_paths::test_data_dir_guard();
@@ -3190,7 +3190,7 @@ mod tests {
         assert_eq!(
             *stub.answered.lock().expect("answered"),
             vec![(7_u64, "denied".to_string())],
-            "the CLI must be told 'denied' — an unanswered request is the hang D3 fixed"
+            "the CLI must be told 'denied' - an unanswered request is the hang D3 fixed"
         );
         let events = timeline(&pool);
         assert!(events.iter().any(|(kind, _)| kind == "approval_requested"));
@@ -3338,7 +3338,7 @@ mod tests {
     }
 
     /// The wiring handed to a CLI process carries the ticket and the session
-    /// CA, and the ticket is what the registry checks — so the environment that
+    /// CA, and the ticket is what the registry checks - so the environment that
     /// leaves this node is a capability for one run, never a credential.
     #[test]
     fn the_sandbox_wiring_of_a_delegation_is_a_ticket_and_a_trust_anchor() {
@@ -3479,7 +3479,7 @@ mod tests {
     ///
     /// This is what a node timeout or a cancelled flow does: the executor stops
     /// polling and the future is dropped, so nothing after the current `await`
-    /// ever runs. Step 8 of this file's header was all of it — the run row was
+    /// ever runs. Step 8 of this file's header was all of it - the run row was
     /// left `running` forever, the `cli_instances` row `ready`, the bridge
     /// session open, and the vendor process alive with a worktree and a
     /// provider credential. Both halves are pinned here.
@@ -3571,7 +3571,7 @@ mod tests {
             "the delegation never got as far as opening a CLI instance"
         );
 
-        // `Drop` cannot await, so the close is detached — the row settles a beat
+        // `Drop` cannot await, so the close is detached - the row settles a beat
         // later, and the point is that it settles at all rather than waiting for
         // the next Core start.
         let mut closed = false;
@@ -3683,7 +3683,7 @@ mod tests {
     /// grant, the write outside it is refused by the boundary check before any
     /// grant is consulted, and the command is refused because a write permission
     /// is not a command permission. What turns a `denied` into a tool that never
-    /// runs is the bridge's side of the same channel — see
+    /// runs is the bridge's side of the same channel - see
     /// `a_refusal_reaches_the_cli_as_a_deny_and_never_as_a_standing_rule` in the
     /// bridge, which pins the `behavior: "deny"` frame this decision produces.
     #[tokio::test]
@@ -3819,14 +3819,14 @@ mod tests {
     }
 
     /// An account that authenticates through the provider's own login runs a
-    /// turn with no adapter, no credential and no ticket — and the workspace
+    /// turn with no adapter, no credential and no ticket - and the workspace
     /// still has an operator's recorded go/no-go decision behind it.
     ///
     /// The account is what decides this, and it decides it once: nothing on
     /// this path looks for a stored key, because on this account there is none
     /// to find. The Phase 0B gate is NOT waived for the other kind of account,
-    /// and this test proves the gate is satisfied here the only way it can be —
-    /// by an administrator's decision — so a `provider_login` account is not a
+    /// and this test proves the gate is satisfied here the only way it can be -
+    /// by an administrator's decision - so a `provider_login` account is not a
     /// way around §17.1.
     #[tokio::test]
     async fn a_provider_login_account_delegates_without_an_adapter_or_a_ticket() {
@@ -3871,8 +3871,8 @@ mod tests {
         assert_eq!(auth.usage_source(), "provider_reported");
 
         // (4) And it hands the CLI nothing. Each of the three variables the
-        // adapter path sets would take the operator's login away — the config
-        // directory IS the login — so the wiring has to be empty, not merely
+        // adapter path sets would take the operator's login away - the config
+        // directory IS the login - so the wiring has to be empty, not merely
         // free of the credential.
         let delegation: Delegation<'_> = Delegation::ProviderLogin;
         let (env, args) = delegation.cli_wiring();
@@ -3931,7 +3931,7 @@ mod tests {
     /// ceiling crossed stops the delegation.
     ///
     /// This is the §17.3 gap under test rather than papered over. Nothing here
-    /// measured anything — a vendor that under-reports under-bills, and what the
+    /// measured anything - a vendor that under-reports under-bills, and what the
     /// test can pin is that we read what it does report, honestly.
     #[tokio::test]
     async fn a_provider_reported_budget_is_read_from_the_stream_and_enforced() {
@@ -4015,7 +4015,7 @@ mod tests {
         crate::paths::set_category_override(crate::paths::StorageCategory::Data, None);
 
         // --- over the ceiling: a turn STILL RUNNING that has already reported
-        //     more than it was allowed. That is the case the check exists for —
+        //     more than it was allowed. That is the case the check exists for -
         //     a turn the vendor has already ended is over, and re-labelling it
         //     would rewrite an outcome rather than prevent one.
         let (data, pool, bridge, _tickets, _ticket, mut instance, _stub) = scenario(
@@ -4060,7 +4060,7 @@ mod tests {
     }
 
     /// The prompt reaches the CLI, and closing the instance records the state
-    /// the bridge actually reported — `reaped` means the vendor process is
+    /// the bridge actually reported - `reaped` means the vendor process is
     /// gone, which is defect D2's promise and not a hopeful default.
     #[tokio::test]
     async fn the_prompt_reaches_the_cli_and_closing_records_the_reaped_state() {
@@ -4120,7 +4120,7 @@ mod tests {
     ///
     /// The conversation on record was opened by ANOTHER account, and the run is
     /// refused with the plan's code instead of quietly opening a fresh
-    /// conversation on the wrong subscription — which is exactly what the
+    /// conversation on the wrong subscription - which is exactly what the
     /// account-filtered lookup this replaced would have done, silently and with
     /// nothing for the caller to see. The refusal comes before the vendor is
     /// asked anything, and the same recording under the account the bridge runs
@@ -4258,8 +4258,8 @@ mod tests {
 
     /// §2.5: one writing turn per worktree, and reading is not a writing turn.
     ///
-    /// The second EDITOR turn is refused rather than queued — and refused
-    /// before it opens anything — while the first turn's process is still
+    /// The second EDITOR turn is refused rather than queued - and refused
+    /// before it opens anything - while the first turn's process is still
     /// starting, which is the window the lock exists for. A `Viewer` in the
     /// same worktree is admitted throughout: every writing capability starts at
     /// `Editor` (`pep::Capability::minimum_role`) and the CLI's tool calls are
@@ -4419,7 +4419,7 @@ mod tests {
     ///
     /// This is the one write the whole per-account settlement rests on:
     /// `record_delegation_metrics` is the only producer of an `agent-cli` rollup
-    /// row, and a row that lost its `account_id` fails nowhere — it quietly
+    /// row, and a row that lost its `account_id` fails nowhere - it quietly
     /// joins the gateway bucket and is read as traffic belonging to nobody.
     /// The Analytics e2e suite proves the SCREEN over seeded rows, so what is
     /// asserted here is the link the seed stands in for, end to end.
@@ -4430,7 +4430,7 @@ mod tests {
         const USER: &str = "u-anna";
 
         let db = crate::db::init(std::path::Path::new(":memory:")).expect("metrics db");
-        // The node's own identity — the `settings` key the rollup flusher
+        // The node's own identity - the `settings` key the rollup flusher
         // compares against. Without it the row stays local and is never
         // published, so the fleet's Analytics would not see this turn at all.
         crate::db::repository::set_setting(&db, crate::db::repository::LOCAL_NODE_ID_SETTING, NODE)

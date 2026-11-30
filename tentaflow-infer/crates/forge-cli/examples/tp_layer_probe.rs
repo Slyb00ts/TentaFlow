@@ -1,10 +1,10 @@
 // UWAGA: to jest sonda CZASU, nie poprawnosci. Odtwarza wzorzec obliczen i
 // komunikacji pelnej warstwy (cztery macierze, dwie wymiany), ale nie laczy ich
-// w poprawny numerycznie lancuch — wejscia sa stale. Zgodnosc wyniku sprawdza
+// w poprawny numerycznie lancuch - wejscia sa stale. Zgodnosc wyniku sprawdza
 // osobno `tp_probe`, ktory porownuje podzielony GEMV z jednokartowym bit w bit.
 //
 // Mierzy PELNA warstwe tensor parallel na ksztaltach Bielika 7B: podzielone QKV,
-// uwaga na wlasnych glowicach, projekcja O, wymiana — potem gate/up, down i
+// uwaga na wlasnych glowicach, projekcja O, wymiana - potem gate/up, down i
 // druga wymiana. Dwie wymiany na warstwe, nie na macierz: to jest granularnosc,
 // przy ktorej TP ma sens, i dopiero ona pokazuje realny stosunek liczenia do
 // komunikacji.
@@ -128,7 +128,7 @@ fn main() {
 
     // `ffn_only` pomija wymiane po bloku uwagi: uwage licza wtedy obie karty
     // redundantnie, a dzielony jest tylko FFN. Polowa komunikacji za jedna
-    // trzecia zysku — wariant dla lacz, ktore nie udzwigna pelnego TP.
+    // trzecia zysku - wariant dla lacz, ktore nie udzwigna pelnego TP.
     let layer = |iters: usize, ffn_only: bool| -> f64 {
         let started = Instant::now();
         for _ in 0..iters {

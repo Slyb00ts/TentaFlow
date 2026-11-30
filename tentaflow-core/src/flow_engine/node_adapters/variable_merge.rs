@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/variable_merge.rs — shared per-key
+// ===== File: flow_engine/node_adapters/variable_merge.rs - shared per-key
 // variable merge policy (§3.12). `combine` merges variables across fan-in
 // branches and `map` merges variables across element bodies; both need the SAME
 // deterministic semantics: a conflicting value for one key on two sources is a
@@ -17,7 +17,7 @@ use crate::flow_engine::types::FlowNode;
 
 /// Per-key conflict policy parsed from `node.config.variable_merge_policy`.
 /// Default (no entry) = a different value for the same key on two sources is a
-/// node error — deterministic and debuggable.
+/// node error - deterministic and debuggable.
 pub enum MergePolicy {
     /// Last source (in caller order) wins on conflict.
     LastWins,

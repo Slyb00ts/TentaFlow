@@ -1,4 +1,4 @@
-# ===== File: bench_gemv2.mojo — GEMV bandwidth for the extended quant formats =====
+# ===== File: bench_gemv2.mojo - GEMV bandwidth for the extended quant formats =====
 # Warp-per-row v2 kernels: Q5_K / Q3_K / Q2_K superblocks and legacy
 # Q4_0 / Q4_1 / Q5_0 / Q5_1. 300-launch warmup so the GPU reaches boost.
 

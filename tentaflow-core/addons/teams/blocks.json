@@ -3,8 +3,8 @@
         {
             "type": "teams.send_message",
             "category": "communication",
-            "label": "Wyslij wiadomosc Teams",
-            "description": "Wysyla wiadomosc do uzytkownika lub kanalu",
+            "label": "Wyślij wiadomość Teams",
+            "description": "Wysyła wiadomość do użytkownika lub kanału",
             "inputs": [
                 {"name": "to", "type": "string", "required": true},
                 {"name": "message", "type": "string", "required": true}
@@ -18,8 +18,8 @@
         {
             "type": "teams.list_messages",
             "category": "communication",
-            "label": "Pobierz wiadomosci Teams",
-            "description": "Pobiera ostatnie wiadomosci z czatu lub kanalu",
+            "label": "Pobierz wiadomości Teams",
+            "description": "Pobiera ostatnie wiadomości z czatu lub kanału",
             "inputs": [
                 {"name": "chat_id", "type": "string", "required": true},
                 {"name": "limit", "type": "number", "required": false}
@@ -45,8 +45,8 @@
         {
             "type": "teams.join_meeting",
             "category": "communication",
-            "label": "Dolacz do spotkania",
-            "description": "Bot AI dolacza do spotkania Teams",
+            "label": "Dołącz do spotkania",
+            "description": "Bot AI dołącza do spotkania Teams",
             "inputs": [
                 {"name": "meeting_id", "type": "string", "required": true}
             ],

@@ -2,7 +2,7 @@
 // Plik: modules/sdk-icons.js
 // Opis: Renderer ikon SDK. IconName (snake_case z Rust enum IconName w
 //       theme.rs) → <svg><use href="/img/icons.svg#icon-<id>"/>.
-//       Renderer korzysta z external SVG sprite — przeglądarka pobiera plik
+//       Renderer korzysta z external SVG sprite - przeglądarka pobiera plik
 //       raz, kolejne use'y reużywają cache. currentColor pozwala na styling
 //       przez `color: var(--sdk-color-*)` na elemencie rodzica.
 // Przykład:
@@ -179,7 +179,7 @@ const ICON_NAME_MAP = {
   zap: 'icon-zap',
 };
 
-// Mapowanie nazwanych rozmiarów na klasy CSS — pozwala stylom z `sdk-theme.css`
+// Mapowanie nazwanych rozmiarów na klasy CSS - pozwala stylom z `sdk-theme.css`
 // definiować rozmiar bez konieczności inline `width`/`height` na każdym <svg>.
 const SIZE_CLASS = {
   sm: 'sdk-icon-sm',
@@ -205,7 +205,7 @@ export function renderIcon(name, options = {}) {
 
   let symbolId = ICON_NAME_MAP[name];
   if (!symbolId) {
-    // Nieznana nazwa — logujemy raz i fallbackujemy na ikonę "help" (znak zapytania).
+    // Nieznana nazwa - logujemy raz i fallbackujemy na ikonę "help" (znak zapytania).
     // Nie rzucamy wyjątku, bo addon nie powinien wywrócić całego UI błędną nazwą.
     if (!renderIcon._warned) renderIcon._warned = new Set();
     if (!renderIcon._warned.has(name)) {
@@ -248,7 +248,7 @@ export function renderIcon(name, options = {}) {
 
   const use = document.createElementNS(SVG_NS, 'use');
   use.setAttribute('href', `${ICON_SPRITE_URL}#${symbolId}`);
-  // xlink:href dla starych silników WebKit (Safari < 12) — koszt zerowy.
+  // xlink:href dla starych silników WebKit (Safari < 12) - koszt zerowy.
   use.setAttributeNS(XLINK_NS, 'xlink:href', `${ICON_SPRITE_URL}#${symbolId}`);
   svg.appendChild(use);
 

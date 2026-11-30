@@ -1,13 +1,13 @@
-// ===== File: flow_engine/node_adapters/ask_user.rs — AskUserNodeAdapter
+// ===== File: flow_engine/node_adapters/ask_user.rs - AskUserNodeAdapter
 // (node_type "ask_user", category service, 1-in/1-out). The Flow Builder
 // equivalent of a BPMN User Task (§3.13 C): pause the flow, ask the operator a
 // question, write their answer to a flow variable, continue. Same delivery
-// mechanic as the `core.ask_user` tool — it raises a question interaction, parks
+// mechanic as the `core.ask_user` tool - it raises a question interaction, parks
 // the owning run in `waiting_user` (releasing its permit + pausing its
 // deadline), and awaits the reply with a configurable timeout. On timeout the
 // answer is the no-response sentinel so a downstream condition can branch. The
 // answer is written to `output_variable` (the variables channel, §3.12). In v1
-// it is bounded by the flow deadline (minutes, not days — durable human tasks
+// it is bounded by the flow deadline (minutes, not days - durable human tasks
 // need persistent instances, §6). =====
 
 use std::time::Duration;
@@ -37,7 +37,7 @@ impl AskUserNodeAdapter {
     /// it parses + evaluates to a value over the envelope scope, that string is
     /// used; otherwise the raw config string is taken verbatim (a plain question
     /// that is not a CEL expression must still work). An empty question is a
-    /// node error — there is nothing to ask.
+    /// node error - there is nothing to ask.
     fn resolve_question(node: &FlowNode, envelope: &FlowEnvelope) -> Result<String> {
         let raw = node
             .config
@@ -134,7 +134,7 @@ impl NodeAdapter for AskUserNodeAdapter {
         let timeout = Self::resolve_timeout(node);
         let output_variable = Self::output_variable(node);
 
-        // The owning run (if any) — its question parks it in waiting_user. A flow
+        // The owning run (if any) - its question parks it in waiting_user. A flow
         // without a run (a bare ask_user flow) still works: the manager calls
         // become no-ops, the question is delivered by scope, and the timeout
         // still applies. `parent_run_id` is left unset here: the ask_user BLOCK

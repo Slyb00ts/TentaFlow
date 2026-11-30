@@ -1,4 +1,4 @@
-// ===== File: qwen35moe.ron — Qwen3.5/3.6 hybrid MoE tensor-role map =====
+// ===== File: qwen35moe.ron - Qwen3.5/3.6 hybrid MoE tensor-role map =====
 // Hybrid stack: every 4th layer ((idx+1)%full_attention_interval==0) is
 // full (output-gated) attention with head_dim 256 + per-head QK-norm +
 // M-RoPE; the rest are Gated-DeltaNet linear-attention layers (causal conv +

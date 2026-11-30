@@ -5,7 +5,7 @@
 //          operates under a user session: permissions come from `OrgContext`
 //          (camera.discover / camera.write), cameras are stamped with the
 //          caller's org_id, and credentials never leave the binary protocol
-//          plaintext — they are encrypted via `credentials_cipher` server-side
+//          plaintext - they are encrypted via `credentials_cipher` server-side
 //          before persistence and never echoed back.
 // =============================================================================
 
@@ -31,20 +31,20 @@ const PERM_DISCOVER: &str = "camera.discover";
 const PERM_WRITE: &str = "camera.write";
 const PERM_READ: &str = "camera.read";
 
-// Frame URL dispatch contract — the dashboard `<tf-live-camera-tile>` may
+// Frame URL dispatch contract - the dashboard `<tf-live-camera-tile>` may
 // request TTLs as short as 5 s (preview refreshes every ttl/2 s). Values
 // outside this band yield BadRequest before the issuer is touched.
 const FRAME_URL_TTL_MIN_SECS: u32 = 5;
 const FRAME_URL_TTL_MAX_SECS: u32 = 300;
 
-// Per-user frame-url rate limit. Burst 30, sustain 30 / min — matches the
+// Per-user frame-url rate limit. Burst 30, sustain 30 / min - matches the
 // browse-friendly tier (tile refresh is ttl/2 s; at the 5 s floor that
 // produces 24 req/min for a single tile, leaving budget for ~1 extra tile
 // before the bucket drains).
 const FRAME_URL_BURST: u32 = 30;
 const FRAME_URL_REFILL_PER_SEC: f64 = 30.0 / 60.0;
 
-/// SOAP resolve budget — matches the host-fn one-click path.
+/// SOAP resolve budget - matches the host-fn one-click path.
 const ONVIF_RESOLVE_TIMEOUT_MS: u32 = 10_000;
 /// WS-Discovery collection window. Matches `DiscoveryOptions::default()`.
 const DEFAULT_DISCOVER_TIMEOUT_MS: u64 = 3_000;
@@ -58,7 +58,7 @@ static DISCOVER_TIMEOUT_MS: std::sync::atomic::AtomicU64 =
 /// Test-only seam: tightens the WS-Discovery wait so integration tests
 /// (which live in a separate crate and therefore cannot use `#[cfg(test)]`
 /// symbols) can drive the rate-limit window without burning 18 seconds.
-/// Production callers must not touch this — the `_for_test` suffix and
+/// Production callers must not touch this - the `_for_test` suffix and
 /// `#[doc(hidden)]` keep it out of normal usage. A `feature = "test-seams"`
 /// gate is intentionally NOT used because integration tests run with the
 /// default feature set and a separate flag would require coordinated
@@ -79,7 +79,7 @@ const ADMIN_OWNER_ID: &str = "admin";
 /// host-fn default in `addon::host_functions::camera::default_target_fps`.
 const DEFAULT_TARGET_FPS: u32 = 15;
 
-/// Per-org WS-Discovery rate limit — broadcast WS-Discovery floods the LAN, so
+/// Per-org WS-Discovery rate limit - broadcast WS-Discovery floods the LAN, so
 /// the wizard must not be allowed to spam Probe envelopes from a tight UI loop.
 /// Burst 6, sustain 6/min (one every 10 s). Matches the budget spec'd in the
 /// F2 P7.a plan.
@@ -148,7 +148,7 @@ pub fn reset_frame_url_rate_limiter_for_test() {
 }
 
 /// Camera id validator matching the on-the-wire format minted everywhere in
-/// the codebase: `cam_<uuid v4>` (40 chars total — 4-byte `cam_` prefix plus
+/// the codebase: `cam_<uuid v4>` (40 chars total - 4-byte `cam_` prefix plus
 /// the canonical 8-4-4-4-12 UUID v4 layout). Mirrors `validate_camera_id` in
 /// `addon::ui_framework` (Chunk A). Kept local rather than reaching across
 /// the `addon` module so the dispatch crate doesn't drag in addon-only types.
@@ -221,10 +221,10 @@ fn audit_row(ctx: &HandlerContext, action: &str, resource: Option<&str>, details
     );
 }
 
-/// Per-call audit for `camera.frame_url` (risk class `C` — low-risk read of a
+/// Per-call audit for `camera.frame_url` (risk class `C` - low-risk read of a
 /// signed URL). Drops a hash-chained row through `log_audit_full` carrying
 /// `org_id`, `result`, and structured JSON `details`. Denied paths pass
-/// `resource_id=None` and a reason-only `details` blob — never echo the raw
+/// `resource_id=None` and a reason-only `details` blob - never echo the raw
 /// `camera_id` for cross-tenant probe defense; success paths carry the
 /// camera_id in `resource_id` plus `{"ttl_secs": N, "camera_id": "..."}`.
 fn audit_frame_url(
@@ -278,7 +278,7 @@ fn validate_http_url(url: &str) -> Result<(), &'static str> {
     // Parse via url::Url so userinfo / authority smuggling is rejected.
     // `http://camera.local@evil.host/onvif/...` would otherwise pass a
     // starts_with check yet target `evil.host`. We require http/https scheme,
-    // a present host, and no embedded userinfo — credentials travel in the
+    // a present host, and no embedded userinfo - credentials travel in the
     // SOAP envelope only, never inline in the device URL.
     let parsed = url::Url::parse(url).map_err(|_| "url_malformed")?;
     let scheme = parsed.scheme();
@@ -301,7 +301,7 @@ fn validate_userpass(user: &str, pass: &str) -> Result<(), &'static str> {
     if pass.is_empty() {
         return Err("password_empty");
     }
-    // Same charset rules as `validate_userinfo_plaintext` in the host-fn —
+    // Same charset rules as `validate_userinfo_plaintext` in the host-fn -
     // the credentials end up overlaid into an `rtsp://user:pass@host/...`
     // URL when the pipeline starts; characters that require percent encoding
     // there are rejected here so a hostile dashboard call cannot smuggle a
@@ -381,7 +381,7 @@ fn map_onvif_error_tag(e: &OnvifError) -> &'static str {
 }
 
 // =============================================================================
-// Public dispatch entry — single `CameraAdminBody` slot
+// Public dispatch entry - single `CameraAdminBody` slot
 // =============================================================================
 
 #[handler(variant = "CameraAdminBody", since = (1, 0))]
@@ -554,7 +554,7 @@ async fn camera_add_onvif(
         return Err(ProtocolError::bad_request("target_fps_out_of_range"));
     }
 
-    // Encrypt credentials before doing anything that could panic / time out —
+    // Encrypt credentials before doing anything that could panic / time out -
     // we never want a partially-resolved row to outlive the cipher.
     let plain = format!("{}:{}", req.username, req.password);
     let credentials_blob = credentials_cipher().encrypt(&plain).map_err(|_| {
@@ -592,7 +592,7 @@ async fn camera_add_onvif(
 
     let camera_id = format!("cam_{}", uuid::Uuid::new_v4());
 
-    // Insert the row first — supervisor wiring is deferred to the steady-state
+    // Insert the row first - supervisor wiring is deferred to the steady-state
     // reconciler (host-fn path starts the supervisor session inline; admin path
     // would have to plumb the live supervisor handle through `AppState`, which
     // P7.a does not require). Reconciliation picks the row up on next tick and
@@ -655,11 +655,11 @@ async fn camera_add_onvif(
 // Security boundary:
 //   - permission `camera.read` (gated against `OrgContext`),
 //   - strict UUID v4 validation of `camera_id` (no echo of the raw value into
-//     audit details — only `denied: <reason>` static tags),
+//     audit details - only `denied: <reason>` static tags),
 //   - org_id isolation enforced at the DB query (`camera_exists_in_org`),
 //   - per-user rate limit (burst 30, sustain 30/min),
 //   - dispatch TTL band 5..=300 secs (BadRequest on out-of-range),
-//   - HMAC mint goes through the global `frame_url_issuer()` — same key as
+//   - HMAC mint goes through the global `frame_url_issuer()` - same key as
 //     the addon-side path so URLs verify against the shared `/frames/` route.
 
 async fn camera_frame_url(
@@ -754,14 +754,14 @@ async fn camera_frame_url(
         // serve it through the existing frame_proxy mechanism. Authorization for
         // this path: the caller already holds `camera.read` (checked above), and
         // the owning robot only appears in the registry when its announce came
-        // from a trusted peer — so we deliberately do NOT call
+        // from a trusted peer - so we deliberately do NOT call
         // `camera_exists_in_org` for the remote path (the row isn't local).
         if let Some(owner_node) =
             remote_camera_owner(&ctx.state.local_node_id, &org.org_id, &req.camera_id)
         {
             return serve_remote_camera_frame(ctx, org, &req, &owner_node).await;
         }
-        // Static reason — never echo camera_id (cross-tenant probe defense).
+        // Static reason - never echo camera_id (cross-tenant probe defense).
         audit_frame_url(
             ctx,
             org,
@@ -785,7 +785,7 @@ async fn camera_frame_url(
             None => {
                 tracing::warn!(
                     camera_id = %req.camera_id,
-                    "camera.frame_url: no_frame_available — latest_for_camera returned None"
+                    "camera.frame_url: no_frame_available - latest_for_camera returned None"
                 );
                 audit_frame_url(
                     ctx,
@@ -818,7 +818,7 @@ async fn camera_frame_url(
     tracing::info!(
         camera_id = %req.camera_id,
         signed_url = %signed_url,
-        "camera.frame_url: success — returning signed URL"
+        "camera.frame_url: success - returning signed URL"
     );
     audit_frame_url(
         ctx,
@@ -841,7 +841,7 @@ async fn camera_frame_url(
 /// Returns the owning REMOTE node id when exactly one advertised robot on a node
 /// other than us carries this camera AND that robot's tenant matches the caller's
 /// `caller_org_id`; `None` otherwise. The registry only contains robots announced
-/// by trust-paired peers, so a hit implies a trusted owner — but trust +
+/// by trust-paired peers, so a hit implies a trusted owner - but trust +
 /// `camera.read` alone do not scope tenants, so the org match is REQUIRED here to
 /// stop a node in org-A reading an org-B robot's camera on the same mesh.
 /// `None` also covers our own camera (handled by the local path) and the
@@ -866,7 +866,7 @@ pub(crate) fn remote_camera_owner(
         [only] => Some(only.clone()),
         [] => None,
         // Ambiguous: 2+ trusted nodes (same org) advertise this camera id. Fail
-        // closed, but log so it is diagnosable — count only, never echo any
+        // closed, but log so it is diagnosable - count only, never echo any
         // tenant-probe data beyond the camera_id the caller already supplied.
         many => {
             tracing::warn!(

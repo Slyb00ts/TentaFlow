@@ -1,4 +1,4 @@
-// ===== File: scripts/wasm-bench.mjs — spike B harness: browser-tier timings and native<->wasm parity =====
+// ===== File: scripts/wasm-bench.mjs - spike B harness: browser-tier timings and native<->wasm parity =====
 //
 // Loads the wasm-bindgen glue that tentaflow-core/build.rs produces (target=web,
 // the exact artefact the dashboard ships) and answers what plan 16 Faza 0 asks
@@ -6,7 +6,7 @@
 // a full 24-qubit GHZ circuit run, and at what memory cost.
 //
 // It also checks the wasm build against tests/golden/wasm_parity.json, whose
-// native half tests/wasm_parity.rs pins — the two together are the "bitowo
+// native half tests/wasm_parity.rs pins - the two together are the "bitowo
 // zgodne z T0" criterion of plan 16, Faza 1.
 //
 // Driven by scripts/wasm-bench.sh, which builds the glue first. Node runs the
@@ -103,7 +103,7 @@ function checkParity() {
 
 // The held Simulator does not fuse adjacent single-qubit gates (only `run` and
 // `statevector` do), so a run of Hadamards on one qubit really is that many
-// passes over the state — which is what makes the per-gate cost measurable.
+// passes over the state - which is what makes the per-gate cost measurable.
 const HADAMARD_REPEATS = 10;
 
 function hadamard(qubits, precision) {
@@ -161,7 +161,7 @@ function ghzStepped(qubits, precision) {
   const keyframe = median(3, () => sim.keyframe(JSON.stringify({ pairs: 'gate', topK: 256, probsTop: 16 })));
   const histogram = median(3, () => sim.counts(4096));
   // The Bloch pass reads every amplitude, so its cost does not depend on the
-  // state — measuring it on the rewound register keeps the sample clean. It is
+  // state - measuring it on the rewound register keeps the sample clean. It is
   // cached per applied step, so each sample must invalidate the cache first;
   // `rewind` is the cheapest way to do that and is subtracted.
   const blochAll = median(3, () => {

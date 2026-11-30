@@ -1,4 +1,4 @@
-// ============ File: simulation_event_tests.rs — boundary timers on the virtual clock ============
+// ============ File: simulation_event_tests.rs - boundary timers on the virtual clock ============
 
 use std::collections::BTreeMap;
 

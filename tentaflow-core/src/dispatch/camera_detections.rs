@@ -1,10 +1,10 @@
-// ===== File: dispatch/camera_detections.rs — camera detection overlay stream (binary) =====
+// ===== File: dispatch/camera_detections.rs - camera detection overlay stream (binary) =====
 //
 // A streaming handler (R-STREAM): the dashboard `<tf-live-camera-tile>` sends
 // one `CameraDetectionsSubscribeRequest{camera_id}` per VISIBLE tile and
 // receives a long-lived stream of `CameraDetectionsFrame` chunks drained from
 // the per-camera `detection_bus` broadcast. The stream stays open until the
-// client cancels (`MetaCancelStream` / `StreamCloseRequest`) or disconnects —
+// client cancels (`MetaCancelStream` / `StreamCloseRequest`) or disconnects -
 // the writer task then drops the subscription, `push_chunk_async` errors, and
 // the spawned task exits, releasing the broadcast receiver.
 //
@@ -13,16 +13,16 @@
 // both publish into `detection_bus`, and only this binary stream fans them out.
 //
 // Scale: hundreds of cameras @ 25fps, but ONLY visible cameras are ever
-// subscribed (one stream per visible tile). The handler is cheap per message —
+// subscribed (one stream per visible tile). The handler is cheap per message -
 // it maps `DetectionsMessage -> CameraDetectionsFrame` and sends. On broadcast
 // lag it DROPS the missed frames (best-effort, latest-wins) and keeps going; a
 // dropped overlay frame is irrelevant because the next frame overwrites it.
 //
-// ACL: the same gate as `camera_admin::camera_frame_url` — a user session with
+// ACL: the same gate as `camera_admin::camera_frame_url` - a user session with
 // `camera.read`, a syntactically valid `cam_<uuid v4>` id, and org isolation
 // via `camera_exists_in_org`. A caller without the permission, or for a camera
 // outside their org, gets an immediate stream end with an error frame (the
-// not-found path never echoes the camera id — cross-tenant probe defense).
+// not-found path never echoes the camera id - cross-tenant probe defense).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -60,7 +60,7 @@ fn detection_stub_enabled() -> bool {
 /// Process-wide registry of running stub tasks keyed by camera id. Guarantees
 /// at most ONE stub task per camera no matter how many tiles subscribe (or how
 /// often a tile re-subscribes after scrolling out and back in). Tasks live for
-/// the process lifetime — a stub is a fixed-rate fake source, not tied to any
+/// the process lifetime - a stub is a fixed-rate fake source, not tied to any
 /// single subscription.
 fn stub_registry() -> &'static Mutex<HashMap<String, tokio::task::JoinHandle<()>>> {
     static REG: OnceLock<Mutex<HashMap<String, tokio::task::JoinHandle<()>>>> = OnceLock::new();
@@ -82,8 +82,8 @@ fn ensure_stub(camera_id: &str) {
 }
 
 /// Camera id validator matching the wire format minted across the codebase:
-/// `cam_<uuid v4>` (40 chars). Kept local — same rules as
-/// `camera_admin::validate_camera_id` — so this module does not reach across
+/// `cam_<uuid v4>` (40 chars). Kept local - same rules as
+/// `camera_admin::validate_camera_id` - so this module does not reach across
 /// into the admin RPC's private helper.
 fn validate_camera_id(id: &str) -> bool {
     if id.len() != 40 || !id.starts_with("cam_") {
@@ -126,7 +126,7 @@ fn authorize(ctx: &HandlerContext, camera_id: &str) -> Result<String, ProtocolEr
     let exists = crate::db::repository::camera_exists_in_org(&ctx.state.db, camera_id, &org.org_id)
         .map_err(|e| ProtocolError::internal(format!("camera lookup failed: {e}")))?;
     if !exists {
-        // Static reason — never echo the camera id (cross-tenant probe defense).
+        // Static reason - never echo the camera id (cross-tenant probe defense).
         return Err(ProtocolError::not_found("camera_not_found"));
     }
     Ok(camera_id.to_string())
@@ -208,7 +208,7 @@ fn camera_detections_subscribe_handler(
     };
 
     tokio::spawn(async move {
-        // ACL siega do rusqlite (camera_exists_in_org, sync) — biegnie na puli
+        // ACL siega do rusqlite (camera_exists_in_org, sync) - biegnie na puli
         // blocking, zeby nie blokowac watkow tokio.
         let auth_camera_id = camera_id.clone();
         let camera_id =
@@ -230,10 +230,10 @@ fn camera_detections_subscribe_handler(
             };
 
         // Production path: start the always-on RF-DETR analysis loop for this
-        // camera (idempotent — one task per camera regardless of subscribers).
+        // camera (idempotent - one task per camera regardless of subscribers).
         // Real detections flow into `detection_bus` and out through this
         // stream. A camera owned by the vision-worker fleet runs its analysis
-        // in the worker process, which relays detections into this SAME bus —
+        // in the worker process, which relays detections into this SAME bus -
         // starting a local loop too would double-publish overlays.
         #[cfg(feature = "inference-vision-gpu")]
         {
@@ -279,7 +279,7 @@ fn camera_detections_subscribe_handler(
                 }
                 // Slow subscriber fell behind the broadcast ring: DROP the
                 // missed frames and keep going. Overlays are latest-wins, so a
-                // skipped frame is irrelevant — the next one overwrites it.
+                // skipped frame is irrelevant - the next one overwrites it.
                 // Never block, never end the stream on lag.
                 Err(RecvError::Lagged(_)) => continue,
                 // The senders are process-wide and never close for a healthy
@@ -422,7 +422,7 @@ mod tests {
 
     // End-to-end of the handler-side mapping path: a publish on the bus is
     // received by the subscriber, mapped through `to_wire`, and a Lagged event
-    // (forced by overrunning the ring) is handled WITHOUT erroring — exactly
+    // (forced by overrunning the ring) is handled WITHOUT erroring - exactly
     // the loop's behavior in the spawned task.
     #[tokio::test]
     async fn published_detection_maps_to_frame_and_lag_is_dropped() {

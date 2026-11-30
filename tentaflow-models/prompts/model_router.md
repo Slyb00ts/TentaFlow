@@ -19,12 +19,12 @@ MODELS:
 TASK: User wants to write a Python script for CSV parsing
 ```
 
-### Output — model dostępny
+### Output - model dostępny
 ```
 code-gen|task=generate_code|lang=python|context=CSV parsing script
 ```
 
-### Output — model niedostępny
+### Output - model niedostępny
 ```
 #UNAVAILABLE|reason=No image generation model available. You have access to: chat, code models.
 ```
@@ -54,7 +54,7 @@ code-gen|task=generate_code|lang=python|context=CSV parsing script
 
 ## DOSTĘPNE KOMBINACJE MODELI (wylosuj 3-5 per rekord)
 
-Każdy rekord ma INNY zestaw modeli — symulacja różnych userów z różnymi uprawnieniami:
+Każdy rekord ma INNY zestaw modeli - symulacja różnych userów z różnymi uprawnieniami:
 
 **Zestaw pełny (admin):** default, code-gen, vision, medical, legal, image-gen, audio-stt
 **Zestaw deweloper:** default, code-gen
@@ -64,10 +64,10 @@ Każdy rekord ma INNY zestaw modeli — symulacja różnych userów z różnymi 
 **Zestaw kreatywny:** default, image-gen, audio-stt, vision
 
 ## PROPORCJE
-- 50% model dostępny — prawidłowy wybór
-- 20% model niedostępny — `#UNAVAILABLE` z reason i sugestią
-- 15% nieoczywisty wybór — np. "przeanalizuj kod" → code-gen (nie default)
-- 15% fallback do default — zadanie ogólne, żaden specjalny model nie pasuje lepiej
+- 50% model dostępny - prawidłowy wybór
+- 20% model niedostępny - `#UNAVAILABLE` z reason i sugestią
+- 15% nieoczywisty wybór - np. "przeanalizuj kod" → code-gen (nie default)
+- 15% fallback do default - zadanie ogólne, żaden specjalny model nie pasuje lepiej
 
 ## RÓŻNORODNOŚĆ ZADAŃ (wylosuj per rekord)
 

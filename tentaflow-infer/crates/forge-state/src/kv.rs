@@ -25,7 +25,7 @@ pub enum KvQuant {
         /// (SPEC default 128); older tokens are served from the low-bit store.
         residual_window: usize,
         /// Context length past which a sequence switches to the rotational
-        /// store (SPEC default 4096 — rotation overhead loses below it).
+        /// store (SPEC default 4096 - rotation overhead loses below it).
         activate_at: usize,
     },
 }
@@ -170,13 +170,13 @@ pub struct KvCache {
     /// K/V storage, one pair per layer. F16/Fp8: the full paged slab
     /// ([n_pages, n_kv_heads, page_size, head_dim]). Rot: the small residual
     /// ring ([ring_slots, n_kv_heads, head_dim] f16, rotated), indexed by
-    /// `pos % ring_slots` — NO full-context slab.
+    /// `pos % ring_slots` - NO full-context slab.
     pub k: Vec<DevBuffer>,
     pub v: Vec<DevBuffer>,
     /// Rotational low-bit region (rot modes only; empty otherwise): densely
     /// packed 3/4-bit codes and per-(token,head) f16 amax scales, one pair of
     /// buffers per layer, addressed like the paged f16 slab would be
-    /// ([n_pages, n_kv_heads, page_size, ·]) — the full history for reclaim.
+    /// ([n_pages, n_kv_heads, page_size, ·]) - the full history for reclaim.
     pub k_packed: Vec<DevBuffer>,
     pub v_packed: Vec<DevBuffer>,
     pub k_scale: Vec<DevBuffer>,
@@ -197,7 +197,7 @@ pub struct SpilledRange {
 /// Uchwyt stanu rekurencyjnego przypisanego do jednej sekwencji hybrydowej.
 ///
 /// Publiczny, bo stan sekwencji i to, co liczy warstwę, są od tego commitu w
-/// osobnych crate'ach — a to jest ta sama granica co zawsze, tylko teraz
+/// osobnych crate'ach - a to jest ta sama granica co zawsze, tylko teraz
 /// widoczna dla kompilatora.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HybridStateLease {
@@ -221,7 +221,7 @@ pub struct SeqKv {
     /// by re-prefilling; decode-appended KV is transfer-restored only).
     pub prefilled_len: usize,
     /// Leading `pages` entries borrowed from the radix prefix cache (SPEC §5.2):
-    /// shared, read-only, and NOT freed on release — the cache owns them. The
+    /// shared, read-only, and NOT freed on release - the cache owns them. The
     /// rest of `pages` is private to this sequence.
     pub shared_pages: usize,
     /// Prefix-cache node whose borrow this sequence holds (deepest matched
@@ -242,7 +242,7 @@ pub struct SeqKv {
     /// Toczący się checkpoint dekodowania: JEDEN slot, nadpisywany na każdej
     /// kolejnej granicy strony, żeby wygenerowana odpowiedź też dała się oddać.
     pub state_rolling: Option<(usize, crate::prefix::StateSlot)>,
-    /// Sloty, którym rollback odebrał ważność. Wołający oddaje je puli — tu
+    /// Sloty, którym rollback odebrał ważność. Wołający oddaje je puli - tu
     /// nie ma do niej dostępu, a zostawienie ich w `state_rolling` oznaczałoby
     /// darowiznę stanu opisującego tokeny, których sekwencja już nie ma.
     pub state_orphans: Vec<crate::prefix::StateSlot>,
@@ -480,7 +480,7 @@ impl KvCache {
                 self.free_pages.push(page);
             }
         }
-        // Checkpoint opisuje stan PO tokenach, które właśnie znikły — od tej
+        // Checkpoint opisuje stan PO tokenach, które właśnie znikły - od tej
         // chwili nie odpowiada żadnemu prefiksowi tej sekwencji.
         if seq.state_rolling.is_some_and(|(pos, _)| pos > new_len) {
             let (_, slot) = seq.state_rolling.take().expect("sprawdzone wyżej");

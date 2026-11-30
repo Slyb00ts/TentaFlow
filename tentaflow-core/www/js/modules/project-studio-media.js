@@ -1,4 +1,4 @@
-// ============ File: project-studio-media.js — Durable binary uploads and bounded native attachment streams ============
+// ============ File: project-studio-media.js - Durable binary uploads and bounded native attachment streams ============
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 

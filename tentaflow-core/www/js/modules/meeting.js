@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/meeting.js — Meeting Bot user app.
+// File: modules/meeting.js - Meeting Bot user app.
 // Opis: Pelny state machine: idle → joining → active (z transkryptem + AI
 //       summary) + ekrany VNC, history, settings, error. Protokol binarny
 //       z codec Meeting* (api-binary-shim). Per-spotkanie kontener spawnuje
@@ -12,7 +12,7 @@ import { byId, escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { measureItemHeight, getDefaultFont, getDefaultLineHeight } from '/js/lib/text-measure.js';
 import { createVirtualList } from '/js/lib/virtual-list.js';
 
-// Wirtualizacja transkryptów — pretext text-measure + VirtualList. Pozwala
+// Wirtualizacja transkryptów - pretext text-measure + VirtualList. Pozwala
 // renderować >10k wpisów bez spowalniania DOM. Heights mierzone per-row.
 // T_ROW_CHROME = meta row (20) + item padding 7+7 (14) + bottom spacing (16).
 const T_ROW_CHROME = 50;
@@ -27,7 +27,7 @@ let sessions = [];
 let selectedHistoryId = null;
 let historyDetail = null;
 let historyTab = 'summary';
-// Wdrozone uslugi STT (katalog modeli) — bez nich start spotkania nie ma sensu.
+// Wdrozone uslugi STT (katalog modeli) - bez nich start spotkania nie ma sensu.
 let sttServices = [];
 let settings = {
   bot_name: 'TentaFlow Bot',
@@ -58,7 +58,7 @@ let elapsedTimer = null;
 let joinStartedAt = 0;
 
 // Ordered pipeline the user sees. 'failed' is a terminal side-branch, not part
-// of this list — handled separately in renderJoiningScreen.
+// of this list - handled separately in renderJoiningScreen.
 const LIFECYCLE_STEPS = [
   { key: 'container_spawned', labelKey: 'meeting.lifecycle_container_spawned' },
   { key: 'browser_launched',  labelKey: 'meeting.lifecycle_browser_launched' },
@@ -125,7 +125,7 @@ async function fetchActiveSession() {
     const resp = await ApiBinary.one('meetingActiveSessionRequest');
     if (resp?.hasActive && resp?.session) return resp.session;
   } catch (_) {
-    // offline — fallback below
+    // offline - fallback below
   }
   // Fallback: sesja z listy filtrowanej per-user ze statusem live. Robimy to
   // gdy backend nie zwrocil hasActive ale sesja z kontenerem dalej zyje.
@@ -187,7 +187,7 @@ async function onJoinClick() {
   }
   // Zapobiega duplikatom: jesli user ma juz zywa sesje, kierujemy go albo do
   // podglądu (bot już w meetingu), albo z powrotem do status screenu (bot
-  // w trakcie joina) — pokazanie pustego live view zanim bot wejdzie było
+  // w trakcie joina) - pokazanie pustego live view zanim bot wejdzie było
   // mylące.
   const existing = await fetchActiveSession();
   if (existing?.meetingKey) {
@@ -638,7 +638,7 @@ function renderHistoryDetail() {
       <div class="hd-tab ${historyTab === 'summary' ? 'active' : ''}" data-history-tab="summary">${escapeHtml(I18n.t('meeting.tab_summary'))}</div>
       <div class="hd-tab ${historyTab === 'transcript' ? 'active' : ''}" data-history-tab="transcript">${escapeHtml(I18n.t('meeting.tab_transcript'))}</div>
     </div>`;
-  // Transcript tab — virtualizowana lista (vlist montowany po wstawieniu shell
+  // Transcript tab - virtualizowana lista (vlist montowany po wstawieniu shell
   // do DOM, patrz bindEvents → history detail mount).
   const body =
     historyTab === 'summary'

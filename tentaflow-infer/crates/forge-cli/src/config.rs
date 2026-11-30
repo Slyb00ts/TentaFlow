@@ -1,4 +1,4 @@
-// ===== File: config.rs — shared runtime defaults for every Forge entrypoint =====
+// ===== File: config.rs - shared runtime defaults for every Forge entrypoint =====
 
 pub const DEFAULT_PREFILL_CHUNK: usize = 1024;
 pub const DEFAULT_MAX_ACTIVE: usize = 1;

@@ -17,8 +17,8 @@
 //! The union is never made read-only. What keeps a client's write from being
 //! lost is a kernel write LEASE (`F_SETLEASE F_WRLCK`) the helper holds on the
 //! cache original and on its copy. The kernel grants such a lease only while
-//! no other open file description of the inode exists anywhere on the node — a
-//! descriptor of any process in any namespace, or a mapping — and while it
+//! no other open file description of the inode exists anywhere on the node - a
+//! descriptor of any process in any namespace, or a mapping - and while it
 //! stands, every `open(2)` and `truncate(2)` of the inode runs into it
 //! (`do_dentry_open` → `break_lease`), so the helper sees the break and the
 //! opener waits until the helper lets go. The content of a leased file cannot
@@ -26,26 +26,26 @@
 //! xattrs, utimes) can, and those are compared. Per file, each phase written
 //! to the journal before its syscall:
 //!
-//! 1. `CopyIntent` — lease the original (refused: someone has it open, the
+//! 1. `CopyIntent` - lease the original (refused: someone has it open, the
 //!    file is left for a later run); measure it against the record; copy it
 //!    FD-relatively to `.tentanas-transfer-<op>-<seq>` in the data branch
 //!    root, leased too, with owner, mode, times, ACLs and xattrs; every chunk
 //!    is written out to the medium before both leases are polled, and every
 //!    later hash of either file polls both leases per chunk too. A client
 //!    opening either file therefore waits for one chunk of work, not for a
-//!    whole copy, fsync or hash — the only other waits under a lease are the
+//!    whole copy, fsync or hash - the only other waits under a lease are the
 //!    journal writes and directory fsyncs between the steps. The open breaks
 //!    the lease: the copy is withdrawn at once and the client's open proceeds
 //!    on the untouched original. Clients see: the original. The temporary is
 //!    a dotfile in the share root; SMB shares veto it (`SMB_VETO_FILES`), an
 //!    NFS client can still see it.
-//! 2. `CopyConfirmed`/`RenameIntent` — rename the temporary to the file's path
+//! 2. `CopyConfirmed`/`RenameIntent` - rename the temporary to the file's path
 //!    on the data branch (`RENAME_NOREPLACE`). `RenameConfirmed` pins it.
 //!    Clients see: still the original. mergerfs lists the cache branch first
 //!    and every open resolves there (`ff`); `func.getattr=newest` finds two
 //!    inodes with the same mtime and reports the first. Path-based actions
 //!    (`epall`) reach both copies, which is why metadata is compared.
-//! 3. `QuarantineIntent` — with both leases still standing, re-check the
+//! 3. `QuarantineIntent` - with both leases still standing, re-check the
 //!    original's and the copy's metadata, then rename the original to
 //!    `.tentanas-quarantine-<op>-<seq>` in the cache branch root: one
 //!    `renameat2` on one filesystem. From this instant a lookup of the path
@@ -58,8 +58,8 @@
 //!    means somebody reached the original: `RestoreIntent` renames the
 //!    quarantine back to the path (NOREPLACE), removes the copy only if its
 //!    own lease proves nobody opened it and it is unchanged, and `Restored`
-//!    leaves the original — with whatever the opener writes after the helper
-//!    lets go — under its name for a later run. A copy that clients already
+//!    leaves the original - with whatever the opener writes after the helper
+//!    lets go - under its name for a later run. A copy that clients already
 //!    use keeps the path and the original stays as the quarantine file: both
 //!    are kept, and the record sticks for an admin. A quarantined original
 //!    somebody removed ends the record as a move, with a notice.
@@ -77,7 +77,7 @@
 //! serving until the next run. That is why a reversal never trusts the phase
 //! alone: once the copy has owned the path, a copy no longer found under it
 //! means a client replaced, renamed or deleted the file, and the original is
-//! then never renamed back over the client's result — the record sticks with
+//! then never renamed back over the client's result - the record sticks with
 //! both names.
 //!
 //! # The residual lost-write window
@@ -85,9 +85,9 @@
 //! A lease is met by an opener only in `do_dentry_open`, AFTER its path
 //! lookup. Step 4 checks the original's lease a last time, calls `unlinkat`,
 //! checks it once more and closes the descriptor. Writes are lost for exactly
-//! one interleaving: an `open(2)` whose lookup resolved to the cache original —
+//! one interleaving: an `open(2)` whose lookup resolved to the cache original -
 //! by the file's path before step 3's rename, or by the quarantine name before
-//! the `unlinkat` — and whose `do_dentry_open` runs AFTER that last check.
+//! the `unlinkat` - and whose `do_dentry_open` runs AFTER that last check.
 //! If it runs before the helper closes the descriptor, it waits on the lease,
 //! the check after the unlink sees the break and the run reports it
 //! (a notice on the run); if it runs after, nothing sees it. Either way its descriptor
@@ -98,16 +98,16 @@
 //!
 //! How wide it is: a lookup by path must precede the rename, so the opener has
 //! to stall inside one `open(2)` across the rename, a directory fsync, two
-//! journal writes and the checks (milliseconds) — normally the gap between its
+//! journal writes and the checks (milliseconds) - normally the gap between its
 //! lookup and `do_dentry_open` is microseconds. A lookup by the quarantine name
 //! needs a client that listed the share root and opens that exact dotfile in
 //! the instants before it is unlinked.
 //!
 //! The reversal has the mirror image of this window. It proves the copy
 //! unopened and unchanged, renames the original back under the path, checks
-//! the copy's lease ONCE more — an open that had resolved the path to the copy
+//! the copy's lease ONCE more - an open that had resolved the path to the copy
 //! before that rename is seen here, and any failure of that check gives the
-//! path back to the copy with both files kept — and unlinks the copy with no
+//! path back to the copy with both files kept - and unlinks the copy with no
 //! other check in between. An open that resolved the path to the copy before
 //! the rename back and reaches the copy's lease only after that last check
 //! (the gap is the `unlinkat` call itself) holds an unlinked copy: seen and
@@ -239,7 +239,7 @@ fn pin_of(identity: &TransferIdentity) -> TransferPin {
 }
 
 /// POLICY: the helper is FORWARD-ONLY. `deny_unknown_fields` is what catches a
-/// journal this helper did not write, and it stays — which also means a journal
+/// journal this helper did not write, and it stays - which also means a journal
 /// written by a NEWER helper is deliberately rejected by an older binary, field
 /// by field. That is the intended behaviour, not an oversight: there is no
 /// schema versioning here and no migration path. Rolling the helper back to an
@@ -271,7 +271,7 @@ pub(crate) struct TransferFile {
     /// from the branch. `temporary` itself stays: the journal validator
     /// requires an in-flight record to name one, and a name that no longer
     /// resolves is still how a reader recognises which copy was removed. What
-    /// this flag governs is what the record CLAIMS downstream — a stuck record
+    /// this flag governs is what the record CLAIMS downstream - a stuck record
     /// built from it reports no temporary at all, so nothing reports an orphan
     /// this helper already cleaned up.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -486,7 +486,7 @@ fn bounded_error(error: &str) -> String {
 
 /// The record at its largest: every identity pinned, a directory intent taken
 /// and the read error of an identity finish kept. It is an upper bound for
-/// sizing, not a record to persist — the intent it takes is the destination
+/// sizing, not a record to persist - the intent it takes is the destination
 /// itself, which is never shorter than the parent the real one names.
 pub(crate) fn worst_case_record(file: &TransferFile) -> TransferFile {
     let mut pinned = file.clone();
@@ -933,7 +933,7 @@ fn identity_fd(fd: &OwnedFd) -> Result<TransferIdentity, String> {
 /// back, then the clean ones are dropped from the page cache. The kernel
 /// treats DONTNEED as advice: pages another process has mapped or locked stay
 /// resident, so this guarantees a re-read from disk only for a file nobody
-/// maps — which a write lease on `fd` proves, since a mapping is an open file
+/// maps - which a write lease on `fd` proves, since a mapping is an open file
 /// description the lease is refused for.
 #[cfg(target_os = "linux")]
 fn drop_cached_pages(fd: i32) -> Result<(), String> {
@@ -1574,7 +1574,7 @@ pub(crate) enum OrphanCleanup {
 /// (device, inode) must still be what lies under the temporary name, it must
 /// be a regular file with exactly one link, and where the record pinned a size
 /// that size must match. An unpinned copy is accepted only in the fresh,
-/// private state `fresh_temporary` describes — the same standard `roll_back`
+/// private state `fresh_temporary` describes - the same standard `roll_back`
 /// applies, and for the same reason.
 ///
 /// The content hash is NOT re-read. Re-hashing would mean reading the whole
@@ -1632,7 +1632,7 @@ pub(crate) fn remove_orphan_temporary(
     }
     // THE OUTCOME IS DECIDED HERE: `unlinkat` returned 0, so the orphan is
     // gone. Durability of the directory entry is a separate question, and it
-    // must not be able to rewrite this into "not deleted" — a branch failing
+    // must not be able to rewrite this into "not deleted" - a branch failing
     // I/O is precisely WHY a record sticks, so EIO here is the expected case,
     // not an exotic one. Reporting a phantom orphan would send an operator
     // hunting for a file that does not exist, while the stuck record, the skip
@@ -1644,7 +1644,7 @@ pub(crate) fn remove_orphan_temporary(
 }
 
 /// The directory fsync that follows a successful unlink. Split out so a test
-/// can fail it while the unlink still succeeds — hooking `fsync_fd` itself
+/// can fail it while the unlink still succeeds - hooking `fsync_fd` itself
 /// would also fire on the transfer path's own fsyncs of the same directory.
 #[cfg(target_os = "linux")]
 fn fsync_after_unlink(fd: i32) -> Result<(), String> {
@@ -1737,8 +1737,8 @@ fn quiet_lease_breaks() {
 }
 
 /// Takes a write lease on `fd`. `Ok(false)` means another open file
-/// description of the inode exists — an open descriptor or a mapping, in any
-/// process and any namespace — which is exactly what the kernel refuses a
+/// description of the inode exists - an open descriptor or a mapping, in any
+/// process and any namespace - which is exactly what the kernel refuses a
 /// write lease for.
 #[cfg(target_os = "linux")]
 fn take_lease(fd: &OwnedFd) -> Result<bool, String> {
@@ -2282,7 +2282,7 @@ where
             persist(file)?;
             return finish_release(session, file, persist);
         }
-        // Somebody removed the quarantined original — the dotfile is in the
+        // Somebody removed the quarantined original - the dotfile is in the
         // share root. The copy under the path is the file, byte-identical to
         // the original when it stepped aside: the move is complete, and the
         // admin hears whose delete it was.
@@ -2317,7 +2317,7 @@ where
     let opened = || Stop::Withdraw("the original was opened after it was set aside".into());
     // Checked once while the copy is still leased, so a withdrawal decided
     // here finds the copy provably untouched, and once more after its lease
-    // is dropped — the copy owns the path, and its clients must not wait for
+    // is dropped - the copy owns the path, and its clients must not wait for
     // the unlink.
     if !lease_intact(&session.original.as_ref().ok_or("no held original")?.fd)? {
         return Err(opened());
@@ -2372,7 +2372,7 @@ where
 
 /// Holds the copy under the path and proves removing it discards nothing:
 /// nobody has it open and its content is the pinned one. While the original
-/// still owns the path only the content matters — a path-based change
+/// still owns the path only the content matters - a path-based change
 /// (`epall`) reached the original too. Once the copy owned the path its
 /// metadata must be untouched as well.
 #[cfg(target_os = "linux")]
@@ -2738,7 +2738,7 @@ mod tests {
     static NEXT_FIXTURE: AtomicU64 = AtomicU64::new(0);
 
     /// Every test here takes leases or starts processes. A fork carries the
-    /// parent's descriptors — close-on-exec ones included — until its exec, and
+    /// parent's descriptors - close-on-exec ones included - until its exec, and
     /// such a descriptor is an open file description a write lease is refused
     /// for; so no fork of another test may overlap a lease of this one.
     fn isolated() -> std::sync::MutexGuard<'static, ()> {
@@ -4003,8 +4003,8 @@ mod tests {
         fs::remove_dir_all(destination_root).unwrap();
     }
 
-    /// A power loss after ANY durable phase — on both sides of each write,
-    /// on the move and on the reversal — followed by a client writing to the
+    /// A power loss after ANY durable phase - on both sides of each write,
+    /// on the move and on the reversal - followed by a client writing to the
     /// file as the union shows it. The resumed record must end with exactly
     /// one copy under the path, holding that write, and nothing of the
     /// helper's left in either branch root. The one outcome that keeps two
@@ -4013,7 +4013,7 @@ mod tests {
     /// H1 of the 2026-09-17 review. A reversal renames the original back
     /// under the path; an open that had resolved the path to the copy just
     /// before reaches the copy's lease only then. The path must go back to
-    /// the copy, so that client's save lands where the share shows it — and
+    /// the copy, so that client's save lands where the share shows it - and
     /// the late opener of the original keeps its write under the quarantine
     /// name. Both files are kept and the record sticks.
     #[test]
@@ -4050,7 +4050,7 @@ mod tests {
     }
 
     /// M2: a client opening the original while the COPY is being hashed
-    /// waits one chunk, not the whole hash — every lease the session holds is
+    /// waits one chunk, not the whole hash - every lease the session holds is
     /// polled while either file is read.
     #[test]
     fn opening_the_original_while_the_copy_is_hashed_stops_the_hash_within_a_chunk() {
@@ -4106,7 +4106,7 @@ mod tests {
 
     /// M3: the quarantine name is a dotfile in the share root, and a client
     /// may delete it. Before the release decision that ends the record as a
-    /// move — the copy is the file — and during a reversal it does too; in
+    /// move - the copy is the file - and during a reversal it does too; in
     /// both the admin hears about it, and nothing is stuck.
     #[test]
     fn a_client_deleting_the_quarantined_original_ends_the_record_as_a_move() {
@@ -4246,8 +4246,8 @@ mod tests {
     }
 
     /// M6: the unlink of the quarantined original succeeded and only the
-    /// directory fsync after it failed. The move is complete — a reversal
-    /// could not bring the original back — and the doubt is a notice.
+    /// directory fsync after it failed. The move is complete - a reversal
+    /// could not bring the original back - and the doubt is a notice.
     #[test]
     fn a_failed_fsync_after_the_original_is_unlinked_is_a_notice_not_a_failure() {
         let _isolation = isolated();

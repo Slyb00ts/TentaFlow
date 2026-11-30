@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tests/db_migrations_v8_v12.rs
-// Opis: Testy migracji DB v8..v12 (F1a §6.5) — model_alias_owners,
+// Opis: Testy migracji DB v8..v12 (F1a §6.5) - model_alias_owners,
 //       alias_calls, model_alias_changes, addon_migrations_applied,
 //       frame_pickup_log. Sprawdza: tabele i indeksy istnieja, CHECK
 //       constraints odrzucaja zle wartosci, FK ON DELETE CASCADE dziala,
@@ -256,7 +256,7 @@ fn addon_migrations_applied_primary_key_idempotent() {
 fn migration_v13_backfills_teams_bot_owner() {
     // Simulate a database where teams-bot already ran with hard-coded
     // aliases (no owner row). Drop the owner rows for the five teams-bot
-    // aliases and re-apply v13 — the backfill must reinsert them.
+    // aliases and re-apply v13 - the backfill must reinsert them.
     let (_dir, pool) = open_db();
     {
         let conn = pool.write().expect("write");

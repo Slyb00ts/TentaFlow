@@ -1,6 +1,6 @@
 // =============================================================================
 // File: sdk-runtime/specialized-audio-capture-renderer.test.js
-// Description: Tests for AudioCapture (0x0612) — field parsing, mode classes,
+// Description: Tests for AudioCapture (0x0612) - field parsing, mode classes,
 // reactive disabled, and a getUserMedia-mocked start.
 // =============================================================================
 
@@ -81,7 +81,7 @@ test('AudioCapture renders a button with the mode class (push_to_talk)', () => {
   assert(btn != null, 'button exists');
   // The label sits below the mic (a wrapper child, not inside the button) so it
   // can render under the concentric pulse rings.
-  assertEq(el.querySelector('.tf-audio-capture__label').textContent, 'Przytrzymaj, aby mówić');
+  assertEq(el.querySelector('.tf-audio-capture__label').textContent, 'sdk_runtime.audio_hold_to_talk');
 });
 
 test('AudioCapture vad mode uses the toggle label', () => {
@@ -90,7 +90,7 @@ test('AudioCapture vad mode uses the toggle label', () => {
     [0, 'onUtterance'], [1, 'vad'],
   ])));
   assert(el.classList.contains('tf-audio-capture--vad'), 'mode class');
-  assertEq(el.querySelector('.tf-audio-capture__label').textContent, 'Rozpocznij nagrywanie');
+  assertEq(el.querySelector('.tf-audio-capture__label').textContent, 'sdk_runtime.audio_start');
 });
 
 test('AudioCapture missing action_id throws', () => {
@@ -159,7 +159,7 @@ function installAudioMocks() {
   let getUserMediaCalls = 0;
   const track = { stop() {} };
   const stream = { getTracks: () => [track], getAudioTracks: () => [track] };
-  // `navigator` is a read-only getter global in modern Node — override with a
+  // `navigator` is a read-only getter global in modern Node - override with a
   // configurable data property so the module's bare `navigator` reference hits
   // our mock, then restore the original descriptor afterwards.
   Object.defineProperty(globalThis, 'navigator', {
@@ -211,7 +211,7 @@ test('AudioCapture push_to_talk pointerdown opens the mic (getUserMedia)', async
     ])));
     const btn = el.querySelector('.tf-audio-capture__button');
     btn.dispatchEvent(new (globalThis.Event)('pointerdown', { bubbles: true, cancelable: true }));
-    // startMic awaits getUserMedia + addModule — let the async chain settle.
+    // startMic awaits getUserMedia + addModule - let the async chain settle.
     await new Promise((r) => setTimeout(r, 10));
     assert(mocks.getCalls() >= 1, 'getUserMedia must be requested on pointerdown');
     assert(btn.classList.contains('tf-audio-capture__button--recording'), 'recording state armed');
@@ -256,14 +256,14 @@ test('AudioCapture active_path=true arms VAD listening; false stops it', async (
       [7, PATH('dic', 'active')],
     ])));
     const label = el.querySelector('.tf-audio-capture__label');
-    assertEq(label.textContent, 'Rozpocznij nagrywanie');
+    assertEq(label.textContent, 'sdk_runtime.audio_start');
     store.applyOverlay([{ path: PATH('dic', 'active'), value: true }]);
     await new Promise((r) => setTimeout(r, 10));
     assert(mocks.getCalls() >= 1, 'resume must open the mic');
-    assertEq(label.textContent, 'Zatrzymaj nagrywanie');
+    assertEq(label.textContent, 'sdk_runtime.audio_stop');
     store.applyOverlay([{ path: PATH('dic', 'active'), value: false }]);
     await new Promise((r) => setTimeout(r, 10));
-    assertEq(label.textContent, 'Rozpocznij nagrywanie', 'pause must stop listening');
+    assertEq(label.textContent, 'sdk_runtime.audio_start', 'pause must stop listening');
   } finally {
     mocks.restore();
   }
@@ -302,7 +302,7 @@ test('AudioCapture utterances carry seq and deliver strictly in order', async ()
   const emitted = [];
   let firstResolve = null;
   let uploadCalls = 0;
-  // First upload hangs until released — the second utterance is already
+  // First upload hangs until released - the second utterance is already
   // captured by then, so ordering is only correct if deliveries are chained.
   ApiBinary.one = () => {
     uploadCalls += 1;
@@ -327,7 +327,7 @@ test('AudioCapture utterances carry seq and deliver strictly in order', async ()
     };
     await speak();
     await speak();
-    // The first upload is still pending — utterance 2 must NOT overtake it.
+    // The first upload is still pending - utterance 2 must NOT overtake it.
     assertEq(emitted.length, 0, 'second delivery must wait for the first');
     assertEq(uploadCalls, 1, 'uploads are serialized');
     firstResolve();
@@ -355,7 +355,7 @@ const _run = (async () => {
     }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   console.log(lines.join('\n'));
   if (typeof process !== 'undefined') process.exit(fail > 0 ? 1 : 0);
 })();

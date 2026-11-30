@@ -2,7 +2,7 @@
 name = "tentaflow-ui"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow UI — wspolna biblioteka GUI (egui + wgpu)"
+description = "TentaFlow UI - wspolna biblioteka GUI (egui + wgpu)"
 
 [dependencies]
 # GUI

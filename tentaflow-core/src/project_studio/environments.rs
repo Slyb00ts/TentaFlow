@@ -1,17 +1,17 @@
-// ===== File: project_studio/environments.rs — test environments with admin approval (F3) =====
+// ===== File: project_studio/environments.rs - test environments with admin approval (F3) =====
 //
 // SQL + policy layer for `environments`. Two invariants drive everything here:
 //
-//   1. SECRET CONFINEMENT — the environment secret is stored SettingsCipher
+//   1. SECRET CONFINEMENT - the environment secret is stored SettingsCipher
 //      encrypted (`enc:…`) and is decrypted at exactly one place: the run
 //      submission body sent to the test runner. No read path returns it, the
 //      wire only carries `has_secret`.
-//   2. ADDRESS CLASS DECIDES APPROVAL — this is the reverse of the public-web
+//   2. ADDRESS CLASS DECIDES APPROVAL - this is the reverse of the public-web
 //      SSRF guard in `web_research`: a PUBLIC target is auto-approved, a
 //      private/LAN/loopback one needs an explicit admin decision. The class is
 //      computed at SAVE time over EVERY address the host resolves to (a name
 //      that resolves to one public and one RFC1918 address counts as private)
-//      and over EVERY host of the allowlist, not just `base_url` — the runner
+//      and over EVERY host of the allowlist, not just `base_url` - the runner
 //      may egress to any allowlisted host, so one LAN entry makes the whole
 //      environment private. Changing the address OR the allowlist resets an
 //      existing approval.
@@ -93,7 +93,7 @@ const ALLOWLIST_PROBE_PORT: u16 = 443;
 
 /// Whether a host reaches a non-public address. A host that resolves to ANY
 /// non-public address is private; a host that does not resolve at all is
-/// treated as private too — an unresolvable name is exactly the case where an
+/// treated as private too - an unresolvable name is exactly the case where an
 /// admin must look at it, and silently auto-approving it would let a DNS entry
 /// appear later and point anywhere. Blocking (DNS).
 pub fn host_is_private(host: &str, port: u16) -> bool {
@@ -149,7 +149,7 @@ pub struct EnvironmentTarget {
 /// Classifies `base_url` together with the extra hosts the caller declared.
 /// The allowlist is normalized (a url is reduced to its host, entries are
 /// deduplicated, the base host is always first) and EVERY entry runs through
-/// the same address classification as the base url — otherwise a public
+/// the same address classification as the base url - otherwise a public
 /// `base_url` would auto-approve an environment whose allowlist reaches
 /// 192.168.x.x or the cloud metadata address. Blocking (DNS).
 pub fn classify_target(base_url: &str, extra: &[String]) -> Result<EnvironmentTarget> {
@@ -350,7 +350,7 @@ pub fn insert(
 }
 
 /// Updates an environment in place. The approval RESETS to pending whenever the
-/// target moves to a private address or the address class changes — an already
+/// target moves to a private address or the address class changes - an already
 /// approved public environment must not be able to become a LAN target behind
 /// the admin's back. The allowlist counts as part of the target: appending a
 /// host to an approved environment is a new egress destination and needs the
@@ -435,7 +435,7 @@ pub fn decide(
 }
 
 /// How many runs reference the environment. A referenced environment cannot be
-/// deleted — historical runs must stay resolvable to the target they ran on.
+/// deleted - historical runs must stay resolvable to the target they ran on.
 pub fn run_reference_count(pool: &DbPool, environment_id: &str) -> Result<u32> {
     let conn = pool.read().map_err(read_err)?;
     let n: i64 = conn.query_row(
@@ -586,7 +586,7 @@ mod unit_tests {
     }
 
     /// Loopback, RFC1918 and link-local literals classify as private; a public
-    /// literal does not. (No DNS in the test — literals take the parse branch.)
+    /// literal does not. (No DNS in the test - literals take the parse branch.)
     #[test]
     fn classify_base_url_flags_local_targets() {
         for private in [
@@ -639,7 +639,7 @@ mod unit_tests {
     }
 
     /// CR-001: a public `base_url` must NOT auto-approve an environment whose
-    /// allowlist reaches the LAN or the cloud metadata address — the extra
+    /// allowlist reaches the LAN or the cloud metadata address - the extra
     /// hosts are egress targets of the runner exactly like the base url.
     #[test]
     fn a_private_host_in_the_allowlist_makes_the_environment_pending() {

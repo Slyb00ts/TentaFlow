@@ -1,4 +1,4 @@
-// ===== File: _test-register.js — installs the root-path resolver before any test module loads =====
+// ===== File: _test-register.js - installs the root-path resolver before any test module loads =====
 import { register } from 'node:module';
 import { after } from 'node:test';
 

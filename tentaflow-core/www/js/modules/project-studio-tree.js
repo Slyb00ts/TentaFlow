@@ -1,4 +1,4 @@
-// ============ File: project-studio-tree.js — Authorized project tree and task-scope preferences ============
+// ============ File: project-studio-tree.js - Authorized project tree and task-scope preferences ============
 
 export function projectAncestors(project, projects, breadcrumbs) {
   const names = new Map([...breadcrumbs, ...projects].map((row) => [row.projectId, row]));

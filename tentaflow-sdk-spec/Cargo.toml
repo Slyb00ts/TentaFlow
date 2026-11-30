@@ -2,7 +2,7 @@
 name = "tentaflow-sdk-spec"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow addon SDK — single source of truth for protocol types, UI catalog and codegen annotations."
+description = "TentaFlow addon SDK - single source of truth for protocol types, UI catalog and codegen annotations."
 license = "MIT OR Apache-2.0"
 publish = false
 
@@ -13,17 +13,17 @@ path = "src/lib.rs"
 [dependencies]
 minicbor = { workspace = true, features = ["alloc", "derive"] }
 
-# UFP/2 crypto — Ed25519 sign/verify (RFC 8032). 4c1b only uses sign/verify;
+# UFP/2 crypto - Ed25519 sign/verify (RFC 8032). 4c1b only uses sign/verify;
 # AEAD + lz4 land in 4c1c/4c1d.
 ed25519-dalek = { workspace = true, features = ["std"] }
 
-# UFP/2 AEAD per §7.2 — ChaCha20-Poly1305 (RFC 8439), 256-bit key, 96-bit nonce.
+# UFP/2 AEAD per §7.2 - ChaCha20-Poly1305 (RFC 8439), 256-bit key, 96-bit nonce.
 chacha20poly1305 = { workspace = true, features = ["alloc"] }
 
 # Secret material zeroization on drop.
 zeroize = { workspace = true, features = ["zeroize_derive"] }
 
-# UFP/2 compression per §8 — lz4 frame format (not raw block). Pure Rust.
+# UFP/2 compression per §8 - lz4 frame format (not raw block). Pure Rust.
 lz4_flex = { workspace = true, features = ["frame"] }
 
 [dev-dependencies]

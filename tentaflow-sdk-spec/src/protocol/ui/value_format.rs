@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/value_format.rs — localised display format (catalog §1.3)
+// File: protocol/ui/value_format.rs - localised display format (catalog §1.3)
 // Purpose: ValueFormat discriminated union + its style sub-enums. Renderer
 // uses these to format BindRef values before rendering text.
 // =============================================================================

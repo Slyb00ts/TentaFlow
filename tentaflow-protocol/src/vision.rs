@@ -2,19 +2,19 @@
 // Plik: vision.rs
 // Opis: Typy protokolu dla inference vision (face detection / age+gender /
 //       emotion). Spakowane jako jeden `VisionInferPayload` enum z 2 parami
-//       request/response — zeby jedna funkcja zajmowala jeden wariant
-//       MessageBody (limitu 256 wariantow NIE ma — ciborium taguje po
+//       request/response - zeby jedna funkcja zajmowala jeden wariant
+//       MessageBody (limitu 256 wariantow NIE ma - ciborium taguje po
 //       NAZWIE). Patrz `ProfilingPayload`.
 // =============================================================================
 
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 
-/// Format obrazka w wire — kodek decyduje klient. Server uzyje crate `image`
+/// Format obrazka w wire - kodek decyduje klient. Server uzyje crate `image`
 /// zeby zdekodowac do RgbImage. Surowy bufor RGB tez wspierany dla minimum
 /// latency (po stronie meeting-bota juz mamy RGB w pamieci).
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub enum VisionImageFormat {
-    /// JPEG / PNG / WEBP — auto-detect po magic bytes.
+    /// JPEG / PNG / WEBP - auto-detect po magic bytes.
     Encoded,
     /// Raw RGB row-major; wymaga `width` i `height` w request'ie.
     RawRgb { width: u32, height: u32 },
@@ -84,7 +84,7 @@ pub struct VisionInferResponse {
     pub latency_ms: u64,
 }
 
-/// Inner-enum pack — jeden slot w MessageBody. Patrz ProfilingPayload jako wzor.
+/// Inner-enum pack - jeden slot w MessageBody. Patrz ProfilingPayload jako wzor.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub enum VisionInferPayload {
     InferRequest(VisionInferRequest),

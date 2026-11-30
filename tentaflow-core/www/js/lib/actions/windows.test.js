@@ -1,6 +1,6 @@
 // =============================================================================
 // File: lib/actions/windows.test.js
-// Description: The assign, hand over, edit, move and confirm windows — required
+// Description: The assign, hand over, edit, move and confirm windows - required
 //   fields and inline messages, submit / busy / server-error flow, keyboard
 //   (Escape, Enter, backdrop), focus return and the toast an action ends with.
 // =============================================================================

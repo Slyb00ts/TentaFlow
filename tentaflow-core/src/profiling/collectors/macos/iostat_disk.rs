@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 // =============================================================================
-// File: collectors/macos/iostat_disk.rs — macOS disk throughput collector
+// File: collectors/macos/iostat_disk.rs - macOS disk throughput collector
 // backed by `iostat -d -w 1 -K`. macOS iostat reports a unified KB/s plus
 // transfers-per-second column; it does NOT split read vs write throughput nor
 // provide per-IO latency, so we surface the unified number in `read_bps` and
@@ -187,7 +187,7 @@ fn find_csv(raw: &RawCapture) -> Option<PathBuf> {
 }
 
 // =============================================================================
-// `iostat -d -w 1` line parsing — module-level so it is testable on any host.
+// `iostat -d -w 1` line parsing - module-level so it is testable on any host.
 // Header line shape:
 //     "              disk0           disk1"
 // Then a sub-header:
@@ -208,7 +208,7 @@ fn parse_device_header(line: &str) -> Vec<String> {
 /// Parse a sample row given the device list we observed in the header.
 /// Returns one `(device, read_bps, write_bps_unused, iops, await_ms_unused)`
 /// tuple per device. Per-device `iostat` row carries three numbers per
-/// disk: KB/transfer, tps, MB/s — we keep tps as IOPS and convert MB/s
+/// disk: KB/transfer, tps, MB/s - we keep tps as IOPS and convert MB/s
 /// to bytes per second.
 fn parse_sample_row(line: &str, devices: &[String]) -> Vec<(String, u64, u32)> {
     let nums: Vec<f64> = line
@@ -323,7 +323,7 @@ mod macos_impl {
                     continue;
                 }
             }
-            // Sub-header — column labels. We just remember we have crossed it.
+            // Sub-header - column labels. We just remember we have crossed it.
             if line.contains("KB/t") && line.contains("tps") {
                 saw_subheader = true;
                 continue;

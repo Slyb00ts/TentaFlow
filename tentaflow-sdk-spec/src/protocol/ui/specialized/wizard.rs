@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/wizard.rs — StepProgress (catalog §8 0x060F)
+// File: protocol/ui/specialized/wizard.rs - StepProgress (catalog §8 0x060F)
 // =============================================================================
 
 use super::super::super::value::Value;

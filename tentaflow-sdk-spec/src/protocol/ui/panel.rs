@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/panel.rs — panel lifecycle messages (§6.2)
+// File: protocol/ui/panel.rs - panel lifecycle messages (§6.2)
 // Purpose: typed PanelOpen + PanelOpenContext (with Viewport), PanelShell,
 // PanelReady, PanelError, PanelClose (with CloseReason), PanelReset.
 // =============================================================================

@@ -1,8 +1,8 @@
-// ===== File: modules/tentanas/share-users.js — the share users dialog: local SMB accounts (list, add, set password, delete) behind sudo =====
+// ===== File: modules/tentanas/share-users.js - the share users dialog: local SMB accounts (list, add, set password, delete) behind sudo =====
 //
 // MVP §7.1: share users are local accounts created by the admin. The password
 // is sent once inside the request and never written to the state, logs or
-// toasts — the dialog keeps it only in the two inputs until the request fires.
+// toasts - the dialog keeps it only in the two inputs until the request fires.
 
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';

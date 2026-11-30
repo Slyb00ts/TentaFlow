@@ -11,7 +11,7 @@ import { codecReady } from '/js/protocol/codec.js';
 import { Router } from '/js/router.js';
 // Expose router globally for modules ladowane dynamicznie (profile-report,
 // profile-compare, profile-permissions, profiling-sessions) ktore robia
-// `window.Router.navigate(...)` zamiast staleego importu — to celowe
+// `window.Router.navigate(...)` zamiast staleego importu - to celowe
 // "weak coupling" zeby uniknac cyklicznych importow w drill-down widokach.
 if (typeof window !== 'undefined') window.Router = Router;
 import { byId, escapeHtml } from '/js/utils.js';
@@ -105,7 +105,7 @@ function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
 }
 
-// Pelny menu admin per mockup #1 — labele zamiast tekstu trzymane jako klucze i18n.
+// Pelny menu admin per mockup #1 - labele zamiast tekstu trzymane jako klucze i18n.
 const ADMIN_NAV = [
   {
     headingKey: 'nav.section_core',
@@ -166,10 +166,10 @@ function userVisibleAdminSections() {
     .filter((section) => section.items.length > 0);
 }
 
-// Apps section shared by every role — always the first block of the sidebar.
+// Apps section shared by every role - always the first block of the sidebar.
 // `requiresPowerUser` items are dropped at render time for plain users, mirroring
 // the TILES gate in apps-home.js and the backend PowerUser policy.
-// Legacy hardcoded nav items — SHRINKS as apps move onto the app-platform
+// Legacy hardcoded nav items - SHRINKS as apps move onto the app-platform
 // (plan-01 P2): a migrated app arrives via appsListRequest (sidebar injection)
 // and must be removed here. Benchmark Studio already migrated.
 const APPS_NAV = {
@@ -190,7 +190,7 @@ const USER_NAV = [
     icon: 'user',
     items: [
       { id: 'profile', labelKey: 'nav.profile', icon: 'user' },
-      // "Moje konta" (U01) is a plain user's own screen — it must be reachable
+      // "Moje konta" (U01) is a plain user's own screen - it must be reachable
       // from this block, not only by typing its hash.
       { id: 'my-accounts', labelKey: 'nav.my_accounts', icon: 'key' },
     ],
@@ -200,7 +200,7 @@ const USER_NAV = [
 async function bootstrap() {
   await Promise.all([codecReady, I18n.init()]);
 
-  // Overlay init przed otwarciem WS — zeby wszystkie lifecycle events byly
+  // Overlay init przed otwarciem WS - zeby wszystkie lifecycle events byly
   // przechwycone od pierwszej chwili.
   ConnectionOverlay.init();
   UpdateOverlay.init();
@@ -235,7 +235,7 @@ async function bootstrap() {
     renderLogin();
   }
 
-  // Protocol handler — gdy aplikacja jest zainstalowana jako PWA i user
+  // Protocol handler - gdy aplikacja jest zainstalowana jako PWA i user
   // klika link tentaflow-pair://<hex>?pin=<pin>, przegladarka otwiera nas
   // z /?pair=<encoded-uri>. Parsujemy query i otwieramy pair flow z
   // auto-submitem. Sesja uzytkownika musi byc zalogowana.
@@ -311,7 +311,7 @@ function renderLogin() {
 async function renderApp() {
   // Face-bg chowa się sam po zakończeniu `transitionOut`. Dla przypadku
   // świeżego JWT (bez ekranu logowania) `hide()` i tak nie zostaje wywołany,
-  // bo kontener `.face-bg` nie istnieje — `hide()` robi wtedy no-op.
+  // bo kontener `.face-bg` nie istnieje - `hide()` robi wtedy no-op.
   const root = byId('app-root');
   const me = await ApiBinary.one('authMeRequest').catch(() => null);
   if (me?.mustChangePassword) {
@@ -529,7 +529,7 @@ async function renderApp() {
         // The highlight moves only AFTER the router says the navigation
         // happened: a screen may refuse to be left (unsaved work), and the
         // sidebar then has to keep naming the view the user is on. A WASM app
-        // needs this pass of its own — its `data-view` (`addon-app:<id>`) is no
+        // needs this pass of its own - its `data-view` (`addon-app:<id>`) is no
         // Router screen id, so the router's own sidebar sweep never matches it.
         const moved = kind === 'native'
           ? await Router.navigate(target, { instance: addonId })
@@ -558,7 +558,7 @@ async function renderApp() {
     });
     byId('sidebar-backdrop')?.addEventListener('click', closeDrawer);
 
-    // Swipe from edge — otwarcie
+    // Swipe from edge - otwarcie
     let touchStartX = null;
     document.addEventListener('touchstart', (e) => {
       if (e.touches[0].clientX < 20 && !document.body.classList.contains('drawer-open')) {
@@ -576,7 +576,7 @@ async function renderApp() {
     }, { passive: true });
     document.addEventListener('touchend', () => { touchStartX = null; }, { passive: true });
 
-    // Swipe-left na otwartym drawerze — zamkniecie
+    // Swipe-left na otwartym drawerze - zamkniecie
     let drawerTouchX = null;
     const sidebar = byId('app-sidebar');
     sidebar?.addEventListener('touchstart', (e) => {
@@ -647,7 +647,7 @@ async function renderApp() {
 
   paint();
   refreshEnvironmentBadge();
-  // Zmiana środowiska węzła (Ustawienia → Środowisko) bije w ten sam badge —
+  // Zmiana środowiska węzła (Ustawienia → Środowisko) bije w ten sam badge -
   // odświeżamy bez pełnego re-paint powłoki (wzorem `tf:nav-counts-stale`).
   window.addEventListener('tf:environment-changed', refreshEnvironmentBadge);
 
@@ -667,26 +667,26 @@ async function renderApp() {
   const initial = document.querySelector('[data-view="apps-home"]');
   if (initial) initial.classList.add('active');
 
-  // Liczniki w sidebar menu — pobieramy po zamontowaniu shellu i odswiezamy
+  // Liczniki w sidebar menu - pobieramy po zamontowaniu shellu i odswiezamy
   // co 30s. Gdy jakis endpoint nie odpowie, silently pomijamy (dedupe toastow
   // w utils.js i tak uchroni przed spam'em bledow).
   refreshNavCounts();
   setInterval(refreshNavCounts, 30000);
   // Ekrany, ktore same dodaja/usuwaja zliczane obiekty, nie moga czekac do 30 s
-  // na kolejny tick — inaczej badge pokazuje nieistniejacy juz serwis.
+  // na kolejny tick - inaczej badge pokazuje nieistniejacy juz serwis.
   window.addEventListener('tf:nav-counts-stale', () => { refreshNavCounts(); });
 
   // Addon lifecycle changes (install/enable/disable/uninstall) happen on the
   // Addons screen, which cannot reach this module-local function; without this
   // hook the sidebar stayed stale until a full page reload. Registered here,
-  // beside the other shell-wide listeners, and NOT inside `paint()` — `paint()`
+  // beside the other shell-wide listeners, and NOT inside `paint()` - `paint()`
   // reruns on every language switch, which would stack one more listener (and
   // one more `appsListRequest` per event) each time.
   document.addEventListener('tf:apps-changed', () => { injectAddonAppsIntoSidebar(); });
 }
 
 // D1 (rozstrzygnięte, ROADMAP Z12): odznaka środowiska węzła żyje w stopce
-// sidebara (obok `.user-chip`), z parytetem w `.mobile-header` — NIE w
+// sidebara (obok `.user-chip`), z parytetem w `.mobile-header` - NIE w
 // topbarze (aplikacja go nie ma na desktopie). PROD renderuje się kolorem
 // ostrzegawczym (`--danger`), TEST bursztynowym (`--warning`), DEV neutralnym.
 function paintEnvBadge(kind) {
@@ -723,11 +723,11 @@ async function refreshNavCounts() {
     }
   };
   const len = (v) => Array.isArray(v) ? v.length : (v?.length ?? 0);
-  // Wszystkie zapytania przez binary WS — zero REST w refreshNavCounts.
+  // Wszystkie zapytania przez binary WS - zero REST w refreshNavCounts.
   // Handler UsersListRequest wymaga policy Admin: dla zwyklych userow
   // serwer odpowie bledem i catch zwroci null (badge nie pokaze sie).
   // TentaBus's own DLQ-depth badge moved into its per-instance screen
-  // header (W9, PLAN-APP-PLATFORM.md §3.6) — a cross-instance rollup here
+  // header (W9, PLAN-APP-PLATFORM.md §3.6) - a cross-instance rollup here
   // would need one `busStatsSnapshotRequest` per installed instance and is
   // deliberately not built (no single "the bus" left to badge).
   const [svc, mesh, clusters, addons, users] = await Promise.all([
@@ -746,7 +746,7 @@ async function refreshNavCounts() {
 
 // Whitelista ikon w sprite (zob. www/index.html <symbol id="i-...">). Addon
 // moze podac dowolny string w manifescie [application.icon]; jezeli nie pasuje
-// — uzywamy generycznego "apps".
+// - uzywamy generycznego "apps".
 const ADDON_ICON_WHITELIST = new Set([
   'alert', 'apps', 'arrow', 'arrow-left', 'arrow-out', 'audit', 'ban',
   'bar-chart', 'bolt', 'bot', 'brain', 'branch', 'bus', 'catalog', 'chart-line',
@@ -780,7 +780,7 @@ function resolveAddonIcon(raw) {
 
 window.addEventListener('error', (e) => {
   // Benign browser notice fired when observers trigger layout in the same
-  // frame (tf-tabs / chart resize observers) — not an application error.
+  // frame (tf-tabs / chart resize observers) - not an application error.
   if (typeof e.message === 'string' && e.message.startsWith('ResizeObserver loop')) return;
   console.error('[app] uncaught:', e.error ?? e.message);
 });

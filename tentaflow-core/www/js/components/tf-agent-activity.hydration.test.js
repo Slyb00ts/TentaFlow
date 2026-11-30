@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-agent-activity.hydration.test.js
-// Description: Tests for the run row of <tf-agent-activity> — what it says a
+// Description: Tests for the run row of <tf-agent-activity> - what it says a
 //       run cost. The widget used to live on live events alone, so a session
 //       console opened after the turn had ended dated every run from the moment
 //       the client happened to look ("root 0s · 0 tokens" for a turn that took
@@ -145,7 +145,7 @@ function accountChips(el, scope) {
     .map((chip) => chip.textContent.trim());
 }
 
-const ACCOUNT_LABEL = 'Codex · konto globalne: Codex — firma';
+const ACCOUNT_LABEL = 'Codex · konto globalne: Codex - firma';
 
 test('a run row carries the account the host reported for it, and only for it', () => {
   const el = mount();
@@ -186,8 +186,8 @@ test('a pinned list keeps showing runs after the last one ends', () => {
 // ---------------------------------------------------------------------------
 
 // The chip printed the wire status verbatim, so a console in any language showed
-// "waiting_user". The widget is i18n-agnostic by design — the host hands it a
-// `run_status` map — so the chain under test is the real one: a `session_runs`
+// "waiting_user". The widget is i18n-agnostic by design - the host hands it a
+// `run_status` map - so the chain under test is the real one: a `session_runs`
 // status, the shipped `activityLabels`, the shipped `code_studio.run_status.*`
 // dictionary, and the chip's text. Both halves of that chain are cut out of the
 // files that ship them (the module under test pulls the whole dashboard in, so
@@ -267,7 +267,7 @@ test('a run status is stated in the operator’s language, never as its wire id'
           `${lang} ${status}: the wire id is still on the row (${el.innerHTML})`,
         );
       }
-      // The detail panel states the same run the same way — it is the second
+      // The detail panel states the same run the same way - it is the second
       // place this chip is built.
       el.querySelector('[data-action="open-run"]').click();
       assert.equal(
@@ -324,7 +324,7 @@ test('a timed-out run is not activity and is offered no Cancel', () => {
 
 // The chip is the other half: a status the tone map does not carry falls back to
 // the neutral `info` a `queued` run already wears, which would paint a timeout as
-// "nothing has happened yet". It is `warn` — the tone `interrupted` takes.
+// "nothing has happened yet". It is `warn` - the tone `interrupted` takes.
 test('a timed-out run does not wear the neutral tone', () => {
   const el = mount();
   el.setRunInfo('t-2', { agent: 'root #2', status: 'timed_out', startedAt: 1000, finishedAt: 2000 });

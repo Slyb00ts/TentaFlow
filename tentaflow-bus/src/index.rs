@@ -1,8 +1,8 @@
-// ===== File: index.rs — sparse per-batch offset/time indexes (.oidx/.tidx) =====
+// ===== File: index.rs - sparse per-batch offset/time indexes (.oidx/.tidx) =====
 //
-// PLAN.md §2.3: one index entry per *batch*, not per record — at 1 MiB
+// PLAN.md §2.3: one index entry per *batch*, not per record - at 1 MiB
 // batches that is 8 KB of index per 1 GiB of log data, small enough to load
-// entirely into RAM (PLAN: "indeksy są małe ... mieszczą się w RAM — seek to
+// entirely into RAM (PLAN: "indeksy są małe ... mieszczą się w RAM - seek to
 // binsearch w pamięci + jeden pread"). Both index files are flat arrays of
 // fixed-size little-endian records, appended in lockstep with the segment
 // they describe and truncated in lockstep during crash recovery.
@@ -18,7 +18,7 @@ use crate::error::{BusError, Result};
 
 /// Entries live behind an `Arc<RwLock<..>>` (not a plain `Vec`) so a
 /// `PartitionReader` can hold the same handle the writer thread appends to
-/// and binary-search it under a read lock — no per-batch clone of a
+/// and binary-search it under a read lock - no per-batch clone of a
 /// potentially tens-of-thousands-of-entries array on the append hot path.
 pub type SharedEntries<T> = Arc<RwLock<Vec<T>>>;
 
@@ -77,7 +77,7 @@ impl TimeEntry {
 /// Loads `path` as a flat array of `entry_len`-byte records. Used by both
 /// index flavors at open time; a partial trailing entry (torn write) is
 /// dropped rather than treated as corruption, since the index is only a
-/// hint — `Segment` recovery is the source of truth for the log itself.
+/// hint - `Segment` recovery is the source of truth for the log itself.
 fn load_entries(path: &Path, entry_len: usize) -> Result<Vec<u8>> {
     match std::fs::read(path) {
         Ok(mut bytes) => {
@@ -170,7 +170,7 @@ impl OffsetIndex {
     /// backing file to match what remains (M2, PLAN-M2 §1a:
     /// `Partition::truncate_to_offset`). Entries are appended in
     /// increasing `file_pos` order, so "keep entries with `file_pos <
-    /// new_len`" is always a prefix of the array — the same
+    /// new_len`" is always a prefix of the array - the same
     /// rebuild-in-lockstep discipline `reset()` uses for full-segment
     /// recovery, but for a partial cut back to an earlier valid boundary
     /// instead of to empty.
@@ -237,7 +237,7 @@ impl TimeIndex {
     /// guaranteed sorted. The time index is a sparse, best-effort seek
     /// hint (`fetch_from_timestamp` always falls back to a forward scan
     /// from the floor entry), so dropping an out-of-order entry costs
-    /// nothing but a slightly coarser seek — accepting it would corrupt
+    /// nothing but a slightly coarser seek - accepting it would corrupt
     /// every subsequent binary search on this index.
     pub fn append(&mut self, entry: TimeEntry) -> Result<()> {
         if let Some(last) = self.entries.read().last() {
@@ -252,7 +252,7 @@ impl TimeIndex {
         Ok(())
     }
 
-    /// See `OffsetIndex::reset` — same rebuild-from-scratch recovery strategy.
+    /// See `OffsetIndex::reset` - same rebuild-from-scratch recovery strategy.
     pub fn reset(&mut self) -> Result<()> {
         self.entries.write().clear();
         self.file
@@ -296,7 +296,7 @@ impl TimeIndex {
 }
 
 /// Binary search a locked/borrowed slice for the last entry at or before
-/// `target_offset_delta` — the exact lookup a `PartitionReader` performs
+/// `target_offset_delta` - the exact lookup a `PartitionReader` performs
 /// while holding an `OffsetIndex::shared()` read guard.
 pub fn floor_offset(entries: &[OffsetEntry], target_offset_delta: u32) -> Option<OffsetEntry> {
     floor_by(entries, target_offset_delta, |e| e.offset_delta)

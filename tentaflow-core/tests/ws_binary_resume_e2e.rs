@@ -3,12 +3,12 @@
 // Opis: End-to-end test resume token flow (Task #34 partial).
 //       Symuluje:
 //         1. Klient subskrybuje stream, dostaje N chunkow
-//         2. "Disconnect" — anulujemy subskrypcje
+//         2. "Disconnect" - anulujemy subskrypcje
 //         3. Klient reconnects, wysyla SubscribeResumeRequest z tokenem
 //         4. Serwer verify → Ack accepted=true → replay z recorder
 //
 //       Real 3-node mesh forwarding (forwarded_session_claim end-to-end)
-//       wymaga spawned procesow z mDNS — to zostaje #34 phase 2.
+//       wymaga spawned procesow z mDNS - to zostaje #34 phase 2.
 // =============================================================================
 
 use std::sync::Arc;
@@ -23,7 +23,7 @@ use tentaflow_protocol::{ChatMessage, ChatStreamRequest, MessageBody, SessionAut
 
 #[tokio::test]
 async fn streaming_handler_emits_chunks_and_end() {
-    // Pomijamy global recorder init (tests share global state — to OK dla
+    // Pomijamy global recorder init (tests share global state - to OK dla
     // smoke; dla real CI uzywamy osobnego --test-threads=1).
     let reg = SubscriptionRegistry::new();
     let (sub, mut rx) = reg.create(SubscriptionKey::new(0, 100), None);
@@ -126,7 +126,7 @@ async fn invalid_resume_token_results_in_negative_ack() {
     let (sub, mut rx) = reg.create(SubscriptionKey::new(0, 300), None);
     let h = find_stream_handler("SubscribeResumeRequest").expect("registered");
 
-    // Wystawiamy token z innym sekretem — verify powinno failowac.
+    // Wystawiamy token z innym sekretem - verify powinno failowac.
     let bad_token = resume_token::issue(42u128, 7u64, [0u8; 16], b"different-secret");
     let req = MessageBody::SubscribeResumeRequest {
         resume_token: bad_token,
@@ -180,7 +180,7 @@ async fn dispatch_metrics_record_chat_stream_calls() {
 
     let snap = metrics::snapshot_variant("MetaHeartbeat").expect("metric exists");
     assert!(snap.calls_total >= 1);
-    // duration_us moze byc 0 dla bardzo szybkiego handlera w debug build —
+    // duration_us moze byc 0 dla bardzo szybkiego handlera w debug build -
     // sprawdzamy tylko ze metric istnieje + calls_total wzrosl.
 }
 
@@ -190,7 +190,7 @@ async fn recorder_round_trip_with_dispatch() {
     let tmp = NamedTempFile::new().unwrap();
     let path = tmp.path().to_path_buf();
     drop(tmp);
-    // Init globalny recorder (jednorazowo per test process — OnceLock).
+    // Init globalny recorder (jednorazowo per test process - OnceLock).
     let _ = recorder::init(&path);
 
     let ctx = HandlerContext {
@@ -209,7 +209,7 @@ async fn recorder_round_trip_with_dispatch() {
 
     if let Some(rec) = recorder::global() {
         let frames = rec.by_correlation(999).unwrap_or_default();
-        // Recorder moze byc juz init przez inny test — sprawdzamy tylko czy
+        // Recorder moze byc juz init przez inny test - sprawdzamy tylko czy
         // nie crash uje. Real assertions o zawartosci wymagaja exclusive recorder.
         let _ = frames;
     }

@@ -27,7 +27,7 @@ const QUERY_INTERVAL: Duration = Duration::from_millis(200);
 /// Sends the Go2 discovery query out of every interface in `interfaces` and
 /// listens for `timeout`. Returns every robot that answered (serial -> IP),
 /// not only the requested `serials`, so the caller can tell "nothing on the
-/// network" from "that serial is not here". Blocking — run it off the async
+/// network" from "that serial is not here". Blocking - run it off the async
 /// executor.
 pub fn discover_go2(
     serials: &[String],

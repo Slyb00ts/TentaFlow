@@ -1,20 +1,20 @@
-// ===== File: tentaquant/targets.rs — execution targets and the `auto` rule =====
+// ===== File: tentaquant/targets.rs - execution targets and the `auto` rule =====
 //
 // A target is where a run executes (plan §3.1): `browser` is tier T0, the
 // wasm build of the same simulator inside the dashboard, and `core:<node_id>`
 // is tier T1, this crate running natively on one node of the fleet. The tiers
-// above — T2 (the `quantum-python` service), T3 (GPU) and T4 (a real QPU) —
+// above - T2 (the `quantum-python` service), T3 (GPU) and T4 (a real QPU) -
 // do not exist yet, and this module reports them as UNAVAILABLE with a reason
 // rather than hiding them: a user whose circuit is too big for T1 has to be
 // told that the tier that could take it is not installed, not left guessing.
 //
-// A remote node is LISTED — the fleet's laboratories are one laboratory, and a
-// target that exists must be visible — but it is not offered yet, and the
+// A remote node is LISTED - the fleet's laboratories are one laboratory, and a
+// target that exists must be visible - but it is not offered yet, and the
 // reason is on the row. A unary request is routed to it by `targetNodeId` and
 // executes on the Core that receives it, so the run itself would work; its two
-// companions do not. A run stream is not forwardable across the mesh — plan
+// companions do not. A run stream is not forwardable across the mesh - plan
 // §11.3 gives the generalised `AppStreamOpen` relay its own step of phase F3,
-// because it repoints Code Studio in the same change — so the live evolution of
+// because it repoints Code Studio in the same change - so the live evolution of
 // a remote run never reaches this dashboard; and an artifact URL is signed by the
 // issuer of the node that minted it and served from the node the browser is
 // connected to, so a download of a remote run's state is refused. Advertising
@@ -58,7 +58,7 @@ impl NodeCandidate {
     /// Why this node cannot take a run right now, or `None` when it can.
     ///
     /// "unknown" means the platform's reconcile has not written a status for
-    /// this instance on that node yet. For a REMOTE node that is a refusal —
+    /// this instance on that node yet. For a REMOTE node that is a refusal -
     /// nothing here can prove the laboratory works there. For the node
     /// ANSWERING the request it is not: reaching this code means the instance
     /// is enabled, its matrix admitted the caller and its database opened, all
@@ -81,13 +81,13 @@ impl NodeCandidate {
 
 /// The upper qubit count the browser tier is offered for, from plan §5.3 rule
 /// 1. Above it the state vector plus the copies a JIT makes stop being
-/// comfortable in a 32-bit address space, so `auto` stops offering T0 — the
+/// comfortable in a 32-bit address space, so `auto` stops offering T0 - the
 /// user may still pick it explicitly, with the ceiling of `max_qubits_browser`.
 const AUTO_BROWSER_QUBITS: u32 = 20;
 
 /// Why a healthy node of the fleet is still not an execution target. The two
-/// halves a run needs besides the execution itself — its live stream and its
-/// artifact downloads — are node-local in this build (see the file header).
+/// halves a run needs besides the execution itself - its live stream and its
+/// artifact downloads - are node-local in this build (see the file header).
 const REMOTE_NOT_YET: &str = "runs on another node cannot stream their evolution here yet \
      and their artifacts stay on that node, so this laboratory only executes on the node you \
      are connected to";
@@ -163,12 +163,12 @@ pub struct Resolution {
 /// The `device="auto"` rule of plan §5.3, in its order:
 ///
 ///   1. a circuit of at most 20 qubits called from the browser stays in the
-///      browser (T0) — it is already there and nothing has to travel;
+///      browser (T0) - it is already there and nothing has to travel;
 ///   2. up to the laboratory's `max_qubits_core` it goes to T1 on the node the
 ///      request reached, which is where the notebook is;
-///   3. above that, T3 on the node with the most free VRAM — not in this
+///   3. above that, T3 on the node with the most free VRAM - not in this
 ///      build, so it is reported as unavailable;
-///   4. a cell that needs a Python kernel is T2 — not in this build either;
+///   4. a cell that needs a Python kernel is T2 - not in this build either;
 ///   5. never a QPU. T4 is always an explicit choice with a cost estimate.
 ///
 /// Rule 4 is evaluated first because rules 1–3 are about a CIRCUIT: a Python
@@ -243,7 +243,7 @@ pub fn resolve(
         };
     }
 
-    // Rule 3 — and the honest end of it. The GPU tier is what a circuit this
+    // Rule 3 - and the honest end of it. The GPU tier is what a circuit this
     // size would need, and holding `quant.run.gpu` does not conjure one.
     let reason = if may_use_gpu {
         format!(

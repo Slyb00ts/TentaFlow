@@ -1,5 +1,5 @@
 // =============================================================================
-// File: hidden-characters.js — the characters a message pattern may not contain
+// File: hidden-characters.js - the characters a message pattern may not contain
 // =============================================================================
 // The registry refuses a schema text that holds an invisible or
 // direction-changing character ("Trojan Source", `text_guard.rs`). A version
@@ -12,7 +12,7 @@
 // reads): `hidden-characters.test.js` compares them for every code point.
 // =============================================================================
 
-/** [first, last, name] — inclusive code point ranges, sorted. */
+/** [first, last, name] - inclusive code point ranges, sorted. */
 export const HIDDEN_RANGES = [
   [0x0, 0x8, 'CONTROL CHARACTER'],
   [0xB, 0xC, 'CONTROL CHARACTER'],
@@ -107,7 +107,7 @@ export function showHidden(text, { leadingBom = false } = {}) {
 
 /**
  * Every refused character of `text` with where it stands, in the order it
- * occurs: `{ codePoint, code: 'U+202E', name, line, column }` — the same
+ * occurs: `{ codePoint, code: 'U+202E', name, line, column }` - the same
  * 1-based line (LF ends it) and column (scalar values) the server reports.
  * An XSD's leading byte-order mark is not one (`leadingBom`).
  */

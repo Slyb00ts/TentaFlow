@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/linux_gpu/mod.rs — Linux GPU vendor collectors (AMD ROCm,
+// File: collectors/linux_gpu/mod.rs - Linux GPU vendor collectors (AMD ROCm,
 // Intel iGPU). Each submodule pairs a ProfileCollector with a CollectorParser.
 // Sampler collectors spawn vendor CLIs (rocm-smi, intel_gpu_top) and stream
 // their stdout into a CSV/JSON artifact; the rocprof attach-mode collector

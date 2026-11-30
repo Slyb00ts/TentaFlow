@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ===== File: llm/patches/glm53/patch_nextn_nvfp4.py — keep the GLM-5.3 MTP block quantized =====
+# ===== File: llm/patches/glm53/patch_nextn_nvfp4.py - keep the GLM-5.3 MTP block quantized =====
 # `DeepseekModelNextN.__init__` drops the quant config outright for any
 # modelopt_fp4 checkpoint:
 #
@@ -9,7 +9,7 @@
 # That is correct for DeepSeek's own NVFP4 checkpoints, whose NextN block ships
 # in BF16. GLM-5.3-Flash-NVFP4 is the opposite case: `Glm5NextForConditional-
 # GenerationNextN` inherits this class, and its NextN block (layer 45, next to
-# the 45 trunk layers) carries NVFP4-packed routed experts — gate_proj is
+# the 45 trunk layers) carries NVFP4-packed routed experts - gate_proj is
 # [2048, 2048] uint8, i.e. 4096 logical inputs at two values per byte. With the
 # quant config gone the draft builds BF16 experts and the load dies on
 # "The size of tensor a (4096) must match the size of tensor b (2048)", so MTP
@@ -19,7 +19,7 @@
 # already carries wildcard entries (`*.self_attn.*`, `*.eh_proj`, `*.mlp.gate`,
 # `*.mlp.shared_experts.*`) that match layer 45 too, so attention, eh_proj and
 # the shared expert stay BF16 exactly as the checkpoint declares. Only the
-# routed experts — the tensors that are actually packed — get the NVFP4 path.
+# routed experts - the tensors that are actually packed - get the NVFP4 path.
 #
 # Scoped to GLM-5.3 so DeepSeek checkpoints keep the upstream behaviour. Two
 # signals, because neither alone is reliable: `architectures` is absent from the
@@ -66,7 +66,7 @@ def _sglang_root() -> Path:
     try:
         import sglang  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        raise SystemExit(f"nie znajduje pakietu sglang ({exc}) — podaj sciezke argumentem")
+        raise SystemExit(f"nie znajduje pakietu sglang ({exc}) - podaj sciezke argumentem")
     return Path(sglang.__file__).resolve().parent
 
 
@@ -82,7 +82,7 @@ occurrences = text.count(STOCK)
 if occurrences != 1:
     raise SystemExit(
         f"oczekiwano 1 wystapienia override'u quant configu w {path}, znaleziono {occurrences}\n"
-        f"upstream przesunal ten kod — przenies latke i zaktualizuj obraz bazowy"
+        f"upstream przesunal ten kod - przenies latke i zaktualizuj obraz bazowy"
     )
 
 path.write_text(text.replace(STOCK, PATCHED, 1))

@@ -91,7 +91,7 @@ test('the reading rate: approx. per second, per minute below one a second, unkno
   assert.deepEqual(rateText(24_000), { value: 'ok. 400', suffix: '/s' });
   assert.deepEqual(rateText(30), { value: '30', suffix: '/min' });
   assert.deepEqual(rateText(0), { value: '0', suffix: '/s' });
-  assert.deepEqual(rateText(null), { value: '—', suffix: '' });
+  assert.deepEqual(rateText(null), { value: '-', suffix: '' });
 });
 
 test('what needs attention: falling behind, paused with a backlog, its unprocessed messages', () => {
@@ -184,7 +184,7 @@ test('without administration: no buttons, and who can pause and move', async () 
   assert.equal(body.querySelector('[data-role="toggle"]'), null);
   assert.match(body.querySelector('.tb-title-note').textContent, /administrator topiku wyniki-badan \(Anna Kowalska\)/);
   assert.equal(body.querySelector('[data-section="position"] tf-table').rowActions, null);
-  assert.equal(body.querySelector('[data-section="position"] .tb-who-can'), null, 'said once, under the title — not again in the section');
+  assert.equal(body.querySelector('[data-section="position"] .tb-who-can'), null, 'said once, under the title - not again in the section');
 });
 
 test('Ustawienia: values only; the way of confirming is locked, retries lead to the topic', () => {
@@ -256,7 +256,7 @@ test('on a node that does not lead the topic, pause and the reading place are di
   const away = mount({ nodes: twoNodes, replicaTopics: ledBy('there'), section: 'state' });
   const toggle = away.body.querySelector('[data-role="toggle"]');
   assert.equal(toggle.hasAttribute('disabled'), true);
-  assert.equal(toggle.getAttribute('title'), 'Ten topik prowadzi node Serwer B — odbiorcę wstrzymasz i wznowisz tam.');
+  assert.equal(toggle.getAttribute('title'), 'Ten topik prowadzi node Serwer B - odbiorcę wstrzymasz i wznowisz tam.');
   away.body.querySelector('[data-role="toggle"]').click();
   assert.deepEqual(away.moves, []);
 
@@ -264,7 +264,7 @@ test('on a node that does not lead the topic, pause and the reading place are di
   const table = position.body.querySelector('[data-section="position"] [data-role="table"]');
   const button = table.rowActions(table.rows[0], 0, () => table.rows[0]);
   assert.equal(button.hasAttribute('disabled'), true);
-  assert.equal(button.title, 'Ten topik prowadzi node Serwer B — miejsce czytania przesuniesz tam.');
+  assert.equal(button.title, 'Ten topik prowadzi node Serwer B - miejsce czytania przesuniesz tam.');
   button.click();
   assert.deepEqual(position.moves, [], 'a disabled move sends nothing');
 

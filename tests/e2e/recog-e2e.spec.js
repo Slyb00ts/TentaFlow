@@ -10,7 +10,7 @@
 //   Modele: model rfdetr-nano z akcją „Wykryj na zdjęciu" → modal detekcji:
 //   upload /tmp/detect-test.jpg, próg 0.3 (i ewentualnie 0.1) → lista detekcji
 //   lub pusta lista (bez błędu). Zrzuty @1440 i @390 do /tmp/recog-e2e-shots/.
-//   Standalone node — NIE spawnuje binarki.
+//   Standalone node - NIE spawnuje binarki.
 // =============================================================================
 
 const fs = require('fs');
@@ -120,7 +120,7 @@ async function shotCurrent(page, base, tag) {
       if (!facts.navPresent) {
         step('1. Login power1 → nav ML Studio', false,
           `nav-item ML Studio NIE istnieje. role=${role || '(brak)'}`);
-        throw new Error('Brak nav ML Studio — przerwanie.');
+        throw new Error('Brak nav ML Studio - przerwanie.');
       }
       await navItem.first().click();
       await page.waitForSelector('#ml-studio-new, .ml-studio', { timeout: 15000 });
@@ -153,7 +153,7 @@ async function shotCurrent(page, base, tag) {
       await shotBoth(page, '01-wizard-typ-recognition');
       await page.locator('#ml-studio-wiz-next').click();
 
-      // Krok 3: dane — dla recognition NIE wgrywamy pliku (dataset rejestrujemy
+      // Krok 3: dane - dla recognition NIE wgrywamy pliku (dataset rejestrujemy
       // potem w zakładce Dane przez ścieżkę). Krok jest opcjonalny → Dalej.
       await page.waitForSelector('#ml-studio-wiz-file', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(300);
@@ -202,7 +202,7 @@ async function shotCurrent(page, base, tag) {
 
       await page.locator('#ml-studio-recog-register').click();
 
-      // Toast „Dataset zarejestrowany: N obrazów, M klas." znika po ~4s — łapiemy go
+      // Toast „Dataset zarejestrowany: N obrazów, M klas." znika po ~4s - łapiemy go
       // krótkim pollingiem (best-effort). Decydującym dowodem jest jednak wiersz w
       // tabeli „Zarejestrowane zbiory" (#ml-studio-datasets), który czytamy poniżej.
       const toastTxt = await page.evaluate(async () => {
@@ -310,11 +310,11 @@ async function shotCurrent(page, base, tag) {
       facts.trainLoss = kpi.loss;
       facts.map50 = kpi.map50;
 
-      const haveLoss = kpi.loss && kpi.loss !== '—';
-      const haveMap = kpi.map50 && kpi.map50 !== '—';
+      const haveLoss = kpi.loss && kpi.loss !== '-';
+      const haveMap = kpi.map50 && kpi.map50 !== '-';
       const pass = finalStatus === 'succeeded' && (haveLoss || haveMap);
       step('4. Schemat → trening RF-DETR nano (epochs=2, res=384) → succeeded', pass,
-        `status=${finalStatus} | train loss=${kpi.loss || '—'} | mAP@50=${kpi.map50 || '—'}`);
+        `status=${finalStatus} | train loss=${kpi.loss || '-'} | mAP@50=${kpi.map50 || '-'}`);
       if (finalStatus !== 'succeeded') throw new Error(`Trening nie zakończył się sukcesem: status=${finalStatus}`);
     } catch (e) {
       await shotBoth(page, '07-trening-FAIL').catch(() => {});
@@ -322,7 +322,7 @@ async function shotCurrent(page, base, tag) {
       throw e;
     }
 
-    // ---- Krok 5a: zakładka Modele — model rfdetr widoczny ----
+    // ---- Krok 5a: zakładka Modele - model rfdetr widoczny ----
     try {
       const modeleTab = page.locator('#ml-studio-tabs tf-tab[label="Modele"]');
       await modeleTab.click();
@@ -385,7 +385,7 @@ async function shotCurrent(page, base, tag) {
         await page.waitForTimeout(400);
       };
       await openDetectModal();
-      // Modal to fixed-position overlay — zmiana rozmiaru viewportu go zamyka, więc
+      // Modal to fixed-position overlay - zmiana rozmiaru viewportu go zamyka, więc
       // zrzut bieżącego widoku BEZ resize (shotCurrent), nie shotBoth.
       await shotCurrent(page, '09-modal-detekcji', '1440');
 
@@ -406,7 +406,7 @@ async function shotCurrent(page, base, tag) {
             fi.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { files: n.files } }));
           }
         });
-        // Pierwsza detekcja ładuje model (.pth) — czekaj na realny wynik / błąd / pustą listę.
+        // Pierwsza detekcja ładuje model (.pth) - czekaj na realny wynik / błąd / pustą listę.
         await page.waitForFunction(() => {
           const r = document.querySelector('#ml-studio-detect-result');
           if (!r) return false;
@@ -443,7 +443,7 @@ async function shotCurrent(page, base, tag) {
       await shotCurrent(page, '10-detekcja-wynik', '1440');
 
       // Wersja @390: zmień viewport (zamknie modal), otwórz ponownie, powtórz detekcję
-      // z finalnym progiem i zrób zrzut mobilny — bez poziomego scrolla.
+      // z finalnym progiem i zrób zrzut mobilny - bez poziomego scrolla.
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(400);
       await openDetectModal();
@@ -461,7 +461,7 @@ async function shotCurrent(page, base, tag) {
           ? `BŁĄD detekcji: "${det.text}"`
           : (Number(det.count) > 0
             ? `próg=${facts.detectThreshold} → wykryto ${det.count} obiektów: ${facts.detectClasses}`
-            : `próg=${facts.detectThreshold} → pusta lista (brak detekcji powyżej progu) — realna odpowiedź, bez błędu`));
+            : `próg=${facts.detectThreshold} → pusta lista (brak detekcji powyżej progu) - realna odpowiedź, bez błędu`));
     } catch (e) {
       await shotBoth(page, '10-detekcja-FAIL').catch(() => {});
       step('5b. Detekcja na zdjęciu', false, `Błąd: ${e.message}`);
@@ -497,7 +497,7 @@ async function shotCurrent(page, base, tag) {
     console.log(`  Widoki z poziomym scrollem @390: ${bad.length}`);
 
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     console.log(`NAZWA PROJEKTU: ${PROJECT_NAME}`);

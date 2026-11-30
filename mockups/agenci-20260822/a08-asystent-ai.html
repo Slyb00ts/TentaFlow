@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Agenci · Asystent budowy agenta (A08)</title>
+<title>TentaFlow - Agenci · Asystent budowy agenta (A08)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/agenci.css?v=1">
@@ -20,13 +20,15 @@
 <symbol id="i-send" viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></symbol>
 <symbol id="i-alert" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
 <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
+<symbol id="i-paperclip" viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></symbol>
 </defs></svg>
 
 <section class="screen">
   <div class="screen-header">
     <span class="num">A08 · okno</span>
     <h2>Asystent budowy agenta (AI)</h2>
-    <div class="desc">Opisujesz zadanie słowami — asystent proponuje kompletny szkic agenta (opis, prompt, narzędzia) i wstawia go do formularza po Twojej akceptacji.</div>
+    <div class="desc">Opisujesz zadanie słowami - asystent proponuje kompletny szkic agenta (opis, prompt, narzędzia) i wstawia go do formularza po Twojej akceptacji.</div>
   </div>
   <div class="screen-frame">
     <div class="app" style="grid-template-columns:1fr;">
@@ -43,7 +45,7 @@
               <div style="display:flex;flex-direction:column;gap:12px;">
                 <div class="bubble assistant" style="max-width:100%;">
                   <div class="b-sender">Asystent</div>
-                  Opisz, co agent ma robić — język naturalny wystarczy. Uwzględnię dostępne narzędzia i przygotuję prompt.
+                  Opisz, co agent ma robić - język naturalny wystarczy. Uwzględnię dostępne narzędzia i przygotuję prompt.
                 </div>
                 <div class="bubble user" style="max-width:100%;">
                   Agent do monitorowania wzmianek o naszej firmie w internecie. Raz dziennie zbiera nowe artykuły i wpisy, ocenia sentyment i przygotowuje krótkie podsumowanie z linkami.
@@ -68,7 +70,7 @@
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:11px;color:var(--warning);">
                       <svg class="icon" style="width:12px;height:12px;"><use href="#i-alert"/></svg>
-                      Pakiet deep-research nie ma jeszcze instancji na tym nodzie — zainstaluj go w katalogu addonów, aby narzędzia działały.
+                      Pakiet deep-research nie ma jeszcze instancji na tym nodzie - zainstaluj go w katalogu addonów, aby narzędzia działały.
                     </div>
                   </div>
                   <div style="display:flex;gap:8px;margin-top:10px;">
@@ -80,15 +82,27 @@
               </div>
 
               <div class="pg-composer" style="border-top:1px solid var(--border);padding:12px 0 0;margin-top:14px;">
-                <input class="input" placeholder="Doprecyzuj propozycję, np. „dodaj filtr języka polskiego”…">
+                <!-- jest w programie: załącznik, dyktowanie, licznik znaków i podpowiedź klawiszy (tf-composer) -->
+                <button class="btn btn-ghost" title="Dodaj załącznik"><svg class="icon"><use href="#i-paperclip"/></svg></button>
+                <input class="input" placeholder="Opisz, co agent ma robić…">
+                <button class="btn btn-ghost" title="Dyktuj"><svg class="icon"><use href="#i-mic"/></svg></button>
                 <button class="btn btn-primary"><svg class="icon"><use href="#i-send"/></svg>Wyślij</button>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px;font-size:10.5px;color:var(--text-3);margin-top:8px;font-family:ui-monospace,'JetBrains Mono',monospace;">
+                <span>Enter - wyślij</span><span>Shift + Enter - nowa linia</span><span style="margin-left:auto;">0 / 4096</span>
+              </div>
+              <!-- jest w programie: akcje w stopce okna (te same co przy propozycji) -->
+              <div style="display:flex;align-items:center;gap:8px;justify-content:flex-end;border-top:1px solid var(--border);padding-top:12px;margin-top:12px;">
+                <button class="btn btn-ghost"><svg class="icon"><use href="#i-refresh"/></svg>Regeneruj</button>
+                <button class="btn btn-primary"><svg class="icon"><use href="#i-check"/></svg>Wstaw do agenta</button>
+                <button class="btn btn-ghost">Zamknij</button>
               </div>
             </div>
           </div>
         </div>
 
         <p class="section-sub" style="text-align:center;margin-top:14px;">
-          Asystent widzi ten sam katalog narzędzi co edytor (A03) — nie zaproponuje narzędzia, którego nie można włączyć.
+          Asystent widzi ten sam katalog narzędzi co edytor (A03) - nie zaproponuje narzędzia, którego nie można włączyć.
           Propozycja trafia do kreatora (A07) lub prosto do zakładki Konfiguracja (A02), jeśli edytujesz istniejącego agenta.
         </p>
       </main>

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/db_migrations_v23.rs
-// Purpose: Tests for migration v23 (cameras_vendor_check_rtsp_onvif) — verifies
+// Purpose: Tests for migration v23 (cameras_vendor_check_rtsp_onvif) - verifies
 //          existing `fake_file` rows survive the table rebuild, the new
 //          `rtsp` vendor is accepted, and unsupported vendors are still
 //          rejected by the CHECK constraint. Also asserts that the v21

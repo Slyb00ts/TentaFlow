@@ -7,6 +7,7 @@
 // Example: <tf-chat-panel title="AI Assistant" open></tf-chat-panel>
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import './tf-chat-bubble.js';
 import './tf-chat-composer.js';
 
@@ -40,13 +41,13 @@ class TfChatPanel extends HTMLElement {
     if (!this._built) return;
     if (name === 'title') {
       const titleEl = this.querySelector('.tf-chat-panel-title');
-      if (titleEl) titleEl.textContent = this.getAttribute('title') || 'AI Assistant';
+      if (titleEl) titleEl.textContent = this.getAttribute('title') || I18n.t('components.chat_panel_title');
     }
     if (name === 'open') this._updateVisibility();
   }
 
   _build() {
-    const title = this.getAttribute('title') || 'AI Assistant';
+    const title = this.getAttribute('title') || I18n.t('components.chat_panel_title');
 
     this.innerHTML = `
       <div class="tf-chat-panel">
@@ -54,11 +55,11 @@ class TfChatPanel extends HTMLElement {
           <tf-face mode="idle" size="24"></tf-face>
           <span class="tf-chat-panel-title">${this._esc(title)}</span>
           <span style="flex:1"></span>
-          <tf-chip status="ok" dot>Online</tf-chip>
-          <tf-button variant="ghost" icon="x" size="sm" class="tf-chat-panel-close" aria-label="Close"></tf-button>
+          <tf-chip status="ok" dot>${this._esc(I18n.t('components.chat_panel_online'))}</tf-chip>
+          <tf-button variant="ghost" icon="x" size="sm" class="tf-chat-panel-close" aria-label="${this._esc(I18n.t('common.close'))}"></tf-button>
         </div>
         <div class="tf-chat-panel-body"></div>
-        <tf-chat-composer placeholder="Write a message..."></tf-chat-composer>
+        <tf-chat-composer></tf-chat-composer>
       </div>`;
 
     this._body = this.querySelector('.tf-chat-panel-body');

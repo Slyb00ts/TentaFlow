@@ -1,4 +1,4 @@
-// ============ File: label-layout.js — places the outside labels of BPMN elements ============
+// ============ File: label-layout.js - places the outside labels of BPMN elements ============
 
 // Whether the segment (x1,y1)-(x2,y2) passes through the rectangle (slab method).
 export function segmentHitsRect(x1, y1, x2, y2, rect) {

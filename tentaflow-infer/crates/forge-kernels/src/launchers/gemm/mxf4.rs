@@ -1,4 +1,4 @@
-// ===== File: gemm/mxf4.rs — natywne blokowo-skalowane MMA na czterech bitach =====
+// ===== File: gemm/mxf4.rs - natywne blokowo-skalowane MMA na czterech bitach =====
 //
 // Osobno od `nvfp4.rs`, bo to inna rodzina: tam wartości NVFP4 są rozpakowywane
 // programowo i mnożone jak f16 albo int8, tu tensor core czyta e2m1 wprost, a
@@ -21,9 +21,9 @@ pub enum MmaKind {
     Mxf4,
     /// `kind::mxf4nvf4`, k=64, skale per 16 w UE4M3.
     Nvf4,
-    /// Zwykłe `m16n8k32.e4m3` — to, czym mnoży dzisiejsza ścieżka FP8.
+    /// Zwykłe `m16n8k32.e4m3` - to, czym mnoży dzisiejsza ścieżka FP8.
     E4m3,
-    /// `m16n8k16.f16` — kafel przenośny, na którym stoi reszta katalogu.
+    /// `m16n8k16.f16` - kafel przenośny, na którym stoi reszta katalogu.
     F16,
 }
 
@@ -51,7 +51,7 @@ impl Kernels {
     /// Czy karta i artefakty niosą blokowo-skalowane MMA na czterech bitach.
     ///
     /// `sm_121a` przyjmuje `kind::mxf4.block_scale`, a `sm_121` bez sufiksu tej
-    /// samej linii odmawia — to instrukcje właściwe architekturze, więc obecność
+    /// samej linii odmawia - to instrukcje właściwe architekturze, więc obecność
     /// artefaktu jest tu jedynym wiarygodnym testem.
     pub fn supports_mxf4_block_scale(&self) -> bool {
         let caps = self.device.caps();
@@ -67,7 +67,7 @@ impl Kernels {
     /// co ta bramka sprawdza, to INSTRUKCJA i odwzorowanie rejestrów, a nie
     /// kafelkowanie. Każdy kafel FP4 zbudowany później liczy tym samym `_mma_mxf4`.
     /// Skale są per pas, bo selektor wskazuje WĄTEK w czwórce jako dostawcę
-    /// słowa skali — wartość rozgłoszona nie powiedziałaby, który pas trafił.
+    /// słowa skali - wartość rozgłoszona nie powiedziałaby, który pas trafił.
     pub fn mma_mxf4_probe(
         &self,
         d: &DevBuffer,
@@ -183,7 +183,7 @@ impl Kernels {
     /// GEMM, w ktorym CZTERY BITY SA PO OBU STRONACH.
     ///
     /// Waga wchodzi wprost z blokow GGUF NVFP4, aktywacja z
-    /// `quantize_act_nvfp4`. Wynik `[token, row]` — ten sam uklad co w rodzinie
+    /// `quantize_act_nvfp4`. Wynik `[token, row]` - ten sam uklad co w rodzinie
     /// f16, wiec wywolujacy nie widzi, ktorym kernelem policzono.
     #[allow(clippy::too_many_arguments)]
     pub fn gemm_nvfp4_mma_f16(

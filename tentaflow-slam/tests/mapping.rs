@@ -1,5 +1,5 @@
 // Integration tests for chunk 0c: submap sealing + pose-graph wiring.
-// Reuses the synthetic-scene approach from the LIO tests (helpers duplicated — test
+// Reuses the synthetic-scene approach from the LIO tests (helpers duplicated - test
 // files don't share modules).
 
 use nalgebra::Point3;
@@ -144,7 +144,7 @@ fn odometry_edge_matches_anchor_difference() {
 #[test]
 fn sealed_submap_geometry_is_anchor_local() {
     // The submap's first sealed points should be near its anchor origin (local
-    // frame), not in world coords — proving anchor-local storage.
+    // frame), not in world coords - proving anchor-local storage.
     let world = scene();
     let mut fe = frontend();
     let mut first_sealed = None;

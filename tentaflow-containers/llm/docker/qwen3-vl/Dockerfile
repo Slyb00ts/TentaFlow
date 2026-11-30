@@ -10,7 +10,7 @@
 # Build-args sterowane przez Core (deploy.docker per arch GPU); defaulty = cu130.
 # torch cu130 ma fat wheels (sm80..sm120), wiec ten sam obraz dziala na
 # Ampere/Ada/Hopper/Blackwell. Runtime variant (nie devel) bo nie kompilujemy ze
-# zrodel — wheels z PyPI maja prebuilt extensions (vllm, xformers, flashinfer).
+# zrodel - wheels z PyPI maja prebuilt extensions (vllm, xformers, flashinfer).
 ARG CUDA_IMAGE=nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cu130
 # vLLM RELEASE index for VLLM_VERSION, not nightly: nightly holds only dev

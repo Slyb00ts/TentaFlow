@@ -1,5 +1,5 @@
 // =============================================================================
-// File: multi_source.rs — Orchestrator that runs multiple ProfileCollectors in
+// File: multi_source.rs - Orchestrator that runs multiple ProfileCollectors in
 // parallel, merges their TimelineEvents into a single ProfileReportV2, and
 // persists via ProfileStorage.
 // =============================================================================
@@ -410,7 +410,7 @@ impl MultiSourceSession {
         }
 
         if start_failures == candidate_count {
-            // All admitted collectors failed to start — clean up created dirs.
+            // All admitted collectors failed to start - clean up created dirs.
             let _ = self.storage.delete_session(&node_id, &session_id).await;
             return Err(SessionError::AllCollectorsFailed);
         }
@@ -616,7 +616,7 @@ impl MultiSourceSession {
 
         // Phase 2: pre-resolve raw_dir for every collector that produced a
         // capture. Resolving sequentially is cheap (each call is a couple of
-        // mkdir-p + symlink_metadata) — concurrency would only add task
+        // mkdir-p + symlink_metadata) - concurrency would only add task
         // overhead. Failures here are non-fatal: parsing continues with raw_size=0.
         let mut raw_dirs: HashMap<String, std::path::PathBuf> = HashMap::new();
         for (collector_id, raw_or_err) in raw_results.iter() {
@@ -1739,7 +1739,7 @@ mod tests {
 
     #[test]
     fn drift_report_exceeds_tolerance() {
-        // Inject a large offset on the middle point — when the regression line is
+        // Inject a large offset on the middle point - when the regression line is
         // forced through the two endpoints, the middle point's residual approaches
         // the full offset. 30 ms middle offset -> ~20 ms residual, well above 5 ms.
         let cs = ClockSamples {

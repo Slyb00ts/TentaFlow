@@ -1,8 +1,8 @@
-// ===== File: services/vision_worker/source.rs — core-side relay source for worker cameras =====
+// ===== File: services/vision_worker/source.rs - core-side relay source for worker cameras =====
 //
 // A `BinaryStreamSource` that republishes the fMP4 feed a vision worker pumps
 // over the UDS link into the core's StreamHub. The dashboard tile subscribes
-// to `camera:<id>` exactly as for a local camera — it never learns the
+// to `camera:<id>` exactly as for a local camera - it never learns the
 // pipeline runs in a worker process. The push model mirrors
 // `camera_relay::source::RemoteCameraStreamSource`, except frames arrive via
 // the link read loop (`fleet::handle_worker_frame`) instead of an owned QUIC
@@ -37,13 +37,13 @@ pub struct WorkerCameraStreamSource {
     topic: String,
     /// Core-minted id scoping frames on the link.
     link_stream_id: u64,
-    /// For `Drop` → `close_stream` (Weak — the fleet's stream router holds a
+    /// For `Drop` → `close_stream` (Weak - the fleet's stream router holds a
     /// Weak back to this source, so a strong pointer would be a cycle).
     fleet: Weak<WorkerFleet>,
     init_segment: Mutex<Option<Bytes>>,
     base_pts_ns: Mutex<Option<u64>>,
     init_ready: Notify,
-    /// `None` once terminally failed — the hub then collapses the subscribe
+    /// `None` once terminally failed - the hub then collapses the subscribe
     /// to a clean failure instead of a hung empty stream.
     chunks_tx: Mutex<Option<broadcast::Sender<Bytes>>>,
     terminal: AtomicBool,
@@ -85,7 +85,7 @@ impl WorkerCameraStreamSource {
 
     /// One relayed frame from the link read loop. The init frame seals the
     /// preamble + base PTS and unblocks `init_segment()`; media frames fan
-    /// out to hub subscribers (zero live subscribers is fine — the hub keeps
+    /// out to hub subscribers (zero live subscribers is fine - the hub keeps
     /// this source only while at least one exists, so that window is brief).
     pub(super) fn push_frame(&self, is_init: bool, base_pts_ns: Option<u64>, data: Vec<u8>) {
         if is_init {

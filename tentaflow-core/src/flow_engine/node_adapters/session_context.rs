@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/session_context.rs
-// Opis: SessionContextNodeAdapter — klasyfikuje stan sesji (first / continue
+// Opis: SessionContextNodeAdapter - klasyfikuje stan sesji (first / continue
 //       / unclear) i dopisuje odpowiedni system prompt z PromptStore do
 //       envelope.context.system_prompts. Heurystyka first-message: pusta
 //       envelope.context.messages (plan v4.2 D1, bez cross-node lookup).

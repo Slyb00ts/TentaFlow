@@ -1,17 +1,17 @@
-# 00 · Platform — Katalog ról
+# 00 · Platform - Katalog ról
 
 **Mockup:** [O2 Katalog ról](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/o02-roles-catalog.html)
 
 ## Cel
 
-Globalny, administrowalny katalog **ról funkcjonalnych** w organizacji. Rola to nie stanowisko — rola to *funkcja* osoby (np. „Handlowiec", „PM techniczny", „Architekt", „Sponsor wewnętrzny", „Decydent po stronie klienta"). Stanowiska (z [01 Org Structure](./01-platform-org-structure.md)) i `responsible_persons` na deal/projekcie referują role z tego katalogu.
+Globalny, administrowalny katalog **ról funkcjonalnych** w organizacji. Rola to nie stanowisko - rola to *funkcja* osoby (np. „Handlowiec", „PM techniczny", „Architekt", „Sponsor wewnętrzny", „Decydent po stronie klienta"). Stanowiska (z [01 Org Structure](./01-platform-org-structure.md)) i `responsible_persons` na deal/projekcie referują role z tego katalogu.
 
 **Rola opisuje *kto to jest* (atrybuty strukturalne), nie *co może robić* (akcje per addon).** Akcje są regułami w [02 Permissions](./02-platform-permissions.md) referującymi role. Ta separacja oznacza:
 - Katalog ról jest mały, czysty, addon-agnostyczny
-- Dodanie nowego addona nie wymaga przebudowy katalogu — addon definiuje własne reguły referując role które już są
+- Dodanie nowego addona nie wymaga przebudowy katalogu - addon definiuje własne reguły referując role które już są
 - Te same role mogą być inaczej interpretowane przez różne addony
 
-W IntrApp było 9 zahardkodowanych ról (`JobType` enum 1-9) + flagi typu `IsManager`, `CanEditProject`. Tutaj robimy CRUD — admin tworzy/edytuje/usuwa, bez deploymentu. Addon-specific flagi z IntrAppa migrują jako reguły w P2, nie jako pola roli.
+W IntrApp było 9 zahardkodowanych ról (`JobType` enum 1-9) + flagi typu `IsManager`, `CanEditProject`. Tutaj robimy CRUD - admin tworzy/edytuje/usuwa, bez deploymentu. Addon-specific flagi z IntrAppa migrują jako reguły w P2, nie jako pola roli.
 
 ## Domeny i encje
 
@@ -21,7 +21,7 @@ W IntrApp było 9 zahardkodowanych ról (`JobType` enum 1-9) + flagi typu `IsMan
 |---|---|---|
 | `id` | UUID PK | |
 | `slug` | TEXT UNIQUE | Stabilna nazwa techniczna (np. `pm_technical`). Nie zmienia się po stworzeniu. |
-| `name_translations` | JSONB | `{"pl": "PM techniczny", "en": "Technical PM", "de": "...", ...}` — wszystkie wspierane języki. Brak fallback per locale = błąd walidacji. |
+| `name_translations` | JSONB | `{"pl": "PM techniczny", "en": "Technical PM", "de": "...", ...}` - wszystkie wspierane języki. Brak fallback per locale = błąd walidacji. |
 | `description_translations` | JSONB | Analogicznie dla opisu. |
 | `kind` | ENUM | `sales | technical | management | external | other` |
 | `description` | TEXT | Co ta rola robi w organizacji |
@@ -36,10 +36,10 @@ Tylko strukturalne, addon-agnostyczne:
 
 | Pole | Typ | Opis |
 |---|---|---|
-| `is_manager` | BOOL | Rola menedżerska. **Jedyny powód:** używane w O1 do layoutu drzewa (managerowie układają się wyżej, podwładni niżej). Nie wpływa na uprawnienia bezpośrednio — admin tworzy reguły w P2 referujące tę flagę jeśli chce. |
-| `default_visibility_scope` | ENUM | Sugerowany scope dla addonów: `assigned | own | section | department | all`. Tylko podpowiedź — każdy addon może override w P2. |
+| `is_manager` | BOOL | Rola menedżerska. **Jedyny powód:** używane w O1 do layoutu drzewa (managerowie układają się wyżej, podwładni niżej). Nie wpływa na uprawnienia bezpośrednio - admin tworzy reguły w P2 referujące tę flagę jeśli chce. |
+| `default_visibility_scope` | ENUM | Sugerowany scope dla addonów: `assigned | own | section | department | all`. Tylko podpowiedź - każdy addon może override w P2. |
 
-**To wszystko.** Brak `can_edit_deal`, `can_close_deal`, `can_approve_budget`, `can_refacture_cost`, `can_log_time` — bo to akcje per addon, należące do P2 Permissions.
+**To wszystko.** Brak `can_edit_deal`, `can_close_deal`, `can_approve_budget`, `can_refacture_cost`, `can_log_time` - bo to akcje per addon, należące do P2 Permissions.
 
 ### Czego TUTAJ NIE MA (i dlaczego)
 
@@ -53,7 +53,7 @@ Tylko strukturalne, addon-agnostyczne:
 | `key_contact` | Tag/atrybut na `deal_client_contacts` lub `contact_roles_in_sales` |
 | `see_all_in_*` | Reguły P2 z conditions: `section_of_self`, `dept_of_self`, transitive via org |
 
-To pozwala: dodanie addona Timesheets nie zmienia katalogu ról — Timesheets w swoim manifeście tworzy reguły P2 referujące istniejące role.
+To pozwala: dodanie addona Timesheets nie zmienia katalogu ról - Timesheets w swoim manifeście tworzy reguły P2 referujące istniejące role.
 
 ## UI surfaces
 
@@ -98,7 +98,7 @@ To pozwala: dodanie addona Timesheets nie zmienia katalogu ról — Timesheets w
 
 ## Provided contracts (manifest platformy)
 
-To **nie jest** addon — to core platforma. Wystawia jednak swoje host fn jak każdy provider.
+To **nie jest** addon - to core platforma. Wystawia jednak swoje host fn jak każdy provider.
 
 **Resources:**
 - `role` (RolesProvider)
@@ -116,42 +116,42 @@ To **nie jest** addon — to core platforma. Wystawia jednak swoje host fn jak k
 - `roles.updated` (zawiera diff i listę dotknięte osób)
 - `roles.deactivated`
 
-**Wszystkie addony mają domyślny grant `roles.read`** — nie ma sensu chronić katalogu, każdy addon i tak musi go widzieć żeby wyświetlić select. Write zarezerwowany dla admina.
+**Wszystkie addony mają domyślny grant `roles.read`** - nie ma sensu chronić katalogu, każdy addon i tak musi go widzieć żeby wyświetlić select. Write zarezerwowany dla admina.
 
 ## Permissions (kto co widzi)
 
-- **Read** — wszyscy zalogowani (potrzebują do wyświetlania selectów ról w UI)
-- **Write** — tylko `system.admin` rola w core TentaFlow
+- **Read** - wszyscy zalogowani (potrzebują do wyświetlania selectów ról w UI)
+- **Write** - tylko `system.admin` rola w core TentaFlow
 
 ## Migracja z IntrApp
 
 Seeduje katalog 14 ról + osobno seeduje reguły w P2.
 
-### Role (sam katalog — tylko strukturalne)
+### Role (sam katalog - tylko strukturalne)
 
 **Sales (3):**
-- `handlowiec_l1` — kind=sales, is_manager=false, default_scope=assigned
-- `handlowiec_l2` — kind=sales, is_manager=false, default_scope=own
-- `sales_lead` — kind=sales, is_manager=true, default_scope=section
+- `handlowiec_l1` - kind=sales, is_manager=false, default_scope=assigned
+- `handlowiec_l2` - kind=sales, is_manager=false, default_scope=own
+- `sales_lead` - kind=sales, is_manager=true, default_scope=section
 
 **Technical (5):**
-- `pm_technical` — kind=technical, default_scope=assigned
-- `architect_senior` — kind=technical, default_scope=assigned
-- `consultant_technical` — kind=technical, default_scope=assigned
-- `developer` — kind=technical, default_scope=assigned
-- `qa` — kind=technical, default_scope=assigned
+- `pm_technical` - kind=technical, default_scope=assigned
+- `architect_senior` - kind=technical, default_scope=assigned
+- `consultant_technical` - kind=technical, default_scope=assigned
+- `developer` - kind=technical, default_scope=assigned
+- `qa` - kind=technical, default_scope=assigned
 
 **Management (3):**
-- `section_director` — kind=management, is_manager=true, default_scope=section
-- `sales_director` — kind=management, is_manager=true, default_scope=department
-- `ceo` — kind=management, is_manager=true, default_scope=all
+- `section_director` - kind=management, is_manager=true, default_scope=section
+- `sales_director` - kind=management, is_manager=true, default_scope=department
+- `ceo` - kind=management, is_manager=true, default_scope=all
 
 **External (3):**
-- `decision_maker` — kind=external (key_contact: jest tagiem na contact_roles_in_sales, nie atrybutem roli)
-- `influencer` — kind=external
-- `power_user_sponsor` — kind=external
+- `decision_maker` - kind=external (key_contact: jest tagiem na contact_roles_in_sales, nie atrybutem roli)
+- `influencer` - kind=external
+- `power_user_sponsor` - kind=external
 
-Pomijamy z IntrApp: `Porter` (5), `Keeper` (6), `Admin` (7 — to osobny RBAC), `Teacher` (8), `Support` (9).
+Pomijamy z IntrApp: `Porter` (5), `Keeper` (6), `Admin` (7 - to osobny RBAC), `Teacher` (8), `Support` (9).
 
 ### Towarzyszące reguły w P2 (seedowane osobno)
 
@@ -168,18 +168,18 @@ Reguły są szczegółowo opisane w [02 permissions](./02-platform-permissions.m
 - `ceo` → `approve` `acceptance_card` zawsze
 - `pm_technical / consultant_technical / developer / qa` → `write` `time_entry` gdy `assigned_to_project_of_entry` (gdy będzie Timesheets addon)
 
-Każda reguła jest edytowalna przez admina po seed — to są tylko domyślne.
+Każda reguła jest edytowalna przez admina po seed - to są tylko domyślne.
 
 ## Implementation order
 
 1. Schema `roles` + `role_flags` + `role_default_visibility` (migracje DB).
 2. Host fn CRUD (`roles.list/get/search/create/update/deactivate`).
 3. Seed migracyjny 14 ról wstępnych.
-4. UI O2 — tabela read + role editor.
-5. UI O2 — create / update / soft-delete.
-6. Walidacja przy `deactivate` — modal migracji osób.
+4. UI O2 - tabela read + role editor.
+5. UI O2 - create / update / soft-delete.
+6. Walidacja przy `deactivate` - modal migracji osób.
 7. Event publishing (`roles.*`).
-8. Recalculation hook — gdy zmienia się flaga `is_manager` / `see_*` / `can_approve_budget`, wywołaj `permissions.recalculate` (z [02](./02-platform-permissions.md)).
+8. Recalculation hook - gdy zmienia się flaga `is_manager` / `see_*` / `can_approve_budget`, wywołaj `permissions.recalculate` (z [02](./02-platform-permissions.md)).
 9. Wpięcie selectu ról w O1 (Org), C3 (Deal), K2/K3 (Contacts).
 10. Audit log na każdą zmianę roli.
 
@@ -189,10 +189,10 @@ Każda reguła jest edytowalna przez admina po seed — to są tylko domyślne.
 
 2. **Czy admin może dodać własne flagi (oprócz `is_manager`)?** Pokusa: pozwolić addonom rejestrować własne booleany na roli (np. `can_present_at_demo` jako konwencja firmy). Rekomendacja: **NIE**. Wszystko co jest „may do X" idzie przez P2 rules. Trzymamy katalog ról minimalny.
 
-3. **Wersjonowanie ról** — jeśli admin zmieni `name_pl` z „PM techniczny" na „Project Manager", co z historią (zatrudnieniami)? Rekomendacja: **slug stały, name_pl/name_en mogą się zmieniać; historia w `position_assignments` referuje `role_id` — etykieta ładuje się aktualną**. Audit log zapisuje zmiany nazwy.
+3. **Wersjonowanie ról** - jeśli admin zmieni `name_pl` z „PM techniczny" na „Project Manager", co z historią (zatrudnieniami)? Rekomendacja: **slug stały, name_pl/name_en mogą się zmieniać; historia w `position_assignments` referuje `role_id` - etykieta ładuje się aktualną**. Audit log zapisuje zmiany nazwy.
 
-4. **Multi-tenant** — w wersji enterprise jeden TentaFlow może obsługiwać kilka firm. Czy katalog ról jest per tenant czy globalny? Rekomendacja: **per tenant** (każda firma ma własne role).
+4. **Multi-tenant** - w wersji enterprise jeden TentaFlow może obsługiwać kilka firm. Czy katalog ról jest per tenant czy globalny? Rekomendacja: **per tenant** (każda firma ma własne role).
 
-5. **Localization** — **rozstrzygnięte: pełne wsparcie i18n od dnia 1.** `name_translations` i `description_translations` jako JSONB z kluczami języków. Lista wspieranych języków platformowa (`platform_locales` settings) — każda rola musi mieć wpis we wszystkich aktywnych językach (walidacja przy save). Domyślny język fallback ustawiany per-tenant. Język UI wybiera user w preferences.
+5. **Localization** - **rozstrzygnięte: pełne wsparcie i18n od dnia 1.** `name_translations` i `description_translations` jako JSONB z kluczami języków. Lista wspieranych języków platformowa (`platform_locales` settings) - każda rola musi mieć wpis we wszystkich aktywnych językach (walidacja przy save). Domyślny język fallback ustawiany per-tenant. Język UI wybiera user w preferences.
 
-6. **Reguły seedowe — czy zostawiać dla rolę po jej deactivate?** Jeśli admin usunie rolę `pm_technical`, czy reguły P2 referujące ją zostają (martwe) czy są też dezaktywowane? Rekomendacja: **przy `deactivate` role'a wszystkie reguły referujące ją są oznaczane `is_active=false` z notatką — admin może je przywrócić jeśli przywróci rolę**.
+6. **Reguły seedowe - czy zostawiać dla rolę po jej deactivate?** Jeśli admin usunie rolę `pm_technical`, czy reguły P2 referujące ją zostają (martwe) czy są też dezaktywowane? Rekomendacja: **przy `deactivate` role'a wszystkie reguły referujące ją są oznaczane `is_active=false` z notatką - admin może je przywrócić jeśli przywróci rolę**.

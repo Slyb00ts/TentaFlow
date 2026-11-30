@@ -1,4 +1,4 @@
-// ===== File: tokenize.rs — integration tests: GGUF vocab rebuild, streaming detok, chat templates =====
+// ===== File: tokenize.rs - integration tests: GGUF vocab rebuild, streaming detok, chat templates =====
 
 use forge_tokenize::{
     builtin_chat_template, resolve_chat_template, ChatMessage, ChatTemplateEngine, GgufVocab,
@@ -277,7 +277,7 @@ fn gguf_spm_without_scores_is_rejected() {
 }
 
 // ---------------------------------------------------------------------------
-// StreamDecoder — hermetic byte-level tests
+// StreamDecoder - hermetic byte-level tests
 // ---------------------------------------------------------------------------
 
 /// Push a UTF-8 string byte-by-byte as byte tokens and assert the decoder
@@ -313,7 +313,7 @@ fn stream_decoder_cjk() {
 
 #[test]
 fn stream_decoder_zwj_and_combining_marks() {
-    // Family emoji: four emoji joined by ZWJ — 25 bytes, one grapheme.
+    // Family emoji: four emoji joined by ZWJ - 25 bytes, one grapheme.
     assert_bytewise_stream("👩‍👩‍👧‍👧");
     // Combining marks: e + U+0301, o + U+0308.
     assert_bytewise_stream("e\u{0301}o\u{0308}x");
@@ -324,7 +324,7 @@ fn stream_decoder_truncated_scalar_flushes_replacement() {
     let vocab = byte_level_gguf_vocab(&[], &[]);
     let tok = Tokenizer::from_gguf_vocab(&vocab).unwrap();
     let mut dec = StreamDecoder::new(&tok, false);
-    // First two bytes of 😀 only — generation stops mid-scalar.
+    // First two bytes of 😀 only - generation stops mid-scalar.
     assert_eq!(dec.push(0xF0).unwrap(), "");
     assert_eq!(dec.push(0x9F).unwrap(), "");
     let tail = dec.finish().unwrap();
@@ -344,7 +344,7 @@ fn byte_level_piece(text: &str) -> String {
 #[test]
 fn stream_decoder_emits_literal_replacement_char_token() {
     // A token whose piece IS the replacement char (bytes EF BF BD) is real
-    // model output, not an incomplete tail — it must be emitted immediately.
+    // model output, not an incomplete tail - it must be emitted immediately.
     let piece = byte_level_piece("\u{FFFD}");
     let vocab = byte_level_gguf_vocab(&[&piece], &[]);
     let tok = Tokenizer::from_gguf_vocab(&vocab).unwrap();
@@ -377,7 +377,7 @@ fn stream_decoder_holds_genuinely_split_scalar_but_not_literal_fffd() {
 
 #[test]
 fn stream_decoder_invalid_byte_is_not_held_forever() {
-    // A lone continuation byte can never become valid UTF-8 — emit, not hold.
+    // A lone continuation byte can never become valid UTF-8 - emit, not hold.
     let vocab = byte_level_gguf_vocab(&[], &[]);
     let tok = Tokenizer::from_gguf_vocab(&vocab).unwrap();
     let mut dec = StreamDecoder::new(&tok, false);
@@ -396,7 +396,7 @@ fn qwen_roundtrip_encode_decode() {
     assert!(tok.vocab_size() > 100_000);
     for text in [
         "Hello, world!",
-        "Zażółć gęślą jaźń — 123.45",
+        "Zażółć gęślą jaźń - 123.45",
         "def main():\n    return {'k': [1, 2]}\n",
         // q + combining acute has no precomposed NFC form, so it survives the
         // tokenizer's NFC normalizer and still exercises combining marks.
@@ -426,7 +426,7 @@ fn qwen_streaming_matches_full_decode() {
 }
 
 // ---------------------------------------------------------------------------
-// Chat templating — real Qwen3.5 template
+// Chat templating - real Qwen3.5 template
 // ---------------------------------------------------------------------------
 
 fn qwen_config_template() -> Option<String> {
@@ -563,7 +563,7 @@ fn qwen_template_raise_exception_propagates() {
 }
 
 // ---------------------------------------------------------------------------
-// Chat templating — builtins, pycompat, sandbox
+// Chat templating - builtins, pycompat, sandbox
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -723,7 +723,7 @@ fn fuel_limit_stops_runaway_templates() {
 #[test]
 fn render_output_size_is_bounded() {
     let engine = ChatTemplateEngine::new();
-    // A single VM instruction that allocates ~64 MB — fuel does not stop it,
+    // A single VM instruction that allocates ~64 MB - fuel does not stop it,
     // the bounded writer must.
     let err = engine
         .render(
@@ -841,7 +841,7 @@ fn chat_template_supports_conditional_keyword_arguments() {
 }
 
 // Some checkpoints ship tokenizer.json with baked-in truncation (Bielik:
-// max_length 2048). from_file must strip it — context limits belong to the
+// max_length 2048). from_file must strip it - context limits belong to the
 // engine, and silent prompt clipping corrupts long requests.
 #[test]
 fn from_file_strips_baked_in_truncation() {

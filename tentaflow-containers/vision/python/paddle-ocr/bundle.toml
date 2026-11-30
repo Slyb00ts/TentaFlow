@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bundle.toml
-# Opis: Native Python bundle dla PaddleOCR-VL — model VLM ~0.9B ladowany przez
+# Opis: Native Python bundle dla PaddleOCR-VL - model VLM ~0.9B ladowany przez
 #       transformers + torch (cu130), bo framework paddlepaddle nie ma kerneli
 #       pod B300 (sm_103). Warianty instalacji: cuda (torch cu130) oraz rocm
 #       (torch rocm7.0). Apple obslugiwane przez osobny bundle paddle-ocr-mlx.

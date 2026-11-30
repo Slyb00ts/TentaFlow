@@ -38,7 +38,7 @@ async fn concurrent_emits(n: usize, concurrency: usize) {
 fn bench_emits(c: &mut Criterion) {
     let rt = Runtime::new().expect("tokio runtime");
     let mut g = c.benchmark_group("roster_emits");
-    // Kazda iteracja blokuje sie na realnym `tokio::time::sleep` 100ms — bez
+    // Kazda iteracja blokuje sie na realnym `tokio::time::sleep` 100ms - bez
     // tego sample_size domyslnie probowalby zrobic 100 iteracji = 10s+.
     g.sample_size(10);
     g.measurement_time(Duration::from_secs(6));

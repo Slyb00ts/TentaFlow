@@ -2,18 +2,18 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Ustawienia projektu (X04)</title>
+<title>TentaFlow - Projekty · Ustawienia projektu (X04)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* X04 — drobiazgi ekranowe (reszta z shared / projekty.css) */
+  /* X04 - drobiazgi ekranowe (reszta z shared / projekty.css) */
 
   /* pod-nawigacja sekcji ustawień (segmented, przewijalna) */
   .subnav-wrap { overflow-x: auto; margin-bottom: 16px; }
   .subnav { margin-bottom: 0; }
 
-  /* przycisk „Ustawienia" w nagłówku — bieżąca lokalizacja */
+  /* przycisk „Ustawienia" w nagłówku - bieżąca lokalizacja */
   .btn.current { border-color: var(--accent-1); color: var(--text); background: var(--accent-glow); }
 
   /* nagłówek karty z akcjami po prawej */
@@ -137,7 +137,7 @@
 
 
 <!-- =========================================================================
-     X04 — Ustawienia projektu (pełnostronicowy widok konfiguracji)
+     X04 - Ustawienia projektu (pełnostronicowy widok konfiguracji)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -251,7 +251,7 @@
           <div class="setting-row">
             <div>
               <div class="sr-label">Archiwizacja</div>
-              <div class="sr-desc">Zarchiwizowany projekt jest tylko do odczytu — nie można uruchamiać przebiegów ani edytować przypadków. Można go przywrócić w każdej chwili.</div>
+              <div class="sr-desc">Zarchiwizowany projekt jest tylko do odczytu - nie można uruchamiać przebiegów ani edytować przypadków. Można go przywrócić w każdej chwili.</div>
             </div>
             <div class="mod-state">
               <span class="toggle" role="switch" aria-checked="false"></span>
@@ -272,7 +272,7 @@
               <div class="dr-title">Przekaż własność projektu</div>
               <div class="dr-desc">Zmiana właściciela projektu na innego członka. W projekcie może być tylko jeden właściciel.</div>
             </div>
-            <button class="btn" disabled title="Dostępne tylko dla właściciela projektu — Twoja rola: Menedżer"><svg class="icon"><use href="#i-user-plus"/></svg>Przekaż własność</button>
+            <button class="btn" disabled title="Dostępne tylko dla właściciela projektu - Twoja rola: Menedżer"><svg class="icon"><use href="#i-user-plus"/></svg>Przekaż własność</button>
           </div>
 
           <div class="danger-row">
@@ -309,7 +309,7 @@
               <div class="sr-desc">Baza wiedzy: źródła (dokumenty, repo git, API), indeksacja i przeszukiwanie. Fundament dla generowania testów i dokumentów.</div>
             </div>
             <div class="mod-state">
-              <span class="toggle on locked" role="switch" aria-checked="true" title="Moduł wymagany — nie można wyłączyć"></span>
+              <span class="toggle on locked" role="switch" aria-checked="true" title="Moduł wymagany - nie można wyłączyć"></span>
               <span class="chip accent">wymagany</span>
             </div>
           </div>
@@ -339,7 +339,7 @@
           <div class="setting-row">
             <div>
               <div class="sr-label">Chat</div>
-              <div class="sr-desc">Rozmowa z projektem — odpowiedzi z cytowaniami ze źródeł wiedzy.</div>
+              <div class="sr-desc">Rozmowa z projektem - odpowiedzi z cytowaniami ze źródeł wiedzy.</div>
             </div>
             <div class="mod-state">
               <span class="toggle on" role="switch" aria-checked="true"></span>
@@ -368,7 +368,7 @@
               <a href="#" class="btn btn-sm btn-ghost"><!-- nawiguje do listy agentów --><svg class="icon"><use href="#i-external"/></svg>Zarządzaj agentami</a>
             </div>
           </div>
-          <div class="section-sub">Przypisz agenta do każdej funkcji projektu — model wynika z wybranego agenta (zmienisz go w ustawieniach agenta). Puste przypisanie = funkcja korzysta z domyślnego agenta organizacji.</div>
+          <div class="section-sub">Przypisz agenta do każdej funkcji projektu - model wynika z wybranego agenta (zmienisz go w ustawieniach agenta). Puste przypisanie = funkcja korzysta z domyślnego agenta organizacji.</div>
 
           <div class="setting-row">
             <div>
@@ -376,12 +376,12 @@
               <div class="sr-desc">Odpowiada na pytania o projekt z cytowaniami ze źródeł.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — chat projektu">
+              <select class="select" aria-label="Agent - chat projektu">
                 <option selected>Nadzorca procesu</option>
                 <option>Generator scenariuszy</option>
                 <option>Krytyk wymagań</option>
                 <option>Dokumentalista</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: qwen2.5-7b</span>
             </div>
@@ -393,11 +393,11 @@
               <div class="sr-desc">Tworzy przypadki manualne (kroki + oczekiwane rezultaty) z wiedzy.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — generator manualnych">
+              <select class="select" aria-label="Agent - generator manualnych">
                 <option selected>Generator scenariuszy</option>
                 <option>Generator Playwright</option>
                 <option>Krytyk wymagań</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: qwen2.5-7b</span>
             </div>
@@ -409,10 +409,10 @@
               <div class="sr-desc">Kod testów interfejsu (Playwright) na podstawie scenariuszy i środowiska.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — generator UI">
+              <select class="select" aria-label="Agent - generator UI">
                 <option selected>Generator Playwright</option>
                 <option>Generator scenariuszy</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: claude-sonnet</span>
             </div>
@@ -424,10 +424,10 @@
               <div class="sr-desc">Kod testów endpointów (pytest/HTTP) na bazie specyfikacji OpenAPI.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — generator API">
+              <select class="select" aria-label="Agent - generator API">
                 <option selected>Generator Playwright</option>
                 <option>Generator scenariuszy</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: qwen2.5-7b</span>
             </div>
@@ -439,10 +439,10 @@
               <div class="sr-desc">Testy jednostkowe z kodu źródłowego repozytorium.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — generator unit">
+              <select class="select" aria-label="Agent - generator unit">
                 <option selected>Generator scenariuszy</option>
                 <option>Generator Playwright</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: gemma-4-31b</span>
             </div>
@@ -454,10 +454,10 @@
               <div class="sr-desc">Scenariusze obciążeniowe (RPS, profile) dla przebiegów wydajnościowych.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — generator perf">
+              <select class="select" aria-label="Agent - generator perf">
                 <option selected>Generator scenariuszy</option>
                 <option>Agent bezpieczeństwa</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: qwen2.5-7b</span>
             </div>
@@ -469,10 +469,10 @@
               <div class="sr-desc">Proponuje testy bezpieczeństwa (OWASP, autoryzacja, walidacja danych).</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — bezpieczeństwo">
+              <select class="select" aria-label="Agent - bezpieczeństwo">
                 <option selected>Agent bezpieczeństwa</option>
                 <option>Generator scenariuszy</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: claude-sonnet</span>
             </div>
@@ -484,10 +484,10 @@
               <div class="sr-desc">Generuje i poprawia dokumenty projektowe na podstawie wiedzy i wyników.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — dokumentalista">
+              <select class="select" aria-label="Agent - dokumentalista">
                 <option selected>Dokumentalista</option>
                 <option>Generator scenariuszy</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: qwen2.5-7b</span>
             </div>
@@ -499,10 +499,10 @@
               <div class="sr-desc">Ocenia i poprawia wygenerowane przypadki/dokumenty w pętli krytyka.</div>
             </div>
             <div class="fn-controls">
-              <select class="select" aria-label="Agent — krytyk">
+              <select class="select" aria-label="Agent - krytyk">
                 <option selected>Krytyk wymagań</option>
                 <option>Nadzorca procesu</option>
-                <option>— domyślny agent —</option>
+                <option>- domyślny agent -</option>
               </select>
               <span class="fn-model">model: claude-sonnet</span>
             </div>
@@ -641,7 +641,7 @@
 
           <div class="banner info" style="margin-bottom:0;margin-top:14px;">
             <svg class="icon"><use href="#i-shield"/></svg>
-            <div class="b-text">Dziennik aktywności podlega polityce audytu organizacji — okres nie może być krótszy niż <b>183 dni</b>.</div>
+            <div class="b-text">Dziennik aktywności podlega polityce audytu organizacji - okres nie może być krótszy niż <b>183 dni</b>.</div>
           </div>
         </div>
 

@@ -1,4 +1,4 @@
-// ===== File: deepseek_activations.rs — kernele aktywacji DeepSeeka V4 na GPU =====
+// ===== File: deepseek_activations.rs - kernele aktywacji DeepSeeka V4 na GPU =====
 //
 // Pięć operacji, których nie ma w pozostałych architekturach. Referencje CPU są
 // tu powtórzone celowo: te same wzory zostały wcześniej przypięte do
@@ -315,7 +315,7 @@ fn upload_f32(dev: &dyn Device, values: &[f32]) -> DevBuffer {
 }
 
 /// Pooling kompresora. Tablica slotów niesie logikę okien z zakładką, więc test
-/// używa układu, w którym pierwszy blok ma pozycje puste (`-1`) — dokładnie jak
+/// używa układu, w którym pierwszy blok ma pozycje puste (`-1`) - dokładnie jak
 /// blok zerowy przy stopniu kompresji 4, który nie ma poprzednika.
 #[test]
 fn compressor_pool_matches_the_cpu_reference() {
@@ -344,7 +344,7 @@ fn compressor_pool_matches_the_cpu_reference() {
         }
     }
 
-    // Kompresor liczy w f32 — w f16 wyniki bramki się przelewają.
+    // Kompresor liczy w f32 - w f16 wyniki bramki się przelewają.
     let kv_buf = upload_f32(dev.as_ref(), &kv);
     let sc_buf = upload_f32(dev.as_ref(), &score);
     let slot_buf = upload_i32(dev.as_ref(), &slots);
@@ -397,7 +397,7 @@ fn sparse_attention_matches_the_cpu_reference() {
 
     let q = pattern(n_heads * head_dim, 31);
     let kv = pattern(n_kv * head_dim, 47);
-    // Część indeksów zamaskowana — muszą zostać pominięte, a nie odczytane.
+    // Część indeksów zamaskowana - muszą zostać pominięte, a nie odczytane.
     let idxs: Vec<i32> = (0..n_idx)
         .map(|i| {
             if i % 4 == 3 {
@@ -460,7 +460,7 @@ fn sparse_attention_matches_the_cpu_reference() {
         if sink_value < 1.0 {
             assert_close(&got, &want, 1e-2, "rzadka uwaga");
         } else {
-            // Kotwica dominuje mianownik, więc wyjście musi zdążyć do zera —
+            // Kotwica dominuje mianownik, więc wyjście musi zdążyć do zera -
             // gdyby wchodziła też do licznika, zostałoby duże.
             let peak = got.iter().fold(0f32, |m, v| m.max(v.abs()));
             assert!(
@@ -589,7 +589,7 @@ fn hc_sinkhorn_matches_the_cpu_reference() {
 }
 
 /// Redukcja i rozprowadzenie kopii HC. Rozprowadzenie sprawdza też kierunek
-/// indeksowania macierzy mieszającej — transpozycja daje poprawny kształt.
+/// indeksowania macierzy mieszającej - transpozycja daje poprawny kształt.
 #[test]
 fn hc_reduce_and_expand_match_the_cpu_reference() {
     let Some(dev) = device() else { return };

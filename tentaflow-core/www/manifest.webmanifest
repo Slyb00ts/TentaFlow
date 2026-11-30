@@ -1,7 +1,7 @@
 {
   "name": "TentaFlow",
   "short_name": "TentaFlow",
-  "description": "TentaFlow — lokalny orkiestrator AI, mesh sieci serwisów LLM/TTS/STT, chat, flows.",
+  "description": "TentaFlow - lokalny orkiestrator AI, mesh sieci serwisów LLM/TTS/STT, chat, flows.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

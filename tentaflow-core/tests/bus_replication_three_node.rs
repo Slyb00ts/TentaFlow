@@ -15,7 +15,7 @@
 //!   `admitted_by` poll, i.e. majority is "acks from the other two fakes"
 //!   as instructed;
 //! - the REAL `GlueLeaderFactory`/`GlueFollowerFactory` (agent G) over each
-//!   node's own `BusService` as `PartitionProvider` — the same production
+//!   node's own `BusService` as `PartitionProvider` - the same production
 //!   wiring `replication::init` uses, just without a real `iroh` mesh
 //!   underneath.
 //!
@@ -35,7 +35,7 @@
 //! `graceful_leader_stop_promotes_...`) used to be `#[ignore]`d because
 //! `ReplicationManager::accept_stream` read a stream's ONE-AND-ONLY `Hello`
 //! frame itself and then handed the already-consumed stream to a follower
-//! runner that read `Hello` again — so no follower accepted through the
+//! runner that read `Hello` again - so no follower accepted through the
 //! production accept path could ever finish its handshake. Fixed in wave 3
 //! (`FollowerRunnerFactory::spawn` now takes the `ReplHello` `accept_stream`
 //! already read, and the runner continues via
@@ -43,10 +43,10 @@
 //! `reassign`/`evict_node_from_replica_sets` never bumping `leader_epoch`,
 //! which the ledger's own admission rule (mirrored by `SharedLedger::propose`)
 //! used to silently drop. With both fixes in, `wait_for_hello_handshake` is
-//! the gate that proves the accept path is live rather than assuming it — and
+//! the gate that proves the accept path is live rather than assuming it - and
 //! it does pass: every partition's Hello/HelloAck completes on B and C. The
 //! two scenarios were then re-`#[ignore]`d for the NEXT defect, the one the
-//! next section describes, and not for anything in the handshake path — and
+//! next section describes, and not for anything in the handshake path - and
 //! they run unignored again now that it is closed.
 //!
 //! ## Feed-path defect this suite found, and the fix that closed it
@@ -62,16 +62,16 @@
 //! - `GlueLeaderFactory::spawn` puts every leader partition in
 //!   `HwTracking::Manual`, so the engine no longer auto-bumps `hw` to `leo`;
 //! - `PartitionLeader::recompute_hw` is what moves `hw` now, and it computes
-//!   `hw = nth_largest(isr_leos, required)` — i.e. only once enough replicas
+//!   `hw = nth_largest(isr_leos, required)` - i.e. only once enough replicas
 //!   have ACKed up to that offset, which needs the data they were never sent.
 //!
 //! With `acks=leader`, `required == 1` and the leader's own `leo` satisfies it,
-//! so `hw == leo` and replication worked — which is why every scenario here was
+//! so `hw == leo` and replication worked - which is why every scenario here was
 //! green on `Acks::Leader` while both quorum scenarios died on their first
 //! publish, and why the unit tests (whose fake providers left partitions in the
 //! `FollowLeo` default) could not see it either.
 //!
-//! Measured, not inferred — state dumped at the failure point on an idle-ish
+//! Measured, not inferred - state dumped at the failure point on an idle-ish
 //! host (load 5-7), reproducible 4/4 runs of this suite's quorum-publishing
 //! tests:
 //!
@@ -83,7 +83,7 @@
 //!
 //! PLAN §4.2 puts the "never read uncommitted data" rule on the CONSUMER
 //! (`high_watermark` gates reads), while §4.1 has the leader push raw batch
-//! bytes and followers ack cumulatively — so the feeder was never meant to be
+//! bytes and followers ack cumulatively - so the feeder was never meant to be
 //! bounded by `hw`. FIXED in this wave, in the two places the circularity
 //! actually lived: `tentaflow-bus` gained `PartitionReader::
 //! fetch_raw_to_end_of_log`, the `log_end_offset`-bounded twin of
@@ -101,17 +101,17 @@
 //! (computed once from the ASSIGNMENT size, not from the live ISR), so
 //! `nth_largest([leader_leo], 2)` is `0` by the `n > values.len()` rule and `hw`
 //! stays at 0 forever. `Acks::Leader` (`required == 1`) and `Acks::All`
-//! (`required == isr_len`) did fall out of a shrink — which is the whole reason
+//! (`required == isr_len`) did fall out of a shrink - which is the whole reason
 //! an `acks=leader` cluster looked alive but 5 seconds late while a quorum
 //! cluster looked dead.
 //!
 //! A second, independent feeder bug was found alongside it and fixed here too.
 //! The feeder was armed only by `Partition::subscribe_leo`, while `hw` is moved
-//! by `recompute_hw` on ACK and ISR bookkeeping and NEVER on a local append — so
+//! by `recompute_hw` on ACK and ISR bookkeeping and NEVER on a local append - so
 //! an `hw` advance with no append around it woke nothing, and the records below
 //! it stayed unsent for good. That one bit `acks=leader` topics too: measured as
 //! a leader at `hw == leo == 6` with both followers still at `leo == 0`.
-//! `PartitionLeader::subscribe_hw` now wakes the feeder on a real `hw` advance —
+//! `PartitionLeader::subscribe_hw` now wakes the feeder on a real `hw` advance -
 //! load-bearing under the old bound, redundant under the new one (its doc says
 //! what it is worth now and how to delete it).
 //!
@@ -157,7 +157,7 @@ use tentaflow_core::sync::ledger::OperationId;
 const ORG: &str = "org-3node";
 const TOPIC: &str = "orders";
 /// plan-app-platform §7 W4: a real (non-`LEGACY_SINGLE_INSTANCE`)
-/// shape-valid instance id — every node's `BusService`/`SharedLedger` row
+/// shape-valid instance id - every node's `BusService`/`SharedLedger` row
 /// in this suite belongs to the same one TentaBus instance.
 const TEST_INSTANCE_ID: &str = "tentabus-00000001";
 
@@ -216,7 +216,7 @@ impl tentaflow_core::bus::BusAuthorizer for AllowAllAuthorizer {
 fn init_tracing() {
     // Plain stderr, not `with_test_writer`: the replication code logs from
     // tokio-spawned tasks, and the test-writer's thread-local capture buffer
-    // silently drops events from non-test threads — the exact threads this
+    // silently drops events from non-test threads - the exact threads this
     // suite's diagnostics need. Safe with `--test-threads=1`; with parallel
     // runs, expect interleaved lines.
     use tracing_subscriber::layer::SubscriberExt;
@@ -304,7 +304,7 @@ fn ctx() -> BusCallContext {
 
 /// Stands in for the real sync ledger (PLAN-M2 §1c): a `propose` that is
 /// admitted (monotonic epoch, or same-epoch tie-broken by lower
-/// `leader_node_id` — the same rule `core_materializer::
+/// `leader_node_id` - the same rule `core_materializer::
 /// apply_bus_partition_assignment` documents) immediately marks every OTHER
 /// replica of that assignment as having acknowledged the resulting op, so
 /// `admitted_by_majority` sees majority without this test needing to model
@@ -312,12 +312,12 @@ fn ctx() -> BusCallContext {
 /// nodes, each reaching it through its own `NodeLedger`.
 ///
 /// ACK SEMANTICS, modeled deliberately after the REAL ledger's weakness:
-/// an outbox ack means "the peer received and processed the op" — a
+/// an outbox ack means "the peer received and processed the op" - a
 /// same-epoch proposal that LOSES the node-id tie-break is applied as a
 /// no-op (`Ok(0)`) by the materializer and STILL acknowledged
 /// (`sync/runtime.rs` marks the inbox entry applied on `Ok(0)`, and the
 /// sender's outbox entry is then acknowledged). So this fake registers
-/// acks for every proposal, admitted or not — which is precisely why
+/// acks for every proposal, admitted or not - which is precisely why
 /// `admitted_by_majority` alone cannot decide exclusivity and the
 /// manager's fences (promotion-time ledger consult + Hello-time
 /// step-down) are load-bearing: two concurrent self-elections at the same
@@ -329,12 +329,12 @@ struct SharedLedger {
     next_op: Mutex<u8>,
     /// `Some` while the ledger is split (`split`): every node sees and
     /// writes only its own copy, taken from `rows` when the split began,
-    /// and nobody else acknowledges its ops — the sync ledger across a
+    /// and nobody else acknowledges its ops - the sync ledger across a
     /// network partition. `heal` merges the copies back by the admission
     /// rule.
     views: Mutex<Option<HashMap<String, HashMap<PartitionKey, PartitionAssignment>>>>,
     /// A candidate whose next `propose` blocks until released
-    /// (`hold_propose`) — an election paused between its `LeoQuery` round
+    /// (`hold_propose`) - an election paused between its `LeoQuery` round
     /// and its proposal, while another one runs.
     hold: Mutex<Option<ProposeHold>>,
     /// `Some(node)`: everything `node` proposes is lost on the way to the
@@ -379,7 +379,7 @@ impl SharedLedger {
         *self.dropping.lock() = node.map(str::to_string);
     }
 
-    /// Seeds an initial assignment directly (no admission gate) — the
+    /// Seeds an initial assignment directly (no admission gate) - the
     /// test's stand-in for "the ledger already converged on this baseline
     /// before the test started", used once per topic/partition instead of
     /// driving a real `create_topic` cross-node placement round trip.
@@ -481,7 +481,7 @@ impl SharedLedger {
                 }
                 // "majority = acks from the other two fakes": every replica
                 // of the assignment is immediately reported as acknowledged
-                // for this op — ADMITTED OR NOT (see the ACK SEMANTICS note
+                // for this op - ADMITTED OR NOT (see the ACK SEMANTICS note
                 // on the struct: the real ledger acks a gate-rejected
                 // assignment op too, which is why majority alone cannot make
                 // a promotion exclusive).
@@ -594,20 +594,20 @@ struct PeerEntry {
     environment: NodeEnvironment,
 }
 
-/// Shared across every node's own `DuplexTransport` — a stand-in for the
+/// Shared across every node's own `DuplexTransport` - a stand-in for the
 /// mesh's connection table.
 struct TransportRegistry {
     peers: Mutex<HashMap<String, PeerEntry>>,
     /// Z12: streams `open_stream` refused before ever handing bytes to the
     /// target's `accept_stream` (the fake-transport equivalent of
     /// `mesh/iroh_manager.rs`'s real pre-ALPN trust/env check,
-    /// PLAN-M2 §1b fencing point 2a) — a metric-like counter this test
+    /// PLAN-M2 §1b fencing point 2a) - a metric-like counter this test
     /// asserts on to make the rejection "visible", not just inferred from a
     /// timeout.
     env_gate_rejections: AtomicU32,
     /// Node pairs that cannot reach each other (`cut`): a dial between them
     /// fails the way a dial across a network partition does. Streams
-    /// already open are not severed — the scenarios cut links before any
+    /// already open are not severed - the scenarios cut links before any
     /// stream between the pair exists.
     cut: Mutex<Vec<(String, String)>>,
     /// Directed `(from, to)` pairs: `from` cannot dial `to`, while `to` can
@@ -791,7 +791,7 @@ impl TransportRegistry {
 /// bypass), after a pre-Hello environment gate mirroring the mesh's own
 /// trust-check gate.
 struct DuplexTransport {
-    /// The dialing node's own id — what the accepting side sees as the
+    /// The dialing node's own id - what the accepting side sees as the
     /// stream's authenticated peer, as iroh reports the remote endpoint id.
     local_node_id: String,
     local_env: NodeEnvironment,
@@ -800,8 +800,8 @@ struct DuplexTransport {
 
 #[async_trait::async_trait]
 impl Transport for DuplexTransport {
-    /// The same path a replication stream takes — the target's
-    /// `accept_stream` demuxes `ProduceForward` — recorded so a scenario can
+    /// The same path a replication stream takes - the target's
+    /// `accept_stream` demuxes `ProduceForward` - recorded so a scenario can
     /// say how many forwarded publishes went where.
     async fn open_forward_stream(&self, node_id: &str) -> Result<(BusRecv, BusSend), ReplError> {
         self.registry
@@ -1156,7 +1156,7 @@ fn build_node_on(
 /// Mirrors `bus/replication/init.rs`'s `spawn_lease_check_loop` +
 /// `spawn_assignment_poll_loop`, generic over `Arc<dyn AssignmentStore>`
 /// instead of the concrete `SqliteLedgerAssignmentStore` (this test has no
-/// SQLite-backed ledger to poll) — short intervals so a real election
+/// SQLite-backed ledger to poll) - short intervals so a real election
 /// reaches every node within a couple hundred ms of wall time.
 fn spawn_background_loops(node: &TestNode) {
     spawn_lease_check_loop(node);
@@ -1226,7 +1226,7 @@ fn spawn_assignment_poll_loop(node: &TestNode) {
     });
 }
 
-/// The incarnation of the test topic `node` holds — what every placement of
+/// The incarnation of the test topic `node` holds - what every placement of
 /// it must name (`PartitionAssignment::topic_generation`).
 fn topic_generation(node: &TestNode) -> u64 {
     tentaflow_core::db::repository::bus_topic_get(&node.db, TEST_INSTANCE_ID, ORG, TOPIC)
@@ -1258,11 +1258,11 @@ fn assignment(
 }
 
 /// Builds a 3-node cluster (A/B/C, all `Prod`), a topic `t` with
-/// `partitions` partitions, RF=3, `acks`, leader=A for every partition —
+/// `partitions` partitions, RF=3, `acks`, leader=A for every partition -
 /// applied directly to each node's registry (bypassing the ledger's own
 /// `propose` admission for this INITIAL assignment, then seeding it into the
 /// shared ledger so a LATER election's `propose` has the right baseline
-/// epoch to beat). Does NOT wait for the B/C Hello handshake to finish —
+/// epoch to beat). Does NOT wait for the B/C Hello handshake to finish -
 /// scenarios that need replication to be live (anything publishing with
 /// `acks=quorum`, or that depends on `preflight`'s live-ISR gate) must call
 /// `wait_for_hello_handshake` first.
@@ -1278,7 +1278,7 @@ async fn build_cluster(
 }
 
 /// `build_cluster` with the epoch-1 placement given: `replicas` (a subset of
-/// A/B/C) led by `leader`, which may name a node that is not there — a
+/// A/B/C) led by `leader`, which may name a node that is not there - a
 /// leader already gone when the scenario starts. Spawns no background loop;
 /// the scenario picks the ones it runs.
 async fn build_cluster_placed(
@@ -1381,7 +1381,7 @@ async fn build_unplaced_cluster_withholding(
 }
 
 /// Waits for the initial Hello handshake to be complete on BOTH ends of
-/// every partition — the suite's gate for "replication is genuinely live
+/// every partition - the suite's gate for "replication is genuinely live
 /// through the production accept path", which every scenario that publishes
 /// must wait on first.
 ///
@@ -1396,7 +1396,7 @@ async fn build_unplaced_cluster_withholding(
 ///   isr_members`), which only gains a replica once A itself has processed
 ///   that replica's `HelloAck`. Without this half a scenario could publish
 ///   while `preflight` still sees `{A}` alone and refuse with
-///   `NotEnoughReplicas` — a race, not a bug.
+///   `NotEnoughReplicas` - a race, not a bug.
 async fn wait_for_hello_handshake(nodes: &[TestNode], partitions: u32, timeout: Duration) -> bool {
     let a = find_node(nodes, "A");
     let b = find_node(nodes, "B");
@@ -1514,7 +1514,7 @@ async fn publish_text(
 }
 
 /// Reads every record's raw payload directly off a node's own engine
-/// partition (`PartitionProvider::partition`, not `BusService::peek` —
+/// partition (`PartitionProvider::partition`, not `BusService::peek` -
 /// `peek` is leader-only, and this must also work on a follower to prove
 /// byte-identical replication).
 fn read_all_payloads(node: &TestNode, partition: u32) -> Vec<Vec<u8>> {
@@ -1622,7 +1622,7 @@ async fn publish_through_leader_replicates_byte_identical_and_hw_follows() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn publish_and_open_consumer_on_a_follower_return_not_leader() {
-    // `Acks::Leader` — this scenario only needs B's ROLE to be `Follower`
+    // `Acks::Leader` - this scenario only needs B's ROLE to be `Follower`
     // (set synchronously by `apply_assignment`), so no Hello handshake is
     // required here and no replication has to be live.
     let (nodes, _ledger, registry) = build_cluster(1, Acks::Leader).await;
@@ -1668,7 +1668,7 @@ async fn publish_and_open_consumer_on_a_follower_return_not_leader() {
 
 // ===== Forwarding a write to the partition leader ==========================
 
-/// The records `node` holds for `partition` — key, payload and the headers
+/// The records `node` holds for `partition` - key, payload and the headers
 /// the producer set (the broker's own `tf.*` stamps are left out).
 fn read_all_records(
     node: &TestNode,
@@ -2139,7 +2139,7 @@ async fn a_batch_with_partitions_on_two_leaders_is_split_one_request_per_leader(
 
 /// The leader moves while a write is on its way: the publisher's view still
 /// names the old leader, which refuses; once the publisher learns the new
-/// assignment the write is sent again — once — and lands.
+/// assignment the write is sent again - once - and lands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_leader_that_moved_mid_flight_gets_exactly_one_retry_at_the_new_leader() {
     // No background loops: nothing elects, and each node learns the move
@@ -2300,7 +2300,7 @@ async fn the_system_actor_is_refused_on_a_forwarded_publish_to_an_ordinary_topic
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn publish_refuses_with_not_enough_replicas_once_both_followers_are_down() {
-    // `Acks::Leader` — `preflight`'s `NotEnoughReplicas` gate below is
+    // `Acks::Leader` - `preflight`'s `NotEnoughReplicas` gate below is
     // driven entirely by `assignment.isr`/`replicas.len()`, never by the
     // topic's own `acks` value, so this scenario does not need (and does
     // not depend on) the reported Hello-handshake bug either.
@@ -2320,7 +2320,7 @@ async fn publish_refuses_with_not_enough_replicas_once_both_followers_are_down()
     // ∩ new_replicas({A,D,E}) = {A}`, below `min_isr_required(3) = 2`.
     // `SharedLedger::propose`'s admission gate (the materializer's own rule:
     // strictly higher epoch, or same epoch with a lower `leader_node_id`) is
-    // what makes the bumped epoch 2 below mandatory — a same-epoch
+    // what makes the bumped epoch 2 below mandatory - a same-epoch
     // reassignment would be silently dropped.
     ledger.seed(PartitionAssignment {
         instance_id: TEST_INSTANCE_ID.to_string(),
@@ -2340,8 +2340,8 @@ async fn publish_refuses_with_not_enough_replicas_once_both_followers_are_down()
     // and swaps leader handles: `apply_assignment` stops the epoch-1 handle
     // (the stop flushes partition meta on the engine's writer thread) and
     // only then attaches the epoch-2 one. In between, the entry already
-    // reads `Leader { epoch: 2 }` with the new static ISR `{A}` — which is
-    // what `snapshot` falls back to without a handle — while `preflight`
+    // reads `Leader { epoch: 2 }` with the new static ISR `{A}` - which is
+    // what `snapshot` falls back to without a handle - while `preflight`
     // refuses every publish, because nothing could replicate or count acks
     // for it, and `BusService` reports that as `NotLeader { None, 2 }`. So
     // neither the role nor the snapshot tells this test the swap is over;
@@ -2483,7 +2483,7 @@ async fn a_follower_shows_the_leaders_live_in_sync_set_not_the_one_of_the_row() 
     shutdown_all(&nodes);
 }
 
-// ===== Scenario 4: Z12 — environment mismatch rejected both ways =========
+// ===== Scenario 4: Z12 - environment mismatch rejected both ways =========
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn z12_environment_mismatch_is_rejected_by_the_transport_gate_and_by_hello() {
@@ -2523,7 +2523,7 @@ async fn z12_environment_mismatch_is_rejected_by_the_transport_gate_and_by_hello
     // ---- (b) Hello-level check inside `accept_stream` itself ----
     // Independent gate, exercised directly (bypassing this test's own
     // transport-level gate above) so it is proven on its own merits, not
-    // merely "unreachable because (a) already blocked it" — PLAN-M2 §1b:
+    // merely "unreachable because (a) already blocked it" - PLAN-M2 §1b:
     // "Dwie bramki, żadna nie polega na drugiej".
     let (a_side, b_side) = tokio::io::duplex(64 * 1024);
     let (mut leader_recv, mut leader_send) = split(a_side);
@@ -2595,13 +2595,13 @@ async fn z12_environment_mismatch_is_rejected_by_the_transport_gate_and_by_hello
 /// The module doc's graceful-stop case (PLAN-M2 §1g): A's leader lease stops
 /// being refreshed, B or C's `check_leases` watchdog starts a real election,
 /// the ledger majority admits it at a bumped epoch, and the promoted node is
-/// again able to accept `acks=quorum` writes as the new leader — i.e. a
+/// again able to accept `acks=quorum` writes as the new leader - i.e. a
 /// failover that leaves the partition write-refusing is a failure here, not a
 /// documented gap.
 ///
 /// Both halves are asserted here. This scenario used to stop at its first
 /// publish (the module doc's feed-path defect), which left its election half
-/// covered only indirectly — by
+/// covered only indirectly - by
 /// `committed_consumer_offsets_propagate_to_followers_and_survive_promotion`
 /// driving the same lease-expiry -> `LeoQuery` -> majority-propose ->
 /// epoch-bump promotion on an `acks=leader` cluster. With the feeder reading
@@ -2630,7 +2630,7 @@ async fn graceful_leader_stop_promotes_a_follower_with_majority_and_bumps_epoch(
     );
 
     // Graceful stop of A (module doc's own distinction from `kill -9`,
-    // unreachable in-process — PLAN-M2 §1g).
+    // unreachable in-process - PLAN-M2 §1g).
     find_node(&nodes, "A").manager.shutdown();
 
     // B and/or C's `leader_lease` (400 ms) expires with no more heartbeats
@@ -2667,7 +2667,7 @@ async fn graceful_leader_stop_promotes_a_follower_with_majority_and_bumps_epoch(
     // just a role: `preflight` gates an `acks=quorum` publish on
     // `LeaderHandle::isr()` (K-M2-2), and that set gains the surviving replica
     // only once the new leader's OWN replica stream to it finishes its
-    // handshake — `execute_promotion_actions` dials every replica but itself,
+    // handshake - `execute_promotion_actions` dials every replica but itself,
     // so this is the promotion's work, not the peer's poll loop.
     assert!(
         wait_until(Duration::from_secs(10), || {
@@ -2754,7 +2754,7 @@ async fn delete_topic_on_the_leader_terminates_replication_streams_in_bounded_ti
 
     // The leader's own feeder tasks must tear down (module doc A5: a
     // `PartitionDetached` engine error is a terminal exit, not a retry) in
-    // bounded time — proven by the fact that a FRESH publish attempt (which
+    // bounded time - proven by the fact that a FRESH publish attempt (which
     // would try to reopen the now-deleted partition) fails promptly rather
     // than hanging.
     let publish_after = tokio::time::timeout(
@@ -2777,13 +2777,13 @@ async fn delete_topic_on_the_leader_terminates_replication_streams_in_bounded_ti
 /// The one property `ReplOffsets` exists for (PLAN-M2 §1b, K-M2-5): a group
 /// that committed on the leader must NOT start over after a failover. Every
 /// single hop is covered by unit tests elsewhere (`leader.rs`'s coalescing,
-/// `follower.rs`'s apply + monotonicity) — none of them proves the hops are
+/// `follower.rs`'s apply + monotonicity) - none of them proves the hops are
 /// connected to each other, to a real `BusService::commit` call site, or to
 /// what a consumer then sees on the promoted node. That wiring is what this
 /// scenario pins.
 ///
 /// `Acks::Leader`, not `quorum`: nothing in this property depends on the ack
-/// level — offset frames ride the same streams as batches either way — and
+/// level - offset frames ride the same streams as batches either way - and
 /// staying on `leader` keeps the scenario about the wiring it pins rather than
 /// about quorum commit timing, which scenarios 1 and 5 already cover.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2803,7 +2803,7 @@ async fn committed_consumer_offsets_propagate_to_followers_and_survive_promotion
             .expect("pre-failover publish");
     }
     // `hw` too, not just `leo`: a consumer only ever reads committed
-    // records, so the fetch below needs all six committed on the leader —
+    // records, so the fetch below needs all six committed on the leader -
     // and the promoted node's `hw` is what bounds redelivery after failover.
     assert!(
         wait_until(Duration::from_secs(10), || high_watermark(b, 0) >= 6
@@ -2820,7 +2820,7 @@ async fn committed_consumer_offsets_propagate_to_followers_and_survive_promotion
 
     // The commit goes in through the real consumer path on the leader:
     // `ConsumerHandle::commit` is leader-gated, so nothing in this scenario
-    // can write a follower's offset store locally — any offset that shows up
+    // can write a follower's offset store locally - any offset that shows up
     // on B/C below arrived on the wire, and only there.
     const GROUP: &str = "g-offsets";
     let consumer = a
@@ -2865,7 +2865,7 @@ async fn committed_consumer_offsets_propagate_to_followers_and_survive_promotion
         );
     }
 
-    // Graceful stop of A, then a real election — same promotion path as
+    // Graceful stop of A, then a real election - same promotion path as
     // scenario 5.
     a.manager.shutdown();
     assert!(
@@ -3347,7 +3347,7 @@ async fn a_replica_that_was_away_gets_the_commit_of_an_idle_group_when_it_rejoin
 // ===== leader's authority when its stream reopens ========================
 
 /// One single-record batch, appended straight into a node's own engine
-/// partition — this test's stand-in for "records this replica has that no
+/// partition - this test's stand-in for "records this replica has that no
 /// one else ever saw", which is exactly the shape of an old leader's tail
 /// after a failover it did not participate in.
 fn one_text_batch(payload: &str) -> Bytes {
@@ -3359,7 +3359,7 @@ fn one_text_batch(payload: &str) -> Bytes {
 
 /// K-M2-1 end to end, over the real `accept_stream` path. A leader reopening
 /// a replica's stream must cut that replica back to its own `leo` when the
-/// replica reports having grown past it — the case `execute_promotion_actions`
+/// replica reports having grown past it - the case `execute_promotion_actions`
 /// cannot cover, because a promotion can only `SendTruncate` down a stream it
 /// had already opened (and a replica down during the election answered no
 /// `LeoQuery`, so nothing was derived for it either).
@@ -3369,7 +3369,7 @@ fn one_text_batch(payload: &str) -> Bytes {
 /// a real failover produces, and constructing it through a real failover
 /// would need a second promotion for every run of this test.
 ///
-/// `Acks::Leader` for the same reason as scenario 7 — the ack level is not what
+/// `Acks::Leader` for the same reason as scenario 7 - the ack level is not what
 /// this property is about, and quorum replication is already pinned by
 /// scenarios 1 and 5. `acks=leader` also still leaves the replica's own `hw`
 /// behind the divergent tail (a direct local append does not bump `hw` on a
@@ -3421,7 +3421,7 @@ async fn a_replica_ahead_of_the_leader_is_truncated_back_when_its_stream_reopens
     assert_eq!(log_end_offset(c, 0), 7, "C must be ahead of the chain");
     assert_eq!(high_watermark(c, 0), 5, "the divergent tail is uncommitted");
 
-    // A reopened stream — a new epoch is what a `reassign`/promotion lands in
+    // A reopened stream - a new epoch is what a `reassign`/promotion lands in
     // the ledger, and `apply_assignment` rebuilds the leader's replica
     // streams for it (the same path `apply_assignment_leader_dials_...`
     // covers).
@@ -3443,7 +3443,7 @@ async fn a_replica_ahead_of_the_leader_is_truncated_back_when_its_stream_reopens
     assert_eq!(
         high_watermark(c, 0),
         5,
-        "hw is monotonic (K-M2-1) — the truncate must not have moved it"
+        "hw is monotonic (K-M2-1) - the truncate must not have moved it"
     );
     assert_eq!(
         log_end_offset(b, 0),
@@ -3472,14 +3472,14 @@ async fn a_replica_ahead_of_the_leader_is_truncated_back_when_its_stream_reopens
     shutdown_all(&nodes);
 }
 
-// ===== Scenario 9: leader dropped WITHOUT a graceful stop — exactly one ===
+// ===== Scenario 9: leader dropped WITHOUT a graceful stop - exactly one ===
 // ===== winner, the loser fenced, quorum ISR re-formed, publishes resume ===
 
 /// The in-process crash-path gate for the P8 defects the 3-process chaos run
 /// measured (`tests/process_three_node_bus_failover.rs`, M2-WYNIKI "promocja
 /// nie jest wyłączna"): the leader vanishes WITHOUT a graceful handoff, both
 /// survivors' leases expire within the same tick, BOTH self-elect at the
-/// same next epoch — and the cluster must still converge to EXACTLY ONE
+/// same next epoch - and the cluster must still converge to EXACTLY ONE
 /// serving leader with a quorum ISR, instead of the measured ~48 s
 /// mutual-`NotAReplica` livelock (`isr=1, required=2` on both sides).
 ///
@@ -3490,9 +3490,9 @@ async fn a_replica_ahead_of_the_leader_is_truncated_back_when_its_stream_reopens
 /// live duplex streams die from the survivors' side, and dropping the
 /// node's own background loops so a "crashed" node cannot keep running
 /// elections. The manager-level teardown (`ReplicationManager::shutdown`)
-/// aborts exactly those stream tasks — the survivors observe transport EOF
+/// aborts exactly those stream tasks - the survivors observe transport EOF
 /// either way (that is the equivalence `glue.rs`'s EOF→`lease_expired` fix
-/// established) — and the meta flush `shutdown` performs on the way out is
+/// established) - and the meta flush `shutdown` performs on the way out is
 /// not observable at the replication-protocol level. The genuinely SIGKILL-
 /// specific parts (no fsync of in-flight records, process-level state) are
 /// the run-only process test's subject; what THIS scenario pins is the
@@ -3501,12 +3501,12 @@ async fn a_replica_ahead_of_the_leader_is_truncated_back_when_its_stream_reopens
 ///
 /// Asserted, in order:
 /// 1. exactly one of B/C ends up `Leader` at an epoch > 1, and it is the
-///    LOWEST node id ("B") — the LeoQuery pre-vote + node-id tie-break
+///    LOWEST node id ("B") - the LeoQuery pre-vote + node-id tie-break
 ///    (K-M2-3) must decide the winner, not proposal arrival order;
 /// 2. the loser's role is `Follower` of the winner at the winner's epoch
 ///    (it stepped down / never stayed up, rather than the mutual-refusal
 ///    split);
-/// 3. the winner's LIVE ISR covers the loser (the ISR re-formed — the
+/// 3. the winner's LIVE ISR covers the loser (the ISR re-formed - the
 ///    second measured failure stage: a promoted leader that never
 ///    regains quorum);
 /// 4. a publish through the winner at the topic's `acks=quorum` succeeds,
@@ -3522,7 +3522,7 @@ async fn a_replica_ahead_of_the_leader_is_truncated_back_when_its_stream_reopens
 /// (`promotion_yields_when_the_ledger_already_settled_on_a_lower_id_
 /// leader`, `a_leader_receiving_an_equal_epoch_lower_id_peers_hello_
 /// fences_itself` and siblings) because the in-process harness's shared
-/// ledger converges rows instantly — unlike the real per-node
+/// ledger converges rows instantly - unlike the real per-node
 /// materialization whose convergence delay is exactly what made the
 /// measured failure last ~48 s.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -3549,15 +3549,15 @@ async fn crashed_leader_without_graceful_stop_leaves_exactly_one_winner_with_quo
     );
 
     // CRASH: cut A out of the transport (survivors' re-dials fail like they
-    // would against a dead host — no accept handler answers, not even with
+    // would against a dead host - no accept handler answers, not even with
     // a rejection) and tear the node down. A real `kill -9` aborts every
     // task the process owns and lets the OS close its sockets; the
     // in-process equivalent must do the same to the leader's stream tasks
-    // (they hold the duplex halves — without this the survivors would keep
+    // (they hold the duplex halves - without this the survivors would keep
     // receiving heartbeats from a "dead" node forever), which is what the
     // manager teardown does. What is deliberately absent is everything a
     // GRACEFUL handoff would involve: no `transfer_leader`, no leader
-    // resignation through the ledger, no farewell to the followers — from
+    // resignation through the ledger, no farewell to the followers - from
     // B's and C's point of view A simply stops answering mid-stream, which
     // is the observable this scenario's election race is built on. The
     // SIGKILL-specific disk-level parts are the run-only process test's
@@ -3576,7 +3576,7 @@ async fn crashed_leader_without_graceful_stop_leaves_exactly_one_winner_with_quo
     let b = find_node(&nodes, "B");
     let c = find_node(&nodes, "C");
 
-    // (0) IMMEDIATE SERVING BUDGET — the converge-locally gate (P8, the
+    // (0) IMMEDIATE SERVING BUDGET - the converge-locally gate (P8, the
     // last measured blocker: the 3-process chaos run's winner spent ~40 s
     // answering `not the leader (leader is <loser>)` while its registry
     // lagged its own settled ledger row, because the author's own
@@ -3592,9 +3592,9 @@ async fn crashed_leader_without_graceful_stop_leaves_exactly_one_winner_with_quo
     // registry-lag window, scaled down.
     //
     // Retry shape: every attempt that fails FAST (`NotLeader` /
-    // `NotEnoughReplicas` — preflight refuses before any append) retries
+    // `NotEnoughReplicas` - preflight refuses before any append) retries
     // immediately. The FIRST attempt that gets past preflight runs to
-    // completion under the remaining budget — its quorum ack must land
+    // completion under the remaining budget - its quorum ack must land
     // inside it, which is exactly the property under test. No retry ever
     // follows an in-flight append, so there are no duplicate-tail
     // ambiguities in the byte-identity assertions below.
@@ -3605,21 +3605,21 @@ async fn crashed_leader_without_graceful_stop_leaves_exactly_one_winner_with_quo
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             assert!(
                 !remaining.is_zero(),
-                "no quorum-acked publish within {budget:?} of the crash — the winner's \
+                "no quorum-acked publish within {budget:?} of the crash - the winner's \
                  serving capability did not converge immediately"
             );
             match tokio::time::timeout(remaining, publish_text(b, Some(0), "resume-0")).await {
                 Ok(Ok(res)) if res.accepted == 1 => break,
                 Ok(Ok(res)) => panic!("unexpected publish result: {res:?}"),
                 // Failed fast before any append (not leader yet, or ISR
-                // still below min_isr) — retry immediately.
+                // still below min_isr) - retry immediately.
                 Ok(Err(_)) => tokio::time::sleep(Duration::from_millis(10)).await,
                 // The budget burned while this attempt was in flight: the
                 // ack did not land in time. This is the failure the budget
                 // exists to catch.
                 Err(_) => panic!(
                     "the first publish that passed preflight was not quorum-acked \
-                     within {budget:?} of the crash — serving capability did not \
+                     within {budget:?} of the crash - serving capability did not \
                      converge immediately"
                 ),
             }
@@ -3631,7 +3631,7 @@ async fn crashed_leader_without_graceful_stop_leaves_exactly_one_winner_with_quo
     // expire within the same tick and both run elections, the LeoQuery
     // pre-vote (K-M2-3, answered on the accept path) shows equal leos, and
     // the node-id tie-break hands the candidacy to "B" ("B" < "C") on BOTH
-    // sides — so C abandons without ever proposing. A run where C ends up
+    // sides - so C abandons without ever proposing. A run where C ends up
     // the leader means the pre-vote/tie-break chain broke.
     let winner_id;
     let loser_id;
@@ -3745,17 +3745,17 @@ async fn crashed_leader_without_graceful_stop_leaves_exactly_one_winner_with_quo
 /// `Option<BusAcceptHandler>`). `replication::router` is what makes that
 /// safe: it reads an inbound stream's first frame, resolves the NAMED
 /// instance's own `ReplicationManager`, and only then looks anything up by
-/// `PartitionKey` — inside THAT manager's own `registry`, never any other
+/// `PartitionKey` - inside THAT manager's own `registry`, never any other
 /// instance's (`manager::PartitionKey`'s own doc explains why a 3-tuple is
 /// sufficient given exactly this ordering).
 ///
-/// Two bare managers stand in for "one node running two instances" — no
+/// Two bare managers stand in for "one node running two instances" - no
 /// `TestNode`/`build_cluster` reuse, deliberately: reworking that harness's
 /// `TransportRegistry`/`DuplexTransport` (one manager per node id today) to
 /// route by instance too would touch every other scenario in this file for
 /// a property the router alone already proves. Both managers are seeded
 /// with an assignment for the SAME `(org, topic, partition)` key but a
-/// DIFFERENT leader epoch — the exact shape that would silently collide if
+/// DIFFERENT leader epoch - the exact shape that would silently collide if
 /// the demux ever fell through to a `PartitionKey` lookup shared across
 /// instances instead of resolving the instance first.
 #[tokio::test]
@@ -3768,7 +3768,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
 
     // Every fake below is only ever exercised on a `Reject`/`UnknownInstance`
     // verdict, so `transport`/`leader_factory`/`follower_factory`/`audit`
-    // must never actually be called — `unimplemented!()` bodies turn a
+    // must never actually be called - `unimplemented!()` bodies turn a
     // routing bug that reaches them into a loud panic instead of a
     // silently-wrong pass.
     struct NeverCalledTransport;
@@ -3932,7 +3932,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
     let mgr_a = bare_manager(instance_a.as_str(), "A_LOCAL");
     let mgr_b = bare_manager(instance_b.as_str(), "B_LOCAL");
 
-    // SAME `(org, topic, partition)` key, DIFFERENT epoch per instance —
+    // SAME `(org, topic, partition)` key, DIFFERENT epoch per instance -
     // see this test's own doc for why that shape matters here.
     mgr_a
         .apply_assignment(PartitionAssignment {
@@ -3967,7 +3967,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
 
     // W5 review finding T3: `MANAGERS`/the two managers' own background
     // tasks are process-global state shared with every other test in this
-    // binary — an assertion panic between `register_manager` and the
+    // binary - an assertion panic between `register_manager` and the
     // explicit cleanup that used to sit at the end of this function would
     // leak `tentabus-0000000a`/`tentabus-0000000b` (and their shutdown
     // tokens) into the process forever, silently poisoning any later test
@@ -3989,7 +3989,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         }
     }
 
-    // Both instances registered with the SAME process-global router — the
+    // Both instances registered with the SAME process-global router - the
     // "one node, two instances, one accept slot" shape this test exists to
     // prove safe.
     router::register_manager(instance_a.clone(), Arc::clone(&mgr_a));
@@ -4024,8 +4024,8 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
 
     // (1) A Hello naming instance A, one epoch below A's OWN stored
     // assignment (5). If the router ever resolved this against instance
-    // B's registry instead — the leak this whole mechanism exists to rule
-    // out — the reject would report `have: 9` (B's epoch), not `have: 5`.
+    // B's registry instead - the leak this whole mechanism exists to rule
+    // out - the reject would report `have: 9` (B's epoch), not `have: 5`.
     let ack = send_hello_and_read_ack(ReplHello {
         instance_id: instance_a.as_str().to_string(),
         org_id: ORG.to_string(),
@@ -4044,14 +4044,14 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         ack.reject,
         Some(ReplReject::StaleEpoch { have: 5 }),
         "must be evaluated against instance A's own registry (epoch 5), never \
-         instance B's (epoch 9) — proves this Hello never reached B's registry"
+         instance B's (epoch 9) - proves this Hello never reached B's registry"
     );
 
-    // (1b) W5 review finding T3 — the MIRROR of (1): a Hello naming
+    // (1b) W5 review finding T3 - the MIRROR of (1): a Hello naming
     // instance B, one epoch below B's OWN stored assignment (9). Without
     // this direction, a router that resolved EVERY Hello to whichever
     // manager it happens to find first (a broken demux that never actually
-    // reads `instance_id`) would still pass (1) — A is the only instance
+    // reads `instance_id`) would still pass (1) - A is the only instance
     // ever addressed positively there. Only this half proves the resolved
     // manager is genuinely the ONE THE FRAME NAMED, not just "some manager
     // that was registered".
@@ -4073,10 +4073,10 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
         ack.reject,
         Some(ReplReject::StaleEpoch { have: 9 }),
         "must be evaluated against instance B's own registry (epoch 9), never \
-         instance A's (epoch 5) — proves this Hello never reached A's registry"
+         instance A's (epoch 5) - proves this Hello never reached A's registry"
     );
 
-    // (2) A Hello naming a THIRD instance id that was never registered —
+    // (2) A Hello naming a THIRD instance id that was never registered -
     // proves the presence of A and B does not make the router fall back to
     // answering for an instance neither of them is.
     let ack = send_hello_and_read_ack(ReplHello {
@@ -4096,7 +4096,7 @@ async fn router_demux_never_lets_a_hello_for_one_instance_reach_another_instance
     assert_eq!(ack.reject, Some(ReplReject::UnknownInstance));
 
     // Cleanup runs via `_cleanup`'s `Drop` (declared right after
-    // `register_manager` above) — on this normal-exit path AND on any
+    // `register_manager` above) - on this normal-exit path AND on any
     // panic between here and there, per this test's own T3 finding.
 }
 
@@ -4237,19 +4237,19 @@ fn text_payloads(node: &TestNode) -> Vec<String> {
 }
 
 /// The traced wedge. RF=3, the epoch-1 leader is gone and nobody follows
-/// anyone. `held` stands first and asks C for its log — A and B cannot
-/// reach each other — and its proposal is held back while `other` stands,
+/// anyone. `held` stands first and asks C for its log - A and B cannot
+/// reach each other - and its proposal is held back while `other` stands,
 /// is elected, and commits records through C. Then `held` proposes.
 ///
 /// Before epochs were unique, both stood for epoch 2: with A held, the
 /// ledger admitted it second (equal epoch, lower node id) and it promoted
-/// too — two leaders of epoch 2, C switching to A within one epoch, and A's
+/// too - two leaders of epoch 2, C switching to A within one epoch, and A's
 /// handshake trying to cut the records C had committed under B. Now the two
 /// candidacies stand for different epochs (A's slot deals 64, B's 65), and
 /// C, having told the first one what its log held, refuses any leader below
 /// the term it promised. `other_leads` names which path the variant must
 /// take: the second candidate stands above the held one, leads and commits
-/// while the held one later yields — or it hears the held one's promise
+/// while the held one later yields - or it hears the held one's promise
 /// and stands down, and only the held one ever leads. Either way one epoch
 /// has one leader, every acknowledged record survives, and the partition
 /// converges.
@@ -4377,7 +4377,7 @@ async fn two_candidacies_from_one_term_leave_one_leader_per_epoch_when_b_is_held
 /// (the owner's availability decision, `election::availability_quorum`).
 /// Both elect, both take writes. Before epochs were unique both stood for
 /// epoch 2, and after the heal the loser's log was judged a prefix of the
-/// winner's because it named the same epoch — it kept its own records at
+/// winner's because it named the same epoch - it kept its own records at
 /// offsets the winner had written different ones to: two replicas, one
 /// epoch, two histories, and nothing reporting it. Now the two leaderships
 /// carry different epochs; the newer one wins, and the loser's unreplicated
@@ -7109,7 +7109,7 @@ async fn a_topic_split_by_a_failover_is_gathered_at_once_and_goes_back_to_its_pr
 /// in-sync set shrinks to itself, but the replicated row still names B).
 /// B comes back on its old log with every link to A down, and no grace left
 /// to wait out: before the in-sync gate it stood over the live leader, won
-/// without anyone's consent, and A cut its log back to B's — every write
+/// without anyone's consent, and A cut its log back to B's - every write
 /// acknowledged in between was gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_node_that_restarted_behind_a_live_leader_does_not_take_its_partition_and_no_acked_write_is_lost(

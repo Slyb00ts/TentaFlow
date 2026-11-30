@@ -1,4 +1,4 @@
-# TentaFlow Models — Trening
+# TentaFlow Models - Trening
 
 ## Wymagania
 

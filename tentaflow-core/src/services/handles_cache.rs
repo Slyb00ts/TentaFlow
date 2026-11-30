@@ -1,10 +1,10 @@
-// ============ File: services/handles_cache.rs — Live runtime handles derived from snapshot ============
+// ============ File: services/handles_cache.rs - Live runtime handles derived from snapshot ============
 //
 // Skeleton wprowadzony w kroku N7.1c. Ten moduł trzyma jeden lock-free DashMap
 // `(node_id, service_id) -> BackendHandle`, ktory jest derived state z
 // `ServicesSnapshot`. Lifecycle (insert/drop diff) bedzie spawnowany przez
 // supervisor w kroku N7.2; routing call sites migruja na `get_for_model`
-// w kroku N7.3. W N7.1 nikt jeszcze nie inserts/lookupuje — pusty cache.
+// w kroku N7.3. W N7.1 nikt jeszcze nie inserts/lookupuje - pusty cache.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +24,7 @@ use crate::services::transport::Transport;
 
 /// Timeout pojedynczego requestu inferencyjnego (chat/embeddings/rerank/transcription)
 /// do backendu LLM. Budżet jest PER-CALL: jeden chat/extraction może trwać do 600 s,
-/// a w pętli RAG każda iteracja to osobny request z własnym, świeżym budżetem — nie
+/// a w pętli RAG każda iteracja to osobny request z własnym, świeżym budżetem - nie
 /// istnieje globalna ściana czasu, w którą musi zmieścić się suma wszystkich wywołań.
 const INFERENCE_TIMEOUT_MS: u64 = 600_000;
 
@@ -40,7 +40,7 @@ pub enum BackendHandle {
     /// reconnect loop spawnowany przez supervisor (krok N7.2).
     Quic(Arc<QuicServiceHandle>),
     /// In-process embedded engine (llama.cpp, MLX, sherpa-onnx itp.). Brak
-    /// kanalu sieciowego — dispatch idzie bezposrednio do silnika
+    /// kanalu sieciowego - dispatch idzie bezposrednio do silnika
     /// po `model_name` (LLM/embeddings → `LocalInferenceManager`,
     /// STT → `SttManager`) lub po `engine_id` (TTS → `TtsManager` keys
     /// engines pod manifestowym `engine.id`, np. "apple-tts").
@@ -103,7 +103,7 @@ impl BackendHandle {
 }
 
 /// Lock-free cache live handlow keyed by `(node_id, service_id)`. Lokalne i
-/// zdalne serwisy zywą w jednej mapie — supervisor rozne nie rozdziela
+/// zdalne serwisy zywą w jednej mapie - supervisor rozne nie rozdziela
 /// klucza, decyduje wlasciciel snapshotu.
 pub struct LiveHandlesCache {
     handles: Arc<DashMap<(String, i64), BackendHandle>>,
@@ -125,7 +125,7 @@ impl LiveHandlesCache {
     pub fn insert(&self, node_id: String, service_id: i64, handle: BackendHandle) {
         if let Some(prev) = self.handles.insert((node_id, service_id), handle) {
             // Stara wersja (np. po endpoint flip) powinna zostac zatrzymana
-            // zanim ten Arc upadnie — tu mamy ostatni moment zeby wyslac
+            // zanim ten Arc upadnie - tu mamy ostatni moment zeby wyslac
             // shutdown signal do QUIC reconnect loop'u poprzedniego handle.
             prev.shutdown();
         }
@@ -136,7 +136,7 @@ impl LiveHandlesCache {
         svc: &ServiceInfo,
         creds: Option<ExternalProviderCreds>,
     ) -> Result<()> {
-        // Snapshot-driven inserts (mesh sync) pass `creds = None` — the
+        // Snapshot-driven inserts (mesh sync) pass `creds = None` - the
         // broadcast `ServiceInfo` carries no secrets. The owning node's deploy
         // handler resolves the decrypted external-provider creds itself;
         // without them the seeded handle would dispatch unauthenticated until
@@ -176,7 +176,7 @@ impl LiveHandlesCache {
         registry: &MeshServicesRegistry,
     ) -> Option<BackendHandle> {
         let owner = registry.find_node_for_model(model_name)?;
-        // Per (node_id, service_id) — szukamy w services tego node'a service
+        // Per (node_id, service_id) - szukamy w services tego node'a service
         // ktory eksponuje ten model_name.
         let svc_id = registry
             .visible_services()
@@ -202,7 +202,7 @@ impl LiveHandlesCache {
 }
 
 /// Buduje `BackendHandle` dla `ServiceInfo`. **Nie spawnuje reconnect loop'u**
-/// dla QUIC — supervisor robi to osobnym taskiem w kroku N7.2 zaraz po
+/// dla QUIC - supervisor robi to osobnym taskiem w kroku N7.2 zaraz po
 /// `insert`. Embedded nie wymaga zadnej infrastruktury sieciowej.
 /// Node-local materialisation extras for an external cloud provider, resolved by
 /// the supervisor from the local `services.config_json`. They never travel on the
@@ -218,7 +218,7 @@ pub struct ExternalProviderCreds {
 }
 
 /// Buduje `BackendHandle` dla `ServiceInfo`. **Nie spawnuje reconnect loop'u**
-/// dla QUIC — supervisor robi to osobnym taskiem w kroku N7.2 zaraz po
+/// dla QUIC - supervisor robi to osobnym taskiem w kroku N7.2 zaraz po
 /// `insert`. Embedded nie wymaga zadnej infrastruktury sieciowej.
 /// `creds` carries the decrypted key / subscription routing for external cloud
 /// providers; `None` for local engines that need no key (vllm/ollama) and for
@@ -351,7 +351,7 @@ pub fn spawn_quic_reconnect_loop(handle: Arc<QuicServiceHandle>) -> JoinHandle<(
             let state = handle.state.read().await.clone();
             match state {
                 QuicServiceState::ConfigError { .. } => {
-                    // Permanent failure — supervisor must replace the handle
+                    // Permanent failure - supervisor must replace the handle
                     // explicitly via `cache.insert(...)` after fixing the
                     // config; the loop simply exits here. The reverse listener
                     // belongs to this loop's client, so it dies with it.
@@ -615,7 +615,7 @@ mod tests {
         // task and let it terminate within a reasonable budget.
         let cfg = crate::net::quic::QuicConfig {
             name: "test".to_string(),
-            // Random fake endpoint id — connect will keep failing.
+            // Random fake endpoint id - connect will keep failing.
             url: "iroh://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                 .to_string(),
             tls_ca: None,

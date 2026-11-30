@@ -1,6 +1,6 @@
 // =============================================================================
 // File: code_studio.rs
-// Purpose: Binary CBOR protocol for Code Studio — the workspace registry
+// Purpose: Binary CBOR protocol for Code Studio - the workspace registry
 //          (create, list, get, members, creator grants), work sessions
 //          (open, list, close) and everything a session needs afterwards:
 //          filesystem, git broker, patch sets and review, timeline, operation
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 ///
 /// `secret_ref` is deliberately ABSENT from the wire: it is a handle into the
 /// node-local vault and means nothing on another node. `has_secret` is what the
-/// UI actually needs — whether credentials are stored at all.
+/// UI actually needs - whether credentials are stored at all.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkspaceInfo {
     pub workspace_id: String,
@@ -32,7 +32,7 @@ pub struct WorkspaceInfo {
     /// 'container' | 'trusted_native'. The native mode promises NO isolation
     /// from the host, so the UI marks it permanently.
     pub exec_mode: String,
-    /// 'namespace' | 'firewall' | 'unrestricted' — how network policy is
+    /// 'namespace' | 'firewall' | 'unrestricted' - how network policy is
     /// REALLY enforced, not what was requested.
     pub egress_enforcement: String,
     /// 'empty' | 'git'.
@@ -59,7 +59,7 @@ pub struct WorkspaceInfo {
     pub created_at: String,
     pub updated_at: String,
     /// Session ceiling of the workspace. `WorkspaceSettingsUpdateRequest` takes
-    /// it, so the settings form has to be able to READ it back — otherwise it
+    /// it, so the settings form has to be able to READ it back - otherwise it
     /// posts a value it never saw and silently resets whatever an administrator
     /// configured elsewhere.
     #[serde(default)]
@@ -125,9 +125,9 @@ pub struct SessionInfo {
 
 /// Why a node cannot run a `process_sandbox` workspace, as a closed set.
 ///
-/// A reason sentence cannot be translated — "process isolation requires the
+/// A reason sentence cannot be translated - "process isolation requires the
 /// current user's GUI launchd domain" is not something a Polish picker can
-/// render — so the CAUSE crosses the wire and each locale says it in its own
+/// render - so the CAUSE crosses the wire and each locale says it in its own
 /// words. `gui_session_required` names the missing GUI session;
 /// `user_namespaces_denied` is the one the node repairs itself
 /// (`ProcessSandboxRepairRequest`).
@@ -155,7 +155,7 @@ pub struct WorkspaceNodeInfo {
     /// row is measured here, a peer's row carries what THAT node advertised, and
     /// a peer that advertised nothing stays `None`. `false` and `None` both keep
     /// the mode unchoosable, but only `false` lets the picker say the node has no
-    /// runtime — an unknown must not be reported as a missing one.
+    /// runtime - an unknown must not be reported as a missing one.
     #[serde(default)]
     pub supports_container: Option<bool>,
     #[serde(default)]
@@ -167,14 +167,14 @@ pub struct WorkspaceNodeInfo {
     pub process_sandbox_reason: Option<String>,
     /// How this node would enforce egress policy.
     pub egress_enforcement: String,
-    /// The cause behind a refusal, on every row that has one — this node's own
+    /// The cause behind a refusal, on every row that has one - this node's own
     /// probe here, a peer's ADVERTISED value there.
     ///
     /// A peer's availability is the peer's to report: this node cannot probe
     /// another one's launchd domain, so it renders the cause that peer sent
     /// over the mesh (`NodeInfo`) instead of guessing one. A peer that
     /// advertises nothing leaves `supports_process_sandbox` `None` and this
-    /// `None` with it — the picker then says the owner has to answer.
+    /// `None` with it - the picker then says the owner has to answer.
     #[serde(default)]
     pub process_sandbox_cause: Option<ProcessSandboxCause>,
 }
@@ -182,7 +182,7 @@ pub struct WorkspaceNodeInfo {
 /// One entry of a worktree directory listing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FileEntryInfo {
-    /// Always relative to the worktree root — a host path would leak the
+    /// Always relative to the worktree root - a host path would leak the
     /// owner node's layout to every member of the workspace.
     pub path: String,
     /// 'file' | 'dir'.
@@ -255,7 +255,7 @@ pub struct WorktreeInfo {
     pub purpose: String,
     /// Set for 'integration': the merge operation this worktree belongs to.
     pub op_id: Option<String>,
-    /// NULL for an integration worktree — it is detached on purpose, so a merge
+    /// NULL for an integration worktree - it is detached on purpose, so a merge
     /// cannot move the target branch before review.
     pub branch: Option<String>,
     pub head_commit: String,
@@ -271,7 +271,7 @@ pub struct WorktreeInfo {
     pub conflict_files: Vec<String>,
 }
 
-/// Patch set header — the unit a human accepts or rejects.
+/// Patch set header - the unit a human accepts or rejects.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PatchSetInfo {
     pub patch_set_id: String,
@@ -289,7 +289,7 @@ pub struct PatchSetInfo {
     pub decided_at: Option<String>,
     /// The merge operation a set of scope 'merge' belongs to; `None` for scope
     /// 'work'. Without it a reader can only guess which merge a set decides by
-    /// taking the newest one, and two merges of one session are ordinary — a
+    /// taking the newest one, and two merges of one session are ordinary - a
     /// first attempt left `held` after a conflict and a second one started
     /// after the target moved.
     #[serde(default)]
@@ -304,7 +304,7 @@ pub struct PatchHunkInfo {
     /// The `@@ -a,b +c,d @@` line. Positioning metadata, and the ONLY place it
     /// travels: `content` starts at the first line of the body.
     pub header: String,
-    /// The hunk body WITHOUT its `@@` line — every row is a real diff row
+    /// The hunk body WITHOUT its `@@` line - every row is a real diff row
     /// (` `, `+`, `-`, `\`). Repeating the header here made the first body row
     /// a header a renderer had to recognise and drop, and dropping it wrongly
     /// shifted every line number in the hunk.
@@ -397,7 +397,7 @@ pub struct OperationInfo {
 ///
 /// An operation the PEP suspends is answered ONE way across this family: a
 /// `Conflict` error whose message is `approval_required:<approval_id>: <summary>`
-/// — never a successful body carrying a status. A suspended call journals no
+/// - never a successful body carrying a status. A suspended call journals no
 /// operation, so a response shaped around `op_id` would have to invent one, and
 /// half the family (`fs_write`, `exec`, `review_decide`, the secret verbs) has
 /// no status field to say it in at all.
@@ -415,19 +415,19 @@ pub struct ApprovalInfo {
     /// 'allow_once' | 'allow_for_run' | 'allow_for_session' | 'always' | 'deny'.
     pub decision: Option<String>,
     /// True for `git_push`, `git_merge`, `git_merge_finalize` and
-    /// `secret_manage` — the UI must say the question cannot be switched off,
+    /// `secret_manage` - the UI must say the question cannot be switched off,
     /// and `always` is refused server-side for them.
     pub mandatory_interactive: bool,
     pub requested_at: String,
     pub decided_at: Option<String>,
     pub decided_by: Option<String>,
     /// The patch set this question is about, for the review gate (§9.3 step 5a).
-    /// Two concurrent sets are ordinary — a work set and a merge set can be open
-    /// at once — so the approval has to name WHICH one it decides.
+    /// Two concurrent sets are ordinary - a work set and a merge set can be open
+    /// at once - so the approval has to name WHICH one it decides.
     #[serde(default)]
     pub patch_set_id: Option<String>,
     /// The account this question is about, present only for a
-    /// `capability = "account_login"` row — the agent stopped because its
+    /// `capability = "account_login"` row - the agent stopped because its
     /// account is missing (C01). Carried on the row for the same reason
     /// `patch_set_id` is: the console rebuilds the question from the poll alone,
     /// and a card that had to cross-reference the run list would render an
@@ -440,7 +440,7 @@ pub struct ApprovalInfo {
 ///
 /// Read-only description of what was asked: which agent stopped, on which
 /// application, under which binding, and whether an account of the user's own
-/// already exists. It carries no credential and no permission — connecting is
+/// already exists. It carries no credential and no permission - connecting is
 /// the whole answer, and the run re-resolves the account afterwards.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AskAccountInfo {
@@ -448,12 +448,12 @@ pub struct AskAccountInfo {
     pub engine_id: String,
     /// The provider's product name for that id (`provider_accounts::engine`).
     pub engine_name: String,
-    /// `global` | `user` — the agent's binding, which is WHY it was refused.
+    /// `global` | `user` - the agent's binding, which is WHY it was refused.
     pub mode: String,
     /// The agent that could not start.
     pub agent_name: String,
     /// The user's own account for the engine that exists but cannot be used.
-    /// Absent when they have no account for it at all — the difference between
+    /// Absent when they have no account for it at all - the difference between
     /// "connect one" and "sign in again".
     #[serde(default)]
     pub account_id: Option<String>,
@@ -512,14 +512,14 @@ pub struct RunInfo {
     /// Why this run is in the state it is: a review note for a run a person
     /// triggered, and for a run that ended badly the failure reason the
     /// timeline recorded. `session_runs` has no column for either, so the
-    /// server reads it back out of the `run_finished` event — without it a
+    /// server reads it back out of the `run_finished` event - without it a
     /// failed run reads as a bare 'failed' and the reason is only in the
     /// database.
     pub note: Option<String>,
     pub started_at: Option<String>,
     pub finished_at: Option<String>,
     /// Token accounting of the run (§17.3). Measured where the tokens are spent
-    /// — `AiGateway` for the harness, the adapter for a delegated CLI — which is
+    /// - `AiGateway` for the harness, the adapter for a delegated CLI - which is
     /// what makes a ticket budget enforceable instead of self-reported.
     #[serde(default)]
     pub prompt_tokens: u64,
@@ -530,7 +530,7 @@ pub struct RunInfo {
     #[serde(default)]
     pub model: Option<String>,
     /// What the PROVIDER said the turn cost, in USD. `None` whenever nobody
-    /// stated a price — which is every run we meter ourselves, because the node
+    /// stated a price - which is every run we meter ourselves, because the node
     /// has no price feed and a figure derived from tokens would read as measured
     /// while being a guess.
     #[serde(default)]
@@ -547,7 +547,7 @@ pub struct RunInfo {
     pub agent_name: Option<String>,
 }
 
-/// The account one run ran on, taken from the CLI instance the run started —
+/// The account one run ran on, taken from the CLI instance the run started -
 /// the durable record of WHICH account served it, not a re-resolution of the
 /// agent's binding at read time.
 ///
@@ -559,7 +559,7 @@ pub struct RunAccountInfo {
     /// The provider's own product name (`provider_accounts::AGENT_ENGINES`).
     /// DATA, not prose: there is nothing here to translate.
     pub engine_name: String,
-    /// `global` | `user` — the scope of the account that served the run. A
+    /// `global` | `user` - the scope of the account that served the run. A
     /// `global` binding resolves only to a global account and a `user` binding
     /// only to that user's own, so this IS the binding that selected it.
     pub mode: String,
@@ -643,7 +643,7 @@ pub struct TerminalInfo {
 /// `review`, `approval`, `update_ref`.
 ///
 /// Test and review outcomes are separate steps precisely because they cannot be
-/// inferred from the patch set's status — a set is `in_review` both before a
+/// inferred from the patch set's status - a set is `in_review` both before a
 /// verification ran and after one failed. `review` is the set being handed to a
 /// human, `approval` the decision that came back.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -652,25 +652,25 @@ pub struct MergeStepInfo {
     /// 'pending' | 'running' | 'done' | 'failed' | 'skipped'.
     pub status: String,
     /// WHY the step is not `done`, as a stable reason CODE the client maps to
-    /// its own language — never a server sentence, which no browser can
+    /// its own language - never a server sentence, which no browser can
     /// translate. `None` on a step that reached `done`, because a finished step
     /// owes no reason. The codes are:
     ///
-    /// - `merge_conflicted` — the merge stopped on conflicting paths; they are
+    /// - `merge_conflicted` - the merge stopped on conflicting paths; they are
     ///   in `GitMergeResponse::conflict_files`;
-    /// - `no_result_to_pin` — nothing to write under the private ref, because
+    /// - `no_result_to_pin` - nothing to write under the private ref, because
     ///   the merge produced no tree;
-    /// - `conflict_resolved_in_revision_run` — no patch set yet: a conflicted
+    /// - `conflict_resolved_in_revision_run` - no patch set yet: a conflicted
     ///   merge is reviewed after a revision run resolves it;
-    /// - `tests_not_run_by_merge` — Code Studio's merge NEVER runs tests. §11.6
+    /// - `tests_not_run_by_merge` - Code Studio's merge NEVER runs tests. §11.6
     ///   pkt 4 makes verification an ordinary agent call on the integration
     ///   worktree (`core.exec`, or a spawned `code-tester`), and nothing links
     ///   such a call back to a merge operation, so no test verdict exists here
     ///   to report;
-    /// - `awaiting_review` — the patch set is open and no verdict was given;
-    /// - `target_moved` — the target branch moved after the reviewed merge was
+    /// - `awaiting_review` - the patch set is open and no verdict was given;
+    /// - `target_moved` - the target branch moved after the reviewed merge was
     ///   computed, so the whole attempt is void (§11.6 pkt 6);
-    /// - `update_ref_failed` — the compare-and-swap on the target reference
+    /// - `update_ref_failed` - the compare-and-swap on the target reference
     ///   failed for another reason.
     pub detail: Option<String>,
 }
@@ -687,7 +687,7 @@ pub struct WorkspaceUserCandidate {
 }
 
 /// A project this workspace is linked to (§20). The relation is N:M, the
-/// project name is resolved server-side — the browser has no route into the
+/// project name is resolved server-side - the browser has no route into the
 /// project registry from the Code Studio screen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectLinkInfo {
@@ -699,8 +699,8 @@ pub struct ProjectLinkInfo {
 
 /// One entry of a repository listing handed to a linked project. Names only:
 /// a path INSIDE the repository, its mode and the blob id. Content is not part
-/// of it — a project reads what the repository contains, not what the files
-/// say — and no host path can appear here at all.
+/// of it - a project reads what the repository contains, not what the files
+/// say - and no host path can appear here at all.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RepoEntryInfo {
     pub path: String,
@@ -862,7 +862,7 @@ pub enum CodeStudioPayload {
     FileReadResponse {
         path: String,
         content: String,
-        /// Hash of the FULL file, not of the returned slice — it is the CAS
+        /// Hash of the FULL file, not of the returned slice - it is the CAS
         /// token a later write has to present.
         blob_sha: String,
         truncated: bool,
@@ -1005,7 +1005,7 @@ pub enum CodeStudioPayload {
         workspace_id: String,
         session_id: String,
         remote: String,
-        /// PERMANENTLY UNSUPPORTED — only `false` is accepted; `true` is
+        /// PERMANENTLY UNSUPPORTED - only `false` is accepted; `true` is
         /// refused with `NotAvailable` and the message
         /// `set_upstream_unsupported: …`.
         ///
@@ -1035,7 +1035,7 @@ pub enum CodeStudioPayload {
     },
     GitSyncResponse {
         op_id: String,
-        /// 'fetch' | 'pull' | 'failed' — the mode that ran, or the failure. A
+        /// 'fetch' | 'pull' | 'failed' - the mode that ran, or the failure. A
         /// sync waiting on a human answers with the approval error instead.
         status: String,
         ahead: u32,
@@ -1133,7 +1133,7 @@ pub enum CodeStudioPayload {
         patch_set_id: String,
         status: String,
         /// Files whose accepted hunks did not compose cleanly onto the base
-        /// blob — decided at file level, never guessed.
+        /// blob - decided at file level, never guessed.
         conflicted_paths: Vec<String>,
     },
     PatchSetAbandonRequest {
@@ -1216,7 +1216,7 @@ pub enum CodeStudioPayload {
         /// tell the operator which of the two happened, so the answer carries
         /// it rather than leaving it to be inferred from a timeline that has
         /// not been re-read yet. `false` is also the ordinary case for a card
-        /// the dashboard raised for its own request — nothing parks there.
+        /// the dashboard raised for its own request - nothing parks there.
         #[serde(default)]
         resumed: bool,
     },
@@ -1386,7 +1386,7 @@ pub enum CodeStudioPayload {
     },
     TerminalSnapshotResponse {
         terminal_id: String,
-        /// Monotonic VT revision — the client discards a snapshot older than
+        /// Monotonic VT revision - the client discards a snapshot older than
         /// the deltas it already applied.
         revision: u64,
         rows: u16,
@@ -1430,7 +1430,7 @@ pub enum CodeStudioPayload {
     WorkspaceSecretSetResponse {
         workspace_id: String,
         has_secret: bool,
-        /// Fingerprint of the stored key, i.e. a digest — not the key.
+        /// Fingerprint of the stored key, i.e. a digest - not the key.
         fingerprint: Option<String>,
     },
     WorkspaceDeleteRequest {
@@ -1469,7 +1469,7 @@ pub enum CodeStudioPayload {
         path_prefix: String,
         limit: u32,
         /// 'semantic' | 'grep'. The server may answer a semantic request with
-        /// grep and set `degraded` — grep stays authoritative (§14).
+        /// grep and set `degraded` - grep stays authoritative (§14).
         mode: String,
     },
     CodeSearchResponse {
@@ -1483,22 +1483,22 @@ pub enum CodeStudioPayload {
     // Three subscriptions, each resumed from a cursor the CLIENT holds, so a
     // reconnect neither repeats nor skips: `after_seq` for the event log,
     // `after_revision` for the VT grid. A stream never carries raw VT bytes and
-    // never carries an event body over the frame budget — that body is already
+    // never carries an event body over the frame budget - that body is already
     // in the artifact store (§13.2) and the frame says so.
     //
     // Every stream closes with a NAMED reason, never a silent drop:
-    //   `session_closed`       — the session was closed or interrupted
-    //   `not_found`            — uniform denial; a non-member cannot tell a
+    //   `session_closed`       - the session was closed or interrupted
+    //   `not_found`            - uniform denial; a non-member cannot tell a
     //                            missing workspace from someone else's
-    //   `permission_revoked`   — membership, read permission or session
+    //   `permission_revoked`   - membership, read permission or session
     //                            ownership was withdrawn mid-stream
-    //   `workspace_not_local`  — the owner node is another one; mesh transport
+    //   `workspace_not_local`  - the owner node is another one; mesh transport
     //                            for a remote workspace is phase 4
-    //   `terminal_not_open`    — no such terminal on this node (a restart reaps
+    //   `terminal_not_open`    - no such terminal on this node (a restart reaps
     //                            every shell, so the client must reopen)
-    //   `terminal_exited`      — the shell ended; the grid stops here
-    //   `index_unavailable`    — the semantic index does not exist on this node
-    //   `internal_error`       — the server could not read its own state
+    //   `terminal_exited`      - the shell ended; the grid stops here
+    //   `index_unavailable`    - the semantic index does not exist on this node
+    //   `internal_error`       - the server could not read its own state
     SessionStreamRequest {
         workspace_id: String,
         session_id: String,
@@ -1526,8 +1526,8 @@ pub enum CodeStudioPayload {
         workspace_id: String,
         session_id: String,
         terminal_id: String,
-        /// VT revision the client already holds. 0 — or any value that does not
-        /// match the live grid — earns a full snapshot before the deltas.
+        /// VT revision the client already holds. 0 - or any value that does not
+        /// match the live grid - earns a full snapshot before the deltas.
         #[serde(default)]
         after_revision: u64,
     },
@@ -1605,7 +1605,7 @@ pub enum CodeStudioPayload {
 
     /// One frame of `IndexStreamRequest` (§14), mirroring the indexer's own
     /// progress record field for field. `terminal` marks the last frame of THAT
-    /// JOB — the stream stays open for the next one, so a client must not treat
+    /// JOB - the stream stays open for the next one, so a client must not treat
     /// it as the end of the subscription; `IndexStreamEnd` is what ends it.
     IndexStreamProgress {
         /// Per-workspace progress cursor, the resume value of `after_seq`.
@@ -1633,7 +1633,7 @@ pub enum CodeStudioPayload {
         links: Vec<ProjectLinkInfo>,
     },
     /// Links or unlinks one project. One variant for both directions, and the
-    /// answer is `ProjectLinkListResponse` — the same shape the member tab
+    /// answer is `ProjectLinkListResponse` - the same shape the member tab
     /// uses, so the caller never has to merge a delta into a list it already
     /// holds.
     ProjectLinkSetRequest {
@@ -1667,7 +1667,7 @@ pub enum CodeStudioPayload {
 
     // ---- Command output (§7.8) ----
     /// Reads back what a command printed. `ExecStartResponse` only says the
-    /// command STARTED — the transcript lands in an artifact when it ends, and
+    /// command STARTED - the transcript lands in an artifact when it ends, and
     /// without this the only way to the stdout of a finished command was the
     /// artifact digest in a timeline row, which no client can dereference.
     ExecOutputRequest {
@@ -1683,7 +1683,7 @@ pub enum CodeStudioPayload {
     },
     ExecOutputResponse {
         exec_id: String,
-        /// 'pending' | 'completed' | 'failed' | 'unknown' — the operation's
+        /// 'pending' | 'completed' | 'failed' | 'unknown' - the operation's
         /// status, because an empty tail means something different while the
         /// command is still running.
         status: String,
@@ -1696,7 +1696,7 @@ pub enum CodeStudioPayload {
     },
 
 
-    /// The session's PLAN — the task rows `core.task_plan` wrote and
+    /// The session's PLAN - the task rows `core.task_plan` wrote and
     /// `core.task_update` moves. Read-only: the plan belongs to the agents that
     /// work it, and an operator watching should see the same list the build
     /// loop's gate is checking.
@@ -1745,7 +1745,7 @@ mod tests {
     /// serde attributes travel into the digest too (`crate::wire_pin`), so a
     /// `#[serde(rename)]` cannot move a name on the wire without failing here.
     /// What the digest reaches, and what it does not, is enumerated in
-    /// `wire_pin` — this module's pin covers this file's own top-level
+    /// `wire_pin` - this module's pin covers this file's own top-level
     /// declarations and nothing else.
     const SOURCE: &str = include_str!("code_studio.rs");
 
@@ -1760,11 +1760,11 @@ mod tests {
     /// is the enum's own serde attributes followed by every variant with ITS
     /// attributes and fields, so `#[serde(rename_all)]` above the enum, a
     /// renamed variant, a reordered field inside one and an inserted variant
-    /// all fail here — none of which a round-trip test can see, because it
+    /// all fail here - none of which a round-trip test can see, because it
     /// re-encodes with the new declaration.
     ///
-    /// The byte goldens cover 16 of 135 variants — and of the server's own
-    /// frames only two stream pushes, no `*Response` at all — which is why the
+    /// The byte goldens cover 16 of 135 variants - and of the server's own
+    /// frames only two stream pushes, no `*Response` at all - which is why the
     /// declaration digest carries the rest.
     #[test]
     fn code_studio_variant_names_are_pinned() {
@@ -1800,7 +1800,7 @@ mod tests {
             assert_eq!(
                 item.members.len(),
                 *count,
-                "'{name}' variant COUNT changed. Appending is fine — update the count and the \
+                "'{name}' variant COUNT changed. Appending is fine - update the count and the \
                  digest here in the same commit. Live entries:\n{}",
                 entries.join("\n")
             );
@@ -1816,7 +1816,7 @@ mod tests {
         }
     }
 
-    /// The response STRUCTS, pinned the same way — the half the byte goldens
+    /// The response STRUCTS, pinned the same way - the half the byte goldens
     /// never touched. `WorkspaceInfo` alone carries 28 fields the dashboard
     /// reads by name.
     #[test]
@@ -1833,7 +1833,7 @@ mod tests {
             name_digest(&names),
             0x005e_728f_31eb_739d,
             "wire struct NAMES or their DECLARATION ORDER changed. Reordering two struct \
-             blocks does not move the wire — only field and variant order does — so \
+             blocks does not move the wire - only field and variant order does - so \
              that case is a safe digest update, not a break. Live structs:\n{}",
             names.join("\n")
         );
@@ -1888,7 +1888,7 @@ mod tests {
                 item.members.len(),
                 *count,
                 "'{name}' field COUNT changed. Adding a field with #[serde(default)] is the \
-                 supported move — update the count and digest here. Live fields:\n{}",
+                 supported move - update the count and digest here. Live fields:\n{}",
                 fields.join("\n")
             );
             assert_eq!(
@@ -2074,7 +2074,7 @@ mod tests {
     /// The fields added after the family shipped are `#[serde(default)]`, which
     /// only helps if a peer that omits them still decodes. Encoding a map
     /// WITHOUT the new keys and decoding it proves the append stayed compatible
-    /// — a plain round trip would not, because it always writes them.
+    /// - a plain round trip would not, because it always writes them.
     #[test]
     fn appended_fields_decode_when_a_peer_omits_them() {
         let session: SessionInfo = serde_json::from_str(
@@ -2134,7 +2134,7 @@ mod tests {
     }
 
     /// §9.1 names four allow scopes plus the refusal, `session_grants` stores
-    /// the third one and the PEP reads it — so all five have to be expressible
+    /// the third one and the PEP reads it - so all five have to be expressible
     /// on the wire. `decision` is a plain string, which makes this the only
     /// place the closed set is checked; a variant per scope would be a wire
     /// break for a value that is never anything else.
@@ -2198,8 +2198,8 @@ mod tests {
     }
 
     /// The variants added after the family shipped, pinned the same way as the
-    /// original goldens. Bytes were derived from the CBOR rules — external
-    /// tagging, definite-length maps, fields in declaration order — and checked
+    /// original goldens. Bytes were derived from the CBOR rules - external
+    /// tagging, definite-length maps, fields in declaration order - and checked
     /// against an independent decoder, so this test fails on a rename of a
     /// variant OR of any field inside it.
     #[test]
@@ -2358,7 +2358,7 @@ mod tests {
     /// A command that asks for a mount the PEP will not grant has to learn that
     /// from the ANSWER, not by comparing what it sent against what came back
     /// and guessing. `exec` is pinned to `cow`, so the honest answer to `rw` is
-    /// "you got `cow` and your writes are dropped" — and both halves of that
+    /// "you got `cow` and your writes are dropped" - and both halves of that
     /// sentence are fields.
     #[test]
     fn a_narrowed_exec_profile_says_so_in_its_own_fields() {
@@ -2417,7 +2417,7 @@ mod tests {
     }
 
     /// A merge answer without the step list still decodes (the field is
-    /// appended), and with it the eight steps of §11.6 survive in order — the UI
+    /// appended), and with it the eight steps of §11.6 survive in order - the UI
     /// reads the test and review outcome from THESE, not from the patch set's
     /// status.
     #[test]
@@ -2475,7 +2475,7 @@ mod tests {
     /// The terminal stream carries CELLS, never raw VT bytes (§7.9): the parser
     /// runs on the owner node so a container and a remote node behave
     /// identically. A snapshot and a delta share one shape, and the delta keeps
-    /// the cursor and the grid size — a resize rewrites every row.
+    /// the cursor and the grid size - a resize rewrites every row.
     #[test]
     fn terminal_stream_frames_round_trip() {
         let snapshot = CodeStudioPayload::TerminalStreamSnapshot {
@@ -2640,7 +2640,7 @@ mod tests {
 
     /// A merge set names the operation it belongs to; a work set has none. The
     /// pair travels because "newest set of scope 'merge'" is a guess, and a
-    /// session can hold two merges — one `held` on a conflict, one started
+    /// session can hold two merges - one `held` on a conflict, one started
     /// after the target branch moved.
     #[test]
     fn a_merge_patch_set_names_its_operation() {
@@ -2666,7 +2666,7 @@ mod tests {
 
     /// The review payload is the deepest nesting in the family (set → files →
     /// hunks). A round trip proves the three blob hashes and the per-hunk
-    /// statuses survive the wire — losing one would silently commit the wrong
+    /// statuses survive the wire - losing one would silently commit the wrong
     /// content, because the commit is built from `accepted_blob_sha`.
     #[test]
     fn a_patch_set_round_trips_with_its_hunks() {
@@ -2698,7 +2698,7 @@ mod tests {
 
     /// Timeline, operations and the VT grid share one property: the client
     /// resumes from a cursor, so `seq`, `next_seq` and `revision` have to
-    /// survive exactly — an off-by-one there silently drops or replays events.
+    /// survive exactly - an off-by-one there silently drops or replays events.
     #[test]
     fn cursor_bearing_payloads_round_trip() {
         let timeline = CodeStudioPayload::SessionTimelineResponse {
@@ -2768,7 +2768,7 @@ mod tests {
 
     /// Every response of the extended family, encoded to JSON: none of them may
     /// name credential material or a vault handle. `WorkspaceSecretSetResponse`
-    /// is the interesting one — it reports THAT a secret exists and its
+    /// is the interesting one - it reports THAT a secret exists and its
     /// fingerprint, never the key.
     #[test]
     fn no_response_of_the_extended_family_can_carry_a_secret() {

@@ -1,4 +1,4 @@
-// ===== File: services/runtime/tool_calling.rs — prompt-mode tool calling: renders the
+// ===== File: services/runtime/tool_calling.rs - prompt-mode tool calling: renders the
 // tool section for the system prompt, parses <tool_call> blocks out of model output and
 // coerces argument types against the tool JSON Schema (Hermes/Qwen convention). =====
 
@@ -14,7 +14,7 @@ const OPEN_TAG: &str = "<tool_call>";
 const CLOSE_TAG: &str = "</tool_call>";
 
 /// How tools reach the model for one resolved candidate (HARNESS_PLAN §3.1).
-/// Decided per candidate by `ModelRuntimeExecutor` — never by flow dispatchers.
+/// Decided per candidate by `ModelRuntimeExecutor` - never by flow dispatchers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolCallMode {
     /// `tools`/`tool_choice` travel natively in the request body
@@ -61,7 +61,7 @@ pub fn take_prompt_mode_tools(request: &mut ChatCompletionRequest) -> Option<Vec
     };
     let disabled = matches!(&request.tool_choice, Some(ToolChoice::String(s)) if s == "none");
     // Beyond "none", tool_choice (auto/required/specific function) cannot be
-    // mechanically enforced through a prompt — the section is advisory.
+    // mechanically enforced through a prompt - the section is advisory.
     request.tool_choice = None;
     (!disabled).then_some(tools)
 }
@@ -171,7 +171,7 @@ const CALL_OPENERS: [&str; 3] = [OPEN_TAG, GEMMA_OPEN, "<｜DSML｜"];
 /// Reads tool calls out of a prompt-mode STREAM. Text passes through as it
 /// arrives until a call opens; from there the stream is held back, and when it
 /// ends the calls leave as one `tool_calls` delta with `finish_reason`
-/// "tool_calls" — the shape a native backend streams — so the markup never
+/// "tool_calls" - the shape a native backend streams - so the markup never
 /// reaches a reader and the agent loop gets calls it can run.
 pub fn read_prompt_mode_stream<E: Send + 'static>(
     inner: std::pin::Pin<Box<dyn futures::Stream<Item = Result<ChatCompletionChunk, E>> + Send>>,
@@ -313,13 +313,13 @@ pub fn read_prompt_mode_stream<E: Send + 'static>(
     }))
 }
 
-/// Drops an UNTERMINATED `<tool_call>` opener — the tail left when generation
+/// Drops an UNTERMINATED `<tool_call>` opener - the tail left when generation
 /// stops on the token budget mid-call.
 ///
 /// Deliberately narrow. `<think>` blocks are NOT touched: they are a rendered
 /// feature, not noise. `md-lite.js` turns them into the collapsible thinking
 /// block the chat shows, keyed per message so the reader's open/closed choice
-/// sticks — stripping them here would delete a working part of the product.
+/// sticks - stripping them here would delete a working part of the product.
 /// Complete `<tool_call>` blocks are likewise none of this function's business;
 /// `parse_tool_calls` has already turned those into structured calls.
 fn strip_truncated_tool_call(text: &str) -> String {
@@ -339,7 +339,7 @@ fn strip_truncated_tool_call(text: &str) -> String {
 /// form we ask for with its own tag form trails `</parameter>`, `</function>` or
 /// `</tool_call>` after the block `parse_tool_calls` already removed, and those
 /// leftovers were shown to the reader as part of the answer. Only unmatched
-/// closers are dropped — a closer that still has its opener belongs to a block
+/// closers are dropped - a closer that still has its opener belongs to a block
 /// handled elsewhere and is left alone.
 fn strip_orphan_call_closers(text: &str) -> String {
     // Every closer a model has been seen to trail after a block the parser
@@ -438,10 +438,12 @@ use crate::routing::gemma_tools::{
 ///
 /// An embedded Gemma is given its native declarations (`routing::gemma_tools`)
 /// and writes this form by design. Keys are bare and strings sit between
-/// `<|"|>` tokens — which a model that was only shown the JSON section (behind
+/// `<|"|>` tokens - which a model that was only shown the JSON section (behind
 /// an HTTP or mesh backend) often leaves out, so a bare string is read up to
 /// the point where the structure visibly continues.
 fn parse_gemma_calls(text: &str, first_idx: usize) -> (String, Vec<LlmToolCall>) {
+    let restored = restore_gemma_openers(text);
+    let text = restored.as_str();
     if !text.contains(GEMMA_OPEN) {
         return (text.to_string(), Vec::new());
     }
@@ -483,6 +485,40 @@ fn parse_gemma_calls(text: &str, first_idx: usize) -> (String, Vec<LlmToolCall>)
     // The marker the model hands the turn over with after its calls.
     let cleaned = cleaned.replace(GEMMA_HANDOVER, "");
     (collapse_blank_lines(&cleaned), calls)
+}
+
+/// Puts back the opener of a call that ends with its closer but starts bare:
+/// `call:name{…}<tool_call|>`. The model writes that after a refused call, and
+/// without the opener the whole call reaches the user as text.
+fn restore_gemma_openers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + GEMMA_OPEN.len());
+    let mut pos = 0;
+    while let Some(rel) = text[pos..].find(GEMMA_CLOSE) {
+        let close = pos + rel;
+        let segment = &text[pos..close];
+        let bare_call = (!segment.contains(GEMMA_OPEN))
+            .then(|| {
+                segment.match_indices("call:").map(|(at, _)| at).find(|at| {
+                    segment[..*at]
+                        .chars()
+                        .next_back()
+                        .is_none_or(char::is_whitespace)
+                })
+            })
+            .flatten();
+        match bare_call {
+            Some(at) => {
+                out.push_str(&segment[..at]);
+                out.push_str(GEMMA_OPEN);
+                out.push_str(&segment[at..]);
+            }
+            None => out.push_str(segment),
+        }
+        out.push_str(GEMMA_CLOSE);
+        pos = close + GEMMA_CLOSE.len();
+    }
+    out.push_str(&text[pos..]);
+    out
 }
 
 /// `call:<name>{<arguments>}` → the name and its arguments as a JSON object.
@@ -598,7 +634,7 @@ impl GemmaArgs<'_> {
     }
 
     /// An unquoted scalar. It ends at the closing bracket of its container or
-    /// at a comma after which the container goes on — in an object that is a
+    /// at a comma after which the container goes on - in an object that is a
     /// comma followed by the next `key:`, so a sentence with commas in it stays
     /// one string.
     fn bare(&mut self, in_object: bool) -> &str {
@@ -645,7 +681,7 @@ fn parse_tagged_calls(text: &str) -> (String, Vec<LlmToolCall>) {
         // whichever comes first. Models routinely emit several calls in one
         // turn while closing only the last: `<tool_call>{a}<tool_call>{b}</tool_call>`.
         // Scanning to the first closer swallowed every call but the last into
-        // one body, which then failed to parse as a single JSON object — so a
+        // one body, which then failed to parse as a single JSON object - so a
         // turn that asked for five searches executed none of them and printed
         // its own markup instead.
         let next_close = rest.find(CLOSE_TAG);
@@ -655,7 +691,7 @@ fn parse_tagged_calls(text: &str) -> (String, Vec<LlmToolCall>) {
             (Some(c), _) => (inner_start + c, inner_start + c + CLOSE_TAG.len()),
             // No closer anywhere, but another block starts: the previous one was
             // simply never closed. A turn that emits 73 openers and NOT ONE
-            // closer is not an edge case — it happened — and treating it as
+            // closer is not an edge case - it happened - and treating it as
             // "unclosed tail" parsed none of the 73 and printed them all as the
             // answer.
             (None, Some(o)) => (inner_start + o, inner_start + o),
@@ -680,7 +716,7 @@ fn parse_tagged_calls(text: &str) -> (String, Vec<LlmToolCall>) {
                 // A block whose body is nothing but tags carries nothing for a
                 // reader. A degenerate turn emits hundreds of them
                 // (`<tool_call></function></tool_call>` over and over) and every
-                // one reached the answer as visible noise. Dropped, not shown —
+                // one reached the answer as visible noise. Dropped, not shown -
                 // keeping it would only ask the reader to ignore it.
                 removals.push(expand_span_over_wrapping_fence(text, open, close_end));
             }
@@ -807,8 +843,8 @@ fn dsml_arguments(body: &str) -> serde_json::Map<String, serde_json::Value> {
     unwrap_arguments(read_dsml_arguments(body))
 }
 
-/// A model that put the whole call into one `arguments` field — an object, or
-/// JSON written as a string — meant those as the arguments, not as a single
+/// A model that put the whole call into one `arguments` field - an object, or
+/// JSON written as a string - meant those as the arguments, not as a single
 /// argument named `arguments`.
 fn unwrap_arguments(
     map: serde_json::Map<String, serde_json::Value>,
@@ -898,7 +934,7 @@ fn read_dsml_arguments(body: &str) -> serde_json::Map<String, serde_json::Value>
 }
 
 /// The first JSON value at the start of `text` (after whitespace), ignoring
-/// whatever follows it — the tag soup a hybrid answer closes with.
+/// whatever follows it - the tag soup a hybrid answer closes with.
 fn first_json_value(text: &str) -> Option<serde_json::Value> {
     serde_json::Deserializer::from_str(text.trim_start())
         .into_iter::<serde_json::Value>()
@@ -908,7 +944,7 @@ fn first_json_value(text: &str) -> Option<serde_json::Value> {
 
 /// Coerces `args` values toward the property types declared in `schema`
 /// (a JSON Schema object). Open-weight models often emit numbers/booleans
-/// as strings or double-encode objects — this repairs the common cases
+/// as strings or double-encode objects - this repairs the common cases
 /// without ever failing: anything that does not coerce passes through.
 pub fn coerce_arguments(schema: &serde_json::Value, args: serde_json::Value) -> serde_json::Value {
     let Some(properties) = schema.get("properties").and_then(|p| p.as_object()) else {
@@ -942,7 +978,7 @@ fn coerce_value(target: &str, value: serde_json::Value) -> serde_json::Value {
             Ok(n) => Value::Number(n.into()),
             Err(_) => Value::String(s),
         },
-        // Always parse as f64 so "2" becomes JSON 2.0 — strict JSON-Schema
+        // Always parse as f64 so "2" becomes JSON 2.0 - strict JSON-Schema
         // validators distinguish integer from number.
         ("number", Value::String(s)) => match s
             .trim()
@@ -964,7 +1000,7 @@ fn coerce_value(target: &str, value: serde_json::Value) -> serde_json::Value {
         },
         ("array", Value::String(s)) => match serde_json::from_str::<Value>(&s) {
             Ok(Value::Array(a)) => Value::Array(a),
-            // Not a JSON array — treat the whole string as a single element.
+            // Not a JSON array - treat the whole string as a single element.
             _ => Value::Array(vec![Value::String(s)]),
         },
         ("array", v @ (Value::Number(_) | Value::Bool(_))) => Value::Array(vec![v]),
@@ -991,7 +1027,7 @@ fn strip_inner_fence(inner: &str) -> &str {
 }
 
 /// Validates one block body: a JSON object with `"name"` and `"arguments"`
-/// (object, or a JSON-encoded string of one — models double-encode both
+/// (object, or a JSON-encoded string of one - models double-encode both
 /// ways). Returns the OpenAI-compatible `(name, arguments-as-JSON-string)`
 /// pair, or `None` when the block is not a usable call.
 fn parse_call_body(inner: &str) -> Option<(String, String)> {
@@ -1000,8 +1036,8 @@ fn parse_call_body(inner: &str) -> Option<(String, String)> {
     }
     // The body must BEGIN with a JSON object; whatever trails it is noise.
     // `from_str` demands the whole string be one value, so a single stray
-    // brace — which models emit constantly, e.g. `{"name":…,"arguments":{…}}}`
-    // — failed the block outright and the call was never made. Reading just
+    // brace - which models emit constantly, e.g. `{"name":…,"arguments":{…}}}`
+    // - failed the block outright and the call was never made. Reading just
     // the first value tolerates that without accepting malformed objects:
     // the object itself still has to parse.
     let value = serde_json::Deserializer::from_str(inner)
@@ -1019,7 +1055,7 @@ fn parse_call_body(inner: &str) -> Option<(String, String)> {
             if serde_json::from_str::<serde_json::Value>(s).is_ok() {
                 s.clone()
             } else {
-                // Plain (non-JSON) string — re-encode so `arguments` stays
+                // Plain (non-JSON) string - re-encode so `arguments` stays
                 // a valid JSON document.
                 serde_json::Value::String(s.clone()).to_string()
             }
@@ -1029,7 +1065,7 @@ fn parse_call_body(inner: &str) -> Option<(String, String)> {
     Some((name, arguments))
 }
 
-/// Whether a block body is empty once every tag is removed — nothing but
+/// Whether a block body is empty once every tag is removed - nothing but
 /// markup, so nothing a reader could act on. Kept narrow deliberately: a block
 /// with real text that merely failed to parse still stays visible, because that
 /// text may be the answer the model meant to give.
@@ -1048,7 +1084,7 @@ fn is_only_markup(inner: &str) -> bool {
 }
 
 /// Second accepted body shape: the tag form some open-weight models emit from
-/// their own training instead of the JSON we ask for —
+/// their own training instead of the JSON we ask for -
 /// `<function=name><parameter=key>value</parameter></function>`. Without this
 /// the block failed JSON parsing, the call was never executed, and its markup
 /// stayed in the answer the reader sees. Values arrive untyped; `coerce_arguments`
@@ -1077,8 +1113,8 @@ fn parse_xml_call_body(inner: &str) -> Option<(String, String)> {
         };
         if !key.is_empty() {
             let raw = value_part[..value_end].trim();
-            // A tag body is plain text, but a parameter whose value IS json —
-            // `agent_spawn`'s `tasks` array is the common one — must arrive as
+            // A tag body is plain text, but a parameter whose value IS json -
+            // `agent_spawn`'s `tasks` array is the common one - must arrive as
             // that array, not as a string containing it. Anything that does not
             // parse stays the string it looks like.
             let value = match raw.chars().next() {
@@ -1572,6 +1608,18 @@ mod tests {
     }
 
     #[test]
+    fn gemma_call_without_its_opener_is_read() {
+        let text = "call:core.agent_spawn{agent_name:<|\"|>worker<|\"|>,tasks:[{task:<|\"|>Find it<|\"|>}]}<tool_call|>";
+        let (cleaned, calls) = parse_tool_calls(text);
+        assert_eq!(calls.len(), 1, "{cleaned}");
+        assert_eq!(calls[0].name, "core.agent_spawn");
+        let args: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
+        assert_eq!(args["agent_name"], "worker");
+        assert_eq!(args["tasks"][0]["task"], "Find it");
+        assert!(cleaned.trim().is_empty(), "{cleaned}");
+    }
+
+    #[test]
     fn gemma_block_that_is_not_a_call_stays_in_the_text() {
         let text = "<|tool_call>not a call<tool_call|>";
         let (rest, calls) = parse_tool_calls(text);
@@ -1621,7 +1669,7 @@ mod tests {
         assert!(clean.contains("Rozbijam porownanie."));
     }
 
-    /// A block that failed to parse but carries real text stays visible — that
+    /// A block that failed to parse but carries real text stays visible - that
     /// text may be the answer the model meant to give.
     #[test]
     fn an_unparsable_block_with_prose_is_kept() {
@@ -1801,7 +1849,7 @@ mod tests {
     #[test]
     fn parse_shared_fence_line_between_blocks_does_not_panic() {
         // The middle ``` line is claimed forward by block A's closing-fence
-        // expansion and backward by block B's opening-fence expansion —
+        // expansion and backward by block B's opening-fence expansion -
         // overlapping removal spans must clamp instead of panicking.
         let text = "```\n<tool_call>{\"name\":\"a\",\"arguments\":{}}</tool_call>\n```\n<tool_call>{\"name\":\"b\",\"arguments\":{}}</tool_call>\n```";
         let (rest, calls) = parse_tool_calls(text);
@@ -2034,7 +2082,7 @@ mod tests {
         assert!(apply_prompt_mode_request(&mut req).is_none());
         assert!(req.tools.is_none());
         assert!(req.tool_choice.is_none());
-        // No section injected — the model must not see disabled tools.
+        // No section injected - the model must not see disabled tools.
         assert_eq!(req.messages.len(), 1);
     }
 

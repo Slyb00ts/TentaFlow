@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: dispatch/benchmark.rs
-// Opis: Handlery binarnego API Benchmark Studio — definicje benchmarków, targety,
+// Opis: Handlery binarnego API Benchmark Studio - definicje benchmarków, targety,
 //       start/anulowanie runów (nieblokujące), historia i wyniki. Sekrety
 //       (api_key) nigdy nie wracają w wire; run leci w tokio::spawn, a jego
 //       progres jest re-emitowany przez współdzieloną szynę logów (log_bus),
@@ -34,7 +34,7 @@ const PERM_WRITE: &str = "benchmark.write";
 const RECENT_RUNS_LIMIT: u32 = 50;
 
 /// Anulowanie biezacych zadan tego procesu. Wspolny typ z
-/// `services::cancel_registry` — kazda z trzech kopii tej mapy miala wlasna
+/// `services::cancel_registry` - kazda z trzech kopii tej mapy miala wlasna
 /// implementacje, a ta w Project Studio wprost nazywala sie lustrem benchmarku.
 static BENCH_CANCEL: crate::services::cancel_registry::CancelRegistry =
     crate::services::cancel_registry::CancelRegistry::new();
@@ -61,7 +61,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
 // App-platform gate: availability (installed + enabled instance) and access
 // come from the addon permission matrix, no longer from org-RBAC role strings.
 // The instance the gate resolved is also the owner of the content database,
-// so the pool comes out of the same check — no second lookup path to drift.
+// so the pool comes out of the same check - no second lookup path to drift.
 fn require_access<'a>(
     ctx: &'a HandlerContext,
     permission: &str,
@@ -87,7 +87,7 @@ fn db_error(scope: &str, error: anyhow::Error) -> ProtocolError {
     ProtocolError::internal("benchmark database error")
 }
 
-/// Liczba włączonych scenariuszy w configu — do kolumny „testy" w przeglądzie.
+/// Liczba włączonych scenariuszy w configu - do kolumny „testy" w przeglądzie.
 /// Nieparsowalny config traktujemy jako zero scenariuszy (edytor i tak pokaże
 /// pełny błąd przy Get).
 fn count_enabled_scenarios(config_json: &str) -> u32 {
@@ -331,7 +331,7 @@ fn save_v1(
     if name.trim().is_empty() {
         return Err(ProtocolError::bad_request("benchmark name is required"));
     }
-    // Odrzuć niepoprawny config wcześnie — inaczej run wywali się dopiero przy starcie.
+    // Odrzuć niepoprawny config wcześnie - inaczej run wywali się dopiero przy starcie.
     serde_json::from_str::<BenchmarkConfig>(config_json)
         .map_err(|e| ProtocolError::bad_request(format!("invalid config_json: {e}")))?;
 
@@ -412,7 +412,7 @@ fn start_run_v1(ctx: &HandlerContext, benchmark_id: &str) -> Result<MessageBody,
             let run_id = run_id_task.clone();
             Arc::new(move |event: BenchEvent| {
                 // Terminal (Done/Error) obsługujemy poniżej z realnym statusem
-                // z DB — cancelled też idzie przez Done, więc nie da się go tu
+                // z DB - cancelled też idzie przez Done, więc nie da się go tu
                 // rozróżnić. Tu re-emitujemy wyłącznie postęp.
                 let line = match event {
                     BenchEvent::Phase {

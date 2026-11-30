@@ -1,5 +1,5 @@
 // =============================================================================
-// File: reloc.rs — placing a device session inside a known scene.
+// File: reloc.rs - placing a device session inside a known scene.
 // Purpose: answer "where in this building did the robot just wake up?"
 // (docs/SHARED_MAP_PLAN.md §2.4). A new session has its own odometry frame, so
 // its scans are consistent with each other but not with the stored map; this
@@ -8,16 +8,16 @@
 //
 // Two stages, because each fails where the other is strong:
 //   1. A branch-and-bound correlative search over (x, y, yaw) on a 2-D slice of
-//      the map (Hess et al., 2016 — Cartographer's fast scan matcher). It is
+//      the map (Hess et al., 2016 - Cartographer's fast scan matcher). It is
 //      global: it finds the right basin anywhere in the search window, but only
 //      to the resolution of its grid.
 //   2. ICP from that pose. It is precise, but only converges from inside the
-//      right basin — which is exactly what stage 1 delivers.
+//      right basin - which is exactly what stage 1 delivers.
 //
 // A wrong placement is worse than none: every frame of the session would then
 // be folded into the wrong place in a map other people rely on. So besides the
 // fit quality there are two refusals that have nothing to do with how good the
-// best answer looks — a second, clearly different answer almost as good (a
+// best answer looks - a second, clearly different answer almost as good (a
 // long corridor, two identical rooms) means "ambiguous", and a single good
 // answer must be confirmed by an independent one at least a second later.
 // =============================================================================
@@ -191,7 +191,7 @@ pub fn relocalize(
 /// The second, independent confirmation a placement needs (§2.4): a candidate
 /// becomes a placement only when a later frame, at least `confirm_min_gap_us`
 /// after it, lands within tolerance. Both candidates are `T_odom→scene` of the
-/// same session, which is constant while the robot moves — so they must agree
+/// same session, which is constant while the robot moves - so they must agree
 /// however far it drove in between.
 #[derive(Debug, Clone, Default)]
 pub struct ConfirmationGate {
@@ -260,7 +260,7 @@ pub fn merge_submap(
 
 /// A 2-D occupancy slice of the map plus its max-pooled pyramid. Level `k`
 /// stores, at every cell, the maximum over the `2^k × 2^k` block starting
-/// there — so the score of a level-`k` node is an upper bound on every
+/// there - so the score of a level-`k` node is an upper bound on every
 /// translation it covers, which is what makes pruning exact.
 struct SliceGrid {
     origin: [f32; 2],
@@ -289,7 +289,7 @@ struct Leaf {
 
 struct SearchResult {
     best: Option<Leaf>,
-    /// Every leaf that scored at least `ambiguity_ratio × best` — the only ones
+    /// Every leaf that scored at least `ambiguity_ratio × best` - the only ones
     /// the ambiguity decision needs.
     contenders: Vec<Leaf>,
     #[cfg_attr(not(test), allow(dead_code))]
@@ -383,7 +383,7 @@ impl SliceGrid {
     /// Pyramid value with the block clipped to the grid. A block that starts
     /// left of the grid but reaches into it must still bound the cells it
     /// covers, so it is read at the edge: that block is a superset of the
-    /// clipped one, which keeps the value an upper bound — returning 0 there
+    /// clipped one, which keeps the value an upper bound - returning 0 there
     /// would prune the true optimum whenever a scan hangs off the map.
     #[inline]
     fn value(&self, level: usize, mut x: i32, mut y: i32) -> u8 {
@@ -441,7 +441,7 @@ fn branch_and_bound(
     while let Some((yi, x, y, level, bound)) = stack.pop() {
         let threshold = best.map(|b| b.score * cfg.ambiguity_ratio).unwrap_or(0.0);
         // Nothing below the ambiguity threshold can either win or make the
-        // result ambiguous, so it is safe to drop — and a zero bound never is
+        // result ambiguous, so it is safe to drop - and a zero bound never is
         // an answer.
         if bound <= 0.0 || bound < threshold {
             continue;
@@ -650,8 +650,8 @@ mod tests {
 
     /// An L-shaped room (8 × 6 m with a 3 × 3 m corner missing) plus a box.
     /// The shape itself breaks the symmetry: a rectangle is its own 180°
-    /// rotation, and the first version of this fixture — a rectangle with a
-    /// short inner wall — was rightly reported ambiguous (runner-up at 86 % of
+    /// rotation, and the first version of this fixture - a rectangle with a
+    /// short inner wall - was rightly reported ambiguous (runner-up at 86 % of
     /// the best), which is the behaviour a real rectangular room must get.
     fn room(step: f32) -> Vec<[f32; 3]> {
         let mut p = Vec::new();
@@ -763,7 +763,7 @@ mod tests {
         );
         assert!(
             bnb.leaves_scored * 10 < leaves,
-            "bnb scored {} of {} leaves — it is not pruning",
+            "bnb scored {} of {} leaves - it is not pruning",
             bnb.leaves_scored,
             leaves
         );

@@ -9,7 +9,7 @@
 //         4. Zaladuj `weights.safetensors` (mozliwe ze rozbity na shardy)
 //            i wlej do modelu przez `update(parameters:)`.
 //
-//       Step 1 ladowanie wag, ale BEZ forward inference — to bedzie test
+//       Step 1 ladowanie wag, ale BEZ forward inference - to bedzie test
 //       w step 2 razem z log-mel preprocessingiem.
 // =============================================================================
 
@@ -67,7 +67,7 @@ public enum WhisperLoader {
                 for (k, v) in arrays {
                     // Pomin specjalne klucze ktore nie sa parametrami modelu:
                     //   - `alignment_heads` (uzywane tylko do word-timestamp DTW)
-                    //   - `_*` (np. `_positional_embedding` — bufor encoderowych
+                    //   - `_*` (np. `_positional_embedding` - bufor encoderowych
                     //     sinusoid; my generujemy je w init).
                     if k == "alignment_heads" || k.hasPrefix("_") || k.contains("._") {
                         continue

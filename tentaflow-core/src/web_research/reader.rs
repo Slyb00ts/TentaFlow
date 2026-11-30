@@ -65,9 +65,9 @@ enum ContentTypeGate {
     ReadableOrJson,
 }
 
-/// Fetches a public URL through the same SSRF guard the page reader uses —
+/// Fetches a public URL through the same SSRF guard the page reader uses -
 /// DNS pinning (`resolve_public_addrs`), per-hop redirect revalidation
-/// (`validate_public_http_url`) and a hard body-size cap — but returns the raw
+/// (`validate_public_http_url`) and a hard body-size cap - but returns the raw
 /// body. The skills hub reuses this for the GitHub Contents API and raw
 /// SKILL.md fetches instead of standing up a second HTTP client that would have
 /// to re-implement the guard. `body_cap` lets the caller pick a smaller ceiling
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn raw_fetch_rejects_private_and_non_https_targets() {
-        // The skills hub reuses this for GitHub/SKILL.md fetches — the SSRF guard
+        // The skills hub reuses this for GitHub/SKILL.md fetches - the SSRF guard
         // must deny loopback, link-local and non-http schemes before any socket.
         assert!(fetch_raw_public_url("http://127.0.0.1/x", 1024, "application/json").is_err());
         assert!(fetch_raw_public_url("http://localhost/x", 1024, "application/json").is_err());

@@ -1,13 +1,13 @@
 - generic [ref=e2]:
   - generic [ref=e3]:
     - generic [ref=e4]: A02
-    - heading "Dodawanie konta — logowanie linkiem i kodem" [level=2] [ref=e5]
+    - heading "Dodawanie konta - logowanie linkiem i kodem" [level=2] [ref=e5]
     - generic [ref=e6]: To samo okno dla admina (konto globalne) i użytkownika (własne konto). Aplikacja CLI działa w tle na nodzie; link wraca do GUI, kod wraca do aplikacji.
   - generic [ref=e10]:
     - generic [ref=e11]:
       - generic [ref=e12]:
         - generic [ref=e13]: CC
-        - text: Dodaj konto globalne — Claude Code
+        - text: Dodaj konto globalne - Claude Code
       - button "✕" [ref=e14] [cursor=pointer]
     - generic [ref=e15]:
       - generic [ref=e16]:
@@ -29,14 +29,14 @@
           - paragraph [ref=e31]: Logujesz się kontem dostawcy (Claude Max/Team, ChatGPT, SuperGrok, Meta). Aplikacja zapisuje token, który TentaFlow przechowuje i przenosi między nodami.
         - generic [ref=e32]:
           - heading "Klucz API" [level=4] [ref=e33]
-          - paragraph [ref=e34]: Wklejasz klucz z konsoli dostawcy (rozliczenie za tokeny). Bez logowania w przeglądarce; klucz nigdy nie trafia do procesu aplikacji — dostaje ona jednorazowy ticket.
+          - paragraph [ref=e34]: Wklejasz klucz z konsoli dostawcy (rozliczenie za tokeny). Bez logowania w przeglądarce; klucz nigdy nie trafia do procesu aplikacji - dostaje ona jednorazowy ticket.
       - generic [ref=e35]:
         - generic [ref=e36]:
           - generic [ref=e37]: ✓
           - generic [ref=e38]:
             - heading "Uruchomiono Claude Code na nodzie helios" [level=5] [ref=e39]
             - paragraph [ref=e40]:
-              - text: Aplikacja działa w izolowanym profilu nowego konta. Node wybrany automatycznie (pierwszy z runtime agentów) —
+              - text: Aplikacja działa w izolowanym profilu nowego konta. Node wybrany automatycznie (pierwszy z runtime agentów) -
               - link "zmień" [ref=e41] [cursor=pointer]:
                 - /url: "#"
               - text: .
@@ -56,13 +56,13 @@
             - generic [ref=e55]:
               - textbox "np. a8Kx3…#Zk3…" [ref=e56]
               - button "Zatwierdź kod" [ref=e57] [cursor=pointer]
-            - paragraph [ref=e58]: "Kod trafia bezpośrednio do aplikacji na nodzie. Dla Codex / Grok / Muse ten krok wygląda odwrotnie: GUI pokazuje krótki kod urządzenia (np. WDJB-MJHT), który wpisujesz na stronie dostawcy — okno samo wykrywa zakończenie."
+            - paragraph [ref=e58]: "Kod trafia bezpośrednio do aplikacji na nodzie. Dla Codex / Grok / Muse ten krok wygląda odwrotnie: GUI pokazuje krótki kod urządzenia (np. WDJB-MJHT), który wpisujesz na stronie dostawcy - okno samo wykrywa zakończenie."
         - generic [ref=e59]:
           - generic [ref=e60]: "4"
           - generic [ref=e61]:
             - heading "Weryfikacja tożsamości" [level=5] [ref=e62]
             - paragraph [ref=e63]: TentaFlow odpytuje aplikację o zalogowane konto i zapisuje je jako tożsamość konta (e-mail, plan, organizacja dostawcy). Dopiero potwierdzone konto jest zapisywane.
-      - generic [ref=e64]: Po zapisaniu token konta jest szyfrowany i synchronizowany do nodów z runtime agentów — logujesz się raz, a konto działa na każdym nodzie, na którym ktoś uruchomi agenta z tym kontem.
+      - generic [ref=e64]: Po zapisaniu token konta jest szyfrowany i synchronizowany do nodów z runtime agentów - logujesz się raz, a konto działa na każdym nodzie, na którym ktoś uruchomi agenta z tym kontem.
     - generic [ref=e65]:
       - button "Anuluj logowanie" [ref=e66] [cursor=pointer]
       - 'button "Dalej: dostęp" [disabled] [ref=e67]'

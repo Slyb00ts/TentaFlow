@@ -1,4 +1,4 @@
-// ===== File: msl_rope_argmax_vs_mlx.rs — rotary embedding and greedy choice =====
+// ===== File: msl_rope_argmax_vs_mlx.rs - rotary embedding and greedy choice =====
 //
 // Two kernels whose failure modes are invisible in the shape of the output.
 // RoPE has two conventions that differ only in which channels rotate together,
@@ -145,7 +145,7 @@ fn rope_matches_mlx_on_the_half_split_convention() {
     let vs_mlx = rel_l2(&got, &mlx);
     assert!(
         vs_mlx < 1.0e-3,
-        "kernel i MLX rozjeżdżają się o {vs_mlx:.3e} — to inna konwencja, \
+        "kernel i MLX rozjeżdżają się o {vs_mlx:.3e} - to inna konwencja, \
          nie precyzja"
     );
 }
@@ -172,7 +172,7 @@ fn rope_with_the_wrong_pairing_is_visible() {
     let diff = rel_l2(&traditional, &truth);
     assert!(
         diff > 1.0e-2,
-        "obie konwencje dały ten sam wynik ({diff:.3e}) — porównanie ich nie rozróżnia"
+        "obie konwencje dały ten sam wynik ({diff:.3e}) - porównanie ich nie rozróżnia"
     );
 }
 
@@ -215,11 +215,11 @@ fn argmax_matches_mlx_including_the_tie_rule() {
     let got = u32::from_le_bytes(raw);
 
     // Fikstura ma DWA maksima o tej samej wartości. MLX bierze pierwsze,
-    // i kernel musi też — inaczej model rozjeżdża się co kilka tysięcy tokenów
+    // i kernel musi też - inaczej model rozjeżdża się co kilka tysięcy tokenów
     // i nikt nie wie dlaczego.
     assert_eq!(
         got, f.argmax,
-        "kernel wybrał {got}, MLX {} — sprawdź regułę remisu",
+        "kernel wybrał {got}, MLX {} - sprawdź regułę remisu",
         f.argmax
     );
 }

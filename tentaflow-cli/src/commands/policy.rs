@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tentaflow-cli/src/commands/policy.rs
-// Purpose: `tentaflow-cli policy {issue,list,verify,revoke,show}` — admin
+// Purpose: `tentaflow-cli policy {issue,list,verify,revoke,show}` - admin
 //          lifecycle for DPIA / FRIA / legal-grant / consent claims used by
 //          the F1c P4 policy/claims engine. Claim issuance is admin-only:
 //          the addon-facing surface is read-only (gate_check_v1).
@@ -36,7 +36,7 @@ pub enum PolicyCommand {
         /// Globally unique claim id (e.g. "claim-dpia-faces-2026").
         #[arg(long = "claim-id")]
         claim_id: String,
-        /// Claim type — one of dpia / fria / legal_grant / consent / approval
+        /// Claim type - one of dpia / fria / legal_grant / consent / approval
         /// / grant / deployment_profile.
         #[arg(long = "type")]
         claim_type: String,
@@ -46,7 +46,7 @@ pub enum PolicyCommand {
         /// Optional URI to the source document (DPIA PDF, FRIA assessment).
         #[arg(long = "document-uri")]
         document_uri: Option<String>,
-        /// Optional addon scope — claim only valid for this addon.
+        /// Optional addon scope - claim only valid for this addon.
         #[arg(long = "scope-addon")]
         scope_addon: Option<String>,
         /// Optional resource scope (vector namespace / alias id).
@@ -55,7 +55,7 @@ pub enum PolicyCommand {
         /// Validity window start (UTC ISO-8601, default: now).
         #[arg(long = "valid-from")]
         valid_from: Option<String>,
-        /// Validity window end (UTC ISO-8601). Mandatory — claims always expire.
+        /// Validity window end (UTC ISO-8601). Mandatory - claims always expire.
         #[arg(long = "valid-until")]
         valid_until: String,
         /// Admin user identity recording the issuance.
@@ -90,11 +90,11 @@ pub enum PolicyCommand {
     /// Verify a claim against a gate context (dry-run, no mutation).
     ///
     /// Two ways to declare what the gate requires:
-    ///   * `--addon-manifest <path> --gate-id <id>` — canonical: reads the
+    ///   * `--addon-manifest <path> --gate-id <id>` - canonical: reads the
     ///     `[[gate]]` block from the addon manifest. This is what the runtime
     ///     enforces, so admins should prefer this when they want to mirror
     ///     production behavior.
-    ///   * `--type` + `--signer-role` — manual override. Used when no manifest
+    ///   * `--type` + `--signer-role` - manual override. Used when no manifest
     ///     is available (rare) or to probe a hypothetical gate spec.
     /// When both are given the manifest wins (canonical source) and `--type`
     /// + `--signer-role` are ignored to avoid a silent false-positive OK.
@@ -127,7 +127,7 @@ pub enum PolicyCommand {
         #[arg(long, default_value = "tentaflow.db")]
         db: PathBuf,
     },
-    /// Revoke a claim with a reason — gates referencing it deny from now on.
+    /// Revoke a claim with a reason - gates referencing it deny from now on.
     Revoke {
         #[arg(long = "claim-id")]
         claim_id: String,

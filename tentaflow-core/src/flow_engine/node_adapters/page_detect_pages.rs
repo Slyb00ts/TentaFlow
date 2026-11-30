@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/page_detect_pages.rs
-// Opis: PageDetectPagesNodeAdapter — batch-owy wariant `page_detect` dla gałęzi
+// Opis: PageDetectPagesNodeAdapter - batch-owy wariant `page_detect` dla gałęzi
 //       PDF bez fan-out. Wejście: Json{pages:[blob_refs]} z `pdf_rasterize`;
 //       wyjście: Json{pages:[{index,blocks:[{class,bbox,confidence}]}]} zgodne z
 //       `document_merge` (parse_block). Każdą stronę detektuje TĄ SAMĄ ścieżką
@@ -30,7 +30,7 @@ impl PageDetectPagesNodeAdapter {
 
     /// Mapuje `DocRegion` na blok layoutu czytany przez `document_merge`:
     /// {class, bbox, confidence}. Regiony layoutu nie niosą tekstu (to robi
-    /// OCR/vision-parse), więc blok ma sam region — merge renumeruje go per
+    /// OCR/vision-parse), więc blok ma sam region - merge renumeruje go per
     /// strona i pomija pusty markdown.
     fn region_to_block(region: &tentaflow_protocol::DocRegion) -> serde_json::Value {
         serde_json::json!({
@@ -151,7 +151,7 @@ mod tests {
         }
     }
 
-    /// StubDocuments zwraca puste regiony — node musi mimo to wyemitować
+    /// StubDocuments zwraca puste regiony - node musi mimo to wyemitować
     /// pages:[{index,blocks:[]}] dla każdej strony (kontrakt nawet przy 0
     /// detekcji), zgodny kształtem z document_merge.
     #[tokio::test]

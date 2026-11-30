@@ -33,7 +33,7 @@ _DATA_URL_RE = re.compile(r"^data:[^;,]*(;base64)?,(?P<payload>.*)$", re.DOTALL)
 
 app = FastAPI(title="Nemotron-OCR")
 
-# Pipeline ladowany leniwie w watku tla — wagi .pth (detector, recognizer,
+# Pipeline ladowany leniwie w watku tla - wagi .pth (detector, recognizer,
 # relational) sciagaja sie z HF przy inicjalizacji, wiec /health odpowiada zanim
 # model bedzie gotowy, a /v1/infer zwraca 503 do czasu gotowosci.
 _state: dict = {"pipeline": None}
@@ -54,13 +54,13 @@ def _require_cuda() -> None:
     if not torch.cuda.is_available():
         raise HTTPException(
             status_code=503,
-            detail="Nemotron-OCR wymaga CUDA — brak dostepnego GPU.",
+            detail="Nemotron-OCR wymaga CUDA - brak dostepnego GPU.",
         )
 
 
 _LOAD_LOCK = threading.Lock()
 # Serializes GPU inference across the threadpool that FastAPI uses for the sync
-# `/v1/infer` handler — the pipeline is a single shared instance, so concurrent
+# `/v1/infer` handler - the pipeline is a single shared instance, so concurrent
 # forward passes from different threads would race on one model / CUDA stream.
 _INFER_LOCK = threading.Lock()
 
@@ -76,7 +76,7 @@ def _ensure_pipeline() -> None:
         _state["pipeline"] = NemotronOCR(model_dir=None)
 
 
-# Ladowanie w WATKU TLA przy starcie — synchroniczne ladowanie w handlerze
+# Ladowanie w WATKU TLA przy starcie - synchroniczne ladowanie w handlerze
 # blokowaloby event-loop, /health przestawal odpowiadac i supervisor Core
 # restartowal proces w petli. W tle /health odpowiada od razu, /v1/infer zwraca
 # 503 do czasu gotowosci.
@@ -91,7 +91,7 @@ def _decode_data_url(url: str) -> bytes:
     payload = dopasowanie.group("payload") if dopasowanie else url.strip()
     try:
         return base64.b64decode(payload)
-    except Exception as exc:  # noqa: BLE001 — zwracamy czytelny blad klientowi
+    except Exception as exc:  # noqa: BLE001 - zwracamy czytelny blad klientowi
         raise HTTPException(status_code=400, detail=f"Bledny base64 w url: {exc}")
 
 
@@ -178,7 +178,7 @@ def _run_ocr(image: Image.Image, merge_level: str) -> list[dict]:
     if _state["pipeline"] is None:
         raise HTTPException(status_code=503, detail="Model jeszcze sie laduje, sprobuj za chwile.")
     pipeline = _state["pipeline"]
-    # Pipeline nie przyjmuje PIL.Image — wspiera NumPy (H, W, C), wiec konwertujemy.
+    # Pipeline nie przyjmuje PIL.Image - wspiera NumPy (H, W, C), wiec konwertujemy.
     predictions = pipeline(np.asarray(image), merge_level=merge_level, visualize=False)
     return _text_detections(predictions)
 
@@ -192,7 +192,7 @@ def health() -> dict:
 # worker thread, so the blocking GPU inference does NOT occupy the event loop.
 # An `async def` here ran the multi-second pipeline ON the loop, so `/health`
 # stopped answering during inference and Core's supervisor health-probe timed out
-# and respawned the engine MID-REQUEST — surfacing to callers as
+# and respawned the engine MID-REQUEST - surfacing to callers as
 # "error sending request to /v1/infer". Keep it sync; serialize GPU with the lock.
 @app.post("/v1/infer")
 def infer(req: InferRequest) -> dict:

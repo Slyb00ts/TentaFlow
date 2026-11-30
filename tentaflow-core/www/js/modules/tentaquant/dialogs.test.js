@@ -5,7 +5,7 @@
 // start that does not exist, and "Udostępnij projekt" (Q05) lists the shares,
 // applies a role change immediately, publishes to the laboratory through the
 // visibility field, says when a share is dormant, and searches every TentaFlow
-// account through PeopleCandidates — warning on the ones the laboratory does
+// account through PeopleCandidates - warning on the ones the laboratory does
 // not admit instead of hiding them.
 // =============================================================================
 
@@ -57,7 +57,7 @@ const cleanup = () => {
 };
 
 // ---------------------------------------------------------------------------
-// Q04 — new project
+// Q04 - new project
 // ---------------------------------------------------------------------------
 
 test('the new-project window offers only the start that exists and defaults to private', () => {
@@ -105,7 +105,7 @@ test('an empty name cannot be submitted; a filled one creates the project', asyn
 });
 
 // ---------------------------------------------------------------------------
-// Q05 — share
+// Q05 - share
 // ---------------------------------------------------------------------------
 
 const SUPERVISOR = {
@@ -213,12 +213,12 @@ test('the role legend names all three project roles', async () => {
   await flush();
   const titles = [...win.querySelectorAll('.role-legend .rt')].map((r) => r.textContent.trim());
   assert.deepEqual(titles, ['Właściciel', 'Edytor', 'Przeglądający']);
-  // Sharing never grants laboratory access — the window has to say so.
+  // Sharing never grants laboratory access - the window has to say so.
   assert.ok([...win.querySelectorAll('tf-alert')].some((a) => /Addons/.test(a.getAttribute('message') || '')));
   cleanup();
 });
 
-test('every owner gets the picker — it does not need quant.instruct', async () => {
+test('every owner gets the picker - it does not need quant.instruct', async () => {
   const screen = fakeScreen({
     tentaQuantProjectGetRequest: { project: project(), shares: [] },
     tentaQuantPeopleCandidatesRequest: candidates,

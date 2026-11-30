@@ -1,4 +1,4 @@
-// ===== File: model/arch/moe.rs — mieszanka ekspertow i ich rezydencja =====
+// ===== File: model/arch/moe.rs - mieszanka ekspertow i ich rezydencja =====
 use super::super::*;
 use forge_kernels::GroupedTiles;
 
@@ -32,7 +32,7 @@ impl Model {
     /// only cost here is the periodic round: read the tallies, refresh the
     /// popularity estimate, and move a bounded number of experts between VRAM
     /// and host memory. Rounds are rare and capped because the migration itself
-    /// moves whole expert blocks — spending more on shuffling than the better
+    /// moves whole expert blocks - spending more on shuffling than the better
     /// placement returns would defeat the point.
     ///
     /// A model whose experts all fit in VRAM never has a host-resident expert,
@@ -111,7 +111,7 @@ impl Model {
             return Ok(());
         }
         // The captured decode graph reads expert bases from the device-resident
-        // pointer table, so a migration needs no re-capture — the table update
+        // pointer table, so a migration needs no re-capture - the table update
         // is picked up by the next replay.
         tracing::debug!(
             migrations = planned.len(),
@@ -184,7 +184,7 @@ impl Model {
         let stream = &self.stream;
         let b = &self.bufs;
         let scale = p.attn_scale_at(0);
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
@@ -352,8 +352,8 @@ impl Model {
     /// Routes `t` tokens: the projection first, then the selection.
     ///
     /// `moe_router_f16` does both in a single launch of one block per token,
-    /// which at generation pushes the whole router matrix — a megabyte of
-    /// weight — through one of the card's dozens of multiprocessors. The
+    /// which at generation pushes the whole router matrix - a megabyte of
+    /// weight - through one of the card's dozens of multiprocessors. The
     /// projection is an ordinary `experts x hidden` multiply and runs as one;
     /// only the selection is genuinely one block per token.
     fn moe_route(
@@ -416,7 +416,7 @@ impl Model {
     }
 
     /// Puts `t` shared-expert scales on their way to the host, for the dispatch
-    /// paths that read the router back anyway — the copy rides that same sync.
+    /// paths that read the router back anyway - the copy rides that same sync.
     ///
     /// Without a shared-expert gate (OLMoE / Qwen3-MoE) the device buffer keeps
     /// the 1.0 seeded at load, so the expert folds in unscaled and the readback
@@ -473,7 +473,7 @@ impl Model {
 
         // Fallback (expert quant without a `_gidx` kernel, e.g. Q8_0 down
         // projections): route on device but read the top-k selection back to
-        // the host to launch the byte-offset expert GEMVs — one sync per layer.
+        // the host to launch the byte-offset expert GEMVs - one sync per layer.
         // Enqueue the shared-expert gate GEMV (when the arch has one) BEFORE the
         // router readback so its logit rides the SAME single sync as the top-k,
         // rather than forcing a second per-layer host round-trip.
@@ -518,7 +518,7 @@ impl Model {
     /// Device-side grouped expert dispatch for a single decode token: identical
     /// SwiGLU math to `moe_experts_accumulate`, but every routed expert's row
     /// window and routing weight are read ON DEVICE from `mb.ids`/`mb.weights`
-    /// through the `_gidx` kernels — no host readback, no `synchronize`. The
+    /// through the `_gidx` kernels - no host readback, no `synchronize`. The
     /// loop over `k` is over a fixed model constant, so the launch sequence is
     /// static and stream-ordered. The shared expert (row offset 0, host-known)
     /// reuses the ordinary GEMVs and folds in with the device-resident sigmoid
@@ -605,7 +605,7 @@ impl Model {
             stream,
         )?;
         // Every selection sits at its own row, in the router's order, so the
-        // slot table IS the identity over selections — nothing was reordered.
+        // slot table IS the identity over selections - nothing was reordered.
         self.kernels.moe_combine_f16(
             out,
             &mb.sel_out,
@@ -660,7 +660,7 @@ impl Model {
     ///
     /// Cały komplet warstwy idzie jednym zgłoszeniem: chybienia trzech
     /// projekcji są znane naraz, a NVMe oddaje pełną przepustowość dopiero przy
-    /// głębokiej kolejce — po kolei płaciłoby się sumę opóźnień zamiast
+    /// głębokiej kolejce - po kolei płaciłoby się sumę opóźnień zamiast
     /// najdłuższego z nich.
     /// Zbiór różnych ekspertów wybranych w całym kawałku prefillu.
     fn chunk_expert_union(&self, ids: &[i32]) -> Vec<i32> {
@@ -684,7 +684,7 @@ impl Model {
         };
         let wanted: Vec<usize> = ids.iter().map(|&e| e as usize).collect();
         // Bez zebranych liczników popularność jest zerowa i ofiarą pada
-        // dowolny slot — to poprawne, tylko nieoptymalne przez pierwszą rundę.
+        // dowolny slot - to poprawne, tylko nieoptymalne przez pierwszą rundę.
         let empty = Vec::new();
         let popularity = self
             .moe_residency
@@ -839,7 +839,7 @@ impl Model {
 
         // The stride is the NARROWEST tile among the three projections: a tile
         // covers its own width from `tile_first` and does not loop past it, and
-        // the three need not share a format — Q4_K_M puts six bits on
+        // the three need not share a format - Q4_K_M puts six bits on
         // `ffn_down` and four on the other two. Built wider, the rows past the
         // narrow tile's end belong to no launch. How wide that narrowest tile is
         // depends on how many rows the experts actually hold, which is why the
@@ -894,7 +894,7 @@ impl Model {
         ] {
             self.gemm_grouped_stack(y, stack, &ffn_act, &tiles, inter, selections, stream)?;
         }
-        // Elementwise, so the whole grouped block goes at once — the gate
+        // Elementwise, so the whole grouped block goes at once - the gate
         // function does not care which expert produced which row.
         self.kernels.glu_mul_f16(
             self.ffn_act(),
@@ -938,7 +938,7 @@ impl Model {
     /// rows, added on top of the routed sum.
     ///
     /// It runs AFTER the combine, which is what lets it borrow `mb.grouped_out`
-    /// as its `[t, hidden]` landing — the routed answers have been folded into
+    /// as its `[t, hidden]` landing - the routed answers have been folded into
     /// `pb.down` by then and that scratch is free. Each row is scaled by its own
     /// gate, still on the device, so nothing here reads back.
     #[allow(clippy::too_many_arguments)]
@@ -997,7 +997,7 @@ impl Model {
     /// Whether a decode batch may run this model's routed FFN as one grouped
     /// dispatch: every routed layer needs the grouped kernels and a fully
     /// resident expert stack. The scratch it borrows is allocated on demand and
-    /// is deliberately NOT part of the answer — the engine asks this before the
+    /// is deliberately NOT part of the answer - the engine asks this before the
     /// first prefill has run, and a `false` there would pin `batch_min` at 12.
     pub fn moe_batch_capable(&self) -> bool {
         self.weights.is_moe()
@@ -1015,12 +1015,12 @@ impl Model {
     /// A decode batch spreads its selections thin: eight lanes picking eight of
     /// 128 experts land on about eighteen distinct ones, so a grouped tile built
     /// for 64 rows owns three or four. Measured on the decode shape, addressing
-    /// the expert per selection on device beats grouping by 1,9x on gate/up —
+    /// the expert per selection on device beats grouping by 1,9x on gate/up -
     /// the tile's staging pipeline costs more than the duplicate expert reads
     /// the grouping saves, and those duplicates are cache hits anyway.
     ///
     /// So the whole layer runs off `mb.ids`: no counting sort, no gather, no
-    /// scatter, and no `synchronize` — which is also what lets the step be
+    /// scatter, and no `synchronize` - which is also what lets the step be
     /// recorded as a graph. Grouping stays where its tile is full: prefill.
     pub(crate) fn moe_batch_ffn(
         &self,
@@ -1131,7 +1131,7 @@ impl Model {
             stream,
         )?;
         // Selections sit in the router's order, so the slot table IS the
-        // identity over them — nothing was reordered on the way here.
+        // identity over them - nothing was reordered on the way here.
         self.kernels.moe_combine_f16(
             &bb.down,
             &mb.grouped_out,
@@ -1183,7 +1183,7 @@ impl Model {
         // Prefill dotyka wielu tokenów, a te trafiają w mocno zachodzące zbiory
         // ekspertów. Ściągnięcie sumy całego kawałka jednym zgłoszeniem zamienia
         // `t` rund odczytu na jedną; gdy suma nie mieści się w slotach, zostaje
-        // stronicowanie per token — wtedy i tak trzeba by ich wypierać nawzajem.
+        // stronicowanie per token - wtedy i tak trzeba by ich wypierać nawzajem.
         if Self::moe_grouped_capable(&self.kernels, moe) {
             return self.moe_grouped_ffn(moe, ids, t, inter, hidden, &pb.x, &pb.down, stream);
         }
@@ -1201,7 +1201,7 @@ impl Model {
             if !union_fits {
                 // Stronicowanie nadpisuje przypiętą pamięć slotu z hosta, a
                 // eksperci poprzednich tokenów mogą być jeszcze czytani przez
-                // kernele w locie — bez tej bariery byłby to wyścig o wagi.
+                // kernele w locie - bez tej bariery byłby to wyścig o wagi.
                 stream.synchronize()?;
                 self.fault_in_experts(moe, layer, &ids[ti * k..(ti + 1) * k])?;
             }

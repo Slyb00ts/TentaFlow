@@ -26,7 +26,7 @@ use super::subscription::{
 use super::{HandlerContext, SessionAuthKind};
 
 // =============================================================================
-// ChatStreamRequest — real SSE streaming z Router. Bierze ChatStreamRequest
+// ChatStreamRequest - real SSE streaming z Router. Bierze ChatStreamRequest
 // (model_id + messages[] + temperature + max_tokens), konstruuje OpenAI-shape
 // ChatCompletionRequest z stream=true, woła Router::route_chat_completion_stream
 // i forwarduje kazdy Delta.content jako ChatStreamChunk. Router sam wybiera
@@ -62,7 +62,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
     tokio::spawn(async move {
         // Diagnostic anchor: what the dashboard ACTUALLY sent. The chat screen
         // always sends the Default Chat flow_id and an EMPTY model_id, so
-        // flow_id=None here means the request did not come from it — every
+        // flow_id=None here means the request did not come from it - every
         // "why did chat use a random local model" hunt starts by reading this
         // line, not by inspecting the DOM.
         tracing::info!(
@@ -80,7 +80,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             })
             .collect();
 
-        // Przekazujemy request 1:1 z GUI — bez forced system prompt i bez
+        // Przekazujemy request 1:1 z GUI - bez forced system prompt i bez
         // override sampling defaults. Backend (LocalInference / vLLM) zna
         // swoje sane defaults; wstrzykiwanie ENG system prompt do polskich
         // 4-bit modeli (Bielik) degradowalo kontekst → bełkot z corpusu.
@@ -98,7 +98,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             stop: None,
             stream: true,
             // Dashboard chce metryk per-message (TTFT, prefill/decode tok/s) i
-            // realnych liczb tokenow — wlaczamy usage-tail, ktory niesie usage
+            // realnych liczb tokenow - wlaczamy usage-tail, ktory niesie usage
             // i perf na finalnym chunku.
             stream_options: Some(StreamOptions {
                 include_usage: true,
@@ -108,7 +108,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             tools: None,
             tool_choice: None,
             n: None,
-            // The dashboard conversation id IS the flow session id — thread it
+            // The dashboard conversation id IS the flow session id - thread it
             // so `conversation_history` / `memory` nodes in the selected flow
             // have a session key (without it Agent-style flows hard-fail with
             // "no session_id"). memory_options is the only carrier the flow
@@ -146,7 +146,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             }
             _ => None,
         };
-        // §2.5 — dashboard chat surface; the actor is the session user.
+        // §2.5 - dashboard chat surface; the actor is the session user.
         let actor = match user.as_ref() {
             Some(u) => crate::flow_engine::dispatcher::FlowActor::user(u.user_id.clone()),
             None => crate::flow_engine::dispatcher::FlowActor::system(),
@@ -194,7 +194,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         let mut prompt_tokens: u32 = 0;
         let mut final_completion_tokens: Option<u32> = None;
         let mut perf: Option<crate::api::openai::types::GenPerf> = None;
-        // Suma wszystkich wyslanych delt — ChatStreamEnd.text pozwala
+        // Suma wszystkich wyslanych delt - ChatStreamEnd.text pozwala
         // frontendowi odtworzyc odpowiedz gdy zlozone delty sa puste.
         let mut full_text = String::new();
         // State machine: backend (vLLM/parser) wydziela chain-of-thought do
@@ -218,7 +218,7 @@ fn chat_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
                     break;
                 }
             };
-            // Usage-tail (choices: [], usage+perf) — realne liczby z silnika.
+            // Usage-tail (choices: [], usage+perf) - realne liczby z silnika.
             if let Some(u) = chunk.usage.as_ref() {
                 prompt_tokens = u.prompt_tokens;
                 final_completion_tokens = Some(u.completion_tokens);
@@ -320,7 +320,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// FlowInvokeRequest — uniwersalny multimodalny most do flow engine. Zapisuje
+// FlowInvokeRequest - uniwersalny multimodalny most do flow engine. Zapisuje
 // bajty wejść do blob store, buduje FlowEnvelope, woła FlowDispatcher::
 // try_dispatch_streaming i mapuje EnvelopeDelta → FlowInvokeChunk. Zastępuje
 // REST /v1/audio/* dla powierzchni dashboardu (chat audio).
@@ -414,7 +414,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
 
         // Cancel wiązany z subskrypcją: rozłączenie klienta / barge-in anuluje flow.
         let cancel = CancellationToken::new();
-        // §2.5 — the dashboard chat surface. The actor is the session principal
+        // §2.5 - the dashboard chat surface. The actor is the session principal
         // resolved above; an unauthenticated subscription has none, and stamping
         // `system` for it is the honest answer (it can only reach flows the
         // dispatcher's `user_id = None` path allows).
@@ -422,7 +422,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
             Some(uid) => FlowActor::user(uid),
             None => FlowActor::system(),
         };
-        // §2.5 / §3 invariant 1 — the correlation key is MINTED HERE, after
+        // §2.5 / §3 invariant 1 - the correlation key is MINTED HERE, after
         // authorization, and is unique per run. `ctx.correlation_id` is the
         // client-supplied per-connection frame id: two connections both at frame
         // 7 would collide, and a client picks it, so it can never be the key the
@@ -435,12 +435,12 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         );
         meta.session_id = invoke.session_id.clone();
         meta.user_id = actor_id.clone();
-        // Joinable with `request_id` — both are built from the minted key, so
+        // Joinable with `request_id` - both are built from the minted key, so
         // the audit trail and the run share it.
         meta.correlation_id = Some(correlation_key.clone());
         // Same value on the envelope, the way `routing/chat.rs` seeds it: the
         // per-call `llm` audit rows and the agent/vision nodes read it from meta.
-        // The struct field above stays the authority — a node that rewrites meta
+        // The struct field above stays the authority - a node that rewrites meta
         // cannot move the run's audit link.
         envelope.meta.insert(
             "correlation_id".into(),
@@ -452,7 +452,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         // log; the run gets a scope of its own, not the client's session id.
         crate::routing::start_recording(&mut meta, Some(&ctx.state.db), None);
 
-        // flow_id ma priorytet — odpala dokładnie ten flow który user wybrał
+        // flow_id ma priorytet - odpala dokładnie ten flow który user wybrał
         // (np. w trybie audio). Bez niego rozwiązanie przez model/service_type.
         let dispatch = if let Some(fid) = invoke.flow_id {
             fd.dispatch_by_flow_id_streaming(fid, envelope, meta).await
@@ -500,7 +500,7 @@ fn flow_invoke_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscript
         }
 
         let mut stream = exec.stream;
-        // Akumulujemy pelny tekst po stronie serwera (autorytatywne zrodlo) — delty
+        // Akumulujemy pelny tekst po stronie serwera (autorytatywne zrodlo) - delty
         // streamu moga zostac uciete u klienta gdy audio leci dluzej niz tekst.
         let mut full_text = String::new();
         while let Some(item) = stream.next().await {
@@ -671,12 +671,12 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ClusterProbeStreamRequest — streaming probe miedzy nodami klastra.
+// ClusterProbeStreamRequest - streaming probe miedzy nodami klastra.
 // Wysyla "started" → seria "probing_pair"/"result" → "complete" + End z agregatami.
 // =============================================================================
 
 /// Maska advertowana przez peera nie zawsze jest poprawnym IPv4 (czasem pusta).
-/// Gdy nie da sie jej sparsowac, zakladamy /24 — realna osiagalnosc jest i tak
+/// Gdy nie da sie jej sparsowac, zakladamy /24 - realna osiagalnosc jest i tak
 /// potwierdzana udanym connectem podczas probe.
 fn netmask_or_24(advertised: &str) -> String {
     if advertised.parse::<std::net::Ipv4Addr>().is_ok() {
@@ -687,7 +687,7 @@ fn netmask_or_24(advertised: &str) -> String {
 }
 
 /// Buduje liste interfejsow noda dla orkiestracji probe z advertowanych sieci.
-/// Bierze tylko karty UP z adresem IPv4 — tylko po nich da sie probowac.
+/// Bierze tylko karty UP z adresem IPv4 - tylko po nich da sie probowac.
 fn node_interfaces_from_networks(
     node_id: &str,
     nets: &[crate::mesh::peer_store::PeerNetworkInfo],
@@ -723,7 +723,7 @@ async fn run_interface_probe(
 
     const CMD_TIMEOUT_SECS: u64 = 45;
 
-    // 1. Strona serwera — startuje listener, zwraca przydzielony port TCP.
+    // 1. Strona serwera - startuje listener, zwraca przydzielony port TCP.
     let (tcp_port, rdma_port) = if server.node_id == local_id {
         match crate::mesh::bandwidth_probe::start_probe_server(
             &server.ip,
@@ -781,10 +781,10 @@ async fn run_interface_probe(
         }
     };
 
-    // 2. Strona klienta — laczy sie do servera, mierzy i zwraca metryki.
+    // 2. Strona klienta - laczy sie do servera, mierzy i zwraca metryki.
     // `start_probe_client` zwraca Ok nawet gdy ZADEN data-stream sie nie polaczyl
     // (np. brak trasy do `server.ip` mimo wspolnego /24): bandwidth=0,
-    // streams_completed=0. Taki "sukces" to faktyczny brak osiagalnosci — odrzucamy
+    // streams_completed=0. Taki "sukces" to faktyczny brak osiagalnosci - odrzucamy
     // go juz tutaj (None), zeby falszywy wynik nie wygral pary ani nie liczyl sie
     // jako reachable.
     let client_result: Option<(f64, u64, bool)> = if client.node_id == local_id {
@@ -877,7 +877,7 @@ async fn run_interface_probe(
     };
 
     // Gdy klient padl, zdalny serwer probe i tak sam zwalnia listener po wlasnym
-    // SERVER_TIMEOUT (~30s) — `BandwidthProbeCancel` w executorze jest no-opem,
+    // SERVER_TIMEOUT (~30s) - `BandwidthProbeCancel` w executorze jest no-opem,
     // wiec swiadomie go nie wysylamy, by nie generowac bezuzytecznego round-tripu.
     client_result
 }
@@ -1031,7 +1031,7 @@ fn cluster_probe_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
                 let candidates = ranked.get(&key).cloned().unwrap_or_default();
 
                 // Zmierz kazda kandydujaca pare interfejsow, zachowaj najlepsza.
-                // Do puli wynikow trafiaja TYLKO realnie osiagalne pomiary —
+                // Do puli wynikow trafiaja TYLKO realnie osiagalne pomiary -
                 // `run_interface_probe` zwraca None dla no-op (zero strumieni /
                 // zero przeplywu), wiec falszywe "sukcesy" nigdy nie wygraja pary.
                 let mut best: Option<cluster_probe::PairProbeResult> = None;
@@ -1071,7 +1071,7 @@ fn cluster_probe_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
 
                 // Result chunk z wygrywajacym interfejsem. Gdy para nie ma ZADNEGO
                 // osiagalnego linku (brak kandydatow w tym samym subnecie ALBO
-                // wszystkie probe padly), wpisz jawny nieosiagalny wynik do puli —
+                // wszystkie probe padly), wpisz jawny nieosiagalny wynik do puli -
                 // inaczej `optimal_assignment` nie wie o tej parze i raportuje
                 // "optimal" mimo dziury w topologii.
                 let (success, latency_ms, bandwidth_mbps, interface_type, message) = match &best {
@@ -1234,7 +1234,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// SubscribeResumeRequest — verify token, replay z recorder buffer, end.
+// SubscribeResumeRequest - verify token, replay z recorder buffer, end.
 // =============================================================================
 
 fn subscribe_resume_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscription>) {
@@ -1268,7 +1268,7 @@ fn subscribe_resume_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
         };
 
         // P0 FIX: token musi byc zwiazany z user_id caller'a. Anonymous nie ma
-        // resume capability w ogole — Anonymous nie moze otrzymac tokenu od
+        // resume capability w ogole - Anonymous nie moze otrzymac tokenu od
         // wystawiciela (nie ma user_id), wiec verify zawsze padnie.
         let caller_user_id = match &ctx.session {
             SessionAuth::UserSession { user_id, .. } => *user_id,
@@ -1317,7 +1317,7 @@ fn subscribe_resume_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
                 return;
             }
             Err(ResumeError::UserMismatch) => {
-                // P0 FIX: kluczowy check — token nalezy do innego usera, replay attack.
+                // P0 FIX: kluczowy check - token nalezy do innego usera, replay attack.
                 let _ = push_end(
                     &sub,
                     Some(MessageBody::SubscribeResumeAck {
@@ -1329,11 +1329,11 @@ fn subscribe_resume_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             }
         };
 
-        // Od tego miejsca replay moze wyslac tysiace ramek z recordera — kazde
+        // Od tego miejsca replay moze wyslac tysiace ramek z recordera - kazde
         // wyjscie musi domknac strumien, zeby klient nie czekal w nieskonczonosc.
         let guard = StreamEndGuard::new(Arc::clone(&sub));
 
-        // Token ok — emit ack jako pierwszy chunk, potem replay.
+        // Token ok - emit ack jako pierwszy chunk, potem replay.
         if push_chunk_async(
             &sub,
             MessageBody::SubscribeResumeAck {
@@ -1349,7 +1349,7 @@ fn subscribe_resume_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
 
         // Pobierz frame'y z recorder buffer (tylko jesli recorder zainicjalizowany).
         if let Some(rec) = recorder::global() {
-            // Token zawiera last_sequence ktore klient widzial — replay zaczyna sie
+            // Token zawiera last_sequence ktore klient widzial - replay zaczyna sie
             // od first frame z id > last_sequence (uproszczenie: traktujemy
             // sequence == row id, ostateczna mapa po dopiacych test e2e).
             let target_correlation = token.subscription_id as u64;
@@ -1379,7 +1379,7 @@ fn subscribe_resume_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subs
             }
         }
 
-        // Koniec replay — klient teraz live.
+        // Koniec replay - klient teraz live.
         guard.finish(None).await;
     });
 }
@@ -1393,7 +1393,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// DeploymentLogStream — real-time log tail + phase/progress events.
+// DeploymentLogStream - real-time log tail + phase/progress events.
 // =============================================================================
 // Frontend subscribes przez ApiBinary.subscribe('deploymentLogStreamRequest',
 // { deployId, replayTail: true }). Handler:
@@ -1422,11 +1422,11 @@ fn deployment_log_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc
 
     let db = ctx.state.db.clone();
     tokio::spawn(async move {
-        // Kazde wyjscie z tego tasku musi domknac strumien — bez ramki terminalnej
+        // Kazde wyjscie z tego tasku musi domknac strumien - bez ramki terminalnej
         // okno logow w GUI zostaje otwarte i wyglada na zawieszone.
         let guard = StreamEndGuard::new(Arc::clone(&sub));
 
-        // Replay historycznych linii — najpierw z deployments po slug,
+        // Replay historycznych linii - najpierw z deployments po slug,
         // fallback do legacy `deployments` jesli rekord nie istnieje w v2.
         if replay_tail {
             if let Ok(Some(v2)) = crate::services_repo::deployments::get_by_slug(&db, &deploy_id) {
@@ -1486,7 +1486,7 @@ fn deployment_log_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc
         let mut rx = match crate::deploy::log_bus::subscribe(&deploy_id) {
             Some(r) => r,
             None => {
-                // Kanał już zamknięty — deployment albo skończony albo nie istnieje.
+                // Kanał już zamknięty - deployment albo skończony albo nie istnieje.
                 // Rolę fallback pełni replay powyżej; guard domyka strumień.
                 return;
             }
@@ -1541,7 +1541,7 @@ fn deployment_log_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc
                     return;
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    // Subscriber za wolny — skip.
+                    // Subscriber za wolny - skip.
                     continue;
                 }
             }
@@ -1558,12 +1558,12 @@ inventory::submit! {
 }
 
 // =============================================================================
-// BenchmarkRunStream — live progres runu Benchmark Studio.
+// BenchmarkRunStream - live progres runu Benchmark Studio.
 // =============================================================================
 // Front subskrybuje przez ApiBinary.subscribe('benchmarkRunStreamRequest',
 // { runId }). Reużywamy tę samą szynę (log_bus) co deployment: StartRun emituje
 // BusMessage::Line/End pod kluczem = run_id. Handler mapuje je na
-// BenchmarkBody(RunStreamChunk/RunStreamEnd). Brak replayu z DB — postęp jest
+// BenchmarkBody(RunStreamChunk/RunStreamEnd). Brak replayu z DB - postęp jest
 // best-effort live; ostateczne wyniki front pobiera przez RunResults/RunStatus.
 
 fn benchmark_run_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<Subscription>) {
@@ -1579,7 +1579,7 @@ fn benchmark_run_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
 
     // Same app gate as the request handlers (enabled instance + `benchmark.read`
     // in the permission matrix), and the run must belong to the caller's org
-    // (IDOR guard — otherwise any signed-in user knowing a run_id could watch
+    // (IDOR guard - otherwise any signed-in user knowing a run_id could watch
     // someone else's progress). The gate also hands back the instance database
     // the run was written to.
     let Ok((org, pool)) = super::benchmark::require_read(&ctx) else {
@@ -1596,13 +1596,13 @@ fn benchmark_run_stream_handler(req: MessageBody, ctx: HandlerContext, sub: Arc<
     }
 
     tokio::spawn(async move {
-        // Ramka terminalna na kazdej sciezce wyjscia — inaczej panel benchmarku
+        // Ramka terminalna na kazdej sciezce wyjscia - inaczej panel benchmarku
         // zostaje w stanie "trwa" po cichej smierci tasku.
         let guard = StreamEndGuard::new(Arc::clone(&sub));
         let mut rx = match crate::deploy::log_bus::subscribe(&run_id) {
             Some(r) => r,
             None => {
-                // Kanał zamknięty — run już skończony (albo nie istnieje). Front
+                // Kanał zamknięty - run już skończony (albo nie istnieje). Front
                 // rekoncyliuje stan przez RunStatus/RunResults.
                 return;
             }
@@ -1665,7 +1665,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ProjectStudioIngestStream — live progress of a Project Studio ingest job.
+// ProjectStudioIngestStream - live progress of a Project Studio ingest job.
 // =============================================================================
 // The frontend subscribes via ApiBinary.subscribe('projectStudioIngestStreamRequest',
 // { projectId, jobId }). log_bus is reused: ingest::start_job emits
@@ -1722,7 +1722,7 @@ fn project_studio_ingest_stream_handler(
         let mut rx = match crate::deploy::log_bus::subscribe(&job_id) {
             Some(r) => r,
             None => {
-                // Channel closed — the job already finished. The frontend
+                // Channel closed - the job already finished. The frontend
                 // reconciles state via IngestStatusRequest.
                 return;
             }
@@ -1812,7 +1812,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ProjectStudioArchiveStream — live progress of a project export or import.
+// ProjectStudioArchiveStream - live progress of a project export or import.
 // =============================================================================
 // The frontend subscribes via ApiBinary.subscribe('projectStudioArchiveStreamRequest',
 // { jobId }). Authorization is the job's OWNER, not a project role: an import
@@ -1858,7 +1858,7 @@ fn project_studio_archive_stream_handler(
         let mut rx = match crate::deploy::log_bus::subscribe(&job_id) {
             Some(rx) => rx,
             None => {
-                // Channel closed — the job already finished; the frontend
+                // Channel closed - the job already finished; the frontend
                 // reconciles through the status request.
                 return;
             }
@@ -1882,7 +1882,7 @@ fn project_studio_archive_stream_handler(
                         progress_pct: line.progress_pct,
                         ts_ms: line.ts_ms,
                     };
-                    // Backpressure instead of try_send — a burst of archive
+                    // Backpressure instead of try_send - a burst of archive
                     // progress lines must not drop the stream.
                     if push_chunk_async(&sub, MessageBody::ProjectStudioBody(chunk))
                         .await
@@ -1929,18 +1929,18 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ProjectStudioChatStream — project chat turn over the shared RAG shell.
+// ProjectStudioChatStream - project chat turn over the shared RAG shell.
 // =============================================================================
 // The frontend subscribes via ApiBinary.subscribe('projectStudioChatStreamRequest',
 // { projectId, chatId, message }). One turn: persist the user message, run the
 // seeded `core:rag-query` shell by id (trigger -> loop -> rag_finalize ->
-// conversation_history -> llm -> output) — the SAME graph the RAG addon asks,
+// conversation_history -> llm -> output) - the SAME graph the RAG addon asks,
 // with NO project_knowledge node: retrieval happens inside the loop against the
 // vector scope minted below. Forward tokens as ChatStreamChunk{kind:"token"},
 // emit ONE ChatStreamChunk{kind:"citations"} from the final envelope's rag_citations,
 // persist the assistant reply (content + citations_json) and finish with
 // ChatStreamEnd{message_id}. Dropping the subscription cancels the generation
-// (push failure fires the flow's cancel token — same contract as FlowInvoke).
+// (push failure fires the flow's cancel token - same contract as FlowInvoke).
 
 /// What a project chat turn runs on: the project's search flow and the model
 /// its agents use when they name none. Both come from the project's settings
@@ -1977,71 +1977,6 @@ fn chat_status(
         }
         _ => None,
     }
-}
-
-fn project_chat_target(project_id: &str) -> Option<(String, Option<String>)> {
-    use crate::project_studio::rag_settings::{self, RagFlowKind};
-    let pool = crate::project_studio::project_db::open(project_id).ok()?;
-    Some((
-        rag_settings::flow_id(&pool, RagFlowKind::Search),
-        rag_settings::project_model(&pool),
-    ))
-}
-
-/// Builds the envelope for ONE project chat turn. Everything here is an entry
-/// point stamp — a fact about who is asking and in what shape the answer must
-/// come back — never a decision the flow itself is allowed to make.
-///
-/// `graph_enabled` is deliberately ABSENT. The shared key means ON when missing
-/// (`rag_graphrag::META_GRAPH_ENABLED`), so leaving it out hands the decision to
-/// the caller and to the retrieval nodes, which resolve the project's own graph
-/// collection under the scope the handler mints. Stamping `false` here made a
-/// project graph unreadable from chat the moment `graph_extract` started writing
-/// one: both graph adapters short-circuit on the flag, and no configuration
-/// could reopen them. Deriving a value from the collection's existence would
-/// only duplicate — one turn earlier, and able to go stale — the check the read
-/// path already makes: `entry_get` is non-creating, so a project with no graph
-/// pays one registry lookup that finds nothing and the hop degrades to the plain
-/// vector context without a single model call.
-fn project_chat_envelope(
-    message: String,
-    project_id: &str,
-    session_id: &str,
-    project_model: Option<String>,
-) -> crate::flow_engine::envelope::FlowEnvelope {
-    use crate::flow_engine::envelope::{FlowEnvelope, FlowValue};
-
-    let mut envelope = FlowEnvelope::empty();
-    envelope.payload = FlowValue::Text(message);
-    envelope.meta.insert(
-        "project_id".into(),
-        serde_json::Value::String(project_id.to_string()),
-    );
-    envelope.meta.insert(
-        "session_id".into(),
-        serde_json::Value::String(session_id.to_string()),
-    );
-    // The project model travels in a DEDICATED meta entry, not in `model`:
-    // routing seeds `model` with the flow's own published name, and an agent
-    // must never dispatch the flow to itself. Left out when the project names
-    // no model, so the flow's own alias fallback decides.
-    if let Some(model) = project_model {
-        envelope.meta.insert(
-            crate::db::seed::PROJECT_MODEL_META.into(),
-            serde_json::Value::String(model),
-        );
-    }
-    // Terminal shape: the chat streams, so the shell's output node must not
-    // rewrite the answer into the addon's `{answer, citations}` JSON. The
-    // stamp belongs to the entry point (never to the model's content), same
-    // rule as the vector scope minted by the handler.
-    envelope.meta.insert(
-        crate::flow_engine::node_adapters::output::OUTPUT_MODE_META.into(),
-        serde_json::Value::String(
-            crate::flow_engine::node_adapters::output::OUTPUT_MODE_STREAM.into(),
-        ),
-    );
-    envelope
 }
 
 fn project_studio_chat_stream_handler(
@@ -2131,7 +2066,9 @@ fn project_studio_chat_stream_handler(
     };
     let caller_id = org.user_id.clone();
     let org_id = org.org_id.clone();
-    let Some((search_flow_id, project_model)) = project_chat_target(&project_id) else {
+    let Some((search_flow_id, project_model)) =
+        crate::project_studio::rag_settings::search_target(&project_id)
+    else {
         end_error(&sub, &chat_id, "project settings are unavailable".into());
         return;
     };
@@ -2184,14 +2121,19 @@ fn project_studio_chat_stream_handler(
         }
         let _ = crate::project_studio::repository::touch_chat(&project_id, &chat_id, &caller_id);
 
-        let mut envelope = project_chat_envelope(message, &project_id, &chat.session_id, project_model);
+        let mut envelope = crate::project_studio::rag_settings::search_envelope(
+            message,
+            &project_id,
+            Some(&chat.session_id),
+            project_model,
+        );
 
         // Cancel bound to the subscription: a dropped/unsubscribed client
         // aborts the flow (push failure below fires this token).
         let cancel = CancellationToken::new();
-        // §2.5 — project chat. Membership was verified before this point, so
+        // §2.5 - project chat. Membership was verified before this point, so
         // `caller_id` is an authorized user, not a claim from the request.
-        // §3 invariant 1 — minted after the membership check, unique per run.
+        // §3 invariant 1 - minted after the membership check, unique per run.
         // `ctx.correlation_id` is the client's per-connection frame id and
         // collides across connections, so it cannot be the audit join key.
         let correlation_key = uuid::Uuid::new_v4().to_string();
@@ -2210,7 +2152,7 @@ fn project_studio_chat_stream_handler(
         meta.user_role = user_role;
         meta.org_id = Some(org_id);
         // Scope przestrzeni wektorowej projektu. Mintowany TUTAJ, czyli PO
-        // sprawdzeniu czlonkostwa i po `get_chat` filtrowanym po user_id — nigdy z
+        // sprawdzeniu czlonkostwa i po `get_chat` filtrowanym po user_id - nigdy z
         // wiadomosci modelu. Wzorzec `ps_generation`: to, na czym flow pracuje, ma
         // byc wiazaniem serwera, a nie parametrem, ktory da sie przekierowac.
         meta.addon_id = Some(crate::project_studio::ingest::vector_scope(&project_id));
@@ -2336,20 +2278,9 @@ fn project_studio_chat_stream_handler(
                 Err(_) => continue,
             }
         };
-        let (given, unconfirmed_notice, question, rejected, repaired, flow_error) = match outcome {
-            Ok(outcome) => {
-                let meta = &outcome.final_envelope.meta;
-                let text = |key: &str| meta.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
-                (
-                    meta.get("rag_citations").cloned(),
-                    text(crate::project_studio::citations::UNCONFIRMED_NOTICE_META),
-                    text(crate::flow_engine::node_adapters::rag_multihop::META_ORIGINAL_QUESTION),
-                    text(crate::flow_engine::node_adapters::rag_multihop::META_ANSWER_REJECTED),
-                    text(crate::flow_engine::node_adapters::rag_multihop::META_ANSWER_REPAIRED),
-                    outcome.error,
-                )
-            }
-            // The outcome channel dropped — the flow died without reporting.
+        let (final_meta, flow_error) = match outcome {
+            Ok(outcome) => (outcome.final_envelope.meta, outcome.error),
+            // The outcome channel dropped - the flow died without reporting.
             // Don't persist the partial full_text as a successful reply.
             Err(_) => {
                 end_error(&sub, &chat_id, "flow execution failed".into());
@@ -2368,40 +2299,15 @@ fn project_studio_chat_stream_handler(
 
         // Persist the assistant reply (content + citations, so
         // ChatHistoryResponse rebuilds the sources panel) BEFORE pushing the
-        // citations chunk: a failed push must not lose the reply — the
+        // citations chunk: a failed push must not lose the reply - the
         // message_id travels in ChatStreamEnd, and even if that push fails
         // too the reply survives in the history.
         let db_persist = db.clone();
         let session_for_persist = chat.session_id.clone();
-        // Every footnote is checked against the fragments the model was given
-        // before the answer is stored; the stored sources are the cited ones.
-        // After a rejected answer the flow wrote a second one from fresh
-        // fragments; that one is what the reader keeps, not the streamed text.
-        let answer = if repaired.is_empty() { &full_text } else { &repaired };
-        let settled = crate::project_studio::citations::settle(answer, given.as_ref());
-        // A figure may come from any fragment the model was given or from the
-        // question itself; one that stands in neither was made up.
-        let mut sources: Vec<&str> = given
-            .as_ref()
-            .and_then(|v| v.as_array())
-            .map(|fragments| fragments.iter().filter_map(|f| f.get("text")?.as_str()).collect())
-            .unwrap_or_default();
-        sources.push(&question);
-        let settled =
-            crate::project_studio::citations::confirm_figures(settled, &unconfirmed_notice, &sources);
-        // The search flow's verifier read the answer against the fragments it
-        // cites and rejected it. The flow's notice decides what the reader gets:
-        // the answer under a warning (the notice quotes it, so its sources stay)
-        // or the reason alone.
-        const ANSWER_PLACEHOLDER: &str = "{answer}";
-        let settled = if rejected.is_empty() {
-            settled
-        } else {
-            crate::project_studio::citations::Settled {
-                citations: settled.citations.filter(|_| rejected.contains(ANSWER_PLACEHOLDER)),
-                text: rejected.replace(ANSWER_PLACEHOLDER, &settled.text),
-            }
-        };
+        // The stored answer is the settled one: footnotes checked against the
+        // fragments the model was given, figures confirmed, the verifier's
+        // verdict applied.
+        let settled = crate::project_studio::citations::finish_answer(&full_text, &final_meta);
         let corrected = (settled.text != full_text).then(|| settled.text.clone());
         let citations_json = settled.citations.map(|v| v.to_string());
         let assistant_text = settled.text;
@@ -2475,11 +2381,11 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ProjectStudioRunAutoStream — live view of an automated run (F3, T10).
+// ProjectStudioRunAutoStream - live view of an automated run (F3, T10).
 // =============================================================================
 // `auto_runs` emits one log_bus line per poll delta under key = run_id; this
 // handler turns those markers into wire chunks by re-reading the row the marker
-// names. Polling RunAutoGetRequest stays the source of truth — a subscriber
+// names. Polling RunAutoGetRequest stays the source of truth - a subscriber
 // that joins late simply starts from the next delta.
 
 /// Shared IDOR guard of the Project Studio stream handlers: read permission,
@@ -2584,7 +2490,7 @@ fn project_studio_run_auto_stream_handler(
         let mut rx = match crate::deploy::log_bus::subscribe(&run_id) {
             Some(rx) => rx,
             None => {
-                // No live watcher — the run already settled. The frontend
+                // No live watcher - the run already settled. The frontend
                 // reconciles via RunAutoGetRequest.
                 let _ = push_end(&sub, None);
                 return;
@@ -2711,7 +2617,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ProjectStudioTryRunStream — ephemeral single-case execution (F3, T03).
+// ProjectStudioTryRunStream - ephemeral single-case execution (F3, T03).
 // =============================================================================
 // Nothing is persisted: no run row, no items, no artifacts. The execution lives
 // in the try-run registry (client-minted `try_id`, owner-scoped cancel, 5 min
@@ -2771,7 +2677,7 @@ fn project_studio_try_run_stream_handler(
         );
     };
 
-    // `try_id` is client-minted and becomes a registry key — bound the charset
+    // `try_id` is client-minted and becomes a registry key - bound the charset
     // like `upload_id` so it can never be abused as a path or a wildcard.
     if try_id.is_empty()
         || try_id.len() > 128
@@ -2865,7 +2771,7 @@ fn project_studio_try_run_stream_handler(
                 &sub,
                 &try_id,
                 format!(
-                    "environment '{}' now resolves to a private address — it was approved as \
+                    "environment '{}' now resolves to a private address - it was approved as \
                      a public target, so the try run was refused",
                     environment.name
                 ),
@@ -2924,7 +2830,7 @@ fn project_studio_try_run_stream_handler(
             end_error(
                 &sub,
                 &try_id,
-                "running a build profile requires a per-run sandbox (planned) — the case \
+                "running a build profile requires a per-run sandbox (planned) - the case \
                  was not executed"
                     .into(),
             );
@@ -3090,7 +2996,7 @@ fn project_studio_try_run_stream_handler(
                 .await
                 .is_err()
             {
-                // The client is gone — stop the execution instead of paying for
+                // The client is gone - stop the execution instead of paying for
                 // a run nobody will read.
                 auto_runs::cancel_try_run(&try_id, &user_id);
                 break;
@@ -3139,15 +3045,15 @@ inventory::submit! {
 }
 
 // =============================================================================
-// ProjectStudioCodeAssistStream — AI assist for the code editor (F3, T03).
+// ProjectStudioCodeAssistStream - AI assist for the code editor (F3, T03).
 // =============================================================================
 // Routed through the project's `generator_<kind>` agent (its model + system
 // prompt) over the platform flow gateway, so the turn lands in the compliance
-// AI-event trail exactly like the batch generator — never a raw chat
+// AI-event trail exactly like the batch generator - never a raw chat
 // completion.
 //
 // The dispatch resolves the USER-DEFINED flow for `{model}:chat`, so whatever
-// blocks that flow carries (tools, memory, RAG) run for this turn too — this is
+// blocks that flow carries (tools, memory, RAG) run for this turn too - this is
 // not a tool-free path. Only the final text is used (the proposal), so a tool
 // call cannot change what the editor inserts, but a flow with side-effecting
 // tools would execute them. A dedicated system flow (the `core:rag-query`
@@ -3283,8 +3189,8 @@ fn project_studio_code_assist_stream_handler(
             .insert("agent_id".into(), serde_json::Value::String(agent.agent_id));
 
         let cancel = CancellationToken::new();
-        // §2.5 — Code Studio assist.
-        // §3 invariant 1 — minted after authorization, unique per run (see the
+        // §2.5 - Code Studio assist.
+        // §3 invariant 1 - minted after authorization, unique per run (see the
         // dashboard chat entry point for why the frame id cannot serve here).
         let correlation_key = uuid::Uuid::new_v4().to_string();
         envelope.meta.insert(
@@ -3405,12 +3311,12 @@ inventory::submit! {
 }
 
 // =============================================================================
-// Code Studio streams (§12.2) — session timeline, terminal grid, index.
+// Code Studio streams (§12.2) - session timeline, terminal grid, index.
 // =============================================================================
 // Three subscriptions with one contract: the CLIENT holds the cursor and the
-// server resumes from it — `after_seq` walks the event log, `after_revision`
+// server resumes from it - `after_seq` walks the event log, `after_revision`
 // walks the VT grid. Neither stream keeps a ring buffer of the last N frames,
-// and that is deliberate: the event log IS the durable buffer (§13.3 — events
+// and that is deliberate: the event log IS the durable buffer (§13.3 - events
 // are the source of truth, the status columns are a projection), and the VT
 // grid tags every row with the revision at which it last changed. A ring buffer
 // next to either would be a second, weaker copy that can fall behind and then
@@ -3418,7 +3324,7 @@ inventory::submit! {
 //
 // Backpressure is the credit window of the subscription channel: every frame
 // leaves through `push_chunk_async`, which AWAITS a free slot, so the producer
-// — the loop reading the log or the grid — blocks with a slow browser instead
+// - the loop reading the log or the grid - blocks with a slow browser instead
 // of growing an unbounded queue. What does not fit into a frame is not buffered
 // either: an event body over the budget travels as the artifact reference it
 // already has (§12.2, §13.2), never as a truncated copy that would look whole.
@@ -3446,26 +3352,26 @@ use crate::mesh::iroh_manager::IrohMeshManager;
 use tentaflow_protocol::code_studio::{CodeStudioPayload, TerminalCellRow, TerminalCursorInfo};
 
 /// The session was closed or interrupted; its timeline is final. It is the hub
-/// reason too — a stream close travelling over the mesh and the end of a local
+/// reason too - a stream close travelling over the mesh and the end of a local
 /// subscription are the same event and must not carry two different words.
 const CS_END_SESSION_CLOSED: &str = mesh_stream::REASON_SESSION_CLOSED;
 /// Uniform denial: a non-member must not be able to tell a missing workspace
 /// from someone else's, and a session from someone else's session.
 const CS_END_NOT_FOUND: &str = "not_found";
 /// Membership, `code_studio.read` or session ownership went away mid-stream.
-/// Also travels over the mesh as a stream close reason — one definition, so the
+/// Also travels over the mesh as a stream close reason - one definition, so the
 /// owner node and the browser cannot name the same event differently.
 pub(crate) const CS_END_PERMISSION_REVOKED: &str = mesh_stream::REASON_PERMISSION_REVOKED;
 /// The workspace belongs to another node and THIS stream has no remote path:
 /// the index stream, whose progress channel nobody publishes to the mesh hub,
 /// or a workspace that moved to another node while a local stream was open.
-/// The session timeline and the terminal do not end here — they pull from the
+/// The session timeline and the terminal do not end here - they pull from the
 /// owner node (§12.2).
 const CS_END_NOT_LOCAL: &str = "workspace_not_local";
 /// The owner node did not serve the stream: the mesh is not running on this
 /// node, the peer is not trusted, it did not answer, or it holds no such
 /// stream. All four are availability, never a verdict about the session
-/// (§3.5), so the UI may retry — reporting `session_closed` here would be a
+/// (§3.5), so the UI may retry - reporting `session_closed` here would be a
 /// lie about somebody's unfinished work.
 const CS_END_OWNER_UNREACHABLE: &str = "owner_unreachable";
 /// A frame from the owner node spent the stream's inline budget and travels as
@@ -3490,7 +3396,7 @@ pub(crate) const CS_END_INTERNAL: &str = "internal_error";
 const CS_EVENT_PAGE: usize = 256;
 
 /// How long a REMOTE timeline waits after an empty batch. The local timeline
-/// has no interval at all — its writer announces (`events::subscribe`) — but a
+/// has no interval at all - its writer announces (`events::subscribe`) - but a
 /// mesh pull cannot be woken from the other node, so an idle remote session
 /// costs one round trip at this cadence and no more.
 const CS_SESSION_POLL: std::time::Duration = std::time::Duration::from_millis(250);
@@ -3512,7 +3418,7 @@ const CS_MAX_EVENT_PAYLOAD_BYTES: usize = 16 * 1024;
 /// not a memory read, so sampling it at the local grid's 16 ms would cost some
 /// sixty requests a second per open shell that nobody is typing into. §22
 /// allows 250 ms p95 for a remote keystroke echo, and a batch that carried
-/// frames is followed immediately — this interval only bounds the wait when
+/// frames is followed immediately - this interval only bounds the wait when
 /// there was nothing to fetch.
 const CS_REMOTE_TERMINAL_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
@@ -3525,7 +3431,7 @@ const CS_PULL_CREDITS: u32 = mesh_stream::DEFAULT_WINDOW;
 const CS_PULL_TIMEOUT_SECS: u64 = 15;
 
 /// Hub id of a session's timeline. The owner node publishes under exactly this
-/// id — the pair of ids below is the whole naming contract between the node
+/// id - the pair of ids below is the whole naming contract between the node
 /// that produces the frames and the node that shows them.
 const CS_STREAM_TIMELINE: &str = "timeline";
 
@@ -3554,8 +3460,8 @@ static CODE_STUDIO_TERMINALS: std::sync::OnceLock<
 /// the workspace `tmp/` directory: a record of a running shell is runtime state
 /// of this node and must not be synced.
 ///
-/// This is the ONE holder for the process. Whatever opens a pseudo terminal —
-/// `dispatch::code_studio::workspace_runtime` — has to take its registry from
+/// This is the ONE holder for the process. Whatever opens a pseudo terminal -
+/// `dispatch::code_studio::workspace_runtime` - has to take its registry from
 /// here rather than construct its own, or the stream below would poll a grid no
 /// shell ever writes to.
 pub fn code_studio_terminal_registry(workspace_id: &str) -> anyhow::Result<Arc<TerminalRegistry>> {
@@ -3599,12 +3505,12 @@ enum CodeStudioStreamTarget {
 
 /// Workspace half of the gate: permission, org, membership.
 ///
-/// Says nothing about WHERE the workspace runs — the callers below decide what
+/// Says nothing about WHERE the workspace runs - the callers below decide what
 /// a foreign owner node means for their stream, because one of them pulls from
 /// it and the others cannot.
 ///
 /// Permissions are re-read from the database rather than taken from the
-/// connection's snapshot — a stream outlives the request that opened it, so the
+/// connection's snapshot - a stream outlives the request that opened it, so the
 /// snapshot would keep a revoked grant alive for as long as the socket lives.
 fn code_studio_workspace_gate(
     db: &crate::db::DbPool,
@@ -3639,8 +3545,8 @@ fn code_studio_workspace_gate(
 
 /// Workspace half of the gate as the MESH path runs it.
 ///
-/// Identical to what a browser attached to this node passes through — the same
-/// permission, the same org, the same membership, re-read from the database —
+/// Identical to what a browser attached to this node passes through - the same
+/// permission, the same org, the same membership, re-read from the database -
 /// plus the rule that this node must actually own the workspace. A workspace
 /// that runs elsewhere yields the uniform `not_found`: the caller read a stale
 /// registry row, and telling it more would let it map where workspaces live.
@@ -3659,7 +3565,7 @@ pub(crate) fn code_studio_authorize_stream_read(
 }
 
 /// The full gate for a SESSION stream: the workspace half plus the one check
-/// only the owner node can make, because only it holds the row — the session
+/// only the owner node can make, because only it holds the row - the session
 /// belongs to this person and to nobody else (§5.3, §25.4).
 pub(crate) fn code_studio_authorize_stream(
     db: &crate::db::DbPool,
@@ -3772,8 +3678,8 @@ impl CodeStudioStreamGate {
 
     /// Re-check a REMOTE stream from this node's side: the person may still
     /// read this workspace and it still runs where the stream is being pulled
-    /// from. The session itself is the owner node's business — it holds the row
-    /// — and is re-checked there.
+    /// from. The session itself is the owner node's business - it holds the row
+    /// - and is re-checked there.
     async fn check_remote_owner(&self, owner_node_id: &str) -> Result<(), &'static str> {
         let (db, user, org, workspace, owner) = (
             self.db.clone(),
@@ -3808,7 +3714,7 @@ async fn code_studio_end(sub: &Arc<Subscription>, frame: CodeStudioPayload) {
 // -----------------------------------------------------------------------------
 //
 // There is ONE producer per stream and it is the same source the local
-// subscription reads: the event log for a timeline (§3 — the coordinator is the
+// subscription reads: the event log for a timeline (§3 - the coordinator is the
 // only writer of `session_events`), the VT grid for a terminal (§7.9), the
 // indexer's progress channel for the index. Nothing here is a second copy of
 // the state; a producer encodes exactly the `CodeStudioPayload` frames the
@@ -3816,8 +3722,8 @@ async fn code_studio_end(sub: &Arc<Subscription>, frame: CodeStudioPayload) {
 // unchanged.
 //
 // A producer also owns the stream's LIFETIME. It re-runs the whole access gate
-// every `CS_REVALIDATE_EVERY` against the database — not against anything
-// captured when the stream opened — and closes with a stated reason when the
+// every `CS_REVALIDATE_EVERY` against the database - not against anything
+// captured when the stream opened - and closes with a stated reason when the
 // membership, the role, the permission or the session ends. That is the half of
 // §12.2 a per-call check cannot cover: nobody pulls a stream they have stopped
 // being allowed to read, so a stream nobody pulls would otherwise sit there
@@ -3896,7 +3802,7 @@ impl mesh_stream::SnapshotSource for CodeStudioTerminalSnapshot {
 /// Called from the mesh receive path (`remote_proxy::open_owner_stream`) after
 /// the assertion verified. Everything authorization-shaped happens HERE, on the
 /// node that holds the data, exactly as it does for a browser attached to this
-/// node — the assertion transported an identity, it granted nothing.
+/// node - the assertion transported an identity, it granted nothing.
 pub(crate) async fn code_studio_open_owner_stream(
     state: &Arc<crate::dispatch::AppState>,
     verified: &crate::code_studio::assertion::VerifiedAssertion,
@@ -4005,7 +3911,7 @@ async fn code_studio_finish_owner_stream(
     code_studio_retire(handle).await;
 }
 
-/// The stream ended without this producer deciding it — a trust revocation, a
+/// The stream ended without this producer deciding it - a trust revocation, a
 /// session close, or a reconnect that opened a newer generation. The reason is
 /// already recorded, so all that is left is to keep the record readable for a
 /// moment and then drop the buffers. A generation that is no longer the current
@@ -4065,7 +3971,7 @@ impl CodeStudioTimelineWaiter {
     async fn wait(&mut self, cursor: i64) {
         let announced = self.signal.announced();
         if announced > cursor && self.settled_for != announced {
-            // Announced but not visible yet — one re-read, not a poll: a
+            // Announced but not visible yet - one re-read, not a poll: a
             // transaction that rolls back leaves `settled_for` equal to the
             // watermark and the next wait goes back to sleeping.
             self.settled_for = announced;
@@ -4110,7 +4016,7 @@ async fn code_studio_timeline_page(
 }
 
 /// Owner-side timeline producer. Same log, same cursor rule and same frames as
-/// the local subscription — the only difference is where the frame is written.
+/// the local subscription - the only difference is where the frame is written.
 async fn code_studio_timeline_producer(
     handle: mesh_stream::StreamHandle,
     gate: CodeStudioStreamGate,
@@ -4283,7 +4189,7 @@ async fn code_studio_terminal_producer(
     }
 }
 
-/// Owner-side index producer, fed by the indexer's own progress channel — the
+/// Owner-side index producer, fed by the indexer's own progress channel - the
 /// same subscription the local stream uses, so a job publishes once and both
 /// readers see it.
 async fn code_studio_index_producer(
@@ -4399,7 +4305,7 @@ impl CodeStudioRemoteStream {
 /// The hub's sequence numbers and the protocol's own `seq`/`revision` are
 /// different spaces (§12.2): the hub cursor deduplicates the TRANSPORT, this
 /// deduplicates what the browser asked to resume from. A snapshot is compared
-/// for equality, not order, exactly as the local terminal path does — a
+/// for equality, not order, exactly as the local terminal path does - a
 /// snapshot at the revision the client holds is the screen it already shows.
 fn code_studio_remote_frame_is_new(frame: &CodeStudioPayload, after: u64) -> bool {
     match frame {
@@ -4442,7 +4348,7 @@ fn code_studio_stream_error_reason(error: &mesh_stream::StreamError) -> String {
 /// and, when the stream is over, the reason to end it with.
 ///
 /// The frames travel as the CBOR of the same `CodeStudioPayload` the local
-/// path emits — one encoding for the whole system, the one `remote_proxy`
+/// path emits - one encoding for the whole system, the one `remote_proxy`
 /// already uses for forwarded requests. Frames decoded before a bad one are
 /// kept: they were produced and paid for, and dropping them would lose output
 /// the client cannot ask for again.
@@ -4489,7 +4395,7 @@ fn code_studio_decode_batch(
 /// The dashboard node has no decision logic (§3): it pulls frames, keeps
 /// checking that this person may still read this workspace, and pushes what it
 /// receives into the local subscription. The frames travel as the CBOR of the
-/// same `CodeStudioPayload` the local path emits — one encoding for the whole
+/// same `CodeStudioPayload` the local path emits - one encoding for the whole
 /// system, the one `remote_proxy` already uses for forwarded requests.
 ///
 /// Returns the reason to end the subscription with, or `None` when the browser
@@ -4615,11 +4521,11 @@ fn code_studio_event_payload_json(event: &crate::code_studio::events::StoredEven
 /// Packs one cell's colours and style into the single word `TerminalCellRow`
 /// carries per character:
 ///
-/// * bits 0..7 — style flags, the exact bit layout of `terminal::attrs`
-/// * bits 8..15 — foreground colour index
-/// * bits 16..23 — background colour index
-/// * bit 24 — the foreground is set (clear means the theme's default)
-/// * bit 25 — the background is set
+/// * bits 0..7 - style flags, the exact bit layout of `terminal::attrs`
+/// * bits 8..15 - foreground colour index
+/// * bits 16..23 - background colour index
+/// * bit 24 - the foreground is set (clear means the theme's default)
+/// * bit 25 - the background is set
 ///
 /// A true-colour sequence is quantised to the xterm-256 palette. Two colours
 /// plus the flags do not fit in 32 bits any other way, and one word per
@@ -4646,7 +4552,7 @@ fn code_studio_color_index(color: Color) -> Option<u8> {
 }
 
 /// Nearest xterm-256 entry: the 6×6×6 colour cube or the 24-step grey ramp,
-/// whichever is closer. The ramp matters — a neutral grey run through the cube
+/// whichever is closer. The ramp matters - a neutral grey run through the cube
 /// alone would visibly band.
 fn code_studio_quantize_rgb(r: u8, g: u8, b: u8) -> u8 {
     const CUBE: [i32; 6] = [0, 95, 135, 175, 215, 255];
@@ -4759,7 +4665,7 @@ fn code_studio_session_stream_handler(
         let (pool, session) = match gate.check_access().await {
             Ok(CodeStudioStreamTarget::Local { pool, session }) => (pool, session),
             Ok(CodeStudioStreamTarget::Remote { owner_node_id }) => {
-                // §12.2 — the timeline is written where the session runs, so it
+                // §12.2 - the timeline is written where the session runs, so it
                 // is pulled from there. The browser's `after_seq` still means
                 // the event log's sequence, and it is applied to the frames.
                 if let Some(reason) = code_studio_pull_from_owner(
@@ -4826,7 +4732,7 @@ fn code_studio_session_stream_handler(
                 return;
             }
 
-            // The writer wakes this loop (§13.3 — the log is the source of
+            // The writer wakes this loop (§13.3 - the log is the source of
             // truth and its author says when it grew), so an idle session costs
             // one query per revalidation instead of one per interval.
             waiter.wait(cursor).await;
@@ -4839,7 +4745,7 @@ fn code_studio_session_stream_handler(
                     Ok(CodeStudioStreamTarget::Local { session, .. }) => status = session.status,
                     // The workspace moved to another node mid-stream. The log
                     // this loop is reading stopped being the live one, so the
-                    // stream ends and the client resubscribes — onto the remote
+                    // stream ends and the client resubscribes - onto the remote
                     // path this time.
                     Ok(CodeStudioStreamTarget::Remote { .. }) => {
                         code_studio_end(&sub, end(CS_END_NOT_LOCAL)).await;
@@ -5060,7 +4966,7 @@ fn code_studio_index_frame(frame: crate::code_studio::index::IndexProgress) -> C
 /// channel: the indexer keeps a bounded per-workspace log, so a client that
 /// reconnects with its cursor gets what it missed instead of starting over.
 ///
-/// A `terminal` frame ends a JOB, not this subscription — the workspace stays
+/// A `terminal` frame ends a JOB, not this subscription - the workspace stays
 /// indexable and the next job publishes onto the same stream, which is what the
 /// wire contract says (`IndexStreamProgress.terminal`). The subscription ends
 /// when access ends, when the index is switched off, or when the client leaves.
@@ -5234,7 +5140,7 @@ inventory::submit! {
 }
 
 // =============================================================================
-// TentaQuantRunSubscribeRequest — the live run stream (plan §11.2)
+// TentaQuantRunSubscribeRequest - the live run stream (plan §11.2)
 //
 // Frames carry a monotonic `seq` and are kept in a bounded replay buffer on the
 // node that computes the run, so a dashboard that lost its connection resumes
@@ -5242,9 +5148,9 @@ inventory::submit! {
 // endings, and the client tells them apart: `completed` (the run reached its
 // terminal state), `cancelled` (a person stopped it, which the run view says
 // out loud instead of drawing an evolution that simply stops), `gap` (the
-// cursor is older than the buffer — the timeline has a hole and saying so
+// cursor is older than the buffer - the timeline has a hole and saying so
 // beats replaying a partial one) and `not_found` (the run is not on this node,
-// or the caller may not see it — the same answer either way, so a stream
+// or the caller may not see it - the same answer either way, so a stream
 // cannot confirm that somebody else's run exists).
 //
 // Its test is `the_run_stream_handler_delivers_frames_and_every_ending` in
@@ -5479,7 +5385,7 @@ mod tests {
         let tx = log_bus::sender_for(deploy_id);
 
         let reg = SubscriptionRegistry::new();
-        // Kanal plytszy niz burst — bez backpressure task zginalby na 5. linii.
+        // Kanal plytszy niz burst - bez backpressure task zginalby na 5. linii.
         let (sub, mut rx) = reg.create_with_capacity(
             crate::dispatch::subscription::SubscriptionKey::new(0, 1),
             None,
@@ -5536,7 +5442,7 @@ mod tests {
         })
         .unwrap();
 
-        // Konsument startuje dopiero teraz — kanal subscription jest dawno pelny.
+        // Konsument startuje dopiero teraz - kanal subscription jest dawno pelny.
         let mut seen = Vec::new();
         let mut ended = false;
         while let Some(event) = rx.recv().await {
@@ -5562,7 +5468,7 @@ mod tests {
         log_bus::close(deploy_id);
     }
 
-    /// Odejscie klienta (drop receivera) konczy task bez paniki — guard probuje
+    /// Odejscie klienta (drop receivera) konczy task bez paniki - guard probuje
     /// wyslac ramke terminalna na zamkniety kanal i to musi byc no-op.
     #[tokio::test]
     async fn deployment_log_stream_ends_when_receiver_is_dropped() {
@@ -5621,7 +5527,7 @@ mod tests {
             }));
         }
 
-        // Task musi sam zwolnic subskrypcje szyny — brak receivera = koniec pracy.
+        // Task musi sam zwolnic subskrypcje szyny - brak receivera = koniec pracy.
         tokio::time::timeout(std::time::Duration::from_secs(5), async {
             while tx.receiver_count() > 0 {
                 tokio::task::yield_now().await;
@@ -5700,7 +5606,7 @@ mod tests {
             None,
         );
         let h = find_stream_handler("SubscribeResumeRequest").unwrap();
-        // 80-byte token (current TOKEN_LEN) of garbage — will fail signature verify.
+        // 80-byte token (current TOKEN_LEN) of garbage - will fail signature verify.
         let req = MessageBody::SubscribeResumeRequest {
             resume_token: vec![0u8; 80],
         };
@@ -5832,7 +5738,7 @@ mod tests {
         while let Some(evt) = rx.recv().await {
             match evt {
                 SubscriptionEvent::Chunk(MessageBody::ChatStreamChunkBody(_)) => {
-                    // chunk z [routing error] albo realny delta — ignorujemy
+                    // chunk z [routing error] albo realny delta - ignorujemy
                 }
                 SubscriptionEvent::End(_) => {
                     got_end = true;
@@ -5875,7 +5781,7 @@ mod tests {
     }
 
     /// Without an org context there is nobody whose membership could be checked,
-    /// and the answer has to be the same uniform denial a stranger gets — with a
+    /// and the answer has to be the same uniform denial a stranger gets - with a
     /// NAMED reason, because a silent end renders in the UI as "no events yet".
     #[tokio::test]
     async fn a_code_studio_stream_without_an_org_context_denies_uniformly() {
@@ -5976,7 +5882,7 @@ mod tests {
     /// The attribute word is the only place a cell's colour survives: bits 0..7
     /// are the style flags, 8..15 the foreground, 16..23 the background, and
     /// bits 24/25 say whether each colour was set at all. A cell with no colour
-    /// must not claim index 0 — that is black, not "the theme's default".
+    /// must not claim index 0 - that is black, not "the theme's default".
     #[test]
     fn a_terminal_attribute_word_packs_colour_and_style() {
         use crate::code_studio::terminal::{attrs, Cell, Color};
@@ -6082,7 +5988,7 @@ mod tests {
 
     /// Seeds an org, a user, a workspace owned by `owner_node` and a workspace
     /// membership, then returns the request context the handlers see. The gate
-    /// re-reads all of it from the database, so the rows — not the context —
+    /// re-reads all of it from the database, so the rows - not the context -
     /// are what decides.
     fn code_studio_seeded_ctx(owner_node: &str) -> super::super::HandlerContext {
         use crate::services::org::repo as org_repo;
@@ -6149,7 +6055,7 @@ mod tests {
 
     /// §12.2 landed: a workspace owned by another node is no longer a dead end.
     /// Both live streams take the mesh pull path, and a node this one cannot
-    /// reach — here because the test process runs no mesh at all — ends the
+    /// reach - here because the test process runs no mesh at all - ends the
     /// subscription with a CONNECTIVITY reason. Never `workspace_not_local`,
     /// which would claim the feature does not exist, and never a session
     /// verdict, which would claim somebody's unfinished work had ended.
@@ -6208,7 +6114,7 @@ mod tests {
     }
 
     /// The index runs where the repository is, so a remote workspace's progress
-    /// is pulled like every other stream — and an owner node this process
+    /// is pulled like every other stream - and an owner node this process
     /// cannot reach is CONNECTIVITY, never a claim that the feature is missing.
     #[tokio::test]
     async fn a_remote_index_stream_takes_the_pull_path() {
@@ -6285,7 +6191,7 @@ mod tests {
     }
 
     /// The two halves of §12.2 have to agree byte for byte. This drives the
-    /// REAL hub — what an owner node publishes — through the REAL cursor and
+    /// REAL hub - what an owner node publishes - through the REAL cursor and
     /// into the decoder the pull loop uses, so it covers the frame encoding,
     /// the cursor advance, the client's own resume point and the close reason
     /// in one pass. What it does NOT cover is the mesh round trip between them.
@@ -6499,7 +6405,7 @@ mod tests {
     /// The stream id is half of the contract with the owner node, and the owner
     /// node treats it as untrusted input: a timeline and a terminal must name a
     /// session, a terminal id goes through the filesystem alphabet guard, and
-    /// an index stream must name the workspace it was authorized for — without
+    /// an index stream must name the workspace it was authorized for - without
     /// that last rule two workspaces watched from one node would share a key.
     #[test]
     fn an_owner_stream_id_is_validated_against_the_rest_of_the_request() {
@@ -6545,7 +6451,7 @@ mod tests {
     }
 
     /// Each shell is its own stream, so two terminals of one session cannot
-    /// collide in the hub — the ids are half of the contract with the owner
+    /// collide in the hub - the ids are half of the contract with the owner
     /// node and the only thing keeping them apart.
     #[test]
     fn every_terminal_of_a_session_is_its_own_stream() {
@@ -6560,10 +6466,10 @@ mod tests {
     }
 
     /// Sessions are private to the person who opened them (§5.3), with no
-    /// administrator override (§25.4). This is the ONE gate both paths run —
+    /// administrator override (§25.4). This is the ONE gate both paths run -
     /// the browser attached to this node and, through
     /// `remote_proxy::open_owner_stream`, every stream command arriving over
-    /// the mesh — so the property is proved once for both.
+    /// the mesh - so the property is proved once for both.
     mod code_studio_stream_gate {
         use rusqlite::params;
 
@@ -6861,11 +6767,38 @@ mod tests {
         .expect("create project");
 
         assert_eq!(
-            super::project_chat_target(&project_id),
-            Some((crate::db::seed::RAG_QUERY_FLOW_ID.to_string(), None))
+            crate::project_studio::rag_settings::search_target(&project_id),
+            Some((crate::db::seed::RAG_AGENTIC_FLOW_ID.to_string(), None))
         );
-        let unstamped = super::project_chat_envelope("q".into(), &project_id, "s", None);
-        assert!(!unstamped.meta.contains_key(crate::db::seed::PROJECT_MODEL_META));
+        // The search flow without an agent is retired: it cannot be chosen,
+        // and a project that had chosen it follows the factory flow.
+        let retired = crate::project_studio::project_db::open(&project_id).expect("project db");
+        assert!(crate::project_studio::rag_settings::set_flow(
+            &state.db,
+            &retired,
+            RagFlowKind::Search,
+            crate::db::seed::RAG_QUERY_FLOW_ID,
+        )
+        .is_err());
+        crate::project_studio::repository::set_setting(
+            &retired,
+            "rag_search_flow",
+            crate::db::seed::RAG_QUERY_FLOW_ID,
+        )
+        .expect("an older choice");
+        assert_eq!(
+            crate::project_studio::rag_settings::search_target(&project_id),
+            Some((crate::db::seed::RAG_AGENTIC_FLOW_ID.to_string(), None))
+        );
+        let unstamped = crate::project_studio::rag_settings::search_envelope(
+            "q".into(),
+            &project_id,
+            Some("s"),
+            None,
+        );
+        assert!(!unstamped
+            .meta
+            .contains_key(crate::db::seed::PROJECT_MODEL_META));
 
         let pool = crate::project_studio::project_db::open(&project_id).expect("project db");
         crate::project_studio::repository::set_setting(&pool, PROJECT_MODEL_SETTING, "team-llm")
@@ -6879,7 +6812,7 @@ mod tests {
         )
         .expect("pick another search flow");
         assert_eq!(
-            super::project_chat_target(&project_id),
+            crate::project_studio::rag_settings::search_target(&project_id),
             Some((
                 crate::db::seed::DEFAULT_CHAT_FLOW_ID.to_string(),
                 Some("team-llm".to_string())
@@ -6905,7 +6838,7 @@ mod tests {
     // the shared `graph_enabled` key means ON when absent, so a stamped `false`
     // is the one thing that can make a project's own knowledge graph unreadable
     // from chat. Both directions are pinned on the REAL retrieval adapters
-    // (`rag_graph_seed` -> `rag_graph_facts`), not on the meta key alone — the
+    // (`rag_graph_seed` -> `rag_graph_facts`), not on the meta key alone - the
     // key matters only through what those nodes then do.
 
     /// The join `rag_accumulate` performs on the graph branch's report.
@@ -6972,7 +6905,7 @@ mod tests {
         ctx.graph = graph.clone();
 
         // The project's graph as extraction leaves it: one edge under the turn's
-        // own scope. Where the file sits is irrelevant to the read path — the
+        // own scope. Where the file sits is irrelevant to the read path - the
         // registry row is what resolves a collection, so one created at a project
         // graph home reopens exactly like this one.
         for id in ["einstein", "princeton"] {
@@ -6994,10 +6927,10 @@ mod tests {
             )
             .expect("seed graph edge");
 
-        let envelope = super::project_chat_envelope(
+        let envelope = crate::project_studio::rag_settings::search_envelope(
             "gdzie pracowal Einstein".into(),
             &project_id,
-            "sess-1",
+            Some("sess-1"),
             Some("team-llm".into()),
         );
         // Read before the envelope is consumed: asserted at the END, so a pinned
@@ -7030,23 +6963,23 @@ mod tests {
             "the vector context must survive the fusion: {fused}"
         );
         assert!(
-            fused.contains("einstein — pracowal_w → princeton"),
+            fused.contains("einstein - pracowal_w → princeton"),
             "a project graph must reach the answer context: {fused}"
         );
         assert!(
             pinned_toggle.is_none(),
-            "the turn must not pin the graph toggle — a stamped value is the one \
+            "the turn must not pin the graph toggle - a stamped value is the one \
              thing no configuration can reopen"
         );
     }
 
     /// Every project that exists today has NO graph collection, so that state is
     /// the regression that matters. With the toggle absent the hop DOES run: it
-    /// resolves nothing for the scope (the read path is non-creating —
+    /// resolves nothing for the scope (the read path is non-creating -
     /// `entry_get` -> `CollectionNotFound`) and degrades to the plain vector
     /// context, byte-identical, with an empty fact state proving the node itself
     /// ran instead of being skipped upstream. Cost of that degradation: NOT ONE
-    /// model call — `stub_ctx` carries an `LlmDispatcher` that panics on any
+    /// model call - `stub_ctx` carries an `LlmDispatcher` that panics on any
     /// call, so a model call on this path would fail the test rather than pass
     /// unnoticed.
     #[tokio::test]
@@ -7061,10 +6994,10 @@ mod tests {
         ctx.addon_id = Some(crate::project_studio::ingest::vector_scope(&project_id));
         ctx.org_id = Some("org-1".to_string());
 
-        let envelope = super::project_chat_envelope(
+        let envelope = crate::project_studio::rag_settings::search_envelope(
             "gdzie pracowal Einstein".into(),
             &project_id,
-            "sess-1",
+            Some("sess-1"),
             Some("team-llm".into()),
         );
         let seeded = crate::flow_engine::node_adapters::RagGraphSeedNodeAdapter::new()
@@ -7077,7 +7010,7 @@ mod tests {
             .expect("a project without a graph must not fail the seed hop");
         assert!(
             seeded.meta.get(META_GRAPH_SEEDS).is_some(),
-            "the open gate must let the seed node run — it is the facts node \
+            "the open gate must let the seed node run - it is the facts node \
              that discovers there is no collection"
         );
 
@@ -7095,7 +7028,7 @@ mod tests {
         assert!(
             out.meta
                 .contains_key(crate::flow_engine::node_adapters::rag_graphrag::META_GRAPH_ROUND),
-            "the facts node must have run and reported an empty round — a missing \
+            "the facts node must have run and reported an empty round - a missing \
              key would mean the hop was gated off before it ever looked"
         );
         let out = joined(out);
@@ -7608,10 +7541,12 @@ mod tests {
                     {"from_node":"trigger","to_node":"answer","from_port":"text","to_port":"in","data_type":"text"},
                     {"from_node":"answer","to_node":"output","from_port":"stream","to_port":"text","data_type":"text"}
                 ]}).to_string();
-                let flow =
-                    crate::db::repository::get_flow(&state.db, crate::db::seed::RAG_QUERY_FLOW_ID)
-                        .expect("flow")
-                        .expect("seeded RAG flow");
+                let flow = crate::db::repository::get_flow(
+                    &state.db,
+                    crate::db::seed::RAG_AGENTIC_FLOW_ID,
+                )
+                .expect("flow")
+                .expect("seeded RAG flow");
                 crate::db::repository::update_flow(
                     &state.db,
                     &flow.id,

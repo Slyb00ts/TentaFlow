@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/credentials.rs — AES-GCM encrypt/decrypt for
+// File: services/camera_ingest/credentials.rs - AES-GCM encrypt/decrypt for
 // camera credentials (F1b P1.C).
 // =============================================================================
 //
@@ -46,10 +46,10 @@ const KEY_SUBDIR: &str = "keys";
 /// File name of the camera-credentials master key.
 const KEY_FILE: &str = "cameras.key";
 
-/// AES-GCM nonce size (12 bytes — fixed by the algorithm; do not change).
+/// AES-GCM nonce size (12 bytes - fixed by the algorithm; do not change).
 pub const NONCE_LEN: usize = 12;
 
-/// AES-GCM authentication tag size (16 bytes — fixed; do not change).
+/// AES-GCM authentication tag size (16 bytes - fixed; do not change).
 pub const TAG_LEN: usize = 16;
 
 /// Hard cap on credentials plaintext length. RTSP user-info `user:pass`
@@ -103,7 +103,7 @@ impl CredentialsCipher {
     /// final rename. The DB blobs at that point may already be encrypted
     /// under the new key, so we finish the rotation by renaming `*.new` over
     /// the live path before loading. Any leftover `*.key.tmp` (failed
-    /// initial generation) is removed instead — it is never the active key.
+    /// initial generation) is removed instead - it is never the active key.
     pub fn load_or_generate_at(path: &PathBuf) -> Result<Self, CredentialsError> {
         recover_interrupted_rotation(path)?;
         if !path.exists() {
@@ -124,7 +124,7 @@ impl CredentialsCipher {
         Ok(Self::from_raw_key(key))
     }
 
-    /// Construct directly from raw bytes — used by rotate-key after writing
+    /// Construct directly from raw bytes - used by rotate-key after writing
     /// the new file and by tests.
     pub fn from_raw_key(key: [u8; 32]) -> Self {
         let cipher = Aes256Gcm::new(&key.into());
@@ -185,7 +185,7 @@ impl CredentialsCipher {
             .map_err(|_| CredentialsError::DecryptFailed)
     }
 
-    /// Raw key bytes — exposed only for the rotate-key CLI (archive +
+    /// Raw key bytes - exposed only for the rotate-key CLI (archive +
     /// migrate). Never logged. Returned by reference to discourage copying.
     pub fn key_bytes(&self) -> &[u8; 32] {
         &self.key_bytes
@@ -208,7 +208,7 @@ pub fn default_key_path() -> PathBuf {
 /// `rotate-key` writes the new key bytes to a `*.key.staging` file FIRST,
 /// then commits the DB transaction that re-encrypts every blob, then
 /// atomically renames `*.staging → *.key.new` (this rename is the commit
-/// marker — its presence proves the DB transaction succeeded). The last
+/// marker - its presence proves the DB transaction succeeded). The last
 /// step renames `*.key.new → *.key`. Recovery cases:
 ///
 ///   * `*.key.new` exists → DB is already on the new key; promote it.
@@ -230,7 +230,7 @@ fn recover_interrupted_rotation(path: &PathBuf) -> Result<(), CredentialsError> 
     }
     if staging_path.exists() {
         // Staging means the operator started a rotation but the DB
-        // transaction never committed — the live key is still authoritative.
+        // transaction never committed - the live key is still authoritative.
         tracing::warn!(
             target: "tentaflow::credentials",
             staging = %staging_path.display(),
@@ -262,7 +262,7 @@ fn generate_key_file(path: &PathBuf) -> Result<(), CredentialsError> {
     tracing::info!(
         target: "tentaflow::credentials",
         path = %path.display(),
-        "generated new cameras master key — back this file up!"
+        "generated new cameras master key - back this file up!"
     );
     Ok(())
 }
@@ -274,7 +274,7 @@ fn generate_key_file(path: &PathBuf) -> Result<(), CredentialsError> {
 /// On Unix the mode is enforced twice: at `open()` with `OpenOptions::mode`
 /// (covers the create case) and again with `set_permissions()` after the
 /// write completes (covers the case where a stale `*.new` left behind by an
-/// interrupted rotation already exists with a wider mode — `O_TRUNC` would
+/// interrupted rotation already exists with a wider mode - `O_TRUNC` would
 /// otherwise preserve the existing inode's permission bits).
 pub fn write_key_bytes(path: &PathBuf, bytes: &[u8; 32]) -> Result<(), CredentialsError> {
     use std::io::Write;
@@ -310,7 +310,7 @@ pub fn fsync_parent_dir(path: &PathBuf) -> Result<(), CredentialsError> {
     if let Some(parent) = path.parent() {
         // Opening a directory for read on Unix lets us call fsync on it.
         // On Windows std::fs::File::open on a directory fails; we silently
-        // skip — rename durability there is the FS journal's concern.
+        // skip - rename durability there is the FS journal's concern.
         #[cfg(unix)]
         {
             let dir = std::fs::File::open(parent)?;
@@ -325,7 +325,7 @@ pub fn fsync_parent_dir(path: &PathBuf) -> Result<(), CredentialsError> {
 }
 
 /// Process-wide cipher singleton. Initialized lazily on first call; panics
-/// only when the master-key file is unreadable AND cannot be created — at
+/// only when the master-key file is unreadable AND cannot be created - at
 /// which point camera credentials cannot work at all.
 static CIPHER: OnceLock<Arc<CredentialsCipher>> = OnceLock::new();
 
@@ -404,7 +404,7 @@ mod tests {
         let td = TempDir::new().unwrap();
         let c = fresh_cipher(&td);
         let mut blob = c.encrypt("u:p").unwrap();
-        // Flip a byte well inside the ciphertext body — AES-GCM auth tag
+        // Flip a byte well inside the ciphertext body - AES-GCM auth tag
         // must catch this.
         let last = blob.len() - 1;
         blob[last] ^= 0x01;
@@ -439,7 +439,7 @@ mod tests {
         let path = td.path().join("cameras.key");
         let c1 = CredentialsCipher::load_or_generate_at(&path).unwrap();
         let blob = c1.encrypt("u:p").unwrap();
-        // Drop and reload — second load must read the existing file so the
+        // Drop and reload - second load must read the existing file so the
         // blob produced by c1 decrypts under c2.
         drop(c1);
         let c2 = CredentialsCipher::load_or_generate_at(&path).unwrap();
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn overlay_ignores_at_in_path() {
-        // `@` after the first `/` is part of the path, not credentials —
+        // `@` after the first `/` is part of the path, not credentials -
         // overlay must still succeed.
         let out = overlay_credentials("rtsp://cam/stream@channel1", "a:b").unwrap();
         assert_eq!(out, "rtsp://a:b@cam/stream@channel1");

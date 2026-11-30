@@ -2,8 +2,8 @@
 // File: modules/org-structure/edit-inspector.js
 // Description: The inspector of the edit mode (mockup F02, right column): the
 //   selected position with its assignment, its unit with head and deputy heads,
-//   or a unit alone. Every field writes on its own — a text on leaving the field,
-//   a choice or a switch at once — through the handlers the edit mode gives it,
+//   or a unit alone. Every field writes on its own - a text on leaving the field,
+//   a choice or a switch at once - through the handlers the edit mode gives it,
 //   so what is drawn is always what the server holds after the last refresh.
 //   Provenance of a field (who set it, from where) is not stored anywhere yet, so
 //   the inspector shows none rather than invent one.
@@ -180,8 +180,8 @@ function footerSection(ctx) {
 }
 
 /**
- * The inspector markup. `ctx`: `{ view, model, selection, roles, unitTypes, at, today, impact, errors }` — `errors` are the
- * sentences of the draft's operations the structure refused for this card —
+ * The inspector markup. `ctx`: `{ view, model, selection, roles, unitTypes, at, today, impact, errors }` - `errors` are the
+ * sentences of the draft's operations the structure refused for this card -
  * `selection` is `{ id, kind: 'position' | 'unit' }`.
  */
 export function inspectorHtml(ctx) {
@@ -196,7 +196,7 @@ export function inspectorHtml(ctx) {
   }
   if (!unit && !node) return '';
   const local = { ...ctx, node, unit };
-  const title = node ? (node.vacant ? `— ${base('vacancy')} —` : node.name) : unit.name;
+  const title = node ? (node.vacant ? `- ${base('vacancy')} -` : node.name) : unit.name;
   const parent = node?.parentId ? model.nodes.find((n) => n.id === node.parentId) : null;
   const subtitle = node
     ? [node.role, node.unitName, parent ? `→ ${parent.vacant ? base('vacancy') : parent.name}` : ''].filter(Boolean).join(' · ')

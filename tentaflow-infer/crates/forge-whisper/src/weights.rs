@@ -1,4 +1,4 @@
-// ===== File: weights.rs — Whisper HF-safetensors weight loading (f16 upload) =====
+// ===== File: weights.rs - Whisper HF-safetensors weight loading (f16 upload) =====
 // Parses config.json / generation_config.json (Whisper's schema differs from
 // the causal-LM HfConfig) and uploads every tensor to the device weights pool
 // as f16. proj_out is tied to decoder.embed_tokens, so logits reuse that
@@ -39,7 +39,7 @@ impl WhisperConfig {
     }
 
     /// Builds the dimensions from either schema. The OpenAI variant keeps no
-    /// token ids in config.json, so they come from generation_config.json —
+    /// token ids in config.json, so they come from generation_config.json -
     /// missing there is an error, not a default, because a wrong start token
     /// produces fluent output in the wrong language rather than a failure.
     pub fn parse(
@@ -321,7 +321,7 @@ impl Loader<'_> {
     }
 
     /// Convolution weights, normalised to [out, in, kernel]. A transposed
-    /// kernel raises no error anywhere downstream — the model simply mishears.
+    /// kernel raises no error anywhere downstream - the model simply mishears.
     fn upload_conv(
         &self,
         name: &str,

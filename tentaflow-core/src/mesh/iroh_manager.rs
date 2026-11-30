@@ -65,7 +65,7 @@ pub type CameraStreamHandler = Arc<
 /// Owner-side LiDAR relay handler. Identical shape to `CameraStreamHandler`
 /// (payload → frames via a BOUNDED channel so a slow observer back-pressures the
 /// StreamHub broadcast drain instead of growing memory without limit) but a
-/// different payload (LiDAR subscribe) — kept separate so the two never alias.
+/// different payload (LiDAR subscribe) - kept separate so the two never alias.
 pub type LidarStreamHandler = Arc<
     dyn Fn(
             Vec<u8>,
@@ -78,7 +78,7 @@ pub type LidarStreamHandler = Arc<
 /// Flattens an error and everything it wraps into one line.
 ///
 /// `iroh`'s `ConnectError` variants carry the reason that actually matters in
-/// `source` — the top level says only "Unable to connect to remote", which is
+/// `source` - the top level says only "Unable to connect to remote", which is
 /// exactly as much as "it did not work". Neither `{e}` nor `{e:?}` walks the
 /// chain, so a bus dial failure reached the replication logs with the cause
 /// stripped off (measured while chasing why a restarted node stays
@@ -96,7 +96,7 @@ fn error_chain(err: &dyn std::error::Error) -> String {
 
 /// M2 (PLAN-M2 §1d): owner-side handler for accepted `ALPN_BUS` connections.
 /// Unlike `ForwardStreamHandler`/`CameraStreamHandler` this hands over the
-/// whole `Connection`, not a parsed payload + reply channel — a replication
+/// whole `Connection`, not a parsed payload + reply channel - a replication
 /// stream is long-lived (PLAN-M2 §1b: one bidi stream per (org, topic,
 /// partition, follower), living as long as the leader/follower role does),
 /// so all further stream lifecycle (accepting bi-streams, the Hello/HelloAck
@@ -123,7 +123,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Odpowiedz komendy mesh — typed payload zamiast string output.
+/// Odpowiedz komendy mesh - typed payload zamiast string output.
 #[derive(Debug, Clone)]
 pub struct CommandWaitResponse {
     pub command_id: String,
@@ -146,31 +146,31 @@ impl CommandWaitResponse {
 }
 
 const MAX_MSG_BYTES: usize = 16 * 1024 * 1024;
-/// Pairing handshakes carry keys, contact hints and a trusted-key list —
+/// Pairing handshakes carry keys, contact hints and a trusted-key list -
 /// kilobytes even for a large fleet.
 const PRE_TRUST_MAX_MSG_BYTES: usize = 256 * 1024;
 
 /// Konfiguracja startowa mesh menedzera iroh.
 pub struct IrohMeshConfig {
-    /// Identyfikator lokalny — informacja pomocnicza (iroh uzywa EndpointId z keypair).
+    /// Identyfikator lokalny - informacja pomocnicza (iroh uzywa EndpointId z keypair).
     pub node_id: String,
     /// Adres bind dla QUIC.
     pub bind_addr: std::net::SocketAddr,
     /// URL publicznego lub self-hosted relay.
     pub relay_url: Option<RelayUrl>,
-    /// Czy wlaczyc wbudowane LAN mDNS (swarm-discovery). Na iOS false —
+    /// Czy wlaczyc wbudowane LAN mDNS (swarm-discovery). Na iOS false -
     /// iOS blokuje raw multicast bez Apple entitlementa; LAN discovery
     /// idzie przez natywny Bonjour (NWBrowser) w warstwie Swift.
     pub enable_lan_discovery: bool,
-    /// Czy wlaczyc DHT (pkarr-mainline) discovery. Mobile defaultowo false —
+    /// Czy wlaczyc DHT (pkarr-mainline) discovery. Mobile defaultowo false -
     /// DHT listening + bootstrap dodaje ~0.5-1s do starta i na mobile nie
     /// jest potrzebne (LAN Bonjour + iroh relay wystarcza).
     pub enable_dht_discovery: bool,
     /// Gotowy filtr adresow publikowanych przez iroh (relay + mDNS). Buduje go
     /// pipeline na bazie ustawien GUI (`mesh.bind_mode` + filtry advertise) i
-    /// wstrzykuje tutaj — iroh_manager nie dotyka DbPool.
+    /// wstrzykuje tutaj - iroh_manager nie dotyka DbPool.
     pub addr_filter: Option<iroh::address_lookup::AddrFilter>,
-    /// Wylacz portmapper iroh (UPnP/NAT-PMP/PCP) — przy pinowanym interfejsie.
+    /// Wylacz portmapper iroh (UPnP/NAT-PMP/PCP) - przy pinowanym interfejsie.
     pub disable_portmapper: bool,
 }
 
@@ -240,7 +240,7 @@ pub enum IrohMeshEvent {
     },
     /// Obsolete cluster snapshot from a peer on an older build. Clusters are
     /// Sync Ledger resources now (`core.cluster`), so the pipeline logs this
-    /// and drops it — the snapshot replaced the whole local config, which made
+    /// and drops it - the snapshot replaced the whole local config, which made
     /// a peer holding none a cluster-wiping event.
     RoutingSyncReceived {
         from_node_id: String,
@@ -258,7 +258,7 @@ pub enum IrohMeshEvent {
         /// trust-expiry TTL anchored to the origin's first pairing across mirroring.
         keys: Vec<(String, String, String)>,
     },
-    /// F1b P3.B — peer pushed its HMAC issuer keys (pickup_token, frame_url,
+    /// F1b P3.B - peer pushed its HMAC issuer keys (pickup_token, frame_url,
     /// recording_url). Payload carries raw 32-byte secrets + optional
     /// previous-window key per scope; receiver must already trust the sender
     /// (the dispatcher enforces this in `pipeline.rs`).
@@ -279,14 +279,14 @@ pub enum IrohMeshEvent {
         node_id: String,
         payload: tentaflow_protocol::mesh::ProviderCredentialsSyncPayload,
     },
-    /// F1b P3.C-1 — trust-paired peer asked us for a frame whose `frame_url`
+    /// F1b P3.C-1 - trust-paired peer asked us for a frame whose `frame_url`
     /// they hold. Server-side handling (lookup in local frame store, build
     /// `FrameProxyResponsePayload`) is wired in P3.C-2.
     FrameProxyRequestReceived {
         from_node_id: String,
         payload: tentaflow_protocol::mesh::FrameProxyRequestPayload,
     },
-    /// F1b P3.C-1 — trust-paired peer replied to one of our outstanding
+    /// F1b P3.C-1 - trust-paired peer replied to one of our outstanding
     /// proxy requests. Client-side completion (pending-map lookup, oneshot
     /// resolve) is wired in P3.C-2.
     FrameProxyResponseReceived {
@@ -335,14 +335,14 @@ pub enum IrohMeshEvent {
         request_id: String,
         payload: Vec<u8>,
     },
-    /// Odkryty nowy peer przez mDNS/DHT — wypala zanim zaczniemy dial.
+    /// Odkryty nowy peer przez mDNS/DHT - wypala zanim zaczniemy dial.
     /// Pipeline pisze do peer_store z source=discovered zeby UI widzial peera
     /// nawet gdy dial nie zdazyl wypalic.
     PeerDiscovered {
         node_id: String,
         addresses: Vec<std::net::SocketAddr>,
         /// Nazwa rozgłaszana przez peera w mDNS `user_data` (hostname). Pusta,
-        /// gdy peer nie podał — UI spada wtedy na skrócony node_id.
+        /// gdy peer nie podał - UI spada wtedy na skrócony node_id.
         hostname: String,
     },
     /// Pull request: peer prosi nas o pelny snapshot lokalnych serwisow
@@ -619,7 +619,7 @@ pub struct ConnectionSnapshot {
 /// `DashMap` zamiast `RwLock<HashMap>` zeby read/write byl lock-free per-shard.
 /// Przy 1000+ peerach rozne operacje (dial, heartbeat broadcast, is_connected)
 /// nie konkuruja o ten sam lock. Event bus ma rozszerzony buffer (16K)
-/// — inaczej przy burst discovery subskrybenci dostaja Lagged i gubia eventy.
+/// - inaczej przy burst discovery subskrybenci dostaja Lagged i gubia eventy.
 pub struct IrohMeshManager {
     endpoint: Arc<IrohEndpoint>,
     security: Arc<MeshSecurity>,
@@ -637,34 +637,34 @@ pub struct IrohMeshManager {
     forward_stream_handler: Arc<AsyncRwLock<Option<ForwardStreamHandler>>>,
     /// Owner-side handler for live camera relay bi-streams. Same shape as
     /// `forward_stream_handler` (payload → frames via `tx`) but a different
-    /// payload (camera subscribe) — kept separate so the two never alias.
+    /// payload (camera subscribe) - kept separate so the two never alias.
     camera_stream_handler: Arc<AsyncRwLock<Option<CameraStreamHandler>>>,
     /// Owner-side handler for live LiDAR relay bi-streams. Same shape as
     /// `camera_stream_handler` (payload → frames via `tx`) but a different
-    /// payload (LiDAR subscribe) — kept separate so the two never alias.
+    /// payload (LiDAR subscribe) - kept separate so the two never alias.
     lidar_stream_handler: Arc<AsyncRwLock<Option<LidarStreamHandler>>>,
     /// M2 (PLAN-M2 §1d): owner-side handler for accepted `ALPN_BUS`
     /// connections. `None` (the default, until `bus::replication::init`
-    /// calls `set_bus_accept_handler` after mesh startup — PLAN-M2 §2)
+    /// calls `set_bus_accept_handler` after mesh startup - PLAN-M2 §2)
     /// means every `ALPN_BUS` accept is closed with `b"bus-disabled"`
     /// rather than silently accepted with nothing to drive it.
     bus_accept_handler: Arc<AsyncRwLock<Option<BusAcceptHandler>>>,
     /// Weak handles to the `ALPN_BUS` connections this node dialed or accepted,
     /// per peer. `bus::replication` owns those connections, not this manager,
     /// but a peer that restarts leaves them pointing at an address nobody owns
-    /// any more — and iroh keeps such a path active for as long as SOMETHING
+    /// any more - and iroh keeps such a path active for as long as SOMETHING
     /// holds the connection, which makes every later dial to that peer hang.
     /// Weak so this map never keeps a connection alive on its own.
     bus_connections: Arc<DashMap<String, Vec<(Instant, WeakConnectionHandle)>>>,
     command_waiters: DashMap<String, tokio::sync::oneshot::Sender<CommandWaitResponse>>,
     /// Per-peer mutex zabezpieczajacy przed rownoleglymi `endpoint.connect` do
     /// tego samego peera z roznych tasków (discovery, pairing, manual dial).
-    /// DashMap — upsert/read lock-free per-shard.
+    /// DashMap - upsert/read lock-free per-shard.
     dial_locks: DashMap<String, Arc<tokio::sync::Mutex<()>>>,
     /// Stan logowania per-peer: kiedy ostatnio zalogowalismy discovery oraz
     /// ile bylo kolejnych nieudanych dialow. Sluzy do tlumienia spamu.
     peer_log_state: DashMap<String, PeerLogState>,
-    /// Executor komend mesh — wstrzykiwany przez pipeline po stworzeniu managera.
+    /// Executor komend mesh - wstrzykiwany przez pipeline po stworzeniu managera.
     /// `None` w testach ktore nie potrzebuja egzekucji komend; produkcyjnie
     /// pipeline ZAWSZE wpina realny executor zanim zacznie nasluchiwac eventow.
     command_executor: AsyncRwLock<Option<Arc<crate::mesh::command_executor::MeshCommandExecutor>>>,
@@ -705,7 +705,7 @@ fn bus_accept_env_check(db: &crate::db::DbPool, remote_hex: &str) -> Result<(), 
 /// Ile czeka nie-preferowany (wyzszy node_id) wezel zanim zacznie dialowac
 /// jako fallback. Normalnie proaktywnie dialuje tylko nizszy node_id; wyzszy
 /// czeka na incoming. Grace pokrywa przypadek, gdy nizszy nie moze nas dosiegnac
-/// (NAT/asymetryczna lacznosc) — wtedy wyzszy przejmuje inicjatywe.
+/// (NAT/asymetryczna lacznosc) - wtedy wyzszy przejmuje inicjatywe.
 const NONPREFERRED_DIAL_GRACE: Duration = Duration::from_secs(12);
 
 impl IrohMeshManager {
@@ -747,7 +747,7 @@ impl IrohMeshManager {
             ed25519_hex = %security.ed25519_public_key_hex(),
             "local iroh identity"
         );
-        // Duzy buffer — przy discovery burst (nowa siec, wiele peerow na raz)
+        // Duzy buffer - przy discovery burst (nowa siec, wiele peerow na raz)
         // subscriber pipeline moze chwilowo byc wolniejszy niz producent
         // eventow. 1024 bylo za malo, przy 100+ peerach Lagged sie zdarzal.
         let (event_tx, _rx) = broadcast::channel(16_384);
@@ -789,7 +789,7 @@ impl IrohMeshManager {
         *self.command_executor.write().await = Some(executor);
     }
 
-    /// Aktualnie wpiety executor — uzywany przez wyzsze warstwy do wstrzykiwania
+    /// Aktualnie wpiety executor - uzywany przez wyzsze warstwy do wstrzykiwania
     /// `ServiceActionContext` (krok N3b) po pelnej inicjalizacji AppState.
     pub async fn command_executor(
         &self,
@@ -797,9 +797,9 @@ impl IrohMeshManager {
         self.command_executor.read().await.clone()
     }
 
-    /// Discovery spamuje na kazdy mDNS tick — logujemy pierwsze odkrycie peera
+    /// Discovery spamuje na kazdy mDNS tick - logujemy pierwsze odkrycie peera
     /// i potem co najmniej co `DISCOVERY_LOG_COOLDOWN`. Zwraca true gdy log
-    /// ma sie wyemitowac, false — stlumic.
+    /// ma sie wyemitowac, false - stlumic.
     fn should_log_discovery(&self, peer_hex: &str) -> bool {
         const COOLDOWN: Duration = Duration::from_secs(60);
         let mut entry = self.peer_log_state.entry(peer_hex.to_string()).or_default();
@@ -835,8 +835,8 @@ impl IrohMeshManager {
     /// Asymetria zapobiega kolizjom: stale dialuje tylko węzeł z niższym
     /// `node_id`; wyższy czeka na incoming i dialuje dopiero jako fallback po
     /// `NONPREFERRED_DIAL_GRACE` bez połączenia (gdy niższy nie może nas
-    /// dosięgnąć). Jeśli połączenie już istnieje — nikt nie dialuje. Jawne diale
-    /// (pairing, baseline, sync) NIE używają tej bramki — wołają `connect_*`
+    /// dosięgnąć). Jeśli połączenie już istnieje - nikt nie dialuje. Jawne diale
+    /// (pairing, baseline, sync) NIE używają tej bramki - wołają `connect_*`
     /// bezpośrednio.
     pub fn should_proactively_dial(&self, peer_hex: &str) -> bool {
         if self.connections.contains_key(peer_hex) {
@@ -861,7 +861,7 @@ impl IrohMeshManager {
     }
 
     /// Cooldown miedzy sekwencyjnymi probami dialu tego samego peera. Bez
-    /// tego mDNS wyzwala dial co sekunde — obaj peerowie probuja jednoczesnie,
+    /// tego mDNS wyzwala dial co sekunde - obaj peerowie probuja jednoczesnie,
     /// tie-break pierwsza zamyka, zostaje druga, mDNS znowu wyzwala, loop.
     /// Trusted peery (sparowane) uzywaja krotszego cooldownu zeby szybko
     /// wrocic po realnym padzie, niesparowane dluzszego zeby nie spamowac
@@ -903,7 +903,7 @@ impl IrohMeshManager {
 
     /// Konsumuje strumien `DiscoveryEvent` z iroh mDNS. Dla kazdego swiezo
     /// odkrytego peera (nie-self, nie-juz-polaczonego) wola `connect_to_peer`
-    /// po EndpointId — iroh sam rozwiazuje adres. To jest brakujacy most
+    /// po EndpointId - iroh sam rozwiazuje adres. To jest brakujacy most
     /// pomiedzy warstwa odkrywania a warstwa mesh: bez niego SWIM gossip ma
     /// puste seed peers.
     async fn run_discovery_loop(self_arc: Arc<Self>) {
@@ -912,7 +912,7 @@ impl IrohMeshManager {
         let mut events = match self_arc.endpoint.mdns_discovery_events().await {
             Some(s) => s,
             None => {
-                info!("iroh_mesh: LAN discovery wylaczone — discovery loop pominietа");
+                info!("iroh_mesh: LAN discovery wylaczone - discovery loop pominietа");
                 return;
             }
         };
@@ -940,7 +940,7 @@ impl IrohMeshManager {
                         }
                         let addresses: Vec<std::net::SocketAddr> =
                             endpoint_info.data.ip_addrs().copied().collect();
-                        // Nazwa urzadzenia rozglaszana w mDNS user_data (TXT) —
+                        // Nazwa urzadzenia rozglaszana w mDNS user_data (TXT) -
                         // pozwala pokazac czytelna nazwe peera JESZCZE przed
                         // parowaniem (bez tego UI ma tylko hex node_id).
                         let advertised_name = endpoint_info
@@ -973,7 +973,7 @@ impl IrohMeshManager {
                         }
                         let log_it = self_arc.should_log_discovery(&peer_hex);
                         if log_it {
-                            info!(peer = %peer_hex, addrs = ?addresses, trusted = is_trusted, "iroh_mesh: peer odkryty — dial");
+                            info!(peer = %peer_hex, addrs = ?addresses, trusted = is_trusted, "iroh_mesh: peer odkryty - dial");
                         } else {
                             debug!(peer = %peer_hex, "iroh_mesh: peer re-odkryty (log stlumiony)");
                         }
@@ -1021,7 +1021,7 @@ impl IrohMeshManager {
                 }
                 incoming = ep.accept() => {
                     let Some(incoming) = incoming else {
-                        info!("iroh_mesh: endpoint closed — accept loop exiting");
+                        info!("iroh_mesh: endpoint closed - accept loop exiting");
                         return;
                     };
                     // Arrival is logged before the handshake so a dial that
@@ -1071,7 +1071,7 @@ impl IrohMeshManager {
         // Before the ALPN split, because the move must be caught on WHICHEVER
         // connection arrives first. A restarted peer dials the bus on its own
         // reconnect loop, so an ALPN_BUS connection from its new port routinely
-        // lands before any mesh connection — and on its own it is enough to keep
+        // lands before any mesh connection - and on its own it is enough to keep
         // iroh's connection set for this remote non-empty, which is exactly what
         // pins the dead address (see `register_connection`'s move branch). If we
         // only checked in the ALPN_MESH arm, that bus connection would re-arm the
@@ -1112,7 +1112,7 @@ impl IrohMeshManager {
             }
             a if a == ALPN_PAIRING => {
                 // PairingHandler::accept uzywany przez iroh Router jest tutaj
-                // zastepowany manualnym obslugiwaniem — w pelnej integracji
+                // zastepowany manualnym obslugiwaniem - w pelnej integracji
                 // ProtocolHandler jest rejestrowany przy bind przez Router.
                 let handler = PairingHandler::new(
                     Arc::clone(&self.security),
@@ -1183,7 +1183,7 @@ impl IrohMeshManager {
                 // my składamy, rozpakowujemy do lokalnego katalogu i odsyłamy
                 // [path_len u32][path]. remote_id z połączenia = autorytatywny peer.
                 if !self.security.is_trusted(&remote_hex) {
-                    warn!(peer = %remote_hex, "artifact: untrusted peer — rejecting");
+                    warn!(peer = %remote_hex, "artifact: untrusted peer - rejecting");
                     connection.close(0u32.into(), b"untrusted");
                     return Ok(());
                 }
@@ -1198,7 +1198,7 @@ impl IrohMeshManager {
                     match crate::ml_studio::mesh_artifact::recv_artifact_stream(&mut recv).await {
                         Ok((name, zip_path)) => {
                             // Unzip + walidacja to długie sync IO (snapshot HF =
-                            // setki GB) — spawn_blocking, żeby nie dławić runtime.
+                            // setki GB) - spawn_blocking, żeby nie dławić runtime.
                             let zip_for_store = zip_path.clone();
                             let stored = tokio::task::spawn_blocking(move || {
                                 crate::ml_studio::mesh_artifact::store_artifact_zip(
@@ -1235,20 +1235,20 @@ impl IrohMeshManager {
             a if a == ALPN_BUS => {
                 // M2 (PLAN-M2 §1d): trust check identical to ALPN_ARTIFACT
                 // above, plus environment fencing (one of the two
-                // independent gates PLAN-M2 §1b calls for — the other is
+                // independent gates PLAN-M2 §1b calls for - the other is
                 // the `environment` field in Hello/HelloAck itself, which
                 // `bus::replication` checks once the stream is handed
                 // over). All further protocol logic (accepting bi-streams,
                 // Hello/HelloAck, per-batch framing) lives in
                 // `bus::replication` (wave 1), reached only through the
-                // registered handler — this arm stays a thin gate.
+                // registered handler - this arm stays a thin gate.
                 if !self.security.is_trusted(&remote_hex) {
-                    warn!(peer = %remote_hex, "bus: untrusted peer — rejecting");
+                    warn!(peer = %remote_hex, "bus: untrusted peer - rejecting");
                     connection.close(0u32.into(), b"untrusted");
                     return Ok(());
                 }
                 if let Err(reason) = bus_accept_env_check(&self.security.db, &remote_hex) {
-                    warn!(peer = %remote_hex, reason = %reason, "bus: env mismatch — rejecting");
+                    warn!(peer = %remote_hex, reason = %reason, "bus: env mismatch - rejecting");
                     connection.close(0u32.into(), b"env-mismatch");
                     return Ok(());
                 }
@@ -1274,7 +1274,7 @@ impl IrohMeshManager {
                     None => {
                         debug!(
                             peer = %remote_hex,
-                            "bus: no replication handler registered — rejecting"
+                            "bus: no replication handler registered - rejecting"
                         );
                         connection.close(0u32.into(), b"bus-disabled");
                     }
@@ -1346,7 +1346,7 @@ impl IrohMeshManager {
     }
 
     /// Detects a peer that came back on a new address and, when it did, drops
-    /// the connections this node holds to it — the mesh one and every tracked
+    /// the connections this node holds to it - the mesh one and every tracked
     /// bus one.
     ///
     /// Returns true when the caller's own `connection` must be closed too. It
@@ -1355,17 +1355,17 @@ impl IrohMeshManager {
     ///
     /// Why more than the one that noticed: iroh clears its per-remote path
     /// selection only once `connections.is_empty()`, and until it does, every
-    /// dial to that peer — the correct new address included — is sent to the
+    /// dial to that peer - the correct new address included - is sent to the
     /// address it selected before the restart. One surviving connection of any
     /// ALPN is enough to keep the peer unreachable.
     ///
-    /// KNOWN GAP — untracked ALPNs. `ALPN_ARTIFACT` and `ALPN_BASELINE` run on
+    /// KNOWN GAP - untracked ALPNs. `ALPN_ARTIFACT` and `ALPN_BASELINE` run on
     /// the same endpoint but are held by their transfer tasks and recorded in no
     /// map (`push_artifact_stream`, `pull_baseline_from_donor` and the two
     /// incoming arms), so a transfer in flight when the peer restarts keeps
     /// iroh's path selection pinned despite this cleanup. That window is bounded
     /// by `ARTIFACT_STALL_SECS` on the sending side and otherwise by the
-    /// endpoint's `max_idle_timeout` — i.e. the peer stays unreachable for the
+    /// endpoint's `max_idle_timeout` - i.e. the peer stays unreachable for the
     /// same 30-40 s this method exists to cut short, then recovers on the next
     /// reconnect. Closing it properly needs a per-peer registry covering all
     /// four ALPNs, not a bus-only map; not built here because a transfer
@@ -1386,7 +1386,7 @@ impl IrohMeshManager {
         // pipeline's `quic_connected` flag is what gates the peer's
         // application-layer resync. Left set, the peer's own re-dial is deduped
         // away as "already connected" and it never gets its Hello, KnownPeers,
-        // NodeInfo or trusted-key sync again — a peer that is back on the wire
+        // NodeInfo or trusted-key sync again - a peer that is back on the wire
         // but never rejoins the mesh at the layer above. Sent while the entry
         // is held, so that no session registered afterwards can announce
         // itself ahead of it.
@@ -1401,7 +1401,7 @@ impl IrohMeshManager {
         self.close_bus_connections(remote_hex);
         info!(
             peer = %remote_hex,
-            "iroh_mesh: peer wrocil pod nowym adresem — zrywam wszystkie polaczenia"
+            "iroh_mesh: peer wrocil pod nowym adresem - zrywam wszystkie polaczenia"
         );
         true
     }
@@ -1566,7 +1566,7 @@ impl IrohMeshManager {
         );
         info!(
             peer = %remote_hex,
-            "iroh_mesh: polaczenie bus od peera z martwej sesji mesh — zrywam stare polaczenia"
+            "iroh_mesh: polaczenie bus od peera z martwej sesji mesh - zrywam stare polaczenia"
         );
         true
     }
@@ -1575,7 +1575,7 @@ impl IrohMeshManager {
     ///
     /// Gdy A i B dialuja sie jednoczesnie, iroh tworzy dwa oddzielne connections
     /// (A→B outgoing u A / incoming u B, i odwrotnie). Bez tie-break'u kazda strona
-    /// zatrzymywala swoje ostatnie (outgoing) i zamykala przeciwne (incoming) —
+    /// zatrzymywala swoje ostatnie (outgoing) i zamykala przeciwne (incoming) -
     /// koncowo obie strony trzymaly _rozne_ fizyczne connections i nie mogly nic
     /// wymienic.
     ///
@@ -1584,7 +1584,7 @@ impl IrohMeshManager {
     /// samym fizycznym connectionie.
     ///
     /// Zwraca `Some(id)` gdy ta connection wygrala i zostala w mapie.
-    /// Zwraca `None` gdy przegrala — connection jest zamknieta, caller NIE powinien
+    /// Zwraca `None` gdy przegrala - connection jest zamknieta, caller NIE powinien
     /// emitowac `PeerConnected` ani uruchamiac `handle_mesh_connection`.
     async fn register_connection(
         &self,
@@ -1609,7 +1609,7 @@ impl IrohMeshManager {
                 // Both rules below assume the stored connection still reaches the
                 // peer. After a peer restarts it binds a fresh UDP port, and the
                 // session held here is a zombie for as long as `max_idle_timeout`
-                // (40s) — the peer is gone but QUIC does not know it yet. Applying
+                // (40s) - the peer is gone but QUIC does not know it yet. Applying
                 // the rules then keeps re-electing a dead connection and closing
                 // the peer's fresh one, so the peer can never reattach. When the
                 // new connection's IP paths are disjoint from the stored one's,
@@ -1625,7 +1625,7 @@ impl IrohMeshManager {
                     // Initial only there; that selection is cleared only once
                     // this node holds no connection at all to the peer. So the
                     // fresh connection goes too, and the reconnect loop rebuilds
-                    // from a clean slate — see `drop_peer_if_moved`.
+                    // from a clean slate - see `drop_peer_if_moved`.
                     self.drop_peer_if_moved(&remote_hex, &conn);
                     conn.close(0u32.into(), b"peer-moved");
                     // None, so the caller announces no peer for a connection it
@@ -1654,7 +1654,7 @@ impl IrohMeshManager {
                     );
                     Some(new_id)
                 } else if existing_dir == direction {
-                    // Duplikat tego samego kierunku — iroh retry/migration.
+                    // Duplikat tego samego kierunku - iroh retry/migration.
                     drop(occ);
                     conn.close(0u32.into(), b"duplicate");
                     None
@@ -1677,7 +1677,7 @@ impl IrohMeshManager {
     }
 
     /// Relay dokladany do kazdego wychodzacego diala. endpoint.addr() zna
-    /// relay dopiero po zestawieniu sesji home-relay — tuz po starcie lista
+    /// relay dopiero po zestawieniu sesji home-relay - tuz po starcie lista
     /// jest pusta i dial tworzylby polaczenie p2p-only bez sciezki relay do
     /// failoveru. Skonfigurowany relay z configu/DB jest wtedy backstopem.
     fn dial_relay_url(&self) -> Option<RelayUrl> {
@@ -1773,7 +1773,7 @@ impl IrohMeshManager {
         let peer_id_str = node_id_hex.to_string();
         let lock = self.dial_lock_for(&peer_id_str);
         let _guard = lock.lock().await;
-        // Po wzieciu locka re-sprawdz is_connected — inny task mogl juz zadialowac.
+        // Po wzieciu locka re-sprawdz is_connected - inny task mogl juz zadialowac.
         if self.is_connected(&peer_id_str).await {
             return Ok(());
         }
@@ -1823,7 +1823,7 @@ impl IrohMeshManager {
     const MESH_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// Laczy sie z peerem podajac explicit direct address (IP+port). Uzywane
-    /// na iOS gdzie swarm-discovery mDNS nie dziala — Swift NWBrowser znajduje
+    /// na iOS gdzie swarm-discovery mDNS nie dziala - Swift NWBrowser znajduje
     /// peera przez systemowy Bonjour i przekazuje adres do Rust. iroh probuje
     /// hole-punch na direct addr; jak padnie → fallback na relay.
     pub async fn connect_to_peer_direct(
@@ -1847,9 +1847,9 @@ impl IrohMeshManager {
                 Some(active) => {
                     let addrs = connection_ip_addrs(&active.connection);
                     // Only a connection pinned to a DIFFERENT address proves the
-                    // peer moved. Anything else — this very address, or no IP
+                    // peer moved. Anything else - this very address, or no IP
                     // path to compare against (a relay-only session, or paths
-                    // this endpoint has not filled in yet) — leaves the existing
+                    // this endpoint has not filled in yet) - leaves the existing
                     // connection alone, exactly as the plain `is_connected`
                     // check used to.
                     if addrs.is_empty() || addrs.contains(&direct_addr) {
@@ -1874,7 +1874,7 @@ impl IrohMeshManager {
             info!(
                 peer = %peer_id_str,
                 %direct_addr,
-                "iroh_mesh: peer pod nowym adresem — zamykam stare polaczenia przed dialem"
+                "iroh_mesh: peer pod nowym adresem - zamykam stare polaczenia przed dialem"
             );
         }
         let endpoint_id = parse_endpoint_id(node_id_hex)?;
@@ -1993,11 +1993,11 @@ impl IrohMeshManager {
         let local_node_id = self.node_id();
         if donor_node_id == local_node_id {
             return Err(anyhow::anyhow!(
-                "baseline pull: donor == local node — nothing to pull"
+                "baseline pull: donor == local node - nothing to pull"
             ));
         }
 
-        // Explicit environment check (ROADMAP Z12, P1-4) — a baseline adopt
+        // Explicit environment check (ROADMAP Z12, P1-4) - a baseline adopt
         // wipes and reseeds the local node's ENTIRE core partition set from
         // the donor's SQLite snapshot, bypassing the per-operation admission
         // fence entirely (`import_baseline` writes straight to SQLite, the
@@ -2062,13 +2062,13 @@ impl IrohMeshManager {
     ///
     /// Deliberately no larger than the replication reconnect loop's backoff
     /// ceiling (5s, `bus::replication::glue`): a bound above it would make a
-    /// doomed dial — to a peer that has died and will come back on another
-    /// port — cost more than the pacing the loop was designed around, and the
+    /// doomed dial - to a peer that has died and will come back on another
+    /// port - cost more than the pacing the loop was designed around, and the
     /// retry that carries the peer's NEW address would arrive that much later.
     const BUS_DIAL_TIMEOUT: Duration = Duration::from_secs(5);
 
     /// M2 (PLAN-M2 §1d): dials `node_id` on `ALPN_BUS` and returns the raw
-    /// `Connection` — the dial prologue (trusted contact hints -> relay
+    /// `Connection` - the dial prologue (trusted contact hints -> relay
     /// fallback -> resolved addr -> `endpoint.connect`) is the same as
     /// `push_artifact_stream`'s, but unlike that method this does not open
     /// a bi-stream or drive any protocol itself: a replication stream's
@@ -2079,7 +2079,7 @@ impl IrohMeshManager {
     pub async fn connect_bus(&self, node_id: &str) -> Result<iroh::endpoint::Connection> {
         let hints = load_trusted_contact_hints(&self.security.db, node_id)
             .map_err(|e| anyhow::anyhow!("bus connect: load hints: {e}"))?
-            .ok_or_else(|| anyhow::anyhow!("bus connect: brak hintow dla {node_id}"))?;
+            .ok_or_else(|| anyhow::anyhow!("bus connect: brak hintów dla {node_id}"))?;
         let hints_resolved = hints_with_relay_fallback(
             self.endpoint.inner(),
             &hints,
@@ -2089,7 +2089,7 @@ impl IrohMeshManager {
             .map_err(|e| anyhow::anyhow!("bus connect: addr: {e}"))?;
         // Bounded on purpose. A replication stream's reconnect loop backs off at
         // most 5s between attempts, so an unbounded dial does not merely delay
-        // one attempt — it parks the whole loop, and a follower that came back
+        // one attempt - it parks the whole loop, and a follower that came back
         // at an address this dial cannot reach is never retried at the address
         // it can.
         let dialed = addr.clone();
@@ -2117,7 +2117,7 @@ impl IrohMeshManager {
         // A failed bus dial to a peer this node otherwise talks to is almost
         // always a disagreement about WHERE the peer is, so record both views:
         // the address this dial used and every address iroh still holds for the
-        // remote (stale entries included — that is the point).
+        // remote (stale entries included - that is the point).
         let known = match self.endpoint.inner().remote_info(dialed.id).await {
             Some(info) => info
                 .addrs()
@@ -2130,15 +2130,15 @@ impl IrohMeshManager {
             peer = %node_id,
             dialed = ?dialed.ip_addrs().collect::<Vec<_>>(),
             known = %known,
-            "bus: dial failed — iroh view of the remote"
+            "bus: dial failed - iroh view of the remote"
         );
         Err(err)
     }
 
     /// Bulk-push artefaktu modelu (ZIP w PLIKU) do `target_node_id` jednym
-    /// bi-streamem na ALPN_ARTIFACT — zamiast tysięcy round-tripów komend mesh.
+    /// bi-streamem na ALPN_ARTIFACT - zamiast tysięcy round-tripów komend mesh.
     /// Wysyła `[name_len u32][name][zip_len u64][zip]` czytając plik porcjami
-    /// (stały RAM — snapshot HF potrafi mieć setki GB), odbiera
+    /// (stały RAM - snapshot HF potrafi mieć setki GB), odbiera
     /// `[path_len u32][path]` (ścieżka katalogu artefaktu na węźle docelowym).
     /// Zwraca tę ścieżkę.
     pub async fn push_artifact_stream(
@@ -2223,7 +2223,7 @@ impl IrohMeshManager {
                             crate::ml_studio::mesh_artifact::clear_artifact_progress(k);
                         }
                         anyhow::bail!(
-                            "artifact push: transfer utknął — brak przyjętych bajtów przez {}s ({}/{} B)",
+                            "artifact push: transfer utknął - brak przyjętych bajtów przez {}s ({}/{} B)",
                             ARTIFACT_STALL_SECS,
                             sent,
                             total
@@ -2256,7 +2256,7 @@ impl IrohMeshManager {
 
         // Odpowiedź `[path_len][path]` z odbiorcy. Odbiorca NAJPIERW rozpakowuje i
         // waliduje cały ZIP (dla snapshotu HF to setki GB = pojedyncze minuty
-        // czystego IO), a dopiero potem pisze odpowiedź — w tym oknie nie płynie
+        // czystego IO), a dopiero potem pisze odpowiedź - w tym oknie nie płynie
         // ŻADEN bajt, więc pierwszy odczyt dostaje osobny, duży budżet zamiast
         // 30-sekundowego STALL (ktory mierzy transfer, nie unzip).
         let unzip_budget = std::time::Duration::from_secs(3600);
@@ -2287,13 +2287,13 @@ impl IrohMeshManager {
                 node_id: node_id.to_string(),
             });
         }
-        // Sprzataj per-peer dial lock — odpada gdy rozlaczany peer
+        // Sprzataj per-peer dial lock - odpada gdy rozlaczany peer
         // nie bedzie juz dialowany w tym cyklu zycia managera.
         self.dial_locks.remove(node_id);
     }
 
     // =========================================================================
-    // Convenience wrappers — odpowiedniki metod QuicMeshManager. Kazdy
+    // Convenience wrappers - odpowiedniki metod QuicMeshManager. Kazdy
     // wraca payload w podpisanej UFP/2 envelope przez `send_ufp2_to_peer`.
     // =========================================================================
 
@@ -2323,13 +2323,13 @@ impl IrohMeshManager {
 
     /// UFP/2 sender path: write the full envelope bytes to a fresh
     /// uni-stream without any leading discriminator byte. The first byte
-    /// of `wire` is the CBOR map header — receivers detect UFP/2 vs
+    /// of `wire` is the CBOR map header - receivers detect UFP/2 vs
     /// legacy by inspecting it (`mesh::ufp2::looks_like_ufp2_envelope_first_byte`).
     async fn send_raw_envelope_to_peer(&self, target_node_id: &str, wire: &[u8]) -> Result<()> {
         let connection = self
             .connections
             .get(target_node_id)
-            .ok_or_else(|| anyhow::anyhow!("brak polaczenia z {}", target_node_id))?
+            .ok_or_else(|| anyhow::anyhow!("brak połączenia z {}", target_node_id))?
             .connection
             .clone();
         let mut send = connection
@@ -2350,7 +2350,7 @@ impl IrohMeshManager {
     /// Bez tej bariery `finish()` tylko lokalnie kolejkuje FIN, wiec nastepowy
     /// `Connection::close` moze kazac zdalnej stronie porzucic jeszcze
     /// niedostarczone dane (kontrakt quinn). Timeout, bo revokowany/wolny peer
-    /// moze nie zack'owac na czas — wtedy i tak wracamy (best-effort delivery).
+    /// moze nie zack'owac na czas - wtedy i tak wracamy (best-effort delivery).
     async fn send_raw_envelope_to_peer_acked(
         &self,
         target_node_id: &str,
@@ -2360,7 +2360,7 @@ impl IrohMeshManager {
         let connection = self
             .connections
             .get(target_node_id)
-            .ok_or_else(|| anyhow::anyhow!("brak polaczenia z {}", target_node_id))?
+            .ok_or_else(|| anyhow::anyhow!("brak połączenia z {}", target_node_id))?
             .connection
             .clone();
         let mut send = connection
@@ -2582,7 +2582,7 @@ impl IrohMeshManager {
         .await
     }
 
-    /// F1b P3.B — push this node's HMAC issuer keys to a trust-paired peer.
+    /// F1b P3.B - push this node's HMAC issuer keys to a trust-paired peer.
     /// Caller is responsible for trust + cooldown gating; this is a thin
     /// wrapper around `send_to_peer` with the right discriminant.
     pub async fn send_hmac_keys_sync(&self, node_id: &str, data: &[u8]) -> Result<()> {
@@ -2638,7 +2638,7 @@ impl IrohMeshManager {
 
     /// Pushes the agent-account credentials to every connected trusted peer
     /// except `exclude`. Each peer gets its own frame, built from what THAT peer
-    /// is allowed to hold — a peer outside the account fleet gets none.
+    /// is allowed to hold - a peer outside the account fleet gets none.
     pub async fn push_provider_credentials_to_trusted(&self, exclude: Option<&str>) {
         let trusted = self.security.trusted_node_ids_snapshot();
         let peers: Vec<String> = self
@@ -2715,7 +2715,7 @@ impl IrohMeshManager {
         .await
     }
 
-    /// F1b P3.C-1 — send a frame proxy request to a trust-paired peer.
+    /// F1b P3.C-1 - send a frame proxy request to a trust-paired peer.
     /// Caller is responsible for trust gating + correlating the
     /// `request_id` with a pending response slot (P3.C-2 wires the slot
     /// map). `data` is the CBOR-encoded `FrameProxyRequestPayload`.
@@ -2728,7 +2728,7 @@ impl IrohMeshManager {
         .await
     }
 
-    /// F1b P3.C-1 — send a frame proxy response to a trust-paired peer.
+    /// F1b P3.C-1 - send a frame proxy response to a trust-paired peer.
     /// Caller (P3.C-2 server handler) builds the encoded
     /// `FrameProxyResponsePayload` (Found / NotFound / Unavailable) and
     /// pushes it back on the same trust link.
@@ -2789,7 +2789,7 @@ impl IrohMeshManager {
         payload: Vec<u8>,
     ) -> Result<Vec<u8>> {
         // Codex R3b.7 H1: explicit trust gate before any payload write.
-        // `connections` map alone is not trust-equivalent — register_connection
+        // `connections` map alone is not trust-equivalent - register_connection
         // does not check trust, so we re-verify here.
         if !self.security.is_trusted(target_node_id) {
             return Err(anyhow::anyhow!(
@@ -2800,7 +2800,7 @@ impl IrohMeshManager {
         let connection = self
             .connections
             .get(target_node_id)
-            .ok_or_else(|| anyhow::anyhow!("brak polaczenia z {}", target_node_id))?
+            .ok_or_else(|| anyhow::anyhow!("brak połączenia z {}", target_node_id))?
             .connection
             .clone();
 
@@ -2853,7 +2853,7 @@ impl IrohMeshManager {
         let connection = self
             .connections
             .get(target_node_id)
-            .ok_or_else(|| anyhow::anyhow!("brak polaczenia z {}", target_node_id))?
+            .ok_or_else(|| anyhow::anyhow!("brak połączenia z {}", target_node_id))?
             .connection
             .clone();
 
@@ -2898,7 +2898,7 @@ impl IrohMeshManager {
 
     /// Observer side of the live camera relay. Opens a bi-stream to the owner
     /// node, sends a `CameraStreamSubscribePayload`, and returns a stream of raw
-    /// frame bytes (each item is one CBOR `CameraStreamFrame` body — the caller
+    /// frame bytes (each item is one CBOR `CameraStreamFrame` body - the caller
     /// decodes it). Mirrors `forward_stream_request` but with the camera relay
     /// discriminator. Trust-gated like every outbound bi-stream.
     pub async fn camera_stream_request(
@@ -2924,7 +2924,7 @@ impl IrohMeshManager {
         let connection = self
             .connections
             .get(owner_node_id)
-            .ok_or_else(|| anyhow::anyhow!("brak polaczenia z {}", owner_node_id))?
+            .ok_or_else(|| anyhow::anyhow!("brak połączenia z {}", owner_node_id))?
             .connection
             .clone();
 
@@ -2971,7 +2971,7 @@ impl IrohMeshManager {
 
     /// Observer side of the live LiDAR relay. Opens a bi-stream to the owner node,
     /// sends a `LidarStreamSubscribePayload`, and returns a stream of raw frame
-    /// bytes (each item is one CBOR `LidarStreamFrame` body — the caller decodes
+    /// bytes (each item is one CBOR `LidarStreamFrame` body - the caller decodes
     /// it). Mirrors `camera_stream_request` with the LiDAR relay discriminator.
     /// Trust-gated like every outbound bi-stream.
     pub async fn lidar_stream_request(
@@ -2997,7 +2997,7 @@ impl IrohMeshManager {
         let connection = self
             .connections
             .get(owner_node_id)
-            .ok_or_else(|| anyhow::anyhow!("brak polaczenia z {}", owner_node_id))?
+            .ok_or_else(|| anyhow::anyhow!("brak połączenia z {}", owner_node_id))?
             .connection
             .clone();
 
@@ -3074,7 +3074,7 @@ impl IrohMeshManager {
     /// M2 (PLAN-M2 §1d): installs the owner-side handler for accepted
     /// `ALPN_BUS` connections (`bus::replication::init`, called after mesh
     /// startup). Until this is called, every `ALPN_BUS` accept is closed
-    /// with `b"bus-disabled"` — see `handle_incoming`'s `ALPN_BUS` arm.
+    /// with `b"bus-disabled"` - see `handle_incoming`'s `ALPN_BUS` arm.
     pub async fn set_bus_accept_handler(&self, handler: BusAcceptHandler) {
         *self.bus_accept_handler.write().await = Some(handler);
     }
@@ -3166,7 +3166,7 @@ impl IrohMeshManager {
         self.command_waiters.insert(command_id.clone(), tx);
 
         // If the send fails the waiter would otherwise leak until the
-        // explicit removals below in the timeout/drop arms — but those
+        // explicit removals below in the timeout/drop arms - but those
         // only run after the `?` returns. Clear the waiter on send error.
         if let Err(e) = self
             .send_ufp2_to_peer(
@@ -3218,7 +3218,7 @@ impl IrohMeshManager {
         }
     }
 
-    /// Obsluzyc komende otrzymana od peera — dekoduje envelope CBOR, deleguje do
+    /// Obsluzyc komende otrzymana od peera - dekoduje envelope CBOR, deleguje do
     /// `MeshCommandExecutor` (z weryfikacja trust), serializuje wynik i odsyla
     /// peerowi przez `MESH_MSG_COMMAND_RESPONSE`. Wire format jest symetryczny
     /// z `send_command`/`send_command_and_wait`.
@@ -3302,7 +3302,7 @@ impl IrohMeshManager {
         };
 
         // Bierzemy tozsamosc nadawcy z transportu (iroh EndpointId), nie z pola
-        // w envelope — pole serwuje tylko jako audit hint, gdyby ktos podszywal
+        // w envelope - pole serwuje tylko jako audit hint, gdyby ktos podszywal
         // sie w envelope to i tak `is_trusted` sprawdzi prawdziwy `from_node_id`.
         let _ = envelope.sender_node_id;
 
@@ -3312,7 +3312,7 @@ impl IrohMeshManager {
                 warn!(
                     from = %from_node_id,
                     cmd = %envelope.command_id,
-                    "MeshCommand odebrana zanim wstrzyknieto executor — odsylam blad"
+                    "MeshCommand odebrana zanim wstrzyknieto executor - odsylam blad"
                 );
                 let resp = ResponseEnvelope {
                     command_id: &envelope.command_id,
@@ -3354,7 +3354,7 @@ impl IrohMeshManager {
             warn!(
                 from = %from_node_id,
                 cmd = %envelope.command_id,
-                "MeshCommand przekroczyla limit czasu — odsylam blad"
+                "MeshCommand przekroczyla limit czasu - odsylam blad"
             );
             let resp = ResponseEnvelope {
                 command_id: &envelope.command_id,
@@ -3442,7 +3442,7 @@ impl IrohMeshManager {
     }
 }
 
-/// Kopia referencji uzywana w spawned tasks — bez `Arc<Self>` aby unikac cyklu.
+/// Kopia referencji uzywana w spawned tasks - bez `Arc<Self>` aby unikac cyklu.
 #[derive(Clone)]
 struct IrohMeshManagerRef {
     connections: Arc<DashMap<String, ActiveConnection>>,
@@ -3526,7 +3526,7 @@ impl IrohMeshManagerRef {
                 //
                 // The handler task is wrapped in an abort-on-drop guard: any
                 // early return below (write error, frame too large, observer
-                // close) drops the guard, aborts the task, and drops `rx` — so
+                // close) drops the guard, aborts the task, and drops `rx` - so
                 // the handler can never sit in `recv().await` holding a dead
                 // StreamHub subscription after the QUIC write half is gone.
                 let (tx, mut rx) = mpsc::channel::<Vec<u8>>(CAMERA_RELAY_CHANNEL_CAPACITY);
@@ -3685,7 +3685,7 @@ impl IrohMeshManagerRef {
             }
         }
         // Connection wymarl. Mapowanie usuwamy WYLACZNIE jesli nadal
-        // wskazuje na nasz connection_id — gdy nowsze polaczenie
+        // wskazuje na nasz connection_id - gdy nowsze polaczenie
         // (tie-break / reconnect) juz przebilo nasz wpis, zostawiamy
         // jego stan w spokoju. Nie wysylamy wtedy PeerDisconnected, zeby
         // pipeline nie zerowal heartbeat livenessu zywego polaczenia.
@@ -3698,7 +3698,7 @@ impl IrohMeshManagerRef {
             .is_some();
         let reason = close_reason.as_deref().unwrap_or("stream closed");
         if was_current {
-            // DIAGNOSTYKA (mesh::pathdiag) — best-effort snapshot stanu sciezki
+            // DIAGNOSTYKA (mesh::pathdiag) - best-effort snapshot stanu sciezki
             // TUZ przed smiercia polaczenia. `connection` nadal w scope; po
             // bledzie accept_* paths() zwraca ostatni znany stan (akceptowalne).
             // Do usuniecia po debugu niestabilnosci QUIC.
@@ -3740,7 +3740,7 @@ impl IrohMeshManagerRef {
                 peer = %remote_hex,
                 reason,
                 connection_id,
-                "iroh_mesh: stary handler zakonczony — aktywne jest nowsze polaczenie, PeerDisconnected pominiety"
+                "iroh_mesh: stary handler zakonczony - aktywne jest nowsze polaczenie, PeerDisconnected pominiety"
             );
         }
     }
@@ -3871,8 +3871,8 @@ impl IrohMeshManagerRef {
             // Discovery noise (heartbeat, hello, node_info, known_peers, topology)
             // is dropped WITHOUT an audit row. An unpaired node keeps announcing
             // itself forever and we do not get to decide how often; auditing each
-            // frame let one LAN neighbour write 1.1M rows — 98.5% of the whole
-            // audit table — and grow the database to 6.3 GB. Anything else from
+            // frame let one LAN neighbour write 1.1M rows - 98.5% of the whole
+            // audit table - and grow the database to 6.3 GB. Anything else from
             // an untrusted peer is a real signal and is still recorded.
             if !crate::mesh::frame_policy::is_discovery_noise_frame(frame_type) {
                 let details = format!(
@@ -4253,7 +4253,7 @@ async fn read_reply_stall(
             Ok(Ok(Some(k))) => got += k,
             Ok(Err(e)) => anyhow::bail!("read reply: {e}"),
             Err(_) => anyhow::bail!(
-                "brak nowych bajtów odpowiedzi przez {}s — peer utknął",
+                "brak nowych bajtów odpowiedzi przez {}s - peer utknął",
                 stall.as_secs()
             ),
         }
@@ -4291,7 +4291,7 @@ fn parse_iroh_node_id_to_pubkey(node_id_hex: &str) -> Option<[u8; 32]> {
 fn build_secret_key_from_security(security: &MeshSecurity) -> Result<iroh::SecretKey> {
     // MeshSecurity trzyma signing_key Ed25519; iroh uzywa wlasnego
     // wrapera. Ed25519 secret key 32B wystarcza do obu.
-    // Extract bytes via public API — aktualne MeshSecurity nie eksportuje
+    // Extract bytes via public API - aktualne MeshSecurity nie eksportuje
     // prywatnego klucza, wiec na razie wczytujemy z DB przez setting.
     let db = &security.db;
     let stored = crate::db::repository::get_setting(db, "node_private_key")
@@ -4312,7 +4312,7 @@ fn parse_endpoint_id(hex_str: &str) -> Result<EndpointId> {
     let bytes = hex::decode(hex_str).context("hex decode node_id")?;
     let arr: [u8; 32] = bytes
         .try_into()
-        .map_err(|_| anyhow::anyhow!("node_id musi byc 32 bajtami"))?;
+        .map_err(|_| anyhow::anyhow!("node_id musi być 32 bajtami"))?;
     EndpointId::from_bytes(&arr).map_err(|e| anyhow::anyhow!("EndpointId: {e}"))
 }
 
@@ -4346,20 +4346,20 @@ fn connection_ip_addrs(connection: &Connection) -> Vec<std::net::SocketAddr> {
 }
 
 /// True when `new_conn` reaches the peer at addresses the stored `existing`
-/// connection knows nothing about — the signature of a peer that restarted
+/// connection knows nothing about - the signature of a peer that restarted
 /// onto a fresh port.
 ///
-/// KNOWN GAP — relay-only sessions. The comparison needs IP paths on both
+/// KNOWN GAP - relay-only sessions. The comparison needs IP paths on both
 /// sides, and right after a relayed handshake `paths()` commonly holds only
 /// the relay path, so this answers false and `register_connection` falls
 /// through to the tie-break, which may close the peer's fresh connection as a
-/// duplicate — the very outcome the move branch exists to prevent. The chaos
+/// duplicate - the very outcome the move branch exists to prevent. The chaos
 /// test does not surface it because it runs with `relay_url: None` and both
 /// discovery mechanisms off, so only IP paths ever exist there.
 ///
 /// Left as a gap on purpose rather than closed with a guess: the signal this
 /// needs (the peer's addresses) genuinely is not in `paths()` for a relayed
-/// session, and both ways of being wrong are expensive — a false negative
+/// session, and both ways of being wrong are expensive - a false negative
 /// strands the peer, a false positive tears down healthy connections on every
 /// simultaneous dial. Closing it wants a liveness probe of the stored
 /// connection, or the remote's direct addresses from `Endpoint::remote_info`,
@@ -4519,7 +4519,7 @@ mod tests {
 // Testy tie-break dla `register_connection`.
 //
 // Testuja bezposrednio logike tie-break'u. Wymagaja prawdziwych obiektow
-// `iroh::endpoint::Connection` — zero mockow. Setup:
+// `iroh::endpoint::Connection` - zero mockow. Setup:
 //   1. Dwa prawdziwe `IrohEndpoint` bind'ed na loopback.
 //   2. Dwa rownoczesne connect/accept daja cztery fizyczne `Connection`
 //      (outgoing + incoming z perspektywy kazdej strony, ale na dwoch
@@ -4598,7 +4598,7 @@ mod tie_break_tests {
 
     /// Asymetria dialowania: nizszy node_id dialuje od razu, wyzszy odracza
     /// (czeka na incoming). `node_id` to 64-hex; "0"*64 jest mniejszy od
-    /// kazdego realnego self_hex, "f"*64 wiekszy — wiec test jest
+    /// kazdego realnego self_hex, "f"*64 wiekszy - wiec test jest
     /// deterministyczny niezaleznie od losowego klucza endpointu.
     #[tokio::test]
     async fn should_proactively_dial_respects_asymmetry() {
@@ -4606,7 +4606,7 @@ mod tie_break_tests {
         let peer_low = "0".repeat(64);
         assert!(
             !mgr.should_proactively_dial(&peer_low),
-            "wyzszy node_id nie powinien dialowac od razu — czeka na incoming"
+            "wyzszy node_id nie powinien dialowac od razu - czeka na incoming"
         );
         let peer_high = "f".repeat(64);
         assert!(
@@ -4617,7 +4617,7 @@ mod tie_break_tests {
 
     /// ROADMAP Z12, N6(c) delta-review regression: `pull_baseline_from_donor`
     /// (P1-4) must refuse a donor stamped with a DIFFERENT environment before
-    /// it ever attempts to connect — the environment check runs before
+    /// it ever attempts to connect - the environment check runs before
     /// `load_trusted_contact_hints`/`endpoint.connect`, so this never touches
     /// the network.
     #[tokio::test]
@@ -4646,7 +4646,7 @@ mod tie_break_tests {
 
     /// ROADMAP Z12, N6(c) delta-review regression: a donor with NO recorded
     /// environment (`NULL`, pre-Z12 trust row) must fail closed the same way
-    /// — never treated as "same environment" by default.
+    /// - never treated as "same environment" by default.
     #[tokio::test]
     async fn pull_baseline_from_donor_rejects_unstamped_donor_environment() {
         let mgr = make_manager().await;
@@ -4743,8 +4743,8 @@ mod tie_break_tests {
     }
 
     /// Outgoing connection przegrywa gdy `self_id > peer_id` (czyli to peer
-    /// powinien byc dialerem) — mapa jest pusta, `None` zwracane.
-    /// Uwaga: test sprawdza branch "pusta mapa + nowa jest losing direction" —
+    /// powinien byc dialerem) - mapa jest pusta, `None` zwracane.
+    /// Uwaga: test sprawdza branch "pusta mapa + nowa jest losing direction" -
     /// w tej galezi kod i tak wpisuje connection (bo to pierwszy element),
     /// zwraca `Some(id)`. Walidacje przeprowadza nastepny test (podmien).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -4766,11 +4766,11 @@ mod tie_break_tests {
 
     /// Klucz sedna: gdy w mapie jest ZWYCIEZCA i przychodzi nowy connection
     /// przeciwnego kierunku ktory tez by wygral (bo `self` zmienil sie
-    /// albo to powtorzony dial) — nowa i tak PRZEGRYWA zgodnie z reguala
+    /// albo to powtorzony dial) - nowa i tak PRZEGRYWA zgodnie z reguala
     /// tie-break i dostaje `None`.
     ///
     /// Scenariusz: `self_id < peer_id` → outgoing to zwyciezca. Najpierw
-    /// rejestrujemy incoming (pusta mapa — wchodzi), potem outgoing (powinno
+    /// rejestrujemy incoming (pusta mapa - wchodzi), potem outgoing (powinno
     /// podmienic przegranego incoming; poprzednie connection zostaje
     /// zamkniete). Sprawdzamy ze mapa trzyma outgoing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -4785,7 +4785,7 @@ mod tie_break_tests {
         // Link 2: B → A (incoming dla A)
         let (_out_b, inc_a) = single_link(&peer, &manager).await;
 
-        // Najpierw probujemy zarejestrowac przegrywajacy incoming — wchodzi do
+        // Najpierw probujemy zarejestrowac przegrywajacy incoming - wchodzi do
         // pustej mapy.
         let first = tokio::time::timeout(
             Duration::from_secs(10),
@@ -4799,7 +4799,7 @@ mod tie_break_tests {
         .expect("register incoming timeout");
         assert!(first.is_some(), "pierwszy wpis wchodzi do mapy");
 
-        // Potem rejestrujemy zwycieski outgoing — powinien podmienic.
+        // Potem rejestrujemy zwycieski outgoing - powinien podmienic.
         let second = tokio::time::timeout(
             Duration::from_secs(10),
             manager.register_connection(peer_hex.clone(), out_a, ConnectionDirection::Outgoing),
@@ -4809,7 +4809,7 @@ mod tie_break_tests {
         assert!(second.is_some(), "zwycieski outgoing musi wejsc do mapy");
 
         // Poprzedni incoming powinien byc zamkniety z kodem tie-break.
-        // `close_reason` nie jest natychmiastowe — iroh propaguje async. Damy
+        // `close_reason` nie jest natychmiastowe - iroh propaguje async. Damy
         // krotki bufor czasowy.
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(
@@ -5811,7 +5811,7 @@ mod tie_break_tests {
     }
 
     /// Gdy w mapie jest zwyciezca (outgoing) i przychodzi przegrywajacy
-    /// incoming (bo `self_id < peer_id`) — nowy musi zostac zamkniety a mapa
+    /// incoming (bo `self_id < peer_id`) - nowy musi zostac zamkniety a mapa
     /// niezmieniona. Funkcja zwraca `None`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn loser_is_closed_and_map_unchanged() {
@@ -5866,7 +5866,7 @@ mod tie_break_tests {
         );
     }
 
-    /// Duplikat tego samego kierunku to idempotent no-op — drugi register
+    /// Duplikat tego samego kierunku to idempotent no-op - drugi register
     /// zwraca `None`, mapa dalej trzyma pierwszy connection_id, drugi
     /// connection zostaje zamkniety z reason "duplicate".
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -5917,8 +5917,8 @@ mod tie_break_tests {
     /// IP path with the one still registered here. Superseding the stale entry
     /// in place is NOT enough, and this test pins why: iroh keeps its per-remote
     /// path selection until this endpoint holds NO connection to that peer, so
-    /// one survivor of any kind keeps every later dial — the one carrying the
-    /// correct new address included — routed to the dead address. So the move
+    /// one survivor of any kind keeps every later dial - the one carrying the
+    /// correct new address included - routed to the dead address. So the move
     /// drops both: the stale connection AND the fresh one that revealed it, with
     /// no entry left behind. The peer's own reconnect loop then dials into a
     /// clean slate, which is the path `close-all-then-peer-redials` measured as
@@ -5962,7 +5962,7 @@ mod tie_break_tests {
         );
         assert!(
             manager.connections.get(&peer_hex).is_none(),
-            "no connection to the moved peer may survive — one is enough to keep \
+            "no connection to the moved peer may survive - one is enough to keep \
              iroh's stale path selected"
         );
 
@@ -5983,7 +5983,7 @@ mod tie_break_tests {
         );
         assert!(
             fresh_inc.close_reason().is_some(),
-            "the connection that revealed the move must be closed too — the peer \
+            "the connection that revealed the move must be closed too - the peer \
              redials once this endpoint holds nothing for it"
         );
     }
@@ -5996,9 +5996,9 @@ mod tie_break_tests {
     /// Ignored because it probes iroh's own behaviour rather than this crate's
     /// and spends 5s proving the negative half; run it explicitly when the
     /// restart path misbehaves again. Last re-verified green on iroh 1.1
-    /// (07.09.2026), both halves — the rule it characterizes has not moved.
+    /// (07.09.2026), both halves - the rule it characterizes has not moved.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    #[ignore = "iroh transport probe — run explicitly"]
+    #[ignore = "iroh transport probe - run explicitly"]
     async fn a_peer_that_restarts_on_a_new_port_stays_dialable() {
         use iroh::endpoint::presets;
         use iroh::{Endpoint, SecretKey};
@@ -6048,7 +6048,7 @@ mod tie_break_tests {
             .await
             .expect("dial before restart");
 
-        // A SIGKILL sends no CONNECTION_CLOSE — the kernel just closes the
+        // A SIGKILL sends no CONNECTION_CLOSE - the kernel just closes the
         // socket. Aborting the accept task and dropping every endpoint handle
         // is the closest equivalent: the survivor is never told, and its next
         // packets to `old_addr` land on a port nobody owns.
@@ -6061,7 +6061,7 @@ mod tie_break_tests {
         assert_ne!(old_addr, new_addr, "the restart must land on a fresh port");
         let _after_task = serve(after.clone());
 
-        // The restarted peer dials the survivor first — that is what a node
+        // The restarted peer dials the survivor first - that is what a node
         // coming back does with its persisted hints, and it is what leaves the
         // survivor's endpoint holding BOTH the dead and the live address for
         // this remote before it ever dials back.
@@ -6076,7 +6076,7 @@ mod tie_break_tests {
 
         // Half one: while the survivor still holds the connection to the address
         // the peer used to have, iroh keeps that dead path active and the dial
-        // does not get through — this is the failure `close_bus_connections`
+        // does not get through - this is the failure `close_bus_connections`
         // exists to prevent.
         let blocked = tokio::time::timeout(
             Duration::from_secs(5),

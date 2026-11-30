@@ -1,8 +1,8 @@
 // =============================================================================
-// File: bus/quota.rs — TentaBus M1: per-org token-bucket quotas (PLAN §7.1)
+// File: bus/quota.rs - TentaBus M1: per-org token-bucket quotas (PLAN §7.1)
 // =============================================================================
 //
-// "Kwoty per org... w praktyce nielimitujące" by default — they exist so
+// "Kwoty per org... w praktyce nielimitujące" by default - they exist so
 // one team cannot starve a node, not as a routine throttle. Checked on the
 // publish path only (PLAN §5.3.7's backpressure is the engine's own
 // mechanism for a full write channel; this is the org-level ceiling in
@@ -26,7 +26,7 @@ pub struct QuotaConfig {
     pub produce_msgs_per_sec: u32,
     pub produce_bytes_per_sec: u64,
     /// Ceiling on the number of DISTINCT `(group, topic)` rows this org may
-    /// have in `bus_groups` at once — see `DEFAULT_MAX_GROUPS`'s doc.
+    /// have in `bus_groups` at once - see `DEFAULT_MAX_GROUPS`'s doc.
     /// Promoted from a separate `QuotaManager`-only override into this
     /// struct (follow-up toru P, task 6) now that `dispatch/bus.rs`'s
     /// `quota_set_v1` is no longer under concurrent edit and can construct
@@ -51,7 +51,7 @@ impl Default for QuotaConfig {
 
 /// Default ceiling on the number of DISTINCT `(group, topic)` rows an org
 /// may have in `bus_groups` at once (PLAN §7.1-style resource quota, same
-/// spirit as `QuotaConfig::max_topics`/`max_partitions`) — enforced by
+/// spirit as `QuotaConfig::max_topics`/`max_partitions`) - enforced by
 /// `BusService::open_consumer` only when it is about to create a NEW row
 /// (an existing group reconnecting never counts against this again).
 pub const DEFAULT_MAX_GROUPS: u32 = 1000;
@@ -74,7 +74,7 @@ impl TokenBucket {
 
     /// A request whose `amount` alone exceeds this bucket's capacity
     /// (capacity == the configured rate, see the struct doc) can never
-    /// succeed no matter how long the caller waits — the bucket never holds
+    /// succeed no matter how long the caller waits - the bucket never holds
     /// more than `rate_per_sec` tokens even at full refill. Reporting that
     /// as `QuotaExceeded { retry_after_ms }` would be a lie: the caller
     /// would retry forever, and each retry would generate another audit
@@ -98,7 +98,7 @@ impl TokenBucket {
     fn try_consume(&self, amount: f64) -> Result<(), u32> {
         if self.rate_per_sec <= 0.0 {
             // A configured rate of 0 means "unlimited" (PLAN §7.1 defaults
-            // are "w praktyce nielimitujące" — treating 0 as a hard block
+            // are "w praktyce nielimitujące" - treating 0 as a hard block
             // would make an unset quota indistinguishable from a deny-all).
             return Ok(());
         }
@@ -150,7 +150,7 @@ impl QuotaManager {
     }
 
     /// Sets/replaces an org's quota, resetting its token buckets to full.
-    /// Called by admin operations (org settings) — not on the publish path.
+    /// Called by admin operations (org settings) - not on the publish path.
     pub fn set_org_quota(&self, org_id: &str, cfg: QuotaConfig) {
         self.orgs.insert(
             org_id.to_string(),
@@ -215,12 +215,12 @@ impl QuotaManager {
 
     /// Configured per-org stored-bytes ceiling (PLAN §7.1 `max_bytes`),
     /// enforced by `BusService::publish` against
-    /// `BusService::org_stored_bytes` — a running per-org total of LOG
+    /// `BusService::org_stored_bytes` - a running per-org total of LOG
     /// SEGMENT bytes, seeded once at startup from the engine's own
     /// per-partition segment accounting and then moved by publish and the
     /// retention sweep in that same unit. `publish` reads it as a map
     /// lookup; it never walks the filesystem. See that field's doc for what
-    /// is counted (segments only — not the indexes, not the preallocated
+    /// is counted (segments only - not the indexes, not the preallocated
     /// `dedup.bin`) and for its one blind spot.
     pub fn max_bytes_total(&self, org_id: &str) -> u64 {
         self.buckets_or_default(org_id).config.max_bytes_total
@@ -235,7 +235,7 @@ impl QuotaManager {
     }
 
     /// Configured `bus_groups` ceiling for `org_id` (`DEFAULT_MAX_GROUPS` if
-    /// never overridden) — checked by `BusService::open_consumer` before it
+    /// never overridden) - checked by `BusService::open_consumer` before it
     /// inserts a brand-new `bus_groups` row.
     pub fn max_groups(&self, org_id: &str) -> u32 {
         self.buckets_or_default(org_id).config.max_groups
@@ -243,7 +243,7 @@ impl QuotaManager {
 
     /// Overrides ONLY `org_id`'s `max_groups` field, leaving every other
     /// quota figure (topics/partitions/bytes/rates) and the token buckets'
-    /// current fill level untouched — unlike `set_org_quota`/
+    /// current fill level untouched - unlike `set_org_quota`/
     /// `configure_org`, which replace the WHOLE config (`max_groups`
     /// included, now that it lives in `QuotaConfig`) and reset the buckets
     /// to full. Kept as a scoped setter for callers (admin tooling, tests)
@@ -253,7 +253,7 @@ impl QuotaManager {
     }
 
     /// Configured publish message-rate ceiling (`QuotaConfig::
-    /// produce_msgs_per_sec`) — a plain getter alongside `max_topics`/
+    /// produce_msgs_per_sec`) - a plain getter alongside `max_topics`/
     /// `max_partitions`/`max_bytes_total` above, added so `QuotaGet`
     /// (dispatch layer) can report the SAME value `try_consume` actually
     /// enforces instead of an unconditional `None`.
@@ -262,17 +262,17 @@ impl QuotaManager {
     }
 
     /// Configured publish byte-rate ceiling (`QuotaConfig::
-    /// produce_bytes_per_sec`) — see `produce_msgs_per_sec`'s doc.
+    /// produce_bytes_per_sec`) - see `produce_msgs_per_sec`'s doc.
     pub fn produce_bytes_per_sec(&self, org_id: &str) -> u64 {
         self.buckets_or_default(org_id).config.produce_bytes_per_sec
     }
 
     /// Full-replace an org's quota configuration (topics/partitions/bytes
     /// ceilings, publish rate buckets), resetting its token buckets to full
-    /// — the same operation `set_org_quota` already performs; kept as an
+    /// - the same operation `set_org_quota` already performs; kept as an
     /// alias so a caller reaching for "configure this org's quota" finds a
     /// method under either name. Does NOT touch `max_groups` (see
-    /// `DEFAULT_MAX_GROUPS`'s doc for why that is a separate override) —
+    /// `DEFAULT_MAX_GROUPS`'s doc for why that is a separate override) -
     /// call `set_max_groups` for that. `QuotaSet` (dispatch layer) calls
     /// this/`set_org_quota` directly; `QuotaGet` uses the getters above.
     pub fn configure_org(&self, org_id: &str, cfg: QuotaConfig) {
@@ -289,12 +289,12 @@ impl TokenBucket {
 
 // ---- Durability (`bus_org_quotas`, migration v154) ----------------------
 //
-// `QuotaManager` above is pure in-memory state and stays that way — it holds
+// `QuotaManager` above is pure in-memory state and stays that way - it holds
 // no `DbPool` and never reads one. Persistence is two free functions the
 // layers that DO own a pool call: `dispatch/bus.rs`'s `quota_set_v1` writes
 // (through `BusService::db`, the engine's own pool), and `BusService::new`
 // reads back from that same pool at startup. Keeping the pool out of the
-// manager leaves the publish hot path — `try_consume`, the getters — exactly
+// manager leaves the publish hot path - `try_consume`, the getters - exactly
 // as cheap as it was, and leaves the manager usable in tests with no
 // database at all.
 
@@ -302,13 +302,13 @@ impl TokenBucket {
 /// 64-bit. Values above `i64::MAX` are CLAMPED rather than wrapped: a quota
 /// of `i64::MAX` bytes (8 EiB) is already unlimited for any real
 /// deployment, while a wrapped negative row would read back through
-/// `quota_bytes_from_i64` as `0` — a ceiling no publish could ever satisfy.
+/// `quota_bytes_from_i64` as `0` - a ceiling no publish could ever satisfy.
 fn quota_bytes_to_i64(bytes: u64) -> i64 {
     bytes.min(i64::MAX as u64) as i64
 }
 
 /// Inverse of `quota_bytes_to_i64`. A negative row (only reachable by hand-
-/// editing the database) reads as `0`, not as a huge `u64` — the
+/// editing the database) reads as `0`, not as a huge `u64` - the
 /// conservative direction for a ceiling.
 fn quota_bytes_from_i64(bytes: i64) -> u64 {
     bytes.max(0) as u64
@@ -357,7 +357,7 @@ pub fn persist_org_quota(
 
 /// Replays every persisted quota for `instance_id` into `mgr`, returning how
 /// many orgs were restored. Each row goes through `set_org_quota`, so a
-/// restored org starts with full token buckets — the same state a freshly
+/// restored org starts with full token buckets - the same state a freshly
 /// applied `QuotaSet` leaves behind, and the only honest one available
 /// after a restart (rate buckets are per-second windows, not durable state).
 /// An org with no row keeps falling back to `QuotaConfig::default()`,
@@ -494,7 +494,7 @@ mod tests {
             }
             other => panic!("expected QuotaRequestTooLarge, got {other:?}"),
         }
-        // The bucket must be untouched by the rejected oversized request —
+        // The bucket must be untouched by the rejected oversized request -
         // a full-capacity request right after it must still succeed.
         assert!(mgr.try_consume("org-1", 10, 10).is_ok());
     }
@@ -524,7 +524,7 @@ mod tests {
     #[test]
     fn an_unlimited_rate_never_reports_a_request_as_oversized() {
         // rate = 0 means "unlimited" (see `TokenBucket::try_consume`'s
-        // doc) — no request should ever be rejected as oversized against it.
+        // doc) - no request should ever be rejected as oversized against it.
         let mgr = QuotaManager::new();
         mgr.set_org_quota(
             "org-1",
@@ -597,7 +597,7 @@ mod tests {
 
     /// `max_groups` is now a first-class `QuotaConfig` field (follow-up toru
     /// P, task 6): a full-replace `configure_org`/`set_org_quota` call DOES
-    /// carry it and overwrites whatever `set_max_groups` had set before —
+    /// carry it and overwrites whatever `set_max_groups` had set before -
     /// this is the wire-visible behavior `QuotaSet` (dispatch layer) relies
     /// on to let an admin move every quota figure, including `max_groups`,
     /// in one request.
@@ -634,8 +634,8 @@ mod tests {
     /// The C4 gap: before `bus_org_quotas` existed, a `QuotaSet` lived only
     /// in `QuotaManager`'s `DashMap` and every configured ceiling silently
     /// reverted to `QuotaConfig::default()` on the next start. A restart is
-    /// simulated the way it really happens — a brand-new `QuotaManager`,
-    /// exactly what `BusService::new` constructs — reading back the same
+    /// simulated the way it really happens - a brand-new `QuotaManager`,
+    /// exactly what `BusService::new` constructs - reading back the same
     /// database.
     #[test]
     fn a_persisted_quota_survives_a_simulated_restart() {
@@ -684,7 +684,7 @@ mod tests {
             }
         ));
 
-        // plan-app-platform §1.4/W3: rows are instance-scoped — another
+        // plan-app-platform §1.4/W3: rows are instance-scoped - another
         // instance's engine must not inherit this one's ceilings.
         let other_instance = QuotaManager::new();
         assert_eq!(

@@ -1,4 +1,4 @@
-// ============ File: repetition_projection_tests.rs — real repetition reader pages and native CBOR frame bounds ============
+// ============ File: repetition_projection_tests.rs - real repetition reader pages and native CBOR frame bounds ============
 
 use std::collections::BTreeMap;
 

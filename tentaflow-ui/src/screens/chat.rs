@@ -1,5 +1,5 @@
 // =============================================================================
-// Chat/Playground — interfejs konwersacji (jak web Chat.js)
+// Chat/Playground - interfejs konwersacji (jak web Chat.js)
 // =============================================================================
 
 use eframe::egui;
@@ -126,7 +126,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                 if s.chat_messages.is_empty() {
                     ui.add_space(64.0);
                     ui.vertical_centered(|ui| {
-                        ui.label(RichText::new("Rozpocznij konwersacje...").size(16.0).color(Color32::from_rgb(108, 112, 134)));
+                        ui.label(RichText::new("Rozpocznij konwersację...").size(16.0).color(Color32::from_rgb(108, 112, 134)));
                     });
                 } else {
                     ui.add_space(8.0);
@@ -149,7 +149,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                 egui::TextEdit::multiline(&mut input)
                     .desired_rows(2)
                     .desired_width(ui.available_width() - 80.0)
-                    .hint_text("Napisz wiadomosc... (Shift+Enter = nowa linia)"),
+                    .hint_text("Napisz wiadomość... (Shift+Enter = nowa linia)"),
             );
 
             // Enter to send (without Shift)
@@ -158,7 +158,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             }
 
             ui.vertical(|ui| {
-                if ui.button(RichText::new("Wyslij").strong()).clicked() {
+                if ui.button(RichText::new("Wyślij").strong()).clicked() {
                     send = true;
                 }
             });

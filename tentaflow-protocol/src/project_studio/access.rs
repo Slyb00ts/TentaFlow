@@ -1,4 +1,4 @@
-// ============ File: project_studio/access.rs — project functions and authoritative area access ============
+// ============ File: project_studio/access.rs - project functions and authoritative area access ============
 
 use serde::{Deserialize, Serialize};
 

@@ -2,7 +2,7 @@
 // File: components/tf-table.test.js
 // Description: Tests for <tf-table>'s shadow-root styling contract. A cell
 // rendered with renderer="html" lands INSIDE the shadow root, where a document
-// stylesheet cannot reach it — a TentaNas sparkline therefore fell back to the
+// stylesheet cannot reach it - a TentaNas sparkline therefore fell back to the
 // UA default (fill: black) and painted a filled blob instead of a line. The
 // tests below pin the scoped-sheet adoption that fixes it for both TentaNas
 // scopes (.nas-root and .nas-modal), pin that the sheets do NOT leak into
@@ -23,7 +23,7 @@ const WWW_ROOT = join(here, '..', '..');
 const { window } = await import('../sdk-runtime/_dom-test-harness.js');
 
 // shared-styles.js fetches its stylesheets by served path ("/css/....css").
-// Node has no origin behind that path, so serve the real files from disk —
+// Node has no origin behind that path, so serve the real files from disk -
 // the test then exercises the SHIPPED css, not a fixture copy of it.
 const hostFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => {
@@ -60,7 +60,7 @@ document.head.innerHTML += MARKER_LINKS.join('\n');
 await import('./tf-table.js');
 // tf-chip renders into its OWN light DOM (`this.innerHTML = ''; this.appendChild(span)`
 // in tf-chip.js), which is exactly the shape of markup that breaks a naive
-// `td.innerHTML !== next` comparison — needed registered here so an html-cell
+// `td.innerHTML !== next` comparison - needed registered here so an html-cell
 // value containing a bare `<tf-chip>` tag actually upgrades.
 await import('./tf-chip.js');
 
@@ -190,7 +190,7 @@ test('the typography helpers a cell emits are styled inside .nas-root', async ()
 test('an html cell inside .nas-modal adopts the modal cell sheet', async () => {
   // A TentaNas dialog is a `tf-window.nas-modal` appended to document.body, so
   // the table has no .nas-root ancestor; only `closest('.nas-modal')` resolves.
-  // A plain element with the class stands in for the window — the adoption path
+  // A plain element with the class stands in for the window - the adoption path
   // only ever looks at the host's ancestors.
   const table = mountInScope('nas-modal');
   await settle(table.shadowRoot, 2);
@@ -466,7 +466,7 @@ test('the scoped cell sheets cover every class a TentaNas html cell emits', () =
   // cells, this test must fail loudly rather than pass vacuously.
   // Measured 2026-09-23, after the scanner stopped reading arrow helpers past
   // their own end: a healthy parse yields 28. The 50 measured on 2026-09-13
-  // was inflated by that overrun — dialog and panel markup (`tc-text`,
+  // was inflated by that overrun - dialog and panel markup (`tc-text`,
   // `stat-rows`, `sched-pill`, ...) counted as cell classes. Disabling helper
   // body following now yields 25 and loses exactly `md`, `mount-dots` and
   // `icon`, so a count floor cannot tell the two apart without sitting on the
@@ -494,7 +494,7 @@ test('the scoped cell sheets cover every class a TentaNas html cell emits', () =
     assert.deepEqual(
       missing,
       [],
-      `${sheetPath} does not style ${missing.join(', ')} — tentanas.css styles `
+      `${sheetPath} does not style ${missing.join(', ')} - tentanas.css styles `
         + `${missing.length === 1 ? 'it' : 'them'} under .${scope} and TentaNas cells emit `
         + `${missing.length === 1 ? 'it' : 'them'}, so ${missing.length === 1 ? 'it renders' : 'they render'} unstyled inside the shadow root`,
     );
@@ -502,7 +502,7 @@ test('the scoped cell sheets cover every class a TentaNas html cell emits', () =
 });
 
 // The scanner above once read an arrow helper assigned to a `const` from its
-// `=>` to the next top-level `,` or `}` — for `(…) => (…);` and `(…) => { … };`
+// `=>` to the next top-level `,` or `}` - for `(…) => (…);` and `(…) => { … };`
 // alike that is somewhere far below the helper, often the end of the file, so
 // a dialog's markup was counted as cell classes and the coverage test demanded
 // cell styles for classes no cell emits. Each helper body must end where the
@@ -628,7 +628,7 @@ test('rows arriving drop the empty row instead of being written into it', () => 
 // self-closing `<use/>` comes back as `<use></use>`. The comparison was
 // therefore true on almost every poll even when nothing changed, and every
 // html cell of every table in the product was rewritten on every refresh
-// (critic 2026-09-21: mockups n01-n10 M11, n11-n19 MAJOR 9) — tearing down live
+// (critic 2026-09-21: mockups n01-n10 M11, n11-n19 MAJOR 9) - tearing down live
 // subtrees the owner's hard rule says must only be patched when data changes.
 // The tests below pin the fix: compare against `td.__tfHtml`, the source
 // string this component itself last wrote into that cell.
@@ -659,13 +659,13 @@ test('an unchanged tf-chip html cell is not rewritten across two assignments of 
   // A poll hands in a BRAND NEW row object (never `===` the previous one) with
   // the exact same source string. Naively comparing `td.innerHTML` (which now
   // reads back as the chip's own light-DOM span, not "<tf-chip ...>") would see
-  // this as "changed" and rebuild — destroying the very node under test.
+  // this as "changed" and rebuild - destroying the very node under test.
   table.rows = [{ cell: CHIP_HTML, name: 'a' }];
 
   // Compared as a boolean, not `assert.equal(nodeA, nodeB)` directly: on
   // failure `assert.equal` inspects both operands to build its diff, and
   // inspecting a live (happy-dom) element graph for a failure message is
-  // dramatically slower than the DOM operation under test — turning a fast,
+  // dramatically slower than the DOM operation under test - turning a fast,
   // correct "test fails" into an apparent hang. Comparing the boolean
   // keeps the failure message cheap regardless of what the nodes look like.
   assert.equal(htmlCell(table).firstElementChild === chip, true, 'the same <tf-chip> node survives an unchanged poll');
@@ -677,7 +677,7 @@ test('an unchanged svg/<use/> html cell is not rewritten across two assignments 
   const useEl = td.querySelector('use');
   assert.ok(useEl, 'the <use> element is in the cell');
 
-  // `<use/>` (self-closing) always serializes back as `<use></use>` — a
+  // `<use/>` (self-closing) always serializes back as `<use></use>` - a
   // mismatch against the source string on every single poll if the guard
   // compares `td.innerHTML` instead of the cached source.
   assert.notEqual(td.innerHTML, CHIP_HTML_2, 'sanity: the browser DOES re-serialize the markup differently');
@@ -698,7 +698,7 @@ test('a changed html cell value IS written', () => {
   table.rows = [{ cell: CHANGED, name: 'a' }];
 
   const newChip = htmlCell(table).firstElementChild;
-  // Boolean comparison again (see above) — `assert.notEqual` on two live
+  // Boolean comparison again (see above) - `assert.notEqual` on two live
   // nodes pays the same inspection cost when it fails.
   assert.equal(newChip === chip, false, 'the cell was rebuilt for the new value');
   assert.equal(newChip.getAttribute('status'), 'warn');
@@ -727,7 +727,7 @@ test('row recycling: reordering, removing and adding rows leaves every visible c
   ];
   assert.deepEqual(rowsText(), ['C|row-c', 'A|row-a', 'D|row-d', 'E|row-e']);
 
-  // Shrink back down — the removed trailing <tr>s must not leave stale content
+  // Shrink back down - the removed trailing <tr>s must not leave stale content
   // behind if rows grow again afterwards.
   table.rows = [
     { cell: '<tf-chip status="ok" dot>F</tf-chip>', name: 'row-f' },
@@ -766,7 +766,7 @@ test('a cell another renderer wrote in between is rewritten when its old rendere
 // value, built via `_writeCell`'s `keepExisting` path (value goes into a
 // holder <span>, checkbox untouched). `_updateRowCells` used to call
 // `_writeCell` on the very same td with no `keepExisting`, so a recycled poll
-// wrote `td.textContent =` / `td.innerHTML =` straight onto the td — deleting
+// wrote `td.textContent =` / `td.innerHTML =` straight onto the td - deleting
 // the checkbox (critic 2026-09-21 B1: text was a new regression from the
 // source-cache change, html was already broken before it). The fix routes the
 // update through the same `keepExisting` path the build uses, reusing the
@@ -803,7 +803,7 @@ test('multi-select TEXT first column: the row checkbox is the same node across a
   table.rows = [{ name: 'sdc', size: '7.3 TiB' }];
 
   const cbAfter = rowCheckbox(table);
-  // Compared as a boolean, never `assert.equal(nodeA, nodeB)` directly — a
+  // Compared as a boolean, never `assert.equal(nodeA, nodeB)` directly - a
   // failing node-identity assert inspects the whole (happy-dom) element graph
   // to build its diff, which reads as a hang rather than a fast failure.
   const sameNode = cbAfter === cb;
@@ -870,7 +870,7 @@ test('a multi-select first cell that was written plainly in between gets a live 
 //   - select-all (P1) updated the data and the count but no box looked checked;
 //   - a bulk action clearing the selection (P2) left every box ticked;
 //   - a filter/sort (P3) left the tick on whatever row now sits in that slot,
-//     not on the row the host still considers selected — the TentaNas bulk
+//     not on the row the host still considers selected - the TentaNas bulk
 //     SMART run (tentanas.js ~1755/~1833) then tests the wrong disk;
 //   - turning `selectable="multi"` on for rows that already exist (P4) never
 //     added the checkboxes at all.
@@ -936,7 +936,7 @@ test('P3 a filter/reorder keeps the tick on the selected DATA row, not the DOM s
   assert.equal(rowCheckbox(table, 0).hasAttribute('checked'), true, 'sanity: sda starts checked in slot 0');
   assert.equal(rowCheckbox(table, 1).hasAttribute('checked'), false, 'sanity: sdb starts unchecked in slot 1');
 
-  // Filter/sort puts sdb in slot 0 and sda in slot 1 — rows are recycled by
+  // Filter/sort puts sdb in slot 0 and sda in slot 1 - rows are recycled by
   // INDEX, so slot 0's <tr>/<td> now belong to a different logical disk.
   // Selection (kept by the host, keyed on disk identity) still marks sda.
   table.rows = [
@@ -1092,8 +1092,8 @@ test('MINOR E: turning selectable off after it was on removes the checkbox and s
 
 test('a ticked row keeps its tick through a render that happens before the host reassigns rows', () => {
   // Every render syncs the box from `row._selected`; a click that did not
-  // write it into the row would be undone by the next render — here a
-  // client-side sort — and the tick would vanish.
+  // write it into the row would be undone by the next render - here a
+  // client-side sort - and the tick would vanish.
   document.body.innerHTML = '';
   const table = document.createElement('tf-table');
   table.setAttribute('selectable', 'multi');

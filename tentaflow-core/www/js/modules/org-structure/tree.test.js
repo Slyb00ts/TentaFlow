@@ -2,7 +2,7 @@
 // File: modules/org-structure/tree.test.js
 // Description: The model the org chart draws, from a structure answer: what a
 //   card says (holder, vacancy, several holders), which badges it carries,
-//   the numbers of a unit, and the two lookups of the Drzewo tab — the path from
+//   the numbers of a unit, and the two lookups of the Drzewo tab - the path from
 //   the root and the search, which must not care about diacritics.
 // =============================================================================
 

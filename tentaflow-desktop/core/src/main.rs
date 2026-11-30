@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: main.rs
-// Opis: Punkt wejscia TentaFlow Desktop — deleguje do lib::run().
+// Opis: Punkt wejscia TentaFlow Desktop - deleguje do lib::run().
 // =============================================================================
 
 fn main() -> anyhow::Result<()> {

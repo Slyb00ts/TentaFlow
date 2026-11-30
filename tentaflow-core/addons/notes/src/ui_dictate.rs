@@ -44,7 +44,7 @@ const SP_D_STATUS: &str = "dictation.status";
 const SP_D_STARTED_AT: &str = "dictation.started_at";
 const SP_D_CHIP: &str = "dictation.chip";
 const SP_D_PAUSE_LABEL: &str = "dictation.pause_label";
-/// Editor meta chip „dyktowana" (mockup n04) — bound so the first committed
+/// Editor meta chip „dyktowana" (mockup n04) - bound so the first committed
 /// segment can reveal it without re-rendering the editor slot.
 pub(crate) const SP_ORIGIN_DICTATED: &str = "note.origin_dictated";
 
@@ -57,7 +57,7 @@ const LABEL_RESUME: &str = "Wznów";
 // Alias readiness
 // =============================================================================
 
-/// True when notes-stt is bound to a live target — gates the toolbar mic.
+/// True when notes-stt is bound to a live target - gates the toolbar mic.
 pub(crate) fn stt_ready() -> bool {
     resolve_stt_model().is_some()
 }
@@ -73,7 +73,7 @@ fn resolve_stt_model() -> Option<String> {
 }
 
 // =============================================================================
-// Pure helpers — voice commands + segment merging (unit-tested natively)
+// Pure helpers - voice commands + segment merging (unit-tested natively)
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +100,7 @@ fn normalized_word(word: &str) -> String {
 }
 
 /// Recognizes a voice command. A command triggers ONLY when the utterance IS
-/// the command phrase and nothing else (punctuation-tolerant) — the speaker
+/// the command phrase and nothing else (punctuation-tolerant) - the speaker
 /// pauses and says just «nowa linia», so VAD delivers it as its own segment.
 /// Legitimate dictated text containing the words ("produkt nazywa się Nowa
 /// Linia") is never swallowed. Returns the segment text and the command;
@@ -191,7 +191,7 @@ pub(crate) fn toolbar_mic(note_id: &str, gen: i64) -> Component {
     .expect("Tooltip encode")
 }
 
-/// Meta chip „dyktowana" (mockup n04) — visibility bound so the first commit
+/// Meta chip „dyktowana" (mockup n04) - visibility bound so the first commit
 /// reveals it live.
 pub(crate) fn dictated_chip() -> Component {
     with_visible_bound(
@@ -345,7 +345,7 @@ pub(crate) fn dock_area() -> Component {
             ..Default::default()
         }),
         // Phone widths stack the dock controls (a wrapped flex line would
-        // overflow the bordered box) — mockup n04's 600px rule equivalent.
+        // overflow the bordered box) - mockup n04's 600px rule equivalent.
         responsive: Some(vec![ui::ResponsiveRule {
             max_width: ui::ContainerWidth::Px(460),
             direction: Some(FlexDirection::Column),
@@ -454,7 +454,7 @@ fn now_ms() -> u64 {
 
 /// Retention sweep at dictation entry: drops the caller's leftover microphone
 /// WAVs (a crashed/interrupted session may have uploaded a recording whose
-/// transcription never ran). Best effort — the host document store hides other
+/// transcription never ran). Best effort - the host document store hides other
 /// users' captures from list/delete, so only own recordings are touched.
 fn sweep_own_capture_docs() {
     let docs = match document_list() {
@@ -506,7 +506,7 @@ pub(crate) fn action_dictation_start(ctx: &UserCtx, params: &JsonValue) -> JsonV
     sess.d_seq = -1;
     store_session(&sess);
     // F64, not U64: a CBOR u64 decodes to a BigInt in the browser and the
-    // Stopwatch renderer treats non-number values as "no data" ("—").
+    // Stopwatch renderer treats non-number values as "no data" ("-").
     let started = sess.d_started_ms as f64;
     send_state_patch(vec![
         set_op(SP_D_ON, CborValue::Bool(true)),
@@ -559,7 +559,7 @@ pub(crate) fn action_dictation_pause(_ctx: &UserCtx) -> JsonValue {
 pub(crate) fn action_dictation_utterance(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     let sess = load_session();
     if !sess.dictating || sess.d_paused {
-        // A flush racing the finish/pause click — drop silently.
+        // A flush racing the finish/pause click - drop silently.
         return json!({"ok": true, "dropped": true});
     }
     // Out-of-order / duplicate delivery (renderer seq is monotonic per mount).
@@ -588,13 +588,13 @@ pub(crate) fn action_dictation_utterance(ctx: &UserCtx, params: &JsonValue) -> J
         .map(|v| v as u32);
 
     let Some(model) = resolve_stt_model() else {
-        patch_status("Alias notes-stt jest odpięty — dyktowanie wstrzymane.");
+        patch_status("Alias notes-stt jest odpięty - dyktowanie wstrzymane.");
         return json!({"ok": false, "error": "notes-stt unavailable"});
     };
     let (audio, doc_mime) = match document_get(&doc_ref) {
         Ok(v) => v,
         Err(e) => {
-            patch_status("Nie udało się odczytać nagrania — spróbuj ponownie.");
+            patch_status("Nie udało się odczytać nagrania - spróbuj ponownie.");
             return json!({"ok": false, "error": format!("document_get: {e:?}")});
         }
     };
@@ -612,13 +612,13 @@ pub(crate) fn action_dictation_utterance(ctx: &UserCtx, params: &JsonValue) -> J
         Ok(t) => t,
         Err(e) => {
             // The already-dictated partial stays intact on screen and in the
-            // session — only this segment is lost.
-            patch_status("Błąd transkrypcji — powtórz ostatnie zdanie.");
+            // session - only this segment is lost.
+            patch_status("Błąd transkrypcji - powtórz ostatnie zdanie.");
             return json!({"ok": false, "error": format!("stt_transcribe: {e:?}")});
         }
     };
     // One-shot recording: drop the stored WAV once transcribed. A failure is
-    // a retention problem (the voice recording lingers) — surface it in logs;
+    // a retention problem (the voice recording lingers) - surface it in logs;
     // the entry sweep of the next dictation cleans stragglers up.
     if let Err(e) = document_delete(&doc_ref) {
         log::warn(&format!(
@@ -643,7 +643,7 @@ fn apply_segment(
 ) -> JsonValue {
     let mut sess = load_session();
     // Re-check after the (slow) STT call: a later utterance may have finished
-    // first — committing this one now would interleave stale speech.
+    // first - committing this one now would interleave stale speech.
     if let Some(seq) = seq {
         if seq <= sess.d_seq {
             log::info(&format!(
@@ -742,7 +742,7 @@ pub(crate) fn action_dictation_finish(ctx: &UserCtx) -> JsonValue {
     }
     let result = apply_segment(ctx, "", Some(DictationCommand::Finish), None);
     if result.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        // The commit failed (e.g. write access revoked) — still leave the
+        // The commit failed (e.g. write access revoked) - still leave the
         // mode instead of trapping the user in a broken dock.
         let mut sess = load_session();
         sess.dictating = false;
@@ -759,7 +759,7 @@ pub(crate) fn action_dictation_finish(ctx: &UserCtx) -> JsonValue {
 }
 
 // =============================================================================
-// Tests — pure helpers (native target)
+// Tests - pure helpers (native target)
 // =============================================================================
 
 #[cfg(test)]

@@ -293,7 +293,7 @@ test('Gauge clampuje value do [min, max]', () => {
   const engine = makeEngine(store);
   const el = engine.render(comp(GAUGE_TAG, gaugeFields()));
   document.body.appendChild(el);
-  // Tone z najwyższego threshold (80 critical) — value clamped do 100.
+  // Tone z najwyższego threshold (80 critical) - value clamped do 100.
   const arc = el.querySelector('path.tf-gauge__value-arc');
   assert(arc.getAttribute('class').includes('tone-critical'));
 });
@@ -314,7 +314,7 @@ test('Gauge odrzuca size_px=0', () => {
   assertThrows(() => engine.render(comp(GAUGE_TAG, gaugeFields({ sizePx: 0 }))));
 });
 
-test('Gauge runtime patch do Infinity → visible error state (— + aria-invalid)', () => {
+test('Gauge runtime patch do Infinity → visible error state (- + aria-invalid)', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({ entries: [{ path: PATH('val'), value: 25 }], state_revision: 0, truncated: false });
@@ -326,7 +326,7 @@ test('Gauge runtime patch do Infinity → visible error state (— + aria-invali
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('val'), op: { kind: 'set', value: Infinity } }],
   });
-  assertEq(el.querySelector('text.tf-gauge__value-text').textContent, '—');
+  assertEq(el.querySelector('text.tf-gauge__value-text').textContent, '-');
   const svg = el.querySelector('svg.tf-gauge__svg');
   assertEq(svg.getAttribute('aria-invalid'), 'true');
 });
@@ -338,7 +338,7 @@ test('Gauge value=null renderuje empty arc + dash', () => {
   const engine = makeEngine(store);
   const el = engine.render(comp(GAUGE_TAG, gaugeFields()));
   document.body.appendChild(el);
-  assertEq(el.querySelector('text.tf-gauge__value-text').textContent, '—');
+  assertEq(el.querySelector('text.tf-gauge__value-text').textContent, '-');
 });
 
 test('Gauge odrzuca GaugeThreshold.label który nie jest BindRef', () => {

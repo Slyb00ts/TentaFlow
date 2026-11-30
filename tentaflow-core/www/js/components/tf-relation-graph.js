@@ -23,7 +23,7 @@ const TONE_VAR = {
   muted: '--tf-text-3',
 };
 
-// Physics constants — tuned for <2000 nodes at 60fps with plain O(n²)
+// Physics constants - tuned for <2000 nodes at 60fps with plain O(n²)
 // repulsion. Alpha cools each tick; below ALPHA_MIN the layout freezes.
 const REPULSION = 5200;
 const SPRING_LENGTH = 130;
@@ -45,7 +45,7 @@ const CLICK_SLOP_PX = 4;
 const EDGE_HIT_PX = 6;
 const LABEL_MIN_ZOOM = 0.55;
 
-// Deterministic per-id pseudo-random in [0,1) — stable initial positions so
+// Deterministic per-id pseudo-random in [0,1) - stable initial positions so
 // the same graph always settles into a similar shape.
 function idNoise(id, salt) {
   let h = 0x811c9dc5 ^ salt;
@@ -788,7 +788,7 @@ export class TfRelationGraph extends HTMLElement {
         const label = s.node.label;
         if (!label) continue;
         const size = isSelected ? fontPx * 1.25 : fontPx;
-        // The selected node is drawn 1.35x larger — offset its label from the
+        // The selected node is drawn 1.35x larger - offset its label from the
         // drawn radius, not the base one, so the text clears the circle.
         const drawnR = s.r * (isSelected ? 1.35 : 1);
         g.save();

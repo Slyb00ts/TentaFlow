@@ -1,12 +1,12 @@
-// ===== File: services/vision_worker/link.rs — UDS control link between core and vision workers =====
+// ===== File: services/vision_worker/link.rs - UDS control link between core and vision workers =====
 //
 // One loopback Unix-domain socket bound by the core; every worker connects,
 // authenticates with a token-carrying Hello, then exchanges length-prefixed
-// CBOR frames (4-byte big-endian length + serde-CBOR body — the same framing
+// CBOR frames (4-byte big-endian length + serde-CBOR body - the same framing
 // family the mesh bi-streams use). The frame enum is `#[non_exhaustive]` and
 // the Hello carries a protocol version: worker and core are the SAME binary,
 // so a version mismatch only means a stale worker survived a core binary
-// swap — reject + respawn is the correct outcome.
+// swap - reject + respawn is the correct outcome.
 //
 // Stage B (docs/VISION_WORKER_SHARDING.md) rides camera assignment
 // (AssignCamera/RemoveCamera), coalesced detection batches, camera health and
@@ -71,7 +71,7 @@ pub enum LinkFrame {
     Heartbeat { stats: WorkerStats },
     /// Core → worker: drain vision analysis and exit.
     Shutdown,
-    /// Core → worker: own this camera — start ingest + always-on analysis.
+    /// Core → worker: own this camera - start ingest + always-on analysis.
     /// Idempotent: a worker that already runs the camera restarts its session
     /// with the fresh config (this is also how credential rotation reaches a
     /// live worker session).
@@ -87,7 +87,7 @@ pub enum LinkFrame {
     /// runs. The core merges it into the same read paths the local ingest
     /// registry feeds (the worker never writes the DB).
     CameraHealthReport { cameras: Vec<CameraHealth> },
-    /// Core → worker: a dashboard tile subscribed to this camera — pump the
+    /// Core → worker: a dashboard tile subscribed to this camera - pump the
     /// worker-local StreamHub topic over the link. `stream_id` is minted by
     /// the core and scopes every relayed frame.
     StreamStart {
@@ -95,7 +95,7 @@ pub enum LinkFrame {
         camera_id: String,
         preview: bool,
     },
-    /// Core → worker: last dashboard subscriber left — stop the pump.
+    /// Core → worker: last dashboard subscriber left - stop the pump.
     StreamStop { stream_id: u64 },
     /// Worker → core: one fMP4 frame of an active stream pump. `is_init`
     /// carries the ftyp+moov preamble exactly once per pump, together with
@@ -113,7 +113,7 @@ pub enum LinkFrame {
     StreamEnd { stream_id: u64 },
 }
 
-/// Camera row fields a worker needs to run ingest + analysis — mirrors the
+/// Camera row fields a worker needs to run ingest + analysis - mirrors the
 /// core's own hydrate path (`CameraConfig` minus the process-local
 /// `decoder_override`). Credentials stay ENCRYPTED on the wire; the worker's
 /// RTSP session decrypts them on demand through the shared
@@ -123,7 +123,7 @@ pub enum LinkFrame {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CameraAssignment {
     pub camera_id: String,
-    /// Session vendor — ONVIF rows are already translated to `rtsp` (the
+    /// Session vendor - ONVIF rows are already translated to `rtsp` (the
     /// persisted URL is the SOAP-derived RTSP URI), matching the session
     /// contract enforced by `spawn_session`.
     pub vendor: String,
@@ -180,7 +180,7 @@ impl CameraAssignment {
         }
     }
 
-    /// The worker-side session config. `decoder_override` stays `None` — the
+    /// The worker-side session config. `decoder_override` stays `None` - the
     /// worker auto-detects its own hardware decoder like the core does.
     pub fn into_config(self) -> crate::services::camera_ingest::session::CameraConfig {
         crate::services::camera_ingest::session::CameraConfig {
@@ -200,7 +200,7 @@ impl CameraAssignment {
     }
 }
 
-/// One overlay frame on the wire — `detection_bus::DetectionsMessage` minus
+/// One overlay frame on the wire - `detection_bus::DetectionsMessage` minus
 /// the constant `type` discriminator (re-added by `publish_detections` on the
 /// core side).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -209,7 +209,7 @@ pub struct DetectionsWire {
     pub ts_ms: u64,
     pub pts_ns: Option<u64>,
     pub proc_ms: u32,
-    /// FAZA 2 (cold) marker — carried across the worker link so the core-side
+    /// FAZA 2 (cold) marker - carried across the worker link so the core-side
     /// event recorder buckets only vehicle-stamped, enriched frames (see
     /// `detection_bus::DetectionsMessage::enriched`).
     #[serde(default)]
@@ -297,7 +297,7 @@ struct WorkerEntry {
 /// assignment replay + worker-originated data frames).
 pub struct LinkState {
     workers: parking_lot::Mutex<HashMap<u32, WorkerEntry>>,
-    /// Stage-B frame router. `Weak` — the fleet owns an `Arc<LinkState>`, so
+    /// Stage-B frame router. `Weak` - the fleet owns an `Arc<LinkState>`, so
     /// a strong pointer here would be a reference cycle.
     fleet: parking_lot::RwLock<Option<Weak<WorkerFleet>>>,
 }
@@ -345,7 +345,7 @@ impl LinkState {
         );
     }
 
-    /// Constant-time token check (mirrors the pickup-token discipline —
+    /// Constant-time token check (mirrors the pickup-token discipline -
     /// `subtle::ConstantTimeEq`, length compared first).
     fn authenticate(&self, worker_id: u32, token: &str) -> bool {
         let guard = self.workers.lock();
@@ -368,7 +368,7 @@ impl LinkState {
     }
 
     /// Clears connection state, but only if `tx` still is the registered
-    /// channel — a respawned worker may already have attached a new one.
+    /// channel - a respawned worker may already have attached a new one.
     /// Returns whether THIS connection was the live one (gates the fleet's
     /// disconnect teardown against stale-connection races).
     fn detach(&self, worker_id: u32, tx: &mpsc::Sender<LinkFrame>) -> bool {
@@ -513,12 +513,12 @@ async fn handle_connection(stream: UnixStream, state: Arc<LinkState>) {
     let (tx, mut rx) = mpsc::channel::<LinkFrame>(64);
     state.attach(worker_id, tx.clone());
     if let Some(fleet) = state.fleet() {
-        // Replay this worker's camera assignments (workers are stateless — a
+        // Replay this worker's camera assignments (workers are stateless - a
         // respawn comes up empty and re-learns its subset here).
         fleet.on_worker_connected(worker_id);
     }
 
-    // Writer half — owned by its own task so supervisor/fleet frames can be
+    // Writer half - owned by its own task so supervisor/fleet frames can be
     // sent while the read loop below is blocked in read_frame.
     let writer = tokio::spawn(async move {
         while let Some(frame) = rx.recv().await {
@@ -540,7 +540,7 @@ async fn handle_connection(stream: UnixStream, state: Arc<LinkState>) {
                 Some(fleet) => fleet.handle_worker_frame(worker_id, frame),
                 None => debug!(
                     worker_id,
-                    "[vision-worker link] data frame dropped — no fleet router installed"
+                    "[vision-worker link] data frame dropped - no fleet router installed"
                 ),
             },
             Ok(other) => {

@@ -4,7 +4,7 @@
 //       wzorowany 1:1 na `mesh-baseline-adopt.js` (donor-select -> start ->
 //       diff -> apply). W odróżnieniu od baseline adopt, pull configu jest
 //       synchroniczny (mała paczka: flows/aliasy/settings, nie cały baseline)
-//       — nie ma tu wieloetapowego pollingu fazy, tylko trzy kroki: wybór
+//       - nie ma tu wieloetapowego pollingu fazy, tylko trzy kroki: wybór
 //       węzła źródłowego, przegląd różnic, zastosowanie. Promocja "w górę"
 //       (w tym na PROD) pokazuje WIDOCZNY modal ostrzegawczy z liczbowym
 //       opisem skutków PRZED polem potwierdzenia nazwy środowiska (D-Z12.8).
@@ -117,7 +117,7 @@ function renderDonorSelection() {
     return;
   }
 
-  // Grupowanie po środowisku — sekcja per env, sortowana Dev -> Test -> Prod.
+  // Grupowanie po środowisku - sekcja per env, sortowana Dev -> Test -> Prod.
   const byEnv = new Map();
   for (const d of donors) {
     const key = d.environment || 'prod';
@@ -203,7 +203,7 @@ function renderDiff() {
         <li>
           <tf-checkbox class="pull-diff-row" data-value="${escapeAttr(`${r.table}:${r.resourceId}`)}"></tf-checkbox>
           <span class="env-diff-status env-diff-${escapeAttr(r.status)}">${escapeHtml(r.status)}</span>
-          <span>${escapeHtml(r.table)}</span> — <span>${escapeHtml(r.label)}</span>
+          <span>${escapeHtml(r.table)}</span> - <span>${escapeHtml(r.label)}</span>
         </li>
       `).join('') || `<li class="hint">${escapeHtml(t('diff_empty'))}</li>`}
     </ul>

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-tooltip.js
-// Description: <tf-tooltip> — hover/focus tooltip that wraps child content and
+// Description: <tf-tooltip> - hover/focus tooltip that wraps child content and
 //              shows a positioned bubble after a configurable delay. Light DOM.
 // Example:
 //   <tf-tooltip text="Save changes" side="bottom">

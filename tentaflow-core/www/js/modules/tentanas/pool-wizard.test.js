@@ -40,7 +40,7 @@ function checkDisk(win, id) {
 }
 
 // Owner decision 2026-09-26: the AnyRAID card is disabled in every case and
-// says why in the node's own terms — its ZFS version and what its
+// says why in the node's own terms - its ZFS version and what its
 // `zpool upgrade -v` said. A failed read, or a node too old to send the row,
 // is "could not check", never "supported".
 test('the AnyRAID card is always disabled and names the node’s ZFS and the reason', async () => {
@@ -49,8 +49,8 @@ test('the AnyRAID card is always disabled and names the node’s ZFS and the rea
   assert.equal(anyraidCardText(env({ status: 'not_offered' })).description, 'AnyRAID obsługiwane przez ZFS 2.4.1, jeszcze niedostępne w TentaNas');
   assert.equal(anyraidCardText(env({ status: 'unknown', version: '2.4.1' })).description, 'Nie udało się sprawdzić, czy ZFS 2.4.1 na tym węźle obsługuje AnyRAID');
   assert.equal(anyraidCardText(env(null)).description, 'Nie udało się sprawdzić, czy ZFS 2.4.1 na tym węźle obsługuje AnyRAID', 'an older node sends no row');
-  assert.equal(anyraidCardText({ features: [] }, '—').description, 'Nie udało się sprawdzić, czy ZFS na tym węźle obsługuje AnyRAID');
-  assert.equal(anyraidCardText(env({ status: 'unsupported', version: '2.4.1' })).title, 'ZFS 2.4.1 na tym węźle nie obsługuje AnyRAID — zobacz Środowisko');
+  assert.equal(anyraidCardText({ features: [] }, '-').description, 'Nie udało się sprawdzić, czy ZFS na tym węźle obsługuje AnyRAID');
+  assert.equal(anyraidCardText(env({ status: 'unsupported', version: '2.4.1' })).title, 'ZFS 2.4.1 na tym węźle nie obsługuje AnyRAID - zobacz Środowisko');
 
   for (const status of ['not_offered', 'unsupported', 'unknown']) {
     const screen = fakeScreen({ tentaNasPoolPlanRequest: plan });
@@ -83,7 +83,7 @@ test('n07/n08: the window title names the pool kind, the h1 stays "Nowa pula"', 
   assert.match(win.querySelector('.install-header h1').textContent, /^Nowa pula/);
   click(nextBtn(win));
   await flush();
-  assert.equal(windowTitle(win), 'Nowa pula — ZFS');
+  assert.equal(windowTitle(win), 'Nowa pula - ZFS');
   assert.match(win.querySelector('.install-header h1').textContent, /^Nowa pula/);
   win.remove();
   screen.dispose();
@@ -91,7 +91,7 @@ test('n07/n08: the window title names the pool kind, the h1 stays "Nowa pula"', 
 
 // The owner's rule: a machine id is never shown as a name. The node sends an
 // EMPTY `nodeName` when its hostname is unknown (it used to send its 64-hex
-// id, and the header printed that raw) — the "node.node_tag" badge next to
+// id, and the header printed that raw) - the "node.node_tag" badge next to
 // the wizard's h1 must fall back to the Polish "Węzeł bez nazwy" label
 // through `nodeLabel`, exactly like every other node name on this screen.
 test('the header node tag falls back to "Node bez nazwy" instead of an empty string', async () => {
@@ -206,12 +206,12 @@ test('members and spares of existing pools show up disabled with the reason on t
   const occupied = win.querySelector('.disk-cell[data-disk="sde"]');
   assert.ok(occupied.classList.contains('disabled'));
   assert.ok(occupied.querySelector('tf-checkbox').hasAttribute('disabled'));
-  // n07:240 — the tooltip says why, the sub line says what claims the disk.
-  assert.equal(occupied.getAttribute('title'), 'w puli backup (mirror) — niedostępne');
+  // n07:240 - the tooltip says why, the sub line says what claims the disk.
+  assert.equal(occupied.getAttribute('title'), 'w puli backup (mirror) - niedostępne');
   assert.equal(occupied.querySelector('.dc-sub').textContent, 'zajęte: pula backup');
   const spare = win.querySelector('.disk-cell[data-disk="sdg"]');
   assert.ok(spare.classList.contains('disabled'));
-  assert.equal(spare.getAttribute('title'), 'hot-spare puli backup — niedostępny');
+  assert.equal(spare.getAttribute('title'), 'hot-spare puli backup - niedostępny');
   assert.equal(spare.querySelector('.dc-sub').textContent, 'hot-spare puli backup');
   assert.equal(win.querySelector('.disk-cell[data-disk="sdd"]').getAttribute('title'), 'SMART failed', 'a critical free disk carries its SMART reason');
 
@@ -297,9 +297,9 @@ test('the create job patches its tick in place: the progress bar and log node su
     assert.equal(win.querySelector('tf-progress-bar') === bar, true, 'the progress bar is the same node');
     assert.equal(bar.getAttribute('value'), '55', 'and shows the new progress');
     assert.equal(win.querySelector('.job-log') === log, true, 'the log is the same node');
-    assert.equal(log.firstChild === firstText, true, 'the text already on screen is untouched — the tail is appended');
+    assert.equal(log.firstChild === firstText, true, 'the text already on screen is untouched - the tail is appended');
     assert.match(log.textContent, /resilvering$/);
-    assert.equal(win.querySelector('[slot="footer"]') === footer, true, 'the footer survives the tick — the window is not rebuilt');
+    assert.equal(win.querySelector('[slot="footer"]') === footer, true, 'the footer survives the tick - the window is not rebuilt');
     win.remove();
     screen.dispose();
   } finally {
@@ -412,5 +412,5 @@ test('every layout warning code the node produces has words in the wizard', () =
 test('the Elastic preview names a remote LUN as what it is (wave 12, R2-1)', async () => {
   const { elasticRefusalText: words } = await import('./pool-wizard.js');
   const out = words({ code: 'disk_in_use', diskName: 'sdz', params: { owner: 'remote', owner_name: '' }, detail: 'sdz is a remote disk' });
-  assert.equal(out.text, 'sdz to dysk zdalny (iSCSI/NVMe-oF) — nie może być członkiem macierzy.');
+  assert.equal(out.text, 'sdz to dysk zdalny (iSCSI/NVMe-oF) - nie może być członkiem macierzy.');
 });

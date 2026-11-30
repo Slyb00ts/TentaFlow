@@ -26,7 +26,7 @@ struct LoadedWhisperModel {
     info: SttModelInfo,
 }
 
-/// Adapter whisper.cpp — lokalna transkrypcja mowy.
+/// Adapter whisper.cpp - lokalna transkrypcja mowy.
 /// Trzyma snapshot deploy_params z `load_model` zeby `transcribe()` moglo
 /// uzyc ich jako baseline gdy `TranscribeParams` per-call nie ma wartosci
 /// (np. brak `language` w request → fallback do `default_language` z
@@ -111,7 +111,7 @@ impl WhisperEngine {
         let output = loaded
             .runtime
             .transcribe(&config, pcm)
-            .map_err(|e| anyhow::anyhow!("Blad transkrypcji Whisper: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd transkrypcji Whisper: {}", e))?;
         let WhisperTranscribeOutput {
             text: full_text,
             duration_seconds,
@@ -142,7 +142,7 @@ impl WhisperEngine {
         );
 
         // Real decode language from whisper.cpp (explicit or auto-detected);
-        // request language only as fallback — never a synthetic "auto".
+        // request language only as fallback - never a synthetic "auto".
         let language = detected_language.or_else(|| params.language.clone());
 
         Ok(TranscribeResult {
@@ -200,11 +200,11 @@ impl SttEngine for WhisperEngine {
                     ..Default::default()
                 },
             )
-            .map_err(|e| anyhow::anyhow!("Nie udalo sie zaladowac modelu Whisper: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Nie udało się załadować modelu Whisper: {}", e))?;
 
             // Odczytaj rozmiar pliku
             let metadata = std::fs::metadata(&path)
-                .context("Nie udalo sie odczytac metadanych pliku modelu")?;
+                .context("Nie udało się odczytać metadanych pliku modelu")?;
             let size_bytes = metadata.len();
 
             let model_type = Self::detect_model_type(size_bytes);
@@ -235,8 +235,8 @@ impl SttEngine for WhisperEngine {
             Ok::<LoadedWhisperModel, anyhow::Error>(LoadedWhisperModel { runtime, info })
         })
         .await
-        .context("Blad w spawn_blocking podczas ladowania modelu Whisper")?
-        .context("Nie udalo sie zaladowac modelu Whisper")?;
+        .context("Błąd w spawn_blocking podczas ładowania modelu Whisper")?
+        .context("Nie udało się załadować modelu Whisper")?;
 
         let info = loaded.info.clone();
         *self.state.lock().await = Some(loaded);
@@ -271,13 +271,13 @@ impl SttEngine for WhisperEngine {
         {
             let guard = self.state.lock().await;
             if guard.is_none() {
-                anyhow::bail!("Model Whisper nie jest zaladowany — wywolaj load_model() najpierw");
+                anyhow::bail!("Model Whisper nie jest załadowany - wywołaj load_model() najpierw");
             }
         }
 
         // Dekodowanie audio do PCM f32 16kHz mono
         let pcm = super::audio::decode_to_pcm_f32(&params.audio_data)
-            .context("Blad dekodowania audio do PCM")?;
+            .context("Błąd dekodowania audio do PCM")?;
 
         debug!(
             "Audio zdekodowane: {} probek ({:.2}s)",
@@ -293,12 +293,12 @@ impl SttEngine for WhisperEngine {
             let guard = rt.block_on(state.lock());
             let loaded = guard
                 .as_ref()
-                .context("Model Whisper zostal wyladowany w trakcie transkrypcji")?;
+                .context("Model Whisper został wyładowany w trakcie transkrypcji")?;
 
             Self::transcribe_sync(loaded, &pcm, &params, &deploy_params)
         })
         .await
-        .context("Blad w spawn_blocking podczas transkrypcji")?
+        .context("Błąd w spawn_blocking podczas transkrypcji")?
     }
 
     async fn transcribe_stream(
@@ -308,12 +308,12 @@ impl SttEngine for WhisperEngine {
         {
             let guard = self.state.lock().await;
             if guard.is_none() {
-                anyhow::bail!("Model Whisper nie jest zaladowany — wywolaj load_model() najpierw");
+                anyhow::bail!("Model Whisper nie jest załadowany - wywołaj load_model() najpierw");
             }
         }
 
         let pcm = super::audio::decode_to_pcm_f32(&params.audio_data)
-            .context("Blad dekodowania audio do PCM")?;
+            .context("Błąd dekodowania audio do PCM")?;
 
         let (tx, rx) = mpsc::channel::<TranscribeChunk>(64);
         let state = self.state.clone();

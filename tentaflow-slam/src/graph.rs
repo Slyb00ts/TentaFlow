@@ -1,5 +1,5 @@
 // =============================================================================
-// File: graph.rs — pose graph + constraints + the Scene (shared SLAM state).
+// File: graph.rs - pose graph + constraints + the Scene (shared SLAM state).
 // Purpose: the global state is a pose graph whose NODES are submap poses and whose
 // EDGES are constraints. Optimization (chunk 0d) moves node poses only; geometry
 // stays frozen in the submaps (submap.rs). Constraints are an ADD-ONLY, id-keyed
@@ -30,7 +30,7 @@ impl ConstraintId {
     }
 }
 
-/// What produced a constraint — provenance for debugging + gating policy.
+/// What produced a constraint - provenance for debugging + gating policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConstraintSource {
     LidarOdometry,
@@ -57,9 +57,9 @@ pub enum ConstraintStatus {
 /// absolute position priors (GNSS) carry a 3-DoF point + 3×3 information.
 #[derive(Debug, Clone)]
 pub enum ConstraintKind {
-    /// Sequential odometry between consecutive submaps — always trusted (no gating).
+    /// Sequential odometry between consecutive submaps - always trusted (no gating).
     Odometry { from: SubmapId, to: SubmapId, relative: Pose, information: Matrix6<f64> },
-    /// Loop closure / inter-submap registration — gated (may be wrong).
+    /// Loop closure / inter-submap registration - gated (may be wrong).
     LoopClosure { from: SubmapId, to: SubmapId, relative: Pose, information: Matrix6<f64> },
     /// Absolute global position prior on a submap origin, in ECEF metres (GNSS).
     Gnss { submap: SubmapId, position_ecef: [f64; 3], information: Matrix3<f64> },
@@ -81,7 +81,7 @@ pub struct Constraint {
 
 impl Constraint {
     /// `true` if this constraint's measurement is a hard global anchor (georef /
-    /// gnss / anchor) — used by the gauge to prefer a georeferenced fix.
+    /// gnss / anchor) - used by the gauge to prefer a georeferenced fix.
     pub fn is_global_anchor(&self) -> bool {
         matches!(
             self.kind,
@@ -102,7 +102,7 @@ pub struct PoseNode {
 }
 
 impl PoseNode {
-    /// A fresh node at identity with large (uninformative) covariance — its true
+    /// A fresh node at identity with large (uninformative) covariance - its true
     /// pose is pinned later by constraints + optimization.
     pub fn unconstrained() -> Self {
         PoseNode { pose: Pose::identity(), covariance: Matrix6::identity() * 1.0e6 }
@@ -132,7 +132,7 @@ impl PoseGraph {
     }
 
     /// Set a node's pose + covariance. This is the ONLY pose mutation in the system
-    /// — called by the optimizer (chunk 0d). Geometry is never touched here.
+    /// - called by the optimizer (chunk 0d). Geometry is never touched here.
     pub fn set_node(&mut self, id: SubmapId, pose: Pose, covariance: Matrix6<f64>) {
         self.nodes.insert(id, PoseNode { pose, covariance });
     }
@@ -141,7 +141,7 @@ impl PoseGraph {
         self.nodes.len()
     }
 
-    /// Deterministic iteration over nodes (BTree order by SubmapId) — every node in
+    /// Deterministic iteration over nodes (BTree order by SubmapId) - every node in
     /// the mesh sees the same order, so the solve is reproducible.
     pub fn nodes(&self) -> impl Iterator<Item = (&SubmapId, &PoseNode)> {
         self.nodes.iter()
@@ -189,7 +189,7 @@ impl PoseGraph {
 
     /// Only the constraints the optimizer should use. Odometry is trusted by
     /// default (active even while `Candidate`), every other kind must be
-    /// `Confirmed` — but an EXPLICIT `Rejected` always excludes the edge, including
+    /// `Confirmed` - but an EXPLICIT `Rejected` always excludes the edge, including
     /// rejected odometry (a bad sequential edge must not keep corrupting the graph).
     pub fn active_constraints(&self) -> impl Iterator<Item = &Constraint> {
         self.constraints.values().filter(|c| {
@@ -267,11 +267,11 @@ impl Scene {
 
     /// Merge another node's scene into this one (mesh replication, §6/§13). Submaps
     /// are keep-first (immutable, content-addressed) and constraints are add-only, so
-    /// merge is a CONFLICT-FREE union — order-independent and idempotent. After both
+    /// merge is a CONFLICT-FREE union - order-independent and idempotent. After both
     /// nodes merge each other and run `optimize` with `reinitialize`, they derive
     /// byte-identical poses. Returns counts of newly added (submaps, constraints), or
     /// `Err` if `other` is a DIFFERENT scene (a misrouted/stale cross-scene payload
-    /// must be rejected, never silently unioned — enforced in release too).
+    /// must be rejected, never silently unioned - enforced in release too).
     pub fn merge_from(&mut self, other: &Scene) -> Result<(usize, usize), SceneMergeError> {
         if self.id != other.id {
             return Err(SceneMergeError::SceneIdMismatch { expected: self.id, got: other.id });
@@ -297,6 +297,6 @@ impl Scene {
 /// Why a [`Scene::merge_from`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SceneMergeError {
-    /// `other` belongs to a different scene — merging would corrupt the map.
+    /// `other` belongs to a different scene - merging would corrupt the map.
     SceneIdMismatch { expected: u64, got: u64 },
 }

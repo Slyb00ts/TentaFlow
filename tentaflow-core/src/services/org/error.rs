@@ -1,4 +1,4 @@
-// ============ File: services/org/error.rs — OrgError enum ============
+// ============ File: services/org/error.rs - OrgError enum ============
 //
 // Errors surfaced by the multi-tenant repository. DB connection issues bubble
 // up as `DbError`; the caller (HTTP handler, CLI, host fn) decides whether to
@@ -29,7 +29,7 @@ pub enum OrgError {
     /// this error), but `BusService::purge_org` failed on at least one
     /// running TentaBus instance holding this org's data. Every failure is
     /// also written to `audit_log` (`bus.org.purge_failed`) before this is
-    /// returned, so the outcome is never silent — see
+    /// returned, so the outcome is never silent - see
     /// `services::org::repo::purge_bus_data_for_org`'s doc for why a retry
     /// is safe to drive through the same call.
     #[error(

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/rdma.rs — what this node can do over RDMA (plan-02 §5.5a,
+// File: tentanas/rdma.rs - what this node can do over RDMA (plan-02 §5.5a,
 //       the "RDMA" row of the Environment tab).
 //
 //       Two facts decide everything downstream: does the node have an RDMA
@@ -8,7 +8,7 @@
 //       same pass as every other feature.
 //
 //       The device list comes from `/sys/class/infiniband`, which is the
-//       authoritative one — a card whose netdev is down still has an entry
+//       authoritative one - a card whose netdev is down still has an entry
 //       there. The netdev and its addresses are joined in from
 //       `mesh::roce_config`, the existing RoCE enumerator, rather than walking
 //       `/sys/class/net` a second time.
@@ -24,8 +24,8 @@
 //       and `/proc/net/tcp` never see, and configfs keeps claiming a listener
 //       the kernel has dropped (device removed and re-added: the port link and
 //       `iser = 1` stay, the listener does not come back). The one place the
-//       kernel publishes it is the RDMA netlink resource dump — the request
-//       `rdma res show cm_id` makes — and it answers an UNPRIVILEGED reader
+//       kernel publishes it is the RDMA netlink resource dump - the request
+//       `rdma res show cm_id` makes - and it answers an UNPRIVILEGED reader
 //       byte for byte like root. That question sysfs cannot answer, so this
 //       file speaks the netlink itself rather than depending on the tool.
 // =============================================================================
@@ -40,7 +40,7 @@ use super::CodedText;
 /// the package install uses.
 pub const FEATURE_ID: &str = "rdma";
 
-/// The kernel module that carries RPC over RDMA — both the client
+/// The kernel module that carries RPC over RDMA - both the client
 /// (`xprtrdma`) and the server (`svcrdma`) side.
 ///
 /// TRAP: `svcrdma` and `xprtrdma` are module ALIASES of this single module,
@@ -54,7 +54,7 @@ const INFINIBAND_CLASS: &str = "/sys/class/infiniband";
 /// One RDMA device of this node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RdmaDevice {
-    /// `mlx5_0`, `rocep1s0f0`, … — the name sysfs indexes the device by.
+    /// `mlx5_0`, `rocep1s0f0`, … - the name sysfs indexes the device by.
     pub device: String,
     /// The best port state of the device: `ACTIVE`, `DOWN`, `INIT`, `POLLING`.
     pub state: String,
@@ -62,7 +62,7 @@ pub struct RdmaDevice {
     pub active: bool,
     /// The netdev bound to the device, when one is (RoCE always, IB usually).
     pub netdev: String,
-    /// The IPv4 addresses of that netdev — what a peer would mount from.
+    /// The IPv4 addresses of that netdev - what a peer would mount from.
     pub addresses: Vec<String>,
 }
 
@@ -71,12 +71,12 @@ impl RdmaDevice {
     /// this device, as the Environment row says it per interface:
     ///
     /// - `no_netdev` / `no_address`: a portal binds an IPv4 ADDRESS, and the
-    ///   kernel refuses one no RDMA device carries — MEASURED on rig11
+    ///   kernel refuses one no RDMA device carries - MEASURED on rig11
     ///   2026-09-27: the nvmet port link and the `iser = 1` write both fail
     ///   with `ENODEV` on 192.168.11.11 while no RDMA device held it;
     /// - `port_down`: the device holds an address but its link is not
     ///   ACTIVE, so no client reaches it (whether the kernel would bind the
-    ///   listener there is NOT measured — rig11's ports have no address);
+    ///   listener there is NOT measured - rig11's ports have no address);
     /// - `yes`: an ACTIVE port with an address.
     pub fn portal_verdict(&self) -> &'static str {
         if self.netdev.is_empty() {
@@ -210,7 +210,7 @@ pub fn module_in_tree(module: &str) -> bool {
 /// MEASURED on rig11 (2026-09-27): `enp4s0np0` / `enp141s0np0` for the mlx5
 /// ports (link DOWN, no address), `lo` / `enp5s0` for a Soft-RoCE link. The
 /// RoCE enumerator finds a netdev through `/sys/class/net/<if>/device/
-/// infiniband`, which a Soft-RoCE (`rdma_rxe`) device does not have — so
+/// infiniband`, which a Soft-RoCE (`rdma_rxe`) device does not have - so
 /// without this a software RDMA device read as "no interface", and the
 /// portal picker never offered RDMA on the interface it runs on.
 fn port_netdev(device: &str) -> String {
@@ -335,17 +335,17 @@ pub fn devices_with_netdevs() -> (Vec<RdmaDevice>, std::collections::BTreeMap<St
 const NET_CLASS: &str = "/sys/class/net";
 
 /// Every netdev of the node that an RDMA device carries, mapped to that
-/// device: the device's own netdev, and the netdevs STACKED on it — a VLAN
+/// device: the device's own netdev, and the netdevs STACKED on it - a VLAN
 /// over a RoCE NIC, a bond whose slaves are RoCE NICs (critic RDMA r1/r2,
 /// MINOR 4: keyed by the netdev name alone, both were refused).
 ///
 /// FROM THE KERNEL SOURCE (drivers/infiniband/core/roce_gid_mgmt.c and
-/// cma.c), not measured — rig11 has neither a VLAN nor a bond on its RoCE
+/// cma.c), not measured - rig11 has neither a VLAN nor a bond on its RoCE
 /// ports: the RoCE GID table of a port holds entries for the port's netdev
 /// AND for its upper devices (a VLAN on it; a bond master while the port's
 /// netdev is an active slave), each entry naming its netdev
 /// (`ports/<n>/gid_attrs/ndevs/<i>`). An RDMA CM bind to an address checks
-/// that table for a GID of that address ON the netdev holding it — which is
+/// that table for a GID of that address ON the netdev holding it - which is
 /// why a listener on a VLAN address works, and why the table is asked first
 /// here: it is the kernel's own answer, and for an active-backup bond it
 /// names the device of the slave that carries traffic.
@@ -366,7 +366,7 @@ fn netdev_devices_in(devices: &[RdmaDevice], net_root: &Path, ib_root: &Path) ->
         out.entry(d.netdev.clone()).or_insert_with(|| d.device.clone());
     }
     // The whole GID table is `gid_tbl_len` (256 on mlx5) reads per port,
-    // almost all of them empty entries that fail — MEASURED on rig11
+    // almost all of them empty entries that fail - MEASURED on rig11
     // 2026-09-28: 25-28 ms per walk for 2 ports (critic RDMA r3, MINOR 1).
     // Every entry names the port's netdev or an UPPER device of it
     // (roce_gid_mgmt.c), and the kernel links every upper it knows as
@@ -499,7 +499,7 @@ fn lower_device(known: &std::collections::BTreeMap<String, String>, net_root: &P
 }
 
 /// The RDMA device (any port state) whose netdev holds `address`, if one does.
-/// The question the kernel asks before it binds an RDMA listener — no such
+/// The question the kernel asks before it binds an RDMA listener - no such
 /// device is its `ENODEV` (measured). `0.0.0.0` is every device.
 pub fn device_for_address(probe: &Probe, address: &str) -> Option<String> {
     if address == "0.0.0.0" {
@@ -581,7 +581,7 @@ pub fn describe_coded(probe: &Probe) -> (&'static str, CodedText) {
 /// Replaces the generic feature probe's answer for the RDMA row.
 ///
 /// WHY: every other feature is "is this binary there, is this module loaded".
-/// RDMA is neither — a node can have `rdma-core` installed and no card, or a
+/// RDMA is neither - a node can have `rdma-core` installed and no card, or a
 /// card with every port down, and both must read as "not available" rather
 /// than as an installed feature. So the generic probe supplies the id and the
 /// package list and this supplies the verdict.
@@ -865,7 +865,7 @@ fn nldev_dump(cmd: u16, device_index: Option<u32>) -> std::io::Result<Vec<u8>> {
 ///
 /// PER DEVICE, not all-or-nothing (critic RDMA r1, MINOR 8): the device list
 /// and each device's ids are separate dumps, so a device removed between the
-/// two answers `ENODEV` for its own — it is gone, and so are its ids, which
+/// two answers `ENODEV` for its own - it is gone, and so are its ids, which
 /// is exactly what "no ids from it" says. Any OTHER failure of one device's
 /// dump leaves that device `unread`: a listener that is not among the ids
 /// read may be on it, so "lost" cannot be claimed while one is (see
@@ -878,7 +878,7 @@ pub struct CmTable {
     pub unread: Vec<String>,
 }
 
-/// The kernel's "no such device" — what a device removed since the device
+/// The kernel's "no such device" - what a device removed since the device
 /// list answers for its own dump.
 const ENODEV: i32 = 19;
 
@@ -924,7 +924,7 @@ fn collect_cm_ids(
 }
 
 /// Every RDMA CM id of this node, across all devices. `Err` when not even
-/// the device list could be read — "nobody listens" and "could not look" are
+/// the device list could be read - "nobody listens" and "could not look" are
 /// different answers, and the screen says "Nie zmierzono" for the second.
 /// One device that fails is isolated (`CmTable::unread`).
 ///
@@ -981,7 +981,7 @@ fn on_portal(id: &CmId, address: &str, port: u32) -> bool {
 /// MEASURED on rig11 (2026-09-27, E3): an NVMe-oF host connected over RDMA
 /// is one target-side `nvmet_rdma` CM id PER QUEUE (49 for one connect, the
 /// admin queue included), each with the port as `src` and the host's
-/// address as `dst`. The table names no host — no NQN, no controller — so a
+/// address as `dst`. The table names no host - no NQN, no controller - so a
 /// count of connections per address is all it can honestly say.
 pub fn connected_peers(ids: &[CmId], owner: &str, address: &str, port: u32) -> Vec<(String, u32)> {
     let mut peers: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
@@ -1131,7 +1131,7 @@ mod tests {
     }
 
     /// Critic RDMA r2, MINOR 4: a VLAN over a RoCE NIC and a bond of RoCE
-    /// NICs resolve to the RDMA device under them — first from the kernel's
+    /// NICs resolve to the RDMA device under them - first from the kernel's
     /// GID table (which names the upper netdev), else down the `lower_*`
     /// links; an interface with no RDMA underneath stays without one.
     #[test]
@@ -1199,8 +1199,8 @@ mod tests {
     }
 
     /// Critic RDMA r3, MINOR 1: with nothing stacked on an RDMA netdev the
-    /// GID table (256 entries per port, almost all empty) is not walked —
-    /// the map comes from the ports' first entries — and with a VLAN on one
+    /// GID table (256 entries per port, almost all empty) is not walked -
+    /// the map comes from the ports' first entries - and with a VLAN on one
     /// NIC only that device's table is.
     #[test]
     fn the_gid_table_is_walked_only_for_a_device_with_a_stacked_netdev() {
@@ -1444,8 +1444,8 @@ mod tests {
     }
 
     /// Critic RDMA r1, MINOR 8: a device removed between the device list and
-    /// its own dump answers ENODEV — as a netlink errno or as the socket's
-    /// error — and takes only ITS ids with it; any other failure of one
+    /// its own dump answers ENODEV - as a netlink errno or as the socket's
+    /// error - and takes only ITS ids with it; any other failure of one
     /// device marks that device unread and leaves the rest of the table.
     #[test]
     fn one_device_failing_its_dump_does_not_blank_the_other_devices() {
@@ -1488,7 +1488,7 @@ mod tests {
 
     /// The live netlink path on this host: it must answer, and answer whole,
     /// wherever an RDMA device exists. Skips (passes without asserting) on a
-    /// host without one — there NETLINK_RDMA may not even be registered.
+    /// host without one - there NETLINK_RDMA may not even be registered.
     #[cfg(target_os = "linux")]
     #[test]
     fn the_live_cm_table_reads_on_a_host_with_rdma_devices() {

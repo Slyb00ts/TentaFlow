@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# ===== File: llm/docker/vllm-dspark/Dockerfile — DeepSeek V4 Flash DSpark NVFP4-KV runtime (DGX Spark, sm_121) =====
+# ===== File: llm/docker/vllm-dspark/Dockerfile - DeepSeek V4 Flash DSpark NVFP4-KV runtime (DGX Spark, sm_121) =====
 # Base image is the prebuilt vLLM 0.24 Spark build ("unholy fusion"); on top of it
 # we apply the pinned tonyd2wild two-node recipe: the DSpark overlay (spec-decode
 # proposer, B12X MoE/MLA kernels, patched scheduler) and the stage A/B/C

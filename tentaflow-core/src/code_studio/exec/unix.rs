@@ -1,4 +1,4 @@
-// ===== File: code_studio/exec/unix.rs — process groups and PTYs on unix =====
+// ===== File: code_studio/exec/unix.rs - process groups and PTYs on unix =====
 //
 // Ordinary child processes share the command's process group, which supports
 // terminal signaling and cancellation. A detached setsid descendant can leave
@@ -247,7 +247,7 @@ pub fn close(master: libc::c_int) {
     }
 }
 
-/// Kills a PTY child — its whole group when it leads one — and reaps it
+/// Kills a PTY child - its whole group when it leads one - and reaps it
 /// without blocking. Returns whether the process is actually gone.
 ///
 /// Two things this must not do, both of which it used to.
@@ -256,9 +256,9 @@ pub fn close(master: libc::c_int) {
 /// started by `open_pty` calls `setsid` and IS its own leader, but a pid
 /// recovered from a record left by a previous life is only a number: it may
 /// belong to a process that never became one. The group is therefore looked up
-/// and only signalled when it really is this process's own — signalling a group
+/// and only signalled when it really is this process's own - signalling a group
 /// the pid merely BELONGS to could be Core's own group, which would kill the
-/// server — and the process itself is always signalled directly, so the kill
+/// server - and the process itself is always signalled directly, so the kill
 /// lands either way.
 ///
 /// **The reap must not block.** This runs while a node is starting up, and
@@ -281,7 +281,7 @@ pub fn kill_and_reap(pid: libc::pid_t) -> bool {
 
     // A process we started ourselves is reaped here; one inherited across a
     // restart is not our child, so `waitpid` reports ECHILD and init reaps it
-    // instead. Both end with the process gone, which is what is verified — and
+    // instead. Both end with the process gone, which is what is verified - and
     // neither takes longer than the kill needs to be delivered.
     let deadline = Instant::now() + REAP_TIMEOUT;
     loop {
@@ -317,7 +317,7 @@ mod tests {
     /// until it finishes by itself, and the caller is told it was reaped.
     ///
     /// The fixture is deliberately a child in Core's OWN process group, which
-    /// is exactly that case — and the timing assertion is the point, because a
+    /// is exactly that case - and the timing assertion is the point, because a
     /// version that waits out a sixty-second sleep also "passes" a liveness
     /// check at the end.
     #[test]

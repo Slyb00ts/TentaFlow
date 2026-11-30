@@ -1,17 +1,17 @@
-// ===== File: modules/tentaquant/studio.js — Q07, the circuit Studio =====
+// ===== File: modules/tentaquant/studio.js - Q07, the circuit Studio =====
 //
 // A full-screen `tf-quantum-circuit` with the live T0 state beside it: every
 // edit reparses, resimulates and repaints the panel, because the whole point of
 // the screen (plan §13.1 item 5) is that the state answers the gate you just
 // dropped.
 //
-// The circuit is held as OpenQASM 3 — the canonical artefact — and the IR is
+// The circuit is held as OpenQASM 3 - the canonical artefact - and the IR is
 // derived by the wasm parser. The two directions are kept in step in ONE place
 // (`setCircuit` / `setSource`), so the text tab and the grid can never drift.
 //
 // The evolution animation follows plan §13.6: the playhead crosses a gate in
 // `MS_PER_GATE`, the amplitudes in between come from `stepFraction(t)`, and a
-// measurement — which has no fractional form — is drawn as the collapse of one
+// measurement - which has no fractional form - is drawn as the collapse of one
 // branch into the other. `prefers-reduced-motion` turns the interpolation off
 // and leaves gate-by-gate stepping AT THE SAME PACE: the clock keeps running on
 // real time, only the drawing stops gliding.
@@ -24,7 +24,7 @@
 //
 // A T1 run does not compute here: it is started with `Circuit::Simulate`, and
 // `Run::Subscribe` streams its outputs and its state keyframes back. The two
-// tiers therefore drive the state panel differently and say which is which —
+// tiers therefore drive the state panel differently and say which is which -
 // T0 has the whole state at every instant and glides through it, while T1 sends
 // one frame per gate, so its slider steps FROM FRAME TO FRAME and is labelled
 // as recorded keyframes rather than pretending to be a continuous playhead.
@@ -462,7 +462,7 @@ class StudioView {
     // A circuit that came FROM the grid is already drawn there; assigning it
     // back would reset the component's undo stack on every edit.
     if (!fromGrid) this.el.circuit.circuit = circuit;
-    // The grid owns the selection — an edit made from the panel changes it
+    // The grid owns the selection - an edit made from the panel changes it
     // without a `select` event, so the card reads it back rather than guessing.
     this.selection = this.el.circuit.selection;
     this.paintGate();
@@ -472,7 +472,7 @@ class StudioView {
     this.state.step = this.state.mode === 'step' ? Math.min(this.state.step, total) : total;
     await this.rebuildSimulator();
     // The `auto` rule is a function of the register width, so a circuit that
-    // grew (or shrank) may now land on another tier — and the hint has to say
+    // grew (or shrank) may now land on another tier - and the hint has to say
     // so BEFORE the run, which is the whole point of `Target::Resolve`.
     this.refreshResolution();
   }
@@ -482,7 +482,7 @@ class StudioView {
     this.freeSimulator();
     this.collapse = null;
     // The shots on screen belong to the circuit that was run, not to the one
-    // that just replaced it — a stale histogram beside a live state would read
+    // that just replaced it - a stale histogram beside a live state would read
     // as this circuit's result. A run still drawing batches is disowned by the
     // same move, or its next batch would repaint the bars it just lost, and a
     // T1 run's recorded evolution goes with it for the same reason: those
@@ -522,7 +522,7 @@ class StudioView {
 
   seek(step) {
     // Scrubbing a recorded evolution moves between FRAMES, not between the ops
-    // of a local simulator — there is no local state to rewind, and the frames
+    // of a local simulator - there is no local state to rewind, and the frames
     // are all the run sent.
     if (this.keyframeMode()) {
       const last = this.runState.keyframes.length - 1;
@@ -580,7 +580,7 @@ class StudioView {
     return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
-  /// The fraction to draw the pending gate at — 0 under reduced motion, where
+  /// The fraction to draw the pending gate at - 0 under reduced motion, where
   /// the clock still runs but the playhead only ever sits on a boundary.
   renderT() {
     return renderFraction(this.frame, this.reducedMotion());
@@ -589,7 +589,7 @@ class StudioView {
   tick(timestamp) {
     if (!this.playing || this.disposed) return;
     // The first frame of a playback has no previous timestamp, and a
-    // timestamp of 0 is a legal one — hence the explicit null.
+    // timestamp of 0 is a legal one - hence the explicit null.
     const delta = this.lastTs === null ? 0 : timestamp - this.lastTs;
     this.lastTs = timestamp;
     const total = (this.circuit?.ops || []).length;
@@ -599,7 +599,7 @@ class StudioView {
     this.frame = { index: next.index, t: next.t };
     this.state.step = next.index;
     // Under reduced motion nothing is drawn between two gates, so the loop only
-    // keeps time there — repainting would recompute the same state 60x a second.
+    // keeps time there - repainting would recompute the same state 60x a second.
     if (landed || !this.reducedMotion()) {
       this.paintStep();
       this.paintState();
@@ -660,7 +660,7 @@ class StudioView {
   }
 
   /// The slider over a recorded evolution: one notch per received frame, and a
-  /// label that says these are frames from a node — never "step 7 / 12" in the
+  /// label that says these are frames from a node - never "step 7 / 12" in the
   /// same words a locally simulated circuit uses.
   paintKeyframeStep() {
     const frames = this.runState.keyframes;
@@ -780,7 +780,7 @@ class StudioView {
   }
 
   /// The gate-properties card of Q07. Angles and operands are edited in the
-  /// component's own cell popover — the card names what is selected and carries
+  /// component's own cell popover - the card names what is selected and carries
   /// the two edits that have no place on the grid itself.
   paintGate() {
     const details = gateDetails(this.grid, this.selection, circuitLabels());
@@ -817,7 +817,7 @@ class StudioView {
   }
 
   /// The editing rights of a mounted view. The role cannot change under the
-  /// user, but the viewport can — a phone turned sideways crosses §13.5's line.
+  /// user, but the viewport can - a phone turned sideways crosses §13.5's line.
   setEditable(next) {
     if (this.editable === next) return;
     this.editable = next;
@@ -831,8 +831,8 @@ class StudioView {
     this.paintGate();
   }
 
-  /// The ONE writer of the status banner. Its conditions outlive a repaint —
-  /// a missing simulator and a rejected program stay true across a mode switch —
+  /// The ONE writer of the status banner. Its conditions outlive a repaint -
+  /// a missing simulator and a rejected program stay true across a mode switch -
   /// so no other method may clear the element under them. The markup is cached
   /// because `paintState` runs this once a frame while the evolution plays.
   paintStatus() {
@@ -852,7 +852,7 @@ class StudioView {
   }
 
   /// The error list belongs to the text tab, which is hidden in the other two
-  /// modes — so the status banner carries the first message as well; a program
+  /// modes - so the status banner carries the first message as well; a program
   /// the parser refuses must never fail silently.
   paintErrors() {
     this.paintStatus();
@@ -876,7 +876,7 @@ class StudioView {
       [T('studio.res_depth'), String(summary.depth)],
       [T('studio.res_gates'), T('studio.res_gates_value', { gates: summary.gates, ops: summary.ops })],
       [T('studio.res_memory'), formatBytes(summary.memoryBytes)],
-      [T('studio.res_backend'), this.sim ? this.sim.backendName : '—'],
+      [T('studio.res_backend'), this.sim ? this.sim.backendName : '-'],
     ];
     this.el.resources.innerHTML = rows
       .map(([k, v]) => `<span class="k">${escapeHtml(k)}</span><span class="v">${escapeHtml(String(v))}</span>`)
@@ -888,7 +888,7 @@ class StudioView {
   // -------------------------------------------------------------------------
 
   /// Reads the targets the laboratory offers. A refused one stays in the list
-  /// with the reason the server wrote — the select shows it disabled with that
+  /// with the reason the server wrote - the select shows it disabled with that
   /// sentence, because a tier that vanished silently is the thing plan §4.1
   /// exists to prevent.
   async loadTargets() {
@@ -951,7 +951,7 @@ class StudioView {
   // -------------------------------------------------------------------------
 
   /// Draws the shots in batches, so the histogram fills as the run proceeds
-  /// (§13.6). Every batch is a real, INDEPENDENT sample of the circuit — see
+  /// (§13.6). Every batch is a real, INDEPENDENT sample of the circuit - see
   /// `shotPlan` for why each one has to carry its own seed, and `shotBatchSize`
   /// for why a wide run gets wider batches rather than more of them.
   async run() {
@@ -962,7 +962,7 @@ class StudioView {
     }
     // Sampling needs somewhere to sample INTO. A circuit with no classical
     // register cannot be measured, and the engine answers such a run with an
-    // English refusal — so the question is settled here, in the user's language,
+    // English refusal - so the question is settled here, in the user's language,
     // before the call. The state panel needs no shots and stays as it is.
     if (!canSample(this.circuit)) {
       this.counts = null;
@@ -990,15 +990,15 @@ class StudioView {
       toast(`${T('studio.run_failed')}: ${errMessage(e)}`, 'error');
     } finally {
       // Only one run is ever in flight (the guard above), so this always frees
-      // the button — including for a run the grid disowned halfway through.
+      // the button - including for a run the grid disowned halfway through.
       this.shotsPending = 0;
       this.paintRunButton();
     }
   }
 
   /// The batches this run will draw. A method rather than a call inside the
-  /// loop, because the shape of a run — how many evolutions it costs and how
-  /// many shots it ends up drawing — is checkable without a wasm module.
+  /// loop, because the shape of a run - how many evolutions it costs and how
+  /// many shots it ends up drawing - is checkable without a wasm module.
   runPlan(wanted, base) {
     return shotPlan(wanted, shotBatchSize(wanted), base);
   }
@@ -1020,8 +1020,8 @@ class StudioView {
   // -------------------------------------------------------------------------
 
   /// Starts one run on Core and follows it. `Circuit::Simulate` answers the
-  /// `runs` row; everything after that — the histogram, the recorded evolution,
-  /// the metrics and the final status — arrives on the run's stream, so nothing
+  /// `runs` row; everything after that - the histogram, the recorded evolution,
+  /// the metrics and the final status - arrives on the run's stream, so nothing
   /// here polls and nothing is computed twice.
   ///
   /// It names no node: the request executes on the Core that receives it, and
@@ -1085,7 +1085,7 @@ class StudioView {
     this.runStream = null;
   }
 
-  /// The stream is over — completed, cancelled or refused. The handle is
+  /// The stream is over - completed, cancelled or refused. The handle is
   /// dropped here and nowhere else: while it is held the Studio considers a run
   /// in flight, so leaving it behind would keep the button down for good. The
   /// folded state stays: its keyframes are what the panel scrubs afterwards.
@@ -1106,7 +1106,7 @@ class StudioView {
     const counts = countsBundleOf(state);
     if (counts) this.el.counts.bundle = counts;
     // The first keyframe moves the panel onto the recorded evolution and puts
-    // the slider on its last frame — the state the run has reached.
+    // the slider on its last frame - the state the run has reached.
     if (!hadKeyframes && state.keyframes.length) {
       this.stop();
       this.state.step = state.keyframes.length - 1;
@@ -1176,7 +1176,7 @@ class StudioView {
   // -------------------------------------------------------------------------
 
   /// The Qiskit export of §6.1. The program is rendered by the crate, not by the
-  /// screen, so the browser and a node export the same file — which is why this
+  /// screen, so the browser and a node export the same file - which is why this
   /// one export is asynchronous while `.qasm` and `.svg` are not.
   async exportQiskit() {
     if (!this.circuit) return;

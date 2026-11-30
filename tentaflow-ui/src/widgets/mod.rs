@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: widgets/mod.rs
-// Opis: Wspolne widgety UI — karty metryk, badge, gauge, tabele, wykresy.
+// Opis: Wspolne widgety UI - karty metryk, badge, gauge, tabele, wykresy.
 // =============================================================================
 
 use egui::{Color32, Rect, RichText, CornerRadius, Sense, Stroke, Ui, Vec2};
 
 // ---------------------------------------------------------------------------
-// Metric Card — karta z wartoscia i etykieta (jak na dashboard)
+// Metric Card - karta z wartoscia i etykieta (jak na dashboard)
 // ---------------------------------------------------------------------------
 
 pub fn metric_card(ui: &mut Ui, label: &str, value: &str, color: Color32) {
@@ -27,7 +27,7 @@ pub fn metric_card(ui: &mut Ui, label: &str, value: &str, color: Color32) {
 }
 
 // ---------------------------------------------------------------------------
-// Badge — kolorowa etykieta statusu
+// Badge - kolorowa etykieta statusu
 // ---------------------------------------------------------------------------
 
 pub fn badge(ui: &mut Ui, text: &str, bg_color: Color32) {
@@ -57,7 +57,7 @@ pub fn status_badge(ui: &mut Ui, text: &str, dot_color: Color32) {
 }
 
 // ---------------------------------------------------------------------------
-// Gauge — pasek uzycia CPU/RAM z procentem
+// Gauge - pasek uzycia CPU/RAM z procentem
 // ---------------------------------------------------------------------------
 
 pub fn usage_gauge(ui: &mut Ui, label: &str, value: f64, width: f32) {

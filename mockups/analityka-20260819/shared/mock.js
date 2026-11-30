@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: shared/mock.js
-// Opis: Wspólne helpery mockupów Analityki — adaptacyjne formatowanie liczb,
+// Opis: Wspólne helpery mockupów Analityki - adaptacyjne formatowanie liczb,
 //       count-up KPI, stacked wykres słupkowy z tooltipem, sparkline, shell.
 // Przykład: Mock.fmtCompact(121000000) -> "121 mln"
 // =============================================================================
@@ -40,7 +40,7 @@ const Mock = (() => {
   // Stacked słupki prompt/completion + tooltip + crosshair.
   // data: [{label, a, b}], colors: [prompt, completion]
   function stackedBars(host, data, opts = {}) {
-    // viewBox = realna szerokość kontenera — tekst osi ma zawsze ~10px,
+    // viewBox = realna szerokość kontenera - tekst osi ma zawsze ~10px,
     // zamiast skalować się w dół razem z SVG na wąskich ekranach.
     const W = Math.max(340, host.clientWidth || 960);
     const H = opts.height || 240, padL = 46, padB = 22, padT = 10;

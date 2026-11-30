@@ -1,7 +1,7 @@
 // =============================================================================
 // File: wire_pin.rs
 // Purpose: One source-reading pin, shared by the payload modules that opt in.
-//          Today that is `tentavm.rs`, `features.rs` and `code_studio.rs` —
+//          Today that is `tentavm.rs`, `features.rs` and `code_studio.rs` -
 //          three of the twenty-two modules in this crate. `tentanas.rs`,
 //          `message_body.rs`, `types.rs`, `mesh.rs` and the rest are NOT
 //          pinned; that is a statement of where the tool has been wired in so
@@ -9,7 +9,7 @@
 //
 //          ciborium tags by NAME and encodes by TYPE, so the wire contract of
 //          a module is the set of its declarations. A round-trip test cannot
-//          see a rename — it re-encodes with the new name — so a module that
+//          see a rename - it re-encodes with the new name - so a module that
 //          opts in hands its own source text to these helpers and pins the
 //          digest of what they find.
 //
@@ -23,8 +23,8 @@
 //          from the every-field-is-`pub` rule at the same time.
 //
 //          THE PARSER FAILS CLOSED. After comments are gone, every line inside
-//          a pinned item must be classifiable — an attribute, a field, a
-//          variant, the closing brace — and a line that is none of those PANICS
+//          a pinned item must be classifiable - an attribute, a field, a
+//          variant, the closing brace - and a line that is none of those PANICS
 //          with the line quoted. Skipping the unrecognised is what let a
 //          lowercase variant through four rounds running; the digest may only
 //          shrink when a human deletes something, never because the parser did
@@ -32,7 +32,7 @@
 //
 //          WHAT THE DIGEST COVERS: for every `pub struct` and every `pub enum`
 //          declared at the top level of the file, the item's own attributes
-//          and — in declaration ORDER — each field as
+//          and - in declaration ORDER - each field as
 //          `attributes + name: Type`, or each variant as `attributes + Name`
 //          followed by ` | ` and each of its fields. A struct-like variant
 //          with an EMPTY body gets the marker ` | {}`, so it cannot collide
@@ -53,9 +53,9 @@
 //            file, or a nested `pub mod` in this one. `FeatureState` lives in
 //            `features.rs` and is pinned by THAT module's test; a module's pin
 //            never reaches past its own source. Level is read off the line's
-//            INDENT, so a top-level item written indented — legal Rust, never
-//            written by rustfmt — is skipped with it;
-//          - anything that is not a `pub struct` or `pub enum` — type aliases
+//            INDENT, so a top-level item written indented - legal Rust, never
+//            written by rustfmt - is skipped with it;
+//          - anything that is not a `pub struct` or `pub enum` - type aliases
 //            (`pub type VmRole = String;` is invisible), `impl` blocks,
 //            constants;
 //          - what a FIELD's type does on the wire once you follow it: the pin
@@ -65,8 +65,8 @@
 //          - text inside a string literal, which is read as if it were code:
 //            a fixture line beginning `pub struct ` in column 0 is collected
 //            as a wire item. `read_source` tracks where literals START and END
-//            — that part is not a limit, and a `/*` inside a fixture no longer
-//            comments the file out — but it does not blank what is between
+//            - that part is not a limit, and a `/*` inside a fixture no longer
+//            comments the file out - but it does not blank what is between
 //            them, so a fixture that LOOKS like a declaration reads like one.
 //            The failure is loud (an extra item breaks the pinned count), and
 //            it is listed here because a module whose fixtures are Rust source
@@ -127,7 +127,7 @@ struct Line {
 }
 
 /// What the scanner is in the middle of when a line ends. All four states cross
-/// line boundaries in Rust, so the scanner carries them from line to line —
+/// line boundaries in Rust, so the scanner carries them from line to line -
 /// a block comment, a string and a raw string all span lines, and a raw string
 /// that the scanner mistook for a plain one hands the rest of the file to the
 /// wrong state.
@@ -153,13 +153,13 @@ enum Scan {
 /// raw string only at a quote followed by its own number of hashes, and a char
 /// literal may BE a quote (`'"'`). Reading `r#"a" /*"#` as a plain string
 /// leaves the scanner outside a literal it is still inside, and the next `/*`
-/// then comments out real declarations — silently, because the count of items
+/// then comments out real declarations - silently, because the count of items
 /// the pin expects is the count it finds.
 ///
 /// Indentation is preserved, because the collectors recognise fields and
 /// variants by it, and one output line is produced for every input line, so
 /// indices still address the file. A line that held nothing but a comment
-/// comes out empty — that, and only that, is what `is_ignorable` then means.
+/// comes out empty - that, and only that, is what `is_ignorable` then means.
 fn read_source(source: &str) -> Vec<Line> {
     let mut out = Vec::new();
     let mut state = Scan::Code;
@@ -257,7 +257,7 @@ fn read_source(source: &str) -> Vec<Line> {
 }
 
 /// The length of the raw-string opener starting at `at`, and the number of
-/// hashes it declares — `r"`, `br"`, `cr#"`, `br##"` and so on — or None when
+/// hashes it declares - `r"`, `br"`, `cr#"`, `br##"` and so on - or None when
 /// this is not one. Rust has THREE raw prefixes, `r`, `br` and `cr`; a list
 /// with two of them is not a shorter list, it is a scanner that walks into a
 /// literal it does not know it is in.
@@ -265,7 +265,7 @@ fn read_source(source: &str) -> Vec<Line> {
 /// The identifier check is on the character before the whole PREFIX, not
 /// before the `r`: `for"` must not open a literal, and `cr#"` must, and the
 /// version that looked one character back from the `r` could not tell those
-/// apart — it saw the `c` of `cr` and refused.
+/// apart - it saw the `c` of `cr` and refused.
 fn raw_text_opener(chars: &[char], at: usize) -> Option<(usize, usize)> {
     let prefix = match (chars.get(at), chars.get(at + 1)) {
         (Some('r'), _) => 1,
@@ -319,7 +319,7 @@ fn is_ignorable(line: &Line) -> bool {
 
 /// Whitespace removed OUTSIDE literals and kept inside them. Squeezing blindly
 /// would map `#[serde(rename = "item Id")]` and `#[serde(rename = "itemId")]`
-/// onto the same entry — two different wire keys, one digest — which is the
+/// onto the same entry - two different wire keys, one digest - which is the
 /// single thing this function must never do.
 ///
 /// It recognises the same three literal forms `read_source` does, and for the
@@ -432,7 +432,7 @@ fn read_fields(lines: &[Line], from: usize, indent: &str) -> (Vec<String>, usize
                 .unwrap_or_else(|| panic!("field line does not end in a comma: '{raw}'"));
             assert!(
                 decl.contains(':'),
-                "field line has no type: '{raw}' — a wrapped declaration would reach the \
+                "field line has no type: '{raw}' - a wrapped declaration would reach the \
                  digest truncated"
             );
             out.push(normalize(&attrs, decl));
@@ -444,7 +444,7 @@ fn read_fields(lines: &[Line], from: usize, indent: &str) -> (Vec<String>, usize
 }
 
 /// Reads an enum body from `from` until the bare `}` that closes it, returning
-/// each variant as its attributes, its name and — for a struct-like variant —
+/// each variant as its attributes, its name and - for a struct-like variant -
 /// its own fields.
 fn read_variants(lines: &[Line], from: usize) -> (Vec<String>, usize) {
     let mut out = Vec::new();
@@ -480,8 +480,8 @@ fn read_variants(lines: &[Line], from: usize) -> (Vec<String>, usize) {
         );
 
         // A variant whose brace opens the line carries its fields below; any
-        // other variant — unit, tuple, or a struct variant written on one
-        // line — is complete on its declaration line, so the WHOLE line goes
+        // other variant - unit, tuple, or a struct variant written on one
+        // line - is complete on its declaration line, so the WHOLE line goes
         // into the digest.
         let entry = if trimmed.ends_with('{') {
             let name: String = trimmed
@@ -491,9 +491,9 @@ fn read_variants(lines: &[Line], from: usize) -> (Vec<String>, usize) {
             let mut entry = normalize(&attrs, &name);
             let (fields, end) = read_fields(lines, i + 1, "        ");
             if fields.is_empty() {
-                // `One,` and `One { }` are DIFFERENT on the wire — serde emits
+                // `One,` and `One { }` are DIFFERENT on the wire - serde emits
                 // the bare string for a unit variant and a map for a struct
-                // variant — so their entries must differ too. Building the
+                // variant - so their entries must differ too. Building the
                 // entry from the name alone made them identical, and the
                 // variant count identical with it, which is how an empty
                 // struct body used to change the wire invisibly.
@@ -520,7 +520,7 @@ fn read_variants(lines: &[Line], from: usize) -> (Vec<String>, usize) {
 /// brace of a struct-like variant. Say plainly what it is and is not: it
 /// proves that no line the COLLECTOR could see was dropped by the collector,
 /// not that a kept line was read correctly, and it reads the same
-/// comment-stripped text `read_variants` reads — a line neither of them sees
+/// comment-stripped text `read_variants` reads - a line neither of them sees
 /// is a line neither of them counts. A variant the collector skips shows up
 /// here as a mismatch; a variant the collector reads into the wrong entry does
 /// not, which is why an empty struct body needed a fix in `read_variants` and
@@ -555,8 +555,8 @@ fn items(source: &str, keyword: &str) -> Vec<WireItem> {
         // behind: `/* new */ pub struct X {` starts in column 0 even though its
         // code no longer does. So the raw line decides the level and the
         // trimmed code decides the shape. An INDENTED declaration is skipped
-        // whether it sits in a nested module or — legal Rust, and rustfmt
-        // never writes it — indented at the top level of the file; the header
+        // whether it sits in a nested module or - legal Rust, and rustfmt
+        // never writes it - indented at the top level of the file; the header
         // lists that as a limit rather than pretending it cannot happen.
         let indented = lines[i].raw.starts_with(' ') || lines[i].raw.starts_with('\t');
         let code = lines[i].code.trim();
@@ -624,9 +624,9 @@ pub fn wire_enums(source: &str) -> Vec<WireItem> {
 /// trusted. There are six, and the count is the point: each time one of them
 /// was left as a sentence in a comment, a mutation walked through it.
 ///
-/// 1. every wire item is brace-shaped — a tuple or unit `pub struct`/`pub enum`
+/// 1. every wire item is brace-shaped - a tuple or unit `pub struct`/`pub enum`
 ///    would be invisible to the collectors and still serialize;
-/// 2. every field of every wire struct is `pub` — a private field would still
+/// 2. every field of every wire struct is `pub` - a private field would still
 ///    serialize and never reach the digest. The walk below reads the same
 ///    comment-stripped text the collectors read, so a field cannot hide behind
 ///    a trailing comment from this rule either;
@@ -637,12 +637,12 @@ pub fn wire_enums(source: &str) -> Vec<WireItem> {
 ///    puts them in the digest, so adding one is never silent, but a
 ///    `#[cfg(feature = …)]` on a field still makes the shape depend on the
 ///    build while the digest claims one shape), and the test module is skipped
-///    on purpose — see the comment at `wire_region_end`;
+///    on purpose - see the comment at `wire_region_end`;
 /// 4. every enum body line is classifiable, and the collector kept ALL of the
 ///    variants: `count_variant_lines` recounts them by a second rule and the
 ///    two numbers must agree. This is the one that was missing, and the reason
 ///    a variant named `guestRole` or `_Reserved` used to vanish;
-/// 5. a field fits one line and ends in a comma — `read_fields` panics on the
+/// 5. a field fits one line and ends in a comma - `read_fields` panics on the
 ///    rest, so calling the collectors here proves it;
 /// 6. a struct-like variant is distinguishable from a unit one: an empty body
 ///    yields the marker `| {}` instead of a bare name, because serde encodes
@@ -689,7 +689,7 @@ pub fn assert_parseable(source: &str) {
                     || trimmed.starts_with("#[serde(")
                     // Names the variant `Default` builds; serde never reads it.
                     || trimmed == "#[default]",
-                "unrecognised attribute above a wire declaration — the pin cannot tell \
+                "unrecognised attribute above a wire declaration - the pin cannot tell \
                  whether it rewrites the wire: '{}'",
                 lines[i].raw.trim()
             );
@@ -710,7 +710,7 @@ pub fn assert_parseable(source: &str) {
                 // The trimmed line, not the indented one: a comment removed
                 // from the head of a line leaves its spaces behind, and
                 // `/* note */ pub x: u32,` is a `pub` field by every rule that
-                // matters — including the collector's, which trims too.
+                // matters - including the collector's, which trims too.
                 let t = body.code.trim();
                 let skippable = t.is_empty() || t.starts_with("#[");
                 assert!(
@@ -734,7 +734,7 @@ pub fn assert_parseable(source: &str) {
             let collected = item.members.len();
             let counted = count_variant_lines(&lines, i + 1);
             // Proof 6: a variant whose line opens a brace must carry either
-            // fields or the empty-body marker, never a bare name — that is the
+            // fields or the empty-body marker, never a bare name - that is the
             // only thing separating `One {}` from `One,` in the digest.
             let mut j = i + 1;
             let mut nth = 0usize;

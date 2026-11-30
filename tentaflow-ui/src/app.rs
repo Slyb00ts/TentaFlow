@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: app.rs
-// Opis: Glowna aplikacja egui — nawigacja, layout, routing ekranow.
+// Opis: Glowna aplikacja egui - nawigacja, layout, routing ekranow.
 //       Odwzorowuje layout web dashboard: sidebar + header + content.
 // =============================================================================
 
@@ -17,7 +17,7 @@ pub struct TentaFlowApp {
     deploy_wizard: Option<screens::deploy_wizard::DeployWizardState>,
 }
 
-/// Dostepne ekrany — odpowiadaja sekcjom web dashboard
+/// Dostepne ekrany - odpowiadaja sekcjom web dashboard
 #[derive(Debug, Clone, PartialEq)]
 pub enum Screen {
     Dashboard,
@@ -46,7 +46,7 @@ const NAV_ITEMS: &[(&str, &str, u8)] = &[
     ("\u{1F511}", "Klucze API",   3),  // 🔑
     ("\u{1F4DD}", "Prompty",      4),  // 📝
     ("\u{1F500}", "Flow Builder", 5),  // 🔀
-    ("\u{1F6E1}", "Reguly",       6),  // 🛡
+    ("\u{1F6E1}", "Reguły",       6),  // 🛡
     ("\u{1F916}", "Hosts",        7),  // 🤖
     ("\u{1F4AC}", "Playground",   8),  // 💬
     ("\u{1F527}", "Ustawienia",   9),  // 🔧
@@ -134,7 +134,7 @@ impl TentaFlowApp {
             ui.separator();
             ui.small(format!("Zapytania: {}", requests));
             ui.separator();
-            ui.small(format!("Bledy: {}", errors));
+            ui.small(format!("Błędy: {}", errors));
             ui.separator();
             ui.small(format!("Tokeny: {}in / {}out", tok_in, tok_out));
         });

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: a-eksport.html — Eksport i deploy (vision) dla projektu Rozpoznawanie:
+     Plik: a-eksport.html - Eksport i deploy (vision) dla projektu Rozpoznawanie:
            matryca formatów bramkowana możliwościami (ONNX/TensorRT/CoreML/HF),
            kwantyzacje właściwe dla formatu, multi-select wariantów, deploy + TOML.
      ============================================================================= -->
@@ -8,7 +8,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Eksport i deploy (vision)</title>
+<title>TentaFlow - ML Studio · Eksport i deploy (vision)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -62,9 +62,9 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Eksport i deploy modelu vision (RF-DETR)</h1>
+  <h1>ML Studio - Eksport i deploy modelu vision (RF-DETR)</h1>
   <p class="lead">
-    Ostatni etap: eksport wytrenowanego detektora do formatu produkcyjnego. Matryca <strong>nie jest globalna</strong> —
+    Ostatni etap: eksport wytrenowanego detektora do formatu produkcyjnego. Matryca <strong>nie jest globalna</strong> -
     dostępność formatu zależy od typu modelu i hardware (<em>capability-gated</em>). Dla modelu VISION dostępne są
     <strong>ONNX, TensorRT, CoreML, HuggingFace</strong>; formaty LLM-only (<code>GGUF</code>, <code>MLX-LLM</code>)
     są wyszarzone z wyjaśnieniem. Kwantyzacje pokazywane są <strong>właściwe dla wybranego formatu</strong>, a rozmiary
@@ -73,11 +73,11 @@
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-lock"/></svg>Bramkowanie możliwościami</h3>
-      <p>GGUF/MLX-LLM wyszarzone — dotyczą LLM, nie modelu detekcji. Tooltip mówi „dlaczego".</p>
+      <p>GGUF/MLX-LLM wyszarzone - dotyczą LLM, nie modelu detekcji. Tooltip mówi „dlaczego".</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-package"/></svg>Kwantyzacje per format</h3>
-      <p>ONNX ma FP32/FP16/INT8, TensorRT FP16/INT8, CoreML palettize — nie jedna globalna siatka.</p>
+      <p>ONNX ma FP32/FP16/INT8, TensorRT FP16/INT8, CoreML palettize - nie jedna globalna siatka.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-download"/></svg>Multi-select paczki</h3>
@@ -89,7 +89,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">A4</span>
-    <h2>Eksport (vision) — matryca capability-gated, multi-select, deploy + TOML</h2>
+    <h2>Eksport (vision) - matryca capability-gated, multi-select, deploy + TOML</h2>
     <div class="desc">Format · kwantyzacje per format · multi-select · deploy do serwisu.</div>
   </div>
 
@@ -139,7 +139,7 @@
 
         <!-- Format eksportu (capability-gated) -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 — Format eksportu <span class="text-3">(bramkowany: model = detekcja vision)</span></h3>
+          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 - Format eksportu <span class="text-3">(bramkowany: model = detekcja vision)</span></h3>
           <p class="section-sub">Dostępne tylko formaty wspierające model detekcji. Formaty LLM-only są wyszarzone z powodem.</p>
           <div class="fmt-tab">
             <span class="filter-chip active"><svg class="icon"><use href="#i-package"/></svg>ONNX</span>
@@ -199,7 +199,7 @@
 
         <!-- Deploy -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-rocket"/></svg>Krok 2 — Deploy</h3>
+          <h3><svg class="icon"><use href="#i-rocket"/></svg>Krok 2 - Deploy</h3>
           <div class="grid-2">
             <div class="radio-card selected" style="border-radius:var(--radius);">
               <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">Lokalnie do models/ + TOML</span></div>
@@ -220,7 +220,7 @@
 <span class="k">input_resolution</span> = <span class="v">560</span>
 <span class="k">classes</span> = [<span class="s">"tablica_adr"</span>, <span class="s">"tablica_rejestracyjna"</span>, <span class="s">"nalepka"</span>, <span class="s">"znak_srodowiskowy"</span>, <span class="s">"termometr"</span>]</div>
           <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
-            <code>classes</code> i <code>input_resolution</code> nie są wpisane ręcznie — pochodzą ze
+            <code>classes</code> i <code>input_resolution</code> nie są wpisane ręcznie - pochodzą ze
             <a href="r01-schemat.html">Schematu</a> (5 klas) i kroku <a href="a-trening.html">Trening</a> (560 px).</p>
 
           <div class="flex justify-between mt-md">

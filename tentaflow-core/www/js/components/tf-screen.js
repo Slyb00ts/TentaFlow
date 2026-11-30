@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: tf-screen.js
-// Opis: <tf-screen> — shell ekranu z dwoma strefami: sticky head (breadcrumb +
+// Opis: <tf-screen> - shell ekranu z dwoma strefami: sticky head (breadcrumb +
 //       header + tabs) oraz scrollowalny body. Zero atrybutow; moduly wstawiaja
 //       tresc przez sloty (slot="breadcrumb" | "header" | "tabs" + default).
-//       Light DOM — style w css/style.css. Bez tla pasa pod headerem i bez
+//       Light DOM - style w css/style.css. Bez tla pasa pod headerem i bez
 //       ramki/karty: cala powierzchnia jest na --bg, zgodnie z mockupem
 //       addons-permissions.
 // Przyklad:

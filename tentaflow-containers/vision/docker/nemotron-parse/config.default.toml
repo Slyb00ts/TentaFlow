@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: config.default.toml
-# Opis: Fallback configu sidecara dla obrazu Nemotron-Parse — nadpisywany przez
+# Opis: Fallback configu sidecara dla obrazu Nemotron-Parse - nadpisywany przez
 #       /data/config.toml generowany przy deployu. Sidecar forwarduje surowo
 #       (raw_http) do lokalnego serwera FastAPI z endpointem /parse.
 # =============================================================================

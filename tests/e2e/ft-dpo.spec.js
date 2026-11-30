@@ -189,7 +189,7 @@ async function shotBoth(page, base) {
       throw e;
     }
 
-    // ---- Krok 2b: profilowanie datasetu — sprawdź czy profiler nie odrzuca chosen/rejected ----
+    // ---- Krok 2b: profilowanie datasetu - sprawdź czy profiler nie odrzuca chosen/rejected ----
     try {
       const dataTab = page.locator('#ml-studio-tabs tf-tab[label="Dane"]');
       await dataTab.waitFor({ state: 'attached', timeout: 10000 });
@@ -214,16 +214,16 @@ async function shotBoth(page, base) {
       facts.datasetProfile = `prompt=${profile.hasPrompt} chosen=${profile.hasChosen} rejected=${profile.hasRejected}`;
       const profilerRejected = !!profile.err || /nieobsług|nieprawidłow|odrzuc/i.test(profile.toastTxt);
       // Profiler OK = brak twardego błędu. Kolumny chosen/rejected mogą być pokazane
-      // jako zwykłe kolumny tekstowe — to jest poprawne dla DPO.
+      // jako zwykłe kolumny tekstowe - to jest poprawne dla DPO.
       const pass = !profilerRejected;
       step('2b. Profilowanie datasetu DPO (chosen/rejected nie odrzucone)', pass,
         pass
-          ? `Profiler OK. Kolumny: ${facts.datasetProfile}. ${profile.hasChosen && profile.hasRejected ? 'chosen+rejected rozpoznane' : 'UWAGA: nie widać chosen/rejected w UI — fragment: ' + profile.sample.slice(0, 120)}`
+          ? `Profiler OK. Kolumny: ${facts.datasetProfile}. ${profile.hasChosen && profile.hasRejected ? 'chosen+rejected rozpoznane' : 'UWAGA: nie widać chosen/rejected w UI - fragment: ' + profile.sample.slice(0, 120)}`
           : `PROFILER ODRZUCIŁ FORMAT DPO. err="${profile.err}" toast="${profile.toastTxt}"`);
     } catch (e) {
       await shotBoth(page, '03-dane-FAIL').catch(() => {});
       step('2b. Profilowanie datasetu DPO', false, `Błąd: ${e.message}`);
-      // Nie przerywaj — chcemy spróbować dalej, ale to zgłoszone.
+      // Nie przerywaj - chcemy spróbować dalej, ale to zgłoszone.
     }
 
     // ---- Krok 3: Model bazowy custom Qwen + objective=DPO + metoda LoRA + epochs=1 ----
@@ -324,11 +324,11 @@ async function shotBoth(page, base) {
       });
       facts.trainLoss = lossInfo.trainLossVal;
 
-      const lossFilled = !!lossInfo.trainLossVal && lossInfo.trainLossVal !== '—';
+      const lossFilled = !!lossInfo.trainLossVal && lossInfo.trainLossVal !== '-';
       const rpcOk = facts.rpcObjective === 'dpo';
       const pass = status === 'succeeded' && rpcOk && lossFilled;
       step('4. Trening DPO → succeeded + objective:"dpo" w RPC + train_loss', pass,
-        `status=${status} | RPC objective="${facts.rpcObjective}" (przechwycony=${facts.rpcSeen}) | train_loss="${facts.trainLoss || '—'}" | KPI: ${lossInfo.kpi.slice(0, 120)}`);
+        `status=${status} | RPC objective="${facts.rpcObjective}" (przechwycony=${facts.rpcSeen}) | train_loss="${facts.trainLoss || '-'}" | KPI: ${lossInfo.kpi.slice(0, 120)}`);
       if (status !== 'succeeded') throw new Error(`Trening nie succeeded: ${status}`);
     } catch (e) {
       await shotBoth(page, '07-trening-FAIL').catch(() => {});
@@ -336,7 +336,7 @@ async function shotBoth(page, base) {
       throw e;
     }
 
-    // ---- Krok 5: zakładka Modele — model DPO widoczny ----
+    // ---- Krok 5: zakładka Modele - model DPO widoczny ----
     try {
       const modelsTab = page.locator('#ml-studio-tabs tf-tab[label="Modele"]');
       await modelsTab.click();
@@ -383,7 +383,7 @@ async function shotBoth(page, base) {
     console.log(`  model DPO w rejestrze: ${facts.modelName || '(brak)'}`);
 
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     console.log(`NAZWA PROJEKTU: ${PROJECT_NAME}`);

@@ -1,4 +1,4 @@
-// ===== File: agent_pin.rs — publication-time checks and pin of an agent step =====
+// ===== File: agent_pin.rs - publication-time checks and pin of an agent step =====
 //
 // An agent is not frozen by publication (owner decision 2 of B3: a process uses
 // the agent's current version), so the pin is a record for the history, not a

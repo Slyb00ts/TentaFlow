@@ -8,7 +8,7 @@
 //       here, together with the promise that every key the dictionary can return
 //       exists in all five locales with the placeholders it is called with.
 //       The functions are not exported (the module pulls the whole dashboard
-//       in), so their source is cut out of the real file and evaluated — the
+//       in), so their source is cut out of the real file and evaluated - the
 //       code under test is the shipped code.
 // =============================================================================
 
@@ -260,7 +260,7 @@ test('a command still running is neither claimed to have landed nor to have fail
 });
 
 // The server that wrote the rows on disk today has neither field. Their absence
-// is the one case that must NOT produce a warning — an old row would otherwise
+// is the one case that must NOT produce a warning - an old row would otherwise
 // accuse every command in the archive of losing its writes.
 test('a row from a server without the two fields makes no claim', () => {
   const v = execVerdict({ op_id: 'op-4', argv: ['sh'], cwd: '/w', exit_code: 0 });
@@ -373,7 +373,7 @@ test('the run_status family has the same sub-keys in all five locales', () => {
 
 // The dictionary is the only source of the wording: a state the set carries must
 // read as its `code_studio.run_status.*` string, and every language but English
-// must spell it differently from the wire id — that difference is the proof no raw
+// must spell it differently from the wire id - that difference is the proof no raw
 // id reaches the screen.
 test('every state the module translates is stated in the operator’s language', () => {
   for (const [lang, dict] of LOCALES) {
@@ -427,7 +427,7 @@ test('the run chain states every run state in the operator’s language', () => 
         finishedAt: '2026-01-01T00:00:05Z',
       }]);
       const label = lookup(dict, `run_status.${status}`);
-      // The row still carries its kind, ordinal and duration — the label change
+      // The row still carries its kind, ordinal and duration - the label change
       // is not allowed to eat the rest of the line.
       assert.ok(html.includes(`#3`), `${lang} ${status}: the ordinal is gone`);
       assert.ok(html.includes(`5s`), `${lang} ${status}: the duration is gone`);
@@ -445,7 +445,7 @@ test('the run chain states every run state in the operator’s language', () => 
   }
 });
 
-// A state this build does not know is shown exactly as it arrived — never as a
+// A state this build does not know is shown exactly as it arrived - never as a
 // `code_studio.run_status.*` key an operator would have to read as a
 // translation. This is the documented fall-through, pinned as it behaves.
 test('a state the module does not know is shown as it arrived, not as a key', () => {

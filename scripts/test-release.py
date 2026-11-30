@@ -40,7 +40,7 @@ wasm-bindgen = { version = "=0.2.125" }
             (directory / "src").mkdir(parents=True)
             (directory / "Cargo.toml").write_text(f'[package]\nname = "{name}"\n{version}\nedition = "2021"\n')
             (directory / "src/lib.rs").write_text("")
-        (self.root / "CHANGELOG.md").write_text("# Historia\n\n## [0.2.0-beta] — przygotowywane\n\n- Opis wydania.\n")
+        (self.root / "CHANGELOG.md").write_text("# Historia\n\n## [0.2.0-beta] - przygotowywane\n\n- Opis wydania.\n")
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         self.run_command("git", "init", "-q", "-b", "main")
         for key, value in (("user.name", "Test wydania"), ("user.email", "release@example.invalid"),

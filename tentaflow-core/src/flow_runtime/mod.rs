@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/mod.rs — DAG executor for addon-declared Flow templates
+// File: flow_runtime/mod.rs - DAG executor for addon-declared Flow templates
 // =============================================================================
 //
 // Foundation (chunk A): types, registry, parser, cycle detection. The

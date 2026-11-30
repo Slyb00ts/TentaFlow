@@ -1,5 +1,5 @@
 // =============================================================================
-// File: benches/sql_host_perf.rs — M3.W13 SQL host-function perf benches
+// File: benches/sql_host_perf.rs - M3.W13 SQL host-function perf benches
 // =============================================================================
 //
 // Criterion micro-benches for the SQL host-function backend used by addons:
@@ -7,7 +7,7 @@
 // `addon/host_functions/sql.rs`; the cost they add over the raw rusqlite call
 // is dominated by `read_guest_string` + JSON param parse + `write_guest_output`
 // (all in-process memcpy, sub-microsecond). The real hot path is rusqlite
-// against the per-addon `AddonDbPool` — exactly what we exercise here.
+// against the per-addon `AddonDbPool` - exactly what we exercise here.
 //
 // Targets from `notes/tentavision-plan.md` §17.8:
 //   * sql/insert  < 5 ms p99
@@ -30,7 +30,7 @@ const ADDON_ID: &str = "bench-sql";
 fn setup_pool() -> AddonDbPool {
     let pool = open_addon_db(ADDON_ID).expect("open addon db");
     let conn = pool.get().expect("get connection");
-    // DDL is forbidden from addon code at runtime — migrations apply schema —
+    // DDL is forbidden from addon code at runtime - migrations apply schema -
     // but for bench fixtures we use the raw rusqlite path on the same pool to
     // create a deterministic workload table.
     conn.execute_batch(
@@ -77,7 +77,7 @@ fn pin_home() -> tempfile::TempDir {
 }
 
 // -----------------------------------------------------------------------------
-// sql/insert — DML through the same rusqlite execute() path the host fn uses
+// sql/insert - DML through the same rusqlite execute() path the host fn uses
 // -----------------------------------------------------------------------------
 
 fn bench_sql_insert(c: &mut Criterion) {
@@ -100,7 +100,7 @@ fn bench_sql_insert(c: &mut Criterion) {
         });
     });
 
-    // 1 KiB BLOB insert — exercises rusqlite ToSql for &[u8].
+    // 1 KiB BLOB insert - exercises rusqlite ToSql for &[u8].
     group.bench_function("blob_1kb", |b| {
         let data = vec![0xABu8; 1024];
         b.iter(|| {
@@ -115,7 +115,7 @@ fn bench_sql_insert(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// sql/query — SELECT through prepare + query (matches `execute_select` path)
+// sql/query - SELECT through prepare + query (matches `execute_select` path)
 // -----------------------------------------------------------------------------
 
 fn bench_sql_query(c: &mut Criterion) {

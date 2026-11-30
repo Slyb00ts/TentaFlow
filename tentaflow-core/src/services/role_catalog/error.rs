@@ -1,4 +1,4 @@
-// ============ File: services/role_catalog/error.rs — typy bledow katalogu rol ============
+// ============ File: services/role_catalog/error.rs - typy bledow katalogu rol ============
 //
 // Bledy zwracane przez warstwe repo + audit dla katalogu rol biznesowych.
 // `DbError` enkapsuluje rusqlite + lock poison; pozostale warianty maja jasna

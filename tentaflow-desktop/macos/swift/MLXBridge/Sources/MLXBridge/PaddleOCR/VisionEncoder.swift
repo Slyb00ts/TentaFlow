@@ -19,7 +19,7 @@ private func rotateHalf(_ x: MLXArray) -> MLXArray {
     return concatenated([-x2, x1], axis: -1)
 }
 
-/// SigLIP rotary embedding — inv_freq nad dim, forward(seqlen) -> [seqlen, dim/2].
+/// SigLIP rotary embedding - inv_freq nad dim, forward(seqlen) -> [seqlen, dim/2].
 public class SigLIPRotaryEmbedding {
     let invFreq: MLXArray  // [dim/2]
 
@@ -199,7 +199,7 @@ public class PaddleOCRVisionEmbeddings: Module {
     }
 
     /// image: [1, H, W, C] (channels-last). Conv stride=patch daje [1, gh, gw, D]
-    /// w kolejnosci row-major (h, w) — zgodnej z rope i spatial-merge projektora.
+    /// w kolejnosci row-major (h, w) - zgodnej z rope i spatial-merge projektora.
     /// Zwraca [1, gh*gw, D].
     public func callAsFunction(_ image: MLXArray, gridH: Int, gridW: Int) -> MLXArray {
         let conv = patchEmbedding(image)  // [1, gh, gw, D]
@@ -214,7 +214,7 @@ public class NaViTVisionEncoder: Module {
     @ModuleInfo(key: "embeddings") var embeddings: PaddleOCRVisionEmbeddings
     @ModuleInfo(key: "encoder") var encoder: PaddleOCREncoder
     @ModuleInfo(key: "post_layernorm") var postLayerNorm: LayerNorm
-    // head (MAP pooling) NIE jest modelowany — w sciezce VLM nieuzywany, a jego
+    // head (MAP pooling) NIE jest modelowany - w sciezce VLM nieuzywany, a jego
     // wagi (head.*) sa pomijane w sanitizeWeights.
 
     public init(config: PaddleOCRVLVisionConfig) {

@@ -57,7 +57,7 @@ function assertOnlyKnownFields(fields, allowedKeys, name) {
 }
 
 // =============================================================================
-// Sparkline (0x0215) — uses <tf-sparkline>
+// Sparkline (0x0215) - uses <tf-sparkline>
 // =============================================================================
 
 export const SPARKLINE_TAG = 0x0215;
@@ -94,7 +94,7 @@ function renderSparkline(component, ctx) {
   sparkline.fill = (variant === 'area');
   sparkline.showDots = false;
   sparkline.height = heightPx;
-  // Canvas has no intrinsic semantics — expose the chart to assistive tech as
+  // Canvas has no intrinsic semantics - expose the chart to assistive tech as
   // an image with a descriptive label (a11y.label wins, else synthesized).
   sparkline.setAttribute('role', 'img');
   const a11yLabelRef = component.a11y != null ? component.a11y.label : null;

@@ -1,12 +1,12 @@
 // =============================================================================
-// File: modules/access-keys-scopes.test.js — schema-registry scope ids and the
+// File: modules/access-keys-scopes.test.js - schema-registry scope ids and the
 //       "Wzory wiadomości" strings of the access-keys screen
 // =============================================================================
 // The scope id the dashboard sends must be byte-for-byte the id the REST gate
 // rebuilds (`sync::resource_id::composite_resource_id` in Rust), or a granted
 // key is refused forever with nothing on screen to explain why. And every
 // `access_keys.bus_schema_*` key the screen asks for has to exist in all five
-// locales — a missing one would print the raw key path.
+// locales - a missing one would print the raw key path.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

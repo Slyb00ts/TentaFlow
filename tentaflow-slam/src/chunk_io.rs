@@ -1,5 +1,5 @@
 // =============================================================================
-// File: chunk_io.rs — on-disk persistence for the shared map's occupancy grid.
+// File: chunk_io.rs - on-disk persistence for the shared map's occupancy grid.
 // Purpose: the geometry of a scene lives in plain files, not in SQLite, Fjall
 // or the blob store (docs/SHARED_MAP_PLAN.md §1.2). A map is millions of cells
 // rewritten every few seconds; pushing that through a transactional store or a
@@ -7,8 +7,8 @@
 //
 // Two artifacts carry the state between runs, each with its own magic and
 // version, because they change independently:
-//   * `chunks/<cx>_<cy>_<cz>.<rev>.tfmc` — an immutable snapshot of one chunk.
-//   * `wal.log` — every change since those snapshots, appended and replayed.
+//   * `chunks/<cx>_<cy>_<cz>.<rev>.tfmc` - an immutable snapshot of one chunk.
+//   * `wal.log` - every change since those snapshots, appended and replayed.
 // Opening a scene is "read the snapshots, replay the log"; compaction is "write
 // fresh snapshots, then throw the log away". Nothing else reconstructs a map.
 //
@@ -17,7 +17,7 @@
 // was, and replay assigns it.
 //
 // `scene_id`, `voxel_res` and `owner_epoch` come from the scene's `map_scenes`
-// row and are passed in by the caller — this store validates every file against
+// row and are passed in by the caller - this store validates every file against
 // them and quarantines a mismatch, but it is not their source of truth.
 //
 // Each reader accepts exactly one format version. Multi-version readers are
@@ -65,7 +65,7 @@ const WAL_PREFIX_LEN: usize = 6;
 /// Per record: revision(8) + chunk_key(12) + n(2).
 const WAL_RECORD_HEADER_LEN: usize = 22;
 /// Per cell: idx(4) + log_odds(1) + hits(1) + last_seen_rev(4)
-/// + first_seen_delta(2) + flags(1) — the same complete state a snapshot holds.
+/// + first_seen_delta(2) + flags(1) - the same complete state a snapshot holds.
 const WAL_CELL_BYTES: usize = 13;
 
 const SNAPSHOT_EXT: &str = "tfmc";
@@ -163,7 +163,7 @@ impl ChunkSnapshot {
     }
 
     /// Serializes the whole file, little-endian, with the crc32 footer over
-    /// every preceding byte — header included, so a flipped `revision` is
+    /// every preceding byte - header included, so a flipped `revision` is
     /// caught just like a flipped cell.
     pub fn encode(&self) -> Result<Vec<u8>> {
         let n = self.cells.len();
@@ -307,8 +307,8 @@ impl ChunkSnapshot {
 
 /// One frame's change to one chunk, as `wal.log` stores it.
 ///
-/// Each cell is its COMPLETE state after the frame — log-odds, hit count, both
-/// timing fields and the flags — not a diff and not a subset. Replay therefore
+/// Each cell is its COMPLETE state after the frame - log-odds, hit count, both
+/// timing fields and the flags - not a diff and not a subset. Replay therefore
 /// assigns what the record says, with no field reconstructed from the movement
 /// of another; a cell whose `hits` and `log_odds` have both saturated is
 /// restored exactly like any other.
@@ -348,7 +348,7 @@ impl WalRecord {
 /// Why log replay stopped short of the file's end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WalStop {
-    /// The last record is incomplete — the process died between the write and
+    /// The last record is incomplete - the process died between the write and
     /// the next one. Expected, not an error: the frame simply never happened.
     Truncated { offset: u64 },
     /// A complete-looking record whose checksum disagrees. The framing after it
@@ -381,7 +381,7 @@ fn wal_prefix() -> [u8; WAL_PREFIX_LEN] {
 }
 
 /// Parses a WAL image, prefix included. Stops at the first record that cannot
-/// be read whole and verified, and reports where — it never treats a short tail
+/// be read whole and verified, and reports where - it never treats a short tail
 /// as corruption. A wrong magic or version is an error, not a stop: the log is
 /// scene-wide and must not be skipped past quietly.
 ///
@@ -484,7 +484,7 @@ pub struct OpenReport {
     pub quarantined: Vec<Quarantined>,
     /// Chunks whose every snapshot was damaged. The plan's recovery (replay
     /// from WAL if it spans the gap, else pull the chunk from a peer) is the
-    /// caller's decision — this layer only reports the hole.
+    /// caller's decision - this layer only reports the hole.
     pub missing_chunks: Vec<ChunkKey>,
     pub wal_stop: Option<WalStop>,
 }
@@ -502,7 +502,7 @@ pub struct CompactionReport {
 
 /// The files of one scene: `chunks/`, `chunks/corrupt/` and `wal.log`.
 ///
-/// One process owns this at a time — the plan's single-writer rule. The type
+/// One process owns this at a time - the plan's single-writer rule. The type
 /// holds the append handle, so there is nowhere else for a second writer to be.
 #[derive(Debug)]
 pub struct SceneStore {
@@ -523,7 +523,7 @@ pub struct OpenedScene {
 
 impl SceneStore {
     /// Reads every snapshot, replays `wal.log` on top and hands back the grid
-    /// as it was before the last shutdown — crash or not.
+    /// as it was before the last shutdown - crash or not.
     ///
     /// `voxel_res` and `scene_id` are the caller's truth (they come from the
     /// scene row); a snapshot that disagrees is a file from another scene or a
@@ -686,7 +686,7 @@ impl SceneStore {
     }
 
     /// Writes a fresh snapshot for every dirty chunk, drops the snapshots those
-    /// supersede, and truncates the log — in that order, and the truncation
+    /// supersede, and truncates the log - in that order, and the truncation
     /// only once every dirty chunk is on disk. Any earlier truncation would
     /// throw away the only record of a chunk whose write had not landed.
     ///
@@ -695,7 +695,7 @@ impl SceneStore {
     ///
     /// An error leaves the log intact and the in-memory grid no longer marked
     /// dirty, so recovery is to reopen the scene rather than to retry against
-    /// this grid — the disk, which still holds every record, is the truth.
+    /// this grid - the disk, which still holds every record, is the truth.
     pub fn compact(&mut self, grid: &mut OccupancyGrid) -> Result<CompactionReport> {
         let mut report = CompactionReport::default();
         let dirty = grid.dirty_chunk_keys();
@@ -1114,7 +1114,7 @@ mod tests {
         assert_eq!(saturated.hits, u8::MAX, "hit count is pinned");
         assert_eq!(grid.log_odds(cell), 3.5, "log-odds are at the clamp");
         // It was still being seen at the last frame, long after both fields
-        // stopped moving — which is precisely what a derivation would miss.
+        // stopped moving - which is precisely what a derivation would miss.
         assert_eq!(saturated.last_seen_rev, 300);
         let expected = fingerprint(&grid);
         drop(store);

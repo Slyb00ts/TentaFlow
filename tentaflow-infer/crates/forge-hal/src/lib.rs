@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-hal: hardware abstraction layer traits (Device/Stream/Event/ExecGraph) and shared handle types =====
+// ===== File: lib.rs - forge-hal: hardware abstraction layer traits (Device/Stream/Event/ExecGraph) and shared handle types =====
 //
 // The HAL exposes vendor-neutral, object-safe traits so the execution layer can
 // hold `Arc<dyn Device>` and never mention CUDA/HIP/Metal directly. Backend
@@ -226,7 +226,7 @@ pub trait EventImpl: Send + Sync {
 pub trait ModuleImpl: Send + Sync {
     /// Odbiornikiem jest `Arc<Self>`, żeby uchwyt kernela mógł ZATRZYMAĆ moduł.
     /// Bez tego backend, który odładowuje moduł w `Drop` (HIP), zwalnia kod
-    /// zaraz po pobraniu uchwytu — rejestr kerneli trzyma bowiem tylko uchwyty.
+    /// zaraz po pobraniu uchwytu - rejestr kerneli trzyma bowiem tylko uchwyty.
     fn kernel(self: Arc<Self>, name: &str) -> Result<KernelHandle>;
     fn as_any(&self) -> &dyn Any;
 }
@@ -237,7 +237,7 @@ pub trait KernelImpl: Send + Sync {
     ///
     /// To nie jest limit karty: liczba rejestrów na wątek jest własnością
     /// skompilowanego kernela, więc kafel strojony na kartę o większym budżecie
-    /// rejestrów potrafi przekroczyć limit gdzie indziej — i wtedy launch
+    /// rejestrów potrafi przekroczyć limit gdzie indziej - i wtedy launch
     /// zwraca błąd zamiast policzyć cokolwiek. `None`, gdy backend nie umie
     /// odpowiedzieć; wołający ma wtedy zachować dotychczasowy wybór.
     fn max_block_threads(&self) -> Option<u32> {
@@ -457,13 +457,13 @@ pub trait Device: Send + Sync {
     fn alloc(&self, bytes: usize, kind: MemKind, pool: Pool) -> Result<DevBuffer>;
 
     /// Uchwyt na `len` bajtów wewnątrz `parent`, licząc od `offset`. Pamięć
-    /// pozostaje własnością rodzica — pod-bufor tylko go zatrzymuje, więc
+    /// pozostaje własnością rodzica - pod-bufor tylko go zatrzymuje, więc
     /// zwolnienie następuje dopiero po zniknięciu ostatniego uchwytu.
     ///
     /// Istnieje dla rezydencji ekspertów MoE: pojedynczy ekspert musi być
     /// osobnym uchwytem (własny wskaźnik urządzenia, własne miejsce w tablicy
     /// wskaźników), ale alokowanie każdego z osobna oznaczałoby dziesiątki
-    /// tysięcy alokacji, a przy pamięci przypiętej — tyleż blokad stron.
+    /// tysięcy alokacji, a przy pamięci przypiętej - tyleż blokad stron.
     fn sub_buffer(&self, parent: &DevBuffer, offset: usize, len: usize) -> Result<DevBuffer>;
 
     /// Liczba wolnych bajtów w puli urządzenia, gdy backend potrafi ją raportować.
@@ -493,7 +493,7 @@ pub trait Device: Send + Sync {
 
     /// Stream-ordered copy between buffers; direction (H2D/D2H/D2D/H2H) is
     /// derived from the buffers' `MemKind`s. Host-side endpoints must be
-    /// `PinnedHost` (or `Managed`) — pageable host memory never enters the
+    /// `PinnedHost` (or `Managed`) - pageable host memory never enters the
     /// async path.
     fn copy(
         &self,
@@ -514,7 +514,7 @@ pub trait Device: Send + Sync {
         ))
     }
 
-    /// Numer urządzenia w obrębie backendu — potrzebny, żeby wskazać partnera
+    /// Numer urządzenia w obrębie backendu - potrzebny, żeby wskazać partnera
     /// przy otwieraniu P2P.
     fn ordinal(&self) -> usize {
         0

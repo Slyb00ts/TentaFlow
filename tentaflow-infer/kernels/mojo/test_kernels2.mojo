@@ -1,4 +1,4 @@
-# ===== File: test_kernels2.mojo — numeric sanity for the encoder kernel set =====
+# ===== File: test_kernels2.mojo - numeric sanity for the encoder kernel set =====
 # Covers layernorm(+residual), gelu, conv1d k3, full attention (causal and
 # bidirectional) against scalar CPU math.
 

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/ui_v1_roundtrip.rs — typed ui_v1 bindings → canonical CBOR →
+// File: tests/ui_v1_roundtrip.rs - typed ui_v1 bindings → canonical CBOR →
 // spec decoder round-trip + byte-for-byte parity with the C# SDK goldens.
 //
 // Golden hex vectors are copied verbatim from

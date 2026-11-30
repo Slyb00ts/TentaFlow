@@ -72,7 +72,7 @@ function render(container, tools) {
 
 function renderParamsCell(params) {
   if (!params || params.length === 0) {
-    return '<span style="color:var(--text-3);">—</span>';
+    return '<span style="color:var(--text-3);">-</span>';
   }
   return params.map((p) => {
     const pname = String(p.name ?? '');

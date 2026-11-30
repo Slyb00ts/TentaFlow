@@ -1,4 +1,4 @@
-// ===== File: matmul.rs — the quantized matrix family, three forms of one op =====
+// ===== File: matmul.rs - the quantized matrix family, three forms of one op =====
 //
 // Vector, register-blocked and matrix-unit. They differ in how much of the
 // problem one threadgroup carries, not in what they compute: every one of them
@@ -132,7 +132,7 @@ pub const QMM_ROWS_PER_SIMD: u32 = 2;
 /// This is the second knob, and it works on a different term than the tile.
 /// The tile decides how many tokens share one read of the weights; this decides
 /// how many output rows share one read of the ACTIVATIONS. At large batches the
-/// activation term is the one that dominates — with four rows a 512-token chunk
+/// activation term is the one that dominates - with four rows a 512-token chunk
 /// re-reads its activations a thousand times over, which is exactly why the
 /// first version regressed there.
 pub const QMM_ROWS_PER_GROUP: u32 = 32;
@@ -165,7 +165,7 @@ pub fn qmm_affine_4bit_groups(n_rows: u32, n_tokens: u32) -> (u32, u32) {
 /// `y[t,n] = sum_k x[t,k] * (q[n,k] * scale[n,k/G] + bias[n,k/G])`
 ///
 /// Same arithmetic as the vector form, same accumulation order per output, so
-/// prefill and decode agree bit for bit on a shared position — which is what
+/// prefill and decode agree bit for bit on a shared position - which is what
 /// makes it legitimate to test one against the other.
 ///
 /// The unpacked weight stays in a register and is applied to every token in the
@@ -215,7 +215,7 @@ kernel void {name}(
     // Wiersz aktywacji na pozycję kafla. Poza ogonem wskazuje na token ostatni,
     // a nie na nic: liczymy dla niego śmieci, których nigdy nie zapisujemy.
     // Alternatywą jest warunek w pętli, a warunek robi z liczby przebiegów
-    // wielkość zmienną — i wtedy `acc` przestaje być rejestrami. Zmierzone:
+    // wielkość zmienną - i wtedy `acc` przestaje być rejestrami. Zmierzone:
     // 1351 us wobec 294 us dla tej samej pracy przy T=1.
     device const half* xp[{tile}];
     for (uint t = 0; t < {tile}u; ++t) {{
@@ -329,8 +329,8 @@ pub fn qmg_fits(n_rows: u32, n_cols: u32) -> bool {
 /// against a block of tokens, the cost of turning nibbles into halves is
 /// divided by the block instead of being paid per token.
 ///
-/// The accumulation order is NOT the one the vector form uses — the matrix unit
-/// sums its own way — so this kernel is not bit-comparable with decode. It is
+/// The accumulation order is NOT the one the vector form uses - the matrix unit
+/// sums its own way - so this kernel is not bit-comparable with decode. It is
 /// held to the same numerical gate instead: no further from an f64 truth than
 /// MLX itself.
 pub fn qmg_affine_source(bits: Bits, scales: ScaleDtype, out: OutDtype) -> String {
@@ -402,7 +402,7 @@ kernel void {name}(
     const uint groups_per_row = n_cols / group;
 
     // Jedna tablica na wszystko: w petli po K trzyma aktywacje i rozpakowane
-    // wagi, a po niej — o ile wyjscie tego wymaga — wynik bloku w f32.
+    // wagi, a po niej - o ile wyjscie tego wymaga - wynik bloku w f32.
     threadgroup float cs[{floats}u];
     threadgroup half* xs = (threadgroup half*)cs;
     threadgroup half* ws = xs + 2u * {bm}u * {bk}u;
@@ -418,7 +418,7 @@ kernel void {name}(
     // Potokowanie: nastepny blok jest czytany z pamieci urzadzenia i
     // rozpakowywany DO REJESTROW w czasie, gdy jednostki macierzowe licza
     // biezacy. Bez tego kazdy krok po K zaczyna sie od czekania na pamiec przy
-    // bezczynnych jednostkach. Bufor wspoldzielony zostaje jeden — przeplot
+    // bezczynnych jednostkach. Bufor wspoldzielony zostaje jeden - przeplot
     // siedzi w rejestrach, nie w drugiej kopii pamieci grupy roboczej.
     const uint xs_per_thread = {bm}u * {bk}u / {threads}u;
     const uint ws_per_thread = {bn}u * {bk}u / 8u / {threads}u;
@@ -427,7 +427,7 @@ kernel void {name}(
 
     // Dwa komplety buforow w pamieci grupy roboczej, na przemian. Przy jednym
     // trzeba bariery PRZED zapisem (zeby nikt jeszcze nie czytal) i PO nim (zeby
-    // wszyscy zobaczyli) — dwie na krok po K. Przy dwoch zapis idzie tam, skad
+    // wszyscy zobaczyli) - dwie na krok po K. Przy dwoch zapis idzie tam, skad
     // nikt teraz nie czyta, wiec zostaje jedna. Szczyt zuzycia pamieci grupy
     // roboczej sie nie zmienia, bo wyznacza go i tak epilog.
     const uint blocks = (n_cols + {bk}u - 1u) / {bk}u;
@@ -473,7 +473,7 @@ kernel void {name}(
         }}
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
-        // Nastepny blok do rejestrow — niezalezny od mnozen ponizej, wiec
+        // Nastepny blok do rejestrow - niezalezny od mnozen ponizej, wiec
         // sprzet ma czym zapelnic czas oczekiwania na pamiec.
         if (blk + 1u < blocks) {{
             const uint k_next = (blk + 1u) * {bk}u;

@@ -2,8 +2,8 @@
 // File: modules/tentaquant/project.test.js
 // Description: The project shell (Q06/Q07 header, breadcrumb and tabs) and the
 // Pliki tab painting under happy-dom against a fake screen. What is asserted is
-// the mockup contract — the four tabs that exist, the two-line file rows, the
-// footer summary — and, just as importantly, the tabs that must NOT appear
+// the mockup contract - the four tabs that exist, the two-line file rows, the
+// footer summary - and, just as importantly, the tabs that must NOT appear
 // while their backend does not.
 // =============================================================================
 

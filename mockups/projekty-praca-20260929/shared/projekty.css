@@ -1,5 +1,5 @@
 /* =============================================================================
-   Projekty (Project Studio) — rozszerzenia komponentów ponad shared/styles.css
+   Projekty (Project Studio) - rozszerzenia komponentów ponad shared/styles.css
    Ładowane PO styles.css. Używa tych samych tokenów (--bg, --accent-1, itd.).
    Zasada: żadnych nowych kolorów spoza palety tokenów; spójne odstępy (gap 12/16px,
    padding sekcji 18–20px), radius z tokenów, animacje 0.12–0.3s.
@@ -151,7 +151,7 @@ svg:has(> use[href^="#i-"]) {
 .step-edit-row .se-n { width: 24px; height: 24px; border-radius: 50%; background: var(--bg-3); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: var(--text-2); }
 .step-edit-row .drag { color: var(--text-3); cursor: grab; display: flex; align-items: center; justify-content: center; }
 
-/* ----- Pulpit testera — wykonanie kroku ----- */
+/* ----- Pulpit testera - wykonanie kroku ----- */
 .exec-step { border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 10px; overflow: hidden; background: var(--bg-2); }
 .exec-step .es-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
 .exec-step .es-n { width: 26px; height: 26px; border-radius: 50%; background: var(--bg-3); display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; color: var(--text-2); flex-shrink: 0; }
@@ -212,7 +212,7 @@ svg:has(> use[href^="#i-"]) {
 .chat-cite { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 4px; background: var(--accent-glow); color: var(--accent-2); font-size: 10px; font-weight: 800; cursor: pointer; vertical-align: super; margin: 0 1px; }
 .chat-input { border-top: 1px solid var(--border); padding: 12px; display: flex; gap: 8px; align-items: flex-end; }
 
-/* ----- Agent — karta w liście ----- */
+/* ----- Agent - karta w liście ----- */
 .agent-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .agent-card { background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; transition: all 0.15s; cursor: pointer; }
 .agent-card:hover { border-color: var(--accent-1); background: var(--bg-card); transform: translateY(-2px); }
@@ -312,7 +312,7 @@ tr.uncovered td { background: rgba(239,68,68,0.06); }
 .setting-row .sr-label { font-size: 12.5px; font-weight: 700; }
 .setting-row .sr-desc { font-size: 11px; color: var(--text-3); margin-top: 3px; line-height: 1.5; }
 
-/* ----- Live agent activity (generowanie) — reużycie w kilku ekranach ----- */
+/* ----- Live agent activity (generowanie) - reużycie w kilku ekranach ----- */
 .agent-run { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .agent-run .ar-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .agent-run .ar-iter { display: flex; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }

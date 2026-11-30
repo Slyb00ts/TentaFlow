@@ -99,7 +99,7 @@ pub fn build_for_peer(
 /// this node holds, and returns how many were adopted (secrets and hash keys).
 ///
 /// Only an operator may change a fleet secret. A node trusted transitively still
-/// receives secrets, but what it sends is ignored until an admin promotes it —
+/// receives secrets, but what it sends is ignored until an admin promotes it -
 /// otherwise any such node could replace the API-key pepper for the whole fleet.
 pub fn ingest(
     security: &MeshSecurity,
@@ -408,7 +408,7 @@ mod tests {
 
     /// F4 B7 review R1 P2-1: a node that has just joined may hold a key it made
     /// itself before the organization's reached it. The organization's is the
-    /// older one, and it wins on the joiner — and never the other way round, so
+    /// older one, and it wins on the joiner - and never the other way round, so
     /// the joiner cannot talk the fleet into a new key either.
     #[test]
     fn a_fresh_local_key_gives_way_to_the_older_key_of_the_fleet() {

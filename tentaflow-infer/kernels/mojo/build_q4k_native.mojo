@@ -1,4 +1,4 @@
-# ===== File: build_q4k_native.mojo — isolated AOT build of the 24 native Q4_K int8 GEMM PTX =====
+# ===== File: build_q4k_native.mojo - isolated AOT build of the 24 native Q4_K int8 GEMM PTX =====
 # The full build_kernels.mojo cannot run in this toolchain because the fp8 mma
 # kernels emit PTX ISA 8.1 which the local ptxas rejects (needs 8.4); those PTX
 # are already committed. This isolated driver compiles ONLY the portable int8

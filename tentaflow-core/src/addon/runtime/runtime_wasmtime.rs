@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/runtime/runtime_wasmtime.rs
-// Opis: Backend Wasmtime — uzyty na Desktop i Router (nie-mobilne platformy).
+// Opis: Backend Wasmtime - uzyty na Desktop i Router (nie-mobilne platformy).
 //       Eksportuje ujednolicone type aliasy i funkcje do operacji na WASM.
 // =============================================================================
 
@@ -11,7 +11,7 @@ use wasmtime::{Config, OptLevel};
 use crate::addon::{AddonState, DEFAULT_FUEL_LIMIT, DEFAULT_MEMORY_LIMIT_BYTES};
 
 // =============================================================================
-// Type aliasy — ujednolicone nazwy dla obu backendow
+// Type aliasy - ujednolicone nazwy dla obu backendow
 // =============================================================================
 
 pub type WasmEngine = wasmtime::Engine;
@@ -38,11 +38,11 @@ pub use wasmtime::AsContextMut;
 pub fn create_engine() -> Result<WasmEngine> {
     let mut config = Config::new();
 
-    // Fuel metering — kazda instrukcja WASM zuzywa paliwo,
+    // Fuel metering - kazda instrukcja WASM zuzywa paliwo,
     // pozwala na ograniczanie czasu wykonania
     config.consume_fuel(true);
 
-    // Epoch interruption — pozwala na przerywanie dlugotrwalych operacji
+    // Epoch interruption - pozwala na przerywanie dlugotrwalych operacji
     // z innego watku (np. timeout)
     config.epoch_interruption(true);
 
@@ -52,14 +52,14 @@ pub fn create_engine() -> Result<WasmEngine> {
     // Wlacz cache kompilacji (przyspieszenie ponownych uruchomien)
     config.cranelift_nan_canonicalization(false);
 
-    // Wielowatkowosc — kompilacja rownolega
+    // Wielowatkowosc - kompilacja rownolega
     config.parallel_compilation(true);
 
-    // Limit pamieci WASM — ogranicza rezerwacje pamieci per instancja
+    // Limit pamieci WASM - ogranicza rezerwacje pamieci per instancja
     config.memory_reservation(DEFAULT_MEMORY_LIMIT_BYTES as u64);
     config.memory_reservation_for_growth(0);
 
-    // WASM stack — wasmtime default = 512 KB. Za malo dla addonow ktore
+    // WASM stack - wasmtime default = 512 KB. Za malo dla addonow ktore
     // buduja glebokie drzewa `serde_json::Value` (kazdy zagniezdzony Object
     // dodaje stack frame). Zaobserwowane trap'y w TentaVision::on_start gdy
     // pre-renderowane 11 paneli (kazdy z Card→Stack→Grid→Card→...).
@@ -76,15 +76,15 @@ pub fn create_engine() -> Result<WasmEngine> {
     info!("stack config: async_stack=16MB, max_wasm_stack=4MB");
 
     let engine = WasmEngine::new(&config)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc silnika Wasmtime: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć silnika Wasmtime: {e}"))?;
 
     // Steady epoch ticker: jeden detached watek bije epoke co EPOCH_TICK_MS.
     // Dzieki temu KAZDE wywolanie ustawia WLASNY wzgledny deadline
-    // (`set_epoch_deadline(ticks)`) i trapuje wylacznie po swoim czasie —
+    // (`set_epoch_deadline(ticks)`) i trapuje wylacznie po swoim czasie -
     // koniec z dawnym wzorcem "watek-per-call wola increment_epoch raz", ktory
     // trapowal WSZYSTKIE instancje z deadline ≤ current (cross-trap miedzy
     // niezwiazanymi addonami). Ticker zyje do konca procesu (Engine to Arc;
-    // klon w watku utrzymuje go przy zyciu — to celowe, jeden silnik = jeden
+    // klon w watku utrzymuje go przy zyciu - to celowe, jeden silnik = jeden
     // ticker).
     let ticker_engine = engine.clone();
     if let Err(e) = std::thread::Builder::new()
@@ -94,7 +94,7 @@ pub fn create_engine() -> Result<WasmEngine> {
             ticker_engine.increment_epoch();
         })
     {
-        warn!("nie udalo sie wystartowac epoch tickera: {e} — timeouty WASM nieaktywne");
+        warn!("nie udalo sie wystartowac epoch tickera: {e} - timeouty WASM nieaktywne");
     }
 
     info!(
@@ -109,7 +109,7 @@ pub fn create_engine() -> Result<WasmEngine> {
 pub const EPOCH_TICK_MS: u64 = 10;
 
 /// Przelicza timeout w ms na liczbe ticków epoki (delta dla `set_epoch_deadline`),
-/// zaokraglajac w gore, min 1 — deadline 0 trapilby natychmiast.
+/// zaokraglajac w gore, min 1 - deadline 0 trapilby natychmiast.
 pub fn epoch_ticks_for_timeout(timeout_ms: u64) -> u64 {
     timeout_ms.div_ceil(EPOCH_TICK_MS).max(1)
 }
@@ -124,7 +124,7 @@ pub fn set_call_epoch_deadline(store: &mut WasmStore<AddonState>, timeout_ms: Op
     }
 }
 
-/// Czysci per-call deadline (po zakonczeniu wywolania) — store wraca do "nigdy",
+/// Czysci per-call deadline (po zakonczeniu wywolania) - store wraca do "nigdy",
 /// wiec moze byc bezpiecznie reuzyty / oddany do puli bez ryzyka trapu.
 pub fn clear_call_epoch_deadline(store: &mut WasmStore<AddonState>) {
     store.set_epoch_deadline(u64::MAX / 4);
@@ -137,7 +137,7 @@ pub fn clear_call_epoch_deadline(store: &mut WasmStore<AddonState>) {
 /// Kompiluje bajty WASM do modulu Wasmtime z walidacja
 pub fn compile_module(engine: &WasmEngine, wasm_bytes: &[u8]) -> Result<WasmModule> {
     let module = WasmModule::new(engine, wasm_bytes)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie skompilowac modulu WASM: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się skompilować modułu WASM: {e}"))?;
 
     info!(
         "Modul WASM skompilowany ({} bajtow, {} eksportow)",
@@ -153,7 +153,7 @@ pub fn compile_module(engine: &WasmEngine, wasm_bytes: &[u8]) -> Result<WasmModu
 // =============================================================================
 
 /// Tworzy nowy Store z limitem paliwa i limiterem pamieci.
-/// Epoch deadline domyslnie `u64::MAX` — store nigdy nie wytrapuje przez
+/// Epoch deadline domyslnie `u64::MAX` - store nigdy nie wytrapuje przez
 /// global increment_epoch. Per-call (invoke_block, call_tick_static) ustawia
 /// unikalny N przed wywolaniem WASM i watchdog inkrementuje counter do tego
 /// konkretnego N. Po call deadline jest przywracany na u64::MAX, dzieki czemu
@@ -164,11 +164,11 @@ pub fn create_store(engine: &WasmEngine, state: AddonState) -> Result<WasmStore<
 
     store
         .set_fuel(DEFAULT_FUEL_LIMIT)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie ustawic paliwa: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się ustawić paliwa: {e}"))?;
 
     // UWAGA: set_epoch_deadline przyjmuje DELTA od current_epoch (wasmtime
     // wewnetrznie robi `current_epoch + delta`). Wartosc u64::MAX powoduje
-    // overflow (panic). Uzywamy u64::MAX / 4 — bezpieczna delta ktora nigdy
+    // overflow (panic). Uzywamy u64::MAX / 4 - bezpieczna delta ktora nigdy
     // nie zostanie osiagnieta przez normalne incrementy, ale tez nie
     // przepelnia gdy wasmtime dodaje do current_epoch.
     store.set_epoch_deadline(u64::MAX / 4);
@@ -186,7 +186,7 @@ pub fn create_store(engine: &WasmEngine, state: AddonState) -> Result<WasmStore<
 pub fn refuel_store(store: &mut WasmStore<AddonState>, fuel: u64) -> Result<()> {
     store
         .set_fuel(fuel)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie doladowac paliwa: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się doładować paliwa: {e}"))?;
     Ok(())
 }
 
@@ -194,11 +194,11 @@ pub fn refuel_store(store: &mut WasmStore<AddonState>, fuel: u64) -> Result<()> 
 pub fn remaining_fuel(store: &WasmStore<AddonState>) -> Result<u64> {
     store
         .get_fuel()
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie odczytac poziomu paliwa: {e}"))
+        .map_err(|e| anyhow::anyhow!("Nie udało się odczytać poziomu paliwa: {e}"))
 }
 
 // =============================================================================
-// Pomocnicze funkcje — dostep do pamieci WASM
+// Pomocnicze funkcje - dostep do pamieci WASM
 // =============================================================================
 
 /// Pobiera obiekt memory z instancji WASM przez Caller
@@ -244,5 +244,5 @@ pub fn instantiate(
 ) -> Result<WasmInstance> {
     linker
         .instantiate(store, module)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc instancji WASM: {e}"))
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć instancji WASM: {e}"))
 }

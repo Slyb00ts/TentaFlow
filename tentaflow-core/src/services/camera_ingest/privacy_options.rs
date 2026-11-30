@@ -1,9 +1,9 @@
 // =============================================================================
-// File: services/camera_ingest/privacy_options.rs — per-camera privacy options
+// File: services/camera_ingest/privacy_options.rs - per-camera privacy options
 // =============================================================================
 //
 // What the GPU privacy probe (`privacy.rs`) does to a camera's frames before
-// any branch — live view, recording, snapshot, depth, analysis — sees them.
+// any branch - live view, recording, snapshot, depth, analysis - sees them.
 // Always compiled (unlike the probe): the options travel through the camera
 // config and the addon settings on every host, and a host without the GPU path
 // must refuse a camera that asks for them rather than silently show it unblurred.
@@ -39,7 +39,7 @@ impl PrivacyOptions {
     };
 
     /// Options for a robot camera that has never been configured: faces are
-    /// blurred, detections are not published (an explicit user decision —
+    /// blurred, detections are not published (an explicit user decision -
     /// anonymization is on unless an admin turns it off).
     pub const ROBOT_DEFAULT: Self = Self {
         person_detect: false,
@@ -52,7 +52,7 @@ impl PrivacyOptions {
     }
 
     /// Read the options of `addon_id` from its config; a key never set keeps the
-    /// robot default. Anything other than "true"/"false" is a config error — the
+    /// robot default. Anything other than "true"/"false" is a config error - the
     /// caller refuses to start the camera instead of guessing which way it goes.
     pub fn for_robot_addon(db: &DbPool, addon_id: &str) -> anyhow::Result<Self> {
         let mut options = Self::ROBOT_DEFAULT;
@@ -90,7 +90,7 @@ pub struct ActivePrivacyGuard {
 }
 
 impl ActivePrivacyGuard {
-    /// `None` when `options` is off — nothing to register.
+    /// `None` when `options` is off - nothing to register.
     pub fn register(camera_id: &str, options: PrivacyOptions) -> Option<Self> {
         if !options.active() {
             return None;

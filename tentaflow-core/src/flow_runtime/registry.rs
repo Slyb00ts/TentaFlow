@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/registry.rs — process-wide store of compiled flows
+// File: flow_runtime/registry.rs - process-wide store of compiled flows
 // =============================================================================
 //
 // Owned by the addon lifecycle: `install` adds entries for each compiled
@@ -16,7 +16,7 @@ use parking_lot::RwLock;
 
 use super::types::CompiledFlow;
 
-// parking_lot RwLock avoids the std lock poisoning footgun — a panic in any
+// parking_lot RwLock avoids the std lock poisoning footgun - a panic in any
 // caller would otherwise turn every subsequent registry access into a panic.
 pub struct FlowRegistry {
     inner: RwLock<HashMap<(String, String), Arc<CompiledFlow>>>,

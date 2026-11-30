@@ -1,19 +1,19 @@
 // =============================================================================
-// File: bus/mod.rs — TentaBus M1: production single-node service layer
+// File: bus/mod.rs - TentaBus M1: production single-node service layer
 // =============================================================================
 //
 // Singleton wired exactly like `sync/runtime.rs` (`OnceLock<Arc<..>>` +
 // `init`/`global`), sitting on top of the M0 log engine (`tentaflow-bus`
 // crate) added as a path dependency. Public surface follows PLAN.md §6.1
 // verbatim: `publish`/`open_consumer`/`fetch`/`commit`, all taking
-// `BusCallContext` (org_id/actor/correlation_id/origin — the same fields as
+// `BusCallContext` (org_id/actor/correlation_id/origin - the same fields as
 // `flow_engine::node_adapter::ExecutionContext`, so provenance flows into
 // the record's system headers without extra plumbing).
 //
-// `BusInitConfig::bus_dir` is a plain, already-resolved `PathBuf` — the
+// `BusInitConfig::bus_dir` is a plain, already-resolved `PathBuf` - the
 // caller resolves it from the owning instance's OWN data directory
 // (plan-app-platform §7 W4: `<instance data dir>/log/`, one per
-// `BusInstanceId`, via the addon platform's per-instance storage — there is
+// `BusInstanceId`, via the addon platform's per-instance storage - there is
 // no process-wide `paths::StorageCategory` for the bus anymore, unlike M1).
 // This module deliberately does not depend on `paths` directly. There is no
 // `bus::global()` singleton anymore (deleted in W8, once its last production
@@ -25,21 +25,21 @@
 // wiring `BusAuthorizer` to the permission matrix) is `bus::native`'s job.
 //
 // COORDINATION (tor P/D, RBAC + dispatch): authorization is a trait
-// (`BusAuthorizer`) injected at `init()`, never implemented here — this
+// (`BusAuthorizer`) injected at `init()`, never implemented here - this
 // module has no opinion on roles/permissions, only on WHERE the check
 // happens (PLAN §8.1: session open, i.e. `publish`/`open_consumer`, not per
-// message, PLUS revalidation on every `fetch`/`commit` — see
+// message, PLUS revalidation on every `fetch`/`commit` - see
 // `BusAuthorizer::generation`'s doc). See `BusAuthorizer`'s own doc for the
 // full list of what a production implementation must enforce (DLQ
 // self-produce, generation bumping).
 //
 // BLOCKING: `BusService::publish` and `ConsumerHandle::fetch` are both fully
-// synchronous — `publish` calls `Partition::append_batch` (`blocking_recv`
+// synchronous - `publish` calls `Partition::append_batch` (`blocking_recv`
 // on an internal channel) and `fetch` calls `PartitionReader::
 // fetch_from_offset` plus a bounded `std::thread::sleep` long-poll. Neither
 // has an async counterpart wired up at this layer (the engine's own
 // `append_batch_async` exists but nothing here uses it). Any caller on an
-// async executor (Tokio) MUST invoke these through `spawn_blocking` —
+// async executor (Tokio) MUST invoke these through `spawn_blocking` -
 // calling them directly from an `async fn` blocks that worker thread for
 // the call's full duration, including the long-poll wait.
 //
@@ -48,8 +48,8 @@
 // and producer-sequence keys, the on-disk directory). SUM/tentabus/
 // DECYZJE-2026-09-22.md, `C2-purge-org-no-caller`: `services::org::repo::
 // delete_organization`'s row flip (`status = 'deleted'`) is the ONLY place
-// an org's deletion becomes irreversible in this codebase today — no
-// separate two-step hard-delete/compliance-erasure flow exists — so that
+// an org's deletion becomes irreversible in this codebase today - no
+// separate two-step hard-delete/compliance-erasure flow exists - so that
 // function now calls `purge_org` for every `running_instances()` entry
 // right after the flip commits, aggregating per-instance failures into one
 // `OrgError::BusPurgeFailed` and auditing every outcome
@@ -60,11 +60,11 @@
 // PARTITION HANDLE LIFETIME (M1): `open_consumer` opens and keeps a full
 // `Partition` (writer thread + directory flock included, not a read-only
 // handle) for every partition of every topic it subscribes to, for as long
-// as the returned `ConsumerHandle` lives — literally: `ConsumerPartition`
+// as the returned `ConsumerHandle` lives - literally: `ConsumerPartition`
 // stores its OWN `tentaflow_bus::Partition` clone (`Arc`-backed) alongside
 // the `PartitionReader` it fetches through, not just the reader. This is
 // deliberate for M1's single-node shape, where the same process both
-// produces and consumes — the handle is already open for writing via
+// produces and consumes - the handle is already open for writing via
 // `publish`'s own `partition_handle`, so consuming from it too costs
 // nothing extra. An LRU/reaper that closes idle partition handles is
 // explicitly DEFERRED to M2, whose replication design needs a different
@@ -84,7 +84,7 @@
 // releases them once it goes away. The only place this matters is
 // `purge_org`/`delete_topic`'s `detach()` call, which must reach a
 // consumer's clone even when the sweeper has already removed it from the
-// map — `BusService::consumer_partitions` is a `Weak`-referenced side
+// map - `BusService::consumer_partitions` is a `Weak`-referenced side
 // registry kept exactly for that (see its own doc).
 
 mod binary_projection;
@@ -140,21 +140,21 @@ use replication::frames::{
 /// `services::metrics_export` (W7/W8 scope, not W4) still resolve "the" bus
 /// through it instead of a specific `BusInstanceId`. The wave that threads a
 /// real instance id through every one of those call sites (W7/W8) is what
-/// removes this shim entirely — until then, `global()` derives its answer
+/// removes this shim entirely - until then, `global()` derives its answer
 /// from the registry itself (`running_instances().len() == 1`) rather than
 /// trusting this cell in isolation, so the day a SECOND instance is enabled
 /// these callers fail closed (`NotInitialized`) instead of one of them
 /// silently winning. `RwLock<Option<..>>` (not the OnceLock this used to be)
 /// because it must be CLEARABLE: `stop_instance` clears it when the entry it
 /// held is the one being stopped, and `init_instance` (re)sets it on every
-/// successful call — a `OnceLock` can only ever be set once per process, so
+/// successful call - a `OnceLock` can only ever be set once per process, so
 /// after a stop/re-enable cycle it kept serving the dead engine forever
 /// (finding 3).
 static BUS_SERVICE: parking_lot::RwLock<Option<Arc<BusService>>> = parking_lot::RwLock::new(None);
 
 /// Per-instance engine registry (plan-app-platform §7 W4): every currently
 /// running `BusService`, keyed by its own `BusInstanceId`. `init_instance`
-/// inserts (idempotent — returns the existing entry rather than building a
+/// inserts (idempotent - returns the existing entry rather than building a
 /// second engine over the same on-disk state), `instance` looks up,
 /// `stop_instance` removes and shuts the sweeper down, `running_instances`
 /// lists every entry for shutdown/reconcile. `bus::init`/`bus::global` (the
@@ -162,7 +162,7 @@ static BUS_SERVICE: parking_lot::RwLock<Option<Arc<BusService>>> = parking_lot::
 /// this registry, kept only because `dispatch::bus`, `addon::host_functions::
 /// bus`, `api::bus_rest`, the flow-engine bus nodes and `services::
 /// metrics_export` (W7/W8 scope, not W4) still resolve "the" bus through it
-/// — the registry is the real, multi-instance-capable API those callers
+/// - the registry is the real, multi-instance-capable API those callers
 /// migrate to.
 static BUS_INSTANCES: OnceLock<DashMap<BusInstanceId, Arc<BusService>>> = OnceLock::new();
 
@@ -184,7 +184,7 @@ fn instances() -> &'static DashMap<BusInstanceId, Arc<BusService>> {
 static INIT_INSTANCE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 /// Starts (or returns the already-running) engine for `cfg.instance_id`.
-/// Idempotent per instance — a second call for an instance already in the
+/// Idempotent per instance - a second call for an instance already in the
 /// registry returns the existing `Arc` and does not construct a new
 /// `BusService` (mirrors `bus::init`'s own single-instance idempotency).
 pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceError> {
@@ -208,7 +208,7 @@ pub fn init_instance(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceEr
     Ok(service)
 }
 
-/// Registry lookup — `None` when no engine is running for `id` on this node
+/// Registry lookup - `None` when no engine is running for `id` on this node
 /// (not installed, disabled, or never enabled).
 pub fn instance(id: &BusInstanceId) -> Option<Arc<BusService>> {
     instances().get(id).map(|e| e.clone())
@@ -219,19 +219,19 @@ pub fn instance(id: &BusInstanceId) -> Option<Arc<BusService>> {
 /// not running is a no-op. plan-app-platform §1.2 (review finding F1):
 /// removes the registry's own strong `Arc<BusService>` reference FIRST,
 /// then calls `BusService::shutdown()` on the value that removal returned
-/// — cancels this engine's three background threads, eagerly drops every
+/// - cancels this engine's three background threads, eagerly drops every
 /// cached partition handle (and, through it, its flock), and clears the
 /// hot-path caches, so the engine's own resources are released
 /// deterministically rather than relying on every OTHER `Arc<BusService>`
 /// clone in the process happening to reach zero on its own. Replication
 /// teardown (stopping the `ReplicationManager`, unregistering it from
 /// `replication::router`) is still the caller's own job (`bus::native::
-/// native_on_disable`), same as before — this function only ever owns the
+/// native_on_disable`), same as before - this function only ever owns the
 /// engine itself.
 ///
 /// plan-app-platform §7 W4 finding 3: also clears `BUS_SERVICE` when it is
 /// THIS instance's engine being stopped, so `bus::global()`/`bus::init`
-/// (the single-instance shim) never keeps serving a stopped engine — the
+/// (the single-instance shim) never keeps serving a stopped engine - the
 /// bug that made every WS handler, `api/bus_rest.rs`,
 /// `addon/host_functions/bus.rs` and the flow-engine bus nodes keep reading
 /// and WRITING a disabled instance forever.
@@ -248,7 +248,7 @@ pub fn stop_instance(id: &BusInstanceId) {
     }
 }
 
-/// Every engine currently running on this node — `tentaflow/src/main.rs`
+/// Every engine currently running on this node - `tentaflow/src/main.rs`
 /// shutdown iterates this instead of the single legacy `bus::global()`.
 pub fn running_instances() -> Vec<Arc<BusService>> {
     instances().iter().map(|e| e.value().clone()).collect()
@@ -258,7 +258,7 @@ pub fn running_instances() -> Vec<Arc<BusService>> {
 /// broker's own provenance headers (`tf.org`/`tf.actor`/
 /// `tf.correlation_id`/`tf.origin`/`tf.content_type`/`tf.env`) are stamped.
 /// A consumer/UI reading `tf.*` needs the guarantee that it was never
-/// caller-controllable — without this, `record.headers` was appended
+/// caller-controllable - without this, `record.headers` was appended
 /// FIRST, then the broker's own `tf.*` pushed again, so a forged
 /// `tf.actor` from the wire sat right next to the real one with no
 /// deduplication; whichever a reader happened to pick first on a
@@ -271,13 +271,13 @@ pub fn running_instances() -> Vec<Arc<BusService>> {
 /// identity (attribution is `tf.actor`/`tf.org`).
 ///
 /// STRIP rather than REJECT (the task's other option) because `publish` is
-/// also used internally to re-thread an already-published record forward —
+/// also used internally to re-thread an already-published record forward -
 /// `dlq_retry` (this file) and `note_delivery_failure` (`dlq.rs`'s
 /// `build_dlq_record`/`build_retry_record`) both copy a previously fetched
 /// record's headers, `tf.*` included, into a new `PublishRecord` before
 /// calling `publish` again. Rejecting outright would make every DLQ
 /// send/retry fail; stripping cleanly discards the stale copy and lets the
-/// fresh, correct stamp win — matching the FIRST bullet's actual security
+/// fresh, correct stamp win - matching the FIRST bullet's actual security
 /// property, since no code path here forwards a caller-uncontrollable
 /// header we can't already trust.
 const RESERVED_HEADER_PREFIX: &str = "tf.";
@@ -293,7 +293,7 @@ const AUDIT_WINDOW: Duration = Duration::from_secs(60);
 /// consumer under this name anymore, but a row could already exist in
 /// `bus_groups` from before this change shipped (every real "probe" is a
 /// consumer that DID commit an offset once, so it left a durable row like
-/// any other group) — `BusService::new` deletes any such leftover row
+/// any other group) - `BusService::new` deletes any such leftover row
 /// outright on every startup so it can never resurface in `GroupList`/KPI
 /// counts even before `dispatch/bus.rs`'s own `tf-`-prefix filter (defense
 /// in depth) gets a chance to hide it.
@@ -304,7 +304,7 @@ pub(crate) fn now_ms() -> i64 {
 }
 
 /// Shared by `BusService::is_group_paused` and `ConsumerHandle::fetch`
-/// — a `ConsumerHandle` has its own `DbPool` clone but no
+/// - a `ConsumerHandle` has its own `DbPool` clone but no
 /// `&BusService`, so this lives as a free function rather than an
 /// `impl BusService` method both call sites would need a service reference
 /// for.
@@ -323,7 +323,7 @@ fn group_paused(
 
 /// Builds standardized `audit_log` `details` text (task: every bus audit
 /// entry must carry `org_id`, since two orgs sharing a topic/group name are
-/// otherwise indistinguishable in a shared `audit_log`) — leads with
+/// otherwise indistinguishable in a shared `audit_log`) - leads with
 /// `org_id=<org>`, then appends `extra` verbatim (each call site formats
 /// its own `topic=…/group=…/partition=…/offset=…` tail with `format!`,
 /// since the set of fields that apply differs per action).
@@ -339,7 +339,7 @@ fn audit_details(org_id: &str, extra: Option<&str>) -> String {
 /// retry loop against `QuotaExceeded`/`PermissionDenied` used to write one
 /// `audit_log` row per rejected request, which floods the platform's
 /// shared, hash-chained `audit_log` writer. Applied to `bus.quota.exceeded`,
-/// `bus.produce.denied`, and `bus.consume.denied` — the three actions PLAN
+/// `bus.produce.denied`, and `bus.consume.denied` - the three actions PLAN
 /// §8.2 lists that a caller can trigger once per request on a hot path.
 ///
 /// Behavior: the FIRST occurrence in a fresh window is written to
@@ -359,7 +359,7 @@ struct AuditWindows {
     buckets: DashMap<(String, &'static str), AuditWindowBucket>,
     /// Milliseconds, not `Duration` directly, so `#[cfg(test)]` code can
     /// shrink the window (see `set_window_for_test`) without needing
-    /// interior mutability on the whole struct — production code never
+    /// interior mutability on the whole struct - production code never
     /// changes this after construction.
     window_ms: AtomicU64,
 }
@@ -367,7 +367,7 @@ struct AuditWindows {
 struct AuditWindowBucket {
     window_start: Instant,
     /// Occurrences seen since `window_start` that have NOT yet been written
-    /// to `audit_log` — i.e. everything after the first one, which is
+    /// to `audit_log` - i.e. everything after the first one, which is
     /// written synchronously by `record` itself.
     suppressed: u32,
     /// Resource/actor of the MOST RECENT occurrence recorded in this
@@ -401,7 +401,7 @@ impl AuditWindows {
 
     /// Records one occurrence of `kind` for `org_id`. Returns `Some(count)`
     /// when THIS occurrence must be written to `audit_log` (see the struct
-    /// doc) — `count` is how many occurrences that one row represents
+    /// doc) - `count` is how many occurrences that one row represents
     /// (`1` for a fresh window's first occurrence, or `suppressed + 1` when
     /// flushing a just-elapsed window). Returns `None` when this occurrence
     /// falls inside an already-opened window and was only counted.
@@ -449,7 +449,7 @@ impl AuditWindows {
     /// Force-flushes every bucket, regardless of whether its window has
     /// elapsed, returning `(org_id, kind, suppressed_count, resource,
     /// actor)` for every bucket that actually had a suppressed occurrence
-    /// pending — called by `bus::init`'s periodic timer (and `Drop`/
+    /// pending - called by `bus::init`'s periodic timer (and `Drop`/
     /// `shutdown`) so a burst that stops mid-window still
     /// gets its tail count written eventually, instead of only ever
     /// surfacing if some future occurrence happens to arrive and trigger
@@ -460,7 +460,7 @@ impl AuditWindows {
     /// grows is its own resource leak on a long-running node. A bucket
     /// with nothing suppressed costs nothing to recreate (the next
     /// occurrence is treated as a fresh window's first, written
-    /// immediately, same as if this bucket had never existed) — the only
+    /// immediately, same as if this bucket had never existed) - the only
     /// observable difference is that a flush can occasionally end a
     /// window earlier than a full `window()` would have.
     fn drain_suppressed(&self) -> Vec<AuditFlushEntry> {
@@ -498,7 +498,7 @@ impl AuditWindows {
 
 /// `(org, group, topic) -> paused` cache backing `ConsumerHandle::fetch`'s
 /// pause check. `fetch` used to run `bus_group_get` (SQLite) once per
-/// distinct topic on EVERY call — a long-poll consumer with a short
+/// distinct topic on EVERY call - a long-poll consumer with a short
 /// `max_wait_ms` turns that into hundreds-to-thousands of queries/second
 /// against the same shared application database `publish`'s own
 /// `topic_config_cache` was specifically added to stay off. Filled lazily
@@ -508,7 +508,7 @@ impl AuditWindows {
 /// own invalidation shape.
 struct GroupStateCache {
     cache: DashMap<(String, String, String), bool>,
-    /// Counts only cache MISSES (real `bus_groups` reads) — the same kind
+    /// Counts only cache MISSES (real `bus_groups` reads) - the same kind
     /// of metric hook `BusService::topic_config_db_loads` provides for the
     /// publish-side cache.
     db_loads: AtomicU64,
@@ -600,7 +600,7 @@ impl replication::follower::GroupRowSink for GroupRowApplier {
 }
 
 /// Shared by `BusService::audit_windowed` and `ConsumerHandle::revalidate`
-/// (the latter has no `&BusService` to call a method on) — writes exactly
+/// (the latter has no `&BusService` to call a method on) - writes exactly
 /// one `audit_log` row when `windows.record` says this occurrence is not
 /// suppressed, doing nothing otherwise.
 #[allow(clippy::too_many_arguments)]
@@ -633,7 +633,7 @@ fn write_windowed_audit(
 ///
 /// WIRE-COMPATIBILITY INVARIANT: once any record has been routed under this
 /// mapping, this function's output for a given `(key, partitions)` pair
-/// must never change — a future edit that alters it silently remaps every
+/// must never change - a future edit that alters it silently remaps every
 /// existing key to a different partition, breaking "same key → same
 /// partition" for all data already on disk. This replaced M1's original
 /// choice, `rustc-hash`'s `FxHasher`: `rustc-hash` documents
@@ -667,7 +667,7 @@ struct TopicPlacement {
 }
 
 /// M2 (PLAN-M2 §1e): `create_topic`'s initial replica set for one
-/// partition — always `[leader, ..up to rf-1 nodes from others]`. The leader
+/// partition - always `[leader, ..up to rf-1 nodes from others]`. The leader
 /// is the node the topic's placement chose (`choose_topic_leader`), and its
 /// position 0 is the PREFERRED leader: elections, evictions and
 /// `transfer_leader` keep the order of `replicas`, so the node a topic was
@@ -678,7 +678,7 @@ struct TopicPlacement {
 /// set, so a topic with more partitions than `rf-1` distributes replication
 /// load across the whole same-environment pool instead of concentrating it
 /// on the first `rf-1` nodes alphabetically. `others` must exclude the
-/// leader and be in a STABLE order (`placement_pool` sorts it) — the
+/// leader and be in a STABLE order (`placement_pool` sorts it) - the
 /// round-robin offset below is only reproducible if the pool's order does
 /// not change between calls.
 fn build_replica_set(
@@ -817,7 +817,7 @@ pub enum BusServiceError {
     QuotaExceeded { retry_after_ms: u32 },
     /// A single request's `amount` of `unit` is larger than the bucket's
     /// capacity (capacity == the configured rate, `quota.rs`'s
-    /// `TokenBucket`), so no amount of waiting would ever let it through —
+    /// `TokenBucket`), so no amount of waiting would ever let it through -
     /// unlike `QuotaExceeded`, this must never carry a `retry_after_ms`,
     /// because that would tell the caller to retry a request that can never
     /// succeed, producing an infinite retry loop instead of a signal to
@@ -852,7 +852,7 @@ pub enum BusServiceError {
     /// resource-quota class as `MaxTopicsExceeded`/`MaxPartitionsExceeded`
     /// (and mapped alongside them by every error mapper), NOT the retryable
     /// `QuotaExceeded`: waiting does not free disk, so this must never carry
-    /// a `retry_after_ms` — the producer has to stop, retention has to
+    /// a `retry_after_ms` - the producer has to stop, retention has to
     /// reclaim, or the ceiling has to be raised.
     #[error(
         "org '{org_id}' max_bytes_total quota ({max}) would be exceeded: {current} bytes stored + {requested} requested"
@@ -865,7 +865,7 @@ pub enum BusServiceError {
     },
     /// PLAN §7.2: a publish named a topic that does not exist and the caller
     /// opted into auto-creation (`create_if_missing`), but the org's
-    /// `bus.autocreate` setting is off — the default outside Dev. An
+    /// `bus.autocreate` setting is off - the default outside Dev. An
     /// org-wide ceiling in the same family as `MaxTopicsExceeded` above, not
     /// a second per-call switch: the opt-in only decides whether to ask.
     /// Distinct from `TopicNotFound` on purpose, so the caller learns which
@@ -876,7 +876,7 @@ pub enum BusServiceError {
     /// followed a message naming only the node-wide key would flip that key
     /// and hit this identical refusal again.
     #[error(
-        "topic '{topic}' does not exist and auto-creation is off for org '{org_id}' (off by default outside Dev); create the topic explicitly, or set setting '{}:{org_id}' to 'on' — that org-scoped key is read before the node-wide '{}' key, so changing only the node-wide key has no effect for an org that has a row of its own",
+        "topic '{topic}' does not exist and auto-creation is off for org '{org_id}' (off by default outside Dev); create the topic explicitly, or set setting '{}:{org_id}' to 'on' - that org-scoped key is read before the node-wide '{}' key, so changing only the node-wide key has no effect for an org that has a row of its own",
         AUTOCREATE_SETTING_KEY,
         AUTOCREATE_SETTING_KEY
     )]
@@ -888,7 +888,7 @@ pub enum BusServiceError {
     )]
     PayloadTooLarge { len: usize, max_inline_bytes: usize },
     /// A topic's `idempotency_key` CEL expression did not produce a usable
-    /// dedup key for a given record — `compute_idempotency_dedup_key`'s
+    /// dedup key for a given record - `compute_idempotency_dedup_key`'s
     /// doc lists every case that lands here (evaluation failure, or a
     /// non-scalar/null result), which since `idempotency-key-cel` is no
     /// longer only "the record carried no routing key" (the old M1
@@ -910,7 +910,7 @@ pub enum BusServiceError {
     InvalidArgument(String),
     /// plan-app-platform §7 W4 finding 1: `ctx.instance_id` does not match
     /// the engine `check_instance` ran on. The last-line defence for
-    /// "nothing may ever mix" — even a caller that resolved the wrong
+    /// "nothing may ever mix" - even a caller that resolved the wrong
     /// engine (a stale `bus::instance()` lookup, a mis-wired dispatch gate,
     /// a forged/copy-pasted `BusCallContext`) cannot write into or read
     /// from an engine addressed with someone else's instance id.
@@ -926,7 +926,7 @@ pub enum BusServiceError {
     /// `BusService::new` time. A mis-wired enable loop that hands instance
     /// B's engine an authorizer built for instance A's matrix/ACL rows
     /// would otherwise silently evaluate every check against the wrong
-    /// instance — refused at construction instead.
+    /// instance - refused at construction instead.
     #[error(
         "bus authorizer is wired for instance '{authorizer_instance}' but the engine is instance '{engine_instance}'"
     )]
@@ -955,7 +955,7 @@ pub enum BusServiceError {
         requested: u64,
         committed: u64,
     },
-    /// retention already deleted the segment holding `requested` —
+    /// retention already deleted the segment holding `requested` -
     /// propagated from the engine's `BusError::OffsetOutOfRange` with
     /// `topic`/`partition` context attached so the caller can act on it
     /// (see `ConsumerHandle::seek_to_earliest`) instead of the fetch silently
@@ -977,13 +977,13 @@ pub enum BusServiceError {
     #[error("group '{group}' is paused on topic '{topic}'")]
     GroupPaused { group: String, topic: String },
     /// An admin action (`pause_group`/`resume_group`/`reset_offset`) named a
-    /// group that has no `bus_groups` row on the topic — no consumer of it
+    /// group that has no `bus_groups` row on the topic - no consumer of it
     /// ever opened a session here. Refused rather than acted on, so an
     /// admin action never creates a phantom group past the `max_groups`
     /// quota `open_consumer` enforces.
     #[error("group '{group}' not found on topic '{topic}'")]
     GroupNotFound { group: String, topic: String },
-    /// a DLQ topic (`__dlq.<x>`) can never itself have a DLQ — M1 has
+    /// a DLQ topic (`__dlq.<x>`) can never itself have a DLQ - M1 has
     /// no "poison of poison" escalation path. Distinct from
     /// `InvalidTopicName` (which `__dlq.__dlq.x` would otherwise hit via
     /// `validate_internal_topic_name`'s underscore rejection) because that
@@ -1034,7 +1034,7 @@ pub enum BusServiceError {
     /// Given its own variant rather than folded into the generic `Engine`
     /// wrapper because a caller needs to distinguish "this exact write
     /// failed" (`Engine`/most other errors) from "this whole partition is
-    /// now permanently closed for writing" — the latter is not worth
+    /// now permanently closed for writing" - the latter is not worth
     /// retrying at all until an operator reopens it.
     #[error(
         "partition '{topic}'/{partition} is poisoned by a group-commit fsync failure and accepts no further writes until it is reopened"
@@ -1042,7 +1042,7 @@ pub enum BusServiceError {
     PartitionPoisoned { topic: String, partition: u32 },
     /// A multi-partition `publish` (per-record routing) failed
     /// on a LATER partition group after at least one EARLIER group had
-    /// already been durably appended — `acked` lists exactly what already
+    /// already been durably appended - `acked` lists exactly what already
     /// landed (including a partition where the append itself succeeded but
     /// a later bookkeeping step, e.g. `producer_seq.record`, failed on it;
     /// `acked` is populated right after the append, not after every
@@ -1055,7 +1055,7 @@ pub enum BusServiceError {
         source: Box<BusServiceError>,
     },
     /// WHY: replaces the earlier `InvalidArgument(MAX_GROUPS_EXCEEDED_PREFIX)`
-    /// workaround (follow-up toru P, task 6) — `dispatch/bus.rs`'s
+    /// workaround (follow-up toru P, task 6) - `dispatch/bus.rs`'s
     /// `map_bus_error` is no longer under concurrent edit, so this can be a
     /// real variant mapped to its own stable `bus.max_groups_exceeded` error
     /// code instead of a free-form string a caller had to prefix-match.
@@ -1068,7 +1068,7 @@ pub enum BusServiceError {
         current: u32,
     },
     /// M2 (PLAN-M2 §1e): this node is not the leader for the target
-    /// partition — `publish`/`open_consumer`/`fetch`/`commit` are all
+    /// partition - `publish`/`open_consumer`/`fetch`/`commit` are all
     /// leader-only in M2 (consumption from a follower's `hw` is out of
     /// scope, PLAN-M2 §0). `leader_node_id` is `None` when the
     /// coordinator itself does not know the current leader (e.g. mid
@@ -1080,21 +1080,21 @@ pub enum BusServiceError {
         leader_node_id: Option<String>,
         leader_epoch: u32,
     },
-    /// K-M2-2: `|ISR| < min_isr = floor(RF/2)+1` — `publish` refuses
+    /// K-M2-2: `|ISR| < min_isr = floor(RF/2)+1` - `publish` refuses
     /// outright rather than silently degrading `acks=quorum` to
     /// `acks=leader`. No "unclean leader election" mode.
     #[error("not enough in-sync replicas: isr={isr}, required={required}")]
     NotEnoughReplicas { isr: u32, required: u32 },
     /// `await_acks` timed out waiting for enough replicas before
     /// `publish_ack_timeout_ms` elapsed. The record IS already durable on
-    /// this (leader) node's disk — same semantics as `PartialPublish`: a
+    /// this (leader) node's disk - same semantics as `PartialPublish`: a
     /// blind retry may duplicate.
     #[error("timed out waiting for replica acks: acked={acked}, required={required}")]
     AckTimeout { acked: u32, required: u32 },
     /// A write was handed to the partition leader `leader_node_id` and no
     /// answer came back (the stream was reset, the reply timed out, or the
     /// leader was lost while it was working). The leader may or may not have
-    /// appended the records, so — like `AckTimeout` — a blind retry can
+    /// appended the records, so - like `AckTimeout` - a blind retry can
     /// write them twice; a producer that needs exactly-once sets a dedup key
     /// or producer sequence.
     #[error("the request was sent to leader '{leader_node_id}' but no answer arrived; it may or may not have taken effect")]
@@ -1102,7 +1102,7 @@ pub enum BusServiceError {
     /// The partition cannot currently serve the request for a reason that
     /// is neither "not leader" nor "not enough replicas" specifically
     /// (e.g. no assignment yet, mid-reassignment). `reason` is meant to be
-    /// shown directly in the UI (PLAN-M2 §1e: "partycja niedostępna — …").
+    /// shown directly in the UI (PLAN-M2 §1e: "partycja niedostępna - …").
     #[error("partition unavailable: {reason}")]
     PartitionUnavailable { reason: String },
     /// The partition leader failed on its own side (storage, engine) while
@@ -1115,7 +1115,7 @@ pub enum BusServiceError {
     /// A write-direction field policy (SUM/tentabus/POLITYKI-POL.md) rejects
     /// the whole batch: at least one record carries a top-level JSON field
     /// not in the resolved policy's allow-list (`mode=reject`, the only
-    /// mode the client chose — no field-stripping fallback). Checked before
+    /// mode the client chose - no field-stripping fallback). Checked before
     /// partition resolution/dedup/quota so a rejected batch pays none of
     /// that cost.
     #[error("field(s) {fields:?} are not allowed by the write policy on topic '{topic}'")]
@@ -1128,7 +1128,7 @@ pub enum BusServiceError {
     /// under the topic's resolved wire format (`bus::payload_format`,
     /// SUM/tentabus/POLITYKI-POL-FORMATY.md), so neither the write
     /// allow-list nor the read projection can be applied. `format` names
-    /// which format was expected — useful once more than JSON is
+    /// which format was expected - useful once more than JSON is
     /// implemented.
     #[error("topic '{topic}' has a field policy but the payload does not parse as {format}")]
     FieldPolicyPayloadMalformed { topic: String, format: &'static str },
@@ -1138,7 +1138,7 @@ pub enum BusServiceError {
     #[error("the data-hiding rule on topic '{topic}' changed since it was read")]
     FieldPolicyChanged { topic: String },
     /// Package K: a general API key meets only the topic-wide data-hiding
-    /// rule, and `topic` has rules for this direction but not that one —
+    /// rule, and `topic` has rules for this direction but not that one -
     /// letting the key through would read or write past rules written for
     /// the people and addons it is not. Refused until an administrator
     /// writes the topic-wide rule.
@@ -1147,17 +1147,17 @@ pub enum BusServiceError {
         topic: String,
         direction: &'static str,
     },
-    /// F4 B7: the organization has no hash key yet — no rule of it ever
+    /// F4 B7: the organization has no hash key yet - no rule of it ever
     /// hashed a field, so there is nothing to rotate.
     #[error("organization '{org_id}' has no field hash key")]
     FieldHashKeyNotFound { org_id: String },
-    /// F4 B7: the key is no longer the version the rotation named — another
+    /// F4 B7: the key is no longer the version the rotation named - another
     /// administrator rotated it (or a peer's newer key arrived) since the
     /// confirmation was shown.
     #[error("the field hash key of organization '{org_id}' changed since it was read")]
     FieldHashKeyChanged { org_id: String },
     /// SUM/tentabus/PLAN-F3.md §4: a record failed schema validation and no
-    /// per-record disposition (`warn` accept, `dlq` quarantine) applied —
+    /// per-record disposition (`warn` accept, `dlq` quarantine) applied -
     /// reserved for a `SchemaError` variant `publish`'s validation loop does
     /// not otherwise expect (`Invalid`/`Unsupported` surfacing mid-publish,
     /// which should never happen for an already-compiled validator but is
@@ -1170,7 +1170,7 @@ pub enum BusServiceError {
         detail: String,
     },
     /// A topic's `schema_id` names a subject that does not exist (or has
-    /// no version at all — a deprecated subject still resolves)
+    /// no version at all - a deprecated subject still resolves)
     /// at the moment `publish` needed to validate against it: a bound-but-
     /// vanished schema must be loud, never silently treated as `off`.
     #[error("schema subject '{subject}' not found")]
@@ -1197,7 +1197,7 @@ pub enum BusServiceError {
         detail: String,
     },
     /// `bus_schema_versions`' `UNIQUE(org_id, schema_ref_id)` index rejected
-    /// a registration — the ~1e-9 content-hash collision PLAN-F3 §2.1
+    /// a registration - the ~1e-9 content-hash collision PLAN-F3 §2.1
     /// documents as a loud failure rather than silent corruption.
     #[error("schema_ref_id collision registering subject '{subject}' version {version}")]
     SchemaRefIdCollision { subject: String, version: u32 },
@@ -1228,7 +1228,7 @@ pub struct BusCallContext {
     /// plan-app-platform §7 W4 finding 1 / §1.7: the instance this call
     /// addresses. `BusService::check_instance` asserts this matches the
     /// engine's own id as the FIRST statement of every public method that
-    /// takes a `BusCallContext` — the last-line defence for "nothing may
+    /// takes a `BusCallContext` - the last-line defence for "nothing may
     /// ever mix" even when a caller resolved the wrong engine.
     pub instance_id: BusInstanceId,
     pub org_id: String,
@@ -1243,7 +1243,7 @@ pub struct BusCallContext {
     pub origin: String,
 }
 
-/// `audit_log.user_id` prefix of a call made by an API key — the spelling
+/// `audit_log.user_id` prefix of a call made by an API key - the spelling
 /// every reader of those rows already understands (`dispatch/bus.rs`'s
 /// `SubjectLabels::actor`, the schema registry's `created_by`), so a key's
 /// uid is never mistaken for a user's id.
@@ -1262,10 +1262,10 @@ impl BusCallContext {
 }
 
 /// The `origin` value `addon::host_functions::bus::call_context` stamps on
-/// every `BusCallContext` it builds — the SOLE entry point through which an
+/// every `BusCallContext` it builds - the SOLE entry point through which an
 /// addon's wasm code reaches `BusService`. A provenance label for audit rows
 /// and record headers only: what KIND of caller a call carries is
-/// `BusCallContext::actor_kind`, never this string — a flow run started by an
+/// `BusCallContext::actor_kind`, never this string - a flow run started by an
 /// addon still acts for whoever its actor is.
 pub const ADDON_ORIGIN: &str = "addon";
 
@@ -1286,8 +1286,8 @@ impl BusAction {
     }
 }
 
-/// Injected authorization callback (PLAN §8.1: checked at session open —
-/// `publish`/`open_consumer`/admin calls — never per message). Implemented
+/// Injected authorization callback (PLAN §8.1: checked at session open -
+/// `publish`/`open_consumer`/admin calls - never per message). Implemented
 /// by tor P/D against real RBAC (`bus.read`/`bus.write`/`bus.admin` +
 /// `resource_permissions` with `resource_type = "topic"`); this module only
 /// defines the seam.
@@ -1296,11 +1296,11 @@ impl BusAction {
 /// - allow a caller with consume/admin rights on a source topic to
 ///   implicitly produce to its own `__dlq.<topic>` (see
 ///   `note_delivery_failure`, which calls `publish` re-using the caller's
-///   `BusCallContext`) — either by special-casing `__dlq.*` writes or by
+///   `BusCallContext`) - either by special-casing `__dlq.*` writes or by
 ///   granting `bus.write` on them alongside `bus.read`/`bus.admin` on the
 ///   source topic;
 /// - bump the value `generation()` returns on EVERY permission change
-///   (grant, revoke, role edit) that could affect ANY caller — `fetch`/
+///   (grant, revoke, role edit) that could affect ANY caller - `fetch`/
 ///   `commit` compare it on every call (PLAN §8.1) and skip
 ///   re-authorization when it has not moved, so a stale/constant value
 ///   defeats revocation silently, not loudly.
@@ -1317,7 +1317,7 @@ pub trait BusAuthorizer: Send + Sync {
     /// `open_consumer` and `note_delivery_failure`. A production authorizer that has no separate
     /// per-group ACL concept (PLAN §8.1's RBAC model is topic-scoped, not
     /// group-scoped, as of M1) can implement this as a thin delegate to
-    /// `self.authorize(ctx, action, topic)` — but MUST still perform that
+    /// `self.authorize(ctx, action, topic)` - but MUST still perform that
     /// check; there is no default implementation here specifically so a
     /// production `BusAuthorizer` cannot forget to wire this call at all.
     fn authorize_group(
@@ -1340,7 +1340,7 @@ pub trait BusAuthorizer: Send + Sync {
     /// plan-app-platform §7 W4 finding 4: the `BusInstanceId` this
     /// authorizer was built for, when it knows one. `BusService::new`
     /// asserts this matches `BusInitConfig::instance_id` and refuses to
-    /// start otherwise — a mis-wired enable loop must not silently hand
+    /// start otherwise - a mis-wired enable loop must not silently hand
     /// instance B's engine an authorizer whose matrix/ACL checks resolve
     /// against instance A. Defaults to `None` so test fakes and any future
     /// authorizer with no instance concept (there is none today) are not
@@ -1350,13 +1350,13 @@ pub trait BusAuthorizer: Send + Sync {
     }
 }
 
-/// PLAN-F3 §5.3: `derived_schema_cache`'s key — `(org_id, subject, version,
+/// PLAN-F3 §5.3: `derived_schema_cache`'s key - `(org_id, subject, version,
 /// content_hash, blake3(allowed fields joined by a NUL separator))`. The
 /// digest disallows two field sets that differ only in ordering from
 /// colliding into the same string (a `BTreeSet` iterates sorted, so callers
 /// passing the same SET, not just the same sequence, always agree).
 ///
-/// Review finding #7: `content_hash` was originally left out — `version`
+/// Review finding #7: `content_hash` was originally left out - `version`
 /// alone was assumed to identify a version's content uniquely. It does not:
 /// the materializer's documented divergence case (two nodes registering
 /// DIFFERENT content that both land as, say, "version 3" of the same
@@ -1364,7 +1364,7 @@ pub trait BusAuthorizer: Send + Sync {
 /// version)` triple can legitimately name different `schema_text` on
 /// different nodes at different times. Without `content_hash` in the key, a
 /// derived-schema call made before such a divergence resolves could keep
-/// serving a stale projection forever after — this cache has no generation
+/// serving a stale projection forever after - this cache has no generation
 /// tracking to catch that (its own doc: "a pure function of two durable
 /// inputs" was true only as long as the key actually captured both).
 fn derived_cache_key(
@@ -1401,7 +1401,7 @@ struct FailedCompile {
 pub const STORED_SCHEMA_UNREADABLE: &str =
     "the stored schema cannot be compiled under the current rules of its format; register a corrected version";
 
-/// `SchemaError` (a lower-level, `BusServiceError`-agnostic type —
+/// `SchemaError` (a lower-level, `BusServiceError`-agnostic type -
 /// `bus::schema_registry` sits below this module) surfaced from a
 /// `SchemaKindOps` call this file made directly (`schema_derived_get`'s
 /// `derive_subschema`): it collapses to `InvalidArgument` with `subject`
@@ -1421,7 +1421,7 @@ fn deny(action: BusAction, topic: &str) -> BusServiceError {
 }
 
 /// Stable error code (`dispatch/bus.rs`'s `map_bus_error`) for
-/// `BusServiceError::MaxGroupsExceeded` — kept as a named constant (rather
+/// `BusServiceError::MaxGroupsExceeded` - kept as a named constant (rather
 /// than a string literal duplicated at both ends) so the two files agree on
 /// the exact code without either one importing the other's error type.
 pub const MAX_GROUPS_EXCEEDED_PREFIX: &str = "bus.max_groups_exceeded";
@@ -1432,13 +1432,13 @@ pub const MAX_GROUPS_EXCEEDED_PREFIX: &str = "bus.max_groups_exceeded";
 /// This platform has no per-org settings store, so the org-scoped value
 /// lives under `bus.autocreate:<org_id>` (`autocreate_setting_key`) in the
 /// same generic key-value table `services::environment` reads the node's own
-/// environment identity from — the `<key>:<id>` shape `mesh::security`
+/// environment identity from - the `<key>:<id>` shape `mesh::security`
 /// already writes there for `pending_pubkey:<node_id>`. This bare key is the
 /// node-wide fallback for every org with no row of its own; with neither
 /// present, `autocreate_default_for` decides.
 pub const AUTOCREATE_SETTING_KEY: &str = "bus.autocreate";
 
-/// The org-scoped `settings` key for `org_id` — see `AUTOCREATE_SETTING_KEY`.
+/// The org-scoped `settings` key for `org_id` - see `AUTOCREATE_SETTING_KEY`.
 fn autocreate_setting_key(org_id: &str) -> String {
     format!("{AUTOCREATE_SETTING_KEY}:{org_id}")
 }
@@ -1452,7 +1452,7 @@ fn autocreate_default_for(env: NodeEnvironment) -> bool {
 }
 
 /// PLAN §7.2's own `on`/`off` spellings plus the `"1"`/`"true"` and
-/// `"0"`/`"false"` pair `mesh::network_interfaces::parse_bool` accepts —
+/// `"0"`/`"false"` pair `mesh::network_interfaces::parse_bool` accepts -
 /// case-insensitively and ignoring surrounding whitespace. There is no one
 /// spelling shared by every boolean `settings` row (`services::environment::
 /// is_isolation_strict` accepts only `"1"`), so this accepts the union of
@@ -1472,7 +1472,7 @@ fn parse_autocreate_setting(raw: &str) -> Option<bool> {
 
 /// `BusService::open_consumer` would create at least one brand-new
 /// `bus_groups` row and doing so would exceed `QuotaManager::
-/// max_groups(org_id)` — a caller with only `bus.read`/consume rights (no
+/// max_groups(org_id)` - a caller with only `bus.read`/consume rights (no
 /// `bus.admin`) could otherwise loop `open_consumer` with a fresh,
 /// caller-controlled group name and grow `bus_groups` (and this process's
 /// `GroupStateCache`/`commit_locks`) without bound.
@@ -1488,7 +1488,7 @@ fn max_groups_exceeded(org_id: &str, max: u32, current: u32) -> BusServiceError 
 /// service-level error a caller should actually see, attaching the
 /// `topic`/`partition` context the engine error itself does not carry.
 /// `PartitionDetached` becomes `TopicNotFound` (a detached partition's
-/// topic/org has just been deleted or purged out from under this handle —
+/// topic/org has just been deleted or purged out from under this handle -
 /// from the caller's point of view it no longer exists, which is exactly
 /// what `TopicNotFound` already communicates, rather than inventing a
 /// second "gone" error the caller would have to handle identically) and
@@ -1509,7 +1509,7 @@ fn write_may_have_landed(e: &BusServiceError) -> bool {
 }
 
 /// Whether a `dlq_retry` put the record back into its source topic: appended
-/// now, or found already appended by an earlier attempt (`duplicate` — the
+/// now, or found already appended by an earlier attempt (`duplicate` - the
 /// record's producer identity, `dlq::retry_producer_id`). A record the
 /// topic's validation rejected again was sent back to the DLQ as a new
 /// record instead (`schema_rejected`), which is not a retry that happened.
@@ -1520,16 +1520,16 @@ pub fn dlq_republished(result: &PublishResult) -> bool {
 /// Whether a `dlq_retry` publish left the record somewhere: back in its
 /// topic (`dlq_republished`) or in the DLQ again as a new record, WRITTEN
 /// (`schema_rejected` counts only a quarantine copy that landed). Only then
-/// is the original marked handled; anything else — the topic's idempotency
-/// key dropped it, or its new quarantine copy failed to write — would lose
+/// is the original marked handled; anything else - the topic's idempotency
+/// key dropped it, or its new quarantine copy failed to write - would lose
 /// it.
 fn dlq_retry_settled(result: &PublishResult) -> bool {
     dlq_republished(result) || result.schema_rejected > 0
 }
 
 /// How a topic's records are read through a rule: as text of one of the
-/// payload formats, or — for a topic checked with an Avro, Protobuf or Thrift
-/// pattern — re-encoded under a sub-schema (`binary_projection`).
+/// payload formats, or - for a topic checked with an Avro, Protobuf or Thrift
+/// pattern - re-encoded under a sub-schema (`binary_projection`).
 enum ReadCodec {
     Text(payload_format::PayloadFormat),
     Binary(binary_projection::BinaryRead),
@@ -1635,7 +1635,7 @@ impl ReadProjection {
             ReadCodec::Binary(binary) => {
                 // Mask and hash replace text: a binary record shows a field
                 // whole or not at all (a rule cannot carry them, and one that
-                // does — a peer's — hides those fields).
+                // does - a peer's - hides those fields).
                 let visible: std::collections::BTreeSet<String> = self
                     .policy
                     .fields
@@ -1719,7 +1719,7 @@ fn map_engine_error(err: tentaflow_bus::BusError, topic: &str, partition: u32) -
 /// `commit`/`peek` call site returns. `Unavailable` also becomes `NotLeader`
 /// (not `PartitionUnavailable`) here specifically because every caller of
 /// this helper already knows a coordinator IS installed and has already
-/// established this node is not currently allowed to lead — "no assignment
+/// established this node is not currently allowed to lead - "no assignment
 /// yet"/"fenced"/"no ISR" are all still "you are not talking to a leader",
 /// which is the signal a producer/consumer needs to redirect itself;
 /// `PartitionUnavailable` is reserved for `preflight`'s own richer errors
@@ -1747,15 +1747,15 @@ fn role_not_leader_error(role: PartitionRole) -> BusServiceError {
 /// M2 (PLAN-M2 §1e): translates `ReplicationCoordinator::preflight`'s
 /// narrower `ReplError` into the richer `BusServiceError` variant `publish`
 /// actually returns. `NoAssignment`/`NotAReplica`/`EpochFenced` all mean
-/// "this node cannot currently lead this partition" — re-queries `role()`
+/// "this node cannot currently lead this partition" - re-queries `role()`
 /// for the current leader (if the coordinator knows one) so the caller
 /// gets a useful `leader_node_id` instead of a bare rejection, via the
 /// SAME `role_not_leader_error` helper `check_leader_role` uses for the
 /// consume path, so `publish` and `open_consumer`/`fetch`/`commit`/`peek`
 /// report the identical `NotLeader` for the identical condition instead of
 /// the asymmetry T1's finding (3) reported (`preflight` returns
-/// `NoAssignment` for EVERY non-leader role — there is no dedicated "not a
-/// replica"/"is a follower" `ReplError` variant — which this function used
+/// `NoAssignment` for EVERY non-leader role - there is no dedicated "not a
+/// replica"/"is a follower" `ReplError` variant - which this function used
 /// to turn into `PartitionUnavailable` instead of `NotLeader`). A
 /// coordinator that itself does not know the leader (mid-election) reports
 /// `None`, exactly matching `NotLeader`'s own doc. `Internal` is the only
@@ -1786,7 +1786,7 @@ fn map_repl_error(
         | ReplError::EpochFenced { .. } => match coordinator.role(org, topic, partition) {
             PartitionRole::Leader { epoch } => {
                 // Raced: the coordinator says Leader now even though
-                // `preflight` just refused — report our own last-known
+                // `preflight` just refused - report our own last-known
                 // epoch rather than fabricate a peer node id.
                 BusServiceError::NotLeader {
                     leader_node_id: None,
@@ -1798,13 +1798,13 @@ fn map_repl_error(
     }
 }
 
-/// M2 (PLAN-M2 §1e): consumption is leader-only — `open_consumer`/`fetch`/
+/// M2 (PLAN-M2 §1e): consumption is leader-only - `open_consumer`/`fetch`/
 /// `commit` (and every state-changing admin call) refuse with `NotLeader`
 /// when a coordinator is installed and this node's `role()` for `(org, topic,
 /// partition)` is not `Leader`. The read-only views (`peek`, `group_lag`)
 /// use `check_readable_role` instead. A free function, not a method, so both
-/// `BusService` (`open_consumer`) and `ConsumerHandle` (`fetch`, `commit`) — two
-/// different `self` types with no relationship to each other — share the
+/// `BusService` (`open_consumer`) and `ConsumerHandle` (`fetch`, `commit`) - two
+/// different `self` types with no relationship to each other - share the
 /// exact same check. `coordinator: None` is always `Ok(())`: RF=1's consume
 /// path (and any build that never calls `set_replication`) is unaffected.
 fn check_leader_role(
@@ -1937,7 +1937,7 @@ fn read_stable<T>(
 }
 
 /// Validates a consumer group name against the same charset PLAN §7.1 uses
-/// for topic names — the group name flows straight into a fjall key
+/// for topic names - the group name flows straight into a fjall key
 /// and a `bus_groups` PK, so it needs the same "no path-unsafe or control
 /// characters" guarantee a topic name gets, not a bespoke second regex.
 /// Re-wraps `InvalidTopicName` as `InvalidArgument` so the error message
@@ -2011,29 +2011,29 @@ pub struct PublishBatch {
 /// record, returning the canonical dedup-key bytes fed into
 /// `dedup::MmapDedupStore`. This is the real integration the placeholder
 /// `publish` code used to substitute `r.key` bytes for (see the removed
-/// SCOPE NOTE this replaces) — `topics::reject_idempotency_key` only
+/// SCOPE NOTE this replaces) - `topics::reject_idempotency_key` only
 /// validates the expression's CEL SYNTAX at bind time; every runtime
 /// outcome (a field the expression references being absent from a given
 /// record, a non-scalar result) is necessarily decided per record, here.
 ///
 /// Scope: `payload` is the record body, bound as `FlowValue::Json` when it
 /// parses as JSON (so `payload.patient_id` addresses a field directly) or
-/// as `FlowValue::Text` otherwise (lossy UTF-8) — the expression still has
+/// as `FlowValue::Text` otherwise (lossy UTF-8) - the expression still has
 /// something to evaluate against rather than failing before it even runs.
 /// `key` (the record's own routing key as a UTF-8 string, or CEL `null`
 /// when absent) and `headers` (a map of header name to UTF-8 value) are
-/// bound alongside it as top-level extras — an operator who already
+/// bound alongside it as top-level extras - an operator who already
 /// partitions by a routing key can write `idempotency_key = "key"` and get
 /// the OLD M1 placeholder behaviour back, now for real instead of by
 /// accident (see `bus/mod.rs`'s dedup tests, which do exactly this).
 ///
 /// The computed value must be a JSON string or number to be usable as a key
-/// — `null`, `bool`, an object, an array, or an evaluation failure (an
+/// - `null`, `bool`, an object, an array, or an evaluation failure (an
 /// undeclared reference, a type error, a timeout) all report
 /// `BusServiceError::DedupKeyRequired`: none of those give this record a
 /// usable identity for dedup, the same outcome a genuinely keyless record
 /// produced under the old placeholder. Bool is refused deliberately, not
-/// merely unsupported — see the `match` below for why.
+/// merely unsupported - see the `match` below for why.
 fn compute_idempotency_dedup_key(
     expr_text: &str,
     r: &PublishRecord,
@@ -2079,9 +2079,9 @@ fn compute_idempotency_dedup_key(
         // representable. `cel` 0.13's `Expr::Select` (`objects.rs`) has a
         // quirk: field selection on anything that is not itself a CEL map
         // silently evaluates to the bool `false` instead of a type error
-        // (`_ => Ok(bool(false))` — there is no runtime "no such field"
+        // (`_ => Ok(bool(false))` - there is no runtime "no such field"
         // failure to catch). So `payload.order_id` against a non-JSON/non-
-        // object payload does not error here, it silently becomes `false` —
+        // object payload does not error here, it silently becomes `false` -
         // and every OTHER malformed record would collide on that same
         // key, deduplicating structurally unrelated records into one.
         // Refusing Bool entirely turns that quirk back into the loud
@@ -2092,19 +2092,19 @@ fn compute_idempotency_dedup_key(
     }
 }
 
-/// Per-partition outcome of a `publish` call — one entry per distinct
+/// Per-partition outcome of a `publish` call - one entry per distinct
 /// partition that any record in the batch landed on or replayed against
 /// (partitioning is per record, not per whole batch, so a single `publish` call can touch more than one partition).
 #[derive(Debug, Clone, Copy)]
 pub struct PartitionAck {
     pub partition: u32,
-    /// First offset of the sub-batch appended to this partition, OR — when
+    /// First offset of the sub-batch appended to this partition, OR - when
     /// every record routed here was a producer-sequence replay
-    /// (`accepted == 0`) — the LAST offset `producer_seq` has on record for
+    /// (`accepted == 0`) - the LAST offset `producer_seq` has on record for
     /// this (org, topic, partition, producer). The store only
     /// remembers the single most recent `(seq, offset)` pair (PLAN §3.1:
     /// "ostatni przyjęty seq"), so on an out-of-order replay this is not
-    /// necessarily the offset of the exact stale batch being replayed —
+    /// necessarily the offset of the exact stale batch being replayed -
     /// only a well-behaved producer retrying its most recent unacked batch
     /// gets a reliable offset here.
     pub base_offset: u64,
@@ -2116,7 +2116,7 @@ pub struct PartitionAck {
 ///
 /// A batch can span more than one partition (per-record routing, decision
 /// 8) and each resulting partition group is appended/replay-checked
-/// independently — there is no cross-partition atomicity, matching Kafka's
+/// independently - there is no cross-partition atomicity, matching Kafka's
 /// own per-partition produce semantics: if one group's append fails, the
 /// caller gets an `Err` for the whole call, but earlier groups in the same
 /// call may already have landed durably (see `BusServiceError::
@@ -2127,8 +2127,8 @@ pub struct PartitionAck {
 /// already-recorded `(seq, offset)` and reports `CheckOutcome::Duplicate`
 /// instead of re-appending) OR the topic has `idempotency_key`/dedup
 /// enabled (layer 2: `dedup_store` recognizes an already-committed key).
-/// WITHOUT either of those — the default for a fresh topic and a caller
-/// that never sets `producer` — a retry after any failure (including a
+/// WITHOUT either of those - the default for a fresh topic and a caller
+/// that never sets `producer` - a retry after any failure (including a
 /// `PartialPublish`) blindly re-appends every record the caller resends,
 /// producing DUPLICATES in the log, not idempotent no-ops. In that default
 /// configuration, `PartialPublish.acked` is the ONLY source of truth for
@@ -2137,18 +2137,18 @@ pub struct PartitionAck {
 #[derive(Debug, Clone)]
 pub struct PublishResult {
     /// `true` only when the ENTIRE request was a producer-sequence replay
-    /// (PLAN §3.1 layer 1) — nothing new was appended to ANY partition. A
+    /// (PLAN §3.1 layer 1) - nothing new was appended to ANY partition. A
     /// batch that is fresh on some partitions and a replay on others
     /// reports `false` here; inspect `partitions` for the per-partition
     /// breakdown. Never set by per-record idempotency-key dedup (layer 2)
-    /// — see `deduplicated` for that.
+    /// - see `deduplicated` for that.
     pub duplicate: bool,
     /// Total records actually appended to the log, summed across every
     /// partition this batch touched.
     pub accepted: u32,
     /// Total records dropped by per-record idempotency-key dedup (layer 2,
     /// `dedup.rs`). A batch that is entirely deduplicated has
-    /// `accepted == 0` and an empty `partitions` — unlike M1's initial
+    /// `accepted == 0` and an empty `partitions` - unlike M1's initial
     /// version, there is no "borrowed" `log_end_offset` to report for a
     /// record that was never appended anywhere.
     pub deduplicated: u32,
@@ -2157,19 +2157,19 @@ pub struct PublishResult {
     /// layer 2.
     pub partitions: Vec<PartitionAck>,
     /// PLAN-F3 §4.5: records diverted to `__dlq.<topic>` by
-    /// `validation = dlq` schema enforcement and written there — 0 for
+    /// `validation = dlq` schema enforcement and written there - 0 for
     /// `off`/`warn` (a `warn` violation is counted in
     /// `schema_violations_total`, not here: it was still ACCEPTED). A
     /// violation whose quarantine write failed is dropped, not diverted: it
     /// is counted in `schema_dropped` (and `schema_dlq_write_failures_total`,
     /// and audited), not here. A batch that was entirely diverted returns
     /// `Ok(PublishResult { accepted: 0, schema_rejected: N, .. })`, not an
-    /// error — quarantine is a per-record data-quality decision, never a
+    /// error - quarantine is a per-record data-quality decision, never a
     /// whole-batch rejection (unlike a field-policy violation).
     pub schema_rejected: u32,
     /// Records of `validation = dlq` that failed validation AND whose
     /// quarantine copy could not be written: neither appended nor in the
-    /// DLQ — lost. Reported so no caller mistakes a lost record for one
+    /// DLQ - lost. Reported so no caller mistakes a lost record for one
     /// that landed somewhere.
     pub schema_dropped: u32,
 }
@@ -2208,7 +2208,7 @@ pub struct FetchedRecordMeta {
     pub key: Option<Bytes>,
     /// Header keys stay raw `Bytes` (never validated/decoded as UTF-8) to
     /// avoid an allocating `String::from_utf8_lossy(..).into_owned()` per
-    /// header per record on `fetch`'s hot path — the engine's own
+    /// header per record on `fetch`'s hot path - the engine's own
     /// `HeaderPair` is already `(Bytes, Bytes)`, so this is a plain clone
     /// of what `tentaflow_bus` hands back, not a new allocation. A caller
     /// that wants a `&str` key can call `std::str::from_utf8`/
@@ -2255,7 +2255,7 @@ pub struct FetchedBatch {
     pub records: Vec<FetchedRecordMeta>,
 }
 
-/// Result of `BusService::peek` — a stateless, one-shot read for a UI
+/// Result of `BusService::peek` - a stateless, one-shot read for a UI
 /// preview (message browser, DLQ list), never a real consumer session:
 /// unlike `ConsumerHandle::fetch`, nothing here is backed by a `bus_groups`
 /// row, a committed offset, or any other durable state. `high_watermark`/
@@ -2310,12 +2310,12 @@ impl ScanBudget {
 }
 
 /// `peek`'s hard ceiling on records per call, regardless of what a caller
-/// requests — a UI preview has no business reading more than a page at a
+/// requests - a UI preview has no business reading more than a page at a
 /// time, and this is a stateless read with no backpressure/quota mechanism
 /// of its own (unlike `publish`, which has `QuotaManager`) to fall back on.
 pub const PEEK_MAX_RECORDS: usize = 100;
 
-/// `peek`'s hard ceiling on total payload bytes per call — see
+/// `peek`'s hard ceiling on total payload bytes per call - see
 /// `PEEK_MAX_RECORDS`'s doc.
 pub const PEEK_MAX_BYTES: usize = 1024 * 1024;
 
@@ -2330,8 +2330,8 @@ pub const PEEK_MAX_BYTES: usize = 1024 * 1024;
 // `dispatch::environment`'s `SetKind`/`SetStrictIsolation` handlers, which
 // read it back through the public `replication()` getter below to evict a
 // node from its replica sets on an environment change. `BusService::
-// replication` stays `None` — a no-op for every `ReplicationCoordinator`
-// call site — for any instance that never had replication wired up (RF=1,
+// replication` stays `None` - a no-op for every `ReplicationCoordinator`
+// call site - for any instance that never had replication wired up (RF=1,
 // no mesh), matching the original "no behaviour change" M1 baseline.
 
 /// A partition's role as this node's `ReplicationCoordinator` currently
@@ -2345,7 +2345,7 @@ pub enum PartitionRole {
     Unavailable { reason: UnavailableReason },
 }
 
-/// Why `role()` reports `PartitionRole::Unavailable` — mirrors the three
+/// Why `role()` reports `PartitionRole::Unavailable` - mirrors the three
 /// causes PLAN-M2 §1e calls out: no assignment was ever made for this
 /// partition, the assignment exists but this node has no epoch to serve
 /// under (fenced out by a newer election), or the partition genuinely has
@@ -2395,8 +2395,8 @@ pub enum ReplError {
     },
     #[error("leader epoch fenced: this node is at {have}, request carries {requested}")]
     EpochFenced { have: u32, requested: u32 },
-    /// A change only the partition's leader may make — adding a node to its
-    /// replica set, which hands that node an epoch slot — was asked of
+    /// A change only the partition's leader may make - adding a node to its
+    /// replica set, which hands that node an epoch slot - was asked of
     /// another node.
     #[error("bus.not_leader: leader_node_id={leader} leader_epoch={leader_epoch}")]
     NotPartitionLeader {
@@ -2444,7 +2444,7 @@ pub enum ReplError {
 }
 
 /// One node's replication-relevant state for the M06 UI (mirrors the wire
-/// shape `BusReplicaNodeWire` will carry, PLAN-M2 §1f) — node cards
+/// shape `BusReplicaNodeWire` will carry, PLAN-M2 §1f) - node cards
 /// (leader/follower/ISR counts, reachability, last heartbeat).
 #[derive(Debug, Clone)]
 pub struct ReplicaNodeInfo {
@@ -2460,7 +2460,7 @@ pub struct ReplicaNodeInfo {
 }
 
 /// One replica's lag behind the leader (mirrors `BusReplicaLagWire`,
-/// PLAN-M2 §1f) — e.g. "lag 87 MiB > 64 MiB" in the role matrix.
+/// PLAN-M2 §1f) - e.g. "lag 87 MiB > 64 MiB" in the role matrix.
 #[derive(Debug, Clone)]
 pub struct ReplicaLagInfo {
     pub node_id: String,
@@ -2470,7 +2470,7 @@ pub struct ReplicaLagInfo {
 }
 
 /// One partition's replica/role snapshot (mirrors `BusPartitionReplicaWire`,
-/// PLAN-M2 §1f) — the role matrix's per-partition row.
+/// PLAN-M2 §1f) - the role matrix's per-partition row.
 #[derive(Debug, Clone)]
 pub struct PartitionReplicaInfo {
     pub topic: String,
@@ -2485,7 +2485,7 @@ pub struct PartitionReplicaInfo {
     pub unavailable_reason: Option<UnavailableReason>,
 }
 
-/// One failover event (mirrors `BusFailoverEventWire`, PLAN-M2 §1f) — the
+/// One failover event (mirrors `BusFailoverEventWire`, PLAN-M2 §1f) - the
 /// M06 timeline, sourced from `audit_log`'s `bus.leader.failover` entries,
 /// no dedicated table.
 #[derive(Debug, Clone)]
@@ -2535,7 +2535,7 @@ pub enum NodeForwarding {
 }
 
 /// Injected replication backend (PLAN-M2 §1e). `BusService` holds at most
-/// one, set via `BusService::set_replication` after mesh startup —
+/// one, set via `BusService::set_replication` after mesh startup -
 /// `None` (the default) means M1 behavior: single-node, `hw == leo`,
 /// every write leader-local. Implemented by `bus::replication::
 /// ReplicationManager` (wave 1, agent EL); nothing in this build
@@ -2581,8 +2581,8 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// Records that the DLQ record at `(partition, offset)` of `dlq_topic`
     /// was retried or discarded, so the partition's other copies stop
     /// listing it too. It rides the `ReplOffsets` stream of that DLQ
-    /// partition itself — whose followers are exactly the nodes holding a
-    /// copy of the record — and a follower stream (re)started later is
+    /// partition itself - whose followers are exactly the nodes holding a
+    /// copy of the record - and a follower stream (re)started later is
     /// first sent every marker of the partition, so one that was away when
     /// the marker was written still receives it.
     fn note_dlq_handled(&self, org: &str, dlq_topic: &str, partition: u32, offset: u64);
@@ -2594,7 +2594,7 @@ pub trait ReplicationCoordinator: Send + Sync {
         let _ = (org, topic);
     }
     /// Removes `node_id` from every replica set it belongs to (PLAN §4.4:
-    /// environment-change fencing) — returns the number of assignments
+    /// environment-change fencing) - returns the number of assignments
     /// touched.
     fn evict_node_from_replica_sets(
         &self,
@@ -2711,7 +2711,7 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// Snapshot for the M06 UI/`ReplicaListResponse` (`topic: None` means
     /// every topic in `org`).
     fn snapshot(&self, org: &str, topic: Option<&str>) -> ReplicationSnapshot;
-    /// This node's own identity — independent of `snapshot()`, whose
+    /// This node's own identity - independent of `snapshot()`, whose
     /// `nodes` list is populated ENTIRELY from existing partition
     /// assignments (`registry`'s own `replicas` lists). `create_topic`
     /// used to derive its own node id by searching `snapshot(org, None)
@@ -2719,19 +2719,19 @@ pub trait ReplicationCoordinator: Send + Sync {
     /// live krytyk pass on a real cluster found, ANY org where nothing has
     /// ever successfully proposed an assignment) has an empty registry, so
     /// `is_local` is never found, `create_topic` silently proposes NO
-    /// assignment for ANY topic, forever — the registry can never
+    /// assignment for ANY topic, forever - the registry can never
     /// bootstrap its own first entry. Defaulted to `""` (matching
     /// `isr_shrink_total`'s precedent) so a test fake that never exercises
     /// `create_topic`'s placement path keeps compiling unchanged;
     /// `ReplicationManager` is the only override that matters. Returns an
     /// owned `String` (not `&str`) so a test double can keep this behind a
-    /// `Mutex` — this is only ever called once per `create_topic`, never a
+    /// `Mutex` - this is only ever called once per `create_topic`, never a
     /// hot path.
     fn local_node_id(&self) -> String {
         String::new()
     }
     /// M2 (PLAN §8.4): running total of ISR-membership shrinks this
-    /// coordinator has observed across every partition it manages — feeds
+    /// coordinator has observed across every partition it manages - feeds
     /// `tentaflow_bus_isr_shrink_total`. Defaulted to `0` so every existing
     /// test fake implementing this trait keeps compiling unchanged;
     /// `replication::ReplicationManager` is the only override.
@@ -2849,7 +2849,7 @@ pub trait ReplicationCoordinator: Send + Sync {
 }
 
 /// Read-only, no-consumer-session partition metadata for `StatsSnapshot`/
-/// `TopicDetail`'s per-partition KPIs (PLAN §6.2, follow-up toru P task 3) —
+/// `TopicDetail`'s per-partition KPIs (PLAN §6.2, follow-up toru P task 3) -
 /// the same "cheap introspection without opening a real consumer" spirit as
 /// What `BusService::read_window` reports.
 #[derive(Debug, Clone, Copy)]
@@ -2869,12 +2869,12 @@ pub struct PartitionStats {
     /// make the two diverge (K-M2-1: `high_watermark` only ever advances
     /// once enough replicas have acknowledged). Before this field existed,
     /// the UI's "log_end_offset" was quietly `high_watermark` under a
-    /// different name — harmless at RF=1 (M1: the two are always equal),
+    /// different name - harmless at RF=1 (M1: the two are always equal),
     /// but a lie once a leader can have unacknowledged records past `hw`.
     pub log_end_offset: u64,
     /// Every SEALED segment's on-disk length (`Partition::sealed_segments`)
     /// PLUS the still-growing ACTIVE segment's current length
-    /// (`Partition::active_segment_len`) — an exact figure, not a lower
+    /// (`Partition::active_segment_len`) - an exact figure, not a lower
     /// bound. Until `active_segment_len` was added to the engine (M1-R2
     /// review N-6), this only summed sealed segments, which made
     /// `size_bytes` structurally always `0` for any partition below its
@@ -2882,19 +2882,19 @@ pub struct PartitionStats {
     /// actually held.
     pub size_bytes: u64,
     /// Total segment FILES on disk for this partition, sealed + the one
-    /// active segment — a partition always has exactly one active segment
+    /// active segment - a partition always has exactly one active segment
     /// (`Partition::open`'s own invariant), so this is never `0` even for a
     /// brand-new, empty partition (the old `sealed_segments()`-only count
     /// used to report `0` there, which is not what "Segmenty" on disk
-    /// actually was — the file exists from the first write).
+    /// actually was - the file exists from the first write).
     pub segments: u32,
 }
 
-/// One-second TUMBLING publish-rate window per (org, topic) — feeds
+/// One-second TUMBLING publish-rate window per (org, topic) - feeds
 /// `BusService::topic_rates` for `StatsSnapshot`'s `msgs_in_per_sec`/
 /// `bytes_in_per_sec` KPIs (PLAN §6.2, follow-up toru P task 3). Guarded by
-/// a single `parking_lot::Mutex` rather than raw atomics — the same shape
-/// `quota::TokenBucket` already uses for the identical `publish` hot path —
+/// a single `parking_lot::Mutex` rather than raw atomics - the same shape
+/// `quota::TokenBucket` already uses for the identical `publish` hot path -
 /// because a lock held for a handful of integer ops is not the bottleneck a
 /// lock-free scheme would be worth the complexity for, and every other
 /// per-(org, topic) hot-path structure in this file (`TokenBucket`, dedup
@@ -2966,22 +2966,22 @@ impl RateCounter {
 
 pub struct BusInitConfig {
     /// plan-app-platform §7 W4: the TentaBus instance this engine serves.
-    /// The trust boundary for the value — `BusInstanceId::parse`'s shape
-    /// check — already ran wherever the caller obtained this (the addon
+    /// The trust boundary for the value - `BusInstanceId::parse`'s shape
+    /// check - already ran wherever the caller obtained this (the addon
     /// lifecycle's instance row, or a test's own parsed constant), so this
     /// struct only carries the validated newtype through to `BusService`.
     pub instance_id: BusInstanceId,
     /// Root directory for on-disk topic data (PLAN §2.2), specific to THIS
-    /// instance — `<instance data dir>/log/` once a real caller wires
+    /// instance - `<instance data dir>/log/` once a real caller wires
     /// `native_on_enable` (§7 W6); every existing caller in this file's own
     /// tests uses its own temp dir per instance for the same reason.
     pub bus_dir: PathBuf,
-    /// The shared platform database (`tentaflow.db`) — `bus_topics`,
+    /// The shared platform database (`tentaflow.db`) - `bus_topics`,
     /// `bus_partition_assignments`, `bus_field_policies`, the schema
     /// registry and per-topic ACLs all live here, keyed by `instance_id`.
     pub db: DbPool,
     /// This instance's own `tentabus.db` (`bus::db::migrate`,
-    /// plan-app-platform §1.4/§5.5) — consumer-group state (`bus_groups`:
+    /// plan-app-platform §1.4/§5.5) - consumer-group state (`bus_groups`:
     /// commit mode, pause flag) only. Node-local by construction, never
     /// synced, one file per instance so two instances of the same topic
     /// name never share a group row.
@@ -2989,7 +2989,7 @@ pub struct BusInitConfig {
     pub authorizer: Arc<dyn BusAuthorizer>,
     /// Interval between automatic retention sweeps (`run_retention_sweep`),
     /// run on a background thread `init` spawns. `None` disables the
-    /// background thread entirely — the default for anything that wants
+    /// background thread entirely - the default for anything that wants
     /// full control over exactly when a sweep runs (unit tests, an operator
     /// tool driving `run_retention_sweep`/`flush_audit_windows` by hand).
     /// PLAN's own default once wired into real startup is 5 minutes.
@@ -2997,7 +2997,7 @@ pub struct BusInitConfig {
     /// Node-wide expected sustained publish rate fed into every dedup
     /// store's `dedup::DedupConfig::expected_rate_per_sec` (see that
     /// field's doc for the capacity math). This is deliberately a NODE
-    /// setting, not per-topic — M1 has no per-topic plumbing for it (every
+    /// setting, not per-topic - M1 has no per-topic plumbing for it (every
     /// dedup-enabled topic on a node shares the same assumed rate);
     /// per-topic tuning is deferred to M5's schema/advanced-config
     /// registry. PLAN's own default (and what an operator leaving this
@@ -3008,16 +3008,16 @@ pub struct BusInitConfig {
     /// at once, evicting least-recently-used ones once the count is
     /// exceeded (`maybe_evict_lru_partition_handles`, which never touches
     /// a partition with a live replication stream or `ConsumerHandle`).
-    /// `None` disables the LRU entirely — M1's actual behavior, unbounded,
+    /// `None` disables the LRU entirely - M1's actual behavior, unbounded,
     /// and what EVERY construction of this struct passes today, production
     /// included. `bus::native`'s only non-test site documents the two
     /// preconditions that have to be met before a cap can be armed.
     pub partition_handle_lru: Option<usize>,
     /// M2 (PLAN-M2 §1e): how long `publish` blocks in `await_acks` for a
     /// target partition's `acks` policy to be satisfied before returning
-    /// `BusServiceError::AckTimeout` (still wrapped in `PartialPublish` —
+    /// `BusServiceError::AckTimeout` (still wrapped in `PartialPublish` -
     /// see `publish`'s own comment on that call site). Unused whenever no
-    /// coordinator is installed (`replication` is `None`) — RF=1's publish
+    /// coordinator is installed (`replication` is `None`) - RF=1's publish
     /// path never calls `await_acks` at all. PLAN-M2's own default is 30 s
     /// (`DEFAULT_PUBLISH_ACK_TIMEOUT`); every test in this file that never
     /// installs a coordinator can pass that constant without it affecting
@@ -3035,7 +3035,7 @@ pub const DEFAULT_PUBLISH_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 
 type PartitionKey = (String, String, u32);
 type TopicKey = (String, String);
-/// Per-(org, group) `commit` mutexes — see `BusService::commit_locks`'s doc.
+/// Per-(org, group) `commit` mutexes - see `BusService::commit_locks`'s doc.
 type CommitLocks = Arc<DashMap<(String, String), Arc<parking_lot::Mutex<()>>>>;
 
 /// `(org, group, topic, partition)` of one admin offset reset.
@@ -3051,7 +3051,7 @@ type OffsetResetKey = (String, String, String, u32);
 /// `generation` moves on every reset anywhere, so a handle whose remembered
 /// generation still matches pays one atomic load on `fetch`/`commit` and no
 /// map lookup. `seqs` holds, per reset partition, the generation of its
-/// latest reset — what each `ConsumerPartition` compares against the one it
+/// latest reset - what each `ConsumerPartition` compares against the one it
 /// last applied.
 #[derive(Default)]
 struct OffsetResets {
@@ -3062,7 +3062,7 @@ struct OffsetResets {
 impl OffsetResets {
     /// Records a reset of `key`. The map entry is held while the generation
     /// moves, so a handle that observes the new generation and then looks the
-    /// key up waits for the entry and reads the new seq — it can never store
+    /// key up waits for the entry and reads the new seq - it can never store
     /// the new generation as applied while still reading the old seq.
     fn note(&self, key: OffsetResetKey) {
         let mut entry = self.seqs.entry(key).or_insert(0);
@@ -3139,7 +3139,7 @@ impl ConsumerCursor {
 
     /// Moves the cursor from `from` to `new_next` after a fetch read
     /// `[from, new_next)`. `false` when the cursor is no longer at `from`
-    /// — a reset reloaded it while those records were read.
+    /// - a reset reloaded it while those records were read.
     fn advance(&mut self, from: u64, new_next: u64) -> bool {
         if self.next != from {
             return false;
@@ -3149,14 +3149,14 @@ impl ConsumerCursor {
     }
 
     /// Whether `commit` may write `offset`: not below the latest reset's
-    /// target, and — while replaying below the pre-reset position — not
+    /// target, and - while replaying below the pre-reset position - not
     /// above what the handle has fetched since the reset.
     fn accepts(&self, offset: u64) -> bool {
         offset >= self.reset_floor && (offset <= self.next || self.next >= self.stale_hi)
     }
 }
 
-/// PLAN-F3 §4.2: one `BusService::schema_cache` entry — a subject's
+/// PLAN-F3 §4.2: one `BusService::schema_cache` entry - a subject's
 /// currently-effective version, compiled once at resolve time, plus the
 /// bookkeeping `resolve_validator` needs to know whether it is still
 /// current. `CompiledSchema` is `Send + Sync` (the JSON Schema tree is
@@ -3169,7 +3169,7 @@ struct ResolvedSchema {
     /// `schema_ref_id` and `schema_type` it is the identity of the compile.
     content_hash: String,
     /// `schema_registry::generation()` at the moment this was resolved (or
-    /// last confirmed unchanged) — still valid iff it matches the CURRENT
+    /// last confirmed unchanged) - still valid iff it matches the CURRENT
     /// value when looked up. Re-stamped in place when a global bump proves
     /// this subject's effective schema did not change.
     generation: AtomicU64,
@@ -3210,15 +3210,15 @@ pub struct BusService {
     /// `bus_field_policies`, `bus_schema_subjects`, `bus_schema_versions`,
     /// and every per-topic ACL row via `services::bus_authorizer::
     /// topic_acl_resource_id`) is scoped to. Kept as `String` rather than
-    /// `BusInstanceId` here — every internal call site expects `&str` and
-    /// `BusInstanceId` has no `Deref<Target = str>` — but the value is
+    /// `BusInstanceId` here - every internal call site expects `&str` and
+    /// `BusInstanceId` has no `Deref<Target = str>` - but the value is
     /// always a validated id: it comes straight from `BusInitConfig::
     /// instance_id`, which is the newtype.
     instance_id: String,
     bus_dir: PathBuf,
     db: DbPool,
     /// plan-app-platform §7 W4: this instance's own `tentabus.db`
-    /// (`BusInitConfig::local_db`'s doc) — every `bus_groups` read/write in
+    /// (`BusInitConfig::local_db`'s doc) - every `bus_groups` read/write in
     /// this file goes through this pool, never `db` (the shared platform
     /// database). Two instances therefore never share a consumer-group row
     /// even when they have the same org/topic/group names.
@@ -3229,7 +3229,7 @@ pub struct BusService {
     _fjall_db: fjall::Database,
     offsets: Arc<groups::GroupOffsetStore>,
     producer_seq: Arc<producer::ProducerSeqStore>,
-    /// Durable set of DLQ records marked "handled" via `dlq_discard` — see
+    /// Durable set of DLQ records marked "handled" via `dlq_discard` - see
     /// `dlq::DiscardStore`'s doc (M1-R2 review N-5, coordinator decision 2).
     discarded: Arc<dlq::DiscardStore>,
     /// DLQ records a retry or a discard is acting on right now.
@@ -3242,7 +3242,7 @@ pub struct BusService {
     /// deletes only), so one lock for all topics.
     topic_incarnation_lock: parking_lot::Mutex<()>,
     /// The incarnation each topic's log was last checked or stamped at by
-    /// `ensure_topic_incarnation` in this process — the in-memory mirror of
+    /// `ensure_topic_incarnation` in this process - the in-memory mirror of
     /// the on-disk markers, so `partition_handle` compares one map entry on
     /// every call instead of reading a file. Every call, not only on a cache
     /// miss: a handle opened for a deleted incarnation stays cached until
@@ -3253,7 +3253,7 @@ pub struct BusService {
     quota: quota::QuotaManager,
     /// Per-org total of stored LOG-SEGMENT bytes, backing PLAN §7.1's
     /// `max_bytes_total` ceiling. `publish` reads it as one `DashMap`
-    /// lookup plus one atomic load and measures nothing itself — the hot
+    /// lookup plus one atomic load and measures nothing itself - the hot
     /// path never touches the filesystem for this figure.
     ///
     /// ONE unit on every side: the bytes `Partition::append_batch` actually
@@ -3261,7 +3261,7 @@ pub struct BusService {
     /// buffer `publish` handed it (batch header and per-record framing
     /// included). That is the same quantity `Partition::sealed_segments()`
     /// reports as `SealedSegmentInfo::len` and `active_segment_len()`
-    /// reports for the open one — so the same quantity
+    /// reports for the open one - so the same quantity
     /// `retention::sweep_partition` hands back as `deleted_bytes`, and the
     /// same one `partition_stats` publishes as `PartitionStats::size_bytes`.
     /// Credits and debits therefore cancel exactly; charging payload bytes
@@ -3295,7 +3295,7 @@ pub struct BusService {
     /// restart's seed picks those segments up. Every write this engine
     /// admits itself is exact.
     org_stored_bytes: DashMap<String, AtomicU64>,
-    /// `publish`'s hot path must not touch SQLite once warm — one query per
+    /// `publish`'s hot path must not touch SQLite once warm - one query per
     /// message at any real throughput would serialize on the single shared
     /// application database. Invalidated (removed) by `update_topic`/
     /// `delete_topic` so a config change is visible on the very next
@@ -3307,8 +3307,8 @@ pub struct BusService {
     /// PLAN-F3 §4.2: compiled-validator cache, keyed `(org_id, subject)`.
     /// `resolve_validator` re-reads the subject as soon as its captured
     /// `ResolvedSchema::generation` no longer matches
-    /// `schema_registry::generation()` — bumped by every local registry
-    /// write AND by `sync::core_materializer` applying a replicated one —
+    /// `schema_registry::generation()` - bumped by every local registry
+    /// write AND by `sync::core_materializer` applying a replicated one -
     /// and recompiles only when that subject's effective version or content
     /// actually changed, so a compile never happens on the publish hot path
     /// for a topic whose schema hasn't changed. Bounded by
@@ -3328,7 +3328,7 @@ pub struct BusService {
     schema_compiles_total: AtomicU64,
     /// PLAN-F3 §4.3: total records that failed schema validation across
     /// every mode (`warn` counts and keeps the record; `dlq` counts and
-    /// quarantines it) — the schema-registry counterpart to
+    /// quarantines it) - the schema-registry counterpart to
     /// `throttled_total`, next to it below.
     schema_violations_total: AtomicU64,
     /// Records whose schema check gave up (work budget, nesting depth)
@@ -3337,48 +3337,48 @@ pub struct BusService {
     schema_check_too_complex_total: AtomicU64,
     /// Count of failures to write a `dlq`-mode quarantine copy to
     /// `__dlq.<topic>` (topic creation or the nested `publish` call itself
-    /// failing — e.g. the DLQ topic's own `max_inline_bytes`/quota). This is
+    /// failing - e.g. the DLQ topic's own `max_inline_bytes`/quota). This is
     /// NOT a batch-fatal condition: the violating record is simply dropped
     /// (logged at `error`, audited) while every already-validated record in
-    /// `kept` still publishes — see the DLQ-quarantine block in `publish`.
+    /// `kept` still publishes - see the DLQ-quarantine block in `publish`.
     schema_dlq_write_failures_total: AtomicU64,
     /// PLAN-F3 §5.3: memoized `SchemaKindOps::derive_subschema` output for
     /// `schema_derived_get`, keyed `(org_id, subject, version, content_hash,
     /// blake3(allowed fields joined by 0x00))` (`content_hash` added by
-    /// review finding #7 — see `derived_cache_key`'s doc). A pure function
+    /// review finding #7 - see `derived_cache_key`'s doc). A pure function
     /// of two durable inputs (the stored schema text, the stored field
-    /// policy) — never persisted, capacity-bounded LRU eviction only, no
+    /// policy) - never persisted, capacity-bounded LRU eviction only, no
     /// generation tracking needed: a cache key already encodes every input
     /// that could change the output, so a stale entry can never exist under
     /// a different key from a fresh one.
     derived_schema_cache:
         parking_lot::Mutex<lru::LruCache<(String, String, u32, String, [u8; 32]), Arc<String>>>,
-    /// Counts only cache MISSES (i.e. actual `bus_topics` reads) — a metric
+    /// Counts only cache MISSES (i.e. actual `bus_topics` reads) - a metric
     /// hook a test (or an operator dashboard) can use to prove the cache is
     /// doing its job, rather than asserting on SQLite query counts
     /// directly.
     topic_config_db_loads: AtomicU64,
     /// M2 (PLAN §8.4): total records ever accepted by `publish` across every
-    /// call — feeds the Zabbix exporter's `tentaflow_bus_publish_msgs_total`.
+    /// call - feeds the Zabbix exporter's `tentaflow_bus_publish_msgs_total`.
     publish_msgs_total: AtomicU64,
-    /// M2 (PLAN §8.4): total payload bytes ever accepted by `publish` —
+    /// M2 (PLAN §8.4): total payload bytes ever accepted by `publish` -
     /// feeds `tentaflow_bus_publish_bytes_total`.
     publish_bytes_total: AtomicU64,
     /// M2 (PLAN §8.4): total records ever returned by `ConsumerHandle::
-    /// fetch` — feeds `tentaflow_bus_consume_msgs_total`. Wrapped in its own
+    /// fetch` - feeds `tentaflow_bus_consume_msgs_total`. Wrapped in its own
     /// `Arc` (same pattern as `group_state`/`audit_windows` below) so every
     /// `ConsumerHandle` this service opens can bump the SAME counter:
     /// `fetch` itself is a `ConsumerHandle` method, not a `BusService` one.
     consume_msgs_total: Arc<AtomicU64>,
     /// M2 (PLAN §8.4): total `publish` calls rejected by the org's quota
-    /// (`QuotaExceeded`/`QuotaRequestTooLarge`) — feeds
+    /// (`QuotaExceeded`/`QuotaRequestTooLarge`) - feeds
     /// `tentaflow_bus_throttled_total`. Counts rejected CALLS, not records.
     throttled_total: AtomicU64,
     /// Cached at `new()`; refreshed only by `invalidate_environment_cache`.
     /// Removes the second per-`publish` SQLite read
     /// (`settings.node_environment`) that a naive implementation would do
     /// on every call. Encoded as `u8` (0=Dev/1=Test/2=Prod) so the
-    /// read/write is a single atomic op with no lock — wiring
+    /// read/write is a single atomic op with no lock - wiring
     /// `switch_node_environment` to call `invalidate_environment_cache`
     /// automatically is tor P's dispatch hook (`dispatch/environment.rs`);
     /// until that lands, a node that changes environment mid-run keeps
@@ -3387,33 +3387,33 @@ pub struct BusService {
     /// explicitly.
     node_environment_cache: Arc<AtomicU8>,
     /// Shared with every `ConsumerHandle` this service opens (`Arc::clone`
-    /// at `open_consumer` time) — the windowed quota/denial audit
+    /// at `open_consumer` time) - the windowed quota/denial audit
     /// mechanism (`AuditWindows`'s doc) needs one shared set of counters
     /// regardless of whether the rejection happened inside a `BusService`
     /// method or a `ConsumerHandle` one.
     audit_windows: Arc<AuditWindows>,
     /// Set by `shutdown` to ask the retention/audit-flush
-    /// thread `bus::init` spawned (if any) to exit at its next wake-up —
+    /// thread `bus::init` spawned (if any) to exit at its next wake-up -
     /// checked once per tick, not preemptively, so a sweep already running
     /// always finishes.
     sweeper_shutdown: Arc<AtomicBool>,
-    /// Shared with every `ConsumerHandle` this service opens — backs
+    /// Shared with every `ConsumerHandle` this service opens - backs
     /// `fetch`'s paused-group check (see `GroupStateCache`'s doc).
     group_state: Arc<GroupStateCache>,
     /// Serializes `ConsumerHandle::commit` calls for the SAME (org, group)
     /// across different handle instances (two independent `open_consumer`
-    /// calls for the same group, or two threads sharing one handle) —
+    /// calls for the same group, or two threads sharing one handle) -
     /// `commit`'s own doc used to promise "validate everything, then write
     /// everything" as an atomic unit, but the validation loop and the write
     /// loop are two separate passes with no lock between them, so a second
     /// `commit` racing in between could see stale `committed_offset` reads
     /// and interleave its own writes. A `parking_lot::Mutex` per (org,
-    /// group) — not one global lock — keeps unrelated groups fully
+    /// group) - not one global lock - keeps unrelated groups fully
     /// concurrent; the `Arc` lets a caller clone the lock out of the
     /// `DashMap` and drop the map's own shard guard immediately, rather
     /// than holding it for `commit`'s whole duration.
     commit_locks: CommitLocks,
-    /// Shared with every `ConsumerHandle` this service opens — see
+    /// Shared with every `ConsumerHandle` this service opens - see
     /// `OffsetResets`' doc.
     offset_resets: Arc<OffsetResets>,
     /// `org_id -> purge count`, bumped by `purge_org`. A `ConsumerHandle`
@@ -3423,7 +3423,7 @@ pub struct BusService {
     /// the call must refuse to write rather than silently re-creating a
     /// fjall offset key for data `purge_org` already erased everywhere
     /// else (`GroupOffsetStore::commit`/`force_commit` have no notion of
-    /// "this org was purged" on their own — they would just insert the key
+    /// "this org was purged" on their own - they would just insert the key
     /// again). `fetch`'s own read-then-write path is separately protected
     /// by `purge_org` detaching every partition it touches (see
     /// `map_engine_error`), so it does not need this check too.
@@ -3435,7 +3435,7 @@ pub struct BusService {
     /// Side registry of every `Partition` clone a LIVE `ConsumerHandle` is
     /// holding (`ConsumerPartition::partition`), stored as a
     /// `tentaflow_bus::WeakPartition` so this map is never itself a strong
-    /// owner — only the `ConsumerHandle` (and, while it is present, this
+    /// owner - only the `ConsumerHandle` (and, while it is present, this
     /// service's own `partitions` map) keep the writer thread/flock alive.
     /// Populated in `open_consumer`'s phase 2, one entry appended per
     /// `(org, topic, partition)` key.
@@ -3443,7 +3443,7 @@ pub struct BusService {
     /// Exists ONLY to make `delete_topic`/`purge_org`'s `detach()` reach a
     /// consumer's clone even after `run_retention_sweep` has already
     /// removed that key from `partitions` (see the module doc's PARTITION
-    /// HANDLE LIFETIME section) — without it, a consumer opened while a key
+    /// HANDLE LIFETIME section) - without it, a consumer opened while a key
     /// was temporarily absent from `partitions` would hold a partition
     /// `delete_topic`/`purge_org` can no longer reach through the main map,
     /// silently serving a deleted/purged org's data. Entries are pruned
@@ -3451,7 +3451,7 @@ pub struct BusService {
     /// `None`) weak refs for that key, so this never accumulates one entry
     /// per HISTORICAL `open_consumer` call, only one per still-live handle.
     consumer_partitions: Arc<DashMap<PartitionKey, Vec<tentaflow_bus::WeakPartition>>>,
-    /// Per-(org, topic) publish-rate window (`RateCounter`'s doc) — feeds
+    /// Per-(org, topic) publish-rate window (`RateCounter`'s doc) - feeds
     /// `topic_rates`/`StatsSnapshot`'s `msgs_in_per_sec`/`bytes_in_per_sec`.
     publish_rates: DashMap<TopicKey, RateCounter>,
     /// M2 (PLAN-M2 §1e): injected replication backend, set once via
@@ -3464,8 +3464,8 @@ pub struct BusService {
     /// once per process lifetime, so an uncontended `RwLock` read on the hot
     /// path costs nothing worth avoiding that for.
     ///
-    /// Wrapped in its own `Arc` (wave 2, agent S) — not just the inner
-    /// `RwLock` — so `open_consumer` can hand every `ConsumerHandle` a clone
+    /// Wrapped in its own `Arc` (wave 2, agent S) - not just the inner
+    /// `RwLock` - so `open_consumer` can hand every `ConsumerHandle` a clone
     /// of the SAME lock (`Arc::clone`, the identical pattern
     /// `node_environment_cache` already uses): a coordinator installed or
     /// swapped after a handle was opened must be visible to that handle's
@@ -3474,12 +3474,12 @@ pub struct BusService {
     replication: Arc<parking_lot::RwLock<Option<Arc<dyn ReplicationCoordinator>>>>,
     /// M2 (PLAN-M2 §1e, `create_topic`'s replica placement / `delete_topic`'s
     /// cleanup): the ledger-backed assignment store, set once via
-    /// `set_assignment_store` — separate from `replication` because a node
+    /// `set_assignment_store` - separate from `replication` because a node
     /// can propose/read assignments (a SQLite+ledger concern, `assignment.
     /// rs`) before it has a live `ReplicationCoordinator` wired (a mesh+
     /// election concern, `manager.rs`), and because `ReplicationCoordinator`
     /// itself has no `place_topic`/assignment-write method (frozen wave-0
-    /// contract) — see `create_topic`'s doc for why this file goes around
+    /// contract) - see `create_topic`'s doc for why this file goes around
     /// that trait for placement instead of through it. `None` (the default)
     /// means `create_topic` never proposes any assignment, matching every
     /// other M1 behavior guarantee in this file: nothing observable changes
@@ -3502,16 +3502,16 @@ pub struct BusService {
     /// timestamps) is enough: eviction only ever needs a strict ORDER
     /// between keys, not an actual duration.
     partition_access: DashMap<PartitionKey, u64>,
-    /// Feeds `partition_access`'s sequence numbers — `fetch_add` under no
+    /// Feeds `partition_access`'s sequence numbers - `fetch_add` under no
     /// lock, since ties (two threads getting the same value) only cost a
     /// coin-flip in eviction order, never correctness.
     partition_access_clock: AtomicU64,
-    /// Copied from `BusInitConfig::partition_handle_lru` at `new()` — `None`
+    /// Copied from `BusInitConfig::partition_handle_lru` at `new()` - `None`
     /// disables the eviction check in `partition_handle` entirely (M1's
-    /// actual behavior, unbounded) — which is what every engine, production
+    /// actual behavior, unbounded) - which is what every engine, production
     /// included, runs with today.
     partition_handle_lru: Option<usize>,
-    /// Copied from `BusInitConfig::publish_ack_timeout` at `new()` — see
+    /// Copied from `BusInitConfig::publish_ack_timeout` at `new()` - see
     /// that field's doc.
     publish_ack_timeout: Duration,
     /// The organizations' keys of hashed fields, shared with every
@@ -3523,7 +3523,7 @@ pub struct BusService {
     binary_projector: Arc<binary_projection::BinaryProjector>,
     /// `lag_history::TrendState` per (org, group, topic): rebuilt from the
     /// persisted samples once when the sampler starts (so a restarted node
-    /// reports its trend straight away), then advanced by each new sample —
+    /// reports its trend straight away), then advanced by each new sample -
     /// neither `StatsSnapshot` (polled every few seconds) nor the per-minute
     /// sampler re-reads a day of rows per group.
     lag_trends: DashMap<(String, String, String), lag_history::TrendState>,
@@ -3534,14 +3534,14 @@ pub struct BusService {
     lag_history_lock: parking_lot::Mutex<()>,
     /// Test-only synchronization point: if set, taken and invoked exactly
     /// once, right after `open_consumer`'s phase 1 completes (before phase
-    /// 2's side effects and the purge-epoch re-check) — lets a test
+    /// 2's side effects and the purge-epoch re-check) - lets a test
     /// deterministically land a `purge_org` call in the EXACT window the
     /// re-check exists to catch, instead of relying on real thread
     /// scheduling to reproduce a race. Always `None` outside tests.
     #[cfg(test)]
     test_open_consumer_after_phase1: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Test-only: taken and run once inside `sample_lag_history`, after the
-    /// round measured its topics and before it takes `lag_history_lock` —
+    /// round measured its topics and before it takes `lag_history_lock` -
     /// the window a concurrent `delete_topic` must not be able to exploit.
     #[cfg(test)]
     test_sampler_after_measure: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -3576,7 +3576,7 @@ fn check_partition_in_range(
 }
 
 /// One partition of a consumer group's position, read WITHOUT a consumer
-/// session — see `BusService::group_lag`.
+/// session - see `BusService::group_lag`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GroupPartitionLag {
     pub partition: u32,
@@ -3585,7 +3585,7 @@ pub struct GroupPartitionLag {
     pub lag: u64,
 }
 
-/// Records still waiting in one DLQ partition — see `BusService::dlq_recency`.
+/// Records still waiting in one DLQ partition - see `BusService::dlq_recency`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DlqRecency {
     /// Retained records minus the discarded ones.
@@ -3602,7 +3602,7 @@ struct RecordStamp {
     arrival_ms: i64,
 }
 
-/// Reads the record at `offset` (the first record at or after it — offsets
+/// Reads the record at `offset` (the first record at or after it - offsets
 /// within a partition are contiguous) straight from the engine. No
 /// authorization, audit or field-policy projection: callers only take
 /// timestamps from it, never payload bytes. `None` past the high watermark.
@@ -3700,7 +3700,7 @@ fn read_topic_incarnation(
 }
 
 /// Written through a synced temporary file and a rename, so a crash leaves
-/// either the previous marker or the new one — never a torn number that
+/// either the previous marker or the new one - never a torn number that
 /// would make the next open refuse the topic.
 fn write_topic_incarnation(
     bus_dir: &std::path::Path,
@@ -3722,7 +3722,7 @@ fn write_topic_incarnation(
 /// One partition's stored log bytes, read straight out of the engine's own
 /// segment bookkeeping: every sealed segment's length plus the still-growing
 /// active one's. Both accessors read an in-memory `RwLock`ed descriptor list
-/// and an `AtomicU64` — no `stat()`, no `read_dir` — and both report the
+/// and an `AtomicU64` - no `stat()`, no `read_dir` - and both report the
 /// segments' LOGICAL length, the exact quantity `Partition::append_batch`
 /// grows by and `retention::sweep_partition` reports as `deleted_bytes`.
 ///
@@ -3745,7 +3745,7 @@ impl BusService {
     pub fn new(cfg: BusInitConfig) -> Result<Self, BusServiceError> {
         // plan-app-platform §7 W4 finding 4: refuse to start an engine whose
         // authorizer was wired for a DIFFERENT instance. Checked before any
-        // on-disk state is touched — a mis-wired enable loop must fail
+        // on-disk state is touched - a mis-wired enable loop must fail
         // loudly, not open `bus_dir` for the wrong instance first.
         if let Some(authorizer_instance) = cfg.authorizer.instance_id() {
             if authorizer_instance != cfg.instance_id.as_str() {
@@ -3766,7 +3766,7 @@ impl BusService {
         )));
         // M1-R2 review N-1/N-7, coordinator decision 3: delete any leftover
         // `bus_groups` row for the now-retired ephemeral probe group
-        // outright, on every startup — `dispatch/bus.rs`'s own `tf-`-prefix
+        // outright, on every startup - `dispatch/bus.rs`'s own `tf-`-prefix
         // filter already hides it from `GroupList`/KPI counts as defense in
         // depth, but a row that no code path can ever create again should
         // not just sit there forever either. Best-effort: a failure here
@@ -3790,14 +3790,14 @@ impl BusService {
         }
         // Owner decision B follow-up (`SUM/tentabus/KRYTYK-M1-R5.md` b.8,
         // R5-8) used to repair any `__dlq.*` row created before `dlq::
-        // dlq_topic_options` started pinning `DurabilityClass::Standard` —
+        // dlq_topic_options` started pinning `DurabilityClass::Standard` -
         // `migrate_legacy_dlq_durability`, removed by plan-app-platform
         // §1.4/W3: that sweep read/wrote `bus_topics.durability_class`,
         // the column migration v143 (`bus_topics_add_durability_class_
         // column`) used to add. That migration was ITSELF deleted from the
         // ladder rather than repaired when `bus_topics` was rewritten for
         // multi-instance (the bus ladder never shipped, so there was no
-        // live pre-fix data to protect) — with no column to ever carry a
+        // live pre-fix data to protect) - with no column to ever carry a
         // "legacy critical, needs repair" signal again, this sweep's
         // premise can no longer be satisfied by any row, so it is dead
         // code rather than a sweep that would just always find zero rows.
@@ -3898,7 +3898,7 @@ impl BusService {
         // as a plain map lookup and treats a missing entry as zero, so
         // WITHOUT this a restarted engine would let every org re-publish its
         // entire ceiling before the counter caught up. Best-effort and off
-        // any request path — see `seed_org_stored_bytes`'s own doc.
+        // any request path - see `seed_org_stored_bytes`'s own doc.
         svc.sweep_orphan_topic_dirs();
         svc.seed_org_stored_bytes();
         Ok(svc)
@@ -3907,7 +3907,7 @@ impl BusService {
     /// Startup half of migration v173: removes the local state of every
     /// topic directory whose `bus_topics` row is gone. Builds before v172
     /// left such directories behind whenever a delete reached a node through
-    /// the ledger — the row went, the log stayed, and a later topic of the
+    /// the ledger - the row went, the log stayed, and a later topic of the
     /// same name would have reopened it. Runs before anything can open a
     /// partition, so no handle exists yet.
     ///
@@ -3997,7 +3997,7 @@ impl BusService {
         &self.instance_id
     }
 
-    /// `self.instance_id` re-parsed as a `BusInstanceId` — used only by the
+    /// `self.instance_id` re-parsed as a `BusInstanceId` - used only by the
     /// handful of call sites INSIDE this file that build their own
     /// `BusCallContext` for a broker-internal call (`publish_metrics_
     /// rollup`) rather than reusing a caller-supplied one. `expect` is safe:
@@ -4009,7 +4009,7 @@ impl BusService {
     }
 
     /// plan-app-platform §7 W4 finding 1 / §1.7: the last-line defence for
-    /// "nothing may ever mix" — called as the FIRST statement of every
+    /// "nothing may ever mix" - called as the FIRST statement of every
     /// public method that takes a `BusCallContext`, so a caller that
     /// resolved the wrong engine (stale `bus::instance()` lookup, mis-wired
     /// gate, forged/copy-pasted context) can never write into or read from
@@ -4025,7 +4025,7 @@ impl BusService {
         Ok(())
     }
 
-    /// This instance's own `tentabus.db` pool (`bus_groups` only) — see
+    /// This instance's own `tentabus.db` pool (`bus_groups` only) - see
     /// `BusInitConfig::local_db`'s doc. Exposed so callers that still reach
     /// this engine through the pre-W4 `bus::global()` shim (`dispatch/
     /// bus.rs`'s consumer-group handlers) can read/write the right pool
@@ -4035,7 +4035,7 @@ impl BusService {
     }
 
     /// The shared platform `tentaflow.db` pool this engine was started
-    /// with (`BusInitConfig::db`) — review finding F2's boot-time
+    /// with (`BusInitConfig::db`) - review finding F2's boot-time
     /// replication re-arm (`bus::native::start_replication_for_already_
     /// enabled_instances`) needs it and only ever holds an `Arc<BusService>`
     /// from `bus::running_instances()`, never the original `NativeAppContext`
@@ -4052,7 +4052,7 @@ impl BusService {
     }
 
     /// This instance's on-disk log root (`<instance data dir>/log/` once a
-    /// real caller wires §7 W6's `native_on_enable`) — backs
+    /// real caller wires §7 W6's `native_on_enable`) - backs
     /// `services::metrics_export`'s per-instance `tentaflow_bus_disk_bytes`.
     pub fn bus_dir(&self) -> &std::path::Path {
         &self.bus_dir
@@ -4060,7 +4060,7 @@ impl BusService {
 
     /// M2 (PLAN-M2 §1e): installs the replication backend. Called once,
     /// from `main.rs`, AFTER the mesh is up (`bus::replication::init`,
-    /// PLAN-M2 §2) — never from `bus::init` itself, since the coordinator
+    /// PLAN-M2 §2) - never from `bus::init` itself, since the coordinator
     /// needs a live `IrohMeshManager` to dial/accept `ALPN_BUS` streams.
     /// Overwrites any previously set coordinator (a plain `store`, not a
     /// compare-and-swap): this build never calls it more than once, and a
@@ -4068,7 +4068,7 @@ impl BusService {
     /// wholesale is not a scenario PLAN-M2 describes.
     ///
     /// Wave 2 (agent S): `publish`/`open_consumer`/`fetch`/`commit`/`peek`
-    /// now read `self.replication` — see `role_check`/`preflight_publish`/
+    /// now read `self.replication` - see `role_check`/`preflight_publish`/
     /// `await_publish_acks` below. `None` (never called, or a build with no
     /// coordinator wired) keeps every one of those call paths byte-for-byte
     /// identical to M1 (PLAN-M2 §4.1 A1).
@@ -4078,7 +4078,7 @@ impl BusService {
 
     /// M2 (PLAN-M2 §1f): the ONE read accessor `dispatch/bus.rs`'s
     /// `ReplicaList`/`Reassign`/`LeaderTransfer` handlers need to reach the
-    /// injected coordinator — `None` means M1 behavior (RF=1, `hw == leo`,
+    /// injected coordinator - `None` means M1 behavior (RF=1, `hw == leo`,
     /// no coordinator ever installed), which those handlers fall back to
     /// with an honest single-node snapshot instead of erroring. A cheap
     /// `Arc` clone under an uncontended read lock, same cost profile as
@@ -4089,7 +4089,7 @@ impl BusService {
 
     /// M2 (PLAN-M2 §1c/§1e): installs the ledger-backed assignment store
     /// `create_topic`'s replica placement and `delete_topic`/`purge_org`'s
-    /// cleanup use — see `assignment_store`'s field doc for why this is
+    /// cleanup use - see `assignment_store`'s field doc for why this is
     /// separate from `set_replication`. Called once, alongside
     /// `set_replication`, from wherever wires `bus::replication::init`.
     pub fn set_assignment_store(
@@ -4100,7 +4100,7 @@ impl BusService {
     }
 
     /// `None` until `set_assignment_store` is called (M1 behavior: no
-    /// placement, no assignment cleanup — every existing call path is
+    /// placement, no assignment cleanup - every existing call path is
     /// unaffected).
     fn assignment_store(
         &self,
@@ -4123,7 +4123,7 @@ impl BusService {
 
     /// Detaches every still-live `Partition` this service knows a
     /// `ConsumerHandle` is holding for `org_id` (optionally further
-    /// narrowed to one `topic`) — the counterpart of `partitions.retain`'s
+    /// narrowed to one `topic`) - the counterpart of `partitions.retain`'s
     /// own `detach()` loop in `delete_topic`/`purge_org`, reaching handles
     /// the sweeper already dropped from the main map. Dead entries are
     /// dropped as they are found; the whole `(org[, topic])` slice of the
@@ -4144,7 +4144,7 @@ impl BusService {
     }
 
     /// Detaches every still-live `Partition` this service knows ANY
-    /// `ConsumerHandle` is holding, across every org — `shutdown`'s own use
+    /// `ConsumerHandle` is holding, across every org - `shutdown`'s own use
     /// (review finding F1/F3): unlike `detach_consumer_partitions` above
     /// (scoped to one org, used by `delete_topic`/`purge_org`), a full
     /// engine shutdown must reach every entry regardless of which org it
@@ -4162,7 +4162,7 @@ impl BusService {
 
     /// Writes one `audit_log` row per (org, action) bucket whose window has
     /// suppressed at least one occurrence (`AuditWindows::drain_suppressed`)
-    /// — called by `init`'s background sweeper thread so a burst of
+    /// - called by `init`'s background sweeper thread so a burst of
     /// rejections that stops mid-window still gets its tail count recorded
     /// even if no further occurrence ever arrives to trigger the lazy flush
     /// in `audit_windowed`. Also callable directly (tests, an operator
@@ -4188,7 +4188,7 @@ impl BusService {
 
     /// Records one occurrence of a windowed audit `kind` for `ctx.org_id`
     /// and writes it to `audit_log` immediately if `AuditWindows::record`
-    /// says this occurrence is not suppressed  — the
+    /// says this occurrence is not suppressed  - the
     /// single call site every `bus.quota.exceeded`/`bus.produce.denied`/
     /// `bus.consume.denied` emission in `BusService` goes through
     /// (`ConsumerHandle::revalidate`'s own `bus.consume.denied` uses the
@@ -4215,28 +4215,28 @@ impl BusService {
 
     /// plan-app-platform §1.2 (review round F1 remediation): asks the
     /// background sweeper thread `init` spawned (if any) to stop at its
-    /// next wake-up (a no-op if no `retention_interval` was configured —
+    /// next wake-up (a no-op if no `retention_interval` was configured -
     /// no thread was ever spawned), flushes any pending windowed audit
     /// occurrences immediately rather than waiting for that wake-up (or the
     /// independent audit-flush timer's own tick) to get around to it, and
-    /// — the part this method gained when it was renamed from
-    /// `stop_background_sweeper` — eagerly releases every OTHER resource
+    /// - the part this method gained when it was renamed from
+    /// `stop_background_sweeper` - eagerly releases every OTHER resource
     /// this service can reach through `&self`: every cached partition
     /// handle this node opened for `publish`/`open_consumer` (`partitions`
-    /// — each carries its own writer thread + flock, `delete_topic`'s own
+    /// - each carries its own writer thread + flock, `delete_topic`'s own
     /// `detach()` loop is the model this reuses), every partition a still-
     /// open `ConsumerHandle` is separately holding (`consumer_partitions`,
     /// weak-tracked precisely so this reaches handles the sweeper already
-    /// dropped from `partitions` — see that field's doc), and the hot-path
+    /// dropped from `partitions` - see that field's doc), and the hot-path
     /// caches (`dedup_stores`, `round_robin`, `topic_config_cache`,
     /// `schema_cache`) so nothing here can serve a stale entry to whatever
     /// opens next over the same `bus_dir`. Called once, by `stop_instance`,
     /// right before the registry drops its own strong `Arc<BusService>`
-    /// reference. Idempotent — clearing an already-empty map, or detaching
+    /// reference. Idempotent - clearing an already-empty map, or detaching
     /// an already-detached partition, is a documented no-op on both sides.
     ///
     /// Cannot (from `&self`) literally drop `_fjall_db`/`offsets`/
-    /// `producer_seq`/`discarded` — `fjall::Database` is
+    /// `producer_seq`/`discarded` - `fjall::Database` is
     /// `Arc<DatabaseInner>` internally (the OS-level advisory lock over
     /// `<bus_dir>/_meta/.lock` lives on the LAST clone standing, not on any
     /// ONE of the four fields here that each hold their own clone), and
@@ -4247,7 +4247,7 @@ impl BusService {
     /// method's real job together with `stop_instance`'s own registry
     /// removal: `bus::replication::glue`'s `Weak<dyn PartitionProvider>`
     /// fix (review finding F1a) is what makes "every strong reference is
-    /// gone" actually achievable — before it, `GlueLeaderFactory`/
+    /// gone" actually achievable - before it, `GlueLeaderFactory`/
     /// `GlueFollowerFactory` held a STRONG clone of this exact
     /// `Arc<BusService>` (as `Arc<dyn PartitionProvider>`) inside the very
     /// `ReplicationManager` this service's own `replication` field also
@@ -4259,12 +4259,12 @@ impl BusService {
     /// host_functions::bus`'s `CONSUMERS` registry, keyed by the WASM addon
     /// that opened it, not by this instance) holds its OWN `offsets:
     /// Arc<groups::GroupOffsetStore>` clone, independent of the
-    /// `partitions`/`consumer_partitions` maps THIS method clears — left
+    /// `partitions`/`consumer_partitions` maps THIS method clears - left
     /// alone, that clone could keep the SAME `_meta` fjall lock alive for
     /// up to that module's own `CONSUMER_IDLE_TIMEOUT` (300 s) after this
     /// method returns. This method does not and cannot reach that registry
     /// (it lives in a different module, keyed by addon rather than
-    /// instance); the caller closes it instead — `bus::native::native_on_
+    /// instance); the caller closes it instead - `bus::native::native_on_
     /// disable` calls `addon::host_functions::bus::close_consumers_for_
     /// instance` BEFORE `bus::stop_instance` (which is what calls this
     /// method), so every one of this instance's own open WASM consumer
@@ -4290,7 +4290,7 @@ impl BusService {
     }
 
     /// Log-segment bytes this org currently stores (see `org_stored_bytes`'s
-    /// field doc). A `DashMap` lookup plus one atomic load — it measures
+    /// field doc). A `DashMap` lookup plus one atomic load - it measures
     /// nothing and touches no file, which is what makes it safe to call
     /// from `publish`. An org with no entry stores nothing.
     pub fn org_stored_bytes(&self, org_id: &str) -> u64 {
@@ -4302,7 +4302,7 @@ impl BusService {
 
     /// Adds `bytes` that were just appended to a segment, creating the org's
     /// entry if this is its first ever write (a missing entry means zero,
-    /// not "unknown" — the startup seed already covered every org that had
+    /// not "unknown" - the startup seed already covered every org that had
     /// topics when this process began).
     fn add_org_stored_bytes(&self, org_id: &str, bytes: u64) {
         if bytes == 0 {
@@ -4316,7 +4316,7 @@ impl BusService {
 
     /// Subtracts segment bytes that no longer exist (a retention sweep's
     /// reclaim, a deleted topic's logs). `saturating_sub` is a floor against
-    /// the one accounting hole the field doc names — segments a replication
+    /// the one accounting hole the field doc names - segments a replication
     /// FOLLOWER appended were never credited here, so a sweep that deletes
     /// them can report more than this counter was ever told about. It is not
     /// a unit mismatch: credits and debits are both segment bytes.
@@ -4331,7 +4331,7 @@ impl BusService {
         }
     }
 
-    /// Drops `org_id`'s entry, which — since a missing entry reads as zero —
+    /// Drops `org_id`'s entry, which - since a missing entry reads as zero -
     /// means "this org now stores nothing". Only `purge_org` may use it: it
     /// removes the org's WHOLE log tree, so zero is the exact answer. A
     /// partial deletion (`delete_topic`) subtracts what it removed instead,
@@ -4344,7 +4344,7 @@ impl BusService {
     /// Stored log bytes of ONE topic, summed over its partitions through the
     /// engine (`partition_stored_bytes`). Best-effort: a partition that
     /// cannot be opened is skipped and logged rather than aborting the
-    /// caller, which under-counts — the direction that admits publishes
+    /// caller, which under-counts - the direction that admits publishes
     /// rather than locking an org out.
     ///
     /// Opens (through `partition_handle`, so it joins any handle already
@@ -4377,12 +4377,12 @@ impl BusService {
     /// created hold nothing and are skipped without opening (which also
     /// keeps this from creating log directories for topics nobody has
     /// published to yet). The handles are local to this function and dropped
-    /// as it goes, so nothing is left in `self.partitions` — `new` runs
+    /// as it goes, so nothing is left in `self.partitions` - `new` runs
     /// before any caller can hold a handle, so there is no live partition to
     /// rejoin or disturb here.
     ///
-    /// Cost is O(partitions with data) partition opens, once per process —
-    /// the same work `run_retention_sweep` already does on every tick — and
+    /// Cost is O(partitions with data) partition opens, once per process -
+    /// the same work `run_retention_sweep` already does on every tick - and
     /// it is entirely off the publish path. Best-effort: every failure is
     /// logged and skipped, because an unmeasurable org must start the engine
     /// under-counted, never refuse to start.
@@ -4451,7 +4451,7 @@ impl BusService {
     }
 
     /// Number of times `topic_config` actually hit SQLite (as opposed to
-    /// the in-memory cache) since this service started — a test/metric hook
+    /// the in-memory cache) since this service started - a test/metric hook
     /// for the "zero SQLite queries on the publish hot path after
     /// warm-up" requirement.
     pub fn topic_config_db_loads(&self) -> u64 {
@@ -4460,17 +4460,17 @@ impl BusService {
 
     /// Number of times `ConsumerHandle::fetch`'s pause check actually hit
     /// SQLite (as opposed to `GroupStateCache`) since this service started
-    /// — the consumption-side counterpart to `topic_config_db_loads`.
+    /// - the consumption-side counterpart to `topic_config_db_loads`.
     pub fn group_state_db_loads(&self) -> u64 {
         self.group_state.db_loads.load(Ordering::Relaxed)
     }
 
-    /// Snapshot of this service's PLAN §8.4 bus-level counters —
+    /// Snapshot of this service's PLAN §8.4 bus-level counters -
     /// `(publish_msgs_total, publish_bytes_total, consume_msgs_total,
     /// throttled_total)`. Feeds the Zabbix exporter's
     /// `tentaflow_bus_publish_msgs_total`/`bus_publish_bytes_total`/
     /// `bus_consume_msgs_total`/`bus_throttled_total` keys. All `Relaxed`
-    /// loads — approximate under concurrent traffic, which is what a
+    /// loads - approximate under concurrent traffic, which is what a
     /// scrape-interval counter needs, not a linearizable read.
     pub fn bus_metrics_snapshot(&self) -> (u64, u64, u64, u64) {
         (
@@ -4482,7 +4482,7 @@ impl BusService {
     }
 
     /// PLAN-F3 §4.3: total records that failed schema validation across
-    /// every `warn`/`dlq` topic since this service started — the
+    /// every `warn`/`dlq` topic since this service started - the
     /// schema-registry counterpart to `bus_metrics_snapshot`'s
     /// `throttled_total`, kept as its own accessor (not folded into that
     /// tuple) since the Zabbix `tentaflow_bus_*` rollup this repo already
@@ -4512,7 +4512,7 @@ impl BusService {
         self.schema_dlq_write_failures_total.load(Ordering::Relaxed)
     }
 
-    /// Engine hot-path p99 latencies in microseconds — `(append_p99_us,
+    /// Engine hot-path p99 latencies in microseconds - `(append_p99_us,
     /// fsync_p99_us)`. Delegates to the process-wide reservoirs in
     /// `tentaflow_bus::metrics` (PLAN §8.4). A free function rather than a
     /// method: those reservoirs are process-wide, not scoped to any one
@@ -4525,7 +4525,7 @@ impl BusService {
     }
 
     /// Committed offset for one consumer group's (topic, partition)
-    /// subscription — a thin passthrough to `self.offsets` (fjall) so the
+    /// subscription - a thin passthrough to `self.offsets` (fjall) so the
     /// Zabbix exporter's `bus_consumer_lag_max`/`bus_consumer_lag_sum`
     /// computation (PLAN §8.4) never needs to reach into this module's
     /// private fields directly. `0` (earliest) if the group has never
@@ -4544,7 +4544,7 @@ impl BusService {
     /// Re-reads `settings.node_environment` and refreshes the cache
     /// `publish`/`check_environment` consult. Must be
     /// called by whatever calls `sync::runtime::switch_node_environment`
-    /// (tor P's dispatch hook) — this service has no way to observe that
+    /// (tor P's dispatch hook) - this service has no way to observe that
     /// change on its own.
     pub fn invalidate_environment_cache(&self) {
         let fresh = crate::services::environment::get_node_environment(&self.db);
@@ -4559,8 +4559,8 @@ impl BusService {
     /// Fail-closed Z12 environment fencing: a topic stamped with
     /// one environment must never accept traffic from a node currently
     /// declaring a different one (e.g. after `switch_node_environment`
-    /// Test→Prod). Exposed as its own method — not inlined into `publish`
-    /// — so the consumer-side agent's `open_consumer`/`fetch` work can call
+    /// Test→Prod). Exposed as its own method - not inlined into `publish`
+    /// - so the consumer-side agent's `open_consumer`/`fetch` work can call
     /// the exact same check.
     pub fn check_environment(&self, cfg: &topics::TopicConfig) -> Result<(), BusServiceError> {
         let node_env = self.cached_environment();
@@ -4605,7 +4605,7 @@ impl BusService {
 
     /// Removes `topic`'s cached config, if any, so the next `topic_config`
     /// call re-reads SQLite. Called from `update_topic`/`delete_topic`
-    /// — the only two admin paths that change what `bus_topics`
+    /// - the only two admin paths that change what `bus_topics`
     /// holds for an existing topic.
     ///
     /// Removing the entry alone is not enough: a concurrent `topic_config`
@@ -4626,14 +4626,14 @@ impl BusService {
     /// `ensure_topic_incarnation` (every other replica, which learns of the
     /// delete only through the ledger and must not carry the old log, its
     /// leader epoch or its consumer offsets into a re-created topic of the
-    /// same name) — and by the startup sweep of log directories whose topic
+    /// same name) - and by the startup sweep of log directories whose topic
     /// row is gone (`sweep_orphan_topic_dirs`). Callers hold
     /// `topic_incarnation_lock`.
     ///
     /// The log directory is removed LAST and its failure is returned (a
     /// directory that does not exist is not one): a caller about to reuse
     /// the name must not stamp a new incarnation over a log it could not
-    /// remove — on Windows an open file handle is enough to keep it.
+    /// remove - on Windows an open file handle is enough to keep it.
     fn purge_local_topic_state(
         &self,
         org_id: &str,
@@ -4664,7 +4664,7 @@ impl BusService {
         let producer_seq_keys_purged = self.producer_seq.purge_topic(org_id, name)?;
         // A no-op scan (0 rows) when `name` never had any discard markers
         // (i.e. it is not a DLQ topic, or is one nobody ever discarded a
-        // record on) — mirrors `offsets`/`producer_seq` above, which pay
+        // record on) - mirrors `offsets`/`producer_seq` above, which pay
         // the same harmless empty-prefix-scan cost for every non-DLQ topic
         // deleted (M1-R2 review N-5, coordinator decision 2).
         let discarded_keys_purged = self.discarded.purge_topic(org_id, name)?;
@@ -4698,7 +4698,7 @@ impl BusService {
     }
 
     /// Makes sure the local log of `topic` belongs to incarnation
-    /// `topic_generation` before any handle is opened on it from disk —
+    /// `topic_generation` before any handle is opened on it from disk -
     /// every such open goes through `partition_handle`, whichever path asks
     /// (a replication handle for a placement, a local publish, the creator's
     /// own first write).
@@ -4707,11 +4707,11 @@ impl BusService {
     /// topic row and its placements, but not the log: that lives in this
     /// process, not in the database the materializer writes. Without this
     /// check a re-created topic would reopen the deleted incarnation's
-    /// segments — its records, and its persisted leader epoch, which then
-    /// refuses the new incarnation's epoch-1 leader as stale — on a replica
+    /// segments - its records, and its persisted leader epoch, which then
+    /// refuses the new incarnation's epoch-1 leader as stale - on a replica
     /// and on the node that re-creates it alike.
     ///
-    /// Older local incarnation: purged, then the new one is recorded — only
+    /// Older local incarnation: purged, then the new one is recorded - only
     /// once the purge really removed the old log. Newer local incarnation
     /// than asked for: refused, with the cached config dropped, since a
     /// stale cached config is how a caller ends up asking for an old one.
@@ -4728,7 +4728,7 @@ impl BusService {
                 .insert((org_id.to_string(), topic.to_string()), local);
             return Ok(());
         }
-        // No marker and no log: nothing of an older incarnation is here —
+        // No marker and no log: nothing of an older incarnation is here -
         // this is the topic's first open on this node. Only stamped: purging
         // now would take what the current incarnation already keeps outside
         // the log (a consumer group opened before the first write, a dedup
@@ -4788,7 +4788,7 @@ impl BusService {
 
     /// Stored bytes of every partition this topic has on disk, in the unit
     /// the org's counter uses (`partition_stored_bytes`: logical segment
-    /// lengths — the files themselves can be preallocated past them). Read
+    /// lengths - the files themselves can be preallocated past them). Read
     /// from each partition directory that EXISTS rather than from the topic
     /// row, which after a re-creation describes the new incarnation and may
     /// have another partition count; an open handle is read in place, any
@@ -4844,7 +4844,7 @@ impl BusService {
     /// partition)`. Uses `DashMap::entry(..).or_try_insert_with`
     /// instead of a separate `get` + `insert` so two threads racing to
     /// first-open the SAME fresh partition serialize on that entry's shard
-    /// lock rather than both calling `Partition::open` concurrently — the
+    /// lock rather than both calling `Partition::open` concurrently - the
     /// second of which would otherwise fail with `PartitionLocked` purely
     /// from `flock`'s well-known same-process, different-fd contention,
     /// not any real conflict.
@@ -4852,10 +4852,10 @@ impl BusService {
     /// On a cache MISS, first checks `consumer_partitions` (see that
     /// field's doc) for a still-live `Partition` a `ConsumerHandle` is
     /// already holding for this exact key before opening a fresh one from
-    /// disk. Without this, `run_retention_sweep`'s cleanup — which removes
+    /// disk. Without this, `run_retention_sweep`'s cleanup - which removes
     /// a `self.partitions` entry it opened for itself, even when a
     /// consumer grabbed the SAME key while the sweep was in flight and is
-    /// still holding its own live clone — would leave the NEXT caller
+    /// still holding its own live clone - would leave the NEXT caller
     /// racing that consumer's still-held directory flock: a fresh
     /// `Partition::open` on the same directory fails with `PartitionLocked`
     /// (a real, if transient, outage) instead of transparently rejoining
@@ -4898,8 +4898,8 @@ impl BusService {
         };
         // M2 (PLAN-M2 §1e, A9 debt): record this access and, if
         // `partition_handle_lru` is configured, evict idle handles above
-        // the cap. `None` — which is every construction in the tree,
-        // `native_on_enable` included — skips both entirely, leaving M1's
+        // the cap. `None` - which is every construction in the tree,
+        // `native_on_enable` included - skips both entirely, leaving M1's
         // unbounded behavior.
         if let Some(cap) = self.partition_handle_lru {
             self.partition_access.insert(
@@ -4917,7 +4917,7 @@ impl BusService {
     /// to use), a key a live `ConsumerHandle` still references
     /// (`consumer_partitions`), or a key the coordinator currently reports
     /// as `Leader`/`Follower` (an active replication stream, not an idle
-    /// handle — `role()` doubles as the "is this handle idle" oracle here).
+    /// handle - `role()` doubles as the "is this handle idle" oracle here).
     /// Best-effort: a handle this pass cannot safely evict just stays open
     /// past `cap` until a later call finds it evictable.
     fn maybe_evict_lru_partition_handles(&self, cap: usize, keep: &PartitionKey) {
@@ -4962,12 +4962,12 @@ impl BusService {
     }
 
     /// Opens (or returns the already-open) dedup store for `(org, topic)`.
-    /// Uses `DashMap::entry(..).or_try_insert_with` — the same fix
+    /// Uses `DashMap::entry(..).or_try_insert_with` - the same fix
     /// `partition_handle` applies for the identical race: two threads
     /// publishing concurrently to a freshly dedup-enabled topic used to
     /// both call `MmapDedupStore::open` on the same path, and the loser got
     /// `io::ErrorKind::WouldBlock` from the file's advisory lock (a false
-    /// failure — there is no real conflict, just two opens racing the same
+    /// failure - there is no real conflict, just two opens racing the same
     /// first-open) instead of sharing the winner's handle.
     fn dedup_store(
         &self,
@@ -4997,16 +4997,16 @@ impl BusService {
     /// Resolves and caches the effective subject/version, INCLUDING its
     /// compiled validator (see `ResolvedSchema`'s doc: the compiled form
     /// lives in the cache entry itself, so `publish` never compiles
-    /// anything on the hot path — only a cache miss or a stale generation
+    /// anything on the hot path - only a cache miss or a stale generation
     /// pays the recompile cost here), for `subject` (`schema_cache`, keyed
     /// `(org_id, subject)`).
     /// `None` means the subject does not currently resolve to an effective
-    /// schema (missing or version-less; deprecated still resolves —
-    /// `registry::resolve_effective`'s exact contract) — the caller
+    /// schema (missing or version-less; deprecated still resolves -
+    /// `registry::resolve_effective`'s exact contract) - the caller
     /// (`publish`) turns that into a loud `SchemaNotFound`, never a silent
     /// "treat as off". A cache hit is only served when its captured
     /// `generation` still matches `schema_registry::generation()`'s CURRENT
-    /// value — bumped by every local registry write and by the mesh
+    /// value - bumped by every local registry write and by the mesh
     /// materializer applying a replicated one (PLAN-F3 §4.2/R3), so a
     /// publisher on a different node than the one that just registered a
     /// new version still validates against a schema at most one lookup
@@ -5210,12 +5210,12 @@ impl BusService {
 
     /// PLAN-F3 §5.4: derives the sub-schema `subject`/`version` (`None` =
     /// latest) projects to under the STORED field policy for
-    /// `(topic, subject_type, subject_id, direction)` — never a raw
+    /// `(topic, subject_type, subject_id, direction)` - never a raw
     /// `allowed_fields` list from the caller (a structure-enumeration
     /// attack the plan explicitly calls out: a caller with only read-tier
     /// access could otherwise binary-search a schema's shape field by
     /// field). `subject_type`/`subject_id` name the POLICY ROW to project
-    /// against, not the caller's own identity — same two-tier addressing
+    /// against, not the caller's own identity - same two-tier addressing
     /// `bus_field_policies`' primary key already uses, resolved with a
     /// direct point lookup (`repository::bus_field_policy_get`) rather than
     /// `field_policies::resolve`'s actor-based precedence, since the caller
@@ -5300,7 +5300,7 @@ impl BusService {
     /// `topic` (`FetchedRecordMeta::schema_id` is `schema_ref_id`). For a
     /// reader whose read rule hides fields that is the SUB-SCHEMA of the
     /// version the record was written under, derived for the fields the rule
-    /// shows (`derived: true`) — the same id the projection stamped; the full
+    /// shows (`derived: true`) - the same id the projection stamped; the full
     /// pattern is never served to such a reader, and a rule changed since the
     /// record was read answers `SchemaNotFound`. A reader no rule restricts gets
     /// the version whose id the record carries. Same authorization as
@@ -5574,7 +5574,7 @@ impl BusService {
     /// record in a multi-key batch). An explicit `batch.partition` still
     /// forces the whole batch onto one partition (a caller wanting strict
     /// batch-wide ordering asked for exactly that). Otherwise: a keyed
-    /// record hashes via `partition_for_key`; a keyless one round-robins —
+    /// record hashes via `partition_for_key`; a keyless one round-robins -
     /// chosen over "always partition 0" so a topic whose producers never
     /// set a key still spreads load across every partition, which is the
     /// common "just publish events" case.
@@ -5603,7 +5603,7 @@ impl BusService {
     // ---- Admin: topic lifecycle (PLAN §8.2 audit actions) --------------
 
     /// Enforces the org-level `max_topics`/`max_partitions` ceilings (PLAN
-    /// §7.1) before a new topic is persisted — counted from
+    /// §7.1) before a new topic is persisted - counted from
     /// `bus_topics` itself rather than any in-memory cache, since topic
     /// creation is an admin-plane, low-frequency operation (unlike
     /// `publish`'s hot path, which the config cache keeps off SQLite entirely) where a
@@ -5647,7 +5647,7 @@ impl BusService {
     /// `snapshot(org, None).nodes` for `is_local` (the bug a live krytyk
     /// pass on M2 found): `snapshot()`'s `nodes` list is populated ENTIRELY
     /// from existing partition assignments, so a fresh org's empty registry
-    /// can never contain an `is_local` entry to find — every `create_topic`
+    /// can never contain an `is_local` entry to find - every `create_topic`
     /// call silently proposed zero assignments, forever, because the
     /// registry could never bootstrap its own first row.
     ///
@@ -5672,14 +5672,14 @@ impl BusService {
     ///
     /// Residual, accepted limitation: a trusted peer is not necessarily
     /// running THIS TentaBus instance (`trusted_nodes` has no instance
-    /// column — platform-wide pairing, not per-app membership). Padding
+    /// column - platform-wide pairing, not per-app membership). Padding
     /// `replicas`/`isr` with such a node would normally be a problem
     /// (`election::min_isr_required(rf) = floor(rf/2)+1` computed from the
     /// replica set, permanently raising the write quorum), but
     /// `propose_partition_assignments`'s existing best-effort handling
     /// already covers it: a partition whose peer never actually accepts the
     /// proposal just stays usable at RF=1 for that partition (its own doc,
-    /// unchanged by this fix) rather than failing topic creation — the same
+    /// unchanged by this fix) rather than failing topic creation - the same
     /// degraded-but-working outcome this function already produced for
     /// every topic before the FIRST one, now extended to the first one too.
     fn resolve_topic_placement(
@@ -5876,8 +5876,8 @@ impl BusService {
     /// `bus_partition_assignments`, so `publish`'s preflight found no
     /// leader and refused every write with `NotLeader (leader_node_id=None,
     /// leader_epoch=0)`: the metrics rollup failed once a second forever,
-    /// and every DLQ write — a consumer's delivery failure and a schema
-    /// quarantine alike — landed in the non-fatal error branch instead of
+    /// and every DLQ write - a consumer's delivery failure and a schema
+    /// quarantine alike - landed in the non-fatal error branch instead of
     /// the DLQ. Found on a live node 06.09.2026, 450 refusals in five
     /// minutes.
     ///
@@ -5911,7 +5911,7 @@ impl BusService {
         Ok(cfg)
     }
 
-    /// Proposes assignments for every partition of `cfg` that has none —
+    /// Proposes assignments for every partition of `cfg` that has none -
     /// a broker-internal topic's, the partitions `update_topic` added, or
     /// one whose proposal failed earlier.
     ///
@@ -6039,7 +6039,7 @@ impl BusService {
     /// exist and the caller opted in (the `bus_publish` node's
     /// `create_if_missing`, the REST query/CBOR field of the same name, the
     /// addon SDK argument). The topic is created with defaults and audited
-    /// as `bus.topic.autocreate` — never also as `bus.topic.create`, so the
+    /// as `bus.topic.autocreate` - never also as `bus.topic.create`, so the
     /// trail distinguishes a topic a producer conjured from one an operator
     /// deliberately provisioned.
     ///
@@ -6050,10 +6050,10 @@ impl BusService {
     /// the publish fails with `AutocreateDisabled` rather than the plain
     /// `TopicNotFound` it would otherwise have got.
     ///
-    /// Reserved `__`-prefixed topics never come through here — they are
+    /// Reserved `__`-prefixed topics never come through here - they are
     /// broker infrastructure created by `ensure_internal_topic`, and
     /// `topics::create_topic`'s user-name validation would reject them
-    /// anyway — so this gate can never stop a DLQ or `__bus.metrics` write.
+    /// anyway - so this gate can never stop a DLQ or `__bus.metrics` write.
     pub fn autocreate_topic(
         &self,
         ctx: &BusCallContext,
@@ -6077,7 +6077,7 @@ impl BusService {
     /// Resolves `bus.autocreate` for `org_id`: the org's own `settings` row
     /// first, then the node-wide one, then `autocreate_default_for` on the
     /// node's declared environment. Read live rather than through
-    /// `cached_environment` — this only ever runs on a publish that already
+    /// `cached_environment` - this only ever runs on a publish that already
     /// missed its topic and is about to pay for a whole topic creation, so
     /// the reads are free by comparison and an operator who just flipped the
     /// setting does not have to restart the engine to see it take effect.
@@ -6086,7 +6086,7 @@ impl BusService {
     /// but does not parse, and a `get_setting` that returns an error, both
     /// refuse here (after a `warn!`) instead of falling through: the levels
     /// below were not written for this org, and the chain ends in
-    /// `autocreate_default_for`, which is on for a Dev node — so treating a
+    /// `autocreate_default_for`, which is on for a Dev node - so treating a
     /// typo or a transient `SQLITE_BUSY` as "no row" could widen a ceiling
     /// an operator had written down. Same fail-closed direction
     /// `services::environment::get_node_environment` takes when it reads an
@@ -6120,7 +6120,7 @@ impl BusService {
     }
 
     /// `(default_replication_factor, node_count)` a topic created right now
-    /// without an explicit `replication_factor` would get — the resolution
+    /// without an explicit `replication_factor` would get - the resolution
     /// `create_topic_audited` applies, exposed so the UI states the real
     /// number instead of guessing it. Without a replication coordinator this
     /// node is the only replica: `(1, 1)`, `TopicConfig::from_options`' own
@@ -6137,13 +6137,13 @@ impl BusService {
     }
 
     /// M2 (PLAN-M2 §1e): replica placement. `replication_factor` defaults
-    /// to `min(3, healthy same-environment nodes)` — PLAN §7.1's own
+    /// to `min(3, healthy same-environment nodes)` - PLAN §7.1's own
     /// intended default, meaningless in M1 (no coordinator, no mesh) and
     /// left at a hard `1` by `topics::TopicConfig::from_options` for that
     /// reason (see that field's doc). This resolves it for real once a
     /// coordinator IS installed, using `ReplicationCoordinator::snapshot`'s
-    /// `ReplicaNodeInfo.reachable`/`environment` — NOT a direct
-    /// `db::repository::list_trusted_node_environments` query — because a
+    /// `ReplicaNodeInfo.reachable`/`environment` - NOT a direct
+    /// `db::repository::list_trusted_node_environments` query - because a
     /// trusted node with no live mesh connection is not "healthy" and must
     /// not inflate the default RF a fresh topic gets placed at.
     ///
@@ -6151,7 +6151,7 @@ impl BusService {
     /// trait is frozen (wave 0) with no `place_topic`/assignment-write
     /// method, and by design (K-M2-4) a `PartitionAssignment` is proposed
     /// straight through `assignment_store()` (`SqliteLedgerAssignmentStore::
-    /// propose`, capture -> ledger -> materializer) — the same ledger path
+    /// propose`, capture -> ledger -> materializer) - the same ledger path
     /// `ReplicationManager` itself uses. `assignment_store` unset (no
     /// coordinator wired yet) skips placement entirely: the topic row is
     /// still created with whatever `replication_factor` it resolved to,
@@ -6174,7 +6174,7 @@ impl BusService {
 
         // Placement (who leads which partition) is resolved and proposed
         // through `resolve_topic_placement`/`propose_partition_assignments`
-        // — see their docs. An empty `local_node_id` (a coordinator that
+        // - see their docs. An empty `local_node_id` (a coordinator that
         // never overrides the trait's default, e.g. a test fake) leaves
         // `opts.replication_factor` exactly as the caller passed it and
         // proposes nothing, same as "no coordinator" would.
@@ -6231,7 +6231,7 @@ impl BusService {
         self.invalidate_topic_config_cache(&ctx.org_id, name);
         // Before anything else can touch the new incarnation: a log this node
         // kept from a deleted one (it replicated it, and learned of the delete
-        // only through the ledger) goes now, not at the first open — by then
+        // only through the ledger) goes now, not at the first open - by then
         // a consumer group or a dedup store of the NEW incarnation may exist,
         // and the purge would take it along.
         self.ensure_topic_incarnation(&ctx.org_id, name, cfg.generation)?;
@@ -6297,7 +6297,7 @@ impl BusService {
             .map_err(|_| deny(BusAction::Admin, name))?;
         // Captured before the update lands so the audit row can report a
         // before->after diff for the durability fields (owner decision B
-        // follow-up, `SUM/tentabus/KRYTYK-M1-R5.md` R5-5) — a failure to
+        // follow-up, `SUM/tentabus/KRYTYK-M1-R5.md` R5-5) - a failure to
         // read the "before" state (e.g. a concurrent delete racing this
         // call) must not block the update itself, it only degrades the
         // audit detail to the "after" value alone.
@@ -6318,7 +6318,7 @@ impl BusService {
         // Every partition needs a leader: without an assignment `publish`'s
         // preflight refuses every write to it (`NotLeader`, no leader
         // known). Added partitions have none yet, and one whose proposal
-        // failed when the topic was made has none either — any settings
+        // failed when the topic was made has none either - any settings
         // change of the topic is the moment to place them all.
         let env = crate::services::environment::get_node_environment(&self.db);
         self.place_unplaced_partitions(&ctx.org_id, &cfg, env);
@@ -6358,10 +6358,10 @@ impl BusService {
 
     /// Deletes the topic's DB row and best-effort removes its on-disk
     /// directory. Every partition handle this service holds for the topic
-    /// — whether still in `self.partitions` or only reachable through a
+    /// - whether still in `self.partitions` or only reachable through a
     /// live `ConsumerHandle` via `consumer_partitions` (see that field's
     /// doc: `run_retention_sweep` can have removed the `self.partitions`
-    /// entry already) — is `detach()`ed before the directory is removed, so
+    /// entry already) - is `detach()`ed before the directory is removed, so
     /// EVERY handle opened before the delete, sweeper-touched or not, gets
     /// a prompt, permanent `BusServiceError::TopicNotFound` from its next
     /// `fetch` instead of racing `remove_dir_all` for a raw ENOENT (the bug
@@ -6371,14 +6371,14 @@ impl BusService {
     ///
     /// Also purges the topic's SCOPE of the fjall-backed consumer-group
     /// state (committed offsets, delivery-attempt counters,
-    /// `producer_seq`) and every `bus_groups` row for it — otherwise a
+    /// `producer_seq`) and every `bus_groups` row for it - otherwise a
     /// later `create_topic` of the SAME name would silently inherit a
     /// stale committed offset (a consumer group "catches up" on a brand
     /// new log without ever seeing its first N records) or have its first
     /// batch rejected as a producer-sequence `Duplicate` from the deleted
     /// topic's previous incarnation.
     ///
-    /// A source topic takes its dead-letter topic (`__dlq.<name>`) with it —
+    /// A source topic takes its dead-letter topic (`__dlq.<name>`) with it -
     /// the messages parked there belong to the deleted topic, and a topic
     /// re-created under the name must not start with them. The DLQ goes
     /// FIRST, while the source still exists, so a failure leaves a delete
@@ -6434,7 +6434,7 @@ impl BusService {
         // before the handles are detached below. SUBTRACTED, not "drop the
         // org's entry": a missing entry reads as zero, so dropping it here
         // would forgive every OTHER topic of this org at the same time.
-        // `0` when the topic's config cannot be read — the deletion still
+        // `0` when the topic's config cannot be read - the deletion still
         // proceeds, the counter just keeps bytes it should have released
         // until the next restart's seed.
         let released_bytes = match self.topic_config(&ctx.org_id, name) {
@@ -6454,7 +6454,7 @@ impl BusService {
         let removed_rules = topics::delete_topic(&self.db, &self.instance_id, &ctx.org_id, name)?;
         // M2 (PLAN-M2 §1e): stop replication and drop this topic's
         // assignments BEFORE detaching local handles/removing the
-        // directory below — a feeder/follower stream still running against
+        // directory below - a feeder/follower stream still running against
         // a directory this call is about to `remove_dir_all` is exactly
         // the ordering bug `delete_topic`'s own module history (N3-P1-1/
         // N-P1-1) already fixed once for local handles; the coordinator
@@ -6463,7 +6463,7 @@ impl BusService {
         // signal (PLAN-M2 §1e's `reassign` doc: `partition: None` already
         // means "every partition of this topic"; an empty replica set is
         // not a real placement, so a coordinator implementation must read
-        // it as "tear down every stream for this topic" — documented here
+        // it as "tear down every stream for this topic" - documented here
         // since `ReplicationCoordinator` has no dedicated "stop" method).
         // Both steps are best-effort: a coordinator/store error must not
         // block the topic delete itself from completing.
@@ -6537,7 +6537,7 @@ impl BusService {
     }
 
     /// Moves `group`'s committed offset on `(topic, partition)` to `offset`,
-    /// forward or backward — the admin "change reading place" action.
+    /// forward or backward - the admin "change reading place" action.
     ///
     /// Leader-only, like every other consumer-offset read and write: a
     /// follower's committed offsets are never read by a consumer, so a reset
@@ -6572,7 +6572,7 @@ impl BusService {
             .authorize(ctx, BusAction::Admin, topic)
             .map_err(|_| deny(BusAction::Admin, topic))?;
         // The topic must still exist, and this org must not have been
-        // `purge_org`'d since — otherwise this would recreate a fjall
+        // `purge_org`'d since - otherwise this would recreate a fjall
         // offset key for data that no longer has a corresponding topic row
         // (an admin re-issuing a stale reset request, or a UI action
         // replayed after the topic/org was already erased).
@@ -6607,7 +6607,7 @@ impl BusService {
         check_leader_role(&coordinator, &ctx.org_id, topic, partition)?;
         // `force_commit`, not `commit`: this is the one legitimate
         // path allowed to move an offset BACKWARD, gated on `bus.admin` and
-        // audited right below — `commit`'s own monotonicity guard exists
+        // audited right below - `commit`'s own monotonicity guard exists
         // specifically to keep every other caller off this move.
         self.offsets
             .force_commit(&ctx.org_id, group, topic, partition, offset, now_ms())?;
@@ -6694,7 +6694,7 @@ impl BusService {
 
     /// `publish`, with the partition of `__dlq.<topic>` a `validation = dlq`
     /// schema violation is quarantined to: `None` spreads them like any
-    /// keyless write, `Some(p)` pins them to `p` — `dlq_retry` passes the
+    /// keyless write, `Some(p)` pins them to `p` - `dlq_retry` passes the
     /// DLQ partition it already leads, so a record its validation rejects
     /// again cannot fail to land for want of another partition's leader.
     ///
@@ -6749,7 +6749,7 @@ impl BusService {
         // `mode=reject`): resolved and validated for the WHOLE batch up
         // front, before partition resolution/dedup/quota, so a rejected
         // batch pays none of that cost and never partially lands. `None`
-        // (the overwhelmingly common case — no policy row for this
+        // (the overwhelmingly common case - no policy row for this
         // topic/actor) costs one indexed point lookup and nothing else.
         //
         // A dead-letter topic is written by the broker (`note_delivery_failure`,
@@ -6893,7 +6893,7 @@ impl BusService {
 
         // SUM/tentabus/PLAN-F3.md §4: schema validation. `off` (the
         // default, and every pre-F3 topic's value) is a single enum
-        // comparison and touches nothing else — P11/P12 structurally
+        // comparison and touches nothing else - P11/P12 structurally
         // unaffected. `warn`/`dlq` resolve the bound subject's compiled
         // validator (cached, invalidated by `schema_registry::generation()`)
         // and check every record's payload against it BEFORE partitioning/
@@ -6953,7 +6953,7 @@ impl BusService {
                 match verdict {
                     Ok(()) => {
                         // Only a record that ran validation AND PASSED gets
-                        // stamped — a `warn`-mode violation stays `0`
+                        // stamped - a `warn`-mode violation stays `0`
                         // (PLAN-F3 §4.6).
                         r.schema_id = resolved.schema_ref_id;
                         kept.push(r);
@@ -7040,7 +7040,7 @@ impl BusService {
         }
 
         // The dedup key is computed by evaluating `cfg.idempotency_key`'s
-        // CEL expression per record (`compute_idempotency_dedup_key`) — a
+        // CEL expression per record (`compute_idempotency_dedup_key`) - a
         // per-record RUNTIME outcome (an absent field, a non-scalar
         // result), not something the WHOLE batch can fail on together the
         // way "every record carries a key" used to. Validated here up
@@ -7048,7 +7048,7 @@ impl BusService {
         // partition group below, for the same reason the old presence
         // check ran here: a batch that fans out across partitions must not
         // partially land before failing on a later record. The computed
-        // key itself is intentionally NOT kept from this pass — it is
+        // key itself is intentionally NOT kept from this pass - it is
         // cheap to recompute (the CEL program is compiled once and cached
         // by `flow_engine::expr`, so this only re-runs the interpreter, not
         // the parser) and keeping it would require threading a second
@@ -7068,8 +7068,8 @@ impl BusService {
         // their assigned partition, preserving relative order within each
         // group, then append/replay-check one engine batch per partition.
         // Resolved BEFORE the quota check below (M2, PLAN-M2 §1e) so a
-        // `preflight` failure — this node not being leader, or not having
-        // enough ISR, for one of the target partitions — is caught and
+        // `preflight` failure - this node not being leader, or not having
+        // enough ISR, for one of the target partitions - is caught and
         // returned WITHOUT having already spent this call's quota tokens;
         // charging quota for a publish that never touches the engine would
         // be a real (if minor) resource leak for a producer that keeps
@@ -7088,7 +7088,7 @@ impl BusService {
 
         // M2 (PLAN-M2 §1e): fail fast, before any append, when this node is
         // not the leader (or lacks enough ISR) for a target partition.
-        // `None` (no coordinator installed — M1, or a build that never
+        // `None` (no coordinator installed - M1, or a build that never
         // calls `set_replication`) skips this entirely: RF=1's publish path
         // is byte-for-byte the M1 path (PLAN-M2 §4.1 A1).
         //
@@ -7120,7 +7120,7 @@ impl BusService {
         // spends this call's rate tokens (the same reasoning that puts
         // `resolve_partitions`/`preflight` ahead of the quota check).
         //
-        // `org_stored_bytes` is a map lookup plus an atomic load — no
+        // `org_stored_bytes` is a map lookup plus an atomic load - no
         // filesystem access on this path at all (see its field doc). The
         // `requested` term is this call's PAYLOAD bytes, a lower bound on
         // the segment bytes the appends below would actually add (batch
@@ -7188,7 +7188,7 @@ impl BusService {
         // calls racing the same key each build their own `seen_this_call`
         // and each read `store.contains` before either has reached its own
         // `store.insert` (still deferred past the append, see the
-        // TWO-PHASE comment below) — both can observe "not seen" and both
+        // TWO-PHASE comment below) - both can observe "not seen" and both
         // append, landing the same key twice. The direction is the safe
         // one for a dedup layer sitting in front of at-least-once delivery
         // (a false negative, never a false positive that drops a unique
@@ -7213,7 +7213,7 @@ impl BusService {
         let mut any_replay = false;
         // Wraps an error observed partway through the loop below in
         // `PartialPublish` whenever an EARLIER partition group in this same
-        // call already landed durably (`acks` non-empty) — a caller must be
+        // call already landed durably (`acks` non-empty) - a caller must be
         // able to tell "nothing happened" from "some of this already
         // happened". Passed through unchanged when `acks` is still
         // empty, so a failure on the very first group keeps its original,
@@ -7236,7 +7236,7 @@ impl BusService {
             // `producer_seq` is keyed by (org, topic, partition,
             // producer_id), so a batch that fans a single producer
             // identity across several partitions gets one independent
-            // check per partition — a caller wanting one shared sequence
+            // check per partition - a caller wanting one shared sequence
             // space must pass an explicit `partition` instead of relying
             // on per-record hashing.
             if let Some(identity) = &batch.producer {
@@ -7267,7 +7267,7 @@ impl BusService {
             // Layer 2: per-record idempotency-key dedup (PLAN §3.1,
             // `dedup.rs` plan B). The dedup key is `cfg.idempotency_key`'s
             // CEL expression evaluated against each record
-            // (`compute_idempotency_dedup_key`, `idempotency-key-cel`) —
+            // (`compute_idempotency_dedup_key`, `idempotency-key-cel`) -
             // already validated to succeed for every record in this batch
             // by the up-front pass above, so a miss here would mean that
             // pass and this one disagree, which is exactly the kind of
@@ -7278,7 +7278,7 @@ impl BusService {
             // store; nothing is written here. A matching key is filtered
             // out of `kept`, but its `insert` is deferred to
             // `pending_keys`, committed only after `append_batch` below
-            // actually succeeds — so a failed/throttled append never
+            // actually succeeds - so a failed/throttled append never
             // poisons the store against a record that never made it into
             // the log (the bug: insert-then-append meant a retry after a
             // transient append failure was rejected as a false-positive
@@ -7339,7 +7339,7 @@ impl BusService {
                     // Provenance boundary: a caller-supplied `tf.*`
                     // header (forged, or a stale copy re-threaded through
                     // an internal DLQ send/retry) is dropped here so it
-                    // never sits next to the broker's own value below —
+                    // never sits next to the broker's own value below -
                     // see `RESERVED_HEADER_PREFIX`'s doc for why this
                     // strips instead of rejecting.
                     if hk.starts_with(RESERVED_HEADER_PREFIX) {
@@ -7347,13 +7347,13 @@ impl BusService {
                     }
                     rec = rec.with_header(hk.clone(), hv.clone());
                 }
-                // Broker-written provenance headers (PLAN §2.3) — the only
+                // Broker-written provenance headers (PLAN §2.3) - the only
                 // `tf.*` values that can ever reach a consumer/UI now that
                 // the loop above strips any caller-supplied copy.
                 rec = rec.with_header("tf.org", ctx.org_id.clone());
                 if let Some(actor) = &ctx.actor {
                     rec = rec.with_header("tf.actor", actor.clone());
-                    // What `tf.actor` names — a key's uid and a user's id
+                    // What `tf.actor` names - a key's uid and a user's id
                     // are both bare strings.
                     rec = rec.with_header("tf.actor_kind", ctx.actor_kind.as_str());
                 }
@@ -7384,7 +7384,7 @@ impl BusService {
             // append_batch` writes this buffer verbatim (the leader path's
             // `patch_base_offset` rewrites 8 header bytes in place and
             // returns the same length), and `Segment::append` advances the
-            // segment's length by exactly the buffer's own length — so this
+            // segment's length by exactly the buffer's own length - so this
             // is the same unit `sealed_segments()`/`active_segment_len()`
             // report and the same unit `run_retention_sweep` subtracts.
             // Read before `wire` is moved into the append.
@@ -7406,7 +7406,7 @@ impl BusService {
 
             // Record the ack IMMEDIATELY once the append is durable, before
             // either the dedup-key commit or the producer-sequence record
-            // below — both of those can still fail, and a caller reading
+            // below - both of those can still fail, and a caller reading
             // `PartialPublish.acked` (or a later `PartialPublish` on a LATER
             // partition group) needs to see every partition that actually
             // has the data on disk, not just the ones where every
@@ -7421,16 +7421,16 @@ impl BusService {
             });
 
             // M2 (PLAN-M2 §1e): block until enough replicas have
-            // acknowledged `next_offset` to satisfy `cfg.acks` — AFTER
+            // acknowledged `next_offset` to satisfy `cfg.acks` - AFTER
             // `acks.push` above, not before, so a timeout here is reported
             // through the exact same `wrap_err`/`PartialPublish` machinery
             // every other mid-loop failure uses: the record for THIS
             // partition group is already in `acked` (it is durably on this
-            // leader's disk — `append_batch` above already returned `Ok`),
+            // leader's disk - `append_batch` above already returned `Ok`),
             // so `AckTimeout` gets wrapped in `PartialPublish` whenever
             // `acks` is non-empty, which by construction it always is at
             // this point (this group's own entry was just pushed). `None`
-            // (no coordinator) skips this entirely — RF=1's publish path
+            // (no coordinator) skips this entirely - RF=1's publish path
             // never blocks here, exactly like M1.
             if let Some(coordinator) = &coordinator {
                 let next_offset = append.base_offset + accepted as u64;
@@ -7461,7 +7461,7 @@ impl BusService {
             }
 
             // Only now, after the append is durable, commit the dedup
-            // keys and the producer sequence — ordering unchanged
+            // keys and the producer sequence - ordering unchanged
             // from before: `record` has always come after a successful
             // append.
             if let Some(store) = &dedup_handle {
@@ -7507,7 +7507,7 @@ impl BusService {
         }
         // M2 (PLAN §8.4): `total_records`/`total_bytes` are this whole
         // call's incoming record count/payload bytes (computed above for
-        // the quota check, before per-group dedup filtering) — only reached
+        // the quota check, before per-group dedup filtering) - only reached
         // once every partition group in this call has already landed
         // durably, so a call that fails partway through (or is rejected by
         // quota, counted separately as `throttled_total` above) does not
@@ -7530,11 +7530,11 @@ impl BusService {
 
     /// Async twin of `publish` (PLAN-M2 §1e's frozen contract). `publish`
     /// itself stays fully synchronous end to end (this file's own module
-    /// doc, BLOCKING section) — including, as of M2, its `await_acks` call,
+    /// doc, BLOCKING section) - including, as of M2, its `await_acks` call,
     /// which blocks on `ReplicationCoordinator::await_acks` (a sync trait
     /// method; the frozen wave-0 contract does not offer an async variant,
     /// so making just that one call non-blocking would still leave the rest
-    /// of `publish` — the engine's own `append_batch` — synchronous too).
+    /// of `publish` - the engine's own `append_batch` - synchronous too).
     /// Rather than fork a second, ~300-line copy of `publish` against the
     /// engine's `append_batch_async` twin (a real duplication-of-truth risk
     /// this codebase explicitly avoids elsewhere, e.g. `commit`/
@@ -7548,7 +7548,7 @@ impl BusService {
     /// directly from an `async fn` would starve it.
     ///
     /// PANICS: like every `block_in_place` call, this requires a
-    /// multi-threaded Tokio runtime — calling it from a current-thread
+    /// multi-threaded Tokio runtime - calling it from a current-thread
     /// runtime panics. Every caller in this repo (`tentaflow/src/main.rs`'s
     /// server) already runs multi-threaded.
     pub async fn publish_async(
@@ -7561,7 +7561,7 @@ impl BusService {
     }
 
     /// Records `msgs`/`bytes` ACCEPTED (post-dedup, durably appended) by one
-    /// `publish` call into `topic`'s rate window — see `RateCounter`'s doc.
+    /// `publish` call into `topic`'s rate window - see `RateCounter`'s doc.
     fn record_publish_rate(&self, org_id: &str, topic: &str, msgs: u64, bytes: u64) {
         let now = now_ms();
         self.publish_rates
@@ -7570,7 +7570,7 @@ impl BusService {
             .record(now, msgs, bytes);
     }
 
-    /// Current publish rate for `(org_id, topic)` — `(msgs_per_sec,
+    /// Current publish rate for `(org_id, topic)` - `(msgs_per_sec,
     /// bytes_per_sec)`, both `0` if the topic has never been published to
     /// (or has been idle for >= 2 seconds; see `RateCounter::rates`'s doc).
     /// `StatsSnapshot`'s per-topic KPI (PLAN §6.2, follow-up toru P task 3).
@@ -7583,7 +7583,7 @@ impl BusService {
     }
 
     /// Read-only partition metadata (earliest/high-watermark offsets, sealed-
-    /// segment bytes/count) with NO consumer session — see `PartitionStats`'
+    /// segment bytes/count) with NO consumer session - see `PartitionStats`'
     /// doc. Requires `BusAction::Consume` on `topic`, same as `peek`.
     pub fn partition_stats(
         &self,
@@ -7597,7 +7597,7 @@ impl BusService {
     }
 
     /// This node's own handle on one partition of `topic`, whatever its
-    /// replication role, for reading the local replica's log directly —
+    /// replication role, for reading the local replica's log directly -
     /// comparing replicas byte for byte needs exactly that, and `peek` is
     /// leader-only. Authorized like `partition_stats`. Opened through
     /// `partition_handle`, so it checks the local log belongs to the topic
@@ -7613,7 +7613,7 @@ impl BusService {
         self.partition_handle(&ctx.org_id, topic, partition, &cfg)
     }
 
-    /// `partition_stats` for every partition of `topic`, authorized once —
+    /// `partition_stats` for every partition of `topic`, authorized once -
     /// `StatsSnapshot` polls this per topic every few seconds.
     pub fn topic_partition_stats(
         &self,
@@ -7643,7 +7643,7 @@ impl BusService {
             high_watermark: reader.high_watermark(),
             log_end_offset: part.log_end_offset(),
             size_bytes: sealed_bytes + active_bytes,
-            // + 1: the active segment itself — always present, never listed
+            // + 1: the active segment itself - always present, never listed
             // by `sealed_segments()`.
             segments: sealed.len() as u32 + 1,
         })
@@ -7653,9 +7653,9 @@ impl BusService {
     /// partition of `topic`, read WITHOUT opening a consumer session: no
     /// `bus_groups` upsert, so the `commit_mode` the group's own program
     /// chose (and `updated_at_ms`) are never touched by a dashboard poll.
-    /// Same checks `open_consumer` runs before its side effects — Consume
+    /// Same checks `open_consumer` runs before its side effects - Consume
     /// authorization (denial audited, windowed), Z12 environment fencing,
-    /// and a replica of every partition — except that the right
+    /// and a replica of every partition - except that the right
     /// asked for is Consume on the TOPIC, not on the group: reading a lag
     /// neither consumes nor commits, so the group-scoped rules (an API key's
     /// `k:` groups belong to that key alone) have nothing to protect here,
@@ -7745,7 +7745,7 @@ impl BusService {
 
     /// How many records wait in DLQ `dlq_topic`, how
     /// many of them arrived at or after `since_ms`, and when the newest one
-    /// arrived — discarded records (`dlq_discard`) excluded everywhere.
+    /// arrived - discarded records (`dlq_discard`) excluded everywhere.
     /// Arrival is `dlq::arrival_ms`, which grows with the offset (records
     /// are appended as they fail), so the "since" boundary is found by a
     /// binary search over offsets: O(log n) single-batch reads, no scan.
@@ -7772,7 +7772,7 @@ impl BusService {
     }
 
     /// Retained, not discarded records of one DLQ partition between
-    /// `earliest` and `high_watermark` — the part of `dlq_recency_on` the
+    /// `earliest` and `high_watermark` - the part of `dlq_recency_on` the
     /// history sampler needs, without any record reads.
     fn dlq_waiting(
         &self,
@@ -7893,7 +7893,7 @@ impl BusService {
     }
 
     /// `(can_read, can_write, can_admin)` of the caller on `topic` per the
-    /// topic ACL — the same `authorize` calls `peek`/`publish`/admin paths
+    /// topic ACL - the same `authorize` calls `peek`/`publish`/admin paths
     /// make, but a plain question: a `false` here is not a denied access
     /// attempt, so it writes no audit row.
     pub fn topic_access(&self, ctx: &BusCallContext, topic: &str) -> (bool, bool, bool) {
@@ -7908,7 +7908,7 @@ impl BusService {
         )
     }
 
-    /// Last computed trend of `(group, topic)` — default (nothing known)
+    /// Last computed trend of `(group, topic)` - default (nothing known)
     /// until the sampler has seen two samples.
     pub fn lag_trend(&self, org_id: &str, group: &str, topic: &str) -> lag_history::LagTrend {
         self.lag_trends
@@ -7952,7 +7952,7 @@ impl BusService {
     }
 
     /// Rebuilds `lag_trends` for every registered subscription from the
-    /// persisted samples — what the sampler thread does once at start, so a
+    /// persisted samples - what the sampler thread does once at start, so a
     /// restart does not blank "rośnie od" until two new samples exist.
     fn refresh_lag_trends(&self) {
         let subscriptions = match crate::db::repository::bus_group_list_all(&self.local_db) {
@@ -7982,7 +7982,7 @@ impl BusService {
     /// `(earliest_offset, high_watermark)` of a partition read WITHOUT
     /// opening it: from the handle when a producer/consumer already holds one
     /// open, otherwise from what is on disk (`partition.meta`'s persisted
-    /// high watermark, the lowest `<base_offset>.log` segment name —
+    /// high watermark, the lowest `<base_offset>.log` segment name -
     /// `tentaflow_bus::segment::log_path`'s naming). Never opens a writer or
     /// creates a directory, so the sampler cannot resurrect a deleted
     /// topic's files or hold a partition lock a producer then trips over.
@@ -7990,7 +7990,7 @@ impl BusService {
     /// The caller re-checks that the topic still exists before recording
     /// (`sample_lag_history`), which is what tells "never written" apart
     /// from "just deleted". `None` when a directory exists without a
-    /// `partition.meta` (not flushed since M2 — the value is unknown) or
+    /// `partition.meta` (not flushed since M2 - the value is unknown) or
     /// the open handle is detached.
     fn passive_partition_offsets(
         &self,
@@ -8042,7 +8042,7 @@ impl BusService {
 
     /// One sampling round at `now_ms`: every registered (group, topic) whose
     /// partitions this node leads, and every source topic with a DLQ, then
-    /// retention pruning and the trend update. Best-effort and logged — a
+    /// retention pruning and the trend update. Best-effort and logged - a
     /// failure here must never affect traffic. Offsets are read passively
     /// (`passive_partition_offsets`); a series with any partition that cannot
     /// be read that way is skipped this round rather than sampled partially.
@@ -8222,12 +8222,12 @@ impl BusService {
 
     /// Resolves the first offset on `(topic, partition)` whose record
     /// timestamp is `>= ts_ms`, using the engine's `PartitionReader::
-    /// fetch_from_timestamp` — `OffsetResetRequest`'s `Timestamp` mode
+    /// fetch_from_timestamp` - `OffsetResetRequest`'s `Timestamp` mode
     /// (PLAN M04, follow-up toru P task 4). Returns `high_watermark` (the
-    /// append point — "nothing at or after `ts_ms`") when no record
+    /// append point - "nothing at or after `ts_ms`") when no record
     /// qualifies, matching Kafka's `OffsetForTimes` "null means latest"
     /// convention rather than erroring. Does NOT move any group's committed
-    /// offset itself — the caller (`dispatch/bus.rs`'s `OffsetReset` handler)
+    /// offset itself - the caller (`dispatch/bus.rs`'s `OffsetReset` handler)
     /// still calls `reset_offset` with the resolved value, exactly as its
     /// `Earliest`/`Latest`/`Explicit` siblings already do.
     pub fn resolve_offset_for_timestamp(
@@ -8276,7 +8276,7 @@ impl BusService {
     ///
     /// Authorization AND Z12 environment fencing are checked for EVERY
     /// requested topic BEFORE any side effect (`bus_groups` upsert,
-    /// partition open) runs for ANY of them — a denial on the third topic
+    /// partition open) runs for ANY of them - a denial on the third topic
     /// in a five-topic request must leave the first two exactly as they
     /// were, not half-open a subscription the caller's `Err` return tells
     /// them never happened.
@@ -8306,7 +8306,7 @@ impl BusService {
         topics::validate_org_id(&ctx.org_id)?;
         // an unvalidated group name is a free-form string that ends
         // up as part of the fjall offset key AND the `bus_groups` PK below
-        // — reusing the topic-name charset closes off path-unsafe or
+        // - reusing the topic-name charset closes off path-unsafe or
         // control-character group names without inventing a second regex.
         validate_group_name(group)?;
 
@@ -8319,17 +8319,17 @@ impl BusService {
         // committing against data `purge_org` had just erased.
         let purge_epoch_before = self.purged_orgs.get(&ctx.org_id).map(|e| *e).unwrap_or(0);
 
-        // Phase 1: validate every topic — authorization, then Z12
-        // environment fencing — with zero side effects. Any failure here
+        // Phase 1: validate every topic - authorization, then Z12
+        // environment fencing - with zero side effects. Any failure here
         // aborts the whole call before phase 2 below has touched anything.
         // Also reads (never writes) each topic's existing `bus_groups` row,
         // if any, both to preserve its `paused` flag in phase 2 below and
         // to know whether this call is about to CREATE a new row (the
         // `max_groups` quota check right after this loop only cares about
-        // NEW rows — a group reconnecting to a topic it already subscribed
+        // NEW rows - a group reconnecting to a topic it already subscribed
         // to must never count against it again).
         // M2 (PLAN-M2 §1e): consumption is leader-only. Read once up front
-        // (not per topic/partition) — a coordinator swap mid-call would be
+        // (not per topic/partition) - a coordinator swap mid-call would be
         // no different from one landing a moment before this call started.
         let coordinator = self.replication();
 
@@ -8339,7 +8339,7 @@ impl BusService {
             Option<crate::db::repository::DbBusGroup>,
         )> = Vec::with_capacity(topics_in.len());
         for topic in topics_in {
-            // group-scoped authorization — see `BusAuthorizer::
+            // group-scoped authorization - see `BusAuthorizer::
             // authorize_group`'s doc for why this is a distinct call from
             // plain `authorize`.
             self.authorizer
@@ -8358,7 +8358,7 @@ impl BusService {
             // just `publish`.
             self.check_environment(&topic_cfg)?;
             // Every partition of this topic must be led by THIS node before
-            // phase 2 opens a single handle — checked here, in phase 1, so
+            // phase 2 opens a single handle - checked here, in phase 1, so
             // a `NotLeader` on the topic's last partition leaves nothing
             // opened for any earlier one, same "validate everything, then
             // touch anything" guarantee this loop already gives
@@ -8383,7 +8383,7 @@ impl BusService {
 
         // Test-only: lets a test land a `purge_org` call deterministically
         // inside the exact window the `purge_epoch_before`/`purge_epoch_after`
-        // re-check below exists to catch — see the field's doc.
+        // re-check below exists to catch - see the field's doc.
         #[cfg(test)]
         if let Some(hook) = self.test_open_consumer_after_phase1.lock().unwrap().take() {
             hook();
@@ -8395,7 +8395,7 @@ impl BusService {
         // bound, PLAN §7.1-style): counted from `bus_groups` itself (the
         // admin plane, like `enforce_topic_resource_quota`), not from any
         // in-memory cache, and only against the rows THIS call is about to
-        // newly create — checked before phase 2 below performs any write.
+        // newly create - checked before phase 2 below performs any write.
         let new_group_rows = checked.iter().filter(|(_, _, row)| row.is_none()).count() as u32;
         if new_group_rows > 0 {
             let current_groups =
@@ -8406,7 +8406,7 @@ impl BusService {
             }
         }
 
-        // Phase 2: every topic passed validation — now perform the actual
+        // Phase 2: every topic passed validation - now perform the actual
         // side effects (`bus_groups` upsert, partition open).
         // Before any per-partition seq is read, so a reset racing this call
         // leaves the handle's generation behind and gets picked up.
@@ -8414,7 +8414,7 @@ impl BusService {
         let mut partitions = Vec::new();
         for (topic, topic_cfg, existing_row) in &checked {
             // register/refresh this group's `bus_groups` row so
-            // group-listing UI reflects real, actively-consuming groups —
+            // group-listing UI reflects real, actively-consuming groups -
             // previously only `pause_group`/`resume_group` ever wrote one.
             // A pre-existing row's `paused` flag is preserved (an admin
             // pause must survive the consumer reconnecting).
@@ -8451,7 +8451,7 @@ impl BusService {
                 // Registered in the side registry (not just held by this
                 // handle) so `delete_topic`/`purge_org` can still reach and
                 // `detach()` it even after `run_retention_sweep` removes
-                // this same key from `self.partitions` — see
+                // this same key from `self.partitions` - see
                 // `consumer_partitions`'s doc.
                 self.register_consumer_partition((ctx.org_id.clone(), topic.clone(), p), &part);
                 partitions.push(ConsumerPartition {
@@ -8475,7 +8475,7 @@ impl BusService {
 
         // Re-check: if the epoch moved since the phase-1 snapshot above,
         // `purge_org` for this org ran somewhere inside this call's window
-        // — reject rather than hand back a handle that could commit/seek
+        // - reject rather than hand back a handle that could commit/seek
         // against data `purge_org` just erased. Side effects phase 2
         // performed for THIS call are undone: every partition this call
         // opened is force-`detach()`ed (the org WAS purged inside this
@@ -8486,7 +8486,7 @@ impl BusService {
         if purge_epoch_after != purge_epoch_before {
             for cp in &partitions {
                 cp.handle.detach();
-                // Also drop it from the shared map, not just detach it —
+                // Also drop it from the shared map, not just detach it -
                 // otherwise a LEGITIMATE `create_topic` + `publish` on this
                 // same (org, topic, partition) after the race would keep
                 // getting handed this same, now-permanently-detached
@@ -8539,7 +8539,7 @@ impl BusService {
 
     /// Stateless, one-shot read of up to `max_records`/`max_bytes` (each
     /// further clamped to `PEEK_MAX_RECORDS`/`PEEK_MAX_BYTES`) starting at
-    /// `from_offset` on one `(topic, partition)` — the read path a message
+    /// `from_offset` on one `(topic, partition)` - the read path a message
     /// browser/DLQ preview UI is meant to use INSTEAD OF `open_consumer` +
     /// `fetch` under a throwaway group name. Unlike a real consumer
     /// session, this creates NO `bus_groups` row, commits NOTHING, and does
@@ -8548,7 +8548,7 @@ impl BusService {
     /// high_watermark` is a normal, non-error result, not something a
     /// caller should retry).
     ///
-    /// Requires `BusAction::Consume` (`bus.read`) on `topic` — reading a
+    /// Requires `BusAction::Consume` (`bus.read`) on `topic` - reading a
     /// record's payload is exactly the access that permission already
     /// governs for a real consumer, so this reuses it rather than adding a
     /// separate action a production `BusAuthorizer` would have to learn
@@ -8561,7 +8561,7 @@ impl BusService {
     /// loop but returns ZERO records (`from_offset == high_watermark`, or
     /// past it after retention moved the floor) writes NO audit row at all
     /// (P3-5 follow-up, `KRYTYK-M1-R3.md`, coordinator decision "Decyzje po
-    /// R3": an empty read of a partition is not a data access) — this is
+    /// R3": an empty read of a partition is not a data access) - this is
     /// what lets a multi-partition `MessagesBrowse`/`DlqList` walk every
     /// partition without an audit row per partition that had nothing to
     /// show, e.g. `count=0` on partitions 1..N while only partition 0 has
@@ -8781,14 +8781,14 @@ impl BusService {
 
     /// `peek` over several offset ranges of one partition at once: every
     /// record whose offset lies in one of `runs` (each `start..end`,
-    /// ascending and disjoint), and nothing between them — the ranges are
+    /// ascending and disjoint), and nothing between them - the ranges are
     /// read directly, so the records between two ranges are never fetched.
     /// Unlike `peek` a range is read to its end (no record count cuts it
     /// short), so a caller bounds the work by the ranges it passes; what
     /// the result HOLDS is bounded by `payload_keep`: each payload is
     /// projected through the reader's field policy and then cut to at most
     /// `payload_keep` bytes (copied, so the fetched batch is freed), one
-    /// record at a time — a DLQ list keeps a preview, "Ponów wszystkie" only
+    /// record at a time - a DLQ list keeps a preview, "Ponów wszystkie" only
     /// the coordinates and headers. Same authorization, replica rule and
     /// audit (one `bus.messages.browse` row for the whole call) as `peek`.
     pub fn peek_runs(
@@ -8979,14 +8979,14 @@ impl BusService {
         source: PublishSource<'_>,
     ) -> Result<(u32, u32), BusServiceError> {
         // Quarantine per record (PLAN-F3 §4.3), NOT an all-or-
-        // nothing batch reject like the field-policy check above —
+        // nothing batch reject like the field-policy check above -
         // this is a data-quality decision, not an authorization
         // one. Reuses the same internal path `note_delivery_failure`
         // sends a consume-time DLQ copy through: a plain nested
         // `self.publish` call to `__dlq.<topic>`, auto-created on
         // first use. Safe against infinite recursion: the DLQ
         // topic's OWN `validation` is `Off` (nothing ever binds a
-        // schema to a broker-internal `__dlq.*` topic — `topics`'
+        // schema to a broker-internal `__dlq.*` topic - `topics`'
         // binding guard rejects that outright), so this
         // schema-validation block is a no-op the moment that nested
         // call re-enters `publish` for the DLQ topic itself.
@@ -8995,7 +8995,7 @@ impl BusService {
         // producer's own: `resolve_check` in `bus_authorizer` maps
         // Produce on `__dlq.<topic>` to Consume on `<topic>`, so a
         // write-only producer's own `ctx` would get
-        // `PermissionDenied` here — and because this whole block
+        // `PermissionDenied` here - and because this whole block
         // runs before the valid records are appended, that would fail
         // the ENTIRE batch, including records that already passed
         // validation. `SYSTEM_ACTOR` is exactly the
@@ -9029,7 +9029,7 @@ impl BusService {
         // `NotLeader (leader_node_id=None)` and the record be lost,
         // so wait (bounded) for the assignments first. A DLQ
         // partition still unassigned after the wait fails the
-        // publish — the caller retries, nothing is dropped. Any
+        // publish - the caller retries, nothing is dropped. Any
         // other DLQ failure (a partition another node leads, too few
         // replicas, ...) keeps the non-fatal drop below, or every
         // batch with an invalid record would fail for good.
@@ -9192,11 +9192,11 @@ impl BusService {
     }
 
     /// Collects the node's current `BusMetricsRollup` (the same struct the
-    /// Zabbix exporter builds — `services::metrics_export::collect_bus_metrics`)
+    /// Zabbix exporter builds - `services::metrics_export::collect_bus_metrics`)
     /// and publishes it as one record on `__bus.metrics`. Called every
     /// `METRICS_ROLLUP_INTERVAL` by `spawn_metrics_rollup_timer`. This is
     /// broker-owned, unattributed traffic (no human/addon caller triggered
-    /// it), so it publishes under `SYSTEM_ACTOR` — see that const's doc in
+    /// it), so it publishes under `SYSTEM_ACTOR` - see that const's doc in
     /// `services::bus_authorizer` for why this cannot be spoofed from any
     /// external input path. Best-effort: any failure is logged and
     /// swallowed rather than propagated, since this must never take down
@@ -9220,13 +9220,13 @@ impl BusService {
             return;
         }
         // MUST be the single-instance entry point, never `collect_bus_metrics`.
-        // That one returns `Vec<(BusInstanceId, BusMetricsRollup)>` — every
-        // RUNNING instance — and `serde_json::to_vec` is generic over
+        // That one returns `Vec<(BusInstanceId, BusMetricsRollup)>` - every
+        // RUNNING instance - and `serde_json::to_vec` is generic over
         // `Serialize`, so passing it here compiles cleanly while silently
         // publishing every OTHER instance's rollup onto this engine's own
         // `__bus.metrics` topic, once a second, and changing the record's
         // wire shape from an object to an array. Plan §3.7: `__bus.metrics`
-        // stays per-instance — each engine publishes only its own snapshot.
+        // stays per-instance - each engine publishes only its own snapshot.
         let rollup = crate::services::metrics_export::collect_instance_bus_metrics(&self.db, self);
         let payload = match serde_json::to_vec(&rollup) {
             Ok(b) => b,
@@ -9356,7 +9356,7 @@ impl BusService {
                 topic: topic.to_string(),
             });
         }
-        // this call can advance GROUP's committed offset on TOPIC —
+        // this call can advance GROUP's committed offset on TOPIC -
         // exactly the access a caller must not get without holding consume
         // rights on the source topic for that group. Previously unchecked
         // entirely.
@@ -9382,7 +9382,7 @@ impl BusService {
             now,
         )?;
         // K-M2-5: the running attempts count for THIS offset just changed
-        // locally (`record_delivery_attempt` above) — replicate it via the
+        // locally (`record_delivery_attempt` above) - replicate it via the
         // same `note_offset_commit`/`ReplOffsets` path a real commit uses,
         // carrying the OFFSET that failed (not yet advanced) alongside the
         // new attempts count, so a follower promoted mid-retry-storm
@@ -9497,7 +9497,7 @@ impl BusService {
         );
 
         // only advance the committed offset when `offset` IS the
-        // group's current committed offset — advancing unconditionally
+        // group's current committed offset - advancing unconditionally
         // (the old behavior) would silently skip every offset between the
         // true committed offset and this one without a DLQ entry for any
         // of them, if an earlier record in the same batch had already
@@ -9520,7 +9520,7 @@ impl BusService {
     }
 
     /// The record of `topic`/`partition` at `offset` exactly as the log holds
-    /// it — no field-policy projection, no authorization: for the internal
+    /// it - no field-policy projection, no authorization: for the internal
     /// callers that have authorized already (`note_delivery_failure`). `None`
     /// when the log has no such record any more.
     fn raw_record(
@@ -9570,14 +9570,14 @@ impl BusService {
     ///
     /// What the republish is: a NEW record appended at the end of the
     /// source topic (a new offset, after everything written since) so EVERY
-    /// consumer group of the topic receives it — also the ones that
-    /// processed the original — and a consumer that fails it again counts
+    /// consumer group of the topic receives it - also the ones that
+    /// processed the original - and a consumer that fails it again counts
     /// its attempts from zero. It lands on the partition its key hashes to,
-    /// or — keyless — on the partition the original came from, so every
+    /// or - keyless - on the partition the original came from, so every
     /// attempt at republishing one record targets the same partition. A
     /// record rejected at write time goes through the topic's validation
     /// again and, still invalid, lands in the DLQ again as a new record
-    /// (`PublishResult` then accepts nothing — `dlq_republished`).
+    /// (`PublishResult` then accepts nothing - `dlq_republished`).
     ///
     /// Leader-only, like every other change of a partition's state: the
     /// handled marker belongs to the DLQ partition, whose leader replicates
@@ -9594,7 +9594,7 @@ impl BusService {
     /// as a duplicate of the original (still inside the dedup window) is
     /// refused with `DlqRetryDeduplicated` and the record stays listed:
     /// that rule is the topic owner's promise that one key is delivered
-    /// once per window, and a retry is not exempt from it — it can be
+    /// once per window, and a retry is not exempt from it - it can be
     /// retried once the window has passed. A republish the validation
     /// rejects again goes to this same DLQ partition (`publish_routed`), and
     /// if that copy cannot be written the retry is refused with
@@ -9602,9 +9602,9 @@ impl BusService {
     ///
     /// Exactly-once against a failure in the middle: the republish carries
     /// the record's own producer identity (`dlq::retry_producer_id`), so a
-    /// second republish of a record whose first one reached the log — a
+    /// second republish of a record whose first one reached the log - a
     /// crash, or a failed marker write, between the append and the marker
-    /// below — is answered `Duplicate` by the source partition instead of
+    /// below - is answered `Duplicate` by the source partition instead of
     /// appended again, and only the marker is written then. The marker
     /// itself follows the republish (a failed republish leaves the record
     /// listed, never lost); a record already handled, or one another retry
@@ -9747,16 +9747,16 @@ impl BusService {
         Ok(result)
     }
 
-    /// Marks a DLQ record as handled (PLAN §3.3 "Odrzuć") — M1-R2 review
+    /// Marks a DLQ record as handled (PLAN §3.3 "Odrzuć") - M1-R2 review
     /// N-5, coordinator decision 2.
     ///
-    /// This STILL does not delete or tombstone anything in the log itself —
+    /// This STILL does not delete or tombstone anything in the log itself -
     /// M1's log engine has no per-record delete at all (that is the M5
     /// compaction engine's job), and the record's bytes remain physically
     /// present in the DLQ topic's log until normal retention (default 30
     /// days, `dlq_topic_options`) removes the whole segment holding them.
     /// Discarding writes a durable marker (`dlq::DiscardStore`) that every
-    /// caller-facing DLQ surface honors — `dlq_list`'s dispatch-layer
+    /// caller-facing DLQ surface honors - `dlq_list`'s dispatch-layer
     /// wrapper filters a discarded offset out of what it returns,
     /// `dlq_retry_all` and `dlq_retry` skip it, and `dlq_depth` (the
     /// `StatsSnapshot` KPI) no longer counts it. Leader-only, like
@@ -9780,7 +9780,7 @@ impl BusService {
         }
         check_leader_role(&self.replication(), &ctx.org_id, dlq_topic, partition)?;
         // Refused like a second retry: a record already retried or discarded
-        // — or being republished right now — is not discarded (and audited)
+        // - or being republished right now - is not discarded (and audited)
         // a second time.
         let handled = || BusServiceError::DlqRecordHandled {
             topic: dlq_topic.to_string(),
@@ -9904,7 +9904,7 @@ impl BusService {
     /// already lazily pruned (`DiscardStore::discarded_offsets`'s doc). The
     /// dispatch layer's `DlqList`/`peek_topic` wrapper and `dlq_retry_all`
     /// both call this to filter a discarded record out of what they
-    /// return/act on — `peek` itself stays pure (no discard-awareness), so
+    /// return/act on - `peek` itself stays pure (no discard-awareness), so
     /// every OTHER caller of `peek` (`MessagesBrowse`, which never reads a
     /// DLQ topic through this path) is unaffected.
     pub fn dlq_discarded_offsets(
@@ -9987,7 +9987,7 @@ impl BusService {
     ///
     /// The flag lives in THIS node's `tentabus.db`, and `fetch` runs on each
     /// partition's leader. So the call is refused with `NotLeader` unless
-    /// this node leads EVERY partition of the topic — a flag written
+    /// this node leads EVERY partition of the topic - a flag written
     /// anywhere else would be accepted and then ignored by the node actually
     /// serving the group. The row is sent to the replicas
     /// (`note_group_rows_changed`, `ReplOffsets::groups`), so a replica
@@ -10027,7 +10027,7 @@ impl BusService {
         )?;
         // Invalidate rather than update-in-place: simpler to reason about
         // (one code path, "next read reloads"), and this is an admin-plane
-        // call, not `fetch`'s hot path — the one extra SQLite read on the
+        // call, not `fetch`'s hot path - the one extra SQLite read on the
         // very next `fetch` is a non-issue.
         self.group_state.invalidate(&ctx.org_id, group, topic);
         if let Some(coordinator) = coordinator {
@@ -10080,14 +10080,14 @@ impl BusService {
     // ---- Retention (PLAN §2.5) --------------------------------------------
 
     /// `org_id`'s compliance retention floor for bus topics, in
-    /// milliseconds — `retention::sweep_partition`'s `min_retention_ms`.
+    /// milliseconds - `retention::sweep_partition`'s `min_retention_ms`.
     /// `0` means "no floor": the topic's own `retention_ms` stands alone.
     ///
     /// The floor is the policy's `retention_days`, not its `minimum_days`.
     /// `retention_days` is the term the policy actually promises for the
     /// scope (the same field `events::retention` and `agents::
     /// retention_purge` sweep their own scopes on); `minimum_days` is a
-    /// bound on the POLICY — how far an admin may lower `retention_days` —
+    /// bound on the POLICY - how far an admin may lower `retention_days` -
     /// enforced by the table's own `CHECK(retention_days >= minimum_days)`,
     /// not a second retention term. Reading it as the floor would silently
     /// discard most of the promise (`general_default` is 365 days with
@@ -10097,7 +10097,7 @@ impl BusService {
     /// the whole fleet until the migration that adds `bus_topic` to
     /// `compliance_retention_policies.scope_kind`'s CHECK lands, so it is
     /// logged at debug rather than warning a sweeper thread's worth of
-    /// noise every interval. The fallback is the safe direction anyway —
+    /// noise every interval. The fallback is the safe direction anyway -
     /// a floor of `0` leaves each topic's own configured retention
     /// authoritative, exactly what this sweep did before the floor existed;
     /// compliance can only ever RAISE a topic's window, never shorten it.
@@ -10125,18 +10125,18 @@ impl BusService {
 
     /// System-wide retention sweep (PLAN §2.5):
     /// iterates every org and every one of its topics/partitions itself and
-    /// takes no `BusCallContext`/authorization — the ORIGINAL shape of this
+    /// takes no `BusCallContext`/authorization - the ORIGINAL shape of this
     /// method (per-topic, `bus.admin`-gated) put a periodic sweeper thread
     /// in the position of having to forge a synthetic admin actor just to
     /// call it, which is the wrong shape for something that is fundamentally
     /// a system/maintenance operation, not a caller-initiated one. Meant to
     /// be invoked ONLY by `bus::init`'s background sweeper thread (or
     /// directly by an operator tool that already runs with full system
-    /// privileges) — never by a per-request caller.
+    /// privileges) - never by a per-request caller.
     ///
     /// `min_retention_ms` (the compliance floor `sweep_partition` takes) is
     /// resolved PER ORG from that org's `RetentionScopeKind::BusTopic`
-    /// policy — one lookup per org per sweep, not per partition — so a
+    /// policy - one lookup per org per sweep, not per partition - so a
     /// compliance term always wins when it is longer than the topic's own
     /// `retention_ms`. An org with no such policy sweeps with a floor of
     /// `0`, i.e. on its topics' own configured retention alone; see
@@ -10145,7 +10145,7 @@ impl BusService {
     ///
     /// Best-effort: a failure reading one org's topics, or opening/sweeping
     /// one partition, is logged and skipped rather than aborting the whole
-    /// sweep — one corrupt row or locked partition must not stop every
+    /// sweep - one corrupt row or locked partition must not stop every
     /// other org/topic from being swept.
     pub fn run_retention_sweep(&self) -> RetentionReport {
         let mut report = RetentionReport::default();
@@ -10159,7 +10159,7 @@ impl BusService {
         let now = now_ms();
         // Partition handles this sweep itself opens (i.e. were NOT already
         // present in `self.partitions` before this call) are closed again
-        // once the sweep is done — see the module doc's "PARTITION HANDLE
+        // once the sweep is done - see the module doc's "PARTITION HANDLE
         // LIFETIME" note. Without this, a periodic system-wide sweep would
         // permanently accumulate one writer thread and one directory flock
         // per partition it ever touched, whether or not anything is
@@ -10170,7 +10170,7 @@ impl BusService {
             // always be a value this service itself once wrote via a
             // validated `ctx.org_id`, but a sweep iterates EVERY org in the
             // database, including rows this service never touched (a
-            // different subsystem, a hand-edited row) — skip rather than
+            // different subsystem, a hand-edited row) - skip rather than
             // let an invalid value reach `bus_dir.join` deeper in this
             // loop.
             if let Err(e) = topics::validate_org_id(org_id) {
@@ -10202,7 +10202,7 @@ impl BusService {
             // this org's storage counter, or an org that publishes and
             // expires at a steady rate would drift up to its ceiling and
             // stay there forever. `RetentionOutcome::deleted_bytes` sums the
-            // unlinked segments' `SealedSegmentInfo::len` — the same unit
+            // unlinked segments' `SealedSegmentInfo::len` - the same unit
             // `publish` credits (`bus/retention.rs`'s `sweep_partition`), so
             // this subtracts exactly what was added. Accumulated per org and
             // applied once, rather than per partition, so the counter is
@@ -10253,14 +10253,14 @@ impl BusService {
         }
         // Close every handle this sweep opened for itself (dropping the
         // last `Partition` clone stops its writer thread and releases its
-        // directory flock — see the engine's `Drop for PartitionInner`).
+        // directory flock - see the engine's `Drop for PartitionInner`).
         // A handle that was ALREADY open before this sweep (a live
         // producer/consumer) is left untouched.
         for key in opened_by_this_sweep {
             self.partitions.remove(&key);
         }
         // One summary row per sweep, only when something was actually
-        // deleted — never per topic or per segment, so a
+        // deleted - never per topic or per segment, so a
         // no-op sweep (the common case on a quiet system) never touches
         // `audit_log` at all.
         if report.deleted_segments > 0 {
@@ -10291,17 +10291,17 @@ impl BusService {
     /// counters), `bus_topics`/`bus_groups` rows, every fjall key under
     /// `_meta` scoped to this org (offsets, delivery attempts, producer
     /// sequences), and finally the org's whole on-disk directory
-    /// (`<bus_dir>/<org_id>/`). System API — no `BusCallContext`/
+    /// (`<bus_dir>/<org_id>/`). System API - no `BusCallContext`/
     /// authorization, like `run_retention_sweep`: this is meant to be called
     /// by a hard-delete/compliance-erasure flow that already runs with full
     /// system privileges, not by a per-request caller.
     ///
     /// Called by `services::org::repo::delete_organization` for every
     /// `running_instances()` entry right after its `status = 'deleted'`
-    /// flip commits (`C2-purge-org-no-caller`) — see this file's module doc.
+    /// flip commits (`C2-purge-org-no-caller`) - see this file's module doc.
     ///
     /// Best-effort on the on-disk removal (`dir_removed = false` if the
-    /// directory did not exist or could not be removed) — the DB rows and
+    /// directory did not exist or could not be removed) - the DB rows and
     /// fjall keys are the parts a caller can act on if this needs a retry;
     /// a missing directory is not itself a failure (an org that never wrote
     /// any bus data has none).
@@ -10324,7 +10324,7 @@ impl BusService {
 
         // M2 (PLAN-M2 §1e): stop replication for every one of this org's
         // topics BEFORE detaching local handles/removing the directory
-        // below — same ordering rule as `delete_topic`'s own coordinator
+        // below - same ordering rule as `delete_topic`'s own coordinator
         // call, applied per topic since `reassign` addresses one topic at
         // a time. Best-effort: listing topics (or a single `reassign`
         // call) failing must not block the purge itself.
@@ -10366,7 +10366,7 @@ impl BusService {
         // Drop cached in-process state FIRST so nothing under this process
         // still holds an open file descriptor/mmap into the directory this
         // is about to remove. Every partition handle for this org is
-        // `detach()`ed before it is dropped from the map — a live
+        // `detach()`ed before it is dropped from the map - a live
         // `ConsumerHandle`/producer that already cloned one of these
         // (Arc-backed) gets a prompt `BusError::PartitionDetached` on its
         // next read/write instead of racing the `remove_dir_all` below for
@@ -10381,7 +10381,7 @@ impl BusService {
         });
         // Reaches partitions a live `ConsumerHandle` is holding that
         // `run_retention_sweep` had already removed from `self.partitions`
-        // above BEFORE this purge ran — without this, that handle's clone
+        // above BEFORE this purge ran - without this, that handle's clone
         // would survive untouched (see `consumer_partitions`'s doc) and, in
         // `AtMostOnce` mode, `fetch` would keep committing offsets for an
         // org this call just erased everywhere else.
@@ -10404,17 +10404,17 @@ impl BusService {
             crate::db::repository::bus_topics_delete_by_org(&self.db, &self.instance_id, org_id)?
                 as u32;
         // The persisted quota row too (migration v154), not just the
-        // in-memory buckets `remove_org` above dropped — otherwise the next
+        // in-memory buckets `remove_org` above dropped - otherwise the next
         // restart would replay a purged org's ceiling straight back into the
         // manager.
         crate::db::repository::bus_quota_delete_by_org(&self.db, &self.instance_id, org_id)?;
         let groups_deleted =
             crate::db::repository::bus_groups_delete_by_org(&self.local_db, org_id)? as u32;
-        // The history names the org's groups and topics — erased with them.
+        // The history names the org's groups and topics - erased with them.
         lag_history::delete_org(&self.local_db, org_id)?;
         self.lag_trends.retain(|(org, _, _), _| org != org_id);
         // Review finding #9: the DB rows themselves (admin schema text,
-        // `created_by` attribution) used to survive a purge — `bus_field_
+        // `created_by` attribution) used to survive a purge - `bus_field_
         // policies` had the exact same gap (no delete-by-org function
         // existed at all before this fix); both are fixed the same way,
         // next to each other, best-effort like every other row-count in
@@ -10432,7 +10432,7 @@ impl BusService {
         )? as u32;
         // Review finding #4: the in-memory schema caches used to be cleared
         // BEFORE the DB rows above were deleted (next to `topic_config_cache`
-        // near the top of this function) — a `publish`/`schema_derived_get`
+        // near the top of this function) - a `publish`/`schema_derived_get`
         // call racing the purge could repopulate `schema_cache`/
         // `derived_schema_cache` from the still-present rows in that window
         // and never see it invalidated again (no later registry write ever
@@ -10506,7 +10506,7 @@ impl Drop for BusService {
     /// Last-resort flush: a process shutdown that never called
     /// `shutdown` (or an `init`-less `BusService::new` used
     /// directly, as every test does) would otherwise lose whatever
-    /// `AuditWindows` was still holding suppressed at exit — the same
+    /// `AuditWindows` was still holding suppressed at exit - the same
     /// "no occurrence is ever permanently lost" guarantee the windowing
     /// scheme promises, just triggered by the service going away instead
     /// of an explicit stop or the periodic timer.
@@ -10526,11 +10526,11 @@ impl replication::glue::PartitionProvider for BusService {
     }
 
     /// Reuses the exact same cached/LRU-tracked handle `publish`/
-    /// `open_consumer` open — a replication feeder/follower is not a
+    /// `open_consumer` open - a replication feeder/follower is not a
     /// separate handle class from a producer/consumer's own (module doc's
     /// PARTITION HANDLE LIFETIME section, extended by M2's LRU: see
     /// `partition_handle`'s doc). Errors are collapsed to `ReplError::
-    /// Internal` — `PartitionProvider`'s error surface is deliberately
+    /// Internal` - `PartitionProvider`'s error surface is deliberately
     /// narrower than `BusServiceError` (mirrors `ReplError`'s own doc), and
     /// none of its current callers (`GlueLeaderFactory`/`GlueFollowerFactory
     /// ::spawn`) branch on WHICH `BusServiceError` variant failed, only on
@@ -10565,7 +10565,7 @@ impl replication::glue::PartitionProvider for BusService {
     }
 
     /// The SAME fjall-backed stores `publish`/`ConsumerHandle::commit`/
-    /// `note_delivery_failure` already use — a follower stream applying
+    /// `note_delivery_failure` already use - a follower stream applying
     /// `ReplOffsets`/a `Batch.producer` mark writes into the exact keyspace
     /// a local consumer/producer on THIS node would, so a promotion from
     /// follower to leader sees continuous state, not a second copy.
@@ -10603,13 +10603,13 @@ impl replication::glue::PartitionProvider for BusService {
 
     /// K-M2-6 (`ReplBatchHeader.producer`, PLAN-M2 §1b): unresolved gap
     /// flagged in POSTEP's "fala 2" contract-closure list
-    /// (`ReplProducerMark.base_seq`) — `producer::ProducerSeqStore` only
+    /// (`ReplProducerMark.base_seq`) - `producer::ProducerSeqStore` only
     /// exposes a FORWARD check (`check`/`record`, keyed by producer
     /// identity), never a reverse "which producer identity landed at this
     /// `base_offset`" lookup, so this cannot be answered from the current
     /// store without adding a second index that nothing else in this file
     /// needs. Always `None`: every batch this node leads replicates with no
-    /// producer mark, which — per `ReplProducerMark`'s own doc — degrades
+    /// producer mark, which - per `ReplProducerMark`'s own doc - degrades
     /// only a follower's continuity of PRODUCER FENCING across a failover
     /// (at-least-once delivery and ordering are unaffected either way).
     /// Documented as a real, known gap, not silently wrong.
@@ -10624,7 +10624,7 @@ impl replication::glue::PartitionProvider for BusService {
         None
     }
 
-    /// `None` when the topic is unknown to this node — the caller (`Glue
+    /// `None` when the topic is unknown to this node - the caller (`Glue
     /// LeaderFactory::spawn`) already falls back to `Acks::Quorum` in that
     /// case (its own doc).
     fn topic_acks(&self, org: &str, topic: &str) -> Option<topics::Acks> {
@@ -10643,7 +10643,7 @@ pub struct PurgeReport {
     pub dir_removed: bool,
     /// M2 (PLAN-M2 §1e): `bus_partition_assignments` rows deleted for this
     /// org. `0` whenever no `ReplicationCoordinator`/assignment store was
-    /// ever wired — RF=1's `purge_org` path never had any to delete.
+    /// ever wired - RF=1's `purge_org` path never had any to delete.
     pub assignments_deleted: u32,
     /// Review finding #9: `bus_field_policies` rows deleted for this org.
     pub field_policies_deleted: u32,
@@ -10670,7 +10670,7 @@ struct ConsumerPartition {
     partition: u32,
     reader: tentaflow_bus::PartitionReader,
     /// The FULL `Partition` (writer thread + directory flock), not just
-    /// `reader`'s shared read-only state — see the module doc's PARTITION
+    /// `reader`'s shared read-only state - see the module doc's PARTITION
     /// HANDLE LIFETIME section. Never read directly on `fetch`'s hot path
     /// (that goes through `reader`); this field's only job is to be an
     /// `Arc` clone that outlives whatever `BusService::partitions` does
@@ -10680,12 +10680,12 @@ struct ConsumerPartition {
     /// at `open_consumer` time so `delete_topic`/`purge_org` can `detach()`
     /// it even after the map entry is gone.
     handle: tentaflow_bus::Partition,
-    /// Fetch position and admin-reset bookkeeping — see `ConsumerCursor`.
+    /// Fetch position and admin-reset bookkeeping - see `ConsumerCursor`.
     /// Lock order: the group's commit mutex (`commit_locks`) first, when
     /// both are taken.
     cursor: parking_lot::Mutex<ConsumerCursor>,
     /// Snapshot of the topic's environment (PLAN §4.4 Z12) taken at
-    /// `open_consumer` time, encoded via `environment_to_u8` — compared
+    /// `open_consumer` time, encoded via `environment_to_u8` - compared
     /// against the handle's `node_environment` on every `fetch`.
     environment: u8,
     /// Set once an `OffsetOutOfRange` gap has been audited for this
@@ -10696,12 +10696,12 @@ struct ConsumerPartition {
     /// new occurrence worth auditing again.
     gap_audited: AtomicBool,
     /// `TopicConfig::generation` (the topic incarnation) this partition was
-    /// opened under — compared by `BusService::consumer_is_current`.
+    /// opened under - compared by `BusService::consumer_is_current`.
     topic_generation: u64,
 }
 
 pub struct ConsumerHandle {
-    /// Shared with `BusService::instance_id` — see that field's doc.
+    /// Shared with `BusService::instance_id` - see that field's doc.
     instance_id: String,
     pub org_id: String,
     pub group: String,
@@ -10711,10 +10711,10 @@ pub struct ConsumerHandle {
     /// per call so a backlog on one partition cannot starve the others.
     next_start: std::sync::atomic::AtomicUsize,
     offsets: Arc<groups::GroupOffsetStore>,
-    /// The shared platform database — audit rows, field policies, topic
+    /// The shared platform database - audit rows, field policies, topic
     /// config: everything except `bus_groups`. See `BusService::db`.
     db: DbPool,
-    /// This instance's own `tentabus.db` — backs the paused-group check
+    /// This instance's own `tentabus.db` - backs the paused-group check
     /// (`GroupStateCache::paused`) in `fetch`. See `BusService::local_db`.
     local_db: DbPool,
     /// kept so `fetch`/`commit` can re-authorize when
@@ -10723,38 +10723,38 @@ pub struct ConsumerHandle {
     authorizer: Arc<dyn BusAuthorizer>,
     ctx: BusCallContext,
     /// Last permission-generation this handle successfully authorized
-    /// against — see `BusAuthorizer::generation`'s doc.
+    /// against - see `BusAuthorizer::generation`'s doc.
     generation: AtomicU64,
-    /// Shared with `BusService::node_environment_cache` — a node
+    /// Shared with `BusService::node_environment_cache` - a node
     /// that changes environment mid-session is visible to every open
     /// handle immediately, not just to new `open_consumer` calls.
     node_environment: Arc<AtomicU8>,
-    /// Shared with `BusService::audit_windows`  — so a
+    /// Shared with `BusService::audit_windows`  - so a
     /// `bus.consume.denied` raised here (`revalidate`) is windowed against
     /// the SAME per-(org, kind) counters `BusService::open_consumer`/
     /// `note_delivery_failure` use, not a separate, handle-local count.
     audit_windows: Arc<AuditWindows>,
-    /// Shared with `BusService::group_state` — backs `fetch`'s paused-group
+    /// Shared with `BusService::group_state` - backs `fetch`'s paused-group
     /// check (see `GroupStateCache`'s doc).
     group_state: Arc<GroupStateCache>,
-    /// Shared with `BusService::commit_locks` — see that field's doc.
+    /// Shared with `BusService::commit_locks` - see that field's doc.
     commit_locks: CommitLocks,
-    /// Shared with `BusService::offset_resets` — see `OffsetResets`' doc.
+    /// Shared with `BusService::offset_resets` - see `OffsetResets`' doc.
     offset_resets: Arc<OffsetResets>,
     /// `OffsetResets::generation` this handle last applied to every one of
     /// its partitions.
     reset_generation: AtomicU64,
-    /// Shared with `BusService::purged_orgs` — see that field's doc.
+    /// Shared with `BusService::purged_orgs` - see that field's doc.
     purged_orgs: Arc<DashMap<String, u64>>,
-    /// This handle's org's purge count at `open_consumer` time — compared
+    /// This handle's org's purge count at `open_consumer` time - compared
     /// against `purged_orgs`' live value in `commit`/`seek_to_earliest`.
     purge_epoch: u64,
     /// Shared with `BusService::replication` (`Arc::clone` of the SAME
-    /// `RwLock`, not a snapshot) — see that field's doc for why. Backs
+    /// `RwLock`, not a snapshot) - see that field's doc for why. Backs
     /// `fetch`/`commit`'s `role() == Leader` check (PLAN-M2 §1e:
     /// consumption is leader-only in M2).
     replication: Arc<parking_lot::RwLock<Option<Arc<dyn ReplicationCoordinator>>>>,
-    /// Shared with `BusService::consume_msgs_total` — see that field's doc.
+    /// Shared with `BusService::consume_msgs_total` - see that field's doc.
     consume_msgs_total: Arc<AtomicU64>,
     /// Shared with `BusService::field_hash_keys`: `fetch` hashes with it when
     /// a read rule hashes a field.
@@ -10803,7 +10803,7 @@ impl ConsumerHandle {
         Ok(())
     }
 
-    /// Fail-closed Z12 environment check — mirrors
+    /// Fail-closed Z12 environment check - mirrors
     /// `BusService::check_environment` but works off the snapshot each
     /// `ConsumerPartition` captured at `open_consumer` time, since a
     /// `ConsumerHandle` has no `TopicConfig` of its own to re-read.
@@ -10819,7 +10819,7 @@ impl ConsumerHandle {
     }
 
     /// Refuses to proceed if `self.org_id` was `purge_org`'d after this
-    /// handle was opened (see `BusService::purged_orgs`'s doc) — guards the
+    /// handle was opened (see `BusService::purged_orgs`'s doc) - guards the
     /// two methods (`commit`, `seek_to_earliest`) that write a durable
     /// fjall offset, which would otherwise silently resurrect a key for an
     /// org GDPR/RODO erasure already removed everywhere else. `fetch` does
@@ -10845,7 +10845,7 @@ impl ConsumerHandle {
     }
 
     /// Whether an admin reset happened anywhere since this handle last
-    /// applied resets — one atomic load, the no-reset fast path.
+    /// applied resets - one atomic load, the no-reset fast path.
     fn resets_pending(&self) -> bool {
         self.reset_generation.load(Ordering::Acquire) != self.offset_resets.generation()
     }
@@ -10925,7 +10925,7 @@ impl ConsumerHandle {
     /// which is a synchronous, potentially disk-I/O-bound call, and may
     /// additionally sleep for up to `max_wait_ms` in the long-poll loop
     /// below. A caller on a Tokio (or any async) executor MUST run this
-    /// inside `spawn_blocking` — calling it directly from an async fn
+    /// inside `spawn_blocking` - calling it directly from an async fn
     /// blocks that executor thread for the whole wait.
     pub fn fetch(
         &self,
@@ -10948,11 +10948,11 @@ impl ConsumerHandle {
     ) -> Result<FetchedBatch, BusServiceError> {
         self.revalidate()?;
         // M2 (PLAN-M2 §1e): consumption is leader-only. Read once, not per
-        // poll iteration below — a coordinator that flips mid-long-poll is
+        // poll iteration below - a coordinator that flips mid-long-poll is
         // no different from one that flips a moment before this call.
         let coordinator = self.replication.read().clone();
         // a paused group must not silently keep returning empty
-        // batches forever (indistinguishable from "caught up") — an
+        // batches forever (indistinguishable from "caught up") - an
         // explicit error lets a poll loop tell the two apart. Checked once
         // per distinct topic, up front, so a paused subscription never
         // touches the engine at all.
@@ -11009,7 +11009,7 @@ impl ConsumerHandle {
                         latest,
                     }) => {
                         // audited once per occurrence, not once per
-                        // fetch — `seek_to_earliest` clears the flag so a
+                        // fetch - `seek_to_earliest` clears the flag so a
                         // LATER gap (another retention pass) is still
                         // reported.
                         if !cp.gap_audited.swap(true, Ordering::AcqRel) {
@@ -11064,7 +11064,7 @@ impl ConsumerHandle {
                             timestamp_ms: view.header().base_timestamp_ms + rv.ts_delta_ms as i64,
                             key: rv.key.clone(),
                             // Cheap `Bytes` clones, not a UTF-8 decode +
-                            // allocation per header — see
+                            // allocation per header - see
                             // `FetchedRecordMeta::headers`'s doc.
                             headers: rv.headers.iter().cloned().collect(),
                             payload: rv.payload.clone(),
@@ -11086,12 +11086,12 @@ impl ConsumerHandle {
                     self.consume_msgs_total
                         .fetch_add(records.len() as u64, Ordering::Relaxed);
                     // Field policy read projection (SUM/tentabus/POLITYKI-POL.md),
-                    // keyed per-record by ITS OWN topic — a single consumer can
+                    // keyed per-record by ITS OWN topic - a single consumer can
                     // subscribe to more than one topic. Resolved once per
                     // distinct topic in this batch, not once per record, since a
                     // batch can hold many records from the same partition. The
                     // topic's `content_type` is only looked up when a policy
-                    // actually exists — the common no-policy case pays for the
+                    // actually exists - the common no-policy case pays for the
                     // policy lookup alone.
                     let mut projections: std::collections::HashMap<String, Option<ReadProjection>> =
                         std::collections::HashMap::new();
@@ -11134,7 +11134,7 @@ impl ConsumerHandle {
             // no notification hook exists on `PartitionReader`/
             // `Partition` to wake this loop when new data lands (the
             // engine's own writer path uses an internal `oneshot` per
-            // append, not a broadcast a reader could subscribe to) — a
+            // append, not a broadcast a reader could subscribe to) - a
             // bounded poll sleep is the only option available without
             // engine changes (out of this file's ownership).
             std::thread::sleep(Duration::from_millis(max_wait_ms.clamp(1, 5) as u64));
@@ -11148,13 +11148,13 @@ impl ConsumerHandle {
     /// records.
     ///
     /// every `(topic, partition)` is validated BEFORE any fjall
-    /// write — an entry outside this handle's subscription set, an offset
+    /// write - an entry outside this handle's subscription set, an offset
     /// behind what is already committed, or an environment that no longer
     /// matches this node aborts the WHOLE call with nothing persisted,
     /// rather than partially committing the earlier entries in `offsets`
     /// and silently skipping the bad one. Concurrent `commit` calls for the
-    /// SAME (org, group) — from two independent handles, or two threads
-    /// sharing this one — are serialized on `commit_locks` for exactly
+    /// SAME (org, group) - from two independent handles, or two threads
+    /// sharing this one - are serialized on `commit_locks` for exactly
     /// this reason: without it, a second call's validation loop could read
     /// a `committed_offset` that a first call's write loop is
     /// concurrently about to move past, and the two writes could interleave
@@ -11163,7 +11163,7 @@ impl ConsumerHandle {
     /// Admin offset resets (`BusService::reset_offset`): pending resets are
     /// applied first, under the same mutex `reset_offset` writes under, and
     /// an entry that can only acknowledge records fetched BEFORE the latest
-    /// reset of its partition is DROPPED — not written, not an error, and
+    /// reset of its partition is DROPPED - not written, not an error, and
     /// the cursor is not raised by it. Exactly, per partition
     /// (`ConsumerCursor::accepts`):
     /// - an offset below the reset's target is dropped: this handle has
@@ -11174,8 +11174,8 @@ impl ConsumerHandle {
     ///
     /// Everything else is validated and written as usual. Not
     /// distinguishable, hence accepted: a pre-reset acknowledgement at or
-    /// below what the handle has already re-fetched, and — once the replay
-    /// has passed the pre-reset position — any offset above it.
+    /// below what the handle has already re-fetched, and - once the replay
+    /// has passed the pre-reset position - any offset above it.
     pub fn commit(&self, offsets: &[(TopicPartition, u64)]) -> Result<(), BusServiceError> {
         self.revalidate()?;
         // M2 (PLAN-M2 §1e): consumption is leader-only.
@@ -11186,7 +11186,7 @@ impl ConsumerHandle {
         // it: `purge_org` bumps `purged_orgs` and only then goes on to
         // detach/delete everything else, so a check taken before the lock
         // could observe the pre-purge epoch and still win the race to
-        // write below — the mutex does not protect against `purge_org`
+        // write below - the mutex does not protect against `purge_org`
         // itself, but it does guarantee no OTHER `commit` call for this
         // (org, group) can slip a stale epoch read in between this check
         // and the writes further down.
@@ -11246,7 +11246,7 @@ impl ConsumerHandle {
             // at most `ReplOffsets`' coalescing window, never resets. A
             // successful `commit` also means the group has moved past
             // whatever attempts this offset (or the ones behind it) had
-            // accrued — `attempts: 0` here matches the local
+            // accrued - `attempts: 0` here matches the local
             // `clear_attempts_in_range` a plain `commit` already performs
             // (see `GroupOffsetStore::commit`'s doc); `note_delivery_
             // failure`'s own call site (below) is the one that reports a
@@ -11290,7 +11290,7 @@ impl ConsumerHandle {
     /// cursor AND the durable commit forward to `earliest_offset()` for
     /// `(topic, partition)`. This is always a FORWARD move (skipping a gap
     /// retention already created), so it goes through the normal
-    /// monotonic-`commit` path — unlike an admin's downward
+    /// monotonic-`commit` path - unlike an admin's downward
     /// `BusService::reset_offset`, no extra authorization is needed beyond
     /// what opened this handle. Returns the offset it seeked to.
     pub fn seek_to_earliest(&self, topic: &str, partition: u32) -> Result<u64, BusServiceError> {
@@ -11306,7 +11306,7 @@ impl ConsumerHandle {
             })?;
         self.check_environment(cp)?;
         // `earliest_offset()` is an infallible read with no "detached"
-        // signal of its own (see `PartitionReader::is_detached`'s doc) — a
+        // signal of its own (see `PartitionReader::is_detached`'s doc) - a
         // detached partition (topic/org deleted/purged) would otherwise
         // report a stale `0`/last-known value here and this method would
         // happily commit forward against a log that no longer exists,
@@ -11333,10 +11333,10 @@ impl ConsumerHandle {
     }
 
     /// `high_watermark - committed_offset` per subscribed partition (PLAN
-    /// §3.2), read from the durable commit — not the in-memory fetch
+    /// §3.2), read from the durable commit - not the in-memory fetch
     /// cursor, since an uncommitted fetch is still "lag" from the group's
     /// point of view. Revalidates permission and checks Z12 environment
-    /// fencing per partition, same as `fetch`/`commit` — `lag` used to skip
+    /// fencing per partition, same as `fetch`/`commit` - `lag` used to skip
     /// both, so a handle whose permission had already been revoked (or
     /// whose topic environment no longer matches this node) could still be
     /// used to read a topic's lag/high-watermark.
@@ -11380,14 +11380,14 @@ impl ConsumerHandle {
 // `addon::host_functions::bus`, `api::bus_rest`, the flow-engine bus nodes
 // and `services::metrics_export`) was rewired to resolve a specific
 // `BusInstanceId` through the registry instead. `init` is kept only as a
-// thin wrapper around `init_instance` (same registry, same idempotency) —
+// thin wrapper around `init_instance` (same registry, same idempotency) -
 // there is no global/singleton resolution left anywhere in this file.
 
 /// plan-app-platform §7 W4 finding 3: delegates straight to `init_instance`,
 /// which is ALREADY idempotent per `cfg.instance_id` (early-returns the
 /// existing engine, constructs nothing new) and sets `BUS_SERVICE` itself on
 /// every successful call. The earlier version short-circuited on
-/// `BUS_SERVICE` being set AT ALL, ignoring `cfg.instance_id` — so a second
+/// `BUS_SERVICE` being set AT ALL, ignoring `cfg.instance_id` - so a second
 /// `init()` call for a genuinely different instance silently returned the
 /// FIRST instance's engine, and a call made after `stop_instance` cleared
 /// `BUS_SERVICE` (the OnceLock this used to be could never be cleared) kept
@@ -11399,7 +11399,7 @@ pub fn init(cfg: BusInitConfig) -> Result<Arc<BusService>, BusServiceError> {
 
 /// How often the independent audit-flush timer (`spawn_audit_flush_timer`)
 /// wakes up. Deliberately not a `BusInitConfig` field: this is unconditional
-/// node infrastructure, not a tunable — an operator who needs windowed
+/// node infrastructure, not a tunable - an operator who needs windowed
 /// audit rows to appear faster should shrink `AUDIT_WINDOW` instead, which
 /// controls how long an occurrence can be legitimately suppressed in the
 /// first place.
@@ -11408,14 +11408,14 @@ const AUDIT_FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 /// Poll granularity for `interruptible_sleep`. plan-app-platform §7 W6:
 /// `native_on_disable` calls `BusService::shutdown` and
 /// promises the engine's fjall handles (and thus the `_meta` lock file
-/// another process — or a re-`native_on_enable` of the SAME instance —
+/// another process - or a re-`native_on_enable` of the SAME instance -
 /// needs) become free promptly. Before this constant existed, every
 /// background thread below blocked in a single `std::thread::sleep(interval)`
 /// and only checked the shutdown flag once that FULL interval elapsed, so
 /// the retention sweeper alone (interval up to several minutes, see
 /// `native::DEFAULT_RETENTION_INTERVAL`) could keep its `Arc<BusService>`
-/// clone — and therefore the last strong reference keeping the fjall
-/// `Database` (and its lock file) open — alive for that entire interval
+/// clone - and therefore the last strong reference keeping the fjall
+/// `Database` (and its lock file) open - alive for that entire interval
 /// after `stop_instance` had already removed the engine from the registry.
 /// A disable→enable cycle on the same `bus_dir` would then fail with a
 /// fjall "Locked" error for up to that long. Splitting the sleep into short
@@ -11455,7 +11455,7 @@ fn interruptible_sleep(service: &BusService, total: Duration) -> bool {
 /// still gets its tail count written even though nothing configured a
 /// retention sweep at all. Stops within one `SHUTDOWN_POLL_INTERVAL` tick
 /// after `BusService::shutdown` is called (shares that same
-/// shutdown flag — one "ask every background thread to stop" signal, not
+/// shutdown flag - one "ask every background thread to stop" signal, not
 /// one per thread).
 fn spawn_audit_flush_timer(service: Arc<BusService>) {
     std::thread::spawn(move || loop {
@@ -11469,7 +11469,7 @@ fn spawn_audit_flush_timer(service: Arc<BusService>) {
 /// Background thread started by `init` when `BusInitConfig.retention_interval`
 /// is `Some` : on each tick, runs a full
 /// `run_retention_sweep` and then flushes any windowed audit buckets that
-/// have suppressed occurrences waiting (`flush_audit_windows`) — piggy-backing
+/// have suppressed occurrences waiting (`flush_audit_windows`) - piggy-backing
 /// the audit flush on the same timer rather than running a second thread for
 /// it, since both are "occasional system housekeeping", not latency-sensitive.
 /// Stops within one `SHUTDOWN_POLL_INTERVAL` tick after
@@ -11533,7 +11533,7 @@ fn spawn_lag_history_sampler(service: Arc<BusService>) {
 /// it a silent cross-instance hazard: with instances A and B enabled,
 /// disabling B made every caller that had asked about B start reading A.
 /// Every surface now names the instance it means and resolves it through
-/// `instance(&id)` — dispatch (`BusEnvelope.instance_id`), REST
+/// `instance(&id)` - dispatch (`BusEnvelope.instance_id`), REST
 /// (`/v1/bus/instances/{id}/...`), addon host functions (`instance_id` or
 /// `sole_enabled_instance`), the flow nodes and reactor (`ConsumeConfig.
 /// instance_id`) and metrics (one rollup per running instance). Do not
@@ -11542,7 +11542,7 @@ fn spawn_lag_history_sampler(service: Arc<BusService>) {
 /// error the caller must handle rather than a silent pick.
 
 /// Module-level convenience wrapper. Resolves the engine from the caller's
-/// OWN `ctx.instance_id` — it used to resolve `global()`, which answered
+/// OWN `ctx.instance_id` - it used to resolve `global()`, which answered
 /// from "exactly one instance is running" and so could serve a caller that
 /// had named a different instance entirely.
 pub fn publish(
@@ -11652,7 +11652,7 @@ mod tests {
     }
 
     /// Test double: `allow` and `generation` can each be flipped
-    /// mid-session (both `Ordering::SeqCst` for simplicity — tests never
+    /// mid-session (both `Ordering::SeqCst` for simplicity - tests never
     /// contend on them) so a test can open a `ConsumerHandle` while
     /// permission is granted, then revoke it and observe `fetch`/`commit`
     /// react without ever re-calling `open_consumer`.
@@ -11701,7 +11701,7 @@ mod tests {
 
     /// Denies `Consume` on exactly one topic, allows everything else
     /// (including `Admin`, so `create_topic` for the denied topic still
-    /// succeeds) — used to prove `open_consumer`'s phase-1/phase-2 split:
+    /// succeeds) - used to prove `open_consumer`'s phase-1/phase-2 split:
     /// a denial on a LATER topic in a multi-topic request must leave no
     /// trace for the EARLIER ones.
     struct DenyConsumeOnTopicAuthorizer {
@@ -11735,7 +11735,7 @@ mod tests {
     }
 
     /// Denies plain (non-group-scoped) `Consume` on every topic, allows
-    /// everything else — `BusService::peek` authorizes via `authorize`
+    /// everything else - `BusService::peek` authorizes via `authorize`
     /// (there is no group to scope it to), unlike `open_consumer`/
     /// `note_delivery_failure`'s `authorize_group`, so `DenyConsumeOnTopicAuthorizer`
     /// above (which only gates `authorize_group`) cannot exercise `peek`'s
@@ -11768,7 +11768,7 @@ mod tests {
         }
     }
 
-    /// Defaults to `test_instance_id()` (defined right below) — every test
+    /// Defaults to `test_instance_id()` (defined right below) - every test
     /// in this module that builds exactly ONE `BusService` uses this and
     /// never has to think about `instance_id` at all. Tests that build TWO
     /// services (the per-instance isolation tests, below) use `test_ctx_for`
@@ -11781,7 +11781,7 @@ mod tests {
         test_ctx_as(instance_id, org, "tester")
     }
 
-    /// Full control over BOTH `instance_id` and `actor` — needed to build a
+    /// Full control over BOTH `instance_id` and `actor` - needed to build a
     /// context that names one instance while acting as a user only granted
     /// on ANOTHER, the exact shape `two_instances_same_topic_name_are_
     /// isolated` needs to prove authorization isolation (as opposed to just
@@ -11798,7 +11798,7 @@ mod tests {
     }
 
     /// plan-app-platform §7 W4: the instance id most `BusInitConfig` test
-    /// fixtures stamp — a real (non-`LEGACY_SINGLE_INSTANCE`) shape-valid
+    /// fixtures stamp - a real (non-`LEGACY_SINGLE_INSTANCE`) shape-valid
     /// id, distinct from `two_instances_same_topic_name_are_isolated`'s
     /// SECOND instance (`test_instance_id_b`) so isolation actually has two
     /// different instances to isolate between.
@@ -11806,16 +11806,16 @@ mod tests {
         BusInstanceId::parse("tentabus-00000001").expect("valid test instance id")
     }
 
-    /// A second, distinct instance id — only `two_instances_same_topic_name_
+    /// A second, distinct instance id - only `two_instances_same_topic_name_
     /// are_isolated` needs this; every other fixture uses `test_instance_id`.
     fn test_instance_id_b() -> BusInstanceId {
         BusInstanceId::parse("tentabus-00000002").expect("valid test instance id")
     }
 
-    /// A fresh per-instance content database (`bus::db`'s schema — today
+    /// A fresh per-instance content database (`bus::db`'s schema - today
     /// just `bus_groups`), migrated exactly as `bus::native::open_db` opens
     /// one for a real instance. `:memory:`-backed and `DbPool::from_
-    /// connection` (single connection, no read pool) — the same shape
+    /// connection` (single connection, no read pool) - the same shape
     /// `addon::app_db::open_at` would give a real instance, just without
     /// the file on disk.
     fn test_local_db() -> DbPool {
@@ -11825,7 +11825,7 @@ mod tests {
     }
 
     /// Opens a fresh `BusService` in its own `tempfile::TempDir`, which is
-    /// removed when the returned `TempDir` is dropped — callers must keep
+    /// removed when the returned `TempDir` is dropped - callers must keep
     /// it alive (`let (_tmp, svc) = test_service();`) for as long as they
     /// use `svc`, mirroring `producer::tests::temp_db`/`groups::tests::
     /// temp_db`'s shape for the exact same reason (this used to leak a
@@ -11894,7 +11894,7 @@ mod tests {
         let (_tmp, svc) = test_service();
         let org = crate::services::org::DEFAULT_ORG_ID;
 
-        // Topic must not exist yet — this is the lazy-create path.
+        // Topic must not exist yet - this is the lazy-create path.
         assert!(
             topics::get_topic(&svc.db, svc.instance_id(), org, topics::METRICS_TOPIC_NAME)
                 .unwrap()
@@ -11922,7 +11922,7 @@ mod tests {
         let batch = handle.fetch(1024 * 1024, 50).unwrap();
         assert_eq!(batch.records.len(), 1);
 
-        // Payload is the JSON-serialized BusMetricsRollup — assert it round-trips
+        // Payload is the JSON-serialized BusMetricsRollup - assert it round-trips
         // as an object with a couple of the expected fields, without depending
         // on the full 16-field shape (that shape belongs to metrics_export).
         let value: serde_json::Value = serde_json::from_slice(&batch.records[0].payload).unwrap();
@@ -11930,7 +11930,7 @@ mod tests {
         assert!(value.get("topic_count").is_some());
 
         // A second call republishes to the ALREADY-created topic rather than
-        // erroring — the lazy-create path must be idempotent.
+        // erroring - the lazy-create path must be idempotent.
         svc.publish_metrics_rollup();
         let batch2 = handle.fetch(1024 * 1024, 50).unwrap();
         assert_eq!(batch2.records.len(), 1);
@@ -12265,7 +12265,7 @@ mod tests {
         assert!(ok.is_ok());
         // LOAD-ROBUST REFUSAL, not a wider tolerance: the bucket refills 1
         // token per full second, so the next publish is refused whenever
-        // less than one second has passed since the accepted one — but a
+        // less than one second has passed since the accepted one - but a
         // scheduler stall longer than that legitimately refills a token,
         // and an unconditional "second publish must fail" assert turned
         // this test into a load flake (measured 386/2 vs 387/1 splits on a
@@ -12297,7 +12297,7 @@ mod tests {
                     assert!(
                         gap_ms >= 1_000,
                         "publish {attempt} accepted only {gap_ms}ms after the previous \
-                         accepted one — a 1/s bucket cannot refill that fast"
+                         accepted one - a 1/s bucket cannot refill that fast"
                     );
                     last_accepted = std::time::Instant::now();
                 }
@@ -12305,7 +12305,7 @@ mod tests {
         }
         assert!(
             refused,
-            "the 1/s bucket never refused across 4 attempts — each accepted attempt \
+            "the 1/s bucket never refused across 4 attempts - each accepted attempt \
              proved a >=1 s gap, so this is a pathologically stalled host, not a \
              quota bug"
         );
@@ -12313,7 +12313,7 @@ mod tests {
 
     /// PLAN §7.1 `max_bytes`: the storage ceiling admits a publish that fits
     /// and refuses the one that would cross it. Timing-free, unlike the rate
-    /// buckets above — nothing refills a disk. Deleting the check from
+    /// buckets above - nothing refills a disk. Deleting the check from
     /// `publish` makes the `unwrap_err` below panic.
     ///
     /// Also pins the counter's UNIT: a brand-new org is at exactly `0` (the
@@ -12337,13 +12337,13 @@ mod tests {
         assert_eq!(
             svc.org_stored_bytes("org-1"),
             0,
-            "an org that has published nothing stores nothing — creating a topic \
+            "an org that has published nothing stores nothing - creating a topic \
              must not charge it for empty/preallocated files"
         );
 
         // Incompressible on purpose: topics compress with LZ4 by default
         // (`topics.rs::from_options`), and 512 identical bytes shrink to ~200
-        // on disk — which would compare the ceiling against the WRONG unit and
+        // on disk - which would compare the ceiling against the WRONG unit and
         // say nothing about what the counter charges.
         let payload: String = (0..512u32)
             .map(|i| char::from(b'!' + ((i.wrapping_mul(2_654_435_761) >> 24) % 94) as u8))
@@ -12367,7 +12367,7 @@ mod tests {
         assert!(
             one_batch > 0 && one_batch != payload.len() as u64,
             "the counter must charge the SEGMENT bytes the engine wrote (the \
-             encoded batch — framing, and for a compressible payload FEWER \
+             encoded batch - framing, and for a compressible payload FEWER \
              bytes than it), not the 512 payload bytes; got {one_batch}"
         );
 
@@ -12441,7 +12441,7 @@ mod tests {
     ///    `tentaflow_bus::Partition`, never through `publish`, so ONLY the
     ///    seed can account for them.
     /// 2. `run_retention_sweep` debits exactly what it unlinked, in that same
-    ///    unit — the property that keeps a topic with a rolling retention
+    ///    unit - the property that keeps a topic with a rolling retention
     ///    window from driving the counter to zero and silently disabling the
     ///    ceiling.
     ///
@@ -12483,7 +12483,7 @@ mod tests {
 
         // Pre-seal several segments straight through the engine, bypassing
         // the fixed `RollPolicy::default()` `partition_handle` uses in
-        // production — same technique as `retention.rs`'s own tests and
+        // production - same technique as `retention.rs`'s own tests and
         // `run_retention_sweep_deletes_sealed_segments_and_keeps_the_active_one`.
         let part_dir = topics::partition_dir(&bus_dir, "org-1", "seeded.topic", 0);
         let (on_disk_bytes, one_segment_bytes) = {
@@ -12565,7 +12565,7 @@ mod tests {
     }
 
     /// A topic deleted through the ledger by a build before v172 left its
-    /// log directory behind without a row. The next start removes it — and
+    /// log directory behind without a row. The next start removes it - and
     /// only it: a topic whose row exists keeps its log, and a directory that
     /// is not a topic log (no partition, no marker) is not touched.
     #[test]
@@ -12648,9 +12648,9 @@ mod tests {
     }
 
     /// A replica learns of a delete + re-create only through the ledger,
-    /// which never touches its log. Its first open of the new incarnation —
+    /// which never touches its log. Its first open of the new incarnation -
     /// here a placement's replication handle, while the old incarnation's
-    /// handle is still cached from earlier writes — must find the old log,
+    /// handle is still cached from earlier writes - must find the old log,
     /// its offsets and its stored bytes gone; the same incarnation later must
     /// keep what it has written; and a placement of an older incarnation than
     /// the row must be refused.
@@ -12836,7 +12836,7 @@ mod tests {
     /// C4: `BusService::new` replays `bus_org_quotas`, so a quota an
     /// operator configured survives an engine restart instead of silently
     /// reverting to `QuotaConfig::default()`. The restart is simulated the
-    /// way it really happens — a brand-new engine over the SAME platform
+    /// way it really happens - a brand-new engine over the SAME platform
     /// database (a fresh `bus_dir`, since the previous engine's fjall lock
     /// is only released when it is dropped).
     #[test]
@@ -13083,7 +13083,7 @@ mod tests {
             )
             .unwrap();
 
-        // `billing` never subscribed to `labs.other-team` — committing
+        // `billing` never subscribed to `labs.other-team` - committing
         // against it must be rejected, and must not create an offset entry
         // some future `open_consumer("billing", ["labs.other-team"])`
         // would then read back as real progress.
@@ -13205,7 +13205,7 @@ mod tests {
         };
 
         // Record at offset 1 fails first (out of order vs. the committed
-        // offset, which is still 0) — attempts exhausted immediately
+        // offset, which is still 0) - attempts exhausted immediately
         // (max_delivery_attempts=1), so a DLQ copy IS published, but the
         // committed offset (0) must stay put: offset 0 has not failed (yet)
         // and has no DLQ entry of its own.
@@ -13236,7 +13236,7 @@ mod tests {
             "offset must not advance past an untouched earlier record"
         );
 
-        // Now offset 0 itself fails and IS the committed offset — this one
+        // Now offset 0 itself fails and IS the committed offset - this one
         // legitimately advances it.
         let outcome = svc
             .note_delivery_failure(
@@ -13354,7 +13354,7 @@ mod tests {
         .unwrap();
 
         // Open the handle WHILE environments still match, so `fetch`'s own
-        // check gets a real workout below — a handle opened AFTER the
+        // check gets a real workout below - a handle opened AFTER the
         // mismatch already exists never reaches `ConsumerHandle::
         // check_environment` at all, which is exactly the gap the previous
         // version of this test had (its name promised "and fetch" but only
@@ -13566,7 +13566,7 @@ mod tests {
 
         // Phase 1 (authorize + validate every topic) must run to completion
         // before phase 2 (bus_groups upsert, partition open) touches
-        // anything — a denial on the third topic must leave no trace for
+        // anything - a denial on the third topic must leave no trace for
         // the first two.
         assert!(
             crate::db::repository::bus_group_get(svc.local_db(), "org-1", "g1", "topic-a")
@@ -13593,7 +13593,7 @@ mod tests {
     }
 
     /// The purge-epoch snapshot `open_consumer` takes MUST be read before
-    /// phase 1, not after phase 2 — otherwise a `purge_org` landing
+    /// phase 1, not after phase 2 - otherwise a `purge_org` landing
     /// entirely inside this call's window (deterministically reproduced
     /// here via `test_open_consumer_after_phase1`) records the NEW epoch on
     /// the LATE read too, and the re-check always passes even though the
@@ -13681,7 +13681,7 @@ mod tests {
     }
 
     /// `open_consumer` must refuse to create a brand-new `bus_groups` row
-    /// once an org is at its `max_groups` ceiling — otherwise a caller with
+    /// once an org is at its `max_groups` ceiling - otherwise a caller with
     /// nothing but consume rights could loop with a fresh, caller-
     /// controlled group name and grow `bus_groups`/in-memory caches without
     /// bound. Reconnecting an EXISTING group (same name, same topic) must
@@ -13925,7 +13925,7 @@ mod tests {
         // `BusService::partition_handle` will use, with a `RollPolicy`
         // that actually seals a segment per batch (`RollPolicy::default()`
         // needs 100k batches to roll, unreachable in a unit test), append
-        // 6 one-record batches, then delete the oldest sealed segment —
+        // 6 one-record batches, then delete the oldest sealed segment -
         // exactly `tentaflow-bus`'s own
         // `fetch_from_deleted_offset_range_returns_offset_out_of_range`
         // test, reused here against the directory `BusService` will read
@@ -14074,7 +14074,7 @@ mod tests {
         assert_eq!(batch.records.len(), 1);
 
         // The offset is ALREADY committed the instant `fetch` returned the
-        // record — before the caller has done anything with it. A crash
+        // record - before the caller has done anything with it. A crash
         // right here would lose the record (PLAN §3.2's documented
         // trade-off for this opt-in mode).
         assert_eq!(handle.lag().unwrap()[0].1, 0);
@@ -14253,8 +14253,8 @@ mod tests {
         );
     }
 
-    /// Retry and discard change the DLQ partition's state, so — like an
-    /// offset reset — only its leader may make them: on a follower both are
+    /// Retry and discard change the DLQ partition's state, so - like an
+    /// offset reset - only its leader may make them: on a follower both are
     /// refused with `NotLeader`, nothing is republished and no marker is
     /// written or replicated.
     #[test]
@@ -14390,7 +14390,7 @@ mod tests {
     }
 
     /// When retention removes a retried DLQ record, its handled marker goes
-    /// and so does the retry's producer identity in `producer_seq` — no
+    /// and so does the retry's producer identity in `producer_seq` - no
     /// retry of that record can come again, and the entry would otherwise
     /// stay forever.
     #[test]
@@ -14464,8 +14464,8 @@ mod tests {
     }
 
     /// A topic with `validation = dlq` whose one record (`failed_payload`, on
-    /// partition 0) a consumer gave up on. The topic's schema rejects it — it
-    /// was bound after the record was published — so a retry republishes an
+    /// partition 0) a consumer gave up on. The topic's schema rejects it - it
+    /// was bound after the record was published - so a retry republishes an
     /// invalid payload. The DLQ keeps the record as the log holds it, so the
     /// invalid payload is what is published, not only what the consumer says.
     fn topic_with_an_invalid_failure(
@@ -14530,8 +14530,8 @@ mod tests {
     }
 
     /// A retry the topic's validation rejects again sends its new copy to
-    /// the DLQ partition the retried record sits on — the one this node was
-    /// just checked to lead — not to whichever partition a keyless write
+    /// the DLQ partition the retried record sits on - the one this node was
+    /// just checked to lead - not to whichever partition a keyless write
     /// would rotate to, which another node may lead.
     #[test]
     fn a_retry_rejected_again_lands_on_its_own_dlq_partition() {
@@ -14613,9 +14613,9 @@ mod tests {
 
     /// The republish is keyed by the DLQ record itself
     /// (`dlq::retry_producer_id`): when it reached the source topic but the
-    /// handled marker did not (a crash or a failed marker write in between —
+    /// handled marker did not (a crash or a failed marker write in between -
     /// here the marker is removed after the fact), the record is listed
-    /// again, and retrying it only writes the marker — the source partition
+    /// again, and retrying it only writes the marker - the source partition
     /// answers `Duplicate` instead of appending a second copy.
     #[test]
     fn a_retry_whose_marker_was_lost_is_not_republished_again() {
@@ -14777,7 +14777,7 @@ mod tests {
 
     // ---- Real discard (M1-R2 review N-5, coordinator decision 2) ------
 
-    /// The discard marker `dlq_discard` writes must be durable — surviving
+    /// The discard marker `dlq_discard` writes must be durable - surviving
     /// a full `BusService` reopen against the SAME `bus_dir`, not just an
     /// in-process cache the current `BusService` instance happens to hold.
     /// `DlqList`/`dlq_retry_all`/`dlq_depth`'s discard-awareness is tested
@@ -14856,7 +14856,7 @@ mod tests {
                 .unwrap()
                 .contains(&0));
             // `svc` drops at the end of this block, releasing every
-            // partition directory's flock — required before the second
+            // partition directory's flock - required before the second
             // `BusService::new` below can open the same `bus_dir`.
         }
 
@@ -14887,7 +14887,7 @@ mod tests {
 
     /// `BusService::new` must delete any leftover `bus_groups` row for the
     /// retired `tf-system-probe` group on every startup, regardless of
-    /// which org it belongs to — `dispatch/bus.rs`'s own `tf-`-prefix
+    /// which org it belongs to - `dispatch/bus.rs`'s own `tf-`-prefix
     /// filter already hides it from the UI as defense in depth, but the row
     /// itself should not just accumulate forever either.
     #[test]
@@ -14897,7 +14897,7 @@ mod tests {
         crate::db::repository::bus_test_support::create_bus_tables(&db)
             .expect("bus fixture tables");
         // `bus_groups` lives in the per-instance `local_db` (plan-app-platform
-        // §7 W4), not the main pool — seed the SAME `local_db` `BusService::
+        // §7 W4), not the main pool - seed the SAME `local_db` `BusService::
         // new` below will scan for the leftover probe row.
         let local_db = test_local_db();
         crate::db::repository::bus_group_upsert(
@@ -14961,7 +14961,7 @@ mod tests {
     /// a key BEFORE the engine append, so a transient append failure
     /// (`Throttled`, I/O, here simulated via a pre-locked partition
     /// directory) left the key marked seen even though the record never
-    /// made it into the log — a retry of the SAME unique record was then
+    /// made it into the log - a retry of the SAME unique record was then
     /// rejected as a false-positive duplicate, silently losing it forever.
     #[test]
     fn two_phase_dedup_does_not_poison_store_on_failed_append() {
@@ -14982,7 +14982,7 @@ mod tests {
         )
         .unwrap()
         .0;
-        // What `BusService::create_topic` does next — see
+        // What `BusService::create_topic` does next - see
         // `org_stored_bytes_is_seeded_from_the_engine_and_debited_in_the_same_unit`.
         write_topic_incarnation(
             &svc.bus_dir,
@@ -14994,7 +14994,7 @@ mod tests {
 
         // Partition 0 has never been opened by `svc` yet: pre-lock its
         // directory with an independent `Partition` handle so `svc`'s own
-        // `partition_handle` fails with `PartitionLocked` — deterministic
+        // `partition_handle` fails with `PartitionLocked` - deterministic
         // because `flock` conflicts even between two fds in the same
         // process (the flock-per-fd mechanism).
         let dir = topics::partition_dir(&svc.bus_dir, &ctx.org_id, "labs.dedup.failed-append", 0);
@@ -15067,7 +15067,7 @@ mod tests {
     }
 
     /// `idempotency-key-cel`: a syntactically valid `idempotency_key` is
-    /// now ACCEPTED at both create and update — the real integration this
+    /// now ACCEPTED at both create and update - the real integration this
     /// replaces the old always-reject placeholder with.
     #[test]
     fn create_and_update_topic_accept_a_well_formed_idempotency_key_expression() {
@@ -15140,7 +15140,7 @@ mod tests {
         };
 
         // Same routing key ("same-routing-key"), two distinct order ids:
-        // both must be accepted — the routing key alone is no longer what
+        // both must be accepted - the routing key alone is no longer what
         // dedup keys on.
         let r1 = publish_json("same-routing-key", "ord-1").unwrap();
         assert_eq!(r1.accepted, 1);
@@ -15154,7 +15154,7 @@ mod tests {
     }
 
     /// A record whose payload is not JSON (or lacks the referenced field)
-    /// evaluates `payload.order_id` to an undeclared-field runtime error —
+    /// evaluates `payload.order_id` to an undeclared-field runtime error -
     /// reported as `DedupKeyRequired`, the same outcome a genuinely keyless
     /// record produced under the old placeholder.
     #[test]
@@ -15264,7 +15264,7 @@ mod tests {
         // still reports `false`: `durability_class` is persisted, so a
         // reloaded row keeps the class-derived-vs-explicit distinction it was
         // created with. This assertion is why `bus_topics.durability_class`
-        // exists — see that column's comment in `db/migrations.rs`.
+        // exists - see that column's comment in `db/migrations.rs`.
         assert!(
             details.contains("durability_explicit=false->false"),
             "{details}"
@@ -15368,7 +15368,7 @@ mod tests {
 
         // Partial dedup PLUS an intra-batch duplicate in one call: "k1" was
         // already seen on a previous call, and "k3" appears twice in THIS
-        // SAME batch — it must only be appended once even though the
+        // SAME batch - it must only be appended once even though the
         // two-phase persistent store has not committed it yet when the
         // second copy is checked.
         let r3 = svc
@@ -15394,7 +15394,7 @@ mod tests {
     /// Two-phase dedup's `contains` check and its `insert` are
     /// separated by the engine append, so two THREADS racing a `publish`
     /// of the SAME key can both observe "not seen" before either commits
-    /// its own insert — this is a known, documented false-negative
+    /// its own insert - this is a known, documented false-negative
     /// direction (a duplicate slips through), never a false positive (a
     /// unique record dropped). This test only asserts the safe-direction
     /// guarantee (at least one record lands); it does not assert exactly
@@ -15487,10 +15487,10 @@ mod tests {
         let ctx = test_ctx("org-1");
         // Both rates stay well inside `derive_capacity`'s floor/ceiling
         // (default 24h ttl_ms), so the on-disk dedup file size directly
-        // reflects the node-wide rate `BusInitConfig` was given — a change
+        // reflects the node-wide rate `BusInitConfig` was given - a change
         // to `dedup_store`'s wiring that silently dropped this field would
         // make both files the same size.
-        // 24h * 10/s = 864,000 and 24h * 100/s = 8,640,000 — both comfortably
+        // 24h * 10/s = 864,000 and 24h * 100/s = 8,640,000 - both comfortably
         // between `MIN_DERIVED_CAPACITY` (65,536) and the ceiling
         // (16,777,216), so neither gets floored or capped to the same
         // value as the other.
@@ -16208,7 +16208,7 @@ mod tests {
     /// service's cache entries too, and each such bump legitimately costs
     /// at most one reload of `events.cache` (the reload stamps the entry
     /// with the generation it read). So the bounds below allow exactly one
-    /// extra load per bump observed in the measured window — run alone they
+    /// extra load per bump observed in the measured window - run alone they
     /// are exact (one load for eleven publishes), and they can never fail
     /// because of another test's timing.
     #[test]
@@ -16245,7 +16245,7 @@ mod tests {
         assert!(
             svc.topic_config_db_loads() - loads_before <= 1 + bumps,
             "warm cache: one SQLite read for eleven publishes, plus at most one per \
-             config-generation bump ({bumps}) — got {}",
+             config-generation bump ({bumps}) - got {}",
             svc.topic_config_db_loads() - loads_before
         );
 
@@ -16266,7 +16266,7 @@ mod tests {
         let loads = svc.topic_config_db_loads() - loads_before;
         assert!(
             (1..=1 + bumps).contains(&loads),
-            "the publish after an update re-loads once (plus one per bump: {bumps}) — got {loads}"
+            "the publish after an update re-loads once (plus one per bump: {bumps}) - got {loads}"
         );
     }
 
@@ -16354,7 +16354,7 @@ mod tests {
     }
 
     /// `run_retention_sweep` enumerates orgs via `list_all_org_ids`, which
-    /// reads the real `organizations` table — the bus test fixtures only
+    /// reads the real `organizations` table - the bus test fixtures only
     /// create `bus_topics`/`bus_groups`, so a test exercising the sweep
     /// needs its org_id to actually exist there too.
     fn insert_test_org(db: &DbPool, org_id: &str) {
@@ -16646,7 +16646,7 @@ mod tests {
                 1,
                 "second occurrence suppressed, not yet flushed"
             );
-            // `svc` is dropped at the end of this block — `Drop for
+            // `svc` is dropped at the end of this block - `Drop for
             // BusService` must flush the suppressed occurrence.
         }
         let logs = crate::db::repository::list_audit_logs(
@@ -16756,7 +16756,7 @@ mod tests {
 
     // ---- bus.autocreate (PLAN §7.2) ---------------------
 
-    /// Up to ten `audit_log` rows for `action`, newest first — enough to
+    /// Up to ten `audit_log` rows for `action`, newest first - enough to
     /// assert that an action WAS or was NOT written. `latest_audit_details`
     /// above is the "read the newest one's details" variant.
     fn audit_rows_for(
@@ -16814,7 +16814,7 @@ mod tests {
             matches!(err, BusServiceError::AutocreateDisabled { .. }),
             "expected the Prod default to refuse, got {err:?}"
         );
-        // The refusal has to name the setting the operator must flip —
+        // The refusal has to name the setting the operator must flip -
         // `TopicNotFound` would leave them guessing.
         assert!(err.to_string().contains(AUTOCREATE_SETTING_KEY), "{err}");
         assert!(
@@ -16923,7 +16923,7 @@ mod tests {
         // already runs under.
         crate::db::repository::set_setting(&svc.db, AUTOCREATE_SETTING_KEY, "0").unwrap();
 
-        // Admin provisioning is not gated either — only the publish-time
+        // Admin provisioning is not gated either - only the publish-time
         // auto-create path is.
         let source = svc
             .create_topic(&ctx, "orders.reserved", topics::TopicOptions::default())
@@ -16957,7 +16957,7 @@ mod tests {
 
         // Pre-seal several segments directly through the engine, bypassing
         // the fixed `RollPolicy::default()` `partition_handle` uses in
-        // production — same technique as `retention.rs`'s own tests.
+        // production - same technique as `retention.rs`'s own tests.
         let dir = topics::partition_dir(&svc.bus_dir, "org-1", "sweep.topic", 0);
         let one_segment_bytes;
         {
@@ -17067,8 +17067,8 @@ mod tests {
     /// `RetentionScopeKind::BusTopic`; widening it is a schema migration
     /// this change deliberately does not write. Suspending CHECK
     /// enforcement on the writer connection for this one INSERT lets the
-    /// production wiring under test — resolve the org's policy, apply its
-    /// term as the sweep's floor — be exercised against a real row now,
+    /// production wiring under test - resolve the org's policy, apply its
+    /// term as the sweep's floor - be exercised against a real row now,
     /// and the pragma becomes redundant the day that migration lands.
     fn insert_bus_topic_retention_policy(db: &DbPool, org_id: &str, retention_days: i64) {
         let conn = db.write().unwrap();
@@ -17093,7 +17093,7 @@ mod tests {
 
     /// PLAN §2.5's compliance floor: an org's `RetentionScopeKind::BusTopic`
     /// policy must hold segments the topic's OWN `retention_ms` has already
-    /// expired. The second sweep — same segments, policy removed — is what
+    /// expired. The second sweep - same segments, policy removed - is what
     /// makes the first assertion mean something: it proves the fixture is
     /// genuinely over-age, so "nothing deleted" can only have come from the
     /// floor.
@@ -17118,7 +17118,7 @@ mod tests {
         // one-hour window, while the byte budget parked at its maximum
         // above can never fire. So AGE alone decides every deletion below,
         // which is the only path the compliance floor takes part in.
-        // Backdating rather than sleeping keeps this deterministic —
+        // Backdating rather than sleeping keeps this deterministic -
         // retention reads the segment's mtime, not the write's wall-clock
         // distance from the sweep.
         let dir = topics::partition_dir(&svc.bus_dir, "org-1", "floor.topic", 0);
@@ -17192,7 +17192,7 @@ mod tests {
             },
         )
         .unwrap();
-        // Never opened via `svc` before the sweep — no publish, no
+        // Never opened via `svc` before the sweep - no publish, no
         // open_consumer, no explicit `partition_handle` call.
         let key = ("org-1".to_string(), "sweep.reaper".to_string(), 0);
         assert!(!svc.partitions.contains_key(&key));
@@ -17218,7 +17218,7 @@ mod tests {
     /// A live `ConsumerHandle`'s partition must survive `run_retention_
     /// sweep`'s map cleanup: `self.partitions.remove(&key)` reproduces
     /// exactly what the sweeper does for a key it (incorrectly, in the old
-    /// bug) believed it was the only opener of — a `ConsumerHandle` opened
+    /// bug) believed it was the only opener of - a `ConsumerHandle` opened
     /// while the sweep was mid-flight. With `ConsumerPartition` holding its
     /// own `Partition` clone, the removed map entry does not stop the
     /// writer thread or release the flock: a later `publish` must succeed
@@ -17286,7 +17286,7 @@ mod tests {
     }
 
     /// `purge_org` must still reach a `ConsumerHandle`'s partition even when
-    /// the sweeper already removed its key from `self.partitions` — the
+    /// the sweeper already removed its key from `self.partitions` - the
     /// GDPR/RODO gap `consumer_partitions` (a `Weak`-referenced side
     /// registry) exists to close: without it, `purge_org`'s own
     /// `partitions.retain` loop has nothing to find for this key and the
@@ -17392,7 +17392,7 @@ mod tests {
 
     /// The remaining six entry points that touch `ctx.org_id` must reject
     /// an invalid one exactly like `publish`/`open_consumer`/`create_topic`
-    /// already do — checked FIRST, before authorization or any topic/group
+    /// already do - checked FIRST, before authorization or any topic/group
     /// lookup, so a bad org_id can never reach a filesystem path or a fjall
     /// key built from it.
     #[test]
@@ -17452,7 +17452,7 @@ mod tests {
     }
 
     /// `reset_offset` must not blindly `force_commit` a fjall offset key
-    /// for a topic that no longer exists — neither because it was
+    /// for a topic that no longer exists - neither because it was
     /// `delete_topic`d nor because its whole org was `purge_org`'d.
     #[test]
     fn reset_offset_rejects_a_deleted_topic_and_a_purged_org() {
@@ -17591,8 +17591,8 @@ mod tests {
     }
 
     /// Forward move past records the program still holds: acknowledging
-    /// them is below the reset target, so it is dropped — every time, not
-    /// only before the handle applied the reset — and never an
+    /// them is below the reset target, so it is dropped - every time, not
+    /// only before the handle applied the reset - and never an
     /// `OffsetRegression`. Above the target the regression guard holds.
     #[test]
     fn a_commit_of_records_fetched_before_a_forward_reset_is_not_a_regression() {
@@ -17677,8 +17677,8 @@ mod tests {
     /// `AtMostOnce` commits inside `fetch`. A reset that lands after the
     /// fetch read its cursor and before that commit must win: the commit is
     /// not written, those records are not delivered, and the next fetch
-    /// reads from the reset place. Driven through `advance_cursor` — the
-    /// step `fetch` runs between reading records and committing them — so
+    /// reads from the reset place. Driven through `advance_cursor` - the
+    /// step `fetch` runs between reading records and committing them - so
     /// the interleaving is exact, not timing-dependent.
     #[test]
     fn an_at_most_once_fetch_never_overwrites_a_reset_landing_mid_fetch() {
@@ -18111,7 +18111,7 @@ mod tests {
     // ---- fetch after delete_topic/purge_org must never loop forever -----
 
     /// Runs `fetch` on a background thread and asserts it returns within a
-    /// bounded timeout — the original bug was an UNBOUNDED retry loop
+    /// bounded timeout - the original bug was an UNBOUNDED retry loop
     /// against a repeatedly-stale ENOENT snapshot, which would hang the
     /// calling thread (or a Tokio worker, via `spawn_blocking`) forever
     /// with no error and no log line. A thread + `mpsc` channel is the only
@@ -18161,7 +18161,7 @@ mod tests {
             )
             .unwrap();
         // This handle's `PartitionReader` was cloned at `open_consumer`
-        // time and has never actually read a byte yet — its segment file
+        // time and has never actually read a byte yet - its segment file
         // descriptor is still unopened (the engine opens it lazily),
         // reproducing the exact precondition the original infinite-loop
         // bug needed.
@@ -18275,7 +18275,7 @@ mod tests {
     }
 
     /// `delete_topic` must purge the topic's scope of consumer-group state
-    /// (committed offsets, `bus_groups` rows) and producer sequences —
+    /// (committed offsets, `bus_groups` rows) and producer sequences -
     /// otherwise a `create_topic` of the SAME name inherits a stale
     /// committed offset from the deleted topic's previous incarnation and
     /// silently skips every record the new log's first consumer never
@@ -18365,7 +18365,7 @@ mod tests {
 
         // The same group name, reopened on the recreated topic, must start
         // at offset 0 (fresh log) and see the FIRST record of the new
-        // incarnation — not silently "caught up" from the deleted topic's
+        // incarnation - not silently "caught up" from the deleted topic's
         // stale committed offset of 500.
         let handle = svc
             .open_consumer(
@@ -18413,7 +18413,7 @@ mod tests {
 
         // Force partition 1 to fail on its very first append: open its
         // engine handle directly and detach it before `svc` ever gets a
-        // chance to open its own — `partition_handle`'s
+        // chance to open its own - `partition_handle`'s
         // `entry(..).or_try_insert_with` then just returns this
         // already-detached handle instead of opening a fresh one.
         let dir = topics::partition_dir(&svc.bus_dir, "org-1", "events.partial", 1);
@@ -18467,7 +18467,7 @@ mod tests {
     }
 
     /// `acks.push` must happen right after a successful `append_batch`,
-    /// BEFORE `producer_seq.record` — so a partition whose append landed
+    /// BEFORE `producer_seq.record` - so a partition whose append landed
     /// durably shows up in `PartialPublish.acked` even when the very next
     /// step (recording the producer sequence) fails on that SAME partition.
     /// Before this ordering fix, this exact case lost the ack entirely: the
@@ -18494,7 +18494,7 @@ mod tests {
             base_seq: 0,
         };
 
-        // Forces the NEXT `producer_seq.record` call to fail — the append
+        // Forces the NEXT `producer_seq.record` call to fail - the append
         // itself (below) still succeeds and lands durably first.
         svc.producer_seq.force_next_record_failure();
 
@@ -18537,7 +18537,7 @@ mod tests {
         assert_eq!(part.log_end_offset(), 1);
 
         // The producer sequence itself was NOT durably recorded (the
-        // injected failure happened before that fjall write) — a naive
+        // injected failure happened before that fjall write) - a naive
         // retry of the exact same batch is treated as `Fresh`, not
         // `Duplicate`, and would append a SECOND copy of the record. This
         // is exactly why `PublishResult`'s doc narrows "a retry is safe" to
@@ -18588,7 +18588,7 @@ mod tests {
         assert_eq!(result.earliest_offset, 0);
 
         // No `bus_groups` row of any kind was created by this read-only
-        // preview — the whole point of `peek` over `open_consumer`+`fetch`
+        // preview - the whole point of `peek` over `open_consumer`+`fetch`
         // under a throwaway group.
         assert!(
             crate::db::repository::bus_group_list(svc.local_db(), "org-1")
@@ -18597,7 +18597,7 @@ mod tests {
         );
 
         // A call that returns at least one record writes an audit row
-        // (PLAN §6.2 medical-data access) — see
+        // (PLAN §6.2 medical-data access) - see
         // `peek_of_an_empty_partition_writes_no_audit_row` for the P3-5
         // counterpart (an empty read is not a data access).
         let logs = crate::db::repository::list_audit_logs(
@@ -18615,7 +18615,7 @@ mod tests {
 
     /// P3-5 follow-up (`KRYTYK-M1-R3.md`, coordinator decision "Decyzje po
     /// R3"): a `peek` that reaches the record loop but returns ZERO records
-    /// must not write a `bus.messages.browse` row — the concrete case this
+    /// must not write a `bus.messages.browse` row - the concrete case this
     /// fixes is `MessagesBrowse`/`DlqList` walking every partition of a
     /// topic and getting `count=0` on every partition that has no data yet.
     #[test]
@@ -18700,7 +18700,7 @@ mod tests {
         .unwrap();
         assert_eq!(logs.len(), 1);
 
-        // A denial writes no `bus.messages.browse` row either — the topic
+        // A denial writes no `bus.messages.browse` row either - the topic
         // lookup (and the data it would expose) is never reached.
         let browse_logs = crate::db::repository::list_audit_logs(
             &svc.db,
@@ -18808,7 +18808,7 @@ mod tests {
         assert!(
             msgs == 0 && bytes == 0,
             "the window is still OPEN immediately after the first publish into it \
-             (rates() reports the PREVIOUS closed window, which is empty) — got ({msgs}, {bytes})"
+             (rates() reports the PREVIOUS closed window, which is empty) - got ({msgs}, {bytes})"
         );
     }
 
@@ -18868,7 +18868,7 @@ mod tests {
         assert_eq!(stats.earliest_offset, 0);
         assert_eq!(stats.high_watermark, 3);
         // No segment has rolled yet at this size, so there is nothing
-        // SEALED — but `segments` still counts the one active segment file
+        // SEALED - but `segments` still counts the one active segment file
         // (M1-R2 review N-6: "Segmenty 0" was never true, the file exists
         // from the first write), and `size_bytes` reflects its real length,
         // not just sealed bytes (`PartitionStats`'s doc).
@@ -18920,7 +18920,7 @@ mod tests {
             .partition_stats(&ctx, "orders.pstats-rolled", 0)
             .unwrap();
         // 5 batches at max_batches=2 per segment roll into segments of
-        // (2, 2, 1) batches — 2 sealed + 1 active, regardless of the
+        // (2, 2, 1) batches - 2 sealed + 1 active, regardless of the
         // `RollPolicy` `BusService::partition_handle` itself reopens with
         // (recovery lists existing segment FILES, not policy-derived).
         assert_eq!(stats.segments, 3);
@@ -19021,11 +19021,11 @@ mod tests {
     }
 
     // =========================================================================
-    // M2 replication (PLAN-M2 §1e) — wave 2, agent S
+    // M2 replication (PLAN-M2 §1e) - wave 2, agent S
     // =========================================================================
 
     /// Configurable `ReplicationCoordinator` test double for THIS module's
-    /// own tests — distinct from `dispatch/bus.rs`'s own `FakeCoordinator`
+    /// own tests - distinct from `dispatch/bus.rs`'s own `FakeCoordinator`
     /// (a different crate-internal module covering the admin RPC handlers
     /// instead of `BusService`'s own call sites). Fields are
     /// `parking_lot::Mutex`-guarded rather than fixed at construction since
@@ -19051,7 +19051,7 @@ mod tests {
         /// Overrides `role` for every partition of one topic; wins over
         /// `partition_roles`.
         topic_roles: parking_lot::Mutex<std::collections::HashMap<String, PartitionRole>>,
-        /// Overrides `role` — and `preflight` — for one partition of one
+        /// Overrides `role` - and `preflight` - for one partition of one
         /// topic; wins over the other overrides.
         topic_partition_roles:
             parking_lot::Mutex<std::collections::HashMap<(String, u32), PartitionRole>>,
@@ -19424,8 +19424,8 @@ mod tests {
         .unwrap();
     }
 
-    /// The partition moved on to term 4 — a newer leader's Hello fenced it,
-    /// or this node stepped down — after the coordinator admitted the
+    /// The partition moved on to term 4 - a newer leader's Hello fenced it,
+    /// or this node stepped down - after the coordinator admitted the
     /// publish as leader of term 3. The write must be refused, not land in
     /// a term-4 log stamped as if it belonged there.
     #[test]
@@ -19495,7 +19495,7 @@ mod tests {
     }
 
     /// T1's finding (3): `preflight`'s `ReplicationManager` impl returns
-    /// `ReplError::NoAssignment` for ANY non-leader role — there is no
+    /// `ReplError::NoAssignment` for ANY non-leader role - there is no
     /// dedicated "not a replica"/"is a follower" variant. `map_repl_error`
     /// must turn that into the SAME `NotLeader` the consume path
     /// (`check_leader_role`) already returns for the identical condition,
@@ -19685,7 +19685,7 @@ mod tests {
 
         // `ConsumerHandle` (the `Ok` side) does not implement `Debug`, so
         // `.unwrap_err()` cannot be used directly here (it requires `T:
-        // Debug`) — `.err().unwrap()` only needs the `E` side (`BusServiceError`,
+        // Debug`) - `.err().unwrap()` only needs the `E` side (`BusServiceError`,
         // which does derive it).
         let err = svc
             .open_consumer(
@@ -19718,12 +19718,12 @@ mod tests {
 
     /// Full-migration fixture (real `sync::runtime` + a REAL `Sqlite
     /// LedgerAssignmentStore`), separate from `test_service()`'s lighter
-    /// bus-tables-only DB — needed because `create_topic`'s placement path
+    /// bus-tables-only DB - needed because `create_topic`'s placement path
     /// (`assignment_store().propose`) round-trips through the sync runtime,
     /// which `test_service()`'s minimal fixture never initializes. Same
     /// pattern as `db::repository::bus_repository_tests::
     /// locked_ledger_fixture` and `replication::assignment::tests`'s own
-    /// copy — confirmed safe to coexist (`sync::runtime::init` is
+    /// copy - confirmed safe to coexist (`sync::runtime::init` is
     /// idempotent process-wide; the returned guard serializes every test
     /// using any of these three copies against each other).
     fn locked_ledger_fixture() -> std::sync::MutexGuard<'static, ()> {
@@ -19764,7 +19764,7 @@ mod tests {
     /// Fala 4 finding (root cause, not just the `NotLeader` symptom the
     /// test above covers): `create_topic` used to derive its own node
     /// identity by searching `coordinator.snapshot(org, None).nodes` for
-    /// `is_local` — but that list is populated ENTIRELY from existing
+    /// `is_local` - but that list is populated ENTIRELY from existing
     /// partition assignments, so a fresh org's empty registry can never
     /// contain an `is_local` entry, and `create_topic` silently proposed
     /// ZERO assignments for every topic it ever created. Verified live: a
@@ -19782,7 +19782,7 @@ mod tests {
         let bus_dir = dir.path().join("bus");
         // A fully-migrated DB of its own (not the throwaway one `locked_
         // ledger_fixture` used only to install the process-wide sync
-        // runtime singleton) — `store.propose`/`create_topic` write
+        // runtime singleton) - `store.propose`/`create_topic` write
         // directly into whatever pool they are handed, same convention as
         // `db::repository::bus_repository_tests`'s own tests.
         let conn = rusqlite::Connection::open_in_memory().expect("open db");
@@ -19806,7 +19806,7 @@ mod tests {
 
         let coord = FakeCoordinator::leader(1);
         coord.set_local_node_id("self-node");
-        // Deliberately still empty — the exact registry state a fresh org
+        // Deliberately still empty - the exact registry state a fresh org
         // (or, as the live krytyk pass found, this cluster after DAYS of
         // real use) has before its first assignment ever lands.
         coord.set_snapshot(ReplicationSnapshot::default());
@@ -19835,7 +19835,7 @@ mod tests {
             rows.len(),
             2,
             "create_topic must propose one assignment per partition even when \
-             coordinator.snapshot() still reports zero nodes — got {rows:?}"
+             coordinator.snapshot() still reports zero nodes - got {rows:?}"
         );
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row.partition, i as u32);
@@ -20054,15 +20054,15 @@ mod tests {
     /// (`__bus.metrics`, `__dlq.<topic>`) were created through
     /// `topics::create_internal_topic`, which writes the topic row and
     /// nothing else. They existed, they were listed in the UI, and they had
-    /// ZERO rows in `bus_partition_assignments` — so `publish`'s preflight
+    /// ZERO rows in `bus_partition_assignments` - so `publish`'s preflight
     /// found no leader and refused every write with `NotLeader
     /// (leader_node_id=None)`. Symptoms: the metrics rollup failed once a
     /// second forever (450 refusals in five minutes on the live node) and
     /// every DLQ write fell into its non-fatal error branch, which is where
     /// a delivery failure or a schema quarantine is supposed to land.
     ///
-    /// Both internal topics must now come out placed, and — because
-    /// `ensure_*` is get-or-create — an ALREADY-CREATED unplaced topic must
+    /// Both internal topics must now come out placed, and - because
+    /// `ensure_*` is get-or-create - an ALREADY-CREATED unplaced topic must
     /// heal on the next call rather than stay broken forever, which is the
     /// state every instance created before this fix is in.
     #[test]
@@ -20137,7 +20137,7 @@ mod tests {
             "a DLQ topic must be placed on every partition it has"
         );
 
-        // A broker write to the DLQ actually goes through now — this is the
+        // A broker write to the DLQ actually goes through now - this is the
         // assertion that fails on the old code even if the rows above were
         // somehow present, because it exercises the preflight itself.
         let system_ctx = BusCallContext {
@@ -20414,7 +20414,7 @@ mod tests {
                 // `test_service` never sets `settings.node_environment`, so
                 // `get_node_environment` resolves to its documented
                 // "missing value" default, `NodeEnvironment::Prod`
-                // (Z12 fail-closed default) — the local/healthy nodes
+                // (Z12 fail-closed default) - the local/healthy nodes
                 // below are `Prod` for exactly that reason; `node-e` is
                 // the wrong-environment (`Dev`) node that must not count.
                 // Unreachable and wrong-environment nodes must not count.
@@ -20466,7 +20466,7 @@ mod tests {
     /// brand-new org/environment has no partition assignment yet for
     /// `snapshot(org, None).nodes` to derive ANY peer from (a fresh
     /// `FakeCoordinator` starts with `ReplicationSnapshot::default()`, i.e.
-    /// `nodes: vec![]`) — `resolve_topic_placement` must fall back to the
+    /// `nodes: vec![]`) - `resolve_topic_placement` must fall back to the
     /// mesh trust registry instead of settling for `same_env: []` forever.
     #[test]
     fn resolve_topic_placement_falls_back_to_trusted_nodes_when_snapshot_is_empty() {
@@ -20532,7 +20532,7 @@ mod tests {
     }
 
     /// Once the snapshot itself reports at least one same-environment peer,
-    /// the trust-registry fallback must NOT also contribute — the snapshot's
+    /// the trust-registry fallback must NOT also contribute - the snapshot's
     /// `reachable` signal is authoritative once it exists at all (this
     /// function's own doc).
     #[test]
@@ -22666,7 +22666,7 @@ mod tests {
         assert_eq!(coord.forward_calls.lock().len(), 1);
     }
 
-    /// P9: create RF=1 (no coordinator, M1 path) stays fast — a loose ×3
+    /// P9: create RF=1 (no coordinator, M1 path) stays fast - a loose ×3
     /// bound (1.5 s) on a single-partition topic create, matching the
     /// bench harness's own "absolute and relative" gate philosophy without
     /// pinning this unit test to real disk/CI timing.
@@ -22692,7 +22692,7 @@ mod tests {
         let coord = FakeCoordinator::leader(1);
         svc.set_replication(coord.clone());
 
-        // Seed an assignment row directly (bypassing the ledger — this test
+        // Seed an assignment row directly (bypassing the ledger - this test
         // is about `delete_topic`'s cleanup call sites, not the ledger
         // round trip, which agent L's own `assignment.rs` tests already
         // cover end to end).
@@ -22828,7 +22828,7 @@ mod tests {
         )
         .unwrap();
 
-        // Opens partition 0's handle — only entry, well under cap.
+        // Opens partition 0's handle - only entry, well under cap.
         svc.publish(
             &ctx,
             "orders.lru",
@@ -22841,7 +22841,7 @@ mod tests {
         .unwrap();
         assert_eq!(svc.partitions.len(), 1);
 
-        // Opens partition 1's handle — now 2 > cap(1), evicts partition 0
+        // Opens partition 1's handle - now 2 > cap(1), evicts partition 0
         // (idle: no live consumer, no coordinator installed so the
         // Leader/Follower guard never applies).
         svc.publish(
@@ -22866,7 +22866,7 @@ mod tests {
             .partitions
             .contains_key(&("org-1".to_string(), "orders.lru".to_string(), 1)));
 
-        // Transparently reopens partition 0 on the next access — eviction
+        // Transparently reopens partition 0 on the next access - eviction
         // must not have lost any data.
         let stats = svc.partition_stats(&ctx, "orders.lru", 0).unwrap();
         assert_eq!(stats.log_end_offset, 1);
@@ -22917,7 +22917,7 @@ mod tests {
         )
         .unwrap();
         // Opening a consumer on partition 0 registers it in
-        // `consumer_partitions` — must survive the eviction pass below.
+        // `consumer_partitions` - must survive the eviction pass below.
         let _handle = svc
             .open_consumer(
                 &ctx,
@@ -23372,7 +23372,7 @@ mod tests {
         assert!(matches!(err, BusServiceError::InvalidTopicConfig { .. }));
 
         // Re-applying the topic's CURRENT content_type must remain a no-op,
-        // not be rejected — only an actual change is guarded against.
+        // not be rejected - only an actual change is guarded against.
         let current = topics::get_topic(&svc.db, svc.instance_id(), "org-1", "patients.updated")
             .unwrap()
             .unwrap()
@@ -23830,8 +23830,8 @@ mod tests {
         };
         assert_ne!(hash(&ctx1), hash(&ctx2));
         assert_eq!(hash(&ctx1), hash(&ctx1));
-        // A second service over the same database — another instance of the
-        // organization on this node — hashes the same value the same way.
+        // A second service over the same database - another instance of the
+        // organization on this node - hashes the same value the same way.
         let dir = tempfile::tempdir().unwrap();
         let other = BusService::new(BusInitConfig {
             instance_id: test_instance_id(),
@@ -23890,7 +23890,7 @@ mod tests {
 
     /// F4 B7 review R1 P2-1: a node that meets a hashing rule before the
     /// organization's key has reached it (it has just joined, or was cut off)
-    /// must not make a key of its own — it would hash differently from the
+    /// must not make a key of its own - it would hash differently from the
     /// rest of the organization for good. It hides the hashed field, shows the
     /// rest, and picks the key up when the mesh brings it.
     #[test]
@@ -24014,8 +24014,8 @@ mod tests {
     }
 
     /// F4 B7 review R1 P2-2: the DLQ keeps the record as it was published.
-    /// A caller (the reactor's flow) passes what it READ — masked and hashed
-    /// by the reader's rule — and that must not become the "original".
+    /// A caller (the reactor's flow) passes what it READ - masked and hashed
+    /// by the reader's rule - and that must not become the "original".
     #[test]
     fn a_dlq_entry_is_the_published_record_not_what_the_reader_saw() {
         let (_tmp, svc) = test_service();
@@ -24227,7 +24227,7 @@ mod tests {
     /// warn`/`dlq` with a free-text `schema_id` before F3 existed
     /// (wire-settable since M1, `dispatch/bus.rs::topic_options_from_wire`)
     /// must publish again once `db::migrations`' v146 data-fix has run,
-    /// even though nothing ever registered — or could have registered — the
+    /// even though nothing ever registered - or could have registered - the
     /// subject that free-text names. Edits `bus_topics` directly via SQL
     /// (bypassing every guard `topics::update_topic` applies today) to
     /// reproduce that pre-F3 shape, and drives the exact helper the v146
@@ -24253,7 +24253,7 @@ mod tests {
         svc.invalidate_topic_config_cache("org-1", "orders.legacy");
 
         // Before the data-fix, this legacy row's free-text `schema_id` can
-        // never resolve — every publish fails closed instead of running
+        // never resolve - every publish fails closed instead of running
         // the `warn` behavior an operator actually configured.
         let err = svc
             .publish(
@@ -24524,7 +24524,7 @@ mod tests {
     }
 
     /// Opens a `BusService` backed by the REAL `InstanceBusAuthorizer`
-    /// (rather than `test_service`'s `AllowAllAuthorizer`) — review finding
+    /// (rather than `test_service`'s `AllowAllAuthorizer`) - review finding
     /// #2's regression tests need actual Produce-vs-Consume asymmetry,
     /// which an allow-everything fixture can never exercise. Returns the
     /// `PermissionChecker` too, so a test can grant matrix permissions
@@ -24566,7 +24566,7 @@ mod tests {
 
     /// Grants one matrix permission (`bus.read`/`bus.write`/`bus.admin`) to
     /// one user on `instance_id` and refreshes the checker so `authorize`
-    /// observes it immediately — same shape `dispatch::app_gate::
+    /// observes it immediately - same shape `dispatch::app_gate::
     /// test_support::grant` uses for every other native app.
     fn grant_bus_perm(
         db: &DbPool,
@@ -24595,7 +24595,7 @@ mod tests {
         // A write-only producer (needed to reproduce review finding #2: the
         // DLQ quarantine write re-entering `publish` under the producer's
         // OWN ctx, which the DLQ redirect maps to a Consume check on the
-        // source topic) gets EXACTLY `bus.write` — deliberately no
+        // source topic) gets EXACTLY `bus.write` - deliberately no
         // `bus.read`.
         grant_bus_perm(
             &svc.db,
@@ -24606,7 +24606,7 @@ mod tests {
         );
         // Same org, an admin actor to do the setup (schema/topic
         // administration needs `bus.admin`; inspecting the DLQ afterward
-        // needs `bus.read` too — the write-only actor deliberately has
+        // needs `bus.read` too - the write-only actor deliberately has
         // neither).
         grant_bus_perm(&svc.db, &checker, svc.instance_id(), "u-admin", "bus.admin");
         grant_bus_perm(&svc.db, &checker, svc.instance_id(), "u-admin", "bus.read");
@@ -24653,7 +24653,7 @@ mod tests {
         .unwrap();
 
         // Sanity: the write-only actor really cannot consume its own
-        // source topic — otherwise this test would not be exercising the
+        // source topic - otherwise this test would not be exercising the
         // asymmetry review finding #2 is about.
         assert!(matches!(
             svc.open_consumer(
@@ -24668,7 +24668,7 @@ mod tests {
         ));
 
         // The actual regression: publishing a batch with ONE violating
-        // record, as a write-only producer, must still succeed — the
+        // record, as a write-only producer, must still succeed - the
         // quarantine write must run under a broker context, not the
         // producer's own (which `bus_authorizer` would deny Consume-on-
         // source for).
@@ -24749,7 +24749,7 @@ mod tests {
         // The `publish` entry check on the SOURCE topic only enforces ITS
         // OWN (default, 1 MiB) `max_inline_bytes`, so this record sails
         // through that gate; only the DLQ topic's much smaller limit
-        // (`MIN_MAX_INLINE_BYTES`, set above) rejects it — `dlq.*` headers
+        // (`MIN_MAX_INLINE_BYTES`, set above) rejects it - `dlq.*` headers
         // are added on top of the unchanged payload, so the payload alone
         // exceeding the DLQ topic's cap is enough.
         let big_violation = format!(
@@ -25331,7 +25331,7 @@ mod tests {
     /// Review finding #3: the content_type-while-bound guard used to fire
     /// on ANY non-empty `schema_id`, so a pre-F3 topic carrying a free-text
     /// value that was never a registered subject (validation was never
-    /// wired before F3 — nothing ever checked it) could never change its
+    /// wired before F3 - nothing ever checked it) could never change its
     /// `content_type` again, with no "unbind" possible for a binding that
     /// was never real. A subject that actually resolves (the sibling test
     /// right above this one) must still be rejected.
@@ -25391,12 +25391,12 @@ mod tests {
 
         // An unrelated update that never touches schema_id/validation must
         // not start failing just because a legacy free-text schema_id
-        // exists — but leaving both `None` in the request would short-
+        // exists - but leaving both `None` in the request would short-
         // circuit `apply_schema_binding_guard` before it ever looks the
         // subject up, so it would pass even with the bug this test guards
         // against (review finding #3). The UI's actual behaviour is to
         // always echo back the topic's CURRENT `validation` value on every
-        // edit, including unrelated ones (e.g. a retention change) — so
+        // edit, including unrelated ones (e.g. a retention change) - so
         // this sends `schema_id` unchanged and `validation: Some(Off)`
         // explicitly, exactly reproducing what broke a legacy topic.
         let cfg = svc
@@ -25460,7 +25460,7 @@ mod tests {
         let ctx = test_ctx("org-1");
         let v1 = r#"{"type":"object","properties":{"a":{"type":"string"}}}"#;
         // Registered with `Compatibility::None` (not `register_schema`'s
-        // default `Backward`) so v2 below — also `None` — is not rejected
+        // default `Backward`) so v2 below - also `None` - is not rejected
         // by `register`'s "compatibility differs from the stored mode, use
         // compatibility_set" guard; this test is about CACHE invalidation,
         // not compatibility-mode enforcement.
@@ -25488,7 +25488,7 @@ mod tests {
         )
         .unwrap();
 
-        // Valid under v1 (no required fields) — warms the validator cache.
+        // Valid under v1 (no required fields) - warms the validator cache.
         svc.publish(
             &ctx,
             "orders.events",
@@ -25503,7 +25503,7 @@ mod tests {
 
         // v2, registered with `Compatibility::None` so the structurally
         // incompatible change (adding a required field) is accepted at
-        // registration time — this test is about CACHE invalidation, not
+        // registration time - this test is about CACHE invalidation, not
         // compatibility checking.
         let v2 = r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["a"],
             "additionalProperties":false}"#;
@@ -25519,7 +25519,7 @@ mod tests {
         )
         .unwrap();
 
-        // Same payload, now invalid under v2 — if the validator cache were
+        // Same payload, now invalid under v2 - if the validator cache were
         // stale, this would still silently pass against the compiled v1.
         svc.publish(
             &ctx,
@@ -27037,7 +27037,7 @@ mod tests {
             .unwrap();
 
         // Review finding #6: nothing must ever be able to bind a schema to
-        // a broker-internal `__dlq.*` topic — a `dlq`-mode violation on
+        // a broker-internal `__dlq.*` topic - a `dlq`-mode violation on
         // that DLQ's own source topic would otherwise recurse into
         // `__dlq.__dlq.<topic>` the moment this same guard's enforcement
         // kicked in for the DLQ topic itself.
@@ -27238,7 +27238,7 @@ mod tests {
         )
         .unwrap();
 
-        // Disallowed field `ssn` AND missing the schema's required `id` —
+        // Disallowed field `ssn` AND missing the schema's required `id` -
         // if schema validation ran first, this would be a counted `warn`
         // violation, not an outright reject.
         let err = svc
@@ -27262,11 +27262,11 @@ mod tests {
 
     // ---- Registry (plan-app-platform §7 W4 finding 7): `init_instance`/
     // `instance`/`stop_instance`/`running_instances` had ZERO tests before
-    // this — how findings 3 (stale `BUS_SERVICE`) and 5 (init race) got
+    // this - how findings 3 (stale `BUS_SERVICE`) and 5 (init race) got
     // through. Every test below uses its OWN unique instance id(s), never
     // `test_instance_id()`/`test_instance_id_b()` (shared by dozens of
     // OTHER tests that construct `BusService::new` directly, bypassing the
-    // registry) — `BUS_INSTANCES` is a real process-global `static`, shared
+    // registry) - `BUS_INSTANCES` is a real process-global `static`, shared
     // with every other `#[cfg(test)]` module in this crate's `--lib` binary
     // (`dispatch::bus`'s `bus_fixture` included), so reusing an id here
     // would race concurrently-running tests instead of proving anything.
@@ -27377,7 +27377,7 @@ mod tests {
         init_instance(registry_test_cfg(id_a.clone(), dir_a, db.clone())).expect("init a");
         init_instance(registry_test_cfg(id_b.clone(), dir_b, db)).expect("init b");
 
-        // Membership only, never exact length/set equality — this is a
+        // Membership only, never exact length/set equality - this is a
         // process-global registry shared with every OTHER test in this
         // crate's `--lib` binary that starts an engine (e.g.
         // `dispatch::bus`'s `bus_fixture`), so other entries may legitimately
@@ -27449,7 +27449,7 @@ mod tests {
         // `BusService` does not implement `Debug` (it owns a live fjall
         // handle, background timers, ...), so `Result::expect_err` (which
         // requires `T: Debug` to format the unexpected `Ok` case) cannot be
-        // used here — go through `.err()` instead, which only requires
+        // used here - go through `.err()` instead, which only requires
         // `E: Debug`.
         let err = result
             .err()
@@ -27465,7 +27465,7 @@ mod tests {
     /// Two `BusService`s for DIFFERENT `BusInstanceId`s, sharing the SAME
     /// main `db` (the platform's single `tentaflow.db`, exactly like two
     /// real TentaBus instances would) must never see each other's topics,
-    /// records, group state or AUTHORIZATION — even with the identical org
+    /// records, group state or AUTHORIZATION - even with the identical org
     /// id and topic/group NAME on both. Proves the W4 registry actually
     /// isolates instances (separate `bus_dir`, separate `local_db`,
     /// `instance_id` as a real PK column everywhere it appears) rather than
@@ -27528,7 +27528,7 @@ mod tests {
         .expect("bus service B");
 
         // "u-a" is granted full access on instance A ONLY, "u-b" on instance
-        // B ONLY — a real matrix authorizer sharing one `db`/`checker`
+        // B ONLY - a real matrix authorizer sharing one `db`/`checker`
         // across both engines (exactly like one node's real
         // `PermissionChecker`), so a grant leaking across instances would be
         // a `PermissionChecker`/matrix bug, not an artifact of the test
@@ -27562,7 +27562,7 @@ mod tests {
         let ctx_b = test_ctx_as(test_instance_id_b(), "org-1", "u-b");
 
         // Same org, same topic NAME, created independently on each instance
-        // — must not collide (distinct `(instance_id, org_id, name)` PK).
+        // - must not collide (distinct `(instance_id, org_id, name)` PK).
         svc_a
             .create_topic(&ctx_a, "orders.created", topics::TopicOptions::default())
             .unwrap();
@@ -27571,7 +27571,7 @@ mod tests {
             .unwrap();
 
         // AUTHORIZATION isolation: "u-a" names instance B (so `check_instance`
-        // passes) but holds no grant there — must be denied, proving the
+        // passes) but holds no grant there - must be denied, proving the
         // matrix check itself is instance-scoped, not just the data.
         let ctx_a_on_b = test_ctx_as(test_instance_id_b(), "org-1", "u-a");
         assert!(
@@ -27594,7 +27594,7 @@ mod tests {
             .unwrap();
 
         // Instance B's identically named topic must still be completely
-        // empty — proves partition storage isolation (`bus_dir` per
+        // empty - proves partition storage isolation (`bus_dir` per
         // instance), not just a differently-keyed topic ROW.
         let peek_b = svc_b
             .peek(&ctx_b, "orders.created", 0, 0, 10, 1024 * 1024)
@@ -27765,7 +27765,7 @@ mod tests {
     }
 
     /// Owner decision 23.09 ("Wycofanie wzoru"): deprecating a subject is a
-    /// marker only — the topic bound to it keeps validating (a violating
+    /// marker only - the topic bound to it keeps validating (a violating
     /// record still goes to the DLQ, a valid one is accepted), its
     /// validation mode can still be changed, but the subject can no longer
     /// be bound to another topic.
@@ -28418,7 +28418,7 @@ mod tests {
         .is_none());
     }
 
-    /// A topic records who created it from the call context — a caller cannot
+    /// A topic records who created it from the call context - a caller cannot
     /// name somebody else through the options.
     #[test]
     fn create_topic_records_the_calling_actor_as_its_author() {

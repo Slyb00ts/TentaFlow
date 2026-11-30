@@ -60,7 +60,7 @@ fn main() -> anyhow::Result<()> {
             last_speech_t = Some(t_ms);
         }
 
-        // ASCII bar — 30 chars = 1.0 prob
+        // ASCII bar - 30 chars = 1.0 prob
         let bar_len = (prob * 30.0) as usize;
         let bar = "#".repeat(bar_len);
         let state = if is_speech { "SPEECH" } else { "silence" };

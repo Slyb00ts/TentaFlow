@@ -10,12 +10,12 @@
 //!
 //! REGISTRY NOTE: this file registers a real engine through `bus::init` and
 //! resolves it through `bus::instance(&INSTANCE_ID)`, NOT `BusService::new`
-//! directly — unlike `bus_full_path_1m.rs`, this test needs the engine to be
+//! directly - unlike `bus_full_path_1m.rs`, this test needs the engine to be
 //! reachable from the process registry, because `BusPublishNodeAdapter::
 //! execute` resolves its own `Arc<BusService>` there (`bus_publish.rs:205`)
 //! with no injection point. It used to reach that engine through the W4
 //! single-instance shim `bus::global()`; W8 deleted the shim, and because no
-//! library gate builds `tests/*.rs`, this file silently stopped compiling —
+//! library gate builds `tests/*.rs`, this file silently stopped compiling -
 //! its throughput number went unmeasured from W8 until it was ported here.
 //!
 //! Registry contention is not a concern: every `tests/*.rs` file compiles
@@ -117,10 +117,10 @@ fn is_default_shape() -> bool {
 const P11_MIN_MSGS_PER_SEC: f64 = 20_000.0;
 const P11_TARGET_MSGS_PER_SEC: f64 = 50_000.0;
 
-/// Allow-all authorizer — this file tests the reactive flow-engine path, not
+/// Allow-all authorizer - this file tests the reactive flow-engine path, not
 /// RBAC (already covered by `src/bus/mod.rs`'s own `#[cfg(test)]` suite and
 /// `dispatch::bus::tests`). Duplicated from `bus_full_path_1m.rs`/`bus::
-/// reactor`'s own test module rather than shared — each is private to its
+/// reactor`'s own test module rather than shared - each is private to its
 /// own file/module.
 struct AllowAllAuthorizer;
 
@@ -155,7 +155,7 @@ fn now_ms() -> i64 {
 }
 
 /// The one instance this gate runs. `init_bus` registers under it and every
-/// resolve site looks it up under it — spelled once so the two can never
+/// resolve site looks it up under it - spelled once so the two can never
 /// drift apart.
 fn instance_id() -> bus::instance::BusInstanceId {
     bus::instance::BusInstanceId::parse("tentabus-00000001").expect("valid instance id")
@@ -178,7 +178,7 @@ fn call_ctx() -> BusCallContext {
     }
 }
 
-/// Initializes the process-global `BusService` against a private tempdir —
+/// Initializes the process-global `BusService` against a private tempdir -
 /// safe to call exactly once per test process (see module doc).
 fn init_bus(bus_dir: PathBuf, db: DbPool) {
     let local_conn = rusqlite::Connection::open_in_memory().expect("open local db");
@@ -205,7 +205,7 @@ fn init_bus(bus_dir: PathBuf, db: DbPool) {
 /// instance is not enabled (`bus::reactor`'s `instance_enabled`, which reads
 /// the `addons` table through `dispatch::app_gate`). `bus::init` registers an
 /// engine but does not create that row, so without this seed the supervisor
-/// finds the flow, decides the instance is off, and consumes nothing — the
+/// finds the flow, decides the instance is off, and consumes nothing - the
 /// shape this gate spent 300s timing out on. Same minimal row
 /// `bus::reactor`'s own tests insert.
 fn enable_bus_instance(db: &DbPool) {
@@ -225,7 +225,7 @@ fn create_topic(svc: &BusService, ctx: &BusCallContext, name: &str, partitions: 
         topics::TopicOptions {
             partitions: Some(partitions),
             // Explicit Prod-shape durability (PLAN §7.1's "fsync_batch is the
-            // Prod default"), matching `bus_full_path_1m.rs`'s own choice —
+            // Prod default"), matching `bus_full_path_1m.rs`'s own choice -
             // a throughput number measured against a weaker durability tier
             // would not mean what P11's table entry means.
             durability: Some(durability()),
@@ -237,7 +237,7 @@ fn create_topic(svc: &BusService, ctx: &BusCallContext, name: &str, partitions: 
 
 /// Publishes `total` records (`{"seq": N}` JSON bodies, N in `0..total`) to
 /// `SOURCE_TOPIC` in chunks, backing off on `QuotaExceeded`/`Throttled` the
-/// same way `bus_full_path_1m.rs::publish_with_backoff` does — a burst this
+/// same way `bus_full_path_1m.rs::publish_with_backoff` does - a burst this
 /// size can transiently exceed the default org token bucket even though it
 /// is far under its steady-state rate.
 fn publish_source_messages(svc: &BusService, ctx: &BusCallContext, total: usize) {
@@ -288,7 +288,7 @@ fn publish_source_messages(svc: &BusService, ctx: &BusCallContext, total: usize)
 /// Builds the `bus_consume -> bus_transform -> bus_publish` flow JSON (PLAN
 /// §9's P11 gate literal chain), inserts it as an active flow, and returns
 /// its assigned id. `bus_transform`'s expression is the identity function
-/// (`payload`) — PLAN's own P11 wording is "przebieg flow trywialny", the
+/// (`payload`) - PLAN's own P11 wording is "przebieg flow trywialny", the
 /// transform step exists to be present in the chain, not to do work.
 fn seed_flow(db: &DbPool) -> (String, String) {
     // The reactor consumes as a service account: a general API key.
@@ -378,16 +378,16 @@ struct FlowRunDispatch {
     first_dispatch_at: Arc<Mutex<Option<Instant>>>,
     last_dispatch_finished_at: Arc<Mutex<Option<Instant>>>,
     // Built ONCE (see `run_gate`), not per dispatch: `stub_ctx()` is a
-    // one-shot unit-test helper — it spins up a fresh in-memory SQLite
+    // one-shot unit-test helper - it spins up a fresh in-memory SQLite
     // connection, runs the FULL migration suite on it, and mkdirs a new
     // scratch directory for `NamespaceManager`, every single call. Calling
     // it per reactor cycle (as this test originally did) buries the real
     // `bus_consume -> bus_transform -> bus_publish` cost under ~120ms of
-    // unrelated per-call migration/dir-creation overhead — confirmed via
+    // unrelated per-call migration/dir-creation overhead - confirmed via
     // `p11_exec_timing` instrumentation showing `execute_blocking`'s own
     // internal wall time at ~5ms while the caller's wrapper measured
     // ~125ms. `ExecutionContext` is documented `Clone`-cheap (all fields
-    // Arc/Option/Copy) specifically for this kind of reuse — see its own
+    // Arc/Option/Copy) specifically for this kind of reuse - see its own
     // doc comment in `node_adapter.rs`.
     base_ctx: ExecutionContext,
 }
@@ -433,7 +433,7 @@ impl ReactorFlowDispatch for FlowRunDispatch {
 }
 
 /// Drains every record currently on `DEST_TOPIC` and returns the union of
-/// every `seq` value found across every published batch — used to verify
+/// every `seq` value found across every published batch - used to verify
 /// exactly-once, gap-free delivery end to end (source publish -> bus_consume
 /// -> bus_transform -> bus_publish -> dest topic).
 fn drain_dest_seqs(svc: &BusService, ctx: &BusCallContext, expected_total: usize) -> Vec<u64> {
@@ -535,7 +535,7 @@ async fn run_gate(total_messages: usize, min_msgs_per_sec: Option<f64>) {
     let cancel = CancellationToken::new();
     let _reactor_handle = bus::reactor::start(db.clone(), dispatch, cancel.clone());
 
-    // Supervisor reconcile is every 5s (RECONCILE_INTERVAL) — generous ceiling
+    // Supervisor reconcile is every 5s (RECONCILE_INTERVAL) - generous ceiling
     // covers that discovery latency plus the actual consume+execute work.
     let poll_deadline = Instant::now() + Duration::from_secs(300);
     while consumed.load(Ordering::Relaxed) < total_messages as u64 {
@@ -574,7 +574,7 @@ async fn run_gate(total_messages: usize, min_msgs_per_sec: Option<f64>) {
     let (append_p99_us, fsync_p99_us) = tentaflow_core::bus::BusService::bus_engine_p99_us();
     println!(
         "P11 gate engine p99: append_p99_us={append_p99_us} fsync_p99_us={fsync_p99_us} \
-         (tentaflow-bus process-wide reservoirs — includes SOURCE topic's own \
+         (tentaflow-bus process-wide reservoirs - includes SOURCE topic's own \
          publish_source_messages writes, not dest-topic-only)"
     );
 
@@ -626,7 +626,7 @@ async fn run_gate(total_messages: usize, min_msgs_per_sec: Option<f64>) {
 
 /// The actual PLAN §9 gate: 100,000 messages, batch 500, full `bus_consume ->
 /// bus_transform -> bus_publish` chain driven by the real `bus::reactor`.
-/// `#[ignore]`d — run explicitly, in `--release`, per this file's header doc;
+/// `#[ignore]`d - run explicitly, in `--release`, per this file's header doc;
 /// a debug build's throughput number does not mean what P11's table entry
 /// means, and 100k messages through the real executor is not something every
 /// `cargo test` run should pay for.
@@ -637,9 +637,9 @@ async fn p11_gate_100k_messages_through_bus_consume_transform_publish() {
 }
 
 /// Fast, always-on smoke variant (two cycles) that keeps this gate's wiring
-/// alive in every normal `cargo test` run — same flow, same reactor, same
+/// alive in every normal `cargo test` run - same flow, same reactor, same
 /// dest-topic verification, just two orders of magnitude smaller. It asserts
-/// correctness only — a debug build's two-cycle throughput is not the P11
+/// correctness only - a debug build's two-cycle throughput is not the P11
 /// number, so enforcing the minimum here would only produce noise.
 #[tokio::test(flavor = "multi_thread")]
 async fn bus_consume_transform_publish_smoke() {

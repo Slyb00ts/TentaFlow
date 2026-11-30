@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: scripts/lib/versions.sh — loads scripts/versions.env into the environment =====
+# ===== File: scripts/lib/versions.sh - loads scripts/versions.env into the environment =====
 #
 # Sourced by every bash build/setup script. The file is parsed, never sourced,
 # so a malformed line cannot execute anything. A variable already present in

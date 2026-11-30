@@ -1,4 +1,4 @@
-// ===== File: addon/tool_dispatch.rs — ToolDispatcher: bridges LLM tool calls to
+// ===== File: addon/tool_dispatch.rs - ToolDispatcher: bridges LLM tool calls to
 // addon WASM tools. Resolves public "addon_id.tool_name" names against the
 // registered tool list, executes calls through AddonManager and formats results
 // as role:"tool" conversation messages (HARNESS_PLAN §3.1). =====
@@ -13,7 +13,7 @@ use crate::flow_engine::envelope::{ChatMessage, ChatMessageContent, ChatRole, Ll
 
 use super::{AddonManager, ToolDefinition};
 
-/// Outcome of one executed tool call — carries everything the tool loop
+/// Outcome of one executed tool call - carries everything the tool loop
 /// needs to feed the result back to the model and to the compliance audit.
 #[derive(Debug, Clone)]
 pub struct ToolCallResult {
@@ -55,7 +55,7 @@ pub fn resolve_tool<'a>(
         .ok_or_else(|| anyhow!("tool '{}' is not registered by any addon", full_name))
 }
 
-/// Canonical `ToolDefinition` → wire-spec mapping — the single source of the
+/// Canonical `ToolDefinition` → wire-spec mapping - the single source of the
 /// public name and parameter-schema shape advertised to models
 /// (`LlmRequest.tools`, native body or prompt-mode section alike).
 pub fn tool_definition_to_spec(tool: &ToolDefinition) -> LlmToolSpec {
@@ -66,7 +66,7 @@ pub fn tool_definition_to_spec(tool: &ToolDefinition) -> LlmToolSpec {
     }
 }
 
-/// Formats executed results as role:"tool" conversation messages — one per
+/// Formats executed results as role:"tool" conversation messages - one per
 /// call id, in execution order, ready to append after the assistant turn
 /// that requested the calls.
 pub fn format_results_as_messages(results: &[ToolCallResult]) -> Vec<ChatMessage> {
@@ -104,7 +104,7 @@ impl ToolDispatcher {
 
     /// Executes a single tool call. Permission enforcement (the per-addon
     /// "llm" permission) happens inside `AddonManager::call_tool`, so a
-    /// denied user fails there — no separate pre-check needed here.
+    /// denied user fails there - no separate pre-check needed here.
     pub fn dispatch_tool_call(
         &self,
         tool_name: &str,
@@ -121,7 +121,7 @@ impl ToolDispatcher {
             .call_tool(&tool.addon_id, &tool.tool_name, arguments, user_id)
     }
 
-    /// Like `dispatch_tool_call` but skips the addon permission check — the
+    /// Like `dispatch_tool_call` but skips the addon permission check - the
     /// caller (harness tool_exec permission path) already adjudicated the grant
     /// (§3.13 B). Used only for AllowOnce / AllowForRun retries, which do not
     /// persist a grant the checker would otherwise see.
@@ -166,7 +166,7 @@ impl ToolDispatcher {
     }
 
     /// Executes every call requested by one assistant turn, in order
-    /// (sequential by design — simpler to audit, addon instances pool
+    /// (sequential by design - simpler to audit, addon instances pool
     /// anyway). A failed call becomes an error result, never an aborted
     /// batch: the model expects a role:"tool" reply for every call id it
     /// emitted. Invalid argument JSON fails the call instead of invoking
@@ -256,7 +256,7 @@ mod tests {
             parse_tool_name("memory.memory_store").unwrap(),
             ("memory", "memory_store")
         );
-        // Only the first dot separates — the remainder belongs to the tool id.
+        // Only the first dot separates - the remainder belongs to the tool id.
         assert_eq!(parse_tool_name("a.b.c").unwrap(), ("a", "b.c"));
     }
 
@@ -326,7 +326,7 @@ mod tests {
             assert_eq!(msg.text(), Some(result.content.as_str()));
             assert!(msg.tool_calls.is_none());
         }
-        // The wire role must serialize as "tool" — backends pair it with the
+        // The wire role must serialize as "tool" - backends pair it with the
         // assistant tool_calls by this exact string.
         let wire = serde_json::to_value(&messages[0]).unwrap();
         assert_eq!(wire["role"], "tool");

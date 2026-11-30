@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: tf-segmented.js
-// Opis: Komponent <tf-segmented> — segmented control dla N-stanowych opcji.
+// Opis: Komponent <tf-segmented> - segmented control dla N-stanowych opcji.
 //       Wartosc jako atrybut `value`, opcje jako <option value="x" variant="ok">
 //       dzieci. `variant` na option: ok|warn|err|accent|neutral (domyslnie).
 //       Emituje event 'change' z detail.value. A11y: role=radiogroup + aria.
 // Przyklad:
-//   <tf-segmented value="auto" size="sm">   (size: sm | md — md = sentence-case filled pill)
+//   <tf-segmented value="auto" size="sm">   (size: sm | md - md = sentence-case filled pill)
 //     <option value="auto" variant="neutral">Auto</option>
 //     <option value="allow" variant="ok">Zezwól</option>
 //     <option value="deny" variant="err">Odmów</option>
@@ -54,7 +54,7 @@ class TfSegmented extends HTMLElement {
   // innerHTML, which would leave the built buttons in place and the new
   // options unread. `list` is [{value,label,variant,icon}]; `selected` keeps
   // the pick when it is still in the new list, otherwise the first option
-  // wins — a segmented control always has a value. `disabled` on one option
+  // wins - a segmented control always has a value. `disabled` on one option
   // shows it and refuses to select it (the current value may still be a
   // disabled one: an edit that kept a choice the context no longer allows).
   setOptions(list, selected) {

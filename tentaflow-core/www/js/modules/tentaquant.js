@@ -1,12 +1,12 @@
 // =============================================================================
-// File: modules/tentaquant.js — the TentaQuant screen (quantum laboratories,
+// File: modules/tentaquant.js - the TentaQuant screen (quantum laboratories,
 //       mockups Q01–Q05). One screen, two views: the laboratory list (no
 //       instance selected) and one laboratory with its tabs.
 //
 //       TentaQuant is the first MULTI-INSTANCE native app: one instance is one
 //       laboratory with its own database, content and permission matrix, so
 //       every request but LabList carries `instanceId` and the route names it
-//       (`#/tentaquant?instance=…`). Membership is that matrix in Addons — this
+//       (`#/tentaquant?instance=…`). Membership is that matrix in Addons - this
 //       screen never edits it and never invents a members table of its own.
 //
 //       Tabs are Pulpit, Projekty, Runy, Urządzenia, Przykłady, Kurs and
@@ -18,7 +18,7 @@
 //
 //       A project is the second level of the same screen (`?project=…&ptab=…`):
 //       the laboratory stays in the breadcrumb and the project draws its own
-//       tabs — Notatnik, Studio obwodów, Runy projektu, Pliki — for the same
+//       tabs - Notatnik, Studio obwodów, Runy projektu, Pliki - for the same
 //       reason. One run may be named by the route as well (`&run=…`), which is
 //       what "Otwórz run" hands back after a T1 run.
 // =============================================================================
@@ -156,14 +156,14 @@ const TentaQuantScreen = {
     if (this.disposed || !ok) return;
 
     // Plan §19.8: the list is a choice, and there is no choice to make with one
-    // laboratory — that user goes straight in.
+    // laboratory - that user goes straight in.
     this.instanceId = chooseEntryLab(this.labs, this.instanceId);
     await this.enter();
   },
 
   /// The router's leave guard. `unmount` is told, not asked, and the open
   /// notebook holds cells that exist nowhere but in that view until a save
-  /// lands — so the same question the project tabs ask also stands between this
+  /// lands - so the same question the project tabs ask also stands between this
   /// screen and every other view of the dashboard.
   canUnmount() {
     return this.confirmLeaveProjectView();
@@ -197,7 +197,7 @@ const TentaQuantScreen = {
   },
 
   /// Asks the open project view whether it may be dropped. False keeps the
-  /// screen where it is — the view still holds work that exists nowhere else.
+  /// screen where it is - the view still holds work that exists nowhere else.
   async confirmLeaveProjectView() {
     const guard = this.projectViewGuard;
     return guard ? guard() : true;
@@ -270,7 +270,7 @@ const TentaQuantScreen = {
       this.runsError = errMessage(e);
     }
     if (this.disposed) return;
-    // Two views read this listing — the Runy table and the Wyniki gallery —
+    // Two views read this listing - the Runy table and the Wyniki gallery -
     // and exactly one of them is mounted at a time.
     if (this.resultsHost && this.resultsHost.isConnected) { this.drawResultsTab(); return; }
     if (!this.runsHost || !this.runsHost.isConnected) return;
@@ -298,7 +298,7 @@ const TentaQuantScreen = {
   },
 
   /// Opens the full-screen result of one run. The project is loaded first when
-  /// the run belongs to one the screen is not inside — the view's breadcrumb
+  /// the run belongs to one the screen is not inside - the view's breadcrumb
   /// and its comparison picker are both project-level.
   async openRunResult(runId, { tab = 'evolution', compare = [], projectId = null } = {}) {
     if (!runId) return;
@@ -388,7 +388,7 @@ const TentaQuantScreen = {
     this.setLocation();
   },
 
-  /// Jumps from a run started elsewhere — the Studio, a notebook cell — to that
+  /// Jumps from a run started elsewhere - the Studio, a notebook cell - to that
   /// run's row in the laboratory's Runy tab.
   openRun(runId) {
     this.runId = runId;
@@ -406,7 +406,7 @@ const TentaQuantScreen = {
       this.projectsError = errMessage(e);
     }
     // The counters follow the same write, but a failure here is the dashboard's
-    // problem, not the project list's — reporting it as one would blank a list
+    // problem, not the project list's - reporting it as one would blank a list
     // that loaded perfectly well.
     try {
       this.overview = await this.tq('tentaQuantLabOverviewRequest');
@@ -483,7 +483,7 @@ const TentaQuantScreen = {
   },
 
   // A new laboratory is a new INSTANCE of this package, and instances are
-  // installed in Addons — this screen has no wizard of its own and must not
+  // installed in Addons - this screen has no wizard of its own and must not
   // grow one. The route carries the package so Addons opens its install window
   // straight away instead of dropping the user in the catalog to find it.
   openNewLab() {

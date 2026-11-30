@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/netdev.rs — Network throughput / packet rate collector
+// File: collectors/linux/netdev.rs - Network throughput / packet rate collector
 // reading /proc/net/dev at 10 Hz. Wytwarza TimelineEvent::NetworkSample per
 // interface. Odblokowuje mockup #04 KPI Network + mockup #14 Network in range.
 // =============================================================================
@@ -277,7 +277,7 @@ fn read_monotonic_ns() -> u64 {
     0
 }
 
-/// Parser — interns iface names + emits NetworkSample events.
+/// Parser - interns iface names + emits NetworkSample events.
 pub struct LinuxNetdevParser;
 
 impl CollectorParser for LinuxNetdevParser {

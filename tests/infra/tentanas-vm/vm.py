@@ -464,8 +464,8 @@ def validate_powercut_entry(manifest, entry, index):
                 and entry["baseline_archive"] == baseline_archive,
                 "Rozbrojone odcięcie zasilania z pozostałym logiem")
         # The disarmed entry is the permanent evidence of the cut: size and SHA of the log, the name
-        # it was archived under — carrying the entry's own position, so one entry cannot borrow
-        # another cut's evidence — and how the log was accounted for.
+        # it was archived under - carrying the entry's own position, so one entry cannot borrow
+        # another cut's evidence - and how the log was accounted for.
         require(type(entry["log_bytes"]) is int and entry["log_bytes"] >= 0
                 and digest_value(entry["log_sha256"]) and entry["log_archive"] == archive,
                 "Niepoprawny dowód rozbrojonego logu zapisów")
@@ -559,7 +559,7 @@ def powercut_marks(path, manifest):
 
 def torn_line(line, number, total, journal):
     """A hard crash mid-append leaves a torn last line. That is an append that never completed, so
-    it is ignored — but only as the last line, and the refusal is named, never a raw JSON error."""
+    it is ignored - but only as the last line, and the refusal is named, never a raw JSON error."""
     try:
         return json.loads(line)
     except ValueError:
@@ -594,14 +594,14 @@ def powercut_replays(path, manifest):
 
 
 def powercut_mark(path, manifest, state, mark):
-    """Records the cut mark — the live log length at the cut instant — for the armed cut.
+    """Records the cut mark - the live log length at the cut instant - for the armed cut.
 
     Owner decision of 2026-09-12: this is the one narrow, documented exception to "shared commands
     never write the runtime". It is reached only from `blockstats --record-cut-mark`, because at the
     cut instant the mover's ssh session holds the shared lock and no exclusive command could run.
 
     The journal only ever grows: a repeated measurement is appended, never substituted, and the
-    boundary stays the first value recorded for that cut — so the mark cannot be moved after the
+    boundary stays the first value recorded for that cut - so the mark cannot be moved after the
     fact, and an attempt to move it stays visible in the journal."""
     armed = state.get("powercut")
     require(armed is not None, "Znacznik odcięcia wymaga uzbrojonego runtime")
@@ -612,7 +612,7 @@ def powercut_mark(path, manifest, state, mark):
     # `blockstats` is a shared-lock command by design, so two markers can run at once. Only
     # serialising read-guard-append keeps the journal ordered: without this, the process that
     # measured the larger log could commit first and the other append a smaller line behind it.
-    # Own lock, taken after the runtime lock, never blocking — the same shape as the QMP monitor.
+    # Own lock, taken after the runtime lock, never blocking - the same shape as the QMP monitor.
     descriptor = os.open(path / POWERCUT_MARKS, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
     try:
         try:
@@ -628,7 +628,7 @@ def powercut_mark(path, manifest, state, mark):
         committed = armed["cut_mark_bytes"] is not None
         # An interrupted attempt can leave the boundary journalled with nothing in the state. The
         # first journalled record IS the boundary, so the repeat adopts it instead of appending a
-        # second value the state would contradict — that pairing used to brick the runtime for good.
+        # second value the state would contradict - that pairing used to brick the runtime for good.
         adopting = not committed and bool(earlier)
         if adopting:
             mark = earlier[0]["log_bytes"]
@@ -669,7 +669,7 @@ def powercut_discard(path, manifest, armed, index, log_bytes, log_sha256, image_
 
     Over a finished reconstruction it is a repudiation, not a cleanup: the image in the runtime is
     neither the crashed one nor an accepted reconstruction, so the entry is marked forfeited and this
-    runtime can never arm another cut — the case is re-run on a rebuilt one."""
+    runtime can never arm another cut - the case is re-run on a rebuilt one."""
     phase = None
     limit = None
     for name in (POWERCUT_REPLAY, powercut_archive(index)[1]):
@@ -689,7 +689,7 @@ def powercut_discard(path, manifest, armed, index, log_bytes, log_sha256, image_
                 "Przerwane odtworzenie zostawiło obraz bez tożsamości; przywróć baseline albo "
                 "dokończ identyczne odtworzenie przed porzuceniem")
     # Owner decision 2026-09-12: the append-only replay journal is the SOLE witness of the forfeit.
-    # The image pin cannot be one — after a real cut the guest's own writes have changed the image,
+    # The image pin cannot be one - after a real cut the guest's own writes have changed the image,
     # so a mismatch says nothing about whether anyone reconstructed anything, and deriving the
     # verdict from it would cost the whole runtime for a merely botched mark. The image SHA stays in
     # the summary as evidence the plan compares by hand; it simply no longer decides.
@@ -716,8 +716,8 @@ def powercut_replay(path, manifest, armed, index, log_sha256, image_sha256):
             and record.get("runtime") == str(path) and record.get("phase") == "done",
             "Niedokończony albo obcy dowód odtworzenia obrazu")
     # The boundary is not the operator's to choose at replay time: it is the mark the host recorded
-    # at the cut instant. A reconstruction against any other boundary — above all against the whole
-    # log, which rebuilds the crashed image — is refused here and cannot be folded into the history.
+    # at the cut instant. A reconstruction against any other boundary - above all against the whole
+    # log, which rebuilds the crashed image - is refused here and cannot be folded into the history.
     require(armed["cut_mark_bytes"] is not None, "Runtime nie ma zapisanego znacznika odcięcia")
     require(record.get("limit_bytes") is not None, "Odtworzenie bez znacznika odcięcia")
     require(record.get("limit_bytes") == armed["cut_mark_bytes"]
@@ -746,8 +746,8 @@ def powercut_replay(path, manifest, armed, index, log_sha256, image_sha256):
 def powercut_record(path, manifest, state, pending=None):
     # Same contract as fault_record: `pending` is the entry the running powercut() is about to write,
     # so exactly the artefacts of an interrupted identical command stay acceptable and repeating that
-    # command finishes the write. The log cannot be pinned by SHA — QEMU appends to it while the VM
-    # runs — so it is pinned by inode, the same way as the disk images.
+    # command finishes the write. The log cannot be pinned by SHA - QEMU appends to it while the VM
+    # runs - so it is pinned by inode, the same way as the disk images.
     receipt_path = path / "powercut.json"
     history = state.get("powercut_history", [])
     record = state.get("powercut")
@@ -772,7 +772,7 @@ def powercut_record(path, manifest, state, pending=None):
         validate_powercut_entry(manifest, past, position)
         # The journal is the sole witness of the forfeit, so a release that claims the case survived
         # must not sit on top of a journalled reconstruction. Flipping the verdict in the history now
-        # takes deleting the journal line too — which the evidence copy taken after every apply, and
+        # takes deleting the journal line too - which the evidence copy taken after every apply, and
         # nothing inside this directory, is what finally catches.
         if past["discarded"] is not None and not past["discarded"]["forfeited"]:
             require(not [line for line in replays if line["index"] == position - 1],
@@ -1179,7 +1179,7 @@ def blockstats(path, manifest, record_mark=False):
         require(armed is not None, "Znacznik odcięcia wymaga uzbrojonego runtime")
         # A hard interrupt (SIGKILL, host crash) can leave the receipt one step ahead of the state.
         # The repair is to repeat this command, so the identity check has to be told which write is
-        # in flight — otherwise the only command that can finish it is the one that refuses first.
+        # in flight - otherwise the only command that can finish it is the one that refuses first.
         journalled = [past for past in powercut_marks(path, manifest)
                       if past["index"] == len(state["powercut_history"]) - 1]
         if armed["cut_mark_bytes"] is None and journalled:

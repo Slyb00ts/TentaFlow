@@ -1,10 +1,10 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 // =============================================================================
-// File: collectors/macos/powermetrics_gpu.rs — Apple Silicon GPU collector
+// File: collectors/macos/powermetrics_gpu.rs - Apple Silicon GPU collector
 // backed by `sudo powermetrics --samplers gpu_power -i 500 -n 0 --format
 // plist`. Surfaces compute utilisation (1 - idle_ratio) and GPU rail power.
 // Memory util / temperature / per-kernel detail are NOT exposed by this
-// sampler — Metal System Trace would be required for that.
+// sampler - Metal System Trace would be required for that.
 // =============================================================================
 
 use std::collections::HashMap;

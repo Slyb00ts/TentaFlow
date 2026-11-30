@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus/replication/election.rs — M2 promotion state machine (PLAN-M2 §1b)
+// File: bus/replication/election.rs - M2 promotion state machine (PLAN-M2 §1b)
 // =============================================================================
 //
 // Pure functions + a pure state machine, table-tested (PLAN-M2 §1g). Nothing
-// in this file performs I/O, reads the wall clock, or spawns a task — every
+// in this file performs I/O, reads the wall clock, or spawns a task - every
 // timestamp a caller needs (`Instant` for deadlines, `i64` ms for the
 // resulting `PartitionAssignment.updated_at_ms`) is threaded through as
 // event data, and `PromotionState::step` returns the actions the manager
@@ -20,7 +20,7 @@
 //           own `hw` in any other (in practice: the old leader, rejoining
 //           with an un-replicated tail).
 //   K-M2-2: `min_isr_required(rf) = floor(rf/2)+1`, computed from the
-//           REPLICA SET, not the (fast-shrinking) ISR — so `acks=quorum`
+//           REPLICA SET, not the (fast-shrinking) ISR - so `acks=quorum`
 //           never silently degrades to `acks=leader` as ISR shrinks.
 //   K-M2-3: a follower cannot see another follower's `leo` (it only talks
 //           to the leader), so a candidate queries the other replicas
@@ -30,12 +30,12 @@
 //           `sync/core_baseline.rs::decide_roles`'s tie-break pattern).
 //
 // Split-brain safety (M2-R2, PLAN-M2 §4.2) does NOT depend on any of the
-// above being followed correctly — it comes entirely from
+// above being followed correctly - it comes entirely from
 // `admitted_by_quorum` (a majority of the REPLICA set must have
 // acknowledged the ledger operation, PLAN-M2 §1c) plus the materializer's
 // epoch-monotonic admission gate (agent L, `core_materializer.rs`, out of
 // this file's scope). LeoQuery/tie-break only improve which node wins and
-// how fast — never whether an unsafe promotion can succeed.
+// how fast - never whether an unsafe promotion can succeed.
 //
 // A ledger ack proves delivery, not a vote: two candidacies can both collect
 // a majority of acks, and at RF ≤ 2 one replica alone admits. So an epoch is
@@ -44,15 +44,15 @@
 // (`epoch_for`, `PartitionAssignment::epoch_slots`), so concurrent
 // candidacies never mint the same number, whatever replica set each stands
 // on. And a replica that answers a candidacy promises its term
-// (`candidacy_epoch`, `ReplLeoQuery::candidate_epoch`) — durably, on its
-// partition — and follows no leader of an earlier term from then on; a
+// (`candidacy_epoch`, `ReplLeoQuery::candidate_epoch`) - durably, on its
+// partition - and follows no leader of an earlier term from then on; a
 // candidate hearing a newer promise stands down
 // (`AbandonReason::NewerTerm`). In the round that asks for promises only a
 // reply that carries one counts toward the majority. The logs an election
 // compared then stay the logs its majority holds: no earlier term can commit
 // through them after they answered. Promises are asked for only in a second round
 // (`ReplicationManager::run_election`), after a first that asks for none
-// shows the candidacy would propose — Raft's pre-vote, so a candidate that
+// shows the candidacy would propose - Raft's pre-vote, so a candidate that
 // defers or loses fences nobody out.
 
 use std::collections::HashSet;
@@ -67,7 +67,7 @@ pub const LEO_QUERY_TIMEOUT: Duration = Duration::from_millis(300);
 /// How long a candidate waits for `admitted_by_quorum` after proposing,
 /// before giving up and letting the caller retry later. PLAN-M2 does not
 /// pin an exact number for this step; 1.5 s is chosen so a majority that is
-/// merely slow to pull/ack the op — not genuinely unreachable — still has a
+/// merely slow to pull/ack the op - not genuinely unreachable - still has a
 /// realistic chance within one attempt, while a hung attempt does not block
 /// the follower's retry loop for long. Callers may use a different deadline
 /// (it is threaded through `PromotionEvent::Proposed`/`Timeout`, never read
@@ -76,7 +76,7 @@ pub const MAJORITY_AWAIT_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// K-M2-2: minimum ISR size required to accept writes at `acks=quorum`,
 /// computed from the REPLICA SET (`replication_factor`), never from the
-/// current ISR size — see this module's header for why. The same formula
+/// current ISR size - see this module's header for why. The same formula
 /// (`floor(rf/2)+1`) is also the majority threshold `admitted_by_quorum`
 /// applies to the replica set for promotion admission (PLAN-M2 §1c).
 pub fn min_isr_required(replication_factor: usize) -> usize {
@@ -95,7 +95,7 @@ pub fn min_isr_required(replication_factor: usize) -> usize {
 /// For RF ≤ 2 a majority is the whole set, and requiring it would let any
 /// single node failure take the partition down. The owner's decision is
 /// availability, Kafka-like: one in-sync replica may act alone. Accepted
-/// risk — a write acknowledged only by that replica is lost if it is lost
+/// risk - a write acknowledged only by that replica is lost if it is lost
 /// too, and a plain network split between the two replicas (no failure at
 /// all) lets both lead at once until they reach each other again and a
 /// `Hello` fences one: the newer leadership wins, and the losing side's
@@ -110,7 +110,7 @@ pub fn availability_quorum(replication_factor: usize) -> usize {
 }
 
 /// How many epoch slots a partition has (`PartitionAssignment::epoch_slots`)
-/// — the most distinct nodes that may ever lead one topic incarnation's
+/// - the most distinct nodes that may ever lead one topic incarnation's
 /// partition, far above the largest replication factor (7). Fixed, never
 /// derived from a replica set: two rows of different sets must deal epochs
 /// by the same modulus, or their slots overlap.
@@ -119,9 +119,9 @@ pub const EPOCH_SLOTS: u32 = 64;
 /// The first epoch after `current` in epoch slot `slot`: epochs are dealt
 /// round-robin over `EPOCH_SLOTS`, and a node only ever mints in its own
 /// slot (`PartitionAssignment::epoch_slot`). Two nodes minting from the same
-/// term — two self-elections that did not hear each other, which at RF ≤ 2
+/// term - two self-elections that did not hear each other, which at RF ≤ 2
 /// need no one else's consent (`availability_quorum`), or a candidacy on an
-/// old row racing a reassignment minted on a new one — therefore never land
+/// old row racing a reassignment minted on a new one - therefore never land
 /// on the same number, and an epoch names exactly one leader's chain.
 /// Everything that compares epochs relies on that: a log written in the
 /// leader's own epoch is taken for a prefix of its chain
@@ -144,7 +144,7 @@ pub fn epoch_for(current: u32, slot: u32) -> u32 {
 
 /// The epoch a candidacy in slot `slot` stands for: the first of its own
 /// after both the term its assignment names (`current`) and the newest term
-/// its partition was promised (`promised`) — unless that promise is its own
+/// its partition was promised (`promised`) - unless that promise is its own
 /// earlier candidacy, which nobody has outbid since. Standing again for that
 /// same term keeps every promise already made to it valid, and a candidate
 /// that cannot reach a majority does not climb one term per lease tick.
@@ -167,7 +167,7 @@ pub struct LogPosition {
     pub epoch: u32,
     pub leo: u64,
     /// Every record below this offset is on a majority of the replica set
-    /// (`Partition::committed_offset`) — majority-derived whatever the
+    /// (`Partition::committed_offset`) - majority-derived whatever the
     /// topic's `acks`, unlike `hw`.
     pub committed: u64,
 }
@@ -175,7 +175,7 @@ pub struct LogPosition {
 impl LogPosition {
     /// Raft's "at least as up to date" order: the later epoch first, the
     /// longer log only within one epoch. Offset alone is not an order at
-    /// all across terms — an old leader's unreplicated tail can outgrow a
+    /// all across terms - an old leader's unreplicated tail can outgrow a
     /// newer term's committed records at the same offsets.
     fn rank(&self) -> (u32, u64) {
         (self.epoch, self.leo)
@@ -190,7 +190,7 @@ impl LogPosition {
     /// from a majority of replies that ranks at least as high as each of
     /// them holds all of those (Raft's election restriction).
     ///
-    /// Never below `self.committed` while `leader.leo` reaches it — which is
+    /// Never below `self.committed` while `leader.leo` reaches it - which is
     /// what an election guarantees (`PromotionState::step` abandons against
     /// any reply committed past the winner's `leo`) and what a replica
     /// enforces (`BusError::TruncateBelowCommitted`).
@@ -220,17 +220,17 @@ impl LogPosition {
 
 /// K-M2-3: picks the promotion candidate from `logs` (one entry per replica
 /// that answered a `LeoQuery`), restricted to members of `isr` (the last
-/// assignment's ISR — a replica outside it may be badly behind and must
+/// assignment's ISR - a replica outside it may be badly behind and must
 /// never win). The most up-to-date log wins (`LogPosition::rank`: epoch,
 /// then `leo`); ties break on the lowest `node_id`.
 ///
 /// `self_id` is the deterministic fallback when `logs` carries no entries
 /// at all (nobody answered, or the ISR is just `[self]` and there was
-/// nobody to ask) — a candidate always knows its own log without a
+/// nobody to ask) - a candidate always knows its own log without a
 /// network round trip, so an empty `logs` must not make an otherwise
 /// eligible sole-ISR-member candidate return `None`. When `logs` DOES carry
 /// entries, callers that want `self` considered against them include
-/// `(self_id, own)` in `logs` themselves — `self_id` alone never wins a
+/// `(self_id, own)` in `logs` themselves - `self_id` alone never wins a
 /// non-empty comparison it did not enter.
 pub fn choose_candidate(
     isr: &[String],
@@ -261,12 +261,12 @@ pub fn choose_candidate(
     }
 }
 
-/// PLAN-M2 §1c's admission rule — "liczba wpisów `acknowledged == true` dla
-/// targetów z `replicas` ≥ `floor(|replicas|/2)+1` (licząc siebie)" — with
+/// PLAN-M2 §1c's admission rule - "liczba wpisów `acknowledged == true` dla
+/// targetów z `replicas` ≥ `floor(|replicas|/2)+1` (licząc siebie)" - with
 /// the threshold now `availability_quorum`: that majority at RF ≥ 3, one
 /// replica at RF ≤ 2 (see there for the accepted risk). `acked` is the set of node ids the ledger reports as
 /// having acknowledged the op (`LedgerAdmission::admitted_by`, outbox
-/// targets only — never includes `self_id`, since the op is local); self is
+/// targets only - never includes `self_id`, since the op is local); self is
 /// counted whenever it is actually a member of `replicas` (a proposing node
 /// that is not even a replica is a caller bug, not a reason to inflate the
 /// count).
@@ -285,7 +285,7 @@ pub fn admitted_by_quorum(acked: &[String], replicas: &[String], self_id: &str) 
 }
 
 /// This node's locally-tracked role for a partition, as `manager.rs`'s
-/// registry sees it right now — distinct from `bus::PartitionRole` (the
+/// registry sees it right now - distinct from `bus::PartitionRole` (the
 /// coordinator-facing, epoch-carrying view): this is only the input
 /// `should_start_election` needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +299,7 @@ pub enum LocalRole {
 /// election it cannot win or should not attempt: only a `Follower` (a
 /// `Leader` has nothing to promote itself to; a `NotReplica` node has no
 /// business electing itself) whose lease has actually expired AND who is a
-/// member of the last known ISR (K-M2-3 — an out-of-ISR follower would
+/// member of the last known ISR (K-M2-3 - an out-of-ISR follower would
 /// immediately lose `choose_candidate` anyway) should start one.
 pub fn should_start_election(lease_expired: bool, in_isr: bool, role: LocalRole) -> bool {
     role == LocalRole::Follower && lease_expired && in_isr
@@ -309,11 +309,11 @@ pub fn should_start_election(lease_expired: bool, in_isr: bool, role: LocalRole)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AbandonReason {
     /// Defensive: `step` was driven with a `LeaseExpired` event whose `isr`
-    /// does not contain `self_id` — should never happen if the caller
+    /// does not contain `self_id` - should never happen if the caller
     /// already applied `should_start_election`, but the state machine
     /// checks it anyway rather than trusting the caller silently.
     NotInIsr,
-    /// `choose_candidate` picked a different node — this attempt stops so
+    /// `choose_candidate` picked a different node - this attempt stops so
     /// the winner's own election (or, if it never proposes, the next lease
     /// expiry) can proceed instead of two candidates racing.
     LostElection { winner: Option<String> },
@@ -321,7 +321,7 @@ pub enum AbandonReason {
     /// local write failure, …).
     ProposeFailed,
     /// The proposed operation never reached a majority of `replicas`
-    /// before its deadline — M2-R2's split-brain guard working as
+    /// before its deadline - M2-R2's split-brain guard working as
     /// intended, not a bug: this candidate stays a follower and (per
     /// `manager.rs`) retries after its own lease expires again.
     NoMajority,
@@ -331,8 +331,8 @@ pub enum AbandonReason {
     /// intersects every majority that acknowledged a write, so only then
     /// does winning the comparison mean holding every committed record.
     TooFewReplies { answered: usize, required: usize },
-    /// A replier that will not stand — a leader, a log awaiting
-    /// reconciliation — ranks at least as high as this candidate, or has
+    /// A replier that will not stand - a leader, a log awaiting
+    /// reconciliation - ranks at least as high as this candidate, or has
     /// records committed past its `leo`. Winning would cut committed records
     /// out of that replier; it steps down and stands itself instead
     /// (`manager.rs`'s quorum-lease step-down).
@@ -363,13 +363,13 @@ pub enum PromotionAction {
     /// Open/refresh the per-replica feeders (`LeaderHandle`).
     StartFeeders,
     /// K-M2-1: sent to a replica whose `leo` is ahead of the new leader's
-    /// own `leo` — never to a replica behind it.
+    /// own `leo` - never to a replica behind it.
     SendTruncate { node: String, to: u64 },
 }
 
 /// Promotion state machine (PLAN-M2 §1b): `Idle -> Querying -> Proposing ->
 /// AwaitingMajority -> Promoted | Abandoned`. Every variant beyond `Idle`
-/// carries the full context `step` needs for its next transition — this
+/// carries the full context `step` needs for its next transition - this
 /// file has no side state anywhere else, so the SAME `(state, event)` pair
 /// always produces the SAME `(next_state, actions)` pair (the property the
 /// table tests below rely on).
@@ -378,7 +378,7 @@ pub enum PromotionState {
     Idle,
     Querying {
         /// plan-app-platform §7 W4: the TentaBus instance this election is
-        /// for — carried through unchanged so the eventual `PartitionAssignment`
+        /// for - carried through unchanged so the eventual `PartitionAssignment`
         /// this election proposes names the right instance instead of the
         /// single-instance placeholder.
         instance_id: String,
@@ -428,7 +428,7 @@ pub enum PromotionState {
 
 /// Input to `PromotionState::step`. Every field a transition needs is
 /// carried by the event itself (including wall-clock reads) so `step`
-/// stays pure — `manager.rs` is the only place that ever calls
+/// stays pure - `manager.rs` is the only place that ever calls
 /// `Instant::now()`, reads the ledger, or dials a peer.
 #[derive(Debug, Clone)]
 pub enum PromotionEvent {
@@ -436,7 +436,7 @@ pub enum PromotionEvent {
     /// already returned `true` for this partition.
     LeaseExpired {
         /// plan-app-platform §7 W4: which TentaBus instance owns this
-        /// partition — see `PromotionState::Querying`'s field of the same
+        /// partition - see `PromotionState::Querying`'s field of the same
         /// name.
         instance_id: String,
         org_id: String,
@@ -462,7 +462,7 @@ pub enum PromotionEvent {
         isr: Vec<String>,
         replicas: Vec<String>,
         /// When the resulting `Querying` state's own `LeoQuery` round trip
-        /// gives up — caller-supplied (normally `now + LEO_QUERY_TIMEOUT`,
+        /// gives up - caller-supplied (normally `now + LEO_QUERY_TIMEOUT`,
         /// but NOT hardcoded here) so a caller driving its own wait loop on
         /// a different budget (e.g. a shorter one in tests) can never end
         /// up racing against a `deadline` this module invented on its own
@@ -470,7 +470,7 @@ pub enum PromotionEvent {
         leo_query_deadline: Instant,
     },
     /// One replica answered a `LeoQuery` (`ReplLeoReply`). `in_isr` is the
-    /// REPLYING node's own belief about its ISR membership — carried for
+    /// REPLYING node's own belief about its ISR membership - carried for
     /// wire-shape completeness (mirrors `ReplLeoReply.in_isr`) but not
     /// consulted by `step`: candidacy safety comes entirely from
     /// `choose_candidate` filtering against the CANDIDATE's own `isr`
@@ -497,7 +497,7 @@ pub enum PromotionEvent {
         promises: bool,
     },
     /// A previously-scheduled deadline elapsed (or a poll tick fired before
-    /// it — `step` re-checks `now` against the state's own deadline either
+    /// it - `step` re-checks `now` against the state's own deadline either
     /// way). `now_ms` is only consumed by the `Querying -> Proposing`
     /// transition (building `PartitionAssignment.updated_at_ms`); ignored
     /// otherwise.
@@ -509,11 +509,11 @@ pub enum PromotionEvent {
     },
     /// `AssignmentStore::propose` failed.
     ProposeFailed,
-    /// A poll of `LedgerAdmission::admitted_by(op_id)` — `manager.rs`
+    /// A poll of `LedgerAdmission::admitted_by(op_id)` - `manager.rs`
     /// polls this on its own cadence while `AwaitingMajority`.
     AckObserved { acked: Vec<String> },
     /// External reset (assignment deleted/changed under us, role no longer
-    /// `Follower`, …) — returns to `Idle` from any state.
+    /// `Follower`, …) - returns to `Idle` from any state.
     Reset,
 }
 
@@ -623,7 +623,7 @@ impl PromotionState {
                 // Recorded regardless of the replying node's own `in_isr`
                 // self-report: candidacy safety comes entirely from
                 // `choose_candidate` filtering against THIS node's own
-                // `isr` (the last assignment's, K-M2-3) — a stale or
+                // `isr` (the last assignment's, K-M2-3) - a stale or
                 // over-cautious self-report from the replying node must
                 // not hide a replica that is genuinely ahead of us and
                 // therefore needs a `Truncate` (K-M2-1), nor one that has
@@ -731,7 +731,7 @@ impl PromotionState {
                         // ISR for the new assignment is self plus every
                         // replica whose log, once reconciled with ours
                         // (`LogPosition::kept_end`), still reaches our own
-                        // committed offset — one behind it was never in sync.
+                        // committed offset - one behind it was never in sync.
                         let mut new_isr: Vec<String> = leos
                             .iter()
                             .filter(|(_, log)| log.kept_end(&own) >= own.committed)
@@ -742,7 +742,7 @@ impl PromotionState {
                         new_isr.dedup();
 
                         // K-M2-1: a replica is cut back to what it keeps of
-                        // its log under this leader — a tail past our `leo`
+                        // its log under this leader - a tail past our `leo`
                         // in our own epoch, everything above its committed
                         // offset in any other. Never a replica already behind that point;
                         // the target is always derived from OUR log, since a
@@ -968,8 +968,8 @@ mod tests {
         assert_eq!(candidacy_epoch(65, 65, 1), 129);
     }
 
-    /// Nodes that stand from the same term without hearing each other — the
-    /// RF <= 2 split, where neither needs the other's consent — never claim
+    /// Nodes that stand from the same term without hearing each other - the
+    /// RF <= 2 split, where neither needs the other's consent - never claim
     /// the same epoch number, from any term, whatever their slots.
     #[test]
     fn nodes_standing_from_one_term_never_mint_the_same_epoch() {
@@ -1061,7 +1061,7 @@ mod tests {
     #[test]
     fn admitted_by_quorum_false_when_self_is_not_a_replica() {
         // Caller bug guard: self isn't even in `replicas`, so it must not
-        // get an extra free count on top of the genuine replica acks —
+        // get an extra free count on top of the genuine replica acks -
         // only "a" (one real ack, required is 2 for 3 replicas) is
         // counted, which is NOT yet a majority.
         let replicas = ss(&["a", "b", "c"]);
@@ -1091,7 +1091,7 @@ mod tests {
     }
 
     /// Builds a `LeaseExpired` whose own log was written under the current
-    /// epoch — the ordinary follower of the last leader.
+    /// epoch - the ordinary follower of the last leader.
     fn lease_expired(
         isr: &[&str],
         replicas: &[&str],
@@ -1201,7 +1201,7 @@ mod tests {
         let t0 = Instant::now();
         let state = PromotionState::Idle;
         // "b" is a REPLICA but not in the last assignment's ISR (it fell
-        // behind earlier) — otherwise its higher leo below would make it
+        // behind earlier) - otherwise its higher leo below would make it
         // WIN the candidacy outright (K-M2-3), which would defeat this
         // test's premise that "a" (self) is the one promoted.
         let (state, _) = state.step(lease_expired(
@@ -1214,7 +1214,7 @@ mod tests {
             t0,
         ));
         // "b" is ahead of us (old leader rejoining with an un-replicated
-        // tail) — must be truncated even though it is not a candidate.
+        // tail) - must be truncated even though it is not a candidate.
         // "c" is behind and must not be truncated.
         let (state, _) = state.step(PromotionEvent::LeoReply {
             node_id: s("b"),
@@ -1256,7 +1256,7 @@ mod tests {
             vec![
                 PromotionAction::SetLeaderEpoch(64),
                 PromotionAction::StartFeeders,
-                // Truncated back to OUR leo (50), not to "b"'s own 70 —
+                // Truncated back to OUR leo (50), not to "b"'s own 70 -
                 // see `Querying -> Proposing`'s `truncate_targets` doc.
                 PromotionAction::SendTruncate {
                     node: s("b"),
@@ -1506,7 +1506,7 @@ mod tests {
     }
 
     /// The newer term wins, and the old-term replica is cut back to its own
-    /// `hw` — not merely to the winner's `leo`, which would keep its
+    /// `hw` - not merely to the winner's `leo`, which would keep its
     /// divergent records below that offset.
     #[test]
     fn a_replica_of_another_epoch_is_truncated_to_its_own_hw() {
@@ -1568,8 +1568,8 @@ mod tests {
     }
 
     /// A replier that will not stand (a leader, a log awaiting
-    /// reconciliation) is never the winner — every candidate would defer to
-    /// a node that never proposes — yet its log is still reconciled with the
+    /// reconciliation) is never the winner - every candidate would defer to
+    /// a node that never proposes - yet its log is still reconciled with the
     /// winner's: of another epoch, it goes back to its committed offset.
     #[test]
     fn a_replier_that_will_not_stand_is_truncated_but_never_chosen() {
@@ -1615,7 +1615,7 @@ mod tests {
 
     /// RF=3, acks=quorum: `l` and `f2` hold records to 100 (committed); `f1`
     /// is at 90; `f2` is down and `l` lost its quorum lease. `l` will not
-    /// stand, and electing `f1` — its ledger ack is a majority — would cut
+    /// stand, and electing `f1` - its ledger ack is a majority - would cut
     /// `l` below its committed offset and lose those records everywhere.
     #[test]
     fn a_shorter_candidate_never_wins_over_committed_records_of_a_replier_that_will_not_stand() {
@@ -1650,9 +1650,9 @@ mod tests {
         ));
     }
 
-    /// Records committed past the candidate's `leo` on any replier — even
+    /// Records committed past the candidate's `leo` on any replier - even
     /// one of an older log epoch, which the rank comparison would place
-    /// below — stop the candidacy: winning would cut them.
+    /// below - stop the candidacy: winning would cut them.
     #[test]
     fn a_reply_committed_past_the_candidates_log_stops_the_candidacy() {
         let t0 = Instant::now();

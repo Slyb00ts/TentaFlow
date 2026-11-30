@@ -94,7 +94,7 @@ function renderTable(wrap) {
   const rows = currentEntries.map((e) => {
     const ts = formatTimestamp(e.timestamp);
     const level = String(e.level ?? 'info').toLowerCase();
-    const user = e.userName ?? (e.userId ? `#${e.userId}` : '—');
+    const user = e.userName ?? (e.userId ? `#${e.userId}` : '-');
     const details = String(e.details ?? '');
     const detailsAttr = details ? `data-details="${escapeAttr(details)}"` : '';
     return `
@@ -186,7 +186,7 @@ function levelStatus(level) {
 }
 
 function formatTimestamp(ts) {
-  if (ts == null) return '—';
+  if (ts == null) return '-';
   // backend moze wysylac ISO string lub unix seconds/millis
   if (typeof ts === 'number') {
     const ms = ts > 1e12 ? ts : ts * 1000;

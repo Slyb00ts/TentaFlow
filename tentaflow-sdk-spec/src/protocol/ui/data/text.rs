@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/text.rs — Text/Heading/Paragraph/RichText/MonoBlock/CodeBlock (catalog §4)
+// File: protocol/ui/data/text.rs - Text/Heading/Paragraph/RichText/MonoBlock/CodeBlock (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;

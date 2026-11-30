@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/addon.rs
-// Opis: AddonNodeAdapter — generyczny adapter dla custom flow blocks z addonow
+// Opis: AddonNodeAdapter - generyczny adapter dla custom flow blocks z addonow
 //       WASM. Resolver w AdapterRegistry (etap B) buduje instancje tego adaptera
 //       per node_type "addon.{addon_id}.{block_type}" z AddonFlowRegistry.
 //       Decyzje: fresh instance per call (#7), per-call fuel/memory/timeout
@@ -20,29 +20,29 @@ use crate::flow_engine::envelope::{FlowEnvelope, NodeInput};
 use crate::flow_engine::node_adapter::{ExecutionContext, NodeAdapter, PortSpec};
 use crate::flow_engine::types::{FlowDataType, FlowNode};
 
-/// Domyslny budzet paliwa per invocation bloku — 50M instrukcji (5x wiecej
+/// Domyslny budzet paliwa per invocation bloku - 50M instrukcji (5x wiecej
 /// niz DEFAULT_FUEL_LIMIT dla tool calls, bo blok flow moze robic wiecej
 /// pracy: parsing envelope, transform, serializacja).
 const DEFAULT_BLOCK_FUEL: u64 = 50_000_000;
 
-/// Domyslny timeout per invocation bloku — 30 sekund. Operator moze nadpisac
+/// Domyslny timeout per invocation bloku - 30 sekund. Operator moze nadpisac
 /// w `node.config["timeout_ms"]`. Brak deadline = brak watchdog'a.
 const DEFAULT_BLOCK_TIMEOUT_MS: u64 = 30_000;
 
 /// Adapter dla pojedynczego bloku zarejestrowanego przez addon. Jedna
-/// instancja per (addon_id, block_type) — owned przez resolver closure
+/// instancja per (addon_id, block_type) - owned przez resolver closure
 /// w AdapterRegistry.
 pub struct AddonNodeAdapter {
-    /// Pelny node_type — "addon.{addon_id}.{block_type}". To samo co
+    /// Pelny node_type - "addon.{addon_id}.{block_type}". To samo co
     /// `AddonFlowBlock.block_type`.
     node_type: String,
     addon_id: String,
     block_type: String,
-    /// Porty input deklarowane przez addon w blocks.json — port name + typ
+    /// Porty input deklarowane przez addon w blocks.json - port name + typ
     /// FlowDataType (mapowanie z `BlockPort.port_type` przez `parse_data_type`).
     input_ports: Vec<PortSpec>,
     output_ports: Vec<PortSpec>,
-    /// Manager addona — wykonuje invoke_block. Trzymany jako Arc bo
+    /// Manager addona - wykonuje invoke_block. Trzymany jako Arc bo
     /// resolver buduje adapter dynamicznie i musi miec wlasna referencje
     /// (resolver moze byc wywolany po install/uninstall cycle, manager
     /// musi przezywac adapter).
@@ -94,7 +94,7 @@ impl NodeAdapter for AddonNodeAdapter {
         inputs: &[NodeInput],
         ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
-        // Single-input rule (R4) — adapter pobiera envelope z inputs[0]
+        // Single-input rule (R4) - adapter pobiera envelope z inputs[0]
         // jesli jest, albo seed z ctx.initial_envelope gdy block jest
         // bezposrednio za triggerem (rare, ale dozwolone bo trigger nie
         // ma input).
@@ -111,7 +111,7 @@ impl NodeAdapter for AddonNodeAdapter {
             )
         })?;
 
-        // Per-call fuel budget — operator moze nadpisac w node config,
+        // Per-call fuel budget - operator moze nadpisac w node config,
         // inaczej DEFAULT_BLOCK_FUEL.
         let fuel = node
             .config
@@ -119,9 +119,9 @@ impl NodeAdapter for AddonNodeAdapter {
             .and_then(|v| v.as_u64())
             .unwrap_or(DEFAULT_BLOCK_FUEL);
 
-        // Per-call deadline — node.config["timeout_ms"] > ctx.deadline >
+        // Per-call deadline - node.config["timeout_ms"] > ctx.deadline >
         // DEFAULT_BLOCK_TIMEOUT_MS. ctx.deadline (z executora) wygrywa nad
-        // node config gdy jest blizej w czasie — block nie moze przedluzyc
+        // node config gdy jest blizej w czasie - block nie moze przedluzyc
         // flow timeoutu.
         let configured_timeout_ms = node
             .config
@@ -135,7 +135,7 @@ impl NodeAdapter for AddonNodeAdapter {
             None => Some(from_config),
         };
 
-        // Cancel check before going into WASM — jesli klient juz disconnected,
+        // Cancel check before going into WASM - jesli klient juz disconnected,
         // nie marnujemy paliwa na invocation.
         if ctx.cancel_token.is_cancelled() {
             return Err(anyhow!(
@@ -144,7 +144,7 @@ impl NodeAdapter for AddonNodeAdapter {
             ));
         }
 
-        // invoke_block jest synchroniczny (wasmtime call) — wpychamy go na
+        // invoke_block jest synchroniczny (wasmtime call) - wpychamy go na
         // blocking thread zeby nie blokowac tokio executora.
         let manager = self.manager.clone();
         let addon_id = self.addon_id.clone();

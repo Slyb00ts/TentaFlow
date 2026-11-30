@@ -1,4 +1,4 @@
-// ===== File: error.rs — OpenAI-shaped API errors with HTTP status mapping =====
+// ===== File: error.rs - OpenAI-shaped API errors with HTTP status mapping =====
 
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};

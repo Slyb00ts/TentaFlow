@@ -1,4 +1,4 @@
-# ===== File: build_pack_gguf_fp8.mojo — isolated AOT build of the GGUF→e4m3 pack kernels =====
+# ===== File: build_pack_gguf_fp8.mojo - isolated AOT build of the GGUF→e4m3 pack kernels =====
 # Usage: cd kernels/mojo && pixi run mojo build_pack_gguf_fp8.mojo
 
 import std.os as os

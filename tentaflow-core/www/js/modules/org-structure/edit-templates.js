@@ -3,8 +3,8 @@
 // Description: The starter structures of the edit mode ("Mała firma", "Firma z
 //   działami", "Firma z pionami i zastępcami"): units and positions, never people.
 //   A template is data here, and loading one adds its operations to the draft like
-//   any other change — with temporary ids, so units, positions, heads and deputy
-//   heads depend on one another inside ONE batch — which makes it visible on the
+//   any other change - with temporary ids, so units, positions, heads and deputy
+//   heads depend on one another inside ONE batch - which makes it visible on the
 //   canvas before it is saved, undoable, and saved atomically with the rest. The
 //   codes carry a template prefix, so a template loaded next to a structure that
 //   has its own never meets a code of the administrator's.

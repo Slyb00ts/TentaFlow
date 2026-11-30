@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/bounded_drop_oldest.rs — drop-oldest bounded channel
+// File: flow_runtime/bounded_drop_oldest.rs - drop-oldest bounded channel
 // =============================================================================
 //
 // `tokio::sync::mpsc` does not expose a drop-oldest semantic: once `try_send`

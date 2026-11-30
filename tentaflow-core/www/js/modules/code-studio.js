@@ -1,4 +1,4 @@
-// ===== File: code-studio.js — Code Studio: workspace registry, wizard, settings, session shell =====
+// ===== File: code-studio.js - Code Studio: workspace registry, wizard, settings, session shell =====
 //
 // The module owns these routes:
 //   #code-studio                              → workspace list (W01)
@@ -6,8 +6,8 @@
 //   #code-studio/<workspaceId>/settings       → workspace settings
 //   #code-studio/<workspaceId>/<sessionId>    → session console (K01 shell)
 //
-// It renders the SHELL of the session console — the four state attributes on
-// `.cs-shell`, the workspace bar, the phone sheet and its scrim — and hands the
+// It renders the SHELL of the session console - the four state attributes on
+// `.cs-shell`, the workspace bar, the phone sheet and its scrim - and hands the
 // session surface to code-studio-session.js. The dock/stage panes belong to
 // code-studio-panes.js; this file never touches them.
 //
@@ -60,7 +60,7 @@ const LIST_FILTERS = ['all', 'with_session', 'attention', 'container', 'archived
 // Below this width the table drops the columns that only add noise on a phone.
 const NARROW_QUERY = '(max-width: 900px)';
 // tf-table's own card breakpoint. Every remaining column becomes a captioned
-// block there, so a three-column row costs ~240px — one record per screen. One
+// block there, so a three-column row costs ~240px - one record per screen. One
 // composed column instead keeps a record to a single block.
 const CARD_QUERY = '(max-width: 720px)';
 
@@ -150,18 +150,18 @@ function parseTimestamp(value) {
 
 function formatTimestamp(value) {
   const date = parseTimestamp(value);
-  if (!date) return value ? String(value) : '—';
+  if (!date) return value ? String(value) : '-';
   return date.toLocaleString(I18n.getLanguage() || undefined, {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   });
 }
 
 // An activity column exists to answer "how fresh is this", and an absolute stamp
-// makes the reader do the subtraction — in a fixture where every row was touched
+// makes the reader do the subtraction - in a fixture where every row was touched
 // in the same minute it also renders four identical strings.
 function relativeTimestamp(value) {
   const date = parseTimestamp(value);
-  return date ? formatRelative(Math.floor(date.getTime() / 1000)) : '—';
+  return date ? formatRelative(Math.floor(date.getTime() / 1000)) : '-';
 }
 
 function describeError(err) {
@@ -174,7 +174,7 @@ function reportError(err) {
 }
 
 // =============================================================================
-// Protocol calls — binary only, no REST anywhere in this module
+// Protocol calls - binary only, no REST anywhere in this module
 // =============================================================================
 
 async function fetchWorkspaces() {
@@ -222,7 +222,7 @@ async function fetchIndexStatus(workspaceId) {
 }
 
 // =============================================================================
-// Routing — project and session parameters use the application router
+// Routing - project and session parameters use the application router
 // =============================================================================
 
 function parseHash() {
@@ -315,7 +315,7 @@ function showView(view) {
 }
 
 // =============================================================================
-// W01 — workspace list
+// W01 - workspace list
 // =============================================================================
 
 function listShellHtml() {
@@ -370,7 +370,7 @@ function renderKpis() {
   const attention = all.filter((w) => statusOf(w) === 'error').length;
   const provisioning = all.filter((w) => statusOf(w) === 'provisioning').length;
   // Usage is not in the list payload (see quotaCell), so the tile reports the
-  // granted quota — a number the listing actually carries.
+  // granted quota - a number the listing actually carries.
   const quota = all.reduce((sum, w) => sum + quotaBytes(w), 0);
   const withoutQuota = all.filter((w) => !quotaBytes(w)).length;
 
@@ -396,7 +396,7 @@ function renderKpis() {
       accent: attention > 0 ? 'danger' : '',
     },
   ];
-  // A tile reading "—" is a quarter of the KPI row spent saying nothing. The
+  // A tile reading "-" is a quarter of the KPI row spent saying nothing. The
   // quota column already disappears when no workspace carries a limit, and the
   // tile follows the same rule instead of contradicting it.
   if (quota > 0) {
@@ -450,9 +450,9 @@ function modeChip(workspace) {
 // A badge has to carry a signal. "No sessions" is the absence of one, so only
 // the states that ask for attention keep the chip form; the rest reads as the
 // same two-line cell the other columns use. The chip markup is the one tf-table
-// renders itself — controls.css is adopted into its shadow root, so it styles.
+// renders itself - controls.css is adopted into its shadow root, so it styles.
 //
-// A cell that says "—" over "no sessions" states the same absence twice; the
+// A cell that says "-" over "no sessions" states the same absence twice; the
 // dash is dropped and the words carry it alone.
 function sessionCell(workspace) {
   const status = statusOf(workspace);
@@ -473,12 +473,12 @@ function sessionCell(workspace) {
 // know and the usage bar belongs to the workspace detail, which measures it.
 function quotaCell(workspace) {
   const quota = quotaBytes(workspace);
-  return `<div class="tf-table__cell-title">${escapeHtml(quota ? formatBytes(quota) : '—')}</div>`
+  return `<div class="tf-table__cell-title">${escapeHtml(quota ? formatBytes(quota) : '-')}</div>`
     + `<div class="tf-table__cell-sub">${escapeHtml(quota ? t('quota_limit_sub') : t('kpi_disk_no_quota'))}</div>`;
 }
 
 // The scheme, the credentials part of an scp-style ssh remote and the `.git`
-// suffix are the same on every row — they cost width without separating one
+// suffix are the same on every row - they cost width without separating one
 // checkout from another. The full URL stays reachable as the cell's tooltip.
 function repoPath(repoUrl) {
   return String(repoUrl)
@@ -516,7 +516,7 @@ function nodeCell(workspace) {
 }
 
 // Phone card: name, mode badge, and one muted line that answers the two
-// questions the dropped columns answered — what is checked out, and is anything
+// questions the dropped columns answered - what is checked out, and is anything
 // running. Separator dots only join parts that exist, so nothing reads as a
 // missing value.
 function summaryCell(workspace) {
@@ -566,7 +566,7 @@ function workspaceRow(workspace) {
   };
 }
 
-// A quota column that reads "—" in every row is 190px of nothing, so it only
+// A quota column that reads "-" in every row is 190px of nothing, so it only
 // appears once at least one workspace actually carries a limit.
 function anyQuota(rows) {
   return rows.some((w) => quotaBytes(w) > 0);
@@ -601,7 +601,7 @@ function buildRowMenu(row, idx, currentRow) {
   const manage = canManage(workspace);
 
   // The cell lives inside tf-table's shadow root, so the anchor is positioned
-  // through DOM properties — a feature stylesheet never reaches in there.
+  // through DOM properties - a feature stylesheet never reaches in there.
   const wrap = document.createElement('div');
   wrap.style.position = 'relative';
   wrap.style.display = 'flex';
@@ -609,7 +609,7 @@ function buildRowMenu(row, idx, currentRow) {
 
   const trigger = document.createElement('tf-button');
   trigger.setAttribute('variant', 'ghost');
-  // The compact size is a 30px target — fine for a mouse, too small for a thumb.
+  // The compact size is a 30px target - fine for a mouse, too small for a thumb.
   if (!state.card) trigger.setAttribute('size', 'sm');
   trigger.setAttribute('aria-label', t('row_actions'));
   trigger.textContent = '⋯';
@@ -618,7 +618,7 @@ function buildRowMenu(row, idx, currentRow) {
   const menu = document.createElement('tf-menu');
   menu.setAttribute('placement', 'bottom-end');
   // A dropdown that keeps its own row visible has to hang over the rows below
-  // it — no placement avoids that, because the actions column is 40px wide and
+  // it - no placement avoids that, because the actions column is 40px wide and
   // the panel is not. What it CAN do is claim less of them. Not on the phone:
   // there the compact item box would fall under the 44px touch target.
   if (!state.card) menu.setAttribute('compact', '');
@@ -638,7 +638,7 @@ function buildRowMenu(row, idx, currentRow) {
 
   addItem('open', t('menu_open_session'));
   addItem('settings', t('menu_settings'));
-  // Export needs an archive backend Code Studio does not have — the entry is
+  // Export needs an archive backend Code Studio does not have - the entry is
   // shown as unavailable rather than as a button that does nothing.
   addItem('export', t('menu_export'), { disabled: true, title: t('menu_export_disabled') });
   addItem(archived ? 'unarchive' : 'archive', archived ? t('menu_unarchive') : t('menu_archive'), {
@@ -650,7 +650,7 @@ function buildRowMenu(row, idx, currentRow) {
 
   trigger.addEventListener('click', (e) => {
     e.stopPropagation();
-    // Anchoring on the row — not on the ⋯ button — is what keeps the panel off
+    // Anchoring on the row - not on the ⋯ button - is what keeps the panel off
     // the record it was opened from; a menu that hides its own subject makes
     // the reader guess which workspace they are about to delete.
     menu.anchor = wrap.closest('tr') ?? trigger;
@@ -677,7 +677,7 @@ function renderTable() {
 
   if (!rows.length) {
     const noneAtAll = state.workspaces.length === 0;
-    // An empty list means either "nothing created yet" or "you may not create" —
+    // An empty list means either "nothing created yet" or "you may not create" -
     // `can_create` decides which, so the message never contradicts the button.
     const message = noneAtAll
       ? (state.canCreate ? t('empty_body') : t('empty_body_no_grant'))
@@ -887,7 +887,7 @@ function closeAllWindows() {
 }
 
 // =============================================================================
-// W02 — creation wizard
+// W02 - creation wizard
 // =============================================================================
 
 function nodeById(nodeId) {
@@ -895,8 +895,8 @@ function nodeById(nodeId) {
 }
 
 // Why the process-sandbox card is blocked, in the reader's language. The chosen
-// node reports a CAUSE — measured on this one, advertised over the mesh by a
-// peer — and the picker turns that cause into a sentence. The probe's own
+// node reports a CAUSE - measured on this one, advertised over the mesh by a
+// peer - and the picker turns that cause into a sentence. The probe's own
 // English text is a tooltip, never the primary line, which is how a Polish
 // screen used to show "process isolation requires the current user's GUI
 // launchd domain" as if it were the message.
@@ -908,11 +908,11 @@ function processSandboxNote(node) {
   const cause = String(node?.processSandboxCause ?? '');
   if (cause === 'gui_session_required') return t('mode_process_gui_session');
   // Any other cause names what the chosen node is missing, and it travels from
-  // THAT node over the mesh — a remote refusal is as readable as a local one,
+  // THAT node over the mesh - a remote refusal is as readable as a local one,
   // because the sentence is chosen here, from the cause.
   if (cause) return t('mode_process_unavailable');
   // No cause at all: the node reported nothing. Its availability is its OWN to
-  // report — this Core cannot probe another node's launchd domain — so the
+  // report - this Core cannot probe another node's launchd domain - so the
   // message names the owner instead of inventing a cause for it.
   if (node?.isLocal !== true) return t('mode_process_remote');
   return t('mode_process_unavailable');
@@ -1093,7 +1093,7 @@ function openWizard() {
   };
 
   // Names are unique per (org, owner) on the server, and the listing already
-  // carries every workspace this user owns — so the collision is answered here
+  // carries every workspace this user owns - so the collision is answered here
   // instead of after a round trip. The server stays the authority.
   const renderNameState = () => {
     const el = byId('cs-wz-name-state');
@@ -1105,14 +1105,14 @@ function openWizard() {
     el.classList.toggle('ok', !taken);
     el.classList.toggle('warn', taken);
     // Colour alone made the verdict read as one more grey hint, so the state
-    // carries its own glyph — the body is light DOM, so the page sprite resolves.
+    // carries its own glyph - the body is light DOM, so the page sprite resolves.
     el.innerHTML = `${sprite(taken ? 'alert' : 'check')}<span>${escapeHtml(taken ? t('name_taken') : t('name_free'))}</span>`;
   };
 
   // The node decides where the code runs, so the option carries every fact the
   // catalog has about it: whether it is this Core, whether it can isolate a
   // workspace in a container, and how it would enforce egress. `WorkspaceNodeInfo`
-  // carries nothing else — operating system and memory are not on the wire.
+  // carries nothing else - operating system and memory are not on the wire.
   // The container fact is a tri-state: a peer that has not reported its runtime
   // is neither a yes nor a no, and the label says so instead of turning its
   // silence into a missing runtime.
@@ -1126,13 +1126,13 @@ function openWizard() {
         t(containerFactKey(supports)),
         t(`enforcement_${enforcement}`),
       ];
-      return { value: id, label: `${n.name ?? id} — ${facts.join(' · ')}` };
+      return { value: id, label: `${n.name ?? id} - ${facts.join(' · ')}` };
     }), wz.nodeId);
   };
 
   // The consequence lists never change; only the availability of `container`
   // does, so the cards are filled once and the node switch repaints just that
-  // one card. The group owns the selection — clicking a card is intent only.
+  // one card. The group owns the selection - clicking a card is intent only.
   const buildModes = () => {
     const group = byId('cs-wz-modes');
     const native = group.querySelector('[value=trusted_native]');
@@ -1155,7 +1155,7 @@ function openWizard() {
     });
   };
 
-  // A node without a container runtime blocks the choice — and the card says
+  // A node without a container runtime blocks the choice - and the card says
   // what to install, which is the one thing a blocked option must not hide. A
   // node that has not reported one is blocked too, with the sentence that names
   // the owner rather than the runtime.
@@ -1186,8 +1186,8 @@ function openWizard() {
     if (repairable) repair.setAttribute('message', sandboxRepairProblem(node?.name ?? ''));
   };
 
-  // In native mode the two unenforceable options are REMOVED from the lists —
-  // not disabled — and a one-sentence reason stands under the field. The server
+  // In native mode the two unenforceable options are REMOVED from the lists -
+  // not disabled - and a one-sentence reason stands under the field. The server
   // rejects them regardless of what the UI shows (§9.5).
   const renderPolicySelects = () => {
     const native = wz.execMode === 'trusted_native';
@@ -1223,7 +1223,7 @@ function openWizard() {
     const back = foot.querySelector('[data-action="back"]');
     back.hidden = wz.step === 1;
     const next = foot.querySelector('[data-action="next"]');
-    // `label` is the component's own text channel — writing textContent here
+    // `label` is the component's own text channel - writing textContent here
     // would replace the <button> tf-button built with a bare text node.
     next.setAttribute('label', wz.step === 3 ? t('create_btn') : t('action_next'));
     if (wz.step === 3) next.setAttribute('icon', 'check');
@@ -1355,7 +1355,7 @@ function openWizard() {
 }
 
 // =============================================================================
-// Workspace detail — provisioning, sessions, settings
+// Workspace detail - provisioning, sessions, settings
 // =============================================================================
 
 async function enterWorkspace(workspaceId) {
@@ -2051,7 +2051,7 @@ function wireWorkspaceEvents(w) {
 }
 
 // =============================================================================
-// Session shell — the four state attributes, the workspace bar and the sheet
+// Session shell - the four state attributes, the workspace bar and the sheet
 // =============================================================================
 
 // The session surface builds the stage and the dock straight into `.cs-body`;
@@ -2112,7 +2112,7 @@ function workspaceMetaText(workspace) {
   return `${node} · ${t('sessions_none')}`;
 }
 
-/** Patches the workspace bar and the phone sheet in place — never a full redraw. */
+/** Patches the workspace bar and the phone sheet in place - never a full redraw. */
 function renderWorkspaceBar() {
   const bar = byId('cs-projects');
   const sheet = byId('cs-sheet-items');

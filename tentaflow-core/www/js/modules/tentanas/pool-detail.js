@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/pool-detail.js — one pool (n06): KPIs, inner tabs (topology, datasets, snapshots, stats, properties), scrub card, vdev actions, pool properties, danger zone =====
+// ===== File: modules/tentanas/pool-detail.js - one pool (n06): KPIs, inner tabs (topology, datasets, snapshots, stats, properties), scrub card, vdev actions, pool properties, danger zone =====
 //
 // The detail screen keeps one `PoolGet` result as its state and repaints
 // the KPI row and the active inner tab from it on every poll; the
@@ -118,7 +118,7 @@ export async function drawPoolDetail(screen, body) {
     // A paint step throwing must not stop the poll loop (MINOR 7): `poll`
     // awaits `refresh`, and an uncaught rejection here would keep it from
     // ever reaching `screen.later`, silently freezing n06 until the tab is
-    // reopened. Log it — a real bug must still be visible — and keep polling.
+    // reopened. Log it - a real bug must still be visible - and keep polling.
     try {
       paintKpis(body, state);
       if (screen.poolTab === 'topology') paintTopology(screen, body, state, refresh);
@@ -225,7 +225,7 @@ function drawInner(screen, body, state, refresh) {
   state.live = null;
   // Each inner tab owns this host while it is open, and several of them write
   // it directly rather than through patchHtml. Drop the patch cache on every
-  // switch so the incoming pane is always rendered — otherwise a pane whose
+  // switch so the incoming pane is always rendered - otherwise a pane whose
   // markup happened to equal the outgoing one's would be skipped as "already
   // there" and the previous tab would stay on screen.
   //
@@ -233,12 +233,12 @@ function drawInner(screen, body, state, refresh) {
   // through `patchHtml`) by `paintStats` here, by `drawDatasets` and by
   // `drawSnapshots`. That is safe ONLY because all three are reached only
   // from this switch and each does its write as its first synchronous
-  // statement, before any await — this line is what makes their direct
+  // statement, before any await - this line is what makes their direct
   // `innerHTML =` legal. Calling one of them from `refresh` or a poll instead
   // (the obvious optimization for the stats tab) would skip this
   // invalidation: `__tfHtml` would go on describing markup that is no longer
   // on screen, and the next `patchHtml` carrying that same string would be
-  // dropped as a no-op — a pane permanently stuck on stale content.
+  // dropped as a no-op - a pane permanently stuck on stale content.
   //
   // The topology and properties panes are the exception that polls: they
   // build a skeleton once (`buildPane`) and recognise it on later polls by
@@ -270,7 +270,7 @@ function drawInner(screen, body, state, refresh) {
 // A pane of this screen is built ONCE per visit of its inner tab and then only
 // written into. Every poll lands on the same nodes, so a button under the
 // cursor, the "Wymuś eksport" checkbox, the properties table and the live
-// chart all survive it — the owner's rule is literal: patch what changed,
+// chart all survive it - the owner's rule is literal: patch what changed,
 // never rebuild a subtree on a refresh. Only a vdev or a disk that appears
 // or disappears changes the structure, and then only its own group or cell.
 //
@@ -293,13 +293,13 @@ function buildPane(host, kind, html, screen, state, refresh) {
   // One delegated listener for the pane's lifetime. Buttons come and go with
   // the data (a scrub's pause/stop, a disk's online/offline), and a listener
   // per button would have to be re-bound on exactly the polls that create
-  // one — and never twice on the ones that do not.
+  // one - and never twice on the ones that do not.
   root.addEventListener('click', (e) => onPaneClick(e, root, screen, state, refresh));
   return root;
 }
 
 // The pane's only click handler. Everything it acts on is read from `state`
-// at click time — the pool, its vdevs and the free disks move with every
+// at click time - the pool, its vdevs and the free disks move with every
 // poll, and a closure captured at build time would act on the first poll's.
 function onPaneClick(e, root, screen, state, refresh) {
   const el = e.target.closest?.('[data-act]');
@@ -355,7 +355,7 @@ function onPaneClick(e, root, screen, state, refresh) {
     case 'clear': {
       // The request names the leaf as zpool knows it (a GUID or by-id path
       // for a missing leaf); the confirm and the toast name it as the cell
-      // does — never by that id.
+      // does - never by that id.
       // These buttons carry no `data-vdev`: the leaf's group is the one that
       // holds it.
       const v = (p.vdevs || []).find((x) => (x.disks || []).some((y) => y.name === el.dataset.device));
@@ -437,7 +437,7 @@ const VDEV_HINTS = {
 
 // The IO readout of the topology pane: the label is part of the markup, the
 // value is written as text on every poll. The label is resolved through T()
-// at RENDER time, not here — a module-level T() would be evaluated before the
+// at RENDER time, not here - a module-level T() would be evaluated before the
 // language is loaded and would then never follow a locale switch.
 const IO_ROWS = [
   ['throughput', 'pool.io_throughput'],
@@ -470,7 +470,7 @@ function inventoryOf(disks) {
 const inventoryFor = (inventory, d) => (d.diskId && inventory.get(d.diskId)) || inventory.get(d.name);
 
 /// The condition a topology cell shows for one pool leaf (n06:226, M3). The
-/// zpool leaf state alone called a reallocating disk healthy — an ONLINE leaf
+/// zpool leaf state alone called a reallocating disk healthy - an ONLINE leaf
 /// says nothing about the platters. The tone is the WORSE of the leaf state
 /// and the disk's SMART health from the inventory, so a FAULTED leaf stays red
 /// on a disk SMART calls fine, and a disk SMART warns about turns amber inside
@@ -492,7 +492,7 @@ export function diskCondition(d, inv) {
   //
   // A WARNING whose only reason is heat (`temperature_high`, the node's
   // 50°C-and-up grade) gets no chip: n06 shows such a disk (sdf, 54°C) by
-  // its amber dot and the temperature in its sub-line, nothing more — the
+  // its amber dot and the temperature in its sub-line, nothing more - the
   // chip and the border are for reasons that speak about the disk itself
   // (owner decision, wave 5). Over the limit is critical and keeps its chip.
   const reasons = Array.isArray(inv?.healthReasons) ? inv.healthReasons : [];
@@ -507,8 +507,8 @@ export function diskCondition(d, inv) {
 }
 
 // For a composite vdev (`raidz2-0`, `mirror-1`, `special-0`…) `id` is a name
-// zpool itself generated, so it is safe to show. For a bare leaf — cache,
-// log, spare or single-disk data (`kind === 'disk'`) — `pools.rs::leaf()`
+// zpool itself generated, so it is safe to show. For a bare leaf - cache,
+// log, spare or single-disk data (`kind === 'disk'`) - `pools.rs::leaf()`
 // sets `id` to the leaf's own path, which is often a by-id serial or WWN
 // path (M4, hard rule: no machine identifier as visible text). Label it by
 // role instead, with an ordinal when the pool carries more than one bare
@@ -533,7 +533,7 @@ function vdevSkeletonHtml(v, admin, vdevs) {
   // non-data vdev, its role too ("Special · Mirror"). A bare leaf already
   // gets its role from `bareVdevLabel` in the mono span right next to it
   // ("Cache 1"), so repeating the role here would print it twice on the
-  // same header (MINOR 10) — a bare leaf's `vg-type` shows only the layout.
+  // same header (MINOR 10) - a bare leaf's `vg-type` shows only the layout.
   return `
     <div class="vdev-group" data-vdev="${escapeAttr(v.id)}">
       <div class="vg-head">
@@ -551,13 +551,13 @@ function vdevSkeletonHtml(v, admin, vdevs) {
 
 // A leaf `zpool status` can no longer find prints as its numeric GUID
 // (`leaf()` in tentaflow-core/src/tentanas/pools.rs keeps `name` verbatim for
-// a non-`/` row) — never show that as a device name (M4, hard rule). A
+// a non-`/` row) - never show that as a device name (M4, hard rule). A
 // missing leaf's kernel name never contains only digits, so that is the
 // test. The same leak reaches a REMOVED or FAULTED device whose by-id
 // symlink is gone: `kernel_name_of` cannot canonicalise the path, so it
 // falls back to the path's basename (`zfs.rs:209-219`), and
-// `strip_partition_suffix` only folds the kernel's own naming schemes —
-// `sdX`, `nvmeXnY`, `mmcblkX` — never a by-id name, which keeps its
+// `strip_partition_suffix` only folds the kernel's own naming schemes -
+// `sdX`, `nvmeXnY`, `mmcblkX` - never a by-id name, which keeps its
 // `-partN` suffix (`zfs.rs:226-229`). That basename is `wwn-0x…-part1` or
 // `ata-…_SERIAL-part1`, exactly the disk the replace wizard is for, so it
 // gets the same treatment as the GUID shape.
@@ -566,15 +566,15 @@ function vdevSkeletonHtml(v, admin, vdevs) {
 // resolves to one there (matched by `disk_id` or by name, same as
 // `inventoryFor` elsewhere on this screen); then the name the NODE remembers
 // for it (`lastKnownName`: zpool's own "was /dev/sdk1", or the disk its
-// by-id link belongs to in the node's records — pools.rs
+// by-id link belongs to in the node's records - pools.rs
 // `last_known_leaf_name`), marked as remembered because the kernel may have
 // given it to another disk since; otherwise a translated "missing disk"
 // label with the leaf's position in its group. The id is never shown, not
 // even as a tooltip (owner's rule). The wire is not changed by this: the
 // GUID/by-id text stays `d.name` for every server request (device actions,
-// replace) — only what is painted on screen changes.
+// replace) - only what is painted on screen changes.
 // The shapes (digit-only GUID, UUID, every by-id/by-path prefix) live in
-// `machine-id.js`'s `isDiskIdShape` — a ZFS leaf name is only ever a kernel
+// `machine-id.js`'s `isDiskIdShape` - a ZFS leaf name is only ever a kernel
 // name or a disk id/by-id basename, never a human-chosen name, so the disk
 // rule (not the narrower opaque-only rule) applies here. Re-exported under
 // this name because that is what every call site below reads it as, and so
@@ -818,7 +818,7 @@ function paintTopology(screen, body, state, refresh) {
   // Vdev groups are keyed by id and their disk cells by leaf name: a poll
   // that moves a temperature, a counter or a health dot writes those values
   // into the nodes on screen, and only a vdev or disk that comes or goes
-  // changes the structure — and then only its own group or cell.
+  // changes the structure - and then only its own group or cell.
   const vdevs = p.vdevs || [];
   const vdevHost = root.querySelector('[data-part="vdevs"]');
   patchKeyedList(vdevHost, vdevs.length
@@ -893,7 +893,7 @@ function paintStats(body, state) {
   // ONE HOST, ONE WRITER: this direct write is legal only because `drawInner`
   // nulls `host.__tfHtml` on every tab switch and this is the first
   // synchronous statement here, before any await. Do not call `paintStats`
-  // from `refresh` or a poll without switching it to `patchHtml` — the stale
+  // from `refresh` or a poll without switching it to `patchHtml` - the stale
   // cache would turn the next patch into a no-op and freeze the pane.
   host.innerHTML = `
     <div class="stack">
@@ -953,7 +953,7 @@ function paintStats(body, state) {
 // One ring of read/write samples per pool screen: n06 draws it both on the
 // topology IO card and on the Statystyki tab, and switching inner tabs mounts
 // a fresh chart, so the samples cannot live in either chart. (A POLL never
-// re-mounts one — it only pushes the newest sample.)
+// re-mounts one - it only pushes the newest sample.)
 function recordIoSample(state) {
   const io = state.res.pool.io || {};
   const now = Date.now();
@@ -968,7 +968,7 @@ function mountIoChart(chart, height, state) {
   chart.window = IO_WINDOW_SECS;
   chart.legend = { position: 'none' };
   chart.tooltip = { valueFormat: (v) => `${fmtMBps(v)} MB/s` };
-  // The n06 IO card is a 72 px strip — four Y ticks would not fit in it.
+  // The n06 IO card is a 72 px strip - four Y ticks would not fit in it.
   chart.yAxis = { min: 0, ticks: height > 100 ? 4 : 2, format: (v) => fmtMBps(v) };
   chart.series = [
     { id: 'read', name: T('disk.legend_read'), tone: 'primary', style: 'solid', showInLegend: false, points: state.ioSamples.map((s) => ({ x: s.t, y: s.read })) },
@@ -981,7 +981,7 @@ function paintLiveVal(body, state) {
   const last = state.ioSamples[state.ioSamples.length - 1];
   const val = body.querySelector('#nas-pool-live-val');
   if (!val || !last) return;
-  // Swatches once, numbers as text — the same construct the overview uses in
+  // Swatches once, numbers as text - the same construct the overview uses in
   // `pushOverviewSamples`. The readout under a live chart is written on every
   // sample, so rebuilding it is a visible flicker right next to the motion.
   patchHtml(val, '<span class="sw primary"></span><span class="v-read"></span><span class="sw info"></span><span class="v-write"></span>');
@@ -1054,7 +1054,7 @@ function paintProperties(screen, host, state, refresh) {
   const rows = props.map((pr) => ({
     _prop: pr,
     name: `<span class="tf-table__cell--mono">${escapeHtml(pr.name)}</span>`,
-    value: `<span class="tf-table__cell--mono">${escapeHtml(pr.value ?? '—')}</span>${pr.name === 'compression' && p.compressRatio ? ` <tf-chip size="sm" status="ok" label="${escapeAttr(T('pool.ratio_chip', { ratio: fmtRatio(p.compressRatio) }))}"></tf-chip>` : ''}${pr.inheritedFrom ? `<div class="tf-table__cell-sub">${escapeHtml(T('props.inherited_from', { from: pr.inheritedFrom }))}</div>` : ''}`,
+    value: `<span class="tf-table__cell--mono">${escapeHtml(pr.value ?? '-')}</span>${pr.name === 'compression' && p.compressRatio ? ` <tf-chip size="sm" status="ok" label="${escapeAttr(T('pool.ratio_chip', { ratio: fmtRatio(p.compressRatio) }))}"></tf-chip>` : ''}${pr.inheritedFrom ? `<div class="tf-table__cell-sub">${escapeHtml(T('props.inherited_from', { from: pr.inheritedFrom }))}</div>` : ''}`,
   }));
   // `rows =` is a full table render (M10); the properties of a pool change
   // when someone edits one, not on a 5 s poll.
@@ -1062,7 +1062,7 @@ function paintProperties(screen, host, state, refresh) {
 
   const destroyRow = host.querySelector('[data-act="destroy"]')?.closest('.dz-row');
   if (destroyRow) {
-    const childNames = (state.res.datasets || []).filter((d) => d.name !== p.name).map((d) => d.name.slice(p.name.length + 1)).join(', ') || '—';
+    const childNames = (state.res.datasets || []).filter((d) => d.name !== p.name).map((d) => d.name.slice(p.name.length + 1)).join(', ') || '-';
     setText(destroyRow.querySelector('.dz-desc'), T('danger.destroy_desc', { names: childNames }));
   }
 }
@@ -1088,7 +1088,7 @@ export function openPropertyEditor(screen, target, prop, onDone, { dataset = fal
         ? `<tf-select id="nas-prop-value" label="${escapeAttr(T('props.col_value'))}"></tf-select>`
         : `<tf-input id="nas-prop-value" label="${escapeAttr(T('props.col_value'))}" value="${escapeAttr(prop.value ?? '')}" autocomplete="off"></tf-input>`}
       ${isDataset ? `<tf-checkbox id="nas-prop-inherit" label="${escapeAttr(T('props.inherit'))}"></tf-checkbox>` : ''}
-      <div class="muted">${escapeHtml(T('props.current', { value: prop.value ?? '—', source: T('props.source_' + (prop.source || 'default')) }))}</div>
+      <div class="muted">${escapeHtml(T('props.current', { value: prop.value ?? '-', source: T('props.source_' + (prop.source || 'default')) }))}</div>
       <div class="num-err" id="nas-prop-error" hidden></div>
     </div>
     <div slot="footer">
@@ -1130,7 +1130,7 @@ export function openPropertyEditor(screen, target, prop, onDone, { dataset = fal
 // Destroy (n17a): the loss list names every dataset that goes with the pool
 // and the disks that come back as free; the name must be retyped.
 // `disks` is the node's disk inventory, for naming the pool's leaves as the
-// cells do (`leafDisplayName`) — a missing leaf is never its GUID or by-id.
+// cells do (`leafDisplayName`) - a missing leaf is never its GUID or by-id.
 export function openPoolDestroyDialog(screen, pool, datasets, onDone, disks = []) {
   // The pool root is the subject of the modal, not an item in it: listing it
   // would show the pool's whole capacity twice (root + its children) and shift
@@ -1146,14 +1146,14 @@ export function openPoolDestroyDialog(screen, pool, datasets, onDone, disks = []
   const explain = T('destroy_pool.explain', {
     n: dataDisks.length,
     layout: escapeHtml(layoutLabel(dataVdevs[0]?.kind || pool.layout)),
-    disks: escapeHtml(leafNames.join(', ') || '—'),
+    disks: escapeHtml(leafNames.join(', ') || '-'),
     others: otherRoles.length ? escapeHtml(T('destroy_pool.explain_others', { roles: otherRoles.join(', ') })) : '',
     export: `<b>${escapeHtml(T('danger.export'))}</b>`,
   });
   const bodyHtml = `
     <div class="wizard-warning danger">${sprite('alert')}<div>${T('destroy_pool.warning', { name: escapeHtml(pool.name) })}</div></div>
     <ul class="loss-list">
-      ${shown.map((d) => `<li class="ll bad" data-dataset="${escapeAttr(d.name)}">${sprite('trash')}<span><b>${escapeHtml(d.name)}</b> — ${escapeHtml(fmtBytes(d.usedBytes))}<span data-role="stops"></span></span></li>`).join('')}
+      ${shown.map((d) => `<li class="ll bad" data-dataset="${escapeAttr(d.name)}">${sprite('trash')}<span><b>${escapeHtml(d.name)}</b> - ${escapeHtml(fmtBytes(d.usedBytes))}<span data-role="stops"></span></span></li>`).join('')}
       ${more > 0 ? `<li class="ll bad">${sprite('trash')}<span>${escapeHtml(T('destroy_pool.more', { n: more }))}</span></li>` : ''}
       <li class="ll bad">${sprite('trash')}<span><b>${escapeHtml(T('destroy_pool.snapshots', { n: pool.snapshotCount }))}</b></span></li>
     </ul>
@@ -1182,13 +1182,13 @@ export function openPoolDestroyDialog(screen, pool, datasets, onDone, disks = []
 const onPool = (pool, name) => name === pool.name || String(name || '').startsWith(pool.name + '/');
 const underMount = (datasets, path) => datasets.some((d) => d.mountpoint && d.mountpoint !== '/' && String(path || '').startsWith(d.mountpoint.replace(/\/$/, '') + '/'));
 
-// n17a (M15): what else dies with the pool — every share and block target of
+// n17a (M15): what else dies with the pool - every share and block target of
 // this organisation whose data lives on it, as the mockup lists them. Read
 // when the dialog opens (the lists are the Sharing tab's own reads). A share
 // or target on a dataset the list already shows joins that dataset's line
-// ("tank/projekty — 16.5 TiB · share SMB „projekty” przestanie działać na 3
+// ("tank/projekty - 16.5 TiB · share SMB „projekty” przestanie działać na 3
 // węzłach floty"); any other gets a line of its own. A list that cannot be
-// read says so — "none" and "could not check" must not look alike — and the
+// read says so - "none" and "could not check" must not look alike - and the
 // list says whose resources it names: another organisation's are not this
 // admin's to see (critic wave 5, MINOR 4). Everything lands in its own slot,
 // so the dialog is never rebuilt.
@@ -1206,7 +1206,7 @@ export async function paintPoolDependents(screen, win, pool, datasets) {
   const place = (where, key, text) => {
     const row = [...win.querySelectorAll('[data-dataset]')].find((li) => li.dataset.dataset === where);
     if (row) stops.set(where, [...(stops.get(where) || []), text]);
-    else items.push({ key, html: `<li class="ll bad">${sprite('trash')}<span><b>${escapeHtml(where)}</b> — ${escapeHtml(text)}</span></li>` });
+    else items.push({ key, html: `<li class="ll bad">${sprite('trash')}<span><b>${escapeHtml(where)}</b> - ${escapeHtml(text)}</span></li>` });
   };
   for (const s of shares || []) {
     const where = s.dataset && onPool(pool, s.dataset) ? s.dataset : underMount(datasets, s.sourcePath) ? s.sourcePath : null;
@@ -1273,7 +1273,7 @@ export function openAddVdevDialog(screen, pool, initialRole, freeDisks, onDone) 
   // A log or special vdev only pays for itself on flash: a SLOG exists to cut
   // write latency and a special vdev to serve metadata, and a spinning disk
   // does neither. `pool.hint_special` already promises "metadane + małe bloki
-  // na NVMe" — nothing enforced it, so the dialog would happily build either
+  // na NVMe" - nothing enforced it, so the dialog would happily build either
   // out of HDDs, and neither can be removed from a raidz pool afterwards.
   // Only 'hdd' is refused, never 'unknown': a disk whose media the inventory
   // could not read may well be flash, and refusing it would be a guess.
@@ -1444,10 +1444,10 @@ export function openReplaceWizard(screen, { pool, vdev, disk, freeDisks, disks =
   const optionHtml = (d) => {
     const name = d.spare
       ? `${escapeHtml(T('replace.spare_name', { name: d.name, pool: pool.name }))} <tf-chip size="sm" status="ok" dot label="${escapeAttr(T('replace.spare_ready'))}"></tf-chip>`
-      : escapeHtml(T('replace.free_name', { name: d.name, size: fmtBytes(d.sizeBytes), model: d.model || '—' }));
+      : escapeHtml(T('replace.free_name', { name: d.name, size: fmtBytes(d.sizeBytes), model: d.model || '-' }));
     const sub = d.spare
-      ? T('replace.spare_sub', { size: fmtBytes(d.sizeBytes), model: d.model || '—', serial: d.serial || '—' })
-      : T('replace.free_sub', { serial: d.serial || '—' });
+      ? T('replace.spare_sub', { size: fmtBytes(d.sizeBytes), model: d.model || '-', serial: d.serial || '-' })
+      : T('replace.free_sub', { serial: d.serial || '-' });
     return `
       <div class="target-option ${d.small ? 'disabled' : ''}" data-disk="${escapeAttr(d.diskId)}" ${d.small ? `title="${escapeAttr(T('pool.disk_too_small', { min: fmtBytes(minBytes) }))}"` : ''}>
         <tf-checkbox ${d.small ? 'disabled' : ''}></tf-checkbox>
@@ -1488,7 +1488,7 @@ export function openReplaceWizard(screen, { pool, vdev, disk, freeDisks, disks =
     }
   };
 
-  // n17c shows the step rail alone in the window body — the window title
+  // n17c shows the step rail alone in the window body - the window title
   // already names the disk, the pool and its layout.
   win.innerHTML = `
     <div slot="body">
@@ -1603,7 +1603,7 @@ export function openReplaceWizard(screen, { pool, vdev, disk, freeDisks, disks =
   // whole resilver. Each tick therefore also reads the pool's scan: once a
   // resilver runs, the rail moves to step 3 and shows its progress and ETA
   // while the job's log keeps growing underneath. A failed PoolGet here is
-  // not the job's failure — the job stays the authority, the rail just waits.
+  // not the job's failure - the job stays the authority, the rail just waits.
   //
   // The job is asked every tick (1.5 s: its log is what the admin watches),
   // the pool only every REPLACE_SCAN_EVERY_MS. A `zpool status` per 1.5 s tick
@@ -1619,7 +1619,7 @@ export function openReplaceWizard(screen, { pool, vdev, disk, freeDisks, disks =
       state.result = { ok: false, detail: errMessage(e) };
       paint();
       // A failed job left the pool page showing the pre-replace topology
-      // until its next poll (MINOR 7) — refresh it the same way a
+      // until its next poll (MINOR 7) - refresh it the same way a
       // successful replace does.
       if (onDone) onDone(state.job);
       return;

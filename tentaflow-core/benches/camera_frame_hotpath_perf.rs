@@ -1,25 +1,25 @@
 // =============================================================================
-// File: benches/camera_frame_hotpath_perf.rs — per-frame ingest hot-path bench
+// File: benches/camera_frame_hotpath_perf.rs - per-frame ingest hot-path bench
 // =============================================================================
 //
 // Reproduces the per-frame work the GStreamer appsink callback does in
 // `services/camera_ingest/rtsp.rs::install_frame_callback` and `fakefile.rs`,
-// WITHOUT GStreamer, RTSP, or any network — so we can measure and profile the
+// WITHOUT GStreamer, RTSP, or any network - so we can measure and profile the
 // scaling cost toward thousands of cameras @ 25 fps deterministically.
 //
 // The production callback, per decoded RGB24 frame, does:
-//   1. `Arc::from(map.as_slice())`          — one alloc + one memcpy of the frame
-//   2. `frame_storage().insert(stored)`     — LRU lock + put (+ metadata clone)
-//   3. `streaming_bus().broadcast(...)`     — DashMap shard lock + per-sub send
+//   1. `Arc::from(map.as_slice())`          - one alloc + one memcpy of the frame
+//   2. `frame_storage().insert(stored)`     - LRU lock + put (+ metadata clone)
+//   3. `streaming_bus().broadcast(...)`     - DashMap shard lock + per-sub send
 //
 // Groups:
-//   * frame_clone_pipeline — the raw alloc+copy+Arc step (1) at several
+//   * frame_clone_pipeline - the raw alloc+copy+Arc step (1) at several
 //     resolutions; this is the dominant per-frame cost.
-//   * insert_broadcast     — storage insert + bus broadcast (2+3) with 0/1/4
+//   * insert_broadcast     - storage insert + bus broadcast (2+3) with 0/1/4
 //     subscribers, the lock-contention surface.
-//   * full_callback        — the whole callback body for ONE frame, the unit
+//   * full_callback        - the whole callback body for ONE frame, the unit
 //     replicated N_cameras * 25 times per second.
-//   * zero_copy_baseline   — the SAME path if the source buffer were adopted by
+//   * zero_copy_baseline   - the SAME path if the source buffer were adopted by
 //     a single Arc with NO payload copy (lower bound the optimization targets).
 //
 // Resolutions cover the stated production case (1600x1200 RGB24 = 5.76 MB) plus
@@ -42,7 +42,7 @@ use tentaflow_core::services::streaming::{StreamFilter, StreamingBus};
 const RESOLUTIONS: &[(&str, u32, u32)] = &[
     ("720p", 1280, 720),       // 2.76 MB
     ("1080p", 1920, 1080),     // 6.22 MB
-    ("1600x1200", 1600, 1200), // 5.76 MB — the production camera case
+    ("1600x1200", 1600, 1200), // 5.76 MB - the production camera case
 ];
 
 /// A pre-decoded source frame standing in for the `gst::BufferMap` slice. In
@@ -65,7 +65,7 @@ fn metadata(width: u32, height: u32, size: usize) -> FrameMetadata {
 }
 
 // -----------------------------------------------------------------------------
-// 1. frame_clone_pipeline — the to_vec + Arc::from step in isolation.
+// 1. frame_clone_pipeline - the to_vec + Arc::from step in isolation.
 //    This is the dominant per-frame cost: one alloc + one ~MB memcpy, then a
 //    second alloc for the boxed slice the Arc wraps.
 // -----------------------------------------------------------------------------
@@ -89,7 +89,7 @@ fn bench_frame_clone(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 2. zero_copy_baseline — the SAME data made shareable with a single alloc and
+// 2. zero_copy_baseline - the SAME data made shareable with a single alloc and
 //    NO copy out of an owned buffer (Arc<[u8]> built once). Lower bound the
 //    zero-copy optimization can approach. We construct the Arc from a moved Vec
 //    so there is exactly one allocation and no memcpy of the payload.
@@ -117,7 +117,7 @@ fn bench_zero_copy_baseline(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 3. insert_broadcast — storage insert + bus broadcast (steps 3+4) under
+// 3. insert_broadcast - storage insert + bus broadcast (steps 3+4) under
 //    0 / 1 / 4 subscribers. The frame bytes are pre-shared so this isolates the
 //    LRU lock + DashMap shard lock + per-subscriber try_send.
 // -----------------------------------------------------------------------------
@@ -166,7 +166,7 @@ fn bench_insert_broadcast(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 4. full_callback — the ENTIRE appsink callback body for one frame, including
+// 4. full_callback - the ENTIRE appsink callback body for one frame, including
 //    the to_vec + Arc::from, the LRU insert and the broadcast. This is the unit
 //    replicated `cameras * 25` times per second. Reported per resolution with
 //    one subscriber (the live-view tile) attached.

@@ -1,4 +1,4 @@
-// === File: tentaflow-ui-schema/src/lib.rs — typed UI primitives shared between host and addons ===
+// === File: tentaflow-ui-schema/src/lib.rs - typed UI primitives shared between host and addons ===
 //
 // This crate exposes the schema (no host services) so both `tentaflow-core`
 // (validation + storage) and `tentaflow-addon-sdk` (guest WASM) consume the
@@ -19,15 +19,15 @@ pub mod theme;
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
-// UiComponent — sum type wszystkich kategorii
+// UiComponent - sum type wszystkich kategorii
 // =============================================================================
 
 /// Top-level komponent SDK UI. Sum type kategorii: `Layout` (Chunk 2.1),
-/// `Container` (Chunk 2.2) i `Legacy` (pre-2.1 — usuwane stopniowo w 2.3-2.6).
-/// Kolejne kategorie: DataDisplay/Feedback/Form/Action/Specialized — dorzucane
+/// `Container` (Chunk 2.2) i `Legacy` (pre-2.1 - usuwane stopniowo w 2.3-2.6).
+/// Kolejne kategorie: DataDisplay/Feedback/Form/Action/Specialized - dorzucane
 /// w następnych chunkach.
 ///
-/// Wariant na poziomie JSON jest rozpoznawany przez serde `untagged` —
+/// Wariant na poziomie JSON jest rozpoznawany przez serde `untagged` -
 /// zawartość zachowuje swój własny tag `type` (snake_case), więc każdy
 /// sub-enum jest payloadem 1:1.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -44,7 +44,7 @@ pub enum UiComponent {
 }
 
 // =============================================================================
-// PanelTree — nowy korzeń drzewa UI
+// PanelTree - nowy korzeń drzewa UI
 // =============================================================================
 
 /// Drzewo UI addonu w formacie v2. `root` to lista komponentów najwyższego
@@ -98,10 +98,10 @@ pub struct NavigationSpec {
 }
 
 // =============================================================================
-// UiPanel — kontener z metadanymi (addon_id/panel_id/title) wokół PanelTree
+// UiPanel - kontener z metadanymi (addon_id/panel_id/title) wokół PanelTree
 // =============================================================================
 
-/// Pełny panel UI addonu — metadane + drzewo. `to_json` zwraca strukturę
+/// Pełny panel UI addonu - metadane + drzewo. `to_json` zwraca strukturę
 /// wysyłaną do frontu przez `AddonUiPanelGetRequest`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UiPanel {
@@ -123,7 +123,7 @@ impl UiPanel {
 
 /// Format wejściowy `ui_render`: nowy `PanelTree` ALBO stary kształt
 /// `{ "components": [...] }` (sprzed Chunka 2.1). Serde `untagged`
-/// rozróżnia po polach — `root` vs `components`.
+/// rozróżnia po polach - `root` vs `components`.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 enum PanelFormat {
@@ -176,7 +176,7 @@ pub fn parse_and_validate_ui_json(json: &serde_json::Value) -> anyhow::Result<se
 /// Single-pass parse + validate from JSON string into a typed `PanelTree`.
 /// Avoids the intermediate `serde_json::Value` round-trip that
 /// `parse_and_validate_ui_json` performs (5x serde passes on the
-/// `ui_render` hot path collapse to 2x — see `notes/addon-ui-perf-plan.md`).
+/// `ui_render` hot path collapse to 2x - see `notes/addon-ui-perf-plan.md`).
 ///
 /// Accepts both v2 (`{root: [...], overlays: [...]}`) and legacy v1
 /// (`{components: [...]}`) JSON shapes via the untagged `PanelFormat`
@@ -260,7 +260,7 @@ fn validate_layout(layout: &mut layout::LayoutComponent) -> anyhow::Result<()> {
 }
 
 /// Reject `Window`/`Drawer`/`Popover` placed outside of `overlays[].content`.
-/// Recursion to children happens inside the normal validator — this only
+/// Recursion to children happens inside the normal validator - this only
 /// checks the current node.
 fn reject_overlay_kind_in_root(component: &UiComponent) -> anyhow::Result<()> {
     if let UiComponent::Container(c) = component {
@@ -272,7 +272,7 @@ fn reject_overlay_kind_in_root(component: &UiComponent) -> anyhow::Result<()> {
 }
 
 /// `Overlay.content` MUSI być `Container::Window | Drawer | Popover`. Inne
-/// typy są błędem — addon ma świadomie wybrać overlay kind.
+/// typy są błędem - addon ma świadomie wybrać overlay kind.
 fn validate_overlay_content_kind(component: &UiComponent) -> anyhow::Result<()> {
     match component {
         UiComponent::Container(c) if container::is_overlay_kind(c) => Ok(()),
@@ -286,7 +286,7 @@ fn validate_overlay_content_kind(component: &UiComponent) -> anyhow::Result<()> 
 /// `components` array if input is v1, or a single-element vec if the
 /// input is a single component value.
 pub fn parse_components_from_json(json: &serde_json::Value) -> Vec<UiComponent> {
-    // A bare `{type: "...", ...}` is a single component — try that first so
+    // A bare `{type: "...", ...}` is a single component - try that first so
     // a top-level legacy node does not silently parse as an empty PanelFormat.
     if json.get("type").is_some() {
         if let Ok(component) = serde_json::from_value::<UiComponent>(json.clone()) {

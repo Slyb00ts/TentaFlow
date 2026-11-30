@@ -1,8 +1,8 @@
 // =============================================================================
-// File: protocol/ui/tokens.rs — semantic UI tokens (catalog §1.1)
+// File: protocol/ui/tokens.rs - semantic UI tokens (catalog §1.1)
 // Purpose: tstr-wire enums for design tokens addons declare; renderer maps
 // them to concrete CSS variables / values. Addon NEVER ships raw HTML/CSS,
-// hex colors, font sizes — only these tokens.
+// hex colors, font sizes - only these tokens.
 // =============================================================================
 
 string_enum! {
@@ -1337,7 +1337,7 @@ string_enum! {
     /// `AudioCapture.variant` (catalog §8 0x0612). `standalone` is the vertical
     /// column (waves framing the mic, label + status below); `docked` is the
     /// horizontal strip for recording docks (mic on the left, one waveform on
-    /// the right, no idle label — status only when non-empty).
+    /// the right, no idle label - status only when non-empty).
     pub enum AudioCaptureVariant {
         Standalone = "standalone",
         Docked = "docked",

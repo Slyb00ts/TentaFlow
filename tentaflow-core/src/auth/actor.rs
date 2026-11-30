@@ -1,5 +1,5 @@
 // =============================================================================
-// File: auth/actor.rs — the kind of authenticated caller behind a request
+// File: auth/actor.rs - the kind of authenticated caller behind a request
 // =============================================================================
 //
 // One enum for every subsystem that has to tell callers apart: the flow engine
@@ -20,7 +20,7 @@ pub enum ActorKind {
 }
 
 impl ActorKind {
-    /// Stable wire spelling — persisted in the event log and rendered by the
+    /// Stable wire spelling - persisted in the event log and rendered by the
     /// UI. It is also the `subject_type` rows about this kind of caller carry
     /// in `resource_permissions` and `bus_field_policies`; no row can name a
     /// `system` subject, so a system caller only ever meets wildcard rows.
@@ -33,7 +33,7 @@ impl ActorKind {
         }
     }
 
-    /// Exact inverse of [`ActorKind::as_str`]. `None` for anything else —
+    /// Exact inverse of [`ActorKind::as_str`]. `None` for anything else -
     /// reading an unknown actor kind as `System` would turn an API key into
     /// unattended core work.
     pub fn parse(value: &str) -> Option<Self> {

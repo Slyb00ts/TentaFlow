@@ -1,11 +1,11 @@
-// ===== File: services/vector/doc_vectors.rs — document-scoped vector primitives =====
+// ===== File: services/vector/doc_vectors.rs - document-scoped vector primitives =====
 //
 // One implementation of the three operations every "store the chunks of a
 // document" path needs: derive a stable ref id, wipe a document's previous
 // vectors before rewriting it, and roll a failed batch back.
 //
-// They used to exist twice — in the `store` flow node and in the Project Studio
-// ingest job — and the copies had already drifted: the node cleaned up in a
+// They used to exist twice - in the `store` flow node and in the Project Studio
+// ingest job - and the copies had already drifted: the node cleaned up in a
 // single pass while ingest looped until a pass came back empty. Divergence like
 // that is the reason this module exists; the retrieval quality of both consumers
 // depends on cleanup actually being complete.
@@ -27,7 +27,7 @@ pub const CLEANUP_SEARCH_K: usize = 100_000;
 /// well-behaved index empties in one or two.
 pub const CLEANUP_MAX_PASSES: usize = 8;
 
-/// Deterministic ref id from `(doc_id, chunk_index)` — FNV-1a 64-bit over the
+/// Deterministic ref id from `(doc_id, chunk_index)` - FNV-1a 64-bit over the
 /// doc id, mixed with the chunk index.
 ///
 /// Determinism is what makes a re-ingest REPLACE a chunk's vector instead of
@@ -48,13 +48,13 @@ pub fn ref_id_for(doc_id: &str, chunk_index: u64) -> u64 {
     }
 }
 
-/// k-NN nad przestrzenia `(org, scope, namespace)` — jedno miejsce, ktore wie, jak
+/// k-NN nad przestrzenia `(org, scope, namespace)` - jedno miejsce, ktore wie, jak
 /// otworzyc przestrzen i zapytac ja o sasiadow.
 ///
 /// Rozjazd, ktory dotad byl powodem dwoch kopii, jest teraz JAWNYM parametrem:
 /// `missing_is_empty` decyduje, czy nieistniejaca przestrzen to pusty wynik
-/// (projekt bez zaingestowanej wiedzy — normalny stan), czy blad (wezel flow,
-/// ktory zapytal o przestrzen, ktorej nikt nie zalozyl — realna pomylka w grafie).
+/// (projekt bez zaingestowanej wiedzy - normalny stan), czy blad (wezel flow,
+/// ktory zapytal o przestrzen, ktorej nikt nie zalozyl - realna pomylka w grafie).
 pub fn search_namespace(
     vectors: &NamespaceManager,
     org_id: &str,
@@ -111,14 +111,14 @@ pub fn search_namespace(
 /// Removes every vector of `doc_id` from `backend`.
 ///
 /// A stable ref id only overwrites chunks at the SAME index, so a re-ingest that
-/// produces fewer chunks would strand the tail — hence a delete-by-document pass
+/// produces fewer chunks would strand the tail - hence a delete-by-document pass
 /// before every write.
 ///
 /// The backend exposes no delete-by-filter and no full scan, so cleanup rides on
 /// filtered ANN searches. A single pass can under-report (HNSW recall is
 /// approximate, markedly so with the zero-vector probe the delete-only callers
-/// have to use), therefore search+delete repeats until a pass finds nothing —
-/// deleting the hits improves reachability of the remainder — bounded by
+/// have to use), therefore search+delete repeats until a pass finds nothing -
+/// deleting the hits improves reachability of the remainder - bounded by
 /// [`CLEANUP_MAX_PASSES`].
 ///
 /// `probe` should be a real vector of the document being written whenever the
@@ -171,7 +171,7 @@ mod tests {
     use std::sync::Mutex;
     use tentaflow_sdk_spec::{Field, FieldSpec};
 
-    /// Backend, ktory zwraca tylko CZESC pasujacych wektorow na przebieg —
+    /// Backend, ktory zwraca tylko CZESC pasujacych wektorow na przebieg -
     /// odwzorowuje przyblizony recall filtrowanego ANN. Jednoprzebiegowy cleanup
     /// zostawilby na nim orphany.
     struct PartialRecallBackend {
@@ -272,7 +272,7 @@ mod tests {
         );
     }
 
-    /// Petla ma twardy limit — backend, ktory zawsze cos zwraca, nie moze
+    /// Petla ma twardy limit - backend, ktory zawsze cos zwraca, nie moze
     /// zawiesic ingestu.
     #[test]
     fn cleanup_is_bounded_by_max_passes() {

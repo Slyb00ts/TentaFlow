@@ -1,16 +1,16 @@
-# 13 · Addon — Billing
+# 13 · Addon - Billing
 
 **Mockupy:** [B1 faktury sprzedaży](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/b01-invoices.html) · [B2 inbox kosztów](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/b02-cost-inbox.html) · [C10 refakturowanie](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c10-cost-refactor.html)
 
 ## Cel
 
-Finansowe zdarzenia z **lifecyclem**: faktury sprzedaży (przychody) i e-dokumenty kosztowe (zakupy) — z rozksięgowywaniem kosztów na deale, marżą, integracją z KSeF/e-Faktura.
+Finansowe zdarzenia z **lifecyclem**: faktury sprzedaży (przychody) i e-dokumenty kosztowe (zakupy) - z rozksięgowywaniem kosztów na deale, marżą, integracją z KSeF/e-Faktura.
 
 Osobny od `documents` bo faktura ≠ plik. Faktura ma stan (wystawiona/zapłacona/przeterminowana), numer KSeF, powiązanie z dealem, refakturowanie. Plik PDF faktury żyje w documents.
 
 ## Domeny i encje
 
-### `sales_invoices` (faktury sprzedaży — wystawione przez nas)
+### `sales_invoices` (faktury sprzedaży - wystawione przez nas)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -49,7 +49,7 @@ Osobny od `documents` bo faktura ≠ plik. Faktura ma stan (wystawiona/zapłacon
 | `vat_rate` | DECIMAL | 0.23 / 0.08 / 0 |
 | `position_order` | INT | |
 
-### `cost_documents` (e-dokumenty kosztowe — przyjęte od dostawców, np. z KSeF)
+### `cost_documents` (e-dokumenty kosztowe - przyjęte od dostawców, np. z KSeF)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -74,7 +74,7 @@ Osobny od `documents` bo faktura ≠ plik. Faktura ma stan (wystawiona/zapłacon
 | `ai_extracted` | BOOL | Czy AI wyciągnął przedmiot |
 | `created_at` | | |
 
-### `cost_allocations` (rozksięgowanie kosztu na deale — kluczowa tabela)
+### `cost_allocations` (rozksięgowanie kosztu na deale - kluczowa tabela)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -91,7 +91,7 @@ Osobny od `documents` bo faktura ≠ plik. Faktura ma stan (wystawiona/zapłacon
 
 Jeden cost może być rozksięgowany na wiele deali (proporcjonalnie). Jeden deal może mieć wiele cost_allocations (różne koszty).
 
-### `margin_snapshots` (snapshoty marży per deal — dla raportów)
+### `margin_snapshots` (snapshoty marży per deal - dla raportów)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -124,13 +124,13 @@ received (z KSeF / OCR / manual upload)
   → pending_review (czeka na operatora)
   → reviewed: allocate to deals (cost_allocations created) | own_cost (overhead, nie refakturujemy)
   → owner deala accepts cost_allocation (per deal)
-  → refactured (gdy klient zapłaci refakturę — appears in sales_invoices indirectly)
+  → refactured (gdy klient zapłaci refakturę - appears in sales_invoices indirectly)
   → paid (gdy my zapłacimy dostawcy)
 ```
 
 ## UI surfaces
 
-### B1 — Faktury sprzedaży
+### B1 - Faktury sprzedaży
 
 KPIs top: wystawione, zapłacone (%), w terminie, przeterminowane. Filtry, tabela.
 
@@ -141,10 +141,10 @@ KPIs top: wystawione, zapłacone (%), w terminie, przeterminowane. Filtry, tabel
 3. **„Wyślij do KSeF"** (na fakturze issued) → `billing.send_to_ksef(invoice_id)`. Background job, status updates.
 4. **„Oznacz jako zapłaconą"** (manual jeśli nie ma integracji bankowej) → update status + dispatch event
 5. **„Korekta"** (na issued/sent) → tworzy fakturę korygującą + linked do oryginału
-6. **Filtry status** — Wszystkie/Zapłacone/W terminie/Przeterminowane/Wysłane KSeF
-7. **AI alert** banner — „Polskie LNG zalega 27 dni, historyczna średnia 18d — eskalacja zalecana" — klik otwiera dialog z propozycją: mail eskalacyjny do CFO / telefon scheduled / windykacja workflow
+6. **Filtry status** - Wszystkie/Zapłacone/W terminie/Przeterminowane/Wysłane KSeF
+7. **AI alert** banner - „Polskie LNG zalega 27 dni, historyczna średnia 18d - eskalacja zalecana" - klik otwiera dialog z propozycją: mail eskalacyjny do CFO / telefon scheduled / windykacja workflow
 
-### B2 — Inbox kosztów
+### B2 - Inbox kosztów
 
 Tabela e-dokumentów `status=pending_review`. KPIs: wszystkie wartościowo, do akceptacji.
 
@@ -155,7 +155,7 @@ Tabela e-dokumentów `status=pending_review`. KPIs: wszystkie wartościowo, do a
 3. **„Refakturuj"** → otwiera modal rozksięgowania (1 deal) lub C10 (multi-deal split)
 4. **„Auto-rozksięguj wszystkie (AI)"** (top) → AI proponuje dla każdego pendingu sugerowane allocations, batch confirm
 
-### C10 — Refakturowanie pojedynczego e-dokumentu (drill-down z B2)
+### C10 - Refakturowanie pojedynczego e-dokumentu (drill-down z B2)
 
 **Layout:** lewa kolumna = dane dokumentu źródłowego + AI rozpoznanie przedmiotu. Prawa kolumna = builder allocations (lista dealów + kwoty/procenty + narzut).
 
@@ -189,17 +189,17 @@ Tabela e-dokumentów `status=pending_review`. KPIs: wszystkie wartościowo, do a
 - `billing.list_cost_documents(filter)`
 - `billing.list_cost_allocations_for_deal(deal_id)`
 - `billing.compute_margin_for_deal(deal_id, at_date?)`
-- `billing.compute_margin_for_section(section_id, period)` — dla dashboards
-- `billing.invoices_for_company(company_id) → list<Invoice>` — view contribution
+- `billing.compute_margin_for_section(section_id, period)` - dla dashboards
+- `billing.invoices_for_company(company_id) → list<Invoice>` - view contribution
 
 **Actions:**
 - `billing.create_invoice(input) → Invoice` (act, required)
-- `billing.send_to_ksef(invoice_id)` (act, required — koszt prawdziwy, integracja gov)
+- `billing.send_to_ksef(invoice_id)` (act, required - koszt prawdziwy, integracja gov)
 - `billing.mark_paid(invoice_id, paid_date)` (act, required)
 - `billing.create_correction(invoice_id, ...)` (act, required)
-- `billing.ingest_cost_document(file_id | ksef_id)` (act — przyjmuje plik / pobiera z KSeF)
+- `billing.ingest_cost_document(file_id | ksef_id)` (act - przyjmuje plik / pobiera z KSeF)
 - `billing.allocate_cost(cost_id, deal_id, amount, markup_pct)` (act, required)
-- `billing.accept_cost_allocation(allocation_id)` (act, required — tylko owner deala)
+- `billing.accept_cost_allocation(allocation_id)` (act, required - tylko owner deala)
 - `billing.reject_cost_allocation(allocation_id, reason)` (act)
 
 **Views:**
@@ -244,11 +244,11 @@ publish_event = []
 
 ## Permissions
 
-- Faktury sprzedaży — visibility z deala (jeśli widzisz deal, widzisz fakturę)
-- Cost documents — accountant + admin (cost.read)
-- Cost allocations — owner deala (z [02 permissions](./02-platform-permissions.md))
-- Margins — `flag: see_all_in_section/dept` + sales-manager
-- KSeF integration — admin tylko
+- Faktury sprzedaży - visibility z deala (jeśli widzisz deal, widzisz fakturę)
+- Cost documents - accountant + admin (cost.read)
+- Cost allocations - owner deala (z [02 permissions](./02-platform-permissions.md))
+- Margins - `flag: see_all_in_section/dept` + sales-manager
+- KSeF integration - admin tylko
 
 ## KSeF Integration (na razie out-of-scope, ale planujemy)
 
@@ -257,7 +257,7 @@ Punkty styku w schema (pola `ksef_number`, `ksef_sent_at`, `ksef_response`) są 
 2. Wystawia tooly: `ksef.send_invoice(xml)`, `ksef.receive_invoice(ksef_id)`, `ksef.list_received_since(date)`
 3. Billing addon konsumuje przez kontrakt
 
-Migracja: na MVP **bez KSeF** — handlowcy wpisują ręcznie numer KSeF gdy dostaną z zewnątrz. v2 → realna integracja.
+Migracja: na MVP **bez KSeF** - handlowcy wpisują ręcznie numer KSeF gdy dostaną z zewnątrz. v2 → realna integracja.
 
 ## Migracja z IntrApp
 
@@ -279,7 +279,7 @@ Migracja: na MVP **bez KSeF** — handlowcy wpisują ręcznie numer KSeF gdy dos
 5. PDF rendering faktury (przez documents.render_from_template).
 6. UI B2 inbox kosztów (read-only).
 7. Host fn ingest_cost_document + AI extraction (przez documents.extract_metadata + custom prompts).
-8. UI C10 refactor — single cost split.
+8. UI C10 refactor - single cost split.
 9. Host fn allocate_cost + accept/reject workflow.
 10. View contributions w CRM/Contacts.
 11. Margin calculations + snapshots (daily job).
@@ -289,14 +289,14 @@ Migracja: na MVP **bez KSeF** — handlowcy wpisują ręcznie numer KSeF gdy dos
 
 ## Otwarte decyzje
 
-1. **Numeracja faktur** — szablon konfigurowalny per tenant? Rekomendacja: **tak, `invoice_number_format = "FV/{YYYY}/{MM}/{NNNN}"` w settings tenanta**.
+1. **Numeracja faktur** - szablon konfigurowalny per tenant? Rekomendacja: **tak, `invoice_number_format = "FV/{YYYY}/{MM}/{NNNN}"` w settings tenanta**.
 
-2. **Walutowe** — wszystkie kwoty w PLN czy multi-currency? Rekomendacja: **multi-currency w schema, w UI default PLN z exchange_rate snapshot przy issue date**.
+2. **Walutowe** - wszystkie kwoty w PLN czy multi-currency? Rekomendacja: **multi-currency w schema, w UI default PLN z exchange_rate snapshot przy issue date**.
 
-3. **Korekty** — pełne czy uproszczone? Rekomendacja: **pełne (osobna faktura linked do oryginału)**.
+3. **Korekty** - pełne czy uproszczone? Rekomendacja: **pełne (osobna faktura linked do oryginału)**.
 
-4. **Auto-marking paid** — integracja z bankiem (mt940/import wyciągów) czy ręczne? Rekomendacja: **MVP ręczne, v2 mt940 import + matching po numerze faktury**.
+4. **Auto-marking paid** - integracja z bankiem (mt940/import wyciągów) czy ręczne? Rekomendacja: **MVP ręczne, v2 mt940 import + matching po numerze faktury**.
 
-5. **Cost categories** — predefiniowane czy admin CRUD? Rekomendacja: **admin CRUD z seedowanymi kategoriami (SaaS/Hardware/Subcontractor/Office/Marketing)**.
+5. **Cost categories** - predefiniowane czy admin CRUD? Rekomendacja: **admin CRUD z seedowanymi kategoriami (SaaS/Hardware/Subcontractor/Office/Marketing)**.
 
-6. **Recurring invoices** (fakturowanie cykliczne) — czy w MVP? Rekomendacja: **nie**. Plan kosztów cyklicznych istnieje w deal (interval_id) ale realnie generowanie cykliczne to v2 — wymaga workflow „wystaw fakturę co miesiąc".
+6. **Recurring invoices** (fakturowanie cykliczne) - czy w MVP? Rekomendacja: **nie**. Plan kosztów cyklicznych istnieje w deal (interval_id) ale realnie generowanie cykliczne to v2 - wymaga workflow „wystaw fakturę co miesiąc".

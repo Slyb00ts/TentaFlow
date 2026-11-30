@@ -5,7 +5,7 @@
 //       them: a hand-built CBOR reply decoded through the real wasm glue and
 //       handed to the functions the Environment tab and the pool wizard word
 //       them with. Both fields are `#[serde(default)]`, so a glue built before
-//       them drops them silently and every stubbed test stays green — the
+//       them drops them silently and every stubbed test stays green - the
 //       reason this goes through the glue. Its own file: the wasm is
 //       initialised BEFORE codec.js is first imported (alert-wire.test.js).
 // =============================================================================
@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;

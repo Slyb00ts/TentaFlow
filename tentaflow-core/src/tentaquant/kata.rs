@@ -1,4 +1,4 @@
-// ===== File: tentaquant/kata.rs — the course: embedded katas, grading, unlocking, ranking =====
+// ===== File: tentaquant/kata.rs - the course: embedded katas, grading, unlocking, ranking =====
 //
 // A kata is a short task with an automatic verdict (plan §12.3). The whole
 // catalog is compiled into the binary, so a node grades exactly the course it
@@ -539,7 +539,7 @@ fn score(grade: &KataGrade) -> Option<f64> {
 /// The row after one graded attempt, and the points that attempt added.
 ///
 /// Points are awarded ONCE: on the first pass. A later pass raises nothing, and
-/// a program the front end rejected is not an attempt at all — the caller does
+/// a program the front end rejected is not an attempt at all - the caller does
 /// not call this for it.
 pub fn record(previous: Option<&Progress>, kata: &Kata, grade: &KataGrade) -> (Progress, u32) {
     let before = previous.cloned().unwrap_or(Progress {
@@ -662,7 +662,7 @@ fn sim_options(seed: u64) -> SimOptions {
     }
 }
 
-/// Process fidelity `|Tr(T†U)|² / d²` of two dense unitaries — 1 exactly when
+/// Process fidelity `|Tr(T†U)|² / d²` of two dense unitaries - 1 exactly when
 /// they agree up to a global phase, and smoothly lower as they drift apart.
 fn process_fidelity(target: &[Complex64], actual: &[Complex64], dim: usize) -> f64 {
     let trace: Complex64 = target.iter().zip(actual).map(|(t, u)| t.conj() * u).sum();

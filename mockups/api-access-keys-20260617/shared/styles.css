@@ -294,7 +294,7 @@ a { color: inherit; text-decoration: none; }
 .view-toggle .vt { padding: 5px 11px; font-size: 11.5px; font-weight: 600; color: var(--text-3); border-radius: var(--radius-sm); cursor: pointer; }
 .view-toggle .vt.active { background: var(--accent-glow); color: var(--accent-2); }
 
-/* Wizard krok-wskaźnik — 1:1 z deploy-service wizardem (css/style.css) */
+/* Wizard krok-wskaźnik - 1:1 z deploy-service wizardem (css/style.css) */
 .wizard-step-indicator { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 20px; }
 .wizard-step-dot { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
   font-size: 12px; font-weight: 700; background: var(--bg-3); color: var(--text-3); border: 2px solid var(--border); }

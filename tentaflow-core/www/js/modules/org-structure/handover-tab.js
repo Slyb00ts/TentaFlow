@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/org-structure/handover-tab.js
 // Description: The handover screen "Do przekazania" (mockup F07): everything a
-//   person holds — tasks and test items, project memberships, positions and
-//   deputies — grouped, each with a proposed taker and the reason for the
+//   person holds - tasks and test items, project memberships, positions and
+//   deputies - grouped, each with a proposed taker and the reason for the
 //   proposal, "hand everything to ..." for the selected rows, a required note
 //   for the takers and one button that moves what is ticked.
 //   Three reasons share the screen: a departure (permanent), an absence
@@ -243,7 +243,7 @@ function takerCell(row) {
     options.push(`<option value="">${escapeHtml(ht('taker_choose'))}</option>`);
   }
   for (const person of takerOptions(row, state.takers)) {
-    options.push(`<option value="${escapeAttr(person.userId)}"${person.userId === row.taker ? ' selected' : ''}>${escapeHtml(person.displayName || '—')}</option>`);
+    options.push(`<option value="${escapeAttr(person.userId)}"${person.userId === row.taker ? ' selected' : ''}>${escapeHtml(person.displayName || '-')}</option>`);
   }
   return `<tf-select data-taker="${escapeAttr(row.key)}" value="${escapeAttr(row.taker)}"
     aria-label="${escapeAttr(ht('taker_aria', { title: row.title }))}"${row.blocked ? ' disabled' : ''}>${options.join('')}</tf-select>`;
@@ -273,7 +273,7 @@ function groupHtml({ category, rows }) {
 
 function bulkHtml() {
   const options = state.takers
-    .map((p) => `<option value="${escapeAttr(p.userId)}"${p.userId === state.allTo ? ' selected' : ''}>${escapeHtml(p.displayName || '—')}</option>`)
+    .map((p) => `<option value="${escapeAttr(p.userId)}"${p.userId === state.allTo ? ' selected' : ''}>${escapeHtml(p.displayName || '-')}</option>`)
     .join('');
   return `
     <b class="org-ho-selected" data-role="selected"></b>
@@ -353,7 +353,7 @@ const STATUS_TONE = {
 
 function resultItemHtml(item) {
   const reason = item.reason ? reasonText(item.reason) : '';
-  const taker = item.takerUserId ? ht('result_to', { name: takerName(item.takerUserId) || '—' }) : '';
+  const taker = item.takerUserId ? ht('result_to', { name: takerName(item.takerUserId) || '-' }) : '';
   const status = item.status === 'scheduled' ? ht('status_scheduled', { date: formatDay(state.date) }) : ht(`status_${item.status}`);
   return `
     <div class="org-ho-result-row">

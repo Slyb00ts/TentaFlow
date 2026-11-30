@@ -1,4 +1,4 @@
-// ===== File: sim/statevector.rs — state-vector scheduler, stepping, sampling and keyframes =====
+// ===== File: sim/statevector.rs - state-vector scheduler, stepping, sampling and keyframes =====
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
@@ -429,7 +429,7 @@ impl Simulator {
     /// This is the live histogram of plan 13.6: shots are drawn from the state
     /// the editor is showing, without collapsing it, so refreshing the histogram
     /// cannot change what the next `step` does. The draw stream carries its own
-    /// seed for the same reason — it must not consume the measurement stream.
+    /// seed for the same reason - it must not consume the measurement stream.
     ///
     /// Keys name QUBITS (bit 0 rightmost), not the classical register, because
     /// a state that has not been measured has no register image yet; `run`
@@ -790,7 +790,7 @@ const MAX_BATCH: usize = 64;
 /// pass over the state, so the branch is free next to the work it guards, and a
 /// million-gate program stops at the next gate instead of at the next circuit.
 ///
-/// Conditions are not evaluated here — a program with a classical guard is
+/// Conditions are not evaluated here - a program with a classical guard is
 /// replayed shot by shot through [`Simulator`], which owns the classical bits
 /// and asks the same question in its own stepped loop.
 fn apply_program(
@@ -851,9 +851,9 @@ pub fn circuit_unitary(
     let mut backend = make_backend(num_qubits, options, device)?;
     for column in 0..dim {
         set_basis_state(backend.as_mut(), column);
-        // Nothing on the server path builds a dense unitary — it grades a kata
+        // Nothing on the server path builds a dense unitary - it grades a kata
         // answer against a reference in the browser, where there is no run to
-        // cancel — so this loop is the one that takes no hook.
+        // cancel - so this loop is the one that takes no hook.
         apply_program(backend.as_mut(), &program, Cancel::none(), |_, _| {
             unreachable!("rejected by require_unitary")
         })?;

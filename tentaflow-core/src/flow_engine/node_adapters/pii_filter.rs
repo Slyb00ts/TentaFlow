@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/pii_filter.rs
-// Opis: PiiFilterNodeAdapter — pobiera aktywne reguły PII z ctx.pii_rules,
+// Opis: PiiFilterNodeAdapter - pobiera aktywne reguły PII z ctx.pii_rules,
 //       aplikuje sekwencyjnie regex replace na envelope.payload (jeśli Text).
-//       Plan v4.2 D3 — DbPool wycięty z adaptera, regex compile + cache w
+//       Plan v4.2 D3 - DbPool wycięty z adaptera, regex compile + cache w
 //       impl `PiiRulesStore`.
 // =============================================================================
 
@@ -40,7 +40,7 @@ impl Default for PiiFilterNodeAdapter {
 }
 
 /// Maks bajtów zbierane w buforze przed flush'em jeśli sentence boundary
-/// nie pojawi się dłużej. Default 64 — parytet ze starym `StreamingProcessor`
+/// nie pojawi się dłużej. Default 64 - parytet ze starym `StreamingProcessor`
 /// (`max_buffer_size = 6` tokenów ≈ 24-48 znaków typowych) z marginesem
 /// dla multi-token PII (np. „Jan Kowalski" 12 znaków, NIP z separatorami
 /// ~15 znaków, email ~30 znaków). Klient widzi pierwszy chunk po ~10-15
@@ -60,7 +60,7 @@ impl NodeAdapter for PiiFilterNodeAdapter {
     }
 
     fn output_ports(&self) -> Vec<PortSpec> {
-        // Stage 3d Krok 2: pii_filter ma `stream` port — streaming chain
+        // Stage 3d Krok 2: pii_filter ma `stream` port - streaming chain
         // (LLM → pii_filter → output) propaguje przez `process_stream` zamiast
         // blocking `execute`. R8 typing: oba porty Text→Text.
         vec![
@@ -79,7 +79,7 @@ impl NodeAdapter for PiiFilterNodeAdapter {
             .first()
             .ok_or_else(|| anyhow!("pii_filter node requires exactly 1 input edge"))?;
 
-        // Bierzemy text z payload — jeśli payload nie jest Text, pii_filter
+        // Bierzemy text z payload - jeśli payload nie jest Text, pii_filter
         // jest no-op (PII reguły są tekstowe, nie ma sensu próbować na audio
         // czy embeddings). Defensywnie passujemy envelope dalej.
         let mut out = (*input.envelope).clone();
@@ -129,7 +129,7 @@ impl NodeAdapter for PiiFilterNodeAdapter {
             .find(|m| matches!(m.role, crate::flow_engine::envelope::ChatRole::User))
         {
             // Etap 3b: PII filter operuje wyłącznie na tekście. Multimodal
-            // (Parts) message — zostawiamy parts text bez zmiany; image
+            // (Parts) message - zostawiamy parts text bez zmiany; image
             // parts nie podlegają regex'om PII.
             use crate::flow_engine::envelope::{ChatMessageContent, MessagePart};
             match &mut last_user.content {
@@ -188,7 +188,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_BUFFER_CHARS);
 
-        // Pobieramy reguły raz na start streamu — adaptacja do per-chunk
+        // Pobieramy reguły raz na start streamu - adaptacja do per-chunk
         // gdyby admin zmienił reguły mid-stream nie ma sensu (klient
         // dostaje spójny snapshot reguł dla całego response).
         let raw_rules = ctx.pii_rules.active_rules().await?;
@@ -204,7 +204,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                         warn!(
                             rule = %r.name,
                             error = %e,
-                            "pii_filter streaming: niepoprawny regex — skip"
+                            "pii_filter streaming: niepoprawny regex - skip"
                         );
                         None
                     }
@@ -223,7 +223,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
             |(mut upstream, compiled, mut buffers, max_chars, mut eof)| async move {
                 loop {
                     if eof {
-                        // EOF — drain remaining per-choice buffers.
+                        // EOF - drain remaining per-choice buffers.
                         if let Some(idx) = buffers.keys().next().copied() {
                             let mut state = buffers.remove(&idx).unwrap();
                             let content_cleaned = if !state.content.is_empty() {
@@ -312,7 +312,7 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
                             // Metadata-only tail (the OpenAI `usage`/perf chunk
                             // that arrives AFTER finish_reason, with empty
                             // delta): nothing to flush, but it carries the real
-                            // token counts — INCLUDING reasoning tokens, which
+                            // token counts - INCLUDING reasoning tokens, which
                             // are GPU/energy usage. Pass it straight through so
                             // downstream accounting (usage_sink → outcome.usage →
                             // token_usage_daily + flow_executions) isn't zeroed.
@@ -359,10 +359,10 @@ impl StreamingNodeAdapter for PiiFilterNodeAdapter {
     }
 }
 
-/// Per-choice state — osobne bufory dla content i reasoning żeby PII
+/// Per-choice state - osobne bufory dla content i reasoning żeby PII
 /// regex aplikował się do całych zdań w każdym kanale niezależnie.
 /// Reasoning_content (chain-of-thought od deepseek/o1) niesie wrażliwe
-/// dane tak samo jak content — codex review Krok 2a P1.
+/// dane tak samo jak content - codex review Krok 2a P1.
 #[derive(Default)]
 struct ChoiceBuffers {
     content: String,
@@ -480,12 +480,12 @@ mod tests {
             .unwrap();
         // Stub zwraca Vec::new() reguł, więc i tak by było no-op; ale tu
         // testujemy że non-Text payload jest passthrough nawet bez patrzenia
-        // w reguły — meta nie dostaje pii_rules_applied.
+        // w reguły - meta nie dostaje pii_rules_applied.
         assert!(matches!(out.payload, FlowValue::Embedding(_)));
         assert!(out.meta.get("pii_rules_applied").is_none());
     }
 
-    /// Stage 3d Krok 2: streaming pii_filter — sentence boundary flush
+    /// Stage 3d Krok 2: streaming pii_filter - sentence boundary flush
     /// łączy delty z 3 chunków ("Jan", " ", "Kowalski.") i aplikuje
     /// regex na cały bufor. Single-chunk PII detection by zgubił to,
     /// bo regex na "Jan" / " " / "Kowalski." osobno nie złapie pełnego
@@ -545,7 +545,7 @@ mod tests {
 
     /// Stage 3d Krok 2a fix v2: max_buffer_chars wymusza flush nawet bez
     /// sentence terminator'a. Konfiguralnie przez node.config.
-    /// Test używa 3 chunków bez terminatora — pierwsze 2 gromadzą się
+    /// Test używa 3 chunków bez terminatora - pierwsze 2 gromadzą się
     /// w buforze, trzeci przekracza cap → flush BEFORE EOF.
     #[tokio::test]
     async fn pii_filter_streaming_max_buffer_flush() {
@@ -586,7 +586,7 @@ mod tests {
             .await
             .unwrap();
 
-        // Flush triggerowany przez over_cap PRZED EOF — pierwszy chunk
+        // Flush triggerowany przez over_cap PRZED EOF - pierwszy chunk
         // wyemitowany w środku stream'u.
         let chunk = out.next().await.unwrap().unwrap();
         let EnvelopeDelta::Llm(c) = chunk else {
@@ -651,7 +651,7 @@ mod tests {
 
     /// Codex review Krok 2a v2 P2: content + reasoning w tym samym
     /// chunku (LLM emit oba kanały razem). Flush emituje oba pola
-    /// cleaned w 1 chunku — bez gubienia żadnego.
+    /// cleaned w 1 chunku - bez gubienia żadnego.
     #[tokio::test]
     async fn pii_filter_streaming_flushes_content_and_reasoning_together() {
         use crate::flow_engine::envelope::FlowEnvelope;

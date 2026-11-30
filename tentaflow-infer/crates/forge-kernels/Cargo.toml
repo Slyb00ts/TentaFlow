@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-kernels: Mojo PTX artifact registry + typed launchers =====
+# ===== File: Cargo.toml - forge-kernels: Mojo PTX artifact registry + typed launchers =====
 [package]
 name = "forge-kernels"
 version.workspace = true

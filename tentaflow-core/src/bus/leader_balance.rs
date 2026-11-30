@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/leader_balance.rs — moving topic leaders between nodes (TB-04 K5)
+// File: bus/leader_balance.rs - moving topic leaders between nodes (TB-04 K5)
 // =============================================================================
 //
 // The service half of "spread the leaders": it gathers what the planner

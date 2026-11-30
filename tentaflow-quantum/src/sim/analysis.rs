@@ -1,4 +1,4 @@
-// ===== File: sim/analysis.rs — state analytics: Bloch vectors, reduced density matrices, entanglement =====
+// ===== File: sim/analysis.rs - state analytics: Bloch vectors, reduced density matrices, entanglement =====
 //
 // Everything here reads a state vector and produces the small quantities the
 // dashboard draws (plan 13.6). None of it mutates the state, so the same code
@@ -112,8 +112,8 @@ pub fn bloch_vectors(amps: &[Complex64], num_qubits: usize) -> Result<Vec<[f64; 
 /// Tr(rho_q^2) for every qubit; 1 means the qubit is not entangled with the rest.
 ///
 /// Derived from Bloch vectors the caller already has, because the pass that
-/// produces them is `O(n * 2^n)` — the dominant cost of a keyframe at 24 qubits
-/// — and must not run a second time just to report purity (plan 13.6).
+/// produces them is `O(n * 2^n)` - the dominant cost of a keyframe at 24 qubits
+/// - and must not run a second time just to report purity (plan 13.6).
 pub fn purity_from_bloch(bloch: &[[f64; 3]]) -> Vec<f64> {
     bloch
         .iter()

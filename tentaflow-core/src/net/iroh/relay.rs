@@ -3,7 +3,7 @@
 // Opis: Rozwiazywanie URL relay iroh na podstawie priorytetu:
 //       1. DB `settings.mesh.iroh_relay_url` (ustawiany przez GUI admina),
 //       2. config.toml `[mesh] iroh_relay_url`,
-//       3. `None` — oznacza uzycie wbudowanego presetu N0 iroh (4 regiony
+//       3. `None` - oznacza uzycie wbudowanego presetu N0 iroh (4 regiony
 //          `*.relay.n0.iroh-canary.iroh.link`), co pozwala `endpoint.rs`
 //          zostawic `RelayMode::Default`. Walidacja wymaga schematu
 //          `http`/`https`; niepoprawne wartosci sa logowane i pomijane.
@@ -22,7 +22,7 @@ pub const RELAY_URL_SETTING_KEY: &str = "mesh.iroh_relay_url";
 pub const DEFAULT_RELAY_URL: &str = "https://relay.nextapp.pl";
 
 /// Zwraca `Some(RelayUrl)` gdy admin skonfigurowal custom relay (DB lub
-/// config.toml), albo `None` gdy nic nie ustawiono — wtedy iroh uzywa
+/// config.toml), albo `None` gdy nic nie ustawiono - wtedy iroh uzywa
 /// wbudowanego presetu N0 z 4 produkcyjnymi relayami. Niepoprawny URL
 /// w DB degraduje do config, niepoprawny URL w config degraduje do `None`.
 pub fn load_relay_url(db: Option<&DbPool>, mesh_cfg: Option<&MeshConfig>) -> Option<RelayUrl> {
@@ -33,13 +33,13 @@ pub fn load_relay_url(db: Option<&DbPool>, mesh_cfg: Option<&MeshConfig>) -> Opt
                 Err(err) => tracing::warn!(
                     raw = %raw,
                     error = %err,
-                    "Nieprawidlowy iroh relay URL w DB settings — fallback do config"
+                    "Nieprawidlowy iroh relay URL w DB settings - fallback do config"
                 ),
             },
             Ok(None) => {}
             Err(err) => tracing::warn!(
                 error = %err,
-                "Nie udalo sie odczytac ustawienia relay iroh z DB — fallback do config"
+                "Nie udalo sie odczytac ustawienia relay iroh z DB - fallback do config"
             ),
         }
     }
@@ -52,7 +52,7 @@ pub fn load_relay_url(db: Option<&DbPool>, mesh_cfg: Option<&MeshConfig>) -> Opt
                 Err(err) => tracing::warn!(
                     raw = %trimmed,
                     error = %err,
-                    "Nieprawidlowy iroh relay URL w config.toml — uzywam DEFAULT_RELAY_URL"
+                    "Nieprawidlowy iroh relay URL w config.toml - uzywam DEFAULT_RELAY_URL"
                 ),
             }
         }
@@ -70,11 +70,11 @@ fn parse_relay_url(raw: &str) -> Result<RelayUrl, String> {
     }
     let url: url::Url = trimmed
         .parse()
-        .map_err(|e: url::ParseError| format!("blad parsowania: {e}"))?;
+        .map_err(|e: url::ParseError| format!("błąd parsowania: {e}"))?;
     match url.scheme() {
         "http" | "https" => Ok(url.into()),
         other => Err(format!(
-            "nieobslugiwany scheme `{other}` (wymagany http/https)"
+            "nieobsługiwany scheme `{other}` (wymagany http/https)"
         )),
     }
 }

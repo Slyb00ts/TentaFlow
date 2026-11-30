@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/detector_rfdetr.rs — RF-DETR ADR detector (ort+CUDA / Burn)
+// File: vision/detector_rfdetr.rs - RF-DETR ADR detector (ort+CUDA / Burn)
 // =============================================================================
 //
 // Always-on ADR (dangerous-goods placards / labels) detector for the ADR
@@ -11,7 +11,7 @@
 //     `rfdetr-base.bpk`, fixed-batch=8 (chunk + zerowy padding).
 //
 // Preprocessing i postprocessing są backend-agnostyczne i IDENTYCZNE dla obu
-// ścieżek — tylko sam forward idzie przez ort albo Burn, więc współrzędne wyjścia
+// ścieżek - tylko sam forward idzie przez ort albo Burn, więc współrzędne wyjścia
 // pokrywają się co do bitu. Preprocessing mirroruje referencyjne `model.predict`
 // 1:1: RGB → 560×560 bilinear STRETCH (no letterbox) → /255 → per-channel ImageNet
 // normalize → NCHW f32 [N,3,560,560]. DETR head → per-query sigmoid + argmax over
@@ -36,7 +36,7 @@ use crate::vision::burn_rfdetr::Model;
 
 /// Square input resolution the exported RF-DETR graph expects. Public so the
 /// camera ingest pipeline can GPU-scale its detect branch to exactly this size
-/// and hit the [`fill_frame`] copy fast-path (single source of truth — the scale
+/// and hit the [`fill_frame`] copy fast-path (single source of truth - the scale
 /// target and the fast-path threshold can never drift apart).
 pub const RESOLUTION: u32 = 560;
 
@@ -46,16 +46,16 @@ const INPUT_NAME: &str = "input";
 
 // Detector session-pool size comes from `[vision] detector_sessions` (default
 // 4). 4 pipelined batch-8 forwards measured ~1300 frames/s vs ~430 serialized
-// on one GPU (cam_scale sweep) — ~48 cameras @25fps with per-frame p99 inside
+// on one GPU (cam_scale sweep) - ~48 cameras @25fps with per-frame p99 inside
 // the 40 ms frame budget, vs ~16 at 1 session. Costs ~4×2.6 GB VRAM.
 
 /// Przybliżony rozmiar rezydentny JEDNEJ sesji RF-DETR na GPU (do komunikatu
-/// OOM). N sesji ≈ N×tyle VRAM — patrz fail-loud w [`RfDetrDetector::load`].
+/// OOM). N sesji ≈ N×tyle VRAM - patrz fail-loud w [`RfDetrDetector::load`].
 #[cfg(feature = "vision-ort")]
 const DETECTOR_SESSION_VRAM_GB: f32 = 2.6;
 
 /// Rozmiar batcha wkompilowany na stałe w wyeksportowany graf RF-DETR.
-/// Model przyjmuje WYŁĄCZNIE wejście `[MODEL_BATCH,3,560,560]` — mniejszy lub
+/// Model przyjmuje WYŁĄCZNIE wejście `[MODEL_BATCH,3,560,560]` - mniejszy lub
 /// większy batch panikuje na stałych kształtach grafu. Klatki chunkujemy po
 /// `MODEL_BATCH`, a niepełne chunki dopełniamy zerowym paddingiem.
 pub const MODEL_BATCH: usize = 8;
@@ -69,7 +69,7 @@ thread_local! {
     /// Reusable host input buffer for `detect_batch`. Grows to the largest
     /// batch this thread has seen and then stays resident, so the per-batch
     /// ~30 MB alloc + page-fault churn of a fresh `Vec` is paid once. Passed
-    /// to ort as a BORROWED tensor (raw pointer, blocking run) — see the
+    /// to ort as a BORROWED tensor (raw pointer, blocking run) - see the
     /// safety comment in `detect_batch`.
     static HOST_INPUT_SCRATCH: std::cell::RefCell<Vec<f32>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -89,7 +89,7 @@ struct ClassesFile {
 /// already `&self` (the singleton still serializes forwards through its own Mutex
 /// + the single Burn/wgpu thread).
 pub struct RfDetrDetector {
-    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) — ścieżka ort. Wewnętrznie
+    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort. Wewnętrznie
     /// współbieżna (round-robin `Mutex<Session>`), więc `detect_batch` bierze
     /// `&self` i wiele forwardów może biec równolegle na GPU. Budowana RAZ w `load`.
     #[cfg(feature = "vision-ort")]
@@ -162,7 +162,7 @@ impl RfDetrDetector {
                 &dir.join("trt-cache"),
                 Some(&trt_profile),
                 n,
-                // Detector keeps FP16 — localization tolerates it, throughput matters.
+                // Detector keeps FP16 - localization tolerates it, throughput matters.
                 true,
                 crate::vision::ort_common::EpChain::TensorRtFirst,
             )
@@ -171,7 +171,7 @@ impl RfDetrDetector {
                     "building RF-DETR ort session pool of {n} session(s) across {n_gpus} GPU(s) \
                      {gpus:?} failed: {e:#}. Each session is a full model copy \
                      (~{DETECTOR_SESSION_VRAM_GB} GB VRAM); sessions spread round-robin, so up to \
-                     {per_gpu} land on one GPU needing ~{per_gpu_gb:.1} GB resident PER DEVICE — a \
+                     {per_gpu} land on one GPU needing ~{per_gpu_gb:.1} GB resident PER DEVICE - a \
                      failure of the FIRST session means nothing can run at all. Lower \
                      `[vision] detector_sessions` (currently {n}) or add GPUs via `[vision] gpus`.",
                     n_gpus = gpus.len(),
@@ -234,7 +234,7 @@ impl RfDetrDetector {
     }
 
     /// Single-frame convenience. Delegates to `detect_batch` (N=1) so there is
-    /// exactly one preprocess + postprocess code path — a single live camera
+    /// exactly one preprocess + postprocess code path - a single live camera
     /// gets bit-identical results to the batched fleet path.
     pub fn detect(&self, rgb: &[u8], w: u32, h: u32) -> Result<Vec<Detection>> {
         Ok(self
@@ -250,7 +250,7 @@ impl RfDetrDetector {
     /// dla N=`frames.len()` BEZ paddingu (inaczej niż fixed-batch=8 w Burn) i robimy
     /// pojedynczy `session.run`. Wyjścia `dets [N,queries,4]` (cxcywh) oraz
     /// `labels [N,queries,label_dim]` rozdzielamy per slot i postprocessujemy tą
-    /// samą funkcją co ścieżka Burn — współrzędne są identyczne. Kolejność wyników
+    /// samą funkcją co ścieżka Burn - współrzędne są identyczne. Kolejność wyników
     /// == kolejność `frames`, długość wektora == `frames.len()`.
     #[cfg(feature = "vision-ort")]
     pub fn detect_batch(
@@ -266,7 +266,7 @@ impl RfDetrDetector {
         let n = frames.len();
 
         // Preprocessing WSPÓŁDZIELONY z Burn (`fill_frame`): stretch-resize 560×560,
-        // /255, ImageNet normalize. Bufor bez slotów paddingowych — N=liczba klatek.
+        // /255, ImageNet normalize. Bufor bez slotów paddingowych - N=liczba klatek.
         // The fill target is a REUSED thread-local scratch: a fresh ~30 MB Vec per
         // batch costs ~1.3 ms of alloc + page-fault churn (measured by
         // examples/detect_post_bench.rs); the scratch faults once and stays hot.
@@ -286,7 +286,7 @@ impl RfDetrDetector {
             // CUDA resources accumulate on this (arbitrary) caller thread. The input
             // crosses as a raw pointer wrapped into a BORROWED CPU tensor (the same
             // `MemoryInfo::default()` an owned `Value::from_array` would carry), so
-            // the scratch is never copied or given away — mirror of the device-path
+            // the scratch is never copied or given away - mirror of the device-path
             // pattern in `forward_device_ptr`.
             let data_ptr = data.as_mut_ptr() as usize;
             let (dets_owned, labels_owned, queries, label_dim) = self.pool.run(move |session| {
@@ -314,7 +314,7 @@ impl RfDetrDetector {
                     .try_extract_tensor::<f32>()
                     .map_err(|e| anyhow!("rfdetr-ort: extract labels: {e}"))?;
 
-                // Walidacja kształtów PRZED slicowaniem — WSPÓLNA z detect_batch_gpu,
+                // Walidacja kształtów PRZED slicowaniem - WSPÓLNA z detect_batch_gpu,
                 // więc oba wejścia (host tensor tu, device tensor tam) egzekwują ten
                 // sam kontrakt grafu.
                 let (queries, label_dim) = validate_detr_shapes(
@@ -328,7 +328,7 @@ impl RfDetrDetector {
                 Ok((dets_v.to_vec(), labels_v.to_vec(), queries, label_dim))
             })?;
 
-            // Decode WSPÓLNY z detect_batch_gpu — współrzędne detekcji nie mogą się
+            // Decode WSPÓLNY z detect_batch_gpu - współrzędne detekcji nie mogą się
             // różnić między ścieżką host-tensor a device-tensor.
             Ok(decode_detr_batch(
                 &dets_owned,
@@ -349,12 +349,12 @@ impl RfDetrDetector {
     /// normalize] the host path does, leaving the NCHW `[n,3,560,560]` f32 input
     /// in DEVICE memory. That device buffer is handed to ONNX Runtime via
     /// `TensorRefMut::from_raw` (zero host→device copy of the model input), then
-    /// the SAME RF-DETR forward + decode as `detect_batch` runs — detections are
+    /// the SAME RF-DETR forward + decode as `detect_batch` runs - detections are
     /// bit-parity with the RGB path (the kernel is parity-verified and the
     /// validate/decode are the shared functions).
     ///
     /// `color` is the YUV→RGB matrix/range read from the frame colorimetry
-    /// (default BT.709 limited) and applies to the WHOLE batch — callers batch
+    /// (default BT.709 limited) and applies to the WHOLE batch - callers batch
     /// only frames sharing colorimetry. `mean`/`std`/`s` match `fill_frame`.
     #[cfg(all(
         any(target_os = "linux", target_os = "windows"),
@@ -397,7 +397,7 @@ impl RfDetrDetector {
     }
 
     /// GPU-resident detect from an ALREADY-preprocessed, OWNED device tensor
-    /// ([`gpu_preprocess::OwnedDeviceTensor`], `[1,3,560,560]` f32 on device 0) —
+    /// ([`gpu_preprocess::OwnedDeviceTensor`], `[1,3,560,560]` f32 on device 0) -
     /// the zero-copy (Stage 4) path where the fused NV12→RGB + resize + normalize
     /// ran directly on the NVDEC decode surface (no host download/re-upload) in
     /// the appsink callback. Skips preprocess and runs the SAME ORT forward +
@@ -548,7 +548,7 @@ impl RfDetrDetector {
             let queries = dets_dims[1];
             let label_dim = labels_dims[2];
 
-            // Walidacja kształtów PRZED slicowaniem — bledny kształt grafu (inny
+            // Walidacja kształtów PRZED slicowaniem - bledny kształt grafu (inny
             // batch/queries/last-dim) prowadzilby do panicu z indeksowania buforow.
             if dets_dims[0] != MODEL_BATCH || dets_dims[2] != 4 {
                 bail!(
@@ -584,7 +584,7 @@ impl RfDetrDetector {
                 .map_err(|e| anyhow!("labels to_vec: {e:?}"))?;
 
             // Po materializacji buforow upewniamy sie, ze dlugosci pokrywaja pelny
-            // batch — inaczej wycinki slotow siegnelyby poza bufor (panic).
+            // batch - inaczej wycinki slotow siegnelyby poza bufor (panic).
             if dets_v.len() < MODEL_BATCH * queries * 4 {
                 bail!(
                     "rfdetr: bufor dets za krótki: {} < {}",
@@ -672,7 +672,7 @@ fn validate_detr_shapes(
 
 /// Decodes the flat `[n, queries, ...]` RF-DETR head buffers into per-image
 /// detections via [`slot_slices`] + `rfdetr_post::postprocess_image`. Shared by
-/// the host-tensor and device-tensor ort paths — the decode is identical, only
+/// the host-tensor and device-tensor ort paths - the decode is identical, only
 /// the model input differs, so both paths yield bit-identical detections.
 /// `pub` so `examples/detect_post_bench.rs` can time the real decode.
 #[cfg(feature = "vision-ort")]
@@ -722,7 +722,7 @@ fn slot_slices<'a>(
 }
 
 /// Per-channel normalize lookup table: `lut[c][v] = (v/255 - MEAN[c]) / STD[c]`
-/// — the exact f32 expression [`fill_frame`] historically computed per pixel,
+/// - the exact f32 expression [`fill_frame`] historically computed per pixel,
 /// memoized over all 256 byte values, so the hot loop is one table load per
 /// element with bit-identical output (3 KiB, stays in L1).
 fn normalize_lut() -> &'static [[f32; 256]; 3] {
@@ -770,7 +770,7 @@ pub fn fill_frame(data: &mut [f32], bi: usize, rgb: &[u8], w: u32, h: u32) -> Re
     let base = bi * 3 * plane;
     let slot = &mut data[base..base + 3 * plane];
     // FAST PATH: the frame is already exactly 560×560 (GPU-scaled by the camera
-    // ingest detect branch), so skip `resize_rgb` entirely — normalize + pack
+    // ingest detect branch), so skip `resize_rgb` entirely - normalize + pack
     // straight from the borrowed buffer. This is what makes the pre-scaled
     // detect frame free (removes the ~4 ms full-frame CPU resize). Guarded on
     // the exact input length so a truncated/wrong-stride buffer can never index

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/db_migrations_v24.rs
-// Purpose: Tests for migration v24 (frame_pickup_log_source_node_id) —
+// Purpose: Tests for migration v24 (frame_pickup_log_source_node_id) -
 //          verifies the new nullable `source_node_id` column is added to
 //          `frame_pickup_log`, accepts NULL + non-NULL inserts, and is
 //          idempotent when re-run against an already-migrated DB.
@@ -60,7 +60,7 @@ fn test_v24_accepts_null_and_non_null_source() {
     let (_dir, pool) = open_db();
     let conn = pool.write().expect("write");
 
-    // NULL source — local-key verify path.
+    // NULL source - local-key verify path.
     conn.execute(
         "INSERT INTO frame_pickup_log
             (raw_frame_ref, service_id, caller_addon_id, request_id,
@@ -70,7 +70,7 @@ fn test_v24_accepts_null_and_non_null_source() {
     )
     .expect("insert NULL source");
 
-    // Non-NULL source — mesh-fallback verify path.
+    // Non-NULL source - mesh-fallback verify path.
     conn.execute(
         "INSERT INTO frame_pickup_log
             (raw_frame_ref, service_id, caller_addon_id, request_id,
@@ -118,7 +118,7 @@ fn test_v24_idempotent_when_column_exists() {
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("test.db");
     let _pool = db::init(&path).expect("first init");
-    // Second init re-opens the same file — should be a no-op.
+    // Second init re-opens the same file - should be a no-op.
     let pool2 = db::init(&path).expect("second init must not fail");
     let conn = pool2.read().expect("read");
     assert!(

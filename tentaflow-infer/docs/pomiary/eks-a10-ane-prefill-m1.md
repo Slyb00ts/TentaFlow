@@ -1,11 +1,11 @@
-# EKS-A10 — ile warte jest trzecie ramię prefillu na Neural Engine (Apple M1)
+# EKS-A10 - ile warte jest trzecie ramię prefillu na Neural Engine (Apple M1)
 
 EKS-A9 zmierzył, że ANE na M1 liczy wycinek FFN z 8–9 TFLOPS i sumuje się
 z GPU; faza 0 (EKS-A10) ustaliła kodowanie, które ANE w ogóle wykonuje; EKS-A11
 znalazł, że przy pełnym zestawie kształtów ramię jest pułapką pamięciową, a przy
 T256 daje zysk. Ten dokument jest pomiarem końcowym: **cztery ramiona × trzy
 długości promptu, trzy niezależne przebiegi**, liczniki ANE, pamięć, bramki
-numeryczne i dekodowania — na wdrożonym kodzie, bez zmian w silniku.
+numeryczne i dekodowania - na wdrożonym kodzie, bez zmian w silniku.
 
 Maszyna: Apple M1 (4 P + 4 E, GPU 8 rdzeni, pasywnie chłodzony), **16 GB**,
 macOS 26.6.2 (25G83). Model: Bielik-Minitron-7B-v3.0-Instruct MLX 4-bit
@@ -13,7 +13,7 @@ macOS 26.6.2 (25G83). Model: Bielik-Minitron-7B-v3.0-Instruct MLX 4-bit
 `.runtime/ane/bielik-minitron-7b-s060-int8/` (80 mlmodelc, multifunction
 T256/T512/T1024, int8 per-channel, share 0,6). Nikt inny nie pracował na
 maszynie; otwarte aplikacje użytkownika nie były zamykane (Claude, Chrome,
-Terminal — łącznie ~30% jednego rdzenia, load average 2,0–2,2 przed startem).
+Terminal - łącznie ~30% jednego rdzenia, load average 2,0–2,2 przed startem).
 `pmset -g therm`: **brak ostrzeżeń** przed, między i po każdym przebiegu.
 
 Protokół: `crates/forge-model/tests/cpu_share_prefill.rs::what_the_three_units_are_worth_in_prefill`,
@@ -59,34 +59,34 @@ rozpiętości.
 
 EKS-A7 (M4) zamknął ANE liczbą z literatury (20–24 ms na predict) i wdrożył
 parę CPU+GPU; na M1 CPU jest warte 0,65 TFLOPS, nie 1,5 (EKS-A9), i para daje
-tu +21–30% przy 512–1024 zamiast +19–22% jak na M4 — ale przy 256 tylko +1–2%.
+tu +21–30% przy 512–1024 zamiast +19–22% jak na M4 - ale przy 256 tylko +1–2%.
 
 ## Co zostało zbudowane
 
-- **`tools/ane-export/ane_export.py`** — z checkpointu MLX wycina ogon wierszy
+- **`tools/ane-export/ane_export.py`** - z checkpointu MLX wycina ogon wierszy
   gate/up (6720 z 11264) i down (2432 z 4096) każdej warstwy, re-kwantyzuje do
   int8 per-channel i pakuje w jeden multifunction `.mlmodelc` na grupę
   (T256/T512/T1024, wagi raz), z `manifest.json` i kontrolą `MLComputePlan`
   (80/80 `linear` na ANE).
 - **`crates/forge-hal/coreml/forge_coreml_shim.m` + `src/coreml.rs`** (cecha
-  `coreml`) — cienki shim nad CoreML: ładowanie `.mlmodelc` z nazwą funkcji,
+  `coreml`) - cienki shim nad CoreML: ładowanie `.mlmodelc` z nazwą funkcji,
   odczyt kształtów, `predict` na buforach wołającego (`initWithDataPointer`
   + `outputBackings`), także z krokiem wiersza; kod 1 sygnalizuje, że CoreML
   jednak skopiował.
-- **`crates/forge-kernels/src/ane_matmul.rs`** — `AneMatmul`: czyta manifest,
+- **`crates/forge-kernels/src/ane_matmul.rs`** - `AneMatmul`: czyta manifest,
   wiąże części grup z `WeightId` wykonawcy (odmawia przy złym kształcie), trzyma
   jeden wątek roboczy z `start`/`join` (role First/Middle/Last/Solo, bo
   gate+up to jeden predict), budżet `MAX_RESIDENT` = 120 funkcji z LRU,
   `FORGE_ANE_SHAPES` i sub-predicty, gdy T funkcji < tokeny kafla; liczniki
   `AneStats`.
-- **`crates/forge-kernels/src/variant.rs`** — trzecia forma
+- **`crates/forge-kernels/src/variant.rs`** - trzecia forma
   `MatrixUnitsSharedWithCpuAndAne` i `RowSplit { gpu, cpu, ane }`: ogon ANE
   odejmowany najpierw, progi CPU liczone na reszcie, poniżej
   `MIN_SPLIT_TOKENS` = 256 ogon zerowany (dekodowanie nigdy nie idzie na ANE).
-- **`crates/forge-kernels/src/msl/scatter.rs`** — kernel `scatter_cols_f16_{f16,f32}`
+- **`crates/forge-kernels/src/msl/scatter.rs`** - kernel `scatter_cols_f16_{f16,f32}`
   przenoszący okno kolumn z ciągłego bufora ANE `[T', width]` do slotu
   projekcji o kroku `rows`, w typie slotu.
-- **`crates/forge-kernels/src/dense_exec.rs`** — `attach_ane` /
+- **`crates/forge-kernels/src/dense_exec.rs`** - `attach_ane` /
   `set_ane_share` / `ane_stats`, `FORGE_ANE_LAYERS` do bisekcji; ogon ANE
   startuje przed GPU, a `join` + scatter siedzi w otwartym buforze poleceń
   przed wszystkim, co slot potem czyta.
@@ -125,7 +125,7 @@ Czasy prefillu (ms, mediana w procesie) z przebiegu 1 dla skali: GPU 2531 /
 GPU+ANE 3405 / 5148 / 8760.
 
 Wobec EKS-A11 (`FORGE_BENCH_REPS=1`, drugi przebieg): 1024 zgadza się
-(179,8 tam, 166,7–181,8 tu), **512 nie** (199,2 tam, 116,6–143,4 tu) — patrz
+(179,8 tam, 166,7–181,8 tu), **512 nie** (199,2 tam, 116,6–143,4 tu) - patrz
 nierozstrzygnięte.
 
 ## Liczniki ANE
@@ -155,7 +155,7 @@ Trzy rzeczy, które widać wprost z liczników:
 - **Predict jest 2–4× wolniejszy niż w izolacji.** Ta sama funkcja T256 w
   harnessie liczyła 4,4 ms (EKS-A10 wiele modeli, 6,4 TFLOPS); tu 6,3–11,8 ms
   = 1,8–3,3 TFLOPS. Przy 1024 tokenach z CPU obok predict trwa 6,3–7,1 ms,
-  bez CPU 9,2–9,4 ms — ten sam kierunek, co „CPU obok pomaga ANE" w EKS-A9 §5,
+  bez CPU 9,2–9,4 ms - ten sam kierunek, co „CPU obok pomaga ANE" w EKS-A9 §5,
   ale różnica jest tu 1,4×, nie 9%. Przy 256 jest odwrotnie (10,6 z CPU, 8,9
   bez). Przyczyna nie została zmierzona.
 
@@ -173,8 +173,8 @@ Trzy rzeczy, które widać wprost z liczników:
 | po bramkach, koniec sesji (maszyna) | 5696 | 2980 |
 
 Ładowanie 80 modeli: 1283 / 1194 / 1054 ms (ciepły cache `aned`, jak w
-EKS-A11). Wired po załadowaniu rośnie o **~4,0 GB** — wagi int8 3,07 GiB plus
-bufory we/wy programów T256 (EKS-A10: ~0,6 GB) — i wraca do bazy po
+EKS-A11). Wired po załadowaniu rośnie o **~4,0 GB** - wagi int8 3,07 GiB plus
+bufory we/wy programów T256 (EKS-A10: ~0,6 GB) - i wraca do bazy po
 zakończeniu procesu. W trakcie ramion z ANE wired sięga 7,2–8,4 GB przy 16 GB
 i wolnych 45–72 MiB.
 
@@ -191,18 +191,18 @@ Wolne po sesji 5,7 GB wobec 3,8 przed.
 
 **Logity** (`the_ane_share_keeps_the_logits`, prompt 512, GPU+CPU+ANE wobec
 samego GPU): pierwszy token **842 / 842**, RMS **0,151%** rozpiętości, max
-|Δ| 0,1738 = **0,62%** rozpiętości 28,2; próg 0,4% RMS — **PASS**. Te same
+|Δ| 0,1738 = **0,62%** rozpiętości 28,2; próg 0,4% RMS - **PASS**. Te same
 liczby co w EKS-A11, co jest spodziewane: ta sama ścieżka, te same wagi.
 
 **Dekodowanie** (`the_ane_share_does_not_reach_decode`, 24 kroki po prompcie
 256, `FORGE_BENCH_REPS=3`): samo GPU **11,0 tok/s**, z trzema ramionami
-włączonymi **11,0 tok/s (−0,0%)**; próg dryfu 10% — **PASS**. Ogon jest
+włączonymi **11,0 tok/s (−0,0%)**; próg dryfu 10% - **PASS**. Ogon jest
 zerowany poniżej `MIN_SPLIT_TOKENS`, dekodowanie nie dotyka ANE.
 
 ## Koszt
 
 - **Druga kopia wag: 3,07 GiB int8 na dysku** (80 `.mlmodelc`, 52,6 + 26,1 MiB
-  na warstwę) i tyle samo w wired po załadowaniu, plus ~0,6 GB buforów T256 —
+  na warstwę) i tyle samo w wired po załadowaniu, plus ~0,6 GB buforów T256 -
   razem +4,0 GB. Wycinek liczony przez ANE nadal siedzi w checkpoincie MLX
   4-bit rezydentnym na GPU (~1,6 GB dla share 0,6), więc te wiersze są w
   pamięci dwa razy; usunięcie duplikatu nie zostało zrobione.
@@ -227,11 +227,11 @@ Z liczników, nie z profilu (tu profilu nie zbierano):
 - **Prefill 1024 z trzema ramionami trwa 5,6–6,1 s, z czego ANE liczy
   2,0–2,3 s (36%) i host czeka na nie 33–101 ms.** Pozostałe ~64% to GPU+CPU na
   swoich wierszach (gate/up 4544 z 11264, down 1664 z 4096), uwaga, normy, k/v
-  — czyli praca, której ANE dziś nie dostaje. ANE ma ~64% wolnego czasu; to
+  - czyli praca, której ANE dziś nie dostaje. ANE ma ~64% wolnego czasu; to
   ten sam wniosek, co w EKS-A11, tylko na trzech przebiegach.
 - **Przy 256 tokenach ramię z ANE jest wolniejsze niż samo GPU o 1,0–1,5 s na
   prefill** (3,6–4,0 s wobec 2,5 s), choć ANE liczy tylko 0,85–0,95 s i czekanie
-  na nie jest ≤ 34 ms. Straty nie ma gdzie przypisać w licznikach ramienia —
+  na nie jest ≤ 34 ms. Straty nie ma gdzie przypisać w licznikach ramienia -
   nie jest w predict ani w `join`. Drobne błędy stron rosną (68 tys. wobec
   16,5 tys. w GPU+CPU), wired w trakcie to 8,0–8,4 GB przy 45–65 MiB wolnego.
   Skąd bierze się ta sekunda, nie zostało zmierzone.
@@ -255,9 +255,9 @@ Z liczników, nie z profilu (tu profilu nie zbierano):
   kolejnością.
 - **Strata przy 256 tokenach** (−36%) nie ma zmierzonej przyczyny (patrz wyżej).
   Zanim ramię wejdzie do produkcji, próg włączenia ANE powinien być osobny od
-  `MIN_SPLIT_TOKENS` i wyżej niż 256 — na tej maszynie zmierzony zysk jest
+  `MIN_SPLIT_TOKENS` i wyżej niż 256 - na tej maszynie zmierzony zysk jest
   dopiero od 1024.
-- **Większy udział ANE** (share > 0,6 albo dołożenie q/k/v/o — `ane_export.py`
+- **Większy udział ANE** (share > 0,6 albo dołożenie q/k/v/o - `ane_export.py`
   już przyjmuje `--groups qkv,o`): ANE stoi 63–79% czasu, a każdy wiersz
   przeniesiony z GPU+CPU skraca ich część. Kosztuje wired (int8: 132 MiB na
   warstwę pełnego FFN), którego przy 16 GB jest mało; sensowniej najpierw
@@ -271,15 +271,15 @@ Z liczników, nie z profilu (tu profilu nie zbierano):
   jednym wątku; narzut CoreML na każdy nie jest tu ukryty.
 - **M4**: cały pomiar jest na M1, gdzie CPU daje 0,65 TFLOPS, a ANE 16-rdzeniowe
   M4 ma inne proporcje do GPU. Liczby z tego dokumentu nie przenoszą się.
-- `powermetrics` (sudo) nadal niezebrane — zajętość ANE jest liczona z czasu
+- `powermetrics` (sudo) nadal niezebrane - zajętość ANE jest liczona z czasu
   predict, nie z licznika sprzętowego.
 
 ## Źródła
 
-- EKS-A7 — `docs/pomiary/eks-a7-cpu-gpu-wspolbieznie-m4.md` (para CPU+GPU, protokół przeplatany)
-- EKS-A9 — `docs/pomiary/eks-a9-ane-wspolbieznie-m1.md` (narzut predict, TFLOPS ANE, współbieżność)
-- EKS-A10 faza 0 — `docs/pomiary/eks-a10-faza0-ane-m1.md` (kodowania, multifunction, strided output)
-- EKS-A10 wiele modeli — `docs/pomiary/eks-a10-wiele-modeli-ane-m1.md` (wired, thrashing)
-- EKS-A11 — `docs/pomiary/eks-a11-ane-t256-cache-m1.md` (cache `aned`, T256)
+- EKS-A7 - `docs/pomiary/eks-a7-cpu-gpu-wspolbieznie-m4.md` (para CPU+GPU, protokół przeplatany)
+- EKS-A9 - `docs/pomiary/eks-a9-ane-wspolbieznie-m1.md` (narzut predict, TFLOPS ANE, współbieżność)
+- EKS-A10 faza 0 - `docs/pomiary/eks-a10-faza0-ane-m1.md` (kodowania, multifunction, strided output)
+- EKS-A10 wiele modeli - `docs/pomiary/eks-a10-wiele-modeli-ane-m1.md` (wired, thrashing)
+- EKS-A11 - `docs/pomiary/eks-a11-ane-t256-cache-m1.md` (cache `aned`, T256)
 - `tools/ane-export/README.md` (kodowanie, koszty, weryfikacja na prawdziwych wagach)
 - test: `crates/forge-model/tests/cpu_share_prefill.rs`

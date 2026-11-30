@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/onvif_media.rs — ONVIF Media service SOAP
+// File: services/camera_ingest/onvif_media.rs - ONVIF Media service SOAP
 // client (F1c P6: GetProfiles + GetStreamUri).
 // =============================================================================
 //
@@ -102,7 +102,7 @@ pub enum StreamProtocol {
 
 impl StreamProtocol {
     fn transport_protocol_str(self) -> &'static str {
-        // ONVIF Streaming spec — Transport/Protocol child of StreamSetup.
+        // ONVIF Streaming spec - Transport/Protocol child of StreamSetup.
         match self {
             Self::Udp => "UDP",
             Self::Tcp => "RTSP",
@@ -136,7 +136,7 @@ pub enum OnvifError {
 /// Calls `GetProfiles` on the Media service and returns the list of profiles
 /// the camera advertises. The list is in the order the device returned it
 /// (ONVIF puts the "main" profile first by convention on every device we
-/// have seen, but the spec does not mandate it — callers that need a
+/// have seen, but the spec does not mandate it - callers that need a
 /// specific resolution must filter on `resolution`).
 pub async fn get_profiles(
     device_service_url: &str,
@@ -215,7 +215,7 @@ pub async fn derive_rtsp_uri(
     };
     // ONVIF Media v1 uses the same endpoint for device + media service in
     // most deployments; cameras that split them advertise the alternate URL
-    // through GetCapabilities. F1c P6 keeps the call on the same endpoint —
+    // through GetCapabilities. F1c P6 keeps the call on the same endpoint -
     // operators who own a split-deployment camera can pass the dedicated
     // media URL through `device_service_url`.
     get_stream_uri(
@@ -230,13 +230,13 @@ pub async fn derive_rtsp_uri(
 
 /// Calls Media2 `GetMetadataConfigurations` and returns the device-advertised
 /// metadata configurations. An empty `Ok(vec![])` is a successful answer that
-/// means "the device exposes no analytics" — the wizard treats this as a
+/// means "the device exposes no analytics" - the wizard treats this as a
 /// signal to store `metadata_supported = 0` on the camera row.
 ///
 /// `media2_service_url` is the URL the device returned for the Media2
 /// capability (via `GetServices`). On many cameras this is identical to the
 /// Media v1 service URL, but the SOAP body uses the `tr2:` namespace either
-/// way — the device dispatches by SOAP body element name, not URL path.
+/// way - the device dispatches by SOAP body element name, not URL path.
 pub async fn get_metadata_configurations(
     media2_service_url: &str,
     creds: &OnvifCredentials,
@@ -336,7 +336,7 @@ async fn send_soap(
         // ONVIF auth failures surface as `ter:NotAuthorized` /
         // `ter:SenderNotAuthorized` / `wsse:FailedAuthentication`. The
         // Subcode value usually carries the machine-readable code while
-        // `<Reason><Text>` carries a free-form string — check the whole
+        // `<Reason><Text>` carries a free-form string - check the whole
         // body for the canonical tokens so a vendor that puts the code
         // only in Subcode (and a generic phrase in Reason) still maps
         // to AuthFailed.
@@ -443,7 +443,7 @@ pub(crate) fn compute_password_digest(nonce: &[u8], created: &[u8], password: &[
 /// Escape the five XML predefined entities. ONVIF usernames / profile tokens
 /// are operator-controlled but flow into our SOAP envelope verbatim, so an
 /// unescaped `<` could close the `<Username>` element early. Keep the set
-/// minimal — additional chars (e.g. non-ASCII) are valid in XML 1.0.
+/// minimal - additional chars (e.g. non-ASCII) are valid in XML 1.0.
 fn xml_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -518,7 +518,7 @@ fn parse_get_stream_uri_response(xml: &str) -> Result<String, OnvifError> {
 /// An empty `<GetMetadataConfigurationsResponse/>` envelope (device honours
 /// the call but has nothing to advertise) returns `Ok(vec![])`. A body with
 /// no `GetMetadataConfigurationsResponse` element at all returns
-/// `MalformedResponse` — same discrimination as `parse_get_profiles_response`.
+/// `MalformedResponse` - same discrimination as `parse_get_profiles_response`.
 fn parse_get_metadata_configurations_response(
     xml: &str,
 ) -> Result<Vec<MetadataConfiguration>, OnvifError> {
@@ -529,7 +529,7 @@ fn parse_get_metadata_configurations_response(
         let name = extract_xml_text(block, "Name").unwrap_or_default();
         // The analytics engine binding may surface either as a direct
         // `AnalyticsEngineConfigurationToken` element or as an attribute on
-        // `AnalyticsEngineConfiguration` — match the text form first and
+        // `AnalyticsEngineConfiguration` - match the text form first and
         // fall back to the open-tag `token` attribute on the engine config.
         let analytics_engine_token = extract_xml_text(block, "AnalyticsEngineConfigurationToken")
             .or_else(|| extract_analytics_engine_token(block));
@@ -654,7 +654,7 @@ fn find_profiles_block(xml: &str, start: usize) -> Option<(String, usize, usize)
 fn extract_resolution(block: &str) -> Option<(u32, u32)> {
     // Resolution lives under VideoEncoderConfiguration > Resolution >
     // {Width, Height}. The flat extractor returns the first `Width` /
-    // `Height` it finds — in practice this is always the encoder
+    // `Height` it finds - in practice this is always the encoder
     // resolution because no other element with those local names appears
     // in a profile.
     let w = extract_xml_text(block, "Width")?
@@ -672,7 +672,7 @@ fn extract_resolution(block: &str) -> Option<(u32, u32)> {
 }
 
 fn contains_tag(xml: &str, tag: &str) -> bool {
-    // Cheap "tag exists somewhere" check — used to disambiguate empty-list
+    // Cheap "tag exists somewhere" check - used to disambiguate empty-list
     // vs malformed body. Matches `<ns:Tag` and `<Tag` (open or self-close).
     let needle_open = format!("<{tag}");
     if xml.contains(&needle_open) {
@@ -716,7 +716,7 @@ fn parse_soap_fault(body: &str) -> Option<String> {
         }
     }
     // Last resort: the Subcode/Value element carries the ONVIF error code
-    // (e.g. `ter:NotAuthorized`) — useful for the AuthFailed branch.
+    // (e.g. `ter:NotAuthorized`) - useful for the AuthFailed branch.
     if let Some(text) = extract_xml_text(body, "Value") {
         if !text.is_empty() {
             return Some(text);
@@ -811,14 +811,14 @@ mod tests {
     use super::*;
 
     // -------------------------------------------------------------------------
-    // Password digest — known vector
+    // Password digest - known vector
     // -------------------------------------------------------------------------
 
     #[test]
     fn password_digest_matches_ws_security_formula() {
         // WS-Security UsernameToken Profile 1.1 defines the digest as
         //   PasswordDigest = Base64( SHA-1( Nonce || Created || Password ) )
-        // — same byte order, no separators. We verify the formula end-to-end
+        // - same byte order, no separators. We verify the formula end-to-end
         // by recomputing SHA-1 with the `sha1` crate directly and comparing
         // to our `compute_password_digest` output for a fixed set of inputs.
         // Any drift in field ordering, hash algorithm, or accidental
@@ -834,7 +834,7 @@ mod tests {
         h.update(password);
         let reference = h.finalize();
         assert_eq!(ours.as_slice(), reference.as_slice());
-        // Also verify the digest length is the standard 20 bytes — catches
+        // Also verify the digest length is the standard 20 bytes - catches
         // an accidental truncation/extension regression.
         assert_eq!(ours.len(), 20);
     }
@@ -842,7 +842,7 @@ mod tests {
     #[test]
     fn password_digest_changes_with_each_field() {
         // Changing any one of the three concatenated inputs must change
-        // the digest — regression guard against a bug that hashes only
+        // the digest - regression guard against a bug that hashes only
         // the password (or drops the nonce / created).
         let n1 = b"\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10";
         let n2 = b"\x10\x0f\x0e\x0d\x0c\x0b\x0a\x09\x08\x07\x06\x05\x04\x03\x02\x01";
@@ -871,7 +871,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------------
-    // XML escaping — security
+    // XML escaping - security
     // -------------------------------------------------------------------------
 
     #[test]
@@ -881,7 +881,7 @@ mod tests {
             password: "ok".into(),
         };
         let env = build_envelope(&creds, "<trt:GetProfiles/>");
-        // The raw injection must not appear verbatim — every metachar
+        // The raw injection must not appear verbatim - every metachar
         // must be replaced by its entity.
         assert!(!env.contains("<evil"));
         assert!(env.contains("&lt;evil&amp;&quot;name&apos;&gt;"));
@@ -889,7 +889,7 @@ mod tests {
 
     #[test]
     fn profile_token_with_metachars_escaped_in_get_stream_uri_body() {
-        // We do not call the network here — we only check that the body
+        // We do not call the network here - we only check that the body
         // we would have sent escapes the token. Build the inner body
         // manually and assert.
         let token = r#"a"b<c"#;
@@ -1103,7 +1103,7 @@ mod tests {
     #[test]
     fn get_metadata_configurations_empty_list_means_no_profile_m() {
         // Device acknowledges the call but exposes zero metadata configs.
-        // Caller treats this as "no analytics" — must not return an error.
+        // Caller treats this as "no analytics" - must not return an error.
         let xml = r#"<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
               xmlns:tr2="http://www.onvif.org/ver20/media/wsdl">
             <env:Body><tr2:GetMetadataConfigurationsResponse/></env:Body></env:Envelope>"#;

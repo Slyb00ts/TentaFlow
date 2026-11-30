@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: PaddleOcrBridge.swift
-// Opis: Most cdecl do PaddleOCR-VL (vendored w PaddleOCR/) — parsing dokumentow
+// Opis: Most cdecl do PaddleOCR-VL (vendored w PaddleOCR/) - parsing dokumentow
 //       na MLX: OCR + struktura tabel + wzory + wykresy. Zadanie wybiera tryb
 //       (ocr/table/formula/chart). Cdecl `MLXPaddleOCR_*` jest niezalezny od
-//       LLM/Embed w MLXBridge — wlasny singleton pipeline'u. Rust laduje go przez
+//       LLM/Embed w MLXBridge - wlasny singleton pipeline'u. Rust laduje go przez
 //       libloading z libMLXBridge.dylib (jak MLXAppleOCR / MLXBridge_embed).
 // =============================================================================
 
@@ -12,14 +12,14 @@ import Foundation
 
 /// Singleton trzymajacy zaladowany pipeline PaddleOCR-VL. Dostep z watkow FFI
 /// Rusta serializowany przez DispatchSemaphore w `load` (sam `recognize` jest
-/// synchroniczny i liczony na watku wolajacym — Rust woła go w spawn_blocking).
+/// synchroniczny i liczony na watku wolajacym - Rust woła go w spawn_blocking).
 public final class PaddleOcrBridgeEngine: @unchecked Sendable {
     public static let shared = PaddleOcrBridgeEngine()
 
     private var pipeline: PaddleOCRVLPipeline?
 
     private init() {
-        // Odbuforuj stdout — printy [PaddleOCR] z dylibu (non-TTY) inaczej
+        // Odbuforuj stdout - printy [PaddleOCR] z dylibu (non-TTY) inaczej
         // siedza w buforze i nie pojawiaja sie w logu serwera az do flushu.
         setvbuf(stdout, nil, _IONBF, 0)
     }
@@ -49,7 +49,7 @@ public final class PaddleOcrBridgeEngine: @unchecked Sendable {
             semaphore.signal()
         }
         if semaphore.wait(timeout: .now() + .seconds(Self.loadTimeoutSec)) == .timedOut {
-            print("[PaddleOCR] TIMEOUT ladowania (>\(Self.loadTimeoutSec)s) — przerywam"); fflush(stdout)
+            print("[PaddleOCR] TIMEOUT ladowania (>\(Self.loadTimeoutSec)s) - przerywam"); fflush(stdout)
             return false
         }
         return success
@@ -76,7 +76,7 @@ public final class PaddleOcrBridgeEngine: @unchecked Sendable {
 }
 
 // =============================================================================
-// C-ABI exports — Rust uzywa ich przez libloading (inference-mlx-ocr).
+// C-ABI exports - Rust uzywa ich przez libloading (inference-mlx-ocr).
 // =============================================================================
 
 @_cdecl("MLXPaddleOCR_load")
@@ -91,7 +91,7 @@ public func MLXPaddleOCR_unload() {
 }
 
 /// Rozpoznaje obraz. `task` = "ocr"|"table"|"formula"|"chart". Zwraca C string
-/// (malloc — Rust zwalnia przez libc free) albo NULL przy bledzie.
+/// (malloc - Rust zwalnia przez libc free) albo NULL przy bledzie.
 @_cdecl("MLXPaddleOCR_recognize")
 public func MLXPaddleOCR_recognize(
     imageBytes: UnsafePointer<UInt8>?,
@@ -104,6 +104,6 @@ public func MLXPaddleOCR_recognize(
     guard let text = PaddleOcrBridgeEngine.shared.recognize(imageData: data, task: taskStr) else {
         return nil
     }
-    // strdup() alokuje przez malloc — Rust zwolni przez libc free().
+    // strdup() alokuje przez malloc - Rust zwolni przez libc free().
     return strdup(text)
 }

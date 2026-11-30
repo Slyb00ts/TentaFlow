@@ -72,7 +72,7 @@ test('"Co się stanie" names the consumer, the count, the partition and what wai
   ]);
   const all = moveImpact({ group: 'aplikacja-lekarza', place, target: place.highWatermark, paused: true, replicated: false }).map(norm);
   assert.equal(all[0], 'odbiorca aplikacja-lekarza pominie 3 021 zaległych wiadomości z partycji 0 i zacznie od nowych.');
-  assert.match(all[1], /wstrzymany — zacznie od nowego miejsca po wznowieniu/);
+  assert.match(all[1], /wstrzymany - zacznie od nowego miejsca po wznowieniu/);
   const pausedCopies = moveImpact({ group: 'g', place, target: 72_114_191, paused: true, replicated: true }).map(norm);
   assert.ok(pausedCopies.some((l) => /jeśli prowadzenie przejdzie na inny node, odbiorca znów zacznie czytać/.test(l)), 'a pause kept by one node says so when the topic has copies');
   const copies = moveImpact({ group: 'g', place, target: 72_114_191, paused: false, replicated: true }).map(norm);

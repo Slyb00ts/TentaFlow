@@ -1,12 +1,12 @@
 // =============================================================================
-// File: services/frame_proxy/server.rs — incoming frame proxy request handler.
+// File: services/frame_proxy/server.rs - incoming frame proxy request handler.
 // =============================================================================
 //
 // Runs on the node that owns the frame. Looks the `raw_ref` up in the local
 // frame_storage LRU, builds the matching FrameProxyResponsePayload (Found /
 // NotFound / Unavailable), and pushes it back over the trust-paired mesh
 // stream to the requester. The lookup uses `remove()` so a successful
-// cross-node fetch enforces the same one-shot semantics as a local pickup —
+// cross-node fetch enforces the same one-shot semantics as a local pickup -
 // the frame cannot be served twice, whether the second consumer is local or
 // remote.
 
@@ -48,7 +48,7 @@ fn found(raw_ref: String, request_id: String, frame: StoredFrame) -> FrameProxyR
 /// of the network path so it can be tested without spinning up an iroh endpoint.
 ///
 /// The request form is selected by `camera_id`:
-/// - by-ref (`camera_id` None/empty) uses `remove()` — one-shot semantics
+/// - by-ref (`camera_id` None/empty) uses `remove()` - one-shot semantics
 ///   matching a local pickup, so a frame served cross-node cannot be served
 ///   twice.
 /// - latest-for-camera (`camera_id` Some & non-empty) is a NON-consuming read
@@ -59,7 +59,7 @@ fn found(raw_ref: String, request_id: String, frame: StoredFrame) -> FrameProxyR
 /// advertises for its OWN robots. The latest-for-camera path is confined to that
 /// set: the owner only serves a camera id that belongs to one of its advertised
 /// robot cameras, never an arbitrary local (non-robot) camera. The by-ref path
-/// is unaffected — it is gated by the signed `frame_url` the requester holds.
+/// is unaffected - it is gated by the signed `frame_url` the requester holds.
 pub(crate) fn build_response(
     storage: &FrameStorage,
     payload: &FrameProxyRequestPayload,
@@ -70,7 +70,7 @@ pub(crate) fn build_response(
         Some(camera_id) => {
             // Owner-side over-exposure guard: refuse any camera id that is not one
             // of THIS node's advertised robot cameras, so the id-based path can
-            // never reach an arbitrary local camera. Fail closed as NotFound — the
+            // never reach an arbitrary local camera. Fail closed as NotFound - the
             // requester cannot distinguish "not a robot camera" from "no frame",
             // which is intentional (no enumeration of local cameras).
             if !advertised_robot_cameras.contains(camera_id) {
@@ -103,7 +103,7 @@ pub(crate) fn build_response(
     }
 }
 
-/// The camera ids this node currently advertises for its OWN robots — the
+/// The camera ids this node currently advertises for its OWN robots - the
 /// allowlist the latest-for-camera path is confined to. Read from the local
 /// entries of the global robot registry (populated by `refresh_local_advertisement`).
 fn local_advertised_robot_cameras(local_node_id: &str) -> std::collections::HashSet<String> {
@@ -115,7 +115,7 @@ fn local_advertised_robot_cameras(local_node_id: &str) -> std::collections::Hash
         .collect()
 }
 
-/// Full request handler — used by the mesh event loop. Looks up the frame
+/// Full request handler - used by the mesh event loop. Looks up the frame
 /// in the process-wide `frame_storage()` singleton, builds the payload,
 /// encodes with CBOR, and pushes the response back to `from_node_id`. Any
 /// encode or send failure is logged and dropped (the requester's timeout
@@ -267,7 +267,7 @@ mod tests {
             }
             other => panic!("expected Found, got {:?}", other),
         }
-        // The live tile polls repeatedly — the frame must survive the fetch.
+        // The live tile polls repeatedly - the frame must survive the fetch.
         assert!(
             storage.get(&r).is_some(),
             "LatestForCamera must NOT consume the entry"

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: c01-model.html — FT vision/audio/obraz, Krok 1: Model bazowy (modalność) ===== -->
+<!-- ===== Plik: c01-model.html - FT vision/audio/obraz, Krok 1: Model bazowy (modalność) ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Whisper PL · Model bazowy</title>
+<title>TentaFlow - ML Studio · Whisper PL · Model bazowy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -64,7 +64,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Whisper PL · Krok 1: Model bazowy (modalność)</h1>
+  <h1>ML Studio - Whisper PL · Krok 1: Model bazowy (modalność)</h1>
   <p class="lead">
     Typ projektu <strong>„Fine-tuning vision/audio/obraz"</strong> obsługuje trzy modalności wybierane segmentem na górze:
     <strong>Audio</strong> (Whisper, mowa→tekst), <strong>Vision</strong> (backbone do klasyfikacji/embeddingu) i
@@ -83,7 +83,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-info"/></svg>Pochodzenie metryki</h3>
-      <p>„Bazowy WER PL: 7.2%" to referencja z karty modelu — punkt odniesienia dla dotrenowanego Whispera.</p>
+      <p>„Bazowy WER PL: 7.2%" to referencja z karty modelu - punkt odniesienia dla dotrenowanego Whispera.</p>
     </div>
   </div>
 </div>
@@ -91,7 +91,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">C1</span>
-    <h2>FT modalność — Krok 1: Model bazowy (Audio / Whisper, aktywny)</h2>
+    <h2>FT modalność - Krok 1: Model bazowy (Audio / Whisper, aktywny)</h2>
     <div class="desc">Segmented modalności · model-card ASR z Biblioteki · panel szczegółów Whisper.</div>
   </div>
 
@@ -144,7 +144,7 @@
         <div class="section-card">
           <!-- Stepper 5 kroków: krok 1 aktywny -->
           <div class="stepper">
-            <div class="step active"><div class="num">1</div><div class="s-meta"><div class="s-label">Model</div><div class="s-desc">Krok 1 — aktywny</div></div></div>
+            <div class="step active"><div class="num">1</div><div class="s-meta"><div class="s-label">Model</div><div class="s-desc">Krok 1 - aktywny</div></div></div>
             <div class="s-line"></div>
             <div class="step"><div class="num">2</div><div class="s-meta"><div class="s-label">Dane</div><div class="s-desc">Krok 2</div></div></div>
             <div class="s-line"></div>
@@ -155,9 +155,9 @@
             <div class="step"><div class="num">5</div><div class="s-meta"><div class="s-label">Eksport</div><div class="s-desc">Krok 5</div></div></div>
           </div>
 
-          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 — Modalność i model bazowy</h3>
+          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 - Modalność i model bazowy</h3>
           <p class="section-sub">
-            Najpierw modalność — to ona ustala dostępne modele, format danych i metrykę jakości. Dla projektu „Whisper PL"
+            Najpierw modalność - to ona ustala dostępne modele, format danych i metrykę jakości. Dla projektu „Whisper PL"
             wybrana jest <strong>Audio</strong>.
           </p>
 
@@ -177,14 +177,14 @@
 
           <!-- AUDIO: karty modeli ASR z Biblioteki -->
           <div class="modality-block" style="margin-top:0;">
-            <div class="modality-head"><svg class="icon icon-sm"><use href="#i-mic"/></svg>Modele audio (capability: ASR) — z Biblioteki zasobów</div>
+            <div class="modality-head"><svg class="icon icon-sm"><use href="#i-mic"/></svg>Modele audio (capability: ASR) - z Biblioteki zasobów</div>
             <div class="grid-2" style="gap:14px;">
               <div class="model-card base-card selected">
                 <div class="mc-head">
                   <div class="mc-ico"><svg><use href="#i-mic"/></svg></div>
                   <div>
                     <div class="mc-name">Whisper-large-v3</div>
-                    <div class="mc-sub">Najwyższa jakość ASR — bazowy WER PL 7.2%</div>
+                    <div class="mc-sub">Najwyższa jakość ASR - bazowy WER PL 7.2%</div>
                   </div>
                   <span class="chip success ml-auto"><svg class="icon"><use href="#i-check"/></svg>Wybrany</span>
                 </div>
@@ -204,7 +204,7 @@
                   <div class="mc-ico"><svg><use href="#i-mic"/></svg></div>
                   <div>
                     <div class="mc-name">Whisper-medium</div>
-                    <div class="mc-sub">Lżejszy — niższa VRAM, szybszy trening, nieco wyższy WER</div>
+                    <div class="mc-sub">Lżejszy - niższa VRAM, szybszy trening, nieco wyższy WER</div>
                   </div>
                 </div>
                 <div class="bc-spec">
@@ -241,9 +241,9 @@
             </div>
           </div>
 
-          <!-- VISION: zwinięte/nieaktywne karty — pokazują że modalność zmienia listę -->
+          <!-- VISION: zwinięte/nieaktywne karty - pokazują że modalność zmienia listę -->
           <div class="section-card modality-block off" style="background:var(--bg-input);margin-bottom:0;">
-            <div class="modality-head"><svg class="icon icon-sm"><use href="#i-eye"/></svg>Gdyby modalność = Vision — backbony klasyfikacji/embeddingu (nieaktywne)</div>
+            <div class="modality-head"><svg class="icon icon-sm"><use href="#i-eye"/></svg>Gdyby modalność = Vision - backbony klasyfikacji/embeddingu (nieaktywne)</div>
             <p class="section-sub">Inna lista, inny format danych (obrazy + etykiety), inna metryka (top-1 accuracy / mAP).</p>
             <div class="grid-3">
               <div class="model-pick"><div><div class="m-name">DINOv2</div><div class="m-meta">embedding backbone · ViT-L</div></div></div>
@@ -254,7 +254,7 @@
 
           <!-- OBRAZ: zwinięte/nieaktywne karty -->
           <div class="section-card modality-block off" style="background:var(--bg-input);margin-bottom:0;margin-top:12px;">
-            <div class="modality-head"><svg class="icon icon-sm"><use href="#i-image"/></svg>Gdyby modalność = Obraz (generacja) — diffusers (nieaktywne)</div>
+            <div class="modality-head"><svg class="icon icon-sm"><use href="#i-image"/></svg>Gdyby modalność = Obraz (generacja) - diffusers (nieaktywne)</div>
             <p class="section-sub">Dane = obrazy + prompty; metoda LoRA/DPO na preferencjach obrazów; brak WER/accuracy.</p>
             <div class="grid-2">
               <div class="model-pick"><div><div class="m-name">FLUX.1-dev</div><div class="m-meta">diffusers · generacja obrazu</div></div></div>
@@ -264,20 +264,20 @@
 
           <!-- Panel szczegółów wybranego modelu -->
           <div class="section-card mt-md" style="background:var(--bg-input);margin-bottom:0;">
-            <h3><svg class="icon"><use href="#i-info"/></svg>Szczegóły wybranego modelu — Whisper-large-v3</h3>
+            <h3><svg class="icon"><use href="#i-info"/></svg>Szczegóły wybranego modelu - Whisper-large-v3</h3>
             <div class="grid-ml-2-1">
               <div>
                 <div class="summary-line"><span class="sl-k">Parametry</span><span class="sl-v">1.5 B</span></div>
                 <div class="summary-line"><span class="sl-k">Obsługiwane języki</span><span class="sl-v">99 (w tym polski)</span></div>
                 <div class="summary-line"><span class="sl-k">Licencja</span><span class="sl-v">MIT (komercyjne OK)</span></div>
                 <div class="summary-line"><span class="sl-k">Pochodzenie</span><span class="sl-v">dostępny w serwisie (Biblioteka zasobów)</span></div>
-                <div class="summary-line"><span class="sl-k">Capability</span><span class="sl-v">ASR — mowa→tekst ✓</span></div>
+                <div class="summary-line"><span class="sl-k">Capability</span><span class="sl-v">ASR - mowa→tekst ✓</span></div>
               </div>
               <div class="flex col gap-md">
                 <div class="stat-card">
                   <div class="sc-lbl">Bazowy WER PL (bez FT)</div>
                   <div class="sc-val">7.2%</div>
-                  <div class="sc-foot">referencja z karty modelu — punkt odniesienia dla dotrenowanego Whispera (im niżej, tym lepiej)</div>
+                  <div class="sc-foot">referencja z karty modelu - punkt odniesienia dla dotrenowanego Whispera (im niżej, tym lepiej)</div>
                 </div>
               </div>
             </div>

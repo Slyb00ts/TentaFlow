@@ -47,7 +47,7 @@ test('a halted consumer shows why it stopped and how to resume, and a long node 
     const info = busConsumerText({
       state: 'halted', detail: 'No such key: nie', nodeId: 'fb2b1369c424e67e9c8063331cb7cb319c88b097e8d4f18a2275df7ef2996217',
     });
-    assert.equal(info.reason, 'No such key: nie — T:flows_config.consumer_halted_hint');
+    assert.equal(info.reason, 'No such key: nie - T:flows_config.consumer_halted_hint');
     assert.match(info.detail, /T:flows_config\.consumer_on_node:fb2b1369$/);
     assert.ok(!info.detail.includes('fb2b1369c4'), 'the full node id must not reach the text');
   } finally {

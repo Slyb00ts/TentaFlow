@@ -1,6 +1,6 @@
 # Vision
 
-Analiza obrazow — OCR, detekcja obiektow, captioning, multimodal vision.
+Analiza obrazow - OCR, detekcja obiektow, captioning, multimodal vision.
 
 ## Status: PUSTE
 
@@ -9,10 +9,10 @@ pusta sekcja z napisem "Wkrotce".
 
 ## Struktura
 
-- `_services/*.toml` — manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
-- `docker/<engine>/` — kontenery Docker (do dodania)
-- `native/<engine>/` — natywne binarki (do dodania)
-- `python/<engine>/` — bundle Python (do dodania)
+- `_services/*.toml` - manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
+- `docker/<engine>/` - kontenery Docker (do dodania)
+- `native/<engine>/` - natywne binarki (do dodania)
+- `python/<engine>/` - bundle Python (do dodania)
 
 ## Jak dodac pierwszy silnik
 
@@ -23,12 +23,12 @@ pusta sekcja z napisem "Wkrotce".
 
 ## Kandydaci do dodania (przyszle)
 
-- PaddleOCR — szybki OCR multilingual
-- Tesseract — klasyczny OCR open-source
-- Surya — nowoczesny OCR z layout analysis
-- EasyOCR — OCR z prostym API w Pythonie
-- Florence-2 — Microsoft vision-language model
-- GroundingDINO — open-vocabulary object detection
-- YOLOv11 — najnowsza generacja YOLO
-- Qwen2.5-VL — multimodal LLM z vision
-- LLaVA-NeXT — open-source VLM
+- PaddleOCR - szybki OCR multilingual
+- Tesseract - klasyczny OCR open-source
+- Surya - nowoczesny OCR z layout analysis
+- EasyOCR - OCR z prostym API w Pythonie
+- Florence-2 - Microsoft vision-language model
+- GroundingDINO - open-vocabulary object detection
+- YOLOv11 - najnowsza generacja YOLO
+- Qwen2.5-VL - multimodal LLM z vision
+- LLaVA-NeXT - open-source VLM

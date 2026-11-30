@@ -1,4 +1,4 @@
-# ===== File: norm.mojo — RMSNorm kernels (row-per-block, f32 accumulation) =====
+# ===== File: norm.mojo - RMSNorm kernels (row-per-block, f32 accumulation) =====
 # One thread block per row: LLM hidden sizes (1k-16k) keep a 256-thread block
 # busy via grid-stride columns, and the two-level warp/shared reduction avoids
 # atomics. Accumulation is always f32 regardless of storage dtype so the
@@ -27,7 +27,7 @@ def rmsnorm_f16(
     not bandwidth: one block on one multiprocessor, and the only parallelism
     left is how many loads a thread keeps in flight. Both passes therefore
     issue NORM_UNROLL grid-strided accesses before consuming any of them, the
-    same way `rmsnorm_residual_f16` does — the scalar loop below still finishes
+    same way `rmsnorm_residual_f16` does - the scalar loop below still finishes
     a row whose width is not a multiple of the unroll.
 
     The stride stays `block_dim.x`, so every thread visits the same columns in
@@ -233,7 +233,7 @@ def rmsnorm_delta_residual_f16(
     mnozy caly strumien przez skalar warstwy. Rozbite na osobne kernele daja trzy
     uruchomienia na blok, czyli szesc na warstwe i 144 na token przy 48
     warstwach. Profiler pokazal, ze pojedynczy rmsnorm nad 3840 wartosciami
-    zajmuje 3,98 us, choc czyta 7,7 kB — to sam koszt uruchomienia. Tutaj jest to
+    zajmuje 3,98 us, choc czyta 7,7 kB - to sam koszt uruchomienia. Tutaj jest to
     jeden przebieg:
 
         d = rmsnorm(delta) * delta_weight
@@ -249,7 +249,7 @@ def rmsnorm_delta_residual_f16(
     base = row * n_cols
     stride = Int(block_dim.x)
 
-    # Kazdy przebieg wystawia NORM_UNROLL dostepow przed konsumpcja — przy 3840
+    # Kazdy przebieg wystawia NORM_UNROLL dostepow przed konsumpcja - przy 3840
     # kolumnach i 256 watkach pojedynczy dostep na obieg zostawia kernel na
     # latencji, a nie na pasmie (to samo rozwiazanie ma `rmsnorm_residual_f16`).
 
@@ -333,7 +333,7 @@ def _rmsnorm_fp8_emit(
     per-token f32 scale in the layout `gemm_fp8_mod` consumes (codes [T,K]
     row-major, scale [T]). Numerics match the standalone rmsnorm_f16 →
     quantize_act_fp8 pair bit-for-bit (same f16 round point, same absmax/448
-    scale), so PPL is unchanged — only WHERE the quant runs moves."""
+    scale), so PPL is unchanged - only WHERE the quant runs moves."""
     var amax_local: Float32 = 0.0
     var i = Int(thread_idx.x)
     while i < n_cols:

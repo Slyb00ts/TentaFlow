@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/compress.rs — lz4 frame compression (UFP/2 §8)
+// File: protocol/frame/compress.rs - lz4 frame compression (UFP/2 §8)
 // Purpose: compress and decompress envelope bodies using the lz4 FRAME format
 // (RFC-style header + blocks + content checksum), not raw lz4 blocks. The
 // frame format is self-describing so any UFP/2 port (Rust, Zig, Go, C#,
@@ -7,7 +7,7 @@
 //
 // Threshold: senders SHOULD only set IS_COMPRESSED when body > 4096 bytes
 // (helper `should_compress`). Receivers ALWAYS honour IS_COMPRESSED if set,
-// regardless of size — a malicious sender setting IS_COMPRESSED on a tiny
+// regardless of size - a malicious sender setting IS_COMPRESSED on a tiny
 // payload is decoded by lz4_flex and either succeeds or fails cleanly.
 //
 // CRIME/BREACH side channel (§8.1) is a per-channel policy concern enforced
@@ -34,7 +34,7 @@ pub const DEFAULT_MAX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 
 /// Return `true` when a sender SHOULD set `IS_COMPRESSED` and run
 /// `compress_body` on a body of the given length. The §8 threshold is a
-/// guideline, not a hard rule — callers MAY force compression below the
+/// guideline, not a hard rule - callers MAY force compression below the
 /// threshold for testing or override it for specific channels.
 pub fn should_compress(body_len: usize) -> bool {
     body_len > COMPRESSION_THRESHOLD_BYTES
@@ -65,7 +65,7 @@ pub fn compress_body(plaintext: &[u8]) -> Result<Vec<u8>, FrameError> {
 }
 
 /// lz4-frame-decompress a body. Returns the recovered plaintext bytes.
-/// Caps decompressed output at `DEFAULT_MAX_DECOMPRESSED_BYTES` (64 MB) —
+/// Caps decompressed output at `DEFAULT_MAX_DECOMPRESSED_BYTES` (64 MB) -
 /// callers who need a different cap MUST use `decompress_body_with_limit`.
 pub fn decompress_body(compressed: &[u8]) -> Result<Vec<u8>, FrameError> {
     decompress_body_with_limit(compressed, DEFAULT_MAX_DECOMPRESSED_BYTES)

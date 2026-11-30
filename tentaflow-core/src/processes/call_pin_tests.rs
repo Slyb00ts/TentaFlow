@@ -1,4 +1,4 @@
-// ============ File: call_pin_tests.rs — real publication pins and legacy CallActivity migration proofs ============
+// ============ File: call_pin_tests.rs - real publication pins and legacy CallActivity migration proofs ============
 
 use super::{model, repository, runtime::test_support};
 use rusqlite::{params, types::Value, Connection};

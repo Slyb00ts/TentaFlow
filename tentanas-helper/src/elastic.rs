@@ -1,10 +1,10 @@
 // =============================================================================
-// File: tentanas-helper/src/elastic.rs — Elastic Array (plan-02 §5.3): the
+// File: tentanas-helper/src/elastic.rs - Elastic Array (plan-02 §5.3): the
 // desired state of ONE mergerfs + SnapRAID array and the ordered list of
 // privileged operations that makes the node serve it.
 //
 // The same deal `block.rs` makes, for the same reasons: the plan is DATA, it
-// is rendered by one function, and both sides render it — core to show it
+// is rendered by one function, and both sides render it - core to show it
 // before anything happens and to put it in the job log, the wrapper to carry
 // it out. One renderer, so the preview and the action cannot disagree.
 //
@@ -13,8 +13,8 @@
 //   /mnt/<array>                      ONE mergerfs union, the only path a
 //                                     share, a folder or a client ever names
 //   /mnt/tentanas-branches/<array>/
-//       cache/<disk>                  branch — new files are created HERE
-//       data/<disk>                   branch — where the mover puts them
+//       cache/<disk>                  branch - new files are created HERE
+//       data/<disk>                   branch - where the mover puts them
 //       parity/<n>                    NOT a branch: it holds the parity FILE
 //
 // The cache is a BRANCH OF THE UNION, never a mount of its own. That is what
@@ -25,9 +25,9 @@
 // and every SMB/NFS share on it would break.
 //
 // WHY NEW FILES LAND ON THE CACHE, mechanically: mergerfs create policies are
-// MOUNT-WIDE — there is no per-directory create policy, so "use cache: yes/no"
+// MOUNT-WIDE - there is no per-directory create policy, so "use cache: yes/no"
 // per folder cannot be expressed to mergerfs at all. The per-folder policy is
-// therefore a MOVER rule, not a mergerfs setting — see `MoverRules`.
+// therefore a MOVER rule, not a mergerfs setting - see `MoverRules`.
 //
 // There are TWO mechanisms that put new files on the cache, and this file
 // picks one of them:
@@ -36,7 +36,7 @@
 //     branch, consistently. So order alone is sufficient.
 //   * branch MODE: mounting the data branches `=NC` ("no create") takes them
 //     out of every create policy while leaving existing files writable, so
-//     the cache is the only candidate whatever the policy is. UNVERIFIED —
+//     the cache is the only candidate whatever the policy is. UNVERIFIED -
 //     the mode syntax and its meaning have not been measured.
 // This file uses `=NC` because it keeps the admin's chosen create policy
 // meaningful for the mover's own target choice instead of forcing `ff` on the
@@ -77,7 +77,7 @@ pub const BRANCH_ROOT: &str = "/mnt/tentanas-branches/";
 pub const CONFIG_DIR: &str = "/etc/tentanas/";
 
 /// SnapRAID supports six parity disks; the wizard offers two (§5.3). The limit
-/// is here because it is the one the PLAN can honour — `parity_directive`
+/// is here because it is the one the PLAN can honour - `parity_directive`
 /// knows the spelling of exactly these two.
 pub const MAX_PARITY: usize = 2;
 
@@ -92,7 +92,7 @@ const MKFS_XFS: &[&str] = &["/usr/sbin/mkfs.xfs", "/sbin/mkfs.xfs", "/usr/bin/mk
 const MKFS_EXT4: &[&str] = &["/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4", "/usr/bin/mkfs.ext4"];
 
 /// The filesystems a data, cache or parity disk may carry. Both keep every
-/// disk readable on its own — the property the danger zone promises when an
+/// disk readable on its own - the property the danger zone promises when an
 /// array is dissolved ("dane na dyskach XFS pozostają czytelne osobno").
 pub const FILESYSTEMS: &[&str] = &["xfs", "ext4"];
 
@@ -291,8 +291,8 @@ pub enum ElasticAttention {
         disk_id: String,
         /// DURABLE INTENT, written before the branch is appended to the live
         /// union: the disk may have joined the share. Once true the add goes
-        /// forward only (`add_undo_admission`): nothing — a live read of the
-        /// union included, which after a reboot finds no union at all — can
+        /// forward only (`add_undo_admission`): nothing - a live read of the
+        /// union included, which after a reboot finds no union at all - can
         /// prove what the branch received while it served.
         #[serde(default)]
         joined: bool,
@@ -401,7 +401,7 @@ pub struct ElasticAdmission<'a> {
 /// array admits everything. An array that needs attention admits only what
 /// its recorded cause names: after a failed parity run a Scrub and a Fix
 /// always, a Sync after a failed Sync, and a Sync over a Scrub or Fix fault
-/// only with the admin's acknowledgement — measured (M3, rig11 2026-09-24),
+/// only with the admin's acknowledgement - measured (M3, rig11 2026-09-24),
 /// such a Sync drops no UNCHANGED file from the content file and unchanged
 /// files stay repairable; it drops the files deleted since the last Sync, as
 /// every Sync does, and records the changed ones in their new state. No
@@ -410,8 +410,8 @@ pub struct ElasticAdmission<'a> {
 ///
 /// The acknowledgement is BOUND TO THE FAULT: it names the operation id of
 /// the recorded cause the admin saw and confirmed. An acknowledgement of any
-/// other run — an older fault, or one a queued request carried while a newer
-/// Scrub recorded a new one — acknowledges nothing here.
+/// other run - an older fault, or one a queued request carried while a newer
+/// Scrub recorded a new one - acknowledges nothing here.
 pub fn maintenance_admission(
     facts: &ElasticAdmission<'_>,
     kind: &ElasticSnapraidKind,
@@ -484,7 +484,7 @@ pub fn add_disk_admission(
 /// through the share. Once `joined` is true the add goes forward only,
 /// whatever a live read says: a union that is not mounted (after a reboot,
 /// or when it failed) says nothing about the files the branch received
-/// while it was. The live read may only ADD a refusal — a branch the running
+/// while it was. The live read may only ADD a refusal - a branch the running
 /// union serves refuses even a journal that says it never joined.
 pub fn add_undo_admission(joined: bool, in_union: Option<bool>) -> Result<(), ElasticRefusal> {
     if joined || in_union == Some(true) {
@@ -537,7 +537,7 @@ pub enum ElasticSnapraidOutcome {
     /// A repair that wrote NOTHING: it ran to its end and recovered zero
     /// blocks. Measured (rig11, snapraid 13.0-1): `-e fix` with no scrub
     /// behind it reports `summary:error:0`, `error_recovered:0`,
-    /// `summary:exit:ok` and "Everything OK" — a clean log for a repair that
+    /// `summary:exit:ok` and "Everything OK" - a clean log for a repair that
     /// did not repair. It is NOT a success: the fault it was started for is
     /// still there, so the array keeps its state and its unresolved operation
     /// while the run says what it could not do.
@@ -735,14 +735,14 @@ pub struct ElasticCacheAge {
     pub oldest_secs: Option<u64>,
 }
 
-/// The most folders one usage measurement names — the core's own bound on
+/// The most folders one usage measurement names - the core's own bound on
 /// the folders one array publishes (`FOLDERS_MAX_ROWS`).
 pub const USAGE_FOLDERS_MAX: usize = 256;
 
 /// Entries one usage measurement may visit, over every folder and branch.
 ///
 /// MEASURED (2026-09-25, XFS on NVMe, 303 031 entries in 3 000 directories):
-/// 0.27-0.49 s warm, 0.9-1.6 µs per entry — the same as `du -s`. At that rate
+/// 0.27-0.49 s warm, 0.9-1.6 µs per entry - the same as `du -s`. At that rate
 /// this cap is 5-10 s of a warm walk; its real job is to bound the memory the
 /// walk holds (one open directory's names per level, and the inodes of every
 /// file with more than one link). Names are charged as each directory is
@@ -850,7 +850,7 @@ pub struct WipedSignature {
 #[serde(deny_unknown_fields)]
 pub struct DiskWipeResult {
     pub device: String,
-    /// Signatures the device carried when the exclusive open succeeded — what
+    /// Signatures the device carried when the exclusive open succeeded - what
     /// this operation removed.
     pub removed: Vec<WipedSignature>,
     /// The Elastic Array whose journal was dropped to release this disk's
@@ -864,17 +864,17 @@ pub struct DiskWipeResult {
 /// One journal this node holds, as an import scan reads it.
 ///
 /// The journals live under `/var/lib/tentanas`, which is `0700 root`, so an
-/// unprivileged core cannot read them at all — this is the only way it learns
+/// unprivileged core cannot read them at all - this is the only way it learns
 /// that an array exists whose database record it has lost.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ElasticJournalEntry {
-    /// The persisted intention, owner included — the owner the journal was
+    /// The persisted intention, owner included - the owner the journal was
     /// written with, which is precisely what an import may have to change.
     pub spec: ElasticCreateSpec,
     /// Whether the union is published on the host right now: the array is
     /// serving even though nothing in the product can reach it. `None` when
-    /// the mount table could not be read — unknown, never "not mounted".
+    /// the mount table could not be read - unknown, never "not mounted".
     pub union_mounted: Option<bool>,
 }
 
@@ -902,13 +902,13 @@ pub struct ElasticUnreadableJournal {
 /// How the helper refuses a command because another Elastic command holds the
 /// node or the array lock. It is the first thing a command does, before it
 /// reads a device or writes a journal, so a refusal carrying it proves nothing
-/// ran — the core closes such an operation as merely failed.
+/// ran - the core closes such an operation as merely failed.
 pub const ELASTIC_BUSY: &str = "Elastic busy:";
 
 /// Whether the helper runs `command` for a private array whose journal was
 /// written in an earlier boot. Only these two bring an array back; every
 /// other command is refused until one of them has run in this boot, so a job
-/// that must work after a reboot — the startup Restore — may send nothing else
+/// that must work after a reboot - the startup Restore - may send nothing else
 /// first. The helper's own admission check is this function.
 pub fn runs_after_a_boot(command: &crate::HelperCommand) -> bool {
     matches!(
@@ -945,7 +945,7 @@ fn identity_text(value: &str) -> bool {
 }
 
 /// The same rule as an owner field or a disk identity inside a spec, for the
-/// disk identities that arrive OUTSIDE one — the WWN and serial a wipe
+/// disk identities that arrive OUTSIDE one - the WWN and serial a wipe
 /// carries so the privileged side can re-resolve the device it was told about.
 pub fn validate_identity_text(value: &str) -> Result<(), CatalogError> {
     if identity_text(value) {
@@ -1013,14 +1013,14 @@ impl ElasticCreateSpec {
 /// MEASURED (2026-09-06, mergerfs 2.42.0): these seven names are exactly the
 /// ones the running binary ACCEPTS on `category.create`. The list used to
 /// carry `lus`, which this build does not know, and lacked `lfs` and
-/// `msplfs`, which it does — so the wizard offered one policy that would have
+/// `msplfs`, which it does - so the wizard offered one policy that would have
 /// failed the mount and hid two that work.
 ///
 /// Two behaviours of the policies themselves were measured and both matter to
 /// the mover:
 ///   * `ff` puts consecutive new files on the FIRST branch, consistently. So
 ///     "new files land on the cache" is obtainable from branch ORDER alone,
-///     without branch modes — see `ElasticSpec::branch_specs`.
+///     without branch modes - see `ElasticSpec::branch_specs`.
 ///   * `mfs` with equal free space on every branch is DETERMINISTIC, not
 ///     random: three files in a row all landed on the LAST branch. A model
 ///     that expected it to spread writes across equal disks would be wrong.
@@ -1079,7 +1079,7 @@ pub fn config_path(array: &str) -> String {
 /// It exists for the share layer to call, and the reason is the §3.4 trap in
 /// its sharpest form: a share exported from `/mnt/tentanas-branches/media/data/sdg`
 /// would show a client one disk of the array instead of the array, would write
-/// past the mover's back, and — once the mover moved a file off that disk —
+/// past the mover's back, and - once the mover moved a file off that disk -
 /// would make the file vanish from the client's view while the union still had
 /// it. A share on an Elastic Array must name the union path.
 pub fn is_branch_path(path: &str) -> bool {
@@ -1087,7 +1087,7 @@ pub fn is_branch_path(path: &str) -> bool {
 }
 
 /// Every role a persisted intention carries, data first, then the cache, then
-/// parity — the order the create plan builds them in.
+/// parity - the order the create plan builds them in.
 pub fn roles(spec: &ElasticCreateSpec) -> Vec<ElasticRole> {
     (1..=spec.data.len())
         .map(|i| ElasticRole::Data(i as u16))
@@ -1116,7 +1116,7 @@ pub fn data_branch_name(slot: usize) -> String {
     format!("d{slot}")
 }
 
-/// A data-disk name arriving from outside — a repair request naming the disk
+/// A data-disk name arriving from outside - a repair request naming the disk
 /// to rebuild. It is spliced into a snapraid argv, so it is held to the shape
 /// `layout_with` produces and nothing wider.
 pub fn validate_data_branch_name(disk: &str) -> Result<(), CatalogError> {
@@ -1158,8 +1158,8 @@ pub struct ParityDisk {
 /// Every mergerfs option this app sets on the union.
 ///
 /// Taken apart with NO `..` rest pattern in `mergerfs_options`, for the reason
-/// `block::host_object_attrs` is: a field added here must be classified — into
-/// the mount options or explicitly out of them — before the crate compiles
+/// `block::host_object_attrs` is: a field added here must be classified - into
+/// the mount options or explicitly out of them - before the crate compiles
 /// again. A setting that lands in the struct, reaches the UI and never reaches
 /// the mount is the exact defect that guard exists for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1190,7 +1190,7 @@ pub struct MergerfsOptions {
     ///
     /// What IS measured about that moment (2026-09-06, mergerfs 2.42.0) is
     /// the outcome an admin cares about: moving a file from one branch to
-    /// another underneath a LIVE union does not disturb the union path — the
+    /// another underneath a LIVE union does not disturb the union path - the
     /// same path went on reading the same contents across the move. That is
     /// the §5.3 foundation, confirmed.
     pub getattr_newest: bool,
@@ -1209,7 +1209,7 @@ impl Default for MergerfsOptions {
     }
 }
 
-/// Everything this app puts in — or deliberately keeps out of — the array's
+/// Everything this app puts in - or deliberately keeps out of - the array's
 /// snapraid config.
 ///
 /// Same no-`..` destructuring rule as `MergerfsOptions`, and here it has
@@ -1230,9 +1230,9 @@ pub struct SnapraidOptions {
     pub excludes: Vec<String>,
     /// `nohidden`.
     pub nohidden: bool,
-    /// `snapraid scrub -p <percent>` — an ARGUMENT, never a directive.
+    /// `snapraid scrub -p <percent>` - an ARGUMENT, never a directive.
     pub scrub_percent: u8,
-    /// `snapraid scrub -o <days>` — an ARGUMENT, never a directive.
+    /// `snapraid scrub -o <days>` - an ARGUMENT, never a directive.
     pub scrub_older_than_days: u32,
 }
 
@@ -1287,7 +1287,7 @@ impl ElasticSpec {
 
     /// Whether this array has parity at all. An array with none is legal
     /// (§5.3 allows 0 parity disks) and gets NO snapraid config and NO sync
-    /// step — writing a config with no `parity` line would produce a file
+    /// step - writing a config with no `parity` line would produce a file
     /// snapraid refuses on every run.
     pub fn has_parity(&self) -> bool {
         !self.parity.is_empty()
@@ -1313,14 +1313,14 @@ impl ElasticSpec {
     /// ONE function, called by `branch_specs` (the mount) and by
     /// `plan_add_data_disk` (the online add), because the two used to decide
     /// it separately and the second one did not decide it at all. A disk
-    /// added to a live union went in with no mode — i.e. `RW` — while every
+    /// added to a live union went in with no mode - i.e. `RW` - while every
     /// other data branch was `NC`, so the empty new disk won `mfs` on
     /// practically every write and NEW FILES SILENTLY STOPPED GOING TO THE
     /// CACHE. After the next reboot `plan_mount` mounted the same disk `NC`
     /// again, so the array behaved one way before a restart and another after
     /// it. The knock-on was worse than the cause: those writes landed on data
     /// disks outside the last sync, while `protection()` only counts the
-    /// cache — so the array reported itself protected over unsynced files.
+    /// cache - so the array reported itself protected over unsynced files.
     pub fn data_branch_mode(&self) -> &'static str {
         if self.cache.is_empty() {
             "RW"
@@ -1342,14 +1342,14 @@ impl ElasticSpec {
     /// The same list with the mergerfs branch MODE appended to each.
     ///
     /// `=NC` on the data branches when a cache exists is what makes new files
-    /// land on the cache — see the file header for why this mechanism was
+    /// land on the cache - see the file header for why this mechanism was
     /// picked over branch order, and for the ENOSPC question it leaves open.
     /// Without a cache every data branch is `=RW` and the create policy
     /// chooses among them.
     ///
     /// The ORDER is measured to matter even so. MEASURED (2026-09-06,
     /// mergerfs 2.42.0): `ff` takes the first branch and `mfs` takes the last
-    /// one when free space is equal, both deterministically — so the cache
+    /// one when free space is equal, both deterministically - so the cache
     /// coming first is what makes an `ff` array behave like a cached array
     /// even if `=NC` turns out to mean something else than assumed.
     pub fn branch_specs(&self) -> Vec<String> {
@@ -1368,14 +1368,14 @@ impl ElasticSpec {
 // =============================================================================
 
 /// One privileged operation. Everything an Elastic Array needs fits in these
-/// verbs, which is what lets a whole create — three disks wiped, three
-/// filesystems made, a union mounted and a first sync started — be shown to an
+/// verbs, which is what lets a whole create - three disks wiped, three
+/// filesystems made, a union mounted and a first sync started - be shown to an
 /// admin before a single byte moves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ElasticStep {
     /// A line for the log and nothing else. It is how a plan says why it did
-    /// NOT do something — a coupled sync that is switched off, an array with
-    /// no parity — instead of leaving a silence that reads as "nothing to do".
+    /// NOT do something - a coupled sync that is switched off, an array with
+    /// no parity - instead of leaving a silence that reads as "nothing to do".
     Note(String),
     /// Create a directory (parents included). Idempotent.
     Mkdir { path: String },
@@ -1385,7 +1385,7 @@ pub enum ElasticStep {
     /// disks the admin ticked.
     Mkfs {
         /// Absolute path of the mkfs binary. Resolved by `Tools`, never left
-        /// to `PATH` — the wrapper runs as root with a sanitized environment
+        /// to `PATH` - the wrapper runs as root with a sanitized environment
         /// and a relative program name there is a different program.
         program: String,
         device: String,
@@ -1414,8 +1414,8 @@ pub enum ElasticStep {
     ///
     /// MEASURED (2026-09-06, mergerfs 2.42.0):
     /// `setfattr -n user.mergerfs.srcmounts -v "+<path>" <union>` succeeds on
-    /// a live mount. That turns §5.3's headline — "add one disk at any
-    /// moment" — from a remount into a genuinely online operation, and it is
+    /// a live mount. That turns §5.3's headline - "add one disk at any
+    /// moment" - from a remount into a genuinely online operation, and it is
     /// why `plan_add_data_disk` contains no `Unmount`: clients keep their
     /// handles and the shares never blink.
     ///
@@ -1427,7 +1427,7 @@ pub enum ElasticStep {
         branch: String,
     },
     /// Replace a file the app owns. `secret` is `false` for everything this
-    /// module writes today — a snapraid config holds no credential — and the
+    /// module writes today - a snapraid config holds no credential - and the
     /// flag exists so that if one ever does, the redaction is in the ONLY
     /// renderer there is rather than in whichever caller remembered.
     WriteFile {
@@ -1440,8 +1440,8 @@ pub enum ElasticStep {
     /// Its own verb rather than a shell line, because it is not one: it is a
     /// walk that has to skip open and locked files, honour an age rule and a
     /// free-space rule, and report what it SKIPPED. Having it in the plan is
-    /// what makes the coupled job — mover, then `snapraid sync`, one sequence
-    /// — inspectable as one thing.
+    /// what makes the coupled job - mover, then `snapraid sync`, one sequence
+    /// - inspectable as one thing.
     MoveFiles {
         from: Vec<String>,
         to: Vec<String>,
@@ -1466,7 +1466,7 @@ pub struct MoverRules {
     pub pinned_folders: Vec<String>,
     /// Folders whose files are moved down on the first run whatever their age
     /// ("use cache: no"). mergerfs cannot keep them off the cache in the first
-    /// place — see the file header — so this is where that policy lives.
+    /// place - see the file header - so this is where that policy lives.
     pub eager_folders: Vec<String>,
     /// A file another process holds open is SKIPPED and reported, never moved
     /// underneath it. §5.3, and it is why a run reports `skipped` instead of
@@ -1474,8 +1474,8 @@ pub struct MoverRules {
     ///
     /// MEASURED (2026-09-06, mergerfs 2.42.0), and it CORRECTS the reason
     /// this rule was written for. An already-open file descriptor SURVIVES
-    /// the move — it holds the branch's inode, and reads through it keep
-    /// working — so the danger is not that a reader breaks. It is WRITE
+    /// the move - it holds the branch's inode, and reads through it keep
+    /// working - so the danger is not that a reader breaks. It is WRITE
     /// SEMANTICS: a process that still holds the old inode goes on appending
     /// to a file the mover has already copied away, and everything it writes
     /// after the copy is lost when the old copy is unlinked. Silent data loss
@@ -1539,7 +1539,7 @@ impl ElasticStep {
         matches!(self, Self::Mkfs { .. })
     }
 
-    /// The path or device the step acts on — what an error message names.
+    /// The path or device the step acts on - what an error message names.
     /// `Note` acts on nothing and says so rather than returning its prose.
     pub fn subject(&self) -> &str {
         match self {
@@ -1661,7 +1661,7 @@ pub fn render(steps: &[ElasticStep]) -> String {
 }
 
 // =============================================================================
-// Options and directives — the two enumerations
+// Options and directives - the two enumerations
 // =============================================================================
 
 /// The mergerfs `-o` list this app mounts a union with.
@@ -1670,7 +1670,7 @@ pub fn render(steps: &[ElasticStep]) -> String {
 /// compile until somebody decides here whether it becomes a mount option.
 ///
 /// PARTLY MEASURED. `category.create` and the seven policy names it accepts
-/// are MEASURED (2026-09-06, mergerfs 2.42.0) — see `CREATE_POLICIES`.
+/// are MEASURED (2026-09-06, mergerfs 2.42.0) - see `CREATE_POLICIES`.
 /// `minfreespace`, `cache.files`, `moveonenospc`, `allow_other` and
 /// `func.getattr` are still UNVERIFIED: their spellings come from mergerfs'
 /// documentation and no mount has been made with them on a live node. A
@@ -1721,14 +1721,14 @@ pub fn mergerfs_options(options: &MergerfsOptions) -> Result<Vec<String>, Catalo
 /// appear in a file they never belonged in.
 ///
 /// MEASURED (2026-09-06, snapraid 14.7): a configuration in exactly this
-/// shape — `parity`, `content`, `data <name> <path>` — was accepted by the
+/// shape - `parity`, `content`, `data <name> <path>` - was accepted by the
 /// running binary with no warnings. `data` replaced `disk` in snapraid 11, so
 /// a node running something older would still need `disk`; that older shape
 /// is UNVERIFIED and unsupported here.
 ///
 /// MEASURED (2026-09-06, snapraid 14.7), and it is a REFUSAL this file cannot
 /// make: snapraid rejects a configuration whose data directories sit on the
-/// same device — `Disks 'X' and 'Y' are on the same device.` The helper only
+/// same device - `Disks 'X' and 'Y' are on the same device.` The helper only
 /// sees device STRINGS and cannot tell two paths on one disk apart from two
 /// disks, so the check lives where the inventory does
 /// (`tentanas::elastic::layout_refusals`, code `data_disks_same_device`).
@@ -1814,7 +1814,7 @@ fn parity_directive(index: u8) -> Result<&'static str, CatalogError> {
 /// The array's snapraid config file, rendered.
 pub fn snapraid_config(spec: &ElasticSpec) -> Result<String, CatalogError> {
     let mut out = format!(
-        "# Managed by TentaNas — Elastic Array '{}'. Do not edit: the app\n\
+        "# Managed by TentaNas - Elastic Array '{}'. Do not edit: the app\n\
          # rewrites this file from tentanas.db on every change (plan-02 §3.4).\n",
         spec.name
     );
@@ -1841,7 +1841,7 @@ pub enum SnapraidAction {
     Scrub,
     /// Report what parity knows, without touching anything.
     ///
-    /// MEASURED (2026-09-06, snapraid 14.7) — and the measurement is a
+    /// MEASURED (2026-09-06, snapraid 14.7) - and the measurement is a
     /// WARNING, not a feature. `status` does NOT report unsynced data: 12 MiB
     /// were written to a data disk without a sync and the output came back
     /// byte for byte identical to the run before the write. So nothing in
@@ -1850,19 +1850,19 @@ pub enum SnapraidAction {
     /// bytes. `diff` is what sees a change; the cache figure is ours.
     ///
     /// The output shape, recorded here so the parser that eventually reads it
-    /// has a fixture from a real binary rather than an invented one — columns
+    /// has a fixture from a real binary rather than an invented one - columns
     /// `Files | Fragmented Files | Excess Fragments | Wasted GB | Used GB |
     /// Free GB | Use% | Name`, a summary row after a rule, a scrub-age
     /// histogram, and the sentences `The oldest block was scrubbed N days
     /// ago, the median M, the newest K.`, `No sync is in progress.`, `100% of
     /// the array is not scrubbed.`, `No file has a zero sub-second
     /// timestamp.` Before the first sync it also prints `WARNING! Free space
-    /// info will be valid after the first sync.` and `The array is empty.` —
+    /// info will be valid after the first sync.` and `The array is empty.` -
     /// so a parser must not read the free-space columns of a fresh array.
     Status,
     /// What has changed since the last sync, without touching anything.
     ///
-    /// MEASURED (2026-09-06, snapraid 14.7): this — not `status` — is where a
+    /// MEASURED (2026-09-06, snapraid 14.7): this - not `status` - is where a
     /// difference shows up. It prints `add <path>` per changed file, then a
     /// counted summary (`5 equal / 1 added / 0 removed / 0 updated / 0 moved
     /// / 0 copied / 0 relocated / 0 restored`) and `There are differences!`,
@@ -1908,14 +1908,14 @@ pub enum FixScope {
     MarkedBlocks,
     /// `-d <disk> fix`: everything parity says belongs on one disk, written
     /// back. ONLY the disk-replacement flow runs it, on a disk it has just
-    /// formatted and proved empty (`fresh_branch`) — so there is nothing on it
+    /// formatted and proved empty (`fresh_branch`) - so there is nothing on it
     /// to overwrite and nothing of a user's to revert.
     ///
     /// MEASURED (rig11, 2026-09-17, snapraid 13.0-1) against `-d <disk> -m
     /// fix`, which writes only files that are ABSENT: on a freshly emptied
     /// disk the two are identical (313 of 313 blocks recovered, exit 0,
     /// `lost+found` untouched by either), but after an INTERRUPTED rebuild
-    /// they differ — `-m` left a half-written file corrupt and still reported
+    /// they differ - `-m` left a half-written file corrupt and still reported
     /// "Everything OK" with exit 0, while the plain form repaired both the
     /// truncated file and the missing one. A rebuild has to be re-runnable,
     /// so the plain form is the one that runs.
@@ -1942,7 +1942,7 @@ pub fn fresh_branch(branch: &std::path::Path) -> std::io::Result<bool> {
 /// This exists because of one measured code. MEASURED (2026-09-06, snapraid
 /// 14.7): `status` = 0, `sync` = 0, `scrub` = 0, **`diff` = 2**, `check` = 1.
 /// A job runner that treats non-zero as failure would report every successful
-/// `diff` as a failed job — and `diff` is the only command that can answer
+/// `diff` as a failed job - and `diff` is the only command that can answer
 /// "what is not yet in parity", so the one thing this app needs most would be
 /// permanently red.
 ///
@@ -1964,7 +1964,7 @@ pub fn snapraid_outcome(action: &SnapraidAction, code: i32) -> SnapraidOutcome {
         return SnapraidOutcome::Ok;
     }
     // A negative code is `broker::run_unprivileged`'s stand-in for "no exit
-    // status", i.e. killed by a signal. That is never "differences" — see the
+    // status", i.e. killed by a signal. That is never "differences" - see the
     // segfaulting build in `tentanas::elastic::snapraid_health`.
     if code < 0 {
         return SnapraidOutcome::Failed;
@@ -2042,7 +2042,7 @@ pub fn validate_array_name(name: &str) -> Result<(), CatalogError> {
 /// Wider than `validate_device` on purpose, and narrow in a different
 /// direction: `/dev/disk/by-id/<link>` is accepted because a branch mount has
 /// to survive a reboot that renames `sdg` to `sdh`, and a mount table keyed on
-/// kernel names would then mount a data disk in another disk's place — with
+/// kernel names would then mount a data disk in another disk's place - with
 /// mergerfs happily serving the result. `/dev/sdg` stays accepted for the
 /// nodes and the tests that have no by-id links.
 pub fn validate_branch_device(device: &str) -> Result<(), CatalogError> {
@@ -2056,7 +2056,7 @@ pub fn validate_branch_device(device: &str) -> Result<(), CatalogError> {
     crate::validate_device(device)
 }
 
-/// A mergerfs/mount size such as `20G`. Digits and one unit letter — anything
+/// A mergerfs/mount size such as `20G`. Digits and one unit letter - anything
 /// else would travel into an option string this app builds.
 fn validate_size(value: &str) -> Result<(), CatalogError> {
     let ok = (1..=16).contains(&value.len())
@@ -2073,7 +2073,7 @@ fn validate_size(value: &str) -> Result<(), CatalogError> {
 
 /// Everything about a spec that can be judged without looking at the node.
 ///
-/// Sizes are NOT judged here — the helper does not know how big a disk is, and
+/// Sizes are NOT judged here - the helper does not know how big a disk is, and
 /// the parity rule of §5.3 ("parity ≥ the largest data disk") is a HARD
 /// REFUSAL computed in the core, where the inventory lives
 /// (`tentanas::elastic::layout_refusals`).
@@ -2081,9 +2081,9 @@ fn validate_size(value: &str) -> Result<(), CatalogError> {
 /// MEASURED (2026-09-06, snapraid 14.7), and it is why that refusal has to be
 /// ours: snapraid does NOT validate parity capacity up front. A 64 MiB parity
 /// file was configured against a 200 MiB data disk holding 40 MiB and the
-/// sync succeeded, printing `Resizing...`. What that establishes is narrow —
+/// sync succeeded, printing `Resizing...`. What that establishes is narrow -
 /// no capacity check at configuration time, and none at sync time while the
-/// data still fits — not that snapraid would accept a genuinely short parity.
+/// data still fits - not that snapraid would accept a genuinely short parity.
 /// The consequence for the admin is the same either way: nothing warns them
 /// when they build it, and snapraid refuses only later, once the data has
 /// grown past the parity disk, which is the worst moment to find out.
@@ -2159,7 +2159,7 @@ pub fn validate_spec(spec: &ElasticSpec) -> Result<(), CatalogError> {
 /// could not read the mount table". Acting on the first is a reconcile; acting
 /// on the second would mount a union over branches that are already mounted,
 /// or worse, mount a union over EMPTY directories and let every write land on
-/// the root filesystem — the §3.4 empty-share trap with the array's whole data
+/// the root filesystem - the §3.4 empty-share trap with the array's whole data
 /// path behind it. So an unknown mount table refuses to produce a plan.
 /// What a REPEATED add-disk has already achieved on this node.
 ///
@@ -2186,7 +2186,7 @@ pub struct Observed {
 }
 
 impl Observed {
-    /// A reading where everything is unmounted — the state of a node that has
+    /// A reading where everything is unmounted - the state of a node that has
     /// just booted, and the only shape a caller may construct by hand.
     pub fn nothing_mounted() -> Self {
         Self {
@@ -2204,7 +2204,7 @@ impl Observed {
 ///
 /// UNIQUE BY CONSTRUCTION, and it was not. The first version was
 /// `tn-{array}-{role}-{disk}` truncated to 12, which made every data disk of
-/// `media` come out as `tn-media-dat` — every label in a multi-disk array
+/// `media` come out as `tn-media-dat` - every label in a multi-disk array
 /// identical, which is the one property a label has to have. Twelve bytes
 /// cannot hold the array, the role AND the disk, so the array name is what
 /// goes: `tnd1-sdg`, `tnd2-sdh`, `tnc1-nvme2n1`, `tnp1-sdj`. Role and index
@@ -2244,7 +2244,7 @@ fn find(name: &'static str, candidates: &[&str]) -> Result<String, CatalogError>
 /// Tool paths a plan needs, resolved once.
 ///
 /// Injected rather than looked up inside each builder so the plans are
-/// testable on a machine with neither mergerfs nor snapraid — the same reason
+/// testable on a machine with neither mergerfs nor snapraid - the same reason
 /// `targets::target_state` takes `installed` as a parameter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tools {
@@ -2289,7 +2289,7 @@ impl Tools {
     /// Placeholder paths for a preview rendered on a node that may not have
     /// the tools installed. The preview is a document, not an execution, and
     /// refusing to SHOW an admin the plan because snapraid is not installed
-    /// yet is exactly backwards — the plan is what tells them to install it.
+    /// yet is exactly backwards - the plan is what tells them to install it.
     pub fn for_preview() -> Self {
         Self {
             mkfs_xfs: "mkfs.xfs".to_string(),
@@ -2399,13 +2399,13 @@ fn union_steps(spec: &ElasticSpec, tools: &Tools) -> Result<Vec<ElasticStep>, Ca
 /// Putting an existing array back after a reboot, or repairing a partial
 /// state: mount the branches that are not mounted, then the union.
 ///
-/// It NEVER contains an `Mkfs` step — there is a test pinning exactly that —
+/// It NEVER contains an `Mkfs` step - there is a test pinning exactly that -
 /// because this plan runs unattended (§3.4: mounts come back through TentaNas
 /// and nothing else), and an unattended plan that could format a disk is one
 /// misjudged observation away from destroying the array it was restoring.
 ///
 /// The ONE thing it refuses is an unreadable mount table (`Observed::known`),
-/// and that is all — a sentence here used to promise a refusal for a branch
+/// and that is all - a sentence here used to promise a refusal for a branch
 /// whose device is absent, which this function has never made and should not:
 /// whether a disk is on the node is a question the CORE answers, with the
 /// inventory, before it asks for a plan at all
@@ -2468,7 +2468,7 @@ pub fn plan_mount(
 /// mounted at the SAME path the old disk used, so the union's branch list does
 /// not change and `plan_mount` needs no special case.
 ///
-/// DORMANT: disk replacement is withdrawn — see the banner on
+/// DORMANT: disk replacement is withdrawn - see the banner on
 /// `execution::replace_data_disk`.
 pub fn plan_replace_data_disk(
     spec: &ElasticSpec,
@@ -2508,7 +2508,7 @@ pub fn plan_replace_data_disk(
 ///
 /// W-A of the third review. The mergerfs step PUBLISHES the union
 /// (`execute_steps` calls `publish_private`), and publishing is refused while
-/// a mover record is unsettled — so a Restore that ran the whole plan in one
+/// a mover record is unsettled - so a Restore that ran the whole plan in one
 /// go could never reach the settle it was supposed to do first, and failed
 /// instead. The record's files live on the branches alone, so the plan is run
 /// in two halves with the settle in between.
@@ -2531,7 +2531,7 @@ pub fn split_before_union(steps: Vec<ElasticStep>, union_path: &str) -> (Vec<Ela
 /// one (see `ElasticStep::AddBranch` for the measurement); the config is
 /// rewritten because snapraid must learn the disk exists; and the sync comes
 /// last because until it runs the new disk is outside parity. The mkfs is
-/// here — this is the one non-create plan that formats anything, and it
+/// here - this is the one non-create plan that formats anything, and it
 /// formats exactly the disk being added.
 pub fn plan_add_data_disk(
     spec_after: &ElasticSpec,
@@ -2609,7 +2609,7 @@ pub fn plan_add_data_disk(
             // The MODE travels with it. Without it the disk joins as `RW`
             // while every other data branch is `NC`, and new files stop going
             // to the cache from that moment until the next reboot mounts the
-            // union again — see `ElasticSpec::data_branch_mode`.
+            // union again - see `ElasticSpec::data_branch_mode`.
             branch: spec_after.data_branch_spec(&added.disk),
         });
     }
@@ -2627,7 +2627,7 @@ pub fn plan_add_data_disk(
     Ok(steps)
 }
 
-/// One snapraid operation on its own — the "Sync teraz" / "Scrub teraz"
+/// One snapraid operation on its own - the "Sync teraz" / "Scrub teraz"
 /// buttons and the recovery wizard.
 pub fn plan_snapraid(
     spec: &ElasticSpec,
@@ -2647,7 +2647,7 @@ pub fn plan_snapraid(
     }])
 }
 
-/// The mover, and — when it is coupled — the sync that follows it, as ONE
+/// The mover, and - when it is coupled - the sync that follows it, as ONE
 /// plan.
 ///
 /// §5.3 makes the coupling a requirement, not a convenience: a file the mover
@@ -2656,7 +2656,7 @@ pub fn plan_snapraid(
 /// and into a window it does not. Rendering both as one plan is what makes
 /// "one sequential job" a fact of the code instead of a sentence in a plan.
 ///
-/// With `coupled_sync` off the plan carries a `Note` saying so — the admin
+/// With `coupled_sync` off the plan carries a `Note` saying so - the admin
 /// switched it off in the schedule dialog and the job log has to show which
 /// choice was in force for THIS run.
 pub fn plan_mover(
@@ -2707,8 +2707,8 @@ pub fn plan_mover(
 /// Dissolving the array: unmount the union, then every branch, and touch NO
 /// filesystem.
 ///
-/// The danger zone's promise is precise — "dane na dyskach XFS pozostają
-/// czytelne osobno" — so this plan must contain no `Mkfs` and no removal of a
+/// The danger zone's promise is precise - "dane na dyskach XFS pozostają
+/// czytelne osobno" - so this plan must contain no `Mkfs` and no removal of a
 /// data disk's contents. The union goes; the disks and what is on them stay,
 /// each mountable on its own. The snapraid config and the parity file are
 /// left where they are: they cost nothing, and together with the journal they
@@ -2778,7 +2778,7 @@ pub(crate) mod execution {
     const STUCK_LIMIT: usize = 8;
     /// Digits a transfer temporary's sequence may carry, in the journal and on
     /// the branch. A `u64` prints up to 20, but 10 already allows 10 000 000 000
-    /// files inside ONE operation — far beyond anything reachable — and every
+    /// files inside ONE operation - far beyond anything reachable - and every
     /// digit is paid for by each skip entry, each ring entry and each stuck
     /// record. Ten costs nothing reachable and buys about 1 KB of worst case.
     const TEMPORARY_SEQUENCE_DIGITS: usize = 10;
@@ -2795,8 +2795,8 @@ pub(crate) mod execution {
     ///
     /// COST, measured by
     /// `the_plan_time_check_keeps_every_later_write_inside_the_journal_limit`
-    /// on a fixture built AT the validator bounds: a full entry — digest,
-    /// operation and a maximal temporary name — is about 209 B of JSON, of
+    /// on a fixture built AT the validator bounds: a full entry - digest,
+    /// operation and a maximal temporary name - is about 209 B of JSON, of
     /// which the temporary field alone is the marginal 91 B. A full set of 64
     /// therefore costs about 13 KB of `JOURNAL_LIMIT`, not 7 KB.
     ///
@@ -2916,7 +2916,7 @@ pub(crate) mod execution {
     /// decodes something an outside caller sent. The journal is different: this
     /// helper is its only writer, and the file is the one durable record of an
     /// array. With the strict attribute, any field a NEWER helper added made
-    /// every journal undecodable for an older one — so rolling the binary back
+    /// every journal undecodable for an older one - so rolling the binary back
     /// after a single write took out not only the Elastic arrays but every
     /// zpool and zfs guard on the node, which all read the claims through
     /// `Root::claims`. Rejecting a field nobody understands buys nothing: it
@@ -2980,7 +2980,7 @@ pub(crate) mod execution {
         #[serde(default)]
         stuck: Vec<ElasticStuckRecord>,
         /// Every path a record stuck on: what a walk skips. FIFO at
-        /// `STUCK_PATH_LIMIT` — an insert may evict the oldest digest, so the
+        /// `STUCK_PATH_LIMIT` - an insert may evict the oldest digest, so the
         /// newest stuck path is always the one protected.
         /// ALWAYS SERIALISED: absent, the skip set empties and the mover
         /// walks a path it must not touch again.
@@ -2992,7 +2992,7 @@ pub(crate) mod execution {
         ///
         /// ALWAYS SERIALISED and pinned by `fields_complete`: dropped together
         /// with `evicted_paths` below, the pair silently RESET a counter this
-        /// doc calls lifelong (the fourth review's F5) — each alone is caught
+        /// doc calls lifelong (the fourth review's F5) - each alone is caught
         /// by the two invariants that relate them, but neither invariant can
         /// see both go.
         #[serde(default)]
@@ -3008,7 +3008,7 @@ pub(crate) mod execution {
         ///
         /// WHAT IT DOES NOT DO, stated because it was described too widely
         /// once (the fourth review's F6): the check is over key PRESENCE, so a
-        /// journal edited to `"transfer": null` — or `"stuck": []` — passes it
+        /// journal edited to `"transfer": null` - or `"stuck": []` - passes it
         /// and reads as "that never happened", exactly as a deleted key did
         /// before the marker existed. That is a tampering scenario, not a
         /// version-skew one (the file is 0600, single-link, uid-checked in a
@@ -3019,7 +3019,7 @@ pub(crate) mod execution {
         /// branches, and an array can legitimately have no transfer at all).
         ///
         /// Ignoring unknown fields (round 4) left four `#[serde(default)]`
-        /// fields — `transfer`, `stale_parity_bytes`, `stuck`, `stuck_paths` —
+        /// fields - `transfer`, `stale_parity_bytes`, `stuck`, `stuck_paths` -
         /// passing every invariant when their key was absent, each absence
         /// reading as "that never happened". The worst is `transfer`:
         /// `forgettable` then lets a wipe delete the journal of an array with a
@@ -3032,7 +3032,7 @@ pub(crate) mod execution {
         /// out every storage guard on the node (`Claims::complete`), not just
         /// its own array. So the writer says whether it wrote them. It is
         /// serialised as `true` unconditionally (`always_true`), while the
-        /// decoded value records what was READ — so a journal from a build that
+        /// decoded value records what was READ - so a journal from a build that
         /// did not write the keys stays readable, and every journal written
         /// from here on is checked strictly. A journal already on disk is
         /// therefore covered from its FIRST save on this build (the startup
@@ -3041,13 +3041,13 @@ pub(crate) mod execution {
         /// WHAT THIS STILL DOES NOT COVER, stated rather than implied:
         ///
         /// * Roll back to a build that does not know a field, let it save, and
-        ///   the field and this marker go together — the newer build then reads
+        ///   the field and this marker go together - the newer build then reads
         ///   a journal that is honestly incomplete and cannot tell. No field in
         ///   a file an older program rewrites can survive that; only the core's
         ///   own row can, and that is where the operation record lives.
         /// * A ROLLBACK IS NOT A BINARY SWAP. The build now on the node keeps
         ///   `#[serde(deny_unknown_fields)]` on this struct, so it cannot read a
-        ///   journal this build wrote AT ALL — and its `journals()` fails whole
+        ///   journal this build wrote AT ALL - and its `journals()` fails whole
         ///   when one journal fails, which its zpool/zfs guard and its disk
         ///   wipe both call. Rolling the binary back after one save therefore
         ///   refuses every storage operation on the node until the journals are
@@ -3060,7 +3060,7 @@ pub(crate) mod execution {
         ///
         /// Ignoring unknown fields (round 4) is what makes a helper rollback
         /// survivable, but ignoring them on the way IN and dropping them on the
-        /// way OUT is not a rollback — it is a slower deletion: roll back, run
+        /// way OUT is not a rollback - it is a slower deletion: roll back, run
         /// one operation, roll forward, and the newer version's state is gone.
         /// `save` serialises this map back into the same object, so a field a
         /// LATER helper added outlives every operation this one performs.
@@ -3123,7 +3123,7 @@ pub(crate) mod execution {
     impl Claims {
         /// The claims a guard may decide on. A journal nothing could be read
         /// from might claim the very disk or name in question, so every guard
-        /// refuses while one exists — naming the file — rather than proving a
+        /// refuses while one exists - naming the file - rather than proving a
         /// disk free against an incomplete list.
         fn complete(self) -> Result<Vec<Claim>, String> {
             if !self.unreadable.is_empty() {
@@ -3285,7 +3285,7 @@ pub(crate) mod execution {
                 // nothing else ever removes a path, so a non-zero eviction
                 // count cannot stand over an empty set. A value invariant, so
                 // it holds whether the list went missing as a dropped key or
-                // as an edit — unlike the key-presence rule in
+                // as an edit - unlike the key-presence rule in
                 // `decode_journal`, which can only speak for journals this
                 // helper family wrote.
                 if journal.stuck_evicted > 0 && journal.stuck_paths.is_empty() {
@@ -3344,7 +3344,7 @@ pub(crate) mod execution {
     }
 
     /// The recorded cause and the state it explains. A cause never stands on
-    /// a Ready array, and an add's cause names the journal's last data slot —
+    /// a Ready array, and an add's cause names the journal's last data slot -
     /// the one slot an undo may remove.
     fn validate_attention(journal: &Journal) -> Result<(), String> {
         let Some(attention) = &journal.attention else {
@@ -3375,8 +3375,8 @@ pub(crate) mod execution {
         Ok(())
     }
 
-    /// THE ONE WRITER of `NeedsAttention` with a cause (H1). A recorded fact —
-    /// a failed parity run, an unfinished add — outranks `Other`: a Restore
+    /// THE ONE WRITER of `NeedsAttention` with a cause (H1). A recorded fact -
+    /// a failed parity run, an unfinished add - outranks `Other`: a Restore
     /// or a dissolve that fails over it does not make the fault go away, so
     /// the fact stays and only the detail says what happened last.
     fn enter_attention(journal: &mut Journal, cause: ElasticAttention, detail: &str) {
@@ -3418,7 +3418,7 @@ pub(crate) mod execution {
 
     /// H6: a Sync, Scrub or Fix a 0.13.0 helper recorded as failed kept its
     /// `Pending::Maintenance` next to the finished run, and nothing ever
-    /// cleared it — every operation refused the array, Restore included. The
+    /// cleared it - every operation refused the array, Restore included. The
     /// run finished and its verdict is recorded, so the intent is settled
     /// here into the cause it always was. A run still `Running` is NOT
     /// touched: that one is an interrupted attempt Restore closes as such.
@@ -3550,7 +3550,7 @@ pub(crate) mod execution {
         // A journal whose writer says it wrote every context-critical key must
         // still have all of them: for those journals an absent key is a field
         // that was REMOVED, and `#[serde(default)]` would turn it into "that
-        // never happened" — no transfer in flight, parity current, no stuck
+        // never happened" - no transfer in flight, parity current, no stuck
         // history, an empty skip set. `fields_complete` explains the rest.
         if object.get("fields_complete").and_then(serde_json::Value::as_bool) == Some(true) {
             if let Some(missing) = [
@@ -3809,7 +3809,7 @@ pub(crate) mod execution {
         /// array import reads, so an array whose journal is gone cannot be
         /// taken back even though its disks still carry their filesystems,
         /// their files, the parity file and the snapraid config. That is why
-        /// nothing calls this on its own — only a wipe that has been given an
+        /// nothing calls this on its own - only a wipe that has been given an
         /// explicit acknowledgement naming this very array, and only for a
         /// journal that is not serving.
         ///
@@ -3826,8 +3826,8 @@ pub(crate) mod execution {
         /// asked BEFORE the disk is erased, so a journal that cannot be
         /// released refuses the wipe instead of outliving it. A journal only
         /// its spec can be read from (W2 of the second review) is releasable:
-        /// nothing can operate it — Restore, Destroy and Adopt all need the
-        /// whole journal — and without this its disks and its name stay
+        /// nothing can operate it - Restore, Destroy and Adopt all need the
+        /// whole journal - and without this its disks and its name stay
         /// reserved for good. Whether it still serves is the wipe verdict's
         /// question, answered from the mount table.
         fn releasable(&self, array_id: &str) -> Result<(), String> {
@@ -3889,14 +3889,14 @@ pub(crate) mod execution {
 
         /// Rewrites ONE field of a persisted spec: the owner.
         ///
-        /// It cannot go through `save`, and that is the point of it existing —
+        /// It cannot go through `save`, and that is the point of it existing -
         /// `save` refuses any spec change ("zmiana trwałej specyfikacji
         /// Elastic"), which is what keeps every other writer from reshaping an
         /// array underneath its own journal. Re-provisioning the addon gives it
         /// a new `org_id`/`addon_id`, and every privileged Elastic command
         /// checks `journal.spec.owner` against the caller's owner before it
         /// acts; an adoption that only wrote the database would therefore be
-        /// cosmetic — the array would appear in the UI and every Inspect,
+        /// cosmetic - the array would appear in the UI and every Inspect,
         /// Restore, Sync and mover on it would answer "macierz niedostępna dla
         /// właściciela". So the journal is re-owned here, under the array lock,
         /// with every other invariant `save` checks still enforced.
@@ -3930,12 +3930,12 @@ pub(crate) mod execution {
         /// `save` refuses every spec change ("zmiana trwałej specyfikacji
         /// Elastic"), which is what stops any other writer from reshaping an
         /// array underneath its own journal. The array's headline operation is
-        /// a spec change, so it needs a road of its own — narrow enough that
+        /// a spec change, so it needs a road of its own - narrow enough that
         /// "append one data disk" is the only thing it can possibly do.
         ///
         /// WHAT MAKES IT NARROW is that the caller hands over no spec. The
         /// stored journal is re-read here, under the array lock the caller
-        /// already holds, and the only edit is a push onto `data` — so there
+        /// already holds, and the only edit is a push onto `data` - so there
         /// is no in-memory spec that could have drifted, and no comparison to
         /// get wrong. Every invariant `save` enforces is then re-checked:
         /// `ElasticCreateSpec::validate` is what refuses a 33rd device, a
@@ -4000,7 +4000,7 @@ pub(crate) mod execution {
         }
 
         /// The mirror of `grow_data`, for the undo of an add (H13): removes
-        /// ONE data slot — the last, and only while the journal records the
+        /// ONE data slot - the last, and only while the journal records the
         /// unfinished add of exactly that disk. Like `grow_data` it re-reads
         /// the stored journal under the caller's array lock, so nothing but
         /// the slot, its `formatted` entry, the add's intent and its cause can
@@ -4054,11 +4054,11 @@ pub(crate) mod execution {
             Ok(journal)
         }
 
-        /// DORMANT: disk replacement is withdrawn — see the banner on
+        /// DORMANT: disk replacement is withdrawn - see the banner on
         /// `execution::replace_data_disk` for why and for what is outstanding.
         ///
         /// Swaps the identity of exactly ONE data slot: the disk that died for
-        /// the one that replaces it. Nothing else about the spec can change —
+        /// the one that replaces it. Nothing else about the spec can change -
         /// the function reads the stored journal again under the caller's array
         /// lock, writes the five identity fields of one slot and re-runs every
         /// invariant, so a caller holding a stale copy of the journal cannot
@@ -4067,7 +4067,7 @@ pub(crate) mod execution {
         ///
         /// The slot also leaves `formatted`: the replacement carries no
         /// filesystem of this array yet, and that list is what gates the mkfs.
-        /// JOURNAL FIRST, DURABLY — a crash between this write and the format
+        /// JOURNAL FIRST, DURABLY - a crash between this write and the format
         /// comes back to a journal that names the new disk and calls it
         /// unformatted, which is exactly the state a repeat of the command
         /// resumes from.
@@ -4531,7 +4531,7 @@ pub(crate) mod execution {
 
     /// Every signature `wipefs --no-act --json` reports, in the order it
     /// prints them. A document without the `signatures` array is not an empty
-    /// device, it is an answer this code does not understand, and it errors —
+    /// device, it is an answer this code does not understand, and it errors -
     /// which is what keeps "wipefs said nothing" from reading as "the disk is
     /// blank".
     fn parse_wipefs_signatures(output: Output) -> Result<Vec<WipedSignature>, String> {
@@ -4925,7 +4925,7 @@ pub(crate) mod execution {
     /// live union came back carrying it.
     ///
     /// MEASURED (2026-09-06, mergerfs 2.42.0): the `+` form of
-    /// `user.mergerfs.srcmounts` appends to a running mount — see
+    /// `user.mergerfs.srcmounts` appends to a running mount - see
     /// `ElasticStep::AddBranch`. Idempotent by reading first, because the xattr
     /// itself is not: a second `+` of the same path would leave the branch in
     /// the list twice, and a retried add-disk must not do that.
@@ -5524,9 +5524,9 @@ pub(crate) mod execution {
             // The skip set is what later runs consult, so it is kept first, and
             // the NEWEST stuck path is always the one protected: when the set is
             // full its oldest digest is evicted to make room. A path that leaves
-            // the set is no longer skipped — a record stuck before its rename
+            // the set is no longer skipped - a record stuck before its rename
             // has no destination to refuse a later run, which would move the
-            // file again and orphan the copy already on the branch — so the
+            // file again and orphan the copy already on the branch - so the
             // eviction is counted and said in the run's detail, which nothing
             // drops, rather than in an issue list that is bounded.
             let known = journal
@@ -5693,7 +5693,7 @@ pub(crate) mod execution {
         // ...the phase and the finish time the closing write sets, too.
         //
         // What it does NOT cover. Every one of these is bounded, and the list
-        // is meant to be COMPLETE — a reader checks it against the journal's
+        // is meant to be COMPLETE - a reader checks it against the journal's
         // fields, so an omission here reads as "already priced" and quietly
         // eats the cushion:
         //   - `transfer.target`, null to "dNN" with the first moved file (+3 B),
@@ -5713,14 +5713,14 @@ pub(crate) mod execution {
         //     by digits alone and each bounded by `u64::MAX` at 20 digits, so
         //     under +100 B for all five together;
         //   - `journal.interrupted_operation`, null to an operation UUID
-        //     (+38 B), which only `close_interrupted_maintenance` writes — from
+        //     (+38 B), which only `close_interrupted_maintenance` writes - from
         //     Restore, so never between this projection and a mover's closing
         //     write;
         //   - `journal.fields_complete`, a constant `true` in the projection
         //     and in every write (+0 B);
         //   - `journal.extra`, the unknown fields of a LATER helper: they ride
         //     in the `journal.clone()` this projection starts from, so they are
-        //     already priced here — and nothing in this build ever adds to
+        //     already priced here - and nothing in this build ever adds to
         //     them.
         // (The three above were added after this list was written; the fourth
         // review found them missing from it, which is exactly the omission the
@@ -5773,7 +5773,7 @@ pub(crate) mod execution {
     }
 
     /// Where a line no bounded field may drop goes. One call site: the system
-    /// log in every real build, and a capturing sink under test — installed by
+    /// log in every real build, and a capturing sink under test - installed by
     /// DEFAULT, so no test run can ever write to the host's system log.
     fn emit_notice(text: &str) {
         #[cfg(test)]
@@ -5816,8 +5816,8 @@ pub(crate) mod execution {
             path_sha256: path_digest(&file.source),
             target: transfer.target.clone(),
             // The orphan this record left was verified as ours and deleted, so
-            // the record must stop naming it: nothing downstream — this list,
-            // the skip set built from it, or the eviction log line — may report
+            // the record must stop naming it: nothing downstream - this list,
+            // the skip set built from it, or the eviction log line - may report
             // an orphan the helper already cleaned up.
             temporary: (!file.temporary_removed).then(|| file.temporary.clone()).flatten(),
             source: ElasticFilePin {
@@ -6048,7 +6048,7 @@ pub(crate) mod execution {
                 return refuse("stuck record outside the close of its operation");
             }
         }
-        // The same holds for a skipped path: it appears — and evicts — only in
+        // The same holds for a skipped path: it appears - and evicts - only in
         // the write that closes the operation whose record stuck on it.
         if let Some(added) = new.stuck_paths.last().filter(|_| paths_changed) {
             let closes = matches!(
@@ -6163,8 +6163,8 @@ pub(crate) mod execution {
     }
 
     /// The stage an array returns to when a Sync of it ends without making
-    /// parity current: `Ready` where the journal may say so — the union was
-    /// published and no service state holds it — because stale parity is
+    /// parity current: `Ready` where the journal may say so - the union was
+    /// published and no service state holds it - because stale parity is
     /// recorded on its own marker and is no reason to call the array broken.
     /// Anything else keeps it `NeedsAttention`.
     fn settled_stage(journal: &Journal) -> ElasticStage {
@@ -6255,13 +6255,13 @@ pub(crate) mod execution {
     ///
     /// ORDERING: the delete happens BEFORE the durable write, and that
     /// direction is chosen, not incidental. A crash in this window leaves a
-    /// record naming a temporary that is already gone — and that reads as
+    /// record naming a temporary that is already gone - and that reads as
     /// CLEAN: at `CopyIntent` a missing temporary is recreated (ENOENT ->
     /// O_CREAT|O_EXCL), and past it the next run sticks the record again and
     /// repeats this cleanup, which is idempotent because an absent file is a
     /// success here. The reverse order cannot be made safe: a crash between
     /// the write and the unlink would leave a file on the branch that the
-    /// journal has already declared removed — an orphan nothing names and
+    /// journal has already declared removed - an orphan nothing names and
     /// nobody can attribute, which is the exact failure the skip set exists to
     /// prevent.
     ///
@@ -6269,7 +6269,7 @@ pub(crate) mod execution {
     /// run; it does not enforce it. Any `&File` satisfies the parameter, so a
     /// caller that moved this work outside the lock would still compile. Real
     /// enforcement would need a token only `Root::array_lock` can mint, which
-    /// is deliberately not built here — the parameter is a signpost, and it is
+    /// is deliberately not built here - the parameter is a signpost, and it is
     /// recorded as one rather than counted as a guarantee.
     fn stick_record(
         root: &Root,
@@ -6282,14 +6282,14 @@ pub(crate) mod execution {
         let _ = array_lock;
         // Cleanup never decides whether the run goes on. A file we could not
         // prove is ours stays exactly where it is, the path stays skipped, and
-        // the run continues — a stuck file stopping the run is the thing the
+        // the run continues - a stuck file stopping the run is the thing the
         // skip set was built to avoid.
         // ONLY a delete this run performed clears the record's claim. `Absent`
         // looks like "nothing is there", but it conflates two different facts:
         // the orphan was already cleaned up, OR this record got past its rename
         // and its copy is alive under the DESTINATION name. Clearing the claim
         // in the second case would make the record stop naming a file that is
-        // still on the branch — constraint 6 inverted, and the worse direction.
+        // still on the branch - constraint 6 inverted, and the worse direction.
         let (cleanup, unnamed) = match crate::elastic_transfer::remove_orphan_temporary(destination_root, file) {
             Ok(crate::elastic_transfer::OrphanCleanup::Removed { fsync }) => {
                 let mut said = format!(
@@ -6342,7 +6342,7 @@ pub(crate) mod execution {
     }
 
     /// A journal write the size limit refused leaves the record exactly as
-    /// the disk holds it, with nothing saying its attempt gave up — and the
+    /// the disk holds it, with nothing saying its attempt gave up - and the
     /// next run would retry a record that cannot be written. The last durable
     /// state gets a SHORT, FIXED failure text instead, never the error itself
     /// (which may be what overflowed), and the next run can close it.
@@ -7044,8 +7044,8 @@ pub(crate) mod execution {
         // fault; and it does not start while an add is unfinished, whose own
         // Sync is the one owed. The core never sends one there
         // (`mover_admission`); this is the backstop. Neither cause can stand
-        // next to an open transfer — both are recorded only by runs that
-        // refuse one — so no run this refuses is left unfinished by it.
+        // next to an open transfer - both are recorded only by runs that
+        // refuse one - so no run this refuses is left unfinished by it.
         if !journal.transfer.as_ref().is_some_and(|transfer| transfer.operation_id == request.operation_id) {
             match &journal.attention {
                 Some(ElasticAttention::ParityRun { kind, .. }) if *kind != ElasticSnapraidKind::Sync => {
@@ -7325,7 +7325,7 @@ pub(crate) mod execution {
     /// inside its namespace (`folder_usage`).
     ///
     /// A branch whose directory sits on the same device as its parent is NOT
-    /// mounted — its folders there would read as empty — so every folder is
+    /// mounted - its folders there would read as empty - so every folder is
     /// reported `NotMounted` instead; the check runs again after the walk, so
     /// a branch unmounted during it cannot leave a short figure behind.
     #[cfg(target_os = "linux")]
@@ -7408,7 +7408,7 @@ pub(crate) mod execution {
     /// must be private, restored in this boot and anchored; then the locks
     /// are released before the namespace is entered. The walk only reads, and
     /// holding the node lock for up to `USAGE_DEADLINE_SECS` would refuse
-    /// every other Elastic command on the node as busy for that long — the
+    /// every other Elastic command on the node as busy for that long - the
     /// n11 read of this very array included. What the locks would have kept
     /// out is a mover or a Restore running meanwhile: a file in flight may
     /// then be counted on both branches or on neither, the same imprecision a
@@ -7496,8 +7496,8 @@ pub(crate) mod execution {
     /// every command that may unmount, replace, add, remove or dissolve.
     ///
     /// No walk (the registration is free): returns at once. A walk: its worker
-    /// — named by the pid it wrote, and killed only if that pid is a process
-    /// running THIS helper binary, so a stale or reused pid is never shot — is
+    /// - named by the pid it wrote, and killed only if that pid is a process
+    /// running THIS helper binary, so a stale or reused pid is never shot - is
     /// sent SIGKILL. The walk's own helper then sees its worker die, answers
     /// the core with an error (the core retries the measurement later) and
     /// releases the registration, which is what this waits for. A walk that
@@ -7692,12 +7692,12 @@ pub(crate) mod execution {
         Restore,
         /// Adding one data disk to a LIVE array: formats exactly the slot the
         /// journal has just gained, mounts it, adds it to the running union
-        /// and syncs. It never mounts a union of its own — the one that is
-        /// already serving is the point — so `MergerfsMount` stays refused.
+        /// and syncs. It never mounts a union of its own - the one that is
+        /// already serving is the point - so `MergerfsMount` stays refused.
         AddDisk,
         /// Replacing the disk of one data slot: formats exactly that slot,
         /// whose role the identity swap took out of `formatted`. It mounts
-        /// nothing and syncs nothing — the Restore that follows mounts every
+        /// nothing and syncs nothing - the Restore that follows mounts every
         /// branch and publishes the union, and the rebuild and the Sync run as
         /// their own recorded operations.
         Replace,
@@ -7758,7 +7758,7 @@ pub(crate) mod execution {
         /// Erases every signature, behind the exclusive open, and verifies
         /// the device reads blank afterwards.
         fn wipe(&mut self, device: &Device) -> Result<(), String>;
-        /// Whether every parity file of `plan` is still empty — parity no
+        /// Whether every parity file of `plan` is still empty - parity no
         /// Sync has written yet. SnapRAID's log of a Sync over such parity has
         /// its own shape, which `SnapraidLog::apply` accepts only when told.
         fn parity_empty(&mut self, plan: &ElasticSpec) -> Result<bool, String>;
@@ -7943,7 +7943,7 @@ pub(crate) mod execution {
     }
 
     /// The Restore's mount sequence: the branch mounts, then `settle` on those
-    /// branches, then the union — whose step publishes it. The ORDER is the
+    /// branches, then the union - whose step publishes it. The ORDER is the
     /// guarantee: `publish_private` refuses an unsettled record, so a Restore
     /// that published first would fail instead of settling (W-A of the third
     /// review), and one Restore has to be enough.
@@ -7984,7 +7984,7 @@ pub(crate) mod execution {
                 } => {
                     // Create formats every role; an add formats exactly the
                     // slot the journal has just gained, which the `formatted`
-                    // check below is what actually enforces — every older
+                    // check below is what actually enforces - every older
                     // slot is already in it.
                     if !matches!(mode, StepMode::Create | StepMode::AddDisk | StepMode::Replace) {
                         return Err("only Create, a disk addition and a replacement format".into());
@@ -8001,8 +8001,8 @@ pub(crate) mod execution {
                         // have left. The undo can wipe exactly that one
                         // (`own_signatures_only`). MEASURED (M1, rig11): an
                         // interrupted mkfs leaves either no signature or only
-                        // the slot's own type with its own UUID — never a
-                        // foreign one — and mkfs or `wipefs --all` over it is
+                        // the slot's own type with its own UUID - never a
+                        // foreign one - and mkfs or `wipefs --all` over it is
                         // always clean, so the undo's rule covers every state
                         // it leaves.
                         if mode == StepMode::AddDisk {
@@ -8222,10 +8222,10 @@ pub(crate) mod execution {
     /// union serves throughout, so files change under this Sync as under
     /// any other, and snapraid exits 1 for that.
     ///
-    /// * `Complete` — parity covers the grown array; the checkpoint moves.
-    /// * `FilesChanged` — the add is done; parity is marked out of date, as
+    /// * `Complete` - parity covers the grown array; the checkpoint moves.
+    /// * `FilesChanged` - the add is done; parity is marked out of date, as
     ///   after a manual `Partial`, and the next Sync covers those files.
-    /// * anything else — the intent is cleared (the verdict is known, I1),
+    /// * anything else - the intent is cleared (the verdict is known, I1),
     ///   parity is marked stale, and the error fails the add, which keeps
     ///   its cause so the resume runs this Sync again.
     /// Whether every parity file of `spec` is still empty, as
@@ -8284,7 +8284,7 @@ pub(crate) mod execution {
         // M3 of the release review: an array whose parity no Sync has written
         // yet (created, never filled) answers this Sync with SnapRAID's
         // "nothing to do on empty parity" log, which the log check accepts
-        // only when told — exactly as the manual Sync is told by
+        // only when told - exactly as the manual Sync is told by
         // `maintenance_guard`. Measured before the run: the run is what
         // writes it.
         let empty_parity = system.parity_empty(plan)?;
@@ -8307,7 +8307,7 @@ pub(crate) mod execution {
             // The stale marker is NOT cleared here: only a write that records
             // a successful Sync run may clear it (`transfer_transition`), and
             // the add's Sync is not a recorded run. A marker an earlier
-            // attempt left stays until the next recorded Sync — conservative.
+            // attempt left stays until the next recorded Sync - conservative.
             Ok(SnapraidVerdict::Complete) => {
                 journal.sync_completed_at = Some(timestamp()?);
                 root.save(journal)
@@ -8468,7 +8468,7 @@ pub(crate) mod execution {
         /// each such block as `error:<block>:<disk>:<file>: Unexpected attribute
         /// change` or `...: Open ENOENT error.`, counts it in
         /// `summary:error_file`, ends with `summary:exit:error`, prints
-        /// "WARNING! Unexpected file errors!" and exits 1 — while the source
+        /// "WARNING! Unexpected file errors!" and exits 1 - while the source
         /// calls it "not a serious error ... Rerun the sync command". Measured
         /// on rig11 (2026-09-17): a Sync over files being appended to logged
         /// 9 815 such tags, `summary:error_file:9815`, `error_io:0`,
@@ -8501,14 +8501,14 @@ pub(crate) mod execution {
         argv: Vec<String>,
         /// A verdict marker that is anything else.
         other_fault: bool,
-        /// Markers in the tool's OWN log that are a verdict — `error:`,
-        /// `parity_error:`, `msg:error:` — verbatim and bounded, so a run can
+        /// Markers in the tool's OWN log that are a verdict - `error:`,
+        /// `parity_error:`, `msg:error:` - verbatim and bounded, so a run can
         /// say what the tool actually reported instead of only that something
         /// was reported.
         fault: Option<String>,
         /// `msg:fatal:` lines, verbatim and bounded. DESPITE THE SPELLING THIS
         /// IS NOT A VERDICT. Measured on rig11 (2026-09-13), three different
-        /// texts arrive under this marker on runs that finished perfectly —
+        /// texts arrive under this marker on runs that finished perfectly -
         /// exit 0, complete summary, parity written: the two-parity
         /// recommendation, a content file read from its second copy, and a
         /// first sync assuming an empty content file. Genuine faults carrying
@@ -8518,7 +8518,7 @@ pub(crate) mod execution {
         advisory: Option<String>,
         /// What the tool wrote to stderr, bounded and on one line, or `None`
         /// when it wrote nothing. This is EVIDENCE, never a verdict: snapraid
-        /// prints configuration advice there on a perfectly healthy run — an
+        /// prints configuration advice there on a perfectly healthy run - an
         /// array with six or more data disks and one parity gets "WARNING! For
         /// N disks, it's recommended to use two parity levels." on EVERY run.
         /// Reading that as failure left a correct array read-only and its
@@ -8527,7 +8527,7 @@ pub(crate) mod execution {
     }
 
     /// Keeps a marker line the log carried, verbatim, joined and bounded. The
-    /// text is evidence an operator reads, so it is never summarised away —
+    /// text is evidence an operator reads, so it is never summarised away -
     /// only cut at the bound every journal text is cut at.
     fn record_marker(slot: &mut Option<String>, line: &str) {
         let text = slot.get_or_insert_with(String::new);
@@ -8768,8 +8768,8 @@ pub(crate) mod execution {
             // Only the markers that ARE a verdict stop the run here, and the
             // reason names what the tool said. A `msg:fatal:` advisory does
             // NOT short-circuit: everything needed to judge the run is the
-            // contract below — the summary, one 100% progress entry, exactly
-            // one `Everything OK` and three zeroed counters — and that
+            // contract below - the summary, one 100% progress entry, exactly
+            // one `Everything OK` and three zeroed counters - and that
             // contract demands positive evidence, so a run that died part-way
             // still fails whatever it printed.
             if let Some(fault) = &self.fault {
@@ -8842,7 +8842,7 @@ pub(crate) mod execution {
         /// errors it met, so its `error:` lines are its work, not its failure;
         /// the verdict is the summary. MEASURED (snapraid 13.0-1): the summary
         /// is `summary:error`, `summary:error_recovered`,
-        /// `summary:error_unrecoverable` and `summary:exit` — `ok` with nothing
+        /// `summary:error_unrecoverable` and `summary:exit` - `ok` with nothing
         /// to do, otherwise `recovered` EVEN WHEN NOTHING WAS RECOVERED (a
         /// block of a file rewritten since the last Sync is counted and
         /// skipped), so the counters decide.
@@ -8881,9 +8881,9 @@ pub(crate) mod execution {
             }
             run.accessed_mb = self.progress.first().map(|(_, mb)| *mb);
             // A REPAIR THAT WROTE NOTHING IS NOT A SUCCESS. snapraid says
-            // "Everything OK" and exits 0 for it — measured with `-e fix` and
+            // "Everything OK" and exits 0 for it - measured with `-e fix` and
             // no scrub behind it, and with `-e fix` over a file rewritten
-            // since the Sync — so only the counters tell the two apart.
+            // since the Sync - so only the counters tell the two apart.
             let verdict = match (exit.as_slice(), scope) {
                 (["ok"], _) if errors == 0 => {
                     run.detail = Some(crate::refusal::wire(
@@ -9152,7 +9152,7 @@ pub(crate) mod execution {
 
     /// A SnapRAID run record that never started: the gate or a precondition
     /// refused it, and `detail` is the closed-vocabulary reason. It is
-    /// returned, never saved — the journal stays exactly as it was (I5).
+    /// returned, never saved - the journal stays exactly as it was (I5).
     fn refused_run(operation_id: &str, kind: &ElasticSnapraidKind, detail: &str) -> Result<ElasticSnapraidRun, String> {
         let now = timestamp()?;
         Ok(ElasticSnapraidRun {
@@ -9592,7 +9592,7 @@ pub(crate) mod execution {
 
     /// Closes a Sync, a Scrub or a Fix a reboot or a killed helper left
     /// Running, before Restore brings the array back. None can still run:
-    /// every one holds the array lock — its snapraid child inherits it — and
+    /// every one holds the array lock - its snapraid child inherits it - and
     /// the caller holds it now. The attempt stays in the history as
     /// interrupted and the intent is cleared.
     ///
@@ -9815,9 +9815,9 @@ pub(crate) mod execution {
     }
 
     /// H10: settles the intent an unfinished add left, before anything
-    /// plans. Each of its steps is idempotent against a durable fact — the
+    /// plans. Each of its steps is idempotent against a durable fact - the
     /// `formatted` list gates mkfs, the mount table gates the mount, the live
-    /// union gates the join, the config write is atomic — and the array lock
+    /// union gates the join, the config write is atomic - and the array lock
     /// held here proves no snapraid of it still runs, so its intent is only
     /// "this step may have happened", which the next step's own check
     /// answers. A Sync that may have run part-way leaves parity stale. An
@@ -9850,7 +9850,7 @@ pub(crate) mod execution {
             let current_boot = boot_id()?;
             // H6 and H10 first, each saved under the array lock: a parity run
             // an older helper left pinned becomes its recorded cause, and the
-            // intent an unfinished add left is settled — neither is a
+            // intent an unfinished add left is settled - neither is a
             // reason for a Restore to refuse, and neither is laundered by it.
             let mut settled = journal.clone();
             let normalised = normalise_pinned_parity_run(&mut settled);
@@ -9972,21 +9972,21 @@ pub(crate) mod execution {
         finish(root, &mut journal, outcome, worker.as_deref())
     }
 
-    /// One more data disk on a LIVE array — §5.3's headline operation.
+    /// One more data disk on a LIVE array - §5.3's headline operation.
     ///
     /// The journal gains the slot BEFORE anything is formatted, and that order
     /// is the whole recovery story: the journal is the only durable record of
     /// which slot a half-finished add belongs to and of the filesystem UUID
     /// the mkfs was given. A node that loses power between the format and the
-    /// sync therefore comes back able to finish the add — a repeat of this
-    /// very command — instead of holding a disk nothing can account for.
+    /// sync therefore comes back able to finish the add - a repeat of this
+    /// very command - instead of holding a disk nothing can account for.
     /// Every step is idempotent against that record: `formatted` gates the
     /// mkfs, the mount table gates the mount, and the live union is read
     /// before the branch is appended to it.
     ///
     /// The union is never taken down. `union_mounted` is checked against BOTH
-    /// shapes the array may legitimately be in — N branches before the xattr
-    /// write, N+1 after it — because a retry arrives with the branch already
+    /// shapes the array may legitimately be in - N branches before the xattr
+    /// write, N+1 after it - because a retry arrives with the branch already
     /// there.
     fn add_data_disk(
         root: &Root,
@@ -10038,7 +10038,7 @@ pub(crate) mod execution {
     /// What an add request came to.
     enum AddVerdict {
         /// H8: A REFUSAL IS NOT A FAULT. The journal is handed back exactly as
-        /// it was read — not written, its stage not touched (I5) — with the
+        /// it was read - not written, its stage not touched (I5) - with the
         /// rule that said no and why.
         Refused(Journal, ElasticRefusal, String),
         /// The add ran, from the growth of the spec (or the resume of it) on;
@@ -10103,7 +10103,7 @@ pub(crate) mod execution {
                     // core did not get to record (E9). The stored entry is
                     // what everything below goes on against, so it has to be
                     // the SAME disk down to the filesystem UUID the mkfs was
-                    // given — a different UUID would mean formatting a member
+                    // given - a different UUID would mean formatting a member
                     // of the array a second time.
                     Some(index) => {
                         if journal.spec.data[index] != *disk || index + 1 != journal.spec.data.len() {
@@ -10147,7 +10147,7 @@ pub(crate) mod execution {
                         // create path uses, and it is reused rather than copied
                         // so a disk cannot be admitted here under a rule create
                         // refuses. The name is blanked because THIS array's
-                        // name is legitimately taken — by this array.
+                        // name is legitimately taken - by this array.
                         if let Err(error) = claims_guard(&others, &candidate) {
                             return refuse(journal, ElasticRefusal::DiskClaimed, &error);
                         }
@@ -10173,11 +10173,11 @@ pub(crate) mod execution {
     }
 
     /// Everything an admitted add does after the spec grew, over the step
-    /// system — so every stop point and every resume of it is reachable with
+    /// system - so every stop point and every resume of it is reachable with
     /// the fakes, and the executor arm is what the tests drive.
     ///
     /// The union is never taken down. It is checked against BOTH shapes the
-    /// array may legitimately be in — N branches before the join, N+1 after —
+    /// array may legitimately be in - N branches before the join, N+1 after -
     /// because a resume arrives with the branch already there.
     fn continue_add(
         root: &Root,
@@ -10201,8 +10201,8 @@ pub(crate) mod execution {
                 return Err("unmounted array branch".into());
             }
         }
-        // `union_mounted` is strict by design — any difference from the spec
-        // is an error rather than a `false` — so the shape a resume leaves is
+        // `union_mounted` is strict by design - any difference from the spec
+        // is an error rather than a `false` - so the shape a resume leaves is
         // tried first and only the failure of the shape a FIRST attempt
         // expects is reported.
         let in_union = system.union_mounted(&spec_after).unwrap_or(false);
@@ -10431,7 +10431,7 @@ pub(crate) mod execution {
     /// * `private_operation`'s fresh-boot block resolves EVERY member, so the
     ///   dead disk fails it before this function runs; and `replaceable_slot`
     ///   refuses while `anchor.is_some()` although `private_operation` demands
-    ///   an anchor whenever the boot is not fresh — two guards that cannot both
+    ///   an anchor whenever the boot is not fresh - two guards that cannot both
     ///   be satisfied, the second of which also ignores the anchor's boot id
     ///   (findings 5/W4).
     /// * The journal swap is durable while the core's row is rewritten only on
@@ -10442,7 +10442,7 @@ pub(crate) mod execution {
     ///   rozpoczęte") instead of skipping it the way `plan_add_data_disk` does,
     ///   so an interrupted replacement cannot be finished (finding 7/W2).
     /// * `accept_stale_parity` admits a rebuild whose own verdict then rejects
-    ///   the `error_unrecoverable > 0` result that rebuild produces — one of
+    ///   the `error_unrecoverable > 0` result that rebuild produces - one of
     ///   the two has to give (finding 6/W3).
     /// * The union stays read-write across the multi-hour rebuild, so on a
     ///   cacheless array `mfs` can send new client files onto the very branch
@@ -10461,7 +10461,7 @@ pub(crate) mod execution {
     /// all: every command resolves a member by the filesystem UUID the journal
     /// recorded (`filesystem_matches`), and a new disk does not carry it. So
     /// the identity has to change in the journal first, and that is the whole
-    /// risk of the operation — a swap that touched anything else would point
+    /// risk of the operation - a swap that touched anything else would point
     /// the array at storage that is not its own. `Root::replace_data_disk`
     /// writes exactly five fields of exactly one data slot and re-runs every
     /// invariant.
@@ -10483,7 +10483,7 @@ pub(crate) mod execution {
     ///
     /// THE UNION IS NOT PUBLISHED IN THIS BOOT while this runs, and the guard
     /// insists on it. A filesystem mounted under a live mergerfs is not
-    /// reliably seen by it — it resolved its branch paths when it started —
+    /// reliably seen by it - it resolved its branch paths when it started -
     /// so a rebuild under a serving union could write into a directory of the
     /// ROOT filesystem that the new mount now shadows. After a boot an array
     /// with a missing member cannot be restored anyway, so the natural order
@@ -10594,7 +10594,7 @@ pub(crate) mod execution {
     /// array's filesystem. Such a disk is not a replacement case: the repair
     /// is, and swapping the identity would abandon a working disk's data. It
     /// takes the inventory as an argument because the caller has already read
-    /// it — and because the rest of the guard is a question about the journal
+    /// it - and because the rest of the guard is a question about the journal
     /// alone.
     fn old_disk_is_healthy(journal: &Journal, slot: usize, devices: &[Device]) -> bool {
         let Some(old) = journal.spec.data.get(slot) else {
@@ -10606,7 +10606,7 @@ pub(crate) mod execution {
         resolve(old, devices).is_ok_and(|device| filesystem_matches(&journal.spec, role, device).is_ok())
     }
 
-    /// The slot a replacement may take, with every reason it may not — all of
+    /// The slot a replacement may take, with every reason it may not - all of
     /// them answered from the journal and the request, so nothing here depends
     /// on what the node's inventory happens to say.
     fn replaceable_slot(journal: &Journal, request: &ReplaceRequest<'_>) -> Result<usize, String> {
@@ -10691,7 +10691,7 @@ pub(crate) mod execution {
     ///
     /// A private array's branches are NOT unmounted one by one. They live in
     /// the mergerfs process's own mount namespace, which this process cannot
-    /// reach and which the kernel destroys with its last member — so stopping
+    /// reach and which the kernel destroys with its last member - so stopping
     /// that process IS the release, and `elastic_namespace::stop` is what
     /// proves the process it stopped was ours.
     ///
@@ -10699,7 +10699,7 @@ pub(crate) mod execution {
     /// have a visible consequence a caller has to know about: `ElasticClaims`
     /// reads the journals, so the members and the NAME of a dissolved array go
     /// on reading as reserved on this node until the journal is adopted away
-    /// by an import — and until a wipe primitive exists the disks read as
+    /// by an import - and until a wipe primitive exists the disks read as
     /// `used` rather than `free`. That is the price of the operation being
     /// reversible, and it is what the dialog promises.
     ///
@@ -11221,7 +11221,7 @@ pub(crate) mod execution {
             // The undo enters the array's namespace only where its branch
             // mounts can still exist: this boot, with a live anchor. After a
             // boot, or once the union process is gone, nothing of the array
-            // is mounted anywhere, and the undo runs here — which is what
+            // is mounted anywhere, and the undo runs here - which is what
             // lets it be the way out of an add a reboot interrupted, before
             // any Restore could bring the array back.
             crate::HelperCommand::ElasticAddDiskAbort { array_id, owner, disk, .. } => {
@@ -11270,8 +11270,8 @@ pub(crate) mod execution {
                 // for the union path: `union_mounted` resolves every device of
                 // the layout and validates the mergerfs options, which answers
                 // "is this array mounted the way its spec says" and errors on
-                // anything else. A scan asks the smaller question — is
-                // something publishing this path right now — because a lost
+                // anything else. A scan asks the smaller question - is
+                // something publishing this path right now - because a lost
                 // array is exactly the case where the fuller answer is not
                 // available.
                 let rows = mount_rows().ok();
@@ -11702,8 +11702,8 @@ pub(crate) mod execution {
     // were mounted.
     //
     // So the authoritative gate is an exclusive open of the block device,
-    // which the kernel refuses with EBUSY whenever the device — or ANY of its
-    // partitions — carries a filesystem mounted in ANY namespace, or is
+    // which the kernel refuses with EBUSY whenever the device - or ANY of its
+    // partitions - carries a filesystem mounted in ANY namespace, or is
     // claimed by a device-mapper or md holder. `open_exclusive` is the LAST
     // thing that happens before anything is written, and its refusal is the
     // answer: there is no force flag and nothing retries past it. Every other
@@ -11713,8 +11713,8 @@ pub(crate) mod execution {
     ///
     /// `exclusive` is the outcome of the exclusive open, already classified.
     /// It is a FIELD rather than a call inside `wipe_verdict` so the decision
-    /// stays pure and every refusal — the kernel's EBUSY included, which no
-    /// unit test can provoke without a real mounted device — can be exercised
+    /// stays pure and every refusal - the kernel's EBUSY included, which no
+    /// unit test can provoke without a real mounted device - can be exercised
     /// directly.
     pub(crate) struct WipeFacts {
         pub(crate) device: String,
@@ -11722,7 +11722,7 @@ pub(crate) mod execution {
         /// md array, a device-mapper table, a mounted LUKS.
         pub(crate) holders: Vec<String>,
         /// Mounts this node's OWN namespace shows for the disk or any of its
-        /// partitions. Never trusted when empty — see the note above.
+        /// partitions. Never trusted when empty - see the note above.
         pub(crate) host_mounts: Vec<String>,
         pub(crate) swap: bool,
         /// Everything `wipefs --no-act` found, i.e. what the erase would take.
@@ -11739,7 +11739,7 @@ pub(crate) mod execution {
         pub(crate) name: String,
         /// Whether the array is serving right now: the union is published, or
         /// the journal still holds a namespace anchor. `None` means the mount
-        /// table could not be read — unknown, never "not serving".
+        /// table could not be read - unknown, never "not serving".
         pub(crate) serving: Option<bool>,
     }
 
@@ -11903,7 +11903,7 @@ pub(crate) mod execution {
         })
     }
 
-    /// Opens the block device the way the erase needs it — for writing, and
+    /// Opens the block device the way the erase needs it - for writing, and
     /// EXCLUSIVELY. `O_EXCL` on a block device is not the file-creation flag:
     /// the kernel takes it as a claim on the whole device and refuses it while
     /// anything else holds the device or any of its partitions, mounts
@@ -11926,7 +11926,7 @@ pub(crate) mod execution {
 
     /// `maj:min` of the disk and of every partition on it, from sysfs. The
     /// mount and swap checks need the partitions too: the system disk is
-    /// almost never mounted itself — its partitions are.
+    /// almost never mounted itself - its partitions are.
     fn device_numbers(device: &Device) -> Result<Vec<String>, String> {
         let mut out = vec![device.major_minor.clone()];
         let base = PathBuf::from(format!("/sys/class/block/{}", device.kernel));
@@ -12126,16 +12126,16 @@ pub(crate) mod execution {
         // what the admin lost belongs to the core, which owns the UI language.
         let mut steps = vec![format!("open(O_RDWR|O_EXCL) {}", resolved.path)];
         // The journal is released AFTER the verified erase, never before. Held
-        // the other way round, a `wipefs` that then failed — an absent tool, a
-        // device that went away, a refusal — left the array permanently
+        // the other way round, a `wipefs` that then failed - an absent tool, a
+        // device that went away, a refusal - left the array permanently
         // unimportable AND disarmed the acknowledgement guard on every sibling
         // disk, because no journal claimed them any more. That is a regression
         // of the exact guard the 2026-09-15 near-miss motivated.
         //
         // `drop(gate)` stays here and is not an oversight: `wipefs` takes its
         // own `O_EXCL`, so holding ours would make it fail with EBUSY. The gate
-        // did its job — it is the thing that proved no namespace holds this
-        // device — and the window between the two opens belongs to the kernel,
+        // did its job - it is the thing that proved no namespace holds this
+        // device - and the window between the two opens belongs to the kernel,
         // not to us.
         drop(gate);
         let wipefs = tool(&["/usr/sbin/wipefs", "/sbin/wipefs", "/usr/bin/wipefs"])?;
@@ -12553,7 +12553,7 @@ pub(crate) mod execution {
         /// It exists so the lifecycle refusals can be reached with no worker:
         /// a schema-2 journal carries a private topology, and every operation
         /// on one demands a confirmed publication before it looks at anything
-        /// else — which is the first refusal and would hide all the others.
+        /// else - which is the first refusal and would hide all the others.
         fn legacy_journal_of(
             root: &Root,
             spec: &ElasticCreateSpec,
@@ -12605,7 +12605,7 @@ pub(crate) mod execution {
 
         /// A plain `xfs` signature is what a dissolved Elastic Array leaves
         /// behind, and it is the ONE shape the wipe exists for. Nothing in the
-        /// facts refuses it, so it has to reach the erase — otherwise the
+        /// facts refuses it, so it has to reach the erase - otherwise the
         /// guards below would all be "passing" by refusing everything.
         #[test]
         fn a_disk_with_only_a_filesystem_signature_is_cleared() {
@@ -12740,7 +12740,7 @@ pub(crate) mod execution {
         /// mounted block device, so the gate is a pure decision over the
         /// injected open result: `exclusive_open_refusal` classifies the errno
         /// (tested below) and `wipe_verdict` honours the verdict. The real
-        /// path has no other route to the erase — `guarded_wipe` assigns
+        /// path has no other route to the erase - `guarded_wipe` assigns
         /// `facts.exclusive` from `open_exclusive` and calls `wipe_verdict`
         /// immediately after.
         #[test]
@@ -12750,7 +12750,7 @@ pub(crate) mod execution {
             let facts = WipeFacts { exclusive: Err(busy.clone()), ..wipe_facts() };
             assert_eq!(refusal(&facts), busy, "odmowa jądra jest odpowiedzią, nie ostrzeżeniem");
 
-            // Every other fact clean, an acknowledged journal released — still
+            // Every other fact clean, an acknowledged journal released - still
             // refused, and refused with the KERNEL's reason rather than any
             // earlier one.
             let acknowledged = WipeFacts {
@@ -12810,7 +12810,7 @@ pub(crate) mod execution {
             let file = dir.0.join("device");
             std::fs::write(&file, "nie jest urządzeniem blokowym").expect("plik");
             // A regular file has no exclusive claim to lose, so this succeeds
-            // — which is exactly what proves the open happened.
+            // - which is exactly what proves the open happened.
             open_exclusive(file.to_str().expect("ścieżka")).expect("otwarcie zwykłego pliku");
 
             let missing = dir.0.join("nie-ma");
@@ -12853,7 +12853,7 @@ pub(crate) mod execution {
                 .is_empty());
         }
 
-        /// Releasing the claim means the journal is GONE — that is the whole
+        /// Releasing the claim means the journal is GONE - that is the whole
         /// cost of the acknowledgement, and it has to be real.
         #[test]
         fn forgetting_a_journal_releases_the_claim_and_refuses_a_serving_array() {
@@ -13047,9 +13047,9 @@ summary:exit:error
         // Repairs as snapraid 13.0-1 logged them on rig11 (2026-09-17), against
         // scratch arrays under `/home/critix/snapraid-fix-probe` (deleted
         // afterwards). Kept verbatim from `selftest:` on, except for the run's
-        // own header — `log_text` supplies `command`, `conf:file`, `blocksize`
+        // own header - `log_text` supplies `command`, `conf:file`, `blocksize`
         // and `mode` for the fixture array, and each test writes the `argv:`
-        // lines of the invocation it claims — and, in the two long runs, the
+        // lines of the invocation it claims - and, in the two long runs, the
         // repeated per-block tags cut to the first six.
         /// `snapraid -e fix` after a full scrub marked the silently corrupted block of `sub/D.bin` (run p6).
         const FIX_MARKED_BLOCKS_BODY: &str = "selftest:
@@ -13232,7 +13232,7 @@ summary:error_unrecoverable:0
 summary:exit:recovered
 ";
 
-        /// the same rebuild while parity was out of date — a file on the OTHER disk rewritten in place after the last Sync: 10 blocks unrecoverable, exit 1 (run r5); 977 repeated per-block tag lines cut.
+        /// the same rebuild while parity was out of date - a file on the OTHER disk rewritten in place after the last Sync: 10 blocks unrecoverable, exit 1 (run r5); 977 repeated per-block tag lines cut.
         const REBUILD_STALE_PARITY_BODY: &str = "selftest:
 msg:progress: Self test...
 uuid:by-uuid:65:130:a94faca5-1363-4d04-a4ad-a989ceba45cf: found ../../sdy2
@@ -13628,7 +13628,7 @@ summary:exit:unrecoverable
 
         /// A repair passes only as one of the two filtered invocations measured
         /// not to revert users' data, read back from the tool's own log, and is
-        /// judged by its counters — snapraid says `recovered` and even
+        /// judged by its counters - snapraid says `recovered` and even
         /// "Everything OK" when it recovered nothing.
         #[test]
         fn a_repair_passes_only_as_a_filtered_fix_and_is_judged_by_its_counters() {
@@ -14137,8 +14137,8 @@ Nothing to do
         /// H2, REPLACING `manual_result_persists_known_failure_without_clearing_pending_or_sync`,
         /// which pinned the opposite on purpose (D1 of the 2026-09-23 design):
         /// a failed parity run used to keep its `Pending::Maintenance` next to
-        /// the finished run, and every operation — the repair and Restore
-        /// included — refused the array for good.
+        /// the finished run, and every operation - the repair and Restore
+        /// included - refused the array for good.
         ///
         /// FAILED AND RECORDED: the run finished and its verdict is known, so no
         /// intent remains; the verdict is the array's recorded cause; a failed
@@ -14587,7 +14587,7 @@ Nothing to do
         }
 
         /// THE rig11 REGRESSION. The mover's coupled Sync did everything right
-        /// — exit 0, `Everything OK`, parity complete — and a single line of
+        /// - exit 0, `Everything OK`, parity complete - and a single line of
         /// advice on stderr turned it into `needs_attention`, held the union
         /// read-only and left the array claiming stale parity.
         #[test]
@@ -14800,7 +14800,7 @@ Nothing to do
         /// unmount `EBUSY` and a dissolve find a live process. A real forked
         /// "worker" registers exactly as `folder_usage_unlocked` does; the
         /// stop kills it, waits for the registration to be released and
-        /// returns — and it never shoots a process that is not this binary.
+        /// returns - and it never shoots a process that is not this binary.
         #[test]
         fn an_array_command_stops_a_running_folder_walk_and_nothing_else() {
             let _isolation = FORK_REOPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -14893,7 +14893,7 @@ Nothing to do
         }
 
         /// Critic wave 7, R2-2 b/c: a finished walk leaves no pid behind, and
-        /// the registration file goes with the array's journal — unless a
+        /// the registration file goes with the array's journal - unless a
         /// walk still holds it.
         #[test]
         fn a_finished_walk_leaves_no_pid_and_a_released_array_no_registration() {
@@ -15244,7 +15244,7 @@ Nothing to do
         }
 
         /// Round 4: a journal a NEWER helper wrote still loads here, so rolling
-        /// the binary back stays possible — the invariants, not the field list,
+        /// the binary back stays possible - the invariants, not the field list,
         /// are what refuse a journal that does not describe a legal array.
         #[test]
         fn a_field_a_newer_helper_added_still_loads_while_a_broken_invariant_does_not() {
@@ -15263,7 +15263,7 @@ Nothing to do
             assert_eq!(root.claims().expect("claims").complete().expect("complete").len(), 1);
             // AND THE ROUND TRIP: a save gives the later helper's fields back
             // unchanged. Without this, ignoring unknown fields is not a
-            // rollback but a slower deletion — roll back, run one operation,
+            // rollback but a slower deletion - roll back, run one operation,
             // roll forward, and the newer version's state is gone for good.
             root.save(&loaded).expect("save");
             let rewritten: serde_json::Value =
@@ -15272,7 +15272,7 @@ Nothing to do
             assert_eq!(rewritten.get("interrupted_scrub_marker"), Some(&serde_json::json!("from-0.14")));
             assert_eq!(rewritten.get("future_counters"), Some(&serde_json::json!({ "repairs": 3 })));
             // EVERY CONTEXT-CRITICAL KEY IS WRITTEN, empty or not, and the
-            // journal says so — that marker is what lets the next load tell a
+            // journal says so - that marker is what lets the next load tell a
             // field that is empty from a field that is gone.
             assert_eq!(rewritten.get("fields_complete"), Some(&serde_json::json!(true)));
             for key in [
@@ -15312,7 +15312,7 @@ Nothing to do
                 // And the array still CLAIMS its disks: the spec-only recovery
                 // keeps the claim, records why the journal did not load and
                 // leaves `anchored` unknown, so no guard reads the refusal as
-                // "this array is not using its disks" — and `forgettable`,
+                // "this array is not using its disks" - and `forgettable`,
                 // which is the one that would delete a journal with a record in
                 // flight, is never reached at all.
                 let claims = root.claims().expect("lista").complete().expect("spec-only recovery");
@@ -15403,7 +15403,7 @@ Nothing to do
         }
 
         /// THE DEFECT THIS PINS: the array's headline operation persisted its
-        /// new disk with `save`, and `save` refuses every spec change — so the
+        /// new disk with `save`, and `save` refuses every spec change - so the
         /// online add could not work at all, and no test called the persist
         /// path to find out. `grow_data` is the narrow road it needs, and the
         /// refusal `save` carries has to keep refusing everything else.
@@ -15458,7 +15458,7 @@ Nothing to do
 
         /// The identity swap of a disk replacement: exactly one data slot's
         /// five identity fields, the slot's role out of `formatted`, and
-        /// nothing else — on disk, before anything is formatted.
+        /// nothing else - on disk, before anything is formatted.
         #[test]
         fn replacing_a_disk_swaps_one_slot_and_nothing_else() {
             let dir = Temp::new();
@@ -15623,7 +15623,7 @@ Nothing to do
             );
             assert_eq!((stored.pending.clone(), stored.formatted.clone()), (None, Vec::new()), "nothing else moved");
 
-            // THE CALLER CAN GO ON SAVING what it was handed — the whole reason
+            // THE CALLER CAN GO ON SAVING what it was handed - the whole reason
             // `grow_data` returns the journal rather than `()`. An in-memory
             // copy from before the growth is what `save` still refuses.
             root.save(&grown).expect("the grown journal saves");
@@ -15670,7 +15670,7 @@ Nothing to do
         /// the answer names the rule in `refused` and the reason in `detail`.
         ///
         /// These are the refusals that come BEFORE the executor reads a single
-        /// device — the ones a test can reach on a node with none of the
+        /// device - the ones a test can reach on a node with none of the
         /// array's disks attached. A schema-1 journal is used on purpose: a
         /// schema-2 one carries a private topology and every operation on it
         /// demands a confirmed publication first.
@@ -15784,8 +15784,8 @@ Nothing to do
             }
         }
 
-        /// A Ready, published array — one data disk, one parity, its first
-        /// Sync confirmed — whose journal lives under `dir/root`.
+        /// A Ready, published array - one data disk, one parity, its first
+        /// Sync confirmed - whose journal lives under `dir/root`.
         fn add_bench() -> (Temp, Root, Journal) {
             let dir = Temp::new();
             let mut spec = spec();
@@ -15998,7 +15998,7 @@ Nothing to do
         /// M3 of the release review: an add to an array whose parity no Sync
         /// has written yet ends with SnapRAID's "nothing to do on empty
         /// parity" log. It is a complete Sync there, as it is for the manual
-        /// one — and only there: the same log over parity that holds data is
+        /// one - and only there: the same log over parity that holds data is
         /// still refused.
         #[test]
         fn add_sync_over_empty_parity_completes() {
@@ -16021,7 +16021,7 @@ Nothing to do
         }
 
         /// ...and a Sync that reports damage keeps the add recorded: its
-        /// cause, no intent, parity stale — and the resume runs the Sync again
+        /// cause, no intent, parity stale - and the resume runs the Sync again
         /// and finishes the add.
         #[test]
         fn add_sync_with_data_errors_records_add_attention() {
@@ -16062,8 +16062,8 @@ Nothing to do
             assert_eq!(assert_added(&root, "resumed").stale_parity_bytes, Some(0));
         }
 
-        /// H11: a resume never formats over a signature — not even over the
-        /// partial filesystem the add's own interrupted mkfs left — and says
+        /// H11: a resume never formats over a signature - not even over the
+        /// partial filesystem the add's own interrupted mkfs left - and says
         /// the way out is the undo. The undo's own rule is that it erases ONLY
         /// that filesystem; measured (M1, rig11), an interrupted mkfs leaves
         /// nothing else for it to meet.
@@ -16187,7 +16187,7 @@ Nothing to do
                 }
             }
             // NOT JOINED, AFTER A BOOT (pinned): no union and no branch are
-            // mounted, so there is no directory to read — and none is needed:
+            // mounted, so there is no directory to read - and none is needed:
             // the journal proves the add never tried to append the branch, so
             // no client ever reached the disk through the share. The undo goes
             // on, erasing only the add's own filesystem; nothing is unmounted.
@@ -16355,7 +16355,7 @@ Nothing to do
         }
 
         /// Dissolving refuses while the array still owes an answer, and it
-        /// refuses before it unmounts anything — the union coming down is what
+        /// refuses before it unmounts anything - the union coming down is what
         /// takes every client's handles away, so an array whose journal does
         /// not yet know what is on its disks must keep them.
         #[test]
@@ -16984,8 +16984,8 @@ Nothing to do
                 }
             }
             // M1: the acknowledgement is bound to THE fault. One that names
-            // any other run — an older fault, or a request queued before a
-            // newer Scrub recorded this one — acknowledges nothing.
+            // any other run - an older fault, or a request queued before a
+            // newer Scrub recorded this one - acknowledges nothing.
             for fault in [&scrub_fault, &fix_fault] {
                 let facts = ElasticAdmission {
                     stage: ElasticStage::NeedsAttention,
@@ -17058,7 +17058,7 @@ Nothing to do
                 (false, Some(false), Ok(())),
                 (false, Some(true), Err(AddJoined)),
                 // B1: a joined intent is forward only, whatever a live read
-                // says — an unmounted union proves nothing about the files
+                // says - an unmounted union proves nothing about the files
                 // the branch received while it was mounted.
                 (true, Some(false), Err(AddJoined)),
                 (true, None, Err(AddJoined)),
@@ -17070,7 +17070,7 @@ Nothing to do
 
         /// The end-to-end replacement of `only_a_repair_may_start_on_an_array_that_needs_attention`,
         /// which proved the Fix-from-attention gate on a HAND-BUILT journal
-        /// with no pending — a state no real failure produced (C1 of the
+        /// with no pending - a state no real failure produced (C1 of the
         /// 2026-09-23 design). Here the journal comes out of a real failed
         /// Scrub, through the real run path, and each request goes through
         /// the real executor entry. The fixture carries no parity, so a
@@ -17116,7 +17116,7 @@ Nothing to do
             // The repair and another Scrub get past the gate.
             assert_eq!(ask(1, fix.clone(), None), "no_parity");
             assert_eq!(ask(2, ElasticSnapraidKind::Scrub, None), "no_parity");
-            // A Sync over the fault needs the admin's acknowledgement (I3) —
+            // A Sync over the fault needs the admin's acknowledgement (I3) -
             // of THIS fault, by the operation id of the Scrub that recorded it.
             assert_eq!(ask(3, ElasticSnapraidKind::Sync, None), "fault_unacknowledged");
             assert_eq!(ask(9, ElasticSnapraidKind::Sync, Some("abababab-abab-4bab-8bab-abababababab")), "fault_unacknowledged");
@@ -17129,8 +17129,8 @@ Nothing to do
             root.save(&held).expect("save");
             assert_eq!(ask(5, fix.clone(), None), "operation_pending");
 
-            // A NeedsAttention without a recorded cause — a journal an older
-            // helper wrote — admits none of the three (I2): a Restore only.
+            // A NeedsAttention without a recorded cause - a journal an older
+            // helper wrote - admits none of the three (I2): a Restore only.
             let dir = Temp::new();
             let root = Root::open(&dir.0, uid).expect("root");
             let mut legacy = legacy_journal(&root);
@@ -17145,8 +17145,8 @@ Nothing to do
             }
         }
 
-        /// H6: a failed run a 0.13.0 helper left pinned — its
-        /// `Pending::Maintenance` next to the finished run — is converted on
+        /// H6: a failed run a 0.13.0 helper left pinned - its
+        /// `Pending::Maintenance` next to the finished run - is converted on
         /// first touch, by the maintenance path and by Restore, into the cause
         /// it always was. The converted journal then admits the repair.
         #[test]
@@ -17321,7 +17321,7 @@ Nothing to do
                 .expect_err("foreign union"),
                 "foreign union in the AddBranch step"
             );
-            // An unmount never runs through this executor at all — the dissolve
+            // An unmount never runs through this executor at all - the dissolve
             // walks its own plan, in the namespace that can see the mounts.
             for mode in [StepMode::Create, StepMode::Restore, StepMode::AddDisk] {
                 assert_eq!(
@@ -18499,7 +18499,7 @@ Nothing to do
 
         /// Asserts the durable array state a client of the share depends on:
         /// no service state (so no Hold, and nothing to Resume) and a stage
-        /// that is serving — `Ready`, or `SyncPending` while the coupled Sync
+        /// that is serving - `Ready`, or `SyncPending` while the coupled Sync
         /// runs.
         fn assert_serving(journal: &Journal, when: &str) {
             assert!(
@@ -18516,8 +18516,8 @@ Nothing to do
         }
 
         /// The owner's rule (2026-09-17): the share is never frozen by a move.
-        /// Every durable state a run writes — before its first file, at every
-        /// phase of every record, inside the coupled Sync and after it — keeps
+        /// Every durable state a run writes - before its first file, at every
+        /// phase of every record, inside the coupled Sync and after it - keeps
         /// the array serving with no Hold, and the run needs no Resume.
         #[test]
         fn mover_moves_by_rules_and_syncs_without_ever_holding_the_array() {
@@ -19485,7 +19485,7 @@ Nothing to do
         /// The age probe sees what a run would move, and nothing a run would
         /// not: fresh files wait, pinned folders never count, eager folders
         /// count at any age, and an open file or a stuck path is held back
-        /// rather than reported as due — a run for it alone would take the
+        /// rather than reported as due - a run for it alone would take the
         /// union read-only to move nothing.
         #[test]
         fn cache_age_counts_what_a_run_would_move_and_holds_back_what_it_would_skip() {
@@ -19540,7 +19540,7 @@ Nothing to do
 
         /// M3 of the 2026-09-17 review: an original a record left under its
         /// quarantine name is a file on the unprotected cache. The age probe
-        /// counts it — held, and as old as it is, so the stuck alert sees it —
+        /// counts it - held, and as old as it is, so the stuck alert sees it -
         /// and a walk reports it instead of moving it as a file of its own.
         #[test]
         fn a_quarantined_original_is_counted_by_the_probe_and_reported_by_the_walk() {
@@ -19894,7 +19894,7 @@ Nothing to do
         }
 
         /// MAJ-1: the unlink decides the outcome. A directory fsync that fails
-        /// afterwards is a notice — the file is gone — and must never turn into
+        /// afterwards is a notice - the file is gone - and must never turn into
         /// a report of an orphan that no longer exists.
         #[test]
         fn a_failed_directory_fsync_after_the_unlink_is_a_notice_not_a_reversal() {
@@ -19984,7 +19984,7 @@ Nothing to do
 
         /// The crash window, in the direction the ordering actually creates: the
         /// unlink is durable before the record is. A later run must read that as
-        /// CLEAN — it recreates the copy and finishes the move.
+        /// CLEAN - it recreates the copy and finishes the move.
         #[test]
         fn a_temporary_removed_before_its_record_lets_a_later_run_finish_the_move() {
             let _isolation = FORK_REOPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -20143,7 +20143,7 @@ Nothing to do
 
         /// A power loss in the middle of a record: after the boot the mover
         /// waits for Restore, Restore brings the union back around the record,
-        /// and the next run finishes it — one copy under the path.
+        /// and the next run finishes it - one copy under the path.
         #[test]
         fn after_a_power_loss_restore_serves_the_array_and_the_next_run_finishes_the_record() {
             let _isolation = FORK_REOPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -20808,7 +20808,7 @@ Nothing to do
             let uid = unsafe { libc::geteuid() };
             let root = Root::open(&dir.0, uid).expect("root");
             // The heaviest array the validation lets exist. EVERY field is
-            // derived from the validator that bounds it — a fixture below any
+            // derived from the validator that bounds it - a fixture below any
             // bound measures a journal lighter than the one the validators
             // accept, which is how four rounds in a row under-measured.
             let quoted = |count: usize| "\"".repeat(count);
@@ -20942,7 +20942,7 @@ Nothing to do
             // skip set and a FULL ring carries the longest temporary name they
             // admit. `valid_transfer_record` forces the in-flight record's name
             // to be `Some`, so every path the close inserts really does carry
-            // one — a fixture that leaves any of them `None` measures a journal
+            // one - a fixture that leaves any of them `None` measures a journal
             // lighter than the one the validators would accept.
             journal.stuck_paths = (0..STUCK_PATH_LIMIT)
                 .map(|index| {
@@ -21450,7 +21450,7 @@ Nothing to do
             let snapraid = FakeSnapraid::new(&bench.dir.0, &[0]);
             // The target stops accepting changes after the copy: the rename
             // fails and so does withdrawing the copy, so the record sticks
-            // BEFORE its rename — there is no destination to refuse a later run.
+            // BEFORE its rename - there is no destination to refuse a later run.
             run_mover(
                 &root,
                 &mut journal,
@@ -21577,7 +21577,7 @@ Nothing to do
             // Every shown record still has its digest.
             assert_eq!(stuck_hidden(&journal), (STUCK_PATH_LIMIT - STUCK_LIMIT) as u64);
             // One shown record loses its digest to an eviction: it is shown in
-            // full, so it is not hidden — and it is no longer skipped either.
+            // full, so it is not hidden - and it is no longer skipped either.
             journal.stuck_paths.remove(0);
             journal.stuck_paths.push(StuckPath {
                 path_sha256: path_digest("newer.bin"),
@@ -21784,7 +21784,7 @@ Nothing to do
             let mut journal = near_limit_journal(&root, &cache, &target, 4096);
             let record = journal.transfer.clone().expect("transfer").current.expect("rekord");
             // A new transfer may not carry a coupled result, so at plan time it
-            // is ALWAYS absent — and the run still writes the whole record.
+            // is ALWAYS absent - and the run still writes the whole record.
             journal.last_run = None;
             journal.stale_parity_bytes = None;
             journal.stale_sync_operation = None;
@@ -22115,7 +22115,7 @@ Nothing to do
         /// The refusal that took every array down after a reboot, exercised in
         /// the helper itself: a journal from an earlier boot answers nothing but
         /// the commands `runs_after_a_boot` names. The startup Restore must send
-        /// only those — `tentaflow-core` pins that its restore job does.
+        /// only those - `tentaflow-core` pins that its restore job does.
         #[test]
         fn after_a_boot_only_restore_and_resume_reach_a_private_array() {
             let _isolation = FORK_REOPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -22151,7 +22151,7 @@ Nothing to do
 
         /// A mover Hold an older helper left: finished, or with a file still in
         /// flight. Restore no longer refuses it, and the Resume it authorizes
-        /// with the run's own UUID succeeds for both — the in-flight record
+        /// with the run's own UUID succeeds for both - the in-flight record
         /// stays for the next run, which finishes it on the served union.
         #[test]
         fn an_older_helpers_mover_hold_is_released_even_with_a_file_in_flight() {
@@ -22213,7 +22213,7 @@ Nothing to do
             }
         }
 
-        /// A reboot during a Sync — the mover's coupled one or a manual one —
+        /// A reboot during a Sync - the mover's coupled one or a manual one -
         /// left its intent Running. Restore closes it as interrupted under the
         /// array lock instead of refusing the array; a Scrub left running still
         /// refuses.
@@ -22243,8 +22243,8 @@ Nothing to do
 
         /// A3 of the second review: a stuck record that kept both versions of
         /// a file is reported on every observation for as long as the second
-        /// version exists — a quarantined original in the cache root, or a
-        /// copy hidden under the path on its data branch — naming the file,
+        /// version exists - a quarantined original in the cache root, or a
+        /// copy hidden under the path on its data branch - naming the file,
         /// where clients see it and where the other version is. Once the other
         /// version is gone, so is the conflict.
         #[test]
@@ -22313,7 +22313,7 @@ Nothing to do
         }
 
         /// W1 of the second review: a Scrub or a Fix a reboot interrupted used
-        /// to refuse Restore for good — and Destroy, and every other command
+        /// to refuse Restore for good - and Destroy, and every other command
         /// after a boot. Restore now closes either as interrupted, the journal
         /// that results is valid to reopen, the array may be served, and the
         /// same operation may be asked again.
@@ -22369,7 +22369,7 @@ Nothing to do
         }
 
         /// W-A of the third review: the mergerfs step of the mount plan is what
-        /// PUBLISHES the union, and publishing refuses an unsettled record — so
+        /// PUBLISHES the union, and publishing refuses an unsettled record - so
         /// a Restore that ran the whole plan first could never reach its own
         /// settle and always failed, leaving the share down until a second,
         /// manual Restore. This drives the real sequence of `restore()` over a
@@ -22405,7 +22405,7 @@ Nothing to do
             let steps = plan_mount(&plan, &Observed::nothing_mounted(), &Tools::for_preview()).expect("plan");
             assert!(
                 steps.iter().any(|step| matches!(step, ElasticStep::MergerfsMount { .. })),
-                "a fresh boot plans the union — the step that publishes it"
+                "a fresh boot plans the union - the step that publishes it"
             );
             let mut system = FakeSteps::fresh(&bench.spec, NEW_BOOT);
             let mut settles = 0;
@@ -22610,7 +22610,7 @@ mod tests {
     ///
     /// What would break if this were wrong: the mover would be moving files
     /// between two different mounts, so every client path would change under
-    /// it — and a parity disk in the branch list would put the array's own
+    /// it - and a parity disk in the branch list would put the array's own
     /// protection inside a share.
     #[test]
     fn the_union_spans_cache_and_data_and_never_parity() {
@@ -22764,7 +22764,7 @@ mod tests {
         }
     }
 
-    /// A second parity disk changes the directive as well as the file — the
+    /// A second parity disk changes the directive as well as the file - the
     /// pair that is easy to get half right.
     #[test]
     fn the_second_parity_disk_uses_its_own_directive_and_file() {
@@ -22785,7 +22785,7 @@ mod tests {
         assert!(parity_directive(3).is_err(), "the wizard offers two, so three has no spelling");
     }
 
-    /// An array with no parity gets no config file and no sync step — and says
+    /// An array with no parity gets no config file and no sync step - and says
     /// so out loud rather than leaving a silence.
     #[test]
     fn an_array_without_parity_writes_no_config_and_runs_no_sync() {
@@ -22812,7 +22812,7 @@ mod tests {
         assert!(plan_snapraid(&s, &SnapraidAction::Sync, &tools()).is_err());
     }
 
-    /// The create plan wipes exactly the disks it was given — every data,
+    /// The create plan wipes exactly the disks it was given - every data,
     /// cache and parity disk, and nothing else.
     ///
     /// The red button's count comes from this list, so a plan that wiped a
@@ -22968,12 +22968,12 @@ mod tests {
             panic!("wrong error kind");
         };
         assert!(detail.contains("mount table"), "{detail}");
-        // The same reading with `known` set is a normal plan — so the refusal
+        // The same reading with `known` set is a normal plan - so the refusal
         // is about the flag and not about the empty map.
         assert!(plan_mount(&spec(), &Observed::nothing_mounted(), &tools()).is_ok());
     }
 
-    /// The coupled sync is IN the mover plan, as one sequence — and when it is
+    /// The coupled sync is IN the mover plan, as one sequence - and when it is
     /// switched off the plan says the window stays open instead of going
     /// quiet.
     #[test]
@@ -23225,7 +23225,7 @@ mod tests {
         // THE INVARIANT: what the online add sends must be byte for byte the
         // entry the next reboot's mount would produce for the same disk.
         // Anything else means the array behaves one way now and another after
-        // a restart — which is exactly what happened when this carried a bare
+        // a restart - which is exactly what happened when this carried a bare
         // path: the new disk joined `RW` beside `NC` siblings, won `mfs` on
         // every write, and new files stopped reaching the cache until the
         // next reboot put it back.
@@ -23327,7 +23327,7 @@ mod tests {
     }
 
     /// The replacement plan is ONE mkfs of ONE disk: the slot's own device with
-    /// the slot's own label, the array's filesystem, and nothing else — no
+    /// the slot's own label, the array's filesystem, and nothing else - no
     /// mount, no config write, no sync. Everything else a replacement needs is
     /// the mount plan a Restore already runs, because the new disk is mounted
     /// at the SAME branch path the old one used.
@@ -23458,7 +23458,7 @@ mod tests {
             !branch.starts_with(crate::FLEET_MOUNT_ROOT),
             "{branch} would fight a fleet mount of a remote share"
         );
-        // The union, by contrast, is an ordinary pool mountpoint — that is
+        // The union, by contrast, is an ordinary pool mountpoint - that is
         // what lets a share name it.
         let union = union_path("media");
         assert!(!is_branch_path(&union));
@@ -23579,7 +23579,7 @@ mod tests {
     /// mkfs labels fit XFS's 12 bytes AND are all different.
     ///
     /// The length half used to be the whole test, and it would have passed
-    /// against a function returning one constant four times — which is very
+    /// against a function returning one constant four times - which is very
     /// nearly what the function did: `tn-{array}-{role}-{disk}` truncated to
     /// 12 gave `tn-media-dat` for every data disk of `media`. Uniqueness is
     /// the property a label is FOR, and it is now the assertion.
@@ -23588,7 +23588,7 @@ mod tests {
         for name in ["media", "a-very-long-array-name"] {
             let mut s = spec();
             s.name = name.to_string();
-            // Two data disks whose names share a long prefix — the pair the
+            // Two data disks whose names share a long prefix - the pair the
             // old truncation collapsed.
             s.data.push(Branch {
                 disk: "sdaa".to_string(),

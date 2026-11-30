@@ -1,19 +1,19 @@
 # Agents
 
-Autonomiczne agenty — boty spotkan, browser agents, asystenci email.
+Autonomiczne agenty - boty spotkan, browser agents, asystenci email.
 
 ## Struktura
 
-- `_services/*.toml` — manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
-- `docker/<engine>/` — kontenery Docker (Teams meeting bot, browser agents)
+- `_services/*.toml` - manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
+- `docker/<engine>/` - kontenery Docker (Teams meeting bot, browser agents)
 
 ## Obslugiwane silniki (planowane)
 
-- Teams Meeting Bot (docker — Chromium + Silero VAD + audio)
-- Slack Bot (docker — webhook agent)
-- Browser Agent (docker — Playwright + LLM)
-- Email Assistant (docker — IMAP/SMTP + LLM)
-- Discord Bot (docker — webhook agent)
+- Teams Meeting Bot (docker - Chromium + Silero VAD + audio)
+- Slack Bot (docker - webhook agent)
+- Browser Agent (docker - Playwright + LLM)
+- Email Assistant (docker - IMAP/SMTP + LLM)
+- Discord Bot (docker - webhook agent)
 
 ## Jak dodac nowy silnik
 

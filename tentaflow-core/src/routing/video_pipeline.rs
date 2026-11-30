@@ -29,7 +29,7 @@ use crate::vision::hsemotion::EMOTION_LABELS;
 const THROTTLE_MS: u128 = 2_000;
 
 /// EWMA współczynnik dla świeżego prawdopodobieństwa. Stała 0.6 tłumi szum
-/// pojedynczej klatki bez znacznego latency — przy 1 inference/2s nowa
+/// pojedynczej klatki bez znacznego latency - przy 1 inference/2s nowa
 /// emocja konwerguje do prawidłowej etykiety w ~6 s (3 klatkach).
 const EMOTION_EWMA_NEW: f32 = 0.6;
 
@@ -39,12 +39,12 @@ const EMOTION_EWMA_NEW: f32 = 0.6;
 const FACE_CROP_PADDING: f32 = 0.20;
 
 /// Stan throttle + smoothing per uczestnik. Klucz: `participant_id` z eventu
-/// (DOM `data-tid` Teams). Wpisy żyją do końca procesu — meeting bot
+/// (DOM `data-tid` Teams). Wpisy żyją do końca procesu - meeting bot
 /// startuje świeżą sesję z czystym stanem, bo po stop+start router idzie
 /// dalej, ale uczestnicy meetingu nie pojawią się w nowej z tym samym id.
 struct ParticipantState {
     last_inference_at: Instant,
-    /// Wygładzony wektor prawdopodobieństw po EWMA — kolejność musi się
+    /// Wygładzony wektor prawdopodobieństw po EWMA - kolejność musi się
     /// pokrywać z `EMOTION_LABELS`. None gdy jeszcze nie było udanej
     /// klasyfikacji emocji dla tego uczestnika.
     emotion_smoothed: Option<[f32; 8]>,
@@ -55,7 +55,7 @@ fn states() -> &'static Mutex<HashMap<String, ParticipantState>> {
     STATES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Cache "alias jest pusty" — żeby nie spamować logiem przy każdym frame
+/// Cache "alias jest pusty" - żeby nie spamować logiem przy każdym frame
 /// gdy admin nigdy nie zdeployował modelu vision. Klucz: nazwa aliasu,
 /// wartość: ostatni Instant kiedy zwróciliśmy debug log. 60 s rate-limit.
 fn alias_warn_cache() -> &'static Mutex<HashMap<&'static str, Instant>> {
@@ -63,7 +63,7 @@ fn alias_warn_cache() -> &'static Mutex<HashMap<&'static str, Instant>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Zwraca true gdy upłynęło < 60 s od ostatniego logu — caller w tej sytuacji
+/// Zwraca true gdy upłynęło < 60 s od ostatniego logu - caller w tej sytuacji
 /// pomija log. Bez tego konsola tonęłaby w wpisach przy włączonym bocie bez
 /// zdeployowanego silnika vision (1 fps × N uczestników).
 fn alias_warn_throttled(alias: &'static str) -> bool {
@@ -80,7 +80,7 @@ fn alias_warn_throttled(alias: &'static str) -> bool {
 
 /// EWMA na wektorze prawdopodobieństw. Argmax na wygładzonym vectorze
 /// zapobiega migotaniu ikonki przy granicy klas (np. neutral/sad sąsiadują
-/// na ~0.4/0.4 — surowy argmax skacze, EWMA stabilizuje).
+/// na ~0.4/0.4 - surowy argmax skacze, EWMA stabilizuje).
 fn smooth_emotion(prev: Option<[f32; 8]>, fresh: [f32; 8]) -> [f32; 8] {
     match prev {
         None => fresh,
@@ -99,7 +99,7 @@ fn smooth_emotion(prev: Option<[f32; 8]>, fresh: [f32; 8]) -> [f32; 8] {
 /// CPU-bound inference w `spawn_blocking` i publikuje wynik jako
 /// `ParticipantAttributes` na ten sam bus.
 ///
-/// Zwraca natychmiast — caller nie czeka na wynik inferencji (1 fps × N
+/// Zwraca natychmiast - caller nie czeka na wynik inferencji (1 fps × N
 /// uczestników nie może blokować reverse stream'u na ~50–200 ms inferencji).
 pub fn maybe_spawn_inference(
     pool: DbPool,
@@ -110,13 +110,13 @@ pub fn maybe_spawn_inference(
     ts_ms: u64,
     jpeg: Vec<u8>,
 ) {
-    // Throttle check pod mutexem — krótkim, bo nie blokujemy nic długiego.
+    // Throttle check pod mutexem - krótkim, bo nie blokujemy nic długiego.
     {
         let mut guard = states().lock();
         let entry = guard
             .entry(participant_id.clone())
             .or_insert(ParticipantState {
-                // `Instant::now() - 1h` jako sentinel "dawno temu" — pierwsze
+                // `Instant::now() - 1h` jako sentinel "dawno temu" - pierwsze
                 // wywołanie zawsze przechodzi throttle bez special-case.
                 last_inference_at: Instant::now() - std::time::Duration::from_secs(3600),
                 emotion_smoothed: None,
@@ -169,21 +169,21 @@ pub fn maybe_spawn_inference(
 
 /// Wynik inferencji emotion. Pola `age`/`gender_male_prob` w protokole
 /// `ParticipantAttributes` pozostają (kompat) ale ten pipeline ich nie
-/// produkuje — builder wypełnia je `None`.
+/// produkuje - builder wypełnia je `None`.
 struct InferAttrs {
     emotion: Option<String>,
     emotion_confidence: Option<f32>,
 }
 
 /// Rozwiązuje alias do nazwy serwisu (czyli klucza w `vision::registry`).
-/// Zwraca `Ok(None)` gdy alias pusty/brak — caller traktuje to jako "skip".
+/// Zwraca `Ok(None)` gdy alias pusty/brak - caller traktuje to jako "skip".
 fn resolve_vision_alias(pool: &DbPool, alias: &'static str) -> anyhow::Result<Option<String>> {
     match crate::db::repository::resolve_model_alias(pool, alias, None)? {
         Some(a) if !a.target_model.trim().is_empty() => Ok(Some(a.target_model)),
         _ => {
             if !alias_warn_throttled(alias) {
                 debug!(
-                    "video_pipeline: alias '{}' pusty — pomijam vision pipeline",
+                    "video_pipeline: alias '{}' pusty - pomijam vision pipeline",
                     alias
                 );
             }
@@ -226,7 +226,7 @@ async fn run_inference(
     Ok(Some(result))
 }
 
-/// Synchroniczny rdzeń inferencji — tract pracuje synchronicznie, więc
+/// Synchroniczny rdzeń inferencji - tract pracuje synchronicznie, więc
 /// cała ścieżka: image::load_from_memory → SCRFD → crop → HSEmotion musi
 /// siedzieć w spawn_blocking po stronie wywołującego.
 fn run_inference_blocking(
@@ -250,12 +250,12 @@ fn run_inference_blocking(
     // Face detection.
     let detector = crate::vision::get_face_detector(face_service)
         .ok_or_else(|| anyhow::anyhow!(
-            "video_pipeline: silnik face '{}' nie zarejestrowany — alias wskazuje na nieistniejący serwis",
+            "video_pipeline: silnik face '{}' nie zarejestrowany - alias wskazuje na nieistniejący serwis",
             face_service
         ))?;
     let faces = detector.detect(img.as_raw(), w, h)?;
 
-    // Wybierz twarz z najwyższym score — typowo jedna twarz per kafelek
+    // Wybierz twarz z najwyższym score - typowo jedna twarz per kafelek
     // Teams (jeden uczestnik), ale przy wąskim kadrze może wpaść druga.
     let best_face = faces.iter().max_by(|a, b| {
         a.score
@@ -264,7 +264,7 @@ fn run_inference_blocking(
     });
 
     let Some(face) = best_face else {
-        // Brak twarzy — wciąż chcemy wyemitować event z `None`, żeby
+        // Brak twarzy - wciąż chcemy wyemitować event z `None`, żeby
         // GUI wyczyściło stare badge'a (uczestnik odwrócił głowę / wyszedł
         // z kadru / zasłonił obiektyw).
         return Ok(InferAttrs {

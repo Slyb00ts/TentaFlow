@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/ocr_prep.rs — OCR crop pre-processing: perspective deskew + dumps
+// File: vision/ocr_prep.rs - OCR crop pre-processing: perspective deskew + dumps
 // =============================================================================
 //
 // Cameras watch trucks/tankers from the side, so license plates reach the OCR
@@ -17,7 +17,7 @@
 //   4. axis-aligned crop when near-frontal (no interpolation softening) or a
 //      perspective warp when actually skewed.
 // If no confident plate quad is found we return `None` and the caller keeps the
-// current bilinear-stretch path — deskew is a strictly fallback-protected
+// current bilinear-stretch path - deskew is a strictly fallback-protected
 // enhancement, never worse than today.
 //
 // Toggles (config `[vision]` section, zero cost when unset):
@@ -32,12 +32,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 
-/// `[vision] ocr_deskew` — default ON.
+/// `[vision] ocr_deskew` - default ON.
 pub fn deskew_enabled() -> bool {
     crate::vision::settings::get().ocr_deskew
 }
 
-/// `[vision] ocr_dump_dir` — when set to an existing/creatable dir, OCR calls
+/// `[vision] ocr_dump_dir` - when set to an existing/creatable dir, OCR calls
 /// dump their crops there. `None` (unset) means every dump call is a no-op.
 pub fn dump_dir() -> Option<&'static Path> {
     static CACHE: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -286,7 +286,7 @@ fn validate_quad(q: &[Pt; 4], w: usize, h: usize, min_aspect: f32, max_aspect: f
     if !(min_aspect..=max_aspect).contains(&aspect) {
         return None;
     }
-    // Opposite sides should be comparable — a wildly trapezoidal blob is not a plate.
+    // Opposite sides should be comparable - a wildly trapezoidal blob is not a plate.
     if (top / bottom).max(bottom / top) > 2.5 || (left / right).max(right / left) > 2.5 {
         return None;
     }
@@ -310,8 +310,8 @@ fn shoelace(q: &[Pt; 4]) -> f32 {
 }
 
 /// A quad is "near frontal" when every corner sits close to its axis-aligned
-/// bounding-box corner (≤6% of the larger side). Such plates get a plain crop —
-/// no perspective interpolation — so frontal reads never regress from softening.
+/// bounding-box corner (≤6% of the larger side). Such plates get a plain crop -
+/// no perspective interpolation - so frontal reads never regress from softening.
 fn is_near_frontal(q: &[Pt; 4], w: usize, h: usize) -> bool {
     let (minx, maxx, miny, maxy) = bbox(q, w, h);
     let bw = (maxx - minx).max(1.0);

@@ -152,7 +152,7 @@ impl<'a> SnapshotManager<'a> {
 
     /// Returns the partition's operations in HLC order, truncated to the first
     /// `up_to_count` of them (all of them when `None`). The snapshot watermark is
-    /// a 1-based count over this HLC-ordered set — there is no global partition
+    /// a 1-based count over this HLC-ordered set - there is no global partition
     /// sequence anymore, so HLC is the canonical materialization order.
     fn partition_prefix_operations(
         &self,
@@ -381,7 +381,7 @@ impl<'a> SnapshotManager<'a> {
     }
 
     /// Partition operations not in `covered`, in canonical materialization order.
-    /// The complement of a snapshot prefix — the snapshot tail.
+    /// The complement of a snapshot prefix - the snapshot tail.
     fn partition_tail_after(
         &self,
         partition_id: &PartitionId,
@@ -766,7 +766,7 @@ fn snapshot_id(
 /// Deterministic digest of a snapshot's covered op set. It canonicalizes the
 /// input by `partition_materialization_order` (`(actor_node_id, node_seq)`)
 /// internally, so the result is independent of the order the caller supplies and
-/// of HLC/clock skew — two honest nodes holding the same op set always produce
+/// of HLC/clock skew - two honest nodes holding the same op set always produce
 /// the same `state_hash`.
 fn state_hash(
     partition_id: &PartitionId,
@@ -1687,7 +1687,7 @@ mod tests {
     fn new_node_adopt_converges() {
         // A fresh node adopts a donor snapshot package: it learns the donor's
         // attested node_frontier and recomputes state_hash/root_hash over the exact
-        // op set the donor signed. Both must equal the donor's signed values — that
+        // op set the donor signed. Both must equal the donor's signed values - that
         // equality is precisely what makes the adopted state convergent with the
         // donor, with no fork. `validate_snapshot_sql_blob` is the production gate
         // that enforces this on every import; here we exercise it end-to-end.
@@ -1823,7 +1823,7 @@ mod tests {
             .unwrap()
             .expect("snapshot package");
 
-        // A real seq-2 op for the same writer, chained onto the seq-1 op's hash —
+        // A real seq-2 op for the same writer, chained onto the seq-1 op's hash -
         // exactly what the snapshot frontier attests, so the legitimate tail passes.
         let tail = SyncOperation::from_new(
             sql_operation(
@@ -1852,7 +1852,7 @@ mod tests {
         // A relay swaps the tail op for one signed by an UNRELATED key (so its
         // actor_node_id no longer matches the signing key). The wire adopt path
         // must reject it on per-op signature verification before any SQLite write
-        // or frontier advance — the snapshot signature only covers the blob, never
+        // or frontier advance - the snapshot signature only covers the blob, never
         // the tail (CR-B1).
         let _home = pin_home();
         let (_dir, store, _partition, snapshot, blob_bytes, tail, _signer) =
@@ -1875,7 +1875,7 @@ mod tests {
     #[test]
     fn remote_tail_forked_off_frontier_is_rejected() {
         // The tail op is genuinely signed by the donor writer but chains onto a
-        // bogus predecessor instead of the snapshot's attested frontier hash — a
+        // bogus predecessor instead of the snapshot's attested frontier hash - a
         // stale/forked segment a relay could splice. It must be rejected before
         // touching SQLite or advancing the frontier (CR-W1).
         let _home = pin_home();

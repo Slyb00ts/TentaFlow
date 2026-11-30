@@ -1,4 +1,4 @@
-// ============ File: script_proof_tests.rs — Script action provenance and rollback controls ============
+// ============ File: script_proof_tests.rs - Script action provenance and rollback controls ============
 
 use super::call_tests::transition_rows;
 use super::repository::{self, VariableEffect};

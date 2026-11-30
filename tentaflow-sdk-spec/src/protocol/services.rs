@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/services.rs — service-catalog host-function ABI payloads
+// File: protocol/services.rs - service-catalog host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of
 // `service_list_v1` and `node_resources_get_v1`. Shared verbatim by the core
 // host (decode input / encode output) and the addon SDK (encode input / decode

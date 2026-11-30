@@ -2,20 +2,20 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Statystyki modeli — Mockupy v1</title>
+<title>Statystyki modeli - Mockupy v1</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
 <body>
 <div class="index-page">
   <h1>Statystyki modeli AI</h1>
-  <p class="subtitle">Pełna analityka użycia i wydajności modeli w sieci mesh TentaFlow — ile tokenów zużył każdy user i grupa, ile wyprodukował każdy model i node, jaka jest wydajność (TTFT, tok/s, latencja) każdego serwisu na każdym nodzie. Dane agregowane po mesh: z dowolnego node'a widać całą sieć. Mockupy v1.</p>
+  <p class="subtitle">Pełna analityka użycia i wydajności modeli w sieci mesh TentaFlow - ile tokenów zużył każdy user i grupa, ile wyprodukował każdy model i node, jaka jest wydajność (TTFT, tok/s, latencja) każdego serwisu na każdym nodzie. Dane agregowane po mesh: z dowolnego node'a widać całą sieć. Mockupy v1.</p>
 
   <div class="intro" style="margin:0 0 28px;padding:0;">
     <div class="rules">
       <div class="rule">
         <h3>Mesh-wide z każdego node'a</h3>
-        <p>Godzinowy <code>model_metrics_rollup</code> jest replikowany jak <code>token_usage_daily</code> (single-writer-per-row). Każdy node sumuje całą sieć z lokalnego SQLite — zero forwardowania zapytań. Histogramy są addytywne, więc percentyle (p50/p90/p99) liczone są poprawnie mesh-wide.</p>
+        <p>Godzinowy <code>model_metrics_rollup</code> jest replikowany jak <code>token_usage_daily</code> (single-writer-per-row). Każdy node sumuje całą sieć z lokalnego SQLite - zero forwardowania zapytań. Histogramy są addytywne, więc percentyle (p50/p90/p99) liczone są poprawnie mesh-wide.</p>
       </div>
       <div class="rule">
         <h3>Trzy cele analizy</h3>
@@ -23,7 +23,7 @@
       </div>
       <div class="rule">
         <h3>Źródło prawdy metryk</h3>
-        <p>TTFT i tok/s pochodzą z silnika (llama.cpp <code>StreamToken</code>) lub z odpowiedzi serwisu (vLLM <code>usage</code>) — nie z wall-clocku Core. Queue oddzielony od prefillu. To samo źródło zasila footer w czacie (koniec przekłamanych liczb).</p>
+        <p>TTFT i tok/s pochodzą z silnika (llama.cpp <code>StreamToken</code>) lub z odpowiedzi serwisu (vLLM <code>usage</code>) - nie z wall-clocku Core. Queue oddzielony od prefillu. To samo źródło zasila footer w czacie (koniec przekłamanych liczb).</p>
       </div>
     </div>
   </div>

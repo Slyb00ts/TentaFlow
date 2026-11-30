@@ -2,7 +2,7 @@
 // File: addons/notes/src/blocks.rs
 // Purpose: Flow Builder blocks (blocks.json) and LLM tools of the Notes addon.
 //          Both share one set of handlers: hybrid search, note creation,
-//          append and graph-related lookup — every path goes through the
+//          append and graph-related lookup - every path goes through the
 //          acting user's UserCtx and the existing ACL predicates in db.rs /
 //          search.rs. Blocks receive a FlowEnvelope-shaped JSON as params and
 //          MUST return one: the input envelope is echoed with its payload
@@ -272,7 +272,7 @@ pub fn handle_flow_block(block_type: &str, params: &JsonValue, user_id: &str) ->
         Ok(c) => c,
         Err(e) => return json!({"ok": false, "error": e}),
     };
-    // The dispatcher runs with a pooled session identity of the caller —
+    // The dispatcher runs with a pooled session identity of the caller -
     // per-session UI state keys (search generation) key off it.
     ui::set_session_user(Some(user_id));
     let input = block_input(params);
@@ -304,7 +304,7 @@ pub fn handle_tool(tool_name: &str, params: &JsonValue, user_id: &str) -> Option
 }
 
 // =============================================================================
-// Tests — pure envelope shaping (no host fns on the native target)
+// Tests - pure envelope shaping (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]

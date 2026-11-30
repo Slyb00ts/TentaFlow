@@ -1,7 +1,7 @@
 // =============================================================================
 // File: components/tf-line-chart.test.js
 // Description: Tests for <tf-line-chart>'s incremental `updateSeries()` path
-// (and the `series` setter that now delegates to it) — the "live poll" case
+// (and the `series` setter that now delegates to it) - the "live poll" case
 // a chart must handle without redrawing from zero: same-shape data swaps
 // patch the existing <polyline>/<circle> attributes and preserve the SVG
 // root, tooltip, legend and hover state; any shape change (series added/
@@ -10,7 +10,7 @@
 // once already relies on.
 //
 // NOTE: requires `happy-dom` (see package.json devDependencies). Not
-// installed in this checkout — `node --test` on this file currently fails
+// installed in this checkout - `node --test` on this file currently fails
 // at import with ERR_MODULE_NOT_FOUND for 'happy-dom', same as every other
 // *.test.js under js/sdk-runtime and js/components that imports
 // _dom-test-harness.js. Written and reviewed against the actual component

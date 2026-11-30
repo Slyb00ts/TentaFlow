@@ -58,7 +58,7 @@ fn main() {
     }
 
     // Tensor parallel wymaga, żeby druga karta CZEKAŁA na wynik pierwszej bez
-    // powrotu do hosta — inaczej narzut zjada cały zysk z podziału.
+    // powrotu do hosta - inaczej narzut zjada cały zysk z podziału.
     let other = devices[1].create_stream().expect("strumień drugiej karty");
     let event = devices[0].create_event().expect("zdarzenie");
     let bytes = 10 << 10;

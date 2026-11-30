@@ -1,4 +1,4 @@
-// ===== File: tentaquant/examples.rs — the example gallery: embedded circuits with a reference outcome =====
+// ===== File: tentaquant/examples.rs - the example gallery: embedded circuits with a reference outcome =====
 //
 // An example is a ready circuit with the text that explains it (plan §12.1).
 // The catalog is compiled into the binary like the katas, so every node of a
@@ -19,7 +19,7 @@
 // register sizes only, hence the width is not a program parameter: the lines of
 // the file that carry it are listed in `example.toml` (`[[width_rewrite]]`) and
 // `qasm_at` rewrites them for any other width of the range. `load` proves the
-// list is complete enough to be trusted — every line exists once and rewriting
+// list is complete enough to be trusted - every line exists once and rewriting
 // at the default width gives the file back byte for byte.
 
 use std::collections::BTreeMap;
@@ -450,7 +450,7 @@ mod tests {
         for width in [ghz.qubits_min, ghz.qubits_max] {
             let info = ghz.info(width).expect("info");
             assert_eq!(info.qubits, width);
-            // H, then one CNOT per other qubit — all of them through qubit 0 —
+            // H, then one CNOT per other qubit - all of them through qubit 0 -
             // then the measurement layer.
             assert_eq!(info.depth, width + 1);
         }

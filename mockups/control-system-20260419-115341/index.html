@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no,viewport-fit=cover">
-<title>TentaFlow Control System — Mockup</title>
+<title>TentaFlow Control System - Mockup</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -33,7 +33,7 @@
   --shadow-sm: 0 2px 6px rgba(0,0,0,0.4);
   --shadow: 0 8px 24px rgba(0,0,0,0.5);
   --shadow-lg: 0 24px 64px rgba(0,0,0,0.7),0 8px 24px rgba(99,102,241,0.15);
-  /* Real glow — halo fade-out. Pure blur, no sharp ring. */
+  /* Real glow - halo fade-out. Pure blur, no sharp ring. */
   --glow-accent:
     0 0 14px rgba(99,102,241,0.55),
     0 0 28px rgba(99,102,241,0.35),
@@ -110,7 +110,7 @@ html, body {
 }
 
 /* =============================================================================
- * tf-button — gradient primary, translucent accents
+ * tf-button - gradient primary, translucent accents
  * ============================================================================= */
 
 .tf-btn {
@@ -134,7 +134,7 @@ html, body {
 }
 .tf-btn:active { transform: scale(0.97); }
 
-/* primary — gradient + glow halo on hover */
+/* primary - gradient + glow halo on hover */
 .tf-btn.tf-btn-primary {
   background: var(--gradient-accent);
   color: white;
@@ -201,7 +201,7 @@ html, body {
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* =============================================================================
- * tf-input — real glow halo on focus
+ * tf-input - real glow halo on focus
  * ============================================================================= */
 
 .tf-input-group { display: flex; flex-direction: column; gap: 6px; }
@@ -247,7 +247,7 @@ html, body {
 .tf-input-wrap:focus-within .tf-input-icon { color: var(--accent-1); }
 
 /* =============================================================================
- * tf-searchbox — pill with halo glow
+ * tf-searchbox - pill with halo glow
  * ============================================================================= */
 
 .tf-searchbox {
@@ -366,13 +366,13 @@ html, body {
 .tf-toggle.on::after { transform: translateX(20px); background: white; }
 
 /* =============================================================================
- * tf-tabs — 3 warianty:
+ * tf-tabs - 3 warianty:
  *   .tf-tabs           → solid pill (current active = gradient fill)
  *   .tf-tabs-soft      → translucent accent (wireframe-style)
  *   .tf-tabs-underline → text + animated underline bar
  * ============================================================================= */
 
-/* variant 1 — solid pill with gradient on active (primary look) */
+/* variant 1 - solid pill with gradient on active (primary look) */
 .tf-tabs {
   display: inline-flex; gap: 4px;
   padding: 4px;
@@ -405,7 +405,7 @@ html, body {
 }
 .tf-tab.active .tf-tab-count { background: rgba(255,255,255,0.2); color: white; }
 
-/* variant 2 — soft translucent accent (jak w wireframe) */
+/* variant 2 - soft translucent accent (jak w wireframe) */
 .tf-tabs-soft {
   display: inline-flex; gap: 4px;
   padding: 4px;
@@ -422,7 +422,7 @@ html, body {
   background: rgba(129,140,248,0.2); color: var(--accent-2);
 }
 
-/* variant 3 — underline bar tabs (text + animated sliding bar) */
+/* variant 3 - underline bar tabs (text + animated sliding bar) */
 .tf-tabs-underline {
   position: relative;
   display: flex; gap: 4px;
@@ -460,7 +460,7 @@ html, body {
 }
 
 /* =============================================================================
- * tf-table — card-bordered z hover stripes
+ * tf-table - card-bordered z hover stripes
  * ============================================================================= */
 
 .tf-table-wrap {
@@ -574,7 +574,7 @@ html, body {
 .tf-menu-divider { height: 1px; background: var(--border); margin: 4px 0; }
 
 /* =============================================================================
- * tf-window — flagship
+ * tf-window - flagship
  * ============================================================================= */
 
 .tf-window {
@@ -681,7 +681,7 @@ html, body {
   border-radius: var(--radius);
 }
 
-/* NICE resize handle — triangular dot pattern, soft and elegant */
+/* NICE resize handle - triangular dot pattern, soft and elegant */
 .tf-window-resize-handle {
   position: absolute;
   bottom: 4px; right: 4px;
@@ -710,7 +710,7 @@ html, body {
 .tf-window:not([data-resizable]) .tf-window-resize-handle { display: none; }
 
 /* =============================================================================
- * Minimized window — elegant dock pill with status dot + hover hint
+ * Minimized window - elegant dock pill with status dot + hover hint
  * ============================================================================= */
 .tf-window.minimized {
   position: fixed; bottom: 16px; left: 16px;
@@ -767,7 +767,7 @@ html, body {
 .tf-window.minimized .tf-window-footer,
 .tf-window.minimized .tf-window-resize-handle { display: none; }
 
-/* hover on minimized — gentle lift with glow */
+/* hover on minimized - gentle lift with glow */
 .tf-window.minimized:hover {
   transform: translateY(-2px);
   box-shadow: 0 14px 40px rgba(0,0,0,0.6), 0 0 28px rgba(99,102,241,0.35);
@@ -1014,7 +1014,7 @@ html, body {
   <div class="section">
     <div class="section-head">
       <h2>tf-input</h2>
-      <span class="desc">Default / focused (real glow halo) / error / hint / leading icon — kliknij input żeby zobaczyć glow</span>
+      <span class="desc">Default / focused (real glow halo) / error / hint / leading icon - kliknij input żeby zobaczyć glow</span>
     </div>
     <div class="demo-grid">
       <div class="demo-card">
@@ -1093,8 +1093,8 @@ html, body {
         <div class="tf-select-wrap">
           <select class="tf-select">
             <option>FirstAvailable</option>
-            <option>RoundRobin — round-robin między targetami</option>
-            <option>LeastLoaded — wybierz najmniej obciążony</option>
+            <option>RoundRobin - round-robin między targetami</option>
+            <option>LeastLoaded - wybierz najmniej obciążony</option>
           </select>
         </div>
         <div class="tf-select-wrap">
@@ -1152,7 +1152,7 @@ html, body {
       </div>
 
       <div class="demo-card">
-        <div class="label">Variant: soft (translucent accent — wireframe style)</div>
+        <div class="label">Variant: soft (translucent accent - wireframe style)</div>
         <div class="tf-tabs tf-tabs-soft" data-tabset>
           <button class="tf-tab active" data-tab><svg width="12" height="12"><use href="#i-share"/></svg>Lista</button>
           <button class="tf-tab" data-tab><svg width="12" height="12"><use href="#i-edit"/></svg>Aliasy</button>
@@ -1164,7 +1164,7 @@ html, body {
       <div class="demo-card wide">
         <div class="label">Variant: underline (animated bar)</div>
         <div class="tf-tabs-underline" data-tabset>
-          <button class="tf-tab active" data-tab>Overview <span class="tf-tab-count">—</span></button>
+          <button class="tf-tab active" data-tab>Overview <span class="tf-tab-count">-</span></button>
           <button class="tf-tab" data-tab>Nody <span class="tf-tab-count">12</span></button>
           <button class="tf-tab" data-tab>Serwisy <span class="tf-tab-count">34</span></button>
           <button class="tf-tab" data-tab>Aliasy <span class="tf-tab-count">7</span></button>
@@ -1231,7 +1231,7 @@ html, body {
               <td data-label="Node">node-gpu-01</td>
               <td data-label="Status"><span class="tf-chip err"><span class="tf-chip-dot"></span>Down</span></td>
               <td class="num" data-label="RPM">0</td>
-              <td class="num" data-label="Latency">—</td>
+              <td class="num" data-label="Latency">-</td>
               <td class="actions" data-label="Akcje">
                 <button class="tf-btn tf-btn-ghost tf-btn-icon tf-btn-sm"><svg width="14" height="14"><use href="#i-edit"/></svg></button>
                 <button class="tf-btn tf-btn-ghost tf-btn-icon tf-btn-sm"><svg width="14" height="14"><use href="#i-settings"/></svg></button>
@@ -1242,8 +1242,8 @@ html, body {
               <td data-label="Engine">whisper · large-v3</td>
               <td data-label="Node">node-alpha</td>
               <td data-label="Status"><span class="tf-chip info"><span class="tf-chip-dot"></span>Starting</span></td>
-              <td class="num" data-label="RPM">—</td>
-              <td class="num" data-label="Latency">—</td>
+              <td class="num" data-label="RPM">-</td>
+              <td class="num" data-label="Latency">-</td>
               <td class="actions" data-label="Akcje">
                 <button class="tf-btn tf-btn-ghost tf-btn-icon tf-btn-sm"><svg width="14" height="14"><use href="#i-edit"/></svg></button>
                 <button class="tf-btn tf-btn-ghost tf-btn-icon tf-btn-sm"><svg width="14" height="14"><use href="#i-settings"/></svg></button>

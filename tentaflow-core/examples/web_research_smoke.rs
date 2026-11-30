@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: examples/web_research_smoke.rs
-// Opis: Narzedzie diagnostyczne — sprawdza na zywo czy modul web_research
+// Opis: Narzedzie diagnostyczne - sprawdza na zywo czy modul web_research
 //       naprawde szuka w sieci i ekstrahuje tresc stron.
 //       Uzycie: cargo run --release --example web_research_smoke -- \
 //               --query "Ox Alpha" --op search
@@ -14,7 +14,7 @@ use tentaflow_core::web_research::{
     WebResearchRequest,
 };
 
-/// Operacja do wykonania — jawny enum zamiast luznego stringa.
+/// Operacja do wykonania - jawny enum zamiast luznego stringa.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Op {
     Search,
@@ -135,7 +135,7 @@ fn parse_args() -> Result<Args, String> {
 
 fn print_usage() {
     println!(
-        "web_research_smoke — diagnostyka web research\n\
+        "web_research_smoke - diagnostyka web research\n\
          \n\
          --query <tekst>            zapytanie (dla --op read: adres URL), domyslnie \"Ox Alpha\"\n\
          --op search|read|read-results   operacja, domyslnie search\n\
@@ -148,7 +148,7 @@ fn print_usage() {
     );
 }
 
-/// Buduje konfiguracje dostawcy — provider jest ZAWSZE jawny, zeby test nie
+/// Buduje konfiguracje dostawcy - provider jest ZAWSZE jawny, zeby test nie
 /// zalezal od stanu lokalnych serwisow w bazie.
 fn build_provider(args: &Args) -> Result<SearchProviderConfig, String> {
     match args.provider {
@@ -254,7 +254,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Skrot dla czlowieka — najwazniejsze liczby bez czytania calego JSON-a.
+/// Skrot dla czlowieka - najwazniejsze liczby bez czytania calego JSON-a.
 fn print_summary(response: &web_research::WebResearchResponse) {
     match response {
         web_research::WebResearchResponse::Search(search) => {

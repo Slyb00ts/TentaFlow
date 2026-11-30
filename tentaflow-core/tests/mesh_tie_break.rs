@@ -2,7 +2,7 @@
 // Plik: tests/mesh_tie_break.rs
 // Opis: Testy integracyjne tie-break mesh iroh. Weryfikuja, ze:
 //       (1) simultaneous dial daje JEDNO stabilne polaczenie po obu stronach,
-//       (2) powtorzone cykle dial nie generuja "superseded" — przegrane
+//       (2) powtorzone cykle dial nie generuja "superseded" - przegrane
 //           connections sa zamykane przez register_connection, a otwarty
 //           zwyciezca obsluguje uni stream,
 //       (3) `IrohMeshConfig { relay_url: None }` bind'uje sie bez internetu.
@@ -37,7 +37,7 @@ fn test_cipher() -> Arc<SettingsCipher> {
 }
 
 /// Buduje w pelni operacyjnego mesh managera na loopback.
-/// LAN mDNS + DHT wylaczone — testy nie moga zalezec od srodowiska.
+/// LAN mDNS + DHT wylaczone - testy nie moga zalezec od srodowiska.
 async fn make_manager() -> (Arc<IrohMeshManager>, Arc<MeshSecurity>) {
     let db = setup_test_db();
     let security = Arc::new(MeshSecurity::new(db, test_cipher()).expect("security new"));
@@ -58,7 +58,7 @@ async fn make_manager() -> (Arc<IrohMeshManager>, Arc<MeshSecurity>) {
 
 /// Mutually trust both managers. A heartbeat is not a pre-trust frame
 /// (`mesh::frame_policy`), so an untrusted peer's heartbeat is dropped at the
-/// gate before it can ever become a `HeartbeatReceived` event — a connection
+/// gate before it can ever become a `HeartbeatReceived` event - a connection
 /// alone is not enough to exchange frames.
 fn trust_each_other(sec_a: &MeshSecurity, sec_b: &MeshSecurity, id_a: &str, id_b: &str) {
     let pub_a = sec_a.public_key_hex();
@@ -87,7 +87,7 @@ fn loopback_addr_of(mgr: &IrohMeshManager) -> std::net::SocketAddr {
 async fn starts_without_internet_with_relay_none() {
     let result = tokio::time::timeout(Duration::from_secs(15), async { make_manager().await.0 })
         .await
-        .expect("bind timeout — relay_url=None nie powinno blokowac na DNS");
+        .expect("bind timeout - relay_url=None nie powinno blokowac na DNS");
 
     let node_id = result.node_id();
     assert_eq!(node_id.len(), 64, "node_id powinien byc 32B = 64 hex znaki");
@@ -166,7 +166,7 @@ async fn simultaneous_dial_converges_to_single_connection() {
     b.shutdown().await;
 }
 
-/// Wielokrotne cykle simultaneous dial — po kazdym musi zostac dokladnie
+/// Wielokrotne cykle simultaneous dial - po kazdym musi zostac dokladnie
 /// jedno stabilne polaczenie. Test weryfikuje ze nie akumuluja sie
 /// "superseded" connections w kolejnych rundach.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -215,7 +215,7 @@ async fn repeated_simultaneous_dials_stay_stable() {
             "runda {round}: B powinno miec 1 peera"
         );
 
-        // Heartbeat-like sanity check — potwierdzenie ze connection zyje.
+        // Heartbeat-like sanity check - potwierdzenie ze connection zyje.
         // `send_heartbeat_data` broadcasts to every connected peer; A has
         // exactly one trusted peer (B) in this scenario, so this exercises
         // the same A→B open_uni path the legacy per-peer send used.

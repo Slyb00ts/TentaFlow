@@ -1,6 +1,6 @@
-// ============ File: mesh_registry.rs — In-memory aggregator of services from all known mesh nodes ============
+// ============ File: mesh_registry.rs - In-memory aggregator of services from all known mesh nodes ============
 
-// Cross-node `services` projection. Local node snapshot zywie obok zdalnych —
+// Cross-node `services` projection. Local node snapshot zywie obok zdalnych -
 // supervisor odswiezza go (krok N7.2) z `services_repo::list_all`, zdalne
 // snapshoty docieraja przez `MeshServicesGet`/`Announce`/`Update` (krok N3a).
 // Czytelnicy uzywaja `visible_services` / `unique_models` dostac globalny
@@ -64,7 +64,7 @@ pub fn normalize_advertised_service_change(
 
 /// Snapshot kept per remote node: the last full vector of `ServiceInfo`
 /// received and the wallclock instant we received it. `last_seen_at` is used
-/// only for diagnostics — eviction is driven by explicit `remove_node` calls
+/// only for diagnostics - eviction is driven by explicit `remove_node` calls
 /// from the disconnect handler, so the registry never quietly drops a
 /// reachable peer's services because of a stale timer.
 #[derive(Debug, Clone)]
@@ -73,7 +73,7 @@ pub struct RemoteNodeSnapshot {
     pub last_seen_at: Instant,
 }
 
-/// Local node snapshot — populated by the supervisor (krok N7.2) every tick
+/// Local node snapshot - populated by the supervisor (krok N7.2) every tick
 /// from `services_repo::list_all`. Default is an empty vector with an empty
 /// `node_id` so cross-node lookups during boot (before supervisor first tick)
 /// return nothing rather than crashing.
@@ -134,14 +134,14 @@ impl MeshServicesRegistry {
         }
     }
 
-    /// Rejestruje callback wywolywany po kazdej mutacji. Idempotentne — kolejny
+    /// Rejestruje callback wywolywany po kazdej mutacji. Idempotentne - kolejny
     /// `set_on_change` nadpisuje poprzedni; czysci ustawiajac `None`.
     pub fn set_on_change(&self, callback: Option<RegistryChangeCallback>) {
         *self.on_change.write() = callback;
     }
 
     /// Wywoluje observer, jesli zarejestrowany. Wszystkie mutator-y wolaja
-    /// po zmianie. Zostaje cichy gdy callback panicuje — supervisor `tick`
+    /// po zmianie. Zostaje cichy gdy callback panicuje - supervisor `tick`
     /// i tak odswiezy katalog w `<5s`.
     fn notify_change(&self) {
         let cb = self.on_change.read().clone();
@@ -164,7 +164,7 @@ impl MeshServicesRegistry {
     }
 
     /// Inkrementalna zmiana lokalnego snapshotu (po deploy, pause, delete itp.).
-    /// `node_id` musi pasowac do aktualnego `local.node_id` — w przeciwnym
+    /// `node_id` musi pasowac do aktualnego `local.node_id` - w przeciwnym
     /// wypadku zmiana jest ignorowana (dispatcher kierowal do remote).
     pub fn apply_local_change(&self, node_id: &str, change: ServiceChange) {
         let current = self.local.load();
@@ -293,7 +293,7 @@ impl MeshServicesRegistry {
     }
 
     /// Find which remote node currently advertises `service_id`. Returns the
-    /// first match — within one mesh `(node_id, service_id)` is unique because
+    /// first match - within one mesh `(node_id, service_id)` is unique because
     /// the id comes from the owning node's local SQLite rowid.
     pub fn find_node_for_service(&self, service_id: i64) -> Option<String> {
         for entry in self.remote.iter() {
@@ -313,8 +313,8 @@ impl MeshServicesRegistry {
     // Aggregated views (local + remote)
     // -------------------------------------------------------------------------
 
-    /// Wszystkie services widoczne w mesh — local snapshot + kazdy remote
-    /// snapshot — zdedupowane po `(node_id, service_id)`. Kolejnosc:
+    /// Wszystkie services widoczne w mesh - local snapshot + kazdy remote
+    /// snapshot - zdedupowane po `(node_id, service_id)`. Kolejnosc:
     /// najpierw local, potem remote w kolejnosci iteratora DashMap.
     pub fn visible_services(&self) -> Vec<ServiceInfo> {
         let mut out: Vec<ServiceInfo> = Vec::new();
@@ -607,7 +607,7 @@ mod tests {
     #[test]
     fn visible_services_dedups_by_node_id_service_id() {
         let reg = MeshServicesRegistry::new();
-        // Wstawiamy ten sam (node_id, id) lokalnie i zdalnie — local wygrywa.
+        // Wstawiamy ten sam (node_id, id) lokalnie i zdalnie - local wygrywa.
         reg.replace_local("nodeX".into(), vec![svc(7, "nodeX", "from-local")]);
         reg.replace_node("nodeX".into(), vec![svc(7, "nodeX", "from-remote")]);
         let v = reg.visible_services();
@@ -622,7 +622,7 @@ mod tests {
             "local".into(),
             vec![svc_with_model(1, "local", "L1", "qwen-tiny")],
         );
-        // Drugi node oferuje ten sam model — powinien byc pominiety.
+        // Drugi node oferuje ten sam model - powinien byc pominiety.
         reg.replace_node(
             "peerA".into(),
             vec![svc_with_model(2, "peerA", "A1", "qwen-tiny")],
@@ -701,7 +701,7 @@ mod tests {
         assert_eq!(counter.load(Ordering::SeqCst), 5);
     }
 
-    /// Bez observera registry pracuje normalnie — observer to opt-in.
+    /// Bez observera registry pracuje normalnie - observer to opt-in.
     #[test]
     fn on_change_unset_is_noop() {
         let reg = MeshServicesRegistry::new();
@@ -710,7 +710,7 @@ mod tests {
         reg.replace_local("local".into(), vec![svc(1, "local", "s1")]);
         reg.replace_node("peerA".into(), vec![svc(10, "peerA", "remote-1")]);
         reg.remove_node("peerA");
-        // Sanity — registry mial dzialac jak zwykle.
+        // Sanity - registry mial dzialac jak zwykle.
         assert_eq!(reg.local().services.len(), 1);
     }
 }

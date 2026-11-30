@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/tasks.js — the Tasks tab (n15): running jobs, the four-eyes queue, the protection status strip, every schedule (scrub / snapshot / SMART) and the job history =====
+// ===== File: modules/tentanas/tasks.js - the Tasks tab (n15): running jobs, the four-eyes queue, the protection status strip, every schedule (scrub / snapshot / SMART) and the job history =====
 //
 // The tab polls three lists: jobs every POLL_JOBS_MS (so a running scrub or
 // resilver moves visibly), schedules every POLL_SCHEDULES_MS (the next-run
@@ -35,7 +35,7 @@ const SCRUB_ONLY = ['weekly', 'monthly'];
 // reason the scrub's do (§5.10).
 const TRIM_ONLY = ['weekly', 'monthly'];
 
-// A job's subject as every job renderer shows it — the running list and the
+// A job's subject as every job renderer shows it - the running list and the
 // history here, the overview card and the job-log header in tentanas.js.
 //
 // The subject is a NAME for every job kind but one: a SMART test is spawned
@@ -55,7 +55,7 @@ const TRIM_ONLY = ['weekly', 'monthly'];
 //
 // Returns `{ text, words }`: a plain string escaped by the caller, and
 // whether it is WORDS ("nieznany dysk", "ostatnio sdk") rather than a name as
-// the node spells it — words are not set in the monospace face a device or
+// the node spells it - words are not set in the monospace face a device or
 // dataset name gets (critic wave 5, MINOR 10).
 export function jobSubject(j) {
   const subject = String(j?.subject || '').trim();
@@ -76,15 +76,15 @@ export function jobSubject(j) {
 // ===== The disk lines of a multi-disk job (`smart_test_batch`, wave 9b).
 //
 // One SMART test over several disks is ONE job on the node, and each disk is
-// a line of it (`NasJob.disks`): its name — the kernel name, never an id; a
-// remembered one marked as such — its state, its progress and, when it did
+// a line of it (`NasJob.disks`): its name - the kernel name, never an id; a
+// remembered one marked as such - its state, its progress and, when it did
 // not pass, why, worded from the node's code. Shared by the running-job row,
 // the history's result cell and the job-log window.
 export const SMART_BATCH_KIND = 'smart_test_batch';
 
 // The sharing stop and resume (n18d, wave 10) report their STEPS the same
-// way: one line per step — SMB/NFS shares, iSCSI/NVMe-oF targets, the
-// disable — its name the step's code, worded here.
+// way: one line per step - SMB/NFS shares, iSCSI/NVMe-oF targets, the
+// disable - its name the step's code, worded here.
 export const STEP_JOB_KINDS = new Set(['sharing_stop', 'sharing_resume']);
 
 /** Whether a job carries lines (disks of a SMART batch, steps of a sharing job). */
@@ -121,7 +121,7 @@ export function diskLineReason(d) {
 }
 
 // A step reason that lists rows (`shares`/`targets` by name, `other_*`
-// counted — `sharing::rows_reason`) as one phrase in the reader's words.
+// counted - `sharing::rows_reason`) as one phrase in the reader's words.
 function rowListParams(p) {
   if (!('other_shares' in p) && !('other_targets' in p)) return p;
   const list = (names, others, otherKey) => {
@@ -143,18 +143,18 @@ function diskLineState(d) {
   return words === 'tentanas.' + key ? String(d?.state || '') : words;
 }
 
-/** "sdb: nie przeszedł — …" — one line of plain text, for a table cell. */
+/** "sdb: nie przeszedł - …" - one line of plain text, for a table cell. */
 export function diskLineText(d, kind = SMART_BATCH_KIND) {
   const reason = diskLineReason(d);
   const pct = d?.state === 'running' && d.progressPct != null ? ` ${Number(d.progressPct)}%` : '';
-  return `${diskLineName(d, kind)}: ${diskLineState(d)}${pct}${reason ? ' — ' + reason : ''}`;
+  return `${diskLineName(d, kind)}: ${diskLineState(d)}${pct}${reason ? ' - ' + reason : ''}`;
 }
 
 const DISK_LINE_SKELETON = `<div class="job-disk"><span class="mono" data-role="name"></span> <tf-chip size="sm" data-role="state"></tf-chip> <span class="job-disk-detail" data-role="detail"></span></div>`;
 
 /**
  * Paints the lines into `host`, patching only what moved: one element per
- * line, kept across polls (keyed by position — the order the job runs them
+ * line, kept across polls (keyed by position - the order the job runs them
  * in never changes), and only a text or an attribute that changed is written.
  */
 export function paintJobDisks(host, j) {
@@ -216,22 +216,22 @@ function batchResultLabel(j) {
 // from the job itself; the job id never becomes text.
 //
 // Every sentence an older scheduler stores (`last_result`):
-// - `started job <uuid>` — the pool scrub/TRIM, Elastic and snapshot
+// - `started job <uuid>` - the pool scrub/TRIM, Elastic and snapshot
 //   cadences, when the spawn worked;
-// - `failed to start: <error>` — the same cadences, when it was refused;
-// - `pominięto: reason:<code>` — a scheduled Elastic Sync skipped over a
+// - `failed to start: <error>` - the same cadences, when it was refused;
+// - `pominięto: reason:<code>` - a scheduled Elastic Sync skipped over a
 //   parity fault (`elastic::scheduled_sync_blocker`), worded from
 //   `schedules.skip_<code>`; `pominięto: <why>` is the older stored form,
 //   the node's own sentence. No job exists for it, and it is not a failure:
 //   the slot was declined on purpose;
-// - '' — never ran, and always for the SMART pair (dispatch sends none).
+// - '' - never ran, and always for the SMART pair (dispatch sends none).
 // The bare words in RESULT_WORDS are an older stored form, still read.
 //
 // `row` is the schedule row (or, from an older caller, its bare
 // `lastResult`). `statusOf(jobId)` returns the job's status, or null while it
-// is not known (not loaded yet, or the job is gone) — asked only on the older
+// is not known (not loaded yet, or the job is gone) - asked only on the older
 // path. Returns `{ label, failed, skipped, title }`, or null when there is no
-// outcome to show — never a raw key. A `title` carrying the node's own
+// outcome to show - never a raw key. A `title` carrying the node's own
 // sentence has every id in it replaced (`nodeTextTitle`).
 const RESULT_WORDS = new Set(['ok', 'succeeded', 'failed', 'skipped']);
 const STARTED_JOB = /^started job (\S+)$/;
@@ -318,12 +318,12 @@ export function scheduleOutcome(row, statusOf = () => null) {
 // dashboard (tentanas.js overview card) and this tab's own running-jobs list.
 // Before this, tentanas.js kept a second copy (`jobRowHtml`/`wireJobRows`)
 // that baked `progressPct` and the "started …" text straight into the row's
-// markup and re-rendered the whole row — Cancel button included — every time
+// markup and re-rendered the whole row - Cancel button included - every time
 // either one ticked. This version carries only what a job's IDENTITY decides
 // (icon slot, name, subject, whether it can be cancelled) in the skeleton:
 // stable for the job's whole life. `progressPct`, the elapsed "started …"
 // text and the status chip tick on almost every poll, so they are left as
-// empty slots here and painted by `paintJobRow` below — otherwise keying this
+// empty slots here and painted by `paintJobRow` below - otherwise keying this
 // list by `jobId` would still rebuild the row on every poll (a fresh string
 // every time) and the Cancel button under the cursor would never survive a
 // single tick.
@@ -345,7 +345,7 @@ export function jobRowSkeleton(j, subject = jobSubject(j)) {
 }
 
 // Only the icon's inner markup differs by state (spinning refresh vs a static
-// clock), so it goes through `patchHtml` too — the same "write only when it
+// clock), so it goes through `patchHtml` too - the same "write only when it
 // changed" rule, just scoped to one child instead of the row.
 export function paintJobRow(row, j) {
   if (!row) return;
@@ -365,7 +365,7 @@ export function paintJobRow(row, j) {
 }
 
 // The history table's result cell. A multi-disk job reads "18/18 OK" and
-// lists the disks that did not pass, each with its own worded reason — the
+// lists the disks that did not pass, each with its own worded reason - the
 // node's summary sentence (`the self-test did not pass on 2 of 3 disks`) is
 // English and says less than the lines do. A privilege stop is the job's own
 // error and is shown as such.
@@ -496,15 +496,15 @@ export async function drawTasks(screen, body) {
   filters.addEventListener('change', (e) => { state.filter = e.detail.id; paintHistory(); });
 
   // The running-jobs list uses the shared `jobRowSkeleton`/`paintJobRow`
-  // (above) — the very same row implementation the n02 node dashboard uses
+  // (above) - the very same row implementation the n02 node dashboard uses
   // for its own running-jobs card (tentanas.js), so a job renders identically
   // wherever it is running and keeps its identity across a poll in both.
   const paintHistory = () => {
     const rows = state.done.filter((j) => {
       if (state.filter === 'errors') return j.status === 'failed' || j.status === 'blocked';
       if (state.filter === 'scrub') return /scrub|resilver|replace/.test(String(j.kind));
-      // Cache drains are the runs an admin chases when the cache fills up —
-      // automatic ones included — so they get a chip of their own, named for
+      // Cache drains are the runs an admin chases when the cache fills up -
+      // automatic ones included - so they get a chip of their own, named for
       // what they do, instead of being found by reading the whole history.
       if (state.filter === 'mover') return /mover/.test(String(j.kind));
       return true;
@@ -641,13 +641,13 @@ export async function drawTasks(screen, body) {
         parts: [
           !r.enabled ? chip('warn', T('schedule.off'))
             : outcomeOf(r)?.failed ? chip('err', T('schedules.prot_last_failed', { t: fmtAgo(r.lastRunAt) }))
-              : { kind: 'text', text: r.nextRunAt ? T('schedules.prot_next', { t: fmtIn(r.nextRunAt), when: fmtSchedule(r.schedule) }) : '—' },
+              : { kind: 'text', text: r.nextRunAt ? T('schedules.prot_next', { t: fmtIn(r.nextRunAt), when: fmtSchedule(r.schedule) }) : '-' },
         ],
       })) : [{ key: 'scrub:none', icon: 'refresh', label: T('schedules.prot_scrub'), parts: [chip('warn', T('schedules.prot_none'))] }]),
       // The wire has NO real pass/fail for SMART here: `smart` (NasSmartSchedule)
       // carries only timestamps, and the core always sends `last_result:
       // String::new()` for the smart_short/smart_long rows too (§5.10). A
-      // green "OK" the moment a timestamp exists would be invented — the last
+      // green "OK" the moment a timestamp exists would be invented - the last
       // run's actual result is honored when the row ever carries one, and
       // otherwise this says only THAT it ran, in a neutral tone, never OK.
       {
@@ -676,8 +676,8 @@ export async function drawTasks(screen, body) {
 
   // The skeleton is everything that only changes when an admin actually EDITS
   // the schedule (icon, name, pills, whether the row admin controls exist at
-  // all): stable for as long as the row is on screen. `sub` — "last run …",
-  // built with `fmtAgo`/`fmtIn` — ticks on its own as time passes, so it is
+  // all): stable for as long as the row is on screen. `sub` - "last run …",
+  // built with `fmtAgo`/`fmtIn` - ticks on its own as time passes, so it is
   // left as an empty slot and painted by hand below; baking it into the
   // compared string here would rebuild the row (and every later sibling, on
   // the old `patchHtml`) on a poll where nothing the admin can see actually
@@ -697,7 +697,7 @@ export async function drawTasks(screen, body) {
       </div>
     </div>`;
 
-  // Looked up by the delegated handlers below, always the CURRENT items —
+  // Looked up by the delegated handlers below, always the CURRENT items -
   // rebuilt on every `paintSchedules()` call, so a click always acts on what
   // is actually on screen even when the row node itself was kept.
   const itemByKey = new Map();
@@ -715,7 +715,7 @@ export async function drawTasks(screen, body) {
     items.forEach((it) => itemByKey.set(scheduleKey(it), it));
     if (!items.length) { patchHtml(list, `<div class="muted">${escapeHtml(T('schedules.none'))}</div>`); return; }
     // Keyed by schedule: a row whose "last run" text moved keeps its own
-    // toggle, and — unlike the old whole-list `patchHtml` — every sibling
+    // toggle, and - unlike the old whole-list `patchHtml` - every sibling
     // keeps its toggle too, instead of the entire list being torn down
     // because ONE row's relative time crossed a minute.
     patchKeyedList(list, items.map((it) => ({ key: scheduleKey(it), html: scheduleSkeleton(it) })));
@@ -865,7 +865,7 @@ export async function drawTasks(screen, body) {
     }
     if (it.kind === 'snapshot') {
       const shortName = 'manual-' + new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '');
-      // A protected schedule protects what its "run now" takes too — the
+      // A protected schedule protects what its "run now" takes too - the
       // promise the schedule makes does not depend on who started the run.
       const res = await screen.withSudo((sudoPassword) => screen.nas('tentaNasSnapshotCreateRequest', { dataset: it.row.subject, shortName, recursive: Boolean(it.full?.recursive), protectDays: Number(it.full?.protectDays) || 0, sudoPassword }, { timeoutMs: ADMIN_TIMEOUT_MS }), title);
       followResponse(screen, res, refreshJobs, T('schedules.run_started', { name: it.name }));
@@ -876,7 +876,7 @@ export async function drawTasks(screen, body) {
     // all, and the job has a line per disk. A disk that refuses (busy, a
     // test already runs, the disk rejects the command) is a line of its own
     // and the job goes on; a privilege/credential error stops the job at
-    // that disk — the node never replays a rejected password once per disk
+    // that disk - the node never replays a rejected password once per disk
     // (`jobs::smart_self_test_batch`).
     let disks;
     try {
@@ -894,11 +894,11 @@ export async function drawTasks(screen, body) {
       ), title);
     } catch (e) {
       // `withSudo` itself catches and toasts every rejection from its
-      // callback — this is a defensive backstop, not the normal path.
+      // callback - this is a defensive backstop, not the normal path.
       toast(errMessage(e), 'error');
       return;
     }
-    // `res` is null when the prompt was cancelled or the request refused —
+    // `res` is null when the prompt was cancelled or the request refused -
     // `withSudo`'s own catch already said why.
     if (!res) return;
     followResponse(screen, res, refreshJobs, T('schedules.smart_started', { n: targets.length }));
@@ -914,7 +914,7 @@ export async function drawTasks(screen, body) {
         return;
       }
       // The mover dialog sets the RULES too, and the cadence row does not
-      // carry them — so it opens on the array's real current settings rather
+      // carry them - so it opens on the array's real current settings rather
       // than on defaults that would overwrite them on save.
       try {
         const res = await screen.nas('tentaNasElasticArrayGetRequest', { name: it.row.subject });
@@ -979,7 +979,7 @@ const snapshotSchedulePayload = (s) => ({
 function jobDuration(j) {
   const a = parseServerTs(j.startedAt);
   const b = parseServerTs(j.finishedAt);
-  if (!a || !b) return '—';
+  if (!a || !b) return '-';
   return fmtDuration(Math.max(0, (b.getTime() - a.getTime()) / 1000));
 }
 
@@ -1045,7 +1045,7 @@ export function openSmartScheduleEditor(screen, smart, onDone) {
 
 // One column of the protection strip. A row's markup is only its label, which
 // its key already fixes, so the row element stays the same node for as long
-// as the schedule exists. Its value parts are keyed by slot and kind — a chip
+// as the schedule exists. Its value parts are keyed by slot and kind - a chip
 // that stays a chip keeps its node and only its status and label change.
 function paintProtectionColumn(col, specs) {
   if (!col) return;

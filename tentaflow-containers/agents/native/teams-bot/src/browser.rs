@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: browser.rs
-// Opis: Automatyzacja przegladarki Chromium — dolaczanie do spotkan Teams,
+// Opis: Automatyzacja przegladarki Chromium - dolaczanie do spotkan Teams,
 //       wykrywanie aktywnego mowcy, injekcja mostu audio (browser_inject.js).
 // =============================================================================
 
@@ -21,13 +21,13 @@ use crate::config::MeetingConfig;
 use crate::dom_observer::{self, DomObserver, RosterSnapshotJson, SpeakerState};
 use crate::quic_server::RouterClient;
 
-/// Uchwyt do opcjonalnego RouterClient współdzielonego z main.rs — gdy None,
+/// Uchwyt do opcjonalnego RouterClient współdzielonego z main.rs - gdy None,
 /// `join_meeting` po prostu pomija wysyłanie lifecycle events (np. w trybie
 /// stand-alone bez hosta). Meeting_key identyfikuje sesję po stronie routera.
 pub type RouterHandle = Arc<Mutex<Option<Arc<RouterClient>>>>;
 
 /// Wysyła pojedynczy `LifecycleUpdate` bez twardej zależności od aktualnego
-/// stanu routera — błąd/brak klienta jest logowany i połykany, żeby diagnostyka
+/// stanu routera - błąd/brak klienta jest logowany i połykany, żeby diagnostyka
 /// nie zabiła flow dołączania.
 async fn emit_lifecycle(router: &RouterHandle, meeting_key: &str, stage: &str, details: Option<String>) {
     let client = {
@@ -35,7 +35,7 @@ async fn emit_lifecycle(router: &RouterHandle, meeting_key: &str, stage: &str, d
         guard.as_ref().cloned()
     };
     let Some(client) = client else {
-        tracing::debug!(stage, "emit_lifecycle: router client niedostepny — pomijam");
+        tracing::debug!(stage, "emit_lifecycle: router client niedostepny - pomijam");
         return;
     };
     let ts = std::time::SystemTime::now()
@@ -58,17 +58,17 @@ async fn emit_lifecycle(router: &RouterHandle, meeting_key: &str, stage: &str, d
 }
 
 /// Max czas na wykrycie JAKIEGOKOLWIEK stanu join (Lobby albo Joined). Jesli
-/// ani jedno ani drugie nie pojawi sie w tym oknie — Teams jest zepsuty,
+/// ani jedno ani drugie nie pojawi sie w tym oknie - Teams jest zepsuty,
 /// timeout jest slusznie blad. 5 minut to znaczny zapas na pelny redirect
 /// chain Teams + prejoin click.
 const PRESENCE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Max czas na CZEKANIE w lobby na admit hosta. Bot raz wykryty w lobby
-/// czeka cierpliwie — host moze byc poza biurkiem. 60 minut chroni przed
+/// czeka cierpliwie - host moze byc poza biurkiem. 60 minut chroni przed
 /// wiszacym kontenerem gdy meeting nigdy sie nie zaczyna.
 const LOBBY_GRACE: Duration = Duration::from_secs(3600);
 
-/// Skrypt wstrzykiwany do strony Teams — przechwytuje audio przez captureStream()
+/// Skrypt wstrzykiwany do strony Teams - przechwytuje audio przez captureStream()
 /// i wysyla PCM do Rust przez WebSocket ws://127.0.0.1:9999/bridge. Obsluguje tez
 /// mic injection przez monkey-patch getUserMedia + MediaStreamTrackGenerator.
 const AUDIO_BRIDGE_JS: &str = include_str!("browser_inject.js");
@@ -103,12 +103,12 @@ fn face_bootstrap_script() -> String {
 }
 
 /// Uruchamia headless Chromium. Kazde uruchomienie tworzy UNIKALNY
-/// user_data_dir — bez tego Chromium przy drugim launch'u blokuje sie na
+/// user_data_dir - bez tego Chromium przy drugim launch'u blokuje sie na
 /// "profile locked". Cookies sesji laduje `join_meeting` na juz otwartej
 /// stronie (`load_auth_cookies`), zanim padnie nawigacja do Teams.
 pub async fn launch_chromium() -> Result<Browser> {
     let instance_id = uuid::Uuid::new_v4().to_string();
-    // std::env::temp_dir() — przenosne miedzy linux (/tmp), macOS (/var/folders/...)
+    // std::env::temp_dir() - przenosne miedzy linux (/tmp), macOS (/var/folders/...)
     // i Windows (C:\Users\<user>\AppData\Local\Temp). Docker dziala dalej tak samo
     // bo tam temp_dir() == /tmp.
     let user_data_dir_path = std::env::temp_dir()
@@ -123,7 +123,7 @@ pub async fn launch_chromium() -> Result<Browser> {
     // - media_stream_mic: allow (bot musi mowic przez Teams)
     // - media_stream_camera: block (bot nie wysyla video)
     // - notifications: block (nie chcemy w ogole)
-    // - loopback_network: allow TYLKO dla Teams — od Chrome 147 pojawil sie
+    // - loopback_network: allow TYLKO dla Teams - od Chrome 147 pojawil sie
     //   popup "Access other apps and services on this device" przy starcie
     //   Teams meeting (LAN access dla STUN/connectivity probes). Pre-allow
     //   DLA KONKRETNEJ DOMENY omija popup bez nadawania permissji globalnie.
@@ -134,13 +134,13 @@ pub async fn launch_chromium() -> Result<Browser> {
 
     let chrome_exe = find_chromium_executable()
         .ok_or_else(|| anyhow::anyhow!(
-            "Nie znaleziono Chromium/Chrome — zainstaluj przegladarke (Chromium, Google Chrome, Brave lub Edge)"
+            "Nie znaleziono Chromium/Chrome - zainstaluj przeglądarkę (Chromium, Google Chrome, Brave lub Edge)"
         ))?;
     tracing::info!(path = %chrome_exe.display(), "Wybrana binarka Chromium");
 
     // Tryb headless sterowany env-em `TENTAFLOW_HEADLESS` (default: headless=new
     // dla natywnego deploya, zeby nie wyskakiwalo okno Chrome). Stary `--headless`
-    // (HeadlessMode::True) nie zenkoduje canvas captureStream — uzywamy New.
+    // (HeadlessMode::True) nie zenkoduje canvas captureStream - uzywamy New.
     // `TENTAFLOW_HEADLESS=0` wymusza tryb z oknem (przydatne do debugowania
     // lokalnie albo w Dockerze gdzie Xvfb i tak daje wirtualny display).
     let headless_disabled = std::env::var("TENTAFLOW_HEADLESS")
@@ -165,7 +165,7 @@ pub async fn launch_chromium() -> Result<Browser> {
         // /dev/shm na hostach kontenerowych / niektorych deployach ma tylko
         // 64 MB. Headless=new + user_data_dir z preferences potrafi tam
         // alokowac wiecej, blokujac sie zanim Chrome zdazy wypisac DevTools
-        // URL na stderr — chromiumoxide trafia wtedy w `LaunchTimeout` z
+        // URL na stderr - chromiumoxide trafia wtedy w `LaunchTimeout` z
         // pustym BrowserStderr. `disable-dev-shm-usage` zmusza Chrome do
         // uzywania /tmp zamiast /dev/shm.
         .arg("disable-dev-shm-usage")
@@ -175,7 +175,7 @@ pub async fn launch_chromium() -> Result<Browser> {
         // jest software GL backendem ktory wystarcza dla canvas readbacks i
         // WebRTC encoding w headless container. Chrome 130+ deprecated
         // `--use-gl=swiftshader` na rzecz pary `use-gl=angle` +
-        // `use-angle=swiftshader-webgl` — bez tego Chrome 148 loguje
+        // `use-angle=swiftshader-webgl` - bez tego Chrome 148 loguje
         // `gl=none,angle=none not found in allowed implementations` i GPU
         // process exit-uje.
         .arg("use-gl=angle")
@@ -192,11 +192,11 @@ pub async fn launch_chromium() -> Result<Browser> {
         // (msteams://, zoommtg:// itp.) na realnym Chrome poza Dockerem.
         .arg("disable-features=ExternalProtocolDialog")
         .build()
-        .map_err(|e| anyhow::anyhow!("Blad konfiguracji Chromium: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd konfiguracji Chromium: {}", e))?;
 
     let (browser, mut handler) = Browser::launch(browser_config).await?;
 
-    // Handler zdarzen przegladarki — uruchomiony w tle
+    // Handler zdarzen przegladarki - uruchomiony w tle
     tokio::spawn(async move {
         while let Some(event) = handler.next().await {
             if event.is_err() {
@@ -208,8 +208,8 @@ pub async fn launch_chromium() -> Result<Browser> {
 
     // Force-grant camera, microphone and the related media-capture permissions
     // for Teams' origins. Without this navigator.permissions.query returned
-    // 'prompt' (or 'denied') for anonymous joiners — Teams then rendered the
-    // 'Camera/Mic is not available — Go to your device settings' UFD and the
+    // 'prompt' (or 'denied') for anonymous joiners - Teams then rendered the
+    // 'Camera/Mic is not available - Go to your device settings' UFD and the
     // toggle stayed aria-disabled. The Chromium CDP setPermission call works
     // at the browser level and is honoured by every later getUserMedia call,
     // unlike --use-fake-ui-for-media-stream which only suppresses the UI
@@ -247,7 +247,7 @@ pub async fn launch_chromium() -> Result<Browser> {
 /// formacie eksportu przegladarki: `name`, `value`, `domain`, `path`,
 /// `httpOnly`, `secure`, `sameSite`, `expires`/`expirationDate`) i ustawia je
 /// przez CDP zanim strona pojdzie na Teams. Bez pliku bot dolacza jako gosc
-/// albo czeka na reczne logowanie przez VNC — profil Chromium jest za kazdym
+/// albo czeka na reczne logowanie przez VNC - profil Chromium jest za kazdym
 /// razem swiezy, wiec to jedyna droga na zalogowana sesje.
 /// Zwraca liczbe ustawionych cookies.
 async fn load_auth_cookies(page: &Page, cookies_path: &str) -> Result<usize> {
@@ -257,7 +257,7 @@ async fn load_auth_cookies(page: &Page, cookies_path: &str) -> Result<usize> {
 
     let path = std::path::Path::new(cookies_path);
     if !path.is_file() {
-        tracing::info!(cookies_path, "Brak pliku cookies — sesja bez zalogowania");
+        tracing::info!(cookies_path, "Brak pliku cookies - sesja bez zalogowania");
         return Ok(0);
     }
     let raw = std::fs::read_to_string(path)
@@ -271,7 +271,7 @@ async fn load_auth_cookies(page: &Page, cookies_path: &str) -> Result<usize> {
             entry.get("name").and_then(|v| v.as_str()),
             entry.get("value").and_then(|v| v.as_str()),
         ) else {
-            tracing::warn!("Wpis cookie bez name/value — pomijam");
+            tracing::warn!("Wpis cookie bez name/value - pomijam");
             continue;
         };
         let mut builder = CookieParam::builder().name(name).value(value);
@@ -288,7 +288,7 @@ async fn load_auth_cookies(page: &Page, cookies_path: &str) -> Result<usize> {
             builder = builder.http_only(http_only);
         }
         // Eksporty rozjezdzaja sie w nazewnictwie SameSite ("no_restriction"
-        // w rozszerzeniach, "None" w CDP) — normalizujemy do wariantu CDP.
+        // w rozszerzeniach, "None" w CDP) - normalizujemy do wariantu CDP.
         if let Some(same_site) = entry.get("sameSite").and_then(|v| v.as_str()) {
             match same_site.to_ascii_lowercase().as_str() {
                 "strict" => builder = builder.same_site(CookieSameSite::Strict),
@@ -345,38 +345,38 @@ pub async fn join_meeting(
     // Dzieki temu monkey-patch getUserMedia jest aktywny zanim Teams go wywola.
     let page = browser.new_page("about:blank").await?;
 
-    // Wylacz Content Security Policy dla tej strony — Teams ma strict CSP
+    // Wylacz Content Security Policy dla tej strony - Teams ma strict CSP
     // ktore blokuje WebSocket do ws://127.0.0.1:9999. setBypassCSP to CDP
     // method przeznaczony dla debuggerow, calkowicie pomija CSP dla target.
     page.execute(SetBypassCspParams { enabled: true }).await
-        .map_err(|e| anyhow::anyhow!("Blad setBypassCSP: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd setBypassCSP: {}", e))?;
     tracing::info!("CSP wylaczone dla strony (setBypassCSP=true)");
 
-    // Port mostu WS dla tej sesji — JS w `browser_inject.js` czyta
+    // Port mostu WS dla tej sesji - JS w `browser_inject.js` czyta
     // `window.__tfBridgePort` zeby wiedziec do ktorego portu sie podlaczyc.
     // Native bot dostaje port przez env `TENTAFLOW_BRIDGE_PORT` (per-sesja
     // alokacja w MeetingManager); Docker uzywa default 9999.
     let bridge_port = crate::audio::bridge_port();
     let bridge_port_js = format!("window.__tfBridgePort = {};", bridge_port);
     page.evaluate_on_new_document(bridge_port_js).await
-        .map_err(|e| anyhow::anyhow!("Blad evaluate_on_new_document(bridgePort): {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document(bridgePort): {}", e))?;
 
     page.evaluate_on_new_document(format!("{}\n{}", face_bootstrap_script(), AUDIO_BRIDGE_JS)).await
-        .map_err(|e| anyhow::anyhow!("Blad evaluate_on_new_document: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document: {}", e))?;
     tracing::info!(bridge_port, "Zarejestrowano init script (audio bridge) dla wszystkich dokumentow");
 
     // Bot display name dostepny dla JS (uzywany przez detector active speakera
     // do filtrowania wlasnego tile'a). Cudzyslowy w nazwie escapowane na wszelki
-    // wypadek — ofertujemy raw string a nie JSON.stringify zeby uniknac
+    // wypadek - ofertujemy raw string a nie JSON.stringify zeby uniknac
     // serde_json zaleznosci tutaj.
     let bot_name_js = format!(
         "window.__tentaflowBotName = \"{}\";",
         config.bot_name.replace('\\', "\\\\").replace('"', "\\\"")
     );
     page.evaluate_on_new_document(bot_name_js).await
-        .map_err(|e| anyhow::anyhow!("Blad evaluate_on_new_document(botName): {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Błąd evaluate_on_new_document(botName): {}", e))?;
 
-    // Push-based DOM event bridge — registers `__tentaflowEvent` binding and
+    // Push-based DOM event bridge - registers `__tentaflowEvent` binding and
     // spawns a tokio task that forwards JS-side MutationObserver events to
     // the router. Done before `goto` so the binding exists when the injected
     // observer first fires. Observer also drives lobby/joined lifecycle and
@@ -396,13 +396,13 @@ pub async fn join_meeting(
     // Dzieki temu bledy ze wstrzyknietego browser_inject.js widac w docker logs
     spawn_console_forwarder(&page).await;
 
-    // Cookies MUSZA byc ustawione przed nawigacja — inaczej Teams zdazy
+    // Cookies MUSZA byc ustawione przed nawigacja - inaczej Teams zdazy
     // przekierowac na logowanie zanim sesja bedzie znana przegladarce.
     if let Err(e) = load_auth_cookies(&page, &config.auth_cookies_path).await {
         tracing::warn!("Wczytanie cookies nie powiodlo sie: {e}");
     }
 
-    // NIE wywolujemy wait_for_navigation — Teams robi chain redirectow
+    // NIE wywolujemy wait_for_navigation - Teams robi chain redirectow
     // (launcher.html → v2 → light-meetings) i event 'navigation done' nigdy
     // nie przychodzi. Nasz polling click_when_present sam poczeka na DOM.
     emit_lifecycle(router, meeting_key, LIFECYCLE_NAVIGATING, None).await;
@@ -420,15 +420,15 @@ pub async fn join_meeting(
     // Czekamy na zaladowanie strony light-meetings
     tokio::time::sleep(Duration::from_secs(3)).await;
 
-    // Prejoin DOM powinien być dostępny po 3s — emitujemy stage zanim
+    // Prejoin DOM powinien być dostępny po 3s - emitujemy stage zanim
     // klikniemy "Continue without audio or video" / kamerę.
     emit_lifecycle(router, meeting_key, LIFECYCLE_PREJOIN_READY, None).await;
 
     // KROK 1: Dialog "Are you sure you don't want audio or video?"
-    // Gdy bot_video_enabled=true NIE klikamy "Continue without" — zamiast tego
+    // Gdy bot_video_enabled=true NIE klikamy "Continue without" - zamiast tego
     // wlaczamy kamere w prejoin zeby canvas captureStream video-track byl
     // aktywny. Init script jest doklejany na document_start ale samo
-    // setupVideoInjection wykonuje sie asynchronicznie — daj mu chwile
+    // setupVideoInjection wykonuje sie asynchronicznie - daj mu chwile
     // przed sprawdzeniem flagi.
     let video_available = if config.bot_video_enabled {
         let mut available = false;
@@ -451,11 +451,11 @@ pub async fn join_meeting(
     if config.bot_video_enabled && !video_available {
         tracing::warn!(
             "bot_video_enabled=true ale window.__tentaflowVideoAvailable nie ustawione \
-             po 2s — canvas/captureStream niedostepne, fallback na 'Continue without'"
+             po 2s - canvas/captureStream niedostepne, fallback na 'Continue without'"
         );
     }
     if config.bot_video_enabled && video_available {
-        tracing::info!("bot_video_enabled=true — wlaczam kamere w prejoin");
+        tracing::info!("bot_video_enabled=true - wlaczam kamere w prejoin");
         let _ = click_when_present(
             &page,
             r#"
@@ -473,7 +473,7 @@ pub async fn join_meeting(
             "prejoin toggle camera ON",
         ).await;
     } else {
-        tracing::info!("bot_video_enabled=false — klikam 'Continue without audio or video'");
+        tracing::info!("bot_video_enabled=false - klikam 'Continue without audio or video'");
         let _ = click_when_present(
             &page,
             r#"
@@ -546,15 +546,15 @@ pub async fn join_meeting(
     ).await.is_ok();
 
     if joined {
-        tracing::info!("Dialog prejoin zaakceptowany — oczekiwanie na wejscie do meetingu");
+        tracing::info!("Dialog prejoin zaakceptowany - oczekiwanie na wejscie do meetingu");
     } else {
         tracing::warn!(
-            "Auto-join nie udal sie — wymagana interwencja VNC na porcie 5900"
+            "Auto-join nie udal sie - wymagana interwencja VNC na porcie 5900"
         );
     }
 
     // Czekamy na realne dolaczenie. Lifecycle (lobby_waiting, joined) emituje
-    // sam DomObserver w momencie gdy JS-side MutationObserver zauwazy stage —
+    // sam DomObserver w momencie gdy JS-side MutationObserver zauwazy stage -
     // tutaj tylko czekamy az state przejdzie w Joined albo wybuchnie timeout.
     observer.wait_for_joined(PRESENCE_TIMEOUT, LOBBY_GRACE).await?;
     tracing::info!("Pomyslnie dolaczono do spotkania");
@@ -624,7 +624,7 @@ pub async fn join_meeting(
                     ok: gumOk,
                     mode: 'forced-gum',
                     fallbackClick: !!found,
-                    reason: 'no enabled camera button — used forced getUserMedia',
+                    reason: 'no enabled camera button - used forced getUserMedia',
                 });
             })()
             "#,
@@ -739,7 +739,7 @@ pub async fn join_meeting(
                 const mic = window.__tentaflowMicGenerator;
                 const vid = window.__tentaflowVideoTrack;
                 // Audio sender pojawia sie razem z prejoin getUserMedia, video
-                // sender Teams dodaje DOPIERO po SDP renegotiation post-join —
+                // sender Teams dodaje DOPIERO po SDP renegotiation post-join -
                 // potrafi zajac 1-3s. Stad kilka prob z opoznieniem.
                 const TRIES = 20;
                 const TRY_DELAY_MS = 500;
@@ -749,7 +749,7 @@ pub async fn join_meeting(
                 // transceiverze. Po petli odpalamy renegocjacje tylko na nich.
                 const directionForcedPCs = new Set();
                 for (let attempt = 0; attempt < TRIES; attempt++) {
-                    // Re-dismiss modal — Teams potrafi go ponownie wyrenderowac.
+                    // Re-dismiss modal - Teams potrafi go ponownie wyrenderowac.
                     try { dismissAreYouSure(); } catch (_) {}
                     for (const pc of pcs) {
                         for (const s of pc.getSenders()) {
@@ -791,7 +791,7 @@ pub async fn join_meeting(
                     await new Promise((r) => setTimeout(r, TRY_DELAY_MS));
                 }
                 // Client-initiated renegocjacja na PC-ach gdzie wymusilismy
-                // sendrecv. Teams moze odrzucic answer (anonim guest) — to OK,
+                // sendrecv. Teams moze odrzucic answer (anonim guest) - to OK,
                 // raportujemy stan zamiast cichego fail.
                 for (const pc of directionForcedPCs) {
                     result.renegotiationAttempts += 1;
@@ -821,7 +821,7 @@ pub async fn join_meeting(
                     }
                 }
                 result.sendersAfter = dumpSenders(pcs);
-                // Dump getStats() per video sender — zobaczymy czy Teams
+                // Dump getStats() per video sender - zobaczymy czy Teams
                 // faktycznie enkoduje frames z naszego canvas. Jesli
                 // framesEncoded > 0 i bytesSent > 0 -> pipeline dziala,
                 // problem renderingu po stronie Teams. Jesli 0 -> Teams
@@ -938,7 +938,7 @@ async fn click_when_present(
 
 /// Klika "Leave" / "Hang up" w aktywnej page Teams i daje stosowi WebRTC
 /// chwile (1.5s) na wyslanie BYE/RTCP leave do serwerow konferencji. Bez tego
-/// zwykly browser.close()/SIGKILL zostawia bota w ghost-state — Teams nadal
+/// zwykly browser.close()/SIGKILL zostawia bota w ghost-state - Teams nadal
 /// pokazuje go w roster przez kilka-kilkanascie sekund po zniknieciu kontenera.
 ///
 /// JS najpierw szuka po `#hangup-button` / `data-tid="hangup-button"`, potem po
@@ -995,7 +995,7 @@ pub async fn detect_auth_expired(page: &Page) -> Result<bool> {
         || url.contains("login.live.com");
 
     if expired {
-        tracing::warn!("Autoryzacja Teams wygasla — wymagane odnowienie cookies");
+        tracing::warn!("Autoryzacja Teams wygasla - wymagane odnowienie cookies");
     }
 
     Ok(expired)
@@ -1026,11 +1026,11 @@ async fn spawn_console_forwarder(page: &Page) {
                     let msg = args_text.join(" ");
                     // Spam'owe wiadomosci z browser_inject.js (audio pipeline
                     // rebuild co 5s, AudioContext state, video tick co 5s,
-                    // track UNMUTE/ENDED na każdym renegotiate) — daj je na
+                    // track UNMUTE/ENDED na każdym renegotiate) - daj je na
                     // `debug!` zeby normalny `info` log byl czytelny. Istotne
                     // (transkrypty, bledy) zostają na info/warn.
                     let is_noise = msg.contains("REBUILD capture pipeline")
-                        || msg.contains("rebuild — re-attach")
+                        || msg.contains("rebuild - re-attach")
                         || msg.contains("AudioContext state:")
                         || msg.contains("ScriptProcessor podlaczony")
                         || msg.contains("Podlaczono stream z")
@@ -1110,7 +1110,7 @@ pub fn find_chromium_executable() -> Option<std::path::PathBuf> {
         }
     }
 
-    // Fallback — szukaj w PATH (uzywa `which`/`where`)
+    // Fallback - szukaj w PATH (uzywa `which`/`where`)
     let names: &[&str] = if cfg!(target_os = "windows") {
         &["chrome.exe", "chromium.exe", "msedge.exe", "brave.exe"]
     } else {

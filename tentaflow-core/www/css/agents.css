@@ -1,4 +1,4 @@
-/* ===== File: agents.css — Agents module: card grid, wizard, playground, runs ===== */
+/* ===== File: agents.css - Agents module: card grid, wizard, playground, runs ===== */
 
 .agents-toolbar-cards {
   margin-bottom: 16px;
@@ -557,7 +557,7 @@
 /* --- Detail shell (A02-A05): breadcrumb -> header card -> tabs --- */
 
 /* `.page-header` and `tf-tabs` both set `display`, which outranks the UA rule
-   behind the `hidden` attribute — without these the detail view keeps the
+   behind the `hidden` attribute - without these the detail view keeps the
    module chrome and shows two tab strips above one another. */
 #agents-page-header[hidden],
 #agents-top-tabs[hidden] {
@@ -953,7 +953,7 @@
   color: var(--text-2);
 }
 
-/* G01 — "Silnik agenta": the switch stays at its natural width so it reads as
+/* G01 - "Silnik agenta": the switch stays at its natural width so it reads as
    a choice between two modes, not as a full-width toolbar. */
 .agents-runtime-switch {
   display: flex;
@@ -1379,7 +1379,7 @@
 }
 
 /* The install strip belongs to the opened package, not to every collapsed row
-   in the catalog list — repeated once per package it doubles the list height. */
+   in the catalog list - repeated once per package it doubles the list height. */
 .agents-tool-group:not(.is-open) .agents-tool-group-foot {
   display: none;
 }
@@ -1412,7 +1412,7 @@
 
 /* Both mockup sets reserve shouting caps for SECTION TITLES and set field
    labels as words. The shared tf-input label is uppercase app-wide, so the
-   detail view — the only surface the redesign covers — restates it locally
+   detail view - the only surface the redesign covers - restates it locally
    rather than reflowing every other screen. */
 #agents-detail-view .tf-input-group .tf-label {
   font-size: 12px;
@@ -1423,7 +1423,7 @@
 }
 
 /* The model row and the remaining limits are three-up in A02. A fixed track
-   keeps a two-field row at a third of the width each — stretching the pair to
+   keeps a two-field row at a third of the width each - stretching the pair to
    half the card each is what made the timeout box read as a long text field. */
 .agents-model-grid,
 .agents-limits {
@@ -1458,7 +1458,7 @@
   text-overflow: ellipsis;
 }
 
-/* A01 cards let a long agent name use a second line — clipping it to one line
+/* A01 cards let a long agent name use a second line - clipping it to one line
    left six of the seeded agents with an unreadable title. */
 .agent-card-name {
   align-items: flex-start;
@@ -1473,7 +1473,7 @@
 }
 
 /* `mono` on a field is about the VALUE the operator types (a flow id), not the
-   label and hint around it — those stay in the interface face. */
+   label and hint around it - those stay in the interface face. */
 #agents-detail-view tf-input.mono .tf-label,
 #agents-detail-view tf-input.mono .tf-hint,
 #agents-detail-view tf-input.mono + .agents-field-hint {

@@ -118,7 +118,7 @@ fn parse_voice_style(bytes: &[u8], origin: &str) -> Result<Style> {
 
 fn flatten_style(c: &StyleComponent) -> Result<Array3<f32>> {
     if c.dims.len() != 3 {
-        bail!("oczekiwano 3 wymiarow, otrzymano {:?}", c.dims);
+        bail!("oczekiwano 3 wymiarów, otrzymano {:?}", c.dims);
     }
     let (d0, d1, d2) = (c.dims[0], c.dims[1], c.dims[2]);
     let mut flat = Vec::with_capacity(d0 * d1 * d2);
@@ -281,13 +281,13 @@ fn preprocess_text(text: &str, lang: &str) -> Result<String> {
     }
 
     if !is_valid_lang(lang) {
-        bail!("nieobslugiwany jezyk '{lang}' dla Supertonic (dostepne: {AVAILABLE_LANGS:?})");
+        bail!("nieobsługiwany język '{lang}' dla Supertonic (dostępne: {AVAILABLE_LANGS:?})");
     }
 
     Ok(format!("<{lang}>{text}</{lang}>"))
 }
 
-/// Maska dlugosci `[1,1,max_len]` — 1.0 dla pierwszych `len` pozycji.
+/// Maska dlugosci `[1,1,max_len]` - 1.0 dla pierwszych `len` pozycji.
 fn length_to_mask(len: usize, max_len: usize) -> Array3<f32> {
     let mut mask = Array3::<f32>::zeros((1, 1, max_len));
     for j in 0..len.min(max_len) {
@@ -464,7 +464,7 @@ fn sample_noisy_latent(
 // =============================================================================
 
 /// Zaladowane sesje ONNX + tokenizer + config + voice style. Trzymane razem,
-/// bo `Session::run` wymaga `&mut`, a `synthesize(&self,...)` — calosc jest
+/// bo `Session::run` wymaga `&mut`, a `synthesize(&self,...)` - calosc jest
 /// pod jednym Mutexem (synteza i tak jest sekwencyjna na jeden engine).
 struct Loaded {
     cfg: Config,
@@ -531,7 +531,7 @@ impl Loaded {
             self.cfg.ttl.latent_dim,
         );
 
-        // 4. vector_estimator — petla flow-matching. Solver jest w grafie:
+        // 4. vector_estimator - petla flow-matching. Solver jest w grafie:
         //    kazdy krok przyjmuje xt + indeks kroku i zwraca nowy xt.
         let total_step_arr = Array::from_elem(1, TOTAL_STEP as f32);
         for step in 0..TOTAL_STEP {
@@ -740,8 +740,8 @@ fn load_voice(dir: &Path, name: &str) -> Result<Style> {
 }
 
 /// `ort` runs in `load-dynamic` mode, so it needs to locate `libonnxruntime` at
-/// runtime. We set `ORT_DYLIB_PATH` once — the runtime already mapped into the
-/// process first, then the binary dir and standard locations — so a deploy
+/// runtime. We set `ORT_DYLIB_PATH` once - the runtime already mapped into the
+/// process first, then the binary dir and standard locations - so a deploy
 /// needs no env wiring.
 fn ensure_ort_dylib() {
     use std::sync::Once;
@@ -771,7 +771,7 @@ fn ensure_ort_dylib() {
                 search_dirs.push(dir.join("lib"));
             }
         }
-        // Katalogi z linkera (`LD_LIBRARY_PATH` / `DYLD_*`) — deploy uruchamia
+        // Katalogi z linkera (`LD_LIBRARY_PATH` / `DYLD_*`) - deploy uruchamia
         // binarke z `native-libs/<platform>/lib-dynamic` na tej liscie, gdzie
         // lezy (czesto wylacznie wersjonowany) libonnxruntime.
         let linker_var = if cfg!(target_os = "macos") {
@@ -798,7 +798,7 @@ fn ensure_ort_dylib() {
         }
 
         // Najpierw dokladna nazwa (`libonnxruntime.so`), potem wersjonowana
-        // (`libonnxruntime.so.1.22.0`) — native-libs dostarcza tylko wersjonowany
+        // (`libonnxruntime.so.1.22.0`) - native-libs dostarcza tylko wersjonowany
         // plik, wiec bez tego fallbacku ort load-dynamic nie znajduje runtime'u.
         let found = search_dirs.iter().map(|d| d.join(libname)).find(|p| p.exists())
             .or_else(|| find_versioned_dylib(&search_dirs, libname));
@@ -807,14 +807,14 @@ fn ensure_ort_dylib() {
             tracing::info!("[supertonic] ORT_DYLIB_PATH -> {}", found.display());
         } else {
             tracing::warn!(
-                "[supertonic] nie znaleziono {libname} (ani wersjonowanego) — ort load-dynamic zawiedzie"
+                "[supertonic] nie znaleziono {libname} (ani wersjonowanego) - ort load-dynamic zawiedzie"
             );
         }
     });
 }
 
 /// Szuka wersjonowanego `<libname>.<ver>` (np. `libonnxruntime.so.1.22.0`) w
-/// podanych katalogach — `ensure_ort_dylib` probuje go gdy brak dokladnej nazwy.
+/// podanych katalogach - `ensure_ort_dylib` probuje go gdy brak dokladnej nazwy.
 fn find_versioned_dylib(dirs: &[std::path::PathBuf], libname: &str) -> Option<std::path::PathBuf> {
     let prefix = format!("{libname}.");
     for dir in dirs {

@@ -1,4 +1,4 @@
-# ===== File: deltanet.mojo — Gated-DeltaNet linear-attention kernels (qwen35moe) =====
+# ===== File: deltanet.mojo - Gated-DeltaNet linear-attention kernels (qwen35moe) =====
 # Recurrent (per-token) path: depthwise causal conv + SiLU, per-head L2 norm,
 # the rank-1 gated-delta state scan, and the output gated-RMSNorm. Each kernel
 # is a bit-for-bit intent match of forge-formats/src/deltanet.rs (the CPU
@@ -31,7 +31,7 @@ def deltanet_conv_silu_f16(
     Layouts:
       win_io: [conv_dim, d_conv-1] f16, oldest sample first per channel.
       x_new:  [conv_dim] f16, the current input.
-      weight: [conv_dim, d_conv] f16 — ggml ssm_conv1d {d_conv, conv_dim}
+      weight: [conv_dim, d_conv] f16 - ggml ssm_conv1d {d_conv, conv_dim}
               flattened; tap `d_conv-1` multiplies the newest sample.
       out:    [conv_dim] f16 = silu(conv).
     Grid-stride over channels; the window is rotated in place afterwards
@@ -239,18 +239,18 @@ def deltanet_step_prepare_f16(
     """Caly wstep jednotokenowego kroku DeltaNet w JEDNYM uruchomieniu.
 
     Zastepuje lancuch: splot+SiLU, wyciecie v, dwie normalizacje L2 glowic q/k,
-    powielenie q/k na glowice V, log-decay i bramke beta — siedem uruchomien na
+    powielenie q/k na glowice V, log-decay i bramke beta - siedem uruchomien na
     warstwe, czyli 288 na token przy 48 warstwach. Kazde uruchomienie kosztuje
     ~3,5 us przestoju niezaleznie od wykonanej pracy, wiec liczy sie ICH LICZBA:
     same kernele robily ~9 us pracy na warstwe.
 
     Podzial bez zaleznosci miedzy blokami: siatka to glowice K, a blok `h`
     obsluguje kanaly splotu swojej glowicy q, swojej glowicy k oraz glowic V
-    `h + r*n_k_heads` — bo powielenie GQA mapuje glowice V na `v % n_k_heads`.
+    `h + r*n_k_heads` - bo powielenie GQA mapuje glowice V na `v % n_k_heads`.
     Suma kanalow to dokladnie `conv_dim`, wiec pokrycie jest pelne.
 
     Blok ma `d_state` watkow, wiec `block_reduce_sum` redukuje tyle samo
-    wartosci w tej samej kolejnosci co `l2norm_heads_f16` — wynik jest bitowo
+    wartosci w tej samej kolejnosci co `l2norm_heads_f16` - wynik jest bitowo
     ten sam. Zaokraglenie do f16 przed suma kwadratow tez jest zachowane: tamten
     kernel czytal juz zapisane wyjscie splotu.
     """
@@ -317,7 +317,7 @@ def deltanet_repeat_qk_f16(
     """Powtarza bloki q/k głowic K `rep` razy, żeby pokryć głowice V (GQA).
 
     Skan gated-delta indeksuje q/k numerem głowicy V, więc bloki głowic K muszą
-    leżeć powtórzone. Robił to `rep` par kopii D2D na warstwę — osiem uruchomień
+    leżeć powtórzone. Robił to `rep` par kopii D2D na warstwę - osiem uruchomień
     przy `rep = 4`, czyli 384 na token dla 48 warstw DeltaNet. Zmierzone na
     R9700: sama kopia trwa 1,1 us, ale każde uruchomienie kosztuje jeszcze ~3,8 us
     przestoju, więc liczy się ICH LICZBA, nie przenoszone bajty.

@@ -1,4 +1,4 @@
-// ============ File: services/vector/mod.rs — embedded vector storage (zvec) ============
+// ============ File: services/vector/mod.rs - embedded vector storage (zvec) ============
 //
 // Per-addon per-namespace vector indexes backed by the embedded zvec engine
 // (one zvec collection per namespace, persisted on disk). Addon-facing API is in

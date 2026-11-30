@@ -1,4 +1,4 @@
-// ===== File: model/caps.rs — co ten model wolno uruchomić na tym urządzeniu =====
+// ===== File: model/caps.rs - co ten model wolno uruchomić na tym urządzeniu =====
 use super::*;
 pub(crate) mod tuning;
 
@@ -50,14 +50,14 @@ impl Model {
     /// pair with no standalone normed-x buffer and needs a hidden size that
     /// fits the kernels' shared-memory staging. QKV and gate/up may stay
     /// split (mixed formats, e.g. Q4_K q/k + Q6_K v, or Q5_K gate + Q6_K
-    /// up): each projection then runs its own gemv_norm launch — same
+    /// up): each projection then runs its own gemv_norm launch - same
     /// per-row math, only the norm recompute is repeated (gate/up adds an
     /// elementwise silu_mul). Anything else records the separate chain.
     pub(crate) fn fused_decode_supported(&self) -> bool {
         // Łańcuch scalony liczy `attn_o` i `ffn_down` przez `gemv_residual`,
         // czyli dokłada rezyduum W TYM SAMYM kernelu co projekcję. Pod podziałem
         // wynik tej projekcji jest dopiero sumą CZĄSTKOWĄ, więc rezyduum wolno
-        // dodać dopiero po redukcji — ranga idzie łańcuchem rozdzielonym, który
+        // dodać dopiero po redukcji - ranga idzie łańcuchem rozdzielonym, który
         // ma te dwa kroki osobno.
         self.tp_partial.is_none()
             && Self::fused_decode_available(&self.weights, self.device.caps().vendor)
@@ -131,7 +131,7 @@ impl Model {
 /// Odmowy, które muszą paść PRZED alokacją czegokolwiek.
 ///
 /// Wszystkie czytają wyłącznie opis modelu, konfigurację i urządzenie, więc
-/// stoją w jednym miejscu zamiast być rozsiane po `finish` — a `finish` woła je
+/// stoją w jednym miejscu zamiast być rozsiane po `finish` - a `finish` woła je
 /// zanim weźmie choć jedną stronę pamięci.
 pub(crate) fn admit(device: &dyn Device, weights: &ModelWeights, cfg: &ModelConfig) -> Result<()> {
     let p = &weights.descriptor.params;
@@ -170,7 +170,7 @@ pub(crate) fn admit(device: &dyn Device, weights: &ModelWeights, cfg: &ModelConf
         KvQuant::F16 => {}
         KvQuant::Fp8 => {
             // `attn_prefill_fp8` istnieje dla head_dim 64/128, nie dla 256
-            // hybrydy — bez tej odmowy jej prefill cicho schodzi na wariant
+            // hybrydy - bez tej odmowy jej prefill cicho schodzi na wariant
             // token-po-tokenie. Dalej: łańcuch rozdzielony (qkv_post +
             // attn_decode) też nie ma kerneli fp8.
             if weights.descriptor.params.ssm.is_some() {
@@ -213,13 +213,13 @@ pub(crate) const HYBRID_BATCH_LANES: usize = 2;
 /// Q6_K idzie batchowym przemiatem dp4a z wyjściem f32, Q4_K przemiatem per
 /// token. Bez tych dwóch KAŻDY GGUF Q4_K_M odpadał, bo llama.cpp z konwencji
 /// daje im właśnie głowę Q6_K. NVFP4 nie ma przemiatnięcia per token, którym
-/// K-kwanty domykają resztę — jego kernel batchowy ma stałe szerokości, więc
+/// K-kwanty domykają resztę - jego kernel batchowy ma stałe szerokości, więc
 /// pytanie o format bez szerokości nie ma tu sensownej odpowiedzi.
 /// Szerokość, na której liczymy głowę logitów dla kroku o `n_tokens` liniach.
 ///
 /// Wsadowe przemiaty głowy istnieją dla 2, 4 i 8. Krok o siedmiu liniach nie
 /// trafiał w żaden i spadał na pętlę per linia, czyli PEŁNY odczyt wag głowy
-/// razy liczba linii — na Qwen3-30B-A3B Q4_K_M to 255 MiB siedem razy zamiast
+/// razy liczba linii - na Qwen3-30B-A3B Q4_K_M to 255 MiB siedem razy zamiast
 /// raz. Głowa jest ograniczona odczytem wag, więc policzenie kilku wierszy
 /// więcej kosztuje tyle co nic; wiersze ponad `n_tokens` niosą nieużywane
 /// aktywacje, a ich logitów nikt nie czyta.
@@ -306,7 +306,7 @@ pub(crate) fn native_mtp_b2_device_embedding(
 
 /// Szerokość jednej hybrydowej grupy decode. Każda szerokość 2..=16 trafia w
 /// strojony kernel NVFP4 GGUF (b2/b3/b4 dokładnie, 5..8 przez b8, 9..16 przez
-/// b16 — ten ostatni dopiero od dodania wariantu `_nvidia`; wcześniej szerokości
+/// b16 - ten ostatni dopiero od dodania wariantu `_nvidia`; wcześniej szerokości
 /// 9..16 spadały na przenośny kernel i grupa 10 dawała 37,5 tok/s wobec 67,8 po
 /// naprawie). Powyżej 16 dispatch przechodzi na kafel MMA bm32, którego ta
 /// ścieżka nie ma zmierzonego, więc tam jest granica grupy.
@@ -328,7 +328,7 @@ impl Model {
     /// the hybrid needs exact small-batch kernels and resident KV; rot KV packs
     /// appended tokens only on the single-stream path, so a batch would leave
     /// the packed store stale; and a routed layer batches only through the
-    /// grouped dispatch — without it every lane re-reads its experts anyway,
+    /// grouped dispatch - without it every lane re-reads its experts anyway,
     /// which is what the serial path already does.
     pub(crate) fn batched_decode_admits(&self) -> Result<()> {
         if self.is_hybrid() && !self.hybrid_batch_capable() {
@@ -354,7 +354,7 @@ impl Model {
 
 impl Model {
     /// Decode concurrency at which this model's batched forward starts to win.
-    /// Resolved through the tuning cascade — the crossover moves with BOTH the
+    /// Resolved through the tuning cascade - the crossover moves with BOTH the
     /// model's kernel family and the card's bandwidth-to-launch ratio.
     pub(crate) fn batch_min_default(&self) -> usize {
         self.tuned(tuning::Knob::BatchMin)
@@ -366,7 +366,7 @@ impl Model {
     /// Scratch a decode batch of `cap` lanes needs before its forward runs.
     ///
     /// Beyond the batch buffers themselves, a grouped MoE borrows the prefill
-    /// scratch's gate/up rows for the shared expert — and the first decode can
+    /// scratch's gate/up rows for the shared expert - and the first decode can
     /// come before any prefill has allocated them.
     pub(crate) fn ensure_batch_scratch(&mut self, cap: usize) -> Result<()> {
         // Głowa liczy się na `head_batch_width`, która bywa szersza niż krok.

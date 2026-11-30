@@ -2,7 +2,7 @@
 // Depth-Anything-V2-Metric model (518×518 → metric depth) on the selected backend.
 // Backend via features: (default) wgpu, --features cuda|vulkan.
 mod depth {
-    // The vendored, hand-patched model (grid 36→37) — portable across checkouts.
+    // The vendored, hand-patched model (grid 36→37) - portable across checkouts.
     include!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tentaflow-core/src/vision/generated/depth_anything.rs"));
 }
 use burn::tensor::{Tensor, TensorData};

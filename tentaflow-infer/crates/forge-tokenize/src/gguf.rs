@@ -1,4 +1,4 @@
-// ===== File: gguf.rs — rebuild a HF tokenizer from GGUF-embedded vocab metadata =====
+// ===== File: gguf.rs - rebuild a HF tokenizer from GGUF-embedded vocab metadata =====
 //
 // forge-tokenize deliberately does not depend on forge-formats: the engine
 // layer extracts `tokenizer.ggml.*` metadata from a GGUF file into the plain
@@ -37,10 +37,10 @@ pub struct GgufVocab {
     /// `tokenizer.ggml.token_type` (1=normal, 2=unknown, 3=control,
     /// 4=user-defined, 5=unused, 6=byte).
     pub token_types: Vec<i32>,
-    /// `tokenizer.ggml.scores` — required for the llama/SPM family (used to
+    /// `tokenizer.ggml.scores` - required for the llama/SPM family (used to
     /// reconstruct BPE merge priorities), empty for gpt2.
     pub scores: Vec<f32>,
-    /// `tokenizer.ggml.merges` as "left right" pairs — gpt2 family only.
+    /// `tokenizer.ggml.merges` as "left right" pairs - gpt2 family only.
     pub merges: Vec<String>,
     /// `tokenizer.ggml.bos_token_id` / `eos_token_id` / `padding_token_id` /
     /// `unknown_token_id`.
@@ -95,7 +95,7 @@ const PRE_DEEPSEEK_LLM: &[&str] = &[
     // Cased-letters class from the deepseek tokenizer. Three Greek Extended
     // range endpoints are written escaped: the llama.cpp source carries them
     // NFC-normalized to lookalike singletons (U+1F7D→U+03CE, U+1FD3→U+0390,
-    // U+1FDB→U+038A), which makes the ranges descending — llama.cpp's engine
+    // U+1FDB→U+038A), which makes the ranges descending - llama.cpp's engine
     // tolerates that, fancy-regex correctly rejects it.
     "\\s?[A-Za-zµÀ-ÖØ-öø-ƺƼ-ƿǄ-ʓʕ-ʯͰ-ͳͶͷͻ-ͽͿΆΈ-ΊΌΎ-ΡΣ-ϵϷ-ҁҊ-ԯԱ-ՖႠ-ჅᎠ-Ᏽᏸ-ᏽᲐ-ᲺᲽ-Ჿᴀ-ᴫᵫ-ᵷᵹ-ᶚḀ-ἕἘ-Ἕἠ-ὅὈ-Ὅὐ-ὗὙὛὝὟ-\u{1F7D}ᾀ-ᾴᾶ-ᾼιῂ-ῄῆ-ῌῐ-\u{1FD3}ῖ-\u{1FDB}ῠ-Ῥῲ-ῴῶ-ῼℂℇℊ-ℓℕℙ-ℝℤΩℨK-ℭℯ-ℴℹℼ-ℿⅅ-ⅉⅎↃↄⰀ-ⱻⱾ-ⳤⳫ-ⳮⳲⳳꙀ-ꙭꚀ-ꚛꜢ-ꝯꝱ-ꞇꞋ-ꞎꭰ-ꮿﬀ-ﬆﬓ-ﬗＡ-Ｚａ-ｚ𐐀-𐑏𐒰-𐓓𐓘-𐓻𐲀-𐲲𐳀-𐳲𑢠-𑣟𞤀-𞥃]+",
     "\\s?[!-/:-~！-／：-～‘-‟　-。]+",
@@ -270,7 +270,7 @@ fn splits_then_byte_level(patterns: &[&str]) -> Result<PreTokenizerWrapper> {
 ///
 /// Trzy rzeczy różnią go od `gpt2` i każda zmienia wynik tokenizacji:
 ///  * spacje zamienia normalizator na `▁` (merge'e w pliku są zapisane właśnie
-///    w tej postaci), a NIE kodowanie bajtowe GPT-2 — dlatego bez `ByteLevel`;
+///    w tej postaci), a NIE kodowanie bajtowe GPT-2 - dlatego bez `ByteLevel`;
 ///  * pre-tokenizacja dzieli wyłącznie po nowych liniach (`[^\n]+|[\n]+`), bo
 ///    merge'e biegną po całym tekście, a nie po słowach;
 ///  * `add_space_prefix` jest w tym modelu wyłączone, więc nie doklejamy `▁`

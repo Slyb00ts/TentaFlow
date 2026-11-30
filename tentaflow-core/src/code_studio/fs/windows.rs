@@ -1,4 +1,4 @@
-// ===== File: code_studio/fs/windows.rs — reparse-point and final-path containment =====
+// ===== File: code_studio/fs/windows.rs - reparse-point and final-path containment =====
 //
 // Win32 has no `*at()` family, so the unix trick of resolving every segment
 // against a descriptor is not available. The plan's Windows mechanism (§8) is
@@ -19,9 +19,9 @@
 //     check-then-open window that unix closes with `st_dev`/`st_ino`.
 //
 // Name rules are NOT here. Windows resolves several name shapes to something
-// other than a file in the current directory — alternate data streams
+// other than a file in the current directory - alternate data streams
 // (`file:stream`), reserved device names (`CON`, `COM1`, …), UNC paths, the
-// `\\?\` prefix, names whose trailing dot or space it strips — and every one of
+// `\\?\` prefix, names whose trailing dot or space it strips - and every one of
 // those is refused by `fs/mod.rs::validate_component` on EVERY platform, so a
 // tree written on Linux already carries names that keep their meaning here.
 // This module is only the handle mechanics.
@@ -265,7 +265,7 @@ pub(super) fn open_file(dir: &DirHandle, name: &str) -> io::Result<File> {
 }
 
 /// `create_new` maps to `CREATE_NEW`, which claims the name atomically and
-/// fails if anything is already there — including a dangling reparse point,
+/// fails if anything is already there - including a dangling reparse point,
 /// which `FILE_FLAG_OPEN_REPARSE_POINT` keeps us from writing through.
 pub(super) fn create_exclusive(dir: &DirHandle, name: &str) -> io::Result<File> {
     let handle = OpenOptions::new()

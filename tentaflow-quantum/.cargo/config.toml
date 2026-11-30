@@ -1,5 +1,5 @@
 # =============================================================================
-# File: .cargo/config.toml — runner for the wasm half of the test suite
+# File: .cargo/config.toml - runner for the wasm half of the test suite
 #
 # Uzupełnia główny .cargo/config.toml (katalog target); profile są w root
 # Cargo.toml. Ustawia runner, więc

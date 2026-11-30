@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-person-picker.test.js
-// Description: The person picker — order (suggested first, agents after people),
+// Description: The person picker - order (suggested first, agents after people),
 //   tags and load badges, search, single and multiple selection, keyboard,
 //   ARIA listbox and the empty state.
 // =============================================================================

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-option-row.test.js
-// Description: Tests for <tf-option-row> — the row of a list you pick from that
+// Description: Tests for <tf-option-row> - the row of a list you pick from that
 // replaced the bare <button>s of the Code Studio workspace strip, sheet, ask
 // composer and member search. What matters is that it stays a real button, that
 // a refused option cannot be activated, and that the leading marker keeps both
@@ -92,7 +92,7 @@ test('row: a refused option is a disabled button and emits nothing', () => {
   let fired = 0;
   row.addEventListener('option-select', () => { fired += 1; });
   // jsdom dispatches a click even on a disabled button, so the guard inside the
-  // row is what has to hold — that is exactly the case being pinned here.
+  // row is what has to hold - that is exactly the case being pinned here.
   btn.click();
   assert.equal(fired, 0);
 });
@@ -106,7 +106,7 @@ test('row: values assigned before upgrade survive the upgrade', () => {
   assert.equal(row.querySelector('.tf-option-row__sub').textContent, 'before connect');
 });
 
-test('row: the row does not select itself — the list owns the state', () => {
+test('row: the row does not select itself - the list owns the state', () => {
   const row = mount({ label: 'x', value: 'a' });
   button(row).click();
   assert.equal(row.selected, false);

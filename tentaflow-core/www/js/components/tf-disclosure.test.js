@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-disclosure.test.js
-// Description: The collapsible section — label, content kept, open state
+// Description: The collapsible section - label, content kept, open state
 //   reflected both ways, the toggle event.
 // =============================================================================
 

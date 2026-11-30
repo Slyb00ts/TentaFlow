@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/dlq.rs — TentaBus M1: dead-letter queue as a topic (PLAN §3.3)
+// File: bus/dlq.rs - TentaBus M1: dead-letter queue as a topic (PLAN §3.3)
 // =============================================================================
 //
 // DLQ is a topic (`__dlq.<topic>`), not a separate table (SPEC correction
@@ -11,13 +11,13 @@
 // successful commit.
 //
 // SUM/tentabus/PLAN-F3.md §4.4: `build_publish_violation_record` is the
-// PUBLISH-time counterpart to `build_dlq_record` — a `validation = dlq`
+// PUBLISH-time counterpart to `build_dlq_record` - a `validation = dlq`
 // topic quarantines a record that failed schema validation the moment
 // `BusService::publish` sees it, before it was ever appended anywhere, so
 // there is no `source_partition`/`source_offset`/`group_id` to carry (those
 // three headers are CONSUME-time-failure-specific and are deliberately
 // absent here). KNOWN LIMITATION (R9): `dlq_retry` (`bus/mod.rs`)
-// republishes a DLQ record's payload verbatim to its source topic — if that
+// republishes a DLQ record's payload verbatim to its source topic - if that
 // payload still fails the topic's bound schema, it lands right back in the
 // DLQ. This is one hop under explicit admin action (an operator chose to
 // retry), not a loop this module guards against; PLAN-F3 treats it as an
@@ -25,12 +25,12 @@
 // retry limitation this doc comment sits next to. Concretely, for a
 // PUBLISH-time schema violation specifically: `dlq_retry`'s republish goes
 // through the normal `BusService::publish` schema-validation block again,
-// which quarantines it AGAIN via `build_publish_violation_record` — the
+// which quarantines it AGAIN via `build_publish_violation_record` - the
 // ORIGINAL DLQ record is never removed or marked handled by this path (only
 // `dlq_discard` does that), so the source topic's DLQ ends up holding TWO
 // records for what is, from an operator's point of view, one violation: the
 // original and this new one. `dlq_retry` itself reports `accepted: 0` for
-// this case (the republish never lands on the SOURCE topic — it is diverted
+// this case (the republish never lands on the SOURCE topic - it is diverted
 // to the DLQ again before ever reaching it), which is the caller's only
 // signal that the retry did not actually clear the violation.
 
@@ -52,7 +52,7 @@ pub const DLQ_TOPIC_PREFIX: &str = "__dlq.";
 /// `topics::MAX_TOPIC_NAME_LEN` bytes. This holds only because
 /// `topics::validate_user_topic_name` independently enforces
 /// `source_topic.len() + DLQ_TOPIC_PREFIX.len() <= MAX_TOPIC_NAME_LEN` at
-/// topic-creation time — every `source_topic` reaching this function has
+/// topic-creation time - every `source_topic` reaching this function has
 /// already gone through that check. This function does not re-check the
 /// length itself: it has no way to reject a name at the point
 /// `note_delivery_failure` calls it (attempts are already exhausted), so
@@ -94,7 +94,7 @@ impl DlqReason {
 /// Unicode scalar values, not bytes, so a message made entirely of
 /// multi-byte UTF-8 characters could reach up to 16 KiB on the wire, 4x the
 /// documented cap. Redaction itself is `events/store.rs` territory (a
-/// different subsystem's PII-scrubbing pattern) — out of this file's
+/// different subsystem's PII-scrubbing pattern) - out of this file's
 /// scope; callers are expected to already have passed the message through
 /// that redaction before it reaches here.
 pub const MAX_ERROR_MESSAGE_BYTES: usize = 4096;
@@ -103,7 +103,7 @@ pub const MAX_ERROR_MESSAGE_BYTES: usize = 4096;
 /// failure (`build_dlq_record`), `dlq.rejected_at_ms` for a publish-side
 /// schema rejection (`build_publish_violation_record`). A DLQ record keeps
 /// its ORIGINAL `timestamp_ms`, which can be hours older than the moment it
-/// failed — the UI's "N w ostatniej godzinie" / "ostatnia …" are about the
+/// failed - the UI's "N w ostatniej godzinie" / "ostatnia …" are about the
 /// failure, so they read this. `fallback` (the record timestamp) only
 /// applies to a record written before either header existed.
 pub fn arrival_ms(headers: &[(Bytes, Bytes)], fallback: i64) -> i64 {
@@ -134,7 +134,7 @@ fn truncate_to_byte_budget(s: &str, max_bytes: usize) -> String {
 /// to the caller so it knows whether to keep retrying or stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DlqOutcome {
-    /// Still under `max_delivery_attempts` — caller should back off and
+    /// Still under `max_delivery_attempts` - caller should back off and
     /// retry the same offset.
     Retry { attempts: u32, backoff_ms: u32 },
     /// Attempts exhausted: a copy was published to the DLQ topic and the
@@ -142,7 +142,7 @@ pub enum DlqOutcome {
     SentToDlq { attempts: u32 },
     /// Attempts exhausted and a DLQ copy of THIS record was published, but
     /// the group's committed offset was NOT advanced because
-    /// `offset` was not the group's current committed offset —
+    /// `offset` was not the group's current committed offset -
     /// `committed_offset` reports what it actually is. Advancing anyway
     /// would silently skip every record between the true committed offset
     /// and this one without ever giving any of them a DLQ entry. The
@@ -162,7 +162,7 @@ pub enum DlqOutcome {
 pub fn compute_backoff_ms(attempts: u32, base_ms: u32, cap_ms: u32, jitter_seed: u64) -> u32 {
     // `attempts` is 1-based (the first failure reports `attempts ==
     // 1`, see `groups.rs::record_delivery_attempt`), but the first retry
-    // must back off by `base_ms` (2^0 * base), not `2 * base_ms` — PLAN
+    // must back off by `base_ms` (2^0 * base), not `2 * base_ms` - PLAN
     // §3.3 says the schedule STARTS at `base_ms`. `saturating_sub(1)`
     // turns attempt 1 into shift 0, attempt 2 into shift 1, and so on.
     let shift = attempts.saturating_sub(1).min(16); // 2^16 * base already dwarfs any realistic cap
@@ -184,7 +184,7 @@ pub fn compute_backoff_ms(attempts: u32, base_ms: u32, cap_ms: u32, jitter_seed:
 /// own namespaces. `tf.*` is the publish provenance boundary
 /// (`bus/mod.rs`'s `RESERVED_HEADER_PREFIX`); `dlq.*` is the envelope this
 /// module writes, and the DLQ reads it by its first match
-/// (`rejected_at_write`, `arrival_ms`, `dlq.source_partition`) — a copy a
+/// (`rejected_at_write`, `arrival_ms`, `dlq.source_partition`) - a copy a
 /// producer put on its own record, or a `dlq.retry_of` of a record that
 /// failed again, would otherwise stand in for the broker's values.
 fn carried_headers(original: &PublishRecord) -> Vec<(String, Bytes)> {
@@ -226,7 +226,7 @@ fn promote_stamped_correlation_id(original: &PublishRecord, headers: &mut Vec<(S
 /// its original headers plus the `dlq.*` error envelope (PLAN §3.3).
 ///
 /// strips any `tf.*`-prefixed header from `original` itself, rather
-/// than trusting `publish` to strip it again later — `dlq_retry` copies a
+/// than trusting `publish` to strip it again later - `dlq_retry` copies a
 /// PREVIOUSLY PUBLISHED record's headers (`tf.*` included) straight into
 /// this function's `original` before `publish` ever sees them again, so
 /// this module needs to be self-consistent about the same provenance
@@ -290,7 +290,7 @@ pub fn build_dlq_record(
 /// PLAN-F3 §4.4: publish-time schema-violation quarantine envelope for
 /// `validation = dlq`. Unlike `build_dlq_record` (a CONSUME-time delivery
 /// failure, with a real source offset/partition/group to record), this
-/// record never made it into the log at all — there is no
+/// record never made it into the log at all - there is no
 /// `dlq.source_partition`/`dlq.source_offset`/`dlq.group_id` to stamp, only
 /// `dlq.source_topic` (which topic it was rejected from), `dlq.reason`
 /// (e.g. `"schema_violation"`), the truncated `dlq.error_message`, and
@@ -305,7 +305,7 @@ pub fn build_dlq_record(
 /// Review finding #5: `publish`'s quarantine write runs under a broker
 /// `SYSTEM_ACTOR` context (`bus/mod.rs`'s `quarantine_ctx`, needed so a
 /// write-only producer's own permissions do not gate the nested DLQ write)
-/// — without `producer_ctx`, the resulting DLQ record carried no trace of
+/// - without `producer_ctx`, the resulting DLQ record carried no trace of
 /// WHO actually produced the rejected record at all, only that the broker
 /// itself wrote the quarantine copy. `producer_ctx` is the ORIGINAL
 /// producer's own context (`publish`'s `ctx`, not `quarantine_ctx`), so
@@ -353,7 +353,7 @@ pub fn build_publish_violation_record(
 }
 
 /// PLAN §3.3 retry action: republish to the source topic with
-/// `dlq.retry_of` set to the DLQ record's own coordinates, attempts reset —
+/// `dlq.retry_of` set to the DLQ record's own coordinates, attempts reset -
 /// a fresh delivery attempt against the ORIGINAL topic, not the DLQ.
 pub fn build_retry_record(
     dlq_record: &PublishRecord,
@@ -390,20 +390,20 @@ pub fn build_retry_record(
 ///
 /// Durability is the one setting deliberately NOT inherited (owner decision
 /// B): every DLQ topic is pinned to `DurabilityClass::Standard`
-/// (class-derived, NOT an explicit override — v143,
+/// (class-derived, NOT an explicit override - v143,
 /// `SUM/tentabus/KRYTYK-M1-R5.md` R5-1/R5-7: this must round-trip through
 /// `durability_explicit() == false` like any other class-driven topic, not
 /// look like an admin manually picked a policy) regardless of the source
 /// topic's own `durability`/`durability_class`, `Critical` sources
 /// included. A DLQ copy only ever exists because delivery attempts against
-/// the ALREADY-durable source record were exhausted — the source's own
+/// the ALREADY-durable source record were exhausted - the source's own
 /// append is what carried the strong guarantee, so the DLQ copy only needs
 /// whatever `Standard` means on this node, not a second copy of whatever
 /// stronger barrier the source topic pays for on every append.
 ///
 /// This resolves through the SAME per-environment table as every other
 /// `Standard` topic (`DurabilityClass::resolve`): `FsyncInterval{ms:
-/// topics::STANDARD_FSYNC_INTERVAL_MS}` in Test/Prod, `Os` in Dev — DLQ is
+/// topics::STANDARD_FSYNC_INTERVAL_MS}` in Test/Prod, `Os` in Dev - DLQ is
 /// no longer a special-cased environment-independent policy, it is simply
 /// "a Standard-class topic like any other". `STANDARD_FSYNC_INTERVAL_MS`'s
 /// own doc names this function as one of the two places that value is
@@ -413,12 +413,12 @@ pub fn build_retry_record(
 /// NOT retroactive by itself: `ensure_dlq_topic`'s get-or-create only calls
 /// this on first creation, so a `__dlq.<topic>` created before this
 /// decision existed would otherwise keep whatever durability it inherited
-/// from its source at creation time forever — `BusService::new`'s
+/// from its source at creation time forever - `BusService::new`'s
 /// `migrate_legacy_dlq_durability` one-time startup sweep is what actually
 /// repairs those rows (R5-8).
 /// Review finding #6: `max_inline_bytes` is inherited from `source` rather
 /// than left at `TopicOptions::default()`'s implicit
-/// `topics::DEFAULT_MAX_INLINE_BYTES` — the most likely way a quarantine
+/// `topics::DEFAULT_MAX_INLINE_BYTES` - the most likely way a quarantine
 /// write itself fails is the DLQ envelope (the full original payload plus
 /// `dlq.*` headers) exceeding the DLQ topic's OWN limit, which used to
 /// default independently of the source topic's own (possibly larger)
@@ -428,7 +428,7 @@ pub fn build_retry_record(
 ///
 /// NOT retroactive: this only takes effect at a `__dlq.<topic>` topic's
 /// FIRST creation (`ensure_dlq_topic`'s get-or-create only calls this
-/// function on a miss) — a DLQ topic that already exists keeps whatever
+/// function on a miss) - a DLQ topic that already exists keeps whatever
 /// `max_inline_bytes` it was created with, even if its source topic's own
 /// limit is later raised past it. An operator can still raise it explicitly
 /// via `update_topic` on the `__dlq.<topic>` topic itself.
@@ -449,12 +449,12 @@ pub fn dlq_topic_options(source: &TopicConfig) -> TopicOptions {
 // =============================================================================
 //
 // `BusService::dlq_discard`'s doc used to say, correctly at the time, "THIS
-// DOES NOT DELETE OR TOMBSTONE ANYTHING" — M1's log engine has no
+// DOES NOT DELETE OR TOMBSTONE ANYTHING" - M1's log engine has no
 // per-record delete, so the old implementation was audit-only: the record
 // stayed fully visible in `DlqList`/`peek`, `DlqRetryAll` would happily
 // republish it, and `dlq_depth` never dropped. The UI's "Odrzuć" confirm
 // dialog, meanwhile, told the operator the record was "trwale odrzucony
-// (tombstone) … nie można cofnąć" — a flatly false claim for data that can
+// (tombstone) … nie można cofnąć" - a flatly false claim for data that can
 // (and, in the review's reproduction, DID) come right back via "Ponów
 // wszystkie" minutes later.
 //
@@ -462,7 +462,7 @@ pub fn dlq_topic_options(source: &TopicConfig) -> TopicOptions {
 // backed SET of `(org, dlq_topic, partition, offset)` coordinates the
 // caller wants excluded from every DLQ read/retry surface. It does not
 // change what `dlq_discard`'s doc still correctly says about the log
-// engine — no bytes move, no tombstone is written to the log itself — but
+// engine - no bytes move, no tombstone is written to the log itself - but
 // every caller-facing DLQ surface (`DlqList`/`peek`'s dispatch-layer
 // wrapper, `DlqRetryAll`, `dlq_depth`) now treats a discarded record as
 // gone, which is the actual UI-visible contract "Odrzuć" needs to honor.
@@ -475,7 +475,7 @@ struct DiscardRecord {
 }
 
 /// Durable set of DLQ records an admin has marked "handled" via
-/// `BusService::dlq_discard` — see this module's section doc. Lives in its
+/// `BusService::dlq_discard` - see this module's section doc. Lives in its
 /// own fjall keyspace inside the SAME `Database` (`<bus_dir>/_meta`)
 /// `groups::GroupOffsetStore`'s `offsets` keyspace already uses: no new
 /// file, no new lock, same `groups.rs`/`producer.rs` key-encoding style
@@ -494,7 +494,7 @@ impl DiscardStore {
         })
     }
 
-    /// `org_id SEP dlq_topic SEP partition(be) SEP offset(be)` — `dlq_topic`
+    /// `org_id SEP dlq_topic SEP partition(be) SEP offset(be)` - `dlq_topic`
     /// is the SECOND key component (unlike `GroupOffsetStore`'s layout,
     /// where a group name can precede a topic name and `purge_topic` has to
     /// scan-and-inspect for that reason), so a direct byte-range prefix scan
@@ -531,7 +531,7 @@ impl DiscardStore {
         k
     }
 
-    /// Marks `(dlq_topic, partition, offset)` discarded — `BusService::
+    /// Marks `(dlq_topic, partition, offset)` discarded - `BusService::
     /// dlq_discard`'s only durable side effect. Idempotent: discarding an
     /// already-discarded offset just overwrites the marker's timestamp.
     pub fn mark(
@@ -554,7 +554,7 @@ impl DiscardStore {
     }
 
     /// `mark` for many `(partition, offset)` markers of one topic with one
-    /// durable persist for the whole set — a replicated marker set can hold
+    /// durable persist for the whole set - a replicated marker set can hold
     /// tens of thousands of them (`ReplOffsets.discarded`).
     pub fn mark_many(
         &self,
@@ -614,7 +614,7 @@ impl DiscardStore {
     /// Deletes the markers of `(dlq_topic, partition)` below
     /// `earliest_offset` and returns their offsets. They name DLQ records
     /// retention has already physically removed (the whole segment holding
-    /// them is gone) — dead weight with nothing left to filter out of any
+    /// them is gone) - dead weight with nothing left to filter out of any
     /// read, removed opportunistically by the readers of the marker set
     /// rather than by a dedicated sweep (PLAN's retention scan itself never
     /// visits this keyspace). The caller drops what else belonged to those
@@ -651,7 +651,7 @@ impl DiscardStore {
             .map(u64::from_be_bytes)
     }
 
-    /// Deletes every discard marker for `(org_id, dlq_topic)` — called by
+    /// Deletes every discard marker for `(org_id, dlq_topic)` - called by
     /// `BusService::delete_topic` when the topic being deleted IS (or has)
     /// a DLQ topic, mirroring `GroupOffsetStore::purge_topic`/
     /// `ProducerSeqStore::purge_topic`. Returns the number of keys removed.
@@ -673,7 +673,7 @@ impl DiscardStore {
         Ok(n)
     }
 
-    /// Deletes every discard marker for `org_id` — GDPR/RODO org purge,
+    /// Deletes every discard marker for `org_id` - GDPR/RODO org purge,
     /// mirroring `GroupOffsetStore::purge_org`/`ProducerSeqStore::purge_org`.
     /// Returns the number of keys removed.
     pub fn purge_org(&self, org_id: &str) -> Result<usize, BusServiceError> {
@@ -700,7 +700,7 @@ impl DiscardStore {
 /// the republish succeeded (a crash in between leaves the record listed,
 /// never lost, and `retry_producer_id` turns its next retry into a no-op),
 /// so without this set two retries of one record racing each other on one
-/// node — a double click, "Ponów" beside "Ponów wszystkie", two admins —
+/// node - a double click, "Ponów" beside "Ponów wszystkie", two admins -
 /// would both pass the marker check before either republish landed.
 #[derive(Default)]
 pub struct RetryClaims {
@@ -749,9 +749,9 @@ pub fn rejected_at_write(headers: &[(Bytes, Bytes)]) -> bool {
 
 /// The producer identity (`producer::ProducerIdentity::producer_id`, at
 /// epoch 0 and sequence 0) a `dlq_retry` republishes one DLQ record under.
-/// It names the record — the DLQ topic's incarnation (`TopicConfig::
+/// It names the record - the DLQ topic's incarnation (`TopicConfig::
 /// generation`, so a DLQ deleted and re-created with offsets starting over
-/// never collides with its predecessor), partition and offset — which makes
+/// never collides with its predecessor), partition and offset - which makes
 /// the republish idempotent: the source partition's `producer_seq` answers
 /// a second republish of the same record `Duplicate` instead of appending
 /// it again, however the first one ended (a crash or a failed marker write
@@ -770,7 +770,7 @@ pub const ERROR_MESSAGE_HIDDEN_HEADER: &str = "dlq.error_message_hidden";
 /// `ERROR_MESSAGE_HIDDEN_HEADER`. The text is written by a consumer or by
 /// the schema validator and routinely quotes the payload's values (a
 /// rejected PESEL, a field that failed a pattern); it is free text, so no
-/// field rule can prove which part of it is allowed — fail closed, the same
+/// field rule can prove which part of it is allowed - fail closed, the same
 /// way `field_policies::project_read` empties a payload it cannot parse.
 pub fn hide_error_message(headers: &mut Vec<(Bytes, Bytes)>) {
     let mut had_message = false;
@@ -800,8 +800,8 @@ mod tests {
     /// Owner decision B (v143): `dlq_topic_options` always pins
     /// `durability_class` to `Standard` and leaves `durability` itself
     /// unset (class-derived, not an explicit override), regardless of the
-    /// source topic's own durability — including a `Critical` source
-    /// (`FsyncBatchFull`) — see this function's own doc for why.
+    /// source topic's own durability - including a `Critical` source
+    /// (`FsyncBatchFull`) - see this function's own doc for why.
     #[test]
     fn dlq_topic_options_always_pins_standard_class_regardless_of_source() {
         use super::super::topics::{
@@ -843,7 +843,7 @@ mod tests {
         }
 
         // Critical source (FsyncBatchFull): the DLQ options still pin
-        // Standard, NOT a copy of the source's stronger barrier — and
+        // Standard, NOT a copy of the source's stronger barrier - and
         // `durability` itself is left unset (class wins, no explicit
         // override reaches `TopicConfig::from_options`).
         let critical_source = fixture_source(DurabilityPolicy::FsyncBatchFull);
@@ -854,7 +854,7 @@ mod tests {
         );
         assert_eq!(critical_opts.durability, None);
 
-        // Standard/Dev source (Os): same pinned class either way — the
+        // Standard/Dev source (Os): same pinned class either way - the
         // DLQ's class never tracks the source's own class/policy at all.
         let dev_source = fixture_source(DurabilityPolicy::Os);
         let dev_opts = dlq_topic_options(&dev_source);
@@ -866,12 +866,12 @@ mod tests {
     // through `TopicConfig::from_options` (Test/Prod get the fixed interval
     // policy, Dev gets `Os`, both stay class-derived) is exercised by
     // `topics::tests::dlq_topic_options_resolves_per_environment_and_stays_class_derived`
-    // — `from_options` is private to `topics.rs`, so that integration test
+    // - `from_options` is private to `topics.rs`, so that integration test
     // lives there instead of here.
 
     /// Review finding #6: the most likely way a schema-violation quarantine
     /// write fails is the DLQ envelope (full original payload + `dlq.*`
-    /// headers) exceeding the DLQ topic's OWN `max_inline_bytes` — which
+    /// headers) exceeding the DLQ topic's OWN `max_inline_bytes` - which
     /// used to default independently of the source topic's own, possibly
     /// much larger, limit. A freshly created DLQ topic must inherit it.
     #[test]
@@ -919,7 +919,7 @@ mod tests {
         // `attempts` is 1-based (the first failed delivery reports
         // `attempts == 1`, see `groups.rs::record_delivery_attempt`) and
         // the FIRST retry must back off by `base_ms` itself, not `2 *
-        // base_ms` — an `attempts = 0` case can never actually occur, so
+        // base_ms` - an `attempts = 0` case can never actually occur, so
         // asserting against it (as this test previously did) verified a
         // value the real call path never produces.
         let b1 = compute_backoff_ms(1, 1000, 60_000, 1);
@@ -985,7 +985,7 @@ mod tests {
                 .map(|(_, v)| v.clone())
         };
         // a stale `tf.*` copy from the original publish is stripped
-        // here — `bus::mod`'s `publish` (which `note_delivery_failure`
+        // here - `bus::mod`'s `publish` (which `note_delivery_failure`
         // calls to actually send this record) re-stamps fresh `tf.*`
         // headers reflecting the DLQ send itself, so keeping the old copy
         // around would just be dead weight `publish` throws away anyway

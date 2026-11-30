@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/documents.rs
-// Opis: DocumentsDispatcher — narrow trait dla node-adapterów flow-ingestu RAG
-//       (page_detect / table_structure / graphic_elements / ocr — PARTIA 2).
+// Opis: DocumentsDispatcher - narrow trait dla node-adapterów flow-ingestu RAG
+//       (page_detect / table_structure / graphic_elements / ocr - PARTIA 2).
 //       Wrapper nad `ModelRuntimeExecutor::execute_document_infer` (typed surface
 //       `Documents`, `/v1/infer`) z tym samym failoverem aliasów co rerank.
 //       Adapter widzi tylko obraz + task, dostaje listę regionów (`DocRegion`).

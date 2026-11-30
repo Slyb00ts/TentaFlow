@@ -1,13 +1,13 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: a-dane.html — Dane (zdjęcia) dla projektu Rozpoznawanie: import zdjęć
+     Plik: a-dane.html - Dane (zdjęcia) dla projektu Rozpoznawanie: import zdjęć
            (upload/folder/kamera TentaFlow), galeria podglądu, podział train/val/test.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Dane (zdjęcia)</title>
+<title>TentaFlow - ML Studio · Dane (zdjęcia)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -85,17 +85,17 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Dane (zdjęcia) dla rozpoznawania ADR</h1>
+  <h1>ML Studio - Dane (zdjęcia) dla rozpoznawania ADR</h1>
   <p class="lead">
     Pierwszy krok ścieżki vision: <strong>skąd biorą się zdjęcia</strong> i <strong>jak dzielą się na zbiory</strong>.
     Źródło to upload, folder lub <strong>kamera TentaFlow</strong> (przez <code>service_request</code>). Galeria pokazuje
-    wgrane zdjęcia, a podział train/val/test jest <strong>policzony z procentów</strong> — liczby nie są wpisane ręcznie,
+    wgrane zdjęcia, a podział train/val/test jest <strong>policzony z procentów</strong> - liczby nie są wpisane ręcznie,
     wynikają z podziału. Schemat klas (co oznaczasz) zdefiniujesz w następnym kroku.
   </p>
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-upload"/></svg>Źródło jawne</h3>
-      <p>Upload / folder / kamera TentaFlow — każde wgrane zdjęcie ma pochodzenie i licznik.</p>
+      <p>Upload / folder / kamera TentaFlow - każde wgrane zdjęcie ma pochodzenie i licznik.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-image"/></svg>Galeria podglądu</h3>
@@ -103,7 +103,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-box"/></svg>Podział = liczby</h3>
-      <p>70/15/15 daje 174/37/37 zdjęć — liczby wyliczone z podziału, nie wpisane.</p>
+      <p>70/15/15 daje 174/37/37 zdjęć - liczby wyliczone z podziału, nie wpisane.</p>
     </div>
   </div>
 </div>
@@ -111,7 +111,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">A1</span>
-    <h2>Dane (zdjęcia) — źródło: kamera TentaFlow, podział 70/15/15</h2>
+    <h2>Dane (zdjęcia) - źródło: kamera TentaFlow, podział 70/15/15</h2>
     <div class="desc">Źródło · galeria · podział train/val/test policzony z procentów.</div>
   </div>
 
@@ -179,7 +179,7 @@
         <!-- Źródło zdjęć -->
         <div class="section-card">
           <h3><svg class="icon"><use href="#i-upload"/></svg>Źródło zdjęć</h3>
-          <p class="section-sub">Wybierz skąd pochodzą zdjęcia. Możesz łączyć źródła — każde wgranie dopisuje się do licznika.</p>
+          <p class="section-sub">Wybierz skąd pochodzą zdjęcia. Możesz łączyć źródła - każde wgranie dopisuje się do licznika.</p>
 
           <div class="grid-3" style="margin-bottom:14px;">
             <div class="source-tile">
@@ -242,7 +242,7 @@
         <!-- Podział train/val/test -->
         <div class="section-card">
           <h3><svg class="icon"><use href="#i-box"/></svg>Podział train / val / test</h3>
-          <p class="section-sub">Ustaw procenty — liczby zdjęć są wyliczane z 248 wgranych. Test trzymany osobno do końcowej oceny.</p>
+          <p class="section-sub">Ustaw procenty - liczby zdjęć są wyliczane z 248 wgranych. Test trzymany osobno do końcowej oceny.</p>
 
           <div class="split-bar" style="margin-bottom:14px;">
             <div class="seg-train" style="width:70%"></div>
@@ -254,17 +254,17 @@
             <div class="field">
               <label><span class="chip accent" style="background:var(--accent-1);color:white;border:0;">train</span> &nbsp;procent</label>
               <input class="input mono" value="70 %">
-              <span class="hint">= <strong>174 zdjęcia</strong> (z 248) — używane do treningu.</span>
+              <span class="hint">= <strong>174 zdjęcia</strong> (z 248) - używane do treningu.</span>
             </div>
             <div class="field">
               <label><span class="chip info">val</span> &nbsp;procent</label>
               <input class="input mono" value="15 %">
-              <span class="hint">= <strong>37 zdjęć</strong> — walidacja podczas treningu.</span>
+              <span class="hint">= <strong>37 zdjęć</strong> - walidacja podczas treningu.</span>
             </div>
             <div class="field">
               <label><span class="chip success">test</span> &nbsp;procent</label>
               <input class="input mono" value="15 %">
-              <span class="hint">= <strong>37 zdjęć</strong> — odłożone do końcowej ewaluacji.</span>
+              <span class="hint">= <strong>37 zdjęć</strong> - odłożone do końcowej ewaluacji.</span>
             </div>
           </div>
 
@@ -280,7 +280,7 @@
         <div class="callout">
           <span class="co-ico"><svg viewBox="0 0 24 24"><use href="#i-info"/></svg></span>
           <p>
-            <strong>Schemat klas zdefiniujesz w następnym kroku</strong> — to on określi, co oznaczasz na zdjęciach
+            <strong>Schemat klas zdefiniujesz w następnym kroku</strong> - to on określi, co oznaczasz na zdjęciach
             i jakie głowy będzie miał model (np. <code>tablica_adr</code>, <code>nalepka</code>, <code>termometr</code>).
             Bez schematu anotacja nie wie, jakie ramki rysować.
           </p>

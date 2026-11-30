@@ -12,7 +12,7 @@ pub struct Member {
     pub id: String,
     pub login: String,
     pub email: String,
-    /// The display name, or the login when there is none — as the structure shows it.
+    /// The display name, or the login when there is none - as the structure shows it.
     pub name: String,
     /// The display name as stored: empty when the account has none. A file
     /// meant for a member who may not see logins must not fall back to one.
@@ -154,7 +154,7 @@ impl Directory {
 
     /// Login first, then e-mail, then the full name; an account beats a
     /// person without one. A text that fits several people of one kind is
-    /// ambiguous — guessing who a "Jan Kowalski" is would put the wrong
+    /// ambiguous - guessing who a "Jan Kowalski" is would put the wrong
     /// person on a position.
     pub fn resolve(&self, cell: &str) -> Lookup {
         let key = key(cell);
@@ -290,7 +290,7 @@ pub fn closest_name<'a>(typed: &str, names: impl IntoIterator<Item = &'a str>) -
 }
 
 /// Optimal string alignment distance: insertions, deletions, substitutions
-/// and the swap of two neighbours — the typos of a hand typing a login.
+/// and the swap of two neighbours - the typos of a hand typing a login.
 fn edit_distance(a: &[char], b: &[char]) -> usize {
     let (n, m) = (a.len(), b.len());
     let mut d = vec![vec![0usize; m + 1]; n + 1];

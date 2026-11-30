@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/action/bars.rs — ActionBar/SegmentedControl/FilterChips/WizardFooter (catalog §6)
+// File: protocol/ui/action/bars.rs - ActionBar/SegmentedControl/FilterChips/WizardFooter (catalog §6)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -28,7 +28,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0408 — ActionBar
+// 0x0408 - ActionBar
 // -----------------------------------------------------------------------------
 
 /// Bar of leading/trailing actions (catalog §6 0x0408).
@@ -95,7 +95,7 @@ impl ActionBar {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0409 — SegmentedControl
+// 0x0409 - SegmentedControl
 // -----------------------------------------------------------------------------
 
 /// Toggle-like multi-option selector (catalog §6 0x0409).
@@ -146,7 +146,7 @@ impl SegmentedControl {
 }
 
 // -----------------------------------------------------------------------------
-// 0x040A — FilterChips
+// 0x040A - FilterChips
 // -----------------------------------------------------------------------------
 
 /// Row of selectable filter chips (catalog §6 0x040A).
@@ -197,7 +197,7 @@ impl FilterChips {
 }
 
 // -----------------------------------------------------------------------------
-// 0x040B — WizardFooter
+// 0x040B - WizardFooter
 // -----------------------------------------------------------------------------
 
 /// Navigation footer for wizards (catalog §6 0x040B).

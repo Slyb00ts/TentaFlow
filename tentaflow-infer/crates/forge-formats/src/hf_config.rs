@@ -1,4 +1,4 @@
-// ===== File: hf_config.rs — HuggingFace config.json parsing =====
+// ===== File: hf_config.rs - HuggingFace config.json parsing =====
 
 use std::path::Path;
 
@@ -113,7 +113,7 @@ impl HfConfig {
     ///
     /// Modele z wiezami wizyjnymi (Gemma 4, Llama 4) trzymaja parametry czesci
     /// tekstowej w zagniezdzonym `text_config`, a na wierzchu zostawiaja tylko
-    /// rzeczy wspolne — `architectures`, `quantization_config`, konfiguracje
+    /// rzeczy wspolne - `architectures`, `quantization_config`, konfiguracje
     /// pozostalych wiez. Bierzemy wtedy wierzch jako baze i nakladamy na nia
     /// `text_config`, zeby pola wspolne nie przepadly, a tekstowe wygraly.
     pub fn load(path: impl AsRef<Path>) -> Result<Self> {

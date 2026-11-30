@@ -186,7 +186,7 @@ function buildMenuItems(items, ctx, menuEl) {
 }
 
 // =============================================================================
-// MenuButton (0x0406) — <tf-button> trigger + <tf-menu> dropdown
+// MenuButton (0x0406) - <tf-button> trigger + <tf-menu> dropdown
 // =============================================================================
 
 export const MENU_BUTTON_TAG = 0x0406;
@@ -306,7 +306,7 @@ function renderMenuButton(component, ctx) {
 }
 
 // =============================================================================
-// Menu (0x0407) — standalone <tf-menu> with optional search
+// Menu (0x0407) - standalone <tf-menu> with optional search
 // =============================================================================
 
 export const MENU_TAG = 0x0407;

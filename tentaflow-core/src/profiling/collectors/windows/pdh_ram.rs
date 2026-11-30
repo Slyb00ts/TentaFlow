@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/windows/pdh_ram.rs — Windows PDH memory pressure collector.
+// File: collectors/windows/pdh_ram.rs - Windows PDH memory pressure collector.
 // Counters polled at 2 Hz:
 //   \Memory\Available Bytes
 //   \Memory\Committed Bytes      (commit-charge proxy for "used")

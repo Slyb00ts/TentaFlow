@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/cpu_util.rs — CPU utilization & frequency collector
+// File: collectors/linux/cpu_util.rs - CPU utilization & frequency collector
 // reading /proc/stat at 10 Hz and writing per-core samples to a CSV artifact.
 // Parser converts the CSV into TimelineEvent::CpuUtil rows.
 //

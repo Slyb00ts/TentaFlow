@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-text-renderer.test.js
-// Opis: Testy Text/Heading/Paragraph/RichText/MonoBlock/CodeBlock — chunk 3.3d-1.
+// Opis: Testy Text/Heading/Paragraph/RichText/MonoBlock/CodeBlock - chunk 3.3d-1.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -473,7 +473,7 @@ test('MonoBlock copyable=true renderuje button Copy', () => {
     [0, { kind: 'literal', value: 'x' }], [2, false], [3, true],
   ]));
   const btn = el.querySelector('.tf-monoblock__copy');
-  assertEq(btn.textContent, 'Copy');
+  assertEq(btn.textContent, 'common.copy');
 });
 
 test('MonoBlock max_height_px=0 throws', () => {
@@ -573,7 +573,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

@@ -1,4 +1,4 @@
-// ===== File: cuda_backend.rs — CUDA backend tests: alloc/copy roundtrips, PTX saxpy, events, arena reuse, graph capture =====
+// ===== File: cuda_backend.rs - CUDA backend tests: alloc/copy roundtrips, PTX saxpy, events, arena reuse, graph capture =====
 //
 // Every test skips gracefully (with a stderr note) when no CUDA device is
 // present, so the suite stays green on GPU-less CI while fully exercising the
@@ -23,7 +23,7 @@ const TEST_POOLS: PoolSizes = PoolSizes {
 
 fn device() -> Option<Arc<CudaDevice>> {
     // `catch_unwind`, not just the `Err` arm: on a host with no CUDA driver
-    // library at all — any Mac, for one — cudarc panics while lazily loading
+    // library at all - any Mac, for one - cudarc panics while lazily loading
     // it, so the graceful skip below never got a chance and the whole suite
     // went red instead of quiet.
     let created = std::panic::catch_unwind(|| CudaDevice::new(0, TEST_POOLS));
@@ -377,8 +377,8 @@ fn cross_device_handles_rejected() {
     let foreign_event = other.create_event().unwrap();
     // Same backend type, different device: the downcast passes but the
     // owning-context check must reject the mix. A cross-device COPY stays legal
-    // in exactly one shape — issued by the card that owns the source buffer and
-    // the stream — so this one, whose source lives on the peer, is refused.
+    // in exactly one shape - issued by the card that owns the source buffer and
+    // the stream - so this one, whose source lives on the peer, is refused.
     assert!(dev.copy(&foreign, 0, &local, 0, 64, &stream).is_err());
     assert!(dev.copy(&local, 0, &local, 0, 64, &foreign_stream).is_err());
     assert!(dev.write(&[0u8; 64], &foreign, 0).is_err());

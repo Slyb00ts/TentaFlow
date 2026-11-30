@@ -1,9 +1,9 @@
-// ===== File: gemm_fp4.rs — GEMM z czterema bitami po obu stronach =====
+// ===== File: gemm_fp4.rs - GEMM z czterema bitami po obu stronach =====
 //
 // Dwa pytania, i mylenie ich jest tu najłatwiejszym błędem do popełnienia.
 //
 // PIERWSZE: czy kernel liczy iloczyn tych liczb, które dostał. Odpowiada na nie
-// porównanie z wzorcem policzonym na hoście z ODCZYTANYCH Z KARTY kodów — więc
+// porównanie z wzorcem policzonym na hoście z ODCZYTANYCH Z KARTY kodów - więc
 // kwantyzacja aktywacji nie jest w tym błędzie w ogóle. Próg jest ciasny.
 //
 // DRUGIE: ile kosztuje sama kwantyzacja aktywacji do czterech bitów. To jest
@@ -66,7 +66,7 @@ fn e4m3(code: u8) -> f32 {
 /// One row of a NVFP4 block stream, decoded exactly as the instruction reads it.
 ///
 /// Byte `j` of a sixteen carries element `j` in the low nibble and `j + 8` in
-/// the high one — the GGUF interleave, which the activation packer reproduces
+/// the high one - the GGUF interleave, which the activation packer reproduces
 /// so both operands permute k the same way.
 fn decode_row(blocks: &[u8], cols: usize) -> Vec<f32> {
     let mut out = vec![0f32; cols];
@@ -91,7 +91,7 @@ fn upload(dev: &dyn Device, bytes: &[u8], pool: Pool) -> DevBuffer {
 }
 
 /// Weights in the GGUF NVFP4 layout, with scales and codes that vary in both
-/// directions — a kernel that transposed a fragment would still pass on a
+/// directions - a kernel that transposed a fragment would still pass on a
 /// weight whose rows were all alike.
 fn weights() -> Vec<u8> {
     let mut w = vec![0u8; ROWS * COLS / 64 * 36];
@@ -227,8 +227,8 @@ fn the_four_bit_gemm_computes_what_it_was_given() {
 /// A token count under one tile and a row count that is not a multiple of it.
 ///
 /// The guard clauses are the whole point: a tile that wrote its out-of-range
-/// lanes would corrupt the next row of the output, which the shape above — a
-/// multiple of neither block dimension — would hide.
+/// lanes would corrupt the next row of the output, which the shape above - a
+/// multiple of neither block dimension - would hide.
 #[test]
 fn the_four_bit_gemm_respects_a_ragged_shape() {
     let Some(dev) = device() else { return };

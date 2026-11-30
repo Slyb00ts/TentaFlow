@@ -75,7 +75,7 @@ pub fn write_cbor_capped<T: Encode<()>>(
     // the capacity). This is the multi-threaded tokio host, so the buffer is
     // thread_local (no cross-thread sharing). wasmtime host calls are synchronous
     // and never re-enter the guest mid-call, and this helper does not call itself
-    // recursively within one host call — so the borrow cannot be held while the
+    // recursively within one host call - so the borrow cannot be held while the
     // same thread encodes again. try_borrow_mut + fresh-Vec fallback is purely
     // defensive against any future reentrant caller (avoids a panic).
     thread_local! {

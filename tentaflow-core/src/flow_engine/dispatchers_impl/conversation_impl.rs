@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/conversation_impl.rs
-// Opis: ConversationHistoryImpl — durable conversation history backed by
+// Opis: ConversationHistoryImpl - durable conversation history backed by
 //       SQLite (`conversation_messages`). This is the source of truth: it keeps
 //       the full ChatMessage structure (tool_calls, tool_call_id, name,
 //       multimodal parts) that the old in-memory text cache used to drop, and
@@ -161,7 +161,7 @@ mod tests {
     #[tokio::test]
     async fn colliding_seq_is_ignored_not_duplicated() {
         // UNIQUE(session_id, seq) makes a retried write at an existing seq a
-        // no-op — the idempotency guarantee `persist_turn` relies on.
+        // no-op - the idempotency guarantee `persist_turn` relies on.
         let store = ConversationHistoryImpl::new(test_db());
         store
             .append_batch("s", &[ChatMessage::user("a"), ChatMessage::assistant("b")])

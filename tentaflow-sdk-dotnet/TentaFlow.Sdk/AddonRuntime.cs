@@ -1,4 +1,4 @@
-// ===== File: AddonRuntime.cs — lifecycle dispatch + wasm exports =====
+// ===== File: AddonRuntime.cs - lifecycle dispatch + wasm exports =====
 // The host (tentaflow-core DotnetAdapter) calls `_initialize` first (runs all
 // module initializers, including the addon's registration), then the
 // `tentaflow_*` exports below. Buffer ownership follows the Rust addon ABI:
@@ -43,8 +43,8 @@ public abstract class AddonBase
     }
 
     /// <summary>
-    /// Panel open with the host-assigned epoch. Render the PanelShell here —
-    /// never in OnStart — so the shell carries the epoch the host expects.
+    /// Panel open with the host-assigned epoch. Render the PanelShell here -
+    /// never in OnStart - so the shell carries the epoch the host expects.
     /// </summary>
     public virtual void OnPanelOpen(string panelId, ulong epoch)
     {
@@ -68,7 +68,7 @@ public static class AddonRuntime
 
     internal static AddonBase Current =>
         _addon ?? throw new InvalidOperationException(
-            "no addon registered — call AddonRuntime.Register from a module initializer");
+            "no addon registered - call AddonRuntime.Register from a module initializer");
 
     internal static bool HasAddon => _addon != null;
 }
@@ -90,12 +90,12 @@ internal static unsafe class Exports
     /// response does not fit.
     ///
     /// The host calls `tentaflow_on_request` with a FIXED 64 KiB output buffer
-    /// and bails on any nonzero return — there is no "buffer too small → retry
+    /// and bails on any nonzero return - there is no "buffer too small → retry
     /// with required size" protocol for this guest export (verified against
     /// tentaflow-core/src/addon/mod.rs call_tool). So a tool / flow-block
     /// response is hard-capped at the host's 64 KiB, exactly like Rust addons.
     /// Rather than silently truncating, we log and fail loudly (matching the
-    /// Rust addon write_response). Large UI never travels this path — panels go
+    /// Rust addon write_response). Large UI never travels this path - panels go
     /// through `ui_render_cbor` (Ui.Render), which the host bounds at 2 MiB with
     /// its own buffer-too-small retry.
     /// </summary>
@@ -106,7 +106,7 @@ internal static unsafe class Exports
         {
             SafeLogError(
                 $"on_request response is {bytes.Length} bytes but the host output " +
-                $"buffer is only {outCap} bytes — response dropped. Split large " +
+                $"buffer is only {outCap} bytes - response dropped. Split large " +
                 "payloads or push data through ui_render_cbor / state instead.");
             // Nonzero → the host bails loudly; the request fails visibly rather
             // than the caller receiving a truncated (invalid) JSON body.

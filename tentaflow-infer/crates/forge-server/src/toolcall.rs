@@ -1,4 +1,4 @@
-// ===== File: toolcall.rs — streaming tool-call + <think> parsing of model output =====
+// ===== File: toolcall.rs - streaming tool-call + <think> parsing of model output =====
 // SPEC §8.1.1: models emit tool calls as text; the API must return structured
 // `tool_calls`. Every parser here is streaming-incremental with stop-matcher
 // style holdback: text that may be the start of a marker is held until the
@@ -50,7 +50,7 @@ pub enum ToolParserKind {
 
 impl ToolParserKind {
     /// Resolve the parser for a served model: explicit config override first
-    /// (unconditional), then auto-detection — but ONLY when the resolved
+    /// (unconditional), then auto-detection - but ONLY when the resolved
     /// template actually references tools. A template that never renders
     /// tool definitions means the model cannot see them, so parsing its
     /// output for calls would misclassify ordinary JSON answers. Mistral
@@ -257,7 +257,7 @@ impl ToolCallParser for Llama3JsonParser {
             .and_then(|v| {
                 let name = v.get("name")?.as_str()?.to_string();
                 // Llama 3.x uses "parameters"; some fine-tunes emit
-                // "arguments" — accept both, parameters first.
+                // "arguments" - accept both, parameters first.
                 let args = v.get("parameters").or_else(|| v.get("arguments"))?;
                 args.is_object().then(|| ParsedToolCall {
                     name,

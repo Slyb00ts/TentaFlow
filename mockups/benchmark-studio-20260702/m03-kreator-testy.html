@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Benchmark Studio · Kreator: testy (M3)</title>
+<title>TentaFlow - Benchmark Studio · Kreator: testy (M3)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -40,7 +40,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">M3</span>
-    <h2>Kreator benchmarku — krok 2/2: testy</h2>
+    <h2>Kreator benchmarku - krok 2/2: testy</h2>
     <div class="desc">Zestaw testów z toggle włącz/wyłącz i parametrami. Każdy test jest uruchamiany dla każdego targetu; wynik = mean ± σ z N powtórzeń.</div>
   </div>
   <div class="screen-frame">
@@ -88,7 +88,7 @@
             <span class="toggle on"></span>
             <div style="flex:1;">
               <div class="tc-name"><svg class="icon icon-sm" style="color:var(--accent-2);vertical-align:-2px;"><use href="#i-gauge"/></svg> Latencja pojedynczego zapytania</div>
-              <div class="tc-hint">Jeden request naraz — czyste TTFT, prefill i decode tok/s bez rywalizacji o GPU.</div>
+              <div class="tc-hint">Jeden request naraz - czyste TTFT, prefill i decode tok/s bez rywalizacji o GPU.</div>
             </div>
             <span class="chip">≈ 2 min / target</span>
           </div>
@@ -103,8 +103,8 @@
           <div class="tc-head">
             <span class="toggle on"></span>
             <div style="flex:1;">
-              <div class="tc-name"><svg class="icon icon-sm" style="color:var(--accent-2);vertical-align:-2px;"><use href="#i-layers"/></svg> Przepustowość — sweep równoległości</div>
-              <div class="tc-hint">Ten sam request przy rosnącej liczbie równoległych klientów — pokazuje throughput agregowany i spadek per-request.</div>
+              <div class="tc-name"><svg class="icon icon-sm" style="color:var(--accent-2);vertical-align:-2px;"><use href="#i-layers"/></svg> Przepustowość - sweep równoległości</div>
+              <div class="tc-hint">Ten sam request przy rosnącej liczbie równoległych klientów - pokazuje throughput agregowany i spadek per-request.</div>
             </div>
             <span class="chip">≈ 6 min / target</span>
           </div>
@@ -120,7 +120,7 @@
             <span class="toggle on"></span>
             <div style="flex:1;">
               <div class="tc-name"><svg class="icon icon-sm" style="color:var(--accent-2);vertical-align:-2px;"><use href="#i-zap"/></svg> Sweep kontekstu</div>
-              <div class="tc-hint">Jak TTFT i decode tok/s degradują z długością kontekstu — kluczowe dla RAG i długich rozmów.</div>
+              <div class="tc-hint">Jak TTFT i decode tok/s degradują z długością kontekstu - kluczowe dla RAG i długich rozmów.</div>
             </div>
             <span class="chip">≈ 4 min / target</span>
           </div>
@@ -136,7 +136,7 @@
             <span class="toggle on"></span>
             <div style="flex:1;">
               <div class="tc-name"><svg class="icon icon-sm" style="color:var(--accent-2);vertical-align:-2px;"><use href="#i-clock"/></svg> Test stabilności (sustained load)</div>
-              <div class="tc-hint">Stały ruch przez dłuższy czas — wykrywa degradację, throttling termiczny i hangi, których nie widać w krótkich testach.</div>
+              <div class="tc-hint">Stały ruch przez dłuższy czas - wykrywa degradację, throttling termiczny i hangi, których nie widać w krótkich testach.</div>
             </div>
             <span class="chip">10 min / target</span>
           </div>
@@ -152,7 +152,7 @@
             <span class="toggle"></span>
             <div style="flex:1;">
               <div class="tc-name"><svg class="icon icon-sm" style="vertical-align:-2px;"><use href="#i-zap"/></svg> Sweep długości generacji</div>
-              <div class="tc-hint">Stały prompt, rosnąca liczba generowanych tokenów — profil decode dla długich odpowiedzi.</div>
+              <div class="tc-hint">Stały prompt, rosnąca liczba generowanych tokenów - profil decode dla długich odpowiedzi.</div>
             </div>
             <span class="chip">wyłączony</span>
           </div>

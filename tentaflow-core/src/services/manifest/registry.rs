@@ -7,10 +7,10 @@
 use super::types::*;
 use std::sync::OnceLock;
 
-// Plik wygenerowany przez build.rs — eksportuje GENERATED_MANIFEST_JSON: &str.
+// Plik wygenerowany przez build.rs - eksportuje GENERATED_MANIFEST_JSON: &str.
 include!(concat!(env!("OUT_DIR"), "/services_generated.rs"));
 
-/// Rejestr manifestow silnikow — agregat z wszystkich plikow `_services/*.toml`.
+/// Rejestr manifestow silnikow - agregat z wszystkich plikow `_services/*.toml`.
 pub struct ManifestRegistry {
     engines: Vec<ServiceManifest>,
 }
@@ -35,7 +35,7 @@ impl ManifestRegistry {
     }
 
     /// Silniki, ktore maja chociaz jedna sekcje deploy z platforma `os` na liscie.
-    /// Bez sprawdzania architektury / GPU — silnik runtime sam wykrywa zasoby hosta.
+    /// Bez sprawdzania architektury / GPU - silnik runtime sam wykrywa zasoby hosta.
     pub fn compatible_for(&self, os: TargetOs) -> Vec<&ServiceManifest> {
         self.engines
             .iter()
@@ -65,11 +65,11 @@ impl ManifestRegistry {
 
 static REGISTRY_CELL: OnceLock<ManifestRegistry> = OnceLock::new();
 
-/// Globalny singleton rejestru — leniwa inicjalizacja przy pierwszym dostepie.
+/// Globalny singleton rejestru - leniwa inicjalizacja przy pierwszym dostepie.
 pub fn registry() -> &'static ManifestRegistry {
     REGISTRY_CELL.get_or_init(|| {
         let engines: Vec<ServiceManifest> = serde_json::from_str(GENERATED_MANIFEST_JSON)
-            .expect("GENERATED_MANIFEST_JSON powinien byc poprawny — bug w build.rs");
+            .expect("GENERATED_MANIFEST_JSON powinien byc poprawny - bug w build.rs");
         ManifestRegistry { engines }
     })
 }

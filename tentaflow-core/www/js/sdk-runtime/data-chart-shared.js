@@ -22,7 +22,7 @@ export const VALUE_FORMAT_KINDS = new Set([
   'number', 'currency', 'percent', 'bytes', 'duration',
   'date', 'time', 'datetime', 'relative', 'plain',
 ]);
-// Mirror Rust value_format.rs enum variants — kazdy wariant ma exact key set.
+// Mirror Rust value_format.rs enum variants - kazdy wariant ma exact key set.
 // Currency: tylko `code` (NIE decimals). Walidator odrzuca obce klucze.
 export const VALUE_FORMAT_VARIANT_KEYS = {
   plain:    new Set(['kind']),
@@ -102,7 +102,7 @@ export function assertValueFormat(fmt, ctx, locale) {
   }
   try { formatValue(0, fmt, locale); }
   catch (err) {
-    throw new TypeError(`${ctx}: invalid ValueFormat — ${err && err.message ? err.message : err}`);
+    throw new TypeError(`${ctx}: invalid ValueFormat - ${err && err.message ? err.message : err}`);
   }
 }
 

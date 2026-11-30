@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/on_subagent_complete.rs —
+// ===== File: flow_engine/node_adapters/on_subagent_complete.rs -
 // OnSubagentCompleteNodeAdapter (node_type "on_subagent_complete", category
 // "trigger"). An EVENT entry: a flow with this entry runs REACTIVELY when a
 // sub-agent run settles, instead of on an inbound request like `trigger`. It
@@ -6,7 +6,7 @@
 // of `ctx.initial_envelope`); the reactor (`agents::subagent_reactor`) seeds the
 // initial envelope with the finished child's result as the payload plus meta
 // keys (`child_run_id`, `child_status`, `agent_id`). The node's `config` carries
-// the subscription FILTER the reactor matches against — `agent_id` (only react
+// the subscription FILTER the reactor matches against - `agent_id` (only react
 // to children of that agent) and/or `match_status` (only that terminal status).
 // Validation (R5) treats this and `trigger` as the two mutually exclusive entry
 // kinds: a flow has exactly one entry, of either kind. (Harness §3.6 phase 4b.)
@@ -42,7 +42,7 @@ impl Default for OnSubagentCompleteNodeAdapter {
 /// completion across the process; the reactor rejects an unfiltered node at
 /// subscription-build time. `match_status` defaults to `completed` when only
 /// `agent_id` is given (a reactive flow almost always wants successful results,
-/// not failures/cancellations) — but an explicit `match_status` overrides that.
+/// not failures/cancellations) - but an explicit `match_status` overrides that.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletionFilter {
     pub agent_id: Option<String>,
@@ -125,7 +125,7 @@ impl NodeAdapter for OnSubagentCompleteNodeAdapter {
         inputs: &[NodeInput],
         ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
-        // An entry node — like `trigger`, it must not have inbound edges.
+        // An entry node - like `trigger`, it must not have inbound edges.
         if !inputs.is_empty() {
             return Err(anyhow!(
                 "on_subagent_complete node must not have incoming edges (got {})",

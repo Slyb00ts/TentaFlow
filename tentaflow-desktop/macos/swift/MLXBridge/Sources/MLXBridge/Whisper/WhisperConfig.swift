@@ -8,7 +8,7 @@
 import Foundation
 
 /// Konfiguracja kwantyzacji wczytana z `config.json["quantization"]`. Pole
-/// opcjonalne — modele FP16 (np. `whisper-large-v3` bez sufiksu `-4bit`)
+/// opcjonalne - modele FP16 (np. `whisper-large-v3` bez sufiksu `-4bit`)
 /// nie maja tego klucza. `groupSize`/`bits` musza dokladnie zgadzac sie
 /// z parametrami uzytymi przy quantize Pythonowym, inaczej dequantize daje
 /// smieci zamiast wag.
@@ -24,7 +24,7 @@ public struct WhisperQuantization: Codable {
 
 /// Wymiary architektury Whispera. Klucze odpowiadaja `ModelDimensions` z
 /// Python whisper.py. `n_audio_*` opisuja encoder, `n_text_*` decoder.
-/// Turbo to wariant z plytkim decoderem (`n_text_layer = 4`) — encoder
+/// Turbo to wariant z plytkim decoderem (`n_text_layer = 4`) - encoder
 /// ma standardowe 32 warstwy, dlatego enkodowanie jest tak samo szybkie
 /// jak large-v3 ale dekodowanie 8x szybsze.
 public struct WhisperConfig: Codable {
@@ -55,7 +55,7 @@ public struct WhisperConfig: Codable {
     }
 
     /// Wczytuje `config.json` z katalogu modelu. Plik musi byc bezposrednio
-    /// w `directory` — taki layout serwuje HF snapshot dla wszystkich repo
+    /// w `directory` - taki layout serwuje HF snapshot dla wszystkich repo
     /// `mlx-community/whisper-*`.
     public static func load(from directory: URL) throws -> WhisperConfig {
         let configURL = directory.appendingPathComponent("config.json")

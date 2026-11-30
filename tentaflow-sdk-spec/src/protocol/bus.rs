@@ -1,12 +1,12 @@
 // =============================================================================
-// File: protocol/bus.rs — TentaBus host-function ABI payloads (M3b, PLAN §6.4)
+// File: protocol/bus.rs - TentaBus host-function ABI payloads (M3b, PLAN §6.4)
 // Purpose: single source of truth for the CBOR request/response structs of the
 // five `bus_*_v1` host functions (`bus_publish`, `bus_consume_open`,
 // `bus_consume_next`, `bus_consume_commit`, `bus_consume_close`). Shared
 // verbatim by the core host (decode input / encode output) and the addon SDK
 // (encode input / decode output), same discipline as `protocol::streaming`.
 //
-// Design principle (PLAN §6.4): "nigdy per komunikat" — the WASM boundary
+// Design principle (PLAN §6.4): "nigdy per komunikat" - the WASM boundary
 // crossing cost (~1-5us) is amortized over a BATCH, never paid per message.
 // `bus_publish_v1` always takes a batch of records in one call; the consume
 // side is a handle+batch pattern (`open` once, drain repeated `next` batches,
@@ -15,7 +15,7 @@
 //
 // `bus_consume_next` returns one of two variants discriminated by the `kind`
 // tag (`batch` | `empty`), encoded as a single map rather than a CBOR-tagged
-// enum — same reasoning as `StreamNextOutput`.
+// enum - same reasoning as `StreamNextOutput`.
 // =============================================================================
 
 use minicbor::{Decode, Encode};
@@ -32,7 +32,7 @@ use minicbor::{Decode, Encode};
 /// one, the publish inherits the id of the run the addon block executes in.
 pub const CORRELATION_ID_HEADER: &str = "correlation-id";
 
-/// One message header. Values travel as raw bytes (never assumed UTF-8) —
+/// One message header. Values travel as raw bytes (never assumed UTF-8) -
 /// mirrors `tentaflow_core::bus::PublishRecord::headers`'s own `(String,
 /// Bytes)` shape.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -56,7 +56,7 @@ pub struct BusRecordIn {
     pub payload: Vec<u8>,
 }
 
-/// One record returned by `bus_consume_next_v1` — carries delivery metadata
+/// One record returned by `bus_consume_next_v1` - carries delivery metadata
 /// (`topic`/`partition`/`offset`) the addon needs to build the offsets it
 /// later passes to `bus_consume_commit_v1`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -90,7 +90,7 @@ pub struct BusRecordOut {
 // -----------------------------------------------------------------------------
 
 /// Input for `bus_publish_v1`. Capped at 1000 records / 8 MiB total
-/// (`PayloadKind::BusBatch`) — PLAN §6.4. `create_if_missing` mirrors the
+/// (`PayloadKind::BusBatch`) - PLAN §6.4. `create_if_missing` mirrors the
 /// `bus_publish` flow node's own config field.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -112,17 +112,17 @@ pub struct BusPublishInput {
 
 /// Output of `bus_publish_v1`. `published` is `PublishResult::accepted`
 /// (total records appended, summed across every partition the batch
-/// touched — a batch can span more than one). `schema_rejected` is
-/// `PublishResult::schema_rejected` (SUM/tentabus/PLAN-F3.md §4.5) — records
+/// touched - a batch can span more than one). `schema_rejected` is
+/// `PublishResult::schema_rejected` (SUM/tentabus/PLAN-F3.md §4.5) - records
 /// diverted to `__dlq.<topic>` by `validation = dlq`, quarantined rather
 /// than appended. `#[cbor(default)]` so an older host that never sent this
 /// key (pre-F3) decodes as `0` (no schema enforcement ran), and an older
 /// addon SDK that only knows about `published` still decodes a payload from
 /// a host that DOES send it (minicbor's `#[cbor(map)]` skips unrecognized
-/// keys) — see `tests::old_payload_without_schema_rejected_decodes_as_zero`/
+/// keys) - see `tests::old_payload_without_schema_rejected_decodes_as_zero`/
 /// `tests::old_decoder_tolerates_an_unknown_schema_rejected_key`.
 /// `schema_dropped` is `PublishResult::schema_dropped`: records that failed
-/// validation and whose quarantine copy could not be written — lost.
+/// validation and whose quarantine copy could not be written - lost.
 /// Defaulted the same way (key 2 absent from an older host decodes as 0).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -193,7 +193,7 @@ pub const BUS_CONSUME_NEXT_KIND_BATCH: &str = "batch";
 pub const BUS_CONSUME_NEXT_KIND_EMPTY: &str = "empty";
 
 /// Output of `bus_consume_next_v1`. `kind == "empty"` means the long-poll
-/// window elapsed with nothing new (a normal, expected outcome — the addon
+/// window elapsed with nothing new (a normal, expected outcome - the addon
 /// should call `next` again), never an error.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -331,7 +331,7 @@ mod tests {
     fn old_decoder_tolerates_an_unknown_schema_rejected_key() {
         // An addon SDK built against the pre-F3 wire only knows key 0; a
         // NEW host that sends `schema_rejected` (key 1) too must not break
-        // that old decoder — minicbor's `#[cbor(map)]` skips unrecognized
+        // that old decoder - minicbor's `#[cbor(map)]` skips unrecognized
         // keys rather than erroring.
         let new = BusPublishOutput {
             published: 3,
@@ -373,7 +373,7 @@ mod tests {
     }
 
     /// Mirror of the pre-instance-threading `BusPublishInput` (keys 0-2
-    /// only) — proves a payload from an SDK built before `instance_id`
+    /// only) - proves a payload from an SDK built before `instance_id`
     /// existed still decodes on a new host, to `None` (plan-app-platform
     /// §3.4: additive means a payload without key 3 must still decode).
     #[derive(Encode, Decode)]
@@ -407,7 +407,7 @@ mod tests {
     }
 
     /// Mirror of the pre-instance-threading `BusConsumeOpenInput` (keys 0-2
-    /// only) — same additive-decode guarantee as the publish input above.
+    /// only) - same additive-decode guarantee as the publish input above.
     #[derive(Encode, Decode)]
     #[cbor(map)]
     struct BusConsumeOpenInputLegacy {

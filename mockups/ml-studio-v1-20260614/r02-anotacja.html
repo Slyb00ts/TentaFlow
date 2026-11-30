@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: r02-anotacja.html
-     Opis: Anotacja z głębią — 3 kolumny: zdjęcia+postęp, obraz z ramkami,
+     Opis: Anotacja z głębią - 3 kolumny: zdjęcia+postęp, obraz z ramkami,
            panel klas (ze schematu) + atrybuty zaznaczonej ramki + pre-label modelem.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Anotacja</title>
+<title>TentaFlow - ML Studio · Anotacja</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -64,11 +64,11 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Anotacja z głębią (cysterny ADR)</h1>
+  <h1>ML Studio - Anotacja z głębią (cysterny ADR)</h1>
   <p class="lead">
     Trzy kolumny: po lewej <strong>lista zdjęć + postęp</strong>, w centrum <strong>obraz z edytowalnymi ramkami</strong>,
-    po prawej <strong>klasy ze schematu</strong> oraz — dla zaznaczonej ramki — <strong>panel atrybutów do wypełnienia</strong>
-    (odczyt OCR przyciskiem, stan z listy). Klasy i atrybuty NIE są tu wymyślane — pochodzą z zapisanego schematu.
+    po prawej <strong>klasy ze schematu</strong> oraz - dla zaznaczonej ramki - <strong>panel atrybutów do wypełnienia</strong>
+    (odczyt OCR przyciskiem, stan z listy). Klasy i atrybuty NIE są tu wymyślane - pochodzą z zapisanego schematu.
     „⚡ Pre-oznacz modelem” wstępnie wypełnia ramki i atrybuty modelem z serwisu (RF-DETR / OWLv2 / Qwen).
   </p>
   <div class="rules">
@@ -90,7 +90,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">R2</span>
-    <h2>Anotacja — ramka „tablica_adr” zaznaczona, panel atrybutów + Pre-label</h2>
+    <h2>Anotacja - ramka „tablica_adr” zaznaczona, panel atrybutów + Pre-label</h2>
     <div class="desc">Zdjęcia · obraz z uchwytami · klasy ze schematu · atrybuty · ⚡ model.</div>
   </div>
 
@@ -184,7 +184,7 @@
               <span class="text-xs text-3 ml-auto">cysterna_0189.jpg · 1920×1080 · zoom 64%</span>
             </div>
             <div class="ac-stage">
-              <span class="scene-label">Cysterna ADR — brama wjazdowa · kamera CAM-02</span>
+              <span class="scene-label">Cysterna ADR - brama wjazdowa · kamera CAM-02</span>
               <!-- Sylwetka cysterny -->
               <svg viewBox="0 0 400 240" style="width:78%;opacity:0.4;">
                 <rect x="40" y="120" width="300" height="70" rx="35" fill="#2f3668"/>
@@ -221,7 +221,7 @@
                 <div><div class="m-name">Qwen3-VL</div><div class="m-meta">multimodal · ramki + atrybuty (OCR)</div></div>
               </div>
               <p class="text-xs text-3" style="line-height:1.5;margin-top:6px;">
-                Predykcje pojawią się jako <strong>kropkowane ramki</strong> — akceptujesz lub poprawiasz.
+                Predykcje pojawią się jako <strong>kropkowane ramki</strong> - akceptujesz lub poprawiasz.
               </p>
             </div>
 
@@ -297,12 +297,12 @@
               </div>
               <div class="attr-fill">
                 <div class="af-label">klasa <span class="af-type list">lista</span></div>
-                <select class="select"><option>3 — ciecz zapalna</option><option>2.1 — gaz palny</option><option>5.1 — utleniacz</option><option>8 — żrące</option></select>
+                <select class="select"><option>3 - ciecz zapalna</option><option>2.1 - gaz palny</option><option>5.1 - utleniacz</option><option>8 - żrące</option></select>
               </div>
               <div class="attr-fill">
                 <div class="af-label">stan <span class="af-type classifier">klasyfikator</span></div>
                 <select class="select"><option>czysta (model: 0.92)</option><option>brudna</option><option>uszkodzona</option></select>
-                <div class="text-xs text-3" style="margin-top:5px;">Wstępnie wypełnione przez klasyfikator stanu — możesz nadpisać.</div>
+                <div class="text-xs text-3" style="margin-top:5px;">Wstępnie wypełnione przez klasyfikator stanu - możesz nadpisać.</div>
               </div>
             </div>
 

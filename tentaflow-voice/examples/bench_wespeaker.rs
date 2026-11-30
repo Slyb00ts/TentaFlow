@@ -16,12 +16,12 @@ fn main() -> anyhow::Result<()> {
 
     let model = WeSpeaker::from_file(MODEL).map_err(|e| anyhow::anyhow!("{}", e))?;
 
-    // Warm up — pierwsza inwokacja JIT'uje rayon pool + cache warm
+    // Warm up - pierwsza inwokacja JIT'uje rayon pool + cache warm
     for _ in 0..3 {
         let _ = model.extract(&samples).map_err(|e| anyhow::anyhow!("{}", e))?;
     }
 
-    // Measurement — N iteracji, srednia
+    // Measurement - N iteracji, srednia
     const N: u32 = 20;
     let mut times = Vec::with_capacity(N as usize);
     for _ in 0..N {

@@ -1,4 +1,4 @@
-// ============ File: services/supervisor.rs — health probe + restart loop for services ============
+// ============ File: services/supervisor.rs - health probe + restart loop for services ============
 //
 // The supervisor watches every row in `services` whose status is one of
 // {running, degraded, starting} and applies a per-transport health probe at a
@@ -135,9 +135,9 @@ pub struct ServiceEntry {
     /// top-level keys, when materialising a legacy `ServiceBackend` for
     /// `BackendClient::new`. Numeric / object / array values are excluded.
     pub extra_config: HashMap<String, String>,
-    /// Krótki opis aktualnej fazy startu (np. "warming up — alive 30s,
+    /// Krótki opis aktualnej fazy startu (np. "warming up - alive 30s,
     /// waiting for /v1/models"). Aktualizowany przez supervisor heartbeat
-    /// w detached deploy task. GUI snapshot pokazuje obok statusu —
+    /// w detached deploy task. GUI snapshot pokazuje obok statusu -
     /// klient widzi PROGRES startu zamiast tylko "Starting" przez
     /// minuty. NULL gdy serwis Running albo nie ma nic do raportowania.
     pub progress_message: Option<String>,
@@ -227,7 +227,7 @@ pub struct Supervisor {
     initial_backoff: Duration,
     db: DbPool,
     ports: Arc<PortAllocator>,
-    /// Szyfr `settings` — `respawn()` rozwiazuje przez niego HF_TOKEN tego noda
+    /// Szyfr `settings` - `respawn()` rozwiazuje przez niego HF_TOKEN tego noda
     /// dla auto-restartu gated-repo (vLLM/Bielik). Token nigdy nie jest w
     /// config_json.
     settings_cipher: Arc<crate::crypto::SettingsCipher>,
@@ -237,7 +237,7 @@ pub struct Supervisor {
     health_timeout: Duration,
     /// Set on process shutdown so the (intentionally leaked) health loop stops
     /// respawning services. Without it, `stop_all_supervised` kills an engine
-    /// and the still-running loop immediately sees it `Failed` and respawns it —
+    /// and the still-running loop immediately sees it `Failed` and respawns it -
     /// the respawn then orphans when the process exits. Checked at the top of
     /// the loop AND right before any restart in `apply_health`.
     shutdown: Arc<AtomicBool>,
@@ -264,14 +264,14 @@ pub struct Supervisor {
     catalog_provider: Option<Arc<crate::services::catalog::CatalogProvider>>,
     /// Optional STT runtime. Reconcile registers one backend per local STT
     /// service row (`SttBackend::Http` for python-bundle wrappers such as
-    /// qwen-asr/parakeet, `SttBackend::Embedded` for the in-process engine) —
+    /// qwen-asr/parakeet, `SttBackend::Embedded` for the in-process engine) -
     /// `SttRuntime` dispatches only to registered rows.
     stt_runtime: Option<Arc<crate::services::stt::SttRuntime>>,
 }
 
 impl Supervisor {
     /// Builds a supervisor from runtime config plus the shared DB / port allocator.
-    /// Returns the supervisor itself and a `watch::Receiver` for the snapshot —
+    /// Returns the supervisor itself and a `watch::Receiver` for the snapshot -
     /// the receiver can be passed to consumers that want push notifications when
     /// the fleet changes.
     pub fn new(
@@ -322,7 +322,7 @@ impl Supervisor {
     /// after every reconcile tick. Without this hook the catalog only
     /// refreshes on alias mutation / start-up, which means deploys and
     /// remote announcements take an alias change to become visible on
-    /// `/v1/models`. Optional — the supervisor degrades gracefully if no
+    /// `/v1/models`. Optional - the supervisor degrades gracefully if no
     /// provider is attached (older tests / harnesses without the catalog).
     pub fn with_catalog_provider(
         mut self,
@@ -332,7 +332,7 @@ impl Supervisor {
         self
     }
 
-    /// Synchronous first tick — runs at startup before the router is online so
+    /// Synchronous first tick - runs at startup before the router is online so
     /// the initial snapshot is non-empty. PID liveness is consulted before any
     /// probe; a stale row is marked `failed` (the loop will respawn it).
     pub async fn run_first_tick(&self) -> Result<(), SupervisorError> {
@@ -354,7 +354,7 @@ impl Supervisor {
             // Czlonek distributed-deploymentu: zdrowie mierzy koordynator klastra
             // (endpoint heada), nie lokalny probe. Worker jest headless (bez
             // endpointu i bez wierszy modeli), wiec lokalna sonda ZAWSZE oznaczy
-            // go Failed/AWARIA mimo ze klaster serwuje — pomijamy w calosci.
+            // go Failed/AWARIA mimo ze klaster serwuje - pomijamy w calosci.
             if crate::services::deploy::distributed::service_is_distributed_member(&svc.config_json)
             {
                 continue;
@@ -426,7 +426,7 @@ impl Supervisor {
     }
 
     /// Marks every `deploying` row as failed. Run once, at the top of the boot
-    /// tick — see the call site for why such a row can only be a leftover.
+    /// tick - see the call site for why such a row can only be a leftover.
     async fn fail_interrupted_deploys(&self) -> Result<(), SupervisorError> {
         let db = self.db.clone();
         let stale: Vec<i64> = tokio::task::spawn_blocking(move || {
@@ -446,7 +446,7 @@ impl Supervisor {
         .map_err(|e| SupervisorError::Database(format!("join: {}", e)))??;
         for id in stale {
             tracing::warn!(
-                "supervisor: service {} still 'deploying' at boot — deploy was interrupted",
+                "supervisor: service {} still 'deploying' at boot - deploy was interrupted",
                 id
             );
             self.mark_status(
@@ -468,7 +468,7 @@ impl Supervisor {
     /// pythonowych bundli (vLLM ~140s, qwen-asr ~6s). Status w DB jest
     /// `Starting` od razu po spawn'ie, GUI/snapshot zobaczy `Running` po
     /// najbliższym health-check tick'u (default 2s). Przy fail status jest
-    /// `Failed` z error message — zgodnie z zamiarem "po porażce user
+    /// `Failed` z error message - zgodnie z zamiarem "po porażce user
     /// musi nacisnąć Start manualnie" (komentarz w `run_first_tick`).
     async fn auto_start_pinned(&self) -> Result<(), SupervisorError> {
         let db = self.db.clone();
@@ -530,7 +530,7 @@ impl Supervisor {
     async fn spawn_detached_respawn(&self, svc: &ServiceRow, label: &'static str) {
         // Czlonek distributed-deploymentu (cluster TP): respawn przez zwykly
         // pipeline odtwarza SAM kontener (`sleep infinity` na headzie), gubiac
-        // `vllm serve` odpalony przez koordynatora w P5 — czyli zabija zywy
+        // `vllm serve` odpalony przez koordynatora w P5 - czyli zabija zywy
         // klaster. Cyklem zycia czlonkow zarzadza WYLACZNIE cluster deploy/stop.
         if crate::services::deploy::distributed::service_is_distributed_member(&svc.config_json) {
             tracing::warn!(
@@ -555,12 +555,12 @@ impl Supervisor {
 
         tokio::spawn(async move {
             // Heartbeat progress: co 5s update progress_message
-            // ("warming up — alive Xs") zeby GUI snapshot pokazywal
+            // ("warming up - alive Xs") zeby GUI snapshot pokazywal
             // user'owi PROGRES startu (cold start vLLM ~3 min).
             // tokio::select! z deploy::respawn() future i interval
-            // tick — pierwszy deploy result wins, interval jest
+            // tick - pierwszy deploy result wins, interval jest
             // anulowany.
-            update_progress_detached(&db_for_task, svc_id, Some("starting — bootstrap+spawn"))
+            update_progress_detached(&db_for_task, svc_id, Some("starting - bootstrap+spawn"))
                 .await;
             let respawn_fut = deploy::respawn(
                 &engine_id,
@@ -584,7 +584,7 @@ impl Supervisor {
                         update_progress_detached(
                             &db_for_task,
                             svc_id,
-                            Some(&format!("warming up — alive {}s, waiting for ready", secs)),
+                            Some(&format!("warming up - alive {}s, waiting for ready", secs)),
                         )
                         .await;
                     }
@@ -636,7 +636,7 @@ impl Supervisor {
     }
 
     /// Shared shutdown flag. Capture this BEFORE `spawn()` (which consumes
-    /// `self`) and set it on process shutdown — before `stop_all_supervised` —
+    /// `self`) and set it on process shutdown - before `stop_all_supervised` -
     /// so the health loop stops respawning the engines being torn down.
     pub fn shutdown_flag(&self) -> Arc<AtomicBool> {
         self.shutdown.clone()
@@ -661,7 +661,7 @@ impl Supervisor {
             }
 
             // Keep the auto-managed `onnx-cv` service row in sync with the
-            // `vision_models` registry every tick — this is how rows applied by
+            // `vision_models` registry every tick - this is how rows applied by
             // MESH SYNC become advertised without a reboot (the materializer
             // cannot reach the service layer; the tick republished snapshot +
             // registry callback rebuilds the catalog right below). Idempotent
@@ -694,7 +694,7 @@ impl Supervisor {
                 if svc.paused {
                     continue;
                 }
-                // Czlonek distributed-deploymentu — patrz run_first_tick: zdrowie
+                // Czlonek distributed-deploymentu - patrz run_first_tick: zdrowie
                 // klastra mierzy koordynator, lokalna sonda daje falszywe Failed.
                 if crate::services::deploy::distributed::service_is_distributed_member(
                     &svc.config_json,
@@ -721,7 +721,7 @@ impl Supervisor {
                 }
                 // Local engines with no registered model can never serve, so they
                 // are marked Failed. External providers manage their model set via
-                // the editor's picker — an empty set is "needs configuration", not
+                // the editor's picker - an empty set is "needs configuration", not
                 // a failure, and must not get stuck Failed.
                 if !is_external
                     && Self::service_requires_registered_model(svc)
@@ -743,11 +743,11 @@ impl Supervisor {
             // Zsynchronizuj `deployed_source_hash` z REALNYM obrazem running
             // docker-kontenerów. Bez tego badge „update_available" nie wraca
             // dla kontenerów na starym flat-tagu (poprzedni deploy zaksięgował
-            // baked hash, ale nie przebudował obrazu — running obraz jest stary,
+            // baked hash, ale nie przebudował obrazu - running obraz jest stary,
             // a DB twierdzi że aktualny). ŹRÓDŁEM PRAWDY jest tag obrazu.
             self.sync_docker_deployed_hashes(&services).await;
 
-            // pinned-respawn handled by Krok N4 — list_pinned() is already
+            // pinned-respawn handled by Krok N4 - list_pinned() is already
             // available in services_repo for the consumer there.
             self.reconcile_handles().await;
             match self.build_snapshot().await {
@@ -803,7 +803,7 @@ impl Supervisor {
                 Some(m) if !m.docker_source_hash.is_empty() => m.docker_source_hash.clone(),
                 _ => continue,
             };
-            // Tag obrazu running kontenera — JEDYNE wiarygodne źródło tego, co
+            // Tag obrazu running kontenera - JEDYNE wiarygodne źródło tego, co
             // realnie biegnie (DB deployed_source_hash bywa błędnie zaksięgowany).
             let Some(image) =
                 deploy::docker::running_container_image_tag(&svc.engine_id, port).await
@@ -820,7 +820,7 @@ impl Supervisor {
                 // jego source-hash, ale na pewno jest przestarzały. Sentinel "legacy"
                 // jest NIEPUSTY i != baked, więc badge "Aktualizacja dostępna" się
                 // pokaże (snapshot_builder wymaga `!deployed.is_empty() && deployed
-                // != baked`). Pusty string by badge ZABLOKOWAŁ — stąd sentinel.
+                // != baked`). Pusty string by badge ZABLOKOWAŁ - stąd sentinel.
                 "legacy".to_string()
             } else {
                 // Inny 12-hex = starszy/inny build → niepusty i != pełny baked → badge.
@@ -1023,7 +1023,7 @@ impl Supervisor {
         // registry (local + remote), keyed for diffing.
         //
         // For remote nodes we only build a handle when the transport is
-        // network-reachable from this node — i.e. SidecarQuic or ExternalHttp.
+        // network-reachable from this node - i.e. SidecarQuic or ExternalHttp.
         // Embedded engines run in-process on the owning node and HttpDirect
         // typically binds to 127.0.0.1, so neither has a usable network path
         // from a peer. Such remote rows are still observable through the
@@ -1046,7 +1046,7 @@ impl Supervisor {
             // transports (http_direct / external_http) wymagaja `endpoint_url`
             // z DB, a `sidecar_quic` wymaga `sidecar_quic_port`; gdy te sa NULL
             // (serwis Stopped/Failed albo Starting przed pierwszym
-            // deploy_writeback — np. nieudany deploy stacka compose), `build_handle`
+            // deploy_writeback - np. nieudany deploy stacka compose), `build_handle`
             // i tak zwrocilby "... missing" co tickiem zalewajac logi WARN.
             // Embedded budujemy zawsze (nie ma URLa ani portu).
             .filter(|svc| match svc.transport.as_str() {
@@ -1074,7 +1074,7 @@ impl Supervisor {
             if let Some(task) = tasks.remove(&(node_id.clone(), service_id)) {
                 task.abort();
             }
-            // Wyrejestruj backend STT (jezeli byl) — bez tego
+            // Wyrejestruj backend STT (jezeli byl) - bez tego
             // `transcribe_for_service(service_id)` po stop deploy nadal
             // bralby stary BackendClient z mapy.
             if node_id == self.local_node_id {
@@ -1093,7 +1093,7 @@ impl Supervisor {
         // shutdown old + insert new.
         for ((node_id, service_id), svc) in desired.into_iter() {
             // External cloud providers: resolve this node's decrypted API key
-            // BEFORE the signature compare — subscription creds can override
+            // BEFORE the signature compare - subscription creds can override
             // the endpoint (OpenAI ChatGPT plan → Codex Responses URL), and a
             // signature computed from the bare ServiceInfo would either miss
             // a creds-less cached handle (same URL → skip forever, requests
@@ -1122,7 +1122,7 @@ impl Supervisor {
                     task.abort();
                 }
                 tracing::info!(
-                    "supervisor: handle endpoint changed for service {} ({}) — rebuilding",
+                    "supervisor: handle endpoint changed for service {} ({}) - rebuilding",
                     service_id,
                     svc.engine_id
                 );
@@ -1251,7 +1251,7 @@ impl Supervisor {
     }
 
     /// Health of one service, whatever its kind. Boot tick and run loop share
-    /// it so the two can never disagree about how a service is judged — they
+    /// it so the two can never disagree about how a service is judged - they
     /// held separate copies of this decision, and both said "infra is healthy"
     /// without asking anything.
     async fn health_of(&self, svc: &ServiceRow) -> HealthStatus {
@@ -1369,7 +1369,7 @@ impl Supervisor {
                     return;
                 }
 
-                // Backoff that gated THIS attempt — captured before
+                // Backoff that gated THIS attempt - captured before
                 // `record_attempt` doubles it for the next one, so the audit
                 // trail records the delay actually observed, not the future one.
                 let backoff_ms = state.next_backoff.as_millis() as u64;
@@ -1378,7 +1378,7 @@ impl Supervisor {
                 drop(states);
 
                 // Cluster-TP member: health-restart would recreate the bare
-                // container and drop the coordinator-exec'd `vllm serve` —
+                // container and drop the coordinator-exec'd `vllm serve` -
                 // the cluster deploy/stop lifecycle owns these rows.
                 if crate::services::deploy::distributed::service_is_distributed_member(
                     &svc.config_json,
@@ -1463,7 +1463,7 @@ impl Supervisor {
     }
 
     /// Audit trail for the permanent-failure transition (`apply_health`, past
-    /// `max_restart_attempts`) — the row is marked `failed` and stays down until
+    /// `max_restart_attempts`) - the row is marked `failed` and stays down until
     /// an operator intervenes.
     async fn audit_restart_failed(&self, svc: &ServiceRow, attempts_made: u32) {
         self.audit_restart(
@@ -1481,7 +1481,7 @@ impl Supervisor {
 
     /// Shared hash-chained audit write for the two restart events above.
     /// Fire-and-forget: a failed audit write must never block the restart
-    /// itself, so the error is logged and dropped rather than propagated — a
+    /// itself, so the error is logged and dropped rather than propagated - a
     /// service that needs restarting still gets restarted when the audit table
     /// is unavailable.
     async fn audit_restart(
@@ -1543,11 +1543,11 @@ async fn update_runtime_detached(
 
 /// Aktualizuje progress_message przez `services_repo::update_progress_message`.
 /// `None` = wyczyść message (Running success / Failed cleanup). Erroram
-/// w spawn_blocking nie reagujemy — heartbeat to best-effort UX.
+/// w spawn_blocking nie reagujemy - heartbeat to best-effort UX.
 /// Decrypted, node-local credentials for a local external-provider service,
 /// read from its `services.config_json`. Returns `None` when the service is
 /// not an external provider, carries no key, or decryption fails. Used only
-/// to build the owning node's BackendClient handle — the key never leaves the
+/// to build the owning node's BackendClient handle - the key never leaves the
 /// node (it is absent from the broadcast `ServiceInfo`). For OpenAI
 /// subscription auth (`auth_mode = "subscription"`) the key is the Codex auth
 /// blob and the handle is redirected to the ChatGPT Responses backend. Free
@@ -1606,11 +1606,11 @@ pub(crate) fn local_service_creds(
     })
 }
 
-/// Sygnatura endpointu dla `tentaflow_protocol::ServiceInfo` —
+/// Sygnatura endpointu dla `tentaflow_protocol::ServiceInfo` -
 /// odpowiednik `BackendHandle::endpoint_signature()`. Pozwala wykryć że
 /// serwis dostal nowy port (CUDA OOM crash + respawn z innym portem
 /// alokatora) i `live_handles` cached musi zostać przebudowany.
-/// `creds` musi być TYM SAMYM zestawem, który pójdzie do `build_handle` —
+/// `creds` musi być TYM SAMYM zestawem, który pójdzie do `build_handle` -
 /// subscription endpoint_override zmienia URL klienta, więc sygnatura liczona
 /// bez niego nigdy nie zgadza się z handle'em zbudowanym z credami.
 pub(crate) fn handle_endpoint_signature(
@@ -1645,12 +1645,12 @@ pub(crate) fn handle_endpoint_signature(
 }
 
 /// Czyści `runtime_pid` i `endpoint_url` w `services` row. Wywoływane gdy
-/// deploy padł — bez tego DB wlokła stary endpoint z poprzedniego sukcesu
+/// deploy padł - bez tego DB wlokła stary endpoint z poprzedniego sukcesu
 /// przez restart tentaflow, a `LiveHandlesCache::build_handle` przy boot
 /// trafiał na ten URL i chat/embeddings/tts wysyłali request na zwolniony
 /// / zajęty przez zombie port.
 ///
-/// `runtime_port` i `sidecar_quic_port` ZOSTAJĄ — port to permanentny
+/// `runtime_port` i `sidecar_quic_port` ZOSTAJĄ - port to permanentny
 /// atrybut serwisu na całe życie wpisu w `services`. Następny respawn
 /// musi wziąć dokładnie ten sam port (`acquire_or_specific`), żeby
 /// klient widzący `:5002` w GUI / DB nigdy nie trafił na inny port po
@@ -1703,11 +1703,11 @@ async fn update_status_detached(db: &DbPool, id: i64, status: ServiceStatus, err
 // ----- HTTP probe helper ----------------------------------------------------
 
 /// Wspoldzielony klient HTTP dla health-probe. Budowanie `reqwest::Client`
-/// laduje i parsuje CALY systemowy bundle certyfikatow CA (~150 PEM) — robienie
+/// laduje i parsuje CALY systemowy bundle certyfikatow CA (~150 PEM) - robienie
 /// tego per-probe (supervisor sprawdza N serwisow co ~1-3s w nieskonczonosc)
 /// palilo rdzen na parsowaniu certow w tle i dlawilo m.in. ingest RAG.
 /// `reqwest::Client` jest tani do klonowania (Arc + pool wewnatrz) i bezpieczny
-/// wspolbieznie — budujemy go RAZ, a timeout nakladamy per-request.
+/// wspolbieznie - budujemy go RAZ, a timeout nakladamy per-request.
 static HEALTH_PROBE_CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
 
 fn health_probe_client() -> &'static reqwest::Client {
@@ -1722,7 +1722,7 @@ fn health_probe_client() -> &'static reqwest::Client {
 ///
 /// Infra services were assumed healthy WITHOUT any probe, so a container that
 /// died left its row reading `running` indefinitely and Core kept routing to a
-/// port nobody listened on — the searxng rows behaved exactly this way for
+/// port nobody listened on - the searxng rows behaved exactly this way for
 /// hours. They are not OpenAI-compatible, so the engine probe's `/v1/models`
 /// path does not apply; and for "is the container up" the status code is
 /// irrelevant. Any HTTP answer proves a process is listening, a refused or
@@ -1745,7 +1745,7 @@ async fn infra_probe(port: u16, timeout: Duration) -> HealthStatus {
 async fn http_probe(url: &str, timeout: Duration, bearer: Option<&str>) -> HealthStatus {
     // Engines speak OpenAI-compatible APIs in the dominant case, so probe the
     // /v1/models endpoint. `endpoint_url` z `build_endpoint_url` jest baza API
-    // (np. http://127.0.0.1:5001/v1) — strip ewentualny trailing /v1 i
+    // (np. http://127.0.0.1:5001/v1) - strip ewentualny trailing /v1 i
     // dolep /v1/models. Bez tego probe trafiał w bare /v1 → 404 na vllm
     // i restart loop.
     let trimmed = url
@@ -1773,7 +1773,7 @@ async fn http_probe(url: &str, timeout: Duration, bearer: Option<&str>) -> Healt
             if status.is_success() {
                 HealthStatus::Ok
             } else if status.as_u16() == 404 && !probe_url.contains("/health") {
-                // Fallback: /v1/models nieobecne — probuj /health, potem /healthz
+                // Fallback: /v1/models nieobecne - probuj /health, potem /healthz
                 // (konwencja k8s, np. SearXNG / kokoro wystawiaja /healthz).
                 let mut last = HealthStatus::Degraded(format!("http {}", status));
                 for path in ["/health", "/healthz", "/system_stats"] {
@@ -1796,11 +1796,11 @@ async fn http_probe(url: &str, timeout: Duration, bearer: Option<&str>) -> Healt
 
 /// Health probe for external cloud providers (OpenAI, Anthropic, …). Unlike
 /// local engines, every provider endpoint is auth-gated, so an unauthenticated
-/// probe legitimately gets 401/403 — and some providers expose no `/v1/models`
+/// probe legitimately gets 401/403 - and some providers expose no `/v1/models`
 /// (404). Any HTTP response below 500 proves the provider is REACHABLE, which is
 /// "running" for us (the real key/token is sent on actual requests). Only a 5xx
 /// or a transport error counts against it, and even then we stay `Degraded`
-/// rather than `Failed` — the provider is user-owned, we never restart it.
+/// rather than `Failed` - the provider is user-owned, we never restart it.
 async fn http_probe_external(url: &str, timeout: Duration) -> HealthStatus {
     let trimmed = url
         .trim_end_matches('/')
@@ -2592,7 +2592,7 @@ mod tests {
 
         // Insert a pinned, stopped service with an engine_id absent from the
         // global manifest registry. respawn() will fail, but auto_start_pinned
-        // must still try (and flip the row to Failed) — proving the pinned
+        // must still try (and flip the row to Failed) - proving the pinned
         // path was exercised.
         let id = {
             let conn = db.write().unwrap();
@@ -2624,13 +2624,13 @@ mod tests {
 
         sup.auto_start_pinned().await.unwrap();
 
-        // Detached deploy task pisze końcowy status async — test pollu z
+        // Detached deploy task pisze końcowy status async - test pollu z
         // krótkim timeoutem żeby się dowiedzieć kiedy task dobiegnie.
         // respawn() na bogus engine_id padnie szybko (zanim się dotknie
         // Docker/python), więc 2s timeout z marżą wystarcza.
         let final_status = poll_until_terminal(&db, id, Duration::from_secs(2)).await;
         // respawn() on an unknown engine flips the row to Failed; the key
-        // assertion is that status moved away from Stopped — the pinned
+        // assertion is that status moved away from Stopped - the pinned
         // path ran.
         assert_eq!(final_status, ServiceStatus::Failed);
     }
@@ -2696,7 +2696,7 @@ mod tests {
 
         sup.auto_start_pinned().await.unwrap();
 
-        // Paused pinned must NOT have been touched — status stays Stopped.
+        // Paused pinned must NOT have been touched - status stays Stopped.
         let row = {
             let conn = db.read().unwrap();
             services_repo::get(&conn, id).unwrap().unwrap()
@@ -2749,7 +2749,7 @@ mod tests {
 
         sup.auto_start_pinned().await.unwrap();
 
-        // Already-Running pinned must be left alone — no respawn attempt.
+        // Already-Running pinned must be left alone - no respawn attempt.
         let final_status = {
             let conn = db.read().unwrap();
             services_repo::get(&conn, id).unwrap().unwrap().status
@@ -2877,7 +2877,7 @@ mod tests {
         sup.reconcile_handles().await;
         assert_eq!(cache.len(), 1);
 
-        // Delete the row and reconcile again — handle must be dropped.
+        // Delete the row and reconcile again - handle must be dropped.
         {
             let conn = db.write().unwrap();
             services_repo::delete(&conn, svc_id).unwrap();
@@ -2893,7 +2893,7 @@ mod tests {
         let db = open_db();
         let (sup, registry, cache) = build_supervisor_with_registry(db.clone());
 
-        // Inject a remote node's snapshot directly — the supervisor must pick
+        // Inject a remote node's snapshot directly - the supervisor must pick
         // it up from the registry and build a handle on next reconcile. The
         // transport must be `sidecar_quic` (or `external_http`) for a remote
         // row: embedded / http_direct are local-only and the reconcile filter

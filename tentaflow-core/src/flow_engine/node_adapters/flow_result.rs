@@ -1,6 +1,6 @@
 // =============================================================================
 // File: flow_engine/node_adapters/flow_result.rs
-// Purpose: FlowResultNodeAdapter (NODE_TYPE="flow_result") — marks which
+// Purpose: FlowResultNodeAdapter (NODE_TYPE="flow_result") - marks which
 //          block's output is the answer of the whole flow. A flow with
 //          parallel branches has several last blocks, and "the one that ran
 //          last" depends on how long each branch happens to be; placing this

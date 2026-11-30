@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ============ File: test-macos-sdk.sh — Verify SDK selection with real C/C++ compile and link steps. ============
+# ============ File: test-macos-sdk.sh - Verify SDK selection with real C/C++ compile and link steps. ============
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"

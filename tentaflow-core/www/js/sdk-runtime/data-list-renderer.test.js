@@ -1,6 +1,6 @@
 // =============================================================================
 // File: sdk-runtime/data-list-renderer.test.js
-// Description: Tests for List (0x0212) — chunk 3.3d-5.
+// Description: Tests for List (0x0212) - chunk 3.3d-5.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -134,7 +134,7 @@ test('List passes raw label text into tf-list items (renderer does not interpret
   assertEq(tfList.items[0].id, 'x');
 });
 
-test('List XSS regression — HTML in item fields renders as text, never elements', () => {
+test('List XSS regression - HTML in item fields renders as text, never elements', () => {
   setup();
   delete window.__pwn;
   const store = makeStore();
@@ -269,7 +269,7 @@ test('List divider non-boolean throws', () => {
   assertThrows(() => engine.render(comp(LIST_TAG, listFields({ divider: 'yes' }))));
 });
 
-test('List reactive rebuild — replaced items detach and stop emitting clicks', () => {
+test('List reactive rebuild - replaced items detach and stop emitting clicks', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -381,7 +381,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

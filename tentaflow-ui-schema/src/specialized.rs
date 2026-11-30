@@ -1,4 +1,4 @@
-// === File: addon/ui/specialized.rs — specialized primitives (Canvas/Sparkline/StackedBar/Heatmap/AccessMatrix/WeeklyScheduleGrid/VideoTile/WelcomeHero/StepProgress/ReqCard/DecisionRow/AlarmFeed/FpsCounter) + DrawCommand vocab ===
+// === File: addon/ui/specialized.rs - specialized primitives (Canvas/Sparkline/StackedBar/Heatmap/AccessMatrix/WeeklyScheduleGrid/VideoTile/WelcomeHero/StepProgress/ReqCard/DecisionRow/AlarmFeed/FpsCounter) + DrawCommand vocab ===
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use super::data_display::{ImageSource, TextAlign};
 use super::theme::{Color, CursorStyle, IconName, Size};
 
 // =============================================================================
-// SpecializedComponent — domain-specific primitives surfaced by the UI audit.
+// SpecializedComponent - domain-specific primitives surfaced by the UI audit.
 // =============================================================================
 
 /// Specialized primitives that cannot reasonably be expressed by the generic
@@ -20,7 +20,7 @@ use super::theme::{Color, CursorStyle, IconName, Size};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SpecializedComponent {
-    /// Generic 2D canvas — addon emits draw commands, renderer rasterizes
+    /// Generic 2D canvas - addon emits draw commands, renderer rasterizes
     /// (HTML Canvas2D today, WGPU widget tomorrow). Pointer events are
     /// dispatched via `on_pointer` with `{ x, y, action, button }` params.
     Canvas {
@@ -36,7 +36,7 @@ pub enum SpecializedComponent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_pointer_throttle_ms: Option<u32>,
     },
-    /// Trend line — axis-less micro chart used inside stat cards.
+    /// Trend line - axis-less micro chart used inside stat cards.
     Sparkline {
         points: Vec<f64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -85,7 +85,7 @@ pub enum SpecializedComponent {
         #[serde(default)]
         readonly: bool,
     },
-    /// Weekly schedule (24h × 7d) — heatmap intensity OR editable toggle grid.
+    /// Weekly schedule (24h × 7d) - heatmap intensity OR editable toggle grid.
     WeeklyScheduleGrid {
         values: Vec<Vec<f64>>,
         #[serde(default)]
@@ -115,7 +115,7 @@ pub enum SpecializedComponent {
         #[serde(default)]
         show_stats: bool,
     },
-    /// Hero with gradient title — used by onboarding/install wizard intro.
+    /// Hero with gradient title - used by onboarding/install wizard intro.
     WelcomeHero {
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,7 +153,7 @@ pub enum SpecializedComponent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_reject: Option<String>,
     },
-    /// Decision row — accept/reject side by side (M15b).
+    /// Decision row - accept/reject side by side (M15b).
     DecisionRow {
         id: String,
         label: String,
@@ -168,7 +168,7 @@ pub enum SpecializedComponent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         accent: Option<Color>,
     },
-    /// Live alarm feed — subscribes to a stream id and renders items
+    /// Live alarm feed - subscribes to a stream id and renders items
     /// reverse-chronologically.
     AlarmFeed {
         stream_id: String,
@@ -201,7 +201,7 @@ fn default_alarm_feed_max_items() -> u32 {
 }
 
 // =============================================================================
-// DrawCommand — vocabulary for Canvas
+// DrawCommand - vocabulary for Canvas
 // =============================================================================
 
 /// One draw operation queued on a `Canvas`. The vocabulary is intentionally
@@ -278,7 +278,7 @@ fn default_text_size() -> f32 {
     14.0
 }
 
-/// 2D coordinate in canvas units (caller-defined — renderer treats them as
+/// 2D coordinate in canvas units (caller-defined - renderer treats them as
 /// device pixels by default).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point {
@@ -295,7 +295,7 @@ pub struct Rect {
     pub height: f32,
 }
 
-/// Stroke specification — colour + width + optional dash pattern. `dash`
+/// Stroke specification - colour + width + optional dash pattern. `dash`
 /// entries are alternating on/off lengths.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrokeSpec {
@@ -332,7 +332,7 @@ pub enum StackedBarOrientation {
     Vertical,
 }
 
-/// Heatmap colour scale — semantic name; renderer picks the gradient.
+/// Heatmap colour scale - semantic name; renderer picks the gradient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorScale {
@@ -369,7 +369,7 @@ pub enum ScheduleMode {
 }
 
 /// One overlay annotation drawn on top of a `VideoTile`. `rect` is in
-/// renderer-defined units (normalised 0..=1 or pixels — the renderer is
+/// renderer-defined units (normalised 0..=1 or pixels - the renderer is
 /// authoritative; addons should be consistent within one tile).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VideoOverlay {
@@ -432,7 +432,7 @@ pub enum GrantDecision {
 // Validation
 // =============================================================================
 
-/// Hard sanity cap for Canvas command lists — bounds memory and renderer
+/// Hard sanity cap for Canvas command lists - bounds memory and renderer
 /// work without making the limit feel close in practice.
 const CANVAS_MAX_COMMANDS: usize = 100_000;
 const POLYGON_MIN_POINTS: usize = 3;

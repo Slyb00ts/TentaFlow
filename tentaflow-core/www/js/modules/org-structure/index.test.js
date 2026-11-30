@@ -166,7 +166,7 @@ test('the list tab shows a row per holder and per vacancy, with the manager abov
   assert.equal(document.getElementById('org-panel-list').hidden, false);
   const rows = document.querySelector('.org-list-table').rows;
   assert.deepEqual(rows.map((r) => [r.person.value, r.reportsTo]), [
-    ['Anna Nowak', '—'],
+    ['Anna Nowak', '-'],
     [t('vacancy'), 'Anna Nowak'],
   ]);
   assert.equal(document.getElementById('org-list-actions').hidden, false);
@@ -328,7 +328,7 @@ test('search finds a person regardless of diacritics and shows the path from the
   dispatch('org-tree-search', 'search', { value: 'tester' });
   const chips = [...strip().querySelectorAll('.org-path-chip')];
   assert.deepEqual(chips.map((c) => c.dataset.node), ['pos-cto', 'pos-dev-a', 'pos-qa'], 'root first, the hit last');
-  assert.match(chips[2].textContent, new RegExp(`Tester — ${t('vacancy')}`));
+  assert.match(chips[2].textContent, new RegExp(`Tester - ${t('vacancy')}`));
   assert.equal(strip().querySelector('.org-path-chip:last-of-type').getAttribute('status'), 'accent');
   const chart = document.getElementById('org-tree');
   chart._render();

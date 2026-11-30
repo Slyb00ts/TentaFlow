@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: f02-trening-live.html
-     Opis: Trening na żywo — wykres loss+eval, pasek epoki/kroków, metryki
+     Opis: Trening na żywo - wykres loss+eval, pasek epoki/kroków, metryki
            (loss, eval acc, tok/s, gauge VRAM), logi mono, sterowanie + checkpointy.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Trening na żywo</title>
+<title>TentaFlow - ML Studio · Trening na żywo</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -50,7 +50,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Trening na żywo (model Guard)</h1>
+  <h1>ML Studio - Trening na żywo (model Guard)</h1>
   <p class="lead">
     Job treningowy w tle z metrykami w czasie rzeczywistym: krzywa <strong>loss + eval</strong> z pulsującym
     punktem na czole, pasek epoki/kroków, metryki (loss, eval acc, tok/s, gauge VRAM), strumień logów (mono)
@@ -60,14 +60,14 @@
   <div class="rules">
     <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Live metryki</h3><p>loss/eval/tok-s/VRAM odświeżane co krok przez metrics collector.</p></div>
     <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-flag"/></svg>Checkpointy</h3><p>Zapisywane co N kroków; można wznowić trening z dowolnego (<code>--resume</code>).</p></div>
-    <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-pause"/></svg>Sterowanie</h3><p>Anuluj job albo wznów po przerwaniu — bez utraty postępu.</p></div>
+    <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-pause"/></svg>Sterowanie</h3><p>Anuluj job albo wznów po przerwaniu - bez utraty postępu.</p></div>
   </div>
 </div>
 
 <section class="screen">
   <div class="screen-header">
     <span class="num">F2</span>
-    <h2>Trening na żywo — Guard · epoka 2/3 · krok 4120/6840</h2>
+    <h2>Trening na żywo - Guard · epoka 2/3 · krok 4120/6840</h2>
     <div class="desc">Wykres loss+eval · metryki · gauge VRAM · logi · checkpointy.</div>
   </div>
 
@@ -140,7 +140,7 @@
         <!-- Wykonanie: node wykonawczy / rozproszenie -->
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Wykonanie <span class="text-3">— node wykonawczy z zasobów przydzielonych projektowi</span></div>
+            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Wykonanie <span class="text-3">- node wykonawczy z zasobów przydzielonych projektowi</span></div>
             <a class="btn btn-ghost btn-sm" href="przeglad-projektu.html">Zasoby projektu<svg class="icon"><use href="#i-chevron"/></svg></a>
           </div>
           <div class="flex gap-sm wrap" style="margin-bottom:12px;">
@@ -158,23 +158,23 @@
           </div>
           <div class="toggle-row" style="margin-top:6px;">
             <span class="toggle on"></span>
-            <span>Trening rozproszony na 2 nody <span class="text-3">— forward nauczyciela na node-B, krok ucznia na node-A (dane przez mesh)</span></span>
+            <span>Trening rozproszony na 2 nody <span class="text-3">- forward nauczyciela na node-B, krok ucznia na node-A (dane przez mesh)</span></span>
           </div>
           <div class="flex align-center gap-md wrap mt-md">
-            <span class="chip"><svg class="icon"><use href="#i-server"/></svg>node-B · dgx-01 (B300) — forward nauczyciela</span>
-            <span class="chip"><svg class="icon"><use href="#i-server"/></svg>node-A · warszawa-gpu (RTX 4090) — krok ucznia</span>
+            <span class="chip"><svg class="icon"><use href="#i-server"/></svg>node-B · dgx-01 (B300) - forward nauczyciela</span>
+            <span class="chip"><svg class="icon"><use href="#i-server"/></svg>node-A · warszawa-gpu (RTX 4090) - krok ucznia</span>
           </div>
         </div>
 
-        <!-- Wykonanie: alternatywny stan — brak przydzielonych zasobów (trening zablokowany) -->
+        <!-- Wykonanie: alternatywny stan - brak przydzielonych zasobów (trening zablokowany) -->
         <div class="section-card" style="border-color:rgba(245,158,11,0.35);">
           <div class="section-card-head">
-            <div class="title"><svg class="icon" style="color:var(--warning);"><use href="#i-info"/></svg>Wykonanie <span class="text-3">— stan: brak zasobów</span></div>
+            <div class="title"><svg class="icon" style="color:var(--warning);"><use href="#i-info"/></svg>Wykonanie <span class="text-3">- stan: brak zasobów</span></div>
             <span class="chip warning"><span class="dot"></span>trening zablokowany</span>
           </div>
           <div class="callout" style="display:flex;gap:12px;align-items:flex-start;padding:13px 16px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:var(--radius);">
             <svg class="icon icon-lg" style="color:var(--warning);flex-shrink:0;"><use href="#i-info"/></svg>
-            <p style="font-size:12px;color:var(--text-2);line-height:1.6;"><strong>Brak przydzielonych zasobów — trening niemożliwy.</strong> Projekt nie ma grantu GPU/CPU na żadnym node mesh, więc lista node'ów wykonawczych jest pusta, a job by nie wystartował. Poproś administratora o przydział w sekcji <a href="admin-zasoby.html" style="color:var(--accent-2);">Zasoby</a>.</p>
+            <p style="font-size:12px;color:var(--text-2);line-height:1.6;"><strong>Brak przydzielonych zasobów - trening niemożliwy.</strong> Projekt nie ma grantu GPU/CPU na żadnym node mesh, więc lista node'ów wykonawczych jest pusta, a job by nie wystartował. Poproś administratora o przydział w sekcji <a href="admin-zasoby.html" style="color:var(--accent-2);">Zasoby</a>.</p>
           </div>
         </div>
 
@@ -190,7 +190,7 @@
           <!-- Wykres loss + eval -->
           <div class="chart-wrap">
             <div class="flex justify-between align-center" style="margin-bottom:8px;">
-              <span class="text-sm fw-700">Krzywa loss / eval — na żywo</span>
+              <span class="text-sm fw-700">Krzywa loss / eval - na żywo</span>
               <span class="chip warning"><span class="dot"></span>live</span>
             </div>
             <svg viewBox="0 0 600 260" preserveAspectRatio="none">
@@ -227,7 +227,7 @@
               <div class="gauge-value">35%</div>
               <div class="g-label">VRAM · 8.4 GB</div>
             </div>
-            <div class="text-xs text-3 center" style="line-height:1.5;">QLoRA trzyma się znacznie<br>poniżej 24 GB — jest zapas<br>na większy batch.</div>
+            <div class="text-xs text-3 center" style="line-height:1.5;">QLoRA trzyma się znacznie<br>poniżej 24 GB - jest zapas<br>na większy batch.</div>
           </div>
         </div>
 

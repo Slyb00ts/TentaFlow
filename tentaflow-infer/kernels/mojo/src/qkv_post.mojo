@@ -1,7 +1,7 @@
-# ===== File: qkv_post.mojo — fused decode QKV post-processing =====
+# ===== File: qkv_post.mojo - fused decode QKV post-processing =====
 # Everything between the QKV GEMV and attention in ONE launch: optional
 # per-head q/k RMSNorm, neox RoPE on q and k, and the paged-cache append of
-# k/v — replacing five small kernels per layer on the decode path. All
+# k/v - replacing five small kernels per layer on the decode path. All
 # addressing state (position, page id) comes from device buffers, so the
 # launch is CUDA-graph-replayable.
 #

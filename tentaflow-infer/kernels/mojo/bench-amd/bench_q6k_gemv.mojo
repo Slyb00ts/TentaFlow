@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: bench_q6k_gemv.mojo
 # Opis: Pasmo GEMV Q6_K na ksztaltach z Mistrala Q4_K_M (tam czesc tensorow jest
-#       w Q6_K) — profiler pokazal 66,67 us na wywolanie, trzeba wiedziec ile to
+#       w Q6_K) - profiler pokazal 66,67 us na wywolanie, trzeba wiedziec ile to
 #       GB/s.
 # Przyklad: pixi run mojo run -I . bench-amd/bench_q6k_gemv.mojo
 # =============================================================================

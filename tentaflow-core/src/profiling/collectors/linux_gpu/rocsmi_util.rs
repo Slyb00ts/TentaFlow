@@ -1,11 +1,11 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux_gpu/rocsmi_util.rs — Continuous AMD GPU sampler that
+// File: collectors/linux_gpu/rocsmi_util.rs - Continuous AMD GPU sampler that
 // invokes `rocm-smi --showuse --showmemuse --showpower --showtemp --json` once
 // per second, parses the JSON snapshot, and tees one row per device into a
 // CSV artifact. The parser fans each row out into three TimelineEvents
 // (GpuUtilSample, GpuMemSample, PowerSample) so GUI lanes can render them
-// independently — same shape as the nvidia-smi sibling.
+// independently - same shape as the nvidia-smi sibling.
 // =============================================================================
 
 use std::collections::HashMap;

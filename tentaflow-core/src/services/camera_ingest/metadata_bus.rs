@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/metadata_bus.rs — fan-out bus for ONVIF
+// File: services/camera_ingest/metadata_bus.rs - fan-out bus for ONVIF
 // analytics-metadata frames (F2 P6.a).
 // =============================================================================
 //
@@ -9,13 +9,13 @@
 //   * Frame rate / cadence differs (motion events fire bursty, video flows
 //     at fixed FPS) so a single bounded channel would amplify backpressure
 //     across both.
-//   * Subscribers care about different streams — an addon may want
+//   * Subscribers care about different streams - an addon may want
 //     metadata-only or video-only.
 //
 // Per-subscriber capacity: 64 messages. At a typical analytics rate of
 // 1 event/s this absorbs ~1 minute of backpressure. The producer is the
 // PullPoint poll loop (one task per camera with metadata_supported = 1);
-// the consumer is an addon-side reader. `try_send` semantics — never blocks
+// the consumer is an addon-side reader. `try_send` semantics - never blocks
 // the producer.
 
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -77,7 +77,7 @@ pub struct MetadataFrame {
 #[derive(Debug, Clone)]
 pub enum MetadataMessage {
     Frame(MetadataFrame),
-    /// Backpressure signal — N frames dropped since the previous delivery.
+    /// Backpressure signal - N frames dropped since the previous delivery.
     Drop {
         count: u64,
     },
@@ -164,7 +164,7 @@ impl MetadataBus {
         }
     }
 
-    /// F2 P6.b — addon-facing unsubscribe path. The addon holds the opaque
+    /// F2 P6.b - addon-facing unsubscribe path. The addon holds the opaque
     /// `MetadataStreamId` (`meta_<uuid>`) but does not retain the camera_id.
     /// Walks every per-camera entry list looking for the stream and, on hit,
     /// returns the camera_id so the caller (the host fn) can release the
@@ -246,7 +246,7 @@ impl MetadataBus {
     }
 }
 
-/// Process-wide singleton — same pattern as `StreamingBus`. The bus is
+/// Process-wide singleton - same pattern as `StreamingBus`. The bus is
 /// instantiated on first use and lives for the process lifetime; nothing
 /// owns it directly.
 pub fn metadata_bus() -> &'static MetadataBus {
@@ -288,7 +288,7 @@ mod tests {
     #[tokio::test]
     async fn publish_to_unknown_camera_is_noop() {
         let bus = MetadataBus::new();
-        // No subscriber on this camera — publish must not panic, no entries
+        // No subscriber on this camera - publish must not panic, no entries
         // are created.
         bus.publish(mk_frame("ghost", 1));
         assert!(bus.list_subscribers("ghost").is_empty());

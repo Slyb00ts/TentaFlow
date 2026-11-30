@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: build.rs
-// Opis: Build script — kompiluje addony do WASM (wasm32-wasip1) i pakuje je
+// Opis: Build script - kompiluje addony do WASM (wasm32-wasip1) i pakuje je
 //       jako dane osadzone w binarce (include_bytes!/include_str!).
 //       Aktywny tylko gdy feature addon-runtime jest wlaczony.
 // =============================================================================
@@ -29,7 +29,7 @@ fn main() {
         );
         // Visible to the crate itself, so the two tests that assert
         // `BUNDLED_ADDONS` is populated can mark themselves ignored here
-        // instead of failing. They stay armed in every real build — an empty
+        // instead of failing. They stay armed in every real build - an empty
         // `BUNDLED_ADDONS` in a shipped binary is exactly what they exist to
         // catch, and weakening the assertions would disarm that.
         println!("cargo:rustc-cfg=fast_build");
@@ -65,12 +65,12 @@ fn main() {
     // (zeby wynikowe pliki trafily do embed).
     generate_asset_manifest(&out_dir_env);
 
-    // Generuj wwwroot_embed.rs — pliki statyczne wbudowane w binarie
+    // Generuj wwwroot_embed.rs - pliki statyczne wbudowane w binarie
     // (po wygenerowaniu services-manifest.js, zeby trafil do embed).
     generate_wwwroot_embed(&out_dir_env);
 
     // Pakuj kontekst dockerow (tentaflow-containers + shared Rust crates)
-    // jako tar.gz wbudowany w binarce — deploy module rozpakowuje to do tmpdir
+    // jako tar.gz wbudowany w binarce - deploy module rozpakowuje to do tmpdir
     // i robi `docker build` bez wymagania zewnetrznych zrodel.
     if fast_build {
         std::fs::write(out_dir_env.join("container_bundle.tar.gz"), b"").unwrap();
@@ -111,8 +111,8 @@ fn main() {
             // The manifest `runtime` field is the source of truth for which
             // toolchain builds the addon (must match language_adapter.rs):
             // "dotnet" → dotnet publish, everything else (wasmtime/wasmi, or
-            // unset) → cargo. Gating on the manifest — not on which project
-            // file happens to exist — keeps the build path aligned with the
+            // unset) → cargo. Gating on the manifest - not on which project
+            // file happens to exist - keeps the build path aligned with the
             // adapter the host will select at load time.
             let runtime = read_manifest_runtime(&manifest_path);
             let is_dotnet = runtime.as_deref() == Some("dotnet");
@@ -124,7 +124,7 @@ fn main() {
             let is_rust = !is_dotnet && addon_dir.join("Cargo.toml").exists();
             if is_dotnet && csproj.is_none() {
                 println!(
-                    "cargo:warning=Addon '{}' — manifest runtime=\"dotnet\" ale brak pliku .csproj, pomijam",
+                    "cargo:warning=Addon '{}' - manifest runtime=\"dotnet\" ale brak pliku .csproj, pomijam",
                     addon_dir.file_name().unwrap().to_string_lossy()
                 );
                 continue;
@@ -175,19 +175,19 @@ fn main() {
             }
 
             println!(
-                "cargo:warning=Addon '{}' — rozpoczynam budowanie WASM",
+                "cargo:warning=Addon '{}' - rozpoczynam budowanie WASM",
                 addon_name
             );
 
             if is_dotnet {
-                // Addon .NET (NativeAOT-LLVM) — dotnet publish do wasm32-wasip1.
+                // Addon .NET (NativeAOT-LLVM) - dotnet publish do wasm32-wasip1.
                 let wasm_path = match build_dotnet_addon(&addon_dir, &addon_name) {
                     Some(p) => p,
                     None => continue,
                 };
                 if let Err(bad_imports) = validate_wasm_imports(&wasm_path) {
                     panic!(
-                        "\n\nAddon '{}' — WASM import namespace error!\n\
+                        "\n\nAddon '{}' - WASM import namespace error!\n\
                          The following imports use the \"env\" module instead of \"tentaflow\":\n\
                          {}\n",
                         addon_name, bad_imports
@@ -221,7 +221,7 @@ fn main() {
 
             if !has_wasm_target {
                 println!(
-                    "cargo:warning=Addon '{}' — pomijam: brak wasm32-wasip1 target \
+                    "cargo:warning=Addon '{}' - pomijam: brak wasm32-wasip1 target \
                      (zainstaluj: rustup target add wasm32-wasip1)",
                     addon_name
                 );
@@ -229,7 +229,7 @@ fn main() {
             }
 
             // Kompiluj addon do WASM
-            // WAZNE: usun RUSTFLAGS/CARGO_ENCODED_RUSTFLAGS z parent process —
+            // WAZNE: usun RUSTFLAGS/CARGO_ENCODED_RUSTFLAGS z parent process -
             // build-rust.sh ustawia flagi iOS (-mios-version-min, libclang_rt.ios.a)
             // ktore powoduja blad linkera WASM (rust-lld nie obsluguje flag iOS)
             // Osobny target omija blokade nadrzednego Cargo i wspoldzieli zaleznosci addonow.
@@ -255,27 +255,27 @@ fn main() {
             match status {
                 Ok(s) if s.success() => {
                     println!(
-                        "cargo:warning=Addon '{}' — kompilacja WASM zakonczona pomyslnie",
+                        "cargo:warning=Addon '{}' - kompilacja WASM zakonczona pomyslnie",
                         addon_name
                     );
                 }
                 Ok(s) => {
                     println!(
-                        "cargo:warning=Addon '{}' — blad kompilacji WASM (kod: {}), pomijam",
+                        "cargo:warning=Addon '{}' - blad kompilacji WASM (kod: {}), pomijam",
                         addon_name, s
                     );
                     continue;
                 }
                 Err(e) => {
                     println!(
-                        "cargo:warning=Addon '{}' — nie udalo sie uruchomic cargo: {}, pomijam",
+                        "cargo:warning=Addon '{}' - nie udalo sie uruchomic cargo: {}, pomijam",
                         addon_name, e
                     );
                     continue;
                 }
             }
 
-            // Znajdz skompilowany .wasm — nazwa crate z Cargo.toml (zamien '-' na '_')
+            // Znajdz skompilowany .wasm - nazwa crate z Cargo.toml (zamien '-' na '_')
             let wasm_crate_name = read_crate_name(&addon_dir)
                 .unwrap_or_else(|| format!("tentaflow_addon_{}", addon_name));
             let wasm_filename = format!("{}.wasm", wasm_crate_name);
@@ -285,20 +285,20 @@ fn main() {
 
             if !wasm_path.exists() {
                 println!(
-                    "cargo:warning=Addon '{}' — brak pliku .wasm: {}, pomijam",
+                    "cargo:warning=Addon '{}' - brak pliku .wasm: {}, pomijam",
                     addon_name,
                     wasm_path.display()
                 );
                 continue;
             }
 
-            // Validate WASM imports — all host functions MUST use the
+            // Validate WASM imports - all host functions MUST use the
             // "tentaflow" namespace (not "env"). Bare `extern "C"` without
             // `#[link(wasm_import_module = "tentaflow")]` defaults to "env"
             // and silently breaks at runtime. Fail the build early.
             if let Err(bad_imports) = validate_wasm_imports(&wasm_path) {
                 panic!(
-                    "\n\nAddon '{}' — WASM import namespace error!\n\
+                    "\n\nAddon '{}' - WASM import namespace error!\n\
                      The following imports use the \"env\" module instead of \"tentaflow\":\n\
                      {}\n\n\
                      Fix: add #[link(wasm_import_module = \"tentaflow\")] to the extern \"C\" block \
@@ -364,7 +364,7 @@ fn main() {
 }
 
 // =============================================================================
-// GPU crop-preprocess CUDA kernel — nvcc compile + link flags
+// GPU crop-preprocess CUDA kernel - nvcc compile + link flags
 // =============================================================================
 
 /// Compiles the fused-preprocess CUDA kernels (`cuda/crop_resize_normalize.cu`,
@@ -502,7 +502,7 @@ fn check_wasm_target() -> bool {
         }
         Err(_) => {
             println!(
-                "cargo:warning=Nie udalo sie uruchomic rustup — pomijam sprawdzanie WASM target"
+                "cargo:warning=Nie udalo sie uruchomic rustup - pomijam sprawdzanie WASM target"
             );
             false
         }
@@ -517,7 +517,7 @@ fn shared_wasm_target(directory: &str) -> PathBuf {
 }
 
 // =============================================================================
-// Addony .NET — dotnet publish (NativeAOT-LLVM) do wasm32-wasip1
+// Addony .NET - dotnet publish (NativeAOT-LLVM) do wasm32-wasip1
 // =============================================================================
 
 /// Odczytuje `runtime = "..."` z sekcji `[addon]` manifestu. Zwraca None gdy
@@ -578,7 +578,7 @@ fn list_cs_sources(addon_dir: &Path) -> Vec<PathBuf> {
 
 /// Zwraca sciezke do WASI SDK: env WASI_SDK_PATH albo przypieta wersja
 /// (`WASI_SDK_VERSION` z scripts/versions.env) w cache natywnym TentaFlow.
-/// Wersja musi byc dokladnie ta, dla ktorej zbudowano NativeAOT-LLVM — nowszy
+/// Wersja musi byc dokladnie ta, dla ktorej zbudowano NativeAOT-LLVM - nowszy
 /// wasm-ld odrzuca jego flagi, wiec "najnowszy wasi-sdk-* w cache" to za malo.
 fn resolve_wasi_sdk() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("WASI_SDK_PATH") {
@@ -618,7 +618,7 @@ fn resolve_wasi_sdk() -> Option<PathBuf> {
         })
 }
 
-/// Value of KEY in scripts/versions.env — the one place toolchain pins live.
+/// Value of KEY in scripts/versions.env - the one place toolchain pins live.
 fn pinned_version(key: &str) -> Option<String> {
     let path = Path::new("../scripts/versions.env");
     println!("cargo:rerun-if-changed={}", path.display());
@@ -633,7 +633,7 @@ fn pinned_version(key: &str) -> Option<String> {
 
 /// Buduje addon .NET przez `dotnet publish -r wasi-wasm` (NativeAOT-LLVM,
 /// bare module wasip1 przez IlcLlvmTarget + LinkerFlavor z Directory.Build.rsp
-/// addonu). Zwraca sciezke do wynikowego .wasm albo None (skip z warningiem) —
+/// addonu). Zwraca sciezke do wynikowego .wasm albo None (skip z warningiem) -
 /// jak Rustowa sciezka przy braku targetu wasm32-wasip1.
 fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
     let dotnet_ok = Command::new("dotnet")
@@ -643,7 +643,7 @@ fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
         .unwrap_or(false);
     if !dotnet_ok {
         println!(
-            "cargo:warning=Addon '{}' — pomijam: brak dotnet SDK w PATH \
+            "cargo:warning=Addon '{}' - pomijam: brak dotnet SDK w PATH \
              (zainstaluj .NET 10 SDK aby budowac addony C#)",
             addon_name
         );
@@ -652,7 +652,7 @@ fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
 
     let Some(wasi_sdk) = resolve_wasi_sdk() else {
         println!(
-            "cargo:warning=Addon '{}' — pomijam: brak WASI SDK \
+            "cargo:warning=Addon '{}' - pomijam: brak WASI SDK \
              (instaluje go scripts/setup.sh / scripts\\setup.ps1 do cache \
              native-libs; albo ustaw WASI_SDK_PATH)",
             addon_name
@@ -672,21 +672,21 @@ fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
         Ok(s) if s.success() => {}
         Ok(s) => {
             println!(
-                "cargo:warning=Addon '{}' — blad dotnet publish (kod: {}), pomijam",
+                "cargo:warning=Addon '{}' - blad dotnet publish (kod: {}), pomijam",
                 addon_name, s
             );
             return None;
         }
         Err(e) => {
             println!(
-                "cargo:warning=Addon '{}' — nie udalo sie uruchomic dotnet: {}, pomijam",
+                "cargo:warning=Addon '{}' - nie udalo sie uruchomic dotnet: {}, pomijam",
                 addon_name, e
             );
             return None;
         }
     }
 
-    // Wynik: bin/Release/net*/wasi-wasm/publish/<Assembly>.wasm — bierzemy
+    // Wynik: bin/Release/net*/wasi-wasm/publish/<Assembly>.wasm - bierzemy
     // jedyny plik .wasm z katalogu publish.
     let release_dir = addon_dir.join("bin/Release");
     let mut wasm_files: Vec<PathBuf> = Vec::new();
@@ -706,21 +706,21 @@ fn build_dotnet_addon(addon_dir: &Path, addon_name: &str) -> Option<PathBuf> {
     match wasm_files.len() {
         1 => {
             println!(
-                "cargo:warning=Addon '{}' — kompilacja WASM (.NET) zakonczona pomyslnie",
+                "cargo:warning=Addon '{}' - kompilacja WASM (.NET) zakonczona pomyslnie",
                 addon_name
             );
             wasm_files.pop()
         }
         0 => {
             println!(
-                "cargo:warning=Addon '{}' — dotnet publish nie wytworzyl pliku .wasm, pomijam",
+                "cargo:warning=Addon '{}' - dotnet publish nie wytworzyl pliku .wasm, pomijam",
                 addon_name
             );
             None
         }
         n => {
             println!(
-                "cargo:warning=Addon '{}' — znaleziono {} plikow .wasm w publish, pomijam",
+                "cargo:warning=Addon '{}' - znaleziono {} plikow .wasm w publish, pomijam",
                 addon_name, n
             );
             None
@@ -748,7 +748,7 @@ fn copy_dir_flat(src: &Path, dest: &Path) {
 fn read_crate_name(addon_dir: &Path) -> Option<String> {
     let cargo_toml = std::fs::read_to_string(addon_dir.join("Cargo.toml")).ok()?;
 
-    // Prosty parser — szukamy name = "..." w sekcji [package] lub [lib]
+    // Prosty parser - szukamy name = "..." w sekcji [package] lub [lib]
     // Preferuj [lib] name jesli istnieje, bo to nazwa wynikowego .wasm
     let mut in_lib = false;
     let mut lib_name = None;
@@ -795,8 +795,8 @@ fn generate_bundled_rs(out_dir: &Path, addons: &[BundledAddonInfo]) {
         "// =============================================================================\n",
     );
     code.push_str("// Plik: bundled_addons.rs (auto-generated by build.rs)\n");
-    code.push_str("// Opis: Osadzone addony WASM — skompilowane z binarka.\n");
-    code.push_str("//       NIE EDYTUJ RECZNIE — generowane automatycznie.\n");
+    code.push_str("// Opis: Osadzone addony WASM - skompilowane z binarka.\n");
+    code.push_str("//       NIE EDYTUJ RECZNIE - generowane automatycznie.\n");
     code.push_str(
         "// =============================================================================\n\n",
     );
@@ -937,7 +937,7 @@ fn escape_path(path: &Path) -> String {
 }
 
 // =============================================================================
-// Generowanie wwwroot_embed.rs — pliki statyczne dashboardu
+// Generowanie wwwroot_embed.rs - pliki statyczne dashboardu
 // =============================================================================
 
 /// Skanuje www/ rekurencyjnie i generuje wwwroot_embed.rs z include_bytes!
@@ -947,7 +947,7 @@ fn generate_wwwroot_embed(out_dir: &Path) {
     use sha2::{Digest, Sha256};
     let wwwroot = Path::new("www");
     if !wwwroot.exists() {
-        // Brak www — generuj pusta funkcje lookup
+        // Brak www - generuj pusta funkcje lookup
         let code =
             "fn wwwroot_lookup(_path: &str) -> Option<(&'static str, &'static [u8], &'static str)> { None }\n";
         std::fs::write(out_dir.join("wwwroot_embed.rs"), code).unwrap();
@@ -957,7 +957,7 @@ fn generate_wwwroot_embed(out_dir: &Path) {
     let mut files: Vec<(String, PathBuf)> = Vec::new();
     collect_wwwroot_files(wwwroot, wwwroot, &mut files);
 
-    // Rejestruj rerun-if-changed na kazdym pliku — cargo ZAWSZE rekompiluje
+    // Rejestruj rerun-if-changed na kazdym pliku - cargo ZAWSZE rekompiluje
     // gdy jakikolwiek plik www sie zmieni
     println!("cargo:rerun-if-changed=www");
     for (_, abs_path) in &files {
@@ -965,7 +965,7 @@ fn generate_wwwroot_embed(out_dir: &Path) {
     }
 
     let mut code = String::new();
-    code.push_str("// Auto-generated by build.rs — NIE EDYTUJ RECZNIE\n\n");
+    code.push_str("// Auto-generated by build.rs - NIE EDYTUJ RECZNIE\n\n");
 
     // Generuj stale z include_bytes! dla kazdego pliku
     for (i, (rel_path, abs_path)) in files.iter().enumerate() {
@@ -979,7 +979,7 @@ fn generate_wwwroot_embed(out_dir: &Path) {
 
     code.push_str("\n");
 
-    // Generuj funkcje lookup — trzeci element to ETag (per-plik SHA-256, 16 hex).
+    // Generuj funkcje lookup - trzeci element to ETag (per-plik SHA-256, 16 hex).
     // Serwer uzywa go do warunkowych GET (If-None-Match -> 304), wiec caching w
     // przegladarce dziala ZAWSZE, niezaleznie od service workera/certa.
     code.push_str(
@@ -1011,7 +1011,7 @@ fn generate_wwwroot_embed(out_dir: &Path) {
     std::fs::write(out_dir.join("wwwroot_embed.rs"), code).unwrap();
 }
 
-/// Zapisuje plik tylko gdy tresc sie zmienila — bez tego przepisywanie
+/// Zapisuje plik tylko gdy tresc sie zmienila - bez tego przepisywanie
 /// identycznej tresci bije mtime i wpada w petle rebuildu (rerun-if-changed=www).
 fn write_if_changed(path: &Path, content: impl AsRef<[u8]>) {
     let content = content.as_ref();
@@ -1163,19 +1163,19 @@ fn generate_process_calendar_data(out_dir: &Path) {
 
 /// Skanuje www/ i liczy zbiorczy SHA-256 calego frontu (ASSET_BUILD_HASH).
 /// Generuje trzy artefakty z tego samego hasha:
-///   - www/js/generated/asset-manifest.js — lista wszystkich zasobow +
+///   - www/js/generated/asset-manifest.js - lista wszystkich zasobow +
 ///     ASSET_BUILD_HASH (browser: precache w service workerze + porownanie
 ///     w handshake WS),
-///   - www/js/generated/sw-version.js — importScripts w service workerze; zmiana
+///   - www/js/generated/sw-version.js - importScripts w service workerze; zmiana
 ///     hasha zmienia bajty importu => browser wykrywa update SW i przecacheowuje,
-///   - $OUT_DIR/asset_build_hash.rs — staly Rust wysylany w MetaSchemaVersionAck.
+///   - $OUT_DIR/asset_build_hash.rs - staly Rust wysylany w MetaSchemaVersionAck.
 /// Dzieki temu KAZDA zmiana frontu (JS/CSS/wasm glue/panel addona) wywoluje
 /// odswiezenie cache i wykrycie nieaktualnego frontu przy (re)connect WS.
 fn generate_asset_manifest(out_dir: &Path) {
     use sha2::{Digest, Sha256};
 
     let wwwroot = Path::new("www");
-    // Pliki generowane w tym kroku wykluczamy z hasha (self-reference) —
+    // Pliki generowane w tym kroku wykluczamy z hasha (self-reference) -
     // inaczej ich wlasna tresc zmienialaby hash w nieskonczonosc.
     const SELF: &[&str] = &[
         "js/generated/asset-manifest.js",
@@ -1186,7 +1186,7 @@ fn generate_asset_manifest(out_dir: &Path) {
     if wwwroot.exists() {
         collect_wwwroot_files(wwwroot, wwwroot, &mut files);
     }
-    // Deterministyczna kolejnosc — hash niezalezny od kolejnosci read_dir.
+    // Deterministyczna kolejnosc - hash niezalezny od kolejnosci read_dir.
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut agg = Sha256::new();
@@ -1212,7 +1212,7 @@ fn generate_asset_manifest(out_dir: &Path) {
     let hash = &full[..16];
 
     let mut js = String::new();
-    js.push_str("// Auto-generated by build.rs — NIE EDYTUJ RECZNIE\n");
+    js.push_str("// Auto-generated by build.rs - NIE EDYTUJ RECZNIE\n");
     js.push_str(&format!("export const ASSET_BUILD_HASH = \"{}\";\n", hash));
     js.push_str("export const ASSET_MANIFEST = [\n");
     for p in &list {
@@ -1221,10 +1221,10 @@ fn generate_asset_manifest(out_dir: &Path) {
     js.push_str("];\n");
     write_if_changed(&wwwroot.join("js/generated/asset-manifest.js"), &js);
 
-    // Classic worker importScripts — service worker nie moze importowac ESM,
+    // Classic worker importScripts - service worker nie moze importowac ESM,
     // wiec hash i pelna lista sa tu jako globalne (self.__ASSET_*).
     let mut sw = String::new();
-    sw.push_str("// Auto-generated by build.rs — NIE EDYTUJ RECZNIE\n");
+    sw.push_str("// Auto-generated by build.rs - NIE EDYTUJ RECZNIE\n");
     sw.push_str(&format!("self.__ASSET_BUILD_HASH = {:?};\n", hash));
     sw.push_str("self.__ASSET_MANIFEST = [\n");
     for p in &list {
@@ -1312,7 +1312,7 @@ fn is_slim_edition() -> bool {
 ///
 /// Taki wpis nie ma wag ani backendu GPU: install sciaga wylacznie binarke
 /// dostawcy, a mostek (`tentaflow-coding-agent-bridge`) dostarcza sama aplikacja
-/// obok `tentaflow` — wiec nie jest tym, co slim wycina.
+/// obok `tentaflow` - wiec nie jest tym, co slim wycina.
 /// Predykat jest waski celowo: kazda inna kategoria i kazdy inny runtime
 /// podlegaja zwyklym reguom slim.
 fn is_managed_cli_agent(manifest: &services_manifest_build::ServiceManifest) -> bool {
@@ -1399,13 +1399,13 @@ fn pack_container_contexts(out_dir: &Path) {
 }
 
 // =============================================================================
-// Generator manifestu serwisow — skanuje tentaflow-containers/*/_services/*.toml,
+// Generator manifestu serwisow - skanuje tentaflow-containers/*/_services/*.toml,
 // waliduje semantycznie 4 reguly ze SCHEMA.md i emituje:
 //   - $OUT_DIR/services_generated.rs       (Rust const z embedded JSON)
 //   - www/js/generated/services-manifest.js  (ESM module dla GUI)
 //
 // UWAGA: typy serde sa duplikatem z src/services/manifest/types.rs.
-// To wymuszone — build.rs i lib to osobne crates i nie moga dzielic kodu
+// To wymuszone - build.rs i lib to osobne crates i nie moga dzielic kodu
 // bez wydzielania osobnego mini-crate.
 // =============================================================================
 
@@ -1431,7 +1431,7 @@ mod services_manifest_build {
         /// embedded/external runtimes.
         #[serde(default)]
         pub native_source_hash: String,
-        /// Mirror of runtime `ServiceManifest.required_assets` — runtime model
+        /// Mirror of runtime `ServiceManifest.required_assets` - runtime model
         /// files the bundle excludes (`*.onnx` & friends). Must be carried
         /// through, otherwise deploy never learns what to fetch.
         #[serde(default, rename = "required_asset")]
@@ -1451,7 +1451,7 @@ mod services_manifest_build {
         pub env_var: Option<String>,
     }
 
-    /// Mirror runtime `EngineParameter`. Build-time type — synchronizowany
+    /// Mirror runtime `EngineParameter`. Build-time type - synchronizowany
     /// ręcznie z `services/manifest/types.rs`.
     #[derive(Debug, Clone, Serialize, Deserialize)]
     pub struct EngineParameter {
@@ -1560,21 +1560,21 @@ mod services_manifest_build {
         pub requires_model: Option<bool>,
         #[serde(default)]
         pub gpu_supported: Option<bool>,
-        /// Mirror of runtime `Engine.reverse_requests` — sidecars allowed to
+        /// Mirror of runtime `Engine.reverse_requests` - sidecars allowed to
         /// open streams back to Core (meeting bot).
         #[serde(default)]
         pub reverse_requests: bool,
         /// Tri-state DGX Spark gate. Mirror of runtime `Engine.dgx_spark`.
         #[serde(default)]
         pub dgx_spark: Option<bool>,
-        /// Mirror of runtime `Engine.cluster_capable` — carried through so the
+        /// Mirror of runtime `Engine.cluster_capable` - carried through so the
         /// GUI deploy wizard can offer the engine for cluster targets.
         #[serde(default)]
         pub cluster_capable: Option<bool>,
         /// Mirror of runtime `Engine.cluster_launch` ("ray" default / "vllm-mp").
         #[serde(default)]
         pub cluster_launch: Option<String>,
-        /// Mirror of runtime `Engine.preset_only` — katalog chowa karte takiego
+        /// Mirror of runtime `Engine.preset_only` - katalog chowa karte takiego
         /// silnika i pokazuje wylacznie jego kafelki modeli.
         #[serde(default)]
         pub preset_only: Option<bool>,
@@ -1604,7 +1604,7 @@ mod services_manifest_build {
         /// hides the reasoning field for every local model.
         #[serde(default)]
         pub reasoning_levels: Option<Vec<String>>,
-        /// Mirror runtime `Engine.backend` — `"vllm"` for every vLLM-served
+        /// Mirror runtime `Engine.backend` - `"vllm"` for every vLLM-served
         /// engine. Must be carried through to the generated manifest so the GUI
         /// (deploy wizard + service editor) can gate the VRAM calculator on it.
         #[serde(default)]
@@ -1691,7 +1691,7 @@ mod services_manifest_build {
         /// the field is missing.
         #[serde(default)]
         pub transport: Option<DockerTransport>,
-        /// Build-args wspolne dla kazdej arch GPU + macierz per arch-tag —
+        /// Build-args wspolne dla kazdej arch GPU + macierz per arch-tag -
         /// mirror runtime `DockerDeploy`. Musza tu byc, inaczej build.rs gubi
         /// te pola przy parsowaniu TOML → JSON (serde ignoruje nieznane).
         #[serde(default)]
@@ -1794,7 +1794,7 @@ mod services_manifest_build {
         #[serde(default)]
         pub voice: Option<String>,
         /// Per-preset overrides for the three capability axes. Same
-        /// semantics as on `Engine` — `None` falls through to engine
+        /// semantics as on `Engine` - `None` falls through to engine
         /// then category defaults; explicit empty list is rejected.
         #[serde(default)]
         pub service_surfaces: Option<Vec<String>>,
@@ -1816,7 +1816,7 @@ mod services_manifest_build {
         pub speculator_method: Option<String>,
         #[serde(default)]
         pub speculator_num_tokens: Option<u32>,
-        /// Mirror `ModelPreset::sampling` — bez tego pola serde po cichu gubi
+        /// Mirror `ModelPreset::sampling` - bez tego pola serde po cichu gubi
         /// blok `[model_preset.sampling]`, a runtime czyta manifesty wlasnie
         /// z JSON-a generowanego tutaj.
         #[serde(default)]
@@ -1825,7 +1825,7 @@ mod services_manifest_build {
         /// Mirror `ModelPreset::checkpoint_file` z `services/manifest/types.rs`.
         #[serde(default)]
         pub checkpoint_file: Option<String>,
-        /// Warianty kwantyzacji tego samego modelu — kazdy to inne repo HF pod
+        /// Warianty kwantyzacji tego samego modelu - kazdy to inne repo HF pod
         /// wybrana kwantyzacje. `repo`/`quantization` na preset = wariant „standard".
         /// Wizard pokazuje je jako wybor przy kalkulatorze i podmienia repo.
         #[serde(default, rename = "quant_variant")]
@@ -1875,7 +1875,7 @@ mod services_manifest_build {
             .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
     }
 
-    /// Walidacja semantyczna identyczna z runtime — 4 reguly ze SCHEMA.md.
+    /// Walidacja semantyczna identyczna z runtime - 4 reguly ze SCHEMA.md.
     pub fn validate(
         manifest: &ServiceManifest,
         containers_root: &std::path::Path,
@@ -1896,7 +1896,7 @@ mod services_manifest_build {
         let d = &manifest.deploy;
         if d.docker.is_none() && d.native.is_none() && d.external.is_none() {
             errors.push(format!(
-                "engine '{}': brak sekcji deploymentu — wymagana przynajmniej jedna z \
+                "engine '{}': brak sekcji deploymentu - wymagana przynajmniej jedna z \
                  [deploy.docker], [deploy.native], [deploy.external]",
                 eid
             ));
@@ -1906,7 +1906,7 @@ mod services_manifest_build {
         if let Some(n) = &d.native {
             match n.runtime {
                 NativeRuntime::Embedded => {
-                    // `feature_flag` jest opcjonalny — silniki ktorych
+                    // `feature_flag` jest opcjonalny - silniki ktorych
                     // backend (np. tract-onnx dla vision) jest zawsze
                     // wkompilowany na wszystkich platformach nie maja
                     // odpowiadajacej Cargo feature.
@@ -1981,7 +1981,7 @@ mod services_manifest_build {
             // pomijal klucz.
             if docker.transport.is_none() {
                 errors.push(format!(
-                    "engine '{}': [deploy.docker] is missing required `transport` field — \
+                    "engine '{}': [deploy.docker] is missing required `transport` field - \
                      set it to \"sidecar-quic\" (TentaFlow QUIC sidecar in front of the \
                      engine HTTP API) or \"direct-http\" (TentaFlow speaks HTTP directly \
                      to the host-mapped port).",
@@ -2101,7 +2101,7 @@ mod services_manifest_build {
     /// centralnym katalogu (bez separatorow), `mount_path` sciezka absolutna
     /// w kontenerze, `repo_path` (opcjonalny) sciezka wzgledna w repo bez
     /// `..`, URL http(s), sha256 jako 64 znaki lowercase hex. Bledna
-    /// deklaracja zatrzymuje build — w deployu objawilaby sie dopiero jako
+    /// deklaracja zatrzymuje build - w deployu objawilaby sie dopiero jako
     /// silnik startujacy bez modelu.
     fn validate_required_assets(manifest: &ServiceManifest, errors: &mut Vec<String>) {
         let eid = &manifest.engine.id;
@@ -2371,7 +2371,7 @@ mod services_manifest_build {
         };
         if list.is_empty() {
             errors.push(format!(
-                "engine '{}': {} jest pusta lista — uzyj braku pola, \
+                "engine '{}': {} jest pusta lista - uzyj braku pola, \
                  zeby fallback do category default",
                 engine_id, field
             ));
@@ -2608,7 +2608,7 @@ fn generate_services_manifest(out_dir: &Path) {
 
     if !containers_dir.is_dir() {
         println!(
-            "cargo:warning=generate_services_manifest: brak {} — generuje pusty rejestr",
+            "cargo:warning=generate_services_manifest: brak {} - generuje pusty rejestr",
             containers_dir.display()
         );
         write_generated(out_dir, "[]");
@@ -2644,7 +2644,7 @@ fn generate_services_manifest(out_dir: &Path) {
         }
         // Rerun-if-changed dla katalogu (lapie dodanie/usuniecie pliku) ORAZ
         // dla kazdego pliku .toml osobno. Na APFS mtime katalogu NIE zmienia
-        // sie przy edycji zawartosci pliku, wiec sam katalog nie wystarcza —
+        // sie przy edycji zawartosci pliku, wiec sam katalog nie wystarcza -
         // bez per-plik watch edycja manifestu nie przebudowuje binarki i
         // zostaje stary baked manifest (np. brak featured preset).
         println!("cargo:rerun-if-changed={}", services_dir.display());
@@ -2662,7 +2662,7 @@ fn generate_services_manifest(out_dir: &Path) {
         }
     }
 
-    // Stabilna kolejnosc — sortujemy alfabetycznie sciezki.
+    // Stabilna kolejnosc - sortujemy alfabetycznie sciezki.
     manifest_files.sort();
 
     let mut loaded: Vec<ServiceManifest> = Vec::new();
@@ -2679,7 +2679,7 @@ fn generate_services_manifest(out_dir: &Path) {
             Err(e) => panic!("Bledny TOML w manifescie '{}':\n  {}", file.display(), e),
         };
 
-        // Walidacja semantyczna — 4 reguly.
+        // Walidacja semantyczna - 4 reguly.
         if let Err(errs) = validate(&manifest, &containers_dir) {
             let joined = errs
                 .iter()
@@ -2700,7 +2700,7 @@ fn generate_services_manifest(out_dir: &Path) {
             if let Some(ctx) = docker.context_path.as_deref() {
                 let ctx_path = containers_dir.join(ctx);
                 // docker_source_hash MUSI obejmować WSZYSTKIE źródła, które obraz
-                // dockera materializuje — context_path (Dockerfile, entrypoint.sh)
+                // dockera materializuje - context_path (Dockerfile, entrypoint.sh)
                 // ORAZ python-bundle (server.py + helpery), bo Dockerfile COPY'uje
                 // go z `deploy.native.bundle_path`. Bez bundla zmiana server.py
                 // była niewykrywalna → dashboard nie pokazywał "Aktualizuj".
@@ -2774,7 +2774,7 @@ fn generate_services_manifest(out_dir: &Path) {
 
     // Edycja slim: bez zadnego lokalnego silnika inferencji nie ma czym uruchomic
     // kontenera z modelem, wiec katalog pokazuje tylko to, co na takim wezle
-    // realnie dziala — uslugi uzytkowe (`resource_kind = "infra"`: searxng,
+    // realnie dziala - uslugi uzytkowe (`resource_kind = "infra"`: searxng,
     // browser-renderer, milvus, iroh-relay, test-runner) oraz dostawcow, ktorzy
     // zyja wylacznie po zdalnym API (`[deploy.external]` jako jedyna sekcja).
     // Filtrujemy TU, w jednym generatorze, bo z niego powstaja OBIE sciezki:
@@ -2783,7 +2783,7 @@ fn generate_services_manifest(out_dir: &Path) {
     //
     // JEDYNY wyjatek: silniki kategorii `agents` z `runtime = "managed-cli"`.
     // Slim znaczy "bez LOKALNEGO silnika INFERENCJI", a aplikacja CLI agenta
-    // (Claude Code, Codex, Grok Build, Muse Code) nie jest silnikiem modelu —
+    // (Claude Code, Codex, Grok Build, Muse Code) nie jest silnikiem modelu -
     // nie ma wag, nie wymaga GPU i sciaga wylacznie binarke dostawcy. Bez tego
     // wyjatku slim nie mialby ani jednego wpisu kategorii `agents`, wiec
     // zarzadzanie kontami agentow nie mialoby czego pokazac.
@@ -2800,7 +2800,7 @@ fn generate_services_manifest(out_dir: &Path) {
                 || is_managed_cli_agent(m)
         });
         // Silnik dostepny i zdalnie, i lokalnie (ollama) zostaje w katalogu, ale
-        // wylacznie jako endpoint — lokalny deploy sciaga model, czyli dokladnie
+        // wylacznie jako endpoint - lokalny deploy sciaga model, czyli dokladnie
         // to, czego slim nie robi. Wpis managed-cli zachowuje swoje `[deploy.native]`:
         // to wlasnie ta sekcja jest runtime'em, ktory slim ma zainstalowac.
         let mut trimmed = 0usize;
@@ -2818,7 +2818,7 @@ fn generate_services_manifest(out_dir: &Path) {
         assert_eq!(
             managed_cli_after, managed_cli_before,
             "Edycja slim: wpis agents/managed-cli nie przezyl filtra katalogu \
-             ({managed_cli_before} przed, {managed_cli_after} po) — aplikacja CLI \
+             ({managed_cli_before} przed, {managed_cli_after} po) - aplikacja CLI \
              agenta nie jest lokalnym silnikiem inferencji i slim ma ja pokazywac"
         );
         println!(
@@ -2838,7 +2838,7 @@ fn generate_services_manifest(out_dir: &Path) {
 
     write_generated(out_dir, &json_compact);
 
-    // GUI module — zapisujemy do www, ale podajemy sciezke wzgledem build.rs CWD.
+    // GUI module - zapisujemy do www, ale podajemy sciezke wzgledem build.rs CWD.
     let js_path = Path::new("www/js/generated/services-manifest.js");
     if let Some(parent) = js_path.parent() {
         std::fs::create_dir_all(parent).ok();
@@ -2853,10 +2853,10 @@ fn generate_services_manifest(out_dir: &Path) {
 }
 
 fn write_generated(out_dir: &Path, json: &str) {
-    // Raw string z separatorem ###" ... "### — JSON nie zawiera tej sekwencji,
+    // Raw string z separatorem ###" ... "### - JSON nie zawiera tej sekwencji,
     // wiec brak konfliktow nawet z escapowanymi cudzyslowami w stringach.
     let code = format!(
-        "// Auto-generated by build.rs — NIE EDYTUJ RECZNIE.\n\
+        "// Auto-generated by build.rs - NIE EDYTUJ RECZNIE.\n\
          // Zawiera zserializowany JSON wszystkich manifestow z _services/.\n\
          pub const GENERATED_MANIFEST_JSON: &str = r###\"{}\"###;\n",
         json
@@ -2867,14 +2867,14 @@ fn write_generated(out_dir: &Path, json: &str) {
 }
 
 fn write_js_module(path: &Path, json_pretty: &str) {
-    // Bez wall-clock timestampu — tresc musi byc DETERMINISTYCZNA, bo wchodzi do
+    // Bez wall-clock timestampu - tresc musi byc DETERMINISTYCZNA, bo wchodzi do
     // ASSET_BUILD_HASH (build.rs generate_asset_manifest). Zmienny timestamp
     // powodowalby nowy hash przy KAZDYM buildzie backendu i falszywy komunikat
     // "nowa wersja" mimo braku zmian frontu.
     let content = format!(
         "// =============================================================================\n\
          // Plik: services-manifest.js\n\
-         // Opis: AUTO-GENERATED przez build.rs — nie edytuj recznie.\n\
+         // Opis: AUTO-GENERATED przez build.rs - nie edytuj recznie.\n\
          //       Zrodlo: tentaflow-containers/*/_services/*.toml\n\
          // =============================================================================\n\
          \n\
@@ -2886,7 +2886,7 @@ fn write_js_module(path: &Path, json_pretty: &str) {
 }
 
 // =============================================================================
-// Browser wasm bindings — build + wasm-bindgen JS glue
+// Browser wasm bindings - build + wasm-bindgen JS glue
 // =============================================================================
 
 /// One browser artefact: a crate built for wasm32-unknown-unknown whose
@@ -2900,7 +2900,7 @@ struct BrowserWasmBinding {
     extra_sources: &'static [&'static str],
     /// Cargo features the browser build needs.
     features: &'static [&'static str],
-    /// The .wasm cargo produces — the crate's lib name with '-' as '_'.
+    /// The .wasm cargo produces - the crate's lib name with '-' as '_'.
     artifact: &'static str,
     /// Where the glue is written and what it is called: `<out_name>.js` plus
     /// `<out_name>_bg.wasm`.
@@ -2955,7 +2955,7 @@ const BROWSER_WASM_BINDINGS: &[BrowserWasmBinding] = &[
 /// Non-blocking by contract: a missing crate, a missing wasm32-unknown-unknown
 /// target, no wasm-bindgen CLI in PATH or a failed cargo build is a
 /// cargo:warning and no artefact, never a build error. The dashboard then
-/// starts without that piece — no codec (codec.js raises an ImportError at GUI
+/// starts without that piece - no codec (codec.js raises an ImportError at GUI
 /// start, which tells the developer to refresh the pipeline), no LiDAR
 /// renderer, or a circuit Studio that falls back to T1 over the binary protocol
 /// (plan 6.1).
@@ -3118,7 +3118,7 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
         }
         Ok(s) => {
             panic!(
-                "wasm-bindgen ({label}) exited with {s} — the JS glue may disagree with the \
+                "wasm-bindgen ({label}) exited with {s} - the JS glue may disagree with the \
                  .wasm. Check that `wasm-bindgen --version` matches the wasm-bindgen \
                  dependency in {}/Cargo.toml. Reinstall: \
                  `cargo install wasm-bindgen-cli --version <X.Y.Z> --locked`.",
@@ -3133,7 +3133,7 @@ fn build_browser_wasm_bindings(binding: &BrowserWasmBinding) {
 
 /// Writes `<out_name>_asm.js`: the same module compiled to plain JavaScript by
 /// wasm2js, loaded by `js/wasm-fallback.js` only where WebAssembly is missing
-/// (iOS Lockdown Mode disables it in every WKWebView). Optional by design — no
+/// (iOS Lockdown Mode disables it in every WKWebView). Optional by design - no
 /// wasm2js in PATH removes a stale twin and warns, the dashboard then simply has
 /// no fallback.
 fn emit_js_twin(binding: &BrowserWasmBinding, label: &str, generated_dir: &Path, out_js_dir: &Path) {
@@ -3204,7 +3204,7 @@ fn asm_module_to_factory(js: &str, i64_results: &[String]) -> Option<String> {
 /// wasm2js lowers every i64 to an i32 pair: a parameter becomes (low, high) and
 /// a result comes back as the low word with the high word handed to
 /// `env.setTempRet0`. The glue speaks BigInt, so the loader needs to know which
-/// exports return an i64 — read from the disassembly, where the signature is on
+/// exports return an i64 - read from the disassembly, where the signature is on
 /// the `(func` line.
 fn i64_result_exports(wasm: &Path) -> Vec<String> {
     let Ok(output) = Command::new("wasm-dis").arg(wasm).output() else {
@@ -3254,7 +3254,7 @@ fn check_wasm_browser_target() -> bool {
 }
 
 /// Scans WASM binary imports for functions in the "env" module. Returns
-/// Err with a human-readable list if any are found — those indicate a
+/// Err with a human-readable list if any are found - those indicate a
 /// missing `#[link(wasm_import_module = "tentaflow")]` on the extern block.
 /// Allowed "env" imports: none. Allowed modules: "tentaflow",
 /// "wasi_snapshot_preview1", "wasi".
@@ -3264,7 +3264,7 @@ fn validate_wasm_imports(wasm_path: &Path) -> Result<(), String> {
         Err(e) => return Err(format!("  (cannot read WASM: {e})")),
     };
 
-    // Minimal WASM binary parser — just enough to scan the import section.
+    // Minimal WASM binary parser - just enough to scan the import section.
     // WASM magic: \0asm, version 1. Sections are (id: u8, size: u32leb128, payload).
     // Import section id = 2. Each import: (module: str, name: str, desc).
     let mut bad = Vec::new();

@@ -2,7 +2,7 @@
 # Plik: gen_generate.py
 # Opis: Wzorzec pełnej generacji: prompt w tekście, tokeny wejściowe i ciąg
 #       tokenów wygenerowanych zachłannie przez mlx-lm. To jest bramka dla
-#       CAŁEJ ścieżki — tokenizacji, prefillu, dekodowania i wyboru tokenu —
+#       CAŁEJ ścieżki - tokenizacji, prefillu, dekodowania i wyboru tokenu -
 #       a nie dla pojedynczego kroku.
 #
 #       Zachłannie (temperatura zero), bo tylko wtedy wynik jest funkcją modelu,
@@ -33,7 +33,7 @@ def main() -> int:
     model, tokenizer = load(str(ckpt))
     prompt_ids = tokenizer.encode(PROMPT)
     # Llama oczekuje BOS na początku. `encode` go tu nie dokłada, a bez niego
-    # model dostaje zdanie zaczynające się znikąd i odpowiada bełkotem —
+    # model dostaje zdanie zaczynające się znikąd i odpowiada bełkotem -
     # sprawdzone: „www. Wyszukiwarka kantorów" wobec sensownej kontynuacji.
     bos = tokenizer.bos_token_id
     if bos is not None and (not prompt_ids or prompt_ids[0] != bos):

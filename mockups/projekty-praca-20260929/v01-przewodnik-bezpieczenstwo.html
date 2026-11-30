@@ -1,4 +1,4 @@
-<!DOCTYPE html><html lang="pl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TentaFlow — Przewodnik weryfikacji: Bezpieczeństwo (CRA, SSDLC)</title>
+<!DOCTYPE html><html lang="pl"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TentaFlow - Przewodnik weryfikacji: Bezpieczeństwo (CRA, SSDLC)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"><link rel="stylesheet" href="shared/projekty.css"><link rel="stylesheet" href="shared/praca.css">
 <style>
@@ -125,31 +125,31 @@
 <div class="top"><a href="index.html">← Spis ekranów</a></div>
 <h1>Przewodnik weryfikacji: Bezpieczeństwo (CRA, SSDLC)</h1>
 <p class="lead">Jak sprawdzić, czy mockupy pokrywają wymagania z folderu <span class="mono">CyberSecurity/</span> w NextApp i z planu <span class="mono">PROJECT_STUDIO_SECURITY_PLAN.md</span>.</p>
-<div class="legend"><span><b style="color:var(--success)">✓</b>widać na ekranie</span><span><b style="color:var(--warning)">◐</b>częściowo / tylko wzmianka</span><span><b style="color:var(--text-3)">○</b>tylko w planie — brak ekranu</span></div>
-<p class="lead" style="margin-top:14px">Przejdź scenariusze po kolei — każdy krok to link do ekranu i pytanie, na które ekran ma odpowiedzieć. Na końcu macierz: każde wymaganie, gdzie jest w aplikacji i czy widać je na mockupie. Stan „tylko w planie” oznacza, że zachowanie jest opisane w planie, ale ekranu jeszcze nie ma.</p>
+<div class="legend"><span><b style="color:var(--success)">✓</b>widać na ekranie</span><span><b style="color:var(--warning)">◐</b>częściowo / tylko wzmianka</span><span><b style="color:var(--text-3)">○</b>tylko w planie - brak ekranu</span></div>
+<p class="lead" style="margin-top:14px">Przejdź scenariusze po kolei - każdy krok to link do ekranu i pytanie, na które ekran ma odpowiedzieć. Na końcu macierz: każde wymaganie, gdzie jest w aplikacji i czy widać je na mockupie. Stan „tylko w planie” oznacza, że zachowanie jest opisane w planie, ale ekranu jeszcze nie ma.</p>
 <h2>Scenariusze do przeklikania</h2>
 <div class="scen"><h3>1. Nowa podatność w zależności wydanej wersji (codzienny ponowny skan SBOM)</h3><div class="why">CRA Zał. I cz. II pkt 1–2: znać komponenty, usuwać podatności bez zwłoki. Proces: 06-obsluga-podatnosci, 04-sbom.</div><div class="steps">
 <div class="step"><div><a href="e03-bezpieczenstwo.html">Bezpieczeństwo · Pulpit</a></div><div class="chk">Czy widać, które wspierane wersje mają otwarte Critical/High i kiedy ostatnio sprawdzono SBOM? Czy nowa rzecz trafia do „Do decyzji”?</div></div>
 <div class="step"><div><a href="e04-znaleziska.html">Znaleziska</a></div><div class="chk">Czy przy znalezisku jest źródło (Trivy/OSV), komponent, dotknięte wersje, propozycja VEX od agenta z dowodem i decyzja człowieka (Przyjmij/Odrzuć)? Czy da się założyć zadanie bezpieczeństwa?</div></div>
 <div class="step"><div><a href="e07-sbom-wydania.html">Wydania i SBOM</a></div><div class="chk">Czy SBOM każdej wspieranej wersji ma datę sprawdzenia i wiek bazy podatności? Czy biblioteki wklejone ręcznie (wwwroot/lib) są w manifeście, a brak wpisu blokuje MR?</div></div>
-<div class="step"><div><a href="a02-tablica.html">Tablica — zadanie poufne NA-219</a></div><div class="chk">Czy zadanie bezpieczeństwa ma neutralny tytuł i kłódkę dla osób bez obszaru poufnego?</div></div>
+<div class="step"><div><a href="a02-tablica.html">Tablica - zadanie poufne NA-219</a></div><div class="chk">Czy zadanie bezpieczeństwa ma neutralny tytuł i kłódkę dla osób bez obszaru poufnego?</div></div>
 </div></div>
-<div class="scen"><h3>2. Aktywnie wykorzystywana podatność — zegar CRA 24 h / 72 h / 14 dni</h3><div class="why">CRA art. 14 (obowiązuje od 11.09.2026): zgłoszenia przez ENISA SRP do CSIRT NASK / CERT Polska; informowanie klientów.</div><div class="steps">
-<div class="step"><div><a href="e05-psirt.html">PSIRT — SEC-2026-014</a></div><div class="chk">Czy widać chwilę uzyskania wiedzy, oba wysłane/nadchodzące terminy z odliczaniem, szkic pól zgłoszenia z przyciskami kopiowania, numer zgłoszenia SRP, checklistę, klientów do powiadomienia? Czy baner mówi, kto widzi sprawę?</div></div>
+<div class="scen"><h3>2. Aktywnie wykorzystywana podatność - zegar CRA 24 h / 72 h / 14 dni</h3><div class="why">CRA art. 14 (obowiązuje od 11.09.2026): zgłoszenia przez ENISA SRP do CSIRT NASK / CERT Polska; informowanie klientów.</div><div class="steps">
+<div class="step"><div><a href="e05-psirt.html">PSIRT - SEC-2026-014</a></div><div class="chk">Czy widać chwilę uzyskania wiedzy, oba wysłane/nadchodzące terminy z odliczaniem, szkic pól zgłoszenia z przyciskami kopiowania, numer zgłoszenia SRP, checklistę, klientów do powiadomienia? Czy baner mówi, kto widzi sprawę?</div></div>
 <div class="step"><div><a href="a03-zadanie.html">Karta zadania (wzorzec)</a></div><div class="chk">Poprawka idzie zwykłą ścieżką (review, testy), ale zadanie jest poufne.</div></div>
-<div class="step"><div><a href="b05-wersja-wydanie.html">Wersja — wydanie łatkowe</a></div><div class="chk">Czy wydanie ma bramki (testy, bezpieczeństwo) i zatwierdzenie przez Release Managera?</div></div>
+<div class="step"><div><a href="b05-wersja-wydanie.html">Wersja - wydanie łatkowe</a></div><div class="chk">Czy wydanie ma bramki (testy, bezpieczeństwo) i zatwierdzenie przez Release Managera?</div></div>
 <div class="step"><div><a href="b06-changelog.html">Changelog</a></div><div class="chk">Czy w changelogu jest jedna ogólna linia „Poprawki bezpieczeństwa” bez szczegółów?</div></div>
-<div class="step"><div><a href="e05-psirt.html">PSIRT — raport końcowy</a></div><div class="chk">Czy termin 14 dni liczy się od wydania poprawki, a advisory (CSAF + wersja czytelna) jest na checkliście?</div></div>
+<div class="step"><div><a href="e05-psirt.html">PSIRT - raport końcowy</a></div><div class="chk">Czy termin 14 dni liczy się od wydania poprawki, a advisory (CSAF + wersja czytelna) jest na checkliście?</div></div>
 </div></div>
 <div class="scen"><h3>3. Zmiana w kodzie o wysokim wpływie na bezpieczeństwo (SSDLC w pracy codziennej)</h3><div class="why">Proces: 02-organizacja-pracy-ssdlc (klasyfikacja, model zagrożeń, bramki MR, review Championa).</div><div class="steps">
 <div class="step"><div><a href="a04-nowe-zadanie.html">Nowe zadanie</a></div><div class="chk">Czy przy zgłoszeniu widać, że agent zaproponuje „wpływ na bezpieczeństwo”?</div></div>
-<div class="step"><div><a href="a03-zadanie.html">Karta zadania — „Bezpieczeństwo zmiany”</a></div><div class="chk">Czy jest ocena wpływu (propozycja agenta + decyzja człowieka), link do modelu zagrożeń, wymagania ASVS i bramka „review Security Championa”?</div></div>
+<div class="step"><div><a href="a03-zadanie.html">Karta zadania - „Bezpieczeństwo zmiany”</a></div><div class="chk">Czy jest ocena wpływu (propozycja agenta + decyzja człowieka), link do modelu zagrożeń, wymagania ASVS i bramka „review Security Championa”?</div></div>
 <div class="step"><div><a href="d08-integracje-git.html">Integracje git</a></div><div class="chk">Czy MR/PR trafia do zadania (webhook z weryfikacją podpisu, klucz NA-123), a odrzucona dostawa jest widoczna?</div></div>
 <div class="step"><div><a href="d01-edytor-workflow.html">Workflow (Flow Builder, BPMN)</a></div><div class="chk">Czy w ścieżce jest agent security i bramka „wszystkie werdykty OK”?</div></div>
 </div></div>
 <div class="scen"><h3>4. Wydanie wersji z dowodami</h3><div class="why">CRA Zał. VII (dokumentacja techniczna), paczka dowodowa z 07-dokumenty-i-dowody.</div><div class="steps">
 <div class="step"><div><a href="b05-wersja-wydanie.html">Wersja 2.5.0</a></div><div class="chk">Co weszło zgodnie z planem, co bez planu; kandydat rc i środowisko testowe; bramki jako etapy.</div></div>
-<div class="step"><div><a href="e07-sbom-wydania.html">Wydania i SBOM — paczka dowodowa</a></div><div class="chk">Czy paczka ma SBOM, VEX, wyniki skanów, podpisy, retencję „do 2036”? Czy jest różnica SBOM między wersjami?</div></div>
+<div class="step"><div><a href="e07-sbom-wydania.html">Wydania i SBOM - paczka dowodowa</a></div><div class="chk">Czy paczka ma SBOM, VEX, wyniki skanów, podpisy, retencję „do 2036”? Czy jest różnica SBOM między wersjami?</div></div>
 <div class="step"><div><a href="d06-srodowiska.html">Środowiska</a></div><div class="chk">Czy DAST idzie na zatwierdzonym środowisku wersji (rc), a nie na dowolnym adresie?</div></div>
 </div></div>
 <div class="scen"><h3>5. Pentest roczny i obowiązki cykliczne</h3><div class="why">Kadencja z 02-organizacja-pracy-ssdlc §4 i przewodnik 05-testy.</div><div class="steps">
@@ -165,9 +165,9 @@
 <h2>Macierz pokrycia wymagań</h2><table class="mx"><thead><tr><th>Wymaganie</th><th>Źródło</th><th>Gdzie w aplikacji</th><th>Stan</th></tr></thead><tbody>
 <tr><td>Zgłoszenie aktywnie wykorzystywanej podatności 24 h / 72 h / raport 14 dni</td><td class="src">CRA art. 14 · CyberSecurity/06 §4</td><td><a href="e05-psirt.html">E05</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Zgłoszenie poważnego incydentu (24 h / 72 h / 1 miesiąc)</td><td class="src">CRA art. 14 ust. 3 · CyberSecurity/06 §4.2</td><td>E05 pokazuje tylko ścieżkę podatności</td><td class="st" style="color:var(--warning)">◐ częściowo / tylko wzmianka</td></tr>
-<tr><td>Informowanie użytkowników (klientów)</td><td class="src">CRA art. 14 ust. 8 · 06 §4.3</td><td><a href="e05-psirt.html">E05</a> — lista klientów do powiadomienia</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
+<tr><td>Informowanie użytkowników (klientów)</td><td class="src">CRA art. 14 ust. 8 · 06 §4.3</td><td><a href="e05-psirt.html">E05</a> - lista klientów do powiadomienia</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>SBOM każdej wersji (także zależności przechodnie)</td><td class="src">Zał. I cz. II pkt 1 · 04</td><td><a href="e07-sbom-wydania.html">E07</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
-<tr><td>Biblioteki wklejone ręcznie w SBOM</td><td class="src">04 §3</td><td><a href="e07-sbom-wydania.html">E07</a> — manifest, brak wpisu blokuje MR</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
+<tr><td>Biblioteki wklejone ręcznie w SBOM</td><td class="src">04 §3</td><td><a href="e07-sbom-wydania.html">E07</a> - manifest, brak wpisu blokuje MR</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Codzienne ponowne sprawdzanie SBOM wspieranych wersji</td><td class="src">04 §4 · plan bezp. §6.3</td><td><a href="e03-bezpieczenstwo.html">E03</a>, <a href="e07-sbom-wydania.html">E07</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Triage i VEX z uzasadnieniem; decyzja człowieka</td><td class="src">04 §7 · plan §9</td><td><a href="e04-znaleziska.html">E04</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Terminy naprawy (SLA podatności) i ich pilnowanie</td><td class="src">06 §3</td><td><a href="e03-bezpieczenstwo.html">E03</a> KPI; brak osobnego widoku SLA podatności</td><td class="st" style="color:var(--warning)">◐ częściowo / tylko wzmianka</td></tr>
@@ -176,11 +176,11 @@
 <tr><td>Pentest roczny z retestem</td><td class="src">05 §5</td><td><a href="e06-pentest.html">E06</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Publikacja informacji o naprawionej podatności (advisory CSAF)</td><td class="src">Zał. I cz. II pkt 4</td><td><a href="e05-psirt.html">E05</a> checklista; edytora advisory brak</td><td class="st" style="color:var(--warning)">◐ częściowo / tylko wzmianka</td></tr>
 <tr><td>Polityka CVD i punkt kontaktowy (security@, security.txt)</td><td class="src">Zał. I cz. II pkt 5–6 · szablony</td><td><a href="e08-wyjatki-obowiazki.html">E08</a> (security.txt Expires), E05 (kontakt); publikacji polityki brak</td><td class="st" style="color:var(--warning)">◐ częściowo / tylko wzmianka</td></tr>
-<tr><td>Bezpieczna dystrybucja aktualizacji (podpis)</td><td class="src">Zał. I cz. II pkt 7</td><td><a href="e07-sbom-wydania.html">E07</a> — podpis paczki</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
+<tr><td>Bezpieczna dystrybucja aktualizacji (podpis)</td><td class="src">Zał. I cz. II pkt 7</td><td><a href="e07-sbom-wydania.html">E07</a> - podpis paczki</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Okres wsparcia i wersje wspierane</td><td class="src">art. 13 ust. 8</td><td><a href="e07-sbom-wydania.html">E07</a>, <a href="e08-wyjatki-obowiazki.html">E08</a> (koniec wsparcia 2.3)</td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Paczka dowodowa wydania, retencja 10 lat</td><td class="src">art. 13 ust. 13 · 07 §C</td><td><a href="e07-sbom-wydania.html">E07</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Klasyfikacja wpływu zmiany (security-impact)</td><td class="src">02 krok 1</td><td><a href="a03-zadanie.html">A03</a>, <a href="a04-nowe-zadanie.html">A04</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
-<tr><td>Model zagrożeń (STRIDE) dla zmian wysokiego wpływu</td><td class="src">02 krok 2 · szablon</td><td><a href="a03-zadanie.html">A03</a> — tylko link, edytora modelu brak</td><td class="st" style="color:var(--warning)">◐ częściowo / tylko wzmianka</td></tr>
+<tr><td>Model zagrożeń (STRIDE) dla zmian wysokiego wpływu</td><td class="src">02 krok 2 · szablon</td><td><a href="a03-zadanie.html">A03</a> - tylko link, edytora modelu brak</td><td class="st" style="color:var(--warning)">◐ częściowo / tylko wzmianka</td></tr>
 <tr><td>Review Security Championa na ścieżkach wrażliwych</td><td class="src">02 krok 4</td><td><a href="a03-zadanie.html">A03</a>, <a href="d01-edytor-workflow.html">D01</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Bramka wydania (brak Critical/High bez poprawki/VEX/wyjątku)</td><td class="src">02 krok 5</td><td><a href="b05-wersja-wydanie.html">B05</a>, <a href="e07-sbom-wydania.html">E07</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Wyjątki z właścicielem, zatwierdzającym, wygaśnięciem</td><td class="src">szablon wyjątku</td><td><a href="e08-wyjatki-obowiazki.html">E08</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
@@ -188,13 +188,13 @@
 <tr><td>Webhooki git z weryfikacją podpisu</td><td class="src">plan §5.2</td><td><a href="d08-integracje-git.html">D08</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Poufność PSIRT (tytuł neutralny, brak w wyszukiwaniu/daily/changelogu)</td><td class="src">plan §4.3</td><td><a href="a02-tablica.html">A02</a>, <a href="b02-daily.html">B02</a>, <a href="b06-changelog.html">B06</a>, <a href="e05-psirt.html">E05</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
 <tr><td>Konta czasowe (pentester, audytor)</td><td class="src">plan §4.2</td><td><a href="d02-czlonkowie.html">D02</a></td><td class="st" style="color:var(--success)">✓ widać na ekranie</td></tr>
-<tr><td>Ocena ryzyka produktu, dokumentacja techniczna (Zał. VII), deklaracja zgodności UE</td><td class="src">art. 13, 28, 31 · 07 §B</td><td>brak ekranu „Dokumenty i dowody” (plan §12, ekran B09)</td><td class="st" style="color:var(--text-3)">○ tylko w planie — brak ekranu</td></tr>
-<tr><td>Licencje zależności</td><td class="src">04 §5</td><td>—</td><td class="st" style="color:var(--text-3)">○ tylko w planie — brak ekranu</td></tr>
-<tr><td>Rejestr szkoleń secure coding, samoocena SAMM</td><td class="src">02 §7 · 07 §A</td><td>—</td><td class="st" style="color:var(--text-3)">○ tylko w planie — brak ekranu</td></tr>
-<tr><td>Izolacja skanerów (kontener na przebieg), PR z forków</td><td class="src">plan §6.2</td><td>backend — nie ma czego pokazać na ekranie</td><td class="st" style="color:var(--text-3)">○ tylko w planie — brak ekranu</td></tr>
+<tr><td>Ocena ryzyka produktu, dokumentacja techniczna (Zał. VII), deklaracja zgodności UE</td><td class="src">art. 13, 28, 31 · 07 §B</td><td>brak ekranu „Dokumenty i dowody” (plan §12, ekran B09)</td><td class="st" style="color:var(--text-3)">○ tylko w planie - brak ekranu</td></tr>
+<tr><td>Licencje zależności</td><td class="src">04 §5</td><td>-</td><td class="st" style="color:var(--text-3)">○ tylko w planie - brak ekranu</td></tr>
+<tr><td>Rejestr szkoleń secure coding, samoocena SAMM</td><td class="src">02 §7 · 07 §A</td><td>-</td><td class="st" style="color:var(--text-3)">○ tylko w planie - brak ekranu</td></tr>
+<tr><td>Izolacja skanerów (kontener na przebieg), PR z forków</td><td class="src">plan §6.2</td><td>backend - nie ma czego pokazać na ekranie</td><td class="st" style="color:var(--text-3)">○ tylko w planie - brak ekranu</td></tr>
 </tbody></table><h2>Luki do decyzji</h2>
-<div class="gap"><b>Dokumenty i dowody CRA</b> (ocena ryzyka produktu, dokumentacja techniczna, deklaracja zgodności, polityka CVD) — to kluczowy element zgodności, a nie ma ekranu. Proponuję ekran „Bezpieczeństwo · Dokumenty” z szablonami z folderu CyberSecurity i stanem każdego dokumentu.</div>
-<div class="gap"><b>Edytor modelu zagrożeń</b> i <b>edytor advisory (CSAF)</b> — dziś tylko linki/pozycje checklisty.</div>
-<div class="gap"><b>Zgłoszenie poważnego incydentu</b> (kompromitacja CI, klucza podpisu) — ten sam zegar, inne pola; warto pokazać wariant na E05.</div>
-<div class="gap"><b>Licencje zależności, szkolenia, SAMM</b> — w planie jako obowiązki, bez ekranów.</div>
+<div class="gap"><b>Dokumenty i dowody CRA</b> (ocena ryzyka produktu, dokumentacja techniczna, deklaracja zgodności, polityka CVD) - to kluczowy element zgodności, a nie ma ekranu. Proponuję ekran „Bezpieczeństwo · Dokumenty” z szablonami z folderu CyberSecurity i stanem każdego dokumentu.</div>
+<div class="gap"><b>Edytor modelu zagrożeń</b> i <b>edytor advisory (CSAF)</b> - dziś tylko linki/pozycje checklisty.</div>
+<div class="gap"><b>Zgłoszenie poważnego incydentu</b> (kompromitacja CI, klucza podpisu) - ten sam zegar, inne pola; warto pokazać wariant na E05.</div>
+<div class="gap"><b>Licencje zależności, szkolenia, SAMM</b> - w planie jako obowiązki, bez ekranów.</div>
 </div><script src="shared/praca.js"></script></body></html>

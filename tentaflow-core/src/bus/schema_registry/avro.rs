@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/avro.rs — Apache Avro schemas (F4 B1)
+// File: bus/schema_registry/avro.rs - Apache Avro schemas (F4 B1)
 // =============================================================================
 // SUM/tentabus/PLAN-F4-REST.md §B.1. `apache-avro` (ASF, no codec features)
 // parses and serializes SCHEMAS; everything that touches untrusted bytes or
@@ -80,7 +80,7 @@
 // definition). The result is checked to compile.
 //
 // Violation messages are PATH + CONSTRAINT only (path = record field names,
-// `[]` for array items, `{}` for map values) — never a payload value; they
+// `[]` for array items, `{}` for map values) - never a payload value; they
 // reach audit rows, warn logs and DLQ headers.
 // =============================================================================
 
@@ -257,7 +257,7 @@ pub struct Compiled {
     nodes: Vec<Node>,
     root: NodeId,
     /// The parsed schema, kept for what only a write rule needs: the defaults
-    /// the lowered nodes dropped (`empties`) — and the projection.
+    /// the lowered nodes dropped (`empties`) - and the projection.
     schema: Schema,
     /// For a record root, one entry per field, computed the first time a
     /// write rule asks (`empties`): a schema nobody writes a rule for never
@@ -2265,8 +2265,8 @@ pub(super) static AVRO_OPS: AvroOps = AvroOps;
 // =============================================================================
 // An Avro datum has no field markers: a field is exactly the bytes its type
 // takes, one after another in schema order. The strict walker above finds those
-// bytes, so a read projection is a splice — the byte ranges of the kept fields
-// in their original order — which is exactly what the datum looks like under
+// bytes, so a read projection is a splice - the byte ranges of the kept fields
+// in their original order - which is exactly what the datum looks like under
 // the schema `derive_subschema` writes (same field order, same types, a union
 // keeps its branch order, so a kept field's bytes mean the same thing there).
 // Nothing is decoded or re-encoded, so nothing is lost: a float keeps its bit

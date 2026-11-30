@@ -1,7 +1,7 @@
-// ===== File: code_studio/egress/mod.rs — the only route a workspace has to the network =====
+// ===== File: code_studio/egress/mod.rs - the only route a workspace has to the network =====
 //
 // `network_mode=bridge` filters nothing: it hands the sandbox a NAT and calls
-// it isolation. The mechanism here is the opposite shape — the sandbox gets no
+// it isolation. The mechanism here is the opposite shape - the sandbox gets no
 // default route, its single exit is this explicit HTTP/HTTPS proxy, and the
 // proxy decides per request. It resolves DNS ITSELF and pins the answer for the
 // whole operation, so the name the policy approved and the address the socket
@@ -15,7 +15,7 @@
 //     filtered, if only traffic went through it" is audit fiction (§7.6).
 //   * No protocol but HTTP and HTTPS. `ssh` and `git://` have no route out at
 //     all; every git operation runs in the broker, outside the sandbox (§11).
-//   * No database writes. Every screening result — allow and deny alike —
+//   * No database writes. Every screening result - allow and deny alike -
 //     carries an `EgressEvent`, and the caller persists it into the session
 //     event log. Writing here would duplicate that log.
 //
@@ -23,7 +23,7 @@
 // re-derived: cloud metadata, cluster control plane and loopback are blocked by
 // what they ARE, not by who is asking (§11.4). Private and LAN addresses stay
 // reachable through the allowlist, which is why the `web_research` guard is not
-// reused for this — that one refuses every private address by design, and a
+// reused for this - that one refuses every private address by design, and a
 // workspace whose CI lives on the LAN would be unable to reach it.
 
 pub mod control_socket;
@@ -91,8 +91,8 @@ pub struct NodeCapabilities {
 impl NodeCapabilities {
     /// Reads the node. Both probes are real checks (a runtime socket that
     /// exists, a firewall ruleset that names the service account); anything
-    /// undecidable — no permission to read the ruleset, an unparsable answer,
-    /// a missing tool — reports `false`.
+    /// undecidable - no permission to read the ruleset, an unparsable answer,
+    /// a missing tool - reports `false`.
     pub fn probe() -> Self {
         NodeCapabilities {
             container_runtime: firewall::container_runtime_present(),
@@ -114,7 +114,7 @@ pub fn node_capabilities() -> NodeCapabilities {
 }
 
 /// Resolves `egress_enforcement` when a workspace is created (§7.6). The value
-/// is a statement about the node, so it is computed once and stored — the UI
+/// is a statement about the node, so it is computed once and stored - the UI
 /// then says what the workspace really is instead of implying a guarantee.
 pub fn detect_enforcement(exec_mode: ExecMode, caps: &NodeCapabilities) -> EgressEnforcement {
     match exec_mode {
@@ -174,7 +174,7 @@ pub fn validate_policy(
 
 /// One destination pattern: `example.com`, `*.example.com`, `*`, an IP literal,
 /// each optionally pinned to a port (`registry.internal:5000`). A pattern
-/// without a port matches ONLY the default HTTP/HTTPS ports — otherwise
+/// without a port matches ONLY the default HTTP/HTTPS ports - otherwise
 /// allowlisting a web host would silently open its SSH or database port too.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostPattern {
@@ -205,7 +205,7 @@ impl HostPattern {
     }
 
     /// Host part only. Used to tell "this host is not on the list" apart from
-    /// "this host is, but not on that port" — two different denials.
+    /// "this host is, but not on that port" - two different denials.
     fn matches_host(&self, host: &str) -> bool {
         let host = normalize_host(host);
         if self.host == "*" {
@@ -303,7 +303,7 @@ pub struct EgressContext {
 /// followed redirect are distinguishable in the timeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequestKind {
-    /// `CONNECT host:port` — the gateway sees the destination but not the body.
+    /// `CONNECT host:port` - the gateway sees the destination but not the body.
     Connect,
     Http {
         method: String,
@@ -363,7 +363,7 @@ impl EgressRequest {
 }
 
 /// A destination that passed every check, with the addresses PINNED. The
-/// connector must use these and must not resolve the name again — re-resolving
+/// connector must use these and must not resolve the name again - re-resolving
 /// is exactly the window a rebinding attack needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PinnedRoute {
@@ -418,7 +418,7 @@ impl DenialReason {
 
 /// One line of the egress journal, in the gateway's own vocabulary. It is
 /// handed back to the caller, which writes it into the session timeline through
-/// `events::append` — there is no second journal here, and therefore no
+/// `events::append` - there is no second journal here, and therefore no
 /// timestamp and no database handle in this struct.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressEvent {
@@ -442,7 +442,7 @@ impl EgressEvent {
     /// Turns the decision into the timeline's own payload. The session log owns
     /// the sequence, the redaction and the audit mirror (`EventPayload::Egress`
     /// is security-relevant there, so every request AND every refusal reaches
-    /// `audit_log`), and this is the single conversion into it — the gateway
+    /// `audit_log`), and this is the single conversion into it - the gateway
     /// does not carry a second event vocabulary into the database.
     pub fn into_payload(self) -> EventPayload {
         let allowed = self.outcome == EgressOutcome::Allowed;
@@ -509,7 +509,7 @@ pub struct EgressGatewayConfig {
     pub proxy_token: String,
 }
 
-/// What a workspace got. `NoMechanism` is not an error path — it is the honest
+/// What a workspace got. `NoMechanism` is not an error path - it is the honest
 /// answer for a node that enforces nothing, and the caller has to render or
 /// refuse it rather than pretend a gateway exists.
 pub enum WorkspaceEgress {
@@ -606,7 +606,7 @@ impl EgressGateway {
         // §11.4 blocks loopback "outside an approved port", not loopback as
         // such: the owner node's own services are how a workspace reaches its
         // sidecars at all. The exemption is computed first and is deliberately
-        // narrow — only an operator-configured loopback socket qualifies, so a
+        // narrow - only an operator-configured loopback socket qualifies, so a
         // metadata or control-plane address listed by mistake still falls
         // through to the ban below.
         let local_by_name = self.local_service_by_name(&host, req.port);
@@ -656,7 +656,7 @@ impl EgressGateway {
         for addr in &addresses {
             let verdict = if local_by_name {
                 // The name resolved into the local-service exemption, so the
-                // ADDRESS has to be one of the approved services too — this is
+                // ADDRESS has to be one of the approved services too - this is
                 // where `localhost` rebound to something else is caught.
                 self.config
                     .local_services
@@ -692,7 +692,7 @@ impl EgressGateway {
 
     /// Re-checks a `Location` before the caller follows it. A redirect is a new
     /// destination chosen by the remote side, so it goes through the identical
-    /// gate — including a fresh resolution, because the redirect target may
+    /// gate - including a fresh resolution, because the redirect target may
     /// share the name but not the address. The proxy itself never follows
     /// redirects; this exists for the components that do.
     pub fn screen_redirect(&self, from: &PinnedRoute, location: &str) -> Result<Allowed, Denied> {
@@ -793,7 +793,7 @@ impl EgressGateway {
     }
 
     /// Builds a refusal for something the gateway rejected before it could
-    /// become a destination — an unparsable request line, a missing proxy
+    /// become a destination - an unparsable request line, a missing proxy
     /// credential. Public because the proxy front end meets those cases first
     /// and they are events like any other.
     pub fn refuse(
@@ -853,7 +853,7 @@ impl EgressGateway {
     }
 
     /// Whether the requested name is one of the approved local services. Only
-    /// an IP literal or `localhost` can be one — a public name that happens to
+    /// an IP literal or `localhost` can be one - a public name that happens to
     /// resolve to loopback is a rebinding attempt, not a local service, and is
     /// caught by the per-address check.
     fn local_service_by_name(&self, host: &str, port: u16) -> bool {
@@ -932,7 +932,7 @@ mod tests {
         }
     }
 
-    /// Answers differently on every call — the shape of a rebinding attack:
+    /// Answers differently on every call - the shape of a rebinding attack:
     /// the name is public when it is checked and loopback a moment later.
     struct SequenceResolver {
         answers: Mutex<Vec<Vec<SocketAddr>>>,
@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!(denied.event.host, "evil.example");
 
         // The refusal becomes a timeline event, which is what carries it into
-        // the audit mirror — nothing here writes a journal of its own.
+        // the audit mirror - nothing here writes a journal of its own.
         match denied.event.into_payload() {
             EventPayload::Egress {
                 url,
@@ -1240,7 +1240,7 @@ mod tests {
         // Same host, unapproved port: not a local service, so the ordinary
         // loopback ban applies. §11.4 lists "loopback outside an approved port"
         // among the ALWAYS-blocked destinations, so this is a forbidden
-        // destination rather than a missing allowlist entry — the distinction
+        // destination rather than a missing allowlist entry - the distinction
         // matters because it is what the audit trail records.
         let denied = gateway.screen(&request("127.0.0.1", 9999)).unwrap_err();
         assert_eq!(denied.reason, DenialReason::ForbiddenDestination);

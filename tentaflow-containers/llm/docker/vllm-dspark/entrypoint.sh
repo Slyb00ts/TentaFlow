@@ -1,5 +1,5 @@
 #!/bin/bash
-# ===== File: llm/docker/vllm-dspark/entrypoint.sh — cluster-only DSpark launcher =====
+# ===== File: llm/docker/vllm-dspark/entrypoint.sh - cluster-only DSpark launcher =====
 set -euo pipefail
 
 # Cluster deploy drives every member through ENGINE_LAUNCH_CMD (the full

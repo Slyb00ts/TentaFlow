@@ -192,7 +192,7 @@ function openSubs(page, prefix) {
   return page.evaluate((p) => window.__robotsMock.subs.filter((s) => s.open && s.id.startsWith(p)).length, prefix);
 }
 
-test.describe('Robots detail — layout, camera fit, LiDAR/camera streams', () => {
+test.describe('Robots detail - layout, camera fit, LiDAR/camera streams', () => {
   test('tiles fill the viewport and follow a resize; camera frame is never cropped', async ({ page }) => {
     test.setTimeout(120000);
     await page.setViewportSize({ width: 1440, height: 900 });

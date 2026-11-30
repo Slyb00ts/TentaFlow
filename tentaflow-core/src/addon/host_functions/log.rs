@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/host_functions/log.rs
-// Opis: Host functions Log API — logowanie z poziomu addonu WASM.
+// Opis: Host functions Log API - logowanie z poziomu addonu WASM.
 //       Logi addonu trafiaja do tracing z odpowiednim poziomem i kontekstem.
 // =============================================================================
 
@@ -9,7 +9,7 @@ use tracing::{error, info, warn};
 use super::{get_memory, read_guest_string, AddonState, WasmCaller, ABI_ERR_OPERATION, ABI_OK};
 
 // =============================================================================
-// log_info — log na poziomie INFO
+// log_info - log na poziomie INFO
 // =============================================================================
 
 /// Host function: loguje wiadomosc na poziomie INFO.
@@ -42,7 +42,7 @@ pub fn log_info(mut caller: WasmCaller<'_, AddonState>, msg_ptr: i32, msg_len: i
 }
 
 // =============================================================================
-// log_warn — log na poziomie WARN
+// log_warn - log na poziomie WARN
 // =============================================================================
 
 /// Host function: loguje wiadomosc na poziomie WARN.
@@ -75,7 +75,7 @@ pub fn log_warn(mut caller: WasmCaller<'_, AddonState>, msg_ptr: i32, msg_len: i
 }
 
 // =============================================================================
-// log_error — log na poziomie ERROR
+// log_error - log na poziomie ERROR
 // =============================================================================
 
 /// Host function: loguje wiadomosc na poziomie ERROR.

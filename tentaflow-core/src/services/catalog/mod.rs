@@ -13,7 +13,7 @@ mod provider;
 pub use provider::{CatalogProvider, CatalogSnapshot};
 
 // =============================================================================
-// Capability axes (D.12 — three independent axes).
+// Capability axes (D.12 - three independent axes).
 // =============================================================================
 
 /// API contract a model speaks. A model can serve more than one surface (a
@@ -29,9 +29,9 @@ pub enum ServiceSurface {
     ImageGen,
     Documents,
     Agents,
-    /// Monocular depth estimation (Depth Anything / MiDaS) — image in, depth map out.
+    /// Monocular depth estimation (Depth Anything / MiDaS) - image in, depth map out.
     Depth,
-    /// Serwisy CV dla kamer (detekcja/klasyfikacja/OCR klatek) — surface
+    /// Serwisy CV dla kamer (detekcja/klasyfikacja/OCR klatek) - surface
     /// deklarowany WYŁĄCZNIE jawnie w TOML manifestu (`service_surfaces`),
     /// nigdy wnioskowany z `engine.category` (kategoria `vision` obejmuje
     /// też depth itp.).
@@ -40,7 +40,7 @@ pub enum ServiceSurface {
 
 impl ServiceSurface {
     /// Best-effort inference from a manifest's `engine.category`. Returns
-    /// `None` for categories that have no surface mapping yet — fall
+    /// `None` for categories that have no surface mapping yet - fall
     /// back path used when a manifest does not declare `service_surfaces`
     /// explicitly.
     pub fn from_manifest_category(category: &str) -> Option<Self> {
@@ -59,7 +59,7 @@ impl ServiceSurface {
     }
 
     /// Inference from a flow's `service_type`. The mapping mirrors the
-    /// manifest one — flows declare the same surface vocabulary.
+    /// manifest one - flows declare the same surface vocabulary.
     pub fn from_flow_service_type(service_type: &str) -> Option<Self> {
         match service_type {
             "chat" | "llm" => Some(Self::Chat),
@@ -95,7 +95,7 @@ impl ServiceSurface {
     }
 
     /// Reverse of `as_wire_str`. Returns `None` for unknown strings rather
-    /// than mapping them to a default — manifest validation already
+    /// than mapping them to a default - manifest validation already
     /// guarantees the vocabulary, so anything unexpected is a logic error
     /// upstream and must not be silently coerced.
     pub fn from_wire_str(s: &str) -> Option<Self> {
@@ -161,7 +161,7 @@ impl OutputModality {
     }
 }
 
-/// Type of payload a model accepts on input. Independent from surface — a
+/// Type of payload a model accepts on input. Independent from surface - a
 /// vision-capable chat model has surface=Chat with `[Text, Image]` input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -194,7 +194,7 @@ pub enum OutputModality {
 /// list resolved from the *originating* service's manifest. Two instances
 /// of the same `model_name` served by different engines can disagree on
 /// modalities, so dispatch must filter instances by the request modality
-/// before dispatching — otherwise an audio request can be sent to a
+/// before dispatching - otherwise an audio request can be sent to a
 /// text-only instance just because some other peer happens to expose the
 /// same model name as audio-capable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,7 +212,7 @@ pub struct ModelInstance {
     pub output_modalities: Vec<OutputModality>,
     /// Environment (Dev/Test/Prod, ROADMAP Z12) of the node hosting this
     /// instance, read from `trusted_nodes.environment` at catalog build time
-    /// (`catalog::provider::build_service_model_entries`) — `Prod` for the
+    /// (`catalog::provider::build_service_model_entries`) - `Prod` for the
     /// local node before it has ever declared one, matching
     /// `NodeEnvironment::default()`. `AliasResolver::resolve()` filters
     /// candidates by this field so an alias never resolves cross-environment.
@@ -222,7 +222,7 @@ pub struct ModelInstance {
 
 /// Strategy used to pick among an alias's primary + fallback targets at
 /// dispatch time. Only `FirstAvailable` and `RoundRobin` are wired up
-/// (D.11 — `LeastLoaded` is out of scope until a load signal exists).
+/// (D.11 - `LeastLoaded` is out of scope until a load signal exists).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Strategy {
@@ -263,7 +263,7 @@ impl Strategy {
 }
 
 /// What a single catalog entry actually represents. The id is stable across
-/// kinds — clients reach a flow, an alias, or a service model with the same
+/// kinds - clients reach a flow, an alias, or a service model with the same
 /// `model` field on a chat completion request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -272,7 +272,7 @@ pub enum CatalogEntryKind {
     /// either a load-balanced local pool or several mesh nodes hosting the
     /// same name.
     ServiceModel { instances: Vec<ModelInstance> },
-    /// A flow exposed under `published_model_name` — clients call it like
+    /// A flow exposed under `published_model_name` - clients call it like
     /// any other model; the flow engine handles dispatch internally.
     Flow {
         flow_id: String,
@@ -280,7 +280,7 @@ pub enum CatalogEntryKind {
     },
     /// An alias mapping one name onto a primary target plus optional
     /// fallbacks. Modalities advertised here equal the **primary** target's
-    /// (D.17) — fallbacks may differ and are filtered per-request at
+    /// (D.17) - fallbacks may differ and are filtered per-request at
     /// resolve time.
     Alias {
         target: String,
@@ -303,8 +303,8 @@ pub enum CatalogDiagnostic {
     /// configuration would override it. Surface this so operators can pick.
     LocalOverride { conflicting_remote_node: String },
     /// An alias has fallbacks that don't satisfy the primary target's
-    /// modalities. The alias is still advertised — the resolver filters
-    /// fallbacks per-request — but operators see which capabilities the
+    /// modalities. The alias is still advertised - the resolver filters
+    /// fallbacks per-request - but operators see which capabilities the
     /// fallbacks won't honor.
     IncompatibleAliasTargets {
         alias: String,
@@ -315,7 +315,7 @@ pub enum CatalogDiagnostic {
 impl CatalogDiagnostic {
     /// Blocking diagnostics hide the entry from `/v1/models` and binary
     /// `catalog.list`. Non-blocking ones surface in GUI but remain
-    /// queryable — an alias with one mismatched fallback may still resolve
+    /// queryable - an alias with one mismatched fallback may still resolve
     /// fine for requests that match the primary.
     pub fn is_blocking(&self) -> bool {
         matches!(
@@ -342,7 +342,7 @@ pub struct CatalogEntry {
 }
 
 impl CatalogEntry {
-    /// `owned_by` reported on `/v1/models`. Stable strings — clients (e.g.
+    /// `owned_by` reported on `/v1/models`. Stable strings - clients (e.g.
     /// LangChain) pattern-match on these.
     pub fn owned_by(&self) -> &'static str {
         match &self.kind {
@@ -401,7 +401,7 @@ mod tests {
     }
 
     /// `as_wire_str` is what protocol/GUI sees. Round-trip through the
-    /// `from_*` lookup must hold for every variant — protects against an
+    /// `from_*` lookup must hold for every variant - protects against an
     /// accidental serde rename or typo silently breaking the wire shape.
     #[test]
     fn service_surface_wire_strings_round_trip_through_inference() {
@@ -428,7 +428,7 @@ mod tests {
     }
 
     /// `camera_cv` NIE ma mapowania z `engine.category` (kategoria `vision`
-    /// obejmuje też depth itp.) — surface trafia do katalogu wyłącznie z
+    /// obejmuje też depth itp.) - surface trafia do katalogu wyłącznie z
     /// jawnego `service_surfaces` w TOML, więc round-trip idzie tylko po wire.
     #[test]
     fn camera_cv_wire_round_trip_without_category_mapping() {

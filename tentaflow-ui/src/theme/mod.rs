@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: theme/mod.rs
-// Opis: Motyw wizualny — kolory, fonty, spacing, dark/light mode.
+// Opis: Motyw wizualny - kolory, fonty, spacing, dark/light mode.
 // =============================================================================
 
 use egui::{Color32, FontFamily, FontId, CornerRadius, Stroke, TextStyle, Visuals};
@@ -177,7 +177,7 @@ impl Theme {
         }
     }
 
-    /// Zastosuj motyw do kontekstu egui — kolory, fonty, spacing, widget style
+    /// Zastosuj motyw do kontekstu egui - kolory, fonty, spacing, widget style
     pub fn apply(&self, ctx: &egui::Context) {
         let mut visuals = if self.dark_mode {
             Visuals::dark()
@@ -191,24 +191,24 @@ impl Theme {
         visuals.extreme_bg_color = self.palette.bg_primary;
         visuals.faint_bg_color = self.palette.bg_secondary;
 
-        // Kolory widgetow — nieaktywne
+        // Kolory widgetow - nieaktywne
         visuals.widgets.inactive.bg_fill = self.palette.bg_secondary;
         visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.palette.text_secondary);
         visuals.widgets.inactive.corner_radius = CornerRadius::from(self.widgets.button_rounding);
         visuals.widgets.inactive.bg_stroke = Stroke::new(self.widgets.border_width, self.palette.border);
 
-        // Kolory widgetow — hover
+        // Kolory widgetow - hover
         visuals.widgets.hovered.bg_fill = self.accent.linear_multiply(0.15);
         visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, self.palette.text_primary);
         visuals.widgets.hovered.corner_radius = CornerRadius::from(self.widgets.button_rounding);
         visuals.widgets.hovered.bg_stroke = Stroke::new(self.widgets.border_width, self.accent);
 
-        // Kolory widgetow — aktywne (wcisniete)
+        // Kolory widgetow - aktywne (wcisniete)
         visuals.widgets.active.bg_fill = self.accent.linear_multiply(0.3);
         visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, self.palette.text_primary);
         visuals.widgets.active.corner_radius = CornerRadius::from(self.widgets.button_rounding);
 
-        // Kolory widgetow — otwarte (np. dropdown)
+        // Kolory widgetow - otwarte (np. dropdown)
         visuals.widgets.open.bg_fill = self.palette.bg_panel;
         visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, self.accent);
 

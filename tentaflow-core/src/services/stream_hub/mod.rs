@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/stream_hub/mod.rs — public API for the binary stream hub
+// File: services/stream_hub/mod.rs - public API for the binary stream hub
 // =============================================================================
 //
 // Chunk A of the WS streaming foundation: a generic pub/sub layer that lets

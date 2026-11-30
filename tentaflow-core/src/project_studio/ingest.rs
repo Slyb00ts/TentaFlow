@@ -1,4 +1,4 @@
-// ===== File: project_studio/ingest.rs — chunked uploads + knowledge-source ingest jobs =====
+// ===== File: project_studio/ingest.rs - chunked uploads + knowledge-source ingest jobs =====
 //
 // Three responsibilities:
 //   1. Chunked uploads persist owner metadata and committed offsets next to
@@ -88,16 +88,16 @@ pub fn graph_extraction_value(enabled: bool) -> &'static str {
     }
 }
 
-/// Graph collection holding the project's knowledge graph — the same collection
+/// Graph collection holding the project's knowledge graph - the same collection
 /// name the RAG retrieval nodes read, so a project graph is queryable by the
 /// existing graph nodes without a second naming scheme.
 pub const GRAPH_COLLECTION: &str = "kg_active";
 
-/// Chunks per embeddings request — bounds request size and lets cancel react
+/// Chunks per embeddings request - bounds request size and lets cancel react
 /// between batches on large files.
 const EMBED_BATCH: usize = 16;
 
-/// Vector scope for a project — a pseudo addon id, so the per-tenant quota and
+/// Vector scope for a project - a pseudo addon id, so the per-tenant quota and
 /// registry rows in `addon_vector_namespaces` apply unchanged.
 pub fn vector_scope(project_id: &str) -> String {
     format!("ps-{project_id}")
@@ -112,7 +112,7 @@ pub fn vector_scope(project_id: &str) -> String {
 // =============================================================================
 
 /// Anulowanie biezacych zadan tego procesu. Wspolny typ z
-/// `services::cancel_registry` — kazda z trzech kopii tej mapy miala wlasna
+/// `services::cancel_registry` - kazda z trzech kopii tej mapy miala wlasna
 /// implementacje, a ta w Project Studio wprost nazywala sie lustrem benchmarku.
 static INGEST_CANCEL: crate::services::cancel_registry::CancelRegistry =
     crate::services::cancel_registry::CancelRegistry::new();
@@ -130,13 +130,13 @@ fn unregister_cancel(job_id: &str) {
 ///
 /// Three places have to agree, because a job now has three lives: waiting in
 /// the queue, claimed by a worker, and running inside this process.
-///   * waiting  — the queue row is removed here and now and the job is closed
+///   * waiting  - the queue row is removed here and now and the job is closed
 ///     as cancelled, because the callers that cancel (project delete, source
 ///     delete) then WAIT for a terminal status, and leaving the row for a busy
 ///     worker would make that wait depend on unrelated ingest.
-///   * claimed  — the request is persisted on the row; the worker's next
+///   * claimed  - the request is persisted on the row; the worker's next
 ///     heartbeat turns it into its local flag.
-///   * running here — the in-memory token is tripped, which is what reaches a
+///   * running here - the in-memory token is tripped, which is what reaches a
 ///     job already inside a file (the flow cancel path).
 pub fn signal_cancel(job_id: &str) -> bool {
     let outcome = ingest_jobs::pool()
@@ -676,7 +676,7 @@ const ORPHAN_BLOB_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// Best-effort GC of the project `files/` directory, run when a project pool
 /// is freshly opened: stale part files (aborted uploads, restarts) and blobs
 /// that neither a `source_files` row nor any attachments_json entry (cases,
-/// run items, run steps, tasks — risk F.6) references any more. Never fails
+/// run items, run steps, tasks - risk F.6) references any more. Never fails
 /// the open.
 pub fn cleanup_files_dir(pool: &DbPool, dir_path: &Path) {
     let files_dir = dir_path.join("files");
@@ -685,7 +685,7 @@ pub fn cleanup_files_dir(pool: &DbPool, dir_path: &Path) {
     };
     let now = std::time::SystemTime::now();
     // One pass over the reference tables instead of a per-blob count query.
-    // A read failure disables blob GC for this run — never treat a blob as
+    // A read failure disables blob GC for this run - never treat a blob as
     // orphaned on uncertainty (stale part cleanup still proceeds).
     let referenced = repository::referenced_blob_sha256s(pool).ok();
     let staged = cleanup_uploads(dir_path).ok();
@@ -722,8 +722,8 @@ pub fn cleanup_files_dir(pool: &DbPool, dir_path: &Path) {
 }
 
 /// Startup recovery, run when a project pool is freshly opened: a 'running'
-/// job the QUEUE no longer holds has no future — either its worker died
-/// mid-job or it was never enqueued — so it is closed as failed, otherwise
+/// job the QUEUE no longer holds has no future - either its worker died
+/// mid-job or it was never enqueued - so it is closed as failed, otherwise
 /// pollers and the delete paths would wait on it forever.
 ///
 /// The queue is the authority, not the in-process cancel registry: a job that
@@ -731,7 +731,7 @@ pub fn cleanup_files_dir(pool: &DbPool, dir_path: &Path) {
 /// it because no task of THIS process holds it would defeat the whole point of
 /// persisting it.
 ///
-/// THIS FUNCTION OWNS THE TERMINAL WRITE for an orphan — the job row AND the
+/// THIS FUNCTION OWNS THE TERMINAL WRITE for an orphan - the job row AND the
 /// source it was indexing. A source left at `indexing` is a document that is
 /// forever mid-ingest in the UI, and no other caller is in a position to close
 /// it: the write is guarded (`finish_ingest_job` only lands on a row still
@@ -787,7 +787,7 @@ pub async fn embed_texts(router: &Router, texts: Vec<String>) -> Result<Vec<Vec<
         user: None,
         extra: serde_json::Map::new(),
     };
-    // §2.5 — project ingest / retrieval embeddings run on behalf of a project,
+    // §2.5 - project ingest / retrieval embeddings run on behalf of a project,
     // not of the user who happened to trigger the job.
     let mut rctx = crate::services::runtime::context::ExecutionContext::new(
         None,
@@ -907,7 +907,7 @@ pub fn delete_file_graph(
 ) -> Result<(u64, u64)> {
     #[cfg(feature = "graph")]
     {
-        // Same instance scope as the vector side — one project, one pseudo addon
+        // Same instance scope as the vector side - one project, one pseudo addon
         // id, so quota and registry rows line up across both stores.
         crate::services::graph_manager(core_db)
             .delete_document_in(org_id, &vector_scope(project_id), GRAPH_COLLECTION, file_id)
@@ -1015,7 +1015,7 @@ struct ChunkText {
 
 /// Writes all chunks of one file: cleanup-then-reingest (old vectors of the
 /// doc removed first, so a shrinking re-ingest leaves no orphans) + rollback
-/// of every ref on batch failure — no partial file ingest, mirroring the
+/// of every ref on batch failure - no partial file ingest, mirroring the
 /// `store` node adapter semantics.
 #[allow(clippy::too_many_arguments)]
 fn store_chunks_blocking(
@@ -1037,7 +1037,7 @@ fn store_chunks_blocking(
 
     let mgr = crate::services::vector_namespace_manager(core_db);
     let scope = vector_scope(project_id);
-    // Cleanup-then-reingest with a REAL embedding as the search probe — the
+    // Cleanup-then-reingest with a REAL embedding as the search probe - the
     // zero vector degenerates under cosine, a fresh vector of the same doc
     // lands near the old ones and maximises cleanup recall (store.rs pattern).
     match mgr.get(org_id, &scope, VECTOR_NAMESPACE) {
@@ -1133,7 +1133,7 @@ fn store_chunks_blocking(
 // Extraction
 // =============================================================================
 
-/// File extensions treated as source code — chunked line-based with a path
+/// File extensions treated as source code - chunked line-based with a path
 /// header so the embedding carries file identity and line provenance.
 const CODE_EXTS: &[&str] = &[
     "rs",
@@ -1191,7 +1191,7 @@ pub fn is_text_preview(path: &str, mime: &str, bytes: &[u8]) -> bool {
 // =============================================================================
 
 /// Per-file size cap of a code source. Bigger files are generated artifacts,
-/// minified bundles or binaries — never useful knowledge chunks (risk R8).
+/// minified bundles or binaries - never useful knowledge chunks (risk R8).
 pub const MAX_TREE_FILE_BYTES: u64 = 512 * 1024;
 /// Entry cap of one code tree.
 pub const MAX_TREE_FILES: usize = 5_000;
@@ -1278,7 +1278,7 @@ fn tree_text_mime(path: &str) -> &'static str {
 
 /// Walks an extracted/cloned source tree, keeps the text and source-code files
 /// within the budgets and writes each one into `<dir_path>/files/<sha256>`.
-/// Returns the collected files in stable path order. Blocking IO — call from
+/// Returns the collected files in stable path order. Blocking IO - call from
 /// `spawn_blocking`.
 pub fn collect_tree_files(root: &Path, dir_path: &Path) -> Result<Vec<CollectedFile>> {
     let files_dir = dir_path.join("files");
@@ -1294,7 +1294,7 @@ pub fn collect_tree_files(root: &Path, dir_path: &Path) -> Result<Vec<CollectedF
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_string();
-            // symlink_metadata: a symlink is never followed — a repo may point
+            // symlink_metadata: a symlink is never followed - a repo may point
             // one at /etc and the walk must not read through it.
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
@@ -1513,7 +1513,7 @@ fn extract_file(dir_path: &Path, work: &FileWork) -> Result<ExtractOutcome> {
             }
             Ok(ExtractOutcome::Chunks(prose_chunks(&page.text)))
         }
-        // Tu trafiaja juz TYLKO pliki kodu — `process_file` kieruje kazdy inny blob
+        // Tu trafiaja juz TYLKO pliki kodu - `process_file` kieruje kazdy inny blob
         // do wspolnego flow-ingestu. Proza, office, PDF, skany i obrazy sa jego
         // sprawa; ta sciezka zostaje wylacznie dla chunkowania po liniach z
         // zakresem linii jako `location`, ktorego wezel `chunk` nie odtwarza.
@@ -1532,7 +1532,7 @@ fn extract_file(dir_path: &Path, work: &FileWork) -> Result<ExtractOutcome> {
 // =============================================================================
 
 /// Everything a job needs, captured at the call site. `core_db` and `router`
-/// are process-wide handles and do NOT travel through the queue — they are
+/// are process-wide handles and do NOT travel through the queue - they are
 /// published for the workers (see [`WorkerRuntime`]); the rest is the durable
 /// payload.
 pub struct IngestTask {
@@ -1579,7 +1579,7 @@ struct JobPayload {
     files: Vec<FileWork>,
 }
 
-/// Handles a queue worker cannot obtain from a request context — a job
+/// Handles a queue worker cannot obtain from a request context - a job
 /// recovered after a restart has no session behind it. Published by whichever
 /// runs first: the startup wiring (`start_workers`) or the first enqueue in an
 /// embedding that has no startup hook.
@@ -1598,8 +1598,8 @@ fn wake() -> &'static tokio::sync::Notify {
     WAKE.get_or_init(tokio::sync::Notify::new)
 }
 
-/// Safety net behind the wake signal: a job enqueued by ANOTHER process run —
-/// i.e. one that outlived a restart — has no live notifier behind it.
+/// Safety net behind the wake signal: a job enqueued by ANOTHER process run -
+/// i.e. one that outlived a restart - has no live notifier behind it.
 const IDLE_POLL: std::time::Duration = std::time::Duration::from_secs(30);
 
 fn publish_runtime(core_db: DbPool, router: Arc<Router>) {
@@ -1613,7 +1613,7 @@ fn publish_runtime(core_db: DbPool, router: Arc<Router>) {
 ///
 /// It does NOT write the terminal job or source status itself. Deleting the
 /// queue row is what turns the job into an orphan, and `recover_orphaned_jobs`
-/// is the single owner of what that means for the project — it also runs from
+/// is the single owner of what that means for the project - it also runs from
 /// `project_db::open`'s fresh-open hook, so a project this queue sweep never
 /// names still gets recovered. Writing the row here as well produced the bug
 /// this ordering exists to prevent: the open below fires that hook, the hook's
@@ -1653,7 +1653,7 @@ pub fn reconcile_orphans() {
 
 /// How many jobs may be IN PROGRESS at once in this process. It equals
 /// `MAX_CONCURRENT_DOCUMENT_INGESTS` only because both are "two"; they bound
-/// different things and this one is a genuine second limit — the gate in
+/// different things and this one is a genuine second limit - the gate in
 /// `execute_ingest` counts DOCUMENTS across Project Studio and the RAG addon,
 /// so a worker CAN sit idle holding a job while the addon holds both document
 /// permits. A job waiting for a worker is reported as queued (`start_job`),
@@ -1678,7 +1678,7 @@ pub fn start_workers(core_db: DbPool, router: Arc<Router>) {
 /// Keeps one worker slot filled. `worker_loop` never returns, so its task
 /// ending at all means it panicked somewhere the per-job guard does not cover
 /// (the claim, the wake, the select). Without this the pool would shrink
-/// silently — one worker per panic — until nothing ingested for the life of the
+/// silently - one worker per panic - until nothing ingested for the life of the
 /// process, and `WORKERS_STARTED` would block any restart.
 async fn supervise_worker() {
     loop {
@@ -1822,7 +1822,7 @@ fn undeleted_lock() -> std::sync::MutexGuard<
 }
 
 /// Deletes the queue row of a job that is already recorded in its project. A
-/// failure is REMEMBERED rather than retried on the spot — the worker loop
+/// failure is REMEMBERED rather than retried on the spot - the worker loop
 /// tries again on its next pass, which bounds the retry to the loop's own
 /// cadence instead of spinning on a file that is not writable.
 fn finish_queue_row(pool: &DbPool, job: &crate::services::ingest_jobs::QueuedJob) {
@@ -1908,11 +1908,11 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
     }
 
     // Wspolbieznosc ogranicza JEDNA bramka w `execute_ingest`
-    // (`services::ingest_gate`), przez ktora przechodzi tez addon RAG — a
+    // (`services::ingest_gate`), przez ktora przechodzi tez addon RAG - a
     // liczy ona DOKUMENTY, czyli to, co realnie ogranicza pamiec.
     //
     // Zadanie anulowane, zanim tknelo jakikolwiek plik, konczy sie terminalnie
-    // bez przetwarzania — na tym opieraja sie sciezki kasowania — bo `run_job`
+    // bez przetwarzania - na tym opieraja sie sciezki kasowania - bo `run_job`
     // sprawdza flage przed kazdym plikiem.
     if cancel.load(Ordering::Relaxed) {
         let _ = repository::finish_ingest_job(&project_pool, &job_id, "cancelled", "");
@@ -1963,7 +1963,7 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
         .await;
     }
 
-    // Terminal from the DB row — the single source of truth the polling
+    // Terminal from the DB row - the single source of truth the polling
     // endpoint also reads (success | failed | cancelled).
     let (status, error) = match repository::get_ingest_job(&project_pool, &job_id) {
         Ok(Some(job)) => (job.status, job.error),
@@ -1977,7 +1977,7 @@ async fn run_claimed(job: crate::services::ingest_jobs::QueuedJob) {
 }
 
 /// Runs the pipeline supervised and turns a panic in it into a terminal job
-/// status — a panicking job must end FAILED, never stay `running` forever.
+/// status - a panicking job must end FAILED, never stay `running` forever.
 async fn run_guarded<F>(project_pool: &DbPool, job_id: &str, fut: F)
 where
     F: std::future::Future<Output = ()> + Send + 'static,
@@ -2036,11 +2036,11 @@ fn emit_end_and_close(
 }
 
 /// Persists the job and returns; a worker drains the queue. The job outlives
-/// the process that accepted it, which is the whole point — before this it was
+/// the process that accepted it, which is the whole point - before this it was
 /// a `tokio::spawn` that a restart dropped silently.
 ///
 /// The log_bus channel is opened BEFORE returning (the response reaches the
-/// frontend before any worker picks the job up — an immediate stream subscribe
+/// frontend before any worker picks the job up - an immediate stream subscribe
 /// must find the channel), and the cancel token is NOT registered here: a
 /// cancel arriving while the job waits is persisted in the queue row instead,
 /// which is the only representation that survives a restart.
@@ -2091,8 +2091,8 @@ pub fn start_job(task: IngestTask) {
 /// the queue with nobody working on it, and saying nothing would leave the
 /// stream blank until a worker got to it.
 ///
-/// It reports only what the queue can prove — how many jobs are outstanding
-/// ahead of this one — and never that the job is running: fewer outstanding
+/// It reports only what the queue can prove - how many jobs are outstanding
+/// ahead of this one - and never that the job is running: fewer outstanding
 /// jobs than workers means one is free, so there is no wait worth announcing.
 fn announce_queue_wait(tx: &tokio::sync::broadcast::Sender<BusMessage>, job_id: &str) {
     let Ok(pool) = ingest_jobs::pool() else {
@@ -2185,7 +2185,7 @@ async fn run_job(
             &job_id,
             "log",
             "extract",
-            "knowledge graph extraction is on — one extra model pass per chunk batch".to_string(),
+            "knowledge graph extraction is on - one extra model pass per chunk batch".to_string(),
             0,
         );
     }
@@ -2266,7 +2266,7 @@ async fn run_job(
                     &job_id,
                     "progress",
                     "store",
-                    format!("{} — {} chunks", work.path, chunks),
+                    format!("{} - {} chunks", work.path, chunks),
                     progress,
                 );
             }
@@ -2362,7 +2362,7 @@ enum FileResult {
 }
 
 /// `IngestRequest.options` for one file. They are copied verbatim into
-/// `envelope.meta`, so this carries only vector METADATA and the graph toggle —
+/// `envelope.meta`, so this carries only vector METADATA and the graph toggle -
 /// never a decision about WHERE anything is written (that rides on the request's
 /// `vector_home` / `graph_home` fields, which no node can rewrite).
 fn ingest_flow_options(
@@ -2386,7 +2386,7 @@ fn ingest_flow_options(
         serde_json::Value::String(path.to_string()),
     );
     // Projects DO establish a graph home (`<project>/graph` on the request), so
-    // the structural gate in `graph_extract` is open here — this is the caller
+    // the structural gate in `graph_extract` is open here - this is the caller
     // the node is aimed at. Whether extraction actually runs is the project's
     // own `graph_extraction` setting (default off: it costs an extra LLM pass
     // per chunk batch on every ingest). Stamped explicitly in BOTH directions
@@ -2416,7 +2416,7 @@ fn ingest_flow_options(
 /// produces. An entity that only the old version of the file named would keep
 /// naming that file forever, and `graph_search` would answer with it.
 ///
-/// Only the entities THIS document still names are withdrawn — the provenance
+/// Only the entities THIS document still names are withdrawn - the provenance
 /// document set keeps a row alive for every other document naming it, so a
 /// shared entity is never collateral damage.
 ///
@@ -2432,7 +2432,7 @@ async fn clear_stale_file_graph(
     let org = org_id.to_string();
     let project = project_id.to_string();
     let file = file_id.to_string();
-    // Cozo writes are blocking and take the collection write lock — off the
+    // Cozo writes are blocking and take the collection write lock - off the
     // async worker, like every other store call on this path.
     match tokio::task::spawn_blocking(move || delete_file_graph(&db, &org, &project, &file)).await {
         Ok(Ok((nodes, edges))) => {
@@ -2456,7 +2456,7 @@ async fn clear_stale_file_graph(
 ///
 /// Tozsamosc pisania jedzie w `ExecutionContext` (scope `ps-<project_id>`), a nie w
 /// opcjach: `options` sa przepisywane wprost do `envelope.meta`, ktore moze nadpisac
-/// kazdy wezel. `doc_id`/`source_id`/`path` ida przez meta swiadomie — to metadane
+/// kazdy wezel. `doc_id`/`source_id`/`path` ida przez meta swiadomie - to metadane
 /// wektora, ktore wezel `store` ma zapisac, a nie decyzje o tym, GDZIE pisze.
 ///
 /// Anulowanie: `execute_ingest` nie widzi naszej flagi, wiec pilnujemy jej obok i
@@ -2517,7 +2517,7 @@ async fn ingest_file_via_flow(
         flow_depth: 0,
     };
 
-    // §2.5 — the acting identity is the project: an ingest job outlives the
+    // §2.5 - the acting identity is the project: an ingest job outlives the
     // session that queued it, so the project id is the honest actor.
     let mut rctx = crate::services::runtime::context::ExecutionContext::new(
         None,
@@ -2577,7 +2577,7 @@ async fn process_file(
     cancel: &Arc<AtomicBool>,
 ) -> FileResult {
     // Pliki binarne, ktore umie wspolny flow (proza / office / PDF / skan /
-    // obraz), ida przez NIEGO — jedna implementacja parsowania, chunkingu,
+    // obraz), ida przez NIEGO - jedna implementacja parsowania, chunkingu,
     // embeddingu i zapisu, wspolna z addonem RAG. Natywnie zostaja tylko dwa
     // przypadki bez odpowiednika we flow: kod (chunkowany po liniach, z zakresem
     // linii jako `location`) i zrodla URL (trigger flow-ingestu przyjmuje wylacznie
@@ -2612,7 +2612,7 @@ async fn process_file(
         .await;
     }
 
-    // Extraction is CPU/IO heavy (pdfium, zip, blocking HTTP) — off the
+    // Extraction is CPU/IO heavy (pdfium, zip, blocking HTTP) - off the
     // async worker.
     let extracted = {
         let dir = dir_path.to_path_buf();
@@ -2978,7 +2978,7 @@ mod tests {
     use super::*;
 
     /// Publishes ONE process-wide queue for the whole test binary, exactly as
-    /// startup does — `start_job`, `signal_cancel` and `recover_orphaned_jobs`
+    /// startup does - `start_job`, `signal_cancel` and `recover_orphaned_jobs`
     /// read the global handle, and a per-test pool would not exercise them.
     /// The guard makes queue tests exclusive: they assert on WHICH job a claim
     /// returns, and a parallel test's job in the same queue would decide that
@@ -3004,7 +3004,7 @@ mod tests {
     }
 
     /// A project database with one source and one job row, WITHOUT the central
-    /// registry — enough for everything that writes a terminal job status.
+    /// registry - enough for everything that writes a terminal job status.
     fn project_db_with_job(dir: &Path, job_id: &str) -> DbPool {
         std::fs::create_dir_all(dir.join("files")).expect("files dir");
         let (pool, _) = super::super::project_db::open_pool_at(dir).expect("project db");
@@ -3212,8 +3212,8 @@ mod tests {
     }
 
     /// A project that exists BOTH in the central registry and on disk, so
-    /// `project_db::open` — the call the worker path makes, having no request
-    /// context to inherit a pool from — resolves it exactly as in production.
+    /// `project_db::open` - the call the worker path makes, having no request
+    /// context to inherit a pool from - resolves it exactly as in production.
     /// Returns the project id, its directory and the sha of one empty code
     /// blob the pipeline can run on.
     fn registered_project(root: &Path) -> (String, PathBuf, String) {
@@ -3282,7 +3282,7 @@ mod tests {
     }
 
     /// Waits for the project row to leave `running`. The re-notify covers the
-    /// window in which a worker has not yet registered for the wake signal —
+    /// window in which a worker has not yet registered for the wake signal -
     /// production closes it with `IDLE_POLL`, which no test wants to sit
     /// through.
     async fn await_terminal(
@@ -3428,8 +3428,8 @@ mod tests {
         ingest_jobs::finish(&queue, &claim).expect("finish");
     }
 
-    /// A panic OUTSIDE the pipeline — in `run_claimed` itself, where the
-    /// project database, the terminal read and the stream close live — must not
+    /// A panic OUTSIDE the pipeline - in `run_claimed` itself, where the
+    /// project database, the terminal read and the stream close live - must not
     /// take the worker down with it. The job is recorded, the queue row goes,
     /// and the SAME worker completes the next job.
     #[tokio::test]
@@ -3533,7 +3533,7 @@ mod tests {
     }
 
     /// The crash shape the reconciliation exists for, with the project pool
-    /// CLOSED — so `project_db::open` inside the sweep is a fresh one and fires
+    /// CLOSED - so `project_db::open` inside the sweep is a fresh one and fires
     /// its recovery hook. That hook used to close the job first, after which the
     /// sweep's own guarded write found nothing left to guard and skipped the
     /// source: the job ended `failed` and the document stayed `indexing` for the
@@ -3561,7 +3561,7 @@ mod tests {
         );
     }
 
-    /// The same orphan on a project pool this process ALREADY holds open — the
+    /// The same orphan on a project pool this process ALREADY holds open - the
     /// case the fresh-open hook does not cover, because there is no fresh open.
     /// The sweep must recover it through its own explicit call, or the queue row
     /// disappears while the project database still claims the job is running.
@@ -3585,7 +3585,7 @@ mod tests {
 
     /// The crash window: the worker wrote the terminal project row and died
     /// before deleting its queue row. The next startup sees a `running` row of
-    /// a dead instance — and must NOT rewrite a recorded success as
+    /// a dead instance - and must NOT rewrite a recorded success as
     /// "interrupted by restart".
     #[test]
     fn reconciliation_never_rewrites_a_recorded_success() {
@@ -3668,8 +3668,8 @@ mod tests {
     /// A job that has to WAIT for a worker says so on its own stream. Before the
     /// queue, a job that could not start reported it through the document gate;
     /// with workers bounded, a job can now wait in the QUEUE instead and used to
-    /// emit nothing at all. The line states what the queue can prove — the work
-    /// ahead of it — and claims no progress.
+    /// emit nothing at all. The line states what the queue can prove - the work
+    /// ahead of it - and claims no progress.
     #[test]
     fn a_job_queued_behind_others_reports_the_wait() {
         let (_guard, queue) = exclusive_queue();
@@ -3987,14 +3987,14 @@ mod tests {
         assert_eq!(
             off.get("graph_enabled"),
             Some(&serde_json::Value::Bool(false)),
-            "Projects ingest must state the graph decision, not stay silent — an \
+            "Projects ingest must state the graph decision, not stay silent - an \
              absent key means ON in the shared node"
         );
         let on = super::ingest_flow_options("file-1", "src-1", "docs/a.pdf", true, Some("projekt-llm"));
         assert_eq!(
             on.get("graph_enabled"),
             Some(&serde_json::Value::Bool(true)),
-            "a project that opted in must reach the node with the toggle ON — \
+            "a project that opted in must reach the node with the toggle ON - \
              otherwise the setting is unreachable and the feature is dead"
         );
         assert_eq!(
@@ -4028,7 +4028,7 @@ mod tests {
         .expect("store on");
         assert!(
             super::graph_extraction_enabled(&pool),
-            "enabling must be reachable — this is the whole point of the setting"
+            "enabling must be reachable - this is the whole point of the setting"
         );
 
         repository::set_setting(
@@ -4052,7 +4052,7 @@ mod tests {
 
     /// Part B: re-ingesting a CHANGED file must withdraw the entities only the
     /// previous version named, and must NOT touch an entity another document
-    /// still names — that second half is what the provenance document set exists
+    /// still names - that second half is what the provenance document set exists
     /// for, and a naive "delete the collection" cleanup would fail it.
     #[cfg(feature = "graph")]
     #[tokio::test]
@@ -4117,7 +4117,7 @@ mod tests {
 
         // file-1 changed on disk and is ingested again: the pre-ingest cleanup
         // runs first, then the new contribution is written. The new version no
-        // longer mentions the shared employer — that is deliberate, so nothing
+        // longer mentions the shared employer - that is deliberate, so nothing
         // after the cleanup can re-create `eth_zurich` and mask a cleanup that
         // wrongly took it.
         super::clear_stale_file_graph(&core_db, ORG, PROJECT, "file-1")
@@ -4140,7 +4140,7 @@ mod tests {
         );
         assert!(
             csr.ids.iter().any(|id| id == "eth_zurich"),
-            "file-2 still names the employer — the cleanup must not take it: {:?}",
+            "file-2 still names the employer - the cleanup must not take it: {:?}",
             csr.ids
         );
         assert!(

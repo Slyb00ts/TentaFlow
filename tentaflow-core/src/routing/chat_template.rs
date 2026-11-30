@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/chat_template.rs
-// Opis: System szablonow chatu — auto-detekcja i formatowanie promptow
+// Opis: System szablonow chatu - auto-detekcja i formatowanie promptow
 //       dla roznych architektur modeli (ChatML, Llama3, Mistral, Plain).
 // =============================================================================
 
@@ -26,29 +26,29 @@ const CHATML_CLOSED_THOUGHTS: [(&str, &str); 2] = [
     ("<think></think>", "<think></think>"),
 ];
 
-/// Szablon formatowania chatu — odpowiada architekturze modelu
+/// Szablon formatowania chatu - odpowiada architekturze modelu
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatTemplate {
-    /// ChatML (Qwen, Bielik, Yi, OpenHermes) — <|im_start|>/<|im_end|>
+    /// ChatML (Qwen, Bielik, Yi, OpenHermes) - <|im_start|>/<|im_end|>
     ChatML,
     /// ChatML of a reasoning model (Qwen 3.5, Granite 4.2): the answer opens
     /// with the closed reasoning block of the model's own template.
     ChatMLClosedThought(&'static str),
-    /// Llama 3 — <|begin_of_text|>, <|start_header_id|>/<|end_header_id|>
+    /// Llama 3 - <|begin_of_text|>, <|start_header_id|>/<|end_header_id|>
     Llama3,
-    /// Mistral / Mixtral — [INST]/[/INST]
+    /// Mistral / Mixtral - [INST]/[/INST]
     Mistral,
     /// Mistral with a system role of its own (Ministral 3):
     /// `<s>[SYSTEM_PROMPT]…[/SYSTEM_PROMPT][INST]…[/INST]`, no padding spaces.
     MistralSystemTags,
-    /// Gemma 4 — <|turn>role ... <turn|>, the assistant role is `model`.
+    /// Gemma 4 - <|turn>role ... <turn|>, the assistant role is `model`.
     /// `closed_thought`: the model's own template opens the answer with an
     /// empty reasoning channel when thinking is off (the 12B does, the E4B does
     /// not); without it such a model answers erratically.
     Gemma { closed_thought: bool },
-    /// Alpaca — ### Instruction / ### Input / ### Response
+    /// Alpaca - ### Instruction / ### Input / ### Response
     Alpaca,
-    /// Fallback — prosty format tekstowy bez specjalnych tokenow
+    /// Fallback - prosty format tekstowy bez specjalnych tokenow
     Plain,
 }
 
@@ -75,8 +75,8 @@ impl ChatTemplate {
     }
 
     /// Formatuje liste wiadomosci wedlug szablonu modelu.
-    /// `add_generation_prompt` — czy dodac poczatek odpowiedzi asystenta na koncu.
-    /// `thinking` — the caller asked for reasoning; a template without a
+    /// `add_generation_prompt` - czy dodac poczatek odpowiedzi asystenta na koncu.
+    /// `thinking` - the caller asked for reasoning; a template without a
     /// reasoning switch ignores it. The engine removes the reasoning from the
     /// answer by the markers of the same template.
     pub fn format_messages(
@@ -153,7 +153,7 @@ impl ChatTemplate {
     // FORMATY SZABLONOW
     // ========================================================================
 
-    /// ChatML — uzywany przez Qwen, Bielik, Yi, OpenHermes
+    /// ChatML - uzywany przez Qwen, Bielik, Yi, OpenHermes
     fn format_chatml(
         messages: &[ChatMessage],
         add_generation_prompt: bool,
@@ -202,7 +202,7 @@ impl ChatTemplate {
         output
     }
 
-    /// Llama 3 — uzywany przez Meta Llama 3.x
+    /// Llama 3 - uzywany przez Meta Llama 3.x
     fn format_llama3(messages: &[ChatMessage], add_generation_prompt: bool) -> String {
         let mut output = String::from("<|begin_of_text|>");
 
@@ -267,7 +267,7 @@ impl ChatTemplate {
         output
     }
 
-    /// Mistral / Mixtral — format [INST]
+    /// Mistral / Mixtral - format [INST]
     fn format_mistral(messages: &[ChatMessage], _add_generation_prompt: bool) -> String {
         let mut output = String::new();
         let mut system_text = String::new();
@@ -310,7 +310,7 @@ impl ChatTemplate {
         output
     }
 
-    /// Alpaca — prosty format instrukcji
+    /// Alpaca - prosty format instrukcji
     fn format_alpaca(messages: &[ChatMessage], add_generation_prompt: bool) -> String {
         let mut system_text = String::new();
         let mut user_text = String::new();
@@ -344,7 +344,7 @@ impl ChatTemplate {
         output
     }
 
-    /// Plain — fallback bez specjalnych tokenow
+    /// Plain - fallback bez specjalnych tokenow
     fn format_plain(messages: &[ChatMessage], add_generation_prompt: bool) -> String {
         let mut output = String::new();
 
@@ -395,7 +395,7 @@ pub fn detect_chat_template(model_dir: &Path) -> ChatTemplate {
         Ok(content) => content,
         Err(e) => {
             warn!(
-                "Nie udalo sie wczytac tokenizer_config.json z {}: {} — uzywam Plain",
+                "Nie udalo sie wczytac tokenizer_config.json z {}: {} - uzywam Plain",
                 model_dir.display(),
                 e,
             );
@@ -407,7 +407,7 @@ pub fn detect_chat_template(model_dir: &Path) -> ChatTemplate {
         Ok(v) => v,
         Err(e) => {
             warn!(
-                "Blad parsowania tokenizer_config.json: {} — uzywam Plain",
+                "Blad parsowania tokenizer_config.json: {} - uzywam Plain",
                 e
             );
             return ChatTemplate::Plain;
@@ -465,7 +465,7 @@ pub fn detect_chat_template(model_dir: &Path) -> ChatTemplate {
         return ChatTemplate::Gemma { closed_thought };
     }
 
-    // Krok 2: Sprawdz added_tokens_decoder — szukaj specjalnych tokenow
+    // Krok 2: Sprawdz added_tokens_decoder - szukaj specjalnych tokenow
     if let Some(added_tokens) = config.get("added_tokens_decoder") {
         let tokens_str = added_tokens.to_string();
 
@@ -493,7 +493,7 @@ pub fn detect_chat_template(model_dir: &Path) -> ChatTemplate {
     }
 
     warn!(
-        "Nie udalo sie wykryc szablonu chatu dla {} — uzywam Plain",
+        "Nie udalo sie wykryc szablonu chatu dla {} - uzywam Plain",
         model_dir.display(),
     );
     ChatTemplate::Plain

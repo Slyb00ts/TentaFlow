@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-retry-policy.test.js — retry policy editing rules and the words about attempts ============
+// ============ File: flows-builder/process-retry-policy.test.js - retry policy editing rules and the words about attempts ============
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test, { after } from 'node:test';

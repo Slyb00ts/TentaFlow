@@ -1,12 +1,12 @@
-// ===== File: nvdec_downstream_probe.rs — does the REAL downstream negotiate? =====
+// ===== File: nvdec_downstream_probe.rs - does the REAL downstream negotiate? =====
 //
 // The pad probes proved that on the LIVE camera, depay+parse deliver valid
 // byte-stream H.264 to nvh264dec and the decoder emits ZERO frames with no error.
 // `nvdec_branch_probe` decoded 746 frames via mediamtx, but with a plain (AVC)
-// parse and an RTSP front — so it cannot separate "downstream negotiation" from
+// parse and an RTSP front - so it cannot separate "downstream negotiation" from
 // "live Axis RTP". This probe removes both variables: it feeds a RECORDED Axis
 // clip (raw pre-decode H.264, byte-stream forced exactly like production) through
-// the EXACT production tail — nvh264dec → cudadownload → sink — and counts frames
+// the EXACT production tail - nvh264dec → cudadownload → sink - and counts frames
 // at the decoder src AND at the download output.
 //
 //   CUDA_VISIBLE_DEVICES=7 cargo run --release --features camera \
@@ -32,7 +32,7 @@ fn main() {
     // `strip-dts` reproduces the live RTP condition on a file: rtph264depay often
     // hands the decoder buffers with no DTS, and nvh264dec needs DTS to reorder
     // B-frames. If clearing DTS here makes the decoder go silent, the live failure
-    // is confirmed as a missing-DTS reorder stall — provable off-camera.
+    // is confirmed as a missing-DTS reorder stall - provable off-camera.
     let strip_dts = std::env::args().nth(2).as_deref() == Some("strip-dts");
     gst::init().expect("gst init");
     println!(

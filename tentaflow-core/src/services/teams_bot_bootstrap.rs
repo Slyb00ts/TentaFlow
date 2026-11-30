@@ -7,15 +7,15 @@ use anyhow::Result;
 
 use crate::db::{repository, DbPool};
 
-/// Nazwy aliasów używanych przez teams-bota — pusty `target_model` sygnalizuje
+/// Nazwy aliasów używanych przez teams-bota - pusty `target_model` sygnalizuje
 /// że user powinien przypisać konkretny model w UI. `teams-llm` jest LLM
 /// generujacy odpowiedzi bota w real-time, oddzielny od `teams-summarization`
 /// ktory robi okresowe podsumowania.
 const TEAMS_ALIASES: &[&str] = &["teams-stt", "teams-summarization", "teams-tts", "teams-llm"];
 
 /// Tworzy (jeśli brak) domyślne aliasy dla teams-bota. Bezpieczna do
-/// wywołania wielokrotnie — istniejące wpisy nie są modyfikowane, żeby nie
-/// nadpisać ustawień użytkownika. Flow orchestratora nie jest seedowany —
+/// wywołania wielokrotnie - istniejące wpisy nie są modyfikowane, żeby nie
+/// nadpisać ustawień użytkownika. Flow orchestratora nie jest seedowany -
 /// default to "Default Chat", a konkretny flow przypisuje user w ustawieniach
 /// Meeting Bota (`flow_id`).
 pub async fn ensure_teams_bot_defaults(pool: &DbPool) -> Result<()> {
@@ -26,12 +26,12 @@ pub async fn ensure_teams_bot_defaults(pool: &DbPool) -> Result<()> {
 }
 
 fn ensure_alias(pool: &DbPool, alias: &str) -> Result<()> {
-    // R7.P2: musimy obsluzyc rowniez wpisy *nieaktywne* — `resolve_model_alias`
+    // R7.P2: musimy obsluzyc rowniez wpisy *nieaktywne* - `resolve_model_alias`
     // zwraca tylko aktywne, wiec wczesniejszy `is_some()` + INSERT walil sie
     // o `alias TEXT UNIQUE` przy reaktywacji bota po deaktywacji.
     // `create_or_reactivate_model_alias` robi atomicznie: jak istnieje (active
     // lub inactive) → reactivate (z chain-checkiem); inaczej → INSERT.
-    // `target_model` zostaje pusty — zostanie uzupelniony recznie w UI.
+    // `target_model` zostaje pusty - zostanie uzupelniony recznie w UI.
     repository::create_or_reactivate_model_alias(
         pool,
         alias,
@@ -58,7 +58,7 @@ mod tests {
     }
 
     // Seedowany alias jest "parked" (pusty `target_model` → `is_active = 0`),
-    // więc `resolve_model_alias` go nie zwraca — tylko `list_model_aliases`
+    // więc `resolve_model_alias` go nie zwraca - tylko `list_model_aliases`
     // pokazuje również wpisy nieaktywne.
     fn find_alias(pool: &DbPool, alias: &str) -> Option<crate::db::models::DbModelAlias> {
         repository::list_model_aliases(pool)
@@ -93,7 +93,7 @@ mod tests {
         ensure_teams_bot_defaults(&pool).await.unwrap();
 
         // Każdy alias pojawia się dokładnie raz i pozostaje parked
-        // (is_active = 0) — powtórny seed nie może go "obudzić".
+        // (is_active = 0) - powtórny seed nie może go "obudzić".
         for alias in TEAMS_ALIASES {
             let rows = repository::list_model_aliases(&pool).unwrap();
             let matching: Vec<_> = rows.iter().filter(|row| row.alias == *alias).collect();

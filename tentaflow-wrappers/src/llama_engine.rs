@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: llama_engine.rs
-// Opis: Silnik continuous batching nad llama.cpp — jeden model, jeden kontekst
+// Opis: Silnik continuous batching nad llama.cpp - jeden model, jeden kontekst
 //       z wieloma slotami sekwencji, równoległe zapytania w jednym llama_decode,
 //       streaming per-request bez blokowania scheduler-a (anty-hang).
 // Przykład: let engine = LlamaEngine::load(&path, EngineConfig::default())?;
@@ -57,7 +57,7 @@ pub enum SpeculativeMode {
 impl SpeculativeMode {
     // Liczba snapshotów stanu rekurencyjnego wymagana, by rollback (seq_rm) działał
     // dla modeli rekurencyjnych. Musi być >= maksymalnej długości draftu. Dotyczy
-    // kontekstu docelowego (ctx_tgt) — dla MTP draft też produkuje do n_max tokenów.
+    // kontekstu docelowego (ctx_tgt) - dla MTP draft też produkuje do n_max tokenów.
     fn required_n_rs_seq(self) -> u32 {
         match self {
             SpeculativeMode::Off => 0,
@@ -74,7 +74,7 @@ pub struct EngineConfig {
     pub n_batch: u32,
     pub n_ubatch: u32,
     pub n_gpu_layers: u32,
-    // Indeks karty głównej i wagi rozkładu warstw — przekazywane do
+    // Indeks karty głównej i wagi rozkładu warstw - przekazywane do
     // LlamaLoadConfig przy ładowaniu modelu. Wybór kart embedded idzie wyłącznie
     // tędy (jeden proces core, CUDA_VISIBLE_DEVICES nie działa po starcie).
     pub main_gpu: i32,
@@ -223,11 +223,11 @@ impl RequestStream {
 
 // Wynik próby dostarczenia tokena do konsumenta przez `EngineSink`.
 //
-// `Delivered`  — token oddany konsumentowi.
-// `Full(token) — kanał chwilowo pełny; scheduler odkłada `token` do bufora
+// `Delivered`  - token oddany konsumentowi.
+// `Full(token) - kanał chwilowo pełny; scheduler odkłada `token` do bufora
 //                pending tego SLOTU i ponawia później (backpressure per-slot,
 //                bez blokowania pozostałych slotów).
-// `Closed`     — konsument zniknął; slot zostaje zwolniony.
+// `Closed`     - konsument zniknął; slot zostaje zwolniony.
 #[derive(Debug)]
 pub enum SinkStatus {
     Delivered,
@@ -245,7 +245,7 @@ pub trait EngineSink: Send {
     fn try_send(&mut self, token: StreamToken) -> SinkStatus;
 }
 
-// Wbudowane ujście oparte o `std::sync::mpsc::SyncSender` — używane przez
+// Wbudowane ujście oparte o `std::sync::mpsc::SyncSender` - używane przez
 // wygodne `LlamaEngine::submit`, które zwraca `RequestStream`. Konsumenci
 // bez tokio (np. example smoke, testy) dostają synchroniczny kanał.
 #[cfg(feature = "llama")]
@@ -331,7 +331,7 @@ impl LlamaEngine {
             })
             .map_err(|e| LlamaError::LoadFailed(format!("nie udało się uruchomić wątku: {e}")))?;
 
-        // Czekamy aż wątek załaduje model i utworzy kontekst — błąd ładowania
+        // Czekamy aż wątek załaduje model i utworzy kontekst - błąd ładowania
         // musi wrócić do wywołującego, a nie zniknąć w wątku.
         match ready_rx.recv() {
             Ok(Ok(())) => Ok(Self {
@@ -363,7 +363,7 @@ impl LlamaEngine {
     }
 
     // Główne wejście: oddaje tokeny generacji do podanego `sink`. Scheduler woła
-    // `sink.try_send` BEZPOŚREDNIO ze swojego wątku — żaden dodatkowy wątek nie
+    // `sink.try_send` BEZPOŚREDNIO ze swojego wątku - żaden dodatkowy wątek nie
     // powstaje na request, więc ścieżka skaluje do setek równoległych zapytań
     // dzielących jeden wątek-scheduler.
     pub fn submit_with_sink(
@@ -397,7 +397,7 @@ impl LlamaEngine {
     // Liczba requestów aktualnie w locie (zakolejkowanych lub generujących).
     // Dekrementowana przy zwolnieniu slotu (zakończenie, rozłączenie, stall, błąd)
     // oraz przy odrzuceniu (reject_job). Po zakończeniu/zwolnieniu wszystkich
-    // requestów wraca do 0 — używane w testach do wykrycia wycieku slotu/KV.
+    // requestów wraca do 0 - używane w testach do wykrycia wycieku slotu/KV.
     pub fn inflight(&self) -> usize {
         self.inflight.load(std::sync::atomic::Ordering::Acquire)
     }
@@ -463,7 +463,7 @@ struct Slot {
     draft_tokens: Vec<sys::llama_token>,
     // Czy w bieżącej turze wywołano spec.draft() z efektywnym budżetem > 0 dla tego
     // slotu. Stan wewnętrzny biblioteki (impl_last/pending_h) MUSI być domknięty
-    // dokładnie jednym accept() po KAŻDYM drafcie — ta flaga gwarantuje, że accept
+    // dokładnie jednym accept() po KAŻDYM drafcie - ta flaga gwarantuje, że accept
     // pada raz na turę, niezależnie od ścieżki wyjścia commit_generation. Resetowana
     // na początku każdej tury slotu.
     drafted_this_turn: bool,
@@ -478,10 +478,10 @@ struct Slot {
     // Znacznik ostatniego POSTĘPU dostarczania tokenów do konsumenta. Ustawiany na
     // starcie slotu i odświeżany WYŁĄCZNIE przy realnym dostarczeniu tokena
     // (SinkStatus::Delivered → zmniejszenie `pending`). NIE jest odświeżany gdy
-    // `pending` jest puste — pusty bufor po prostu nie spełnia warunku zastoju w
+    // `pending` jest puste - pusty bufor po prostu nie spełnia warunku zastoju w
     // enforce_stall_timeout, więc zdrowy slot bez zaległości i tak nie jest ubijany.
     // Gdy `pending` jest niepuste i `last_progress` jest starsze niż
-    // stream_stall_timeout, slot jest siłą zwalniany — patrz CR-001 (anty-hang
+    // stream_stall_timeout, slot jest siłą zwalniany - patrz CR-001 (anty-hang
     // „żywego ale niemego" konsumenta, który nigdy nie czyta i nie rozłącza się).
     last_progress: std::time::Instant,
     // Granice czasowe faz slotu do pomiaru przepustowości. `prefill_start` ustawiany
@@ -605,7 +605,7 @@ impl Drop for EngineBatch {
 }
 
 // Uchwyt do draftera (shim common_speculative). Instancja NIE jest thread-safe
-// (kontrakt z Fazy 1) — żyje wyłącznie w wątku scheduler_main, gdzie jest tworzona
+// (kontrakt z Fazy 1) - żyje wyłącznie w wątku scheduler_main, gdzie jest tworzona
 // i zwalniana. Free następuje w Drop (shutdown wątku).
 //
 // Dla MTP shim trzyma DODATKOWO drugi kontekst draftujący (ctx_dft) utworzony na
@@ -616,7 +616,7 @@ impl Drop for EngineBatch {
 struct SpeculativeEngine {
     raw: *mut sys::llama_rs_speculative,
     // Kontekst draftujący MTP (drugi kontekst na tym samym modelu). None dla ngram.
-    // Zwalniany RĘCZNIE w Drop PO llama_rs_speculative_free — patrz niżej. Trzymamy
+    // Zwalniany RĘCZNIE w Drop PO llama_rs_speculative_free - patrz niżej. Trzymamy
     // surowy wskaźnik zamiast LlamaContextGuard, by zagwarantować tę kolejność.
     ctx_dft: *mut sys::llama_context,
     // Czy implementacja wymaga przetwarzania batcha po decode (MTP: mirror nextn
@@ -657,7 +657,7 @@ impl SpeculativeEngine {
     // Tworzy drafter MTP. `ctx_tgt` to kontekst docelowy, `model` to TEN SAM model
     // (zero duplikacji wag). Tworzy własny kontekst draftujący ctx_dft z
     // ctx_type=LLAMA_CONTEXT_TYPE_MTP i przekazuje oba do shimu. n_rs_seq dotyczy
-    // ctx_tgt (rollback target) — ctx_dft tworzymy zawsze z n_rs_seq=0 (wzorzec
+    // ctx_tgt (rollback target) - ctx_dft tworzymy zawsze z n_rs_seq=0 (wzorzec
     // server-context.cpp:949,965: draft MTP nie potrzebuje snapshotów rollbacku).
     fn new_mtp(
         n_max: u32,
@@ -731,7 +731,7 @@ impl SpeculativeEngine {
     // `new_pos` (usuwa [new_pos, koniec)). process() zaawansował ctx_dft o cały
     // batch (id_last + wszystkie drafty); po akceptacji tylko prefiksu reszta musi
     // zniknąć, inaczej następny decode trafi na niespójne pozycje (M-RoPE: X < Y).
-    // Lustrza rollback ctx_tgt — wzorzec server-context.cpp:3493-3496. No-op dla
+    // Lustrza rollback ctx_tgt - wzorzec server-context.cpp:3493-3496. No-op dla
     // ngram. Wewnętrzny stan rekurencyjny ctx_dft sprząta osobno accept().
     fn rollback_dft_seq(&mut self, seq_id: i32, new_pos: i32) {
         if self.ctx_dft.is_null() {
@@ -749,7 +749,7 @@ impl SpeculativeEngine {
     }
 
     // Generuje draft dla jednej sekwencji i kopiuje go do `out`. `n_max_eff` to
-    // efektywny limit długości draftu w TEJ turze (budżet batcha dla slotu) — musi
+    // efektywny limit długości draftu w TEJ turze (budżet batcha dla slotu) - musi
     // być >= 1; biblioteka obcina wynik do tej wartości (dp.n_max), więc liczba
     // wydraftowanych == liczba wstawionych do batcha == liczba weryfikowanych
     // (likwiduje rozjazd między długością draftu w bibliotece a verify). Zwraca
@@ -787,7 +787,7 @@ impl SpeculativeEngine {
     // Potwierdza liczbę zaakceptowanych tokenów draftu dla danej sekwencji i domyka
     // wewnętrzny stan biblioteki (impl_last/pending_h). Wolno wołać WYŁĄCZNIE gdy
     // impl_last[seq_id] jest ustawiony, tj. po drafcie, który kiedykolwiek (w tej
-    // lub wcześniejszej turze) zwrócił niepusty wynik — inaczej biblioteka robi
+    // lub wcześniejszej turze) zwrócił niepusty wynik - inaczej biblioteka robi
     // GGML_ASSERT(impl_last) → abort. Wywołanie z n_accepted=0 jest poprawne i
     // koryguje pending_h do pozycji id_last (domknięcie stanu single-token).
     fn accept(&mut self, seq_id: i32, n_accepted: u16) {
@@ -873,7 +873,7 @@ fn scheduler_main(
     // ready_tx, by ewentualny błąd dotarł do load() zamiast zniknąć w wątku
     // (kontrakt no-fallback: brak draftera = błąd startu, nie cichy tryb bez draftu).
     // Dla MTP tworzymy drugi kontekst draftujący na tym samym modelu (zero
-    // duplikacji wag) — oba konteksty oraz uchwyt speculative żyją WYŁĄCZNIE w tym
+    // duplikacji wag) - oba konteksty oraz uchwyt speculative żyją WYŁĄCZNIE w tym
     // wątku i nigdy go nie opuszczają (inwariant Send/Sync silnika).
     let mut speculative: Option<SpeculativeEngine> = match config.speculative {
         SpeculativeMode::Off => None,
@@ -917,7 +917,7 @@ fn scheduler_main(
 
     let mut slots: Vec<Slot> = (0..n_seq_max as i32).map(Slot::new).collect();
     let memory = unsafe { sys::llama_get_memory(ctx.raw) };
-    // Pojemność batcha i limit is_full MUSZĄ równać się real_n_batch — to twardy
+    // Pojemność batcha i limit is_full MUSZĄ równać się real_n_batch - to twardy
     // limit tokenów jednego llama_decode. Speculative dorzuca draftowe tokeny do
     // tego samego batcha, więc zawyżenie limitu (np. max z n_batch) skończyłoby się
     // rc!=0 z llama_decode.
@@ -929,7 +929,7 @@ fn scheduler_main(
 
     loop {
         // Pobierz komendy bez blokowania, jeśli mamy aktywną pracę. Jeśli wszystko
-        // jest puste — blokuj na kanale aż przyjdzie nowy request lub shutdown.
+        // jest puste - blokuj na kanale aż przyjdzie nowy request lub shutdown.
         let any_active = slots.iter().any(|s| s.state != SlotState::Idle);
         let has_waiting = !waiting.is_empty();
 
@@ -959,7 +959,7 @@ fn scheduler_main(
         }
 
         // CR-001: deadline postępu dostarczania egzekwujemy BEZWARUNKOWO raz na
-        // iterację głównej pętli — także gdy współistnieją zdrowe, aktywnie
+        // iterację głównej pętli - także gdy współistnieją zdrowe, aktywnie
         // generujące sloty. Inaczej zablokowany ("żywy ale niemy" konsument) slot
         // trzymałby KV+inflight aż pozostałe sloty zejdą do Idle. enforce sam
         // bramkuje warunki (ubija tylko slot z niepustym pending po przekroczeniu
@@ -979,7 +979,7 @@ fn scheduler_main(
                 break;
             };
             // Przy MTP czyścimy stan KV/rekurencyjny kontekstu draftującego dla tej
-            // sekwencji PRZED nowym prefillem — ctx_tgt jest czyszczony w finish_slot,
+            // sekwencji PRZED nowym prefillem - ctx_tgt jest czyszczony w finish_slot,
             // ale ctx_dft żyje w shimie, więc resztki poprzedniej generacji
             // zniekształciłyby drafty nowej (wzorzec server-context.cpp:166).
             if let Some(spec) = speculative.as_mut() {
@@ -996,15 +996,15 @@ fn scheduler_main(
             slot.batch_logits_index = -1;
             slot.draft_logit_indices.clear();
             slot.draft_tokens.clear();
-            // Rozliczenie speculative z poprzedniej tury zamknięte — zerujemy flagę,
+            // Rozliczenie speculative z poprzedniej tury zamknięte - zerujemy flagę,
             // by accept tej tury padał wyłącznie gdy realnie draftowaliśmy poniżej.
             slot.drafted_this_turn = false;
         }
 
         let mut scheduled_any = false;
 
-        // Najpierw planujemy "prawdziwy" token (id_last) każdego generującego slotu —
-        // po jednym — z poszanowaniem anty-hangu: jeśli kanał slotu pełny, pomijamy.
+        // Najpierw planujemy "prawdziwy" token (id_last) każdego generującego slotu -
+        // po jednym - z poszanowaniem anty-hangu: jeśli kanał slotu pełny, pomijamy.
         // Token id_last NIE jest usuwany ze slotu dopóki nie trafi do batcha.
         for slot in slots.iter_mut() {
             if slot.state != SlotState::Generating {
@@ -1057,7 +1057,7 @@ fn scheduler_main(
                     &slot.history,
                     &mut draft_buf,
                 );
-                // Draftowaliśmy z budżetem > 0 — accept tej tury MUSI domknąć stan
+                // Draftowaliśmy z budżetem > 0 - accept tej tury MUSI domknąć stan
                 // biblioteki dla tego slotu (CR-002/CR-004), niezależnie ile tokenów
                 // realnie wróciło. impl_last jest ustawiany dopiero przy niepustym
                 // drafcie, więc accept stanie się dozwolony dopiero po nim.
@@ -1068,7 +1068,7 @@ fn scheduler_main(
                 // MTP draft() dekoduje ctx_dft autoregresyjnie (id_last@slot.pos +
                 // drafty@slot.pos+1..), zaawansowując jego KV. process() po decode
                 // ctx_tgt ponownie zdekoduje cały batch weryfikacyjny na ctx_dft od
-                // slot.pos, więc to wstępne zaawansowanie musi zniknąć — inaczej
+                // slot.pos, więc to wstępne zaawansowanie musi zniknąć - inaczej
                 // M-RoPE odrzuci nieciągłe pozycje (wzorzec server-context.cpp:2552-2558).
                 // No-op dla ngram (draft nie dotyka żadnego kontekstu).
                 spec.rollback_dft_after_draft(slot.seq_id, slot.pos);
@@ -1108,13 +1108,13 @@ fn scheduler_main(
 
         if !scheduled_any || batch.len() == 0 {
             // Nic do policzenia w tej iteracji. Jeśli istnieją aktywne sloty, to
-            // znaczy że ich konsumenci są zatkani — próbujemy rozładować pending
+            // znaczy że ich konsumenci są zatkani - próbujemy rozładować pending
             // i krótko śpimy (zamiast spinować CPU), aż konsument zwolni miejsce.
             for slot in slots.iter_mut() {
                 flush_pending(slot, memory, &inflight);
             }
             // enforce_stall_timeout już zostało wywołane bezwarunkowo na początku
-            // tej iteracji (patrz CR-001) — NIE powtarzamy go tutaj, by deadline
+            // tej iteracji (patrz CR-001) - NIE powtarzamy go tutaj, by deadline
             // egzekwować dokładnie raz na turę.
             let still_active = slots.iter().any(|s| s.state != SlotState::Idle);
             if still_active {
@@ -1126,7 +1126,7 @@ fn scheduler_main(
         // (3) Jeden llama_decode dla całego batcha.
         let rc = unsafe { sys::llama_decode(ctx.raw, batch.raw) };
         if rc != 0 {
-            // Twardy błąd dekodowania — domknij stan speculative slotów, które w tej
+            // Twardy błąd dekodowania - domknij stan speculative slotów, które w tej
             // turze draftowały (inaczej kolejna instancja/Drop zostawiłaby otwarty
             // impl_last/pending_h), potem zakończ wszystkie aktywne sloty błędem.
             close_speculative_on_abort(&mut slots, speculative.as_mut());
@@ -1138,7 +1138,7 @@ fn scheduler_main(
         //      target→draft (common_speculative_process). MUSI biec po KAŻDYM
         //      decode (także prefillu), inaczej stan ctx_dft / pending_h rozjedzie
         //      się i drafty będą bezwartościowe. No-op dla ngram. Błąd tu jest
-        //      twardy (kontrakt no-fallback) — kończymy aktywne sloty.
+        //      twardy (kontrakt no-fallback) - kończymy aktywne sloty.
         if let Some(spec) = speculative.as_mut() {
             if let Err(e) = spec.process(&batch.raw) {
                 let msg = e.to_string();
@@ -1178,7 +1178,7 @@ fn scheduler_main(
         }
 
         // (5) Spróbuj rozładować zaległe tokeny zatkanych slotów (po zwolnieniu
-        //     miejsca przez konsumenta) — bez blokowania.
+        //     miejsca przez konsumenta) - bez blokowania.
         for slot in slots.iter_mut() {
             flush_pending(slot, memory, &inflight);
         }
@@ -1240,11 +1240,11 @@ fn commit_generation(
     // ostatni token promptu siedzi na base_pos-1, a token #0 zejdzie na base_pos
     // dopiero w następnej turze. Dla Generating id_last zajął base_pos w tej turze,
     // więc kolejne tokeny idą od base_pos+1. To przesunięcie (0 dla Prefill, 1 dla
-    // Generating) wchodzi do wyliczenia nowej wolnej pozycji i rollbacku — bez tego
+    // Generating) wchodzi do wyliczenia nowej wolnej pozycji i rollbacku - bez tego
     // M-RoPE w ctx_dft (MTP) widzi nieciągłe pozycje i odrzuca batch.
     let pos_advance = if id_last.is_some() { 1 } else { 0 };
 
-    // FAZA 1 — sampling: pod borrow samplera zbuduj listę wyprodukowanych tokenów
+    // FAZA 1 - sampling: pod borrow samplera zbuduj listę wyprodukowanych tokenów
     // (#0..#m) przez sekwencyjną weryfikację draftu. Po tej fazie zwalniamy borrow
     // samplera, by móc modyfikować inne pola slotu.
     let (produced, matched_drafts) = {
@@ -1268,7 +1268,7 @@ fn commit_generation(
         (produced, matched)
     };
 
-    // FAZA 2 — bookkeeping bez borrow samplera. Przetwarzamy wyprodukowane tokeny
+    // FAZA 2 - bookkeeping bez borrow samplera. Przetwarzamy wyprodukowane tokeny
     // (#0..#m) po kolei z pełnymi sprawdzeniami terminalnymi. KV osadza id_last na
     // base_pos i trafione drafty na base_pos+1.. ; produced[j] na pozycji logicznej
     // base_pos+1+j.
@@ -1318,7 +1318,7 @@ fn commit_generation(
         }
     }
 
-    // Brak warunku terminalnego — strumieniuj z holdbackiem stop-sekwencji.
+    // Brak warunku terminalnego - strumieniuj z holdbackiem stop-sekwencji.
     let holdback = stop_holdback_len(&slot.generated_text, &slot.stop_sequences);
     let emittable = slot.generated_text.len().saturating_sub(holdback);
     emit_text_until(slot, emittable);
@@ -1344,7 +1344,7 @@ fn commit_generation(
         // Kolejność jak w server-context.cpp: najpierw accept (aktualizuje pending_h
         // MTP do zaakceptowanego tokena i domyka stan biblioteki), potem rollback KV
         // ctx_dft do tej samej pozycji co ctx_tgt. accept padać MUSI gdy slot draftował
-        // w tej turze (CR-002/CR-004) — także przy matched_drafts=0 — więc bramkujemy
+        // w tej turze (CR-002/CR-004) - także przy matched_drafts=0 - więc bramkujemy
         // go flagą drafted_this_turn, nie liczbą tokenów. rollback dotyczy ctx_dft i
         // jest potrzebny tylko gdy drafty trafiły do batcha (process zaawansował ctx_dft).
         commit_accept(slot, Some(spec), matched_drafts as u16);
@@ -1375,7 +1375,7 @@ fn commit_accept(slot: &mut Slot, speculative: Option<&mut SpeculativeEngine>, n
 
 // Dopisuje do history tokeny trwale osadzone w KV tej tury: id_last + pierwsze
 // `matched` tokenów produced (trafione drafty). produced[matched] (nowy prawdziwy
-// token) celowo NIE trafia do history — czeka jako next_decode_token. Gdy
+// token) celowo NIE trafia do history - czeka jako next_decode_token. Gdy
 // speculative wyłączone, history nie jest używana i nie rośnie.
 #[cfg(feature = "llama")]
 fn commit_history(
@@ -1551,7 +1551,7 @@ fn start_job(
     slot.reset();
     slot.state = SlotState::Prefill;
     slot.prefill_start = std::time::Instant::now();
-    // Drafter ngram potrzebuje pełnego kontekstu sekwencji — seedujemy history
+    // Drafter ngram potrzebuje pełnego kontekstu sekwencji - seedujemy history
     // promptem. Po prefillu history = prompt, dalej rośnie o zaakceptowane tokeny
     // i pozostaje spójna z zawartością KV.
     if speculative_on {
@@ -1643,15 +1643,15 @@ fn stop_holdback_len(text: &str, stop_sequences: &[String]) -> usize {
 }
 
 // Slot generujący może przyjąć kolejny token tylko gdy nie ma zaległych (pending)
-// tokenów ani rozłączonego konsumenta — inaczej pominęlibyśmy ordering / blokowali.
+// tokenów ani rozłączonego konsumenta - inaczej pominęlibyśmy ordering / blokowali.
 #[cfg(feature = "llama")]
 fn slot_can_accept(slot: &Slot) -> bool {
     slot.pending.is_empty() && slot.sink.is_some() && slot.finishing.is_none()
 }
 
-// Wsadza token do strumienia. Gdy kanał pełny — odkłada na koniec bufora pending
+// Wsadza token do strumienia. Gdy kanał pełny - odkłada na koniec bufora pending
 // (nie blokuje). Gdy są już zaległe tokeny, nowy też idzie do pending (FIFO).
-// Gdy konsument rozłączony — oznacza slot do zakończenia (tx=None); finalizację
+// Gdy konsument rozłączony - oznacza slot do zakończenia (tx=None); finalizację
 // robi finish/flush.
 #[cfg(feature = "llama")]
 fn enqueue_token(slot: &mut Slot, token: StreamToken) {
@@ -1671,14 +1671,14 @@ fn enqueue_token(slot: &mut Slot, token: StreamToken) {
             slot.pending.push_back(t);
         }
         SinkStatus::Closed => {
-            // Konsument zniknął — oznacz do zakończenia przez wyzerowanie sink.
+            // Konsument zniknął - oznacz do zakończenia przez wyzerowanie sink.
             slot.sink = None;
         }
     }
 }
 
-// Próbuje wysłać zaległe tokeny; jeśli kanał znów pełny — zostawia resztę na
-// później (bez blokowania innych slotów). Jeśli konsument rozłączony — zwalnia
+// Próbuje wysłać zaległe tokeny; jeśli kanał znów pełny - zostawia resztę na
+// później (bez blokowania innych slotów). Jeśli konsument rozłączony - zwalnia
 // slot. Gdy slot jest w trybie deferred-finish (`finishing=Some`) i pending się
 // opróżnił, dopiero wtedy domyka slot (seq_rm + reset + dekrement inflight).
 #[cfg(feature = "llama")]
@@ -1692,12 +1692,12 @@ fn flush_pending(
     }
 
     // Drenuj bufor pending dopóki kanał przyjmuje (try_send, nigdy blokująco).
-    // Każde realne dostarczenie z pending to POSTĘP — odświeża last_progress, więc
+    // Każde realne dostarczenie z pending to POSTĘP - odświeża last_progress, więc
     // deadline stall (CR-001) liczy wyłącznie zastój dostarczania, a nie czas
     // konsumenta, który normalnie odbiera w swoim tempie.
     while let Some(pending) = slot.pending.pop_front() {
         let Some(sink) = slot.sink.as_mut() else {
-            // Konsument zniknął zanim opróżniliśmy ogon — przestajemy próbować.
+            // Konsument zniknął zanim opróżniliśmy ogon - przestajemy próbować.
             break;
         };
         match sink.try_send(pending) {
@@ -1715,7 +1715,7 @@ fn flush_pending(
         }
     }
 
-    // Konsument rozłączony (w trakcie generacji) — zwolnij slot natychmiast.
+    // Konsument rozłączony (w trakcie generacji) - zwolnij slot natychmiast.
     if slot.sink.is_none() && slot.finishing.is_none() {
         release_slot(
             slot,
@@ -1734,7 +1734,7 @@ fn flush_pending(
 }
 
 // CR-001: deadline postępu dostarczania. Slot, który ma zaległe tokeny (pending),
-// żywego konsumenta (sink obecny — rozłączony obsługuje flush_pending) i od
+// żywego konsumenta (sink obecny - rozłączony obsługuje flush_pending) i od
 // `timeout` nie zrobił ŻADNEGO postępu w opróżnianiu pending, jest siłą zwalniany.
 // To eliminuje „żywego ale niemego" konsumenta, który nigdy nie czyta i nie
 // rozłącza się: bez tego trzymałby slot + KV + inflight w nieskończoność i po
@@ -1770,7 +1770,7 @@ fn enforce_stall_timeout(
 // na koniec bufora pending (za ewentualnym jeszcze niedostarczonym ogonem
 // tekstu), slot przechodzi w tryb deferred-finish, po czym próbujemy raz
 // opróżnić pending. Jeśli kanał konsumenta jest pełny, zaległości (w tym token
-// finalny) dostarczy `flush_pending` w kolejnych iteracjach pętli — nie
+// finalny) dostarczy `flush_pending` w kolejnych iteracjach pętli - nie
 // wstrzymując pozostałych slotów (anty-hang). Realne sprzątanie (seq_rm + reset
 // + dekrement inflight) robi `release_slot` dopiero gdy pending się opróżni.
 #[cfg(feature = "llama")]
@@ -1785,7 +1785,7 @@ fn finish_slot(
         return;
     }
     if slot.sink.is_none() {
-        // Konsument zniknął wcześniej — nic nie dostarczamy, tylko zwalniamy.
+        // Konsument zniknął wcześniej - nic nie dostarczamy, tylko zwalniamy.
         release_slot(slot, memory, inflight, reason);
         return;
     }
@@ -1793,7 +1793,7 @@ fn finish_slot(
     // Przepustowość faz mierzona po realnych granicach slotu: prefill = od startu
     // requestu do przejścia w Generating, dekodowanie = od tego przejścia do finału.
     // Dekodowanie liczymy od (generated-1), bo pierwszy token powstaje jeszcze w
-    // ramach prefillu — inaczej zaniżalibyśmy tok/s o jeden forward pass.
+    // ramach prefillu - inaczej zaniżalibyśmy tok/s o jeden forward pass.
     let prefill_secs = slot
         .gen_start
         .map(|g| g.duration_since(slot.prefill_start).as_secs_f32())
@@ -1904,10 +1904,10 @@ impl LlamaEngine {
 }
 
 // Inwariant bezpieczeństwa: LlamaEngine NIE trzyma żadnego raw wskaźnika do
-// modelu/kontekstu/batcha/pamięci ani uchwytu speculative — te żyją wyłącznie w
+// modelu/kontekstu/batcha/pamięci ani uchwytu speculative - te żyją wyłącznie w
 // wątku `scheduler_main` i nigdy go nie opuszczają. Pola LlamaEngine to wyłącznie
 // kanały mpsc, JoinHandle i atomiki, które same są Send+Sync. Dlatego ręczne
-// `unsafe impl` jest poprawne. NIE wolno dodawać tu pól z raw ctx/model/spec —
+// `unsafe impl` jest poprawne. NIE wolno dodawać tu pól z raw ctx/model/spec -
 // złamałoby to inwariant i pozwoliło na współdzielenie nie-thread-safe zasobów.
 #[cfg(feature = "llama")]
 unsafe impl Send for LlamaEngine {}

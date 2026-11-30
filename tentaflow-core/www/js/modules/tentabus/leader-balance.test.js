@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/leader-balance.test.js — the numbers behind "Rozkład prowadzenia" =====
+// ===== File: modules/tentabus/leader-balance.test.js - the numbers behind "Rozkład prowadzenia" =====
 
 import './_test-setup.js';
 import { test } from 'node:test';

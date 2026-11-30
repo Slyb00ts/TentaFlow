@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/platform_switch.rs
-// Opis: PlatformSwitchNodeAdapter — jawny switch platformy. Jedno UNIWERSALNE
+// Opis: PlatformSwitchNodeAdapter - jawny switch platformy. Jedno UNIWERSALNE
 //       wejście (Any: Image/Text/Audio/Video/Json/Other/...) i 5 wyjść:
 //       android / ios / macos / windows / linux. Aktywuje DOKŁADNIE jeden port =
 //       bieżąca platforma węzła (target_os, na którym flow faktycznie biegnie).
-//       Payload przechodzi BEZ ZMIAN — to czysty router gałęzi per-urządzenie,
+//       Payload przechodzi BEZ ZMIAN - to czysty router gałęzi per-urządzenie,
 //       widoczny na diagramie. Wzór routingu jak document_router.rs
 //       (override active_output_ports + passthrough payloadu).
 // =============================================================================
@@ -19,7 +19,7 @@ use crate::flow_engine::types::{FlowDataType, FlowNode};
 
 const NODE_TYPE: &str = "platform_switch";
 
-/// Klucz meta, pod którym switch zapisuje wybraną platformę — czytany przez
+/// Klucz meta, pod którym switch zapisuje wybraną platformę - czytany przez
 /// `active_output_ports` (jedno źródło prawdy, brak ponownej detekcji).
 const ROUTE_META_KEY: &str = "platform_route";
 
@@ -31,7 +31,7 @@ impl PlatformSwitchNodeAdapter {
     }
 
     /// Nazwa portu = bieżąca platforma (target_os węzła wykonującego flow).
-    /// `cfg!` jest stałą kompilacji — na każdej platformie zostaje dokładnie
+    /// `cfg!` jest stałą kompilacji - na każdej platformie zostaje dokładnie
     /// jedna gałąź. Nieznany OS → "linux" (najszerszy serwerowy fallback).
     fn current_platform() -> &'static str {
         if cfg!(target_os = "android") {
@@ -63,7 +63,7 @@ impl NodeAdapter for PlatformSwitchNodeAdapter {
     }
 
     fn input_ports(&self) -> Vec<PortSpec> {
-        // Uniwersalne wejście — dowolny payload przechodzi (Image/Text/Audio/...).
+        // Uniwersalne wejście - dowolny payload przechodzi (Image/Text/Audio/...).
         vec![PortSpec::new("in", FlowDataType::Any)]
     }
 
@@ -90,7 +90,7 @@ impl NodeAdapter for PlatformSwitchNodeAdapter {
 
         let port = Self::current_platform();
 
-        // Passthrough — switch NIE zmienia payloadu, tylko wybiera port. Wybór
+        // Passthrough - switch NIE zmienia payloadu, tylko wybiera port. Wybór
         // trafia w meta, skąd `active_output_ports` go odczyta (lustro
         // document_router::ROUTE_META_KEY).
         let mut out = (*input.envelope).clone();
@@ -101,7 +101,7 @@ impl NodeAdapter for PlatformSwitchNodeAdapter {
         Ok(out)
     }
 
-    /// Bramkowanie: aktywuje DOKŁADNIE jeden port — bieżącą platformę zapisaną
+    /// Bramkowanie: aktywuje DOKŁADNIE jeden port - bieżącą platformę zapisaną
     /// w `meta.platform_route.port`. Gałęzie pozostałych platform są nieaktywne.
     fn active_output_ports(
         &self,

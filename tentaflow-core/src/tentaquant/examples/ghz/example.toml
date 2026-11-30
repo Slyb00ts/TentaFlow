@@ -3,8 +3,8 @@ level = "intro"
 tags = ["entanglement", "scaling"]
 
 [title]
-pl = "Stan GHZ — n kubitów"
-en = "GHZ state — n qubits"
+pl = "Stan GHZ - n kubitów"
+en = "GHZ state - n qubits"
 
 [description]
 pl = "Splątanie n kubitów jednym łańcuchem CNOT. Pokazuje, jak korelacja rozciąga się na cały rejestr i jak szybko rośnie koszt symulacji (2ⁿ amplitud)."

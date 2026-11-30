@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/validator.rs — UFP/2 structural validator (§11.3)
+// File: protocol/frame/validator.rs - UFP/2 structural validator (§11.3)
 // Purpose: enforce envelope-level invariants before the receive pipeline
 // runs any cryptography. The validator MUST be called BEFORE
 // `verify_envelope`, `decrypt_envelope_body`, `ReplayGuard::try_observe`,
@@ -17,9 +17,9 @@
 //     epoch, signature, session_id).
 //   - IS_SIGNED ⇔ auth.signature present (length 64 enforced by type).
 //   - IS_ENCRYPTED ⇒ auth.kind ∈ {Session, NodeIdentity, UserIdentity}
-//     (no Anonymous/ApiKey under encryption — no shared key partner).
+//     (no Anonymous/ApiKey under encryption - no shared key partner).
 //   - source.id == auth.subject_id when auth.kind ∈ {NodeIdentity,
-//     UserIdentity} (binds the signed identity to the source field —
+//     UserIdentity} (binds the signed identity to the source field -
 //     addresses the binding gap flagged in 4c1b review).
 //   - Anonymous auth only on channel = Control (0x05).
 //   - ApiKey auth only on channel = Frontend (0x07).
@@ -29,12 +29,12 @@
 //   - Reserved fragment fields absent when IS_FRAGMENT=0.
 //
 // What this validator does NOT enforce (deferred or out of scope):
-//   - Cryptographic verification (Ed25519 sig validity, AEAD tag) — that
+//   - Cryptographic verification (Ed25519 sig validity, AEAD tag) - that
 //     is `sign::verify_envelope` and `aead::decrypt_envelope_body`.
-//   - Replay window — `replay::ReplayGuard`.
-//   - Per-kind IS_SIGNED requirements where the channel is PerKind — the
+//   - Replay window - `replay::ReplayGuard`.
+//   - Per-kind IS_SIGNED requirements where the channel is PerKind - the
 //     application policy table makes that call.
-//   - Explicit CBOR null rejection at the wire layer — requires a custom
+//   - Explicit CBOR null rejection at the wire layer - requires a custom
 //     decoder pass; the spec's strict canonical validator (§3.1) rejects
 //     null in map-key positions but not map values; production receivers
 //     SHOULD wrap decode with an explicit-null check before this validator.
@@ -110,7 +110,7 @@ pub fn channel_auth_policy(channel: Channel) -> Option<ChannelAuthPolicy> {
         0x08 => Some(ChannelAuthPolicy {
             // ApiKey allowed here for read/inference kinds (e.g. ModelList,
             // ServiceList) per §11.3 prose. Per-kind enforcement (which kinds
-            // count as "read/inference") is application policy — this
+            // count as "read/inference") is application policy - this
             // validator only enforces the channel-level allowlist.
             allowed_auth_kinds: &[
                 AuthKind::Session,
@@ -163,12 +163,12 @@ fn validate_address_invariants(envelope: &Envelope) -> Result<(), FrameError> {
     check_address(&envelope.destination, "envelope.destination")?;
     if let Some(hops) = &envelope.forwarded_via {
         // §3.2: forwarded_via is present iff at least one hop has forwarded
-        // the envelope. An empty vec is structurally invalid — represent
+        // the envelope. An empty vec is structurally invalid - represent
         // "no hops" by omitting field 16 entirely.
         if hops.is_empty() {
             return Err(FrameError::new(
                 FrameErrorCode::BodyValidationFailed,
-                "validate_address_invariants: forwarded_via present but empty (§3.2 — omit the field instead)",
+                "validate_address_invariants: forwarded_via present but empty (§3.2 - omit the field instead)",
             )
             .with_path("envelope.forwarded_via"));
         }
@@ -524,7 +524,7 @@ fn validate_source_subject_binding(envelope: &Envelope) -> Result<(), FrameError
             if envelope.source.id != expected_subject {
                 return Err(FrameError::new(
                     FrameErrorCode::PermissionDenied,
-                    "validate_source_subject_binding: source.id != auth.subject_id (§11.3 binding rule — attacker may be signing on behalf of another identity)",
+                    "validate_source_subject_binding: source.id != auth.subject_id (§11.3 binding rule - attacker may be signing on behalf of another identity)",
                 )
                 .with_path("envelope.source.id"));
             }
@@ -855,7 +855,7 @@ mod tests {
     fn rejects_unsigned_mesh_envelope() {
         let mut env = base_envelope(channels::MESH, Kind(0x0010));
         env.auth = Auth::node_unsigned([0x11u8; NODE_ID_LEN], 0);
-        // No IS_SIGNED flag — NodeIdentity auth + missing IS_SIGNED fails
+        // No IS_SIGNED flag - NodeIdentity auth + missing IS_SIGNED fails
         // validate_auth_invariants before the channel policy check runs.
         let r = validate_envelope(&env);
         assert!(r.is_err());
@@ -878,7 +878,7 @@ mod tests {
     fn rejects_encrypted_with_anonymous_auth() {
         let mut env = base_envelope(channels::CONTROL, Kind(0x0001));
         env.flags = env.flags.with(Flags::IS_ENCRYPTED);
-        // Anonymous auth — no key-exchange partner.
+        // Anonymous auth - no key-exchange partner.
         let r = validate_envelope(&env);
         assert!(r.is_err());
     }
@@ -961,7 +961,7 @@ mod tests {
     fn rejects_is_broadcast_flag_with_node_destination() {
         let mut env = mesh_envelope_signed_valid();
         env.flags = env.flags.with(Flags::IS_BROADCAST);
-        // destination still kind=Node — mismatch
+        // destination still kind=Node - mismatch
         let r = validate_envelope(&env);
         assert!(r.is_err());
         assert_eq!(r.unwrap_err().code, FrameErrorCode::BodyValidationFailed);
@@ -999,7 +999,7 @@ mod tests {
 
     #[test]
     fn rejects_anonymous_on_non_hello_control_kind() {
-        // Anonymous on Control channel but with a non-Hello kind — rejected.
+        // Anonymous on Control channel but with a non-Hello kind - rejected.
         let env = base_envelope(channels::CONTROL, Kind(0x0042));
         // env.auth defaults to Anonymous
         let r = validate_envelope(&env);

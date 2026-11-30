@@ -1,4 +1,4 @@
-// ============ File: repetition_service_tests.rs — file-backed repeated Service claim and verification regressions ============
+// ============ File: repetition_service_tests.rs - file-backed repeated Service claim and verification regressions ============
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};

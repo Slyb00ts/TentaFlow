@@ -60,7 +60,7 @@ export function renderSearchBox(component, ctx) {
   applyPlaceholder();
   ctx.registerCleanup(subscribeBindRef(placeholderBind, ctx.store, applyPlaceholder));
 
-  // SearchBox has no label field in the spec — the accessible name must come
+  // SearchBox has no label field in the spec - the accessible name must come
   // from Component.a11y.label (mirrors Input/Textarea/Select fallback rule).
   if (component.a11y == null || component.a11y.label == null) {
     throw new TypeError(
@@ -181,7 +181,7 @@ export function renderScrollContainer(component, ctx) {
   const virtualize = requireBool(
     ctx.readField(component.fields, 5), 'ScrollContainer.virtualize'
   );
-  // Klucz 6 (gap) opcjonalny — gdy ustawiony, kontener staje się flex-kolumną
+  // Klucz 6 (gap) opcjonalny - gdy ustawiony, kontener staje się flex-kolumną
   // z odstępem między dziećmi (goła lista bez gapu to główny defekt).
   const gapRaw = ctx.readField(component.fields, 6);
   const gap = gapRaw === undefined
@@ -207,7 +207,7 @@ export function renderScrollContainer(component, ctx) {
     el.style.overflow = 'auto';
   }
 
-  // Optional sticky header — empty slot container the slot manager fills
+  // Optional sticky header - empty slot container the slot manager fills
   // later (same data-slot-id contract as AppShell/overlay renderers).
   if (stickySlot != null) {
     const header = document.createElement('div');

@@ -34,7 +34,7 @@ cd tools/rtsp-sim
 ./simulate.sh --videos ./clips --count 10 --no-server
 ```
 
-The script prints every `rtsp://...` URL — add them in TentaVision as cameras.
+The script prints every `rtsp://...` URL - add them in TentaVision as cameras.
 `Ctrl-C` stops all publishers (and MediaMTX unless `--no-server`).
 
 ## Scaling notes

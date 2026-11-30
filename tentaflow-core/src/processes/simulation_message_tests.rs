@@ -1,4 +1,4 @@
-// ============ File: simulation_message_tests.rs — messages, signals and event races on the virtual clock ============
+// ============ File: simulation_message_tests.rs - messages, signals and event races on the virtual clock ============
 
 use std::collections::BTreeMap;
 

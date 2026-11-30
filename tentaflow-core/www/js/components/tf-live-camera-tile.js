@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: tf-live-camera-tile.js
 // Opis: Komponent <tf-live-camera-tile camera-id ttl-secs [label] [height-px]>
-//       — kafelek live podgladu z kamery. Co (ttl_secs / 2) sekund odswieza
+//       - kafelek live podgladu z kamery. Co (ttl_secs / 2) sekund odswieza
 //       atrybut `src` w wewnetrznym <img> przez nowy signed URL (frame_url)
 //       pobierany binarnym dispatchem `cameraFrameUrlRequest` bezposrednio
 //       z core (zero round-tripa do WASM addona). Cleanup timera w
@@ -12,13 +12,14 @@
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { I18n } from '/js/i18n.js';
 
 // Bezpieczne granice (zgodne z FRAME_URL_TTL_MIN/MAX w hoscie).
 const TTL_MIN = 5;
 const TTL_MAX = 300;
 const TTL_DEFAULT = 30;
 
-// Po bledzie cofamy sie do wolniejszego backoffu: ttl * 2 sekund — zeby nie
+// Po bledzie cofamy sie do wolniejszego backoffu: ttl * 2 sekund - zeby nie
 // hammerowac brokenowanego addonu petlas zadania.
 const ERROR_BACKOFF_MULT = 2;
 
@@ -38,7 +39,7 @@ class TfLiveCameraTile extends HTMLElement {
   }
 
   connectedCallback() {
-    // Reset disposed flag — element moze byc detached+reattached (np. przy
+    // Reset disposed flag - element moze byc detached+reattached (np. przy
     // przelaczaniu tabow, layout reuse). Bez tego _scheduleRefresh() nigdy
     // nie ruszy po powrocie do DOM.
     this._disposed = false;
@@ -68,12 +69,12 @@ class TfLiveCameraTile extends HTMLElement {
 
     this._img = document.createElement('img');
     this._img.className = 'tf-live-camera-img';
-    this._img.alt = 'Live preview';
+    this._img.alt = I18n.t('video_stream.live_preview_alt');
 
     this._errorEl = document.createElement('div');
     this._errorEl.className = 'tf-live-camera-error';
     this._errorEl.hidden = true;
-    this._errorEl.textContent = 'Brak podglądu kamery';
+    this._errorEl.textContent = I18n.t('video_stream.camera_no_preview');
 
     this.appendChild(this._labelEl);
     this.appendChild(this._img);
@@ -123,7 +124,7 @@ class TfLiveCameraTile extends HTMLElement {
     const cameraId = this.getAttribute('camera-id') ?? '';
     const ttl = this._ttlSecs();
     if (!cameraId) {
-      this._showError('Brak identyfikatora kamery.');
+      this._showError(I18n.t('video_stream.missing_camera_id'));
       return;
     }
     this._fetching = true;
@@ -140,17 +141,17 @@ class TfLiveCameraTile extends HTMLElement {
       const message = String(e?.message ?? e ?? '');
       const code = e?.code;
       console.warn('[tf-live-camera-tile] frame_url fetch failed:', code, message);
-      // Camera dopiero startuje albo nie ma jeszcze klatki w LRU — pipeline
+      // Camera dopiero startuje albo nie ma jeszcze klatki w LRU - pipeline
       // produkuje pierwszą klatkę w ciągu setek ms. Retry 1.5 s zamiast
       // wolnego ttl*2 backoffu który by zatrzymał refresh na minutę.
       // ProtocolErrorCode::NotFound = 9 (z tentaflow-protocol/src/message_body.rs).
       const startingState =
         code === 9 || /no_frame_available|not[_ ]found|404/i.test(message);
       if (startingState) {
-        this._showError('Łączenie z kamerą…');
+        this._showError(I18n.t('video_stream.camera_connecting'));
         this._scheduleRefresh(1500);
       } else {
-        this._showError('Brak podglądu kamery');
+        this._showError(I18n.t('video_stream.camera_no_preview'));
         // Wolniejszy backoff dla prawdziwych błędów (permission, rate limit,
         // db down) żeby nie spamować WS.
         this._scheduleRefresh((ttl * 1000) * ERROR_BACKOFF_MULT);
@@ -162,7 +163,7 @@ class TfLiveCameraTile extends HTMLElement {
 
   _applyUrl(url) {
     if (!url || !this._img) return;
-    // URL jest signed (HMAC); same-origin path /frames/<ref>?token=... — nie
+    // URL jest signed (HMAC); same-origin path /frames/<ref>?token=... - nie
     // walidujemy schematu dalej, host go wystawil.
     this._img.src = url;
     this._img.hidden = false;

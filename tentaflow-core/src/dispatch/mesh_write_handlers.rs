@@ -38,7 +38,7 @@ use crate::mesh::security::MeshSecurity;
 // =============================================================================
 
 /// Ceiling na komendę bulk-transferu modelu przez mesh (`PushModelToPeer`). NIE
-/// jest to realny mechanizm zakończenia — właściwym watchdogiem jest STALL
+/// jest to realny mechanizm zakończenia - właściwym watchdogiem jest STALL
 /// strumienia po stronie odbiorcy (`mesh_artifact::ARTIFACT_STALL_SECS`, 30 s bez
 /// NOWYCH bajtów → błąd), który kończy transfer niezależnie od całkowitego czasu.
 /// Aktywny transfer wielkiego modelu (setki GB przez wolne łącze) może trwać
@@ -50,14 +50,14 @@ fn require_quic_mesh(ctx: &HandlerContext) -> Result<Arc<IrohMeshManager>, Proto
     ctx.state
         .quic_mesh
         .clone()
-        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::Internal, "Mesh manager niedostepny"))
+        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::Internal, "Mesh manager niedostępny"))
 }
 
 fn require_mesh_security(ctx: &HandlerContext) -> Result<Arc<MeshSecurity>, ProtocolError> {
     ctx.state
         .mesh_security
         .clone()
-        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::Internal, "MeshSecurity niedostepny"))
+        .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::Internal, "MeshSecurity niedostępny"))
 }
 
 impl From<AdminError> for ProtocolError {
@@ -71,7 +71,7 @@ impl From<AdminError> for ProtocolError {
             AdminErrorKind::MeshUnavailable => ProtocolErrorCode::NotAvailable,
             AdminErrorKind::Internal => ProtocolErrorCode::Internal,
         };
-        // CR-004: never let raw internal error text reach the wire — caller
+        // CR-004: never let raw internal error text reach the wire - caller
         // already logged details via tracing::error! at the AdminError site.
         let message = match e.kind {
             AdminErrorKind::Internal => {
@@ -85,7 +85,7 @@ impl From<AdminError> for ProtocolError {
 }
 
 // =============================================================================
-// 1. MeshPairingStartRequest — rozpocznij parowanie, wygeneruj PIN, wyslij przez QUIC.
+// 1. MeshPairingStartRequest - rozpocznij parowanie, wygeneruj PIN, wyslij przez QUIC.
 // =============================================================================
 
 #[handler(variant = "MeshPairingStartRequest", since = (1, 0))]
@@ -115,7 +115,7 @@ pub async fn mesh_pairing_start(
     let security = require_mesh_security(ctx)?;
 
     // Uwaga: REST handler uzywal "remote_address" jako node_id (legacy shape).
-    // Zachowujemy te sama semantyke — dla binary protocol to jest faktycznie
+    // Zachowujemy te sama semantyke - dla binary protocol to jest faktycznie
     // identyfikator zdalnego noda (lub jego publicznego aliasu).
     let outcome = admin_ops::initiate_pairing(
         &ctx.state.db,
@@ -142,7 +142,7 @@ pub async fn mesh_pairing_start(
 }
 
 // =============================================================================
-// 2. MeshPairingConfirmRequest — potwierdz parowanie + sync kluczy.
+// 2. MeshPairingConfirmRequest - potwierdz parowanie + sync kluczy.
 // =============================================================================
 
 #[handler(variant = "MeshPairingConfirmRequest", since = (1, 0))]
@@ -184,7 +184,7 @@ pub async fn mesh_pairing_confirm(
 }
 
 // =============================================================================
-// 3. MeshPairingRejectRequest — odrzuc parowanie.
+// 3. MeshPairingRejectRequest - odrzuc parowanie.
 // =============================================================================
 
 #[handler(variant = "MeshPairingRejectRequest", since = (1, 0))]
@@ -214,7 +214,7 @@ pub async fn mesh_pairing_reject(
 }
 
 // =============================================================================
-// 4. MeshTrustRevokeRequest — cofnij zaufanie + broadcast do mesh.
+// 4. MeshTrustRevokeRequest - cofnij zaufanie + broadcast do mesh.
 // =============================================================================
 
 #[handler(variant = "MeshTrustRevokeRequest", since = (1, 0))]
@@ -246,7 +246,7 @@ pub async fn mesh_trust_revoke(
     // Usuń node z rejestru peerów + peer_persisted, żeby ZNIKNĄŁ z listy. Bez tego
     // po „cofnij zaufanie" zostawał widoczny jako sparowany i nie dało się go usunąć
     // (revoke ruszał tylko trusted_nodes, nie PeerRegistry, z którego czyta lista).
-    // Rekord w `revoked_nodes` (security) zostaje — blokuje ponowne zaufane połączenie.
+    // Rekord w `revoked_nodes` (security) zostaje - blokuje ponowne zaufane połączenie.
     // NIE zamykamy tu połączenia QUIC: `revoke_trust` wysyła najpierw MESH_MSG_TRUST_REVOKED
     // po tym połączeniu, a zdalny node po jego odebraniu sam robi cleanup (`i_am_revoked`)
     // i przestaje heartbeatować. Zamknięcie połączenia od razu ubiłoby tę notyfikację.
@@ -259,7 +259,7 @@ pub async fn mesh_trust_revoke(
 }
 
 // =============================================================================
-// 5. MeshTrustRetrustRequest — przywroc zaufanie (admin).
+// 5. MeshTrustRetrustRequest - przywroc zaufanie (admin).
 // =============================================================================
 
 #[handler(variant = "MeshTrustRetrustRequest", since = (1, 0))]
@@ -289,7 +289,7 @@ pub async fn mesh_trust_retrust(
 }
 
 // =============================================================================
-// 6. MeshConnectRequest — manualne QUIC polaczenie po IP:port.
+// 6. MeshConnectRequest - manualne QUIC polaczenie po IP:port.
 // =============================================================================
 
 #[handler(variant = "MeshConnectRequest", since = (1, 0))]
@@ -315,7 +315,7 @@ pub async fn mesh_connect(
         ProtocolError::bad_request("Niepoprawny format adresu (oczekiwany IP:port)")
     })?;
 
-    // SSRF guard — blokuj loopback / unspecified / link-local.
+    // SSRF guard - blokuj loopback / unspecified / link-local.
     let ip = addr.ip();
     if ip.is_loopback() || ip.is_unspecified() {
         return Err(ProtocolError::bad_request("Niedozwolony adres docelowy"));
@@ -334,13 +334,13 @@ pub async fn mesh_connect(
         })),
         Err(e) => Err(ProtocolError::new(
             ProtocolErrorCode::Internal,
-            format!("Blad polaczenia: {}", e),
+            format!("Błąd połączenia: {}", e),
         )),
     }
 }
 
 // =============================================================================
-// 7. MeshNodeCommandRequest — wyslij komende do zaufanego noda.
+// 7. MeshNodeCommandRequest - wyslij komende do zaufanego noda.
 // =============================================================================
 
 #[handler(variant = "MeshNodeCommandRequest", since = (1, 0))]
@@ -373,7 +373,7 @@ pub async fn mesh_node_command(
     if !is_trusted {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "Node nie jest zaufany — nie mozna wyslac komendy",
+            "Node nie jest zaufany - nie można wysłać komendy",
         ));
     }
 
@@ -430,14 +430,14 @@ pub async fn mesh_node_command(
             warn!(node_id = %node_id, error = %e, "mesh_node_command failed");
             Err(ProtocolError::new(
                 ProtocolErrorCode::Internal,
-                format!("Blad wykonania komendy: {}", e),
+                format!("Błąd wykonania komendy: {}", e),
             ))
         }
     }
 }
 
 // =============================================================================
-// 8. MeshNodeNetworkConfigRequest — zmiana konfiguracji sieci na zdalnym nodzie.
+// 8. MeshNodeNetworkConfigRequest - zmiana konfiguracji sieci na zdalnym nodzie.
 // =============================================================================
 
 #[handler(variant = "MeshNodeNetworkConfigRequest", since = (1, 0))]
@@ -471,7 +471,7 @@ pub async fn mesh_node_network_config(
     if !is_trusted {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "Node nie jest zaufany — nie mozna wyslac konfiguracji sieci",
+            "Node nie jest zaufany - nie można wysłać konfiguracji sieci",
         ));
     }
 
@@ -535,13 +535,13 @@ pub async fn mesh_node_network_config(
         }
         Err(e) => Err(ProtocolError::new(
             ProtocolErrorCode::Internal,
-            format!("Blad wykonania komendy: {}", e),
+            format!("Błąd wykonania komendy: {}", e),
         )),
     }
 }
 
 // =============================================================================
-// 9. MeshNodeProfileSetRequest — administrator edits one node's registry row
+// 9. MeshNodeProfileSetRequest - administrator edits one node's registry row
 //    (`sync_nodes.node_kind`, `sync_nodes.operator`) from the Mesh screen.
 // =============================================================================
 
@@ -560,11 +560,11 @@ const NODE_KINDS: &[&str] = &[
 ];
 
 /// The operator list is the organization's authority list, and it is bootstrapped
-/// by exactly this call — there is no signature on the wire that could prove an
+/// by exactly this call - there is no signature on the wire that could prove an
 /// administrator authorized it after the fact. So it takes three things that a
 /// forwarded or replayed request cannot all have at once:
 ///
-/// 1. `RequestOrigin::Local` — a session on THIS node. A request relayed from
+/// 1. `RequestOrigin::Local` - a session on THIS node. A request relayed from
 ///    another node arrives as `Forwarded` and is refused here, however
 ///    privileged its actor is over there.
 /// 2. The role read from the database NOW. `#[policy(Admin)]` checks the role
@@ -677,7 +677,7 @@ pub async fn mesh_node_profile_set(
 // Cluster RDMA auto-config (D1). Detect each member's RoCE "twins", bring up the
 // unconfigured ones (assign IP on a dedicated RDMA subnet + set MTU) over the
 // existing NetworkConfig mesh command, and persist the per-node RoCE device list
-// + RDMA IP for distributed deploy. Everything runs through the program — no
+// + RDMA IP for distributed deploy. Everything runs through the program - no
 // manual `ip addr` / netplan.
 // =============================================================================
 
@@ -751,7 +751,7 @@ async fn apply_interface_config(
             r.map(|_| ()).map_err(|e| e.to_string())
         })
         .await
-        .map_err(|e| format!("blad watku: {}", e))?;
+        .map_err(|e| format!("błąd wątku: {}", e))?;
     }
 
     use tentaflow_protocol::mesh::MeshCommandType;
@@ -809,13 +809,13 @@ pub async fn cluster_rdma_configure(
     let members = repository::list_cluster_members(&ctx.state.db, cluster_id)
         .map_err(|e| ProtocolError::new(ProtocolErrorCode::Internal, e.to_string()))?;
     if members.is_empty() {
-        return Err(ProtocolError::bad_request("cluster nie ma czlonkow"));
+        return Err(ProtocolError::bad_request("cluster nie ma członków"));
     }
 
     let target_mtu = mtu.unwrap_or(crate::mesh::cluster_rdma::DEFAULT_RDMA_MTU);
     let qm = require_quic_mesh(ctx)?;
     let local_id = ctx.state.local_node_id.to_string();
-    // Zeroizable working copy of the secret (P2-1) — wiped when the handler returns.
+    // Zeroizable working copy of the secret (P2-1) - wiped when the handler returns.
     let pwd = zeroize::Zeroizing::new(sudo_password.clone());
 
     // Per-member display metadata (hostname/status) resolved once, aligned to `members`.
@@ -864,11 +864,11 @@ pub async fn cluster_rdma_configure(
 
     for m in &members {
         // The probe-selected interconnect IP is the RDMA primary. Without it we
-        // cannot derive the dedicated RDMA subnet — surface a clear per-node error.
+        // cannot derive the dedicated RDMA subnet - surface a clear per-node error.
         if m.interface_ip.is_empty() {
             early_errors.insert(
                 m.node_id.clone(),
-                "brak wybranego interfejsu interconnectu — uruchom najpierw test sieci".to_string(),
+                "brak wybranego interfejsu interconnectu - uruchom najpierw test sieci".to_string(),
             );
             continue;
         }
@@ -890,7 +890,7 @@ pub async fn cluster_rdma_configure(
         plan_results.into_iter().collect();
 
     // Phase 3: apply per member, tracking per-interface success. RDMA state is
-    // persisted ONLY on FULL member success (P1-3/P1-5) — a single confirmed HCA
+    // persisted ONLY on FULL member success (P1-3/P1-5) - a single confirmed HCA
     // is never recorded as a ready NCCL config.
     let mut out_members: Vec<ClusterRdmaMemberStatus> = Vec::new();
     let mut any_ok = false;
@@ -933,7 +933,7 @@ pub async fn cluster_rdma_configure(
 
         let mut iface_results: Vec<ClusterRdmaInterface> = Vec::new();
         let mut member_error: Option<String> = None;
-        // RoCE devices confirmed up (applied ok or already correct) — only these
+        // RoCE devices confirmed up (applied ok or already correct) - only these
         // are persisted, and only when the whole member succeeds.
         let mut confirmed_devices: Vec<String> = Vec::new();
 
@@ -943,7 +943,7 @@ pub async fn cluster_rdma_configure(
                 "unchanged"
             } else {
                 // needs_ip_change -> full static (re)assign; otherwise MTU-only
-                // (non-destructive, never rewrites the primary's IP config — P1-4).
+                // (non-destructive, never rewrites the primary's IP config - P1-4).
                 let (ip_arg, mask_arg) = if pi.needs_ip_change {
                     (Some(pi.ipv4.as_str()), Some(pi.netmask.as_str()))
                 } else {
@@ -1037,7 +1037,7 @@ pub async fn cluster_rdma_configure(
 }
 
 // =============================================================================
-// Cluster distributed deploy (D3) — koordynator. Liczy role head/worker z
+// Cluster distributed deploy (D3) - koordynator. Liczy role head/worker z
 // `cluster_members` + ich D1 RoCE config (`rdma_devices`/`rdma_ip`/
 // `rdma_socket_ifname`), wysyla per-node `ServiceDeployDistributed` (lokalnie
 // przez ten sam potok co single-node deploy, zdalnie przez mesh), utrwala
@@ -1054,7 +1054,7 @@ pub async fn cluster_rdma_configure(
 /// inaczej zleca headowi `PushModelToPeer`. Token HF rozwiazywany LOKALNIE na
 /// nodzie pobierajacym (nigdy nie leci przez mesh).
 /// Node, ktory POBIERA model dla calego klastra i rozsyla go reszcie. Wybor jest
-/// deterministyczny — czlonek o NAJNIZSZYM adresie IP interconnectu — zeby przy
+/// deterministyczny - czlonek o NAJNIZSZYM adresie IP interconnectu - zeby przy
 /// powtorzonym deployu zawsze siadal na ten sam wezel (a wiec i ten sam cache),
 /// niezaleznie od tego, z ktorego noda admin kliknal deploy. Porownujemy
 /// numerycznie po oktetach: leksykograficznie `10.10.10.9` wypadloby PO
@@ -1087,7 +1087,7 @@ async fn ensure_cluster_model(
     model_repo: &str,
     engine_id: &str,
 ) -> Result<(), String> {
-    // 1. Seed MUSI miec model w cache — pobierz jesli brak.
+    // 1. Seed MUSI miec model w cache - pobierz jesli brak.
     if seed_node_id == local_id {
         let hf_token = crate::db::repository::get_setting_secure(
             &ctx.state.db,
@@ -1151,13 +1151,13 @@ async fn ensure_cluster_model(
             }
         };
         if present {
-            info!(node = %m.node_id, model = %model_repo, "P0: worker ma juz model — pomijam transfer");
+            info!(node = %m.node_id, model = %model_repo, "P0: worker ma juz model - pomijam transfer");
             continue;
         }
         info!(node = %m.node_id, model = %model_repo, "P0: transfer modelu na worker");
         if seed_node_id == local_id {
             let snap = crate::services::deploy::distributed::model_snapshot_dir(model_repo)
-                .ok_or_else(|| "model zniknal z cache seed-a przed transferem".to_string())?;
+                .ok_or_else(|| "model zniknął z cache seed-a przed transferem".to_string())?;
             let hash = snap
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -1216,12 +1216,12 @@ async fn deploy_distributed_member(
 ) -> ClusterDeployMemberStatus {
     let role = spec.role.clone();
     // Mesh routing target: the coordinator stamped the member's node_id into the
-    // spec's `config_json` (`_target_node_id`) — the spec itself only carries
+    // spec's `config_json` (`_target_node_id`) - the spec itself only carries
     // RDMA addressing, not the mesh node id.
     let target = spec_node_id(&spec);
 
     if target == local_id {
-        // Lokalny czlonek — ten sam potok co single-node deploy.
+        // Lokalny czlonek - ten sam potok co single-node deploy.
         match deploy_distributed_local(ctx, &spec).await {
             Ok(deploy_id) => ClusterDeployMemberStatus {
                 node_id: target,
@@ -1311,7 +1311,7 @@ fn spec_node_id(spec: &tentaflow_protocol::mesh::DistributedDeploySpec) -> Strin
         .unwrap_or_default()
 }
 
-/// Lokalny distributed deploy czlonka — reuzywa `create_deploy_job` +
+/// Lokalny distributed deploy czlonka - reuzywa `create_deploy_job` +
 /// `spawn_deploy_pipeline` (dokladnie ten sam potok co single-node), z
 /// `user_config` zbudowanym z `_distributed`/komendy/NCCL env.
 async fn deploy_distributed_local(
@@ -1331,12 +1331,12 @@ async fn deploy_distributed_local(
     let manifest = crate::services::manifest::registry()
         .by_id(&spec.engine_id)
         .cloned()
-        .ok_or_else(|| format!("engine '{}' nie istnieje w manifescie", spec.engine_id))?;
+        .ok_or_else(|| format!("engine '{}' nie istnieje w manifeście", spec.engine_id))?;
     let port_allocator = ctx
         .state
         .port_allocator
         .clone()
-        .ok_or_else(|| "port allocator niedostepny".to_string())?;
+        .ok_or_else(|| "port allocator niedostępny".to_string())?;
     let job = crate::services::deploy::create_deploy_job(
         DeployMethod::Docker,
         &manifest,
@@ -1368,7 +1368,7 @@ async fn deploy_distributed_local(
 }
 
 /// Buduje per-node spec, wstrzykujac `_target_node_id` do `config_json` (tylko
-/// koordynator go czyta — `build_member_config_json` przepuszcza nieznane klucze)
+/// koordynator go czyta - `build_member_config_json` przepuszcza nieznane klucze)
 /// oraz `_mp_node_rank` (rank czlonka dla trybu `cluster_launch = "vllm-mp"`;
 /// nieszkodliwy dla trybu Ray).
 #[allow(clippy::too_many_arguments)]
@@ -1427,7 +1427,7 @@ fn build_member_spec(
         rdma_ip: member.rdma_ip.clone(),
         rdma_devices: member.rdma_devices.clone(),
         socket_ifname: member.rdma_socket_ifname.clone(),
-        // Per-member persisted RoCEv2 GID index (D1 column, default 3) — not a
+        // Per-member persisted RoCEv2 GID index (D1 column, default 3) - not a
         // hardcode in the deploy path (P2-2).
         gid_index: member.rdma_gid_index.max(0) as u32,
         speculative_num_tokens,
@@ -1481,15 +1481,15 @@ pub async fn cluster_deploy(
         .map_err(|e| ProtocolError::new(ProtocolErrorCode::Internal, e.to_string()))?;
     if members.len() < 2 {
         return Err(ProtocolError::bad_request(
-            "distributed deploy wymaga co najmniej 2 czlonkow klastra",
+            "distributed deploy wymaga co najmniej 2 członków klastra",
         ));
     }
     // Each member MUST have D1 RoCE config (rdma devices + ip + socket); without
-    // it the NCCL env cannot be built — fail loudly (run cluster RDMA config first).
+    // it the NCCL env cannot be built - fail loudly (run cluster RDMA config first).
     for m in &members {
         if m.rdma_devices.is_empty() || m.rdma_ip.is_empty() || m.rdma_socket_ifname.is_empty() {
             return Err(ProtocolError::bad_request(format!(
-                "czlonek {} nie ma konfiguracji RDMA (uruchom najpierw 'Konfiguruj RDMA' dla klastra)",
+                "członek {} nie ma konfiguracji RDMA (uruchom najpierw 'Konfiguruj RDMA' dla klastra)",
                 m.node_id
             )));
         }
@@ -1500,7 +1500,7 @@ pub async fn cluster_deploy(
         .cloned()
         .ok_or_else(|| ProtocolError::not_found(format!("engine '{}' nie istnieje", engine_id)))?;
 
-    // Cluster/distributed deploy runs only vLLM/Ray tensor-parallel — reject any
+    // Cluster/distributed deploy runs only vLLM/Ray tensor-parallel - reject any
     // engine that does not opt into it, so an admin/API cannot start a distributed
     // deploy for a single-node engine (which would silently launch `vllm serve`).
     if manifest.engine.cluster_capable != Some(true) {
@@ -1531,21 +1531,21 @@ pub async fn cluster_deploy(
         .as_deref()
         .and_then(|pid| manifest.model_presets.iter().find(|p| p.id == pid));
     let speculative_num_tokens = preset.and_then(|p| p.speculator_num_tokens);
-    // Sampling zalecany przez autora checkpointu — bez niego silnik startuje z
+    // Sampling zalecany przez autora checkpointu - bez niego silnik startuje z
     // wlasnym domyslem, ktory dla czesci modeli jest wyraznie za niski.
     let generation_config_json = preset
         .and_then(|p| p.sampling.as_ref())
         .and_then(|s| s.to_generation_config_json());
 
     // P1-4: reject a second deploy only when a LIVE deployment (deploying/running)
-    // exists — a node has one GPU set, so two TP deployments would collide on GPU
+    // exists - a node has one GPU set, so two TP deployments would collide on GPU
     // + host ports. A `failed` deployment does NOT block (cleared below).
     if let Some(existing) =
         crate::db::repository::active_cluster_deployment(&ctx.state.db, cluster_id)
             .map_err(|e| ProtocolError::new(ProtocolErrorCode::Internal, e.to_string()))?
     {
         return Err(ProtocolError::bad_request(format!(
-            "klaster ma juz aktywny deployment ({}, status {}) — zatrzymaj go najpierw",
+            "klaster ma już aktywny deployment ({}, status {}) - zatrzymaj go najpierw",
             existing.deployment_cluster_id, existing.status
         )));
     }
@@ -1584,10 +1584,10 @@ pub async fn cluster_deploy(
     // (`vllm serve --port`, honours the wizard's preferred `port`) and the
     // torch.distributed TCPStore master (`VLLM_PORT` on every member). Both are
     // leased so a concurrent local deploy can't reuse them; released on failure.
-    // Distinct by construction — `acquire()` runs after `acquire_or_specific` leased
+    // Distinct by construction - `acquire()` runs after `acquire_or_specific` leased
     // the serve port, so it never hands the same one back.
     let port_allocator = ctx.state.port_allocator.clone().ok_or_else(|| {
-        ProtocolError::new(ProtocolErrorCode::Internal, "port allocator niedostepny")
+        ProtocolError::new(ProtocolErrorCode::Internal, "port allocator niedostępny")
     })?;
     let serve_port = port_allocator.acquire_or_specific(*port).map_err(|e| {
         ProtocolError::new(
@@ -1629,7 +1629,7 @@ pub async fn cluster_deploy(
 
     let local_id = ctx.state.local_node_id.to_string();
     // From here until the deployment is persisted (status deploying) every early
-    // return must hand both leases back — `finalize_distributed_failure` only runs
+    // return must hand both leases back - `finalize_distributed_failure` only runs
     // AFTER persist, so these pre-persist exits would otherwise leak serve+dist.
     let qm = match require_quic_mesh(ctx) {
         Ok(qm) => qm,
@@ -1731,7 +1731,7 @@ pub async fn cluster_deploy(
 
     // Wiersz `deployments` (keyed by deploy_id = deployment_cluster_id) MUSI
     // powstac SYNCHRONICZNIE, zanim frontend odpali `deploymentStatusRequest`
-    // (`repository::deployments::get`) — inaczej modal dostaje NotFound i przechodzi
+    // (`repository::deployments::get`) - inaczej modal dostaje NotFound i przechodzi
     // w failed. Rownolegle daje log_bus miejsce na `log_tail`/status/phase, wiec
     // pozny subskrybent odtworzy stan tak samo jak przy single-node deploy.
     if let Err(e) = crate::db::repository::deployments::create(
@@ -1754,7 +1754,7 @@ pub async fn cluster_deploy(
 
     // BRAK osobnej „wizytowki" klastra: klaster jest reprezentowany na liscie
     // serwisow WPROST przez per-node wiersze czlonkow (head + workery), po jednym
-    // na nodzie — dokladnie jak kazdy inny serwis, tyle ze rozciagniety na wiele
+    // na nodzie - dokladnie jak kazdy inny serwis, tyle ze rozciagniety na wiele
     // nodow. `service_list` ich juz NIE ukrywa. Realny stan gotowosci calego
     // klastra sledzi rekord `cluster_deployments` (widok Klastry) + modal postepu
     // deployu; statusem wierszy czlonkow steruje ich wlasny pipeline, a supervisor
@@ -1777,7 +1777,7 @@ pub async fn cluster_deploy(
     let resp_head_node_id = head_node_id.clone();
     let resp_endpoint_url = endpoint_url.clone();
 
-    // Fazy P0-P6 lecą w tle — ta sama logika co dawniej blokujaca sciezka, tylko
+    // Fazy P0-P6 lecą w tle - ta sama logika co dawniej blokujaca sciezka, tylko
     // owinieta w task + emit postepu do log-busa deploymentu.
     tokio::spawn(run_cluster_deploy_phases(
         ctx.clone(),
@@ -1817,14 +1817,14 @@ pub async fn cluster_deploy(
             endpoint_url: resp_endpoint_url,
             members: Vec::new(),
             message: Some(
-                "deploy uruchomiony w tle — sledz postep w oknie deploymentu".to_string(),
+                "deploy uruchomiony w tle - śledź postęp w oknie deploymentu".to_string(),
             ),
         },
     ))
 }
 
 // =============================================================================
-// Cluster deploy live progress — reuzywa deployment log-bus (ten sam kanal co
+// Cluster deploy live progress - reuzywa deployment log-bus (ten sam kanal co
 // single-node deploy: `deploy::log_bus`). Frontend subskrybuje przez
 // `deploymentLogStreamRequest { deployId = deployment_cluster_id }` i dostaje
 // StreamChunk (phase/progress/log) + StreamEnd, tak samo jak node deploy.
@@ -1832,21 +1832,21 @@ pub async fn cluster_deploy(
 
 type ClusterLogTx = tokio::sync::broadcast::Sender<crate::deploy::log_bus::BusMessage>;
 
-/// Emit zmiany fazy + progres (%) — PERSYSTUJE do wiersza `deployments`
+/// Emit zmiany fazy + progres (%) - PERSYSTUJE do wiersza `deployments`
 /// (status/phase/progress) ORAZ broadcastuje do live subscriberow, tak samo jak
 /// single-node deploy. Pozny subskrybent odtwarza stan z `deployments`.
 fn cdeploy_phase(db: &crate::db::DbPool, tx: &ClusterLogTx, did: &str, pct: u32, phase: &str) {
     crate::deploy::log_bus::phase(db, did, tx, "deploying", pct, phase);
 }
 
-/// Emit pojedynczej linii logu — PERSYSTUJE do `deployments.log_tail` ORAZ
+/// Emit pojedynczej linii logu - PERSYSTUJE do `deployments.log_tail` ORAZ
 /// broadcastuje.
 fn cdeploy_log(db: &crate::db::DbPool, tx: &ClusterLogTx, did: &str, line: &str) {
     crate::deploy::log_bus::log_line(db, did, tx, "log", line);
 }
 
 /// Sukces: oznacza wiersz `deployments` jako `success` (progress 100), emituje
-/// StreamEnd(success) i zamyka kanal — dokladnie ta sama sciezka co node deploy.
+/// StreamEnd(success) i zamyka kanal - dokladnie ta sama sciezka co node deploy.
 async fn cdeploy_end(db: &crate::db::DbPool, tx: &ClusterLogTx, did: &str, start_ms: i64) {
     crate::deploy::log_bus::finish_success(db, did, tx, start_ms, String::new(), String::new())
         .await;
@@ -1931,7 +1931,7 @@ async fn cdeploy_fail(
     )
     .await;
     // Placeholder zostaje na liscie jako `failed` (jak single-node deploy przy
-    // porazce) — user widzi ze deploy klastra sie nie udal. Realne wpisy
+    // porazce) - user widzi ze deploy klastra sie nie udal. Realne wpisy
     // czlonkow zostaly juz sprzatniete przez teardown w `finalize_distributed_failure`.
     update_cluster_placeholder_status(
         ctx,
@@ -1943,7 +1943,7 @@ async fn cdeploy_fail(
         _ => reason,
     };
     // Log_bus zyje tylko dopoki ktos oglada strumien w UI. Bez wpisu w logu
-    // serwera nieudany deploy nie zostawial zadnego sladu — po zamknieciu
+    // serwera nieudany deploy nie zostawial zadnego sladu - po zamknieciu
     // przegladarki powod porazki byl nie do odtworzenia.
     error!(
         deployment_cluster_id = %deployment_cluster_id,
@@ -2052,7 +2052,7 @@ async fn cluster_serve_log_poller(
     }
 }
 
-/// Fazy P0-P6 distributed deployu — uruchamiane w tle (tokio::spawn) po tym jak
+/// Fazy P0-P6 distributed deployu - uruchamiane w tle (tokio::spawn) po tym jak
 /// `cluster_deploy` zwrocil od razu `deployment_cluster_id`. Logika faz jest
 /// DOKLADNIE ta sama co dawniej blokujaca sciezka; dodane sa tylko emity postepu
 /// do log-busa i StreamEnd na koncu. Kazda faza konczaca sie bledem woła
@@ -2099,7 +2099,7 @@ async fn run_cluster_deploy_phases(
         "P0: pobieranie modelu",
     );
     info!(deployment_cluster_id=%deployment_cluster_id, "cluster deploy P0: ensure model on head + transfer to workers");
-    // Model pobiera czlonek o najnizszym IP i rozsyla go reszcie — NIE head.
+    // Model pobiera czlonek o najnizszym IP i rozsyla go reszcie - NIE head.
     // Head jest wybierany pod endpoint (lokalny nod), wiec wiazanie z nim
     // pobierania oznaczaloby, ze te same wagi laduja raz tu, raz tam, zaleznie
     // od tego, z ktorej maszyny kliknieto deploy.
@@ -2245,7 +2245,7 @@ async fn run_cluster_deploy_phases(
         return;
     }
 
-    // Tryby natywnego mp (vLLM/sglang): brak Raya — P3 (GCS) i pozniejszy
+    // Tryby natywnego mp (vLLM/sglang): brak Raya - P3 (GCS) i pozniejszy
     // gate ClusterReady nie maja czego sondowac. Workery startuja pelne
     // swoja komende juz w P4 i czekaja na mastera, ktorego
     // binduje dopiero rank 0 w P5 (worker-first, jak wymaga mp init).
@@ -2508,9 +2508,9 @@ async fn run_cluster_deploy_phases(
             None
         };
         // Ogon logu serve z head-a pokazuje tylko symptom gloo ("connection
-        // closed by peer") — REALNY bląd pada na workerze i po jego kontenerze.
+        // closed by peer") - REALNY bląd pada na workerze i po jego kontenerze.
         // Teardown jeszcze nie biegł (dzieje się w cdeploy_fail), wiec kontenery
-        // czlonkow wciaz zyja — zbieramy ich ogony TERAZ, nie po sprzatnieciu.
+        // czlonkow wciaz zyja - zbieramy ich ogony TERAZ, nie po sprzatnieciu.
         let mut member_logs = String::new();
         for m in persisted_members.iter().filter(|m| m.role != "head") {
             if m.container_name.is_empty() {
@@ -2607,11 +2607,11 @@ async fn run_cluster_deploy_phases(
                         warn!(model_id = %served, error = %e, "cluster deploy: pricing upsert failed");
                     }
                 } else {
-                    warn!(model_id = %served, "cluster deploy: invalid pricing (non-finite or negative) — skipped");
+                    warn!(model_id = %served, "cluster deploy: invalid pricing (non-finite or negative) - skipped");
                 }
             }
             None => {
-                warn!(model_id = %served, "cluster deploy: no org context — pricing skipped");
+                warn!(model_id = %served, "cluster deploy: no org context - pricing skipped");
             }
         }
     }
@@ -2634,7 +2634,7 @@ async fn run_cluster_deploy_phases(
         &ctx.state.db,
         &log_sender,
         &deployment_cluster_id,
-        "P6: klaster serwuje (/v1/models 200) — deploy zakończony",
+        "P6: klaster serwuje (/v1/models 200) - deploy zakończony",
     );
     cdeploy_end(&ctx.state.db, &log_sender, &deployment_cluster_id, start_ms).await;
 }
@@ -2657,20 +2657,20 @@ fn hostname_for(ctx: &HandlerContext, node_id: &str) -> String {
 /// Faza gotowosci sondowana przez koordynatora.
 #[derive(Clone, Copy, PartialEq)]
 enum ReadyPhase {
-    /// Kontener czlonka wstal (obraz zbudowany + start) — gate fazy buildu.
+    /// Kontener czlonka wstal (obraz zbudowany + start) - gate fazy buildu.
     ContainerUp,
     /// GCS Ray nasluchuje (workery moga dolaczyc).
     GcsUp,
     /// Klaster Ray ma wszystkie nody (head widzi `expected_nodes` w `ray status`)
-    /// — dopiero teraz `vllm serve` ma komplet GPU.
+    /// - dopiero teraz `vllm serve` ma komplet GPU.
     ClusterReady,
     /// Endpoint OpenAI serwuje (model zaladowany na calym TP-cluster).
     ServeReady,
 }
 
 /// Odpala `vllm serve` na headzie (local → `exec_serve_on_head`; remote →
-/// `DistributedStartServe` przez mesh — a remote head builds the command itself
-/// from the spec it was deployed with, `serve_cmd` is used only locally). Detached — vLLM laduje model w tle, a
+/// `DistributedStartServe` przez mesh - a remote head builds the command itself
+/// from the spec it was deployed with, `serve_cmd` is used only locally). Detached - vLLM laduje model w tle, a
 /// gotowosc potwierdza pozniejszy `ServeReady`.
 async fn start_serve_on_head(
     qm: &Arc<IrohMeshManager>,
@@ -2701,7 +2701,7 @@ async fn start_serve_on_head(
 /// Sonduje `target_node` (lokalnie albo `DistributedReadiness` przez mesh) do
 /// osiagniecia `phase` albo wyczerpania `timeout`. Zwraca Err z czytelnym
 /// komunikatem przy timeoucie (z ostatnim widzianym stanem). To jest REALNY gate
-/// gotowosci — `ClusterDeployResponse.ok` zalezy od niego, nie od samego
+/// gotowosci - `ClusterDeployResponse.ok` zalezy od niego, nie od samego
 /// zaplanowania (P1-1). `ContainerUp` ma sens dla kazdego noda; `GcsUp`/
 /// `ServeReady` tylko dla head-a.
 #[allow(clippy::too_many_arguments)]
@@ -2729,8 +2729,8 @@ async fn poll_node_readiness(
             expected_nodes,
         )
         .await;
-        // The engine process is gone. Waiting out the remaining timeout — hours,
-        // for a model this size — would only delay a failure that already happened.
+        // The engine process is gone. Waiting out the remaining timeout - hours,
+        // for a model this size - would only delay a failure that already happened.
         if let Some(err) = engine_error {
             return Err(format!("{target_node}: {err}"));
         }
@@ -2807,7 +2807,7 @@ async fn probe_node_once(
 
 /// Teardown WSZYSTKICH wystartowanych czlonkow + finalizacja rekordu po nieudanym
 /// deployu (P1-2): zero osieroconych kontenerow Ray. Gdy teardown w pelni sie
-/// udal — kasuje rekord; gdy NIE (kontener moze zyc) — zostawia rekord ze
+/// udal - kasuje rekord; gdy NIE (kontener moze zyc) - zostawia rekord ze
 /// statusem `failed`, zeby admin mogl ponowic stop.
 #[allow(clippy::too_many_arguments)]
 async fn finalize_distributed_failure(
@@ -2829,7 +2829,7 @@ async fn finalize_distributed_failure(
         let _ = ports.release(serve_port);
         let _ = ports.release(dist_port);
     }
-    // Ubij ewentualny kontener pobierania modelu (stall/kill mogl juz go usunac —
+    // Ubij ewentualny kontener pobierania modelu (stall/kill mogl juz go usunac -
     // best-effort, `--rm` czysci go po normalnym zakonczeniu).
     crate::services::deploy::distributed::remove_download_container(deployment_cluster_id).await;
     let teardown_errors =
@@ -2845,7 +2845,7 @@ async fn finalize_distributed_failure(
             "failed",
         );
         format!(
-            "{reason} ; rollback NIEKOMPLETNY ({}) — rekord zachowany, ponów STOP",
+            "{reason} ; rollback NIEKOMPLETNY ({}) - rekord zachowany, ponów STOP",
             teardown_errors.join("; ")
         )
     };
@@ -2870,7 +2870,7 @@ async fn teardown_distributed_members(
     members: &[crate::db::models::DbClusterDeploymentMember],
 ) -> Vec<String> {
     let Some(ports) = ctx.state.port_allocator.clone() else {
-        return vec!["port allocator niedostepny".to_string()];
+        return vec!["port allocator niedostępny".to_string()];
     };
     let deps = crate::services::deploy::cluster_stop::ClusterStopDeps {
         db: &ctx.state.db,
@@ -2914,7 +2914,7 @@ pub async fn cluster_deploy_stop(
     let local_id = ctx.state.local_node_id.to_string();
     let qm = require_quic_mesh(ctx)?;
     let ports = ctx.state.port_allocator.clone().ok_or_else(|| {
-        ProtocolError::new(ProtocolErrorCode::Internal, "port allocator niedostepny")
+        ProtocolError::new(ProtocolErrorCode::Internal, "port allocator niedostępny")
     })?;
     let deps = ClusterStopDeps {
         db: &ctx.state.db,
@@ -2952,7 +2952,7 @@ pub async fn cluster_deploy_stop(
 /// member list and the leased ports live on the coordinator, so the stop is
 /// handed to it: first the coordinator the member rows name, then each node
 /// carrying a member row. Only when every candidate answered that it holds no
-/// record are the member rows the mesh advertises torn down directly — a
+/// record are the member rows the mesh advertises torn down directly - a
 /// candidate that refused or did not answer may be the coordinator, and
 /// stopping its members behind its back would leave its record claiming a
 /// deployment that no longer runs.
@@ -2995,7 +2995,7 @@ async fn stop_through_mesh(
             ok: false,
             members: Vec::new(),
             message: Some(format!(
-                "nie udało się zlecić zatrzymania węzłowi, który przechowuje deployment — nic nie zatrzymano ({})",
+                "nie udało się zlecić zatrzymania węzłowi, który przechowuje deployment - nic nie zatrzymano ({})",
                 unanswered.join("; ")
             )),
         });
@@ -3021,7 +3021,7 @@ async fn stop_through_mesh(
         ok: all_ok,
         members: statuses,
         message: (!all_ok).then(|| {
-            "żaden węzeł nie przechowuje rekordu deploymentu, a usunięcie kontenerów członków jest niekompletne — ponów STOP"
+            "żaden węzeł nie przechowuje rekordu deploymentu, a usunięcie kontenerów członków jest niekompletne - ponów STOP"
                 .to_string()
         }),
     })
@@ -3030,7 +3030,7 @@ async fn stop_through_mesh(
 // =============================================================================
 // Sync baseline-adopt admin (donor list + start/status/clear). Admin wskazuje
 // dawce baseline'u i steruje pojedyncza adopcja single-flight. Cala maszyneria
-// zyje w mesh::admin_ops / sync::core_baseline — tu robimy walidacje i mapowanie.
+// zyje w mesh::admin_ops / sync::core_baseline - tu robimy walidacje i mapowanie.
 // =============================================================================
 
 fn map_baseline_phase(phase: crate::sync::core_baseline::BaselinePhase) -> BaselineAdoptPhaseTag {
@@ -3045,14 +3045,14 @@ fn map_baseline_phase(phase: crate::sync::core_baseline::BaselinePhase) -> Basel
 }
 
 fn baseline_ledger_err(e: crate::sync::ledger::SyncLedgerError) -> ProtocolError {
-    // Internal ledger/codec text never reaches the wire — log and return a
+    // Internal ledger/codec text never reaches the wire - log and return a
     // generic message so SQLite paths/schema details do not leak to clients.
     tracing::error!("baseline adopt admin: ledger error: {}", e);
     ProtocolError::new(ProtocolErrorCode::Internal, "internal baseline error")
 }
 
 // -----------------------------------------------------------------------------
-// BaselineDonorListRequest — kandydaci na dawce (zaufane sparowane peery).
+// BaselineDonorListRequest - kandydaci na dawce (zaufane sparowane peery).
 // -----------------------------------------------------------------------------
 
 #[handler(variant = "BaselineDonorListRequest", since = (1, 0))]
@@ -3066,7 +3066,7 @@ pub fn baseline_donor_list(
 
     let local_node_id = ctx.state.local_node_id.as_ref();
     // Source of truth: in-memory PeerRegistry (hydrated from peer_persisted at
-    // startup). Only Trusted peers (other than self) are eligible donors — adopt
+    // startup). Only Trusted peers (other than self) are eligible donors - adopt
     // pulls a full baseline over the already-trusted pairing channel, so an
     // untrusted node must never be offered as a candidate.
     let candidates: Vec<BaselineDonorCandidate> = ctx
@@ -3107,7 +3107,7 @@ pub fn baseline_donor_list(
 }
 
 // -----------------------------------------------------------------------------
-// BaselineAdoptStartRequest — rozpocznij adopcje od wskazanego dawcy (joiner).
+// BaselineAdoptStartRequest - rozpocznij adopcje od wskazanego dawcy (joiner).
 // -----------------------------------------------------------------------------
 
 #[handler(variant = "BaselineAdoptStartRequest", since = (1, 0))]
@@ -3147,7 +3147,7 @@ pub fn baseline_adopt_start(
 }
 
 // -----------------------------------------------------------------------------
-// BaselineAdoptStatusRequest — biezaca faza + raport gdy Completed.
+// BaselineAdoptStatusRequest - biezaca faza + raport gdy Completed.
 // -----------------------------------------------------------------------------
 
 #[handler(variant = "BaselineAdoptStatusRequest", since = (1, 0))]
@@ -3196,7 +3196,7 @@ pub fn baseline_adopt_status(
 }
 
 // -----------------------------------------------------------------------------
-// BaselineAdoptClearRequest — odblokuj zawieszony stan adopcji (escape hatch).
+// BaselineAdoptClearRequest - odblokuj zawieszony stan adopcji (escape hatch).
 // -----------------------------------------------------------------------------
 
 #[handler(variant = "BaselineAdoptClearRequest", since = (1, 0))]
@@ -3228,7 +3228,7 @@ pub fn baseline_adopt_clear(
         {
             return Err(ProtocolError::new(
                 ProtocolErrorCode::Conflict,
-                "adopcja w trakcie aktywnego transferu/importu — nie mozna wyczyscic",
+                "adopcja w trakcie aktywnego transferu/importu - nie można wyczyścić",
             ));
         }
         Some(_) => {
@@ -3245,7 +3245,7 @@ pub fn baseline_adopt_clear(
 }
 
 // =============================================================================
-// 9. ProfilingBody — multi-source profiling (start/stop/sessions/report/...).
+// 9. ProfilingBody - multi-source profiling (start/stop/sessions/report/...).
 // =============================================================================
 
 /// Mapuje `SessionError` na `ProtocolError` z deterministycznymi kodami.
@@ -3357,7 +3357,7 @@ async fn forward_profiling_to_peer(
     if !is_trusted {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "Node nie jest zaufany — nie mozna wyslac komendy",
+            "Node nie jest zaufany - nie można wysłać komendy",
         ));
     }
 
@@ -3635,7 +3635,7 @@ async fn profiling_route(
         PP::DeleteRequest(r) => r.node_id.clone(),
         PP::DownloadRequest(r) => r.node_id.clone(),
         PP::ActiveInfoRequest(r) => r.node_id.clone(),
-        // ValidateSudo i CollectorsStatus to per-process state — sudo dziala
+        // ValidateSudo i CollectorsStatus to per-process state - sudo dziala
         // tylko w kontekscie tego procesu, kolektory probowane lokalnie.
         // Nie forward'ujemy do peera - obsluga wprost lokalna.
         PP::ValidateSudoRequest(_) | PP::CollectorsStatusRequest(_) => {
@@ -3908,7 +3908,7 @@ mod profiling_tests {
             Ok(MessageBody::ProfilingBody(
                 tentaflow_protocol::ProfilingPayload::ActiveInfoResponse(r),
             )) => {
-                // Może być Some(...) jeżeli inny test left the orchestrator active —
+                // Może być Some(...) jeżeli inny test left the orchestrator active -
                 // wówczas nie crashujemy, akceptujemy oba stany.
                 let _ = r.info;
             }
@@ -3932,7 +3932,7 @@ mod profiling_tests {
                 tentaflow_protocol::ProfilingPayload::SessionsResponse(r),
             )) => {
                 // PROFILE_STORAGE jest LazyLock i mogla byc juz zainicjowana
-                // wczesniej z innym TENTAFLOW_HOME — wiec wynik moze nie byc pusty.
+                // wczesniej z innym TENTAFLOW_HOME - wiec wynik moze nie byc pusty.
                 let _ = r.entries;
             }
             other => panic!("nieoczekiwany wynik: {other:?}"),
@@ -4150,7 +4150,7 @@ mod node_registry_handler_tests {
     /// The operator list has no signature on the wire that could prove an
     /// administrator authorized it, so the write is pinned to a session held on
     /// THIS node. A relayed request carries a real admin identity and must still
-    /// be refused — otherwise any node that can forward could grant itself the
+    /// be refused - otherwise any node that can forward could grant itself the
     /// organization's authority through someone else's dashboard.
     #[tokio::test]
     async fn a_forwarded_request_may_not_edit_the_node_registry() {
@@ -4249,7 +4249,7 @@ mod node_registry_handler_tests {
     }
 
     /// An account can be deactivated while its socket is open. That is a
-    /// separate condition from the role, and it needs a separate test — a test
+    /// separate condition from the role, and it needs a separate test - a test
     /// that mutates the whole guard to `false` cannot tell which half of it
     /// disappeared.
     #[tokio::test]
@@ -4275,7 +4275,7 @@ mod node_registry_handler_tests {
     }
 
     /// The operation this write mints travels the mesh, and the audit line stays
-    /// on this node. Both have to name the person who decided — an anonymous
+    /// on this node. Both have to name the person who decided - an anonymous
     /// authority change is one nobody can be asked about afterwards.
     #[tokio::test]
     async fn the_edit_names_its_author_in_the_capture_and_in_the_audit_log() {
@@ -4318,7 +4318,7 @@ mod node_registry_handler_tests {
 
     /// The whole production path, not just the function: `dispatch()` is what
     /// `ws_binary.rs` calls, and it finds the handler by the name
-    /// `variant_name_of` returns. Step 3 lost nine tests to exactly this gap —
+    /// `variant_name_of` returns. Step 3 lost nine tests to exactly this gap -
     /// a handler registered under a name the dispatcher never looks up.
     #[tokio::test]
     async fn the_handler_is_reachable_through_the_dispatcher() {
@@ -4345,7 +4345,7 @@ mod node_registry_handler_tests {
     }
 
     /// A kind outside the column's CHECK list is refused by name, before the row
-    /// is touched — SQLite would otherwise answer with a constraint message that
+    /// is touched - SQLite would otherwise answer with a constraint message that
     /// tells the person nothing about which word was wrong.
     #[tokio::test]
     async fn an_unknown_device_kind_is_refused_by_name() {

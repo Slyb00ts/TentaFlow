@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addons/embeddings-chunker/src/lib.rs
-// Opis: Addon proxy do embeddingów — dzieli tekst na chunki, generuje wektory
+// Opis: Addon proxy do embeddingów - dzieli tekst na chunki, generuje wektory
 //       przez host function llm_generate z modelem Jina Embeddings v5.
 // =============================================================================
 
@@ -21,7 +21,7 @@ extern "C" {
 }
 
 /// Rozmiar bufora na odpowiedzi z hosta
-const RESPONSE_BUFFER_SIZE: usize = 262_144; // 256KB — wektory moga byc duze
+const RESPONSE_BUFFER_SIZE: usize = 262_144; // 256KB - wektory moga byc duze
 
 // =============================================================================
 // Konfiguracja addonu
@@ -93,14 +93,14 @@ fn load_config() -> EmbeddingConfig {
 // Lifecycle hooks
 // =============================================================================
 
-/// Instalacja — loguje informacje
+/// Instalacja - loguje informacje
 #[no_mangle]
 pub extern "C" fn on_install() -> i32 {
     log::info("embeddings-chunker zainstalowany");
     0
 }
 
-/// Uruchomienie — laduje konfiguracje z storage i loguje parametry
+/// Uruchomienie - laduje konfiguracje z storage i loguje parametry
 #[no_mangle]
 pub extern "C" fn on_start() -> i32 {
     let config = load_config();
@@ -122,14 +122,14 @@ pub extern "C" fn on_stop() -> i32 {
     0
 }
 
-/// Obsluga eventow — ignorowana
+/// Obsluga eventow - ignorowana
 #[no_mangle]
 pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 {
     0
 }
 
 // =============================================================================
-// Dispatcher narzedzi — on_request
+// Dispatcher narzedzi - on_request
 // =============================================================================
 
 /// Glowny punkt wejscia dla wywolan narzedzi.
@@ -148,7 +148,7 @@ pub extern "C" fn on_request(
     let request: Value = match serde_json::from_str(&input_json) {
         Ok(v) => v,
         Err(e) => {
-            let error = json!({"ok": false, "error": format!("Blad parsowania requestu: {}", e)});
+            let error = json!({"ok": false, "error": format!("Błąd parsowania requestu: {}", e)});
             return write_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
@@ -164,7 +164,7 @@ pub extern "C" fn on_request(
         "embed_text" => handle_embed_text(&params, &config),
         "embed_chunks" => handle_embed_chunks(&params, &config),
         "embed_batch" => handle_embed_batch(&params, &config),
-        _ => json!({"ok": false, "error": format!("Nieznane narzedzie: {}", tool_name)}),
+        _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
@@ -247,7 +247,7 @@ fn handle_embed_chunks(params: &Value, config: &EmbeddingConfig) -> Value {
             Err(e) => {
                 return json!({
                     "ok": false,
-                    "error": format!("Blad generowania embeddingu dla chunka {}: {}", index, e),
+                    "error": format!("Błąd generowania embeddingu dla chunka {}: {}", index, e),
                     "partial_chunks": results,
                     "failed_at_index": index
                 });
@@ -299,7 +299,7 @@ fn handle_embed_batch(params: &Value, config: &EmbeddingConfig) -> Value {
             Err(e) => {
                 return json!({
                     "ok": false,
-                    "error": format!("Blad generowania embeddingu dla tekstu {}: {}", index, e),
+                    "error": format!("Błąd generowania embeddingu dla tekstu {}: {}", index, e),
                     "partial_embeddings": embeddings,
                     "failed_at_index": index
                 });
@@ -318,7 +318,7 @@ fn handle_embed_batch(params: &Value, config: &EmbeddingConfig) -> Value {
 }
 
 // =============================================================================
-// Generowanie embeddingu — wywolanie llm_generate z pelnym ABI
+// Generowanie embeddingu - wywolanie llm_generate z pelnym ABI
 // =============================================================================
 
 /// Wywoluje llm_generate z parametrami specyficznymi dla embeddingów.
@@ -335,14 +335,14 @@ fn generate_embedding(
         _ => format!("Document: {}", text),
     };
 
-    // Opcje dla llm_generate — Core routuje do serwisu embeddingów
+    // Opcje dla llm_generate - Core routuje do serwisu embeddingów
     let options = json!({
         "task": "embedding",
         "dimensions": config.embedding_dimensions,
         "adapter": task
     });
     let options_str = serde_json::to_string(&options)
-        .map_err(|e| format!("Blad serializacji opcji: {}", e))?;
+        .map_err(|e| format!("Błąd serializacji opcji: {}", e))?;
 
     let prompt_bytes = prefixed_text.as_bytes();
     let model_bytes = config.embedding_model.as_bytes();
@@ -365,24 +365,24 @@ fn generate_embedding(
     };
 
     if result_code < 0 {
-        return Err(format!("llm_generate zwrocil blad: {}", result_code));
+        return Err(format!("llm_generate zwrócił błąd: {}", result_code));
     }
 
     if out_len <= 0 {
-        return Err("llm_generate zwrocil pusta odpowiedz".to_string());
+        return Err("llm_generate zwrócił pustą odpowiedź".to_string());
     }
 
     let response_str = String::from_utf8_lossy(&buffer[..out_len as usize]).to_string();
 
-    // Parsuj odpowiedz — oczekujemy JSON z wektorem
+    // Parsuj odpowiedz - oczekujemy JSON z wektorem
     parse_embedding_response(&response_str)
 }
 
-/// Parsuje odpowiedz z llm_generate — wyciaga wektor embeddingu.
+/// Parsuje odpowiedz z llm_generate - wyciaga wektor embeddingu.
 /// Obsluguje formaty: tablica floatow, obiekt z polem "embedding"/"vector"/"data".
 fn parse_embedding_response(response: &str) -> Result<Vec<f64>, String> {
     let parsed: Value = serde_json::from_str(response)
-        .map_err(|e| format!("Blad parsowania odpowiedzi embeddingu: {}", e))?;
+        .map_err(|e| format!("Błąd parsowania odpowiedzi embeddingu: {}", e))?;
 
     // Przypadek 1: odpowiedz to bezposrednio tablica floatow
     if let Some(arr) = parsed.as_array() {
@@ -417,7 +417,7 @@ fn parse_embedding_response(response: &str) -> Result<Vec<f64>, String> {
     }
 
     Err(format!(
-        "Nie udalo sie wyciagnac wektora z odpowiedzi: {}",
+        "Nie udało się wyciągnąć wektora z odpowiedzi: {}",
         &response[..response.len().min(200)]
     ))
 }
@@ -428,7 +428,7 @@ fn extract_float_array(arr: &[Value]) -> Result<Vec<f64>, String> {
     for (i, val) in arr.iter().enumerate() {
         match val.as_f64() {
             Some(f) => result.push(f),
-            None => return Err(format!("Element {} wektora nie jest liczba: {}", i, val)),
+            None => return Err(format!("Element {} wektora nie jest liczbą: {}", i, val)),
         }
     }
     Ok(result)
@@ -463,7 +463,7 @@ fn split_into_chunks(text: &str, chunk_size_tokens: usize, overlap_tokens: usize
     while sentence_index < sentences.len() {
         let sentence = &sentences[sentence_index];
 
-        // Jesli dodanie zdania nie przekroczy limitu — dodaj
+        // Jesli dodanie zdania nie przekroczy limitu - dodaj
         if current_chunk.len() + sentence.len() <= chunk_size_chars || current_chunk.is_empty() {
             if !current_chunk.is_empty() && !current_chunk.ends_with(' ') {
                 current_chunk.push(' ');
@@ -471,7 +471,7 @@ fn split_into_chunks(text: &str, chunk_size_tokens: usize, overlap_tokens: usize
             current_chunk.push_str(sentence);
             sentence_index += 1;
         } else {
-            // Chunk pelny — zapisz i zacznij nowy z overlap
+            // Chunk pelny - zapisz i zacznij nowy z overlap
             chunks.push(current_chunk.trim().to_string());
 
             // Overlap: wez koniec poprzedniego chunka
@@ -496,7 +496,7 @@ fn split_into_chunks(text: &str, chunk_size_tokens: usize, overlap_tokens: usize
         chunks.push(trimmed);
     }
 
-    // Jesli nie udalo sie podzielic — zwroc calosc
+    // Jesli nie udalo sie podzielic - zwroc calosc
     if chunks.is_empty() {
         chunks.push(text.to_string());
     }
@@ -516,7 +516,7 @@ fn split_into_sentences(text: &str) -> Vec<String> {
     while i < len {
         let ch = chars[i];
 
-        // Podwojny newline — granica akapitu
+        // Podwojny newline - granica akapitu
         if ch == '\n' && i + 1 < len && chars[i + 1] == '\n' {
             if !current.trim().is_empty() {
                 current.push(ch);
@@ -554,7 +554,7 @@ fn split_into_sentences(text: &str) -> Vec<String> {
 }
 
 // =============================================================================
-// Helpery — zapis odpowiedzi do bufora wyjsciowego
+// Helpery - zapis odpowiedzi do bufora wyjsciowego
 // =============================================================================
 
 /// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc

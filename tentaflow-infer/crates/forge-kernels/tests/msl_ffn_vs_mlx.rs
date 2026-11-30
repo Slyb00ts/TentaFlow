@@ -1,4 +1,4 @@
-// ===== File: msl_ffn_vs_mlx.rs — a whole FFN block of a real layer on the GPU =====
+// ===== File: msl_ffn_vs_mlx.rs - a whole FFN block of a real layer on the GPU =====
 //
 // Norm, both projections, the gate and the output projection of Bielik's layer
 // zero, chained through the Metal backend on this machine and compared against
@@ -185,7 +185,7 @@ fn a_whole_ffn_block_matches_mlx_stage_by_stage() {
 
     let scales = ScaleDtype::Bf16;
     // Bramka i projekcje po niej licza na wejsciu w half, bo tak trzyma
-    // aktywacje MLX i tak trzyma je model — f32 byloby tu inna sciezka niz ta,
+    // aktywacje MLX i tak trzyma je model - f32 byloby tu inna sciezka niz ta,
     // ktora dziala naprawde.
     let qmv_src = msl::qmv_affine_source(msl::Bits::Four, scales, OutDtype::F16);
     let qmv = gpu
@@ -360,7 +360,7 @@ fn a_whole_ffn_block_matches_mlx_stage_by_stage() {
 fn each_kernel_is_also_checked_in_isolation() {
     // Ten sam blok, ale każdy etap dostaje wejście z MLX zamiast wyniku
     // poprzedniego kernela. Rozdzielenie jest potrzebne, bo test łańcucha mówi
-    // tylko, że złożenie jest dobre — nie mówi, KTÓRY kernel się myli.
+    // tylko, że złożenie jest dobre - nie mówi, KTÓRY kernel się myli.
     let f = load();
     let Some(ckpt) = checkpoint_dir() else {
         eprintln!("pomijam: brak checkpointu Bielika");

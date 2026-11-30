@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/handler.rs — Handler + LocalAction + FailurePolicy (§10.3)
+// File: protocol/ui/handler.rs - Handler + LocalAction + FailurePolicy (§10.3)
 // Purpose: typed recursive event-handler tree the addon attaches to Component
 // instances. Local actions run client-side; Backend actions emit `Action` to
 // the addon; Both emit Action AND apply an optimistic patch. Recursion limits
@@ -239,7 +239,7 @@ impl<C> Encode<C> for LocalAction {
                 component_id,
                 behavior,
             } => {
-                // Canonical: behavior(0x68..) > kind(0x64..) > component_id(0x6c..) — recheck:
+                // Canonical: behavior(0x68..) > kind(0x64..) > component_id(0x6c..) - recheck:
                 //   "behavior"=0x68 ..; "kind"=0x64 ..; "component_id"=0x6c ..
                 // Order: kind(0x64) < behavior(0x68) < component_id(0x6c).
                 e.map(3)?;
@@ -297,7 +297,7 @@ impl<C> Encode<C> for LocalAction {
             }
             LocalAction::Debounce { ms, then } => {
                 // Keys: kind(0x64..), ms(0x62..), then(0x64..)
-                //   "ms" 0x62 6d 73          (header 0x62 — shortest)
+                //   "ms" 0x62 6d 73          (header 0x62 - shortest)
                 //   "kind" 0x64..
                 //   "then" 0x64..
                 // → ms, kind, then.
@@ -355,7 +355,7 @@ fn emit_single_tstr<W: minicbor::encode::Write>(
     key: &str,
     value: &str,
 ) -> Result<(), minicbor::encode::Error<W::Error>> {
-    // 'key' name was chosen so that it sorts AFTER 'kind' canonically — we
+    // 'key' name was chosen so that it sorts AFTER 'kind' canonically - we
     // assert that statically by emitting kind first.
     e.map(2)?;
     e.str("kind")?.str(kind)?;
@@ -1020,7 +1020,7 @@ impl core::fmt::Display for HandlerValidationError {
             ),
             Self::NestedSequence => write!(
                 f,
-                "Sequence may not contain another Sequence anywhere in its subtree (linear chains only — sticky across Confirm/Debounce/Conditional then/else)"
+                "Sequence may not contain another Sequence anywhere in its subtree (linear chains only - sticky across Confirm/Debounce/Conditional then/else)"
             ),
             Self::DebounceMsTooLarge => write!(
                 f,
@@ -1052,7 +1052,7 @@ impl LocalAction {
 // Step counting: each action node (LocalAction variant or Backend/Both Handler)
 // counts as exactly one step. Handler::Local is a thin wrapper around a single
 // LocalAction; we count it once, in validate_local. inside_sequence is sticky
-// once entered — any Sequence in any descendant of an outer Sequence (through
+// once entered - any Sequence in any descendant of an outer Sequence (through
 // Confirm.then, Debounce.then, Conditional.then/else, custom FailurePolicy
 // action) is rejected.
 
@@ -1295,7 +1295,7 @@ mod tests {
 
     #[test]
     fn sequence_inside_confirm_inside_sequence_rejected() {
-        // Sequence([ Confirm{then: Local(Sequence(...))} ]) — sticky
+        // Sequence([ Confirm{then: Local(Sequence(...))} ]) - sticky
         // inside_sequence must catch the inner Sequence.
         let inner = LocalAction::Sequence {
             steps: vec![Handler::Local(LocalAction::Noop)],

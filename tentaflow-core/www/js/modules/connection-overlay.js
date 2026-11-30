@@ -1,4 +1,4 @@
-// ===== File: connection-overlay.js — connection overlays (platform + variants) =====
+// ===== File: connection-overlay.js - connection overlays (platform + variants) =====
 //
 // One mechanism, two users.
 //
@@ -6,21 +6,21 @@
 // on the page can talk to anything. It reacts to the ApiBinary lifecycle and
 // blurs the whole app.
 //
-// `createConnectionOverlay()` hands the same card — head with a pulsing dot,
-// ringed icon, backoff ring with a 1 Hz countdown, timestamped log, footer — to
+// `createConnectionOverlay()` hands the same card - head with a pulsing dot,
+// ringed icon, backoff ring with a 1 Hz countdown, timestamped log, footer - to
 // a module that has to report a DIFFERENT loss while the platform socket is
 // healthy. Code Studio uses it for an unreachable owner node (G01): the browser
 // reaches the platform, the workspace's node does not answer. There is no
 // second overlay implementation: the ring transition, the countdown dedup and
 // the animation pause on hide live here once.
 //
-// `isPlatformDown()` is the arbiter — a module overlay must not cover the
+// `isPlatformDown()` is the arbiter - a module overlay must not cover the
 // platform one, because "the daemon is gone" outranks "one node is gone".
 //
 // The platform card answers three questions in this order: WHOSE connection
 // died (this device or the node), WHAT happens to the work that was running,
-// and WHEN we try again. A lost connection is a degradation, not a crash — the
-// node keeps executing — so the card wears the warning tone, not the danger one.
+// and WHEN we try again. A lost connection is a degradation, not a crash - the
+// node keeps executing - so the card wears the warning tone, not the danger one.
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
@@ -185,7 +185,7 @@ export function createConnectionOverlay(config = {}) {
     lastSecondsShown = -1;
   }
 
-  // The ring is filled by one CSS transition per scheduled retry — the GPU
+  // The ring is filled by one CSS transition per scheduled retry - the GPU
   // interpolates over delayMs, JS writes nothing per frame.
   function armRing(delayMs) {
     if (delayMs <= 0) return;
@@ -313,7 +313,7 @@ export function createConnectionOverlay(config = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Platform overlay — the browser lost the daemon
+// Platform overlay - the browser lost the daemon
 // ---------------------------------------------------------------------------
 
 let overlay = null;
@@ -365,7 +365,7 @@ async function learnNodeName() {
 }
 
 /**
- * Seeds the name from a directory a screen has ALREADY loaded — the mesh node
+ * Seeds the name from a directory a screen has ALREADY loaded - the mesh node
  * list, the Code Studio workspace registry. Both name the local node exactly the
  * way this card should, and a node that runs without mesh security has no
  * identity endpoint to ask, so this is the only source it will ever get.
@@ -385,7 +385,7 @@ function hasNodeName() {
 
 /**
  * The node this tab talks to: its own name when we managed to learn one, and
- * otherwise the address this tab dials — host AND port, because a bare
+ * otherwise the address this tab dials - host AND port, because a bare
  * "localhost" reads like a name and is not one.
  */
 function nodeLabel() {
@@ -396,7 +396,7 @@ function nodeLabel() {
  * Two different losses wear the same overlay, and the sentence must not lie
  * about which one happened: a device without network is the user's problem to
  * fix, an unanswering node is ours. A third thing the card must not fake is
- * knowing the machine — an address gets its own sentence.
+ * knowing the machine - an address gets its own sentence.
  */
 function applyCause() {
   if (!overlay) return;
@@ -436,7 +436,7 @@ export function init() {
     withExtra: true,
     dim: { resolve: appRoot, className: 'app-blurred' },
     // Waiting is not the only thing to do. Every screen of the app is behind
-    // this socket, so there is no other place in TentaFlow to send the user —
+    // this socket, so there is no other place in TentaFlow to send the user -
     // but a tab can be stale (a restarted node ships a new front) and reloading
     // is the one exit that does not depend on the retry loop.
     actions: [
@@ -531,7 +531,7 @@ export function init() {
   });
 }
 
-/** Destroy — for tests / HMR. */
+/** Destroy - for tests / HMR. */
 export function destroy() {
   if (!mounted) return;
   connectivityOff?.();

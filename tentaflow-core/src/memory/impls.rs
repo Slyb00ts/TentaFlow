@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: memory/impls.rs
-// Opis: Konkretne implementacje LoadableEngine dla 3 typow runtime'u —
+// Opis: Konkretne implementacje LoadableEngine dla 3 typow runtime'u -
 //       embedded (MLX/llama.cpp), python-bundle (vllm-metal/sglang/xtts),
 //       docker (kontenery z `docker run`). Wszystkie pluggable do
 //       MemoryGuard przez Arc<dyn LoadableEngine>.
@@ -17,7 +17,7 @@ use tracing::info;
 use super::engine::LoadableEngine;
 
 // =============================================================================
-// PythonBundleEngine — vllm-metal, sglang, xtts itd.
+// PythonBundleEngine - vllm-metal, sglang, xtts itd.
 // Load = python_venv::relaunch z cache venv. Unload = process_ctl::terminate(pid).
 // =============================================================================
 
@@ -25,13 +25,13 @@ pub struct PythonBundleEngine {
     pub engine_id: String,
     pub service_name: String,
     pub instance_name: String,
-    /// HF repo modelu — propagowany do env MODEL przy spawn.
+    /// HF repo modelu - propagowany do env MODEL przy spawn.
     pub model_repo: String,
     pub host_port: u16,
     pub vram_estimated_mb: u64,
     /// Bie­zacy PID gdy proces zyje. Zerowane przez unload().
     pid: AtomicU32,
-    /// Builder env (HF_TOKEN, HF_HOME itd.) — wstrzykiwane do procesu.
+    /// Builder env (HF_TOKEN, HF_HOME itd.) - wstrzykiwane do procesu.
     pub env: HashMap<String, String>,
 }
 
@@ -80,7 +80,7 @@ impl LoadableEngine for PythonBundleEngine {
             return Ok(());
         }
         // Bundle wspoldzielony (engine_id != nazwa katalogu) wymaga jawnego
-        // bundle_path z manifestu — inaczej respawn po restarcie aplikacji nie
+        // bundle_path z manifestu - inaczej respawn po restarcie aplikacji nie
         // znajduje katalogu bundla (np. nemotron-yolox dla page/graphic/table).
         let bundle_subpath = crate::services::manifest::registry()
             .by_id(&self.engine_id)
@@ -129,7 +129,7 @@ impl LoadableEngine for PythonBundleEngine {
 }
 
 // =============================================================================
-// DockerEngine — kontener z `docker run`. Load = docker start, unload = docker stop.
+// DockerEngine - kontener z `docker run`. Load = docker start, unload = docker stop.
 // =============================================================================
 
 pub struct DockerEngine {
@@ -137,7 +137,7 @@ pub struct DockerEngine {
     pub service_name: String,
     pub container_name: String,
     pub vram_estimated_mb: u64,
-    /// Stan trzymany lokalnie — Docker daemon zachowuje real source of truth.
+    /// Stan trzymany lokalnie - Docker daemon zachowuje real source of truth.
     /// Sprawdzane przez docker inspect przy is_loaded().
     last_known_loaded: Mutex<bool>,
 }
@@ -181,7 +181,7 @@ impl LoadableEngine for DockerEngine {
             if self.is_loaded() {
                 return Ok(());
             }
-            // Bollard nie ma start_container w tym crate — uzywamy CLI fallback.
+            // Bollard nie ma start_container w tym crate - uzywamy CLI fallback.
             let status = tokio::process::Command::new("docker")
                 .arg("start")
                 .arg(&self.container_name)
@@ -189,7 +189,7 @@ impl LoadableEngine for DockerEngine {
                 .await
                 .context("docker start")?;
             if !status.success() {
-                anyhow::bail!("docker start {} zwrocil {}", self.container_name, status);
+                anyhow::bail!("docker start {} zwrócił {}", self.container_name, status);
             }
             *self.last_known_loaded.lock() = true;
             info!(service = %self.service_name, "DockerEngine: zaladowano");
@@ -214,7 +214,7 @@ impl LoadableEngine for DockerEngine {
                 .await
                 .context("docker stop")?;
             if !status.success() {
-                anyhow::bail!("docker stop {} zwrocil {}", self.container_name, status);
+                anyhow::bail!("docker stop {} zwrócił {}", self.container_name, status);
             }
             *self.last_known_loaded.lock() = false;
             info!(service = %self.service_name, "DockerEngine: wyladowano");
@@ -227,7 +227,7 @@ impl LoadableEngine for DockerEngine {
     }
 }
 
-/// Heurystyczne oszacowanie VRAM na podstawie nazwy modelu HF — uzyte gdy
+/// Heurystyczne oszacowanie VRAM na podstawie nazwy modelu HF - uzyte gdy
 /// brak realnego pomiaru. Zwraca konserwatywne (zawyzone) liczby zeby
 /// guard nie ladowal zbyt wielu na raz. Wartosci empiryczne dla Apple
 /// Silicon unified memory + typowe konsole CUDA.

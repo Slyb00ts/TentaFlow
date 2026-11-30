@@ -1,5 +1,5 @@
 /* =============================================================================
-   File: profile-range.css — styles for Range Select fullscreen view (mockup #14).
+   File: profile-range.css - styles for Range Select fullscreen view (mockup #14).
    Selectors are scoped under .profile-range to avoid collisions with
    profile-compare/profile-timeline which define visually different
    .compare-card / .sp-list variants.
@@ -100,7 +100,7 @@
   gap: 14px;
 }
 
-/* Card style — local to the range view (kept independent from
+/* Card style - local to the range view (kept independent from
    .profile-compare .compare-card so we control padding and font scale). */
 .profile-range .range-section {
   background: var(--bg-3);

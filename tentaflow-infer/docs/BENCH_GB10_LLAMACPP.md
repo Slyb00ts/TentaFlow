@@ -24,7 +24,7 @@ błędy zniknęły. Każdy pomiar poniżej startuje ze zrzuconym cache.
   wyłączony z definicji) kontra `llama-batched-bench` przy `-npl 1`.
 - Skalowanie: serwer OpenAI obu silników, prompt tekstowy o kalibrowanej długości,
   `max_tokens 128`, `temperature 0`. Liczbą porównywaną jest przepustowość NA
-  SEKWENCJĘ pomnożona przez liczbę linii — odporna na to, że sekwencje kończą się
+  SEKWENCJĘ pomnożona przez liczbę linii - odporna na to, że sekwencje kończą się
   w różnych momentach na EOS.
 - `min_tokens` NIE jest używane: w FORGE przełącza na sampler hostowy, który omija
   batch i zaniża wynik. To pułapka pomiarowa, nie wada silnika.
@@ -34,10 +34,10 @@ błędy zniknęły. Każdy pomiar poniżej startuje ze zrzuconym cache.
 
 | model | P | prefill FORGE | prefill llama.cpp | delta | decode FORGE | decode llama.cpp | delta |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| tc27b-nvfp4 | 128 | 540 | — | — | 11.0 | — | — |
-| tc27b-nvfp4 | 512 | 688 | — | — | 10.9 | — | — |
-| tc27b-nvfp4 | 2048 | 694 | — | — | 10.9 | — | — |
-| tc27b-nvfp4 | 4096 | 686 | — | — | 10.8 | — | — |
+| tc27b-nvfp4 | 128 | 540 | - | - | 11.0 | - | - |
+| tc27b-nvfp4 | 512 | 688 | - | - | 10.9 | - | - |
+| tc27b-nvfp4 | 2048 | 694 | - | - | 10.9 | - | - |
+| tc27b-nvfp4 | 4096 | 686 | - | - | 10.8 | - | - |
 | tc27b-q4km | 128 | 377 | 554 | -32.0% | 10.8 | 11.3 | -4.6% |
 | tc27b-q4km | 512 | 499 | 753 | -33.8% | 10.7 | 11.3 | -5.5% |
 | tc27b-q4km | 2048 | 484 | 812 | -40.4% | 10.7 | 11.4 | -5.8% |
@@ -71,9 +71,9 @@ Wiersz `qwen3-30b-a3b-q4km` P128 (+310%) to artefakt rozgrzewki pierwszego wiers
 
 | model | P | B=1 | B=2 | B=4 | B=8 |
 |---|---:|---:|---:|---:|---:|
-| tc27b-nvfp4 | 512 | 11 / — | 20 / — | 34 / — | 49 / — |
-| tc27b-nvfp4 | 2048 | 11 / — | 20 / — | 34 / — | 49 / — |
-| tc27b-nvfp4 | 4096 | 11 / — | 20 / — | 33 / — | 46 / — |
+| tc27b-nvfp4 | 512 | 11 / - | 20 / - | 34 / - | 49 / - |
+| tc27b-nvfp4 | 2048 | 11 / - | 20 / - | 34 / - | 49 / - |
+| tc27b-nvfp4 | 4096 | 11 / - | 20 / - | 33 / - | 46 / - |
 | tc27b-q4km | 512 | 11 / 11 | 11 / 21 | 12 / 37 | 13 / 60 |
 | tc27b-q4km | 2048 | 11 / 11 | 13 / 22 | 13 / 38 | 13 / 60 |
 | tc27b-q4km | 4096 | 11 / 11 | 13 / 21 | 12 / 37 | 12 / 57 |
@@ -136,7 +136,7 @@ karty. To było liczone z ZAŁOŻONEJ liczby odrębnych ekspertów i jest niepra
 Zmierzona liczba kafli (log z `moe_grouped_ffn`, osiem linii, prompt 512) ma
 medianę **18**, nie kilkadziesiąt: osiem sekwencji o wspólnym prefiksie routuje
 się bardzo zbieżnie. Przy 18 ekspertach jedno uruchomienie czyta 15,9 MiB wag,
-co przy 147,6 us daje **108 GB/s**, a wariant Q6_K — 66 GB/s.
+co przy 147,6 us daje **108 GB/s**, a wariant Q6_K - 66 GB/s.
 
 Sufit urządzenia zmierzony osobno (`bw.cu`, odczyt 4 GiB): **237 GB/s**. Ten sam
 wzorzec dostępu co w kernelu (128 B z każdego wiersza o skoku 1152 B, footprint
@@ -145,7 +145,7 @@ ma więc ponad dwukrotny zapas do pasma.
 
 `bench_moe_grouped.mojo` mierzy ten kernel izolowanie na kształcie decode
 (K=2048, N=768, 18 kafli, 64 selekcje). Wychodzi **~125 GB/s przy danych
-rezydentnych w cache** — czyli kernel nie dobija do pasma nawet wtedy, gdy pamięć
+rezydentnych w cache** - czyli kernel nie dobija do pasma nawet wtedy, gdy pamięć
 jest za darmo. Ogranicza go własny potok, nie ruch danych.
 
 Cztery strukturalne wyjaśnienia zostały sprawdzone pomiarem i ODPADAJĄ:
@@ -159,19 +159,19 @@ Cztery strukturalne wyjaśnienia zostały sprawdzone pomiarem i ODPADAJĄ:
 
 Ostatni wiersz jest najmocniejszy: `BM=32` realnie schodzi ze 136 do 102
 rejestrów i z 20,48 do 15,36 KiB shared, przez co mieści DWA bloki na SM zamiast
-jednego — i nie zmienia to czasu ani o procent. Zajętość, praca macierzowa,
+jednego - i nie zmienia to czasu ani o procent. Zajętość, praca macierzowa,
 przeplot i równoległość kafli są więc wykluczone jako przyczyna.
 
 Co zostaje zmierzone, ale niewyjaśnione: `Warp Cycles Per Issued Instruction`
 13,07 przy `Mem Pipes Busy` 19,8% i `Max Bandwidth` 50%. Kernel czeka, ale nie na
 pasmo i nie na brak warpów. Rozstrzygnięcie wymaga sampling profile'u po
 instrukcjach (`--section SourceCounters`), którego ncu na tej maszynie nie
-domyka — replay zawiesza się na unified memory.
+domyka - replay zawiesza się na unified memory.
 
 Dwie rzeczy pozostają policzone i pewne, niezależnie od powyższego:
 jeden `device.synchronize()` na warstwę routowaną (28 477 przerw po ~39,5 us w
 profilu, dokładnie jedna na `moe_topk`) to **4% ściany**, a przerwy
-międzykernelowe 2-10 us to kolejne **2,9%** — obie znikają razem z hostowym
+międzykernelowe 2-10 us to kolejne **2,9%** - obie znikają razem z hostowym
 odczytem routera, bo dopiero on pozwala nagrać ten krok jako graf.
 
 ## Po przejściu na dyspozycję adresowaną na urządzeniu
@@ -180,14 +180,14 @@ llama.cpp nie grupuje selekcji. Dla `ne2 <= MMVQ_MAX_BATCH_SIZE` (8) `MUL_MAT_ID
 idzie do `mul_mat_vec_q_moe`: siatka `(wiersze / c_rows_per_block, n_expert_used)`,
 blok `(32, n_tokens)`, jeden warp na token, ekspert czytany w kernelu z
 `ids[slot + token * stride]`. Zero pamięci współdzielonej, zero barier, zero
-redukcji między warpami, zero sortowania i zero synchronizacji z hostem —
+redukcji między warpami, zero sortowania i zero synchronizacji z hostem -
 duplikaty odczytów eksperta zostawiają cache'owi. Sortowanie z
 `cudaStreamSynchronize` jest u nich ścieżką AWARYJNĄ, nie główną.
 
 Zmierzone u nas na kształcie decode (`bench_moe_grouped.mojo`, 18 ekspertów,
 64 selekcje): kafel grupowany 123 us, dyspozycja per selekcja **63 us** dla
 gate/up (1,94x) i 112 us dla `down` (1,10x). Kernele `gemv_*_gidx_batch` już
-istniały dla kroku jednotokenowego — selekcji brakowało tylko informacji, czyją
+istniały dla kroku jednotokenowego - selekcji brakowało tylko informacji, czyją
 aktywację czyta (`share = k`, token to `sel / k`).
 
 Qwen3-30B-A3B Q4_K_M, prompt 512, agregat decode: **174 -> 190 tok/s** przy
@@ -212,13 +212,13 @@ zgłoszonych), więc sześć bitów nie jest tu winne.
 ### Głowa logitów przy szerokości spoza 2/4/8
 
 Kernel z tego profilu (`84ba89e7dc396c66`) to `gemv_q6_k_dp4a_out_f32`, czyli
-pętla głowy PER LINIA. Głowa to `output.weight` Q6_K 2048 x 151936 — 255 MiB na
+pętla głowy PER LINIA. Głowa to `output.weight` Q6_K 2048 x 151936 - 255 MiB na
 jeden odczyt, dokładnie te 1287,8 us. Wsadowe przemiaty istnieją dla szerokości
 2, 4 i 8; krok o pięciu, sześciu czy siedmiu liniach nie trafiał w żaden i
 czytał wagi głowy raz na linię.
 
 Pierwsza próba wyglądała na nieskuteczną, bo mierzyłem ją ośmioma identycznymi
-żądaniami — tam krok ma osiem linii przez niemal cały przebieg, a szerokości
+żądaniami - tam krok ma osiem linii przez niemal cały przebieg, a szerokości
 pośrednie występują wyłącznie na ogonie. Okno tamtego profilu trafiło właśnie
 w ogon, stąd 18,2%.
 
@@ -237,7 +237,7 @@ kosztuje tyle co nic.
 ## Pełny bilans kroku dekodowania przy ośmiu liniach
 
 Profil CAŁEGO przebiegu (nie okna), 1536 tokenów, znormalizowany do 131 kroków
-wsadowych — liczba wyprowadzona z licznika uruchomień na warstwę, nie zgadnięta.
+wsadowych - liczba wyprowadzona z licznika uruchomień na warstwę, nie zgadnięta.
 Qwen3-30B-A3B Q4_K_M, prompt 512.
 
 | pozycja | ms/krok | bajty/krok | % z 237 GB/s |
@@ -247,7 +247,7 @@ Qwen3-30B-A3B Q4_K_M, prompt 512.
 | projekcje uwagi q/k/v/o | 6,3 | 509 MiB | 34% |
 | rdzeń uwagi | 5,2 | ~470 MiB | 38% |
 
-Suma kerneli to 29,9 ms przy kroku 42,8 ms sprzed grafu — reszta była narzutem
+Suma kerneli to 29,9 ms przy kroku 42,8 ms sprzed grafu - reszta była narzutem
 uruchomień i to ją zdjęło nagranie kroku (187,9 -> 196,6 tok/s).
 
 Wnioski dla dalszej pracy:
@@ -255,11 +255,11 @@ Wnioski dla dalszej pracy:
 1. Nic tu nie jest bliskie sufitu pasma; wszystko siedzi w 34-60%. Sufit kroku
    przy pełnym wysyceniu to około 14 ms, czyli ponad dwa razy mniej niż mamy.
 2. Projekcje uwagi są najmniej wydajne (34%) i przy tym NIE rosną z liczbą
-   linii — czytają te same wagi dla wszystkich. Loader scala już q/k/v na tyle,
+   linii - czytają te same wagi dla wszystkich. Loader scala już q/k/v na tyle,
    na ile pozwalają formaty (`fuse_rows`; Q4_K_M daje `FusedQk` + osobne v w
    Q6_K), więc zysk musi wyjść z samego kernela wsadowego GEMV, nie z układu wag.
 3. Eksperci gate+up to największa pojedyncza pozycja w liczbach bezwzględnych.
-   Zgłaszają 503 GB/s, a licząc po bajtach RÓŻNYCH ekspertów 142 GB/s — czyli
+   Zgłaszają 503 GB/s, a licząc po bajtach RÓŻNYCH ekspertów 142 GB/s - czyli
    cache faktycznie pochłania powtórzone odczyty i realny zapas jest w tych 60%.
 
 ## Stan po serii zmian dekodowania
@@ -279,7 +279,7 @@ Co dało ten ruch, w kolejności wielkości:
 
 1. Adresowanie eksperta per selekcja zamiast grupowania, czyli kernele GEMV
    zamiast kafla MMA ze stagingiem: 174 -> 190.
-2. Jeden staging aktywacji na osiem wierszy wyjścia zamiast na jeden — najpierw
+2. Jeden staging aktywacji na osiem wierszy wyjścia zamiast na jeden - najpierw
    w scalonym gate/up, potem w `down`. Blok kwantował całą aktywację przy
    wejściu, a liczył jeden wiersz na warp: przy 2048 wierszach te same 768
    elementów szło do pamięci współdzielonej 256 razy na warstwę. Razem
@@ -294,5 +294,5 @@ którą zastąpiła.
 
 Otwarte, wprost z bilansu kroku: projekcje uwagi q/k/v/o siedzą na 34% sufitu
 pasma, czyli mają najgorszy współczynnik w całym kroku. Mechanizm z punktu 2 ich
-NIE dotyczy — `gemv_q4_k_dp4a_batch_impl` nie stage'uje aktywacji, czyta ją
+NIE dotyczy - `gemv_q4_k_dp4a_batch_impl` nie stage'uje aktywacji, czyta ją
 wprost z globalnej, więc przyczyna jest tam inna i wymaga osobnego rozpoznania.

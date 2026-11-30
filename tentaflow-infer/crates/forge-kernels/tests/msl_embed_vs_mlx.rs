@@ -1,4 +1,4 @@
-// ===== File: msl_embed_vs_mlx.rs — quantized embedding lookup and residual add =====
+// ===== File: msl_embed_vs_mlx.rs - quantized embedding lookup and residual add =====
 //
 // The embedding lookup is the only read in a decode step indexed by a token
 // rather than sequential, so a wrong row offset yields a correctly shaped
@@ -103,7 +103,7 @@ fn embedding_lookup_matches_mlx_for_every_token() {
             dev.write(bytes, &buf, 0).unwrap();
             buf
         };
-        // Fikstura trzyma pojedynczy wiersz, więc token wewnątrz kernela to 0 —
+        // Fikstura trzyma pojedynczy wiersz, więc token wewnątrz kernela to 0 -
         // sam offset wierszowy sprawdza osobny test niżej, na sklejonej tabeli.
         let ids = {
             let bytes = 0u32.to_le_bytes();
@@ -150,7 +150,7 @@ fn embedding_lookup_matches_mlx_for_every_token() {
         assert!(err < 1.0e-3, "token {token}: rel_l2 {err:.3e}");
         assert!(
             got.iter().any(|v| v.abs() > 1e-4),
-            "token {token}: sam zera — na zerach ten test nic nie sprawdza"
+            "token {token}: sam zera - na zerach ten test nic nie sprawdza"
         );
     }
 }

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: App.swift
-// Opis: Punkt wejscia iOS — uruchamia Rust core (serwisy w tle).
+// Opis: Punkt wejscia iOS - uruchamia Rust core (serwisy w tle).
 //       Serwer HTTPS na porcie 8090 dostepny z zewnatrz.
 // =============================================================================
 
@@ -9,7 +9,7 @@ import SwiftUI
 import WebKit
 
 /// Notyfikacja emitowana przez AppDelegate gdy applicationWillEnterForeground.
-/// ContentView/Coordinator nasluchuje i wykonuje recovery — WKWebView reload
+/// ContentView/Coordinator nasluchuje i wykonuje recovery - WKWebView reload
 /// albo fallback do pollServer jesli HTTPS 8090 zdechl podczas suspendu.
 extension Notification.Name {
     static let tentaflowForegrounded = Notification.Name("TentaFlowForegrounded")
@@ -27,28 +27,28 @@ struct TentaFlowAIApp: App {
 }
 
 class AppDelegate: NSObject, UIApplicationDelegate {
-    /// Wspoldzielony pool procesow WebKit — ten sam dla warmup webview
+    /// Wspoldzielony pool procesow WebKit - ten sam dla warmup webview
     /// i dla realnego WKWebView w ContentView. Dzieki temu procesy
     /// GPU/WebContent/Networking spawnowane w warmup zostaja zreuzywane
     /// zamiast spawnowac sie od zera przy pierwszym load().
     static let sharedProcessPool = WKProcessPool()
 
-    /// Warmup WKWebView — trzymany jako property zeby nie zostal zwolniony
+    /// Warmup WKWebView - trzymany jako property zeby nie zostal zwolniony
     /// przed zakonczeniem inicjalizacji procesow WebKit.
     private var warmupWebView: WKWebView?
 
-    /// Timestamp wejscia w tlo — sluzy do policzenia czasu w suspendzie
+    /// Timestamp wejscia w tlo - sluzy do policzenia czasu w suspendzie
     /// przy powrocie (applicationWillEnterForeground).
     private var lastBackgroundTime: Date?
 
     /// Natywne przechwytywanie czujników (telefon jako robot-czujnik). Trzymane przy
     /// życiu przez cały cykl aplikacji; rdzeń bramkuje czujniki uprawnieniami addonu.
     private var sensorBridge: SensorBridge?
-    /// Enkoder kamery — uruchamiany na urządzeniach BEZ głębi ARKit (kamera wolna).
+    /// Enkoder kamery - uruchamiany na urządzeniach BEZ głębi ARKit (kamera wolna).
     private var cameraEncoder: CameraEncoder?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        NSLog("[TentaFlow] didFinishLaunching — start")
+        NSLog("[TentaFlow] didFinishLaunching - start")
         observeLifecycle()
 
         // KROK 1: Rozpocznij warmup WKWebView natychmiast. Spawn procesow
@@ -61,42 +61,42 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         MLXSwiftEngine.shared.registerWithRust()
         NSLog("[TentaFlow] MLX callbacks zarejestrowane")
 
-        // Apple TTS (AVSpeechSynthesizer) — rejestracja wskaznikow przed startem
+        // Apple TTS (AVSpeechSynthesizer) - rejestracja wskaznikow przed startem
         // Rust core, tak samo jak MLX (na iOS brak libMLXBridge.dylib do dlopen).
         NSLog("[TentaFlow] Rejestracja Apple TTS callbacks...")
         AppleTTSEngine.registerWithRust()
         NSLog("[TentaFlow] Apple TTS callbacks zarejestrowane")
 
-        // Kokoro MLX (KokoroBridge) — rejestracja przed startem Rust core.
+        // Kokoro MLX (KokoroBridge) - rejestracja przed startem Rust core.
         NSLog("[TentaFlow] Rejestracja Kokoro callbacks...")
         KokoroEngineBridge.registerWithRust()
         NSLog("[TentaFlow] Kokoro callbacks zarejestrowane")
 
-        // MLX Whisper (WhisperEngine.swift) — STT na iOS idzie wylacznie przez
+        // MLX Whisper (WhisperEngine.swift) - STT na iOS idzie wylacznie przez
         // MLX (nie whisper.cpp). Rejestracja przed startem Rust core.
         NSLog("[TentaFlow] Rejestracja MLX Whisper callbacks...")
         WhisperEngineBridge.registerWithRust()
         NSLog("[TentaFlow] MLX Whisper callbacks zarejestrowane")
 
-        // Uruchom Rust core — serwisy startuja w osobnym watku, nie blokuje main thread.
+        // Uruchom Rust core - serwisy startuja w osobnym watku, nie blokuje main thread.
         // MeshSecurity (z ktorej bierze sie nasz node_id iroh) inicjalizuje sie w tle,
         // wiec NativeDiscovery startujemy dopiero po 4s zeby mesh byl gotowy i FFI
         // add_discovered_peer dzialalo od pierwszej proby.
         NSLog("[TentaFlow] Wywolanie tentaflow_mobile_start()...")
         tentaflow_mobile_start()
-        NSLog("[TentaFlow] tentaflow_mobile_start() zwrocilo — serwisy startuja w tle")
+        NSLog("[TentaFlow] tentaflow_mobile_start() zwrocilo - serwisy startuja w tle")
 
-        // Odroczone uruchomienie LAN discovery — Rust MESH_HANDLE musi byc gotowy
+        // Odroczone uruchomienie LAN discovery - Rust MESH_HANDLE musi byc gotowy
         // zanim Swift NWBrowser zacznie karmic peerow. Rust core potrzebuje ~4s
         // na bootstrap iroh (captive portal probe + relay handshake + DHT).
         DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) {
             // Nie znamy jeszcze iroh node_id (to public_key_hex z MeshSecurity),
             // ale NativeDiscovery uzywa go tylko do filtrowania siebie samego.
-            // Pusty string bezpieczny — nie wyklucza nic (i tak Rust odrzuci self).
+            // Pusty string bezpieczny - nie wyklucza nic (i tak Rust odrzuci self).
             NSLog("[TentaFlow] NativeDiscovery.start() po opoznieniu 4s")
             NativeDiscovery.shared.start(nodeId: "", port: 8090)
 
-            // Czujniki pozycjonowania — start po starcie rdzenia (addon `phone` musi
+            // Czujniki pozycjonowania - start po starcie rdzenia (addon `phone` musi
             // już działać, by opróżniać kolejkę). SensorBridge sam sprawdza dostępność
             // i prosi o zgodę na lokalizację; rdzeń bramkuje per-czujnik uprawnieniami.
             NSLog("[TentaFlow] Start SensorBridge (IMU/baro/GPS/depth)")
@@ -119,7 +119,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         return true
     }
 
-    /// Pre-warmup WKWebView — rzuca niewidoczny loadHTMLString zeby spawnowac
+    /// Pre-warmup WKWebView - rzuca niewidoczny loadHTMLString zeby spawnowac
     /// procesy WebKit (GPU, WebContent, Networking) w tle, zanim user zobaczy
     /// ekran dashboardu. Bez tego pierwszy load() w ContentView czeka ~4.5s
     /// na kazdy z trzech procesow (widoczne jako zamrozony splash).
@@ -132,7 +132,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         config.websiteDataStore = WKWebsiteDataStore.nonPersistent()
 
         let web = WKWebView(frame: .zero, configuration: config)
-        // Minimalna strona — wystarczy zeby wymusic spawn procesow.
+        // Minimalna strona - wystarczy zeby wymusic spawn procesow.
         web.loadHTMLString("<html><body></body></html>", baseURL: nil)
         warmupWebView = web
         NSLog("[TentaFlow] WebKit warmup zlecony")
@@ -161,9 +161,9 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         }
 
         if result == 0 {
-            NSLog("[TentaFlow] PORT CHECK: port 8090 OTWARTY — serwer dziala")
+            NSLog("[TentaFlow] PORT CHECK: port 8090 OTWARTY - serwer dziala")
         } else {
-            NSLog("[TentaFlow] PORT CHECK: port 8090 ZAMKNIETY (errno=\(errno)) — serwer NIE nasłuchuje")
+            NSLog("[TentaFlow] PORT CHECK: port 8090 ZAMKNIETY (errno=\(errno)) - serwer NIE nasłuchuje")
         }
     }
 
@@ -183,13 +183,13 @@ class AppDelegate: NSObject, UIApplicationDelegate {
     // without a callback, which is why tentaflow_on_pause already flushes the
     // addons' durable state.
     @objc private func handleWillTerminate() {
-        NSLog("[TentaFlow] willTerminate — graceful shutdown Rust")
+        NSLog("[TentaFlow] willTerminate - graceful shutdown Rust")
         tentaflow_on_terminate()
     }
 
     @objc private func handleDidEnterBackground() {
         lastBackgroundTime = Date()
-        NSLog("[TentaFlow] didEnterBackground — Rust idzie w pause")
+        NSLog("[TentaFlow] didEnterBackground - Rust idzie w pause")
         tentaflow_on_pause()
     }
 
@@ -200,7 +200,7 @@ class AppDelegate: NSObject, UIApplicationDelegate {
         } else {
             elapsed = -1
         }
-        NSLog("[TentaFlow] willEnterForeground — po \(String(format: "%.1f", elapsed))s w tle")
+        NSLog("[TentaFlow] willEnterForeground - po \(String(format: "%.1f", elapsed))s w tle")
 
         tentaflow_on_resume()
 

@@ -38,7 +38,7 @@ _DEFAULT_ARTIFACTS_ROOT = os.path.join(os.path.expanduser("~"), ".tentaflow", "c
 ARTIFACTS_ROOT = os.path.realpath(os.environ.get("ARTIFACTS_ROOT") or _DEFAULT_ARTIFACTS_ROOT)
 os.makedirs(ARTIFACTS_ROOT, exist_ok=True)
 
-# Wycinki bbox (ImageFolder) budowane per job lądują pod osobnym cache — duże,
+# Wycinki bbox (ImageFolder) budowane per job lądują pod osobnym cache - duże,
 # regenerowalne, więc trzymane poza katalogiem artefaktów.
 _DEFAULT_CACHE_ROOT = os.path.join(os.path.expanduser("~"), ".tentaflow", "classifier-cache")
 CACHE_ROOT = os.path.realpath(os.environ.get("CACHE_ROOT") or _DEFAULT_CACHE_ROOT)
@@ -67,14 +67,14 @@ _MAX_CROPS = 200_000
 # odpowiada domyślnemu progowi ostrzeżenia PIL; przekroczenie → obraz pomijany.
 _MAX_IMAGE_PIXELS = 178_956_970
 # Nazwa atrybutu i wartości trafiają do metadanych i logów; treść walidowana też po
-# stronie Rust — tu drugi bezpiecznik przed nietypowymi znakami.
+# stronie Rust - tu drugi bezpiecznik przed nietypowymi znakami.
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9_.\- ]{1,64}$")
 
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()
-# Jeden trening naraz — model wysyca GPU; równoległe joby = OOM.
+# Jeden trening naraz - model wysyca GPU; równoległe joby = OOM.
 _TRAIN_SLOT = threading.Semaphore(1)
-# Eksport ONNX jest ciężki (buduje model, alokuje GPU) — dopuszczamy jeden naraz.
+# Eksport ONNX jest ciężki (buduje model, alokuje GPU) - dopuszczamy jeden naraz.
 _EXPORT_SLOT = threading.Semaphore(1)
 
 
@@ -99,7 +99,7 @@ class JobState:
     train_loss: Optional[float] = None
     val_acc: Optional[float] = None
     val_macro_f1: Optional[float] = None
-    # F1 per klasa z ostatniej walidacji (`{nazwa: f1}`) — macro samo nie mówi,
+    # F1 per klasa z ostatniej walidacji (`{nazwa: f1}`) - macro samo nie mówi,
     # która klasa ciągnie wynik w dół.
     val_f1_per_class: Optional[dict[str, float]] = None
     error: Optional[str] = None
@@ -172,7 +172,7 @@ class PredictRequest(BaseModel):
     checkpoint_path: str
 
 
-# Cache załadowanych modeli klasyfikacji per (checkpoint, variant) — ładowanie wag
+# Cache załadowanych modeli klasyfikacji per (checkpoint, variant) - ładowanie wag
 # z dysku przy każdej konstrukcji jest kosztowne, trzymamy je między /predict.
 _PREDICT_MODELS: dict[str, Any] = {}
 _PREDICT_LOCK = threading.Lock()
@@ -268,7 +268,7 @@ def _create_model(variant: str, num_classes: int, pretrained: bool = True):  # n
 
 def _iter_coco_splits(dataset_dir: str):
     """Zwraca (images_dir, coco_json) dla każdego podkatalogu z _annotations.coco.json
-    (train/, valid/, ...) oraz — gdy plik leży w korzeniu — dla samego dataset_dir."""
+    (train/, valid/, ...) oraz - gdy plik leży w korzeniu - dla samego dataset_dir."""
     root_json = os.path.join(dataset_dir, "_annotations.coco.json")
     if os.path.isfile(root_json):
         yield dataset_dir, root_json
@@ -307,26 +307,26 @@ def _review_gate_active(dataset_dir: str) -> bool:
 
 def _collect_crops(req: TrainRequest, job_id: str) -> dict[str, Any]:
     """Wczytuje wszystkie splity COCO z dataset_dir, bierze tylko obrazy ZATWIERDZONE
-    przez człowieka (`approved: true` — nieobejrzane predykcje auto-labela nie mogą
+    przez człowieka (`approved: true` - nieobejrzane predykcje auto-labela nie mogą
     uczyć modelu na jego własnych wyjściach; dataset, w którym żaden obraz nie ma tego
     pola, nie przeszedł przez nasz edytor i idzie w całości), filtruje adnotacje po
     kategorii
     (source_class lub dowolna) i atrybucie (attributes[attribute] ∈ values), wycina
     bbox z PEŁNEJ rozdzielczości obrazu (PIL) i zapisuje do ImageFolder w cache jako
     train/<indeks-wartości>/<n>.jpg oraz valid/<indeks-wartości>/<n>.jpg (split
-    stratyfikowany ~15%). Nazwy folderów to INDEKSY z kolejności `values` — nazwa
+    stratyfikowany ~15%). Nazwy folderów to INDEKSY z kolejności `values` - nazwa
     wartości nigdy nie trafia do ścieżki (obrona przed path traversal). Mapowanie
     indeks→nazwa zapisujemy w data_root/classes.json. Zwraca statystyki liczności
     per klasa i ścieżkę data_root."""
     from PIL import Image
 
-    # Obrona przed decompression bomb — obrazy powyżej progu odrzucamy przy otwarciu.
+    # Obrona przed decompression bomb - obrazy powyżej progu odrzucamy przy otwarciu.
     Image.MAX_IMAGE_PIXELS = _MAX_IMAGE_PIXELS
 
     value_index = {v: i for i, v in enumerate(req.values)}
     source_class = (req.source_class or "").strip()
 
-    # Zbieramy kandydatów jako (image_path, bbox, value) — split robimy dopiero po
+    # Zbieramy kandydatów jako (image_path, bbox, value) - split robimy dopiero po
     # zebraniu całości (stratyfikacja per klasa niezależna od źródłowego splitu).
     crops: dict[str, list[tuple[str, tuple[int, int, int, int]]]] = {v: [] for v in req.values}
     counts_raw: dict[str, int] = {v: 0 for v in req.values}
@@ -370,7 +370,7 @@ def _collect_crops(req: TrainRequest, job_id: str) -> dict[str, Any]:
             if total_candidates >= _MAX_CROPS:
                 print(
                     f"[collect_crops] job={job_id} osiągnięto limit cropów "
-                    f"({_MAX_CROPS}) — pomijam pozostałe adnotacje",
+                    f"({_MAX_CROPS}) - pomijam pozostałe adnotacje",
                     flush=True,
                 )
                 break
@@ -394,7 +394,7 @@ def _collect_crops(req: TrainRequest, job_id: str) -> dict[str, Any]:
             bbox = ann.get("bbox")
             if not bbox or len(bbox) != 4:
                 continue
-            # Tylko nazwa pliku — odcięcie komponentów ścieżki (path traversal).
+            # Tylko nazwa pliku - odcięcie komponentów ścieżki (path traversal).
             file_name = os.path.basename(im["file_name"])
             path = os.path.join(images_dir, file_name)
             if os.path.realpath(path) != os.path.join(os.path.realpath(images_dir), file_name):
@@ -460,7 +460,7 @@ def _collect_crops(req: TrainRequest, job_id: str) -> dict[str, Any]:
             flush=True,
         )
 
-    # Mapowanie indeks→nazwa (kolejność = kolejność `values`) obok datasetu — używane
+    # Mapowanie indeks→nazwa (kolejność = kolejność `values`) obok datasetu - używane
     # przy remapie/eksporcie zamiast nazw w ścieżkach.
     os.makedirs(data_root, exist_ok=True)
     with open(os.path.join(data_root, "classes.json"), "w", encoding="utf-8") as f:
@@ -468,7 +468,7 @@ def _collect_crops(req: TrainRequest, job_id: str) -> dict[str, Any]:
 
     if total_candidates == 0 and review_gate and images_approved == 0:
         raise ValueError(
-            f"brak zatwierdzonych obrazów (0 z {images_seen}) — zatwierdź adnotacje "
+            f"brak zatwierdzonych obrazów (0 z {images_seen}) - zatwierdź adnotacje "
             'przyciskiem „Zapisz i zatwierdź" w edytorze'
         )
 
@@ -510,7 +510,7 @@ def _build_transforms(image_size: int):  # noqa: ANN201
 def _macro_f1(confusion: list[list[int]], num_classes: int) -> tuple[float, float, list[float]]:
     """Liczy accuracy, macro-F1 i F1 PER KLASA z macierzy pomyłek [true][pred].
     Per-klasowe F1 wychodzi na zewnątrz, bo samo macro nie mówi, KTÓRA klasa
-    zawodzi — a przy silnie niezbalansowanym zbiorze to jedyna informacja, która
+    zawodzi - a przy silnie niezbalansowanym zbiorze to jedyna informacja, która
     kieruje następnym krokiem (dosypać zdjęć konkretnego stanu)."""
     total = sum(sum(r) for r in confusion)
     correct = sum(confusion[i][i] for i in range(num_classes))
@@ -596,7 +596,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
 
         pin = device.type == "cuda"
         # Wycinki leżą na dysku jako JPEG, więc każdy batch wymaga dekodowania na
-        # CPU. Przy sztywnych 4 workerach większy `batch_size` NIE przyspieszał —
+        # CPU. Przy sztywnych 4 workerach większy `batch_size` NIE przyspieszał -
         # wąskim gardłem stawał się dekoder, a karta czekała. Skalujemy do liczby
         # rdzeni (z zapasem jednego na resztę procesu), a `persistent_workers`
         # oszczędza respawn puli na każdej epoce (przy 60+ epokach to realny czas).
@@ -666,7 +666,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
 
             if val_macro_f1 >= best_f1:
                 best_f1 = val_macro_f1
-                # Checkpoint zawiera WYŁĄCZNIE state_dict (tensory) — bezpieczny do
+                # Checkpoint zawiera WYŁĄCZNIE state_dict (tensory) - bezpieczny do
                 # load przez weights_only=True. Metadane (variant/values/image_size)
                 # trzymamy w sidecar-JSON obok, poza pickle.
                 torch.save({"model_state": model.state_dict()}, best_ckpt)
@@ -700,7 +700,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
             error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
         )
     finally:
-        # Sprzątanie cache cropów (sukces i porażka) — katalog jest duży i regenerowalny.
+        # Sprzątanie cache cropów (sukces i porażka) - katalog jest duży i regenerowalny.
         shutil.rmtree(os.path.join(CACHE_ROOT, job_id), ignore_errors=True)
         try:
             import torch
@@ -785,7 +785,7 @@ def status(job_id: str) -> dict[str, Any]:
 def cancel(job_id: str) -> dict[str, Any]:
     """Podnosi flagę anulowania; pętla treningu kończy job jako `cancelled` przy
     najbliższym batchu. Job już zakończony wraca z aktualnym statusem i
-    `cancelled: false` — anulowanie nie jest błędem wołającego."""
+    `cancelled: false` - anulowanie nie jest błędem wołającego."""
     with _JOBS_LOCK:
         st = _JOBS.get(job_id)
         if st is None:
@@ -831,7 +831,7 @@ def export(req: ExportRequest) -> dict[str, Any]:
         # `dynamo=False` JEST WYMAGANE: od torch 2.9 domyślny jest eksporter
         # torch.export, który zapisuje wagi OBOK grafu (`model.onnx` 0,25 MB +
         # `model.onnx.data` 94 MB). Publikacja kopiuje wyłącznie plik `.onnx`, więc
-        # do rejestru trafiałby graf BEZ WAG — model ładowałby się (albo i nie) i
+        # do rejestru trafiałby graf BEZ WAG - model ładowałby się (albo i nie) i
         # zwracał bzdury. Eksporter TorchScript daje jeden samowystarczalny plik.
         torch.onnx.export(
             model, dummy, onnx_path,

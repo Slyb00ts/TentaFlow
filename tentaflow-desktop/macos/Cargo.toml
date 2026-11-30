@@ -2,7 +2,7 @@
 name = "tentaflow-desktop-macos"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow Desktop — macOS wrapper"
+description = "TentaFlow Desktop - macOS wrapper"
 build = "build.rs"
 
 [[bin]]

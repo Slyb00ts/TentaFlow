@@ -1,5 +1,5 @@
 /* =============================================================================
-   TentaVision — design tokens i wzorce komponentów spójne z tentaflow-core/www
+   TentaVision - design tokens i wzorce komponentów spójne z tentaflow-core/www
    Bazują na addons-permissions-20260420 + meeting-live-final.
    ============================================================================= */
 
@@ -167,7 +167,7 @@ button { font-family: inherit; }
 .detail-header .d-badges { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .detail-header .d-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 
-/* ----- Tabs bar (within addon — primary internal nav) ----- */
+/* ----- Tabs bar (within addon - primary internal nav) ----- */
 .tabs-bar {
   display: flex; gap: 0; border-bottom: 1px solid var(--border); margin-bottom: 20px;
   padding: 0 2px; flex-wrap: wrap;
@@ -542,7 +542,7 @@ button { font-family: inherit; }
 .index-card p { font-size: 12px; color: var(--text-2); line-height: 1.6; }
 
 /* =============================================================================
-   ML Studio — rozszerzenia design systemu (leaderboard, silniki, dropzone,
+   ML Studio - rozszerzenia design systemu (leaderboard, silniki, dropzone,
    canvas anotacji, wykresy, fine-tuning). Używa istniejących tokenów TentaFlow.
    ============================================================================= */
 
@@ -921,11 +921,11 @@ button { font-family: inherit; }
 .grid-ml-1-2 { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; }
 
 /* =============================================================================
-   Responsywność — jeden plik naprawia wszystkie ekrany (współdzielony shell).
+   Responsywność - jeden plik naprawia wszystkie ekrany (współdzielony shell).
    Desktop bez zmian; media queries tylko zawężają dla tabletu i telefonu.
    Selektory grup `.app .*` mają podniesioną specyficzność, bo gridy stron są
    definiowane w lokalnym <style> ŁADOWANYM PO tym arkuszu (inline wygrywa przy
-   równej specyficzności — `.app` przodek to rozstrzyga).
+   równej specyficzności - `.app` przodek to rozstrzyga).
    ============================================================================= */
 
 /* ----- Tablet (≤900px): węższy sidebar, gridy 4→2, luźniejsze tabele ----- */
@@ -957,7 +957,7 @@ button { font-family: inherit; }
   html, body { font-size: 13.5px; }
 
   /* Shell: sidebar zwija się nad treścią jako poziomy pasek nawigacji,
-     main bierze pełną szerokość — zero poziomego scrolla. */
+     main bierze pełną szerokość - zero poziomego scrolla. */
   .app { grid-template-columns: 1fr; min-height: 0; }
   .sidebar {
     border-right: 0; border-bottom: 1px solid var(--border);
@@ -976,7 +976,7 @@ button { font-family: inherit; }
   .index-page { margin: 36px auto; padding: 0 16px; }
   .index-grid { grid-template-columns: 1fr; }
 
-  /* Nagłówek ekranu — opis pod tytułem, bez wypychania w bok. */
+  /* Nagłówek ekranu - opis pod tytułem, bez wypychania w bok. */
   .screen-header { flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 14px; }
   .screen-header .desc { margin-left: 0; text-align: left; max-width: 100%; }
 
@@ -999,24 +999,24 @@ button { font-family: inherit; }
   .app .node-grid,
   .app .alloc-form-grid { grid-template-columns: 1fr; }
 
-  /* Detail header — ikona nad metą, akcje się zawijają. */
+  /* Detail header - ikona nad metą, akcje się zawijają. */
   .detail-header { flex-direction: column; align-items: flex-start; gap: 12px; padding: 14px 16px; }
   .detail-header .d-actions { flex-wrap: wrap; }
 
-  /* Taby — zawijają się zamiast wychodzić poza ekran. */
+  /* Taby - zawijają się zamiast wychodzić poza ekran. */
   .tabs-bar { flex-wrap: wrap; }
   .tabs-bar .tabs-right { margin-left: 0; width: 100%; flex-wrap: wrap; padding: 6px 0 0; }
   .stepper { flex-wrap: wrap; gap: 10px; }
   .stepper .s-line { display: none; }
 
-  /* Formularze — etykieta nad polem. */
+  /* Formularze - etykieta nad polem. */
   .form-row { grid-template-columns: 1fr; gap: 6px; }
   .form-row label { padding-top: 0; }
   .slider-row { grid-template-columns: 1fr; gap: 8px; }
   .map-row { grid-template-columns: 1fr; gap: 6px; }
   .map-row .m-arrow { transform: rotate(90deg); justify-self: start; }
 
-  /* Tabele i widoki o stałej szerokości — przewijanie poziome w obrębie
+  /* Tabele i widoki o stałej szerokości - przewijanie poziome w obrębie
      kontenera, żeby nie rozpychały całej strony. */
   .tf-table,
   .leaderboard { display: block; overflow-x: auto; white-space: nowrap; }

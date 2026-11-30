@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/signed_urls/mod.rs — public API for generic signed URL issuer
+// File: services/signed_urls/mod.rs - public API for generic signed URL issuer
 // =============================================================================
 
 mod issuer;

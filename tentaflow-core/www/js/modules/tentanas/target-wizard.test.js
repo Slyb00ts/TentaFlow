@@ -112,12 +112,12 @@ test('the transports offered are the ones the node probed, per protocol', () => 
   assert.deepEqual(transportOptions('nvmet', caps(), 'lan0').map((t) => t.ok), [true, false, false]);
   assert.deepEqual(transportOptions('nvmet', caps(), '').map((t) => t.ok), [true, true, true], 'every interface at once: the node decides');
   assert.equal(interfaceRdmaGap(caps(), 'storage0'), '');
-  assert.equal(interfaceRdmaGap(caps(), 'lan0'), 'Interfejs lan0 nie ma urządzenia RDMA — jądro odrzuca nasłuch RDMA na jego adresie. Wybierz TCP albo interfejs z kartą RDMA.');
+  assert.equal(interfaceRdmaGap(caps(), 'lan0'), 'Interfejs lan0 nie ma urządzenia RDMA - jądro odrzuca nasłuch RDMA na jego adresie. Wybierz TCP albo interfejs z kartą RDMA.');
   // Owner decision 2026-09-28: a device whose link is down WARNS and does
-  // not block — only "no RDMA device" (the kernel's ENODEV) blocks.
+  // not block - only "no RDMA device" (the kernel's ENODEV) blocks.
   const down = caps({ interfaces: [{ name: 'enp4s0np0', address: '10.10.0.7', rdma: false, rdmaDevice: 'rocep4s0', shared: false, supported: true }] });
   assert.equal(interfaceRdmaGap(down, 'enp4s0np0'), '');
-  assert.equal(interfaceRdmaWarning(down, 'enp4s0np0'), 'Urządzenie RDMA rocep4s0 na interfejsie enp4s0np0 ma nieaktywne łącze — target zostanie zapisany, ale klienci nie połączą się przez RDMA, dopóki łącze nie wstanie.');
+  assert.equal(interfaceRdmaWarning(down, 'enp4s0np0'), 'Urządzenie RDMA rocep4s0 na interfejsie enp4s0np0 ma nieaktywne łącze - target zostanie zapisany, ale klienci nie połączą się przez RDMA, dopóki łącze nie wstanie.');
   assert.equal(interfaceRdmaWarning(caps(), 'lan0'), '', 'no device is the blocking gap, not this warning');
   assert.equal(interfaceRdmaWarning(caps(), 'storage0'), '');
   assert.deepEqual(transportOptions('iscsi', down, 'enp4s0np0').map((t) => t.ok), [true, true]);
@@ -199,7 +199,7 @@ test('step two starts on a dedicated interface and offers 0.0.0.0 last', async (
   setValue(iface, '');
   await flush();
   assert.match(win.textContent, /Portal na 0\.0\.0\.0 słucha na każdym interfejsie/);
-  // The step is blocked for two independent reasons now — the missing CHAP
+  // The step is blocked for two independent reasons now - the missing CHAP
   // secret and the unconfirmed 0.0.0.0. Filling the credentials leaves the
   // second one standing, which is what proves it is its own gate.
   typeInto(win.querySelector('#nas-tw-user'), 'vmware01');
@@ -259,9 +259,9 @@ test('a zvol another organisation exports is disabled and names no target', asyn
   assert.deepEqual(disabledValues(select), ['tank/obcy']);
   assert.ok(!labels.some((l) => l.includes('*')), JSON.stringify(labels));
   // No target NAME: the own-organisation form is "(target {target})". The
-  // other-organisation sentence may say "target" as a noun — it names none.
+  // other-organisation sentence may say "target" as a noun - it names none.
   assert.ok(!labels.some((l) => l.includes('(target ')), JSON.stringify(labels));
-  assert.ok(labels.some((l) => l === 'tank/obcy — już wyeksportowany przez target innej organizacji'), JSON.stringify(labels));
+  assert.ok(labels.some((l) => l === 'tank/obcy - już wyeksportowany przez target innej organizacji'), JSON.stringify(labels));
   screen.dispose();
 });
 
@@ -288,7 +288,7 @@ test('CHAP asks for a user and a secret, mutual CHAP for both pairs', async () =
   assert.equal(win.querySelector('#nas-tw-msecret'), null, 'one-way CHAP has no target secret');
   assert.ok(!nextButton(win).hasAttribute('disabled'));
 
-  // "Brak" needs nothing and proceeds — with the warnings, not without them.
+  // "Brak" needs nothing and proceeds - with the warnings, not without them.
   setValue(win.querySelector('#nas-tw-auth'), 'none');
   await flush();
   assert.ok(!nextButton(win).hasAttribute('disabled'));
@@ -350,7 +350,7 @@ test('the reason DH-HMAC-CHAP and a protocol are unavailable is worded from its 
   const win = openTargetWizard(screen, {
     capabilities: caps({
       iscsi: false,
-      iscsiDetail: 'this kernel has no target_core_mod, iscsi_target_mod — the iscsi target is not built for it',
+      iscsiDetail: 'this kernel has no target_core_mod, iscsi_target_mod - the iscsi target is not built for it',
       iscsiReasons: [{ code: 'modules_missing', params: { modules: 'target_core_mod, iscsi_target_mod', protocol: 'iscsi' } }],
       dhchap: false,
       dhchapDetail: english,
@@ -358,7 +358,7 @@ test('the reason DH-HMAC-CHAP and a protocol are unavailable is worded from its 
     }),
   });
   await flush();
-  assert.match(win.textContent, /to jądro nie ma modułów target_core_mod, iscsi_target_mod — nie zbudowano go z targetem iSCSI/);
+  assert.match(win.textContent, /to jądro nie ma modułów target_core_mod, iscsi_target_mod - nie zbudowano go z targetem iSCSI/);
   assert.doesNotMatch(win.textContent, /is not built for it/, 'the English is not the text');
   typeInto(win.querySelector('#nas-tw-name'), 'scratch');
   await flush();
@@ -521,13 +521,13 @@ test('edit mode starts on step two, keeps the identity read-only and keeps a sto
   await flush();
   assert.equal(sent.targetId, 't1');
   assert.equal(sent.auth.method, 'mutual-chap');
-  // Empty secrets mean "keep the stored ones" — never "clear them".
+  // Empty secrets mean "keep the stored ones" - never "clear them".
   assert.equal(sent.auth.secret, null);
   assert.equal(sent.auth.mutualSecret, null);
   assert.deepEqual(sent.initiators, ['iqn.1998-01.com.vmware:esx01']);
   assert.deepEqual(sent.portGroups, [{ groupId: 1, state: 'optimized', preferred: false }]);
   assert.deepEqual(sent.portals.map((p) => [p.interface, p.transport]), [['storage0', 'tcp']]);
-  // The wizard is the ONE place a portal may change address — but this edit
+  // The wizard is the ONE place a portal may change address - but this edit
   // did not touch the portal, so it does not carry the intent. Sending it
   // unconditionally meant that on an interface with a second address, changing
   // a CHAP secret moved a LIVE portal onto the primary one and the prune then
@@ -542,7 +542,7 @@ test('edit mode starts on step two, keeps the identity read-only and keeps a sto
 test('re-picking an interface whose address moved says so before the save', async () => {
   // The drift alert tells the admin to re-pick the interface. Doing that moves
   // the portal onto a different address, and every initiator logged in on the
-  // old one loses its path the moment the old portal is removed — so the
+  // old one loses its path the moment the old portal is removed - so the
   // summary has to say which address it moves from and to. Nothing else in
   // this app may move a portal at all.
   const target = {
@@ -586,7 +586,7 @@ test('re-picking an interface whose address moved says so before the save', asyn
 test('an alias keeps its portal: editing a secret does not move a healthy target', async () => {
   // THE case the re-pick intent exists for. `storage0` carries two addresses;
   // the target was made when only `10.10.0.9` existed, so it sits on the
-  // SECOND one and is perfectly healthy — the node's drift check compares
+  // SECOND one and is perfectly healthy - the node's drift check compares
   // against the whole list. Changing the CHAP secret must not move it, because
   // moving it means `rmdir np/10.10.0.9:3260` under every initiator logged in
   // there. Before this, the wizard sent `repickPortal` on every edit and there
@@ -634,7 +634,7 @@ test('an alias keeps its portal: editing a secret does not move a healthy target
 test('a portal whose address left its interface IS the re-pick the alert asked for', async () => {
   // The other side of the same coin, and the reason the intent cannot simply
   // be "did the admin touch the interface picker". When the address DRIFTS,
-  // the alert tells the admin to re-pick the interface — and re-picking the
+  // the alert tells the admin to re-pick the interface - and re-picking the
   // same interface has to mean something, or the one repair the app names is
   // a no-op. The rule that tells this from the alias case is the same one the
   // node's drift check uses: is the saved address still one this interface
@@ -663,7 +663,7 @@ test('a portal whose address left its interface IS the re-pick the alert asked f
   });
   const win = openTargetWizard(screen, { target, capabilities: moved });
   await flush();
-  // Saving WITHOUT ticking the box leaves the portal exactly where it is —
+  // Saving WITHOUT ticking the box leaves the portal exactly where it is -
   // which is what makes a frozen target editable at all. The node keeps the
   // row's own address when no intent is sent.
   click(nextButton(win));
@@ -676,7 +676,7 @@ test('a portal whose address left its interface IS the re-pick the alert asked f
   await settled();
   screen.dispose();
 
-  // Ticking it IS the re-pick the alert asked for — and re-picking the SAME
+  // Ticking it IS the re-pick the alert asked for - and re-picking the SAME
   // interface has to mean something, or the one repair this app names would be
   // a no-op.
   const screen2 = fakeScreen({
@@ -699,7 +699,7 @@ test('a portal whose address left its interface IS the re-pick the alert asked f
 
 test('narrowing an every-interface target to one interface says what it costs', async () => {
   // 0.0.0.0 on both sides of the comparison. Narrowing `np/0.0.0.0:3260` down
-  // to one interface drops the portal EVERY initiator is logged in on — the
+  // to one interface drops the portal EVERY initiator is logged in on - the
   // loudest version of this warning, and the one it used to skip because one
   // side of the comparison was an empty string.
   const target = {
@@ -728,10 +728,10 @@ test('narrowing an every-interface target to one interface says what it costs', 
 
 test('an interface that left the node still lets the target be edited', async () => {
   // Two failures, one after the other. The summary used to print
-  // `0.0.0.0:3260` for a target whose interface is gone — the one portal the
+  // `0.0.0.0:3260` for a target whose interface is gone - the one portal the
   // node is certain NOT to create. Blocking step 2 fixed that and created a
-  // worse one: the target became uneditable ENTIRELY — not its secret, not its
-  // transport, not its allowlist — because the only way out of the wizard was
+  // worse one: the target became uneditable ENTIRELY - not its secret, not its
+  // transport, not its allowlist - because the only way out of the wizard was
   // a portal move to an address that does not exist.
   //
   // The node has always accepted a save that leaves the portal alone. So does
@@ -775,7 +775,7 @@ test('one definition of an interface address, and IPv6 is not one', () => {
   };
   assert.equal(primaryAddress(aliased, 'storage0'), '10.10.0.5');
   // An IPv6-only interface has no address a portal can bind, and an empty
-  // string is not one either — it would be a portal on nothing.
+  // string is not one either - it would be a portal on nothing.
   assert.equal(primaryAddress(aliased, 'lan0'), '');
   assert.equal(primaryAddress(aliased, 'nope'), '');
 });
@@ -857,7 +857,7 @@ test('editing an NVMe-oF subsystem sends the host NQNs the admin just typed', as
   // The wizard renders the "NQN hostów" field on an EDIT too and `canProceed`
   // is gated on it, so sending the STORED list back means: the admin edits the
   // allowlist, gets a green notification, and the node saves the old list.
-  // Going from "Brak" to DH-HMAC-CHAP was worse — the wizard let the step
+  // Going from "Brak" to DH-HMAC-CHAP was worse - the wizard let the step
   // through and the node refused an authenticated subsystem with no host NQN,
   // so that path could not be walked at all.
   let sent = null;
@@ -915,7 +915,7 @@ test('the step-3 IQN preview prints the host segment the node itself sends, not 
   // The authority is a constant in tentanas/targets.rs and this file carries a
   // copy (pinned by `the_wizard_previews_the_wwn_with_this_module_s_own_naming_authority`
   // there). The HOST segment is not derived here at all: the node sends
-  // `wwnHost`, computed by `targets::wwn_host` — the function `wwn_for` names
+  // `wwnHost`, computed by `targets::wwn_host` - the function `wwn_for` names
   // the real target with. The fleet display name is an admin-editable label
   // and must not leak into the identity, so the two differ in this fixture.
   assert.equal(WWN_AUTHORITY, '2026-09.local.tentaflow');
@@ -929,7 +929,7 @@ test('the step-3 IQN preview prints the host segment the node itself sends, not 
 // The owner's rules: an IQN/NQN is a MACHINE identity, so the preview never
 // shows one the node will not create, and never a slice of the node id. When
 // the node does not say (an older node without `wwnHost`, or a hostname that
-// sanitises to nothing — the server then refuses the create), the preview
+// sanitises to nothing - the server then refuses the create), the preview
 // says so with a placeholder.
 test('iqnHostPart is the node\'s own wwnHost and nothing else', () => {
   assert.equal(iqnHostPart({ wwnHost: 'helios02lan' }), 'helios02lan');
@@ -953,7 +953,7 @@ test('the step-3 IQN preview shows a placeholder, never the node id or a guess, 
 
 test('§5.5a: RDMA is the starting transport when the probe found it on the chosen interface', () => {
   const c = caps();
-  // storage0 has an RDMA device, lan0 does not — the default follows the
+  // storage0 has an RDMA device, lan0 does not - the default follows the
   // INTERFACE, because RDMA on a card that has none is a default that cannot
   // work.
   assert.equal(defaultTransport('iscsi', c, 'storage0'), 'iser');
@@ -1022,7 +1022,7 @@ test('an authenticated NVMe-oF subsystem cannot be created without a host NQN', 
   await flush();
   // nvmet keeps the DH-HMAC-CHAP key on the HOST object of the allowlist, so a
   // subsystem with a key and no host is refused by the node. The wizard has to
-  // stop here — before the zvol is created, which is what made the failure
+  // stop here - before the zvol is created, which is what made the failure
   // permanent for a given name.
   assert.ok(nextButton(win).hasAttribute('disabled'), 'no host NQN, no next step');
   assert.match(win.textContent, /wymaga co najmniej jednego NQN hosta/);
@@ -1058,8 +1058,8 @@ test('an unauthenticated NVMe-oF subsystem needs no host NQN and sends none', as
   await flush();
   setValue(win.querySelector('#nas-tw-auth'), 'none');
   await flush();
-  // The field STAYS. It used to disappear here — while the save still sent
-  // whatever was in it — so "no authentication" could mean an allowlist the
+  // The field STAYS. It used to disappear here - while the save still sent
+  // whatever was in it - so "no authentication" could mean an allowlist the
   // admin could not see. It is a filter, not a login (§5.5): legal without a
   // key, and empty means "every initiator".
   assert.ok(win.querySelector('#nas-tw-hosts'), 'the allowlist is not an auth field');
@@ -1099,7 +1099,7 @@ test('the host NQN parser drops blanks and duplicates', () => {
 
 
 test('a host NQN another NVMe-oF target already allows is named, because the key is shared', async () => {
-  // nvmet keeps the DH-HMAC-CHAP key on the HOST object, which is node-wide —
+  // nvmet keeps the DH-HMAC-CHAP key on the HOST object, which is node-wide -
   // so two targets naming the same host share one key whether anybody meant
   // them to or not. The node refuses to guess (it will not overwrite a key
   // another subsystem uses, and it will not wipe one on unlink); what it
@@ -1125,7 +1125,7 @@ test('a host NQN another NVMe-oF target already allows is named, because the key
   assert.deepEqual(sharedHostTargets([{ targetId: 't9', name: 'vm-a', protocol: 'nvmet', initiators: [esx], auth: { method: 'dhchap' } }], 'nvmet', [esx], 't9'), []);
   // The self-exclusion over a ONE-element list is satisfied by `return []`.
   // The list that matters is the one the edit path actually passes: the whole
-  // node, the edited row INCLUDED — the row itself is dropped and the real
+  // node, the edited row INCLUDED - the row itself is dropped and the real
   // collision still reported.
   const withSelf = [{ targetId: 't7', name: 'vm-b', protocol: 'nvmet', initiators: [esx], auth: { method: 'dhchap' } }, ...others];
   assert.deepEqual(sharedHostTargets(withSelf, 'nvmet', [esx], 't7'), ['vm-a']);
@@ -1139,7 +1139,7 @@ test('a host NQN another NVMe-oF target already allows is named, because the key
   // …but the PARSER does not rewrite it. nvmet matches host NQNs with
   // `strcmp`, so lower-casing an admin's paste silently substitutes a
   // different host and the client is refused at login with nothing saying
-  // why. The form names it instead — see `invalidHostNqns`.
+  // why. The form names it instead - see `invalidHostNqns`.
   assert.deepEqual(parseHostNqns('NQN.Example:X'), ['NQN.Example:X'], 'the parser does not rewrite the case');
   assert.deepEqual(parseInitiators('NQN.Example:X'), parseHostNqns('NQN.Example:X'), 'and both surfaces parse alike');
   // WHICH NQN, not only which targets: on an allowlist of four the name of
@@ -1171,7 +1171,7 @@ test('a host NQN another NVMe-oF target already allows is named, because the key
   assert.ok(!win.textContent.includes('nie nadpisze'), 'the old, false promise is gone');
 
   // Typing does not take the caret out of the field: the warning is repainted,
-  // the step is not. This is an 80-character NQN — a wizard that dropped focus
+  // the step is not. This is an 80-character NQN - a wizard that dropped focus
   // on every keystroke made the field unusable by hand.
   const field = win.querySelector('#nas-tw-hosts');
   typeInto(field, `${esx}x`);
@@ -1200,13 +1200,13 @@ test('a host NQN another NVMe-oF target already allows is named, because the key
 });
 
 test('the allowlist is offered with authentication off, and says the shared key stays', async () => {
-  // Turning authentication off used to HIDE the NQN field — while the save
+  // Turning authentication off used to HIDE the NQN field - while the save
   // still sent what was in it. So the node kept an allowlist the admin could
   // no longer see, and, on a host shared with an authenticated target, kept
   // demanding a key the UI said was gone. The allowlist is a filter, not a
   // login (§5.5): it is legal without a key, so it is shown without one.
   const esx = 'nqn.2014-08.org.nvmexpress:uuid:1b4e28ba';
-  // The neighbour AUTHENTICATES — that is what makes "turning it off here
+  // The neighbour AUTHENTICATES - that is what makes "turning it off here
   // does not take that key away" a true thing to say.
   const others = [{ targetId: 't9', name: 'vm-a', protocol: 'nvmet', initiators: [esx], auth: { method: 'dhchap' } }];
   const screen = fakeScreen({});
@@ -1225,11 +1225,11 @@ test('the allowlist is offered with authentication off, and says the shared key 
   typeInto(field, esx);
   await flush();
   // The OTHER sentence: with no key of our own we cannot take theirs off the
-  // shared object, so the kernel keeps demanding it — on this target too.
+  // shared object, so the kernel keeps demanding it - on this target too.
   assert.match(win.textContent, /vm-a/);
   assert.match(win.textContent, /nadal będzie go żądać/);
-  // An empty allowlist is fine here — it is what "admit every initiator"
-  // means — so the step is not gated on it the way the authenticated one is.
+  // An empty allowlist is fine here - it is what "admit every initiator"
+  // means - so the step is not gated on it the way the authenticated one is.
   typeInto(field, '');
   await flush();
   assert.ok(!nextButton(win).hasAttribute('disabled'), 'no key, no allowlist, still valid');
@@ -1238,7 +1238,7 @@ test('the allowlist is offered with authentication off, and says the shared key 
 
 test('a protocol switch does not carry the typed secret to the other protocol', async () => {
   // A 12-character CHAP password is not a `DHHC-1:` key. Carrying it across
-  // the switch offered it to a field whose catalog rule refuses its shape —
+  // the switch offered it to a field whose catalog rule refuses its shape -
   // and the refusal arrives after the sudo prompt.
   const screen = fakeScreen({});
   const win = openTargetWizard(screen, { capabilities: caps() });
@@ -1346,7 +1346,7 @@ test('an imported neighbour with no stored secret holds no key, and is not descr
   // The server's own exemption, mirrored: `host_allowlist_conflict` skips a
   // sibling asking for `dhchap` with NO stored secret, because §5.8 cannot
   // carry a secret through an export and the catalog refuses to render such a
-  // row — it never reaches a host object.
+  // row - it never reaches a host object.
   //
   // The wizard classified it by METHOD alone, so five locales told the admin
   // that neighbour held a DH-HMAC-CHAP key on the shared object and that the
@@ -1358,7 +1358,7 @@ test('an imported neighbour with no stored secret holds no key, and is not descr
   assert.deepEqual(sharedHostNeighbours(row({ secretSet: true }), 'nvmet', [esx], null), { authenticated: ['vm-a'], open: [] });
   assert.deepEqual(sharedHostNeighbours(row({ secretSet: false }), 'nvmet', [esx], null), { authenticated: [], open: ['vm-a'] });
   // A row that simply does not carry the field is an ordinary authenticated
-  // target — every pre-existing one looks like that.
+  // target - every pre-existing one looks like that.
   assert.deepEqual(sharedHostNeighbours(row({}), 'nvmet', [esx], null), { authenticated: ['vm-a'], open: [] });
 
   // …and the sentence follows: against a keyless import there is no key to
@@ -1389,8 +1389,8 @@ test('every inline nvmet fixture carries `auth`, and the scan proves it looked',
   // one place while the test asserted "authenticated" in another.
   //
   // The previous version of this guard inspected ZERO lines in
-  // `targets.test.js` — its fixtures are a multi-line factory, so the
-  // single-line pattern matched nothing — while the failure message named both
+  // `targets.test.js` - its fixtures are a multi-line factory, so the
+  // single-line pattern matched nothing - while the failure message named both
   // files. A scan that inspects nothing and reports success is the same defect
   // it was written to catch. The DOUBLE FLOOR below is copied from the icon
   // scan in `targets.test.js`, which had it from the start: count what you
@@ -1400,11 +1400,11 @@ test('every inline nvmet fixture carries `auth`, and the scan proves it looked',
     const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
     const offenders = [];
     src.split('\n').forEach((line, i) => {
-      // Single-line object literals only — a multi-line factory is checked by
+      // Single-line object literals only - a multi-line factory is checked by
       // construction in `targets.test.js`, not by scanning.
       //
       // The needle is BUILT rather than written as a literal, because a
-      // literal makes the scanner match its own source — which is exactly what
+      // literal makes the scanner match its own source - which is exactly what
       // the first version did, reporting itself as the offender. Same trick,
       // and same reason, as the Rust meta-test in `block.rs`.
       const needle = `protocol: ${String.fromCharCode(39)}nvmet${String.fromCharCode(39)}`;
@@ -1420,14 +1420,14 @@ test('every inline nvmet fixture carries `auth`, and the scan proves it looked',
   }
   assert.ok(
     inspected >= 8,
-    `the scan inspected ${inspected} inline fixtures, which cannot be right — ` +
+    `the scan inspected ${inspected} inline fixtures, which cannot be right - ` +
     'if the fixtures were reshaped, reshape this with them',
   );
 });
 
 test('the malformed-NQN check is the node\'s own rule, not a looser one', () => {
   // Mirrors `block::validate_nqn` / `validate_target_name`. If the two ever
-  // disagree the node is the authority and the save still fails — but after
+  // disagree the node is the authority and the save still fails - but after
   // the sudo prompt, which is the whole reason this exists.
   assert.deepEqual(invalidHostNqns('nqn.2014-08.org.nvmexpress:uuid:1b4e28ba'), []);
   // A capital is REFUSED, not rewritten. The node's alphabet is lower-case
@@ -1443,8 +1443,8 @@ test('the malformed-NQN check is the node\'s own rule, not a looser one', () => 
 });
 
 test('an interface with an alias is ONE option, not two with the same value', async () => {
-  // `caps.interfaces` legitimately carries the same name twice — a storage
-  // VLAN on a secondary address is exactly that — and the option's value IS
+  // `caps.interfaces` legitimately carries the same name twice - a storage
+  // VLAN on a secondary address is exactly that - and the option's value IS
   // the name. Two options with one value means picking the second silently
   // picks the first, and there is no way to say "the .9 alias" at all.
   const screen = fakeScreen({});
@@ -1459,7 +1459,7 @@ test('an interface with an alias is ONE option, not two with the same value', as
   const iface = win.querySelector('#nas-tw-iface');
   const values = selectValues(iface);
   assert.equal(values.filter((v) => v === 'storage0').length, 1, JSON.stringify(values));
-  // Both addresses are still visible — they are what the portal may bind, so
+  // Both addresses are still visible - they are what the portal may bind, so
   // they belong in the label rather than in a second, unselectable row.
   const label = selectLabels(iface).find((l) => l.includes('storage0'));
   assert.ok(label.includes('10.10.0.5') && label.includes('10.10.0.9'), label);
@@ -1467,8 +1467,8 @@ test('an interface with an alias is ONE option, not two with the same value', as
 });
 
 test('the addresses of an interface are a list, and the primary is the first of it', () => {
-  // `bindableAddresses` is what tells an ALIAS apart from a DRIFT — the whole
-  // reason the re-pick intent exists — and it had no test of its own, only
+  // `bindableAddresses` is what tells an ALIAS apart from a DRIFT - the whole
+  // reason the re-pick intent exists - and it had no test of its own, only
   // indirect coverage through the drift warning.
   const withAlias = caps({
     interfaces: [
@@ -1479,7 +1479,7 @@ test('the addresses of an interface are a list, and the primary is the first of 
   });
   assert.deepEqual(bindableAddresses(withAlias, 'storage0'), ['10.10.0.5', '10.10.0.9']);
   assert.equal(primaryAddress(withAlias, 'storage0'), '10.10.0.5');
-  // A portal on the alias is bindable, so it is NOT drift — that is the whole
+  // A portal on the alias is bindable, so it is NOT drift - that is the whole
   // distinction, and it is why this is a list and not one address.
   assert.ok(bindableAddresses(withAlias, 'storage0').includes('10.10.0.9'));
   assert.deepEqual(bindableAddresses(withAlias, 'nie-ma-takiego0'), []);
@@ -1536,7 +1536,7 @@ test('each host NQN gets an Opis field that survives typing and rides along with
 // RDMA listeners 2026-09-27, rendered: the kernel refuses an RDMA listener on
 // an address no RDMA device holds (ENODEV, measured on rig11), so the wizard
 // disables iSER / NVMe-oF over RDMA on such an interface and says why BY
-// INTERFACE — not with the node-wide probe reason, which would claim the node
+// INTERFACE - not with the node-wide probe reason, which would claim the node
 // has no RDMA when it has, just not on this card.
 const iserTarget = (portal, over = {}) => ({
   targetId: 't-rdma',
@@ -1551,7 +1551,7 @@ const iserTarget = (portal, over = {}) => ({
   portGroups: [{ groupId: 1, state: 'optimized', preferred: false }],
   ...over,
 });
-// The built buttons when tf-segmented has built them — it consumes the
+// The built buttons when tf-segmented has built them - it consumes the
 // <option>s and used to drop their `disabled` on the way, leaving a live,
 // clickable iSER (tf-segmented.disabled-option.test.js). After a redraw
 // happy-dom connects the element before parsing its children, so the options
@@ -1576,12 +1576,12 @@ test('moving an iSER portal onto an interface without an RDMA device disables iS
   setValue(win.querySelector('#nas-tw-iface'), 'lan0');
   await flush();
   // An edit keeps its transport across the interface switch, so the choice
-  // the node would refuse is still selected — and blocked, with the reason.
+  // the node would refuse is still selected - and blocked, with the reason.
   assert.equal(win.querySelector('#nas-tw-transport').getAttribute('value'), 'iser');
   assert.deepEqual(transportDisabled(win), [['tcp', false], ['iser', true]]);
   assert.equal(
     gapBox(win).textContent.trim(),
-    'Interfejs lan0 nie ma urządzenia RDMA — jądro odrzuca nasłuch RDMA na jego adresie. Wybierz TCP albo interfejs z kartą RDMA.',
+    'Interfejs lan0 nie ma urządzenia RDMA - jądro odrzuca nasłuch RDMA na jego adresie. Wybierz TCP albo interfejs z kartą RDMA.',
   );
   assert.doesNotMatch(win.textContent, /RDMA niedostępne:/, 'not the node-wide probe reason: this node HAS RDMA');
   assert.ok(nextButton(win).hasAttribute('disabled'), 'a portal the kernel refuses cannot be saved');
@@ -1615,7 +1615,7 @@ test('an RDMA device whose link is not ACTIVE is named by its kernel name and wa
   const warning = win.querySelector('[data-testid="transport-link-down"]');
   assert.equal(
     warning.textContent.trim(),
-    'Urządzenie RDMA rocep4s0 na interfejsie enp4s0np0 ma nieaktywne łącze — target zostanie zapisany, ale klienci nie połączą się przez RDMA, dopóki łącze nie wstanie.',
+    'Urządzenie RDMA rocep4s0 na interfejsie enp4s0np0 ma nieaktywne łącze - target zostanie zapisany, ale klienci nie połączą się przez RDMA, dopóki łącze nie wstanie.',
   );
   assert.ok(!nextButton(win).hasAttribute('disabled'), 'an edit of a target on a down link can still be saved');
   // No GID, QP number or node id: the device is shown by its kernel name only.
@@ -1648,14 +1648,14 @@ test('a new target never lands on a transport its interface cannot carry', async
   setValue(win.querySelector('#nas-tw-iface'), 'lan0');
   await flush();
   // The default follows the interface (§5.5a), so no refusal WARNING is
-  // needed on the create path — but the disabled iSER option says why
+  // needed on the create path - but the disabled iSER option says why
   // (critic RDMA r1, MINOR 6).
   assert.equal(win.querySelector('#nas-tw-transport').getAttribute('value'), 'tcp');
   assert.deepEqual(transportDisabled(win), [['tcp', false], ['iser', true]]);
   assert.equal(gapBox(win), null);
   assert.equal(
     win.querySelector('[data-testid="transport-disabled-reason"]')?.textContent.trim(),
-    'Interfejs lan0 nie ma urządzenia RDMA — jądro odrzuca nasłuch RDMA na jego adresie. Wybierz TCP albo interfejs z kartą RDMA.',
+    'Interfejs lan0 nie ma urządzenia RDMA - jądro odrzuca nasłuch RDMA na jego adresie. Wybierz TCP albo interfejs z kartą RDMA.',
   );
   // Back on an interface with a card: nothing disabled, nothing to explain.
   setValue(win.querySelector('#nas-tw-iface'), 'storage0');

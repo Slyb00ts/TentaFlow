@@ -1,4 +1,4 @@
-// ============ File: bpmn.rs — bounded BPMN B1 XML import and export ============
+// ============ File: bpmn.rs - bounded BPMN B1 XML import and export ============
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -7112,7 +7112,7 @@ mod tests {
                     activity_io: None,
                     repeat: None,
                     id: "LocalSend".into(),
-                    name: "Zażółć 日本語 — Admit & wait".into(),
+                    name: "Zażółć 日本語 - Admit & wait".into(),
                     kind: ProcessNodeKind::SendTask {
                         message_ref: "Message_Local".into(),
                         target: ProcessMessageTargetSpec::Start {
@@ -7323,7 +7323,7 @@ mod tests {
             .find(|node| node.id == "End_1")
             .unwrap()
             .kind = ProcessNodeKind::TerminateEnd;
-        model.nodes[0].name = "Zażółć — source before the terminal".into();
+        model.nodes[0].name = "Zażółć - source before the terminal".into();
         model.diagram.shapes.push(ProcessShape {
             element_id: "End_1".into(),
             x: 260.0,

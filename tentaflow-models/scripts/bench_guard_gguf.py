@@ -3,7 +3,7 @@
 # Plik: bench_guard_gguf.py
 # Opis: Benchmark guard dla GGUF przez host llama-server.
 #       WAZNE: prompt budujemy tokenizerem modelu (apply_chat_template, jak trening)
-#       i wysylamy SUROWO do /completion. NIE uzywamy /v1/chat/completions —
+#       i wysylamy SUROWO do /completion. NIE uzywamy /v1/chat/completions -
 #       llama.cpp stosuje wtedy wbudowany MULTIMODALNY szablon Qwen3.5 (logika
 #       wizji), ktory jego silnik jinja renderuje blednie → pusty/zly output.
 #       Ta sama logika scoringu co benchmark.py: <|guard|> + parse_label.

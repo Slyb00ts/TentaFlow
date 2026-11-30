@@ -1,4 +1,4 @@
-# FORGE benchmarks — RTX 4090, batch 1
+# FORGE benchmarks - RTX 4090, batch 1
 
 Date: 2026-07-17 · driver 610.43 · CUDA 13.3 · llama.cpp build 6b80c74f2 (CUDA,
 `llama-bench -ngl 99`) · vLLM `vllm/vllm-openai:latest` (`vllm bench latency`,
@@ -13,16 +13,16 @@ gpu-mem-util 0.75). FORGE: `forge bench` after CUDA-graph decode landed.
 | **FORGE** | GGUF Q8_0 | **247** | 328 (sequential ²) |
 
 ¹ vLLM latency mode reports end-to-end only: 256-in + 256-out in 0.537 s.
-² FORGE has no batched prefill yet — prompt tokens run through the decode path
+² FORGE has no batched prefill yet - prompt tokens run through the decode path
 one at a time (PLAN chunk 6 remaining work), so prefill is not comparable.
 
-## Bielik-PL-Minitron-7B NVFP4 (software FP4 on both — no FP4 units on sm_89)
+## Bielik-PL-Minitron-7B NVFP4 (software FP4 on both - no FP4 units on sm_89)
 
 | Engine | FP4 path | Decode tok/s |
 |---|---|---:|
 | vLLM | Marlin weight-only | ~165 ¹ |
 | **FORGE** | Mojo fused dequant-GEMV | **91.5** |
-| llama.cpp | n/a — cannot run compressed-tensors NVFP4 | — |
+| llama.cpp | n/a - cannot run compressed-tensors NVFP4 | - |
 
 ¹ 128-in + 128-out in 0.785 s end-to-end.
 
@@ -32,11 +32,11 @@ one at a time (PLAN chunk 6 remaining work), so prefill is not comparable.
   (7B NVFP4). The dominant gap is GEMV memory bandwidth: our kernels reach
   ~140 GB/s of ~1000 GB/s peak (`kernels/mojo/bench_gemv.mojo`); llama.cpp's
   equivalents reach 700+. Fix = decomposition change (warp-per-row × multi-row
-  blocks, u16 loads, smem staging of x) + autotuner — PLAN chunk 6.
+  blocks, u16 loads, smem staging of x) + autotuner - PLAN chunk 6.
 - CUDA-graph decode (whole step captured once, replayed per token) raised 7B
   decode from ~69 to 91.5 tok/s (+33 %); on 0.6B the effect is smaller
   (fewer launches per step relative to kernel time).
-- Prefill parity requires batched (multi-token) kernels — the single biggest
+- Prefill parity requires batched (multi-token) kernels - the single biggest
   missing piece vs both baselines.
 
 Repro:
@@ -48,17 +48,17 @@ docker run --rm --gpus all --device /dev/nvidia-uvm --device /dev/nvidiactl \
   vllm/vllm-openai:latest bench latency --model /model --input-len 256 \
   --output-len 256 --batch-size 1 --gpu-memory-utilization 0.75
 ```
-(vLLM container on this host needs the explicit /dev/nvidia* device flags —
+(vLLM container on this host needs the explicit /dev/nvidia* device flags -
 nvidia-container-toolkit does not mount nvidia-uvm here.)
 
-## Update 2026-07-17 — GEMV v2 + CUDA-graph decode + batched prefill
+## Update 2026-07-17 - GEMV v2 + CUDA-graph decode + batched prefill
 
 | Model | Metric | FORGE before | FORGE now | llama.cpp | vLLM |
 |---|---|---:|---:|---:|---:|
 | Qwen3-0.6B Q8_0 | decode | 247 | **~300** | 652 | ~490 (BF16) |
-| Qwen3-0.6B Q8_0 | prefill | 328 | **9 430** | 36 073 | — |
+| Qwen3-0.6B Q8_0 | prefill | 328 | **9 430** | 36 073 | - |
 | Bielik-7B NVFP4 | decode | 69 | **112** | n/a | ~165 (Marlin) |
-| Bielik-7B NVFP4 | prefill | 79 | **428** (1k prompt) | n/a | — |
+| Bielik-7B NVFP4 | prefill | 79 | **428** (1k prompt) | n/a | - |
 
 What landed: warp-per-row GEMV v2 with explicit `alignment=` vector loads
 (Q8_0 908 GB/s, NVFP4 649 GB/s, ~90 %/65 % of DRAM peak), whole-decode-step
@@ -71,11 +71,11 @@ per-step floor (fusions: QKV/gate-up concat, norm+rope+append merge); 7B NVFP4
 decode by e2m1 decode ALU cost; prefill by the GEMM kernel (tensor-core/mma
 path is the next step to approach llama.cpp's 36k). All tracked in PLAN chunk 6.
 
-## Update 2026-07-17 — QKV / gate-up weight fusion (decode launch-floor cut)
+## Update 2026-07-17 - QKV / gate-up weight fusion (decode launch-floor cut)
 
 Q/K/V (and gate/up) matrices are row-concatenated host-side at load into one
 matrix per layer when they share a storage format (NVFP4 additionally requires
-identical tensor global scales — rescaling FP8 block scales would break
+identical tensor global scales - rescaling FP8 block scales would break
 bit-exactness). Decode drops from 7 to 4 GEMV launches per layer; the section
 kernels (k-norm, rope-k, kv-append, silu-mul) address the fused activation
 buffer by byte offset. Prefill reads q/k/v and gate/up as row-window GEMMs out

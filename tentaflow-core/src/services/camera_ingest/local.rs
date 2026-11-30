@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/local.rs — GStreamer local camera source builder
+// File: services/camera_ingest/local.rs - GStreamer local camera source builder
 // =============================================================================
 //
 // Maps TentaFlow's stable camera vendors (`local_camera`, `v4l2`) onto the
@@ -46,7 +46,7 @@ pub struct LocalCameraDevice {
 /// Enumeration is platform-specific and currently implemented only for Linux
 /// via the v4l2 sysfs tree (`/sys/class/video4linux`). On every other platform
 /// there is no dependency-free way to list devices, so the result is an empty
-/// list rather than a fabricated one — callers treat that as "no enumeration on
+/// list rather than a fabricated one - callers treat that as "no enumeration on
 /// this platform", not as an error.
 pub fn list_local_devices() -> Vec<LocalCameraDevice> {
     #[cfg(target_os = "linux")]
@@ -61,7 +61,7 @@ pub fn list_local_devices() -> Vec<LocalCameraDevice> {
 
 /// Read the v4l2 sysfs tree and return one entry per `videoN` node that exposes
 /// a readable `name`. Nodes are sorted by their numeric index so the dropdown is
-/// stable across calls. Missing or unreadable `name` files are skipped — a v4l2
+/// stable across calls. Missing or unreadable `name` files are skipped - a v4l2
 /// node without a name is typically a metadata-only sub-device we cannot ingest.
 #[cfg(target_os = "linux")]
 fn list_v4l2_devices() -> Vec<LocalCameraDevice> {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/recording_http_e2e.rs — M1.W8 Chunk D HTTP signed-URL e2e
+// File: tests/recording_http_e2e.rs - M1.W8 Chunk D HTTP signed-URL e2e
 // =============================================================================
 //
 // Full HTTP roundtrip over loopback for the addon-facing signed-URL endpoints:
@@ -12,7 +12,7 @@
 // drive it with `reqwest`, and assert wire status + headers + body + the
 // `audit_log` chain. Token tampering / expiry / multi-fetch / purged-row /
 // missing-query / evicted-frame cases all flow through the real hyper wire,
-// not the in-process pure function — these are e2e, not unit.
+// not the in-process pure function - these are e2e, not unit.
 
 #![cfg(feature = "camera")]
 
@@ -424,7 +424,7 @@ async fn test_e2e_recording_url_token_tampered_returns_403() {
 
     let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
     // Flip the last byte of the token b64. base64 padding chars are common at
-    // tail — guarantee an actual character flip rather than no-op replace.
+    // tail - guarantee an actual character flip rather than no-op replace.
     let mut tampered = signed.token_b64.clone();
     let last = tampered.pop().unwrap_or('A');
     tampered.push(if last == 'A' { 'B' } else { 'A' });
@@ -473,7 +473,7 @@ async fn test_e2e_recording_url_purged_returns_404() {
     let (rec_ref, _home, _, _home_guard) =
         save_and_register(&env, "addon-purge", "cam_e2e_purge").await;
 
-    // Soft-delete directly via SQL — bypassing the host-fn purge path so the
+    // Soft-delete directly via SQL - bypassing the host-fn purge path so the
     // test stays focused on the HTTP layer's NotFound branch.
     {
         let conn = env.db.write().expect("db write");
@@ -526,7 +526,7 @@ async fn test_e2e_recording_url_ref_mismatch_returns_400() {
         save_and_register(&env, "addon-mismatch", "cam_e2e_mm").await;
 
     let signed = env.rec_issuer.issue(rec_ref.clone(), 300).expect("issue");
-    // Path ref differs from query ref — must reject before signature verify.
+    // Path ref differs from query ref - must reject before signature verify.
     let url = format!(
         "http://{}/recordings/snap_00000000-0000-0000-0000-000000000000?token={}&exp={}&ref={}",
         env.addr,
@@ -625,7 +625,7 @@ async fn test_e2e_frame_url_multi_fetch_in_ttl_ok() {
 }
 
 // -----------------------------------------------------------------------------
-// New regression tests — body DoS / size cap / strict query parsing
+// New regression tests - body DoS / size cap / strict query parsing
 // -----------------------------------------------------------------------------
 
 #[tokio::test]
@@ -839,7 +839,7 @@ async fn test_path_traversal_via_db_corruption_rejected() {
     let (rec_ref, _home, _png, _home_guard) =
         save_and_register(&env, "addon-traversal", "cam_trav").await;
 
-    // Overwrite the file_path with /etc/passwd — outside the recordings base.
+    // Overwrite the file_path with /etc/passwd - outside the recordings base.
     {
         let conn = env.db.write().expect("db write");
         conn.execute(
@@ -858,7 +858,7 @@ async fn test_path_traversal_via_db_corruption_rejected() {
     );
     let resp = reqwest::get(&url).await.expect("get");
     // `/etc/passwd` is canonicalisable but lives outside the recordings
-    // base — `read_recording_file` must return PathTraversal, which maps
+    // base - `read_recording_file` must return PathTraversal, which maps
     // strictly to 403. A 404 here would mean the containment check is
     // silently degraded into a missing-file branch, hiding a regression.
     assert_eq!(

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/gpu_preprocess.rs — GPU-resident preprocess + NV12 mosaic (CUDA)
+// File: vision/gpu_preprocess.rs - GPU-resident preprocess + NV12 mosaic (CUDA)
 // =============================================================================
 //
 // Minimal CUDA FFI + safe wrapper that runs the state-classifier crop
@@ -8,7 +8,7 @@
 // `cuda/crop_resize_normalize.cu`, leaving the NCHW `[n,3,S,S]` f32 result in
 // DEVICE memory. That device buffer is handed straight to ONNX Runtime as a
 // CUDA-memory input tensor (`TensorRefMut::from_raw`), so inference reads it
-// with ZERO host->device copy — the GPU stops idling on CPU preprocessing.
+// with ZERO host->device copy - the GPU stops idling on CPU preprocessing.
 //
 // Concurrency design (why this scales under N parallel camera batchers):
 //   * Each worker thread gets its OWN non-blocking CUDA stream + its own
@@ -146,7 +146,7 @@ extern "C" {
 const CUDA_MEMCPY_HOST_TO_DEVICE: c_int = 1;
 /// `cudaMemcpyKind::cudaMemcpyDeviceToHost`.
 const CUDA_MEMCPY_DEVICE_TO_HOST: c_int = 2;
-/// `cudaStreamNonBlocking` — the stream does not implicitly synchronize with the
+/// `cudaStreamNonBlocking` - the stream does not implicitly synchronize with the
 /// default (`NULL`) stream, so per-thread streams stay independent.
 const CUDA_STREAM_NON_BLOCKING: c_uint = 0x01;
 
@@ -298,8 +298,8 @@ impl Drop for GpuStream {
 /// Per-thread CUDA scratch: one non-blocking stream + grow-only device buffers
 /// reused across every `preprocess_batch_gpu` call on this thread. Lives in a
 /// `thread_local`; created lazily on first use. Dropping it releases the stream
-/// and buffers at thread exit (a leak on abrupt teardown is acceptable — the process
-/// is ending — but the explicit teardown keeps long-lived pools tidy).
+/// and buffers at thread exit (a leak on abrupt teardown is acceptable - the process
+/// is ending - but the explicit teardown keeps long-lived pools tidy).
 struct ThreadScratch {
     stream: GpuStream,
     staging: GrowBuf,   // packed raw RGB24 crop bytes, contiguous
@@ -308,7 +308,7 @@ struct ThreadScratch {
     crop_hs: GrowBuf,   // device array of c_int crop heights
     mean: GrowBuf,      // 3 f32
     stdv: GrowBuf,      // 3 f32
-    output: GrowBuf,    // [n,3,S,S] f32 — handed to ORT via from_raw
+    output: GrowBuf,    // [n,3,S,S] f32 - handed to ORT via from_raw
     // NV12 path: packed Y and UV planes + their per-frame descriptor arrays.
     nv12_y: GrowBuf,          // packed Y planes, contiguous
     nv12_uv: GrowBuf,         // packed interleaved UV planes, contiguous
@@ -355,7 +355,7 @@ thread_local! {
 }
 
 /// Handle to the fused-preprocess OUTPUT: the device pointer + dims for the NCHW
-/// `[n,3,S,S]` f32 tensor. The memory is NOT owned here — it lives in the calling
+/// `[n,3,S,S]` f32 tensor. The memory is NOT owned here - it lives in the calling
 /// thread's `thread_local` output scratch and is reused by the next call. It is
 /// valid until the next `preprocess_batch_gpu` on the SAME thread, which is after
 /// the (synchronous, blocking) ORT run that borrows it has completed. See the
@@ -417,7 +417,7 @@ impl DeviceBatch {
 ///
 /// Packs all crops into one reused staging buffer (async H2D on the thread's
 /// stream), runs the fused resize+normalize kernel into the reused `[n,3,S,S]`
-/// f32 output on that stream, then `cudaStreamSynchronize`s — no device-wide sync
+/// f32 output on that stream, then `cudaStreamSynchronize`s - no device-wide sync
 /// and no per-call `cudaMalloc`.
 ///
 /// LIFETIME INVARIANT: the returned buffer is the thread_local output scratch,
@@ -549,7 +549,7 @@ pub struct ColorCoeffs {
 }
 
 impl ColorCoeffs {
-    /// BT.709 limited-range — the usual decode for H.264 camera streams.
+    /// BT.709 limited-range - the usual decode for H.264 camera streams.
     pub fn bt709_limited() -> Self {
         Self {
             kr: 0.2126,
@@ -558,7 +558,7 @@ impl ColorCoeffs {
         }
     }
 
-    /// BT.601 limited-range — SD content / some cameras.
+    /// BT.601 limited-range - SD content / some cameras.
     pub fn bt601_limited() -> Self {
         Self {
             kr: 0.299,
@@ -768,7 +768,7 @@ pub fn preprocess_nv12_batch_gpu(
 /// borrows the thread-local scratch, valid only until the next call on that
 /// thread) this owns a dedicated `cudaMalloc` and frees it on `Drop`, so it can
 /// travel from the appsink callback thread that produced it to the ORT worker
-/// thread that consumes it — the input NVDEC surface is unmapped immediately
+/// thread that consumes it - the input NVDEC surface is unmapped immediately
 /// after the kernel, but the small preprocessed tensor lives on until ORT ran.
 /// `Send + Sync`: the buffer is on the GPU (not thread-affine) and callers only
 /// read its device pointer; `Drop` (`cudaFree`) is valid from any thread against
@@ -783,7 +783,7 @@ unsafe impl Send for OwnedDeviceTensor {}
 unsafe impl Sync for OwnedDeviceTensor {}
 
 impl OwnedDeviceTensor {
-    /// Allocates an uninitialized `[1,3,S,S]` f32 tensor on device 0 — the
+    /// Allocates an uninitialized `[1,3,S,S]` f32 tensor on device 0 - the
     /// persistent input a caller keeps across frames for
     /// [`preprocess_nv12_device_into`].
     pub fn alloc(s: usize) -> Result<Self> {
@@ -818,7 +818,7 @@ impl OwnedDeviceTensor {
     }
 
     /// Synchronous device→host copy of the whole tensor (verify/parity tooling
-    /// only — the ORT hot path reads the device pointer directly).
+    /// only - the ORT hot path reads the device pointer directly).
     pub fn copy_to_host(&self) -> Result<Vec<f32>> {
         let count = self.elements();
         let mut host = vec![0f32; count];
@@ -850,7 +850,7 @@ impl Drop for OwnedDeviceTensor {
 }
 
 /// Synchronous device→host copy from a RAW device pointer (`CUdeviceptr` as
-/// `u64`) into `host`. Verify/tooling only — copies an NVDEC device NV12 plane to
+/// `u64`) into `host`. Verify/tooling only - copies an NVDEC device NV12 plane to
 /// host to build the download-path reference tensor.
 pub fn device_to_host_copy(device_ptr: u64, host: &mut [u8]) -> Result<()> {
     cuda_check(
@@ -868,7 +868,7 @@ pub fn device_to_host_copy(device_ptr: u64, host: &mut [u8]) -> Result<()> {
 
 /// A downloaded NV12 sub-frame: exactly the crop rectangle of a device NV12
 /// frame copied to host as a packed `[Y_sub | UV_sub]` buffer. Produced by
-/// [`download_nv12_crop_rect`] for the zero-copy CROPS enrichment path — the crop
+/// [`download_nv12_crop_rect`] for the zero-copy CROPS enrichment path - the crop
 /// is downloaded ON ITS OWN (a few KB), never the full 4K frame. Feed it to the
 /// host `crop_nv12` at origin `(0, 0)` with these strides to reproduce the exact
 /// bytes the full-frame host crop would produce (bit-identical parity).
@@ -893,8 +893,8 @@ pub struct Nv12CropDownload {
 /// Downloads ONLY the crop sub-rectangle of a device NV12 frame to host via two
 /// strided `cudaMemcpy2D` copies (Y sub-plane + UV sub-plane), returning a packed
 /// `[Y_sub | UV_sub]` buffer plus the sub-frame geometry. The origin is snapped
-/// EVEN and the size clamped to the frame — IDENTICAL rect math to
-/// [`super::super::services::camera_ingest::fakefile::crop_nv12`] — so passing
+/// EVEN and the size clamped to the frame - IDENTICAL rect math to
+/// [`super::super::services::camera_ingest::fakefile::crop_nv12`] - so passing
 /// the result to that `crop_nv12` at origin `(0, 0)` yields the exact same RGB
 /// bytes as cropping the full host frame would. Transfers ~`crop_w*crop_h*1.5`
 /// bytes, never the full frame.
@@ -976,7 +976,7 @@ pub fn download_nv12_crop_rect(
 /// One NV12 frame whose planes ALREADY live in CUDA device 0 memory (the raw
 /// `CUdeviceptr`s of an NVDEC decode surface, obtained via the zero-copy
 /// `gst_cuda_ffi` map). `y_ptr`/`uv_ptr` are device addresses (as `u64`), not
-/// host slices — there is no host copy of this frame.
+/// host slices - there is no host copy of this frame.
 #[derive(Debug, Clone, Copy)]
 pub struct Nv12DevicePlanes {
     pub y_ptr: u64,
@@ -1022,11 +1022,11 @@ fn check_device_planes(planes: &Nv12DevicePlanes, ctx: &str) -> Result<()> {
 /// ORDERING CONTRACT (the caller's responsibility, because only the caller knows
 /// the producer of the surface and the consumer of the tensor):
 ///   * the decoder must have finished writing the surface before work on
-///     `stream` executes — e.g. the map already synchronized the memory's stream,
+///     `stream` executes - e.g. the map already synchronized the memory's stream,
 ///     or the caller made `stream` wait on an event recorded after the decode;
 ///   * the surface must stay mapped and ref-held, and `out` must not be read
 ///     (by ORT on another stream) or overwritten, until this kernel has
-///     completed — synchronize `stream`, or make the consumer's stream wait on
+///     completed - synchronize `stream`, or make the consumer's stream wait on
 ///     it. Enqueuing ORT on the same `stream` satisfies the second point by
 ///     stream order.
 pub fn preprocess_nv12_device_into(
@@ -1129,7 +1129,7 @@ pub fn preprocess_nv12_device_gpu(
 }
 
 // =============================================================================
-// Privacy mosaic (in-place, irreversible) — `cuda/nv12_mosaic_regions.cu`
+// Privacy mosaic (in-place, irreversible) - `cuda/nv12_mosaic_regions.cu`
 // =============================================================================
 
 /// Most rectangles one mosaic launch takes; the region table rides in the
@@ -1289,7 +1289,7 @@ impl MosaicScratch {
 /// without synchronizing; an empty region list (after clamping) enqueues nothing.
 ///
 /// ORDERING CONTRACT: the surface must be mapped for WRITE and stay mapped until
-/// the kernels completed — synchronize `stream` before unmapping or pushing the
+/// the kernels completed - synchronize `stream` before unmapping or pushing the
 /// buffer downstream. Any earlier reader of the ORIGINAL pixels (e.g. the
 /// detector preprocess) must be enqueued before this call on the same stream,
 /// or be complete, because the frame is overwritten.
@@ -1323,7 +1323,7 @@ pub fn mosaic_nv12_device(
 
 /// Host oracle of [`mosaic_nv12_device`]: same geometry (`mosaic_regions`), same
 /// integer rounded means over the ORIGINAL pixels, same "later region wins"
-/// overlap rule — bit-exact against the kernel. `y` must hold `y_stride * h`
+/// overlap rule - bit-exact against the kernel. `y` must hold `y_stride * h`
 /// bytes and `uv` `uv_stride * ceil(h/2)` bytes; row padding is never touched.
 pub fn mosaic_nv12_host(
     y: &mut [u8],
@@ -1407,7 +1407,7 @@ pub fn mosaic_nv12_host(
         })
         .collect();
 
-    // Writing in region order lets a later region overwrite an earlier one — the
+    // Writing in region order lets a later region overwrite an earlier one - the
     // kernel's "highest covering index is the only writer" rule.
     for (blk, m) in blocks.iter().zip(&means) {
         let (lx0, ly0, lx1, ly1) = blk.luma;

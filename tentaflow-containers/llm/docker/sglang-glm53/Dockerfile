@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
-# ===== File: llm/docker/sglang-glm53/Dockerfile — GLM-5.3-Flash NVFP4 on 2x DGX Spark =====
+# ===== File: llm/docker/sglang-glm53/Dockerfile - GLM-5.3-Flash NVFP4 on 2x DGX Spark =====
 # Per-model image, NOT a general sglang build. `glm5_next` (released 2026-08-26)
-# is in neither sglang nor vLLM upstream — sglang#36507 and vllm#53906 are both
-# open — so the runtime has to come from the vendor's per-model tag.
+# is in neither sglang nor vLLM upstream - sglang#36507 and vllm#53906 are both
+# open - so the runtime has to come from the vendor's per-model tag.
 #
 # Why sglang and not vLLM, on THIS hardware: GLM-5.3-Flash is NoPE
 # (`qk_rope_head_dim = 0`), and on sm_121 vLLM's only sparse-MLA backend is
@@ -36,7 +36,7 @@ RUN python3 /tmp/patch_dflash_capture.py && rm /tmp/patch_dflash_capture.py
 
 # On a 2-node TP group the NEXTN draft worker deadlocks in multimem init: the
 # symmetric-memory all-gather probes same-node-ness with a COLLECTIVE that only
-# ranks with a published parallel config join — the draft context is exactly the
+# ranks with a published parallel config join - the draft context is exactly the
 # unpublished case, so rank 0 sits in broadcast_object_list forever while rank
 # 1's draft never joins. The probe's only cross-node outcome is disabling
 # multimem anyway, so the patch skips the probe and disables it whenever the

@@ -1,10 +1,10 @@
-# ===== File: gemm_fp8.mojo — fp8(e4m3) TENSOR-CORE prefill GEMM: Y[T,N] = X·W^T =====
+# ===== File: gemm_fp8.mojo - fp8(e4m3) TENSOR-CORE prefill GEMM: Y[T,N] = X·W^T =====
 # Ada (sm_89) 4th-gen fp8 tensor cores via the m16n8k32 e4m3 mma. Weights arrive
 # pre-requantized to e4m3 [N,K] with ONE f32 scale per output row; activations
 # are quantized per-token to e4m3 (`quantize_act_fp8`) with ONE f32 scale per
 # token. Because e4m3 is floating point (4-bit exponent), a single per-row /
 # per-token scale absorbs the block-to-block magnitude spread that int8 needs
-# per-32-block scales for — so the hot loop accumulates the raw e4m3·e4m3 dot in
+# per-32-block scales for - so the hot loop accumulates the raw e4m3·e4m3 dot in
 # f32 across the WHOLE K reduction and applies `s_a[t]·s_w[r]` once at the
 # epilogue (no per-block rescale, unlike the i8mma path). Fragment layout mirrors
 # the s8 m16n8k32 kernel (same 8-bit operand packing): A = 4×u32 via ld_matrix[8],
@@ -296,7 +296,7 @@ def silu_mul_quant_fp8(
 
     Rozdzielnie kosztowalo trzy przejscia po buforze posrednim [T, n_cols]:
     `silu_mul` czytal gate i up i zapisywal wynik, a `quantize_act_fp8` czytal
-    ten wynik dwa razy — raz na absmax, raz na kodowanie. Tutaj `silu(gate)*up`
+    ten wynik dwa razy - raz na absmax, raz na kodowanie. Tutaj `silu(gate)*up`
     liczymy RAZ do pamieci wspoldzielonej i uzywamy do obu przebiegow, wiec z
     HBM idzie tylko odczyt gate i up oraz zapis kodow.
 

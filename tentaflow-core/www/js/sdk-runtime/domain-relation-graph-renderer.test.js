@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/domain-relation-graph-renderer.test.js
-// Opis: Testy renderera RelationGraph (0x0703) — mapowanie FieldMap na
+// Opis: Testy renderera RelationGraph (0x0703) - mapowanie FieldMap na
 // <tf-relation-graph>, sanityzacja danych grafu ze store, reaktywne
 // subskrypcje, eventy node_click/edge_click i walidacja pól.
 // =============================================================================
@@ -150,7 +150,7 @@ test('RelationGraph destroy unsubscribes from the store', () => {
     base_revision: 0, new_revision: 1,
     ops: [{ path: NODES_PATH, op: { kind: 'set', value: [] } }],
   });
-  // Subscription released — the component keeps the last pushed data.
+  // Subscription released - the component keeps the last pushed data.
   assertEq(el.nodes.length, 3);
 });
 
@@ -267,7 +267,7 @@ test('selecting via click dispatches node_click from canvas hit test', () => {
 });
 
 // Detach every rendered graph so disconnectedCallback cancels pending rAF
-// timers — otherwise the happy-dom timer queue keeps the Node process alive.
+// timers - otherwise the happy-dom timer queue keeps the Node process alive.
 document.body.innerHTML = '';
 
 test('selected_path (field 5) drives selectedNodeId reactively', () => {
@@ -303,7 +303,7 @@ test('selected_path ignores ids absent from the node set', () => {
   const el = engine.render(comp(graphFields({ 5: SELECTED_PATH })));
   assertEq(el.selectedNodeId, null, 'unknown id never selects');
 
-  // Valid selection, then a nodes patch that drops the selected node —
+  // Valid selection, then a nodes patch that drops the selected node -
   // the highlight must clear instead of pulsing an invisible node.
   store.applyPatch({
     base_revision: 1,
@@ -341,7 +341,7 @@ function reportResults() {
     }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 

@@ -5,7 +5,7 @@
 //       payload limit (4 MB), woła pure-async exec/query/transaction,
 //       zapisuje wynik do output bufera i emituje audit row (risk_class A).
 //       Pure SQL execution + DDL guard + watchdog timeout zyje w
-//       `storage_sql_exec` — operatory flow_runtime wolają to samo bez WASM.
+//       `storage_sql_exec` - operatory flow_runtime wolają to samo bez WASM.
 // Uprawnienia: `sql.read` (sql_query/sql_query_one), `sql.write` (sql_exec/sql_transaction).
 //              Manifest musi deklarowac [storage] sql=true; bez tego ABI fail-closed.
 // =============================================================================
@@ -553,7 +553,7 @@ pub fn sql_transaction_v1(
         None => return AbiError::Operation.as_i32(),
     };
 
-    // Pre-walidacja DDL na poziomie wrappera — daje czytelniejszy audit
+    // Pre-walidacja DDL na poziomie wrappera - daje czytelniejszy audit
     // (action='sql.transaction' result='denied' przed wejsciem do dispatchu).
     for s in stmts {
         let q = s.get("query").and_then(|v| v.as_str()).unwrap_or("");
@@ -748,7 +748,7 @@ pub(crate) fn proxy_error_to_abi(
 }
 
 // =============================================================================
-// Testy jednostkowe — delegujemy do storage_sql_exec dla pure helpers.
+// Testy jednostkowe - delegujemy do storage_sql_exec dla pure helpers.
 // =============================================================================
 
 #[cfg(test)]

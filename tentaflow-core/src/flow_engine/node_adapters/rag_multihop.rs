@@ -2,14 +2,14 @@
 // Plik: flow_engine/node_adapters/rag_multihop.rs
 // Opis: Węzły pętli multi-hop RAG (E2.2). Trzy adaptery składające ciało pętli
 //       retrieval-round wykonywanej przez `loop` block:
-//         * `rag_query_seed`  — ustawia payload = bieżące pod-pytanie
+//         * `rag_query_seed`  - ustawia payload = bieżące pod-pytanie
 //           (`meta.rag_current_query`, init = oryginalne pytanie z payloadu),
 //           żeby embeddings/vector szukały po właściwym zapytaniu tego hopu.
-//         * `rag_accumulate`  — akumuluje pasaże zrerankowane W TYM hopie
+//         * `rag_accumulate`  - akumuluje pasaże zrerankowane W TYM hopie
 //           (`meta.rag_citations`) do `meta.rag_accumulated` z DEDUP po
 //           (doc_id, chunk_index) i CAP całkowitej liczby; buduje payload =
 //           kontekst (pytanie + zakumulowane pasaże) dla sędziego LLM.
-//         * `rag_judge`       — parsuje odpowiedź sędziego LLM `{enough,
+//         * `rag_judge`       - parsuje odpowiedź sędziego LLM `{enough,
 //           next_query}` z payloadu i ustawia `meta.harness_done=true` (starczy)
 //           albo `meta.rag_current_query = next_query` (kolejny hop).
 //       Akumulacja w meta PRZETRWA iteracje pętli, bo `loop` block podaje
@@ -39,7 +39,7 @@ const MAX_PASSAGES_LIMIT: usize = 200;
 
 /// Twardy cap długości pod-pytania (`next_query`) zwróconego przez sędziego LLM.
 /// Sędzia czyta payload pochodzący z pasaży, więc prompt-injection mógłby wymusić
-/// gigantyczne pod-pytanie idące dalej do embed/search — przycinamy je char-safe.
+/// gigantyczne pod-pytanie idące dalej do embed/search - przycinamy je char-safe.
 /// Characters of passages one prompt may carry (~11k tokens): the judge and the
 /// answer model each also hold a system prompt, the conversation and the
 /// question inside a 32k window, so an unbounded context would overflow it.
@@ -148,7 +148,7 @@ fn passage_score(passage: &Value) -> f64 {
 
 /// Łączy `existing` (dotychczas zakumulowane) z `incoming` (pasaże tego hopu):
 /// dedup po (doc_id, chunk_index) z zachowaniem WYŻSZEGO score, sort malejąco po
-/// score, cap do `max_passages`. Czysta funkcja — fundament inwariantu, że
+/// score, cap do `max_passages`. Czysta funkcja - fundament inwariantu, że
 /// finalne cytaty = wszystkie zakumulowane pasaże (dedup, top wg score).
 pub fn merge_accumulated(
     existing: &[Value],
@@ -158,7 +158,7 @@ pub fn merge_accumulated(
     use std::collections::HashMap;
 
     // Mapa klucz→pasaż z najlepszym dotąd score (zachowuje kolejność wstawień
-    // przez równoległy wektor kluczy — deterministyczny wynik przy równych score).
+    // przez równoległy wektor kluczy - deterministyczny wynik przy równych score).
     let mut by_key: HashMap<String, Value> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
 
@@ -229,12 +229,12 @@ fn build_context_text(question: &str, accumulated: &[Value], max_context_chars: 
             .unwrap_or(&doc);
         // 1-based and in citation order: the answer cites `[Fn]` and the UI
         // labels each source fragment with the same number. The label is the
-        // only bracketed thing in the header — a model copies what it sees
-        // there — and it carries a letter because a bare number is also what
+        // only bracketed thing in the header - a model copies what it sees
+        // there - and it carries a letter because a bare number is also what
         // a numbered list inside the text looks like: asked for "[n]", a model
         // cited "[6]" for item 6 of a list in a context of five fragments.
         s.push_str(&format!(
-            "=== Fragment [F{}] — plik: {source} ===\n{text}\n\n",
+            "=== Fragment [F{}] - plik: {source} ===\n{text}\n\n",
             i + 1
         ));
     }
@@ -242,7 +242,7 @@ fn build_context_text(question: &str, accumulated: &[Value], max_context_chars: 
 }
 
 // =============================================================================
-// rag_query_seed — ustawia payload = bieżące pod-pytanie tego hopu
+// rag_query_seed - ustawia payload = bieżące pod-pytanie tego hopu
 // =============================================================================
 
 pub struct RagQuerySeedNodeAdapter;
@@ -282,7 +282,7 @@ impl NodeAdapter for RagQuerySeedNodeAdapter {
             .ok_or_else(|| anyhow!("rag_query_seed: brak krawędzi wejściowej"))?;
         let mut out: FlowEnvelope = (*input.envelope).clone();
 
-        // Pierwszy hop: meta nie ma jeszcze rag_current_query — bierzemy
+        // Pierwszy hop: meta nie ma jeszcze rag_current_query - bierzemy
         // oryginalne pytanie z payloadu Text (trigger → ten węzeł). Stash
         // oryginalnego pytania w meta, żeby sędzia/finalna odpowiedź zawsze
         // widziały je, nie bieżące pod-pytanie. Kolejne hopy: rag_current_query
@@ -296,7 +296,7 @@ impl NodeAdapter for RagQuerySeedNodeAdapter {
             .filter(|s| !s.trim().is_empty())
             .ok_or_else(|| {
                 anyhow!(
-                    "rag_query_seed: brak pytania — ani meta.rag_current_query, ani payload Text"
+                    "rag_query_seed: brak pytania - ani meta.rag_current_query, ani payload Text"
                 )
             })?;
 
@@ -313,7 +313,7 @@ impl NodeAdapter for RagQuerySeedNodeAdapter {
 }
 
 // =============================================================================
-// rag_accumulate — dedup + akumulacja pasaży tego hopu, build kontekstu sędziego
+// rag_accumulate - dedup + akumulacja pasaży tego hopu, build kontekstu sędziego
 // =============================================================================
 
 pub struct RagAccumulateNodeAdapter;
@@ -381,7 +381,7 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
 
         // Payload = kontekst (oryginalne pytanie + zakumulowane pasaże) dla
         // sędziego LLM. Sędzia ocenia, czy STARCZA do odpowiedzi na ORYGINALNE
-        // pytanie — dlatego budujemy kontekst wokół niego, nie pod-pytania.
+        // pytanie - dlatego budujemy kontekst wokół niego, nie pod-pytania.
         let question = out
             .meta
             .get(META_ORIGINAL_QUESTION)
@@ -397,7 +397,7 @@ impl NodeAdapter for RagAccumulateNodeAdapter {
 }
 
 // =============================================================================
-// rag_judge — parsuje {enough,next_query} sędziego, ustawia harness_done/next
+// rag_judge - parsuje {enough,next_query} sędziego, ustawia harness_done/next
 // =============================================================================
 
 pub struct RagJudgeNodeAdapter;
@@ -414,7 +414,7 @@ impl Default for RagJudgeNodeAdapter {
     }
 }
 
-/// Wynik parsowania werdyktu sędziego. Czysta struktura — testowana osobno.
+/// Wynik parsowania werdyktu sędziego. Czysta struktura - testowana osobno.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JudgeVerdict {
     pub enough: bool,
@@ -658,7 +658,7 @@ impl NodeAdapter for RagJudgeNodeAdapter {
                 .insert(LOOP_SHOULD_EXIT_META.to_string(), Value::Bool(false));
             }
             // Starczy (albo sędzia nie podał nowego pod-pytania) → zakończ pętlę. Bez
-            // next_query nie ma czego dalej szukać, więc też kończymy — inaczej
+            // next_query nie ma czego dalej szukać, więc też kończymy - inaczej
             // kolejny hop powtórzyłby identyczne zapytanie (jałowy obrót).
             _ => {
                 out.meta
@@ -670,7 +670,7 @@ impl NodeAdapter for RagJudgeNodeAdapter {
 }
 
 // =============================================================================
-// rag_overview — digest of the project's file summaries, on the judge's request
+// rag_overview - digest of the project's file summaries, on the judge's request
 // =============================================================================
 
 pub struct RagOverviewNodeAdapter;
@@ -744,7 +744,7 @@ fn catalog_text(
     gist_chars: usize,
 ) -> String {
     let mut text = format!(
-        "Pliki w projekcie ({} z {total}), kazdy z poczatkiem streszczenia (wpis zakonczony znakiem […] jest SKROCONY):\n",
+        "Pliki w projekcie ({} z {total}), każdy z początkiem streszczenia (wpis zakończony znakiem […] jest SKRÓCONY):\n",
         rows.len()
     );
     for r in rows {
@@ -896,7 +896,7 @@ impl NodeAdapter for RagOverviewNodeAdapter {
         let digest =
             summary::digest_rows(&model, rows, total, &focus, overview_digest_tokens).await?;
         let text = format!(
-            "Zbiorcze podsumowanie projektu na podstawie {used} z {total} streszczen plikow:\n{}",
+            "Zbiorcze podsumowanie projektu na podstawie {used} z {total} streszczeń plików:\n{}",
             digest["digest"].as_str().unwrap_or_default()
         );
 
@@ -912,7 +912,7 @@ impl NodeAdapter for RagOverviewNodeAdapter {
 }
 
 // =============================================================================
-// rag_finalize — po pętli: zbuduj payload-kontekst dla finalnego LLM i przepnij
+// rag_finalize - po pętli: zbuduj payload-kontekst dla finalnego LLM i przepnij
 // zakumulowane pasaże na rag_citations, żeby output je wyemitował
 // =============================================================================
 
@@ -954,7 +954,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         let mut out: FlowEnvelope = (*input.envelope).clone();
         let budget = ContextBudget::from_node(node);
 
-        // Po pętli payload to werdykt sędziego ostatniego hopu — odbudowujemy
+        // Po pętli payload to werdykt sędziego ostatniego hopu - odbudowujemy
         // payload jako kontekst (oryginalne pytanie + WSZYSTKIE zakumulowane
         // pasaże) dla finalnego LLM, który ma na ich podstawie odpowiedzieć.
         // Fragments an agent gathered through its tools arrive as the run's
@@ -976,10 +976,9 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
             .entry(META_ORIGINAL_QUESTION.to_string())
             .or_insert_with(|| Value::String(question.clone()));
         // GraphRAG (E3.2): finalny kontekst FUZUJE pasaże wektorowe z faktami
-        // grafowymi ostatniego hopu (meta.rag_graph_facts), żeby finalny LLM —
-        // tak jak sędzia — widział OBA źródła. Brak faktów → sam kontekst pasaży.
-        let vector_context =
-            build_context_text(&question, &accumulated, budget.max_context_chars);
+        // grafowymi ostatniego hopu (meta.rag_graph_facts), żeby finalny LLM -
+        // tak jak sędzia - widział OBA źródła. Brak faktów → sam kontekst pasaży.
+        let vector_context = build_context_text(&question, &accumulated, budget.max_context_chars);
         let graph_facts = out
             .meta
             .get(META_GRAPH_FACTS)
@@ -997,7 +996,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
         out.payload = FlowValue::Text(context);
 
         // Cytaty finalnej odpowiedzi = WSZYSTKIE zakumulowane pasaże (dedup, top
-        // wg score) — przepinamy je na rag_citations, bo output emituje stamtąd.
+        // wg score) - przepinamy je na rag_citations, bo output emituje stamtąd.
         out.meta
             .insert(META_CITATIONS.to_string(), Value::Array(accumulated));
 
@@ -1023,7 +1022,7 @@ impl NodeAdapter for RagFinalizeNodeAdapter {
 }
 
 // =============================================================================
-// rag_answer_check / rag_answer_verdict — the answer is read once more, against
+// rag_answer_check / rag_answer_verdict - the answer is read once more, against
 // the fragments it cites, before the chat stores it
 // =============================================================================
 
@@ -1116,7 +1115,9 @@ impl NodeAdapter for RagAnswerCheckNodeAdapter {
             let n = fragment.get("n").and_then(|v| v.as_u64()).unwrap_or(0);
             let body = fragment.get("text").and_then(|v| v.as_str()).unwrap_or("");
             let file = fragment.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            text.push_str(&format!("=== Fragment [F{n}] — plik: {file} ===\n{body}\n\n"));
+            text.push_str(&format!(
+                "=== Fragment [F{n}] - plik: {file} ===\n{body}\n\n"
+            ));
         }
         out.payload = FlowValue::Text(text);
         // The verifier reads this one text; the conversation the answer was
@@ -1252,7 +1253,7 @@ impl NodeAdapter for RagAnswerVerdictNodeAdapter {
 }
 
 // =============================================================================
-// rag_plan — what to search for, read from the question before the first search
+// rag_plan - what to search for, read from the question before the first search
 // =============================================================================
 
 const META_PLANNED_QUERIES: &str = "rag_planned_queries";
@@ -1271,7 +1272,7 @@ fn planned_queries(envelope: &FlowEnvelope) -> Vec<String> {
 const QUERY_STEM_CHARS: usize = 5;
 
 /// The words a query searches by: longer than a function word, cut to a stem,
-/// lowercased. Numbers stay whole — "art. 31" and "art. 32" are different.
+/// lowercased. Numbers stay whole - "art. 31" and "art. 32" are different.
 fn query_stems(query: &str) -> std::collections::HashSet<String> {
     query
         .split(|c: char| !c.is_alphanumeric())
@@ -1472,7 +1473,7 @@ mod tests {
             DEFAULT_MAX_PASSAGES,
             "cap całkowitej liczby pasaży"
         );
-        // Top po score — najwyższy chunk_index (= najwyższy score) pierwszy.
+        // Top po score - najwyższy chunk_index (= najwyższy score) pierwszy.
         assert_eq!(
             merged[0]["chunk_index"].as_i64(),
             Some((DEFAULT_MAX_PASSAGES + 10 - 1) as i64)
@@ -1615,7 +1616,7 @@ mod tests {
             .and_then(|v| v.as_array())
             .unwrap();
         assert_eq!(acc2.len(), 2, "akumulacja rośnie między hopami");
-        // Payload to kontekst dla sędziego — zawiera pytanie i oba pasaże.
+        // Payload to kontekst dla sędziego - zawiera pytanie i oba pasaże.
         let ctx_text = out2.payload.as_text().unwrap();
         assert!(ctx_text.contains("Pytanie: Q"));
         assert!(ctx_text.contains("pasaz1") && ctx_text.contains("pasaz2"));
@@ -1689,7 +1690,7 @@ mod tests {
 
     #[tokio::test]
     async fn judge_caps_next_query_length() {
-        // Sędzia (potencjalnie prompt-injected) zwraca olbrzymie pod-pytanie —
+        // Sędzia (potencjalnie prompt-injected) zwraca olbrzymie pod-pytanie -
         // adapter przycina je do DEFAULT_MAX_NEXT_QUERY_CHARS przed zapisem do meta.
         let long = "a".repeat(DEFAULT_MAX_NEXT_QUERY_CHARS + 500);
         let mut env = FlowEnvelope::empty();
@@ -1749,7 +1750,7 @@ mod tests {
                 {"doc_id": "d2", "chunk_index": 1, "text": "p2", "score": 0.5}
             ]),
         );
-        // Payload to werdykt sędziego — finalize go nadpisuje kontekstem.
+        // Payload to werdykt sędziego - finalize go nadpisuje kontekstem.
         env.payload = FlowValue::Text(r#"{"enough": true}"#.into());
         let out = RagFinalizeNodeAdapter::new()
             .execute(&node("rag_finalize"), &[input(env)], &stub_ctx())
@@ -1767,7 +1768,7 @@ mod tests {
         let ctx_text = out.payload.as_text().unwrap();
         assert!(ctx_text.contains("Pytanie: Q"));
         assert!(ctx_text.contains("p1") && ctx_text.contains("p2"));
-        // A caller that chose no terminal shape gets the citation block — a
+        // A caller that chose no terminal shape gets the citation block - a
         // blocking RAG answer stripped of its citations is what the shell
         // exists to prevent.
         assert_eq!(
@@ -1928,7 +1929,7 @@ mod tests {
 
     #[tokio::test]
     async fn judge_ends_loop_when_not_enough_but_no_next_query() {
-        // „not enough" bez next_query nie może pętlić w kółko — kończymy.
+        // „not enough" bez next_query nie może pętlić w kółko - kończymy.
         let mut env = FlowEnvelope::empty();
         env.payload = FlowValue::Text(r#"{"enough": false}"#.into());
         let out = RagJudgeNodeAdapter::new()
@@ -1948,8 +1949,8 @@ mod tests {
             json!({"doc_id": "d2", "chunk_index": 1, "text": "u"}),
         ];
         let text = build_context_text("q", &passages, DEFAULT_MAX_CONTEXT_CHARS);
-        assert!(text.contains("=== Fragment [F1] — plik: opis.docx ===\nt\n"));
-        assert!(text.contains("=== Fragment [F2] — plik: d2 ===\nu\n"));
+        assert!(text.contains("=== Fragment [F1] - plik: opis.docx ===\nt\n"));
+        assert!(text.contains("=== Fragment [F2] - plik: d2 ===\nu\n"));
     }
 
     #[test]
@@ -1998,7 +1999,7 @@ mod tests {
             .unwrap();
         let text = seeded.payload.as_text().unwrap().to_string();
         assert!(text.contains("Pytanie: Jaka stawka?") && text.contains("Stawka wynosi 12% [F2]."));
-        assert!(text.contains("=== Fragment [F2] — plik: b.pdf ===\nPodatek wynosi 12%."));
+        assert!(text.contains("=== Fragment [F2] - plik: b.pdf ===\nPodatek wynosi 12%."));
         assert!(!text.contains("nie na temat"));
 
         let mut replied = seeded;

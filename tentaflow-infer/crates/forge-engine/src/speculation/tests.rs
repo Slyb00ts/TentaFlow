@@ -1,4 +1,4 @@
-// ===== File: speculation/tests.rs — unit + property tests for the speculation framework =====
+// ===== File: speculation/tests.rs - unit + property tests for the speculation framework =====
 
 use super::cascade::{CascadeComposer, DraftSegment};
 use super::ngram::NgramProposer;

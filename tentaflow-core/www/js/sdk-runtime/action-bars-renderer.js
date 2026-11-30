@@ -1,10 +1,10 @@
 // =============================================================================
 // File: sdk-runtime/action-bars-renderer.js
 // Description: Renderers for action bars:
-//   - ActionBar       (0x0408) — leading + trailing Buttons with divider
-//   - SegmentedControl(0x0409) — uses <tf-segmented> + <option> children
-//   - FilterChips     (0x040A) — uses <tf-filter-chips> with .filters property
-//   - WizardFooter    (0x040B) — back/next/cancel/skip + extra (Buttons)
+//   - ActionBar       (0x0408) - leading + trailing Buttons with divider
+//   - SegmentedControl(0x0409) - uses <tf-segmented> + <option> children
+//   - FilterChips     (0x040A) - uses <tf-filter-chips> with .filters property
+//   - WizardFooter    (0x040B) - back/next/cancel/skip + extra (Buttons)
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/actions/bars.rs.
 // =============================================================================
 
@@ -137,7 +137,7 @@ function selectValueEquals(parsed, storeValue) {
 }
 
 // =============================================================================
-// ActionBar (0x0408) — div wrapper, no tf-* equivalent
+// ActionBar (0x0408) - div wrapper, no tf-* equivalent
 // =============================================================================
 
 export const ACTION_BAR_TAG = 0x0408;
@@ -199,7 +199,7 @@ function renderActionBar(component, ctx) {
 }
 
 // =============================================================================
-// SegmentedControl (0x0409) — uses <tf-segmented> with <option> children
+// SegmentedControl (0x0409) - uses <tf-segmented> with <option> children
 // =============================================================================
 
 export const SEGMENTED_CONTROL_TAG = 0x0409;
@@ -329,7 +329,7 @@ function renderSegmentedControl(component, ctx) {
 }
 
 // =============================================================================
-// FilterChips (0x040A) — uses <tf-filter-chips> with .filters property
+// FilterChips (0x040A) - uses <tf-filter-chips> with .filters property
 // =============================================================================
 
 export const FILTER_CHIPS_TAG = 0x040A;
@@ -472,7 +472,7 @@ function renderFilterChips(component, ctx) {
 }
 
 // =============================================================================
-// WizardFooter (0x040B) — div wrapper, no tf-* equivalent
+// WizardFooter (0x040B) - div wrapper, no tf-* equivalent
 // =============================================================================
 
 export const WIZARD_FOOTER_TAG = 0x040B;

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/dashboard/handlers_translate.rs — Binary handler for Translate user
+// File: api/dashboard/handlers_translate.rs - Binary handler for Translate user
 // app. Wraps the LLM chat pipeline with a fixed system prompt and returns a
 // single completion. Policy: UserSession.
 // =============================================================================
@@ -233,7 +233,7 @@ text, with no explanations, quotes, preface or meta-commentary.",
         extra: Default::default(),
     };
 
-    // §2.5 — a dashboard translation is an admin surface call made BY the
+    // §2.5 - a dashboard translation is an admin surface call made BY the
     // session user; `current_user_id` is the same value the audit entry carries,
     // so the run and its audit row name the same actor. An unauthenticated
     // session has none and stays a system call.

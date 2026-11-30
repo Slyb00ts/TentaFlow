@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/apps-home.test.js — Home screen mount while the screen is replaced
+// File: modules/apps-home.test.js - Home screen mount while the screen is replaced
 // =============================================================================
 // The greeting waits for the signed-in user. A language change replaces the
 // screen while that request is out, so the answer finds no heading to fill.

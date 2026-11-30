@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Środowiska (T12)</title>
+<title>TentaFlow - Projekty · Środowiska (T12)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* T12 — drobiazgi ekranowe (reszta z shared / projekty.css) */
+  /* T12 - drobiazgi ekranowe (reszta z shared / projekty.css) */
   .screen-frame { position: relative; }
   @keyframes cardIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
@@ -31,7 +31,7 @@
   .env-name .en-sub { font-size: 10.5px; color: var(--text-3); margin-top: 2px; }
   .base-url { font-family: ui-monospace, 'JetBrains Mono', monospace; font-size: 11.5px; color: var(--text-2); }
 
-  /* status zatwierdzenia — „oczekuje" (pulsujący) */
+  /* status zatwierdzenia - „oczekuje" (pulsujący) */
   .status-pill.pending { color: var(--warning); background: rgba(245,158,11,0.12); cursor: help; }
   .status-pill.pending::before { animation: pulseDot 1.2s infinite; }
   .status-pill.err { cursor: help; }
@@ -157,7 +157,7 @@
 
 
 <!-- =========================================================================
-     T12a — Środowiska: lista (ekran bazowy pełnostronicowy)
+     T12a - Środowiska: lista (ekran bazowy pełnostronicowy)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -288,7 +288,7 @@
             </thead>
             <tbody>
 
-              <!-- Staging (web) — zatwierdzone -->
+              <!-- Staging (web) - zatwierdzone -->
               <tr>
                 <td><div class="env-name"><div class="en-t">Staging</div><div class="en-sub">staging aplikacji web</div></div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-globe"/></svg>web</span></td>
@@ -303,7 +303,7 @@
                 </td>
               </tr>
 
-              <!-- Staging API (api) — zatwierdzone -->
+              <!-- Staging API (api) - zatwierdzone -->
               <tr>
                 <td><div class="env-name"><div class="en-t">Staging API</div><div class="en-sub">staging API v2</div></div></td>
                 <td><span class="chip info"><svg class="icon"><use href="#i-code"/></svg>api</span></td>
@@ -318,7 +318,7 @@
                 </td>
               </tr>
 
-              <!-- Prod-like (web) — zatwierdzone + otwarte menu ⋯ (Edytuj / Duplikuj / Usuń) -->
+              <!-- Prod-like (web) - zatwierdzone + otwarte menu ⋯ (Edytuj / Duplikuj / Usuń) -->
               <tr>
                 <td><div class="env-name"><div class="en-t">Prod-like</div><div class="en-sub">środowisko przedprodukcyjne</div></div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-globe"/></svg>web</span></td>
@@ -340,13 +340,13 @@
                 </td>
               </tr>
 
-              <!-- Lokalne QA (web, LAN) — oczekuje -->
+              <!-- Lokalne QA (web, LAN) - oczekuje -->
               <tr>
                 <td><div class="env-name"><div class="en-t">Środowisko lokalne QA</div><div class="en-sub">zgłosił: Marek Nowak · 23.07</div></div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-globe"/></svg>web</span></td>
                 <td class="base-url">http://192.168.10.24:8080</td>
                 <td><span class="chip">bez auth</span></td>
-                <td><span class="status-pill pending" title="Adres prywatny (LAN) — czeka na zatwierdzenie administratora">oczekuje</span></td>
+                <td><span class="status-pill pending" title="Adres prywatny (LAN) - czeka na zatwierdzenie administratora">oczekuje</span></td>
                 <td>
                   <div class="row-actions">
                     <button class="btn btn-sm btn-ghost" title="Edytuj"><svg class="icon"><use href="#i-edit"/></svg></button>
@@ -355,13 +355,13 @@
                 </td>
               </tr>
 
-              <!-- Dev lokalny (web, dev.local) — odrzucone -->
+              <!-- Dev lokalny (web, dev.local) - odrzucone -->
               <tr>
                 <td><div class="env-name"><div class="en-t">Serwer deweloperski</div><div class="en-sub">zgłosił: Anna Kowalska · 22.07</div></div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-globe"/></svg>web</span></td>
                 <td class="base-url">http://dev.local:3000</td>
                 <td><span class="chip">bez auth</span></td>
-                <td><span class="status-pill err" title="Odrzucone przez administratora: adres nierozwiązywalny publicznie (dev.local) — użyj adresu IP w sieci firmowej">odrzucone</span></td>
+                <td><span class="status-pill err" title="Odrzucone przez administratora: adres nierozwiązywalny publicznie (dev.local) - użyj adresu IP w sieci firmowej">odrzucone</span></td>
                 <td>
                   <div class="row-actions">
                     <button class="btn btn-sm btn-ghost" title="Edytuj i zgłoś ponownie"><svg class="icon"><use href="#i-edit"/></svg></button>
@@ -381,12 +381,12 @@
 
 
 <!-- =========================================================================
-     T12b — OKNO „Nowe środowisko" nad przyciemnioną listą (T12a)
+     T12b - OKNO „Nowe środowisko" nad przyciemnioną listą (T12a)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T12b</span>
-    <h2>Nowe środowisko — okno</h2>
+    <h2>Nowe środowisko - okno</h2>
     <div class="desc">Okno dodania środowiska nad listą. Podajesz nazwę, typ, adres bazowy i sposób uwierzytelniania (sekret szyfrowany). Po zapisaniu środowisko trafia do kolejki zatwierdzeń administratora.</div>
   </div>
   <div class="screen-frame">
@@ -559,7 +559,7 @@
           <div class="field">
             <label>Nazwa</label>
             <input class="input" placeholder="np. Środowisko lokalne QA" value="Środowisko lokalne QA">
-            <div class="hint">Krótka, rozpoznawalna nazwa — pojawi się przy wyborze środowiska w przebiegach i raportach.</div>
+            <div class="hint">Krótka, rozpoznawalna nazwa - pojawi się przy wyborze środowiska w przebiegach i raportach.</div>
           </div>
 
           <div class="field">
@@ -568,7 +568,7 @@
               <button class="active"><svg class="icon"><use href="#i-globe"/></svg>Web (UI)</button>
               <button><svg class="icon"><use href="#i-code"/></svg>API</button>
             </div>
-            <div class="hint">Web — testy interfejsu (Playwright). API — testy endpointów (pytest/HTTP).</div>
+            <div class="hint">Web - testy interfejsu (Playwright). API - testy endpointów (pytest/HTTP).</div>
           </div>
 
           <div class="field">
@@ -579,7 +579,7 @@
 
           <div class="banner info" style="margin-bottom:16px;">
             <svg class="icon"><use href="#i-shield"/></svg>
-            <div class="b-text">Każde nowe środowisko wymaga zatwierdzenia przez administratora — po zapisaniu trafi do <b>kolejki zatwierdzeń</b>.</div>
+            <div class="b-text">Każde nowe środowisko wymaga zatwierdzenia przez administratora - po zapisaniu trafi do <b>kolejki zatwierdzeń</b>.</div>
           </div>
 
           <div class="grid-2" style="margin-bottom:16px;">
@@ -606,7 +606,7 @@
               <label>Nagłówki dodatkowe <span class="text-3" style="font-weight:400;font-size:11px;">· opcjonalne</span></label>
               <textarea class="textarea mono" style="min-height:76px;">X-Tenant: portal-b2b
 Accept-Language: pl-PL</textarea>
-              <div class="hint">Nagłówki HTTP wysyłane przy każdym żądaniu — po jednym na linię w formacie <span class="kv-note">Nagłówek: wartość</span>.</div>
+              <div class="hint">Nagłówki HTTP wysyłane przy każdym żądaniu - po jednym na linię w formacie <span class="kv-note">Nagłówek: wartość</span>.</div>
             </div>
           </details>
 
@@ -624,7 +624,7 @@ Accept-Language: pl-PL</textarea>
 
 
 <!-- =========================================================================
-     T12c — Widok admina: Kolejka środowisk do zatwierdzenia
+     T12c - Widok admina: Kolejka środowisk do zatwierdzenia
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -677,7 +677,7 @@ Accept-Language: pl-PL</textarea>
           <div class="big-ico"><svg><use href="#i-folder"/></svg></div>
           <div class="d-meta">
             <div class="d-name">Portal Klienta B2B <span class="status-pill ok">aktywny</span></div>
-            <div class="d-sub">Zatwierdzanie adresów docelowych — decyzja administratora wymagana dla adresów prywatnych/LAN</div>
+            <div class="d-sub">Zatwierdzanie adresów docelowych - decyzja administratora wymagana dla adresów prywatnych/LAN</div>
             <div class="d-badges">
               <span class="chip accent"><svg class="icon"><use href="#i-users"/></svg>6 członków</span>
               <span class="chip"><svg class="icon"><use href="#i-shield"/></svg>Twoja rola: <b style="margin-left:4px">Administrator</b></span>
@@ -725,7 +725,7 @@ Accept-Language: pl-PL</textarea>
 
         <div class="banner info">
           <svg class="icon"><use href="#i-shield"/></svg>
-          <div class="b-text">Każde nowe środowisko wymaga zatwierdzenia przez administratora — po zapisaniu trafia do kolejki zatwierdzeń, a każda decyzja jest zapisywana w dzienniku audytu.</div>
+          <div class="b-text">Każde nowe środowisko wymaga zatwierdzenia przez administratora - po zapisaniu trafia do kolejki zatwierdzeń, a każda decyzja jest zapisywana w dzienniku audytu.</div>
         </div>
 
         <!-- Karta zgłoszenia 1 -->
@@ -751,7 +751,7 @@ Accept-Language: pl-PL</textarea>
             </div>
           </div>
           <div class="ea-reason">
-            <b>Uzasadnienie zgłaszającego:</b> Lokalny serwer QA w sieci biurowej — potrzebny do manualnej regresji checkout w sprincie 24, zanim wejdzie na staging.
+            <b>Uzasadnienie zgłaszającego:</b> Lokalny serwer QA w sieci biurowej - potrzebny do manualnej regresji checkout w sprincie 24, zanim wejdzie na staging.
           </div>
           <div class="ea-foot">
             <div class="reject-field">
@@ -789,7 +789,7 @@ Accept-Language: pl-PL</textarea>
           <div class="ea-foot">
             <div class="reject-field">
               <label>Powód odrzucenia (wymagany przy odrzuceniu)</label>
-              <input class="input" value="Adres dev.local nierozwiązywalny publicznie — podaj adres IP w sieci firmowej." >
+              <input class="input" value="Adres dev.local nierozwiązywalny publicznie - podaj adres IP w sieci firmowej." >
             </div>
             <div class="btns">
               <button class="btn btn-danger"><svg class="icon"><use href="#i-x-circle"/></svg>Odrzuć</button>

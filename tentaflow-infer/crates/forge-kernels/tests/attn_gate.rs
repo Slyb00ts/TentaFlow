@@ -1,4 +1,4 @@
-// ===== File: attn_gate.rs — the two operations Qwen3.6 attention adds =====
+// ===== File: attn_gate.rs - the two operations Qwen3.6 attention adds =====
 //
 // A partial rotary and an output gate. Neither fails loudly: a rotary that
 // turns the wrong dimensions at plausible angles answers about another
@@ -7,7 +7,7 @@
 //
 // The trick that makes this hermetic is that neither test builds a reference
 // input. Each reads the slot the executor itself filled, applies the formula to
-// THAT, and compares against what the operation left behind — so the two
+// THAT, and compares against what the operation left behind - so the two
 // executors are held to one written-out definition without either of them
 // having to agree with the other about how a matrix multiplies.
 
@@ -301,7 +301,7 @@ fn the_output_gate_scales_the_answer_by_its_sigmoid() {
         assert!(hi - lo > 0.3, "{who}: bramka nie zmienia się przez wiersz");
         assert!(
             lo > 0.02 && hi < 0.98,
-            "{who}: bramka nasyca się w {lo:.3}..{hi:.3} — funkcja schodkowa \
+            "{who}: bramka nasyca się w {lo:.3}..{hi:.3} - funkcja schodkowa \
              przeszłaby ten test"
         );
         assert!(

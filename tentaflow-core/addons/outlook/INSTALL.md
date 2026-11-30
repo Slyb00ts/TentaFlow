@@ -13,12 +13,12 @@ Addon Outlook moze korzystac z **tej samej App Registration** co addon Teams
 (ten sam client_id i client_secret). Oba addony uzywaja Delegated permissions
 i osobnych tokenow OAuth per uzytkownik.
 
-**Opcja A — ta sama App Registration** (zalecane)
+**Opcja A - ta sama App Registration** (zalecane)
 - Nie trzeba tworzyc nowej rejestracji
 - Wystarczy dodac uprawnienia Mail.* do istniejacych
 - Dodac nowy Redirect URI dla Outlooka
 
-**Opcja B — osobna App Registration**
+**Opcja B - osobna App Registration**
 - Wieksza izolacja uprawnien
 - Niezalezne zarzadzanie sekretami
 - Osobna zgoda administratora
@@ -43,7 +43,7 @@ Przejdz do **API permissions** → **Add a permission** → **Microsoft Graph** 
 
 | Uprawnienie | Opis | Wymagane do |
 |-------------|------|-------------|
-| `User.Read` | Odczyt profilu zalogowanego uzytkownika | Podstawowe — zawsze wymagane |
+| `User.Read` | Odczyt profilu zalogowanego uzytkownika | Podstawowe - zawsze wymagane |
 | `Mail.Read` | Odczyt wiadomosci email | Przegladanie i wyszukiwanie maili |
 | `Mail.ReadWrite` | Odczyt i modyfikacja wiadomosci email | Oznaczanie jako przeczytane, przenoszenie |
 | `Mail.Send` | Wysylanie wiadomosci email | Wysylanie i odpowiadanie na maile |
@@ -51,7 +51,7 @@ Przejdz do **API permissions** → **Add a permission** → **Microsoft Graph** 
 
 ### 1.4 Grant Admin Consent
 
-Kliknij **Grant admin consent for [Twoja organizacja]** — wymaga uprawnien Global Admin.
+Kliknij **Grant admin consent for [Twoja organizacja]** - wymaga uprawnien Global Admin.
 
 > **Uwaga**: Jesli nie masz uprawnien Global Admin, popros administratora organizacji
 > o wyrazenie zgody (Admin Consent). Bez tego uzytkownicy nie beda mogli sie autoryzowac.
@@ -60,9 +60,9 @@ Kliknij **Grant admin consent for [Twoja organizacja]** — wymaga uprawnien Glo
 
 Jesli uzytkownik jest juz zalogowany przez addon Teams (ta sama App Registration),
 Outlook poprosi go o **dodatkowe uprawnienia** (Mail.Read, Mail.ReadWrite, Mail.Send)
-przy pierwszym logowaniu. To normalne zachowanie — Azure AD obsluguje incremental consent.
+przy pierwszym logowaniu. To normalne zachowanie - Azure AD obsluguje incremental consent.
 
-Kazdy addon ma **osobny token OAuth** — logowanie w Teams nie daje dostepu do Outlooka
+Kazdy addon ma **osobny token OAuth** - logowanie w Teams nie daje dostepu do Outlooka
 i odwrotnie. Uzytkownik musi zalogowac sie osobno w kazdym addonie.
 
 ---
@@ -131,7 +131,7 @@ Domyslnie uzywany jest `https://localhost:8090`.
 Kazdy uzytkownik TentaFlow musi jednorazowo autoryzowac swoje konto Microsoft:
 
 1. W zakladce **Ustawienia** addonu Outlook kliknij przycisk **Zaloguj do Microsoft**
-2. Otworzy sie okno logowania Microsoft — zaloguj sie kontem organizacyjnym
+2. Otworzy sie okno logowania Microsoft - zaloguj sie kontem organizacyjnym
 3. Zaakceptuj wymagane uprawnienia (Mail.Read, Mail.ReadWrite, Mail.Send)
 4. Po powrocie na strone TentaFlow, tokeny zostana zapisane automatycznie
 
@@ -140,7 +140,7 @@ uzytkownik zostanie poproszony o ponowna autoryzacje.
 
 > **Uwaga**: Jesli uzytkownik jest juz zalogowany w addonie Teams z ta sama
 > App Registration, Outlook poprosi jedynie o dodatkowe uprawnienia pocztowe
-> (incremental consent). To osobne logowanie — osobny token.
+> (incremental consent). To osobne logowanie - osobny token.
 
 ### 2.5 Uprawnienia w TentaFlow
 
@@ -159,10 +159,10 @@ i grup w zakladce **Uprawnienia**:
 | `llm_access` | Korzystanie z modeli AI | RW (odczyt/zapis) |
 
 Uprawnienia ustawia sie per uzytkownik lub per grupa. Poziomy dostepu:
-- **Brak** — funkcja calkowicie wylaczona
-- **RO** — tylko odczyt
-- **RW** — odczyt i zapis
-- **RWD** — pelny dostep (odczyt, zapis, usuwanie)
+- **Brak** - funkcja calkowicie wylaczona
+- **RO** - tylko odczyt
+- **RW** - odczyt i zapis
+- **RWD** - pelny dostep (odczyt, zapis, usuwanie)
 
 ### 2.6 Limity zasobow (opcjonalnie)
 
@@ -274,10 +274,10 @@ Uzytkownik → TentaFlow Chat → LLM (tool calling) → Addon Outlook (WASM)
 ```
 
 Addon dziala jako modul WASM w sandboxie TentaFlow:
-- **Izolacja** — addon nie ma dostepu do systemu plikow ani sieci poza dozwolonymi domenami
+- **Izolacja** - addon nie ma dostepu do systemu plikow ani sieci poza dozwolonymi domenami
   (`graph.microsoft.com`, `login.microsoftonline.com`)
-- **Sekrety** — tokeny OAuth sa szyfrowane AES-256-GCM, przechowywane per uzytkownik
-- **Audyt** — wszystkie operacje sa logowane w dzienniku audytu
-- **Limity** — administrator moze ograniczyc zuzycie zasobow (CPU, RAM, HTTP, tokeny LLM)
-- **Osobne tokeny** — kazdy addon (Teams, Outlook) ma wlasny token OAuth per uzytkownik,
+- **Sekrety** - tokeny OAuth sa szyfrowane AES-256-GCM, przechowywane per uzytkownik
+- **Audyt** - wszystkie operacje sa logowane w dzienniku audytu
+- **Limity** - administrator moze ograniczyc zuzycie zasobow (CPU, RAM, HTTP, tokeny LLM)
+- **Osobne tokeny** - kazdy addon (Teams, Outlook) ma wlasny token OAuth per uzytkownik,
   nawet jesli uzywa tej samej App Registration

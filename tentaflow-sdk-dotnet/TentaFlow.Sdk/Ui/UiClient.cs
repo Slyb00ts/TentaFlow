@@ -1,4 +1,4 @@
-// ===== File: Ui/UiClient.cs — ui_render_cbor / ui_notify wrappers =====
+// ===== File: Ui/UiClient.cs - ui_render_cbor / ui_notify wrappers =====
 // Sends canonical-CBOR UI payloads (PanelShell, SlotContent, StatePatch, ...)
 // to the host, which validates and forwards them to connected sessions.
 

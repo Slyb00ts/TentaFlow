@@ -2,13 +2,13 @@
 <!-- =============================================================================
      Plik: 05-podmiot-uprawnienia.html
      Opis: Zakładka "Uprawnienia" w detalu użytkownika (05a) i grupy (05b). Widok
-           "co ten podmiot może" — sekcje Modele / Flow / Aliasy z macierzą tri-state.
+           "co ten podmiot może" - sekcje Modele / Flow / Aliasy z macierzą tri-state.
            Te uprawnienia dziedziczy 1:1 każdy klucz API typu user/grupa podmiotu.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Dostęp i klucze API — Uprawnienia podmiotu</title>
+<title>Dostęp i klucze API - Uprawnienia podmiotu</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -38,12 +38,12 @@
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
 </defs></svg>
 
-<!-- ===== 05a — USER ===== -->
+<!-- ===== 05a - USER ===== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">05a</span>
     <h2>Uprawnienia użytkownika (zakładka Uprawnienia)</h2>
-    <div class="desc">Uzupełnia obecny placeholder usera. Widok „co ten podmiot może” — bez wiersza Domyślne (to per-podmiot). <strong>—</strong> = dziedziczy z grupy.</div>
+    <div class="desc">Uzupełnia obecny placeholder usera. Widok „co ten podmiot może” - bez wiersza Domyślne (to per-podmiot). <strong>-</strong> = dziedziczy z grupy.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -86,7 +86,7 @@
 
         <div class="alert info">
           <svg class="icon"><use href="#i-info"/></svg>
-          <div>Efektywne uprawnienia = <strong>override usera</strong> na uprawnieniach jego grup. <strong>—</strong> = dziedziczy z grupy. Na /v1 brak reguły wszędzie = DENY.</div>
+          <div>Efektywne uprawnienia = <strong>override usera</strong> na uprawnieniach jego grup. <strong>-</strong> = dziedziczy z grupy. Na /v1 brak reguły wszędzie = DENY.</div>
         </div>
 
         <div class="section-card">
@@ -96,7 +96,7 @@
             <tbody>
               <tr><td><div class="group-name">guard-pl</div><div class="group-meta">LLM · lokalny + B</div></td><td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td></tr>
               <tr><td><div class="group-name">embeddings-gemma</div><div class="group-meta">embeddingi</div></td><td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td></tr>
-              <tr><td><div class="group-name">whisper-base</div><div class="group-meta">STT</div></td><td class="func"><button class="perm-btn inherit">—</button></td></tr>
+              <tr><td><div class="group-name">whisper-base</div><div class="group-meta">STT</div></td><td class="func"><button class="perm-btn inherit">-</button></td></tr>
             </tbody>
           </table>
         </div>
@@ -106,7 +106,7 @@
           <table class="perm-matrix">
             <thead><tr><th style="min-width:280px">Zasób</th><th class="func" style="min-width:140px">Dostęp</th></tr></thead>
             <tbody>
-              <tr><td><div class="group-name">chat-demo</div><div class="group-meta">flow opublikowany</div></td><td class="func"><button class="perm-btn inherit">—</button></td></tr>
+              <tr><td><div class="group-name">chat-demo</div><div class="group-meta">flow opublikowany</div></td><td class="func"><button class="perm-btn inherit">-</button></td></tr>
               <tr><td><div class="group-name">rag-korpus</div><div class="group-meta">RAG nad korpusem</div></td><td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td></tr>
             </tbody>
           </table>
@@ -132,12 +132,12 @@
   </div>
 </section>
 
-<!-- ===== 05b — GRUPA ===== -->
+<!-- ===== 05b - GRUPA ===== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">05b</span>
     <h2>Uprawnienia grupy (zakładka Uprawnienia)</h2>
-    <div class="desc">Rozszerza grupę o <strong>aliasy</strong>. Widok „co ta grupa może” — bazowy poziom dziedziczony przez członków i przez klucz grupy.</div>
+    <div class="desc">Rozszerza grupę o <strong>aliasy</strong>. Widok „co ta grupa może” - bazowy poziom dziedziczony przez członków i przez klucz grupy.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -200,7 +200,7 @@
           <table class="perm-matrix">
             <thead><tr><th style="min-width:280px">Zasób</th><th class="func" style="min-width:140px">Dostęp</th></tr></thead>
             <tbody>
-              <tr><td><div class="group-name">chat-demo</div><div class="group-meta">flow opublikowany</div></td><td class="func"><button class="perm-btn inherit">—</button></td></tr>
+              <tr><td><div class="group-name">chat-demo</div><div class="group-meta">flow opublikowany</div></td><td class="func"><button class="perm-btn inherit">-</button></td></tr>
               <tr><td><div class="group-name">rag-korpus</div><div class="group-meta">RAG nad korpusem</div></td><td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td></tr>
             </tbody>
           </table>
@@ -211,7 +211,7 @@
           <table class="perm-matrix">
             <thead><tr><th style="min-width:280px">Zasób</th><th class="func" style="min-width:140px">Dostęp</th></tr></thead>
             <tbody>
-              <tr><td><div class="group-name">chat-prod</div><div class="group-meta">→ guard-pl + fallback emb-prod</div></td><td class="func"><button class="perm-btn inherit">—</button></td></tr>
+              <tr><td><div class="group-name">chat-prod</div><div class="group-meta">→ guard-pl + fallback emb-prod</div></td><td class="func"><button class="perm-btn inherit">-</button></td></tr>
               <tr><td><div class="group-name">emb-prod</div><div class="group-meta">→ embeddings-gemma</div></td><td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td></tr>
             </tbody>
           </table>

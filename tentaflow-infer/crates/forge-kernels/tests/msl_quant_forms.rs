@@ -1,8 +1,8 @@
-// ===== File: msl_quant_forms.rs — every (width, group) through EVERY form =====
+// ===== File: msl_quant_forms.rs - every (width, group) through EVERY form =====
 //
 // The six-bit width had one gate: the vector form. That is the form a decode
 // step takes, so a checkpoint carrying Q6_K weights decoded correctly and read
-// as working — and a prompt long enough to reach the batched forms had nothing
+// as working - and a prompt long enough to reach the batched forms had nothing
 // checking it at all.
 //
 // The group is the same kind of hole. MLX exports 4 bits over groups of 64,
@@ -11,7 +11,7 @@
 // kernel tested on one pair says nothing about the others.
 //
 // So: every pair a real checkpoint produces, through every form that can serve
-// it, against one CPU reference computed in f64 from the definition — not from
+// it, against one CPU reference computed in f64 from the definition - not from
 // another kernel.
 
 #![cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
@@ -185,7 +185,7 @@ fn run(gpu: &Gpu, w: &Weight, form: Form) -> Vec<f32> {
         .unwrap();
 
     // Kolejność jak w `weight_args`: packed, scales, biases, x, a bufor
-    // starszych bitów TYLKO przy sześciu — przy czterech kernel go nie
+    // starszych bitów TYLKO przy sześciu - przy czterech kernel go nie
     // deklaruje, więc związanie go przesunęłoby wszystkie skalary o jeden.
     let mut args = LaunchArgs::new()
         .buf(&out)

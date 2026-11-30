@@ -3,7 +3,7 @@
 # Description: Checks the installer on every change to it, rather than only on a
 #              tag. install.sh is 600 lines of POSIX sh that runs as root on
 #              other people's machines and is otherwise exercised only by the
-#              release workflow — far too late to learn about a typo.
+#              release workflow - far too late to learn about a typo.
 #
 #              The end-to-end install test lives in release.yml (`verify`),
 #              because it needs a built archive; this is the cheap half.

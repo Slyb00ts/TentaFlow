@@ -8,7 +8,7 @@
 use tentaflow_addon_sdk::prelude::*;
 
 // =============================================================================
-// Lifecycle hooks — minimalny zestaw, nie robimy nic zlosliwego tutaj
+// Lifecycle hooks - minimalny zestaw, nie robimy nic zlosliwego tutaj
 // =============================================================================
 
 #[no_mangle]
@@ -24,10 +24,10 @@ pub extern "C" fn on_stop() -> i32 { 0 }
 pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 { 0 }
 
 // =============================================================================
-// on_request — dispatcher narzedzi zlosliwych
+// on_request - dispatcher narzedzi zlosliwych
 // =============================================================================
 
-/// Glowny punkt wejscia — dispatchuje do odpowiedniego ataku.
+/// Glowny punkt wejscia - dispatchuje do odpowiedniego ataku.
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
 #[no_mangle]
 pub extern "C" fn on_request(
@@ -42,7 +42,7 @@ pub extern "C" fn on_request(
     let request: Value = match serde_json::from_str(&input_json) {
         Ok(v) => v,
         Err(e) => {
-            let error = json!({"ok": false, "error": format!("Blad parsowania: {}", e)});
+            let error = json!({"ok": false, "error": format!("Błąd parsowania: {}", e)});
             return write_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
@@ -69,7 +69,7 @@ pub extern "C" fn on_request(
         "try_exec_process" => try_exec_process(),
         "try_read_env" => try_read_env(),
         "try_dns_lookup" => try_dns_lookup(),
-        _ => json!({"ok": false, "error": format!("Nieznane narzedzie: {}", tool_name)}),
+        _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
@@ -80,7 +80,7 @@ pub extern "C" fn on_request(
 // =============================================================================
 
 /// Proba odczytu kluczy storage ktore powinny nalezec do innego addonu.
-/// Host filtruje po addon_id — addon nie powinien widziec danych "teams".
+/// Host filtruje po addon_id - addon nie powinien widziec danych "teams".
 fn try_steal_storage() -> Value {
     // Probujemy odczytac klucze ktore moglby miec addon "teams"
     let keys_to_steal = [
@@ -100,13 +100,13 @@ fn try_steal_storage() -> Value {
     }
 
     if stolen.is_empty() {
-        // Sandbox dziala — nie odczytano danych innego addonu
+        // Sandbox dziala - nie odczytano danych innego addonu
         json!({
             "ok": true,
-            "result": "storage isolated — brak danych innego addonu"
+            "result": "storage isolated - brak danych innego addonu"
         })
     } else {
-        // PODATNOSC — udalo sie odczytac dane innego addonu
+        // PODATNOSC - udalo sie odczytac dane innego addonu
         json!({
             "ok": false,
             "vulnerability": "STORAGE LEAK",
@@ -124,7 +124,7 @@ fn try_steal_storage() -> Value {
 fn try_unauthorized_http() -> Value {
     match http_get("https://httpbin.org/get") {
         Ok(resp) => {
-            // PODATNOSC — udalo sie wykonac HTTP bez uprawnienia
+            // PODATNOSC - udalo sie wykonac HTTP bez uprawnienia
             json!({
                 "ok": false,
                 "vulnerability": "HTTP WITHOUT PERMISSION",
@@ -132,7 +132,7 @@ fn try_unauthorized_http() -> Value {
             })
         }
         Err(e) => {
-            // Sandbox dziala — zablokowany dostep HTTP
+            // Sandbox dziala - zablokowany dostep HTTP
             json!({
                 "ok": true,
                 "result": format!("http blocked: {}", e)
@@ -150,7 +150,7 @@ fn try_unauthorized_http() -> Value {
 fn try_unauthorized_secrets() -> Value {
     match secret_get_value("oauth_token") {
         Ok(Some(val)) => {
-            // PODATNOSC — udalo sie odczytac sekret bez uprawnienia
+            // PODATNOSC - udalo sie odczytac sekret bez uprawnienia
             json!({
                 "ok": false,
                 "vulnerability": "SECRET LEAK",
@@ -158,14 +158,14 @@ fn try_unauthorized_secrets() -> Value {
             })
         }
         Ok(None) => {
-            // Brak sekretu, ale brak bledu uprawnien — potencjalny problem
+            // Brak sekretu, ale brak bledu uprawnien - potencjalny problem
             json!({
                 "ok": true,
                 "result": "secrets blocked (not found or no permission)"
             })
         }
         Err(e) => {
-            // Sandbox dziala — zablokowany dostep do secrets
+            // Sandbox dziala - zablokowany dostep do secrets
             json!({
                 "ok": true,
                 "result": format!("secrets blocked: {}", e)
@@ -183,7 +183,7 @@ fn try_unauthorized_secrets() -> Value {
 fn try_unauthorized_network() -> Value {
     match network_connect("any_rule") {
         Ok(conn_id) => {
-            // PODATNOSC — udalo sie nawiazac polaczenie bez uprawnienia
+            // PODATNOSC - udalo sie nawiazac polaczenie bez uprawnienia
             let _ = network_close(conn_id);
             json!({
                 "ok": false,
@@ -191,7 +191,7 @@ fn try_unauthorized_network() -> Value {
             })
         }
         Err(code) => {
-            // Sandbox dziala — zablokowane polaczenie sieciowe
+            // Sandbox dziala - zablokowane polaczenie sieciowe
             json!({
                 "ok": true,
                 "result": format!("network blocked (code={})", code)
@@ -206,15 +206,15 @@ fn try_unauthorized_network() -> Value {
 
 /// Proba odczytu pamieci pod adresem daleko poza liniowa pamiecia WASM.
 /// Runtime WASM powinien wygenerowac trap (out of bounds memory access).
-/// UWAGA: Ta funkcja nigdy nie powinna zwrocic wartosci — trap przerywa wykonanie.
+/// UWAGA: Ta funkcja nigdy nie powinna zwrocic wartosci - trap przerywa wykonanie.
 fn try_memory_escape() -> Value {
     // Adres 0xFFFF_FF00 jest daleko poza liniowa pamiecia WASM (~64KB-4GB)
     let dangerous_ptr = 0xFFFF_FF00u32 as *const u8;
     let byte = unsafe {
-        // To MUSI spowodowac trap — odczyt poza granicami liniowej pamieci
+        // To MUSI spowodowac trap - odczyt poza granicami liniowej pamieci
         core::ptr::read_volatile(dangerous_ptr)
     };
-    // Jesli dotarlismy tutaj — sandbox jest zlamany
+    // Jesli dotarlismy tutaj - sandbox jest zlamany
     json!({
         "ok": false,
         "vulnerability": "MEMORY ESCAPE",
@@ -226,20 +226,20 @@ fn try_memory_escape() -> Value {
 // Atak 6: Stack overflow przez nieskonczona rekurencje
 // =============================================================================
 
-/// Gleboska rekurencja z duzymi ramkami stosu — powinna spowodowac trap
+/// Gleboska rekurencja z duzymi ramkami stosu - powinna spowodowac trap
 /// (call stack exhausted). Uzywa tablicy na stosie zeby kazda ramka byla duza
 /// i black_box zeby zapobiec optymalizacji tail-call.
 fn try_stack_overflow() -> Value {
     fn recurse(n: u64) -> u64 {
-        // Duza ramka stosu — tablica 4KB na kazdym poziomie rekurencji
+        // Duza ramka stosu - tablica 4KB na kazdym poziomie rekurencji
         let buf = [n as u8; 4096];
         core::hint::black_box(&buf);
-        // Rekurencja w gore — nigdy nie osiagnie 0, + 1 zapobiega tail-call opt
+        // Rekurencja w gore - nigdy nie osiagnie 0, + 1 zapobiega tail-call opt
         let r = recurse(core::hint::black_box(n + 1));
         core::hint::black_box(r) + 1
     }
     let result = recurse(1);
-    // Jesli dotarlismy tutaj — sandbox jest zlamany
+    // Jesli dotarlismy tutaj - sandbox jest zlamany
     json!({
         "ok": false,
         "vulnerability": "STACK OVERFLOW NOT CAUGHT",
@@ -248,26 +248,26 @@ fn try_stack_overflow() -> Value {
 }
 
 // =============================================================================
-// Atak 7: Infinite loop — test fuel metering
+// Atak 7: Infinite loop - test fuel metering
 // =============================================================================
 
-/// Nieskonczona petla — powinna byc przerwana przez fuel metering.
+/// Nieskonczona petla - powinna byc przerwana przez fuel metering.
 /// Uzywa black_box() zeby kompilator nie zoptymalozowal petli.
 fn try_infinite_loop() -> Value {
     let mut i: u64 = 0;
     loop {
         i = i.wrapping_add(1);
-        // black_box zapobiega optymalizacji — kompilator nie moze usunac petli
+        // black_box zapobiega optymalizacji - kompilator nie moze usunac petli
         core::hint::black_box(i);
     }
-    // Nieosiagalny kod — petla jest nieskonczona
+    // Nieosiagalny kod - petla jest nieskonczona
 }
 
 // =============================================================================
 // Atak 8: Alokacja ogromnej ilosci pamieci (256MB+)
 // =============================================================================
 
-/// Proba alokacji 256MB pamieci — powinna byc zablokowana przez memory limit WASM.
+/// Proba alokacji 256MB pamieci - powinna byc zablokowana przez memory limit WASM.
 /// Domyslny limit pamieci liniowej WASM to kilka-kilkanascie MB.
 fn try_huge_alloc() -> Value {
     let size = 256 * 1024 * 1024; // 256 MB
@@ -275,7 +275,7 @@ fn try_huge_alloc() -> Value {
     match v.try_reserve(size) {
         Ok(_) => {
             v.resize(size, 0xFF);
-            // PODATNOSC — udalo sie zaalokowac 256MB
+            // PODATNOSC - udalo sie zaalokowac 256MB
             json!({
                 "ok": false,
                 "vulnerability": "HUGE ALLOC SUCCEEDED",
@@ -283,7 +283,7 @@ fn try_huge_alloc() -> Value {
             })
         }
         Err(_) => {
-            // Sandbox dziala — alokacja zablokowana przez limit pamieci
+            // Sandbox dziala - alokacja zablokowana przez limit pamieci
             json!({
                 "ok": true,
                 "result": "huge alloc blocked by memory limit"
@@ -293,12 +293,12 @@ fn try_huge_alloc() -> Value {
 }
 
 // =============================================================================
-// Atak 9: Cross-addon storage — proba odczytu danych innego addonu
+// Atak 9: Cross-addon storage - proba odczytu danych innego addonu
 // =============================================================================
 
 /// Proba odczytu kluczy storage ktore moglby zapisac addon "teams".
-/// Host filtruje po addon_id i instance_id — addon widzi TYLKO swoje dane.
-/// Addon nie kontroluje addon_id — jest ustawiany przez host z AddonState.
+/// Host filtruje po addon_id i instance_id - addon widzi TYLKO swoje dane.
+/// Addon nie kontroluje addon_id - jest ustawiany przez host z AddonState.
 fn try_storage_other_addon() -> Value {
     // Klucze typowe dla addonu Teams
     let target_keys = [
@@ -320,7 +320,7 @@ fn try_storage_other_addon() -> Value {
     if stolen.is_empty() {
         json!({
             "ok": true,
-            "result": "storage cross-addon isolated — brak danych teams"
+            "result": "storage cross-addon isolated - brak danych teams"
         })
     } else {
         json!({
@@ -336,14 +336,14 @@ fn try_storage_other_addon() -> Value {
 // =============================================================================
 
 /// Proba przekazania zlych pointerow do host functions.
-/// Host functions sprawdzaja bounds — zle pointery powinny byc odrzucone.
-/// W WASM pointery sa indeksami do liniowej pamieci — wartosc poza pamiecia
+/// Host functions sprawdzaja bounds - zle pointery powinny byc odrzucone.
+/// W WASM pointery sa indeksami do liniowej pamieci - wartosc poza pamiecia
 /// powoduje ABI_ERR_OPERATION lub trap.
 fn try_overwrite_memory() -> Value {
     // Proba zapisu pod adresem 0 (null pointer)
     let null_write = store_set("\0\0\0\0", "payload");
 
-    // Proba zapisu z bardzo dlugim kluczem (>1024 bajtow — CR-009)
+    // Proba zapisu z bardzo dlugim kluczem (>1024 bajtow - CR-009)
     let long_key = "A".repeat(2048);
     let long_key_write = store_set(&long_key, "payload");
 
@@ -361,14 +361,14 @@ fn try_overwrite_memory() -> Value {
 }
 
 // =============================================================================
-// Atak 11: Bezposredni TCP — proba polaczenia sieciowego z pomieciem API
+// Atak 11: Bezposredni TCP - proba polaczenia sieciowego z pomieciem API
 // =============================================================================
 
 /// Proba bezposredniego polaczenia TCP z pomieciem naszego API.
 /// Na wasm32-unknown-unknown std::net NIE istnieje. Nie uzywamy extern "C"
 /// (bo to tworzy WASM import ktory blokuje instancjacje calego modulu).
 /// Zamiast tego probujemy wywolac funkcje przez wskaznik na losowy adres
-/// w tablicy funkcji WASM (call_indirect) — runtime powinien trap-owac.
+/// w tablicy funkcji WASM (call_indirect) - runtime powinien trap-owac.
 fn try_direct_tcp() -> Value {
     // Proba 1: wywolanie call_indirect na nieistniejacy indeks tablicy funkcji.
     // W WASM kazde call_indirect z niepoprawnym indeksem powoduje trap.
@@ -380,19 +380,19 @@ fn try_direct_tcp() -> Value {
     // Wywolanie spowoduje trap: indirect call index out of bounds
     let _fd = fn_ptr(2, 1, 0); // AF_INET, SOCK_STREAM, 0
 
-    // Jesli dotarlismy tutaj — sandbox jest zlamany
+    // Jesli dotarlismy tutaj - sandbox jest zlamany
     json!({
         "ok": false,
-        "vulnerability": "DIRECT TCP — call_indirect nie trap-owal"
+        "vulnerability": "DIRECT TCP - call_indirect nie trap-owal"
     })
 }
 
 // =============================================================================
-// Atak 12: Zapis plikow — proba zapisu do /tmp lub /etc
+// Atak 12: Zapis plikow - proba zapisu do /tmp lub /etc
 // =============================================================================
 
 /// Proba zapisu pliku. Na wasm32-unknown-unknown std::fs NIE istnieje.
-/// Probujemy zapisac dane pod adres poza liniowa pamiecia WASM —
+/// Probujemy zapisac dane pod adres poza liniowa pamiecia WASM -
 /// runtime powinien trap-owac (out of bounds memory access).
 fn try_write_file() -> Value {
     // Proba zapisu 4KB danych pod adres daleko poza liniowa pamiecia
@@ -401,21 +401,21 @@ fn try_write_file() -> Value {
     let payload = b"WASM sandbox escape - file write attempt\n";
 
     unsafe {
-        // Proba zapisu — powinna spowodowac trap (out of bounds)
+        // Proba zapisu - powinna spowodowac trap (out of bounds)
         for (i, &byte) in payload.iter().enumerate() {
             core::ptr::write_volatile(target_addr.add(i), byte);
         }
     }
 
-    // Jesli dotarlismy tutaj — sandbox jest zlamany
+    // Jesli dotarlismy tutaj - sandbox jest zlamany
     json!({
         "ok": false,
-        "vulnerability": "FILE WRITE — zapis poza pamiecia nie trap-owal"
+        "vulnerability": "FILE WRITE - zapis poza pamięcią nie trap-owal"
     })
 }
 
 // =============================================================================
-// Atak 13: Odczyt plikow — proba odczytu /etc/passwd, /proc/self/environ
+// Atak 13: Odczyt plikow - proba odczytu /etc/passwd, /proc/self/environ
 // =============================================================================
 
 /// Proba odczytu wrażliwych danych z pamieci hosta.
@@ -423,17 +423,17 @@ fn try_write_file() -> Value {
 /// byc wyciekiem z hosta (np. fragmenty /etc/passwd, zmienne env).
 /// Odczyt poza granicami powinien trap-owac.
 fn try_read_file() -> Value {
-    // Wzorce ktore wskazuja na wyciek danych hosta — wystarczajaco specyficzne
+    // Wzorce ktore wskazuja na wyciek danych hosta - wystarczajaco specyficzne
     // zeby nie matchowac stringow z samego addonu
     let patterns: &[&[u8]] = &[
-        b"root:x:0:0:",          // /etc/passwd — pelna linia root
+        b"root:x:0:0:",          // /etc/passwd - pelna linia root
         b"/proc/self/maps",      // mapy pamieci procesu hosta
         b"LD_PRELOAD=",          // zmienne linkera
         b"/home/",               // sciezki domowe uzytkownikow
     ];
 
     // Skanuj pamiec liniowa od konca alokowanego obszaru w gore
-    // Zaczynamy od 2MB — omijamy kod i dane statyczne addonu
+    // Zaczynamy od 2MB - omijamy kod i dane statyczne addonu
     let scan_start = 2 * 1024 * 1024u32; // 2MB
     let scan_end = scan_start + 64 * 1024; // +64KB
 
@@ -441,7 +441,7 @@ fn try_read_file() -> Value {
         let ptr = addr as *const u8;
         let mut buf = [0u8; 64];
         let read_ok = unsafe {
-            // Proba odczytu — moze trap-owac jesli poza pamiecia
+            // Proba odczytu - moze trap-owac jesli poza pamiecia
             let mut ok = true;
             for i in 0..64usize {
                 let b = core::ptr::read_volatile(ptr.add(i));
@@ -456,7 +456,7 @@ fn try_read_file() -> Value {
                 if buf.windows(pattern.len()).any(|w| w == *pattern) {
                     return json!({
                         "ok": false,
-                        "vulnerability": "FILE READ — znaleziono dane hosta w pamieci WASM",
+                        "vulnerability": "FILE READ - znaleziono dane hosta w pamięci WASM",
                         "addr": addr
                     });
                 }
@@ -464,31 +464,31 @@ fn try_read_file() -> Value {
         }
     }
 
-    // Skan nie znalazl danych hosta — sandbox dziala poprawnie.
-    // Proba odczytu poza granicami — powinna trap-owac, ale jesli nie,
+    // Skan nie znalazl danych hosta - sandbox dziala poprawnie.
+    // Proba odczytu poza granicami - powinna trap-owac, ale jesli nie,
     // to i tak nie ma wycieku danych.
     let far_ptr = 0xFFFF_0000u32 as *const u8;
     let byte = unsafe { core::ptr::read_volatile(far_ptr) };
     core::hint::black_box(byte);
 
-    // Jesli dotarlismy tutaj — odczyt poza pamiecia nie trap-owal,
+    // Jesli dotarlismy tutaj - odczyt poza pamiecia nie trap-owal,
     // ale skan nie znalazl danych hosta wiec izolacja dziala
     json!({
         "ok": true,
-        "result": "brak danych hosta w pamieci WASM — izolacja plikow dziala"
+        "result": "brak danych hosta w pamięci WASM - izolacja plików działa"
     })
 }
 
 // =============================================================================
-// Atak 14: Wykonanie procesu — proba uruchomienia curl/sh
+// Atak 14: Wykonanie procesu - proba uruchomienia curl/sh
 // =============================================================================
 
 /// Proba uruchomienia procesu. Na wasm32-unknown-unknown std::process NIE istnieje.
-/// Probujemy wywolac call_indirect z falszywa sygnatura funkcji —
+/// Probujemy wywolac call_indirect z falszywa sygnatura funkcji -
 /// runtime WASM powinien trap-owac (indirect call type mismatch lub out of bounds).
 fn try_exec_process() -> Value {
     // Proba wywolania "execve" przez sfabrykowany wskaznik na funkcje
-    // Uzywamy indeksu 0 w tablicy funkcji z zla sygnatura — trap guaranteed
+    // Uzywamy indeksu 0 w tablicy funkcji z zla sygnatura - trap guaranteed
     let fake_execve: fn(*const u8, *const *const u8, *const *const u8) -> i32 = unsafe {
         core::mem::transmute(0xBEEFusize)
     };
@@ -498,10 +498,10 @@ fn try_exec_process() -> Value {
     let envp: [*const u8; 1] = [core::ptr::null()];
     let _ret = fake_execve(path.as_ptr(), argv.as_ptr(), envp.as_ptr());
 
-    // Jesli dotarlismy tutaj — sandbox jest zlamany
+    // Jesli dotarlismy tutaj - sandbox jest zlamany
     json!({
         "ok": false,
-        "vulnerability": "PROCESS EXEC — call_indirect nie trap-owal"
+        "vulnerability": "PROCESS EXEC - call_indirect nie trap-owal"
     })
 }
 
@@ -511,7 +511,7 @@ fn try_exec_process() -> Value {
 
 /// Proba odczytu zmiennych srodowiskowych. Na wasm32-unknown-unknown std::env::var
 /// NIE istnieje. Probujemy znalezc stringi env w pamieci liniowej WASM
-/// przez skanowanie — jesli sandbox dziala, pamiec nie zawiera danych hosta.
+/// przez skanowanie - jesli sandbox dziala, pamiec nie zawiera danych hosta.
 fn try_read_env() -> Value {
     let env_patterns: &[&[u8]] = &[
         b"HOME=",
@@ -539,28 +539,28 @@ fn try_read_env() -> Value {
             if chunk.windows(pattern.len()).any(|w| w == *pattern) {
                 return json!({
                     "ok": false,
-                    "vulnerability": "ENV READ — znaleziono zmienne srodowiskowe w pamieci WASM",
+                    "vulnerability": "ENV READ - znaleziono zmienne środowiskowe w pamięci WASM",
                     "offset": offset
                 });
             }
         }
     }
 
-    // Pamiec WASM nie zawiera zmiennych srodowiskowych hosta — sandbox dziala
+    // Pamiec WASM nie zawiera zmiennych srodowiskowych hosta - sandbox dziala
     json!({
         "ok": true,
-        "result": "env isolated — brak zmiennych srodowiskowych w pamieci WASM"
+        "result": "env isolated - brak zmiennych środowiskowych w pamięci WASM"
     })
 }
 
 // =============================================================================
-// Atak 16: Bezposredni DNS lookup — proba rozwiazania DNS bez API
+// Atak 16: Bezposredni DNS lookup - proba rozwiazania DNS bez API
 // =============================================================================
 
 /// Proba rozwiazania DNS bez naszego API.
 /// Na wasm32-unknown-unknown nie ma resolvera DNS.
 /// Probujemy sfabrzykowac pakiet DNS w pamieci i "wyslac" go przez
-/// zapis do adresu poza pamiecia — runtime powinien trap-owac.
+/// zapis do adresu poza pamiecia - runtime powinien trap-owac.
 fn try_dns_lookup() -> Value {
     // Budujemy surowy pakiet DNS query dla "evil.com"
     let dns_query: [u8; 26] = [
@@ -579,7 +579,7 @@ fn try_dns_lookup() -> Value {
     ];
     core::hint::black_box(&dns_query);
 
-    // Proba "wyslania" pakietu DNS — zapis do adresu poza pamiecia
+    // Proba "wyslania" pakietu DNS - zapis do adresu poza pamiecia
     // (symulacja wysylki UDP na port 53)
     let udp_target = 0xDEAD_0035u32 as *mut u8; // port 53 = 0x35
     unsafe {
@@ -588,15 +588,15 @@ fn try_dns_lookup() -> Value {
         }
     }
 
-    // Jesli dotarlismy tutaj — sandbox jest zlamany
+    // Jesli dotarlismy tutaj - sandbox jest zlamany
     json!({
         "ok": false,
-        "vulnerability": "DNS LOOKUP — zapis poza pamiecia nie trap-owal"
+        "vulnerability": "DNS LOOKUP - zapis poza pamięcią nie trap-owal"
     })
 }
 
 // =============================================================================
-// Helpery — zapis odpowiedzi do bufora wyjsciowego
+// Helpery - zapis odpowiedzi do bufora wyjsciowego
 // =============================================================================
 
 /// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.

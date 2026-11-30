@@ -1,7 +1,7 @@
-// ===== File: speculation/cascade.rs — additive cascade of proposers (SPEC 6.2) =====
+// ===== File: speculation/cascade.rs - additive cascade of proposers (SPEC 6.2) =====
 //! Builds ONE draft from an ordered proposer list: the first proposer drafts
 //! the core, each later proposer sees history + draft-so-far as its context
-//! and can only APPEND — additive by construction, never redundant. Segment
+//! and can only APPEND - additive by construction, never redundant. Segment
 //! attribution records which proposer produced which run so acceptance
 //! feedback lands on the right stats.
 

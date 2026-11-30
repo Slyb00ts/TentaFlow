@@ -1,7 +1,7 @@
 # Native Libraries
 
 Ten katalog jest miejscem na gotowe artefakty natywnych bibliotek per platforma.
-Nic poza tym plikiem nie trafia do repozytorium — każdy buduje je lokalnie.
+Nic poza tym plikiem nie trafia do repozytorium - każdy buduje je lokalnie.
 Źródła i pobrane archiwa leżą poza repo w `TENTAFLOW_NATIVE_CACHE`
 (domyślnie `~/.cache/tentaflow-native-libs`, na Windows
 `%LOCALAPPDATA%\tentaflow-native-libs`).
@@ -15,7 +15,7 @@ CUDA, Vulkan SDK). Czytają go skrypty bash (`scripts/lib/versions.sh`),
 PowerShell (`scripts/lib/windows.ps1`) i MSBuild addonów C#. Podbicie biblioteki
 to zmiana jednej linii i sum obok niej. Zmienna środowiskowa o tej samej nazwie
 nadpisuje plik na jedno uruchomienie; nadpisana wersja wymaga też nadpisanej
-sumy — skrypty nie pobierają niczego bez weryfikacji.
+sumy - skrypty nie pobierają niczego bez weryfikacji.
 
 ## Budowanie
 
@@ -35,7 +35,7 @@ Windows x86_64 (po `scripts\setup.ps1`, z dowolnego PowerShella):
 ```
 
 `build-all.ps1` ładuje środowisko MSVC x64 (vswhere), Ninja, CUDA/Vulkan SDK i
-Pythona, a potem uruchamia te same skrypty bash przez Git Bash — lista kroków i
+Pythona, a potem uruchamia te same skrypty bash przez Git Bash - lista kroków i
 wersje są identyczne na każdej platformie. Wynik:
 
 ```text
@@ -57,7 +57,7 @@ native-libs/<platform>/
 `llama.cpp` domyślnie buduje wariant `multi`, czyli jeden zestaw bibliotek z
 wszystkimi wykrytymi backendami GPU (`LLAMA_CPP_BACKENDS=auto`: CUDA, gdy jest
 widoczne GPU NVIDIA i toolkit; Vulkan, gdy jest `glslc` z Vulkan SDK; zawsze
-CPU; na macOS Metal). Kart AMD i Intel nie budujemy przez HIP/ROCm — jadą na
+CPU; na macOS Metal). Kart AMD i Intel nie budujemy przez HIP/ROCm - jadą na
 Vulkanie. Jawne backendy budują osobne warianty, które cargo wybiera przez
 `LLAMA_CPP_NATIVE_VARIANT` / `WHISPER_CPP_NATIVE_VARIANT` (na Windows robi to
 `scripts\build.ps1 -Edition full -Backend <backend>`):
@@ -76,7 +76,7 @@ LLAMA_CPP_CUDA_JOBS=2 LLAMA_CPP_BACKENDS=cuda ./scripts/native-libs/build-all.sh
 
 `whisper.cpp` używa analogicznego modelu (`WHISPER_CPP_BACKENDS`). Jego wynik to
 jedna izolowana biblioteka (`libwhisper_tf.so` / `.dylib` / `whisper_tf.dll`)
-z prywatnym ggml, eksportująca wyłącznie `whisper_*` — na Windows przez plik
+z prywatnym ggml, eksportująca wyłącznie `whisper_*` - na Windows przez plik
 `.def` generowany z `whisper.lib`.
 
 zvec na Windows pochodzi z oficjalnego prebuilt SDK tej samej wersji
@@ -113,7 +113,7 @@ from the official NVIDIA wheels (pypi.nvidia.com, SHA-256 pinned in
 the builder resource for the target SM + ptx), the full cuDNN 9 split-lib set,
 and the CUDA toolkit runtime (cudart 13, cublas/cublasLt 13, cufft 12,
 curand 10). Everything lands flat in `lib-dynamic/`, so `tentaflow/build.rs`
-copies it next to the binary — **no system TensorRT, cuDNN or CUDA toolkit is
+copies it next to the binary - **no system TensorRT, cuDNN or CUDA toolkit is
 needed on the target host; an NVIDIA R580+ driver is the only requirement**.
 Expect ~3 GB in `lib-dynamic/` (and again next to the binary).
 

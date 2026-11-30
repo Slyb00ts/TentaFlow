@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/tentabus.js — the TentaBus screen shell (SUM/tentabus/
+// File: modules/tentabus.js - the TentaBus screen shell (SUM/tentabus/
 // PLAN-UI-20260923 U0–U2, mockups SUM/mockups/tentabus-20260923): breadcrumb,
 // the TentaBus header card with the instance picker, the six underlined main
 // tabs (Przegląd / Topiki / Odbiorcy / Nieprzetworzone / Wzory wiadomości /
@@ -15,9 +15,9 @@
 // Every request names its instance (`BusEnvelope.instance_id`): `mount`
 // resolves `state.instanceId` from `?instance=` (or the same-screen instance
 // gate, never a guess) and every request goes through `requireInstanceId`.
-// Controls that change something are gated on the server's own answer —
+// Controls that change something are gated on the server's own answer -
 // `BusCapabilitiesRequest` for the instance, `TopicDetailResponse.access` on
-// a topic's page — and fail closed until it arrives.
+// a topic's page - and fail closed until it arrives.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -68,7 +68,7 @@ import '/js/components/tf-spinner.js';
 
 const T = (key, params) => I18n.t(`tentabus.${key}`, params);
 
-// `[native] package_id` (`src/bus/app-manifest.toml`) — filters the
+// `[native] package_id` (`src/bus/app-manifest.toml`) - filters the
 // unified `appsListRequest` roster down to this package's own instances,
 // same convention Flow Builder's `bus_instances` dynamic_enum source uses
 // server-side (`flows_config.rs`).
@@ -81,7 +81,7 @@ const CONSUMER_POLL_MS = 5000;
 const TABS = MAIN_TABS;
 const TAB_ICONS = { overview: 'gauge', topics: 'share', groups: 'users', dlq: 'inbox', schemas: 'file-code', replication: 'branch' };
 // The mutually-exclusive views `#tb-panel` can show (six tabs, a topic's
-// page, a consumer's page, a message pattern's page) — each gets its OWN
+// page, a consumer's page, a message pattern's page) - each gets its OWN
 // persistent container (`ensureViewContainer`)
 // so switching between them shows/hides existing DOM instead of tearing it
 // down and rebuilding it, keeping scroll position, in-progress search text,
@@ -90,13 +90,13 @@ const VIEW_SLOTS = ['overview', 'topics', 'groups', 'dlq', 'schemas', 'detail', 
 // "Ponów wszystkie" republishes up to 500 messages one by one on the server.
 const RETRY_ALL_TIMEOUT_MS = 120_000;
 // =============================================================================
-// Pure helpers — no DOM, no ApiBinary. Unit-tested from
+// Pure helpers - no DOM, no ApiBinary. Unit-tested from
 // `tentabus.request-builders.test.js` by brace-extraction (services.js-style),
 // since this module pulls in DOM-only custom-element imports at load time.
 // =============================================================================
 
 // W9 (SUM/tentabus/PLAN-APP-PLATFORM.md §3.1/§9i): every TentaBus request
-// names its instance — there is no "current bus" once instances exist, and
+// names its instance - there is no "current bus" once instances exist, and
 // a silent default is exactly the cross-instance leak the platform forbids
 // (`BusEnvelope`'s own doc, `tentaflow-protocol/src/bus.rs`). Every request
 // builder in this file routes its `instanceId` through this one guard, so a
@@ -106,7 +106,7 @@ const RETRY_ALL_TIMEOUT_MS = 120_000;
 // might default to.
 function requireInstanceId(instanceId) {
   if (typeof instanceId !== 'string' || instanceId === '') {
-    throw new Error('tentabus: request requires an instance id — screen not mounted with ?instance=');
+    throw new Error('tentabus: request requires an instance id - screen not mounted with ?instance=');
   }
   return instanceId;
 }
@@ -126,7 +126,7 @@ async function busCall(kind, request, options) {
   return reply;
 }
 
-// Looks up one topic's row in `BusStatsSnapshotWire.topics` by name — `null`
+// Looks up one topic's row in `BusStatsSnapshotWire.topics` by name - `null`
 // when the snapshot has not loaded yet or predates this topic (a brand-new
 // topic can lag one poll behind `topics[]`, tor U task 3).
 function findTopicStats(statsTopics, name) {
@@ -142,7 +142,7 @@ function isInternalGroupId(groupId) {
 
 // Per-partition paging cursor for the NEXT newest-first `DlqList` page
 // (`partitions[]` + `fromOffsets`): EVERY partition carries its own
-// `nextOffset` forward, also one with nothing left (`hasMore` false) —
+// `nextOffset` forward, also one with nothing left (`hasMore` false) -
 // below that bound it has nothing waiting, so it stays exhausted. The server
 // starts a partition missing from `fromOffsets` at its high watermark, so
 // leaving an exhausted one out would list its newest messages again.
@@ -157,9 +157,9 @@ function buildFromOffsetsForNextPage(partitions) {
 // follow that convention (e.g. a transport-level error).
 //
 // NOT anchored at the start: the string this actually receives is the
-// `Error` thrown by `binary-ws-client.js`'s pending-request rejection —
+// `Error` thrown by `binary-ws-client.js`'s pending-request rejection -
 // `protocol error ${code}: ${message}` (e.g. "protocol error BadRequest:
-// bus.invalid_topic_config: partitions must be 1-256, got 999") — so
+// bus.invalid_topic_config: partitions must be 1-256, got 999") - so
 // `bus.<code>` sits AFTER a "protocol error <Kind>: " prefix, never at
 // index 0. A leading `^bus\.` anchor never matched that shape and silently
 // disabled every one of the translated `tentabus.errors.*` codes (5 locales)
@@ -171,7 +171,7 @@ function busErrorCode(message) {
 
 // Maps a thrown `ApiBinary` error to a translated, user-facing string. Falls
 // back to the raw server message when no i18n entry exists for the code yet
-// (`I18n.t` returns the lookup path itself on a miss — compared against here
+// (`I18n.t` returns the lookup path itself on a miss - compared against here
 // so an untranslated code degrades to information instead of a dotted key).
 function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
   const code = busErrorCode(message);
@@ -179,7 +179,7 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
     const key = `errors.${code}`;
     const translated = translate(key);
     if (translated !== `tentabus.${key}`) {
-      // M2: `bus.not_leader` gets an extra "hint with the leader node" —
+      // M2: `bus.not_leader` gets an extra "hint with the leader node" -
       // appended only when the server message actually names one
       // (`extractNotLeaderHint`'s doc) and only when this file's own
       // `errors.not_leader_hint` key resolved (the same miss-degrades-to-
@@ -206,7 +206,7 @@ function mapBusErrorMessage(message, translate, nodeName = (id) => id) {
 // =============================================================================
 
 // Fail-closed default when `BusCapabilitiesRequest` has not resolved yet or
-// errors out — every gated control stays hidden rather than guessing "yes"
+// errors out - every gated control stays hidden rather than guessing "yes"
 // (tor U task 5; mirrors the earlier `me.role === 'admin'` guess it replaces,
 // but erring the opposite direction on failure).
 const NO_CAPABILITIES = { canRead: false, canWrite: false, canAdmin: false, isSiteAdmin: false, orgId: '', orgName: null };
@@ -233,7 +233,7 @@ function unwrapCapabilities(resp) {
 // `LeaderTransferRequest`).
 // =============================================================================
 
-// `topic` omitted (`undefined`, not `''`) asks for the whole instance — the
+// `topic` omitted (`undefined`, not `''`) asks for the whole instance - the
 // node roster and the leadership changes; a topic name adds its partitions.
 function buildReplicaListRequest(instanceId, topic) {
   return { instanceId: requireInstanceId(instanceId), topic: topic || undefined };
@@ -246,14 +246,14 @@ function buildLeaderTransferRequest(instanceId, topic, partition, targetNodeId) 
 
 // `bus.not_leader`'s server message MAY carry the current leader's node id
 // inline (the exact wording is `dispatch/bus.rs::map_bus_error`'s choice,
-// fala 2/agent S — not fixed when this file was written), e.g. "...
+// fala 2/agent S - not fixed when this file was written), e.g. "...
 // current leader is gcm-core-01" or "leader_node_id=gcm-core-01". This is a
 // best-effort regex, not a structured field read: no match degrades to
 // `null` (the generic translated message, no hint appended) rather than
 // throwing or fabricating a node id.
 // `(?<![a-zA-Z_])` guards against matching the "leader" INSIDE "not_leader"
 // itself (`bus.not_leader`'s own error code is always a prefix of this exact
-// message) — without it, the code's own name would always "win" as the
+// message) - without it, the code's own name would always "win" as the
 // first regex match and shadow a real hint appearing later in the string.
 function extractNotLeaderHint(message) {
   const m = /(?<![a-zA-Z_])leader[_ ]?(?:node[_ ]?id)?\s*(?:is)?\s*[:=]?\s*["']?([a-zA-Z0-9._-]{2,})["']?/i.exec(String(message || ''));
@@ -271,7 +271,7 @@ const state = {
   // W9 (SUM/tentabus/PLAN-APP-PLATFORM.md §6.1): the instance this mount is
   // addressing (`tentabus-<8hex>`) and its display label for the header,
   // both resolved once in `mount(params)` from `?instance=` / the instance
-  // gate below — `null` only while `resolveInstanceGate` has not settled or
+  // gate below - `null` only while `resolveInstanceGate` has not settled or
   // resolved to the gate (picker/empty state) itself.
   instanceId: null,
   instanceLabel: '',
@@ -300,11 +300,11 @@ const state = {
   // "Zapisano …" / "Przeniesiono prowadzenie" over the section it concerns
   // (`{ section, title, text }`), until the reader moves to another section.
   detailNotice: null,
-  // The open topic's Dostęp — see `freshAccess`.
+  // The open topic's Dostęp - see `freshAccess`.
   access: freshAccess(),
-  // The open topic's Ukrywanie danych — see `freshHiding`.
+  // The open topic's Ukrywanie danych - see `freshHiding`.
   hiding: freshHiding(),
-  // Whether the pattern the open topic checks with holds a refused character — see `loadSchemaProblem`.
+  // Whether the pattern the open topic checks with holds a refused character - see `loadSchemaProblem`.
   schemaCheck: { topic: null, key: null, problem: null },
   // Partitions whose leadership was moved from this page: marked "zmieniono
   // przed chwilą" and not offered again until the reader refreshes. Numbers
@@ -325,19 +325,19 @@ const state = {
   consumerMoved: new Set(),
   consumerBusy: false,
 
-  // Nieprzetworzone wiadomości — see `freshUnprocessed`.
+  // Nieprzetworzone wiadomości - see `freshUnprocessed`.
   unprocessed: freshUnprocessed(),
 
   // "Dodano wzór …" / "Usunięto wzór …" above the pattern list, until the tab is left.
   schemasNotice: null,
-  // The open pattern's page — see `freshSchemaPage`.
+  // The open pattern's page - see `freshSchemaPage`.
   schema: freshSchemaPage(),
   // A new version the server refused, per pattern, so "Nowa wersja" reopens
   // with it instead of the newest version's text.
   schemaDrafts: new Map(),
 
   // What the frame (header card, tab counters) and Przegląd read beside the
-  // stats snapshot — see `freshShellState`.
+  // stats snapshot - see `freshShellState`.
   shell: freshShellState(),
 };
 
@@ -406,7 +406,7 @@ function freshShellState() {
 
 // `canAdmin` gates every instance-level change: creating and deleting topics
 // and moving a partition's leadership from Kopie i nody. It is `bus.admin` in the instance matrix AND the org
-// Admin role — what every such handler's `gate_admin` checks — and fails
+// Admin role - what every such handler's `gate_admin` checks - and fails
 // closed before `busCapabilitiesRequest` answers. A topic's page, a consumer
 // (pause, resume, moving its reading place), its list row and the retry and
 // discard of a topic's unprocessed messages gate on the topic's own
@@ -416,14 +416,14 @@ function canAdmin() {
 }
 
 // =============================================================================
-// Instance resolution (W9, SUM/tentabus/PLAN-APP-PLATFORM.md §6.1) — reads
+// Instance resolution (W9, SUM/tentabus/PLAN-APP-PLATFORM.md §6.1) - reads
 // the instance to address from the Router's `?instance=` query param
 // (`app.js:479`'s already-established convention for a native app's own
 // route). `mount(params)` calls this ONCE before anything else touches the
 // wire; nothing below ever re-derives it mid-session, which is also what
 // keeps a leaked poll from ever crossing instances after a tab switch or
-// drill-down (those never call `Router.navigate` — see `setTab`/
-// `renderTopicDetail` — so the URL's `?instance=` is never at risk of being
+// drill-down (those never call `Router.navigate` - see `setTab`/
+// `renderTopicDetail` - so the URL's `?instance=` is never at risk of being
 // silently dropped the way Code Studio's own hash scheme drops it).
 // =============================================================================
 
@@ -448,10 +448,10 @@ async function fetchTentaBusInstances() {
 /**
  * Resolves which instance this mount addresses. Never guesses: a
  * `requestedId` that names a real instance always wins (even a disabled
- * one — the screen opens and its own requests then fail through the normal
+ * one - the screen opens and its own requests then fail through the normal
  * error-toast path, exactly as they would if the instance were disabled
  * mid-session); otherwise exactly one ENABLED instance auto-enters, several
- * render the same-screen chooser, and zero render the empty state — per
+ * render the same-screen chooser, and zero render the empty state - per
  * `PLAN-APP-PLATFORM.md §6.1`.
  */
 async function resolveInstanceGate(requestedId) {
@@ -462,7 +462,7 @@ async function resolveInstanceGate(requestedId) {
     // The URL named an instance that does not exist (uninstalled since the
     // link was made, or simply wrong). Falling through to the
     // single-enabled-instance shortcut below would silently open a
-    // DIFFERENT instance under the requested one's URL — the critic hit
+    // DIFFERENT instance under the requested one's URL - the critic hit
     // exactly this via a sidebar entry left behind after an uninstall, and
     // saw `prod`'s data under `?instance=<test's id>`. An explicit request
     // that cannot be honoured must never be answered with another
@@ -735,7 +735,7 @@ function statsStatus(health) {
   return { tone: 'ok', label: T('shell.status_ok') };
 }
 
-// Header card, tab counters and the stale state — everything a poll moves in
+// Header card, tab counters and the stale state - everything a poll moves in
 // the frame. Each figure is left out until its source has answered.
 function paintShell() {
   const root = byId('tb-root');
@@ -926,7 +926,7 @@ function setTab(id) {
 
 // Persistent per-view container inside `#tb-panel`, keyed by `VIEW_SLOTS`
 // entry (`data-tb-view-slot`, distinct from `ensureSkeleton`'s own
-// `data-tb-view` marker on the SAME element — one records "which view is this
+// `data-tb-view` marker on the SAME element - one records "which view is this
 // container for" and never changes once created, the other records "which
 // skeleton variant is currently built inside it"). Built once, on first
 // visit; never removed for the life of the mount.
@@ -978,12 +978,12 @@ function ensureSkeleton(panel, viewId, buildFn) {
 }
 
 // =============================================================================
-// Polling — BusStatsSnapshotRequest every 3 s (the header, the tab counters,
+// Polling - BusStatsSnapshotRequest every 3 s (the header, the tab counters,
 // Przegląd, the lists and the open pages all read it) and ReplicaListRequest 10 s
 // after the previous cycle answered (node state and lagging replicas). Plain polls, not push
 // subscriptions; started once in mount(), stopped in unmount(). A failed poll
 // keeps the last data on screen and turns the header to "Brak połączenia"
-// with the age of that data (T12) — it never blanks the numbers.
+// with the age of that data (T12) - it never blanks the numbers.
 // =============================================================================
 
 function startStatsPolling() {
@@ -1080,7 +1080,7 @@ function pushRateSample(points, atMs, rate) {
 // topic name, and the node summary also counts the broker's own `__*`
 // topics), from which Przegląd counts leaders, copies and lagging replicas.
 // The last few lag samples of every consumer the overview flags as falling
-// behind — whether its backlog still grows ("rośnie od") or only waits
+// behind - whether its backlog still grows ("rośnie od") or only waits
 // ("czeka od") is read from what the node measured, not guessed.
 async function refreshLagSeries(instanceId) {
   const now = Date.now();
@@ -1283,7 +1283,7 @@ function topicByName(name) {
 }
 
 // Where a new topic would be led: the reachable node that the fewest partitions prefer, from the last poll.
-// `{ node, partitions, older }` — `older` when a node cannot take part in an automatic choice yet.
+// `{ node, partitions, older }` - `older` when a node cannot take part in an automatic choice yet.
 function leaderHint() {
   const nodes = state.shell.nodes || [];
   if (nodes.length < 2 || !state.shell.replicaTopics) return null;
@@ -2168,7 +2168,7 @@ function closeConsumer() {
 //
 // Reading the unprocessed messages is a message read the server audits
 // (`bus.messages.browse`, one row per partition), so it happens when the
-// page opens and on "Odśwież" — not on every poll, where the count it gives
+// page opens and on "Odśwież" - not on every poll, where the count it gives
 // would cost a stream of audit rows the reader never asked for.
 let consumerDlqDue = true;
 
@@ -2294,7 +2294,7 @@ function consumerSurface() {
 }
 
 // "Wstrzymaj" / "Wznów" from a list row or the consumer's page: both end on
-// the consumer's Stan with the result, the way the mockups lead — unless the
+// the consumer's Stan with the result, the way the mockups lead - unless the
 // reader has gone elsewhere while the server answered; then a toast only.
 async function toggleConsumerPause(group, topic, pause) {
   if (state.consumerBusy) return;
@@ -2384,7 +2384,7 @@ function openConsumerMove(partition) {
 // Reading unprocessed messages is a message read the server audits
 // (`bus.messages.browse`), so a topic's list is asked again only when what
 // the stats snapshot counts for it changed since it was asked, on "Odśwież"
-// and after a change made here — never on every poll.
+// and after a change made here - never on every poll.
 // =============================================================================
 
 // Only the newest answer per topic lands: a reload started after a retry

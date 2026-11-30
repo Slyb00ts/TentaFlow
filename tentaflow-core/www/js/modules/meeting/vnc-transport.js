@@ -21,7 +21,7 @@ export const VNC_STATUS_FAILED = 'failed';
 /**
  * Matches the shape noVNC's Websock.attach() validates:
  * `send`, `close`, `binaryType`, `onerror`, `onmessage`, `onopen`, `protocol`,
- * `readyState`. Event properties are settable fields — Websock.attach()
+ * `readyState`. Event properties are settable fields - Websock.attach()
  * overwrites onmessage/onopen/onerror/onclose with its own handlers.
  */
 export class VncApiBinaryTransport {
@@ -38,7 +38,7 @@ export class VncApiBinaryTransport {
     // check resolves to "connecting" | "open" | "closing" | "closed".
     this._readyState = WebSocket.CONNECTING;
 
-    // rawChannelProps from noVNC — must be own properties on the instance.
+    // rawChannelProps from noVNC - must be own properties on the instance.
     this.binaryType = 'arraybuffer';
     this.protocol = '';
     this.onmessage = null;
@@ -119,7 +119,7 @@ export class VncApiBinaryTransport {
     if (this._closed) return;
     this._closed = true;
     this._readyState = WebSocket.CLOSED;
-    this._unsubscribe = null; // server finished — nothing to unsubscribe.
+    this._unsubscribe = null; // server finished - nothing to unsubscribe.
     if (typeof this.onclose === 'function') {
       this.onclose({ code: 1000, reason });
     }
@@ -179,7 +179,7 @@ export class VncApiBinaryTransport {
     const tunnelId = this._tunnelId;
     this._teardown('client-close');
     if (tunnelId) {
-      // Best-effort notify backend. Errors here are not actionable — the WSS
+      // Best-effort notify backend. Errors here are not actionable - the WSS
       // close path on the server side also cleans tunnels up.
       ApiBinary.one('vncTunnelCloseRequest', { tunnelId }).catch(() => {});
     }

@@ -1,12 +1,12 @@
 /* =============================================================================
-   File: events.css — Zdarzenia (events browser): filter bar, timeline pane,
+   File: events.css - Zdarzenia (events browser): filter bar, timeline pane,
    turn-grouped ledger and the record inspector. Only --tf-* tokens plus the
    ev-* aliases declared below; classes ev-*.
 
    The timeline is <tf-run-timeline>; its bar, scale switch, lane labels,
    track, bands, brush, axis, minimap, legend and keyboard hint are dressed by
    controls.css (.tf-rt__*). This sheet owns the PANE around it and nothing
-   inside it — the prototype names .ev-lanes-labels, .ev-track, .ev-span,
+   inside it - the prototype names .ev-lanes-labels, .ev-track, .ev-span,
    .ev-turnline, .ev-sel, .ev-minimap, .ev-legend, .ev-hint and .ev-ctl are
    deliberately absent here, because re-declaring them would fork the widget.
    ============================================================================= */
@@ -136,7 +136,7 @@
 .ev-ledger { overflow: auto; min-height: 0; min-width: 0; }
 
 /* A turn boundary is a real break in the conversation, so it is a band across
-   the list rather than an indent — two adjacent requests from different turns
+   the list rather than an indent - two adjacent requests from different turns
    must not read as one sequence. */
 .ev-turnhead {
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
@@ -191,7 +191,7 @@
 .ev-kv dd { margin: 0; color: var(--tf-text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .ev-kv dd .muted { color: var(--tf-text-3); }
 .ev-origin { display: inline-flex; align-items: center; gap: 6px; }
-/* Nested in a section the pair list keeps only its top gap — the section
+/* Nested in a section the pair list keeps only its top gap - the section
    already supplies the horizontal gutter. */
 .ev-sec .ev-kv { padding: 8px 0 0; }
 .ev-sec { padding: 12px var(--ev-gutter); border-top: 1px solid var(--tf-border); }
@@ -232,7 +232,7 @@
 .ev-empty { padding: 28px var(--ev-gutter); text-align: center; color: var(--tf-text-3); font-size: 13px; }
 
 /* =============================================================================
-   Responsive — the inspector stops being a column before the ledger columns
+   Responsive - the inspector stops being a column before the ledger columns
    start colliding, because a 380px aside over a 700px page leaves the ledger
    unreadable first.
    ============================================================================= */

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/error_code.rs — canonical ErrorCode enum (§16)
+// File: protocol/ui/error_code.rs - canonical ErrorCode enum (§16)
 // Purpose: u16-discriminated error codes used in PanelError, ActionAck.error,
 // PatchRejected (where applicable). Decoder whitelist-validates the u16 value
 // against the enum's known variants.

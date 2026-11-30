@@ -2,7 +2,7 @@
 engine = "qwen-asr"
 description = "Qwen3-ASR (STT) via qwen-asr PyPI package (Qwen3ASRModel)"
 python_version = "3.12"
-# Qwen3-ASR NIE jest w mainline transformers — uzywamy oficjalnego pakietu
+# Qwen3-ASR NIE jest w mainline transformers - uzywamy oficjalnego pakietu
 # `qwen-asr` (ciagnie zgodny transformers + rejestruje architekture qwen3_asr).
 source = "pypi"
 pypi_package = "qwen-asr"
@@ -22,10 +22,10 @@ platforms = ["linux-x86_64", "linux-aarch64", "macos-aarch64", "windows-x86_64"]
 backend = "cuda"
 # B300/sm_103 wymaga torch cu130 (cu124 nie ma kerneli sm_103); spojne z Dockerfile.
 extra_index = "https://download.pytorch.org/whl/cu130"
-# torch PRZED qwen-asr (qwen-asr ciagnie torch posrednio — wymuszamy cu130).
+# torch PRZED qwen-asr (qwen-asr ciagnie torch posrednio - wymuszamy cu130).
 extras = ["torch==2.11.0", "torchaudio==2.11.0", "soundfile", "fastapi", "uvicorn", "python-multipart"]
 # flash-attn buduje sie z torcha (--no-build-isolation). Domyslna parallelizacja
-# nvcc przekracza limity i build pada — MAX_JOBS ogranicza liczbe rownoleglych
+# nvcc przekracza limity i build pada - MAX_JOBS ogranicza liczbe rownoleglych
 # kompilacji (build ~30 min, ale stabilny). Brak prebuilt wheela pod torch 2.11/cu130.
 extras_no_build_isolation = ["flash-attn"]
 env = { MAX_JOBS = "8" }

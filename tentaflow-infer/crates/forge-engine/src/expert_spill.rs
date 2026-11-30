@@ -1,7 +1,7 @@
-// ===== File: expert_spill.rs — NVMe backing store for non-resident MoE experts =====
+// ===== File: expert_spill.rs - NVMe backing store for non-resident MoE experts =====
 //
 // Trzecia warstwa rezydencji. VRAM i przypięta pamięć hosta są adresowalne przez
-// kernel, dysk nie jest — ekspert stąd musi najpierw trafić do slotu, więc ta
+// kernel, dysk nie jest - ekspert stąd musi najpierw trafić do slotu, więc ta
 // warstwa działa jako źródło tylko do odczytu, a eksmisja jest darmowa (wagi się
 // nie zmieniają, nie ma czego zapisywać z powrotem).
 //
@@ -24,7 +24,7 @@ use forge_types::{ForgeError, Result};
 
 /// Ile wątków obsługuje jedno zgłoszenie odczytu. NVMe osiąga pełną
 /// przepustowość dopiero przy głębokiej kolejce, a pojedynczy `pread` jest
-/// synchroniczny — jeden wątek zostawiłby większość dysku bezczynną.
+/// synchroniczny - jeden wątek zostawiłby większość dysku bezczynną.
 const READ_THREADS: usize = 8;
 
 /// Położenie jednego eksperta w pliku zrzutu.
@@ -46,7 +46,7 @@ impl SpillRegion {
 
 /// Docelowy bufor jednego odczytu: adres hosta wewnątrz slotu rezydentnego.
 ///
-/// Zapis idzie WPROST do przypiętej pamięci slotu, bez bufora pośredniego —
+/// Zapis idzie WPROST do przypiętej pamięci slotu, bez bufora pośredniego -
 /// dodatkowa kopia podwoiłaby ruch przy odczycie, który i tak jest wąskim
 /// gardłem.
 pub struct SpillTarget {
@@ -68,7 +68,7 @@ pub struct ExpertSpill {
 
 impl ExpertSpill {
     /// Zakłada plik zrzutu w `dir`. Plik jest odlinkowany od razu po otwarciu,
-    /// więc znika razem z procesem także po zabiciu — nie zostawia śmieci na
+    /// więc znika razem z procesem także po zabiciu - nie zostawia śmieci na
     /// dysku, na którym za chwilę zabraknie miejsca.
     pub fn create(dir: &Path, tag: &str) -> Result<Self> {
         std::fs::create_dir_all(dir).map_err(|e| {
@@ -118,7 +118,7 @@ impl ExpertSpill {
     }
 
     /// Wczytuje komplet ekspertów równolegle. Zwraca błąd pierwszego odczytu,
-    /// który się nie powiódł — częściowy komplet jest bezużyteczny, bo brakujący
+    /// który się nie powiódł - częściowy komplet jest bezużyteczny, bo brakujący
     /// ekspert i tak zatrzymałby warstwę.
     pub fn read_batch(&self, targets: &[SpillTarget]) -> Result<()> {
         if targets.is_empty() {
@@ -159,7 +159,7 @@ impl ExpertSpill {
 mod tests {
     use super::*;
 
-    /// Odczyt wsadowy musi odtworzyć bajty każdego eksperta u siebie — test
+    /// Odczyt wsadowy musi odtworzyć bajty każdego eksperta u siebie - test
     /// używa wzorca zależnego od indeksu, żeby przestawienie celów nie przeszło.
     #[test]
     fn batch_read_restores_every_region() {

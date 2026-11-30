@@ -9,6 +9,7 @@
 import { byId, escapeHtml, escapeAttr, toast, formatBytes } from '/js/utils.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { TfWindow } from '/js/components/tf-window.js';
+import { I18n } from '/js/i18n.js';
 import '/js/components/tf-button.js';
 import '/js/components/tf-input.js';
 
@@ -24,29 +25,33 @@ const CAT_ICON = {
   keys_dir: 'key',
 };
 
-const CAT_LABEL = {
-  models_dir: 'Modele',
-  data_dir: 'Baza danych',
-  cache_dir: 'Cache',
-  containers_dir: 'Kontenery',
-  sync_dir: 'Sync Ledger',
-  blobs_dir: 'Nagrania i blob-y',
-  recordings_dir: 'Nagrania kamer',
-  addons_data_dir: 'Dane addonów',
-  keys_dir: 'Klucze',
+const CAT_LABEL_KEYS = {
+  models_dir: 'settings.storage.cat_models',
+  data_dir: 'settings.storage.cat_data',
+  cache_dir: 'settings.storage.cat_cache',
+  containers_dir: 'settings.storage.cat_containers',
+  sync_dir: 'settings.storage.cat_sync',
+  blobs_dir: 'settings.storage.cat_blobs',
+  recordings_dir: 'settings.storage.cat_recordings',
+  addons_data_dir: 'settings.storage.cat_addons_data',
+  keys_dir: 'settings.storage.cat_keys',
 };
 
-const CAT_DESC = {
-  models_dir: 'GGUF, cache HuggingFace, modele vision / audio / image-gen — współdzielone z kontenerami',
-  data_dir: 'Główna baza platformy, paczki addonów, dokumenty prawne',
-  cache_dir: 'Środowiska Python usług natywnych, cache vLLM, artefakty ML',
-  containers_dir: 'Konteksty budowania obrazów Docker, definicje usług',
-  sync_dir: 'Dziennik operacji synchronizacji między nodami (Fjall)',
-  blobs_dir: 'Audio z flow, nagrania rozmów, migawki',
-  recordings_dir: 'Nagrania kamer (migawki i segmenty)',
-  addons_data_dir: 'Bazy addonów, indeksy wektorowe, grafy wiedzy, dokumenty',
-  keys_dir: 'Klucze HMAC podpisanych URL-i, klucz główny szyfrowania',
+const CAT_DESC_KEYS = {
+  models_dir: 'settings.storage.cat_models_desc',
+  data_dir: 'settings.storage.cat_data_desc',
+  cache_dir: 'settings.storage.cat_cache_desc',
+  containers_dir: 'settings.storage.cat_containers_desc',
+  sync_dir: 'settings.storage.cat_sync_desc',
+  blobs_dir: 'settings.storage.cat_blobs_desc',
+  recordings_dir: 'settings.storage.cat_recordings_desc',
+  addons_data_dir: 'settings.storage.cat_addons_data_desc',
+  keys_dir: 'settings.storage.cat_keys_desc',
 };
+
+function categoryLabel(key) {
+  return CAT_LABEL_KEYS[key] ? I18n.t(CAT_LABEL_KEYS[key]) : key;
+}
 
 function icon(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
@@ -66,7 +71,7 @@ export async function loadStorageOverview() {
 export function renderStorageTab(overview) {
   ensureStyles();
   if (!overview) {
-    return `<div class="card"><div class="card-body"><div class="tf-storage-loading">Ładowanie magazynu danych…</div></div></div>`;
+    return `<div class="card"><div class="card-body"><div class="tf-storage-loading">${escapeHtml(I18n.t('settings.storage.loading'))}</div></div></div>`;
   }
   const cats = Array.isArray(overview.categories) ? overview.categories : [];
   const total = Number(overview.diskTotalBytes || 0);
@@ -80,26 +85,27 @@ export function renderStorageTab(overview) {
   return `
     <div class="card">
       <div class="card-header">
-        <h3>Magazyn danych</h3>
-        <tf-button variant="ghost" size="sm" icon="refresh" id="storage-refresh">Odśwież</tf-button>
+        <h3>${escapeHtml(I18n.t('settings.tab_storage'))}</h3>
+        <tf-button variant="ghost" size="sm" icon="refresh" id="storage-refresh">${escapeHtml(I18n.t('settings.refresh'))}</tf-button>
       </div>
       <div class="card-body">
         <p class="form-hint" style="margin:0 0 16px;">
-          Gdzie TentaFlow przechowuje poszczególne rodzaje danych. Zmiana katalogu może obejmować
-          migrację istniejących danych — usługi zależne zostaną na chwilę wstrzymane i wznowione
-          automatycznie, bez restartu aplikacji. Ustawienia są per-node (nie synchronizują się w meshu).
+          ${escapeHtml(I18n.t('settings.storage.intro'))}
         </p>
 
         <div class="tf-disk-summary">
           <div class="tf-disk-ico">${icon('cylinder')}</div>
           <div class="tf-disk-meta">
-            <div class="tf-disk-l1">Dysk współdzielonego rootu</div>
+            <div class="tf-disk-l1">${escapeHtml(I18n.t('settings.storage.disk_title'))}</div>
             <div class="tf-disk-l2"><code>${escapeHtml(overview.root || '')}</code></div>
           </div>
           <div class="tf-disk-bar"><i style="width:${usedPct}%"></i></div>
           <div class="tf-disk-nums">
-            TentaFlow: <strong>${escapeHtml(formatBytes(tfTotal))}</strong> ·
-            wolne: <strong>${escapeHtml(formatBytes(avail))}</strong> / ${escapeHtml(formatBytes(total))}
+            ${I18n.t('settings.storage.disk_usage', {
+              used: escapeHtml(formatBytes(tfTotal)),
+              free: escapeHtml(formatBytes(avail)),
+              total: escapeHtml(formatBytes(total)),
+            })}
           </div>
         </div>
 
@@ -113,17 +119,17 @@ export function renderStorageTab(overview) {
 
 function renderCategoryRow(c) {
   const key = c.key;
-  const label = CAT_LABEL[key] || key;
-  const desc = CAT_DESC[key] || '';
+  const label = categoryLabel(key);
+  const desc = CAT_DESC_KEYS[key] ? I18n.t(CAT_DESC_KEYS[key]) : '';
   const ico = CAT_ICON[key] || 'folder';
   const size = formatBytes(Number(c.sizeBytes || 0));
   const pending = c.pendingPath;
   const overridden = c.overridden;
   const liveTag = c.liveMigratable === false
-    ? `<span class="tf-cat-badge warn" title="Zmiana wymaga restartu aplikacji">restart</span>`
+    ? `<span class="tf-cat-badge warn" title="${escapeAttr(I18n.t('settings.storage.restart_badge_title'))}">${escapeHtml(I18n.t('settings.storage.restart_badge'))}</span>`
     : '';
   const pendingRow = pending
-    ? `<div class="tf-cat-pending">${icon('clock')} Zmiana zaplanowana na następny start: <code>${escapeHtml(pending)}</code></div>`
+    ? `<div class="tf-cat-pending">${icon('clock')} ${escapeHtml(I18n.t('settings.storage.pending_change'))} <code>${escapeHtml(pending)}</code></div>`
     : '';
   return `
     <div class="tf-cat-row${overridden ? ' overridden' : ''}" data-cat="${escapeAttr(key)}">
@@ -139,7 +145,7 @@ function renderCategoryRow(c) {
         ${pendingRow}
       </div>
       <div class="tf-cat-actions">
-        <tf-button variant="secondary" size="sm" icon="folder" data-change="${escapeAttr(key)}">Zmień katalog</tf-button>
+        <tf-button variant="secondary" size="sm" icon="folder" data-change="${escapeAttr(key)}">${escapeHtml(I18n.t('settings.storage.change_dir'))}</tf-button>
       </div>
     </div>
   `;
@@ -166,7 +172,7 @@ async function openChangeFlow(cat, reload) {
   const newPath = await openDirectoryPicker(cat);
   if (!newPath) return;
   if (newPath === cat.path) {
-    toast('To ta sama lokalizacja co obecna.', 'warning');
+    toast(I18n.t('settings.storage.toast_same_location'), 'warning');
     return;
   }
   await openMigrateConfirm(cat, newPath, reload);
@@ -179,9 +185,9 @@ async function openChangeFlow(cat, reload) {
 function openDirectoryPicker(cat) {
   return new Promise((resolve) => {
     ensureStyles();
-    const label = CAT_LABEL[cat.key] || cat.key;
+    const label = categoryLabel(cat.key);
     const win = document.createElement('tf-window');
-    win.setAttribute('title', `Wybierz katalog — ${label}`);
+    win.setAttribute('title', I18n.t('settings.storage.picker_title', { label }));
     win.setAttribute('draggable', '');
     win.setAttribute('min-width', '520');
     win.setAttribute('width', '560');
@@ -192,10 +198,10 @@ function openDirectoryPicker(cat) {
     body.slot = 'body';
     body.innerHTML = `
       <div class="tf-picker">
-        <div class="tf-tree" id="tf-picker-tree"><div class="tf-tree-loading">Wczytywanie…</div></div>
+        <div class="tf-tree" id="tf-picker-tree"><div class="tf-tree-loading">${escapeHtml(I18n.t('common.loading'))}</div></div>
         <div class="tf-picked-bar">
-          <span class="tf-picked-lab">Wybrano:</span>
-          <span class="tf-picked-val" id="tf-picked-val">—</span>
+          <span class="tf-picked-lab">${escapeHtml(I18n.t('settings.storage.picked'))}</span>
+          <span class="tf-picked-val" id="tf-picked-val">-</span>
           <span class="tf-picked-free" id="tf-picked-free"></span>
         </div>
       </div>
@@ -206,10 +212,10 @@ function openDirectoryPicker(cat) {
     footer.slot = 'footer';
     footer.style.cssText = 'display:flex;gap:8px;align-items:center;width:100%;';
     footer.innerHTML = `
-      <tf-button variant="ghost" icon="folder" id="tf-new-dir">Nowy katalog</tf-button>
+      <tf-button variant="ghost" icon="folder" id="tf-new-dir">${escapeHtml(I18n.t('settings.storage.new_dir'))}</tf-button>
       <span style="flex:1"></span>
-      <tf-button variant="ghost" id="tf-pick-cancel">Anuluj</tf-button>
-      <tf-button variant="primary" icon="check" id="tf-pick-ok" disabled>Wybierz katalog</tf-button>
+      <tf-button variant="ghost" id="tf-pick-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="check" id="tf-pick-ok" disabled>${escapeHtml(I18n.t('settings.storage.pick_dir'))}</tf-button>
     `;
     win.appendChild(footer);
     document.body.appendChild(win);
@@ -232,7 +238,7 @@ function openDirectoryPicker(cat) {
       selected = path;
       pickedValEl.textContent = path;
       pickedFreeEl.textContent = Number.isFinite(freeBytes)
-        ? `wolne: ${formatBytes(freeBytes)}`
+        ? I18n.t('settings.storage.free_space', { size: formatBytes(freeBytes) })
         : '';
       okBtn.removeAttribute('disabled');
     }
@@ -245,14 +251,14 @@ function openDirectoryPicker(cat) {
         if (entries.length === 0) {
           const empty = document.createElement('div');
           empty.className = 'tf-tree-empty';
-          empty.textContent = '(brak podkatalogów)';
+          empty.textContent = I18n.t('settings.storage.no_subdirs');
           container.appendChild(empty);
         }
         for (const e of entries) {
           container.appendChild(buildNode(e, depth));
         }
       } catch (err) {
-        container.innerHTML = `<div class="tf-tree-empty err">${escapeHtml(err.message || 'błąd')}</div>`;
+        container.innerHTML = `<div class="tf-tree-empty err">${escapeHtml(err.message || I18n.t('common.error'))}</div>`;
       }
     }
 
@@ -307,14 +313,14 @@ function openDirectoryPicker(cat) {
 
     footer.querySelector('#tf-new-dir').addEventListener('click', async () => {
       if (!selected) {
-        toast('Najpierw zaznacz katalog nadrzędny w drzewku.', 'warning');
+        toast(I18n.t('settings.storage.toast_pick_parent'), 'warning');
         return;
       }
       const name = await promptFolderName();
       if (!name) return;
       try {
         const resp = await ApiBinary.one('storageCreateDirRequest', { parent: selected, name });
-        toast(`Utworzono katalog ${name}`, 'success');
+        toast(I18n.t('settings.storage.toast_dir_created', { name }), 'success');
         // Rebuild tree from start to surface the new dir, then select it.
         treeEl.innerHTML = '';
         await loadChildren(startPath, treeEl, 0);
@@ -329,20 +335,20 @@ function openDirectoryPicker(cat) {
 function promptFolderName() {
   return new Promise((resolve) => {
     const win = document.createElement('tf-window');
-    win.setAttribute('title', 'Nowy katalog');
+    win.setAttribute('title', I18n.t('settings.storage.new_dir'));
     win.setAttribute('min-width', '360');
     win.setAttribute('width', '400');
     win.setAttribute('modal', '');
     const body = document.createElement('div');
     body.slot = 'body';
-    body.innerHTML = `<tf-input id="tf-newdir-name" label="Nazwa katalogu" placeholder="np. tentaflow-models"></tf-input>`;
+    body.innerHTML = `<tf-input id="tf-newdir-name" label="${escapeAttr(I18n.t('settings.storage.dir_name'))}" placeholder="${escapeAttr(I18n.t('settings.storage.dir_name_placeholder'))}"></tf-input>`;
     win.appendChild(body);
     const footer = document.createElement('div');
     footer.slot = 'footer';
     footer.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;width:100%;';
     footer.innerHTML = `
-      <tf-button variant="ghost" id="tf-newdir-cancel">Anuluj</tf-button>
-      <tf-button variant="primary" icon="check" id="tf-newdir-ok">Utwórz</tf-button>
+      <tf-button variant="ghost" id="tf-newdir-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
+      <tf-button variant="primary" icon="check" id="tf-newdir-ok">${escapeHtml(I18n.t('common.create'))}</tf-button>
     `;
     win.appendChild(footer);
     document.body.appendChild(win);
@@ -368,33 +374,31 @@ function promptFolderName() {
 function openMigrateConfirm(cat, newPath, reload) {
   return new Promise((resolve) => {
     ensureStyles();
-    const label = CAT_LABEL[cat.key] || cat.key;
+    const label = categoryLabel(cat.key);
     const size = formatBytes(Number(cat.sizeBytes || 0));
     const restartOnly = cat.liveMigratable === false;
     const win = document.createElement('tf-window');
-    win.setAttribute('title', 'Przenieść istniejące dane?');
+    win.setAttribute('title', I18n.t('settings.storage.migrate_title'));
     win.setAttribute('min-width', '480');
     win.setAttribute('width', '520');
     win.setAttribute('initial-x', 'center');
     win.setAttribute('initial-y', 'center');
 
     const restartNote = restartOnly
-      ? `<div class="tf-mig-warn">${icon('info')} <div>Ta kategoria (<strong>${escapeHtml(label)}</strong>) trzyma otwarte pliki przez cały czas działania. Przeniesienie wykona się przy <strong>następnym starcie</strong> aplikacji — aplikacja nie zostanie zrestartowana teraz.</div></div>`
-      : `<div class="tf-mig-warn">${icon('info')} <div>Usługi zależne zostaną wstrzymane na czas przenoszenia i wznowione automatycznie — <strong>bez restartu aplikacji</strong>.</div></div>`;
+      ? `<div class="tf-mig-warn">${icon('info')} <div>${I18n.t('settings.storage.migrate_note_restart', { label: escapeHtml(label) })}</div></div>`
+      : `<div class="tf-mig-warn">${icon('info')} <div>${I18n.t('settings.storage.migrate_note_live')}</div></div>`;
 
     const body = document.createElement('div');
     body.slot = 'body';
     body.innerHTML = `
       <div class="tf-mig-ask">
         <p class="form-hint" style="margin:0 0 14px;">
-          W obecnej lokalizacji znajduje się <strong>${escapeHtml(size)}</strong> danych.
-          Możesz je przenieść do nowego katalogu (fizyczne <strong>przeniesienie</strong>, nie kopiowanie),
-          albo tylko przełączyć ścieżkę i zostawić dane w starej lokalizacji.
+          ${I18n.t('settings.storage.migrate_intro', { size: escapeHtml(size) })}
         </p>
         <div class="tf-path-diff">
-          <div class="row old"><span class="k">Z</span><code>${escapeHtml(cat.path || '')}</code></div>
-          <div class="mid">${icon('arrow')} przeniesienie danych</div>
-          <div class="row new"><span class="k">Do</span><code>${escapeHtml(newPath)}</code></div>
+          <div class="row old"><span class="k">${escapeHtml(I18n.t('settings.storage.path_from'))}</span><code>${escapeHtml(cat.path || '')}</code></div>
+          <div class="mid">${icon('arrow')} ${escapeHtml(I18n.t('settings.storage.path_move'))}</div>
+          <div class="row new"><span class="k">${escapeHtml(I18n.t('settings.storage.path_to'))}</span><code>${escapeHtml(newPath)}</code></div>
         </div>
         ${restartNote}
       </div>
@@ -405,10 +409,10 @@ function openMigrateConfirm(cat, newPath, reload) {
     footer.slot = 'footer';
     footer.style.cssText = 'display:flex;gap:8px;align-items:center;width:100%;';
     footer.innerHTML = `
-      <tf-button variant="ghost" id="tf-mig-cancel">Anuluj</tf-button>
+      <tf-button variant="ghost" id="tf-mig-cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
       <span style="flex:1"></span>
-      <tf-button variant="ghost" id="tf-mig-noswitch">Przełącz bez przenoszenia</tf-button>
-      <tf-button variant="primary" icon="transform" id="tf-mig-move">Przenieś dane</tf-button>
+      <tf-button variant="ghost" id="tf-mig-noswitch">${escapeHtml(I18n.t('settings.storage.switch_only'))}</tf-button>
+      <tf-button variant="primary" icon="transform" id="tf-mig-move">${escapeHtml(I18n.t('settings.storage.move_data'))}</tf-button>
     `;
     win.appendChild(footer);
     document.body.appendChild(win);
@@ -432,10 +436,10 @@ function openMigrateConfirm(cat, newPath, reload) {
         if (resp.mode === 'live' && resp.jobId) {
           openProgressModal(cat, newPath, resp.jobId, reload);
         } else if (resp.mode === 'boot') {
-          toast('Przeniesienie zaplanowane na następny start aplikacji.', 'success');
+          toast(I18n.t('settings.storage.toast_scheduled'), 'success');
           reload?.();
         } else {
-          toast('Ścieżka przełączona.', 'success');
+          toast(I18n.t('settings.storage.toast_switched'), 'success');
           reload?.();
         }
       } catch (err) {
@@ -451,17 +455,17 @@ function openMigrateConfirm(cat, newPath, reload) {
 }
 
 const MIG_STEPS = [
-  { phase: 'pause', title: 'Wstrzymywanie usług zależnych' },
-  { phase: 'move', title: 'Przenoszenie danych' },
-  { phase: 'switch', title: 'Przełączanie ścieżki i weryfikacja' },
-  { phase: 'resume', title: 'Wznawianie usług' },
+  { phase: 'pause', titleKey: 'settings.storage.step_pause' },
+  { phase: 'move', titleKey: 'settings.storage.step_move' },
+  { phase: 'switch', titleKey: 'settings.storage.step_switch' },
+  { phase: 'resume', titleKey: 'settings.storage.step_resume' },
 ];
 
 function openProgressModal(cat, newPath, jobId, reload) {
   ensureStyles();
-  const label = CAT_LABEL[cat.key] || cat.key;
+  const label = categoryLabel(cat.key);
   const win = document.createElement('tf-window');
-  win.setAttribute('title', `Migracja danych — ${label}`);
+  win.setAttribute('title', I18n.t('settings.storage.progress_title', { label }));
   win.setAttribute('min-width', '480');
   win.setAttribute('width', '520');
   win.setAttribute('initial-x', 'center');
@@ -475,14 +479,14 @@ function openProgressModal(cat, newPath, jobId, reload) {
         <div class="tf-mig-step" data-phase="${s.phase}" data-idx="${i}">
           <div class="tf-mig-dot">${i + 1}</div>
           <div class="tf-mig-binfo">
-            <div class="tf-mig-title">${escapeHtml(s.title)}</div>
+            <div class="tf-mig-title">${escapeHtml(I18n.t(s.titleKey))}</div>
             <div class="tf-mig-sub" data-sub></div>
             ${s.phase === 'move' ? `<div class="tf-mig-prog" data-prog hidden><i></i></div><div class="tf-mig-progmeta" data-progmeta hidden></div>` : ''}
           </div>
         </div>
       `).join('')}
     </div>
-    <div class="tf-mig-note">${icon('info')} Aplikacja działa dalej — migracja odbywa się w tle, bez restartu. Okno można zamknąć; migracja dokończy się w tle.</div>
+    <div class="tf-mig-note">${icon('info')} ${escapeHtml(I18n.t('settings.storage.progress_note'))}</div>
     <div class="tf-mig-log" id="tf-mig-log" hidden></div>
   `;
   win.appendChild(body);
@@ -490,7 +494,7 @@ function openProgressModal(cat, newPath, jobId, reload) {
   const footer = document.createElement('div');
   footer.slot = 'footer';
   footer.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;width:100%;';
-  footer.innerHTML = `<tf-button variant="ghost" id="tf-mig-hide">Ukryj — kontynuuj w tle</tf-button>`;
+  footer.innerHTML = `<tf-button variant="ghost" id="tf-mig-hide">${escapeHtml(I18n.t('settings.storage.hide_continue'))}</tf-button>`;
   win.appendChild(footer);
   document.body.appendChild(win);
 
@@ -545,7 +549,7 @@ function openProgressModal(cat, newPath, jobId, reload) {
     if (!b || b._variant !== 'DeploymentBody.StreamChunk') return;
     if (b.kind === 'phase') {
       markActive(b.phase);
-      appendLog(`— ${b.line || b.phase}`);
+      appendLog(`- ${b.line || b.phase}`);
     } else if (b.kind === 'progress') {
       if (b.phase) markActive(b.phase);
       setProgress(Number(b.progressPct || 0), b.line);
@@ -561,13 +565,13 @@ function openProgressModal(cat, newPath, jobId, reload) {
       const dot = el.querySelector('.tf-mig-dot');
       dot.innerHTML = `<svg class="icon"><use href="#i-check"/></svg>`;
     });
-    setProgress(100, 'gotowe');
+    setProgress(100, I18n.t('settings.storage.progress_done'));
     const ok = !b || b.finalStatus === 'success';
     if (ok) {
-      win.setAttribute('title', 'Migracja zakończona');
-      toast('Dane przeniesione — usługi wznowione.', 'success');
+      win.setAttribute('title', I18n.t('settings.storage.progress_finished_title'));
+      toast(I18n.t('settings.storage.toast_migrated'), 'success');
     } else {
-      toast(`Migracja nieudana: ${b.errorMessage || ''}`, 'error');
+      toast(I18n.t('settings.storage.toast_migration_failed', { error: b.errorMessage || '' }), 'error');
     }
     reload?.();
   }
@@ -577,7 +581,7 @@ function openProgressModal(cat, newPath, jobId, reload) {
       unsubscribe = await ApiBinary.subscribe(
         'deploymentLogStreamRequest',
         { deployId: jobId, replayTail: true },
-        { onChunk, onEnd, onError: (e) => toast(`Migracja: ${e?.message || 'błąd streamu'}`, 'error') },
+        { onChunk, onEnd, onError: (e) => toast(I18n.t('settings.storage.toast_stream_error', { error: e?.message || '' }), 'error') },
       );
     } catch (err) {
       appendLog(`[stream error] ${err?.message || ''}`);

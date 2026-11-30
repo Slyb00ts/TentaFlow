@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/host_functions/doc_parse.rs
-// Opis: Host function `doc_parse_v1` (RAG E1.2) — parsuje OBRAZ strony dokumentu
+// Opis: Host function `doc_parse_v1` (RAG E1.2) - parsuje OBRAZ strony dokumentu
 //       na markdown + bloki layoutu przez serwis vision-parse (alias
 //       `rag-parse` → np. nemotron-parse). Orkiestracja w core: czyta CBOR
 //       input z pamieci WASM, woła `ModelRuntimeExecutor::execute_documents`
@@ -24,7 +24,7 @@ use crate::services::runtime::executor::DocumentParseRequest;
 const PERM_DOCUMENT_PARSE: &str = "document.parse";
 
 /// Domyślny alias gdy addon nie poda `model_alias`. Alias-aware failover jak
-/// `rag-reranker` — resolver schodzi na kolejne instancje przy awarii primary.
+/// `rag-reranker` - resolver schodzi na kolejne instancje przy awarii primary.
 const DEFAULT_PARSE_ALIAS: &str = "rag-parse";
 
 fn audit(state: &AddonState, result: &str, reason: Option<&str>) {
@@ -45,7 +45,7 @@ fn audit(state: &AddonState, result: &str, reason: Option<&str>) {
 ///
 /// Input CBOR: `DocParseInput { image_b64, mime, model_alias? }`.
 /// Output CBOR: `DocParseOutput { markdown, blocks, page_count }`.
-/// Wymaga `document.parse`. Risk class B — dokumenty mogą nieść dane regulowane.
+/// Wymaga `document.parse`. Risk class B - dokumenty mogą nieść dane regulowane.
 pub fn doc_parse_v1(
     mut caller: WasmCaller<'_, AddonState>,
     input_ptr: i32,
@@ -132,14 +132,14 @@ pub fn doc_parse_v1(
     };
 
     // Tożsamość callera musi trafić do `ctx.user`, bo flow-meta bierze user z
-    // `ctx.user` (nie z pól request). `AddonState` nie nosi roli — addon-caller
+    // `ctx.user` (nie z pól request). `AddonState` nie nosi roli - addon-caller
     // dostaje domyślną rolę `user` (brak admin-bypassu). Bez user_id ctx zostaje
     // bez usera (wywołanie systemowe).
     let caller_user = user_id
         .filter(|id| !id.is_empty())
         .map(|id| crate::auth::acl::UserContext::new(id, "user"));
 
-    // §2.5 — the per-call stamp on the worker, NOT a hardcoded `Addon`: the
+    // §2.5 - the per-call stamp on the worker, NOT a hardcoded `Addon`: the
     // Admin Scheduler lends the same worker with a `Scheduler` provenance.
     let mut ctx = ExecutionContext::new(
         caller_user,

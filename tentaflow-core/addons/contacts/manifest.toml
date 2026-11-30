@@ -2,7 +2,7 @@
 id = "contacts"
 name = "Contacts"
 version = "0.1.0"
-description = "Centralna baza firm, osob, zatrudnien i relacji dla CRM, Calendar, Billing, Activity i narzedzi AI."
+description = "Centralna baza firm, osób, zatrudnień i relacji dla CRM, Calendar, Billing, Activity i narzędzi AI."
 category = "crm"
 keywords = ["contacts", "crm", "firmy", "osoby", "relacje", "nip"]
 author = "TentaFlow"
@@ -15,32 +15,32 @@ wasm_file = "addon.wasm"
 
 [[permission]]
 id = "sql.read"
-display_name = "Odczyt kontaktow"
+display_name = "Odczyt kontaktów"
 description = "Czyta firmy, osoby, zatrudnienia, tagi i relacje z bazy Contacts."
 risk = "medium"
 
 [[permission]]
 id = "sql.write"
-display_name = "Zapis kontaktow"
+display_name = "Zapis kontaktów"
 description = "Tworzy i aktualizuje firmy, osoby, zatrudnienia i relacje w bazie Contacts."
 risk = "medium"
 
 [[permission]]
 id = "http.request"
 display_name = "Wyszukiwanie firm online"
-description = "Pobiera aktualne dane firm z oficjalnego Wykazu VAT Ministerstwa Finansow."
+description = "Pobiera aktualne dane firm z oficjalnego Wykazu VAT Ministerstwa Finansów."
 risk = "high"
 
 [[permission]]
 id = "llm"
-display_name = "Analiza AI kontaktow"
-description = "Uzywa lokalnego LLM do ekstrakcji kontaktow i rekomendacji relacyjnych."
+display_name = "Analiza AI kontaktów"
+description = "Używa lokalnego LLM do ekstrakcji kontaktów i rekomendacji relacyjnych."
 risk = "medium"
 
 [[permission]]
 id = "ui"
 display_name = "Interfejs Contacts"
-description = "Renderuje pelne widoki aplikacji Contacts w launcherze TentaFlow."
+description = "Renderuje pełne widoki aplikacji Contacts w launcherze TentaFlow."
 risk = "low"
 
 [[network_rule]]
@@ -82,7 +82,7 @@ auto_start = false
 
 [[tool]]
 id = "search_contacts"
-display_name = "Szukaj kontaktow"
+display_name = "Szukaj kontaktów"
 description = "Wyszukuje firmy i osoby po nazwie, NIP, REGON, emailu, stanowisku lub tagach."
 keywords = ["contacts", "search", "firma", "osoba"]
 
@@ -101,13 +101,13 @@ required = false
 [[tool.parameter]]
 name = "limit"
 param_type = "number"
-description = "Maksymalna liczba wynikow."
+description = "Maksymalna liczba wyników."
 required = false
 
 [[tool]]
 id = "get_company"
-display_name = "Pobierz firme"
-description = "Pobiera szczegoly firmy wraz z osobami kontaktowymi i relacjami grupy."
+display_name = "Pobierz firmę"
+description = "Pobiera szczegóły firmy wraz z osobami kontaktowymi i relacjami grupy."
 keywords = ["contacts", "company", "firma"]
 
 [[tool.parameter]]
@@ -118,8 +118,8 @@ required = true
 
 [[tool]]
 id = "get_person"
-display_name = "Pobierz osobe"
-description = "Pobiera szczegoly osoby wraz z obecnym zatrudnieniem i relacjami."
+display_name = "Pobierz osobę"
+description = "Pobiera szczegóły osoby wraz z obecnym zatrudnieniem i relacjami."
 keywords = ["contacts", "person", "osoba"]
 
 [[tool.parameter]]
@@ -130,8 +130,8 @@ required = true
 
 [[tool]]
 id = "create_company"
-display_name = "Utworz firme"
-description = "Tworzy firme recznie albo po lookup online po NIP/REGON."
+display_name = "Utwórz firmę"
+description = "Tworzy firmę ręcznie albo po lookup online po NIP/REGON."
 keywords = ["contacts", "company", "create", "nip"]
 
 [[tool.parameter]]
@@ -143,7 +143,7 @@ required = false
 [[tool.parameter]]
 name = "nip"
 param_type = "string"
-description = "NIP firmy. Gdy online_lookup=true, dane sa pobierane z MF."
+description = "NIP firmy. Gdy online_lookup=true, dane są pobierane z MF."
 required = false
 
 [[tool.parameter]]
@@ -155,19 +155,19 @@ required = false
 [[tool.parameter]]
 name = "online_lookup"
 param_type = "boolean"
-description = "Czy pobrac dane online z MF przed zapisem."
+description = "Czy pobrać dane online z MF przed zapisem."
 required = false
 
 [[tool]]
 id = "create_person"
-display_name = "Utworz osobe"
-description = "Tworzy osobe i opcjonalnie przypina ja do firmy."
+display_name = "Utwórz osobę"
+description = "Tworzy osobę i opcjonalnie przypina ją do firmy."
 keywords = ["contacts", "person", "create"]
 
 [[tool.parameter]]
 name = "first_name"
 param_type = "string"
-description = "Imie."
+description = "Imię."
 required = false
 
 [[tool.parameter]]
@@ -179,13 +179,13 @@ required = false
 [[tool.parameter]]
 name = "full_name"
 param_type = "string"
-description = "Pelne imie i nazwisko, gdy nie podano osobnych pol."
+description = "Pełne imię i nazwisko, gdy nie podano osobnych pól."
 required = false
 
 [[tool.parameter]]
 name = "email"
 param_type = "string"
-description = "Glowny email."
+description = "Główny email."
 required = false
 
 [[tool.parameter]]
@@ -202,8 +202,8 @@ required = false
 
 [[tool]]
 id = "attach_person_to_company"
-display_name = "Przypnij osobe do firmy"
-description = "Dodaje lub odswieza zatrudnienie osoby w firmie."
+display_name = "Przypnij osobę do firmy"
+description = "Dodaje lub odświeża zatrudnienie osoby w firmie."
 keywords = ["contacts", "employment", "relationship"]
 
 [[tool.parameter]]
@@ -239,13 +239,13 @@ required = true
 [[tool.parameter]]
 name = "current_only"
 param_type = "boolean"
-description = "Czy zwrocic tylko biezace zatrudnienia."
+description = "Czy zwrócić tylko bieżące zatrudnienia."
 required = false
 
 [[tool]]
 id = "get_relationship_map"
 display_name = "Mapa relacji"
-description = "Zwraca graf osob i relacji dla firmy albo osoby."
+description = "Zwraca graf osób i relacji dla firmy albo osoby."
 keywords = ["contacts", "relations", "map"]
 
 [[tool.parameter]]
@@ -280,20 +280,20 @@ required = false
 
 [[tool]]
 id = "extract_from_text"
-display_name = "Wyciagnij kontakty z tekstu"
-description = "Uzywa LLM do przygotowania propozycji firm, osob i relacji z maila, notatki lub transkrypcji. Nie zapisuje bez potwierdzenia."
+display_name = "Wyciągnij kontakty z tekstu"
+description = "Używa LLM do przygotowania propozycji firm, osób i relacji z maila, notatki lub transkrypcji. Nie zapisuje bez potwierdzenia."
 keywords = ["contacts", "ai", "extract"]
 
 [[tool.parameter]]
 name = "text"
 param_type = "string"
-description = "Tekst zrodlowy."
+description = "Tekst źródłowy."
 required = true
 
 [[tool]]
 id = "compute_person_insights"
 display_name = "Wnioski AI o osobie"
-description = "Generuje krotkie wnioski o osobie na podstawie danych Contacts. Bez danych Activity/CRM wynik jest ograniczony."
+description = "Generuje krótkie wnioski o osobie na podstawie danych Contacts. Bez danych Activity/CRM wynik jest ograniczony."
 keywords = ["contacts", "ai", "insights"]
 
 [[tool.parameter]]

@@ -1,4 +1,4 @@
-// ===== File: llama.ron — Llama-family tensor-role map (GGUF + HF naming) =====
+// ===== File: llama.ron - Llama-family tensor-role map (GGUF + HF naming) =====
 (
     name: "llama",
     gguf_arch: "llama",

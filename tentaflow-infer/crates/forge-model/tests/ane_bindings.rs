@@ -1,8 +1,8 @@
-// ===== File: ane_bindings.rs — lista wiązań projekcji dla ramienia ANE, na Bieliku =====
+// ===== File: ane_bindings.rs - lista wiązań projekcji dla ramienia ANE, na Bieliku =====
 //
 // `projection_bindings` jest tym, co strona CoreML dostaje zamiast dostępu do
 // wag: indeks, rola i kształt. Kształt jest tu sprawdzany na PRAWDZIWYM
-// checkpoincie, bo to on decyduje, czy model CoreML o stałym ogonie pasuje —
+// checkpoincie, bo to on decyduje, czy model CoreML o stałym ogonie pasuje -
 // a zły kształt z tej listy nie objawiłby się błędem, tylko innym modelem.
 
 #![cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
@@ -40,7 +40,7 @@ fn every_layer_of_bielik_binds_seven_projections_with_their_real_shapes() {
     let shape = model.shape();
     let bindings = model.projection_bindings();
 
-    // Bielik-Minitron-7B ma 40 warstw (nie 32 jak Llama-7B) — liczba wpisów
+    // Bielik-Minitron-7B ma 40 warstw (nie 32 jak Llama-7B) - liczba wpisów
     // wynika z checkpointu, a nie z założenia.
     let layers = shape.layers;
     assert_eq!(

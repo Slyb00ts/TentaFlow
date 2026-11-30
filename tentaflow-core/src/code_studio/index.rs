@@ -1,9 +1,9 @@
-// ===== File: code_studio/index.rs — semantic index of a workspace repository (§14) =====
+// ===== File: code_studio/index.rs - semantic index of a workspace repository (§14) =====
 //
 // One vector namespace per workspace: scope `cs-<workspace_id>`, namespace
 // `code`, created AT the workspace directory (`<workspace>/vectors/`) so the
 // index lives and dies with the workspace instead of leaking into the shared
-// addon vector tree. Quotas per (org, addon) still apply — the scope IS the
+// addon vector tree. Quotas per (org, addon) still apply - the scope IS the
 // addon id as far as the namespace manager is concerned.
 //
 // Four decisions shape this module.
@@ -19,7 +19,7 @@
 // pull or a merge the branch moves; `diff_name_status(indexed_commit, head)`
 // names the files that changed and only those are re-embedded. The per-file
 // ledger (`index_files`) carries the blob id, so even a full rebuild skips
-// content it already embedded — which is what makes a run stopped by the time
+// content it already embedded - which is what makes a run stopped by the time
 // budget resumable instead of wasteful.
 //
 // **A stale index says so.** `index_state` is per branch and only ever advances
@@ -72,7 +72,7 @@ pub const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Directory names skipped wherever they appear in a path. They hold build
 /// output and vendored dependencies, which a repository may well have
-/// committed — `.gitignore` cannot be relied on to exclude them.
+/// committed - `.gitignore` cannot be relied on to exclude them.
 const EXCLUDED_DIR_SEGMENTS: &[&str] = &["node_modules", "target", "dist", ".git"];
 
 /// How many chunks are embedded in one request.
@@ -82,7 +82,7 @@ const EMBED_BATCH: usize = 16;
 /// finishes over several passes; the state says "incomplete" in between.
 pub const DEFAULT_TIME_BUDGET: Duration = Duration::from_secs(300);
 
-/// Triggers arriving within this window collapse into a single run — a review
+/// Triggers arriving within this window collapse into a single run - a review
 /// that accepts eight files must not start eight passes.
 pub const REFRESH_DEBOUNCE: Duration = Duration::from_millis(1500);
 
@@ -110,7 +110,7 @@ pub trait CodeEmbedder: Send + Sync {
 }
 
 /// Production embedder: the platform executor under the shared `rag-embeddings`
-/// alias, through the same call Project Studio ingest uses — one embedding
+/// alias, through the same call Project Studio ingest uses - one embedding
 /// space for project knowledge and code.
 pub struct RouterEmbedder {
     router: Arc<Router>,
@@ -292,7 +292,7 @@ fn make_chunk(lines: &[&str], start: usize, end: usize) -> PlannedChunk {
     let body = lines[start..=end].join("\n");
     // A single line can be longer than the whole budget (a minified bundle is
     // one line of a megabyte). Windowing cannot split it, so the cut happens
-    // here — no chunk may exceed the embedding context, whatever its shape.
+    // here - no chunk may exceed the embedding context, whatever its shape.
     let body = if body.chars().count() > CHUNK_SIZE_CHARS {
         body.chars().take(CHUNK_SIZE_CHARS).collect()
     } else {
@@ -384,7 +384,7 @@ pub fn is_indexable_content(bytes: &[u8]) -> bool {
 
 /// Files of a commit that are candidates for indexing: regular blobs outside
 /// the excluded directories. Symlinks (mode 120000) and submodules (160000)
-/// are dropped — neither has content of its own in this repository.
+/// are dropped - neither has content of its own in this repository.
 fn walk_commit(broker: &Broker, handle: &RepoHandle, commit: &str) -> Result<Vec<RepoFile>> {
     let mut out: Vec<RepoFile> = broker
         .list_tree(handle, commit)?
@@ -530,7 +530,7 @@ fn cancels() -> &'static DashMap<String, Arc<AtomicBool>> {
 }
 
 /// Asks a running job to stop at the next file boundary. Returns false when no
-/// such job is registered — a finished job is not an error.
+/// such job is registered - a finished job is not an error.
 pub fn cancel_job(job_id: &str) -> bool {
     match cancels().get(job_id) {
         Some(flag) => {
@@ -563,7 +563,7 @@ pub struct BranchIndexState {
     pub chunks: u32,
     pub updated_at: Option<String>,
     pub last_error: Option<String>,
-    /// The index does not describe the current head. Not an error — search
+    /// The index does not describe the current head. Not an error - search
     /// still answers and reports itself degraded.
     pub stale: bool,
 }
@@ -655,7 +655,7 @@ fn branch_totals(pool: &DbPool, branch: &str) -> Result<(u32, u32)> {
     Ok((row.0 as u32, row.1 as u32))
 }
 
-/// Deterministic ref id from (branch, path, chunk index) — FNV-1a 64-bit, the
+/// Deterministic ref id from (branch, path, chunk index) - FNV-1a 64-bit, the
 /// same construction Project Studio uses, so re-indexing a file REPLACES its
 /// vectors instead of duplicating them. ref_id 0 is reserved by zvec.
 fn ref_id_for(branch: &str, path: &str, chunk_index: u32) -> u64 {
@@ -673,7 +673,7 @@ fn ref_id_for(branch: &str, path: &str, chunk_index: u32) -> u64 {
     }
 }
 
-/// Metadata schema of the `code` namespace — §14's chunk metadata, plus the
+/// Metadata schema of the `code` namespace - §14's chunk metadata, plus the
 /// body so a hit can be rendered without going back to git.
 pub fn chunk_field_specs() -> Vec<FieldSpec> {
     vec![
@@ -720,7 +720,7 @@ pub fn chunk_field_specs() -> Vec<FieldSpec> {
 // =============================================================================
 
 /// What one pass did. `complete = false` means the branch state was NOT moved
-/// to the new head — the caller is looking at a partial index that says so.
+/// to the new head - the caller is looking at a partial index that says so.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct IndexRunReport {
     pub job_id: String,
@@ -731,7 +731,7 @@ pub struct IndexRunReport {
     pub files_removed: u32,
     pub chunks_written: u32,
     pub complete: bool,
-    /// `time_budget_exceeded` | `cancelled` — set only when `complete` is false.
+    /// `time_budget_exceeded` | `cancelled` - set only when `complete` is false.
     pub stopped_reason: Option<String>,
 }
 
@@ -996,7 +996,7 @@ impl CodeIndex {
         // An incomplete previous pass invalidates the diff shortcut: files that
         // did not change since the base commit may still be missing from the
         // index, and a diff would never name them. The full walk is cheap here
-        // anyway — the per-file ledger skips whatever was already embedded.
+        // anyway - the per-file ledger skips whatever was already embedded.
         let incomplete = previous
             .as_ref()
             .map(|(_, error)| error.is_some())
@@ -1182,7 +1182,7 @@ impl CodeIndex {
         for entry in broker.diff_name_status(handle, base, head)? {
             match by_path.get(entry.path.as_str()) {
                 Some(file) => work.push((*file).clone()),
-                // Deleted, or moved into a directory the index excludes — both
+                // Deleted, or moved into a directory the index excludes - both
                 // mean "no longer in the index".
                 None => removed.push(entry.path),
             }
@@ -1193,7 +1193,7 @@ impl CodeIndex {
     }
 
     /// Embeds and stores one file. `Ok(None)` means the content was refused
-    /// (too large, binary, or empty after chunking) — a skip, not a failure.
+    /// (too large, binary, or empty after chunking) - a skip, not a failure.
     async fn index_one(
         &self,
         branch: &str,
@@ -1358,7 +1358,7 @@ impl CodeIndex {
     }
 
     /// Removes the vectors of one file. Exact, because the ref ids are derived
-    /// from (branch, path, index) and the count is recorded — no filtered
+    /// from (branch, path, index) and the count is recorded - no filtered
     /// search whose recall would decide how much of a file survives.
     fn delete_chunks(&self, branch: &str, path: &str, chunks: u32) -> Result<()> {
         if chunks == 0 {
@@ -1386,7 +1386,7 @@ impl CodeIndex {
     ///
     /// The outcome carries `degraded`: hits from a branch whose index is behind
     /// its head, or an index that does not exist yet, are still returned but
-    /// must not be presented as authoritative — grep is (§14).
+    /// must not be presented as authoritative - grep is (§14).
     pub async fn search(
         &self,
         query: &str,
@@ -1528,7 +1528,7 @@ pub fn start_rebuild(index: Arc<CodeIndex>, branch: &str) -> String {
     job_id
 }
 
-/// Debounced incremental refresh — the hook for an accepted patch set, a
+/// Debounced incremental refresh - the hook for an accepted patch set, a
 /// checkout, a pull and a merge. Repeated calls inside `REFRESH_DEBOUNCE`
 /// collapse into one pass, and the pass itself queues per workspace.
 pub fn schedule_refresh(index: Arc<CodeIndex>, branch: &str) {
@@ -1658,7 +1658,7 @@ mod tests {
         }
 
         /// Writes files into the reference worktree, stages and commits them
-        /// with the system git — the broker's own commit path builds trees from
+        /// with the system git - the broker's own commit path builds trees from
         /// accepted blobs, which is not what a fixture needs.
         fn commit(&self, files: &[(&str, &str)]) -> String {
             let work = self.root.join("repo");
@@ -1955,7 +1955,7 @@ mod tests {
         index.rebuild("main").await.unwrap();
         assert!(!index.status().unwrap()[0].stale);
 
-        // The branch moves under the index — exactly what a checkout, a pull or
+        // The branch moves under the index - exactly what a checkout, a pull or
         // an accepted patch set does.
         fx.commit(&[("a.rs", "fn a() { changed(); }\n")]);
         let state = index.status().unwrap();
@@ -1963,7 +1963,7 @@ mod tests {
         assert!(main.stale, "the index claimed to be current after a commit");
         assert_ne!(main.indexed_commit.as_deref(), main.head_commit.as_deref());
 
-        // A branch that was never indexed has no row at all — it cannot look
+        // A branch that was never indexed has no row at all - it cannot look
         // fresh either.
         let work = fx.root.join("repo");
         git(&work, &["checkout", "-b", "feature"]);

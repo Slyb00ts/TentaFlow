@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/init.rs — M2 replication startup/shutdown (agent G)
+// File: bus/replication/init.rs - M2 replication startup/shutdown (agent G)
 // =============================================================================
 //
 // The one function `tentaflow/src/main.rs` (coordinator) calls after mesh
@@ -10,27 +10,27 @@
 // `manager::ReplicationManager`, installs it as the mesh's `ALPN_BUS`
 // accept handler, replays this node's existing assignments, and spawns the
 // three background loops a running `ReplicationManager` needs (lease
-// watchdog, mesh-disconnect forwarding, ledger-materialization poll — see
+// watchdog, mesh-disconnect forwarding, ledger-materialization poll - see
 // each loop's own doc below for why each exists and, for the last one,
 // why it is a poll rather than a push).
 //
 // LEDGER MATERIALIZATION SIGNAL (M2 simplification, PLAN-M2 §3 item 3):
 // there is no "core resource materialized" hook anywhere in `sync::
 // core_materializer`/`sync::runtime` this file could subscribe to instead
-// — `core_materializer::apply_core_operation` is a plain synchronous
+// - `core_materializer::apply_core_operation` is a plain synchronous
 // function called from the ledger's own apply path with no observer
 // callback, event channel, or `tokio::sync::watch` of any kind threaded
 // through it. Adding one is a `sync/*` change outside this task's
 // exclusive file list (`bus/replication/**` only). The documented
-// fallback below — polling `bus_assignment_list_for_node` every 1 s and
-// diffing `(leader_epoch, updated_at_ms)` per partition — is therefore
+// fallback below - polling `bus_assignment_list_for_node` every 1 s and
+// diffing `(leader_epoch, updated_at_ms)` per partition - is therefore
 // the M2 answer; a future wave that adds a real materialization hook can
 // replace `spawn_assignment_poll_loop` with a subscriber without changing
 // this function's public signature.
 //
 // WHAT THE POLL IS NO LONGER THE ONLY THING FOR (wave 3, agent G2): a 1 s
 // poll is fine for state that can wait a second, and fatal for a leader
-// already dialing in on the wrong millisecond of that second — which is
+// already dialing in on the wrong millisecond of that second - which is
 // what made `tests/process_three_node_bus_failover.rs`'s smoke test publish
 // into `isr=1, required=2` while every node's own `ROLE` already said
 // Leader/Follower. `ReplicationManager::accept_stream` therefore now
@@ -38,7 +38,7 @@
 // (`manager::await_local_assignment`, bounded by `manager::ASSIGNMENT_AWAIT`)
 // instead of bouncing the Hello, so an inbound stream no longer depends on
 // this loop's timing at all. What this loop still owns, and only it owns:
-// assignments NOBODY has dialed — a restarted node catching up on
+// assignments NOBODY has dialed - a restarted node catching up on
 // partitions it leads, whose followers are the ones dialing nothing.
 
 use std::collections::HashMap;
@@ -73,28 +73,28 @@ pub struct ReplicationInitConfig {
     /// plan-app-platform §1.6/W5 review finding D1/D7: the caller must
     /// STATE which instance it is starting replication for, not leave this
     /// function to guess. Before this field existed, `init` bound the new
-    /// manager to `bus::global()` — "whichever single engine happens to be
-    /// running" — which is exactly wrong once a second instance exists:
+    /// manager to `bus::global()` - "whichever single engine happens to be
+    /// running" - which is exactly wrong once a second instance exists:
     /// racing `native_on_enable` calls resolve `global()` to instance A
     /// while wiring up instance B's manager (A's `publish` then reads B's
-    /// registry — cross-instance data inside one process), and once both
+    /// registry - cross-instance data inside one process), and once both
     /// engines are up `global()` returns `None` and the newer manager
     /// silently gets no coordinator at all (RF=1 semantics on a replicated
     /// topic, no error surfaced). `init` now resolves `bus::instance(&id)`
-    /// with this field and fails outright if that engine is not running —
+    /// with this field and fails outright if that engine is not running -
     /// see `init`'s own doc.
     pub instance_id: BusInstanceId,
     pub local_node_id: String,
     pub local_env: NodeEnvironment,
-    /// The contract with agent S — see `glue::PartitionProvider`'s own
+    /// The contract with agent S - see `glue::PartitionProvider`'s own
     /// doc. `bus::mod::BusService` is the real implementor. `init` checks
     /// this provider's own `instance_id()` against `instance_id` above and
-    /// fails if they disagree — two sources of truth for the same fact
+    /// fails if they disagree - two sources of truth for the same fact
     /// must never be allowed to drift silently.
     pub provider: Arc<dyn PartitionProvider>,
     /// Lease-watchdog poll cadence (PLAN-M2 §3 default: 500 ms). Also
     /// reused as the ledger-materialization poll's own cadence would be
-    /// too tight for that purpose (that loop hardcodes 1 s — see its own
+    /// too tight for that purpose (that loop hardcodes 1 s - see its own
     /// doc); this field is deliberately narrow to the one PLAN-M2 pins a
     /// number for.
     pub lease_check_interval: Duration,
@@ -140,14 +140,14 @@ fn fire_pre_wiring_hook(id: &BusInstanceId) {
 /// lease-check/mesh-event/assignment-poll background loops, and installs
 /// the manager as `cfg.instance_id`'s OWN `BusService` engine's
 /// `ReplicationCoordinator`/assignment store (`bus::instance(&cfg.
-/// instance_id)`, never `bus::global()` — `ReplicationInitConfig::
+/// instance_id)`, never `bus::global()` - `ReplicationInitConfig::
 /// instance_id`'s own doc explains why `global()` is unsafe here: it names
 /// "whichever single engine is running", not "this manager's engine").
 ///
 /// The engine lookup happens FIRST, before anything else this function
 /// builds (transport, ledger store, manager, router registration,
 /// background loops): `bus::instance` returning `None` means the engine
-/// this manager is meant to serve is not running yet — a startup-order bug
+/// this manager is meant to serve is not running yet - a startup-order bug
 /// in the caller (W6's `native_on_enable` must run `bus::init_instance`
 /// before `replication::init` for the same instance), surfaced as a hard
 /// error here rather than a `warn` log and a manager left running with no
@@ -158,7 +158,7 @@ fn fire_pre_wiring_hook(id: &BusInstanceId) {
 /// That first lookup is a check, not a hold. The wiring at the bottom of
 /// this function therefore re-resolves the same id and installs the
 /// coordinator only while the registry entry it resolved is still the very
-/// `Arc` looked up here — under the registry's own shard guard, so a
+/// `Arc` looked up here - under the registry's own shard guard, so a
 /// `bus::stop_instance` cannot slip between that re-check and the two
 /// `set_*` calls it guards. Read that call site's own comment for the
 /// bound on what this covers: it says nothing about a stop landing after
@@ -169,7 +169,7 @@ fn fire_pre_wiring_hook(id: &BusInstanceId) {
 /// build window makes this function `bail!` instead of wiring. The "an
 /// error return leaks nothing" contract above is weaker on THAT path than
 /// on the two early ones: `stop` has run, so nothing stays routable to this
-/// manager and nothing is wired into a `BusService` — but cancellation is
+/// manager and nothing is wired into a `BusService` - but cancellation is
 /// asynchronous (the three spawned loops, and the `ledger_store` clone the
 /// assignment poll holds, live until each task next polls its `select!`)
 /// and the mesh's shared `ALPN_BUS` accept handler stays installed for the
@@ -178,7 +178,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     if cfg.provider.instance_id() != cfg.instance_id.as_str() {
         anyhow::bail!(
             "replication::init: cfg.instance_id ({}) does not match \
-             cfg.provider.instance_id() ({}) — this ReplicationInitConfig was built \
+             cfg.provider.instance_id() ({}) - this ReplicationInitConfig was built \
              for the wrong engine",
             cfg.instance_id,
             cfg.provider.instance_id()
@@ -186,7 +186,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     }
     let svc = crate::bus::instance(&cfg.instance_id).ok_or_else(|| {
         anyhow::anyhow!(
-            "replication::init: no BusService engine running for instance '{}' — \
+            "replication::init: no BusService engine running for instance '{}' - \
              `bus::init_instance` must run before `replication::init` for this instance \
              (startup-order bug upstream, not a degraded mode to warn through)",
             cfg.instance_id
@@ -201,7 +201,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     // implements BOTH `AssignmentStore` and `LedgerAdmission` (`manager.
     // rs`'s "Alternate real AssignmentStore/LedgerAdmission" section) by
     // reaching `sync::runtime` internally, so this function needs no
-    // separately-injected `Arc<dyn SyncLedgerStore>` at all — one fewer
+    // separately-injected `Arc<dyn SyncLedgerStore>` at all - one fewer
     // required `ReplicationInitConfig` field than PLAN-M2 §3's literal
     // sketch, and one fewer thing for a caller to wire correctly.
     let ledger_store = Arc::new(SqliteLedgerAssignmentStore::new(cfg.db.clone()));
@@ -231,7 +231,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     );
 
     // `cfg.instance_id` (checked against `cfg.provider.instance_id()`
-    // above) is the ONE source of instance identity from here down —
+    // above) is the ONE source of instance identity from here down -
     // `ReplicationManagerConfig::instance_id`, the `router::register` key,
     // and every `ledger_store` call below all key off the exact same
     // typed value, never re-derived from the provider a second time.
@@ -256,14 +256,14 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     manager.set_forward_handler(Arc::downgrade(&svc) as Weak<dyn ForwardedPublishHandler>);
 
     // W5 review round 2 finding 1: this fallible read MUST run before
-    // `router::register` below, not after — the doc two paragraphs up
+    // `router::register` below, not after - the doc two paragraphs up
     // promises "an error return leaks nothing: no router registration, no
     // background loop", and that was false while this `?` sat after
     // `register`: a transient SQLite busy/locked here returned `Err` with
     // the manager already installed in `router`'s global `MANAGERS` table
     // and reachable from inbound `Hello`/`LeoQuery` streams, while the
     // caller (seeing `Err`) never holds the `Arc` and can never call
-    // `replication::stop` to unregister it — a half-live participant with
+    // `replication::stop` to unregister it - a half-live participant with
     // no lease watchdog, no mesh-disconnect loop, no assignment poll, and
     // `set_replication`/`set_assignment_store` never called, that the
     // ledger's lease machinery has no way to supervise or reap.
@@ -296,13 +296,13 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
 
     // W6 review finding (TOCTOU): `svc` was resolved by `cfg.instance_id`
     // at the very top of this function, and everything between there and
-    // here — transport, ledger store, manager, the fallible
+    // here - transport, ledger store, manager, the fallible
     // `list_for_node` read, `router::register`, the assignment replay, the
-    // three background loops — runs without any hold on the engine
+    // three background loops - runs without any hold on the engine
     // registry, so the engine `svc` names may have been stopped meanwhile.
     // Holding the registry across all of that setup would be its own,
     // worse defect (a registry lock spanning fjall/SQLite I/O and a mesh
-    // await), so the check moves down here instead — and is taken TOGETHER
+    // await), so the check moves down here instead - and is taken TOGETHER
     // with the wiring it guards, not before it:
     //
     // `instances().get(..)` hands back that entry's shard read guard, and
@@ -312,7 +312,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     // `get` then sees no entry, or a different `Arc` for a re-enabled
     // instance, and the wiring aborts) or it waits until the guard drops,
     // by which point the coordinator is installed and the caller is about
-    // to be told so. Nothing fallible or blocking runs under the guard —
+    // to be told so. Nothing fallible or blocking runs under the guard -
     // both setters are plain in-memory `parking_lot::RwLock` writes on
     // `BusService` (`bus::mod`'s `set_replication`/`set_assignment_store`)
     // and neither reads the engine registry, so this cannot deadlock
@@ -320,7 +320,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     //
     // Identity, not mere presence: `bus::init_instance` builds a BRAND-NEW
     // `BusService` for a re-enabled instance, so a stop→start cycle inside
-    // the window must fail this check too — the manager was built for the
+    // the window must fail this check too - the manager was built for the
     // engine that is now gone, not for its replacement. `Arc::ptr_eq`
     // decides that correctly here because our own `svc` clone keeps the old
     // allocation alive for the whole call, so a later `Arc::new(BusService
@@ -335,7 +335,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
     // production is `bus::native::ENABLE_DISABLE_LOCK`, held for the entire
     // body of `native_on_enable`,
     // `start_replication_for_already_enabled_instances` and
-    // `native_on_disable` — outside `#[cfg(test)]` those are the only
+    // `native_on_disable` - outside `#[cfg(test)]` those are the only
     // callers of `bus::stop_instance` and the only path into this function.
     // This block is defense in depth UNDER that lock, never a replacement
     // for it: deleting `ENABLE_DISABLE_LOCK` on the strength of what is
@@ -347,12 +347,12 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current.value(), &svc));
         if same_engine {
-            // `svc` is `cfg.instance_id`'s OWN engine — never
+            // `svc` is `cfg.instance_id`'s OWN engine - never
             // `bus::global()` (`ReplicationInitConfig::instance_id`'s doc
             // explains why that would be wrong here). Without
             // `set_assignment_store`, `create_topic`'s assignment-proposal
             // block (`bus::mod`'s `self.assignment_store()`) is permanently
-            // `None` on every production node — `set_replication` alone
+            // `None` on every production node - `set_replication` alone
             // wires the coordinator (role/preflight/snapshot), not the
             // store `create_topic` proposes new partition assignments into.
             // A live krytyk pass on M2 found the registry never got its
@@ -371,8 +371,8 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
         // installed under the same id) and cancels the shutdown token the
         // three loops spawned above select on. Two things it deliberately
         // does not do, and the doc on this function says so too:
-        // cancellation is asynchronous, so those tasks — and with them the
-        // `ledger_store` clone `spawn_assignment_poll_loop` captured — run
+        // cancellation is asynchronous, so those tasks - and with them the
+        // `ledger_store` clone `spawn_assignment_poll_loop` captured - run
         // until each next polls its `select!`; and the `ALPN_BUS` accept
         // handler `router::register` installed on `cfg.mesh` stays
         // installed, which is correct, since it is shared by every instance
@@ -380,7 +380,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
         stop(&manager);
         anyhow::bail!(
             "replication::init: instance '{}' stopped (or restarted) while its replication \
-             manager was being built — wiring aborted and the half-built manager torn down \
+             manager was being built - wiring aborted and the half-built manager torn down \
              rather than left driving an engine that is no longer registered",
             cfg.instance_id
         );
@@ -391,9 +391,9 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
 
 /// Shuts M2 replication down on this node: cancels every background loop
 /// `init` spawned and stops every partition this node currently leads or
-/// follows (`ReplicationManager::shutdown`'s own doc — flushes each
+/// follows (`ReplicationManager::shutdown`'s own doc - flushes each
 /// stopped partition's persisted meta best-effort). Does NOT clear
-/// `BusService::set_replication` — a `BusService` observing a coordinator
+/// `BusService::set_replication` - a `BusService` observing a coordinator
 /// whose partitions have all stopped degrades to `NotLeader`/`NoAssignment`
 /// on every call already (`preflight`/`role` both read the now-empty
 /// registry), the same effective behavior `set_replication(None)` would
@@ -403,7 +403,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
 /// Also removes this instance from `router`'s demux table (§7 W5): a
 /// stopped manager must not keep answering `Hello`/`LeoQuery` frames from
 /// its now-empty registry. Parse failure here would mean this manager's
-/// own `instance_id` was never a valid `BusInstanceId` to begin with — it
+/// own `instance_id` was never a valid `BusInstanceId` to begin with - it
 /// could not have been `router::register`ed in the first place, so there
 /// is nothing to unregister; logged rather than panicking, since shutdown
 /// must not fail partway through on a manager that was never routable.
@@ -417,7 +417,7 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
 /// Do NOT reorder these two. Round 3 review corrected the reason this
 /// ordering matters, and the corrected reason is much stronger than the
 /// one first written here: `shutdown` (`manager.rs:505-515`) does NOT
-/// empty the registry — it only `take()`s `leader`/`follower` out of each
+/// empty the registry - it only `take()`s `leader`/`follower` out of each
 /// surviving `PartitionEntry`. So with shutdown first, a `Hello` arriving
 /// in the window still finds its entry, still matches on epoch, still
 /// reaches `Verdict::Accept` (`manager.rs:777`), and `follower_factory
@@ -426,19 +426,19 @@ pub async fn init(cfg: ReplicationInitConfig) -> anyhow::Result<Arc<ReplicationM
 /// instance's partitions, with the shutdown token already cancelled and no
 /// lease watchdog to supervise it. That is follower resurrection, not the
 /// mere `ASSIGNMENT_AWAIT` latency an earlier version of this comment
-/// claimed — and a reader who believes the latency story will happily
+/// claimed - and a reader who believes the latency story will happily
 /// reorder these lines while wiring `native_on_disable` in W6.
 pub fn stop(manager: &Arc<ReplicationManager>) {
     match BusInstanceId::parse(manager.instance_id()) {
         // plan-app-platform §7 W6 carried-over finding #1: identity-checked
-        // removal (`Arc::ptr_eq`), not a plain by-id `unregister` — see
+        // removal (`Arc::ptr_eq`), not a plain by-id `unregister` - see
         // `router::unregister_if_current`'s own doc for why an enable→
         // disable→enable cycle needs this.
         Ok(id) => router::unregister_if_current(&id, manager),
         Err(e) => tracing::warn!(
             error = %e,
             "replication::stop: this manager's own instance_id does not parse as a \
-             BusInstanceId — it cannot have been router::register()ed, skipping unregister"
+             BusInstanceId - it cannot have been router::register()ed, skipping unregister"
         ),
     }
     manager.shutdown();
@@ -475,7 +475,7 @@ fn spawn_lease_check_loop(manager: Arc<ReplicationManager>, interval: Duration) 
 }
 
 /// PLAN-M2 §1b/§3: forwards `IrohMeshEvent::PeerDisconnected` into
-/// `ReplicationManager::on_peer_disconnected` — the lease-expiry
+/// `ReplicationManager::on_peer_disconnected` - the lease-expiry
 /// ACCELERATOR (never the only signal; `manager.rs`'s own doc), so a
 /// follower whose leader's mesh connection just dropped does not always
 /// have to wait out the full lease before starting an election. The same
@@ -497,7 +497,7 @@ fn spawn_peer_liveness_loop(manager: Arc<ReplicationManager>, mesh: Arc<IrohMesh
                     Ok(event) => manager.on_mesh_event(&event),
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         // A missed disconnect event only costs the
-                        // ACCELERATION this loop provides — the real
+                        // ACCELERATION this loop provides - the real
                         // `leader_lease_ms` watchdog (`follower.rs`)
                         // still fires on its own regardless. What
                         // reachability reports needs the real state back:
@@ -740,7 +740,7 @@ async fn next_poll(
 /// Module doc's "LEDGER MATERIALIZATION SIGNAL" section: polls this node's
 /// assignments every `ASSIGNMENT_POLL_INTERVAL` and applies any that
 /// changed (new partition, or an existing one whose `(leader_epoch,
-/// updated_at_ms)` moved — the cheapest correct "did this row change"
+/// updated_at_ms)` moved - the cheapest correct "did this row change"
 /// check available without a real change-data-capture hook, since
 /// `leader_epoch` alone would miss an ISR-only update and `updated_at_ms`
 /// alone would miss two updates landing in the same millisecond).
@@ -792,7 +792,7 @@ fn spawn_assignment_poll_loop(
                     // `list_for_node` only returns rows naming this node, so a
                     // partition this node stopped replicating (its row
                     // deleted with the topic, or rewritten without this node)
-                    // simply disappears from it — `apply_assignment` never
+                    // simply disappears from it - `apply_assignment` never
                     // sees a `NotReplica` row from here.
                     let dropped: Vec<manager_mod::PartitionKey> = known
                         .keys()
@@ -826,11 +826,11 @@ mod tests {
     use tentaflow_bus::Partition;
 
     // W5 review round 2 (the reviewer's own flagged gap): `init`'s two
-    // fail-hard guards — id-mismatch, missing-engine — were exercised only
+    // fail-hard guards - id-mismatch, missing-engine - were exercised only
     // through `tests/process_three_node_bus_failover.rs`, the one binary
     // with two deterministic PRE-EXISTING failures unrelated to either
     // guard (confirmed by re-running the same two tests against an
-    // unmodified pre-W5 `4689cee55` worktree — identical failure, zero
+    // unmodified pre-W5 `4689cee55` worktree - identical failure, zero
     // code from this file present). The fail-hard path itself had never
     // executed inside a PASSING test. These two do that directly, with no
     // dependency on mesh networking actually completing a handshake or on
@@ -840,7 +840,7 @@ mod tests {
     /// `instance_id()`. Both tests below only ever reach `init`'s two
     /// guards, both of which run before `cfg.provider.partition()`/
     /// `follower_stores()`/`producer_mark_for()`/`topic_acks()` could ever
-    /// be called — a fake this thin is sufficient, and means neither test
+    /// be called - a fake this thin is sufficient, and means neither test
     /// needs a real `BusService`/on-disk engine to prove either guard.
     struct FakeProvider(String);
     impl PartitionProvider for FakeProvider {
@@ -874,7 +874,7 @@ mod tests {
     }
 
     // `make_test_mesh_manager` now lives in `super::test_support` (shared
-    // with `router.rs`'s and `bus::native`'s test modules — it used to be
+    // with `router.rs`'s and `bus::native`'s test modules - it used to be
     // copy-pasted three times, see that module's doc). `cfg.mesh` is a
     // required `Arc<IrohMeshManager>` field, but neither test below ever
     // reaches the code that dials or accepts on it (both guards fire
@@ -896,14 +896,14 @@ mod tests {
             instance_id: BusInstanceId::parse("tentabus-aaaaaaaa").expect("valid id"),
             local_node_id: "n1".to_string(),
             local_env: NodeEnvironment::Prod,
-            // Deliberately a DIFFERENT id than `cfg.instance_id` above —
+            // Deliberately a DIFFERENT id than `cfg.instance_id` above -
             // this is the exact drift the check exists to catch.
             provider: Arc::new(FakeProvider("tentabus-bbbbbbbb".to_string())),
             lease_check_interval: ReplicationInitConfig::DEFAULT_LEASE_CHECK_INTERVAL,
         };
         // `ReplicationManager` (the `Ok` payload) has no `Debug` impl, so
         // `Result::expect_err`/`unwrap_err` (both require `T: Debug`) do
-        // not typecheck here — match instead.
+        // not typecheck here - match instead.
         let err = match init(cfg).await {
             Err(e) => e,
             Ok(_) => panic!(
@@ -923,7 +923,7 @@ mod tests {
         // A valid, freshly-invented id that no other test in this binary
         // ever calls `bus::init_instance`/`bus::init` for (every other
         // fixture in this crate's `bus::`/`bus::replication::` tests uses
-        // "tentabus-00000001" — chosen here specifically to avoid that
+        // "tentabus-00000001" - chosen here specifically to avoid that
         // shared id and any risk of colliding with a real registration a
         // concurrently running test made).
         const ID: &str = "tentabus-de000001";
@@ -955,7 +955,7 @@ mod tests {
         );
     }
 
-    /// Permissive `BusAuthorizer` for the registry-backed test below —
+    /// Permissive `BusAuthorizer` for the registry-backed test below -
     /// mirrors `bus::mod`'s own test-only `AllowAllAuthorizer`, duplicated
     /// here for the reason `bus::reactor`'s copy already documents (that one
     /// is private to `bus::mod`'s test module).
@@ -1019,7 +1019,7 @@ mod tests {
     /// W6 TOCTOU: `init` resolves its engine at the top and wires the
     /// manager into it ~100 lines later, holding nothing on the registry in
     /// between. `PRE_WIRING_HOOK` puts a `bus::stop_instance` exactly inside
-    /// that window — the only way to reach it deterministically — and the
+    /// that window - the only way to reach it deterministically - and the
     /// wiring must then abort instead of installing a coordinator into an
     /// engine that is no longer registered.
     #[tokio::test(flavor = "multi_thread")]
@@ -1032,8 +1032,8 @@ mod tests {
         let (_tmp, db, svc) = start_registered_engine(&id);
         let mesh = make_test_mesh_manager().await;
 
-        // Cleared by `Drop`, so a panic anywhere below — a failed
-        // assertion, or `init` itself — cannot leave this process-global
+        // Cleared by `Drop`, so a panic anywhere below - a failed
+        // assertion, or `init` itself - cannot leave this process-global
         // cell installed for the rest of the test binary. Same drop-guard
         // shape as `router.rs`'s own `with_decoy_manager` fixture.
         struct HookGuard;

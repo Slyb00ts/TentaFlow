@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/output.rs
-// Opis: OutputNodeAdapter — terminal sink flow. Ma 6 typed input portów (text
-//       / audio / image / video / embedding / other) — kazdy branch flow moze
+// Opis: OutputNodeAdapter - terminal sink flow. Ma 6 typed input portów (text
+//       / audio / image / video / embedding / other) - kazdy branch flow moze
 //       zwrocic inny typ danych w jednej odpowiedzi (np. tekst + audio
 //       razem). Zwolniony z R4 (1-input-edge) zeby N branchy moglo wpadac
 //       jednoczesnie. Adapter w tym kroku przepuszcza envelope z primary
@@ -51,7 +51,7 @@ pub const OUTPUT_MODE_META: &str = "output_mode";
 pub const OUTPUT_MODE_CITATIONS: &str = "citations";
 
 /// `meta[OUTPUT_MODE_META]` value that leaves the payload as produced. Any
-/// value other than [`OUTPUT_MODE_CITATIONS`] — and an absent key — resolves
+/// value other than [`OUTPUT_MODE_CITATIONS`] - and an absent key - resolves
 /// here, so a flow that never heard of the RAG shell is untouched.
 pub const OUTPUT_MODE_STREAM: &str = "stream";
 
@@ -87,10 +87,10 @@ impl NodeAdapter for OutputNodeAdapter {
         }
         // Wybor primary envelope: pierwszy input ktorego `to_port` (= nazwa
         // wlasnego typed input portu, niesiona w `NodeInput.from_port` ale to
-        // OD producenta — uzywamy `find_by_port`/inputs.iter() z preferencja
+        // OD producenta - uzywamy `find_by_port`/inputs.iter() z preferencja
         // PORT_PRIORITY). NodeInput nie niesie `to_port` (jest implicit na
         // konsumencie), ale my wiemy ze edge.to_port to nasz input port. W
-        // executor.rs build_inputs przekazuje wszystkie krawedzie incoming —
+        // executor.rs build_inputs przekazuje wszystkie krawedzie incoming -
         // dopasowanie po typie payloadu jest najprostszym sygnałem.
         let mut primary: Option<FlowEnvelope> = None;
         'outer: for prio in PORT_PRIORITY {
@@ -104,13 +104,13 @@ impl NodeAdapter for OutputNodeAdapter {
                 }
             }
         }
-        // Zaden input nie pasuje do typed portow — zwroc pierwszy (Any
+        // Zaden input nie pasuje do typed portow - zwroc pierwszy (Any
         // fallback, np. Empty / Json).
         let mut out = primary.unwrap_or_else(|| (*inputs[0].envelope).clone());
 
         // Citation mode: the envelope carries the real retrieval hits in
         // meta["rag_citations"], so the answer is serialized as `{answer,
-        // citations}` JSON into the Text payload — the caller gets the LLM text
+        // citations}` JSON into the Text payload - the caller gets the LLM text
         // TOGETHER with exactly what retrieval returned (one source of truth,
         // no second SELECT). The mode comes from meta; `rag_finalize` seeds the
         // RAG default and an entry point that streams stamps `stream` instead,
@@ -211,7 +211,7 @@ mod tests {
     }
 
     /// One envelope, one node config (`mode: "stream"`, the shell's saved
-    /// shape) — the two RAG modes are told apart ONLY by `meta`.
+    /// shape) - the two RAG modes are told apart ONLY by `meta`.
     fn rag_answer_envelope(mode: Option<&str>) -> FlowEnvelope {
         let mut env = FlowEnvelope::with_payload(FlowValue::Text("LLM answer".into()));
         env.meta.insert(
@@ -262,7 +262,7 @@ mod tests {
 
     #[tokio::test]
     async fn output_passes_payload_through_when_meta_selects_stream() {
-        // Same node, same citations in meta — the streaming caller (project
+        // Same node, same citations in meta - the streaming caller (project
         // chat) gets the raw answer, never the JSON envelope.
         let adapter = OutputNodeAdapter::new();
         let inputs = vec![NodeInput {

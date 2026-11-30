@@ -11,7 +11,7 @@ description = "Hugging Face LLM training server (SFT/LoRA/QLoRA/DPO)"
 python_version = "3.12"
 # Wszystkie zaleznosci sa pinowane w requirements.lock (torch bez sufixu
 # +cu121, zeby install_variants.extra_index zadecydowal ktory wheel torcha uv
-# pobierze). `pypi_package` to identity-package bundla (transformers) — jest
+# pobierze). `pypi_package` to identity-package bundla (transformers) - jest
 # juz w locku, wiec install jest idempotentny.
 source = "pypi"
 pypi_package = "transformers==4.46.3"

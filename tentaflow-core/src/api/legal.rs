@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/legal.rs — GET /legal/<doc_id> signed-URL handler (F2 P8.c)
+// File: api/legal.rs - GET /legal/<doc_id> signed-URL handler (F2 P8.c)
 // =============================================================================
 //
 // Browser-facing endpoint that returns the bytes of an `legal_documents` PDF.
@@ -11,9 +11,9 @@
 //
 // The HMAC is computed over the composite `<doc_id>|<org_id>|<nonce>` so a
 // token minted for org A cannot be replayed against the same doc_id from org
-// B — defence in depth on top of the row-level tenant filter.
+// B - defence in depth on top of the row-level tenant filter.
 //
-// Every fetch — ok, denied, expired, missing, revoked — writes a B-class
+// Every fetch - ok, denied, expired, missing, revoked - writes a B-class
 // `legal.download` row to `audit_log`. The Merkle chain is computed via the
 // shared `compute_chain_for_insert` helper so every audit row participates in
 // the F1b P4 hash chain.
@@ -30,12 +30,12 @@ use crate::services::legal::verify_legal_token;
 use crate::services::signed_urls::{SignedUrlError, SignedUrlIssuer};
 
 /// Hard cap on the legal-PDF response. 16 MiB matches the recording response
-/// cap — a typical RODO PDF is < 200 KiB so a 16 MiB ceiling means an
+/// cap - a typical RODO PDF is < 200 KiB so a 16 MiB ceiling means an
 /// integrity error (or a tampered DB pointing at an unrelated file) cannot
 /// blow Tokio worker memory.
 pub const MAX_LEGAL_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Strict UUIDv4 format gate — every legal doc_id and org_id is a v4 UUID
+/// Strict UUIDv4 format gate - every legal doc_id and org_id is a v4 UUID
 /// (enforced by the DB CHECK on `legal_documents.id` + `organizations.org_id`).
 /// Rejecting non-UUID inputs up-front avoids a futile DB select + HMAC verify
 /// and prevents a hostile `/legal/../../etc/passwd` from reaching the row
@@ -323,7 +323,7 @@ pub fn handle_legal_url(
     }
 }
 
-/// Async file-read step. Mirrors `read_recording_file` — strict symlink
+/// Async file-read step. Mirrors `read_recording_file` - strict symlink
 /// rejection, canonicalization, size cap. The legal-root containment check
 /// pins the result under `crate::paths::legal_root_dir()`.
 pub async fn read_legal_file(
@@ -349,7 +349,7 @@ async fn read_legal_file_inner(file_path: &str) -> LegalFileOutcome {
     }
 
     // Open the file FIRST and hold the descriptor for the rest of the routine.
-    // Reads below come from this held fd, not from a fresh `read(path)` — so
+    // Reads below come from this held fd, not from a fresh `read(path)` - so
     // an attacker who swaps the path for a symlink after our containment check
     // would mutate a different inode than the one we are about to serve.
     // `OpenOptions::open` with default flags follows symlinks, but the prior
@@ -364,7 +364,7 @@ async fn read_legal_file_inner(file_path: &str) -> LegalFileOutcome {
 
     // fd-anchored metadata: the kind/size we use comes from the inode the open
     // file descriptor points at, not from a re-resolved path. A regular file
-    // is required — a swap to a directory, FIFO, or device is rejected.
+    // is required - a swap to a directory, FIFO, or device is rejected.
     let fd_meta = match file.metadata().await {
         Ok(m) => m,
         Err(_) => return LegalFileOutcome::IoError,

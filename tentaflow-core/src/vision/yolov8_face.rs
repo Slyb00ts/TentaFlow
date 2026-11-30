@@ -5,10 +5,10 @@
 //       Output YOLOv8/v11-face: jeden tensor (1, attrs, 8400) dla 640x640:
 //         - 4    = bbox (cx, cy, w, h) w pikselach input image
 //         - 1    = cls score (0..1) dla jedynej klasy "face"
-//         - 5*3  = 5 keypointow * (x, y, visibility) — TYLKO w eksportach -pose
+//         - 5*3  = 5 keypointow * (x, y, visibility) - TYLKO w eksportach -pose
 //       Czysty detektor 1-klasowy daje attrs=5 (bez keypointow), wariant
 //       z keypointami attrs=20. Niektore exporty transponuja na (1, 8400, attrs)
-//       — layout wykrywamy heurystyka po osi rownej attrs.
+//       - layout wykrywamy heurystyka po osi rownej attrs.
 //
 //       Decode:
 //         1. Filter score >= 0.5
@@ -74,7 +74,7 @@ impl FaceDetector for Yolov8FaceEngine {
         let out = outputs
             .into_iter()
             .next()
-            .ok_or_else(|| anyhow!("YOLO: brak output tensorow"))?;
+            .ok_or_else(|| anyhow!("YOLO: brak output tensorów"))?;
 
         let shape = out.shape().to_vec();
         let data = out

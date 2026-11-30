@@ -142,7 +142,7 @@ for platform in "${PLATFORMS[@]}"; do
   run_step zvec "$SCRIPT_DIR/build-zvec.sh" "$platform"
   run_step llama-cpp "$SCRIPT_DIR/build-llama-cpp.sh" "$platform"
   run_step whisper-cpp "$SCRIPT_DIR/build-whisper-cpp.sh" "$platform"
-  # pdfium (rasteryzacja PDF w RAG) — prebuilt android-arm64/armv7/x86_64.
+  # pdfium (rasteryzacja PDF w RAG) - prebuilt android-arm64/armv7/x86_64.
   # PDF musi działać też na telefonie, więc krok bezwarunkowy.
   run_step pdfium "$SCRIPT_DIR/build-pdfium.sh" "$platform"
   copy_android_runtime "$platform"

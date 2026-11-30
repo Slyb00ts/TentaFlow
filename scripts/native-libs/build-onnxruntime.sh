@@ -36,7 +36,7 @@
 #     build toolchain.
 #
 # NVIDIA GB10 (Grace-Blackwell, DGX Spark, aarch64/sbsa, SM_121) notes:
-#   - Microsoft ships NO aarch64 ONNX Runtime GPU package — only x64 GPU
+#   - Microsoft ships NO aarch64 ONNX Runtime GPU package - only x64 GPU
 #     packages. The aarch64 GPU runtime comes from the official PyPI
 #     `onnxruntime-gpu` manylinux aarch64 wheel of the same ONNXRUNTIME_REF,
 #     built against CUDA 13 (cudart/cublas 13) with cuDNN 9 loaded at run time.
@@ -77,7 +77,7 @@
 #   ONNXRUNTIME_GPU        1 | 0. Default: 1 on linux-x86_64, on Windows 1 only
 #                          when an NVIDIA GPU is visible (the GPU package plus
 #                          its NVIDIA runtimes is ~3 GB a Vulkan box never uses)
-#   ONNXRUNTIME_CUDA       auto (default) | 13 — CUDA line of the prebuilt GPU
+#   ONNXRUNTIME_CUDA       auto (default) | 13 - CUDA line of the prebuilt GPU
 #                          runtime; 13 is the only one published, 12 is refused
 #   ONNXRUNTIME_CUDA_ARCHS CMAKE_CUDA_ARCHITECTURES for source builds
 #                          (default: 103 = B300)
@@ -158,7 +158,7 @@ download_cached() {
 }
 
 # Resolves the wheel filename for a package/version from the NVIDIA simple
-# index — the manylinux platform tag varies per package/version (e.g. TRT is
+# index - the manylinux platform tag varies per package/version (e.g. TRT is
 # manylinux_2_28_x86_64 vs manylinux_2_35_aarch64), so it cannot be
 # reconstructed from the version alone.
 resolve_nvidia_wheel() {
@@ -289,7 +289,7 @@ remove_vendored() {
 # the shipped binary needs nothing but the NVIDIA driver on the target host.
 vendor_nvidia_runtimes() {
   if [ "${TENTAFLOW_SKIP_TRT_VENDOR:-0}" = "1" ]; then
-    echo ">>> Skipping TensorRT/cuDNN/CUDA vendoring (TENTAFLOW_SKIP_TRT_VENDOR=1 — system TRT/cuDNN/CUDA expected on the target host)."
+    echo ">>> Skipping TensorRT/cuDNN/CUDA vendoring (TENTAFLOW_SKIP_TRT_VENDOR=1 - system TRT/cuDNN/CUDA expected on the target host)."
     return 0
   fi
   local lib_dir="$NATIVE_ROOT/$PLATFORM/lib-dynamic"
@@ -299,11 +299,11 @@ vendor_nvidia_runtimes() {
   local required_libs=()
 
   # --- TensorRT runtime. Skipped (CUDA EP only) when
-  # TENTAFLOW_SKIP_TENSORRT_VENDOR=1 — default on aarch64/GB10 where sm_121
+  # TENTAFLOW_SKIP_TENSORRT_VENDOR=1 - default on aarch64/GB10 where sm_121
   # TRT is unproven; ort_common falls TensorRT->CUDA->CPU softly. ---
   remove_vendored "$lib_dir" "$TRT_GLOBS"
   if [ "${TENTAFLOW_SKIP_TENSORRT_VENDOR:-0}" = "1" ]; then
-    echo ">>> Skipping TensorRT vendoring (TENTAFLOW_SKIP_TENSORRT_VENDOR=1 — CUDA EP only)."
+    echo ">>> Skipping TensorRT vendoring (TENTAFLOW_SKIP_TENSORRT_VENDOR=1 - CUDA EP only)."
   else
     wheel="$(fetch_nvidia_wheel tensorrt-cu13-libs TENSORRT_VENDOR_REF TENSORRT)" || return 1
     local sms="${TENSORRT_SMS:-auto}"
@@ -313,7 +313,7 @@ vendor_nvidia_runtimes() {
         local bucket
         bucket="$(detect_trt_sm_bucket)"
         if [ -z "$bucket" ]; then
-          echo ">>> WARNING: unrecognized GPU compute capability — vendoring only the ptx builder resource (JIT on first engine build)." >&2
+          echo ">>> WARNING: unrecognized GPU compute capability - vendoring only the ptx builder resource (JIT on first engine build)." >&2
           bucket_re=""
         else
           bucket_re="|$bucket"
@@ -338,7 +338,7 @@ vendor_nvidia_runtimes() {
     # one per-SM/ptx variant. A typo in TENSORRT_SMS would otherwise ship a
     # runtime that cannot build engines.
     if ! ls "$lib_dir"/*nvinfer_builder_resource* >/dev/null 2>&1; then
-      echo "ERROR: no nvinfer_builder_resource* extracted — check TENSORRT_SMS ('$sms') against the wheel contents." >&2
+      echo "ERROR: no nvinfer_builder_resource* extracted - check TENSORRT_SMS ('$sms') against the wheel contents." >&2
       return 1
     fi
   fi
@@ -352,9 +352,9 @@ vendor_nvidia_runtimes() {
 
   # --- CUDA toolkit runtime libs the EPs need (a driver-only host has no
   # toolkit): cudart, cublas/cublasLt, cufft, curand. nvblas and cufftw are
-  # deliberately excluded — nothing in the EP chain references them. ---
+  # deliberately excluded - nothing in the EP chain references them. ---
   if [ "${TENTAFLOW_SKIP_CUDA_VENDOR:-0}" = "1" ]; then
-    echo ">>> Skipping CUDA toolkit runtime vendoring (TENTAFLOW_SKIP_CUDA_VENDOR=1 — system CUDA toolkit expected on the target host)."
+    echo ">>> Skipping CUDA toolkit runtime vendoring (TENTAFLOW_SKIP_CUDA_VENDOR=1 - system CUDA toolkit expected on the target host)."
   else
     remove_vendored "$lib_dir" "$CUDA_GLOBS"
     local component package version_key linux_re windows_re
@@ -529,7 +529,7 @@ sanity_check_gpu_linux() {
   # dlopened libraries, so on a host without system TensorRT/cuDNN the provider's
   # DT_NEEDED (libnvinfer.so.10, libcudnn.so.9, libcublas*, libcudart) fail to
   # resolve, the GPU EP silently soft-fails, and inference falls back to CPU
-  # (~60x slower — 250 ms vs 4 ms/frame). Give each provider its own `$ORIGIN`
+  # (~60x slower - 250 ms vs 4 ms/frame). Give each provider its own `$ORIGIN`
   # rpath so it finds the sibling vendored NVIDIA runtimes regardless of the
   # launch LD_LIBRARY_PATH. The NVIDIA wheel libs already carry $ORIGIN rpaths.
   if command -v patchelf >/dev/null 2>&1; then
@@ -541,7 +541,7 @@ sanity_check_gpu_linux() {
       fi
     done
   else
-    echo ">>> WARNING: patchelf not found — GPU provider libs keep an empty rpath and may fall back to CPU unless launched with LD_LIBRARY_PATH=<lib-dynamic>. Install patchelf (setup.sh does)." >&2
+    echo ">>> WARNING: patchelf not found - GPU provider libs keep an empty rpath and may fall back to CPU unless launched with LD_LIBRARY_PATH=<lib-dynamic>. Install patchelf (setup.sh does)." >&2
   fi
 
   echo ">>> ONNX Runtime GPU sanity check:"
@@ -555,7 +555,7 @@ sanity_check_gpu_linux() {
       echo "    ldd: all DT_NEEDED dependencies of $(basename "$main_so") resolve on this host"
     fi
     # CUDA/TensorRT provider libs resolve against the CUDA runtime and
-    # libnvinfer, which only exist on the GPU host — report, don't fail.
+    # libnvinfer, which only exist on the GPU host - report, don't fail.
     for provider_so in "$lib_dir"/libonnxruntime_providers_{cuda,tensorrt}.so; do
       [ -f "$provider_so" ] || continue
       local unresolved
@@ -582,7 +582,7 @@ sanity_check_gpu_windows() {
   echo ">>> ONNX Runtime GPU providers: $(cd "$lib_dir" && ls onnxruntime_providers_*.dll | tr '\n' ' ')"
 }
 
-# Removes stale runtime versions before copying the new one — otherwise after a
+# Removes stale runtime versions before copying the new one - otherwise after a
 # version bump lib-dynamic holds two files (e.g. libonnxruntime.so.1.26.0 +
 # .1.30.0) and the ort load-dynamic probe picks non-deterministically. A CPU
 # runtime after a GPU one must not leave orphaned provider DLLs either.
@@ -594,7 +594,7 @@ clean_stale_runtime() {
 }
 
 # ---------------------------------------------------------------------------
-# Mode: source — shared runtime with CUDA + TensorRT EPs and native cubins for
+# Mode: source - shared runtime with CUDA + TensorRT EPs and native cubins for
 # the requested SMs (default 103 = B300). Use when prebuilt PTX JIT startup
 # cost matters; the prebuilt CUDA 13 package is otherwise equivalent.
 # ---------------------------------------------------------------------------
@@ -654,7 +654,7 @@ if [ "$MODE" = "source" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# linux-aarch64 GPU — Microsoft ships no aarch64 GPU package, so a GPU host
+# linux-aarch64 GPU - Microsoft ships no aarch64 GPU package, so a GPU host
 # (nvidia-smi visible) takes the headers from the CPU package below and the
 # runtime from the `onnxruntime-gpu` aarch64 wheel (provision_aarch64_gpu_ort).
 # ONNXRUNTIME_GPU=0 keeps the CPU-only runtime of the CPU package.
@@ -664,16 +664,16 @@ if [ "$PLATFORM" = "linux-aarch64" ] && [ "${ONNXRUNTIME_GPU:-1}" = "1" ]; then
   if gpu_present; then
     AARCH64_GPU_WHEEL=1
   else
-    echo ">>> No NVIDIA GPU detected on this aarch64 host — provisioning the CPU-only ONNX Runtime (set ONNXRUNTIME_GPU=0 to silence, or run on a GB10 box for the GPU stack)."
+    echo ">>> No NVIDIA GPU detected on this aarch64 host - provisioning the CPU-only ONNX Runtime (set ONNXRUNTIME_GPU=0 to silence, or run on a GB10 box for the GPU stack)."
   fi
 fi
 
 # ---------------------------------------------------------------------------
-# Mode: dynamic (default) — official prebuilt NuGet packages.
+# Mode: dynamic (default) - official prebuilt NuGet packages.
 # ---------------------------------------------------------------------------
 require_cmd curl
 VERSION="${ONNXRUNTIME_REF#v}"
-# The x64 GPU packages ship — next to the runtime — the providers_{shared,cuda,
+# The x64 GPU packages ship - next to the runtime - the providers_{shared,cuda,
 # tensorrt} libs, so the `ort` crate (load-dynamic, ORT_DYLIB_PATH -> the
 # runtime) can register the TensorRT/CUDA EPs. A system libonnxruntime usually
 # has CUDA at best (or nothing). They are built against CUDA 13 / cuDNN 9 /
@@ -681,7 +681,7 @@ VERSION="${ONNXRUNTIME_REF#v}"
 # also JIT on future SMs. When the runtime cannot load the TRT provider,
 # detector code falls back to the CUDA EP gracefully.
 # Force CPU-only with ONNXRUNTIME_GPU=0.
-# macos-arm64: the osx-arm64 runtime has the CoreML EP built in (Metal/ANE) —
+# macos-arm64: the osx-arm64 runtime has the CoreML EP built in (Metal/ANE) -
 # no GPU variant exists or is needed.
 case "$PLATFORM" in
   windows-*)
@@ -755,7 +755,7 @@ else
   RUNTIME_NUPKG="$CPU_NUPKG"
 fi
 clean_stale_runtime
-# GPU packages add the TensorRT/CUDA providers — the pattern catches them
+# GPU packages add the TensorRT/CUDA providers - the pattern catches them
 # together with the main runtime. Import libraries (.lib) are not needed: on
 # Windows `ort` loads the DLL and sherpa-onnx links its own static runtime.
 echo ">>> ONNX Runtime $VERSION runtime ($NUGET_RID, ${GPU_PACKAGE:-Microsoft.ML.OnnxRuntime}):"

@@ -1,13 +1,13 @@
-// ===== File: code_studio/session.rs — opening, listing and closing a work session =====
+// ===== File: code_studio/session.rs - opening, listing and closing a work session =====
 //
 // A session is one person working on one branch of one workspace. Opening it
 // creates a git worktree and the runtime rows that describe it; closing it
-// removes the worktree but NEVER the branch — the branch carries the work and
+// removes the worktree but NEVER the branch - the branch carries the work and
 // is subject to retention, not to a window being closed.
 //
 // The same "resumable saga" shape as provisioning applies, for the same reason:
 // a worktree on disk and a row in `workspace.db` cannot be created atomically.
-// Here it is small enough to handle inline, but the ordering is deliberate —
+// Here it is small enough to handle inline, but the ordering is deliberate -
 // the row is written LAST, so a crash leaves an orphan directory (harmless,
 // detected and cleaned by `reconcile_orphans`) rather than a session row
 // pointing at a worktree that does not exist (which every later call would trip
@@ -98,7 +98,7 @@ pub fn session_branch(user_slug: &str, session_id: &str) -> String {
 /// First unused branch of the `cs/<user>/<short>` family (§25.2).
 ///
 /// The short id is eight characters of a UUID, so two sessions of the same user
-/// CAN derive the same name — and `git worktree add -b` would then fail with a
+/// CAN derive the same name - and `git worktree add -b` would then fail with a
 /// message about an existing branch, which tells the user nothing about what to
 /// do. The suffix is `-2`, `-3`, … so the relationship between the two sessions
 /// stays readable in a git log.
@@ -146,7 +146,7 @@ fn sanitize_slug(raw: &str) -> String {
 /// Opens a session: worktree first, runtime rows second.
 ///
 /// The autonomy mode is clamped to the workspace ceiling here rather than
-/// trusted from the request — the ceiling is the whole point of the setting,
+/// trusted from the request - the ceiling is the whole point of the setting,
 /// and a wire value that exceeds it is a request to be corrected, not obeyed.
 pub fn open_session(
     workspace: &WorkspaceRecord,
@@ -247,7 +247,7 @@ fn insert_session_rows(
     // inserting afterwards lets two simultaneous opens both read `quota - 1`
     // and both write, which is how a quota of three becomes four open sessions.
     // One conditional INSERT decides it, the way Project Studio claims a pool
-    // item with a single `UPDATE … WHERE`. `waiting_user` still holds a slot —
+    // item with a single `UPDATE … WHERE`. `waiting_user` still holds a slot -
     // only a closed or failed session gives one back.
     let claimed = tx.execute(
         "INSERT INTO sessions (id, workspace_id, user_id, title, branch, autonomy_mode, \
@@ -306,7 +306,7 @@ pub fn get_session(pool: &DbPool, session_id: &str) -> Result<Option<SessionReco
 }
 
 /// Sessions of one user, newest first. Sessions are private: the server filters
-/// by user id here, and there is no administrator bypass — a session holds the
+/// by user id here, and there is no administrator bypass - a session holds the
 /// person's unfinished work and their conversation with the agent.
 pub fn list_sessions_for_user(pool: &DbPool, user_id: &str) -> Result<Vec<SessionRecord>> {
     let conn = pool.read().map_err(|e| anyhow!("workspace db read: {e}"))?;
@@ -340,7 +340,7 @@ fn read_session(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRecord> {
 /// holds the work, and deleting it here would destroy unmerged commits because
 /// someone closed a tab.
 ///
-/// An integration worktree in state `held` is also kept — a merge waiting for a
+/// An integration worktree in state `held` is also kept - a merge waiting for a
 /// conflict resolution is exactly what a later revision run needs.
 pub fn close_session(workspace_id: &str, pool: &DbPool, session_id: &str) -> Result<()> {
     let _activity = activity_lock(workspace_id, session_id)?.try_write_owned()
@@ -421,7 +421,7 @@ fn held_integration_worktrees(pool: &DbPool, session_id: &str) -> Result<Vec<Str
 }
 
 /// Ids of every session of one workspace, oldest first. The startup
-/// reconciliation needs them ALL — including closed ones — because §13.3
+/// reconciliation needs them ALL - including closed ones - because §13.3
 /// arbitrates the cached status column against the event tail, and a column
 /// that drifted is exactly the case where the status cannot be trusted to
 /// pre-filter the query.
@@ -528,7 +528,7 @@ pub struct SubagentRunEnd<'a> {
 /// two writers closing one row would make the first one win and the second one
 /// lose its data. A row somebody already closed is left alone.
 ///
-/// A claimed slot is never given back — not even for a run that failed to
+/// A claimed slot is never given back - not even for a run that failed to
 /// launch, which is closed through here too. The budget counts what a session
 /// STARTED, so returning a slot would let a failing spawn be retried without
 /// end.

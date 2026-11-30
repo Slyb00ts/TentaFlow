@@ -1,4 +1,4 @@
-// ===== File: tests/wasm_parity.rs — native<->wasm shot-stream parity (plan 6.2) =====
+// ===== File: tests/wasm_parity.rs - native<->wasm shot-stream parity (plan 6.2) =====
 //
 // The browser (T0) and a node (T1) must produce the SAME counts for the same
 // circuit and the same seed, or "wyniki są bitowo zgodne z T0" (plan 16, Faza 1)

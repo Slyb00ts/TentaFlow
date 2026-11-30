@@ -1,10 +1,10 @@
 // =============================================================================
-// File: tentanas/config_io.rs — configuration export and import (plan-02 §5.8).
+// File: tentanas/config_io.rs - configuration export and import (plan-02 §5.8).
 //
 //       The export is the node's DESIRED state, not a backup: pool layouts and
 //       the disks they were built from, datasets with their locally set
 //       properties, shares, share users and schedules. It never carries data
-//       and never carries a secret — no Samba password, no encryption key —
+//       and never carries a secret - no Samba password, no encryption key -
 //       so it is safe to hand to anyone who may see the config, and a restored
 //       user has to be given a password again.
 //
@@ -14,7 +14,7 @@
 //       skipping every entry the plan called a conflict.
 //
 //       The uninstall writes an export automatically, OUTSIDE the instance
-//       directory, before the platform wipes it (§5.8 step 5) — the one copy
+//       directory, before the platform wipes it (§5.8 step 5) - the one copy
 //       of the configuration that survives the app.
 // =============================================================================
 
@@ -44,7 +44,7 @@ pub const SCHEMA: u32 = 1;
 /// `allowlist_mode`: it would bring that target back open to every client
 /// that reaches the portal. Such a document is therefore written as schema 2,
 /// which every older node refuses whole ("export schema 2 cannot be read by
-/// this version") — it fails loudly instead of opening anything. Every other
+/// this version") - it fails loudly instead of opening anything. Every other
 /// document stays schema 1, readable everywhere as before.
 ///
 /// Chosen over the alternatives: a placeholder initiator is a name any client
@@ -54,8 +54,8 @@ pub const SCHEMA_CLOSED_EMPTY: u32 = 2;
 
 /// The targets half of an export, and the schema the document needs for
 /// them (critic wave 14 R2-MINOR-3): pure, so the guard that keeps a
-/// closed-empty target from reaching an older node as OPEN — the flag on
-/// every target, and schema 2 when one is closed and empty — is tested on
+/// closed-empty target from reaching an older node as OPEN - the flag on
+/// every target, and schema 2 when one is closed and empty - is tested on
 /// the very function the export calls. The four secret columns are not read.
 pub fn targets_section(rows: Vec<store::TargetRow>) -> (Vec<TargetConfig>, u32) {
     let targets: Vec<TargetConfig> = rows
@@ -102,7 +102,7 @@ pub struct ConfigDocument {
     pub schedules: SchedulesConfig,
     /// Block targets (§5.5). Defaulted rather than schema-bumped: a document
     /// exported before targets existed simply has none, and no field of the
-    /// older shape changed meaning — which is the only thing `SCHEMA` is for.
+    /// older shape changed meaning - which is the only thing `SCHEMA` is for.
     #[serde(default)]
     pub targets: Vec<TargetConfig>,
 }
@@ -171,7 +171,7 @@ pub fn imported_descriptions(
     for (initiator, text) in asked {
         if !initiators.contains(initiator) {
             notes.push(format!(
-                "target {target}: the description of {initiator} was not imported — it is not on the target's allowlist"
+                "target {target}: the description of {initiator} was not imported - it is not on the target's allowlist"
             ));
             continue;
         }
@@ -212,7 +212,7 @@ pub fn imported_descriptions(
 ///
 /// The authentication METHOD and the user names travel; the CHAP and
 /// DH-HMAC-CHAP secrets never do (§5.8: "Sekrety (CHAP) nie wchodzą do
-/// eksportu — do ponownego wpisania"). An imported authenticated target is
+/// eksportu - do ponownego wpisania"). An imported authenticated target is
 /// therefore created DISABLED, so a restore can never bring a target back with
 /// its authentication silently switched off.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -230,7 +230,7 @@ pub struct TargetConfig {
     /// travels; absent from an older document.
     #[serde(default)]
     pub initiator_descriptions: std::collections::BTreeMap<String, String>,
-    /// The target is allowlisted (migration 30) — with an empty
+    /// The target is allowlisted (migration 30) - with an empty
     /// `initiators`, CLOSED. Absent from an older document, where a
     /// non-empty `initiators` is what "allowlisted" meant.
     #[serde(default)]
@@ -257,7 +257,7 @@ pub struct SchedulesConfig {
     pub trim: Vec<PoolTaskConfig>,
 }
 
-/// One recurring pool task in the exported document — the scrub and the trim
+/// One recurring pool task in the exported document - the scrub and the trim
 /// have the same three facts.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PoolTaskConfig {
@@ -271,7 +271,7 @@ pub struct PoolTaskConfig {
 // =============================================================================
 
 /// This node's own name. Shared with the target layer, which builds the IQN /
-/// NQN out of it — the node id is a UUID and would make a WWN nobody can read.
+/// NQN out of it - the node id is a UUID and would make a WWN nobody can read.
 pub fn hostname() -> String {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .or_else(|_| std::fs::read_to_string("/etc/hostname"))
@@ -302,7 +302,7 @@ async fn local_properties() -> BTreeMap<String, BTreeMap<String, String>> {
     out
 }
 
-/// The node's whole desired state — every organisation's shares, accounts
+/// The node's whole desired state - every organisation's shares, accounts
 /// and targets. Only for the uninstall backup (§5.8 step 5), the operator's
 /// copy of the node written outside the instance directory; a tenant's
 /// download is `export_for_org`.
@@ -313,7 +313,7 @@ pub async fn export(db: &DbPool) -> Result<ConfigDocument> {
 /// The desired state as one organisation may take it away: the node's
 /// hardware (pools, datasets, schedules) and ITS OWN shares, share accounts
 /// and targets (migration 20). Another tenant's are not in the document at
-/// all — not even by name.
+/// all - not even by name.
 pub async fn export_for_org(db: &DbPool, org_id: &str) -> Result<ConfigDocument> {
     export_scoped(db, Some(org_id)).await
 }
@@ -445,7 +445,7 @@ fn all_share_users(db: &DbPool) -> Result<Vec<ShareUserConfig>> {
     Ok(rows)
 }
 
-/// `tentanas-<node>-<YYYYMMDD-HHMMSS>.json` — the name the download and the
+/// `tentanas-<node>-<YYYYMMDD-HHMMSS>.json` - the name the download and the
 /// uninstall backup share.
 pub fn filename(document: &ConfigDocument) -> String {
     let node = if document.node_name.is_empty() {
@@ -503,7 +503,7 @@ pub struct LiveState {
     pub pool_mountpoints: Vec<String>,
     /// Union paths of the IMPORTING organisation's Elastic Arrays on this
     /// node. A share may sit on one since `resolve_source` began accepting
-    /// the union, and this module carried its OWN copy of the pool-only rule —
+    /// the union, and this module carried its OWN copy of the pool-only rule -
     /// so an imported config marked every array share `conflict` and
     /// `apply_with` then skipped creating it. Another tenant's union is not in
     /// here (see `live_state`).
@@ -511,15 +511,15 @@ pub struct LiveState {
     /// Every OTHER organisation's union: refused as a share source even when
     /// a pool mounted at `/mnt` contains it (the `source_owner` rule).
     pub foreign_unions: Vec<String>,
-    /// The importing organisation — the owner every created row is stamped
+    /// The importing organisation - the owner every created row is stamped
     /// with (migration 20).
     pub org_id: String,
     /// The importing organisation's shares, targets and accounts.
     pub shares: Vec<ShareRow>,
     pub targets: Vec<store::TargetRow>,
     pub share_users: Vec<String>,
-    /// Everyone else's, still judged against — a node-wide name, WWN, source
-    /// or zvol is taken whoever took it — but never NAMED in the plan.
+    /// Everyone else's, still judged against - a node-wide name, WWN, source
+    /// or zvol is taken whoever took it - but never NAMED in the plan.
     pub foreign_shares: Vec<ShareRow>,
     pub foreign_targets: Vec<store::TargetRow>,
     pub foreign_share_users: Vec<String>,
@@ -533,7 +533,7 @@ pub struct LiveState {
 /// hardware and are read whole; the Elastic unions are `owner`'s only.
 ///
 /// WHY: the node's database holds every tenant's arrays, and an import used
-/// to accept any of their unions as a share source — so a document naming
+/// to accept any of their unions as a share source - so a document naming
 /// `/mnt/<org A's array>` let org B publish A's files over SMB or NFS, the
 /// very thing `share_create` refuses by resolving against the caller's own
 /// arrays. Another tenant's union now plans as `conflict` with the sentence a
@@ -633,7 +633,7 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
     let mut warnings = Vec::new();
     if document.node_id != super::fleet_mounts::local_node_id() {
         warnings.push(format!(
-            "the export was taken on '{}' — check that the disks of that node are attached here",
+            "the export was taken on '{}' - check that the disks of that node are attached here",
             if document.node_name.is_empty() {
                 document.node_id.as_str()
             } else {
@@ -717,7 +717,7 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
                 "share_user",
                 &user.name,
                 "create",
-                "the password has to be set again — exports carry no secrets",
+                "the password has to be set again - exports carry no secrets",
             ));
         }
     }
@@ -869,13 +869,13 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
             // §5.8: no secret is in the export, so an authenticated target
             // comes back disabled rather than open.
             format!(
-                "{} · {} — created disabled, the secret has to be set again",
+                "{} · {} - created disabled, the secret has to be set again",
                 target.protocol, target.auth_method
             )
         };
         // A portal is an ADDRESS, and the document carries the EXPORTING
         // node's. On any other node that address belongs to nobody, so the
-        // target lands frozen with a drift alert the moment it is judged —
+        // target lands frozen with a drift alert the moment it is judged -
         // and the preview has to say so, because "create · iscsi · no
         // authentication" reads like a target that will serve.
         //
@@ -887,7 +887,7 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
         // The every-interface portal is the EXCEPTION and it goes first,
         // because the sentence below is false about it in the loudest possible
         // direction. A portal with no interface has address `0.0.0.0`, which
-        // belongs to no interface of any node — so it used to fall into the
+        // belongs to no interface of any node - so it used to fall into the
         // "not an address of this node" bucket and produce both a nonsense
         // string ("0.0.0.0 on ") and a promise that the target would sit
         // frozen and wait. It does not: `target_state` skips a portal with no
@@ -896,7 +896,7 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
         // thing §5.5(a) exists to prevent, and it deserves its own sentence.
         if target.portals.iter().any(|p| p.interface.is_empty()) {
             detail.push_str(
-                " · the portal is 'every interface' (0.0.0.0) — on this node that is every \
+                " · the portal is 'every interface' (0.0.0.0) - on this node that is every \
                  network it is attached to, which is not the network it was chosen on, so it is \
                  imported DISABLED and an admin has to pick an interface and enable it",
             );
@@ -914,7 +914,7 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
             .collect();
         if !elsewhere.is_empty() {
             detail.push_str(&format!(
-                " · the portal ({}) is not an address of this node — the target will report the \
+                " · the portal ({}) is not an address of this node - the target will report the \
                  drift and wait for an admin to re-pick the interface in the wizard",
                 elsewhere.join(", ")
             ));
@@ -969,7 +969,7 @@ pub fn plan(document: &ConfigDocument, live: &LiveState) -> (Vec<NasConfigImport
 
 /// What the plan would REPLACE rather than add: the rows whose action is
 /// 'update' are existing schedules the import overwrites. §5.10 sends exactly
-/// an overwriting import through four eyes — an import that only creates what
+/// an overwriting import through four eyes - an import that only creates what
 /// is missing takes nothing away from anyone.
 pub fn overwritten(items: &[NasConfigImportItem]) -> Vec<String> {
     items
@@ -979,8 +979,8 @@ pub fn overwritten(items: &[NasConfigImportItem]) -> Vec<String> {
         .collect()
 }
 
-/// The same overwritten schedules as `[task, subject]` pairs — `["scrub",
-/// "tank"]`, `["snapshot", "tank/x"]`, `["smart", ""]` — as JSON, for the
+/// The same overwritten schedules as `[task, subject]` pairs - `["scrub",
+/// "tank"]`, `["snapshot", "tank/x"]`, `["smart", ""]` - as JSON, for the
 /// approval's params: a screen words the task in the reader's language
 /// instead of printing the plan's own "scrub tank" (critic wave 6, MINOR 10).
 /// The plan names a schedule `<task> <subject>` (`plan`), a task being one
@@ -1025,15 +1025,15 @@ pub async fn apply(
     apply_with(handle, main_db, &owner.addon_id, document, explicit, live, None).await
 }
 
-/// The same, with the node's LIVE STATE injected — the seam every other
+/// The same, with the node's LIVE STATE injected - the seam every other
 /// decision in this slice already has (`installed`, `in_kernel`, `retries`,
 /// `preview_in`).
 ///
 /// Without it `apply` was unreachable from any test: it read its own live
 /// state, which means shelling out to `zfs` and `zpool`, and on a machine
-/// without them every target in the document is judged "conflict — its zvol is
+/// without them every target in the document is judged "conflict - its zvol is
 /// not on this node" and the import loop `continue`s past everything. So the
-/// whole body — including the host-collision report it ends with — had never
+/// whole body - including the host-collision report it ends with - had never
 /// once been executed by a test.
 pub async fn apply_with(
     handle: &super::jobs::JobHandle,
@@ -1121,7 +1121,7 @@ pub async fn apply_with(
             // Owned by the importing organisation, like everything it creates.
             store::upsert_share_user(&db, &live.org_id, &user.name, &user.description)?;
             handle.log(format!(
-                "share user {}: created — set a password before it can connect",
+                "share user {}: created - set a password before it can connect",
                 user.name
             ));
         } else {
@@ -1138,7 +1138,7 @@ pub async fn apply_with(
             continue;
         }
         let now = store::now();
-        // A grant may only name an account of the importing organisation —
+        // A grant may only name an account of the importing organisation -
         // the accounts above were just created under it, or already were its
         // own. A grant to another tenant's account would let that tenant's
         // user into this share, so it is dropped and the log says so.
@@ -1150,7 +1150,7 @@ pub async fn apply_with(
                     kept.push(grant);
                 } else {
                     handle.log(format!(
-                        "share {}: the grant to '{}' was left out — it is not a share user of this organisation",
+                        "share {}: the grant to '{}' was left out - it is not a share user of this organisation",
                         share.name, grant.user
                     ));
                 }
@@ -1183,7 +1183,7 @@ pub async fn apply_with(
     // The catalog's own rules, applied to an imported row BEFORE it is
     // written. Without this a target whose transport this node cannot serve
     // (iSER on a node with no `ib_isert`) got past the preview and failed
-    // inside `apply_one` — after every row of the document was already in the
+    // inside `apply_one` - after every row of the document was already in the
     // database, taking the whole import job down with a message about one
     // target. Judged once here: the probe is the same one the wizard is
     // judged against.
@@ -1204,7 +1204,7 @@ pub async fn apply_with(
         super::targets::capabilities(&features, &datasets, &[])
     };
     // Read ONCE and grown as rows land, not re-read per document target: the
-    // list only changes here, and the query was inside the loop — O(n²)
+    // list only changes here, and the query was inside the loop - O(n²)
     // database reads for a document with n targets. Every target of the node
     // is judged against, another organisation's without its name
     // (`targets::seen_by`), so neither a refusal nor the host-collision
@@ -1228,7 +1228,7 @@ pub async fn apply_with(
         // §5.5(a): a portal on EVERY interface is a deliberate decision, and
         // the decision that was taken belongs to the node the document came
         // from. On this node "every interface" is a different set of networks
-        // — quite possibly including the LAN — so the target arrives DISABLED
+        // - quite possibly including the LAN - so the target arrives DISABLED
         // and an admin picks an interface and enables it, exactly the way an
         // authenticated one waits for its secret. Importing it enabled would
         // hand a raw disk to every network of this node on the strength of a
@@ -1247,7 +1247,7 @@ pub async fn apply_with(
             // Only the descriptions of listed initiators, judged by the same
             // rule as a save: an edited document cannot smuggle in text the
             // editor would refuse. What the import changes is said in the
-            // job log (critic wave 12, MINOR 14) — the one place §4.1's
+            // job log (critic wave 12, MINOR 14) - the one place §4.1's
             // "refused, not dropped" does not hold.
             initiator_descriptions: {
                 let (kept, notes) = imported_descriptions(&target.name, &target.initiators, &target.initiator_descriptions);
@@ -1272,7 +1272,7 @@ pub async fn apply_with(
             state_detail: if authenticated {
                 "the authentication secret has to be entered again after an import".to_string()
             } else if all_interfaces {
-                "this target was exported on every interface (0.0.0.0) — pick an interface \
+                "this target was exported on every interface (0.0.0.0) - pick an interface \
                  of this node before enabling it"
                     .to_string()
             } else {
@@ -1291,17 +1291,17 @@ pub async fn apply_with(
             updated_at: now,
         };
         // `confirm_all_interfaces` is true because that decision is re-taken
-        // above by importing such a target DISABLED — §5.5(a) is enforced by
+        // above by importing such a target DISABLED - §5.5(a) is enforced by
         // the row arriving switched off, not by refusing to describe it.
         // The catalog's own rules, on the two attributes an import copies
         // verbatim from a file somebody may have edited.
         //
         // `validate_options` runs on the next line, but it renders the spec
         // with PLACEHOLDER credentials, and a host with no key skips the
-        // hash/DH-group rules entirely (`validate_nvmet`) — so an imported
+        // hash/DH-group rules entirely (`validate_nvmet`) - so an imported
         // `dhchap_hash: "sha1"` sailed through here and became a row that
         // failed at APPLY, as a catalog string in a job log, instead of "not
-        // imported — …" at the moment the row was created. That is the
+        // imported - …" at the moment the row was created. That is the
         // principle `host_allowlist_conflict` is built on, applied to the one
         // other field an import takes on trust.
         let bad_dhchap = (row.protocol == "nvmet"
@@ -1321,12 +1321,12 @@ pub async fn apply_with(
                 })
             });
         if let Some(reason) = bad_dhchap {
-            handle.log(format!("target {}: not imported — {reason}", target.name));
+            handle.log(format!("target {}: not imported - {reason}", target.name));
             step(handle, &mut done);
             continue;
         }
         if let Err(e) = super::targets::validate_options(&row, &imported, &block_caps, true) {
-            handle.log(format!("target {}: not imported — {e}", target.name));
+            handle.log(format!("target {}: not imported - {e}", target.name));
             step(handle, &mut done);
             continue;
         }
@@ -1339,7 +1339,7 @@ pub async fn apply_with(
             if authenticated {
                 " (disabled until its secret is set)"
             } else if all_interfaces {
-                " (disabled — it was exported on every interface; pick one on this node)"
+                " (disabled - it was exported on every interface; pick one on this node)"
             } else {
                 ""
             }
@@ -1359,8 +1359,8 @@ pub async fn apply_with(
     // ORDER-DEPENDENT: an exported row carries no secret (§5.8 cannot carry
     // one), the save-time check skips a keyless `dhchap` sibling on purpose,
     // and so the pair was announced only when the authenticated row happened
-    // to be written second. In the other order — the one an export of that
-    // same pair produces — the import said nothing at all.
+    // to be written second. In the other order - the one an export of that
+    // same pair produces - the import said nothing at all.
     for (name, warning) in super::targets::host_conflicts_in(&imported) {
         handle.log(format!("target {name}: {warning}"));
     }
@@ -1437,8 +1437,8 @@ pub async fn apply_with(
         // Only the unauthenticated ones are enabled, so this reconcile puts
         // exactly those into the kernel; the rest wait for their secret.
         let cipher = SettingsCipher::new(&crate::crypto::load_or_create_master_key()?);
-        // The importing organisation's rows — an import can create several
-        // at once, so there is no single row to scope to — and never another
+        // The importing organisation's rows - an import can create several
+        // at once, so there is no single row to scope to - and never another
         // organisation's: an import only ever creates rows of its own, so
         // nothing of anybody else's needs the kernel touched, and the plan
         // of a target it did touch would carry that tenant's backstore
@@ -1515,7 +1515,7 @@ mod tests {
     }
 
     /// Critic wave 12, MINOR 14: the import changes a description a save
-    /// would refuse — and says so in the job log, naming the target and the
+    /// would refuse - and says so in the job log, naming the target and the
     /// initiator, never the text.
     #[test]
     fn an_import_says_what_it_did_to_a_description() {
@@ -1534,9 +1534,17 @@ mod tests {
         assert!(!kept.contains_key("iqn.x:stray"));
         let joined = notes.join("\n");
         assert!(joined.contains(&format!("target vm-store: the description of {listed} was cut to 80 characters (it had 100)")), "{joined}");
-        assert!(joined.contains(&format!("target vm-store: control characters were removed from the description of {other}")), "{joined}");
-        assert!(joined.contains("the description of iqn.x:stray was not imported — it is not on the target's allowlist"), "{joined}");
-        assert!(!joined.contains("secret-ish") && !joined.contains("Proxmox"), "never the text itself: {joined}");
+        assert!(
+            joined.contains(&format!(
+                "target vm-store: control characters were removed from the description of {other}"
+            )),
+            "{joined}"
+        );
+        assert!(joined.contains("the description of iqn.x:stray was not imported - it is not on the target's allowlist"), "{joined}");
+        assert!(
+            !joined.contains("secret-ish") && !joined.contains("Proxmox"),
+            "never the text itself: {joined}"
+        );
         // A clean document leaves the log alone.
         let clean = std::collections::BTreeMap::from([(listed.clone(), "Proxmox vmhost-01".to_string())]);
         let (kept, notes) = imported_descriptions("vm-store", &initiators, &clean);
@@ -1755,9 +1763,9 @@ mod tests {
         }
     }
 
-    /// Another organisation's rows are judged against — a name, a source, a
+    /// Another organisation's rows are judged against - a name, a source, a
     /// WWN, a zvol and an account name are taken on the node whoever took
-    /// them — but the plan never NAMES them and never skips a document entry
+    /// them - but the plan never NAMES them and never skips a document entry
     /// as "already exists" because someone else has one like it.
     #[test]
     fn the_plan_refuses_another_organisations_rows_without_naming_them() {
@@ -1848,7 +1856,7 @@ mod tests {
         let refused = apply(&handle, &db, &owner, doc.clone(), None).await.expect_err("refused while held");
         assert_eq!(refused.to_string(), super::super::pools::POOL_DESTROY_IN_PROGRESS);
         drop(held);
-        // Free: the import gets past the lock (the rest is its own business —
+        // Free: the import gets past the lock (the rest is its own business -
         // without zfs here, its live read may fail, but never with this).
         if let Err(e) = apply(&handle, &db, &owner, doc, None).await {
             assert_ne!(e.to_string(), super::super::pools::POOL_DESTROY_IN_PROGRESS);
@@ -1994,7 +2002,7 @@ mod tests {
 
     /// Two tenants on one node: an import by org A may put a share on A's
     /// own union, and a share on org B's union is a `conflict` worded exactly
-    /// like a path that is on no pool and no array — the plan neither accepts
+    /// like a path that is on no pool and no array - the plan neither accepts
     /// B's union nor confirms that it exists.
     #[tokio::test]
     async fn an_import_cannot_put_a_share_on_another_organisations_union() {
@@ -2052,16 +2060,22 @@ mod tests {
     }
 
     /// §5.8: the export carries the targets and NEVER a CHAP secret. The
-    /// document has no field to put one in, which is the point — there is no
+    /// document has no field to put one in, which is the point - there is no
     /// way to write one by accident.
     #[test]
     fn the_export_carries_a_target_without_any_way_to_carry_its_secret() {
         let doc = document();
         let json = serde_json::to_string_pretty(&doc).expect("encode");
         assert!(json.contains("\"vm-store\""), "the target is in the export");
-        assert!(json.contains("\"mutual-chap\""), "the method is in the export");
-        assert!(json.contains("\"vmware01\""), "the user name is in the export");
-        // Not "the value is absent" — the words themselves are absent, so a
+        assert!(
+            json.contains("\"mutual-chap\""),
+            "the method is in the export"
+        );
+        assert!(
+            json.contains("\"vmware01\""),
+            "the user name is in the export"
+        );
+        // Not "the value is absent" - the words themselves are absent, so a
         // future field cannot smuggle one in unnoticed.
         for forbidden in ["secret", "password", "dhchap_key", "auth_secret"] {
             assert!(!json.contains(forbidden), "'{forbidden}' is in the export:\n{json}");
@@ -2120,7 +2134,7 @@ mod tests {
         assert!(vm.detail.contains("already exports"), "{}", vm.detail);
         // An import never OVERWRITES a target: it creates what is missing,
         // skips what is there and flags what collides. Asserted over the
-        // target rows themselves — `overwritten` filters the whole plan for
+        // target rows themselves - `overwritten` filters the whole plan for
         // "update", and other kinds (schedules) legitimately do update, so
         // asking it about the plan says nothing about targets.
         let target_actions: Vec<&str> = items
@@ -2131,7 +2145,7 @@ mod tests {
         assert!(!target_actions.is_empty(), "the fixture has targets to judge");
         assert!(
             target_actions.iter().all(|a| *a != "update"),
-            "the target planner creates, skips or conflicts — it never overwrites: {target_actions:?}"
+            "the target planner creates, skips or conflicts - it never overwrites: {target_actions:?}"
         );
         assert!(!overwritten(&items).iter().any(|n| n == "vm-store" || n == "scratch"));
     }
@@ -2139,7 +2153,7 @@ mod tests {
     #[tokio::test]
     async fn the_import_itself_reports_a_host_collision_it_creates() {
         // `host_conflicts_in` was tested as a function and never REACHED
-        // through `config_io::apply` — the same "the function is tested, its
+        // through `config_io::apply` - the same "the function is tested, its
         // wiring is not" shape that let a whole family ship unregistered.
         //
         // Driving the real loop needed two seams, both of which this codebase
@@ -2215,7 +2229,7 @@ mod tests {
         // Both rows landed…
         let rows = store::list_targets(&db).expect("targets");
         assert_eq!(rows.len(), 2, "{rows:?}");
-        // …and the job log — the only place an admin sees this — carries the
+        // …and the job log - the only place an admin sees this - carries the
         // collision, named by the host and by the other target.
         let log = store::job(&db, "job-import-collision")
             .expect("read")
@@ -2251,7 +2265,7 @@ mod tests {
         let handle = super::super::jobs::JobHandle::for_test(&db, "job-import-foreign-failure");
 
         // org-b's target: enabled, its "volume" present (`/dev/null`), no
-        // portal to drift — so it is judged `Apply` wherever the kernel can
+        // portal to drift - so it is judged `Apply` wherever the kernel can
         // serve iSCSI, and its apply fails: a test host has no privilege
         // channel, and even with one its secret cannot be decrypted.
         let foreign = store::TargetRow {
@@ -2341,8 +2355,8 @@ mod tests {
             "the job log carries another organisation's object (any spelling):\n{log:#?}"
         );
         // org-b's row is never applied by this job, whatever this host's
-        // kernel can serve, so its apply — which would fail here, with no
-        // privilege channel and a secret that is not a ciphertext — is not
+        // kernel can serve, so its apply - which would fail here, with no
+        // privilege channel and a secret that is not a ciphertext - is not
         // what this job reports. A leftover object of this app in THIS host's
         // kernel (a real node running the suite) does not fail it either: it
         // is counted, never named (wave-4 critic minor 10).
@@ -2360,7 +2374,7 @@ mod tests {
         // asserted in a comment: a document carrying two nvmet targets that
         // disagree about one node-wide host object says so.
         //
-        // The rows are the shape IMPORT ACTUALLY CREATES — `auth_secret`
+        // The rows are the shape IMPORT ACTUALLY CREATES - `auth_secret`
         // EMPTY, because an export carries no secrets at all (§5.8). The
         // previous version of this test built rows with a stored secret, which
         // import never produces, and so it passed while the real path was
@@ -2398,7 +2412,7 @@ mod tests {
         }
 
         // The counter-examples, so this is not a function that always fires.
-        // Same method — the keys may still differ, but that is the node's
+        // Same method - the keys may still differ, but that is the node's
         // question and the core cannot answer it:
         let mut same = open.clone();
         same.auth_method = "dhchap".into();

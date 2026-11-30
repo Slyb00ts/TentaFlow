@@ -1,7 +1,7 @@
-// ===== File: lib/download.js — handing a file to the browser as a download, shared by every screen =====
+// ===== File: lib/download.js - handing a file to the browser as a download, shared by every screen =====
 //
 // Two kinds of download exist: a blob the screen generated itself
-// (`downloadText`) and a URL the server minted (`downloadUrl`) — a signed
+// (`downloadText`) and a URL the server minted (`downloadUrl`) - a signed
 // URL must NOT be re-fetched here, its token is spent by the one request.
 
 /** Hands one URL to the browser as a download under `filename`. */

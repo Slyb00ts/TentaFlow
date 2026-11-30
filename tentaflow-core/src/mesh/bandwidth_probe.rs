@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/bandwidth_probe.rs
-// Opis: Probe przepustowosci sieci — multi-stream TCP z nonce auth.
+// Opis: Probe przepustowosci sieci - multi-stream TCP z nonce auth.
 //       Pomiar po stronie klienta z flush+shutdown (uwzglednia bufory TCP).
 //       Latency mierzona jako RTT ping-pong na pierwszym strumieniu.
 // =============================================================================
@@ -90,7 +90,7 @@ async fn run_server(
 ) -> Result<ProbeResult> {
     let deadline = Instant::now() + Duration::from_secs(SERVER_TIMEOUT_SECS);
 
-    // 1. Latency: akceptuj PIERWSZE polaczenie — ping-pong
+    // 1. Latency: akceptuj PIERWSZE polaczenie - ping-pong
     let latency_us: u64 = 0;
     let remaining = deadline.saturating_duration_since(Instant::now());
     if let Ok(Ok((mut lat_stream, _))) = timeout(remaining, listener.accept()).await {
@@ -180,7 +180,7 @@ async fn handle_data_stream(
     Ok(total)
 }
 
-/// Uruchom klienta probing — laczy sie z serwerem, wysyla nonce + dane przez duration_ms.
+/// Uruchom klienta probing - laczy sie z serwerem, wysyla nonce + dane przez duration_ms.
 pub async fn start_probe_client(
     target_addr: &str,
     target_port: u16,
@@ -211,7 +211,7 @@ async fn run_client(
     // 1. Latency: ODDZIELNE polaczenie PRZED data streamami (sekwencyjnie)
     let latency_us = measure_latency(addr, nonce).await.unwrap_or(0);
 
-    // 2. Data streamy — rownolegle
+    // 2. Data streamy - rownolegle
     let mut handles = Vec::new();
 
     for _i in 0..num_streams {
@@ -274,7 +274,7 @@ async fn measure_latency(addr: SocketAddr, nonce: &[u8; NONCE_SIZE]) -> Result<u
     Ok(rtt / 2)
 }
 
-/// Data stream — wysyla dane przez duration_ms (bez latency handshake)
+/// Data stream - wysyla dane przez duration_ms (bez latency handshake)
 async fn send_data_stream(
     addr: SocketAddr,
     bind_interface: &str,
@@ -336,7 +336,7 @@ async fn send_data_stream(
         }
     }
 
-    // Flush i shutdown — czekaj az TCP dostarczy dane
+    // Flush i shutdown - czekaj az TCP dostarczy dane
     let _ = stream.flush().await;
     let _ = stream.shutdown().await;
 

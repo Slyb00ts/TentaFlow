@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ===== File: merge_onnx_manifest.py — merge ONNX f32 kernels into manifest.json =====
+# ===== File: merge_onnx_manifest.py - merge ONNX f32 kernels into manifest.json =====
 # Reads the PTX files emitted by build_onnx_kernels.mojo, extracts each kernel's
 # mangled `.visible .entry` symbol, and merges the entries into the committed
 # build/<arch>/manifest.json without disturbing the main kernel set.

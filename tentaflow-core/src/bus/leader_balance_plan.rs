@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/leader_balance_plan.rs — the pure planner behind "spread the
+// File: bus/leader_balance_plan.rs - the pure planner behind "spread the
 //       leaders" (TB-04 K5)
 // =============================================================================
 //

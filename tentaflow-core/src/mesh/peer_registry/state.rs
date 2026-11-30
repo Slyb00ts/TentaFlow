@@ -1,4 +1,4 @@
-// === File: peer_registry/state.rs — connection state machine, pure transition fn ===
+// === File: peer_registry/state.rs - connection state machine, pure transition fn ===
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -127,7 +127,7 @@ pub fn backoff(attempt: u32) -> Duration {
 }
 
 /// Pure state transition. Does NOT touch heartbeat fields, retry counters or
-/// I/O — those live on PeerEntry / RetryState. The registry layer applies the
+/// I/O - those live on PeerEntry / RetryState. The registry layer applies the
 /// returned new_state and side effect.
 pub fn transition(
     current: &ConnectionState,
@@ -214,7 +214,7 @@ pub fn transition(
             StateTrigger::TransportClosed { conn_id: closed_id },
         ) => {
             if conn_id != closed_id {
-                // Out-of-order event for a stale conn_id — ignore.
+                // Out-of-order event for a stale conn_id - ignore.
                 TransitionResult::no_change()
             } else {
                 let attempt = 1u32;
@@ -254,7 +254,7 @@ pub fn transition(
         ) => {
             // PeerEntry stores last_app_heartbeat; the registry translates
             // "no heartbeat for 15s" into a LivenessTick that arrives here.
-            // The threshold check is done by the caller (registry) — by the
+            // The threshold check is done by the caller (registry) - by the
             // time we are called for Connected with LivenessTick we treat it
             // as "missed >=15s, transition to Degraded".
             TransitionResult::state(ConnectionState::Degraded {
@@ -310,7 +310,7 @@ pub fn transition(
                 TransitionResult::no_change()
             } else {
                 // The path is chosen by ReconnectManager (PR4). We move to
-                // Connecting with a placeholder — the registry/manager will
+                // Connecting with a placeholder - the registry/manager will
                 // emit DialStarted with the real DialPath shortly.
                 let _ = (since, attempt, last_err);
                 TransitionResult::state(ConnectionState::Connecting {

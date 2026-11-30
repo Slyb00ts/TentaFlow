@@ -1,4 +1,4 @@
-// ===== File: host_exec.rs — the same operations, on the host, as the definition =====
+// ===== File: host_exec.rs - the same operations, on the host, as the definition =====
 //
 // A second implementer of `Executor`, in plain Rust over host memory. It is
 // slow on purpose: every op here is written as its DEFINITION, not as the
@@ -7,8 +7,8 @@
 // Two jobs, and both of them are the reason this is not busywork:
 //
 //   * An interface with one implementer is an interface on paper. Everything
-//     the Metal executor happens to assume — a layout, a rounding, a slot that
-//     is secretly half precision — either shows up as a compile error here or
+//     the Metal executor happens to assume - a layout, a rounding, a slot that
+//     is secretly half precision - either shows up as a compile error here or
 //     shows up as a wrong number, and both are better than finding it on the
 //     next card.
 //   * It is the oracle. `forge-formats` already checks its quantization
@@ -17,7 +17,7 @@
 //     the work can still be held to something that can.
 //
 // So the arithmetic is f32 throughout and the softmax is the textbook one. This
-// file is allowed to be the slow, obvious version — that is what makes it worth
+// file is allowed to be the slow, obvious version - that is what makes it worth
 // comparing against.
 
 use std::cell::RefCell;
@@ -34,7 +34,7 @@ use forge_types::{DType, DenseShape, ForgeError, QuantKind, Result};
 
 /// Tokens carried through the layers in one pass.
 ///
-/// Nothing here stages anything, so this is not a tile geometry — it only
+/// Nothing here stages anything, so this is not a tile geometry - it only
 /// bounds how much scratch one call may need.
 const MAX_TOKENS: u32 = 512;
 
@@ -45,7 +45,7 @@ const SEQ_CAP: u32 = 32768;
 
 /// Sequences held at once.
 ///
-/// The reference has nothing to size here — its caches grow — so this is only
+/// The reference has nothing to size here - its caches grow - so this is only
 /// the count it agrees to be asked about. It exists at all because a reference
 /// that could not hold a batch could not be the oracle for one.
 const MAX_LANES: u32 = 8;
@@ -68,7 +68,7 @@ struct HostQuant {
 }
 
 impl HostQuant {
-    /// One whole row, dequantized. This IS the affine formula — every other
+    /// One whole row, dequantized. This IS the affine formula - every other
     /// decoder in this repository is an optimization of these four lines.
     fn row_into(&self, row: usize, out: &mut [f32]) {
         let groups_per_row = self.cols / self.group;
@@ -88,13 +88,13 @@ impl HostQuant {
 /// A quantized weight in the source's own blocks.
 ///
 /// The reference decodes them with `forge-formats`, which knows every
-/// quantization the checkpoints use — so the oracle covers all of them instead
+/// quantization the checkpoints use - so the oracle covers all of them instead
 /// of the three that fit the affine triple. That matters because a format is
 /// only migrated to the new path once something can say the GPU got it right.
 struct HostBlocks {
     data: Vec<u8>,
     quant: QuantKind,
-    /// Typ zapisu — istotny wyłącznie dla wagi niekwantyzowanej, gdzie JEST
+    /// Typ zapisu - istotny wyłącznie dla wagi niekwantyzowanej, gdzie JEST
     /// jej formatem.
     dtype: DType,
     /// Skalar całego tensora, gdy format go ma. Dekoder bloków go nie zna, bo
@@ -109,7 +109,7 @@ impl HostBlocks {
     /// blocks, which is the same fact the RoPE row permutation stands on.
     fn row_bytes(&self) -> Result<usize> {
         if self.quant == QuantKind::None {
-            // Waga niekwantyzowana nie ma bloków — wiersz to kolumny razy
+            // Waga niekwantyzowana nie ma bloków - wiersz to kolumny razy
             // szerokość jej typu, i to ten typ jest tu formatem.
             return Ok(self.cols * plain_width(self.dtype)?);
         }
@@ -126,7 +126,7 @@ impl HostBlocks {
             &self.data[row * width..(row + 1) * width],
             self.cols,
         )?;
-        // Skalar tensora wchodzi dopiero tutaj, bo dekoder bloków go nie zna —
+        // Skalar tensora wchodzi dopiero tutaj, bo dekoder bloków go nie zna -
         // to własność tensora, a nie bloku. MNOŻY, bo płaszczyzna niesie już
         // odwrotność `weight_global_scale`; to jest ta sama liczba, którą
         // kernele dostają jako `output_scale`, i obie strony muszą jej użyć tak
@@ -142,7 +142,7 @@ impl HostBlocks {
 }
 
 enum HostWeight {
-    /// Postać afiniczna, gdy źródło ma tylko ją — tak wygląda eksport MLX.
+    /// Postać afiniczna, gdy źródło ma tylko ją - tak wygląda eksport MLX.
     Affine(HostQuant),
     Blocks(HostBlocks),
     Plain(Vec<f32>),
@@ -212,7 +212,7 @@ pub struct HostExec {
     /// Key and value per (layer, slot), token-major: `[pos][kv_head][dim]`.
     ///
     /// Token-major and GROWN rather than head-major and preallocated, because
-    /// the reference has no kernel whose addressing this has to suit — and a
+    /// the reference has no kernel whose addressing this has to suit - and a
     /// head-major cache would have to reserve the whole context up front, which
     /// at this precision is gigabytes of untouched memory. One run per slot,
     /// for the same reason: nothing here is paged, so a slot IS its own run.
@@ -312,7 +312,7 @@ impl HostExec {
 
 impl WeightStore for HostExec {
     /// The reference indexes the affine triple, so a source that hands over
-    /// blocks is rewritten HERE — by the executor that wants that shape, not by
+    /// blocks is rewritten HERE - by the executor that wants that shape, not by
     /// the model, which would then be choosing a layout on every backend's
     /// behalf.
     fn put_quant(&mut self, w: QuantWeight) -> Result<WeightId> {
@@ -327,7 +327,7 @@ impl WeightStore for HostExec {
                         p.quant, p.layout
                     )));
                 }
-                // Osobnej PŁASZCZYZNY skal wzorzec nie czyta — jego dekoder
+                // Osobnej PŁASZCZYZNY skal wzorzec nie czyta - jego dekoder
                 // bierze je z wnętrza bloku; skalar tensora owszem.
                 if p.planes.scales.is_some() {
                     return Err(ForgeError::Unsupported(format!(
@@ -452,7 +452,7 @@ impl Executor for HostExec {
             }
 
             // The same formula as above, except a row is a HEAD. Computed in
-            // place, so the slot does not change size — and were it to, the
+            // place, so the slot does not change size - and were it to, the
             // attention would read rows from a different split.
             Op::HeadNorm {
                 act,
@@ -550,7 +550,7 @@ impl Executor for HostExec {
             Op::Rope { act, heads, step } => {
                 let dims = s.head_dim as usize;
                 // A partial rotary turns only the first `rot` dimensions and
-                // pairs j with j + rot/2 — NOT with j + head_dim/2. Deriving
+                // pairs j with j + rot/2 - NOT with j + head_dim/2. Deriving
                 // the pairing from the head width instead would rotate real
                 // pairs at plausible angles and answer about another position.
                 let rot = s.rope_rot as usize;
@@ -595,7 +595,7 @@ impl Executor for HostExec {
                         .get_mut(l.slot as usize)
                         .ok_or_else(|| Self::no_such_slot(l.slot))?;
                     // Cache rośnie na końcu, ale krok może zaczynać się TAM,
-                    // GDZIE JUŻ COŚ JEST — po cofnięciu pozycji przez `reset`.
+                    // GDZIE JUŻ COŚ JEST - po cofnięciu pozycji przez `reset`.
                     // Nadpisanie jest wtedy poprawne, doklejenie nie.
                     let (from, end) = (l.pos as usize * width, (l.pos as usize + tokens) * width);
                     if kc.len() < end {
@@ -679,7 +679,7 @@ impl Executor for HostExec {
 
             // The oracle for the recurrent mixer. Every piece of it is a
             // function in `forge-formats::deltanet`, which is the SAME
-            // definition the Mojo kernels were written against — so this arm is
+            // definition the Mojo kernels were written against - so this arm is
             // composition, not a second derivation that could disagree.
             Op::DeltaNet {
                 out,
@@ -831,7 +831,7 @@ impl Executor for HostExec {
             // spelled out. The router multiplies, a softmax weights, the top
             // few are selected, and each chosen expert computes SwiGLU over ITS
             // OWN window of the stack. No residency and no device-side
-            // indexing — those belong to an executor, while the reference only
+            // indexing - those belong to an executor, while the reference only
             // has to answer which result is the right one.
             Op::MoeFfn {
                 out,

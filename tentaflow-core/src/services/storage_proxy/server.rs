@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/storage_proxy/server.rs — authority side for central storage.
+// File: services/storage_proxy/server.rs - authority side for central storage.
 // =============================================================================
 
 use std::io::{Read, Seek, SeekFrom};

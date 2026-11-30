@@ -1,4 +1,4 @@
-// ===== File: sim/wgpu/mod.rs — GPU state-vector backend on Vulkan / Metal / DX12 =====
+// ===== File: sim/wgpu/mod.rs - GPU state-vector backend on Vulkan / Metal / DX12 =====
 //
 // Plan 6.3: the same IR, the state as `vec2<f32>` in storage buffers, one WGSL
 // kernel per gate class, single-qubit gates already fused by the scheduler, and
@@ -225,8 +225,8 @@ impl WgpuBackend {
 
     /// Block until every kernel submitted so far has finished.
     ///
-    /// [`Backend::apply`] only QUEUES work — that is what lets a batch of gates
-    /// become one submission — and every read-back path already orders itself
+    /// [`Backend::apply`] only QUEUES work - that is what lets a batch of gates
+    /// become one submission - and every read-back path already orders itself
     /// behind the queue. A caller that wants to time a gate rather than the
     /// queuing of one therefore has to close that gap itself, which is what
     /// this is for.
@@ -795,7 +795,7 @@ impl WgpuBackend {
     }
 
     /// Turn ascending uniform draws into (block, residual) pairs by walking the
-    /// prefix sums once — both sequences are sorted, so this is a merge.
+    /// prefix sums once - both sequences are sorted, so this is a merge.
     fn locate_draws(&self, sorted_draws: &[f64], prefix: &[f64]) -> Vec<GpuDraw> {
         let blocks = prefix.len() - 1;
         let last_used = (0..blocks)

@@ -1,4 +1,4 @@
-// ===== File: msl.rs — Metal Shading Language kernel sources =====
+// ===== File: msl.rs - Metal Shading Language kernel sources =====
 //
 // The Metal counterpart of the PTX/HSACO catalogue. Sources are generated from
 // a template and compiled by the backend when a model loads, which is what
@@ -16,12 +16,12 @@ use std::fmt;
 /// Element type of the scales and zero points as stored in the checkpoint.
 /// Not a property of the format: mlx-lm writes bf16, mlx-whisper writes f16,
 /// and reading one as the other yields a result with no resemblance to the
-/// right answer — measured, not hypothesised.
+/// right answer - measured, not hypothesised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScaleDtype {
     F16,
     Bf16,
-    /// Normy w GGUF-ie. Skale kwantyzacji nigdy nie są f32 — ten wariant
+    /// Normy w GGUF-ie. Skale kwantyzacji nigdy nie są f32 - ten wariant
     /// istnieje dla wag, które nie są skalami, a dzielą z nimi ten parametr.
     F32,
 }
@@ -89,7 +89,7 @@ impl Bits {
         }
     }
 
-    /// The same, when the row is only known inside the loop — the blocked and
+    /// The same, when the row is only known inside the loop - the blocked and
     /// matrix forms walk several rows per iteration.
     fn high_word_at(self, row: &str, col: &str) -> String {
         match self {
@@ -154,7 +154,7 @@ pub use matmul::*;
 pub mod k_quants;
 mod matmul;
 // Rozrzut ogona ANE do wyjścia projekcji. Osobny plik, bo to nie jest forma
-// mnożenia, tylko kopia z konwersją — i będzie ich dokładnie dwie.
+// mnożenia, tylko kopia z konwersją - i będzie ich dokładnie dwie.
 pub use scatter::*;
 mod scatter;
 
@@ -267,7 +267,7 @@ pub const ROPE_THREADS_PER_HEAD: u32 = 64;
 /// Rotates the pair `(i, i + dims/2)` rather than `(2i, 2i+1)`. The two
 /// conventions produce equally plausible tensors of the same shape and differ
 /// only in which channels move together, so picking the wrong one yields a
-/// model that reads as fluent nonsense — the gate against MLX is the only
+/// model that reads as fluent nonsense - the gate against MLX is the only
 /// thing that distinguishes them.
 pub const ROPE_HALF_SPLIT_SOURCE: &str = r#"
 #include <metal_stdlib>
@@ -375,10 +375,10 @@ pub const ARGMAX_NAME: &str = "argmax_f32";
 
 /// Longest KV cache one attention threadgroup can hold scores for. The score
 /// array lives in threadgroup memory, so the bound is real and the kernel
-/// REFUSES a longer cache rather than reading past it — the caller chunks.
+/// REFUSES a longer cache rather than reading past it - the caller chunks.
 pub const ATTN_MAX_SEQ: u32 = 2048;
 // Uwaga: od czasu softmaxu przyrostowego ta liczba NIE jest ograniczeniem
-// kernela — on nie trzyma juz wynikow czastkowych calego wiersza w pamieci
+// kernela - on nie trzyma juz wynikow czastkowych calego wiersza w pamieci
 // grupy roboczej. Zostaje jako pojemnosc cache'u, ktora alokuje model.
 
 /// One thread per output channel, which is what makes the second phase a plain
@@ -388,8 +388,8 @@ pub const ATTN_THREADS: u32 = 128;
 /// Single-query attention over a whole KV cache, with grouped query heads.
 ///
 /// Three phases inside one threadgroup: scores for every key, softmax over
-/// them, then the weighted sum of values. Splitting differently — a thread per
-/// key in the last phase — would need an accumulator of `head_dim` floats per
+/// them, then the weighted sum of values. Splitting differently - a thread per
+/// key in the last phase - would need an accumulator of `head_dim` floats per
 /// thread, which does not fit.
 ///
 /// The query-to-KV mapping is `head / (n_heads / n_kv_heads)`. A wrong mapping
@@ -434,8 +434,8 @@ kernel void {name}(
 
     // Softmax PRZYROSTOWY: maksimum i suma sa poprawiane blok po bloku, a nie
     // liczone na calym wierszu naraz. Poprzednia wersja trzymala wszystkie
-    // wyniki czastkowe w pamieci grupy roboczej — {max_seq} floatow, czyli
-    // {smem} KB — niezaleznie od tego, ile ich realnie bylo. Przy prefillu to
+    // wyniki czastkowe w pamieci grupy roboczej - {max_seq} floatow, czyli
+    // {smem} KB - niezaleznie od tego, ile ich realnie bylo. Przy prefillu to
     // {smem} KB na kazda pare (token, glowica) i zajetosc spadala do kilku grup
     // na rdzen. Teraz starczy jeden blok wynikow, a przy okazji znika limit
     // dlugosci kontekstu wpisany w rozmiar tablicy.
@@ -538,8 +538,8 @@ pub fn flash_fits(tokens: u32, head_dim: u32) -> bool {
 ///
 /// The per-token kernel next door computes one query at a time, each thread
 /// walking a whole key row scalar by scalar: measured at 0.41 TFLOPS and 52 ms
-/// of a 1226 ms prefill. Here both products are matrix operations — Q·Kᵀ and
-/// P·V — with the same tiling and online maximum that FlashAttention describes.
+/// of a 1226 ms prefill. Here both products are matrix operations - Q·Kᵀ and
+/// P·V - with the same tiling and online maximum that FlashAttention describes.
 ///
 /// TWO PASSES over the keys, not one. The single-pass form has to rescale the
 /// output accumulator whenever the running maximum moves, and a Metal
@@ -547,7 +547,7 @@ pub fn flash_fits(tokens: u32, head_dim: u32) -> bool {
 /// memory and loading it back. FlashAttention-4 makes that rescale rare with a
 /// threshold, which is the right answer where the accumulator lives in tensor
 /// memory; here the cheaper trade is to find the maximum first and then build
-/// the probabilities against a fixed one. It costs Q·Kᵀ twice — and Q·Kᵀ is
+/// the probabilities against a fixed one. It costs Q·Kᵀ twice - and Q·Kᵀ is
 /// half the arithmetic and now runs on the matrix units.
 ///
 /// The exponent goes through `exp2` with `log2(e)` folded into the scale, so
@@ -600,7 +600,7 @@ kernel void {name}(
 
     // Ten bufor sluzy dwóm rzeczom: wynikom Q·Kᵀ w petli i zapisowi wyjscia po
     // niej. To drugie potrzebuje osmiu zapytan po `dim` kanalow, wiec rozmiar
-    // jest MAKSIMUM z obu — przy malym bloku kluczy sam iloczyn by wystarczyl,
+    // jest MAKSIMUM z obu - przy malym bloku kluczy sam iloczyn by wystarczyl,
     // a wyjscie pisaloby poza tablice.
     threadgroup float sbuf[{sbuf}u];
     threadgroup half  pbuf[{bq}u * {bk}u];
@@ -670,7 +670,7 @@ kernel void {name}(
         }}
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
-        // Przeskalowanie WARUNKOWE — pomysl z FlashAttention-4. Akumulator
+        // Przeskalowanie WARUNKOWE - pomysl z FlashAttention-4. Akumulator
         // zostaje w starej bazie, dopoki nowe maksimum nie przerosnie jej o
         // wiecej niz {tau} w skali log2; do tego progu wykladniki mieszcza sie
         // bez ryzyka. Tutaj to oszczedza wiecej niz na Blackwellu: fragment
@@ -878,7 +878,7 @@ pub fn elementwise_groups(n: u32) -> u32 {
 ///
 /// The source is `[kv_head][dim]` contiguous and the destination is
 /// `[kv_head][seq][dim]`, so the write is strided. Doing it with one copy per
-/// head would mean sixteen device copies per layer per token — the previous
+/// head would mean sixteen device copies per layer per token - the previous
 /// engine measured 430 such copies per token to move 8 KiB (PLAN_NAPRAWY §3 pkt 3).
 pub const KV_APPEND_SOURCE: &str = r#"
 #include <metal_stdlib>
@@ -914,7 +914,7 @@ mod tests {
     fn grid_covers_every_row_including_a_ragged_tail() {
         assert_eq!(qmv_affine_4bit_groups(128), 32);
         assert_eq!(qmv_affine_4bit_groups(4), 1);
-        // Sześć wierszy to dwie grupy, z których druga liczy tylko dwa —
+        // Sześć wierszy to dwie grupy, z których druga liczy tylko dwa -
         // kernel maskuje nadmiar, a nie odmawia.
         assert_eq!(qmv_affine_4bit_groups(6), 2);
         assert_eq!(qmv_affine_4bit_groups(1), 1);
@@ -963,7 +963,7 @@ mod tests {
         // Kafel tokenów mnoży pracę, a nie dzieli ją między te same wątki.
         assert_eq!(rope_groups(32, 128, 8, 256), 64);
         assert!(ROPE_HALF_SPLIT_SOURCE.contains(ROPE_HALF_SPLIT_NAME));
-        // Para to (i, i + dims/2), nie (2i, 2i+1) — gdyby ktoś przepisał kernel
+        // Para to (i, i + dims/2), nie (2i, 2i+1) - gdyby ktoś przepisał kernel
         // na wariant sąsiadujący, ten warunek to złapie zanim złapie to model.
         assert!(ROPE_HALF_SPLIT_SOURCE.contains("row[i + half_dims]"));
     }
@@ -998,7 +998,7 @@ mod tests {
     fn output_type_is_a_parameter_not_a_second_family() {
         let a = qmv_affine_source(Bits::Four, ScaleDtype::Bf16, OutDtype::F32);
         let b = qmv_affine_source(Bits::Four, ScaleDtype::Bf16, OutDtype::F16);
-        // Poza typem zapisu i nazwą oba źródła są identyczne — to jest różnica
+        // Poza typem zapisu i nazwą oba źródła są identyczne - to jest różnica
         // między parametrem a drugą rodziną kerneli, która potem żyje własnym
         // życiem i rozjeżdża się przy pierwszej poprawce.
         //
@@ -1040,7 +1040,7 @@ mod tests {
             embed_gather_name(ScaleDtype::Bf16),
             "embed_gather_4bit_bf16"
         );
-        // Wiersz wybiera token — i w upakowanych bitach, i w skalach. Pominięcie
+        // Wiersz wybiera token - i w upakowanych bitach, i w skalach. Pominięcie
         // przesunięcia w którejkolwiek z tych tablic daje wektor o poprawnym
         // kształcie zbudowany z cudzych liczb.
         assert!(src.contains("packed[token * words_per_row + word]"));

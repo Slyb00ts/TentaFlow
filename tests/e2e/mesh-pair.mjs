@@ -6,7 +6,7 @@ const CREDS = { username: 'admin', password: 'admin123' };
 
 async function login(page, url, label) {
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  // poczekaj az codec/wasm gotowe — import shim i zaloguj przez protokol binarny
+  // poczekaj az codec/wasm gotowe - import shim i zaloguj przez protokol binarny
   const res = await page.evaluate(async (creds) => {
     const { ApiBinary, initTransport } = await import('/js/protocol/api-binary-shim.js');
     await initTransport();

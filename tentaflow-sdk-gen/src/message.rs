@@ -1,5 +1,5 @@
 // =============================================================================
-// File: message.rs — schema-aware message validator (Faza 6 Krok 4b)
+// File: message.rs - schema-aware message validator (Faza 6 Krok 4b)
 //
 // Given a `ManifestEnvelope` and a decoded `Component` (typed envelope from
 // `tentaflow-sdk-spec`), verify the component conforms to its catalog
@@ -20,7 +20,7 @@
 // `Component` produced by the typed decoder.
 //
 // Output: `Ok(())` if the component is valid, or `Err(MessageError)`
-// describing the first defect (validation short-circuits — host policy
+// describing the first defect (validation short-circuits - host policy
 // rejects malformed messages outright).
 // =============================================================================
 
@@ -223,7 +223,7 @@ impl<'a> Ctx<'a> {
             // shaped `{ 0: tag, 1: id, 2: fields, ... }`. The simplest
             // host-side path is to decode the bytes back to a typed
             // Component via the wire encoders. But the validator runs
-            // post-decode and `Value::Map` is what we see — accept that
+            // post-decode and `Value::Map` is what we see - accept that
             // shape and walk it as a typed component reconstruction.
             let nested = component_from_value(value).map_err(|e| {
                 MessageError::new(path, format!("ComponentRef payload: {e}"))
@@ -556,7 +556,7 @@ fn value_kind(v: &Value) -> &'static str {
 /// by decoding component bytes into the generic `Value` enum. The map is
 /// expected to follow the canonical Component layout: `{ 0: tag (u16),
 /// 1: id (tstr), 2: fields (map<u8, Value>), ... }`. Optional handler /
-/// a11y / visibility / test_id fields are ignored here — the schema
+/// a11y / visibility / test_id fields are ignored here - the schema
 /// validator only needs `tag` and `fields`.
 fn component_from_value(value: &Value) -> Result<Component, String> {
     use tentaflow_sdk_spec::FieldMap;
@@ -784,7 +784,7 @@ mod tests {
 
     #[test]
     fn rejects_duplicate_field_key_in_component_field_map() {
-        // Two entries at key 1 — typed `Component` validator must reject
+        // Two entries at key 1 - typed `Component` validator must reject
         // even though canonical bytes would catch this earlier on the wire.
         let icon = Value::Map(vec![
             (Value::Text("kind".into()), Value::Text("named".into())),

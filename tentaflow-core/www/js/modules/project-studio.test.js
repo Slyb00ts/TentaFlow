@@ -1,4 +1,4 @@
-// ============ File: project-studio.test.js — Project access and member editor behavior through the real screen ============
+// ============ File: project-studio.test.js - Project access and member editor behavior through the real screen ============
 
 import { window } from '../sdk-runtime/_dom-test-harness.js';
 import test, { after, afterEach } from 'node:test';

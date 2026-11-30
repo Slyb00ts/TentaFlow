@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# ============ File: macos-sdk.sh — Select the active macOS SDK for native host tools. ============
+# ============ File: macos-sdk.sh - Select the active macOS SDK for native host tools. ============
 
 resolve_macos_sdk() {
   case "$1" in

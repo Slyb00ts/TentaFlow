@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/llm_impl.rs
-// Opis: LlmDispatcherImpl — wrapper nad
+// Opis: LlmDispatcherImpl - wrapper nad
 //       `ModelRuntimeExecutor::execute_chat` / `stream_chat`. Mapuje DTO
 //       flow-engine (`LlmRequest` / `LlmResponse` / `LlmStreamChunk`)
 //       w obie strony z OpenAI-compatible typami runtime.
@@ -44,7 +44,7 @@ pub struct LlmDispatcherImpl {
     blobs: Arc<dyn BlobStore>,
     /// Harness §3.4: DbPool backing the AiGateway so every blocking
     /// `execute_chat` opens/finishes one `compliance_ai_events` row. `None` in
-    /// tests / DB-less bootstraps — audit is then skipped, generation unchanged.
+    /// tests / DB-less bootstraps - audit is then skipped, generation unchanged.
     db: Option<DbPool>,
     /// Mesh node id stamped on AI audit events and used to find token leases,
     /// resolved per call (see [`gateway_node_id`]).
@@ -77,7 +77,7 @@ impl LlmDispatcherImpl {
     }
 
     /// Opens a `compliance_ai_events` row for one chat call (blocking or
-    /// streaming). Returns `None` when there is no DB (tests) — audit is then a
+    /// streaming). Returns `None` when there is no DB (tests) - audit is then a
     /// no-op. The gateway mints a fresh per-call `request_id` (distinct so it
     /// never collides with the routing-layer session event on
     /// `UNIQUE(org_id, request_id)`), while `correlation_id` carries the turn's
@@ -220,7 +220,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
         let model = api_req.model.clone();
         let provenance = req.provenance.clone();
         let user = build_user_context(req.user_id, req.user_role.as_deref());
-        // §2.5 — the calling flow's stamp travels with the request; a fresh
+        // §2.5 - the calling flow's stamp travels with the request; a fresh
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
@@ -333,7 +333,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
             tool_calls,
         };
         // Finish the audit event with the real response (text, usage, the tool
-        // calls the model REQUESTED — their execution outcome lands later via
+        // calls the model REQUESTED - their execution outcome lands later via
         // record_tool_execution in tool_exec). Audit-write failure is logged,
         // never propagated: a generated response must still reach the caller.
         if let Some(event) = audit_event.as_ref() {
@@ -353,14 +353,14 @@ impl LlmDispatcher for LlmDispatcherImpl {
         let deadline = req.deadline;
         let api_req = build_chat_request(&req, true, self.blobs.as_ref()).await?;
         // Per-call audit event with the RESOLVED model (api_req.model from the
-        // node's config) — the streaming twin of the blocking `execute` path.
+        // node's config) - the streaming twin of the blocking `execute` path.
         // Without it the only token bump came from the session-level chat event,
         // whose model is empty for flow chats → usage mis-attributed to "".
         // AuditFinishStream finishes it with the streamed usage (incl reasoning).
         let audit_event = self.start_audit_event(&req, &api_req)?;
         let provenance = req.provenance.clone();
         let user = build_user_context(req.user_id, req.user_role.as_deref());
-        // §2.5 — the calling flow's stamp travels with the request; a fresh
+        // §2.5 - the calling flow's stamp travels with the request; a fresh
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
@@ -407,7 +407,7 @@ impl LlmDispatcher for LlmDispatcherImpl {
 
 /// Wykonuje future z deadline (`tokio::time::timeout`) + cancel
 /// (`select!` z `cancel.cancelled()`). Te dwa pola żyją w `LlmRequest`
-/// ale `ModelRuntimeExecutor` ich nie czyta — wrapper musi sam je honorować.
+/// ale `ModelRuntimeExecutor` ich nie czyta - wrapper musi sam je honorować.
 async fn run_with_deadline_and_cancel<F, T>(
     fut: F,
     deadline: Option<Instant>,
@@ -434,7 +434,7 @@ where
 }
 
 /// Stream wrapper który przerywa kolejne `poll_next` gdy cancel albo
-/// deadline minęły. Sam adapter_stream może być nieświadomy cancel'a —
+/// deadline minęły. Sam adapter_stream może być nieświadomy cancel'a -
 /// my zatrzymujemy konsumpcję na granicy chunka, a backend zauważy
 /// rozłączenie po EOF.
 struct StreamBoundary<S> {
@@ -489,7 +489,7 @@ where
 /// once the stream settles, accumulating the assistant text and the real token
 /// usage (the usage-tail carries reasoning tokens too). This is what bumps
 /// `token_usage_daily` under the node's RESOLVED model for streaming flow chats
-/// — the streaming twin of the blocking `execute` path. Mirrors
+/// - the streaming twin of the blocking `execute` path. Mirrors
 /// `ComplianceAuditStream` but for the flow engine's `LlmStreamChunk` shape.
 struct AuditFinishStream<S> {
     inner: Pin<Box<S>>,
@@ -663,7 +663,7 @@ pub(crate) fn envelope_tool_call_to_openai(tc: &LlmToolCall) -> ToolCall {
     }
 }
 
-/// Etap 3b: async — rozwija `MessagePart::Image.blob_ref` przez BlobStore
+/// Etap 3b: async - rozwija `MessagePart::Image.blob_ref` przez BlobStore
 /// na base64 data URL. `Text` content przechodzi bez async work.
 async fn chat_msg_to_openai(m: &ChatMessage, blobs: &dyn BlobStore) -> Result<Message> {
     let content = match &m.content {
@@ -687,8 +687,8 @@ async fn chat_msg_to_openai(m: &ChatMessage, blobs: &dyn BlobStore) -> Result<Me
                         });
                     }
                     MessagePart::Audio { blob_ref, format } => {
-                        // OpenAI audio parts carry RAW base64 — no `data:` URL,
-                        // unlike images — and a container code rather than the
+                        // OpenAI audio parts carry RAW base64 - no `data:` URL,
+                        // unlike images - and a container code rather than the
                         // MIME type.
                         let bytes = blobs.get(blob_ref).await?;
                         openai_parts.push(ContentPart::InputAudio {
@@ -732,19 +732,19 @@ fn openai_finish_to_envelope(s: Option<&str>) -> FinishReason {
         Some("length") => FinishReason::Length,
         Some("tool_calls") => FinishReason::ToolCalls,
         Some("content_filter") => FinishReason::ContentFilter,
-        // Brak finish_reason w response oznacza że backend nie zaraportował —
+        // Brak finish_reason w response oznacza że backend nie zaraportował -
         // traktujemy jak Stop (najbliższe legacy zachowanie). Cancelled/Error
         // są emitowane wyłącznie w finalizerze executora po cancel/Err.
         _ => FinishReason::Stop,
     }
 }
 
-/// Stage 3d Krok 1a: zakładamy **single-choice-per-chunk** invariant —
+/// Stage 3d Krok 1a: zakładamy **single-choice-per-chunk** invariant -
 /// OpenAI streaming protocol emituje osobne SSE events dla każdego choice
 /// gdy `n>1` (każdy chunk ma `choices: [{index, delta, ...}]` z jedną
 /// pozycją). Bierzemy `chunk.choices.next()` i propagujemy `choice.index`.
 /// Wielochunkowe `chunk.choices[..]` (np. backend agreguje multiple
-/// choices per emit) **nie są wspierane** w v1 — multi-choice routing
+/// choices per emit) **nie są wspierane** w v1 - multi-choice routing
 /// fan-out wymagałby zmiany sygnatury z `LlmStreamChunk` na `Vec<...>`,
 /// out-of-scope Krok 1.
 fn chat_chunk_to_llm_chunk(chunk: ChatCompletionChunk) -> LlmStreamChunk {
@@ -849,7 +849,7 @@ mod tests {
     async fn gateway_aware_audit_writes_event_with_agent_context() {
         let db = audit_db();
         // The run principal is a real account (compliance_ai_events.user_id FKs
-        // user_accounts) — seed it, like production where the flow's user_id is
+        // user_accounts) - seed it, like production where the flow's user_id is
         // a logged-in user.
         db.write()
             .unwrap()
@@ -881,7 +881,7 @@ mod tests {
         let response = LlmResponse {
             model: None,
             audio: None,
-            content: "Noted — blue.".into(),
+            content: "Noted - blue.".into(),
             reasoning_content: None,
             usage: TokenUsage {
                 prompt_tokens: 6,
@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(payload_count, 2);
     }
 
-    /// Without a DB the dispatcher must still work — audit is simply skipped
+    /// Without a DB the dispatcher must still work - audit is simply skipped
     /// (start_audit_event returns Ok(None)), generation is unaffected.
     #[tokio::test]
     async fn no_db_skips_audit() {

@@ -1,7 +1,7 @@
-# ===== File: decode_dp4a.mojo — int8-activation (q8_1) dp4a GEMV variants =====
+# ===== File: decode_dp4a.mojo - int8-activation (q8_1) dp4a GEMV variants =====
 # Activations are quantized per 32-column segment to int8 (d = amax/127,
 # q = round(x/d)) and dotted against the quantized weight codes with dp4a
-# (llvm.nvvm.idp4a.s.s) — llama.cpp's mul_mat_vec_q / vec_dot_*_q8_1 scheme.
+# (llvm.nvvm.idp4a.s.s) - llama.cpp's mul_mat_vec_q / vec_dot_*_q8_1 scheme.
 # The Q4_K min term uses the TRUE per-segment f32 x sums (the same sums the
 # f16 kernels staged as xsum), not the quantized sums, so only the q-dependent
 # dot changes precision.
@@ -15,7 +15,7 @@
 # identically.
 #
 # Numerical contract: int8 activation quantization + integer accumulation
-# rounds differently than the f16-x kernels — outputs are NOT bit-exact vs
+# rounds differently than the f16-x kernels - outputs are NOT bit-exact vs
 # the *_f16_v2 / decode_fused chain. test_dp4a.mojo bounds the relative error
 # against an f64 CPU reference and checks fused-vs-plain consistency WITHIN
 # the dp4a path.
@@ -44,7 +44,7 @@ comptime MAX_HIDDEN = 8192
 # Zbiór roboczy aktywacji w LDS. NIE podnosić, żeby objąć `ffn_down` (17408
 # kolumn): zmierzone 29,2 -> 28,1 tok/s na Qwen3.6-27B Q4_K_M. Większy bufor
 # zabiera zajętość WSZYSTKIM kernelom dp4a, a `ffn_down` na ścieżce dp4a zyskuje
-# przy tym 0,1 tok/s — bilans wychodzi mocno na minus.
+# przy tym 0,1 tok/s - bilans wychodzi mocno na minus.
 comptime X_MAX = 24576
 
 # Superblocks whose weight loads a decode dot issues before consuming any.
@@ -73,7 +73,7 @@ def _quantize_seg(
     xv: SIMD[DType.float32, 32],
 ) -> Tuple[SIMD[DType.int8, 32], Float32, Float32]:
     """One 32-element q8_1 segment: (int8 codes, dequant scale d, f32 sum).
-    d = amax/127, q = round(x/d) — quantize_q8_1 (llama.cpp quantize.cu)."""
+    d = amax/127, q = round(x/d) - quantize_q8_1 (llama.cpp quantize.cu)."""
     s = xv.reduce_add()
     amax = abs(xv).reduce_max()
     if amax == 0.0:
@@ -125,7 +125,7 @@ def _norm_quant_to_shared(
     (fused chain). The sum-of-squares phase mirrors _norm_x_to_shared
     (decode_fused.mojo) exactly; each normed value is rounded through f16
     before quantization, so the int8 codes are bit-identical to quantizing
-    the separate chain's staged f16 x — and no f16 copy is materialized
+    the separate chain's staged f16 x - and no f16 copy is materialized
     (16 KiB of shared saved -> higher occupancy than the f16-x kernels)."""
     tid = Int(thread_idx.x)
     bdim = Int(block_dim.x)
@@ -526,7 +526,7 @@ def _dot2_q4k_i8(
     # order identical to _dot_q4k_i8, u loads shared and the two rows' weight
     # loads overlapped in the memory pipeline. Two BASE POINTERS, because a
     # dense FFN stacks gate and up in one tensor and a mixture keeps them in
-    # two — same arithmetic, and the dense caller passes the same pointer
+    # two - same arithmetic, and the dense caller passes the same pointer
     # twice.
     blocks_per_row = n_cols // 256
     base_g = row_g * blocks_per_row * 144
@@ -597,10 +597,10 @@ def _dot_q6k_i8(
 ) -> Float32:
     # Warp-cooperative Q6_K row dot in llama.cpp's mmvq decomposition
     # (vec_dot_q6_K_q8_1, VDR=1): all 32 lanes share one superblock and each
-    # lane owns int32 word `lane` of ql — a warp's ql loads are one fully
+    # lane owns int32 word `lane` of ql - a warp's ql loads are one fully
     # coalesced 128-byte line. Codes are rebuilt as UNSIGNED 6-bit values and
     # the -32 bias is folded per lane as dot(q-32, u) = dot(q, u) - 32*sum(u)
-    # with sum(u) = dp4a(0x01010101, u) — exact in integers, so results are
+    # with sum(u) = dp4a(0x01010101, u) - exact in integers, so results are
     # identical to biasing the codes. The Q6_K byte layout is only 2-aligned
     # (210-byte superblocks), hence the uint16 pair loads.
     blocks_per_row = n_cols // 256
@@ -955,7 +955,7 @@ def gemv_q4_k_dp4a_persist_impl[XCAP: Int, RPB: Int](
     Wariant jeden-kafel-na-blok konczy sie niepelna ostatnia fala grup
     roboczych: przy 640 blokach i ~192 rezydentnych ostatnia fala zajmuje
     trzecia czesc karty, a caly kernel czeka na nia. Zmierzone na R9700 jako
-    6-11 us stalego narzutu KAZDEGO uruchomienia GEMV — przy 257 uruchomieniach
+    6-11 us stalego narzutu KAZDEGO uruchomienia GEMV - przy 257 uruchomieniach
     na token to okolo 2 ms.
 
     Blok przechodzi po kolejnych kaflach wierszy krokiem `grid_dim.x`, wiec
@@ -988,7 +988,7 @@ def gemv_q4_k_dp4a_persist_impl[XCAP: Int, RPB: Int](
 # The staging array is what decides how many blocks an SM holds: sized for the
 # widest activation this path allows it reserves 20 KiB a block, and every model
 # measured here needs a quarter of that. The narrow variant is not a different
-# kernel — same arithmetic, same bit-for-bit answer — it just does not reserve
+# kernel - same arithmetic, same bit-for-bit answer - it just does not reserve
 # what its shape cannot use.
 comptime gemv_q4_k_dp4a_persist_f16 = gemv_q4_k_dp4a_persist_impl[X_MAX, 8]
 comptime gemv_q4_k_dp4a_persist_x4k_f16 = gemv_q4_k_dp4a_persist_impl[4096, 4]
@@ -1103,7 +1103,7 @@ def gemv_q6_k_dp4a_f16_gidx(
     SAME shape, on a card whose stream tops out around 215.
 
     Expert chosen ON DEVICE from `ids[sel]`, and `wtab[e]` is that expert's own
-    base pointer — see `gemv_q4_k_dp4a_f16_gidx` for why the table and not the
+    base pointer - see `gemv_q4_k_dp4a_f16_gidx` for why the table and not the
     stack. Bit-identical to `gemv_q6_k_dp4a_f16` on that expert's block."""
     tid = Int(thread_idx.x)
     xq = stack_allocation[
@@ -1570,7 +1570,7 @@ def gemv_q4_k_dp4a_group4_f16(
 
     Odpowiednik `gemv_q8_0_dp4a_group4_f16` dla Q4_K. Q4_K_M trzyma w tym
     formacie projekcje uwagi, wejsciowe projekcje DeltaNet oraz `gate`/`up`
-    FFN — wszystkie czytaja ten sam znormalizowany `x`. Osobno kazda ma za
+    FFN - wszystkie czytaja ten sam znormalizowany `x`. Osobno kazda ma za
     mala siatke, zeby wypelnic karte; zlozone daja siatke o sumie wierszy.
     Kwantyzacja aktywacji do LDS jest per blok, wiec zlozenie jej nie powiela.
 
@@ -1705,7 +1705,7 @@ def gemv_q6_k_dp4a_f16_gidx_batch(
     ids: UnsafePointer[Int32, MutAnyOrigin],
     share: Int,
 ):
-    """Every selection of a routed step in one launch — the Q6_K half."""
+    """Every selection of a routed step in one launch - the Q6_K half."""
     sel = Int(block_idx.y)
     gemv_q6_k_dp4a_f16_gidx(
         y + sel * n_rows,
@@ -1732,7 +1732,7 @@ def gemv_silu_q4_k_dp4a_f16_gidx_batch(
 
     Gate and up multiply the SAME activation by two matrices of the same
     expert, so run apart each block quantized that activation into shared
-    memory twice — measured at 3,1 MB of staged reads against 7,1 MB of weight
+    memory twice - measured at 3,1 MB of staged reads against 7,1 MB of weight
     per launch, so a third of the traffic was the half that did not have to
     happen. Run together the staging is paid once, the two answers meet in
     registers, and the elementwise gate that used to be its own launch is the
@@ -1740,7 +1740,7 @@ def gemv_silu_q4_k_dp4a_f16_gidx_batch(
     GLU}.
 
     Arithmetic per row is `_dot2_q4k_i8`, which is `_dot_q4k_i8` twice in the
-    same accumulation order — so the answer is what the two separate launches
+    same accumulation order - so the answer is what the two separate launches
     gave, not merely close to it."""
     sel = Int(block_idx.y)
     tid = Int(thread_idx.x)
@@ -1812,7 +1812,7 @@ def gemv_q4_k_dp4a_f16_gidx_batch(
     ids: UnsafePointer[Int32, MutAnyOrigin],
     share: Int,
 ):
-    """Every selection of a routed step in one launch — the Q4_K half.
+    """Every selection of a routed step in one launch - the Q4_K half.
 
     See `gemv_q6_k_f16_gidx_batch` in gemv2.mojo for why the launch count and
     not the arithmetic was the cost at decode width.

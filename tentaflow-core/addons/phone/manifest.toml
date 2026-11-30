@@ -5,7 +5,7 @@
 # depth/LiDAR, IMU, GPS, barometer) are captured by the native layer, buffered into
 # Core's MobileSensorQueue, and DRAINED here each tick into the fusion engine
 # (ESKF → GlobalPose) and the shared scene map. Per-sensor permissions gate each
-# stream — grant LiDAR but not the camera, or camera+IMU but not GPS, etc.; an
+# stream - grant LiDAR but not the camera, or camera+IMU but not GPS, etc.; an
 # ungranted sensor is simply never fed (graceful degradation).
 # The [robot] block makes it appear + map like any robot. See
 # docs/UNIVERSAL_POSITIONING_PLAN.md.
@@ -69,13 +69,13 @@ risk = "low"
 [[permission]]
 id = "sensor.gps"
 display_name = "GPS / GNSS"
-description = "Odczyt globalnej pozycji urządzenia (lat/lon/alt) — kotwiczy mapę w rzeczywistym świecie (WGS84)."
+description = "Odczyt globalnej pozycji urządzenia (lat/lon/alt) - kotwiczy mapę w rzeczywistym świecie (WGS84)."
 risk = "medium"
 
 [[permission]]
 id = "sensor.baro"
 display_name = "Barometr"
-description = "Odczyt ciśnienia/wysokości względnej — ogranicza dryf pionowy między poprawkami GNSS."
+description = "Odczyt ciśnienia/wysokości względnej - ogranicza dryf pionowy między poprawkami GNSS."
 risk = "low"
 
 [[permission]]

@@ -8,7 +8,7 @@
 //              with an owner badge; (c) the sharing screen lists members with the
 //              admin as owner (members_list over the binary protocol) and exposes
 //              an invite form; (d) the §11.2 Power User gate hides ML Studio from a
-//              plain user (zwykly/admin). Standalone node script — does NOT spawn
+//              plain user (zwykly/admin). Standalone node script - does NOT spawn
 //              its own binary. Screenshots land in /tmp/mlstudio-shots2/.
 // =============================================================================
 
@@ -18,7 +18,7 @@ const { createProjectViaWizard } = require('./helpers/ml-studio');
 
 const BASE = 'https://localhost:8095';
 const SHOT = '/tmp/mlstudio-shots3';
-// Unique per run — the backend enforces UNIQUE(org_id, name), so a fixed name
+// Unique per run - the backend enforces UNIQUE(org_id, name), so a fixed name
 // makes re-runs collide (second create fails on the taken name). The scenario
 // asks for "Cysterny share"; we keep that prefix and append a short run tag.
 const PROJECT_NAME = `Cysterny share ${Date.now().toString(36).slice(-5)}`;
@@ -79,7 +79,7 @@ async function sectionHeadingFor(page, view) {
   const browser = await chromium.launch({ headless: true });
 
   // ---------------------------------------------------------------------------
-  // SCENARIO A — admin: nav placement, ownership split, sharing screen, invite.
+  // SCENARIO A - admin: nav placement, ownership split, sharing screen, invite.
   // ---------------------------------------------------------------------------
   const ctxA = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'pl-PL', viewport: { width: 1440, height: 900 } });
   const page = await ctxA.newPage();
@@ -233,13 +233,13 @@ async function sectionHeadingFor(page, view) {
       });
 
       const okShare = shareState.rowCount > 0 && shareState.hasOwnerRow;
-      step('A3. Ekran udostępniania — owner na liście członków', okShare,
+      step('A3. Ekran udostępniania - owner na liście członków', okShare,
         `Wierszy: ${shareState.rowCount}; owner-row: ${shareState.hasOwnerRow} ("${shareState.ownerRowText}"); (Ty): ${shareState.hasSelf}; wiersze: [${shareState.rowTexts.join(' || ')}]`);
       const inviteDiag = shareState.inviteForm
         ? 'formularz obecny'
-        : 'BRAK formularza — ekran traktuje admina jak NIE-właściciela (renderShare isOwner=false), bo odpowiedź ProjectDetail nie niesie pola is_owner/role (backend: to_detail() w dispatch/ml_studio.rs nie ustawia is_owner, w przeciwieństwie do to_summary()). Dowód: pokazano hint „tylko dla właściciela"';
+        : 'BRAK formularza - ekran traktuje admina jak NIE-właściciela (renderShare isOwner=false), bo odpowiedź ProjectDetail nie niesie pola is_owner/role (backend: to_detail() w dispatch/ml_studio.rs nie ustawia is_owner, w przeciwieństwie do to_summary()). Dowód: pokazano hint „tylko dla właściciela"';
       step('A3b. Formularz „Zaproś" (id + rola + przycisk)', shareState.inviteForm,
-        `Pola zaproszenia obecne: ${shareState.inviteForm} — ${inviteDiag}; badge nagłówka: [${(shareState.headerBadges || []).join(', ')}]; sekcje ekranu: [${(shareState.shareHeads || []).join(' | ')}]; hint-tylko-właściciel: ${shareState.ownerOnlyHint}`);
+        `Pola zaproszenia obecne: ${shareState.inviteForm} - ${inviteDiag}; badge nagłówka: [${(shareState.headerBadges || []).join(', ')}]; sekcje ekranu: [${(shareState.shareHeads || []).join(' | ')}]; hint-tylko-właściciel: ${shareState.ownerOnlyHint}`);
     } catch (e) {
       await shot(page, '06-share-FAIL.png');
       step('A3. Ekran udostępniania', false, `Błąd: ${e.message}`);
@@ -306,14 +306,14 @@ async function sectionHeadingFor(page, view) {
       await logout.click().catch(() => {});
       await page.waitForTimeout(800);
     }
-    step('A5. Wylogowanie admina', true, await logout.count() ? 'Kliknięto #nav-logout' : 'Brak przycisku — kontekst zostanie zamknięty');
+    step('A5. Wylogowanie admina', true, await logout.count() ? 'Kliknięto #nav-logout' : 'Brak przycisku - kontekst zostanie zamknięty');
   } catch (e) {
     step('A5. Wylogowanie admina', false, `Błąd: ${e.message}`);
   }
   await ctxA.close();
 
   // ---------------------------------------------------------------------------
-  // SCENARIO B — plain user (zwykly/admin): the read permission shows ML Studio.
+  // SCENARIO B - plain user (zwykly/admin): the read permission shows ML Studio.
   // ---------------------------------------------------------------------------
   const ctxB = await browser.newContext({ ignoreHTTPSErrors: true, locale: 'pl-PL', viewport: { width: 1440, height: 900 } });
   const pageB = await ctxB.newPage();
@@ -331,7 +331,7 @@ async function sectionHeadingFor(page, view) {
     });
 
     // mlstudio.read defaults to allow in the permission matrix, so the entry is visible.
-    step('B6. Matryca uprawnień — zwykły user widzi „ML Studio" (mlstudio.read)', gate.hasMlStudio,
+    step('B6. Matryca uprawnień - zwykły user widzi „ML Studio" (mlstudio.read)', gate.hasMlStudio,
       `Rola w UI: "${gate.roleText}"; pozycje nawigacji: [${gate.items.join(', ')}]; sekcje: [${gate.headings.join(' | ')}]`);
   } catch (e) {
     await shot(pageB, '09-zwykly-FAIL.png');
@@ -352,7 +352,7 @@ async function sectionHeadingFor(page, view) {
   failedRequests.slice(0, 40).forEach((e) => console.log('  NET> ' + e));
 
   console.log('\n================ PODSUMOWANIE =================');
-  results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+  results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
   const allPass = results.length > 0 && results.every((r) => r.pass);
   console.log(`\nZrzuty: ${SHOT}/`);
   console.log(`WYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);

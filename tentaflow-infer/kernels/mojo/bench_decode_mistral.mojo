@@ -1,4 +1,4 @@
-# ===== File: bench_decode_mistral.mojo — decode-kernel timing at Mistral-7B Q4_K_M shapes =====
+# ===== File: bench_decode_mistral.mojo - decode-kernel timing at Mistral-7B Q4_K_M shapes =====
 # Temporary profiling helper: per-launch time and effective bandwidth of every
 # weight-reading kernel in the fused Mistral decode step.
 

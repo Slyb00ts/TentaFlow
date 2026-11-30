@@ -1,12 +1,14 @@
 // =============================================================================
 // Plik: tf-pin-input.js
-// Opis: Komponent <tf-pin-input> — OTP-style input dla 6-cyfrowego PIN (mesh
+// Opis: Komponent <tf-pin-input> - OTP-style input dla 6-cyfrowego PIN (mesh
 //       pairing confirm). Auto-advance miedzy polami, paste rozrzuca cyfry,
 //       backspace cofa focus, autocomplete="one-time-code" dla mobile OTP.
 //       Styling: JetBrains Mono 28px, split 3+3 z separatorem, akcent indigo.
 // Przyklad: <tf-pin-input length="6" autofocus></tf-pin-input>
 //           el.addEventListener('complete', e => submit(e.detail.value));
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfPinInput extends HTMLElement {
   static get observedAttributes() {
@@ -97,7 +99,7 @@ class TfPinInput extends HTMLElement {
       cell.maxLength = 1;
       cell.inputMode = 'numeric';
       cell.autocomplete = i === 0 ? 'one-time-code' : 'off';
-      cell.setAttribute('aria-label', `PIN cyfra ${i + 1} z ${length}`);
+      cell.setAttribute('aria-label', I18n.t('components.pin_digit', { index: i + 1, count: length }));
       cell.addEventListener('input', (e) => this._onInput(e, i));
       cell.addEventListener('keydown', (e) => this._onKeyDown(e, i));
       cell.addEventListener('paste', (e) => this._onPaste(e));

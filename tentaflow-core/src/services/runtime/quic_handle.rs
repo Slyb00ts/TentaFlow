@@ -235,7 +235,7 @@ pub struct ServiceManager {
     pub llm_model_categories: dashmap::DashMap<String, crate::config::LlmModelCategory>,
 
     /// Modele obslugiwane przez lokalna inferencje in-process (MLX, llama.cpp).
-    /// DashMap<K, ()> zamiast HashSet — lock-free contains_key.
+    /// DashMap<K, ()> zamiast HashSet - lock-free contains_key.
     pub local_inference_models: dashmap::DashMap<String, ()>,
 
     /// Shutdown signal
@@ -262,7 +262,7 @@ pub struct ServiceManager {
     /// reconnect loop of each entry is owned here and aborted on unregister.
     meeting_bots: dashmap::DashMap<String, MeetingBotLink>,
 
-    /// EventBus addonow — ustawiany po konstrukcji AddonManager (jak reverse_router)
+    /// EventBus addonow - ustawiany po konstrukcji AddonManager (jak reverse_router)
     pub(crate) event_bus: parking_lot::RwLock<Option<Arc<crate::addon::event_bus::EventBus>>>,
 
     /// Snapshot receiver wired in by `Router::set_services_snapshot_rx`. Read
@@ -352,7 +352,7 @@ impl ServiceManager {
 
     /// Returns the current snapshot. When the receiver has not been wired
     /// (legacy startup paths, unit tests using `Router::default`-style setup)
-    /// returns an empty snapshot rather than `None` — callers should treat an
+    /// returns an empty snapshot rather than `None` - callers should treat an
     /// empty snapshot as "no services known".
     pub fn current_snapshot(&self) -> Arc<crate::services::supervisor::ServicesSnapshot> {
         self.snapshot_rx
@@ -389,7 +389,7 @@ impl ServiceManager {
     /// model has no live handle, the handle is not a QUIC variant, or the
     /// QUIC reconnect loop has not yet established a connection. Used by
     /// routing call sites as the first lookup, with the legacy
-    /// `quic_*_services` DashMaps as fallback (krok N7.3 — DashMaps removed
+    /// `quic_*_services` DashMaps as fallback (krok N7.3 - DashMaps removed
     /// in N7.4).
     pub async fn find_quic_client_for_model(
         &self,
@@ -414,7 +414,7 @@ impl ServiceManager {
         }
     }
 
-    /// QUIC Embedding client by model — resolved via live handles cache.
+    /// QUIC Embedding client by model - resolved via live handles cache.
     pub async fn get_quic_embedding_client(
         &self,
         service_name: &str,
@@ -422,7 +422,7 @@ impl ServiceManager {
         self.find_quic_client_for_model(service_name).await
     }
 
-    /// QUIC TTS client by model — resolved via live handles cache.
+    /// QUIC TTS client by model - resolved via live handles cache.
     pub async fn get_quic_tts_client(
         &self,
         service_name: &str,
@@ -430,7 +430,7 @@ impl ServiceManager {
         self.find_quic_client_for_model(service_name).await
     }
 
-    /// QUIC LLM client by model — resolved via live handles cache.
+    /// QUIC LLM client by model - resolved via live handles cache.
     pub async fn get_quic_llm_client(
         &self,
         service_name: &str,
@@ -445,7 +445,7 @@ impl ServiceManager {
         self.find_quic_client_for_model(service_name).await
     }
 
-    /// QUIC STT client by model — resolved via live handles cache.
+    /// QUIC STT client by model - resolved via live handles cache.
     pub async fn get_quic_stt_client(
         &self,
         service_name: &str,
@@ -570,7 +570,7 @@ impl ServiceManager {
     }
 
     /// Hydrates `local_inference_models` from the current supervisor snapshot.
-    /// HTTP/Quic services no longer need a dedicated DashMap — their handles
+    /// HTTP/Quic services no longer need a dedicated DashMap - their handles
     /// live exclusively in `live_handles`. Called after every successful deploy
     /// commit so embedded engines (`llama.cpp`, `mlx`, etc.) become routable
     /// immediately without waiting for the next supervisor tick.
@@ -868,7 +868,7 @@ mod snapshot_helpers_tests {
         let e = fixture_entry(3, "llama-cpp", Transport::Embedded, vec!["llama-emb"]);
         let mgr = make_manager_with_snapshot(build_snapshot(vec![q, e]));
 
-        // SidecarQuic and Embedded must yield None — they are not HTTP.
+        // SidecarQuic and Embedded must yield None - they are not HTTP.
         assert!(mgr.resolve_http_backends_via_snapshot("llama-q").is_none());
         assert!(mgr
             .resolve_http_backends_via_snapshot("llama-emb")
@@ -982,7 +982,7 @@ mod snapshot_helpers_tests {
             ServiceManager::new(Arc::new(RouterConfig::default()), None)
                 .expect("ServiceManager construction"),
         );
-        // SAFETY: tests only — overwrite the unique field directly. Production
+        // SAFETY: tests only - overwrite the unique field directly. Production
         // code injects this via main.rs (krok N7.3).
         // We can't assign to `mgr2.live_handles` because the field is `Arc`
         // (Arc by value). Use Arc cloning into a new instance via std::mem::swap.

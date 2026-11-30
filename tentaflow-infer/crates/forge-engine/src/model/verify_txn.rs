@@ -1,8 +1,8 @@
-// ===== File: model/verify_txn.rs — transakcja weryfikacji draftu =====
+// ===== File: model/verify_txn.rs - transakcja weryfikacji draftu =====
 //
 // Verify liczy drafta sciezka prefillu, wiec zostawia po sobie strony KV, wpis
 // tabeli stron i zapis tokenow pod darowizne prefiksu. Zaakceptowany jest tylko
-// prefiks drafta, a reszta ma zniknac bez sladu — i to jest jedyne miejsce,
+// prefiks drafta, a reszta ma zniknac bez sladu - i to jest jedyne miejsce,
 // ktore o tym wie.
 use super::*;
 
@@ -26,7 +26,7 @@ impl RecordedTokens {
 /// tabelę stron i cofa zapis tokenów.
 ///
 /// Verify jedzie ścieżką prefillu, a ta zapisuje `tokens`/`prefilled_len` pod
-/// darowiznę prefiksu — tyle że draft nie jest promptem i zaraz zniknie. Bez
+/// darowiznę prefiksu - tyle że draft nie jest promptem i zaraz zniknie. Bez
 /// tego cofnięcia darowizna sięgała po strony, których sekwencja nie miała.
 pub(crate) fn finish_greedy_verification(
     kv: &mut KvCache,

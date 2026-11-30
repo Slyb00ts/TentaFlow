@@ -1,4 +1,4 @@
-// ===== File: code_studio/fs/unix.rs — handle-based filesystem primitives for unix =====
+// ===== File: code_studio/fs/unix.rs - handle-based filesystem primitives for unix =====
 //
 // Every primitive here takes a directory HANDLE, never a path string. That is
 // the whole point: a path string is re-resolved by the kernel on each call, so
@@ -9,7 +9,7 @@
 // Path resolution walks segment by segment with `O_NOFOLLOW | O_DIRECTORY`.
 // Refusing symlinks at every level is what makes `RESOLVE_BENEATH`-style
 // containment hold on kernels and systems that have no such flag (macOS, BSD,
-// and Linux without `openat2` — see `linux.rs`): a segment can only be a real
+// and Linux without `openat2` - see `linux.rs`): a segment can only be a real
 // directory that lives directly inside the previously verified one, and `..` is
 // already gone lexically, so there is no edge that leaves the root.
 //
@@ -25,7 +25,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::path::Path;
 
-/// Modes this layer creates with — the same ones `git checkout` produces. The
+/// Modes this layer creates with - the same ones `git checkout` produces. The
 /// session worktree itself is `0o700` (see `code_studio::paths`), so the group
 /// and other bits never widen access beyond the account the owner node runs as,
 /// and a sandbox that mounts the worktree still sees the permissions a build
@@ -143,7 +143,7 @@ fn to_raw_stat(st: &libc::stat) -> RawStat {
 
 /// Opens the session root. This is the ONE place a path string is resolved by
 /// the kernel in the usual way, and it is safe because the path comes from
-/// `code_studio::paths`, never from a request — on macOS the data directory is
+/// `code_studio::paths`, never from a request - on macOS the data directory is
 /// commonly reached through `/var -> /private/var`, so refusing symlinks here
 /// would refuse every session.
 pub(super) fn open_root(path: &Path) -> io::Result<DirHandle> {
@@ -311,11 +311,11 @@ pub(super) fn sync_dir(dir: &DirHandle) {
 
 /// Address of `errno`. `readdir` signals both "end of directory" and "error"
 /// with a NULL return, so the only way to tell them apart is to clear `errno`
-/// first and read it back — there is no portable accessor in `libc`.
+/// first and read it back - there is no portable accessor in `libc`.
 fn errno_ptr() -> *mut libc::c_int {
     // Bionic is not glibc here: Android exports `__errno`, not
     // `__errno_location`, so grouping it with linux fails to link the mobile
-    // build (E0425 at compile time — the symbol is not even declared).
+    // build (E0425 at compile time - the symbol is not even declared).
     #[cfg(target_os = "linux")]
     {
         unsafe { libc::__errno_location() }

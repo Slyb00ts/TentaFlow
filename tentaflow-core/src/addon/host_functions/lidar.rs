@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addon/host_functions/lidar.rs
-// Purpose: lidar_publish_v1 host ABI — a robot-driver addon publishes ONE
+// Purpose: lidar_publish_v1 host ABI - a robot-driver addon publishes ONE
 //          canonical, vendor-agnostic point-cloud frame (packed f32, the
 //          tentaflow-sdk-spec `LidarFrameHeader` layout) to Core. Core stays a
 //          dumb pipe: it validates the header, bounds the size, and hands the
@@ -77,7 +77,7 @@ pub fn lidar_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_
     };
 
     // Validate the header and confirm the declared body length matches the
-    // supplied buffer BEFORE retaining anything — never store a partial frame.
+    // supplied buffer BEFORE retaining anything - never store a partial frame.
     let header = {
         let bytes = match read_guest_bytes(&memory, &caller, in_ptr, in_len) {
             Some(b) => b,
@@ -123,7 +123,7 @@ pub fn lidar_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_
     let addon_id = caller.data().addon_id.clone();
     // Fold the same world-frame frame into the server-side SHARED scene map (one
     // source of truth, persists across viewers/refresh, ready for cross-robot
-    // fusion). Sync + lock-light (per-robot mutex, dedup grid) — safe at frame rate.
+    // fusion). Sync + lock-light (per-robot mutex, dedup grid) - safe at frame rate.
     // Done before `publish` consumes the buffer; `Bytes` clone for the hub is O(1).
     let fold_started = std::time::Instant::now();
     crate::services::slam_scene::SlamSceneManager::global().on_lidar_frame(&addon_id, &frame);

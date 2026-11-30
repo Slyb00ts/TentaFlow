@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: 04-zasob-dostep.html
-     Opis: Druga perspektywa macierzy dostępu — "Wg zasobu". Dla wybranego zasobu
+     Opis: Druga perspektywa macierzy dostępu - "Wg zasobu". Dla wybranego zasobu
            (model guard-pl) pokazuje kto ma do niego dostęp (transpozycja macierzy
            z 03). Ten sam zapis resource_permissions, edycja z każdej strony.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Dostęp i klucze API — Wg zasobu</title>
+<title>Dostęp i klucze API - Wg zasobu</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -93,12 +93,12 @@
 
         <div class="alert info">
           <svg class="icon"><use href="#i-info"/></svg>
-          <div>To ta sama tabela <span class="mono">resource_permissions</span> co w widoku per-podmiot — tylko odczytana od strony zasobu. Zmiana komórki tutaj jest identyczna jak zmiana w macierzy „Wg podmiotu”. Na /v1 <strong>Domyślne = DENY</strong>.</div>
+          <div>To ta sama tabela <span class="mono">resource_permissions</span> co w widoku per-podmiot - tylko odczytana od strony zasobu. Zmiana komórki tutaj jest identyczna jak zmiana w macierzy „Wg podmiotu”. Na /v1 <strong>Domyślne = DENY</strong>.</div>
         </div>
 
         <div class="section-card">
           <h3><svg class="icon icon-sm"><use href="#i-shield"/></svg>Kto ma dostęp do <span class="muted">guard-pl</span></h3>
-          <div class="section-sub">Wiersze = podmioty (grupy / userzy-override / klucze ogólne). Jedna kolumna tri-state: ✓ allow · ✗ deny · — dziedzicz.</div>
+          <div class="section-sub">Wiersze = podmioty (grupy / userzy-override / klucze ogólne). Jedna kolumna tri-state: ✓ allow · ✗ deny · - dziedzicz.</div>
 
           <table class="perm-matrix">
             <thead>
@@ -114,7 +114,7 @@
               </tr>
               <tr>
                 <td><div class="group-name"><svg class="icon icon-sm" style="vertical-align:-2px"><use href="#i-users"/></svg> demo-poc</div><div class="group-meta">grupa · 4 członków</div></td>
-                <td class="func"><button class="perm-btn inherit">—</button></td>
+                <td class="func"><button class="perm-btn inherit">-</button></td>
               </tr>
               <tr>
                 <td><div class="group-name"><svg class="icon icon-sm" style="vertical-align:-2px"><use href="#i-users"/></svg> goście</div><div class="group-meta">grupa · 12 członków</div></td>
@@ -130,26 +130,26 @@
               </tr>
               <tr>
                 <td><div class="group-name"><svg class="icon icon-sm" style="vertical-align:-2px"><use href="#i-key"/></svg> Aplikacja mobilna QA</div><div class="group-meta">klucz ogólny · allowlista</div></td>
-                <td class="func"><button class="perm-btn inherit">—</button></td>
+                <td class="func"><button class="perm-btn inherit">-</button></td>
               </tr>
               <tr class="row-default">
-                <td><div class="group-name">Domyślne (/v1) = DENY</div><div class="group-meta">fallback gdy brak reguły — nic bez jawnego nadania</div></td>
+                <td><div class="group-name">Domyślne (/v1) = DENY</div><div class="group-meta">fallback gdy brak reguły - nic bez jawnego nadania</div></td>
                 <td class="func"><button class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></button></td>
               </tr>
             </tbody>
           </table>
 
           <div class="legend">
-            <div class="li"><span class="dot allow"></span>allow — jawnie dozwolone</div>
-            <div class="li"><span class="dot deny"></span>deny — jawnie zablokowane</div>
-            <div class="li"><span class="dot inherit"></span>dziedzicz — spada do reguły grupy / Domyślnych</div>
+            <div class="li"><span class="dot allow"></span>allow - jawnie dozwolone</div>
+            <div class="li"><span class="dot deny"></span>deny - jawnie zablokowane</div>
+            <div class="li"><span class="dot inherit"></span>dziedzicz - spada do reguły grupy / Domyślnych</div>
             <div class="li" style="margin-left:auto;">Ostatnia zmiana: Piotr J. · dziś 14:21 · zsync. 3/3</div>
           </div>
         </div>
 
         <div class="section-card">
           <h3><svg class="icon icon-sm"><use href="#i-link"/></svg>Aliasy wskazujące na guard-pl</h3>
-          <div class="section-sub">Alias respektuje też ACL swojego targetu — dostęp przez alias wymaga dostępu do guard-pl (lub fallbacku).</div>
+          <div class="section-sub">Alias respektuje też ACL swojego targetu - dostęp przez alias wymaga dostępu do guard-pl (lub fallbacku).</div>
           <table class="tbl">
             <thead><tr><th>Alias</th><th>Target</th><th>Fallback</th><th>Sync</th></tr></thead>
             <tbody>

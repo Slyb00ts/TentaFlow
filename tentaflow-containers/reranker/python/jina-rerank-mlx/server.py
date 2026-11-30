@@ -17,7 +17,7 @@ from pydantic import BaseModel
 MODEL = os.environ.get("MODEL", "jinaai/jina-reranker-v3-mlx")
 SERVED_MODEL_NAME = os.environ.get("SERVED_MODEL_NAME", MODEL)
 
-# Repo niesie wlasny kod (rerank.py z MLXReranker) — pobierz i dopnij do sys.path.
+# Repo niesie wlasny kod (rerank.py z MLXReranker) - pobierz i dopnij do sys.path.
 _local = snapshot_download(MODEL)
 if _local not in sys.path:
     sys.path.insert(0, _local)

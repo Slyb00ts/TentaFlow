@@ -1,4 +1,4 @@
-# ===== File: bench_ffn_b8.mojo — dense FFN sweep at decode batch widths =====
+# ===== File: bench_ffn_b8.mojo - dense FFN sweep at decode batch widths =====
 # The hybrid's feed-forward block is the largest item of a batched decode step,
 # and the kernel that computes it sweeps one weight row per warp for every token
 # in the tile. This times that sweep on the model's own shapes and reports the

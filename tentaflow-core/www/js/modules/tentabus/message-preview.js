@@ -1,10 +1,10 @@
-// ===== File: modules/tentabus/message-preview.js — "Podgląd wiadomości" (T02c/T03d): one window for every preview button =====
+// ===== File: modules/tentabus/message-preview.js - "Podgląd wiadomości" (T02c/T03d): one window for every preview button =====
 //
 // The window reads one partition at a time, from a chosen message number,
 // oldest to newest, and pages on with "Wczytaj więcej". It opens on the
 // busiest partition at its newest page, so the reader first sees what is
 // being written now. Every read is written to the audit log by the server
-// and shows what the data-hiding rules let this reader see — the banner says
+// and shows what the data-hiding rules let this reader see - the banner says
 // both. Nothing here consumes: the topic's consumers keep their own place.
 //
 // A correlation id typed into the filter narrows the read to the messages
@@ -36,7 +36,7 @@ function correlationCell(record) {
   const id = headerText(record.headers, 'tf.correlation_id');
   return id
     ? `<span class="tf-table__cell--mono" title="${escapeAttr(id)}">${escapeHtml(shortCorrelation(id))}</span>`
-    : '—';
+    : '-';
 }
 
 const highWatermark = (p) => Number(p?.highWatermark ?? p?.logEndOffset) || 0;
@@ -84,7 +84,7 @@ export function scannedUpTo(info) {
 /**
  * Whether a filtered read stopped because the server's search budget ran out
  * before it found a match: nothing came back, yet the partition has more.
- * This is not "no results" — the rest of the partition was never searched.
+ * This is not "no results" - the rest of the partition was never searched.
  */
 export function searchRanOut({ correlation, records, info }) {
   return Boolean(correlation) && records.length === 0 && Boolean(info?.hasMore);
@@ -92,7 +92,7 @@ export function searchRanOut({ correlation, records, info }) {
 
 /** "od 30 433 233 do 72 405 459", or that the partition keeps nothing. */
 export function rangeText(partition) {
-  if (!partition) return '—';
+  if (!partition) return '-';
   const from = earliest(partition);
   const next = highWatermark(partition);
   return next > from
@@ -173,7 +173,7 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
         <tf-select data-role="partition" label="${escapeAttr(T('topics.preview.partition_label'))}"></tf-select>
         <tf-input data-role="from" type="number" inputmode="numeric" min="0" label="${escapeAttr(T('topics.preview.from_label'))}" placeholder="${escapeAttr(T('topics.preview.from_placeholder'))}"></tf-input>
         <tf-input data-role="corr" class="tb-corr-input" label="${escapeAttr(T('topics.preview.corr_label'))}" placeholder="${escapeAttr(T('topics.preview.corr_placeholder'))}"></tf-input>
-        <div class="tb-preview-range"><div class="k">${escapeHtml(T('topics.preview.range_label'))}</div><div class="v" data-role="range">—</div></div>
+        <div class="tb-preview-range"><div class="k">${escapeHtml(T('topics.preview.range_label'))}</div><div class="v" data-role="range">-</div></div>
       </div>
       <div data-role="list"></div>
       <div data-role="detail"></div>
@@ -255,7 +255,7 @@ export function openMessagePreview({ instanceId, topic, partitionCount, browse, 
       offset: fmtCount(r.offset),
       when: fmtWhen(r.timestampMs),
       correlation: correlationCell(r),
-      key: r.key?.length ? `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(bytesToPreviewText(r.key, 64))}</span></span>` : '—',
+      key: r.key?.length ? `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(bytesToPreviewText(r.key, 64))}</span></span>` : '-',
       _offset: r.offset,
       _class: i === state.selected ? 'selected' : '',
     }));

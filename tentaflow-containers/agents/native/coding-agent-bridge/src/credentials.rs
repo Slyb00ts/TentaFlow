@@ -1,15 +1,15 @@
-// ============ File: credentials.rs — the account's shared provider credential ============
+// ============ File: credentials.rs - the account's shared provider credential ============
 //
 // One account, one credential DIRECTORY, and every instance on this node reads
-// and writes that one file — the way several windows of an ordinary CLI share
+// and writes that one file - the way several windows of an ordinary CLI share
 // `~/.codex/auth.json`. A refresh token that rotates on use cannot live in
 // per-instance copies: each copy would rotate on its own and all but the last
 // would be retired at the provider.
 //
 // So the credential is SHARED and the sandbox policy reaches it (main.rs
 // `credential_exposure`, validated by `process_sandbox::with_credential`), while
-// everything else about an instance — HOME, history, caches, the engine's own
-// configuration — stays in its private profile. What containment means here,
+// everything else about an instance - HOME, history, caches, the engine's own
+// configuration - stays in its private profile. What containment means here,
 // stated exactly:
 //
 // * the bridge reads and writes only this directory, and every path in it is
@@ -42,14 +42,14 @@ use crate::Provider;
 /// end by any route.
 pub(crate) const MAX_CREDENTIAL_BYTES: u64 = 1024 * 1024;
 
-/// Where the account keeps its ONE provider credential — the directory every
+/// Where the account keeps its ONE provider credential - the directory every
 /// instance on this node shares.
 ///
 /// Only the engine's own credential file inside it is exposed to a session, and
 /// every exposure that exists is read-write: the session runs the engine ON the
 /// account's shared credential, so an engine that rotates its token has to write
 /// the new value back to that one file. Claude Code receives no file exposure at
-/// all — it is handed `CLAUDE_CODE_OAUTH_TOKEN` in its child environment instead.
+/// all - it is handed `CLAUDE_CODE_OAUTH_TOKEN` in its child environment instead.
 /// The directory as a whole is not a mount target in either case, and the
 /// sibling engines' credential files are not reachable from a session of another
 /// engine.
@@ -148,9 +148,9 @@ pub fn digest(material: &[u8]) -> String {
 }
 
 /// Reads the credential of `provider` under `root`, or `None` when there is
-/// none. Errors mean the path is not a credential the bridge may touch — a
+/// none. Errors mean the path is not a credential the bridge may touch - a
 /// symlink anywhere in it, a FIFO or device, a hardlink, or more than a
-/// megabyte — and never that the caller should look again by another route.
+/// megabyte - and never that the caller should look again by another route.
 pub fn read(root: &Path, provider: Provider) -> Result<Option<Vec<u8>>> {
     read_within(root, &relative(provider))
 }
@@ -166,12 +166,12 @@ pub fn write(root: &Path, provider: Provider, material: &[u8]) -> Result<()> {
 ///
 /// The caller is `materialize`: a login home that holds a copy of an account
 /// credential which is no longer canonical has to lose it, and that names one
-/// file — the engine running now. A REVOCATION removes whole trees instead
+/// file - the engine running now. A REVOCATION removes whole trees instead
 /// (`remove_account_credentials`), because it must not leave the file of an
 /// engine the account has moved away from.
 ///
 /// A path component that is a link is refused rather than followed, exactly as
-/// on the read and write paths — a revocation must not become a way to delete an
+/// on the read and write paths - a revocation must not become a way to delete an
 /// arbitrary file a link points at.
 pub fn remove(root: &Path, provider: Provider) -> Result<bool> {
     remove_within(root, &relative(provider))
@@ -194,7 +194,7 @@ pub fn remove(root: &Path, provider: Provider) -> Result<bool> {
 /// Everything under these two roots is a credential by construction. `prepare`
 /// creates the per-engine directories before any engine uses them, the bridge
 /// writes only a provider credential into them, and a session's own home is a
-/// different root (`session_profile_root`) — so what goes with the trees is the
+/// different root (`session_profile_root`) - so what goes with the trees is the
 /// credential of every engine, never a file a running CLI needs. The login home
 /// also holds whatever a sign-in, a probe or a discovery run left in the CLI's
 /// own home: scratch of a run that has ended, re-materialized from the canonical
@@ -214,7 +214,7 @@ pub fn remove(root: &Path, provider: Provider) -> Result<bool> {
 /// made the second one's survival depend on it: a `uchg` file on macOS, an
 /// unreadable subtree or a permission the kernel refuses returned after
 /// `credentials/` and never looked at `login/`, while Core was told the purge
-/// was done. Nothing repairs that afterwards — Core drops the store row in the
+/// was done. Nothing repairs that afterwards - Core drops the store row in the
 /// same operation, and every reconcile addresses accounts the store still names.
 ///
 /// The error carries the path of every tree that could not be emptied, because
@@ -262,7 +262,7 @@ fn remove_tree(path: &Path) -> Result<bool> {
 ///
 /// The bridge's session state file is the caller: it names the private profiles
 /// that exist on this node and the sessions bound to them, so it is created
-/// `0600` and replaced by rename — a reader either sees the previous document or
+/// `0600` and replaced by rename - a reader either sees the previous document or
 /// the new one, never a half-written file, and the fsync of the directory makes
 /// the rename survive a power cut. The temporary name is random and created with
 /// `create_new`, so a concurrent writer cannot be steered into an existing file.
@@ -474,8 +474,8 @@ fn write_within(root: &Path, relative: &Path, material: &[u8]) -> Result<()> {
 }
 
 /// Windows has no `O_NOFOLLOW`, so containment is checked component by component
-/// before the open. It is weaker than the Unix walk — a link created between the
-/// check and the open is not caught — and the managed sandbox this bridge
+/// before the open. It is weaker than the Unix walk - a link created between the
+/// check and the open is not caught - and the managed sandbox this bridge
 /// requires runs on macOS and Linux.
 #[cfg(not(unix))]
 fn resolve_directory(root: &Path, relative: &Path) -> Result<Option<PathBuf>> {
@@ -557,20 +557,20 @@ fn verify_regular(metadata: &std::fs::Metadata) -> Result<()> {
 /// the account's, and it is worth being exact about what it does:
 ///
 /// * it refuses material that names a DIFFERENT account than the credential it
-///   would replace — so a session cannot file somebody else's subscription
+///   would replace - so a session cannot file somebody else's subscription
 ///   under this account's name for every other user of it;
 /// * it does NOT authenticate the material. The id token's signature is not
 ///   checked against the provider's JWKS, so a session that forges a document
 ///   carrying this account's own name defeats the comparison. A session already
 ///   holds this account's real token, so forging is not an escalation over what
-///   it can do anyway — but nothing here proves the material came from the
+///   it can do anyway - but nothing here proves the material came from the
 ///   provider.
 ///
 /// Open item: verify the `id_token` signature against the provider's published
 /// JWKS, which would turn this from a containment check into authentication.
 ///
 /// `None` means "this format gives us nothing stable to compare", and it
-/// suspends the COMPARISON only — never the publication. `observe` announces
+/// suspends the COMPARISON only - never the publication. `observe` announces
 /// such a change as `Moved` with no identity, so the material does reach Core
 /// and becomes the account's next revision; what a `None` cannot do is tell a
 /// rotation from a session filing a foreign credential, because there is no
@@ -584,7 +584,7 @@ pub fn identity(provider: Provider, material: &[u8]) -> Option<String> {
         // Muse and Grok write an `auth.json` whose fields no vendor document we
         // have describes, so there is no stable subject to compare: their
         // rotations ARE announced (as `Moved`), but neither `Foreign` nor
-        // `Unverifiable` is reachable for them — both need an identity this
+        // `Unverifiable` is reachable for them - both need an identity this
         // function has already given up on.
         Provider::ClaudeCode | Provider::MuseCode | Provider::GrokBuild => None,
     }
@@ -595,7 +595,7 @@ pub fn identity(provider: Provider, material: &[u8]) -> Option<String> {
 /// provider, so an `account_id` of "x" and an id-token `sub` of "x" are not
 /// known to be the same account. Comparing them unprefixed would let a
 /// credential that carries only a subject pass as one that carries only an
-/// account id — the one comparison this gate exists to make would be answered
+/// account id - the one comparison this gate exists to make would be answered
 /// by a coincidence of two namespaces.
 fn codex_identity(value: &Value) -> Option<String> {
     let tokens = value.get("tokens")?;
@@ -699,7 +699,7 @@ impl std::fmt::Debug for Publication {
 /// first observation after one therefore announces the credential the node
 /// holds. Core compares the digest first (`credential_events::adopt` returns
 /// early on one it already stores), so that costs one comparison and cannot move
-/// a revision — while a rotation this bridge never saw before it restarted is
+/// a revision - while a rotation this bridge never saw before it restarted is
 /// still announced instead of staying on one node.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Watch {
@@ -710,7 +710,7 @@ pub struct Watch {
     pub identity: Option<String>,
     /// The last observation could not read the file at all. The condition (a
     /// link, a FIFO, an oversized file) lasts until somebody replaces it, and the
-    /// poll that notices it runs every second — this is what makes the refusal
+    /// poll that notices it runs every second - this is what makes the refusal
     /// once per condition instead of once per poll.
     pub unreadable: bool,
 }
@@ -770,7 +770,7 @@ pub fn observe(root: &Path, provider: Provider, watch: &mut Watch) -> Result<Obs
     match (watch.identity.as_deref(), identity.as_deref()) {
         (Some(announced), Some(current)) if announced != current => {
             // Remembered by digest so this is reported once, while `identity`
-            // keeps naming the account this bridge last announced — the next
+            // keeps naming the account this bridge last announced - the next
             // change is compared against the account, not against the stranger
             // that is sitting in the file now.
             watch.sha256 = sha256.clone();
@@ -796,7 +796,7 @@ pub fn observe(root: &Path, provider: Provider, watch: &mut Watch) -> Result<Obs
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginOrigin {
     /// A person signed in. This is the one operation that MAY change which
-    /// provider account this is, so it publishes over whatever is canonical —
+    /// provider account this is, so it publishes over whatever is canonical -
     /// it is the newest decision anybody made about this account.
     SignIn,
     /// An authentication probe or a model/usage discovery run. It may refresh
@@ -813,7 +813,7 @@ pub enum LoginOrigin {
 /// There is no identity gate, and that is the point of the directory being
 /// private: no session can write it, and the writer is the vendor CLI the
 /// operator is signing in with. What a probe DOES get is the same compare-and-set
-/// the sessions used to apply — `baseline` is the canonical digest the login home
+/// the sessions used to apply - `baseline` is the canonical digest the login home
 /// was materialized from, and a canonical credential that moved while the probe
 /// ran is NEWER than the copy it started from.
 pub fn publish_from_login(
@@ -865,7 +865,7 @@ pub fn publish_from_login(
 /// An account with no canonical credential leaves the login home with none
 /// either: the copy is a working copy of the account's ONE file, never a second
 /// source of truth. A copy that outlives the file it was made from is what a
-/// removed credential comes back from — the next probe reads it, the vendor CLI
+/// removed credential comes back from - the next probe reads it, the vendor CLI
 /// answers that the account is signed in, and the publication that follows puts
 /// the retired material back in front of every session on this node. A sign-in
 /// is not touched by this: it materializes BEFORE its CLI writes anything, so
@@ -899,7 +899,7 @@ mod tests {
 
     /// The observation of the account's one credential: a rotation by the
     /// engine that runs on it is announced, and material naming a DIFFERENT
-    /// provider account is announced as foreign instead — that is the case where
+    /// provider account is announced as foreign instead - that is the case where
     /// a session would otherwise file its own identity under a shared account.
     #[test]
     fn a_rotation_is_announced_and_a_foreign_identity_is_called_foreign() {
@@ -997,7 +997,7 @@ mod tests {
         // An account whose format names nobody is observed as a change: there is
         // nothing to hold it to, and inventing a refusal from silence would
         // disable accounts whose engine this bridge simply cannot read. Muse and
-        // Grok are this case in the field — `identity` answers `None` for both —
+        // Grok are this case in the field - `identity` answers `None` for both -
         // so a rotation their CLI makes IS announced, and `Unverifiable` (which
         // needs an announced identity to lose) is unreachable for them.
         for provider in [Provider::Codex, Provider::MuseCode, Provider::GrokBuild] {
@@ -1029,7 +1029,7 @@ mod tests {
     }
 
     /// Everything that could be left in place of the account's credential to
-    /// make the bridge read, hash or hand out something else — each one refused,
+    /// make the bridge read, hash or hand out something else - each one refused,
     /// and the last two would hang a reader that trusted the path. The shared
     /// file belongs to the account, but the CLI that runs on it writes through
     /// the same path, so the file it finds there is exactly as untrusted as a
@@ -1101,7 +1101,7 @@ mod tests {
 
     /// A file the bridge may not read is reported ONCE. The condition lasts until
     /// somebody replaces the file, and the poll that notices it runs every second
-    /// — an audit row per poll is what the memory exists to stop. A file that
+    /// - an audit row per poll is what the memory exists to stop. A file that
     /// becomes readable again is observed normally.
     #[cfg(unix)]
     #[test]
@@ -1210,8 +1210,8 @@ mod tests {
     /// the credential back once the account's own file is gone.
     ///
     /// This is the sequence a removed credential returned from: a copy left by
-    /// an earlier run, a canonical file that was dropped — by an owner clearing
-    /// the key, by a revocation reaching this node, or by the purge route — and
+    /// an earlier run, a canonical file that was dropped - by an owner clearing
+    /// the key, by a revocation reaching this node, or by the purge route - and
     /// a probe that reads the copy, is told the sign-in is healthy and publishes
     /// it back as the account's credential. The lease the probe runs under is
     /// what closes it: the home is emptied of anything that is not a copy of the

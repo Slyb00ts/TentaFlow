@@ -655,7 +655,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
     „not standing” pojawiało się raz na proces). Teraz przeniesienie, po którym
     cel był dogoniony (lider zamyka zapisy i czeka, aż cel ma cały log),
     oznacza dawnego lidera jako zgodnego w nowej epoce. Ostrzeżenie „not
-    standing — has not caught up” powtarza się co 60 s na partycję, dopóki
+    standing - has not caught up” powtarza się co 60 s na partycję, dopóki
     wstrzymanie trwa.
   - **Klucze API przestawały działać po restarcie węzła.** Dwa węzły
     parowane po osobnej instalacji mają każdy swój pepper kluczy API;
@@ -1104,11 +1104,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 
 - Przebiegi AI w dzienniku zdarzeń zawsze zapisują pełne wejście i wyjście
   (prompt, odpowiedź, argumenty i wyniki narzędzi, żądanie do modelu w każdej
-  iteracji agenta) — bez zgody organizacji. Ustawienie
+  iteracji agenta) - bez zgody organizacji. Ustawienie
   `events.store_assistant_body:<org>` nie istnieje: wiersz `assistant_message`
   niesie treść odpowiedzi dla każdego przebiegu, a starsze wiersze z
   `not_enabled` i `no_organisation` nadal się odczytują. Przebiegi z magistrali
-  (TentaBus, dane medyczne) nie zapisują żadnej treści — tylko oś czasu — i tego
+  (TentaBus, dane medyczne) nie zapisują żadnej treści - tylko oś czasu - i tego
   nie zmienia żadna ścieżka. Przebieg czatu bez modelu kończy się teraz jako
   `failed` (błąd dociera do strumienia zamiast pustej odpowiedzi), a przycisk
   „Anuluj” nie pojawia się przy przebiegach, których nie da się anulować.
@@ -1821,18 +1821,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   i nieużywane wpisy w jądrze; odblokowuje też target, który jądro trzymało
   zamknięty wbrew zapisowi. Niedostępne dla NVMe-oF z DH-HMAC-CHAP.
   Protokół: `TargetOpenRequest` (`target_id`, `confirm_name`,
-  `expected_updated_at` — okno, które widziało starszą wersję targetu, dostaje
+  `expected_updated_at` - okno, które widziało starszą wersję targetu, dostaje
   `refusal:target_open_changed`), `TargetGetResponse.open_blocked`,
   `NasTarget.allowlist_mode`.
 - Nowe alerty: `target_left_disabled` (krytyczny: target po zerwaniu sesji
   pozostał wyłączony), `target_open_refused` (jądro trzyma listę dozwolonych,
   której nie ma w zapisie), `target_sessions_reset` (ostrzeżenie: wszystkie
   sesje targetu zresetowano raz, bo klient spoza listy był zalogowany).
-- Eksport konfiguracji z zamkniętym targetem o pustej liście ma schemat 2 —
+- Eksport konfiguracji z zamkniętym targetem o pustej liście ma schemat 2 -
   węzeł starszej wersji odrzuca taki plik w całości, zamiast otworzyć target.
   Pozostałe eksporty mają nadal schemat 1.
 - `tentanas-helper` ma wersję `0.17.3`; operacje na targetach wymagają tej
-  wersji (bramka wersji odrzuca inną) — po aktualizacji ponów nadanie uprawnień
+  wersji (bramka wersji odrzuca inną) - po aktualizacji ponów nadanie uprawnień
   systemowych.
 - Aktualizacja: kolumna „Czas trwania” sesji targetów zaczyna się jednorazowo
   od nowa dla sesji aktywnych w chwili aktualizacji (klucz sesji zawiera teraz
@@ -1853,7 +1853,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   Wiersze zapisane przez starszego helpera
   (po polsku) wyświetlają się tak jak dotąd.
 - `tentanas-helper` ma wersję `0.17.4` (bramka wersji wymaga dokładnie tej
-  wersji) — po aktualizacji ponów nadanie uprawnień systemowych. Nagłówek
+  wersji) - po aktualizacji ponów nadanie uprawnień systemowych. Nagłówek
   pliku reguł audytu NFS zmienia się na angielski przy następnym zapisie.
 
 ### TentaBus
@@ -1936,7 +1936,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   `MessagesBrowseRequest` ma opcjonalny `correlation_id` (ograniczony skan: jeden
   budżet 10 000 rekordów albo 8 MiB na całe żądanie, wspólny dla partycji;
   `next_offset` partycji mówi, dokąd doszedł, a partycja, do której budżet nie
-  dotarł, zgłasza swój początek), a `FlowExecutionSummary` — `request_id`,
+  dotarł, zgłasza swój początek), a `FlowExecutionSummary` - `request_id`,
   `correlation_id` i `origin`. Widoczność zdarzeń: przeglądarka jest zawsze
   ograniczona do organizacji wołającego (także odczyt osi czasu i treści kroku
   pojedynczego przebiegu); poza nią czyta tylko administrator platformy (wcześniej
@@ -1949,7 +1949,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   współrzędne wiadomości z magistrali z linkiem „Otwórz w TentaBus”, „Pokaż wszystko z tą
   korelacją”). Podgląd wiadomości TentaBus ma kolumnę „Korelacja”, filtr szukający od
   numeru „Od numeru”, link do Zdarzeń w szczegółach wiadomości, a gdy budżet przeszukania
-  się wyczerpie — „Przeszukano do numeru N” i „Szukaj dalej od N+1” zamiast „brak wyników”.
+  się wyczerpie - „Przeszukano do numeru N” i „Szukaj dalej od N+1” zamiast „brak wyników”.
   Adres `#/tentabus?topic=…&corr=…&partition=…&offset=…` otwiera podgląd na rekordzie.
   Historia wykonań przepływu ma kolumnę „Korelacja” i link „Oś czasu →”. Zdarzenie
   rozpoczynające przebieg z magistrali zapisuje `bus_source` (instancja, topik, partycja i numer
@@ -1974,9 +1974,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   dekoduje rekord wersją wzoru, którą go zapisano (id wpisane przy publikacji;
   rekord bez id nie wskazuje żadnej wersji i jest wstrzymany), pomija pola, których
   zasada nie pokazuje, i zwraca rekord w tym samym formacie i protokole, taki jak
-  napisany pod **pod-schematem** wyprowadzonym dla widocznych pól: Protobuf —
-  bez tagów ukrytych pól, Thrift — bez ich nagłówków (w TCompact delty id kolejnych
-  pól są liczone od nowa), Avro — bez bajtów ukrytych pól (kolejność pól i gałęzie
+  napisany pod **pod-schematem** wyprowadzonym dla widocznych pól: Protobuf -
+  bez tagów ukrytych pól, Thrift - bez ich nagłówków (w TCompact delty id kolejnych
+  pól są liczone od nowa), Avro - bez bajtów ukrytych pól (kolejność pól i gałęzie
   unii bez zmian). Dotyczy pól najwyższego poziomu. Rekord niepoprawny według
   wzoru zapisu, z nieznaną wersją albo z wzorem, który się już nie kompiluje, jest
   **wstrzymany** (pusty ładunek, id 0), nigdy pokazany. Maska i hasz nadal są
@@ -1994,8 +1994,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   (`bus.schema_not_found`). `SchemaFieldsGetRequest` zwraca nazwy pól najwyższego
   poziomu wzoru binarnego.
 - Zapis: zasada zapisu na temacie binarnym sprawdza pola, które rekord **ustawia**:
-  Protobuf — tagi na drucie, Thrift — id pól, Avro (gdzie każde pole jest zawsze
-  na drucie) — pola, których wartość jest inna niż domyślna albo `null` w
+  Protobuf - tagi na drucie, Thrift - id pól, Avro (gdzie każde pole jest zawsze
+  na drucie) - pola, których wartość jest inna niż domyślna albo `null` w
   nullowalnej unii (pole bez domyślnej i bez `null` jest zawsze ustawione, więc
   musi być dozwolone). Rekord niepoprawny według wzoru to `FieldPolicyPayloadMalformed`.
 - Nowe odmowy: zasada na temacie z wzorem wycofanym albo z typem treści
@@ -2007,7 +2007,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   po wycofaniu wzoru. Bez migracji i bez podbicia `SCHEMA_VERSION`.
 - Poprawki po przeglądzie F4 B6 (R1): zasada nie może pokazać pola, którego typ
   sięga z powrotem do wzoru (rekurencja przez korzeń, np. `next`), gdy ukrywa
-  jakiekolwiek inne pole — zagnieżdżona kopia korzenia niesie ukryte pola; taki
+  jakiekolwiek inne pole - zagnieżdżona kopia korzenia niesie ukryte pola; taki
   rekord (zasada sprzed nowej wersji wzoru) jest wstrzymany. Zasada odczytu na
   temacie binarnym wymaga, by temat sprawdzał wiadomości (`validation` inne niż
   `off`), a temat z taką zasadą nie przechodzi na `off`: rekord bez id wersji nie
@@ -2019,7 +2019,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zgadywanie id pod-schematu kosztuje jeden skan wersji na zmianę rejestru.
 - Poprawki po przeglądzie F4 B6 (R2): zasada zapisu jest pomijana tylko dla
   zapisu brokera do `__dlq.*` (martwy list nieudanej dostawy, kwarantanna), nie
-  dla każdego publish na temat o takiej nazwie — publish użytkownika na
+  dla każdego publish na temat o takiej nazwie - publish użytkownika na
   `__dlq.x`, którego wiąże zasada zapisu tematu `x`, jest odmawiany
   (`PermissionDenied`). REST rejestru schematów (`GET .../versions/{n}`) nie
   oddaje pełnego wzoru Avro/Protobuf/Thrift kluczowi, któremu zasada odczytu
@@ -2032,7 +2032,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   `validation`.
 
 - Zasada odczytu może pokazać pole **zamaskowane** albo **zahaszowane** (F4 B7;
-  tylko JSON, XML i HL7 v2 — w Avro, Protobuf i Thrift zasada nadal jest
+  tylko JSON, XML i HL7 v2 - w Avro, Protobuf i Thrift zasada nadal jest
   odmawiana, więc maska i hasz też). Maska zostawia ostatnie 3 znaki, resztę
   zastępuje gwiazdkami z zachowaniem długości, a wartość krótszą niż 5 znaków
   maskuje w całości (liczone są znaki Unicode, nie bajty). Hasz to
@@ -2110,7 +2110,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
     (`1.50` → `1.5`), więc ich hasz różni się od haszu tego samego napisu jako
     string; maska i hasz dotyczą tylko pól ładunku, nie klucza rekordu ani
     nagłówków; klucze haszowania jadą do wszystkich zaufanych peerów
-    (założenie: jedna flota, jeden operator — mesh nie zna przynależności węzła
+    (założenie: jedna flota, jeden operator - mesh nie zna przynależności węzła
     do organizacji); `SCHEMA_VERSION` nie jest podbity (decyzja właściciela:
     węzeł sprzed B7 ukrywa pola maskowane/haszowane, ale nie odrzuca ramek).
 
@@ -2147,12 +2147,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   hasz robi z wartością w formacie tego topiku (JSON, XML, HL7 v2); pola
   wpisywane ręcznie (XML, JSON bez wzoru, dodatkowe adresy HL7) mają osobne listy
   pól zamaskowanych i zahaszowanych. Dostępność akcji bierze się z
-  `capabilities.field_actions` serwera — bez niej zostaje samo „Ukryj”; zasada
+  `capabilities.field_actions` serwera - bez niej zostaje samo „Ukryj”; zasada
   zapisu masek nie ma. Tabela zasad pokazuje je jako chipy (zamaskuj, zahaszuj
   obok ukryj), legenda i okno usuwania opisują je tak samo, a „Podgląd, jak
   widzi…” oznacza zamaskowane i zahaszowane wartości w treści (JSON i HL7) i na
   liście pól. Sekcja ma kartę „Klucz haszowania” z datą i wersją klucza organizacji
-  oraz — tylko dla administratora instancji — przyciskiem „Zmień klucz
+  oraz - tylko dla administratora instancji - przyciskiem „Zmień klucz
   haszowania”: okno z przepisaniem słów mówi, że stare hasze przestaną pasować
   w każdej instancji organizacji i ile zasad „Zahaszuj” widzi ten node („co
   najmniej”, bo reguły instancji na innych nodach nie są tu liczone); żądanie
@@ -2168,7 +2168,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   czysto-Rustowym, bez `protoc`, służy tylko do czytania schematu). Wzór to **jeden plik
   `.proto`** (proto3 lub proto2; plik bez `syntax` jest proto2, jak w
   `protoc`), a wiadomością wzorca jest **pierwsza wiadomość najwyższego
-  poziomu** albo ta, którą wskaże komentarz `// tentabus:message Nazwa` —
+  poziomu** albo ta, którą wskaże komentarz `// tentabus:message Nazwa` -
   bez zmian w protokole i bez migracji. Temat o dowolnym typie treści wiąże
   się z wzorcem `protobuf` i może mieć `validation = warn | dlq`: ładunek to
   jedna zserializowana wiadomość (pusty ładunek jest poprawną wiadomością, o
@@ -2186,13 +2186,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   zapisu na drucie (`deprecated`, `packed`, `json_name`, `java_package`...).
 - Parser `protobuf-parse` 3.7.2 jest nieodporny na złośliwy tekst, więc
   poprzedza go kontrola tekstu (przegląd na podstawie pomiarów): parser jest
-  rekurencyjny bez limitu głębokości — kilka tysięcy zagnieżdżonych wiadomości,
+  rekurencyjny bez limitu głębokości - kilka tysięcy zagnieżdżonych wiadomości,
   agregatów opcji (`{a{a{...`) albo list (`[[[...`) przepełnia stos 2 MiB i
   **przerywa proces**; praca rośnie kwadratowo z liczbą deklaracji (20 000
   wiadomości: 0,86 s; 2 000 wiadomości po 8 odwołań: 1,8 s); dwie wiadomości o
   tej samej nazwie i różnej treści wywołują panikę (`unwrap`) w jego module
   opcji, podobnie jak pole `map<K, V> a` obok typu `AEntry` (wpis mapy), dwie
-  mapy o nazwach dających ten sam wpis i grupa obok typu o jej nazwie —
+  mapy o nazwach dających ten sam wpis i grupa obok typu o jej nazwie -
   profil `release` ma `panic = "abort"`, więc taka panika kończy proces, a
   `catch_unwind` pomaga tylko w buildach dev i testowych (dlatego kolizje
   odrzuca kontrola tekstu przed parserem; fuzz 900 000 zmutowanych wzorów nie
@@ -2286,7 +2286,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   komentarzu `// tentabus:protocol compact`, TCompactProtocol (`binary` też
   można napisać wprost; inna wartość jest odrzucana). Temat o dowolnym typie
   treści wiąże się z wzorcem `thrift` i może mieć `validation = warn | dlq`:
-  ładunek to **jedna zserializowana struktura** — bez nagłówka `TMessage`, bez
+  ładunek to **jedna zserializowana struktura** - bez nagłówka `TMessage`, bez
   ramkowania i bez bajtów po niej. Bez migracji i bez zmian w protokole.
 - Przyjmowane w IDL: `struct`, `union`, `exception`, `enum` (wartości jawne i
   domyślne, także ujemne i szesnastkowe), `typedef`, `namespace` (czytany i
@@ -2294,7 +2294,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   `list<T>` `set<T>` `map<K, V>` zagnieżdżone do 32 poziomów, odwołania do
   typów zapisanych dalej w pliku, jawne numery pól, `required` / `optional` /
   wymagalność domyślna, komentarze `//` `#` `/* */`, adnotacje
-  `( klucz = "wartość" )` oraz `const` i wartości domyślne pól — te trzy są
+  `( klucz = "wartość" )` oraz `const` i wartości domyślne pól - te trzy są
   czytane pod kątem składni w granicach limitów, nie są sprawdzane co do typu
   i nie trafiają do wzoru pochodnego, bo nie zmieniają ani bajtu na drucie.
   Odrzucane z komunikatem nazywającym konstrukcję: `include`, `cpp_include`,
@@ -2310,8 +2310,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   najwyższego poziomu. Komunikaty parsera mają numer wiersza (poza błędami
   rozstrzygania nazw typów po przeczytaniu całego pliku) i nigdy nie zawierają
   treści napisu.
-- Limity (parser jest całkowity — bez `unwrap` i indeksowania bez sprawdzenia,
-  a profil `release` ma `panic = "abort"` — i liczy wszystko, zanim cokolwiek
+- Limity (parser jest całkowity - bez `unwrap` i indeksowania bez sprawdzenia,
+  a profil `release` ma `panic = "abort"` - i liczy wszystko, zanim cokolwiek
   zaalokuje): tekst do 256 KiB, 200 000 tokenów, 256 typów, 16 384 wyrażeń
   typów, 1024 pola w strukturze i 4096 łącznie, 1024 wartości wyliczenia i
   4096 łącznie, 64 pola `required` w strukturze, nazwy do 128 znaków i 8
@@ -2323,7 +2323,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   się liniowo (1,2 ms), a jego porównanie kończy się w 2,7 ms.
 - Wiadomości są sprawdzane własnym iteracyjnym przejściem (jeden dla obu
   protokołów): jawny stos co najwyżej 64 ramek (struktura, lista lub zbiór,
-  mapa — bez rekurencji, więc działa na małym stosie), bez alokacji na
+  mapa - bez rekurencji, więc działa na małym stosie), bez alokacji na
   wartość; każda długość i liczba elementów jest porównywana z bajtami, które
   zostały (liczba także z najmniejszym rozmiarem elementu), zanim cokolwiek
   zostanie pominięte lub przeiterowane; każde pole i element kosztuje
@@ -2341,7 +2341,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   dłuższego niż limit testu; krótkie przebiegi działają w każdym `cargo test`,
   długie (`--ignored`, `TF_THRIFT_FUZZ_ITERATIONS`) na żądanie. Walidator jest
   też sprawdzony dokumentami zapisanymi przez bibliotekę Apache Thrift 0.25
-  (Python, oba protokoły), a przyjmowany IDL — ręcznie kompilatorem `thrift`
+  (Python, oba protokoły), a przyjmowany IDL - ręcznie kompilatorem `thrift`
   0.25.
 - Naruszeniem (nie błędem rejestru) są: pole znane wzorowi zapisane innym
   typem zapisu (komunikat nazywa pole), brak pola `required`, `union` z więcej
@@ -2361,12 +2361,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   nieznane), nigdy wartość ani numer z ładunku.
 - Zgodność wersji Thrift: tożsamością pola jest jego **numer**; nazwy nie mają
   znaczenia na drucie. Pole obecne po obu stronach zachowuje typ (typy proste
-  muszą być równe — jedyny wyjątek to `string` czytany jako `binary`, nigdy
+  muszą być równe - jedyny wyjątek to `string` czytany jako `binary`, nigdy
   odwrotnie, bo `string` jest sprawdzany jako UTF-8; `list` ≠ `set`; kontenery
   są porównywane element po elemencie), `struct`, `union` i `exception` się
   nie mieszają, a czytelnik musi znać każdy numer wyliczenia pisarza. Pole
   tylko po jednej stronie jest pomijane przez czytelnika, z wyjątkiem pola
-  `required` czytelnika, które pisarz musi też deklarować jako `required` —
+  `required` czytelnika, które pisarz musi też deklarować jako `required` -
   dodanie pola `required` łamie backward, usunięcie go łamie forward.
   Porównanie, które nie mieści się w limicie pracy (1 mln jednostek,
   głębokość 64), to `bus.schema_compare_too_complex`.
@@ -2383,7 +2383,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   `SchemaError::Unsupported`, `BusServiceError::SchemaTypeUnsupported` (kod
   `bus.schema_type_unsupported` i jego tłumaczenie), blokada
   `validation != off` i zgodności dla takiego rodzaju oraz zrzut `Capabilities`
-  filtrowany po walidatorze — `schema_types` zawiera teraz wszystkie rodzaje,
+  filtrowany po walidatorze - `schema_types` zawiera teraz wszystkie rodzaje,
   także `thrift`.
 - Dashboard: kafel Thrift w „Dodaj wzór” z podpowiedzią (jak nazwać typ
   wzorca i wybrać protokół zwarty), odmowy po polsku (include, service,
@@ -2419,7 +2419,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   się strukturą, i „zwykłe (może nie być)” zamiast „domyślne”.
 - Druga runda po przeglądzie Thrift: zasada ukrywania danych na topiku, który
   sprawdza wzór Avro, Protobuf lub Thrift, jest odrzucana przez serwer
-  („field policies cannot apply to a topic whose messages are binary”) — zapis
+  („field policies cannot apply to a topic whose messages are binary”) - zapis
   zawsze kończyłby się błędem, a odczyt dawał pusty wynik; topik z domyślnym
   `application/octet-stream` bez takiego wzoru (stary topik JSON) nadal może mieć
   zasadę. Odmowa zapisanej wersji, której już nie da się skompilować, jest
@@ -2442,7 +2442,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   który ma już zasady ukrywania danych (i odwrotnie), z polskim wyjaśnieniem;
   naruszenia JSON Schema w Nieprzetworzonych są po polsku, ścieżki czytelnie, a
   korzeń to „(cała wiadomość)”; wiadomość odrzucona przy zapisie ma w listach
-  „odrzucona przy zapisie” i „—” zamiast „1 z 1”; widok szesnastkowy ma wersję
+  „odrzucona przy zapisie” i „-” zamiast „1 z 1”; widok szesnastkowy ma wersję
   po 8 bajtów na wąskim oknie, a uwaga o ucięciu stoi nad ramką; `tf-textarea`
   jest blokiem (marginesy działają), `tf-disclosure` przyjmuje elementy
   dołożone później, zgłasza `toggle` także po zmianie z kodu i przewija
@@ -2561,8 +2561,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   (`PID-3`) musi być niepuste w każdym wystąpieniu swojego segmentu (pole
   wymagane wymusza też swój segment). `MSH-1`/`MSH-2`, nieznane klucze,
   powtórzenia i listy powyżej 512 wpisów są odrzucane przy rejestracji.
-  Zgodność: `backward` — nowa wersja nie wymaga niczego ponad starą,
-  `forward` — odwrotnie, `full` — równe zbiory.
+  Zgodność: `backward` - nowa wersja nie wymaga niczego ponad starą,
+  `forward` - odwrotnie, `full` - równe zbiory.
 - Wzorzec XSD to własny podzbiór (na `quick-xml` i `regex`, bez nowych
   zależności): `element` z `minOccurs`/`maxOccurs`, `complexType` z
   `sequence`, `choice` i `all`, `simpleContent/extension`, `attribute`
@@ -2578,8 +2578,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   znaczeniu są odrzucane), a komunikaty naruszeń zawierają ścieżkę i
   ograniczenie, nigdy wartość. Zgodność jest dowodzona zachowawczo
   (inkluzja języków modeli zawartości, typów prostych i atrybutów):
-  `backward` — każdy dokument ważny w starym wzorcu jest ważny w nowym,
-  `forward` — odwrotnie; zmiana, której nie da się udowodnić, jest
+  `backward` - każdy dokument ważny w starym wzorcu jest ważny w nowym,
+  `forward` - odwrotnie; zmiana, której nie da się udowodnić, jest
   odrzucana.
 - Dashboard: „Dodaj wzór” oferuje XSD i profil HL7 v2 (kafelki z listy
   formatów serwera), strona wzorca opisuje profil HL7 w zwykłych słowach
@@ -2707,12 +2707,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   dostaje dostęp wyłącznie z wiersza addonu, a użytkownik nie dziedziczy
   wiersza addonu. Wiersz „użytkownik” z zakazem i identyfikatorem addonu
   (dotychczasowy sposób ograniczania addonu) nadal blokuje ten addon na każdym
-  nodzie — także po synchronizacji, odbudowie noda i instalacji addonu
+  nodzie - także po synchronizacji, odbudowie noda i instalacji addonu
   później. Nowego wiersza „użytkownik” z identyfikatorem zainstalowanego
   addonu nie da się zapisać (`bus.subject_is_addon`); usunąć stary można.
   Rodzaj wywołującego (użytkownik, addon, klucz API, system) niesie teraz
   jawnie kontekst wywołania busa, ustalany przez punkt wejścia, a nie z pola
-  `origin` — flow uruchomiony przez addon w imieniu użytkownika podlega
+  `origin` - flow uruchomiony przez addon w imieniu użytkownika podlega
   zasadom tego użytkownika. Liczba członków grupy w liście dostępu i zasadach
   ukrywania danych liczy teraz tylko członków organizacji, tak jak katalog,
   a wiersz addonu ma jego nazwę.
@@ -2731,15 +2731,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   `create_if_missing`), nie zmienia ustawień ani dostępu, nie czyta
   „Nieprzetworzonych wiadomości” ani topików wewnętrznych. Klucz usunięty albo
   przypisany do osoby nie korzysta z wierszy klucza; klucz przypisany do osoby
-  działa jak dotąd — jako ta osoba.
+  działa jak dotąd - jako ta osoba.
 - Grupy odbiorców klucza: klucz odbiera tylko pod `k:<id klucza>` albo
-  `k:<id klucza>.<nazwa>`, a pod grupą `k:…` nie odbiera nikt inny — ani osoba,
+  `k:<id klucza>.<nazwa>`, a pod grupą `k:…` nie odbiera nikt inny - ani osoba,
   ani addon, ani inny klucz. Klucz nie przesunie więc potwierdzeń cudzej grupy,
   a nikt nie przesunie potwierdzeń klucza. Zwykłe nazwy grup nie mogą zawierać
   dwukropka, więc obie przestrzenie się nie spotykają.
 - Prawo klucza jest sprawdzane przed wyszukaniem instancji: klucz bez prawa
   dostaje 403 także dla instancji, która nie istnieje, a na starej ścieżce bez
-  instancji (`/v1/bus/topics/{topik}/records`) — zanim ścieżka ujawni liczbę
+  instancji (`/v1/bus/topics/{topik}/records`) - zanim ścieżka ujawni liczbę
   albo identyfikatory instancji; dopiero klucz z prawem do tego topiku w tej
   organizacji dostaje odpowiedź, jaką dostaje każdy wywołujący.
 - Prawa klucza do wiadomości nadaje administrator serwera
@@ -2762,7 +2762,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   osoby o tym samym identyfikatorze. Topik, który ma zasady ukrywania danych
   tylko dla wybranych osób, grup albo addonów, a nie ma zasady dla wszystkich,
   jest dla klucza zamknięty w danym kierunku (odczyt albo zapis):
-  `bus.key_needs_topic_wide_rule`, w REST 403 — dopóki administrator nie doda
+  `bus.key_needs_topic_wide_rule`, w REST 403 - dopóki administrator nie doda
   zasady dla wszystkich.
 - Flow uruchomiony kluczem ogólnym publikuje z prawami zapisu tego klucza.
   Flow uruchomiony kluczem przypisanym do osoby nadal nie publikuje do topiku
@@ -2773,7 +2773,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   kodem HTTP i powodem (bez treści wiadomości). Pierwsze żądanie każdego wyniku
   jest zapisywane od razu, kolejne w ciągu minuty są zliczane (liczba żądań
   i wiadomości) i zapisywane zbiorczo co minutę oraz przy zatrzymaniu
-  instancji. Sukcesy liczą się osobno dla każdego topiku, odmowy — dla klucza
+  instancji. Sukcesy liczą się osobno dla każdego topiku, odmowy - dla klucza
   i powodu, z liczbą różnych topików i jednym przykładem, więc klucz pytający
   o coraz to nowe topiki nie mnoży wpisów. Liczba liczników na klucz i łącznie
   jest ograniczona; nadmiar trafia do jednego licznika `bus.rest.overflow`.
@@ -2781,18 +2781,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   w „Nieprzetworzonych wiadomościach” wskazują klucz jako `api_key:<id>`,
   a nowy nagłówek wiadomości `tf.actor_kind` mówi, kim jest nadawca
   z `tf.actor` (`user`, `api_key`, `addon`, `system`).
-- Zaległość grupy odbiorców odczytuje każdy, kto może czytać topik — także
+- Zaległość grupy odbiorców odczytuje każdy, kto może czytać topik - także
   grupy klucza `k:…`, bez wpisu odmowy przy każdym odświeżeniu; odbierać
   i potwierdzać pod grupą klucza nadal może tylko ten klucz.
 - Aktualizacja: migracja bazy 177 przebudowuje `resource_permissions`
   (dopuszcza `subject_type = 'addon'`) bez zmiany istniejących wierszy.
   Nod w starszej wersji odrzuca zsynchronizowany wiersz addonu (operacja
   trafia do konfliktów synchronizacji) i dalej traktuje addony jak
-  użytkowników — nody trzeba zaktualizować razem.
+  użytkowników - nody trzeba zaktualizować razem.
 - Strona topiku ma sekcję „Dostęp” (widoczną tylko dla administratora
   topiku; pozostali nie widzą jej w menu). Tabela „Osoby, grupy i addony”
   pokazuje dla każdego wpisu nazwę, rodzaj i liczebność grupy oraz Czytanie /
-  Zapis / Administracja jako „pozwolono”, „zabroniono” albo „—” (decyduje rola
+  Zapis / Administracja jako „pozwolono”, „zabroniono” albo „-” (decyduje rola
   w organizacji). „Nadaj dostęp” wybiera użytkownika, grupę albo addon
   z katalogu (tylko tych bez wpisu), „Zmień” i „Usuń” działają w wierszu;
   każde okno mówi przed zapisem, co się stanie, a usunięcie „zabroniono”
@@ -2803,7 +2803,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
 - Karta „Systemy zewnętrzne (klucze API)” w tej sekcji pokazuje klucze
   z prawami do wiadomości topiku lub do wzorów wiadomości instancji.
   Administrator serwera widzi też ostatnie użycie i może wydać klucz (nazwa
-  i prawa: czyta/wysyła wiadomości, czyta/dodaje wzory — klucz pokazany raz,
+  i prawa: czyta/wysyła wiadomości, czyta/dodaje wzory - klucz pokazany raz,
   z adresem dla systemu i nazwą grupy odbiorców `k:<id klucza>`), zmienić
   jego prawa i go unieważnić. Pozostali administratorzy topiku widzą prawa
   kluczy do wiadomości tylko do odczytu, z informacją, że klucze wydaje
@@ -2862,11 +2862,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   a sekcja mówi dlaczego i odsyła do ustawień topiku.
 - Zapis zasady jest porównywany z tym, co jest zapisane, **na serwerze, w tej
   samej transakcji co zapis** (`FieldPolicySetRequest.expected_updated_at_ms`
-  — zasada ma istnieć z dokładnie tym czasem zmiany — albo `expect_absent` —
+  - zasada ma istnieć z dokładnie tym czasem zmiany - albo `expect_absent` -
   zasady jeszcze nie ma; oba pola dopisane na końcu z `#[serde(default)]`,
   więc starsi klienci zapisują bezwarunkowo, a oba naraz to
   `bus.invalid_argument`). Rozbieżność daje `bus.field_policy_changed`
-  (`Conflict`): okno zamyka się z notatką „Nic nie zapisano — zasada zmieniła
+  (`Conflict`): okno zamyka się z notatką „Nic nie zapisano - zasada zmieniła
   się w międzyczasie”, tabela pokazuje aktualne zasady i nic nie jest
   nadpisane. Zapis, który zastępuje zasadę, zawsze ustawia czas zmiany
   powyżej poprzedniego, żeby dwa zapisy w tej samej milisekundzie nie miały
@@ -2880,7 +2880,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   (`FieldPolicyDeleteRequest.expected_updated_at_ms`, dopisane z `#[serde(default)]`):
   okno „Usuń” na starej wersji zasady nic nie usuwa i pokazuje tę samą notatkę.
   Wpisów dostępu do topiku nie da się już wyczyścić ścieżką uprawnień IAM
-  (`IamClearPermissionRequest` odrzuca `topic`, jak ustawianie) — tylko w TentaBus,
+  (`IamClearPermissionRequest` odrzuca `topic`, jak ustawianie) - tylko w TentaBus,
   ze sprawdzeniem administratora topiku i wpisem audytu `bus.acl.set`. Okno „Dodaj zasadę” ostrzega przed zapisem, gdy pierwsza zasada
   dla wybranych osób zamknie topik dla systemów z kluczem API; nikogo nie
   wybiera za administratora.
@@ -2896,7 +2896,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   więc jest tylko dla administratora topiku. Ta sama zasada obejmuje usuwanie
   wpisu dostępu (`clear`): operator, któremu zakazano administracji topiku, nie
   zdejmie ani własnego zakazu, ani cudzego zakazu odczytu lub zapisu. Jedynym
-  wyjątkiem jest administrator serwera, który zawsze może usunąć wpis — to droga
+  wyjątkiem jest administrator serwera, który zawsze może usunąć wpis - to droga
   powrotu do topiku, w którym każdy administrator dostał zakaz. Prawo klucza API
   do topiku (tworzenie klucza z zakresem topiku i `ApiKeyScopeSetRequest`) też
   wymaga administracji tym topikiem; odebranie prawa działa jak dotąd.
@@ -2987,8 +2987,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   usunięte niewidoczne znaki”), a „taki sam jak wersja N” porównuje z bajtami
   zapisanej wersji, więc poprawka liczy się jako zmiana. Okno ostrzega, gdy zasady
   ukrywania danych na topikach wzoru wymieniają pola, których nowa wersja nie ma
-  (pole, którego zasada nie wymienia, jest ukryte), i — tylko gdy pole różni się
-  wyłącznie niewidocznym znakiem — proponuje zmianę jego nazwy w tych zasadach
+  (pole, którego zasada nie wymienia, jest ukryte), i - tylko gdy pole różni się
+  wyłącznie niewidocznym znakiem - proponuje zmianę jego nazwy w tych zasadach
   (pole wyboru, domyślnie odznaczone, bo zmienia, jakie dane widzą odbiorcy; z nazwami przed i po, bez propozycji, gdy oczyszczona nazwa była w starym tekście osobnym polem); wykonanie następuje po
   dodaniu wersji, a jego wynik (albo błąd) jest podany osobno w komunikacie. Okna
   „Dodaj wzór” i „Nowa wersja” mają przycisk „Usuń niewidoczne znaki” (zostawia
@@ -3008,7 +3008,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   podaje nazwy i wartości, które zapisane rekordy nadal piszą po staremu
   (`pac⟦U+202E⟧jent`); okno mówi to wprost. Usunięcie znaków, które zlałoby dwa
   klucze starego tekstu w jeden (`pesel` i `pesel<U+200B>`), jest odmową z nazwą
-  pola — serde_json zachowałby po cichu ostatni. Zdanie „pola i wymagania bez
+  pola - serde_json zachowałby po cichu ostatni. Zdanie „pola i wymagania bez
   zmian” pada tylko wtedy, gdy usunięte znaki nie leżały w żadnej nazwie ani
   wartości; w przeciwnym razie okno wylicza zmienione nazwy. Flaga „topiki nie
   przyjmują wiadomości” jest tylko na wersji, według której topiki sprawdzają
@@ -3068,7 +3068,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) /
   sterującego C0/C1 poniżej U+0100 w kluczu lub nazwie przechodzi po stronie
   serwera (panel ją oznacza).
 
-## [0.4.0-beta.1] — 2026-09-29
+## [0.4.0-beta.1] - 2026-09-29
 
 Zmiany od tagu `v0.4.0-beta`. Pełny opis zmian od `v0.3.0-beta` znajduje się
 w [sekcji 0.4.0-beta](#040-beta--2026-09-27). Poprzednia próba wydania
@@ -3089,7 +3089,7 @@ wszystkich platform. Wynik kompilacji należy sprawdzić w GitHub Actions.
 
 - Topik ma opis i autora. Opis (do 500 znaków) podaje się w pierwszym kroku
   kreatora „Nowy topik” albo w oknie „Zmień” karty „Opis” w Ustawieniach
-  topiku; strona topiku pokazuje go pod nazwą, a bez opisu — jak dotąd rodzaj
+  topiku; strona topiku pokazuje go pod nazwą, a bez opisu - jak dotąd rodzaj
   treści i wzór. Karta „Opis” pokazuje też, kto utworzył topik (nazwę osoby
   albo klucza API). Autor jest zapisywany z sesji przy tworzeniu i nie zmienia
   go żadna aktualizacja; topiki utworzone przed tą wersją nie mają autora.
@@ -3129,7 +3129,7 @@ wszystkich platform. Wynik kompilacji należy sprawdzić w GitHub Actions.
 - Wzory wiadomości w panelu: wiersz listy otwiera stronę wzoru, a
   administrator instancji dodaje wzór („Dodaj wzór”: nazwa, zgodność, format
   z tych, które serwer sprawdza, tekst wpisany albo wczytany z pliku) i usuwa
-  wzór, którego nie używa żaden topik — przy używanym zamiast kosza jest
+  wzór, którego nie używa żaden topik - przy używanym zamiast kosza jest
   kłódka, która po kliknięciu podaje topiki. Strona wzoru pokazuje format, wersję, stan, kto i kiedy
   go dodał, topiki i zgodność, tekst wybranej wersji tylko do odczytu
   z „Kopiuj” i „Pobierz” oraz opis zapisany w samym wzorze (`description`
@@ -3163,17 +3163,17 @@ wszystkich platform. Wynik kompilacji należy sprawdzić w GitHub Actions.
   odrzuconych przy zapisie zostawiło na liście, by można je było odrzucić.
 - Ponowiona wiadomość, którą wzór topiku znów odrzuca, trafia z powrotem do
   tej samej partycji nieprzetworzonych wiadomości. Jeśli jej nowej kopii nie
-  uda się zapisać, ponowienie jest odmawiane, a wiadomość zostaje na liście —
+  uda się zapisać, ponowienie jest odmawiane, a wiadomość zostaje na liście -
   wcześniej znikała. Liczba wiadomości skierowanych do nieprzetworzonych przy
   zapisie (`schema_rejected`) obejmuje teraz tylko te, których kopię zapisano.
-  Wiadomości, których kopii nie udało się zapisać — utracone, ani
-  opublikowane, ani wśród nieprzetworzonych — podaje nowe pole
+  Wiadomości, których kopii nie udało się zapisać - utracone, ani
+  opublikowane, ani wśród nieprzetworzonych - podaje nowe pole
   `schema_dropped` w odpowiedzi REST publikacji, w wyniku funkcji hosta
   `bus_publish_v1` (SDK Rust i .NET) oraz w metadanych bloku przepływu
   (`bus_publish_schema_dropped`).
 - Ponowienie, które reguła jednorazowego dostarczenia topiku (klucz
   idempotencji) odrzuciłaby jako powtórzenie oryginału, jest odmawiane,
-  a wiadomość zostaje na liście — wcześniej znikała z listy, nie wracając do
+  a wiadomość zostaje na liście - wcześniej znikała z listy, nie wracając do
   topiku. Można ją ponowić po upływie okna tej reguły.
 - Nagłówki `dlq.*` dodane przez producenta nie przechodzą do kopii
   nieprzetworzonej wiadomości, więc nie podszyją się pod dane szyny.
@@ -3210,7 +3210,7 @@ wszystkich platform. Wynik kompilacji należy sprawdzić w GitHub Actions.
 - Dodano artefakt diagnostyczny kompilacji Androida z logiem kompilacji oraz
   pomiarami pamięci RAM, swapu i miejsca na dysku, ułatwiający analizę przerwań.
 
-## [0.4.0-beta] — 2026-09-27
+## [0.4.0-beta] - 2026-09-27
 
 Zmiany od tagu `v0.3.0-beta` do `v0.4.0-beta`. Wydanie testowe.
 Tag `v0.3.0-beta` nie zakończył się publikacją artefaktów wydania na GitHubie.
@@ -3371,7 +3371,7 @@ również opisane poniżej zmiany i uwagi aktualizacyjne wersji 0.2.0 oraz 0.3.0
 
 [Pełne porównanie zmian 0.3.0 → 0.4.0](https://github.com/Slyb00ts/TentaFlow/compare/v0.3.0-beta...v0.4.0-beta).
 
-## [0.3.0-beta] — 2026-09-24
+## [0.3.0-beta] - 2026-09-24
 
 Zmiany od tagu `0.2.0-beta`. Tagi `0.2.0-beta` i `0.3.0-beta` zostały
 przygotowane, ale ich procesy wydania nie zakończyły się publikacją artefaktów.
@@ -3396,8 +3396,8 @@ obowiązują również poniższe uwagi wersji `0.2.0-beta`.
 
 ### Windows
 
-- Release archives for Windows x86_64 — `slim`, `full-vulkan` and `full-cuda13`
-  — built in CI by the same `setup.ps1` → `build-all.ps1` → `build.ps1` scripts
+- Release archives for Windows x86_64 - `slim`, `full-vulkan` and `full-cuda13`
+  - built in CI by the same `setup.ps1` → `build-all.ps1` → `build.ps1` scripts
   a developer runs. Each archive carries its Visual C++ runtime (and cuBLAS for
   `full-cuda13`); CI starts every archive from a bare `PATH` before publishing.
 - `install.ps1` installs TentaFlow as the `TentaFlow` Windows service: explicit
@@ -3425,7 +3425,7 @@ obowiązują również poniższe uwagi wersji `0.2.0-beta`.
 
 - Elastic Array: isolated mounts for new arrays, a durable service mode, a
   verified single-disk cache tier and a mover that relocates files from the
-  cache to the data disks automatically, on a schedule or on demand — without
+  cache to the data disks automatically, on a schedule or on demand - without
   freezing the share.
 - Scheduled sync and scrub (every array is scrubbed monthly); a failed parity
   run is recorded as a cause instead of wedging the array, a Sync over a fault
@@ -3501,7 +3501,7 @@ obowiązują również poniższe uwagi wersji `0.2.0-beta`.
 - Native library and toolchain versions live in one file,
   `scripts/versions.env`, read by every build script on every platform.
 
-## [0.2.0-beta] — 2026-09-08
+## [0.2.0-beta] - 2026-09-08
 
 The main changes since the last published release, `0.1.0-beta`.
 
@@ -3576,16 +3576,16 @@ The main changes since the last published release, `0.1.0-beta`.
   detection proposes, the user decides. Installs into `/opt/tentaflow/versions/<ver>` behind a
   `current` symlink, keeps configuration and data across updates, registers a systemd unit
   (Linux) or a LaunchDaemon (macOS) and starts it.
-- `tentaflow start|stop|restart|status` — status reports service state, autostart, PID, config
+- `tentaflow start|stop|restart|status` - status reports service state, autostart, PID, config
   and probes `/health`.
-- `tentaflow update` — own updater over GitHub Releases: mandatory checksum verification,
+- `tentaflow update` - own updater over GitHub Releases: mandatory checksum verification,
   whole-version-directory swap, previous version kept for rollback, service restarted only if it
   was running.
-- `tentaflow init-config` — writes the default configuration from `NodeConfig`, pinning all three
+- `tentaflow init-config` - writes the default configuration from `NodeConfig`, pinning all three
   listeners to the chosen bind address.
 - `slim` distribution edition (`--no-default-features`): gateway, mesh, flows, dashboard, addons
   and containers with no local inference engine. Its catalog keeps every cloud provider and the
-  utility infrastructure — 21 entries instead of 94.
+  utility infrastructure - 21 entries instead of 94.
 - CI `verify` job installs the built archive on a runner with real systemd and asserts autostart,
   liveness and `/health` before publishing; `scripts/ci-local/` reproduces the whole release build
   and the install test locally, across Ubuntu, Debian, Fedora and Arch.
@@ -3637,7 +3637,7 @@ The main changes since the last published release, `0.1.0-beta`.
 First public alpha. Everything listed below has been implemented,
 compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
 
-### Added — deploy and containers
+### Added - deploy and containers
 - Generic `tentaflow-sidecar` crate (role-based QUIC bridge) with
   built-in keep-alive, idle detection, graceful shutdown. 7
   integration tests cover request/response, server shutdown notifying
@@ -3656,7 +3656,7 @@ compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
   `docker::deploy` (bollard build + run), REST endpoints
   `GET /api/deploy/containers` and `POST /api/deploy/<name>`.
 
-### Added — Docker-free deploy (Python bundles)
+### Added - Docker-free deploy (Python bundles)
 - `tentaflow-containers/python-bundles/` with one `bundle.toml` per
   engine (vLLM, SGLang, XTTS, VoxCPM, Parakeet, Qwen-ASR, ComfyUI) that
   pins python version, source (git head or pypi), launch command with
@@ -3673,7 +3673,7 @@ compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
   `patch_pyproject_if_needed` that strips the `license` field so both
   old and new setuptools can build the cloned repos.
 
-### Added — Docker-free deploy (native C/C++ binaries)
+### Added - Docker-free deploy (native C/C++ binaries)
 - `tentaflow-containers/native-binaries/` build scripts for
   llama.cpp, whisper.cpp, sherpa-onnx, text-embeddings-inference, and
   stable-diffusion.cpp. Each script auto-detects CUDA / Metal / Vulkan /
@@ -3682,7 +3682,7 @@ compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
   `whisper-server` (CUDA, 2 MB), `sd-server` (CUDA, 58 MB), sherpa CLI
   bundle (CPU, 36 MB).
 
-### Added — system detection
+### Added - system detection
 - `system_check::collect()` reports CPU features (AVX2/AVX512/NEON), RAM,
   NVIDIA GPUs (via `nvidia-smi`), AMD GPUs (via `rocminfo` and
   `/opt/rocm/.info/version`), Intel XPU (via `sycl-ls`), Metal, Vulkan,
@@ -3694,23 +3694,23 @@ compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
 - REST endpoint `GET /api/system/capabilities`.
 - `cargo run --example system_check` CLI helper.
 
-### Added — GUI integration
+### Added - GUI integration
 - `ws_deploy.rs` recognises both backends: for engines mapped to an
   embedded container it builds and runs via `deploy::docker::deploy`; if
   `deploy_mode == "native"` it hands off to `deploy::python_venv::deploy`.
   Falls back to legacy `docker compose` path when the engine is not
   recognised.
 - Respects every wizard field by parsing the wizard's generated
-  `compose_yaml` — container name, ports (TCP/UDP mix), volumes, env
+  `compose_yaml` - container name, ports (TCP/UDP mix), volumes, env
   (`HF_TOKEN`, `MODEL_ID`, `GPU_MEMORY_UTILIZATION`, `GGUF_PATH`,
   `shm_size`) and GPU selection.
 - LLM deploy wizard GPU picker replaced with a multi-checkbox dropdown
-  — users can target any subset of their cards; the compose emits
+  - users can target any subset of their cards; the compose emits
   `device_ids: ['0','4']` and the sidecar passes `NVIDIA_VISIBLE_DEVICES`
   through.
 - Three unit tests covering GPU multi-select + compose parsing.
 
-### Added — meeting bot persistence
+### Added - meeting bot persistence
 - Transcripts are now stored in SQLite (tables `meeting_sessions` and
   `meeting_transcripts`) instead of process memory or a JSONL file.
   Survives restart, indexed by `(session_id, timestamp_ms)`.
@@ -3724,7 +3724,7 @@ compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
   `is_match()`, `INCREMENTAL_LEARN_THRESHOLD 0.65`, tracker
   similarity 0.50).
 
-### Added — release pipeline
+### Added - release pipeline
 - `.github/workflows/release.yml`: tag `v*` triggers a matrix build
   (`x86_64-linux`, `aarch64-linux`, `aarch64-macos`, `x86_64-windows`)
   and publishes a GitHub Release with tarballs, SHA-256 sidecars,
@@ -3740,7 +3740,7 @@ compiled on Linux x86_64 + RTX 4090, and test-bootstrapped.
   swap the running binary from the latest GitHub Release.
 - `RELEASING.md` documents the whole flow.
 
-### Added — shutdown hardening
+### Added - shutdown hardening
 - SIGTERM + SIGINT both handled in `tentaflow/src/main.rs`.
 - Unified HTTPS server now selects on the service-manager shutdown
   channel, so port 8090 is released immediately instead of sitting in

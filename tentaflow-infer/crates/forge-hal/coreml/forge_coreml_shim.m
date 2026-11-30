@@ -1,17 +1,17 @@
 // =============================================================================
 // Plik: forge_coreml_shim.m
-// Opis: Cienki shim C nad CoreML — bliźniak forge_metal_shim.m dla Apple
+// Opis: Cienki shim C nad CoreML - bliźniak forge_metal_shim.m dla Apple
 //       Neural Engine. Rust ładuje skompilowany .mlmodelc, pyta o kształty
 //       wejścia/wyjścia i wywołuje predict na WŁASNYCH buforach: MLMultiArray
 //       powstaje nad wskaźnikiem hosta (initWithDataPointer), a wynik trafia
 //       do bufora wskazanego przez outputBackings. Kopiowania nie ma, chyba że
-//       CoreML sam odrzuci podstawiony bufor — wtedy shim kopiuje i sygnalizuje
+//       CoreML sam odrzuci podstawiony bufor - wtedy shim kopiuje i sygnalizuje
 //       to kodem 1, żeby Rust mógł zalogować degradację, a nie zgadywać.
 //
 //       Każda funkcja eksportowana ma własną pulę autorelease: wątek roboczy
 //       ANE po stronie Rusta nie ma runloopu, więc bez niej obiekty tymczasowe
 //       z każdego predict żyłyby do końca procesu. Wyjątki Objective-C są
-//       łapane i oddawane jako błąd — panika w cudzym wątku nie ma prawa
+//       łapane i oddawane jako błąd - panika w cudzym wątku nie ma prawa
 //       zabić procesu.
 //
 //       Konwencja zwrotów: 0 = sukces w miejscu, 1 = sukces z kopią,
@@ -122,7 +122,7 @@ void *fc_model_load(const char *mlmodelc_path,
 
 /// Kształt 2D [rows, cols] z ograniczenia MLMultiArray w opisie modelu.
 /// Zwraca 0, gdy cecha istnieje, jest MultiArray f16 i ma dokładnie 2 wymiary.
-/// Typ jest sprawdzany TU, bo predict zakłada f16 po obu stronach — model
+/// Typ jest sprawdzany TU, bo predict zakłada f16 po obu stronach - model
 /// f32 nie zgłosiłby błędu, tylko czytał połowę wejścia i pisał podwójnie.
 static int fc_shape_2d(NSDictionary<NSString *, MLFeatureDescription *> *descs,
                        const char *name,
@@ -244,7 +244,7 @@ static int fc_predict_impl(void *model,
         NSString *out_key = [NSString stringWithUTF8String:out_name];
         NSError *error = nil;
 
-        // Wejście: widok nad pamięcią wołającego. Deallocator nil — Rust jest
+        // Wejście: widok nad pamięcią wołającego. Deallocator nil - Rust jest
         // właścicielem i żyje dłużej niż to wywołanie.
         MLMultiArray *x = [[MLMultiArray alloc] initWithDataPointer:(void *)in_ptr
                                                               shape:@[ @(in_rows), @(in_cols) ]
@@ -298,7 +298,7 @@ static int fc_predict_impl(void *model,
         }
 
         // CoreML nie oddał naszego obiektu. Zanim skopiujemy, sprawdzamy typ
-        // i kształt — inny kształt to błąd, nie kopia.
+        // i kształt - inny kształt to błąd, nie kopia.
         if (got.dataType != MLMultiArrayDataTypeFloat16 || got.shape.count != 2 ||
             got.shape[0].longLongValue != out_rows || got.shape[1].longLongValue != out_cols) {
             fc_set_error("wynik predict ma inny typ lub kształt niż deklaracja modelu", err,
@@ -306,7 +306,7 @@ static int fc_predict_impl(void *model,
             return FC_ERR_RESULT_TYPE;
         }
 
-        // Kopia przez getBytesWithHandler: (macOS 12.3+) — jedyne wspierane
+        // Kopia przez getBytesWithHandler: (macOS 12.3+) - jedyne wspierane
         // wejście do pamięci cudzej tablicy. Jeśli adres okaże się nasz (inny
         // obiekt nad tym samym buforem), nic nie kopiujemy.
         __block int copy_rc = FC_OK;

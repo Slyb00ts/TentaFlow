@@ -28,7 +28,7 @@ impl MetricsCollector {
 
     /// Uruchamia background task zbierajacy metryki.
     ///
-    /// Spawnuje dwa taski tokio, oba respektuja shutdown_rx — bez tego
+    /// Spawnuje dwa taski tokio, oba respektuja shutdown_rx - bez tego
     /// loopy `tick.tick()` nigdy sie nie koncza i blokuja tokio runtime drop.
     pub async fn start(&self, mut shutdown_rx: tokio::sync::watch::Receiver<bool>) {
         let metrics_tps = Arc::clone(&self.metrics);

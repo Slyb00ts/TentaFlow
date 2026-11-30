@@ -1,9 +1,9 @@
 // =============================================================================
 // File: sdk-runtime/feedback-loading-renderer.js
 // Description: Renderers for loading feedback components:
-//   - Skeleton  (0x0506) — placeholder shapes with shimmer (div, no tf-*)
-//   - Spinner   (0x0507) — uses <tf-spinner> with size attribute
-//   - LoadingBar(0x0508) — uses <tf-progress-bar> or div for indeterminate
+//   - Skeleton  (0x0506) - placeholder shapes with shimmer (div, no tf-*)
+//   - Spinner   (0x0507) - uses <tf-spinner> with size attribute
+//   - LoadingBar(0x0508) - uses <tf-progress-bar> or div for indeterminate
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/feedback/loading.rs.
 // =============================================================================
 
@@ -20,7 +20,7 @@ import {
 import { parseDimensionToken } from './data-specialised-renderer.js';
 
 // =============================================================================
-// Skeleton (0x0506) — div with shimmer class (no tf-skeleton exists)
+// Skeleton (0x0506) - div with shimmer class (no tf-skeleton exists)
 // =============================================================================
 
 export const SKELETON_TAG = 0x0506;
@@ -103,7 +103,7 @@ function renderSkeleton(component, ctx) {
 }
 
 // =============================================================================
-// Spinner (0x0507) — uses <tf-spinner> web component
+// Spinner (0x0507) - uses <tf-spinner> web component
 // =============================================================================
 
 export const SPINNER_TAG = 0x0507;

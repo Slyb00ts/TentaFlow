@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/thrift.rs — Apache Thrift schemas (F4 B3)
+// File: bus/schema_registry/thrift.rs - Apache Thrift schemas (F4 B3)
 // =============================================================================
 // SUM/tentabus/PLAN-F4-REST.md §B.3. No library fits: the `thrift` crate is a
 // runtime for generated code and ships no IDL parser, so the IDL subset below
@@ -40,7 +40,7 @@
 // projection.
 //
 // Wire format accepted by `validate`: ONE serialized root struct per record
-// payload — no TMessage envelope, no framing, no trailing bytes. Strict where
+// payload - no TMessage envelope, no framing, no trailing bytes. Strict where
 // the schema says so: a declared field must arrive with its type's wire type,
 // a `required` field must be present, a union carries at most one member (an
 // EMPTY union is accepted; two members, or one twice, are a violation), an
@@ -89,7 +89,7 @@
 // same KIND of struct (struct, union and exception do not mix), list stays
 // list, set stays set, map stays map, compared element by element. A field
 // only the writer has is skipped by the reader; a field only the reader has
-// is absent from the data — fine, EXCEPT a `required` reader field, which the
+// is absent from the data - fine, EXCEPT a `required` reader field, which the
 // writer must also mark `required`. So adding a `required` field breaks
 // BACKWARD, removing one breaks FORWARD.
 //
@@ -102,7 +102,7 @@
 // Violation messages are PATH + CONSTRAINT only (path = field names from the
 // root, `[]` for an element, `<key>` / `<value>` for a map entry,
 // `<unknown>` for a field the schema does not declare, `<root>` for the root
-// itself) — never a payload value or a field id found in a payload; they
+// itself) - never a payload value or a field id found in a payload; they
 // reach audit rows, warn logs and DLQ headers.
 // =============================================================================
 
@@ -883,7 +883,7 @@ pub(super) static THRIFT_OPS: ThriftOps = ThriftOps;
 //     dropping a field changes the delta of the next kept one. Every kept
 //     header is written again against the previous KEPT id (short form for a
 //     delta of 1-15, otherwise the type byte and the id as a zig-zag varint);
-//     the type nibble — which also carries an inline `true`/`false` — and the
+//     the type nibble - which also carries an inline `true`/`false` - and the
 //     value bytes are copied.
 // A `required` field the projection keeps is still `required` in the derived
 // schema and still on the wire; a dropped one is not listed, so the projection

@@ -1,7 +1,7 @@
 // =============================================================================
 // File: unitree/go2/protocol.rs
 // Purpose: Pure Go2 LAN signaling crypto + framing (data2=2 legacy). NO HTTP, NO
-//          WebRTC, NO std::net — compiles to native AND wasm32 so the WASM addon
+//          WebRTC, NO std::net - compiles to native AND wasm32 so the WASM addon
 //          and the native driver share ONE implementation. The caller supplies
 //          the transport (raw TCP natively, http.request host fn in the addon).
 // =============================================================================
@@ -137,7 +137,7 @@ pub fn validation_response(challenge: &str) -> String {
 }
 
 /// Parse the con_notify HTTP response body (base64(JSON{data1,data2})) into the
-/// robot identity. Pure — the caller fetches the body over its own transport.
+/// robot identity. Pure - the caller fetches the body over its own transport.
 /// When the robot responds with `data2=3` (firmware >= 1.1.15), `aes_128_key`
 /// (32-character hex string) is required.
 pub fn parse_con_notify(body_text: &str, aes_128_key: Option<&str>) -> Result<RobotIdentity> {
@@ -154,7 +154,7 @@ pub fn parse_con_notify(body_text: &str, aes_128_key: Option<&str>) -> Result<Ro
         1 => data1_field.to_string(),
         3 => {
             let key = aes_128_key.ok_or_else(|| {
-                anyhow!("robot speaks data2=3 (firmware >= 1.1.15) — per-device AES-128 key is required (32 hex chars)")
+                anyhow!("robot speaks data2=3 (firmware >= 1.1.15) - per-device AES-128 key is required (32 hex chars)")
             })?;
             decrypt_data1_v3(data1_field, key)?
         }
@@ -209,7 +209,7 @@ pub fn parse_con_ing_answer(resp_text: &str, session_key_hex: &str) -> Result<St
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow!("answer JSON missing sdp"))?;
     if sdp == "reject" {
-        bail!("robot rejected the offer — another WebRTC client is connected (close the Unitree app)");
+        bail!("robot rejected the offer - another WebRTC client is connected (close the Unitree app)");
     }
     Ok(sdp.to_string())
 }

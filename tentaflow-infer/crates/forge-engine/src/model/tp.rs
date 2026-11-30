@@ -1,4 +1,4 @@
-// ===== File: model/tp.rs — podzial tensorowy miedzy rangami =====
+// ===== File: model/tp.rs - podzial tensorowy miedzy rangami =====
 use super::*;
 
 impl Model {
@@ -39,7 +39,7 @@ impl Model {
         n_tokens: usize,
         stream: &Stream,
     ) -> Result<()> {
-        // Jedna karta liczy DOKŁADNIE to co przedtem — także dla `T = 1`, które w
+        // Jedna karta liczy DOKŁADNIE to co przedtem - także dla `T = 1`, które w
         // ścieżce batchowej idzie kaflem GEMM, a nie GEMV. Sprowadzenie go tutaj
         // do GEMV zmieniło rodzinę kerneli i wygenerowany tekst.
         let Some(partial) = &self.tp_partial else {
@@ -68,7 +68,7 @@ impl Model {
                     ));
                 }
                 // B = 2/4/8/16 to rodzina małych batchy, ważona per token.
-                // Powyżej idzie kafel macierzowy z epilogiem f32 — ten sam
+                // Powyżej idzie kafel macierzowy z epilogiem f32 - ten sam
                 // przepływ co wariant f16, tylko bez zawężenia wyniku.
                 match n_tokens {
                     2 | 4 | 8 | 16 => self.kernels.gemm_nvfp4_gguf_out_f32_batch(
@@ -104,7 +104,7 @@ impl Model {
     ///
     /// Na jednej karcie to zwykła projekcja do bufora f16. Gdy model jest rangą
     /// podziału, ta sama macierz ma podzielone WEJŚCIE, więc jej wynik to suma
-    /// cząstkowa — idzie w f32 do bufora rangi i czeka na redukcję, która dopiero
+    /// cząstkowa - idzie w f32 do bufora rangi i czeka na redukcję, która dopiero
     /// zapisze `dst`. To są jedyne trzy miejsca, w których cokolwiek przechodzi
     /// między kartami.
     pub(crate) fn row_parallel_gemv(
@@ -128,7 +128,7 @@ impl Model {
     ///
     /// Wymagania są wymaganiami ŚCIEŻKI, nie zachcianką: podział działa na
     /// gęstym FFN liczonym jawnym łańcuchem dekodowania, więc MoE, model
-    /// hybrydowy, obrotowy cache i tiering odpadają — każde z nich ma własną
+    /// hybrydowy, obrotowy cache i tiering odpadają - każde z nich ma własną
     /// pętlę warstw, w której tego FFN po prostu nie ma.
     pub fn tp_ffn_capable(&self) -> Result<()> {
         if self.weights.is_moe() {
@@ -136,7 +136,7 @@ impl Model {
                 "podział FFN na karty obejmuje modele gęste".into(),
             ));
         }
-        // Model hybrydowy MA gęsty FFN w każdej warstwie — inny jest tylko mikser
+        // Model hybrydowy MA gęsty FFN w każdej warstwie - inny jest tylko mikser
         // przed nim. Podział czyta wagi z pliku po rolach, więc jedynym realnym
         // wymaganiem jest rozdzielone `gate`/`up`: scalona macierz nie ma jak
         // dostać granicy wiersza wspólnej z podziałem kolumn `down`.
@@ -170,7 +170,7 @@ impl Model {
     ///
     /// Wagi FFN są czytane z pliku PONOWNIE i cięte planem ze zmierzonej mocy
     /// kart. Prefill nadal liczy je macierzowo na jednej karcie, więc jego kopia
-    /// zostaje — podział obejmuje dekodowanie, gdzie FFN jest ograniczony pasmem
+    /// zostaje - podział obejmuje dekodowanie, gdzie FFN jest ograniczony pasmem
     /// i druga karta faktycznie coś wnosi.
     pub fn enable_tp_ffn(
         &mut self,
@@ -186,7 +186,7 @@ impl Model {
             ));
         }
         self.tp_ffn_capable()?;
-        // Kalibracja musi iść formatem, którym model faktycznie liczy — stosunek
+        // Kalibracja musi iść formatem, którym model faktycznie liczy - stosunek
         // mocy kart zależy od niego i przy różnych architekturach potrafi się
         // odwrócić.
         let quant = match &self.weights.layers[0].ffn {
@@ -212,14 +212,14 @@ impl Model {
         }
         let hidden = self.weights.descriptor.params.hidden_size;
         let mut tp = crate::tensor_parallel::TpDecode::new(cluster, layers, hidden)?;
-        // Każdy kolejny podział planuje pojemność z ODŚWIEŻONEGO stanu pul —
+        // Każdy kolejny podział planuje pojemność z ODŚWIEŻONEGO stanu pul -
         // inaczej trzy niezależne plany obiecałyby sobie nawzajem to samo
         // miejsce na karcie modelu.
         tp.refresh_free(&mut caps);
         // Dwie duże projekcje wejściowe DeltaNet: razem 16,5% odczytu na token.
         tp.attach_delta_projections(&caps, &crate::weights::load_delta_projection_source(path)?)?;
         tp.refresh_free(&mut caps);
-        // Głowa logitów to jedna macierz czytana raz na token — na tym modelu
+        // Głowa logitów to jedna macierz czytana raz na token - na tym modelu
         // 8% całego odczytu, czyli więcej niż wszystkie projekcje uwagi razem.
         // Dzieli się po wierszach słownika, więc wynik jest bitowo zgodny z
         // jednokartowym.
@@ -233,7 +233,7 @@ impl Model {
         tp.attach_batch(16, hidden)?;
         self.tp_ffn = Some(tp);
         // Krok dekodowania przestaje być jednokartowy, więc przechwycone grafy
-        // przestają go opisywać — dotyczy to obu ścieżek, gęstej i hybrydowej.
+        // przestają go opisywać - dotyczy to obu ścieżek, gęstej i hybrydowej.
         self.decode_graph = None;
         self.decode_hybrid_graph.clear();
         self.hybrid_verify_graphs.clear();
@@ -246,7 +246,7 @@ impl Model {
 
     /// Chunk batchowy rozłożony na rangi.
     ///
-    /// Ten sam kształt co dekodowanie — trzy części i dwie redukcje — tylko `T`
+    /// Ten sam kształt co dekodowanie - trzy części i dwie redukcje - tylko `T`
     /// jest większe. To jest cała różnica między prefillem a dekodowaniem pod
     /// podziałem i dlatego prefill nie potrzebuje własnej architektury.
     pub(crate) fn run_hybrid_batch_layers_tp(&self, t: usize, commit_prefill: bool) -> Result<()> {
@@ -275,7 +275,7 @@ impl Model {
         Ok(())
     }
 
-    /// Krok hybrydowy OD wstawionego embeddingu — bez niczego zależnego od
+    /// Krok hybrydowy OD wstawionego embeddingu - bez niczego zależnego od
     /// `token_id`, więc nadaje się do przechwycenia w graf.
     /// Rangi POZA zerową. Pusto, gdy model liczy jedna karta.
     pub(crate) fn tp_ranks(&self) -> impl Iterator<Item = &Model> {
@@ -305,7 +305,7 @@ impl Model {
     /// wychodzi z pełnym wektorem we wskazanym buforze f16.
     ///
     /// Obie rangi potrzebują wyniku, bo każda liczy własny `rmsnorm_residual` na
-    /// własnym strumieniu rezydualnym — a ten jest replikowany za darmo, skoro
+    /// własnym strumieniu rezydualnym - a ten jest replikowany za darmo, skoro
     /// wagi norm ładują się jako `Replicated`.
     fn tp_all_reduce(&self, out_of: fn(&Model) -> &DevBuffer, elems: usize) -> Result<()> {
         let tp = self
@@ -334,7 +334,7 @@ impl Model {
     ///
     /// To jest CAŁY sterownik podziału: ta sama warstwa wykonuje się na każdej
     /// randze na jej fragmencie wag, a między częściami stoją dokładnie dwie
-    /// redukcje — po projekcji wyjściowej miksera i po `down` FFN. Prefill,
+    /// redukcje - po projekcji wyjściowej miksera i po `down` FFN. Prefill,
     /// dekodowanie i każda inna ścieżka przechodząca przez warstwę dostają
     /// podział z tego jednego miejsca, bo `T` jest parametrem, a nie osobną
     /// architekturą.
@@ -377,7 +377,7 @@ impl Model {
 
     /// Krok modelu gęstego rozłożony na rangi.
     ///
-    /// Ten sam kształt co hybrydowy — trzy części warstwy i dwie redukcje między
+    /// Ten sam kształt co hybrydowy - trzy części warstwy i dwie redukcje między
     /// nimi. Różni się wyłącznie tym, którą warstwę woła, bo mikser gęsty i
     /// hybrydowy mają inne wnętrze, a ten sam punkt cięcia.
     pub(crate) fn dense_forward_staged_tp(&self, src: &AttnSrc, want_logits: bool) -> Result<()> {

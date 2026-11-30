@@ -2,7 +2,7 @@
   - generic [ref=f3e3]:
     - generic [ref=f3e4]: K01
     - heading "Konsola sesji · pierwsze użycie agenta z kontem użytkownika" [level=2] [ref=f3e5]
-    - generic [ref=f3e6]: Kopia code-studio-20260814/K01. Brak konta użytkownika używa ISTNIEJĄCEGO wzorca „agent pyta” w kompozytorze — bez nowego rodzaju ekranu.
+    - generic [ref=f3e6]: Kopia code-studio-20260814/K01. Brak konta użytkownika używa ISTNIEJĄCEGO wzorca „agent pyta” w kompozytorze - bez nowego rodzaju ekranu.
   - generic [ref=f3e8]:
     - complementary [ref=f3e9]:
       - generic [ref=f3e10]: TentaFlow
@@ -70,7 +70,7 @@
                 - generic [ref=f3e124]: Zanim zaproponuję plan, sprawdzam jak wygląda obecny router i gdzie rejestrowane są ścieżki /v1.
                 - generic [ref=f3e125] [cursor=pointer]:
                   - generic [ref=f3e129]: fs_grep
-                  - generic [ref=f3e130]: "\"/v1/(chat|audio)\" — src/api/"
+                  - generic [ref=f3e130]: "\"/v1/(chat|audio)\" - src/api/"
                   - generic [ref=f3e131]:
                     - generic [ref=f3e132]: 7 trafień
                     - generic [ref=f3e135]: 0.4s
@@ -78,17 +78,17 @@
                   - generic [ref=f3e140]: fs_read
                   - generic [ref=f3e141]: src/api/openai_compat.rs · 1–180
                   - generic [ref=f3e142]: 0.1s
-                - generic [ref=f3e146]: router.rs:42 post("/v1/chat/completions", chat_handler) router.rs:43 post("/v1/audio/transcriptions", stt_handler) — brak /v1/embeddings; routing embeddingów żyje w routing/embeddings.rs
+                - generic [ref=f3e146]: router.rs:42 post("/v1/chat/completions", chat_handler) router.rs:43 post("/v1/audio/transcriptions", stt_handler) - brak /v1/embeddings; routing embeddingów żyje w routing/embeddings.rs
                 - generic [ref=f3e147]:
                   - text: Endpointy
                   - code [ref=f3e148]: /v1/*
                   - text: są rejestrowane w jednym miejscu, a routing embeddingów już istnieje i jest używany przez RAG. Rozbijam zadanie na cztery kroki i oddaję je specjalistom.
                 - generic [ref=f3e149] [cursor=pointer]:
                   - generic [ref=f3e153]: agent_spawn
-                  - generic [ref=f3e154]: code-planner — "plan zmian dla /v1/embeddings"
+                  - generic [ref=f3e154]: code-planner - "plan zmian dla /v1/embeddings"
                   - generic [ref=f3e155]: 38s
                 - generic [ref=f3e159] [cursor=pointer]:
-                  - generic [ref=f3e163]: code-planner Plan gotowy — 4 kroki, 3 pliki do zmiany, 1 nowy test
+                  - generic [ref=f3e163]: code-planner Plan gotowy - 4 kroki, 3 pliki do zmiany, 1 nowy test
                   - generic [ref=f3e164]: Zobacz przebieg
                 - generic [ref=f3e167]: Tura 2 · 12:06
                 - generic [ref=f3e168] [cursor=pointer]:
@@ -96,8 +96,8 @@
                   - generic [ref=f3e171]: połącz niżej ↓
                 - generic [ref=f3e172] [cursor=pointer]:
                   - generic [ref=f3e176]: agent_spawn
-                  - generic [ref=f3e177]: code-implementer — "szkielet handlera + rejestracja trasy"
-                  - generic [ref=f3e178]: wstrzymany — czeka na konto
+                  - generic [ref=f3e177]: code-implementer - "szkielet handlera + rejestracja trasy"
+                  - generic [ref=f3e178]: wstrzymany - czeka na konto
                 - generic [ref=f3e180]: Równolegle implementer przygotowuje szkielet, żeby po Twojej decyzji zostało tylko dopięcie kształtu odpowiedzi
                 - generic [ref=f3e182]:
                   - generic [ref=f3e183]:
@@ -128,7 +128,7 @@
                   - generic [ref=f3e212] [cursor=pointer]:
                     - text: Wymagane konto
                     - generic [ref=f3e215]: code-implementer · Claude Code · konto użytkownika
-                  - generic [ref=f3e216]: Ten agent pracuje na koncie Claude Code osoby prowadzącej sesję, a Ty nie masz jeszcze połączonego konta. Połącz je raz — będzie działać w każdym workspace i na każdym nodzie. Konto globalne organizacji nie zostanie użyte zamiast Twojego.
+                  - generic [ref=f3e216]: Ten agent pracuje na koncie Claude Code osoby prowadzącej sesję, a Ty nie masz jeszcze połączonego konta. Połącz je raz - będzie działać w każdym workspace i na każdym nodzie. Konto globalne organizacji nie zostanie użyte zamiast Twojego.
                   - generic [ref=f3e217]:
                     - 'button "1 Połącz konto Claude Code Otwiera okno logowania (A02): link do otwarcia w nowym oknie → kod wklejany tutaj. Po weryfikacji wstrzymana tura rusza sama." [ref=f3e218] [cursor=pointer]':
                       - generic [ref=f3e219]: "1"

@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: flow_engine/progress_broker.rs
-// Opis: ProgressBroker (§3.11 C) — per-scope tokio broadcast fan-out for
+// Opis: ProgressBroker (§3.11 C) - per-scope tokio broadcast fan-out for
 //       ephemeral run progress events. Lives in AppState; the production
 //       ProgressSink publishes here and phase-3 wire handlers
 //       (AgentsPayload::RunEventsSubscribe) subscribe per scope. Events are
-//       NOT persisted — durable record is `run_log`.
+//       NOT persisted - durable record is `run_log`.
 // =============================================================================
 
 use std::sync::Arc;
@@ -35,7 +35,7 @@ pub fn global_broker() -> Arc<ProgressBroker> {
 
 /// One published progress event together with the instant it was EMITTED.
 ///
-/// The stamp is taken in [`ProgressBroker::publish`] — the single point where an
+/// The stamp is taken in [`ProgressBroker::publish`] - the single point where an
 /// emitted event enters the broadcast, reached synchronously from every emitter
 /// through `ProgressSink::emit` or a direct `publish`. It travels with the event
 /// because a consumer cannot recover it afterwards: the event log batches, and a
@@ -50,7 +50,7 @@ pub fn global_broker() -> Arc<ProgressBroker> {
 /// be the per-adapter instrumentation the design forbids.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StampedProgressEvent {
-    /// Epoch milliseconds — the unit `run_events.at_ms` stores.
+    /// Epoch milliseconds - the unit `run_events.at_ms` stores.
     pub at_ms: i64,
     pub event: ProgressEvent,
     /// The run scope an event was mirrored from, set only on copies delivered to
@@ -61,7 +61,7 @@ pub struct StampedProgressEvent {
 
 /// Capacity of each per-scope broadcast ring. A slow subscriber that lags past
 /// this many events gets `RecvError::Lagged` (the UI reconciles from RunDetail
-/// on reconnect — §3.11 C), so a dropped tail never blocks the executor.
+/// on reconnect - §3.11 C), so a dropped tail never blocks the executor.
 const SCOPE_CHANNEL_CAPACITY: usize = 256;
 
 /// Server-minted provenance of the run currently executing under a scope.
@@ -70,19 +70,19 @@ const SCOPE_CHANNEL_CAPACITY: usize = 256;
 /// inside the executor, where the only values in reach are the ones nodes can
 /// write. The event log needs `origin`, the actor, the tenant and the
 /// correlation id for every row it stores (§2.3), so the dispatcher binds them
-/// HERE — once per run, from the `FlowRequestMeta` an entry point stamped after
-/// authorization — and the log copies the binding instead of deriving anything
+/// HERE - once per run, from the `FlowRequestMeta` an entry point stamped after
+/// authorization - and the log copies the binding instead of deriving anything
 /// from the event (invariant 1).
 ///
 /// This is NOT an authorization token and must never be used as one: who may
 /// subscribe is decided by the scope key itself (see [`session_scope_key`]),
 /// never by this binding. A rebinding is still
-/// allowed — one session scope carries many runs one after another, each with
-/// its own `request_id` — but only WITHIN ONE PRINCIPAL, see
+/// allowed - one session scope carries many runs one after another, each with
+/// its own `request_id` - but only WITHIN ONE PRINCIPAL, see
 /// [`ProgressBroker::bind_run_provenance`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunProvenance {
-    /// `FlowRequestMeta.request_id` — the `run_id` every stored row is keyed by.
+    /// `FlowRequestMeta.request_id` - the `run_id` every stored row is keyed by.
     pub run_id: String,
     pub origin: FlowOrigin,
     pub actor_kind: ActorKind,
@@ -95,7 +95,7 @@ pub struct RunProvenance {
     pub bus_source: Option<crate::events::store::BusRecordRef>,
     /// WHAT the run executes, the other half of the accountability question
     /// (§2.8: "which actor, from which origin, against which model"). Minted by
-    /// the dispatcher at the same instant as this binding — see
+    /// the dispatcher at the same instant as this binding - see
     /// [`RunDescriptor`].
     pub descriptor: RunDescriptor,
 }
@@ -106,8 +106,8 @@ pub struct RunProvenance {
 /// It is bound together with [`RunProvenance`] rather than derived later
 /// because the dispatcher is the ONLY place that holds these facts as facts.
 /// `FlowRequestMeta` does not carry them, a `ProgressEvent` carries nothing but
-/// a node id, and `envelope.meta` — the one other place a model name appears
-/// near a run — is writable by every node including a WASM addon block, so a
+/// a node id, and `envelope.meta` - the one other place a model name appears
+/// near a run - is writable by every node including a WASM addon block, so a
 /// value read from there could be chosen by the thing being audited
 /// (invariant 1). Every field here is passed BY THE DISPATCHER from the
 /// arguments it resolved on, and `flow_id` from the `CompiledFlow` it is about
@@ -121,10 +121,10 @@ pub struct RunProvenance {
 /// (invariant 6).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunDescriptor {
-    /// Model name the run was dispatched against — `None` for a run reached by
+    /// Model name the run was dispatched against - `None` for a run reached by
     /// flow id, where no model resolution happened.
     pub model: Option<String>,
-    /// The flow that executed — `None` for a direct capability call, which has
+    /// The flow that executed - `None` for a direct capability call, which has
     /// no flow.
     pub flow_id: Option<String>,
     /// Capability the model was addressed as (`llm`, `stt`, `tts`, …), the
@@ -174,7 +174,7 @@ impl RunProvenance {
         }
     }
 
-    /// Whether two bindings name the same authorized PRINCIPAL — the actor and
+    /// Whether two bindings name the same authorized PRINCIPAL - the actor and
     /// the tenant an entry point stamped, not the run. A scope's run id changes
     /// with every run under it; who is behind it does not.
     fn same_principal(&self, other: &Self) -> bool {
@@ -192,7 +192,7 @@ impl RunProvenance {
 /// a value the CLIENT supplies (chat runs mint one, see
 /// `FlowRequestMeta::record_to_event_log`). Two principals
 /// can therefore end up publishing into one ring, and a `ProgressEvent` carries
-/// nothing that says which run it came from — so once that has happened, no
+/// nothing that says which run it came from - so once that has happened, no
 /// stamp the log could apply to the events still in flight is known to be the
 /// right one. Storing them under either principal would attribute one user's
 /// request to the other, and `request_started` is mirrored into `audit_log`.
@@ -218,7 +218,7 @@ enum ScopeProvenance {
 /// recoverable from anything but node-writable state. Two guards
 /// keep it to actual runs: a request with no `progress_sink` emits nothing at
 /// all (headless, tests), and `flow_depth > 0` is a capability hop re-entering
-/// the engine under the SAME scope — rebinding there would move the parent's
+/// the engine under the SAME scope - rebinding there would move the parent's
 /// remaining events onto the inner run's id.
 ///
 /// Attaching before the flow starts is load-bearing: `ProgressBroker::publish`
@@ -241,7 +241,7 @@ pub fn begin_run(meta: &FlowRequestMeta, descriptor: RunDescriptor) {
         // Nothing is watching this scope and nothing will: a headless build
         // that never opened `events.db`, a synchronous test, or a log already
         // shutting down. The subscriber is what releases a binding on its way
-        // out, so a binding it never took ownership of has to go back now —
+        // out, so a binding it never took ownership of has to go back now -
         // otherwise the map grows by one entry per run for the life of the
         // process.
         broker.release_run_provenance(&scope);
@@ -259,7 +259,7 @@ pub fn session_scope_key(principal: &str, session_id: &str) -> String {
 
 /// Per-scope broadcast registry. A scope is a session id or a run id. Senders
 /// are created lazily on first publish/subscribe and dropped when the last
-/// subscriber goes away AND no fresh event arrives — see `prune_if_idle`.
+/// subscriber goes away AND no fresh event arrives - see `prune_if_idle`.
 pub struct ProgressBroker {
     scopes: DashMap<String, broadcast::Sender<StampedProgressEvent>>,
     /// Run scope -> the session-scope key its events are also delivered to,
@@ -268,7 +268,7 @@ pub struct ProgressBroker {
     /// its own server-minted scope; this is how the chat's activity view, which
     /// subscribes by session, still sees it.
     session_mirrors: DashMap<String, String>,
-    /// §2.5 — server-minted provenance of the run executing under each scope,
+    /// §2.5 - server-minted provenance of the run executing under each scope,
     /// bound by [`begin_run`] and read by the event-log subscriber. Bounded by
     /// the number of live subscribers: `begin_run` gives the entry back when no
     /// subscriber took it, and the subscriber releases it when it stops.
@@ -286,13 +286,13 @@ impl ProgressBroker {
 
     /// Records the provenance of the run now executing under `scope`.
     ///
-    /// A rebinding by the SAME principal is the normal case — a session scope
+    /// A rebinding by the SAME principal is the normal case - a session scope
     /// carries one run after another and each has its own `request_id`. A
     /// rebinding by a DIFFERENT principal is not: the scope key is
     /// client-supplied on the foreground path, so this is how a second user
     /// would re-point a live scope and have the first user's remaining events
     /// filed under their own actor. It neither overwrites nor silently keeps
-    /// the old stamp for the newcomer's events — the scope goes
+    /// the old stamp for the newcomer's events - the scope goes
     /// [`ScopeProvenance::Contested`] and stores nothing further.
     pub fn bind_run_provenance(&self, scope: &str, provenance: RunProvenance) {
         if scope.is_empty() {
@@ -350,7 +350,7 @@ impl ProgressBroker {
     /// Subscribe to a scope's progress stream. Creates the channel if absent so
     /// a subscriber that arrives before the first event still receives later
     /// ones. The returned receiver only sees events published AFTER it
-    /// subscribed (broadcast semantics) — the dashboard reconciles backlog from
+    /// subscribed (broadcast semantics) - the dashboard reconciles backlog from
     /// `RunDetail`.
     pub fn subscribe(&self, scope: &str) -> broadcast::Receiver<StampedProgressEvent> {
         if let Some(tx) = self.scopes.get(scope) {
@@ -362,13 +362,13 @@ impl ProgressBroker {
     }
 
     /// Publish one event to a scope. No-op when no channel exists yet AND there
-    /// is no subscriber — we do NOT create a channel just to publish into the
+    /// is no subscriber - we do NOT create a channel just to publish into the
     /// void, so idle runs leave no entries. When a channel exists but has zero
     /// live receivers, `send` returns `Err` (no receivers); we drop the entry
     /// so the map does not grow unbounded across runs.
     pub fn publish(&self, scope: &str, event: ProgressEvent) {
         // The stamp is taken HERE, still inside the emitter's own call, and
-        // never by whoever pulls the event out of the ring — see
+        // never by whoever pulls the event out of the ring - see
         // [`StampedProgressEvent`].
         let stamped = StampedProgressEvent {
             at_ms: now_ms(),
@@ -426,7 +426,7 @@ impl ProgressBroker {
             return;
         };
         if tx.send(stamped).is_err() {
-            // No live receivers — drop the sender lock before removing to avoid
+            // No live receivers - drop the sender lock before removing to avoid
             // a deadlock on the DashMap shard.
             drop(tx);
             self.scopes.remove(scope);
@@ -451,7 +451,7 @@ impl Default for ProgressBroker {
 
 /// Production `ProgressSink` backed by a `ProgressBroker`. The executor holds it
 /// as `Arc<dyn ProgressSink>`; `emit` forwards to `broker.publish`. A single
-/// sink serves every run — the scope arrives per `emit` call, so the sink is
+/// sink serves every run - the scope arrives per `emit` call, so the sink is
 /// stateless apart from the shared broker handle.
 pub struct BrokerProgressSink {
     broker: Arc<ProgressBroker>,
@@ -533,7 +533,7 @@ mod tests {
         );
     }
 
-    /// §2.5 — a scope key is client-supplied on the foreground path, so a
+    /// §2.5 - a scope key is client-supplied on the foreground path, so a
     /// second principal must not be able to re-point a live scope. Neither
     /// principal's stamp survives the collision: the newcomer's events are not
     /// stored under the first user's actor either.
@@ -575,7 +575,7 @@ mod tests {
             "a contested scope must stamp nothing at all"
         );
 
-        // And it stays contested until its subscriber releases the scope — the
+        // And it stays contested until its subscriber releases the scope - the
         // attacker cannot claim it by binding once more.
         bind(&broker, "run-b2", "user-b");
         assert!(broker.run_provenance("shared-session").is_none());
@@ -594,7 +594,7 @@ mod tests {
     async fn publish_without_subscriber_is_noop() {
         let broker = Arc::new(ProgressBroker::new());
         let sink = BrokerProgressSink::new(broker.clone());
-        // No subscriber for this scope — publish must not create an entry.
+        // No subscriber for this scope - publish must not create an entry.
         sink.emit(
             "orphan",
             ProgressEvent::Compaction {

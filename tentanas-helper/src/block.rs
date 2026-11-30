@@ -1,11 +1,11 @@
 // =============================================================================
-// File: tentanas-helper/src/block.rs — block targets (plan-02 §5.5): the
+// File: tentanas-helper/src/block.rs - block targets (plan-02 §5.5): the
 // desired state of one iSCSI target or one NVMe-oF subsystem, and the ordered
 // list of configfs operations that makes the kernel serve it.
 //
 // WHY configfs and not targetcli/nvmetcli:
 //   * `targetcli` is an interactive shell with a `saveconfig`/`restoreconfig`
-//     pair. §3.4 fixes ONE source of truth — `tentanas.db` — so a tool whose
+//     pair. §3.4 fixes ONE source of truth - `tentanas.db` - so a tool whose
 //     main job is writing a second one is the wrong tool, and putting it in
 //     the catalog would hand the channel a command that reads an arbitrary
 //     JSON file as root.
@@ -19,7 +19,7 @@
 // (`render`, which never prints a secret), the wrapper renders it to run it.
 // One function, so the preview and the action cannot disagree.
 //
-// TRAP — nothing here binds to an interface NAME. LIO's network portal is
+// TRAP - nothing here binds to an interface NAME. LIO's network portal is
 // `<address>:<port>` and nvmet's is `addr_traddr`; neither kernel subsystem
 // knows what a netdev is called. "Portal bound to storage0" therefore means
 // "bound to the address storage0 currently has", and an address change breaks
@@ -52,7 +52,7 @@ pub const NVME_PORT: u32 = 4420;
 pub const APP_IQN_PREFIX: &str = "iqn.2026-09.local.tentaflow:";
 
 /// The single HBA index the app uses under `target/core/`. LIO numbers HBAs
-/// per plugin and the number carries no meaning — one is enough, and a fixed
+/// per plugin and the number carries no meaning - one is enough, and a fixed
 /// one keeps the plan a pure function of the desired state.
 const IBLOCK_HBA: &str = "iblock_0";
 
@@ -61,20 +61,20 @@ const IBLOCK_HBA: &str = "iblock_0";
 /// WHY not 3 (implicit + explicit): explicit ALUA lets an INITIATOR write the
 /// port group state with SET TARGET PORT GROUPS. The state would then no
 /// longer come from `tentanas.db`, and the next apply would silently take it
-/// back — exactly the two-sources-of-truth drift §3.4 forbids.
+/// back - exactly the two-sources-of-truth drift §3.4 forbids.
 const ALUA_ACCESS_TYPE_IMPLICIT: &str = "1";
 
 /// What the SAME attribute prints when it holds that value.
 ///
 /// MEASURED (run 5), and the one attribute in this plan whose write shape and
 /// show shape differ: `alua_access_type` takes the number `1` and prints the
-/// word `Implicit`. Every other attribute the diff compares — `param/AuthMethod`,
+/// word `Implicit`. Every other attribute the diff compares - `param/AuthMethod`,
 /// all four `attrib/*`, `tg_pt_gp_id`, `alua_access_state`, `np/<portal>/iser`
-/// — round-trips byte for byte, which is why they go through the plain
+/// - round-trips byte for byte, which is why they go through the plain
 /// comparison.
 ///
 /// Comparing the written form against the printed one never matched, so this
-/// attribute was rewritten on every apply of every LUN — harmless (the write
+/// attribute was rewritten on every apply of every LUN - harmless (the write
 /// is accepted) but exactly the "guessed read shape" class of bug that
 /// `serial_holds` exists for, and the test fixture pinned a reading no real
 /// LIO produces.
@@ -85,10 +85,10 @@ const ALUA_ACCESS_TYPE_IMPLICIT: &str = "1";
 /// second source of truth.
 const ALUA_ACCESS_TYPE_SHOWN: &str = "Implicit";
 
-/// `attr_model` — what `nvme list` prints in the Model column. A constant
+/// `attr_model` - what `nvme list` prints in the Model column. A constant
 /// because the plan compares it against what the kernel already holds:
 /// `nvmet_subsys_attr_model_store` refuses a change once a controller has
-/// connected — MEASURED (obs. 16, 17), the same fact `plan_nvmet` cites. It
+/// connected - MEASURED (obs. 16, 17), the same fact `plan_nvmet` cites. It
 /// was stated here as bare assertion and as a measurement there; one file
 /// should not say a thing about the kernel two different ways.
 const NVMET_MODEL: &str = "TentaNas";
@@ -97,7 +97,7 @@ const NVMET_MODEL: &str = "TentaNas";
 // Desired state
 // =============================================================================
 
-/// One port group of the ALUA (iSCSI) / ANA (NVMe-oF) model — carried from the
+/// One port group of the ALUA (iSCSI) / ANA (NVMe-oF) model - carried from the
 /// first version (research R8) so adding a second path later is a new row, not
 /// a reshaped table.
 ///
@@ -195,11 +195,11 @@ pub struct IscsiAuth {
 }
 
 /// One allowed NVMe host. DH-HMAC-CHAP keys live on the HOST object in nvmet,
-/// never on the subsystem — see `plan_nvmet` for what that implies.
+/// never on the subsystem - see `plan_nvmet` for what that implies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NvmetHost {
     pub nqn: String,
-    /// `DHHC-1:…` — the host's key. Empty = this host authenticates with
+    /// `DHHC-1:…` - the host's key. Empty = this host authenticates with
     /// nothing, which is the NQN allowlist on its own.
     #[serde(default)]
     pub dhchap_key: String,
@@ -212,7 +212,7 @@ pub struct NvmetHost {
     pub dhchap_dhgroup: String,
 }
 
-/// Whether an attribute of the host object carries a secret — which decides
+/// Whether an attribute of the host object carries a secret - which decides
 /// whether the plan writes it with `secret` (redacted in the log) and follows
 /// it with `Protect` (chmod 0600).
 ///
@@ -225,12 +225,12 @@ pub enum HostAttrKind {
     /// chmodded (obs. 21), so every write of one is followed by `Protect`.
     Secret,
     /// A parameter choice, node-wide like everything else on this object, but
-    /// not a credential — it gets no `Protect` (obs. 54).
+    /// not a credential - it gets no `Protect` (obs. 54).
     ///
     /// AND IT HAS NO UNSET STATE. MEASURED (obs. 53): a host object nobody has
     /// ever configured already reads `dhchap_hash = hmac(sha256)` and
     /// `dhchap_dhgroup = null`. Unlike the keys, "empty" is not a value these
-    /// ever hold, so "empty means nobody configured it" — true for the keys —
+    /// ever hold, so "empty means nobody configured it" - true for the keys -
     /// is FALSE here, and code that assumes it refuses working configurations.
     /// See `hosts_matching_spec`.
     Plain,
@@ -260,7 +260,7 @@ pub enum HostAttrKind {
 /// (`hosts_matching_spec`), the write and the chmod (`plan_nvmet`), and the
 /// one DESTRUCTIVE decision (`hosts_with_stale_secret`, which drives the
 /// `rmdir`). Nothing may name one of these attributes as a literal anywhere
-/// else in production — and that is not prose any more, it is checked by
+/// else in production - and that is not prose any more, it is checked by
 /// `no_production_code_outside_the_enumeration_names_a_host_attribute`.
 ///
 /// The removal is called out because it was the half that got away: the
@@ -304,12 +304,12 @@ pub fn host_object_attrs(host: &NvmetHost) -> Vec<(&'static str, &str)> {
 ///
 /// This is also the list the comparison uses for the NON-SECRET attributes,
 /// and the two must be the same list or the node refuses configurations it
-/// would apply happily — see `hosts_matching_spec`.
+/// would apply happily - see `hosts_matching_spec`.
 pub fn host_attrs_written(host: &NvmetHost) -> Vec<(&'static str, &str)> {
     if host.dhchap_key.is_empty() {
         // Including a controller key, if a spec somehow carried one without a
         // host key. nvmet's controller key is the reverse leg of the SAME
-        // exchange, so it authenticates nothing on its own — and
+        // exchange, so it authenticates nothing on its own - and
         // `hosts_matching_spec` compares it ALWAYS, so writing one here while
         // the host key stayed empty would produce an object that could never
         // agree with its own spec. Unreachable through the handlers
@@ -344,8 +344,8 @@ fn attr_kind(name: &str) -> HostAttrKind {
 }
 
 /// The same list with what each attribute IS. Separate from the values so the
-/// order — which is the order the plan writes them in, and hashes before the
-/// key is deliberate — lives in exactly one place.
+/// order - which is the order the plan writes them in, and hashes before the
+/// key is deliberate - lives in exactly one place.
 ///
 /// ORDER MATTERS: `dhchap_hash` and `dhchap_dhgroup` are written BEFORE
 /// `dhchap_key`, because they are parameters of the key that follows.
@@ -366,15 +366,15 @@ pub struct IscsiTargetSpec {
     pub port_groups: Vec<BlockPortGroup>,
     pub auth: IscsiAuth,
     /// The initiator IQNs that may log in. EMPTY means "generate an ACL for
-    /// whoever connects" — see `plan_iscsi` for why that is not the same as
-    /// "no security" when CHAP is on — UNLESS `allowlist_mode` says the
+    /// whoever connects" - see `plan_iscsi` for why that is not the same as
+    /// "no security" when CHAP is on - UNLESS `allowlist_mode` says the
     /// target is allowlisted.
     #[serde(default)]
     pub initiators: Vec<String>,
     /// The target is ALLOWLISTED whatever `initiators` holds (core migration
     /// 30, owner decision 2026-09-29). With an empty list that is FAIL CLOSED:
-    /// `generate_node_acls = 0` and no ACL, so nobody logs in — after a reboot
-    /// or a rebuilt TPG too — until an admin deliberately opens the target.
+    /// `generate_node_acls = 0` and no ACL, so nobody logs in - after a reboot
+    /// or a rebuilt TPG too - until an admin deliberately opens the target.
     /// Without this flag the only thing that said "allowlisted" was a
     /// non-empty list, so a row emptied by hand came back OPEN after a reboot
     /// (critic wave 12, MINOR 1). See `IscsiTargetSpec::allowlisted`.
@@ -382,7 +382,7 @@ pub struct IscsiTargetSpec {
     pub allowlist_mode: bool,
     /// An admin deliberately opened this target ("Otwórz dla wszystkich").
     /// Lifts the backstop `plan_iscsi` puts on an open spec over a TPG that
-    /// holds an allowlist — the one road from "allowlisted" to "open" — and
+    /// holds an allowlist - the one road from "allowlisted" to "open" - and
     /// only then. Refused together with `allowlist_mode`.
     #[serde(default)]
     pub open_confirmed: bool,
@@ -390,7 +390,7 @@ pub struct IscsiTargetSpec {
 
 impl IscsiTargetSpec {
     /// Whether the TPG is to be allowlisted (`generate_node_acls = 0`): the
-    /// flag, or — for a spec from before it — a non-empty list.
+    /// flag, or - for a spec from before it - a non-empty list.
     pub fn allowlisted(&self) -> bool {
         self.allowlist_mode || !self.initiators.is_empty()
     }
@@ -399,7 +399,7 @@ impl IscsiTargetSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NvmetSubsystemSpec {
     pub nqn: String,
-    /// `attr_serial` — shown by `nvme list` next to the namespace.
+    /// `attr_serial` - shown by `nvme list` next to the namespace.
     pub serial: String,
     pub namespaces: Vec<BlockLun>,
     pub portals: Vec<BlockPortal>,
@@ -426,7 +426,7 @@ pub struct NvmetSubsystemSpec {
 /// with four verbs, which is what makes the plan renderable and diffable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigfsStep {
-    /// Create an object. Already existing is success — the apply is a
+    /// Create an object. Already existing is success - the apply is a
     /// reconcile, not a first-time installer.
     Mkdir(String),
     Write {
@@ -434,7 +434,7 @@ pub enum ConfigfsStep {
         value: String,
         /// A CHAP / DH-HMAC-CHAP value. `render` prints `***` for it, always:
         /// there is no rendering mode that prints the real one. Tightening the
-        /// attribute's mode is NOT part of this step — see `Protect`.
+        /// attribute's mode is NOT part of this step - see `Protect`.
         secret: bool,
     },
     /// Takes a credential attribute's mode down to 0600 and CHECKS that it
@@ -444,21 +444,21 @@ pub enum ConfigfsStep {
     /// creates `hosts/<nqn>/dhchap_key` as `-rw-r--r-- root:root` and an
     /// unprivileged local account really can read the key out of it (measured
     /// by reading it, not by looking at the mode). `chmod 600` on a configfs
-    /// attribute takes, and the same account can then no longer read it — so
+    /// attribute takes, and the same account can then no longer read it - so
     /// this is a real protection and not a no-op.
     ///
     /// The two measurements that decide the SHAPE of the step:
     ///   * the mode SURVIVES the next write to the attribute (still 600, still
     ///     unreadable), so protecting once per object is enough and an apply
     ///     that rewrites a key does not reopen the hole;
-    ///   * it does NOT survive the object being recreated — a fresh `mkdir`
+    ///   * it does NOT survive the object being recreated - a fresh `mkdir`
     ///     makes a fresh attribute at 0644.
     ///
     /// Together those mean the chmod belongs to "this object holds a secret",
     /// never to "this secret changed". The plan below skips writes whose value
     /// the kernel already holds, and if the chmod rode along on the write, a
     /// host object created before this step existed would keep its 0644
-    /// forever — nothing would ever rewrite the key. So it is emitted for
+    /// forever - nothing would ever rewrite the key. So it is emitted for
     /// every secret-bearing attribute the plan names, whether or not the value
     /// is being written. There is a test pinning exactly that.
     Protect(String),
@@ -475,7 +475,7 @@ pub enum ConfigfsStep {
     ///
     /// LIO has a value that means "nothing": `__iscsi_*_store` compares the
     /// buffer against the literal `NULL` and only then clears
-    /// `NAF_USERID_SET`/`NAF_PASSWORD_SET` — MEASURED in obs. 7. The sentinel
+    /// `NAF_USERID_SET`/`NAF_PASSWORD_SET` - MEASURED in obs. 7. The sentinel
     /// belongs in the PLAN, where it is visible and testable, not in a
     /// heuristic over the path.
     ///
@@ -486,14 +486,14 @@ pub enum ConfigfsStep {
     Clear { path: String, sentinel: String },
     /// `link` -> `target`, both absolute.
     Symlink { link: String, target: String },
-    /// A line for the job log and nothing else — no syscall, no failure.
+    /// A line for the job log and nothing else - no syscall, no failure.
     ///
     /// It exists so a plan can say why it did NOT do something. The one case
     /// today is a shared nvmet host object whose key this subsystem would have
     /// cleared: silence there reads as "nothing to do", when what happened is
     /// "another target still depends on this and I left it alone".
     Note(String),
-    /// Removes a configfs symlink — a mapped LUN's backing link, or an
+    /// Removes a configfs symlink - a mapped LUN's backing link, or an
     /// `allowed_hosts/<nqn>` entry.
     ///
     /// It is half of what makes `apply` a reconcile instead of an installer:
@@ -507,11 +507,11 @@ pub enum ConfigfsStep {
     Rmdir(String),
 }
 
-/// The kernel modules a block protocol needs, in load order — EMPTY for
+/// The kernel modules a block protocol needs, in load order - EMPTY for
 /// anything that is not a block protocol.
 ///
 /// THE list, and there is exactly one of it on purpose. It used to exist twice
-/// — here, where `modprobe` runs, and in the core, where the verdict decides
+/// - here, where `modprobe` runs, and in the core, where the verdict decides
 /// whether a node "can serve" the protocol at all. Nothing pinned the two
 /// together, and a divergence would mean the core answering "yes, the modules
 /// are in this kernel's tree" about one set while the helper loads another:
@@ -522,7 +522,7 @@ pub enum ConfigfsStep {
 ///
 /// `iscsi_target_mod` pulls `target_core_mod` in through its dependencies, but
 /// naming both keeps the failure message honest about which half a kernel is
-/// missing — and lets the unprivileged probe check for both.
+/// missing - and lets the unprivileged probe check for both.
 pub fn modules_for(protocol: &str) -> &'static [&'static str] {
     match protocol {
         "iscsi" => &["target_core_mod", "iscsi_target_mod"],
@@ -540,18 +540,18 @@ pub fn modules_for(protocol: &str) -> &'static [&'static str] {
 /// Two shapes mean "unset" and they are not the same reading: a credential
 /// nobody ever wrote reads as the EMPTY string, one that was cleared reads as
 /// `NULL`. A diff could therefore skip a redundant `Clear` on an
-/// already-cleared attribute — it is not done, and `auth_steps` says why.
+/// already-cleared attribute - it is not done, and `auth_steps` says why.
 pub const LIO_CLEAR: &str = "NULL";
-// `NVMET_CLEAR` used to live here — a sentinel for "no key" on an nvmet host.
+// `NVMET_CLEAR` used to live here - a sentinel for "no key" on an nvmet host.
 //
 // It is gone because there is no such value. MEASURED (obs. 37) on a host
 // object, linked and unlinked alike: `"\n"`, `"NULL"`, `"0"` and `" "` are all
-// EINVAL, and `""` is accepted and changes nothing — the same silent no-op
+// EINVAL, and `""` is accepted and changes nothing - the same silent no-op
 // LIO's empty write turned out to be in obs. 6. Round 1 asserted that nvmet
 // clears on an empty value; nobody had measured it, and it was false.
 //
 // A constant that cannot do its job is worse than no constant, because every
-// use of it is a step the kernel refuses — and `Clear` is fatal, so each one
+// use of it is a step the kernel refuses - and `Clear` is fatal, so each one
 // takes its whole plan down. "This host must stop requiring a key" is spelled
 // `rmdir hosts/<nqn>` instead: obs. 24 showed a recreated object gets fresh
 // attributes, and `remove_nvmet` was already removing unreferenced hosts that
@@ -583,7 +583,7 @@ impl ConfigfsStep {
         }
     }
 
-    /// The path this step acts on — what an error message names. `Note` acts
+    /// The path this step acts on - what an error message names. `Note` acts
     /// on nothing and returns `""`: it used to return the whole note, so the
     /// first error message to use this would have printed a sentence of prose
     /// where a path belongs.
@@ -603,7 +603,7 @@ impl ConfigfsStep {
     /// Whether this step performs a syscall.
     ///
     /// `Note` does not, and the job log's "(N configfs steps)" is a count the
-    /// admin reads as "what the node did in the kernel" — so notes are not in
+    /// admin reads as "what the node did in the kernel" - so notes are not in
     /// it. With a shared host object that is one or two steps of difference in
     /// exactly the situation where the number is being checked.
     pub fn touches_kernel(&self) -> bool {
@@ -611,7 +611,7 @@ impl ConfigfsStep {
     }
 }
 
-/// How many steps of a plan actually reach the kernel — see `touches_kernel`.
+/// How many steps of a plan actually reach the kernel - see `touches_kernel`.
 pub fn kernel_step_count(steps: &[ConfigfsStep]) -> usize {
     steps.iter().filter(|s| s.touches_kernel()).count()
 }
@@ -662,36 +662,36 @@ pub fn render(steps: &[ConfigfsStep]) -> String {
 }
 
 // =============================================================================
-// Observation — what the kernel already holds
+// Observation - what the kernel already holds
 //
 // WHY this exists at all: `mkdir` and `symlink` are idempotent, a configfs
 // WRITE is not, and `apply` is a reconcile that re-renders every target on
-// every mutation — so the SECOND run is the normal case, not the edge case.
+// every mutation - so the SECOND run is the normal case, not the edge case.
 // Every write below is emitted only when the kernel does not already hold the
 // wanted value, because each of these refuses an in-place change.
 //
 // MEASURED on a live LIO + nvmet node, with the kernel's own words:
-//   * `{dev}/control` = `udev_path=…` a second time — EEXIST, "Unable to set
+//   * `{dev}/control` = `udev_path=…` a second time - EEXIST, "Unable to set
 //     udev_path= while ib_dev->ibd_bd exists". (`{dev}/control` with
 //     `udev_path=` IS the right way to point an iblock backstore at a device;
 //     the plain `{dev}/udev_path` attribute sets target-core's copy only, and
 //     `enable` then fails.)
-//   * `{dev}/wwn/vpd_unit_serial` while the LUN is exported — EINVAL, "Unable
+//   * `{dev}/wwn/vpd_unit_serial` while the LUN is exported - EINVAL, "Unable
 //     to set VPD Unit Serial while active 1 $FABRIC_MOD exports exist". There
 //     is no `export_count` attribute to read, so what the observation looks at
 //     is the device itself.
-//   * `{dev}/enable` = 1 a second time — EEXIST.
-//   * `{gp}/tg_pt_gp_id` a second time — EINVAL, "ALUA TG PT Group already has
+//   * `{dev}/enable` = 1 a second time - EEXIST.
+//   * `{gp}/tg_pt_gp_id` a second time - EINVAL, "ALUA TG PT Group already has
 //     a valid ID, ignoring request".
-//   * `{sub}/attr_allow_any_host` = 1 while a host is linked — EINVAL, "Can't
+//   * `{sub}/attr_allow_any_host` = 1 while a host is linked - EINVAL, "Can't
 //     set allow_any_host when explicit hosts are set!"; unlinking first makes
 //     the same write succeed.
-//   * `{port}/addr_traddr` on an enabled port — EACCES, "Disable port '247'
+//   * `{port}/addr_traddr` on an enabled port - EACCES, "Disable port '247'
 //     before changing attribute in nvmet_addr_traddr_store".
-//   * `{ns}/device_path` on an enabled namespace — EBUSY.
+//   * `{ns}/device_path` on an enabled namespace - EBUSY.
 //
 //   * `{sub}/attr_model` and `{sub}/attr_serial` after a controller has
-//     connected — EINVAL, "Can't set model number. Linux is already assigned"
+//     connected - EINVAL, "Can't set model number. Linux is already assigned"
 //     (obs. 16, 17). The source calls that `subsys->subsys_discovered`; the
 //     kernel said it out loud.
 //
@@ -705,7 +705,7 @@ pub fn render(steps: &[ConfigfsStep]) -> String {
 // one thing this canNOT read is LIO's `auth/*`: those show methods are gated
 // behind `capable(CAP_SYS_ADMIN)` (measured: EPERM from an ordinary account,
 // while `param/*` on the same TPG reads fine), so the credentials are always
-// rewritten —
+// rewritten -
 // which is harmless, their store methods have no guard at all.
 // =============================================================================
 
@@ -718,11 +718,11 @@ pub struct IscsiDeviceObserved {
     /// plugin has opened the block device", which is what makes `control` and
     /// a second `enable` fail.
     pub configured: bool,
-    /// `{dev}/wwn/vpd_unit_serial` VERBATIM — label and all, exactly as the
+    /// `{dev}/wwn/vpd_unit_serial` VERBATIM - label and all, exactly as the
     /// show method printed it, or empty when it could not be read.
     ///
     /// NOT parsed here, and that is deliberate. The label
-    /// (`T10 VPD Unit Serial Number: <value>`) is really there — MEASURED in
+    /// (`T10 VPD Unit Serial Number: <value>`) is really there - MEASURED in
     /// run 5, where a device with no serial written reads exactly
     /// `T10 VPD Unit Serial Number: `. So an equality check against the uuid
     /// would never match, and a parse of that label would break the moment the
@@ -732,8 +732,8 @@ pub struct IscsiDeviceObserved {
     pub unit_serial: String,
     /// Whether a LUN of THIS TPG currently links to this backstore.
     ///
-    /// MEASURED: `{dev}/wwn/vpd_unit_serial` is EINVAL — "Unable to set VPD
-    /// Unit Serial while active 1 $FABRIC_MOD exports exist" — from the moment
+    /// MEASURED: `{dev}/wwn/vpd_unit_serial` is EINVAL - "Unable to set VPD
+    /// Unit Serial while active 1 $FABRIC_MOD exports exist" - from the moment
     /// a LUN links to the backstore, and there is no `export_count` attribute
     /// to read. The link is the observable form of that count, so this is what
     /// gates the write.
@@ -742,9 +742,9 @@ pub struct IscsiDeviceObserved {
     /// over EVERY fabric, and this looks only at `{tpg}/lun/lun_*` of the one
     /// target being planned. A backstore exported by another fabric or another
     /// TPG would read as unexported here and the plan would emit the write the
-    /// kernel refuses. It is unreachable today — a backstore is named after
+    /// kernel refuses. It is unreachable today - a backstore is named after
     /// the target that owns it, and the wizard refuses a second target on a
-    /// zvol another one already exports — so it is recorded rather than
+    /// zvol another one already exports - so it is recorded rather than
     /// guarded against with an observation nothing can currently produce.
     pub exported: bool,
     /// `{gp}/tg_pt_gp_id` of the group this LUN's spec asks for. EMPTY means
@@ -760,12 +760,12 @@ pub struct IscsiDeviceObserved {
 pub struct IscsiAclObserved {
     /// The initiator IQN, i.e. the directory name under `{tpg}/acls/`.
     pub initiator: String,
-    /// Whether `{acl}/info` describes a live session — `None` when this node
+    /// Whether `{acl}/info` describes a live session - `None` when this node
     /// could not read it, or read it empty.
     ///
     /// Every directory under `acls/` is a STATIC ACL. MEASURED live on rig11
     /// (MAJOR 27, 2026-09-26): an ACL LIO generates under
-    /// `generate_node_acls = 1` is not a configfs directory at all — `acls/`
+    /// `generate_node_acls = 1` is not a configfs directory at all - `acls/`
     /// stayed empty while the generated session ran, and the session was
     /// visible only as a name in `{tpg}/dynamic_sessions`. So an unnamed ACL
     /// here is a static one somebody (this app, an older build, or a hand)
@@ -792,7 +792,7 @@ pub struct IscsiAclObserved {
 /// extra line from reading as a session.
 ///
 /// The idle sentence is MEASURED, read verbatim out of a real ACL's `info` on
-/// a live TPG — not inferred from the LIO source — and the active block was
+/// a live TPG - not inferred from the LIO source - and the active block was
 /// measured on rig11 with a logged-in initiator (MAJOR 27): see
 /// `parse_acl_info`. With no allowlist this string is what separates a stale
 /// static ACL (no session: safe to remove) from one a client is logged in
@@ -809,7 +809,7 @@ const ACL_INFO_IDLE: &str = "No active iSCSI Session for Initiator Endpoint: ";
 ///
 /// `session_id` is the LIO Session ID. It is an INTERNAL key: it increments on
 /// every login (measured 1 → 10 over nine resets), which is exactly what the
-/// core needs to notice a reconnect, and it never leaves the node — neither do
+/// core needs to notice a reconnect, and it never leaves the node - neither do
 /// the ISID and the TSIH, which are not even kept.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AclSession {
@@ -824,7 +824,7 @@ pub struct AclSession {
     /// same order: `TCP`, or `SCTP` for EVERY connection that is not TCP.
     ///
     /// MEASURED on rig11 (2026-09-27, RDMA listeners §R.3): an iSER login over
-    /// Soft-RoCE reads `Address 192.168.11.11 SCTP  StatSN: …` — LIO has no
+    /// Soft-RoCE reads `Address 192.168.11.11 SCTP  StatSN: …` - LIO has no
     /// SCTP transport at all, its `info` writer just prints `SCTP` for anything
     /// that is not `ISCSI_TCP` (iSER, and the Chelsio offload `cxgbit`). So the
     /// word says "TCP or not", and only the portal it came in on can say which
@@ -839,7 +839,7 @@ pub enum AclInfo {
     /// LIO's idle sentence: positively nobody logged in.
     Idle,
     /// Anything else that is not empty: a session. Fields this parser did not
-    /// recognise stay empty — an unknown shape is "connected, fields unknown",
+    /// recognise stay empty - an unknown shape is "connected, fields unknown",
     /// never "idle".
     Active(AclSession),
     /// Empty (or unreadable, at the caller): this node does not know.
@@ -947,7 +947,7 @@ fn connection_line(rest: &str) -> Option<String> {
     word(after.strip_prefix("Connection State: TARG_CONN_STATE_")?)
 }
 
-/// `^\s+Address (\S+) (TCP|SCTP)\s+StatSN:` — the peer address and the
+/// `^\s+Address (\S+) (TCP|SCTP)\s+StatSN:` - the peer address and the
 /// transport word.
 fn address_line(line: &str) -> Option<(String, String)> {
     let body = line.trim_start();
@@ -975,7 +975,7 @@ fn address_line(line: &str) -> Option<(String, String)> {
 /// The initiator names in a TPG's `dynamic_sessions`, VERBATIM.
 ///
 /// MEASURED bytes on rig11 with one generated session:
-/// `b"iqn.2004-10.com.ubuntu:01:35ed4c1b7a\n\x00"` — one name per line PLUS a
+/// `b"iqn.2004-10.com.ubuntu:01:35ed4c1b7a\n\x00"` - one name per line PLUS a
 /// trailing NUL, and `b""` with none. Exactly that framing is removed: the
 /// trailing NULs, then one record per `\n`. Nothing INSIDE a record is
 /// trimmed (critic wave 12, R2-M1): a client that logged in as
@@ -998,7 +998,7 @@ pub struct IscsiObserved {
     pub devices: Vec<IscsiDeviceObserved>,
     /// Every ACL under `{tpg}/acls/`, whether the spec names it or not.
     pub acls: Vec<IscsiAclObserved>,
-    /// Every portal directory under `{tpg}/np/` — `<address>:<port>`.
+    /// Every portal directory under `{tpg}/np/` - `<address>:<port>`.
     pub portals: Vec<String>,
     /// The initiators logged in through a GENERATED ACL right now, from
     /// `{tpg}/dynamic_sessions` (`parse_dynamic_sessions`). Empty when the
@@ -1006,7 +1006,7 @@ pub struct IscsiObserved {
     ///
     /// WHY the plan needs it (MAJOR 27 F3, measured): turning an open target
     /// into an allowlisted one (`generate_node_acls` 1 → 0) does NOT drop the
-    /// generated sessions — one was still logged in 8 s later — so a client
+    /// generated sessions - one was still logged in 8 s later - so a client
     /// that is not on the new list would keep its disk until it reconnected
     /// by itself. `prune_iscsi` resets every name here that the allowlist
     /// does not carry.
@@ -1018,7 +1018,7 @@ pub struct IscsiObserved {
     /// `(core/<hba>/<name>, ["tentanas_gp2", …])`.
     ///
     /// WHY: a LUN that leaves the target takes `{tpg}/lun/lun_N` with it, but
-    /// the BACKSTORE underneath holds the zvol open — `zfs destroy` and
+    /// the BACKSTORE underneath holds the zvol open - `zfs destroy` and
     /// `zpool export` then fail on a device nobody is exporting any more,
     /// which is the orphan §5.8 forbids. The names are never guessed from a
     /// prefix: they are the symlink names read out of the very LUN directories
@@ -1046,9 +1046,9 @@ pub struct IscsiObserved {
 /// One configfs attribute, or `None` when this process could not read it.
 ///
 /// The Option is the whole point and it is not defensive style: EVERY caller
-/// below turns an observation into a decision, and two of those decisions —
+/// below turns an observation into a decision, and two of those decisions -
 /// "this ACL has no session, remove it" and "this attribute already holds the
-/// wanted value, skip the write" — are only safe on a read that actually
+/// wanted value, skip the write" - are only safe on a read that actually
 /// happened. A failed read collapsed into `""` reads as "empty", and an empty
 /// `{acl}/info` reads as "nobody is logged in", which is how an unreadable
 /// file force-logs-out three live clients. `None` means "unknown" and every
@@ -1060,7 +1060,7 @@ fn attr(dir: &Path, name: &str) -> Option<String> {
 }
 
 /// The same read where "unreadable" and "empty" genuinely mean the same thing
-/// to the caller — a value compared against a non-empty wanted one, where an
+/// to the caller - a value compared against a non-empty wanted one, where an
 /// unknown reading has to lose and produce the write.
 fn attr_or_empty(dir: &Path, name: &str) -> String {
     attr(dir, name).unwrap_or_default()
@@ -1155,7 +1155,7 @@ pub fn observe_iscsi(root: &Path, spec: &IscsiTargetSpec) -> IscsiObserved {
     // beside them being `cmdsn_depth`, `info` and `tag`). Only `lun_<n>` is a
     // mapped LUN, and only those may ever reach a removal step.
     //
-    // configfs refuses `rmdir` on a default group with EPERM — also measured —
+    // configfs refuses `rmdir` on a default group with EPERM - also measured -
     // so a wrong name here would fail rather than dismantle a live ACL. That
     // is a backstop, not the reason: the filter is what keeps the plan from
     // ever aiming at one.
@@ -1173,7 +1173,7 @@ pub fn observe_iscsi(root: &Path, spec: &IscsiTargetSpec) -> IscsiObserved {
                 })
                 .collect();
             // An `info` this node could not read, or read empty, is NOT "no
-            // session" — see `IscsiAclObserved::session`. `attr` already
+            // session" - see `IscsiAclObserved::session`. `attr` already
             // separates the failed read; the empty-string case joins it here,
             // because LIO's idle answer is a whole sentence and an ACL that
             // prints nothing at all is a shape nobody has measured.
@@ -1206,7 +1206,7 @@ pub fn observe_iscsi(root: &Path, spec: &IscsiTargetSpec) -> IscsiObserved {
             }
             // A user-created target port group is a child item and has to go
             // before its device; `default_tg_pt_gp` belongs to the device and
-            // goes with it — the same rule `remove_iscsi` walks.
+            // goes with it - the same rule `remove_iscsi` walks.
             let groups = child_dir_names(&root.join("core").join(IBLOCK_HBA).join(name).join("alua"))
                 .into_iter()
                 .filter(|g| g != "default_tg_pt_gp")
@@ -1265,19 +1265,19 @@ pub struct NvmetObserved {
     /// that is not there). A string rather than a bool so "the kernel does not
     /// hold this yet" stays distinguishable from "the kernel holds 0".
     pub allow_any_host: String,
-    /// Every namespace id currently under the subsystem, spec or not — the
+    /// Every namespace id currently under the subsystem, spec or not - the
     /// prune list.
     pub existing_namespaces: Vec<u32>,
     /// Every link name under `{sub}/allowed_hosts/`.
     pub allowed_hosts: Vec<String>,
     /// Every port id whose `{port}/subsystems/<nqn>` link points at THIS
-    /// subsystem — the ports it currently answers on, spec or not.
+    /// subsystem - the ports it currently answers on, spec or not.
     ///
     /// WHY it is separate from `ports`: `ports` is one entry per portal of the
     /// SPEC, i.e. where the subsystem is meant to answer. Without this second
     /// list the plan has no way to see where it answers TODAY, and the
-    /// difference is the whole point. Re-picking the interface — the one thing
-    /// the portal-drift alert asks an admin to do — creates a port on the new
+    /// difference is the whole point. Re-picking the interface - the one thing
+    /// the portal-drift alert asks an admin to do - creates a port on the new
     /// address and leaves the subsystem linked into the old one, so a raw disk
     /// keeps being served on the address the admin just stopped choosing.
     /// Changing `tcp+rdma` to `tcp` leaves the RDMA port answering while the
@@ -1288,7 +1288,7 @@ pub struct NvmetObserved {
     ///
     /// THE fact that makes a host object different from everything else this
     /// plan touches: `hosts/<nqn>/` is NODE-WIDE. A subsystem does not own it,
-    /// it only symlinks to it, and the DH-HMAC-CHAP key lives on the object —
+    /// it only symlinks to it, and the DH-HMAC-CHAP key lives on the object -
     /// so "this host left my allowlist" says nothing about whether the key is
     /// still authenticating somebody else.
     ///
@@ -1304,7 +1304,7 @@ pub struct NvmetObserved {
     /// Host NQNs whose `dhchap_key` currently reads non-empty.
     ///
     /// Needed because a DH-HMAC-CHAP key CANNOT BE CLEARED IN PLACE. Measured
-    /// (obs. 37): every candidate sentinel — `"\n"`, `"NULL"`, `"0"`, `" "` —
+    /// (obs. 37): every candidate sentinel - `"\n"`, `"NULL"`, `"0"`, `" "` -
     /// is refused with EINVAL, and the empty string is accepted and changes
     /// nothing, exactly like LIO's empty write in obs. 6. Linked or unlinked
     /// makes no difference.
@@ -1316,7 +1316,7 @@ pub struct NvmetObserved {
     ///
     /// A key this process cannot read is not listed. The helper runs as root
     /// and reads it; the core, which renders the same plan unprivileged for
-    /// the preview, cannot once `Protect` has run — so the preview may show
+    /// the preview, cannot once `Protect` has run - so the preview may show
     /// one recreate fewer than the apply performs. That is a cosmetic
     /// divergence in a preview, not a different outcome.
     /// …and it is ONE list, over every secret attribute `host_attr_kinds`
@@ -1326,13 +1326,13 @@ pub struct NvmetObserved {
     /// plan (`Rmdir` of the object, then recreate). It used to be two fields
     /// named after two attributes, and the plan then named those two
     /// attributes again to combine them. `host_object_attrs`'s compile guard
-    /// would have caught a fifth field on `NvmetHost` — but nothing would have
+    /// would have caught a fifth field on `NvmetHost` - but nothing would have
     /// forced a matching observation, so a new secret would have been written
     /// by the plan and never noticed as stale by the removal. The guard was
     /// one-sided; this is the other side.
     pub hosts_with_stale_secret: Vec<String>,
     /// Host NQNs whose key material on the node ALREADY equals what this spec
-    /// wants — both `dhchap_key` and `dhchap_ctrl_key`, empty counting as a
+    /// wants - both `dhchap_key` and `dhchap_ctrl_key`, empty counting as a
     /// value.
     ///
     /// The comparison is made here, in the observation, and only its RESULT is
@@ -1340,14 +1340,14 @@ pub struct NvmetObserved {
     /// travels through the planner is a leak waiting for the first `Debug`.
     ///
     /// It is what lets `host_verdict` tell "another target wants the same key"
-    /// from "another target wants a different one" — the difference between a
+    /// from "another target wants a different one" - the difference between a
     /// shared host that works and one the node cannot serve at all.
     pub hosts_matching_spec: Vec<String>,
     /// Host NQNs whose object EXISTS but whose attributes this process was not
-    /// allowed to read — i.e. `Protect` has run and we are not root.
+    /// allowed to read - i.e. `Protect` has run and we are not root.
     ///
     /// Never populated on the helper, which is root. Always populated on the
-    /// core, which renders the unprivileged preview — and that is the point:
+    /// core, which renders the unprivileged preview - and that is the point:
     /// without it the preview had to either call every shared host "agrees"
     /// (and print a sentence about a key it cannot read as if it were a fact)
     /// or call it "conflicts" (and refuse to render an ordinary target). Both
@@ -1361,14 +1361,14 @@ pub struct NvmetObserved {
 /// THE authority on that question, and there is one because the question kept
 /// being answered separately for each operation that had just gone wrong:
 /// round 6 for the tick, round 7 for the CLEAR, round 8 for the WRITE. Every
-/// one was the same fact — `hosts/<nqn>/` belongs to the NODE, carries the
+/// one was the same fact - `hosts/<nqn>/` belongs to the NODE, carries the
 /// key, and is linked by every subsystem that allows that host, which is the
 /// ordinary case here because the UI exports one LUN per target (§6.1), so two
 /// zvols for one VMware host are two targets naming one NQN.
 ///
 /// So: link, unlink, write and clear all ask this, and nothing else decides.
-/// `remove_nvmet` (teardown) asks the narrower question directly —
-/// "does anything still link this object" — through the same single
+/// `remove_nvmet` (teardown) asks the narrower question directly -
+/// "does anything still link this object" - through the same single
 /// implementation, `linked_host_owners`, which is what `shared_hosts` is built
 /// on too. There is no second walk anywhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1385,7 +1385,7 @@ pub enum HostVerdict {
     /// There is no correct apply here. One object holds one key: writing ours
     /// takes the other target's client offline at its next reconnect, and
     /// leaving theirs means this target is not what its own row says it is.
-    /// The node refuses rather than picking a loser silently — which is what
+    /// The node refuses rather than picking a loser silently - which is what
     /// it used to do, while the wizard promised in five languages that it
     /// would not.
     ///
@@ -1393,14 +1393,14 @@ pub enum HostVerdict {
     /// takes it as "refuse" will break that loop: the prune asks about hosts
     /// that are LEAVING the allowlist, which are not in `spec.hosts` at all,
     /// so `hosts_matching_spec` can never list them. Both `Shared*` answers
-    /// mean the same thing there — "somebody else still links it, leave the
-    /// object alone" — and the prune treats them identically on purpose.
+    /// mean the same thing there - "somebody else still links it, leave the
+    /// object alone" - and the prune treats them identically on purpose.
     SharedAndConflicts,
     /// Another subsystem links it and this process CANNOT READ what it holds.
     ///
     /// Only reachable unprivileged: `Protect` chmods the key attributes to
     /// 0600, so the core rendering a preview sees an object it may not
-    /// inspect. It is not "agrees" and it is not "conflicts" — the node
+    /// inspect. It is not "agrees" and it is not "conflicts" - the node
     /// decides, as root, at apply time. Anything rendering this must say that
     /// rather than pick the comfortable one.
     SharedAndUnknown,
@@ -1428,7 +1428,7 @@ pub fn host_verdict(observed: &NvmetObserved, nqn: &str) -> HostVerdict {
 /// A PORT IS NODE-WIDE: it is an address plus a transport, and every subsystem
 /// reachable there is linked into the same one. So an existing port with the
 /// wanted attributes is reused as-is, and only a genuinely new index is
-/// configured — which is what makes two targets on `10.10.0.5:4420/tcp`
+/// configured - which is what makes two targets on `10.10.0.5:4420/tcp`
 /// possible at all.
 pub fn observe_nvmet(root: &Path, spec: &NvmetSubsystemSpec) -> NvmetObserved {
     let ports_dir = root.join("ports");
@@ -1518,17 +1518,17 @@ pub fn observe_nvmet(root: &Path, spec: &NvmetSubsystemSpec) -> NvmetObserved {
 ///
 /// A directory walk of `subsystems/*/allowed_hosts/`, unprivileged like the
 /// rest of the observation. It answers exactly the question `remove_nvmet`
-/// already asks before it reaps a host object — "is anybody else still using
-/// this?" — for the prune, which used to answer it by assuming no.
+/// already asks before it reaps a host object - "is anybody else still using
+/// this?" - for the prune, which used to answer it by assuming no.
 ///
-/// A directory this walk could not read reads as "nobody else links it" — an
+/// A directory this walk could not read reads as "nobody else links it" - an
 /// under-report, and the direction that would let the plan aim a removal at an
 /// object another subsystem depends on.
 ///
 /// THE KERNEL HOLDS THE OTHER END OF THIS. MEASURED (obs. 42 and 44): `rmdir`
 /// of a host object that anything still links is EBUSY. So a wrong answer here
-/// costs a failed apply step — loud, in the job log, with the target's own
-/// error — and not another client's key. That is the fact that makes this
+/// costs a failed apply step - loud, in the job log, with the target's own
+/// error - and not another client's key. That is the fact that makes this
 /// mechanism safe rather than merely careful, and it is worth knowing before
 /// anyone "simplifies" the guard away: the app and the kernel are enforcing
 /// the same invariant from two sides, and only one of them is in this file.
@@ -1537,7 +1537,7 @@ pub fn observe_nvmet(root: &Path, spec: &NvmetSubsystemSpec) -> NvmetObserved {
 /// 0755/0644 throughout and the helper is root. The core, rendering an
 /// unprivileged preview, executes nothing.)
 /// Of the hosts this spec names, the ones holding SECRET material the spec no
-/// longer wants — the only reason this plan ever removes a host object.
+/// longer wants - the only reason this plan ever removes a host object.
 ///
 /// Driven by `host_attr_kinds()`, so it asks about every secret attribute
 /// there is rather than about two the author remembered. That is the point:
@@ -1546,13 +1546,13 @@ pub fn observe_nvmet(root: &Path, spec: &NvmetSubsystemSpec) -> NvmetObserved {
 ///
 /// A key CANNOT BE CLEARED IN PLACE (obs. 37: every sentinel is EINVAL, `""`
 /// a silent no-op), so "this host must stop presenting one" is spelled
-/// `rmdir` and recreate — obs. 46 measured the recreated object's key back
+/// `rmdir` and recreate - obs. 46 measured the recreated object's key back
 /// empty. Knowing WHICH objects hold something stale is what keeps that from
 /// happening on every apply of every unauthenticated target.
 ///
 /// Only the spec's own hosts: those are the only objects the plan may decide
 /// to recreate, and reading every host on the node would be a syscall per host
-/// for nothing. A value this process cannot read is not listed — the helper is
+/// for nothing. A value this process cannot read is not listed - the helper is
 /// root and reads it; the core, rendering an unprivileged preview, may show
 /// one recreate fewer than the apply performs, which is cosmetic.
 fn hosts_with_stale_secret(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
@@ -1575,13 +1575,13 @@ fn hosts_with_stale_secret(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String
 }
 
 /// Of the hosts this spec names, the ones whose key material on the node is
-/// already exactly what the spec asks for — in EVERY attribute this app puts
+/// already exactly what the spec asks for - in EVERY attribute this app puts
 /// on it, not in a chosen few.
 ///
 /// The list comes from `host_object_attrs`, which is the one enumeration of
 /// what lives on `hosts/<nqn>/`. Four rounds in a row this defect moved: the
 /// tick removed autonomously, the prune cleared a shared key, the plan wrote
-/// one unconditionally, and then — with all three fixed — `dhchap_hash` and
+/// one unconditionally, and then - with all three fixed - `dhchap_hash` and
 /// `dhchap_dhgroup` turned out to be per-target choices on a node-wide object
 /// that nothing compared. Two attributes out of four decided "agrees".
 ///
@@ -1593,7 +1593,7 @@ fn hosts_with_stale_secret(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String
 /// An attribute this process cannot read counts as NOT matching. On the
 /// helper, which is root, that never happens; on the core rendering an
 /// unprivileged preview it means the preview is more pessimistic than the
-/// apply — which is why `preview` does not use this verdict at all.
+/// apply - which is why `preview` does not use this verdict at all.
 fn hosts_matching_spec(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
     spec.hosts
         .iter()
@@ -1603,8 +1603,8 @@ fn hosts_matching_spec(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
                 Some(value) => value == wanted,
                 // Nothing to read agrees with a spec that wants nothing and
                 // disagrees with one that wants a value. On a live node this
-                // branch is unreachable — obs. 48: configfs materialises all
-                // four attribute files with the object — but the plan is also
+                // branch is unreachable - obs. 48: configfs materialises all
+                // four attribute files with the object - but the plan is also
                 // rendered against trees that are not configfs.
                 None => wanted.is_empty(),
             };
@@ -1616,14 +1616,14 @@ fn hosts_matching_spec(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
                 .filter(|(_, kind)| *kind == HostAttrKind::Secret)
                 .all(|(name, _)| held(name, host_attr_value(h, name)));
             // The two PLAIN ones are compared only when this plan would write
-            // them — `host_attrs_written`, the same list the plan uses.
+            // them - `host_attrs_written`, the same list the plan uses.
             //
             // WHY, and it is not an optimisation: `dhchap_hash` and
             // `dhchap_dhgroup` HAVE NO UNSET STATE. MEASURED (obs. 53): a host
             // object nobody ever configured already reads `hmac(sha256)` and
             // `null`, at mode 644 (obs. 54). Comparing them unconditionally
-            // therefore made an UNAUTHENTICATED target — which wants nothing
-            // from them and writes nothing to them — read as a conflict
+            // therefore made an UNAUTHENTICATED target - which wants nothing
+            // from them and writes nothing to them - read as a conflict
             // against a brand-new shared object, and the node would have
             // refused the most ordinary topology there is: two zvols exported
             // to one VMware host with no authentication (§6.1).
@@ -1648,7 +1648,7 @@ fn hosts_matching_spec(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
 /// The distinction that matters is "the file is not there" (a fresh object, or
 /// a kernel without DH-HMAC-CHAP support) versus "the file is there and this
 /// account may not open it" (`Protect` ran, we are not root). The first is a
-/// value — nothing — and `hosts_matching_spec` already treats it as one. The
+/// value - nothing - and `hosts_matching_spec` already treats it as one. The
 /// second is an absence of information, and calling it either "same" or
 /// "different" is a guess printed to an admin as a fact.
 fn hosts_unreadable(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
@@ -1668,7 +1668,7 @@ fn hosts_unreadable(root: &Path, spec: &NvmetSubsystemSpec) -> Vec<String> {
 fn shared_hosts(root: &Path, nqn: &str) -> Vec<String> {
     // Every host name any subsystem links, then filtered through the ONE
     // ownership walk. This used to carry its own copy of that walk, which made
-    // `HostVerdict`'s "there is no second walk anywhere" false — the claim
+    // `HostVerdict`'s "there is no second walk anywhere" false - the claim
     // round 9 accepted MIN-05 on. Behaviour is unchanged (`child_link_names`
     // already filters on `is_symlink`, so a dangling link counted then and
     // counts now); what changes is that there is one implementation to be
@@ -1695,7 +1695,7 @@ fn shared_hosts(root: &Path, nqn: &str) -> Vec<String> {
 /// The single implementation of "is anybody else still using this object",
 /// which `shared_hosts` (for the plan) and `remove_nvmet` (for the teardown)
 /// both ask. They asked it separately, with the removal path carrying its own
-/// copy of the walk — and the copy is the thing that has gone wrong four times
+/// copy of the walk - and the copy is the thing that has gone wrong four times
 /// in this slice.
 ///
 /// `symlink_metadata`, never `exists()`: the question is whether a subsystem
@@ -1725,7 +1725,7 @@ fn linked_host_owners(root: &Path, host_nqn: &str, ignoring: Option<&str>) -> us
 ///
 /// TRAP that is NOT here, and must never come back: this plan does not cycle
 /// `{tpg}/enable`. LIO's disable branch is `iscsit_tpg_disable_portal_group(tpg,
-/// 1)` — the kernel's own comment says "assumes force=1" — which logs every
+/// 1)` - the kernel's own comment says "assumes force=1" - which logs every
 /// initiator of the target out, and `apply` re-renders EVERY target on every
 /// mutation, so one edit anywhere would have dropped every session on the node.
 /// It bought nothing: measured on a live LIO target, `param/AuthMethod`,
@@ -1747,8 +1747,8 @@ fn linked_host_owners(root: &Path, host_nqn: &str, ignoring: Option<&str>) -> us
 /// revoked was back in 2.2 s as a generated session (measured). The core
 /// refuses that edit before a row is written (`targets::last_initiator_refusal`);
 /// this plan refuses it once more, from the kernel's side, so that no other
-/// road to an empty list — a hand-edited row, an import over a live target, an
-/// older core — can open an allowlisted TPG either: a TPG that reads
+/// road to an empty list - a hand-edited row, an import over a live target, an
+/// older core - can open an allowlisted TPG either: a TPG that reads
 /// `generate_node_acls = 0` and still holds static ACLs is an allowlisted
 /// target, and an empty spec for it is refused, not applied.
 pub fn plan_iscsi(
@@ -1763,7 +1763,7 @@ pub fn plan_iscsi(
     // The backstop against opening an allowlisted TPG by accident: the kernel
     // holds static ACLs with `generate_node_acls = 0` and the spec would open
     // it. Lifted ONLY by `open_confirmed`, the deliberate "Otwórz dla
-    // wszystkich" — which is also the way out of the case that used to block
+    // wszystkich" - which is also the way out of the case that used to block
     // a target's every apply: a stale static ACL left in a TPG whose row is
     // open (critic wave 12, MINOR 2). The prune below then removes every
     // static ACL this node positively read as idle, on this apply and the
@@ -1778,7 +1778,7 @@ pub fn plan_iscsi(
         && !observed.acls.is_empty()
     {
         return Err(invalid(format!(
-            "{OPEN_REFUSED}: {}: refusing to open an allowlisted target — the kernel holds an \
+            "{OPEN_REFUSED}: {}: refusing to open an allowlisted target - the kernel holds an \
              allowlist for it and this spec has none, which would let every initiator in; open it \
              deliberately (the open-for-everyone action), stop the target or keep at least one initiator",
             spec.iqn
@@ -1791,15 +1791,15 @@ pub fn plan_iscsi(
     // plan that re-renders every attribute unconditionally writes ~15 times
     // per target for nothing, buries the lines that DID change in a job log
     // nobody can then read, and re-chmods credentials that never moved. A
-    // write is emitted only when the kernel does not already hold the value —
+    // write is emitted only when the kernel does not already hold the value -
     // and a value this node could not read is not "held", so an unreadable
     // attribute always produces its write. See `IscsiObserved::attrs`.
     //
     // MEASURED (run 5) that comparing the written form is sound at all:
     // `param/AuthMethod`, all four `attrib/*`, `tg_pt_gp_id`,
     // `alua_access_state` and `np/<portal>/iser` read back byte for byte as
-    // they are written. The ONE exception is `alua_access_type` — written `1`,
-    // printed `Implicit` — which is compared separately below instead.
+    // they are written. The ONE exception is `alua_access_type` - written `1`,
+    // printed `Implicit` - which is compared separately below instead.
     let write = |steps: &mut Vec<ConfigfsStep>, path: String, value: &str| {
         if observed.attrs.get(&path).map(String::as_str) == Some(value) {
             return;
@@ -1816,7 +1816,7 @@ pub fn plan_iscsi(
         steps.push(ConfigfsStep::Mkdir(dev.clone()));
         if !state.configured {
             // MEASURED: a second `udev_path=` is EEXIST, "Unable to set
-            // udev_path= while ib_dev->ibd_bd exists" — and `ibd_bd` is what
+            // udev_path= while ib_dev->ibd_bd exists" - and `ibd_bd` is what
             // `enable = 1` opened on the previous run.
             steps.push(ConfigfsStep::write(
                 format!("{dev}/control"),
@@ -1827,8 +1827,8 @@ pub fn plan_iscsi(
         // `enable`, because LIO pins the VPD page when the device comes up.
         //
         // TWO guards, and the first one is what matters. MEASURED: this write
-        // is EINVAL — "Unable to set VPD Unit Serial while active 1
-        // $FABRIC_MOD exports exist" — from the moment a LUN links to the
+        // is EINVAL - "Unable to set VPD Unit Serial while active 1
+        // $FABRIC_MOD exports exist" - from the moment a LUN links to the
         // backstore, and `apply_plan` stops at the first failed step. So it is
         // gated on the OBSERVED export (`{tpg}/lun/lun_N` linking this device)
         // and never on a comparison alone: on a device the kernel is already
@@ -1839,7 +1839,7 @@ pub fn plan_iscsi(
         // LIO's show method prints `T10 VPD Unit Serial Number: <value>` and
         // that LABEL is the one format in this file nobody has measured. A
         // strict parse that misses the label yields an empty serial, which
-        // never equals the uuid — so on the day the label changes, a strict
+        // never equals the uuid - so on the day the label changes, a strict
         // parse would emit the forbidden write instead of skipping it. Suffix
         // matching cannot fail that way: whatever the label turns into, a
         // serial that ENDS with this LUN's uuid is this LUN's serial.
@@ -1857,12 +1857,12 @@ pub fn plan_iscsi(
         let group = group_of(&spec.port_groups, lun.group_id)?;
         let gp = format!("{dev}/alua/{}", group.lio_name());
         steps.push(ConfigfsStep::Mkdir(gp.clone()));
-        // MEASURED: the id is accepted ONCE — EINVAL, "ALUA TG PT Group
+        // MEASURED: the id is accepted ONCE - EINVAL, "ALUA TG PT Group
         // already has a valid ID, ignoring request".
         //
         // Read out of mainline and NOT measured: the show method returns zero
         // bytes while `tg_pt_gp_valid_id` is unset, so an empty read means
-        // "not set yet" rather than "zero". The skip is safe either way — it
+        // "not set yet" rather than "zero". The skip is safe either way - it
         // only ever leaves a group whose id already reads as the wanted one
         // alone.
         if state.tg_pt_gp_id != group.group_id.to_string() {
@@ -1919,7 +1919,7 @@ pub fn plan_iscsi(
     // rig11 (2026-09-26): LIO FORCES this to 1 while `generate_node_acls = 1`
     // (the write succeeds and reads back 1), so on an OPEN target every client
     // that ever logged in leaves a cached ACL behind that nothing in configfs
-    // shows. It takes effect only once the list is on — and it does not clear
+    // shows. It takes effect only once the list is on - and it does not clear
     // what was cached before; `rebuild_open_tpg` does, on the switch.
     write(
         &mut steps,
@@ -1963,7 +1963,7 @@ pub fn plan_iscsi(
         // NOT diffed, unlike every other attribute here: this one TAKES
         // `tg_pt_gp_name=<name>` and SHOWS a multi-line description of the
         // group, so the value written and the value read are not the same
-        // string and nothing can be compared. Rewriting it is harmless — LIO's
+        // string and nothing can be compared. Rewriting it is harmless - LIO's
         // store method re-points the LUN at a group it may already be in.
         steps.push(ConfigfsStep::write(
             format!("{lun_dir}/alua_tg_pt_gp"),
@@ -2001,7 +2001,7 @@ pub fn plan_iscsi(
     // short-circuits on `se_tpg->enabled == op`). It is skipped when the TPG
     // already reads 1, which is the ordinary case.
     //
-    // A TPG somebody disabled BY HAND therefore comes back on the next apply —
+    // A TPG somebody disabled BY HAND therefore comes back on the next apply -
     // and only then. This is not periodic self-healing, though the reason
     // changed: the 20 s tick DOES reach the kernel now (it sweeps removals and
     // applies), but its apply half only picks up rows the node is not serving
@@ -2040,7 +2040,7 @@ pub fn kernel_name_path_safe(name: &str) -> bool {
 /// screen that shows an allowlist.
 pub const UNRESETTABLE_SESSION: &str = "unresettable_session";
 
-/// `unresettable_session: left_disabled: …` — the toggle's `enable = 0` went
+/// `unresettable_session: left_disabled: …` - the toggle's `enable = 0` went
 /// through and writing `1` failed twice: every session is cut off, the listed
 /// clients' included, and the TPG serves NOBODY until an apply succeeds (the
 /// next apply's plan writes `enable = 1` again). The opposite of what the
@@ -2048,8 +2048,8 @@ pub const UNRESETTABLE_SESSION: &str = "unresettable_session";
 pub const UNRESETTABLE_LEFT_DISABLED: &str = "unresettable_session: left_disabled";
 
 /// The words of the job-log line an apply writes when the post-condition
-/// had to toggle the TPG: every session of the target — the listed clients'
-/// included — was dropped once. The core raises a warning alert on it.
+/// had to toggle the TPG: every session of the target - the listed clients'
+/// included - was dropped once. The core raises a warning alert on it.
 pub const SESSIONS_RESET_BY_TOGGLE: &str = "every session of the target was reset once (enable 1 → 0 → 1)";
 
 /// The coded head of the backstop that refuses to OPEN a target the kernel
@@ -2081,7 +2081,7 @@ fn excluded_sessions(spec: &IscsiTargetSpec, dynamic: &[String]) -> Vec<String> 
 }
 
 /// The generated sessions of a TPG (`dynamic_sessions`). An absent file is
-/// "none" — LIO publishes it only while generated ACLs exist; any other
+/// "none" - LIO publishes it only while generated ACLs exist; any other
 /// failed read is UNKNOWN and says why (critic wave 12 R3-2: it used to read
 /// as empty, and an unreadable file passed the post-condition in silence).
 #[cfg(unix)]
@@ -2114,8 +2114,8 @@ fn read_dynamic_sessions(tpg: &Path) -> Result<Vec<String>, String> {
 /// `settle`: a zero-gap 0 → 1 toggle is not what §L.2 measured (that one had
 /// a 12 s disabled gap), so the reset is checked, not assumed.
 ///
-/// `Ok(None)` — nothing was left; `Ok(Some(line))` — the toggle ran (a line
-/// for the job log: every session of the target was reset once); `Err` — the
+/// `Ok(None)` - nothing was left; `Ok(Some(line))` - the toggle ran (a line
+/// for the job log: every session of the target was reset once); `Err` - the
 /// reset did not hold: the toggle failed, the TPG was left disabled
 /// (`UNRESETTABLE_LEFT_DISABLED`), or an excluded client was still there
 /// after it; every one with the `unresettable_session` head.
@@ -2161,7 +2161,7 @@ pub(crate) fn enforce_allowlist_within(
     if let Err(e) = write_attr(&enable, "0") {
         return Err(format!(
             "{UNRESETTABLE_SESSION}: {}: the allowlist is written, but {found} and the target's \
-             sessions could not be reset (enable = 0: {e}); the target still serves — stop the \
+             sessions could not be reset (enable = 0: {e}); the target still serves - stop the \
              target to cut every client off",
             spec.iqn
         ));
@@ -2172,7 +2172,7 @@ pub(crate) fn enforce_allowlist_within(
         if let Err(second) = write_attr(&enable, "1") {
             return Err(format!(
                 "{UNRESETTABLE_LEFT_DISABLED}: {}: {found}; every session of the target was reset \
-                 (enable = 0), but the target could not be enabled again ({first}; {second}) — it \
+                 (enable = 0), but the target could not be enabled again ({first}; {second}) - it \
                  is left DISABLED and serves nobody, listed clients included, until an apply \
                  succeeds; the node retries",
                 spec.iqn
@@ -2180,7 +2180,7 @@ pub(crate) fn enforce_allowlist_within(
         }
     }
     let toggled = format!(
-        "{}: {found}; {SESSIONS_RESET_BY_TOGGLE} — listed clients reconnect by themselves, the \
+        "{}: {found}; {SESSIONS_RESET_BY_TOGGLE} - listed clients reconnect by themselves, the \
          excluded ones cannot",
         spec.iqn
     );
@@ -2196,7 +2196,7 @@ pub(crate) fn enforce_allowlist_within(
                     return Err(format!(
                         "{UNRESETTABLE_SESSION}: {}: the allowlist is written and the target's \
                          sessions were reset (enable 1 → 0 → 1), but {} client(s) not on it are \
-                         still logged in ({}) — stop the target to cut every client off",
+                         still logged in ({}) - stop the target to cut every client off",
                         spec.iqn,
                         still.len(),
                         names(&still)
@@ -2204,7 +2204,7 @@ pub(crate) fn enforce_allowlist_within(
                 }
             }
             // Written `generate_node_acls = 0` and reset: nothing the list
-            // excludes can log in again, but it is not SEEN — the line says so.
+            // excludes can log in again, but it is not SEEN - the line says so.
             Err(why) if started.elapsed() >= settle => {
                 return Ok(Some(format!("{toggled}; {why} after the reset, so it is not re-checked")));
             }
@@ -2219,7 +2219,7 @@ pub(crate) fn enforce_allowlist_within(
 ///
 /// One function because two operations build it: the apply, for every listed
 /// initiator, and the per-session reset (`plan_session_reset`), which removes
-/// one ACL and re-creates exactly this — so the ACL a reset leaves behind is
+/// one ACL and re-creates exactly this - so the ACL a reset leaves behind is
 /// byte for byte the one the next apply would have made.
 fn acl_steps(spec: &IscsiTargetSpec, tpg: &str, initiator: &str) -> Vec<ConfigfsStep> {
     let acl = format!("{tpg}/acls/{initiator}");
@@ -2252,7 +2252,7 @@ impl std::fmt::Display for ResetRefusal {
 }
 
 /// The two halves of an `IscsiSessionReset`: dropping the one ACL (which
-/// drops its session within ~50 ms — measured), and re-creating it exactly as
+/// drops its session within ~50 ms - measured), and re-creating it exactly as
 /// the apply would. Kept apart so the executor can tell "the session was not
 /// dropped" from "the initiator has LOST ACCESS" (the drop ran, the re-create
 /// did not).
@@ -2269,13 +2269,13 @@ pub struct SessionResetPlan {
 ///
 /// Every refusal comes BEFORE any write, and each is a precondition the
 /// measurement fixed:
-///   * `not_app_target` — the WWN is not one this app creates;
-///   * `not_allowlisted` — the initiator is not in `spec.initiators`. That is
+///   * `not_app_target` - the WWN is not one this app creates;
+///   * `not_allowlisted` - the initiator is not in `spec.initiators`. That is
 ///     what makes its ACL a STATIC one this plan can re-create; on a target
 ///     with no allowlist the client's generated ACL is not a directory at all,
 ///     and a static `mkdir`+`rmdir` there resets it into a client that logs
 ///     straight back in (L4, owner decision D2: no reset without an allowlist);
-///   * `no_session` — `{acl}/info` does not POSITIVELY read a session. An
+///   * `no_session` - `{acl}/info` does not POSITIVELY read a session. An
 ///     unreadable or empty `info` is not a session to drop, and neither is the
 ///     idle sentence.
 ///
@@ -2306,7 +2306,7 @@ pub fn plan_session_reset(
     let Some(acl) = observed.acls.iter().find(|a| a.initiator == initiator) else {
         return refuse(
             "no_session",
-            format!("{initiator} has no ACL on {} — nothing is logged in through it", spec.iqn),
+            format!("{initiator} has no ACL on {} - nothing is logged in through it", spec.iqn),
         );
     };
     if acl.session != Some(true) {
@@ -2334,7 +2334,7 @@ pub fn plan_session_reset(
 /// Whether a `vpd_unit_serial` reading already carries this LUN's identity.
 ///
 /// MEASURED (run 5): the show method really does print
-/// `T10 VPD Unit Serial Number: <value>`, label and all — on a device with no
+/// `T10 VPD Unit Serial Number: <value>`, label and all - on a device with no
 /// serial written yet it reads exactly `T10 VPD Unit Serial Number: `. So a
 /// plain equality against the uuid would NEVER match, and the suffix
 /// comparison is required rather than a widened net.
@@ -2357,7 +2357,7 @@ fn serial_holds(reading: &str, uuid: &str) -> bool {
 ///
 /// This is the half of the reconcile the first two rounds did not have, and
 /// its absence was not cosmetic: taking an initiator off the allowlist left
-/// `{tpg}/acls/<iqn>` — CHAP credentials and all — serving in the kernel while
+/// `{tpg}/acls/<iqn>` - CHAP credentials and all - serving in the kernel while
 /// the UI said the change was saved, and re-picking a portal left the OLD
 /// `np/<address>:3260` listening next to the new one, so the export answered
 /// on an interface nobody chose. That is the exact exposure the portal-drift
@@ -2365,7 +2365,7 @@ fn serial_holds(reading: &str, uuid: &str) -> bool {
 ///
 /// MEASURED on a LIVE target: unlinking a LUN's backstore link, and `rmdir` of
 /// `{tpg}/lun/lun_0`, of `{tpg}/acls/<iqn>` and of `{tpg}/np/<addr>:<port>` all
-/// succeed while `{tpg}/enable` reads 1 — and it still reads 1 afterwards. So
+/// succeed while `{tpg}/enable` reads 1 - and it still reads 1 afterwards. So
 /// revoking one initiator and dropping a stale portal happen with the target
 /// serving, and nothing here needs the TPG taken down or any ordering against
 /// `enable`.
@@ -2403,38 +2403,38 @@ fn prune_iscsi(
     }
 
     // ACLs the allowlist dropped. MEASURED: this succeeds on a live TPG and
-    // the target keeps serving — `core_tpg_del_initiator_node_acl` shuts that
+    // the target keeps serving - `core_tpg_del_initiator_node_acl` shuts that
     // one initiator's sessions down as it goes, which is what revoking access
     // means. The alternative is a client that keeps writing to a disk it is no
     // longer allowed to see.
     //
     // With NO allowlist the plan sets `generate_node_acls = 1`. The ACLs LIO
-    // generates then are NOT directories under `acls/` — MEASURED on rig11
+    // generates then are NOT directories under `acls/` - MEASURED on rig11
     // (MAJOR 27): `acls/` stayed empty while a generated session ran, and the
     // client showed up only in `dynamic_sessions`. An earlier version of this
     // comment assumed the kernel's ACLs sat here indistinguishable from ours;
     // they do not appear here at all. Every directory here is therefore a
-    // STATIC ACL — this app's, an older build's, or a hand-made one.
+    // STATIC ACL - this app's, an older build's, or a hand-made one.
     //
     // The rule that follows is still the careful one: with an allowlist,
     // every unnamed ACL is ours to remove; with no allowlist, an ACL goes only
     // when this node POSITIVELY read that it has no session. A static ACL with
     // a live session on an open target is a client somebody let in by name,
-    // and `rmdir` would force-log it out on every reconcile — only for it to
+    // and `rmdir` would force-log it out on every reconcile - only for it to
     // come straight back through the generated ACL (L4, measured: 2.14 s).
-    // The stale one — no session — carries credentials that would still let
+    // The stale one - no session - carries credentials that would still let
     // its initiator in after the secret was changed, and it goes.
     //
     // "Positively read" is the whole safety of it, and `session` is a
     // three-state for that reason: an `info` that could not be read, or read
-    // empty, leaves the ACL ALONE. The alternative — an unreadable file
-    // meaning "nobody is connected" — hands a single EIO, or a kernel that
+    // empty, leaves the ACL ALONE. The alternative - an unreadable file
+    // meaning "nobody is connected" - hands a single EIO, or a kernel that
     // renames the attribute, the power to force-log-out every client of a
     // target on the next mutation of any target on the node.
     //
     // One known limitation, recorded rather than assumed away: the predicate
-    // matches the NEGATIVE sentence, so any other text at all — including a
-    // shape nobody has seen — counts as a session and keeps the ACL.
+    // matches the NEGATIVE sentence, so any other text at all - including a
+    // shape nobody has seen - counts as a session and keeps the ACL.
     let allowlisted = spec.allowlisted();
     for acl in &observed.acls {
         if spec.initiators.iter().any(|i| *i == acl.initiator) {
@@ -2457,8 +2457,8 @@ fn prune_iscsi(
     }
 
     // Generated sessions the new allowlist does not carry (MAJOR 27 F3).
-    // Switching an open target to an allowlist leaves them CONNECTED —
-    // measured: still logged in 8 s after `generate_node_acls` 1 → 0 — so a
+    // Switching an open target to an allowlist leaves them CONNECTED -
+    // measured: still logged in 8 s after `generate_node_acls` 1 → 0 - so a
     // client that is not on the list kept its disk until it reconnected by
     // itself. MEASURED mechanism: `mkdir acls/<name>` over the live generated
     // session converts it to a static ACL WITHOUT a reset (same LIO Session
@@ -2509,7 +2509,7 @@ fn prune_iscsi(
     // §5.8 forbids orphans and this is the one that bites hardest: an iblock
     // backstore holds the zvol OPEN, so a device left behind here makes
     // `zfs destroy` and `zpool export` fail on a volume nobody is exporting.
-    // Necessarily last — configfs refuses `rmdir` on an object something still
+    // Necessarily last - configfs refuses `rmdir` on an object something still
     // links to with -EBUSY, so the LUN directory above has to be gone first.
     for (name, groups) in &observed.stale_devices {
         let dev = format!("{TARGET_CONFIGFS}/core/{IBLOCK_HBA}/{name}");
@@ -2540,17 +2540,17 @@ fn prune_iscsi(
 /// The credential files of one LIO `auth/` directory.
 ///
 /// Turning CHAP off has to REMOVE the credentials, not hide them behind
-/// `authentication = 0` — otherwise switching CHAP back on without typing a new
+/// `authentication = 0` - otherwise switching CHAP back on without typing a new
 /// secret would revive the old one. LIO only accepts the literal `NULL` as
 /// "unset" (`__iscsi_*_store` compares against it before clearing
 /// `NAF_USERID_SET`/`NAF_PASSWORD_SET`), so the clear is its own step with that
-/// sentinel in it — see `ConfigfsStep::Clear`.
+/// sentinel in it - see `ConfigfsStep::Clear`.
 ///
-/// TRAP: `authenticate_target` — the mutual half — is NOT written here and
+/// TRAP: `authenticate_target` - the mutual half - is NOT written here and
 /// must never be. In LIO it is `CONFIGFS_ATTR_RO` on both the TPG and the node
 /// ACL (`__DEF_NACL_AUTH_INT` defines only a `_show`), and configfs refuses
 /// `O_WRONLY` on a read-only attribute in `check_perm()`, before DAC, so not
-/// even root gets the file open — MEASURED on a live target, where the write
+/// even root gets the file open - MEASURED on a live target, where the write
 /// fails with EACCES on both `{tpg}/auth` and `{acl}/auth`.
 ///
 /// The kernel DERIVES the flag instead, and that too was measured: the
@@ -2582,7 +2582,7 @@ fn auth_steps(dir: &str, auth: &IscsiAuth) -> Vec<ConfigfsStep> {
     //
     // MEASURED, from a real unprivileged account on a live node: `auth/userid`,
     // `auth/password` and both `*_mutual` are created `-rw-r--r-- root:root`,
-    // yet reading any of them as an ordinary user fails with EPERM — the
+    // yet reading any of them as an ordinary user fails with EPERM - the
     // capability check in the show method overrides the permissive mode bits.
     // The same account reads `param/AuthMethod` from the same TPG without a
     // problem, so the refusal is specific to `auth/*` and not a property of
@@ -2592,7 +2592,7 @@ fn auth_steps(dir: &str, auth: &IscsiAuth) -> Vec<ConfigfsStep> {
     // The plan emits `Protect` for BOTH anyway, and that is deliberate rather
     // than an oversight: on nvmet the chmod is the only thing standing between
     // the key and every local account, while on LIO it is a second lock behind
-    // the capability check — the mode bits really are 0644, so a kernel that
+    // the capability check - the mode bits really are 0644, so a kernel that
     // ever dropped that check would expose the CHAP secrets and this step is
     // what would still be holding. A defence that costs one `chmod` is not
     // worth making conditional on the kernel keeping a promise.
@@ -2604,8 +2604,8 @@ fn auth_steps(dir: &str, auth: &IscsiAuth) -> Vec<ConfigfsStep> {
     //
     // This applies to the `Clear` steps above too, and run 5 measured what
     // they would have been diffed against: an unset credential has TWO
-    // readings — the empty string when nothing was ever written, the literal
-    // `NULL` once it has been cleared — so skipping a redundant clear would be
+    // readings - the empty string when nothing was ever written, the literal
+    // `NULL` once it has been cleared - so skipping a redundant clear would be
     // possible and is deliberately not done for the same
     // preview-versus-apply reason. Round 4 recorded the opposite belief; the
     // measurement disproved it in the harmless direction.
@@ -2636,12 +2636,12 @@ fn auth_steps(dir: &str, auth: &IscsiAuth) -> Vec<ConfigfsStep> {
 
 /// The configfs tree of one NVMe-oF subsystem.
 ///
-/// `observed` carries what the node already holds — see `observe_nvmet`. Two
+/// `observed` carries what the node already holds - see `observe_nvmet`. Two
 /// kernel rules make it mandatory rather than an optimization:
 ///
 ///   * `nvmet_addr_*_store` calls `nvmet_is_port_enabled()` and returns
-///     `-EACCES` — MEASURED with `addr_traddr`: "Disable port '247' before
-///     changing attribute in nvmet_addr_traddr_store" — for an enabled port.
+///     `-EACCES` - MEASURED with `addr_traddr`: "Disable port '247' before
+///     changing attribute in nvmet_addr_traddr_store" - for an enabled port.
 ///     "ANY subsystem is linked into" is the SOURCE reading that generalises
 ///     it (obs. 15 measured one such port), not a second measurement; the plan
 ///     is built the safe way round either way, since it never rewrites a port
@@ -2654,7 +2654,7 @@ fn auth_steps(dir: &str, auth: &IscsiAuth) -> Vec<ConfigfsStep> {
 ///     enabled again; one that already matches is not touched.
 ///   * `attr_serial` and `attr_model` are both MEASURED as `-EINVAL` once a
 ///     controller has connected (obs. 16, 17; `subsys->subsys_discovered` in
-///     the source) — so they are written only when they
+///     the source) - so they are written only when they
 ///     differ from what the kernel holds.
 ///   * `allow_any_host` and the host links are mutually exclusive in BOTH
 ///     directions, and both were measured. Setting the flag while a host is
@@ -2677,7 +2677,7 @@ fn auth_steps(dir: &str, auth: &IscsiAuth) -> Vec<ConfigfsStep> {
 /// NOT MEASURED, and it is the heaviest unmeasured claim in this slice: a HARD
 /// VALIDATION REFUSAL rests on it (`validate_nvmet` rejects a subsystem that
 /// carries the flag and hosts together). Obs. 13/14/31 measured that the flag
-/// and the links exclude each other — they did NOT measure whether the flag
+/// and the links exclude each other - they did NOT measure whether the flag
 /// bypasses the KEYS. The refusal errs toward forbidding a combination rather
 /// than allowing one, so a wrong reading costs a configuration nobody can
 /// currently build, not access. An eleventh script would settle it: set
@@ -2711,7 +2711,7 @@ pub fn plan_nvmet(
         && !observed.allowed_hosts.is_empty()
     {
         return Err(invalid(format!(
-            "{OPEN_REFUSED}: {}: refusing to open an allowlisted subsystem — the kernel holds an \
+            "{OPEN_REFUSED}: {}: refusing to open an allowlisted subsystem - the kernel holds an \
              allowlist for it and this spec allows any host; open it deliberately (the \
              open-for-everyone action), stop the target or keep at least one host",
             spec.nqn
@@ -2723,7 +2723,7 @@ pub fn plan_nvmet(
 
     // Hosts the allowlist dropped, FIRST: the link is what grants access, and
     // `attr_allow_any_host = 1` below is refused while any of them is still
-    // there. MEASURED in both directions — with the link in place the write is
+    // there. MEASURED in both directions - with the link in place the write is
     // EINVAL, and after the unlink the same write succeeds. The host OBJECT
     // stays: it may be on a second subsystem's allowlist, and `remove_nvmet`
     // is what reaps an unreferenced one.
@@ -2738,20 +2738,20 @@ pub fn plan_nvmet(
         // Two measurements decide this shape. A DH-HMAC-CHAP key cannot be
         // cleared in place at all (obs. 37: every sentinel is EINVAL, the
         // empty string is a silent no-op), and a recreated host object comes
-        // back with fresh attributes (obs. 24) — so `rmdir` IS the clear, and
+        // back with fresh attributes (obs. 24) - so `rmdir` IS the clear, and
         // it is the same thing `remove_nvmet` has always done for a host
         // nobody references.
         //
         // The guard is the other half. `hosts/<nqn>/` is NODE-WIDE and the key
         // lives on it; a subsystem only symlinks to it. Two zvols exported to
-        // one VMware host are two targets carrying the same NQN — one LUN per
-        // target, §6.1 — so removing the object because it left OUR allowlist
+        // one VMware host are two targets carrying the same NQN - one LUN per
+        // target, §6.1 - so removing the object because it left OUR allowlist
         // took the other target's client offline at its next reconnect,
         // silently, with that row still green.
         //
         // MEASURED (obs. 45): `rmdir` of a host object that still holds a key
         // succeeds and the directory goes. And obs. 42/44: the kernel refuses
-        // that same `rmdir` with EBUSY while ANYTHING still links the host —
+        // that same `rmdir` with EBUSY while ANYTHING still links the host -
         // so the guard below and the kernel hold the same invariant from two
         // sides, and a bug in `shared_hosts` costs a failed step rather than
         // another client's key.
@@ -2771,7 +2771,7 @@ pub fn plan_nvmet(
             | HostVerdict::SharedAndUnknown => {
                 steps.push(ConfigfsStep::Note(format!(
                     "{host}: another target of this node still allows this host, so its object \
-                     and its DH-HMAC-CHAP key stay — they are not this target's to remove"
+                     and its DH-HMAC-CHAP key stay - they are not this target's to remove"
                 )));
             }
         }
@@ -2800,7 +2800,7 @@ pub fn plan_nvmet(
     // Namespaces the spec dropped.
     //
     // MEASURED, and NOT what this code was written to assume: `rmdir` of an
-    // ENABLED namespace succeeds, even with a controller attached — the host
+    // ENABLED namespace succeeds, even with a controller attached - the host
     // simply logs "rescanning namespaces" and the disk goes. nvmet reaches
     // `nvmet_ns_disable` through the configfs drop itself, so the kernel
     // enforces nothing here. The explicit `enable = 0` stays anyway, because
@@ -2809,7 +2809,7 @@ pub fn plan_nvmet(
     //
     // The consequence is the part worth remembering: the kernel will NOT stop
     // this. Whatever protects a client writing to a namespace we are about to
-    // drop has to live in the app — the desired state alone reaching here is
+    // drop has to live in the app - the desired state alone reaching here is
     // already the decision.
     for nsid in &observed.existing_namespaces {
         if spec.namespaces.iter().any(|ns| ns.index == *nsid) {
@@ -2852,7 +2852,7 @@ pub fn plan_nvmet(
     // ----- hosts and their keys -----
     for host in &spec.hosts {
         let dir = format!("{NVMET_CONFIGFS}/hosts/{}", host.nqn);
-        // EVERY decision about this object goes through the one authority —
+        // EVERY decision about this object goes through the one authority -
         // see `HostVerdict`. It is node-wide, it carries the key, and three
         // rounds in a row fixed one operation on it while leaving the others.
         match host_verdict(observed, &host.nqn) {
@@ -2864,11 +2864,11 @@ pub fn plan_nvmet(
                 // can carry out, so it declines to pick a loser.
                 return Err(invalid(format!(
                     "another target of this node already allows host {} with different \
-                     DH-HMAC-CHAP settings — nvmet keeps the key, its hash and its DH group on \
+                     DH-HMAC-CHAP settings - nvmet keeps the key, its hash and its DH group on \
                      the host object, which is shared node-wide, so both targets must ask for the \
                      same ones (or use a different host NQN). To rotate a key on a shared host: \
                      take the NQN off the other target's allowlist and save, set the new key here, \
-                     then put the NQN back — the object cannot hold two values at once",
+                     then put the NQN back - the object cannot hold two values at once",
                     host.nqn
                 )));
             }
@@ -2876,7 +2876,7 @@ pub fn plan_nvmet(
                 // Only the unprivileged preview reaches this. Say what is
                 // actually known instead of borrowing one of the other two
                 // answers: the object is shared, its attributes are 0600, and
-                // the node — as root, at apply — is what decides whether this
+                // the node - as root, at apply - is what decides whether this
                 // target may keep them or is refused. This used to render as
                 // `SharedAndAgrees`, which printed "already holds exactly this
                 // key" as a fact, in the one screen an admin opens when a
@@ -2884,7 +2884,7 @@ pub fn plan_nvmet(
                 steps.push(ConfigfsStep::Note(format!(
                     "{}: this host is allowed by another target of this node too. Its \
                      DH-HMAC-CHAP settings are readable only by root, so this preview cannot say \
-                     whether they match — the node decides that when it applies, and refuses the \
+                     whether they match - the node decides that when it applies, and refuses the \
                      target if they differ",
                     host.nqn
                 )));
@@ -2897,14 +2897,14 @@ pub fn plan_nvmet(
                 // below is this subsystem's own.
                 steps.push(ConfigfsStep::Note(format!(
                     "{}: this host is allowed by another target of this node too, and already \
-                     holds exactly these DH-HMAC-CHAP settings — the shared object is left \
+                     holds exactly these DH-HMAC-CHAP settings - the shared object is left \
                      untouched",
                     host.nqn
                 )));
                 steps.push(ConfigfsStep::Mkdir(dir.clone()));
                 // …but the MODE is not a value, and this branch used to skip
                 // it. `Protect` belongs to "this object holds a secret", not
-                // to "this apply changed the secret" — obs. 24, in the
+                // to "this apply changed the secret" - obs. 24, in the
                 // measurement notes, says exactly that. Reachable: a plan that
                 // dies between `secret` and `Protect` leaves a key at 644
                 // (obs. 21 read one out unprivileged), and once a second
@@ -2912,7 +2912,7 @@ pub fn plan_nvmet(
                 // so the chmod would never have been emitted again.
                 // Idempotent, and `protect_attr` reports rather than fails.
                 // SECRET attributes only. `dhchap_hash` and `dhchap_dhgroup`
-                // come back at 644 and are not secrets (obs. 54) — chmodding
+                // come back at 644 and are not secrets (obs. 54) - chmodding
                 // them would hide a parameter choice from every tool that
                 // reads configfs, for nothing.
                 for (name, _) in host_attrs_written(host)
@@ -2924,8 +2924,8 @@ pub fn plan_nvmet(
             }
             HostVerdict::Sole => {
                 // Key material this host holds that the spec no longer wants.
-                // There is no way to write it away — obs. 37: every sentinel
-                // is EINVAL and the empty string is a silent no-op — so the
+                // There is no way to write it away - obs. 37: every sentinel
+                // is EINVAL and the empty string is a silent no-op - so the
                 // object is REMOVED and recreated, which obs. 46 showed comes
                 // back empty.
                 //
@@ -2940,7 +2940,7 @@ pub fn plan_nvmet(
                 if observed.hosts_with_stale_secret.contains(&host.nqn) {
                     // Unlink first if we hold it: MEASURED (obs. 42/44) that
                     // the kernel refuses `rmdir` of a host anything links,
-                    // with EBUSY — so this is required, not cautious.
+                    // with EBUSY - so this is required, not cautious.
                     if observed.allowed_hosts.iter().any(|h| *h == host.nqn) {
                         steps.push(ConfigfsStep::Unlink(format!(
                             "{sub}/allowed_hosts/{}",
@@ -2951,21 +2951,21 @@ pub fn plan_nvmet(
                 }
                 steps.push(ConfigfsStep::Mkdir(dir.clone()));
                 {
-                    // Driven by the ONE list, in its order — hash and DH group
+                    // Driven by the ONE list, in its order - hash and DH group
                     // before the key they parameterise. Naming the attributes
                     // here as literals is how two of them came to be written
                     // by the plan and compared by nothing. `host_attrs_written`
                     // is empty for a keyless host and drops values the spec no
                     // longer wants, which cannot be written away anyway
                     // (obs. 37: every sentinel is EINVAL, `""` a silent no-op)
-                    // — the recreate above is what removed them.
+                    // - the recreate above is what removed them.
                     for (name, value) in host_attrs_written(host) {
                         let path = format!("{dir}/{name}");
                         match attr_kind(name) {
                             HostAttrKind::Secret => {
                                 steps.push(ConfigfsStep::secret(path.clone(), value.to_string()));
                                 // The one credential in this app a local user
-                                // can actually read out of the kernel —
+                                // can actually read out of the kernel -
                                 // measured by performing that read (obs. 21),
                                 // not by looking at the mode. Unconditional,
                                 // and REQUIRED after a recreate: obs. 47
@@ -2979,7 +2979,7 @@ pub fn plan_nvmet(
                     }
                 }
                 // An allowlist entry with no key at all is nvmet's "this host
-                // may connect without authenticating" — §5.5's filter rather
+                // may connect without authenticating" - §5.5's filter rather
                 // than a login. Nothing to write.
             }
         }
@@ -3045,8 +3045,8 @@ pub fn plan_nvmet(
     // LINK into it. Removing the link is what takes this subsystem off that
     // address; the port itself stays.
     //
-    // Without this, the one action the portal-drift alert asks for — "re-pick
-    // the interface" — leaves the subsystem answering on BOTH addresses: the
+    // Without this, the one action the portal-drift alert asks for - "re-pick
+    // the interface" - leaves the subsystem answering on BOTH addresses: the
     // new one and the one the admin just stopped choosing. Serving a raw disk
     // on an address nobody picked is the exact exposure the drift policy
     // exists to prevent, so the repair performing it would be worse than no
@@ -3082,7 +3082,7 @@ fn group_of(groups: &[BlockPortGroup], id: u32) -> Result<&BlockPortGroup, Catal
 }
 
 // =============================================================================
-// Validation — the same rules on both sides of the channel
+// Validation - the same rules on both sides of the channel
 // =============================================================================
 
 /// An iSCSI IQN or an NVMe NQN. Both are RFC-shaped names of at most 223
@@ -3106,7 +3106,7 @@ fn validate_target_name(kind: &str, name: &str) -> Result<(), CatalogError> {
     Ok(())
 }
 
-/// `iqn.YYYY-MM.<reverse-domain>[:unique]`, `eui.<16 hex>` or `naa.<hex>` —
+/// `iqn.YYYY-MM.<reverse-domain>[:unique]`, `eui.<16 hex>` or `naa.<hex>` -
 /// the three forms RFC 3720 §3.2.6 defines.
 pub fn validate_iqn(iqn: &str) -> Result<(), CatalogError> {
     validate_target_name("IQN", iqn)?;
@@ -3153,7 +3153,7 @@ pub fn validate_backstore_name(name: &str) -> Result<(), CatalogError> {
 ///
 /// A block export hands the client the device with no file permissions in the
 /// way, so the boundary has to be narrow: a ZFS volume under `/dev/zvol`, and
-/// nothing else. A whole disk, a partition, `/dev/sda` — all refused here,
+/// nothing else. A whole disk, a partition, `/dev/sda` - all refused here,
 /// because exporting a pool member would corrupt the pool.
 ///
 /// §5.5 also names a file as a possible LUN source. This slice does NOT
@@ -3212,7 +3212,7 @@ pub fn validate_chap_user(user: &str) -> Result<(), CatalogError> {
 
 /// A CHAP secret. RFC 3720 §8.2.1 requires at least 96 bits (12 bytes) of
 /// secret for CHAP to be worth anything, and Windows' initiator refuses
-/// anything longer than 16 — the wizard says so, this refuses the short ones.
+/// anything longer than 16 - the wizard says so, this refuses the short ones.
 pub fn validate_chap_secret(secret: &str) -> Result<(), CatalogError> {
     if secret.len() < 12 || secret.len() > 255 {
         return Err(invalid(
@@ -3258,7 +3258,7 @@ pub fn validate_dhchap_key(key: &str) -> Result<(), CatalogError> {
 ///
 ///   * every value below is accepted AND reads back byte-identical, so
 ///     `hosts_matching_spec` can compare them as strings;
-///   * everything outside them is EINVAL — including `hmac(sha1)`, the bare
+///   * everything outside them is EINVAL - including `hmac(sha1)`, the bare
 ///     `sha256`, `hmac(sha224)`, `ffdhe1024`, `ffdhe16384` and `modp2048`;
 ///   * and the match is CASE-SENSITIVE: `HMAC(SHA256)` and `NULL` are both
 ///     refused. That is the kernel-side half of why the allowlist parser must
@@ -3369,7 +3369,7 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
             // that ignores it is exactly the kind of lie this codebase does
             // not ship.
             return Err(invalid(
-                "NVMe ANA has no preferred-path flag — express the preference with the group state",
+                "NVMe ANA has no preferred-path flag - express the preference with the group state",
             ));
         }
     }
@@ -3385,7 +3385,7 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
     }
     for host in &spec.hosts {
         validate_nqn(&host.nqn)?;
-        // No key, nothing to validate — and that is a claim about the WRITER,
+        // No key, nothing to validate - and that is a claim about the WRITER,
         // not a shortcut: `host_attrs_written` returns an empty list for a
         // keyless host, so nothing below would be written either. The two
         // agree because they ask the same question, not by coincidence; if
@@ -3421,11 +3421,11 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
         // With KEYS on the hosts the kernel would take both and silently let
         // anyone in: `attr_allow_any_host = 1` bypasses the host objects the
         // keys live on, so the subsystem would authenticate nobody while the
-        // UI said it authenticates. (UNMEASURED — see `plan_nvmet`.)
+        // UI said it authenticates. (UNMEASURED - see `plan_nvmet`.)
         //
-        // With hosts and NO keys the kernel refuses outright —
+        // With hosts and NO keys the kernel refuses outright -
         // `nvmet_allowed_hosts_allow_link`: "can't add hosts when
-        // allow_any_host is set!" — and the refusal lands halfway through the
+        // allow_any_host is set!" - and the refusal lands halfway through the
         // apply, after the subsystem exists. The core cannot build this today
         // (`allow_any_host` is exactly "not allowlisted": an open row has no
         // hosts, and since migration 30 an allowlisted row with an empty list
@@ -3434,7 +3434,7 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
         // spec arriving on the helper's stdin is judged by, and the whole
         // point of judging it there is not to trust the caller.
         return Err(invalid(
-            "'allow any host' and an explicit host list are mutually exclusive — nvmet refuses \
+            "'allow any host' and an explicit host list are mutually exclusive - nvmet refuses \
              the link, and with DH-HMAC-CHAP keys it would bypass the host objects they live on",
         ));
     }
@@ -3447,7 +3447,7 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
 }
 
 // =============================================================================
-// Execution — the root side. Every function takes the configfs subtree as an
+// Execution - the root side. Every function takes the configfs subtree as an
 // argument so the removal walkers can be exercised against a real directory
 // tree in a test instead of against this host's kernel.
 // =============================================================================
@@ -3455,7 +3455,7 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
 /// Writes one configfs attribute.
 ///
 /// TRAP: a configfs attribute takes ONE write of the exact value, and the value
-/// arrives verbatim — a trailing newline becomes part of LIO's auth strings, so
+/// arrives verbatim - a trailing newline becomes part of LIO's auth strings, so
 /// `userid` would end up as `vmware01\n` and no initiator would ever match.
 ///
 /// A ZERO-LENGTH value is refused here rather than written. `configfs_write_iter`
@@ -3463,12 +3463,12 @@ pub fn validate_nvmet(spec: &NvmetSubsystemSpec) -> Result<(), CatalogError> {
 /// reaches the attribute's store method and silently changes nothing; `O_TRUNC`
 /// does not help either, because it goes to `simple_setattr`. Clearing a
 /// credential is `ConfigfsStep::Clear`, which carries the subsystem's own
-/// sentinel — this refusal is what stops that rule being bypassed by accident.
+/// sentinel - this refusal is what stops that rule being bypassed by accident.
 #[cfg(unix)]
 fn write_attr(path: &Path, value: &str) -> Result<(), String> {
     if value.is_empty() {
         return Err(format!(
-            "{}: an empty configfs write never reaches the attribute — use a Clear step",
+            "{}: an empty configfs write never reaches the attribute - use a Clear step",
             path.display()
         ));
     }
@@ -3478,7 +3478,7 @@ fn write_attr(path: &Path, value: &str) -> Result<(), String> {
     tests::refused_write(path, value)?;
     // `truncate` is what targetcli's `open(path, 'w')` does. configfs ignores
     // it (the size goes to `simple_setattr`, which no attribute sees), so it
-    // changes nothing there — but it keeps the shorter of two values from
+    // changes nothing there - but it keeps the shorter of two values from
     // leaving a tail behind on any other filesystem.
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -3508,13 +3508,13 @@ fn write_attr(path: &Path, value: &str) -> Result<(), String> {
 /// by somebody other than root, and `None` when it is not.
 ///
 /// WHY it exists: LIO gates its own auth attributes behind
-/// `capable(CAP_SYS_ADMIN)` in their show methods — measured, an ordinary
+/// `capable(CAP_SYS_ADMIN)` in their show methods - measured, an ordinary
 /// account gets EPERM on `{tpg}/auth/password` while reading
-/// `{tpg}/param/AuthMethod` beside it just fine — but nvmet's
+/// `{tpg}/param/AuthMethod` beside it just fine - but nvmet's
 /// `nvmet_host_dhchap_key_show` has no such gate. MEASURED, four ways, on a
 /// live node:
 ///   * `hosts/<nqn>/dhchap_key` is created `-rw-r--r-- root:root`, and an
-///     unprivileged local account really reads the key out of it — the
+///     unprivileged local account really reads the key out of it - the
 ///     exposure was confirmed by performing the read, not by reading the mode;
 ///   * `chmod 600` on a configfs attribute takes, and that same account can no
 ///     longer read it afterwards;
@@ -3525,15 +3525,15 @@ fn write_attr(path: &Path, value: &str) -> Result<(), String> {
 /// thing between a DH-HMAC-CHAP key and every local user of the node, the UI
 /// tells the admin in five languages that it happened, and a `let _ =` would
 /// have made that sentence a claim nobody checked. It still does not fail the
-/// apply — a target that stops serving is not the right answer to a file mode
-/// — but the divergence is reported, which is the difference between an admin
+/// apply - a target that stops serving is not the right answer to a file mode
+/// - but the divergence is reported, which is the difference between an admin
 /// who knows and one who does not.
 #[cfg(unix)]
 fn protect_attr(path: &Path) -> Option<String> {
     use std::os::unix::fs::PermissionsExt;
     if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
         return Some(format!(
-            "{}: the file mode could not be tightened to 0600 ({e}) — treat this credential as \
+            "{}: the file mode could not be tightened to 0600 ({e}) - treat this credential as \
              readable by every local user of this node",
             path.display()
         ));
@@ -3545,7 +3545,7 @@ fn protect_attr(path: &Path) -> Option<String> {
         Ok(meta) => meta.permissions().mode() & 0o777,
         Err(e) => {
             return Some(format!(
-                "{}: the file mode was set but could not be read back ({e}) — this node cannot \
+                "{}: the file mode was set but could not be read back ({e}) - this node cannot \
                  confirm the credential stopped being world-readable",
                 path.display()
             ))
@@ -3553,7 +3553,7 @@ fn protect_attr(path: &Path) -> Option<String> {
     };
     (mode & 0o077 != 0).then(|| {
         format!(
-            "{}: the file mode is still {mode:04o} after the chmod — this credential is readable \
+            "{}: the file mode is still {mode:04o} after the chmod - this credential is readable \
              by other users of this node",
             path.display()
         )
@@ -3597,7 +3597,7 @@ fn link(link_path: &Path, target: &Path) -> Result<(), String> {
 }
 
 /// Runs a rendered plan. Returns the lines that have to reach the job log
-/// because something the plan promised did not fully happen — today that is
+/// because something the plan promised did not fully happen - today that is
 /// exactly the credential-mode check. The plan itself is logged by the caller
 /// through `render`, which redacts, and the step count is `steps.len()`.
 ///
@@ -3610,7 +3610,7 @@ pub fn apply_plan(steps: &[ConfigfsStep]) -> Result<Vec<String>, String> {
     for (n, step) in steps.iter().enumerate() {
         // WHERE in the plan it stopped, on every failure. `apply_plan` halts
         // at the first bad step, and the operations that follow it are exactly
-        // the ones an admin has to reason about — "the key was written but the
+        // the ones an admin has to reason about - "the key was written but the
         // chmod was not" reads very differently from "nothing happened". The
         // step count is the one the job log prints, so the two line up.
         //
@@ -3638,7 +3638,7 @@ pub fn apply_plan(steps: &[ConfigfsStep]) -> Result<Vec<String>, String> {
             ConfigfsStep::Note(_) => {}
             // The sentinel is the value: LIO reads `NULL` as "unset" (obs. 7),
             // and it is a non-empty write, which is the only kind configfs
-            // acts on. This verb is LIO's alone now — nvmet has no value that
+            // acts on. This verb is LIO's alone now - nvmet has no value that
             // means "no key", so it clears by removing the host object.
             ConfigfsStep::Clear { path, sentinel } => {
                 write_attr(Path::new(path), sentinel).map_err(at)?;
@@ -3657,7 +3657,7 @@ pub fn apply_plan(steps: &[ConfigfsStep]) -> Result<Vec<String>, String> {
     Ok(warnings)
 }
 
-/// A plan built for the production configfs root, aimed at `root` instead —
+/// A plan built for the production configfs root, aimed at `root` instead -
 /// the identity for the real root. It exists so the reset EXECUTOR, not only
 /// its plan, can run against a directory tree in a test.
 #[cfg(unix)]
@@ -3700,13 +3700,13 @@ fn rebased(steps: &[ConfigfsStep], root: &Path) -> Vec<ConfigfsStep> {
 /// write), drop, re-create.
 ///
 /// The re-create runs WHATEVER the drop did (critic wave 12, MAJOR 3). A drop
-/// that stopped half-way — the mapped LUN's link gone, its `rmdir` refused —
+/// that stopped half-way - the mapped LUN's link gone, its `rmdir` refused -
 /// would otherwise leave the client logged in through an ACL that maps no
 /// LUN. The re-create is the apply's own idempotent ACL part, so running it
 /// over a half-dropped ACL puts back exactly what is missing. The answer:
-///   * `Ok` — dropped and re-created;
-///   * `reset_incomplete: …` — the drop failed, the ACL is whole again;
-///   * `lost_access: …` — the ACL is NOT whole: the initiator cannot reach its
+///   * `Ok` - dropped and re-created;
+///   * `reset_incomplete: …` - the drop failed, the ACL is whole again;
+///   * `lost_access: …` - the ACL is NOT whole: the initiator cannot reach its
 ///     disk until the target is applied again.
 ///
 /// The core re-applies the target on every failure that is not a coded
@@ -3754,8 +3754,8 @@ fn unlink(path: &Path) -> Result<(), String> {
 ///
 /// The ENOTEMPTY branch is the same accommodation `rmdir` makes for the
 /// teardown walkers: configfs deletes an item's attribute files with the item,
-/// so it never happens there, while an ordinary filesystem — the one the tests
-/// build their trees on — keeps them as real files.
+/// so it never happens there, while an ordinary filesystem - the one the tests
+/// build their trees on - keeps them as real files.
 #[cfg(unix)]
 fn remove_object(path: &Path) -> Result<(), String> {
     match std::fs::remove_dir(path) {
@@ -3785,7 +3785,7 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
 /// Removes one configfs object.
 ///
 /// TRAP: configfs deletes an item's ATTRIBUTE files and its DEFAULT GROUPS
-/// together with the item, so `rmdir` is the whole operation there — and
+/// together with the item, so `rmdir` is the whole operation there - and
 /// `unlink` on an attribute returns EPERM, so there is nothing to clear first.
 /// On an ordinary filesystem those are real files and real directories and
 /// `rmdir` alone fails with ENOTEMPTY. Clearing them on that one error is a
@@ -3801,7 +3801,7 @@ fn entries(dir: &Path) -> Vec<PathBuf> {
 ///
 /// ONE function because there are two callers and they disagreed: the
 /// observation filtered (and its doc claimed the filter "keeps the plan from
-/// ever aiming at one"), while `remove_iscsi` walked the directory raw — so
+/// ever aiming at one"), while `remove_iscsi` walked the directory raw - so
 /// every uninstall and every target delete aimed four doomed removals per
 /// initiator and wrote four EPERM lines into the log of an operation an admin
 /// had authorised with a retyped name and a sudo password.
@@ -3811,14 +3811,14 @@ fn is_mapped_lun(name: &str) -> bool {
 
 /// The children of one ACL directory a teardown may aim `rmdir` at.
 ///
-/// Everything else under an ACL is a configfs DEFAULT GROUP — `attrib/`,
-/// `auth/`, `param/`, `fabric_statistics/` — created with the ACL, destroyed
+/// Everything else under an ACL is a configfs DEFAULT GROUP - `attrib/`,
+/// `auth/`, `param/`, `fabric_statistics/` - created with the ACL, destroyed
 /// with it, and EPERM to remove on its own.
 ///
 /// This is a FUNCTION and not four lines inside the walk because the walk
 /// cannot be tested for this: on an ordinary filesystem `rmdir` of an empty
 /// directory succeeds, and `rmdir`'s own ENOTEMPTY fallback
-/// (`clear_plain_children`) removes a non-empty one too — so a fixture cannot
+/// (`clear_plain_children`) removes a non-empty one too - so a fixture cannot
 /// make the wrong version fail, whatever shape it is given. A test that reads
 /// this list can, and does.
 #[cfg(unix)]
@@ -3838,7 +3838,7 @@ fn acl_children_to_remove(acl: &Path) -> Vec<PathBuf> {
 ///
 /// The return value is not decoration. `remove_iscsi`/`remove_nvmet` used to
 /// append "removed" and answer `Ok` no matter how many of these failed, and the
-/// delete path drops the database row BEFORE calling the helper — so a teardown
+/// delete path drops the database row BEFORE calling the helper - so a teardown
 /// that failed left a LIVE EXPORT the app no longer knows about: the client
 /// keeps its disk and the UI has nothing to press. That is the orphan §5.8
 /// forbids, produced by the error path instead of by forgetting to clean up.
@@ -3897,7 +3897,7 @@ struct TpgTeardown {
 
 /// Takes one TPG out of LIO: disable, every ACL (mapped LUNs first), every
 /// portal, every LUN, then the TPG itself. Reports what went and the
-/// backstores the LUNs linked to — which it does NOT remove: the target
+/// backstores the LUNs linked to - which it does NOT remove: the target
 /// teardown removes them, the open-TPG rebuild re-links them.
 ///
 /// A failed disable is logged (`not disabled: …`) and the walk carries on:
@@ -3907,7 +3907,7 @@ struct TpgTeardown {
 fn tear_down_tpg(tpg: &Path, iqn: &str, log: &mut Vec<String>) -> TpgTeardown {
     let mut gone = true;
     let mut disabled = true;
-    // Stop accepting LOGINS first. Not an ordering requirement — MEASURED
+    // Stop accepting LOGINS first. Not an ordering requirement - MEASURED
     // that every removal step below (unlink, `rmdir` of a mapped LUN, of a
     // TPG LUN, of an ACL, of an `np`) succeeds on a live TPG that stays
     // enabled afterwards, which is exactly what `prune_iscsi` relies on.
@@ -3959,12 +3959,12 @@ fn tear_down_tpg(tpg: &Path, iqn: &str, log: &mut Vec<String>) -> TpgTeardown {
 /// `TPG_REBUILD_DISABLED` or `TPG_REBUILD_MAY_SERVE`.
 pub const TPG_REBUILD_FAILED: &str = "tpg_rebuild_failed";
 
-/// `tpg_rebuild_failed: disabled: …` — `enable = 0` went through: LIO refuses
+/// `tpg_rebuild_failed: disabled: …` - `enable = 0` went through: LIO refuses
 /// every login (measured, L3) until an apply succeeds. Nobody is served, the
 /// listed clients included.
 pub const TPG_REBUILD_DISABLED: &str = "tpg_rebuild_failed: disabled";
 
-/// `tpg_rebuild_failed: not_disabled: …` — neither the disable nor the whole
+/// `tpg_rebuild_failed: not_disabled: …` - neither the disable nor the whole
 /// teardown went through: the OLD, OPEN TPG may still accept logins, cached
 /// ACLs included, behind an allowlist the screen already shows. The core
 /// raises its critical alert on exactly this.
@@ -3977,7 +3977,7 @@ pub const TPG_REBUILD_MAY_SERVE: &str = "tpg_rebuild_failed: not_disabled";
 /// LIO forces `cache_dynamic_acls = 1` while `generate_node_acls = 1`
 /// (measured: the plan's `cache_dynamic_acls = 0` write reads back `1` on an
 /// open TPG). So the ACL LIO generated for a client that logged in while the
-/// target was open STAYS in the TPG's ACL list after that client logs out —
+/// target was open STAYS in the TPG's ACL list after that client logs out -
 /// with no session, no `dynamic_sessions` line and no directory under
 /// `acls/`: nothing in configfs names it. Measured: after the exact switch
 /// `plan_iscsi` performs (`generate_node_acls = 0`, `cache_dynamic_acls = 0`,
@@ -3986,19 +3986,19 @@ pub const TPG_REBUILD_MAY_SERVE: &str = "tpg_rebuild_failed: not_disabled";
 /// (only its logout frees the cached ACL, now that caching is off).
 ///
 /// The three candidates, measured with a listed client doing I/O:
-///   * `enable` 1 → 0 → 1 — does NOT clear it (the excluded client got in),
+///   * `enable` 1 → 0 → 1 - does NOT clear it (the excluded client got in),
 ///     and resets every session anyway;
-///   * `mkdir`+`rmdir acls/<name>` — clears it with no effect on anyone else,
+///   * `mkdir`+`rmdir acls/<name>` - clears it with no effect on anyone else,
 ///     but needs the NAME, and nothing in configfs lists a cached ACL: a
 ///     client that logged in and out between two samples is unknowable;
-///   * rebuilding the TPG — clears every cached ACL whatever its name. Cost:
+///   * rebuilding the TPG - clears every cached ACL whatever its name. Cost:
 ///     every session of this target drops once (the listed client was back
 ///     in ~2.2 s, one read stalled ~2 s, no I/O error), and the portal stops
 ///     listening for ~0.3 s.
 ///
 /// So: the rebuild, and only on the switch. It runs when the spec carries an
 /// allowlist, the TPG exists, and its `generate_node_acls` does NOT
-/// positively read `0` (open, or unreadable — a TPG that cannot be shown to
+/// positively read `0` (open, or unreadable - a TPG that cannot be shown to
 /// be closed is treated as open). It takes the TPG down with the same walk as
 /// the target teardown and leaves the backstores (and the target directory)
 /// in place; the caller then observes and plans again, and the plan builds a
@@ -4007,19 +4007,19 @@ pub const TPG_REBUILD_MAY_SERVE: &str = "tpg_rebuild_failed: not_disabled";
 ///
 /// It fails CLOSED: the TPG is disabled before anything is removed, and a
 /// teardown that stops half-way answers `tpg_rebuild_failed` before the
-/// allowlist is written — the target does not serve until an apply succeeds,
+/// allowlist is written - the target does not serve until an apply succeeds,
 /// and that apply sees the TPG still open and rebuilds again.
 ///
 /// WHAT ELSE IT RESETS (critic ACL-fix m-6), by design for an app target: the
 /// fresh TPG gets the kernel's defaults for every `param/*` and `attrib/*` the
-/// plan does not write — a hand-tuned `MaxBurstLength`, `ImmediateData`,
+/// plan does not write - a hand-tuned `MaxBurstLength`, `ImmediateData`,
 /// `FirstBurstLength` or `default_cmdsn_depth` is gone after the switch. The
 /// plan manages `generate_node_acls`, `cache_dynamic_acls`,
 /// `demo_mode_write_protect`, `authentication` and `AuthMethod`; nothing else
 /// of the TPG is this app's, and the job-log line says so.
 ///
-/// `Ok(None)` — nothing to do; `Ok(Some(line))` — rebuilt, a line for the job
-/// log; `Err` — the coded failure above.
+/// `Ok(None)` - nothing to do; `Ok(Some(line))` - rebuilt, a line for the job
+/// log; `Err` - the coded failure above.
 #[cfg(unix)]
 pub fn rebuild_open_tpg(root: &Path, spec: &IscsiTargetSpec) -> Result<Option<String>, String> {
     if !spec.allowlisted() {
@@ -4043,14 +4043,14 @@ pub fn rebuild_open_tpg(root: &Path, spec: &IscsiTargetSpec) -> Result<Option<St
         let (head, state) = if teardown.disabled {
             (
                 TPG_REBUILD_DISABLED,
-                "logins are switched off (enable = 0), so no client — listed or not — is served until an \
+                "logins are switched off (enable = 0), so no client - listed or not - is served until an \
                  apply succeeds",
             )
         } else {
             (
                 TPG_REBUILD_MAY_SERVE,
                 "logins could NOT be switched off, so the old OPEN portal group may still accept any \
-                 client, including one the allowlist excludes — stop the target",
+                 client, including one the allowlist excludes - stop the target",
             )
         };
         return Err(format!(
@@ -4073,14 +4073,14 @@ pub fn rebuild_open_tpg(root: &Path, spec: &IscsiTargetSpec) -> Result<Option<St
 
 /// THE predicate of `rebuild_open_tpg`: an allowlisted spec over a TPG that
 /// exists and whose `generate_node_acls` does not positively read `0` (open,
-/// or unreadable — a TPG that cannot be shown to be closed is treated as
+/// or unreadable - a TPG that cannot be shown to be closed is treated as
 /// open). Pure, so the core's preview asks the very same question
 /// (`needs_rebuild`, critic ACL-fix m-5).
 pub fn rebuild_needed(allowlisted: bool, tpg_exists: bool, generate_node_acls: Option<&str>) -> bool {
     allowlisted && tpg_exists && generate_node_acls != Some("0")
 }
 
-/// Whether the next apply of `spec` over `observed` rebuilds the TPG — and so
+/// Whether the next apply of `spec` over `observed` rebuilds the TPG - and so
 /// resets every session of the target once (~2 s; the portal does not listen
 /// for ~0.3 s, measured). For a preview; the apply itself decides on its own
 /// fresh reading.
@@ -4103,9 +4103,9 @@ pub fn execute_iscsi_apply(root: &Path, spec: &IscsiTargetSpec) -> Result<String
     let mut plan = plan_iscsi(spec, &observe_iscsi(root, spec)).map_err(|e| e.to_string())?;
     // An OPEN target that now gets an allowlist is rebuilt first, or the ACLs
     // LIO cached for its former clients keep letting them in (measured on
-    // rig11 — see `rebuild_open_tpg`). Only after the plan above accepted the
+    // rig11 - see `rebuild_open_tpg`). Only after the plan above accepted the
     // spec, so a refusal never costs a teardown; and then observed and planned
-    // AGAIN — the first plan was diffed against the old TPG and would skip
+    // AGAIN - the first plan was diffed against the old TPG and would skip
     // writes the fresh one needs.
     let rebuilt = rebuild_open_tpg(root, spec)?;
     // From here on every failure carries the rebuild line IN FRONT (critic
@@ -4114,7 +4114,7 @@ pub fn execute_iscsi_apply(root: &Path, spec: &IscsiTargetSpec) -> Result<String
     // happened. One line: the core keeps only the first line of a helper's
     // error, and every coded head is found by `contains`.
     let with_rebuilt = |error: String| match &rebuilt {
-        Some(line) => format!("{line} — and then: {error}"),
+        Some(line) => format!("{line} - and then: {error}"),
         None => error,
     };
     if rebuilt.is_some() {
@@ -4129,10 +4129,10 @@ pub fn execute_iscsi_apply(root: &Path, spec: &IscsiTargetSpec) -> Result<String
     };
     // The post-condition of an allowlist (MAJOR 27 F3): no excluded client is
     // still logged in. Re-read AFTER the plan, and the TPG toggled when one
-    // is — see `enforce_allowlist`. Only a reset that did not hold fails the
+    // is - see `enforce_allowlist`. Only a reset that did not hold fails the
     // apply.
     let enforced = enforce_allowlist(root, spec).map_err(with_rebuilt)?;
-    // The rendered plan goes into the job log — `render` is the only rendering
+    // The rendered plan goes into the job log - `render` is the only rendering
     // there is and it prints `***` for every secret.
     Ok(format!(
         "{}{}\n{}{}iSCSI target {} applied ({} configfs steps)",
@@ -4148,7 +4148,7 @@ pub fn execute_iscsi_apply(root: &Path, spec: &IscsiTargetSpec) -> Result<String
 /// The error of a plan that failed part-way, with the allowlist's
 /// post-condition run anyway when the failure came AFTER the TPG was closed
 /// (critic wave 12 R3-2): `generate_node_acls` already reads `0`, so the
-/// clients the list excludes can no longer log in — but the ones logged in
+/// clients the list excludes can no longer log in - but the ones logged in
 /// through a generated ACL are still there, and the sweep's retry (backed off
 /// up to 5 min) was the only thing that would have reset them. Their reset is
 /// not worth waiting for: it runs now, and its outcome joins the error.
@@ -4210,7 +4210,7 @@ pub fn remove_iscsi(root: &Path, iqn: &str) -> Result<Vec<String>, String> {
     }
     if !gone {
         // The whole point of the return value. An `Ok` here with a failed
-        // `rmdir` behind it told the delete path "done" — and that path has
+        // `rmdir` behind it told the delete path "done" - and that path has
         // ALREADY dropped the database row, so the export stays in the kernel
         // serving a client while the app has no record of it and the UI has
         // nothing to press. §5.8's orphan, made by the error path.
@@ -4232,7 +4232,7 @@ pub fn remove_iscsi(root: &Path, iqn: &str) -> Result<Vec<String>, String> {
 /// A PORT is only removed when our subsystem was the last one on it: ports are
 /// node-wide (see `observe_nvmet`), so tearing one down while another
 /// subsystem still answers there would take a target down that nobody asked
-/// about. A HOST object is removed on the same rule — it may be on the
+/// about. A HOST object is removed on the same rule - it may be on the
 /// allowlist of a second subsystem.
 #[cfg(unix)]
 pub fn remove_nvmet(root: &Path, nqn: &str) -> Result<Vec<String>, String> {
@@ -4289,7 +4289,7 @@ pub fn remove_nvmet(root: &Path, nqn: &str) -> Result<Vec<String>, String> {
             .unwrap_or_default();
         // THE one question, asked through the one function. This used to be a
         // fourth hand-written answer to it, which is exactly what
-        // `HostVerdict`'s doc-comment claims does not exist any more — and the
+        // `HostVerdict`'s doc-comment claims does not exist any more - and the
         // claim was false for `remove` alone.
         //
         // The subsystem being removed is already gone from configfs by this
@@ -4297,7 +4297,7 @@ pub fn remove_nvmet(root: &Path, nqn: &str) -> Result<Vec<String>, String> {
         // sees only the OTHER subsystems: anything it finds is a reason to
         // leave the object alone. MEASURED (obs. 43): the surviving
         // subsystem's key is unchanged by our unlink, and (obs. 42/44) the
-        // kernel would refuse this `rmdir` with EBUSY anyway — app and kernel
+        // kernel would refuse this `rmdir` with EBUSY anyway - app and kernel
         // hold the same invariant from two sides.
         if linked_host_owners(root, &name, None) > 0 {
             continue;
@@ -4327,27 +4327,27 @@ pub fn remove_nvmet(root: &Path, nqn: &str) -> Result<Vec<String>, String> {
 
 /// Where the kernel publishes the controllers attached to an nvmet subsystem.
 ///
-/// TRAP — this is NOT configfs, and that is the whole reason reading it is a
+/// TRAP - this is NOT configfs, and that is the whole reason reading it is a
 /// catalog entry instead of an ordinary read the way LIO's `dynamic_sessions`
 /// is. configfs carries the DESIRED state of a subsystem and says nothing
 /// about who is attached to it; nvmet keeps its live controllers in debugfs,
-/// which needs `CONFIG_NVME_TARGET_DEBUGFS` (kernel 6.11 and newer — the first
+/// which needs `CONFIG_NVME_TARGET_DEBUGFS` (kernel 6.11 and newer - the first
 /// commit of `drivers/nvme/target/debugfs.c` is from June 2024) and sits under
 /// a mountpoint that is `0700 root:root`.
 ///
 /// Layout, MEASURED with a controller attached over TCP:
 /// `<root>/<subsystem nqn>/ctrl1/` holding exactly `hostnqn`, `host_traddr`,
 /// `kato`, `port`, `state`, `tls_concat`, `tls_key`. The controller directory
-/// carries the `ctrl` prefix — `snprintf(name, sizeof(name), "ctrl%d",
-/// ctrl->cntlid)` — and since 6.16 a subsystem also has `ns<N>` directories,
+/// carries the `ctrl` prefix - `snprintf(name, sizeof(name), "ctrl%d",
+/// ctrl->cntlid)` - and since 6.16 a subsystem also has `ns<N>` directories,
 /// which are not associations and are skipped by the same rule.
 pub const NVMET_DEBUGFS: &str = "/sys/kernel/debug/nvmet";
 
-/// One controller attached to a subsystem right now — an NVMe-oF association,
+/// One controller attached to a subsystem right now - an NVMe-oF association,
 /// which is what "session" means for this protocol.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct NvmetController {
-    /// The controller id the kernel gave this association — the digits of the
+    /// The controller id the kernel gave this association - the digits of the
     /// `ctrl<N>` directory.
     pub cntlid: String,
     /// The NQN the host declared, with the same caveat as every other NQN in
@@ -4362,7 +4362,7 @@ pub struct NvmetController {
     pub port: String,
     /// The controller state VERBATIM. Measured on a live association it reads
     /// `ready`; no other value is documented anywhere, so nothing in this
-    /// codebase may filter or branch on the string — it is shown, and that is
+    /// codebase may filter or branch on the string - it is shown, and that is
     /// all. A controller in a state this build has never seen is still a
     /// controller, and dropping it would understate the blast radius.
     pub state: String,
@@ -4401,7 +4401,7 @@ impl NvmetSessions {
 /// Reads every attached controller out of the nvmet debugfs tree.
 ///
 /// Takes the root as an argument so the walk is testable on a directory tree a
-/// test builds — the same reason every other function in this file renders a
+/// test builds - the same reason every other function in this file renders a
 /// plan instead of touching the kernel directly.
 ///
 /// A tree that is not there is reported as unavailable, never as "no sessions".
@@ -4409,7 +4409,7 @@ impl NvmetSessions {
 pub fn read_nvmet_sessions(root: &Path) -> NvmetSessions {
     if !root.is_dir() {
         return NvmetSessions::unavailable(format!(
-            "{} does not exist — this kernel has no CONFIG_NVME_TARGET_DEBUGFS, or debugfs is not mounted",
+            "{} does not exist - this kernel has no CONFIG_NVME_TARGET_DEBUGFS, or debugfs is not mounted",
             root.display()
         ));
     }
@@ -4428,7 +4428,7 @@ pub fn read_nvmet_sessions(root: &Path) -> NvmetSessions {
         // A subsystem directory is named by its NQN, and the NQN is also the
         // key the caller matches a target's `wwn` against. A name this process
         // cannot represent would silently never match, and the answer would be
-        // a confident "nobody is connected" — so it makes the whole read
+        // a confident "nobody is connected" - so it makes the whole read
         // unknown instead. Unreachable today (an NQN is restricted ASCII); it
         // is the same class of bug as reading the wrong directory name.
         let Some(nqn) = subsystem.file_name().to_str().map(str::to_owned) else {
@@ -4439,7 +4439,7 @@ pub fn read_nvmet_sessions(root: &Path) -> NvmetSessions {
             ));
         };
         // A subsystem directory this node could not read is UNKNOWN, not
-        // empty — the same rule as the non-UTF8 name above, and for the same
+        // empty - the same rule as the non-UTF8 name above, and for the same
         // reason: the alternative answer is a confident "nobody is connected",
         // printed as a `0` in the delete dialog's blast radius, for a
         // subsystem that may have three hosts writing to it. A read that
@@ -4448,7 +4448,7 @@ pub fn read_nvmet_sessions(root: &Path) -> NvmetSessions {
             Ok(children) => children,
             Err(e) => {
                 return NvmetSessions::unavailable(format!(
-                    "{} cannot be read: {e} — this node cannot tell how many hosts are \
+                    "{} cannot be read: {e} - this node cannot tell how many hosts are \
                      attached to {nqn}",
                     dir.display()
                 ))
@@ -4458,9 +4458,9 @@ pub fn read_nvmet_sessions(root: &Path) -> NvmetSessions {
         for child in children.flatten() {
             let name = child.file_name().to_string_lossy().into_owned();
             // `debugfs.c`: `snprintf(name, sizeof(name), "ctrl%d",
-            // ctrl->cntlid)`. Everything else under a subsystem —
+            // ctrl->cntlid)`. Everything else under a subsystem -
             // nvmet's own attribute files, and the `ns<N>` directories a
-            // 6.16 kernel adds — is not an association, and counting one
+            // 6.16 kernel adds - is not an association, and counting one
             // would inflate the number the delete dialog states its blast
             // radius with.
             let Some(cntlid) = name.strip_prefix("ctrl") else {
@@ -4563,7 +4563,7 @@ mod tests {
         }
     }
 
-    /// A node where nothing of this target exists yet — the FIRST apply: no
+    /// A node where nothing of this target exists yet - the FIRST apply: no
     /// backstore, no ACL, no portal, no LUN.
     fn fresh() -> IscsiObserved {
         fresh_for(&iscsi(IscsiAuth::default(), vec![]))
@@ -4585,7 +4585,7 @@ mod tests {
     }
 
     /// `ports` new port slots numbered from 1 and `namespaces` namespaces that
-    /// do not exist yet — the first apply of an NVMe-oF subsystem.
+    /// do not exist yet - the first apply of an NVMe-oF subsystem.
     fn fresh_nvmet(ports: u32, namespaces: u32) -> NvmetObserved {
         NvmetObserved {
             ports: (1..=ports)
@@ -4629,7 +4629,7 @@ mod tests {
         // never reach the attribute at all.
         assert!(text.contains("/tpgt_1/auth/userid = NULL\n"), "{text}");
         assert!(text.contains("/tpgt_1/auth/password = NULL\n"), "{text}");
-        // `authenticate_target` is CONFIGFS_ATTR_RO in LIO — measured: the
+        // `authenticate_target` is CONFIGFS_ATTR_RO in LIO - measured: the
         // write fails with EACCES even as root, and the kernel derives the
         // flag from the mutual pair by itself. No plan may carry it.
         assert!(!text.contains("authenticate_target"), "{text}");
@@ -4646,7 +4646,7 @@ mod tests {
         assert!(text.contains("/tpgt_1/auth/userid = vmware01\n"), "{text}");
         // Mutual CHAP is expressed by WRITING the mutual pair and nothing
         // else: `authenticate_target` is read-only and LIO sets it itself once
-        // `userid_mutual` and `password_mutual` are in (measured on a node —
+        // `userid_mutual` and `password_mutual` are in (measured on a node -
         // the attribute read 0 before and 1 after).
         assert!(!text.contains("authenticate_target"), "{text}");
         assert!(text.contains("/tpgt_1/auth/userid_mutual = helios\n"), "{text}");
@@ -4656,7 +4656,7 @@ mod tests {
         // secret may appear in it in any form.
         assert!(!text.contains("sekret-inicjatora"), "{text}");
         assert!(!text.contains("sekret-targetu-1"), "{text}");
-        // The values ARE in the plan the wrapper executes — the redaction is
+        // The values ARE in the plan the wrapper executes - the redaction is
         // in the rendering, not in the data.
         assert!(plan.iter().any(|s| matches!(
             s,
@@ -4668,7 +4668,7 @@ mod tests {
     fn the_initiator_allowlist_is_a_filter_and_not_authentication() {
         let listed = vec!["iqn.1998-01.com.vmware:esx01".to_string()];
         // With an allowlist and no CHAP: LIO stops generating ACLs, so only
-        // the listed IQN gets in — but nothing authenticates it, because an
+        // the listed IQN gets in - but nothing authenticates it, because an
         // IQN is a string the client picks for itself.
         let open = plan_iscsi(&iscsi(IscsiAuth::default(), listed.clone()), &fresh()).expect("plan");
         let text = render(&open);
@@ -4886,7 +4886,7 @@ mod tests {
     // references are symlinks, so a tree built with `std::fs` exercises the
     // walkers for real: the same readdir, the same unlink, the same rmdir.
     // What a temp directory cannot reproduce is the kernel creating an
-    // object's attribute files on mkdir — so the fixtures below create them,
+    // object's attribute files on mkdir - so the fixtures below create them,
     // which is exactly what the plan expects to find.
 
     struct TempTree(PathBuf);
@@ -4930,7 +4930,7 @@ mod tests {
     ///
     /// Fixtures that built a host as an empty directory, or with one file in
     /// it, exercised the `None => wanted.is_empty()` branch of
-    /// `hosts_matching_spec` — which is UNREACHABLE on a live node. That is
+    /// `hosts_matching_spec` - which is UNREACHABLE on a live node. That is
     /// the mechanism, twice over now, by which this suite agreed with the code
     /// about a world neither of them lives in: it hid the obs.-53 regression
     /// for a round, and the ACL default groups of MAJ-02 for nine.
@@ -4950,7 +4950,7 @@ mod tests {
     fn an_absent_debugfs_reads_as_unknown_and_never_as_zero_sessions() {
         // The distinction the whole feature rests on: a kernel without
         // CONFIG_NVME_TARGET_DEBUGFS, or a node with debugfs unmounted, must
-        // not be reported as a subsystem nobody is connected to — that number
+        // not be reported as a subsystem nobody is connected to - that number
         // would end up in the delete dialog's blast radius.
         let missing = read_nvmet_sessions(Path::new("/proc/self/definitely-not-debugfs"));
         assert!(!missing.available);
@@ -4967,7 +4967,7 @@ mod tests {
         // attached over TCP: the subsystem directory held exactly `ctrl1`,
         // carrying `hostnqn`, `host_traddr`, `kato`, `port`, `state`,
         // `tls_concat`, `tls_key`, and `state` read `ready`. A bare `2` is not
-        // a controller and never was — the previous fixture described what the
+        // a controller and never was - the previous fixture described what the
         // code assumed, which is how a filter that rejected every real
         // controller passed its own test and reported a confident zero.
         tree.attr(&format!("{nqn}/ctrl10/hostnqn"), "nqn.2014-08.org.nvmexpress:uuid:esx02\n");
@@ -4992,7 +4992,7 @@ mod tests {
         assert!(found.available && found.reason.is_empty());
         let live = found.controllers.get(nqn).expect("subsystem");
         // Numeric order, not lexicographic: controller 2 comes before 10, and
-        // the id carries no `ctrl` prefix — `sessions_from` prints it as
+        // the id carries no `ctrl` prefix - `sessions_from` prints it as
         // "controller {id}" when the host has not named itself.
         assert_eq!(
             live.iter().map(|c| c.cntlid.as_str()).collect::<Vec<_>>(),
@@ -5000,7 +5000,7 @@ mod tests {
         );
         assert_eq!(live[0].hostnqn, "nqn.2014-08.org.nvmexpress:uuid:esx01");
         assert_eq!(live[0].host_traddr, "192.168.10.24");
-        // The state is carried VERBATIM — measured as `ready`, and nothing
+        // The state is carried VERBATIM - measured as `ready`, and nothing
         // branches on it.
         assert_eq!(live[1].state, "ready");
         assert!(found
@@ -5023,7 +5023,7 @@ mod tests {
         let dir = tree.dir(nqn);
         // 0000: the walk can still see the directory (the parent is readable)
         // and still cannot list it. Root ignores the mode, so the assertion is
-        // only meaningful unprivileged — where the check matters, since the
+        // only meaningful unprivileged - where the check matters, since the
         // core reads this through the helper but the walk itself is ordinary.
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).expect("mode");
@@ -5031,7 +5031,7 @@ mod tests {
         let readable_anyway = std::fs::read_dir(&dir).is_ok();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("restore");
         if readable_anyway {
-            // Running as root, where a 0000 directory is still listable — most
+            // Running as root, where a 0000 directory is still listable - most
             // CI images. The mode cannot make the read fail here, so the same
             // property is asserted through a path that CANNOT be read by
             // anyone: a subsystem entry that is not a directory at all.
@@ -5070,7 +5070,7 @@ mod tests {
         // The DEFAULT GROUPS the kernel creates with every ACL. They are not
         // decoration in this fixture: an ACL without them is a shape configfs
         // never produces, and building one is what hid a teardown that aimed
-        // `rmdir` at all four of them — EPERM each, four noise lines per
+        // `rmdir` at all four of them - EPERM each, four noise lines per
         // initiator in the log of a retype-gated destructive operation.
         //
         // The same fixture-shape mechanism hid the obs.-53 regression a round
@@ -5085,7 +5085,7 @@ mod tests {
         ] {
             // WITH an attribute file inside, which is what makes this fixture
             // able to fail: a default group configfs would refuse to `rmdir`
-            // is, on an ordinary filesystem, a NON-EMPTY directory — so a
+            // is, on an ordinary filesystem, a NON-EMPTY directory - so a
             // teardown that aims at one logs "not removed: Directory not
             // empty" here, exactly where the kernel would log EPERM. An empty
             // stand-in would have been silently removed and the assertion
@@ -5118,7 +5118,7 @@ mod tests {
         // fail. On an ordinary filesystem `rmdir` of an empty directory
         // succeeds, and `rmdir`'s own ENOTEMPTY fallback removes a non-empty
         // one, so the wrong version leaves no trace whatever shape the fixture
-        // is given. That is what the previous attempt got wrong — it reasoned
+        // is given. That is what the previous attempt got wrong - it reasoned
         // about the fixture instead of running the wrong version against it.
         // The decision is asserted in
         // `a_teardown_never_aims_at_an_acls_default_groups`, which CAN fail.
@@ -5212,7 +5212,7 @@ mod tests {
         // …and the plan must not rewrite the two it reused. nvmet returns
         // -EACCES for any `addr_*` write on a port a subsystem is linked into,
         // so a plan that touched them could never bring up a SECOND subsystem
-        // on an address the node is already serving — which is the whole point
+        // on an address the node is already serving - which is the whole point
         // of sharing a port.
         let text = render(&plan_nvmet(&spec, &observed).expect("plan"));
         assert!(!text.contains("/ports/1/addr_"), "port 1 was rewritten:\n{text}");
@@ -5238,7 +5238,7 @@ mod tests {
         // portal-drift alert tells the admin "the target stays as it is until
         // an admin re-picks the interface". If re-picking merely ADDS a port,
         // the subsystem keeps answering on the address the admin just stopped
-        // choosing — a raw disk served on a network nobody picked, which is
+        // choosing - a raw disk served on a network nobody picked, which is
         // the exact exposure the drift policy exists to prevent.
         let tree = TempTree::new("nvmet-port-prune");
         let mut spec = nvmet(vec![], true);
@@ -5269,7 +5269,7 @@ mod tests {
             .find(&format!("\nlink /sys/kernel/config/nvmet/ports/2/subsystems/{}", spec.nqn))
             .expect("the new port keeps its link");
         // Both the old address AND the transport that was dropped stop
-        // answering — a `tcp+rdma` → `tcp` edit is the same bug wearing
+        // answering - a `tcp+rdma` → `tcp` edit is the same bug wearing
         // another hat.
         for id in [1, 3] {
             let unlink = text
@@ -5306,7 +5306,7 @@ mod tests {
         assert!(!text.contains("/namespaces/1/device_path"), "{text}");
         assert!(!text.contains("/namespaces/1/enable"), "{text}");
 
-        // The zvol behind it changed: disable, rewrite, enable — in that order.
+        // The zvol behind it changed: disable, rewrite, enable - in that order.
         let mut moved = spec.clone();
         moved.namespaces[0].device_path = "/dev/zvol/fast/inny".into();
         let observed = observe_nvmet(&tree.0, &moved);
@@ -5349,7 +5349,7 @@ mod tests {
 
         // The node now holds exactly what the first apply wrote: the TPG is
         // live and the backstore is configured with the right serial and group
-        // id. This is the SECOND apply — the normal case, because `apply`
+        // id. This is the SECOND apply - the normal case, because `apply`
         // re-renders every target on every mutation of any target.
         tree.attr("iscsi/iqn.2026-09.pl.euvic:helios.vm-store/tpgt_1/enable", "1\n");
         tree.attr(&format!("{dev_rel}/enable"), "1\n");
@@ -5362,7 +5362,7 @@ mod tests {
         let observed = observe_iscsi(&tree.0, &spec);
         let second = render(&plan_iscsi(&spec, &observed).expect("plan"));
         // THE regression this test exists for: LIO's disable branch is
-        // `iscsit_tpg_disable_portal_group(tpg, 1)` — force=1 — which logs
+        // `iscsit_tpg_disable_portal_group(tpg, 1)` - force=1 - which logs
         // every initiator of the target out. A reconcile must never emit it,
         // and it never needed to: `param/*` and `attrib/*` are writable on a
         // live TPG (measured).
@@ -5385,8 +5385,8 @@ mod tests {
     fn a_second_apply_writes_only_what_the_kernel_does_not_already_hold() {
         // "Skips the writes the kernel refuses" is not the same claim as
         // "writes only what differs", and for two rounds this file only did
-        // the first. Everything else — the four `attrib/*`, `param/AuthMethod`,
-        // the three ALUA attributes, `np/iser` and `{tpg}/enable` — went out
+        // the first. Everything else - the four `attrib/*`, `param/AuthMethod`,
+        // the three ALUA attributes, `np/iser` and `{tpg}/enable` - went out
         // unconditionally on every apply of every target, which is ~15 writes
         // per target that nobody asked for and a job log in which the lines
         // that DID change cannot be found.
@@ -5410,7 +5410,7 @@ mod tests {
             &format!("T10 VPD Unit Serial Number: {}\n", lun.uuid),
         );
         tree.attr(&format!("{dev_rel}/alua/tentanas_gp1/tg_pt_gp_id"), "1\n");
-        // `Implicit`, not `1` — MEASURED (run 5). The plan WRITES `1` here and
+        // `Implicit`, not `1` - MEASURED (run 5). The plan WRITES `1` here and
         // the kernel PRINTS the word, so a fixture carrying `1` pins a reading
         // no real LIO produces and hides a rewrite happening on every apply.
         tree.attr(&format!("{dev_rel}/alua/tentanas_gp1/alua_access_type"), "Implicit\n");
@@ -5434,7 +5434,7 @@ mod tests {
             assert!(!text.contains(skipped), "{skipped} was rewritten for nothing:\n{text}");
         }
 
-        // A value that DID change is still written — the skip is a comparison,
+        // A value that DID change is still written - the skip is a comparison,
         // not a "the object exists" shortcut.
         let mut chapped = iscsi(mutual_chap(), vec![]);
         chapped.portals[0].transport = "iser".to_string();
@@ -5481,7 +5481,7 @@ mod tests {
         // BOTH ACLs carry the configfs default groups the kernel creates with
         // them. Without these no fixture reaching `plan_iscsi` had the shape
         // in which a regression of `observe_iscsi`'s `mapped_lun` filter is
-        // visible — and that regression is heavier than the teardown's: the
+        // visible - and that regression is heavier than the teardown's: the
         // plan would emit `rmdir …/acls/<iqn>/auth`, `apply_plan` stops at the
         // first failed step, and the target would never enter the kernel at
         // all. The teardown version only made noise.
@@ -5511,7 +5511,7 @@ mod tests {
         // the ACL: configfs refuses `rmdir` on a group that still has
         // children. MEASURED on a LIVE target: the unlink and all three
         // `rmdir`s succeed while `{tpg}/enable` reads 1, and it still reads 1
-        // afterwards — revoking an initiator does not take the target down.
+        // afterwards - revoking an initiator does not take the target down.
         let unlink = text
             .find(&format!("unlink /sys/kernel/config/target/{tpg_rel}/acls/{stale}/lun_0/tentanas_vm_store_lun0"))
             .expect("the mapped link is removed");
@@ -5525,7 +5525,7 @@ mod tests {
         // The old portal stops listening; the one the spec names does not.
         assert!(text.contains(&format!("rmdir /sys/kernel/config/target/{tpg_rel}/np/192.168.1.9:3260\n")), "{text}");
         assert!(!text.contains(&format!("rmdir /sys/kernel/config/target/{tpg_rel}/np/10.10.0.5:3260")), "{text}");
-        // NOTHING is aimed at a default group. This assertion CAN fail —
+        // NOTHING is aimed at a default group. This assertion CAN fail -
         // unlike the teardown's, which no fixture shape could make fail: here
         // the plan is TEXT, so a `rmdir …/auth` appears in it whether or not
         // any filesystem would have obliged.
@@ -5547,7 +5547,7 @@ mod tests {
         // With `generate_node_acls = 1` LIO creates an ACL of its own for every
         // initiator that logs in, and configfs publishes NOTHING that tells one
         // of those from a leftover of ours: `lio_target_initiator_attrs` is
-        // `info`, `cmdsn_depth`, `tag` — there is no `dynamic_node_acl`. So the
+        // `info`, `cmdsn_depth`, `tag` - there is no `dynamic_node_acl`. So the
         // only safe reading is the session: removing a connected ACL would
         // force-log-out a live client on every reconcile, while a stale one
         // still carries credentials that would let its initiator in after the
@@ -5584,7 +5584,7 @@ mod tests {
         // The failure this is written against: with no allowlist, three
         // clients are logged in through ACLs LIO generated. A kernel that
         // renames `info`, or one read that fails with EIO, used to read as
-        // "no session" for all three — and `rmdir` of an ACL is
+        // "no session" for all three - and `rmdir` of an ACL is
         // `core_tpg_del_initiator_node_acl`, which force-logs-out whoever is
         // on it. A failed read is not a measurement of an empty one.
         let tree = TempTree::new("acl-info-unreadable");
@@ -5592,7 +5592,7 @@ mod tests {
         let tpg_rel = "iscsi/iqn.2026-09.pl.euvic:helios.vm-store/tpgt_1";
         let unreadable = "iqn.1998-01.com.vmware:esx07";
         let blank = "iqn.1998-01.com.vmware:esx08";
-        // No `info` at all — the attribute the kernel is expected to publish
+        // No `info` at all - the attribute the kernel is expected to publish
         // is simply not there.
         tree.dir(&format!("{tpg_rel}/acls/{unreadable}"));
         // Present but empty: LIO's idle answer is a whole sentence, so an ACL
@@ -5638,7 +5638,7 @@ mod tests {
         tree.dir(&format!("core/iblock_0/{gone}/alua/tentanas_gp2"));
         tree.dir(&format!("core/iblock_0/{gone}/alua/default_tg_pt_gp"));
         std::os::unix::fs::symlink(&dev, lun_dir.join(gone)).expect("backstore link");
-        // The LUN the spec keeps, with its own backstore — which must not be
+        // The LUN the spec keeps, with its own backstore - which must not be
         // touched by any of this.
         let kept = &spec.luns[0].name;
         let kept_dir = tree.dir(&format!("{tpg_rel}/lun/lun_0"));
@@ -5664,7 +5664,7 @@ mod tests {
         // (-EBUSY) or one that still has children (-ENOTEMPTY), so the order
         // is the plan's job: LUN directory, then the group, then the device.
         assert!(rm_lun < rm_group && rm_group < rm_dev, "{text}");
-        // `default_tg_pt_gp` belongs to the device and goes with it — a
+        // `default_tg_pt_gp` belongs to the device and goes with it - a
         // `rmdir` of it would be EPERM.
         assert!(!text.contains("default_tg_pt_gp"), "{text}");
         // Nothing the spec still exports is ever a removal candidate.
@@ -5673,14 +5673,14 @@ mod tests {
 
     #[test]
     fn the_unit_serial_is_never_rewritten_on_a_lun_the_kernel_is_exporting() {
-        // MEASURED: `{dev}/wwn/vpd_unit_serial` is EINVAL — "Unable to set VPD
-        // Unit Serial while active 1 $FABRIC_MOD exports exist" — from the
+        // MEASURED: `{dev}/wwn/vpd_unit_serial` is EINVAL - "Unable to set VPD
+        // Unit Serial while active 1 $FABRIC_MOD exports exist" - from the
         // moment a LUN links to the backstore, and `apply_plan` stops at the
         // first failed step. So this write may never be emitted for an
         // exported device, whatever the serial reads as.
         //
         // NOT measured: the LABEL the show method prints. That is why the
-        // comparison is a suffix match — a strict parse of a label that
+        // comparison is a suffix match - a strict parse of a label that
         // changed would yield an empty serial, and an empty serial never
         // equals the uuid, so the strict version would emit exactly the write
         // the kernel refuses and break the second apply of every target.
@@ -5705,7 +5705,7 @@ mod tests {
         // A label nobody can parse over a serial that is genuinely WRONG is
         // still not written while the LUN is exported: the kernel would refuse
         // it and take the whole reconcile down. There is nothing to be done
-        // about it here — the export is what has to go first.
+        // about it here - the export is what has to go first.
         tree.attr(
             &format!("core/iblock_0/{}/wwn/vpd_unit_serial", lun.name),
             "something else entirely\n",
@@ -5714,7 +5714,7 @@ mod tests {
         let text = render(&plan_iscsi(&spec, &observed).expect("plan"));
         assert!(!text.contains("vpd_unit_serial"), "{text}");
 
-        // And on a backstore nothing exports yet — the first apply — it IS
+        // And on a backstore nothing exports yet - the first apply - it IS
         // written, because that is the only moment the kernel accepts it.
         std::fs::remove_file(lun_dir.join(&lun.name)).expect("unlink");
         let observed = observe_iscsi(&tree.0, &spec);
@@ -5729,7 +5729,7 @@ mod tests {
         // `attr_allow_any_host = 1` is EINVAL ("Can't set allow_any_host when
         // explicit hosts are set!"); after the unlink the same write succeeds.
         // Switching an authenticated subsystem to "no authentication"
-        // therefore fails halfway unless the links go first — and the host
+        // therefore fails halfway unless the links go first - and the host
         // that lost its place keeps its access.
         let tree = TempTree::new("nvmet-prune");
         let open = nvmet(vec![], true);
@@ -5756,9 +5756,9 @@ mod tests {
             .expect("allow_any_host is written");
         assert!(unlink < allow, "the unlink must come first:\n{text}");
         // And the host it dropped does not go on holding the key of an
-        // allowlist it is no longer on. The key cannot be WRITTEN away —
+        // allowlist it is no longer on. The key cannot be WRITTEN away -
         // obs. 37: every sentinel is EINVAL and the empty string is a silent
-        // no-op — so the OBJECT goes, which obs. 24 showed is what makes the
+        // no-op - so the OBJECT goes, which obs. 24 showed is what makes the
         // attribute fresh again. Nothing else references it here.
         assert!(!text.contains(&format!("clear /sys/kernel/config/nvmet/hosts/{host}")), "{text}");
         assert!(
@@ -5771,7 +5771,7 @@ mod tests {
         assert!(off < rm, "{text}");
 
         // THE OTHER DIRECTION, measured separately (obs. 31): linking a host
-        // while `attr_allow_any_host` still reads 1 is refused too — "nvmet:
+        // while `attr_allow_any_host` still reads 1 is refused too - "nvmet:
         // can't add hosts when allow_any_host is set!". So turning
         // authentication ON needs the flag cleared BEFORE the link, or the
         // subsystem stays open to everyone while the apply reports a host it
@@ -5787,7 +5787,7 @@ mod tests {
             false,
         );
         let mut observed = observe_nvmet(&tree.0, &authenticated);
-        // The node currently allows anyone — the state this edit leaves.
+        // The node currently allows anyone - the state this edit leaves.
         observed.allow_any_host = "1".to_string();
         let text = render(&plan_nvmet(&authenticated, &observed).expect("plan"));
         let clear = text
@@ -5811,7 +5811,7 @@ mod tests {
         // target (§6.1), so two zvols handed to the same VMware host are two
         // targets carrying the same host NQN. Taking the object away because
         // it left one allowlist took the other one's client offline at its
-        // next reconnect — silently, with that row still green.
+        // next reconnect - silently, with that row still green.
         let tree = TempTree::new("nvmet-shared-host");
         let host = "nqn.2014-08.org.nvmexpress:uuid:esx01";
         let spec = nvmet(vec![], true);
@@ -5837,7 +5837,7 @@ mod tests {
         assert!(!text.contains(&format!("rmdir /sys/kernel/config/nvmet/hosts/{host}")), "{text}");
         assert!(text.contains("still allows this host"), "the job log says what it left alone:\n{text}");
 
-        // With the OTHER subsystem gone, the same plan removes the object —
+        // With the OTHER subsystem gone, the same plan removes the object -
         // which IS the clear, because a key cannot be written away (obs. 37)
         // and a recreated object comes back empty (obs. 24). This is the
         // counter-example that proves the guard is a condition and not a
@@ -5866,7 +5866,7 @@ mod tests {
         // The write side of the node-wide host object, and the one this used
         // to get wrong in the loudest possible way: the plan wrote the key
         // unconditionally, so saving target A changed the credential target
-        // B's client was authenticating with — and the wizard promised in five
+        // B's client was authenticating with - and the wizard promised in five
         // languages that it would not.
         //
         // One object holds one key. There is no apply that serves both, so the
@@ -5881,7 +5881,7 @@ mod tests {
             dhchap_dhgroup: "null".to_string(),
         };
         let spec = nvmet(vec![mine.clone()], false);
-        // The object already holds ANOTHER key, and a second target links it —
+        // The object already holds ANOTHER key, and a second target links it -
         // in the kernel's shape, all four files (obs. 48).
         for (name, value) in host_object_attrs(&mine) {
             tree.attr(&format!("hosts/{host_nqn}/{name}"), &format!("{value}\n"));
@@ -5899,14 +5899,14 @@ mod tests {
         let refused = plan_nvmet(&spec, &observed).expect_err("a key rotation cannot be one-sided");
         assert!(refused.to_string().contains(host_nqn), "{refused}");
         assert!(refused.to_string().contains("must ask for the same ones"), "{refused}");
-        // The message names the way OUT, because the operation it blocks —
-        // rotating a key on a shared host — is the one an admin performs
+        // The message names the way OUT, because the operation it blocks -
+        // rotating a key on a shared host - is the one an admin performs
         // regularly, and following the message's own advice used to put both
         // targets in `error` with no exit.
         assert!(refused.to_string().contains("take the NQN off the other target"), "{refused}");
 
-        // The SAME key on the same shared host is the ordinary topology — two
-        // zvols, one VMware client — and it applies, touching nothing.
+        // The SAME key on the same shared host is the ordinary topology - two
+        // zvols, one VMware client - and it applies, touching nothing.
         tree.attr(&format!("hosts/{host_nqn}/dhchap_key"), "DHHC-1:00:bbbb+/=:\n");
         let observed = observe_nvmet(&tree.0, &spec);
         assert_eq!(host_verdict(&observed, host_nqn), HostVerdict::SharedAndAgrees);
@@ -5923,7 +5923,7 @@ mod tests {
             "{text}"
         );
 
-        // With nobody else linking it, the key IS rewritten — the refusal is a
+        // With nobody else linking it, the key IS rewritten - the refusal is a
         // condition, not a blanket refusal to touch host objects.
         std::fs::remove_file(theirs.join(host_nqn)).expect("drop the other link");
         tree.attr(&format!("hosts/{host_nqn}/dhchap_key"), "DHHC-1:00:aaaa+/=:\n");
@@ -5940,7 +5940,7 @@ mod tests {
         // it, so a subsystem the wizard calls unauthenticated would refuse
         // every client that stopped sending one.
         //
-        // And it cannot be written away — obs. 37: `"\n"`, `"NULL"`, `"0"`,
+        // And it cannot be written away - obs. 37: `"\n"`, `"NULL"`, `"0"`,
         // `" "` are each EINVAL and `""` is a silent no-op. So the object is
         // removed and recreated, which obs. 24 showed comes back with fresh
         // attributes.
@@ -5956,7 +5956,7 @@ mod tests {
             }],
             false,
         );
-        // The host object as an earlier, authenticated apply left it — in the
+        // The host object as an earlier, authenticated apply left it - in the
         // kernel's shape: all four files, not just the key (obs. 48/53).
         kernel_host(&tree, host_nqn, "DHHC-1:00:abcd+/=:", "");
         let ours = tree.dir(&format!("subsystems/{}/allowed_hosts", open.nqn));
@@ -5981,7 +5981,7 @@ mod tests {
         assert!(unlink < rmdir && rmdir < mkdir && mkdir < link, "{text}");
         assert!(!text.contains("clear /sys/kernel/config/nvmet/hosts/"), "{text}");
 
-        // A host that holds NO key is left exactly alone — no churn on every
+        // A host that holds NO key is left exactly alone - no churn on every
         // apply of an ordinary unauthenticated target.
         std::fs::remove_dir_all(tree.0.join("hosts").join(host_nqn)).expect("reset");
         // The kernel's shape, not an empty directory: obs. 48 says configfs
@@ -6073,12 +6073,12 @@ mod tests {
         assert!(text.contains("/tpgt_1/auth/userid_mutual = NULL\n"), "{text}");
         assert!(text.contains("/tpgt_1/auth/password_mutual = NULL\n"), "{text}");
 
-        // nvmet, the other subsystem — and the case round 1 got backwards.
+        // nvmet, the other subsystem - and the case round 1 got backwards.
         let host = NvmetHost {
             nqn: "nqn.2014-08.org.nvmexpress:uuid:1b4e28ba".into(),
             ..Default::default()
         };
-        // nvmet has NO such sentinel — MEASURED (obs. 37): `"\n"`, `"NULL"`,
+        // nvmet has NO such sentinel - MEASURED (obs. 37): `"\n"`, `"NULL"`,
         // `"0"` and `" "` are each EINVAL on `hosts/<nqn>/dhchap_key`, and the
         // empty string is accepted while changing nothing. Round 1 asserted
         // the opposite and nobody had measured it. So the plan never emits a
@@ -6112,7 +6112,7 @@ mod tests {
         // moved INSIDE a field list: `hosts_matching_spec` compared two of the
         // object's four attributes. `dhchap_hash` and `dhchap_dhgroup` are
         // per-target choices on a node-wide object, so whichever target applied
-        // first silently decided the crypto for both — an admin who chose
+        // first silently decided the crypto for both - an admin who chose
         // sha512 got the neighbour's sha256 with the row still green.
         let host = NvmetHost {
             nqn: "nqn.2014-08.org.nvmexpress:uuid:esx01".into(),
@@ -6121,7 +6121,7 @@ mod tests {
             dhchap_hash: "hmac(sha512)".into(),
             dhchap_dhgroup: "ffdhe8192".into(),
         };
-        // Every attribute, with its value — and the ORDER the plan writes them
+        // Every attribute, with its value - and the ORDER the plan writes them
         // in: parameters before the key they parameterise.
         assert_eq!(
             host_object_attrs(&host)
@@ -6186,8 +6186,8 @@ mod tests {
         //
         // `dhchap_hash` and `dhchap_dhgroup` HAVE NO UNSET STATE: obs. 53
         // measured a never-configured object already reading `hmac(sha256)`
-        // and `null`. So an UNAUTHENTICATED target — which wants nothing from
-        // those two and writes nothing to them — must not read as a conflict
+        // and `null`. So an UNAUTHENTICATED target - which wants nothing from
+        // those two and writes nothing to them - must not read as a conflict
         // against a brand-new shared object. Comparing them unconditionally
         // did exactly that, and would have refused the most ordinary topology
         // in §6.1: two zvols to one VMware host, no authentication.
@@ -6227,13 +6227,13 @@ mod tests {
     #[test]
     fn a_shared_host_that_agrees_still_gets_its_key_locked_down() {
         // `Protect` belongs to "this object holds a secret", not to "this
-        // apply changed the secret" — the measurement note at obs. 24 says so
+        // apply changed the secret" - the measurement note at obs. 24 says so
         // and obs. 21 proved the exposure by reading a key out of a live node
         // from an unprivileged shell.
         //
         // Reachable: a plan that dies between `secret` and `Protect` leaves a
         // key at 644. Once a SECOND target links that host, every later apply
-        // takes the `SharedAndAgrees` branch — which emitted no chmod at all,
+        // takes the `SharedAndAgrees` branch - which emitted no chmod at all,
         // so the key stayed world-readable for good.
         let host = NvmetHost {
             nqn: "nqn.2014-08.org.nvmexpress:uuid:esx01".into(),
@@ -6258,7 +6258,7 @@ mod tests {
         let steps = plan_nvmet(&spec, &observed).expect("plan");
         let text = render(&steps);
         // Nothing is WRITTEN to the shared object. Both verbs, because a
-        // secret renders as `write … = ***` — and `= ***` rather than `= `,
+        // secret renders as `write … = ***` - and `= ***` rather than `= `,
         // since `protect … = 0600` contains the looser form and would make
         // this assertion pass for any plan at all.
         assert!(!text.contains(&format!("write /sys/kernel/config/nvmet/hosts/{}/", host.nqn)), "{text}");
@@ -6280,7 +6280,7 @@ mod tests {
                 "{name} is not a secret and must not be chmodded:\n{text}"
             );
         }
-        // A shared host with NO key gets no chmod — there is nothing to hide,
+        // A shared host with NO key gets no chmod - there is nothing to hide,
         // and a `Protect` on an attribute that does not exist is a failed step.
         //
         // The object is rebuilt the way the KERNEL presents one (obs. 48/53):
@@ -6322,7 +6322,7 @@ mod tests {
     fn an_attribute_this_process_cannot_read_is_unknown_and_never_a_claim() {
         // The preview runs unprivileged, and `Protect` chmods the key to 0600.
         // Calling that "agrees" printed "already holds exactly this key" as a
-        // fact about an attribute this process cannot open — in the one screen
+        // fact about an attribute this process cannot open - in the one screen
         // an admin opens when a target is in `error`, where the truth is the
         // opposite. Calling it "conflicts" would refuse to render an ordinary
         // target. The third answer is to say so.
@@ -6350,7 +6350,7 @@ mod tests {
         if std::fs::read_to_string(&key_path).is_ok() {
             // Running as root, which is the helper's own case: chmod 000 does
             // not stop it, so the OBSERVATION cannot produce an unreadable
-            // host here. That is a true fact about root and it is asserted —
+            // host here. That is a true fact about root and it is asserted -
             // but the VERDICT and the plan it drives are not allowed to go
             // untested because of the runner's uid, so the branch is exercised
             // below against an injected observation.
@@ -6385,7 +6385,7 @@ mod tests {
         // a literal anywhere else. That was PROSE, and it was already false
         // when it was written: the destructive `Rmdir` decision reached them
         // through two observation fields named after two of them, so the
-        // compile guard was one-sided — a fifth field on `NvmetHost` would
+        // compile guard was one-sided - a fifth field on `NvmetHost` would
         // have failed to compile in the enumeration and been silently missed
         // by the removal.
         //
@@ -6420,7 +6420,7 @@ mod tests {
                 continue;
             }
             for name in ["dhchap_key", "dhchap_ctrl_key", "dhchap_hash", "dhchap_dhgroup"] {
-                // As a STRING literal — the field accesses on `NvmetHost` are
+                // As a STRING literal - the field accesses on `NvmetHost` are
                 // ordinary Rust and the compiler keeps those honest.
                 if line.contains(&format!("\"{name}\"")) {
                     offenders.push(format!("block.rs:{}: {}", n + 1, trimmed));
@@ -6439,7 +6439,7 @@ mod tests {
     fn the_three_shape_validators_nothing_else_reaches_say_what_they_refuse() {
         // `validate_backstore_name`, `validate_portal_address` and
         // `validate_portal_port` had no direct test and no test asserting
-        // their MESSAGE through `validate_iscsi`/`validate_nvmet` — the only
+        // their MESSAGE through `validate_iscsi`/`validate_nvmet` - the only
         // three catalog rules in this file with neither. A rule nothing
         // exercises is a rule nobody notices going wrong, and these are the
         // ones that turn a bad request into a refusal instead of a fatal step
@@ -6492,7 +6492,7 @@ mod tests {
     #[test]
     fn a_failed_removal_is_an_error_and_never_a_reported_success() {
         // MAJ-04: these two used to append "removed" and answer `Ok` however
-        // many `rmdir`s had failed — and the delete path drops the database row
+        // many `rmdir`s had failed - and the delete path drops the database row
         // BEFORE calling the helper. A refused teardown therefore left a LIVE
         // EXPORT the app no longer knew about: the client keeps its disk, the
         // UI has nothing to press, and the only trace is a line in the log of
@@ -6511,7 +6511,7 @@ mod tests {
         tree.attr(&format!("subsystems/{nqn}/namespaces/1/enable"), "1\n");
 
         // Sanity first: with everything writable the teardown succeeds and
-        // says so — otherwise the assertion below could pass for any reason.
+        // says so - otherwise the assertion below could pass for any reason.
         let ok = remove_nvmet(&tree.0, nqn).expect("a clean teardown succeeds");
         assert!(ok.iter().any(|l| l.contains("removed")), "{ok:?}");
 
@@ -6536,7 +6536,7 @@ mod tests {
         let refused = remove_nvmet(&tree.0, nqn).expect_err("a refused removal is an Err");
         assert!(refused.contains(nqn), "{refused}");
         assert!(refused.contains("still in the kernel"), "{refused}");
-        // And the object really is still there — the error is not cosmetic.
+        // And the object really is still there - the error is not cosmetic.
         assert!(sub.is_dir(), "the subsystem survived, which is what the Err is about");
 
         std::fs::set_permissions(&ns_parent, std::fs::Permissions::from_mode(0o755))
@@ -6548,7 +6548,7 @@ mod tests {
         // MAJ-02, and the reason it is asserted HERE rather than on the
         // teardown's log: the log cannot show it. `rmdir` of an empty
         // directory succeeds on any ordinary filesystem, and this file's own
-        // `rmdir` clears a non-empty one through `clear_plain_children` — so
+        // `rmdir` clears a non-empty one through `clear_plain_children` - so
         // no fixture shape makes the wrong version fail. `acl_children_to_remove`
         // is the decision itself, and reading it does fail: drop the filter and
         // the four default groups appear in this list.
@@ -6606,7 +6606,7 @@ mod tests {
     fn a_note_is_not_a_configfs_step_and_has_no_path() {
         // Two things the job log gets wrong if `Note` is treated like the
         // others. "(N configfs steps)" is the number an admin reads as "what
-        // the node did in the kernel" — a note did nothing — and `path()` is
+        // the node did in the kernel" - a note did nothing - and `path()` is
         // what an error message names, where a sentence of prose is not a
         // path.
         let plan = vec![
@@ -6626,7 +6626,7 @@ mod tests {
         // `render` has exactly two verbs where one is a PREFIX of the other:
         // `link {a} -> {b}` and `unlink {p}`. So `text.contains("link /sys/…")`
         // matches the REMOVAL of the very thing it claims to assert the
-        // creation of — and every such assertion passes as long as the fixture
+        // creation of - and every such assertion passes as long as the fixture
         // happens to produce no unlink for that path.
         //
         // Three rounds in a row shipped this shape and three rounds in a row
@@ -6665,12 +6665,12 @@ mod tests {
             // 0600`. A needle that stops at the equals sign matches BOTH, so:
             //
             //   * a NEGATIVE assertion (`assert!(!text.contains("…/x = "))`)
-            //     fails loudly when a `protect` line is present — wrong, but
+            //     fails loudly when a `protect` line is present - wrong, but
             //     on the safe side, and it announces itself;
             //   * a POSITIVE one (`assert!(text.contains("…/x = "))`) PASSES
             //     when the plan only chmodded that path and never wrote it.
             //     It cannot fail for the reason it was written, which is the
-            //     shape this whole guard exists for — and the first version of
+            //     shape this whole guard exists for - and the first version of
             //     this rule aimed at the harmless half and matched zero lines,
             //     while a real instance sat two hundred lines above it.
             //
@@ -6702,7 +6702,7 @@ mod tests {
         // …and the reason they would: proven here rather than asserted by
         // prose, so the test explains itself if it ever fires. The needle is
         // BUILT rather than written as a literal, because a literal would be
-        // caught by the scan above — which is itself the point.
+        // caught by the scan above - which is itself the point.
         let path = "/sys/kernel/config/nvmet/ports/1/subsystems/x";
         let rendered = render(&[ConfigfsStep::Unlink(path.to_string())]);
         let bare = format!("link {path}");
@@ -6713,7 +6713,7 @@ mod tests {
     #[test]
     fn a_secret_attribute_is_locked_down_and_the_apply_says_so_when_it_is_not() {
         // nvmet's `nvmet_host_dhchap_key_show` has no CAP_SYS_ADMIN gate (LIO's
-        // auth attributes do), and configfs attributes are 0644 — MEASURED by
+        // auth attributes do), and configfs attributes are 0644 - MEASURED by
         // reading the key out of a live node from an unprivileged account, so
         // this chmod is the only thing between the key and every local user.
         use std::os::unix::fs::PermissionsExt;
@@ -6732,7 +6732,7 @@ mod tests {
 
         // The mode is CHECKED, not assumed. The UI tells the admin in five
         // languages that the key is protected, so an apply that could not
-        // deliver that has to say so instead of returning green — which is
+        // deliver that has to say so instead of returning green - which is
         // what `let _ = set_permissions` used to do.
         let missing = tree.0.join("hosts/x/nonexistent_key");
         let warnings =
@@ -6752,7 +6752,7 @@ mod tests {
     #[test]
     fn every_secret_the_plan_writes_is_protected_even_when_nothing_about_it_changed() {
         // MEASURED (run 4): the 0600 SURVIVES the next write to the attribute,
-        // but NOT the object being recreated — a fresh `mkdir` of the host
+        // but NOT the object being recreated - a fresh `mkdir` of the host
         // makes a fresh 0644 attribute. So the chmod belongs to "this object
         // holds a secret", never to "this secret changed": if it rode along on
         // the write, a host object created before this step existed would keep
@@ -6825,7 +6825,7 @@ mod tests {
         // both protocols, at least one credential each.
         assert!(
             secrets_seen >= 3,
-            "the rule was checked against {secrets_seen} secret writes — it has to see some"
+            "the rule was checked against {secrets_seen} secret writes - it has to see some"
         );
     }
 
@@ -6909,7 +6909,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
         );
         assert_eq!(parse_acl_info(""), AclInfo::Unknown);
         assert_eq!(parse_acl_info("\n\0"), AclInfo::Unknown);
-        // A shape nobody has seen is a session with unknown fields — never idle.
+        // A shape nobody has seen is a session with unknown fields - never idle.
         assert_eq!(parse_acl_info("Something new\n"), AclInfo::Active(AclSession::default()));
         // A session line that lost its shape yields no key rather than a wrong one.
         let broken = ACL_INFO_ACTIVE.replace("ISID: 0x00 02 3d 00 00 01", "ISID: 0x0002");
@@ -6939,7 +6939,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     #[test]
     fn removing_the_last_initiator_never_opens_an_allowlisted_tpg() {
         // SECURITY (MAJOR 27 F2): an empty list is `generate_node_acls = 1`,
-        // i.e. OPEN — measured: the revoked client was back in 2.2 s.
+        // i.e. OPEN - measured: the revoked client was back in 2.2 s.
         let tree = TempTree::new("f2-open");
         let tpg_rel = "iscsi/iqn.2026-09.pl.euvic:helios.vm-store/tpgt_1";
         allowlisted_tpg(&tree, tpg_rel, "iqn.1998-01.com.vmware:esx01", ACL_INFO_ACTIVE);
@@ -7077,7 +7077,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
                 ConfigfsStep::Rmdir(format!("{acl}/lun_0")),
                 ConfigfsStep::Rmdir(acl.clone()),
             ],
-            "L1: the mapped link, the mapped LUN, the ACL — nothing else, no default group"
+            "L1: the mapped link, the mapped LUN, the ACL - nothing else, no default group"
         );
         // The re-create is the apply's own ACL part for that initiator.
         let apply = plan_iscsi(&spec, &observed).expect("apply");
@@ -7150,7 +7150,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
         let spec = app_spec(vec![initiator.into()]);
         let acl = live_acl(&tree, &spec, initiator);
         // The ACL directory refuses removals: the mapped link goes, the
-        // `rmdir lun_0` inside it fails — a drop that stopped half-way.
+        // `rmdir lun_0` inside it fails - a drop that stopped half-way.
         std::fs::set_permissions(&acl, std::fs::Permissions::from_mode(0o555)).expect("chmod");
         let probe = acl.join("probe");
         if std::fs::create_dir(&probe).is_ok() {
@@ -7176,7 +7176,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
         let acl = live_acl(&tree, &spec, initiator);
         // On a plain filesystem the re-created ACL has no `auth/` attribute
         // files (configfs would create them), so its CHAP writes fail: the
-        // drop went through and the ACL is NOT whole — the one answer that
+        // drop went through and the ACL is NOT whole - the one answer that
         // means the initiator cannot reach its disk.
         let error = execute_session_reset(&tree.0, &spec, initiator).expect_err("not whole");
         assert!(error.starts_with("lost_access: "), "{error}");
@@ -7212,7 +7212,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
             assert_eq!(enforce_allowlist(&tree.0, &spec), Ok(None));
             assert_eq!(std::fs::read_to_string(&enable).expect("enable"), "untouched");
         }
-        // Something excluded is still there — a whitespace name the plan
+        // Something excluded is still there - a whitespace name the plan
         // could not reset, a listed name plus a space, a non-ASCII name: the
         // TPG is toggled (and drops every session, as measured) and the apply
         // succeeds.
@@ -7267,7 +7267,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
         /// A write the fake configfs refuses: `(path suffix, value)`.
         static REFUSE: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
         /// A client that logs in through a generated ACL at the moment
-        /// `generate_node_acls` is written — the F3 race window.
+        /// `generate_node_acls` is written - the F3 race window.
         static LOGIN_ON_SWITCH: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     }
 
@@ -7278,7 +7278,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// `enable = 0` on a TPG empties its `dynamic_sessions` for the rest of
-    /// this test thread — every session drops, as measured (L3).
+    /// this test thread - every session drops, as measured (L3).
     fn emulate_toggle() {
         TOGGLE.with(|on| on.set(true));
     }
@@ -7372,7 +7372,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
 
     /// An OPEN target on the fake configfs, the way the product leaves one:
     /// `generate_node_acls = 1`, a LUN linked to a CONFIGURED backstore, a
-    /// portal, and a marker standing for what configfs cannot show — the ACL
+    /// portal, and a marker standing for what configfs cannot show - the ACL
     /// LIO cached for a client that logged in while the target was open and
     /// logged out. Only removing the TPG itself removes it.
     ///
@@ -7439,7 +7439,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
         assert!(out.contains("param/ and attrib/ values this app does not manage are back at the kernel's defaults"), "{out}");
         assert!(!cached.exists(), "the cached ACL went with the old TPG");
         let read = |rel: &str| std::fs::read_to_string(tpg.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-        // The fresh TPG is CLOSED and fully written — including what a stale
+        // The fresh TPG is CLOSED and fully written - including what a stale
         // plan, diffed against the old TPG, would have skipped.
         assert_eq!(read("attrib/generate_node_acls"), "0");
         assert_eq!(read("attrib/cache_dynamic_acls"), "0");
@@ -7576,7 +7576,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
 
     /// Critic wave 12 R3-1: the toggle is CHECKED. A client the list excludes
     /// that is still in `dynamic_sessions` after it fails the apply with the
-    /// coded head — the fake configfs here does not drop it, the way a toggle
+    /// coded head - the fake configfs here does not drop it, the way a toggle
     /// that did not take would not.
     #[test]
     fn an_excluded_client_still_logged_in_after_the_toggle_fails_the_apply() {
@@ -7597,7 +7597,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// Critic wave 12 R3-2: an unreadable `dynamic_sessions` is UNKNOWN, not
-    /// empty — the toggle runs, and the line says the list could not be read.
+    /// empty - the toggle runs, and the line says the list could not be read.
     #[test]
     fn an_unreadable_dynamic_sessions_is_unknown_and_the_target_is_reset() {
         let tree = TempTree::new("enforce-unreadable");
@@ -7621,8 +7621,8 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// Critic wave 12 R3-2: `enable = 1` failing twice after `enable = 0`
-    /// leaves the TPG DISABLED — everybody is cut off, the opposite of "a
-    /// client is still connected" — and the head says so.
+    /// leaves the TPG DISABLED - everybody is cut off, the opposite of "a
+    /// client is still connected" - and the head says so.
     #[test]
     fn an_enable_that_cannot_be_written_back_says_the_target_is_left_disabled() {
         let tree = TempTree::new("enforce-left-disabled");
@@ -7642,8 +7642,8 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// Owner decision 2026-09-29 (critic wave 12, MINOR 1): an allowlisted
-    /// target with an EMPTY list is closed — `generate_node_acls = 0`, no
-    /// ACL — on a fresh TPG (after a reboot), over an open one (rebuilt, so no
+    /// target with an EMPTY list is closed - `generate_node_acls = 0`, no
+    /// ACL - on a fresh TPG (after a reboot), over an open one (rebuilt, so no
     /// cached ACL lets a former client in) and with a generated session on it.
     #[test]
     fn an_allowlisted_target_with_an_empty_list_lets_nobody_in() {
@@ -7683,8 +7683,8 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     /// Owner decision 2026-09-29 (critic wave 12, MINOR 2): "Otwórz dla
     /// wszystkich" is the one road from allowlisted to open. Without the
     /// confirmation the backstop refuses, coded; with it the TPG opens and a
-    /// STALE static ACL — the one that used to block every apply of a target
-    /// whose row is open — is removed.
+    /// STALE static ACL - the one that used to block every apply of a target
+    /// whose row is open - is removed.
     #[test]
     fn a_deliberate_open_lifts_the_backstop_and_clears_the_stale_acl() {
         let tree = TempTree::new("open-deliberately");
@@ -7727,7 +7727,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// Critic ACL-fix m-4: a plan that fails AFTER a successful rebuild keeps
-    /// the rebuild line — the TPG was torn down and every session reset.
+    /// the rebuild line - the TPG was torn down and every session reset.
     #[test]
     fn a_plan_failing_after_the_rebuild_keeps_the_rebuild_line() {
         let tree = TempTree::new("rebuild-then-fail");
@@ -7746,7 +7746,7 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// Critic wave 12 R3-2: a plan that fails AFTER `generate_node_acls = 0`
-    /// runs the post-condition anyway — the clients the list excludes are
+    /// runs the post-condition anyway - the clients the list excludes are
     /// reset now, not on the sweep's backed-off retry.
     #[test]
     fn a_plan_failing_after_the_allowlist_is_on_still_resets_the_excluded() {
@@ -7786,8 +7786,8 @@ Address 192.168.11.11 SCTP  StatSN: 0xd5371dc2\n";
     }
 
     /// Critic wave 12, MINOR 4 (the F3 race): a client that logs in AFTER
-    /// the apply observed the TPG — between the observation and the
-    /// `generate_node_acls = 0` write — is not in the plan's list, and is
+    /// the apply observed the TPG - between the observation and the
+    /// `generate_node_acls = 0` write - is not in the plan's list, and is
     /// reset by the post-condition in the same apply, not "on the next one".
     #[test]
     fn a_client_logging_in_during_the_switch_is_reset_in_the_same_apply() {

@@ -32,7 +32,7 @@ if re.search(pattern, s, flags=re.S):
     s = re.sub(pattern, block, s, flags=re.S)
 else:
     # Nowa architektura wchodzi przed zestawem NVIDII, bo ten jest najdluzszy i
-    # zawsze obecny — kolejnosc stalych zostaje wtedy przewidywalna.
+    # zawsze obecny - kolejnosc stalych zostaje wtedy przewidywalna.
     anchor = "const EMBEDDED_SM89: &[EmbeddedArtifact] = embedded_arch!["
     s = s.replace(anchor, block + "\n" + anchor, 1)
 p.write_text(s)

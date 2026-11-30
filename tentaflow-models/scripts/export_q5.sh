@@ -2,7 +2,7 @@
 # =============================================================================
 # Plik: export_q5.sh
 # Opis: Konwersja modelu HF (full fine-tune) do GGUF Q5_K_M dla llama.cpp.
-#       W przeciwienstwie do export_gguf.sh NIE merguje LoRA — full fine-tune
+#       W przeciwienstwie do export_gguf.sh NIE merguje LoRA - full fine-tune
 #       jest juz kompletnym modelem, wiec idziemy wprost: HF -> GGUF F16 -> Q5.
 # Wymaga: llama.cpp (convert_hf_to_gguf.py + llama-quantize w PATH lub ~/llama.cpp).
 # Uzycie: ./scripts/export_q5.sh [sciezka-modelu-hf] [nazwa-output] [poziom-kwant]
@@ -22,7 +22,7 @@ QUANT="${3:-Q5_K_M}"
 F16_GGUF="$ROOT/output/${OUTPUT_NAME}-f16.gguf"
 OUT_GGUF="$ROOT/output/${OUTPUT_NAME}-${QUANT}.gguf"
 
-# Interpreter z transformers + torch — convert_hf_to_gguf.py wymaga obu.
+# Interpreter z transformers + torch - convert_hf_to_gguf.py wymaga obu.
 # Preferuj .venv-nvfp4 (transformers 5.x + torch), potem treningowy .venv, potem python3.
 PY=""
 for cand in "$ROOT/.venv-nvfp4/bin/python" "$ROOT/.venv/bin/python" python3; do

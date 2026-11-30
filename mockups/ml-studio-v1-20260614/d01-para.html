@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: d01-para.html
-     Opis: Destylacja — wybór pary nauczyciel + uczeń. Nauczyciel (większy, z serwisu)
+     Opis: Destylacja - wybór pary nauczyciel + uczeń. Nauczyciel (większy, z serwisu)
            generuje dane; uczeń (mniejszy bazowy) uczy się go naśladować (cel = KD).
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Destylacja: nauczyciel + uczeń</title>
+<title>TentaFlow - ML Studio · Destylacja: nauczyciel + uczeń</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -71,16 +71,16 @@
 </svg>
 
 <div class="intro">
-  <h1>Destylacja — para nauczyciel + uczeń</h1>
+  <h1>Destylacja - para nauczyciel + uczeń</h1>
   <p class="lead">
     W projekcie destylacji <strong>nauczyciel</strong> (większy, mocny model z serwisu) wygeneruje odpowiedzi referencyjne,
     a <strong>uczeń</strong> (mniejszy model bazowy) nauczy się je naśladować. To pierwszy krok pary, na której opiera się
-    cały workflow — <strong>cel treningu = KD (knowledge distillation)</strong>. Modele pochodzą z Biblioteki zasobów (capability check).
+    cały workflow - <strong>cel treningu = KD (knowledge distillation)</strong>. Modele pochodzą z Biblioteki zasobów (capability check).
   </p>
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-brain"/></svg>Nauczyciel z serwisu</h3>
-      <p>Model generacyjny dostępny przez <code>service_request</code> — większy, droższy, dokładny.</p>
+      <p>Model generacyjny dostępny przez <code>service_request</code> - większy, droższy, dokładny.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Uczeń bazowy</h3>
@@ -88,7 +88,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-scale"/></svg>Stosunek rozmiarów</h3>
-      <p>27B → 0.8B to ~34× mniejszy model — cel destylacji to zachować jakość mimo redukcji.</p>
+      <p>27B → 0.8B to ~34× mniejszy model - cel destylacji to zachować jakość mimo redukcji.</p>
     </div>
   </div>
 </div>
@@ -96,7 +96,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">D1</span>
-    <h2>Nauczyciel + uczeń — wybór pary modeli</h2>
+    <h2>Nauczyciel + uczeń - wybór pary modeli</h2>
     <div class="desc">Nauczyciel z serwisu · uczeń bazowy · stosunek 34× · cel = KD.</div>
   </div>
 
@@ -148,7 +148,7 @@
 
         <!-- Model-nauczyciel -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-brain"/></svg>Model-nauczyciel <span class="text-3">— większy, generuje dane referencyjne</span></h3>
+          <h3><svg class="icon"><use href="#i-brain"/></svg>Model-nauczyciel <span class="text-3">- większy, generuje dane referencyjne</span></h3>
           <p class="section-sub">Filtr zdolności: <strong>generacja</strong>. Lista pochodzi z Biblioteki zasobów → modele dostępne w serwisie (<code>service_request</code> capability check).</p>
           <div class="grid-3">
             <div class="model-card pick-card selected">
@@ -171,7 +171,7 @@
                 <div><div class="mc-name">Claude</div><div class="mc-sub">generacja · przez API</div></div>
               </div>
               <div class="mc-metrics">
-                <div class="mc-metric"><div class="mm-val">—</div><div class="mm-lbl">parametry</div></div>
+                <div class="mc-metric"><div class="mm-val">-</div><div class="mm-lbl">parametry</div></div>
                 <div class="mc-metric"><div class="mm-val">API</div><div class="mm-lbl">hosting</div></div>
                 <div class="mc-metric"><div class="mm-val">koszt</div><div class="mm-lbl">za token</div></div>
               </div>
@@ -196,7 +196,7 @@
 
         <!-- Model-uczeń -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-cpu"/></svg>Model-uczeń <span class="text-3">— mniejszy bazowy, naśladuje nauczyciela</span></h3>
+          <h3><svg class="icon"><use href="#i-cpu"/></svg>Model-uczeń <span class="text-3">- mniejszy bazowy, naśladuje nauczyciela</span></h3>
           <p class="section-sub">Filtr zdolności: <strong>generacja</strong>, posortowane rosnąco po rozmiarze. To model, który wytrenujemy w kroku „Trening".</p>
           <div class="grid-3">
             <div class="model-card pick-card selected">
@@ -246,9 +246,9 @@
             <div class="wb-ico"><svg><use href="#i-zap"/></svg></div>
             <div>
               <h4>Uczeń (0.8B) uczy się naśladować nauczyciela (27B)</h4>
-              <p>Mniejszy, szybszy, tańszy — działa lokalnie bez kosztów API. <strong>Cel treningu = KD (knowledge distillation):</strong>
+              <p>Mniejszy, szybszy, tańszy - działa lokalnie bez kosztów API. <strong>Cel treningu = KD (knowledge distillation):</strong>
                 uczeń dopasowuje swoje wyjścia do odpowiedzi nauczyciela. W kolejnych krokach nauczyciel wygeneruje zbiór treningowy,
-                a uczeń przejdzie na nim trening (z wybraną parametryzacją — oś 2).</p>
+                a uczeń przejdzie na nim trening (z wybraną parametryzacją - oś 2).</p>
             </div>
           </div>
           <div class="ratio-box">
@@ -257,7 +257,7 @@
             <div class="rb-side"><div class="rb-val">0.8B</div><div class="rb-lbl">uczeń</div></div>
             <div class="rb-result">
               <div class="rr-val">~34× mniejszy</div>
-              <div class="rr-lbl">27 000M ÷ 800M ≈ 34 — stąd licznik przyspieszenia i redukcji</div>
+              <div class="rr-lbl">27 000M ÷ 800M ≈ 34 - stąd licznik przyspieszenia i redukcji</div>
             </div>
           </div>
         </div>

@@ -1,4 +1,4 @@
-// ============ File: services/vector/remote.rs — cross-node Milvus over the mesh (VectorOp proxy) ============
+// ============ File: services/vector/remote.rs - cross-node Milvus over the mesh (VectorOp proxy) ============
 //
 // A `RemoteMeshVectorBackend` lets an addon on THIS node store/query vectors in
 // a Milvus service owned by ANOTHER mesh node. Every `VectorBackend` op is
@@ -6,7 +6,7 @@
 // to the owner, which opens its OWN local Milvus (by `service_id`) and runs the
 // op, returning a `VectorOpResponse`. This mirrors the WebResearch mesh-proxy:
 // the owner executes against its loopback service, so no Milvus port is ever
-// exposed across nodes — and THIS node needs no `vector-milvus` feature to be a
+// exposed across nodes - and THIS node needs no `vector-milvus` feature to be a
 // client (only the owner connects to Milvus). The collection name is precomputed
 // here (deterministic isolation), so the owner never consults addon config and
 // the proxy is recursion-free by construction.
@@ -27,7 +27,7 @@ pub trait RemoteVectorTransport: Send + Sync {
     fn execute(&self, node_id: &str, request_cbor: Vec<u8>) -> Result<Vec<u8>>;
 }
 
-// Wire-stable metric tags — do NOT renumber (they travel in VectorOpRequest).
+// Wire-stable metric tags - do NOT renumber (they travel in VectorOpRequest).
 fn metric_tag(m: Metric) -> u8 {
     match m {
         Metric::Cosine => 0,
@@ -58,7 +58,7 @@ pub struct RemoteHit {
 }
 
 /// One forwarded vector operation + its arguments (mirrors the `VectorBackend`
-/// trait surface). `dim`/`metric` are NOT here — they live in `VectorOpRequest`
+/// trait surface). `dim`/`metric` are NOT here - they live in `VectorOpRequest`
 /// because the owner needs them to open the collection regardless of the op.
 #[derive(minicbor::Encode, minicbor::Decode)]
 pub enum VectorOp {
@@ -124,7 +124,7 @@ pub enum VectorOp {
 
 /// Everything the owner needs to open ITS local Milvus and run one op. The
 /// collection name is precomputed by the client (deterministic isolation), so
-/// the owner never reads addon config — this is what makes the proxy
+/// the owner never reads addon config - this is what makes the proxy
 /// recursion-free (the owner always resolves to a concrete local Milvus).
 #[derive(minicbor::Encode, minicbor::Decode)]
 pub struct VectorOpRequest {
@@ -321,7 +321,7 @@ impl VectorBackend for RemoteMeshVectorBackend {
         }
     }
 
-    // Infallible trait method — degrade to `false` on any transport/remote error
+    // Infallible trait method - degrade to `false` on any transport/remote error
     // (panicking a backend because the mesh blipped would be worse). Logged.
     fn has_ref(&self, ref_id: u64) -> bool {
         match self.call(VectorOp::HasRef { ref_id }) {
@@ -334,7 +334,7 @@ impl VectorBackend for RemoteMeshVectorBackend {
         }
     }
 
-    // Infallible — degrade to 0 on error (logged). Callers use this for quota
+    // Infallible - degrade to 0 on error (logged). Callers use this for quota
     // accounting; a transient 0 is safe (no silent data loss, just a stale count).
     fn count(&self) -> u64 {
         match self.call(VectorOp::Count) {
@@ -374,7 +374,7 @@ impl VectorBackend for RemoteMeshVectorBackend {
 // ============================================================================
 
 /// Decode a forwarded request, run it against the LOCAL Milvus, encode the
-/// response. NEVER returns Err — every failure is encoded as
+/// response. NEVER returns Err - every failure is encoded as
 /// `VectorOpResponse::Err` so the consumer maps it to a backend error. Called by
 /// the mesh command executor on a blocking task.
 pub fn handle_vector_op_cbor(db: &crate::db::DbPool, request_cbor: &[u8]) -> Vec<u8> {
@@ -395,8 +395,8 @@ pub fn handle_vector_op_cbor(db: &crate::db::DbPool, request_cbor: &[u8]) -> Vec
 #[cfg(not(feature = "vector-milvus"))]
 fn execute_owner(_db: &crate::db::DbPool, _req: VectorOpRequest) -> VectorOpResponse {
     VectorOpResponse::Err(
-        "ten node nie ma wkompilowanego Milvus (feature vector-milvus) — nie moze byc \
-         wlascicielem zdalnego vector store"
+        "ten node nie ma wkompilowanego Milvus (feature vector-milvus) - nie może być \
+         właścicielem zdalnego vector store"
             .to_string(),
     )
 }
@@ -408,10 +408,10 @@ fn execute_owner(db: &crate::db::DbPool, req: VectorOpRequest) -> VectorOpRespon
 
 /// Local Milvus execution + a process-wide connection cache (keyed by the full
 /// backend identity) so we do not reconnect gRPC per op. Recursion-free: resolves
-/// ONLY the node's own loopback service by id — never a remote ref.
+/// ONLY the node's own loopback service by id - never a remote ref.
 ///
 /// Trust model: the mesh command executor rejects untrusted peers before
-/// dispatch, so only trust-paired (same-operator-fleet) nodes reach here — the
+/// dispatch, so only trust-paired (same-operator-fleet) nodes reach here - the
 /// same boundary as the WebResearch / frame-pickup proxies. `valid_collection`
 /// additionally confines ops to the deterministic isolation collection form so a
 /// trusted-but-buggy peer cannot steer at arbitrary non-TentaFlow collections.
@@ -438,18 +438,18 @@ mod owner {
     fn check_sparse(s: &super::SparseVector) -> Result<()> {
         if s.indices.len() != s.values.len() {
             return Err(VectorError::Backend(
-                "sparse: indices/values rozna dlugosc".to_string(),
+                "sparse: indices/values różna długość".to_string(),
             ));
         }
         if s.indices.len() > MAX_SPARSE_TERMS {
-            return Err(VectorError::Backend("sparse: za duzo termow".to_string()));
+            return Err(VectorError::Backend("sparse: za dużo termów".to_string()));
         }
         Ok(())
     }
 
     /// Connection cache keyed by the FULL backend identity (not just
     /// service_id|collection) so a request with different endpoint / auth /
-    /// schema can never reuse — and thus poison — another's connection.
+    /// schema can never reuse - and thus poison - another's connection.
     fn cache() -> &'static DashMap<String, Arc<dyn VectorBackend>> {
         static C: OnceLock<DashMap<String, Arc<dyn VectorBackend>>> = OnceLock::new();
         C.get_or_init(DashMap::new)
@@ -520,7 +520,7 @@ mod owner {
             ));
         }
         if req.fields.len() > MAX_FIELDS {
-            return Err(VectorError::Backend("za duzo pol schematu".to_string()));
+            return Err(VectorError::Backend("za dużo pól schematu".to_string()));
         }
         let dim = req.dim as usize;
         match &req.op {
@@ -531,10 +531,10 @@ mod owner {
                 ..
             } => {
                 if vector.len() != dim {
-                    return Err(VectorError::Backend("dlugosc wektora != dim".to_string()));
+                    return Err(VectorError::Backend("długość wektora != dim".to_string()));
                 }
                 if fields.len() > MAX_FIELDS {
-                    return Err(VectorError::Backend("za duzo pol w upsert".to_string()));
+                    return Err(VectorError::Backend("za dużo pól w upsert".to_string()));
                 }
                 if let Some(s) = sparse {
                     check_sparse(s)?;
@@ -547,13 +547,13 @@ mod owner {
                 ..
             } => {
                 if query.len() != dim {
-                    return Err(VectorError::Backend("dlugosc query != dim".to_string()));
+                    return Err(VectorError::Backend("długość query != dim".to_string()));
                 }
                 if *k == 0 || *k > MAX_K {
                     return Err(VectorError::Backend(format!("k {k} poza zakresem")));
                 }
                 if output_fields.len() > MAX_OUTPUT_FIELDS {
-                    return Err(VectorError::Backend("za duzo output_fields".to_string()));
+                    return Err(VectorError::Backend("za dużo output_fields".to_string()));
                 }
             }
             VectorOp::HybridSearch {
@@ -564,19 +564,19 @@ mod owner {
                 ..
             } => {
                 if dense.len() != dim {
-                    return Err(VectorError::Backend("dlugosc dense != dim".to_string()));
+                    return Err(VectorError::Backend("długość dense != dim".to_string()));
                 }
                 if *k == 0 || *k > MAX_K {
                     return Err(VectorError::Backend(format!("k {k} poza zakresem")));
                 }
                 if output_fields.len() > MAX_OUTPUT_FIELDS {
-                    return Err(VectorError::Backend("za duzo output_fields".to_string()));
+                    return Err(VectorError::Backend("za dużo output_fields".to_string()));
                 }
                 check_sparse(sparse)?;
             }
             VectorOp::ReconcileFields { stored, desired } => {
                 if stored.len() > MAX_FIELDS || desired.len() > MAX_FIELDS {
-                    return Err(VectorError::Backend("za duzo pol w reconcile".to_string()));
+                    return Err(VectorError::Backend("za dużo pól w reconcile".to_string()));
                 }
             }
             _ => {}
@@ -599,7 +599,7 @@ mod owner {
             req.password.as_deref().unwrap_or(""),
         ] {
             h.update(part.as_bytes());
-            h.update([0u8]); // field separator — no boundary ambiguity
+            h.update([0u8]); // field separator - no boundary ambiguity
         }
         for f in &req.fields {
             h.update(f.name.as_bytes());
@@ -611,7 +611,7 @@ mod owner {
     fn open(db: &DbPool, req: &VectorOpRequest) -> Result<(String, Arc<dyn VectorBackend>)> {
         let endpoint = local_service_endpoint(db, &req.service_id).ok_or_else(|| {
             VectorError::Backend(format!(
-                "lokalny serwis Milvus '{}' nieosiagalny (running + endpoint)",
+                "lokalny serwis Milvus '{}' nieosiągalny (running + endpoint)",
                 req.service_id
             ))
         })?;

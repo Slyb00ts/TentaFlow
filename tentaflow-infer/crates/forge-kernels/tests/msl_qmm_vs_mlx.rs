@@ -1,4 +1,4 @@
-// ===== File: msl_qmm_vs_mlx.rs — the batched dequant-matmul, the prefill lever =====
+// ===== File: msl_qmm_vs_mlx.rs - the batched dequant-matmul, the prefill lever =====
 //
 // Same operation as the GEMV next door, run on many tokens at once. This is
 // where prefill time actually goes: a decode step reads the entire weight
@@ -12,7 +12,7 @@
 //
 // Against the vector form, BIT FOR BIT: prefill and decode must agree exactly
 // on the same input. They accumulate in the same order by construction, so any
-// difference here is a layout or indexing fault, not rounding — and it is worth
+// difference here is a layout or indexing fault, not rounding - and it is worth
 // a separate test because a kernel can be numerically plausible and still write
 // token 3's answer into token 4's row.
 //
@@ -197,7 +197,7 @@ fn batched_matmul_is_no_further_from_the_truth_than_mlx() {
 
         // Per token, nie na całej macierzy naraz: błąd w JEDNYM wierszu ginie
         // w normie liczonej po wszystkich trzynastu, a to właśnie pojedynczy
-        // wiersz — ostatni, niepełny — jest tutaj najbardziej podejrzany.
+        // wiersz - ostatni, niepełny - jest tutaj najbardziej podejrzany.
         for t in 0..tokens as usize {
             let lo = t * c.rows as usize;
             let hi = lo + c.rows as usize;
@@ -218,14 +218,14 @@ fn batched_matmul_is_no_further_from_the_truth_than_mlx() {
                 c.name
             );
         }
-        eprintln!("{}: {tokens} tokenów, {} wierszy — zgodne", c.name, c.rows);
+        eprintln!("{}: {tokens} tokenów, {} wierszy - zgodne", c.name, c.rows);
     }
 }
 
 #[test]
 fn the_matrix_unit_form_is_no_further_from_the_truth_than_mlx() {
-    // Ta forma NIE jest bitowo zgodna z wektorową — jednostka macierzowa sumuje
-    // po swojemu — więc trzyma ją ten sam próg co MLX: nie dalej od prawdy w f64
+    // Ta forma NIE jest bitowo zgodna z wektorową - jednostka macierzowa sumuje
+    // po swojemu - więc trzyma ją ten sam próg co MLX: nie dalej od prawdy w f64
     // niż sama wyrocznia. Wagi idą do niej przez half, czyli 11 bitów mantysy,
     // a MLX dekwantyzuje do bf16, czyli ośmiu; gdyby ta droga była gorsza, ten
     // próg by to pokazał.
@@ -425,12 +425,12 @@ fn the_batched_form_agrees_with_the_vector_form_bit_for_bit() {
 ///
 /// Nie jest bramką, bo czas na współdzielonej maszynie nie jest wielkością
 /// powtarzalną. Jest odpowiedzią na pytanie, czy kafel w ogóle robi to, po co
-/// powstał — a to pytanie trzeba zadać PRZED wpięciem go w model.
+/// powstał - a to pytanie trzeba zadać PRZED wpięciem go w model.
 #[test]
 #[ignore]
 fn how_much_the_tile_actually_buys() {
     // Sam rozmiar grupy kwantyzacji, bo wagę bierzemy syntetyczną w pełnym
-    // rozmiarze warstwy — ale rozmiar grupy ma zostać ten, co w checkpoincie.
+    // rozmiarze warstwy - ale rozmiar grupy ma zostać ten, co w checkpoincie.
     let group = load().0;
     let Some(g) = gpu() else {
         eprintln!("pomijam: brak urządzenia Metal");
@@ -462,7 +462,7 @@ fn how_much_the_tile_actually_buys() {
     // Pełny kształt warstwy, nie wycinek z fikstury. To jest cała różnica:
     // 128 wierszy Bielika to 720 KB wagi, która mieści się w cache, więc pętla
     // GEMV nie płaci tam za nic, po co kafel powstał. Prawdziwe `down_proj` ma
-    // 4096 wierszy i 23 MB — dopiero to jest ruch, który da się zaoszczędzić.
+    // 4096 wierszy i 23 MB - dopiero to jest ruch, który da się zaoszczędzić.
     let (rows, cols) = (4096u32, 11264u32);
     let groups_per_row = (cols / group) as usize;
     let packed = g.upload(&vec![0x51u8; rows as usize * cols as usize / 2]);

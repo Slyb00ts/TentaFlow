@@ -2,7 +2,7 @@
 // File: modules/addon-app.test.js
 // Description: Tests for addon-app overlay-slot detection. handlePanelShell must
 // NOT create a static container nor registerSlot for overlay slots
-// (modal/drawer/sheet/popover or Hidden visibility) — their DOM container is
+// (modal/drawer/sheet/popover or Hidden visibility) - their DOM container is
 // produced dynamically by the overlay renderer inside the host slot and is
 // auto-registered by SlotManager.observe(). Non-overlay slots keep the static
 // container + registerSlot behavior.
@@ -38,7 +38,7 @@ const hookSource = `
 register('data:text/javascript,' + encodeURIComponent(hookSource), import.meta.url);
 
 // addon-app.js transitively imports codec.js, whose module scope eagerly kicks
-// off `codecReady = (async () => await initWasm())()` — a WASM fetch that
+// off `codecReady = (async () => await initWasm())()` - a WASM fetch that
 // rejects in the Node test env. Drain that pending rejection before running
 // tests so it does not surface as an after-the-fact "async activity" failure.
 // The predicate under test does not depend on the codec being ready.
@@ -146,7 +146,7 @@ test('stringifyWithBigInt: safe-range BigInt serializes as Number', () => {
 });
 
 test('stringifyWithBigInt: out-of-range BigInt serializes as decimal string', () => {
-  const big = 9007199254740993n; // MAX_SAFE_INTEGER + 2 — not representable as Number
+  const big = 9007199254740993n; // MAX_SAFE_INTEGER + 2 - not representable as Number
   const json = stringifyWithBigInt({ v: big, neg: -9007199254740993n });
   assert.deepEqual(JSON.parse(json), { v: '9007199254740993', neg: '-9007199254740993' });
 });

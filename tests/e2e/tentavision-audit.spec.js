@@ -122,7 +122,7 @@ async function addCamera(page, name, rtsp) {
     .toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Audit — hash-chained log + chain verify + retention persist', () => {
+test.describe('TentaVision Audit - hash-chained log + chain verify + retention persist', () => {
   test('empty state, alarm decision writes audit row, verified chain, expand JSON, retention persist', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);

@@ -1,4 +1,4 @@
-// ============ File: process-simulation.js — deterministic private process simulation UI ============
+// ============ File: process-simulation.js - deterministic private process simulation UI ============
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';
@@ -368,7 +368,7 @@ export function simulationWindow(view, model = null, options = {}) {
             <tf-code-editor readonly data-simulation-wait-input language="json" aria-label="${escapeAttr(text('simulation_wait_input'))}"></tf-code-editor></section>
           ${prepared ? `<section class="fb-process-json" data-simulation-prepared><h4>${escapeHtml(text('simulation_prepared_values'))}</h4>
               ${fixture ? `<p>${escapeHtml(text('simulation_outcome'))}: <strong>${escapeHtml(text(`simulation_outcome_${{ Completed: 'completed', Error: 'error', NeedsHuman: 'needs_human', Cancelled: 'cancelled' }[fixture.result.outcome]}`))}</strong>${fixture.result.code ? ` · ${escapeHtml(fixture.result.code)}` : ''}${fixture.verdict ? ` · ${escapeHtml(text(`simulation_verdict_${fixture.verdict.toLowerCase()}`))}` : ''}</p>
-              <p>${escapeHtml(text('simulation_result_summary'))}: ${escapeHtml(fixture.result.summary || '—')}</p>
+              <p>${escapeHtml(text('simulation_result_summary'))}: ${escapeHtml(fixture.result.summary || '-')}</p>
               <tf-code-editor readonly data-simulation-prepared-outputs language="json" aria-label="${escapeAttr(text('simulation_result_outputs'))}"></tf-code-editor>` : ''}
             </section>`
             : `${answerFormHtml(step, drafts.get(wait.jobId) ?? blankServiceDraft())}
@@ -448,7 +448,7 @@ export function simulationWindow(view, model = null, options = {}) {
           const timerStatus = String(timer.status || '').toLowerCase();
           const statusKey = ['pending', 'fired', 'blocked', 'cancelled', 'missed', 'error'].includes(timerStatus)
             ? `simulation_timer_${timerStatus}` : null;
-          const due = timer.dueAtMs == null ? '—' : clockText(timer.dueAtMs);
+          const due = timer.dueAtMs == null ? '-' : clockText(timer.dueAtMs);
           return `<article class="fb-simulation-timer"><div><strong>${escapeHtml(elementName(timer.nodeId, timer.nodeName))}</strong> ${chipFor(scopeInstanceText(timer.scopeId))} · ${escapeHtml(known(['Start', 'Catch', 'Boundary'], String(timer.kind || ''), 'simulation_timer_kind'))}${timer.attachedToId ? ` · ${escapeHtml(text('simulation_timer_attached', { node: elementName(timer.attachedToId) }))}` : ''}
             <tf-chip status="info">${escapeHtml(statusKey ? text(statusKey) : String(timer.status || ''))}</tf-chip></div>
             <div>${escapeHtml(text('simulation_timer_due'))}: ${escapeHtml(due)} · ${escapeHtml(text('simulation_timer_occurrence'))}: ${escapeHtml(String(timer.occurrence ?? 0))}</div>

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/nvidia_nsys.rs — NVIDIA Nsight Systems collector adapter
+// File: collectors/nvidia_nsys.rs - NVIDIA Nsight Systems collector adapter
 // implementing the ProfileCollector trait. Wraps the existing `nsys profile`
 // child-process plumbing from `profiling::nsys` (binary discovery, scope-to-args
 // translation, SIGTERM-based teardown) and exposes it via the multi-source API.
@@ -101,7 +101,7 @@ impl ProfileCollector for NvidiaNsysCollector {
 
         // Acquire the process-wide nsys lock synchronously; collector start runs
         // inside an async context (orchestrator) so blocking briefly here is
-        // acceptable — the lock contends only with the legacy runner.
+        // acceptable - the lock contends only with the legacy runner.
         let lock = nsys_process_lock();
         let process_guard: OwnedMutexGuard<()> = lock
             .try_lock_owned()
@@ -112,7 +112,7 @@ impl ProfileCollector for NvidiaNsysCollector {
         std::fs::create_dir_all(&ctx.output_dir)?;
 
         let report_path = ctx.output_dir.join(REPORT_FILENAME);
-        // duration_secs forwarded — nsys 2025.x wymaga target-command (sleep)
+        // duration_secs forwarded - nsys 2025.x wymaga target-command (sleep)
         // na koncu argumentow; build_nsys_args dokleja `sleep <duration>`.
         // Manual mode (orchestrator-driven stop) → duration=0 → bardzo dlugi
         // sleep ktory SIGTERM przerywa.
@@ -229,7 +229,7 @@ impl RunningCollector for NvidiaNsysRunning {
 /// - Sources containing both map to `BothAll` / `BothIndex(i)`.
 /// - `Indices` with multiple entries collapse to `*All` (nsys takes one index
 ///   or `all`; we cannot pick a single index without losing information).
-/// - `ByVendor(other)` is rejected — the registry filter must have already
+/// - `ByVendor(other)` is rejected - the registry filter must have already
 ///   excluded non-NVIDIA scopes; reaching this branch means a programming error.
 pub(crate) fn map_scope_to_nsight(scope: &ProfileScope) -> Result<NsightScope, CollectorError> {
     let bits = scope.sources.0;

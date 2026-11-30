@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/frame_proxy/mod.rs — F1b P3.C-2 cross-node frame fetch.
+// File: services/frame_proxy/mod.rs - F1b P3.C-2 cross-node frame fetch.
 // =============================================================================
 //
 // When a service's signed `frame_url` resolves to a `raw_ref` that lives on a
@@ -10,7 +10,7 @@
 //   MESH_MSG_FRAME_PROXY_REQUEST  (A → B)   FrameProxyRequestPayload
 //   MESH_MSG_FRAME_PROXY_RESPONSE (B → A)   FrameProxyResponsePayload
 //
-// The exchange is async over the trust-paired mesh stream — multiple in-flight
+// The exchange is async over the trust-paired mesh stream - multiple in-flight
 // requests share the same connection, so the response is matched to the
 // originating request by `request_id` via a process-wide pending map (one
 // oneshot::Sender per outstanding request_id). On Found we return the bytes +

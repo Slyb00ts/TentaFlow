@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: diarization/voice_profile.rs
-// Opis: Bulletproof speaker recognition — enrollment, matching, incremental
+// Opis: Bulletproof speaker recognition - enrollment, matching, incremental
 //       learning. Model: WeSpeaker ECAPA-TDNN (pure Rust, cos=1.0 vs ORT).
 //
 //       Strategia:
 //       - Enrollment: 10-60s audio → VAD → sliding 3s windows → wiele samples
 //         → weryfikacja spojnosci (intra-similarity) → zapis do DB
 //       - Matching: nowy embedding vs WSZYSTKIE samples profilu (top-K mean)
-//         + centroid — kombinacja daje odpornosc na wariancje akustyczna
+//         + centroid - kombinacja daje odpornosc na wariancje akustyczna
 //       - Incremental learning: wysoka pewnosc + dobry SNR → auto-dodaj sample
 //
 //       Thresholdy dostrojone empirycznie dla WeSpeaker 192-dim embeddings:
@@ -41,7 +41,7 @@ pub const MAX_ENROLLMENT_SAMPLES: usize = 20;
 /// wyfiltrowac outliery przed wywolaniem enroll_profile (top-K by centroid).
 pub const MIN_INTRA_SIMILARITY: f32 = 0.30;
 
-/// Parametry slidingu dla enrollment — 3s okno, 0.75s hop daje 4 samples na 5s
+/// Parametry slidingu dla enrollment - 3s okno, 0.75s hop daje 4 samples na 5s
 /// audio i ~40 samples na 30s audio.
 pub const ENROLL_WINDOW_SAMPLES: usize = 48000; // 3s @ 16kHz
 pub const ENROLL_HOP_SAMPLES: usize = 12000; // 0.75s hop
@@ -50,12 +50,12 @@ pub const ENROLL_HOP_SAMPLES: usize = 12000; // 0.75s hop
 pub const MATCH_MIN_AUDIO_SAMPLES: usize = 16000; // 1.0s
 /// Incremental learning dodaje sample tylko gdy match_score >= tego progu.
 /// Musi byc wyzszy niz MATCH_CONFIDENT (0.55), zeby nie zanieczyszczac profilu
-/// wpisami ktore tylko ledwo kwalifikuja sie jako match — false-positivy
+/// wpisami ktore tylko ledwo kwalifikuja sie jako match - false-positivy
 /// zlepialyby profile roznych mowcow.
 pub const INCREMENTAL_LEARN_THRESHOLD: f32 = 0.65;
 /// I wymaga minimalnego SNR
 pub const INCREMENTAL_MIN_SNR: f32 = 15.0;
-/// Max samples per profil — po osiagnieciu najstarsze sa pomijane w incremental
+/// Max samples per profil - po osiagnieciu najstarsze sa pomijane w incremental
 pub const MAX_SAMPLES_PER_PROFILE: i64 = 50;
 
 /// Wynik matchingu nowego embeddingu z wszystkimi enrolled profiles
@@ -65,7 +65,7 @@ pub struct MatchResult {
     pub profile_name: String,
     pub score: f32,
     pub confidence: MatchConfidence,
-    /// Rozbicie scoringu — dla debugowania i incremental learning decisions
+    /// Rozbicie scoringu - dla debugowania i incremental learning decisions
     pub centroid_similarity: f32,
     pub topk_mean: f32,
     pub max_similarity: f32,
@@ -97,7 +97,7 @@ impl MatchConfidence {
     }
 }
 
-/// Statystyka enrollment sample — embedding + metadata per okno
+/// Statystyka enrollment sample - embedding + metadata per okno
 #[derive(Debug, Clone)]
 pub struct EnrollmentSample {
     pub embedding: Vec<f32>,
@@ -106,7 +106,7 @@ pub struct EnrollmentSample {
     pub rms: f32,
 }
 
-/// Dane identyfikacyjne osoby — przekazywane do enrollment.
+/// Dane identyfikacyjne osoby - przekazywane do enrollment.
 #[derive(Debug, Clone)]
 pub struct PersonIdentity<'a> {
     pub first_name: &'a str,
@@ -133,7 +133,7 @@ impl<'a> PersonIdentity<'a> {
         self
     }
 
-    /// Wylicza display name — unique identifier profilu.
+    /// Wylicza display name - unique identifier profilu.
     /// "Jan Kowalski (janek)" | "Jan Kowalski" | "Jan (janek)" | "Jan"
     pub fn display_name(&self) -> String {
         let first = self.first_name.trim();
@@ -156,7 +156,7 @@ impl<'a> PersonIdentity<'a> {
     }
 }
 
-/// Wynik enrollment — utworzony/zaktualizowany profil
+/// Wynik enrollment - utworzony/zaktualizowany profil
 #[derive(Debug, Clone)]
 pub struct EnrollmentResult {
     pub profile_id: i64,
@@ -198,12 +198,12 @@ impl std::fmt::Display for EnrollmentError {
                 required_ms,
             } => write!(
                 f,
-                "audio za krotkie: {} ms, wymagane minimum {} ms",
+                "audio za krótkie: {} ms, wymagane minimum {} ms",
                 got_ms, required_ms
             ),
             Self::TooFewSamples { got, required } => write!(
                 f,
-                "za malo slidingowych probek: {}, wymagane minimum {}",
+                "za mało slidingowych próbek: {}, wymagane minimum {}",
                 got, required
             ),
             Self::LowSnr {
@@ -211,7 +211,7 @@ impl std::fmt::Display for EnrollmentError {
                 required_db,
             } => write!(
                 f,
-                "za duzo szumu: SNR {:.1} dB, wymagane >= {:.1} dB",
+                "za dużo szumu: SNR {:.1} dB, wymagane >= {:.1} dB",
                 got_db, required_db
             ),
             Self::InconsistentSamples {
@@ -219,11 +219,11 @@ impl std::fmt::Display for EnrollmentError {
                 required,
             } => write!(
                 f,
-                "niespojne probki glosu: intra-similarity {:.3}, wymagane >= {:.3}",
+                "niespójne próbki głosu: intra-similarity {:.3}, wymagane >= {:.3}",
                 intra_similarity, required
             ),
             Self::NoSpeech => write!(f, "brak mowy w audio (po VAD)"),
-            Self::ModelUnavailable => write!(f, "model WeSpeaker nie jest zaladowany"),
+            Self::ModelUnavailable => write!(f, "model WeSpeaker nie jest załadowany"),
         }
     }
 }
@@ -360,11 +360,11 @@ pub fn pcm_i16_le_to_f32(pcm: &[u8]) -> Vec<f32> {
 }
 
 // =============================================================================
-// Business logic — enrollment + matching (niezalezne od DB, czyste funkcje)
+// Business logic - enrollment + matching (niezalezne od DB, czyste funkcje)
 // =============================================================================
 
 /// Waliduje i buduje profil z listy slidingowych sample embeddingow.
-/// Nie dotyka DB — caller decyduje czy zapisac.
+/// Nie dotyka DB - caller decyduje czy zapisac.
 pub fn build_profile_from_samples(
     samples: &[EnrollmentSample],
 ) -> std::result::Result<(Vec<f32>, f32, Vec<usize>), EnrollmentError> {
@@ -409,7 +409,7 @@ pub fn build_profile_from_samples(
         });
     }
 
-    // Ogranicz do MAX_ENROLLMENT_SAMPLES — bierzemy N o najwyzszym SNR
+    // Ogranicz do MAX_ENROLLMENT_SAMPLES - bierzemy N o najwyzszym SNR
     let mut idx_by_snr: Vec<usize> = accepted_indices.clone();
     idx_by_snr.sort_by(|a, b| {
         samples[*b]
@@ -424,7 +424,7 @@ pub fn build_profile_from_samples(
         .map(|&i| samples[i].embedding.clone())
         .collect();
 
-    // Weryfikacja spojnosci — czy to wszystko ten sam glos?
+    // Weryfikacja spojnosci - czy to wszystko ten sam glos?
     let intra_sim = intra_similarity(&selected_embeddings);
     if intra_sim < MIN_INTRA_SIMILARITY {
         return Err(EnrollmentError::InconsistentSamples {
@@ -439,7 +439,7 @@ pub fn build_profile_from_samples(
     Ok((centroid, intra_sim, idx_by_snr))
 }
 
-/// Enrollment z pre-policzonymi embeddingami — zapisuje do DB.
+/// Enrollment z pre-policzonymi embeddingami - zapisuje do DB.
 /// `samples` to embeddings + metadata z slidingu (caller uzywa
 /// tentaflow_voice::WeSpeaker::extract).
 pub fn enroll_profile(
@@ -460,7 +460,7 @@ pub fn enroll_profile(
     // Sprawdz czy profil o tej nazwie juz istnieje
     if let Some(existing) = repo::get_voice_profile_by_name(pool, &display_name)? {
         bail!(
-            "profil o nazwie '{}' juz istnieje (id={}), uzyj add_samples_to_profile",
+            "profil o nazwie '{}' już istnieje (id={}), użyj add_samples_to_profile",
             display_name,
             existing.id
         );
@@ -669,7 +669,7 @@ pub fn add_sample_to_profile(
     if intra < MIN_INTRA_SIMILARITY {
         warn!(
             profile_id,
-            intra, "Incremental sample rejected — low coherence with existing"
+            intra, "Incremental sample rejected - low coherence with existing"
         );
         return Ok(());
     }
@@ -728,7 +728,7 @@ pub fn on_confident_match(
     repo::touch_voice_profile(pool, match_result.profile_id)
         .context("touch_voice_profile failed")?;
 
-    // Incremental learning — tylko gdy very confident match i dobry SNR
+    // Incremental learning - tylko gdy very confident match i dobry SNR
     if match_result.score >= INCREMENTAL_LEARN_THRESHOLD && snr_db >= INCREMENTAL_MIN_SNR {
         add_sample_to_profile(
             pool,
@@ -771,7 +771,7 @@ pub fn profile_to_info(p: crate::db::models::DbVoiceProfile) -> ProfileInfo {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ProfileInfo {
     pub id: i64,
-    /// Computed display name — "Jan Kowalski (janek)"
+    /// Computed display name - "Jan Kowalski (janek)"
     pub name: String,
     pub first_name: String,
     pub last_name: Option<String>,
@@ -977,7 +977,7 @@ mod tests {
         migrations::run(&conn).expect("run migrations");
         let pool: DbPool = Arc::new(crate::db::Db::from_connection(conn));
 
-        // 2. Wczytaj audio — glos 1 (0-4.5s), glos 2 (5-end)
+        // 2. Wczytaj audio - glos 1 (0-4.5s), glos 2 (5-end)
         let samples = read_wav_s16_mono_16k_priv("/tmp/sample_voices.wav").expect("wav");
         let glos1_i16 = &samples[0..16000 * 9 / 2];
         let glos2_i16 = &samples[5 * 16000..];

@@ -1,7 +1,7 @@
 // Pierwszy token policzony na WIELU etapach: model pociety po warstwach, kazdy
 // etap na swojej karcie, rezydual przekazywany miedzy nimi.
 //
-// Kryterium jest zgodnosc z przebiegiem jednokartowym, nie predkosc — dlatego
+// Kryterium jest zgodnosc z przebiegiem jednokartowym, nie predkosc - dlatego
 // probe liczy ten sam prompt caly na jednej karcie i porownuje go z wynikiem
 // zlozonym z etapow.
 //
@@ -148,7 +148,7 @@ fn main() {
     for index in 0..stages.len() {
         if index > 0 {
             // Granica etapu: rezydual [rows, hidden] w f16. Pierwsze przejscie
-            // idzie przez hosta — chodzi o zgodnosc wyniku; P2P wchodzi po niej.
+            // idzie przez hosta - chodzi o zgodnosc wyniku; P2P wchodzi po niej.
             stages[index].ensure_stage_buffers().expect("bufory etapu");
             let target = stages[index].stage_hidden().expect("granica wejscia");
             stages[index]

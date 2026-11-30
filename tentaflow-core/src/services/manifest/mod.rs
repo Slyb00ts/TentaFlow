@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mod.rs
-// Opis: Modul manifestu serwisow — laduje wbudowane manifesty z TOML
+// Opis: Modul manifestu serwisow - laduje wbudowane manifesty z TOML
 //       (tentaflow-containers/*/_services/), waliduje semantyke i udostepnia
 //       dane runtime przez globalny rejestr.
 // =============================================================================

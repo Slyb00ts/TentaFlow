@@ -130,7 +130,7 @@ test('Toggle click re-emits change with SDK { value, kind: bool } payload', () =
   const events = [];
   el.addEventListener('change', (e) => events.push(e.detail));
   el.querySelector('tf-toggle [role=switch]').click();
-  // Exactly one SDK event — the raw component event must not leak to wrapper.
+  // Exactly one SDK event - the raw component event must not leak to wrapper.
   assertEq(events, [{ value: true, kind: 'bool' }]);
 });
 
@@ -395,7 +395,7 @@ test('Checkbox click re-emits exactly ONE SDK change (no recursion)', () => {
       [0, PATH('chk')], [1, { kind: 'literal', value: 'X' }], [5, 'md'],
     ])
   ));
-  // Listener registered AFTER the renderer's — exactly like the dispatcher.
+  // Listener registered AFTER the renderer's - exactly like the dispatcher.
   // Pre-fix the re-emit re-entered the renderer's own listener (~1500
   // recursive dispatches with a degraded payload); the guard must yield
   // exactly one SDK-shaped event per click.
@@ -770,7 +770,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

@@ -1,4 +1,4 @@
-// ===== File: HostCalls.cs — buffer plumbing for the (ptr,len,out,cap,out_len) ABI =====
+// ===== File: HostCalls.cs - buffer plumbing for the (ptr,len,out,cap,out_len) ABI =====
 // Unifies both host conventions:
 //  - legacy: rc < 0 error, rc == 0 ok, rc > out_cap = required size (retry);
 //  - v1:     rc == 0 ok, rc == 6 (OutputBufferTooSmall) with the required

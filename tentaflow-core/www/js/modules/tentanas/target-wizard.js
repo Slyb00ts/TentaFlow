@@ -1,15 +1,15 @@
-// ===== File: modules/tentanas/target-wizard.js — the "Nowy target" wizard (n14): 1/3 type, 2/3 source and network (volume + portal interface + authentication), 3/3 summary with the security checklist =====
+// ===== File: modules/tentanas/target-wizard.js - the "Nowy target" wizard (n14): 1/3 type, 2/3 source and network (volume + portal interface + authentication), 3/3 summary with the security checklist =====
 //
 // Same window, header, progress rail and footer as the addon install wizard,
 // the way share-wizard.js does it. Three steps, exactly as n14 fixes them.
 //
-// The iSCSI initiator allowlist is NOT here — it is a filter on a TPG and it
+// The iSCSI initiator allowlist is NOT here - it is a filter on a TPG and it
 // belongs to the target detail. The NVMe-oF host-NQN allowlist IS here, and
 // for a reason that is the opposite of a preference: nvmet keeps the
 // DH-HMAC-CHAP key on the HOST object of that allowlist, so on this protocol
 // the list is where the credential lives. It is offered whatever the
 // authentication method is, because a target with no key still filters by NQN
-// — and because hiding it while still sending it is how "no authentication"
+// - and because hiding it while still sending it is how "no authentication"
 // came to mean a subsystem that kept demanding one.
 //
 // The security model of §5.5 is what shapes this file:
@@ -74,7 +74,7 @@ export const targetNameValid = (name) => NAME_RE.test(name);
 
 // The naming authority of the WWNs this node generates, for the step-3 preview
 // of a target that does not exist yet (an existing one carries its own `wwn`).
-// It MUST equal `WWN_AUTHORITY` in tentanas/targets.rs — the server is what
+// It MUST equal `WWN_AUTHORITY` in tentanas/targets.rs - the server is what
 // actually names the object, so a divergence here would make step 3 show an
 // IQN the node never creates. A test in that module reads this file and pins
 // the two together, because a constant duplicated across two languages with
@@ -92,7 +92,7 @@ export const VOLUME_TAKEN_BY_OTHER_ORG = '*';
  * The IQN/NQN host segment for the step-3 preview, or '' when it is unknown.
  *
  * It is the node's OWN answer (`wwnHost` in the block capabilities, computed by
- * `targets::wwn_host` — the very function `wwn_for` names the target with), not
+ * `targets::wwn_host` - the very function `wwn_for` names the target with), not
  * something derived here. Neither the fleet display name (an admin-editable
  * label, not the kernel hostname the server uses) nor any slice of the node id
  * is what the node puts into the IQN, so deriving from either would show an
@@ -131,7 +131,7 @@ const AUTH_LABEL_KEY = {
  * node can serve it, or '' when it can (or when the portal is every
  * interface at once, or none is chosen yet). MEASURED (RDMA listeners
  * 2026-09-27): the kernel refuses an RDMA listener on an address no RDMA
- * device holds (ENODEV) — the one case that blocks.
+ * device holds (ENODEV) - the one case that blocks.
  */
 export function interfaceRdmaGap(caps, interfaceName) {
   if (!interfaceName) return '';
@@ -155,8 +155,8 @@ export function interfaceRdmaWarning(caps, interfaceName) {
 }
 
 /**
- * The transports a protocol can offer on THIS node — and, with an interface
- * name, on the interface the portal will bind — each with `ok`.
+ * The transports a protocol can offer on THIS node - and, with an interface
+ * name, on the interface the portal will bind - each with `ok`.
  */
 export function transportOptions(protocol, caps, interfaceName) {
   const onInterface = !interfaceRdmaGap(caps, interfaceName);
@@ -181,7 +181,7 @@ export const transportsOf = (choice) => (choice === 'tcp+rdma' ? ['tcp', 'rdma']
 /**
  * THE allowlist parser: one entry per line (or comma, or semicolon), trimmed,
  * blanks and duplicates dropped. Both surfaces that edit an allowlist use this
- * one — the wizard and the target detail — because they had two rules and the
+ * one - the wizard and the target detail - because they had two rules and the
  * same paste behaved differently in each.
  *
  * It does NOT change the case, and that is deliberate. An NQN is matched by
@@ -189,7 +189,7 @@ export const transportsOf = (choice) => (choice === 'tcp+rdma' ? ['tcp', 'rdma']
  * hosts. Lower-casing here silently turned the admin's paste into a string
  * that is not the client's NQN, so the client was refused at login with
  * nothing anywhere saying why. A silent fallback that costs access is worse
- * than the error it replaced — `invalidHostNqns` names it in the form instead,
+ * than the error it replaced - `invalidHostNqns` names it in the form instead,
  * before the sudo prompt.
  */
 export const parseHostNqns = (text) => [...new Set(
@@ -204,11 +204,11 @@ export const parseHostNqns = (text) => [...new Set(
  * characters of `[a-z0-9:.-]`, starting with `nqn.`, no leading dot and no
  * `..`. Mirrored rather than fetched because the check has to run on every
  * keystroke; when the two ever disagree the node is the authority and the save
- * still fails there — but after the sudo prompt, which is the whole reason
+ * still fails there - but after the sudo prompt, which is the whole reason
  * this exists.
  *
  * A capital IS refused here, and is meant to be: the node's alphabet is
- * lower-case only, and the alternative — quietly rewriting it — hands the
+ * lower-case only, and the alternative - quietly rewriting it - hands the
  * kernel a different host than the one the admin pasted.
  */
 export function invalidHostNqns(text) {
@@ -218,20 +218,20 @@ export function invalidHostNqns(text) {
 }
 
 /**
- * THE addresses of an interface, in the browser — the same pair of rules the
+ * THE addresses of an interface, in the browser - the same pair of rules the
  * node uses (`targets::bindable_addresses` / `primary_address`): every address
  * of that interface a portal can bind, and the first of them.
  *
  * They exist as one place for the reason the node's do. "The address of
  * storage0" used to be computed in three places with two different rules, and
  * an interface carrying two addresses could pass the node's drift check on one
- * of them while the summary showed the other — so the wizard promised a portal
+ * of them while the summary showed the other - so the wizard promised a portal
  * the apply would not create. The LIST is what tells an alias (the saved
  * address is still one of the interface's) from a drift (it is not), which is
  * the difference between "leave this portal alone" and "this is the re-pick
  * the alert asked for".
  */
-/** What "every interface" is on the wire — LIO's `np/0.0.0.0:3260`. */
+/** What "every interface" is on the wire - LIO's `np/0.0.0.0:3260`. */
 export const ALL_INTERFACES_ADDRESS = '0.0.0.0';
 
 export function bindableAddresses(caps, name) {
@@ -254,7 +254,7 @@ export function portalDrifted(target, caps) {
  *
  * §5.5a: "RDMA domyślne, gdy sonda je wykryła". So RDMA is the starting choice
  * when the node's probe found it AND the interface the portal will bind has an
- * RDMA device — offering it on an interface without one would be a default
+ * RDMA device - offering it on an interface without one would be a default
  * that cannot work. An edit never comes through here: it keeps what was saved.
  */
 export function defaultTransport(protocol, caps, interfaceName) {
@@ -269,8 +269,8 @@ export function defaultTransport(protocol, caps, interfaceName) {
  * MUTUAL one.
  *
  * n14 shows "CHAP mutual" as the active segment (and its step-3 summary says
- * "Mutual CHAP — obustronne uwierzytelnienie"; the app words that summary
- * differently, because LIO does not enforce mutual CHAP — plan §6.2, I4/I9),
+ * "Mutual CHAP - obustronne uwierzytelnienie"; the app words that summary
+ * differently, because LIO does not enforce mutual CHAP - plan §6.2, I4/I9),
  * and the mockup is right about
  * it for a reason that outlives the mockup: one-way CHAP proves the initiator
  * to the target and nothing the other way, so an initiator cannot tell this
@@ -280,7 +280,7 @@ export function defaultTransport(protocol, caps, interfaceName) {
  *
  * The list order stays as n14 draws the segmented control (`chap`,
  * `mutual-chap`, `none`); only the starting VALUE is the second one. Both
- * protocols follow the same rule — `dhchap-bidi` is NVMe-oF's mutual variant.
+ * protocols follow the same rule - `dhchap-bidi` is NVMe-oF's mutual variant.
  * In both protocols the reverse check is the initiator's choice, not the
  * target's: an NVMe-oF host that connects without the controller key, and an
  * iSCSI initiator without the target's credentials, are authenticated one way
@@ -295,7 +295,7 @@ export const defaultMethod = (protocol) => {
 /**
  * Whether the wizard must show the §5.5(c) warning: no authentication on an
  * interface that carries the node's default route, i.e. the LAN. The node
- * decides which interface that is (from its routing table) — the browser only
+ * decides which interface that is (from its routing table) - the browser only
  * repeats it.
  */
 export function sharedWithoutAuth(caps, interfaceName, method) {
@@ -310,13 +310,13 @@ export function sharedWithoutAuth(caps, interfaceName, method) {
  *
  * nvmet keeps the DH-HMAC-CHAP key on the HOST object, which is node-wide: a
  * subsystem only links to it. So two targets naming the same host share one
- * key, whether anybody meant them to or not — and the UI exports one LUN per
+ * key, whether anybody meant them to or not - and the UI exports one LUN per
  * target (§6.1), which makes "two zvols to one VMware host" the ordinary way
  * to end up here rather than a corner case.
  *
  * The node will not silently pick a winner: a save that would put DIFFERENT
  * settings on a host another target already uses is REFUSED, with the host
- * named. What the node cannot do is say so before the admin has typed — so
+ * named. What the node cannot do is say so before the admin has typed - so
  * this does, in the same place and for the same reason the volume picker says
  * "already exported by".
  *
@@ -329,12 +329,12 @@ export function sharedHostTargets(targets, protocol, nqns, ownId) {
 }
 
 /**
- * The same neighbours, SPLIT BY WHETHER THEY AUTHENTICATE — because the four
+ * The same neighbours, SPLIT BY WHETHER THEY AUTHENTICATE - because the four
  * combinations are four different true sentences, and the UI used to tell one
  * of them in all four situations.
  *
- * The lie this closes: with two UNAUTHENTICATED targets sharing a host — the
- * ordinary §6.1 topology, one LUN per target, two zvols to one VMware host —
+ * The lie this closes: with two UNAUTHENTICATED targets sharing a host - the
+ * ordinary §6.1 topology, one LUN per target, two zvols to one VMware host -
  * the wizard claimed in five languages that the neighbour held a
  * DH-HMAC-CHAP key on that object and that the kernel would keep demanding it.
  * There is no key. The node applies both without a murmur. And the advice that
@@ -366,7 +366,7 @@ export function sharedHostNeighbours(targets, protocol, nqns, ownId) {
  * one), the catalog refuses to render it, and `host_allowlist_conflict` skips
  * it for exactly that reason. Classifying such a neighbour as "holds a key"
  * made five locales assert a key that the server's own exemption says is not
- * there — and told the admin to match it.
+ * there - and told the admin to match it.
  *
  * `secretSet` is on the wire on every target row (`AuthView::secret_set`), so
  * this is reading a fact the browser already has, not guessing from a method.
@@ -383,13 +383,13 @@ export const authenticates = (auth) => {
  * The one place that turns "what do we want" + "what do the neighbours have"
  * into the sentence to show. Four combinations, four different truths:
  *
- *   * both authenticate — one object, one key: the keys must match or the node
+ *   * both authenticate - one object, one key: the keys must match or the node
  *     refuses THIS target at apply;
- *   * we do not, they do — their key stays on the shared object and the kernel
+ *   * we do not, they do - their key stays on the shared object and the kernel
  *     keeps demanding it from this host, on this target too;
- *   * we do, they do not — the object carries no key today; the two rows
+ *   * we do, they do not - the object carries no key today; the two rows
  *     disagree, and this one is refused at SAVE, not at apply;
- *   * neither — nothing collides. The object is shared and empty, both targets
+ *   * neither - nothing collides. The object is shared and empty, both targets
  *     use the allowlist as a filter, and the node applies both. Informational.
  *
  * Returns `null` when there is nothing to say.
@@ -402,7 +402,7 @@ export function sharedHostWarning(targets, protocol, nqns, ownId, ownAuth) {
   // from the detail window, and the difference is deliberate: in the wizard
   // the admin is choosing right now and a key is typed before the save can go
   // through (`secretOk`), so the method is the truth. On a saved row the truth
-  // includes whether a secret was ever stored — an imported `dhchap` row with
+  // includes whether a secret was ever stored - an imported `dhchap` row with
   // none holds nothing on the object.
   const weAuth = authenticates(ownAuth);
   let key;
@@ -423,7 +423,7 @@ export function sharedHostWarning(targets, protocol, nqns, ownId, ownAuth) {
 /**
  * WHICH of these host NQNs the collision is about.
  *
- * The warning used to name the other targets and never the NQN — on an
+ * The warning used to name the other targets and never the NQN - on an
  * allowlist with four entries that is the one thing the admin needs and the
  * one thing it did not say.
  */
@@ -431,8 +431,8 @@ export function sharedHostNqns(targets, protocol, nqns, ownId) {
   if (protocol !== 'nvmet' || !nqns.length) return [];
   const others = (targets || []).filter((t) => t.protocol === 'nvmet' && t.targetId !== ownId);
   // Compared lower-case, RETURNED as typed. The warning names the line the
-  // admin has to go and change, so showing them a string they did not write —
-  // which is what returning the folded form did — sends them looking for it.
+  // admin has to go and change, so showing them a string they did not write -
+  // which is what returning the folded form did - sends them looking for it.
   return nqns
     .map((n) => String(n).trim())
     .filter((n) => others.some((t) => (t.initiators || []).some((h) => String(h).trim().toLowerCase() === n.toLowerCase())));
@@ -558,7 +558,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
     return rows;
   };
 
-  // A new zvol lands in the first pool the node has, named after the target —
+  // A new zvol lands in the first pool the node has, named after the target -
   // which is what makes the "+ Nowy zvol" option of n14 a single click.
   const suggestedVolume = () => {
     const pool = (caps.volumes || [])[0]?.pool || 'tank';
@@ -567,8 +567,8 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
 
   const interfaceOptions = () => {
     // ONE option per interface NAME. `caps.interfaces` legitimately carries
-    // the same name several times — a storage VLAN on a secondary address is
-    // exactly that — and the option's value IS the name, so an alias produced
+    // the same name several times - a storage VLAN on a secondary address is
+    // exactly that - and the option's value IS the name, so an alias produced
     // two `<option>`s with the same value: picking the second silently picked
     // the first, and "the .9 alias" could not be expressed at all. The portal
     // binds the interface and the node's own `primary_address` picks the
@@ -586,7 +586,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
         : i.shared
           // n14 annotates the storage interface too ("VLAN storage"). The
           // dedicated one is the interface that does NOT carry the node's
-          // default route — that is exactly what §5.5(b) recommends and the
+          // default route - that is exactly what §5.5(b) recommends and the
           // one part of it the node can actually know, from its own routing
           // table. Gating this on an RDMA device (as it was) hid the
           // annotation from every node whose storage VLAN is ordinary
@@ -608,12 +608,12 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
   // the whole step: `draw()` replaces the wizard's `innerHTML`, which took the
   // caret out of the field on every character typed.
   // The target being edited is allowlisted (wave 14): an emptied host list
-  // then CLOSES it — nobody new connects — instead of letting everyone in.
+  // then CLOSES it - nobody new connects - instead of letting everyone in.
   // Spelled here and not imported from targets.js, which imports this module.
   const wasAllowlisted = editing && (Boolean(target.allowlistMode) || (target.initiators || []).length > 0);
   const closesTarget = () => wasAllowlisted && state.protocol === 'nvmet' && parseHostNqns(state.hostNqnText).length === 0;
   const hostAllowlistWarnings = () => {
-    // ONE place picks the sentence — `sharedHostWarning` — because picking it
+    // ONE place picks the sentence - `sharedHostWarning` - because picking it
     // from `state.method` alone told two of the four combinations wrong.
     const shared = sharedHostWarning(targets, state.protocol, parseHostNqns(state.hostNqnText), target?.targetId, state.method);
     const invalid = invalidHostNqns(state.hostNqnText);
@@ -626,7 +626,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
 
   // The NQN allowlist is NOT an auth field, and used to be rendered as one.
   // Switching an nvmet target to "no authentication" hid this control, but the
-  // save still sent `state.hostNqnText` — so the node kept an allowlist the
+  // save still sent `state.hostNqnText` - so the node kept an allowlist the
   // admin could no longer see, and, when a host on it is shared with an
   // authenticated target, kept demanding a key on a target the UI called
   // unauthenticated. §5.5 calls the allowlist "a filter, not a login": it is
@@ -643,7 +643,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
 
   // One "Opis" field per NQN in the list (n19 allowlist "Opis", in the
   // wizard too). Keyed by the NQN, so typing in the list above never rebuilds
-  // a description field that is already there — its value and caret stay.
+  // a description field that is already there - its value and caret stay.
   const paintHostDescriptions = () => {
     const host = win.querySelector('#nas-tw-host-descs');
     if (!host) return;
@@ -652,7 +652,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
       key: nqn,
       // No `value` in the markup: it would change with every keystroke and
       // make the list rebuild the very field being typed in. A NEW field gets
-      // its value from the state below — also after `draw()` rebuilt the step.
+      // its value from the state below - also after `draw()` rebuilt the step.
       html: `<tf-input data-host="${escapeAttr(nqn)}" maxlength="80" label="${escapeAttr(T('wizard_target.host_description_label', { nqn }))}" placeholder="${escapeAttr(T('wizard_target.host_description_placeholder'))}"></tf-input>`,
     })));
     host.querySelectorAll('tf-input[data-host]').forEach((el) => {
@@ -704,7 +704,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
     const rdmaWarning = interfaceRdmaWarning(caps, state.portalInterface);
     const rdmaChosen = state.transport !== 'tcp';
     // Critic RDMA r1, MINOR 6: an option shown disabled says why, on the
-    // create path too — the same sentence the chosen one would get.
+    // create path too - the same sentence the chosen one would get.
     const disabledWhy = !(chosen && !chosen.ok) && transports.some((t) => !t.ok)
       ? (nodeRdma && rdmaGap
         ? `<div class="hint mt-sm" data-testid="transport-disabled-reason">${escapeHtml(rdmaGap)}</div>`
@@ -769,18 +769,18 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
     return { name: state.newSourceName || suggestedVolume(), sizeBytes: parseSize(state.newSizeText), thin: state.thin, isNew: true };
   };
   const chosenInterface = () => (caps.interfaces || []).find((i) => i.name === state.portalInterface && i.supported);
-  /** Where the portal is today, when editing — '' for a target being created. */
+  /** Where the portal is today, when editing - '' for a target being created. */
   const savedAddress = () => (editing ? ((target.portals || [])[0] || {}).address || '' : '');
   /**
    * Whether the admin changed the INTERFACE the portal is bound to.
    *
-   * This — and only this — is what makes the save carry `repickPortal`. The
+   * This - and only this - is what makes the save carry `repickPortal`. The
    * flag is an INTENT, not a value: it says "move the portal", so an edit that
    * never touched step 2 must not carry it. It used to be unconditional, and
    * on an interface with two addresses that meant changing a CHAP secret moved
    * a live portal onto the interface's primary address and `rmdir`-ed the old
    * one under every initiator logged in on it. The wizard warned about it in
-   * red, but offered no way to say no — and a warning with no alternative is
+   * red, but offered no way to say no - and a warning with no alternative is
    * not a decision.
    *
    * The TRANSPORT is deliberately not part of this. It is not an address:
@@ -793,7 +793,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
    * Whether this save asks the node to MOVE the portal.
    *
    * Two ways to get here, and only one of them is automatic:
-   *   * the admin picked a different interface — that IS the move, there is
+   *   * the admin picked a different interface - that IS the move, there is
    *     nothing to ask;
    *   * the portal drifted and the admin ticked the box next to the warning.
    *
@@ -801,25 +801,25 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
    * to be uneditable without moving its portal: changing its CHAP secret, or
    * (for NVMe-oF, whose host allowlist lives in this wizard) taking a host off
    * it, carried the re-pick whether the admin wanted it or not. The node has
-   * always been able to take a save that leaves the portal alone —
-   * `portals_for_update` with no intent keeps the address the ROW holds — it
+   * always been able to take a save that leaves the portal alone -
+   * `portals_for_update` with no intent keeps the address the ROW holds - it
    * was the wizard that could not send one.
    */
   const portalMoves = () => interfaceChanged() || (portalDrifted(target, caps) && state.movePortal);
   /** Whether to OFFER the move: it drifted, and the admin has not re-picked. */
   const offerPortalMove = () => !selectPortal && portalDrifted(target, caps) && !interfaceChanged() && !interfaceGone();
   /**
-   * The address the portal has NOW and the one it will have — as a pair, or
+   * The address the portal has NOW and the one it will have - as a pair, or
    * `null` when it does not move.
    *
    * Owner decision (2026-09-04): a block export never re-plumbs itself, so the
-   * wizard is the only place a portal can change address — and an admin who is
+   * wizard is the only place a portal can change address - and an admin who is
    * about to move one has to be told, because every initiator logged in on the
    * old address loses its path the moment the old portal is removed.
    *
    * `0.0.0.0` is one of the two addresses here, in both directions. Narrowing
    * an every-interface target down to one interface drops `np/0.0.0.0:3260`,
-   * which is EVERY logged-in initiator — the loudest version of this warning,
+   * which is EVERY logged-in initiator - the loudest version of this warning,
    * and the one it used to skip because one side of the comparison was empty.
    */
   const portalMove = () => {
@@ -837,7 +837,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
    * It does NOT block the save. The node accepts an edit that leaves the
    * portal alone (`portals_for_update` keeps the row's own address when no
    * intent is sent), and blocking here made a target whose interface had
-   * vanished impossible to edit AT ALL — not its secret, not its transport,
+   * vanished impossible to edit AT ALL - not its secret, not its transport,
    * not its allowlist. What it does is take the move off the table, because
    * there is no address to move to, and say so.
    *
@@ -916,7 +916,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
     if (state.protocol === 'nvmet') {
       // nvmet reads DH-HMAC-CHAP keys off the HOST objects the allowlist is
       // made of, so an authenticated subsystem with no host NQN is refused by
-      // the node — the wizard stops before the request rather than after the
+      // the node - the wizard stops before the request rather than after the
       // error, and before the zvol would have been created.
       return Boolean(primary) && Boolean(mutual) && parseHostNqns(state.hostNqnText).length > 0;
     }
@@ -989,7 +989,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
       state.transport = defaultTransport(state.protocol, caps, state.portalInterface);
       // A CHAP password is not a DH-HMAC-CHAP key and the reverse: carrying
       // the typed secret across the switch offered it to the OTHER protocol's
-      // field, where the catalog refuses its shape — and, on a wizard left
+      // field, where the catalog refuses its shape - and, on a wizard left
       // open, kept a credential the admin had typed for something else.
       state.secret = '';
       state.mutualSecret = '';
@@ -1083,7 +1083,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
         // ONLY when the admin actually changed the interface in step 2, and
         // the summary above then says which address the portal moves from and
         // to. An edit that did not touch the portal does not carry the intent
-        // at all — that is the whole point of the flag being an intent rather
+        // at all - that is the whole point of the flag being an intent rather
         // than a value, and sending it unconditionally made a CHAP-secret edit
         // move a live portal on any interface with a second address.
         //
@@ -1093,7 +1093,7 @@ export function openTargetWizard(screen, { target = null, capabilities = null, t
         ...(portalMoves() ? { repickPortal: true } : {}),
         auth: auth(),
         // The host-NQN field is rendered on an EDIT too, and `secretOk()`
-        // gates the wizard on it — sending the stored list back would throw
+        // gates the wizard on it - sending the stored list back would throw
         // away what the admin just typed, report success, and (going from
         // "None" to DH-HMAC-CHAP) make the path impossible to walk at all:
         // nvmet keeps the keys on the host objects of the allowlist, so the

@@ -1,9 +1,9 @@
-// ===== File: mlx.rs — MLX quantization: config parsing and affine decoding =====
+// ===== File: mlx.rs - MLX quantization: config parsing and affine decoding =====
 //
 // MLX checkpoints are safetensors plus a `quantization` block in config.json.
 // Four modes exist: affine, mxfp4, mxfp8 and nvfp4. Three of them are formats
 // this engine already decodes elsewhere; only `affine` is new, and it is
-// structurally the same shape as Q4_1 — an unsigned integer per weight plus a
+// structurally the same shape as Q4_1 - an unsigned integer per weight plus a
 // scale and a bias shared by a group of consecutive elements along K.
 //
 // Nothing here is Apple specific. An MLX checkpoint decoded by this module runs
@@ -162,7 +162,7 @@ impl MlxAffineTensor<'_> {
 ///
 /// `w = q * scale + bias`, where `q` is the unsigned integer stored in the
 /// packed word and `scale`/`bias` belong to the group of `group_size`
-/// consecutive weights along the row. The bias is ADDED — the same field in
+/// consecutive weights along the row. The bias is ADDED - the same field in
 /// DeepSeek multiplies and in compressed-tensors divides, and substituting one
 /// convention for another produces weights off by orders of magnitude with no
 /// error at all, which is why the golden test compares against MLX itself.
@@ -218,8 +218,8 @@ pub const Q4_1_BLOCK_ELEMS: usize = 32;
 ///
 /// This is the whole reason MLX checkpoints can run on the CUDA and HIP
 /// backends without a single new kernel. The two formats compute the SAME
-/// thing — `w = q * scale + bias` with a scale and an offset shared by a group
-/// of consecutive weights — and the engine already carries twenty-three Q4_1
+/// thing - `w = q * scale + bias` with a scale and an offset shared by a group
+/// of consecutive weights - and the engine already carries twenty-three Q4_1
 /// kernels: plain and batched matrix products, the logit head, and the fused
 /// norm-plus-projection pairs. What differs is only how the bits are laid out.
 ///
@@ -232,8 +232,8 @@ pub const Q4_1_BLOCK_ELEMS: usize = 32;
 ///     checkpoints in hand); Q4_1 fixes the group at 32. A group that is a
 ///     multiple of 32 simply becomes several blocks carrying the same pair,
 ///     which is why a group that is not is refused rather than approximated.
-///   * MLX writes the pair in the converter's type — bf16 from mlx-lm, f16 from
-///     mlx-whisper — and Q4_1 wants f16.
+///   * MLX writes the pair in the converter's type - bf16 from mlx-lm, f16 from
+///     mlx-whisper - and Q4_1 wants f16.
 ///
 /// That last one is the only place a value could change, so it is CHECKED
 /// rather than assumed: f16 carries three more mantissa bits than bf16, so the
@@ -341,7 +341,7 @@ pub struct MlxLayout {
     pub unknown: Vec<String>,
     /// Descriptor roles with no tensor in the file.
     pub missing: Vec<String>,
-    /// Quantized weights whose triple is incomplete — a broken checkpoint that
+    /// Quantized weights whose triple is incomplete - a broken checkpoint that
     /// would otherwise decode to silent garbage.
     pub partial: Vec<String>,
 }

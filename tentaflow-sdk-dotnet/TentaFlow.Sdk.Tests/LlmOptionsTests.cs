@@ -1,4 +1,4 @@
-// ===== File: LlmOptionsTests.cs — Llm.MergeSystem options merging =====
+// ===== File: LlmOptionsTests.cs - Llm.MergeSystem options merging =====
 // A system prompt is delivered to the host via the options `"system"` field so
 // the host builds a proper [system, user] message pair. These tests pin the
 // merge behaviour (preserve existing options, override a prior system, no-op
@@ -53,7 +53,7 @@ public class LlmOptionsTests
     [Fact]
     public void MalformedOptionsDegradeToSystemOnly()
     {
-        // Must not throw — malformed options are dropped, like the host's
+        // Must not throw - malformed options are dropped, like the host's
         // serde_json(...).ok() tolerance, leaving a clean {"system": ...}.
         var merged = Llm.MergeSystem("{not valid json", "sys");
         using var doc = JsonDocument.Parse(merged!);

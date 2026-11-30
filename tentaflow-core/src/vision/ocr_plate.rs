@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/ocr_plate.rs — license-plate OCR (fast-plate-ocr, ort+TRT / Burn)
+// File: vision/ocr_plate.rs - license-plate OCR (fast-plate-ocr, ort+TRT / Burn)
 // =============================================================================
 //
 // Reads alphanumeric plates from detector crops of class `tablica_rejestracyjna`.
@@ -7,10 +7,10 @@
 //   * `vision-ort` (ONNX Runtime, crate `ort`) → pula sesji ort
 //     (TensorRT→CUDA→CPU), model `plate_ocr.onnx`. Pula jest wewnętrznie
 //     współbieżna, więc forward NIE idzie przez jednowątkowy egzekutor Burn/wgpu
-//     — cold-path OCR nie serializuje się na tym wątku ani nie konkuruje z detektorem.
+//     - cold-path OCR nie serializuje się na tym wątku ani nie konkuruje z detektorem.
 //   * inaczej → wendorowany `burn_plate` (build-time ONNX→Burn codegen), wagi z
 //     `plate_ocr.bpk`; forward MUSI iść przez `burn_backend::run_blocking`
-//     (jeden wątek GPU — równoległe forwardy wgpu psują pamięć).
+//     (jeden wątek GPU - równoległe forwardy wgpu psują pamięć).
 //
 // Preprocessing mirrors the training transform exactly: RGB crop → grayscale
 // (BT.601 luma) → 140×70 bilinear stretch → raw uint8 NHWC tensor [1,70,140,1]
@@ -18,7 +18,7 @@
 //
 // The graph emits a flat [1,333] tensor = 9 slots × 37 vocab logits (row-major:
 // slot s occupies [s*vocab .. s*vocab+vocab]). Postprocessing is a per-slot
-// argmax → character via the alphabet, dropping the pad character — identyczne
+// argmax → character via the alphabet, dropping the pad character - identyczne
 // dla obu backendów.
 
 #![cfg(feature = "inference-vision-gpu")]
@@ -47,7 +47,7 @@ const INPUT_NAME: &str = "input";
 // Plate-OCR session-pool size comes from `[vision] plate_sessions` (default 4);
 // >1 lets many crops OCR concurrently.
 
-/// `plate-ocr-config.json` shape — the deploy-time config next to the model.
+/// `plate-ocr-config.json` shape - the deploy-time config next to the model.
 #[derive(Debug, Deserialize)]
 struct OcrConfig {
     alphabet: String,
@@ -60,7 +60,7 @@ struct OcrConfig {
 
 /// Loaded plate-OCR model + decoded config + backend.
 pub struct PlateOcr {
-    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) — ścieżka ort. Wewnętrznie
+    /// Pula sesji ONNX Runtime (TensorRT→CUDA→CPU) - ścieżka ort. Wewnętrznie
     /// współbieżna, więc `read`/`decode` biorą `&self` (interior mutability).
     #[cfg(feature = "vision-ort")]
     pool: crate::vision::ort_common::SessionPool,
@@ -138,7 +138,7 @@ impl PlateOcr {
                 min_batch: 1,
                 opt_batch,
                 max_batch,
-                // NHWC: [batch, H, W, 1] — kanał jest ostatnim wymiarem, więc
+                // NHWC: [batch, H, W, 1] - kanał jest ostatnim wymiarem, więc
                 // profil TRT opisuje channels=H, height=W, width=1.
                 channels: cfg.img_height as usize,
                 height: cfg.img_width,
@@ -150,7 +150,7 @@ impl PlateOcr {
                 &dir.join("trt-cache-plate"),
                 Some(&trt_profile),
                 n,
-                // FP32 — fp16 flips plate glyphs (3↔2, 8↔0). See `ocr_fp16`.
+                // FP32 - fp16 flips plate glyphs (3↔2, 8↔0). See `ocr_fp16`.
                 crate::vision::ort_common::ocr_fp16(),
                 crate::vision::ort_common::EpChain::TensorRtFirst,
             )?;
@@ -210,7 +210,7 @@ impl PlateOcr {
 
     /// Odczyt tablicy rejestracyjnej z jednego cropa (RGB24, `cw*ch*3`). Surowy
     /// odczyt modelu przepuszczamy przez walidację formatu PL (patrz
-    /// [`waliduj_tablice_pl`]) — gdy wynik nie jest sensownym numerem (za krótki/
+    /// [`waliduj_tablice_pl`]) - gdy wynik nie jest sensownym numerem (za krótki/
     /// za długi/same cyfry/obce znaki), zwracamy `None`, żeby nie pokazywać śmiecia.
     pub fn read(&self, crop_rgb: &[u8], cw: u32, ch: u32) -> Result<Option<String>> {
         match self.decode(crop_rgb, cw, ch)? {
@@ -273,7 +273,7 @@ impl PlateOcr {
     /// Reużywa `preprocess` (deskew + grayscale + resize) + `decode_logits_scored`
     /// + walidację PL,
     /// więc wynik per crop jest bit-identyczny ze ścieżką [`Self::read`]. Wyjście
-    /// `[n, slots*vocab]` slice'owane per crop — kolejność == kolejność `crops`,
+    /// `[n, slots*vocab]` slice'owane per crop - kolejność == kolejność `crops`,
     /// długość == `crops.len()`. Odczyt niezwalidowany (patrz [`waliduj_tablice_pl`])
     /// → `None` w danym slocie. Wzoruje `adr_ocr::forward_batch`.
     ///
@@ -293,10 +293,10 @@ impl PlateOcr {
         let pixels = self.img_h as usize * self.img_w as usize;
         let deskew = ocr_prep::deskew_enabled();
         let dump = ocr_prep::dump_dir().is_some();
-        // Preprocessing WSPÓŁDZIELONY z `read` — każdy crop → grayscale [H*W] w
+        // Preprocessing WSPÓŁDZIELONY z `read` - każdy crop → grayscale [H*W] w
         // spójny wycinek bufora batcha; sloty ułożone row-major [n,H,W,1].
         let mut data = vec![0u8; n * pixels];
-        // Retained ONLY for the crop dump (env-gated) — zero extra work otherwise.
+        // Retained ONLY for the crop dump (env-gated) - zero extra work otherwise.
         let mut dump_grays: Vec<Vec<u8>> = if dump {
             Vec::with_capacity(n)
         } else {
@@ -396,7 +396,7 @@ impl PlateOcr {
             .collect()
     }
 
-    /// Single-crop read plus its mean confidence — the scored twin of
+    /// Single-crop read plus its mean confidence - the scored twin of
     /// [`Self::read`], used by the Burn batch loop so both backends thread the
     /// same `(plate, score)` pair into the vote.
     #[cfg(not(feature = "vision-ort"))]
@@ -455,7 +455,7 @@ impl PlateOcr {
 
     /// Forward jednego preprocessowanego bufora grayscale (uint8 NHWC `[1,H,W,1]`)
     /// → płaskie logity `[slots*vocab]` (row-major). Wejście to surowe 0..255 bez
-    /// normalizacji — model ingeruje bajty wprost. Ścieżka ort: pojedynczy
+    /// normalizacji - model ingeruje bajty wprost. Ścieżka ort: pojedynczy
     /// `session.run` na puli sesji; ścieżka Burn: `guarded_forward` (jeden wątek).
     #[cfg(feature = "vision-ort")]
     fn forward_logits(&self, gray: &[u8]) -> Result<Vec<f32>> {
@@ -503,7 +503,7 @@ impl PlateOcr {
 
     #[cfg(not(feature = "vision-ort"))]
     fn forward_logits(&self, gray: &[u8]) -> Result<Vec<f32>> {
-        // Raw uint8 NHWC [1, H, W, 1] as Int — the model ingests 0..255 directly.
+        // Raw uint8 NHWC [1, H, W, 1] as Int - the model ingests 0..255 directly.
         let data: Vec<i32> = gray.iter().map(|&b| b as i32).collect();
         let shape = [1usize, self.img_h as usize, self.img_w as usize, 1usize];
         let input =
@@ -544,7 +544,7 @@ impl PlateOcr {
         };
 
         // Małe cropy (ucięte/oddalone tablice) najpierw powiększamy, dopiero potem
-        // sprowadzamy do rozmiaru modelu — patrz [`Self::maybe_upscale`].
+        // sprowadzamy do rozmiaru modelu - patrz [`Self::maybe_upscale`].
         let (buf, uw, uh) = self.maybe_upscale(src, sw, sh)?;
         let resized = crate::vision::resize::resize_rgb(&buf, uw, uh, self.img_w, self.img_h)
             .map_err(|e| anyhow!("resize_rgb failed: {e}"))?;
@@ -564,7 +564,7 @@ impl PlateOcr {
     /// `img_h * 2` (szerokość proporcjonalnie), zanim `preprocess` sprowadzi go do
     /// `img_w × img_h`. Dwustopniowy resize (upscale → downscale) daje ostrzejsze
     /// krawędzie znaków niż bezpośredni downscale z małego bufora. Gdy crop jest
-    /// już wystarczająco duży — zwracamy go bez kopii (`Cow::Borrowed`).
+    /// już wystarczająco duży - zwracamy go bez kopii (`Cow::Borrowed`).
     fn maybe_upscale<'a>(
         &self,
         rgb: &'a [u8],
@@ -608,10 +608,10 @@ fn softmax_argmax(row: &[f32]) -> (usize, f32) {
 /// - tylko wielkie litery ASCII i cyfry,
 /// - 1-3 początkowe litery (wyróżnik powiatu), potem mix cyfr/liter,
 /// - co najmniej jedna cyfra (odrzuca ciągi samych liter).
-/// Valid first letters of a Polish civil registration area code — one per
+/// Valid first letters of a Polish civil registration area code - one per
 /// voivodeship. A read whose first letter is outside this set is not a Polish
 /// plate (or a misread) and is rejected. (Military `U`, historical/temporary
-/// series are intentionally excluded — this gate is for civil ANPR.)
+/// series are intentionally excluded - this gate is for civil ANPR.)
 const PL_VOIVODESHIP_FIRST: &[char] = &[
     'B', 'C', 'D', 'E', 'F', 'G', 'K', 'L', 'N', 'O', 'P', 'R', 'S', 'T', 'W', 'Z',
 ];
@@ -668,7 +668,7 @@ mod plate_format_tests {
         assert!(!waliduj_tablice_pl("B67K714"), "1 leading letter");
         assert!(!waliduj_tablice_pl("M221SA"), "1 leading letter");
         assert!(!waliduj_tablice_pl("N59156"), "1 leading letter");
-        assert!(!waliduj_tablice_pl("SR996"), "too short (5) — partial read");
+        assert!(!waliduj_tablice_pl("SR996"), "too short (5) - partial read");
         assert!(
             waliduj_tablice_pl("NZ2476"),
             "NZ = valid voivodeship code, 6 chars"

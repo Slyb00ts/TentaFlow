@@ -100,7 +100,7 @@ test('the plan is read first and its removal list names the signature and the la
 });
 
 // Wave 15: the node's sentence is English, so every refusal code is worded
-// by the dialog, and the sentence — which names the pool — is its tooltip.
+// by the dialog, and the sentence - which names the pool - is its tooltip.
 test('a refused plan is worded from its code, keeps the node’s sentence as the tooltip, and can never arm the button', async () => {
   const screen = fakeScreen({
     tentaNasDiskWipePlanRequest: plan({
@@ -108,14 +108,14 @@ test('a refused plan is worded from its code, keeps the node’s sentence as the
       allowed: false,
       refusals: [{
         code: 'zfs_pool',
-        detail: 'sdc: the disk belongs to ZFS pool tank — destroy the pool or detach this disk from it, then clear it again',
+        detail: 'sdc: the disk belongs to ZFS pool tank - destroy the pool or detach this disk from it, then clear it again',
       }],
     }),
   });
   const win = await openDiskWipeDialog(screen, DISK, () => {});
   await flush();
 
-  assert.match(win.textContent, /sdc należy do puli ZFS — zniszcz pulę/, 'the refusal is worded in the admin’s language');
+  assert.match(win.textContent, /sdc należy do puli ZFS - zniszcz pulę/, 'the refusal is worded in the admin’s language');
   assert.doesNotMatch(win.textContent, /destroy the pool/, 'the node’s English is not the text');
   const box = win.querySelector('.wizard-warning.danger[title]');
   assert.ok(box, 'the refusal carries a tooltip');
@@ -141,7 +141,7 @@ test('a dissolved array’s journal claim needs its own acknowledgement, sent as
   assert.match(win.textContent, /Rezerwacja dziennika/);
   assert.match(win.textContent, /produkt/);
   assert.match(win.textContent, /9 dyskami/, 'how much of the array is being given up');
-  // Whose array it is — in words. The ids are neither text nor a tooltip.
+  // Whose array it is - in words. The ids are neither text nor a tooltip.
   assert.match(win.textContent, /Właściciel zapisany w dzienniku: instancja „NAS Pracownia” tej organizacji/, 'whose array it is');
   assert.doesNotMatch(win.textContent, /orgtentanas-rig11|addontentanas/);
   assert.doesNotMatch(win.innerHTML, /orgtentanas-rig11|addontentanas/, 'not even as a tooltip');
@@ -182,7 +182,7 @@ test('this instance’s own journal is not called another instance’s', async (
 
 // The node never sends another organisation's names, and the dialog must not
 // make one up either: whatever arrives next to `other_installation` is not
-// printed, and the sentence is composed here from the code — in every locale.
+// printed, and the sentence is composed here from the code - in every locale.
 test('another organisation’s journal is “another installation”, never named, and the sentence follows the locale', async () => {
   const foreignClaim = { ...claim, ownerKind: 'other_installation', ownerInstanceName: 'Obca Firma NAS' };
   const screen = fakeScreen({ tentaNasDiskWipePlanRequest: plan({ journalClaim: foreignClaim }) });
@@ -228,10 +228,10 @@ test('an unknown refusal code reads as the node’s sentence, an older node’s 
   assert.ok(!unknown.querySelector('.wizard-warning.danger[title]'), 'the sentence is the text, not a tooltip too');
   unknown.remove();
   const older = await openDiskWipeDialog(fakeScreen({
-    tentaNasDiskWipePlanRequest: plan({ allowed: false, refusals: [{ code: 'mounted', detail: 'sdc: dysk ma zamontowany system plików (/srv) — odmontuj go i wyczyść ponownie' }] }),
+    tentaNasDiskWipePlanRequest: plan({ allowed: false, refusals: [{ code: 'mounted', detail: 'sdc: dysk ma zamontowany system plików (/srv) - odmontuj go i wyczyść ponownie' }] }),
   }), DISK, () => {});
   await flush();
-  assert.match(older.textContent, /sdc ma zamontowany system plików — odmontuj go, a potem wyczyść ponownie\./);
+  assert.match(older.textContent, /sdc ma zamontowany system plików - odmontuj go, a potem wyczyść ponownie\./);
   older.remove();
 });
 
@@ -252,10 +252,10 @@ test('a claim on a plan the node already refused is never offered for acknowledg
 
 // Owner's rule, 2026-09-22: a disk of ANOTHER ORGANISATION on this node is
 // refused with the code `journal_other_org`, and nothing names its array. The
-// dialog words that refusal itself, in the admin's language, from the code —
-// not from the node's Polish sentence — and says no array name.
+// dialog words that refusal itself, in the admin's language, from the code -
+// not from the node's Polish sentence - and says no array name.
 test('another organisation’s disk on this node is refused in the admin’s language and names no array', async () => {
-  const refusal = { code: 'journal_other_org', detail: 'sdc: dysk należy do macierzy Elastic innej organizacji na tym nodzie — ta organizacja nie może go wyczyścić ani przejąć' };
+  const refusal = { code: 'journal_other_org', detail: 'sdc: dysk należy do macierzy Elastic innej organizacji na tym nodzie - ta organizacja nie może go wyczyścić ani przejąć' };
   const screen = fakeScreen({ tentaNasDiskWipePlanRequest: plan({ allowed: false, refusals: [refusal] }) });
   const win = await openDiskWipeDialog(screen, DISK, () => {});
   await flush();

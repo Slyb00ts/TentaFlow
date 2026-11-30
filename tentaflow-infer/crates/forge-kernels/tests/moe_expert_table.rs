@@ -1,4 +1,4 @@
-// ===== File: moe_expert_table.rs — routed-MoE expert GEMV via a pointer table =====
+// ===== File: moe_expert_table.rs - routed-MoE expert GEMV via a pointer table =====
 //
 // The `_gidx` kernels no longer take a stacked base plus a row stride; they read
 // expert `e`'s weight base from a device-resident pointer table. Two properties
@@ -7,7 +7,7 @@
 //  1. selecting expert `e` through the table is BIT-IDENTICAL to launching the
 //     ordinary `_at` kernel at that expert's byte offset,
 //  2. an expert whose weights sit in pinned host memory (read by the kernel over
-//     PCIe) yields exactly the same bits as one in VRAM — this is what makes
+//     PCIe) yields exactly the same bits as one in VRAM - this is what makes
 //     mixed VRAM/RAM residency legitimate rather than merely plausible.
 
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use half::f16;
 mod common;
 use common::{build_q4k, build_q6k};
 
-/// Test MUST run on a real device — no GPU is a failure, not a skip.
+/// Test MUST run on a real device - no GPU is a failure, not a skip.
 fn device() -> Option<Arc<dyn Device>> {
     forge_hal::gpu::open(
         0,
@@ -247,7 +247,7 @@ fn assert_bit_identical(
     // A stack of identical zeros would satisfy equality vacuously.
     assert!(
         want.iter().any(|v| v.abs() > 1e-6),
-        "expert {expert} reference output is all zeros — the case proves nothing"
+        "expert {expert} reference output is all zeros - the case proves nothing"
     );
 }
 

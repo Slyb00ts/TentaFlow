@@ -1,16 +1,16 @@
-// ===== File: meta.rs — partition.meta (M2, PLAN-M2 §1a): persisted hw/leader_epoch =====
+// ===== File: meta.rs - partition.meta (M2, PLAN-M2 §1a): persisted hw/leader_epoch =====
 //
 // One small fixed-size sidecar file per partition directory, recording the
 // two bits of replication state that must survive a restart:
 // `high_watermark` (PLAN-M2 §0 K-M2-1: "hw jest monotoniczny i trwały per
-// partycja" — a promoted leader's hw must never regress, which only holds
+// partycja" - a promoted leader's hw must never regress, which only holds
 // across a crash if it was actually persisted, not just held in memory) and
 // `leader_epoch` (so a former leader that rejoins after a restart cannot
-// resume writing with a stale epoch — `Partition::set_leader_epoch`'s
+// resume writing with a stale epoch - `Partition::set_leader_epoch`'s
 // monotonic check is only as good as what a restart remembers). `leo_hint`
 // is recorded for diagnostics only: `Partition::open`'s crash recovery
 // always re-derives the real `log_end_offset` from the segment scan, the
-// only source of truth for it — this field is never read back into that
+// only source of truth for it - this field is never read back into that
 // computation.
 //
 // Format (little-endian): the fixed 30-byte v1 record
@@ -26,19 +26,19 @@
 // Written atomically: a temp file is written and fsynced, then renamed over
 // the real path (POSIX rename is
 // atomic within one filesystem), then the containing directory is fsynced
-// so the rename itself survives a crash — the same discipline
+// so the rename itself survives a crash - the same discipline
 // `segment::fsync_dir` uses for segment/roll durability (duplicated here
 // rather than imported since that helper is private to `segment`).
 //
 // All writes to this file go through the partition's single writer thread
 // (`partition::WriterCommand::PersistMeta`, plus direct calls from `roll()`
-// and the writer's own shutdown/periodic paths) — never from an arbitrary
-// caller thread — so two writers can never race the same tmp path.
+// and the writer's own shutdown/periodic paths) - never from an arbitrary
+// caller thread - so two writers can never race the same tmp path.
 //
 // M1 compatibility (PLAN-M2 §4.1 A2): a partition directory written before
 // this file existed has no `partition.meta` at all. `read_meta` treats a
 // missing file as `None`, and `Partition::open` maps `None` to `hw = leo`
-// — the only fallback that keeps every M1 partition's data visible after
+// - the only fallback that keeps every M1 partition's data visible after
 // an upgrade instead of hiding it all behind a `hw` frozen at 0.
 
 use std::io::Write;
@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{BusError, Result};
 
-const MAGIC: u32 = 0x5442_4d31; // ASCII-ish "TBM1" — TentaBus partition Meta v1
+const MAGIC: u32 = 0x5442_4d31; // ASCII-ish "TBM1" - TentaBus partition Meta v1
 const VERSION: u16 = 1;
 const V1_LEN: usize = 4 + 2 + 8 + 4 + 8 + 4; // 30 bytes
 const ENCODED_LEN: usize = V1_LEN + 8 + 4; // 42 bytes
@@ -141,7 +141,7 @@ pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
     }
     std::fs::rename(&tmp, &final_path).map_err(|e| BusError::io(&final_path, e))?;
     // fsync the directory so the rename itself (the new/replaced directory
-    // entry) is durable — `segment::fsync_dir`'s exact reasoning, applied
+    // entry) is durable - `segment::fsync_dir`'s exact reasoning, applied
     // here to this sidecar file's rename instead of a segment roll.
     std::fs::File::open(dir)
         .and_then(|f| f.sync_all())
@@ -150,10 +150,10 @@ pub fn write_meta(dir: &Path, meta: &PartitionMeta) -> Result<()> {
 }
 
 /// Reads `dir`'s `partition.meta`. Returns `None` for a missing file (the
-/// expected, silent M1-compatibility case — see this module's doc) as well
+/// expected, silent M1-compatibility case - see this module's doc) as well
 /// as for a short/corrupt one (logged via `tracing::warn!` so an operator
 /// can notice repeated corruption, but still treated as "start from leo"
-/// rather than a hard error — a partition must stay openable even if its
+/// rather than a hard error - a partition must stay openable even if its
 /// metadata sidecar is damaged).
 pub fn read_meta(dir: &Path) -> Option<PartitionMeta> {
     let path = meta_path(dir);
@@ -230,8 +230,8 @@ mod tests {
         assert!(!tmp_path(&dir).exists());
     }
 
-    /// A1/A2 (PLAN-M2 §4.1): a directory with no `partition.meta` at all —
-    /// exactly what every M1 partition looks like — must read back as
+    /// A1/A2 (PLAN-M2 §4.1): a directory with no `partition.meta` at all -
+    /// exactly what every M1 partition looks like - must read back as
     /// `None`, not an error.
     #[test]
     fn missing_file_reads_as_none() {

@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-token-overlay.test.js — token view to overlay model, scope trail, polling feed and the canvas overlay ============
+// ============ File: flows-builder/process-token-overlay.test.js - token view to overlay model, scope trail, polling feed and the canvas overlay ============
 
 import { window } from '../../sdk-runtime/_dom-test-harness.js';
 import test, { after } from 'node:test';

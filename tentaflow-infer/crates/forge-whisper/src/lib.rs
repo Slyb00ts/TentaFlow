@@ -1,7 +1,7 @@
-// ===== File: lib.rs — forge-whisper: Whisper speech-to-text over FORGE HAL/kernels =====
+// ===== File: lib.rs - forge-whisper: Whisper speech-to-text over FORGE HAL/kernels =====
 // v0 scope: one 30 s window per request (longer audio is truncated), greedy
 // decoding, single sequence. Encoder linears run as one GEMV launch per
-// position over a shared stream — correct first; batched GEMM is the known
+// position over a shared stream - correct first; batched GEMM is the known
 // optimization. All device memory (weights AND scratch) comes from the
 // weights pool so the engine never interacts with the activations ring of a
 // co-resident LLM engine.
@@ -199,7 +199,7 @@ impl WhisperModel {
             })
     }
 
-    /// Transcribe 16 kHz mono samples. v0: a single 30 s window — longer
+    /// Transcribe 16 kHz mono samples. v0: a single 30 s window - longer
     /// input is truncated by the mel frontend.
     pub fn transcribe(
         &mut self,
@@ -218,7 +218,7 @@ impl WhisperModel {
             ],
             None => {
                 if let Some(lang) = language {
-                    tracing::warn!("whisper: language {lang:?} ignored — English-only checkpoint");
+                    tracing::warn!("whisper: language {lang:?} ignored - English-only checkpoint");
                 }
                 vec![self.sot, self.no_timestamps]
             }

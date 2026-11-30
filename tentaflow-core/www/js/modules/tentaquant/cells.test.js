@@ -1,6 +1,6 @@
 // =============================================================================
 // File: modules/tentaquant/cells.test.js
-// Description: The notebook cell model (Q06) — building, moving and deleting
+// Description: The notebook cell model (Q06) - building, moving and deleting
 // cells, the round trip through `cells_json` the wire carries, the dirty check
 // the save button reads and what a lost optimistic lock looks like. All pure,
 // so none of it needs a DOM.

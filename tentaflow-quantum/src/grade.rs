@@ -1,4 +1,4 @@
-// ===== File: grade.rs — comparing states, unitaries and count distributions =====
+// ===== File: grade.rs - comparing states, unitaries and count distributions =====
 //
 // These are the primitives behind kata grading and behind the
 // simulation-versus-QPU comparison in the run view (plan 6.1, 13.6).

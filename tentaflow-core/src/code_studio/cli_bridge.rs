@@ -1,16 +1,16 @@
-// ===== File: code_studio/cli_bridge.rs — a vendor CLI's approvals are the session's approvals =====
+// ===== File: code_studio/cli_bridge.rs - a vendor CLI's approvals are the session's approvals =====
 //
 // Defect D3 of the plan (§1.2): the bridge starts Codex threads with
 // `approvalPolicy: "on-request"`, the app-server asks before it touches the
-// filesystem or runs a command — and nothing ever answered. The turn sat there
+// filesystem or runs a command - and nothing ever answered. The turn sat there
 // until it timed out, and the operator saw a hung run with no explanation.
 //
 // The fix is not "auto-approve" and not a second approval UI. A CLI's request is
 // routed through the SAME two components every other decision of a session goes
 // through:
 //
-//   PEP (`code_studio::pep::authorize`)  — role, autonomy mode, boundary
-//   `tools::suspend_for_operator`        — the human question, when the PEP
+//   PEP (`code_studio::pep::authorize`)  - role, autonomy mode, boundary
+//   `tools::suspend_for_operator`        - the human question, when the PEP
 //                                          says one is needed
 //
 // so an operator answering "may this agent run a command" answers one kind of
@@ -22,7 +22,7 @@
 // stream and waited: the `approvals` table stayed empty while the CLI was
 // blocked, so `ApprovalsListRequest` returned nothing, the console showed
 // nothing, and the only way to answer was a reply carrying a UUID that had been
-// published on a stream. In practice that is not an answer channel at all — a
+// published on a stream. In practice that is not an answer channel at all - a
 // `claude` Edit sat for a quarter of an hour and then "lost" by starvation.
 // Suspending through `tools::suspend_for_operator` puts the row down BEFORE the
 // person is asked, which is what makes the question visible while it is open
@@ -39,7 +39,7 @@
 //
 // **A path the request does not pin down is outside the worktree.** The target
 // is resolved from the request's own parameters, and anything unresolvable is
-// treated as out of bounds — the PEP's boundary check only means something if
+// treated as out of bounds - the PEP's boundary check only means something if
 // the caller cannot shrug and pass `inside_worktree: true`. `ApprovalDialect`
 // says what "pinned down" means for each CLI, because the two ask in genuinely
 // different terms and reading one with the other's rules is how a boundary check
@@ -48,20 +48,20 @@
 // **What the channel does NOT carry.** A CLI raises a permission request only
 // for what its OWN rules escalate to a question. `claude 2.1.233` resolves its
 // read-only tools before the channel is consulted, so those calls never reach
-// `authorize` — the engine is gated on everything it would have asked a human
+// `authorize` - the engine is gated on everything it would have asked a human
 // about, which is not the same as everything it does. Two things keep that from
 // being a hole rather than a bound: the session runs with an empty, private
 // config directory, so no allow rule of anyone's widens that set behind our
 // back, and §9.5 gives reads the same automatic allowance our own harness has,
 // so the calls we never see are the ones the PEP would have allowed anyway.
-// Anything with an effect — a write, a command — is escalated by the vendor and
+// Anything with an effect - a write, a command - is escalated by the vendor and
 // decided here.
 //
 // **Where this module does write.** A decision the PEP makes on its own
 // produces `EventPayload`s the caller appends to the session timeline, and
 // nothing else. The two exceptions are both runtime tables of §5.3 that belong
 // to this path: the `cli_instances` bookkeeping at the bottom of this file, and
-// the `approvals` row a suspended question opens — written by
+// the `approvals` row a suspended question opens - written by
 // `tools::suspend_for_operator` rather than here, so there is one writer of an
 // approval row for the whole product.
 
@@ -104,7 +104,7 @@ pub struct CliInstance {
 
 /// What one bridge event means to the session. Everything the bridge emits maps
 /// into exactly one of these; a kind we do not know becomes `Other`, which is
-/// recorded and otherwise ignored — an unknown EVENT is harmless, unlike an
+/// recorded and otherwise ignored - an unknown EVENT is harmless, unlike an
 /// unknown approval REQUEST.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgeEvent {
@@ -121,7 +121,7 @@ pub enum BridgeEvent {
         method: String,
         params: Value,
     },
-    /// One object from a vendor's newline-delimited JSON stream — Claude Code
+    /// One object from a vendor's newline-delimited JSON stream - Claude Code
     /// run as `--print --output-format=stream-json`. It is NOT JSON-RPC: there
     /// is no method to read, the objects are self-describing through `type`,
     /// and the turn ends with a `result` object.
@@ -137,7 +137,7 @@ pub enum BridgeEvent {
         seq: u64,
         vendor_session_id: String,
     },
-    /// The account's shared provider credential changed while this session ran —
+    /// The account's shared provider credential changed while this session ran -
     /// a refresh token the vendor rotated on use, or a new sign-in. The bridge
     /// reports the HASH of the new credential and never its material, which is
     /// what lets Core record the rotation without ever holding the token on this
@@ -210,7 +210,7 @@ fn bridge_engine_id(data: &Value) -> String {
 /// Reads one raw bridge event into the shape the rest of the system knows.
 ///
 /// The ONE place a bridge channel becomes a typed event, so a Code Studio
-/// delegation and a `/v1` chat turn cannot disagree about what a vendor said —
+/// delegation and a `/v1` chat turn cannot disagree about what a vendor said -
 /// which is exactly how the chat path ended up able to observe two of the four
 /// engines and wait out its timeout on the other two.
 pub fn decode_event(seq: u64, kind: &str, data: Value) -> Result<BridgeEvent> {
@@ -416,7 +416,7 @@ fn notification_text(method: &str, params: &Value) -> Option<String> {
 ///   * `codex 0.147.0` ends EVERY turn with `turn/completed` and puts the
 ///     outcome in `params.turn.status` (`completed` | `failed` | `interrupted`).
 ///     Reading the method name alone reported a turn that wrote nothing as a
-///     success — the defect this function exists to not have.
+///     success - the defect this function exists to not have.
 ///   * `claude 2.1.233` run as `--print --output-format=stream-json` ends the
 ///     turn with a `{"type":"result"}` object, where `subtype`/`is_error` carry
 ///     the outcome.
@@ -475,7 +475,7 @@ pub fn turn_state(event: &BridgeEvent) -> Option<TurnState> {
 
 /// The Codex app-server's JSON-RPC notification.
 ///
-/// The method must name the TURN and end in a terminal word — matching the tail
+/// The method must name the TURN and end in a terminal word - matching the tail
 /// alone would read `item/completed`, emitted per message inside a turn, as the
 /// end of the whole delegation. Once the method says "this turn is over", the
 /// STATUS says how it ended.
@@ -511,8 +511,8 @@ fn codex_turn_state(method: &str, params: &Value) -> Option<TurnState> {
         .filter(|status| !status.is_empty());
     match status {
         Some(status) if status.eq_ignore_ascii_case("completed") => Some(TurnState::Completed),
-        // Every other status the vendor may ship — `failed`, `interrupted`, or
-        // one added in a later release — ends the turn WITHOUT a success, and
+        // Every other status the vendor may ship - `failed`, `interrupted`, or
+        // one added in a later release - ends the turn WITHOUT a success, and
         // is reported as such rather than being mapped onto the nearest word we
         // happen to know.
         Some(status) => Some(TurnState::Failed(format!(
@@ -589,7 +589,7 @@ fn claude_turn_state(object: &Value) -> Option<TurnState> {
 /// What a vendor CLI says IT spent, read out of its own event stream.
 ///
 /// §17.3 asks for a delegated CLI's consumption to be measured **in the
-/// adapter** — on a socket we own — precisely so a budget does not rest on the
+/// adapter** - on a socket we own - precisely so a budget does not rest on the
 /// CLI or the provider reporting honestly. This type is the other case, and it
 /// is named after the gap rather than hiding it: when the engine authenticates
 /// itself (`DelegationAuth::ProviderLogin`) no provider traffic crosses anything
@@ -601,7 +601,7 @@ fn claude_turn_state(object: &Value) -> Option<TurnState> {
 /// turn runs, which is what a mid-turn ceiling needs; the terminal `result`
 /// object carries the vendor's own total, which is authoritative once it
 /// arrives. Taking the maximum keeps the number monotone without ever adding the
-/// two together — the totals overlap, and summing them would bill a turn twice.
+/// two together - the totals overlap, and summing them would bill a turn twice.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ProviderReportedUsage {
     /// Running sum over the vendor's per-message reports.
@@ -610,8 +610,8 @@ pub struct ProviderReportedUsage {
     /// Totals the vendor printed when it ended the turn.
     final_input: u64,
     final_output: u64,
-    /// What the vendor said the turn cost. Never computed here — there is no
-    /// price feed on the node, and `cli_adapter` refuses to invent one — only
+    /// What the vendor said the turn cost. Never computed here - there is no
+    /// price feed on the node, and `cli_adapter` refuses to invent one - only
     /// repeated.
     cost_usd: f64,
     api_duration_ms: u64,
@@ -740,7 +740,7 @@ pub struct ApprovalRequest {
 /// The two CLIs do not merely spell things differently, they say different
 /// things. Codex asks `execCommandApproval` and names the `cwd` it wants to run
 /// in. Claude Code asks `Bash` and names NO directory at all, because that CLI
-/// runs every tool in the working directory its process was started in — which
+/// runs every tool in the working directory its process was started in - which
 /// the bridge sets to the session worktree. Reading the second with the first's
 /// rules refuses every command Claude Code will ever make; reading the first
 /// with the second's authorizes a Codex command that pinned down nothing.
@@ -756,7 +756,7 @@ pub enum ApprovalDialect {
 }
 
 impl ApprovalDialect {
-    /// An engine this build has no vocabulary for gets no mapping either — its
+    /// An engine this build has no vocabulary for gets no mapping either - its
     /// requests are refused by name rather than guessed at.
     pub fn for_engine(engine_id: &str) -> Option<Self> {
         match engine_id {
@@ -771,8 +771,8 @@ impl ApprovalDialect {
 
 /// Talks to one coding-agent bridge of one provider account.
 ///
-/// It holds the bridge's `BridgeHandle` — the loopback address and the bearer
-/// token of the process the runtime manager started — rather than a `services`
+/// It holds the bridge's `BridgeHandle` - the loopback address and the bearer
+/// token of the process the runtime manager started - rather than a `services`
 /// row. An account is not a deployment: one account runs on the node whose
 /// runtime holds its credentials, and the handle is how that process is
 /// addressed. The endpoint and the token are still validated in one place,
@@ -1058,7 +1058,7 @@ impl CliBridge {
     }
 
     /// Closes the CLI instance and records the process state the bridge
-    /// reported. `reaped` means the bridge verified the process is gone (D2) —
+    /// reported. `reaped` means the bridge verified the process is gone (D2) -
     /// anything else is recorded as it came, not upgraded.
     ///
     /// Takes the two identifiers rather than the `CliInstance` because a
@@ -1091,7 +1091,7 @@ impl CliBridge {
     }
 
     /// Records the open session against the provider account it runs on, so
-    /// A03 can list — and end — what is using a shared subscription right now.
+    /// A03 can list - and end - what is using a shared subscription right now.
     ///
     /// An account the registry does not know about is skipped rather than
     /// created: the only writer of `provider_accounts` is the account screen,
@@ -1182,14 +1182,14 @@ pub struct ApprovalContext<'a> {
     /// different rows of `code_workspace_allowlist` and `session_grants`, so a
     /// context gathered once would let a standing permission for writing files
     /// answer a question about running a command. The TARGET travels with it
-    /// for the same reason one step down — a grant earned for `cargo` must not
-    /// answer for `curl` — and it is the same label the approval row stores, so
+    /// for the same reason one step down - a grant earned for `cargo` must not
+    /// answer for `curl` - and it is the same label the approval row stores, so
     /// a permission is read back under the name it was written with.
     pub session: &'a (dyn Fn(Capability, Option<&str>) -> pep::SessionCtx + Send + Sync),
     /// Where the question is recorded and how it reaches a person. The vendor's
-    /// request becomes an ordinary Code Studio approval — one `approvals` row,
+    /// request becomes an ordinary Code Studio approval - one `approvals` row,
     /// visible in `ApprovalsListRequest` WHILE it is open, answerable with
-    /// `ApprovalDecideRequest` — rather than a parallel channel with a card
+    /// `ApprovalDecideRequest` - rather than a parallel channel with a card
     /// nobody can find.
     pub ask: tools::OperatorAsk<'a>,
     /// Registry database, for the standing grant an `always` answer leaves.
@@ -1250,8 +1250,8 @@ pub async fn resolve_approval(
 
     let session = (ctx.session)(capability, label.as_deref());
     let decision = match pep::authorize(&session, capability, &target) {
-        // A policy answer asks nobody, so it opens no `approvals` row — the row
-        // IS the question — and the timeline entries travel back to the caller.
+        // A policy answer asks nobody, so it opens no `approvals` row - the row
+        // IS the question - and the timeline entries travel back to the caller.
         Decision::Deny { reason } => {
             return decided_by_policy(approval_id, capability, summary, Some(reason), "denied");
         }
@@ -1374,7 +1374,7 @@ fn refused_by_policy(approval_id: String, reason: String) -> ApprovalOutcome {
 /// Claude Code asks by TOOL NAME, so the right-hand side is its tool set. Two
 /// omissions are deliberate rather than forgotten: `WebFetch` and `WebSearch`
 /// would be `net_egress`, but nothing here can tell the PEP which host they
-/// reach, and a `net_egress` decision made without a host is not a decision —
+/// reach, and a `net_egress` decision made without a host is not a decision -
 /// they are refused. `Task` spawns a vendor subagent whose own tool calls come
 /// back through this same channel, so refusing the spawn is the only way to keep
 /// the accounting honest.
@@ -1439,7 +1439,7 @@ pub fn capability_for(
 /// answer differently, and it is a fact about the CLIs, not a preference:
 ///
 ///   * Codex passes the working directory as a request PARAMETER, so a request
-///     without one pinned nothing down and is out of bounds — the safe direction
+///     without one pinned nothing down and is out of bounds - the safe direction
 ///     when the alternative is authorizing a write nobody located.
 ///   * Claude Code never passes one, because its tools resolve against the
 ///     PROCESS working directory, which the bridge set to the session worktree
@@ -1498,8 +1498,8 @@ fn target_for(
 ///
 /// The convention is the agent path's (`tools::target_label`): a command is
 /// named by its program, a file operation by the path it names. A request that
-/// pins nothing down — a multi-file patch, a `Bash` line we cannot read a
-/// program out of — has no honest narrower name, and `pep::grant_pattern` spells
+/// pins nothing down - a multi-file patch, a `Bash` line we cannot read a
+/// program out of - has no honest narrower name, and `pep::grant_pattern` spells
 /// that `*`. Guessing one of several paths would store a permission that reads
 /// back as covering a file the operator never saw.
 fn target_label(
@@ -1568,8 +1568,8 @@ fn grok_paths(params: &Value) -> Vec<String> {
 }
 
 /// Paths one Claude Code tool input names. Its tool set puts them under exactly
-/// these keys — `file_path` for Read/Write/Edit, `notebook_path` for
-/// NotebookEdit, `path` for Glob/Grep — and a tool that names none acts on the
+/// these keys - `file_path` for Read/Write/Edit, `notebook_path` for
+/// NotebookEdit, `path` for Glob/Grep - and a tool that names none acts on the
 /// process working directory.
 fn claude_paths(params: &Value) -> Vec<String> {
     ["file_path", "notebook_path", "path"]
@@ -2043,7 +2043,7 @@ mod tests {
         }
     }
 
-    /// A workspace runtime database with one open session — the table an
+    /// A workspace runtime database with one open session - the table an
     /// approval row lands in, and the timeline it is recorded on. Real
     /// migrations, real writes: the point of the routing change is that a
     /// vendor question becomes a ROW, so a stub would test nothing.
@@ -2264,7 +2264,7 @@ mod tests {
 
     /// The Claude Code dialect names paths in the tool input and nothing else.
     /// A tool that names none runs against the process working directory, which
-    /// IS the worktree — but a tool that names one is still bounded by it, so
+    /// IS the worktree - but a tool that names one is still bounded by it, so
     /// the difference buys the engine nothing outside its own tree.
     #[test]
     fn a_claude_tool_is_bounded_by_the_paths_it_names() {
@@ -2377,7 +2377,7 @@ mod tests {
 
     /// The vendor's question is an ORDINARY Code Studio approval: the row is in
     /// `approvals`, `pending`, naming the capability and the target, WHILE the
-    /// operator is being asked — not after they answered.
+    /// operator is being asked - not after they answered.
     ///
     /// Before this, `resolve_approval` wrote no row at all and appended its two
     /// timeline entries only once the decision was in. The console's
@@ -2391,7 +2391,7 @@ mod tests {
         let fixture = Fixture::open("wsvendorask");
 
         /// A gate that reads the `approvals` table at the moment the question
-        /// is put to it — the only way to assert "visible DURING", not "after".
+        /// is put to it - the only way to assert "visible DURING", not "after".
         struct PeekingGate {
             pool: DbPool,
             seen: std::sync::Mutex<Vec<(String, String, String)>>,
@@ -2460,7 +2460,7 @@ mod tests {
             "the operator was asked before the question existed anywhere they could see it"
         );
         // And the row is closed by the answer, with the target it was asked
-        // about — not with '*', which would grant every command.
+        // about - not with '*', which would grant every command.
         assert_eq!(
             fixture.approvals(),
             vec![(
@@ -2569,7 +2569,7 @@ mod tests {
     /// Phase 0B transcript, `codex 0.147.0`: a turn that produced nothing ends
     /// with the SAME method as one that succeeded, and the outcome is in
     /// `params.turn.status`. Reading the method alone reported a failed turn as
-    /// a completed one — the harness announced "done" about a turn in which not
+    /// a completed one - the harness announced "done" about a turn in which not
     /// a line was written.
     #[test]
     fn the_status_of_the_turn_decides_it_not_the_method_name() {
@@ -2671,7 +2671,7 @@ mod tests {
 
     /// The one outcome that must never be invented. A vendor that announces
     /// nothing leaves the caller with `None`, which `delegate_cli` settles as
-    /// `timed_out` — never as a completed turn.
+    /// `timed_out` - never as a completed turn.
     #[test]
     fn a_silent_vendor_never_produces_a_completed_turn() {
         let silent = [
@@ -2703,7 +2703,7 @@ mod tests {
     }
 
     /// The bridge's report that the account's credential rotated. It carries a
-    /// hash and an engine and nothing else — a decoder that accepted anything
+    /// hash and an engine and nothing else - a decoder that accepted anything
     /// resembling material here would put a provider token on the timeline.
     #[test]
     fn a_credential_change_decodes_to_a_hash_and_carries_no_material() {
@@ -2728,7 +2728,7 @@ mod tests {
         assert_eq!(turn_state(&decoded), None);
 
         // The engine name reaches a log line, so it is an identifier or it is
-        // dropped — free text from the other end of the channel is neither.
+        // dropped - free text from the other end of the channel is neither.
         let sha = "b".repeat(64);
         for named in [
             serde_json::json!({"engine": "sk-ant-oat01-secret\nWARN forged", "sha256": sha}),
@@ -2814,14 +2814,14 @@ mod tests {
     }
 
     /// A standing permission is per capability. Before the approval context
-    /// carried a resolver, one gathered `SessionCtx` answered every question —
+    /// carried a resolver, one gathered `SessionCtx` answered every question -
     /// so an `fs_write` entry in the workspace allowlist silently authorized
     /// the CLI to RUN COMMANDS.
     #[tokio::test]
     async fn a_standing_write_permission_does_not_authorize_a_command() {
         let _guard = cs_paths::test_data_dir_guard();
         let fixture = Fixture::open("wsstandingcodex");
-        // Nobody answers, so an ASKED question ends 'denied' — which is how the
+        // Nobody answers, so an ASKED question ends 'denied' - which is how the
         // test tells "allowed by the grant" from "had to ask".
         let gate = ScriptedGate::answering(ApprovalDecision::Deny);
         let ask = fixture.ask(&gate);
@@ -2876,7 +2876,7 @@ mod tests {
     async fn a_standing_claude_write_grant_does_not_authorize_a_command() {
         let _guard = cs_paths::test_data_dir_guard();
         let fixture = Fixture::open("wsstandingclaude");
-        // Nobody answers, so an ASKED question ends 'denied' — which is how the
+        // Nobody answers, so an ASKED question ends 'denied' - which is how the
         // test tells "allowed by the grant" from "had to ask".
         let gate = ScriptedGate::answering(ApprovalDecision::Deny);
         let ask = fixture.ask(&gate);

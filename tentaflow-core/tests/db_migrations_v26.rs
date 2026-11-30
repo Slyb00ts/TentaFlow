@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/db_migrations_v26.rs
-// Purpose: Tests for migration v26 (trusted_publishers) — verifies the
+// Purpose: Tests for migration v26 (trusted_publishers) - verifies the
 //          trust store table is created with the expected columns, supports
 //          insert/select round-trip, the UNIQUE constraint on key_b64, and
 //          is idempotent on re-open.

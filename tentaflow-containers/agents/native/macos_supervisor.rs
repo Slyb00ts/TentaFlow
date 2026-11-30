@@ -1,4 +1,4 @@
-// ============ File: macos_supervisor.rs — launchd coalition ownership for sandbox descendants ============
+// ============ File: macos_supervisor.rs - launchd coalition ownership for sandbox descendants ============
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
@@ -154,7 +154,7 @@ fn main() {{
 
 pub fn check_available() -> Result<(), super::SandboxUnavailable> {
     // A coalition the SPI will not report is no coalition this process can
-    // prove it owns, so the refusal is the same one — and the probe's own error
+    // prove it owns, so the refusal is the same one - and the probe's own error
     // text is not a cause a node picker could translate.
     super::classify(
         Path::new("/usr/bin/sandbox-exec").is_file(),
@@ -165,7 +165,7 @@ pub fn check_available() -> Result<(), super::SandboxUnavailable> {
     )
 }
 
-/// Whether this process belongs to the current user's GUI launchd domain — the
+/// Whether this process belongs to the current user's GUI launchd domain - the
 /// one condition separating a desktop session from an SSH login or a
 /// LaunchDaemon-backed server, which is what a `process_sandbox` workspace
 /// needs the supervisor for.

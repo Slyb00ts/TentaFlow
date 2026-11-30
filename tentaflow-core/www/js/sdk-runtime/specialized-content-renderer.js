@@ -3,7 +3,7 @@
 // Description: Renderers for specialized content components: ImageGallery
 // (0x060B), Carousel (0x060C), PdfViewer (0x060D), FpsCounter (0x060E),
 // StepProgress (0x060F), Stopwatch (0x0610), VirtualizedLog (0x0611)
-// — chunk 3.3g.
+// - chunk 3.3g.
 //
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/specialized/{gallery,telemetry,wizard,log}.rs.
 // =============================================================================
@@ -287,7 +287,7 @@ const FPS_VARIANTS = new Set(['minimal', 'detailed']);
 // Deliberately NOT <tf-fps-counter>: that element self-subscribes to a binary
 // protocol stream (stream-id attribute via ApiBinary) and has no API to accept
 // values pushed from the SDK reactive store, while this component is driven by
-// source_path. Its markup classes (sdk-fps-*) also have no shared CSS — the
+// source_path. Its markup classes (sdk-fps-*) also have no shared CSS - the
 // .tf-fps-counter__* block in controls.css was authored for this renderer.
 function renderFpsCounter(component, ctx) {
   assertOnlyKnownFields(component.fields, FPS_FIELD_KEYS, 'FpsCounter');
@@ -314,7 +314,7 @@ function renderFpsCounter(component, ctx) {
   const apply = () => {
     let v = null;
     try { v = ctx.store.read(sourcePath); } catch { /* no data yet */ }
-    valueEl.textContent = v != null ? String(v) : '—';
+    valueEl.textContent = v != null ? String(v) : '-';
   };
   apply();
   ctx.registerCleanup(ctx.store.subscribe(sourcePath, apply));
@@ -487,9 +487,9 @@ function renderStopwatch(component, ctx) {
   const tick = () => {
     let startedAt = null;
     try { startedAt = ctx.store.read(startedAtPath); } catch { /* no data yet */ }
-    if (startedAt == null) { timeEl.textContent = '—'; return; }
+    if (startedAt == null) { timeEl.textContent = '-'; return; }
     const startMs = typeof startedAt === 'number' ? startedAt : Date.parse(startedAt);
-    if (isNaN(startMs)) { timeEl.textContent = '—'; return; }
+    if (isNaN(startMs)) { timeEl.textContent = '-'; return; }
     const elapsed = Math.max(0, Date.now() - startMs);
     timeEl.textContent = formatElapsed(elapsed);
   };

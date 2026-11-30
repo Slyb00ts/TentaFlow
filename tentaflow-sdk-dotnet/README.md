@@ -15,7 +15,7 @@ standalone `wasm32-wasip1` modules with **.NET 10 NativeAOT-LLVM**.
 The default NativeAOT-LLVM output for `wasi-wasm` is a **wasip2 component**,
 which the wasmtime host cannot load. Two command-line properties force a bare
 wasip1 core module (they must be command-line properties because the SDK
-targets overwrite project-level values — each addon ships them in
+targets overwrite project-level values - each addon ships them in
 `Directory.Build.rsp`):
 
 ```
@@ -41,13 +41,13 @@ when the dotnet SDK or WASI SDK is missing (mirroring the Rust
 
 The wasm module is a WASI **reactor** (`-mexec-model=reactor`):
 
-- exports `_initialize` — boots the NativeAOT runtime and runs all module
+- exports `_initialize` - boots the NativeAOT runtime and runs all module
   initializers (this is where `AddonRuntime.Register` must happen);
 - exports `memory`, `alloc(i32)->i32`, `dealloc(i32,i32)`;
 - exports the prefixed lifecycle entry points `tentaflow_on_start`,
   `tentaflow_on_stop`, `tentaflow_on_request`, `tentaflow_on_event`,
   `tentaflow_on_tick`, `tentaflow_on_panel_open` (all provided by the SDK's
-  `Exports` class — the addon only implements `AddonBase`);
+  `Exports` class - the addon only implements `AddonBase`);
 - imports host functions from the wasm module `"tentaflow"`.
 
 ## Writing an addon
@@ -90,11 +90,11 @@ complete template, including `Directory.Build.rsp` and `nuget.config`):
 
 ## SDK surface
 
-- `AddonBase` / `AddonRuntime` — lifecycle dispatch behind the wasm exports.
+- `AddonBase` / `AddonRuntime` - lifecycle dispatch behind the wasm exports.
 - `Log`, `Storage`, `SharedState`, `Secrets`, `Config`, `Http`, `Llm`,
-  `Events`, `Users`, `Sql`, `Flows`, `Services`, `Tools`, `Ui` — typed
+  `Events`, `Users`, `Sql`, `Flows`, `Services`, `Tools`, `Ui` - typed
   wrappers over the host functions (`TentaFlow.Sdk` namespace).
-- `TentaFlow.Sdk.Components` — the full typed UI catalog. `Components.g.cs`
+- `TentaFlow.Sdk.Components` - the full typed UI catalog. `Components.g.cs`
   is generated from `tentaflow-sdk-spec` by `scripts/gen-csharp.sh`
   (`tentaflow-sdk-gen`, bin `tentaflow-sdk-gen-csharp`); the support types
   (`Value`, `Component`, `FieldMap`, `HandlerMap`, `StatePath`, `PanelShell`,
@@ -128,10 +128,10 @@ cd tentaflow-core && cargo test --test addon_dotnet_e2e
 
 - **`on_request` responses are hard-capped at 64 KiB.** The host calls the
   guest `tentaflow_on_request` export with a fixed 64 KiB output buffer and
-  bails on any nonzero return — there is no buffer-too-small→retry protocol
+  bails on any nonzero return - there is no buffer-too-small→retry protocol
   for this export (verified in `tentaflow-core/src/addon/mod.rs`). This is a
   host-wide limit shared with Rust addons. `WriteResponse` logs and fails
-  loudly rather than truncating. Large UI does NOT use this path — panels go
+  loudly rather than truncating. Large UI does NOT use this path - panels go
   through `ui_render_cbor` (`Ui.Render`), which the host bounds at 2 MiB with
   its own retry; push bulk data through UI state / `SharedState` instead of a
   giant tool response.
@@ -146,4 +146,4 @@ cd tentaflow-core && cargo test --test addon_dotnet_e2e
 - `PanelShell.InitialCommands` carries raw CBOR `Value`s (spec `Command`
   union §6.5) rather than typed command classes.
 - The wasi-sdk pin is 25.0; ILCompiler rc.1 expects 29.0 and prints a
-  version warning — linking and runtime are verified working with 25.0.
+  version warning - linking and runtime are verified working with 25.0.

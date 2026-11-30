@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/action-button-renderer.test.js
-// Opis: Testy Button (tag 0x0401) — chunk 3.3b-1.
+// Opis: Testy Button (tag 0x0401) - chunk 3.3b-1.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -364,7 +364,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

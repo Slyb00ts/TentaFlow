@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/schema-detail.js — a message pattern's page: header, the text of a version, versions, compatibility =====
+// ===== File: modules/tentabus/schema-detail.js - a message pattern's page: header, the text of a version, versions, compatibility =====
 //
 // The page lives under the Wzory wiadomości tab (T08b): "← Wszystkie wzory",
 // the pattern's name with its format, newest version and state, who added it
@@ -859,7 +859,7 @@ function paintProfile(body, profile) {
   body.querySelector('[data-role="profile-fields-wrap"]').hidden = !profile.fields.length;
   setRowsIfChanged(body.querySelector('[data-role="profile-fields"]'), profile.fields.map((f) => ({
     field: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(showHidden(f.address))}</span></span>`,
-    contains: f.label ? escapeHtml(f.label) : '<span class="tf-table__cell-sub">—</span>',
+    contains: f.label ? escapeHtml(f.label) : '<span class="tf-table__cell-sub">-</span>',
     _key: f.address,
   })));
 }

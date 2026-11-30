@@ -1,4 +1,4 @@
-// ===== File: builder.rs — grammar AST and lowering to the flat automaton =====
+// ===== File: builder.rs - grammar AST and lowering to the flat automaton =====
 // The GBNF parser, JSON-schema converter and regex converter all build the
 // same small AST, then lower it here into the `Grammar` element streams the
 // runtime automaton walks. Repetitions and groups are desugared into fresh
@@ -22,7 +22,7 @@ impl CharSet {
         }
     }
 
-    /// `.` — any codepoint except a raw newline (regex semantics).
+    /// `.` - any codepoint except a raw newline (regex semantics).
     pub fn any_but_newline() -> Self {
         Self {
             negated: true,
@@ -42,7 +42,7 @@ pub enum Item {
     Ref(String),
     /// Parenthesized group of alternates.
     Group(Vec<Vec<Item>>),
-    /// `item{min,max}` — `max = None` means unbounded (`*`/`+`/`{n,}`).
+    /// `item{min,max}` - `max = None` means unbounded (`*`/`+`/`{n,}`).
     Repeat {
         item: Box<Item>,
         min: u32,

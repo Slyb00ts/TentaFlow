@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/org-structure/handover-nav.js
 // Description: The one way into the handover screen "Do przekazania" from any
-//   place — the person menus of the structure, the header counter, the
+//   place - the person menus of the structure, the header counter, the
 //   profile, and the member removal of a project. The screen is a mode of the
 //   structure's list tab, addressed by the route parameters below, so every
 //   entry is a plain navigation: the address is shareable, the back button

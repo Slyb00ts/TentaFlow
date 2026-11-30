@@ -1,4 +1,4 @@
-// ============ File: services/vector/zvec_backend.rs — embedded zvec backend ============
+// ============ File: services/vector/zvec_backend.rs - embedded zvec backend ============
 //
 // `VectorBackend` over the embedded zvec engine (tentaflow-zvec safe wrapper).
 // Each namespace is one zvec collection living in a directory on disk; the path
@@ -8,7 +8,7 @@
 // zvec allows concurrent readers but a single writer; the safe `Collection` is
 // `Send` but not `Sync`, so we serialize every operation behind a `parking_lot`
 // mutex. Writes are flushed to disk by the wrapper before they return, so a
-// successful upsert/delete implies durability — same contract as before.
+// successful upsert/delete implies durability - same contract as before.
 
 use std::path::PathBuf;
 
@@ -134,7 +134,7 @@ impl ZvecBackend {
         let coll =
             Collection::create_or_open(&file_path, dim, to_zvec_metric(metric), &zfields, sparse)
                 .map_err(map_err)?;
-        // zvec created the collection directory — lock it down too.
+        // zvec created the collection directory - lock it down too.
         let _ = tighten_mode(&file_path, 0o700);
         Ok(Self {
             inner: Mutex::new(coll),

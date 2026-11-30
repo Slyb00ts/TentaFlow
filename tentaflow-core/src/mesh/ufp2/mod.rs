@@ -1,5 +1,5 @@
 // =============================================================================
-// File: mesh/ufp2/mod.rs — UFP/2 wire format for mesh transport
+// File: mesh/ufp2/mod.rs - UFP/2 wire format for mesh transport
 // Purpose: implement the UFP/2 CBOR envelope per
 // docs/UNIFIED_FRAME_PROTOCOL_v2.md as the sole wire shape for mesh
 // unicast streams. Every unicast send goes through `send_ufp2_to_peer` /

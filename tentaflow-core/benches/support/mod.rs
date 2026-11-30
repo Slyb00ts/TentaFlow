@@ -1,4 +1,4 @@
-// ===== File: benches/support/mod.rs — shared harness for bus_path.rs =====
+// ===== File: benches/support/mod.rs - shared harness for bus_path.rs =====
 //
 // Not itself a `[[bench]]` target: lives in a subdirectory of `benches/` so
 // Cargo's auto-discovery (which only scans files directly inside `benches/`)
@@ -8,7 +8,7 @@
 // Mirrors `tentaflow-bus/benches/support/mod.rs`'s percentile/latency
 // helpers (PLAN §5.4 harness pattern) but adds what a SERVICE-layer bench
 // needs that an engine-layer one does not: a throwaway SQLite DB (the real
-// migrated app schema, via `tentaflow_core::db::init` — `:memory:` is not
+// migrated app schema, via `tentaflow_core::db::init` - `:memory:` is not
 // reachable from outside the crate) plus a `BusService` instance wired with
 // an allow-all authorizer and an effectively-unlimited org quota, so the
 // gates in `bus_path.rs` measure the log/fsync/service-code path itself,
@@ -67,7 +67,7 @@ impl LatencyReport {
 
 /// Deterministic, non-repeating fill (splitmix64) so lz4/on-disk-size
 /// numbers see realistic, largely-incompressible payloads instead of a
-/// trivially-compressible constant byte — same rationale and algorithm as
+/// trivially-compressible constant byte - same rationale and algorithm as
 /// `tentaflow-bus/benches/support::pseudo_random_bytes`, duplicated here
 /// rather than shared across the crate boundary (this is a bench-only,
 /// dependency-free helper, not worth a shared crate for four lines of math).
@@ -95,7 +95,7 @@ pub fn now_ms() -> i64 {
 
 /// Root directory every `bus_path` gate writes its throwaway DB/bus dir
 /// under. `TENTABUS_BENCH_DIR` overrides the default (`std::env::temp_dir()`)
-/// — same override `tentaflow-bus`'s benches honor, for the same reason:
+/// - same override `tentaflow-bus`'s benches honor, for the same reason:
 /// some setups have `/tmp` on tmpfs, which would silently turn every
 /// durability number in this file into a memory-bandwidth number instead.
 fn bench_root() -> PathBuf {
@@ -105,7 +105,7 @@ fn bench_root() -> PathBuf {
     }
 }
 
-/// Allow-all authorizer — the same pattern `tests/bus_demo_seed.rs` uses:
+/// Allow-all authorizer - the same pattern `tests/bus_demo_seed.rs` uses:
 /// these gates measure the log/fsync/service-code path, not RBAC, and a
 /// production `BusAuthorizer` is `dispatch/`'s territory, out of this
 /// bench's ownership.
@@ -135,11 +135,11 @@ impl bus::BusAuthorizer for AllowAllAuthorizer {
 }
 
 /// One throwaway `BusService` + its own SQLite DB and bus directory, both
-/// under a freshly created `tempfile::TempDir` that is removed on `Drop` —
+/// under a freshly created `tempfile::TempDir` that is removed on `Drop` -
 /// every gate in `bus_path.rs` builds its own `BenchWorld` rather than
 /// sharing a process-wide one, matching `bus::init`'s own doc: it is backed
 /// by a `OnceCell` (`BUS_SERVICE`), so the free function silently ignores a
-/// second, differently-configured call in the SAME process — going through
+/// second, differently-configured call in the SAME process - going through
 /// `BusService::new` directly (not `bus::init`) sidesteps that singleton
 /// entirely and gives each gate an isolated instance.
 pub struct BenchWorld {
@@ -152,7 +152,7 @@ pub struct BenchWorld {
 }
 
 /// Builds a fresh `BenchWorld`: creates `<tmp>/data/tentaflow.db` (runs the
-/// crate's real migrations, same opener `tests/bus_demo_seed.rs` uses — a
+/// crate's real migrations, same opener `tests/bus_demo_seed.rs` uses - a
 /// bench has no access to the crate-internal `:memory:` path), opens a
 /// `BusService` against `<tmp>/bus` with an allow-all authorizer, and raises
 /// the default org's quota to effectively unlimited (`QuotaConfig::default()`
@@ -216,7 +216,7 @@ pub fn bench_world(label: &str) -> BenchWorld {
 }
 
 /// A rate of `0` in `quota::TokenBucket` means "unlimited" (see that type's
-/// doc) — used instead of `QuotaConfig::default()` (200k msg/s / 2 GiB/s)
+/// doc) - used instead of `QuotaConfig::default()` (200k msg/s / 2 GiB/s)
 /// for every gate in this file whose whole point is to find out how much
 /// higher than that the log/fsync path itself can go.
 pub fn unlimited_quota() -> quota::QuotaConfig {
@@ -233,12 +233,12 @@ pub fn unlimited_quota() -> quota::QuotaConfig {
 /// `TopicOptions` builder for the byte-accounting gates (P1/P5/P10):
 /// compression explicitly OFF so the on-disk bytes this file measures via
 /// `BusService::partition_stats` are directly comparable to
-/// `device_ceiling.rs`'s raw, uncompressed byte counts — matching
+/// `device_ceiling.rs`'s raw, uncompressed byte counts - matching
 /// `log_perf.rs`'s own convention (its `build_batch` probe also defaults
 /// `codec: None`) rather than confounding lz4 CPU cost with I/O throughput.
 ///
 /// Takes a `DurabilityClass` (owner decision B), not a raw `DurabilityPolicy`
-/// — `TopicOptions::durability_class` is resolved against the node's
+/// - `TopicOptions::durability_class` is resolved against the node's
 /// environment by `DurabilityClass::resolve` exactly like a real caller's
 /// topic would be (this bench's throwaway DB has no `node_environment`
 /// setting row, so `get_node_environment` defaults to `Prod`, matching

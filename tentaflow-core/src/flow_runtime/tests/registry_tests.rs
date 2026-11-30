@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/tests/registry_tests.rs — registry insert/lookup/cleanup
+// File: flow_runtime/tests/registry_tests.rs - registry insert/lookup/cleanup
 // =============================================================================
 
 use std::sync::Arc;

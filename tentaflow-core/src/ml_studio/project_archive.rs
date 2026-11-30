@@ -1,4 +1,4 @@
-// ===== File: ml_studio/project_archive.rs — project export/import as a self-contained ZIP =====
+// ===== File: ml_studio/project_archive.rs - project export/import as a self-contained ZIP =====
 //
 // Moves a whole ML Studio project between nodes that are NOT in the same mesh: the
 // mesh transfer path (`mesh_artifact.rs`) needs a paired peer, this one produces a
@@ -32,7 +32,7 @@
 //
 // The COCO files carry non-standard fields that the annotation editor depends on
 // (`approved` per image, `attributes`/`score`/`predicted` per annotation). They are
-// copied byte-for-byte on export and field-for-field on merge — never normalized.
+// copied byte-for-byte on export and field-for-field on merge - never normalized.
 //
 // Real projects reach ~3k images / 1.9 GB before model checkpoints, so both
 // directions stream: entries are copied through a fixed-size buffer straight to/from
@@ -112,7 +112,7 @@ pub struct DatasetInventory {
 }
 
 /// Project identity as it existed on the exporting node. `owner_user_id`/`org_id`
-/// are informational only — the import always re-owns to the importing identity.
+/// are informational only - the import always re-owns to the importing identity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectMeta {
     pub project_id: String,
@@ -152,7 +152,7 @@ pub struct ArchiveManifest {
 // Public options / results
 // ---------------------------------------------------------------------------
 
-/// Export knobs. Datasets, schemas and lookup dicts are always included — without
+/// Export knobs. Datasets, schemas and lookup dicts are always included - without
 /// them the archive is not a project.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct ExportOptions {
@@ -222,7 +222,7 @@ pub struct ImportSummary {
 
 /// Live progress of an export/import job, polled by the UI. `status` is
 /// "running" | "succeeded" | "failed". `project_id`/`owner_user_id` are stored so the
-/// status handler can authorize the caller — a bare job id must not expose progress
+/// status handler can authorize the caller - a bare job id must not expose progress
 /// to an unrelated user. For a `NewProject` import `project_id` stays empty until the
 /// new project is registered.
 #[derive(Clone, Debug, Default)]
@@ -316,7 +316,7 @@ struct ProjectRow {
 }
 
 /// How a dataset's payload was archived. `raw_data` is never carried inline in the
-/// JSON — it is either a directory tree or a blob file inside the archive.
+/// JSON - it is either a directory tree or a blob file inside the archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum RawDataKind {
     /// `datasets/<id>/` holds the COCO directory; `raw_data` is a path on import.
@@ -517,7 +517,7 @@ pub fn spawn_export(
     }
     let key = format!("export:{project_id}");
     if !try_claim(&key) {
-        bail!("eksport tego projektu już trwa — poczekaj na jego zakończenie");
+        bail!("eksport tego projektu już trwa - poczekaj na jego zakończenie");
     }
 
     let job_id = uuid::Uuid::new_v4().to_string();
@@ -529,7 +529,7 @@ pub fn spawn_export(
     let job_task = job_id.clone();
     tokio::spawn(async move {
         let jid = job_task.clone();
-        // Hashing and copying gigabytes is blocking work — keep it off the async worker.
+        // Hashing and copying gigabytes is blocking work - keep it off the async worker.
         let result = tokio::task::spawn_blocking(move || {
             run_export(&job_task, &project_id, opts, &dest_zip)
         })
@@ -599,7 +599,7 @@ pub struct DatasetPreview {
     pub category_names: Vec<String>,
 }
 
-/// Cheap project metadata for the share manifest — read straight from the DB,
+/// Cheap project metadata for the share manifest - read straight from the DB,
 /// never builds or reads the export archive, so it always fits well under the
 /// 30 s request-response limit even for multi-gigabyte projects.
 pub struct ProjectPreview {
@@ -669,7 +669,7 @@ pub fn load_project_preview(project_id: &str) -> Result<Option<ProjectPreview>> 
 /// Approximate on-disk byte size of what an export of this project WOULD contain,
 /// computed WITHOUT zipping: it sums the raw sizes of every dataset payload (COCO
 /// directory trees + inline blobs) and, when `include_models`, the model artifact
-/// directories. This is an ESTIMATE for the manifest preview — the compressed
+/// directories. This is an ESTIMATE for the manifest preview - the compressed
 /// archive and its per-file/manifest overhead differ; the authoritative size is the
 /// built archive's own length returned by the archive endpoint.
 pub fn estimate_export_size(project_id: &str, include_models: bool) -> Result<u64> {
@@ -866,7 +866,7 @@ fn export_into(
                 }
             }
             // A finished run that produced a model but has no artifact dir under any
-            // known kind cannot be re-served after import — say so in the manifest.
+            // known kind cannot be re-served after import - say so in the manifest.
             let has_any = ARTIFACT_KINDS
                 .iter()
                 .any(|k| artifact_dir(k, project_id, &run.run_id).is_dir());
@@ -1233,7 +1233,7 @@ fn load_dataset_rows(project_id: &str) -> Result<Vec<DatasetSource>> {
             if source_dir.is_none() {
                 tracing::warn!(
                     dataset_id = %row.dataset_id,
-                    "coco_path dataset directory missing on disk — exported without files"
+                    "coco_path dataset directory missing on disk - exported without files"
                 );
             }
             out.push(DatasetSource {
@@ -1387,7 +1387,7 @@ pub fn read_manifest(zip_path: &Path) -> Result<ArchiveManifest> {
 
 fn read_manifest_from<R: Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Result<ArchiveManifest> {
     let mut entry = archive.by_name(MANIFEST_ENTRY).map_err(|_| {
-        anyhow::anyhow!("archiwum bez {MANIFEST_ENTRY} — to nie jest eksport projektu ML Studio")
+        anyhow::anyhow!("archiwum bez {MANIFEST_ENTRY} - to nie jest eksport projektu ML Studio")
     })?;
     if entry.size() > MAX_MANIFEST_BYTES {
         bail!("manifest przekracza dopuszczalny rozmiar {MAX_MANIFEST_BYTES} B");
@@ -1440,7 +1440,7 @@ pub fn preview(zip_path: &Path) -> Result<ImportPreview> {
 // ---------------------------------------------------------------------------
 
 /// Validated, contained relative path of an archive entry. Rejects absolute paths,
-/// `..` traversal and symlink entries — a hostile archive must not be able to write
+/// `..` traversal and symlink entries - a hostile archive must not be able to write
 /// a single byte outside the staging directory.
 fn safe_entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<Option<PathBuf>> {
     // Unix mode 0xA000 is S_IFLNK: a symlink entry's "content" is a target path, and
@@ -1480,7 +1480,7 @@ fn extract_all(
         .collect();
     let total_bytes: u64 = manifest.files.iter().map(|f| f.size).sum();
     if total_bytes > MAX_IMPORT_BYTES {
-        bail!("archiwum deklaruje {total_bytes} B po rozpakowaniu — limit to {MAX_IMPORT_BYTES} B");
+        bail!("archiwum deklaruje {total_bytes} B po rozpakowaniu - limit to {MAX_IMPORT_BYTES} B");
     }
     if let Some(jid) = job_id {
         update_progress(jid, |p| {
@@ -1495,7 +1495,7 @@ fn extract_all(
         .map_err(|e| anyhow::anyhow!("plik nie jest poprawnym archiwum ZIP: {e}"))?;
     if archive.len() > MAX_IMPORT_ENTRIES {
         bail!(
-            "archiwum ma {} wpisów — limit to {MAX_IMPORT_ENTRIES}",
+            "archiwum ma {} wpisów - limit to {MAX_IMPORT_ENTRIES}",
             archive.len()
         );
     }
@@ -1541,7 +1541,7 @@ fn extract_all(
 
         if rel_str != MANIFEST_ENTRY {
             let Some(want) = expected.get(rel_str.as_str()) else {
-                bail!("wpis {rel_str} nie występuje w manifescie");
+                bail!("wpis {rel_str} nie występuje w manifeście");
             };
             let got = hex(&hasher.finalize());
             if got != want.sha256 || size != want.size {
@@ -1562,7 +1562,7 @@ fn extract_all(
     // import as a project with silently missing images.
     for f in &manifest.files {
         if !staging.join(&f.path).is_file() {
-            bail!("archiwum niekompletne — brak {}", f.path);
+            bail!("archiwum niekompletne - brak {}", f.path);
         }
     }
     Ok(())
@@ -1604,7 +1604,7 @@ pub fn spawn_import(
         }
     };
     if !try_claim(&key) {
-        bail!("import do tego celu już trwa — poczekaj na jego zakończenie");
+        bail!("import do tego celu już trwa - poczekaj na jego zakończenie");
     }
 
     let job_id = uuid::Uuid::new_v4().to_string();
@@ -1711,7 +1711,7 @@ fn run_import(
 
 /// What to write into a new dataset's `raw_data` column. A COCO dataset stores its
 /// small absolute on-disk path; a blob dataset points at its staged file, whose bytes
-/// are streamed into the column with incremental blob I/O — never held in RAM.
+/// are streamed into the column with incremental blob I/O - never held in RAM.
 enum DatasetRaw {
     CocoPath(Vec<u8>),
     BlobFile(PathBuf),
@@ -1758,7 +1758,7 @@ fn import_as_new_project(
     }
 
     // Move dataset directories into place first. `raw_data` for a COCO dataset is the
-    // ABSOLUTE destination path — the source node's path is meaningless here. A blob
+    // ABSOLUTE destination path - the source node's path is meaningless here. A blob
     // dataset carries only its staged file path: the bytes are streamed into the DB
     // column at insert time, never read whole into RAM.
     let mut dataset_paths: HashMap<String, DatasetRaw> = HashMap::new();
@@ -1834,7 +1834,7 @@ fn import_as_new_project(
                     std::fs::remove_dir_all(&dest)?;
                 }
                 std::fs::rename(&src, &dest)
-                    .with_context(|| format!("przeniesienie artefaktow do {}", dest.display()))?;
+                    .with_context(|| format!("przeniesienie artefaktów do {}", dest.display()))?;
                 moved_dirs.push(dest);
             }
         }
@@ -1952,7 +1952,7 @@ fn insert_new_project_rows(
             }
             Some(DatasetRaw::BlobFile(path)) => {
                 // Allocate the column as a zero-filled blob of the staged file's exact
-                // size, then stream the file into it — the payload never sits in RAM.
+                // size, then stream the file into it - the payload never sits in RAM.
                 let len = std::fs::metadata(path)
                     .with_context(|| format!("odczyt metadanych {}", path.display()))?
                     .len();
@@ -2471,7 +2471,7 @@ fn merge_into_dataset(
 
                 // Categories are matched BY NAME. A class the target does not know cannot
                 // be remapped, and guessing would silently mislabel every box that uses it
-                // — so the merge refuses and names the offenders before any file is copied
+                // - so the merge refuses and names the offenders before any file is copied
                 // or the target touched.
                 let src_cats: SrcCatsDoc = {
                     let f = std::fs::File::open(src_train.join(COCO_FILE))?;
@@ -3231,7 +3231,7 @@ mod tests {
             .expect_err("traversal entry must abort extraction");
         assert!(
             err.to_string().contains("niebezpieczna ścieżka")
-                || err.to_string().contains("nie występuje w manifescie"),
+                || err.to_string().contains("nie występuje w manifeście"),
             "unexpected error: {err}"
         );
         assert!(

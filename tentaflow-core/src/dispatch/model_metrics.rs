@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: dispatch/model_metrics.rs
-// Opis: Handlery binarnego API metryk modeli — zagregowane summary (histogramy
+// Opis: Handlery binarnego API metryk modeli - zagregowane summary (histogramy
 //       TTFT/decode/e2e), przekrój węzeł×serwis oraz cennik per-model. Wszystko
 //       po CBOR. Agregacja mesh-wide wynika z replikowanego `model_metrics_rollup`.
 // Przykład: ModelMetricsPayload::SummaryRequest zwraca zsumowane metryki grupy.
@@ -28,7 +28,7 @@ const PERM_READ: &str = "metrics.read";
 const PERM_WRITE: &str = "metrics.write";
 const NO_GROUP_KEY: &str = "(no group)";
 /// `group_by=account` bucket for usage that carries no provider account (the
-/// gateway path). A reserved key, never an account id — a sentinel that could
+/// gateway path). A reserved key, never an account id - a sentinel that could
 /// collide with a real account id would misattribute the fleet's traffic.
 const NO_ACCOUNT_KEY: &str = "(no account)";
 
@@ -97,7 +97,7 @@ fn percentile_from_histogram(
 }
 
 /// Krawędzie histogramów jako `f64` (dla interpolacji percentyli). i64::MAX/∞
-/// pozostają sentinelem — nigdy nie są używane jako górna krawędź (kubełek
+/// pozostają sentinelem - nigdy nie są używane jako górna krawędź (kubełek
 /// sentinel zwraca dolną krawędź), więc utrata precyzji jest bez znaczenia.
 fn ttft_edges_f64() -> [f64; 10] {
     TTFT_MS_EDGES.map(|e| e as f64)
@@ -144,7 +144,7 @@ impl SummaryAgg {
         self.error_count += row.error_count;
         self.usage_missing_count += row.usage_missing_count;
         self.cost += row_cost;
-        // Percentyle wolno liczyc tylko z jednej wersji rozkladu — sumowanie
+        // Percentyle wolno liczyc tylko z jednej wersji rozkladu - sumowanie
         // kubelkow o roznych krawedziach daloby bezsensowne percentyle. Wiersze
         // starej wersji wchodza do licznikow/tokenow/kosztu, ale nie do histogramow.
         if row.histogram_version == MODEL_METRICS_HISTOGRAM_VERSION {
@@ -365,7 +365,7 @@ pub(super) fn period_window(
 }
 
 /// Dimension filter that cannot be expressed in SQL (`ModelMetricsFilter` covers
-/// only model/user/hours) — node/service/backend/modality/group are sieved
+/// only model/user/hours) - node/service/backend/modality/group are sieved
 /// in memory. `group_users` = members of `filter.group` (an empty set when the
 /// group does not exist or has no members → no row passes).
 fn row_matches_filter(
@@ -406,7 +406,7 @@ fn row_matches_filter(
 /// A provider-CLI delegation row (`CLI_DELEGATION_BACKEND`) is excluded ON
 /// PURPOSE: it is paid for by a subscription or by a key the CLI itself holds,
 /// so `model_pricing` rates (which describe a model this node serves) do not
-/// apply. Pricing it from them would present a guess as a measurement — the cost
+/// apply. Pricing it from them would present a guess as a measurement - the cost
 /// of such a turn is unknown, not zero (`row_is_unpriced`).
 fn row_cost(row: &DbModelMetricsRollup, pricing: Option<&DbModelPricing>) -> f64 {
     if row_is_unpriced(row) {
@@ -431,7 +431,7 @@ fn row_is_unpriced(row: &DbModelMetricsRollup) -> bool {
 }
 
 /// Whether the row carries any billable usage (tokens/audio/images). A missing
-/// price list only matters for such rows — a model with no usage cannot misstate
+/// price list only matters for such rows - a model with no usage cannot misstate
 /// cost, so it is not flagged `missing_pricing`.
 fn row_is_billable(row: &DbModelMetricsRollup) -> bool {
     row.prompt_tokens > 0
@@ -583,7 +583,7 @@ fn summary_v1(
     }
     let (hour_from, hour_to) = period_window(period, period_key)?;
     // A drill on the `(no account)` row asks for the account dimension's own
-    // bucket, so the sentinel becomes the empty id the gateway rows carry —
+    // bucket, so the sentinel becomes the empty id the gateway rows carry -
     // the only place the wire value is translated to SQL.
     let account_id = filter
         .account
@@ -621,7 +621,7 @@ fn summary_v1(
 
     let mut pricing = PricingCache::new(&ctx.state.db, &org.org_id);
     let mut groups: HashMap<String, SummaryAgg> = HashMap::new();
-    // Dla group_by=group wiersze grup moga sie nakladac (user w kilku grupach) —
+    // Dla group_by=group wiersze grup moga sie nakladac (user w kilku grupach) -
     // zbieramy osobna, rozlaczna sume (kazdy wiersz policzony raz).
     let mut grand: Option<SummaryAgg> = (group_by == "group").then(SummaryAgg::default);
     for row in &rows {
@@ -717,7 +717,7 @@ fn node_service_v1(
         let agg = groups
             .entry((row.node_id.clone(), row.service_key.clone()))
             .or_default();
-        // backend/model reprezentatywny — ostatni wygrywa (spójny w obrębie serwisu).
+        // backend/model reprezentatywny - ostatni wygrywa (spójny w obrębie serwisu).
         agg.backend = row.backend.clone();
         agg.model_id = row.model_id.clone();
         agg.prompt_tokens += row.prompt_tokens;
@@ -1173,7 +1173,7 @@ pub(crate) mod tests {
         let ctx = reader_ctx();
         seed_directory(&ctx);
         let local = ctx.state.local_node_id.to_string();
-        // 2026-08-19T12:30:00Z — later than the seeded sync_nodes value (10:00).
+        // 2026-08-19T12:30:00Z - later than the seeded sync_nodes value (10:00).
         seed_peer_heartbeat(&ctx, REMOTE_NODE, 1_787_142_600_000);
         // 2026-08-19T11:00:00Z for a node without any sync_nodes row.
         seed_peer_heartbeat(&ctx, PEER_ONLY_NODE, 1_787_137_200_000);
@@ -1365,7 +1365,7 @@ pub(crate) mod tests {
         assert_eq!(claude[0].total_tokens, 1000);
 
         // The sentinel names the gateway bucket, so it must select the rows with
-        // NO account — an empty id, not "no filter at all".
+        // NO account - an empty id, not "no filter at all".
         let gateway = summary_rows(
             &ctx,
             "model",

@@ -2,7 +2,7 @@
 // Plik: tts/apple_tts.rs
 // Opis: TtsEngine korzystajacy z natywnego Apple AVSpeechSynthesizer przez
 //       libMLXBridge.dylib (Swift cdecl `MLXAppleTTS_*`). Aktywny tylko na
-//       macOS — iOS tez moze, ale tam nie ma Rusta uzywajacego tego trait'u.
+//       macOS - iOS tez moze, ale tam nie ma Rusta uzywajacego tego trait'u.
 // =============================================================================
 
 #![cfg(any(target_os = "macos", target_os = "ios"))]
@@ -37,7 +37,7 @@ extern "C" {
 
 struct Bridge {
     // macOS trzyma `Library` zywa przez caly czas (dlopen libMLXBridge.dylib).
-    // iOS nie ma dylib do dlopen — Swift rejestruje wskazniki funkcji przy
+    // iOS nie ma dylib do dlopen - Swift rejestruje wskazniki funkcji przy
     // starcie (tentaflow_register_apple_tts), wiec tam _lib = None.
     _lib: Option<&'static Library>,
     list_voices: ListVoicesFn,
@@ -84,8 +84,8 @@ fn open_bridge() -> Result<Bridge> {
 #[cfg(target_os = "ios")]
 fn open_bridge() -> Result<Bridge> {
     let reg = APPLE_TTS_REG.get().context(
-        "Apple TTS nie zarejestrowany ze Swift — tentaflow_register_apple_tts \
-         nie zostalo wywolane przy starcie aplikacji",
+        "Apple TTS nie zarejestrowany ze Swift - tentaflow_register_apple_tts \
+         nie zostało wywołane przy starcie aplikacji",
     )?;
     Ok(Bridge {
         _lib: None,
@@ -131,7 +131,7 @@ pub extern "C" fn tentaflow_register_apple_tts(
 pub struct AppleTtsEngine {
     bridge: Mutex<Option<Bridge>>,
     info: Mutex<Option<TtsModelInfo>>,
-    /// Zapisane preferencje glosu — Apple nie ma ladowania modelu, tylko
+    /// Zapisane preferencje glosu - Apple nie ma ladowania modelu, tylko
     /// wybiera glos przy syntezie. `voice_id` ustawiony przez load_model().
     voice_id: Mutex<Option<String>>,
     language: Mutex<String>,
@@ -179,7 +179,7 @@ impl TtsEngine for AppleTtsEngine {
         "apple-tts"
     }
 
-    /// Apple TTS nie ma plikow modelu — `model_dir` traktujemy jako sciezke
+    /// Apple TTS nie ma plikow modelu - `model_dir` traktujemy jako sciezke
     /// "konfiguracji" (ignorowane), albo (nizej priorytet) odczytujemy
     /// `voice_id` z nazwy pliku jezeli to wskazuje glos. W praktyce voice
     /// jest wybierany przy `synthesize` via param.
@@ -231,7 +231,7 @@ impl TtsEngine for AppleTtsEngine {
             )
         };
         if buf_ptr.is_null() || num_samples <= 0 {
-            anyhow::bail!("Apple TTS synthesize zwrocil pusty bufor");
+            anyhow::bail!("Apple TTS synthesize zwrócił pusty bufor");
         }
         let slice = unsafe { std::slice::from_raw_parts(buf_ptr, num_samples as usize) };
         let samples = slice.to_vec();
@@ -243,7 +243,7 @@ impl TtsEngine for AppleTtsEngine {
     }
 
     fn model_info(&self) -> Option<&TtsModelInfo> {
-        // self.info to Mutex — trait wymaga `&TtsModelInfo` ze static lifetime
+        // self.info to Mutex - trait wymaga `&TtsModelInfo` ze static lifetime
         // wzgl. self. Niemozliwe przez MutexGuard. Zwracamy None i caller
         // (Router/api) korzysta z `cloned()` info wedlug potrzeby.
         None

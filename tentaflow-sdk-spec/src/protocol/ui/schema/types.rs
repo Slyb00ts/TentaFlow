@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/schema/types.rs — codegen schema metadata types
+// File: protocol/ui/schema/types.rs - codegen schema metadata types
 // Purpose: machine-readable description of every typed component, enum and
 // inline struct in the catalog. Consumed by `tentaflow-sdk-gen` (Krok 2) to
 // emit `catalog-manifest/v1.cbor` and generated SDK code (C# / Python /

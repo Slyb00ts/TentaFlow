@@ -1,4 +1,4 @@
-// ===== File: gguf.rs — GGUF v2/v3 parser: mmap, typed metadata, zero-copy tensor views =====
+// ===== File: gguf.rs - GGUF v2/v3 parser: mmap, typed metadata, zero-copy tensor views =====
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -235,7 +235,7 @@ impl<'a> Cursor<'a> {
                 let n = self.u64()?;
                 let n = usize::try_from(n).map_err(|_| fmt_err("gguf: array length overflow"))?;
                 // Every element occupies at least one byte on the wire, so a
-                // declared count larger than the remaining bytes is corrupt —
+                // declared count larger than the remaining bytes is corrupt -
                 // reject before allocating.
                 if n > self.data.len().saturating_sub(self.pos) {
                     return Err(fmt_err(format!(

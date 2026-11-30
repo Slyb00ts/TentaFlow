@@ -1,20 +1,20 @@
 # Image Generation
 
-Generowanie obrazow — Stable Diffusion, Flux, ComfyUI.
+Generowanie obrazow - Stable Diffusion, Flux, ComfyUI.
 
 ## Struktura
 
-- `_services/*.toml` — manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
-- `docker/<engine>/` — kontenery Docker (ComfyUI)
-- `native/<engine>/` — natywne binarki (stable-diffusion.cpp)
-- `python/<engine>/` — bundle Python (ComfyUI)
+- `_services/*.toml` - manifesty silnikow (deklaratywny opis: warianty, GPU, deployment)
+- `docker/<engine>/` - kontenery Docker (ComfyUI)
+- `native/<engine>/` - natywne binarki (stable-diffusion.cpp)
+- `python/<engine>/` - bundle Python (ComfyUI)
 
 ## Obslugiwane silniki (planowane)
 
-- ComfyUI (docker, python — Linux/Windows CUDA, macOS Metal)
-- stable-diffusion.cpp (native — wszystkie platformy CUDA/Vulkan/Metal/CPU)
-- Diffusers serwer (docker, python — Linux CUDA)
-- Flux ONNX (docker, native — Linux/Windows CUDA)
+- ComfyUI (docker, python - Linux/Windows CUDA, macOS Metal)
+- stable-diffusion.cpp (native - wszystkie platformy CUDA/Vulkan/Metal/CPU)
+- Diffusers serwer (docker, python - Linux CUDA)
+- Flux ONNX (docker, native - Linux/Windows CUDA)
 
 ## Jak dodac nowy silnik
 

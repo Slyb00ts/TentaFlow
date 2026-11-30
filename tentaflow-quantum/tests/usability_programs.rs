@@ -1,9 +1,9 @@
-// ===== File: tests/usability_programs.rs — programs a user would really write, checked against theory =====
+// ===== File: tests/usability_programs.rs - programs a user would really write, checked against theory =====
 //
 // The other suites pin kernels and the parser one feature at a time. This one
 // answers the question a laboratory user asks: "can I type a textbook
 // algorithm in OpenQASM 3 and get the textbook answer?" Every program goes
-// through the public path — text → parse_qasm3 → run / statevector — and is
+// through the public path - text → parse_qasm3 → run / statevector - and is
 // compared with a value derived on paper, never with the simulator itself.
 
 use std::f64::consts::PI;

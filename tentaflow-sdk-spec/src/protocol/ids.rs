@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ids.rs — fixed-size binary identifier newtypes
+// File: protocol/ids.rs - fixed-size binary identifier newtypes
 // Purpose: typed wrappers for bstr 16 IDs (SessionId, TraceId, NodeId,
 // DeviceId, ClientActionId) and bstr 32 (Hash32 for capability hashes).
 // Decoder rejects wrong-length byte strings.

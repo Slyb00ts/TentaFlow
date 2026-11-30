@@ -1,4 +1,4 @@
-// ===== File: api/ml_studio_export.rs — GET /ml-studio/exports/<ref> signed-URL handler =====
+// ===== File: api/ml_studio_export.rs - GET /ml-studio/exports/<ref> signed-URL handler =====
 //
 // Serves ML Studio project export archives (zip, up to ~8 GB) to the browser's
 // native downloader. Authentication is the HMAC signed-URL token from
@@ -10,7 +10,7 @@
 // identity and resolves to `<ml_studio_exports_dir>/<ref>.zip`. Existence and
 // containment are therefore decided entirely on the filesystem.
 //
-// Every fetch — ok, denied, missing, traversal — writes a row to `audit_log`
+// Every fetch - ok, denied, missing, traversal - writes a row to `audit_log`
 // with `action='ml_studio_export_url_access'`. The HTTP layer has no
 // authenticated principal on an HMAC-only endpoint, so source IP + user agent
 // are the forensic record.
@@ -25,7 +25,7 @@ use crate::services::signed_urls::{SignedUrlError, SignedUrlIssuer};
 /// RODO-classified personal data, so they stay in the default bucket.
 const AUDIT_RISK_CLASS: &str = "unclassified";
 
-/// Strict reference-format gate. Export refs are `mlsexp_<uuid>` — anything
+/// Strict reference-format gate. Export refs are `mlsexp_<uuid>` - anything
 /// else is impossible to mint via the issuer and would only cost a futile HMAC
 /// verify plus a filesystem probe. Because the ref is interpolated into the
 /// on-disk filename, this regex is also the first line of defence against path
@@ -99,7 +99,7 @@ impl ExportOutcome {
 /// Outcome of the async file-open step performed after `ExportOutcome::Ok`.
 #[derive(Debug)]
 pub enum ExportFileOutcome {
-    /// Open handle + size — the HTTP layer STREAMS it (optionally a byte
+    /// Open handle + size - the HTTP layer STREAMS it (optionally a byte
     /// range), so an 8 GB archive never lands in memory.
     Ok { file: tokio::fs::File, size: u64 },
     /// Archive is gone (expired cache sweep, manual cleanup). The caller's
@@ -107,7 +107,7 @@ pub enum ExportFileOutcome {
     FileMissing,
     /// Resolved path escapes the exports base dir, or the target is a symlink.
     /// The archive writer never creates symlinks, so this means the cache dir
-    /// was tampered with — 403.
+    /// was tampered with - 403.
     PathTraversal,
     /// Generic IO failure (permissions, FS error other than NotFound).
     IoError,
@@ -159,7 +159,7 @@ impl ExportFileOutcome {
 }
 
 /// Parsed query parameters for `/ml-studio/exports/<ref>?token=&exp=&ref=`.
-/// Values are URL-decoded into owned strings — the issuer's `query_string()`
+/// Values are URL-decoded into owned strings - the issuer's `query_string()`
 /// helper %-encodes `+` / `/` / `=` in the base64 token, so the raw query bytes
 /// are not directly usable as the signature material.
 #[derive(Debug, Default)]
@@ -304,7 +304,7 @@ pub async fn read_export_file(
 /// Inner step kept separate so the containment / canonicalisation logic can be
 /// exercised against arbitrary paths without touching `audit_log`.
 async fn read_export_file_inner(file_path: &std::path::Path) -> ExportFileOutcome {
-    // Reject symlinks BEFORE canonicalize — canonicalize would silently resolve
+    // Reject symlinks BEFORE canonicalize - canonicalize would silently resolve
     // them and hand out whatever they point at.
     match tokio::fs::symlink_metadata(file_path).await {
         Ok(m) if m.file_type().is_symlink() => return ExportFileOutcome::PathTraversal,
@@ -347,7 +347,7 @@ async fn read_export_file_inner(file_path: &std::path::Path) -> ExportFileOutcom
 }
 
 /// Strict containment: the canonical archive path must live under
-/// `canonical(ml_studio_exports_dir())`. Fail-closed — unlike the recordings
+/// `canonical(ml_studio_exports_dir())`. Fail-closed - unlike the recordings
 /// endpoint there is no segment-scan fallback, because the base directory is
 /// derived deterministically from `cache_dir()` and an unresolvable base means
 /// no archive can legitimately exist yet.
@@ -428,7 +428,7 @@ fn write_audit_row(
     }
 }
 
-/// Cap user-agent to 256 chars — clients can send arbitrary headers and we
+/// Cap user-agent to 256 chars - clients can send arbitrary headers and we
 /// don't want to bloat `audit_log.details` JSON.
 fn truncate_ua(ua: &str) -> String {
     ua.chars().take(256).collect()

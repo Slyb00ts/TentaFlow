@@ -1,4 +1,4 @@
-// ===== File: HostImports.cs — raw wasm imports from module "tentaflow" =====
+// ===== File: HostImports.cs - raw wasm imports from module "tentaflow" =====
 // One-to-one bindings for the host functions registered in
 // tentaflow-core/src/addon/host_functions/mod.rs. All pointers are guest
 // linear-memory offsets passed as i32; [WasmImportLinkage] makes the DllImport
@@ -200,7 +200,7 @@ internal static partial class HostImports
 
     // --- Model aliases (readonly; requires the "alias.read" permission) ---
 
-    // No input; writes a JSON `{ "aliases": [AvailableAlias...] }` document — the
+    // No input; writes a JSON `{ "aliases": [AvailableAlias...] }` document - the
     // aliases/models this addon may consume (its [[uses_alias]] grants).
     [DllImport(Module, EntryPoint = "alias_list_available_v1")]
     [WasmImportLinkage]
@@ -267,7 +267,7 @@ internal static partial class HostImports
     [WasmImportLinkage]
     internal static extern int ToolRegister(int defPtr, int defLen);
 
-    // --- Bus (M3b — TentaBus addon host functions, PLAN §6.4) ---
+    // --- Bus (M3b - TentaBus addon host functions, PLAN §6.4) ---
 
     [DllImport(Module, EntryPoint = "bus_publish_v1")]
     [WasmImportLinkage]

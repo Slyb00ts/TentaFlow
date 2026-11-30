@@ -1,8 +1,8 @@
-// ===== File: gemm_fp4_bench.rs — cztery bity wobec ścieżki, którą zastępują =====
+// ===== File: gemm_fp4_bench.rs - cztery bity wobec ścieżki, którą zastępują =====
 //
 // Instrukcja retiruje się dwa razy szybciej niż `e4m3` i cztery razy szybciej
 // niż `f16` (`examples/mma_rate.rs`). Ile z tego zostaje w kaflu, który musi
-// jeszcze przeczytać wagi z pamięci, jest osobnym pytaniem — i to ono decyduje,
+// jeszcze przeczytać wagi z pamięci, jest osobnym pytaniem - i to ono decyduje,
 // czy ta ścieżka wchodzi do modelu.
 //
 // Kształty są te, które naprawdę liczy ThinkingCap Qwen3.6-27B NVFP4: projekcje

@@ -1,4 +1,4 @@
-// === File: peer_registry/persistence.rs — debounced batched writer for peer_persisted ===
+// === File: peer_registry/persistence.rs - debounced batched writer for peer_persisted ===
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -71,7 +71,7 @@ pub enum PersistOp {
     },
 }
 
-/// Coalesced pending state per node — the writer collapses N requests for the
+/// Coalesced pending state per node - the writer collapses N requests for the
 /// same node into a single transaction. Newest snapshot wins; explicit hint
 /// invalidations survive coalescing until the corresponding write commits.
 #[derive(Debug, Default)]
@@ -111,7 +111,7 @@ impl PendingWrite {
                 }
             }
             PersistOp::Delete { .. } => {
-                // A pending delete supersedes pending upserts — drop them.
+                // A pending delete supersedes pending upserts - drop them.
                 self.snapshot = None;
                 self.hints = None;
                 self.invalidated.clear();
@@ -157,20 +157,20 @@ fn now_ms() -> i64 {
 }
 
 /// Bucket a unix-epoch millisecond timestamp to a 30-second granularity.
-/// Heartbeats only generate a write when their bucket changes — so at most
+/// Heartbeats only generate a write when their bucket changes - so at most
 /// one write per peer per 30s for the heartbeat path.
 pub fn bucketize_30s(now_ms: i64) -> i64 {
     (now_ms / 30_000) * 30_000
 }
 
-/// Sink trait — abstracts the underlying repository so unit tests can run
+/// Sink trait - abstracts the underlying repository so unit tests can run
 /// without touching SQLite.
 pub trait PersistSink: Send + Sync + 'static {
     fn write_peer_batch(&self, ops: &[(NodeId, PendingWriteSnapshot)]) -> anyhow::Result<()>;
 }
 
 /// Public, immutable view of the writer's coalesced pending state for one
-/// node — what the sink actually receives.
+/// node - what the sink actually receives.
 #[derive(Debug, Clone)]
 pub struct PendingWriteSnapshot {
     pub snapshot: Option<(PeerPersistSnapshot, u64)>,
@@ -190,7 +190,7 @@ impl From<PendingWrite> for PendingWriteSnapshot {
     }
 }
 
-/// SQLite-backed sink — what the production binary uses.
+/// SQLite-backed sink - what the production binary uses.
 pub struct DbSink {
     pool: DbPool,
 }
@@ -341,7 +341,7 @@ impl PersistenceWriter {
     }
 }
 
-/// Helper for callers (registry mutators) — non-blocking try_send. If the
+/// Helper for callers (registry mutators) - non-blocking try_send. If the
 /// channel is full we drop the write and warn, because the alternative
 /// (blocking the mutator) would defeat the entire decoupling.
 pub fn try_schedule(tx: &mpsc::Sender<PersistOp>, op: PersistOp) {
@@ -563,7 +563,7 @@ mod tests {
             .unwrap();
         }
 
-        // Yield without advancing past the debounce — the flush should already
+        // Yield without advancing past the debounce - the flush should already
         // have happened thanks to MAX_BATCH.
         tokio::time::sleep(Duration::from_millis(50)).await;
 

@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tentaflow-cli/src/commands/org.rs
 // Purpose: `tentaflow-cli org {create,list,show,invite,remove,members,delete}`
-//          — admin lifecycle for the F2 P1 multi-tenant org/membership graph.
+//          - admin lifecycle for the F2 P1 multi-tenant org/membership graph.
 //          Mirrors the policy CLI shape (open-db -> repo call -> formatted
 //          output, exit code maps cleanly: 0 ok, 1 generic error / not found,
 //          2 conflict). Read paths print as a fixed-width table; mutations
@@ -25,7 +25,7 @@ const ALLOWED_ROLE_NAMES: &[&str] =
 
 #[derive(Subcommand, Debug)]
 pub enum OrgCommand {
-    /// Create a new organization. Slug must be unique — collision returns
+    /// Create a new organization. Slug must be unique - collision returns
     /// exit code 2.
     Create {
         /// Human-readable name.
@@ -41,7 +41,7 @@ pub enum OrgCommand {
         #[arg(long = "dpo-contact")]
         dpo_contact: Option<String>,
         /// Optional retention policy as a JSON blob (passed through verbatim
-        /// — the schema is validated by the dashboard at render time).
+        /// - the schema is validated by the dashboard at render time).
         #[arg(long = "retention-policy-json")]
         retention_policy_json: Option<String>,
         #[arg(long, default_value = "tentaflow.db")]
@@ -62,13 +62,13 @@ pub enum OrgCommand {
         #[arg(long, default_value = "tentaflow.db")]
         db: PathBuf,
     },
-    /// Invite a user into an org with a named role. Idempotent — re-inviting
+    /// Invite a user into an org with a named role. Idempotent - re-inviting
     /// an existing member is a no-op (exit 0). The user_id is the same string
     /// the dashboard uses (typically `iam.users.id` decimal as text).
     Invite {
         org_id: String,
         user_id: String,
-        /// Role name — one of org_admin / org_operator / org_viewer / dpo /
+        /// Role name - one of org_admin / org_operator / org_viewer / dpo /
         /// supervisor.
         #[arg(long)]
         role: String,
@@ -94,7 +94,7 @@ pub enum OrgCommand {
     /// Soft-delete an org (status -> 'deleted'). `--force` skips the
     /// membership-empty check; without it the CLI refuses to delete an org
     /// that still has at least one member (exit 2, the same code as a slug
-    /// conflict — both are "you tried to mutate but state says no").
+    /// conflict - both are "you tried to mutate but state says no").
     Delete {
         org_id: String,
         #[arg(long, default_value_t = false)]
@@ -282,7 +282,7 @@ fn run_show(org_id: &str, db_path: &Path) -> ExitCode {
 
 fn resolve_role_id(pool: &tentaflow_core::db::DbPool, role: &str) -> Result<String, ExitCode> {
     // Accept either the human-readable role name (the common case for an
-    // admin typing on the CLI — `--role org_admin`) or the literal role_id
+    // admin typing on the CLI - `--role org_admin`) or the literal role_id
     // (the seed ids are `role-org-admin` etc.). Anything else is rejected
     // before the repo call so the error message names the allowed values.
     if role.starts_with("role-") {
@@ -367,7 +367,7 @@ fn run_remove(org_id: &str, user_id: &str, db_path: &Path) -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(false) => {
-            // Idempotent — pretend success so scripts can re-run safely.
+            // Idempotent - pretend success so scripts can re-run safely.
             println!("OK: user '{user_id}' was not a member of org '{org_id}' (no change)");
             ExitCode::SUCCESS
         }
@@ -384,7 +384,7 @@ fn run_members(org_id: &str, db_path: &Path) -> ExitCode {
         Err(c) => return c,
     };
     // Verify the org exists so an empty list is not confused with "ghost
-    // org id" — the former is a legitimate empty membership, the latter
+    // org id" - the former is a legitimate empty membership, the latter
     // should be exit 1.
     match repo::get_organization(&pool, org_id) {
         Ok(Some(_)) => {}

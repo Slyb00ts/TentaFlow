@@ -1,4 +1,4 @@
-// ===== File: registry.rs — PTX artifact loading (embedded defaults + dir override) =====
+// ===== File: registry.rs - PTX artifact loading (embedded defaults + dir override) =====
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -29,7 +29,7 @@ struct EmbeddedArtifact {
 }
 
 /// Jeden zestaw na architekturę. NVIDIA wnosi tekstowy PTX, AMD gotowe code
-/// objecty (HSACO) — poza katalogiem i rozszerzeniem kontrakt jest ten sam, więc
+/// objecty (HSACO) - poza katalogiem i rozszerzeniem kontrakt jest ten sam, więc
 /// dołożenie kolejnej karty to nowa stała, a nie kopia makra.
 macro_rules! embedded_arch {
     ($dir:literal, $ext:literal, $($name:literal),+ $(,)?) => {
@@ -107,15 +107,15 @@ fn supports_sm89_cubin(arch: &str) -> bool {
     arch == "sm_89"
 }
 
-// Generated artifact embedding — detects available GPU architectures and includes
+// Generated artifact embedding - detects available GPU architectures and includes
 // only those with complete artifact sets. See build.rs for generation logic.
 include!(concat!(env!("OUT_DIR"), "/embedded_artifacts.rs"));
 
 /// Pokolenie NVIDII i to, czy nazwa opisuje wariant ZAWĘŻONY do architektury.
 ///
 /// `sm_89` → (89, false), `sm_121a` → (121, true). Litera oznacza zestaw
-/// instrukcji dostępny wyłącznie na tej generacji — Mojo nazywa tak artefakty
-/// na GB10 — więc taki zestaw NIE jest przenośny w górę, w odróżnieniu od
+/// instrukcji dostępny wyłącznie na tej generacji - Mojo nazywa tak artefakty
+/// na GB10 - więc taki zestaw NIE jest przenośny w górę, w odróżnieniu od
 /// zwykłego PTX. AMD celowo nie ma odpowiednika: patrz `select_embedded_set`.
 fn nvidia_capability(arch: &str) -> Option<(u32, bool)> {
     let rest = arch.strip_prefix("sm_")?;
@@ -127,7 +127,7 @@ fn nvidia_capability(arch: &str) -> Option<(u32, bool)> {
 ///
 /// Rodziny różnią się TYM, czym są artefakty, więc muszą różnić się regułą:
 /// NVIDIA dostaje przenośny PTX, który sterownik kompiluje JIT dla bieżącej
-/// karty, więc zestaw zbudowany dla STARSZEJ architektury działa na nowszej —
+/// karty, więc zestaw zbudowany dla STARSZEJ architektury działa na nowszej -
 /// bez tego GB10 (sm_121) nie wczytałby niczego, mając komplet gotowych
 /// artefaktów sm_89. AMD dostaje gotowe code objecty (HSACO) związane z
 /// konkretnym ISA, więc tu jedynym poprawnym dopasowaniem jest DOKŁADNE; „prawie
@@ -212,7 +212,7 @@ impl KernelArtifacts {
                 "brak wkompilowanych artefaktów dla {arch}; zbuduj katalog \
                  kerneli dla tej architektury (scripts/build_kernel_catalog.py), \
                  wpisz listę przez scripts/sync_embedded_arch.py i dopisz wiersz \
-                 do EMBEDDED_SETS — albo wskaż gotowy katalog w FORGE_KERNEL_DIR"
+                 do EMBEDDED_SETS - albo wskaż gotowy katalog w FORGE_KERNEL_DIR"
             ))
         })?;
         let (manifest_src, set, set_name) = (selected.manifest, selected.artifacts, selected.name);
@@ -247,7 +247,7 @@ impl KernelArtifacts {
         for name in manifest.kernels.keys() {
             if !set.iter().any(|a| a.name == name) {
                 return Err(ForgeError::Kernel(format!(
-                    "manifest kernel {name} not embedded — update forge-kernels {set_name}"
+                    "manifest kernel {name} not embedded - update forge-kernels {set_name}"
                 )));
             }
         }
@@ -356,7 +356,7 @@ mod tests {
 
     /// PTX jest przenośny w górę, więc karta NVIDII nowsza od zbudowanego
     /// zestawu ma go dostać. Bez tego GB10 (sm_121) nie wczytywał NICZEGO, mimo
-    /// kompletu gotowych artefaktów sm_89 — sam warunek równości architektur
+    /// kompletu gotowych artefaktów sm_89 - sam warunek równości architektur
     /// odrzucał je na wejściu.
     #[test]
     fn nvidia_dostaje_najwyzszy_zestaw_nie_nowszy_od_karty() {
@@ -372,12 +372,12 @@ mod tests {
                 .unwrap_or_else(|| panic!("brak zestawu dla {arch}"));
             assert_eq!(set.arch, expected, "{arch}");
         }
-        // Karta STARSZA od jedynego zbudowanego zestawu nie dostaje niczego —
+        // Karta STARSZA od jedynego zbudowanego zestawu nie dostaje niczego -
         // sm_89 PTX z instrukcjami Ady nie uruchomi się na sm_80.
         assert!(select_embedded_set("sm_80", Vendor::Nvidia).is_none());
     }
 
-    /// Mojo nazywa artefakty na GB10 `sm_121a` — to wariant z instrukcjami
+    /// Mojo nazywa artefakty na GB10 `sm_121a` - to wariant z instrukcjami
     /// zawężonymi do tej generacji, więc NIE wolno go podać karcie nowszej.
     #[test]
     fn zestaw_zawezony_do_architektury_nie_wedruje_w_gore() {
@@ -414,7 +414,7 @@ mod tests {
     }
 
     /// HSACO jest związany z konkretnym ISA, więc dla AMD jedynym poprawnym
-    /// dopasowaniem jest dokładne — „prawie pasujący" zestaw albo się nie
+    /// dopasowaniem jest dokładne - „prawie pasujący" zestaw albo się nie
     /// wczyta, albo policzy co innego.
     #[test]
     fn amd_wymaga_dokladnej_architektury() {
@@ -431,7 +431,7 @@ mod tests {
             Some("gfx1201")
         );
         // Karta bez zbudowanego katalogu ma dostać czytelny błąd, a NIE cudzy
-        // code object — gfx1201 zdał ten egzamin, zanim doczekał się własnego
+        // code object - gfx1201 zdał ten egzamin, zanim doczekał się własnego
         // zestawu, i tak samo ma być dla każdej następnej.
         assert!(select_embedded_set("gfx1151", Vendor::Amd).is_none());
         assert!(select_embedded_set("gfx90a", Vendor::Amd).is_none());

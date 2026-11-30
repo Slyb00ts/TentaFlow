@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — tf-screen v2 — meeting-bot style</title>
+<title>TentaFlow - tf-screen v2 - meeting-bot style</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -74,14 +74,14 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 .sidebar .nav-item svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 
 /* ==================== .main + tf-screen ==================== */
-/* .main = flex column, overflow hidden — wypełnia całą prawą stronę */
+/* .main = flex column, overflow hidden - wypełnia całą prawą stronę */
 .main { display: flex; flex-direction: column; overflow: hidden; background: var(--bg); }
 
-/* tf-screen — NIE JEST kartą w karcie. To po prostu layout headera + body
+/* tf-screen - NIE JEST kartą w karcie. To po prostu layout headera + body
    wypełniający .main. Tło .bg, header sticky-like przez flex-shrink:0. */
 .tf-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 
-/* Header — jeden pas bg-2, dokładnie jak .app-header w meeting-bot.
+/* Header - jeden pas bg-2, dokładnie jak .app-header w meeting-bot.
    Układ: [icon-tile] [title-block (breadcrumb + h1 + sub)] [actions] */
 .tf-screen-header {
   display: flex; align-items: center; gap: 14px;
@@ -102,9 +102,9 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 
 .tf-screen-header .title-block { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 
-/* Breadcrumb — CZĘŚĆ headera, mała linia nad h1. Zawsze widoczna gdy jest.
+/* Breadcrumb - CZĘŚĆ headera, mała linia nad h1. Zawsze widoczna gdy jest.
    Na top-level screens (Users list) pokazuje tylko bieżącą sekcję bez klikalności.
-   Na detail — pokazuje ścieżkę, każdy poziom klikalny. */
+   Na detail - pokazuje ścieżkę, każdy poziom klikalny. */
 .tf-screen-header .crumbs {
   display: flex; align-items: center; gap: 6px;
   font-size: 11px; font-weight: 600;
@@ -128,7 +128,7 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 
 .tf-screen-header .actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 
-/* Tabs bar — opcjonalny pas pod headerem */
+/* Tabs bar - opcjonalny pas pod headerem */
 .tf-screen-tabs {
   display: flex; align-items: center;
   padding: 0 28px;
@@ -152,7 +152,7 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 .tab-btn .count { background: var(--bg-3); padding: 1px 7px; border-radius: 999px; font-size: 11px; color: var(--text-3); }
 .tab-btn.active .count { background: var(--accent-glow); color: var(--accent-2); }
 
-/* Toolbar pod tabami (search + filtry) — opcjonalny */
+/* Toolbar pod tabami (search + filtry) - opcjonalny */
 .tf-screen-toolbar {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 28px;
@@ -162,7 +162,7 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
   flex-wrap: wrap;
 }
 
-/* Body — wypełnia resztę, SAM scrolluje. Header/tabs/toolbar nie scrollują. */
+/* Body - wypełnia resztę, SAM scrolluje. Header/tabs/toolbar nie scrollują. */
 .tf-screen-body {
   flex: 1; min-height: 0;
   overflow-y: auto;
@@ -256,12 +256,12 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 <body>
 
 <div class="intro">
-  <h1>tf-screen v2 — styl meeting-bot</h1>
+  <h1>tf-screen v2 - styl meeting-bot</h1>
   <p class="lead">
-    Poprawka v1. Shell <b>nie jest kartą</b> — wypełnia całą prawą stronę <code>.main</code> jak w meeting-bot.
+    Poprawka v1. Shell <b>nie jest kartą</b> - wypełnia całą prawą stronę <code>.main</code> jak w meeting-bot.
     Jeden pas headera (bg-2, 36px icon-tile + breadcrumb + h1 17px + sub + actions). Breadcrumb
-    <b>zawsze widoczny</b> jako mała linia nad h1 — na top-level pokazuje tylko nazwę sekcji
-    (niekliklikalną), na detail pokazuje ścieżkę (każdy poziom klikalny — zastępuje back-btn).
+    <b>zawsze widoczny</b> jako mała linia nad h1 - na top-level pokazuje tylko nazwę sekcji
+    (niekliklikalną), na detail pokazuje ścieżkę (każdy poziom klikalny - zastępuje back-btn).
     Body <code>flex:1 overflow-y:auto</code>, header/tabs/toolbar <code>flex-shrink:0</code>.
   </p>
   <div class="rules">
@@ -274,7 +274,7 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 </div>
 
 <!-- ============ SCREEN 1: TOP-LEVEL LIST (Users) ============ -->
-<div class="screen-label"><div class="num">1</div><h2>Top-level list — Users</h2><span class="desc">Breadcrumb pokazuje tylko „Użytkownicy" (niekliklikalne — jesteśmy tu)</span></div>
+<div class="screen-label"><div class="num">1</div><h2>Top-level list - Users</h2><span class="desc">Breadcrumb pokazuje tylko „Użytkownicy" (niekliklikalne - jesteśmy tu)</span></div>
 <div class="app-frame">
   <div class="frame-inner">
     <aside class="sidebar">
@@ -356,17 +356,17 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 </div>
 
 <div class="anatomy">
-  <h4>Top-level list — zasady</h4>
+  <h4>Top-level list - zasady</h4>
   <ul>
-    <li><code>crumbs</code> <span>— tylko jeden element, klasa <code>.current</code>, niekliklikalny (jesteśmy tu)</span></li>
-    <li><code>BRAK back-btn</code> <span>— nie pokazujemy, bo nie ma dokąd wracać (sidebar to home)</span></li>
-    <li><code>ico-tile</code> <span>— 36px rounded square z ikoną sekcji</span></li>
-    <li><code>tabs + toolbar</code> <span>— mogą być razem (jak tu: Users/Groups tabs + search+filters)</span></li>
+    <li><code>crumbs</code> <span>- tylko jeden element, klasa <code>.current</code>, niekliklikalny (jesteśmy tu)</span></li>
+    <li><code>BRAK back-btn</code> <span>- nie pokazujemy, bo nie ma dokąd wracać (sidebar to home)</span></li>
+    <li><code>ico-tile</code> <span>- 36px rounded square z ikoną sekcji</span></li>
+    <li><code>tabs + toolbar</code> <span>- mogą być razem (jak tu: Users/Groups tabs + search+filters)</span></li>
   </ul>
 </div>
 
-<!-- ============ SCREEN 2: DETAIL (User) — breadcrumb klikalny ============ -->
-<div class="screen-label"><div class="num">2</div><h2>Detail — User</h2><span class="desc">Breadcrumb: „Użytkownicy / Maria Kowalska" — „Użytkownicy" klikalne wraca do listy</span></div>
+<!-- ============ SCREEN 2: DETAIL (User) - breadcrumb klikalny ============ -->
+<div class="screen-label"><div class="num">2</div><h2>Detail - User</h2><span class="desc">Breadcrumb: „Użytkownicy / Maria Kowalska" - „Użytkownicy" klikalne wraca do listy</span></div>
 <div class="app-frame">
   <div class="frame-inner">
     <aside class="sidebar">
@@ -438,9 +438,9 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
             <div style="margin-bottom:14px;">
               <label style="font-size:10px; font-weight:700; letter-spacing:0.04em; text-transform:uppercase; color:var(--text-2); display:block; margin-bottom:6px;">Rola</label>
               <select style="width:100%; background:var(--bg-input); border:1px solid var(--border); border-radius:var(--radius); padding:10px 12px; color:var(--text); font-family:inherit; font-size:13px;">
-                <option>User — czat, flowy, serwisy (consume)</option>
-                <option>Power User — User + Flow Builder, reguły, prompty</option>
-                <option>Admin — pełne zarządzanie: userzy, nody, deploye</option>
+                <option>User - czat, flowy, serwisy (consume)</option>
+                <option>Power User - User + Flow Builder, reguły, prompty</option>
+                <option>Admin - pełne zarządzanie: userzy, nody, deploye</option>
               </select>
             </div>
             <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px;">
@@ -455,18 +455,18 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 </div>
 
 <div class="anatomy">
-  <h4>Detail — zasady</h4>
+  <h4>Detail - zasady</h4>
   <ul>
-    <li><code>crumbs: 2 poziomy</code> <span>— pierwszy (Użytkownicy) jako <code>&lt;a&gt;</code> klikalny, drugi <code>.current</code></span></li>
-    <li><code>tytuł h1</code> <span>— nazwa konkretnego obiektu (Maria Kowalska), bez count-badge</span></li>
-    <li><code>ico-tile</code> <span>— może zmieniać kolor per kontekst (tu: zielony dla aktywnego usera)</span></li>
-    <li><code>body split</code> <span>— aside (bg-2, 320px, avatar+staty+reset-pw) + main-col (form)</span></li>
-    <li><code>BRAK back-btn</code> <span>— breadcrumb „Użytkownicy" pełni tę rolę (krótsza droga, więcej kontekstu)</span></li>
+    <li><code>crumbs: 2 poziomy</code> <span>- pierwszy (Użytkownicy) jako <code>&lt;a&gt;</code> klikalny, drugi <code>.current</code></span></li>
+    <li><code>tytuł h1</code> <span>- nazwa konkretnego obiektu (Maria Kowalska), bez count-badge</span></li>
+    <li><code>ico-tile</code> <span>- może zmieniać kolor per kontekst (tu: zielony dla aktywnego usera)</span></li>
+    <li><code>body split</code> <span>- aside (bg-2, 320px, avatar+staty+reset-pw) + main-col (form)</span></li>
+    <li><code>BRAK back-btn</code> <span>- breadcrumb „Użytkownicy" pełni tę rolę (krótsza droga, więcej kontekstu)</span></li>
   </ul>
 </div>
 
 <!-- ============ SCREEN 3: NESTED (3 poziomy) ============ -->
-<div class="screen-label"><div class="num">3</div><h2>Nested detail — 3 poziomy</h2><span class="desc">Mesh / node-alpha / qwen3.5-0.8b — każdy poziom klikalny</span></div>
+<div class="screen-label"><div class="num">3</div><h2>Nested detail - 3 poziomy</h2><span class="desc">Mesh / node-alpha / qwen3.5-0.8b - każdy poziom klikalny</span></div>
 <div class="app-frame">
   <div class="frame-inner">
     <aside class="sidebar">
@@ -521,7 +521,7 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
           </div>
           <div style="font-size:12px; color:var(--text-3); line-height:1.6;">
             Body SAM scrolluje. Header (z breadcrumbem) + tabs są sticky bo są flex-shrink:0, a body ma overflow-y:auto.
-            Żadna „karta w karcie" — tf-screen to po prostu layout wypełniający .main całej prawej strony.
+            Żadna „karta w karcie" - tf-screen to po prostu layout wypełniający .main całej prawej strony.
           </div>
         </div>
       </div>
@@ -530,23 +530,23 @@ html, body { background: var(--bg); color: var(--text); font-family: 'Manrope', 
 </div>
 
 <div class="anatomy">
-  <h4>Nested — zasady</h4>
+  <h4>Nested - zasady</h4>
   <ul>
-    <li><code>crumbs: N poziomów</code> <span>— wszystkie poza ostatnim klikalne; ostatni <code>.current</code></span></li>
-    <li><code>brak toolbaru</code> <span>— na detail zwykle toolbar nie jest potrzebny; tabs wystarczają</span></li>
-    <li><code>padded body</code> <span>— dla contentu innego niż table (dashboardy, forms, logi)</span></li>
+    <li><code>crumbs: N poziomów</code> <span>- wszystkie poza ostatnim klikalne; ostatni <code>.current</code></span></li>
+    <li><code>brak toolbaru</code> <span>- na detail zwykle toolbar nie jest potrzebny; tabs wystarczają</span></li>
+    <li><code>padded body</code> <span>- dla contentu innego niż table (dashboardy, forms, logi)</span></li>
   </ul>
 </div>
 
 <div class="intro" style="margin-top:60px;">
   <h1 style="font-size:18px;">Zmiany vs v1</h1>
   <ul style="color:var(--text-2); line-height:1.9; padding-left:20px;">
-    <li><b>Shell nie jest kartą</b> — wypełnia całą prawą stronę .main (flex column overflow:hidden), bez border-radius, bez ramki</li>
-    <li><b>Breadcrumb w headerze</b> (nad h1, małe uppercase litery) — zastępuje back-btn jako główny mechanizm nawigacji wgłąb</li>
-    <li><b>Brak back-btn</b> — breadcrumb daje więcej kontekstu i pozwala skakać o N poziomów, nie tylko o 1</li>
-    <li><b>Header jako jeden pas bg-2</b> — z ico-tile 36px, h1 17px, sub 12px. Zgodnie z meeting-bot</li>
-    <li><b>Body scrolluje się samo</b> — header/tabs/toolbar to flex-shrink:0, body to flex:1 overflow-y:auto. Scrollbar jest TYLKO w body, nie w całym .main</li>
-    <li><b>Split ma overflow:hidden</b> + aside i main-col mają własne overflow-y:auto — dwa niezależne scrolle dla stron z długim aside (np. lista członków grupy)</li>
+    <li><b>Shell nie jest kartą</b> - wypełnia całą prawą stronę .main (flex column overflow:hidden), bez border-radius, bez ramki</li>
+    <li><b>Breadcrumb w headerze</b> (nad h1, małe uppercase litery) - zastępuje back-btn jako główny mechanizm nawigacji wgłąb</li>
+    <li><b>Brak back-btn</b> - breadcrumb daje więcej kontekstu i pozwala skakać o N poziomów, nie tylko o 1</li>
+    <li><b>Header jako jeden pas bg-2</b> - z ico-tile 36px, h1 17px, sub 12px. Zgodnie z meeting-bot</li>
+    <li><b>Body scrolluje się samo</b> - header/tabs/toolbar to flex-shrink:0, body to flex:1 overflow-y:auto. Scrollbar jest TYLKO w body, nie w całym .main</li>
+    <li><b>Split ma overflow:hidden</b> + aside i main-col mają własne overflow-y:auto - dwa niezależne scrolle dla stron z długim aside (np. lista członków grupy)</li>
   </ul>
 </div>
 

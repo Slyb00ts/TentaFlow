@@ -1,4 +1,4 @@
-// ============ File: processes.rs — BPMN process definitions, instances, and typed wire requests ============
+// ============ File: processes.rs - BPMN process definitions, instances, and typed wire requests ============
 
 use std::collections::BTreeMap;
 
@@ -896,7 +896,7 @@ impl ServiceImplementation {
 /// or verification can ever resolve it.
 pub const UNBOUND_SOURCE_REF: &str = "unbound:";
 
-/// `agent:<agent_id>` — see [`ServiceImplementation::source_ref`].
+/// `agent:<agent_id>` - see [`ServiceImplementation::source_ref`].
 pub fn agent_source_ref(agent_id: &str) -> String {
     format!("agent:{agent_id}")
 }
@@ -906,7 +906,7 @@ pub fn parse_agent_source_ref(source_ref: &str) -> Option<&str> {
     source_ref.strip_prefix("agent:")
 }
 
-/// `block:<node_type>` — see [`ServiceImplementation::source_ref`].
+/// `block:<node_type>` - see [`ServiceImplementation::source_ref`].
 pub fn block_source_ref(node_type: &str) -> String {
     format!("block:{node_type}")
 }
@@ -916,7 +916,7 @@ pub fn parse_block_source_ref(source_ref: &str) -> Option<&str> {
     source_ref.strip_prefix("block:")
 }
 
-/// `tool:<addon>/<tool>` — see [`ServiceImplementation::source_ref`].
+/// `tool:<addon>/<tool>` - see [`ServiceImplementation::source_ref`].
 pub fn tool_source_ref(addon_id: &str, tool_name: &str) -> String {
     format!("tool:{addon_id}/{tool_name}")
 }

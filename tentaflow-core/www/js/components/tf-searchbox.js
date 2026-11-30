@@ -1,10 +1,12 @@
 // =============================================================================
 // Plik: tf-searchbox.js
-// Opis: Komponent <tf-searchbox> — input typu search z lupką i clearem.
+// Opis: Komponent <tf-searchbox> - input typu search z lupką i clearem.
 //       Debounce configurowalne (domyslnie 200ms). Emituje event "search"
 //       z detail.value. ESC i klik x czysci pole.
 // Przyklad: <tf-searchbox placeholder="Szukaj..." debounce="300"></tf-searchbox>
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfSearchbox extends HTMLElement {
   static get observedAttributes() {
@@ -74,7 +76,7 @@ class TfSearchbox extends HTMLElement {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'tf-searchbox-clear';
-    clearBtn.setAttribute('aria-label', 'Wyczysc');
+    clearBtn.setAttribute('aria-label', I18n.t('components.clear'));
     clearBtn.textContent = '×';
     clearBtn.addEventListener('click', this._onClear);
 

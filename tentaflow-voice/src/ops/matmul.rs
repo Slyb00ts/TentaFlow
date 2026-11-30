@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: ops/matmul.rs
-// Opis: Mnozenie macierz-wektor (matvec) — naiwne + SIMD f32x8 przez `wide`.
+// Opis: Mnozenie macierz-wektor (matvec) - naiwne + SIMD f32x8 przez `wide`.
 //       Uzywane przez linear layers w LSTM i wyjsciowych.
 // =============================================================================
 
-/// Naiwna implementacja — dla referencji i malych rozmiarow.
+/// Naiwna implementacja - dla referencji i malych rozmiarow.
 /// out[m] = sum_k matrix[m*k..m*k+k] * vec[k]
 /// matrix shape: [m_rows, k_cols]
 #[inline]
@@ -23,7 +23,7 @@ pub fn matvec_f32(matrix: &[f32], vec: &[f32], m_rows: usize, k_cols: usize, out
     }
 }
 
-/// SIMD matvec — deleguje do zoptymalizowanego gemv w ops::gemm. Zachowane dla
+/// SIMD matvec - deleguje do zoptymalizowanego gemv w ops::gemm. Zachowane dla
 /// kompatybilnosci API. Wewnetrznie: 4-way unrolled FMA loop, contiguous loads,
 /// rayon parallelizm dla >32 wierszy.
 pub fn matvec_f32_simd(

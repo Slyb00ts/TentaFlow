@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: wespeaker.rs
-// Opis: WeSpeaker ECAPA-TDNN forward pass — pure Rust speaker embedding 192-dim.
+// Opis: WeSpeaker ECAPA-TDNN forward pass - pure Rust speaker embedding 192-dim.
 //
 // Architektura (z inspekcji embedding.onnx):
 //   Input: feats [1, T, 80]  (Fbank features po CMVN)
@@ -47,7 +47,7 @@ const EMBEDDING_DIM: usize = 192;
 
 /// Conv1d → ReLU → BatchNorm1d (fused). UWAGA: w tym modelu BN jest PO ReLU,
 /// nie przed (jak w klasycznym ResNet/ECAPA). Zweryfikowane przez dump_graph.
-/// Wagi przechowywane jako PackedConv1dWeight — pre-permutowane do [K, OC, IC].
+/// Wagi przechowywane jako PackedConv1dWeight - pre-permutowane do [K, OC, IC].
 struct ConvReluBn {
     packed: PackedConv1dWeight,
     bias: Vec<f32>,
@@ -100,7 +100,7 @@ impl SeRes2Block {
         length: usize,
         scratch: &mut Scratch,
     ) {
-        // Destructure scratch raz — osobne &mut refs do kazdego pola,
+        // Destructure scratch raz - osobne &mut refs do kazdego pola,
         // brak kolizji borrow w dalszej czesci funkcji.
         let Scratch {
             se_pre_out,
@@ -179,7 +179,7 @@ impl SeRes2Block {
         }
 
         // 5. Fused: out = out * se_weights[c] + x (residual), SIMD single-threaded.
-        //    Rayon po kanalach dalby 512 micro-taskow po 141 opsow — spawn cost
+        //    Rayon po kanalach dalby 512 micro-taskow po 141 opsow - spawn cost
         //    dominuje. Single thread + f32x8 jest duzo szybsze dla takich
         //    rozmiarow (L1 cache hot, branch predictor happy).
         use wide::f32x8;
@@ -241,12 +241,12 @@ pub struct LayerTimings {
     pub total: std::time::Duration,
 }
 
-/// Scratch buffers dla WeSpeaker.extract() — zero-alloc hot path.
+/// Scratch buffers dla WeSpeaker.extract() - zero-alloc hot path.
 /// Per-thread zeby nie kolidowac z concurrent extract() calls na tym samym WeSpeaker.
 struct Scratch {
-    // Fbank flat [80 * T] — transposed input
+    // Fbank flat [80 * T] - transposed input
     fbank: Vec<f32>,
-    // Layer outputs — potrzebujemy 4 bufory do concatu [l2, l3, l4]
+    // Layer outputs - potrzebujemy 4 bufory do concatu [l2, l3, l4]
     l1: Vec<f32>,
     l2: Vec<f32>,
     l3: Vec<f32>,
@@ -332,7 +332,7 @@ thread_local! {
     static SCRATCH: RefCell<Scratch> = RefCell::new(Scratch::new());
 }
 
-/// WeSpeaker ECAPA-TDNN model — pure Rust forward pass
+/// WeSpeaker ECAPA-TDNN model - pure Rust forward pass
 pub struct WeSpeaker {
     layer1: ConvBnRelu,
     block_layer2: SeRes2Block,
@@ -363,7 +363,7 @@ impl WeSpeaker {
         let aggregation = load_conv_bn_optional_bn(&weights, "model.conv", "model.bn_agg",
             AGG_CHANNELS, AGG_CHANNELS, 1, 0, 1)?;
 
-        // Pool linears (Conv1d k=1) — pre-packowane zeby korzystac z conv1d_prepacked
+        // Pool linears (Conv1d k=1) - pre-packowane zeby korzystac z conv1d_prepacked
         let pl1_w_raw = weights.get("model.pool.linear1.weight")?.data.clone();
         let pool_linear1_w = PackedConv1dWeight::from_onnx(&pl1_w_raw, POOL_HIDDEN, POOL_CONTEXT_CHANNELS, 1);
         let pool_linear1_b = weights.get("model.pool.linear1.bias")?.data.clone();
@@ -426,16 +426,16 @@ impl WeSpeaker {
 
         let t0 = std::time::Instant::now();
         // compute_fbank_into zapisuje bezposrednio do scratch.fbank w layout
-        // [N_MELS=80, T] — ten sam layout ktorego oczekuje layer1 Conv1D input.
+        // [N_MELS=80, T] - ten sam layout ktorego oczekuje layer1 Conv1D input.
         let t_len = compute_fbank_into(samples, &mut scratch.fbank);
         if t_len == 0 {
-            return Err(VoiceError::InvalidInput("za krotkie audio dla Fbank".into()));
+            return Err(VoiceError::InvalidInput("za krótkie audio dla Fbank".into()));
         }
         scratch.resize(t_len);
         if let Some(ref mut t_) = timings { t_.fbank = t0.elapsed(); }
 
         let t0 = std::time::Instant::now();
-        // Aby uniknac borrow conflict, uzywamy split_at_mut — self.layer1 czyta
+        // Aby uniknac borrow conflict, uzywamy split_at_mut - self.layer1 czyta
         // z scratch.fbank i pisze do scratch.l1.
         {
             let (fbank_slice, rest) = scratch.fbank.split_at_mut(80 * t_len);
@@ -445,7 +445,7 @@ impl WeSpeaker {
         }
         if let Some(ref mut t_) = timings { t_.layer1 = t0.elapsed(); }
 
-        // SE-Res2Block x 3. forward_into potrzebuje &mut Scratch + input slice —
+        // SE-Res2Block x 3. forward_into potrzebuje &mut Scratch + input slice -
         // zeby uniknac borrow conflict wyciagamy zarowno input jak i output buf
         // przez std::mem::take (Vec::default = pusty, zero-alloc swap).
         let t0 = std::time::Instant::now();
@@ -645,7 +645,7 @@ impl WeSpeaker {
                 t_len,
                 &mut pl1_buf[..POOL_HIDDEN * t_len],
             );
-            // Tanh in-place — SIMD-unfriendly (transcendental) ale kompilator
+            // Tanh in-place - SIMD-unfriendly (transcendental) ale kompilator
             // potrafi zwektoryzowac przez libmvec jesli target-feature pasuje.
             // Alternatywnie: tanh(x) ≈ x * (27 + x²) / (27 + 9 * x²) dla |x| < ~3
             // (polynomial approximation, ~1% error). W ECAPA-TDNN tanh jest w
@@ -834,7 +834,7 @@ fn load_se_res2_block(weights: &OnnxWeights, layer_idx: usize) -> VoiceResult<Se
     })
 }
 
-/// SIMD tanh in-place — uzywa std f32::tanh() ale w petli ktora compiler
+/// SIMD tanh in-place - uzywa std f32::tanh() ale w petli ktora compiler
 /// auto-wektoryzuje przez libmvec na Linux z glibc (wszystkie f32::tanh w
 /// petli → vectorized __svml_tanhf8/__svml_tanhf16).
 ///

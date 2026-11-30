@@ -37,10 +37,10 @@ const PORT_HEADER_OFFSET = 44;
 const PORT_STEP = 22;
 const DRAG_THRESHOLD = 4;
 // Etykieta portu lezy WEWNATRZ noda, obok swojej kropki, wiec kolumna wartosci
-// musi jej oddac pas — inaczej "stream" laduje na "16000". Pas placimy tylko po
+// musi jej oddac pas - inaczej "stream" laduje na "16000". Pas placimy tylko po
 // tej stronie, ktora faktycznie rysuje etykiety (>=2 porty).
 const PORT_LABEL_LANE = 52;
-// Margines miedzy skrajnym blokiem a krawedzia plotna — ten sam przy
+// Margines miedzy skrajnym blokiem a krawedzia plotna - ten sam przy
 // dopasowaniu widoku i przy ograniczeniu panoramy, wiec blok nigdy nie stoi
 // przycięty przez paletę albo inspektora.
 const CONTENT_MARGIN = 40;
@@ -74,18 +74,18 @@ function genRegionId() {
 // metadata z backendu (`template.inputPorts`/`template.outputPorts` plus
 // `input_port_types`/`output_port_types`), potem legacy pola
 // `inputs`/`outputs`, a na koncu heurystyki.
-// Adapter metadata jest autorytatywnym zrodlem — backend odrzuci krawedz z
+// Adapter metadata jest autorytatywnym zrodlem - backend odrzuci krawedz z
 // nazwa portu spoza listy, wiec UI musi pokazywac dokladnie te porty.
 // Kazdy port ma `type` (string `text`/`audio`/`image`/`video`/`embedding`/
-// `other`/`json`/`any`) — uzywany do kolorowania i walidacji polaczenia
+// `other`/`json`/`any`) - uzywany do kolorowania i walidacji polaczenia
 // po stronie GUI (lustrzana R8: `any` na ktorejkolwiek stronie = wildcard).
 /// Flags ports the node's CHOSEN MODEL cannot serve. The port keeps its type
-/// and its identity — only `unsupported` is added, and the canvas dims it.
+/// and its identity - only `unsupported` is added, and the canvas dims it.
 ///
 /// Only a model-driven node has anything to check: for everything else the
 /// question is meaningless, so the flag is never set and nothing dims.
 /// An unknown model (not in the catalog, e.g. typed by hand or newer than the
-/// snapshot) leaves every port enabled — refusing to wire something we simply
+/// snapshot) leaves every port enabled - refusing to wire something we simply
 /// have no record of would be worse than letting the run report it.
 function markUnsupported(node, ports, side) {
   if (!node || (node.type !== 'llm' && node.type !== 'vision_llm')) return;
@@ -104,8 +104,7 @@ function markUnsupported(node, ports, side) {
       : ModelModalities.emits(model, modality);
     if (ok === false) {
       p.unsupported = true;
-      p.unsupportedReason = I18n.t('flows_builder.port_unsupported', { model, modality })
-        || `${model}: brak obsługi ${modality}`;
+      p.unsupportedReason = I18n.t('flows_builder.port_unsupported', { model, modality });
     }
   }
 }
@@ -116,8 +115,8 @@ function portsForNode(node, template) {
       outputs: ['bpmn_end', 'bpmn_error_end', 'bpmn_terminate_end', 'bpmn_link_throw'].includes(node.type) ? [] : [{ name: 'full', type: 'any' }] };
   }
   // `start` has no seeded `flow_node_templates` row (legacy in-memory type),
-  // so it needs the literal fallback; every other entry-style node — trigger,
-  // `bus_consume`, `on_subagent_complete`, and any future one — is tagged
+  // so it needs the literal fallback; every other entry-style node - trigger,
+  // `bus_consume`, `on_subagent_complete`, and any future one - is tagged
   // `category: "trigger"` server-side (db/seed.rs) from the SAME signal the
   // adapter registry uses for its real, possibly-empty `input_ports()`. Keying
   // off that category instead of an ever-growing type-name list is what lets a
@@ -190,7 +189,7 @@ function portsForNode(node, template) {
 
 // Lustrzana walidacja R8 po stronie GUI: `any` na ktorejkolwiek stronie =
 // wildcard, inaczej wymaga dokladnego match'a typow. Uzywane przy probie
-// stworzenia krawedzi (drag-drop) — niedopasowane typy odrzucamy zanim
+// stworzenia krawedzi (drag-drop) - niedopasowane typy odrzucamy zanim
 // uzytkownik puscic na portcie input.
 function arePortTypesCompatible(fromType, toType) {
   const a = (fromType || 'any').toLowerCase();
@@ -390,7 +389,7 @@ export class FlowCanvas {
     }
     // Seed/backend pisze pozycje jako `{position: {x, y}}` (zagniezdzone),
     // canvas renderuje przez flat `n.x`/`n.y`. Bez tej normalizacji wszystkie
-    // nodes lecialy na (0,0) — w GUI wygladalo to jak pojedynczy node.
+    // nodes lecialy na (0,0) - w GUI wygladalo to jak pojedynczy node.
     this.nodes = (nodes || []).map((n) => {
       const pos = n.position || {};
       const x = typeof n.x === 'number' ? n.x : (typeof pos.x === 'number' ? pos.x : 0);
@@ -400,7 +399,7 @@ export class FlowCanvas {
       const region = typeof n.region === 'string' && n.region ? n.region : undefined;
       return { ...n, x, y, region, config: n.config || {} };
     });
-    // Krawedzie z backendu (flow_json w DB) nie maja `id` — to pole jest
+    // Krawedzie z backendu (flow_json w DB) nie maja `id` - to pole jest
     // wewnetrznym uchwytem GUI dla selekcji + delete. Generujemy stable
     // `e_<idx>_<from>_<to>_<from_port>_<to_port>` zeby ten sam graf po
     // round-tripie (load → save → load) konsystentnie zaznaczal te same
@@ -427,7 +426,7 @@ export class FlowCanvas {
     this.render();
     // Po załadowaniu flow dopasuj widok do nodów (wyśrodkuj + zoom-to-fit),
     // żeby nie startować z pustego rogu canvasa i nie szukać nodów panem.
-    // reset=false to undo/redo — wtedy zachowujemy bieżący widok użytkownika.
+    // reset=false to undo/redo - wtedy zachowujemy bieżący widok użytkownika.
     if (reset) this.fitToContent(READABLE_MIN_ZOOM);
   }
 
@@ -448,14 +447,14 @@ export class FlowCanvas {
     }
     this._normalizeEdgePorts();
     // Przy serializacji pomijamy porty rowne domyslnym ("full"/"in"), zeby
-    // nie zasmiecac flow_json pusta metadata — backend rozumie brak pol
+    // nie zasmiecac flow_json pusta metadata - backend rozumie brak pol
     // dzieki serde(default). Dzieki temu edge tak jak przed S4a round-trippuje
     // do bajtowo identycznego JSONu.
     return {
       nodes: this.nodes.map((n) => {
         // Backend FlowNode oczekuje `position: {x, y}` (custom deserializer
         // akceptuje tez tablicowy `[x,y]`, ale nie ma flat `x`/`y`). Bez
-        // konwersji round-trip gubi pozycje — node po save'ie wraca bez
+        // konwersji round-trip gubi pozycje - node po save'ie wraca bez
         // wspolrzednych i renderuje sie na (0,0).
         const { x, y, ...rest } = n;
         const out = {
@@ -472,7 +471,7 @@ export class FlowCanvas {
         const out = { ...e };
         // `id` jest wewnetrznym uchwytem GUI generowanym przy load'zie z
         // tupli (idx, from, to, ports). Backend FlowEdge ma `id: Option<String>`
-        // ale nasze syntetyczne klucze nie maja sensu w DB — czyscimy zeby
+        // ale nasze syntetyczne klucze nie maja sensu w DB - czyscimy zeby
         // round-trip do flow_json byl byte-identyczny ze zrodlem.
         if (typeof out.id === 'string' && out.id.startsWith('e')) {
           delete out.id;
@@ -559,7 +558,7 @@ export class FlowCanvas {
 
   // Waliduje klient-side przed zapisem: kazdy edge musi wskazywac istniejace
   // node'y i porty obecne w adapter metadata. Zwraca liste bledow jako
-  // stringi (juz zlokalizowane) — pusta lista oznacza flow gotowy do zapisu.
+  // stringi (juz zlokalizowane) - pusta lista oznacza flow gotowy do zapisu.
   validate() {
     if (this.mode === 'bpmn') {
       const errors = [];
@@ -695,7 +694,7 @@ export class FlowCanvas {
     }
     // Integralnosc regionu petli (lustro backendowej R11): krawedz `loop_back`
     // musi laczyc wylacznie wezly tego samego `region`. To jest jedyny
-    // dozwolony cykl — kazda inna krawedz wsteczna jest bledem.
+    // dozwolony cykl - kazda inna krawedz wsteczna jest bledem.
     for (const edge of this.edges) {
       if (edge.kind !== 'loop_back') continue;
       const from = nodeById.get(edge.from_node);
@@ -706,7 +705,7 @@ export class FlowCanvas {
       }
     }
 
-    // Wykrywanie cykli — DFS z kolorowaniem; zwracamy pojedynczy blad jesli
+    // Wykrywanie cykli - DFS z kolorowaniem; zwracamy pojedynczy blad jesli
     // jakikolwiek cykl istnieje, bo lista cykli nie wnosi wiecej dla usera.
     // Krawedzie `loop_back` SA pomijane w grafie sasiedztwa: region petli ma
     // jedna jawna krawedz wsteczna, ktora backend (cache.rs Kahn) tez wylacza
@@ -769,7 +768,7 @@ export class FlowCanvas {
           } else if (inputNames.includes('in')) {
             edge.to_port = 'in';
           } else if (from) {
-            // Multi-port consumer (np. typed output node) bez `in` — auto-map
+            // Multi-port consumer (np. typed output node) bez `in` - auto-map
             // po typie producenta. Bierzemy from_port type i znajdujemy
             // input port konsumenta z tym samym typem. Bez tego legacy edge
             // z `to_port="in"` (default) walil walidacje przy save.
@@ -824,7 +823,7 @@ export class FlowCanvas {
 
   _pushHistory() {
     // Odcinamy redo-branche po nowej operacji. structuredClone zamiast
-    // JSON round-trip — szybszy binary copy + zachowuje typy Date/Map jesli
+    // JSON round-trip - szybszy binary copy + zachowuje typy Date/Map jesli
     // kiedys trafia do node.config (JSON.stringify gubi wszystko nieprymitywne).
     // A process snapshot is the whole model: the scope being viewed is not part
     // of the step, so an undo never moves the author between bodies.
@@ -1205,7 +1204,7 @@ export class FlowCanvas {
     const n = this.nodes.find((x) => x.id === nodeId);
     if (!n) return;
     // Custom elementy (tf-toggle/tf-select/tf-input) potrafia odpalic `change`
-    // przy initial populate w FlowConfig.show — bez no-op guardu to
+    // przy initial populate w FlowConfig.show - bez no-op guardu to
     // triggerowalo `_pushHistory + _renderSingleNode + onChange`, ktore
     // odbudowywaly DOM node'a i zrywaly selection ~sekunde po kliknieciu.
     let changed = false;
@@ -1435,7 +1434,7 @@ export class FlowCanvas {
     if (!Array.isArray(this.nodes) || this.nodes.length === 0) return;
     for (const node of this.nodes) {
       // Preset dzieli node_type z innymi presetami, więc jego etykieta jest
-      // jedynym śladem, który z nich wybrano — nie wolno jej wyzerować.
+      // jedynym śladem, który z nich wybrano - nie wolno jej wyzerować.
       if (this.presetTypes.has(node.type)) continue;
       const template = this.templates.get(node.type);
       if (isAutoNodeLabel(node.label, node.type, template?.label)) {
@@ -1563,7 +1562,7 @@ export class FlowCanvas {
   // carries the region-level loop config), 'exit' (source of the loop_back edge),
   // 'member' (in the region but neither endpoint) or null (no region). The config
   // panel surfaces loop_max_iterations/loop_final_pass only on the entry, and the
-  // region box labels entry/exit ports — both read this single source of truth.
+  // region box labels entry/exit ports - both read this single source of truth.
   regionRole(nodeId) {
     const node = this.nodes.find((n) => n.id === nodeId);
     if (!node || !node.region) return null;
@@ -1914,7 +1913,7 @@ export class FlowCanvas {
     const outPortsHtml = outputs.map((p, i) => this._renderPortEl(n.id, p, i, 'out', outputs.length)).join('');
 
     // Ostrzeżenie bez powodu straszy i nic nie mówi, więc obwódka i trójkąt
-    // idą w parze z listą brakujących pól — w tooltipie i wprost w ciele bloku.
+    // idą w parze z listą brakujących pól - w tooltipie i wprost w ciele bloku.
     const missingNames = missing.join(', ');
     div.innerHTML = `
       <div class="fb-node-header">
@@ -2057,7 +2056,7 @@ export class FlowCanvas {
     // dlaczego port ma kolor X (np. "audio • Audio").
     // The tooltip must say WHY a port is dim, otherwise it reads as broken.
     const tooltip = port.unsupported === true
-      ? `${portLabel} • ${portType} — ${port.unsupportedReason}`
+      ? `${portLabel} • ${portType} - ${port.unsupportedReason}`
       : `${portLabel} • ${portType}`;
     const labelHtml = showLabel
       ? `<span class="fb-port-label">${escapeHtml(port.name)}</span>`
@@ -2090,12 +2089,12 @@ export class FlowCanvas {
     const c = n.config || {};
     const keys = Object.keys(c).filter((k) => c[k] !== null && c[k] !== undefined && c[k] !== '');
     if (keys.length === 0) {
-      return withPlaceholder ? '<div class="fb-node-row"><span class="fb-key">—</span></div>' : '';
+      return withPlaceholder ? '<div class="fb-node-row"><span class="fb-key">-</span></div>' : '';
     }
     return keys.slice(0, 4).map((k) => {
       const v = c[k];
       const s = typeof v === 'object' ? JSON.stringify(v) : String(v);
-      // Truncate w CSS przez ellipsę — tu tylko udostępniamy pełną wartość w title
+      // Truncate w CSS przez ellipsę - tu tylko udostępniamy pełną wartość w title
       return `<div class="fb-node-row" title="${escapeAttr(k + ': ' + s)}"><span class="fb-key">${escapeHtml(k)}</span><span class="fb-val">${escapeHtml(s)}</span></div>`;
     }).join('');
   }
@@ -2117,7 +2116,7 @@ export class FlowCanvas {
     return missing;
   }
 
-  /** Ile bloków na płótnie ma nieuzupełnione pola wymagane — czyli ile nosi
+  /** Ile bloków na płótnie ma nieuzupełnione pola wymagane - czyli ile nosi
    *  czerwoną obwódkę i wiersz „wymagane". Topbar mówi o tym wprost, bo sam
    *  „Zapisano" przy trzech takich blokach przeczy temu, co widać na płótnie. */
   incompleteNodeCount() {
@@ -2125,9 +2124,9 @@ export class FlowCanvas {
   }
 
   // Zwraca pozycję portu w WORLD coords (bez pan/zoom). Portu szukamy po
-  // nazwie; jesli nie ma — bierzemy pierwszy z listy (fallback dla krawedzi
+  // nazwie; jesli nie ma - bierzemy pierwszy z listy (fallback dla krawedzi
   // zapisanych pod inna nazwa portu, np. legacy "out"). Lokalizacja
-  // geometryczna jest tylko sprawa rysowania — walidacja nazw odbywa sie
+  // geometryczna jest tylko sprawa rysowania - walidacja nazw odbywa sie
   // osobno w _validate().
   _getPortWorldPos(nodeId, portName, side) {
     const node = this.nodes.find((n) => n.id === nodeId);
@@ -2167,7 +2166,7 @@ export class FlowCanvas {
   }
 
   _renderEdges() {
-    // Zbudujmy SVG na nowo — edges zwykle nieliczne.
+    // Zbudujmy SVG na nowo - edges zwykle nieliczne.
     const svgNs = 'http://www.w3.org/2000/svg';
     this.svg.innerHTML = '';
     this._appendBpmnEdgeMarkers();
@@ -2246,13 +2245,13 @@ export class FlowCanvas {
         this.svg.appendChild(badge);
       }
       // Przepływ energii: nakładka path z animowanym stroke-dashoffset (CSS).
-      // Pokazuje kierunek from→to. Czysty CSS — znika z innerHTML='' bez duchów
+      // Pokazuje kierunek from→to. Czysty CSS - znika z innerHTML='' bez duchów
       // (w przeciwieństwie do starego SVG animateMotion).
       const flow = document.createElementNS(svgNs, 'path');
       flow.setAttribute('class', isSelected ? 'fb-edge-flow selected' : 'fb-edge-flow');
       flow.setAttribute('d', d);
       this.svg.appendChild(flow);
-      // Przycisk delete (X) na srodku krawedzi gdy selected — kazda
+      // Przycisk delete (X) na srodku krawedzi gdy selected - kazda
       // krawedz ma takze hover-interaktywny target przez .fb-edge-hit:hover
       // w CSS, ale realny przycisk jest renderowany dopiero po selekcji
       // (po pierwszym kliku w edge). Klik w X usuwa krawedz.
@@ -2437,7 +2436,7 @@ export class FlowCanvas {
     return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
   }
 
-  /// Punkt na krzywej Beziera w t=0.5 — dla cubic z punktami kontrolnymi
+  /// Punkt na krzywej Beziera w t=0.5 - dla cubic z punktami kontrolnymi
   /// `(P0, P1, P2, P3)` gdzie P1=(x1+dx,y1) i P2=(x2-dx,y2). Wzor cubic
   /// Bezier dla t=0.5: B = (P0+3P1+3P2+P3)/8.
   _bezierMidpoint(x1, y1, x2, y2) {
@@ -2500,7 +2499,7 @@ export class FlowCanvas {
   /**
    * Widok nigdy nie stoi tak, ze skrajny blok dotyka krawedzi plotna: przy
    * kazdej osi zostaje CONTENT_MARGIN pikseli marginesu. Graf mieszczacy sie w
-   * kadrze jest wiec ZAWSZE caly widoczny — a graf wiekszy niz kadr da sie
+   * kadrze jest wiec ZAWSZE caly widoczny - a graf wiekszy niz kadr da sie
    * przesuwac tylko do granicy tresci, nie w pusta przestrzen za nia.
    */
   // What floats over the lower part of the canvas (the minimap) takes that much
@@ -2593,10 +2592,10 @@ export class FlowCanvas {
 
   /**
    * `minZoom` broni czytelności: przy 15 blokach na telefonie pełne
-   * dopasowanie schodzi do ~27%, czyli tekst wielkości 3 px — z bloku zostają
+   * dopasowanie schodzi do ~27%, czyli tekst wielkości 3 px - z bloku zostają
    * gołe wartości bez nazw pól. Widok otwierany automatycznie trzyma więc próg
    * i zamiast centrować urwany środek grafu, kotwiczy się w jego lewym górnym
-   * rogu. Przycisk "dopasuj" woła tę metodę bez progu — tam użytkownik prosi
+   * rogu. Przycisk "dopasuj" woła tę metodę bez progu - tam użytkownik prosi
    * wprost o całość.
    */
   fitToContent(minZoom = 0) {
@@ -2706,7 +2705,7 @@ export class FlowCanvas {
     // 2) Port in → nic, obsłużony przy release łączenia
     if (ev.target.closest('.fb-port-in')) return;
 
-    // 3) Klik w krawedz (SVG fb-edge-hit) — NIE rob panning, NIE rob
+    // 3) Klik w krawedz (SVG fb-edge-hit) - NIE rob panning, NIE rob
     // setPointerCapture, NIE preventDefault. Zostawiamy przegladarce
     // native dispatch zeby click event mial poprawny target = edge-hit
     // (setPointerCapture przekierowywaloby click na roota).
@@ -2756,7 +2755,7 @@ export class FlowCanvas {
         pointerId: ev.pointerId,
       };
       // preventDefault tylko zeby zatrzymac native text selection na node
-      // labelach przy dlugim drag — NIE blokuje click bo standard W3C.
+      // labelach przy dlugim drag - NIE blokuje click bo standard W3C.
       ev.preventDefault();
       return;
     }
@@ -2845,7 +2844,7 @@ export class FlowCanvas {
       this._connecting.currentX = pt.x;
       this._connecting.currentY = pt.y;
       this._renderEdges();
-      // Hover target port — zielone gdy typy kompatybilne (lustrzana R8),
+      // Hover target port - zielone gdy typy kompatybilne (lustrzana R8),
       // czerwone gdy nie, żeby user widział ZANIM puści, że się nie połączy.
       const under = document.elementFromPoint(clientX, clientY);
       document.querySelectorAll('.fb-port.drop-target, .fb-port.drop-incompatible')
@@ -2890,7 +2889,7 @@ export class FlowCanvas {
     }
 
     if (this._connecting && this._connecting.pointerId === ev.pointerId) {
-      // Zdjęcie klasy musi być bezwarunkowe — także gdy release jest poza portem (cancel)
+      // Zdjęcie klasy musi być bezwarunkowe - także gdy release jest poza portem (cancel)
       this.root.classList.remove('connecting');
       const target = document.elementFromPoint(ev.clientX, ev.clientY);
       const portIn = target?.closest?.('.fb-port-in');
@@ -2982,7 +2981,7 @@ export class FlowCanvas {
   }
 
   _onWheel(ev) {
-    // Wheel = zoom zawsze (modifier klawiszowy pominięty — wygoda edytora).
+    // Wheel = zoom zawsze (modifier klawiszowy pominięty - wygoda edytora).
     ev.preventDefault();
     const factor = ev.deltaY < 0 ? 1.1 : 1 / 1.1;
     const rect = this.root.getBoundingClientRect();

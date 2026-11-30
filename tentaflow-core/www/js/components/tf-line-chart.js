@@ -38,18 +38,18 @@
 // series, {animate})` method it delegates to) skip the full `_render()`
 // teardown whenever the chart is already painted AND the new series has the
 // same shape as the current one (same count, ids, tones, styles, legend
-// visibility, labels — only `points` may differ). That is the "live poll"
+// visibility, labels - only `points` may differ). That is the "live poll"
 // case: scales are recomputed for the new window and the existing
-// `<polyline>`/point `<circle>` attributes are updated in place — the SVG
+// `<polyline>`/point `<circle>` attributes are updated in place - the SVG
 // root, tooltip, legend and ResizeObserver are never touched, so hover state
 // survives. TfLineChart additionally detects a pure ring-buffer scroll step
 // (same category count, shifted by exactly one) and plays a CSS-transition
 // `transform: translateX(...)` on the series layer to slide the new window
-// in from the right instead of popping to the new positions — skipped under
+// in from the right instead of popping to the new positions - skipped under
 // `prefers-reduced-motion` (the geometry still updates, just without the
 // transition). Any other change (series added/removed/recolored/relabeled,
 // or the chart never having painted yet) still goes through the original
-// full `_render()` path — existing consumers that reassign `series` once,
+// full `_render()` path - existing consumers that reassign `series` once,
 // or with a different shape each time, are unaffected.
 //
 // Eventy (bubbles:false, na hoście):
@@ -58,12 +58,13 @@
 //   'range-select'  detail {x:{min,max}, y:{min,max}, zoom_mode, brush}
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import { fmtCompact, fmtExact } from '../utils.js';
 
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const PLOT_MARGIN = { top: 12, right: 16, bottom: 36, left: 48 };
-// Estimated glyph width of the 10 px axis font — used to thin category labels.
+// Estimated glyph width of the 10 px axis font - used to thin category labels.
 const LABEL_CHAR_PX = 6.5;
 const LABEL_GAP_PX = 8;
 // Upper bound on category labels even when they would fit (mockup density).
@@ -98,7 +99,7 @@ export function generateLinearTicks(min, max, count) {
   const niceMax = Math.ceil(max / step) * step;
   const ticks = [];
   for (let v = niceMin; v <= niceMax + step / 2; v += step) {
-    // Floating point safety — round to step precision.
+    // Floating point safety - round to step precision.
     const rounded = Math.round(v / step) * step;
     ticks.push(rounded);
   }
@@ -305,7 +306,7 @@ export function renderGridlinesY(parent, axis, domain, x0, x1, y0, y1) {
 
 /// Computes X/Y data domains from series points. Log scale keeps only
 /// values > 0 (log10 undefined otherwise); user min/max override for log
-/// scale MUST be > 0 — throws otherwise. Category: unique values in order
+/// scale MUST be > 0 - throws otherwise. Category: unique values in order
 /// of first occurrence.
 export function computeDomains(seriesData, xAxis, yAxis) {
   if (xAxis.scale === 'log') {
@@ -418,7 +419,7 @@ export function applyNarrow(categories, plotWidth, narrow) {
   return categories.slice(-narrow.maxPoints);
 }
 
-/// Polyline length in user units — drives the stroke-dashoffset draw-in.
+/// Polyline length in user units - drives the stroke-dashoffset draw-in.
 export function polylineLength(coords) {
   let len = 0;
   for (let i = 1; i < coords.length; i++) {
@@ -451,7 +452,7 @@ function mediaMatches(query) {
 }
 
 // =============================================================================
-// TfCartesianChart — shared host/layout/legend/tooltip/brush machinery
+// TfCartesianChart - shared host/layout/legend/tooltip/brush machinery
 // =============================================================================
 
 const DEFAULT_AXIS = { scale: 'linear', min: null, max: null, ticks: null, format: null };
@@ -511,7 +512,7 @@ export class TfCartesianChart extends HTMLElement {
   /// Public incremental-update entry point (the `series` setter delegates
   /// here with no options). Swaps the data window on an already-rendered
   /// chart without a full `_render()` teardown whenever the new series has
-  /// the same shape as the current one — see the module doc comment above.
+  /// the same shape as the current one - see the module doc comment above.
   /// Falls back to the exact same full-rebuild behaviour the `series`
   /// setter always had otherwise. `animate` forces/skips the scroll
   /// transition; default is `this.animate && !prefers-reduced-motion`.
@@ -541,7 +542,7 @@ export class TfCartesianChart extends HTMLElement {
   }
 
   /// Same series count, in the same order, with the same id/tone/style/
-  /// legend-visibility/label — the only thing allowed to differ is
+  /// legend-visibility/label - the only thing allowed to differ is
   /// `points`. Adding/removing a series, recoloring it, or relabeling it
   /// forces a full `_render()` instead (legend items and per-series DOM
   /// groups would otherwise go stale).
@@ -562,7 +563,7 @@ export class TfCartesianChart extends HTMLElement {
 
   /// Subclass hook for the actual in-place DOM swap. Unreachable from
   /// `updateSeries` on the base class (`_canUpdateInPlace` already requires
-  /// `_supportsIncrementalUpdate()`) — kept as a safe fallback.
+  /// `_supportsIncrementalUpdate()`) - kept as a safe fallback.
   _updateSeriesInPlace(_doAnimate) { this._renderPlot(true); }
 
   connectedCallback() {
@@ -585,7 +586,7 @@ export class TfCartesianChart extends HTMLElement {
   _hostClasses() { return []; }
 
   /// aria-label for the <svg>.
-  _ariaLabel() { return 'Chart'; }
+  _ariaLabel() { return I18n.t('components.chart_generic'); }
 
   /// Draws everything inside the svg for the given plot box. Must set
   /// `this._lastDomain` ({xs, ys, categories}) when brush/tooltip apply and
@@ -670,7 +671,7 @@ export class TfCartesianChart extends HTMLElement {
   }
 
   /// `force=false` (ResizeObserver) skips the rebuild when the measured box
-  /// did not change — the observer fires once right after observe(), which
+  /// did not change - the observer fires once right after observe(), which
   /// would otherwise discard the entry animation of the first paint.
   _renderPlot(force = true) {
     const svg = this._svg;
@@ -898,7 +899,7 @@ export class TfCartesianChart extends HTMLElement {
       tooltipEl.appendChild(row);
     };
     let total = 0;
-    // Stacked charts list the top segment first — the reading order of the stack.
+    // Stacked charts list the top segment first - the reading order of the stack.
     const ordered = this._tooltipShowsTotal() ? [...items].reverse() : items;
     for (const it of ordered) {
       addRow(it.seriesName == null ? it.seriesId : String(it.seriesName), this._formatTooltipValue(it.y), it.tone, null);
@@ -979,7 +980,7 @@ export class TfCartesianChart extends HTMLElement {
 
 class TfLineChart extends TfCartesianChart {
   _hostClasses() { return ['tf-chart--line']; }
-  _ariaLabel() { return 'Line chart'; }
+  _ariaLabel() { return I18n.t('components.chart_line'); }
   _supportsIncrementalUpdate() { return true; }
 
   /// Domain + narrow-slice computation shared by the full paint and the
@@ -1082,7 +1083,7 @@ class TfLineChart extends TfCartesianChart {
   }
 
   /// Re-inserts a freshly built axis/gridlines `<g>` at the position of the
-  /// old one (instead of appending — `render*` always appends to the end of
+  /// old one (instead of appending - `render*` always appends to the end of
   /// `svg`) so paint order (grid → x-axis → y-axis → series → crosshair/
   /// brush) never changes across an update.
   _replaceAxisGroup(oldGroup, buildFn) {
@@ -1096,8 +1097,8 @@ class TfLineChart extends TfCartesianChart {
   }
 
   /// The incremental path: recompute scales for the new window, patch axis/
-  /// gridlines/polyline/point attributes in place, and — when the window
-  /// shifted by exactly one sample (the steady-state ring-buffer case) —
+  /// gridlines/polyline/point attributes in place, and - when the window
+  /// shifted by exactly one sample (the steady-state ring-buffer case) -
   /// play a translateX scroll transition on the series layer. Falls back to
   /// a full rebuild if a series this update expects (per the shape guard
   /// already checked by the caller) somehow isn't in `_seriesEls` (e.g. it
@@ -1122,7 +1123,7 @@ class TfLineChart extends TfCartesianChart {
     // (but the first) reappears one slot to the left, plus one new one at
     // the end. The per-category pixel step is then constant, so sliding the
     // whole series layer left by exactly that step reproduces the new
-    // frame exactly — a cheap, GPU-friendly stand-in for interpolating
+    // frame exactly - a cheap, GPU-friendly stand-in for interpolating
     // every point.
     let scrollStep = null;
     if (Array.isArray(prevCategories) && Array.isArray(categories)
@@ -1155,7 +1156,7 @@ class TfLineChart extends TfCartesianChart {
   /// Starts the series layer one step to the right (visually matching the
   /// PREVIOUS frame, since every point's new pixel position is already one
   /// step to the left of where it was) then transitions it back to
-  /// translateX(0) — i.e. a smooth left scroll. SMIL-free, transform-only
+  /// translateX(0) - i.e. a smooth left scroll. SMIL-free, transform-only
   /// (compositor), no CSS file involved.
   _playScrollTransition(step) {
     const layer = this._seriesLayerEl;
@@ -1172,7 +1173,7 @@ class TfLineChart extends TfCartesianChart {
       };
       layer.addEventListener('transitionend', clear, { once: true });
       // transitionend can be missed (e.g. the layer gets detached mid-flight
-      // on a fast topic switch) — this safety net still clears the inline
+      // on a fast topic switch) - this safety net still clears the inline
       // styles so a later full `_render()` does not inherit a stray offset.
       globalThis.setTimeout?.(clear, 400);
     };

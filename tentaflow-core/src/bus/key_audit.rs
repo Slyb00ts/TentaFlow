@@ -1,10 +1,10 @@
 // =============================================================================
-// File: bus/key_audit.rs — windowed audit rows for general API key requests
+// File: bus/key_audit.rs - windowed audit rows for general API key requests
 //       on the records REST (package K)
 // =============================================================================
 //
 // A general API key publishing or consuming over `api/bus_rest.rs` is an
-// external system, and it calls many times a second — one `audit_log` row per
+// external system, and it calls many times a second - one `audit_log` row per
 // request would flood the shared, hash-chained audit writer, the reason
 // `BusService`'s own `AuditWindows` exist. This is the same pattern for key
 // requests, with two differences: an outcome counts requests AND records
@@ -13,10 +13,10 @@
 //
 // A success is kept per (key, organisation, instance, topic, action); a
 // refusal per (key, action, reason) alone, with the number of distinct topics
-// it covered and the latest as an example — what a refused caller typed must
+// it covered and the latest as an example - what a refused caller typed must
 // not decide how many buckets (and rows) there are. Buckets are capped per key
 // and in total; past a cap requests are counted into one overflow bucket. The first request of a fresh
-// bucket is written at once — an isolated refusal is never invisible — and
+// bucket is written at once - an isolated refusal is never invisible - and
 // the requests after it are only counted until either the window has passed
 // (the next request writes them, itself included) or a flush runs: `flush`
 // from a process-wide timer, and `flush_for` its database from every engine's
@@ -43,7 +43,7 @@ const FLUSH_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Buckets one key may hold at once, and all keys together. A request that
 /// would open a bucket past either cap is counted into the one overflow
-/// bucket instead, so no caller can grow this map — or the audit trail —
+/// bucket instead, so no caller can grow this map - or the audit trail -
 /// by varying what it asks for.
 const MAX_BUCKETS_PER_KEY: usize = 16;
 const MAX_BUCKETS: usize = 4096;
@@ -76,7 +76,7 @@ pub struct KeyRequest {
 }
 
 /// `(key uid, org, instance, topic, action, outcome)`. A success is kept per
-/// topic — only a granted topic can succeed, so there are as many as the
+/// topic - only a granted topic can succeed, so there are as many as the
 /// key's grants. A refusal is kept per key, action and reason alone: the
 /// topic, organisation and instance of a refused request are whatever the
 /// caller typed, and keying on them would let it open (and write) a new
@@ -150,8 +150,8 @@ fn overflow_key() -> BucketKey {
 }
 
 /// The bucket a request is counted in: its own, or the overflow bucket when
-/// opening its own would pass a cap. Checked before the entry is taken — a
-/// `DashMap` iteration while holding an entry would deadlock — so two
+/// opening its own would pass a cap. Checked before the entry is taken - a
+/// `DashMap` iteration while holding an entry would deadlock - so two
 /// requests racing for the last free place may both get one; the caps are
 /// bounds on growth, not exact counts.
 fn place(request: &KeyRequest) -> BucketKey {
@@ -223,13 +223,13 @@ pub fn record(db: &DbPool, request: KeyRequest) {
     }
 }
 
-/// Writes the counted tail of every bucket and removes them all — the
+/// Writes the counted tail of every bucket and removes them all - the
 /// process-wide timer's flush.
 pub fn flush() {
     flush_matching(|_| true);
 }
 
-/// `flush` limited to the buckets whose rows go to `db` — what an engine's
+/// `flush` limited to the buckets whose rows go to `db` - what an engine's
 /// `BusService::flush_audit_windows` (and so its shutdown) writes, leaving
 /// other databases' buckets to their own engines and the timer.
 pub fn flush_for(db: &DbPool) {
@@ -257,8 +257,8 @@ fn flush_matching(matches: impl Fn(&DbPool) -> bool) {
     }
 }
 
-/// One `audit_log` row covering `counts` of one bucket, with `request` — its
-/// latest — as the example. It names the key by uid and by its current name;
+/// One `audit_log` row covering `counts` of one bucket, with `request` - its
+/// latest - as the example. It names the key by uid and by its current name;
 /// payloads never reach it. An overflow row is written under
 /// `OVERFLOW_ACTION` and names only the latest key it counted.
 fn write(db: &DbPool, request: &KeyRequest, overflow: bool, counts: &RowCounts) {

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: flow_engine/node_adapters/graph_conflicts.rs
-// Purpose: GraphConflictsNodeAdapter (NODE_TYPE="graph_conflicts") — the memory
+// Purpose: GraphConflictsNodeAdapter (NODE_TYPE="graph_conflicts") - the memory
 //          curation step of a knowledge-graph ingest. Facts of one source that
 //          point at different targets are the only place two facts can
 //          contradict each other; a group is those with one relation name, or

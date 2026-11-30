@@ -1,5 +1,5 @@
 // =============================================================================
-// File: examples/cv_bench.rs — camera-CV pipeline latency + fleet-capacity bench
+// File: examples/cv_bench.rs - camera-CV pipeline latency + fleet-capacity bench
 // =============================================================================
 //
 // Answers two operational questions for the ADR PoC:
@@ -7,10 +7,10 @@
 //   2. How many cameras can one GPU sustain at a target FPS?
 //
 // The ONNX graphs are fixed-shape, so their forward time is independent of pixel
-// content — synthetic buffers give the same latency as real frames. Two costs
+// content - synthetic buffers give the same latency as real frames. Two costs
 // ARE size/content dependent and are modelled here:
 //   * the detector's CPU preprocessing (source-frame → 560×560 stretch resize via
-//     `resize::resize_rgb`) scales with `--frame` — this is the real bottleneck on
+//     `resize::resize_rgb`) scales with `--frame` - this is the real bottleneck on
 //     a 4K MJPEG camera, so the default source is 3840x2160 (the PoC camera). Run
 //     `--frame 1920x1080` to compare, or `--frame 560x560` to isolate GPU-only cost.
 //   * downstream stage count: `--dets` objects/frame drive state+ADR-OCR, `--plates`
@@ -130,14 +130,14 @@ fn main() -> anyhow::Result<()> {
     let classifier = StateClassifier::load()?;
     let ocr = PlateOcr::load()?;
     // ADR OCR (our CRNN) loads lazily from vision_models_dir; None if the model
-    // bundle is not present — then the ADR stage is skipped in the capacity model.
+    // bundle is not present - then the ADR stage is skipped in the capacity model.
     let adr = adr_ocr::get();
     println!(
         "models loaded (adr-ocr: {}).\n",
         if adr.is_some() {
             "yes"
         } else {
-            "MISSING — skipping ADR stage"
+            "MISSING - skipping ADR stage"
         }
     );
 
@@ -240,7 +240,7 @@ fn main() -> anyhow::Result<()> {
     let det_frames: Vec<(&[u8], u32, u32)> = (0..n_frames)
         .map(|_| (frame.as_slice(), args.fw, args.fh))
         .collect();
-    // Per-frame crop batches (dets state crops, plates plate crops) as owned Arcs —
+    // Per-frame crop batches (dets state crops, plates plate crops) as owned Arcs -
     // the batched APIs take `&[(Arc<[u8]>, u32, u32)]`.
     let state_arc: Arc<[u8]> = Arc::from(state_crop.clone());
     let plate_arc: Arc<[u8]> = Arc::from(plate_crop.clone());
@@ -254,7 +254,7 @@ fn main() -> anyhow::Result<()> {
 
     if detector.detect_batch(&det_frames, None).is_err() {
         println!(
-            "(skipped: detect_batch failed at window batch = {} — lower --nframes or raise [vision] max_batch)",
+            "(skipped: detect_batch failed at window batch = {} - lower --nframes or raise [vision] max_batch)",
             n_frames
         );
     } else {
@@ -326,7 +326,7 @@ fn main() -> anyhow::Result<()> {
         per_frame_ms
     );
     println!(
-        "note: source frame {}x{} — detect cost INCLUDES the CPU stretch-resize to 560; \
+        "note: source frame {}x{} - detect cost INCLUDES the CPU stretch-resize to 560; \
          re-run with --frame 560x560 to isolate GPU-only detector time.",
         args.fw, args.fh
     );

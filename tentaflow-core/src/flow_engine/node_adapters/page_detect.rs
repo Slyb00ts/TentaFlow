@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/page_detect.rs
-// Opis: PageDetectNodeAdapter — detekcja struktury layoutu strony dokumentu
+// Opis: PageDetectNodeAdapter - detekcja struktury layoutu strony dokumentu
 //       (text/table/figure/title…) przez typed surface Documents (`/v1/infer`,
 //       task=page_elements). Reużywa ctx.documents.infer (PARTIA 0). Input:
 //       image(Image) → output: regions(Json {regions:[DocRegion...]}).
@@ -27,7 +27,7 @@ impl PageDetectNodeAdapter {
 
     /// Model-picking wzorem `llm`, ale z domyślnym aliasem (alias zawsze
     /// rozwiązywalny przez failover dispatchera, więc brak konfiguracji nie jest
-    /// błędem — node ma ustaloną rolę w flow-ingeście RAG).
+    /// błędem - node ma ustaloną rolę w flow-ingeście RAG).
     pub(crate) fn pick_model(node: &FlowNode, envelope: &FlowEnvelope, default: &str) -> String {
         if let Some(m) = node
             .config
@@ -51,7 +51,7 @@ impl PageDetectNodeAdapter {
 
 /// Wspólne dla wszystkich nodów Documents-infer: wyciągnij blob obrazu + mime
 /// z payloadu Image. Inne payloady to błąd (node oczekuje konkretnie strony
-/// dokumentu jako obrazu — PNG/JPEG z `pdf_rasterize` albo wejściowy obraz).
+/// dokumentu jako obrazu - PNG/JPEG z `pdf_rasterize` albo wejściowy obraz).
 pub(crate) fn resolve_image(envelope: &FlowEnvelope) -> Result<(BlobRef, String)> {
     match &envelope.payload {
         FlowValue::Image { blob_ref, mime, .. } => Ok((blob_ref.clone(), mime.clone())),
@@ -62,7 +62,7 @@ pub(crate) fn resolve_image(envelope: &FlowEnvelope) -> Result<(BlobRef, String)
     }
 }
 
-/// Serializacja `Vec<DocRegion>` do FlowValue::Json `{regions:[...]}` — wspólny
+/// Serializacja `Vec<DocRegion>` do FlowValue::Json `{regions:[...]}` - wspólny
 /// kształt outputu dla page_detect i graphic_elements (downstream iteruje
 /// `regions`).
 pub(crate) fn regions_payload(
@@ -83,7 +83,7 @@ impl NodeAdapter for PageDetectNodeAdapter {
         vec![PortSpec::new("in", FlowDataType::Image)]
     }
     fn output_ports(&self) -> Vec<PortSpec> {
-        // Kolekcja regionów jako Json (nie Image) — to lista bboxów, nie obraz.
+        // Kolekcja regionów jako Json (nie Image) - to lista bboxów, nie obraz.
         vec![PortSpec::new("regions", FlowDataType::Json)]
     }
 
@@ -173,7 +173,7 @@ mod tests {
         );
     }
 
-    /// StubDocuments zwraca pusty `regions` — node musi wyemitować
+    /// StubDocuments zwraca pusty `regions` - node musi wyemitować
     /// Json{regions:[]} bez paniki (kształt kontraktu nawet przy 0 detekcji).
     #[tokio::test]
     async fn emits_regions_json_payload() {

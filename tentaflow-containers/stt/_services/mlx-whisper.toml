@@ -1,4 +1,4 @@
-# Manifest serwisu MLX Whisper — wbudowany silnik STT na bazie portu
+# Manifest serwisu MLX Whisper - wbudowany silnik STT na bazie portu
 # whisper.py z mlx-examples na mlx-swift. Dziala wylacznie na Apple Silicon
 # (macOS / iOS); router laduje go po wybraniu w wizardzie deployu.
 #
@@ -15,7 +15,7 @@ id = "mlx-whisper"
 category = "stt"
 resource_kind = "ai"
 name = "MLX Whisper"
-description_pl = "Whisper przepisany na mlx-swift dla Apple Silicon. ~40% szybszy niz whisper.cpp."
+description_pl = "Whisper przepisany na mlx-swift dla Apple Silicon. ~40% szybszy niż whisper.cpp."
 description_en = "Whisper ported to mlx-swift for Apple Silicon. ~40% faster than whisper.cpp."
 homepage = "https://github.com/ml-explore/mlx-examples/tree/main/whisper"
 license = "Apache-2.0"
@@ -24,7 +24,7 @@ default_port = 5031
 api = "openai-compatible"
 version = "0.1.0"
 
-# Brak [deploy.docker] / [deploy.external] — MLX dziala wylacznie natywnie
+# Brak [deploy.docker] / [deploy.external] - MLX dziala wylacznie natywnie
 # na Apple GPU. Linux/Windows musza siegnac po `whisper` (whisper.cpp).
 [deploy.native]
 platforms = ["macos", "ios"]

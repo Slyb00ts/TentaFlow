@@ -1,4 +1,4 @@
-// ===== File: sim/wgpu/shards.rs — how a state is cut across storage buffers =====
+// ===== File: sim/wgpu/shards.rs - how a state is cut across storage buffers =====
 
 use crate::error::{Error, Result};
 
@@ -18,7 +18,7 @@ pub const MAX_ADDRESSABLE_QUBITS: usize = 32;
 /// The cut is at the TOP bits of the basis index: shard `s` holds the
 /// amplitudes whose index starts with `s`. A qubit below `local_bits` therefore
 /// pairs amplitudes inside one shard, and a qubit at or above it pairs two
-/// shards element for element — which is exactly the two kernel families in
+/// shards element for element - which is exactly the two kernel families in
 /// `kernels.wgsl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShardLayout {

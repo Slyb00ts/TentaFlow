@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: diarization/service.rs
-// Opis: Service layer dla diarization — meeting-scoped tracker z persistence,
+// Opis: Service layer dla diarization - meeting-scoped tracker z persistence,
 //       matching vs enrolled voice profiles, enrollment, incremental learning.
 //
 //       Glowny entry point:
@@ -32,10 +32,10 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 use tracing::{debug, info, warn};
 
-/// Domyslny prog online trackera — gdy embedding nie trafia do zadnego
+/// Domyslny prog online trackera - gdy embedding nie trafia do zadnego
 /// enrolled profilu, dopada do temp speakera z tym progiem cosine similarity.
 /// WeSpeaker same-speaker inter-utterance 0.40-0.70, cross-speaker 0.05-0.25.
-/// 0.50 oddziela te rozklady — nizsze wartosci (0.30) zlepialy wszystkich
+/// 0.50 oddziela te rozklady - nizsze wartosci (0.30) zlepialy wszystkich
 /// mowcow w jednego temp speakera.
 const DEFAULT_TRACKER_THRESHOLD: f32 = 0.50;
 const DEFAULT_MAX_SPEAKERS: usize = 20;
@@ -43,7 +43,7 @@ const DEFAULT_MAX_SPEAKERS: usize = 20;
 /// Minimalna dlugosc audio dla zadnego matchingu (embedding nie jest wiarygodny)
 const MIN_AUDIO_SAMPLES: usize = 16000; // 1.0s @ 16kHz
 
-/// Clipping — WeSpeaker stabilizuje sie na ~1.5s, a koszt rosnie liniowo
+/// Clipping - WeSpeaker stabilizuje sie na ~1.5s, a koszt rosnie liniowo
 const MAX_AUDIO_SAMPLES: usize = 24000; // 1.5s @ 16kHz
 
 fn default_model_path() -> String {
@@ -57,7 +57,7 @@ fn default_model_path() -> String {
     if let Some(p) = crate::audio_models::diarization_embedding_path() {
         return p.to_string_lossy().to_string();
     }
-    // Fallback — gdy build.rs nie pobral (offline build) szukamy w
+    // Fallback - gdy build.rs nie pobral (offline build) szukamy w
     // typowych miejscach z workspace.
     let candidates: Vec<std::path::PathBuf> = {
         let mut v: Vec<std::path::PathBuf> = Vec::new();
@@ -103,7 +103,7 @@ fn extractor() -> Option<&'static EmbeddingExtractor> {
                 }
                 Err(e) => {
                     warn!(
-                        "Nie udalo sie zaladowac diarization model z {}: {} — diarization wylaczone",
+                        "Nie udalo sie zaladowac diarization model z {}: {} - diarization wylaczone",
                         path, e
                     );
                     None
@@ -120,7 +120,7 @@ fn active_trackers() -> &'static Mutex<HashMap<String, MeetingSpeakerTracker>> {
     ACTIVE_TRACKERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Rejestruje nowy meeting w trackerach — laduje istniejace temp speakers z DB
+/// Rejestruje nowy meeting w trackerach - laduje istniejace temp speakers z DB
 /// (jesli bot sie przelaczyl, stan jest odzyskany).
 pub fn start_meeting(pool: &DbPool, meeting_id: &str) -> Result<()> {
     let tracker = MeetingSpeakerTracker::load_or_new(
@@ -140,7 +140,7 @@ pub fn start_meeting(pool: &DbPool, meeting_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Konczy meeting — flushuje tracker do DB i usuwa z aktywnej mapy.
+/// Konczy meeting - flushuje tracker do DB i usuwa z aktywnej mapy.
 /// Po tym LLM moze wywolac assign-temp-speaker na stanie z DB.
 pub fn end_meeting(pool: &DbPool, meeting_id: &str) -> Result<()> {
     let mut map = active_trackers().lock();
@@ -154,7 +154,7 @@ pub fn end_meeting(pool: &DbPool, meeting_id: &str) -> Result<()> {
     } else {
         debug!(
             meeting_id = %meeting_id,
-            "end_meeting called but no active tracker — no-op"
+            "end_meeting called but no active tracker - no-op"
         );
     }
     Ok(())
@@ -198,7 +198,7 @@ pub fn identify_speaker_with_profiles(
         debug!(
             samples = samples_f32.len(),
             min_required = MIN_AUDIO_SAMPLES,
-            "identify_speaker_with_profiles — audio za krotkie"
+            "identify_speaker_with_profiles - audio za krotkie"
         );
         return None;
     }
@@ -245,7 +245,7 @@ pub fn identify_speaker_with_profiles(
                     warn!("Incremental learn failed: {}", e);
                 }
             } else {
-                // Nie jesto tak pewne — tylko touch last_seen
+                // Nie jesto tak pewne - tylko touch last_seen
                 if let Err(e) = crate::db::repository::touch_voice_profile(pool, result.profile_id)
                 {
                     warn!("touch_voice_profile failed: {}", e);
@@ -267,7 +267,7 @@ pub fn identify_speaker_with_profiles(
             });
         }
         Ok(_) => {
-            // Brak confident match — przejdz do trackera meetingu
+            // Brak confident match - przejdz do trackera meetingu
         }
         Err(e) => {
             warn!("match_to_profiles error: {}", e);
@@ -301,7 +301,7 @@ pub fn identify_speaker_with_profiles(
         }
     };
 
-    // 3. Jesli doszlo do auto-promocji podczas track() — ten sam embedding
+    // 3. Jesli doszlo do auto-promocji podczas track() - ten sam embedding
     //    teraz istnieje jako voice_profile. Re-matchujemy zeby zwrocic nowa
     //    etykiete (KNOWN_SPEAKER_XX) juz dla BIEZACEJ wypowiedzi, zamiast
     //    czekac do nastepnego meetingu.
@@ -324,7 +324,7 @@ pub fn identify_speaker_with_profiles(
                 });
             }
             Ok(None) => {
-                warn!("Promotion succeeded but re-match returned no profile — using old label");
+                warn!("Promotion succeeded but re-match returned no profile - using old label");
             }
             Err(e) => {
                 warn!("Re-match after promotion failed: {}", e);
@@ -349,14 +349,14 @@ pub fn enroll_profile_from_pcm(
     pcm_i16_le: &[u8],
     source: &str,
 ) -> Result<EnrollmentResult, String> {
-    let ext = extractor().ok_or_else(|| "WeSpeaker model nie zaladowany".to_string())?;
+    let ext = extractor().ok_or_else(|| "WeSpeaker model nie załadowany".to_string())?;
 
     let samples_f32 = voice_profile::pcm_i16_le_to_f32(pcm_i16_le);
     let total_duration_ms = (samples_f32.len() * 1000 / 16000) as u64;
 
     if samples_f32.len() < ENROLL_WINDOW_SAMPLES {
         return Err(format!(
-            "audio za krotkie: {} probek ({:.2}s), wymagane minimum {:.1}s",
+            "audio za krótkie: {} próbek ({:.2}s), wymagane minimum {:.1}s",
             samples_f32.len(),
             total_duration_ms as f32 / 1000.0,
             ENROLL_WINDOW_SAMPLES as f32 / 16000.0
@@ -389,7 +389,7 @@ pub fn enroll_profile_from_pcm(
     }
 
     if enrollment_samples.is_empty() {
-        return Err("nie udalo sie wyciagnac zadnego embeddingu".to_string());
+        return Err("nie udało się wyciągnąć żadnego embeddingu".to_string());
     }
 
     voice_profile::enroll_profile(pool, identity, &enrollment_samples, source)
@@ -403,11 +403,11 @@ pub fn append_to_profile_from_pcm(
     pcm_i16_le: &[u8],
     meeting_id: Option<&str>,
 ) -> Result<usize, String> {
-    let ext = extractor().ok_or_else(|| "WeSpeaker model nie zaladowany".to_string())?;
+    let ext = extractor().ok_or_else(|| "WeSpeaker model nie załadowany".to_string())?;
 
     let samples_f32 = voice_profile::pcm_i16_le_to_f32(pcm_i16_le);
     if samples_f32.len() < ENROLL_WINDOW_SAMPLES {
-        return Err("audio za krotkie do wzbogacenia profilu".to_string());
+        return Err("audio za krótkie do wzbogacenia profilu".to_string());
     }
 
     let mut added = 0;
@@ -459,7 +459,7 @@ mod tests {
             assert!(map.contains_key("meet-test-1"));
         }
 
-        // End meeting — powinien byc wyczyszczony
+        // End meeting - powinien byc wyczyszczony
         end_meeting(&pool, "meet-test-1").unwrap();
         {
             let map = active_trackers().lock();
@@ -473,7 +473,7 @@ mod tests {
         end_meeting(&pool, "never-started").unwrap();
     }
 
-    /// Integration test — pelny live flow:
+    /// Integration test - pelny live flow:
     ///   1. start_meeting (symuluje JoinMeeting)
     ///   2. enroll 2 profile z audio
     ///   3. identify_speaker_with_profiles dla audio Jana → powinien zwrocic
@@ -537,7 +537,7 @@ mod tests {
             ident2.confidence.unwrap()
         );
 
-        // 5. Symuluj nieznany glos — usuwamy oba profile, bierzemy Jana znow,
+        // 5. Symuluj nieznany glos - usuwamy oba profile, bierzemy Jana znow,
         //    powinien zostac fallback SPEAKER_XX
         crate::db::repository::delete_voice_profile(&pool, result1.profile_id).unwrap();
         crate::db::repository::delete_voice_profile(&pool, result2.profile_id).unwrap();
@@ -548,7 +548,7 @@ mod tests {
         assert!(ident3.label.starts_with("SPEAKER_"));
         println!("Unknown voice → {} (fallback)", ident3.label);
 
-        // 6. End meeting — flush do DB
+        // 6. End meeting - flush do DB
         end_meeting(&pool, meeting_id).unwrap();
 
         // 7. Sprawdz ze temp speaker jest w DB

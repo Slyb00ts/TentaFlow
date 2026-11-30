@@ -1,4 +1,4 @@
-// ===== File: moe_bufs.rs — scratch mieszanki ekspertów =====
+// ===== File: moe_bufs.rs - scratch mieszanki ekspertów =====
 use forge_formats::MoeParams;
 
 use super::*;
@@ -16,7 +16,7 @@ pub(crate) struct MoeBufs {
     pub(crate) weights: DevBuffer,
     pub(crate) pinned_ids: DevBuffer,
     pub(crate) pinned_weights: DevBuffer,
-    /// One token's FFN-normed hidden, f16 [hidden] — prefill copies a row here
+    /// One token's FFN-normed hidden, f16 [hidden] - prefill copies a row here
     /// so the per-expert GEMV reads a contiguous single-token activation.
     pub(crate) xrow: DevBuffer,
     /// One expert's down-projection output, f16 [hidden].
@@ -52,7 +52,7 @@ pub(crate) struct MoeBufs {
     pub(crate) tile_expert: DevBuffer,
     pub(crate) tile_first: DevBuffer,
     pub(crate) tile_end: DevBuffer,
-    /// Shared-expert gate logits, f16 [MAX_PREFILL_CHUNK] — `ffn_gate_inp_shexp · x`
+    /// Shared-expert gate logits, f16 [MAX_PREFILL_CHUNK] - `ffn_gate_inp_shexp · x`
     /// for every token of the chunk (decode fills the first element only).
     pub(crate) shared_logits: DevBuffer,
     /// Device-resident shared-expert sigmoid gate scales, f32

@@ -1,6 +1,6 @@
-// ===== File: BusDecodeTests.cs — M3b bus_* decode regression tests =====
+// ===== File: BusDecodeTests.cs - M3b bus_* decode regression tests =====
 // BusRecordOut.key is a CBOR `Option` field. minicbor omits `None` map
-// entries, and a re-encoder may emit an explicit CBOR null — the decoder
+// entries, and a re-encoder may emit an explicit CBOR null - the decoder
 // must accept BOTH, same discipline `StreamingDecodeTests.cs` established
 // for LlmStreamNextOutput/SttTranscribeOutput.
 
@@ -120,8 +120,8 @@ public class BusDecodeTests
     [Fact]
     public void PublishOutput_Decodes()
     {
-        // A payload without key 1 (`schema_rejected`) — the pre-F3 wire
-        // shape — must decode with `SchemaRejected` defaulting to 0.
+        // A payload without key 1 (`schema_rejected`) - the pre-F3 wire
+        // shape - must decode with `SchemaRejected` defaulting to 0.
         var w = new CborWriter(16);
         w.WriteMapHeader(1);
         w.WriteUInt(0);
@@ -211,7 +211,7 @@ public class BusDecodeTests
     private static void WriteRecordWithKeyOmitted(CborWriter w)
     {
         // {0: topic, 1: partition, 2: offset, 3: timestamp_ms, 5: headers, 6: payload}
-        // — key (field 4) entirely absent, mirroring minicbor's Option::None omission.
+        // - key (field 4) entirely absent, mirroring minicbor's Option::None omission.
         w.WriteMapHeader(6);
         w.WriteUInt(0);
         w.WriteText("orders.created");

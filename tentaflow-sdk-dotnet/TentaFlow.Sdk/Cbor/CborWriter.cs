@@ -1,4 +1,4 @@
-// ===== File: Cbor/CborWriter.cs — canonical (RFC 8949 §4.2.1) CBOR writer =====
+// ===== File: Cbor/CborWriter.cs - canonical (RFC 8949 §4.2.1) CBOR writer =====
 // Definite lengths only, minimum-width integers, f64 floats (matching the Rust
 // `tentaflow-sdk-spec` Value encoder, which always emits 8-byte floats).
 

@@ -1,4 +1,4 @@
-// ============ File: manual_proof_tests.rs — Manual acknowledgment provenance and rollback tests ============
+// ============ File: manual_proof_tests.rs - Manual acknowledgment provenance and rollback tests ============
 
 use super::call_tests::transition_rows;
 use super::manual_tests::{manual_entry, manual_model, start_manual};

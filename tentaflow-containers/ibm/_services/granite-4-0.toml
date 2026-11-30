@@ -1,4 +1,4 @@
-# Manifest serwisu IBM Granite 4.0 — hybrydowe modele serwowane przez vLLM.
+# Manifest serwisu IBM Granite 4.0 - hybrydowe modele serwowane przez vLLM.
 # Reuzywa sprawdzonego kontekstu docker silnika vLLM (llm/docker/vllm).
 
 [engine]

@@ -1,11 +1,13 @@
 // =============================================================================
 // File: tf-alarm-card.js
-// Description: <tf-alarm-card> — alarm feed item with severity indicator, title,
+// Description: <tf-alarm-card> - alarm feed item with severity indicator, title,
 //              camera name, timestamp and action button. Emits 'action' with
 //              detail.type on button click. Default slot for extra chips/metadata.
 // Example: <tf-alarm-card severity="critical" title="Motion detected"
 //            camera="Front door" time="12:34:56"></tf-alarm-card>
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 class TfAlarmCard extends HTMLElement {
   static get observedAttributes() { return ['severity', 'title', 'camera', 'time']; }
@@ -68,7 +70,7 @@ class TfAlarmCard extends HTMLElement {
     const actionBtn = document.createElement('button');
     actionBtn.type = 'button';
     actionBtn.className = 'tf-alarm-action';
-    actionBtn.textContent = 'Open';
+    actionBtn.textContent = I18n.t('components.alarm_open');
     actionBtn.addEventListener('click', () => {
       this.dispatchEvent(new CustomEvent('action', {
         bubbles: true,

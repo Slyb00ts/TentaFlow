@@ -1,5 +1,5 @@
 // =============================================================================
-// File: hidden-notice.js — refused characters in words: names, places, causes
+// File: hidden-notice.js - refused characters in words: names, places, causes
 // =============================================================================
 // What the windows and the schema page say about a text that holds an invisible
 // or direction-changing character (the list: hidden-characters.js). The common

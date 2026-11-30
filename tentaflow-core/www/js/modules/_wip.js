@@ -24,7 +24,7 @@ export function makeWipScreen({ title, sourcePaths = [], description = '', featu
               <svg class="icon" style="color: var(--warning);"><use href="#i-alert"/></svg>
               ${escapeHtml(title)}
             </h1>
-            <div class="sub">SCREEN W TRAKCIE PORTOWANIA — patrz source paths ponizej</div>
+            <div class="sub">SCREEN W TRAKCIE PORTOWANIA - patrz source paths ponizej</div>
           </div>
           <div class="actions">
             <span class="badge" style="background: rgba(245,158,11,0.15); color: var(--warning);">WIP</span>
@@ -37,7 +37,7 @@ export function makeWipScreen({ title, sourcePaths = [], description = '', featu
             Status
           </h3>
           <p style="color: var(--text-2); font-size: 13px; line-height: 1.6; margin-bottom: 12px;">
-            ${escapeHtml(description || 'Ten ekran nie ma jeszcze nowego modułu. Implementacja — kolejna iteracja.')}
+            ${escapeHtml(description || 'Ten ekran nie ma jeszcze nowego modułu. Implementacja - kolejna iteracja.')}
           </p>
 
           ${sourcePaths.length > 0 ? `

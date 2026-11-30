@@ -185,7 +185,7 @@
   margin-top: 14px;
 }
 
-/* Storage-limit pole input — krotkie pole liczbowe / tekstowe po prawej stronie
+/* Storage-limit pole input - krotkie pole liczbowe / tekstowe po prawej stronie
    wiersza settings, rownolegle do tf-toggle. Mockup uzywa szerokosci ~120px. */
 .pp-field-input {
   background: var(--pp-bg-input);

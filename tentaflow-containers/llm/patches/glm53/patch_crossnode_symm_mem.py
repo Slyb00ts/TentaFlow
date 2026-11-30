@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ===== File: llm/patches/glm53/patch_crossnode_symm_mem.py — skip the cross-node symm-mem topology probe =====
+# ===== File: llm/patches/glm53/patch_crossnode_symm_mem.py - skip the cross-node symm-mem topology probe =====
 # `MultimemAllGatherer.__init__` (srt/distributed/device_communicators/
 # triton_symm_mem_ag.py) decides whether the symmetric-memory logits all-gather
 # is usable by probing same-node-ness with a COLLECTIVE:
@@ -13,12 +13,12 @@
 # segfault under some EP/mooncake setups"). On the 2x Spark GLM-5.3 cluster it
 # deadlocks instead: the probe runs only on ranks whose `get_parallel().config`
 # is published, and the NEXTN draft worker's context is exactly the "unpublished
-# offline path" case — rank 0's draft enters `broadcast_object_list` and waits
+# offline path" case - rank 0's draft enters `broadcast_object_list` and waits
 # forever, because rank 1's draft never joins (verified via faulthandler dump:
 # scheduler maybe_init_draft_worker -> Glm5NextNextN -> LogitsProcessor ->
 # MultimemAllGatherer.__init__ -> in_the_same_node_as, 40+ min of zero progress).
 #
-# The probe's ONLY cross-node outcome is "disable multimem" — the symmetric
+# The probe's ONLY cross-node outcome is "disable multimem" - the symmetric
 # memory fabric does not span nodes anyway. So the probe is replaced by an
 # unconditional disable whenever nnodes > 1: functionally identical for every
 # real cross-node deployment, no collective issued, and single-node keeps
@@ -39,8 +39,8 @@ STOCK = """            if (
 REPLACEMENT = """            if tp_group.world_size > 1 and get_parallel().config.nnodes > 1:
                 # Cross-node multimem is disabled unconditionally. The stock
                 # probe (in_the_same_node_as) is a collective and deadlocks
-                # when one rank's parallel config is unpublished — the NEXTN
-                # draft worker's context — leaving the other rank in
+                # when one rank's parallel config is unpublished - the NEXTN
+                # draft worker's context - leaving the other rank in
                 # broadcast_object_list forever. The probe's only cross-node
                 # outcome is "disable", so skipping it is functionally
                 # identical; single-node deployments keep multimem.
@@ -61,7 +61,7 @@ def main() -> int:
     if hits != 1:
         print(
             f"FATAL: anchor found {hits} times (expected 1) in {target}; "
-            "sglang moved — re-review the patch",
+            "sglang moved - re-review the patch",
             file=sys.stderr,
         )
         return 1

@@ -1,10 +1,10 @@
 // =============================================================================
 // File: tests/e2e/addon-ui-iframe.spec.js
-// Description: F1c-P1 frontend-only e2e — mounts the addon UI host harness
+// Description: F1c-P1 frontend-only e2e - mounts the addon UI host harness
 //              against the mock bundle and verifies sandbox flags, CSP-blocked
 //              network egress, postMessage round-trip, permission denial
 //              (EPERM), unknown actions (EUNKNOWN_ACTION), and not-yet-wired
-//              backends (EUNIMPL). No tentaflow binary is started — a tiny
+//              backends (EUNIMPL). No tentaflow binary is started - a tiny
 //              local static server serves www/ for the page.
 // =============================================================================
 
@@ -32,7 +32,7 @@ async function gotoHarnessPage(page) {
   await page.waitForFunction(() => !!document.querySelector('tf-addon-ui-frame'));
 }
 
-test.describe('F1c-P1 — addon UI iframe harness', () => {
+test.describe('F1c-P1 - addon UI iframe harness', () => {
   test('iframe is sandboxed to allow-scripts only', async ({ page }) => {
     await gotoHarnessPage(page);
     const sandbox = await page.evaluate(() => {
@@ -51,7 +51,7 @@ test.describe('F1c-P1 — addon UI iframe harness', () => {
   test('alias.list_owned without backend returns empty array (filtered)', async ({ page }) => {
     // The static server does not run tentaflow, so the binary WS is not
     // reachable. We assert the harness reports the failure as EINTERNAL
-    // (transport error) — not EPERM or EBADREQ — proving the permission
+    // (transport error) - not EPERM or EBADREQ - proving the permission
     // gate passed and dispatch reached the binary path.
     await gotoHarnessPage(page);
     const frame = page.frameLocator('tf-addon-ui-frame iframe').first();
@@ -147,7 +147,7 @@ test.describe('F1c-P1 — addon UI iframe harness', () => {
       expect(revoked).toContain(iframeSrcBefore);
     }
 
-    // Registry must be empty — no orphaned record holding a contentWindow ref.
+    // Registry must be empty - no orphaned record holding a contentWindow ref.
     const registrySize = await page.evaluate(async () => {
       const { addonUiHost } = await import('/js/addon-ui-host.js');
       return addonUiHost._registrySize();

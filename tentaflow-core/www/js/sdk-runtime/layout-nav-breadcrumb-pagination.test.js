@@ -93,7 +93,7 @@ test('Breadcrumb renders tf-breadcrumb with items, separators and aria-current',
   assertEq(el.getAttribute('data-separator'), 'chevron');
   document.body.appendChild(el);
   const nav = el.querySelector('nav.tf-breadcrumb');
-  assertEq(nav.getAttribute('aria-label'), 'Breadcrumb');
+  assertEq(nav.getAttribute('aria-label'), 'components.breadcrumb_aria');
   const items = nav.querySelectorAll('.tf-breadcrumb-item');
   assertEq(items.length, 3);
   assertEq(nav.querySelectorAll('.tf-breadcrumb-sep').length, 2);
@@ -144,7 +144,7 @@ test('Breadcrumb link click dispatches click with action_id and item_index', () 
   const anchors = el.querySelectorAll('a.tf-breadcrumb-item');
   anchors[1].click();
   anchors[0].click();
-  // Only our CustomEvent (with detail) reaches the root — the native
+  // Only our CustomEvent (with detail) reaches the root - the native
   // MouseEvent is stopped in the capture-phase delegate.
   assertEq(received, [
     { action_id: 'navB', item_index: 1 },
@@ -450,7 +450,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

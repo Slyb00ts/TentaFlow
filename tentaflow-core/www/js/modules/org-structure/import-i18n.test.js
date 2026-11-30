@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/org-structure/import-i18n.test.js
 // Description: Every code the import and the structure writes can answer with
-//   has a sentence in all five locales — a file error, an issue kind, a
-//   warning kind, a rule of the structure — so the "this version cannot
+//   has a sentence in all five locales - a file error, an issue kind, a
+//   warning kind, a rule of the structure - so the "this version cannot
 //   describe it" fallback never shows for a code the server really sends.
 //   The lists are the codes of services/org_structure/import/report.rs and
 //   error.rs; a code added there must be added here and translated.

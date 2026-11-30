@@ -1,4 +1,4 @@
-// ===== File: grammar.rs — request → compiled constrained-decoding program =====
+// ===== File: grammar.rs - request → compiled constrained-decoding program =====
 // Bridges the OpenAI request surface (`response_format`, `tool_choice`,
 // `grammar`) to the byte-level grammar engine. Compiled automata are cached by
 // their canonical constraint string so repeated requests (and the four e2e

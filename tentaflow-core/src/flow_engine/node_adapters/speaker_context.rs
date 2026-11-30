@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/speaker_context.rs
-// Opis: SpeakerContextNodeAdapter — personalizuje rozmowę na podstawie
+// Opis: SpeakerContextNodeAdapter - personalizuje rozmowę na podstawie
 //       informacji o mowcy. Speaker ID / confidence / name pochodzą z
 //       envelope.meta (wstrzykiwane przez upstream STT/diarization). Per
 //       confidence + first-message, dopisuje prompt z PromptStore do
@@ -145,7 +145,7 @@ impl NodeAdapter for SpeakerContextNodeAdapter {
         let is_first = envelope.context.messages.is_empty();
 
         // Wybór gałęzi zgodny z legacy `speaker_context` po mapowaniu na
-        // narrow trait — bez ServiceManager, bez node_results.
+        // narrow trait - bez ServiceManager, bez node_results.
         let (prompt_id_key, vars): (Option<&str>, Vec<(&str, String)>) =
             if confidence >= medium && person_id.is_some() {
                 let name = speaker_name.unwrap_or_else(|| "Nieznany".to_string());
@@ -204,7 +204,7 @@ impl NodeAdapter for SpeakerContextNodeAdapter {
 }
 
 /// Prosty placeholder render: `{key}` → wartość z mapy. Brak zaawansowanej
-/// składni — zgodne z legacy `resolve_prompt`.
+/// składni - zgodne z legacy `resolve_prompt`.
 fn render_template(tpl: &str, vars: &HashMap<&str, String>) -> String {
     let mut out = tpl.to_string();
     for (k, v) in vars {

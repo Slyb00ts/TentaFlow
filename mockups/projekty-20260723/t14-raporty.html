@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Raporty (dashboard) (T14)</title>
+<title>TentaFlow - Projekty · Raporty (dashboard) (T14)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* T14 — drobiazgi ekranowe (reszta z shared) */
+  /* T14 - drobiazgi ekranowe (reszta z shared) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
   @keyframes dashGrow { from { stroke-dashoffset: 340; } }
@@ -32,7 +32,7 @@
   .live-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 14px; font-size: 11px; font-weight: 700; background: rgba(96,165,250,0.12); color: var(--info); border: 1px solid rgba(96,165,250,0.3); }
   .live-chip .d { width: 7px; height: 7px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; animation: pulseDot 1.2s infinite; }
 
-  /* wykresy — wspólne wysokości */
+  /* wykresy - wspólne wysokości */
   .rep-chart { height: 168px; }
   .chart-svg .bar-p { fill: #22c55e; }
   .chart-svg .bar-f { fill: #ef4444; }
@@ -72,7 +72,7 @@
   .tf-menu .mi.danger:hover { background: rgba(239,68,68,0.12); }
   .tf-menu .mi-sep { height: 1px; background: var(--border); margin: 4px 2px; }
 
-  /* usterki — donut + legenda */
+  /* usterki - donut + legenda */
   .donut-wrap { display: grid; grid-template-columns: 168px 1fr; gap: 18px; align-items: center; }
   .donut { position: relative; width: 168px; height: 168px; }
   .donut .arc { fill: none; stroke-width: 18; stroke-linecap: butt; animation: dashGrow .9s ease both; }
@@ -167,13 +167,13 @@
 </defs></svg>
 
 <!-- ===================================================================== -->
-<!-- T14 — Raporty (dashboard) — pełna strona                              -->
+<!-- T14 - Raporty (dashboard) - pełna strona                              -->
 <!-- ===================================================================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T14</span>
     <h2>Raporty (dashboard)</h2>
-    <div class="desc">Pulpit analityczny projektu: trend jakości testów, wyniki i czasy przebiegów, najczęściej oblewające przypadki, pokrycie źródeł i usterki — z zakresem dat, filtrami i eksportem.</div>
+    <div class="desc">Pulpit analityczny projektu: trend jakości testów, wyniki i czasy przebiegów, najczęściej oblewające przypadki, pokrycie źródeł i usterki - z zakresem dat, filtrami i eksportem.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -339,7 +339,7 @@
               </thead>
               <tbody>
                 <tr>
-                  <td class="wrap"><b>Raport tygodniowy — zarząd</b></td>
+                  <td class="wrap"><b>Raport tygodniowy - zarząd</b></td>
                   <td>17.07 – 21.07.2026</td>
                   <td><span class="who"><span class="av-mini">AK</span> Anna K.</span></td>
                   <td>21.07.2026, 08:00</td>
@@ -366,7 +366,7 @@
                   </td>
                 </tr>
                 <tr>
-                  <td class="wrap"><b>Traceability — audyt Q3</b></td>
+                  <td class="wrap"><b>Traceability - audyt Q3</b></td>
                   <td>01.07 – 15.07.2026</td>
                   <td><span class="who"><span class="av-mini">MN</span> Marek N.</span></td>
                   <td>15.07.2026, 06:00</td>
@@ -528,7 +528,7 @@
               </thead>
               <tbody>
                 <tr>
-                  <td class="wrap"><b>Checkout — płatność kartą odrzucona</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-118</div></td>
+                  <td class="wrap"><b>Checkout - płatność kartą odrzucona</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-118</div></td>
                   <td><span class="chip info">ui</span></td>
                   <td><span class="prio P1">P1</span></td>
                   <td><span class="mini-res"><span class="f">8</span><span class="muted">/ 12</span></span></td>
@@ -548,7 +548,7 @@
                   </td>
                 </tr>
                 <tr>
-                  <td class="wrap"><b>Koszyk — przeliczanie rabatu B2B</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-092</div></td>
+                  <td class="wrap"><b>Koszyk - przeliczanie rabatu B2B</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-092</div></td>
                   <td><span class="chip">manual</span></td>
                   <td><span class="prio P1">P1</span></td>
                   <td><span class="mini-res"><span class="f">6</span><span class="muted">/ 12</span></span></td>
@@ -557,7 +557,7 @@
                   <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
                 </tr>
                 <tr>
-                  <td class="wrap"><b>Logowanie SSO — wygaśnięcie tokenu</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-045</div></td>
+                  <td class="wrap"><b>Logowanie SSO - wygaśnięcie tokenu</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-045</div></td>
                   <td><span class="chip accent">api</span></td>
                   <td><span class="prio P2">P2</span></td>
                   <td><span class="mini-res"><span class="f">4</span><span class="muted">/ 12</span></span></td>
@@ -571,16 +571,16 @@
                   <td><span class="prio P3">P3</span></td>
                   <td><span class="mini-res"><span class="f">3</span><span class="muted">/ 12</span></span></td>
                   <td><span class="failbar"><span class="progress err"><span style="width:25%"></span></span><span class="pct">25%</span></span></td>
-                  <td><span class="chip">—</span></td>
+                  <td><span class="chip">-</span></td>
                   <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
                 </tr>
                 <tr>
-                  <td class="wrap"><b>Filtr katalogu — wiele kryteriów</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-077</div></td>
+                  <td class="wrap"><b>Filtr katalogu - wiele kryteriów</b><div class="r-id mono" style="font-size:10.5px;color:var(--text-3);margin-top:2px;">TC-077</div></td>
                   <td><span class="chip accent">api</span></td>
                   <td><span class="prio P3">P3</span></td>
                   <td><span class="mini-res"><span class="f">2</span><span class="muted">/ 12</span></span></td>
                   <td><span class="failbar"><span class="progress err"><span style="width:17%"></span></span><span class="pct">17%</span></span></td>
-                  <td><span class="chip">—</span></td>
+                  <td><span class="chip">-</span></td>
                   <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
                 </tr>
               </tbody>
@@ -593,7 +593,7 @@
           <div class="section-card-head">
             <div class="title"><svg class="icon"><use href="#i-book"/></svg>Pokrycie źródeł (traceability)</div>
             <div class="flex gap-sm align-center">
-              <span class="hint"><span class="cov-cell none">2 źródła nieprzykryte</span> — brak przypadków</span>
+              <span class="hint"><span class="cov-cell none">2 źródła nieprzykryte</span> - brak przypadków</span>
               <button class="btn btn-sm"><!-- otwiera: W02 --><svg class="icon"><use href="#i-plus"/></svg>Dodaj źródło</button>
             </div>
           </div>
@@ -690,7 +690,7 @@
           </div>
         </div>
 
-        <!-- (7) Wydajność (Locust) — percentyle per endpoint (surowe metryki, bez progów SLA) -->
+        <!-- (7) Wydajność (Locust) - percentyle per endpoint (surowe metryki, bez progów SLA) -->
         <div class="section-card">
           <div class="section-card-head">
             <div class="title"><svg class="icon"><use href="#i-gauge"/></svg>Wydajność (Locust)</div>
@@ -816,7 +816,7 @@
 </section>
 
 <!-- ===================================================================== -->
-<!-- T14b — OKNO: Zapisz jako raport (nad przyciemnionym dashboardem)      -->
+<!-- T14b - OKNO: Zapisz jako raport (nad przyciemnionym dashboardem)      -->
 <!-- ===================================================================== -->
 <section class="screen">
   <div class="screen-header">
@@ -863,7 +863,7 @@
 
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-chart"/></svg>Raporty — Portal Klienta B2B</div>
+            <div class="title"><svg class="icon"><use href="#i-chart"/></svg>Raporty - Portal Klienta B2B</div>
             <span class="live-chip"><span class="d"></span>auto-odświeżanie</span>
           </div>
           <div class="kpi-grid" style="margin-bottom:0;">
@@ -889,7 +889,7 @@
 
           <div class="field">
             <label>Nazwa raportu</label>
-            <input class="input" type="text" value="Raport tygodniowy — zarząd">
+            <input class="input" type="text" value="Raport tygodniowy - zarząd">
             <div class="hint">Nazwa widoczna na liście zapisanych raportów i w treści wysyłki.</div>
           </div>
 

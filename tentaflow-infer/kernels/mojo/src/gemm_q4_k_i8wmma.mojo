@@ -13,7 +13,7 @@
 #     Σ (q_i * ds - dm) * x_i  =  ds * Σ q_i x_i  -  dm * Σ x_i
 #
 # Pierwszy człon to zwykły iloczyn int8 (aktywacje skwantowane do q8_1), a drugi
-# potrzebuje wyłącznie SUMY aktywacji w bloku — a tę `quantize_act_q8_1` już
+# potrzebuje wyłącznie SUMY aktywacji w bloku - a tę `quantize_act_q8_1` już
 # liczy i zapisuje do `xsm`. Blok kwantyzacji aktywacji ma 32 kolumny, dokładnie
 # tyle co podblok skali Q4_K, więc oba podziały pokrywają się co do kolumny.
 

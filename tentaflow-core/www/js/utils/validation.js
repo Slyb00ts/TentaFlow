@@ -7,6 +7,7 @@
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
+import { I18n } from '/js/i18n.js';
 
 // Mapa "key" -> { timer, generation }. Pozwala invalidate stare debounce calle
 // gdy user napisze cos nowego - tylko ostatnie wywolanie wygra.
@@ -39,23 +40,23 @@ export async function validateField(addonId, fieldId, value, validations) {
         value == null ||
         value === '' ||
         (Array.isArray(value) && value.length === 0);
-      if (empty) return { valid: false, error: 'To pole jest wymagane.', pending: false };
+      if (empty) return { valid: false, error: I18n.t('validation.required'), pending: false };
     } else if (kind === 'min_length' || kind === 'minlength') {
       const min = Number(rule.value ?? rule.min ?? 0);
       if (typeof value === 'string' && value.length < min) {
-        return { valid: false, error: `Minimum ${min} znaków.`, pending: false };
+        return { valid: false, error: I18n.t('validation.min_length', { count: min }), pending: false };
       }
     } else if (kind === 'max_length' || kind === 'maxlength') {
       const max = Number(rule.value ?? rule.max ?? 0);
       if (typeof value === 'string' && value.length > max) {
-        return { valid: false, error: `Maksimum ${max} znaków.`, pending: false };
+        return { valid: false, error: I18n.t('validation.max_length', { count: max }), pending: false };
       }
     } else if (kind === 'pattern') {
       if (typeof value === 'string' && value !== '') {
         const src = rule.regex ?? rule.pattern ?? '';
         try {
           if (!new RegExp(src).test(value)) {
-            return { valid: false, error: rule.message || 'Nieprawidłowy format.', pending: false };
+            return { valid: false, error: rule.message || I18n.t('validation.invalid_format'), pending: false };
           }
         } catch {
           console.warn('[validation] invalid pattern:', src);
@@ -67,7 +68,7 @@ export async function validateField(addonId, fieldId, value, validations) {
         const min = Number(rule.min);
         const max = Number(rule.max);
         if (num < min || num > max) {
-          return { valid: false, error: `Wartość musi być w zakresie ${min}–${max}.`, pending: false };
+          return { valid: false, error: I18n.t('validation.out_of_range', { min, max }), pending: false };
         }
       }
     }
@@ -87,11 +88,11 @@ export async function validateField(addonId, fieldId, value, validations) {
         params: { field_id: fieldId, value },
       });
       if (result && result.valid === false) {
-        return { valid: false, error: result.error || 'Nieprawidłowa wartość.', pending: false };
+        return { valid: false, error: result.error || I18n.t('validation.invalid_value'), pending: false };
       }
     } catch (e) {
       console.error('[validation] custom rule failed:', e);
-      return { valid: false, error: 'Błąd walidacji.', pending: false };
+      return { valid: false, error: I18n.t('validation.check_failed'), pending: false };
     }
   }
 

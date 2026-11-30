@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-line-chart-renderer.test.js
-// Opis: Testy LineChart (0x0216) — chunk 3.3d-8.
+// Opis: Testy LineChart (0x0216) - chunk 3.3d-8.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -143,7 +143,7 @@ test('LineChart series style=dashed → klasa --style-dashed', () => {
   assert(el.querySelector('.tf-chart__series-line--style-dashed') != null);
 });
 
-test('LineChart axes — X i Y rendered', () => {
+test('LineChart axes - X i Y rendered', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -159,7 +159,7 @@ test('LineChart axes — X i Y rendered', () => {
   assert(el.querySelector('.tf-chart__axis--y') != null);
 });
 
-test('LineChart axis labels — tick text wygenerowany', () => {
+test('LineChart axis labels - tick text wygenerowany', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({
@@ -417,7 +417,7 @@ test('LineChart log scale skips zero/negative values', () => {
     xAxis: chartAxis({ scale: 'log' }),
   })));
   document.body.appendChild(el);
-  // Tylko pozytywne X (1, 100) widoczne — 2 punkty.
+  // Tylko pozytywne X (1, 100) widoczne - 2 punkty.
   assertEq(el.querySelectorAll('circle.tf-chart__series-point').length, 2);
 });
 
@@ -594,7 +594,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

@@ -1,17 +1,17 @@
 # =============================================================================
 # Plik: bench_nvfp4_native_gemm.mojo
-# Opis: Rdzen GEMM-u na natywnym NVFP4 `mma` — poprawnosc przeciw CPU i pomiar.
+# Opis: Rdzen GEMM-u na natywnym NVFP4 `mma` - poprawnosc przeciw CPU i pomiar.
 # Przyklad: pixi run mojo bench_nvfp4_native_gemm.mojo
 # =============================================================================
 #
-# GEMM na `kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` — uklad operandow
+# GEMM na `kind::mxf4nvf4.block_scale.scale_vec::4X.m16n8k64` - uklad operandow
 # jest zweryfikowany w `probe_nvfp4_mma_layout.mojo` i `probe_nvfp4_mma_golden.mojo`.
 #
 # Dwa jadra stoja tu obok siebie i licza BITOWO TO SAMO:
-#   `gemm_nvfp4`       — jeden warp na kafel 16x64, fragmenty wprost z pamieci
+#   `gemm_nvfp4`       - jeden warp na kafel 16x64, fragmenty wprost z pamieci
 #                        globalnej. Rdzen referencyjny: prosty do przeczytania,
 #                        sprawdzony przeciw CPU, i podloga pomiaru.
-#   `gemm_nvfp4_tiled` — kafel BM x BN liczony przez NW warpow, oba operandy
+#   `gemm_nvfp4_tiled` - kafel BM x BN liczony przez NW warpow, oba operandy
 #                        przez potok `cp.async` w dynamicznej pamieci
 #                        wspoldzielonej, siatka przenumerowana pod L2.
 # Kolejnosc sumowania po K jest w obu identyczna, wiec kafelkowanie mozna
@@ -49,7 +49,7 @@ comptime ITERS = 10
 def _smem_bytes[BM: Int, BN: Int, KC: Int, NS: Int]() -> Int:
     """Bajty pamieci wspoldzielonej kafla: kody + skale, razy glebokosc potoku.
 
-    Kody nie maja juz wypelnienia — konflikty bankow zdejmuje permutacja
+    Kody nie maja juz wypelnienia - konflikty bankow zdejmuje permutacja
     kawalkow (`_swz`), nie odstep wiersza.
     """
     return 4 * NS * ((BM + BN) * 8 * KC + (BM + BN) * KC)
@@ -60,7 +60,7 @@ def _swz[KC: Int](r: Int, ch: Int) -> Int:
 
     Wiersz ma NCH = 2*KC kawalkow po 16 B, wiec 128-bajtowy blok bankow mieszci
     BRB = 8/NCH kolejnych WIERSZY. Wewnatrz bloku kawalki dostaja gniazdo
-    przesuniete o numer bloku — dzieki temu osiem wierszy czytanych jednym
+    przesuniete o numer bloku - dzieki temu osiem wierszy czytanych jednym
     `ldmatrix` (i osiem pasow piszacych `cp.async`) trafia w 32 rozne banki.
     Samo wypelnienie tego nie daje: dla KC=1 wiersz ma 32 B, wiec osiem wierszy
     to 256 B i przy KAZDYM odstepie zostaje kolizja dwudrozna po stronie zapisu.
@@ -106,7 +106,7 @@ def gemm_nvfp4[
     """Y[M,N] = A[M,K] * B[N,K]^T; jeden warp liczy kafel 16 x (8*NT).
 
     Fragmenty A czyta si e RAZ na krok K64 i przepuszcza przez wszystkie NT
-    podkafli kolumnowych — to jedyne ponowne uzycie, jakie da sie miec bez
+    podkafli kolumnowych - to jedyne ponowne uzycie, jakie da sie miec bez
     pamieci wspoldzielonej, i kosztuje 4*NT rejestrow akumulatora.
     """
     comptime A_ROW = K // 8      # u32 na wiersz A
@@ -120,7 +120,7 @@ def gemm_nvfp4[
     tile_m = Int(block_idx.y)
 
     # Pas 4r niesie skale wiersza r, pas 4r+1 wiersza r+8; pas 4n skale kolumny n.
-    # Pasy, ktore skal nie niosa, i tak musza podac rejestr — dajemy im poprawny
+    # Pasy, ktore skal nie niosa, i tak musza podac rejestr - dajemy im poprawny
     # adres, bo instrukcja go zignoruje.
     scale_row = tile_m * 16 + g + (8 if (q == 1) else 0)
 
@@ -175,7 +175,7 @@ def _stage[
 ):
     """cp.async etapu `s` (KC blokow K64) kafla ROWS wierszy do slotu `buf`.
 
-    Kody ida po 16 B (4 u32), skale po 4*KC B — wiersz skal to dokladnie KC
+    Kody ida po 16 B (4 u32), skale po 4*KC B - wiersz skal to dokladnie KC
     kolejnych u32, wiec jeden `cp.async` na wiersz wystarczy do KC=4.
     """
     comptime TILE = ROWS * 8 * KC
@@ -227,14 +227,14 @@ def gemm_nvfp4_tiled[
     IDENTYCZNY z wersja naiwna: kolejnosc sumowania po K sie nie zmienia.
 
     Kafle w pamieci wspoldzielonej nie maja wypelnienia: konflikty bankow
-    zdejmuje permutacja kawalkow 16-bajtowych (`_swz`), po obu stronach —
+    zdejmuje permutacja kawalkow 16-bajtowych (`_swz`), po obu stronach -
     i przy `ldmatrix`, i przy `cp.async`.
 
     Siatka jest JEDNOWYMIAROWA i przenumerowana grupami po GM kafli M: bloki
     lecace obok siebie maja wspolne n0, wiec plat B, ktory czytaja, zostaje w
     L2 na caly czas ich zycia. Przy naturalnej kolejnosci (n najszybsze) fala
     bloków przemiata cale B dla jednego m i czyta je z DRAM-u ponownie dla
-    kazdego kolejnego — to na tej maszynie kosztuje wielokrotnosc, bo 273 GB/s
+    kazdego kolejnego - to na tej maszynie kosztuje wielokrotnosc, bo 273 GB/s
     LPDDR5X jest tu ograniczeniem, nie tensor core.
     """
     comptime NCH = 2 * KC
@@ -282,7 +282,7 @@ def gemm_nvfp4_tiled[
 
     # Fragment `mma` k64 to DOKLADNIE to, co zwraca `ldmatrix`: pas 4g+q ma
     # dostac u32 numer q wiersza g, wiersza g+8 oraz oba te u32 przesuniete o
-    # pol kafla — czyli cztery plytki 8x8 b16 czytane z ukladu wierszowego.
+    # pol kafla - czyli cztery plytki 8x8 b16 czytane z ukladu wierszowego.
     # Adresy podaje sie w innym rozbiciu pasa (osiem wierszy na plytke) niz
     # to, w ktorym instrukcja potem oddaje dane, i to jest cala sztuczka:
     # jedna instrukcja zastepuje cztery ladowania 4-bajtowe dla A i dwa dla B.
@@ -297,7 +297,7 @@ def gemm_nvfp4_tiled[
     b_slot0 = (b_c0 % BRB) * NCH + (b_c0 // BRB) % NCH + (lane // 8) % 2
     # JEDEN wskaznik na krok K i na pas. Bez tego `% 8` zostaje w petli, adres
     # przestaje byc "wskaznik + stala" i ptxas trzyma go w osobnych rejestrach
-    # — az do spilli przy 255.
+    # - az do spilli przy 255.
     var a_ptr = InlineArray[
         UnsafePointer[
             Float16, MutUntrackedOrigin, address_space = AddressSpace.SHARED
@@ -362,8 +362,8 @@ def gemm_nvfp4_tiled[
                 comptime nx = 1 - cur
                 # Skale MUSZA byc odczytane ZANIM ponizej ruszy `cp.async`
                 # nadpisujacy bufor (st-1) % NS: bariera konczaca poprzedni etap
-                # ogradza tylko to, co przed nia. Odczyt przy `mma` — juz za
-                # bariera tego etapu — scigalby sie z tym zapisem.
+                # ogradza tylko to, co przed nia. Odczyt przy `mma` - juz za
+                # bariera tego etapu - scigalby sie z tym zapisem.
                 var ascv = InlineArray[UInt32, MT](uninitialized=True)
                 var bscv = InlineArray[UInt32, NT](uninitialized=True)
                 comptime for mi in range(MT):
@@ -600,7 +600,7 @@ def _time[
     var sb = ctx.enqueue_create_buffer[DType.uint32](N * K // 64)
     var y = ctx.enqueue_create_buffer[OUT](M * N)
 
-    # Bezczynne GPU siedzi na niskim zegarze — bez rozgrzewki pomiar klamie.
+    # Bezczynne GPU siedzi na niskim zegarze - bez rozgrzewki pomiar klamie.
     for _ in range(300):
         if tiled:
             ctx.enqueue_function[

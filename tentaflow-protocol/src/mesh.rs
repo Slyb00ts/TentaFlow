@@ -83,10 +83,10 @@ pub enum MeshMessage {
     },
 
     // -- Parowanie mesh (bezpieczenstwo) --
-    /// Zadanie parowania — wysylane do noda po mDNS discovery
+    /// Zadanie parowania - wysylane do noda po mDNS discovery
     PairingRequest { from_node_id: String, pin: String },
 
-    /// Potwierdzenie parowania — wymiana kluczy publicznych
+    /// Potwierdzenie parowania - wymiana kluczy publicznych
     PairingConfirm {
         from_node_id: String,
         public_key: Vec<u8>,
@@ -95,25 +95,25 @@ pub enum MeshMessage {
     /// Odrzucenie parowania
     PairingReject { from_node_id: String },
 
-    /// Cofniecie zaufania — node nie jest juz zaufany
+    /// Cofniecie zaufania - node nie jest juz zaufany
     TrustRevoked { node_id: String },
 
     /// Synchronizacja kluczy zaufanych nodow po zatwierdzeniu parowania
     TrustedKeysSync { keys: Vec<(String, Vec<u8>)> },
 
-    /// Rotacja klucza szyfrowania — wymiana ephemeral X25519 public key
+    /// Rotacja klucza szyfrowania - wymiana ephemeral X25519 public key
     KeyRotation {
         from_node_id: String,
         ephemeral_public_key: String,
     },
 
-    /// Odpowiedz na rotacje klucza — zawiera ephemeral public key drugiej strony
+    /// Odpowiedz na rotacje klucza - zawiera ephemeral public key drugiej strony
     KeyRotationResponse {
         from_node_id: String,
         ephemeral_public_key: String,
     },
 
-    /// Graceful leave — node opuszcza mesh (nie revoke, chwilowe odlaczenie)
+    /// Graceful leave - node opuszcza mesh (nie revoke, chwilowe odlaczenie)
     NodeLeaving { node_id: String },
 
     // -- Komendy zarzadzania --
@@ -124,7 +124,7 @@ pub enum MeshMessage {
         command: MeshCommandType,
     },
 
-    /// Odpowiedz na komende zarzadzania — typed payload zamiast goluego stringa.
+    /// Odpowiedz na komende zarzadzania - typed payload zamiast goluego stringa.
     MeshCommandResponse {
         command_id: String,
         from_node_id: String,
@@ -397,7 +397,7 @@ pub enum MeshCommandType {
     /// Forwarded `ServiceManifestDeployRequest`. The receiver re-runs the same
     /// validation + tokio::spawn deploy that a local request would, and
     /// returns the synchronously generated `deploy_id` (slug). Logs continue
-    /// to flow on the receiver's local websocket bus — cross-node log
+    /// to flow on the receiver's local websocket bus - cross-node log
     /// streaming is intentionally not part of N3b.
     ServiceDeployRemote {
         engine_id: String,
@@ -447,7 +447,7 @@ pub enum MeshCommandType {
     OauthStart {
         provider: String,
     },
-    /// Forwarded subscription OAuth poll — receiver checks its local flow store
+    /// Forwarded subscription OAuth poll - receiver checks its local flow store
     /// and returns an `OauthPollResult`. Appended at END.
     OauthPoll {
         flow_id: String,
@@ -546,7 +546,7 @@ pub enum MeshCommandType {
     },
     /// Sonduje REALNA gotowosc head-a distributed-deploymentu NA TYM nodzie:
     /// czy GCS Ray nasluchuje (`ray_port`), ilu nodow widzi klaster Ray
-    /// (`ray status` w kontenerze head-a — weryfikacja dolaczenia workerow,
+    /// (`ray status` w kontenerze head-a - weryfikacja dolaczenia workerow,
     /// P2-1) i czy endpoint OpenAI (`serve_port` `/v1/models`) zwraca 200.
     /// Koordynator odpytuje to z bounded timeoutem zamiast ufac samemu
     /// zaplanowaniu deployu (P1-1). Appended at END.
@@ -565,10 +565,10 @@ pub enum MeshCommandType {
         deployment_cluster_id: String,
     },
     /// P0 cluster deploy: upewnij sie, ze model `model_repo` jest kompletny w cache
-    /// HF NA TYM nodzie (zwykle head). Jesli brak — odbiorca pobiera go kontenerem
+    /// HF NA TYM nodzie (zwykle head). Jesli brak - odbiorca pobiera go kontenerem
     /// silnika `engine_id` (`snapshot_download`) z WLASNYM `HF_TOKEN` z secure
     /// setting (token NIGDY nie leci przez mesh). Odpowiedz: `EnsureModelResult`.
-    /// `deployment_cluster_id` dowiazuje komende do aktywnego cluster-deployu —
+    /// `deployment_cluster_id` dowiazuje komende do aktywnego cluster-deployu -
     /// odbiorca autoryzuje ja wzgledem wspoldzielonego klastra (patrz executor).
     /// Appended at END (ciborium index rule).
     EnsureModelLocal {
@@ -594,7 +594,7 @@ pub enum MeshCommandType {
     },
     /// Cross-node camera recordings listing. Node A asks paired node B for its
     /// recordings list. B resolves its own org context, applies the filters
-    /// (serialized JSON — keeps this crate free of the recordings filter types)
+    /// (serialized JSON - keeps this crate free of the recordings filter types)
     /// and returns `CameraRecordingsListResult { recordings_json }`. Appended
     /// at END (ciborium index rule).
     CameraRecordingsList {
@@ -621,14 +621,14 @@ pub enum MeshCommandType {
     /// owner node is the receiver. `payload_cbor` is the CBOR of a
     /// `code_studio::CodeStudioPayload` request variant; it travels as opaque
     /// bytes so `assertion.args_digest` binds the EXACT bytes that will be
-    /// executed — a re-encode on the way could change them. Appended at END.
+    /// executed - a re-encode on the way could change them. Appended at END.
     CodeStudioOp {
         assertion: SessionAssertion,
         payload_cbor: Vec<u8>,
     },
     /// Code Studio (§12.1): push this node's current assertion signing keys to
     /// a trust-paired peer after a rotation. Mirrors `MESH_MSG_HMAC_KEYS_SYNC`
-    /// — verifier-only material, public keys, never used by the receiver for
+    /// - verifier-only material, public keys, never used by the receiver for
     /// signing. Appended at END.
     CodeStudioAssertionKeysPush {
         keys: Vec<AssertionKeyEntry>,
@@ -676,7 +676,7 @@ pub enum MeshCommandType {
         request_cbor: Vec<u8>,
     },
 
-    /// ROADMAP Z12 — donor side of the manual config-bundle pull wizard: the
+    /// ROADMAP Z12 - donor side of the manual config-bundle pull wizard: the
     /// requester's `EnvironmentPullStartRequest` handler sends this to the
     /// donor node over QUIC and gets back the donor's OWN current
     /// (whitelist-only, no secrets) config bundle. Appended at END.
@@ -693,7 +693,7 @@ pub enum MeshCommandType {
     /// request on this node for the actor named by the assertion.
     /// `payload_cbor` is the CBOR of the inner `MessageBody`, forwarded
     /// verbatim from the origin envelope and bound by `assertion.args_digest`.
-    /// The assertion transports identity only — the executing node rebuilds
+    /// The assertion transports identity only - the executing node rebuilds
     /// the actor's context from ITS OWN database and runs the ordinary
     /// dispatch pipeline (policy tier, app gate, permission matrix), exactly
     /// as if the request had arrived locally. Appended at END.
@@ -701,7 +701,7 @@ pub enum MeshCommandType {
         assertion: SessionAssertion,
         payload_cbor: Vec<u8>,
     },
-    /// Stop a whole distributed deployment on the node that coordinated it —
+    /// Stop a whole distributed deployment on the node that coordinated it -
     /// the only node holding its `cluster_deployments` record, member list
     /// and leased ports. A node that does not hold the record answers
     /// `ClusterDeploymentStopResult(None)` and touches nothing, so a dashboard
@@ -714,10 +714,10 @@ pub enum MeshCommandType {
 }
 
 // =============================================================================
-// Code Studio — session assertion and mesh streams (§12)
+// Code Studio - session assertion and mesh streams (§12)
 // =============================================================================
 
-/// §12.1 — actor identity carried across the mesh.
+/// §12.1 - actor identity carried across the mesh.
 ///
 /// A node signature proves the NODE, not the person acting through it, so the
 /// identity system of the node the user is connected to mints this assertion
@@ -727,7 +727,7 @@ pub enum MeshCommandType {
 ///
 /// `signature` covers every other field through a length-prefixed canonical
 /// encoding (see `code_studio::assertion::signing_input`) rather than the CBOR
-/// bytes — the wire form must not be able to change the signed message.
+/// bytes - the wire form must not be able to change the signed message.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct SessionAssertion {
     /// Signature algorithm. Only `Ed25519` is accepted; the field exists so an
@@ -783,7 +783,7 @@ pub struct AssertionKeyEntry {
     pub expires_unix_ms: u64,
 }
 
-/// §12.2 — one frame of a Code Studio stream carried over the mesh.
+/// §12.2 - one frame of a Code Studio stream carried over the mesh.
 ///
 /// `seq` is monotonic per `(session_id, stream_id)`: it is both the dedupe key
 /// and the resume point, so a reconnect asks for "everything after N" instead
@@ -794,7 +794,7 @@ pub struct CodeStudioStreamFrame {
     pub stream_id: String,
     pub seq: u64,
     /// `data` | `snapshot` | `artifact`. A `snapshot` frame carries a full
-    /// terminal grid at `revision` and replaces everything before it — that is
+    /// terminal grid at `revision` and replaces everything before it - that is
     /// how a consumer whose gap fell out of the replay buffer resynchronizes.
     /// An `artifact` frame carries the reference of the artifact the output
     /// overflowed into once the inline budget was spent.
@@ -805,7 +805,7 @@ pub struct CodeStudioStreamFrame {
     pub data: Vec<u8>,
 }
 
-/// §12.2 — why a stream ended. A stream never just stops: the consumer is told
+/// §12.2 - why a stream ended. A stream never just stops: the consumer is told
 /// which of these happened.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct CodeStudioStreamClose {
@@ -819,7 +819,7 @@ pub struct CodeStudioStreamClose {
     pub detail: String,
 }
 
-/// §12.2 — what a consumer asks the owner node to open for it.
+/// §12.2 - what a consumer asks the owner node to open for it.
 ///
 /// It travels as opaque CBOR under `assertion.args_digest`, so the parameters
 /// the owner node acts on are exactly the ones the actor signed for.
@@ -833,7 +833,7 @@ pub struct CodeStudioStreamOpenRequest {
     pub stream_id: String,
     /// PRODUCER-side resume point: the event `seq` for a timeline, the VT grid
     /// revision for a terminal, the progress `seq` for the index. It is not the
-    /// hub sequence — that space belongs to the transport and starts at zero
+    /// hub sequence - that space belongs to the transport and starts at zero
     /// for every newly opened stream.
     pub after_revision: u64,
     /// Send window in frames the consumer is willing to hold; `0` = the
@@ -841,14 +841,14 @@ pub struct CodeStudioStreamOpenRequest {
     pub window: u32,
 }
 
-/// §12.2 — one consumer read of an already opened stream.
+/// §12.2 - one consumer read of an already opened stream.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct CodeStudioStreamPullRequest {
     pub session_id: String,
     pub stream_id: String,
     /// Hub sequence this read resumes after.
     pub after_seq: u64,
-    /// Highest hub sequence the consumer has taken delivery of — this is what
+    /// Highest hub sequence the consumer has taken delivery of - this is what
     /// returns credit to the producer.
     pub ack_seq: u64,
     pub credits: u32,
@@ -865,12 +865,12 @@ pub struct DistributedDeploySpec {
     pub deployment_cluster_id: String,
     /// Cluster, z ktorego policzono czlonkow/role.
     pub cluster_id: String,
-    /// Silnik (vllm/vllm-spark) — wybiera obraz i dialekt komendy.
+    /// Silnik (vllm/vllm-spark) - wybiera obraz i dialekt komendy.
     pub engine_id: String,
     /// "head" | "worker".
     pub role: String,
     /// Repo/preset modelu serwowanego przez head (workery laduja ten sam plik
-    /// lokalnie — model jest juz obecny na kazdym nodzie w tym chunku).
+    /// lokalnie - model jest juz obecny na kazdym nodzie w tym chunku).
     pub model: String,
     /// Nazwa modelu w routingu (`--served-model-name`).
     pub served_model_name: String,
@@ -880,7 +880,7 @@ pub struct DistributedDeploySpec {
     pub num_gpus: u32,
     /// Port endpointu OpenAI head-a (`vllm serve --port`). Ignorowany dla workera.
     pub port: u16,
-    /// Port mastera torch.distributed (TCPStore) dla tensor-parallel — `VLLM_PORT`
+    /// Port mastera torch.distributed (TCPStore) dla tensor-parallel - `VLLM_PORT`
     /// na KAZDYM czlonku. MUSI byc rozny od `port` (serve API) i przydzielony z tej
     /// samej puli `PortAllocator` co serve, zeby nie kolidowac z domyslnym 8000.
     #[serde(default)]
@@ -918,7 +918,7 @@ pub struct DistributedDeploySpec {
     pub config_json: String,
 }
 
-/// Pojedynczy RoCE/RDMA interfejs noda — wynik `RoceProbe`. Niesie zarowno
+/// Pojedynczy RoCE/RDMA interfejs noda - wynik `RoceProbe`. Niesie zarowno
 /// nazwe netdev (do `ip`/netplan), jak i nazwe urzadzenia RoCE (do `NCCL_IB_HCA`),
 /// bo na DGX Spark jeden port QSFP = dwa netdevy + dwa urzadzenia RoCE ("twins")
 /// dzielace jeden link PCIe.
@@ -926,14 +926,14 @@ pub struct DistributedDeploySpec {
 pub struct RoceInterfaceInfo {
     /// Nazwa netdev (np. `enP2p1s0f0np0`).
     pub netdev: String,
-    /// Nazwa urzadzenia RoCE/IB (np. `roceP2p1s0f0`) — do `NCCL_IB_HCA`.
+    /// Nazwa urzadzenia RoCE/IB (np. `roceP2p1s0f0`) - do `NCCL_IB_HCA`.
     pub roce_device: String,
-    /// Pierwszy adres IPv4 netdev (None gdy karta UP bez adresu — "twin").
+    /// Pierwszy adres IPv4 netdev (None gdy karta UP bez adresu - "twin").
     pub ipv4: Option<String>,
     /// Maska sieciowa w notacji dotted, gdy IP jest ustawiony.
     pub netmask: Option<String>,
     /// Pozostale adresy IPv4 (sekundarne) tego netdev. Interconnect klastra moze
-    /// byc adresem sekundarnym — bez tego dopasowanie primary by go pominelo.
+    /// byc adresem sekundarnym - bez tego dopasowanie primary by go pominelo.
     #[serde(default)]
     pub ipv4_aliases: Vec<String>,
     /// Aktualne MTU karty.
@@ -942,16 +942,16 @@ pub struct RoceInterfaceInfo {
     pub link_up: bool,
     /// Predkosc linku w Mbps (0 gdy nieznana).
     pub speed_mbps: u64,
-    /// Sciezka slotu PCI (realpath device symlink) — referencyjna.
+    /// Sciezka slotu PCI (realpath device symlink) - referencyjna.
     pub pci_slot: String,
     /// Klucz grupowania "twins" jednego fizycznego portu QSFP, wyliczony NA
     /// nodzie z najpewniejszego sygnalu: `phys_switch_id` (te same porty ASIC
-    /// ConnectX), a gdy go brak — rodzic sciezki PCI. Pusty gdy nieznany.
+    /// ConnectX), a gdy go brak - rodzic sciezki PCI. Pusty gdy nieznany.
     #[serde(default)]
     pub group_key: String,
     /// Indeks GID RoCE v2 / IPv4 tej karty, odczytany NA nodzie z
     /// `/sys/class/infiniband/<dev>/ports/1/gid_attrs`. Trafia do
-    /// `NCCL_IB_GID_INDEX` — zalezy od sprzetu, wiec nie wolno go zakladac.
+    /// `NCCL_IB_GID_INDEX` - zalezy od sprzetu, wiec nie wolno go zakladac.
     /// `None` gdy nie da sie ustalic (starszy peer albo brak wpisu RoCE v2).
     #[serde(default)]
     pub gid_index: Option<u32>,
@@ -962,11 +962,11 @@ pub struct RoceInterfaceInfo {
 // =============================================================================
 
 /// Typed payload odpowiedzi na `MeshCommandType`. Zastepuje `output: String`,
-/// zeby kazda komenda miala scisle zdefiniowany typ wyniku — bez parsowania
+/// zeby kazda komenda miala scisle zdefiniowany typ wyniku - bez parsowania
 /// JSON-a w warstwie aplikacyjnej.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub enum MeshCommandResponsePayload {
-    /// Komendy void — zwracaja sam status (start/stop/restart/remove kontenera,
+    /// Komendy void - zwracaja sam status (start/stop/restart/remove kontenera,
     /// add service, deploy stack, pull image, provision certs, bandwidth-cancel).
     Empty,
     /// Lista kontenerow zwracana przez `ListContainers`.
@@ -984,7 +984,7 @@ pub enum MeshCommandResponsePayload {
         streams_completed: u8,
         rdma: bool,
     },
-    /// Nieforemny tekst — uzywany tylko dla `SystemPrune` (human-readable summary
+    /// Nieforemny tekst - uzywany tylko dla `SystemPrune` (human-readable summary
     /// zwracane przez Docker daemon) i `NetworkConfig` (diagnostyczny output).
     Text(String),
 
@@ -1003,11 +1003,11 @@ pub enum MeshCommandResponsePayload {
     /// Multi-source profiling: snapshot aktywnej sesji.
     ProfilingActiveInfo(ProfilingActiveInfoResponse),
 
-    /// Cross-node service action result (stop/delete/pin/pause/rename) — the
+    /// Cross-node service action result (stop/delete/pin/pause/rename) - the
     /// generic ok/error already lives in the outer `MeshCommandResponse`, so
     /// the payload is `Empty` for all five.
     ServiceActionResult,
-    /// Cross-node deploy result — carries the slug allocated by the receiver
+    /// Cross-node deploy result - carries the slug allocated by the receiver
     /// so the initiator can wire the deploy log websocket back to that node.
     ServiceDeployResult {
         deploy_id: String,
@@ -1055,7 +1055,7 @@ pub enum MeshCommandResponsePayload {
         answer: String,
         error: Option<String>,
     },
-    /// ML Studio: wynik wypchnięcia artefaktu do węzła docelowego — ścieżka
+    /// ML Studio: wynik wypchnięcia artefaktu do węzła docelowego - ścieżka
     /// katalogu artefaktu NA węźle docelowym. Appended at END.
     MlArtifactPushResult {
         target_path: String,
@@ -1066,26 +1066,26 @@ pub enum MeshCommandResponsePayload {
     /// (timing/permission/unknown-robot) is carried as a successful response with
     /// the encoded `RobotControlResponse::rejected(...)`. Appended at END.
     RobotControlResult { result_cbor: Vec<u8> },
-    /// Wynik `RoceProbe` — lista RoCE/RDMA interfejsow noda. Appended at END.
+    /// Wynik `RoceProbe` - lista RoCE/RDMA interfejsow noda. Appended at END.
     RoceInterfaceList(Vec<RoceInterfaceInfo>),
-    /// Wynik `ServiceDeployDistributed` — slug deployu (do streamu logow na
+    /// Wynik `ServiceDeployDistributed` - slug deployu (do streamu logow na
     /// odbiorcy), nazwa kontenera i endpoint (Some tylko dla head). Appended at END.
     ServiceDeployDistributedResult {
         deploy_id: String,
         container_name: String,
         endpoint_url: Option<String>,
     },
-    /// Wynik `DistributedReadiness` — realny stan gotowosci head-a. Appended at END.
+    /// Wynik `DistributedReadiness` - realny stan gotowosci head-a. Appended at END.
     DistributedReadinessResult {
         /// Czy kontener deploymentu NA TYM nodzie dziala (obraz zbudowany +
-        /// kontener wstal) — gate fazy buildu PRZED odliczaniem GCS/serve.
+        /// kontener wstal) - gate fazy buildu PRZED odliczaniem GCS/serve.
         container_running: bool,
         ray_gcs_up: bool,
         ray_nodes: u32,
         serve_ready: bool,
         error: Option<String>,
     },
-    /// P0 cluster deploy: wynik `EnsureModelLocal` — sciezka snapshotu modelu w
+    /// P0 cluster deploy: wynik `EnsureModelLocal` - sciezka snapshotu modelu w
     /// cache HF NA odbiorcy (pusta gdy `error`). Appended at END.
     EnsureModelResult {
         snapshot_dir: String,
@@ -1101,7 +1101,7 @@ pub enum MeshCommandResponsePayload {
     /// in this CBOR. Appended at END.
     CameraRecordingPullResult { pulled_refs: Vec<String> },
     /// Code Studio: outcome of a `CodeStudioOp` executed on the owner node.
-    /// Exactly one side is populated — `payload_cbor` holds the CBOR of the
+    /// Exactly one side is populated - `payload_cbor` holds the CBOR of the
     /// `CodeStudioPayload` response variant, `error` the protocol error with
     /// its code intact, so the calling node reproduces the local answer
     /// verbatim instead of flattening everything into a string. Appended at END.
@@ -1128,12 +1128,12 @@ pub enum MeshCommandResponsePayload {
     CodeStudioStreamResult {
         frames: Vec<CodeStudioStreamFrame>,
         close: Option<CodeStudioStreamClose>,
-        /// Highest sequence the producer has generated so far — lets the
+        /// Highest sequence the producer has generated so far - lets the
         /// consumer tell "nothing new yet" from "your window is empty".
         highest_seq: u64,
     },
     /// Code Studio: outcome of a `CodeStudioStreamOpen`. `error` carries the
-    /// owner node's refusal with its code intact — a stream the actor may not
+    /// owner node's refusal with its code intact - a stream the actor may not
     /// read is refused as `NotFound` with the SAME message a session that does
     /// not exist produces, so a member cannot probe for other people's
     /// sessions. Appended at END.
@@ -1144,7 +1144,7 @@ pub enum MeshCommandResponsePayload {
         error: Option<crate::ProtocolError>,
     },
 
-    /// ROADMAP Z12 — response to `MeshCommandType::ConfigBundleExport`: the
+    /// ROADMAP Z12 - response to `MeshCommandType::ConfigBundleExport`: the
     /// donor's own current config bundle (whitelist tables only, no secrets).
     /// Appended at END.
     ConfigBundleExport {
@@ -1154,7 +1154,7 @@ pub enum MeshCommandResponsePayload {
         source_environment: crate::environment::NodeEnvironment,
         table_counts: Vec<EnvironmentBundleTableCount>,
     },
-    /// Wynik `ContainerLogs` — ogon logow kontenera (stdout+stderr, bez
+    /// Wynik `ContainerLogs` - ogon logow kontenera (stdout+stderr, bez
     /// podzialu na strumienie). Appended at END.
     ContainerLogsResult {
         logs: String,
@@ -1559,13 +1559,13 @@ impl std::fmt::Debug for MeshCommandType {
 // inside the Mesh channel's kind range (`tentaflow_sdk_spec::protocol::frame::
 // channels::valid_kind_range(MESH)`, currently 0x10..=0x51). The receiver runs
 // `validate_channel_kind` on the envelope BEFORE any dispatch, so a value above
-// that bound is dropped as `UnknownKind` and the handler below is unreachable —
+// that bound is dropped as `UnknownKind` and the handler below is unreachable -
 // the sender sees a frame that never arrives and no error anywhere.
 //
 // A raw bi-stream discriminator is the exception and is NOT a UFP/2 kind: it
 // opens its own QUIC bi-stream and never enters an envelope, so its value may
 // sit outside the range (0x52 CAMERA_STREAM_SUBSCRIBE, 0x53
-// LIDAR_STREAM_SUBSCRIBE). Do not extend the range for those two — widening it
+// LIDAR_STREAM_SUBSCRIBE). Do not extend the range for those two - widening it
 // would bless them as valid envelope kinds. A new UFP/2 kind takes a FREE slot
 // inside the range (see MESH_MSG_PROVIDER_CREDENTIALS_SYNC = 0x29).
 
@@ -1573,20 +1573,20 @@ pub const MESH_MSG_HEARTBEAT: u8 = 0x10;
 pub const MESH_MSG_FORWARD_REQ: u8 = 0x13;
 pub const MESH_MSG_MODEL_LIST: u8 = 0x15;
 pub const MESH_MSG_NODE_INFO: u8 = 0x18;
-/// Minimal hello — hostname + platform. Wysylany przy kazdym PeerConnected
+/// Minimal hello - hostname + platform. Wysylany przy kazdym PeerConnected
 /// (trusted LUB discovered), zeby GUI mogl pokazac ludzka nazwe (spark-002)
 /// zamiast skrotu hex przed zakonczeniem pairingu.
 pub const MESH_MSG_HELLO: u8 = 0x19;
-/// Gossip topologii mesh — floodowany z dedupem (origin, epoch) i TTL.
+/// Gossip topologii mesh - floodowany z dedupem (origin, epoch) i TTL.
 /// Kazdy zaufany peer broadcastuje swoj wpis co 30s; kazdy odbiorca rebroadcastuje
 /// do swoich bezposrednich sasiadow (oprocz nadawcy). Dzieki temu mainpc dowiaduje sie
-/// o spark-002 przez spark-001 — z nazwa, platforma i lista uslug.
+/// o spark-002 przez spark-001 - z nazwa, platforma i lista uslug.
 pub const MESH_MSG_TOPOLOGY_ANNOUNCE: u8 = 0x1A;
-/// Lekki anons 'oto kogo znam' — wysylany do nowo podlaczonego peera bez
+/// Lekki anons 'oto kogo znam' - wysylany do nowo podlaczonego peera bez
 /// wymagania zaufania. Rozwiazuje scenariusz 3 nodow na VLAN gdzie mDNS
 /// multicast jest blokowany miedzy czescia klientow (typowe na enterprise
 /// switches z IGMP snooping / client isolation). Tylko node_id + hostname +
-/// adresy — bez uslug/modeli (pre-pairing = pre-trust).
+/// adresy - bez uslug/modeli (pre-pairing = pre-trust).
 pub const MESH_MSG_KNOWN_PEERS: u8 = 0x1B;
 pub const MESH_MSG_PAIRING_REQUEST: u8 = 0x20;
 pub const MESH_MSG_PAIRING_CONFIRM: u8 = 0x21;
@@ -1609,11 +1609,11 @@ pub const MESH_MSG_SHARED_SECRETS_SYNC: u8 = 0x28;
 pub const MESH_MSG_FORWARD_STREAM_REQ: u8 = 0x38;
 /// Pull request: nowo polaczony peer prosi o pelny snapshot serwisow.
 pub const MESH_MSG_SERVICES_GET: u8 = 0x40;
-/// Odpowiedz na `MESH_MSG_SERVICES_GET` — pelen snapshot lokalnego nodu.
+/// Odpowiedz na `MESH_MSG_SERVICES_GET` - pelen snapshot lokalnego nodu.
 pub const MESH_MSG_SERVICES_GET_RESPONSE: u8 = 0x41;
 /// Periodyczny anti-drift broadcast pelnego stanu serwisow (co ~5min).
 pub const MESH_MSG_SERVICES_ANNOUNCE: u8 = 0x42;
-/// Push delta — pojedyncza zmiana (deploy/stop/pin/pause/rename/delete).
+/// Push delta - pojedyncza zmiana (deploy/stop/pin/pause/rename/delete).
 pub const MESH_MSG_SERVICES_UPDATE: u8 = 0x43;
 /// Multi-node HMAC issuer key sync (F1b P3.B). Carries this peer's
 /// pickup_token / frame_url / recording_url 32-byte HMAC keys (current +
@@ -1622,65 +1622,65 @@ pub const MESH_MSG_SERVICES_UPDATE: u8 = 0x43;
 /// used by the receiver for signing.
 pub const MESH_MSG_HMAC_KEYS_SYNC: u8 = 0x44;
 
-/// F1b P3.C — frame proxy request. Sent by a peer that received a signed
+/// F1b P3.C - frame proxy request. Sent by a peer that received a signed
 /// `frame_url` for a frame whose `raw_ref` is not held locally. The receiver
 /// (the frame's owning node) looks up the frame in its local store and
 /// replies with `MESH_MSG_FRAME_PROXY_RESPONSE`. Trusted-peer only; the
 /// pre-trust whitelist intentionally excludes this discriminant.
 pub const MESH_MSG_FRAME_PROXY_REQUEST: u8 = 0x45;
 
-/// F1b P3.C — frame proxy response. Returns the encoded frame bytes plus the
+/// F1b P3.C - frame proxy response. Returns the encoded frame bytes plus the
 /// wire-stable metadata mirror, or a typed miss (NotFound / Unavailable).
 /// Trusted-peer only.
 pub const MESH_MSG_FRAME_PROXY_RESPONSE: u8 = 0x46;
-/// Sync Ledger push — paczka podpisanych operacji dla zaufanego peera.
+/// Sync Ledger push - paczka podpisanych operacji dla zaufanego peera.
 pub const MESH_MSG_SYNC_PUSH: u8 = 0x47;
-/// Sync Ledger ACK — potwierdzenie operacji zapisanych przez odbiorce.
+/// Sync Ledger ACK - potwierdzenie operacji zapisanych przez odbiorce.
 pub const MESH_MSG_SYNC_ACK: u8 = 0x48;
-/// Sync Ledger pull — prosba o zakres operacji z partycji.
+/// Sync Ledger pull - prosba o zakres operacji z partycji.
 pub const MESH_MSG_SYNC_PULL: u8 = 0x49;
-/// Sync Ledger pull response — zakres operacji z partycji.
+/// Sync Ledger pull response - zakres operacji z partycji.
 pub const MESH_MSG_SYNC_PULL_RESPONSE: u8 = 0x4A;
-/// Sync Ledger snapshot pull — prosba o pakiet snapshotu partycji.
+/// Sync Ledger snapshot pull - prosba o pakiet snapshotu partycji.
 pub const MESH_MSG_SYNC_SNAPSHOT_PULL: u8 = 0x4B;
-/// Sync Ledger snapshot response — metadane snapshotu, blob i tail operacji.
+/// Sync Ledger snapshot response - metadane snapshotu, blob i tail operacji.
 pub const MESH_MSG_SYNC_SNAPSHOT_RESPONSE: u8 = 0x4C;
 /// Broadcast pelnego snapshotu trwalej konfiguracji routingu (klastry +
 /// czlonkowie) po mutacji create/update/delete. Odbiorca tylko zapisuje
-/// snapshot lokalnie — nigdy nie re-broadcastuje (anty-petla).
+/// snapshot lokalnie - nigdy nie re-broadcastuje (anty-petla).
 pub const MESH_MSG_ROUTING_SYNC: u8 = 0x4D;
 /// Periodyczny anti-drift broadcast pelnego zestawu robotow nalezacych do
-/// tego noda (`RobotsAnnouncePayload`). Mirror `MESH_MSG_SERVICES_ANNOUNCE` —
+/// tego noda (`RobotsAnnouncePayload`). Mirror `MESH_MSG_SERVICES_ANNOUNCE` -
 /// odbiorca robi `replace_node` w in-memory rejestrze robotow, dzieki czemu
 /// resolver `resolve_robot_owner` widzi, ktory node posiada dany robot.
 /// Trusted-peer only (nie ma go na liscie pre-trust).
 pub const MESH_MSG_ROBOTS_ANNOUNCE: u8 = 0x4E;
 /// Pull-on-connect: nowo polaczony peer prosi o pelny snapshot robotow tego
-/// noda (`RobotsGetPayload`). Mirror `MESH_MSG_SERVICES_GET` — odbiorca
+/// noda (`RobotsGetPayload`). Mirror `MESH_MSG_SERVICES_GET` - odbiorca
 /// odpowiada `MESH_MSG_ROBOTS_GET_RESPONSE`. Trusted-peer only.
 pub const MESH_MSG_ROBOTS_GET: u8 = 0x4F;
-/// Odpowiedz na `MESH_MSG_ROBOTS_GET` — pelen snapshot robotow lokalnego noda
+/// Odpowiedz na `MESH_MSG_ROBOTS_GET` - pelen snapshot robotow lokalnego noda
 /// (`RobotsGetResponsePayload`). Mirror `MESH_MSG_SERVICES_GET_RESPONSE`.
 /// Trusted-peer only.
 pub const MESH_MSG_ROBOTS_GET_RESPONSE: u8 = 0x50;
-/// Push delta — wysylane natychmiast po lokalnej zmianie zestawu robotow
-/// (added/updated/removed). Mirror `MESH_MSG_SERVICES_UPDATE` — odbiorca
+/// Push delta - wysylane natychmiast po lokalnej zmianie zestawu robotow
+/// (added/updated/removed). Mirror `MESH_MSG_SERVICES_UPDATE` - odbiorca
 /// aplikuje `change` na swoim widoku noda przez `apply_change`. Trusted-peer
 /// only.
 pub const MESH_MSG_ROBOTS_UPDATE: u8 = 0x51;
-/// Live camera relay subscribe — raw bi-stream discriminator (like
+/// Live camera relay subscribe - raw bi-stream discriminator (like
 /// `MESH_MSG_FORWARD_STREAM_REQ`), trusted-peer only. The observer (B) opens a
 /// QUIC bi-stream to the owner (A), writes
 /// `[0x52][u32 id_len][req_id][CBOR CameraStreamSubscribePayload]`, then reads a
 /// `[u32 len][CBOR CameraStreamFrame]` loop until the stream closes. This is
-/// NOT a UFP/2 channel kind — it never travels as a UFP/2 unicast envelope, so
+/// NOT a UFP/2 channel kind - it never travels as a UFP/2 unicast envelope, so
 /// the channel-kind range is untouched (see `ufp2/discriminators.rs`).
 pub const MESH_MSG_CAMERA_STREAM_SUBSCRIBE: u8 = 0x52;
-/// Live LiDAR relay subscribe — raw bi-stream discriminator, mirror of
+/// Live LiDAR relay subscribe - raw bi-stream discriminator, mirror of
 /// `MESH_MSG_CAMERA_STREAM_SUBSCRIBE`. The observer (B) opens a QUIC bi-stream to
 /// the owner (A), writes `[0x53][u32 id_len][robot_id][CBOR LidarStreamSubscribePayload]`,
 /// then reads a `[u32 len][CBOR LidarStreamFrame]` loop until the stream closes.
-/// Like the camera relay this is NOT a UFP/2 channel kind — it never travels as a
+/// Like the camera relay this is NOT a UFP/2 channel kind - it never travels as a
 /// UFP/2 unicast envelope, so the channel-kind range is untouched.
 pub const MESH_MSG_LIDAR_STREAM_SUBSCRIBE: u8 = 0x53;
 /// Agent-account credentials, each sealed for the one peer that receives the
@@ -1689,7 +1689,7 @@ pub const MESH_MSG_LIDAR_STREAM_SUBSCRIBE: u8 = 0x53;
 ///
 /// It travels as a UFP/2 unicast envelope, so it takes the free slot next to the
 /// sibling it mirrors (0x28) and stays inside the Mesh channel kind range. It
-/// first carried 0x54, one past the raw bi-stream discriminators — a value the
+/// first carried 0x54, one past the raw bi-stream discriminators - a value the
 /// receiver's structural validator drops before dispatch, which is what made
 /// the fan-out silently deliver nothing.
 pub const MESH_MSG_PROVIDER_CREDENTIALS_SYNC: u8 = 0x29;
@@ -1785,7 +1785,7 @@ pub struct TrustedKeyEntry {
     pub approved_at: String,
 }
 
-/// Minimal payload dla `MESH_MSG_HELLO` — tylko hostname + platform + OS.
+/// Minimal payload dla `MESH_MSG_HELLO` - tylko hostname + platform + OS.
 /// Wysylany do kazdego peera (trusted/discovered) po nawiazaniu polaczenia,
 /// zeby GUI mogl pokazac nazwe hosta przed zakończeniem pairingu.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -1819,12 +1819,12 @@ pub struct HmacKeyEntry {
     pub current_key: Vec<u8>,
     pub previous_key: Vec<u8>,
     pub previous_expires_unix_ms: u64,
-    /// Truncated SHA-256 of `current_key` — diagnostic only, never used as
+    /// Truncated SHA-256 of `current_key` - diagnostic only, never used as
     /// trust input. Kept short (8 bytes) to keep log lines readable.
     pub key_id: Vec<u8>,
 }
 
-/// Payload of `MESH_MSG_HMAC_KEYS_SYNC` — one entry per issuer scope held by
+/// Payload of `MESH_MSG_HMAC_KEYS_SYNC` - one entry per issuer scope held by
 /// the sender. F1b P3.B sends three: pickup_token, frame_url, recording_url.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct HmacKeysSyncPayload {
@@ -1847,7 +1847,7 @@ pub struct SharedSecretEntry {
     pub sealed: Vec<u8>,
 }
 
-/// Payload of `MESH_MSG_SHARED_SECRETS_SYNC` — every secret the sender holds.
+/// Payload of `MESH_MSG_SHARED_SECRETS_SYNC` - every secret the sender holds.
 /// Sending the full set on each connect doubles as anti-entropy.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct SharedSecretsSyncPayload {
@@ -1882,7 +1882,7 @@ pub struct BusHashKeyEntry {
 /// bound to the account, the revision and the digest, so an entry cannot be
 /// replanted under another account or passed off as a different revision.
 /// `material_sha256` is the digest of the PLAINTEXT and is re-computed after
-/// opening — the receiver never stores material the sender did not name.
+/// opening - the receiver never stores material the sender did not name.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ProviderCredentialEntry {
     pub account_id: String,
@@ -1902,7 +1902,7 @@ pub struct ProviderCredentialEntry {
     pub sealed: Vec<u8>,
 }
 
-/// Payload of `MESH_MSG_PROVIDER_CREDENTIALS_SYNC` — the agent-account
+/// Payload of `MESH_MSG_PROVIDER_CREDENTIALS_SYNC` - the agent-account
 /// credentials the sender may hand to THIS peer.
 ///
 /// Unlike the sync ledger, whose operation bodies are stored and relayed in
@@ -1914,7 +1914,7 @@ pub struct ProviderCredentialsSyncPayload {
     pub entries: Vec<ProviderCredentialEntry>,
 }
 
-/// F1b P3.C — wire-stable mirror of `services::frame_storage::FrameMetadata`.
+/// F1b P3.C - wire-stable mirror of `services::frame_storage::FrameMetadata`.
 /// The in-memory struct uses a Rust `enum` for pixel format and an `Option`
 /// for the PTS, which do not round-trip cleanly through every CBOR
 /// derivation chain we support. The wire form keeps everything as primitives
@@ -1931,26 +1931,26 @@ pub struct FrameMetadataWire {
     pub timestamp_unix_ms: u64,
 }
 
-/// F1b P3.C — payload of `MESH_MSG_FRAME_PROXY_REQUEST`.
+/// F1b P3.C - payload of `MESH_MSG_FRAME_PROXY_REQUEST`.
 ///
 /// Two ways to address a frame on the owning node, distinguished by `camera_id`:
-///   - by-ref — `camera_id` is `None`/empty: the caller already knows the
+///   - by-ref - `camera_id` is `None`/empty: the caller already knows the
 ///     storage-layer `raw_ref` embedded in a signed `frame_url` (validated
 ///     before this message is sent). Used by the Service-to-Core pickup
 ///     mesh-fallback path.
-///   - latest-for-camera — `camera_id` is `Some` and non-empty: the caller only
+///   - latest-for-camera - `camera_id` is `Some` and non-empty: the caller only
 ///     knows the NODE-LOCAL `camera_id` of a robot owned by the peer (camera
 ///     rows are never synced), not the peer's latest opaque `frame_<uuid>` ref;
 ///     `raw_ref` is then empty. The owner resolves the most recent frame for
 ///     that camera. Used by the dashboard live-tile cross-node path.
 ///
 /// `request_id` is generated by the requester and copied back into the response
-/// so the requester can match async replies — multiple in-flight requests share
+/// so the requester can match async replies - multiple in-flight requests share
 /// the same uni-stream peer connection.
 ///
 /// WIRE COMPAT: this is a struct (not an enum) so it is forward/backward
 /// compatible across mixed-version mesh nodes. `camera_id` was APPENDED last as
-/// an optional field — old nodes (which only send/expect `raw_ref` +
+/// an optional field - old nodes (which only send/expect `raw_ref` +
 /// `request_id`) decode a payload from a new node by ignoring the trailing map
 /// key, and a new node decoding an old payload defaults the missing `camera_id`
 /// to `None` via `#[serde(default)]` (ciborium codec, same APPEND-AT-END rule as
@@ -1963,7 +1963,7 @@ pub struct FrameProxyRequestPayload {
     pub camera_id: Option<String>,
 }
 
-/// F1b P3.C — payload of `MESH_MSG_FRAME_PROXY_RESPONSE`.
+/// F1b P3.C - payload of `MESH_MSG_FRAME_PROXY_RESPONSE`.
 ///
 /// `Found` carries the encoded frame bytes + metadata. `NotFound` is sent
 /// when the frame's owning node has no record of `raw_ref` (already
@@ -1990,7 +1990,7 @@ pub enum FrameProxyResponsePayload {
     },
 }
 
-/// Wire payload dla `MESH_MSG_PAIRING_REQUEST` — wysylany przez istniejacy mesh
+/// Wire payload dla `MESH_MSG_PAIRING_REQUEST` - wysylany przez istniejacy mesh
 /// stream przez inicjatora parowania. `from_node_id` to Ed25519 pubkey hex
 /// (= iroh endpoint id). `public_key` to X25519 pubkey hex uzywany do KEX.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -1999,7 +1999,7 @@ pub struct MeshPairingRequestPayload {
     pub public_key: String,
     pub pin: String,
     /// The sender's declared node environment (ROADMAP Z12, P1-2), mirroring
-    /// `PairingFirstContactRequest::sender_environment` — this legacy path
+    /// `PairingFirstContactRequest::sender_environment` - this legacy path
     /// re-sends a pairing request over an already-connected `mesh` stream
     /// (e.g. after a reconnect), so it needs the same field to let the
     /// receiver stamp `trusted_nodes.environment` on confirm. `#[serde(default)]`
@@ -2022,7 +2022,7 @@ pub struct PairingFirstContactRequest {
     pub sender_relay_url: String,
     /// The sender's declared node environment (Dev/Test/Prod, ROADMAP Z12).
     /// `#[serde(default)]` decodes an un-upgraded peer's request as `Prod`
-    /// (the conservative default) rather than failing the frame — a strict
+    /// (the conservative default) rather than failing the frame - a strict
     /// receiver then either fences it (different environment) or lets it
     /// through as same-environment, never silently skipping the check.
     #[serde(default)]
@@ -2049,7 +2049,7 @@ pub enum PairingFirstContactResponse {
         trusted_keys: Vec<PairingTrustedKeyEntry>,
         /// The receiver's declared node environment (ROADMAP Z12), mirroring
         /// `sender_environment` on the request. `#[serde(default)]` for the
-        /// same reason — a stale receiver decodes as `Prod`.
+        /// same reason - a stale receiver decodes as `Prod`.
         #[serde(default)]
         receiver_environment: crate::environment::NodeEnvironment,
     },
@@ -2061,7 +2061,7 @@ pub enum PairingFirstContactResponse {
     },
 }
 
-/// Wire payload dla `MESH_MSG_PAIRING_CONFIRM` — wysylany w odpowiedzi przez
+/// Wire payload dla `MESH_MSG_PAIRING_CONFIRM` - wysylany w odpowiedzi przez
 /// receivera po walidacji PIN-u przez admina.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshPairingConfirmPayload {
@@ -2070,7 +2070,7 @@ pub struct MeshPairingConfirmPayload {
     pub hostname: String,
     pub pin: String,
     /// The confirmer's (i.e. `from_node_id`'s) OWN declared environment
-    /// (ROADMAP Z12, P1-2) — lets the INITIATOR stamp `trusted_nodes.
+    /// (ROADMAP Z12, P1-2) - lets the INITIATOR stamp `trusted_nodes.
     /// environment` for the confirming node the same way the first-contact
     /// ALPN flow does via `receiver_environment`. `#[serde(default)]` decodes
     /// an un-upgraded peer's confirm as `Prod`.
@@ -2078,7 +2078,7 @@ pub struct MeshPairingConfirmPayload {
     pub environment: crate::environment::NodeEnvironment,
 }
 
-/// Wire payload dla `MESH_MSG_PAIRING_REJECT` — wysylany gdy admin odrzuca prosbe.
+/// Wire payload dla `MESH_MSG_PAIRING_REJECT` - wysylany gdy admin odrzuca prosbe.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshPairingRejectPayload {
     pub from_node_id: String,
@@ -2089,7 +2089,7 @@ pub struct NodeLeavingPayload {
     pub node_id: String,
 }
 
-/// Podsumowanie uslugi dostepnej na zdalnym nodzie — wysylane w TopologyAnnounce.
+/// Podsumowanie uslugi dostepnej na zdalnym nodzie - wysylane w TopologyAnnounce.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ServiceSummary {
     pub name: String,
@@ -2097,7 +2097,7 @@ pub struct ServiceSummary {
     pub ready: bool,
 }
 
-/// Podsumowanie modelu zaladowanego na zdalnym nodzie — wysylane w TopologyAnnounce.
+/// Podsumowanie modelu zaladowanego na zdalnym nodzie - wysylane w TopologyAnnounce.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct ModelSummary {
     pub alias: String,
@@ -2105,7 +2105,7 @@ pub struct ModelSummary {
     pub loaded: bool,
 }
 
-/// Jeden wpis w TopologyAnnounce — metadane noda + jego bezposredni sasiedzi + uslugi.
+/// Jeden wpis w TopologyAnnounce - metadane noda + jego bezposredni sasiedzi + uslugi.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct TopologyEntry {
     pub node_id: String,
@@ -2119,7 +2119,7 @@ pub struct TopologyEntry {
     pub port: u16,
 }
 
-/// Pojedynczy wpis w KnownPeersPayload — minimalne dane potrzebne zeby
+/// Pojedynczy wpis w KnownPeersPayload - minimalne dane potrzebne zeby
 /// spoznionemu nodowi udalo sie dial'nac peera bez polegania na mDNS.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct KnownPeerEntry {
@@ -2129,7 +2129,7 @@ pub struct KnownPeerEntry {
     pub port: u16,
 }
 
-/// Payload KnownPeers — wysylany po PeerConnected przez nowo podlaczonego
+/// Payload KnownPeers - wysylany po PeerConnected przez nowo podlaczonego
 /// peera. Zawiera liste wszystkich aktualnie polaczonych peerow, zeby odbiorca
 /// mogl proboxac sie z nimi polaczyc bez mDNS.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2137,7 +2137,7 @@ pub struct KnownPeersPayload {
     pub peers: Vec<KnownPeerEntry>,
 }
 
-/// Payload gossip topologii — floodowany z dedupem.
+/// Payload gossip topologii - floodowany z dedupem.
 /// `origin_node_id` + `epoch` identyfikuja unikalna wersje wiadomosci.
 /// `ttl` zmniejszane przy kazdym rebroadcascie (start 5, drop przy 0).
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2149,7 +2149,7 @@ pub struct TopologyAnnouncePayload {
 }
 
 // =============================================================================
-// Mesh services registry — wire payloads (krok N3a)
+// Mesh services registry - wire payloads (krok N3a)
 // =============================================================================
 //
 // Cross-node services sync flows over four discriminants 0x40..0x43. The full
@@ -2163,7 +2163,7 @@ pub struct MeshServicesGetPayload {
     pub from_node_id: String,
 }
 
-/// Odpowiedz na `MeshServicesGetPayload` — pelen snapshot lokalnego nodu.
+/// Odpowiedz na `MeshServicesGetPayload` - pelen snapshot lokalnego nodu.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshServicesGetResponsePayload {
     pub from_node_id: String,
@@ -2178,7 +2178,7 @@ pub struct MeshServicesAnnouncePayload {
     pub services: Vec<crate::message_body::ServiceInfo>,
 }
 
-/// Push delta — wysylane natychmiast po lokalnej mutacji (deploy/stop/pin/
+/// Push delta - wysylane natychmiast po lokalnej mutacji (deploy/stop/pin/
 /// pause/rename/delete). Odbiorca aplikuje `change` na swoim widoku nodu.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct MeshServicesUpdatePayload {
@@ -2187,7 +2187,7 @@ pub struct MeshServicesUpdatePayload {
 }
 
 // =============================================================================
-// Sync Ledger — wire payloads
+// Sync Ledger - wire payloads
 // =============================================================================
 
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
@@ -2200,7 +2200,7 @@ pub struct MeshSyncOperationWire {
     pub partition_id: String,
     pub node_seq: u64,
     // Full operation body (CBOR) for an op the requester is permitted to receive.
-    // Empty when `redacted` is set — a redacted op carries no body at all.
+    // Empty when `redacted` is set - a redacted op carries no body at all.
     pub operation: Vec<u8>,
     // Set when the serving peer holds this chain position but the requester is
     // NOT a sync target for the underlying resource. It carries only the
@@ -2288,7 +2288,7 @@ pub struct MeshSyncSnapshotResponsePayload {
 }
 
 // =============================================================================
-// Sync Ledger — baseline-adopt pairing (faza A: definicje typow)
+// Sync Ledger - baseline-adopt pairing (faza A: definicje typow)
 // =============================================================================
 //
 // Baseline adopt: gdy nowy node dolacza do mesh, wybierany jest donor, ktory
@@ -2298,7 +2298,7 @@ pub struct MeshSyncSnapshotResponsePayload {
 
 /// Monotoniczny epoch baseline'u. Canonical total order: a HIGHER `counter`
 /// wins; on a tie the LOWER `origin_node` (lexicographically) wins. The order is
-/// what every node converges to under `EpochMismatch` reconciliation — exactly
+/// what every node converges to under `EpochMismatch` reconciliation - exactly
 /// one epoch (the global maximum by this order) survives a mesh-wide reset and
 /// every other node adopts it. The low-origin tie-break is deliberate: after a
 /// migration where each node independently bumps to `counter:1` under its own
@@ -2347,14 +2347,14 @@ pub struct BaselineElect {
     /// Number of ledger operations the sender (the dialing node) currently holds.
     /// The donor side uses it to settle the role data-aware: the node with MORE
     /// content is the donor, so an empty node that dials a data-holder is told it
-    /// is the joiner (it adopts), never the other way round — which would wipe the
+    /// is the joiner (it adopts), never the other way round - which would wipe the
     /// data-holder. `serde(default)` keeps the frame readable from peers that
     /// predate this field (they decode as `0` = "no content advertised").
     #[serde(default)]
     pub sender_op_count: u64,
 }
 
-/// Odpowiedz donora na `BaselineElect` — akceptacja albo odrzucenie roli donora.
+/// Odpowiedz donora na `BaselineElect` - akceptacja albo odrzucenie roli donora.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct BaselineAck {
     pub accepted: bool,
@@ -2363,7 +2363,7 @@ pub struct BaselineAck {
     pub epoch: u64,
 }
 
-/// Naglowek transferu baseline'u — opisuje co i ile zostanie przeslane przed
+/// Naglowek transferu baseline'u - opisuje co i ile zostanie przeslane przed
 /// pierwszym chunkiem.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct BaselineHeader {
@@ -2542,7 +2542,7 @@ pub struct MeetingSpeakCommand {
     pub model: String,
 }
 
-/// Kontrola spotkania — komendy i zdarzenia miedzy addonem a sidecarem
+/// Kontrola spotkania - komendy i zdarzenia miedzy addonem a sidecarem
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub enum MeetingControl {
     /// Dolacz do spotkania pod podanym URL
@@ -2680,7 +2680,7 @@ mod tests {
     #[test]
     fn migration_set_converges_to_lowest_node_id() {
         // N nodes each minted counter:1 under their own id. The unique max by the
-        // canonical order is the epoch of the lexicographically lowest node_id —
+        // canonical order is the epoch of the lexicographically lowest node_id -
         // the single epoch the whole mesh adopts.
         let epochs = [
             epoch(1, "node_c"),
@@ -2933,7 +2933,7 @@ mod tests {
     // =========================================================================
 
     /// Pomocnicza makra do roundtrip testow CBOR dla typow meeting bot.
-    /// Serializuje do bajtow i deserializuje z decoded — zwraca &Decoded.
+    /// Serializuje do bajtow i deserializuje z decoded - zwraca &Decoded.
     macro_rules! cbor_serialize {
         ($value:expr) => {
             crate::cbor::encode($value).expect("Serializacja CBOR powinna sie udac")
@@ -3440,7 +3440,7 @@ mod tests {
         assert!(printed.contains("payload_bytes"));
         assert!(!printed.contains("signature"));
 
-        // §12.2 — both stream commands carry the same assertion, so a stream is
+        // §12.2 - both stream commands carry the same assertion, so a stream is
         // authorized per USER and not per node.
         let open_body = crate::cbor::encode(&CodeStudioStreamOpenRequest {
             workspace_id: "ws-1".into(),
@@ -3712,7 +3712,7 @@ mod tests {
     }
 
     // =========================================================================
-    // F1b P3.C-1 — frame proxy wire payload roundtrips
+    // F1b P3.C-1 - frame proxy wire payload roundtrips
     // =========================================================================
 
     fn sample_metadata() -> FrameMetadataWire {

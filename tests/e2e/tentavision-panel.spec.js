@@ -20,7 +20,7 @@ const {
   diagnostics,
 } = require('./helpers/addon-setup');
 
-// Base port/db — offset per Playwright worker so --repeat-each (which may
+// Base port/db - offset per Playwright worker so --repeat-each (which may
 // schedule repeats on parallel workers) never collides on port or SQLite.
 const BASE_PORT = 18221;
 let PORT;
@@ -75,7 +75,7 @@ async function openPanel(page) {
   await expect(page.locator(`.addon-app-shell[data-addon="${addonId}"]`)).toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision — panel rendering', () => {
+test.describe('TentaVision - panel rendering', () => {
   test('overview opens on first attempt and renders without console errors', async ({ page }) => {
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, { port: PORT });
@@ -107,7 +107,7 @@ test.describe('TentaVision — panel rendering', () => {
       const tab = page.locator(`tf-tab#${panel}`);
       await tab.evaluate((el) => el.scrollIntoView({ inline: 'center', block: 'nearest' }));
       await tab.click();
-      // Each panel pushes fresh SlotContent — wait until the slot holds at
+      // Each panel pushes fresh SlotContent - wait until the slot holds at
       // least one rendered component after the switch.
       await expect(page.locator('.addon-app-shell [data-component-id]').first())
         .toBeVisible({ timeout: 10000 });

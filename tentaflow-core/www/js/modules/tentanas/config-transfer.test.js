@@ -6,7 +6,7 @@
 // failed export lands in the preview; the Eksport | Import segment swaps
 // the body and footer action; the import side plans the picked file, blocks
 // on conflicts and applies through sudo as ConfigImportApply with the job
-// log opened — or, when the import overwrites something and four eyes are on
+// log opened - or, when the import overwrites something and four eyes are on
 // (§5.10), reports the parked request instead. Runs under happy-dom.
 // =============================================================================
 
@@ -47,7 +47,7 @@ test('the export side previews the node JSON and "Pobierz plik" downloads it und
   const seen = captureDownloads();
   try {
     const win = exportConfig(screen);
-    assert.equal(windowTitle(win), 'Konfiguracja TentaNas — eksport / import');
+    assert.equal(windowTitle(win), 'Konfiguracja TentaNas - eksport / import');
     assert.deepEqual([...win.querySelectorAll('#nas-cfg-segment .tf-seg-opt')].map((o) => o.textContent), ['Eksport', 'Import']);
     assert.equal(win.querySelector('#nas-cfg-export').hidden, false);
     assert.equal(win.querySelector('#nas-cfg-import').hidden, true);

@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: addon/host_functions/config.rs
-// Opis: Host function Config API — odczyt instalacyjnej konfiguracji addonu z
+// Opis: Host function Config API - odczyt instalacyjnej konfiguracji addonu z
 //       tabeli `addon_config`, scope'owany WYLACZNIE po addon_id wolajacego.
 //       Sluzy do czytania per-instancyjnych wartosci (np. IP robota) ustawionych
 //       przy instalacji z formularza connection_param.
-// Uprawnienia: "sql.read" — odczyt wlasnej konfiguracji to odczyt per-addon.
+// Uprawnienia: "sql.read" - odczyt wlasnej konfiguracji to odczyt per-addon.
 //              Fail-closed: brak uprawnienia blokuje dostep przed dotknieciem DB.
 // =============================================================================
 
@@ -17,12 +17,12 @@ use super::{
 const MAX_KEY_LENGTH: usize = 1024;
 
 // =============================================================================
-// config_get_v1 — odczyt jednej wartosci konfiguracji wolajacego addonu
+// config_get_v1 - odczyt jednej wartosci konfiguracji wolajacego addonu
 // =============================================================================
 
 /// Host function: zwraca wartosc `addon_config` dla klucza, scope'owana po
 /// addon_id wolajacego (zero cross-addon read). Sekrety NIE sa zwracane przez
-/// te sciezke — instalacyjne connection-paramy zapisywane sa jako jawne.
+/// te sciezke - instalacyjne connection-paramy zapisywane sa jako jawne.
 ///
 /// ABI:
 /// - key_ptr/key_len: klucz (UTF-8)
@@ -54,7 +54,7 @@ pub fn config_get_v1(
             Some("sql.read"),
             Some(&key),
             "error",
-            Some("klucz pusty lub za dlugi"),
+            Some("klucz pusty lub za długi"),
         );
         return ABI_ERR_OPERATION;
     }

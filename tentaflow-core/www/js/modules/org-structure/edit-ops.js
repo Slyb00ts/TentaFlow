@@ -2,7 +2,7 @@
 // File: modules/org-structure/edit-ops.js
 // Description: The operations of the edit mode's draft, and the algebra of the
 //   draft as a list. An operation is what `orgBatchRequest` takes:
-//   `{ kind, tempId?, ...camelCaseFields }` — `kind` is the write's request name
+//   `{ kind, tempId?, ...camelCaseFields }` - `kind` is the write's request name
 //   without "Request" (`positionMove`, `assign`, ...), and a creating operation
 //   carries a `tempId` ("tmp:...") that later operations use wherever they need
 //   the id of what it makes.

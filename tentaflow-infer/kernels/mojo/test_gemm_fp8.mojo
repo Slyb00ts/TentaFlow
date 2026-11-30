@@ -1,8 +1,8 @@
-# ===== File: test_gemm_fp8.mojo — fp8(e4m3) TENSOR-CORE prefill GEMM test =====
+# ===== File: test_gemm_fp8.mojo - fp8(e4m3) TENSOR-CORE prefill GEMM test =====
 # Two contracts:
 #   1. Kernel correctness: the GPU kernel matches an EXACT CPU fp8 reference
 #      (same per-row/per-token e4m3 requant + f32 dot + scale) to tight float
-#      tolerance — proves the mma fragment layout / scaling is right.
+#      tolerance - proves the mma fragment layout / scaling is right.
 #   2. bm64 / big produce the SAME result as bm128 (same per-element chain).
 # The fp8-vs-f16 number is printed for context (e4m3 modeling error).
 #

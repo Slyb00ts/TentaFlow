@@ -1,11 +1,11 @@
-// ===== File: modules/tentanas/pool-wizard.js — the "new pool" wizard (n07/n08): pool type → disks → layout and options → summary with retype, then the create job in place =====
+// ===== File: modules/tentanas/pool-wizard.js - the "new pool" wizard (n07/n08): pool type → disks → layout and options → summary with retype, then the create job in place =====
 //
 // The window, header, progress rail and footer are the addon install wizard
 // 1:1 (the same CSS classes) so a pool creation feels like every other
 // multi-step flow of the dashboard. The layout step asks the node
 // (`PoolPlanRequest`) for the candidate layouts of the picked disks so the
 // usable capacity and fault tolerance shown are what `zpool create` will
-// report — the frontend never computes RAIDZ maths itself.
+// report - the frontend never computes RAIDZ maths itself.
 
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
@@ -43,11 +43,11 @@ const KIND_LABELS = { zfs: 'ZFS', anyraid: 'ZFS AnyRAID', elastic: 'Elastic Arra
 // feature: this build cannot create an AnyRAID pool yet (owner decision
 // 2026-09-26), and a card that can be picked and then does nothing would be a
 // lie. A node too old to send the row, or a read that failed, is "not
-// checked" — never "supported".
+// checked" - never "supported".
 export function anyraidCardText(environment, fallbackVersion = '') {
   const features = environment?.features || [];
   const row = features.find((f) => f.id === 'anyraid');
-  const version = row?.version || features.find((f) => f.id === 'zfs')?.version || (fallbackVersion !== '—' ? fallbackVersion : '') || '';
+  const version = row?.version || features.find((f) => f.id === 'zfs')?.version || (fallbackVersion !== '-' ? fallbackVersion : '') || '';
   const zfs = version ? `ZFS ${version}` : 'ZFS';
   const key = row?.status === 'not_offered' ? 'anyraid_supported_not_offered' : row?.status === 'unsupported' ? 'anyraid_not_in_zfs' : 'anyraid_unreadable';
   const reason = T('env.detail.' + key, { zfs });
@@ -57,8 +57,8 @@ export function anyraidCardText(environment, fallbackVersion = '') {
 // The Elastic preview's refusals and warnings in the reader's language (wave
 // 6): the node sends each with a code and its parameters beside its own
 // sentence (`elastic::layout_refusals`, `layout_warning_codes`), and the
-// sentence becomes the tooltip. A code this build has no words for — or a
-// node too old to send codes — shows the node's sentence as it came.
+// sentence becomes the tooltip. A code this build has no words for - or a
+// node too old to send codes - shows the node's sentence as it came.
 const ELASTIC_ROLE_WORDS = new Set(['data', 'parity', 'cache']);
 const elasticRole = (role) => (ELASTIC_ROLE_WORDS.has(role) ? T('wizard_pool.elastic_role_' + role) : '');
 const bytesParam = (value) => (Number.isFinite(Number(value)) && String(value) !== '' ? fmtBytes(Number(value)) : '');
@@ -154,7 +154,7 @@ export function wizardDisks(freeDisks, pools) {
 // sends them as codes (`pools::plan_warning_codes`) beside its English. A
 // code this build has no words for is left out rather than shown raw; a node
 // that predates the codes sends none, and its sentences are shown as they
-// came — truthful, if not translated.
+// came - truthful, if not translated.
 const PLAN_WARNINGS = new Set(['mixed_sizes', 'mixed_media', 'unhealthy_disks', 'single_disk', 'odd_mirror']);
 export function planWarnings(res) {
   const codes = Array.isArray(res?.warningCodes) ? res.warningCodes : [];
@@ -182,7 +182,7 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
   const sourceTab = screen.tab;
   const sourceRoot = screen.root;
   const sourceActive = () => !screen.disposed && screen.nodeId === sourceNodeId && screen.currentNode()?.nodeId === node.nodeId && screen.tab === sourceTab && screen.root === sourceRoot && (!sourceRoot || sourceRoot.isConnected) && isCurrent();
-  const zfsVersion = (screen.environment?.features || []).find((f) => f.id === 'zfs')?.version || node.zfsVersion || '—';
+  const zfsVersion = (screen.environment?.features || []).find((f) => f.id === 'zfs')?.version || node.zfsVersion || '-';
   const state = {
     step: 0,
     kind: 'zfs',
@@ -293,7 +293,7 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
     return `<div class="wizard-warning info mt-md">${sprite('info')}<div${title}>${escapeHtml(text)}<tf-button variant="ghost" data-pw-environment>${escapeHtml(T('tabs.environment'))}</tf-button></div></div>`;
   }
 
-  // Step 2 — disks. Members and spares of other pools are disabled with the
+  // Step 2 - disks. Members and spares of other pools are disabled with the
   // reason; a free disk with a critical SMART verdict cannot be picked either.
   const stepDisks = () => {
     const rows = state.kind === 'elastic' ? state.elasticDisks.map((disk) => ({ disk, reason: null })) : allDisks;
@@ -327,7 +327,7 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
     })
     : escapeHtml(T('wizard_pool.layout_pick')));
 
-  // Step 3 — layout and options. Cards come from the node's plan; an
+  // Step 3 - layout and options. Cards come from the node's plan; an
   // unavailable layout stays visible with the reason so "why no RAIDZ2" has
   // an answer on the screen.
   const stepLayout = () => {
@@ -395,7 +395,7 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
       const reason = parityReason(d);
       return `<div class="disk-cell parity-pick ${state.parityIds.has(d.diskId) ? 'checked' : ''} ${reason ? 'disabled' : ''}" data-disk="${escapeAttr(d.diskId)}" title="${escapeAttr(pickTitle(d, reason))}">
         <tf-checkbox ${state.parityIds.has(d.diskId) ? 'checked' : ''} ${reason ? 'disabled' : ''}></tf-checkbox>
-        <div class="dc-main"><div class="dc-name mono">${escapeHtml(d.name)}</div><div class="dc-sub">${escapeHtml(`${fmtBytes(d.sizeBytes)} · ${d.serial || '—'}`)}${reason ? ` · ${escapeHtml(reason)}` : ''}</div></div></div>`;
+        <div class="dc-main"><div class="dc-name mono">${escapeHtml(d.name)}</div><div class="dc-sub">${escapeHtml(`${fmtBytes(d.sizeBytes)} · ${d.serial || '-'}`)}${reason ? ` · ${escapeHtml(reason)}` : ''}</div></div></div>`;
     }).join('')}</div>
     <h2 class="wizard-section-title mt-lg">${escapeHtml(T('wizard_pool.elastic_cache'))}</h2>
     <p class="wizard-section-sub">${escapeHtml(T('wizard_pool.elastic_cache_sub'))}</p>
@@ -404,7 +404,7 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
       const reason = cacheReason(d);
       return `<div class="disk-cell cache-pick ${state.cacheIds.has(d.diskId) ? 'checked' : ''} ${reason ? 'disabled' : ''}" data-disk="${escapeAttr(d.diskId)}" title="${escapeAttr(pickTitle(d, reason))}">
         <tf-checkbox ${state.cacheIds.has(d.diskId) ? 'checked' : ''} ${reason ? 'disabled' : ''}></tf-checkbox>
-        <div class="dc-main"><div class="dc-name mono">${escapeHtml(d.name)}</div><div class="dc-sub">${escapeHtml(`${fmtBytes(d.sizeBytes)} · ${d.serial || '—'}`)}${reason ? ` · ${escapeHtml(reason)}` : ''}</div></div></div>`;
+        <div class="dc-main"><div class="dc-name mono">${escapeHtml(d.name)}</div><div class="dc-sub">${escapeHtml(`${fmtBytes(d.sizeBytes)} · ${d.serial || '-'}`)}${reason ? ` · ${escapeHtml(reason)}` : ''}</div></div></div>`;
     }).join('') : ''}</div>
     ${cache().some((d) => Number(d.sizeBytes) <= 20 * 1024 ** 3) ? `<div class="wizard-warning info mt-sm">${sprite('info')}<div>${escapeHtml(T('wizard_pool.elastic_cache_too_small'))}</div></div>` : ''}
     <div class="wizard-warning info mt-md">${sprite('info')}<div>${escapeHtml(T('wizard_pool.elastic_scope'))}</div></div>
@@ -429,10 +429,10 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
     <h2 class="wizard-section-title">${escapeHtml(T('wizard_pool.summary_title'))}</h2>
     <tf-table id="nas-pw-summary" variant="flush" narrow><tf-column key="label" label="${escapeAttr(T('wizard_pool.summary_title'))}" renderer="html" width="40%"></tf-column><tf-column key="value" label="${escapeAttr(T('wizard_pool.selected'))}" renderer="html" width="60%" fill></tf-column></tf-table>
     <div class="explain-box mt-md">${escapeHtml(state.parityIds.size ? T('wizard_pool.elastic_protection') : T('wizard_pool.elastic_no_parity'))}</div>
-    <ul class="loss-list mt-md">${erased().map((d) => `<li class="ll bad">${sprite('alert')}<span><span class="mono">${escapeHtml(d.name)}</span> · ${escapeHtml(d.model || '—')} · <span class="mono">${escapeHtml(d.serial || '—')}</span> — ${escapeHtml(T('wizard_pool.loss_erased'))}</span></li>`).join('')}</ul>
+    <ul class="loss-list mt-md">${erased().map((d) => `<li class="ll bad">${sprite('alert')}<span><span class="mono">${escapeHtml(d.name)}</span> · ${escapeHtml(d.model || '-')} · <span class="mono">${escapeHtml(d.serial || '-')}</span> - ${escapeHtml(T('wizard_pool.loss_erased'))}</span></li>`).join('')}</ul>
     <div class="confirm-type mt-md"><tf-input id="nas-pw-confirm" label="${escapeAttr(T('wizard_pool.retype'))}" autocomplete="off" spellcheck="false" placeholder="${escapeAttr(state.name)}" value="${escapeAttr(state.confirm)}" ${state.busy || state.submitted ? 'disabled' : ''}></tf-input></div>`;
 
-  // Step 4 — summary with the loss list and the retype gate; after the job
+  // Step 4 - summary with the loss list and the retype gate; after the job
   // starts the same step shows its progress and log, then the result.
   const stepSummary = () => {
     if (state.result) {
@@ -458,10 +458,10 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
       <div class="stat-rows">
         <div class="sr"><span class="k">${escapeHtml(T('wizard_pool.sum_pool'))}</span><span class="v mono fw-700">${escapeHtml(state.name)}</span></div>
         <div class="sr"><span class="k">${escapeHtml(T('wizard_pool.sum_layout'))}</span><span class="v">${escapeHtml(layoutValue)}</span></div>
-        <div class="sr"><span class="k">${escapeHtml(T('wizard_pool.sum_usable'))}</span><span class="v mono fw-700">${escapeHtml(chosen ? fmtBytes(chosen.usableBytes) : '—')}</span></div>
+        <div class="sr"><span class="k">${escapeHtml(T('wizard_pool.sum_usable'))}</span><span class="v mono fw-700">${escapeHtml(chosen ? fmtBytes(chosen.usableBytes) : '-')}</span></div>
         <div class="sr"><span class="k">${escapeHtml(T('wizard_pool.compression_label'))}</span><span class="v">${escapeHtml(state.compression)}</span></div>
       </div>
-      <ul class="loss-list mt-md">${disks.map((d) => `<li class="ll bad">${sprite('alert')}<span><span class="mono">${escapeHtml(d.name)}</span> · ${escapeHtml(d.model || '—')} · <span class="mono">${escapeHtml(d.serial || '—')}</span> — ${escapeHtml(T('wizard_pool.loss_erased'))}</span></li>`).join('')}</ul>
+      <ul class="loss-list mt-md">${disks.map((d) => `<li class="ll bad">${sprite('alert')}<span><span class="mono">${escapeHtml(d.name)}</span> · ${escapeHtml(d.model || '-')} · <span class="mono">${escapeHtml(d.serial || '-')}</span> - ${escapeHtml(T('wizard_pool.loss_erased'))}</span></li>`).join('')}</ul>
       <div class="confirm-type mt-md">
         <div class="field">
           <label>${escapeHtml(T('wizard_pool.retype'))}</label>
@@ -556,9 +556,9 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
     const summary = win.querySelector('#nas-pw-summary');
     if (summary) summary.rows = [
       { label: T('wizard_pool.sum_pool'), value: state.name },
-      ...picked().map((d) => ({ label: T('wizard_pool.elastic_data'), value: `${d.name} · ${d.serial || '—'} · ${fmtBytes(d.sizeBytes)} · ${state.filesystem}` })),
-      ...parity().map((d) => ({ label: T('wizard_pool.elastic_parity'), value: `${d.name} · ${d.serial || '—'} · ${fmtBytes(d.sizeBytes)} · SnapRAID` })),
-      ...cache().map((d) => ({ label: T('wizard_pool.elastic_cache'), value: `${d.name} · ${d.serial || '—'} · ${fmtBytes(d.sizeBytes)} · ${T('wizard_pool.elastic_cache_role')}` })),
+      ...picked().map((d) => ({ label: T('wizard_pool.elastic_data'), value: `${d.name} · ${d.serial || '-'} · ${fmtBytes(d.sizeBytes)} · ${state.filesystem}` })),
+      ...parity().map((d) => ({ label: T('wizard_pool.elastic_parity'), value: `${d.name} · ${d.serial || '-'} · ${fmtBytes(d.sizeBytes)} · SnapRAID` })),
+      ...cache().map((d) => ({ label: T('wizard_pool.elastic_cache'), value: `${d.name} · ${d.serial || '-'} · ${fmtBytes(d.sizeBytes)} · ${T('wizard_pool.elastic_cache_role')}` })),
       { label: T('wizard_pool.sum_usable'), value: fmtBytes(state.plan.usableBytes) },
       { label: T('wizard_pool.elastic_union'), value: state.plan.unionPath },
     ].map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, `<span style="white-space:normal;overflow-wrap:anywhere">${escapeHtml(value)}</span>`])));
@@ -731,7 +731,7 @@ export function openPoolWizard(screen, { freeDisks = [], pools = [], onDone = nu
     const s = state.job.status;
     if (s === 'running' || s === 'queued') {
       // M15 (critic n01-n10): every 1.5 s tick used to `draw()` the whole
-      // window — header, rail, footer, the log `<pre>` from scratch — which
+      // window - header, rail, footer, the log `<pre>` from scratch - which
       // reset the log's scroll position on every single tick. The step body
       // was already built (by the `draw()` right before this poll started),
       // so a running job only needs its bar's attributes and the log's new

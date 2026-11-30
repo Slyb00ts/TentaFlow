@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/operators/branch.rs — predicate router
+// File: flow_runtime/operators/branch.rs - predicate router
 // =============================================================================
 //
 // Routes every inbound record to either the `"true"` or `"false"` outbound
@@ -195,7 +195,7 @@ fn eval(expr: &CompiledExpr, record: &toml::Value) -> Option<bool> {
             Some(match expr.op {
                 CompareOp::Eq => lhs == target.as_str(),
                 CompareOp::Ne => lhs != target.as_str(),
-                // Ordering on strings is allowed (lexicographic) — consistent
+                // Ordering on strings is allowed (lexicographic) - consistent
                 // with serde_json semantics in similar predicate engines.
                 CompareOp::Lt => lhs < target.as_str(),
                 CompareOp::Le => lhs <= target.as_str(),

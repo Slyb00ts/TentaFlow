@@ -1,5 +1,5 @@
 // =============================================================================
-// File: cuda/nv12_mosaic_regions.cu — irreversible in-place NV12 mosaic
+// File: cuda/nv12_mosaic_regions.cu - irreversible in-place NV12 mosaic
 // =============================================================================
 //
 // Pixelates rectangular regions of an NV12 frame that lives in device memory,
@@ -16,9 +16,9 @@
 // arithmetic rather than of two copies of the clamping rules.
 //
 // Two passes, two launches on the caller's stream (stream order separates them):
-//   Pass 1 — one CUDA block per mosaic block: integer sums of Y, U, V over the
+//   Pass 1 - one CUDA block per mosaic block: integer sums of Y, U, V over the
 //            ORIGINAL frame, rounded mean `(sum + n/2) / n` into `means`.
-//   Pass 2 — one CUDA block per mosaic block: write the means back.
+//   Pass 2 - one CUDA block per mosaic block: write the means back.
 // Integer addition is associative, so the shared-memory reduction order does
 // not affect the result: the output is deterministic and bit-identical to the
 // sequential host oracle.
@@ -26,7 +26,7 @@
 // Overlapping regions: every mean is taken from the ORIGINAL frame (pass 1 ends
 // before pass 2 starts), and a pixel covered by several regions is written ONLY
 // by the highest-index region covering it (pass 2 skips pixels a later region
-// owns). One writer per pixel — no write race, no order dependence between CUDA
+// owns). One writer per pixel - no write race, no order dependence between CUDA
 // blocks. The host oracle reproduces this by computing all means first and then
 // writing regions in index order, later ones overwriting earlier ones.
 //
@@ -148,7 +148,7 @@ extern "C" __global__ void nv12_mosaic_means_kernel(
     }
 }
 
-// True when a region with index > `ri` covers luma pixel (px, py) — that later
+// True when a region with index > `ri` covers luma pixel (px, py) - that later
 // region is the pixel's only writer.
 __device__ __forceinline__ bool mosaic_luma_owned_later(
     const MosaicRegionTable& t, int ri, int px, int py)

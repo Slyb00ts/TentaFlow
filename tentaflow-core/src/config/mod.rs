@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: config/mod.rs
-// Opis: Konfiguracja wezla — NodeConfig (dawniej RouterConfig). Parsowanie i
+// Opis: Konfiguracja wezla - NodeConfig (dawniej RouterConfig). Parsowanie i
 //       walidacja config.toml. Obsluguje konfiguracje routera, mesh networking
 //       oraz lokalnej inferencji.
 // Przyklad:
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 // =============================================================================
-// Alias kompatybilnosci — istniejacy kod uzywajacy RouterConfig dziala dalej
+// Alias kompatybilnosci - istniejacy kod uzywajacy RouterConfig dziala dalej
 // =============================================================================
 
 pub type RouterConfig = NodeConfig;
@@ -25,7 +25,7 @@ pub type RouterConfig = NodeConfig;
 /// Glowna struktura konfiguracji wezla.
 ///
 /// Odpowiada strukturze pliku config.toml. Wszystkie pola sa deserializowane
-/// automatycznie przez serde z TOML. Dawniej `RouterConfig` — alias zachowany
+/// automatycznie przez serde z TOML. Dawniej `RouterConfig` - alias zachowany
 /// dla backward compatibility.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct NodeConfig {
@@ -89,7 +89,7 @@ pub struct NodeConfig {
 
 /// Vision / camera-CV runtime configuration (docs/VISION_WORKER_SHARDING.md
 /// for the worker fleet). The config TOML is the ONLY operator mechanism for
-/// every knob here — there are deliberately NO environment variables. Every
+/// every knob here - there are deliberately NO environment variables. Every
 /// default matches the historical behavior, so a node without a `[vision]`
 /// section behaves exactly as before. The parsed section is frozen process-wide
 /// via `vision::settings::init` at startup; vision worker processes receive it
@@ -156,7 +156,7 @@ pub struct VisionConfig {
     pub max_batch: Option<usize>,
 
     /// Concurrent detect forwards K. `None` (default) follows
-    /// `detector_sessions` — N pooled sessions pipeline N batched forwards.
+    /// `detector_sessions` - N pooled sessions pipeline N batched forwards.
     #[serde(default)]
     pub inflight: Option<usize>,
 
@@ -168,7 +168,7 @@ pub struct VisionConfig {
     #[serde(default = "default_cold_workers")]
     pub cold_workers: usize,
 
-    /// Run the small OCR/classifier CRNN heads in TensorRT FP16. Default OFF —
+    /// Run the small OCR/classifier CRNN heads in TensorRT FP16. Default OFF -
     /// fp16 rounding corrupts character reads; ON only for A/B measurement.
     #[serde(default)]
     pub ocr_fp16: bool,
@@ -297,7 +297,7 @@ pub struct VisionConfig {
 
     /// Seconds of video kept in a per-camera rolling buffer while idle and
     /// prepended to each event recording (the vehicle is visible BEFORE the
-    /// first detection lands). `0` disables the buffer — the recording then
+    /// first detection lands). `0` disables the buffer - the recording then
     /// starts at the first fragment after the trigger. Non-zero keeps the
     /// camera's passthrough mux branch attached permanently (cheap: no
     /// transcode, ~`preroll × bitrate` bytes of RAM per camera).
@@ -315,7 +315,7 @@ pub struct VisionConfig {
     /// `"tcp"` was tried as a fix for UDP media dying silently across routed
     /// networks, but rtspsrc pushes interleaved RTP synchronously from its
     /// connection task and our tee chain's startup backpressure left the socket
-    /// unread (Recv-Q grew, session never came online) — measured on the live
+    /// unread (Recv-Q grew, session never came online) - measured on the live
     /// camera. Until that is made compatible on a bench, UDP stays the default
     /// and the 10 s mid-session stall watchdog covers silent UDP death.
     /// `rtsps://` URLs always use `"tcp+tls"` regardless.
@@ -407,7 +407,7 @@ fn default_batch_window_us() -> u64 {
 // winner, never suppress. Enabling the suppression (a real "unreadable" for
 // occluded plates) needs two things first: (1) fix the cold-stage output paths
 // that leave `tekst_conf: None` (which collapses the vote confidence to 0 and
-// would reject even a crystal-clear plate — observed as "Rejestracja: —" on a
+// would reject even a crystal-clear plate - observed as "Rejestracja: -" on a
 // perfectly readable WPL1YR8), and (2) calibrate the thresholds against real
 // measured confidence/agreement values. Format validation (waliduj_tablice_pl)
 // still runs and blocks garbage like "M88901" regardless of these thresholds.
@@ -431,7 +431,7 @@ fn default_trt_workspace_mib() -> usize {
 }
 
 // =============================================================================
-// Konfiguracja runtime serwisow (additive — wariant B refactor unifikacji)
+// Konfiguracja runtime serwisow (additive - wariant B refactor unifikacji)
 // =============================================================================
 
 /// Konfiguracja podsystemu runtime'u serwisow zarzadzanych przez `services_repo`
@@ -548,12 +548,12 @@ fn default_services_restart_backoff_max_ms() -> u64 {
 #[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeRole {
-    /// Centralny router — przyjmuje requesty, deleguje do backendow
+    /// Centralny router - przyjmuje requesty, deleguje do backendow
     #[default]
     Router,
-    /// Stacja robocza z lokalnym GPU — moze uruchamiac inferencje
+    /// Stacja robocza z lokalnym GPU - moze uruchamiac inferencje
     Desktop,
-    /// Urzadzenie mobilne — lekki klient mesh
+    /// Urzadzenie mobilne - lekki klient mesh
     Mobile,
 }
 
@@ -582,7 +582,7 @@ pub struct MeshConfig {
 
     /// Wlacz BitTorrent DHT (pkarr-mainline) discovery dla peerow w internecie
     /// bez wspolnego relay. Defaultowo true. Wylacz (`false`) gdy ISP/router
-    /// blokuje BitTorrent UDP traffic — wtedy mainline floodowac bedzie logi
+    /// blokuje BitTorrent UDP traffic - wtedy mainline floodowac bedzie logi
     /// ostrzezeniami "os error 10060". mDNS (LAN) i N0 relays (WAN) dzialaja
     /// dalej bez DHT.
     #[serde(default = "default_true")]
@@ -618,7 +618,7 @@ pub struct MeshConfig {
     pub iroh_relay_url: String,
 }
 
-/// Domyslnie pusty string — iroh uzyje wbudowanego presetu N0.
+/// Domyslnie pusty string - iroh uzyje wbudowanego presetu N0.
 fn default_iroh_relay_url() -> String {
     String::new()
 }
@@ -687,7 +687,7 @@ pub struct ServerConfig {
     pub log_format: String,
 
     /// Opcjonalna konfiguracja mTLS pinning dla Service-to-Core endpointu
-    /// `/core/frame/pickup`. Domyslnie wylaczona (F1a/F1b compat) — production
+    /// `/core/frame/pickup`. Domyslnie wylaczona (F1a/F1b compat) - production
     /// deploy powinien wlaczyc `pickup_required = true` i wpisac fingerprinty.
     #[serde(default)]
     pub mtls: Option<MtlsConfig>,
@@ -698,7 +698,7 @@ pub struct ServerConfig {
     pub tls: Option<TlsConfig>,
 }
 
-/// `[server.tls]` — extra subject alternative names added to the generated
+/// `[server.tls]` - extra subject alternative names added to the generated
 /// per-installation certificate on top of the auto-detected ones (localhost,
 /// hostname, every local IP). Each entry is an IP SAN when it parses as an
 /// IP address, otherwise a DNS SAN.
@@ -799,7 +799,7 @@ pub struct QuicProtocolConfig {
 // =============================================================================
 
 /// Konfiguracja middleware. Po Krok 6 zostaje tylko rate-limit + audit
-/// — request/response filtering przeszło do flow_engine (`pii_filter`
+/// - request/response filtering przeszło do flow_engine (`pii_filter`
 /// node), nie ma już osobnych knobów.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct MiddlewareConfig {
@@ -983,10 +983,10 @@ pub struct ServiceBackend {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum LlmModelCategory {
-    /// Glowny LLM (bielik-11b) — odpowiedzi uzytkownikowi
+    /// Glowny LLM (bielik-11b) - odpowiedzi uzytkownikowi
     #[default]
     Main,
-    /// Analyzer LLM (bielik-1.5b) — analiza dla Memory, tools
+    /// Analyzer LLM (bielik-1.5b) - analiza dla Memory, tools
     Analyzer,
 }
 
@@ -1055,7 +1055,7 @@ pub struct SecurityConfig {
 }
 
 // =============================================================================
-// Wartosci domyslne — funkcje dla serde
+// Wartosci domyslne - funkcje dla serde
 // =============================================================================
 
 fn default_true() -> bool {
@@ -1185,7 +1185,7 @@ fn default_inference_backend() -> String {
 }
 
 // =============================================================================
-// Implementacja — metody NodeConfig
+// Implementacja - metody NodeConfig
 // =============================================================================
 
 impl NodeConfig {
@@ -1199,12 +1199,12 @@ impl NodeConfig {
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
         let content = std::fs::read_to_string(path).map_err(|e| CoreError::ConfigError {
-            message: format!("Nie mozna wczytac pliku konfiguracji: {:?}", path),
+            message: format!("Nie można wczytać pliku konfiguracji: {:?}", path),
             source: e.into(),
         })?;
 
         let config: NodeConfig = toml::from_str(&content).map_err(|e| CoreError::ConfigError {
-            message: "Blad parsowania TOML".to_string(),
+            message: "Błąd parsowania TOML".to_string(),
             source: e.into(),
         })?;
 
@@ -1216,8 +1216,8 @@ impl NodeConfig {
     fn validate(&self) -> Result<()> {
         if self.server.max_total_connections == 0 {
             return Err(CoreError::ConfigError {
-                message: "max_total_connections musi byc > 0".to_string(),
-                source: anyhow::anyhow!("Niepoprawna wartosc: 0"),
+                message: "max_total_connections musi być > 0".to_string(),
+                source: anyhow::anyhow!("Niepoprawna wartość: 0"),
             }
             .into());
         }
@@ -1230,8 +1230,8 @@ impl NodeConfig {
         if let Some(ref mesh) = self.mesh {
             if mesh.enabled && mesh.port == 0 {
                 return Err(CoreError::ConfigError {
-                    message: "mesh.port musi byc > 0 gdy mesh jest wlaczony".to_string(),
-                    source: anyhow::anyhow!("Niepoprawna wartosc portu: 0"),
+                    message: "mesh.port musi być > 0 gdy mesh jest włączony".to_string(),
+                    source: anyhow::anyhow!("Niepoprawna wartość portu: 0"),
                 }
                 .into());
             }
@@ -1260,7 +1260,7 @@ impl NodeConfig {
     pub fn to_toml_string(&self) -> Result<String> {
         toml::to_string_pretty(self).map_err(|e| {
             CoreError::ConfigError {
-                message: "Blad serializacji konfiguracji do TOML".to_string(),
+                message: "Błąd serializacji konfiguracji do TOML".to_string(),
                 source: e.into(),
             }
             .into()
@@ -1385,7 +1385,7 @@ mod vision_config_tests {
     use super::*;
 
     /// An absent `[vision]` section must yield exactly `VisionConfig::default()`
-    /// — the serde field defaults and the manual `Default` impl share the same
+    /// - the serde field defaults and the manual `Default` impl share the same
     /// default fns, so a node without the section keeps today's behavior.
     #[test]
     fn absent_vision_section_equals_default() {
@@ -1399,7 +1399,7 @@ mod vision_config_tests {
 
     /// The default config file written on first boot must serialize cleanly
     /// with the extended `[vision]` section (Option fields skipped by TOML) and
-    /// survive a JSON round-trip — the supervisor hands the section to vision
+    /// survive a JSON round-trip - the supervisor hands the section to vision
     /// workers as `--vision-config` JSON.
     #[test]
     fn vision_config_serializes_to_toml_and_json() {

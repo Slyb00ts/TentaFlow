@@ -1,4 +1,4 @@
-// ===== File: events/retention.rs — the retention sweep that ships WITH the table =====
+// ===== File: events/retention.rs - the retention sweep that ships WITH the table =====
 //
 // §2.9 is explicit that retention arrives together with the log and not later,
 // which is why this module exists in the same change as the schema. The term is
@@ -11,15 +11,15 @@
 // a promise a tenant made about its own data, so it may only be applied to that
 // tenant's rows; `run_events.org_id` is what makes that possible, and the sweep
 // issues one bounded `DELETE` per organisation over the `(org_id, at_ms)` index
-// rather than one cutoff for the whole file. A node with one organisation — the
-// ordinary case — sees exactly its own policy, as before.
+// rather than one cutoff for the whole file. A node with one organisation - the
+// ordinary case - sees exactly its own policy, as before.
 //
 // **Rows no organisation claims are purged on the SHORTEST term on the node.**
 // A row falls into this class when no policy can speak for it: `org_id IS NULL`
 // (a camera, scheduler or maintenance run genuinely started by no tenant), an
 // organisation that has since been deleted, or one whose policy does not
 // resolve. Guessing an owner would fabricate a fact (invariant 6), and leaving
-// the class alone would make it immortal — the file would grow for the life of
+// the class alone would make it immortal - the file would grow for the life of
 // the node and a row whose attribution is merely MISSING would outlive every
 // term on it. Of the terms actually present, the shortest is the only safe one:
 // keeping such a row longer would hold data past somebody's policy, while
@@ -27,7 +27,7 @@
 // losable.
 //
 // Deliveries are not collateral. Only DELIVERED outbox rows are removed, and
-// they are removed on the unattributed cutoff — the outbox carries no tenant
+// they are removed on the unattributed cutoff - the outbox carries no tenant
 // and a delivered row is a spent receipt whose durable copy already lives in
 // `audit_log` under compliance retention. An audit copy still waiting to reach
 // `audit_log` outlives the timeline entry it came from, which is precisely what
@@ -67,7 +67,7 @@ pub struct SweepReport {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetentionTerms {
     /// Active `events` term per organisation, in days. An organisation whose
-    /// policy cannot be resolved is absent — its rows are not swept on somebody
+    /// policy cannot be resolved is absent - its rows are not swept on somebody
     /// else's promise, they fall to `unattributed` like any other row nothing
     /// can speak for.
     pub per_org: BTreeMap<String, i64>,
@@ -76,7 +76,7 @@ pub struct RetentionTerms {
 }
 
 /// Resolves the `events` term of every organisation on the node. `None` when no
-/// organisation resolved a policy at all — with nothing to compare against, an
+/// organisation resolved a policy at all - with nothing to compare against, an
 /// unattributed cutoff would be invented rather than derived, so the sweep
 /// stands down instead.
 pub fn resolve_retention_terms(main_db: &DbPool) -> Result<Option<RetentionTerms>> {
@@ -104,8 +104,8 @@ pub fn resolve_retention_terms(main_db: &DbPool) -> Result<Option<RetentionTerms
 }
 
 /// Cutoffs for one term, evaluated IN SQLite and then bound as parameters, so
-/// the literal matches the stored representation exactly — epoch milliseconds
-/// for `at_ms`, `datetime('now')` text for `delivered_at` — with no client-side
+/// the literal matches the stored representation exactly - epoch milliseconds
+/// for `at_ms`, `datetime('now')` text for `delivered_at` - with no client-side
 /// clock or formatting skew.
 fn cutoffs(conn: &Connection, retention_days: i64) -> Result<(i64, String)> {
     let offset = format!("-{retention_days} days");
@@ -145,8 +145,8 @@ pub fn sweep(main_db: &DbPool, events_pool: &DbPool) -> Result<SweepReport> {
     let (unattributed_ms, unattributed_text) = cutoffs(&conn, terms.unattributed)?;
     // Everything the loop above could not speak for: no tenant on the row, or a
     // tenant with no resolvable policy on this node.
-    // `per_org` is non-empty whenever `resolve_retention_terms` returned Some —
-    // `unattributed` is the minimum over its values — so the exclusion list is
+    // `per_org` is non-empty whenever `resolve_retention_terms` returned Some -
+    // `unattributed` is the minimum over its values - so the exclusion list is
     // always built.
     let placeholders = (2..2 + terms.per_org.len())
         .map(|i| format!("?{i}"))
@@ -181,7 +181,7 @@ pub fn sweep(main_db: &DbPool, events_pool: &DbPool) -> Result<SweepReport> {
 }
 
 /// Runs one sweep synchronously at startup, then daily in the background.
-/// Started from `events::init` — a retention task nobody starts is the same as
+/// Started from `events::init` - a retention task nobody starts is the same as
 /// no retention at all.
 pub fn start_retention_task(main_db: DbPool, events_pool: DbPool) {
     match sweep(&main_db, &events_pool) {
@@ -296,12 +296,12 @@ mod tests {
             .unwrap()
     }
 
-    /// §5.2 of `docs/DOKONCZENIE_RAG_I_ZDARZENIA.md` — "ROZSTRZYGNIĘTE: 30 dni".
+    /// §5.2 of `docs/DOKONCZENIE_RAG_I_ZDARZENIA.md` - "ROZSTRZYGNIĘTE: 30 dni".
     ///
     /// This is the ONE assertion in the file that spells the number out, and it
     /// does so deliberately. Every other test here reads `EVENTS_RETENTION_DAYS`
     /// because what they check is that the sweeper follows the POLICY, whatever
-    /// it says — a literal there would only re-test SQLite's date arithmetic.
+    /// it says - a literal there would only re-test SQLite's date arithmetic.
     /// The default term itself is not a variable, though: it is an owner
     /// decision, weighed in the document against the ≥183 days the AI audit
     /// trail is bound by, and a test that reads the same constant it guards
@@ -312,7 +312,7 @@ mod tests {
     fn the_default_term_is_the_thirty_days_the_decision_fixed() {
         assert_eq!(
             EVENTS_RETENTION_DAYS, 30,
-            "30 days is a recorded owner decision (§5.2), not a tuning knob — \
+            "30 days is a recorded owner decision (§5.2), not a tuning knob - \
              move the document first"
         );
 
@@ -327,7 +327,7 @@ mod tests {
         );
     }
 
-    /// §2.9 — the term comes from the compliance policy. The assertion is on
+    /// §2.9 - the term comes from the compliance policy. The assertion is on
     /// the RESOLVED value, and the sweep is then run against a policy that was
     /// MOVED: a hardcoded 30 would pass the first half and fail the second.
     #[test]
@@ -429,8 +429,8 @@ mod tests {
         );
     }
 
-    /// Rows nothing can speak for — `org_id IS NULL` (camera, scheduler,
-    /// maintenance) and a tenant that is not on this node — are purged on the
+    /// Rows nothing can speak for - `org_id IS NULL` (camera, scheduler,
+    /// maintenance) and a tenant that is not on this node - are purged on the
     /// SHORTEST term present. Never immortal, never folded into the default
     /// organisation: that would invent an owner (invariant 6).
     #[test]
@@ -443,13 +443,8 @@ mod tests {
         at(&pool, "system-fresh", ms_ago(&pool, 1), None);
         // An organisation that has since been deleted from the node: the row
         // still names a tenant, but no policy can be resolved for it.
-        at(
-            &pool,
-            "ghost-stale",
-            ms_ago(&pool, 10),
-            Some("org-gone"),
-        );
-        // Same age, but this tenant IS on the node and keeps 30 days — proof
+        at(&pool, "ghost-stale", ms_ago(&pool, 10), Some("org-gone"));
+        // Same age, but this tenant IS on the node and keeps 30 days - proof
         // the unattributed cutoff is not simply applied to everything.
         at(
             &pool,
@@ -488,7 +483,7 @@ mod tests {
     }
 
     /// An audit copy that has not reached `audit_log` yet must outlive the
-    /// timeline entry it came from — the outbox row is self-contained exactly
+    /// timeline entry it came from - the outbox row is self-contained exactly
     /// so a diagnostic-grade retention term cannot destroy a compliance-grade
     /// record.
     #[test]
@@ -531,7 +526,7 @@ mod tests {
     }
 
     /// A DELIVERED copy is ordinary data and is swept on the unattributed
-    /// cutoff — the outbox carries no tenant of its own, and a delivered row is
+    /// cutoff - the outbox carries no tenant of its own, and a delivered row is
     /// a spent receipt whose durable copy already sits in `audit_log`.
     /// Otherwise the outbox would grow for the life of the node.
     #[test]

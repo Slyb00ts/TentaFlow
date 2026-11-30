@@ -1,7 +1,7 @@
-// ===== File: moe_gemv_bench.rs — co naprawdę osiąga GEMV ekspertów =====
+// ===== File: moe_gemv_bench.rs - co naprawdę osiąga GEMV ekspertów =====
 //
 // Generacja czyta 3,258 GB na token dla Qwen3.6-35B, a llama.cpp robi 68,15
-// tok/s, czyli 222 GB/s — praktycznie sufit tej pamięci. Ścieżka gęsta jest już
+// tok/s, czyli 222 GB/s - praktycznie sufit tej pamięci. Ścieżka gęsta jest już
 // przy 217 GB/s; cały dystans siedzi w GEMV ekspertów. Ten pomiar odpowiada na
 // jedno pytanie: ile bajtów na sekundę ten kernel wyciąga na KAŻDYM z trzech
 // kształtów, których model używa, bez reszty modelu w tle.
@@ -73,7 +73,7 @@ fn main() {
             dev.write(bytemuck::cast_slice(&addrs), &table, 0).unwrap();
 
             // Eight experts spread across the stack, so no two selections share a
-            // cache line of weights — which is what routing actually produces.
+            // cache line of weights - which is what routing actually produces.
             let ids: Vec<i32> = (0..TOP_K as i32).map(|k| k * 31 + 3).collect();
             let ids_dev = dev
                 .alloc(TOP_K * 4, MemKind::Device, Pool::Activations)

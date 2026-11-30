@@ -2,7 +2,7 @@
 # Plik: Dockerfile (vllm-spark-ray)
 # Opis: CIENKA warstwa nad JUZ ZBUDOWANYM obrazem from-source `vllm-spark`
 #       (vLLM 0.34 + torch sm_121a). Dodaje TYLKO rdma-core/libibverbs (RoCE dla
-#       NCCL) i Ray 2.60.0 — wymagane do multi-node tensor-parallel (head+worker,
+#       NCCL) i Ray 2.60.0 - wymagane do multi-node tensor-parallel (head+worker,
 #       --distributed-executor-backend ray). Buduje sie w ~1-2 min (potem cache),
 #       zamiast 20-40 min rebuildu vLLM ze zrodel. Uzywany WYLACZNIE przez deploy
 #       rozproszony (D3); single-node vllm-spark dalej idzie na czystej bazie.
@@ -14,7 +14,7 @@
 ARG BASE_IMAGE=tentaflow/vllm-spark:0.34.0
 FROM ${BASE_IMAGE}
 
-# rdma-core/libibverbs: userspace IB verbs — bez nich NCCL nie otworzy
+# rdma-core/libibverbs: userspace IB verbs - bez nich NCCL nie otworzy
 # libibverbs.so i multi-node TP spadnie z RoCE/ConnectX na wolny TCP.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libibverbs1 librdmacm1 ibverbs-providers rdma-core \

@@ -1,4 +1,4 @@
-// ===== File: flow_engine/expr.rs — CEL expression evaluation over the flow scope (HARNESS_PLAN §3.12) =====
+// ===== File: flow_engine/expr.rs - CEL expression evaluation over the flow scope (HARNESS_PLAN §3.12) =====
 //
 // Single expression engine for every CEL consumer in the flow engine:
 // `condition.expression`, `loop.until`, `map.items` and the generic
@@ -6,7 +6,7 @@
 // `payload`, `artifacts` and `meta` plus caller-supplied extras (`item`,
 // `index`, `iteration`) as top-level CEL variables.
 //
-// Crate choice: `cel` 0.13 — the renamed continuation of `cel-interpreter`
+// Crate choice: `cel` 0.13 - the renamed continuation of `cel-interpreter`
 // (cel-rust project; `cel-interpreter` stopped at 0.10). Sandboxed, no I/O,
 // non-Turing-complete. Hostile input is contained by up-front validation and
 // a budget, not by panic-catching: a length cap, a nesting cap over brackets
@@ -14,7 +14,7 @@
 // list/map literals and panics on the ternary chains it does cover), a
 // wall-clock evaluation deadline, and a dedicated big-stack worker thread for
 // parser/interpreter recursion. The worker's panic-to-error translation is
-// dev/test-only belt-and-braces — the production binary builds with
+// dev/test-only belt-and-braces - the production binary builds with
 // `panic = "abort"`, so a reachable panic aborts the process before any
 // boundary could see it. The real defense is the hostile-input test battery
 // below, pinning that JSON-representable scopes cannot reach known panic
@@ -37,7 +37,7 @@ use super::envelope::FlowValue;
 /// operator chains (`a.a.a…`, `1+1+1…`): every chain link nests the parse
 /// tree one level and consumes at least two characters, debug-build
 /// parse/visit frames run tens of KB per level, and the measured overflow
-/// cliff sits between 383 and 511 levels on a 16 MB stack — so 512 chars
+/// cliff sits between 383 and 511 levels on a 16 MB stack - so 512 chars
 /// (<= 255 levels) on the 32 MB worker stack keeps ~2x headroom. Raising
 /// this limit requires re-running the hostile battery below.
 pub const MAX_EXPR_CHARS: usize = 512;
@@ -51,7 +51,7 @@ pub const MAX_EXPR_CHARS: usize = 512;
 /// re-enters the parser's `expr` rule once per `?`, and tripping the crate's
 /// own depth limit on that shape panics on a `u16` underflow in cel 0.13
 /// (parser.rs:405, debug builds). Checked before parsing; counting ignores
-/// string literals on purpose — a false rejection of brackets or `?` inside
+/// string literals on purpose - a false rejection of brackets or `?` inside
 /// strings is acceptable, a missed deep input is a crash.
 pub const MAX_EXPR_NESTING: usize = 32;
 
@@ -62,15 +62,15 @@ pub const MAX_EXPR_NESTING: usize = 32;
 /// small data plumbing and a second is already generous.
 pub const DEFAULT_EVAL_TIMEOUT_MS: u64 = 1_000;
 
-/// Compiled-program cache size. On overflow the whole cache is cleared —
+/// Compiled-program cache size. On overflow the whole cache is cleared -
 /// flows reuse a small, stable set of expressions, so a full clear is a
 /// one-off cost and keeps the eviction logic trivial.
 const PROGRAM_CACHE_CAP: usize = 256;
 
 /// Stack size for the dedicated parse/evaluate thread. The cel parser burns
-/// over 100 KB of stack per bracket-nesting level in debug builds — 64 nested
+/// over 100 KB of stack per bracket-nesting level in debug builds - 64 nested
 /// parens overflow even an 8 MB stack, and default 2 MB threads (tokio
-/// workers, test threads) die far earlier — so all parser/interpreter
+/// workers, test threads) die far earlier - so all parser/interpreter
 /// recursion runs on a thread with a known-large stack. Sized together with
 /// `MAX_EXPR_CHARS` (see there for the operator-chain depth math) with ~2x
 /// headroom; the reservation is address space, committed lazily.
@@ -155,7 +155,7 @@ impl ExprError {
 /// Read-only view of the data a CEL expression can see. Borrowed from the
 /// envelope by the caller; `extras` carry loop/map locals (`iteration`,
 /// `item`, `index`) bound as top-level variables. Extras are bound last, so
-/// on a name collision the extra wins — callers control extra names.
+/// on a name collision the extra wins - callers control extra names.
 pub struct ExprScope<'a> {
     pub vars: &'a BTreeMap<String, FlowValue>,
     pub payload: &'a FlowValue,
@@ -168,7 +168,7 @@ pub struct ExprScope<'a> {
 /// JSON. `timeout` bounds the wall-clock budget per parse/evaluation pass
 /// (`None` = `DEFAULT_EVAL_TIMEOUT_MS`). Hostile input is rejected by the
 /// length/nesting caps before parsing and by the deadline during evaluation.
-/// Library panics become errors in dev/test builds only — in release
+/// Library panics become errors in dev/test builds only - in release
 /// (`panic = "abort"`) they would abort the process, which is why the
 /// hostile-input tests pin that JSON-representable scopes cannot reach the
 /// crate's known panic sites.
@@ -184,7 +184,7 @@ pub fn evaluate(
 }
 
 /// Strict boolean evaluation for `condition.expression` / `loop.until`:
-/// any non-bool result is an error — no silent truthiness coercion.
+/// any non-bool result is an error - no silent truthiness coercion.
 pub fn evaluate_bool(
     expr: &str,
     scope: &ExprScope,
@@ -201,7 +201,7 @@ pub fn evaluate_bool(
 
 /// JSON projection of a `FlowValue` for the CEL scope. Blob variants
 /// (Audio/Image/Video/Other) expose only a small descriptor
-/// `{kind, mime, size_bytes}` — never bytes; `kind` uses the same snake_case
+/// `{kind, mime, size_bytes}` - never bytes; `kind` uses the same snake_case
 /// tags as the FlowValue serde representation.
 pub fn flow_value_to_json(value: &FlowValue) -> serde_json::Value {
     match value {
@@ -212,7 +212,7 @@ pub fn flow_value_to_json(value: &FlowValue) -> serde_json::Value {
             values
                 .iter()
                 .map(|f| {
-                    // NaN/inf are not representable in JSON — map to null
+                    // NaN/inf are not representable in JSON - map to null
                     // instead of failing the whole scope binding.
                     serde_json::Number::from_f64(f64::from(*f))
                         .map(serde_json::Value::Number)
@@ -235,7 +235,7 @@ fn blob_descriptor(kind: &str, mime: &str, blob_ref: &BlobRef) -> serde_json::Va
     })
 }
 
-/// Length/nesting guards plus a parse-only compile pass (cached — see
+/// Length/nesting guards plus a parse-only compile pass (cached - see
 /// `compiled`'s doc), shared by `evaluate_cel` (which goes on to execute the
 /// program against a scope) and `validate_syntax` (which does not have one).
 fn compile_checked(expr: &str, timeout: Option<Duration>) -> Result<Arc<Program>, ExprError> {
@@ -340,7 +340,7 @@ pub fn evaluate_script(expression: &str, scope: &ExprScope) -> Result<serde_json
     value.json().map_err(|error| ExprError::new(expression, format!("result is not representable as JSON: {error}"))).map_err(Into::into)
 }
 
-/// Validates that `expr` is syntactically well-formed CEL — the same
+/// Validates that `expr` is syntactically well-formed CEL - the same
 /// length/nesting guards and parse pass `evaluate`/`evaluate_bool` run,
 /// without executing the program against any scope. For a caller that
 /// accepts a CEL expression at CONFIG time, before any record/scope exists
@@ -348,7 +348,7 @@ pub fn evaluate_script(expression: &str, scope: &ExprScope) -> Result<serde_json
 /// `C9`/`idempotency-key-cel`), so a malformed expression is rejected at
 /// bind time rather than failing every publish later. Does NOT catch
 /// errors that only show up at evaluation time against a real scope
-/// (an undeclared-variable reference, a type mismatch) — CEL is
+/// (an undeclared-variable reference, a type mismatch) - CEL is
 /// dynamically typed, so those are unavoidably runtime-only.
 pub fn validate_syntax(expr: &str, timeout: Option<Duration>) -> Result<(), ExprError> {
     compile_checked(expr, timeout).map(|_| ())
@@ -375,7 +375,7 @@ fn evaluate_cel(
     // Execution runs on the big-stack worker under the wall-clock budget:
     // interpreter recursion follows AST depth, and the crate has internal
     // `unwrap()`s (e.g. Value -> Val conversion in Context) that are
-    // unreachable for pure-data scopes — pinned by the hostile-input tests,
+    // unreachable for pure-data scopes - pinned by the hostile-input tests,
     // because in release (`panic = "abort"`) a reachable panic would abort
     // the whole process, not surface as a node error.
     let outcome = run_on_eval_stack(
@@ -590,7 +590,7 @@ fn referenced_bindings(program: &Program, scope: &ExprScope) -> Vec<(String, Cel
 
 /// JSON -> CEL conversion. Hand-rolled instead of `cel::to_value` because the
 /// serde path maps every non-negative integer to `UInt`, and cel-rust has no
-/// Int/UInt cross-type overloads — `vars.attempt == 1` would silently compare
+/// Int/UInt cross-type overloads - `vars.attempt == 1` would silently compare
 /// `UInt(1) == Int(1)` and yield false. Integers that fit i64 become `Int`
 /// (the type of CEL integer literals); only values above i64::MAX stay UInt.
 fn json_to_cel(value: &serde_json::Value) -> CelValue {
@@ -603,7 +603,7 @@ fn json_to_cel(value: &serde_json::Value) -> CelValue {
             } else if let Some(u) = n.as_u64() {
                 CelValue::UInt(u)
             } else {
-                // serde_json numbers are i64, u64 or f64 — this branch is the
+                // serde_json numbers are i64, u64 or f64 - this branch is the
                 // f64 case, where as_f64 is always Some.
                 CelValue::Float(n.as_f64().unwrap_or_default())
             }
@@ -623,7 +623,7 @@ fn json_to_cel(value: &serde_json::Value) -> CelValue {
 }
 
 /// Returns the compiled program for `expr`, compiling and caching on miss.
-/// Compilation goes through a full ANTLR-style recursive parser — non-trivial
+/// Compilation goes through a full ANTLR-style recursive parser - non-trivial
 /// for expressions re-evaluated per loop/map iteration, hence the cache.
 /// Failures are not cached: hostile unique expressions would only thrash the
 /// (cheaply failing) parser, while poisoning the cache with garbage keys.
@@ -651,7 +651,7 @@ fn lock_cache(
     cache: &Mutex<HashMap<String, Arc<Program>>>,
 ) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Program>>> {
     // The lock only guards plain HashMap ops, so a poisoned state (panic on
-    // another thread mid-insert) leaves the map structurally valid — recover
+    // another thread mid-insert) leaves the map structurally valid - recover
     // instead of propagating the poison panic.
     cache.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -1111,7 +1111,7 @@ mod tests {
         );
         let err = eval(&over).unwrap_err();
         assert!(err.cause.contains("nesting depth"), "{}", err.cause);
-        // Brackets inside string literals count too — the documented
+        // Brackets inside string literals count too - the documented
         // false-reject trade-off, called out in the error message.
         let in_string = format!("size(\"{}\") > 0", "[".repeat(MAX_EXPR_NESTING + 1));
         let err = eval(&in_string).unwrap_err();
@@ -1135,26 +1135,26 @@ mod tests {
     fn bracketless_deep_recursion_is_contained() {
         // These shapes carry no brackets, so they probe the parser directly
         // at full MAX_EXPR_CHARS on the 16 MB worker stack. The pinned
-        // outcomes matter less than the absence of an abort — any abort here
+        // outcomes matter less than the absence of an abort - any abort here
         // means the pre-parse guard must grow to cover the offending shape.
         //
         // Right-recursive ternary chain: each `?` re-enters the parser's
         // `expr` rule, and the crate's own depth limit panics on a u16
-        // underflow while rejecting that shape (cel 0.13 parser.rs:405) —
+        // underflow while rejecting that shape (cel 0.13 parser.rs:405) -
         // the `?`-aware nesting cap must fire first.
         let unit = "true ? 1 : ";
         let ternary = format!("{}0", unit.repeat((MAX_EXPR_CHARS - 1) / unit.len()));
         assert!(ternary.chars().count() <= MAX_EXPR_CHARS);
         let err = eval(&ternary).unwrap_err();
         assert!(err.cause.contains("nesting depth"), "{}", err.cause);
-        // A chain at the cap must stay usable — the cap rejects pathology,
+        // A chain at the cap must stay usable - the cap rejects pathology,
         // not real ternaries.
         let sane = format!("{}0", unit.repeat(MAX_EXPR_NESTING));
         assert_eq!(eval(&sane).unwrap(), json!(1));
 
         // Unary-operator repetition is consumed by grammar loops (`('!')+`),
         // not recursion. cel 0.13 collapses ANY repetition count to a single
-        // application (its even-count fold discards the result — a broken
+        // application (its even-count fold discards the result - a broken
         // port of cel-go), so N `!` negate once and N `-` negate once;
         // pinned, like the size() deviation, so an upstream fix is noticed.
         let bangs = format!("{}true", "!".repeat(MAX_EXPR_CHARS - 4));
@@ -1168,7 +1168,7 @@ mod tests {
         // shapes at full length must stay parseable on the worker stack.
         let members = format!("a{}", ".a".repeat((MAX_EXPR_CHARS - 1) / 2));
         assert!(members.chars().count() <= MAX_EXPR_CHARS);
-        // `a` is undeclared, so evaluation errors — after a safe parse.
+        // `a` is undeclared, so evaluation errors - after a safe parse.
         assert!(eval(&members).is_err());
         let adds = format!("1{}", "+1".repeat((MAX_EXPR_CHARS - 1) / 2));
         assert!(adds.chars().count() <= MAX_EXPR_CHARS);
@@ -1177,7 +1177,7 @@ mod tests {
 
     #[test]
     fn deeply_nested_scope_json_round_trips() {
-        // serde_json's own wire parser caps nesting at 128 — match that depth
+        // serde_json's own wire parser caps nesting at 128 - match that depth
         // to prove scope binding survives the worst wire-legal input.
         let mut deep = json!(1);
         for _ in 0..128 {
@@ -1197,9 +1197,9 @@ mod tests {
     fn weird_unicode_in_string_literals_and_identifiers() {
         assert_eq!(eval("\"żółć\" + \"💧\"").unwrap(), json!("żółć💧"));
         // cel-rust `size()` on strings counts BYTES, not code points (the CEL
-        // spec says code points) — pinned here so an upstream fix is noticed.
+        // spec says code points) - pinned here so an upstream fix is noticed.
         assert_eq!(eval("size(\"💧💧\")").unwrap(), json!(8));
-        // Emoji are not valid CEL identifiers — parse error, not a panic.
+        // Emoji are not valid CEL identifiers - parse error, not a panic.
         assert!(eval("💥 + 1").is_err());
         // Embedded NUL and RTL override in a literal must not break anything.
         assert!(eval("\"a\u{202e}b\" != \"ab\"").unwrap().as_bool().unwrap());
@@ -1226,7 +1226,7 @@ mod tests {
         // Round-trips through CEL UInt back to the exact JSON number.
         assert_eq!(evaluate("vars.big", &scope, None).unwrap(), json!(u64::MAX));
         // cel-rust has no Int/UInt cross-type equality: comparing a UInt
-        // scope value against a plain int literal is quietly false — same
+        // scope value against a plain int literal is quietly false - same
         // class of deviation as the size()-bytes pin above. A `u`-suffixed
         // uint literal compares correctly.
         assert!(!evaluate_bool("vars.big == 1", &scope, None).unwrap());

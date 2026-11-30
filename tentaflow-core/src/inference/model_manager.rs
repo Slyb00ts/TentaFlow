@@ -74,7 +74,7 @@ pub struct DownloadProgress {
     pub status: DownloadStatus,
 }
 
-/// Manager modeli — pobieranie z HuggingFace, cache lokalny
+/// Manager modeli - pobieranie z HuggingFace, cache lokalny
 pub struct ModelManager {
     models_dir: PathBuf,
     progress_tx: broadcast::Sender<DownloadProgress>,
@@ -106,7 +106,7 @@ impl ModelManager {
         let mut models = Vec::new();
 
         let entries = std::fs::read_dir(&self.models_dir)
-            .with_context(|| format!("Nie mozna odczytac katalogu {:?}", self.models_dir))?;
+            .with_context(|| format!("Nie można odczytać katalogu {:?}", self.models_dir))?;
 
         for entry in entries {
             let entry = entry?;
@@ -123,7 +123,7 @@ impl ModelManager {
             };
 
             let metadata = std::fs::metadata(&path)
-                .with_context(|| format!("Nie mozna odczytac metadanych {:?}", path))?;
+                .with_context(|| format!("Nie można odczytać metadanych {:?}", path))?;
 
             let filename = path
                 .file_name()
@@ -196,14 +196,14 @@ impl ModelManager {
             });
 
             let api = hf_hub::api::tokio::Api::new()
-                .context("Nie udalo sie utworzyc klienta HuggingFace Hub")?;
+                .context("Nie udało się utworzyć klienta HuggingFace Hub")?;
 
             let repo = api.model(repo_id.clone());
 
             // hf-hub pobiera plik do wlasnego cache i zwraca sciezke
             let hf_path = repo.get(&filename).await.with_context(|| {
                 format!(
-                    "Nie udalo sie pobrac pliku '{}' z repozytorium '{}'",
+                    "Nie udało się pobrać pliku '{}' z repozytorium '{}'",
                     filename, repo_id
                 )
             })?;
@@ -232,7 +232,7 @@ impl ModelManager {
             let target = models_dir.join(&filename);
             std::fs::copy(&hf_path, &target).with_context(|| {
                 format!(
-                    "Nie udalo sie skopiowac modelu z {:?} do {:?}",
+                    "Nie udało się skopiować modelu z {:?} do {:?}",
                     hf_path, target
                 )
             })?;
@@ -243,7 +243,7 @@ impl ModelManager {
             if copied_size != file_size {
                 std::fs::remove_file(&target).ok();
                 anyhow::bail!(
-                    "Rozmiar pliku po skopiowaniu ({}) nie zgadza sie z oryginatem ({})",
+                    "Rozmiar pliku po skopiowaniu ({}) nie zgadza się z oryginałem ({})",
                     copied_size,
                     file_size
                 );
@@ -284,7 +284,7 @@ impl ModelManager {
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
 
         std::fs::remove_file(&path)
-            .with_context(|| format!("Nie udalo sie usunac modelu {:?}", path))?;
+            .with_context(|| format!("Nie udało się usunąć modelu {:?}", path))?;
 
         info!(
             "Usuniety model '{}' ({:.1} MB)",
@@ -303,7 +303,7 @@ impl ModelManager {
     /// Laczny rozmiar cache w bajtach
     pub fn cache_size(&self) -> anyhow::Result<u64> {
         let entries = std::fs::read_dir(&self.models_dir)
-            .with_context(|| format!("Nie mozna odczytac katalogu {:?}", self.models_dir))?;
+            .with_context(|| format!("Nie można odczytać katalogu {:?}", self.models_dir))?;
 
         let mut total = 0u64;
         for entry in entries {

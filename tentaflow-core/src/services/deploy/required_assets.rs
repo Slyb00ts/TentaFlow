@@ -52,7 +52,7 @@ fn matches_sha(path: &Path, expected: &str) -> bool {
 }
 
 /// Host path of one asset. `None` when `path` is not a plain file name
-/// (defence in depth — build.rs already rejects such a manifest).
+/// (defence in depth - build.rs already rejects such a manifest).
 pub fn host_path(assets_dir: &Path, asset: &RequiredAsset) -> Option<PathBuf> {
     let name = Path::new(&asset.path);
     let mut components = name.components();
@@ -103,7 +103,7 @@ pub fn materialize_offline(
             return Ok(Some(AssetSource::AlreadyPresent));
         }
         // A truncated or replaced copy would start the engine with a wrong
-        // model — drop it and fetch again.
+        // model - drop it and fetch again.
         let _ = std::fs::remove_file(&dest);
     }
 
@@ -183,7 +183,7 @@ async fn download_asset(
 }
 
 /// Verifies a freshly downloaded file and publishes it under its final name.
-/// A mismatch deletes the download and fails the deploy — a wrong artifact
+/// A mismatch deletes the download and fails the deploy - a wrong artifact
 /// must never reach a running engine.
 fn finalize_download(asset: &RequiredAsset, staging: &Path, dest: &Path) -> DeployResult<()> {
     if !matches_sha(staging, &asset.sha256) {
@@ -262,7 +262,7 @@ pub fn container_binds(manifest: &ServiceManifest) -> DeployResult<Vec<(PathBuf,
         })?;
         if !host.is_file() {
             return Err(DeployError::Other(format!(
-                "required asset {} missing at {} — engine '{}' cannot start without it",
+                "required asset {} missing at {} - engine '{}' cannot start without it",
                 asset.path,
                 host.display(),
                 manifest.engine.id
@@ -273,7 +273,7 @@ pub fn container_binds(manifest: &ServiceManifest) -> DeployResult<Vec<(PathBuf,
     Ok(binds)
 }
 
-/// Fails when any declared asset is missing from the central directory —
+/// Fails when any declared asset is missing from the central directory -
 /// used by the native variant, which mounts nothing but must not start an
 /// engine whose model file is absent.
 pub fn verify_present(manifest: &ServiceManifest) -> DeployResult<()> {

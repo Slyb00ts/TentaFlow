@@ -1,13 +1,13 @@
-// ===== File: modules/tentaquant/project.js — one project: shell, tabs and the Pliki tab (Q06/Q07) =====
+// ===== File: modules/tentaquant/project.js - one project: shell, tabs and the Pliki tab (Q06/Q07) =====
 //
 // The laboratory level lives in the breadcrumb, so a project draws its own,
 // smaller header and its own tab bar (SPEC "Ekrany PROJEKTU"): Notatnik,
-// Studio obwodów, Runy projektu, Pliki and Wyniki — the gallery of §13.6,
+// Studio obwodów, Runy projektu, Pliki and Wyniki - the gallery of §13.6,
 // drawn client-side from `runs.tile_json`, whose tiles open the full-screen
 // run view (Q15).
 //
 // The Pliki tab is the plain CAS listing the wire offers today: upload in
-// 4 MiB chunks (`FileUploadChunkRequest`), delete, and nothing else — there is
+// 4 MiB chunks (`FileUploadChunkRequest`), delete, and nothing else - there is
 // no read-back request in the family, so no screen here pretends to open a file.
 
 import { escapeHtml, escapeAttr, formatBytes, toast } from '/js/utils.js';
@@ -110,10 +110,10 @@ export function drawProjectTab(screen) {
   if (screen.projectTab !== 'results') screen.resultsHost = null;
   if (screen.projectTab === 'studio') { drawStudio(screen, panel); return; }
   // The same table as the laboratory tab, narrowed by the server to this
-  // project — never a client-side slice of somebody else's listing.
+  // project - never a client-side slice of somebody else's listing.
   if (screen.projectTab === 'runs') { screen.showRuns(panel, { projectId: screen.projectId }); return; }
   // The gallery reads the SAME listing the Runy tab does, narrowed by the
-  // server to this project — it never slices the laboratory's rows itself.
+  // server to this project - it never slices the laboratory's rows itself.
   if (screen.projectTab === 'results') { screen.showResults(panel); return; }
   if (screen.projectTab === 'files') { drawFiles(screen, panel); return; }
   drawNotebook(screen, panel);

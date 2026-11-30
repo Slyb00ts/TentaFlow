@@ -2,9 +2,9 @@
 // File: modules/addons.test.js
 // Description: The addons screen's install path against a stubbed transport.
 // Installing TentaNas must hand the admin straight to the TentaNas privilege
-// channel setup step — the app finishes installing unable to run a single
+// channel setup step - the app finishes installing unable to run a single
 // privileged command, and the install request deliberately carries no sudo
-// password — while installing any other package must navigate nowhere.
+// password - while installing any other package must navigate nowhere.
 // Runs under happy-dom with the `/js/` resolver hook.
 // =============================================================================
 
@@ -146,7 +146,7 @@ test('installing TentaNas hands the admin straight to the privilege channel setu
   const sent = calls.find((c) => c.kind === 'addonInstanceInstallRequest');
   assert.ok(sent, 'the install actually ran');
   assert.equal(sent.payload.packageId, 'tentanas');
-  // The install request carries no secret — the owner rejected putting a sudo
+  // The install request carries no secret - the owner rejected putting a sudo
   // password into it, so the elevation step has to come after, not inside.
   assert.ok(!('sudoPassword' in sent.payload), 'no sudo password rides along with the install');
   assert.deepEqual(navigations, [{ id: 'tentanas', params: { setup: '1' } }],

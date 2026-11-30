@@ -1,4 +1,4 @@
-// ===== File: anthropic.rs — Anthropic-compatible Messages API (SPEC §8.1) =====
+// ===== File: anthropic.rs - Anthropic-compatible Messages API (SPEC §8.1) =====
 // POST /v1/messages. A thin translation layer over the SAME internal generate
 // path as /v1/chat/completions: the Anthropic request (system + messages with
 // content blocks, max_tokens, stop_sequences, sampling) is mapped to the
@@ -63,7 +63,7 @@ impl MessageContent {
 
 /// One Anthropic content block. Only `text` blocks carry generation-relevant
 /// content here; other block types (image, tool_use, tool_result) are accepted
-/// and their text, if any, is surfaced — non-text blocks contribute nothing.
+/// and their text, if any, is surfaced - non-text blocks contribute nothing.
 #[derive(Debug, Clone, Deserialize)]
 struct ContentBlock {
     #[serde(rename = "type")]
@@ -190,7 +190,7 @@ fn stop_reason(reason: FinishReason) -> &'static str {
     }
 }
 
-/// POST /v1/messages — Anthropic-compatible chat.
+/// POST /v1/messages - Anthropic-compatible chat.
 pub async fn messages(
     State(state): State<Arc<ServerState>>,
     Json(req): Json<MessagesRequest>,

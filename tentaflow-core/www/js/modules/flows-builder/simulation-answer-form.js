@@ -1,4 +1,4 @@
-// ============ File: simulation-answer-form.js — the result form of a simulated Service step ============
+// ============ File: simulation-answer-form.js - the result form of a simulated Service step ============
 
 import { escapeAttr, escapeHtml } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';

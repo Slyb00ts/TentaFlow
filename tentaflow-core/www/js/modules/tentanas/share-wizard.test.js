@@ -22,7 +22,7 @@ const ksmbdEnv = (status, detail = '') => ({ features: [{ id: 'rdma', status: 'o
 // The values the wire actually carries: `elevation::Mode::as_str` emits
 // 'unset' | 'helper' | 'interactive', and `fleet.rs` puts that straight into
 // `elevationMode`. 'armed'/'unarmed' were this fixture's own invention, which
-// is exactly how the 'unset' regression got through — a node with no channel
+// is exactly how the 'unset' regression got through - a node with no channel
 // at all read as a working one everywhere the UI compared against 'unarmed'.
 const fleet = [
   { nodeId: 'node-orion', nodeName: 'orion', instanceStatus: 'ready', elevationMode: 'helper' },
@@ -245,7 +245,7 @@ test('a node with RDMA offers the TCP + RDMA transport and sends it on the share
   setToggle(toggle, true);
   await flush();
   // Turning it on says out loud that the listener is the node's, not the
-  // share's — nothing about it is silent.
+  // share's - nothing about it is silent.
   assert.match(win.textContent, /Nasłuch RDMA/);
 
   click(nextButton(win));
@@ -273,7 +273,7 @@ test('a node whose probe found no RDMA device shows the option disabled with the
   await flush();
 
   const toggle = win.querySelector('#nas-sw-rdma');
-  assert.ok(toggle, 'the option stays visible — it is never hidden without a trace');
+  assert.ok(toggle, 'the option stays visible - it is never hidden without a trace');
   assert.ok(toggle.hasAttribute('disabled'));
   assert.ok(!toggle.hasAttribute('checked'));
   assert.match(win.textContent, /nie ma sprawnego urządzenia RDMA/);
@@ -282,7 +282,7 @@ test('a node whose probe found no RDMA device shows the option disabled with the
 });
 
 test('an RDMA share edited on a node that lost its device keeps the stored intent', async () => {
-  // The card is down, so the toggle cannot be changed — but an unrelated edit
+  // The card is down, so the toggle cannot be changed - but an unrelated edit
   // must not quietly rewrite the transport the admin chose; the node degrades
   // that share to TCP by itself and picks RDMA back up with the link.
   const share = {
@@ -398,7 +398,7 @@ test('a node that may serve SMB Direct offers it, lists what it costs and sends 
   setToggle(toggle, true);
   await flush();
 
-  // Turning it on says what the RDMA path loses, item by item — the option is
+  // Turning it on says what the RDMA path loses, item by item - the option is
   // a decision, not a speed setting.
   assert.match(win.textContent, /EKSPERYMENTALNY/);
   assert.match(win.textContent, /Bez audytu dostępu/);
@@ -422,7 +422,7 @@ test('a node that may serve SMB Direct offers it, lists what it costs and sends 
 
 test('a node whose RDMA interface carries the default gateway cannot turn SMB Direct on', async () => {
   const screen = screenWith({});
-  screen.environment = ksmbdEnv('exposed', 'enp3s0 192.168.1.20 also carries the default gateway — SMB Direct needs a dedicated storage network');
+  screen.environment = ksmbdEnv('exposed', 'enp3s0 192.168.1.20 also carries the default gateway - SMB Direct needs a dedicated storage network');
   const win = openShareWizard(screen, { users, mountRoot: '/mnt/tentanas' });
   await flush();
 
@@ -432,7 +432,7 @@ test('a node whose RDMA interface carries the default gateway cannot turn SMB Di
   await flush();
 
   const toggle = win.querySelector('#nas-sw-smbdirect');
-  assert.ok(toggle, 'the option stays visible — it is never hidden without a trace');
+  assert.ok(toggle, 'the option stays visible - it is never hidden without a trace');
   assert.ok(toggle.hasAttribute('disabled'));
   assert.ok(!toggle.hasAttribute('checked'));
   assert.match(win.textContent, /nie może serwować SMB Direct/);

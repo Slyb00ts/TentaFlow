@@ -219,7 +219,7 @@ fn user_key_alias_missing_target_denied() {
 }
 
 // ---------------------------------------------------------------------------
-// general-key (ApiKey) — own allowlist only, no admin-bypass
+// general-key (ApiKey) - own allowlist only, no admin-bypass
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -295,7 +295,7 @@ fn models_list_filters_per_principal() {
     set_perm(&db, "flow", "f1", "user", "u1", "allow");
     assert_eq!(visible_ids(&snap, &db, &user("u1")), vec!["f1", "m1"]);
 
-    // general key k1 sees only m2 — a different set.
+    // general key k1 sees only m2 - a different set.
     let k = Principal::ApiKey {
         uid: "k1".to_string(),
     };
@@ -310,7 +310,7 @@ fn models_list_filters_per_principal() {
 fn models_list_hides_alias_when_target_denied() {
     // Consistency with the /v1 gate: an alias the caller is allowed on but
     // whose resolved target they are NOT allowed on must NOT appear on the
-    // list — using it would 404, so advertising it is misleading and leaks
+    // list - using it would 404, so advertising it is misleading and leaks
     // catalog structure. `authorize_model` (the gate) denies it, so the
     // models-list filter (same function) must hide it too. The plain target
     // `m1` itself, being denied, is also absent.

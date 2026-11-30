@@ -1,7 +1,7 @@
-# Manifest serwisu AutoGluon Training — tabularny silnik AutoML (Python).
+# Manifest serwisu AutoGluon Training - tabularny silnik AutoML (Python).
 # Realny trening tabularny przez REST API (POST /train_tabular): ensemble drzew
 # (LightGBM/CatBoost/XGBoost) + leaderboard, klasyfikacja i regresja. Dane (CSV/
-# XLSX) podajesz per job jako base64 — nie ma modelu bazowego, wiec
+# XLSX) podajesz per job jako base64 - nie ma modelu bazowego, wiec
 # requires_model = false. To „silnik best" tabularny obok rust-owego trenera.
 
 [engine]

@@ -2,7 +2,7 @@
 name = "tentaflow-addon-template"
 version = "0.1.0"
 edition = "2021"
-description = "Przykladowy addon dla TentaFlow — szablon do tworzenia wlasnych addonow"
+description = "Przykladowy addon dla TentaFlow - szablon do tworzenia wlasnych addonow"
 
 [lib]
 crate-type = ["cdylib"]

@@ -1,4 +1,4 @@
-// ===== File: mel.rs — CPU log-mel spectrogram matching HF WhisperFeatureExtractor =====
+// ===== File: mel.rs - CPU log-mel spectrogram matching HF WhisperFeatureExtractor =====
 // 16 kHz mono f32 → [80, 3000] log-mel. Semantics mirror the HF/OpenAI
 // reference exactly: pad/truncate to 30 s, centered STFT (n_fft 400, hop 160,
 // periodic Hann, reflect padding), power spectrum, slaney-scale + slaney-norm
@@ -73,7 +73,7 @@ fn mel_filterbank(n_mels: usize) -> Vec<Vec<f32>> {
 }
 
 /// Compute the [n_mels * N_FRAMES] log-mel features (row-major: mel rows,
-/// frame columns — the layout the encoder conv stem expects). Input is 16 kHz
+/// frame columns - the layout the encoder conv stem expects). Input is 16 kHz
 /// mono; it is zero-padded or truncated to 30 s before the STFT.
 pub fn log_mel_spectrogram(samples: &[f32], n_mels: usize) -> Vec<f32> {
     let mut audio = vec![0.0f32; N_SAMPLES];

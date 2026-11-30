@@ -52,7 +52,7 @@ const SHUTDOWN_LEAVING_BUDGET: Duration = Duration::from_secs(2);
 pub struct CoreIdentity {
     pub settings_cipher: Arc<SettingsCipher>,
     pub mesh_security: Arc<MeshSecurity>,
-    /// Ed25519 public key hex — the node id everywhere (mesh, sync, GUI).
+    /// Ed25519 public key hex - the node id everywhere (mesh, sync, GUI).
     pub local_node_id: String,
 }
 
@@ -81,7 +81,7 @@ pub struct CoreNode {
 /// database and starts the write-behind workers that flush into it.
 pub fn open_database(config: &NodeConfig, db_path: &Path) -> Result<DbPool> {
     // The vision settings are frozen before anything vision-related (camera
-    // ingest, detector pools, worker supervisor) can read them — the config
+    // ingest, detector pools, worker supervisor) can read them - the config
     // TOML is the only operator mechanism.
     crate::vision::settings::init(config.vision.clone()).map_err(|e| {
         error!("Vision settings init: {}", e);
@@ -189,7 +189,7 @@ pub fn init_core_state(
     let _ = db::repository::delete_setting(db, "node_id");
 
     let file_master_key = crate::crypto::load_or_create_master_key_in(master_key_dir)
-        .context("Nie udalo sie zaladowac master key z pliku")?;
+        .context("Nie udało się załadować master key z pliku")?;
     let settings_cipher = Arc::new(SettingsCipher::new(&file_master_key));
 
     match crate::crypto::migrate_plaintext_secrets(db, &settings_cipher) {
@@ -498,7 +498,7 @@ impl CoreNode {
 
         let addon_manager = Arc::new(
             AddonManager::new(db.clone(), self.settings_cipher.clone())
-                .context("Blad inicjalizacji AddonManager")?,
+                .context("Błąd inicjalizacji AddonManager")?,
         );
         addon_manager.set_router(router.clone());
         // Tools and custom flow blocks live only in process memory; without
@@ -681,7 +681,7 @@ impl CoreNode {
         // `start_installed_native_instances()` already ran `native_on_enable`
         // for every instance enabled before this restart, and each of them saw
         // no mesh manager (it is set for the first time just above), so they
-        // came up at RF=1. Re-arm exactly those engines, once — a no-op for
+        // came up at RF=1. Re-arm exactly those engines, once - a no-op for
         // instances whose own hook already started replication.
         crate::bus::native::start_replication_for_already_enabled_instances();
 

@@ -1,4 +1,4 @@
-// ===== File: _test-resolver.js — resolves the dashboard's root-absolute imports under node =====
+// ===== File: _test-resolver.js - resolves the dashboard's root-absolute imports under node =====
 // The dashboard imports shared modules by their served path ('/js/lib/sfx.js'),
 // which the browser resolves against the origin. Node has no origin, so the
 // unit-test runner maps that prefix onto the www directory instead of forcing

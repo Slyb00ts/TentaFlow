@@ -5,7 +5,7 @@
 #       do skompilowanych modeli CoreML (.mlmodelc) dla ANE. Kodowanie główne
 #       per_channel_int8: re-kwantyzacja symetryczna na wiersz (ANE 100%,
 #       raport fazy 0). Kodowanie blockwise (uint4 + skala/offset f16 na grupę
-#       64) jest bit-exact z checkpointem, ale CoreML liczy je na CPU — tylko
+#       64) jest bit-exact z checkpointem, ale CoreML liczy je na CPU - tylko
 #       do kontroli. Pisze manifest.json z opisem wycinków i wynikiem verify.
 # Przykład: nice -n 10 python ane_export.py <checkpoint> <out_dir> \
 #             --groups gate_up,down --shapes 256,512,1024 \
@@ -153,7 +153,7 @@ def to_f16_checked(arr, what):
 
 def int8_per_channel(w32):
     """Symetryczna kwantyzacja per wiersz wyjściowy: scale = max|w|/127, q = round(w/scale).
-    Skala jest zaokrąglana do f16 PRZED liczeniem q — model trzyma ją w f16, więc q
+    Skala jest zaokrąglana do f16 PRZED liczeniem q - model trzyma ją w f16, więc q
     liczone względem skali f32 dawałoby inne wagi niż te, które ANE faktycznie
     dekwantyzuje. Zwraca skalę już jako f16 (tę samą, którą dostaje model i verify)."""
     amax = np.abs(w32).max(axis=1, keepdims=True)
@@ -202,7 +202,7 @@ def build_program(parts, t_rows, encoding):
                                                        name=name)
             elif kind == "int8":
                 # iOS16: w = scale * (q - zero_point), skala na kanał wyjściowy (axis=0),
-                # zero_point 0 — jedyna postać, którą kompilator ANE zostawia na ANE.
+                # zero_point 0 - jedyna postać, którą kompilator ANE zostawia na ANE.
                 w = mb.constexpr_affine_dequantize(
                     quantized_data=data, zero_point=np.zeros((data.shape[0],), dtype=np.int8),
                     scale=scale, axis=0, name=name)
@@ -411,7 +411,7 @@ def verify_group(ckpt, out_dir, layer, group, share, t, encoding, seed=20260911)
         shutil.rmtree(pkg)
     convert(build_program(parts, t, encoding), encoding).save(pkg)
     # CPU_ONLY: kernel linear akumuluje w fp16 (rel_L2 ~6e-3 dla K=4096 niezależnie od
-    # compute_precision, także dla gęstej stałej f16) — dlatego jest też GPU jako
+    # compute_precision, także dla gęstej stałej f16) - dlatego jest też GPU jako
     # kontrola i czysty błąd kwantyzacji liczony w numpy (f32). ANE celowo pominięte.
     models = {}
     for label, cu in (("cpu", ct.ComputeUnit.CPU_ONLY), ("gpu", ct.ComputeUnit.CPU_AND_GPU)):

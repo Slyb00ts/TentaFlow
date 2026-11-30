@@ -1,4 +1,4 @@
-// ============ File: notices_tests.rs — BPMN B4.3 incident notices: recipients, dedup, redaction, simulation silence, crash safety ============
+// ============ File: notices_tests.rs - BPMN B4.3 incident notices: recipients, dedup, redaction, simulation silence, crash safety ============
 
 use std::cell::RefCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};

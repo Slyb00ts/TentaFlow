@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_decode_cold.mojo
-# Opis: Pasmo GEMV dekodowania mierzone na ZIMNYM DRAM — kazda iteracja czyta
+# Opis: Pasmo GEMV dekodowania mierzone na ZIMNYM DRAM - kazda iteracja czyta
 #       inny wycinek bufora 4 GiB, wiec Infinity Cache nie ma czego powtorzyc.
 #       Sweep po liczbie wierszy przy stalej dlugosci wiersza rozstrzyga, czy
 #       krotkie kernele traca pasmo przez staly narzut rozbiegu/ogona.

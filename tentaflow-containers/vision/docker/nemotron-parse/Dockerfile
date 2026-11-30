@@ -15,7 +15,7 @@ RUN python3 -m venv /opt/parse-venv
 ENV PATH="/opt/parse-venv/bin:$PATH"
 RUN pip install --no-cache-dir --upgrade pip wheel
 
-# torch+torchvision cu130 dla B300 (sm_103) — osobna warstwa (cache), instalowane
+# torch+torchvision cu130 dla B300 (sm_103) - osobna warstwa (cache), instalowane
 # PRZED reszta zeby pip nie nadpisal ich wariantem CPU przy rozwiazywaniu zaleznosci.
 RUN pip install --no-cache-dir \
       --extra-index-url https://download.pytorch.org/whl/cu130 \
@@ -31,7 +31,7 @@ ENV HF_HUB_ENABLE_HF_TRANSFER=1
 
 # Skrypty pomocnicze parsowania (postprocessing.py, hf_logits_processor.py,
 # latex2html.py) leza w repo HF obok wag i NIE sa instalowane przez transformers
-# — klonujemy je do /app (pomijajac wagi LFS), server.py je importuje.
+# - klonujemy je do /app (pomijajac wagi LFS), server.py je importuje.
 RUN git lfs install --skip-smudge \
     && git clone --depth 1 https://huggingface.co/nvidia/NVIDIA-Nemotron-Parse-v1.2 /tmp/parse-src \
     && mkdir -p /app && cp /tmp/parse-src/*.py /app/ && rm -rf /tmp/parse-src

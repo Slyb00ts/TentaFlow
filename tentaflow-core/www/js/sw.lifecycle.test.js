@@ -1,4 +1,4 @@
-// ============ File: sw.lifecycle.test.js — First installation claims the current page while updates preserve the reload boundary ============
+// ============ File: sw.lifecycle.test.js - First installation claims the current page while updates preserve the reload boundary ============
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

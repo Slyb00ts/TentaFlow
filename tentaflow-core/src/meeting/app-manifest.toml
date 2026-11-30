@@ -1,8 +1,8 @@
 # =============================================================================
-# File: meeting/app-manifest.toml — native app package for Meeting Bot.
+# File: meeting/app-manifest.toml - native app package for Meeting Bot.
 # Registered into the addon_packages catalog at boot (source = "native");
 # the module itself is compiled into core, there is no wasm bundle.
-# Package id is meeting-bot, NOT teams-bot — that id belongs to the WASM
+# Package id is meeting-bot, NOT teams-bot - that id belongs to the WASM
 # sidecar service addon this app drives.
 # =============================================================================
 

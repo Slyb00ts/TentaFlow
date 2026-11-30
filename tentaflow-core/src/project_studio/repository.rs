@@ -1,10 +1,10 @@
-// ===== File: project_studio/repository.rs — CRUD for Project Studio registries =====
+// ===== File: project_studio/repository.rs - CRUD for Project Studio registries =====
 //
 // Two data layers: the central registry (`projects.db`, reached through
 // `db::pool()`) and per-project content (`project.db`, reached through a
 // `DbPool` obtained from `project_db::open`). Core-directory lookups
 // (`user_accounts`, `org_memberships`, `agents`) go through
-// `crate::db::global_pool()` — separate SQLite files cannot be joined, so
+// `crate::db::global_pool()` - separate SQLite files cannot be joined, so
 // display names/emails are resolved per id.
 
 use std::collections::{HashMap, HashSet};
@@ -646,7 +646,7 @@ fn import_name_reserved(
 }
 
 /// Inserts the project row together with the owner membership and any initial
-/// members in ONE transaction — a project can never exist without its owner.
+/// members in ONE transaction - a project can never exist without its owner.
 #[allow(clippy::too_many_arguments)]
 pub fn create_project(
     project_id: &str,
@@ -978,7 +978,7 @@ pub fn move_project(org_id: &str, project_id: &str, new_parent_id: Option<&str>)
 }
 
 /// Renames the project. A `UNIQUE(org_id, name)` violation surfaces as
-/// `Err` whose message contains "UNIQUE" — the dispatcher maps it to
+/// `Err` whose message contains "UNIQUE" - the dispatcher maps it to
 /// BadRequest.
 pub fn update_project_name_desc(
     org_id: &str,
@@ -1070,7 +1070,7 @@ pub fn update_project_name_desc(
 }
 
 /// Replaces the enabled-module set. Modules only gate which tabs/handlers a
-/// project exposes, so switching one off keeps every row it produced — the data
+/// project exposes, so switching one off keeps every row it produced - the data
 /// reappears untouched once the module is switched back on.
 pub fn update_project_modules(org_id: &str, project_id: &str, modules_json: &str) -> Result<bool> {
     let requested: Vec<String> = serde_json::from_str(modules_json)?;
@@ -1773,7 +1773,7 @@ pub fn member_count(project_id: &str) -> Result<u32> {
     Ok(n as u32)
 }
 
-/// All memberships of one user, keyed by project id — used to compose the
+/// All memberships of one user, keyed by project id - used to compose the
 /// project list without one query per project. Expired access is excluded.
 pub fn member_accesses_for_user(user_id: &str) -> Result<HashMap<String, MemberRecord>> {
     let pool = super::db::pool()?;
@@ -2020,7 +2020,7 @@ pub fn has_creator_grant(user_id: &str, org_id: &str) -> Result<bool> {
 }
 
 // =============================================================================
-// Central registry: chats (private per user — every query filters by user_id)
+// Central registry: chats (private per user - every query filters by user_id)
 // =============================================================================
 
 fn read_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<ChatRecord> {
@@ -2128,7 +2128,7 @@ pub fn count_chats(project_id: &str, user_id: &str) -> Result<u32> {
 }
 
 // =============================================================================
-// Core-directory lookups (tentaflow.db — separate pool, no cross-file JOINs)
+// Core-directory lookups (tentaflow.db - separate pool, no cross-file JOINs)
 // =============================================================================
 
 /// Resolves display name + email for a set of user ids from the CORE user
@@ -2377,7 +2377,7 @@ const FILE_COLS: &str =
     "file_id, source_id, path, sha256, size_bytes, mime, status, error, chunk_count, updated_at";
 
 /// Inserts (or refreshes, on `UNIQUE(source_id, path)` conflict) a file row
-/// and resets it to `pending`. Returns the effective `file_id` — a re-upload
+/// and resets it to `pending`. Returns the effective `file_id` - a re-upload
 /// of the same path keeps the original id so its vectors are replaced, not
 /// duplicated.
 pub fn upsert_source_file(
@@ -2495,7 +2495,7 @@ pub fn delete_source_file_row(pool: &DbPool, file_id: &str) -> Result<bool> {
 /// How many rows still reference the blob `files/<sha256>`: source_files rows
 /// PLUS attachment entries embedded in `attachments_json` of test cases, run
 /// items, run steps and tasks (json_each over the arrays). The blob may only
-/// be removed when this drops to zero — counting source_files alone would let
+/// be removed when this drops to zero - counting source_files alone would let
 /// the GC and the source-delete paths eat tester screenshots (risk F.6).
 pub fn blob_ref_count(pool: &DbPool, sha256: &str) -> Result<u32> {
     let conn = pool.read().map_err(read_err)?;
@@ -2523,7 +2523,7 @@ pub fn blob_ref_count(pool: &DbPool, sha256: &str) -> Result<u32> {
 }
 
 /// Every sha256 referenced anywhere (source_files + the four attachments_json
-/// tables), for the files-dir GC — one pass over the tables instead of a
+/// tables), for the files-dir GC - one pass over the tables instead of a
 /// per-blob `blob_ref_count` query for each on-disk file.
 pub fn referenced_blob_sha256s(pool: &DbPool) -> Result<std::collections::HashSet<String>> {
     let conn = pool.read().map_err(read_err)?;
@@ -2697,7 +2697,7 @@ pub fn mark_file_indexing(pool: &DbPool, file_id: &str) -> Result<()> {
 }
 
 /// Writes the terminal state of a job that is still `running`, and returns
-/// whether it actually wrote — `false` means the row was already terminal and
+/// whether it actually wrote - `false` means the row was already terminal and
 /// keeps the status it had.
 ///
 /// The guard is in the STATEMENT, not at the call sites, because the window it
@@ -2705,7 +2705,7 @@ pub fn mark_file_indexing(pool: &DbPool, file_id: &str) -> Result<()> {
 /// deletes its queue row, so a crash in between leaves a queue row whose job
 /// already succeeded. Startup reconciliation then arrives with "interrupted by
 /// restart" and would bury a correct success. One conditional UPDATE makes
-/// "the first terminal status wins" a property of the table — no caller can
+/// "the first terminal status wins" a property of the table - no caller can
 /// forget it, and no caller needs a read-then-write that a second writer could
 /// interleave.
 pub fn finish_ingest_job(pool: &DbPool, job_id: &str, status: &str, error: &str) -> Result<bool> {
@@ -6143,7 +6143,7 @@ mod code_studio_mirror_tests {
     }
 
     /// Workspace role of `user_id`, but ONLY when the row carries this
-    /// project's mirror stamp — a manual grant reads as `None` here, which is
+    /// project's mirror stamp - a manual grant reads as `None` here, which is
     /// exactly what "the mirror owns this row" has to mean.
     fn mirrored(
         db: &DbPool,

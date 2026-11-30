@@ -110,7 +110,7 @@ fn evaluate_finality(
     // an outbox entry for each op it mints, never for a foreign op it merely
     // received and re-indexed into this partition. A foreign op is by definition
     // already delivered (it reached us from its author), so it must NOT count
-    // toward the ack requirement — otherwise a partition that mixes foreign ops
+    // toward the ack requirement - otherwise a partition that mixes foreign ops
     // (per-node hash-chains let many nodes write one partition) could never reach
     // finality (`target_entries.len()` would never match a count inflated by
     // un-deliverable foreign ops). Obligation = "has at least one outbox entry".
@@ -403,7 +403,7 @@ mod tests {
         // CR-W2: per-node hash-chains let MANY nodes write one partition, so after
         // a foreign op is admitted it sits in `get_operations(partition)` but has
         // NO outbox entry (the outbox only tracks locally-minted ops we owe peers).
-        // Finality must not count that foreign op toward the ack requirement —
+        // Finality must not count that foreign op toward the ack requirement -
         // otherwise the partition could never compact. Here a local op (acked) and
         // a foreign op share one partition; compaction must succeed.
         let dir = tempfile::tempdir().unwrap();
@@ -413,7 +413,7 @@ mod tests {
         let foreign = signer();
         let partition = PartitionId::new("addon/contacts/persons/mixed").unwrap();
 
-        // Local mint (node_seq 1 on the local chain) — gets an outbox obligation.
+        // Local mint (node_seq 1 on the local chain) - gets an outbox obligation.
         let local_op = store
             .append_operation(operation(&local, partition.clone(), "local-1"), &local)
             .unwrap();

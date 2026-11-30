@@ -1,4 +1,4 @@
-/* Agent accounts mockups — layout helpers on top of shared/styles.css */
+/* Agent accounts mockups - layout helpers on top of shared/styles.css */
 .pg { padding: 20px 24px; }
 .pg-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
 .pg-head h1 { font-size: 19px; font-weight: 800; }

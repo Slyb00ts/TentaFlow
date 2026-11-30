@@ -10,7 +10,7 @@
 # sasiednich wartosci head_dim i rozrzuca je osobnymi zapisami po 2 bajty.
 #
 # Rozklad bankow jest przy tym najgorszy z mozliwych. Watki 0-15 maja ten sam
-# `row`, a ich adresy roznia sie o `8*BK` wartosci f16, czyli 512 bajtow —
+# `row`, a ich adresy roznia sie o `8*BK` wartosci f16, czyli 512 bajtow -
 # wszystkie trafiaja w ten sam bank. To 16-drozny konflikt razy osiem zapisow.
 #
 # Dopelnienie wiersza tego NIE naprawi: zapis potrzebuje kroku niepodzielnego
@@ -71,7 +71,7 @@ def stage_plain(
 ):
     """Wstawianie bez transpozycji: V idzie tak samo jak K, wektorowo.
 
-    Wynik nie jest uzyteczny dla P*V bez zmiany odczytu na `ldmatrix.trans` —
+    Wynik nie jest uzyteczny dla P*V bez zmiany odczytu na `ldmatrix.trans` -
     to jest DOLNA GRANICA kosztu wstawiania kafla, czyli nagroda do wziecia.
     """
     tid = Int(thread_idx.x)

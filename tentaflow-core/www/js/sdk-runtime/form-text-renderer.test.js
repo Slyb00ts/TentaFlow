@@ -180,7 +180,7 @@ test('Input bubbled native events do not duplicate SDK input/change', () => {
   el.addEventListener('input', (e) => evs.push(['input', e.detail]));
   el.addEventListener('change', (e) => evs.push(['change', e.detail]));
   // Real browsers bubble the inner native control's events to the host
-  // ALONGSIDE the component CustomEvent — each action must still produce
+  // ALONGSIDE the component CustomEvent - each action must still produce
   // exactly one SDK event, and the raw event must never carry through.
   input.value = 'abc';
   input.dispatchEvent(new (globalThis.Event)('input', { bubbles: true }));
@@ -201,7 +201,7 @@ test('Input focusin/focusout re-emit exactly one SDK focus/blur each', () => {
   const evs = [];
   el.addEventListener('focus', (e) => evs.push(['focus', e.detail]));
   el.addEventListener('blur', (e) => evs.push(['blur', e.detail]));
-  // Native focus/blur don't bubble — the renderer listens to focusin/focusout
+  // Native focus/blur don't bubble - the renderer listens to focusin/focusout
   // and re-emits SDK focus/blur. Pre-fix the re-emit re-entered its own
   // listener (same event name on the same host) and recursed; one bubbled
   // focusin/focusout must complete with exactly one SDK event.
@@ -386,7 +386,7 @@ test('Input prefix + suffix adornments render reactively', () => {
   assertEq(suffix.style.display, '');
   assert(el.querySelector('.tf-input-wrap').classList.contains('tf-input-wrap-has-prefix'));
   assert(el.querySelector('.tf-input-wrap').classList.contains('tf-input-wrap-has-suffix'));
-  // Suffix is reactive — a store push updates the adornment text.
+  // Suffix is reactive - a store push updates the adornment text.
   store.applyPatch({
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('sfx'), op: { kind: 'set', value: 'lb' } }],
@@ -586,7 +586,7 @@ test('Input readonly Enter preventDefaults but does NOT submit', () => {
   });
   el.dispatchEvent(ev);
   assertEq(submit, null);
-  // preventDefault MUST run regardless of muted state — a native parent form
+  // preventDefault MUST run regardless of muted state - a native parent form
   // would otherwise submit outside host control.
   assertEq(ev.defaultPrevented, true);
 });
@@ -693,7 +693,7 @@ test('Textarea bubbled native events do not duplicate SDK input/change', () => {
   el.addEventListener('input', (e) => evs.push(['input', e.detail]));
   el.addEventListener('change', (e) => evs.push(['change', e.detail]));
   // Real-browser bubbling: native event reaches the host alongside the
-  // component CustomEvent — exactly one SDK event per action.
+  // component CustomEvent - exactly one SDK event per action.
   ta.value = 'xyz';
   ta.dispatchEvent(new (globalThis.Event)('input', { bubbles: true }));
   ta.dispatchEvent(new (globalThis.Event)('change', { bubbles: true }));
@@ -922,7 +922,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

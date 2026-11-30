@@ -3,7 +3,7 @@
 // Opis: Admin screen: lista userow + grupy. Uzywa <tf-screen> jako shell.
 //       Naglowek = slot="breadcrumb" + slot="header" (.tf-page-header albo
 //       .tf-detail-header) + slot="tabs" (<tf-tabs>). Body na widokach detail
-//       to stack .tf-section-card (brak split/aside — wzorzec wg mockupu
+//       to stack .tf-section-card (brak split/aside - wzorzec wg mockupu
 //       addons-permissions). Nawigacja wstecz idzie przez breadcrumb.
 // =============================================================================
 
@@ -203,23 +203,23 @@ function initials(u) {
 }
 
 // Effective role for display: is_admin is authoritative (a seeded admin can
-// have role='user' in the row while is_admin=1 — same rule as auth_me).
+// have role='user' in the row while is_admin=1 - same rule as auth_me).
 function effectiveRole(u) {
   return u && u.isAdmin ? 'admin' : (u && u.role) || 'user';
 }
 
 function formatRelative(value) {
-  if (!value) return '—';
-  // Accept both epoch seconds and ISO/SQL date strings — the backend sends a
+  if (!value) return '-';
+  // Accept both epoch seconds and ISO/SQL date strings - the backend sends a
   // timestamp string, so Number(value) would be NaN and render "NaN … temu".
   let epochSeconds = Number(value);
   if (!Number.isFinite(epochSeconds)) {
     const parsed = Date.parse(String(value).replace(' ', 'T'));
-    if (!Number.isFinite(parsed)) return '—';
+    if (!Number.isFinite(parsed)) return '-';
     epochSeconds = Math.floor(parsed / 1000);
   }
   const diff = Math.floor(Date.now() / 1000) - epochSeconds;
-  if (!Number.isFinite(diff)) return '—';
+  if (!Number.isFinite(diff)) return '-';
   if (diff < 60) return I18n.t('users.time_now');
   if (diff < 3600) return I18n.t('users.time_min', { n: Math.floor(diff / 60) });
   if (diff < 86400) return I18n.t('users.time_hour', { n: Math.floor(diff / 3600) });
@@ -255,7 +255,7 @@ function renderUserRow(u) {
         </div>
       </td>
       <td><span class="role-pill ${roleClass}">${escapeHtml(roleLabel)}</span></td>
-      <td><div class="group-tag-list">${groupTagsHtml || `<span style="color:var(--text-3); font-size:11px;">—</span>`}</div></td>
+      <td><div class="group-tag-list">${groupTagsHtml || `<span style="color:var(--text-3); font-size:11px;">-</span>`}</div></td>
       <td>${sourcePill}</td>
       <td style="color:var(--text-3); font-size:11px;">${escapeHtml(formatRelative(u.lastLoginAt))}</td>
       <td class="actions-col">
@@ -302,7 +302,7 @@ function renderGroupRow(g) {
         </div>
       </td>
       <td><span class="group-tag">${escapeHtml(I18n.t('users.members_count', { n: g.memberCount || 0 }))}</span></td>
-      <td style="color:var(--text-2); font-size:12px;">${escapeHtml(g.description || '—')}</td>
+      <td style="color:var(--text-2); font-size:12px;">${escapeHtml(g.description || '-')}</td>
       <td class="actions-col">
         <div class="row-actions">
           <tf-button variant="ghost" size="sm" icon="edit" data-action="edit-group" title="${escapeAttr(I18n.t('users.edit'))}"></tf-button>
@@ -933,7 +933,7 @@ function renderMemberRow(u) {
 }
 
 // Per-subject resource permissions (model / flow / alias / addon). Shared by
-// the group detail and the user detail "Uprawnienia" tab — `subjectType` is
+// the group detail and the user detail "Uprawnienia" tab - `subjectType` is
 // 'group' or 'user'; the effective ACL resolution (admin > user > group >
 // default) lives server-side. Adding/removing rows here writes
 // `resource_permissions` and is what the user/group-bound API keys inherit.

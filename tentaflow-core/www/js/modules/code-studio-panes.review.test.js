@@ -9,7 +9,7 @@
 //       own place, so they could disagree about the same patch set.
 //       The functions are not exported (the module pulls the whole dashboard
 //       in), so their source is cut out of the real file by brace matching and
-//       evaluated — the code under test is the shipped code.
+//       evaluated - the code under test is the shipped code.
 // =============================================================================
 
 import { test } from 'node:test';
@@ -75,7 +75,7 @@ const README_HUNK = {
 };
 
 // ---------------------------------------------------------------------------
-// hunkLines — the header is positioning metadata, never a line of the file
+// hunkLines - the header is positioning metadata, never a line of the file
 // ---------------------------------------------------------------------------
 
 test('hunkLines: the repeated @@ header is not emitted as a diff line', () => {
@@ -128,7 +128,7 @@ test('hunkStats/fileStats count only real added and removed lines', () => {
 });
 
 // ---------------------------------------------------------------------------
-// tallyHunks — one arithmetic behind every counter on the screen
+// tallyHunks - one arithmetic behind every counter on the screen
 // ---------------------------------------------------------------------------
 
 const FILES = () => ([

@@ -14,9 +14,9 @@
 #          becomes the floor for every machine that later installs the release
 #          (24.04 would demand 2.39 and lock out Debian 12).
 #          cmake comes from pip, not apt: zvec wants the [3.26, 4) window and
-#          jammy ships 3.22 — the same trick zvec's own docker fallback uses.
+#          jammy ships 3.22 - the same trick zvec's own docker fallback uses.
 #
-# The repo is mounted from a throwaway git worktree, never the working tree —
+# The repo is mounted from a throwaway git worktree, never the working tree -
 # native-libs/ is a build output and a container run must not replace the
 # CUDA-flavoured libraries a developer has locally.
 #
@@ -53,7 +53,7 @@ exec docker run --rm --name tentaflow-m0 \
   bash -euo pipefail -c '
     step() { echo "[ci-local] $(date -u +%H:%M:%S) === $* === free=$(df -Ph /src | tail -1 | awk "{print \$4}")"; }
 
-    step "apt: base toolchain (gcc-11 + cmake<4 + ninja — zvec builds natively only with these)"
+    step "apt: base toolchain (gcc-11 + cmake<4 + ninja - zvec builds natively only with these)"
     apt-get update -qq
     apt-get install -y -qq --no-install-recommends \
       build-essential gcc-11 g++-11 ninja-build git curl wget ca-certificates pkg-config \
@@ -65,7 +65,7 @@ exec docker run --rm --name tentaflow-m0 \
     pip3 install -q "cmake<4" >/dev/null
     hash -r
 
-    step "apt: Vulkan SDK (LunarG) — glslc is what enables the vulkan backend"
+    step "apt: Vulkan SDK (LunarG) - glslc is what enables the vulkan backend"
     wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc > /etc/apt/trusted.gpg.d/lunarg.asc
     CODENAME=$(. /etc/os-release && echo "$VERSION_CODENAME")
     wget -qO /etc/apt/sources.list.d/lunarg-vulkan.list \
@@ -86,5 +86,5 @@ exec docker run --rm --name tentaflow-m0 \
     du -sh native-libs/linux-x86_64/* 2>/dev/null || true
     echo "[ci-local] vulkan artifact present?"
     ls -la native-libs/linux-x86_64/lib-static/llama-cpp/multi/libggml-vulkan.a 2>/dev/null \
-      || echo "[ci-local] MISSING libggml-vulkan.a — the gpu-vulkan variant would be CPU-only"
+      || echo "[ci-local] MISSING libggml-vulkan.a - the gpu-vulkan variant would be CPU-only"
   '

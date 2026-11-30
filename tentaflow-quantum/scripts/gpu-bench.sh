@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: scripts/gpu-bench.sh — build the GPU backend and run the spike D harness =====
+# ===== File: scripts/gpu-bench.sh - build the GPU backend and run the spike D harness =====
 #
 # Release build with feature `wgpu`, then examples/gpu_bench: one Hadamard and a
 # whole GHZ circuit at 20/24/26/28 qubits on the GPU and on the CPU, plus the

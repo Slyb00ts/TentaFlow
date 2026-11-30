@@ -1,4 +1,4 @@
-// ===== File: agent_sink.rs — the `core.task_complete` sink of agent steps in a process =====
+// ===== File: agent_sink.rs - the `core.task_complete` sink of agent steps in a process =====
 //
 // An agent step ends when the agent reports through `core.task_complete`, never
 // by what its last message says. The report is written to

@@ -1,4 +1,4 @@
-// ===== File: benchmark/client.rs — streaming benchmark clients (OpenAI-compatible + Anthropic over HTTP, plus the in-process path) with client-side TTFT/decode timing =====
+// ===== File: benchmark/client.rs - streaming benchmark clients (OpenAI-compatible + Anthropic over HTTP, plus the in-process path) with client-side TTFT/decode timing =====
 
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use super::types::{ApiType, RequestSample, TargetSpec};
 pub struct BenchClient {
     http: reqwest::Client,
     /// In-process path. `None` only when the runtime executor is not wired
-    /// (tests, a Router built without init) — an in-process target then fails
+    /// (tests, a Router built without init) - an in-process target then fails
     /// with a clear error instead of silently degrading to HTTP.
     local: Option<LocalRunner>,
 }
@@ -62,7 +62,7 @@ impl BenchClient {
     /// TTFT = dispatch → first content chunk; total = dispatch → last content
     /// chunk; prefill t/s = prompt_tokens / TTFT; decode t/s uses N-1 intervals
     /// between the first and last token (matching build_external_perf).
-    /// Token counts come ONLY from the response usage — never estimated.
+    /// Token counts come ONLY from the response usage - never estimated.
     pub async fn execute(
         &self,
         target: &TargetSpec,
@@ -386,7 +386,7 @@ fn build_sample(start: Instant, obs: &StreamObservation) -> RequestSample {
     let total_end = obs.stream_end_at.unwrap_or(last).max(last);
     let total_ms = total_end.duration_since(start).as_secs_f64() * 1000.0;
 
-    // prefill t/s = real prompt_tokens over the window up to the first token —
+    // prefill t/s = real prompt_tokens over the window up to the first token -
     // an honest approximation (network + queue + server prefill).
     let prefill_tps = if obs.usage_seen && obs.prompt_tokens > 0 && ttft_ms > 0.0 {
         Some(obs.prompt_tokens as f64 / (ttft_ms / 1000.0))

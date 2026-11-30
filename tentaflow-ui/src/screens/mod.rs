@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: screens/mod.rs
-// Opis: Eksport ekranow aplikacji — odpowiadaja sekcjom web dashboard.
+// Opis: Eksport ekranow aplikacji - odpowiadaja sekcjom web dashboard.
 // =============================================================================
 
 pub mod dashboard;

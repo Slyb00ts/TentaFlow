@@ -17,7 +17,7 @@ use serde_json::{self, json, Value as JsonValue};
 use crate::AbiError;
 
 // =============================================================================
-// SQL host imports — JSON wire (params array in, {rows|row|rows_affected} out).
+// SQL host imports - JSON wire (params array in, {rows|row|rows_affected} out).
 // Matches tentaflow-core/src/addon/host_functions/sql.rs and the addon-sdk
 // SqlValue JSON mapping (TEXT/INTEGER/REAL/NULL; BLOB as {"$bytes": base64}).
 // =============================================================================
@@ -93,7 +93,7 @@ impl SqlValue {
     }
 }
 
-/// A result row — values in column order of the SELECT.
+/// A result row - values in column order of the SELECT.
 pub type Row = Vec<SqlValue>;
 
 const SQL_BUF: usize = 65536;
@@ -275,7 +275,7 @@ pub fn insert_camera(c: &NewCamera) -> Result<String, AbiError> {
     Ok(id)
 }
 
-/// Inserts a camera under an EXPLICIT id — used when the core ingest supervisor
+/// Inserts a camera under an EXPLICIT id - used when the core ingest supervisor
 /// owns the authoritative `cam_<uuid>` id, so the addon row, the live
 /// `camera:<id>` stream and the detection overlay all key on the same id.
 pub fn insert_camera_with_id(id: &str, c: &NewCamera) -> Result<(), AbiError> {
@@ -573,7 +573,7 @@ pub fn delete_model(id: &str) -> Result<u64, AbiError> {
     )
 }
 
-/// Sum of VRAM (MB) over models that count toward the live budget — those whose
+/// Sum of VRAM (MB) over models that count toward the live budget - those whose
 /// status is active or loaded. idle/error/loading models do not occupy VRAM.
 pub fn used_vram_mb() -> Result<i64, AbiError> {
     scalar_i64(
@@ -726,7 +726,7 @@ pub fn list_alarms(
 /// optional: an empty `severity`/`camera_id`/`text` and a 0 `from`/`to` mean "no
 /// constraint on that column". `text` matches case-insensitively against either
 /// the alarm type or the message (LIKE %text%). This is the REAL backend for the
-/// Search tab's attribute mode — no AI required.
+/// Search tab's attribute mode - no AI required.
 pub fn search_alarms(
     severity: &str,
     text: &str,
@@ -1023,7 +1023,7 @@ pub fn list_audit(
     Ok(rows.iter().map(row_to_audit).collect())
 }
 
-/// Total number of audit entries (unfiltered) — drives the header counter.
+/// Total number of audit entries (unfiltered) - drives the header counter.
 pub fn count_audit() -> Result<i64, AbiError> {
     scalar_i64("SELECT COUNT(*) FROM audit_log", &[])
 }
@@ -1190,7 +1190,7 @@ pub fn delete_zone(id: &str) -> Result<u64, AbiError> {
 
 /// Reads the persisted weekly schedule JSON for a camera (the `polygon` column of
 /// the camera's `kind='schedule'` row), or None when no schedule was ever saved.
-/// The JSON is a 5×7 array of profile codes (`""`/`day`/`night`) — the row index
+/// The JSON is a 5×7 array of profile codes (`""`/`day`/`night`) - the row index
 /// is the hour band, the column index is the weekday.
 pub fn get_schedule(camera_id: &str) -> Result<Option<String>, AbiError> {
     let sql = "SELECT polygon FROM zones WHERE camera_id = ?1 AND kind = 'schedule' LIMIT 1";

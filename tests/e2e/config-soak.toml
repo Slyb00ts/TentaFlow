@@ -1,5 +1,5 @@
 # ============================================================================
-# File: tests/e2e/config-soak.toml — config for M3.W14 24h soak run
+# File: tests/e2e/config-soak.toml - config for M3.W14 24h soak run
 # ============================================================================
 #
 # Purpose: long-running tentaflow instance with monitoring enabled, isolated

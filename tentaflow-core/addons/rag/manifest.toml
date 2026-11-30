@@ -2,7 +2,7 @@
 id = "rag"
 name = "RAG"
 version = "0.1.12"
-description = "Niezalezne instancje RAG — kolekcje, ingest dokumentow (parse + chunk + embedding), wyszukiwanie wektorowe i graf wiedzy."
+description = "Niezależne instancje RAG - kolekcje, ingest dokumentów (parse + chunk + embedding), wyszukiwanie wektorowe i graf wiedzy."
 category = "AI"
 keywords = ["rag", "retrieval", "embeddings", "vector", "graph", "ingest", "dokumenty"]
 author = "TentaFlow"
@@ -15,7 +15,7 @@ wasm_file = "addon.wasm"
 
 # --- Uprawnienia ---
 # Uwaga: czesc uprawnien (vector.read, graph.read/write, document.write, flow.invoke)
-# jeszcze nie jest uzywana przez ingest — zadeklarowane swiadomie dla query/graph
+# jeszcze nie jest uzywana przez ingest - zadeklarowane swiadomie dla query/graph
 # slice (Etap 1/2), nie sa przypadkowe.
 
 [[permission]]
@@ -33,13 +33,13 @@ risk = "medium"
 [[permission]]
 id = "vector.read"
 display_name = "Wyszukiwanie wektorowe"
-description = "k-NN nad przestrzenia wektorowa 'passages' instancji RAG."
+description = "k-NN nad przestrzenią wektorową 'passages' instancji RAG."
 risk = "low"
 
 [[permission]]
 id = "vector.write"
-display_name = "Zapis wektorow"
-description = "Upsert/delete wektorow chunkow w przestrzeni 'passages'."
+display_name = "Zapis wektorów"
+description = "Upsert/delete wektorów chunków w przestrzeni 'passages'."
 risk = "medium"
 
 [[permission]]
@@ -56,32 +56,32 @@ risk = "medium"
 
 [[permission]]
 id = "document.read"
-display_name = "Odczyt plikow zrodlowych"
+display_name = "Odczyt plików źródłowych"
 description = "Czyta surowe pliki (PDF/obraz) z per-instance document store."
 risk = "low"
 
 [[permission]]
 id = "document.write"
-display_name = "Zapis plikow zrodlowych"
-description = "Zapisuje wgrane pliki zrodlowe do per-instance document store."
+display_name = "Zapis plików źródłowych"
+description = "Zapisuje wgrane pliki źródłowe do per-instance document store."
 risk = "medium"
 
 [[permission]]
 id = "document.parse"
-display_name = "Parsowanie dokumentow"
-description = "Parsuje obrazy stron dokumentow na markdown przez alias rag-parse."
+display_name = "Parsowanie dokumentów"
+description = "Parsuje obrazy stron dokumentów na markdown przez alias rag-parse."
 risk = "medium"
 
 [[permission]]
 id = "llm.generate"
-display_name = "Generowanie embeddingow / LLM"
-description = "Wola modele embeddingow (rag-embeddings) i LLM (rag-llm) przez host."
+display_name = "Generowanie embeddingów / LLM"
+description = "Woła modele embeddingów (rag-embeddings) i LLM (rag-llm) przez host."
 risk = "medium"
 
 [[permission]]
 id = "flow.invoke"
-display_name = "Uruchamianie flow zapytan"
-description = "Wyzwala flow zapytania RAG (retrieval -> rerank -> llm) — Etap 1."
+display_name = "Uruchamianie flow zapytań"
+description = "Wyzwala flow zapytania RAG (retrieval -> rerank -> llm) - Etap 1."
 risk = "medium"
 
 [[permission]]
@@ -93,13 +93,13 @@ risk = "low"
 [[permission]]
 id = "state.read"
 display_name = "Odczyt stanu instancji"
-description = "Czyta instancyjny stan KV (m.in. nazwe published query-flow z install)."
+description = "Czyta instancyjny stan KV (m.in. nazwę published query-flow z install)."
 risk = "low"
 
 [[permission]]
 id = "state.write"
 display_name = "Zapis stanu instancji"
-description = "Zapis instancyjnego stanu KV (rezerwa pod cache zapytan RAG)."
+description = "Zapis instancyjnego stanu KV (rezerwa pod cache zapytań RAG)."
 risk = "low"
 
 # --- Aliasy modeli: WLASNOSC PLATFORMY, nie addona ---
@@ -112,16 +112,16 @@ risk = "low"
 # Code Studio, wiec zatrzymanie tego addona wylaczalo im baze wiedzy. Alias bez
 # addonowego wlasciciela nie ma tego cyklu zycia.
 #
-# Aliasy platformowe sa `public` — addon wymaga ponizej `required = true`, a
+# Aliasy platformowe sa `public` - addon wymaga ponizej `required = true`, a
 # `compute_uses_alias_status_within_tx` odrzuca `private` jako `denied`.
 
 # --- Aliasy konsumowane przez addon ---
-# rag-llm i rag-reranker sa dla query slice (Etap 1) — swiadomie required=false.
+# rag-llm i rag-reranker sa dla query slice (Etap 1) - swiadomie required=false.
 
 [[uses_alias]]
 id = "rag-embeddings"
 required = true
-reason = "Generowanie wektorow chunkow podczas ingestu."
+reason = "Generowanie wektorów chunków podczas ingestu."
 
 [[uses_alias]]
 id = "rag-llm"
@@ -131,18 +131,18 @@ reason = "Generowanie odpowiedzi w flow zapytania (Etap 1)."
 [[uses_alias]]
 id = "rag-reranker"
 required = false
-reason = "Re-ranking kandydatow w retrievalu (Etap 1)."
+reason = "Re-ranking kandydatów w retrievalu (Etap 1)."
 
 [[uses_alias]]
 id = "rag-parse"
 required = true
-reason = "Parsowanie obrazow stron PDF/skanow na markdown (ingest image/PDF go wymaga)."
+reason = "Parsowanie obrazów stron PDF/skanów na markdown (ingest image/PDF go wymaga)."
 
-# Detektory struktury — required=false (pod przyszle nody flow-ingestu page/table/ocr).
+# Detektory struktury - required=false (pod przyszle nody flow-ingestu page/table/ocr).
 [[uses_alias]]
 id = "rag-page-elements"
 required = false
-reason = "Detekcja elementow strony w flow-ingescie (page_detect_pages)."
+reason = "Detekcja elementów strony w flow-ingescie (page_detect_pages)."
 
 [[uses_alias]]
 id = "rag-table-structure"
@@ -152,7 +152,7 @@ reason = "Detekcja struktury tabel w flow-ingescie (table_structure)."
 [[uses_alias]]
 id = "rag-graphic-elements"
 required = false
-reason = "Detekcja elementow graficznych w flow-ingescie."
+reason = "Detekcja elementów graficznych w flow-ingescie."
 
 [[uses_alias]]
 id = "rag-ocr"
@@ -182,13 +182,13 @@ name = "created_at"
 type = "int"
 indexed = false
 
-# collection_id — indeksowane, by query-flow mogl filtrowac retrieval po kolekcji.
+# collection_id - indeksowane, by query-flow mogl filtrowac retrieval po kolekcji.
 [[vector_namespace.fields]]
 name = "collection_id"
 type = "str"
 indexed = true
 
-# text — tresc chunka przechowywana przy wektorze, by query-flow (vector search)
+# text - tresc chunka przechowywana przy wektorze, by query-flow (vector search)
 # mogl zwrocic ja przez output_fields i zbudowac kontekst dla LLM bez siegania do
 # instancyjnego SQLite z poziomu wezla flow. Nieindeksowane (nie filtrujemy po tresci).
 [[vector_namespace.fields]]
@@ -208,7 +208,7 @@ dimensions = 1024
 distance = "cosine"
 data_class = "C"
 
-# node_id — znormalizowane id encji (klucz wezla grafu). Indeksowane: hit k-NN zwraca
+# node_id - znormalizowane id encji (klucz wezla grafu). Indeksowane: hit k-NN zwraca
 # je przez output_fields, by skan wiedzial KTORA encja jest kandydatem (ref_id to tylko
 # hash, nie da sie z niego odzyskac node_id).
 [[vector_namespace.fields]]
@@ -216,7 +216,7 @@ name = "node_id"
 type = "str"
 indexed = true
 
-# label — typ encji (Person/City/...). Indeksowany: similarity-merge laczymy tylko
+# label - typ encji (Person/City/...). Indeksowany: similarity-merge laczymy tylko
 # encje TEGO SAMEGO typu (jak type-based), wiec filtrujemy k-NN po label.
 [[vector_namespace.fields]]
 name = "label"
@@ -226,7 +226,7 @@ indexed = true
 # --- Flowy: WLASNOSC PLATFORMY, nie addona ---
 # Flowy `ingest`, `query` i `retrieval-round` jada z TentaFlow (seed rdzenia,
 # `db/seed.rs::seed_platform_rag_flows`) pod stalymi nazwami `core:rag-*`. Addon
-# wola je po tych nazwach — patrz QUERY_FLOW_MODEL / INGEST_FLOW_MODEL w src/lib.rs.
+# wola je po tych nazwach - patrz QUERY_FLOW_MODEL / INGEST_FLOW_MODEL w src/lib.rs.
 #
 # Dlaczego nie `[[engine_flow]]`: bez zainstalowanego addona nie istnial ZADEN flow
 # ingestu ani zapytania, a Projekty potrzebuja dokladnie tych samych, zeby nie
@@ -252,7 +252,7 @@ show_in_catalog = true
 entry_panel = "main"
 title = "RAG"
 icon = "rag-db"
-description = "Kolekcje, ingest dokumentow i wyszukiwanie semantyczne."
+description = "Kolekcje, ingest dokumentów i wyszukiwanie semantyczne."
 sort_order = 30
 
 [storage]
@@ -276,8 +276,8 @@ auto_start = false
 
 [[tool]]
 id = "create_collection"
-display_name = "Utworz kolekcje"
-description = "Tworzy nowa kolekcje dokumentow w instancji RAG."
+display_name = "Utwórz kolekcję"
+description = "Tworzy nową kolekcję dokumentów w instancji RAG."
 keywords = ["rag", "collection", "kolekcja", "create"]
 
 [[tool.parameter]]
@@ -295,31 +295,31 @@ keywords = ["rag", "collection", "list"]
 [[tool]]
 id = "ask"
 display_name = "Zapytanie RAG"
-description = "Retrieval + LLM: zadaje pytanie do kolekcji i zwraca odpowiedz z cytatami."
+description = "Retrieval + LLM: zadaje pytanie do kolekcji i zwraca odpowiedź z cytatami."
 keywords = ["rag", "ask", "query", "pytanie", "retrieval", "answer"]
 
 [[tool.parameter]]
 name = "collection_id"
 param_type = "string"
-description = "Identyfikator kolekcji, ktorej dotyczy pytanie."
+description = "Identyfikator kolekcji, której dotyczy pytanie."
 required = true
 
 [[tool.parameter]]
 name = "question"
 param_type = "string"
-description = "Pytanie uzytkownika."
+description = "Pytanie użytkownika."
 required = true
 
 [[tool.parameter]]
 name = "top_k"
 param_type = "integer"
-description = "Liczba pasazy do pobrania (domyslnie 10)."
+description = "Liczba pasaży do pobrania (domyślnie 10)."
 required = false
 
 [[tool]]
 id = "ingest_document"
 display_name = "Ingest dokumentu"
-description = "Pelny pipeline ingestu: parse -> chunking -> embedding -> upsert wektorow + zapis chunkow."
+description = "Pełny pipeline ingestu: parse -> chunking -> embedding -> upsert wektorów + zapis chunków."
 keywords = ["rag", "ingest", "document", "parse", "embed"]
 
 [[tool.parameter]]
@@ -331,13 +331,13 @@ required = true
 [[tool.parameter]]
 name = "doc_id_blob"
 param_type = "string"
-description = "Identyfikator pliku zrodlowego w document store (z document_put)."
+description = "Identyfikator pliku źródłowego w document store (z document_put)."
 required = true
 
 [[tool.parameter]]
 name = "filename"
 param_type = "string"
-description = "Nazwa pliku (do wyswietlenia)."
+description = "Nazwa pliku (do wyświetlenia)."
 required = true
 
 [[tool.parameter]]
@@ -349,12 +349,12 @@ required = true
 [[tool]]
 id = "ingest_drain"
 display_name = "Worker kolejki ingestu"
-description = "Przetwarza jeden najstarszy job ingestu w kolejce (parse -> chunk -> embed). Wolany przez scheduled job core w tle, zeby upload nie blokowal polaczenia."
+description = "Przetwarza jeden najstarszy job ingestu w kolejce (parse -> chunk -> embed). Wołany przez scheduled job core w tle, żeby upload nie blokował połączenia."
 keywords = ["rag", "ingest", "queue", "worker", "drain", "background"]
 
 [[tool]]
 id = "list_documents"
-display_name = "Lista dokumentow"
+display_name = "Lista dokumentów"
 description = "Zwraca dokumenty w kolekcji wraz ze statusem ingestu."
 keywords = ["rag", "documents", "list"]
 
@@ -367,7 +367,7 @@ required = true
 [[tool]]
 id = "ingest_status"
 display_name = "Status ingestu"
-description = "Zwraca status, postep i ewentualny blad joba ingestu."
+description = "Zwraca status, postęp i ewentualny błąd joba ingestu."
 keywords = ["rag", "ingest", "status", "job"]
 
 [[tool.parameter]]
@@ -382,32 +382,32 @@ required = true
 
 [[tool]]
 id = "delete_collection"
-display_name = "Usun kolekcje"
-description = "Usuwa kolekcje kaskadowo (dokumenty, chunki, wektory, graf przez odwracalny cleanup outboxu)."
+display_name = "Usuń kolekcję"
+description = "Usuwa kolekcję kaskadowo (dokumenty, chunki, wektory, graf przez odwracalny cleanup outboxu)."
 keywords = ["rag", "collection", "delete", "usun"]
 
 [[tool.parameter]]
 name = "collection_id"
 param_type = "string"
-description = "Identyfikator kolekcji do usuniecia."
+description = "Identyfikator kolekcji do usunięcia."
 required = true
 
 [[tool]]
 id = "delete_document"
-display_name = "Usun dokument"
-description = "Usuwa pojedynczy dokument: chunki, wektory 'passages' i jego wklad do grafu."
+display_name = "Usuń dokument"
+description = "Usuwa pojedynczy dokument: chunki, wektory 'passages' i jego wkład do grafu."
 keywords = ["rag", "document", "delete", "usun"]
 
 [[tool.parameter]]
 name = "document_id"
 param_type = "string"
-description = "Identyfikator dokumentu do usuniecia."
+description = "Identyfikator dokumentu do usunięcia."
 required = true
 
 [[tool]]
 id = "collection_ingest_status"
 display_name = "Status ingestu kolekcji"
-description = "Zagregowany status ingestu kolekcji: liczniki dokumentow per status + ile ma graph_partial."
+description = "Zagregowany status ingestu kolekcji: liczniki dokumentów per status + ile ma graph_partial."
 keywords = ["rag", "ingest", "status", "collection"]
 
 [[tool.parameter]]
@@ -418,8 +418,8 @@ required = true
 
 [[tool]]
 id = "list_conflicts"
-display_name = "Lista konfliktow"
-description = "Listuje konflikty MemGraphRAG z opcjonalnym filtrem statusu i paginacja."
+display_name = "Lista konfliktów"
+description = "Listuje konflikty MemGraphRAG z opcjonalnym filtrem statusu i paginacją."
 keywords = ["rag", "conflict", "list", "konflikt"]
 
 [[tool.parameter]]
@@ -431,19 +431,19 @@ required = false
 [[tool.parameter]]
 name = "limit"
 param_type = "integer"
-description = "Rozmiar strony (cap 200, domyslnie 50)."
+description = "Rozmiar strony (cap 200, domyślnie 50)."
 required = false
 
 [[tool.parameter]]
 name = "offset"
 param_type = "integer"
-description = "Przesuniecie strony."
+description = "Przesunięcie strony."
 required = false
 
 [[tool]]
 id = "conflict_detail"
-display_name = "Szczegoly konfliktu"
-description = "Szczegoly konfliktu po dedup_key: grupa, czlonkowie (fakty), dowody zrodlowe i decyzja A_res."
+display_name = "Szczegóły konfliktu"
+description = "Szczegóły konfliktu po dedup_key: grupa, członkowie (fakty), dowody źródłowe i decyzja A_res."
 keywords = ["rag", "conflict", "detail", "evidence"]
 
 [[tool.parameter]]
@@ -455,7 +455,7 @@ required = true
 [[tool]]
 id = "resolve_escalated"
 display_name = "Rozstrzygnij eskalowany konflikt"
-description = "Reczne rozstrzygniecie konfliktu 'escalated': keep_winner (tombstone przegranych odwracalnie) albo dismiss."
+description = "Ręczne rozstrzygnięcie konfliktu 'escalated': keep_winner (tombstone przegranych odwracalnie) albo dismiss."
 keywords = ["rag", "conflict", "resolve", "escalated", "admin"]
 
 [[tool.parameter]]
@@ -473,13 +473,13 @@ required = true
 [[tool.parameter]]
 name = "winner_fact_key"
 param_type = "string"
-description = "Klucz zwycieskiego faktu (wymagany dla keep_winner)."
+description = "Klucz zwycięskiego faktu (wymagany dla keep_winner)."
 required = false
 
 [[tool]]
 id = "graph_explore"
 display_name = "Eksplorator grafu"
-description = "Sasiedztwo encji w 'kg_active' (po node_id albo nazwie) z faktami i provenance. Cap wezlow/krawedzi."
+description = "Sąsiedztwo encji w 'kg_active' (po node_id albo nazwie) z faktami i provenance. Cap węzłów/krawędzi."
 keywords = ["rag", "graph", "explore", "graf", "encja"]
 
 [[tool.parameter]]
@@ -491,22 +491,22 @@ required = false
 [[tool.parameter]]
 name = "node_id"
 param_type = "string"
-description = "Znormalizowane id wezla (alternatywa dla entity_query)."
+description = "Znormalizowane id węzła (alternatywa dla entity_query)."
 required = false
 
 [[tool.parameter]]
 name = "limit"
 param_type = "integer"
-description = "Cap liczby sasiadow/faktow (max 60)."
+description = "Cap liczby sąsiadów/faktów (max 60)."
 required = false
 
-# A_uni (MemGraphRAG D5): Structural Unification — skan kandydatow merge encji + scalanie.
+# A_uni (MemGraphRAG D5): Structural Unification - skan kandydatow merge encji + scalanie.
 # Wolalny przez Scheduler (interval) ORAZ recznie. Konsumuje tez konflikty
 # 'resolved_merge_pending' z A_res (D4).
 [[tool]]
 id = "entity_merge_scan"
 display_name = "Skan scalania encji"
-description = "A_uni (0 LLM w detekcji): wykrywa kandydatow merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyzej progu twardego auto-scala aliasy w kanoniczny wezel (odwracalnie, przez outbox), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje tez 'resolved_merge_pending' z A_res."
+description = "A_uni (0 LLM w detekcji): wykrywa kandydatów merge encji (type-based: ten sam typ + podobna nazwa; similarity-based: embedding nazwy, k-NN). Powyżej progu twardego auto-scala aliasy w kanoniczny węzeł (odwracalnie, przez outbox), w szarej strefie tworzy konflikt 'entity_merge' (open) dla A_res. Konsumuje też 'resolved_merge_pending' z A_res."
 keywords = ["rag", "entity", "merge", "unification", "alias", "dedup"]
 
 [[tool.parameter]]
@@ -525,11 +525,11 @@ required = false
 [[tool]]
 id = "entity_merge_undo"
 display_name = "Cofnij scalanie encji"
-description = "Cofa zastosowany merge encji (R5): z entity_merge_log odtwarza inverse-outbox (przywraca krawedzie aliasu, kasuje dodane kanoniczne gdy nie sa wspoldzielone), oznacza alias 'reverted'. Pelna sciezka odwrocenia."
+description = "Cofa zastosowany merge encji (R5): z entity_merge_log odtwarza inverse-outbox (przywraca krawędzie aliasu, kasuje dodane kanoniczne gdy nie są współdzielone), oznacza alias 'reverted'. Pełna ścieżka odwrócenia."
 keywords = ["rag", "entity", "merge", "undo", "revert", "alias"]
 
 [[tool.parameter]]
 name = "alias_id"
 param_type = "string"
-description = "Znormalizowane id aliasu do cofniecia merge'u."
+description = "Znormalizowane id aliasu do cofnięcia merge'u."
 required = true

@@ -1,4 +1,4 @@
-// ===== File: qwen3moe.ron — Qwen3-MoE tensor-role map (GGUF + HF naming) =====
+// ===== File: qwen3moe.ron - Qwen3-MoE tensor-role map (GGUF + HF naming) =====
 // Per-head QK-norm (head_dim) like dense Qwen3, routed experts via
 // ffn_gate_inp + ffn_*_exps. Routing weights are renormalized after top-k
 // (expert_weights_norm in the GGUF metadata). No shared expert.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — TentaQuant · Nowe laboratorium (Q14)</title>
+<title>TentaFlow - TentaQuant · Nowe laboratorium (Q14)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/tentaquant.css?v=1">
@@ -155,7 +155,7 @@
         <div class="page-head">
           <div>
             <div class="page-title">TentaQuant</div>
-            <div class="page-sub">Laboratoria kwantowe, do których masz dostęp — członkostwo nadaje administrator w Addons → instancja → Uprawnienia.</div>
+            <div class="page-sub">Laboratoria kwantowe, do których masz dostęp - członkostwo nadaje administrator w Addons → instancja → Uprawnienia.</div>
           </div>
           <div class="page-actions">
             <button class="btn btn-secondary"><!-- otwiera: Addons · katalog --><svg class="icon"><use href="#i-external"/></svg>Katalog w Addons</button>
@@ -265,7 +265,7 @@
               <div class="qc-stat"><div class="v">4</div><div class="l">projekty</div></div>
               <div class="qc-stat"><div class="v">57</div><div class="l">runów</div></div>
               <div class="qc-stat"><div class="v">tylko Ty</div><div class="l">dostęp</div></div>
-              <div class="qc-stat"><div class="v">—</div><div class="l">konto IBM</div></div>
+              <div class="qc-stat"><div class="v">-</div><div class="l">konto IBM</div></div>
             </div>
             <div class="qc-foot">
               <div class="flex align-center gap-sm">
@@ -306,7 +306,7 @@
 
         <div class="callout" style="margin-top:14px">
           <svg class="icon"><use href="#i-info"/></svg>
-          <div>Nie widzisz laboratorium, do którego powinnaś mieć dostęp? Członkostwo to uprawnienie <b>quant.read</b> instancji — nadaje je administrator w <b>Addons → TentaQuant → instancja → Uprawnienia</b>. Udostępnienie Ci pojedynczego projektu nie otwiera całego laboratorium.</div>
+          <div>Nie widzisz laboratorium, do którego powinnaś mieć dostęp? Członkostwo to uprawnienie <b>quant.read</b> instancji - nadaje je administrator w <b>Addons → TentaQuant → instancja → Uprawnienia</b>. Udostępnienie Ci pojedynczego projektu nie otwiera całego laboratorium.</div>
         </div>
 
       </main>
@@ -327,7 +327,7 @@
               <span class="line"></span>
               <div class="step active"><span class="n">4</span>Usługa i test Bell <span class="app-tag">aplikacja</span></div>
             </div>
-            <div class="wiz-hint"><svg class="icon"><use href="#i-info"/></svg><div>Kroki 1–2 to generyczny kreator instancji Addons; kroki 3–4 deklaruje manifest pakietu TentaQuant (<span class="mono">[[wizard.step]]</span>) jako kroki aplikacji — rysuje je ten sam kreator.</div></div>
+            <div class="wiz-hint"><svg class="icon"><use href="#i-info"/></svg><div>Kroki 1–2 to generyczny kreator instancji Addons; kroki 3–4 deklaruje manifest pakietu TentaQuant (<span class="mono">[[wizard.step]]</span>) jako kroki aplikacji - rysuje je ten sam kreator.</div></div>
 
             <div class="wiz-summary">
               <div class="ws"><div class="l">Laboratorium</div><div class="v">Kwanty R&amp;D <span class="mono text-3">lab-kwanty-rd</span></div></div>
@@ -346,13 +346,13 @@
               <div class="ln ok"><span class="t">14:31:04</span><svg class="icon"><use href="#i-check"/></svg>ws-amd: RX 7900 XTX → tentaflow-quantum Vulkan · sandbox container</div>
               <div class="ln ok"><span class="t">14:31:04</span><svg class="icon"><use href="#i-check"/></svg>mac-m3: M3 Max → tentaflow-quantum Metal · brak środowiska kontenerowego → natywnie</div>
               <div class="ln run"><span class="t">14:31:05</span><span class="spinner"></span>pobieram quantum-python 1.0 (Qiskit 2 + Aer + moduł tentaquant, python-bundle) · 412 MB · 281 MB / 412 MB</div>
-              <div class="ln"><span class="t">—</span><span style="width:12px;display:inline-block"></span>rejestruję backend TentaQuantBackend w Core (alias quantum-python)</div>
-              <div class="ln"><span class="t">—</span><span style="width:12px;display:inline-block"></span>test poprawności: Bell 2q na T1 (Core), T2 (Python), T3 (GPU) — wyniki muszą się zgadzać co do 1e-6</div>
+              <div class="ln"><span class="t">-</span><span style="width:12px;display:inline-block"></span>rejestruję backend TentaQuantBackend w Core (alias quantum-python)</div>
+              <div class="ln"><span class="t">-</span><span style="width:12px;display:inline-block"></span>test poprawności: Bell 2q na T1 (Core), T2 (Python), T3 (GPU) - wyniki muszą się zgadzać co do 1e-6</div>
             </div>
 
             <div class="callout warning" style="margin-top:12px">
               <svg class="icon"><use href="#i-alert"/></svg>
-              <div><b>mac-m3 nie ma środowiska kontenerowego.</b> quantum-python zostanie uruchomiony natywnie (python-bundle) — kod użytkowników <b>bez izolacji od hosta</b>. Bez potwierdzenia byłoby to dozwolone tylko wtedy, gdy <span class="mono">quant.run</span> ma jedna osoba; matryca z kroku 2 daje je 40 osobom.
+              <div><b>mac-m3 nie ma środowiska kontenerowego.</b> quantum-python zostanie uruchomiony natywnie (python-bundle) - kod użytkowników <b>bez izolacji od hosta</b>. Bez potwierdzenia byłoby to dozwolone tylko wtedy, gdy <span class="mono">quant.run</span> ma jedna osoba; matryca z kroku 2 daje je 40 osobom.
                 <div class="ack"><span class="ack-box"><svg class="icon"><use href="#i-check"/></svg></span>Rozumiem, uruchamiam kod wielu osób bez izolacji <span class="text-3">· wymagane, żeby przejść dalej</span></div>
               </div>
             </div>
@@ -364,7 +364,7 @@
 
             <div class="next-step">
               <span class="n"><svg class="icon"><use href="#i-arrow-r"/></svg></span>
-              <div><b>Po instalacji.</b> Laboratorium nie ma właściciela — osoba instalująca dostaje <span class="mono">quant.admin</span>, reszta praw jest w matrycy z kroku 2 (<b>Addons → TentaQuant → lab-kwanty-rd → Uprawnienia</b>). Osobiste tokeny IBM każdy wpisuje sam w <b>Ustawienia → Moje konto IBM</b>; konto laboratorium już działa, runy z niego czekają na Twoją zgodę.</div>
+              <div><b>Po instalacji.</b> Laboratorium nie ma właściciela - osoba instalująca dostaje <span class="mono">quant.admin</span>, reszta praw jest w matrycy z kroku 2 (<b>Addons → TentaQuant → lab-kwanty-rd → Uprawnienia</b>). Osobiste tokeny IBM każdy wpisuje sam w <b>Ustawienia → Moje konto IBM</b>; konto laboratorium już działa, runy z niego czekają na Twoją zgodę.</div>
             </div>
           </div>
           <div class="window-foot">

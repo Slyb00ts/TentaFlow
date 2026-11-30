@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-status-pill.js
-// Description: <tf-status-pill status="ok" label="Running"> — runtime status
+// Description: <tf-status-pill status="ok" label="Running"> - runtime status
 //              indicator with pulsing dot and label. Light DOM.
 // Example: <tf-status-pill status="err" label="Down"></tf-status-pill>
 // =============================================================================

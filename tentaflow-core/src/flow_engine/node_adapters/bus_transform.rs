@@ -1,10 +1,10 @@
-// ===== File: flow_engine/node_adapters/bus_transform.rs —
+// ===== File: flow_engine/node_adapters/bus_transform.rs -
 // BusTransformNodeAdapter (node_type "bus_transform", category "transform").
-// Pure declarative reshaping — `config.expression` (CEL, required) is
+// Pure declarative reshaping - `config.expression` (CEL, required) is
 // evaluated against the inbound envelope's scope (`payload`/`vars`/
 // `artifacts`/`meta`) and its JSON result REPLACES the payload
 // (`FlowValue::Json`); everything else on the envelope (meta, artifacts,
-// variables) passes through unchanged. No LLM calls, no I/O — mirrors mockup
+// variables) passes through unchanged. No LLM calls, no I/O - mirrors mockup
 // M03's FHIR Observation -> cmc-wynik v2 example (PLAN §6.3).
 //
 // This is a DIFFERENT layer from the generic `io_mapping.rs`
@@ -18,7 +18,7 @@
 // `instance_id` (plan-app-platform §3.3): required config key, read exactly
 // like `bus_publish`/`bus_consume`. This node does no bus I/O itself (pure
 // CEL reshape, no `BusService` call), so the parsed id is validated and then
-// dropped — the requirement exists for the Flow Builder UI (an instance
+// dropped - the requirement exists for the Flow Builder UI (an instance
 // select on all three `bus_*` nodes) and save-time validation (a `bus_*`
 // node must name an installed instance), not for a runtime dependency. =====
 

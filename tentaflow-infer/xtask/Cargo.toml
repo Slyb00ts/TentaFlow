@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — xtask: mechanical repository gates (lint, env inventory) =====
+# ===== File: Cargo.toml - xtask: mechanical repository gates (lint, env inventory) =====
 [package]
 name = "xtask"
 version.workspace = true

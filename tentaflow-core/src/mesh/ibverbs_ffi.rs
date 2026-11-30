@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: mesh/ibverbs_ffi.rs
-// Opis: Reczne bindings do libibverbs — bez bindgen, tylko uzywane typy.
+// Opis: Reczne bindings do libibverbs - bez bindgen, tylko uzywane typy.
 //       Kompilowane tylko z cfg(feature = "rdma-probe") na Linuxie.
 //       ibv_post_send, ibv_post_recv i ibv_poll_cq sa w C inline functions
-//       wolajacymi przez vtable w ibv_context.ops — tu odtwarzamy to samo.
+//       wolajacymi przez vtable w ibv_context.ops - tu odtwarzamy to samo.
 // =============================================================================
 #![allow(non_camel_case_types, non_upper_case_globals, dead_code)]
 
@@ -44,8 +44,8 @@ pub struct ibv_mw {
 }
 
 // =============================================================================
-// ibv_context_ops — vtable z function pointerami (verbs.h linia 2026)
-// Pola _compat_* sa void* — nie uzywamy ich bezposrednio.
+// ibv_context_ops - vtable z function pointerami (verbs.h linia 2026)
+// Pola _compat_* sa void* - nie uzywamy ich bezposrednio.
 // Zachowujemy uklad pamieci zeby offsety poll_cq/post_send/post_recv byly poprawne.
 // =============================================================================
 
@@ -109,7 +109,7 @@ pub struct ibv_context {
     pub cmd_fd: c_int,
     pub async_fd: c_int,
     pub num_comp_vectors: c_int,
-    // pthread_mutex_t i abi_compat pomijamy — nie dotykamy tych pol
+    // pthread_mutex_t i abi_compat pomijamy - nie dotykamy tych pol
 }
 
 // =============================================================================
@@ -124,7 +124,7 @@ pub struct ibv_cq {
     pub cq_context: *mut c_void,
     pub handle: u32,
     pub cqe: c_int,
-    // pthread_mutex_t, cond, itd. — pomijamy
+    // pthread_mutex_t, cond, itd. - pomijamy
 }
 
 // =============================================================================
@@ -144,7 +144,7 @@ pub struct ibv_qp {
     pub qp_num: u32,
     pub state: c_uint, // ibv_qp_state
     pub qp_type: c_uint, // ibv_qp_type
-                       // pthread_mutex_t, cond, events_completed — pomijamy
+                       // pthread_mutex_t, cond, events_completed - pomijamy
 }
 
 // =============================================================================
@@ -244,7 +244,7 @@ pub struct ibv_send_wr {
     pub wr: [u8; 32],
     // union qp_type { xrc { remote_srqn: u32 } } = 4+pad
     pub qp_type: [u8; 8],
-    // union { bind_mw, tso } — nie uzywamy, ale musi byc dla poprawnego rozmiaru
+    // union { bind_mw, tso } - nie uzywamy, ale musi byc dla poprawnego rozmiaru
     // bind_mw: ptr + u32 + struct ibv_mw_bind_info (addr: u64, length: u64, mr_lkey: u32, flags: u32 = 24 bytes) = 8+4+24 = 36+pad = 40
     // tso: ptr + u16 + u16 + pad = 8+4 = 12
     // Wiekszy to bind_mw: 40 bajtow (z padami)
@@ -382,7 +382,7 @@ pub struct ibv_qp_attr {
 }
 
 // =============================================================================
-// Stale — wartosci z enumeracji libibverbs
+// Stale - wartosci z enumeracji libibverbs
 // =============================================================================
 
 // ibv_qp_type
@@ -439,7 +439,7 @@ pub const IBV_QP_CAP: c_int = 1 << 19;
 pub const IBV_QP_DEST_QPN: c_int = 1 << 20;
 
 // =============================================================================
-// Linkowane symbole z libibverbs — realne eksportowane funkcje
+// Linkowane symbole z libibverbs - realne eksportowane funkcje
 // =============================================================================
 
 #[link(name = "ibverbs")]
@@ -483,12 +483,12 @@ extern "C" {
 }
 
 // =============================================================================
-// Inline wrappery — ibv_post_send, ibv_post_recv, ibv_poll_cq
+// Inline wrappery - ibv_post_send, ibv_post_recv, ibv_poll_cq
 // W C to sa static inline wolajace przez vtable ibv_context.ops.
 // Tu odtwarzamy ten sam mechanizm.
 // =============================================================================
 
-/// ibv_post_send — wywoluje context->ops.post_send(qp, wr, bad_wr)
+/// ibv_post_send - wywoluje context->ops.post_send(qp, wr, bad_wr)
 /// Zwraca -1 jesli function pointer nie jest ustawiony w vtable.
 ///
 /// # Safety
@@ -505,7 +505,7 @@ pub unsafe fn ibv_post_send(
     }
 }
 
-/// ibv_post_recv — wywoluje context->ops.post_recv(qp, wr, bad_wr)
+/// ibv_post_recv - wywoluje context->ops.post_recv(qp, wr, bad_wr)
 /// Zwraca -1 jesli function pointer nie jest ustawiony w vtable.
 ///
 /// # Safety
@@ -522,7 +522,7 @@ pub unsafe fn ibv_post_recv(
     }
 }
 
-/// ibv_poll_cq — wywoluje cq->context->ops.poll_cq(cq, num_entries, wc)
+/// ibv_poll_cq - wywoluje cq->context->ops.poll_cq(cq, num_entries, wc)
 /// Zwraca -1 jesli function pointer nie jest ustawiony w vtable.
 ///
 /// # Safety
@@ -536,7 +536,7 @@ pub unsafe fn ibv_poll_cq(cq: *mut ibv_cq, num_entries: c_int, wc: *mut ibv_wc) 
 }
 
 // =============================================================================
-// Testy — walidacja ukladu pamieci struktur FFI wzgledem C ABI
+// Testy - walidacja ukladu pamieci struktur FFI wzgledem C ABI
 // =============================================================================
 
 #[cfg(all(test, feature = "rdma-probe"))]

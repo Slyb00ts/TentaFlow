@@ -1,4 +1,4 @@
-// ===== File: flavour.rs — Whisper checkpoint flavours: names, dims, layout =====
+// ===== File: flavour.rs - Whisper checkpoint flavours: names, dims, layout =====
 //
 // The same Whisper model ships in two conversions that agree on the maths and
 // disagree on everything else: HF transformers naming with an HF config schema,
@@ -180,7 +180,7 @@ pub fn sinusoids(length: usize, channels: usize) -> Result<Vec<f32>> {
 }
 
 /// Rewrites a convolution weight into [out, in, k] regardless of how it was
-/// stored. A transposed convolution kernel produces no error and no NaN — just
+/// stored. A transposed convolution kernel produces no error and no NaN - just
 /// a model that mishears everything.
 pub fn conv_to_out_in_k(
     values: &[f32],

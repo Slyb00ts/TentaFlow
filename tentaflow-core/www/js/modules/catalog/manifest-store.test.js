@@ -2,7 +2,7 @@
 // File: modules/catalog/manifest-store.test.js
 // Description: `isManagedCliAgent` is the gate the catalog card click handler
 //       uses to decide whether a tile opens the deploy wizard or the "Konta
-//       agentów" screen instead — a managed-CLI coding agent (codex/claude-code/
+//       agentów" screen instead - a managed-CLI coding agent (codex/claude-code/
 //       grok-build/muse-code) is never deployed as a `services` row. Pinned
 //       here against the exact wire shape the manifest generator emits
 //       (`engine.category = "agents"`, `deploy.native.runtime = "managed-cli"`),

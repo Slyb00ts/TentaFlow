@@ -9,7 +9,7 @@
 //
 //   An end date on the wire is EXCLUSIVE (`[from, to)`, like every end date of
 //   the structure). People think in "last day of the leave", so the windows
-//   talk in inclusive last days and this module converts at the edge — the
+//   talk in inclusive last days and this module converts at the edge - the
 //   only place the two meet.
 // =============================================================================
 
@@ -120,7 +120,7 @@ export function visibilityRows(response) {
       rule: row.rule,
       tone: verdictTone(row.verdict),
       people: reach,
-      // Own data plus people below: the mockup's "daty, powód u 7 osób" — the amount, not the list.
+      // Own data plus people below: the mockup's "daty, powód u 7 osób" - the amount, not the list.
       count: reach.length,
     };
   });

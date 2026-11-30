@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/specialised.rs — CalendarMonth/Image/VisuallyHidden/LiveRegionComponent (catalog §4)
+// File: protocol/ui/data/specialised.rs - CalendarMonth/Image/VisuallyHidden/LiveRegionComponent (catalog §4)
 // =============================================================================
 //
 // LiveRegionComponent: typed Rust struct for the wire component
@@ -34,7 +34,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0223 — CalendarMonth
+// 0x0223 - CalendarMonth
 // -----------------------------------------------------------------------------
 
 /// Static month view (catalog §4 0x0223). Handler: `"day_click"`.
@@ -89,7 +89,7 @@ impl CalendarMonth {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0224 — Image
+// 0x0224 - Image
 // -----------------------------------------------------------------------------
 
 /// Inline image with signed_url_ref (catalog §4 0x0224). Handler: `"click"`.
@@ -172,7 +172,7 @@ impl Image {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0225 — VisuallyHidden
+// 0x0225 - VisuallyHidden
 // -----------------------------------------------------------------------------
 
 /// Screen-reader-only content (catalog §4 0x0225).
@@ -214,14 +214,14 @@ impl VisuallyHidden {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0226 — LiveRegionComponent (wire tag name: `LiveRegion`)
+// 0x0226 - LiveRegionComponent (wire tag name: `LiveRegion`)
 // -----------------------------------------------------------------------------
 
 /// Stand-alone ARIA live region (catalog §4 0x0226). Wire tag name is
 /// `LiveRegion`; Rust struct is `LiveRegionComponent` to avoid collision
 /// with the `LiveRegion` token enum (§1.1). `politeness` accepts the full
 /// `LiveRegion` enum but catalog narrows valid values to `Polite`/`Assertive`
-/// — host validator (Krok 4) rejects `Off`.
+/// - host validator (Krok 4) rejects `Off`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LiveRegionComponent {
     pub politeness: LiveRegionPoliteness,
@@ -285,7 +285,7 @@ impl LiveRegionComponent {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0F01 — ZoneEditor (TentaFlow extension; OUTSIDE catalog v1)
+// 0x0F01 - ZoneEditor (TentaFlow extension; OUTSIDE catalog v1)
 // -----------------------------------------------------------------------------
 
 /// Polygon zone editor drawn over a still camera frame. The operator clicks to
@@ -297,7 +297,7 @@ impl LiveRegionComponent {
 /// `cameras.zones_json`, so no lossy conversion sits between what the operator
 /// draws and what the vision engine filters on.
 ///
-/// This tag lives outside the frozen v1 catalog on purpose — it is a product
+/// This tag lives outside the frozen v1 catalog on purpose - it is a product
 /// component, not part of the addon-UI contract other SDKs generate bindings for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ZoneEditor {

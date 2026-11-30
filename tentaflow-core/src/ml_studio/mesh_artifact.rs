@@ -1,11 +1,11 @@
-// ===== File: ml_studio/mesh_artifact.rs — transfer artefaktu modelu między węzłami mesh =====
+// ===== File: ml_studio/mesh_artifact.rs - transfer artefaktu modelu między węzłami mesh =====
 //
 // Przenosi katalog artefaktu modelu (np. model MLX safetensors) z węzła, na
 // którym powstał (np. B), na węzeł docelowy deployu (np. C). Transfer idzie
 // JEDNYM bi-streamem mesh (ALPN_ARTIFACT, `IrohMeshManager::push_artifact_stream`):
 // węzeł-źródło pakuje katalog do ZIP (Stored) i przepycha bajty strumieniem;
 // odbiorca składa cały ZIP i rozpakowuje do lokalnego katalogu. Zero round-tripów
-// per-fragment — w przeciwieństwie do komend request/response strumień QUIC sam
+// per-fragment - w przeciwieństwie do komend request/response strumień QUIC sam
 // obsługuje kontrolę przepływu, więc 1 GB modelu leci niezawodnie i szybko.
 
 use std::io::{Read, Write};
@@ -20,7 +20,7 @@ const MAX_ARTIFACT_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 /// pełne wagi modelu potrafią mieć setki GB. Używany WYŁĄCZNIE dla nazw z prefiksem
 /// `HF_MODEL_NAME_PREFIX`, żeby nie rozszerzać powierzchni DoS ścieżki ML Studio.
 /// Cała ścieżka transferu jest plikowa (zip w temp-pliku po stronie nadawcy,
-/// odbiór do temp-pliku, unzip strumieniowy) — limit chroni wyłącznie DYSK
+/// odbiór do temp-pliku, unzip strumieniowy) - limit chroni wyłącznie DYSK
 /// odbiorcy, nie RAM.
 const MAX_HF_MODEL_BYTES: u64 = 400 * 1024 * 1024 * 1024;
 
@@ -37,7 +37,7 @@ const HF_MODEL_NAME_PREFIX: &str = "hf-model|";
 const RECORDING_NAME_PREFIX: &str = "recording|";
 
 /// Górny limit rozmiaru pojedynczego nagrania kamery ciągniętego przez mesh.
-/// Klip zdarzenia to sekundy wideo — hojne 512 MiB zapobiega ściąganiu
+/// Klip zdarzenia to sekundy wideo - hojne 512 MiB zapobiega ściąganiu
 /// nieograniczonego/złośliwego pliku podszytego pod `file_path` nagrania.
 pub const MAX_RECORDING_BYTES: u64 = 512 * 1024 * 1024;
 
@@ -52,7 +52,7 @@ pub const ARTIFACT_STALL_SECS: u64 = 30;
 
 /// Postęp transferu artefaktu (faza wdrożenia modelu na zdalny węzeł). Trzymane
 /// in-memory na węźle, który REALNIE pcha bajty (sender). Odpytywane przez UI
-/// (przez metryki modelu) do paska B/s — dokładnie jak transfer datasetu treningu.
+/// (przez metryki modelu) do paska B/s - dokładnie jak transfer datasetu treningu.
 #[derive(Clone, Debug, Default)]
 pub struct ArtifactTransferProgress {
     pub bytes_sent: u64,
@@ -108,12 +108,12 @@ fn transfer_tmp_file(prefix: &str) -> anyhow::Result<PathBuf> {
     Ok(transfer_tmp_dir()?.join(format!("{prefix}-{}.zip", uuid::Uuid::new_v4())))
 }
 
-/// Usuwa temp-plik transferu (best-effort — brak pliku nie jest błędem).
+/// Usuwa temp-plik transferu (best-effort - brak pliku nie jest błędem).
 pub fn remove_transfer_tmp(path: &Path) {
     let _ = std::fs::remove_file(path);
 }
 
-/// sha256 zawartości PLIKU liczone strumieniowo (stały RAM) — odpowiednik
+/// sha256 zawartości PLIKU liczone strumieniowo (stały RAM) - odpowiednik
 /// `blob_content_hash` dla artefaktów zbyt dużych na wczytanie do pamięci.
 fn file_content_hash(path: &Path) -> anyhow::Result<String> {
     use sha2::{Digest, Sha256};
@@ -130,7 +130,7 @@ fn file_content_hash(path: &Path) -> anyhow::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-/// Pakuje katalog do ZIP-a W PLIKU `dest` (Stored + zip64) strumieniowo — stały
+/// Pakuje katalog do ZIP-a W PLIKU `dest` (Stored + zip64) strumieniowo - stały
 /// RAM niezależnie od rozmiaru artefaktu (snapshot HF potrafi mieć setki GB).
 /// Zwraca rozmiar wynikowego pliku.
 fn zip_dir_to_file(dir: &Path, dest: &Path) -> anyhow::Result<u64> {
@@ -154,7 +154,7 @@ fn zip_dir_to_file(dir: &Path, dest: &Path) -> anyhow::Result<u64> {
                 add(zip, opts, base, &p)?;
             } else {
                 zip.start_file(rel, *opts)?;
-                // io::copy zamiast fs::read — plik wpada do archiwum porcjami,
+                // io::copy zamiast fs::read - plik wpada do archiwum porcjami,
                 // nigdy w całości do RAM (symlinki HF cache są podążane).
                 let mut src = std::fs::File::open(&p)?;
                 std::io::copy(&mut src, zip)?;
@@ -201,7 +201,7 @@ pub fn is_allowed_artifact_dir(path: &str) -> bool {
         return true;
     }
     // Artefakty treningowe lądują w `ml-training-out/exports/...` (poza home przy
-    // konfigurowalnym katalogu modeli) — dopuszczamy po komponencie ścieżki.
+    // konfigurowalnym katalogu modeli) - dopuszczamy po komponencie ścieżki.
     let s = canon.to_string_lossy();
     s.contains("/ml-training-out/") || s.contains("/exports/") || s.contains("/mlx-model")
 }
@@ -229,7 +229,7 @@ pub async fn push_dir_to(
     .await
 }
 
-/// Wspólny rdzeń nadawcy: zip katalogu do temp-PLIKU (spawn_blocking — sync IO),
+/// Wspólny rdzeń nadawcy: zip katalogu do temp-PLIKU (spawn_blocking - sync IO),
 /// limit rozmiaru, strumień do peera, sprzątnięcie temp-pliku w każdej ścieżce.
 async fn push_zipped_dir(
     iroh: &crate::mesh::iroh_manager::IrohMeshManager,
@@ -293,7 +293,7 @@ pub async fn push_hf_model_to(
 
 /// Węzeł docelowy (accept loop ALPN_ARTIFACT): czyta z bi-streamu
 /// `[name_len u32][name][zip_len u64][zip]`, składa ZIP do TEMP-PLIKU
-/// (stały RAM — snapshot HF potrafi mieć setki GB) i zwraca `(name, ścieżka)`.
+/// (stały RAM - snapshot HF potrafi mieć setki GB) i zwraca `(name, ścieżka)`.
 /// Caller odpowiada za usunięcie temp-pliku (`remove_transfer_tmp`).
 pub async fn recv_artifact_stream(
     recv: &mut iroh::endpoint::RecvStream,
@@ -332,9 +332,9 @@ pub async fn recv_artifact_stream(
     // Czytamy odczytami CZĄSTKOWYMI (`read`, nie `read_exact`) z watchdogiem STALL:
     // każdy `read` zwraca, gdy tylko napłyną JAKIEKOLWIEK bajty, i ma świeży limit
     // bezczynności (ARTIFACT_STALL_SECS). Dopóki choć bajt napływa w oknie, licznik
-    // się resetuje — transfer może trwać dowolnie długo i wolno. Timeout pojedynczego
+    // się resetuje - transfer może trwać dowolnie długo i wolno. Timeout pojedynczego
     // `read` = ZERO bajtów przez okno = STALL (a nie „za wolno"). Bajty lecą wprost
-    // do temp-pliku (BufWriter przez spawn_blocking-free tokio::fs) — stały RAM.
+    // do temp-pliku (BufWriter przez spawn_blocking-free tokio::fs) - stały RAM.
     let zip_path = transfer_tmp_file("recv")?;
     let file = tokio::fs::File::create(&zip_path)
         .await
@@ -363,7 +363,7 @@ pub async fn recv_artifact_stream(
                 ),
                 Ok(Err(e)) => return Err(anyhow::anyhow!("artifact recv: zip: {e}")),
                 Err(_) => anyhow::bail!(
-                    "artifact recv: transfer utknął — brak NOWYCH danych przez {}s ({filled}/{zip_len} B)",
+                    "artifact recv: transfer utknął - brak NOWYCH danych przez {}s ({filled}/{zip_len} B)",
                     ARTIFACT_STALL_SECS,
                 ),
             }
@@ -384,7 +384,7 @@ pub async fn recv_artifact_stream(
 
 /// Węzeł docelowy: rozpakowuje odebrany ZIP (temp-plik) do unikalnego katalogu
 /// `<cache>/ml-studio/mesh-artifacts/<name>-<content-hash>` i zwraca ścieżkę.
-/// Sync IO (unzip setek GB) — wołający owija w `spawn_blocking`.
+/// Sync IO (unzip setek GB) - wołający owija w `spawn_blocking`.
 pub fn store_artifact_zip(name: &str, zip_path: &Path) -> anyhow::Result<String> {
     // Transfery modelu HF (P0 cluster deploy) mają nazwę `hf-model|<dir>|<hash>`
     // i lądują w cache HF, a nie w `ml-studio/mesh-artifacts`.
@@ -443,7 +443,7 @@ fn hf_snapshot_complete(dir: &Path) -> bool {
 }
 
 /// Czy segment (`models--ORG--NAME` lub rewizja snapshotu) jest bezpieczny do
-/// zbudowania ścieżki cache — fail-closed wobec path-traversal od peera.
+/// zbudowania ścieżki cache - fail-closed wobec path-traversal od peera.
 fn hf_segment_safe(s: &str, must_prefix: Option<&str>) -> bool {
     !s.is_empty()
         && !s.contains("..")
@@ -455,7 +455,7 @@ fn hf_segment_safe(s: &str, must_prefix: Option<&str>) -> bool {
 /// Węzeł docelowy: rozpakowuje odebrany snapshot modelu do cache HF pod
 /// `models_root()/<models_dir>/snapshots/<hash>/` i zapisuje `refs/main = <hash>`,
 /// żeby `vllm serve` z `HF_HUB_OFFLINE=1` rozwiązał rewizję. Pliki są zwykłe (nie
-/// symlinki do blobów) — offline resolver huggingface_hub tego nie wymaga.
+/// symlinki do blobów) - offline resolver huggingface_hub tego nie wymaga.
 fn store_hf_model_zip(models_dir: &str, hash: &str, zip_path: &Path) -> anyhow::Result<String> {
     if !hf_segment_safe(models_dir, Some("models--")) {
         anyhow::bail!("niebezpieczna nazwa katalogu modelu: {models_dir}");
@@ -465,7 +465,7 @@ fn store_hf_model_zip(models_dir: &str, hash: &str, zip_path: &Path) -> anyhow::
     }
     let base = crate::paths::models_root().join(models_dir);
     let dest = base.join("snapshots").join(hash);
-    // Walidacja kompletności PRZED podmianą — niekompletny transfer nie kasuje
+    // Walidacja kompletności PRZED podmianą - niekompletny transfer nie kasuje
     // istniejącego, dobrego snapshotu w cache HF (integralność, P1-C).
     unzip_to_dir(zip_path, &dest, |staging| {
         if !hf_snapshot_complete(staging) {
@@ -480,7 +480,7 @@ fn store_hf_model_zip(models_dir: &str, hash: &str, zip_path: &Path) -> anyhow::
 }
 
 /// Czy segment (`ref` / `ext` nagrania) jest bezpieczny do zbudowania nazwy pliku
-/// docelowego — fail-closed wobec path-traversal od peera. Pusty `ext` jest dozwolony
+/// docelowego - fail-closed wobec path-traversal od peera. Pusty `ext` jest dozwolony
 /// (plik bez rozszerzenia), więc walidujemy go osobno u wołającego.
 fn recording_segment_safe(s: &str) -> bool {
     !s.is_empty()
@@ -511,7 +511,7 @@ fn store_recording_zip(rec_ref: &str, ext: &str, zip_path: &Path) -> anyhow::Res
         }
         Ok(())
     })?;
-    // Rozpakowany ZIP zawiera dokładnie jeden plik — przenosimy go pod `<ref>.<ext>`.
+    // Rozpakowany ZIP zawiera dokładnie jeden plik - przenosimy go pod `<ref>.<ext>`.
     let file = std::fs::read_dir(&staging_dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .find(|p| p.is_file());
@@ -528,7 +528,7 @@ fn store_recording_zip(rec_ref: &str, ext: &str, zip_path: &Path) -> anyhow::Res
     let _ = std::fs::remove_file(&dest);
     if let Err(e) = std::fs::rename(&src_file, &dest) {
         // Cross-device rename może zawieść (pull_dir i staging na tym samym FS,
-        // ale bądźmy odporni) — kopiujemy w fallbacku.
+        // ale bądźmy odporni) - kopiujemy w fallbacku.
         std::fs::copy(&src_file, &dest)
             .map_err(|_| anyhow::anyhow!("zapis nagrania do {}: {e}", dest.display()))?;
     }
@@ -537,7 +537,7 @@ fn store_recording_zip(rec_ref: &str, ext: &str, zip_path: &Path) -> anyhow::Res
 }
 
 /// Pakuje pojedynczy PLIK do ZIP-a (Stored + zip64) pod jego basename. Strumieniowo
-/// — stały RAM niezależnie od rozmiaru klipu. Zwraca rozmiar wynikowego pliku.
+/// - stały RAM niezależnie od rozmiaru klipu. Zwraca rozmiar wynikowego pliku.
 fn zip_file_to_file(file: &Path, dest: &Path) -> anyhow::Result<u64> {
     let out = std::fs::File::create(dest)?;
     let mut zip = zip::ZipWriter::new(std::io::BufWriter::new(out));
@@ -604,7 +604,7 @@ pub async fn push_recording_to(
 /// Rozpakowuje ZIP do TYMCZASOWEGO katalogu obok `dest`, uruchamia `validate` na
 /// rozpakowanej zawartości i DOPIERO wtedy atomowo podmienia `dest` (rename w tym
 /// samym katalogu nadrzędnym = ten sam FS). Przy błędzie ZIP/walidacji istniejący
-/// `dest` NIE jest ruszany — częściowy/złośliwy transfer nie kasuje już zapisanego,
+/// `dest` NIE jest ruszany - częściowy/złośliwy transfer nie kasuje już zapisanego,
 /// kompletnego artefaktu/modelu. Odcina path-traversal (`enclosed_name`).
 fn unzip_to_dir(
     zip_path: &Path,
@@ -625,7 +625,7 @@ fn unzip_to_dir(
 
     // Rozpakowanie + walidacja w stagingu; przy KAŻDYM błędzie sprzątamy staging i
     // NIE dotykamy dest. Archiwum czytane z PLIKU, wpisy kopiowane strumieniowo
-    // (io::copy) — stały RAM także dla wielogigabajtowych shardów safetensors.
+    // (io::copy) - stały RAM także dla wielogigabajtowych shardów safetensors.
     let staged = (|| -> anyhow::Result<()> {
         let zip_file = std::fs::File::open(zip_path)
             .map_err(|e| anyhow::anyhow!("otwarcie zip transferu: {e}"))?;

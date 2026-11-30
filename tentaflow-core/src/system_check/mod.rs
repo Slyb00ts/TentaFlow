@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: system_check/mod.rs
-// Opis: Detekcja srodowiska maszyny — CUDA, Metal, Vulkan, Docker, RAM, GPU.
+// Opis: Detekcja srodowiska maszyny - CUDA, Metal, Vulkan, Docker, RAM, GPU.
 //       Uzywane przez wizard startowy GUI zeby pokazac userowi co moze odpalac
-//       i co mu brakuje (np. "brak CUDA — vLLM niedostepny, llama-server CPU OK").
+//       i co mu brakuje (np. "brak CUDA - vLLM niedostepny, llama-server CPU OK").
 // =============================================================================
 
 use serde::Serialize;
@@ -20,7 +20,7 @@ pub struct SystemCapabilities {
     pub deploy_backends: Vec<DeployBackend>,
     /// Silniki ktore maszyna rzeczywiscie moze uruchomic, z uzasadnieniem.
     pub supported_engines: Vec<EngineSupport>,
-    /// Ujednolicone sciezki — wszyskie modele leza w <tentaflow_home>/models/.
+    /// Ujednolicone sciezki - wszyskie modele leza w <tentaflow_home>/models/.
     pub paths: PathsSnapshot,
 }
 
@@ -75,7 +75,7 @@ pub struct GpuSnapshot {
     pub preferred_backend: GpuBackend,
     /// True iff the host is an NVIDIA DGX Spark (or compatible GB10 Grace
     /// Blackwell SoC, e.g. Acer GN100). PyPI vLLM/PyTorch wheels target
-    /// sm_120 max and crash on sm_121 — Spark needs separate engines
+    /// sm_120 max and crash on sm_121 - Spark needs separate engines
     /// (`vllm-spark`) built from source with `TORCH_CUDA_ARCH_LIST=12.1a`.
     pub is_dgx_spark: bool,
 }
@@ -117,7 +117,7 @@ fn cuda_arch_tag_from_cc(cc: &str) -> &'static str {
 impl GpuSnapshot {
     /// Buduje dokladny `TORCH_CUDA_ARCH_LIST` dla custom-kerneli CUDA z compute
     /// capability WSZYSTKICH wykrytych kart NVIDIA. Format torcha (np. "8.6",
-    /// "10.3" — compute_capability jest juz w tej postaci, NIE konwertujemy na
+    /// "10.3" - compute_capability jest juz w tej postaci, NIE konwertujemy na
     /// sm_103). Lista jest unikalna i posortowana rosnaco, a `+PTX` dolepiamy do
     /// NAJWYZSZEGO arch (forward-compat: JIT-owalny PTX dla nowszych kart).
     /// Przyklady: same B300 -> "10.3+PTX"; same 3090 -> "8.6+PTX";
@@ -126,7 +126,7 @@ impl GpuSnapshot {
     /// Po co: bez jawnej listy build polega na auto-detekcji hosta i potrafi
     /// wyprodukowac binarke bez kernela dla realnej karty ("no kernel image").
     /// Deploy wstrzykuje to do builda (native env / docker build-arg), wiec
-    /// kazdy host kompiluje kernel dokladnie pod swoja karte — bez duplikowania
+    /// kazdy host kompiluje kernel dokladnie pod swoja karte - bez duplikowania
     /// wariantow per-arch.
     pub fn torch_cuda_arch_list(&self) -> Option<String> {
         if self.preferred_backend != GpuBackend::Cuda || self.nvidia.is_empty() {
@@ -179,7 +179,7 @@ impl GpuSnapshot {
             GpuBackend::Xpu => "xpu".to_string(),
             GpuBackend::Cpu => "cpu".to_string(),
             GpuBackend::Cuda => {
-                // Spark (GB10, sm_121a) wymaga buildu ze zrodel — osobny tag,
+                // Spark (GB10, sm_121a) wymaga buildu ze zrodel - osobny tag,
                 // niezalezny od compute capability (PyPI cap sie na sm_120).
                 if self.is_dgx_spark {
                     return "cuda-spark".to_string();
@@ -200,9 +200,9 @@ impl GpuSnapshot {
 
     /// Czy karta ma SPRZETOWE fp8 E4M3 (`fp8e4nv`) uzywane przez fp8 kv-cache.
     /// Natywne dopiero od Ada (sm_89): ada / hopper / blackwell / spark. Ampere
-    /// (sm_80/86/87) i starsze go NIE maja — vLLM wywala sie wtedy w torch.compile
+    /// (sm_80/86/87) i starsze go NIE maja - vLLM wywala sie wtedy w torch.compile
     /// autotuningu ("type fp8e4nv not supported in this architecture"). ROCm /
-    /// Metal / XPU / CPU idzie inna sciezka fp8 — konserwatywnie `false`.
+    /// Metal / XPU / CPU idzie inna sciezka fp8 - konserwatywnie `false`.
     /// Bazuje na `cuda_arch_tag` (karta o najwiekszym VRAM rozstrzyga), wiec jedno
     /// zrodlo prawdy z wyborem wariantu builda.
     pub fn has_fp8_kv_hardware(&self) -> bool {
@@ -261,7 +261,7 @@ pub struct EngineSupport {
     pub backends: Vec<DeployBackend>,
 }
 
-/// Glowny entrypoint — zbiera wszystkie informacje synchronicznie.
+/// Glowny entrypoint - zbiera wszystkie informacje synchronicznie.
 /// Nie powinno blokowac dluzej niz ~500ms na rozsadnej maszynie.
 pub fn collect() -> SystemCapabilities {
     let platform = std::env::consts::OS.to_string();
@@ -338,7 +338,7 @@ fn detect_gpu() -> GpuSnapshot {
         GpuBackend::Cpu
     };
 
-    // GB10 ships only on aarch64 (Grace CPU) — gating on arch avoids
+    // GB10 ships only on aarch64 (Grace CPU) - gating on arch avoids
     // false positives from vendor strings that happen to contain "GB10"
     // on x86 hosts.
     let is_dgx_spark = cfg!(target_arch = "aarch64")
@@ -358,10 +358,10 @@ fn detect_gpu() -> GpuSnapshot {
 }
 
 /// Wykrywa karty AMD z ROCm 7+. Uzywamy `rocminfo` jesli jest, inaczej
-/// nic nie zwraca — ROCm wymaga tego binary do detekcji kart.
+/// nic nie zwraca - ROCm wymaga tego binary do detekcji kart.
 fn detect_amd_rocm() -> Vec<AmdGpu> {
     // `rocminfo` is not on PATH in a default ROCm install, and Core does not run
-    // from a developer shell — probe the usual locations the way the native-lib
+    // from a developer shell - probe the usual locations the way the native-lib
     // build scripts already do for `hipcc`.
     let candidates = [
         std::env::var("ROCM_PATH")
@@ -388,7 +388,7 @@ fn detect_amd_rocm() -> Vec<AmdGpu> {
 
     // Parse per AGENT BLOCK, not line-by-line-with-a-flag. `rocminfo` prints
     // `Marketing Name:` BEFORE `Device Type:`, so a parser that required the
-    // type to be known by the time the name arrived matched nothing at all —
+    // type to be known by the time the name arrived matched nothing at all -
     // every AMD box reported "no GPU", fell back to the CPU backend and was
     // offered CUDA images it could never build.
     for block in text.split("\nAgent ").skip(1) {
@@ -562,7 +562,7 @@ fn run_version<const N: usize>(argv: [&str; N]) -> Option<String> {
     }
 }
 
-/// Katalog wspieranych silnikow — ta sama lista co w tentaflow-containers/
+/// Katalog wspieranych silnikow - ta sama lista co w tentaflow-containers/
 /// + flagi wymagan. `build_engine_support` zaznacza dostepnosc wg wykrytego
 /// srodowiska.
 fn build_engine_support(
@@ -605,16 +605,16 @@ fn build_engine_support(
         if has_cuda {
             "CUDA GPU wykryte"
         } else if has_metal {
-            "Metal dostepny"
+            "Metal dostępny"
         } else if gpu.vulkan_available {
-            "Vulkan dostepny"
+            "Vulkan dostępny"
         } else {
             "CPU fallback"
         },
         &["llama.cpp-server (natywna binarka)"],
         &[DeployBackend::Native, DeployBackend::Docker],
     ));
-    // vLLM: CUDA, ROCm 7+, Metal (vllm-metal plugin) — nie CPU
+    // vLLM: CUDA, ROCm 7+, Metal (vllm-metal plugin) - nie CPU
     out.push(engine(
         "llm-vllm",
         "llm",
@@ -626,7 +626,7 @@ fn build_engine_support(
         } else if has_metal {
             "Metal (vllm-metal)"
         } else {
-            "wymaga GPU (CUDA/ROCm/Metal) — dla CPU uzyj llama.cpp"
+            "wymaga GPU (CUDA/ROCm/Metal) - dla CPU użyj llama.cpp"
         },
         &["CUDA / ROCm 7 / Metal"],
         if has_docker {
@@ -645,7 +645,7 @@ fn build_engine_support(
         } else if has_rocm {
             "AMD ROCm"
         } else {
-            "wymaga CUDA/ROCm — dla CPU uzyj llama.cpp"
+            "wymaga CUDA/ROCm - dla CPU użyj llama.cpp"
         },
         &["CUDA / ROCm 7"],
         if has_docker {
@@ -658,7 +658,7 @@ fn build_engine_support(
         "llm-ollama",
         "llm",
         true,
-        "Ollama ma wlasna natywna binarke",
+        "Ollama ma własną natywną binarkę",
         &["Docker lub Ollama binarka"],
         &[DeployBackend::Docker, DeployBackend::Native],
     ));
@@ -722,7 +722,7 @@ fn build_engine_support(
         "tts-sherpa",
         "tts",
         true,
-        "sherpa-onnx dziala na CPU",
+        "sherpa-onnx działa na CPU",
         &["sherpa-onnx (natywna binarka)"],
         &[DeployBackend::Native, DeployBackend::Docker],
     ));
@@ -767,7 +767,7 @@ fn build_engine_support(
         },
     ));
 
-    // Embeddings / Reranker (TEI, Rust+Candle — natywna binarka)
+    // Embeddings / Reranker (TEI, Rust+Candle - natywna binarka)
     out.push(engine(
         "embeddings",
         "embeddings",

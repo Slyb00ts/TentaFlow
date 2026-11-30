@@ -20,7 +20,7 @@ pub struct IrohConnection {
 pub enum IrohStreamError {
     #[error("iroh io: {0}")]
     Io(String),
-    #[error("frame too large: {0} bajtow")]
+    #[error("frame too large: {0} bajtów")]
     FrameTooLarge(usize),
     #[error("CBOR decode envelope: {0}")]
     EnvelopeDecode(String),
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn decode_rejects_stale_schema_version_before_body_decode() {
-        // A frame from a v20 peer with valid CBOR in the body — after the
+        // A frame from a v20 peer with valid CBOR in the body - after the
         // variant tag shift (v21) this MUST return SchemaVersionMismatch,
         // never a misdecoded variant.
         let bytes = frame_with_schema_version(SCHEMA_VERSION - 1);

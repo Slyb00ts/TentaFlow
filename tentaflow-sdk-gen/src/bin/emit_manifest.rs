@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bin/emit_manifest.rs — emit `catalog-manifest/v1.cbor` to stdout
+// File: bin/emit_manifest.rs - emit `catalog-manifest/v1.cbor` to stdout
 //
 // Usage:
 //   tentaflow-sdk-gen-emit-manifest > catalog-manifest/v1.cbor

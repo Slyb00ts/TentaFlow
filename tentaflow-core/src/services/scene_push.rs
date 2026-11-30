@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/scene_push.rs — server SHARED-MAP push source for the StreamHub
+// File: services/scene_push.rs - server SHARED-MAP push source for the StreamHub
 // =============================================================================
 //
 // A `BinaryStreamSource` that streams the server-side accumulated SCENE MAP
@@ -9,14 +9,14 @@
 // the same persistent map and a late joiner gets the whole room at once.
 //
 // Payload reuse: the scene map is just world-frame points on a grid, so it is
-// encoded as a canonical `LidarFrame` (f32 XYZ) — the browser decodes it with the
+// encoded as a canonical `LidarFrame` (f32 XYZ) - the browser decodes it with the
 // SAME `decodeLidarFrame` it already uses for the live `lidar:` stream. The
 // difference is purely semantic: a `scene:` frame REPLACES the rendered map (it is
 // the full accumulation), while a `lidar:` frame is the momentary live view.
 //
 // Cadence: unlike the live lidar stream (per-frame, watch-driven), the full map is
 // large and grows slowly, so this pushes a full snapshot on a ~1 Hz timer and only
-// when the map's change-`generation` advanced — a static scene never re-sends.
+// when the map's change-`generation` advanced - a static scene never re-sends.
 // (Delta streaming is a later optimization; v1 ships the full snapshot, LZ4'd.)
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,7 +34,7 @@ use crate::services::slam_scene::{SceneMapSnapshot, SlamSceneManager};
 use crate::services::stream_hub::{BinaryStreamSource, BROADCAST_CAPACITY};
 
 /// Throttle on the EVENT-DRIVEN push: a fold wakes the pump immediately, but the
-/// (large) full-map snapshot is never re-broadcast faster than this — a burst of
+/// (large) full-map snapshot is never re-broadcast faster than this - a burst of
 /// frames coalesces into one trailing snapshot. Small enough to feel real-time
 /// (camera depth lands within ~one interval of being processed), bounded enough that
 /// a growing map can't saturate the wire. The push is also change-gated, so a static
@@ -44,7 +44,7 @@ const SCENE_MIN_PUSH_INTERVAL: Duration = Duration::from_millis(50);
 /// Fallback poll: the per-frame `Notify` covers the hot path, but the map can also
 /// change WITHOUT a frame (clear, pose-driven rebuild, grid change) and those sites
 /// don't signal. A cheap 1 s generation re-check catches them within the same worst
-/// case the old fixed-timer pump had — it only BROADCASTS if the generation moved.
+/// case the old fixed-timer pump had - it only BROADCASTS if the generation moved.
 const SCENE_CHANGE_POLL: Duration = Duration::from_millis(1000);
 
 /// Re-broadcast the current map at least this often EVEN IF unchanged. Scene frames
@@ -68,7 +68,7 @@ fn now_us() -> i64 {
 /// `prepare_wire_frame` LZ4s the body + stamps send time before broadcast). `None`
 /// only if the point count overflows the header's `u32`. An EMPTY map encodes a valid
 /// 0-point frame (NOT `None`) so a `clear_map` propagates as an authoritative empty
-/// snapshot — the renderer clears on `setMapPoints(..., 0)`; without this a viewer
+/// snapshot - the renderer clears on `setMapPoints(..., 0)`; without this a viewer
 /// would keep showing stale geometry after a clear. `frame_seq` carries the map
 /// generation for renderer freshness.
 fn encode_scene_frame(snap: &SceneMapSnapshot) -> Option<Bytes> {
@@ -158,7 +158,7 @@ async fn spawn_pump(source: Weak<SceneMapStreamSource>, robot_id: String) {
     // True once the robot has produced a snapshot. After that, a `None` snapshot means
     // the robot was removed (uninstalled / last instance gone) → terminate the stream
     // so subscribers see `Closed` instead of hanging on stale state. Before the first
-    // snapshot, `None` just means "not started yet" — keep waiting.
+    // snapshot, `None` just means "not started yet" - keep waiting.
     let mut seen = false;
     loop {
         // Wake the moment a fold changes the map (fast path), else poll every second
@@ -212,7 +212,7 @@ impl BinaryStreamSource for SceneMapStreamSource {
     async fn init_segment(&self) -> Option<Bytes> {
         // A fresh subscriber's init IS the current full map, so it renders the whole
         // room immediately instead of waiting for the next tick. `None` (empty map)
-        // is valid — the subscriber waits for the first broadcast.
+        // is valid - the subscriber waits for the first broadcast.
         let snap = SlamSceneManager::global().snapshot(&self.robot_id)?;
         encode_scene_frame(&snap)
     }

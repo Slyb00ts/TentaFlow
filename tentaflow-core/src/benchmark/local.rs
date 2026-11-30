@@ -1,4 +1,4 @@
-// ===== File: benchmark/local.rs — in-process benchmark path: drives ModelRuntimeExecutor::stream_chat for backends with no dialable HTTP chat API =====
+// ===== File: benchmark/local.rs - in-process benchmark path: drives ModelRuntimeExecutor::stream_chat for backends with no dialable HTTP chat API =====
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,8 +19,8 @@ use super::client::StreamObservation;
 /// Every backend the catalog can reach becomes measurable: embedded llama.cpp /
 /// MLX (no endpoint at all), QUIC sidecars, coding-agent bridges (custom RPC),
 /// HTTP services, external cloud providers and models owned by another mesh
-/// node. Timing is stamped identically to the HTTP client — at chunk ARRIVAL in
-/// the drain loop — so numbers from both paths sit in the same result table.
+/// node. Timing is stamped identically to the HTTP client - at chunk ARRIVAL in
+/// the drain loop - so numbers from both paths sit in the same result table.
 #[derive(Clone)]
 pub struct LocalRunner {
     executor: Arc<ModelRuntimeExecutor>,
@@ -32,7 +32,7 @@ pub struct LocalRunner {
 
 /// Which backend actually served an in-process request. The executor resolves
 /// by model NAME, so when several instances serve the same name the answer is
-/// not knowable up front — the runner logs this once per target instead of
+/// not knowable up front - the runner logs this once per target instead of
 /// pretending the picked row is where the tokens came from.
 #[derive(Debug, Clone, Default)]
 pub struct RouteNote {
@@ -85,7 +85,7 @@ impl LocalRunner {
             extra: Default::default(),
         };
 
-        // §2.5 — a benchmark run is core measurement work; the operator who
+        // §2.5 - a benchmark run is core measurement work; the operator who
         // started it (when there is one) stays the actor for attribution.
         let actor = match self.user.as_ref() {
             Some(u) => crate::flow_engine::dispatcher::FlowActor::user(u.user_id.clone()),
@@ -105,7 +105,7 @@ impl LocalRunner {
         let mut obs = StreamObservation::empty();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
-            // Reasoning tokens are decode work too — a chain-of-thought model
+            // Reasoning tokens are decode work too - a chain-of-thought model
             // streams reasoning_content before content, and ignoring it would
             // report a TTFT that never happened.
             let has_content = chunk.choices.iter().any(|c| {

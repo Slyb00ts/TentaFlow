@@ -17,11 +17,11 @@ use tracing::debug;
 /// Resolution order (highest priority first):
 /// 1. Match in `flow_model_bindings` (model name pattern, e.g. "bielik-*"). Operator
 ///    explicit binding wygrywa niezależnie od modality.
-/// 2. Default flow for the requested `service_type` — TYLKO gdy `request_modality
+/// 2. Default flow for the requested `service_type` - TYLKO gdy `request_modality
 ///    = "text"`. Vision request (`request_modality = "image"`) bez bindingu
 ///    zwraca `None`; default flows są zakładowo text-only bo `vision_llm` node
 ///    wymaga R8 input_port_type=Image.
-/// 3. None — brak jawnego flow: `FlowDispatcher` wykonuje model BEZPOŚREDNIO na
+/// 3. None - brak jawnego flow: `FlowDispatcher` wykonuje model BEZPOŚREDNIO na
 ///    executorze (pojedyncza capability, bez flow engine, bez pii_filter).
 pub fn resolve_flow(
     pool: &DbPool,
@@ -62,7 +62,7 @@ pub fn resolve_flow(
         debug!(
             model = model_name,
             service_type = service_type,
-            "vision request without binding — skip default flow, fall through to direct dispatch"
+            "vision request without binding - skip default flow, fall through to direct dispatch"
         );
         return Ok(None);
     }
@@ -80,7 +80,7 @@ pub fn resolve_flow(
     debug!(
         model = model_name,
         service_type = service_type,
-        "No flow matched — caller will use direct dispatch"
+        "No flow matched - caller will use direct dispatch"
     );
     Ok(None)
 }

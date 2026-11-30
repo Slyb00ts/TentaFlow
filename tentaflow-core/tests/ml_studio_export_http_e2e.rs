@@ -1,4 +1,4 @@
-// ===== File: tests/ml_studio_export_http_e2e.rs — signed-URL export download e2e =====
+// ===== File: tests/ml_studio_export_http_e2e.rs - signed-URL export download e2e =====
 //
 // Full HTTP roundtrip over loopback for `GET /ml-studio/exports/<ref>`. We spin
 // up a thin hyper http1 server backed by the **real** pure handlers
@@ -7,7 +7,7 @@
 // `reqwest`, and assert wire status + headers + body + the `audit_log` chain.
 //
 // `TENTAFLOW_CACHE_DIR` is pinned to a tempdir for the whole binary so
-// `paths::ml_studio_exports_dir()` — the containment base — is under our
+// `paths::ml_studio_exports_dir()` - the containment base - is under our
 // control. Tests share that base and use distinct refs, so they stay parallel-safe.
 
 use std::convert::Infallible;
@@ -314,7 +314,7 @@ async fn test_tampered_token_is_denied() {
 #[tokio::test]
 async fn test_token_from_other_scope_is_denied() {
     // A token minted with the SAME key but the Recording scope literal must not
-    // unlock an export — the scope is part of the HMAC payload.
+    // unlock an export - the scope is part of the HMAC payload.
     let env = spawn_server().await;
     let export_ref = write_archive("33333333-3333-3333-3333-333333333333", b"zipzipzip");
     let other = SignedUrlIssuer::new_for_tests(UrlScope::Recording, ISSUER_KEY);
@@ -448,7 +448,7 @@ async fn test_open_ended_and_suffix_ranges() {
     let signed = sign(&env.issuer, &export_ref);
     let client = reqwest::Client::new();
 
-    // Open-ended `bytes=450-` — the resume case for an interrupted download.
+    // Open-ended `bytes=450-` - the resume case for an interrupted download.
     let resp = client
         .get(url(&env, &export_ref, &signed))
         .header("Range", "bytes=450-")
@@ -462,7 +462,7 @@ async fn test_open_ended_and_suffix_ranges() {
     );
     assert_eq!(resp.bytes().await.expect("body").as_ref(), &payload[450..]);
 
-    // Suffix `bytes=-50` — the LAST 50 bytes.
+    // Suffix `bytes=-50` - the LAST 50 bytes.
     let resp = client
         .get(url(&env, &export_ref, &signed))
         .header("Range", "bytes=-50")

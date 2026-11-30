@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/vector_host_functions.rs
-// Purpose: Integration tests for the F1c P3 vector storage stack — exercises
+// Purpose: Integration tests for the F1c P3 vector storage stack - exercises
 //          the public services API (`NamespaceManager` + `ZvecBackend`)
 //          plus the host-function helpers (`decode_vector`, `check_gate`,
 //          `map_vector_error`) end-to-end against a real on-disk SQLite + a
@@ -49,7 +49,7 @@ fn spec(name: &str, dim: u32, distance: &str, gate: Option<&str>) -> VectorNames
 }
 
 // -----------------------------------------------------------------------------
-// decode_vector — wire format round-trip
+// decode_vector - wire format round-trip
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -78,7 +78,7 @@ fn decode_vector_rejects_empty() {
 }
 
 // -----------------------------------------------------------------------------
-// check_gate — placeholder enforcement for namespaces declaring a gate
+// check_gate - placeholder enforcement for namespaces declaring a gate
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -109,7 +109,7 @@ fn check_gate_allows_when_gate_declared_with_nonempty_claim() {
 }
 
 // -----------------------------------------------------------------------------
-// map_vector_error — every variant maps to the expected AbiError
+// map_vector_error - every variant maps to the expected AbiError
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -133,7 +133,7 @@ fn map_vector_error_not_found_maps_to_not_found() {
 }
 
 // -----------------------------------------------------------------------------
-// End-to-end via NamespaceManager — simulates the work a host function does
+// End-to-end via NamespaceManager - simulates the work a host function does
 // after permission/audit hooks have run.
 // -----------------------------------------------------------------------------
 
@@ -286,7 +286,7 @@ fn e2e_namespace_geometry_mismatch_rejected_on_reopen() {
     mgr.get_or_create(ORG, "addon_a", "faces", 512, Metric::Cosine, &[], false)
         .unwrap();
 
-    // Caller passes a different dim — must be rejected, not silently coerced.
+    // Caller passes a different dim - must be rejected, not silently coerced.
     let res = mgr.get_or_create(ORG, "addon_a", "faces", 768, Metric::Cosine, &[], false);
     assert!(matches!(res, Err(VectorError::DimMismatch { .. })));
 
@@ -317,7 +317,7 @@ fn _silence_imports() -> (Arc<Mutex<()>>,) {
 }
 
 // -----------------------------------------------------------------------------
-// F1c P3 review fixes — codex regression tests
+// F1c P3 review fixes - codex regression tests
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -423,7 +423,7 @@ fn upsert_with_quota_concurrent_at_cap_blocks_all_new_inserts() {
     // cap and unblock subsequent inserts in this synthetic test. We assert
     // the strict contract: at least one of the eight concurrent inserts
     // must hit QuotaExceeded (the cap is real), and any rejection MUST be
-    // QuotaExceeded — not a SQLite busy / poisoned-mutex / panic leak.
+    // QuotaExceeded - not a SQLite busy / poisoned-mutex / panic leak.
     assert!(
         quota_errors > 0,
         "at least one concurrent insert must hit the cap, got ok={} other={:?}",
@@ -436,7 +436,7 @@ fn upsert_with_quota_concurrent_at_cap_blocks_all_new_inserts() {
 #[test]
 fn delete_persistence_survives_backend_reopen() {
     // After backend.delete() returns Ok, the file on disk must already
-    // reflect the deletion — no separate save() call needed. We verify by
+    // reflect the deletion - no separate save() call needed. We verify by
     // dropping the in-memory backend and reopening from the persisted file.
     let (_dir, pool) = open_pool();
     let root = TempDir::new().unwrap();

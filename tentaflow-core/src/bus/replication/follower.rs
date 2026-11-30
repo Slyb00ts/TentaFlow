@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/follower.rs — M2 replication follower (PLAN-M2 §1b)
+// File: bus/replication/follower.rs - M2 replication follower (PLAN-M2 §1b)
 // =============================================================================
 //
 // Owns the follower half of exactly ONE leader<->follower stream for one
@@ -7,12 +7,12 @@
 // drives the local `tentaflow_bus::Partition` and the local (K-M2-5)
 // group-offset/DLQ-discard/producer-sequence stores, and writes `Ack`/
 // `HelloAck`/`LeoReply` back on `writer`. Reconnection, ISR bookkeeping and
-// election all live elsewhere (`manager.rs`/`election.rs`, agent EL) — this
+// election all live elsewhere (`manager.rs`/`election.rs`, agent EL) - this
 // module's only job is one stream's lifecycle, ending it with a
 // `FollowerExit` the caller uses to decide whether/how to reconnect.
 //
 // EXIT MODEL: `Ok(FollowerExit::_)` is a normal, expected end of THIS stream
-// instance (protocol-level decision — reject a bad `Hello`, epoch fencing,
+// instance (protocol-level decision - reject a bad `Hello`, epoch fencing,
 // an offset gap that needs a fresh `Hello`, a lease timeout, or the engine
 // reporting the partition was detached). `Err(FollowerError)` is everything
 // else: a codec/transport failure, an engine error this module has no
@@ -49,7 +49,7 @@ fn now_ms() -> i64 {
 /// these constants.
 ///
 /// ACK CADENCE: after appending a `Batch` the follower acks as soon as
-/// nothing more has already arrived (its inbound queue is drained) — the
+/// nothing more has already arrived (its inbound queue is drained) - the
 /// leader then learns the new `leo` one hop after the append, however few
 /// batches a producer keeps in flight. While frames keep arriving back to
 /// back it coalesces, acking every `ack_every_n_batches` batches, and
@@ -129,7 +129,7 @@ impl PartitionFollower {
         self.refresh_lease();
     }
 
-    /// Pushes the lease deadline `leader_lease` forward from now — called on
+    /// Pushes the lease deadline `leader_lease` forward from now - called on
     /// every `Heartbeat`/`Batch` (PLAN-M2 §1b: those two frame kinds are the
     /// watchdog's only input; `Truncate`/`Offsets`/`LeoQuery` deliberately do
     /// not reset it, since a leader could in principle send only those while
@@ -141,7 +141,7 @@ impl PartitionFollower {
 
 /// What the manager already knows before a stream starts (PLAN-M2 §1b):
 /// which (org, topic, partition) this stream replicates, and this node's
-/// own id — needed to check "local node ∈ replicas" against the incoming
+/// own id - needed to check "local node ∈ replicas" against the incoming
 /// `Hello`.
 #[derive(Debug, Clone)]
 pub struct ExpectedLeader {
@@ -186,7 +186,7 @@ impl std::fmt::Debug for TailDiscard {
 
 /// Whether this node's copy of a partition has, since the process started,
 /// reached the leader's high watermark at least once. In memory only: a
-/// restart forgets it, which is the point — a node that was down while the
+/// restart forgets it, which is the point - a node that was down while the
 /// leader went on acknowledging writes has not seen them, whatever the
 /// persisted placement still says about it.
 ///
@@ -360,7 +360,7 @@ impl LeaderIsr {
 /// The local (K-M2-5) stores a follower applies replicated group-offset/
 /// DLQ-discard/producer-sequence state into. All three are already `Arc`-
 /// wrapped by `BusService` (`bus/mod.rs`), so this is a plain struct of
-/// clones rather than a trait — no test-double indirection is needed since
+/// clones rather than a trait - no test-double indirection is needed since
 /// every field's real type already opens against a throwaway `fjall::
 /// Database` in a temp dir cheaply (see this module's tests).
 #[derive(Clone)]
@@ -393,7 +393,7 @@ pub trait GroupRowSink: Send + Sync {
 pub enum FollowerExit {
     /// The incoming `Hello` was refused; `HelloAck{accepted: false, ..}`
     /// carrying the same reason was already sent before returning.
-    /// `leader_epoch` is the epoch the refused Hello carried — the caller
+    /// `leader_epoch` is the epoch the refused Hello carried - the caller
     /// (glue.rs's `FollowerRunner::last_hello_reject`) surfaces it so the
     /// manager can tell "the leader I follow was fenced by a NEWER leader
     /// while I was not looking" (the Hello carried that newer epoch) apart
@@ -402,7 +402,7 @@ pub enum FollowerExit {
         reject: ReplReject,
         leader_epoch: u32,
     },
-    /// A `Batch` carried a `leader_epoch` older than this partition's own —
+    /// A `Batch` carried a `leader_epoch` older than this partition's own -
     /// the leader on the other end of this stream has been fenced out by a
     /// newer one and must not keep pushing.
     EpochFenced,
@@ -412,7 +412,7 @@ pub enum FollowerExit {
     /// stream, which re-syncs both ends' offsets from scratch.
     OffsetGap { expected: u64, got: u64 },
     /// No `Heartbeat`/`Batch` arrived within `leader_lease_ms` of the last
-    /// one — the manager should start an election.
+    /// one - the manager should start an election.
     LeaseExpired,
     /// An engine call returned `PartitionDetached` (the topic/org was
     /// deleted mid-stream): teardown, never a retry loop (PLAN-M2 §4.1 A5,
@@ -421,7 +421,7 @@ pub enum FollowerExit {
 }
 
 /// Transport/engine/store failures `run_follower_stream` has no specific
-/// protocol-level handling for — see the module doc for the split against
+/// protocol-level handling for - see the module doc for the split against
 /// `FollowerExit`.
 #[derive(Debug, thiserror::Error)]
 pub enum FollowerError {
@@ -475,7 +475,7 @@ fn frame_kind_name(frame: &ReplFrame) -> &'static str {
 ///
 /// `disconnect_hint` (M2 wave 2, agent G): the glue's bridge for
 /// `FollowerRunner::mark_leader_disconnected` (`manager.rs`'s trait doc,
-/// PLAN-M2 §1b's `IrohMeshEvent::PeerDisconnected` accelerator) — a single
+/// PLAN-M2 §1b's `IrohMeshEvent::PeerDisconnected` accelerator) - a single
 /// `notify_one()` call ends this stream with `FollowerExit::LeaseExpired`
 /// immediately instead of waiting out the full `leader_lease` timeout. The
 /// real lease deadline (`follower.lease_deadline()`) stays authoritative
@@ -483,18 +483,18 @@ fn frame_kind_name(frame: &ReplFrame) -> &'static str {
 /// never a different one, so no caller needs to distinguish "expired via
 /// hint" from "expired via timeout". A caller with no transport-level
 /// disconnect signal to forward (e.g. every test in this module) passes a
-/// fresh `Arc::new(Notify::new())` nobody ever notifies — equivalent to
+/// fresh `Arc::new(Notify::new())` nobody ever notifies - equivalent to
 /// this parameter not existing.
 ///
 /// Reads the opening `Hello` off `reader` itself. `manager.rs`'s
 /// `accept_stream` already reads that SAME `Hello` first (to route the
 /// stream to the right partition) before a `FollowerRunnerFactory` ever
-/// gets to spawn this — calling this function from there would block
+/// gets to spawn this - calling this function from there would block
 /// forever on a second `Hello` the leader never sends a second copy of
 /// (wave-3, agent G2, the double-read bug this doc used to not mention).
 /// `run_follower_stream_with_hello` below is the entry point for a caller
 /// that has already consumed the `Hello` itself; this function is now
-/// nothing more than "read one `Hello`, then delegate" — kept as a
+/// nothing more than "read one `Hello`, then delegate" - kept as a
 /// separate public entry point for tests (every test in this module) and
 /// any other direct caller that owns the WHOLE stream from byte zero.
 pub async fn run_follower_stream<R, W>(
@@ -537,14 +537,14 @@ where
 /// `run_follower_stream`'s twin for a caller (`manager.rs`'s
 /// `accept_stream` via `FollowerRunnerFactory::spawn`) that has already
 /// read the stream's one-and-only `Hello` frame to decide routing, so this
-/// function must NOT read another one off `reader` — the leader
+/// function must NOT read another one off `reader` - the leader
 /// (`leader.rs`'s `run_follower_stream`) sends exactly one `Hello` per
 /// stream, and a second `read_frame` here would block forever waiting for
 /// a frame that will never arrive (wave-3, agent G2's fix for the
 /// double-Hello-read bug T1 found end-to-end in
 /// `tests/bus_replication_three_node.rs`). Everything from the four
 /// rejection checks onward is identical to `run_follower_stream`'s own
-/// body — this function IS that body, just parameterized over an
+/// body - this function IS that body, just parameterized over an
 /// already-known `hello` instead of reading it itself.
 pub async fn run_follower_stream_with_hello<R, W>(
     hello: ReplHello,
@@ -563,7 +563,7 @@ where
 {
     // Four independent rejection checks, in the order PLAN-M2 §1b lists
     // them. Each sends its own `HelloAck{accepted: false, reject: Some(_)}`
-    // and returns immediately — no partial acceptance.
+    // and returns immediately - no partial acceptance.
     if hello.org_id != expected.org_id
         || hello.topic != expected.topic
         || hello.partition != expected.partition
@@ -618,7 +618,7 @@ where
 
     // The stamp fences older leaders; it says nothing about the records
     // here, whose epoch (`Partition::log_epoch`) is what the leader
-    // reconciles by — and stays what it was until the leader's first batch
+    // reconciles by - and stays what it was until the leader's first batch
     // or its Truncate lands, however often this stream is re-established.
     partition.set_leader_epoch(hello.leader_epoch)?;
     let ack = ReplHelloAck {
@@ -695,7 +695,7 @@ where
                             // `base_seq` far below this partition's offset
                             // range no longer misfires as a false
                             // `Duplicate`). `record`'s own `offset` argument
-                            // still takes `base_offset` — that call
+                            // still takes `base_offset` - that call
                             // deliberately keys the dedup/fencing store's
                             // "last accepted at partition offset X" fact by
                             // the PARTITION offset, not the producer's
@@ -764,7 +764,7 @@ where
                         // the leader's live epoch (`leader.rs`'s reopen-truncate
                         // and its `truncate_rx` forward) and the accepted
                         // `Hello` already raised this partition's epoch to that
-                        // value, so no legitimate truncate is refused here —
+                        // value, so no legitimate truncate is refused here -
                         // only one from a leader that a newer `Hello` on another
                         // stream has since superseded.
                         let have = partition.leader_epoch();
@@ -853,7 +853,7 @@ where
                                     ));
                                 }
                                 Err(BusError::TruncateBelowHighWatermark { hw, to }) => {
-                                    // Unreachable from this call site — the
+                                    // Unreachable from this call site - the
                                     // leader-authority truncate does not perform
                                     // that check. Kept as an invariant tripwire.
                                     tracing::error!(
@@ -982,7 +982,7 @@ fn confirm_leader_term(
 }
 
 /// Sends the reject `HelloAck` for one of the four `Hello` validation
-/// failures and returns the matching `FollowerExit` — factored out since
+/// failures and returns the matching `FollowerExit` - factored out since
 /// PLAN-M2 §1b's four checks otherwise repeat this pair verbatim.
 async fn reject_hello<W: AsyncWrite + Unpin>(
     writer: &mut W,
@@ -1034,7 +1034,7 @@ async fn send_ack<W: AsyncWrite + Unpin>(
 
 /// Applies one `ReplOffsets` frame (K-M2-5) to the local group-offset and
 /// DLQ-discard stores. `org_id`/`topic` come from this stream's `Hello`
-/// context — the frame itself carries neither (it is already scoped to one
+/// context - the frame itself carries neither (it is already scoped to one
 /// (org, topic, partition) stream), only `group`/`partition`/`offset`/
 /// `attempts` per commit and `partition`/`offset` per discard. A discard
 /// names a record of THIS stream's own partition: DLQ records are handled
@@ -1043,7 +1043,7 @@ async fn send_ack<W: AsyncWrite + Unpin>(
 ///
 /// OFFSET MONOTONICITY (K-M2-1/K-M2-5 "never regress"): this calls
 /// `GroupOffsetStore::commit`, which already rejects `offset < committed`
-/// with `OffsetRegression` — exactly the guarantee this frame needs (the
+/// with `OffsetRegression` - exactly the guarantee this frame needs (the
 /// leader's coalesced view can lag what this node already applied from an
 /// earlier, more current frame, e.g. after a brief reconnect; it must never
 /// move the local commit backwards). That rejection is swallowed here as an
@@ -1053,11 +1053,11 @@ async fn send_ack<W: AsyncWrite + Unpin>(
 /// own doc) and bypassing the monotonicity guard here would defeat the
 /// point of this comment.
 ///
-/// ATTEMPTS (M2 wave 2, agent G — closes the wave-1 gap this comment used
+/// ATTEMPTS (M2 wave 2, agent G - closes the wave-1 gap this comment used
 /// to document): `attempts` in each commit tuple is the leader's absolute
 /// per-(group, offset) failure count, which `GroupOffsetStore::
 /// set_delivery_attempts` (an ABSOLUTE set, landed alongside this wiring)
-/// applies directly — deliberately NOT `record_delivery_attempt` (an
+/// applies directly - deliberately NOT `record_delivery_attempt` (an
 /// increment-by-one built for the LOCAL delivery loop's own failures,
 /// which would double-count a leader-computed total instead of replaying
 /// it). `first_failed_at_ms` is passed as `None`: the wire frame
@@ -1125,7 +1125,7 @@ mod tests {
 
     /// A fresh `FollowerStores` backed by its own temp-dir fjall
     /// `Database`, matching the pattern `bus/producer.rs`'s own tests use
-    /// (`temp_db`) — the `TempDir` must outlive every use of the returned
+    /// (`temp_db`) - the `TempDir` must outlive every use of the returned
     /// stores.
     fn open_stores() -> (TempDir, FollowerStores) {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -1154,9 +1154,9 @@ mod tests {
     fn hello(leader_epoch: u32, environment: NodeEnvironment) -> ReplHello {
         ReplHello {
             // This module's `run_follower_stream`/`run_follower_stream_with_hello`
-            // never read `instance_id` themselves — that check lives one
+            // never read `instance_id` themselves - that check lives one
             // layer up, in `ReplicationManager::accept_hello`
-            // (plan-app-platform §1.6) — so any well-formed value works
+            // (plan-app-platform §1.6) - so any well-formed value works
             // here; kept consistent with the rest of the test suite.
             instance_id: "tentabus-00000001".to_string(),
             org_id: ORG.to_string(),
@@ -1199,7 +1199,7 @@ mod tests {
             ack_every_n_batches: 1,
             // Zero, not 500ms: several tests expect an `Ack` right after a
             // single `Heartbeat` with no batches in between, so the count
-            // trigger (`ack_every_n_batches`) alone would not fire — the
+            // trigger (`ack_every_n_batches`) alone would not fire - the
             // interval trigger must fire unconditionally instead. Real
             // `Instant::elapsed()` is always >= `Duration::ZERO`, so every
             // `Batch`/`Heartbeat` is followed by an `Ack`.
@@ -1244,8 +1244,8 @@ mod tests {
     }
 
     /// F1 (ANALIZA-REPLIKACJA §1.2): with the PRODUCTION cadence (8 batches
-    /// / 500 ms) a lone batch — what every sequential `acks=quorum` publish
-    /// sends — is acked as soon as it is appended, because nothing else is
+    /// / 500 ms) a lone batch - what every sequential `acks=quorum` publish
+    /// sends - is acked as soon as it is appended, because nothing else is
     /// queued behind it. It used to wait for the 8th batch or for a
     /// heartbeat arriving 500 ms after the last ack, which with the
     /// leader's heartbeat suppression came to ~1 s per publish.
@@ -1514,7 +1514,7 @@ mod tests {
 
     /// The leader's reconciling `Truncate` comes after the handshake. A
     /// stream dropped in between must leave the log reporting the epoch its
-    /// records were written under, not the one the Hello stamped — or the
+    /// records were written under, not the one the Hello stamped - or the
     /// reconnect's handshake takes the old tail for this term's records and
     /// keeps it for good.
     #[tokio::test]
@@ -1702,7 +1702,7 @@ mod tests {
     /// memory of it: a replica that promised epoch 5 to a candidate
     /// (`FollowerRunnerFactory::fence_to_epoch`) and restarted before any
     /// leader dialed still refuses the leader of an earlier term that dials
-    /// first — the partition itself recognizes the promised term.
+    /// first - the partition itself recognizes the promised term.
     #[tokio::test]
     async fn a_promise_made_before_a_restart_refuses_an_earlier_terms_hello() {
         let part_dir = tempfile::tempdir().unwrap();
@@ -1854,7 +1854,7 @@ mod tests {
         .unwrap();
         let _ = read_frame(&mut leader).await.unwrap(); // HelloAck
 
-        // Skips offset 0 and sends base_offset 5 first — a gap.
+        // Skips offset 0 and sends base_offset 5 first - a gap.
         write_frame(&mut leader, &batch_frame(5, 6, 1, "boom"))
             .await
             .unwrap();
@@ -1917,7 +1917,7 @@ mod tests {
             let _ = read_frame(&mut leader).await.unwrap(); // Ack
         }
 
-        // Now go silent — the lease (3s from the last heartbeat) must expire.
+        // Now go silent - the lease (3s from the last heartbeat) must expire.
         let exit = tokio::time::timeout(Duration::from_secs(10), handle)
             .await
             .expect("stream did not exit within 10s virtual time")
@@ -1975,9 +1975,9 @@ mod tests {
     ///
     /// This test used to pin the opposite ("truncate below hw must not move
     /// hw"), and that rule is what wedged a replica for good. A follower whose
-    /// `hw` had been advanced past the chain — a spurious promotion under
+    /// `hw` had been advanced past the chain - a spurious promotion under
     /// `acks=leader` does exactly that, since a one-member ISR makes
-    /// `recompute_hw` set `hw := own leo` — could never be cut back, because
+    /// `recompute_hw` set `hw := own leo` - could never be cut back, because
     /// every truncate the real leader sent was refused as below-hw. Refusing
     /// preserves no records either: the divergent tail is precisely the part no
     /// one else has. What still refuses is a truncate from a SUPERSEDED epoch,
@@ -2143,7 +2143,7 @@ mod tests {
         let _ = handle.await.unwrap();
     }
 
-    /// Every record payload currently in this partition, in offset order —
+    /// Every record payload currently in this partition, in offset order -
     /// read through the engine's own reader, the same way the replication
     /// feeder reads.
     fn stored_payloads(partition: &Partition) -> Vec<Vec<u8>> {
@@ -2166,7 +2166,7 @@ mod tests {
     /// carrying a tail that never reached quorum, rejoining after the
     /// failover) must really lose that tail and then keep replicating from
     /// the offset it was cut back to. `HwTracking::Manual` is not test
-    /// scaffolding — `glue.rs` sets exactly that on every partition it hands
+    /// scaffolding - `glue.rs` sets exactly that on every partition it hands
     /// a follower stream, and under the `FollowLeo` default `hw == leo`
     /// always, so a truncate there could only ever be the below-hw refusal
     /// the test above covers.
@@ -2284,7 +2284,7 @@ mod tests {
         .await
         .unwrap();
 
-        // `LeoQuery` doubles as the barrier here — the stream loop is
+        // `LeoQuery` doubles as the barrier here - the stream loop is
         // sequential, so its reply can only be built after the `Truncate`
         // ahead of it was applied.
         write_frame(
@@ -2311,7 +2311,7 @@ mod tests {
         assert_eq!(reply.leo, 3, "the divergent tail must be dropped, not kept");
         assert_eq!(
             reply.hw, 3,
-            "hw is monotonic (K-M2-1) — committed data was never in the truncated tail"
+            "hw is monotonic (K-M2-1) - committed data was never in the truncated tail"
         );
         assert_eq!(
             stored_payloads(&partition),
@@ -2432,7 +2432,7 @@ mod tests {
         .await
         .unwrap();
 
-        // Regressive commit right after — must be silently ignored, not
+        // Regressive commit right after - must be silently ignored, not
         // move the offset backwards.
         write_frame(
             &mut leader,
@@ -2482,7 +2482,7 @@ mod tests {
 
     /// M2 wave 2 (agent G): `ReplOffsets.commits`' `attempts` field must
     /// land in `GroupOffsetStore` via `set_delivery_attempts` (an absolute
-    /// set) — closes the wave-1 "not replicated" gap this file's `apply_
+    /// set) - closes the wave-1 "not replicated" gap this file's `apply_
     /// offsets` doc used to describe. Verified indirectly through
     /// `record_delivery_attempt` (the store's only public reader for this
     /// counter): calling it once right after applying the frame must
@@ -2657,7 +2657,7 @@ mod tests {
 
     /// The producer mark, when present on a `Batch`, must land in
     /// `ProducerSeqStore` so a promoted follower has a (best-effort) view of
-    /// this producer's last accepted state — see `apply_offsets`'s sibling
+    /// this producer's last accepted state - see `apply_offsets`'s sibling
     /// doc on `Batch` handling for the documented `base_seq`/`base_offset`
     /// caveat this test does not exercise (same epoch, first batch only).
     #[tokio::test]

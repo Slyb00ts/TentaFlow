@@ -1,4 +1,4 @@
-// ============ File: services_repo/services.rs — CRUD over services ============
+// ============ File: services_repo/services.rs - CRUD over services ============
 
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -286,7 +286,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<ServiceRow>> {
 }
 
 /// Zwraca `id` serwisu o danym `active_deploy_id` (klucz jest unikalny per
-/// deploy — placeholder cluster-deployu nosi `deployment_cluster_id`). `None`
+/// deploy - placeholder cluster-deployu nosi `deployment_cluster_id`). `None`
 /// gdy wiersz juz nie istnieje (np. po usunieciu).
 pub fn find_id_by_active_deploy_id(conn: &Connection, deploy_id: &str) -> Result<Option<i64>> {
     Ok(conn
@@ -314,7 +314,7 @@ pub fn list_alive(conn: &Connection) -> Result<Vec<ServiceRow>> {
 
 /// Lists running services in a given category, optionally narrowed to a single
 /// `engine_id`. Used to resolve a live engine endpoint (np. silnik treningu
-/// AutoGluon) bez przeszukiwania całej tabeli — zwraca wyłącznie `running`.
+/// AutoGluon) bez przeszukiwania całej tabeli - zwraca wyłącznie `running`.
 pub fn list_by_category(
     conn: &Connection,
     category: &str,
@@ -351,7 +351,7 @@ pub fn list_by_category(
 
 /// Lists services that the supervisor must keep watch over: runtime states
 /// after deployment has produced an executable endpoint. Terminal states are
-/// excluded — they require an explicit user action to come back online.
+/// excluded - they require an explicit user action to come back online.
 pub fn list_supervised(conn: &Connection) -> Result<Vec<ServiceRow>> {
     let sql = format!(
         "SELECT {} FROM services WHERE status IN ('running','degraded','starting') \
@@ -592,7 +592,7 @@ pub fn merge_service_limits(
 }
 
 /// Nadpisuje `config_json`. Używane przez `service_update` handler gdy
-/// admin edytuje serwis przez Edit modal — backend regeneruje konfigurację
+/// admin edytuje serwis przez Edit modal - backend regeneruje konfigurację
 /// z manifest schema parameters i deserializuje całość do JSON.
 pub fn update_config_json(conn: &Connection, id: i64, config_json: &str) -> Result<()> {
     if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(config_json) {
@@ -609,8 +609,8 @@ pub fn update_config_json(conn: &Connection, id: i64, config_json: &str) -> Resu
 }
 
 /// Aktualizuje informacyjny `progress_message` (czysto opisowy, bez efektu
-/// w logice — supervisor uzywa do raportowania UX-friendly statusu startu
-/// jak "warming up — alive 30s, waiting for /v1/models"). `None` =
+/// w logice - supervisor uzywa do raportowania UX-friendly statusu startu
+/// jak "warming up - alive 30s, waiting for /v1/models"). `None` =
 /// wyczyść message (przy Running success / Failed error).
 pub fn update_progress_message(conn: &Connection, id: i64, msg: Option<&str>) -> Result<()> {
     let n = conn.execute(
@@ -744,10 +744,10 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
 
 /// Atomowo przejmuje serwis do redeployu: ustawia `status='deploying'` TYLKO
 /// gdy aktualny status NIE jest już `deploying`. To jest serializacja na
-/// poziomie bazy — dwa równoległe kliki redeploy nie mogą oba przejść.
+/// poziomie bazy - dwa równoległe kliki redeploy nie mogą oba przejść.
 ///
 /// Zwraca `Some(stary_status)` gdy ten wywołujący przejął serwis (odczyt starego
-/// statusu I warunkowy UPDATE w JEDNEJ transakcji — handler użyje tej wartości
+/// statusu I warunkowy UPDATE w JEDNEJ transakcji - handler użyje tej wartości
 /// jako `prev_status` do ewentualnego restore). `None` gdy redeploy już trwa.
 ///
 /// Odczyt starego statusu MUSI być w tej samej transakcji co UPDATE: gdyby
@@ -787,7 +787,7 @@ pub fn claim_for_redeploy(conn: &Connection, id: i64) -> Result<Option<ServiceSt
 /// (`runtime_pid/runtime_port/sidecar_quic_port/endpoint_url`). Bez tego wiersz
 /// wskazywałby na ubity proces/kontener (stale runtime), a snapshot/health
 /// raportowałby martwy serwis jako żywy. Używane gdy stop się powiódł, ale
-/// kolejny krok redeployu padł — przywracanie `status='running'` byłoby kłamstwem.
+/// kolejny krok redeployu padł - przywracanie `status='running'` byłoby kłamstwem.
 pub fn mark_failed_clear_runtime(conn: &Connection, id: i64, err_msg: &str) -> Result<()> {
     let n = conn.execute(
         "UPDATE services
@@ -817,7 +817,7 @@ pub fn mark_failed_clear_runtime(conn: &Connection, id: i64, err_msg: &str) -> R
 
 /// Oznacza serwis jako `failed`, ale ZACHOWUJE pola runtime'u (pid/port/endpoint).
 /// Używane gdy stop NIE potwierdził ubicia runtime'u (np. native proces nadal
-/// żyje) — zerowanie pid/port zgubiłoby dane potrzebne do późniejszego
+/// żyje) - zerowanie pid/port zgubiłoby dane potrzebne do późniejszego
 /// sprzątnięcia osieroconego procesu i pozwoliłoby supervisorowi/redeployowi
 /// odpalić drugi runtime obok wciąż żywego.
 pub fn mark_failed_keep_runtime(conn: &Connection, id: i64, err_msg: &str) -> Result<()> {
@@ -840,7 +840,7 @@ pub fn mark_failed_keep_runtime(conn: &Connection, id: i64, err_msg: &str) -> Re
 }
 
 /// Przywraca status serwisu (np. gdy claim się powiódł, ale stop/parse padł i
-/// musimy oddać wiersz). Bezwarunkowy UPDATE po id — wołane tylko po udanym
+/// musimy oddać wiersz). Bezwarunkowy UPDATE po id - wołane tylko po udanym
 /// `claim_for_redeploy`, więc wiersz na pewno istnieje.
 pub fn set_status(conn: &Connection, id: i64, status: ServiceStatus) -> Result<()> {
     let n = conn.execute(
@@ -855,13 +855,13 @@ pub fn set_status(conn: &Connection, id: i64, status: ServiceStatus) -> Result<(
 
 /// In-place start redeployu na ISTNIEJĄCYM wierszu: podpina nowy slug deployu
 /// jako `active_deploy_id` ORAZ `last_deploy_id`, nadpisuje `config_json` i zeruje
-/// progres. NIE insertuje nowego wiersza — reuse jest celowy, bo serwisy GPU nie
+/// progres. NIE insertuje nowego wiersza - reuse jest celowy, bo serwisy GPU nie
 /// mogą mieć dwóch kontenerów naraz (OOM). Status zostaje `deploying` (ustawiony
 /// wcześniej przez claim).
 ///
 /// `last_deploy_id` celowo dostaje NOWY slug (nie stary `active_deploy_id`, który
 /// dla stabilnego serwisu jest pusty). Inaczej po sukcesie `finish_deploy_in_tx`
-/// zeruje `active_deploy_id=''` i pustym `?15` zachowuje pusty `last_deploy_id` —
+/// zeruje `active_deploy_id=''` i pustym `?15` zachowuje pusty `last_deploy_id` -
 /// id deployu znika i przycisk logów deployu w GUI nie ma do czego się odwołać.
 /// To lustrzane zachowanie do `build_placeholder_service` przy świeżym deployu.
 pub fn begin_redeploy_in_tx(
@@ -929,7 +929,7 @@ mod tests {
     }
 
     /// A respawn that lands on a different port must move `config_json.port`
-    /// with `runtime_port` — the redeploy path re-reads that config, so a stale
+    /// with `runtime_port` - the redeploy path re-reads that config, so a stale
     /// value there sends the next deploy at the wrong port.
     #[test]
     fn update_runtime_keeps_config_port_in_step() {

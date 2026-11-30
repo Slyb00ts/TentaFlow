@@ -64,7 +64,7 @@ test('the manager column names the holders above, or the empty position', () => 
   assert.equal(byId('a-cto').reportsTo, 'Anna Nowak');
   assert.equal(byId('a-dev').reportsTo, 'Jan Żółć');
   const emptied = listRows({ ...view, assignments: view.assignments.filter((a) => a.id !== 'a-cto') }, t);
-  assert.equal(emptied.find((r) => r._id === 'a-dev').reportsTo, 'Dyrektor IT — wakat');
+  assert.equal(emptied.find((r) => r._id === 'a-dev').reportsTo, 'Dyrektor IT - wakat');
 });
 
 test('an assignment row carries what the edit and undo writes need', () => {
@@ -131,7 +131,7 @@ test('the row menu exists for org.admin only, and a vacancy gets its own items',
 });
 
 test('a person can be moved to any vacant position, the own unit’s too', () => {
-  assert.deepEqual(moveTargets(rows), [{ id: 'pos-ops', unitId: 'unit-board', label: 'Zarząd — Asystent' }]);
+  assert.deepEqual(moveTargets(rows), [{ id: 'pos-ops', unitId: 'unit-board', label: 'Zarząd - Asystent' }]);
   assert.deepEqual(moveTargets(rows.filter((r) => !r.vacant)), [], 'nothing vacant, nowhere to move');
 });
 

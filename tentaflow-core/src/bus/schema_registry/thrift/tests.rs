@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/thrift/tests.rs — tests of the Thrift registry kind
+// File: bus/schema_registry/thrift/tests.rs - tests of the Thrift registry kind
 // =============================================================================
 use super::walker::Wt;
 use super::*;

@@ -3,7 +3,7 @@
 // Opis: DocumentParser oparty na PaddleOCR-VL (MLX) przez libMLXBridge.dylib
 //       (Swift cdecl `MLXPaddleOCR_*`). Parsuje obraz strony do markdownu ze
 //       strukturą (tekst + tabele + wzory). Aktywny zawsze na macOS/iOS (gating
-//       target_os, BEZ feature flag) — mirror `apple_ocr.rs`: dlopen na macOS,
+//       target_os, BEZ feature flag) - mirror `apple_ocr.rs`: dlopen na macOS,
 //       rejestracja wskaznikow ze Swift na iOS. Deploy `paddle-ocr-mlx` ładuje
 //       model i rejestruje silnik przez `super::set_document_parser`, dzięki
 //       czemu `documents`/`vision_parse` działają jak każdy inny serwis parse.
@@ -82,8 +82,8 @@ fn open_bridge() -> Result<Bridge> {
 #[cfg(target_os = "ios")]
 fn open_bridge() -> Result<Bridge> {
     let reg = PADDLE_OCR_REG.get().context(
-        "PaddleOCR-VL nie zarejestrowany ze Swift — tentaflow_register_paddle_ocr \
-         nie zostalo wywolane przy starcie aplikacji",
+        "PaddleOCR-VL nie zarejestrowany ze Swift - tentaflow_register_paddle_ocr \
+         nie zostało wywołane przy starcie aplikacji",
     )?;
     Ok(Bridge {
         _lib: None,
@@ -140,7 +140,7 @@ impl PaddleOcrMlxEngine {
     }
 
     /// Otwiera most i ładuje model z katalogu (HF safetensors MLX). Wolane raz
-    /// przy deployu — brak dylibu / błąd ładowania zgłaszany od razu.
+    /// przy deployu - brak dylibu / błąd ładowania zgłaszany od razu.
     pub fn load(&self, model_path: &Path) -> Result<()> {
         let path_str = model_path
             .to_str()

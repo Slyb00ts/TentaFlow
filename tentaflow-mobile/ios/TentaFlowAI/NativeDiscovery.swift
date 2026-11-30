@@ -7,7 +7,7 @@
 //       FFI tentaflow_mobile_add_discovered_peer, ktore woluje iroh
 //       connect_to_peer_direct z explicit IP+port.
 //
-//       Service type pasuje do iroh (`_irohv1._udp`) — dzieki temu iOS widzi
+//       Service type pasuje do iroh (`_irohv1._udp`) - dzieki temu iOS widzi
 //       urzadzenia Linux/Windows/macOS uzywajace tego samego iroh mDNS,
 //       mimo ze sam iOS nie moze mDNS nadawac przez raw socket.
 // =============================================================================
@@ -15,7 +15,7 @@
 import Foundation
 import Network
 
-/// Iroh Bonjour service type. Bez koncowego `_udp.local.` — NWBrowser.Descriptor
+/// Iroh Bonjour service type. Bez koncowego `_udp.local.` - NWBrowser.Descriptor
 /// dodaje `._udp.local.` sam. Musi sie zgadzac z `N0_SERVICE_NAME = "irohv1"` w
 /// `iroh-0.98/src/address_lookup/mdns.rs`.
 private let IROH_SERVICE_TYPE = "_irohv1._udp"
@@ -28,7 +28,7 @@ class NativeDiscovery {
     private var port: UInt16 = 8090
     private var started = false
 
-    // Cache rezolwowanych peerow — zeby nie spamowac FFI przy kazdym
+    // Cache rezolwowanych peerow - zeby nie spamowac FFI przy kazdym
     // browseResultsChangedHandler (moze byc wolany wielokrotnie).
     // Mapa: endpointIdBase32 -> liczba proub FFI (dla backoff).
     private var resolvedEndpoints = [String: Int]()
@@ -36,14 +36,14 @@ class NativeDiscovery {
     private var pendingPeers = [String: (endpoint: NWEndpoint, attempts: Int)]()
     private let resolveQueue = DispatchQueue(label: "ai.tentaflow.discovery.resolve")
 
-    // Watchdog — co 10s loguje stan browsera i ile peerow zostalo znalezionych.
+    // Watchdog - co 10s loguje stan browsera i ile peerow zostalo znalezionych.
     private var watchdogTimer: DispatchSourceTimer?
     private var lastResultsCount = 0
     private var peersDeliveredToRust = 0
 
     private init() {}
 
-    /// Uruchom LAN discovery — browsuje iroh Bonjour service.
+    /// Uruchom LAN discovery - browsuje iroh Bonjour service.
     ///
     /// Advertising robi Rust iroh na desktopie. Na iOS nie robimy advertisingu
     /// z Swift, bo iroh w Rust na iOS nie moze nadawac mDNS (raw multicast
@@ -54,7 +54,7 @@ class NativeDiscovery {
     /// pierwsze FFI add_discovered_peer zwroci false (mesh niegotowy).
     func start(nodeId: String, port: UInt16) {
         if started {
-            NSLog("[NativeDiscovery] start() ponowne — ignoruje")
+            NSLog("[NativeDiscovery] start() ponowne - ignoruje")
             return
         }
         started = true
@@ -68,7 +68,7 @@ class NativeDiscovery {
     }
 
     /// Szukaj iroh peerow przez systemowy Bonjour. Browser startuje na main
-    /// queue — to wymusza wyswietlenie promptu "Local Network" od iOS.
+    /// queue - to wymusza wyswietlenie promptu "Local Network" od iOS.
     private func startBrowsing() {
         let descriptor = NWBrowser.Descriptor.bonjour(type: IROH_SERVICE_TYPE, domain: nil)
         let params = NWParameters()
@@ -120,7 +120,7 @@ class NativeDiscovery {
             case .setup:
                 NSLog("[NativeDiscovery] state=setup")
             case .ready:
-                NSLog("[NativeDiscovery] state=READY — browsing \(IROH_SERVICE_TYPE) aktywny")
+                NSLog("[NativeDiscovery] state=READY - browsing \(IROH_SERVICE_TYPE) aktywny")
             case .failed(let error):
                 NSLog("[NativeDiscovery] state=FAILED: \(error.localizedDescription)")
                 // Po porazce sprobuj restartowac za 3s (permission/network issue).
@@ -144,7 +144,7 @@ class NativeDiscovery {
         NSLog("[NativeDiscovery] browser.start(queue: .main) wywolany")
     }
 
-    /// Watchdog co 10s — loguje stan systemu (aby user widzial w konsoli Xcode
+    /// Watchdog co 10s - loguje stan systemu (aby user widzial w konsoli Xcode
     /// czy cokolwiek sie dzieje). Pomaga zdiagnozowac: prompt nie pokazany,
     /// permission denied, czy po prostu brak peerow w sieci.
     private func startWatchdog() {
@@ -163,7 +163,7 @@ class NativeDiscovery {
         watchdogTimer = timer
     }
 
-    /// Retry loop — co 2s sprobuj dostarczyc pending peerow do Rust.
+    /// Retry loop - co 2s sprobuj dostarczyc pending peerow do Rust.
     /// Peer trafia do pending gdy FFI zwraca false (mesh nie gotowy).
     private func startRetryLoop() {
         resolveQueue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
@@ -215,7 +215,7 @@ class NativeDiscovery {
                 connection.cancel()
             case .failed(let error):
                 NSLog("[NativeDiscovery] Resolve FAIL \(endpointIdBase32.prefix(12))…: \(error)")
-                // Daj retry na kolejnym tickzie watchdoga — pozwol NWBrowser wykryc ponownie.
+                // Daj retry na kolejnym tickzie watchdoga - pozwol NWBrowser wykryc ponownie.
                 self.resolveQueue.async {
                     self.resolvedEndpoints.removeValue(forKey: endpointIdBase32)
                 }
@@ -258,7 +258,7 @@ class NativeDiscovery {
                           port: port.rawValue,
                           serviceEndpoint: serviceEndpoint)
         case .name(let hostname, _):
-            NSLog("[NativeDiscovery] Remote to hostname (\(hostname)) — rozwiazuje przez getaddrinfo")
+            NSLog("[NativeDiscovery] Remote to hostname (\(hostname)) - rozwiazuje przez getaddrinfo")
             if let ip = NativeDiscovery.resolveHostname(hostname) {
                 NSLog("[NativeDiscovery] \(hostname) -> \(ip)")
                 deliverToRust(endpointIdBase32: endpointIdBase32,
@@ -273,7 +273,7 @@ class NativeDiscovery {
         }
     }
 
-    /// Blokujacy getaddrinfo — rozwiaze hostname .local przez systemowe DNS
+    /// Blokujacy getaddrinfo - rozwiaze hostname .local przez systemowe DNS
     /// (mDNS responder). Zwraca pierwszy IPv4 adres.
     private static func resolveHostname(_ hostname: String) -> String? {
         var hints = addrinfo(
@@ -310,13 +310,13 @@ class NativeDiscovery {
         return nil
     }
 
-    /// Woluje Rust FFI przez C-stringi. Jesli mesh niegotowy (false) —
+    /// Woluje Rust FFI przez C-stringi. Jesli mesh niegotowy (false) -
     /// dodaje do pendingPeers zeby retry loop sprobowal ponownie co 2s.
     private func deliverToRust(endpointIdBase32: String,
                                ipString: String,
                                port: UInt16,
                                serviceEndpoint: NWEndpoint) {
-        // Pomin wlasny node — advertising local service wraca do nas samych.
+        // Pomin wlasny node - advertising local service wraca do nas samych.
         if endpointIdBase32.lowercased() == nodeIdToBase32(nodeId) {
             NSLog("[NativeDiscovery] Pomijam siebie: \(endpointIdBase32.prefix(12))…")
             resolveQueue.async {
@@ -336,12 +336,12 @@ class NativeDiscovery {
 
         resolveQueue.async {
             if delivered {
-                NSLog("[NativeDiscovery] FFI OK — peer dodany")
+                NSLog("[NativeDiscovery] FFI OK - peer dodany")
                 self.peersDeliveredToRust += 1
                 self.pendingPeers.removeValue(forKey: endpointIdBase32)
             } else {
-                NSLog("[NativeDiscovery] FFI false — mesh niegotowy, dodaje do pending")
-                // Zostaw w pending — retry loop sprobuje ponownie za 2s.
+                NSLog("[NativeDiscovery] FFI false - mesh niegotowy, dodaje do pending")
+                // Zostaw w pending - retry loop sprobuje ponownie za 2s.
                 let prev = self.pendingPeers[endpointIdBase32]?.attempts ?? 0
                 self.pendingPeers[endpointIdBase32] = (endpoint: serviceEndpoint, attempts: prev)
             }
@@ -350,7 +350,7 @@ class NativeDiscovery {
 
     /// Konwersja hex node_id → base32 lowercase (iroh instance format).
     /// Uzywane tylko do porownania self vs peer. Jesli nodeId nie jest hex
-    /// (np. UUID), zwroci pusty string — porownanie da false, OK (i tak nie
+    /// (np. UUID), zwroci pusty string - porownanie da false, OK (i tak nie
     /// chcemy siebie dodawac do mesh, a Rust FFI odrzuci self-connect).
     private func nodeIdToBase32(_ hex: String) -> String {
         guard hex.count == 64 else { return "" }

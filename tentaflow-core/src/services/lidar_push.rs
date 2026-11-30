@@ -1,12 +1,12 @@
 // =============================================================================
-// File: services/lidar_push.rs — local robot LiDAR push source for the StreamHub
+// File: services/lidar_push.rs - local robot LiDAR push source for the StreamHub
 // =============================================================================
 //
 // A `BinaryStreamSource` that turns the L2 `LidarStreamHub` (latest-frame-per-
 // robot + watch notify) into a pushed binary stream on the generic StreamHub
-// rails — the SAME path camera video uses. A browser subscribes to
+// rails - the SAME path camera video uses. A browser subscribes to
 // `lidar:<robot_id>` via the generic `StreamSubscribeRequest` handler and
-// receives each canonical L1 frame as a `StreamFrame` — the real-time PUSH path
+// receives each canonical L1 frame as a `StreamFrame` - the real-time PUSH path
 // that replaced the former on-demand poll.
 //
 // LiDAR frames are self-describing (36-byte `LidarFrameHeader` + packed f32), so
@@ -17,10 +17,10 @@
 // Lifecycle (mirrors `camera_relay::source`): the StreamHub factory builds the
 // source and spawns ONE pump task holding only a `Weak<Self>`, so the hub owns
 // the source's refcount. The pump seeds the current latest frame, then loops on
-// the hub's `watch::Receiver` and broadcasts every newer frame (latest-wins —
+// the hub's `watch::Receiver` and broadcasts every newer frame (latest-wins -
 // real-time 3D wants the freshest frame, not a backlog). When the last
 // subscriber drops, the hub drops its `Arc<Self>`; `Drop` aborts the pump task
-// and the next `Weak::upgrade` would fail anyway — no self-retaining cycle.
+// and the next `Weak::upgrade` would fail anyway - no self-retaining cycle.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -48,7 +48,7 @@ use crate::services::stream_hub::{BinaryStreamSource, BROADCAST_CAPACITY};
 /// can grow under LZ4), otherwise the body is sent as-is with the flag clear.
 ///
 /// The hub hands out the SAME `Bytes` the addon produced (`host_send_us == 0`), so
-/// we always build an owned buffer here — mutating the shared frame in place would
+/// we always build an owned buffer here - mutating the shared frame in place would
 /// corrupt the hub's retained copy for other subscribers / late joiners. Frames
 /// shorter than the header (should never happen) are passed through unchanged.
 pub(crate) fn prepare_wire_frame(frame: &Bytes) -> Bytes {
@@ -119,12 +119,12 @@ impl LocalLidarStreamSource {
         // Attach the watch receiver SYNCHRONOUSLY, before spawning the pump. If we
         // subscribed inside the spawned task, a `LidarStreamHub::remove()` landing
         // between source creation and the task's first poll would let the pump's
-        // own `subscribe()` lazily recreate an empty slot — the pump would then
+        // own `subscribe()` lazily recreate an empty slot - the pump would then
         // wait forever on a slot nobody publishes to instead of going terminal.
         // Subscribing here closes that window: the receiver observes the existing
         // slot (or the lazily-created one) and any subsequent remove() closes it.
         let rx = LidarStreamHub::global().subscribe(&robot_id);
-        // The pump holds a Weak — not an Arc — so the source's refcount is owned
+        // The pump holds a Weak - not an Arc - so the source's refcount is owned
         // solely by the hub. When the hub drops it (last subscriber gone), the
         // pump can no longer upgrade and exits (Drop also aborts it immediately).
         let weak = Arc::downgrade(&source);
@@ -155,7 +155,7 @@ impl LocalLidarStreamSource {
 /// a removal can never be missed), so it never keeps the source alive. Seeds the
 /// current latest frame, then wakes on every `LidarStreamHub` notify and
 /// broadcasts the newer frame. Exits when the hub drops the source (upgrade
-/// fails) or the robot's slot is removed (watch sender closed) — in the latter
+/// fails) or the robot's slot is removed (watch sender closed) - in the latter
 /// case it marks the source terminal first.
 async fn spawn_pump(
     source: Weak<LocalLidarStreamSource>,
@@ -179,7 +179,7 @@ async fn spawn_pump(
 
     loop {
         // `changed()` resolves on a new `frame_seq` notify, or errors when the
-        // robot's slot (and its watch sender) is removed — a terminal condition.
+        // robot's slot (and its watch sender) is removed - a terminal condition.
         if rx.changed().await.is_err() {
             if let Some(src) = source.upgrade() {
                 src.mark_terminal();
@@ -192,7 +192,7 @@ async fn spawn_pump(
             return;
         };
         // Latest-wins: pull the newest retained bytes, not a per-frame queue. A
-        // slow subscriber can never build backpressure — it just sees the freshest
+        // slow subscriber can never build backpressure - it just sees the freshest
         // frame (lag is handled by the broadcast `Lagged` path upstream).
         if let Some(frame) = hub.latest(&robot_id) {
             if !frame.is_empty() {
@@ -242,7 +242,7 @@ impl Drop for LocalLidarStreamSource {
     fn drop(&mut self) {
         // Last subscriber gone → abort the pump task, which drops its watch
         // receiver. The pump held only a Weak<Self>, so this Drop is reached as
-        // soon as the hub releases its Arc — no cycle keeps the source resident.
+        // soon as the hub releases its Arc - no cycle keeps the source resident.
         if let Some(task) = self.pump_task.lock().take() {
             task.abort();
         }
@@ -256,7 +256,7 @@ mod tests {
         LidarFrameHeader, LIDAR_FRAME_VERSION, LIDAR_HEADER_LEN, LIDAR_LAYOUT_XYZ,
     };
 
-    /// The UNCOMPRESSED body of a wire frame — inflates the LZ4 block when the pump
+    /// The UNCOMPRESSED body of a wire frame - inflates the LZ4 block when the pump
     /// chose to compress, so it always matches the originally published body.
     fn wire_body(frame: &[u8]) -> Vec<u8> {
         let h = LidarFrameHeader::decode_header(frame).expect("header");
@@ -344,7 +344,7 @@ mod tests {
 
         // (a) The pump seeds the current latest frame onto the broadcast. The pump
         // stamps `host_send_us` in place, so the broadcast bytes differ from the
-        // retained frame ONLY in that field — body + the rest of the header match.
+        // retained frame ONLY in that field - body + the rest of the header match.
         let got_seed = rx.recv().await.expect("seeded frame");
         assert_eq!(wire_body(&got_seed), wire_body(&seed));
         // (c) round-trips a valid header with the host send time now stamped.
@@ -398,7 +398,7 @@ mod tests {
 
     /// Late joiner with PAUSED publishing: a source built with NO initial frame
     /// caches `None` as its init, but after a publish a late subscriber must get
-    /// the CURRENT latest frame as its init via the dynamic-init mechanism — not
+    /// the CURRENT latest frame as its init via the dynamic-init mechanism - not
     /// the stale cached `None`. Proves `dynamic_init()==true` and that a fresh
     /// `init_segment()` reflects the latest frame on a second call after publish,
     /// so the StreamHub re-fetches it for a subsequent subscriber.
@@ -421,7 +421,7 @@ mod tests {
         hub.publish(robot_id, 1, frame1.clone());
 
         // A late joiner re-fetching the init (what the hub does for a dynamic-init
-        // source on a subsequent subscribe) gets the CURRENT frame, not None —
+        // source on a subsequent subscribe) gets the CURRENT frame, not None -
         // so it renders immediately despite publishing being paused.
         let late_init = source
             .init_segment()

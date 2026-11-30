@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/recording/snapshot.rs — PNG snapshot encoder + writer
+// File: services/recording/snapshot.rs - PNG snapshot encoder + writer
 // =============================================================================
 //
 // Encodes RGB24 buffers to PNG via the `image` crate, hashes the bytes, and

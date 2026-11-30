@@ -1,26 +1,26 @@
-// ===== File: moe_residency.rs — per-expert residency of routed MoE weights =====
+// ===== File: moe_residency.rs - per-expert residency of routed MoE weights =====
 //
 // Sklejony stos ekspertów `[n_experts * rows, cols]` jest tu rozbity na osobne
-// uchwyty — jeden na eksperta. To warunek konieczny dla rezydencji warstwowej:
+// uchwyty - jeden na eksperta. To warunek konieczny dla rezydencji warstwowej:
 // dopiero gdy ekspert jest samodzielną alokacją, może leżeć w VRAM albo w
 // przypiętej pamięci hosta niezależnie od sąsiadów i wędrować między nimi.
 //
 // Kernele `_gidx` nie dostają już bazy stosu i skoku wiersza, tylko tablicę
-// wskaźników `table[e]` — bazę eksperta `e`. Wybór nadal zapada NA URZĄDZENIU
+// wskaźników `table[e]` - bazę eksperta `e`. Wybór nadal zapada NA URZĄDZENIU
 // (z `ids[sel]` routera), więc ścieżka dekodowania zachowuje zero odczytów na
 // hosta. Kosztem jest jeden zależny odczyt na blok, jednolity dla całego bloku.
 //
-// Trzy warstwy, dwa różne mechanizmy — i to rozróżnienie jest tu istotne:
+// Trzy warstwy, dwa różne mechanizmy - i to rozróżnienie jest tu istotne:
 //
 //   VRAM  <-> RAM   przestawiane co kilkadziesiąt tokenów, według popularności.
 //                   Obie warstwy są adresowalne przez kernel, więc ruch nigdy
-//                   nie zmienia tego, co jest możliwe — przenosi tylko
+//                   nie zmienia tego, co jest możliwe - przenosi tylko
 //                   częściej używanych na szybsze miejsce.
 //   RAM   <-> NVMe  stronicowanie NA ŻĄDANIE. Dysku kernel nie zaadresuje, więc
 //                   trafienie w eksperta z dysku MUSI go najpierw ściągnąć, a to
 //                   wymaga poznania wyboru routera na hoście. Warstwa z choćby
 //                   jednym ekspertem na dysku traci więc ścieżkę bez odczytu
-//                   wstecznego — to cena za to, że model w ogóle się mieści.
+//                   wstecznego - to cena za to, że model w ogóle się mieści.
 //
 // Sloty są przydzielone raz i nigdy nie zmieniają adresu; migracja to wyłącznie
 // przeniesienie bajtów i przepisanie wpisu tablicy. Pula wag jest areną bump,
@@ -62,7 +62,7 @@ struct Placement {
 /// Eksperci jednej projekcji jednej warstwy MoE plus rezydentna na urządzeniu
 /// tablica ich wskaźników bazowych.
 pub struct ExpertStack {
-    /// Sloty rezydentne. Same uchwyty są niezmienne przez całe życie modelu —
+    /// Sloty rezydentne. Same uchwyty są niezmienne przez całe życie modelu -
     /// zmienia się tylko to, czyje bajty w nich leżą.
     slots: Vec<DevWeight>,
     slot_tier: Vec<ExpertTier>,
@@ -83,7 +83,7 @@ impl ExpertStack {
     ///
     /// `resident[i]` to ekspert, którego bajty leżą w slocie `i`; `spilled`
     /// opisuje kopie na dysku. Rozmieszczenie między VRAM a hostem wynika z
-    /// tego, co zwróciło `device.alloc` — przy urządzeniu owiniętym w
+    /// tego, co zwróciło `device.alloc` - przy urządzeniu owiniętym w
     /// `TieredWeightDevice` sloty lądują w VRAM aż do jego wyczerpania, a
     /// dalsze w przypiętej pamięci hosta.
     pub fn new(
@@ -167,7 +167,7 @@ impl ExpertStack {
     }
 
     /// Przepisuje całą tablicę wskaźników z bieżącego rozmieszczenia.
-    /// Nierezydentny ekspert dostaje adres zerowy — kernel `_gidx` nigdy go nie
+    /// Nierezydentny ekspert dostaje adres zerowy - kernel `_gidx` nigdy go nie
     /// zobaczy, bo warstwa z ekspertem na dysku nie używa tej ścieżki.
     fn rewrite_table(&self, device: &dyn Device) -> Result<()> {
         let placement = self.placement.lock().expect("rozmieszczenie zatrute");
@@ -181,7 +181,7 @@ impl ExpertStack {
     }
 
     /// Aktualizuje pojedyncze wpisy tablicy. Migracja i stronicowanie ruszają
-    /// kilka ekspertów, a nie cały stos — przepisywanie całości oznaczałoby
+    /// kilka ekspertów, a nie cały stos - przepisywanie całości oznaczałoby
     /// synchroniczny transfer na każde chybienie.
     fn patch_table(&self, device: &dyn Device, experts: &[usize]) -> Result<()> {
         let placement = self.placement.lock().expect("rozmieszczenie zatrute");
@@ -215,7 +215,7 @@ impl ExpertStack {
         self.bytes_per_expert
     }
 
-    /// Liczba slotów w pamięci hosta — górna granica kompletu, jaki jedno
+    /// Liczba slotów w pamięci hosta - górna granica kompletu, jaki jedno
     /// zgłoszenie stronicowania może utrzymać naraz.
     pub fn host_slots(&self) -> usize {
         self.slot_tier
@@ -230,7 +230,7 @@ impl ExpertStack {
         self.all_resident.load(Ordering::Relaxed)
     }
 
-    /// Waga eksperta — dla ścieżek, które znają wybór na hoście (prefill i
+    /// Waga eksperta - dla ścieżek, które znają wybór na hoście (prefill i
     /// kwantyzacje bez kernela `_gidx`). Błąd, gdy ekspert siedzi na dysku:
     /// wywołujący miał go wcześniej ściągnąć.
     pub fn expert(&self, index: usize) -> Result<&DevWeight> {
@@ -245,12 +245,12 @@ impl ExpertStack {
         match slot {
             Some(slot) => Ok(&self.slots[slot]),
             None => Err(ForgeError::Kernel(format!(
-                "ekspert {index} nie jest rezydentny — brak wcześniejszego ściągnięcia"
+                "ekspert {index} nie jest rezydentny - brak wcześniejszego ściągnięcia"
             ))),
         }
     }
 
-    /// Reprezentant stosu — do rozpoznania kwantyzacji i kształtu.
+    /// Reprezentant stosu - do rozpoznania kwantyzacji i kształtu.
     pub fn representative(&self) -> &DevWeight {
         &self.slots[0]
     }
@@ -352,7 +352,7 @@ impl ExpertStack {
     /// Ofiarami są WYŁĄCZNIE sloty w pamięci hosta: sloty VRAM należą do
     /// najgorętszych ekspertów i rządzi nimi migracja, a czytanie z dysku wprost
     /// do VRAM i tak wymagałoby bufora pośredniego. Ofiary nie odkładamy nigdzie
-    /// — wagi są tylko do odczytu, więc jej kopia na dysku nadal jest aktualna.
+    /// - wagi są tylko do odczytu, więc jej kopia na dysku nadal jest aktualna.
     ///
     /// Zwraca liczbę faktycznie ściągniętych ekspertów.
     pub fn fault_in(
@@ -376,7 +376,7 @@ impl ExpertStack {
                 }
                 protected[expert] = true;
             }
-            // Sloty hosta uporządkowane od najmniej popularnego właściciela —
+            // Sloty hosta uporządkowane od najmniej popularnego właściciela -
             // stąd biorą się ofiary.
             let mut victims: Vec<usize> = (0..self.slots.len())
                 .filter(|slot| self.slot_tier[*slot] == ExpertTier::Host)
@@ -411,7 +411,7 @@ impl ExpertStack {
                         "slot warstwy hosta nie ma adresu widocznego dla hosta".into(),
                     )
                 })?;
-                // Ofiara, która nigdy nie była na dysku, musi tam trafić TERAZ —
+                // Ofiara, która nigdy nie była na dysku, musi tam trafić TERAZ -
                 // inaczej jej bajty znikną razem z nadpisaniem slotu. Zapis
                 // zdarza się raz na eksperta przez całe życie modelu, więc
                 // amortyzuje się natychmiast; kopia jest wieczna, bo wagi są
@@ -456,7 +456,7 @@ fn slot_buffer(weight: &DevWeight) -> Result<&DevBuffer> {
 /// gwarantowanym chybieniem w każdą z nich. Równy udział daje każdej warstwie
 /// ten sam współczynnik trafień.
 ///
-/// Każdy stos zachowuje przy tym minimum slotów w pamięci hosta — bez nich
+/// Każdy stos zachowuje przy tym minimum slotów w pamięci hosta - bez nich
 /// warstwa nie miałaby dokąd ściągnąć wybranych ekspertów i model byłby nie do
 /// uruchomienia, a nie tylko wolny.
 pub struct ExpertBudget {
@@ -565,7 +565,7 @@ pub struct Migration {
 /// które zamiany opłaca się wykonać.
 ///
 /// Popularność liczona jest wykładniczo (EMA), bo rozkład trafień routera
-/// dryfuje razem z treścią rozmowy — surowa suma od startu zamroziłaby układ na
+/// dryfuje razem z treścią rozmowy - surowa suma od startu zamroziłaby układ na
 /// pierwszym temacie. Zamiany są limitowane z dwóch stron: rzadkością rund i
 /// twardym limitem na rundę, żeby ruch bajtów nie zjadł zysku z trafień.
 pub struct ResidencyPolicy {
@@ -605,7 +605,7 @@ impl ResidencyPolicy {
 
     /// Zamiany opłacalne dla jednej projekcji: najpopularniejsi eksperci poza
     /// VRAM zastępują najmniej popularnych rezydentów, o ile przewaga
-    /// przekracza histerezę. Liczba miejsc w VRAM jest zastana — polityka nie
+    /// przekracza histerezę. Liczba miejsc w VRAM jest zastana - polityka nie
     /// zmienia podziału pamięci, tylko to, kto go zajmuje.
     pub fn candidates(&self, target: ProjectionId, stack: &ExpertStack) -> Vec<Migration> {
         let popularity = &self.popularity[target.layer];
@@ -616,7 +616,7 @@ impl ResidencyPolicy {
                 ExpertTier::Vram => resident.push(e),
                 ExpertTier::Host => outside.push(e),
                 // Ekspert z dysku wchodzi do pamięci przez stronicowanie na
-                // żądanie, nie przez tę migrację — awans prosto z dysku do VRAM
+                // żądanie, nie przez tę migrację - awans prosto z dysku do VRAM
                 // wymagałby odczytu, którego runda w tle nie ma prawa robić.
                 ExpertTier::Nvme => {}
             }
@@ -694,7 +694,7 @@ impl MoeResidencyState {
     }
 }
 
-/// Trzy projekcje jednej warstwy MoE — na tyle, ile potrzebuje polityka.
+/// Trzy projekcje jednej warstwy MoE - na tyle, ile potrzebuje polityka.
 pub struct MoeLayerView<'a> {
     pub gate: &'a ExpertStack,
     pub up: &'a ExpertStack,
@@ -712,7 +712,7 @@ mod tests {
     use super::*;
     use forge_hal::cpu::CpuDevice;
 
-    /// Bajty eksperta `e` — wzorzec zależny od indeksu, żeby pomylenie slotów
+    /// Bajty eksperta `e` - wzorzec zależny od indeksu, żeby pomylenie slotów
     /// nie mogło przejść niezauważone.
     fn expert_bytes(expert: usize, len: usize) -> Vec<u8> {
         (0..len)
@@ -760,7 +760,7 @@ mod tests {
     }
 
     /// Ekspert z dysku wchodzi do slotu hosta, a jego bajty muszą być jego
-    /// własne — nie ofiary, którą zastąpił.
+    /// własne - nie ofiary, którą zastąpił.
     #[test]
     fn fault_in_loads_the_requested_expert() {
         let device = CpuDevice::new();
@@ -790,7 +790,7 @@ mod tests {
     }
 
     /// Ofiara bez kopii na dysku musi zostać tam zapisana, zanim jej slot
-    /// zostanie nadpisany — inaczej jej wagi przepadłyby bezpowrotnie.
+    /// zostanie nadpisany - inaczej jej wagi przepadłyby bezpowrotnie.
     #[test]
     fn evicted_expert_can_be_faulted_back() {
         let device = CpuDevice::new();
@@ -815,7 +815,7 @@ mod tests {
     }
 
     /// Ekspert żądany w tej samej warstwie nie może paść ofiarą własnego
-    /// zgłoszenia — inaczej dwa chybienia w jednej warstwie zjadłyby się nawzajem.
+    /// zgłoszenia - inaczej dwa chybienia w jednej warstwie zjadłyby się nawzajem.
     #[test]
     fn requested_experts_are_never_evicted() {
         let device = CpuDevice::new();

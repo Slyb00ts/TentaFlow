@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-checkbox.js
-// Description: <tf-checkbox> — styled checkbox with checked, indeterminate and
+// Description: <tf-checkbox> - styled checkbox with checked, indeterminate and
 //              disabled states and an optional second line (`description`)
 //              under the label. Emits 'change' with detail.checked.
 // Example: <tf-checkbox label="Accept terms" checked></tf-checkbox>

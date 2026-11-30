@@ -32,7 +32,7 @@ pub struct RelayHealth {
 }
 
 impl RelayHealth {
-    /// Stan poczatkowy gdy relay jest wlaczony — jeszcze nie pingowany.
+    /// Stan poczatkowy gdy relay jest wlaczony - jeszcze nie pingowany.
     pub fn initial_pending(url: String, bind_addr_actual: String) -> Self {
         Self {
             url,
@@ -65,13 +65,13 @@ impl RelayHealth {
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 const PING_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Prog "degraded" — gdy RTT przekracza 200ms ale relay odpowiada, GUI pokaze
+/// Prog "degraded" - gdy RTT przekracza 200ms ale relay odpowiada, GUI pokaze
 /// pomarancz zamiast zielonej kropki.
 const DEGRADED_RTT_MS: u32 = 200;
 
 /// Iroh-relay reaguje GET'em na root path roznymi statusami w zaleznosci od
 /// wersji (200/204/426/upgrade-required). Wystarczy ze TCP+TLS handshake +
-/// HTTP response sie odbedzie — wszystko inne traktujemy jako "live".
+/// HTTP response sie odbedzie - wszystko inne traktujemy jako "live".
 fn probe_url(base: &str) -> String {
     base.trim_end_matches('/').to_string() + "/"
 }
@@ -89,7 +89,7 @@ fn judge(iroh_connected: bool, http_rtt_ms: Option<u32>) -> (bool, Option<u32>) 
 
 /// Spawnuje tokio task ktory co `PING_INTERVAL` pinguje relay i aktualizuje
 /// `state`. Cancellation token zatrzymuje petle czysto przy shutdownie. Gdy
-/// `relay_url == None`, task ustawia `disabled` raz i konczy sie — nie ma co
+/// `relay_url == None`, task ustawia `disabled` raz i konczy sie - nie ma co
 /// pingowac. `iroh_view` to widok polaczenia iroh z relay (None gdy mesh sie
 /// nie uruchomil: wtedy liczy sie sama probka HTTP).
 pub fn spawn_relay_health_monitor(
@@ -232,7 +232,7 @@ mod tests {
     }
 
     /// Cala petla: probka HTTP do adresu, ktory nie odpowiada, a iroh
-    /// polaczony — status „connected”, nie „unreachable”.
+    /// polaczony - status „connected”, nie „unreachable”.
     #[tokio::test]
     async fn the_monitor_reports_connected_when_iroh_is_though_the_probe_cannot_resolve() {
         let state = Arc::new(RwLock::new(RelayHealth::initial_pending(

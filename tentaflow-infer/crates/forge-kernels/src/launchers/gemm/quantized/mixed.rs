@@ -1,4 +1,4 @@
-// ===== File: mixed.rs — projekcje o roznych formatach w jednym uruchomieniu =====
+// ===== File: mixed.rs - projekcje o roznych formatach w jednym uruchomieniu =====
 use super::*;
 
 const GEMV_MIXED_GROUP4: &str = "gemv_mixed_dp4a_group4_f16";
@@ -19,7 +19,7 @@ impl Kernels {
     /// jednorodne omijało więc najliczniejsze trójki i czwórki projekcji.
     ///
     /// `projections` to `(wyjście, waga, wiersze, format)`, gdzie format wybiera
-    /// `MixedQuant`. Wszystkie sloty muszą mieć tę samą liczbę kolumn — czytają
+    /// `MixedQuant`. Wszystkie sloty muszą mieć tę samą liczbę kolumn - czytają
     /// tę samą aktywację.
     pub fn gemv_mixed_dp4a_group_f16(
         &self,

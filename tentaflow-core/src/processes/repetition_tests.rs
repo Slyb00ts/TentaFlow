@@ -1,4 +1,4 @@
-// ============ File: repetition_tests.rs — file-backed repeated activity state and writer regressions ============
+// ============ File: repetition_tests.rs - file-backed repeated activity state and writer regressions ============
 
 use serde_json::json;
 use uuid::Uuid;

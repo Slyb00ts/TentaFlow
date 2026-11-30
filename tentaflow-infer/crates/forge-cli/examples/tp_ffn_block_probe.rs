@@ -1,10 +1,10 @@
 // CALY blok FFN na dwoch kartach, z jedna wymiana na warstwe.
 //
-//   gate/up  — podzial po WIERSZACH: karta liczy swoj kawalek wymiaru
+//   gate/up  - podzial po WIERSZACH: karta liczy swoj kawalek wymiaru
 //              posredniego i od razu nakalda na niego SwiGLU, bez komunikacji,
-//   down     — podzial po KOLUMNACH: zjada dokladnie ten kawalek i daje sume
+//   down     - podzial po KOLUMNACH: zjada dokladnie ten kawalek i daje sume
 //              czastkowa,
-//   redukcja — JEDNA wymiana na cala warstwe.
+//   redukcja - JEDNA wymiana na cala warstwe.
 //
 // Pierwszym kryterium jest zgodnosc z tym samym blokiem policzonym w calosci na
 // jednej karcie, dopiero potem czas. Ksztalty jak w FFN Bielika 7B.
@@ -207,7 +207,7 @@ fn main() {
     println!("zgodnosc bloku FFN: max |roznica| {max_abs:.6}, wzgledne L2 {l2:.2e}");
     assert!(l2 < 1e-5, "blok FFN rozjechal sie z jednokartowym");
 
-    // Silnik musi PRZED blokiem rozeslac wejscie na karty — w probie x lezy juz
+    // Silnik musi PRZED blokiem rozeslac wejscie na karty - w probie x lezy juz
     // na obu, wiec sam blok tego nie mierzy. Ta wersja dokłada rozgłoszenie,
     // zeby bylo widac, ile kosztuje wymiana, a ile samo liczenie.
     let split_with_broadcast = || {

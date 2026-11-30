@@ -1,24 +1,24 @@
-// ===== File: benches/bus_dedup_perf.rs — TentaBus layer-2 dedup gate =====
+// ===== File: benches/bus_dedup_perf.rs - TentaBus layer-2 dedup gate =====
 // (SUM/tentabus/OTWARTE-POZYCJE.md `dedup-300k-gate-unbenchmarked`, PLAN.md
 // §5.4 item 4: >= 300 000 ops/s for the per-record idempotency-key dedup
-// store — PLAN §3.1 layer 2, one lookup+insert per RECORD, as opposed to
+// store - PLAN §3.1 layer 2, one lookup+insert per RECORD, as opposed to
 // layer 1's one lookup+insert per BATCH via `(producer_id, epoch, seq)`.)
 //
 // `tentaflow-bus/benches/meta_perf.rs` used to carry this gate against
 // `fjall::Database`, the store layer 2 was originally planned on. That path
 // was abandoned for per-record dedup (see `bus/dedup.rs`'s module doc: an
 // LSM-backed store measured well under the 300k target for this workload)
-// in favor of `MmapDedupStore` — a dedicated mmapped, fixed-size, sharded
+// in favor of `MmapDedupStore` - a dedicated mmapped, fixed-size, sharded
 // open-addressing key store. This file is the gate against THAT store, the
 // one `bus::dedup` actually ships. `meta_perf.rs` keeps only
 // `bench_layer1_producer_idempotency_commit`, whose target (fjall) is still
 // correct for layer 1.
 //
-// Realism: this bench opens the store with `DedupConfig::default()` — the
+// Realism: this bench opens the store with `DedupConfig::default()` - the
 // same config `BusInitConfig`'s defaults would hand a real topic (24h TTL,
 // 10 000 msg/s expected rate, 1024 shards, probe_limit 8). At those
 // defaults `derive_capacity` hits `MAX_DERIVED_CAPACITY` (16 Mi slots), so
-// this store is backed by a real ~512 MiB mmapped file — not a toy table
+// this store is backed by a real ~512 MiB mmapped file - not a toy table
 // that would fit entirely in one page and let the measurement dodge real
 // mmap page-fault/TLB costs. The warm-up phase below inserts a working set
 // spread across the whole table before measurement starts, so steady-state
@@ -44,7 +44,7 @@ const TARGET_OPS_S: f64 = 300_000.0;
 /// whole (derived, ~16 Mi slot) table so the measured phase is not just
 /// touching a handful of hot pages near the start of the mmap. Combined
 /// with the measured phase's own inserts this keeps total load comfortably
-/// under ~20% of the table's ~16.7M slots — high enough to force real
+/// under ~20% of the table's ~16.7M slots - high enough to force real
 /// cross-page mmap access, low enough that a `probe_limit`-deep run finding
 /// no empty slot (an eviction) stays rare, so it does not distort the
 /// ops/s measurement.
@@ -117,7 +117,7 @@ fn measure_check_and_insert(store: &Arc<MmapDedupStore>, threads: u64, space: u8
     let total_ops = threads * KEYS_PER_THREAD as u64;
     let fresh = fresh_total.load(Ordering::Relaxed);
     // Every key in this phase is unique, so `fresh` should equal `total_ops`
-    // — a lower count means a probe run hit `probe_limit` without finding
+    // - a lower count means a probe run hit `probe_limit` without finding
     // an empty slot and evicted a live (not-yet-measured) entry instead. At
     // this bench's load factor that is rare, not impossible; it is a
     // regression WORTH FLAGGING (loudly) but not a reason to fail a
@@ -126,7 +126,7 @@ fn measure_check_and_insert(store: &Arc<MmapDedupStore>, threads: u64, space: u8
     if fresh != total_ops {
         eprintln!(
             "[dedup] WARNING: {} of {total_ops} inserts in this phase were NOT reported Fresh \
-             (evicted a live entry before this phase finished writing it) — table load may be \
+             (evicted a live entry before this phase finished writing it) - table load may be \
              higher than intended; ops/s below is still a valid call-rate measurement",
             total_ops - fresh,
         );
@@ -148,7 +148,7 @@ fn gate_dedup_300k(_c: &mut Criterion) {
     );
 
     // Multi-thread (8 threads, disjoint key spaces): the number this gate is
-    // actually about — sustained per-record dedup throughput under the
+    // actually about - sustained per-record dedup throughput under the
     // concurrency a busy node's publish hot path drives it at.
     let multi_store = Arc::new(open_default_store(dir.path(), "multi"));
     run_warmup(&multi_store);

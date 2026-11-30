@@ -8,8 +8,8 @@
 # =============================================================================
 
 # --- vLLM z PyPI ---
-# CUDA 13.0 + cudnn runtime — vLLM 0.34.0 wymaga PyTorch 2.14 + cu130.
-# Runtime variant (nie devel) bo nie kompilujemy z source — wheels z PyPI maja
+# CUDA 13.0 + cudnn runtime - vLLM 0.34.0 wymaga PyTorch 2.14 + cu130.
+# Runtime variant (nie devel) bo nie kompilujemy z source - wheels z PyPI maja
 # prebuilt extensions (vllm, xformers, flashinfer).
 FROM nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04
 RUN apt-get update && apt-get install -y --no-install-recommends \

@@ -1,4 +1,4 @@
-# ===== File: pack_gguf_fp8.mojo — GPU pack of resident GGUF weights to e4m3 fp8 =====
+# ===== File: pack_gguf_fp8.mojo - GPU pack of resident GGUF weights to e4m3 fp8 =====
 # Builds the Modular-fp8 prefill packs straight from the RESIDENT raw GGUF
 # bytes (Q4_K / Q6_K / Q8_0), replacing the CPU dequant + host pack that took
 # tens of seconds per 7B model. One 256-thread block packs one output row:
@@ -57,7 +57,7 @@ def _f32_to_f8e4m3(v: Float32) -> UInt8:
         if sman == 8:
             return sign | UInt8(1 << 3)
         return sign | (UInt8(sman) & 0x07)
-    # 2^e built from raw bits — exact for every reachable exponent.
+    # 2^e built from raw bits - exact for every reachable exponent.
     p = bitcast[DType.float32, 1](SIMD[DType.uint32, 1](UInt32(e + 127) << 23))[0]
     mant_f = (a / p) - 1.0
     man_f = _round_ties_even(mant_f * 8.0)
@@ -141,7 +141,7 @@ def _dequant_nvfp4_gguf(
     """Jedna waga bloku GGUF NVFP4: 4 bajty skal UE4M3 + 32 bajty kodów E2M1.
 
     Podblok to 16 kolumn ze wspólną skalą. Bajt `i` ósemki kodów niesie kolumnę
-    `i` w młodszym półbajcie i kolumnę `i + 8` w starszym — stąd wybór półbajtu
+    `i` w młodszym półbajcie i kolumnę `i + 8` w starszym - stąd wybór półbajtu
     idzie po `within >= 8`, a nie po parzystości.
     """
     subblock = r // 16

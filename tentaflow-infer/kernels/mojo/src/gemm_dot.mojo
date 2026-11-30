@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: gemm_dot.mojo
-# Opis: Prefillowy GEMM dla kart BEZ jednostki macierzowej — Y[T,rows] =
+# Opis: Prefillowy GEMM dla kart BEZ jednostki macierzowej - Y[T,rows] =
 #       X[T,cols] · W^T na instrukcjach dot (`v_dot2_f32_f16` / `v_dot4_i32_i8`)
 #       z akumulacją w rejestrach. Zastępuje ścieżkę mma/ldmatrix na RDNA2.
 # Przykład: gemm_f16_dot2_128x128_t512 = gemm_f16_dot2_impl[128, 128, 8, 4]
@@ -9,7 +9,7 @@
 # Dlaczego to jest osobny kernel, a nie odnoga `gemm.mojo`: tamta rodzina jest
 # zbudowana wokół kontraktu fragmentów `mma.m16n8k16` i `ldmatrix`. Rozkład
 # fragmentów rozrzuca elementy A/B po ścieżkach wektorowych tak, że wątek NIE ma
-# danych na swój własny wynik — bez jednostki macierzowej trzeba by je zbierać
+# danych na swój własny wynik - bez jednostki macierzowej trzeba by je zbierać
 # instrukcjami cross-lane, co kosztuje więcej, niż daje. Zamiast emulować
 # fragmenty, ten kernel zmienia dekompozycję: każdy wątek trzyma WŁASNY kafel
 # wyjścia TM x TN w rejestrach i czyta swoje wiersze A oraz B wprost z LDS.
@@ -24,7 +24,7 @@
 #     buforowanie jest ręczne: kafel następnego etapu jedzie do REJESTRÓW przed
 #     policzeniem bieżącego, a do LDS trafia po barierze następnej iteracji.
 #
-# UKŁAD LDS: kafle trzymamy PARAMI k, z wierszami ciągłymi —
+# UKŁAD LDS: kafle trzymamy PARAMI k, z wierszami ciągłymi -
 # `tile[k/2][row][k%2]`. To nie jest kosmetyka, a główny czynnik wydajności:
 # przy układzie wiersz-major lane czyta 16 B ze skokiem TN*stride (u nas 320 B),
 # czyli cała fala trafia w 8 z 32 banków LDS i odczyt jest 4x dłuższy niż musi.
@@ -64,7 +64,7 @@ def _load_tile[
 
     Ogon po k jest zerowany, a nie zaciskany: X i W mnożą się wzajemnie, więc
     zero po jednej stronie wystarcza, żeby iloczyn nie wpłynął na wynik. Wiersze
-    poza zakresem czytają ostatni legalny wiersz — ich wyniki i tak nie są
+    poza zakresem czytają ostatni legalny wiersz - ich wyniki i tak nie są
     zapisywane.
     """
     comptime ROWS_PER_PASS = NT // 4
@@ -102,7 +102,7 @@ def _store_tile[
     """Rozkłada wczytany kafel do LDS w układzie `tile[k/2][row][k%2]`.
 
     Osiem kolejnych k jednego wiersza rozpada się na cztery pary, każda do innej
-    płaszczyzny kp — czyli cztery zapisy po 4 B zamiast jednego po 16 B. Ten
+    płaszczyzny kp - czyli cztery zapisy po 4 B zamiast jednego po 16 B. Ten
     koszt (8 zapisów na etap na wątek) zwraca się wielokrotnie w pętli liczącej,
     która czyta z LDS kilkadziesiąt razy więcej.
     """
@@ -211,7 +211,7 @@ def gemm_f16_dot2_impl[BM: Int, BN: Int, TM: Int, TN: Int, OUT: DType](
 
 
 # Instancje wybrane pomiarem na gfx1030 (4096x4096, T=1024): 256x64 i 128x128
-# dają 23 TFLOPS, 128x64 22, a 64x64 16 — ten ostatni jest jednak potrzebny dla
+# dają 23 TFLOPS, 128x64 22, a 64x64 16 - ten ostatni jest jednak potrzebny dla
 # małych kształtów, gdzie duży kafel to w większości odrzucone obliczenia.
 comptime gemm_f16_dot2_64x64 = gemm_f16_dot2_impl[64, 64, 4, 4, DType.float16]
 comptime gemm_f16_dot2_128x64 = gemm_f16_dot2_impl[128, 64, 8, 4, DType.float16]
@@ -220,7 +220,7 @@ comptime gemm_f16_dot2_128x128 = gemm_f16_dot2_impl[
 ]
 comptime gemm_f16_dot2_256x64 = gemm_f16_dot2_impl[256, 64, 8, 8, DType.float16]
 # Batchowa głowa logitów zapisuje f32, żeby nie tracić dokładności akumulatora
-# przed samplingiem — tak samo jak rodzina `gemm_*_out_f32` na NVIDII. Liczba
+# przed samplingiem - tak samo jak rodzina `gemm_*_out_f32` na NVIDII. Liczba
 # tokenów to tam rozmiar batcha decode (<= 64), więc wystarczy najmniejszy kafel.
 comptime gemm_f16_dot2_out_f32_64x64 = gemm_f16_dot2_impl[
     64, 64, 4, 4, DType.float32
@@ -256,7 +256,7 @@ def gemm_q8_0_dot4_impl[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int, OUT: DType]
     Q8_0 jest symetryczne. Wagi czytamy WPROST z bajtów GGUF, bez przepakowania.
 
     Iloczyny sumują się w int32 w obrębie 32-kolumnowego bloku kwantyzacji i
-    dopiero potem są skalowane do f32 — dokładnie jak w MMQ. `KB` mówi, ile
+    dopiero potem są skalowane do f32 - dokładnie jak w MMQ. `KB` mówi, ile
     bloków wchodzi do LDS na jeden etap: bariera przypada raz na KB*32 kolumn,
     więc większe KB rozcieńcza koszt synchronizacji.
 
@@ -617,7 +617,7 @@ def gemm_q6_k_dot4_impl[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int, OUT: DType]
     starsze bity, 16 skal int8 i wspólne `d`. Wartość to `d * sc * (q - 32)`.
     Przesunięcie -32 stosujemy JUŻ PRZY ZAPISIE do LDS (zakres -32..31 mieści
     się w int8), więc iloczyn skalarny nie potrzebuje członu z sumą aktywacji i
-    `xsm` jest tu nieużywane — inaczej niż w Q4_K.
+    `xsm` jest tu nieużywane - inaczej niż w Q4_K.
 
     Jedna skala przypada na 16 kolumn, a blok kwantyzacji aktywacji ma 32, więc
     32-kolumnowy podblok akumuluje DWIE niezależne sumy int32 i każda dostaje
@@ -810,7 +810,7 @@ def gemm_nvfp4_dot4_impl[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int, OUT: DType
     iloczyn skalarny jest dokładny w int32, a czynnik 2 pochłania skala grupy.
 
     Blok kwantyzacji aktywacji ma 32 kolumny, a grupa wag 16, więc 32-kolumnowy
-    podblok akumuluje DWIE niezależne sumy int32 — tak samo jak Q6_K.
+    podblok akumuluje DWIE niezależne sumy int32 - tak samo jak Q6_K.
     `n_cols % 32 == 0`.
     """
     comptime NT = (BM // TM) * (BN // TN)
@@ -983,11 +983,11 @@ def gemm_q4_0_dot4_impl[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int, OUT: DType]
     Blok GGUF ma 18 B na 32 wartości: skala f16 i 16 bajtów półbajtów, przy czym
     bajt `j` niesie wartość `j` w młodszym półbajcie i `j+16` w starszym (podział
     na połowy, nie przeplot). Wartość to `d * (q - 8)`, więc przesunięcie -8
-    stosujemy PRZY ZAPISIE do LDS — zakres -8..7 mieści się w int8, a iloczyn
+    stosujemy PRZY ZAPISIE do LDS - zakres -8..7 mieści się w int8, a iloczyn
     skalarny nie potrzebuje członu z sumą aktywacji.
 
     Blok kwantyzacji wagi i aktywacji ma tu ten sam rozmiar 32 kolumn, więc na
-    podblok wystarcza JEDNA suma int32 — inaczej niż w Q4_K i Q6_K. `xsm` jest w
+    podblok wystarcza JEDNA suma int32 - inaczej niż w Q4_K i Q6_K. `xsm` jest w
     sygnaturze dla zgodności z rodziną i8mma i nie jest używane.
     """
     comptime NT = (BM // TM) * (BN // TN)

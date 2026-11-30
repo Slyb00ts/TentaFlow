@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/streaming_pickup.rs — PickupToken + Service-to-Core integration
+// File: tests/streaming_pickup.rs - PickupToken + Service-to-Core integration
 // =============================================================================
 //
 // Drives the M1.W7 Chunk C surface without standing up a wasmtime caller or a
@@ -102,7 +102,7 @@ fn test_pickup_token_issue_and_verify_basic() {
         other => panic!("expected Ok, got {:?}", other),
     }
     assert_eq!(frame_pickup_log_count(&db, "ok"), 1);
-    // Frame was consumed from LRU — second lookup must miss.
+    // Frame was consumed from LRU - second lookup must miss.
     assert_eq!(storage.len(), 0, "remove must drain the LRU entry");
 }
 
@@ -168,7 +168,7 @@ fn test_pickup_token_expired_rejected() {
         other => panic!("expected Expired, got {:?}", other),
     }
     assert_eq!(frame_pickup_log_count(&db, "token_expired"), 1);
-    // Frame remains in storage — expiry must not consume the LRU entry.
+    // Frame remains in storage - expiry must not consume the LRU entry.
     assert_eq!(storage.len(), 1);
 }
 
@@ -466,7 +466,7 @@ fn test_each_missing_header_returns_400() {
             out
         );
         assert_eq!(out.http_status(), 400);
-        // Token must NOT be consumed by a 400 path — full retry succeeds.
+        // Token must NOT be consumed by a 400 path - full retry succeeds.
         let retry = handle_pickup(
             PickupRequest {
                 pickup_token: Some(&wire),
@@ -487,7 +487,7 @@ fn test_each_missing_header_returns_400() {
 }
 
 /// Token-bound `request_id` must equal the X-Request-Id header. Stress this
-/// directly by issuing one request_id and presenting another — the token
+/// directly by issuing one request_id and presenting another - the token
 /// must survive (still consumable later with the right id).
 #[test]
 fn test_request_id_mismatch_preserves_token() {

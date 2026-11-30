@@ -5,14 +5,14 @@
 //       whose answer is a SIGN-IN in another window (A02): nothing is granted,
 //       the PEP never sees it, and the turn continues by itself once the server
 //       settles the row. So the card must (a) name the application the sign-in
-//       is about, (b) offer exactly two ways out — connect, or end the task —
+//       is about, (b) offer exactly two ways out - connect, or end the task -
 //       and (c) name the account mode in the account screens' own words, in all
 //       five locales. The sub-agent chip (C02) is composed here too, so the
 //       label the run list and the tabs show is pinned to the mockup, and the
-//       console row that carries it must actually be built — once, on the
+//       console row that carries it must actually be built - once, on the
 //       announcement, while the rest of the run stays in its pane.
 //       The functions are not exported (the module pulls the whole dashboard
-//       in), so their source is cut out of the real file and evaluated — the
+//       in), so their source is cut out of the real file and evaluated - the
 //       code under test is the shipped code.
 // =============================================================================
 
@@ -156,7 +156,7 @@ test('an account that lost its credential asks for a new sign-in, not for a new 
     const create = mod.accountAskFromApproval(SERVER_APPROVAL);
     const again = mod.accountAskFromApproval({
       ...SERVER_APPROVAL,
-      account: { ...SERVER_APPROVAL.account, accountId: 'acc-1', accountName: 'Codex — firma' },
+      account: { ...SERVER_APPROVAL.account, accountId: 'acc-1', accountName: 'Codex - firma' },
     });
     assert.equal(again.account.accountId, 'acc-1', `${lang} existing account id`);
     assert.equal(
@@ -174,14 +174,14 @@ test('an account that lost its credential asks for a new sign-in, not for a new 
 test('a shared account that lost its sign-in sends a non-administrator to one, and lets an administrator fix it', () => {
   const shared = {
     ...SERVER_APPROVAL,
-    account: { ...SERVER_APPROVAL.account, mode: 'global', accountId: 'acc-9', accountName: 'Codex — firma' },
+    account: { ...SERVER_APPROVAL.account, mode: 'global', accountId: 'acc-9', accountName: 'Codex - firma' },
   };
   for (const [lang, root] of LOCALES) {
     const member = MODULES.get(lang);
     const ask = member.accountAskFromApproval(shared);
     assert.equal(
       ask.question,
-      fill(lookup(root, 'code_studio.ask.account.body_global'), { engine: 'Codex', account: 'Codex — firma' }),
+      fill(lookup(root, 'code_studio.ask.account.body_global'), { engine: 'Codex', account: 'Codex - firma' }),
       `${lang} shared-account question`,
     );
     assert.deepEqual(member.askOptions(ask).map((o) => o.action), ['answer-deny'], `${lang}: a sign-in only an administrator may start`);
@@ -190,14 +190,14 @@ test('a shared account that lost its sign-in sends a non-administrator to one, a
     const adminAsk = admin.accountAskFromApproval(shared);
     assert.equal(
       adminAsk.question,
-      fill(lookup(root, 'code_studio.ask.account.body_global_admin'), { engine: 'Codex', account: 'Codex — firma' }),
+      fill(lookup(root, 'code_studio.ask.account.body_global_admin'), { engine: 'Codex', account: 'Codex - firma' }),
       `${lang} administrator question`,
     );
     assert.deepEqual(admin.askOptions(adminAsk).map((o) => o.action), ['answer-login', 'answer-deny'], `${lang} administrator options`);
   }
 });
 
-test('the two ways out are a sign-in and an end to the task — never a permission scope', () => {
+test('the two ways out are a sign-in and an end to the task - never a permission scope', () => {
   for (const [lang, root] of LOCALES) {
     const mod = MODULES.get(lang);
     const opts = mod.askOptions(mod.accountAskFromApproval(SERVER_APPROVAL));
@@ -265,7 +265,7 @@ test('the line in the stream says an account is missing, not that a permission i
 
 test('the chip names the engine and the mode, and the account when it is known', () => {
   const cases = [
-    [{ engineName: 'Codex', accountName: 'Codex — firma', mode: 'global' }, true],
+    [{ engineName: 'Codex', accountName: 'Codex - firma', mode: 'global' }, true],
     [{ engineName: 'Codex', accountName: '', mode: 'user' }, false],
   ];
   for (const [lang, root] of LOCALES) {
@@ -275,7 +275,7 @@ test('the chip names the engine and the mode, and the account when it is known',
     assert.equal(
       mod.accountChipLabel(cases[0][0]),
       fill(lookup(root, 'code_studio.session.account_chip'), {
-        engine: 'Codex', mode: globalMode, account: 'Codex — firma',
+        engine: 'Codex', mode: globalMode, account: 'Codex - firma',
       }),
       `${lang} named chip`,
     );
@@ -403,7 +403,7 @@ const SPAWNED_RUN = {
   kind: 'subagent',
   agentId: AGENT_UUID,
   agentName: 'code-planner',
-  account: { engineName: 'Codex', accountName: 'Codex — firma', mode: 'global' },
+  account: { engineName: 'Codex', accountName: 'Codex - firma', mode: 'global' },
 };
 
 test('a sub-agent spawn is announced once in the console and its later events are not', () => {
@@ -421,7 +421,7 @@ test('a sub-agent spawn is announced once in the console and its later events ar
     assert.ok(rows[0].node.includes('code-planner'), `${kind}: the spawn line does not name the agent`);
     assert.ok(!rows[0].node.includes(AGENT_UUID), `${kind}: the spawn line prints the agent's uuid`);
     assert.ok(rows[0].node.includes('tf-chip'), `${kind}: the account chip is missing`);
-    assert.ok(rows[0].node.includes('Codex — firma'), `${kind}: the chip does not name the account`);
+    assert.ok(rows[0].node.includes('Codex - firma'), `${kind}: the chip does not name the account`);
   }
 });
 
@@ -435,7 +435,7 @@ test('a run the page already knows about still announces itself when the timelin
   const rows = w.appends.filter((a) => a.stream === 'console');
   assert.equal(rows.length, 1, 'a known run lost its announcement');
   assert.ok(rows[0].node.includes('ev-spawn'), 'the replayed row is not the spawn line');
-  assert.ok(rows[0].node.includes('Codex — firma'), 'the replayed chip does not name the account');
+  assert.ok(rows[0].node.includes('Codex - firma'), 'the replayed chip does not name the account');
 });
 
 test('the announcement is not doubled when its pane is open or the poll repeats the event', () => {

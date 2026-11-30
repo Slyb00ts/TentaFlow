@@ -1,8 +1,8 @@
 // =============================================================================
-// File: modules/services.js — Services screen with service, alias, and model tabs.
-//   1) List     — deployed services table (binary serviceListRequest), 5s refresh
-//   2) Aliases  — model alias CRUD (binary modelAlias*Request), tf-window editor
-//   3) Models   — mesh-wide model aggregate (binary catalogListRequest)
+// File: modules/services.js - Services screen with service, alias, and model tabs.
+//   1) List     - deployed services table (binary serviceListRequest), 5s refresh
+//   2) Aliases  - model alias CRUD (binary modelAlias*Request), tf-window editor
+//   3) Models   - mesh-wide model aggregate (binary catalogListRequest)
 //   "New service" opens Catalog (target picker → wizard). Aliases edit + delete
 //   confirmations use <tf-window>. Auto-refresh uses morphdom via /js/lib/patch.js
 //   so the table does not flicker. Multi-node aggregation lands in Krok N5;
@@ -22,7 +22,7 @@ import { openDeployProgressModal } from '/js/modules/catalog/deploy-progress-mod
 import * as Access from '/js/modules/services/access.js';
 import * as AgentAccountsTab from '/js/modules/services/agent-accounts-tab.js';
 
-// Kolumna SILNIK tymczasowo ukryta na zyczenie — flip na true zeby przywrocic.
+// Kolumna SILNIK tymczasowo ukryta na zyczenie - flip na true zeby przywrocic.
 const SHOW_ENGINE_COL = false;
 
 let services = [];
@@ -35,9 +35,9 @@ let currentTab = 'list';
 let lastQuery = '';
 // M16 alias view state. activeFilters is a Set of `group:value` tokens that
 // compose with AND across groups and OR within a group:
-//   owner:addon, owner:manual         (one group — OR)
-//   status:active, status:inactive    (one group — OR)
-//   fallback:has, target:empty        (single-value groups — toggle)
+//   owner:addon, owner:manual         (one group - OR)
+//   status:active, status:inactive    (one group - OR)
+//   fallback:has, target:empty        (single-value groups - toggle)
 // Empty set means "Wszystkie" (no filter). Search is a case-insensitive
 // substring on alias name. aliasEditingId !== null means an inline edit panel
 // is open under the row.
@@ -53,7 +53,7 @@ let aliasEditDraft = null;
 let aliasAccessId = null;
 let modelAccessId = null;
 let currentUserIsAdmin = false;
-// Per-model visibility map keyed by modelId — merged from modelVisibilityListRequest
+// Per-model visibility map keyed by modelId - merged from modelVisibilityListRequest
 // over the modelListRequest catalog (default 'restricted' when a model is absent).
 let modelVisibility = new Map();
 // Rows with a delete in flight, keyed `${nodeId}:${serviceId}`. Container/native
@@ -70,7 +70,7 @@ function sprite(id) {
   return `<svg class="icon"><use href="#i-${id}"/></svg>`;
 }
 
-// Allowed tab ids — guards against arbitrary input from Router params.
+// Allowed tab ids - guards against arbitrary input from Router params.
 const VALID_TABS = new Set(['list', 'accounts', 'aliases', 'models']);
 
 export function setActiveTab(tabName) {
@@ -206,7 +206,7 @@ async function loadForCurrentTab() {
     if (currentTab === 'accounts') return;
     if (currentTab === 'list') {
       // meshNodes is needed for hostname resolution in the Node column. Both
-      // requests run in parallel — peer_store updates land lazily so the local
+      // requests run in parallel - peer_store updates land lazily so the local
       // node is always present even when remotes are offline.
       const [svc, nodes] = await Promise.all([
         ApiBinary.list('serviceListRequest', { arrayKey: 'services' }),
@@ -317,7 +317,7 @@ function bindTabEvents() {
   const body = byId('svc-tab-body');
   if (!body) return;
 
-  // List tab — N5 row actions: Pause/Play toggle, Pin toggle, Delete.
+  // List tab - N5 row actions: Pause/Play toggle, Pin toggle, Delete.
   body.querySelectorAll('[data-svc-delete]').forEach((b) => {
     b.onclick = (e) => {
       e.stopPropagation();
@@ -383,14 +383,14 @@ function bindTabEvents() {
           });
           refreshServiceList();
         } else if (status === 'no_source') {
-          toast(I18n.t('services.update_no_source') || 'Brak źródła bundla do aktualizacji', 'error');
+          toast(I18n.t('services.update_no_source'), 'error');
         } else if (status === 'not_found') {
-          toast(I18n.t('services.update_not_found') || 'Nie znaleziono serwisu', 'error');
+          toast(I18n.t('services.update_not_found'), 'error');
         } else {
-          toast(resp?.message || I18n.t('services.update_failed') || 'Aktualizacja nie powiodła się', 'error');
+          toast(resp?.message || I18n.t('services.update_failed'), 'error');
         }
       } catch (err) {
-        toast(err?.message || I18n.t('services.update_failed') || 'Aktualizacja nie powiodła się', 'error');
+        toast(err?.message || I18n.t('services.update_failed'), 'error');
       }
     };
   });
@@ -408,7 +408,7 @@ function bindTabEvents() {
     b.onclick = () => Router.navigate('catalog');
   });
 
-  // Aliases tab — M16 layout: filter chips, search, inline edit, drag-reorder.
+  // Aliases tab - M16 layout: filter chips, search, inline edit, drag-reorder.
   bindAliasFilterChips(body);
   bindAliasSearch(body);
   bindAliasRowActions(body);
@@ -417,7 +417,7 @@ function bindTabEvents() {
     b.onclick = () => openAliasModal(null);
   });
 
-  // Access panels (M16b alias / M8b model) — visibility segmented + grant/revoke.
+  // Access panels (M16b alias / M8b model) - visibility segmented + grant/revoke.
   Access.bindAccessEvents(body, {
     rerender: () => (currentTab === 'aliases' ? patchAliasesTab() : patchModelsTab()),
     onVisibilityChanged: (scope, id, visibility) => {
@@ -431,7 +431,7 @@ function bindTabEvents() {
     },
   });
 
-  // Models tab — access toggle button.
+  // Models tab - access toggle button.
   body.querySelectorAll('[data-model-access]').forEach((b) => {
     b.onclick = (e) => {
       e.stopPropagation();
@@ -673,7 +673,7 @@ function attachFallbackDrag(listEl) {
   });
 }
 
-// Inline save — pushes ModelAliasUpdateRequest with the draft state. Alias name
+// Inline save - pushes ModelAliasUpdateRequest with the draft state. Alias name
 // is unchanged (rename forces a re-create flow). is_active is normally left to
 // the toggle, except when the primary is cleared: unbinding forces is_active
 // off since an alias with no target can never route.
@@ -683,7 +683,7 @@ async function saveAliasInline(id) {
   const errEl = document.querySelector(`[data-edit-error="${CSS.escape(String(id))}"]`);
   const target = aliasEditDraft.targetModel.trim();
   // Empty primary means "unbind": the alias is kept but marked inactive. A
-  // fallback chain without a primary is meaningless, so we drop it (null) —
+  // fallback chain without a primary is meaningless, so we drop it (null) -
   // otherwise a re-bound alias would silently inherit orphaned fallbacks.
   const unbind = !target;
   const fbJson = (!unbind && aliasEditDraft.fallbacks.length > 0)
@@ -707,7 +707,7 @@ async function saveAliasInline(id) {
   }
 }
 
-// Toggle handler — flips is_active via the same update RPC. Optimistic UI:
+// Toggle handler - flips is_active via the same update RPC. Optimistic UI:
 // the toggle has already animated by the time we get here.
 async function updateAliasActive(id, checked) {
   const alias = aliases.find((x) => String(x.id) === id);
@@ -781,7 +781,7 @@ function serviceActionKey(s) {
   return `${s.nodeId || 'unknown'}:${s.id}`;
 }
 
-// deployId of the row's deployment — the very id the deploy-progress window
+// deployId of the row's deployment - the very id the deploy-progress window
 // streams, so the row can follow the same stream.
 function deployIdFor(s) {
   return s.activeDeployId || s.lastDeployId || '';
@@ -836,7 +836,7 @@ function startDeployWatcher(deployId) {
     }
     entry.unsubscribe = unsubscribe;
   }).catch(() => {
-    // A stream that could not be opened must not poison the slot — the next
+    // A stream that could not be opened must not poison the slot - the next
     // render retries, and until then the row falls back to the list snapshot.
     if (deployWatchers.get(deployId) === entry) deployWatchers.delete(deployId);
   });
@@ -922,7 +922,7 @@ function mapStatusToChip(status, paused) {
   }
 }
 
-// Color chip class for a category — reuses existing scope-chip palette so the
+// Color chip class for a category - reuses existing scope-chip palette so the
 // list looks visually consistent with the catalog tiles.
 function categoryChipClass(category) {
   switch ((category || '').toLowerCase()) {
@@ -945,7 +945,7 @@ function renderRow(s) {
   // Wiersz z trwajacym usuwaniem: status i akcje sa zastapione stanem
   // "usuwanie", zeby uzytkownik nie klikal drugi raz w cos, co juz leci.
   const deleting = deletingServices.has(serviceActionKey(s));
-  // Silnik on-demand nie ma dlugozyjacego procesu — brak procesu jest jego
+  // Silnik on-demand nie ma dlugozyjacego procesu - brak procesu jest jego
   // stanem docelowym. Bez tego wiersz wyglada identycznie jak serwis, ktory
   // padl (szary chip "Zatrzymany" + przycisk "Uruchom" sugerujacy naprawe).
   const onDemandIdle = ManifestStore.isOnDemand(ManifestStore.byId(s.engineId))
@@ -960,9 +960,9 @@ function renderRow(s) {
   // komponentu tf-*, wiec tekst wpisany miedzy tagi zamarzlby na wartosci, z
   // ktora chip zostal zbudowany, i wiersz nigdy nie zmienilby statusu.
   const statusLabel = I18n.t(`services.status.${statusInfo.key}`)
-    || s.status || '—';
+    || s.status || '-';
   // progress_message niesie krotki opis fazy startu od supervisor
-  // heartbeat (np. "warming up — alive 30s, waiting for /v1/models").
+  // heartbeat (np. "warming up - alive 30s, waiting for /v1/models").
   // Renderujemy pod chipem statusu, zeby user widzial PROGRES startu
   // serwisu a nie tylko "Starting" przez minuty.
   const progressMsg = onDemandIdle
@@ -993,7 +993,7 @@ function renderRow(s) {
     : '';
   const models = Array.isArray(s.models) ? s.models : [];
   const modelChips = models.length === 0
-    ? '<span style="color:var(--text-3);">—</span>'
+    ? '<span style="color:var(--text-3);">-</span>'
     : models
         .map((m) => {
           const label = m.displayName || m.modelName || '';
@@ -1025,11 +1025,11 @@ function renderRow(s) {
       ${escapeHtml(nodeInfo.label)}${nodeBadge}
     </span>`;
 
-  // Pause/Play toggle — paused row OR not-running ⇒ Play (start). Running ⇒ Pause.
+  // Pause/Play toggle - paused row OR not-running ⇒ Play (start). Running ⇒ Pause.
   const isStarting = ['starting', 'deploying'].includes((s.status || '').toLowerCase());
   const isRunning = ['running', 'degraded'].includes((s.status || '').toLowerCase()) && !paused;
   const showPlay = paused || !isRunning;
-  // Reczny start silnika on-demand nie ma sensu — nie ma czego uruchamiac.
+  // Reczny start silnika on-demand nie ma sensu - nie ma czego uruchamiac.
   const hidePausePlay = onDemandIdle;
   const ppIcon = isStarting ? 'rotate' : (showPlay ? 'play' : 'pause');
   const ppAction = showPlay ? 'start' : 'pause';
@@ -1037,7 +1037,7 @@ function renderRow(s) {
     ? I18n.t('services.btn_play')
     : I18n.t('services.btn_pause');
 
-  // Pin toggle — outline by default, filled accent when pinned.
+  // Pin toggle - outline by default, filled accent when pinned.
   const pinned = !!s.pinned;
   const pinTooltip = pinned
     ? I18n.t('services.tooltip_pin_on')
@@ -1048,7 +1048,7 @@ function renderRow(s) {
   const svcNodeLabel = escapeAttr(nodeInfo.label);
   const rowKey = escapeAttr(`svc-${serviceNodeId || 'unknown'}-${s.id}`);
   const svcActionKey = escapeAttr(serviceActionKey(s));
-  // Badge "Aktualizacja dostepna" jest klikalny — otwiera kreator wdrozenia
+  // Badge "Aktualizacja dostepna" jest klikalny - otwiera kreator wdrozenia
   // (pre-targetowany na ten silnik/wezel) zeby wdrozyc serwis ponownie ze
   // zaktualizowanego zrodla bundla (handler [data-svc-redeploy]).
   const updateBadge = updateAvailable
@@ -1072,7 +1072,7 @@ function renderRow(s) {
   // dotyczy (np. serwis zdalny bez tej informacji) -> myslnik. Indeksy monospace.
   const gpuSel = String(s.gpuSelection ?? '').trim();
   const gpuCell = !gpuSel
-    ? '<span style="color:var(--text-3);">—</span>'
+    ? '<span style="color:var(--text-3);">-</span>'
     : (gpuSel === 'all' || gpuSel === 'CPU'
         ? `<span style="color:var(--text-2);">${escapeHtml(gpuSel === 'all' ? I18n.t('services.gpu_all') : gpuSel)}</span>`
         : `<span class="mono">${escapeHtml(gpuSel)}</span>`);
@@ -1087,7 +1087,7 @@ function renderRow(s) {
         ${escapeHtml(displayName)}
       </td>
       <td data-label="${escapeAttr(I18n.t('services.col_category'))}">
-        <span class="scope-chip ${categoryChipClass(category)}">${escapeHtml(category.toUpperCase() || '—')}</span>
+        <span class="scope-chip ${categoryChipClass(category)}">${escapeHtml(category.toUpperCase() || '-')}</span>
       </td>
       <td data-label="${escapeAttr(I18n.t('services.col_status'))}">
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -1124,7 +1124,7 @@ function renderRow(s) {
           data-svc-edit="${svcId}"
           data-svc-engine="${escapeAttr(s.engineId || '')}"
           data-svc-node="${svcNodeId}"
-          title="${escapeAttr(I18n.t('services.btn_edit') || 'Edit')}"></tf-button>
+          title="${escapeAttr(I18n.t('services.btn_edit'))}"></tf-button>
         ${deployAction}
         <tf-button variant="danger" size="sm" icon="trash"
           data-svc-delete="${svcId}"
@@ -1143,7 +1143,7 @@ function renderRow(s) {
 
 function renderAliasesTab() {
   const title = escapeHtml(I18n.t('services.aliases_info_title'));
-  // Strzalka w tresci jako ikona zamiast znaku → — ladniejsze wyrownanie
+  // Strzalka w tresci jako ikona zamiast znaku → - ladniejsze wyrownanie
   // wertykalne, spojne z innymi strzalkami w UI.
   const arrowIcon = '<svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:-1px;margin:0 4px;color:var(--accent-2)"><use href="#i-chevron-right"/></svg>';
   const body = escapeHtml(I18n.t('services.aliases_info_body')).replace('→', arrowIcon);
@@ -1151,7 +1151,7 @@ function renderAliasesTab() {
     return `
       <div class="info-card">
         ${sprite('info')}
-        <div><strong>${title}</strong> — ${body}</div>
+        <div><strong>${title}</strong> - ${body}</div>
       </div>
       <div class="empty-big">
         ${sprite('share')}
@@ -1193,7 +1193,7 @@ function renderAliasesTab() {
   return `
     <div class="info-card">
       ${sprite('info')}
-      <div><strong>${title}</strong> — ${body}</div>
+      <div><strong>${title}</strong> - ${body}</div>
     </div>
 
     <div class="svc-alias-toolbar">
@@ -1221,7 +1221,7 @@ function renderAliasesTab() {
 }
 
 // Filter chip counts. Each count reflects "how many aliases would match if
-// THIS chip were the only active filter" — so the badge stays meaningful even
+// THIS chip were the only active filter" - so the badge stays meaningful even
 // when other chips are toggled on. Single pass over the full list.
 function computeAliasFilterCounts(list) {
   const counts = {
@@ -1285,7 +1285,7 @@ function filterAliases(list, filters, search) {
   });
 }
 
-// ownerType/ownerId are optional in current ModelAliasEntry schema —
+// ownerType/ownerId are optional in current ModelAliasEntry schema -
 // backend extension lands with M1.W5 follow-up. Frontend reads defensively:
 // explicit `ownerType` / `ownerId` when present, otherwise default to
 // `manual` so existing admin-created aliases keep their UI badge.
@@ -1310,12 +1310,12 @@ function aliasVisibilityInfo(a) {
   return { value: 'unknown', icon: 'lock', label: I18n.t('services.alias_visibility_unknown') };
 }
 
-// fallback_targets na wire/DB to JSON array string (CLAUDE.md §9 — "No CSV").
+// fallback_targets na wire/DB to JSON array string (CLAUDE.md §9 - "No CSV").
 // Migracja 69 konwertuje stare CSV-zapisy do JSON juz po stronie backendu,
 // wiec klient parsuje wylacznie JSON. Zwraca `{ok, values}`:
-//   - `ok=true` + values=[...]  — udane parsowanie (puste `[]` = ok+empty)
-//   - `ok=true` + values=[]      — `null` / pusty string / "[]"
-//   - `ok=false` + values=[]    — non-empty wartosc ktora NIE jest valid JSON
+//   - `ok=true` + values=[...]  - udane parsowanie (puste `[]` = ok+empty)
+//   - `ok=true` + values=[]      - `null` / pusty string / "[]"
+//   - `ok=false` + values=[]    - non-empty wartosc ktora NIE jest valid JSON
 //     array (np. CSV ze stale taba). Wpis jest interpretowany jako "brak",
 //     ale wywolujacy moze pokazac UI error przed zapisaniem null.
 function parseFallbackTargets(raw) {
@@ -1361,7 +1361,7 @@ function renderAliasRow(a) {
   // Access panel reflects the effective (optimistically-mirrored) visibility so
   // the collapsed-row chip and the expanded segmented stay in sync. When the
   // alias's real visibility is not loaded (the list endpoint omits it) this is
-  // 'unknown' — rendered as a muted chip, never a false 'restricted'.
+  // 'unknown' - rendered as a muted chip, never a false 'restricted'.
   const effVis = Access.effectiveVisibility('alias', aliasId, vis.value);
   const accessPanel = isAccess
     ? `<div class="svc-alias-access-wrap" data-access-wrap="alias-${escapeAttr(aliasId)}">
@@ -1410,7 +1410,7 @@ function renderAliasRow(a) {
   `;
 }
 
-// Returns true if the per-alias draft diverges from the persisted alias —
+// Returns true if the per-alias draft diverges from the persisted alias -
 // used to flag the edit panel as "unsaved" so D&D reorder, primary change or
 // fallback add/remove become visible to the user before they click Save.
 function isDraftDirty(a) {
@@ -1472,7 +1472,7 @@ function renderAliasInlineEdit(a) {
         <div class="form-row">
           <label>${escapeHtml(I18n.t('services.alias_col_target'))}</label>
           <tf-select id="al-target-${escapeAttr(a.id)}" value="${escapeAttr(aliasEditDraft.targetModel)}">
-            <option value="">— ${escapeHtml(I18n.t('services.alias_target_placeholder'))} —</option>
+            <option value="">- ${escapeHtml(I18n.t('services.alias_target_placeholder'))} -</option>
             ${targetOptions}
           </tf-select>
         </div>
@@ -1492,7 +1492,7 @@ function renderAliasInlineEdit(a) {
           ${renderFallbackItems(aliasEditDraft)}
           <div class="add-row">
             <tf-select id="al-fb-add-${escapeAttr(a.id)}" data-fallback-add="${escapeAttr(a.id)}">
-              <option value="">— ${escapeHtml(I18n.t('services.alias_add_fallback'))} —</option>
+              <option value="">- ${escapeHtml(I18n.t('services.alias_add_fallback'))} -</option>
               ${fbCandidateOpts}
             </tf-select>
           </div>
@@ -1525,12 +1525,12 @@ function renderAliasInlineEdit(a) {
 }
 
 function renderFallbackItems(draft) {
-  // Primary slot is the currently-selected target_model (read-only here — change
+  // Primary slot is the currently-selected target_model (read-only here - change
   // it via the "Primary target" select above). Indexed 1..N for the chain.
   const hasPrimary = !!draft.targetModel;
   const primaryLabel = hasPrimary
     ? draft.targetModel
-    : `— ${I18n.t('services.alias_target_placeholder')} —`;
+    : `- ${I18n.t('services.alias_target_placeholder')} -`;
   const items = [];
   // Unbind control is only meaningful when a primary is bound; with an empty
   // primary the row already reads as "unbound", so we render an empty slot.
@@ -1571,7 +1571,7 @@ function renderFallbackItems(draft) {
 // ---- Models tab -----------------------------------------------------------
 
 // Catalog entries with kind=ServiceModel carry per-node `instances`. Walk
-// them and graft the model list onto the matching meshNodes row — peer
+// them and graft the model list onto the matching meshNodes row - peer
 // snapshots take a few heartbeats to fill node.models, this fills the gap.
 function mergeUnifiedModelsIntoNodes() {
   if (!Array.isArray(unifiedModels) || unifiedModels.length === 0) return;
@@ -1615,7 +1615,7 @@ function mergeUnifiedModelsIntoNodes() {
 
 
 function collectUniqueModels() {
-  // Source: modelListRequest (services_repo::models::list_alive) — JOIN of
+  // Source: modelListRequest (services_repo::models::list_alive) - JOIN of
   // model_registry + services WHERE status IN ('running','degraded'). Keys by
   // (model_name, engine_id) so the same alias served by multiple engines stays
   // distinguishable, and aggregates node_id into a chip list per row.
@@ -1702,8 +1702,8 @@ function renderModelRow(m) {
   return `
     <tr data-key="model-${escapeAttr(key)}">
       <td data-label="${escapeAttr(I18n.t('services.model_col_alias'))}"><strong>${escapeHtml(m.alias)}</strong></td>
-      <td data-label="${escapeAttr(I18n.t('services.model_col_kind'))}"><span class="scope-chip ${typeChipClass(m.kind)}">${escapeHtml(m.kind.toUpperCase() || '—')}</span></td>
-      <td data-label="${escapeAttr(I18n.t('services.model_col_backend'))}"><code style="font-size:11px;">${escapeHtml(m.backend || '—')}</code></td>
+      <td data-label="${escapeAttr(I18n.t('services.model_col_kind'))}"><span class="scope-chip ${typeChipClass(m.kind)}">${escapeHtml(m.kind.toUpperCase() || '-')}</span></td>
+      <td data-label="${escapeAttr(I18n.t('services.model_col_backend'))}"><code style="font-size:11px;">${escapeHtml(m.backend || '-')}</code></td>
       <td data-label="${escapeAttr(I18n.t('services.model_col_status'))}">${statusChip}</td>
       <td data-label="${escapeAttr(I18n.t('services.alias_col_visibility'))}">${visChip}</td>
       <td data-label="${escapeAttr(I18n.t('services.model_col_nodes'))}">${nodeBadges}</td>
@@ -1720,7 +1720,7 @@ function renderModelRow(m) {
 // ---- Alias modal ----------------------------------------------------------
 
 function buildTargetOptionList(_excludeAliasName) {
-  // Plan v7 D.17: alias resolves to dokladnie jedna warstwa — service
+  // Plan v7 D.17: alias resolves to dokladnie jedna warstwa - service
   // model albo published flow + fallbacks. Domain validation w
   // `services::models` odrzuca alias-of-alias przy zapisie, wiec picker
   // celowo NIE pokazuje innych aliasow. Pokazujemy:
@@ -1779,14 +1779,14 @@ function openAliasModal(alias) {
       id="al-name"
       label="${escapeAttr(I18n.t('services.alias_col_name'))}"
       value="${escapeAttr(alias?.alias ?? '')}"
-      placeholder="np. llm-fast"
+      placeholder="${escapeAttr(I18n.t('services.alias_name_placeholder'))}"
       ${isEdit ? 'disabled' : ''}
     ></tf-input>
 
     <div class="form-row">
       <span class="tf-label">${escapeHtml(I18n.t('services.alias_col_target'))}</span>
       <tf-select id="al-target" value="${escapeAttr(currentTarget)}">
-        <option value="">— ${escapeHtml(I18n.t('services.alias_target_placeholder'))} —</option>
+        <option value="">- ${escapeHtml(I18n.t('services.alias_target_placeholder'))} -</option>
         ${targetOptionsHtml}
       </tf-select>
     </div>
@@ -1804,7 +1804,7 @@ function openAliasModal(alias) {
       <span class="tf-label">${escapeHtml(I18n.t('services.alias_col_fallback'))}</span>
       <div id="al-fallback-chips" style="display:flex;flex-wrap:wrap;gap:6px;min-height:24px;margin-bottom:6px;"></div>
       <tf-select id="al-fallback-add">
-        <option value="">— ${escapeHtml(I18n.t('services.alias_add_fallback'))} —</option>
+        <option value="">- ${escapeHtml(I18n.t('services.alias_add_fallback'))} -</option>
         ${targetOptionsHtml}
       </tf-select>
       <span class="tf-hint">${escapeHtml(I18n.t('services.alias_fallback_hint'))}</span>
@@ -1819,7 +1819,7 @@ function openAliasModal(alias) {
     <tf-button variant="primary" data-action="save" id="al-save-btn">${escapeHtml(I18n.t(isEdit ? 'common.save' : 'common.add'))}</tf-button>
   `;
 
-  // Wlasne tf-window — walidacja i bledy API nie powinny zamykac okna.
+  // Wlasne tf-window - walidacja i bledy API nie powinny zamykac okna.
   const win = document.createElement('tf-window');
   win.setAttribute('title', I18n.t(isEdit ? 'services.alias_edit' : 'services.new_alias'));
   win.setAttribute('icon', isEdit ? 'settings' : 'plus');
@@ -1856,7 +1856,7 @@ function openAliasModal(alias) {
     const c = bodyEl.querySelector('#al-fallback-chips');
     if (!c) return;
     if (selectedFallbacks.length === 0) {
-      c.innerHTML = `<span style="color:var(--text-3);font-size:12px;">—</span>`;
+      c.innerHTML = `<span style="color:var(--text-3);font-size:12px;">-</span>`;
       return;
     }
     c.innerHTML = selectedFallbacks.map((name, idx) => `
@@ -1915,7 +1915,7 @@ function openAliasModal(alias) {
     const target = (targetSelect?.value || '').trim();
     const strategy = (strategySelect?.value || 'round_robin').toLowerCase();
     // Backend kanonicznie trzyma fallback_targets jako JSON array string
-    // (patrz "No CSV — always JSON" w CLAUDE.md). Pusta lista zapisuje
+    // (patrz "No CSV - always JSON" w CLAUDE.md). Pusta lista zapisuje
     // sie jako null zeby nie zaciemniac DB pustym '[]'.
     const fallback = selectedFallbacks.length > 0 ? JSON.stringify(selectedFallbacks) : null;
 
@@ -1929,7 +1929,7 @@ function openAliasModal(alias) {
 
     // R7.P3: `parseFallbackTargets` zwraca `ok=false` tylko gdy backend
     // dal cos non-empty czego nie umielismy zinterpretowac (np. CSV ze
-    // stale taba). Walidne puste `[]` jest semantycznie OK — user moze
+    // stale taba). Walidne puste `[]` jest semantycznie OK - user moze
     // celowo skasowac wszystkie fallbacki. Blokujemy save tylko dla
     // ok=false zeby nie wymazac niewidocznych dla nas wartosci.
     if (fallbackParseFailed && selectedFallbacks.length === 0) {
@@ -1998,12 +1998,12 @@ function clusterStopFailure(resp) {
     .filter((m) => m && m.ok === false)
     .map((m) => `${m.hostname || m.nodeId}: ${m.error || '?'}`);
   const parts = [resp.message, ...failed].filter(Boolean);
-  return parts.length ? parts.join(' · ') : 'stop klastra nieudany';
+  return parts.length ? parts.join(' · ') : I18n.t('services.cluster_stop_failed');
 }
 
 async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
   // Wiersz czlonka klastra (head/worker kontenera TP): usuniecie pojedynczego
-  // ranka rozwaliloby caly TP-klaster, wiec kierujemy akcje na CALY klaster —
+  // ranka rozwaliloby caly TP-klaster, wiec kierujemy akcje na CALY klaster -
   // koordynator rozsyla stop do wszystkich nodow (ClusterDeployStopRequest).
   const isCluster = !!(clusterDep && clusterDep.length);
   const ok = await TfWindow.confirm({
@@ -2014,7 +2014,7 @@ async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
       ? I18n.t('cluster_detail.deploy_stop_confirm')
       : I18n.t('services.confirm_delete_body', {
         name: name || id,
-        node: nodeLabel || nodeId || '—',
+        node: nodeLabel || nodeId || '-',
       }),
     confirmLabel: isCluster ? I18n.t('cluster_detail.deploy_stop') : I18n.t('services.btn_delete'),
     cancelLabel: I18n.t('common.cancel'),
@@ -2030,7 +2030,7 @@ async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
   patchListTab();
   try {
     if (isCluster) {
-      // Pusty clusterId — backend wyprowadza go z rekordu deploymentu; teardown
+      // Pusty clusterId - backend wyprowadza go z rekordu deploymentu; teardown
       // usuwa kontenery i wiersze czlonkow na WSZYSTKICH nodach klastra.
       const resp = await ApiBinary.action('clusterDeployStopRequest', {
         clusterId: '',
@@ -2061,7 +2061,7 @@ async function stopService(id, name, nodeId, nodeLabel, clusterDep) {
     toast(I18n.t('services.delete_error', { error: message }), 'error');
   } finally {
     // Zdejmujemy znacznik PRZED odswiezeniem: jesli usuwanie sie nie udalo,
-    // wiersz wraca do poprzedniego stanu, a jesli sie udalo — i tak znika.
+    // wiersz wraca do poprzedniego stanu, a jesli sie udalo - i tak znika.
     deletingServices.delete(rowKey);
     await refreshServiceList();
   }
@@ -2099,7 +2099,7 @@ async function togglePauseStart(button) {
   }
 }
 
-// Pin toggle handler — flips data-svc-pinned, posts servicePinRequest with the
+// Pin toggle handler - flips data-svc-pinned, posts servicePinRequest with the
 // new state, and refreshes the list. The .pinned class is rebuilt by render.
 async function togglePin(button) {
   const id = button.dataset.svcPinToggle;
@@ -2109,7 +2109,7 @@ async function togglePin(button) {
   if (!id) return;
   const next = !current;
   button.setAttribute('disabled', '');
-  // Optimistic flip — keeps the icon state consistent during the round-trip.
+  // Optimistic flip - keeps the icon state consistent during the round-trip.
   button.classList.toggle('pinned', next);
   button.dataset.svcPinned = next ? 'true' : 'false';
   try {

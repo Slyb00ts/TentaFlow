@@ -1,11 +1,11 @@
-// ===== File: code_studio/exec/mod.rs — running one command of a session =====
+// ===== File: code_studio/exec/mod.rs - running one command of a session =====
 //
 // Four properties define this module, and each of them is a rule the rest of
 // Code Studio depends on.
 //
 // **argv, never a command line.** A command is a vector of arguments handed to
 // `execve` as it stands. A shell runs only when the caller explicitly asks for
-// one, and then the script is ONE quoted argument of that shell — there is no
+// one, and then the script is ONE quoted argument of that shell - there is no
 // path through this module that concatenates user input into a string another
 // process will re-parse.
 //
@@ -13,22 +13,22 @@
 // & tail -f log'` leaves children the parent never mentions, and `sh -c 'make &
 // exit 0'` leaves them behind while REPORTING SUCCESS. Every command therefore
 // runs in its own group (unix `setsid` + `killpg`, Windows a job object with
-// `KILL_ON_JOB_CLOSE`) and the group is taken down when `exec` returns —
+// `KILL_ON_JOB_CLOSE`) and the group is taken down when `exec` returns -
 // whether that was a cancellation, a timeout or an ordinary zero exit. It has
 // to be: the caller releases the sandbox lease immediately afterwards, and a
 // surviving grandchild would be writing into a copy-on-write layer that is
 // being deleted, or straight into the worktree under `rw`.
 //
 // **An explicit, minimal environment.** The child's environment is cleared and
-// rebuilt from a fixed list. Core's own environment — which is where a registry
-// password, a HuggingFace token or an agent ticket would live — is not
+// rebuilt from a fixed list. Core's own environment - which is where a registry
+// password, a HuggingFace token or an agent ticket would live - is not
 // inherited, and this module offers NO API for a caller to add a variable, so
 // there is no way to smuggle one in either. The provider CLI is the single
 // process that gets credential-shaped configuration, and it gets it from its
 // adapter (§7.5), not from here.
 //
 // **Structured results, not text.** What ends up in an artifact is the argv
-// element by element, the exit status, the timings and the truncated output —
+// element by element, the exit status, the timings and the truncated output -
 // never a reassembled command line and never the raw stream. Redaction runs
 // over those elements afterwards, which only works if they were never glued
 // together in the first place (§7.8).
@@ -66,7 +66,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 /// widest string. Two streams of 6 KiB plus the rest of the result object stay
 /// comfortably under it, so the tail this module works to preserve survives all
 /// the way to the model instead of being cut off one layer later. A megabyte
-/// per stream — the previous value — guaranteed the opposite.
+/// per stream - the previous value - guaranteed the opposite.
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 6 * 1024;
 
 /// Share of the byte budget spent on the beginning of a stream.
@@ -74,8 +74,8 @@ pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 6 * 1024;
 /// The tail gets the rest, and gets the larger share, because that is where the
 /// answer is: a failing `cargo build` ends with the error that stopped it, a
 /// failing test run ends with the failure list, and a crash ends with the
-/// panic. The head is still worth keeping — it names what was being built and
-/// carries the first error of a long compile — but it is not the part a reader
+/// panic. The head is still worth keeping - it names what was being built and
+/// carries the first error of a long compile - but it is not the part a reader
 /// scrolls to.
 const HEAD_SHARE: usize = 3;
 const TOTAL_SHARE: usize = 10;
@@ -87,7 +87,7 @@ pub const DEFAULT_MAX_CONCURRENT: usize = 4;
 const INHERITED_VARS: &[&str] = &["PATH", "LANG", "LC_ALL", "TZ"];
 
 /// Variables the container runtime CLIENT needs to reach its daemon. They go to
-/// the local `docker`/`podman` process only — never into the sandbox, which
+/// the local `docker`/`podman` process only - never into the sandbox, which
 /// receives its environment through explicit `--env` arguments.
 const RUNTIME_CLIENT_VARS: &[&str] = &[
     "PATH",
@@ -112,7 +112,7 @@ pub enum Program {
 }
 
 /// Streamed output. Called from the reader threads, so an implementation must
-/// not block for long — the usual one pushes into a channel.
+/// not block for long - the usual one pushes into a channel.
 ///
 /// Every production caller passes `NullSink` today: what a person watches is a
 /// terminal (`terminal.rs`), which owns a pseudo-terminal of its own and does
@@ -188,7 +188,7 @@ pub struct ExecRequest {
     pub exec_id: String,
     pub program: Program,
     /// Directory relative to the sandbox work directory. Rejected when it
-    /// climbs out of it — a command's working directory is not a way out of
+    /// climbs out of it - a command's working directory is not a way out of
     /// the sandbox.
     pub cwd_rel: Option<String>,
     pub timeout: Duration,
@@ -207,7 +207,7 @@ impl ExecRequest {
     }
 
     /// The command as it will actually be executed, element by element. This is
-    /// what the operation journal and the artifact record — never a joined
+    /// what the operation journal and the artifact record - never a joined
     /// string, so a redactor can replace a single argument.
     pub fn canonical_argv(&self) -> Vec<String> {
         match &self.program {
@@ -312,7 +312,7 @@ impl ExecEnv {
         }
     }
 
-    /// The complete environment of a command. `term` is set only for a PTY —
+    /// The complete environment of a command. `term` is set only for a PTY -
     /// a non-interactive build that believes it has a terminal starts emitting
     /// colour escapes into the model's context.
     pub fn vars(&self, term: Option<&str>) -> Vec<(String, String)> {
@@ -431,8 +431,8 @@ impl Default for ExecLimits {
 
 /// A command `cancel_exec` can reach.
 ///
-/// The entry exists from the moment `exec` accepts the request — before the
-/// permit is taken and before anything is spawned — because a cancellation that
+/// The entry exists from the moment `exec` accepts the request - before the
+/// permit is taken and before anything is spawned - because a cancellation that
 /// arrives in that window must not be answered with "no such command" while the
 /// command goes on to start anyway. `guard` is therefore `None` until there is
 /// a process group to aim at, and the flag is what closes the gap: whoever
@@ -456,7 +456,7 @@ struct RemoteHandle {
 /// Runs the commands of ONE workspace.
 ///
 /// The limit and the cancel registry live in this object, so everything that
-/// runs a command for a workspace has to go through the SAME instance —
+/// runs a command for a workspace has to go through the SAME instance -
 /// otherwise "four commands at once" means four per instance, and
 /// `cancel_exec` looks for an id in a registry nobody registered it in. That
 /// is what `for_workspace` is for: one executor per workspace id, shared by
@@ -488,7 +488,7 @@ impl Executor {
     ///
     /// The concurrency limit and the cancel registry are per-instance state, so
     /// a caller that builds its own executor gets its own limit and its own
-    /// registry — four more commands than the workspace is allowed, and an
+    /// registry - four more commands than the workspace is allowed, and an
     /// `exec_cancel` that finds nothing. Every path that runs a command for a
     /// workspace resolves it here.
     pub fn for_workspace(workspace_id: &str) -> Arc<Executor> {
@@ -503,7 +503,7 @@ impl Executor {
         )
     }
 
-    /// Commands of this workspace that are accepted but not finished — running
+    /// Commands of this workspace that are accepted but not finished - running
     /// plus queued for a permit. That sum is the queue depth of §22; splitting
     /// it would hide exactly the case the metric exists for.
     pub fn running_count(&self) -> usize {
@@ -514,7 +514,7 @@ impl Executor {
     ///
     /// Blocking is deliberate: a command is a thread's worth of work with two
     /// reader threads attached, and wrapping it in `spawn_blocking` at the call
-    /// site keeps the cancellation path free of async cancellation semantics —
+    /// site keeps the cancellation path free of async cancellation semantics -
     /// `cancel_exec` kills a process group, which has nothing to do with
     /// dropping a future.
     pub fn exec(
@@ -547,7 +547,7 @@ impl Executor {
 
         // Cancelled while queued: nothing was spawned, so there is nothing to
         // kill and nothing to report but the cancellation. The wait itself ends
-        // on the cancellation — a command whose queue position is still ten
+        // on the cancellation - a command whose queue position is still ten
         // deep must not stay in this call until the queue drains.
         let Some(_permit) = self.take_permit(&cancelled) else {
             return Ok(cancelled_before_start(
@@ -629,7 +629,7 @@ impl Executor {
         let status = self.wait_for(&mut child, &guard, &cancelled, req.timeout, &activity);
         // The direct child is gone; its group may not be. `sh -c 'make & exit
         // 0'` reaps in milliseconds and leaves `make` writing into the layer
-        // this command's lease is about to destroy — and holding the stdout the
+        // this command's lease is about to destroy - and holding the stdout the
         // readers below are waiting on, which is how a command that "finished"
         // used to keep its permit and its lease for as long as its orphans felt
         // like living. The group goes down here, on every path.
@@ -723,7 +723,7 @@ impl Executor {
 
     /// Takes down whatever is left of the command's process group.
     ///
-    /// Asked first, insisted on after the grace period — a build that traps
+    /// Asked first, insisted on after the grace period - a build that traps
     /// SIGTERM gets its chance to clean up, and one that ignores it does not
     /// get to outlive the sandbox it was running in.
     fn reap_group(&self, guard: &platform::Guard) {
@@ -742,7 +742,7 @@ impl Executor {
     }
 
     /// Waits for the command, killing it only once it has been SILENT for
-    /// `idle` — never on total elapsed time.
+    /// `idle` - never on total elapsed time.
     ///
     /// A wall-clock budget cannot tell a wedged command from a slow one, and
     /// this product's own build takes the better part of an hour: capping the
@@ -863,7 +863,7 @@ fn cancelled_before_start(
     }
 }
 
-/// Removes a command from the cancel registry however `exec` leaves — an early
+/// Removes a command from the cancel registry however `exec` leaves - an early
 /// return, an error or a panic. A stale entry would make the id unusable and
 /// would keep answering `cancel_exec` for a command that ended long ago.
 struct RegistryEntry<'a> {
@@ -878,7 +878,7 @@ impl Drop for RegistryEntry<'_> {
 }
 
 /// Releases a concurrency slot when the command ends, including on a panic in
-/// the middle of it — a leaked permit would shrink the limit permanently.
+/// the middle of it - a leaked permit would shrink the limit permanently.
 struct Permit<'a> {
     executor: &'a Executor,
 }
@@ -907,7 +907,7 @@ struct Plan {
     argv: Vec<String>,
     env: Vec<(String, String)>,
     cwd: Option<PathBuf>,
-    /// Working directory as the caller and the artifact should see it — the
+    /// Working directory as the caller and the artifact should see it - the
     /// container path for a container target, the host path otherwise.
     reported_cwd: String,
     remote: Option<RemoteHandle>,
@@ -1014,7 +1014,7 @@ const REMOTE_WRAPPER: &str = r#"echo $$ > "$1"; shift; mkdir -p "$HOME" 2>/dev/n
 ///
 /// `PATH` is dropped: the value in this list is Core's own host `PATH`, and
 /// passing it with `--env` would replace the image's `PATH` with directories
-/// that do not exist inside the container — turning every unqualified program
+/// that do not exist inside the container - turning every unqualified program
 /// name into "not found". The image knows where its toolchain lives; nothing
 /// out here does.
 fn container_vars(vars: &[(String, String)]) -> impl Iterator<Item = &(String, String)> {
@@ -1039,7 +1039,7 @@ pub struct PtyPlan {
 /// For a container the runtime client is started ON the pseudo-terminal
 /// (`exec -i -t`), which is what makes window-size changes propagate: the
 /// client forwards its own terminal's size to the container. No pid wrapper is
-/// needed here — a terminal is torn down by closing it, and the guaranteed
+/// needed here - a terminal is torn down by closing it, and the guaranteed
 /// teardown is releasing the lease.
 pub fn pty_plan(
     target: &ExecTarget,
@@ -1133,7 +1133,7 @@ fn kill_remote(remote: &RemoteHandle) {
 
 /// Resolves a caller-supplied relative working directory against the sandbox
 /// root. Anything that is absolute, climbs with `..` or carries a root/prefix
-/// component is refused — the working directory is not a second path API.
+/// component is refused - the working directory is not a second path API.
 fn join_relative(base: &Path, relative: Option<&str>) -> Result<PathBuf> {
     let Some(relative) = relative else {
         return Ok(base.to_path_buf());
@@ -1289,7 +1289,7 @@ struct Reader {
 
 /// Waits for the readers to reach end of stream, but not for ever.
 ///
-/// A process that escaped its group — by calling `setsid` itself — still holds
+/// A process that escaped its group - by calling `setsid` itself - still holds
 /// the write end of the pipe, and `JoinHandle::join` on that is unbounded. The
 /// capture is behind a mutex and is read afterwards either way, so abandoning a
 /// reader costs one thread; waiting for it would cost the concurrency permit,
@@ -1863,7 +1863,7 @@ mod tests {
     }
 
     /// One executor per workspace, or the limit and the cancel registry are
-    /// per-caller — which is the same as not having them.
+    /// per-caller - which is the same as not having them.
     #[test]
     fn a_workspace_has_exactly_one_executor() {
         let first = Executor::for_workspace("ws-shared");
@@ -1878,7 +1878,7 @@ mod tests {
     /// A13's sibling in this module: `sh -c 'make & exit 0'` exits at once and
     /// leaves its children writing. The caller releases the sandbox lease the
     /// moment `exec` returns, so anything still alive at that point is writing
-    /// into a layer being deleted — or into the worktree.
+    /// into a layer being deleted - or into the worktree.
     // Runs a real process; the fixtures below are POSIX shell utilities.
     #[cfg(unix)]
     #[test]
@@ -1931,8 +1931,8 @@ mod tests {
     }
 
     /// The window A22 names: `cancel_exec` used to answer "no such command" for
-    /// anything that had not reached `register` yet — including everything
-    /// waiting for a permit — while the command went on to run.
+    /// anything that had not reached `register` yet - including everything
+    /// waiting for a permit - while the command went on to run.
     // Runs a real process; the fixtures below are POSIX shell utilities.
     #[cfg(unix)]
     #[test]
@@ -1946,7 +1946,7 @@ mod tests {
 
         // Fills the single slot. The queued request below is only queued once
         // this one is actually RUNNING, which is what having a process group
-        // proves — starting both at once would race over the permit.
+        // proves - starting both at once would race over the permit.
         let holder = {
             let executor = Arc::clone(&executor);
             let target = local(dir.path());

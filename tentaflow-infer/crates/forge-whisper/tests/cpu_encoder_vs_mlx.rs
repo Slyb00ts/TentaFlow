@@ -1,4 +1,4 @@
-// ===== File: cpu_encoder_vs_mlx.rs — host encoder against the mlx-whisper oracle =====
+// ===== File: cpu_encoder_vs_mlx.rs - host encoder against the mlx-whisper oracle =====
 //
 // Runs the whole path on this machine, with no GPU: a real MLX-quantized
 // Whisper checkpoint is loaded through the production loader onto the CPU
@@ -54,7 +54,7 @@ fn read_expected(path: &PathBuf) -> Option<(usize, usize, Vec<f32>)> {
 fn host_encoder_matches_mlx_whisper() {
     let dir = fixture_dir();
     let Some((ctx, state, want)) = read_expected(&dir.join("encoder_out.bin")) else {
-        eprintln!("pomijam: brak fikstury — uruchom tools/mlx-oracle/gen_tiny_whisper.py");
+        eprintln!("pomijam: brak fikstury - uruchom tools/mlx-oracle/gen_tiny_whisper.py");
         return;
     };
 
@@ -79,7 +79,7 @@ fn host_encoder_matches_mlx_whisper() {
     eprintln!("host vs mlx-whisper: rel_l2 {rel_l2:.3e}, kosinus {cos:.8}");
     assert!(
         cos > 0.9999,
-        "kosinus {cos:.6}, rel_l2 {rel_l2:.3e} — to nie jest różnica zaokrągleń, \
+        "kosinus {cos:.6}, rel_l2 {rel_l2:.3e} - to nie jest różnica zaokrągleń, \
          tylko inna matematyka"
     );
     assert!(
@@ -108,7 +108,7 @@ fn compare(got: &[f32], want: &[f32]) -> (f64, f64) {
 #[test]
 fn a_transposed_mel_is_caught_by_the_comparison() {
     // Kontrola samego testu. Zielony wynik porównania znaczy coś tylko wtedy,
-    // gdy porównanie w ogóle potrafi zobaczyć błąd — a przestawienie osi mel to
+    // gdy porównanie w ogóle potrafi zobaczyć błąd - a przestawienie osi mel to
     // dokładnie ta klasa pomyłki, którą ten checkpoint już raz wymusił przy
     // splotach. Wymiary są tu kwadratowe (16 × 16), więc transpozycja jest
     // dokładnie zdefiniowana.
@@ -135,7 +135,7 @@ fn a_transposed_mel_is_caught_by_the_comparison() {
     let (rel_l2, cos) = compare(&got, &want);
     assert!(
         cos < 0.999 || rel_l2 > 1.0e-2,
-        "przestawione wejście dało kosinus {cos:.6} i rel_l2 {rel_l2:.3e} — \
+        "przestawione wejście dało kosinus {cos:.6} i rel_l2 {rel_l2:.3e} - \
          porównanie nie odróżnia wejść"
     );
 }

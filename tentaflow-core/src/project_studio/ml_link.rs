@@ -1,4 +1,4 @@
-// ===== File: project_studio/ml_link.rs — links between a project and ML Studio (F4, X02) =====
+// ===== File: project_studio/ml_link.rs - links between a project and ML Studio (F4, X02) =====
 //
 // A link binds one Project Studio project to one ML Studio project so the
 // project screen can show training state and (optionally) mirror its member
@@ -8,7 +8,7 @@
 // Two access boundaries meet here and neither is bypassed:
 //   * ML Studio writes go through `ml_studio::repository`, whose membership
 //     calls re-check `require_owner`. The link therefore acts strictly as the
-//     ML project's OWNER — an owner that is gone stops the sync loudly
+//     ML project's OWNER - an owner that is gone stops the sync loudly
 //     ('owner_unavailable') instead of drifting silently.
 //   * The Power-User gate on the ML wire handlers is NOT waived here. Calling
 //     the repository directly is what makes the difference: the identity of a
@@ -637,7 +637,7 @@ pub fn sync_link(project_id: &str, pool: &DbPool, link: &MlLinkRecord) -> SyncOu
         outcome.result = "owner_unavailable".to_string();
         outcome
             .errors
-            .push("wlasciciel projektu ML jest niedostepny".to_string());
+            .push("właściciel projektu ML jest niedostępny".to_string());
         disable_sync(pool, &link.link_id);
         return outcome;
     };
@@ -770,7 +770,7 @@ pub fn sync_link(project_id: &str, pool: &DbPool, link: &MlLinkRecord) -> SyncOu
         }
     }
     // Losing project membership (or a role the map does not cover) revokes ML
-    // access immediately — but only for memberships this link granted. An ML
+    // access immediately - but only for memberships this link granted. An ML
     // member the ML owner invited directly is none of the link's business.
     for user_id in current_map.keys() {
         if desired.contains_key(user_id) || !granted.contains(user_id) {
@@ -884,7 +884,7 @@ pub fn create_from_project(
         &role_map_to_json(role_map),
         creator_user_id,
     ) {
-        // The ML project exists but is unreachable from here — say so instead of
+        // The ML project exists but is unreachable from here - say so instead of
         // leaving a link row that points nowhere.
         return Err(anyhow!("ML project created but linking failed: {e}"));
     }
@@ -908,7 +908,7 @@ pub fn create_from_project(
     Ok((link_id, ml_project_id, mapped, skipped))
 }
 
-/// Grants every project member their mapped ML role. The creator is skipped —
+/// Grants every project member their mapped ML role. The creator is skipped -
 /// they are already the ML owner, and ML Studio refuses a self-invite. Returns
 /// the users actually granted, which seeds the link's grant ledger.
 fn apply_role_map(
@@ -976,7 +976,7 @@ fn apply_role_map(
 }
 
 /// Removes the ML memberships this link granted (never the ML owner) and drops
-/// the link. The ML project itself is never deleted — it may hold datasets and
+/// the link. The ML project itself is never deleted - it may hold datasets and
 /// trained models that outlive the link.
 pub fn detach(
     pool: &DbPool,
@@ -1163,7 +1163,7 @@ mod unit_tests {
     }
 
     /// Registers a core identity so `available_owner` can confirm the ML owner
-    /// still exists — the sync writes as that owner and must refuse to run when
+    /// still exists - the sync writes as that owner and must refuse to run when
     /// it is gone.
     fn seed_core_user(user_id: &str) {
         let pool = crate::db::global_pool().expect("core pool initialised by AppState::for_test");
@@ -1305,7 +1305,7 @@ mod unit_tests {
         assert!(ml_role(&tester).is_none(), "an unmapped role loses access");
         assert_eq!(ml_role(&manager).as_deref(), Some("editor"));
 
-        // The card summary reads ML Studio directly — the project membership is
+        // The card summary reads ML Studio directly - the project membership is
         // the authorization, so a viewer without Power User still sees it.
         let card = summary(&ml_project_id).expect("summary").expect("row");
         assert_eq!(card.project_type, "recognition");

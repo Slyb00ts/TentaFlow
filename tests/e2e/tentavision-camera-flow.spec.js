@@ -99,7 +99,7 @@ async function fillField(page, fieldId, value) {
 
 // Opens the first row's kebab (⋯) action menu and clicks the item by label.
 async function clickRowAction(page, label) {
-  const kebab = page.locator('.addon-app-shell tf-table tf-button[data-aria-label="Akcje wiersza"]').first();
+  const kebab = page.locator('.addon-app-shell tf-table tf-button[data-row-actions]').first();
   await expect(kebab).toBeVisible({ timeout: 10000 });
   await kebab.scrollIntoViewIfNeeded();
   await kebab.click();
@@ -132,7 +132,7 @@ async function flowSelectValue(page) {
   return sel.locator('select').first().inputValue();
 }
 
-test.describe('TentaVision — per-camera analysis flow assignment', () => {
+test.describe('TentaVision - per-camera analysis flow assignment', () => {
   test('seeded flow is offered, assignment persists across reopen', async ({ page, browser }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);

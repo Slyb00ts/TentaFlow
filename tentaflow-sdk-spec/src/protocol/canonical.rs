@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/canonical.rs — strict canonical CBOR wire validator
+// File: protocol/canonical.rs - strict canonical CBOR wire validator
 //
 // Implements the **Faza 6 deterministic profile**, a stricter superset of
 // RFC 8949 §4.2.1 Core Deterministic Encoding:
@@ -11,8 +11,8 @@
 //       element counts, CBOR tag numbers.
 //     - Map keys in **strictly increasing bytewise order over the
 //       encoded key form** (RFC 8949 §4.2.1, NOT the §4.2.3 length-first
-//       variant). For our protocol — which only uses pure-u8 integer-key
-//       maps and pure-tstr-key maps — both orderings agree byte-for-byte,
+//       variant). For our protocol - which only uses pure-u8 integer-key
+//       maps and pure-tstr-key maps - both orderings agree byte-for-byte,
 //       but we implement true bytewise for forwards compatibility.
 //     - No duplicate map keys.
 //
@@ -22,7 +22,7 @@
 //       f64. (RFC core would also accept the shortest exact float; we
 //       narrow that to f64-only.)
 //     - Simple value `undefined` (0xF7), 1-byte simple values (head 0xF8)
-//       and reserved simple values 28..=30 are rejected — the catalog has
+//       and reserved simple values 28..=30 are rejected - the catalog has
 //       no use for them.
 //
 //   *Operational hardening*
@@ -34,7 +34,7 @@
 //       `usize::MAX` instead of silently truncating.
 //
 // The validator is stateless: it walks the byte stream once. Higher-level
-// schema validation (Krok 4b) builds on this — once we know the byte
+// schema validation (Krok 4b) builds on this - once we know the byte
 // stream is canonical, we can safely decode and check field semantics.
 //
 // API:
@@ -81,7 +81,7 @@ impl fmt::Display for CanonicalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "canonical CBOR violation at byte {}: {:?} — {}",
+            "canonical CBOR violation at byte {}: {:?} - {}",
             self.byte_offset, self.kind, self.message,
         )
     }
@@ -113,7 +113,7 @@ pub fn validate_canonical(bytes: &[u8]) -> Result<(), CanonicalError> {
 struct Cursor<'a> {
     bytes: &'a [u8],
     pos: usize,
-    /// Current nesting level — incremented before recursing into an array,
+    /// Current nesting level - incremented before recursing into an array,
     /// map or tag, decremented on the way out. Compared to
     /// `MAX_NESTING_DEPTH` before each recursion.
     depth: u32,
@@ -180,12 +180,12 @@ impl<'a> Cursor<'a> {
 
         match major {
             0 | 1 => {
-                // unsigned/negative int — value carried in `info` or
+                // unsigned/negative int - value carried in `info` or
                 // following bytes; enforce minimum-width.
                 self.consume_canonical_argument(start, info)?;
             }
             2 | 3 => {
-                // bstr / tstr — `info` encodes byte length.
+                // bstr / tstr - `info` encodes byte length.
                 let len = self.consume_canonical_argument(start, info)?;
                 let len_us = usize::try_from(len).map_err(|_| CanonicalError {
                     kind: CanonicalErrorKind::LengthOverflow,
@@ -195,7 +195,7 @@ impl<'a> Cursor<'a> {
                 self.read_bytes(len_us)?;
             }
             4 => {
-                // array — `info` encodes element count.
+                // array - `info` encodes element count.
                 let n = self.consume_canonical_argument(start, info)?;
                 self.enter(start)?;
                 for _ in 0..n {
@@ -204,7 +204,7 @@ impl<'a> Cursor<'a> {
                 self.exit();
             }
             5 => {
-                // map — `info` encodes pair count.
+                // map - `info` encodes pair count.
                 let n = self.consume_canonical_argument(start, info)?;
                 self.enter(start)?;
                 let mut prev_key: Option<&[u8]> = None;
@@ -238,19 +238,19 @@ impl<'a> Cursor<'a> {
                 self.exit();
             }
             6 => {
-                // tag — `info` is the tag number; nested item must be canonical.
+                // tag - `info` is the tag number; nested item must be canonical.
                 self.consume_canonical_argument(start, info)?;
                 self.enter(start)?;
                 self.read_item()?;
                 self.exit();
             }
             7 => {
-                // simple/float — only specific encodings are canonical here.
+                // simple/float - only specific encodings are canonical here.
                 match info {
                     20..=23 => {
                         // simple values: false / true / null / undefined.
                         // Allow false (20), true (21), null (22). `undefined` (23)
-                        // is rejected — Faza 6 catalog disallows it.
+                        // is rejected - Faza 6 catalog disallows it.
                         if info == 23 {
                             return Err(CanonicalError {
                                 kind: CanonicalErrorKind::InvalidMajorType,
@@ -270,7 +270,7 @@ impl<'a> Cursor<'a> {
                         });
                     }
                     25 | 26 => {
-                        // f16 (0xF9) / f32 (0xFA) — Faza 6 numeric floats
+                        // f16 (0xF9) / f32 (0xFA) - Faza 6 numeric floats
                         // are encoded as f64. Reject narrower widths.
                         return Err(CanonicalError {
                             kind: CanonicalErrorKind::NonCanonicalFloatWidth,
@@ -298,7 +298,7 @@ impl<'a> Cursor<'a> {
                         });
                     }
                     _ => {
-                        // info 0..=19 — direct simple values; catalog
+                        // info 0..=19 - direct simple values; catalog
                         // doesn't use them.
                         return Err(CanonicalError {
                             kind: CanonicalErrorKind::InvalidMajorType,
@@ -384,10 +384,10 @@ impl<'a> Cursor<'a> {
 
 /// RFC 8949 §4.2.1 Core Deterministic Encoding map-key ordering:
 /// strictly increasing bytewise lexicographic comparison over the encoded
-/// key form. This is **not** the §4.2.3 length-first variant — length
+/// key form. This is **not** the §4.2.3 length-first variant - length
 /// only matters because the first byte of every encoded item embeds the
 /// major type and (for short forms) the length argument, so for our
-/// protocol — which only uses pure-u8-keyed or pure-tstr-keyed maps —
+/// protocol - which only uses pure-u8-keyed or pure-tstr-keyed maps -
 /// both orderings produce the same sequence. We implement true bytewise
 /// for forward compatibility with future mixed-type-key maps.
 fn canonical_key_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn rejects_noncanonical_1byte_unsigned() {
-        // 0x18 0x05 — value 5 should be a direct 5-bit head (0x05).
+        // 0x18 0x05 - value 5 should be a direct 5-bit head (0x05).
         let err = validate_canonical(&[0x18, 0x05]).unwrap_err();
         assert_eq!(err.kind, CanonicalErrorKind::NonCanonicalIntegerWidth);
         assert_eq!(err.byte_offset, 0);
@@ -427,21 +427,21 @@ mod tests {
 
     #[test]
     fn rejects_noncanonical_2byte_unsigned() {
-        // 0x19 0x00 0x18 — value 24 should fit in 1-byte form (0x18 0x18).
+        // 0x19 0x00 0x18 - value 24 should fit in 1-byte form (0x18 0x18).
         let err = validate_canonical(&[0x19, 0x00, 0x18]).unwrap_err();
         assert_eq!(err.kind, CanonicalErrorKind::NonCanonicalIntegerWidth);
     }
 
     #[test]
     fn rejects_noncanonical_4byte_unsigned() {
-        // 0x1A 0x00 0x00 0x01 0x00 — value 256 should fit in 2-byte form.
+        // 0x1A 0x00 0x00 0x01 0x00 - value 256 should fit in 2-byte form.
         let err = validate_canonical(&[0x1A, 0x00, 0x00, 0x01, 0x00]).unwrap_err();
         assert_eq!(err.kind, CanonicalErrorKind::NonCanonicalIntegerWidth);
     }
 
     #[test]
     fn accepts_canonical_4byte_unsigned() {
-        // 0x1A 0x00 0x01 0x00 0x00 — value 65536 = 0x10000, smallest 4-byte.
+        // 0x1A 0x00 0x01 0x00 0x00 - value 65536 = 0x10000, smallest 4-byte.
         assert!(validate_canonical(&[0x1A, 0x00, 0x01, 0x00, 0x00]).is_ok());
     }
 
@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn rejects_non_canonical_map_key_order() {
-        // {1:1, 0:2} — keys in wrong order.
+        // {1:1, 0:2} - keys in wrong order.
         let bytes = vec![0xA2, 0x01, 0x01, 0x00, 0x02];
         let err = validate_canonical(&bytes).unwrap_err();
         assert_eq!(err.kind, CanonicalErrorKind::NonCanonicalKeyOrder);
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn canonical_key_cmp_shorter_first() {
-        // "a" (0x61 0x61) sorts before "ab" (0x62 0x61 0x62) — shorter form.
+        // "a" (0x61 0x61) sorts before "ab" (0x62 0x61 0x62) - shorter form.
         assert_eq!(
             canonical_key_cmp(&[0x61, 0x61], &[0x62, 0x61, 0x62]),
             core::cmp::Ordering::Less,
@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn rejects_non_canonical_tstr_key_order() {
-        // {"b": 1, "a": 2} — descending order.
+        // {"b": 1, "a": 2} - descending order.
         let bytes = vec![0xA2, 0x61, b'b', 0x01, 0x61, b'a', 0x02];
         let err = validate_canonical(&bytes).unwrap_err();
         assert_eq!(err.kind, CanonicalErrorKind::NonCanonicalKeyOrder);
@@ -657,7 +657,7 @@ mod tests {
     fn head_only_helper_smoke() {
         // major=0, info=5 → 0x05
         assert_eq!(head_only(0, 5), vec![0x05]);
-        // major=4, info=2 → 0x82 (array of 2 — but truncated, won't validate).
+        // major=4, info=2 → 0x82 (array of 2 - but truncated, won't validate).
         assert_eq!(head_only(4, 2), vec![0x82]);
     }
 }

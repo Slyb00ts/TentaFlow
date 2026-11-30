@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib/text-measure.js
-// Opis: Wrapper na pretext (chenglou/pretext) — szybki, dokladny pomiar
+// Opis: Wrapper na pretext (chenglou/pretext) - szybki, dokladny pomiar
 //       wysokosci tekstu wieloliniowego BEZ DOM reflow. Cache per
 //       (text, font, maxWidth). Invalidation przy resize (zmiana maxWidth).
 //
@@ -9,7 +9,7 @@
 //         clearCache()              → wyczysc cache
 //
 //       Wydajnosc: prepare() raz per (text, font), potem layout() to czysta
-//       arytmetyka — sub-ms per call. Idealne pod virtual list (chat,
+//       arytmetyka - sub-ms per call. Idealne pod virtual list (chat,
 //       audit, logs streaming).
 // =============================================================================
 
@@ -19,18 +19,18 @@ const DEFAULT_FONT = '14px "Manrope", -apple-system, system-ui, sans-serif';
 const DEFAULT_LINE_HEIGHT = 21; // 14px * 1.5
 
 /// Cache: key = `${text}|${font}|${maxWidth}` → { height, lines }
-/// LRU-style — gdy przekroczy MAX_CACHE, drop najstarsze 20%.
+/// LRU-style - gdy przekroczy MAX_CACHE, drop najstarsze 20%.
 const CACHE = new Map();
 const MAX_CACHE = 5000;
 
-/// Cache prepared (po samym text+font) — niezalezne od maxWidth.
+/// Cache prepared (po samym text+font) - niezalezne od maxWidth.
 /// Reuse miedzy roznymi szerokosciami (np. resize).
 const PREPARED_CACHE = new Map();
 const MAX_PREPARED = 2000;
 
 function cacheGet(map, key) {
   if (!map.has(key)) return undefined;
-  // touch — przesuwa na koniec (newest)
+  // touch - przesuwa na koniec (newest)
   const v = map.get(key);
   map.delete(key);
   map.set(key, v);
@@ -100,11 +100,11 @@ export function clearCache() {
   try { clearPretextCache(); } catch { /* ignore */ }
 }
 
-/// Aktualnie uzywany font default — uzywany przez resize observers.
+/// Aktualnie uzywany font default - uzywany przez resize observers.
 export function getDefaultFont() { return DEFAULT_FONT; }
 export function getDefaultLineHeight() { return DEFAULT_LINE_HEIGHT; }
 
-/// Tania hash funkcja (FNV-1a 32-bit) — szybsza od bezposredniego porownania
+/// Tania hash funkcja (FNV-1a 32-bit) - szybsza od bezposredniego porownania
 /// dlugich stringow w cache key.
 function hashStr(s) {
   let h = 0x811c9dc5;

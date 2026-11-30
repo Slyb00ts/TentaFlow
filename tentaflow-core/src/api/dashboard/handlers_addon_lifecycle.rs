@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: api/dashboard/handlers_addon_lifecycle.rs
-// Opis: Handlery binary protocol dla cyklu zycia addonu — toggle, install,
+// Opis: Handlery binary protocol dla cyklu zycia addonu - toggle, install,
 //       uninstall, config get/set, logs, tools, resource limits get/set,
 //       network rules get/set, reload. Zastepuja dawne REST endpointy
 //       /api/addons/install, /api/addons/:id (PUT/DELETE), /api/addons/:id/
@@ -55,7 +55,7 @@ fn db_err(e: impl std::fmt::Display) -> ProtocolError {
 fn validate_addon_id(addon_id: &str) -> Result<(), ProtocolError> {
     if addon_id.is_empty() || addon_id.len() > 64 {
         return Err(ProtocolError::bad_request(
-            "addon_id musi miec 1..=64 znakow",
+            "addon_id musi mieć 1..=64 znaków",
         ));
     }
     if !addon_id
@@ -63,7 +63,7 @@ fn validate_addon_id(addon_id: &str) -> Result<(), ProtocolError> {
         .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
     {
         return Err(ProtocolError::bad_request(
-            "addon_id moze zawierac wylacznie [a-z0-9_-]",
+            "addon_id może zawierać wyłącznie [a-z0-9_-]",
         ));
     }
     Ok(())
@@ -129,7 +129,7 @@ fn audit(
     }
 }
 
-/// Parsuje manifest (kolumna `addons.manifest_json` — format TOML) i zwraca `toml::Value`.
+/// Parsuje manifest (kolumna `addons.manifest_json` - format TOML) i zwraca `toml::Value`.
 fn parse_manifest(manifest_text: &str) -> toml::Value {
     toml::from_str::<toml::Value>(manifest_text)
         .unwrap_or(toml::Value::Table(toml::map::Map::new()))
@@ -200,7 +200,7 @@ fn extract_config_schema(manifest: &toml::Value) -> Vec<AddonConfigField> {
             secret,
         });
     }
-    // Vector-backend selection is NOT a Settings field — it lives in the
+    // Vector-backend selection is NOT a Settings field - it lives in the
     // Bindings (Powiązania) tab's dedicated picker (zvec / local / cross-node
     // Milvus), persisted under `__vector_config`. Settings shows only the
     // addon's own manifest-declared config.
@@ -209,7 +209,7 @@ fn extract_config_schema(manifest: &toml::Value) -> Vec<AddonConfigField> {
 }
 
 // =============================================================================
-// 1. AddonToggleRequest — Admin
+// 1. AddonToggleRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonToggleRequest", since = (1, 0))]
@@ -238,14 +238,14 @@ pub fn addon_toggle(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
     }
 
     // Native apps: run the enable/disable hook only when the flag actually
-    // flipped — a no-op toggle (same value written twice) must not restart
+    // flipped - a no-op toggle (same value written twice) must not restart
     // whatever the hook starts/stops. The same holds for a service-mode addon's
     // background tick, started/stopped below.
     let mut message = None;
     if prev != payload.enabled {
         if let Some(mgr) = ctx.state.addon_manager.as_ref() {
             if let Err(e) = mgr.apply_enabled(&payload.addon_id, payload.enabled) {
-                message = Some(format!("zapisano, ale usluga addonu nie ruszyla: {e}"));
+                message = Some(format!("zapisano, ale usługa addonu nie ruszyła: {e}"));
             }
         }
         if let Ok(Some(addon)) = repository::get_addon(&ctx.state.db, &payload.addon_id) {
@@ -281,7 +281,7 @@ pub fn addon_toggle(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 }
 
 // =============================================================================
-// 2. AddonInstallRequest — Admin (delegowany do addon::lifecycle::install)
+// 2. AddonInstallRequest - Admin (delegowany do addon::lifecycle::install)
 // =============================================================================
 
 #[handler(variant = "AddonInstallRequest", since = (1, 0))]
@@ -320,7 +320,7 @@ pub fn addon_install(
                 version: None,
                 warnings: Vec::new(),
                 error: Some(format!(
-                    "content za duze ({}B > {}B)",
+                    "content za duże ({}B > {}B)",
                     payload.content.len(),
                     MAX_ZIP_SIZE
                 )),
@@ -344,7 +344,7 @@ pub fn addon_install(
         std::env::temp_dir().join(format!("tentaflow_addon_install_{}", uuid::Uuid::new_v4()));
     if let Err(e) = std::fs::create_dir_all(&tmp_root) {
         return Err(ProtocolError::internal(format!(
-            "nie mozna utworzyc katalogu tymczasowego: {}",
+            "nie można utworzyć katalogu tymczasowego: {}",
             e
         )));
     }
@@ -384,7 +384,7 @@ pub fn addon_install(
         }
     }
 
-    // Jesli ZIP ma jeden folder w srodku — zejdz do niego (manifest.toml oczekiwany w korzeniu).
+    // Jesli ZIP ma jeden folder w srodku - zejdz do niego (manifest.toml oczekiwany w korzeniu).
     let addon_dir = {
         let root_entries: Vec<_> = std::fs::read_dir(&extract_dir)
             .map(|rd| rd.filter_map(|e| e.ok()).collect())
@@ -446,7 +446,7 @@ pub fn addon_install(
 }
 
 // =============================================================================
-// 3. AddonUninstallRequest — Admin
+// 3. AddonUninstallRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonUninstallRequest", since = (1, 0))]
@@ -471,7 +471,7 @@ pub fn addon_uninstall(
         .ok_or_else(|| ProtocolError::not_found("addon nie istnieje"))?;
     if addon.is_system {
         return Err(ProtocolError::bad_request(
-            "addon systemowy nie moze zostac odinstalowany",
+            "addon systemowy nie może zostać odinstalowany",
         ));
     }
 
@@ -512,7 +512,7 @@ pub fn addon_uninstall(
 
     // An UNPAIRED node that recorded a status for the instance is not reached
     // now; paired again later, it receives the removal and its teardown may
-    // refuse — nothing acknowledged that (critic wave 9b round 3, C5). Said
+    // refuse - nothing acknowledged that (critic wave 9b round 3, C5). Said
     // on the record, by name, for an app whose teardown can refuse.
     if native_hooks_of(&addon).is_some_and(|h| h.refusable_teardown) {
         for details in unpaired_audit_details(&instance_nodes(ctx, &payload.addon_id)) {
@@ -520,12 +520,12 @@ pub fn addon_uninstall(
         }
     }
 
-    // Emit the mesh delete tombstone BEFORE removing the row — a durable
+    // Emit the mesh delete tombstone BEFORE removing the row - a durable
     // pre-delete capture so a crash mid-uninstall can never strand peers with
     // the addon still installed. Gated bundled (uploaded/never-synced instances
     // must not emit a tombstone) while the row still exists for the check. If
     // the uninstall below then fails, baseline reseed re-emits a newer Insert
-    // that supersedes this tombstone (LWW) — self-healing.
+    // that supersedes this tombstone (LWW) - self-healing.
     if repository::addon_is_syncable(&ctx.state.db, &payload.addon_id)
         .map_err(db_err)
         .unwrap_or(false)
@@ -541,7 +541,7 @@ pub fn addon_uninstall(
 
     // Odinstalowanie instancji: przez managera (unregister runtime toole/flow
     // bloki + zatrzymanie wasm + purge katalogu danych instancji). Headless bez
-    // managera (brak runtime addonow) — sama warstwa DB + purge danych.
+    // managera (brak runtime addonow) - sama warstwa DB + purge danych.
     match ctx.state.addon_manager.clone() {
         Some(mgr) => mgr
             .uninstall_instance(&payload.addon_id)
@@ -581,7 +581,7 @@ fn unpaired_audit_details(nodes: &[AddonTeardownNode]) -> Vec<serde_json::Value>
             let name = n.name.trim();
             serde_json::json!({
                 "node": if name.is_empty() { "unnamed node" } else { name },
-                "consequence": "the node is not paired with the fleet and is not reached now; if it is paired again it receives the removal, and its teardown may refuse and leave its state (TentaNas: Elastic Arrays) without supervision — check it there",
+                "consequence": "the node is not paired with the fleet and is not reached now; if it is paired again it receives the removal, and its teardown may refuse and leave its state (TentaNas: Elastic Arrays) without supervision - check it there",
             })
         })
         .collect()
@@ -611,7 +611,10 @@ fn teardown_preflight(
     let local = crate::addon::lifecycle::teardown_plan(&addon.addon_id, &ctx.state.db)
         .map_err(|e| ProtocolError::internal(format!("teardown plan: {e}")))?;
     if let Some(block) = local.iter().find(|p| p.entry.blocks) {
-        return Err(refused(format!("refusal:teardown_blocked — {}", block.entry.description)));
+        return Err(refused(format!(
+            "refusal:teardown_blocked - {}",
+            block.entry.description
+        )));
     }
     let published = crate::addon::native_apps::published_teardown_blocks(&ctx.state.db, &addon.addon_id);
     let peers: Vec<crate::addon::native_apps::PeerForTeardown> = instance_nodes(ctx, &addon.addon_id)
@@ -630,7 +633,7 @@ fn teardown_preflight(
         acks.iter().map(|a| (a.node_id.clone(), a.confirm_name.clone())).collect();
     // A peer that would hold the uninstall back is asked HERE whether it has
     // the app at all (wave 11 round 2, B1): its own dispatcher answering
-    // NotFound to the plan request is the proof — the request carries no
+    // NotFound to the plan request is the proof - the request carries no
     // client claim about it. Only a connected peer is asked (an offline one
     // would cost the whole forward deadline); anything but NotFound leaves
     // the peer judged as before.
@@ -639,7 +642,7 @@ fn teardown_preflight(
     // a CONNECTED peer whose last published blockers are non-empty is
     // normally never passed (not even by a retype), because its teardown
     // would refuse for certain. If that peer itself answers NotFound, it has
-    // no instance any more — no teardown will run there, so nothing can
+    // no instance any more - no teardown will run there, so nothing can
     // refuse and nothing loses supervision; its published record is stale.
     // So such a peer is passed too.
     //
@@ -746,8 +749,8 @@ fn probe_peers_absent(ctx: &HandlerContext, addon_id: &str, peers: &[crate::addo
     tokio::task::block_in_place(|| handle.block_on(tokio::time::timeout(PEER_PROBES_TOTAL, all))).unwrap_or(unknown)
 }
 
-/// The judgement of a peer's answer: only NotFound — which only the peer's
-/// own plan handler sends, for an instance it does not have — is "absent".
+/// The judgement of a peer's answer: only NotFound - which only the peer's
+/// own plan handler sends, for an instance it does not have - is "absent".
 fn peer_probe_of(answer: Result<MessageBody, ProtocolError>) -> PeerProbe {
     match answer {
         Ok(MessageBody::AddonTeardownPlanResponseBody(_)) => PeerProbe::Present,
@@ -766,7 +769,7 @@ fn disarm_local_teardown(ctx: &HandlerContext, addon: &crate::db::models::Addon)
 }
 
 // =============================================================================
-// 3b. AddonTeardownPlanRequest — Admin. Side-effect-free preview backing the
+// 3b. AddonTeardownPlanRequest - Admin. Side-effect-free preview backing the
 //     uninstall dialog: paths (with sizes) the wipe removes or keeps, plus the
 //     instances that declare `[[uses_app]]` on this package and would lose it
 //     once its last instance is gone.
@@ -894,7 +897,7 @@ fn instance_nodes(ctx: &HandlerContext, addon_id: &str) -> Vec<AddonTeardownNode
     })
     .collect();
     // `(node_id, online, trusted)`: every trusted peer, and every node that
-    // recorded a status for the instance — a node no longer trusted is kept
+    // recorded a status for the instance - a node no longer trusted is kept
     // in the list, marked unpaired, so the dialog can say the removal will
     // not reach it (and it holds nothing back).
     let mut ids: Vec<(String, bool, bool)> = vec![(local_id.clone(), true, true)];
@@ -959,7 +962,7 @@ fn instance_nodes(ctx: &HandlerContext, addon_id: &str) -> Vec<AddonTeardownNode
 }
 
 // =============================================================================
-// 3f. AddonTeardownDisarmRequest — Admin. Drops the teardown password THIS
+// 3f. AddonTeardownDisarmRequest - Admin. Drops the teardown password THIS
 //     node holds (the dialog's every exit before the uninstall).
 // =============================================================================
 
@@ -986,7 +989,7 @@ pub fn addon_teardown_disarm(
 }
 
 // =============================================================================
-// 3e. AddonTeardownArmRequest — Admin. Arms THIS node's privilege channel for
+// 3e. AddonTeardownArmRequest - Admin. Arms THIS node's privilege channel for
 //     the teardown about to start (n18a: a mode-B node's password prompt).
 // =============================================================================
 
@@ -1038,7 +1041,7 @@ pub fn addon_teardown_arm(
 }
 
 // =============================================================================
-// 3c. AddonTeardownStatusRequest — Admin. Where the uninstall stands on THIS
+// 3c. AddonTeardownStatusRequest - Admin. Where the uninstall stands on THIS
 //     node; the dialog forwards it to each node in turn (MAJOR 22).
 // =============================================================================
 
@@ -1069,7 +1072,7 @@ pub fn addon_teardown_status(
 }
 
 /// The answer from its two sources: this process's record of a teardown, and
-/// whether the instance row is still here. A record wins — a FAILED uninstall
+/// whether the instance row is still here. A record wins - a FAILED uninstall
 /// on this node keeps the row, and must read failed, not "not reached yet".
 fn teardown_status_of(
     addon_id: &str,
@@ -1093,7 +1096,7 @@ fn teardown_status_of(
 }
 
 // =============================================================================
-// 3d. AddonDisablePreviewRequest — Admin. What disabling the instance does on
+// 3d. AddonDisablePreviewRequest - Admin. What disabling the instance does on
 //     THIS node (n18d), from the app's own consequence provider.
 // =============================================================================
 
@@ -1171,7 +1174,7 @@ pub fn addon_disable_preview(
         .map(|info| info.privilege.to_string())
         .unwrap_or_default();
     // Disabling is fleet-wide: every node it reaches, by name. Listed only
-    // when the app has consequences to show at all — a provider-less app is
+    // when the app has consequences to show at all - a provider-less app is
     // disabled without a dialog and needs no roster.
     let nodes = if consequences.is_empty() { Vec::new() } else { instance_nodes(ctx, &payload.addon_id) };
     Ok(MessageBody::AddonDisablePreviewResponseBody(AddonDisablePreviewResponse {
@@ -1193,7 +1196,7 @@ pub fn addon_disable_preview(
 }
 
 // =============================================================================
-// 4. AddonConfigGetRequest — Admin
+// 4. AddonConfigGetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonConfigGetRequest", since = (1, 0))]
@@ -1227,7 +1230,7 @@ pub fn addon_config_get(
 
     let rows =
         repository::list_addon_config_rows(&ctx.state.db, &payload.addon_id).map_err(db_err)?;
-    // Sekret wartosci — zwracamy "" aby GUI wiedzialo ze jest ustawione, ale nie widzi plaintextu.
+    // Sekret wartosci - zwracamy "" aby GUI wiedzialo ze jest ustawione, ale nie widzi plaintextu.
     let secret_ids: std::collections::HashSet<&str> = schema
         .iter()
         .filter(|f| f.secret)
@@ -1285,14 +1288,14 @@ fn package_manifest_json(
 }
 
 // =============================================================================
-// AddonRequirementInstallRequest — Admin
+// AddonRequirementInstallRequest - Admin
 // =============================================================================
 
 /// Installs one engine the addon declares as required, from the addon's own
 /// settings. Refuses an engine the package does not declare: this screen
 /// installs what THIS addon needs, it is not a general model installer. The
 /// files land where the deploy wizard would put them (`ensure_bundle`, same
-/// source resolution), so a running camera picks the model up on its own —
+/// source resolution), so a running camera picks the model up on its own -
 /// the loaders retry a missing model every 30 s.
 #[handler(variant = "AddonRequirementInstallRequest", since = (1, 0))]
 #[policy(Admin)]
@@ -1384,7 +1387,7 @@ fn vision_bundle_installed(engine_id: &str) -> bool {
 }
 
 // =============================================================================
-// 5. AddonConfigSetRequest — Admin
+// 5. AddonConfigSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonConfigSetRequest", since = (1, 0))]
@@ -1413,7 +1416,7 @@ pub async fn addon_config_set(
     let schema_map: std::collections::HashMap<&str, &AddonConfigField> =
         schema.iter().map(|f| (f.id.as_str(), f)).collect();
 
-    // Walidacja: kazde pole musi istniec w schema. Puste value dla secret — pomijamy (nie nadpisujemy).
+    // Walidacja: kazde pole musi istniec w schema. Puste value dla secret - pomijamy (nie nadpisujemy).
     for (k, v) in payload.values.iter() {
         // Checked on its own, before the schema, so the refusal does not hinge
         // on what some manifest declares: the whole request is rejected before
@@ -1466,7 +1469,7 @@ pub async fn addon_config_set(
     } else {
         "info"
     };
-    // UWAGA: w audit logu zapisujemy WYLACZNIE nazwy pol — nigdy wartosci (plaintext ani secret).
+    // UWAGA: w audit logu zapisujemy WYLACZNIE nazwy pol - nigdy wartosci (plaintext ani secret).
     audit(
         ctx,
         "addon_config_set",
@@ -1501,7 +1504,7 @@ pub async fn addon_config_set(
     let privacy_cameras_applied: u32 = 0;
 
     // A connection param (robot IP) feeds the instance's network rules, which
-    // were resolved at install — re-resolve them and reload the runtime.
+    // were resolved at install - re-resolve them and reload the runtime.
     let pending_network_hosts = match ctx.state.addon_manager.clone() {
         Some(mgr) => mgr
             .rebind_instance_connection(&payload.addon_id, updated_by.as_deref())
@@ -1518,7 +1521,7 @@ pub async fn addon_config_set(
 
 
 // =============================================================================
-// 6. AddonLogsRequest — Admin
+// 6. AddonLogsRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonLogsRequest", since = (1, 0))]
@@ -1577,7 +1580,7 @@ pub fn addon_logs(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBody
 }
 
 // =============================================================================
-// 7. AddonToolsRequest — UserSession (kazdy zalogowany widzi liste narzedzi)
+// 7. AddonToolsRequest - UserSession (kazdy zalogowany widzi liste narzedzi)
 // =============================================================================
 
 #[handler(variant = "AddonToolsRequest", since = (1, 0))]
@@ -1687,7 +1690,7 @@ fn tool_decl_from_manifest(t: &crate::addon::ManifestTool) -> AddonToolDecl {
 }
 
 // =============================================================================
-// 8. AddonResourcesGetRequest — Admin
+// 8. AddonResourcesGetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonResourcesGetRequest", since = (1, 0))]
@@ -1734,7 +1737,7 @@ fn clamp_i32(v: i64) -> i32 {
 }
 
 // =============================================================================
-// 9. AddonResourcesSetRequest — Admin
+// 9. AddonResourcesSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonResourcesSetRequest", since = (1, 0))]
@@ -1755,7 +1758,7 @@ pub fn addon_resources_set(
     validate_addon_id(&payload.addon_id)?;
     if payload.cpu_limit_pct < 0 || payload.cpu_limit_pct > 100 {
         return Err(ProtocolError::bad_request(
-            "cpu_limit_pct musi byc w zakresie 0..=100",
+            "cpu_limit_pct musi być w zakresie 0..=100",
         ));
     }
     if payload.ram_mb < 0
@@ -1765,7 +1768,7 @@ pub fn addon_resources_set(
         || payload.llm_tokens_per_min < 0
     {
         return Err(ProtocolError::bad_request(
-            "wartosci limitow nie moga byc ujemne",
+            "wartości limitów nie mogą być ujemne",
         ));
     }
     if repository::get_addon(&ctx.state.db, &payload.addon_id)
@@ -1820,7 +1823,7 @@ pub fn addon_resources_set(
 }
 
 // =============================================================================
-// 10. AddonNetworkRulesGetRequest — Admin
+// 10. AddonNetworkRulesGetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonNetworkRulesGetRequest", since = (1, 0))]
@@ -1909,7 +1912,7 @@ fn compute_declared_status(
 }
 
 // =============================================================================
-// 11. AddonNetworkRulesSetRequest — Admin
+// 11. AddonNetworkRulesSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonNetworkRulesSetRequest", since = (1, 0))]
@@ -1930,7 +1933,7 @@ pub fn addon_network_rules_set(
     validate_addon_id(&payload.addon_id)?;
     if !matches!(payload.mode.as_str(), "strict" | "permissive") {
         return Err(ProtocolError::bad_request(
-            "mode musi byc 'strict' lub 'permissive'",
+            "mode musi być 'strict' lub 'permissive'",
         ));
     }
     for h in payload
@@ -1939,7 +1942,7 @@ pub fn addon_network_rules_set(
         .chain(payload.blocked_hosts.iter())
     {
         if h.is_empty() || h.len() > 253 {
-            return Err(ProtocolError::bad_request("host musi miec 1..=253 znakow"));
+            return Err(ProtocolError::bad_request("host musi mieć 1..=253 znaków"));
         }
         if h.contains('/') || h.contains(' ') {
             return Err(ProtocolError::bad_request(
@@ -1978,7 +1981,7 @@ pub fn addon_network_rules_set(
     )
     .map_err(db_err)?;
 
-    // Policz diff hostow — GUI/audyt atwiej ogladaja delty niz pelne listy.
+    // Policz diff hostow - GUI/audyt atwiej ogladaja delty niz pelne listy.
     let diff_hosts = |old_list: &[String], new_list: &[String]| -> (Vec<String>, Vec<String>) {
         let old_set: std::collections::BTreeSet<&str> =
             old_list.iter().map(|s| s.as_str()).collect();
@@ -2018,7 +2021,7 @@ pub fn addon_network_rules_set(
 }
 
 // =============================================================================
-// 12. AddonReloadRequest — Admin (invalidate instance pool)
+// 12. AddonReloadRequest - Admin (invalidate instance pool)
 // =============================================================================
 
 #[handler(variant = "AddonReloadRequest", since = (1, 0))]
@@ -2041,7 +2044,7 @@ pub fn addon_reload(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
         return Err(ProtocolError::not_found("addon nie istnieje"));
     }
 
-    // Invalidate pool — re-init nastapi przy nastepnym wywolaniu.
+    // Invalidate pool - re-init nastapi przy nastepnym wywolaniu.
     let message = invalidate_instance_pool(ctx, &payload.addon_id);
 
     audit(
@@ -2059,8 +2062,8 @@ pub fn addon_reload(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 }
 
 /// Probuje unicwazic pool instancji. W obecnej wersji addon/instance_pool nie wystawia
-/// publicznego API do invalidation per-addon — zwracamy opisowy komunikat zeby GUI
-/// wiedzial ze reload zostal zaakceptowany (handler nie blokuje — dane sa odswiezone
+/// publicznego API do invalidation per-addon - zwracamy opisowy komunikat zeby GUI
+/// wiedzial ze reload zostal zaakceptowany (handler nie blokuje - dane sa odswiezone
 /// przy nastepnym uzyciu dzieki zaktualizowanemu updated_at w tabeli addons).
 fn invalidate_instance_pool(_ctx: &HandlerContext, addon_id: &str) -> String {
     format!("reload queued for addon '{}'", addon_id)
@@ -2103,7 +2106,7 @@ pub fn addon_instance_dispatch(
                     repository::count_addon_instances(db, &row.package_id).map_err(db_err)? as i32;
                 // Surface the package's declared connection params so the install
                 // UI can render a per-instance form (e.g. robot IP). A malformed
-                // manifest must NOT be silently emptied — that would drop a
+                // manifest must NOT be silently emptied - that would drop a
                 // required IP field and let install proceed then fail late. Skip
                 // the offending package (one bad third-party manifest cannot break
                 // the whole catalog list) and log loudly so it is not hidden.
@@ -2158,7 +2161,7 @@ pub fn addon_instance_dispatch(
             validate_addon_id(&r.package_id)?;
             let name = r.display_name.trim();
             if name.is_empty() || name.len() > 120 {
-                return Err(ProtocolError::bad_request("nazwa instancji 1..=120 znakow"));
+                return Err(ProtocolError::bad_request("nazwa instancji 1..=120 znaków"));
             }
             let mgr = addon_manager(ctx)?;
             let config: std::collections::BTreeMap<String, String> =
@@ -2166,7 +2169,7 @@ pub fn addon_instance_dispatch(
             let res = match mgr.install_instance(&r.package_id, &r.version, name, &config) {
                 Ok(addon_id) => {
                     capture_addon_instance_sync(db, &addon_id);
-                    // Install seeded permission defaults — the proactive cache
+                    // Install seeded permission defaults - the proactive cache
                     // must see them now, not after the 5-min background pass.
                     if let Some(checker) = ctx.state.permission_checker.as_ref() {
                         checker.refresh_addon(&addon_id);
@@ -2189,7 +2192,7 @@ pub fn addon_instance_dispatch(
             validate_addon_id(&r.source_addon_id)?;
             let name = r.new_display_name.trim();
             if name.is_empty() || name.len() > 120 {
-                return Err(ProtocolError::bad_request("nazwa instancji 1..=120 znakow"));
+                return Err(ProtocolError::bad_request("nazwa instancji 1..=120 znaków"));
             }
             let mgr = addon_manager(ctx)?;
             let res = match mgr.duplicate_instance(&r.source_addon_id, name) {
@@ -2346,7 +2349,7 @@ fn install_step_info(
 }
 
 // =============================================================================
-// Storage stats addona (zakladka Powiazania) — KV / SQL / Vector / Recording.
+// Storage stats addona (zakladka Powiazania) - KV / SQL / Vector / Recording.
 // Multipleksowane w `AddonStorageBody` (limit 256 wariantow CBOR).
 // =============================================================================
 
@@ -2387,7 +2390,7 @@ pub fn addon_storage_dispatch(
         limit_mb,
     };
 
-    // Per-addon SQLite — tylko gdy manifest deklaruje [storage] sql=true.
+    // Per-addon SQLite - tylko gdy manifest deklaruje [storage] sql=true.
     let sql_declared = crate::addon::lifecycle::parse_manifest_toml(&addon.manifest_json)
         .ok()
         .and_then(|m| m.storage)
@@ -2468,7 +2471,7 @@ pub fn addon_storage_dispatch(
 /// (zero interferencji z poolem zapisu addona; WAL pozwala czytac rownolegle z
 /// zapisami, wiec nie blokujemy zywego addona). Rozmiar = page_count*page_size
 /// (tani pragma, bez skanu). Liczba wierszy liczona z capem (LIMIT SQL_ROW_CAP+1)
-/// zeby nie skanowac ogromnych tabel — przy przekroczeniu zwracamy dolna granice
+/// zeby nie skanowac ogromnych tabel - przy przekroczeniu zwracamy dolna granice
 /// (`rows_capped=true`).
 fn addon_sql_stats(org_id: &str, addon_id: &str) -> AddonSqlStats {
     use rusqlite::OpenFlags;
@@ -2495,7 +2498,7 @@ fn addon_sql_stats(org_id: &str, addon_id: &str) -> AddonSqlStats {
     // Gwarancja "nie blokuje zapisow addona" trzyma sie tylko w WAL (czytelnik
     // i pisarz rownolegle). Managed addon DB zawsze jest WAL (storage_sql go
     // wymusza), ale dla podmienionego/uszkodzonego pliku nie-WAL skan moglby
-    // blokowac commit pisarza — wtedy raportujemy unavailable zamiast skanowac.
+    // blokowac commit pisarza - wtedy raportujemy unavailable zamiast skanowac.
     let journal: String = conn
         .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
         .unwrap_or_default();
@@ -2662,7 +2665,7 @@ pub fn addon_vector_dispatch(
                 match r.config.milvus_source.as_deref() {
                     Some("service_ref") => {
                         // service_ref (lokalny LUB zdalny) musi wskazywac
-                        // istniejacy, osiagalny serwis Milvus — sprawdzamy
+                        // istniejacy, osiagalny serwis Milvus - sprawdzamy
                         // wzgledem polaczonego dyskoveru (po node_id + service_id).
                         let sref = r
                             .config
@@ -2676,28 +2679,28 @@ pub fn addon_vector_dispatch(
                         });
                         if !ok {
                             return Err(ProtocolError::bad_request(
-                                "service_ref nie wskazuje osiagalnego serwisu Milvus",
+                                "service_ref nie wskazuje osiągalnego serwisu Milvus",
                             ));
                         }
-                        // Zdalny ref wymaga zywego transportu mesh — odrzucamy
+                        // Zdalny ref wymaga zywego transportu mesh - odrzucamy
                         // zanim zapiszemy config, ktory padlby przy pierwszym uzyciu.
                         if !sref.node_id.trim().is_empty()
                             && !crate::services::vector_namespace_manager(db)
                                 .remote_transport_ready()
                         {
                             return Err(ProtocolError::bad_request(
-                                "mesh nie jest jeszcze gotowy — zdalny serwis Milvus chwilowo \
-                                 niedostepny",
+                                "mesh nie jest jeszcze gotowy - zdalny serwis Milvus chwilowo \
+                                 niedostępny",
                             ));
                         }
                     }
                     Some("manual") => {
                         // Reczny URL laczy sie bezposrednio (lokalny klient
-                        // Milvus) — wymaga feature vector-milvus na tym nodzie.
+                        // Milvus) - wymaga feature vector-milvus na tym nodzie.
                         if !milvus_compiled {
                             return Err(ProtocolError::bad_request(
-                                "ten node nie ma wkompilowanego Milvus — reczny URL niedostepny \
-                                 (uzyj serwisu Milvus z innego noda)",
+                                "ten node nie ma wkompilowanego Milvus - ręczny URL niedostępny \
+                                 (użyj serwisu Milvus z innego noda)",
                             ));
                         }
                     }
@@ -2713,7 +2716,7 @@ pub fn addon_vector_dispatch(
                     .map(|p| p.len() > MAX_VECTOR_SECRET_LEN)
                     .unwrap_or(false)
             {
-                return Err(ProtocolError::bad_request("milvus user/password za dlugie"));
+                return Err(ProtocolError::bad_request("milvus user/password za długie"));
             }
             let updated_by = current_user_id(ctx);
             // Normalizuj: trzymaj tylko pola istotne dla wybranego backendu/zrodla,
@@ -2787,7 +2790,7 @@ pub fn addon_vector_dispatch(
 fn validate_vector_config(cfg: &AddonVectorConfig) -> Result<(), ProtocolError> {
     if let Some(co) = cfg.collection_override.as_deref() {
         if co.len() > MAX_VECTOR_COLLECTION_LEN {
-            return Err(ProtocolError::bad_request("collection_override za dlugie"));
+            return Err(ProtocolError::bad_request("collection_override za długie"));
         }
     }
     match cfg.backend.as_str() {
@@ -2801,11 +2804,11 @@ fn validate_vector_config(cfg: &AddonVectorConfig) -> Result<(), ProtocolError> 
                     ));
                 }
                 if uri.len() > MAX_VECTOR_URI_LEN {
-                    return Err(ProtocolError::bad_request("manual_uri za dlugie"));
+                    return Err(ProtocolError::bad_request("manual_uri za długie"));
                 }
                 if !(uri.starts_with("http://") || uri.starts_with("https://")) {
                     return Err(ProtocolError::bad_request(
-                        "manual_uri musi byc http:// lub https://",
+                        "manual_uri musi być http:// lub https://",
                     ));
                 }
                 Ok(())
@@ -2835,8 +2838,8 @@ fn validate_vector_config(cfg: &AddonVectorConfig) -> Result<(), ProtocolError> 
 }
 
 /// Polaczona lista serwisow Milvus dla pickera: lokalne (tylko gdy ten build
-/// linkuje Milvus — inaczej wybor lokalnego konczy sie bledem przy uzyciu) plus
-/// zdalne z rejestru mesh (proxowane przez VectorOp — dzialaja nawet bez
+/// linkuje Milvus - inaczej wybor lokalnego konczy sie bledem przy uzyciu) plus
+/// zdalne z rejestru mesh (proxowane przez VectorOp - dzialaja nawet bez
 /// lokalnego feature). Dedup po (node_id, service_id).
 fn discover_milvus_services(ctx: &HandlerContext) -> Vec<AddonMilvusService> {
     let mut out = if crate::services::vector::namespace::NamespaceManager::milvus_compiled() {
@@ -2849,14 +2852,14 @@ fn discover_milvus_services(ctx: &HandlerContext) -> Vec<AddonMilvusService> {
 }
 
 /// Serwisy Milvus na INNYCH nodach z rejestru mesh. `reachable` = wlasciciel ma
-/// serwis running/degraded z endpointem (loopback po jego stronie — my laczymy
+/// serwis running/degraded z endpointem (loopback po jego stronie - my laczymy
 /// sie przez mesh, nie bezposrednio, wiec endpointu nie pokazujemy klientowi).
 ///
-/// `reachable` mowi tylko, ze serwis Milvus DZIALA u wlasciciela — nie, ze jego
+/// `reachable` mowi tylko, ze serwis Milvus DZIALA u wlasciciela - nie, ze jego
 /// Core ma feature `vector-milvus` (potrzebny do wykonania VectorOp). Brak kanalu
 /// rozglaszania capability nodow, wiec taki rzadki przypadek (Milvus jako infra
 /// bez klienta w Core) konczy sie jasnym bledem przy pierwszej operacji, jak inne
-/// proxy mesh (web_research degraduje tak samo) — nie cicha utrata danych.
+/// proxy mesh (web_research degraduje tak samo) - nie cicha utrata danych.
 fn discover_remote_milvus_services(ctx: &HandlerContext) -> Vec<AddonMilvusService> {
     let registry = match ctx
         .state
@@ -2885,7 +2888,7 @@ fn discover_remote_milvus_services(ctx: &HandlerContext) -> Vec<AddonMilvusServi
                 local: false,
                 service_id: s.id.to_string(),
                 display_name: s.display_name,
-                // Remote endpoint is the owner's loopback — not meaningful (and
+                // Remote endpoint is the owner's loopback - not meaningful (and
                 // not reachable) for this node; the data path goes via mesh.
                 endpoint: String::new(),
                 reachable,
@@ -2895,7 +2898,7 @@ fn discover_remote_milvus_services(ctx: &HandlerContext) -> Vec<AddonMilvusServi
 }
 
 /// Origin-side: replicate an installed/updated bundled addon instance to the
-/// mesh. Best-effort — a sync-capture failure never fails the user's action.
+/// mesh. Best-effort - a sync-capture failure never fails the user's action.
 fn capture_addon_instance_sync(db: &crate::db::DbPool, addon_id: &str) {
     if let Err(e) = repository::capture_addon_instance_insert(db, addon_id) {
         tracing::warn!("addon instance sync capture nieudany dla '{addon_id}': {e}");
@@ -2965,7 +2968,7 @@ mod declared_status_tests {
     use crate::db::repository::AddonDeclaredNetworkRule;
 
     /// tool_decl_from_manifest rekonstruuje liste parametrow z JSON Schema
-    /// (`properties` + `required`) — w tej formie parser trzyma `[[tool]]`.
+    /// (`properties` + `required`) - w tej formie parser trzyma `[[tool]]`.
     #[test]
     fn tool_decl_maps_params_from_schema() {
         let t = crate::addon::ManifestTool {
@@ -3129,8 +3132,8 @@ mod uninstall_preflight_tests {
     }
 
     /// MAJOR 1 of the wave-9b critic, the server half: an uninstall of an app
-    /// whose teardown can refuse is refused BEFORE anything replicates — the
-    /// instance row stays, so no peer loses what its refusal protects — when a
+    /// whose teardown can refuse is refused BEFORE anything replicates - the
+    /// instance row stays, so no peer loses what its refusal protects - when a
     /// peer published nothing, when a peer's last published plan blocks, and
     /// when this node's own plan blocks. A peer that published an empty plan
     /// lets it through.
@@ -3171,7 +3174,7 @@ mod uninstall_preflight_tests {
 
     /// MAJOR A of round 2: a peer that never published would hold the
     /// uninstall back forever. The admin proceeds without it by retyping its
-    /// name (`LOST` for a node without one — this peer has none); a wrong
+    /// name (`LOST` for a node without one - this peer has none); a wrong
     /// word does not count; the acknowledgement is on the audit record with
     /// its consequence; and a refusal drops the teardown password this node
     /// was handed (MAJOR B).
@@ -3313,7 +3316,7 @@ mod uninstall_preflight_tests {
     }
 
     /// Only the peer's NotFound is "absent"; a plan is "present"; anything
-    /// else — an unreachable node, a refusal, a policy error — is unknown.
+    /// else - an unreachable node, a refusal, a policy error - is unknown.
     #[test]
     fn only_the_peers_own_not_found_reads_as_absent() {
         let plan = MessageBody::AddonTeardownPlanResponseBody(AddonTeardownPlanResponse {
@@ -3361,7 +3364,7 @@ mod internal_config_key_tests {
     const ADDON: &str = "cfg-shared";
 
     /// A manifest that declares one ordinary field, one secret, and one field
-    /// whose id uses the internal prefix — the last must never become usable.
+    /// whose id uses the internal prefix - the last must never become usable.
     const MANIFEST: &str = r#"
 [addon]
 id = "cfg-shared"

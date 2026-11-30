@@ -1,4 +1,4 @@
-// ===== File: stream.rs — incremental UTF-8-safe streaming detokenizer =====
+// ===== File: stream.rs - incremental UTF-8-safe streaming detokenizer =====
 //
 // Byte-fallback BPE (and byte-level BPE in general) can split a single UTF-8
 // scalar across several tokens, so decoding token-by-token would emit U+FFFD
@@ -46,7 +46,7 @@ impl<'t> StreamDecoder<'t> {
         // A trailing U+FFFD can be either an incomplete multi-byte tail (hold
         // until more bytes arrive) or text the model genuinely produced (the
         // literal replacement char, or invalid bytes that no continuation can
-        // fix) — the raw pending bytes decide which.
+        // fix) - the raw pending bytes decide which.
         let hold_for_more_bytes = full.ends_with('\u{FFFD}') && self.window_tail_incomplete();
         if full.len() > prev.len() && !hold_for_more_bytes && full.starts_with(&prev) {
             let emitted = full[prev.len()..].to_string();

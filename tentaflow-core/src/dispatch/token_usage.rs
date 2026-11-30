@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: dispatch/token_usage.rs
-// Opis: Handlery binarnego API metryk tokenów — zużycie, limity (quota) oraz
+// Opis: Handlery binarnego API metryk tokenów - zużycie, limity (quota) oraz
 //       status koordynatora dzierżaw. Wszystko po CBOR, nigdy REST.
 // Przykład: TokenUsagePayload::ListQuotasRequest zwraca limity organizacji.
 // =============================================================================
@@ -363,7 +363,7 @@ fn coordinator_status_v1(ctx: &HandlerContext) -> Result<MessageBody, ProtocolEr
     let org = require_read(ctx)?;
     let leases = repository::list_token_leases(&ctx.state.db, &org.org_id)
         .map_err(|e| db_error("leases", e))?;
-    // Koordynator wynika z wierszy lease — bez ponownego liczenia HRW tutaj.
+    // Koordynator wynika z wierszy lease - bez ponownego liczenia HRW tutaj.
     let coordinator_node_id = leases
         .iter()
         .max_by(|a, b| a.period_key.cmp(&b.period_key))

@@ -1,6 +1,6 @@
-// ===== File: modules/tentaquant/course.js — Q11, the Kurs tab of one laboratory =====
+// ===== File: modules/tentaquant/course.js - Q11, the Kurs tab of one laboratory =====
 //
-// The course is a fixed list of katas — short tasks with an automatic verdict —
+// The course is a fixed list of katas - short tasks with an automatic verdict -
 // in groups that open one after another (plan §12.3). Core grades every answer
 // (`Kata::Submit`, deterministic, native simulator), so what this view holds is
 // presentation: the list as the wire ordered it, the one kata being worked on,
@@ -9,13 +9,13 @@
 // What the mockup shows and this does NOT build: the streak (it needs the
 // per-day history of `kata_progress`, which the wire does not carry), hints,
 // "Uruchom w studio" and "Zapisz jako notatnik" (they hand a kata over to a
-// project, which a course taken by anyone — project or not — does not have),
+// project, which a course taken by anyone - project or not - does not have),
 // the ranking period selector, and the katas past the tenth: the screen draws
 // exactly the katas `Kata::List` answers with, never a locked placeholder for
 // one that does not exist.
 //
-// The pure helpers at the top hold the decisions — which text, which kata is
-// next, what a verdict says — and are unit-tested without a DOM. Everything
+// The pure helpers at the top hold the decisions - which text, which kata is
+// next, what a verdict says - and are unit-tested without a DOM. Everything
 // that touches the DOM goes through `drawCourse`, which owns the staleness
 // guard: a response that arrives after the tab, the lab or the kata changed is
 // dropped instead of painted over the new view.
@@ -73,8 +73,8 @@ export function groupedKatas(list) {
 /// A kata the person may work on: not behind a group that is still closed.
 export const isOpen = (kata) => Boolean(kata) && kata.status !== 'locked';
 
-/// The kata to land on: the first open one not passed yet, or — once the whole
-/// course is passed — the first one, so the view never opens on nothing.
+/// The kata to land on: the first open one not passed yet, or - once the whole
+/// course is passed - the first one, so the view never opens on nothing.
 export function entryKata(katas) {
   const list = (katas || []).slice().sort((a, b) => a.position - b.position);
   return list.find((k) => isOpen(k) && k.status !== 'passed') || list[0] || null;
@@ -128,7 +128,7 @@ export function gradeView(grade, awarded = 0) {
   };
 }
 
-/// The measured number against its bound, then — for a distribution — how many
+/// The measured number against its bound, then - for a distribution - how many
 /// shots took how long. A refusal that stopped before measuring has no number
 /// and says nothing about one.
 function measuredLines(grade) {
@@ -148,8 +148,8 @@ function measuredLines(grade) {
   return lines;
 }
 
-/// The ranking rows to draw: the top list as answered, then — when the caller
-/// is ranked but not on it — their own line after a gap, so nobody has to count
+/// The ranking rows to draw: the top list as answered, then - when the caller
+/// is ranked but not on it - their own line after a gap, so nobody has to count
 /// to find themselves.
 export function rankingRows(ranking) {
   const entries = ranking?.entries || [];
@@ -180,7 +180,7 @@ function kpiHtml(list, ranking) {
   if (ranking && ranking.enabled) {
     const me = ranking.me;
     cards.push(`<tf-stat-card label="${escapeAttr(T('course.kpi_position'))}" icon="crown"
-      value="${escapeAttr(me ? T('course.position_value', { position: me.position, total: ranking.total }) : '—')}"
+      value="${escapeAttr(me ? T('course.position_value', { position: me.position, total: ranking.total }) : '-')}"
       delta="${escapeAttr(me ? T('course.kpi_position_delta', { n: ranking.total }) : T('course.kpi_position_none'))}" delta-type="neutral"></tf-stat-card>`);
   }
   return `<div class="tq-kpi">${cards.join('')}</div>`;
@@ -192,7 +192,7 @@ function kataRowHtml(kata, currentId) {
   return `
     <div class="kata-row${kata.kataId === currentId ? ' cur-row' : ''}${locked ? ' locked' : ''}" data-kata="${escapeAttr(kata.kataId)}"
       ${locked ? 'aria-disabled="true"' : 'role="button" tabindex="0"'}
-      aria-label="${escapeAttr(`${kataTitle(kata)} — ${T(`course.status_${kata.status}`)}`)}">
+      aria-label="${escapeAttr(`${kataTitle(kata)} - ${T(`course.status_${kata.status}`)}`)}">
       <span class="ks ${kata.status}">${sprite(STATE_ICON[kata.status] || 'play')}</span>
       <div class="km">
         <div class="kn">${escapeHtml(String(kata.position).padStart(2, '0'))} · ${escapeHtml(kataTitle(kata))}</div>

@@ -1,4 +1,4 @@
-// ===== File: kv_tier_longctx.rs — KV tiering proof harness: bit-identity, needle recall, throughput =====
+// ===== File: kv_tier_longctx.rs - KV tiering proof harness: bit-identity, needle recall, throughput =====
 // Runs greedy generation over a long needle-in-haystack prompt with a
 // configurable VRAM KV pool and tier mode, printing the generated token ids
 // (for diffing tiered vs untiered runs), the decoded text (needle recall) and

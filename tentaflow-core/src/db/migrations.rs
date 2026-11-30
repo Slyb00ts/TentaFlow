@@ -2,7 +2,7 @@
 // Plik: db/migrations.rs
 // Opis: Schemat bazy danych SQLite i mechanizm migracji wersjonowanych.
 //       Po squashu wszystkich historycznych migracji 1..71 do jednego
-//       `initial_schema (v1)` — kazda nowa instalacja dostaje czysty
+//       `initial_schema (v1)` - kazda nowa instalacja dostaje czysty
 //       finalny schemat w jednym kroku.
 // =============================================================================
 
@@ -11,11 +11,11 @@ use rusqlite::Connection;
 use tracing::{info, warn};
 
 /// Migracje moga byc:
-/// - `Sql` — zwykly batch SQL wykonany przez `execute_batch`
-/// - `Rust` — funkcja, ktora dostaje `&Connection` w transakcji. Uzywana
+/// - `Sql` - zwykly batch SQL wykonany przez `execute_batch`
+/// - `Rust` - funkcja, ktora dostaje `&Connection` w transakcji. Uzywana
 ///   gdy logika nie da sie zapisac jako pure SQL (np. row-by-row JSON
 ///   serializacja po stronie Rust).
-/// - `RustSelfManaged` — funkcja, ktora sama zarzadza pragma + transakcja.
+/// - `RustSelfManaged` - funkcja, ktora sama zarzadza pragma + transakcja.
 ///   Uzywana dla rebuildow tabel wymagajacych `PRAGMA foreign_keys=OFF`
 ///   POZA transakcja (SQLite ignoruje zmiane tego pragma wewnatrz aktywnej
 ///   transakcji) oraz `PRAGMA foreign_key_check` przed commitem. Funkcja
@@ -44,7 +44,7 @@ const BUS_LADDER_FIRST_NAME: &str = "bus_topics";
 /// only when `version > current_version`, and never compares what a recorded
 /// version actually DID. A database already at the old head therefore skips
 /// the whole rewritten range in silence and keeps `bus_topics` on
-/// `PRIMARY KEY (org_id, name)` — the first topic write then fails with
+/// `PRIMARY KEY (org_id, name)` - the first topic write then fails with
 /// "table bus_topics has no column named instance_id", far from the cause.
 /// A database stopped mid-range is worse: it applies the NEW 144 onto the OLD
 /// 141, producing a schema no code path can serve.
@@ -52,21 +52,21 @@ const BUS_LADDER_FIRST_NAME: &str = "bus_topics";
 /// Such a database also carries `resource_permissions` rows of
 /// `resource_type = 'topic'` keyed by the bare topic name, while
 /// `services::bus_authorizer::topic_acl_resource_id` now keys them by
-/// instance/org/topic. Those rows cannot be rewritten here — the table has no
-/// org column, so an old row does not say which org's topic it denied — and
+/// instance/org/topic. Those rows cannot be rewritten here - the table has no
+/// org column, so an old row does not say which org's topic it denied - and
 /// leaving them in place is a silent fail-OPEN: a per-user `deny` on a topic
 /// stops matching and the user regains access, with the ACL list showing
 /// empty. Refusing the whole database is what keeps that from happening.
 ///
-/// The pre-multi-instance check is deliberately narrow — one version, one
-/// name — so an ordinary upgrade of a database below the bus range is
+/// The pre-multi-instance check is deliberately narrow - one version, one
+/// name - so an ordinary upgrade of a database below the bus range is
 /// untouched.
 ///
 /// The SECOND check below guards the same kind of ladder surgery from the
 /// other direction: a database migrated to a version this build's ladder does
 /// not reach. `run`'s own loop (`version > current_version`) would silently
 /// skip every step such a database is missing and start serving requests
-/// against a schema this build never produced, so it is refused outright —
+/// against a schema this build never produced, so it is refused outright -
 /// this build has no upgrade OR rollback path that reconciles a database
 /// ahead of its own ladder. The head is read from `get_migrations()` rather
 /// than hard-coded, so it follows the ladder.
@@ -76,8 +76,8 @@ const BUS_LADDER_FIRST_NAME: &str = "bus_topics";
 /// (`bus_groups_until_instance_db`), but their NUMBERS stay occupied by
 /// `retired_migration`, so a database that ran a build carrying the original
 /// 145/146 is NOT ahead of this ladder and upgrades normally from 147 on.
-/// What those two steps left behind — `roles` rows and a `bus_groups` table
-/// in the MAIN database — stays as inert clutter that no code in this build
+/// What those two steps left behind - `roles` rows and a `bus_groups` table
+/// in the MAIN database - stays as inert clutter that no code in this build
 /// reads or writes.
 fn reject_pre_multi_instance_bus_database(conn: &Connection, current_version: i64) -> Result<()> {
     use rusqlite::OptionalExtension;
@@ -87,7 +87,7 @@ fn reject_pre_multi_instance_bus_database(conn: &Connection, current_version: i6
         anyhow::bail!(
             "this database has already been migrated to version {current_version}, newer than \
              this build's own migration ladder (head {ladder_head}). Running this build against \
-             a NEWER database is refused rather than silently skipped — a higher version number \
+             a NEWER database is refused rather than silently skipped - a higher version number \
              does not guarantee this build's schema is a strict prefix of what produced it \
              (in-place-rewritten/deleted ladder ranges, like the TentaBus bus ladder, break that \
              assumption). Upgrade this build, or reset the database."
@@ -116,7 +116,7 @@ fn reject_pre_multi_instance_bus_database(conn: &Connection, current_version: i6
              upgrade it: the bus tables would keep their single-instance shape and every \
              topic write would fail, and per-topic ACL denies recorded under the old \
              resource id would silently stop applying. The bus ladder never shipped in a \
-             release — reset this database (or remove it and let it be recreated) rather \
+             release - reset this database (or remove it and let it be recreated) rather \
              than upgrading it."
         );
     }
@@ -159,7 +159,7 @@ fn reject_renumbered_ladder_database(conn: &Connection) -> Result<()> {
 
 /// The highest version this build's ladder reaches. Derived from
 /// `get_migrations()` rather than written down, so the guard and every test
-/// that reasons about the head follow the ladder — a rung added without
+/// that reasons about the head follow the ladder - a rung added without
 /// touching either cannot leave the guard comparing against a stale number.
 fn migration_ladder_head() -> i64 {
     get_migrations()
@@ -169,7 +169,7 @@ fn migration_ladder_head() -> i64 {
         .unwrap_or(0)
 }
 
-/// Applies one rung exactly as `run` does — the transaction and the
+/// Applies one rung exactly as `run` does - the transaction and the
 /// `_migrations` record are part of the rung, not of the loop around it, so a
 /// test that walks the ladder to a version sees the same database a real
 /// upgrade at that version would have left.
@@ -200,7 +200,7 @@ fn apply_migration(
         }
         MigrationStep::RustSelfManaged(f) => {
             // Runner nie otwiera transakcji ani nie zapisuje
-            // `_migrations` — robi to sama funkcja, bo musi
+            // `_migrations` - robi to sama funkcja, bo musi
             // sterowac `PRAGMA foreign_keys` poza transakcja.
             f(conn, version, name)?;
         }
@@ -247,7 +247,7 @@ pub fn run(conn: &Connection) -> Result<()> {
     // v140 widens the core sync partition namespace with an environment
     // segment (`core/org/...` -> `core/env/{env}/org/...`, ROADMAP Z12). An
     // EXISTING installation's local Fjall ledger still holds partitions under
-    // the OLD format after this migration runs — `partition_id()` from here
+    // the OLD format after this migration runs - `partition_id()` from here
     // on only ever emits the new format, so those old partitions become
     // permanently unreadable by fresh code unless remapped. A FRESH install
     // never held anything under the old format, so it must not arm this
@@ -365,7 +365,7 @@ pub const ENV_PARTITION_FORMAT_VERSION: i64 = 140;
 pub const ENV_PARTITION_REMAP_PENDING_KEY: &str = "sync_env_partition_remap_pending";
 
 /// `settings` key holding the target environment of an in-progress `SetKind`
-/// change (ROADMAP Z12, P3) — mirrors `CORE_BASELINE_RESET_PENDING_KEY`'s
+/// change (ROADMAP Z12, P3) - mirrors `CORE_BASELINE_RESET_PENDING_KEY`'s
 /// resume pattern. `perform_environment_change` writes it BEFORE flipping the
 /// ledger's environment and wiping+reseeding core partitions, and clears it
 /// only after both complete; a crash in between leaves it set so
@@ -1360,7 +1360,7 @@ fn get_migrations() -> Vec<(i64, &'static str, MigrationStep)> {
     ]
 }
 
-/// v211 — TB-03 service SLA policies (ML 90, ML 91). A policy is a named set of
+/// v211 - TB-03 service SLA policies (ML 90, ML 91). A policy is a named set of
 /// limits and thresholds of one organization; an assignment binds one policy to
 /// one service (today only a flow). Both tables replicate through the Sync
 /// Ledger as `Organization`-scoped resources, so the foreign key from an
@@ -1416,7 +1416,7 @@ CREATE INDEX IF NOT EXISTS idx_service_sla_assignments_policy ON service_sla_ass
 CREATE INDEX IF NOT EXISTS idx_service_sla_assignments_org ON service_sla_assignments(org_id);
 "#;
 
-/// v212 — TB-03 node-local SLA evidence. Neither table has a Sync Ledger
+/// v212 - TB-03 node-local SLA evidence. Neither table has a Sync Ledger
 /// descriptor: what a node measured about a service is that node's own fact
 /// (the limits are counted per node), like `bus_lag_samples` in `tentabus.db`.
 ///
@@ -1461,7 +1461,7 @@ CREATE TABLE IF NOT EXISTS sla_samples (
 CREATE INDEX IF NOT EXISTS idx_sla_samples_at ON sla_samples(sampled_at_ms);
 "#;
 
-/// v210 — BPMN B4.6 retry policy per activity. One failure of a step is one
+/// v210 - BPMN B4.6 retry policy per activity. One failure of a step is one
 /// incident row for as long as it lasts, however many times it is repeated, so
 /// the repeats are counted ON the row: `attempt_count` is how many repeats
 /// (automatic or by a person) were made, `attempt_limit` what the step's policy
@@ -1515,7 +1515,7 @@ BEGIN
 END;
 "#;
 
-/// v209 — BPMN B4.5 output-mapping retry. An accepted Service result whose
+/// v209 - BPMN B4.5 output-mapping retry. An accepted Service result whose
 /// mapping into variables failed (`output_blocked`) may be mapped again without
 /// running the work again; each attempt is a new witness row of the same
 /// activation, one generation after the blocked one, so every attempt stays as
@@ -1664,7 +1664,7 @@ FOR EACH ROW BEGIN
 END;
 "#;
 
-/// v208 — BPMN B4.3 incident notices. A trigger queues one row per recipient
+/// v208 - BPMN B4.3 incident notices. A trigger queues one row per recipient
 /// (the instance initiator and the definition owner) in the transaction that
 /// inserts an open incident, so every raise path, present and future, is
 /// covered and a crash leaves either both rows or neither. The primary key is
@@ -1706,7 +1706,7 @@ BEGIN
 END;
 "#;
 
-/// v214 — a breach of the call limit keeps the numbers the UI words it with:
+/// v214 - a breach of the call limit keeps the numbers the UI words it with:
 /// `call_limit` is the policy's limit of calls per window when the breach was
 /// opened (carried over if the policy changes while it lasts) and `peak_calls`
 /// the highest absolute count seen while it is open. Both are NULL for the
@@ -1720,14 +1720,14 @@ ALTER TABLE sla_breaches ADD COLUMN peak_calls INTEGER
     CHECK(peak_calls IS NULL OR (typeof(peak_calls)='integer' AND peak_calls>=0));
 "#;
 
-/// v213 — `sla.manage` lets a role create, change and delete SLA policies and
+/// v213 - `sla.manage` lets a role create, change and delete SLA policies and
 /// assign them to flows (TB-03, PLAN-TB03-LIMITY-SLA.md §3.7). Only org_admin
 /// holds it by default; assigning also needs the right to edit flows.
 fn roles_add_sla_manage_permission(conn: &Connection) -> Result<()> {
     roles_add_permissions(conn, &["org_admin"], &["sla.manage"])
 }
 
-/// v207 — `processes.monitor` lets a role read every instance of the
+/// v207 - `processes.monitor` lets a role read every instance of the
 /// organization in the process monitor, with variable values withheld (BPMN
 /// B4.1). Only org_admin holds it by default; mutations stay with the
 /// initiator and the definition owner.
@@ -1735,7 +1735,7 @@ fn roles_add_process_monitor_permission(conn: &Connection) -> Result<()> {
     roles_add_permissions(conn, &["org_admin"], &["processes.monitor"])
 }
 
-/// v206 — a read rule can mask or hash a field it shows (TentaBus F4 B7,
+/// v206 - a read rule can mask or hash a field it shows (TentaBus F4 B7,
 /// SUM/tentabus/DECYZJE-2026-09-22.md). `masked_fields_json` and
 /// `hashed_fields_json` are JSON arrays of top-level field names, disjoint
 /// from each other and from `fields_json`: the fields a rule shows as they
@@ -1743,8 +1743,8 @@ fn roles_add_process_monitor_permission(conn: &Connection) -> Result<()> {
 /// ignores the new columns hides a masked or hashed field instead of showing
 /// it. `NULL` is today's behaviour (nothing masked, nothing hashed). A
 /// non-NULL value must be a JSON array: the existing rows hold NULL, so the
-/// check touches no stored data, and a row that is not an array — which would
-/// fail every read of its topic — cannot be stored. (The names inside are
+/// check touches no stored data, and a row that is not an array - which would
+/// fail every read of its topic - cannot be stored. (The names inside are
 /// checked by `field_policies::decode` and by the materializer.)
 ///
 /// `bus_field_hash_keys` holds the key of the hashed fields, one per
@@ -2516,7 +2516,7 @@ BEGIN SELECT RAISE(ABORT,'invalid process start timer identity'); END;
 }
 
 const BPMN_SCOPES: &str = r#"
--- File: bpmn-b2c-schema-185.sql — exact scoped table rebuild inside one RustSelfManaged transaction.
+-- File: bpmn-b2c-schema-185.sql - exact scoped table rebuild inside one RustSelfManaged transaction.
 
 -- Caller disables foreign_keys before BEGIN and restores it after success/failure.
 
@@ -2946,7 +2946,7 @@ fn bpmn_scopes(conn: &Connection, version: i64, name: &str) -> Result<()> {
 }
 
 const BPMN_CALLS_AND_TERMINAL_ERRORS: &str = r#"
--- File: bpmn-b2d-schema-186.sql — exact CallActivity and terminal Error rebuild.
+-- File: bpmn-b2d-schema-186.sql - exact CallActivity and terminal Error rebuild.
 -- RustSelfManaged: foreign_keys OFF before BEGIN, checks before COMMIT, restore ON on every exit.
 DROP TRIGGER bpmn_instance_timer_pair_insert;
 DROP TRIGGER bpmn_instance_timer_pair_update;
@@ -3992,7 +3992,7 @@ fn bpmn_gateway_receipts(conn: &rusqlite::Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-// v180 — organizational structure (docs/ORG_STRUCTURE_PLAN.md §1).
+// v180 - organizational structure (docs/ORG_STRUCTURE_PLAN.md §1).
 //
 // Dates are TEXT 'YYYY-MM-DD' and every interval is half-open,
 // `[valid_from, valid_to)`, `valid_to IS NULL` meaning open-ended. The day is
@@ -4145,7 +4145,7 @@ CREATE TABLE IF NOT EXISTS org_change_sets (
 CREATE INDEX IF NOT EXISTS org_change_sets_org ON org_change_sets(org_id, state, effective_date);
 "#;
 
-// v181 — deputies and absences of the organizational structure
+// v181 - deputies and absences of the organizational structure
 // (docs/ORG_STRUCTURE_PLAN.md §1, §2.1a, §6.3). Same conventions as v180: TEXT
 // days, half-open `[valid_from, valid_to)`, no foreign keys (both tables
 // replicate), references and overlaps enforced by `services::org_structure`.
@@ -4190,7 +4190,7 @@ CREATE INDEX IF NOT EXISTS org_absences_user     ON org_absences(org_id, user_id
 CREATE INDEX IF NOT EXISTS org_absences_validity ON org_absences(org_id, valid_from, valid_to);
 "#;
 
-// v182 — handovers of the work a person holds (docs/ORG_STRUCTURE_PLAN.md §2.6,
+// v182 - handovers of the work a person holds (docs/ORG_STRUCTURE_PLAN.md §2.6,
 // docs/PROJECT_STUDIO_WORKFLOW_PLAN.md §4.5). NODE-LOCAL, unlike every other
 // org table and on purpose: a handover moves rows of Project Studio, whose
 // databases (`projects.db`, one `project.db` per project) are not replicated, so
@@ -4252,8 +4252,8 @@ UPDATE code_workspaces SET slug = 'deleted-' || id
 /// Fleet secrets (`hf_token`, `ngc_api_key`, `api_key_pepper`) used to replicate
 /// through the sync ledger, which kept their plaintext in the capture journal and
 /// in ledger operation bodies. This removes the journal rows while SQLite zeroes
-/// the freed pages. The ledger half is not reachable from a migration — it lives
-/// in Fjall — so `run` arms the baseline reset for it.
+/// the freed pages. The ledger half is not reachable from a migration - it lives
+/// in Fjall - so `run` arms the baseline reset for it.
 ///
 /// Pages freed by earlier deletes, database backups and support bundles taken
 /// before the upgrade still hold the values; only rotating the secrets fixes that.
@@ -4317,7 +4317,7 @@ WHERE operator = 0
   );
 "#;
 
-// v156 — agent provider accounts (docs/agent-accounts-technical-design.md §A.1).
+// v156 - agent provider accounts (docs/agent-accounts-technical-design.md §A.1).
 //
 // An account stops being a `services` row. A `services` row is node-local and
 // never replicates, so an account written into one could only ever exist on one
@@ -4326,7 +4326,7 @@ WHERE operator = 0
 // node of the mesh.
 //
 // NO foreign key points at `user_accounts`, `organizations` or `sync_nodes`,
-// and the omission is deliberate — the same decision migration 125 took for
+// and the omission is deliberate - the same decision migration 125 took for
 // `code_workspaces`. A replicated row may name a user, an org or a node the
 // receiving node has not materialized yet, and an enforced FK would turn that
 // ordinary ordering into a refused write. The FKs that remain are the ones
@@ -4440,7 +4440,7 @@ CREATE TABLE agent_runtime_engines (
 ALTER TABLE agents ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{"kind":"llm"}';
 "#;
 
-// v159 — how a cleared agent-account credential reaches the nodes that hold a
+// v159 - how a cleared agent-account credential reaches the nodes that hold a
 // copy of it.
 //
 // The material never travels through the ledger (it is sealed per recipient on
@@ -4448,8 +4448,8 @@ ALTER TABLE agents ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{"kind":"llm"}
 // credential cannot learn about its removal from the absence of a frame: the
 // node that cleared it simply stops sending, which is indistinguishable from
 // being offline. The revocation therefore travels as durable METADATA on the
-// account row — a high-water mark of the last revision that must not be used
-// anywhere — and every node purges its own material when it sees one that
+// account row - a high-water mark of the last revision that must not be used
+// anywhere - and every node purges its own material when it sees one that
 // covers what it holds. `0` means "nothing revoked", which is what every
 // existing row means.
 const PROVIDER_ACCOUNT_CREDENTIAL_REVOCATION: &str = r#"
@@ -4473,7 +4473,7 @@ CREATE TABLE coding_agent_account_moves (
 CREATE INDEX coding_agent_account_moves_service ON coding_agent_account_moves(service_id);
 "#;
 
-// v163 — the relocation state machine's table goes.
+// v163 - the relocation state machine's table goes.
 //
 // `coding_agent_account_moves` recorded a persistent, exclusive relocation of a
 // coding agent's credential between services, and every service mutation read
@@ -4495,13 +4495,13 @@ DROP INDEX IF EXISTS coding_agent_account_moves_service;
 DROP TABLE IF EXISTS coding_agent_account_moves;
 ";
 
-// v164 — why an account has no home, told apart from an account that never had
+// v164 - why an account has no home, told apart from an account that never had
 // one.
 //
 // `forget_node_tx` NULLs the `home_node_id` of every account homed on a node
 // deleted from the registry, and that NULL is right: the node is gone. But it
 // also erases the only evidence that a home ever existed, and the node was
-// pruned for expired TRUST, not because the machine stopped — the account's
+// pruned for expired TRUST, not because the machine stopped - the account's
 // sessions may still be running on it. The dashboard then renders "Brak
 // aktywnych sesji." over a list it cannot see, which is the exact claim the A03
 // window exists to refuse (§H.4 of `docs/agent-accounts-technical-design.md`
@@ -4513,7 +4513,7 @@ DROP TABLE IF EXISTS coding_agent_account_moves;
 // those two need opposite wording. Neither can `status`: its CHECK is the
 // credential lifecycle ('pending', 'active', 'needs_login', 'disabled'), and a
 // lost home is not a state of the credential. `audit_log` is not an option
-// either — it does not replicate, and the card has to say the same thing on
+// either - it does not replicate, and the card has to say the same thing on
 // every node.
 //
 // So the marker is account METADATA and it travels with the row:
@@ -4529,7 +4529,7 @@ DROP TABLE IF EXISTS coding_agent_account_moves;
 // `update_account` can also write a `home_node_id`, and it clears the marker in
 // the same statement when it does (`CASE WHEN ?5 IS NOT NULL THEN NULL`), so the
 // invariant belongs to the store rather than to the order its callers happen to
-// follow. Only one production caller names a home — the sign-in path
+// follow. Only one production caller names a home - the sign-in path
 // (`provider_accounts/login.rs::adopt_credential`), which reaches this after
 // `mint_credential` already claimed it; the wire edit handler hard-codes
 // `home_node_id: None` (`dispatch/provider_account.rs`), in the account update
@@ -4545,7 +4545,7 @@ ALTER TABLE provider_accounts
     ADD COLUMN home_lost_node_id TEXT NULL;
 "#;
 
-// v165 — the per-service grant table retires.
+// v165 - the per-service grant table retires.
 //
 // v160 copied every row into `provider_account_grants`, and since then the
 // account screen has written only there, so the two tables drifted apart: a
@@ -4561,7 +4561,7 @@ const DROP_CODING_AGENT_ACCOUNT_GRANTS: &str = "
 DROP TABLE IF EXISTS coding_agent_account_grants;
 ";
 
-// v166 — the old "agent account = services row" path is gone; the node-local
+// v166 - the old "agent account = services row" path is gone; the node-local
 // session table and the services rows it bound retire with it.
 //
 // `coding_agent_session_owners` bound an open agent session to a service row
@@ -4572,7 +4572,7 @@ DROP TABLE IF EXISTS coding_agent_account_grants;
 // keeping it would only keep a second, stale answer to the same question.
 //
 // A `services` row with `deploy_method = 'native_managed_cli'` WAS the agent
-// itself — `codex`/`claude-code`/`grok-build`/`muse-code` deployed as a
+// itself - `codex`/`claude-code`/`grok-build`/`muse-code` deployed as a
 // service and driven over `Transport::AgentRpc`. The new model never writes
 // one: every coding agent runs through a provider account and an on-demand
 // bridge instead. A surviving row is either something v160 already adopted
@@ -4581,11 +4581,11 @@ DROP TABLE IF EXISTS coding_agent_account_grants;
 // way nothing may read it past this rung: `DeployMethod::NativeManagedCli`
 // and `Transport::AgentRpc` lose their variants in the same change that adds
 // this rung, so an undeleted row would fail to deserialize instead of
-// running — this DELETE is what keeps that removal safe.
+// running - this DELETE is what keeps that removal safe.
 //
 // `model_registry` and `service_aliases` cascade on `service_id`, so their
 // rows for a deleted service go with it. `deployments` carries no FK to
-// `services` — `deploy_id` has always been its own key, never a foreign one —
+// `services` - `deploy_id` has always been its own key, never a foreign one -
 // so its rows for a removed deploy stay as dead history, exactly the way a
 // normal redeploy or service delete has always left them.
 const DROP_CODING_AGENT_LEGACY_SERVICE_PATH: &str = "
@@ -4594,13 +4594,13 @@ DROP TABLE IF EXISTS coding_agent_session_owners;
 DELETE FROM services WHERE deploy_method = 'native_managed_cli';
 ";
 
-// v168 — per-topic bus ACL grows an `action` dimension and starts honouring
+// v168 - per-topic bus ACL grows an `action` dimension and starts honouring
 // `subject_type = 'group'` rows. `resource_permissions` is shared platform-
 // wide (models/flows/addons/model bundles/API keys all key off it), so this
 // widens the existing table in place instead of forking a topic-only one.
 //
 // MAPPING for rows recorded before this rung: every one of them acted on
-// EVERY action alike — the old bus authorizer's `topic_acl_allows` took no
+// EVERY action alike - the old bus authorizer's `topic_acl_allows` took no
 // action parameter at all (a `topic` deny row blocked produce, consume AND
 // admin together), and for every OTHER `resource_type` the concept of an
 // "action" never existed to begin with. Both are preserved exactly by
@@ -4608,13 +4608,13 @@ DELETE FROM services WHERE deploy_method = 'native_managed_cli';
 // action-aware lookup treats a `'*'` row as matching every action it is
 // asked about, so a deny recorded yesterday still denies produce/consume/
 // admin today, and a model/flow/addon/API-key ACL row keeps meaning "this
-// subject, this resource, full stop" — nothing downstream of THOSE resource
+// subject, this resource, full stop" - nothing downstream of THOSE resource
 // types reads the new column, so they are untouched in behaviour.
 //
 // The UNIQUE constraint widens from (resource_type, resource_id,
 // subject_type, subject_id) to include `action`, so a topic can now carry
 // independent read/write/admin rows per subject instead of one overwriting
-// another — while every pre-existing row, pinned at `action = '*'`, keeps
+// another - while every pre-existing row, pinned at `action = '*'`, keeps
 // colliding with itself exactly as it did before (still exactly one row per
 // (type, id, subject) pair for anything that never asked for an
 // action-scoped grant). No FK touches this table (`subject_id` names a row
@@ -4646,13 +4646,13 @@ CREATE INDEX idx_resperm_subject ON resource_permissions(subject_type, subject_i
 CREATE INDEX idx_resperm_resource ON resource_permissions(resource_type, resource_id);
 ";
 
-// v169 — the shared map: places, reconstructions and which device writes into
+// v169 - the shared map: places, reconstructions and which device writes into
 // which one.
 //
 // Today a robot's map is the last frame it sent (`services/slam_scene.rs`), so
 // it dies with the session and cannot be shared. These tables hold the METADATA
 // of a persistent map; the geometry itself never enters SQLite (chunks are
-// immutable snapshots under `paths::maps_dir()`, indexed by `map_chunks` — see
+// immutable snapshots under `paths::maps_dir()`, indexed by `map_chunks` - see
 // `docs/SHARED_MAP_PLAN.md` §1.2). Putting voxels in rows would make every scan
 // a write amplification the WAL cannot absorb.
 //
@@ -4671,7 +4671,7 @@ CREATE INDEX idx_resperm_resource ON resource_permissions(resource_type, resourc
 // either would state something about a machine the receiver cannot read.
 //
 // Deletion is a hard DELETE replicated as an operation, like every other core
-// table — there is no `deleted_at_ms` column anywhere in this schema, and adding
+// table - there is no `deleted_at_ms` column anywhere in this schema, and adding
 // one here would invent a second deletion mechanism for one feature.
 const SHARED_MAPS: &str = r#"
 CREATE TABLE IF NOT EXISTS map_sites (
@@ -4761,7 +4761,7 @@ CREATE TABLE IF NOT EXISTS map_device_sessions (
 CREATE INDEX IF NOT EXISTS map_device_sessions_scene ON map_device_sessions(scene_id);
 "#;
 
-// v173 — placements whose topic is gone. Before v172 a topic delete that
+// v173 - placements whose topic is gone. Before v172 a topic delete that
 // reached a node through the ledger removed only the topic row: its
 // placements stayed, kept electing leaders for a topic that no longer
 // existed and outranked the next incarnation's epoch-1 placement. The
@@ -4785,7 +4785,7 @@ fn bus_delete_orphan_assignments(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// v170 — who may see and change the map.
+// v170 - who may see and change the map.
 //
 // Reading a map is reading the building, so every role that can look at the
 // fleet gets `map.read`. Placing a device rewrites where its scans land, which
@@ -4802,7 +4802,7 @@ fn roles_add_map_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(conn, &["org_admin"], &["map.admin"])
 }
 
-// v160 — the accounts this node already runs, adopted into the replicated
+// v160 - the accounts this node already runs, adopted into the replicated
 // registry.
 //
 // A `services` row is node-local, so an account written into one can only ever
@@ -4820,13 +4820,13 @@ fn roles_add_map_permissions(conn: &Connection) -> Result<()> {
 // those readers.
 //
 // Idempotent by construction: every statement is `INSERT OR IGNORE` against the
-// destination primary key, so a database handed to this rung twice — a restored
-// backup, a retried open — neither duplicates a row nor fails.
+// destination primary key, so a database handed to this rung twice - a restored
+// backup, a retried open - neither duplicates a row nor fails.
 //
 // CREDENTIALS ARE NOT MIGRATED. `code_agent_credentials` is sealed with the
 // node's own SettingsCipher key under a per-(org, node, engine) context, and the
 // account identity it was written for is not the identity the new registry
-// knows. An adopted account therefore starts at `needs_login` — the operator
+// knows. An adopted account therefore starts at `needs_login` - the operator
 // signs in again, and the credential that comes back lives in
 // `provider_account_credentials`, where the ledger can carry it to another node.
 const ADOPT_CODING_AGENT_ACCOUNTS: &str = r#"
@@ -4903,14 +4903,14 @@ WHERE json_extract(s.config_json, '$.account_id') IS NOT NULL
   AND trim(json_extract(s.config_json, '$.account_id')) <> '';
 "#;
 
-// v161 — what an open agent session can promise about a provider conversation,
+// v161 - what an open agent session can promise about a provider conversation,
 // and the optional per-account session limit (A03).
 //
 // The index this replaces was written as `(account_id, user_id, agent_id,
 // workspace_id) WHERE vendor_session_id IS NOT NULL`, which binds nothing: the
 // vendor conversation is not among its columns, so two rows naming the SAME
 // conversation never collide, and `agent_id` was NULL for every row the session
-// recorder wrote — in SQLite NULLs are distinct, so the index could not fire
+// recorder wrote - in SQLite NULLs are distinct, so the index could not fire
 // even for the tuple it does name. The obvious repair (adding the vendor id to
 // the keys) would be worse than useless: it would forbid two sessions of one
 // account in one workspace at the same time, which is the concurrency the shared
@@ -4924,7 +4924,7 @@ WHERE json_extract(s.config_json, '$.account_id') IS NOT NULL
 // its CLI closes).
 //
 // Rows already sharing a vendor id are collapsed to the last one written: these
-// rows are runtime state — A03 lists what is OPEN — and two rows for one
+// rows are runtime state - A03 lists what is OPEN - and two rows for one
 // conversation is one conversation listed twice, not two sessions.
 //
 // `max_sessions` is 0 by default, and 0 means "no limit": every account that
@@ -5027,7 +5027,7 @@ WHERE json_valid(permissions_json)
 
 /// Rows deployed before the deploy pipeline reconciled the persisted config with
 /// the runtime carry two fictions: the wizard's suggested `container_name`
-/// (nothing is ever named after it — the real name is derived from the engine id
+/// (nothing is ever named after it - the real name is derived from the engine id
 /// and the host port) and the requested `port` instead of the granted one. Both
 /// are rewritten from the runtime columns, which have always been the truth.
 const SERVICES_CONFIG_RUNTIME_TRUTH: &str = r#"
@@ -5049,7 +5049,7 @@ UPDATE services
    AND json_type(config_json, '$.port') IS NOT NULL;
 "#;
 
-/// The bot no longer receives STT/LLM/TTS aliases or a flow through env —
+/// The bot no longer receives STT/LLM/TTS aliases or a flow through env -
 /// every FlowInvoke turn resolves them from the session row, so the effective
 /// pipeline has to be persisted at spawn. NULL on legacy rows: the reader
 /// falls back to the teams-* defaults and the factory Meeting Bot flow.
@@ -5094,7 +5094,7 @@ fn model_metrics_rollup_add_usage_missing(conn: &Connection) -> Result<()> {
 /// migration keeps its old id and stays the no-account bucket at the `''`
 /// default, while the next bump for the same dimensions mints a new id that
 /// also hashes the (empty) account. The two are separate rows but the SAME
-/// logical bucket, and the summary SUMS rows, so no total moves — only the
+/// logical bucket, and the summary SUMS rows, so no total moves - only the
 /// hour bucket fragments once, at upgrade, instead of double counting.
 fn model_metrics_rollup_add_account_id(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "model_metrics_rollup", "account_id")? {
@@ -5110,7 +5110,7 @@ fn model_metrics_rollup_add_account_id(conn: &Connection) -> Result<()> {
 }
 
 // =============================================================================
-// v167 — TentaBus field policies distinguish subject kind (user / group /
+// v167 - TentaBus field policies distinguish subject kind (user / group /
 // addon), and a stored `cleanup_policy = 'compact'` is rewritten to 'delete'.
 // =============================================================================
 //
@@ -5124,14 +5124,14 @@ fn model_metrics_rollup_add_account_id(conn: &Connection) -> Result<()> {
 // preserves every row unchanged. Neither `bus_field_policies` nor anything
 // referencing it carries a foreign key (see `BUS_FIELD_POLICIES`'s own doc
 // comment), so the rebuild runs as a plain `MigrationStep::Sql` batch inside
-// the runner's own transaction — no `PRAGMA foreign_keys` dance needed.
+// the runner's own transaction - no `PRAGMA foreign_keys` dance needed.
 //
 // SUM/tentabus/DECYZJE-2026-09-22.md, `C9-cleanup-policy-compact`: real
 // per-key compaction is deferred to M5; until then a topic whose stored
 // `cleanup_policy` is 'compact' behaves exactly like 'delete' at the engine
 // level (`bus::retention::sweep_partition` never branches on the value), so
 // rewriting the stored value to 'delete' changes nothing about how such a
-// topic is swept — it only stops the wizard/API from re-offering a choice
+// topic is swept - it only stops the wizard/API from re-offering a choice
 // that was never actually implemented. `create_topic`/`update_topic` reject
 // `compact` outright from this version on (`bus::topics::reject_cleanup_compact`),
 // so no new row can reintroduce the value this statement clears.
@@ -5169,14 +5169,14 @@ UPDATE bus_topics SET cleanup_policy = 'delete' WHERE cleanup_policy = 'compact'
 /// session run budget). A "team" was therefore a convention in a prompt rather
 /// than a contract anything enforced.
 ///
-/// Three states, each meaningful — which is why the column is nullable rather
+/// Three states, each meaningful - which is why the column is nullable rather
 /// than defaulting to an empty array:
-///   * `NULL`      — no roster configured; any agent, i.e. what every existing
+///   * `NULL`      - no roster configured; any agent, i.e. what every existing
 ///                   agent does today,
-///   * `'[]'`      — explicitly may delegate to nobody,
-///   * `'["a"]'`   — only the names listed.
+///   * `'[]'`      - explicitly may delegate to nobody,
+///   * `'["a"]'`   - only the names listed.
 ///
-/// Idempotent — guarded by a column probe.
+/// Idempotent - guarded by a column probe.
 fn agents_add_delegation_roster(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "agents", "allowed_agents_json")? {
         conn.execute_batch("ALTER TABLE agents ADD COLUMN allowed_agents_json TEXT")?;
@@ -5185,7 +5185,7 @@ fn agents_add_delegation_roster(conn: &Connection) -> Result<()> {
 }
 
 // =============================================================================
-// v133 — main-database groundwork for the event-tracking subsystem
+// v133 - main-database groundwork for the event-tracking subsystem
 // =============================================================================
 //
 // The timeline itself lives in a side database (`<data>/events.db`, own version
@@ -5193,27 +5193,27 @@ fn agents_add_delegation_roster(conn: &Connection) -> Result<()> {
 // things cannot live there, and they arrive together because each is useless
 // alone:
 //
-//   (a) `audit_log.correlation_id` — the deep link from an accountability entry
+//   (a) `audit_log.correlation_id` - the deep link from an accountability entry
 //       to the point on the timeline that produced it. `request_id` is NOT
 //       reusable for this: `code_studio/audit_outbox.rs` already stores an event
 //       id there, and `compliance_ai_events` forces a distinct `request_id` per
 //       row via `UNIQUE(org_id, request_id)`. `correlation_id` is the orthogonal
 //       key tying ONE logical turn across `audit_log`, `compliance_ai_events`
-//       and `run_events` — hence the same column name and the same
+//       and `run_events` - hence the same column name and the same
 //       `(correlation_id, <time> DESC)` index shape as
 //       `idx_compliance_ai_events_correlation`.
 //
-//   (b) `events.read` / `events.read_all` — reading one's own runs is an
+//   (b) `events.read` / `events.read_all` - reading one's own runs is an
 //       ordinary user capability, reading every run on the node is not. Two
 //       permissions rather than one, so the split is expressible without a
 //       role-name check at the dispatch layer.
 //
-//   (c) retention scope `events` — §2.9: retention ships WITH the log, never
+//   (c) retention scope `events` - §2.9: retention ships WITH the log, never
 //       later. `compliance_retention_policies.scope_kind` carries a hardcoded
 //       CHECK list, so widening it means rebuilding the table; and
 //       `compliance_data_subject_retention` holds an FK to it, so the rebuild
 //       needs `PRAGMA foreign_keys = OFF` OUTSIDE a transaction (SQLite ignores
-//       that pragma inside one) — hence `RustSelfManaged`, following v65.
+//       that pragma inside one) - hence `RustSelfManaged`, following v65.
 //
 // The 30-day default is deliberately far below the >=183 days AI audit is bound
 // to: the timeline is a diagnostic tool, the audit trail is a commitment. They
@@ -5350,7 +5350,7 @@ fn create_events_tracking_foundation(conn: &Connection, version: i64, name: &str
 }
 
 // =============================================================================
-// v134 — repair `addon_graph_collections.file_path` after a data-directory move
+// v134 - repair `addon_graph_collections.file_path` after a data-directory move
 // =============================================================================
 //
 // `GraphManager` now treats the stored `file_path` as the SOURCE OF TRUTH for an
@@ -5359,7 +5359,7 @@ fn create_events_tracking_foundation(conn: &Connection, version: i64, name: &str
 // (`services/storage_admin.rs::run_live_migration`) moved the files and rewrote
 // `addon_vector_namespaces.file_path`, but left the graph registry pointing at
 // the OLD prefix. That was harmless while the path was re-derived; with the row
-// as the source of truth it is silent data loss — such an installation opens a
+// as the source of truth it is silent data loss - such an installation opens a
 // BRAND-NEW empty graph at the stale location, and `delete_collection` would
 // then delete those empty files and drop the row, orphaning the real data for
 // good. `run_live_migration` rewrites both tables now; this repairs the
@@ -5370,12 +5370,12 @@ fn create_events_tracking_foundation(conn: &Connection, version: i64, name: &str
 // calls `load_path_overrides(|_| None)` BEFORE `db::init` and only re-loads the
 // live `*_dir` keys from the database AFTER it returns, so while migrations run
 // the process-wide override table still reads "default" no matter what the
-// operator configured — a repair driven by it would rewrite CORRECT rows into
+// operator configured - a repair driven by it would rewrite CORRECT rows into
 // wrong ones. The value is nonetheless knowable, from the same persistent source
 // `load_path_overrides` consults a moment later: the `addons_data_dir` row of
 // THIS connection's `settings` table, which `run_live_migration` writes with
 // `set_setting` in the step that moves the files. `current_orgs_dir` therefore
-// reproduces `paths::category_dir(AddonData)` — override, else default — which
+// reproduces `paths::category_dir(AddonData)` - override, else default - which
 // is the accessor's entire definition, not a fallback chain.
 //
 // WHICH ROWS ARE REWRITTEN. Exactly those whose stored path ends with the tail
@@ -5384,7 +5384,7 @@ fn create_events_tracking_foundation(conn: &Connection, version: i64, name: &str
 // sit under the current root. For such a row, prefix replacement (what
 // `run_live_migration` does to the vector table) and re-deriving from the key
 // produce the same string, because a category move preserves every path
-// component below the category root — but re-deriving does not need the old
+// component below the category root - but re-deriving does not need the old
 // root, which no longer exists anywhere by the time this runs. A row that does
 // NOT end with that tail was created through `GraphManager::ensure_collection_at`
 // with an explicit directory and legitimately lives outside the organizations
@@ -5451,7 +5451,7 @@ fn repair_graph_collection_paths(conn: &Connection) -> Result<()> {
 }
 
 /// The organizations directory as the runtime resolves it, read from the
-/// database rather than from `paths` — the process-wide override table is not
+/// database rather than from `paths` - the process-wide override table is not
 /// populated yet while migrations run (see the v134 header). Mirrors
 /// `paths::category_dir(StorageCategory::AddonData)`: the operator override when
 /// one is set to a non-blank value, otherwise the category default.
@@ -5474,7 +5474,7 @@ fn current_orgs_dir(conn: &Connection) -> Result<std::path::PathBuf> {
 }
 
 // =============================================================================
-// v135 — provenance columns on `flow_executions` and `agent_runs`
+// v135 - provenance columns on `flow_executions` and `agent_runs`
 // =============================================================================
 //
 // Stage 1 of the event-tracking plan (`docs/DOKONCZENIE_RAG_I_ZDARZENIA.md`
@@ -5484,7 +5484,7 @@ fn current_orgs_dir(conn: &Connection) -> Result<std::path::PathBuf> {
 //
 // All five are NULLABLE with no default, and existing rows are NOT backfilled.
 // An `ALTER TABLE ... ADD COLUMN ... NOT NULL` needs a default, and any default
-// here would stamp a provenance the node never observed — spec invariant 6
+// here would stamp a provenance the node never observed - spec invariant 6
 // ("origin and actor* NEVER come from anywhere but the entry point"). A NULL
 // origin on a historical run is the honest statement "this predates the stamp";
 // a guessed one is fabrication that no later query can distinguish from a real
@@ -5493,12 +5493,12 @@ fn current_orgs_dir(conn: &Connection) -> Result<std::path::PathBuf> {
 // the writers (`AgentRunManager::spawn`, `create_execution_record`) fill them
 // from the principal / `ExecutionContext`. So the NULLs mark exactly the
 // pre-migration population. `actor_id`, `actor_user_id` and `correlation_id`
-// stay legitimately NULLABLE on new rows too — a system run has no actor id and
+// stay legitimately NULLABLE on new rows too - a system run has no actor id and
 // a service API key has no user behind it.
 //
 // Index shapes follow the log they will be joined against:
 //   * `(origin, <time> DESC)` and `(actor_id, <time> DESC)` mirror
-//     `ix_run_events_origin` / `ix_run_events_actor` in §2.3 — both browse
+//     `ix_run_events_origin` / `ix_run_events_actor` in §2.3 - both browse
 //     queries filter on one value and order by time, so the time column belongs
 //     in the index. `actor_kind` is deliberately NOT the leading column: it has
 //     a handful of distinct values and would only cost a level of B-tree.
@@ -5516,7 +5516,7 @@ fn current_orgs_dir(conn: &Connection) -> Result<std::path::PathBuf> {
 // list and runs on a fresh install too, so anything added to `INITIAL_SCHEMA`
 // would be dropped again three migrations later.
 //
-// Idempotent — every column is guarded by a probe and every index by
+// Idempotent - every column is guarded by a probe and every index by
 // `IF NOT EXISTS`.
 const RUN_PROVENANCE_COLUMNS: [&str; 5] = [
     "origin",
@@ -5552,7 +5552,7 @@ fn add_run_provenance_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Domain-specific metadata about what a flow run analyzed — exam type,
+/// Domain-specific metadata about what a flow run analyzed - exam type,
 /// patient pseudonym, and whatever else CMC SILESIA needs, none of it fixed
 /// yet. The column is deliberately schema-less JSON rather than dedicated
 /// columns so the medical team can settle the field set without a follow-up
@@ -5560,8 +5560,8 @@ fn add_run_provenance_columns(conn: &Connection) -> Result<()> {
 /// envelope variable (`flow_engine::executor::RESULT_METADATA_VARIABLE`),
 /// never at insert time, since the value only exists once the flow produced
 /// it. No expression index yet: which field will actually be filtered on is
-/// still undecided (Z6 soft blocker) — indexing now would guess at a query
-/// shape and index the wrong thing. Idempotent — guarded by a column probe,
+/// still undecided (Z6 soft blocker) - indexing now would guess at a query
+/// shape and index the wrong thing. Idempotent - guarded by a column probe,
 /// same pattern as `add_run_provenance_columns`.
 fn add_flow_executions_result_metadata_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "flow_executions", "result_metadata_json")? {
@@ -5572,14 +5572,14 @@ fn add_flow_executions_result_metadata_column(conn: &Connection) -> Result<()> {
 
 /// Persists the node environment (`dev`/`test`/`prod`) declared by a peer at
 /// mesh-pairing handshake time (Z12). Every row that predates this column (or
-/// was written before a peer ever declared one) is backfilled to `prod` — the
+/// was written before a peer ever declared one) is backfilled to `prod` - the
 /// only reachable default for an upgrade, matching the Prod-default already
 /// applied to the per-operation admission fence (`SyncOperationBody::environment`'s
 /// `#[serde(default)]`, ROADMAP Z12 P1-2). NULL is otherwise fail-closed
 /// everywhere (`get_trusted_node_environment`, the outbox filter, the catalog
-/// builder, the baseline/config-bundle donor checks) — this backfill exists so
+/// builder, the baseline/config-bundle donor checks) - this backfill exists so
 /// an already-trusted pre-v140 peer does not silently lose sync/catalog access
-/// the moment it upgrades. Idempotent — guarded by a column probe, same
+/// the moment it upgrades. Idempotent - guarded by a column probe, same
 /// pattern as `add_flow_executions_result_metadata_column`; the backfill's
 /// `WHERE environment IS NULL` is naturally a no-op on a second run.
 fn add_trusted_nodes_environment_column(conn: &Connection) -> Result<()> {
@@ -5593,8 +5593,8 @@ fn add_trusted_nodes_environment_column(conn: &Connection) -> Result<()> {
 /// Completes the accounting of an agent run: the model it spent tokens on and
 /// the prompt/completion split next to the `total_tokens` column that was there
 /// from the start. A run settled with a total alone cannot be billed, compared
-/// across models, or copied into a Code Studio turn — which is why those three
-/// columns stayed empty downstream. Idempotent — guarded by column probes.
+/// across models, or copied into a Code Studio turn - which is why those three
+/// columns stayed empty downstream. Idempotent - guarded by column probes.
 fn agent_runs_add_token_accounting_columns(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "agent_runs", "prompt_tokens")? {
         conn.execute_batch(
@@ -5612,7 +5612,7 @@ fn agent_runs_add_token_accounting_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// Code Studio — registry of workspaces (org scope, synchronized) plus, at the
+// Code Studio - registry of workspaces (org scope, synchronized) plus, at the
 // time of this migration, the node-local secret vault. The split is
 // deliberate: `code_workspaces` and its satellites describe WHAT exists and
 // who may touch it, and travel through the Sync Ledger; the vault holds key
@@ -5764,11 +5764,11 @@ const CONVERSATION_MESSAGES_REASONING_CONTENT: &str = r#"
 ALTER TABLE conversation_messages ADD COLUMN reasoning_content TEXT;
 "#;
 
-/// v124 — a benchmark target may now be measured IN-PROCESS (`api_type='local'`),
+/// v124 - a benchmark target may now be measured IN-PROCESS (`api_type='local'`),
 /// which is the only way to reach a backend without a dialable chat endpoint:
 /// embedded llama.cpp / MLX, a QUIC sidecar, a coding-agent bridge. SQLite cannot
 /// alter a CHECK constraint, so the table is rebuilt. `kind` keeps its two values
-/// — it records WHERE the target came from (picked from the service list vs typed
+/// - it records WHERE the target came from (picked from the service list vs typed
 /// by hand), while `api_type` says how we talk to it.
 fn benchmark_targets_allow_local_api_type(
     conn: &Connection,
@@ -5880,7 +5880,7 @@ CREATE INDEX idx_services_active_deploy ON services(active_deploy_id);
     result
 }
 
-// v112 — the built-in Notes screen was removed in favor of the notes addon
+// v112 - the built-in Notes screen was removed in favor of the notes addon
 // (which keeps its data in its own addon SQLite). The platform `notes` table
 // and its indexes are dead storage, so drop them.
 const DROP_NOTES_TABLE: &str = r#"
@@ -5889,11 +5889,11 @@ DROP INDEX IF EXISTS idx_notes_user_updated;
 DROP TABLE IF EXISTS notes;
 "#;
 
-/// v111 — vision model registry for the configurable camera-CV pipeline.
+/// v111 - vision model registry for the configurable camera-CV pipeline.
 /// Rows describe dynamic ONNX models (trained in ML Studio or imported) that
 /// the generic `onnx-cv` embedded engine serves without recompiling. Bundled
 /// fixed engines (rfdetr-adr / nalepka-stan / plate-ocr / onnx-ocr / apple-ocr)
-/// are NOT seeded here — they keep resolving through their fixed engine ids.
+/// are NOT seeded here - they keep resolving through their fixed engine ids.
 /// The CHECK admits op='embed' so a future op does not need a schema change,
 /// but registration rejects it until `CameraCvOp` grows an Embed variant.
 /// Idempotent (IF NOT EXISTS).
@@ -5919,7 +5919,7 @@ fn create_vision_models(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v110 — org scoping for camera CV pipelines. Adds `org_id` (defaulting
+/// v110 - org scoping for camera CV pipelines. Adds `org_id` (defaulting
 /// existing rows to the single default org, same convention as other
 /// org-scoped tables) and replaces the global "one default pipeline" unique
 /// index with a per-org one, so every org resolves its own `is_default=1`
@@ -5939,7 +5939,7 @@ fn camera_cv_pipelines_add_org_scope(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v109 — configurable camera CV pipelines. `camera_cv_pipelines` stores the
+/// v109 - configurable camera CV pipelines. `camera_cv_pipelines` stores the
 /// stage graph as JSON (validated by `cv_pipeline::validate` on save);
 /// `is_default=1` marks the seed-owned fallback used by cameras without an
 /// explicit assignment. `cameras.cv_pipeline_id` is the per-camera pointer
@@ -5963,7 +5963,7 @@ fn create_camera_cv_pipelines(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// v108 — RBAC dla Benchmark Studio. Admin/DPO dostają odczyt i zapis (edycja
+// v108 - RBAC dla Benchmark Studio. Admin/DPO dostają odczyt i zapis (edycja
 // definicji, start i anulowanie runów), operator oraz viewer tylko odczyt.
 // Idempotentne przez `roles_add_permissions` (wzorzec jak `model_metrics_add_permissions`).
 fn benchmark_add_permissions(conn: &Connection) -> Result<()> {
@@ -5976,7 +5976,7 @@ fn benchmark_add_permissions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// v105 — backfill `tokens.*` grants. v87 (`token_metrics_add_permissions`) was added
+// v105 - backfill `tokens.*` grants. v87 (`token_metrics_add_permissions`) was added
 // after some databases had already migrated past version 87, so it never ran there and
 // admins ended up without `tokens.read` (PolicyDenied on the token usage screen). Re-run
 // the same grants at a fresh version; `roles_add_permissions` is idempotent, so fresh
@@ -5991,13 +5991,13 @@ fn ensure_token_permissions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// v106 — dodaje vendor 'mjpeg' (kamery MJPEG po HTTP, multipart/x-mixed-replace)
+// v106 - dodaje vendor 'mjpeg' (kamery MJPEG po HTTP, multipart/x-mixed-replace)
 // do CHECK-a `cameras.vendor`. SQLite nie umie zmienić CHECK-a w miejscu, więc
 // tabela jest przebudowywana. W odróżnieniu od wcześniejszych rebuildów
-// (v48/v80 z zaszytym schematem) schemat bierzemy DYNAMICZNIE z sqlite_master —
+// (v48/v80 z zaszytym schematem) schemat bierzemy DYNAMICZNIE z sqlite_master -
 // po v80 kolejne migracje dokładały kolumny (analysis_*, depth_*) przez ALTER
 // TABLE, więc zaszyta lista kolumn groziłaby ich utratą. Podmieniamy wyłącznie
-// listę vendorów w CHECK-u, kopiujemy wiersze 1:1 (`INSERT ... SELECT *` —
+// listę vendorów w CHECK-u, kopiujemy wiersze 1:1 (`INSERT ... SELECT *` -
 // identyczna kolejność kolumn po rebuildzie z tego samego SQL) i odtwarzamy
 // indeksy. Idempotentna: gdy CHECK zawiera już 'mjpeg', nic nie robi. Żadna
 // tabela nie ma FK na `cameras`, więc rebuild w transakcji runnera jest
@@ -6016,12 +6016,12 @@ fn cameras_vendor_check_add_mjpeg(conn: &Connection) -> Result<()> {
     let patched = sql.replace(old_list, new_list);
     if patched == sql {
         anyhow::bail!(
-            "cameras_vendor_check_add_mjpeg: nie znaleziono oczekiwanej listy vendorów w CHECK — \
+            "cameras_vendor_check_add_mjpeg: nie znaleziono oczekiwanej listy vendorów w CHECK - \
              schemat tabeli cameras odbiega od v80"
         );
     }
     // Pierwsze wystąpienie 'cameras' w SQL to nazwa tabeli (goła lub w
-    // cudzysłowie) — podmiana na 'cameras_new' daje poprawny CREATE w obu
+    // cudzysłowie) - podmiana na 'cameras_new' daje poprawny CREATE w obu
     // wariantach zapisu.
     let create_new = patched.replacen("cameras", "cameras_new", 1);
 
@@ -6042,7 +6042,7 @@ CREATE INDEX idx_cameras_org_id ON cameras(org_id);
     Ok(())
 }
 
-// v104 — RBAC dla metryk modeli. Admin/DPO dostają odczyt i zapis cennika,
+// v104 - RBAC dla metryk modeli. Admin/DPO dostają odczyt i zapis cennika,
 // operator oraz viewer tylko odczyt. Idempotentne przez `roles_add_permissions`
 // (wzorzec jak `token_metrics_add_permissions`).
 fn model_metrics_add_permissions(conn: &Connection) -> Result<()> {
@@ -6055,7 +6055,7 @@ fn model_metrics_add_permissions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// v102 — mesh-wide hourly rollup of model performance and usage metrics. Like
+// v102 - mesh-wide hourly rollup of model performance and usage metrics. Like
 // `token_usage_daily` it is single-writer-per-row (the owning node accumulates
 // only its own `id` rows; a mesh-wide figure is the SUM across all node rows) yet
 // replicates so any node can render fleet metrics. `id` is a deterministic hash of
@@ -6132,7 +6132,7 @@ CREATE INDEX IF NOT EXISTS idx_model_metrics_account ON model_metrics_rollup(org
 CREATE INDEX IF NOT EXISTS idx_model_metrics_updated ON model_metrics_rollup(updated_at);
 "#;
 
-// v103 — per-model pricing, admin edited and LWW replicated (like `token_quota`).
+// v103 - per-model pricing, admin edited and LWW replicated (like `token_quota`).
 // The primary key is a deterministic synthetic `id` (hash of org_id+model_id) so
 // the same logical row minted on different nodes never collides and, crucially,
 // two organizations pricing the same `model_id` stay isolated. `updated_at` is the
@@ -6153,7 +6153,7 @@ CREATE TABLE IF NOT EXISTS model_pricing (
 CREATE INDEX IF NOT EXISTS idx_model_pricing_org ON model_pricing(org_id);
 "#;
 
-// v107 — Benchmark Studio: user-defined API benchmarks (llama-bench-style) for
+// v107 - Benchmark Studio: user-defined API benchmarks (llama-bench-style) for
 // mesh services and external LLM APIs. `benchmark_results.target_id` has NO FK
 // on purpose: targets may be edited/replaced between runs while historical
 // results must stay intact, hence the `target_label` snapshot on each row.
@@ -6234,7 +6234,7 @@ fn cluster_deployments_add_dist_port(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Per-member RoCEv2 GID index for `NCCL_IB_GID_INDEX` (D3). Default 3 — the
+/// Per-member RoCEv2 GID index for `NCCL_IB_GID_INDEX` (D3). Default 3 - the
 /// verified RoCEv2-IPv4 GID on the ConnectX-7 twins of the DGX Spark; carried
 /// per member so a future RoCE probe can persist a detected value without a
 /// code change (no hardcode in the deploy path). Idempotent (column probe).
@@ -6247,7 +6247,7 @@ fn cluster_members_add_gid_index(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Distributed deploy persistence (D3) — one row per multi-node tensor-parallel
+/// Distributed deploy persistence (D3) - one row per multi-node tensor-parallel
 /// deployment (`cluster_deployments`) plus its head/worker membership
 /// (`cluster_deployment_members`). Survives restart so a running cluster-service
 /// can be listed, stopped (head + all workers) and redeployed. Idempotent
@@ -6283,7 +6283,7 @@ fn create_cluster_deployments_tables(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Cluster RDMA auto-config (D1) — persist per-member the RoCE devices to use
+/// Cluster RDMA auto-config (D1) - persist per-member the RoCE devices to use
 /// for distributed deploy (`NCCL_IB_HCA`, BOTH QSFP twins), the QSFP socket
 /// netdev and the primary RDMA IP. The downstream distributed-deploy step (D3)
 /// reads these to build the correct NCCL environment without re-probing.
@@ -6317,9 +6317,9 @@ fn cluster_members_add_rdma_columns(conn: &Connection) -> Result<()> {
 }
 
 /// Adds camera extrinsic-calibration columns for depth mapping: `depth_camera_pitch_deg`
-/// (mount tilt of the camera vs the body forward axis — the Go2 front camera is angled
+/// (mount tilt of the camera vs the body forward axis - the Go2 front camera is angled
 /// down, which a 0-pitch model places wrong vs the lidar) and `depth_scale` (metric
-/// scale correction for the monocular depth — ZoeDepth's absolute scale is approximate).
+/// scale correction for the monocular depth - ZoeDepth's absolute scale is approximate).
 /// Both live-tunable so the camera cloud can be aligned to the lidar without a rebuild.
 /// Idempotent (column probes).
 fn cameras_add_depth_extrinsics_columns(conn: &Connection) -> Result<()> {
@@ -6336,7 +6336,7 @@ fn cameras_add_depth_extrinsics_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Adds `depth_camera_fov_v_deg` — the camera's VERTICAL field of view. The depth
+/// Adds `depth_camera_fov_v_deg` - the camera's VERTICAL field of view. The depth
 /// model runs on a square 518² frame STRETCHED from the camera's wide 16:9 stream, so
 /// the vertical FOV differs sharply from the horizontal (Go2: 100° H, 56° V). The old
 /// back-projection assumed square pixels (`fy = fx`), over-spreading the cloud
@@ -6372,10 +6372,10 @@ fn cameras_add_depth_offset_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v89 — `org_id` na scheduled_jobs (MemGraphRAG D3 / R4). Scheduled job musi niesc
+/// v89 - `org_id` na scheduled_jobs (MemGraphRAG D3 / R4). Scheduled job musi niesc
 /// org_id instancji addona, by `execute_job` przekazal go do `start_addon` i host-fns
 /// (graf/SQL) trafialy w dane WLASCIWEGO najemcy zamiast default org (luka multi-tenant
-/// — `start_addon(..., None)`). Kolumna NULLABLE: istniejace joby maja org_id=NULL =>
+/// - `start_addon(..., None)`). Kolumna NULLABLE: istniejace joby maja org_id=NULL =>
 /// zachowuja dotychczasowe zachowanie (default org), wiec migracja nie lamie ich biegu.
 fn scheduled_jobs_add_org_id_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "scheduled_jobs", "org_id")? {
@@ -6384,7 +6384,7 @@ fn scheduled_jobs_add_org_id_column(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v87 — kolumna limitu document/blob store (RAG E1.3) w `addon_resource_limits`.
+/// v87 - kolumna limitu document/blob store (RAG E1.3) w `addon_resource_limits`.
 /// Per-instancja addon przechowuje wgrane pliki (PDF/obraz > limit KV 1MB) w
 /// osobnym per-instance `FileBlobStore`; `document_storage_mb` ogranicza łączny
 /// rozmiar tych plików. `0` = brak limitu (spójne z `storage_limit_mb`). Dodawana
@@ -6399,9 +6399,9 @@ fn create_addon_document_store_limits(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v88 — uprawnienia `document.read`/`document.write` dla ról, które mają już
+/// v88 - uprawnienia `document.read`/`document.write` dla ról, które mają już
 /// odpowiedniki wektorowe/grafowe (RAG E1.3). Admin/operator dostają zapis i
-/// odczyt, viewer tylko odczyt — lustro `vector.read`/`vector.write`.
+/// odczyt, viewer tylko odczyt - lustro `vector.read`/`vector.write`.
 fn roles_add_document_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(
         conn,
@@ -6412,9 +6412,9 @@ fn roles_add_document_permissions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// v86 — udostępnia uprawnienia `graph.read`/`graph.write` rolom, które już mają
+/// v86 - udostępnia uprawnienia `graph.read`/`graph.write` rolom, które już mają
 /// odpowiedniki wektorowe (RAG 0.2). Admin/operator dostają zapis i odczyt,
-/// viewer tylko odczyt — lustro `vector.read`/`vector.write`.
+/// viewer tylko odczyt - lustro `vector.read`/`vector.write`.
 fn roles_add_graph_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(
         conn,
@@ -6424,12 +6424,12 @@ fn roles_add_graph_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(conn, &["org_viewer"], &["graph.read"])
 }
 
-/// v85 — rejestr kolekcji grafowych CozoDB (services/graph) + kolumny limitów
+/// v85 - rejestr kolekcji grafowych CozoDB (services/graph) + kolumny limitów
 /// grafu w `addon_resource_limits`. Tabela `addon_graph_collections` lustro
 /// `addon_vector_namespaces`, ale PK MUSI zawierać `org_id` (poprawka codex
 /// pkt 3): ten sam `addon_id` w dwóch organizacjach to fizycznie osobne grafy.
 /// Kolumny limitów (`graph_nodes_max`/`graph_edges_max`, poprawka codex pkt 9)
-/// dodawane idempotentnie — `document_storage_mb` zostaje na slice document.
+/// dodawane idempotentnie - `document_storage_mb` zostaje na slice document.
 /// CHECK na `engine` dopuszcza `('mem','sled','rocksdb')`: wasm32 wstawia
 /// `engine='mem'` (sled nie kompiluje się w przeglądarce), więc 'mem' musi być
 /// legalny (runda 2 codex bug #2).
@@ -6466,7 +6466,7 @@ CREATE INDEX IF NOT EXISTS idx_addon_graph_collections_addon
     Ok(())
 }
 
-// v88 — rozszerza per-dzienny licznik o pozostale modalnosci poza chatem LLM:
+// v88 - rozszerza per-dzienny licznik o pozostale modalnosci poza chatem LLM:
 // STT (milisekundy audio), generacja obrazow (sztuki) i embeddingi (tokeny).
 // Liczniki kumulatywne w zakresie i64 (audio_ms moze byc bardzo duze).
 const TOKEN_METRICS_MODALITIES: &str = r#"
@@ -6475,7 +6475,7 @@ ALTER TABLE token_usage_daily ADD COLUMN images INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE token_usage_daily ADD COLUMN embedding_tokens INTEGER NOT NULL DEFAULT 0;
 "#;
 
-// v87 — RBAC dla metryk tokenów. Admin/DPO dostają odczyt i zapis, operator
+// v87 - RBAC dla metryk tokenów. Admin/DPO dostają odczyt i zapis, operator
 // oraz viewer tylko odczyt. Idempotentne przez `roles_add_permissions`.
 fn token_metrics_add_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(
@@ -6487,7 +6487,7 @@ fn token_metrics_add_permissions(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// v86 — per-model/per-user/per-group token accounting that rides the Sync Ledger.
+// v86 - per-model/per-user/per-group token accounting that rides the Sync Ledger.
 // All three tables use TEXT primary keys (deterministic synthetic or UUID) so the
 // same logical row minted on different nodes never collides under an autoincrement
 // INTEGER. `token_usage_daily` is single-writer-per-row (only the owning node
@@ -6539,7 +6539,7 @@ CREATE TABLE IF NOT EXISTS token_lease (
 );
 "#;
 
-// v85 — rebuild pii_rules with a TEXT UUID primary key and an org_id column so
+// v85 - rebuild pii_rules with a TEXT UUID primary key and an org_id column so
 // it can replicate as a per-org core sync resource. Existing INTEGER rows get a
 // fresh UUID and default to DEFAULT_ORG_ID; the name-unique index becomes a
 // (org_id, name)-unique index. Modeled on `api_keys_access_v2`.
@@ -6719,7 +6719,7 @@ CREATE INDEX IF NOT EXISTS idx_camera_grants_grantee ON camera_grants(grantee_ad
 CREATE INDEX IF NOT EXISTS idx_camera_grants_camera ON camera_grants(camera_id);
 "#;
 
-/// Adds `analysis_flow_id` to `cameras` — the per-camera analysis Flow run by the
+/// Adds `analysis_flow_id` to `cameras` - the per-camera analysis Flow run by the
 /// cold path on a detection event. NULL/empty = no flow (cold path enriches with
 /// the default hardcoded pipeline). Idempotent (column probe).
 fn cameras_add_analysis_flow_id_column(conn: &Connection) -> Result<()> {
@@ -6735,7 +6735,7 @@ fn cameras_add_analysis_flow_id_column(conn: &Connection) -> Result<()> {
 /// `depth_robot_id`. `depth_camera_fov_deg` is the horizontal field of view used
 /// to derive pinhole intrinsics (no per-camera calibration table yet);
 /// `depth_fps` paces the loop (depth inference is far heavier than detection).
-/// Idempotent — each column guarded by a probe.
+/// Idempotent - each column guarded by a probe.
 fn cameras_add_depth_mapping_columns(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "cameras", "depth_mapping_enabled")? {
         conn.execute_batch(
@@ -6756,12 +6756,12 @@ fn cameras_add_depth_mapping_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Adds `depth_pose_robot_id` to `cameras` — the robot whose POSE places the depth
+/// Adds `depth_pose_robot_id` to `cameras` - the robot whose POSE places the depth
 /// cloud, decoupled from `depth_robot_id` (where the cloud is STORED). They differ
 /// for calibration: a Go2 camera reuses the lidar robot's pose (`go2`) but stores
 /// its depth cloud under a separate id (`go2-depth`) so the two clouds can be
 /// overlaid and measured against each other. NULL ⇒ falls back to `depth_robot_id`
-/// (the merged case — a phone places and stores under its own id). Idempotent.
+/// (the merged case - a phone places and stores under its own id). Idempotent.
 fn cameras_add_depth_pose_source_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "cameras", "depth_pose_robot_id")? {
         conn.execute_batch("ALTER TABLE cameras ADD COLUMN depth_pose_robot_id TEXT NULL;")?;
@@ -6769,17 +6769,17 @@ fn cameras_add_depth_pose_source_column(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Adds `analysis_fps` to `cameras` — the per-camera AI analysis frame rate
+/// Adds `analysis_fps` to `cameras` - the per-camera AI analysis frame rate
 /// honored by the always-on vision analysis loop. `0` means unlimited (run at
 /// the native frame cadence); the default of `10` matches
-/// `CAMERA_DEFAULT_ANALYSIS_FPS`. Idempotent — guarded by a column probe so a
+/// `CAMERA_DEFAULT_ANALYSIS_FPS`. Idempotent - guarded by a column probe so a
 /// re-run on an already-migrated database is a no-op.
-/// Adds `vision_worker_slot` to `cameras` — the vision-worker sharding slot
+/// Adds `vision_worker_slot` to `cameras` - the vision-worker sharding slot
 /// (docs/VISION_WORKER_SHARDING.md Stage B). NULL = the camera runs in-process
 /// on the core; a non-NULL slot means the camera is owned by that vision
 /// worker. The core is the ONLY writer of this column (assignment authority);
 /// workers act solely on AssignCamera/RemoveCamera link commands and never
-/// read it. Idempotent — guarded by a column probe.
+/// read it. Idempotent - guarded by a column probe.
 fn cameras_add_vision_worker_slot_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "cameras", "vision_worker_slot")? {
         conn.execute_batch("ALTER TABLE cameras ADD COLUMN vision_worker_slot INTEGER NULL;")?;
@@ -6787,12 +6787,12 @@ fn cameras_add_vision_worker_slot_column(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Adds `event_meta` to `recordings` — a nullable JSON blob written by the
+/// Adds `event_meta` to `recordings` - a nullable JSON blob written by the
 /// per-vehicle event recorder (`services/event_recorder.rs`): trigger classes,
 /// plate/ADR OCR votes, condition flags and the event's start/stop wall-clock
 /// range. NULL for every addon-saved snapshot/segment. `json_valid` is enforced
 /// at write time by the recorder (single writer), not by a CHECK, so the ALTER
-/// stays a cheap in-place column add. Idempotent — guarded by a column probe.
+/// stays a cheap in-place column add. Idempotent - guarded by a column probe.
 fn recordings_add_event_meta_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "recordings", "event_meta")? {
         conn.execute_batch("ALTER TABLE recordings ADD COLUMN event_meta TEXT NULL;")?;
@@ -6802,9 +6802,9 @@ fn recordings_add_event_meta_column(conn: &Connection) -> Result<()> {
 
 /// Adds the four search/thumbnail columns to `recordings`, all nullable and
 /// written only by the per-vehicle event recorder at finalize:
-///   * `plate_text` / `adr_text` — the gated OCR winner strings for the event
+///   * `plate_text` / `adr_text` - the gated OCR winner strings for the event
 ///     (NULL when unreadable), used by the recordings-browser LIKE search.
-///   * `plate_thumb_ref` / `adr_thumb_ref` — snapshot refs of the FULL downscaled
+///   * `plate_thumb_ref` / `adr_thumb_ref` - snapshot refs of the FULL downscaled
 ///     camera frame captured at the highest-confidence plate/ADR read of the
 ///     event (whole scene, not a crop), rendered as list thumbnails.
 /// `created_at` already carries `idx_recordings_owner`/`idx_recordings_camera`
@@ -6812,7 +6812,7 @@ fn recordings_add_event_meta_column(conn: &Connection) -> Result<()> {
 /// `created_at` index backs the date-range filter's `ORDER BY`/range scan.
 /// A `%plate%` LIKE cannot use an index, but the per-addon row count is small
 /// (event clips, not raw frames) so a scan of the owner-scoped subset is fine.
-/// Idempotent — every add is guarded by a column probe.
+/// Idempotent - every add is guarded by a column probe.
 fn recordings_add_search_columns(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "recordings", "plate_text")? {
         conn.execute_batch("ALTER TABLE recordings ADD COLUMN plate_text TEXT NULL;")?;
@@ -6838,7 +6838,7 @@ fn recordings_add_search_columns(conn: &Connection) -> Result<()> {
 /// frame stays live (backward compatible for every existing camera).
 ///
 /// The vision engine drops every detection whose box centre falls outside ALL
-/// zones BEFORE enrichment — an operator watching a wide scene then spends no
+/// zones BEFORE enrichment - an operator watching a wide scene then spends no
 /// OCR/classify budget on positions they do not care about.
 fn cameras_add_zones_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "cameras", "zones_json")? {
@@ -6859,7 +6859,7 @@ fn cameras_add_analysis_fps_column(conn: &Connection) -> Result<()> {
 }
 
 /// Adds `is_system` to `flows`. Marks platform-seeded flows that user-facing
-/// handlers must refuse to edit, delete or change status on — the flag is only
+/// handlers must refuse to edit, delete or change status on - the flag is only
 /// ever set by platform seeding, never through the user create/update paths.
 fn flows_add_is_system_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "flows", "is_system")? {
@@ -6872,7 +6872,7 @@ fn flows_add_is_system_column(conn: &Connection) -> Result<()> {
 /// assistant replies persist their RAG citations next to the content, so
 /// `ChatHistoryResponse` can rebuild the sources panel after a reload. NULL /
 /// empty = message without citations (every non-ps-chat writer leaves it NULL).
-/// Idempotent — guarded by a column probe.
+/// Idempotent - guarded by a column probe.
 fn conversation_messages_add_citations_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "conversation_messages", "citations_json")? {
         conn.execute_batch("ALTER TABLE conversation_messages ADD COLUMN citations_json TEXT;")?;
@@ -6883,10 +6883,10 @@ fn conversation_messages_add_citations_column(conn: &Connection) -> Result<()> {
 /// Adds `installed_bundle_hash` to `addons` (the instance table). It records the
 /// `addon_packages.bundle_hash` the instance was materialized from, so update
 /// detection can fire on a CONTENT change (manifest/wasm/migrations) even when
-/// the version string is unchanged — bundled addons routinely ship edits under
+/// the version string is unchanged - bundled addons routinely ship edits under
 /// the same version. Existing rows default to '' which reads as "older than any
 /// catalogued hash", so an instance correctly surfaces an available update after
-/// the next rebuild. Idempotent — guarded by a column probe.
+/// the next rebuild. Idempotent - guarded by a column probe.
 fn addons_add_installed_bundle_hash_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "addons", "installed_bundle_hash")? {
         conn.execute_batch(
@@ -6901,7 +6901,7 @@ fn addons_add_installed_bundle_hash_column(conn: &Connection) -> Result<()> {
 /// but never persisted, so a consumer addon had no way to learn which capability
 /// (detect/recognize/embed/...) an alias serves. The column stores the methods
 /// as a JSON array string; an empty list is the default for manual aliases and
-/// addons that declare no methods. Idempotent — guarded by a column probe so a
+/// addons that declare no methods. Idempotent - guarded by a column probe so a
 /// re-run on an already-migrated database is a no-op.
 fn model_aliases_add_methods_column(conn: &Connection) -> Result<()> {
     if !column_exists(conn, "model_aliases", "methods")? {
@@ -6928,7 +6928,7 @@ fn drop_legacy_harness_flows(conn: &Connection) -> Result<()> {
 }
 
 /// Code Studio pins every session to one harness (`seed::CODE_HARNESS_FLOW_ID`),
-/// yet the Flow Builder listed two more seeded variants that nothing ran — so
+/// yet the Flow Builder listed two more seeded variants that nothing ran - so
 /// editing them looked like configuring Code Studio and changed nothing. Their
 /// executions go first: `flow_executions.flow_id` references `flows` without a
 /// cascade. The pinned flow takes over the plain "Code Harness" name only while
@@ -6942,7 +6942,7 @@ fn keep_only_the_pinned_code_harness(conn: &Connection) -> Result<()> {
     conn.execute(&format!("DELETE FROM flows WHERE id IN {UNUSED}"), [])?;
     conn.execute(
         "UPDATE flows SET name = ?1, description = ?2, updated_at = datetime('now') \
-         WHERE id = ?3 AND name = 'Code Harness — wymuszony potok z krytykiem'",
+         WHERE id = ?3 AND name = 'Code Harness - wymuszony potok z krytykiem'",
         rusqlite::params![
             crate::db::seed::CODE_HARNESS_FLOW_NAME,
             crate::db::seed::CODE_HARNESS_FLOW_DESCRIPTION,
@@ -6979,7 +6979,7 @@ const DEFAULT_CHAT_FLOW_ID: &str = "00000000-0000-4000-8000-000000000010";
 /// Exact JSON of the previously-seeded "Default Chat" flow that carried a hidden
 /// `pii_filter` node (`trigger -> llm -> pii_filter -> output(stream)`). This is
 /// the byte-for-byte shape shipped to every already-seeded DB. Matched verbatim
-/// so the migration only rewrites the untouched seeded row — any admin edit
+/// so the migration only rewrites the untouched seeded row - any admin edit
 /// (reordering, added node, whitespace) changes the string and is left alone.
 const DEFAULT_CHAT_FLOW_JSON_WITH_PII: &str = r#"{"nodes":[{"id":"t1","type":"trigger","position":{"x":0,"y":0},"config":{}},{"id":"l1","type":"llm","position":{"x":200,"y":0},"config":{}},{"id":"p1","type":"pii_filter","position":{"x":400,"y":0},"config":{}},{"id":"o1","type":"output","position":{"x":600,"y":0},"config":{"mode":"stream"}}],"edges":[{"from_node":"t1","to_node":"l1","from_port":"text","data_type":"text"},{"from_node":"l1","to_node":"p1","from_port":"stream"},{"from_node":"p1","to_node":"o1","from_port":"stream","to_port":"text","data_type":"text"}]}"#;
 
@@ -7008,7 +7008,7 @@ fn strip_pii_from_default_chat_flow(conn: &Connection) -> Result<()> {
 
 // Durable conversation history (source of truth; the in-memory cache is only a
 // read-through buffer). One row per chat turn message keeps the full structure
-// the cache used to drop — `tool_calls` (assistant), `tool_call_id`/`name`
+// the cache used to drop - `tool_calls` (assistant), `tool_call_id`/`name`
 // (tool results) round-trip via JSON, and multimodal payloads live in the blob
 // store referenced by `payload_ref`/`payload_kind` instead of being flattened
 // to text. `seq` is a per-session monotonic counter; UNIQUE(session_id, seq)
@@ -7044,7 +7044,7 @@ CREATE INDEX idx_flow_executions_parent ON flow_executions(parent_execution_id);
 ";
 
 // Skills registry (Harness plan §3.2): instruction-only skills (markdown +
-// text references, never scripts). `name` is deliberately NOT UNIQUE — the
+// text references, never scripts). `name` is deliberately NOT UNIQUE - the
 // table replicates fleet-wide (like `flows`) and a UNIQUE constraint would
 // break sync apply when two nodes mint same-named skills concurrently;
 // soft uniqueness is enforced at the handler/UI layer. `use_count` /
@@ -7082,13 +7082,13 @@ CREATE INDEX idx_skills_status ON skills(status);
 
 // Agents registry (Harness plan §3.3). `agents` replicates fleet-wide like
 // `flows`/`skills` (replicated_by_permission), so `name` is deliberately NOT
-// UNIQUE — a UNIQUE constraint would break sync apply when two nodes mint a
+// UNIQUE - a UNIQUE constraint would break sync apply when two nodes mint a
 // same-named agent concurrently; soft uniqueness is enforced in the handler/UI.
 // Seeded agents (phase 5) carry stable UUIDs so every fleet node mints an
 // identical row and sync apply is idempotent.
 //
 // `agent_runs` is RUNTIME state (one row per harness execution) and is NOT a
-// sync resource — exactly like `flow_executions`. It carries the run principal
+// sync resource - exactly like `flow_executions`. It carries the run principal
 // (user_id/org_id) inherited by spawned children and a `run_log` whose PII is
 // governed by a dedicated retention policy (see migration 65). The status set
 // matches the lifecycle in §3.3 (queued → running → waiting/waiting_user →
@@ -7150,7 +7150,7 @@ CREATE INDEX idx_agent_runs_parent ON agent_runs(parent_run_id);
 // that session/agent it drains the undelivered rows into the model context
 // ("a delegated task finished with result: ...") and stamps `delivered_at`.
 // `run_id` is the finished child run. Undelivered rows survive a restart
-// (SQLite) — that is the whole point of the mailbox over the transient event.
+// (SQLite) - that is the whole point of the mailbox over the transient event.
 // Runtime state, never synced (like `agent_runs`); retention rides the existing
 // `agent_runs` retention scope (the periodic purge redacts both past term).
 //
@@ -7178,13 +7178,13 @@ CREATE INDEX idx_agent_mailbox_session ON agent_mailbox(target_session_id, deliv
 CREATE INDEX idx_agent_mailbox_agent ON agent_mailbox(target_agent_id, delivered_at);
 ";
 
-// Skills curator (Harness plan §3.2 — grouping/umbrella mechanism). The curator
+// Skills curator (Harness plan §3.2 - grouping/umbrella mechanism). The curator
 // is a report-then-apply maintenance pass: an LLM proposes merge/umbrella/archive
 // actions over the skill index, an admin approves a subset, and apply mutates the
 // `skills` table. Apply is reversible: before any mutation we snapshot the exact
 // pre-apply rows of every skill the proposal touches into `skill_curator_snapshots`.
 // Rollback restores those rows verbatim. Both tables are node-local runtime state
-// (a maintenance audit trail, not synced) — the resulting skill mutations replicate
+// (a maintenance audit trail, not synced) - the resulting skill mutations replicate
 // fleet-wide through the normal `skills` sync capture, the snapshot rows do not.
 const SKILLS_CURATOR_SNAPSHOTS: &str = "
 CREATE TABLE skill_curator_snapshots (
@@ -7219,7 +7219,7 @@ CREATE INDEX idx_skill_curator_snapshots_status ON skill_curator_snapshots(statu
 ";
 
 // Multi-instance addons: split the single `addons.addon_id` identity into a
-// versioned PACKAGE (the template — wasm + manifest + migrations, catalogued in
+// versioned PACKAGE (the template - wasm + manifest + migrations, catalogued in
 // `addon_packages`) and an INSTANCE (a row in `addons`, the durable scoping key
 // for storage/config/permissions/flow-blocks/sync). Each instance pins one
 // package version so instances update independently (test before prod).
@@ -7249,7 +7249,7 @@ UPDATE addons SET display_name = name WHERE display_name = '';
 
 // App-platform: native core applications (TentaNas, the Studios, Chat) enter
 // the same package catalog as WASM addons, discriminated by source='native'.
-// SQLite cannot alter a CHECK constraint in place, so the table is rebuilt —
+// SQLite cannot alter a CHECK constraint in place, so the table is rebuilt -
 // the copy keeps every existing row byte-identical (same column order).
 const ADDON_PACKAGES_NATIVE_SOURCE: &str = "
 ALTER TABLE addon_packages RENAME TO addon_packages_old;
@@ -7269,8 +7269,8 @@ INSERT INTO addon_packages
 DROP TABLE addon_packages_old;
 ";
 
-// Code Studio's node-local content — the vault and the provisioning saga
-// state — moves into the app instance's own database (`code_studio::db`,
+// Code Studio's node-local content - the vault and the provisioning saga
+// state - moves into the app instance's own database (`code_studio::db`,
 // plan-01 §6): what the sync engine must never see is no longer in the file it
 // reads. No data is carried over: the tables were created by 125 and nothing
 // deployed wrote to them before this move.
@@ -7281,18 +7281,18 @@ DROP TABLE IF EXISTS code_agent_credentials;
 DROP TABLE IF EXISTS code_workspace_saga_steps;
 ";
 
-// TentaVM — the registry of the virtualization app (plan §4.1). Two scopes in
+// TentaVM - the registry of the virtualization app (plan §4.1). Two scopes in
 // one schema, and the split is the product rule, not a technicality: HOSTS and
 // their resources are ORGANIZATIONAL (no `instance_id`) because every mesh node
 // is a host of every environment, while MACHINES and the policies over them
 // carry `instance_id` because that is what one environment owns. Every row also
-// carries `org_id`, `created_at`, `updated_at` and `updated_by_node` — the
+// carries `org_id`, `created_at`, `updated_at` and `updated_by_node` - the
 // shape the Sync Ledger materializer needs.
 //
 // No column is a BLOB anywhere in this registry: the materializer has no
 // `FieldValue::Bytes`, so ciphertext travels as base64 TEXT (the sealed
 // envelopes of `vm_connector_secret_grants`). The plaintext secrets themselves
-// never enter this database at all — they stay in the node-local `tentavm.db`.
+// never enter this database at all - they stay in the node-local `tentavm.db`.
 //
 // There are no foreign keys between these tables. Rows arrive from the ledger
 // per table and in an order the sender does not control, so an FK would turn a
@@ -7300,7 +7300,7 @@ DROP TABLE IF EXISTS code_workspace_saga_steps;
 // the references and clean up after a delete.
 //
 // The sync descriptors, the `apply` arms and the reseed arms are NOT part of
-// this migration — replication is its own step, and a table that replicates
+// this migration - replication is its own step, and a table that replicates
 // before ownership is enforced would accept a machine from any node.
 const TENTAVM_REGISTRY: &str = r#"
 CREATE TABLE IF NOT EXISTS vm_hosts (
@@ -7646,7 +7646,7 @@ CREATE INDEX IF NOT EXISTS idx_vm_tags_org ON vm_tags(instance_id, org_id);
 
 // Hardware CAPACITY of a host: how many cores, how much memory, how much disk.
 // It belongs in the REPLICATED registry because it is the shape of the machine
-// — it changes when somebody opens the case — and every node has to size a
+// - it changes when somebody opens the case - and every node has to size a
 // guest against a host it does not own. Asking the owner over the mesh for a
 // number that moves twice a year would be a round trip per rendered host card.
 //
@@ -7680,15 +7680,15 @@ ALTER TABLE vm_hosts ADD COLUMN storage_bytes INTEGER;
 //
 // The state is a FUNCTION of the decision set: `rejected` if any decision
 // rejects, else `approved` if any approves, else `expired` past the term, else
-// `pending`. That is a join-semilattice — order-independent, clock-independent,
-// and never regressing — so every node folds the same answer whatever order the
+// `pending`. That is a join-semilattice - order-independent, clock-independent,
+// and never regressing - so every node folds the same answer whatever order the
 // operations arrive in. Rejection wins over approval deliberately: the two
 // alternatives ("earliest decision wins", "highest HLC wins") both read a clock,
 // and the HLC skew ceiling is an open problem (step 17), so a node with a clock
 // from the past would win every decision it ever minted.
 //
-// `requested_at` is in the primary key, and `attempt` — a counter derived from
-// local state — deliberately is not: two nodes would compute the same counter
+// `requested_at` is in the primary key, and `attempt` - a counter derived from
+// local state - deliberately is not: two nodes would compute the same counter
 // for two different re-requests and collide, and retention pruning decided rows
 // would make the counter go DOWN. Every click is a new row with its own key.
 //
@@ -7777,7 +7777,7 @@ ALTER TABLE vm_host_grants ADD COLUMN request_id TEXT;
 // `node_kind` is a self-declared device hint and nothing more: every node writes
 // its own row, so it can never carry authority. Which nodes may act for the
 // organization is therefore a separate, explicit flag that only an already-
-// operator node (or the local admin, on this node) can move — one replicated
+// operator node (or the local admin, on this node) can move - one replicated
 // list instead of a guess derived from a device type.
 const SYNC_NODES_OPERATOR: &str = r#"
 ALTER TABLE sync_nodes ADD COLUMN operator INTEGER NOT NULL DEFAULT 0
@@ -7789,14 +7789,14 @@ CREATE INDEX IF NOT EXISTS idx_sync_nodes_operator ON sync_nodes(operator)
 // The legacy `users` table (F1a auth) is dead weight: dashboard login,
 // session identity and every FK go through `user_accounts` (F2). v38/v56
 // still read `users` to backfill memberships / flip identity on upgrading
-// installs, so it must survive those migrations — this final step drops it
+// installs, so it must survive those migrations - this final step drops it
 // once they have run. Fresh installs create it in INITIAL_SCHEMA, exercise
 // the historical migrations, then drop it here. No runtime code references
 // it after this point.
 const DROP_LEGACY_USERS_TABLE: &str = "DROP TABLE IF EXISTS users;";
 
 // =============================================================================
-// v56 — core identity INTEGER -> TEXT UUID migration
+// v56 - core identity INTEGER -> TEXT UUID migration
 // =============================================================================
 //
 // The five core identity tables (`flows`, `flow_model_bindings`,
@@ -7805,7 +7805,7 @@ const DROP_LEGACY_USERS_TABLE: &str = "DROP TABLE IF EXISTS users;";
 // collision-free identifiers, so this migration rewrites each PK to a TEXT
 // UUIDv4 and remaps EVERY dependent FK / identity column accordingly.
 //
-// The remap is driven by `child_remaps()` — the single source of truth shared
+// The remap is driven by `child_remaps()` - the single source of truth shared
 // with the schema guard test, so a forgotten child column cannot silently drift.
 // Each child column is rewritten through the same old_int -> new_uuid map that
 // was applied to its parent's PK, keeping referential integrity intact.
@@ -7823,7 +7823,7 @@ struct ChildRemap {
 
 /// Parent identity tables that appear as a remap target for a child column.
 /// `flow_model_bindings` and `flow_versions` also flip to UUID PKs but no other
-/// table references them, so they are not selectable parents here — their PK
+/// table references them, so they are not selectable parents here - their PK
 /// rebuild is invoked directly.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdentityTable {
@@ -8085,7 +8085,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "actor_user_id",
             "TEXT user_accounts(id) FK (enforced by foreign_key_check); legacy rows \
              held stringified-INTEGER session ids, value-remapped in place by v56 \
-             (remap_text_int_column) — resolvable ids -> UUID, unknown -> NULL so \
+             (remap_text_int_column) - resolvable ids -> UUID, unknown -> NULL so \
              the enforced FK stays satisfied; not a rebuilt table",
         ),
         t(
@@ -8141,7 +8141,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "skills",
             "created_by",
             "creator provenance marker born TEXT in v63 (post-flip, never held an \
-             INTEGER id); nullable, no declared user_accounts FK — synced rows may \
+             INTEGER id); nullable, no declared user_accounts FK - synced rows may \
              reference an account the receiving node has not materialized yet",
         ),
         t(
@@ -8168,14 +8168,14 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "model_metrics_rollup",
             "user_id",
             "metrics-rollup key born TEXT in v102 (post-flip, never held an INTEGER id); \
-             no declared user_accounts FK — synced rollup rows may reference an account \
+             no declared user_accounts FK - synced rollup rows may reference an account \
              a receiving node has not materialized yet (same rationale as token_usage_daily)",
         ),
         t(
             "token_usage_daily",
             "user_id",
             "usage-counter key born TEXT in v86 (post-flip, never held an INTEGER id); \
-             no declared user_accounts FK — synced metric rows may reference an account \
+             no declared user_accounts FK - synced metric rows may reference an account \
              a receiving node has not materialized yet",
         ),
         t(
@@ -8200,7 +8200,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         t(
             "agent_runs",
             "user_id",
-            "run principal born TEXT in v64; runtime row, no declared user_accounts FK — \
+            "run principal born TEXT in v64; runtime row, no declared user_accounts FK - \
              the run survives the account's deletion for audit, and a NULL principal is \
              the unattended-call case (§3.3)",
         ),
@@ -8208,7 +8208,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "agent_runs",
             "actor_user_id",
             "provenance stamp born TEXT in v135 (post-flip, never held an INTEGER id); \
-             runtime row, no declared user_accounts FK — like the run principal above, \
+             runtime row, no declared user_accounts FK - like the run principal above, \
              the record of who caused a run outlives the account, and NULL is the \
              meaningful 'service API key with no user behind it' case (§2.5)",
         ),
@@ -8216,7 +8216,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "flow_executions",
             "actor_user_id",
             "provenance stamp born TEXT in v135 (post-flip, never held an INTEGER id); \
-             runtime log row, no declared user_accounts FK — the execution history must \
+             runtime log row, no declared user_accounts FK - the execution history must \
              not be cascaded away with an account, and NULL is the 'service API key with \
              no user behind it' case (§2.5)",
         ),
@@ -8243,7 +8243,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         // Code Studio (v125). Every column below was born TEXT long after the
         // identity flip and carries no declared user_accounts FK ON PURPOSE:
         // the registry is synchronized across the org, so a workspace row can
-        // reach a node that has not materialized the referenced account yet —
+        // reach a node that has not materialized the referenced account yet -
         // the same rationale as token_usage_daily.
         t(
             "code_workspaces",
@@ -8319,7 +8319,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         // Still in this list because `bus_groups` is still in this database:
         // the table's destination is the per-instance `tentabus.db`
         // (`bus::db`), but until W4 gives the bus a handle on it, migration
-        // v146 keeps the table here — see `BUS_GROUPS_UNTIL_INSTANCE_DB`.
+        // v146 keeps the table here - see `BUS_GROUPS_UNTIL_INSTANCE_DB`.
         // W4 deletes that step and this entry together.
         t(
             "bus_groups",
@@ -8333,7 +8333,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "bus_field_policies",
             "subject_id",
             "polymorphic user id | the '*' wildcard sentinel, discriminated by \
-             subject_type ('user'|'any'); no declared user_accounts FK — like \
+             subject_type ('user'|'any'); no declared user_accounts FK - like \
              token_quota.subject_id, born TEXT in v143 (post-flip, never held an \
              INTEGER id), and the '*' sentinel could never satisfy a real FK anyway \
              (see SUM/tentabus/POLITYKI-POL.md)",
@@ -8342,7 +8342,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
             "bus_schema_subjects",
             "created_by",
             "registration attribution, born TEXT in v144 (post-flip, never held an \
-             INTEGER id); no declared user_accounts FK — mesh-materialized rows must \
+             INTEGER id); no declared user_accounts FK - mesh-materialized rows must \
              tolerate arriving before their org bookkeeping (SUM/tentabus/PLAN-F3.md §2)",
         ),
         t(
@@ -8385,7 +8385,7 @@ fn intentionally_text_non_identity() -> Vec<IntentionalTextNonIdentity> {
         t(
             "provider_account_sessions",
             "user_id",
-            "whose session this is; born TEXT in v156, no user_accounts FK — the row \
+            "whose session this is; born TEXT in v156, no user_accounts FK - the row \
              is written on the node running the session, which may not hold the \
              account row yet",
         ),
@@ -8472,7 +8472,7 @@ fn identity_pk_columns() -> &'static [(&'static str, &'static str)] {
 fn core_identity_int_to_uuid(conn: &Connection, version: i64, name: &str) -> Result<()> {
     // A re-run after a successful prior attempt would find the PKs already TEXT;
     // the version guard in `run` prevents that, but stay defensive: if `flows.id`
-    // is already TEXT, this DB was migrated — record the version and return.
+    // is already TEXT, this DB was migrated - record the version and return.
     if column_is_text(conn, "flows", "id")? {
         conn.execute(
             "INSERT OR IGNORE INTO _migrations (version, name) VALUES (?1, ?2)",
@@ -8540,7 +8540,7 @@ fn core_identity_int_to_uuid(conn: &Connection, version: i64, name: &str) -> Res
         // it: resolvable ids are rewritten to the new UUID, and an id missing
         // from the user map is set to NULL (the column is nullable). Dropping the
         // attribution of an already-deleted actor in a log keeps the enforced FK
-        // satisfied — the alternative (a dangling stringified-int) would make
+        // satisfied - the alternative (a dangling stringified-int) would make
         // foreign_key_check fail.
         if table_exists(&tx, "flow_invocations")? {
             remap_text_int_column(
@@ -8555,7 +8555,7 @@ fn core_identity_int_to_uuid(conn: &Connection, version: i64, name: &str) -> Res
         // On an upgraded DB a value-remapped child column keeps its declared
         // INTEGER affinity even though it now stores UUID text. We deliberately
         // do NOT rebuild it to TEXT: SQLite has dynamic typing, and an INTEGER
-        // affinity column stores a UUID string (hex with hyphens) verbatim — the
+        // affinity column stores a UUID string (hex with hyphens) verbatim - the
         // affinity rule only coerces strings that are valid integer literals, and
         // a UUID never is. Rebuilding the table to flip the declared type was
         // over-engineering that risked dropping CHECK / UNIQUE constraints and
@@ -8615,13 +8615,13 @@ fn core_identity_int_to_uuid(conn: &Connection, version: i64, name: &str) -> Res
 }
 
 // =============================================================================
-// v65 — poszerzenie CHECK scope_kind o 'agent_runs' (Harness §3.3)
+// v65 - poszerzenie CHECK scope_kind o 'agent_runs' (Harness §3.3)
 // =============================================================================
 //
 // `compliance_retention_policies.scope_kind` ma zaszyty CHECK z listy 7 zakresow
 // (v50). `agent_runs.run_log` bywa danymi osobowymi (wyniki narzedzi CRM/memory),
 // wiec dostaje wlasny zakres retencji. Dodanie nowej wartosci do CHECK wymaga
-// przebudowy tabeli — `compliance_data_subject_retention` ma do niej FK, wiec
+// przebudowy tabeli - `compliance_data_subject_retention` ma do niej FK, wiec
 // rebuild idzie z `foreign_keys=OFF` POZA transakcja (jak rebuildy v56), z
 // `foreign_key_check` przed commitem. Domyslna polityka 30 dni dla zakresu
 // 'agent_runs' jest seedowana przez `compliance::seed_org_compliance_defaults`
@@ -8744,7 +8744,7 @@ fn widen_retention_scope_for_agent_runs(conn: &Connection, version: i64, name: &
 }
 
 // =============================================================================
-// v82 — rebuild api_keys (HMAC verifier + key_type/subject + stable uid) and
+// v82 - rebuild api_keys (HMAC verifier + key_type/subject + stable uid) and
 // widen resource_permissions.subject_type to allow 'api_key'. Self-managed
 // because the table rebuild needs `PRAGMA foreign_keys=OFF` outside a
 // transaction. All legacy api_keys rows are dropped (decision: never used).
@@ -8877,7 +8877,7 @@ fn api_keys_access_v2(conn: &Connection, version: i64, name: &str) -> Result<()>
 }
 
 // =============================================================================
-// v58 — naprawa admina zaseedowanego z nie-UUID id ('1')
+// v58 - naprawa admina zaseedowanego z nie-UUID id ('1')
 // =============================================================================
 //
 // Seed domyslnego admina historycznie wstawial literal id '1' do user_accounts.id
@@ -8922,7 +8922,7 @@ fn repair_admin_non_uuid_id(conn: &Connection, version: i64, name: &str) -> Resu
             }
             // A later table rebuild may have dropped a still-listed child column
             // (e.g. v82 rebuilt `api_keys` without `owner_user_id`). Nothing to
-            // remap then — skip rather than fail on a missing column.
+            // remap then - skip rather than fail on a missing column.
             if !column_exists(&tx, remap.table, remap.column)? {
                 continue;
             }
@@ -9782,7 +9782,7 @@ fn roles_add_permissions(
     Ok(())
 }
 
-// F2 P1.a follow-up — v32 (setup_multi_tenant) created the org_memberships
+// F2 P1.a follow-up - v32 (setup_multi_tenant) created the org_memberships
 // table but did not seed entries for pre-existing admin users. As a result
 // every legacy admin login resolves to `org_context=None` and every
 // dispatch path requiring OrgContext (cameras, recordings, frame_url, ...)
@@ -9805,7 +9805,7 @@ fn backfill_admin_org_memberships(conn: &Connection) -> Result<()> {
     )?;
 
     // Source 2: `user_accounts` table (F2 user mgmt). is_admin OR role='admin'.
-    // Guarded by table-existence probe — F1a installs that never ran user
+    // Guarded by table-existence probe - F1a installs that never ran user
     // mgmt migrations skip this step cleanly.
     let user_accounts_exists: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='user_accounts'",
@@ -9829,7 +9829,7 @@ fn backfill_admin_org_memberships(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F2 P8.a — RODO/GDPR document registry. Stores PDF artifacts generated per
+// F2 P8.a - RODO/GDPR document registry. Stores PDF artifacts generated per
 // organization (short / standard / full variant). The `legal.read` and
 // `legal.write` permission keys are already part of the v32 roles preseed
 // (`org_admin`, `dpo`: read+write; `org_operator`, `org_viewer`: read only),
@@ -9837,13 +9837,13 @@ fn backfill_admin_org_memberships(conn: &Connection) -> Result<()> {
 //
 // Row identity:
 //   * `id`                       UUIDv4 minted by the repo (CHECK on shape)
-//   * `org_id`                   tenant scope; ON DELETE RESTRICT — compliance
+//   * `org_id`                   tenant scope; ON DELETE RESTRICT - compliance
 //                                retention forbids cascading on org delete
 //                                (orgs are soft-deleted at the application layer)
 //   * `variant`                  one of short|standard|full (CHECK)
 //   * `generated_at`             unix epoch milliseconds
 //   * `generated_by_user_id`     composite FK to org_memberships(org_id,user_id),
-//                                ON DELETE RESTRICT — losing a membership must
+//                                ON DELETE RESTRICT - losing a membership must
 //                                not erase the audit trail of generated documents
 //   * `content_hash`             blake3 hex of the PDF bytes (64 lowercase hex, CHECK)
 //   * `pdf_path`                 absolute path on disk
@@ -9878,9 +9878,9 @@ fn create_legal_documents_table(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F2 P6.b — grant `camera.metadata` to operators so they can subscribe to
+// F2 P6.b - grant `camera.metadata` to operators so they can subscribe to
 // ONVIF analytics streams. Admin already received this permission as part of
-// the v32 seed; operator did not. Viewer is intentionally left alone — the
+// the v32 seed; operator did not. Viewer is intentionally left alone - the
 // subscription host fn mutates supervisor state (refcount + spawn pull task)
 // and is therefore not a pure read operation.
 //
@@ -9896,7 +9896,7 @@ fn roles_add_camera_metadata_permission(conn: &Connection) -> Result<()> {
 // `robot.command` / `robot.estop` / `robot.telemetry` on the acting user;
 // without this, even an org admin gets `permission_denied` when driving a
 // robot. Viewer stays read-only (no robot control). Idempotent via
-// `roles_add_permissions` — safe on fresh DBs (the v32 seed already carries
+// `roles_add_permissions` - safe on fresh DBs (the v32 seed already carries
 // these) and on existing DBs created before robots existed.
 fn roles_add_robot_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(
@@ -9906,8 +9906,8 @@ fn roles_add_robot_permissions(conn: &Connection) -> Result<()> {
     )
 }
 
-// v119 — Project Studio ("Projekty"). Every org role may enter the module
-// (`project_studio.read` — per-project access is then gated by project
+// v119 - Project Studio ("Projekty"). Every org role may enter the module
+// (`project_studio.read` - per-project access is then gated by project
 // membership roles), while `project_studio.admin` (creator grants, viewing
 // projects outside membership, orphaned-project takeover) stays with
 // org_admin. Idempotent via `roles_add_permissions`.
@@ -9926,7 +9926,7 @@ fn roles_add_project_studio_permissions(conn: &Connection) -> Result<()> {
     roles_add_permissions(conn, &["org_admin"], &["project_studio.admin"])
 }
 
-// F2 P6.a — ONVIF metadata (Media2 + PullPoint events). The `cameras` table
+// F2 P6.a - ONVIF metadata (Media2 + PullPoint events). The `cameras` table
 // gains a boolean flag indicating whether the device exposes a metadata
 // configuration that produces analytics events. Filled by the wizard when
 // `GetMetadataConfigurations` returns a non-empty list; consumed by the
@@ -9953,7 +9953,7 @@ fn cameras_add_metadata_supported_column(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F2 P3 — reserved persistence table for gate_check decisions. The F2
+// F2 P3 - reserved persistence table for gate_check decisions. The F2
 // runtime keeps the cache purely in-memory (`services::policy::cache`); F3
 // will gate-flip a feature flag that wires reads/writes through this table
 // so cache state survives restarts. Shipping the schema now means the F3
@@ -9970,7 +9970,7 @@ CREATE TABLE IF NOT EXISTS gate_check_cache (
 CREATE INDEX IF NOT EXISTS idx_gate_cache_expires ON gate_check_cache(expires_at);
 "#;
 
-// v42 — Identity Registry dla Sync Ledger. `sync_nodes` opisuje techniczna
+// v42 - Identity Registry dla Sync Ledger. `sync_nodes` opisuje techniczna
 // tozsamosc node/device, `user_identity_keys` przechowuje kryptograficzne
 // klucze uzytkownika, a `node_user_assignments` mapuje kto moze uzywac danego
 // noda. `trusted_nodes` zostaje aktywnym store mesh trust; nowa tabela dostaje
@@ -10049,7 +10049,7 @@ SELECT node_id,
 FROM trusted_nodes;
 "#;
 
-// v43 — fundament Permission Engine dla Sync Ledger. Tabele trzymaja
+// v43 - fundament Permission Engine dla Sync Ledger. Tabele trzymaja
 // minimalny, domenowo-neutralny opis zasobu i relacje dostepu, na ktorych
 // pozniej opieraja sie polityki per addon oraz filtr outbox.
 const SYNC_PERMISSION_ENGINE: &str = r#"
@@ -10135,7 +10135,7 @@ CREATE INDEX IF NOT EXISTS idx_sync_explicit_shares_resource
     ON sync_explicit_shares(org_id, addon_id, resource_type, resource_id, revoked_at);
 "#;
 
-// v44 — Sync Policy. Polityka jest konfigurowana przez TentaFlow, nie przez
+// v44 - Sync Policy. Polityka jest konfigurowana przez TentaFlow, nie przez
 // addon. Najbardziej szczegolny wpis wygrywa: resource > resource_type > addon.
 const SYNC_POLICY: &str = r#"
 CREATE TABLE IF NOT EXISTS sync_policies (
@@ -10203,7 +10203,7 @@ CREATE INDEX IF NOT EXISTS idx_core_sync_captures_operation
     ON __tentaflow_core_sync_captures(operation_id);
 "#;
 
-// v57 — carry the pre-commit HLC stamp on each core capture row so the ledger
+// v57 - carry the pre-commit HLC stamp on each core capture row so the ledger
 // operation drained later reuses the exact timestamp recorded inside the write
 // transaction (not a fresh clock read at drain time), and so the materializer's
 // HLC-LWW comparison sees the originating order.
@@ -10263,7 +10263,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_sync_captures_operation
     ON __tentaflow_blob_sync_captures(operation_id);
 "#;
 
-// v55 — last-writer HLC bookmark per synced resource. Phase B will write the
+// v55 - last-writer HLC bookmark per synced resource. Phase B will write the
 // HLC of the most recently applied operation here so conflict resolution can
 // compare an incoming operation against the resource's current version without
 // replaying the ledger. Additive in phase A: no write path touches it yet.
@@ -10278,7 +10278,7 @@ CREATE TABLE IF NOT EXISTS core_resource_versions (
 );
 "#;
 
-// F2 P2.a — formalise the legal value set for `model_aliases.strategy`.
+// F2 P2.a - formalise the legal value set for `model_aliases.strategy`.
 // The initial schema declared the column without a CHECK constraint, so
 // `round_robin` was already accepted by the storage layer (and the runtime
 // `Strategy::from_db` parser maps the literal to `Strategy::RoundRobin`).
@@ -10291,7 +10291,7 @@ CREATE TABLE IF NOT EXISTS core_resource_versions (
 // RENAME + recreate index). Idempotent at three levels:
 //   * If the live `model_aliases` already has a CHECK that accepts both
 //     values (re-run after success), the rebuild repeats but produces an
-//     equivalent schema — wasted work, never incorrect.
+//     equivalent schema - wasted work, never incorrect.
 //   * `model_aliases_new` is dropped at the start so a half-run from a
 //     previous attempt cannot collide on the staging table name.
 //   * `DROP TABLE IF EXISTS` on the post-rename leftover keeps a partial
@@ -10326,7 +10326,7 @@ fn model_aliases_strategy_round_robin(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F2 P1.a — multi-tenant foundation. Creates the three control tables
+// F2 P1.a - multi-tenant foundation. Creates the three control tables
 // (organizations, roles, org_memberships), seeds the `org-default` row + the
 // five standard roles, then PRAGMA-guards eight existing tables to grow a
 // nullable `org_id` column and backfills every pre-existing row to
@@ -10334,7 +10334,7 @@ fn model_aliases_strategy_round_robin(conn: &Connection) -> Result<()> {
 //   * CREATE TABLE / CREATE INDEX use IF NOT EXISTS.
 //   * Seeds use INSERT OR IGNORE so a second run leaves the rows untouched.
 //   * ADD COLUMN is gated by a PRAGMA table_info probe.
-//   * Backfill UPDATE only touches rows where org_id IS NULL — a second run
+//   * Backfill UPDATE only touches rows where org_id IS NULL - a second run
 //     finds zero such rows and is a no-op.
 // Backfill is small enough (single SQLite UPDATE per table) to run inline;
 // no batching is required because the migration runs inside the per-version
@@ -10494,7 +10494,7 @@ fn setup_multi_tenant(conn: &Connection) -> Result<()> {
     // Step 4 + 5 + 6: per-table ADD COLUMN (PRAGMA-guarded) + backfill +
     // index. The eight target tables hold every row that must scope to a
     // tenant from F2 onward. `addon_installations` lives under the name
-    // `addons` in this schema (sole canonical addon registry — there is no
+    // `addons` in this schema (sole canonical addon registry - there is no
     // separate `addon_installations` table); we use the real name to avoid
     // creating a phantom column on a non-existent table.
     let tables: &[&str] = &[
@@ -10570,7 +10570,7 @@ fn serialize_perms_json(perms: &[&str]) -> String {
     out
 }
 
-// F1c P7 — per-user audit attribution. Existing rows pre-dating this migration
+// F1c P7 - per-user audit attribution. Existing rows pre-dating this migration
 // stay with NULL (system / unknown actor); WASM-driven flow invokes from this
 // point forward carry `state.user_id` so DoD-9 / DoD-10 reports can join the
 // row back to a concrete operator account. NULL remains valid for boot
@@ -10601,7 +10601,7 @@ fn flow_invocations_add_actor_user_id(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F1c P6 — persist the ONVIF device-service URL and the profile token chosen
+// F1c P6 - persist the ONVIF device-service URL and the profile token chosen
 // at `camera_add_v1` time so the credentials-rotation path can re-derive the
 // RTSP URI without forcing the operator to re-run discovery. Both columns
 // are nullable: rows added under `vendor='rtsp'` (or pre-P6 ONVIF rows added
@@ -10635,7 +10635,7 @@ fn cameras_add_onvif_metadata_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F1c P5 — runtime tracking of in-flight and historical flow invocations
+// F1c P5 - runtime tracking of in-flight and historical flow invocations
 // issued via flow_invoke_v1.
 const FLOW_INVOCATIONS: &str = r#"
 CREATE TABLE IF NOT EXISTS flow_invocations (
@@ -10654,17 +10654,17 @@ CREATE INDEX IF NOT EXISTS idx_flow_invocations_addon ON flow_invocations(addon_
 CREATE INDEX IF NOT EXISTS idx_flow_invocations_running ON flow_invocations(status) WHERE status='running';
 "#;
 
-// F1c P4 — policy/claims engine tables. `policy_claims` records DPIA / FRIA
+// F1c P4 - policy/claims engine tables. `policy_claims` records DPIA / FRIA
 // approvals or legal grants issued by an administrator (via CLI). Each claim
 // can be scoped globally (addon NULL) or narrowed to a specific addon and
 // optionally a single namespace / alias id. Claims expire automatically
 // (`valid_until`) and can be revoked at any time (`revoked_at` set non-NULL).
-// `policy_claim_signatures` carries the multi-signer requirement — at least
+// `policy_claim_signatures` carries the multi-signer requirement - at least
 // one signer per required role (typically DPO + supervisor) is enforced by
 // the engine when verifying. `signature_b64` is optional: NULL means manual
 // admin acknowledgment recorded via CLI; populated means a cryptographic
 // Ed25519 signature exists alongside the manual approval (verified
-// opportunistically — manual ack is the contract today, the signature is a
+// opportunistically - manual ack is the contract today, the signature is a
 // future-proofed audit anchor).
 const POLICY_CLAIMS: &str = r#"
 CREATE TABLE IF NOT EXISTS policy_claims (
@@ -10697,12 +10697,12 @@ CREATE TABLE IF NOT EXISTS policy_claim_signatures (
 CREATE INDEX IF NOT EXISTS idx_policy_claim_sig_claim ON policy_claim_signatures(claim_id);
 "#;
 
-// F1c P3 — per-addon per-namespace HNSW vector index registry. The on-disk
+// F1c P3 - per-addon per-namespace HNSW vector index registry. The on-disk
 // HNSW file lives at `file_path` (`<HOME>/.tentaflow/addons/<addon_id>/vectors/
 // <namespace>.usearch`); this table mirrors the (addon_id, namespace) pair to
 // the on-disk file plus the index geometry (`dim`, `metric`) so the namespace
 // can be reopened after process restart without consulting the manifest.
-// `count` is a best-effort cache updated on each upsert/delete — the
+// `count` is a best-effort cache updated on each upsert/delete - the
 // authoritative size lives inside usearch.
 const ADDON_VECTOR_NAMESPACES: &str = r#"
 CREATE TABLE IF NOT EXISTS addon_vector_namespaces (
@@ -10719,7 +10719,7 @@ CREATE TABLE IF NOT EXISTS addon_vector_namespaces (
 CREATE INDEX IF NOT EXISTS idx_addon_vector_ns_addon ON addon_vector_namespaces(addon_id);
 "#;
 
-// v52 — declared metadata field schema for a vector namespace, stored as a JSON
+// v52 - declared metadata field schema for a vector namespace, stored as a JSON
 // array of {name, type, indexed} (the universal FieldSpec). Persisting it lets
 // any access path (get / get_or_create) reconstruct the backend with the right
 // column types, and lets reconciliation diff the manifest against the live
@@ -10728,14 +10728,14 @@ const ADDON_VECTOR_NAMESPACES_FIELDS: &str = r#"
 ALTER TABLE addon_vector_namespaces ADD COLUMN fields_json TEXT NOT NULL DEFAULT '[]';
 "#;
 
-// v53 — whether the namespace carries a sparse vector field (hybrid search).
+// v53 - whether the namespace carries a sparse vector field (hybrid search).
 // Fixed at namespace creation: the backend collection gets a sparse column only
 // when this is 1. 0 = dense-only (default, back-compat).
 const ADDON_VECTOR_NAMESPACES_SPARSE: &str = r#"
 ALTER TABLE addon_vector_namespaces ADD COLUMN sparse INTEGER NOT NULL DEFAULT 0;
 "#;
 
-// F1c P2 — admin-managed allowlist of Ed25519 public keys that may sign
+// F1c P2 - admin-managed allowlist of Ed25519 public keys that may sign
 // addon UI bundles. `key_b64` is the canonical 44-char base64 form (32 raw
 // bytes). The table is intentionally NOT seeded: an empty trust store means
 // no externally-published UI addon installs until an operator explicitly
@@ -10753,18 +10753,18 @@ CREATE TABLE IF NOT EXISTS trusted_publishers (
 CREATE INDEX IF NOT EXISTS idx_trusted_publishers_label ON trusted_publishers(label);
 "#;
 
-// F1b P4 — Merkle hash chain for `audit_log` (DoD-15). Adds two BLOB columns:
-//   - `prev_hash` (32 B) — copy of the previous row's `hash`, or NULL when
+// F1b P4 - Merkle hash chain for `audit_log` (DoD-15). Adds two BLOB columns:
+//   - `prev_hash` (32 B) - copy of the previous row's `hash`, or NULL when
 //     the chain has not started yet (pre-P4 legacy rows).
-//   - `hash` (32 B) — `SHA256(canonical(row) || prev_hash)`.
+//   - `hash` (32 B) - `SHA256(canonical(row) || prev_hash)`.
 //
-// Existing F1a / pre-P4 rows keep NULL in both columns — `audit/verify.rs`
+// Existing F1a / pre-P4 rows keep NULL in both columns - `audit/verify.rs`
 // counts them as `legacy_unchained` so a verify-after-upgrade run does not
 // flag the entire pre-upgrade history as tampered. Every new row written
 // through `audit_log_with_risk` after this migration MUST populate both
 // columns.
 //
-// Idempotent via PRAGMA table_info — re-running the migration on a DB that
+// Idempotent via PRAGMA table_info - re-running the migration on a DB that
 // already has the columns (e.g. partial earlier run that committed the
 // _migrations row separately) is a no-op.
 fn audit_log_add_merkle_chain_columns(conn: &Connection) -> Result<()> {
@@ -10792,11 +10792,11 @@ fn audit_log_add_merkle_chain_columns(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F1b P3.C-2 — add a nullable `source_node_id` column to `frame_pickup_log`
+// F1b P3.C-2 - add a nullable `source_node_id` column to `frame_pickup_log`
 // so the pickup handler can record which peer's HMAC key validated the
 // token (NULL when the token verified locally). The audit query
 // "from which node was this frame fetched?" needs the column even though
-// SQLite has no easy `ADD COLUMN IF NOT EXISTS` — we read PRAGMA
+// SQLite has no easy `ADD COLUMN IF NOT EXISTS` - we read PRAGMA
 // table_info first and skip the ALTER when the column already exists so
 // the migration is idempotent if a partial earlier run committed the
 // _migrations row separately from the ALTER (or if an operator added
@@ -10820,14 +10820,14 @@ fn frame_pickup_log_add_source_node_id(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// F1a M1.W8 — TentaVision recording manager registry. One row per artifact
+// F1a M1.W8 - TentaVision recording manager registry. One row per artifact
 // (snapshot PNG or segment MP4) saved by an addon via `recording_save_*_v1`
 // host functions. `ref` is the public addon-facing identifier
 // (`snap_<uuid>` / `clip_<uuid>`). `file_path` is the absolute on-disk
 // location under `~/.tentaflow/recordings/<camera_id>/{snapshots,segments}/`.
 // `hash_sha256` is content hash for integrity / dedup, `retention_class` is
 // copied from `cameras.retention_class` at save time (audit chain). F1a does
-// no automatic purge — `purged_at` is set by `recording_purge_v1`.
+// no automatic purge - `purged_at` is set by `recording_purge_v1`.
 const RECORDINGS_TABLE: &str = r#"
 CREATE TABLE recordings (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -10851,7 +10851,7 @@ CREATE INDEX idx_recordings_owner ON recordings(owner_addon_id, purged_at);
 CREATE INDEX idx_recordings_camera ON recordings(camera_id, purged_at);
 "#;
 
-// F1a M1.W6 — TentaVision camera ingest registry. One row per camera owned
+// F1a M1.W6 - TentaVision camera ingest registry. One row per camera owned
 // by an addon. F1a only supports `fake_file` vendor (mp4 loop via GStreamer
 // filesrc). `credentials_encrypted` carries opaque AES-GCM blob for vendors
 // that need auth (unused for fake_file). `fps_actual` + `last_frame_at`
@@ -10883,7 +10883,7 @@ CREATE INDEX idx_cameras_owner ON cameras(owner_addon_id, removed_at);
 CREATE INDEX idx_cameras_status ON cameras(status, removed_at);
 "#;
 
-// F1b P1.A — extend `cameras.vendor` CHECK to allow `rtsp` and `onvif` next to
+// F1b P1.A - extend `cameras.vendor` CHECK to allow `rtsp` and `onvif` next to
 // the existing `fake_file`. SQLite cannot ALTER a CHECK constraint in-place,
 // so we rebuild the table: create `cameras_new` with the new CHECK, copy rows
 // 1:1, drop the old table, rename, recreate indexes. Foreign keys are turned
@@ -11001,7 +11001,7 @@ PRAGMA foreign_keys = ON;
 // Adds the 'webrtc' vendor (robot/device backed cameras) to the CHECK. Rebuilds
 // the table because SQLite cannot alter a CHECK in place. Schema mirrors the
 // CURRENT cameras table: CAMERAS_VENDOR_CHECK_LOCAL_SOURCES + the later
-// analysis_fps (v78) and analysis_flow_id (v79) columns. Ungated by feature —
+// analysis_fps (v78) and analysis_flow_id (v79) columns. Ungated by feature -
 // the schema must be identical regardless of build features.
 const CAMERAS_VENDOR_CHECK_WEBRTC: &str = r#"
 PRAGMA foreign_keys = OFF;
@@ -11064,7 +11064,7 @@ CREATE INDEX idx_cameras_org_id ON cameras(org_id);
 PRAGMA foreign_keys = ON;
 "#;
 
-// F1a §6.6 v0.6.0 — readonly aliases per Chunk C decision. Permission was
+// F1a §6.6 v0.6.0 - readonly aliases per Chunk C decision. Permission was
 // renamed from `alias.manage` (rollback removed CRUD ABI) to `alias.read`.
 // Idempotent UPDATEs touch only rows whose string column literally stores
 // `alias.manage`; `addon_declared_permissions.permission_type` uses the
@@ -11084,7 +11084,7 @@ UPDATE addon_declared_permissions
  WHERE permission_type = 'alias.manage';
 "#;
 
-// F1a §6.6 v0.6.0 Chunk C — per-alias visibility scope.
+// F1a §6.6 v0.6.0 Chunk C - per-alias visibility scope.
 // Three levels: `private` (only owner addon may resolve), `restricted`
 // (whitelist in `model_alias_consumers`), `public` (any addon may resolve).
 // PK = alias_id (1:1 with model_aliases). Default `private` from manifest
@@ -11099,7 +11099,7 @@ CREATE TABLE model_alias_visibility (
 );
 "#;
 
-// F1a §6.6 v0.6.0 Chunk C — explicit consumer whitelist for `restricted`
+// F1a §6.6 v0.6.0 Chunk C - explicit consumer whitelist for `restricted`
 // aliases. Owner declares `allowed_consumers = [...]` in manifest; install
 // writes one row per consumer with `granted_by_user_id = NULL` (auto from
 // manifest). Admin can later add/remove rows via M16b. PK guarantees one
@@ -11117,8 +11117,8 @@ CREATE TABLE model_alias_consumers (
 CREATE INDEX idx_alias_consumers_lookup ON model_alias_consumers(consumer_addon_id, alias_id);
 "#;
 
-// F1a §6.6 v0.6.0 Chunk C — per-model visibility. Two levels only
-// (`restricted` default, `public`). `model_id` is a free-form TEXT key —
+// F1a §6.6 v0.6.0 Chunk C - per-model visibility. Two levels only
+// (`restricted` default, `public`). `model_id` is a free-form TEXT key -
 // no FK because there is no `models` table in v0.6.0; the registry of
 // "known model ids" lives in services + manual config. `restricted` is
 // the default at the SQL layer so unknown models cannot be reached by
@@ -11132,7 +11132,7 @@ CREATE TABLE model_visibility (
 );
 "#;
 
-// F1a §6.6 v0.6.0 Chunk C — model consumer whitelist (symmetric to
+// F1a §6.6 v0.6.0 Chunk C - model consumer whitelist (symmetric to
 // `model_alias_consumers`). `model_id` TEXT free-form (no FK).
 const MODEL_CONSUMERS: &str = r#"
 CREATE TABLE model_consumers (
@@ -11147,7 +11147,7 @@ CREATE TABLE model_consumers (
 CREATE INDEX idx_model_consumers_lookup ON model_consumers(consumer_addon_id, model_id);
 "#;
 
-// F1a §6.6 v0.6.0 Chunk C — consumer-side declaration `[[uses_alias]]`.
+// F1a §6.6 v0.6.0 Chunk C - consumer-side declaration `[[uses_alias]]`.
 // `alias_target_name` stores the alias name (not id) because a consumer
 // can declare its intent to use an alias BEFORE that alias' owner addon
 // is installed; the row then stays `pending` until reconciliation runs
@@ -11171,7 +11171,7 @@ CREATE INDEX idx_addon_uses_alias_target ON addon_uses_alias(alias_target_name, 
 CREATE INDEX idx_addon_uses_alias_addon ON addon_uses_alias(addon_id, grant_status);
 "#;
 
-// F1a §6.6 v0.6.0 Chunk C — consumer-side declaration `[[uses_model]]`.
+// F1a §6.6 v0.6.0 Chunk C - consumer-side declaration `[[uses_model]]`.
 // Same pending/reconcile pattern as `addon_uses_alias` but keyed on the
 // free-form `model_id` string. `model_visibility` defaults to
 // `restricted`, so unknown-model declarations stay `pending` until an
@@ -11206,7 +11206,7 @@ FROM model_aliases
 WHERE alias IN ('teams-stt', 'teams-tts', 'teams-summary', 'teams-vision-face', 'teams-vision-emotion');
 "#;
 
-// F1a §6.5 — tabela powiazania aliasu z wlascicielem (addon lub manual).
+// F1a §6.5 - tabela powiazania aliasu z wlascicielem (addon lub manual).
 // Pozwala odroznic aliasy stworzone automatycznie przez install addonu od
 // tych wpisanych recznie przez admina (M1.W5 zacznie ja zasilac).
 const MODEL_ALIAS_OWNERS: &str = r#"
@@ -11219,7 +11219,7 @@ CREATE TABLE model_alias_owners (
 CREATE INDEX idx_alias_owners_addon ON model_alias_owners(owner_type, owner_id);
 "#;
 
-// F1a §6.5 — log wywolan aliasow AI. Kazdy alias_call (M1.W6) zapisuje
+// F1a §6.5 - log wywolan aliasow AI. Kazdy alias_call (M1.W6) zapisuje
 // rekord z target_used, request_id, fallback_chain_position; pozwala na
 // debug fallback chain w UI M16 i metryki per alias.
 const ALIAS_CALLS: &str = r#"
@@ -11249,10 +11249,10 @@ CREATE INDEX idx_alias_calls_request_id ON alias_calls(request_id);
 CREATE INDEX idx_alias_calls_fallback ON alias_calls(alias_id, fallback_used) WHERE fallback_used=1;
 "#;
 
-// F1a §6.5 — historia zmian aliasu (before/after snapshot, change_type,
+// F1a §6.5 - historia zmian aliasu (before/after snapshot, change_type,
 // reason). UI M16 (alias detail panel) pokazuje audit trail; admin moze
 // rollback przez wstawienie nowego rekordu z before_snapshot.
-// Brak FK na model_aliases — alias mogl byc juz usuniety, ale historia
+// Brak FK na model_aliases - alias mogl byc juz usuniety, ale historia
 // musi pozostac (compliance F1a §6.2.Y).
 const MODEL_ALIAS_CHANGES: &str = r#"
 CREATE TABLE model_alias_changes (
@@ -11273,7 +11273,7 @@ CREATE INDEX idx_alias_changes_alias ON model_alias_changes(alias_id);
 CREATE INDEX idx_alias_changes_user_ts ON model_alias_changes(changed_by_user_id, ts);
 "#;
 
-// F1a §6.6 — change history for direct model access control, mirroring
+// F1a §6.6 - change history for direct model access control, mirroring
 // `model_alias_changes` for the model subtree. Records visibility flips and
 // consumer grant/revoke events as before/after JSON snapshots so the admin
 // Access panel can render an audit trail (compliance F1a §6.2.Y).
@@ -11296,7 +11296,7 @@ CREATE INDEX idx_model_visibility_changes_model ON model_visibility_changes(mode
 CREATE INDEX idx_model_visibility_changes_user_ts ON model_visibility_changes(changed_by_user_id, ts);
 "#;
 
-// F1a §6.5 — wykonanie migracji per-addon SQL storage. PRIMARY KEY
+// F1a §6.5 - wykonanie migracji per-addon SQL storage. PRIMARY KEY
 // (addon_id, migration_name) zapewnia idempotencje. Hash chroni przed
 // "podmiana" tresci migracji po jej aplikacji.
 const ADDON_MIGRATIONS_APPLIED: &str = r#"
@@ -11314,7 +11314,7 @@ CREATE TABLE addon_migrations_applied (
 CREATE INDEX idx_addon_migrations_status ON addon_migrations_applied(addon_id, status);
 "#;
 
-// F1a §6.5 — log pickupow surowych ramek (frame_ref) przez serwisy AI.
+// F1a §6.5 - log pickupow surowych ramek (frame_ref) przez serwisy AI.
 // Token zawarty w frame_ref ma TTL; rdzen weryfikuje go przy pickupie
 // i loguje wynik (ok / token_invalid / token_expired / frame_purged /
 // unauthorized). UI compliance M22 pokazuje time-to-pickup.
@@ -11334,12 +11334,12 @@ CREATE INDEX idx_frame_pickup_service_ts ON frame_pickup_log(service_id, picked_
 "#;
 
 // Rozszerzenie audit_log o pola wymagane przez F1a §6.2.Y:
-// - risk_class — klasyfikacja RODO (A/B/C/unclassified); wpisy klasy B/C maja
+// - risk_class - klasyfikacja RODO (A/B/C/unclassified); wpisy klasy B/C maja
 //   indeks partial dla szybkich kwerend zgodnosciowych.
-// - related_claim_id — powiazanie wpisu z claim (gate evaluation, F2).
-// - request_id — korelacja wielu wpisow w obrebie jednego wywolania service_call
+// - related_claim_id - powiazanie wpisu z claim (gate evaluation, F2).
+// - request_id - korelacja wielu wpisow w obrebie jednego wywolania service_call
 //   lub spans flow execution.
-// SQLite nie wspiera CHECK przy ALTER TABLE — walidacja po stronie Rust w
+// SQLite nie wspiera CHECK przy ALTER TABLE - walidacja po stronie Rust w
 // audit/mod.rs (RiskClass enum).
 const AUDIT_LOG_RISK_CLASS: &str = r#"
 ALTER TABLE audit_log ADD COLUMN risk_class TEXT NOT NULL DEFAULT 'unclassified';
@@ -11362,7 +11362,7 @@ ALTER TABLE flow_node_templates ADD COLUMN params_schema TEXT;
 "#;
 
 // progress_message: krotki status text aktualizowany przez supervisor /
-// detached deploy task podczas Starting (np. "warming up — alive 30s,
+// detached deploy task podczas Starting (np. "warming up - alive 30s,
 // waiting for /v1/models"). GUI snapshot pokazuje obok statusu, zeby
 // user widzial PROGRES startu serwisu (vLLM cold start ~3 min, klient
 // inaczej widzi tylko "Starting" przez kilka minut bez feedbacku).
@@ -11400,9 +11400,9 @@ UPDATE flow_versions
 // Squashed v1 mial uproszczona schema deployments (brak: deploy_id unique,
 // node_id, phase, progress_pct, image_tag, container_name, user_id; pole
 // `error_text` zamiast `error_message`). Repository i log_bus pisza do
-// pelnego zestawu kolumn — bez tego startup czysci stale rows wybucha
+// pelnego zestawu kolumn - bez tego startup czysci stale rows wybucha
 // "no such column: error_message" i kazdy deploy progress update padl
-// niewidocznie. deployments to log historii — drop+recreate akceptowalne.
+// niewidocznie. deployments to log historii - drop+recreate akceptowalne.
 const DEPLOYMENTS_FULL_COLUMNS: &str = r#"
 DROP INDEX IF EXISTS idx_deployments_slug;
 DROP TABLE IF EXISTS deployments;
@@ -11496,7 +11496,7 @@ CREATE INDEX IF NOT EXISTS idx_deployments_node ON deployments(node_id);
 CREATE INDEX IF NOT EXISTS idx_deployments_target_service ON deployments(target_service_id);
 "#;
 
-// SQLite nie pozwala na ALTER TABLE dla CHECK constraintu — robimy klasyczne
+// SQLite nie pozwala na ALTER TABLE dla CHECK constraintu - robimy klasyczne
 // rebuild-via-temp-table. flow_executions to log historii, mozna stracic
 // rzedy ktore i tak juz padly na CHECK (status='completed' nigdy do bazy
 // nie trafil).
@@ -12448,7 +12448,7 @@ CREATE INDEX IF NOT EXISTS idx_scheduled_runs_status
     ON scheduled_runs(status);
 "#;
 
-/// Bazowy schemat scheduled_jobs (sprzed v89, bez kolumny org_id) — udostepniony testom
+/// Bazowy schemat scheduled_jobs (sprzed v89, bez kolumny org_id) - udostepniony testom
 /// schedulera, by mogly zbudowac tabele bez calego init-chaina migracji.
 #[cfg(test)]
 pub fn scheduled_jobs_schema_for_test() -> &'static str {
@@ -12884,7 +12884,7 @@ BEGIN
 END;
 "#;
 
-// v62 — `compliance_ai_tool_calls.llm_tool_call_id`: model-issued call id
+// v62 - `compliance_ai_tool_calls.llm_tool_call_id`: model-issued call id
 // (`LlmToolCall.id`) recorded next to the execution result. Kept apart from
 // the UUID primary key because prompt-mode ids are deterministic content
 // hashes and may repeat across events.
@@ -12892,7 +12892,7 @@ const COMPLIANCE_AI_TOOL_CALLS_LLM_CALL_ID: &str = r#"
 ALTER TABLE compliance_ai_tool_calls ADD COLUMN llm_tool_call_id TEXT NULL;
 "#;
 
-// v66 — agent + cross-event correlation on AI audit events (Harness §3.1 /
+// v66 - agent + cross-event correlation on AI audit events (Harness §3.1 /
 // §3.4): the gateway-aware LlmDispatcherImpl opens one compliance_ai_events row
 // per `execute_chat`, so a single agent run that loops the model N times
 // stitches all N events together by `agent_run_id`. For the common (non-agent)
@@ -12936,17 +12936,17 @@ fn add_ai_events_agent_context(conn: &Connection, version: i64, name: &str) -> R
     Ok(())
 }
 
-// v40 — `platform_locales`: katalog jezykow interfejsu per organizacja.
+// v40 - `platform_locales`: katalog jezykow interfejsu per organizacja.
 // Tabela trzyma kody ISO 639-1 dostepne dla danej organizacji oraz wskazuje
 // jezyk domyslny. Dane sluza warstwie aplikacyjnej do walidacji kompletnosci
 // tlumaczen w `role_catalog.name_translations` i pozniej w innych tabelach
 // platformy (stanowiska, etykiety addonow). SQLite nie wymusza obecnosci
-// kluczy JSON dla wszystkich locale — kontrolka jest po stronie Rust
+// kluczy JSON dla wszystkich locale - kontrolka jest po stronie Rust
 // (services/role_catalog), tu seedujemy startowy zestaw pl + en.
 //
 // Czesciowy unikalny indeks `idx_platform_locales_one_default_per_org`
 // gwarantuje ze w danej organizacji jest dokladnie jeden jezyk z
-// `is_default = 1` — bez tego UI mialby ambiwalentny fallback.
+// `is_default = 1` - bez tego UI mialby ambiwalentny fallback.
 const PLATFORM_LOCALES_SCHEMA: &str = r#"
 CREATE TABLE platform_locales (
   id            TEXT PRIMARY KEY,
@@ -12971,20 +12971,20 @@ VALUES
    'org-default', 'en', 'English', 0, 1);
 "#;
 
-// v41 — `role_catalog`: globalny, administrowalny katalog rol funkcjonalnych
+// v41 - `role_catalog`: globalny, administrowalny katalog rol funkcjonalnych
 // w organizacji. Rola opisuje *funkcje* osoby (np. handlowiec, PM techniczny,
 // architekt) niezaleznie od stanowiska w drzewie organizacyjnym. Stanowiska
 // i tabele typu `responsible_persons` w CRM bedaca referencja do wpisu z tego
 // katalogu.
 //
 // `name_translations` i `description_translations` trzymane jako JSON
-// (`{"pl":"...","en":"..."}`) — SQLite nie ma JSONB, walidujemy `json_valid`,
+// (`{"pl":"...","en":"..."}`) - SQLite nie ma JSONB, walidujemy `json_valid`,
 // pelna walidacja kompletnosci kluczy wzgledem `platform_locales` zyje w
 // `services/role_catalog/repo.rs`. Seed zapewnia komplet pl + en dla wszystkich
 // 14 rol z dokumentu `00-platform-roles-catalog.md`.
 //
 // `default_visibility_scope` dziedziczy sie do reguly P2 (permissions) jako
-// startowa propozycja — admin moze zmienic w UI bez modyfikacji katalogu.
+// startowa propozycja - admin moze zmienic w UI bez modyfikacji katalogu.
 // `is_manager` jest uzywane przez O1 do layoutu drzewa stanowisk; nie wplywa
 // bezposrednio na uprawnienia (te zyja w P2 jako reguly `flag:is_manager`).
 const ROLE_CATALOG_SCHEMA: &str = r#"
@@ -13023,17 +13023,17 @@ INSERT INTO role_catalog (id, org_id, slug, kind, name_translations, description
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','handlowiec_l1','sales',
  json_object('pl','Handlowiec L1','en','Sales Rep L1'),
- json_object('pl','Junior — podstawowa rola sprzedazowa, prowadzi wlasne dealy','en','Junior — entry-level sales role, owns their own deals'),
+ json_object('pl','Junior - podstawowa rola sprzedażowa, prowadzi własne dealy','en','Junior - entry-level sales role, owns their own deals'),
  'i-briefcase', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','handlowiec_l2','sales',
  json_object('pl','Handlowiec L2','en','Sales Rep L2'),
- json_object('pl','Mid — samodzielnie prowadzi dealy oraz wspiera juniorow','en','Mid-level — runs deals independently and supports juniors'),
+ json_object('pl','Mid - samodzielnie prowadzi dealy oraz wspiera juniorów','en','Mid-level - runs deals independently and supports juniors'),
  'i-briefcase', 0, 'own'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','sales_lead','sales',
- json_object('pl','Lider sprzedazy','en','Sales Lead'),
- json_object('pl','Kierownik sekcji sprzedazowej, prowadzi zespol handlowcow','en','Manages a sales section and a team of sales reps'),
+ json_object('pl','Lider sprzedaży','en','Sales Lead'),
+ json_object('pl','Kierownik sekcji sprzedażowej, prowadzi zespół handlowców','en','Manages a sales section and a team of sales reps'),
  'i-users', 1, 'section'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','pm_technical','technical',
@@ -13043,65 +13043,65 @@ INSERT INTO role_catalog (id, org_id, slug, kind, name_translations, description
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','architect_senior','technical',
  json_object('pl','Architekt senior','en','Senior Architect'),
- json_object('pl','Architekt rozwiazan, odpowiada za design techniczny','en','Solutions architect responsible for technical design'),
+ json_object('pl','Architekt rozwiązań, odpowiada za design techniczny','en','Solutions architect responsible for technical design'),
  'i-cube', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','consultant_technical','technical',
  json_object('pl','Konsultant techniczny','en','Technical Consultant'),
- json_object('pl','Konsultant doradzajacy klientowi w obszarze technicznym','en','Consultant advising the client on technical matters'),
+ json_object('pl','Konsultant doradzający klientowi w obszarze technicznym','en','Consultant advising the client on technical matters'),
  'i-headset', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','developer','technical',
  json_object('pl','Programista','en','Developer'),
- json_object('pl','Programista realizujacy implementacje na projekcie','en','Developer implementing project work'),
+ json_object('pl','Programista realizujący implementację na projekcie','en','Developer implementing project work'),
  'i-code', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','qa','technical',
  json_object('pl','Tester QA','en','QA Engineer'),
- json_object('pl','Odpowiada za testy i jakosc dostarczanych rozwiazan','en','Responsible for testing and quality of delivered solutions'),
+ json_object('pl','Odpowiada za testy i jakość dostarczanych rozwiązań','en','Responsible for testing and quality of delivered solutions'),
  'i-bug', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','section_director','management',
  json_object('pl','Dyrektor sekcji','en','Section Director'),
- json_object('pl','Dyrektor odpowiedzialny za sekcje organizacyjna','en','Director responsible for an organizational section'),
+ json_object('pl','Dyrektor odpowiedzialny za sekcję organizacyjną','en','Director responsible for an organizational section'),
  'i-building', 1, 'section'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','sales_director','management',
- json_object('pl','Dyrektor sprzedazy','en','Sales Director'),
- json_object('pl','Dyrektor pionu sprzedazy, nadzoruje wiele sekcji','en','Sales department director, oversees multiple sections'),
+ json_object('pl','Dyrektor sprzedaży','en','Sales Director'),
+ json_object('pl','Dyrektor pionu sprzedaży, nadzoruje wiele sekcji','en','Sales department director, oversees multiple sections'),
  'i-chart', 1, 'department'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','ceo','management',
  json_object('pl','Prezes','en','CEO'),
- json_object('pl','Prezes zarzadu, najwyzszy poziom decyzyjny','en','Chief Executive Officer, top decision-making level'),
+ json_object('pl','Prezes zarządu, najwyższy poziom decyzyjny','en','Chief Executive Officer, top decision-making level'),
  'i-crown', 1, 'all'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','decision_maker','external',
  json_object('pl','Decydent klienta','en','Client Decision Maker'),
- json_object('pl','Osoba po stronie klienta podejmujaca decyzje zakupowe','en','Person on the client side making purchasing decisions'),
+ json_object('pl','Osoba po stronie klienta podejmująca decyzje zakupowe','en','Person on the client side making purchasing decisions'),
  'i-user-check', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','influencer','external',
  json_object('pl','Influencer po stronie klienta','en','Client Influencer'),
- json_object('pl','Osoba wplywajaca na decyzje klienta, bez bezposredniej decyzyjnosci','en','Person influencing client decisions without direct authority'),
+ json_object('pl','Osoba wpływająca na decyzje klienta, bez bezpośredniej decyzyjności','en','Person influencing client decisions without direct authority'),
  'i-user', 0, 'assigned'),
 (lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))),2) || '-' || substr('89ab',abs(random()) % 4 + 1, 1) || substr(lower(hex(randomblob(2))),2) || '-' || lower(hex(randomblob(6))),
  'org-default','power_user_sponsor','external',
- json_object('pl','Sponsor wewnetrzny u klienta','en','Internal Sponsor at Client'),
- json_object('pl','Kluczowy uzytkownik i sponsor wdrozenia po stronie klienta','en','Key user and rollout sponsor on the client side'),
+ json_object('pl','Sponsor wewnętrzny u klienta','en','Internal Sponsor at Client'),
+ json_object('pl','Kluczowy użytkownik i sponsor wdrożenia po stronie klienta','en','Key user and rollout sponsor on the client side'),
  'i-user-cog', 0, 'assigned');
 "#;
 
-// v141 — TentaBus core plane, rewritten for plan-app-platform §1.4/W3:
+// v141 - TentaBus core plane, rewritten for plan-app-platform §1.4/W3:
 // TentaBus becomes a multi-instance native app, so every row of this
-// administrative table must be attributed to the instance that owns it —
+// administrative table must be attributed to the instance that owns it -
 // `instance_id` (the addon instance id, `tentabus-<8hex>`) leads the PRIMARY
 // KEY. `bus_groups` is GONE from this table/database: consumer-group
 // bookkeeping (commit mode, pause flag) is node-local by construction and
 // now lives in the per-instance `tentabus.db` (`bus::db::migrate`,
-// `bus::db::STEPS` v1) instead — see plan-app-platform §1.4 "Moves to the
+// `bus::db::STEPS` v1) instead - see plan-app-platform §1.4 "Moves to the
 // per-instance tentabus.db". Idempotent via `CREATE TABLE/INDEX IF NOT
-// EXISTS` — safe to re-run against an already-migrated database.
+// EXISTS` - safe to re-run against an already-migrated database.
 //
 // The `durability_class` column is folded into this CREATE rather than
 // added by a follow-up ALTER: the separate step (formerly migration v143,
@@ -13117,13 +13117,13 @@ INSERT INTO role_catalog (id, org_id, slug, kind, name_translations, description
 //
 // COORDINATION: shape (column names/types/PK) is a byte-for-byte match of
 // `db/repository.rs`'s `DbBusTopic` + `BUS_TOPIC_COLUMNS` raw-SQL column
-// list (runtime-built SQL strings — a rename here is a silent "no such
+// list (runtime-built SQL strings - a rename here is a silent "no such
 // column" at runtime, not a compile error). Deliberately no CHECK
 // constraints beyond PK/NOT NULL and no FK to `organizations`: `bus::topics`
 // already validates ranges and enum strings in Rust before an INSERT/UPDATE
 // reaches here (partitions 1-256, replication_factor 1-7 clamped, enum
 // fields via `as_str()`), and `bus/mod.rs` tests exercise topics under
-// `org_id = "org-1"`, which never exists in `organizations` — an FK would
+// `org_id = "org-1"`, which never exists in `organizations` - an FK would
 // reject every one of them. Replica node assignment (PLAN §4.1
 // `replicas: [node_id]`) is NOT a column here: it lives in the Sync Ledger
 // (`CoreSyncResourceKind::BusPartitionAssignment`, M2 scope), not in this
@@ -13150,7 +13150,7 @@ CREATE TABLE IF NOT EXISTS bus_topics (
     durability             TEXT NOT NULL,
     -- NULL means `durability` is an explicit admin override that bypassed
     -- class resolution; a value means `durability` was derived from that
-    -- class. The distinction cannot be recomputed from `durability` alone —
+    -- class. The distinction cannot be recomputed from `durability` alone -
     -- `TopicConfig::durability_explicit` reports it, and without the column
     -- every row read back after a restart claims to be an explicit override.
     durability_class       TEXT,
@@ -13167,7 +13167,7 @@ CREATE INDEX IF NOT EXISTS idx_bus_topics_scope
     ON bus_topics(instance_id, org_id, environment);
 "#;
 
-/// v174 — which generation a topic delete removed. `core.bus_topic` ops are
+/// v174 - which generation a topic delete removed. `core.bus_topic` ops are
 /// ordered by (generation concerned, HLC); for a deleted name the stored
 /// side of that key is the removed generation, which the delete's own HLC
 /// cannot stand in for (a re-creation stamped before a concurrent delete of
@@ -13193,7 +13193,7 @@ CREATE TABLE IF NOT EXISTS bus_topic_tombstones (
 /// (`core_materializer::bus_topic_op_wins`). Every placement records
 /// the incarnation it was proposed for (`topic_generation`). `0` on both is
 /// the incarnation of every topic created before this migration.
-/// v175 — each replica's epoch slot per partition
+/// v175 - each replica's epoch slot per partition
 /// (`bus::replication::assignment::PartitionAssignment::epoch_slots`), a JSON
 /// object. Existing rows start empty: the replication layer derives their
 /// slots from the row itself and stores them with the next change it mints.
@@ -13201,7 +13201,7 @@ const BUS_ASSIGNMENT_EPOCH_SLOTS: &str = r#"
 ALTER TABLE bus_partition_assignments ADD COLUMN epoch_slots TEXT NOT NULL DEFAULT '{}';
 "#;
 
-/// v176 — a topic's free-text description and its author, and which
+/// v176 - a topic's free-text description and its author, and which
 /// versions of a schema subject are deprecated. Both tables replicate as
 /// whole LWW rows (`core.bus_topic`, `core.bus_schema_subject`), so the new
 /// columns ride inside the existing `row_json` payloads. The deprecated
@@ -13231,7 +13231,7 @@ CREATE TABLE IF NOT EXISTS bus_schema_subject_tombstones (
 );
 "#;
 
-/// v177 — an addon is its own kind of subject in a topic's access list
+/// v177 - an addon is its own kind of subject in a topic's access list
 /// (owner decision P6, SUM/tentabus/DECYZJE-2026-09-22.md). Until now the bus
 /// authorizer looked an addon's calls up as `subject_type = 'user'` with the
 /// addon id, so the only way to restrict an addon was a row pretending to be
@@ -13241,16 +13241,16 @@ CREATE TABLE IF NOT EXISTS bus_schema_subject_tombstones (
 ///
 /// The old stand-in rows are deliberately NOT rewritten to `'addon'`: a
 /// rewrite here would happen on each node apart from the sync ledger, which
-/// still carries the `'user'` operation and replays it — on a node joining
-/// later, rebuilt from the ledger, or installing the addon later — so an
+/// still carries the `'user'` operation and replays it - on a node joining
+/// later, rebuilt from the ledger, or installing the addon later - so an
 /// addon deny would silently turn into default allow there. Instead
 /// `resource_permissions::check_action` keeps applying a `'user'` DENY row
 /// to the addon with that id (fail closed), and only an `'addon'` row can
 /// allow one; that holds identically on every node and in every replay.
 ///
 /// SYNC: a node that has not taken this rung rejects a replicated `'addon'`
-/// row at the CHECK — the inbox records the operation as a conflict and that
-/// node keeps evaluating addons as users — so the nodes of a mesh must be
+/// row at the CHECK - the inbox records the operation as a conflict and that
+/// node keeps evaluating addons as users - so the nodes of a mesh must be
 /// upgraded together for an addon rule to hold everywhere.
 const TOPIC_ACL_ADDON_SUBJECTS: &str = "
 DROP INDEX IF EXISTS idx_resperm_subject;
@@ -13277,7 +13277,7 @@ CREATE INDEX idx_resperm_subject ON resource_permissions(subject_type, subject_i
 CREATE INDEX idx_resperm_resource ON resource_permissions(resource_type, resource_id);
 ";
 
-/// v179 — `bus_schema_subjects.schema_type` also accepts `'xsd'` and
+/// v179 - `bus_schema_subjects.schema_type` also accepts `'xsd'` and
 /// `'hl7v2_profile'` (TentaBus F4 B0). SQLite cannot alter a CHECK, so the
 /// table is rebuilt; every row and column (176's `deprecated_versions_json`
 /// and `generation` included) is copied unchanged. `bus_schema_versions`
@@ -13366,22 +13366,22 @@ ALTER TABLE bus_topics ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE bus_partition_assignments ADD COLUMN topic_generation INTEGER NOT NULL DEFAULT 0;
 "#;
 
-/// v142 — TentaBus M2 replication (`SUM/tentabus/PLAN-M2.md` §1c/§2,
+/// v142 - TentaBus M2 replication (`SUM/tentabus/PLAN-M2.md` §1c/§2,
 /// K-M2-4): `bus_partition_assignments` is a MATERIALIZATION of the sync
 /// ledger's `CoreSyncResourceKind::BusPartitionAssignment` resource, not a
-/// second source of truth — every write to this table goes through
+/// second source of truth - every write to this table goes through
 /// capture -> ledger -> `core_materializer::apply_bus_partition_assignment`
 /// (wave 1, agent L), never a direct `INSERT`/`UPDATE` from `bus/mod.rs` or
 /// `bus::replication`. `isr` is a fast-changing snapshot kept here for the
 /// M06 UI and for "candidate must be in the last assignment's ISR"
-/// (PLAN-M2 §0 K-M2-3) — it is pushed to the ledger only alongside a
+/// (PLAN-M2 §0 K-M2-3) - it is pushed to the ledger only alongside a
 /// leader or replica-set change, never on every shrink/expand (PLAN-M2 §2:
 /// pushing it on every ISR change would turn the ledger into a streaming
 /// channel, exactly what PLAN §1.2 warns against).
 ///
 /// `replicas`/`isr` are JSON arrays (stable order for `replicas`) rather
 /// than a satellite table, matching `bus_topics`' own precedent of storing
-/// small structured config as a single column instead of normalizing it —
+/// small structured config as a single column instead of normalizing it -
 /// nothing here needs to filter/join on individual replica node ids in
 /// SQL, only read the whole set for one partition at a time (UI, election
 /// candidate check).
@@ -13389,7 +13389,7 @@ ALTER TABLE bus_partition_assignments ADD COLUMN topic_generation INTEGER NOT NU
 /// No `environment` FK/CHECK: `bus_topics.environment` already fences
 /// which nodes may be assigned (`create_topic` filters replica candidates
 /// to the topic's own environment, PLAN-M2 §1b's "Fencing środowisk" point
-/// 1) — this table trusts that upstream decision the same way it trusts
+/// 1) - this table trusts that upstream decision the same way it trusts
 /// `bus_topics` for every other per-topic config.
 ///
 /// `instance_id` leads the PK (plan-app-platform §1.4/W3): each TentaBus
@@ -13418,10 +13418,10 @@ CREATE INDEX IF NOT EXISTS idx_bus_assign_node
 /// SUM/tentabus/POLITYKI-POL.md (field-level bus access policies, decided
 /// 01.09.2026): one row = "this subject may write/read only these top-level
 /// JSON fields on this topic". `subject_type='any'` + `subject_id='*'` is the
-/// topic-wide wildcard row (a real user_id — always a generated id in this
-/// codebase — can never literally equal `'*'`, so the sentinel cannot
+/// topic-wide wildcard row (a real user_id - always a generated id in this
+/// codebase - can never literally equal `'*'`, so the sentinel cannot
 /// collide with a real subject). No row for a given (topic, subject,
-/// direction) means unrestricted — this feature is opt-in per topic/subject,
+/// direction) means unrestricted - this feature is opt-in per topic/subject,
 /// not a new default-deny (mirrors `resource_permissions`' default-allow
 /// philosophy). `fields_json`/`required_fields_json` are JSON arrays of
 /// plain top-level field names (owner decision: no nested-path support in
@@ -13448,7 +13448,7 @@ CREATE INDEX IF NOT EXISTS idx_bus_field_policies_lookup
 "#;
 
 /// SUM/tentabus/PLAN-F3.md §2 (schema registry, decided 02.09.2026): two
-/// tables — `bus_schema_subjects` (mutable per-subject config: type,
+/// tables - `bus_schema_subjects` (mutable per-subject config: type,
 /// compatibility mode, soft-delete via `deprecated_at_ms`) and
 /// `bus_schema_versions` (immutable version rows, monotonic per subject
 /// starting at 1). Same rationale as `bus_field_policies` for the missing
@@ -13464,7 +13464,7 @@ CREATE INDEX IF NOT EXISTS idx_bus_field_policies_lookup
 /// disambiguating within the instance's own org, not across instances
 /// (plan-app-platform §1.4/W3, R5: a record only ever lives in the
 /// partition of the instance that produced it, and validation resolves
-/// `schema_ref_id` through that instance's own registry — two instances
+/// `schema_ref_id` through that instance's own registry - two instances
 /// minting the same `schema_ref_id` for different content is safe by
 /// design).
 const BUS_SCHEMA_REGISTRY: &str = r#"
@@ -13500,11 +13500,11 @@ CREATE INDEX IF NOT EXISTS idx_bus_schema_versions_subject
     ON bus_schema_versions(instance_id, org_id, subject, version DESC);
 "#;
 
-/// v154 — PLAN §7.1 per-org quotas. `bus::quota::QuotaManager` is pure
+/// v154 - PLAN §7.1 per-org quotas. `bus::quota::QuotaManager` is pure
 /// in-memory state (`DashMap<org_id, OrgBuckets>` plus its token buckets),
 /// so before this table every `QuotaSet` an operator issued was lost on the
 /// next restart and the org silently fell back to `QuotaConfig::default()`
-/// — the configured ceiling reverting to the default without any signal is
+/// - the configured ceiling reverting to the default without any signal is
 /// worse than never having accepted the setting. `bus::quota::
 /// load_persisted_quotas` reads this table back into the manager at
 /// `BusService::new` time; `bus::quota::persist_org_quota` writes it.
@@ -13512,7 +13512,7 @@ CREATE INDEX IF NOT EXISTS idx_bus_schema_versions_subject
 /// `instance_id` leads the PK for the same reason it does in `bus_topics`
 /// (plan-app-platform §1.4/W3): each TentaBus instance carries its own
 /// quota for the same org, and instance teardown removes exactly its own
-/// rows (`bus_quotas_delete_by_instance`). No separate index — the PK
+/// rows (`bus_quotas_delete_by_instance`). No separate index - the PK
 /// prefix already serves both the per-instance startup scan and the
 /// per-(instance, org) lookup.
 ///
@@ -13521,7 +13521,7 @@ CREATE INDEX IF NOT EXISTS idx_bus_schema_versions_subject
 /// node's engine admits (its token buckets, its disk), and the mesh has no
 /// `CoreSyncResourceKind` for it. An operator who wants the same ceiling on
 /// every node sets it on every node, exactly as they did before this table
-/// existed — the change here is durability, not replication.
+/// existed - the change here is durability, not replication.
 ///
 /// Byte columns are `INTEGER` (SQLite has no u64): `bus::quota` clamps at
 /// `i64::MAX` on the way in rather than wrapping, see `quota_bytes_to_i64`.
@@ -13549,7 +13549,7 @@ CREATE TABLE IF NOT EXISTS bus_org_quotas (
 ///
 /// `bus_topics.schema_id`/`.validation` have been wire-settable since M1
 /// (`dispatch/bus.rs::topic_options_from_wire`, the UI's free-text
-/// `schema_id` field next to the `validation` dropdown) — long before this
+/// `schema_id` field next to the `validation` dropdown) - long before this
 /// migration's two tables gave `schema_id` anything to actually resolve
 /// against. `bus_schema_subjects` is created a few statements above, IN THE
 /// SAME TRANSACTION, and is therefore still empty at the point this UPDATE
@@ -13558,7 +13558,7 @@ CREATE TABLE IF NOT EXISTS bus_org_quotas (
 /// `bus::mod::publish`'s F3 enforcement lands (`cfg.validation != Off`
 /// requires the bound subject to resolve, else `SchemaNotFound`), such a row
 /// would turn EVERY publish to that topic into a hard failure instead of the
-/// warn/dlq behavior the operator actually configured — this UPDATE resets
+/// warn/dlq behavior the operator actually configured - this UPDATE resets
 /// it to `off` here so upgrading past v144 can never silently break a
 /// producer. `bus::topics::update_topic` still lets an admin re-enable
 /// validation once a real subject is registered.
@@ -13805,7 +13805,7 @@ mod tests {
     /// Fresh install: run all migrations, then assert every identity-FK-pattern
     /// column is either migrated to TEXT (per the allowlist) or explicitly
     /// flagged intentionally-local INTEGER. A column matching the pattern that
-    /// is neither TEXT-allowlisted nor exempt fails the build — this is the
+    /// is neither TEXT-allowlisted nor exempt fails the build - this is the
     /// guard that stops a future column from silently keeping an INTEGER id.
     ///
     /// This guard runs on a FRESH install, where INITIAL_SCHEMA declares the
@@ -14427,7 +14427,7 @@ mod tests {
 
         // Reproduce a pre-v65 database: rebuild the retention table with the old
         // 7-value CHECK and drop the seeded agent_runs policy + the v65 stamp.
-        // Scopes introduced after v65 go with it — the old CHECK rejects them.
+        // Scopes introduced after v65 go with it - the old CHECK rejects them.
         conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
         conn.execute_batch(
             "
@@ -14536,7 +14536,7 @@ mod tests {
         run(&conn).unwrap();
 
         // Reproduce a pre-v66 database: drop the two columns by rebuilding only
-        // the schema shape that matters here is the absence of the columns —
+        // the schema shape that matters here is the absence of the columns -
         // simplest is to assert the fresh DB already has them (v50 inlined them),
         // then prove the migration is a no-op (idempotent) when re-run.
         assert!(
@@ -15358,7 +15358,7 @@ mod tests {
     }
 
     /// A database whose graph registry still points at the directory the data was
-    /// moved AWAY from — the state v134 exists to repair. `addons_data_dir` is the
+    /// moved AWAY from - the state v134 exists to repair. `addons_data_dir` is the
     /// only input `current_orgs_dir` has, so setting it pins the expected target
     /// without depending on where the test process resolved `tentaflow_home()`.
     const STALE_ORGS_ROOT: &str = "/srv/tentaflow-old/orgs";
@@ -15645,7 +15645,7 @@ mod tests {
         assert_eq!(run_status, "completed");
         assert_eq!(iterations, 7);
 
-        // Historical rows stay honestly unattributed — a guessed origin would be
+        // Historical rows stay honestly unattributed - a guessed origin would be
         // indistinguishable from an observed one.
         let unstamped_executions: i64 = conn
             .query_row(
@@ -15671,7 +15671,7 @@ mod tests {
         // That new rows really carry the stamp is NOT asserted here: an INSERT
         // written in this test body would prove only that the column accepts a
         // value, not that the product supplies one. The writers are exercised
-        // through their production entry points instead —
+        // through their production entry points instead -
         // `flow_engine::executor::provenance_persistence_tests` for
         // `flow_executions` and `agents::run_manager` for `agent_runs`.
 
@@ -15700,7 +15700,7 @@ mod tests {
         );
 
         // Z6 soft blocker: the field CMC will filter on is not decided yet, so
-        // no expression index exists — indexing now would guess wrong.
+        // no expression index exists - indexing now would guess wrong.
         let table_sql: String = conn
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'flow_executions'",
@@ -15742,7 +15742,7 @@ mod tests {
         .unwrap();
         let id = conn.last_insert_rowid();
 
-        // Not set at insert — nobody knows the exam's metadata until the flow
+        // Not set at insert - nobody knows the exam's metadata until the flow
         // finishes producing it.
         let before: Option<String> = conn
             .query_row(
@@ -15891,7 +15891,7 @@ mod tests {
     }
 
     /// The guard must not fire on an ordinary upgrade of a database that
-    /// never reached the bus range — those have no bus tables and no
+    /// never reached the bus range - those have no bus tables and no
     /// per-topic ACL rows to orphan.
     #[test]
     fn a_database_below_the_bus_ladder_still_upgrades() {
@@ -15910,7 +15910,7 @@ mod tests {
             .expect("a database below 141 must be left alone");
     }
 
-    /// plan-app-platform §7 W4 finding 7: the SECOND guard direction — a
+    /// plan-app-platform §7 W4 finding 7: the SECOND guard direction - a
     /// database recorded at a version NEWER than this build's own ladder head
     /// must be refused outright. Without this, `run()`'s own
     /// `version > current_version` loop would just never apply anything and
@@ -15918,8 +15918,8 @@ mod tests {
     ///
     /// The fixture version is `head + 1`, computed from the ladder, and NOT a
     /// literal: a rung added at the top moves the head, and a fixture written
-    /// against the old head would sit exactly AT the new one — where the guard
-    /// is documented to pass — leaving the refusal asserted by a test that
+    /// against the old head would sit exactly AT the new one - where the guard
+    /// is documented to pass - leaving the refusal asserted by a test that
     /// exercises nothing at all.
     #[test]
     fn a_database_ahead_of_this_builds_ladder_head_is_refused() {
@@ -15969,7 +15969,7 @@ mod tests {
     }
 
     /// A database exactly AT this build's own ladder head is the normal,
-    /// fully-upgraded case and must pass the guard — it must not misfire on
+    /// fully-upgraded case and must pass the guard - it must not misfire on
     /// the very database it exists to let through. Also asserts re-running
     /// `run()` from an already-at-head database stays a no-op.
     #[test]
@@ -16040,8 +16040,8 @@ mod tests {
             "PRAGMA foreign_keys=ON;
              INSERT INTO flows (id, name, flow_json, status) VALUES
                 ('cs-harness', 'Code Harness', '{}', 'active'),
-                ('cs-harness-team', 'Code Harness — zespół QA', '{}', 'active'),
-                ('cs-harness-critic', 'Code Harness — wymuszony potok z krytykiem', '{}', 'active');
+                ('cs-harness-team', 'Code Harness - zespół QA', '{}', 'active'),
+                ('cs-harness-critic', 'Code Harness - wymuszony potok z krytykiem', '{}', 'active');
              INSERT INTO flow_versions (id, flow_id, version_num, flow_json, name) VALUES
                 ('cs-harness-factory', 'cs-harness', 1, '{}', 'Code Harness'),
                 ('cs-harness-critic-factory', 'cs-harness-critic', 1, '{}', 'critic');
@@ -16104,7 +16104,7 @@ mod tests {
     /// second and rides the heartbeat (`PeerVirtInfo`, step 18). A usage column
     /// appearing here would mean a ledger row per sample.
     ///
-    /// NULL, not zero, is what "not probed yet" reads as — a host with no probe
+    /// NULL, not zero, is what "not probed yet" reads as - a host with no probe
     /// must not render as a machine with no memory.
     #[test]
     fn vm_hosts_carries_hardware_capacity_and_not_usage() {
@@ -16136,7 +16136,7 @@ mod tests {
 
     /// v156 is additive: it creates the account registry and gives every agent
     /// that already exists a runtime. The DEFAULT is what fills the rows an
-    /// upgraded install already has — an agent with an empty `runtime_json`
+    /// upgraded install already has - an agent with an empty `runtime_json`
     /// would fail to parse on the first read, so "no runtime" must be spelled
     /// out as the LLM one at the column level and not by a later repair.
     #[test]
@@ -16180,7 +16180,7 @@ mod tests {
         assert_eq!(runtime, r#"{"kind":"llm"}"#);
 
         // Two accounts of one org may not claim the same provider identity for
-        // the same engine — that is one subscription, not two.
+        // the same engine - that is one subscription, not two.
         conn.execute(
             "INSERT INTO provider_accounts \
                (account_id, org_id, engine_id, display_name, scope, credential_kind, \
@@ -16256,7 +16256,7 @@ mod tests {
 
     /// The agents an installation already has must come out of the upgrade
     /// runnable. `runtime_json` is NOT NULL, so the only thing standing between
-    /// an existing row and a failed `ALTER TABLE` is the column default — and
+    /// an existing row and a failed `ALTER TABLE` is the column default - and
     /// the value it backfills has to be the runtime those agents actually have.
     #[test]
     fn migration_v156_upgrades_v155_database_without_data_loss() {
@@ -16318,7 +16318,7 @@ mod tests {
     }
 
     /// Strips what v162 adds, so the migration runs on a database that really is
-    /// at v161 — with a row of that vintage already inside it.
+    /// at v161 - with a row of that vintage already inside it.
     fn rewind_to_v161(conn: &Connection) {
         conn.execute_batch(
             "DROP INDEX idx_model_metrics_account; \
@@ -16433,7 +16433,7 @@ mod tests {
     }
 
     /// v169 creates the map schema and v170 grants its permissions. The scene's
-    /// foreign key must cascade — deleting a place deletes the reconstructions
+    /// foreign key must cascade - deleting a place deletes the reconstructions
     /// inside it, or the index would outlive the chunks on disk.
     #[test]
     fn migration_v169_creates_the_map_schema_and_v170_grants_its_permissions() {
@@ -16571,7 +16571,7 @@ mod tests {
     ///
     /// The database is built UP TO v159 and the fixture is inserted there, so
     /// `run` below applies v160 for the first time from a recorded head that is
-    /// below it — the state a node upgrading from before this rung is really
+    /// below it - the state a node upgrading from before this rung is really
     /// in. Deleting v160's record from an already-migrated database does not
     /// reach that state: `run` skips every version at or below the recorded
     /// head, so the rung would be skipped and the assertions below would be
@@ -16627,7 +16627,7 @@ mod tests {
         )
         .unwrap();
 
-        // The rung runs where it really runs — through the ladder — rather than
+        // The rung runs where it really runs - through the ladder - rather than
         // by calling the SQL the test happens to have in hand. The ladder stops
         // before v165, which retires the grant table this rung reads; the end
         // of the test takes it to the head.
@@ -16755,7 +16755,7 @@ mod tests {
         );
 
         // Handed the same database again, the rung adds nothing: an upgrade that
-        // is replayed — a restored backup, a retried open — must not double the
+        // is replayed - a restored backup, a retried open - must not double the
         // registry or overwrite an account someone has since edited.
         conn.execute(
             "UPDATE provider_accounts SET status = 'active', display_name = 'renamed'",
@@ -16938,7 +16938,7 @@ mod tests {
     }
 
     /// plan-app-platform §5.1/W3: the ladder must apply every version exactly
-    /// once, in order, with no gap and no duplicate — `get_migrations()` is
+    /// once, in order, with no gap and no duplicate - `get_migrations()` is
     /// the single source of truth `run()` iterates, so this is a property of
     /// the list itself, not of any one database.
     #[test]
@@ -16961,12 +16961,12 @@ mod tests {
         }
         assert_eq!(*sorted.first().unwrap(), 1);
         // A literal here would be a second place the head is written down, and
-        // the first one to go stale when a rung is added — the ladder itself is
+        // the first one to go stale when a rung is added - the ladder itself is
         // the source, and `migration_ladder_head` reads the same list.
         assert_eq!(*sorted.last().unwrap(), migration_ladder_head());
-        // plan-app-platform §7 W4 deleted the two bridge steps —
+        // plan-app-platform §7 W4 deleted the two bridge steps -
         // `bus_rbac_permissions_until_instance_matrix` (v145) and
-        // `bus_groups_until_instance_db` (v146) — together with the
+        // `bus_groups_until_instance_db` (v146) - together with the
         // authorizer rewrite and the instance-db handle that made them dead.
         // Their NUMBERS stay occupied by `retired_migration` so the rungs
         // above them keep the versions databases already recorded.
@@ -17087,7 +17087,7 @@ mod tests {
     /// Review finding #1: a `bus_topics` row that predates v144 (registered
     /// via the wire-settable `validation`/free-text `schema_id` combination
     /// that has existed since M1) must never survive the upgrade with
-    /// `validation != 'off'` — `bus_schema_subjects` is created in the very
+    /// `validation != 'off'` - `bus_schema_subjects` is created in the very
     /// same migration transaction, so no such row's `schema_id` could
     /// possibly resolve yet.
     #[test]
@@ -17097,7 +17097,7 @@ mod tests {
 
         // `run()` already leaves a fresh database at v144, so there is no
         // way to observe a genuinely pre-migration row through the public
-        // entry point — seed one directly, as if it had survived from a
+        // entry point - seed one directly, as if it had survived from a
         // pre-v144 install, then drive the data-fix helper the migration
         // itself calls.
         conn.execute(
@@ -17154,7 +17154,7 @@ mod tests {
 
     /// v173: a placement whose topic row is gone (deleted before v172, when
     /// a ledger delete left placements behind) is removed; the placements of
-    /// a topic that exists — in this instance and org — are not, and neither
+    /// a topic that exists - in this instance and org - are not, and neither
     /// is a same-named topic's placement in another instance.
     #[test]
     fn migration_173_removes_only_placements_without_a_topic() {
@@ -17267,8 +17267,8 @@ mod tests {
         assert_eq!(subject, ("[]".to_string(), 0, Some(5), Some("admin-1".to_string())));
     }
 
-    /// v177 on a database at v176: every row — a stand-in `'user'` row with
-    /// an installed addon's id included — is copied unchanged (the ledger
+    /// v177 on a database at v176: every row - a stand-in `'user'` row with
+    /// an installed addon's id included - is copied unchanged (the ledger
     /// still carries it; `check_action` keeps its deny), and the widened CHECK
     /// then takes an `'addon'` row while still refusing an unknown type.
     #[test]
@@ -18981,7 +18981,7 @@ mod tests {
     /// checked table by table: hosts and their resources are organizational,
     /// machines and the policies over them belong to one environment. The
     /// no-BLOB rule is checked on the whole registry because the Sync Ledger
-    /// materializer has no `FieldValue::Bytes` — a BLOB column would be a table
+    /// materializer has no `FieldValue::Bytes` - a BLOB column would be a table
     /// that silently cannot replicate.
     #[test]
     fn migration_v139_creates_the_tentavm_registry_with_its_two_scopes() {
@@ -19029,7 +19029,7 @@ mod tests {
             for (name, ty) in &columns {
                 assert!(
                     !ty.eq_ignore_ascii_case("blob"),
-                    "{table}.{name} is a BLOB — ciphertext replicates as base64 TEXT"
+                    "{table}.{name} is a BLOB - ciphertext replicates as base64 TEXT"
                 );
             }
             let scoped = INSTANCE_SCOPED.contains(table);

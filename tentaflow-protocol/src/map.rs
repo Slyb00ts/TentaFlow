@@ -1,6 +1,6 @@
 // =============================================================================
 // File: map.rs
-// Purpose: Binary CBOR protocol for the shared map — sites (physical places),
+// Purpose: Binary CBOR protocol for the shared map - sites (physical places),
 //          scenes (one metric reconstruction each) and the devices placed in
 //          them. The map belongs to the owning node and lives on its disk; the
 //          dashboard is a view, so everything here is metadata and placement,
@@ -8,7 +8,7 @@
 //          chunk pull).
 //
 //          Append-only, and a rename is the one change that breaks every
-//          deployed peer while the round-trip tests stay green — ciborium tags
+//          deployed peer while the round-trip tests stay green - ciborium tags
 //          by NAME. A field added later MUST carry `#[serde(default)]`.
 // Example: MessageBody::MapBody(MapPayload::SiteListRequest {})
 // =============================================================================
@@ -24,7 +24,7 @@ pub struct MapSite {
     pub description: String,
     #[serde(default)]
     pub address: String,
-    /// Optional postal coordinates of the site itself — a pin on a world map,
+    /// Optional postal coordinates of the site itself - a pin on a world map,
     /// NOT the georeference of a scene (that is `MapScene::geo_*`).
     pub lat: Option<f64>,
     pub lon: Option<f64>,

@@ -34,7 +34,7 @@ function writeJsonLocal(key, value) {
 }
 
 // =============================================================================
-// Sudo password — strictly in-memory.
+// Sudo password - strictly in-memory.
 // =============================================================================
 
 export function getSudoPassword() {
@@ -80,7 +80,7 @@ export async function validateSudo(password) {
 }
 
 // =============================================================================
-// Disabled source ids — persistowane w localStorage (per-browser).
+// Disabled source ids - persistowane w localStorage (per-browser).
 // =============================================================================
 
 export function getDisabledSources() {
@@ -105,7 +105,7 @@ export function toggleSourceDisabled(sourceId, disabled) {
 }
 
 // =============================================================================
-// Collector binary path overrides — localStorage (auto-discovery hint UI).
+// Collector binary path overrides - localStorage (auto-discovery hint UI).
 // =============================================================================
 
 export function getCollectorPaths() {

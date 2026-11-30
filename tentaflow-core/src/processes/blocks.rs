@@ -1,4 +1,4 @@
-// ===== File: processes/blocks.rs — Flow Builder blocks a BPMN Service task may run on their own =====
+// ===== File: processes/blocks.rs - Flow Builder blocks a BPMN Service task may run on their own =====
 
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{Map, Value};
@@ -263,6 +263,7 @@ fn block_graph(node_type: &str, config: Value, block: &AllowedBlock) -> FlowDefi
             graph_edge(BLOCK_NODE_ID, OUTPUT_NODE_ID, "full", block.exit_port),
         ],
         variables: Vec::new(),
+        agent_tool: None,
     }
 }
 

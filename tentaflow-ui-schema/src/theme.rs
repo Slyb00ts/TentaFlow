@@ -1,12 +1,12 @@
-// === File: addon/ui/theme.rs — theme tokens (Color/Spacing/TextStyle/Radius/Shadow/FontWeight/Size/utility enums) ===
+// === File: addon/ui/theme.rs - theme tokens (Color/Spacing/TextStyle/Radius/Shadow/FontWeight/Size/utility enums) ===
 
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
-// Color — semantic role, NIE hex. Renderer mapuje na konkretną wartość motywu.
+// Color - semantic role, NIE hex. Renderer mapuje na konkretną wartość motywu.
 // =============================================================================
 
-/// Semantyczna rola koloru. Addon NIGDY nie wybiera hex — wybiera rolę,
+/// Semantyczna rola koloru. Addon NIGDY nie wybiera hex - wybiera rolę,
 /// renderer (HTML/WGPU) podstawia wartość z aktywnego motywu (dark/light/HC).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -36,7 +36,7 @@ pub enum Color {
 }
 
 // =============================================================================
-// Spacing — skala 8-stopniowa
+// Spacing - skala 8-stopniowa
 // =============================================================================
 
 /// Skala odstępów. Mapuje na konkretne piksele w rendererze (Xs=6, Sm=8,
@@ -56,10 +56,10 @@ pub enum Spacing {
 }
 
 // =============================================================================
-// TextStyle — typografia semantyczna
+// TextStyle - typografia semantyczna
 // =============================================================================
 
-/// Semantyczna typografia — addon mówi "to jest nagłówek sekcji", nie
+/// Semantyczna typografia - addon mówi "to jest nagłówek sekcji", nie
 /// "rozmiar 18 pikseli weight 700". Renderer dobiera konkretne wartości.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,7 +77,7 @@ pub enum TextStyle {
 }
 
 // =============================================================================
-// Radius — zaokrąglenie rogów
+// Radius - zaokrąglenie rogów
 // =============================================================================
 
 /// Stopień zaokrąglenia rogów. `Full` daje pełen okrąg (avatar/status-dot).
@@ -92,7 +92,7 @@ pub enum Radius {
 }
 
 // =============================================================================
-// Shadow — głębokość cienia
+// Shadow - głębokość cienia
 // =============================================================================
 
 /// Stopień cienia. `Glow` to świecący accent dla aktywnych elementów (np.
@@ -108,10 +108,10 @@ pub enum Shadow {
 }
 
 // =============================================================================
-// FontWeight — preferuj TextStyle, używaj tylko dla wyjątków
+// FontWeight - preferuj TextStyle, używaj tylko dla wyjątków
 // =============================================================================
 
-/// Waga fontu. W normalnym kodzie addonu używaj `TextStyle` — `FontWeight`
+/// Waga fontu. W normalnym kodzie addonu używaj `TextStyle` - `FontWeight`
 /// jest dla precyzyjnych nadpisań w komponentach niskopoziomowych.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,7 +123,7 @@ pub enum FontWeight {
 }
 
 // =============================================================================
-// Utility enums — alignment, direction, cursor
+// Utility enums - alignment, direction, cursor
 // =============================================================================
 
 /// Wyrównanie na osi poprzecznej (cross-axis) w `Stack`/`Grid`.
@@ -149,7 +149,7 @@ pub enum Justify {
     SpaceEvenly,
 }
 
-/// Kierunek układu — pionowy (kolumna) lub poziomy (rząd).
+/// Kierunek układu - pionowy (kolumna) lub poziomy (rząd).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
@@ -170,10 +170,10 @@ pub enum CursorStyle {
 }
 
 // =============================================================================
-// Size / SizeUnit — sizing dla GridTrack i Split
+// Size / SizeUnit - sizing dla GridTrack i Split
 // =============================================================================
 
-/// Jednostka rozmiaru — albo token Spacing (preferowane), albo surowe piksele
+/// Jednostka rozmiaru - albo token Spacing (preferowane), albo surowe piksele
 /// dla wyjątków (np. fixed track w gridzie 240px sidebar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -196,10 +196,10 @@ pub enum Size {
 }
 
 // =============================================================================
-// IconName — whitelist nazw ikon (renderer mapuje na SVG sprite / atlas)
+// IconName - whitelist nazw ikon (renderer mapuje na SVG sprite / atlas)
 // =============================================================================
 
-/// Whitelisted set of icon names. Addon NIGDY nie sends raw SVG/PNG — tylko
+/// Whitelisted set of icon names. Addon NIGDY nie sends raw SVG/PNG - tylko
 /// semantic name z tej listy. Renderer (HTML: SVG sprite z `icons.svg`,
 /// WGPU: texture atlas) wybiera konkretny glif. Nowe ikony dodajemy tutaj
 /// po dodaniu sprite'u do renderera.

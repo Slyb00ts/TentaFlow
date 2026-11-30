@@ -22,7 +22,7 @@ FILLER = (
 
 
 def build_prompt(target_tokens: int) -> str:
-    """~1.4 tokena na slowo dla polskiego tekstu — przyblizenie wystarczajace,
+    """~1.4 tokena na slowo dla polskiego tekstu - przyblizenie wystarczajace,
     realna dlugosc i tak raportujemy z usage."""
     if target_tokens <= 64:
         return "Wyjasnij w dwoch zdaniach, czym jest pamiec unified."
@@ -167,7 +167,7 @@ def main() -> int:
             # A stream cut short (client timeout, engine death) leaves ttft unset;
             # formatting None crashed the whole run and threw away the rows that
             # had already been measured.
-            ttft = f"{r['ttft_s']:>8.2f}" if r["ttft_s"] is not None else f"{'—':>8}"
+            ttft = f"{r['ttft_s']:>8.2f}" if r["ttft_s"] is not None else f"{'-':>8}"
             print(
                 f"{pin:>10} {ttft} {pre:>14.0f} {rate:>13.1f} "
                 f"{out:>8} {r['total_s']:>8.2f}"

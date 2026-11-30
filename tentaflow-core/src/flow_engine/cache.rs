@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/cache.rs
-// Opis: CompiledFlow + cache. Stage 1d zastępuje legacy ParsedFlow — compile()
+// Opis: CompiledFlow + cache. Stage 1d zastępuje legacy ParsedFlow - compile()
 //       woła validation::validate jako pierwszy krok i buduje immutable
 //       snapshot (toposort + adjacency + streaming detection). FlowCache trzyma
 //       sparsowany flow per (model, service_type) z TTL.
@@ -65,7 +65,7 @@ pub struct LoopRegion {
     /// True when a `critic_gate` block sits inside the region. Such a region is
     /// NOT a tool loop: it spins over deterministic spawn/await work, where no
     /// assistant turn carries tool calls, so the ordinary structural stop would
-    /// fire after a single pass. The gate decides instead — it is the block an
+    /// fire after a single pass. The gate decides instead - it is the block an
     /// author can see, edit and delete in the Flow Builder.
     pub gated: bool,
 }
@@ -91,7 +91,7 @@ pub fn is_loop_gate(node_type: &str) -> bool {
 
 /// Klucz `envelope.meta`: model uderzyl w sufit tokenow w TEJ turze.
 ///
-/// Lepki z zalozenia — ustawiany wylacznie na `true` i nigdy nie kasowany, wiec
+/// Lepki z zalozenia - ustawiany wylacznie na `true` i nigdy nie kasowany, wiec
 /// iteracja, ktora zmiescila sie w limicie, nie zamaskuje wczesniejszego uciecia.
 /// Bez tego wynik tury potrafi sklamac: agent przerwany w polowie zapisu pliku
 /// konczy jako "gotowe".
@@ -199,7 +199,7 @@ impl CompiledFlow {
     }
 
     /// Run-index position of a region's member (non-entry) so the outer
-    /// scheduler can recognise and skip it — internal members are driven by the
+    /// scheduler can recognise and skip it - internal members are driven by the
     /// region runner, never spawned standalone.
     pub fn position_is_region_internal(&self, pos: usize) -> bool {
         self.regions
@@ -241,18 +241,18 @@ impl CompiledFlow {
             .unwrap_or(false)
     }
 
-    /// §3.11 B — pozycja w execution_order node'a-producenta strumienia:
+    /// §3.11 B - pozycja w execution_order node'a-producenta strumienia:
     /// node, którego krawędź wyjściowa ma `from_port="stream"` ORAZ który ma
     /// zarejestrowanego `StreamProducerAdapter` (LLM pozostaje jednym z nich).
     /// Walidacja streaming end-shape gwarantuje co najwyżej jeden taki node;
-    /// brak = `None`. Generalizacja starego `llm`-only slotu — harness
+    /// brak = `None`. Generalizacja starego `llm`-only slotu - harness
     /// `loop`/`subflow`/addon stream block też mogą tu trafić.
     ///
     /// An inline loop region is also a producer: when the `from_port="stream"`
     /// edge originates at a region's exit node, the region itself is the stream
     /// source (the real tokens come from the `llm` block inside it, but the
     /// region is the contracted unit on the outer graph). The returned position
-    /// is then the region's `entry_pos` — the unit slot — so the executor enters
+    /// is then the region's `entry_pos` - the unit slot - so the executor enters
     /// the streaming region runner instead of looking for a node-level producer
     /// adapter on the exit.
     pub fn stream_producer_run_idx(&self, registry: &AdapterRegistry) -> Option<usize> {
@@ -291,7 +291,7 @@ impl CompiledFlow {
     /// streaming-aware nody między producentem a output sink). Walks `from_port=
     /// "stream"` edges starting from the stream producer, kolejność topologiczna
     /// (execution_order indices). Zatrzymuje się gdy konsument to
-    /// `output` node (sink) — output nie jest w chain'ie.
+    /// `output` node (sink) - output nie jest w chain'ie.
     ///
     /// Przykład: `llm.stream → pii_filter.stream → tts_stream_bridge.full →
     /// output` zwraca `[run_idx(pii_filter), run_idx(tts_stream_bridge)]`.
@@ -313,7 +313,7 @@ impl CompiledFlow {
                 .find(|e| e.from == current_id && e.from_port == "stream");
             let Some(edge) = next_edge else { break };
             // Sprawdź czy konsument to output (sink). Output node
-            // zatrzymuje chain — nie idzie do chain Vec.
+            // zatrzymuje chain - nie idzie do chain Vec.
             let consumer_def_idx = self.definition.nodes.iter().position(|n| n.id == edge.to);
             let Some(consumer_pos) = consumer_def_idx else {
                 break;
@@ -322,7 +322,7 @@ impl CompiledFlow {
             if consumer_node.node_type == "output" {
                 break;
             }
-            // Streaming-aware intermediate node — zapisz w chain'ie.
+            // Streaming-aware intermediate node - zapisz w chain'ie.
             if let Some(&run_idx) = self.run_idx_by_id.get(edge.to.as_str()) {
                 chain.push(run_idx);
             }
@@ -600,7 +600,7 @@ mod tests {
         assert!(cf.streaming_chain_run_idxs(&reg).is_empty());
     }
 
-    /// §3.11 B — producent strumienia jest wykrywany przez slot
+    /// §3.11 B - producent strumienia jest wykrywany przez slot
     /// `StreamProducerAdapter`, nie po node_type=="llm". Non-LLM producent
     /// (zarejestrowany przez `register_stream_producer`) terminujący w
     /// `output(stream)` jest poprawnie wskazany.
@@ -659,7 +659,7 @@ mod tests {
         let cf = CompiledFlow::from_json("1", json, &r).unwrap();
         let chain = cf.streaming_chain_run_idxs(&r);
         assert_eq!(chain.len(), 1);
-        // Chain pos to run_idx pii_filter — czyli execution_order[chain[0]]
+        // Chain pos to run_idx pii_filter - czyli execution_order[chain[0]]
         // wskazuje na node z node_type=='pii_filter'.
         let def_idx = cf.execution_order[chain[0]];
         assert_eq!(cf.definition.nodes[def_idx].node_type, "pii_filter");
@@ -669,7 +669,7 @@ mod tests {
     fn compile_rejects_cycle() {
         // Cycle musi być w segmentcie odłączonym od trigger'a (R4 inaczej
         // zatrzymałby flow na multi-input). Disconnected trigger + para
-        // condition→condition w cyklu — validation przepuszcza, topo łapie.
+        // condition→condition w cyklu - validation przepuszcza, topo łapie.
         let json = r#"{
             "nodes": [
                 {"id":"t","type":"trigger","config":{}},

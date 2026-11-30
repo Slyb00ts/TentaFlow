@@ -1,4 +1,4 @@
-// ===== File: code_studio/audit_outbox.rs — delivering the audit mirror to the main database =====
+// ===== File: code_studio/audit_outbox.rs - delivering the audit mirror to the main database =====
 //
 // A security-relevant event lives in the workspace's runtime database, but the
 // organisation's audit trail lives in the main one. Writing both directly would
@@ -16,7 +16,7 @@
 // A row that cannot be delivered is not dropped and not retried in a tight
 // loop: `attempts`, `last_error` and `next_attempt_at` give it exponential
 // backoff that survives a restart, and the depth of the queue is a metric
-// (§22 — "zaległość `audit_outbox`", SLO: drained in under 60 s).
+// (§22 - "zaległość `audit_outbox`", SLO: drained in under 60 s).
 
 use std::time::Duration;
 
@@ -40,7 +40,7 @@ const BASE_BACKOFF_SECONDS: i64 = 15;
 const MAX_BACKOFF_SECONDS: i64 = 3600;
 
 /// Backlog above which the loop reports the queue as a problem rather than a
-/// transient — the alert threshold of §22.
+/// transient - the alert threshold of §22.
 const BACKLOG_ALERT: i64 = 100;
 
 /// Risk class of a Code Studio audit row: operational, no personal data.
@@ -51,7 +51,7 @@ const RISK_CLASS: &str = "A";
 pub struct DeliveryReport {
     pub delivered: usize,
     pub failed: usize,
-    /// Rows still undelivered after the pass — the metric that is alerted on.
+    /// Rows still undelivered after the pass - the metric that is alerted on.
     pub backlog: i64,
 }
 
@@ -291,7 +291,7 @@ fn write_audit_row(
 }
 
 /// The `result` column of the audit row. A refusal must be distinguishable from
-/// a grant at a glance — that is what these rows are read for.
+/// a grant at a glance - that is what these rows are read for.
 fn outcome(payload: &EventPayload) -> &'static str {
     match payload {
         EventPayload::Egress { allowed, .. } => {
@@ -351,7 +351,7 @@ mod tests {
     fn adversarial_a_refused_vendor_cli_approval_is_audited_as_allowed() {
         // `outcome` matches the literal "deny", which is what
         // `ApprovalDecision::as_str` produces (tools.rs). `cli_bridge` writes
-        // "denied" for every refusal it records — policy refusal, user refusal
+        // "denied" for every refusal it records - policy refusal, user refusal
         // and unanswered prompt alike (cli_bridge.rs:373, :384, :406, :426).
         //
         // Anything that is not exactly "deny" falls into the else arm, so a

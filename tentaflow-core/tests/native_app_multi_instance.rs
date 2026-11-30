@@ -3,7 +3,7 @@
 // Opis: Testy integracyjne platformy dla natywnych aplikacji NON-SINGLETON
 //       (plan `SUM/tentabus/PLAN-APP-PLATFORM.md` §2, W1.8). Uzywa generycznego
 //       fixture pakietu (`native_apps::test_support`, `singleton = false`)
-//       zamiast dotykac `bundled.rs` — katalog pakietow rejestrujemy wprost
+//       zamiast dotykac `bundled.rs` - katalog pakietow rejestrujemy wprost
 //       przez `db::repository::upsert_addon_package` + zapis manifest.toml,
 //       dokladnie to co `bundled::install_single_native_package` robi dla
 //       pakietow wbudowanych. Uruchomienie:
@@ -65,7 +65,7 @@ fn register_fixture_package(db: &db::DbPool, version: &str, singleton: bool) {
     .expect("fixture catalog upsert");
 }
 
-/// Minimal content-db schema for the isolation test below — the fixture
+/// Minimal content-db schema for the isolation test below - the fixture
 /// manifest's `[native] db_file` gives every instance its own file; this is
 /// the schema `app_db::open` runs on first open of either instance's file.
 fn migrate_fixture_content(conn: &rusqlite::Connection) -> anyhow::Result<()> {
@@ -79,7 +79,7 @@ fn migrate_fixture_content(conn: &rusqlite::Connection) -> anyhow::Result<()> {
 /// database level rather than only at the file-path level: two instances of
 /// the SAME non-singleton package, each opened through `app_db::open`
 /// (`native.db_file`), write into physically separate SQLite files. A row
-/// written in A's database must be invisible from B's — not merely "a
+/// written in A's database must be invisible from B's - not merely "a
 /// different path exists", but "the data itself does not cross".
 #[test]
 fn two_instances_content_databases_are_isolated() {
@@ -132,7 +132,7 @@ fn two_instances_content_databases_are_isolated() {
     );
     assert_eq!(
         count_b, 0,
-        "instance B's database must not see instance A's row — \
+        "instance B's database must not see instance A's row - \
          `native.db_file` opens a separate SQLite file per instance"
     );
 
@@ -180,7 +180,7 @@ fn non_singleton_package_installs_two_instances() {
     assert_eq!(row_a.package_id, fixture::PACKAGE_ID);
     assert_eq!(row_b.package_id, fixture::PACKAGE_ID);
 
-    // Distinct, isolated data dirs — the platform's per-instance containment
+    // Distinct, isolated data dirs - the platform's per-instance containment
     // must hold even though both instances share one package.
     let dir_a = tentaflow_core::addon::fs_sandbox::addon_data_dir(
         tentaflow_core::services::org::DEFAULT_ORG_ID,
@@ -235,7 +235,7 @@ fn a_second_instance_may_not_reuse_a_taken_name() {
         &BTreeMap::new(),
     )
     .expect_err("the name is taken, whatever its case and padding");
-    assert!(err.to_string().contains("juz istnieje"), "{err}");
+    assert!(err.to_string().contains("już istnieje"), "{err}");
     assert!(lifecycle::install_instance(
         &db,
         fixture::PACKAGE_ID,

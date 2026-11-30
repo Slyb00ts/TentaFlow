@@ -46,7 +46,7 @@ os.makedirs(ARTIFACTS_ROOT, exist_ok=True)
 
 # Paski postępu tqdm (Trainer ORAZ datasets.map) piszą na stderr. Gdy supervisor
 # zamknie/zapcha pipe → BrokenPipeError ubija trening na etapie _prepare_dataset.
-# Wyłączamy je globalnie — postęp i loss raportujemy przez TrainerCallback do /status.
+# Wyłączamy je globalnie - postęp i loss raportujemy przez TrainerCallback do /status.
 os.environ.setdefault("TQDM_DISABLE", "1")
 os.environ.setdefault("HF_DATASETS_DISABLE_PROGRESS_BARS", "1")
 try:
@@ -55,17 +55,17 @@ try:
 except Exception:
     pass
 
-# Zdalny kod modelu (custom architektury z HF) jest wyłączony domyślnie — to
+# Zdalny kod modelu (custom architektury z HF) jest wyłączony domyślnie - to
 # wykonywanie cudzego Pythona przy ładowaniu wag. Włącz świadomie przez env.
 ALLOW_REMOTE_CODE = os.environ.get("ALLOW_REMOTE_CODE") == "1"
 
 # Stan jobów żyje w pamięci procesu. Artefakty (adapter / merged model) lądują
 # na dysku w `output_dir` (montowany wolumen), więc przeżywają restart serwera,
-# ale metadane statusu nie — to świadomy wybór (job to byt runtime, nie trwały).
+# ale metadane statusu nie - to świadomy wybór (job to byt runtime, nie trwały).
 _JOBS: dict[str, "JobState"] = {}
 _JOBS_LOCK = threading.Lock()
 
-# Jeden trening naraz na proces. Trening LLM wysyca GPU/RAM — równoległe joby
+# Jeden trening naraz na proces. Trening LLM wysyca GPU/RAM - równoległe joby
 # kończą się OOM. Slot jest zwalniany przez worker po zakończeniu (sukces/błąd).
 _TRAIN_SLOT = threading.Semaphore(1)
 
@@ -160,7 +160,7 @@ class JobState:
     eval_loss: Optional[float] = None
     error: Optional[str] = None
     output_dir: str = ""
-    # Żądanie anulowania (`POST /cancel/{job_id}`) — ProgressCallback zatrzymuje
+    # Żądanie anulowania (`POST /cancel/{job_id}`) - ProgressCallback zatrzymuje
     # Trainer na najbliższym kroku, a worker zamyka job jako `cancelled`.
     cancel_requested: bool = False
     artifact_path: Optional[str] = None
@@ -279,7 +279,7 @@ def _format_record(record: dict[str, Any], tokenizer) -> str:  # noqa: ANN001
     """Sprowadza heterogeniczny rekord do pojedynczego stringa treningowego.
 
     Obsługiwane kształty: {text}, {prompt,response}, {messages:[{role,content}]}.
-    Dla `messages` używamy chat template tokenizera, gdy jest dostępny — inaczej
+    Dla `messages` używamy chat template tokenizera, gdy jest dostępny - inaczej
     spłaszczamy do "role: content". To samo formatowanie stosuje się do SFT.
     """
     if "text" in record:
@@ -293,7 +293,7 @@ def _format_record(record: dict[str, Any], tokenizer) -> str:  # noqa: ANN001
             )
         return "\n".join(f"{m.get('role', '')}: {m.get('content', '')}" for m in messages)
 
-    # prompt+response ORAZ question+answer (format datasetu destylacji ML Studio) —
+    # prompt+response ORAZ question+answer (format datasetu destylacji ML Studio) -
     # oba mapuja sie na pare user/assistant (chat template gdy dostepny).
     pr_keys = ("prompt", "response") if ("prompt" in record and "response" in record) else None
     if pr_keys is None and "question" in record and "answer" in record:
@@ -348,7 +348,7 @@ def _load_tokenizer(base_model: str):  # noqa: ANN001
     tokenizer = AutoTokenizer.from_pretrained(
         base_model, trust_remote_code=ALLOW_REMOTE_CODE
     )
-    # Qwen/Llama często nie mają pad_token — bez tego collator/padding pada.
+    # Qwen/Llama często nie mają pad_token - bez tego collator/padding pada.
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
     return tokenizer
@@ -513,7 +513,7 @@ def _to_messages(record: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_kd(req: TrainRequest, job_id: str) -> str:
-    """Knowledge distillation (GKD) — student uczy się rozkładu nauczyciela.
+    """Knowledge distillation (GKD) - student uczy się rozkładu nauczyciela.
     Student = base_model (+LoRA/QLoRA); teacher = req.teacher_model (większy)."""
     from trl import GKDConfig, GKDTrainer
 
@@ -596,7 +596,7 @@ def _save_artifact(trainer, tokenizer, req: TrainRequest) -> str:  # noqa: ANN00
 
 def _train_worker(req: TrainRequest, job_id: str) -> None:
     # Slot współbieżności trzymamy przez cały czas treningu i zwalniamy w finally,
-    # niezależnie od wyniku — inaczej kolejne joby byłyby blokowane na zawsze.
+    # niezależnie od wyniku - inaczej kolejne joby byłyby blokowane na zawsze.
     try:
         if req.objective == "dpo":
             artifact = _run_dpo(req, job_id)
@@ -620,7 +620,7 @@ def _train_worker(req: TrainRequest, job_id: str) -> None:
             error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
         )
     finally:
-        # Zwalniamy VRAM po KAŻDYM jobie (sukces/błąd) — inaczej żyjący proces
+        # Zwalniamy VRAM po KAŻDYM jobie (sukces/błąd) - inaczej żyjący proces
         # ml-training trzyma wagi modelu (KD ładuje dwa!) i kolejne treningi
         # wchodzą na wysycone GPU → OOM. Lokalne referencje modeli w _run_* są
         # już poza zasięgiem, więc gc.collect()+empty_cache odzyskuje pamięć.
@@ -647,11 +647,11 @@ def _update_export(export_id: str, **changes: Any) -> None:
 def _resolve_base_path(base_model: str) -> str:
     """Zwraca lokalną ścieżkę modelu bazowego dla konwertera.
 
-    Najpierw próbuje `from_pretrained(base_model)` (jak trening — model jest w
+    Najpierw próbuje `from_pretrained(base_model)` (jak trening - model jest w
     cache HF_HOME, więc to działa offline). Gdy się nie uda, rozwija repo-id przez
     `snapshot_download(local_files_only=True)` i zwraca ścieżkę katalogu. Sam
     `base_model` (repo-id lub katalog) jest zwracany, bo `from_pretrained` go
-    przyjmuje — pełną ścieżkę zwracamy tylko gdy fallback był konieczny.
+    przyjmuje - pełną ścieżkę zwracamy tylko gdy fallback był konieczny.
     """
     try:
         AutoModelForCausalLM.from_pretrained(
@@ -666,7 +666,7 @@ def _resolve_base_path(base_model: str) -> str:
 
 def _export_worker(req: ExportRequest, export_id: str) -> None:
     # Slot eksportu trzymamy przez całą operację (merge model w RAM) i zwalniamy
-    # w finally — niezależnie od wyniku, żeby nie zablokować kolejnych eksportów.
+    # w finally - niezależnie od wyniku, żeby nie zablokować kolejnych eksportów.
     work: Optional[str] = None
     try:
         if not os.path.isdir(LLAMA_CPP_DIR):
@@ -730,7 +730,7 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
             quant_bin = _find_quantize_bin()
             if quant_bin is None:
                 raise RuntimeError(
-                    "llama-quantize niedostępny — zbuduj go (cmake --target "
+                    "llama-quantize niedostępny - zbuduj go (cmake --target "
                     "llama-quantize) lub ustaw LLAMA_QUANTIZE_BIN; f16/q8_0 nie "
                     "wymagają binarki"
                 )
@@ -739,7 +739,7 @@ def _export_worker(req: ExportRequest, export_id: str) -> None:
                 capture_output=True,
                 text=True,
             )
-            # Sprzątamy pośredni f16 niezależnie od wyniku — bywa duży (~1 GB).
+            # Sprzątamy pośredni f16 niezależnie od wyniku - bywa duży (~1 GB).
             try:
                 os.remove(convert_path)
             except OSError:
@@ -782,7 +782,7 @@ def train(req: TrainRequest) -> dict[str, Any]:
     if req.objective == "kd" and not (req.teacher_model or "").strip():
         raise HTTPException(400, "objective 'kd' requires 'teacher_model'")
 
-    # Walidacja wejścia PRZED zajęciem slotu/utworzeniem joba — błędne żądanie
+    # Walidacja wejścia PRZED zajęciem slotu/utworzeniem joba - błędne żądanie
     # nie może uruchomić treningu ani zablokować kolejki.
     try:
         _validate_base_model(req.base_model)
@@ -810,7 +810,7 @@ def train(req: TrainRequest) -> dict[str, Any]:
         )
         thread.start()
     except BaseException:
-        # Nie udało się wystartować workera (np. konflikt 409) — slot musi wrócić,
+        # Nie udało się wystartować workera (np. konflikt 409) - slot musi wrócić,
         # bo worker, który by go zwolnił, nigdy nie ruszył.
         _TRAIN_SLOT.release()
         raise
@@ -890,7 +890,7 @@ def export(req: ExportRequest) -> dict[str, Any]:
         )
         thread.start()
     except BaseException:
-        # Worker, który zwolniłby slot, nigdy nie ruszył — slot musi wrócić.
+        # Worker, który zwolniłby slot, nigdy nie ruszył - slot musi wrócić.
         _EXPORT_SLOT.release()
         raise
 

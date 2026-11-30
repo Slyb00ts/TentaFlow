@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/tentaquant/course.test.js
-// Description: The Kurs tab (Q11). The decisions — which text, which kata is
-// next, what a verdict says, who the ranking lists — are pure and pinned
+// Description: The Kurs tab (Q11). The decisions - which text, which kata is
+// next, what a verdict says, who the ranking lists - are pure and pinned
 // without a DOM; the view itself is driven through a fake screen whose `tq`
 // answers what Core's `Kata*` handlers answer, so a wrong field name between
 // the wire and the markup fails here.

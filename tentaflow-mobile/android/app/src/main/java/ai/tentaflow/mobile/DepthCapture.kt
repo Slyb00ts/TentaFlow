@@ -18,7 +18,7 @@ import com.google.ar.core.exceptions.NotYetAvailableException
  * UWAGA (do dostrojenia na urządzeniu): układ świata ARCore i układ ENU silnika
  * ESKF to dwa lokalne układy metryczne. Mapa buduje się w układzie ARCore;
  * georeferencja (przypięcie do WGS84) następuje przez auto-geo-anchor z GNSS po
- * stronie sceny — wyrównanie obu układów to krok integracyjny na żywym sprzęcie.
+ * stronie sceny - wyrównanie obu układów to krok integracyjny na żywym sprzęcie.
  *
  * Wymaga ARCore Depth API (urządzenie wspierające). Bez głębi telefon i tak
  * pozycjonuje (IMU+GNSS) i może udostępniać kamerę.
@@ -34,7 +34,7 @@ class DepthCapture(
 
     // Co który piksel głębi próbkujemy (gęstość vs. koszt). 8 → ~co 8. piksel.
     private val stride = 8
-    // Rozdzielczość woksela mapy (m) — zgłaszana w nagłówku ramki.
+    // Rozdzielczość woksela mapy (m) - zgłaszana w nagłówku ramki.
     private val resolution = 0.05f
     private val maxDepthM = 8.0f
 
@@ -45,7 +45,7 @@ class DepthCapture(
                 if (it.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
                     cfg.depthMode = Config.DepthMode.AUTOMATIC
                 } else {
-                    return false // brak wsparcia głębi — pomijamy ścieżkę depth
+                    return false // brak wsparcia głębi - pomijamy ścieżkę depth
                 }
                 cfg.focusMode = Config.FocusMode.AUTO
                 it.configure(cfg)

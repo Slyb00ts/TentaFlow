@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/apps-home.js — Home: greeting banner + tiled apps grid.
+// File: modules/apps-home.js - Home: greeting banner + tiled apps grid.
 // Rendered as the start screen for every role. Each tile navigates via Router.
 // =============================================================================
 
@@ -9,11 +9,11 @@ import { I18n } from '/js/i18n.js';
 import { byId, escapeHtml } from '/js/utils.js';
 
 // Legacy hardcoded tiles (kept in sync with app.js APPS_NAV). This list
-// SHRINKS as apps move onto the app-platform (plan-01 P2) — a migrated app is
+// SHRINKS as apps move onto the app-platform (plan-01 P2) - a migrated app is
 // served by appsListRequest instead and must be removed here, never listed
 // twice. Benchmark Studio, ML Studio, Projekty, Code Studio and Meeting Bot
 // already migrated.
-// `requiresPowerUser` tiles are rendered only for Power User / Admin — the tile
+// `requiresPowerUser` tiles are rendered only for Power User / Admin - the tile
 // is filtered out before it ever reaches the DOM, mirroring the backend policy.
 const TILES = [
   { id: 'chat',         route: 'chat',         icon: 'chat' },
@@ -35,7 +35,7 @@ function renderTile(t) {
     </div>`;
 }
 
-// Whitelista ikon — synchronizowana z ADDON_ICON_WHITELIST w app.js.
+// Whitelista ikon - synchronizowana z ADDON_ICON_WHITELIST w app.js.
 // Nieznana lub nieprawidlowa ikona => 'apps'. Walidacja chroni przed XSS:
 // raw input z manifestu addona NIE moze trafic do sprite() niesprawdzona.
 const ICON_WHITELIST = new Set([
@@ -146,7 +146,7 @@ const AppsHomeScreen = {
 
     // Dolacz kafelki z zunifikowanej listy serwerowej (native + WASM,
     // przefiltrowanej po widocznosci/enable/uprawnieniach). Bledem nie
-    // zabijamy calego widoku — kafelki built-in zostaja widoczne.
+    // zabijamy calego widoku - kafelki built-in zostaja widoczne.
     try {
       const apps = await ApiBinary.list('appsListRequest', { arrayKey: 'apps' });
       if (grid.isConnected && Array.isArray(apps) && apps.length > 0) {

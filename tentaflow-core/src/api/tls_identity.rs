@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/tls_identity.rs — per-installation HTTPS certificate (rcgen)
+// File: api/tls_identity.rs - per-installation HTTPS certificate (rcgen)
 //
 // Generates an EC P-256 self-signed certificate into `<data>/tls/{cert,key}.pem`
 // on first start, with SANs covering localhost, the hostname, every local IP

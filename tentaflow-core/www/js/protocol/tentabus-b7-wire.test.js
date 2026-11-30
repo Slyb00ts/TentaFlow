@@ -7,7 +7,7 @@
 //         ones; `[]` removes them);
 //       - `FieldHashKeyInfoRequest` / `FieldHashKeyRotateRequest` build the exact
 //         `BusBody` CBOR the server decodes, the rotation naming the key version
-//         (0 — which rotates nothing — when it is missing);
+//         (0 - which rotates nothing - when it is missing);
 //       - the rule list, the key answers, the preview's per-field actions and the
 //         capabilities decode to the objects the dashboard reads, including an
 //         answer from a server that predates the new fields.
@@ -23,7 +23,7 @@ const artifact = new URL('./wasm_glue_bg.wasm', import.meta.url);
 if (!existsSync(artifact) && process.env.CI) {
   throw new Error('wasm_glue_bg.wasm is absent in CI: build tentaflow-core before `npm test`, the wire tests would otherwise be skipped silently');
 }
-const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue (CI fails here instead of skipping)';
+const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue (CI fails here instead of skipping)';
 if (skip) console.warn(`SKIPPED ${new URL(import.meta.url).pathname.split('/').pop()}: ${skip}`);
 const wasm = skip ? null : await import('./wasm_glue.js');
 let codec;

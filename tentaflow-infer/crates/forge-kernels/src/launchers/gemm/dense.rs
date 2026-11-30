@@ -1,4 +1,4 @@
-// ===== File: gemm/dense.rs — GEMM/GEMV na gestych f16 =====
+// ===== File: gemm/dense.rs - GEMM/GEMV na gestych f16 =====
 use super::*;
 
 impl Kernels {
@@ -95,7 +95,7 @@ impl Kernels {
         self.device.launch(kernel, &config, &args, stream)
     }
 
-    /// out[t] = table[ids[t]] — token embedding gather (f16 rows).
+    /// out[t] = table[ids[t]] - token embedding gather (f16 rows).
     pub fn gather_rows_f16(
         &self,
         out: &DevBuffer,
@@ -513,13 +513,13 @@ impl Kernels {
     /// Prefillowy GEMM k-kwantów na jednostkach macierzowych RDNA3
     /// (WMMA 16x16x16), czytający surowe superbloki GGUF. `family` to przedrostek
     /// artefaktu, np. `gemm_q4_k_wmma_f16`. Zwraca `false`, gdy architektura nie
-    /// ma takiego artefaktu — wtedy wołający zostaje na swojej dotychczasowej
+    /// ma takiego artefaktu - wtedy wołający zostaje na swojej dotychczasowej
     /// ścieżce.
     #[allow(clippy::too_many_arguments)]
     /// Czy `gemm_q6_k_f16` policzy ten kształt kaflem int8.
     ///
     /// Kafel int8 kwantyzuje aktywacje do q8_1 przed mnożeniem, a kafel WMMA i
-    /// zapasowa ścieżka f16 mnożą je w f16 — wzorzec porównawczy musi wiedzieć,
+    /// zapasowa ścieżka f16 mnożą je w f16 - wzorzec porównawczy musi wiedzieć,
     /// którą drogą poszedł dispatch, zamiast zgadywać po obecności artefaktu.
     pub fn gemm_q6_k_quantizes_activations(&self, rows: usize, n_tokens: usize) -> bool {
         self.gemm_kblock_wmma_tile("gemm_q6_k_wmma_f16", rows, n_tokens)
@@ -580,7 +580,7 @@ impl Kernels {
         //
         // WĄSKIE WYJŚCIE MA WŁASNĄ REGUŁĘ. Kafel prefillowy pokrywa 128 wierszy,
         // więc projekcja o 48 wierszach (bramki `ssm_alpha`/`ssm_beta`) dostaje
-        // JEDEN blok w osi wierszy — przy BM=512 daje to dwa bloki robocze na
+        // JEDEN blok w osi wierszy - przy BM=512 daje to dwa bloki robocze na
         // karcie o 64 CU. Zmierzone: 222 us na wywołanie, 96 wywołań na prefill
         // 27B, czyli 21 ms zmarnowane na 2,6% prefillu. Mały kafel ma tam 32
         // bloki zamiast dwóch.
@@ -609,7 +609,7 @@ impl Kernels {
     /// MPAD (smallest bucket ≥ `n_tokens`), quantizes it to q8_1 over MPAD
     /// (block-major da/sa, stride MPAD), then runs the native GEMM reading the RAW
     /// `w_q4k` GGUF bytes at `w_byte_off` (144-byte block_q4_K de-interleaved
-    /// in-kernel — TRUE 1× VRAM, no repacked weight/scale copy). The kernel guards
+    /// in-kernel - TRUE 1× VRAM, no repacked weight/scale copy). The kernel guards
     /// stores by `m_real = n_tokens`, so the padded tail rows are computed but
     /// never written. Dynamic smem 53248 B (the >48 KB opt-in the HAL sets
     /// automatically). Returns `false` (caller falls back to the hand int8-MMQ
@@ -817,7 +817,7 @@ impl Kernels {
     }
 
     /// Kafel `gemm_*_dot4` dla kart bez jednostki macierzowej, albo `None` na
-    /// NVIDII i dla formatów, których kafel int8 jeszcze nie obsługuje — wtedy
+    /// NVIDII i dla formatów, których kafel int8 jeszcze nie obsługuje - wtedy
     /// wołający zgłosi brak kernela rodziny i8mma, co jest właściwym błędem.
     ///
     /// Kafel dobrany pomiarem na gfx1030 (4096x4096, T=1024): 128x128 daje
@@ -840,7 +840,7 @@ impl Kernels {
             "gemm_q4_0_i8mma" => "q4_0",
             _ => return None,
         };
-        // Karty z jednostką macierzową liczą Q8_0 na WMMA — na RDNA3 instrukcje
+        // Karty z jednostką macierzową liczą Q8_0 na WMMA - na RDNA3 instrukcje
         // dot idą o połowę wolniej niż na RDNA2 (43 wobec 97 TOPS), a WMMA daje
         // 98, więc kafel dot byłby tam regresją względem STARSZEJ karty.
         // Obecność artefaktów jest jednocześnie testem architektury: zasięg
@@ -864,7 +864,7 @@ impl Kernels {
         //   rows=11264 cols=4096  : 128x128 48 | 64x128 27 | dot4 39
         //   rows=4096  cols=11264 : 128x128 53 | 64x128 45 | dot4 44
         //
-        // Próg jest na KSZTAŁCIE, nie na modelu — ale kształty bierze się z
+        // Próg jest na KSZTAŁCIE, nie na modelu - ale kształty bierze się z
         // modelu, więc geometria spoza zmierzonego zakresu wymaga własnego
         // pomiaru, a nie założenia, że „już dobrane".
         let rdna4 = self.device.caps().arch.starts_with("gfx12");
@@ -940,7 +940,7 @@ impl Kernels {
     /// Tile selection for the i8mma GEMM: `(suffix, BM, BN, block_threads)`.
     ///
     /// The `_big` variant (BM=128 x BN=128, 512-thread/16-warp block) doubles
-    /// the rows-per-block so the activation X — re-read `ceil(rows/BN)` times —
+    /// the rows-per-block so the activation X - re-read `ceil(rows/BN)` times -
     /// is fetched half as often, raising the mma:bytes-loaded ratio. It keeps
     /// the per-warp accumulator (and thus the 127-reg / 1-CTA-per-SM = 16-warp
     /// occupancy, matching the old 2x256-thread = 16-warp footprint) fixed by
@@ -968,7 +968,7 @@ impl Kernels {
     ///
     /// Liczba rejestrów na wątek jest własnością skompilowanego kernela, nie
     /// karty, więc szeroki kafel strojony pod większy budżet rejestrów potrafi
-    /// nie wystartować gdzie indziej — i wtedy launch zwraca błąd zamiast
+    /// nie wystartować gdzie indziej - i wtedy launch zwraca błąd zamiast
     /// czegokolwiek policzyć. Backend bez odpowiedzi nie blokuje wyboru.
     pub(crate) fn block_fits(kernel: &KernelHandle, threads: u32) -> bool {
         kernel
@@ -1010,7 +1010,7 @@ impl Kernels {
     ///
     /// One, because the redundant per-block norm this was widened to avoid is
     /// far cheaper than the block count it costs. The norm re-reads the hidden
-    /// state — eight kilobytes, and hot in cache after the first block — while
+    /// state - eight kilobytes, and hot in cache after the first block - while
     /// halving the blocks halves the memory parallelism available to hide this
     /// card's latency. Measured on GB10, Bielik-7B decode: 44,1 tok/s at one
     /// row, 43,0 at two, 41,9 at four, against 42,2 for the old
@@ -1176,7 +1176,7 @@ impl Kernels {
         {
             return Ok(false);
         }
-        // Kontraktem tych kerneli jest fala 32 i instrukcja dot4 na int8 —
+        // Kontraktem tych kerneli jest fala 32 i instrukcja dot4 na int8 -
         // ma ja tak samo RDNA (`v_dot4_i32_i8`). Obecnosc artefaktu sprawdza
         // sie ponizej, wiec warunek producenta tylko wylaczal karty, dla
         // ktorych kernel jest zbudowany.
@@ -1184,7 +1184,7 @@ impl Kernels {
             return Ok(false);
         }
         // Dwa wiersze na warp dzielą JEDEN odczyt aktywacji. Przemiat czyta
-        // aktywację raz na blok, a bloków jest tyle co wierszy przez cztery —
+        // aktywację raz na blok, a bloków jest tyle co wierszy przez cztery -
         // izolowany pomiar GB10 dawał 102 GB/s pasma wag przy jednym wierszu
         // na warp i 139 GB/s przy dwóch.
         let (name, rows_per_block) = if q6 {

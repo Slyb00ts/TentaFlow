@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/cv_pipeline.rs — configurable camera CV
+// File: services/camera_ingest/cv_pipeline.rs - configurable camera CV
 // pipeline (JSON stored in `camera_cv_pipelines`): serde types, structural
 // validator and detection-class matching. Pure data module (no GPU/GStreamer),
 // compiles without the `inference-vision-gpu` feature.
@@ -30,7 +30,7 @@ pub struct CvStage {
     #[serde(default = "default_enabled")]
     pub enabled: bool,
     pub op: CvOp,
-    /// Model alias (`model_aliases.alias`) — never a raw preset id, so swapping
+    /// Model alias (`model_aliases.alias`) - never a raw preset id, so swapping
     /// the model is an alias edit, not a pipeline edit.
     pub model: String,
     pub input: CvStageInput,
@@ -173,7 +173,7 @@ pub fn class_matches(patterns: &[String], class: &str) -> bool {
     })
 }
 
-/// Structural validation of a pipeline — DB-free by design so it is unit
+/// Structural validation of a pipeline - DB-free by design so it is unit
 /// testable; alias existence is checked separately by [`validate_aliases`]
 /// at save time.
 pub fn validate(p: &CvPipeline) -> Result<(), CvPipelineError> {
@@ -230,7 +230,7 @@ pub fn validate(p: &CvPipeline) -> Result<(), CvPipelineError> {
                     });
                 };
                 // Depth-2 invariant: a crop stage may only hang off a detect
-                // stage that itself reads the frame — no stage chains, so
+                // stage that itself reads the frame - no stage chains, so
                 // cycles are impossible by construction.
                 if parent.op != CvOp::Detect || !matches!(parent.input, CvStageInput::Frame { .. })
                 {
@@ -344,7 +344,7 @@ pub fn stage_fps(stage: &CvStage, camera_fps: u32) -> u32 {
     }
 }
 
-/// Position of a stage in the pipeline — merge order of per-stage results
+/// Position of a stage in the pipeline - merge order of per-stage results
 /// (stable regardless of batch completion order). Unknown id sorts last.
 pub fn stage_index(p: &CvPipeline, stage_id: &str) -> usize {
     p.stages
@@ -357,7 +357,7 @@ pub fn stage_index(p: &CvPipeline, stage_id: &str) -> usize {
 /// 30%/20%: side-view cameras see plates at an angle, so an axis-aligned detector
 /// box is tight and clips characters off the near/far edge. The generous pad
 /// captures the WHOLE plate for the OCR-side perspective deskew
-/// (`ocr_prep::deskew_plate_rgb`), which crops back to the plate quad — so the
+/// (`ocr_prep::deskew_plate_rgb`), which crops back to the plate quad - so the
 /// extra margin costs nothing on the common (quad-found) path and only adds
 /// background on the rare no-quad fallback (the model tolerates background far
 /// better than clipped glyphs). Classify/embed stay on the tight box.
@@ -388,7 +388,7 @@ pub fn ocr_mode(stage: &CvStage) -> &str {
 }
 
 /// Continuous-batching flush decision. `keys` are the batch-group keys of the
-/// pending items in arrival (FIFO) order — a batch NEVER mixes keys (one model
+/// pending items in arrival (FIFO) order - a batch NEVER mixes keys (one model
 /// alias + threshold per forward). Returns the pending indices to flush:
 /// - the first key (by arrival of its `max_batch`-th item) that filled a whole
 ///   batch, or
@@ -613,7 +613,7 @@ mod tests {
 
     #[test]
     fn select_flush_batch_full_group_wins_and_never_mixes_keys() {
-        // Single key: full batch flushes the oldest max_batch items — the
+        // Single key: full batch flushes the oldest max_batch items - the
         // pre-pipeline drain(..take) behavior.
         let keys = vec!["a"; 10];
         assert_eq!(
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn select_flush_batch_window_flushes_oldest_key_group() {
         let keys = vec!["b", "a", "b"];
-        // Oldest item's key is "b" — its whole group flushes, "a" stays.
+        // Oldest item's key is "b" - its whole group flushes, "a" stays.
         assert_eq!(select_flush_batch(&keys, 8, true), Some(vec![0, 2]));
         assert_eq!(select_flush_batch::<&str>(&[], 8, true), None);
     }

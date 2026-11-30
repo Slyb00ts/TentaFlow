@@ -78,7 +78,7 @@ backend_enabled() {
 # Linkuje whisper + JEGO ggml w jeden wspoldzielony obiekt z UKRYTYMI symbolami
 # ggml_* (eksportowane tylko whisper_*). To pozwala glownej binarce linkowac
 # rownoczesnie STATYCZNY ggml z llama.cpp (inna wersja: master vs whisper v1.8.3)
-# bez kolizji symboli — whisper uzywa swojego prywatnego ggml zamknietego w .so,
+# bez kolizji symboli - whisper uzywa swojego prywatnego ggml zamknietego w .so,
 # zamiast dzielic jeden zestaw `ggml_*` z llama (co konczylo sie SIGABRT przy
 # `--allow-multiple-definition`). Rust (whisper-rs-sys) woła wylacznie `whisper_*`.
 build_isolated_dylib() {
@@ -106,7 +106,7 @@ build_isolated_dylib() {
     exit 1
   fi
   # Liby systemowe/frameworki dobieramy po OBECNOSCI archiwum backendu, nie po
-  # liscie enabled — spojnie z globem powyzej.
+  # liscie enabled - spojnie z globem powyzej.
   has_lib() { [ -f "$static_dir/$archive_prefix$1$archive_suffix" ]; }
 
   case "$PLATFORM" in
@@ -189,7 +189,7 @@ build_isolated_dylib() {
         -lm -ldl -llog -landroid -lc++_shared
       ;;
     *)
-      # Linux: version-script localizuje WSZYSTKO poza whisper_* — prywatny ggml
+      # Linux: version-script localizuje WSZYSTKO poza whisper_* - prywatny ggml
       # nie trafia do dynamicznej tablicy symboli, wiec nie koliduje z ggml llamy
       # w glownej binarce. --whole-archive wciaga wszystkie obiekty (rejestracje
       # backendow ggml przez static-init dzieja sie wewnatrz .so). --no-undefined
@@ -235,7 +235,7 @@ build_backend() {
     -B "$build"
     -DCMAKE_BUILD_TYPE=Release
     -DBUILD_SHARED_LIBS=OFF
-    # PIC wymagany — statyczne obiekty linkowane do binarki PIE (tentaflow).
+    # PIC wymagany - statyczne obiekty linkowane do binarki PIE (tentaflow).
     # Bez tego rust-lld zglasza R_X86_64_32 against local symbol (jak sherpa).
     -DCMAKE_POSITION_INDEPENDENT_CODE=ON
     -DGGML_CCACHE=OFF
@@ -278,7 +278,7 @@ build_backend() {
 
   if backend_enabled cuda ${enabled_backends[@]+"${enabled_backends[@]}"}; then
     cmake_args+=(-DGGML_CUDA=ON)
-    # Architektura CUDA jawnie (jak w build-llama-cpp.sh) — "native" nie wykrywa
+    # Architektura CUDA jawnie (jak w build-llama-cpp.sh) - "native" nie wykrywa
     # nowych GPU jak Blackwell GB10/sm_121 -> build na zlej domyslnej arch.
     if [ -n "${CMAKE_CUDA_ARCHITECTURES:-}" ]; then
       cmake_args+=(-DCMAKE_CUDA_ARCHITECTURES="$CMAKE_CUDA_ARCHITECTURES")
@@ -311,7 +311,7 @@ build_backend() {
 
   copy_matching "$build" "$static_dir" -name '*.a' -o -name '*.lib'
 
-  # Z tych .a budujemy JEDEN izolowany dylib (prywatny ggml) — patrz
+  # Z tych .a budujemy JEDEN izolowany dylib (prywatny ggml) - patrz
   # build_isolated_dylib. Glowna binarka linkuje go dynamicznie, a llama.cpp
   # zostaje statycznie ze swoim ggml. To eliminuje kolizje symboli ggml_*.
   append_manifest_library "$PLATFORM" "whisper-cpp-$backend" "static-input-for-dylib" "$WHISPER_CPP_REF" "Backend: ${enabled_backends[*]:-cpu}. Wejscie do izolowanego dylib."

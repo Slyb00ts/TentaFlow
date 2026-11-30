@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/recording/segment.rs — GStreamer MP4 segment recorder
+// File: services/recording/segment.rs - GStreamer MP4 segment recorder
 // =============================================================================
 //
 // F1a: ad-hoc recording from a `file://` source built via typed GStreamer
@@ -49,7 +49,7 @@ pub async fn save_segment_mp4(
     // rename to the final path, on any error/timeout we delete the partial. The
     // final path therefore only ever exists if the moov atom was finalized.
     let tmp_path: PathBuf = dir.join(format!("{}.mp4.tmp", recording_ref.0));
-    // Stale tmp from a previous crash — drop it before opening filesink.
+    // Stale tmp from a previous crash - drop it before opening filesink.
     let _ = tokio::fs::remove_file(&tmp_path).await;
 
     let pipeline = build_segment_pipeline(&source_path, &tmp_path)?;
@@ -93,7 +93,7 @@ pub async fn save_segment_mp4(
 
     // Send EOS so mp4mux finalizes the moov atom. Without a successful
     // finalization the mp4 is unplayable, so we MUST confirm the EOS made it
-    // through the bus — a timeout or downstream Error here means the file is
+    // through the bus - a timeout or downstream Error here means the file is
     // truncated and the caller has to know.
     pipeline.send_event(gst::event::Eos::new());
     let bus_finalize = bus.clone();
@@ -153,7 +153,7 @@ pub async fn save_segment_mp4(
         }
     }
 
-    // Pipeline drained cleanly — promote tmp → final atomically. After this
+    // Pipeline drained cleanly - promote tmp → final atomically. After this
     // point the final path is observable; before it, only the .tmp exists.
     if let Err(e) = tokio::fs::rename(&tmp_path, &file_path).await {
         cleanup_tmp().await;
@@ -185,7 +185,7 @@ pub async fn save_segment_mp4(
 }
 
 /// Reject anything that isn't a `file://` URL. We do not yet support remote
-/// schemes for ad-hoc segments — the live RTSP path goes through F1b's tee.
+/// schemes for ad-hoc segments - the live RTSP path goes through F1b's tee.
 fn parse_file_url(source_url: &str) -> Result<PathBuf> {
     let rest = source_url.strip_prefix("file://").ok_or_else(|| {
         RecordingError::GstPipeline(format!(
@@ -202,7 +202,7 @@ fn parse_file_url(source_url: &str) -> Result<PathBuf> {
 
 /// Build the segment recording pipeline programmatically. Using typed
 /// ElementFactory calls (instead of parse_launch) means caller-controlled
-/// strings — paths, URLs — can never be interpreted as pipeline syntax.
+/// strings - paths, URLs - can never be interpreted as pipeline syntax.
 fn build_segment_pipeline(source_path: &Path, output_path: &Path) -> Result<gst::Pipeline> {
     let source_str = source_path
         .to_str()
@@ -273,7 +273,7 @@ fn build_segment_pipeline(source_path: &Path, output_path: &Path) -> Result<gst:
         if sink_pad.is_linked() {
             return;
         }
-        // Only link video pads — audio streams from the input get dropped.
+        // Only link video pads - audio streams from the input get dropped.
         let caps = src_pad
             .current_caps()
             .unwrap_or_else(|| src_pad.query_caps(None));
@@ -309,8 +309,8 @@ mod tests {
     }
 
     /// On any pipeline failure the partial `.mp4.tmp` must be removed and the
-    /// final `.mp4` must never appear. We hit a guaranteed failure path —
-    /// missing source — and assert both invariants.
+    /// final `.mp4` must never appear. We hit a guaranteed failure path -
+    /// missing source - and assert both invariants.
     #[tokio::test]
     async fn test_save_segment_partial_files_cleaned_up_on_error() {
         let _home = temp_home_guard();
@@ -341,7 +341,7 @@ mod tests {
         // GStreamer's filesrc errors out on missing files via the bus; we
         // surface it as GstPipeline. The check has to drain at least one bus
         // message which can take longer than the 1 s duration on slow CI,
-        // hence the explicit 3 s ceiling — still well under the test timeout.
+        // hence the explicit 3 s ceiling - still well under the test timeout.
         let err = save_segment_mp4("cam_seg", "file:///no/such/path/xyz.mp4", 3)
             .await
             .unwrap_err();
@@ -386,7 +386,7 @@ mod tests {
         let _home = temp_home_guard();
         let sample = std::path::PathBuf::from("assets/test/sample_traffic.mp4");
         if !sample.exists() {
-            eprintln!("skipping — sample mp4 missing");
+            eprintln!("skipping - sample mp4 missing");
             return;
         }
         let url = format!("file://{}", sample.canonicalize().unwrap().display());

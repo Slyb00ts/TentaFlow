@@ -1,9 +1,9 @@
-// ===== File: lib.rs — forge-formats: GGUF/safetensors loaders, reference dequant, arch registry =====
+// ===== File: lib.rs - forge-formats: GGUF/safetensors loaders, reference dequant, arch registry =====
 //
 // Loaders in this crate are a trust boundary (spec §9.5): model files are
 // untrusted input. Every offset and length coming from a file is
 // bounds-checked with checked arithmetic and parse failures surface as
-// `ForgeError::Format` — never panics.
+// `ForgeError::Format` - never panics.
 
 pub mod affine;
 pub mod arch;

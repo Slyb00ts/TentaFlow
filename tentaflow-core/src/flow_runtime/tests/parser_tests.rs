@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/tests/parser_tests.rs — schema + cycle detection coverage
+// File: flow_runtime/tests/parser_tests.rs - schema + cycle detection coverage
 // =============================================================================
 
 use crate::flow_runtime::parser::{compile, parse_flow_definition};
@@ -118,7 +118,7 @@ fn reject_cycle_3_nodes() {
                 involved.contains(&"a".to_string())
                     && involved.contains(&"b".to_string())
                     && involved.contains(&"c".to_string()),
-                "cycle should mention a, b, c — got {involved:?}"
+                "cycle should mention a, b, c - got {involved:?}"
             );
         }
         other => panic!("expected Cycle, got {other:?}"),
@@ -151,7 +151,7 @@ fn reject_port_on_non_branch() {
 
 #[test]
 fn reject_duplicate_edge_same_port() {
-    // Two edges with identical (from, to, port) — the scheduler would have
+    // Two edges with identical (from, to, port) - the scheduler would have
     // silently coalesced them via HashMap insert. Compile must reject.
     let json = r#"{
         "schema_version": 1,

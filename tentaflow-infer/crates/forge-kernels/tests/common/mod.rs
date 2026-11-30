@@ -1,4 +1,4 @@
-// ===== File: tests/common/mod.rs — wspólne wzorce wag dla testów golden =====
+// ===== File: tests/common/mod.rs - wspólne wzorce wag dla testów golden =====
 //
 // Bloki GGUF budowane tu deterministycznie z indeksu: ten sam wzorzec musi
 // wejść i do kernela na GPU, i do dekwantyzacji wzorcowej na CPU, więc żyje

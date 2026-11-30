@@ -1,4 +1,4 @@
-// ===== File: lexical.rs — word-level (BM25) sparse vectors for hybrid search =====
+// ===== File: lexical.rs - word-level (BM25) sparse vectors for hybrid search =====
 //
 // Dense embeddings rank near-identical passages by topic, which is exactly what
 // fails on text whose answer hangs on a literal: an article number, an amount,
@@ -9,8 +9,8 @@
 // inverse document frequency is taken over the passages written TOGETHER (one
 // document) and baked into the stored weights; a query then carries plain
 // term weights. A term common to the whole document ("ustawy", "art") weighs
-// little, a term two passages share weighs a lot — the property BM25 is used
-// for — without a side table that a delete would have to keep in step.
+// little, a term two passages share weighs a lot - the property BM25 is used
+// for - without a side table that a delete would have to keep in step.
 
 use super::backend::SparseVector;
 use std::collections::HashMap;
@@ -26,7 +26,7 @@ const STEM_WEIGHT: f32 = 0.5;
 
 /// Weight a term of a passage's context line never falls below. Those terms
 /// name the document and stand in every passage of it, so the per-document
-/// IDF takes them to zero — and they are what tells two documents apart when
+/// IDF takes them to zero - and they are what tells two documents apart when
 /// a question names one ("ustawa z 9 czerwca 2022 r.").
 const CONTEXT_TERM_WEIGHT: f32 = 0.5;
 

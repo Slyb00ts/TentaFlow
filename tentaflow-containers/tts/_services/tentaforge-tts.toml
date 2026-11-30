@@ -1,4 +1,4 @@
-# TentaForge text to speech — the engine of llm/_services/tentaforge.toml serving
+# TentaForge text to speech - the engine of llm/_services/tentaforge.toml serving
 # Supertonic-3 and the Polish Piper voice. One process a deployed model, started by the same launcher
 # (llm/native/tentaforge/server); a preset's `repo` is an id of the engine's
 # catalogue, which it downloads and checks against a pinned SHA-256 itself.
@@ -85,5 +85,5 @@ voice = "F1"
 
 [[model_preset]]
 id = "tentaforge-piper-pl-darkman"
-display_name = "Piper — polski (Darkman)"
+display_name = "Piper - polski (Darkman)"
 repo = "piper-pl_pl-darkman-medium"

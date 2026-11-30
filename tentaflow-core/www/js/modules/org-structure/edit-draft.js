@@ -2,23 +2,23 @@
 // File: modules/org-structure/edit-draft.js
 // Description: The draft of the edit mode (mockup F02): the changes the
 //   administrator has made, kept locally as a list of operations (edit-ops.js)
-//   until "Zapisz zmiany" sends them ALL in one `orgBatchRequest` — one
+//   until "Zapisz zmiany" sends them ALL in one `orgBatchRequest` - one
 //   transaction, one audit entry, nothing half-saved.
 //
 //   The canvas shows the draft, not the database: after every change the whole
 //   list is sent as a DRY RUN (debounced, and at once when a change must be
 //   checked before it is kept) and the structure it answers with is the preview.
-//   A dry run also says, per operation, which rule refused it — that is what the
+//   A dry run also says, per operation, which rule refused it - that is what the
 //   draft list and the inspector show on the right item.
 //
 //   Ids. What the draft creates has no real id until it is saved, and a dry run's
 //   ids are thrown away with it (each run makes new ones), so every creating
 //   operation carries a "tmp:" id and the preview is rewritten to use it: a card of
-//   something the draft creates keeps its id from one preview to the next — the
-//   selection and the expansion of the chart survive — and an action taken on it
+//   something the draft creates keeps its id from one preview to the next - the
+//   selection and the expansion of the chart survive - and an action taken on it
 //   is already in the draft's own terms.
 //
-//   Undo and redo work on the draft — every change, creating ones included, has
+//   Undo and redo work on the draft - every change, creating ones included, has
 //   its inverse here because nothing has been written yet. Removing one row
 //   ("Cofnij" in the list) removes what depended on it too.
 // =============================================================================

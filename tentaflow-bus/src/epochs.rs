@@ -1,9 +1,9 @@
-// ===== File: epochs.rs — partition.epochs: leader epoch -> first offset written in it =====
+// ===== File: epochs.rs - partition.epochs: leader epoch -> first offset written in it =====
 //
 // Kafka's leader-epoch checkpoint, one per partition directory. Every record
-// carries the epoch of the leader that first wrote it — a leader stamps its
+// carries the epoch of the leader that first wrote it - a leader stamps its
 // own term on what it appends, a follower keeps whatever epoch the leader
-// says the record was written in — and this table records, for each epoch,
+// says the record was written in - and this table records, for each epoch,
 // the offset of its first record. Epochs only grow along a log, so the table
 // is sorted by both columns and `epoch_at(offset)` is a binary search.
 //
@@ -17,7 +17,7 @@
 // `Partition` persists an entry for a new epoch BEFORE the first record of
 // that epoch is written (a crash leaves the table claiming at most the one
 // record that was about to land), and trims the table BEFORE a truncate cuts
-// records (a crash leaves the table describing fewer records than the log —
+// records (a crash leaves the table describing fewer records than the log -
 // an older, never a newer, last epoch). `Partition::open` trims whatever
 // lies past the recovered log end.
 //
@@ -26,7 +26,7 @@
 // Written like `partition.meta`: temp file, fsync, rename, directory fsync.
 // A missing or corrupt file reads as an empty table: every record then has
 // epoch 0, which ranks this log below every term and makes the next leader
-// reconcile it to its committed offset — the conservative reading.
+// reconcile it to its committed offset - the conservative reading.
 //
 // CLAIMS. An entry may start exactly at the log end, with no record behind
 // it yet: "this log is a prefix of that epoch's leader chain, and that
@@ -95,8 +95,8 @@ impl EpochTable {
             .filter(|&(_, start)| start == log_end)
     }
 
-    /// The offset of the first record written in `epoch` — or of its claim,
-    /// when the log ends in one — if any.
+    /// The offset of the first record written in `epoch` - or of its claim,
+    /// when the log ends in one - if any.
     pub fn start_of(&self, epoch: u32) -> Option<u64> {
         self.entries
             .iter()

@@ -1,5 +1,5 @@
 // ============================================================================
-// File: tests/tts_embedded_lazy_load.rs — embedded sherpa-onnx TTS loads +
+// File: tests/tts_embedded_lazy_load.rs - embedded sherpa-onnx TTS loads +
 //       registers under the manifest `engine.id`, so a `running` embedded TTS
 //       service actually synthesizes instead of "engine nie zarejestrowany".
 // ============================================================================
@@ -23,7 +23,7 @@ use tentaflow_core::tts::{ensure_embedded_engine_loaded, shared_tts_manager, Syn
 
 const ENGINE_ID: &str = "sherpa-onnx";
 const MODEL_REPO: &str = "WitoldG/polish_piper_models";
-// Wielogłosowe repo — voice hint musi wybrac Jarvis, nie pierwszy z dysku.
+// Wielogłosowe repo - voice hint musi wybrac Jarvis, nie pierwszy z dysku.
 const VOICE_HINT: &str = "vits-piper-pl_PL-jarvis_wg_glos-medium";
 
 #[tokio::test]
@@ -45,12 +45,12 @@ async fn embedded_sherpa_loads_and_registers_under_engine_id() {
     // Voice selection from the multi-voice repo is covered by the deterministic
     // unit test `pick_onnx_for_voice_prefers_matching_voice` in tts::sherpa.
 
-    // Second call is a no-op (idempotent) — must not error or re-register.
+    // Second call is a no-op (idempotent) - must not error or re-register.
     ensure_embedded_engine_loaded(ENGINE_ID, MODEL_REPO, Some(VOICE_HINT))
         .await
         .expect("second ensure call must be a no-op");
 
-    // Synthesize a short utterance — proves the registered engine actually runs
+    // Synthesize a short utterance - proves the registered engine actually runs
     // and the executor's `synthesize(engine_id, ..)` lookup succeeds.
     let result = shared_tts_manager()
         .read()

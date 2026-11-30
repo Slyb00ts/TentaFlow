@@ -61,7 +61,7 @@ import { registerDomainRelationGraphRenderer } from './domain-relation-graph-ren
 export { SlotManager } from './slot-manager.js';
 
 /// Registers all current component renderers. Called by the panel shell
-/// at bootstrap. Idempotent — subsequent calls skip already-registered tags.
+/// at bootstrap. Idempotent - subsequent calls skip already-registered tags.
 export function bootstrapSdkRuntime() {
   registerLayoutAtomicRenderers();
   registerLayoutContainersRenderers();

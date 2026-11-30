@@ -1,4 +1,4 @@
-# ===== File: decode_dp4a_batch.mojo — weight-stationary small-batch dp4a GEMV (Q4_K / Q6_K) =====
+# ===== File: decode_dp4a_batch.mojo - weight-stationary small-batch dp4a GEMV (Q4_K / Q6_K) =====
 # Batched-decode projections for T = 2/4/8/16 concurrent sequences: each weight
 # superblock is decoded ONCE and dotted against every token's pre-quantized
 # q8_1 activation, so a decode step costs roughly one weight sweep instead of
@@ -42,7 +42,7 @@ def gemv_q4_k_dp4a_batch_impl[token_tile: Int](
     # Szesnaście wątków na superblok, nie osiem. Przy ośmiu każdy brał
     # szesnastobajtowy kawałek i miał dwa razy dłuższy łańcuch zależności przy
     # połowie ładowań w locie. Dopiero po tym podziale opłaciło się dawać
-    # warpowi więcej niż jeden wiersz — patrz wariant `_r2`.
+    # warpowi więcej niż jeden wiersz - patrz wariant `_r2`.
     p = lane % 16
     c = p // 4
     quarter = p % 4
@@ -107,7 +107,7 @@ def gemv_q4_k_dp4a_batch_r2_impl[token_tile: Int](
     """Two weight rows per warp, one activation read for both.
 
     The sweep spends more of its memory pipe re-reading the activation than
-    reading weights — every block reads the whole thing, and there are as many
+    reading weights - every block reads the whole thing, and there are as many
     blocks as there are rows over four. Two rows in one warp use the SAME
     activation words, so the read is issued once and serves both.
     """

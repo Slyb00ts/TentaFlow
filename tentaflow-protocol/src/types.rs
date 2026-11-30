@@ -284,12 +284,12 @@ pub enum ModelPayload {
     FlowInvoke(FlowInvokePayload),
 }
 
-/// Segment audio dla `ModelPayload::FlowInvoke` — ten sam kształt danych co
+/// Segment audio dla `ModelPayload::FlowInvoke` - ten sam kształt danych co
 /// `AudioOperation::STT` (surowe bajty + język), plus `mime`/`sample_rate`,
 /// bo bot wysyła surowe PCM bez nagłówka kontenera.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct FlowInvokeAudio {
-    /// Bajty audio — binarny CBOR byte string (`serde_bytes`), bez base64.
+    /// Bajty audio - binarny CBOR byte string (`serde_bytes`), bez base64.
     #[serde(with = "serde_bytes")]
     pub audio_data: Vec<u8>,
     /// Typ zawartości, np. `audio/pcm` (i16 LE mono) albo `audio/wav`.
@@ -307,7 +307,7 @@ pub struct FlowInvokePayload {
     pub flow_id: Option<String>,
     /// Segment mowy do transkrypcji (trigger `audio`).
     pub audio: Option<FlowInvokeAudio>,
-    /// Tekst kontekstowy od serwisu (np. podpowiedź o mówcy) — dokładany do
+    /// Tekst kontekstowy od serwisu (np. podpowiedź o mówcy) - dokładany do
     /// kontekstu budowanego przez Core, nigdy nie zastępuje transkryptu.
     pub text: Option<String>,
     /// Metadane tury (`meeting_id`, `active_speaker`, `roster`, `respond`, ...).
@@ -378,7 +378,7 @@ pub enum MeetingEventPayload {
     /// (owner+task), więc powtórzone pozycje tylko odświeżają deadline.
     ActionItemsUpdate { items: Vec<MeetingActionItemData> },
     /// Pojedynczy fragment transkrypcji wygenerowany przez STT na bocie.
-    /// Niesie metadane diarization/model surowo — router przed broadcastem
+    /// Niesie metadane diarization/model surowo - router przed broadcastem
     /// może wzbogacić `speaker_name`/`is_enrolled` z DB voice_profiles.
     /// Persist chunków transkryptu leci osobną ścieżką przez transcript_store
     /// (ModelRequest::Audio z metadata `meeting_id`), ten wariant służy live
@@ -402,12 +402,12 @@ pub enum MeetingEventPayload {
     },
     /// Pełny snapshot rosteru po stronie bota. Każda emisja ZASTĘPUJE
     /// poprzedni stan (snapshot, nie diff). Bot wysyła go raz na DOM scan
-    /// zamiast N osobnych eventów per uczestnik — O(N) RT → O(1).
+    /// zamiast N osobnych eventów per uczestnik - O(N) RT → O(1).
     /// Pusta lista = nikt poza botem nie jest widoczny.
     RosterSnapshot { entries: Vec<RosterEntry> },
     /// Info o modelach używanych w sesji. Bot wysyła raz po join_meeting.
     /// Router przed broadcastem rozwija aliasy (`teams-stt` → rzeczywisty
-    /// engine) — pola tu trzymają aliasy takie jak bot je dostał z configu.
+    /// engine) - pola tu trzymają aliasy takie jak bot je dostał z configu.
     BackendUpdate {
         stt_model: String,
         tts_model: String,
@@ -423,7 +423,7 @@ pub enum MeetingEventPayload {
     /// persistuje aktualny stage w `meeting_sessions.lifecycle_stage`, broadcast
     /// do GUI idzie przez ten sam kanał co pozostałe MeetingEventPayload.
     LifecycleUpdate {
-        /// Jeden ze stage stringów — patrz `LIFECYCLE_*` constants.
+        /// Jeden ze stage stringów - patrz `LIFECYCLE_*` constants.
         stage: String,
         /// Opcjonalny komunikat błędu lub informacja diagnostyczna (np. przy
         /// `LIFECYCLE_FAILED` pełny tekst błędu z `join_meeting`).
@@ -432,15 +432,15 @@ pub enum MeetingEventPayload {
     /// Klatka wideo per-uczestnik scrappowana z `<video>` elementu kafelka
     /// w DOM Teams. Bot wysyła ją w cyklu (domyślnie 1 fps) wyłącznie dla
     /// kafelków z aktywnym `MediaStream` (kamera włączona). `jpeg` to surowe
-    /// bajty już zdekodowane z base64 — transport JS→Rust idzie przez
+    /// bajty już zdekodowane z base64 - transport JS→Rust idzie przez
     /// `__tentaflowEvent` (JSON-only binding), więc base64 jest jedynie
     /// kodowaniem na granicy CDP; po stronie Rust żyje już binarnie i CBOR
     /// pcha to jako `Vec<u8>` bez ponownego kodowania.
     VideoFrame {
-        /// `data-tid` kafelka — w obecnym Teams to nazwa uczestnika, traktujemy
+        /// `data-tid` kafelka - w obecnym Teams to nazwa uczestnika, traktujemy
         /// jednak jako opaque id (może się zmienić w przyszłych wersjach UI).
         participant_id: String,
-        /// Display name z `tileDisplayName` — None gdy DOM nie udostępnia
+        /// Display name z `tileDisplayName` - None gdy DOM nie udostępnia
         /// czytelnej nazwy (skrajny edge case przy świeżo dołączającym kafelku).
         name: Option<String>,
         /// Unix epoch ms momentu capture po stronie strony.
@@ -451,10 +451,10 @@ pub enum MeetingEventPayload {
     /// Atrybuty rozpoznane z klatki wideo uczestnika (emocje + wiek + płeć).
     /// Router emituje ten wariant po inferencji vision modeli na klatce z
     /// `VideoFrame` (throttle 1 inference / 2s per uczestnik). Nie persistujemy
-    /// do DB — broadcast wyłącznie live do dashboardu obok pozostałych
+    /// do DB - broadcast wyłącznie live do dashboardu obok pozostałych
     /// MeetingEventPayload.
     ParticipantAttributes {
-        /// `data-tid` kafelka — taki sam jak w `VideoFrame.participant_id`.
+        /// `data-tid` kafelka - taki sam jak w `VideoFrame.participant_id`.
         participant_id: String,
         /// Display name z `VideoFrame.name`. GUI używa go do dopasowania do
         /// rosteru po nazwie, gdy `participant_id` z DOM Teams nie pokrywa
@@ -464,7 +464,7 @@ pub enum MeetingEventPayload {
         /// Etykieta emocji z 8-klasowego AffectNet HSEmotion ("Happiness",
         /// "Neutral", "Sadness", "Surprise", "Fear", "Anger", "Disgust",
         /// "Contempt"). None gdy detector nie znalazł twarzy lub emotion
-        /// engine nie był podpięty — GUI traktuje to jako "wyczyść badge".
+        /// engine nie był podpięty - GUI traktuje to jako "wyczyść badge".
         emotion: Option<String>,
         /// Pewność emocji [0..1] po EWMA smoothing.
         emotion_confidence: Option<f32>,
@@ -478,13 +478,13 @@ pub enum MeetingEventPayload {
 /// Etapy cyklu życia sesji meeting bota. Używane w
 /// `MeetingEventPayload::LifecycleUpdate::stage` oraz w kolumnie
 /// `meeting_sessions.lifecycle_stage`. Zachować tę listę jako single source
-/// of truth — bot i router trzymają się tych samych stringów.
+/// of truth - bot i router trzymają się tych samych stringów.
 pub const LIFECYCLE_CONTAINER_SPAWNED: &str = "container_spawned";
 pub const LIFECYCLE_BROWSER_LAUNCHED: &str = "browser_launched";
 pub const LIFECYCLE_NAVIGATING: &str = "navigating";
 pub const LIFECYCLE_PREJOIN_READY: &str = "prejoin_ready";
 pub const LIFECYCLE_JOINING: &str = "joining";
-/// Bot kliknal Join, ale host jeszcze go nie wpuscil — ekran "Someone in the
+/// Bot kliknal Join, ale host jeszcze go nie wpuscil - ekran "Someone in the
 /// meeting will let you in soon". Wyemitowane po Joining gdy DOM lobby jest
 /// rozpoznany. Pozwala GUI rozroznic "czekamy w lobby" od pelnego JOINED.
 pub const LIFECYCLE_LOBBY_WAITING: &str = "lobby_waiting";
@@ -492,7 +492,7 @@ pub const LIFECYCLE_JOINED: &str = "joined";
 pub const LIFECYCLE_FAILED: &str = "failed";
 
 /// Pojedynczy uczestnik w `RosterSnapshot`. `status` to stringified enum
-/// — bot wysyła `"joined"`, `"left"`, `"speaking"`. Dashboard odfiltrowuje
+/// - bot wysyła `"joined"`, `"left"`, `"speaking"`. Dashboard odfiltrowuje
 /// nieznane warianty bez błędu.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct RosterEntry {
@@ -513,7 +513,7 @@ pub struct RosterEntry {
     /// Może być `false` gdy ktoś jest tylko w panelu rosteru bez kamery.
     pub in_stage: bool,
     /// Uczestnik widoczny w panelu rosteru/People. Wraz z `in_stage=false`
-    /// daje GUI sygnał że to off-camera participant — kluczowe dla pełnej
+    /// daje GUI sygnał że to off-camera participant - kluczowe dla pełnej
     /// listy uczestników (scena gubi nieaktywnych mówców).
     pub in_roster: bool,
 }
@@ -527,14 +527,14 @@ pub struct MeetingActionItemData {
 }
 
 /// Frame pushowany przez binary-WS do dashboard GUI po każdym sukcesie
-/// `persist_meeting_event`. Zawiera ten sam payload co bot wysłał routerowi —
+/// `persist_meeting_event`. Zawiera ten sam payload co bot wysłał routerowi -
 /// subscriberzy po stronie GUI (live widok meetingu) renderują go bez
 /// konieczności odpytywania DB. Filtrowanie po ownership (user_id ↔
 /// meeting_sessions.owner_user_id) dzieje się server-side w writer task,
 /// więc frame nigdy nie dotrze do niepowołanego usera.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct MeetingLiveEvent {
-    /// meeting_key sesji — adresuje która sesja, GUI route’uje do widoku.
+    /// meeting_key sesji - adresuje która sesja, GUI route’uje do widoku.
     pub meeting_key: String,
     /// Unix epoch ms w momencie oryginalnej emisji przez bota (reuse z
     /// `MeetingEventData::timestamp_ms`).
@@ -619,7 +619,7 @@ pub struct RerankPayload {
 // DOCUMENTS PAYLOAD
 // ============================================================================
 
-/// Payload dla typed surface `Documents` (`/v1/infer`) — detektory struktury
+/// Payload dla typed surface `Documents` (`/v1/infer`) - detektory struktury
 /// dokumentu (yolox layout, table structure, graphic elements, OCR).
 ///
 /// Fundament flow-ingestu RAG: node-adaptery (page_detect/table_structure/
@@ -648,11 +648,11 @@ pub struct DocumentInferPayload {
 // CAMERA CV PAYLOAD
 // ============================================================================
 
-/// Payload dla typed surface `CameraCv` — operacje computer vision na
+/// Payload dla typed surface `CameraCv` - operacje computer vision na
 /// klatkach z kamer (detekcja obiektów, klasyfikacja stanu, OCR).
 ///
 /// Klatki (`CvFrame::data`) używają `serde_bytes` → CBOR koduje je jako
-/// byte-string (bulk copy), a nie array-of-integers — analogicznie do
+/// byte-string (bulk copy), a nie array-of-integers - analogicznie do
 /// `DocumentInferPayload::image_bytes`.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct CameraCvPayload {
@@ -669,7 +669,7 @@ pub enum CameraCvOp {
     /// Detekcja obiektów na batchu klatek (≤8 klatek na request).
     /// `threshold` nadpisuje próg score detektora; `None` = domyślny próg
     /// modelu. `#[serde(default)]` trzyma dekodowanie starych ramek CBOR
-    /// (bez pola), a `skip_serializing_if` — enkodowanie dla starych peerów.
+    /// (bez pola), a `skip_serializing_if` - enkodowanie dla starych peerów.
     Detect {
         frames: Vec<CvFrame>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1747,7 +1747,7 @@ pub enum ModelResult {
     PrefixCacheInit(PrefixCacheInitResponse),
 
     /// PromptFetched - treść promptu odczytana z DB routera (wraz z
-    /// rozwiązanym językiem — może się różnić od żądanego jeśli zadziałał fallback).
+    /// rozwiązanym językiem - może się różnić od żądanego jeśli zadziałał fallback).
     PromptFetched(PromptFetchResponse),
 
     /// Browser - wynik `BrowserPayload` (screenshot, DOM, albo błąd).
@@ -1760,10 +1760,10 @@ pub enum ModelResult {
     CameraCv(CameraCvResult),
 }
 
-/// Wynik operacji `CameraCvPayload` — odpowiedź serwisu computer vision.
+/// Wynik operacji `CameraCvPayload` - odpowiedź serwisu computer vision.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub enum CameraCvResult {
-    /// Detekcje obiektów — po jednej liście na klatkę z batcha `Detect`.
+    /// Detekcje obiektów - po jednej liście na klatkę z batcha `Detect`.
     Detections { per_frame: Vec<Vec<CvDetection>> },
 
     /// Etykiety stanu z klasyfikacji `ClassifyState`.
@@ -1780,12 +1780,12 @@ pub enum BrowserResult {
     Screenshot { png: Vec<u8> },
     /// `outerHTML` dokumentu.
     Dom { html: String },
-    /// Błąd po stronie bota — np. brak aktywnej strony albo timeout CDP.
+    /// Błąd po stronie bota - np. brak aktywnej strony albo timeout CDP.
     Error { message: String },
 }
 
 /// Odpowiedź na `PromptFetchRequest`. `resolved_language` mówi kontenerowi
-/// który wariant faktycznie został zwrócony — np. gdy żądał `de`, a DB ma
+/// który wariant faktycznie został zwrócony - np. gdy żądał `de`, a DB ma
 /// tylko `pl`, tu będzie `pl`.
 #[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
 pub struct PromptFetchResponse {
@@ -1835,7 +1835,7 @@ pub struct RerankResultItem {
 /// Request rerankingu dla natywnego protokołu binarnego (Tier 1).
 ///
 /// Odrębny od `RerankPayload` (Tier 2 / REST), bo na drucie używamy `u32`
-/// zamiast platformozależnego `usize` — CBOR i WASM mają stabilny `u32`.
+/// zamiast platformozależnego `usize` - CBOR i WASM mają stabilny `u32`.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct RerankRequest {
     /// Nazwa modelu/serwisu reranking (klucz katalogu, ACL po nim).
@@ -1854,7 +1854,7 @@ pub struct RerankRequest {
     pub return_documents: bool,
 }
 
-/// Result dla typed surface `Documents` — lista wykrytych regionów strony.
+/// Result dla typed surface `Documents` - lista wykrytych regionów strony.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct DocumentInferResult {
     /// Wykryte regiony (layout boxes / komórki tabel / grafika / OCR spany).
@@ -1903,7 +1903,7 @@ pub struct OcrSpan {
     pub score: f32,
 }
 
-/// Inner-enum pack rerankingu — jeden slot w `MessageBody`. CBOR 0.8 ma twardy
+/// Inner-enum pack rerankingu - jeden slot w `MessageBody`. CBOR 0.8 ma twardy
 /// limit 256 wariantów `MessageBody`, więc request i response dzielą jeden slot
 /// (wzorzec `VisionInferPayload` / `ProfilingPayload`).
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
@@ -3340,13 +3340,13 @@ pub struct RegistryAuth {
 // Nowa implementacja RAG bedzie miala wlasne testy serializacji.
 
 // ============================================================================
-// Role catalog DTO — backed by services::role_catalog (migracje v40+v41).
+// Role catalog DTO - backed by services::role_catalog (migracje v40+v41).
 // Translacje sa transportowane jako Vec<(String, String)> bo CBOR 0.8 nie
 // posiada natywnego wsparcia dla BTreeMap; dispatcher API zamienia je na
 // BTreeMap<String, String> przy wejsciu do warstwy repo.
 // ============================================================================
 
-/// Wpis katalogu rol — wariant skrocony uzywany w listach.
+/// Wpis katalogu rol - wariant skrocony uzywany w listach.
 /// `kind` przyjmuje wartosci: `sales`, `technical`, `management`, `external`, `other`.
 /// `default_visibility_scope` przyjmuje wartosci: `assigned`, `own`, `section`,
 /// `department`, `all`. Walidacja po stronie repo (`services/role_catalog`).
@@ -3364,7 +3364,7 @@ pub struct RoleCatalogSummary {
     pub is_active: bool,
 }
 
-/// Pelen wpis katalogu rol — widok szczegolowy i edytor.
+/// Pelen wpis katalogu rol - widok szczegolowy i edytor.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct RoleCatalogDetail {
     pub id: String,
@@ -3385,7 +3385,7 @@ pub struct RoleCatalogDetail {
     pub created_by: Option<String>,
 }
 
-/// Wpis tabeli `platform_locales` — dla UI editor'a, zeby wiedzial jakie
+/// Wpis tabeli `platform_locales` - dla UI editor'a, zeby wiedzial jakie
 /// jezyki sa aktywne (kazda rola musi miec tlumaczenie dla kazdego aktywnego
 /// locale, walidacja po stronie repo).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -3474,7 +3474,7 @@ mod serde_nullable_patch_string {
 }
 
 /// Wszystkie RPC katalogu rol biznesowych w jednym slocie `MessageBody`.
-/// Wzorzec „1 slot per feature" — req/res sparowane wewnatrz inner enum,
+/// Wzorzec „1 slot per feature" - req/res sparowane wewnatrz inner enum,
 /// zeby trzymac globalny limit 256 wariantow CBOR 0.8 pod kontrola.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub enum RoleCatalogPayload {
@@ -3515,7 +3515,7 @@ pub enum RoleCatalogPayload {
 mod meeting_event_tests {
     use super::*;
 
-    // Roundtrip SummaryUpdate przez CBOR — wariant ModelPayload::MeetingEvent
+    // Roundtrip SummaryUpdate przez CBOR - wariant ModelPayload::MeetingEvent
     // musi encodować i decodować się zgodnie z archetypowym wzorcem innych variantów.
     #[test]
     fn cbor_roundtrip_meeting_event_summary_update() {
@@ -3609,7 +3609,7 @@ mod meeting_event_tests {
         }
     }
 
-    // Roundtrip TranscriptEntry — sprawdza że wszystkie pola (Option<String>,
+    // Roundtrip TranscriptEntry - sprawdza że wszystkie pola (Option<String>,
     // Option<f32>, u64) enkodują się i dekodują stabilnie przez CBOR.
     #[test]
     fn cbor_roundtrip_meeting_event_transcript_entry() {
@@ -3664,7 +3664,7 @@ mod meeting_event_tests {
         }
     }
 
-    // Roundtrip RosterSnapshot — batch z 50 uczestników, mix statusów i pól
+    // Roundtrip RosterSnapshot - batch z 50 uczestników, mix statusów i pól
     // opcjonalnych. Sprawdza że Vec<RosterEntry> przechodzi CBOR encode/decode
     // bez utraty danych przy realnych rozmiarach burst'u Teams.
     #[test]
@@ -3721,7 +3721,7 @@ mod meeting_event_tests {
         }
     }
 
-    // Roundtrip BackendUpdate — sprawdza wszystkie None w opcjonalnych liczbach,
+    // Roundtrip BackendUpdate - sprawdza wszystkie None w opcjonalnych liczbach,
     // bo tak bot je wysyła zaraz po join (bez znajomości streaming_latency itp.).
     #[test]
     fn cbor_roundtrip_meeting_event_backend_update() {
@@ -3773,7 +3773,7 @@ mod meeting_event_tests {
         }
     }
 
-    // Roundtrip PromptFetchRequest przez CBOR — wariant ModelPayload::PromptFetch.
+    // Roundtrip PromptFetchRequest przez CBOR - wariant ModelPayload::PromptFetch.
     #[test]
     fn cbor_roundtrip_prompt_fetch_request() {
         let request = ModelRequest {
@@ -3799,7 +3799,7 @@ mod meeting_event_tests {
         }
     }
 
-    // Roundtrip PromptFetchResponse — sprawdza wariant ModelResult::PromptFetched.
+    // Roundtrip PromptFetchResponse - sprawdza wariant ModelResult::PromptFetched.
     #[test]
     fn cbor_roundtrip_prompt_fetched_response() {
         let response = ModelResponse {
@@ -3859,7 +3859,7 @@ mod meeting_event_tests {
         );
     }
 
-    // Sanity: roundtrip ModelStreamChunk z TextDelta — kontrola pozytywna do
+    // Sanity: roundtrip ModelStreamChunk z TextDelta - kontrola pozytywna do
     // testu wyzej.
     #[test]
     fn cbor_roundtrip_stream_chunk_text_delta() {
@@ -3882,7 +3882,7 @@ mod meeting_event_tests {
 mod camera_cv_tests {
     use super::*;
 
-    // Roundtrip ModelRequest z CameraCv(Detect) przez CBOR — batch 2 klatek
+    // Roundtrip ModelRequest z CameraCv(Detect) przez CBOR - batch 2 klatek
     // Rgb24. Bajty klatek muszą przeżyć roundtrip binarnie (serde_bytes),
     // bez konwersji na array-of-integers.
     #[test]
@@ -3946,7 +3946,7 @@ mod camera_cv_tests {
     }
 
     // Ramka `Detect` bez pola `threshold` (stary peer / skip_serializing_if)
-    // dekoduje się do `threshold: None` — kontrakt zgodności wstecznej.
+    // dekoduje się do `threshold: None` - kontrakt zgodności wstecznej.
     #[test]
     fn cbor_detect_without_threshold_decodes_to_none() {
         let op = CameraCvOp::Detect {
@@ -3987,7 +3987,7 @@ mod camera_cv_tests {
         }
     }
 
-    // Roundtrip ModelResult::CameraCv(Detections) przez CBOR — per_frame
+    // Roundtrip ModelResult::CameraCv(Detections) przez CBOR - per_frame
     // z różną liczbą detekcji na klatkę.
     #[test]
     fn cbor_roundtrip_camera_cv_detections_result() {
@@ -4035,7 +4035,7 @@ mod camera_cv_tests {
 mod flow_invoke_tests {
     use super::*;
 
-    // Roundtrip ModelRequest z FlowInvoke przez CBOR — bajty PCM muszą przeżyć
+    // Roundtrip ModelRequest z FlowInvoke przez CBOR - bajty PCM muszą przeżyć
     // jako byte string (serde_bytes), a meta/session_id wrócić 1:1.
     #[test]
     fn cbor_roundtrip_flow_invoke_request() {
@@ -4083,7 +4083,7 @@ mod flow_invoke_tests {
         }
     }
 
-    // Audio jest opcjonalne — tura czysto tekstowa koduje się bez bajtów.
+    // Audio jest opcjonalne - tura czysto tekstowa koduje się bez bajtów.
     #[test]
     fn cbor_roundtrip_flow_invoke_text_only() {
         let request = ModelRequest {

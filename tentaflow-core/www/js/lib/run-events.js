@@ -13,14 +13,14 @@
 //                 a request_finished row it is the only closer (an `error`
 //                 row can be one failed step of a run that went on, and a
 //                 flow with no LLM has no assistant_message). A run with no
-//                 request_finished — written before that row existed, or its
-//                 tail lost — falls back to assistant_message | error,
+//                 request_finished - written before that row existed, or its
+//                 tail lost - falls back to assistant_message | error,
 //     tool band   tool_call → tool_result paired by call_id (never by tool
-//                 name — two concurrent calls to one tool must not cross),
+//                 name - two concurrent calls to one tool must not cross),
 //     step band   step_start → step_end paired by the block (node id), so two
 //                 blocks of one type running side by side keep their own
-//                 spans. Steps that overlap in time — a block and the
-//                 steps that ran inside it, or parallel branches — get
+//                 spans. Steps that overlap in time - a block and the
+//                 steps that ran inside it, or parallel branches - get
 //                 separate rows,
 //     turn        turn_start → turn_end, drawn as a boundary by the widget.
 //                 A row after a turn_end belongs to no turn: each stretch of a
@@ -30,7 +30,7 @@
 //   substituted with "now", or dropped.
 //
 //   Labels come from the `events.*` i18n namespace because they name event
-//   kinds, not screen chrome — the same event reads the same on every host.
+//   kinds, not screen chrome - the same event reads the same on every host.
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
@@ -121,7 +121,7 @@ function stepType(row) {
 
 /**
  * A step named for a person: the block's own label, else its type, prefixed
- * with the agent it ran inside. A node id (`m1`, `k1`) is never the name — it
+ * with the agent it ran inside. A node id (`m1`, `k1`) is never the name - it
  * repeats in every agent and says nothing.
  */
 export function stepName(row) {
@@ -159,7 +159,7 @@ export function finishStatusLabel(status) {
 /**
  * How a run ended, read from its `request_finished` row: `{ status,
  * durationMs }`, or `null` when the run has none (older run, lost tail, or
- * simply not loaded yet — never guessed from other rows). The duration is the
+ * simply not loaded yet - never guessed from other rows). The duration is the
  * difference between the closing row and the run's `request_started` when both
  * are loaded, otherwise what the closing row itself stated.
  */
@@ -339,7 +339,7 @@ export function deriveTimeline(rows) {
             const span = row.atMs - request.start;
             row.bandId = request.id;
             // The decode leg when a first_token was recorded, otherwise the
-            // whole request — never a difference from an event that is absent.
+            // whole request - never a difference from an event that is absent.
             row.durationMs = request.ttft === null ? span : span - request.ttft;
             if (!finishClosesRequest) {
               request.duration = span;
@@ -352,7 +352,7 @@ export function deriveTimeline(rows) {
           const band = newBand(row, 'tools', p.name ?? t('unknown_tool'));
           records.push(band);
           row.bandId = band.id;
-          // No call_id means no way to pair it — the band stays open rather
+          // No call_id means no way to pair it - the band stays open rather
           // than borrowing the end of a same-named call.
           if (row.callId) openTools.set(row.callId, band);
           break;
@@ -449,7 +449,7 @@ export function deriveTimeline(rows) {
 
   // The row that OPENED a band states the whole span, the way the prototype's
   // ledger does. Done after the walk because the closer may arrive many rows
-  // later — or never, in which case the cell stays "—".
+  // later - or never, in which case the cell stays "-".
   const bandById = new Map(records.map((band) => [band.id, band]));
   for (const row of rows) {
     const band = row.bandId ? bandById.get(row.bandId) : null;

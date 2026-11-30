@@ -1,16 +1,16 @@
-// ===== File: agents/run_manager.rs — AgentRunManager: background agent runs and
+// ===== File: agents/run_manager.rs - AgentRunManager: background agent runs and
 // the sub-agent control builtins (core.agent_spawn/wait/list/cancel, §3.6).
 //
 // A background run IS a flow execution: the manager spawns a tokio task that
 // runs the agent's harness flow (agents.flow_id, default the seeded "Agent Run")
-// through the flow dispatcher — there is NO second loop engine. The manager owns
+// through the flow dispatcher - there is NO second loop engine. The manager owns
 // only the orchestration around that execution: an `agent_runs` row, a global
 // concurrency semaphore, a per-run cancel token + status `watch` channel, and a
 // heartbeat.
 //
 // Anti-livelock (§3.6): a parent that enters core.agent_wait flips to status
 // `waiting` and RELEASES its global-cap semaphore permit, re-acquiring it on
-// wake — so `cap+1` nested waits cannot deadlock the pool. Depth and per-parent
+// wake - so `cap+1` nested waits cannot deadlock the pool. Depth and per-parent
 // fan-out caps come from the DB (`parent_run_id` chain, `max_spawn_depth`,
 // `max_subagents`), never from model-supplied data.
 //
@@ -50,7 +50,7 @@ use super::principal::AgentPrincipal;
 pub const MAX_CONCURRENT_RUNS_SETTING: &str = "agents.max_concurrent_runs";
 const DEFAULT_MAX_CONCURRENT_RUNS: usize = 16;
 
-/// Heartbeat cadence for a live run (§3.6) — the watchdog reads
+/// Heartbeat cadence for a live run (§3.6) - the watchdog reads
 /// `last_heartbeat_at`, so a long, quiet run still proves liveness.
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -66,7 +66,7 @@ const DEFAULT_WAIT_TIMEOUT_SECS: u64 = 600;
 /// Capacity of the process-global child-completion notification ring the
 /// subagent reactor subscribes to. Sized for a burst of concurrent children
 /// settling at once; a lagging reactor that overruns it drops the oldest events
-/// (`RecvError::Lagged`) — the reactor logs and continues, never blocking a
+/// (`RecvError::Lagged`) - the reactor logs and continues, never blocking a
 /// finishing run's task. Reactive flows are an at-least-once-best-effort signal,
 /// not a durable queue (the durable record stays the mailbox / `agent_runs`).
 const CHILD_FINISHED_CHANNEL_CAPACITY: usize = 1024;
@@ -120,7 +120,7 @@ impl RunStatus {
         }
     }
 
-    /// A run is terminal once it can no longer change — a waiter stops here.
+    /// A run is terminal once it can no longer change - a waiter stops here.
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -132,13 +132,13 @@ impl RunStatus {
     }
 }
 
-/// Terminal check on a persisted status string — the DB mirror of
+/// Terminal check on a persisted status string - the DB mirror of
 /// `RunStatus::is_terminal` for rows read back from `agent_runs`.
 fn db_status_is_terminal(status: &str) -> bool {
     repository::agent_run_status_is_terminal(status)
 }
 
-/// Outcome of watching one run's live status channel until it settles — the
+/// Outcome of watching one run's live status channel until it settles - the
 /// shared core of `wait_one` (agent_wait JSON path) and `await_run` (Rust
 /// caller path).
 enum WatchOutcome {
@@ -149,7 +149,7 @@ enum WatchOutcome {
     Evicted,
     /// The deadline passed with the run still live in the carried state.
     TimedOut(RunStatus),
-    /// No registry handle — the run either settled already or never ran in
+    /// No registry handle - the run either settled already or never ran in
     /// this process; the caller decides what the DB row means.
     NotInRegistry,
 }
@@ -157,7 +157,7 @@ enum WatchOutcome {
 /// What one harness flow produced: the answer, and what it cost.
 ///
 /// The accounting travels with the text because the run row is settled in one
-/// place — a caller that has to ask a second layer "and how many tokens was
+/// place - a caller that has to ask a second layer "and how many tokens was
 /// that?" ends up writing zeros, which is precisely what happened while this
 /// carried a bare `String`.
 pub struct AgentFlowOutcome {
@@ -167,7 +167,7 @@ pub struct AgentFlowOutcome {
     /// called none.
     pub model: Option<String>,
     /// Harness iterations the loop block actually ran, from
-    /// `meta.loop_iterations`. `None` for a flow without a loop block — a run
+    /// `meta.loop_iterations`. `None` for a flow without a loop block - a run
     /// row must not claim zero iterations when nobody counted them.
     pub iterations: Option<i64>,
 }
@@ -244,14 +244,14 @@ pub struct AgentRunManager {
     child_finished_tx: broadcast::Sender<ChildFinishedEvent>,
     /// A `Weak` to the `Arc`-wrapped manager, so a finishing child's task can
     /// start an auto-continuation parent run (§3.6 level 3) on the SAME manager
-    /// (counting toward its caps), without forcing the process-global instance —
+    /// (counting toward its caps), without forcing the process-global instance -
     /// tests wire their own. Set once via `attach_self` right after the `Arc` is
     /// built (`init_global`, the test `manager()` helper). Empty = no
     /// auto-continuation (a manager not yet attached, e.g. mid-construction).
     weak_self: OnceLock<std::sync::Weak<AgentRunManager>>,
 }
 
-/// Process-global manager. Mirrors `progress_broker::global_broker` — one
+/// Process-global manager. Mirrors `progress_broker::global_broker` - one
 /// instance shared by every AppState so background runs survive past the
 /// connection that started them.
 static GLOBAL: OnceLock<Arc<AgentRunManager>> = OnceLock::new();
@@ -266,7 +266,7 @@ pub fn init_global(manager: Arc<AgentRunManager>) -> Arc<AgentRunManager> {
 }
 
 /// The process-global manager, if installed. `None` on headless deploys / tests
-/// that never wired one — tool_exec then refuses the sub-agent builtins with a
+/// that never wired one - tool_exec then refuses the sub-agent builtins with a
 /// recoverable tool error.
 pub fn global() -> Option<Arc<AgentRunManager>> {
     GLOBAL.get().cloned()
@@ -335,7 +335,7 @@ impl AgentRunManager {
     /// Returns the number of rows reaped.
     pub fn reap_interrupted_on_startup(db: &DbPool) -> Result<usize> {
         // Every non-terminal row (queued/running/waiting/waiting_user) is dead on
-        // restart — the previous process owned its task. Close them all out.
+        // restart - the previous process owned its task. Close them all out.
         let orphans = repository::list_active_agent_runs(db)?;
         let mut reaped = 0;
         for run in &orphans {
@@ -355,7 +355,7 @@ impl AgentRunManager {
     }
 
     /// Spawn-tree depth of a run, counted as the number of `parent_run_id` hops
-    /// from this run up to a top-level run (not the model's word — read from the
+    /// from this run up to a top-level run (not the model's word - read from the
     /// DB). A top-level run is depth 0, its children depth 1, grandchildren depth
     /// 2. A would-be child sits at `caller_depth + 1`, which must be
     /// `<= max_spawn_depth` (so `max_spawn_depth = 1` permits one level of
@@ -381,7 +381,7 @@ impl AgentRunManager {
         depth
     }
 
-    /// Count of this parent's children that are not yet terminal — enforced
+    /// Count of this parent's children that are not yet terminal - enforced
     /// against `max_subagents`.
     fn active_child_count(&self, parent_run_id: &str) -> usize {
         repository::list_agent_runs_by_parent(&self.db, parent_run_id)
@@ -395,7 +395,7 @@ impl AgentRunManager {
 
     /// Spawns one background run. Creates the `agent_runs` row (`queued`),
     /// acquires a global permit, then launches a tokio task that runs the agent's
-    /// harness flow. Returns the run id immediately — the task outlives this call.
+    /// harness flow. Returns the run id immediately - the task outlives this call.
     ///
     /// `inherited_tools` is the JSON allowlist a child is restricted to
     /// (`tools(child) ∩ tools(parent)`); it is persisted indirectly via the
@@ -403,7 +403,7 @@ impl AgentRunManager {
     /// authorized under (used to reject an over-broad child before launch).
     ///
     /// `extra_meta` entries are merged into the initial envelope meta BEFORE
-    /// the task starts — the atomic path for server-minted bindings (e.g.
+    /// the task starts - the atomic path for server-minted bindings (e.g.
     /// Project Studio `ps_generation`): no post-spawn write, no race with the
     /// first tool call.
     ///
@@ -469,7 +469,7 @@ impl AgentRunManager {
         }
 
         let run_id = run_id.to_string();
-        // §2.5 — the row records the principal's provenance VERBATIM, so a later
+        // §2.5 - the row records the principal's provenance VERBATIM, so a later
         // continuation rebuilds it from the row instead of re-deriving one from
         // `user_id` (which would turn an API key into a user).
         repository::create_agent_run(
@@ -491,7 +491,7 @@ impl AgentRunManager {
         )?;
 
         // A Code Studio session pins the harness graph its runs execute (§16),
-        // and that pin belongs to the SESSION, not to the agent definition — the
+        // and that pin belongs to the SESSION, not to the agent definition - the
         // same agent serves every workspace. The caller therefore names the flow
         // when it has one; everyone else keeps the agent's own harness.
         let flow = match flow_override.filter(|flow| !flow.flow_id.is_empty()) {
@@ -504,7 +504,7 @@ impl AgentRunManager {
 
         // The permit is acquired INSIDE the task, not here: a saturated pool must
         // not block `spawn` (a parent dispatching a batch returns immediately, the
-        // surplus children queue FIFO — §3.6). The slot starts empty; the task
+        // surplus children queue FIFO - §3.6). The slot starts empty; the task
         // fills it once it wins a permit. agent_wait drains/refills the slot.
         let permit_slot: PermitSlot = Arc::new(std::sync::Mutex::new(None));
 
@@ -611,18 +611,6 @@ impl AgentRunManager {
             ));
         }
 
-        // Fan-out cap: existing active children + this batch must fit
-        // max_subagents.
-        let active = self.active_child_count(&caller.run_id);
-        if active + tasks.len() > parent.max_subagents as usize {
-            return Err(anyhow!(
-                "agent_spawn: {} active + {} requested children exceed max_subagents {}",
-                active,
-                tasks.len(),
-                parent.max_subagents
-            ));
-        }
-
         // A caller bound to a process step may hand on only what the step lets it
         // use: the agent's list narrowed to the step's, so a child's own list
         // (checked as a subset of this one) cannot exceed what the step allows.
@@ -647,6 +635,24 @@ impl AgentRunManager {
             .map(|raw| serde_json::from_str::<Vec<String>>(&raw))
             .transpose()
             .map_err(|e| anyhow!("agent_spawn: caller's allowed_agents is not a list: {e}"))?;
+
+        // A task this run already has a live child for is not started again: the
+        // same agent answering the same prompt twice costs a model run and
+        // hands the parent two copies of one result. Such a task resolves to
+        // the run that is already doing it. A caller bound to a process step is
+        // left out: its tool list differs from step to step, and a child
+        // started under one step must not answer for a step that could not
+        // have started it.
+        let mut in_flight: Vec<(String, String, String)> = if caller.step_tools.is_some() {
+            Vec::new()
+        } else {
+            repository::list_agent_runs_by_parent(&self.db, &caller.run_id)?
+                .into_iter()
+                .filter(|run| repository::agent_run_status_is_active(&run.status))
+                .map(|run| (run.agent_id, task_fingerprint(&run.prompt), run.id))
+                .collect()
+        };
+        let mut reused: Vec<String> = Vec::new();
 
         let mut planned = Vec::with_capacity(tasks.len());
         for task in tasks {
@@ -673,11 +679,36 @@ impl AgentRunManager {
                 Some(c) if !c.is_empty() => format!("{c}\n\n{}", task.task),
                 _ => task.task.clone(),
             };
+            let fingerprint = task_fingerprint(&prompt);
+            if let Some((_, _, existing)) = in_flight
+                .iter()
+                .find(|(agent_id, known, _)| *agent_id == child.id && *known == fingerprint)
+            {
+                if !reused.contains(existing) {
+                    reused.push(existing.clone());
+                }
+                continue;
+            }
+            let run_id = uuid::Uuid::new_v4().to_string();
+            in_flight.push((child.id.clone(), fingerprint, run_id.clone()));
             planned.push(PlannedChild {
-                run_id: uuid::Uuid::new_v4().to_string(),
+                run_id,
                 agent_id: child.id,
                 prompt,
             });
+        }
+
+        // Fan-out cap: existing active children + the new ones must fit
+        // max_subagents. Counted after the duplicates are folded, so repeating
+        // a task never spends budget.
+        let active = self.active_child_count(&caller.run_id);
+        if active + planned.len() > parent.max_subagents as usize {
+            return Err(anyhow!(
+                "agent_spawn: {} active + {} requested children exceed max_subagents {}",
+                active,
+                planned.len(),
+                parent.max_subagents
+            ));
         }
 
         // The rows go in before the launch: a child that reports before its row
@@ -744,7 +775,13 @@ impl AgentRunManager {
             }
         }
 
+        // A reused id that this very batch started is already in `run_ids`.
+        reused.retain(|id| !run_ids.contains(id));
         let mut out = json!({ "run_ids": run_ids });
+        if !reused.is_empty() {
+            out["already_running"] = json!(reused);
+            out["note"] = json!(DUPLICATE_TASK_NOTE);
+        }
         // Only a caller inside a conversation can be handed results later: the
         // mailbox of that session is read when its next turn starts. The model
         // is told here, by the server, because it cannot know which kind of
@@ -788,7 +825,7 @@ impl AgentRunManager {
     /// `core.agent_wait` handler. Waits for the named runs to settle on their
     /// `watch` channels (no polling), bounded by `timeout_secs`. ANTI-LIVELOCK:
     /// the caller's run flips to `waiting` and releases its global permit for the
-    /// duration, re-acquiring on wake — so `cap+1` nested waits never deadlock.
+    /// duration, re-acquiring on wake - so `cap+1` nested waits never deadlock.
     /// Only children of the caller may be waited on (a run cannot await an
     /// unrelated run's result). `mode` (`all` default, or `any`) decides whether
     /// the call returns once every run is terminal or as soon as the first one
@@ -828,7 +865,7 @@ impl AgentRunManager {
         // registry handle; we take the permit out (returning the slot to the
         // pool) and reacquire on wake. A caller with no registered handle (a
         // foreground flow calling agent_wait, not a manager-owned task) holds no
-        // permit — there is nothing to release, and the wait simply blocks.
+        // permit - there is nothing to release, and the wait simply blocks.
         let held_permit = self
             .runs
             .get(&caller.run_id)
@@ -859,10 +896,10 @@ impl AgentRunManager {
         // terminal status and signalled the cancel token (`cancel` does not drain
         // the permit slot). Reacquiring + flipping to `running` would clobber that
         // terminal row back to a live state and re-take a global slot for a run
-        // that is finished — so skip the resume when the caller is already
+        // that is finished - so skip the resume when the caller is already
         // terminal/cancelled and let `run_task` finalize. A handle ALREADY
         // evicted from the registry (the caller's own `run_task` settled and ran
-        // `runs.remove`) is terminal too — `None` here means "do not resume".
+        // `runs.remove`) is terminal too - `None` here means "do not resume".
         let caller_terminal = self
             .runs
             .get(&caller.run_id)
@@ -902,7 +939,7 @@ impl AgentRunManager {
                 return WatchOutcome::TimedOut(current);
             }
             match tokio::time::timeout(remaining, rx.changed()).await {
-                // Channel changed — re-read the loop head for the new value.
+                // Channel changed - re-read the loop head for the new value.
                 Ok(Ok(())) => continue,
                 Ok(Err(_)) => return WatchOutcome::Evicted,
                 // Wait budget elapsed.
@@ -928,11 +965,11 @@ impl AgentRunManager {
     }
 
     /// Blocks until run `run_id` reaches a terminal state and returns its
-    /// persisted row — the server-side counterpart of `core.agent_wait` for
+    /// persisted row - the server-side counterpart of `core.agent_wait` for
     /// Rust callers (e.g. a module that spawns a generator agent and needs the
     /// result without a frontend), so it is NOT gated to children of a calling
     /// run and holds no concurrency permit to release. On timeout the run
-    /// KEEPS executing — this method never cancels it.
+    /// KEEPS executing - this method never cancels it.
     pub async fn await_run(&self, run_id: &str, timeout: Duration) -> Result<DbAgentRun> {
         let deadline = Instant::now() + timeout;
         match self.watch_until_terminal(run_id, deadline).await {
@@ -951,8 +988,8 @@ impl AgentRunManager {
                 }
                 // A non-terminal row with no live handle is an orphan (its
                 // owning process died mid-run). This read path must not write
-                // the `interrupted` transition itself — that stays owned by
-                // `reap_interrupted_on_startup` — so surface the inconsistency
+                // the `interrupted` transition itself - that stays owned by
+                // `reap_interrupted_on_startup` - so surface the inconsistency
                 // instead of parking on a run nothing is executing.
                 Err(anyhow!(
                     "await_run: run '{run_id}' is '{}' but has no live task in this process \
@@ -965,7 +1002,7 @@ impl AgentRunManager {
 
     /// Reads the settled row after a terminal watch signal. `run_task` commits
     /// the terminal row BEFORE sending on the watch channel, but `cancel()`
-    /// sends first and writes after — so a waiter can wake a beat before the
+    /// sends first and writes after - so a waiter can wake a beat before the
     /// terminal columns land. A short bounded re-read closes that gap instead
     /// of handing back a stale in-flight row.
     async fn read_terminal_row(&self, run_id: &str) -> Result<DbAgentRun> {
@@ -982,13 +1019,13 @@ impl AgentRunManager {
         // The terminal row update is a synchronous write issued around the
         // watch send; not seeing it inside the retry budget means that write
         // failed (it is fire-and-forget on the cancel path). Hand back the
-        // freshest row rather than nothing — its status tells the caller.
+        // freshest row rather than nothing - its status tells the caller.
         last.ok_or_else(|| anyhow!("await_run: run '{run_id}' row missing after completion"))
     }
 
     /// `mode=any` wait: returns as soon as the FIRST of `run_ids` reaches a
     /// terminal state (or the deadline passes). The returned map carries an entry
-    /// only for the run that finished first — a downstream block in `any` mode acts
+    /// only for the run that finished first - a downstream block in `any` mode acts
     /// on that finisher and leaves the rest running. Each id is awaited through the
     /// same `wait_one` (its own `watch` subscription + initial DB read for a run
     /// that already settled); `select_all` races them without spawning, so every
@@ -1032,7 +1069,7 @@ impl AgentRunManager {
         map
     }
 
-    /// Reads a run's status + result straight from the persisted row — the
+    /// Reads a run's status + result straight from the persisted row - the
     /// authoritative answer once the live task has evicted its handle.
     fn db_result(&self, id: &str) -> Value {
         match repository::get_agent_run(&self.db, id) {
@@ -1056,7 +1093,7 @@ impl AgentRunManager {
 
     /// Enters `waiting_user` for a run blocked on a human interaction (§3.13):
     /// flips status to `waiting_user` and RELEASES its global concurrency permit
-    /// (same anti-livelock rule as agent_wait — a run parked on a person must not
+    /// (same anti-livelock rule as agent_wait - a run parked on a person must not
     /// hold a pool slot). Returns whether a permit was actually released, so the
     /// caller knows to reacquire one on resume (a foreground / unmanaged run has
     /// no permit and simply blocks). The heartbeat ticker keeps running, so the
@@ -1075,9 +1112,9 @@ impl AgentRunManager {
     }
 
     /// Resumes a run from `waiting_user` after a human reply (or timeout):
-    /// reacquires a global permit (this awaits if the pool is saturated — the
+    /// reacquires a global permit (this awaits if the pool is saturated - the
     /// intended back-pressure) and flips status back to `running`. A no-op when
-    /// the run held no permit (it was never managed) — `had_permit` is the value
+    /// the run held no permit (it was never managed) - `had_permit` is the value
     /// `enter_waiting_user` returned.
     pub async fn exit_waiting_user(&self, run_id: &str, had_permit: bool) -> Result<()> {
         if !had_permit {
@@ -1096,7 +1133,7 @@ impl AgentRunManager {
         Ok(())
     }
 
-    /// `core.agent_list` handler — active children of the caller.
+    /// `core.agent_list` handler - active children of the caller.
     pub fn handle_agent_list(&self, caller: &CallerRun) -> Result<Value> {
         let children = repository::list_agent_runs_by_parent(&self.db, &caller.run_id)?;
         let active: Vec<Value> = children
@@ -1113,7 +1150,7 @@ impl AgentRunManager {
         Ok(json!({ "runs": active }))
     }
 
-    /// `core.agent_cancel` handler — cancels one child run of the caller.
+    /// `core.agent_cancel` handler - cancels one child run of the caller.
     pub fn handle_agent_cancel(&self, caller: &CallerRun, args: &Value) -> Result<Value> {
         let run_id = args
             .get("run_id")
@@ -1257,7 +1294,7 @@ impl AgentRunManager {
         &self.db
     }
 
-    /// Number of currently registered (in-flight) runs — test/diagnostic hook.
+    /// Number of currently registered (in-flight) runs - test/diagnostic hook.
     pub fn live_run_count(&self) -> usize {
         self.runs.len()
     }
@@ -1312,7 +1349,7 @@ impl AgentRunManager {
 /// The calling run's identity, threaded into every builtin handler. `run_id` and
 /// `agent_id` come from the harness flow's `meta`; `principal` from the run's
 /// `ExecutionContext`. The caller's concurrency permit (if any) lives in its
-/// registry handle, so agent_wait finds and releases it by `run_id` — the caller
+/// registry handle, so agent_wait finds and releases it by `run_id` - the caller
 /// does not carry it.
 #[derive(Clone)]
 pub struct CallerRun {
@@ -1415,15 +1452,15 @@ struct TaskContext {
     manager: Option<std::sync::Weak<AgentRunManager>>,
     runs: Arc<DashMap<String, RunHandle>>,
     semaphore: Arc<Semaphore>,
-    /// Clone of the manager's child-completion broadcast sender — the task emits
+    /// Clone of the manager's child-completion broadcast sender - the task emits
     /// the terminal `ChildFinishedEvent` here for the subagent reactor.
     child_finished_tx: broadcast::Sender<ChildFinishedEvent>,
     run_id: String,
-    /// The agent definition id this run executes — carried on the completion
+    /// The agent definition id this run executes - carried on the completion
     /// event so the reactor can match a flow's `agent_id` filter directly.
     agent_id: String,
     parent_run_id: Option<String>,
-    /// Chat session the spawning context belonged to — the mailbox
+    /// Chat session the spawning context belonged to - the mailbox
     /// `target_session_id` for this child's result.
     target_session_id: Option<String>,
     flow: FlowRef,
@@ -1483,7 +1520,7 @@ async fn run_task(ctx: TaskContext) {
             }
         }
         None => {
-            // Cancelled (or semaphore closed) before starting — finalize and exit.
+            // Cancelled (or semaphore closed) before starting - finalize and exit.
             let _ = repository::update_agent_run_status(
                 &db,
                 &run_id,
@@ -1527,7 +1564,7 @@ async fn run_task(ctx: TaskContext) {
         },
     );
 
-    // Heartbeat ticker — proves liveness for the watchdog while the flow runs.
+    // Heartbeat ticker - proves liveness for the watchdog while the flow runs.
     let hb_db = db.clone();
     let hb_run = run_id.clone();
     let hb_cancel = cancel.clone();
@@ -1623,7 +1660,7 @@ async fn run_task(ctx: TaskContext) {
         },
     );
 
-    // Drop any open interactions + per-run permission grants this run earned —
+    // Drop any open interactions + per-run permission grants this run earned -
     // a settled run leaves no stale waiting questions or cached grants (§3.13).
     let interactions = super::interaction::global();
     interactions.drop_run(&run_id);
@@ -1632,8 +1669,8 @@ async fn run_task(ctx: TaskContext) {
     // Mailbox + auto-continuation (§3.6 levels 2 & 3). A run that spawned a
     // child (parent_run_id set) and completed with a result delivers that result
     // back to the spawning context: always enqueue a mailbox entry addressed to
-    // the originating session and/or parent agent, and — if the parent agent
-    // opted into `on_child_complete='continue'` — start a fresh parent run with
+    // the originating session and/or parent agent, and - if the parent agent
+    // opted into `on_child_complete='continue'` - start a fresh parent run with
     // the child result as input. Failures/cancellations carry no result and skip
     // delivery (nothing useful to hand back). The continuation goes through the
     // same manager (`spawn`), so it counts toward depth + concurrency caps; a
@@ -1673,7 +1710,7 @@ async fn run_task(ctx: TaskContext) {
     broadcast_child_finished(&child_finished_tx, &run_id, &agent_id, final_status);
 
     // Drop the permit (returns the slot to the pool) before evicting so a queued
-    // sibling can acquire it. Then evict the registry entry — any in-flight
+    // sibling can acquire it. Then evict the registry entry - any in-flight
     // waiter already holds its own watch::Receiver and observed the terminal
     // value above, so dropping the sender here is safe. Evicting drops the
     // AbortOnDropHandle for THIS finished task (a no-op: the future already
@@ -1728,7 +1765,7 @@ fn publish_child_finished(
 
 /// The broker scope of the conversation a delegated run reports to. A child
 /// outlives the turn that started it, and with that turn ends the mirroring of
-/// the parent's scope into the conversation — so the two events a watcher of
+/// the parent's scope into the conversation - so the two events a watcher of
 /// the conversation counts background runs by are addressed to it directly.
 fn conversation_scope(principal: &AgentPrincipal, session_id: Option<&str>) -> Option<String> {
     Some(crate::flow_engine::progress_broker::session_scope_key(
@@ -1738,7 +1775,7 @@ fn conversation_scope(principal: &AgentPrincipal, session_id: Option<&str>) -> O
 }
 
 /// Broadcasts a settled run on the process-global child-completion ring. A
-/// `send` error means no subscriber (no reactor wired / headless) — dropped
+/// `send` error means no subscriber (no reactor wired / headless) - dropped
 /// silently, the durable record stays elsewhere.
 fn broadcast_child_finished(
     tx: &broadcast::Sender<ChildFinishedEvent>,
@@ -1760,7 +1797,7 @@ fn broadcast_child_finished(
 /// parent run with the child result as input. The continuation runs the parent
 /// AGENT (its own harness flow), inheriting the parent run's principal, and is a
 /// top-level run (no parent_run_id) so it does not re-enter the spawn-depth chain
-/// — it is a sibling of the original parent, bounded by the global concurrency
+/// - it is a sibling of the original parent, bounded by the global concurrency
 /// cap. Best-effort: a failure to enqueue or spawn is logged, never fatal to the
 /// child's finalization.
 fn deliver_child_result(
@@ -1815,7 +1852,7 @@ fn deliver_child_result(
     // The mailbox entry above still reaches the parent through `agent_wait`.
     if parent_run.origin.as_deref() == Some(FlowOrigin::Process.as_str()) {
         tracing::info!(
-            "auto-continuation: run '{parent_run_id}' belongs to a process step — \
+            "auto-continuation: run '{parent_run_id}' belongs to a process step - \
 not continued outside the step"
         );
         return;
@@ -1825,17 +1862,17 @@ not continued outside the step"
     // resumes with what its delegate produced). Principal is inherited from the
     // parent run; tools come from the parent agent's own allowlist (a top-level
     // run, so no intersection narrowing applies). The continuation is launched on
-    // a fresh task — `spawn` returns a run id immediately, and detaching it here
+    // a fresh task - `spawn` returns a run id immediately, and detaching it here
     // keeps `run_task`'s own future non-recursive (and `Send`): a child's
     // finalization does not block on starting the parent's next run.
-    // §2.5 — the continuation inherits the parent run's provenance VERBATIM,
+    // §2.5 - the continuation inherits the parent run's provenance VERBATIM,
     // read back off the row. Deriving it from `user_id` would report a run
     // started by a service API key as one started by a user, and the derived
     // stamp is the one the event log keeps.
     let Some(principal) = AgentPrincipal::from_run_row(&parent_run) else {
         tracing::warn!(
             "auto-continuation: run '{parent_run_id}' has unreadable provenance \
-(origin={:?}, actor_kind={:?}) — refusing to start under a guessed principal",
+(origin={:?}, actor_kind={:?}) - refusing to start under a guessed principal",
             parent_run.origin,
             parent_run.actor_kind
         );
@@ -1878,6 +1915,22 @@ for agent '{}'",
             ),
         }
     });
+}
+
+/// What the model reads when a spawn named a task one of its live children is
+/// already doing.
+const DUPLICATE_TASK_NOTE: &str = "Some of these tasks were already running under this run and \
+were not started again; their runs are listed in already_running and their results arrive the \
+same way as the others.";
+
+/// Two delegated prompts are the same task when they differ only in case and
+/// whitespace: that is how a model repeats itself across two tool calls.
+fn task_fingerprint(prompt: &str) -> String {
+    prompt
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Parses the spawn argument into a list of tasks (single or batch form).
@@ -1963,7 +2016,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             session_id: Some(scope),
             user_id: principal.user_id().map(String::from),
             user_role: None,
-            // Ścieżka agenta (nie-addon) — bez tożsamości instancji addona.
+            // Ścieżka agenta (nie-addon) - bez tożsamości instancji addona.
             addon_id: None,
             // The run acts inside its principal's organisation: a global
             // account's grant is decided per organisation, and a flow that
@@ -1971,7 +2024,7 @@ impl BackgroundFlowRunner for FlowDispatcherRunner {
             org_id: principal.org_id.clone(),
             vector_home: None,
             graph_home: None,
-            // §2.5 — a run inherits the principal's provenance verbatim, so a
+            // §2.5 - a run inherits the principal's provenance verbatim, so a
             // sub-agent still reports the entry point that started the chain.
             origin: principal.origin,
             actor_kind: principal.actor.kind(),
@@ -2106,7 +2159,7 @@ mod tests {
         .expect("seed agent");
     }
 
-    /// Test gate: level-triggered (no lost wakeups) — the runner waits until the
+    /// Test gate: level-triggered (no lost wakeups) - the runner waits until the
     /// shared flag flips true. A `watch` channel makes the release idempotent and
     /// safe even when the waiter has not yet parked.
     #[derive(Clone)]
@@ -2267,7 +2320,7 @@ mod tests {
         );
         let principal = AgentPrincipal::user("u1");
 
-        // A parent run row (created directly — the parent's own flow is elsewhere).
+        // A parent run row (created directly - the parent's own flow is elsewhere).
         let parent_run = mgr
             .spawn("parent", "lead", None, &principal, &[], &[], None, None)
             .await
@@ -2315,7 +2368,7 @@ mod tests {
         );
     }
 
-    /// `await_run` — the Rust-caller wait: a timeout errors WITHOUT cancelling
+    /// `await_run` - the Rust-caller wait: a timeout errors WITHOUT cancelling
     /// the run; a live run resolves off its watch channel with the fresh
     /// terminal row; a run already gone from the registry resolves straight
     /// from the persisted row.
@@ -2375,7 +2428,7 @@ mod tests {
         // cap permits, cap+1 parents that each spawn a gated child then agent_wait
         // on it. The running parents hold every permit; their children cannot
         // start until a permit frees. Only the agent_wait permit release lets the
-        // children (and the queued (cap+1)th parent) acquire permits and finish —
+        // children (and the queued (cap+1)th parent) acquire permits and finish -
         // without it the pool would deadlock (parents holding all permits forever,
         // children stuck queued). The test asserts every wait returns.
         let cap = 2usize;
@@ -2394,7 +2447,7 @@ mod tests {
         let principal = AgentPrincipal::user("u1");
 
         // 1) Spawn all parents (non-blocking) and let the cap running ones win
-        //    permits before anyone waits — the (cap+1)th parent stays queued.
+        //    permits before anyone waits - the (cap+1)th parent stays queued.
         let mut callers = Vec::new();
         for i in 0..(cap + 1) {
             let parent_run = mgr
@@ -2497,10 +2550,71 @@ mod tests {
         wait_until_status(&pool, &child_id, "cancelled").await;
     }
 
+    /// A task a live child is already doing resolves to that child, inside one
+    /// batch and across two calls, and spends no fan-out budget.
+    #[tokio::test]
+    async fn a_repeated_task_reuses_the_running_child() {
+        let pool = db();
+        seed_agent(&pool, "parent", "boss", "[]", 2, 1);
+        seed_agent(&pool, "child", "worker", "[]", 0, 1);
+        let gate = Gate::new();
+        let mgr = manager(
+            pool.clone(),
+            Arc::new(GatedRunner {
+                gate: gate.clone(),
+                honor_cancel: false,
+            }),
+            8,
+        );
+        let principal = AgentPrincipal::user("u1");
+        let parent_run = mgr
+            .spawn("parent", "lead", None, &principal, &[], &[], None, None)
+            .await
+            .expect("spawn parent");
+        let caller = CallerRun {
+            run_id: parent_run.clone(),
+            agent_id: "parent".into(),
+            principal: principal.clone(),
+            session_id: None,
+            code_session: None,
+            step_tools: None,
+        };
+
+        let first = mgr
+            .handle_agent_spawn(
+                &caller,
+                &json!({"tasks": [
+                    {"agent_name": "worker", "task": "Check the core language"},
+                    {"agent_name": "worker", "task": "check  the core LANGUAGE"},
+                    {"agent_name": "worker", "task": "Check the mesh"}
+                ]}),
+            )
+            .await
+            .expect("batch with a repeated task fits max_subagents=2");
+        let started: Vec<String> = serde_json::from_value(first["run_ids"].clone()).unwrap();
+        assert_eq!(started.len(), 2);
+        assert!(first.get("already_running").is_none());
+
+        let second = mgr
+            .handle_agent_spawn(
+                &caller,
+                &json!({"agent_name": "worker", "task": "Check the mesh"}),
+            )
+            .await
+            .expect("a repeat of a live task is not a new child");
+        assert_eq!(second["run_ids"], json!([]));
+        assert_eq!(second["already_running"], json!([started[1]]));
+
+        gate.open();
+        for run_id in &started {
+            wait_until_status(&pool, run_id, "completed").await;
+        }
+    }
+
     #[tokio::test]
     async fn depth_and_fanout_caps_are_enforced() {
         let pool = db();
-        // Parent allows 1 child, depth 1 — so a child cannot itself spawn.
+        // Parent allows 1 child, depth 1 - so a child cannot itself spawn.
         seed_agent(&pool, "parent", "boss", "[]", 1, 1);
         seed_agent(&pool, "child", "worker", "[]", 0, 1);
         let mgr = manager(pool.clone(), Arc::new(InstantRunner), 8);
@@ -2685,7 +2799,7 @@ mod tests {
         );
     }
 
-    /// §2.5 — the run row must be stamped by the SPAWN PATH, off the principal
+    /// §2.5 - the run row must be stamped by the SPAWN PATH, off the principal
     /// the entry point minted. Building a `NewAgentRun` in a test body and
     /// handing it to `create_agent_run` would prove only that the columns accept
     /// values; this drives `AgentRunManager::spawn`, which is what production
@@ -2719,12 +2833,12 @@ mod tests {
         assert_eq!(row.correlation_id.as_deref(), Some("corr-9"));
     }
 
-    /// §2.5 / §3.3 — a sub-agent inherits the CALLER's principal verbatim, and
+    /// §2.5 / §3.3 - a sub-agent inherits the CALLER's principal verbatim, and
     /// the only evidence that counts is the CHILD'S OWN ROW: a spy that records
     /// the `AgentPrincipal` a spawn was handed proves the value travelled
     /// in-process, not that it was persisted as the child's provenance. The
     /// parent here runs under a service API key with an org and a correlation
-    /// id — every field differs from a system principal and from anything
+    /// id - every field differs from a system principal and from anything
     /// derivable from `user_id`, so a constant or a re-derivation shows up as a
     /// wrong column instead of the same value by coincidence.
     #[tokio::test]
@@ -2861,7 +2975,7 @@ mod tests {
     /// A run entering waiting_user releases its permit so a queued run starts;
     /// resuming reacquires one. With cap=1, a single running parent that enters
     /// waiting_user must free the slot for a second gated run, then both finish
-    /// once released (§3.13 — same anti-livelock rule as agent_wait).
+    /// once released (§3.13 - same anti-livelock rule as agent_wait).
     #[tokio::test]
     async fn waiting_user_releases_permit_and_resumes() {
         let pool = db();
@@ -2919,7 +3033,7 @@ mod tests {
         wait_until_status(&pool, &run_a, "completed").await;
     }
 
-    /// Finding 4 — a parent cancelled while parked in agent_wait must NOT be
+    /// Finding 4 - a parent cancelled while parked in agent_wait must NOT be
     /// resurrected when the wait returns. With cap=1, the parent releases its
     /// permit on entry to the wait; cancelling it mid-wait writes `cancelled` and
     /// signals its token. When the child settles and agent_wait returns, the
@@ -2960,7 +3074,7 @@ mod tests {
             .expect("spawn child");
         let child_id = spawn_out["run_ids"][0].as_str().unwrap().to_string();
 
-        // Park the parent in agent_wait — it releases its permit and flips to
+        // Park the parent in agent_wait - it releases its permit and flips to
         // `waiting`, letting the gated child acquire the only permit.
         let mgr2 = mgr.clone();
         let caller2 = caller.clone();
@@ -2983,7 +3097,7 @@ mod tests {
         gate.open();
         let _ = wait.await.expect("join").expect("wait ok");
 
-        // The parent row stays cancelled — the resume path did not clobber it.
+        // The parent row stays cancelled - the resume path did not clobber it.
         let row = repository::get_agent_run(&pool, &parent_run)
             .expect("get")
             .expect("row");
@@ -3023,7 +3137,7 @@ mod tests {
             .spawn("parent", "lead", None, &principal, &[], &[], None, None)
             .await
             .expect("spawn parent");
-        // Caller carries the originating session — the mailbox target.
+        // Caller carries the originating session - the mailbox target.
         let caller = CallerRun {
             run_id: parent_run.clone(),
             agent_id: "parent".into(),
@@ -3133,13 +3247,13 @@ mod tests {
         assert_eq!(continuation.agent_id, "parent");
     }
 
-    /// §2.5 — the auto-continuation runs under the parent RUN's stamp, read back
+    /// §2.5 - the auto-continuation runs under the parent RUN's stamp, read back
     /// off its row by `AgentPrincipal::from_run_row`. The fixture is the shape
     /// where the correct code and the tempting shortcut disagree: a key BOUND to
     /// a user. `user_id` is set, so re-deriving the principal from it produces a
     /// plausible `FlowActor::user("u-5")` under origin `agent`, and the event log
     /// would report an integration's autonomous continuation as something a
-    /// person started. A `user(...)` fixture cannot see that — both spellings
+    /// person started. A `user(...)` fixture cannot see that - both spellings
     /// collapse onto the same value there.
     #[tokio::test]
     async fn a_continuation_row_keeps_the_parent_runs_api_key_stamp() {
@@ -3223,7 +3337,7 @@ mod tests {
     }
 
     /// §3.6 level 3 default: on_child_complete='notify' (the default) does NOT
-    /// start a new parent run — only the mailbox + event path runs.
+    /// start a new parent run - only the mailbox + event path runs.
     #[tokio::test]
     async fn notify_does_not_start_a_new_parent_run() {
         let pool = db();
@@ -3261,7 +3375,7 @@ mod tests {
         gate.open();
         wait_until_status(&pool, &child_id, "completed").await;
         // The mailbox still gets the result (notify path), confirming the child
-        // settled fully — but no extra parent run is created.
+        // settled fully - but no extra parent run is created.
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
             let mb = repository::list_undelivered_mailbox_for_agent(&pool, "parent").unwrap();

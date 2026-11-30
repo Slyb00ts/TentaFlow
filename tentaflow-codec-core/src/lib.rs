@@ -1,10 +1,10 @@
-// ===== File: tentaflow-codec-core/src/lib.rs — wire-shape rules of the CBOR protocol, free of any JS/wasm type =====
+// ===== File: tentaflow-codec-core/src/lib.rs - wire-shape rules of the CBOR protocol, free of any JS/wasm type =====
 //
 // The browser codec, the native clients and a future Rust UI all see the same
 // serde wire: externally tagged enums keyed by variant NAME, structs as maps keyed
 // by field name. `decode_body` walks a decoded `ciborium::Value` against a static
 // schema (generated from the protocol sources, see build.rs) and hands the result
-// to a `Sink`, so no typed `Deserialize` of the protocol is linked — which is what
+// to a `Sink`, so no typed `Deserialize` of the protocol is linked - which is what
 // kept the browser wasm at 32 MB.
 //
 // Shape of a decoded body:

@@ -2,7 +2,7 @@
 # Plik: python-bundles/vllm/bundle.toml
 # Opis: vLLM jako PyPI pinned (0.34.0). Dla macOS Apple
 #       Silicon uzywamy osobnego silnika `vllm-metal` (bundle
-#       ../vllm-metal/bundle.toml) — plugin MLX, inny flow instalacji.
+#       ../vllm-metal/bundle.toml) - plugin MLX, inny flow instalacji.
 # =============================================================================
 
 [bundle]
@@ -10,7 +10,7 @@ engine = "vllm"
 description = "vLLM OpenAI-compatible LLM server (PyPI, pinned 0.34.0)"
 python_version = "3.12"
 # Pinned na 0.34.0. Switch z git HEAD na PyPI dla
-# reproducibility — git main moze rozjechac sie z innymi deps.
+# reproducibility - git main moze rozjechac sie z innymi deps.
 source = "pypi"
 pypi_package = "vllm==0.34.0"
 
@@ -19,7 +19,7 @@ command = "python"
 # Bundle dostarcza identity flags (model + transport) i bezpieczne baseline
 # defaults dla flag, ktore vllm bez explicit wartosci dobiera nieoptymalnie
 # albo crashuje (np. multimodal Gemma 4 31B-VL wymaga --max-num-batched-tokens
-# >= 2496). `--gpu-memory-utilization` celowo NIE jest tu — backend
+# >= 2496). `--gpu-memory-utilization` celowo NIE jest tu - backend
 # (`python_bundle.rs::prepare`) zarzadza ta jedyna flaga (auto-clamp wzgledem
 # free VRAM / user explicit z wizarda) i appenduje do VLLM_ARGS jako
 # pojedyncze wystapienie. VLLM_ARGS z wizarda Advanced jest appendowane PO
@@ -37,7 +37,7 @@ args = [
     "--dtype", "auto",
     "--max-model-len", "${MAX_MODEL_LEN:-8192}",
     "--max-num-batched-tokens", "${MAX_NUM_BATCHED_TOKENS:-8192}",
-    # Performance baseline — wlaczone domyslnie dla kazdej platformy:
+    # Performance baseline - wlaczone domyslnie dla kazdej platformy:
     #  * prefix-caching: drastycznie obniza TTFT przy powtarzalnych promptach
     #    (system prompts, RAG context). Bezpieczne, samo-wylaczalne dla
     #    multimodal modeli na poziomie vllm.

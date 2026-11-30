@@ -3,13 +3,13 @@
 # Plik: generate.sh
 # Opis: Generuje dane treningowe za pomoca Claude CLI.
 # Uzycie:
-#   ./generate.sh                    — wszystkie datasety
-#   ./generate.sh guard              — guard short + extended
-#   ./generate.sh guard short        — guard short only
-#   ./generate.sh guard extended     — guard extended only
-#   ./generate.sh toolcalling        — toolcalling
-#   ./generate.sh memory             — memory
-# Opcjonalnie: ./generate.sh guard short 10  — 10 iteracji
+#   ./generate.sh                    - wszystkie datasety
+#   ./generate.sh guard              - guard short + extended
+#   ./generate.sh guard short        - guard short only
+#   ./generate.sh guard extended     - guard extended only
+#   ./generate.sh toolcalling        - toolcalling
+#   ./generate.sh memory             - memory
+# Opcjonalnie: ./generate.sh guard short 10  - 10 iteracji
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,22 +27,22 @@ if [ "$DATASET" = "help" ] || [ "$DATASET" = "-h" ] || [ "$DATASET" = "--help" ]
     echo "Uzycie: ./scripts/generate.sh [dataset] [subset/iteracje] [iteracje]"
     echo ""
     echo "Datasety:"
-    echo "  all                        — wszystko (domyslne)"
-    echo "  intent [N]                 — intent router (50 rec/iter)"
-    echo "  guard [N]                  — guard short + extended"
-    echo "  guard short [N]            — guard short only (50 rec/iter)"
-    echo "  guard extended [N]         — guard extended only (15 rec/iter)"
-    echo "  model [N]                  — model router (30 rec/iter)"
-    echo "  plan [N]                   — execution planning (15 rec/iter)"
-    echo "  check [N]                  — result validation (30 rec/iter)"
-    echo "  toolcalling [N]            — tool calling (auto z addonow, 30 rec/iter)"
-    echo "  memory [N]                 — wszystkie podtypy memory (round-robin)"
-    echo "  memory documents [N]       — podsumowania dokumentow (20 rec/iter)"
-    echo "  memory conversations [N]   — podsumowania rozmow z AI (15 rec/iter)"
-    echo "  memory rag [N]             — rozmowy z dokumentami (15 rec/iter)"
-    echo "  memory transcripts [N]     — transkrypcje spotkan (10 rec/iter)"
-    echo "  memory summaries [N]       — hierarchiczne podsumowania L1/L2/TOP (15 rec/iter)"
-    echo "  memory extract [N]         — wyciaganie pol z dokumentow (15 rec/iter)"
+    echo "  all                        - wszystko (domyslne)"
+    echo "  intent [N]                 - intent router (50 rec/iter)"
+    echo "  guard [N]                  - guard short + extended"
+    echo "  guard short [N]            - guard short only (50 rec/iter)"
+    echo "  guard extended [N]         - guard extended only (15 rec/iter)"
+    echo "  model [N]                  - model router (30 rec/iter)"
+    echo "  plan [N]                   - execution planning (15 rec/iter)"
+    echo "  check [N]                  - result validation (30 rec/iter)"
+    echo "  toolcalling [N]            - tool calling (auto z addonow, 30 rec/iter)"
+    echo "  memory [N]                 - wszystkie podtypy memory (round-robin)"
+    echo "  memory documents [N]       - podsumowania dokumentow (20 rec/iter)"
+    echo "  memory conversations [N]   - podsumowania rozmow z AI (15 rec/iter)"
+    echo "  memory rag [N]             - rozmowy z dokumentami (15 rec/iter)"
+    echo "  memory transcripts [N]     - transkrypcje spotkan (10 rec/iter)"
+    echo "  memory summaries [N]       - hierarchiczne podsumowania L1/L2/TOP (15 rec/iter)"
+    echo "  memory extract [N]         - wyciaganie pol z dokumentow (15 rec/iter)"
     echo ""
     echo "N = liczba iteracji (domyslnie 5)"
     echo ""
@@ -55,7 +55,7 @@ if [ "$DATASET" = "help" ] || [ "$DATASET" = "-h" ] || [ "$DATASET" = "--help" ]
     exit 0
 fi
 
-# Jesli drugi argument to liczba — traktuj jako iteracje, nie subset
+# Jesli drugi argument to liczba - traktuj jako iteracje, nie subset
 if [[ "$SUBSET" =~ ^[0-9]+$ ]]; then
     ITERATIONS="$SUBSET"
     SUBSET=""
@@ -153,7 +153,7 @@ if [ "$DATASET" = "all" ] || [ "$DATASET" = "memory" ]; then
             *)            echo "Nieznany subset memory: $SUBSET" ;;
         esac
     else
-        # Wszystkie podtypy — 1 iteracja kazdego w petli
+        # Wszystkie podtypy - 1 iteracja kazdego w petli
         echo ""
         echo "--- Memory: wszystkie podtypy (po 1 iteracji w petli) ---"
         for ((i=1; i<=ITERATIONS; i++)); do

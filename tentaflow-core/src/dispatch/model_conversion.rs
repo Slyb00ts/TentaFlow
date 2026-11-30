@@ -1,5 +1,5 @@
 // =============================================================================
-// File: dispatch/model_conversion.rs — TF→ONNX model-conversion orchestration
+// File: dispatch/model_conversion.rs - TF→ONNX model-conversion orchestration
 // =============================================================================
 //
 // ROADMAP Z11. Deploying a TensorFlow model (SavedModel/H5) first has to go
@@ -13,7 +13,7 @@
 // wizard. Nothing here invents a new contract shape.
 //
 // State lives in `services.config_json` of the TARGET service row (the row
-// the deploy wizard already created for the model being converted) — reused
+// the deploy wizard already created for the model being converted) - reused
 // per the ZADANIA.md Z11 allocation, no new table. Merging preserves
 // unrelated keys already in the JSON (mirrors
 // `ml_studio::export_llm::merge_export_state`).
@@ -21,18 +21,18 @@
 // Numeric-compatibility tolerance: `test_input_path` (a `.npy` file holding
 // ONE real sample input) travels with the start request. When present, the
 // converter service runs the original TF model and the converted ONNX model
-// on that SAME real test input and reports the measured `max_abs_diff` — Core
+// on that SAME real test input and reports the measured `max_abs_diff` - Core
 // never fabricates a comparison. The PASS/FAIL decision against the
 // caller-supplied `tolerance` is Core's job (`evaluate_tolerance` below),
 // which is why that decision is a small pure function and is unit-tested
 // directly as well as through `run_conversion` against a mock converter
 // (`spawn_conversion` / `run_conversion` tests below). A conversion that
 // succeeds but diverges beyond tolerance is recorded as `failed` (reason in
-// `error`) — a real failure that must route the wizard to the TF-serving
+// `error`) - a real failure that must route the wizard to the TF-serving
 // fallback, not a warning glossed over as "succeeded". When `test_input_path`
 // is absent, the conversion may still finish `succeeded`, but
 // `validated=false` is written to `services.config_json` and returned in
-// `ModelConversionStatusResponse` explicitly — there is no silent "succeeded
+// `ModelConversionStatusResponse` explicitly - there is no silent "succeeded
 // with validation" state (ZADANIA.md Z11 pitfall #2).
 // =============================================================================
 
@@ -90,7 +90,7 @@ fn user_uuid(ctx: &HandlerContext) -> Option<String> {
 
 /// Whether a measured max-abs-diff satisfies a tolerance. Boundary is
 /// inclusive (`diff == tolerance` passes, matching the wizard copy "within
-/// tolerance"). A non-finite or negative diff never passes — a converter bug
+/// tolerance"). A non-finite or negative diff never passes - a converter bug
 /// that produced garbage numbers must not silently read as "close enough".
 /// `tolerance` itself is validated non-negative at the wire boundary
 /// (`validate_start_request`), so it is trusted here.
@@ -163,7 +163,7 @@ fn merge_conversion_state(
     obj.insert("tolerance_passed".to_string(), json!(tolerance_passed));
     obj.insert("converted".to_string(), json!(status == "succeeded"));
     obj.insert("conversion_error".to_string(), json!(error));
-    // Explicit, always written — never left absent/null so a `succeeded`
+    // Explicit, always written - never left absent/null so a `succeeded`
     // conversion that skipped the numeric check (no `test_input_path`) cannot
     // be mistaken for a validated one downstream.
     obj.insert("validated".to_string(), json!(validated));
@@ -210,7 +210,7 @@ fn start(
         row.ok_or_else(|| ProtocolError::new(ProtocolErrorCode::NotFound, "service not found"))?;
 
     // Preflight: the converter must be reachable BEFORE the row is claimed
-    // for `converting` — otherwise a missing converter would leave the target
+    // for `converting` - otherwise a missing converter would leave the target
     // stuck in `converting` forever (nothing would ever run to flip it back).
     {
         let conn = ctx
@@ -226,7 +226,7 @@ fn start(
         .map_err(db_err)?;
         if converter.is_empty() {
             return Err(ProtocolError::bad_request(
-                "tf-onnx-converter service is not running — deploy it in Services first",
+                "tf-onnx-converter service is not running - deploy it in Services first",
             ));
         }
     }
@@ -341,7 +341,7 @@ fn status(
         .and_then(|v| v.as_str())
         .map(str::to_string);
     // Absent (peer/state predates the field) reads as unvalidated, never a
-    // silent pass — same default as the wire `#[serde(default)]`.
+    // silent pass - same default as the wire `#[serde(default)]`.
     let validated = config
         .get("validated")
         .and_then(|v| v.as_bool())
@@ -370,12 +370,12 @@ fn status(
 
 /// Terminal outcome of a conversion that completed without a transport/converter
 /// error. Kept distinct from `Err` because `ToleranceExceeded` already wrote
-/// its own final `services.config_json` state (onnx_path, max_abs_diff, …) —
+/// its own final `services.config_json` state (onnx_path, max_abs_diff, …) -
 /// the generic error handler in `spawn_conversion` must not overwrite it with
 /// a bare `failed` + no onnx_path.
 enum ConversionOutcome {
     /// `validated` is `true` only when `test_input_path` was supplied AND the
-    /// measured `max_abs_diff` passed `evaluate_tolerance` — never inferred
+    /// measured `max_abs_diff` passed `evaluate_tolerance` - never inferred
     /// from `status == "succeeded"` alone.
     Succeeded {
         validated: bool,
@@ -541,7 +541,7 @@ async fn run_conversion(
                     anyhow::anyhow!("tf-onnx-converter reported success without onnx_path")
                 })?;
 
-                // No real test input was supplied — the numeric-compatibility
+                // No real test input was supplied - the numeric-compatibility
                 // check never ran. This still ends in `succeeded` (the ONNX
                 // file exists and is deployable), but `validated` is written
                 // as an explicit `false`, never left absent, so the wizard
@@ -564,7 +564,7 @@ async fn run_conversion(
                 }
 
                 // A real test input WAS supplied, so the converter must have
-                // measured a `max_abs_diff` — its absence here is a converter
+                // measured a `max_abs_diff` - its absence here is a converter
                 // bug, not "not validated", and must surface as an error
                 // rather than silently degrade to `validated=false`.
                 let max_abs_diff = st.max_abs_diff.ok_or_else(|| {
@@ -628,7 +628,7 @@ fn resolve_converter_endpoint() -> anyhow::Result<String> {
         Some(CONVERTER_ENGINE_ID),
     )?;
     let svc = svcs.into_iter().next().ok_or_else(|| {
-        anyhow::anyhow!("tf-onnx-converter service is not running — deploy it in Services first")
+        anyhow::anyhow!("tf-onnx-converter service is not running - deploy it in Services first")
     })?;
     svc.endpoint_url
         .ok_or_else(|| anyhow::anyhow!("tf-onnx-converter service has no endpoint URL"))
@@ -768,7 +768,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // evaluate_tolerance — the comparison decision itself.
+    // evaluate_tolerance - the comparison decision itself.
     // -------------------------------------------------------------------
 
     #[test]
@@ -793,7 +793,7 @@ mod tests {
 
     #[test]
     fn tolerance_negative_diff_never_passes() {
-        // A converter bug producing a negative diff must not silently pass —
+        // A converter bug producing a negative diff must not silently pass -
         // there is no such thing as a "negative" divergence.
         assert!(!evaluate_tolerance(-0.0001, 0.001));
     }
@@ -864,7 +864,7 @@ mod tests {
             _ => unreachable!(),
         };
         assert!(req.test_input_path.is_none());
-        validate_start_request(&req).expect("None test_input_path is valid — validation is opt-in");
+        validate_start_request(&req).expect("None test_input_path is valid - validation is opt-in");
     }
 
     // -------------------------------------------------------------------
@@ -904,7 +904,7 @@ mod tests {
     async fn starting_conversion_without_a_running_converter_is_refused() {
         // `ctx.state.db` is usually a private per-test pool, but the FIRST
         // `AppState::for_test()` in the binary also becomes `db::global_pool()`
-        // (a `OnceLock`) — so if this test happens to win that race, its pool
+        // (a `OnceLock`) - so if this test happens to win that race, its pool
         // is the very one the mock-converter tests insert `running` converter
         // rows into, and the preflight below would find one. Take the same
         // lock they do and clear any converter row already in this pool, so
@@ -927,7 +927,7 @@ mod tests {
     #[tokio::test]
     async fn a_valid_start_claims_the_row_as_converting() {
         // Inserts a `running` converter row, which lands in `db::global_pool()`
-        // when this test owns it — the same registry the mock-converter tests
+        // when this test owns it - the same registry the mock-converter tests
         // resolve through. Serialised with them so neither side sees the
         // other's converter.
         let _guard = CONVERTER_TEST_LOCK.lock().await;
@@ -1038,13 +1038,13 @@ mod tests {
             .expect("row exists");
         let cfg: Value = serde_json::from_str(&row.config_json).expect("valid json");
         assert_eq!(cfg["conversion_status"], "converting");
-        // Not yet validated — the background job has not run against the
+        // Not yet validated - the background job has not run against the
         // mock converter yet, so this must never read as an early pass.
         assert_eq!(cfg["validated"], false);
     }
 
     // -------------------------------------------------------------------
-    // `run_conversion` against a mock `tf-onnx-converter` HTTP service —
+    // `run_conversion` against a mock `tf-onnx-converter` HTTP service -
     // exercises the actual POST /convert + poll GET /convert_status round
     // trip and the real `evaluate_tolerance` decision, covering the three
     // outcomes ZADANIA.md Z11 requires: validated pass, tolerance-exceeded
@@ -1054,7 +1054,7 @@ mod tests {
     /// The `services` table `run_conversion` writes into lives behind
     /// `crate::db::global_pool()` (a process-wide `OnceLock`, set once by the
     /// FIRST `AppState::for_test()`/`crate::db::init()` call in this test
-    /// binary), not `ctx.state.db` — mirroring production, where the
+    /// binary), not `ctx.state.db` - mirroring production, where the
     /// background task has no `HandlerContext`. Tests that exercise
     /// `run_conversion` must insert their fixture row into THAT pool (not a
     /// fresh, unrelated one) so the write-back lands where the test can read
@@ -1085,7 +1085,7 @@ mod tests {
 
     /// Starts a mock converter on loopback that answers `POST /convert` with
     /// a fixed `conversion_id` and every `GET /convert_status/<id>` with the
-    /// given fixed JSON body — enough for `run_conversion`'s single-poll
+    /// given fixed JSON body - enough for `run_conversion`'s single-poll
     /// happy path (the fixture responds "succeeded" on the very first poll).
     async fn spawn_mock_converter(status_body: Value) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1111,7 +1111,7 @@ mod tests {
                     status_body.to_string()
                 };
                 // `Connection: close` forces ureq to open a fresh TCP
-                // connection per request instead of pooling one — this mock
+                // connection per request instead of pooling one - this mock
                 // only reads/answers ONE request per accepted connection, so
                 // a reused (kept-alive) connection would leave the second
                 // request (`GET /convert_status`) unread and hang until the
@@ -1132,7 +1132,7 @@ mod tests {
     /// `crate::db::global_pool()`: `resolve_converter_endpoint`
     /// (`list_by_category`) picks the FIRST `running` row of that
     /// category/engine in whichever pool happens to be global, with no
-    /// per-test scoping — two such tests running concurrently (the default
+    /// per-test scoping - two such tests running concurrently (the default
     /// under `cargo test`) could otherwise resolve to EACH OTHER's mock
     /// server. Held for the whole insert-converter → `run_conversion` →
     /// assert sequence of each test below, not just setup.
@@ -1141,7 +1141,7 @@ mod tests {
     /// `run_conversion` needs a running `tf-onnx-converter` service row to
     /// resolve the endpoint through (`resolve_converter_endpoint`), pointed
     /// at the mock server instead of a real container. Stops any `running`
-    /// row left behind by an earlier test in this file first — the resolver
+    /// row left behind by an earlier test in this file first - the resolver
     /// filters purely on category/engine/status, not on which test created
     /// the row.
     /// Marks every `tf-onnx-converter` row in `pool` as stopped, so

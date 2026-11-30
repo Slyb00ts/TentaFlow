@@ -1,7 +1,7 @@
 //! M1 gate: 1,000,000 messages through the FULL TentaBus service path
 //! (`bus::BusService::publish` -> on-disk log -> `ConsumerHandle::fetch`/
 //! `commit`), driven exclusively through the crate's public API from
-//! outside `tentaflow_core` — modeled on `tests/bus_demo_seed.rs`'s own
+//! outside `tentaflow_core` - modeled on `tests/bus_demo_seed.rs`'s own
 //! "open a real `BusService` with an allow-all authorizer" shape, but with
 //! a private `tempfile` DB/bus dir per test rather than an operator-pointed
 //! `.runtime/` directory.
@@ -9,7 +9,7 @@
 //! SINGLETON NOTE: unlike `bus_demo_seed.rs`, every test in this file calls
 //! `BusService::new` DIRECTLY (not the process-global `bus::init`/
 //! `bus::global` pair). `bus::init` caches its `Arc<BusService>` in a
-//! `OnceLock` for the whole test **process** — `bus_demo_seed.rs`'s own
+//! `OnceLock` for the whole test **process** - `bus_demo_seed.rs`'s own
 //! header warns its two `#[ignore]`d tests must be run "one at a time" for
 //! exactly this reason. This file's three tests (a non-ignored 10k smoke
 //! test plus two `#[ignore]`d heavy gates) are designed to be safe to run
@@ -30,13 +30,13 @@
 //! integration test file. What this file exercises instead is a real
 //! `Drop` of the whole `BusService` (releasing every partition directory's
 //! `flock` and closing every file descriptor) followed by a fresh
-//! `BusService::new` against the same `bus_dir`/database — the strongest
+//! `BusService::new` against the same `bus_dir`/database - the strongest
 //! "did the durable on-disk state survive a full close+reopen" check
 //! reachable through the public surface. This is not a lesser check for
 //! data that was already ACKed: `DurabilityPolicy::FsyncBatch` means
 //! `publish()` only returns `Ok` once its batch's `fsync` has already
 //! completed, so every accepted record here was durable on disk BEFORE
-//! this test ever drops the service — there is nothing left for a
+//! this test ever drops the service - there is nothing left for a
 //! "cleaner" or "dirtier" shutdown to lose or preserve differently.
 
 use std::collections::HashSet;
@@ -55,7 +55,7 @@ use tentaflow_core::bus::{
 
 const ORIGIN: &str = "bus-full-path-1m-test";
 
-/// Allow-all authorizer — this file tests the storage/delivery path, not
+/// Allow-all authorizer - this file tests the storage/delivery path, not
 /// RBAC (already covered by `src/bus/mod.rs`'s own `#[cfg(test)]` suite).
 struct AllowAllAuthorizer;
 
@@ -103,7 +103,7 @@ fn call_ctx(org_id: &str) -> BusCallContext {
     }
 }
 
-/// Opens an independent `BusService` — see this file's module doc for why
+/// Opens an independent `BusService` - see this file's module doc for why
 /// this calls `BusService::new` directly instead of the process-global
 /// `bus::init`. `db_path` is `Path::new(":memory:")` for a one-shot test
 /// (fresh state every time, no disk I/O for the admin-plane SQLite side)
@@ -137,7 +137,7 @@ fn open_service(bus_dir: PathBuf, db_path: &Path) -> Arc<BusService> {
 
 /// Publishes `batch`, transparently backing off and retrying on the two
 /// error variants that mean "not now, try again shortly" rather than a
-/// real failure (`QuotaExceeded`/`Throttled`) — a sustained multi-threaded
+/// real failure (`QuotaExceeded`/`Throttled`) - a sustained multi-threaded
 /// publish load against a single org's token bucket is expected to hit
 /// these occasionally under this test's default org quota (200k msg/s),
 /// which is a normal, retryable backpressure signal, not a test failure.
@@ -157,7 +157,7 @@ fn publish_with_backoff(
                 assert!(
                     attempts < 20_000,
                     "publish('{topic}') backed off {attempts} times without ever succeeding \
-                     — the service appears stuck, not merely throttled"
+                     - the service appears stuck, not merely throttled"
                 );
                 std::thread::sleep(Duration::from_millis(retry_after_ms.max(1) as u64));
             }
@@ -169,7 +169,7 @@ fn publish_with_backoff(
 // ---- Record encoding: `K-<producer>-<seq>` key, seq embedded in payload too ----
 
 /// Every record's payload is exactly this many bytes (1 KiB) regardless of
-/// how small its embedded `producer`/`seq` header text is — the remainder
+/// how small its embedded `producer`/`seq` header text is - the remainder
 /// is filler, matching a realistic fixed-size-ish workload rather than a
 /// handful of bytes per message.
 const PAYLOAD_LEN: usize = 1024;
@@ -238,14 +238,14 @@ fn make_record(producer: usize, seq: usize) -> PublishRecord {
 /// Verifies one fetched record against the exact position (`partition`,
 /// `expected_seq`) the caller expects to see next, cross-checks the key
 /// against the payload's own embedded copy, and records one delivery for
-/// `(producer, seq)` in the shared flat counter array — `delivery_counts`
+/// `(producer, seq)` in the shared flat counter array - `delivery_counts`
 /// is sized `producers * records_per_producer`, one `AtomicU8` per distinct
 /// record, so a delivery count other than exactly 1 at the very end is a
 /// direct, per-record loss/duplication signal.
 ///
 /// Asserting `seq == expected_seq` (not just "seq > last seq seen") proves
 /// gap-free, strictly ordered, exactly-once-per-call delivery within this
-/// partition in one step — every owning producer maps 1:1 onto its
+/// partition in one step - every owning producer maps 1:1 onto its
 /// partition (see the gate test's own doc), so offset order and `seq`
 /// order must coincide exactly.
 fn verify_and_record(
@@ -302,7 +302,7 @@ fn run_producer(
             .collect();
         // Every record from this producer routes to ONE dedicated
         // partition (`partition: Some(producer_idx)`) instead of relying
-        // on per-record key hashing — with exactly as many producers as
+        // on per-record key hashing - with exactly as many producers as
         // partitions, this gives a simple, verifiable invariant: within
         // partition P, every record was written by producer P, in strict
         // send order, so consuming it in offset order IS consuming it in
@@ -328,7 +328,7 @@ fn run_producer(
         if retry_batches.contains(&(producer_idx, batch_idx)) {
             // Re-publish the EXACT same batch (same producer identity,
             // same base_seq, same records) to exercise the producer-seq
-            // idempotency layer (PLAN §3.1 layer 1) — must be recognized
+            // idempotency layer (PLAN §3.1 layer 1) - must be recognized
             // as a full-batch replay and contribute nothing new.
             let retry_result = publish_with_backoff(&svc, &ctx, &topic, batch);
             assert!(
@@ -352,19 +352,19 @@ const FETCH_MAX_WAIT_MS: u32 = 200;
 const CONSUMER_STUCK_AFTER: Duration = Duration::from_secs(900);
 
 /// Drains two partitions this thread owns exclusively (fetch immediately
-/// followed by commit of exactly what was just processed, every call) —
+/// followed by commit of exactly what was just processed, every call) -
 /// under normal operation (no crash injected) this can never redeliver
 /// anything: `AtLeastOnce`-style processing here means "commit only after
 /// the record is accounted for", not "commit before/without processing".
 ///
 /// NOTE ON REDUNDANT READS: `ConsumerHandle::fetch` always scans EVERY
 /// subscribed partition in the same fixed order starting from partition 0
-/// (see its own doc — this is not true round-robin across calls); since
+/// (see its own doc - this is not true round-robin across calls); since
 /// this test opens one `open_consumer` per thread for the SAME topic
 /// (which always subscribes to every partition of that topic), a thread
 /// that owns higher-numbered partitions locally re-reads (but never
 /// commits or double-counts) every lower-numbered partition's data first.
-/// This is wasted I/O, not a correctness issue — `partition_handle`'s
+/// This is wasted I/O, not a correctness issue - `partition_handle`'s
 /// `DashMap::entry(..).or_try_insert_with` ensures every thread shares the
 /// SAME already-open `Partition` per (org, topic, partition), so this
 /// never double-opens a directory flock.
@@ -431,7 +431,7 @@ fn run_normal_consumer(
 
 struct RecoveryOutcome {
     /// Number of `p_crash` records fetched-but-never-committed by the
-    /// FIRST (dropped) handle — exactly the set that gets redelivered once
+    /// FIRST (dropped) handle - exactly the set that gets redelivered once
     /// the second handle reopens against the same, still-`0`, durable
     /// commit. This is the test's ground truth for "how many deliberately
     /// provoked duplicates should exist".
@@ -444,8 +444,8 @@ struct RecoveryOutcome {
 /// mishandles ONE of them (`p_crash`) to provoke a real, bounded
 /// at-least-once redelivery: fetches (and verifies/records) some of
 /// `p_crash` WITHOUT ever committing it, then drops that `ConsumerHandle`
-/// — releasing its directory locks/reader state exactly like an abrupt
-/// disconnect would — and opens a brand new handle under the SAME group.
+/// - releasing its directory locks/reader state exactly like an abrupt
+/// disconnect would - and opens a brand new handle under the SAME group.
 /// The new handle resumes `p_crash` from its last DURABLE commit (still
 /// `0`), so it redelivers every record the first handle already processed
 /// but never acknowledged. `p_normal` is drained normally throughout
@@ -522,7 +522,7 @@ fn run_recovery_consumer(
                     )])
                     .expect("commit p_normal (phase 1)");
             }
-            // `p_crash`'s offset is DELIBERATELY never committed here —
+            // `p_crash`'s offset is DELIBERATELY never committed here -
             // this is the provoked at-least-once boundary the test exists
             // to demonstrate.
         }
@@ -566,7 +566,7 @@ fn run_recovery_consumer(
             } else if rec.partition == p_crash {
                 // Re-verifies records [0, pre_drop_p_crash) against the
                 // SAME expected seq sequence as phase 1 (this handle's own
-                // `local_crash_b` starts at 0 again) — proving the
+                // `local_crash_b` starts at 0 again) - proving the
                 // redelivery is a clean, ordered REPLAY of exactly what was
                 // already seen, not corruption or reordering.
                 verify_and_record(
@@ -770,7 +770,7 @@ fn run_scenario(
     let recovery = recovery_outcome.expect("recovery consumer must have run");
 
     // `lag()` from a fresh handle opened AFTER every producing/consuming
-    // handle above has already been joined/dropped — reads the durable
+    // handle above has already been joined/dropped - reads the durable
     // committed offsets, not any in-process cursor, so this is a true
     // end-to-end confirmation that every partition's commit reached its
     // log end.
@@ -811,7 +811,7 @@ fn run_scenario(
 /// Shared final-verification pass over the flat `delivery_counts` array:
 /// no zero (loss), unique count matches `total_records` exactly, and the
 /// only entries ever seen more than once are the ones the recovery
-/// consumer's provoked redelivery predicts — everywhere else, at-least-once
+/// consumer's provoked redelivery predicts - everywhere else, at-least-once
 /// degrades to exactly-once because nothing else in this test ever fails
 /// to commit what it fetched.
 fn verify_delivery_counts(
@@ -926,7 +926,7 @@ fn print_summary(
 /// 1 KiB payloads) through 8 partitions with `fsync_batch` durability, a 4
 /// consumer thread group deliberately provoking one bounded at-least-once
 /// redelivery, and full loss/duplication accounting. Numbers this prints
-/// go into the M1 report — see `print_summary`.
+/// go into the M1 report - see `print_summary`.
 #[test]
 #[ignore]
 fn one_million_messages_through_the_full_path_without_loss() {
@@ -937,7 +937,7 @@ fn one_million_messages_through_the_full_path_without_loss() {
     const CRASH_THRESHOLD: u64 = 12_000; // records fetched-but-uncommitted before the drop
 
     // ~1% of the 8 * 125 = 1000 total batches, spread across every
-    // producer, deterministically (not random — a flaky gate test that
+    // producer, deterministically (not random - a flaky gate test that
     // occasionally injects 0 retries would silently stop testing the
     // idempotency layer on the runs that matter most).
     let retry_batches: HashSet<(usize, usize)> = [
@@ -983,7 +983,7 @@ fn one_million_messages_through_the_full_path_without_loss() {
 }
 
 /// Fast, non-ignored smoke variant (10,000 records) that keeps this gate's
-/// path alive in every normal `cargo test` run — same producer-partition
+/// path alive in every normal `cargo test` run - same producer-partition
 /// mapping, idempotency retries, and duplicate/loss accounting as the 1M
 /// gate, just two orders of magnitude smaller so it finishes in well under
 /// 30s even in an unoptimized debug build.
@@ -1084,7 +1084,7 @@ fn recovery_after_abrupt_close_keeps_every_acked_record() {
 
         // `svc` (and everything it opened: every partition's writer
         // thread/directory flock, the `_meta` fjall database) is dropped
-        // here, at the end of this block — see the module doc for why a
+        // here, at the end of this block - see the module doc for why a
         // real `Drop` is the strongest "did the durable state survive a
         // close+reopen" signal reachable from outside the crate, and why
         // it is not a weaker check than a true process kill for data that

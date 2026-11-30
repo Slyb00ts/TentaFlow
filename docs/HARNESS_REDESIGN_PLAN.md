@@ -9,7 +9,7 @@
 
 ---
 
-## CZĘŚĆ 0 — Co już działa (i musi przetrwać przebudowę)
+## CZĘŚĆ 0 - Co już działa (i musi przetrwać przebudowę)
 
 Z audytu `agents/run_manager.rs`, `agents/interaction.rs`, `tool_exec.rs`:
 
@@ -22,13 +22,13 @@ Z audytu `agents/run_manager.rs`, `agents/interaction.rs`, `tool_exec.rs`:
 | **Pytanie do użytkownika** | `ask_user` blok lub `core.ask_user` tool → `InteractionRegistry`, zwolnienie permitu, `extend_deadline`, wznowienie po odpowiedzi/timeout | interaction.rs:344-429, ask_user.rs |
 | **Zgody (permission)** | `tool_exec` na `NotConfigured` woła `run_permission_request`; decyzje `Deny/AllowOnce/AllowForRun/Always`; cache per-run | interaction.rs:437-503 |
 
-**Wniosek:** logika tła/subagentów/pytań **nie jest** problemem — problemem jest, że pętla, która to
+**Wniosek:** logika tła/subagentów/pytań **nie jest** problemem - problemem jest, że pętla, która to
 spina, jest subflowem rozbitym na 3 grafy. Przebudowa dotyczy **executora + struktury flow**, a te
 zdolności podpinamy z powrotem jako bloki/narzędzia w jednym flow.
 
 ---
 
-## CZĘŚĆ 1 — Model docelowy: region pętli inline
+## CZĘŚĆ 1 - Model docelowy: region pętli inline
 
 ### 1.1 Zasada
 
@@ -50,36 +50,36 @@ najmniej inwazyjny model to **region jako pojedynczy węzeł w zewnętrznym DAG-
 - Jedna krawędź jest oznaczona `kind: "loop_back"` (z węzła-wyjścia regionu do węzła-wejścia regionu).
 - **Compile** (`cache.rs`): krawędzie `loop_back` są **wyłączone z liczenia in-degree** w Kahnie →
   toposort nie widzi cyklu. Region kompiluje się raz, jako wewnętrzny sub-execution-order zapięty
-  do węzła regionu. Zewnętrzny graf pozostaje acykliczny — szybki scheduler bez zmian.
+  do węzła regionu. Zewnętrzny graf pozostaje acykliczny - szybki scheduler bez zmian.
 - **Executor**: nowy `LoopRegionExecutor` uruchamia wewnętrzny sub-DAG **inline** (ta sama pętla
   schedulera co `execute_blocking`, ale nad sklonowanym-raz envelope), po każdej iteracji sprawdza
   warunek stopu i resetuje `pending_deps`/`live_inputs` regionu (mechanika z badania executora,
   sekcja „What Must Change").
 
-### 1.3 Warunek stopu — strukturalny, nie magiczny string
+### 1.3 Warunek stopu - strukturalny, nie magiczny string
 
 Dziś: `tool_exec` ustawia `meta.harness_done` (tool_exec.rs:481), pętla czyta CEL `until`
 (loop_block.rs:84). Docelowo region czyta **strukturalnie**: „ostatnia wiadomość assistant nie ma
-`tool_calls`" — to jest dokładnie `needs_follow_up == false` codeksa, liczone tam gdzie wykonujemy
-turę. Znika `harness_done`, `until`, i **całe heurystyki nudge** (loop_block.rs:200-302) — pętla widzi
+`tool_calls`" - to jest dokładnie `needs_follow_up == false` codeksa, liczone tam gdzie wykonujemy
+turę. Znika `harness_done`, `until`, i **całe heurystyki nudge** (loop_block.rs:200-302) - pętla widzi
 intencję modelu strukturalnie, więc nie zgaduje z tekstu `"i'll "`.
 
 Konfiguracja regionu (zostaje, ale typowana):
-- `max_iterations` (domyślnie 25, cap 100) — bezpiecznik.
-- `final_pass` (bool) — grace-summary po wyczerpaniu budżetu (zachowane).
+- `max_iterations` (domyślnie 25, cap 100) - bezpiecznik.
+- `final_pass` (bool) - grace-summary po wyczerpaniu budżetu (zachowane).
 - `stop`: domyślnie `no_tool_calls` (strukturalny); opcjonalny CEL override dla zaawansowanych.
 
 ### 1.4 Co zachowujemy z dzisiejszej pętli
 
 - Light-mode audyt (brak wiersza `flow_executions` per iteracja).
 - Guardy: `max_iterations` cap, cancel/deadline przed każdą iteracją, `effective_deadline`
-  (rozszerzenie o human-wait — KLUCZOWE dla ask_user wewnątrz regionu).
+  (rozszerzenie o human-wait - KLUCZOWE dla ask_user wewnątrz regionu).
 - Progres: `IterationStarted/Finished` (loop_block.rs:392) + `NodeStarted/Finished` węzłów regionu.
 - Streaming: finalna iteracja streamuje (ostatni `llm` jest producentem); iteracje pośrednie blokujące.
 
 ---
 
-## CZĘŚĆ 2 — Zmiany w rdzeniu (executor / compile / walidacja)
+## CZĘŚĆ 2 - Zmiany w rdzeniu (executor / compile / walidacja)
 
 ### 2.1 `cache.rs` (compile + toposort)
 - Rozpoznaj krawędzie `loop_back`; wyłącz je z `in_degree` w `topological_sort` (cache.rs:218).
@@ -96,7 +96,7 @@ Konfiguracja regionu (zostaje, ale typowana):
   `produce_stream` wewnętrznego `llm` (mechanika z dzisiejszego loop_block.rs:594, ale bez SubflowRunner).
 
 ### 2.3 `validation.rs` (R1–R10)
-- **R4**: dodaj węzeł-wejście regionu do wyjątków (jak `combine`/`output`) — ma wejście „z zewnątrz"
+- **R4**: dodaj węzeł-wejście regionu do wyjątków (jak `combine`/`output`) - ma wejście „z zewnątrz"
   + krawędź `loop_back`. Albo: krawędź `loop_back` nie liczy się do in-degree w R4.
 - **Nowa R11 (region integrity)**: krawędź `loop_back` musi prowadzić wyłącznie między węzłami tego
   samego `region_id`; region ma dokładnie jedno wejście i jedno wyjście; brak krawędzi przecinających
@@ -105,7 +105,7 @@ Konfiguracja regionu (zostaje, ale typowana):
 - **R6/R8** bez zmian.
 
 ### 2.4 `ExecutionContext`
-- Bez nowych pól krytycznych — `effective_deadline`/`deadline_extension_ms` (Arc atomic) już wspierają
+- Bez nowych pól krytycznych - `effective_deadline`/`deadline_extension_ms` (Arc atomic) już wspierają
   human-wait wewnątrz regionu. Opcjonalnie `loop_region_depth` dla zagnieżdżonych regionów (analog
   `subflow_depth`).
 
@@ -117,71 +117,71 @@ Konfiguracja regionu (zostaje, ale typowana):
 
 ---
 
-## CZĘŚĆ 3 — Mapowanie zdolności na bloki (istniejące + DO DOPISANIA)
+## CZĘŚĆ 3 - Mapowanie zdolności na bloki (istniejące + DO DOPISANIA)
 
 Legenda: ✅ istnieje · 🔧 zmiana · 🆕 do dopisania
 
 ### 3.1 Rdzeń pętli
-- 🔧 **`loop` → region semantics** — przestaje być subflow-runnerem; staje się znacznikiem regionu
+- 🔧 **`loop` → region semantics** - przestaje być subflow-runnerem; staje się znacznikiem regionu
   (Część 1–2). Stop strukturalny. Pola promptów nudge **usunięte** (zbędne) lub przeniesione jako
   opcjonalne (patrz Część 5).
-- ✅ **`llm`** — węzeł tury modelu; `system_prompt` już edytowalny (llm.rs:86). 🔧 czyta `tools` z
+- ✅ **`llm`** - węzeł tury modelu; `system_prompt` już edytowalny (llm.rs:86). 🔧 czyta `tools` z
   `harness_tools` w meta; `pick_tools` zostaje (final_pass drop tools).
-- ✅ **`tool_exec`** — wykonuje `tool_calls`: `core.*` (spawn/wait/list/cancel/ask_user/skill_view) +
+- ✅ **`tool_exec`** - wykonuje `tool_calls`: `core.*` (spawn/wait/list/cancel/ask_user/skill_view) +
   addon tools. 🔧 stop liczony strukturalnie zamiast `meta.harness_done`.
-- ✅ **`agent_context`** — prime: system prompt + skills + **mailbox drain** (completion-pull) +
+- ✅ **`agent_context`** - prime: system prompt + skills + **mailbox drain** (completion-pull) +
   `harness_tools` + budżet. Zostaje, wchodzi do jednego flow przed regionem.
 
 ### 3.2 Pytania do użytkownika
-- ✅ **`ask_user`** (ask_user.rs) — pauza/wznowienie, `extend_deadline`. Działa wewnątrz regionu
+- ✅ **`ask_user`** (ask_user.rs) - pauza/wznowienie, `extend_deadline`. Działa wewnątrz regionu
   (deadline-extension to Arc). Bez zmian poza testem „ask_user w regionie".
-- ✅ tool **`core.ask_user`** — ścieżka model-driven (model sam pyta w trakcie tury).
+- ✅ tool **`core.ask_user`** - ścieżka model-driven (model sam pyta w trakcie tury).
 
 ### 3.3 Praca w tle + subagenty w osobnych wątkach
-- ✅ tool **`core.agent_spawn`** — model deleguje w tle (detached tokio task). Ścieżka domyślna.
-- 🆕 **`spawn` blok** — *deterministyczny* (graf, nie model) launch sub-agenta/flow w tle. Wrapper na
+- ✅ tool **`core.agent_spawn`** - model deleguje w tle (detached tokio task). Ścieżka domyślna.
+- 🆕 **`spawn` blok** - *deterministyczny* (graf, nie model) launch sub-agenta/flow w tle. Wrapper na
   `AgentRunManager::spawn`. Config: `agent_id`/`target_flow_id`, `input_mapping`, `detach: true`,
   `on_complete: notify|continue`. Zwraca `run_ids` do `variables`. Dla flow, które chcą rozgałęzić
   pracę bez udziału modelu.
 
 ### 3.4 Sprawdzanie progresu co jakiś czas
-- ✅ tool **`core.agent_list`** — snapshot statusów dzieci (model-driven poll).
-- 🆕 **`subagent_status` blok** — deterministyczny snapshot (wrapper na `agent_list` /
+- ✅ tool **`core.agent_list`** - snapshot statusów dzieci (model-driven poll).
+- 🆕 **`subagent_status` blok** - deterministyczny snapshot (wrapper na `agent_list` /
   `list_agent_runs_by_parent`): zwraca tablicę `{run_id,status,progress}` do `variables`. Wstawiany w
   pętli z bramką czasową, by „sprawdzać co jakiś czas".
-- 🆕 **`interval` / `delay` blok** — bramka czasowa (np. co 10 s) dla regionu „polluj aż dzieci
+- 🆕 **`interval` / `delay` blok** - bramka czasowa (np. co 10 s) dla regionu „polluj aż dzieci
   skończą". Bez busy-loop: `tokio::time::sleep` z honorem cancel/deadline. Umożliwia wzorzec
   „spawn → [region: status → interval] until all done → combine".
 
 ### 3.5 Trigger po zakończeniu subagenta
-- ✅ **mailbox pull** — `agent_context::drain_mailbox` wciąga wynik przy następnym prime (pasywne).
-- ✅ **`on_child_complete="continue"`** — auto-respawn rodzica z wynikiem (aktywne).
-- 🆕 **`on_subagent_complete` trigger** — *drugi typ triggera* (event trigger): flow startuje/wznawia
+- ✅ **mailbox pull** - `agent_context::drain_mailbox` wciąga wynik przy następnym prime (pasywne).
+- ✅ **`on_child_complete="continue"`** - auto-respawn rodzica z wynikiem (aktywne).
+- 🆕 **`on_subagent_complete` trigger** - *drugi typ triggera* (event trigger): flow startuje/wznawia
   się, gdy `ProgressEvent::ChildFinished` dla danego scope. Pozwala zbudować *reaktywny* flow
   („gdy subagent skończy → przetwórz wynik → powiadom"). Implementacja: subskrypcja brokera progresu
   + wejście do flow z `run_id`/`payload` z mailbox. To czyni „trigger po zakończeniu" pierwszorzędnym
   obywatelem grafu, nie tylko mechanizmem wewnętrznym.
-- 🆕 **`await_subagents` / `join` blok** — deterministyczny odpowiednik `core.agent_wait`: blokuje
+- 🆕 **`await_subagents` / `join` blok** - deterministyczny odpowiednik `core.agent_wait`: blokuje
   (z timeout) aż nazwane runy się ustabilizują; zwalnia permit jak `enter_waiting_user`. Config:
   `run_ids` (z variables), `timeout_secs`, `mode: all|any`.
 
 ### 3.6 Pomocnicze (zostają)
 - ✅ `conversation_history`, `compact_context`, `memory`, `session_context`, `speaker_context`,
   `pii_filter`, `combine`, `condition`, `output`, `agent_router`, `subflow`, `map`.
-- `subflow`/`map` zostają osobne (kompozycja flow / fan-out są zasadne) — to **tylko pętla agentowa**
+- `subflow`/`map` zostają osobne (kompozycja flow / fan-out są zasadne) - to **tylko pętla agentowa**
   przestaje być subflowem.
 
 ### 3.7 Podsumowanie: bloki DO DOPISANIA
-1. 🆕 `spawn` — deterministyczne tło.
-2. 🆕 `await_subagents` (`join`) — deterministyczny wait.
-3. 🆕 `subagent_status` — snapshot progresu.
-4. 🆕 `interval`/`delay` — bramka czasowa do okresowego pollingu.
-5. 🆕 `on_subagent_complete` — event trigger (drugi typ triggera).
+1. 🆕 `spawn` - deterministyczne tło.
+2. 🆕 `await_subagents` (`join`) - deterministyczny wait.
+3. 🆕 `subagent_status` - snapshot progresu.
+4. 🆕 `interval`/`delay` - bramka czasowa do okresowego pollingu.
+5. 🆕 `on_subagent_complete` - event trigger (drugi typ triggera).
 + 🔧 przebudowa `loop` na region inline (rdzeń).
 
 ---
 
-## CZĘŚĆ 4 — Prompty jako pola edytowalne w blokach
+## CZĘŚĆ 4 - Prompty jako pola edytowalne w blokach
 
 Z inwentaryzacji (`agent_context.rs`, `compact_context.rs`, `loop_block.rs`, `agent_router.rs`,
 `builtins.rs`). Dziś większość to **hardcoded `const`**. Cel: każdy prompt = pole config bloku
@@ -196,7 +196,7 @@ Z inwentaryzacji (`agent_context.rs`, `compact_context.rs`, `loop_block.rs`, `ag
 | Compaction system prompt | compact_context.rs:76-84 | const | 🔧 `compact_context.summary_system_prompt` |
 | Compaction update prompt | compact_context.rs:86-93 | const | 🔧 `compact_context.update_system_prompt` |
 | Compaction prefix/suffix | compact_context.rs:99-105 | const | 🔧 `compact_context.summary_prefix/suffix` |
-| Nudge: empty-after-tools | loop_block.rs:57-59 | const | 🔧 opcjonalne `loop.nudge_*` (domyślnie OFF — strukturalny stop je zastępuje) |
+| Nudge: empty-after-tools | loop_block.rs:57-59 | const | 🔧 opcjonalne `loop.nudge_*` (domyślnie OFF - strukturalny stop je zastępuje) |
 | Nudge: intermediate-ack | loop_block.rs:62-64 | const | 🔧 jw. |
 | LLM inline system prompt | llm.rs:86-92 | config | ✅ już edytowalne (`llm.system_prompt`) |
 | Router system prompt | agent_router.rs:40-44 | const | 🔧 `agent_router.system_prompt` |
@@ -209,7 +209,7 @@ Sanityzacja anty-injection (ZWJ-defuse delimiterów) zostaje **niezależnie** od
 
 ---
 
-## CZĘŚĆ 5 — Docelowy flow na blokach (jeden flow)
+## CZĘŚĆ 5 - Docelowy flow na blokach (jeden flow)
 
 Patrz diagram `docs/target-agent-flow.svg` / `.mmd`. Skrót:
 
@@ -245,29 +245,29 @@ on_subagent_complete (🆕 event trigger)
 
 ---
 
-## CZĘŚĆ 6 — UI Flow Buildera (canvas)
+## CZĘŚĆ 6 - UI Flow Buildera (canvas)
 
 - 🔧 **Rysowanie regionu**: wizualny kontener (box) grupujący węzły ciała; przeciągnięcie węzłów do
   boxa nadaje `region_id`. (`www/js/modules/flows-builder/canvas.js`).
 - 🔧 **Krawędź wsteczna**: pozwól narysować edge z wyjścia regionu do wejścia regionu; oznacz wizualnie
   (przerywana, „loop") i serializuj jako `kind: "loop_back"`.
-- 🔧 **Walidacja klienta**: dziś canvas odrzuca cykle — wyjątek dla krawędzi `loop_back` w obrębie
+- 🔧 **Walidacja klienta**: dziś canvas odrzuca cykle - wyjątek dla krawędzi `loop_back` w obrębie
   regionu (lustro R11).
 - 🔧 **Palette**: nowe szablony `spawn`, `await_subagents`, `subagent_status`, `interval`,
-  `on_subagent_complete` (drugi trigger) — z `flowNodeTemplatesListRequest`.
+  `on_subagent_complete` (drugi trigger) - z `flowNodeTemplatesListRequest`.
 - 🔧 **Config panel**: pola promptów z Części 4 jako `textarea` (format jak `llm.system_prompt`).
 - 🔧 **Progres**: render `IterationStarted/Finished`, `ChildSpawned/Finished`, `UserQuestion`,
   `PermissionRequest` w obrębie regionu/węzła (już są w `ProgressEvent`).
 
 ---
 
-## CZĘŚĆ 7 — Kolejność implementacji (fazy)
+## CZĘŚĆ 7 - Kolejność implementacji (fazy)
 
-1. **Compile + executor: region inline** (rdzeń, bez nowych bloków) — `cache.rs` regiony +
+1. **Compile + executor: region inline** (rdzeń, bez nowych bloków) - `cache.rs` regiony +
    `executor.rs` `run_loop_region` + R4/R11 + testy jednostkowe (counter-body jak loop_block.rs:761).
 2. **Migracja seed → jeden flow** (`seed.rs`/`migrations.rs`) + przepięcie `agent.flow_id`; strukturalny
    stop zamiast `harness_done`; usuń heurystyki nudge.
-3. **Prompty do configu bloków** (Część 4) — zero regresji (defaulty = consty).
+3. **Prompty do configu bloków** (Część 4) - zero regresji (defaulty = consty).
 4. **Bloki tła/subagentów**: `spawn`, `await_subagents`, `subagent_status`, `interval`,
    `on_subagent_complete` (wrappery na istniejący `run_manager`/`interaction`/broker progresu).
 5. **UI canvas**: region box + loop_back edge + palette + config promptów + progres.
@@ -277,7 +277,7 @@ Każda faza: `cargo check`/`clippy` bez warningów, realne testy (CLAUDE.md), ze
 
 ---
 
-## CZĘŚĆ 8 — Trwałość produkcyjna (NIE MVP) — każdy krok musi realnie persystować
+## CZĘŚĆ 8 - Trwałość produkcyjna (NIE MVP) - każdy krok musi realnie persystować
 
 Audyt warstwy storage ujawnił **realną dziurę**: historia konwersacji żyje TYLKO w pamięci i jest
 niekompletna. To musi zostać przepisane, zanim harness będzie produkcyjny. Stan faktyczny:
@@ -294,7 +294,7 @@ niekompletna. To musi zostać przepisane, zanim harness będzie produkcyjny. Sta
 
 ### 8.1 Nowa trwała tabela konwersacji (wymóg)
 
-`migrations.rs` — nowa tabela, źródło prawdy dla historii (cache staje się read-through, nie storage):
+`migrations.rs` - nowa tabela, źródło prawdy dla historii (cache staje się read-through, nie storage):
 
 ```sql
 CREATE TABLE conversation_messages (
@@ -324,29 +324,29 @@ CREATE INDEX idx_conv_msgs_session ON conversation_messages(session_id, seq);
   warstwą szybkiego odczytu (write-through). Mapuje pełny `ChatMessage` (z `tool_calls` itd.), nie
   okrojony `role+content`.
 - `append(session_id, message)`: transakcyjny INSERT z `seq = MAX(seq)+1` per sesja + aktualizacja cache.
-- Nowość: `append_batch(session_id, &[ChatMessage])` — atomowy zapis delty całej tury.
+- Nowość: `append_batch(session_id, &[ChatMessage])` - atomowy zapis delty całej tury.
 
 ### 8.3 Gdzie persystuje pojedyncza tura (w modelu jeden-flow)
 
 Wzorzec jak w codeksie (embedder persystuje historię Session), ale w grafie jawnie:
 
 1. **Wejście tury**: `conversation_history` (read-mode) ładuje trwałą historię → `envelope.context.messages`
-   i zapamiętuje **indeks granicy** (`meta.history_base_len`) — ile wiadomości było „z bazy".
+   i zapamiętuje **indeks granicy** (`meta.history_base_len`) - ile wiadomości było „z bazy".
 2. **Region pętli**: akumuluje nowe wiadomości (user→assistant+tool_calls→tool results) w TYM SAMYM
-   envelope — już dziś poprawne (`current = next`), zostaje inline.
-3. **Wyjście tury — NOWY krok `persist_turn`** (lub `conversation_history` write-mode): zapisuje
+   envelope - już dziś poprawne (`current = next`), zostaje inline.
+3. **Wyjście tury - NOWY krok `persist_turn`** (lub `conversation_history` write-mode): zapisuje
    **deltę** `messages[history_base_len..]` przez `append_batch` durably, z multimodalem do `BlobStore`
    i `payload_ref`. To jest moment, którego dziś **brakuje** (zapisywany jest tylko user msg).
 4. **Streaming**: persist musi nastąpić w `finalize_streaming_flow` (`executor.rs`) PO domknięciu
    streamu (asystent doklejany w finalizerze, nie w `produce_stream`), żeby delta była kompletna zanim
    przyjdzie następny request. Koordynacja z `resume_token` dla in-flight.
 
-### 8.4 Granice flow a historia (już dziś poprawne — zachować)
+### 8.4 Granice flow a historia (już dziś poprawne - zachować)
 
 - `agent_block.rs:188` celowo **NIE** wynosi konwersacji dziecka do rodzica (wzorzec Codex-review):
-  subagent zwraca tylko podsumowanie. To zostaje — subagent persystuje SWOJĄ historię pod swoim
+  subagent zwraca tylko podsumowanie. To zostaje - subagent persystuje SWOJĄ historię pod swoim
   `agent_run_id`/sesją, a do rodzica wraca payload + `agent_run_id` (rodzic może podlinkować).
-- `agent_context` klonuje envelope i tylko **dodaje** system prompts/meta (nie resetuje messages) —
+- `agent_context` klonuje envelope i tylko **dodaje** system prompts/meta (nie resetuje messages) -
   zostaje.
 
 ### 8.5 Spójność i odzysk
@@ -354,20 +354,20 @@ Wzorzec jak w codeksie (embedder persystuje historię Session), ale w grafie jaw
   (run_manager.rs:235) domyka osierocone runy; mailbox przeżywa (idempotentny pull).
 - **Idempotencja**: `persist_turn` zapisuje deltę raz (granica `history_base_len` + `UNIQUE(session_id,seq)`),
   retry nie duplikuje.
-- **Sync**: konwersacja to dane runtime (jak `flow_executions`) — per `sync/core_registry.rs` NIE jest
+- **Sync**: konwersacja to dane runtime (jak `flow_executions`) - per `sync/core_registry.rs` NIE jest
   syncowana między węzłami; zostaje lokalnie trwała. (Zgodne z CLAUDE.md: runtime tables not synced.)
 
 ---
 
-## CZĘŚĆ 9 — Produkcyjna obsługa flow i ich budowy
+## CZĘŚĆ 9 - Produkcyjna obsługa flow i ich budowy
 
-Nie tylko wykonanie — sama **budowa/zapis/wersjonowanie** flow musi być produkcyjna.
+Nie tylko wykonanie - sama **budowa/zapis/wersjonowanie** flow musi być produkcyjna.
 
 - **Walidacja na zapisie**: `dispatch/handlers.rs` `flowUpdateRequest` uruchamia R1–R11 (z nową R11
   integralności regionu) PRZED zapisem; błąd = odrzucenie z czytelnym komunikatem, nie zepsuty flow w DB.
 - **Atomowość zapisu**: zapis `flow_json` + walidacja w jednej transakcji; aktywacja flow tylko gdy
-  kompiluje się (`CompiledFlow::from_json`) — nieaktywne/niekompilowalne nie trafiają na ścieżkę resolvera.
-- **Wersjonowanie**: zachować historię definicji (kolumna/tabela wersji flow) — git-like, żeby zmiana
+  kompiluje się (`CompiledFlow::from_json`) - nieaktywne/niekompilowalne nie trafiają na ścieżkę resolvera.
+- **Wersjonowanie**: zachować historię definicji (kolumna/tabela wersji flow) - git-like, żeby zmiana
   harnessu agenta nie kasowała działającej wersji w locie; rollback możliwy.
 - **Migracja 3→1**: idempotentna migracja seedów `…011/…012/…013` → jeden flow; stare zostają jako
   legacy/read-only do potwierdzenia; `agent.flow_id` przepięte transakcyjnie.
@@ -376,4 +376,4 @@ Nie tylko wykonanie — sama **budowa/zapis/wersjonowanie** flow musi być produ
 - **Autosave + recompile**: autosave (10 s, flows-builder.js:272) musi walidować klient-side (lustro
   R11, w tym `loop_back`) i nie zapisywać grafu, który serwer odrzuci.
 - **Obserwowalność**: każdy run pisze `flow_executions` (trace), `audit_log` (hash-chain), a agentowy
-  dodatkowo `agent_runs`/`run_log` + trwałą konwersację — pełny ślad do debugowania produkcyjnego.
+  dodatkowo `agent_runs`/`run_log` + trwałą konwersację - pełny ślad do debugowania produkcyjnego.

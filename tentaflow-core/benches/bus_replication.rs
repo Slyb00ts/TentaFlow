@@ -1,19 +1,19 @@
-// ===== File: benches/bus_replication.rs — TentaBus M2 replication gates ====
+// ===== File: benches/bus_replication.rs - TentaBus M2 replication gates ====
 // (SUM/tentabus/PLAN-M2.md §1g / PLAN.md §5.2: P6, P7, P9)
 //
 // Same methodology as `benches/bus_path.rs` (M1): `harness = false`, own
 // warmup/measure loops (`criterion_group!`/`criterion_main!` kept only for
 // the `cargo bench --bench bus_replication -- --noplot` CLI, no gate
-// registers a Criterion measurement of its own — see `bus_path.rs`'s module
+// registers a Criterion measurement of its own - see `bus_path.rs`'s module
 // doc for why). Sample counts are REDUCED from `bus_path.rs`'s (n=300) to
 // keep this bench's wall time reasonable on a host already shared with
-// other agents' builds/tests — each gate says its own n. (P6 was raised to
+// other agents' builds/tests - each gate says its own n. (P6 was raised to
 // n=1000 for the final-tree pass, and P7 grew a pipelined window next to
-// the sequential one — see the two gate fns.)
+// the sequential one - see the two gate fns.)
 //
 // THREE real `BusService` + `ReplicationManager` instances, wired over an
 // in-memory `tokio::io::duplex` transport (this file's own `DuplexTransport`)
-// instead of real iroh/QUIC — deterministic, no network stack, no port
+// instead of real iroh/QUIC - deterministic, no network stack, no port
 // binding races. `bus/replication/manager.rs`'s own module doc calls this
 // pattern out explicitly: `Transport` exists "so nothing else in this file
 // depends on `iroh` types" and its own unit tests already drive it this way
@@ -23,7 +23,7 @@
 // A `GlueFollowerFactory` (rather than through a follower-side
 // `ReplicationManager`): this bench builds ONE leader-side
 // `ReplicationManager` and needs two live follower replication/ack streams
-// to exercise the quorum path — it never publishes or consumes THROUGH a
+// to exercise the quorum path - it never publishes or consumes THROUGH a
 // follower node, so a follower's own `ReplicationManager` (role
 // bookkeeping, `replication::router`'s accept demux) is not needed here;
 // only its `GlueFollowerFactory` is. `open_stream` therefore mirrors
@@ -38,7 +38,7 @@
 // every `acks=quorum` publish timed out (`acked=1, required=2`). The Hello
 // is read inside a spawned task, not inline in `open_stream`, because the
 // leader writes it only AFTER `open_stream` returns and it drives its own
-// half via `leader::run_follower_stream` — an inline read would deadlock
+// half via `leader::run_follower_stream` - an inline read would deadlock
 // against a leader still waiting for the stream back. A full routing
 // through each follower's `ReplicationManager::accept_stream` (the
 // production shape) is covered by the process chaos test over real iroh,
@@ -47,7 +47,7 @@
 // WHAT USED TO BLOCK P6/P7 HERE (circular wait; fixed in wave 3 by agent G2,
 // before the measurements recorded in `SUM/tentabus/M2-WYNIKI.md`): a leader
 // under `acks=quorum` fed replicas through `leader::feed()`, which read via
-// `fetch_raw_from_offset` — bounded at `high_watermark` — while
+// `fetch_raw_from_offset` - bounded at `high_watermark` - while
 // `GlueLeaderFactory::spawn` runs the leader's partition under
 // `HwTracking::Manual` and `PartitionLeader::recompute_hw` derives hw from the
 // in-sync replicas' offsets (`required = 2` of RF=3). Followers start at leo 0,
@@ -101,19 +101,19 @@ const DUPLEX_BUF: usize = 4 * 1024 * 1024;
 const WAIT_ISR_BUDGET: Duration = Duration::from_secs(10);
 
 /// `gate_p7`'s pipelined-window depth (8 = exactly the production
-/// `ack_every_n_batches` coalescing threshold — see `gate_p7`'s doc).
+/// `ack_every_n_batches` coalescing threshold - see `gate_p7`'s doc).
 /// Hoisted to module scope (2026-09-22, TentaBus 1C `P7-pipeline-flake-open`)
 /// so `gate_p7`'s own tokio runtime can be sized relative to it BEFORE the
 /// async block that used to declare it locally.
 const P7_PIPELINE_DEPTH: usize = 8;
 
 // ===== Fakes for the two ledger-facing traits (never exercised: this bench
-// never runs an election — assignment is applied directly, once, up front)
+// never runs an election - assignment is applied directly, once, up front)
 
 struct NeverCalledLedger;
 impl LedgerAdmission for NeverCalledLedger {
     fn admitted_by(&self, _op_id: OperationId) -> Vec<String> {
-        panic!("bus_replication bench: LedgerAdmission::admitted_by should never be called — no election is exercised");
+        panic!("bus_replication bench: LedgerAdmission::admitted_by should never be called - no election is exercised");
     }
 }
 
@@ -150,14 +150,14 @@ impl AssignmentStore for NeverProposedAssignments {
         Ok(std::collections::HashMap::new())
     }
     fn propose(&self, _assignment: PartitionAssignment) -> Result<OperationId, ReplError> {
-        panic!("bus_replication bench: AssignmentStore::propose should never be called — the initial assignment is applied directly via ReplicationManager::apply_assignment, not proposed through a ledger")
+        panic!("bus_replication bench: AssignmentStore::propose should never be called - the initial assignment is applied directly via ReplicationManager::apply_assignment, not proposed through a ledger")
     }
 }
 
 /// Same-process fake ledger for P9's "RF=3 through the fake ledger with
 /// immediate majority" wording (PLAN-M2 §1g's own phrase): `propose`
 /// records the assignment locally and reports it as immediately
-/// acknowledged by every OTHER replica — the honest best case for how fast
+/// acknowledged by every OTHER replica - the honest best case for how fast
 /// assignment propagation itself can be once the ledger round trip is not
 /// the bottleneck (a real multi-process ledger round trip is measured
 /// separately by the process chaos test, not this in-process bench).
@@ -235,13 +235,13 @@ impl tentaflow_core::bus::replication::manager::ReplAudit for NoopAudit {
 }
 
 /// In-memory `Transport`: `open_stream(peer)` opens a `tokio::io::duplex`,
-/// returning one half to the caller (always the leader in this bench — no
+/// returning one half to the caller (always the leader in this bench - no
 /// election, no follower ever calls `open_stream`) and driving the other
 /// half as `peer`'s follower: read the leader's `Hello`, then hand the
 /// already-consumed stream to that peer's `GlueFollowerFactory::spawn` (see
 /// module doc). Every spawned `FollowerRunner` handle is kept alive in
 /// `_keepalive` (shared via `Arc`, since the read+spawn runs in a task) for
-/// the `DuplexTransport`'s own lifetime — nothing else holds a reference to
+/// the `DuplexTransport`'s own lifetime - nothing else holds a reference to
 /// it, and `FollowerRunner`'s contract does not promise the underlying task
 /// survives a dropped handle.
 struct DuplexTransport {
@@ -264,7 +264,7 @@ impl Transport for DuplexTransport {
         let (our_recv, our_send) = split(ours);
         let (their_recv, their_send) = split(theirs);
         // Consume the leader's one `Hello` off the follower-facing half, then
-        // hand the stream (and that `hello`) to the follower factory — the
+        // hand the stream (and that `hello`) to the follower factory - the
         // essential routing of `manager.rs::accept_stream`, minus the
         // registry/env bookkeeping this bench does not need. Runs in a task
         // because the leader only writes the `Hello` after `open_stream`
@@ -333,7 +333,7 @@ fn publish_batch(seed: u64) -> PublishBatch {
 /// runs later, on the supervisor task, once that replica's `HelloAck` comes
 /// back. Without this wait the first `publish` lands while the ISR still
 /// holds only the leader and `preflight` refuses it with
-/// `NotEnoughReplicas { isr: 1 }` — correct K-M2-2 behaviour (quorum writes
+/// `NotEnoughReplicas { isr: 1 }` - correct K-M2-2 behaviour (quorum writes
 /// must not silently degrade to `acks=leader`), but it measures nothing.
 /// `isr` here is `LeaderHandle::isr()` (live), not the static
 /// `PartitionAssignment.isr` the bench handed in.
@@ -365,19 +365,19 @@ async fn wait_for_live_isr(
 
 /// Reports "this gate produced NO measurement" and returns, instead of
 /// panicking out of the whole binary. A panic in the first gate would hide
-/// every later gate's verdict — for a results report an explicit BLOCKED line
+/// every later gate's verdict - for a results report an explicit BLOCKED line
 /// is strictly more honest than a silent absence, and the detail distinguishes
 /// "gate measured something and failed" from "gate never got to run".
 fn gate_blocked(gate: &str, stage: &str, detail: &str) {
-    eprintln!("{gate}: NO MEASUREMENT — {stage}: {detail}");
+    eprintln!("{gate}: NO MEASUREMENT - {stage}: {detail}");
     eprintln!("{gate} verdict: BLOCKED (root-cause note: SUM/tentabus/M2-WYNIKI.md)");
 }
 
 /// Builds three isolated `BusService`s (leader "node-a", followers "node-b"/
-/// "node-c" — `support::bench_world`'s own tempdir/db per instance, M1's
+/// "node-c" - `support::bench_world`'s own tempdir/db per instance, M1's
 /// established bench pattern), a real leader-side `ReplicationManager`
 /// wired over `DuplexTransport`, and applies the RF=3/quorum assignment
-/// directly (no election, no ledger round trip — see module doc). Returns
+/// directly (no election, no ledger round trip - see module doc). Returns
 /// the leader's `BenchWorld` (still holding its `_tmp`/`db` guards) plus its
 /// `BusCallContext`, with `set_replication` already installed.
 struct ReplicatedTrio {
@@ -389,11 +389,11 @@ struct ReplicatedTrio {
 }
 
 /// `Err(detail)` when the leader never sees every replica enter its live ISR
-/// — the gates can measure nothing then, and `gate_blocked` says why.
+/// - the gates can measure nothing then, and `gate_blocked` says why.
 ///
 /// `leader_config` lets a caller (see `gate_p7`) override `LeaderConfig`
-/// defaults — e.g. a more generous `replica_lag_max_ms` or an
-/// `isr_event_hook` — instead of every gate being hard-wired to
+/// defaults - e.g. a more generous `replica_lag_max_ms` or an
+/// `isr_event_hook` - instead of every gate being hard-wired to
 /// `LeaderConfig::default()`.
 async fn build_replicated_trio(
     label: &str,
@@ -472,7 +472,7 @@ async fn build_replicated_trio(
     ));
     // Follower factory/audit are required `ReplicationManagerConfig` fields
     // even on the leader (a real node can hold BOTH roles across different
-    // partitions) — never exercised here (this bench's leader never becomes
+    // partitions) - never exercised here (this bench's leader never becomes
     // a follower of anything), hence the panic-on-call fake.
     let unused_follower_factory: Arc<
         dyn tentaflow_core::bus::replication::manager::FollowerRunnerFactory,
@@ -536,7 +536,7 @@ async fn measure_p6(
 
     // n=1000 (M2-WYNIKI recommendation 12): at the measured mean (~3.9 ms)
     // this costs ~4 s of wall time, and a p99 gate is only certifiable
-    // once n is large enough to describe the tail — at n=60 the sorted
+    // once n is large enough to describe the tail - at n=60 the sorted
     // "p99" was in practice the worst sample, not a percentile estimate.
     const N: usize = 1000;
     let mut warmup_left = 5;
@@ -559,7 +559,7 @@ async fn measure_p6(
             Err(e) => {
                 return Err((
                     format!(
-                        "publish refused at sample {} — the live ISR held all three \
+                        "publish refused at sample {} - the live ISR held all three \
                          replicas before the loop started, so this is the replication \
                          path itself, not bench setup",
                         latencies.len()
@@ -574,7 +574,7 @@ async fn measure_p6(
 }
 
 /// PLAN.md §5.2 P6: p99 publish->ACK, `acks=quorum`, RF=3, class `standard`
-/// — measured ONLY in `standard` (PLAN-M2 §1g's own honesty note: `critical`
+/// - measured ONLY in `standard` (PLAN-M2 §1g's own honesty note: `critical`
 /// would fold local fsync latency on top, making the ≤15 ms target
 /// physically unreachable and the gate dishonest, mirroring M1-WYNIKI.md's
 /// P5 redefinition). The verdict line keeps the historical
@@ -582,7 +582,7 @@ async fn measure_p6(
 /// every frame) so it stays comparable with every banked P6 number; a second
 /// line measures the PRODUCTION DEFAULT cadence, which since the
 /// drained-queue ack rule (ANALIZA-REPLIKACJA F1) no longer holds a lone
-/// batch's ack back for the 500 ms interval — what the gate is meant to
+/// batch's ack back for the 500 ms interval - what the gate is meant to
 /// describe is what ships.
 fn gate_p6(_c: &mut Criterion) {
     init_bench_log();
@@ -625,7 +625,7 @@ fn gate_p6(_c: &mut Criterion) {
                 report.n, report.p50, report.p95, report.p99, report.p999, report.mean
             ),
             Err((stage, detail)) => {
-                eprintln!("P6 production-default FollowerConfig: NO MEASUREMENT — {stage}: {detail}")
+                eprintln!("P6 production-default FollowerConfig: NO MEASUREMENT - {stage}: {detail}")
             }
         }
     });
@@ -638,12 +638,12 @@ fn gate_p6(_c: &mut Criterion) {
 ///
 /// TWO windows are measured and reported under distinct labels (final-tree
 /// pass, M2-WYNIKI recommendation 13):
-/// * "P7 sequential" — one `await` at a time, so exactly one batch in
+/// * "P7 sequential" - one `await` at a time, so exactly one batch in
 ///   flight: single-producer throughput at depth 1, bounded by one
 ///   replication round trip per batch. (Before the follower's drained-queue
-///   ack rule it measured two leader heartbeat periods per batch instead —
+///   ack rule it measured two leader heartbeat periods per batch instead -
 ///   the banked 1.0k msg/s.)
-/// * "P7 pipelined" — `P7_PIPELINE_DEPTH` producer tasks with one publish
+/// * "P7 pipelined" - `P7_PIPELINE_DEPTH` producer tasks with one publish
 ///   in flight each. This is the window the gate's wording describes.
 fn gate_p7(_c: &mut Criterion) {
     if !selected("p7") {
@@ -658,7 +658,7 @@ fn gate_p7(_c: &mut Criterion) {
     // the segment's real first batch got a later batch, failed its
     // `OffsetInvariant` check and tore both follower streams down again on
     // every reconnect. Only concurrent producers form multi-job groups, and
-    // only a 256 MiB roll that lands mid-group triggers it — hence pipelined
+    // only a 256 MiB roll that lands mid-group triggers it - hence pipelined
     // only, and intermittent. The teardown was invisible because a stream
     // ending took the follower out of the ISR through `remove_follower`,
     // which emitted no event then; it is now `IsrEvent::Detached`, printed by
@@ -732,7 +732,7 @@ fn gate_p7(_c: &mut Criterion) {
         let mib_per_s = (total_bytes as f64 / (1024.0 * 1024.0)) / elaped_secs(elapsed);
 
         // M1-WYNIKI.md, P1, class `standard`, single producer (this bench's
-        // own shape: one producer, one partition) — see this file's module
+        // own shape: one producer, one partition) - see this file's module
         // doc for why the comparison must stay same-class.
         const P1_STANDARD_LOW: f64 = 779_400.0;
         const P1_STANDARD_HIGH: f64 = 1_051_200.0;
@@ -870,7 +870,7 @@ async fn pipelined_window(
 /// ANALIZA-REPLIKACJA-2026-09-23.md §3.5): `BUS_REPLICATION_P7_REPEAT` fresh
 /// trios (default 20), each running only the 8-publish warmup and one
 /// pipelined window, counting runs that produced no measurement. A single
-/// pipelined window inside `gate_p7` cannot tell "fixed" from "lucky" — the
+/// pipelined window inside `gate_p7` cannot tell "fixed" from "lucky" - the
 /// failure was intermittent (1 of 2 recorded runs). On a failure it prints
 /// the leader's live replication view, so "followers present but silent"
 /// and "followers torn down" read differently. Opt-in via
@@ -962,7 +962,7 @@ fn selected(gate: &str) -> bool {
 
 /// `BUS_BENCH_LOG` (an `EnvFilter` directive, e.g.
 /// `tentaflow_core::bus::replication=debug`) installs a stderr subscriber, so
-/// stream teardowns and reconnects inside a timed window are visible — a
+/// stream teardowns and reconnects inside a timed window are visible - a
 /// bench with no subscriber is blind to every `tracing` line on this path.
 fn init_bench_log() {
     if let Ok(filter) = std::env::var("BUS_BENCH_LOG") {
@@ -979,7 +979,7 @@ fn elaped_secs(d: Duration) -> f64 {
 
 /// PLAN.md §5.2 P9: create-topic wall time, RF=1 vs RF=3, "through the fake
 /// ledger with immediate majority" (this file's own phrasing, matching
-/// PLAN-M2 §1g's task description) — `FakeLedgerWithImmediateMajority`
+/// PLAN-M2 §1g's task description) - `FakeLedgerWithImmediateMajority`
 /// reports every replica as already-acknowledged the instant `propose` is
 /// called, isolating "how fast is the LOCAL create_topic + assignment-apply
 /// path" from any real ledger round-trip cost (measured separately, across
@@ -993,7 +993,7 @@ fn gate_p9(_c: &mut Criterion) {
         const N: usize = 20;
 
         // ---- RF=1: plain BusService::create_topic, no coordinator at all
-        // (M1's own path — PLAN-M2 §4.1 A1: RF=1 must be byte-for-byte M1).
+        // (M1's own path - PLAN-M2 §4.1 A1: RF=1 must be byte-for-byte M1).
         let mut rf1_latencies = Vec::with_capacity(N);
         for i in 0..N {
             let world = bench_world(&format!("p9-rf1-{i}"));

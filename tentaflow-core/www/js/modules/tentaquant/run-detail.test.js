@@ -3,7 +3,7 @@
 // Description: The run detail under the Q08 table: the parameter rows (only
 // what the row can prove), the event line built from the two timestamps a run
 // carries, the outputs drawn by tf-mime-output, and the artifacts as downloads
-// through the signed URL `Run::Artifact` mints — one URL per click, never
+// through the signed URL `Run::Artifact` mints - one URL per click, never
 // cached on the row. Everything §13.6 asks of a RESULT lives in the
 // full-screen run view instead, which this panel only opens.
 // =============================================================================
@@ -55,7 +55,7 @@ test('the parameters are what the row carries and nothing it does not', () => {
   assert.equal(rows.get('Rejestr'), '4 kubity (+4 bity klasyczne)');
   assert.equal(rows.get('Shoty'), '1024');
   // The seed is what makes the histogram repeatable, and a run mints a new one
-  // per run — so the number the run actually drew with is stated, not implied.
+  // per run - so the number the run actually drew with is stated, not implied.
   assert.equal(rows.get('Ziarno losowe'), '3141592653');
   assert.equal(rows.get('Metoda'), 'statevector · double');
   assert.equal(rows.get('Bramki'), '38 · 38 klatek');
@@ -247,7 +247,7 @@ test('a stream the node refuses says so instead of leaving the run reading "w to
   const alert = host.querySelector('tf-alert');
   assert.ok(alert, 'the refusal reaches the panel');
   assert.match(alert.getAttribute('message'), /Strumień runu przerwany: this run is not on this node/);
-  // The row keeps the status it had — the stream ending is not an outcome.
+  // The row keeps the status it had - the stream ending is not an outcome.
   assert.match(host.querySelector('.run-detail-head').textContent, /w toku/);
   assert.equal(view.stream, null, 'the finished session is released, not held');
   view.dispose();

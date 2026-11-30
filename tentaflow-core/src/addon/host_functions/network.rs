@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: addon/host_functions/network.rs
-// Opis: Host functions sieciowe — proxy TCP/UDP z walidacja regul, auditlogiem.
-//       Addon nie laczy sie bezposrednio z siecią — Core proxy sprawdza reguly,
+// Opis: Host functions sieciowe - proxy TCP/UDP z walidacja regul, auditlogiem.
+//       Addon nie laczy sie bezposrednio z siecią - Core proxy sprawdza reguly,
 //       zatwierdzenia, waliduje DNS/IP (SSRF) i loguje kazda operacje.
-// Uprawnienia: "network" (connect/send/recv/close). Fail-closed — brak
+// Uprawnienia: "network" (connect/send/recv/close). Fail-closed - brak
 //              uprawnienia blokuje operacje zanim dotknie socketu.
 // =============================================================================
 
@@ -50,7 +50,7 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_SEND_SIZE: usize = 1_048_576;
 
 // =============================================================================
-// NetworkConnectionManager — menedzer polaczen sieciowych
+// NetworkConnectionManager - menedzer polaczen sieciowych
 // =============================================================================
 
 /// Rodzaj transportu sieciowego
@@ -59,10 +59,10 @@ enum NetTransport {
     Udp(UdpSocket),
 }
 
-/// Polaczenie sieciowe — transport + metadane (rule_id do weryfikacji approved)
+/// Polaczenie sieciowe - transport + metadane (rule_id do weryfikacji approved)
 struct NetConnection {
     transport: NetTransport,
-    /// Identyfikator reguly sieciowej — do sprawdzania approved przy send/recv (VULN-048)
+    /// Identyfikator reguly sieciowej - do sprawdzania approved przy send/recv (VULN-048)
     rule_id: String,
 }
 
@@ -71,7 +71,7 @@ struct NetConnection {
 /// VULN-045: Per-instance counter zamiast globalnego AtomicU32 (unika overflow miedzy instancjami)
 pub struct NetworkConnectionManager {
     connections: HashMap<u32, NetConnection>,
-    /// VULN-045: Per-instance counter ID polaczen — unika globalnego overflow
+    /// VULN-045: Per-instance counter ID polaczen - unika globalnego overflow
     next_id: u32,
 }
 
@@ -92,7 +92,7 @@ impl NetworkConnectionManager {
     /// VULN-045: Generuje nastepny unikalny ID polaczenia (per-instance, wrapping)
     fn next_conn_id(&mut self) -> u32 {
         self.next_id = self.next_id.wrapping_add(1);
-        // Unikaj 0 — zarezerwowane jako "brak polaczenia"
+        // Unikaj 0 - zarezerwowane jako "brak polaczenia"
         if self.next_id == 0 {
             self.next_id = 1;
         }
@@ -106,7 +106,7 @@ impl NetworkConnectionManager {
 }
 
 // =============================================================================
-// host_net_connect — nawiazanie polaczenia TCP/UDP
+// host_net_connect - nawiazanie polaczenia TCP/UDP
 // =============================================================================
 
 /// Host function: nawiazuje polaczenie sieciowe TCP/UDP wedlug reguly z manifestu.
@@ -168,7 +168,7 @@ pub fn host_net_connect(
                 Some("network"),
                 Some(&rule_id),
                 "error",
-                Some("regula nie znaleziona w manifescie"),
+                Some("reguła nie znaleziona w manifeście"),
             );
             return ABI_ERR_NETWORK_RULE_NOT_FOUND;
         }
@@ -187,14 +187,14 @@ pub fn host_net_connect(
                 )
                 .unwrap_or(0),
             Err(_) => {
-                // Fail-closed — blokuj przy bledzie DB
+                // Fail-closed - blokuj przy bledzie DB
                 audit_log(
                     caller.data(),
                     "net.connect",
                     Some("network"),
                     Some(&rule_id),
                     "error",
-                    Some("blad dostepu do DB"),
+                    Some("błąd dostępu do DB"),
                 );
                 return ABI_ERR_OPERATION;
             }
@@ -209,7 +209,7 @@ pub fn host_net_connect(
             Some("network"),
             Some(&rule_id),
             "denied",
-            Some("regula nie zatwierdzona (approved=0)"),
+            Some("reguła nie zatwierdzona (approved=0)"),
         );
         return ABI_ERR_NETWORK_RULE_NOT_APPROVED;
     }
@@ -226,7 +226,7 @@ pub fn host_net_connect(
                 Some(&rule_id),
                 "error",
                 Some(&format!(
-                    "limit polaczen przekroczony (max {})",
+                    "limit połączeń przekroczony (max {})",
                     MAX_CONNECTIONS_PER_ADDON
                 )),
             );
@@ -246,7 +246,7 @@ pub fn host_net_connect(
                 Some("network"),
                 Some(&rule_id),
                 "error",
-                Some(&format!("blad DNS resolve: {}", e)),
+                Some(&format!("błąd DNS resolve: {}", e)),
             );
             return ABI_ERR_CONNECTION_FAILED;
         }
@@ -259,14 +259,14 @@ pub fn host_net_connect(
             Some("network"),
             Some(&rule_id),
             "error",
-            Some("DNS resolve zwrocil 0 adresow"),
+            Some("DNS resolve zwrócił 0 adresów"),
         );
         return ABI_ERR_CONNECTION_FAILED;
     }
 
     // Cel pochodzi WPROST z zatwierdzonej reguly (host:port wpisany przez
     // admina w ustawieniach), wiec adresy prywatne/LAN/loopback sa dozwolone
-    // — fail-closed realizuje wymog approved=1 powyzej, nie filtr IP.
+    // - fail-closed realizuje wymog approved=1 powyzej, nie filtr IP.
     let target_addr = addrs[0];
 
     // 7. Nawiaz polaczenie TCP/UDP
@@ -277,7 +277,7 @@ pub fn host_net_connect(
                     // Ustaw timeouty
                     stream.set_read_timeout(Some(RECV_TIMEOUT)).ok();
                     stream.set_write_timeout(Some(SEND_TIMEOUT)).ok();
-                    // Wylacz Nagle — mniejsze opoznienie
+                    // Wylacz Nagle - mniejsze opoznienie
                     stream.set_nodelay(true).ok();
                     NetTransport::Tcp(stream)
                 }
@@ -289,7 +289,7 @@ pub fn host_net_connect(
                         Some("network"),
                         Some(&rule_id),
                         "error",
-                        Some(&format!("blad TCP connect: {}", e)),
+                        Some(&format!("błąd TCP connect: {}", e)),
                     );
                     return ABI_ERR_CONNECTION_FAILED;
                 }
@@ -307,7 +307,7 @@ pub fn host_net_connect(
                             Some("network"),
                             Some(&rule_id),
                             "error",
-                            Some(&format!("blad UDP connect: {}", e)),
+                            Some(&format!("błąd UDP connect: {}", e)),
                         );
                         return ABI_ERR_CONNECTION_FAILED;
                     }
@@ -323,7 +323,7 @@ pub fn host_net_connect(
                         Some("network"),
                         Some(&rule_id),
                         "error",
-                        Some(&format!("blad UDP bind: {}", e)),
+                        Some(&format!("błąd UDP bind: {}", e)),
                     );
                     return ABI_ERR_CONNECTION_FAILED;
                 }
@@ -337,7 +337,7 @@ pub fn host_net_connect(
                 Some("network"),
                 Some(&rule_id),
                 "error",
-                Some(&format!("nieobslugiwany protokol: {}", other)),
+                Some(&format!("nieobsługiwany protokół: {}", other)),
             );
             return ABI_ERR_OPERATION;
         }
@@ -378,7 +378,7 @@ pub fn host_net_connect(
 }
 
 // =============================================================================
-// host_net_send — wysylanie danych przez polaczenie
+// host_net_send - wysylanie danych przez polaczenie
 // =============================================================================
 
 /// Host function: wysyla dane przez aktywne polaczenie sieciowe.
@@ -453,14 +453,14 @@ pub fn host_net_send(
                     Some("network"),
                     Some(&conn_id.to_string()),
                     "error",
-                    Some("polaczenie nie znalezione"),
+                    Some("połączenie nie znalezione"),
                 );
                 return ABI_ERR_CONNECTION_NOT_FOUND;
             }
         }
     };
 
-    // Sprawdz approved w DB — jesli regula cofnieta, zamknij polaczenie
+    // Sprawdz approved w DB - jesli regula cofnieta, zamknij polaczenie
     {
         let addon_id = caller.data().addon_id.clone();
         let approved = match caller.data().db.read() {
@@ -475,7 +475,7 @@ pub fn host_net_send(
         };
         if approved != 1 {
             warn!(
-                "net_send: regula '{}' nie jest juz zatwierdzona — zamykam polaczenie {}",
+                "net_send: regula '{}' nie jest juz zatwierdzona - zamykam polaczenie {}",
                 conn_rule_id, conn_id
             );
             // VULN-048: Zamknij polaczenie przy cofnietej regule
@@ -487,7 +487,7 @@ pub fn host_net_send(
                 Some(&conn_id.to_string()),
                 "denied",
                 Some(&format!(
-                    "regula '{}' cofnieta — polaczenie zamkniete",
+                    "reguła '{}' cofnięta - połączenie zamknięte",
                     conn_rule_id
                 )),
             );
@@ -505,7 +505,7 @@ pub fn host_net_send(
                 Some("network"),
                 Some(&conn_id.to_string()),
                 "error",
-                Some("polaczenie nie znalezione"),
+                Some("połączenie nie znalezione"),
             );
             return ABI_ERR_CONNECTION_NOT_FOUND;
         }
@@ -522,7 +522,7 @@ pub fn host_net_send(
                     Some("network"),
                     Some(&conn_id.to_string()),
                     "error",
-                    Some(&format!("blad TCP write: {}", e)),
+                    Some(&format!("błąd TCP write: {}", e)),
                 );
                 return ABI_ERR_OPERATION;
             }
@@ -537,7 +537,7 @@ pub fn host_net_send(
                     Some("network"),
                     Some(&conn_id.to_string()),
                     "error",
-                    Some(&format!("blad UDP send: {}", e)),
+                    Some(&format!("błąd UDP send: {}", e)),
                 );
                 return ABI_ERR_OPERATION;
             }
@@ -557,7 +557,7 @@ pub fn host_net_send(
 }
 
 // =============================================================================
-// host_net_recv — odbieranie danych z polaczenia
+// host_net_recv - odbieranie danych z polaczenia
 // =============================================================================
 
 /// Host function: odbiera dane z aktywnego polaczenia sieciowego.
@@ -612,7 +612,7 @@ pub fn host_net_recv(
                     Some("network"),
                     Some(&conn_id.to_string()),
                     "error",
-                    Some("polaczenie nie znalezione"),
+                    Some("połączenie nie znalezione"),
                 );
                 return (ABI_ERR_CONNECTION_NOT_FOUND as i64) << 32;
             }
@@ -633,7 +633,7 @@ pub fn host_net_recv(
         };
         if approved != 1 {
             warn!(
-                "net_recv: regula '{}' nie jest juz zatwierdzona — zamykam polaczenie {}",
+                "net_recv: regula '{}' nie jest juz zatwierdzona - zamykam polaczenie {}",
                 conn_rule_id, conn_id
             );
             net_manager.lock().connections.remove(&conn_id_u32);
@@ -644,7 +644,7 @@ pub fn host_net_recv(
                 Some(&conn_id.to_string()),
                 "denied",
                 Some(&format!(
-                    "regula '{}' cofnieta — polaczenie zamkniete",
+                    "reguła '{}' cofnięta - połączenie zamknięte",
                     conn_rule_id
                 )),
             );
@@ -667,7 +667,7 @@ pub fn host_net_recv(
                     Some("network"),
                     Some(&conn_id.to_string()),
                     "error",
-                    Some("polaczenie nie znalezione"),
+                    Some("połączenie nie znalezione"),
                 );
                 return (ABI_ERR_CONNECTION_NOT_FOUND as i64) << 32;
             }
@@ -678,7 +678,7 @@ pub fn host_net_recv(
                 match stream.read(&mut buf) {
                     Ok(n) => n,
                     Err(e) => {
-                        // Timeout nie jest bledem krytycznym — zwroc 0 bajtow
+                        // Timeout nie jest bledem krytycznym - zwroc 0 bajtow
                         if e.kind() == std::io::ErrorKind::WouldBlock
                             || e.kind() == std::io::ErrorKind::TimedOut
                         {
@@ -691,7 +691,7 @@ pub fn host_net_recv(
                                 Some("network"),
                                 Some(&conn_id.to_string()),
                                 "error",
-                                Some(&format!("blad TCP read: {}", e)),
+                                Some(&format!("błąd TCP read: {}", e)),
                             );
                             return (ABI_ERR_OPERATION as i64) << 32;
                         }
@@ -713,7 +713,7 @@ pub fn host_net_recv(
                             Some("network"),
                             Some(&conn_id.to_string()),
                             "error",
-                            Some(&format!("blad UDP recv: {}", e)),
+                            Some(&format!("błąd UDP recv: {}", e)),
                         );
                         return (ABI_ERR_OPERATION as i64) << 32;
                     }
@@ -750,7 +750,7 @@ pub fn host_net_recv(
 }
 
 // =============================================================================
-// host_net_close — zamkniecie polaczenia
+// host_net_close - zamkniecie polaczenia
 // =============================================================================
 
 /// Host function: zamyka aktywne polaczenie sieciowe.
@@ -789,7 +789,7 @@ pub fn host_net_close(caller: WasmCaller<'_, AddonState>, conn_id: i32) -> i32 {
             Some("network"),
             Some(&conn_id.to_string()),
             "error",
-            Some("polaczenie nie znalezione"),
+            Some("połączenie nie znalezione"),
         );
         return ABI_ERR_CONNECTION_NOT_FOUND;
     }
@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn net_recv_denied_without_network_permission() {
-        // Addon bez "network" nie moze wywolac net_recv — fail-closed.
+        // Addon bez "network" nie moze wywolac net_recv - fail-closed.
         let state = make_state(vec![], true);
         assert!(
             !check_permission(&state, "network", None),

@@ -1,18 +1,18 @@
 // =============================================================================
 // Plik: tf-menu.js
-// Opis: Komponent <tf-menu> — kontekstowe menu z elementami <tf-menu-item>
+// Opis: Komponent <tf-menu> - kontekstowe menu z elementami <tf-menu-item>
 //       i <tf-menu-divider>. Shadow DOM (open). Animacja Apple-style:
 //       scale 0.9 -> 1 + blur-in 8px -> 0 + stagger itemow co 25ms.
 //       Click-outside zamyka. Metody .open()/.close() oraz atrybut "open".
 //       Ustawienie `.anchor = element` przenosi panel na position:fixed i
-//       ustawia go POD (albo, gdy brak miejsca, NAD) kotwica — kotwica nigdy
+//       ustawia go POD (albo, gdy brak miejsca, NAD) kotwica - kotwica nigdy
 //       nie jest zaslonieta. Klik w kotwice nie zamyka menu przed wlasnym
 //       przelaczeniem (kotwica jest wyzwalaczem). Bez `.anchor` panel dziala jak dotad.
 //       Atrybut `heading` pokazuje nieklikalny naglowek nad pozycjami (o czym jest
 //       menu), a atrybut `hint` pozycji dokleja pod etykieta krotkie wyjasnienie
 //       (np. dlaczego pozycja jest wylaczona). Strzalki, Home/End i Enter/Spacja
 //       obsluguja pozycje z klawiatury, gdy fokus jest w menu.
-//       Atrybut `compact` zdejmuje 180px min-width i zweza wiersze — dla menu
+//       Atrybut `compact` zdejmuje 180px min-width i zweza wiersze - dla menu
 //       kotwiczonego w tabeli, gdzie panel wisi nad rekordami. Tylko dla
 //       wskaznika: zwezony wiersz jest ponizej celu dotykowego 44px.
 // Przyklad:
@@ -80,7 +80,7 @@ class TfMenuItem extends HTMLElement {
     // plain HTML usage like `<tf-menu-item>Edytuj</tf-menu-item>`.
     this._label = this.getAttribute('label') ?? this.textContent;
     this.innerHTML = '';
-    // w Shadow DOM rodzica — tu budujemy w light DOM itemu,
+    // w Shadow DOM rodzica - tu budujemy w light DOM itemu,
     // rodzic przeniesie go do shadow slot gdy otwiera
     const el = document.createElement('div');
     el.className = 'tf-menu-item';

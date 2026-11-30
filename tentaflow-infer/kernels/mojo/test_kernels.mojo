@@ -1,4 +1,4 @@
-# ===== File: test_kernels.mojo — on-GPU numeric sanity for kernel sources =====
+# ===== File: test_kernels.mojo - on-GPU numeric sanity for kernel sources =====
 # Fast feedback while editing kernels: runs each kernel on deterministic data
 # and compares against scalar CPU math computed here. The authoritative golden
 # tests live in Rust (forge-kernels) against forge-formats references.
@@ -395,7 +395,7 @@ def main() raises:
     var pt = ctx.enqueue_create_buffer[DType.int32](N_SEQS * MAXP)
     var sl = ctx.enqueue_create_buffer[DType.int32](N_SEQS)
 
-    # seq0: 5 tokens on page 3; seq1: 23 tokens on pages 1,0 — deliberately
+    # seq0: 5 tokens on page 3; seq1: 23 tokens on pages 1,0 - deliberately
     # scattered to exercise the page indirection.
     with pt.map_to_host() as pth, sl.map_to_host() as slh:
         for i in range(N_SEQS * MAXP):

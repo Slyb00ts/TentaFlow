@@ -1,4 +1,4 @@
-// ============ File: processes/mod.rs — BPMN B1 process validation, persistence, XML, and execution ============
+// ============ File: processes/mod.rs - BPMN B1 process validation, persistence, XML, and execution ============
 
 pub mod agent_exec;
 pub mod agent_pin;

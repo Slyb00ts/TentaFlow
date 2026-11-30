@@ -2,7 +2,7 @@
 name = "tentaflow-mobile"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow Mobile — iOS/Android z mesh networking i lokalnym LLM"
+description = "TentaFlow Mobile - iOS/Android z mesh networking i lokalnym LLM"
 
 [lib]
 name = "tentaflow_mobile"
@@ -10,12 +10,12 @@ crate-type = ["staticlib", "cdylib"]
 
 [dependencies]
 # Wspolna baza mobilna (iOS + Android). default-features = false; whisper.cpp
-# dokladany TYLKO na Android (blok nizej) — na iOS STT leci MLX-whisper / natywny
+# dokladany TYLKO na Android (blok nizej) - na iOS STT leci MLX-whisper / natywny
 # Swift (TentaFlowAI/Whisper/*), wiec whisper.cpp sie tam nie linkuje.
-# `camera` (GStreamer) zostawiamy — apka mobilna uczestniczy w pipeline video
+# `camera` (GStreamer) zostawiamy - apka mobilna uczestniczy w pipeline video
 # i wymaga GStreamer SDK podpietego w buildzie platformy.
 tentaflow-core = { workspace = true, features = ["camera", "docker", "inference-llamacpp"] }
-# tentaflow-ui (egui/wgpu) usuniete z mobile — UI idzie przez webview (SwiftUI),
+# tentaflow-ui (egui/wgpu) usuniete z mobile - UI idzie przez webview (SwiftUI),
 # egui app (run_gui) byl martwym kodem (nigdy nie wolany). To wycina tez
 # eframe/egui/wgpu z buildu mobile.
 
@@ -40,7 +40,7 @@ tentaflow-core = { workspace = true, features = ["camera", "docker", "inference-
 [target.'cfg(all(target_os = "ios", not(target_abi = "sim")))'.dependencies]
 tentaflow-core = { workspace = true, features = ["inference-sherpa"] }
 
-# Android: whisper.cpp (STT) ZAWSZE wbudowany — engine `whisper` musi byc
+# Android: whisper.cpp (STT) ZAWSZE wbudowany - engine `whisper` musi byc
 # dostepny w runtime. UWAGA: ten target linkuje statycznie llama.cpp
 # (inference-llamacpp z bazy) ORAZ whisper.cpp; oba wnosza symbole ggml. Na
 # Androidzie nie ma backendu CUDA, wiec kolizja ggml-cuda nie zachodzi, ale

@@ -1,5 +1,5 @@
-# ===== File: gemm_fp4.mojo — GEMM na natywnym blokowo-skalowanym FP4 =====
-# `mma...kind::mxf4nvf4` liczy 16x8x64 na jedną instrukcję i — zmierzone —
+# ===== File: gemm_fp4.mojo - GEMM na natywnym blokowo-skalowanym FP4 =====
+# `mma...kind::mxf4nvf4` liczy 16x8x64 na jedną instrukcję i - zmierzone -
 # wydaje ją w tym samym takcie co `m16n8k32.e4m3`, czyli 488 wobec 244 TFLOP/s.
 #
 # Blok GGUF NVFP4 trafia w ten fragment BEZ PRZEPAKOWANIA, i to nie jest zbieg
@@ -21,7 +21,7 @@ from std.memory import UnsafePointer, stack_allocation
 from src.mma_fp4 import _mma_mxf4, _mma_nvf4
 
 comptime BLOCK_VALUES = 64
-"""Wartości w bloku GGUF NVFP4 — i `k` jednej instrukcji."""
+"""Wartości w bloku GGUF NVFP4 - i `k` jednej instrukcji."""
 
 comptime BLOCK_WORDS = 9
 """36 bajtów bloku jako słowa 32-bitowe: jedno skal, osiem ładunku."""
@@ -37,7 +37,7 @@ def _mxfp4_word(
     """Słowo `word` bloku fragmentu, ZŁOŻONE Z BLOKÓW GGUF MXFP4 W LOCIE.
 
     Blok MXFP4 ma 17 bajtów, więc nie da się go podać jednostce macierzowej tam,
-    gdzie leży — ale jego BAJTY są już właściwymi bajtami, bo bajt skali GGML-a
+    gdzie leży - ale jego BAJTY są już właściwymi bajtami, bo bajt skali GGML-a
     jest bajtem `ue8m0` instrukcji, a kodowanie półbajtu jest identyczne z e2m1.
     Zmienia się wyłącznie wyrównanie, więc para bloków składa się tutaj, przy
     wpisywaniu kafla do pamięci współdzielonej, zamiast w drugiej kopii wagi na
@@ -299,7 +299,7 @@ def gemm_mxf4_grouped_impl[
     """Wszyscy eksperci kroku w JEDNYM uruchomieniu, na czterech bitach.
 
     Mieszanka MXFP4 uruchamiała jeden GEMM na eksperta na projekcję, a każdy z
-    nich obejmował osiem bloków — karta o kilkudziesięciu multiprocesorach stała
+    nich obejmował osiem bloków - karta o kilkudziesięciu multiprocesorach stała
     prawie bezczynnie, przechodząc trzydzieści tysięcy takich uruchomień na
     prompt. Tu `block_idx.y` indeksuje KAFEL, kafel mówi, do którego eksperta
     należy i które wiersze zgrupowanej aktywacji obejmuje, a siatka pokrywa
@@ -349,7 +349,7 @@ raz zamiast dwa, ale liczylby dopelnienie dla zimnych, ktorych jest wiekszosc:
 przy 256 ekspertach na jednego przypada okolo szesnastu wierszy, a kafel
 szescdziesieciocztero-tokenowy zmierzyl 2181 tok/s wobec 2343.
 
-Ksztalt kafla i jego arytmetyka sa te same, co w wariancie czterech osnow —
+Ksztalt kafla i jego arytmetyka sa te same, co w wariancie czterech osnow -
 zmienia sie, ile linii go liczy, a przez to ile rejestrow zapowiedzi przypada na
 jedna. To one byly wiazaniem, i widac to po tym, ze glebsze przejscie oplaca sie
 dopiero po ich uwolnieniu. Prefill 512 tokenow Qwen3.6-35B, po kolei:
@@ -364,7 +364,7 @@ dopiero po ich uwolnieniu. Prefill 512 tokenow Qwen3.6-35B, po kolei:
 
 Kafel czyta z kazdego wiersza tylko `34 * KSTEP` bajtow, a wiersze dzieli caly
 `blocks_per_row * 34`, wiec plytkie przejscie ciagnie trzy sektory po trzydziesci
-dwa bajty na trzydziesci cztery uzyte i placi bariera za kazdy blok — dlatego k2
+dwa bajty na trzydziesci cztery uzyte i placi bariera za kazdy blok - dlatego k2
 wygrywa z k1. Glebiej juz nie, bo zapowiedz wraca do rejestrow. Ogon krotszy niz
 `KSTEP` jest bezpieczny, bo mnozenie sprawdza `block0 + kblk`, wiec to nie musi
 dzielic `blocks_per_row`."""

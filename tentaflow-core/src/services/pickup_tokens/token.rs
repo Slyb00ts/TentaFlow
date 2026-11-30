@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/pickup_tokens/token.rs — PickupToken payload + HMAC sign/verify
+// File: services/pickup_tokens/token.rs - PickupToken payload + HMAC sign/verify
 // =============================================================================
 //
 // `PickupToken` is the credential a Core router emits at `service_call` time so
@@ -26,7 +26,7 @@ pub struct TokenPayload {
     pub raw_ref: String,
     /// Target service that may consume this token.
     pub service_id: String,
-    /// Unique per `service_call` — also used as audit correlation id.
+    /// Unique per `service_call` - also used as audit correlation id.
     pub request_id: String,
     /// Absolute expiry in Unix milliseconds.
     pub expiry_unix_ms: u64,
@@ -43,7 +43,7 @@ pub struct PickupToken {
 }
 
 impl PickupToken {
-    /// `<payload_b64>.<signature_b64>` — single canonical string carrying
+    /// `<payload_b64>.<signature_b64>` - single canonical string carrying
     /// everything the service needs.
     pub fn wire(&self) -> String {
         format!("{}.{}", self.payload_b64, self.signature_b64)
@@ -56,12 +56,12 @@ impl PickupToken {
 pub enum PickupVerifyError {
     /// Wire string is not `payload_b64.signature_b64` or base64 decode failed.
     Malformed,
-    /// HMAC mismatch — token forged or signing key mismatch.
+    /// HMAC mismatch - token forged or signing key mismatch.
     InvalidSignature,
     /// Token absent from the inflight store (server restart, replay after
     /// purge, or never issued).
     InvalidToken,
-    /// Token already consumed exactly once — replay attempt.
+    /// Token already consumed exactly once - replay attempt.
     AlreadyConsumed,
     /// Past `expiry_unix_ms`.
     Expired,
@@ -103,7 +103,7 @@ pub(crate) fn sign_payload(key: &[u8], payload: &TokenPayload) -> PickupToken {
 /// Used to support the 2-key rotation window: callers pass `[current,
 /// previous]` so tokens minted under the old key keep verifying until the
 /// previous-key window expires. Constant-time HMAC compare is still
-/// performed for every candidate key (no early-exit timing leak — the same
+/// performed for every candidate key (no early-exit timing leak - the same
 /// HMAC compute + ct_eq runs on every iteration).
 pub(crate) fn parse_and_verify_multi<'a, I>(
     keys: I,

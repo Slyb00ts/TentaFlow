@@ -2,7 +2,7 @@
 id = "sdk-showcase"
 name = "SDK Showcase"
 version = "1.0.0"
-description = "Consolidated test/showcase addon — exercises host functions, permissions and limits, and renders the full SDK component catalog (CBOR UI)."
+description = "Consolidated test/showcase addon - exercises host functions, permissions and limits, and renders the full SDK component catalog (CBOR UI)."
 category = "test"
 keywords = ["test", "showcase", "catalog", "sdk"]
 author = "TentaFlow Tests"
@@ -166,7 +166,7 @@ encryption = "none"
 [resources]
 memory_mb = 128
 fuel_limit = 10000000
-# storage limit MUST be explicit > 0 — lifecycle.rs writes
+# storage limit MUST be explicit > 0 - lifecycle.rs writes
 # `storage_total_mb.unwrap_or(0)` to the DB and the storage host function
 # rejects every store_set when the limit is 0 (no unlimited semantics).
 storage_total_mb = 20

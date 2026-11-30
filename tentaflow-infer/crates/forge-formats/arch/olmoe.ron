@@ -1,4 +1,4 @@
-// ===== File: olmoe.ron — OLMoE (Mixture-of-Experts) tensor-role map =====
+// ===== File: olmoe.ron - OLMoE (Mixture-of-Experts) tensor-role map =====
 // 64 experts, top-8 routing, full-vector QK-norm. The dense ffn_gate/up/down
 // are replaced by the router (ffn_gate_inp) plus the stacked expert tensors
 // (ffn_*_exps). No shared expert.

@@ -1,5 +1,5 @@
 # Specyfikacja: uniwersalny, multivendorowy silnik inferencji AI
-**Kryptonim roboczy: FORGE** — Rust (systemy) + Mojo (kernele GPU)
+**Kryptonim roboczy: FORGE** - Rust (systemy) + Mojo (kernele GPU)
 
 Wersja 0.1 · lipiec 2026
 
@@ -24,9 +24,9 @@ Jeden silnik inferencji obsługujący **wszystkie modalności** (LLM, TTS, STT, 
 | Narzut serwera (QUIC + CBOR) | < 300 µs p99 per request | HTTP/JSON ~1-3 ms |
 
 ### 1.3. Anty-cele (świadome wykluczenia w v1)
-- Trening / fine-tuning (tylko inferencja; LoRA — tak, ale tylko serwowanie adapterów).
-- TPU / trainium / własne ASIC-i — dopiero v2, przez warstwę HAL.
-- Windows jako serwer produkcyjny (klient/dev — tak; produkcja: Linux, macOS dla Apple Silicon).
+- Trening / fine-tuning (tylko inferencja; LoRA - tak, ale tylko serwowanie adapterów).
+- TPU / trainium / własne ASIC-i - dopiero v2, przez warstwę HAL.
+- Windows jako serwer produkcyjny (klient/dev - tak; produkcja: Linux, macOS dla Apple Silicon).
 
 ---
 
@@ -49,7 +49,7 @@ Jeden silnik inferencji obsługujący **wszystkie modalności** (LLM, TTS, STT, 
 │  Modality engines: LLM · TTS · STT · T2I · Video           │
 │  Loadery: GGUF · safetensors/HF · ONNX                     │
 ├────────────────────────────────────────────────────────────┤
-│  HAL — Hardware Abstraction Layer (Rust traits + Mojo)     │
+│  HAL - Hardware Abstraction Layer (Rust traits + Mojo)     │
 │  CUDA │ ROCm/HIP │ Level Zero │ Metal │ CPU (AVX-512/NEON) │
 │  Komunikatory: NCCL │ RCCL │ oneCCL │ własny "ForgeCCL"    │
 │  Transport: NVLink/xGMI · PCIe P2P · RoCE v2 · TCP LAN     │
@@ -57,13 +57,13 @@ Jeden silnik inferencji obsługujący **wszystkie modalności** (LLM, TTS, STT, 
 ```
 
 ### 2.1. Podział Rust / Mojo
-**Rust (ok. 70% kodu):** control plane: scheduler, KV manager, pamięć, networking, serwery, loadery formatów, tokenizery, sampling na CPU, telemetria; FFI do runtime'ów vendorów — alokacje, strumienie, grafy, kopie.
+**Rust (ok. 70% kodu):** control plane: scheduler, KV manager, pamięć, networking, serwery, loadery formatów, tokenizery, sampling na CPU, telemetria; FFI do runtime'ów vendorów - alokacje, strumienie, grafy, kopie.
 
 **Mojo (ok. 30% kodu, krytyczne):** wszystkie kernele GPU: attention (flash-style, paged), GEMM/GEMV epilogi, dequant (K-quants, AWQ, GPTQ, FP8, FP4), MoE dispatch/combine, RoPE, norm, sampling na GPU, kernele conv/attention dla diffusion i audio.
 
 **Polityka twarda: 100% kerneli w Mojo, jedna baza kodu.** Jeden kernel, trzy vendory (PTX / AMDGPU / Metal-AIR), tuning per arch przez metaprogramowanie.
 
-**Intel = Tier 1.5 z bramką decyzyjną** (upstream Modular / własny MLIR→SPIR-V / pomost oneDNN — decyzja koniec Fazy 2).
+**Intel = Tier 1.5 z bramką decyzyjną** (upstream Modular / własny MLIR→SPIR-V / pomost oneDNN - decyzja koniec Fazy 2).
 
 **Interfejs Rust↔Mojo:** stabilne C ABI; kernele AOT per (arch, dtype, wariant); zero runtime'u Mojo w hot path; metadane w manifeście JSON. (Zrealizowane: ADR-0001.)
 
@@ -72,7 +72,7 @@ Dojrzałość Mojo na AMD/Intel. Mitygacja: kernel registry ze slotami wielu imp
 
 ---
 
-## 3. HAL — warstwa abstrakcji sprzętu
+## 3. HAL - warstwa abstrakcji sprzętu
 
 ### 3.1. Rust traits (rdzeń)
 ```rust
@@ -107,14 +107,14 @@ Lekki IR (~80 opów), passy: constant folding, fuzje (norm+linear, dequant+gemm,
 ### 4.2. Formaty modeli
 GGUF (pełne wsparcie, mmap zero-copy, wszystkie K/IQ/legacy quanty); safetensors + HF config (primary dla LLM/diffusion, deklaratywny rejestr architektur); ONNX (STT/TTS/encodery, subset opset 17+). Kwantyzacje: GGUF K/IQ, GPTQ, AWQ, FP8, INT8 W8A8, **NVFP4/MXFP4**, NF4.
 
-**NVFP4 wszędzie (twarde):** (a) natywnie na Blackwell+; (b) programowo — fused dequant (e2m1 + skale FP8-E4M3 per 16 + skala tensora) → BF16/FP16 w GEMM/GEMV. Wybór z `DeviceCaps`, wspólny golden-test.
+**NVFP4 wszędzie (twarde):** (a) natywnie na Blackwell+; (b) programowo - fused dequant (e2m1 + skale FP8-E4M3 per 16 + skala tensora) → BF16/FP16 w GEMM/GEMV. Wybór z `DeviceCaps`, wspólny golden-test.
 
 Dzień 1 architektur: Llama, Qwen, Mistral/Mixtral, DeepSeek (MLA), Gemma, Phi, Whisper, TTS, SDXL/Flux, video.
 
 ### 4.3. Silniki modalności
 Wspólny rdzeń + cienkie silniki: LLM (pełny stack), STT (chunked encoder + stanowy decoder, VAD), TTS (LM część przez pipeline LLM + vocoder), T2I (scheduler krokowy), Embeddings/reranking (padding-free packing, bez KV), preprocessing multimodalny (deterministyczne hashowanie → prefix-cache), Video (rozumienie v1, generacja v1.5). **Jeden scheduler zasobów na GPU dla wszystkich modalności** (LLM decode preemptuje diffusion między iteracjami).
 
-### 4.4. Kernele — 100% Mojo
+### 4.4. Kernele - 100% Mojo
 Rodzina attention: flash prefill/decode (MHA/GQA/MQA), MLA, sliding window + sinks, cross/bidirectional, sparse/selected (KV poza VRAM), linear/SSM scan (v1.1). Fused dequant-GEMM/GEMV (cel ≥ 92% peak DRAM BW w decode). Fused MoE (≤ 3 kernele). Sampling GPU (temp/top-k/top-p/min-p/typical + penalties + grammar mask). Norm/RoPE/aktywacje w epilogach.
 
 ---
@@ -131,9 +131,9 @@ Paged KV (16-64 tok.), copy-on-write, radix-tree prefix caching, cache-aware rou
 mmap + direct-to-GPU (GDS), 70B < 20 s z NVMe; hot-swap modeli i multi-LoRA (S-LoRA).
 
 ### 5.4. Tiered memory: VRAM → RAM → SSD (wagi ORAZ KV)
-`TierManager`: WeightTiering (MoE expert streaming Colibri-style: pinned VRAM / RAM LRU / SSD; heat map + repin z histerezą ~25%; prefetch predykcyjny, hit-rate ≥ 95%) i KVTiering (hot/warm/cold; **agregacja stron w chunki 4-16 MB** append-only — nie 1:1 strony na SSD; reguła transfer-vs-recompute per chunk; trwałe sesje KV opt-in, bitowo zgodne; tier 4 v1.5: zewnętrzny store RDMA).
+`TierManager`: WeightTiering (MoE expert streaming Colibri-style: pinned VRAM / RAM LRU / SSD; heat map + repin z histerezą ~25%; prefetch predykcyjny, hit-rate ≥ 95%) i KVTiering (hot/warm/cold; **agregacja stron w chunki 4-16 MB** append-only - nie 1:1 strony na SSD; reguła transfer-vs-recompute per chunk; trwałe sesje KV opt-in, bitowo zgodne; tier 4 v1.5: zewnętrzny store RDMA).
 
-### 5.5. Kwantyzacja KV — drabinka
+### 5.5. Kwantyzacja KV - drabinka
 FP16/BF16 → FP8 (domyślny kandydat) → INT8 per-channel → INT4/NVFP4-KV → rotacyjne ~3-bit (TurboQuant-class; rotacja fused write-time, residual window 128-256 tok. FP16/FP8, aktywacja od ~4K ctx, walidacja per head_dim). Wszystko w Mojo, rotacja jako parametr compile-time. Bramka PPL/long-context w CI.
 
 ---
@@ -268,7 +268,7 @@ OpenAI-compatible: `/v1/chat/completions`, `/v1/completions`, `/v1/embeddings`, 
 Źródła szablonu: override → tokenizer_config → GGUF → rejestr wbudowanych (ChatML, Llama-2/3, Mistral, Gemma, Phi, Vicuna, Alpaca, Command-R, DeepSeek, Qwen, harmony). Pełny kontrakt `apply_chat_template`. Parsery tool-calls strumieniowe (Hermes/Qwen, Llama 3.x, Mistral, DeepSeek, Command-R, harmony, JSON). Reasoning: `<think>` → `reasoning_content`. `tool_choice` z constrained decoding (gramatyka na GPU). CI: golden vs `transformers.apply_chat_template` top-50 modeli; fuzzing; sandbox renderu.
 
 ### 8.1.2. Kompletność API generacji
-Stop sequences z holdback; detokenizacja inkrementalna UTF-8-safe; `logit_bias`, banned strings, `min_tokens`, `n`/best-of (CoW KV), `top_logprobs`, `echo`, seed. Constrained decoding: JSON Schema / regex / EBNF-CFG — wspólny automat, maska GPU, cache. Prompt caching jawny (`cache_control`/`prompt_cache_key` → radix + trwałe sesje), `cache_read_tokens` w usage.
+Stop sequences z holdback; detokenizacja inkrementalna UTF-8-safe; `logit_bias`, banned strings, `min_tokens`, `n`/best-of (CoW KV), `top_logprobs`, `echo`, seed. Constrained decoding: JSON Schema / regex / EBNF-CFG - wspólny automat, maska GPU, cache. Prompt caching jawny (`cache_control`/`prompt_cache_key` → radix + trwałe sesje), `cache_read_tokens` w usage.
 
 ### 8.2. FORGE-RPC: QUIC + CBOR
 quinn, 0-RTT, 1 request = 1 strumień bidi, DATAGRAM opcjonalnie. CBOR z kluczami całkowitymi, dane masowe jako byte string (packed), CBOR Sequence (RFC 8742), CDDL spec. Typy: Hello/Caps, Infer, TokenDelta (batch ≤ 4 ms), AudioChunk, ImageTile, Cancel, KVSessionAttach, Stats. Cele: TokenDelta < 2 µs, narzut < 300 µs p99. SDK: Rust, Python, TypeScript.
@@ -287,7 +287,7 @@ Asynchroniczne joby (JSONL), kolejka throughput, limity per tenant.
 ## 9. Produkcja
 
 ### 9.1. Admission control i backpressure
-Projekcja KV/aktywacji przed przyjęciem (429 + `Retry-After` zamiast OOM); limity per klasa SLO i tenant; load shedding; degradacja: najpierw drzewa spekulacji, potem chunk-budżet, potem batch API — nigdy ITL latency.
+Projekcja KV/aktywacji przed przyjęciem (429 + `Retry-After` zamiast OOM); limity per klasa SLO i tenant; load shedding; degradacja: najpierw drzewa spekulacji, potem chunk-budżet, potem batch API - nigdy ITL latency.
 
 ### 9.2. Odporność
 Worker GPU = proces: crash → respawn, re-attach wag, odtworzenie z trwałych sesji KV lub recompute; health per GPU (ECC, throttling, watchdog); graceful drain z migracją sesji.
@@ -296,7 +296,7 @@ Worker GPU = proces: crash → respawn, re-attach wag, odtworzenie z trwałych s
 API keys + OIDC/JWT; mTLS/token w Hello (FORGE-RPC); kwoty; fair-share (ważony DRR na iteracji tokenowej); izolacja prefix-cache per tenant (hash z solą).
 
 ### 9.4. Zarządzanie modelami i UX
-`forge pull|run|serve|bench|convert`; HF Hub (gated, resume); **auto-planner** (model + GPU → plan TP/PP/EP, KV quant, budżety tierów, buckety — domyślny UX); `forge convert` (kwantyzator offline).
+`forge pull|run|serve|bench|convert`; HF Hub (gated, resume); **auto-planner** (model + GPU → plan TP/PP/EP, KV quant, budżety tierów, buckety - domyślny UX); `forge convert` (kwantyzator offline).
 
 ### 9.5. Dystrybucja i bezpieczeństwo
 Obrazy OCI, pakiet Pythona, binarki CLI; SemVer. Loadery = granica zaufania: fuzzing, sandbox Jinja, podpisy artefaktów, SBOM.
@@ -308,7 +308,7 @@ lm-eval-harness gate w CI (kwantyzacja × spekulacja × KV-quant); golden tests 
 
 ---
 
-## 11. Plan realizacji — patrz `docs/PLAN.md` (mapowanie faz spec → chunki implementacyjne).
+## 11. Plan realizacji - patrz `docs/PLAN.md` (mapowanie faz spec → chunki implementacyjne).
 
 Fazy spec: F0 fundamenty (HAL, IR, loadery, bench harness) → F1 LLM single-GPU NVIDIA+AMD (exit ≥ 1.0× vLLM) → F2 spekulacja + TP + Intel/Apple (exit ≥ 1.10× vLLM decode) → F3 multi-node + MoE + modalności (exit: skalowanie ≥ 88%, MoE 700B na 24 GB + RAM + NVMe, Whisper RTF ≥ 40×) → F4 T2I/video, hardening, v1.0.
 

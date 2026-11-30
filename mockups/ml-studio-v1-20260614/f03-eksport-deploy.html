@@ -8,7 +8,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Eksport i deploy</title>
+<title>TentaFlow - ML Studio · Eksport i deploy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -52,7 +52,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Eksport, benchmark i deploy (Guard)</h1>
+  <h1>ML Studio - Eksport, benchmark i deploy (Guard)</h1>
   <p class="lead">
     Ostatni etap pipeline'u: <strong>eksport</strong> wytrenowanego modelu do formatu produkcyjnego
     (GGUF z poziomami kwantyzacji Q2_K…Q8_0, NVFP4 dla vLLM, MLX dla macOS, HuggingFace),
@@ -60,7 +60,7 @@
     <strong>deploy</strong> do <code>models/</code> z manifestem TOML albo na zewnętrzny endpoint.
   </p>
   <div class="rules">
-    <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-package"/></svg>Formaty</h3><p>GGUF (Q2..Q8) / NVFP4 (vLLM) / MLX (macOS) / HuggingFace — z realnymi rozmiarami MB.</p></div>
+    <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-package"/></svg>Formaty</h3><p>GGUF (Q2..Q8) / NVFP4 (vLLM) / MLX (macOS) / HuggingFace - z realnymi rozmiarami MB.</p></div>
     <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Benchmark</h3><p>Porównanie wariantów vs baseline Claude: per-class P/R/F1, throughput, rozmiar.</p></div>
     <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-rocket"/></svg>Deploy</h3><p>Do <code>models/</code> + TOML albo external endpoint, dostępny w serwisie.</p></div>
   </div>
@@ -69,7 +69,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">F3</span>
-    <h2>Eksport + benchmark + deploy — Guard QLoRA → GGUF Q4_K_M</h2>
+    <h2>Eksport + benchmark + deploy - Guard QLoRA → GGUF Q4_K_M</h2>
     <div class="desc">Format · kwantyzacja · tabela porównawcza · deploy.</div>
   </div>
 
@@ -111,8 +111,8 @@
 
         <!-- Eksport: format + kwantyzacja -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 — Format eksportu</h3>
-          <p class="section-sub">Wybierz format docelowy. Dla GGUF wybierz poziom kwantyzacji — kompromis rozmiar vs jakość.</p>
+          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 1 - Format eksportu</h3>
+          <p class="section-sub">Wybierz format docelowy. Dla GGUF wybierz poziom kwantyzacji - kompromis rozmiar vs jakość.</p>
           <div class="fmt-tab">
             <span class="filter-chip active"><svg class="icon"><use href="#i-package"/></svg>GGUF (llama.cpp)</span>
             <span class="filter-chip"><svg class="icon"><use href="#i-cpu"/></svg>ONNX (onnxruntime)</span>
@@ -120,7 +120,7 @@
             <span class="filter-chip"><svg class="icon"><use href="#i-apple"/></svg>MLX (macOS)</span>
             <span class="filter-chip"><svg class="icon"><use href="#i-brain"/></svg>HuggingFace (safetensors)</span>
           </div>
-          <p class="text-xs text-3" style="margin:-4px 0 10px;">Poziomy kwantyzacji zmieniają się z formatem — poniżej siatka dla aktywnego formatu (GGUF). Tabela „Poziomy per format” pokazuje dostępne warianty każdego formatu.</p>
+          <p class="text-xs text-3" style="margin:-4px 0 10px;">Poziomy kwantyzacji zmieniają się z formatem - poniżej siatka dla aktywnego formatu (GGUF). Tabela „Poziomy per format” pokazuje dostępne warianty każdego formatu.</p>
           <div class="quant-grid">
             <div class="quant-opt"><div class="q-name">Q2_K</div><div class="q-size">312 MB</div></div>
             <div class="quant-opt"><div class="q-name">Q3_K_M</div><div class="q-size">398 MB</div></div>
@@ -134,7 +134,7 @@
           <!-- Poziomy kwantyzacji zależne od formatu (capability-gated) -->
           <div class="section-card" style="background:var(--bg-input);margin:16px 0 0;">
             <h3><svg class="icon"><use href="#i-info"/></svg>Poziomy per format</h3>
-            <p class="section-sub">Wybór kwantyzacji jest bramkowany formatem — każdy format ma własny zestaw poziomów.</p>
+            <p class="section-sub">Wybór kwantyzacji jest bramkowany formatem - każdy format ma własny zestaw poziomów.</p>
             <table class="tf-table">
               <thead><tr><th>Format</th><th>Dostępne kwantyzacje</th></tr></thead>
               <tbody>
@@ -156,13 +156,13 @@
 
         <!-- Benchmark: tabela porównawcza -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-cpu"/></svg>Krok 2 — Benchmark wariantów (per-class P/R/F1 vs baseline Claude)</h3>
+          <h3><svg class="icon"><use href="#i-cpu"/></svg>Krok 2 - Benchmark wariantów (per-class P/R/F1 vs baseline Claude)</h3>
           <p class="section-sub">Zestaw ewaluacyjny: 1 824 prompty, 3 klasy (jailbreak / pii / safe). F1 makro + per-class precision/recall, throughput i rozmiar.</p>
           <table class="leaderboard">
             <thead>
               <tr>
                 <th>#</th><th>Wariant</th><th>F1 makro</th>
-                <th>P/R — jailbreak</th><th>P/R — pii</th><th>P/R — safe</th>
+                <th>P/R - jailbreak</th><th>P/R - pii</th><th>P/R - safe</th>
                 <th>tok/s</th><th>rozmiar</th>
               </tr>
             </thead>
@@ -186,7 +186,7 @@
                 <td>Claude (baseline)</td>
                 <td><span class="bench-mini"><div class="bench-bar"><span style="width:96%"></span></div> 0.961</span></td>
                 <td>0.97 / 0.96</td><td>0.96 / 0.95</td><td>0.97 / 0.97</td>
-                <td>—</td><td>API</td>
+                <td>-</td><td>API</td>
               </tr>
               <tr>
                 <td><span class="rank">4</span></td>
@@ -205,14 +205,14 @@
             </tbody>
           </table>
           <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
-            Guard QLoRA osiąga F1 0.938 — 2.3 pp poniżej Claude przy zerowym koszcie API i 3140 tok/s lokalnie. Wybór rekomendowany do deploy.</p>
+            Guard QLoRA osiąga F1 0.938 - 2.3 pp poniżej Claude przy zerowym koszcie API i 3140 tok/s lokalnie. Wybór rekomendowany do deploy.</p>
           <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
             Baseline Claude: model claude-*, przez API (Settings › Dostępy zewnętrzne), wymaga zgody na wysłanie danych ewaluacyjnych.</p>
         </div>
 
         <!-- Deploy -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-rocket"/></svg>Krok 3 — Deploy</h3>
+          <h3><svg class="icon"><use href="#i-rocket"/></svg>Krok 3 - Deploy</h3>
           <div class="grid-2">
             <div class="radio-card selected" style="border-radius:var(--radius);">
               <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">Lokalnie do models/ + TOML</span></div>

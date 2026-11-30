@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/stt.rs
-// Opis: SttNodeAdapter — transkrypcja audio z payload na tekst. Wymaga
+// Opis: SttNodeAdapter - transkrypcja audio z payload na tekst. Wymaga
 //       FlowValue::Audio jako payloadu (BlobRef). Output: payload =
 //       Text(transcript), oryginalny audio blob_ref ląduje w
 //       artifacts['source_audio'] żeby downstream node mógł się odwołać.
@@ -41,7 +41,7 @@ impl SttNodeAdapter {
             return Ok(m.to_string());
         }
         Err(anyhow!(
-            "stt adapter: no model — node config 'model' nor envelope.meta['stt_model']"
+            "stt adapter: no model - node config 'model' nor envelope.meta['stt_model']"
         ))
     }
 
@@ -139,7 +139,7 @@ impl NodeAdapter for SttNodeAdapter {
             response_format,
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
         };
 
@@ -151,7 +151,7 @@ impl NodeAdapter for SttNodeAdapter {
 
         // Output envelope: payload Text(transcript), audio blob ląduje w
         // artifacts['source_audio']. Verbose pola (duration/segments/speakers)
-        // lądują w meta — flow_outcome_to_stt_response je rozpakowuje gdy
+        // lądują w meta - flow_outcome_to_stt_response je rozpakowuje gdy
         // klient prosił o response_format=verbose_json.
         let mut out: FlowEnvelope = (**envelope).clone();
         // The transcript also rides in meta so a handler can read it from the
@@ -181,7 +181,7 @@ impl NodeAdapter for SttNodeAdapter {
                 serde_json::Value::String(lang.clone()),
             );
             // Wykryty jezyk niesiemy dalej jako `language` dla downstream (TTS),
-            // ale TYLKO gdy nikt go wczesniej nie przypial — preferencja usera
+            // ale TYLKO gdy nikt go wczesniej nie przypial - preferencja usera
             // lub jawny request (seedowane w `flow_envelope_from_inputs`) maja
             // priorytet. Bez tego polska wypowiedz konczyla sie angielskim TTS.
             if !out.meta.contains_key("language") {
@@ -318,7 +318,7 @@ mod tests {
         );
     }
 
-    /// Stage 3d-0b-4-fix: verbose STT round-trip — fake dispatcher zwraca
+    /// Stage 3d-0b-4-fix: verbose STT round-trip - fake dispatcher zwraca
     /// segments_json + duration, adapter rozpakowuje do envelope.meta jako
     /// JSON value (nie string). Czytelny przez flow_outcome_to_stt_response.
     struct FakeVerboseStt;

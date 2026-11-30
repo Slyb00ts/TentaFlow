@@ -1,4 +1,4 @@
-// ===== File: ml_studio/train_autogluon.rs — AutoGluon HTTP training engine =====
+// ===== File: ml_studio/train_autogluon.rs - AutoGluon HTTP training engine =====
 //
 // Drugi silnik treningu tabularnego ML Studio: zamiast trenować w procesie
 // (silnik Rust w `train_tabular.rs`), wysyła surowy dataset do zewnętrznego
@@ -6,12 +6,12 @@
 // dokładnie ten sam `TrainOutcome` co silnik Rust, więc warstwa zapisu i
 // budowa odpowiedzi w dispatcherze są wspólne dla obu silników.
 //
-// HTTP idzie przez `ureq` — czysto synchroniczny klient bez własnego runtime
+// HTTP idzie przez `ureq` - czysto synchroniczny klient bez własnego runtime
 // tokio. Handler `ml_studio_tabular_train` jest synchroniczny, ale wykonuje się
 // na workerze tokio (spawn_blocking); `reqwest::blocking` tworzy tam zagnieżdżony
 // runtime i panikuje przy jego niszczeniu ("Cannot drop a runtime in a context
 // where blocking is not allowed"), trzymając RPC aż do timeoutu. `ureq` blokuje
-// tylko bieżący wątek (akceptowalne — ścieżka Rust też liczy synchronicznie).
+// tylko bieżący wątek (akceptowalne - ścieżka Rust też liczy synchronicznie).
 
 use std::time::{Duration, Instant};
 
@@ -172,7 +172,7 @@ fn map_http_error(method: &str, url: &str, err: ureq::Error) -> anyhow::Error {
 
 /// Mapuje payload serwisu na wspólny `TrainOutcome`. AutoGluon nie zwraca listy
 /// cech ani krzywej straty, więc `feature_names`/`best_loss_curve` zostają puste
-/// — warstwa zapisu i odpowiedzi to toleruje (puste = brak danych do wykresu).
+/// - warstwa zapisu i odpowiedzi to toleruje (puste = brak danych do wykresu).
 fn map_result(task: Task, result: ResultPayload) -> TrainOutcome {
     let leaderboard = result
         .leaderboard

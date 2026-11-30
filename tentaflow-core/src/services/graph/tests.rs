@@ -1,9 +1,9 @@
-// ===== File: services/graph/tests.rs — unit tests for the graph layer =====
+// ===== File: services/graph/tests.rs - unit tests for the graph layer =====
 //
 // Real tests (no stubs): collection creation, node/edge upsert, neighbour
 // lookup in Datalog, Cozo's built-in PageRank, PPR in Rust over CSR, isolation
-// of two GraphKeys (different org / different addon), quota enforcement and —
-// round 2 — concurrency: atomic quota under parallel writes, a real backend
+// of two GraphKeys (different org / different addon), quota enforcement and -
+// round 2 - concurrency: atomic quota under parallel writes, a real backend
 // close on eviction (the file can be deleted and reopened again), a delete
 // waiting for the write lock while another thread writes, and two threads
 // racing for the same NEW collection (UNIQUE -> load existing).
@@ -41,7 +41,7 @@ const SCRATCH_PREFIX: &str = "graph-test-";
 /// WHY not `std::env::temp_dir()`: on our dev boxes `/tmp` is a RAM-backed
 /// tmpfs (31 GB on this machine) shared with everything else running there.
 /// These tests write real Cozo databases, and `TempDir` only removes its
-/// directory on a NORMAL drop — a panicking test leaks one. That combination
+/// directory on a NORMAL drop - a panicking test leaks one. That combination
 /// filled `/tmp` to 100% during development, which is the same reason CLAUDE.md
 /// keeps the native-library cache out of `/tmp`.
 ///
@@ -160,7 +160,7 @@ fn test_ensure_collection_uses_addon_tree() {
 #[test]
 fn test_ensure_collection_at_creates_in_custom_dir() {
     let (dir, mgr) = mgr();
-    // The directory deliberately does not exist — opening the backend creates it.
+    // The directory deliberately does not exist - opening the backend creates it.
     let owner_dir = dir.path().join("projects").join("proj-1").join("graph");
 
     mgr.ensure_collection_at(ORG_A, "ps-proj-1", "kg_active", &owner_dir)
@@ -168,7 +168,7 @@ fn test_ensure_collection_at_creates_in_custom_dir() {
 
     let expected = owner_dir.join("kg_active.cozo");
     assert!(expected.exists(), "collection file missing at {expected:?}");
-    // The addon tree stays untouched — the data belongs to the project.
+    // The addon tree stays untouched - the data belongs to the project.
     assert!(!dir.path().join(ORG_A).join("ps-proj-1").exists());
     assert_eq!(
         row_file_path(&mgr, ORG_A, "ps-proj-1", "kg_active"),
@@ -195,7 +195,7 @@ fn test_ensure_collection_at_reopen_keeps_persisted_dir() {
         .unwrap();
 
     // Drop the cache so the reopen goes through the registry row instead of a
-    // live map entry — otherwise the test would prove nothing about the source of
+    // live map entry - otherwise the test would prove nothing about the source of
     // truth.
     mgr.invalidate_all();
 
@@ -209,7 +209,7 @@ fn test_ensure_collection_at_reopen_keeps_persisted_dir() {
         row_file_path(&mgr, ORG_A, "ps-proj-1", "kg_active"),
         first.join("kg_active.cozo").to_string_lossy()
     );
-    // The collection did not fork — the node is still visible.
+    // The collection did not fork - the node is still visible.
     assert_eq!(mgr.node_count(ORG_A, "ps-proj-1", "kg_active").unwrap(), 1);
 }
 
@@ -275,7 +275,7 @@ fn test_delete_collection_removes_file_from_custom_dir() {
     assert!(!mgr
         .collection_exists(ORG_A, "ps-proj-del", "kg_active")
         .unwrap());
-    // The key-derived path in the addon tree was never touched — neither created
+    // The key-derived path in the addon tree was never touched - neither created
     // by the write nor used as the delete target.
     assert!(!dir.path().join(ORG_A).join("ps-proj-del").exists());
 }
@@ -292,7 +292,7 @@ fn test_delete_resolves_path_after_lock_no_orphan() {
     //
     // The interleaving is replayed deterministically instead of by timing: the
     // delete is split into the pre-lock seed (`delete_seed`) and the locked half
-    // (`seal_with_seed`), and the creator runs between them — exactly the order
+    // (`seal_with_seed`), and the creator runs between them - exactly the order
     // the race produces. The fix resolves the file under the lock, so both halves
     // agree on one file.
     let (dir, mgr) = mgr();
@@ -454,7 +454,7 @@ fn test_ppr_over_exported_csr() {
     assert!(csr.node_count() >= 5);
     assert!(csr.edge_count() >= 5);
 
-    // Seed na 'rag' (węzeł centralny tematu) — PPR powinien dać mu wysoki wynik.
+    // Seed na 'rag' (węzeł centralny tematu) - PPR powinien dać mu wysoki wynik.
     let seed_idx = csr.index_of("rag").expect("seed node present");
     let scores = personalized_pagerank(&csr, &[(seed_idx, 1.0)], 0.85, 50);
     assert_eq!(scores.len(), csr.node_count());
@@ -512,7 +512,7 @@ fn test_ppr_empty_seeds_given_is_global_pagerank() {
 fn test_ppr_all_unknown_seeds_returns_empty() {
     // Seedy JAWNIE podane, ale ZADEN nie istnieje w grafie -> PUSTY wynik
     // (NIE globalny PageRank). Graf jest niepusty, wiec uniform-degeneracja
-    // wyciekla by globalne encje — fix bug 1 to blokuje.
+    // wyciekla by globalne encje - fix bug 1 to blokuje.
     let (_dir, mgr) = mgr();
     for id in ["a", "b", "c"] {
         mgr.upsert_node_with_quota(ORG_A, "addon_a", "kg", id, "", "{}", "null")
@@ -543,7 +543,7 @@ fn test_isolation_between_orgs() {
     let (_dir, mgr) = mgr();
     mgr.upsert_node_with_quota(ORG_A, "addon_a", "kg", "n1", "A", "{}", "null")
         .unwrap();
-    // Ta sama nazwa addona+kolekcji w org B — fizycznie osobny plik/graf.
+    // Ta sama nazwa addona+kolekcji w org B - fizycznie osobny plik/graf.
     mgr.ensure_collection(ORG_B, "addon_a", "kg").unwrap();
     assert_eq!(mgr.node_count(ORG_B, "addon_a", "kg").unwrap(), 0);
     assert_eq!(mgr.node_count(ORG_A, "addon_a", "kg").unwrap(), 1);
@@ -645,7 +645,7 @@ fn test_delete_collection_removes_row_and_file() {
 #[test]
 fn test_delete_all_for_addon_is_tenant_scoped() {
     // Ten sam `addon_id` w dwóch organizacjach. `delete_all_for_addon` MUSI
-    // kasować TYLKO org, dla którego go wołamy — inny tenant nietknięty
+    // kasować TYLKO org, dla którego go wołamy - inny tenant nietknięty
     // (kluczowanie po (org_id, addon_id), nie samym addon).
     let (_dir, mgr) = mgr();
     mgr.upsert_node_with_quota(ORG_A, "addon_a", "kg", "n1", "", "{}", "null")
@@ -802,7 +802,7 @@ fn test_lru_eviction_caps_open_handles() {
             mgr.open_handles()
         );
     }
-    // Wyeksmitowana kolekcja nadal jest osiągalna (re-open z dysku) — i ma swój
+    // Wyeksmitowana kolekcja nadal jest osiągalna (re-open z dysku) - i ma swój
     // węzeł, więc re-open realnie wczytał plik.
     assert_eq!(mgr.node_count(ORG_A, "addon_0", "kg").unwrap(), 1);
 }
@@ -812,7 +812,7 @@ fn test_eviction_really_closes_backend_file_reusable() {
     // Runda 2 bug #3: eviction MUSI realnie zamknąć backend, żeby plik sled dał
     // się skasować/ponownie otworzyć bez „file locked". Otwieramy jeden graf,
     // potem przekraczamy cap innymi kolekcjami (najdawniej używany pierwszy =
-    // nasz cel zostaje wyeksmitowany), a następnie kasujemy go z dysku — co
+    // nasz cel zostaje wyeksmitowany), a następnie kasujemy go z dysku - co
     // udałoby się tylko gdy sled zwolnił plik.
     use super::collection::MAX_OPEN_GRAPHS;
     let (_dir, mgr) = mgr();
@@ -839,7 +839,7 @@ fn test_eviction_really_closes_backend_file_reusable() {
     // Ofiara nie jest już otwarta w cache.
     assert!(mgr.open_handles() <= MAX_OPEN_GRAPHS);
 
-    // Skasuj plik wprost z dysku — uda się tylko gdy sled zamknął uchwyt.
+    // Skasuj plik wprost z dysku - uda się tylko gdy sled zamknął uchwyt.
     let p = std::path::Path::new(&victim_path);
     if p.is_dir() {
         std::fs::remove_dir_all(p).expect("evicted sled dir must be removable");
@@ -853,7 +853,7 @@ fn test_eviction_really_closes_backend_file_reusable() {
 fn test_concurrent_node_quota_never_exceeds_limit() {
     // Runda 2 bug #4: N wątków pisze równolegle do TEJ SAMEJ kolekcji przy
     // limicie LIMIT. Łączna liczba węzłów po wszystkich zapisach NIE przekracza
-    // limitu — count+mutacja są atomowe pod jednym write-lockiem kolekcji.
+    // limitu - count+mutacja są atomowe pod jednym write-lockiem kolekcji.
     const LIMIT: u64 = 50;
     const THREADS: usize = 8;
     const PER_THREAD: usize = 20; // 8*20 = 160 prób > LIMIT
@@ -945,7 +945,7 @@ fn test_delete_waits_for_concurrent_writer_no_corruption() {
     // pod tym samym lockiem (żadne `sled::open` nie biegnie równolegle z usuwaniem
     // pliku). Piszący, który czekał na lock w trakcie delete, widzi tombstone i
     // dostaje błąd zamiast operować na kasowanym pliku. Kluczowe: ZERO korupcji
-    // i ZERO paniki — niezależnie od tego, który wątek wygra wyścig, końcowy stan
+    // i ZERO paniki - niezależnie od tego, który wątek wygra wyścig, końcowy stan
     // jest spójny i kolekcja jest otwieralna.
     let (_dir, mgr) = mgr();
     mgr.ensure_collection(ORG_A, "addon_d", "kg").unwrap();
@@ -955,7 +955,7 @@ fn test_delete_waits_for_concurrent_writer_no_corruption() {
         let m = Arc::clone(&mgr);
         std::thread::spawn(move || {
             // Stały zestaw zapisów; każdy upsert albo się udaje, albo zwraca
-            // czysty błąd (tombstone/closed/not-found) — NIGDY nie panikuje ani
+            // czysty błąd (tombstone/closed/not-found) - NIGDY nie panikuje ani
             // nie koruptuje pliku. Po delete piszący może odtworzyć kolekcję
             // (semantyka: zapis tworzy kolekcję), co jest dopuszczalne.
             for i in 0..200 {
@@ -970,7 +970,7 @@ fn test_delete_waits_for_concurrent_writer_no_corruption() {
     writer.join().unwrap();
 
     // Brak korupcji: stan końcowy jest spójny. Kolekcja albo nie istnieje (delete
-    // wygrał ostatecznie), albo została odtworzona przez piszącego — w obu
+    // wygrał ostatecznie), albo została odtworzona przez piszącego - w obu
     // przypadkach `node_count` daje spójną liczbę bez błędu/korupcji.
     match mgr.node_count(ORG_A, "addon_d", "kg") {
         Ok(_) => {
@@ -1039,7 +1039,7 @@ fn test_ppr_weighted_differs_from_unweighted() {
 fn test_ppr_weighted_seeds_shift_ranking() {
     // Dwie symetryczne kotwice (`a`, `b`) z izolowanymi „satelitami" (`a` -> `as`,
     // `b` -> `bs`). Gdy seed `a` ma ciezsza wage personalizacji, satelita `as`
-    // dostaje wiecej masy niz `bs` — waga seeda STERUJE rankingiem (R6).
+    // dostaje wiecej masy niz `bs` - waga seeda STERUJE rankingiem (R6).
     let be = CozoBackend::open_in_memory().unwrap();
     for id in ["a", "b", "as", "bs"] {
         be.upsert_node(id, "", "{}", "null").unwrap();
@@ -1102,7 +1102,7 @@ fn test_ppr_dedups_seeds() {
     let s = csr.index_of("rag").unwrap();
     let once = personalized_pagerank(&csr, &[(s, 1.0)], 0.85, 50);
     // Dedup SUMUJE wagi tego samego indeksu, ale po normalizacji do sumy 1 wektor
-    // teleportu jest IDENTYCZNY jak dla pojedynczego seeda — wynik bez zmian.
+    // teleportu jest IDENTYCZNY jak dla pojedynczego seeda - wynik bez zmian.
     let thrice = personalized_pagerank(&csr, &[(s, 1.0), (s, 1.0), (s, 1.0)], 0.85, 50);
     for ((id_a, sa), (id_b, sb)) in once.iter().zip(thrice.iter()) {
         assert_eq!(id_a, id_b);
@@ -1114,7 +1114,7 @@ fn test_ppr_dedups_seeds() {
 fn test_ppr_with_p_init_log_degree_down_weights_hub() {
     // Dwie kotwice o RoWNEJ wadze bazowej: `rare` (stopien 1) i `hub` (stopien
     // wysoki, polaczony z wieloma satelitami). Kara log-degree liczona z TEGO
-    // CSR sprawia, ze `rare` wnosi wiecej masy personalizacji niz `hub` — wiec
+    // CSR sprawia, ze `rare` wnosi wiecej masy personalizacji niz `hub` - wiec
     // satelita `rare` (`rs`) bije izolowanego satelite huba (`hs`).
     let (_dir, mgr) = mgr();
     let nodes = ["rare", "rs", "hub", "hs", "h1", "h2", "h3", "h4", "h5"];
@@ -1240,7 +1240,7 @@ fn test_concurrent_global_quota_across_collections() {
     // addona przy GLOBALNYM limicie węzłów. To dokładnie scenariusz, którego
     // runda 2 NIE pokrywała (per-kolekcyjny lock nie chroni sumy między
     // kolekcjami). Łączna liczba węzłów po WSZYSTKICH kolekcjach NIE przekracza
-    // limitu — rezerwacja idzie przez atomowy ledger SQLite (`BEGIN IMMEDIATE`).
+    // limitu - rezerwacja idzie przez atomowy ledger SQLite (`BEGIN IMMEDIATE`).
     const LIMIT: u64 = 30;
     const COLLECTIONS: usize = 6; // < MAX_COLLECTIONS_PER_ADDON
     const PER_COLLECTION: usize = 20; // 6*20 = 120 prób > LIMIT
@@ -1284,7 +1284,7 @@ fn test_concurrent_global_quota_across_collections() {
         live_total <= LIMIT,
         "cross-collection node total {live_total} exceeded global quota {LIMIT}"
     );
-    // Każdy udany insert to realny węzeł — żaden nie przeszedł ponad limit.
+    // Każdy udany insert to realny węzeł - żaden nie przeszedł ponad limit.
     assert_eq!(
         live_total, total_ok,
         "successful inserts must equal live count across collections"
@@ -1353,7 +1353,7 @@ fn test_eviction_stale_handle_cannot_resurrect_under_load() {
 fn test_delete_cache_miss_serialized_no_resurrection() {
     // Runda 3 bug H: delete przy CACHE-MISS musi przejść przez ten sam per-key
     // punkt serializacji co get_or_create. Wątki: jeden powtarza delete, drugi
-    // równolegle pisze (get_or_create + upsert). Po wszystkim stan jest spójny —
+    // równolegle pisze (get_or_create + upsert). Po wszystkim stan jest spójny -
     // żaden zapis nie operuje na wpół-skasowanej bazie i nie panikuje, a delete
     // nigdy nie zostawia osieroconego wiersza bez możliwości świeżego utworzenia.
     let (_dir, mgr) = mgr();
@@ -1428,7 +1428,7 @@ fn test_stale_handle_after_invalidate_does_not_open() {
 
     // Kolejny dostęp re-fetchuje świeży wpis i re-otwiera z dysku (dane przetrwały).
     assert_eq!(mgr.node_count(ORG_A, "addon_s", "kg").unwrap(), 1);
-    // Po re-open dokładnie jeden backend otwarty — żaden stale-Arc nie otworzył drugiego.
+    // Po re-open dokładnie jeden backend otwarty - żaden stale-Arc nie otworzył drugiego.
     assert_eq!(
         mgr.open_backends_counter(),
         1,
@@ -1439,18 +1439,18 @@ fn test_stale_handle_after_invalidate_does_not_open() {
 
 #[test]
 fn test_delete_cache_miss_resolves_nonempty_path() {
-    // Round 4 bug 2: the file a delete erases is resolved UNDER the slot lock —
+    // Round 4 bug 2: the file a delete erases is resolved UNDER the slot lock -
     // from the registry row when one exists, otherwise from the path interned in
     // the canonical cache entry. It must never be `PathBuf::default()`: an empty
-    // path is not an I/O error but a SILENT no-op — `remove_cozo_files("")` finds
+    // path is not an I/O error but a SILENT no-op - `remove_cozo_files("")` finds
     // nothing to remove, so the delete reports success while the data stays on
     // disk.
     //
     // The row-less branch is the one a CACHE MISS takes, and it is observed
     // through the file it erases: below, the collection files are on disk while
     // neither a registry row nor a cache entry exists, so the key-derived path is
-    // the only one the delete can resolve. Resolving anything else — an empty
-    // path included — leaves the files behind.
+    // the only one the delete can resolve. Resolving anything else - an empty
+    // path included - leaves the files behind.
     let (dir, mgr) = mgr();
     mgr.ensure_collection(ORG_A, "addon_p", "kg").unwrap();
     mgr.upsert_node_with_quota(ORG_A, "addon_p", "kg", "n1", "Acme", "{}", "null")
@@ -1500,7 +1500,7 @@ fn test_delete_cache_miss_resolves_nonempty_path() {
 fn test_with_write_progresses_under_open_pressure() {
     // Runda 4 bug 3: aktywny zbiór kluczy > MAX_OPEN_GRAPHS, wiele wątków
     // jednocześnie pisze. Każda operacja `with_write` MUSI zakończyć się w
-    // skończonym czasie (brak livelocka/starvation) — pętla re-fetch jest
+    // skończonym czasie (brak livelocka/starvation) - pętla re-fetch jest
     // ograniczona, a po wyczerpaniu prób wymuszamy otwarcie (chwilowy over-cap).
     // Asercja: wszystkie N operacji faktycznie się zakończyły z sukcesem.
     use super::collection::MAX_OPEN_GRAPHS;
@@ -1537,13 +1537,13 @@ fn test_with_write_progresses_under_open_pressure() {
     }
     let elapsed = start.elapsed();
 
-    // Wszystkie operacje zakończone — brak livelocka.
+    // Wszystkie operacje zakończone - brak livelocka.
     assert_eq!(
         done.load(std::sync::atomic::Ordering::Relaxed),
         THREADS * OPS_PER_THREAD,
         "every with_write op must complete (no livelock/starvation)"
     );
-    // Rozsądny limit czasu — gdyby był livelock, ten test by nie skończył w sekundach.
+    // Rozsądny limit czasu - gdyby był livelock, ten test by nie skończył w sekundach.
     assert!(
         elapsed < std::time::Duration::from_secs(60),
         "concurrent with_write under pressure took too long: {elapsed:?}"
@@ -1559,7 +1559,7 @@ fn test_with_write_progresses_under_open_pressure() {
 #[test]
 fn test_cold_key_create_vs_delete_no_orphan() {
     // Runda 5: writer i deleter startują RÓWNOLEGLE na NIEISTNIEJĄCEJ kolekcji
-    // (cold key — brak wpisu w mapie i brak wiersza DB). Przed fixem cold-create
+    // (cold key - brak wpisu w mapie i brak wiersza DB). Przed fixem cold-create
     // ustanawiał punkt serializacji per-klucz ZA PÓŹNO: insert wiersza DB działo
     // się PRZED `intern_entry`, więc deleter mógł zainterować własny kanoniczny
     // wpis, skasować wiersz+pliki i oznaczyć Removed, a writer wstawiał świeży wpis
@@ -1567,7 +1567,7 @@ fn test_cold_key_create_vs_delete_no_orphan() {
     //
     // Po fixie wszystkie efekty uboczne (ensure_row + open) dzieją się POD slot-
     // write-lockiem kanonicznego wpisu, a delete bierze slot-lock TEGO SAMEGO
-    // wpisu — cold-create i delete są wzajemnie wykluczające. Inwariant po KAŻDEJ
+    // wpisu - cold-create i delete są wzajemnie wykluczające. Inwariant po KAŻDEJ
     // rundzie: albo kolekcja istnieje Z wierszem DB i spójnym ledgerem
     // (node_count == realny count z Cozo), albo nie istnieje WCALE (brak wiersza
     // I brak żywego backendu/plików). NIGDY żywe pliki/backend bez wiersza DB.
@@ -1772,7 +1772,7 @@ fn test_delete_document_tombstones_once_the_last_document_goes() {
     assert!(csr.ids.is_empty(), "nothing is left named: {:?}", csr.ids);
 }
 
-/// Rewriting a shrunken document set must not revive a soft-deleted edge —
+/// Rewriting a shrunken document set must not revive a soft-deleted edge -
 /// `upsert_edge` sets `alive=true`, which is why the rewrite is its own
 /// provenance-only primitive.
 #[test]

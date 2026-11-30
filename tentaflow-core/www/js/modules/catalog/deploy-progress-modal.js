@@ -1,11 +1,11 @@
 // =============================================================================
 // File: modules/catalog/deploy-progress-modal.js
 // Opis: Live progress modal dla deploymentu silnika. Subscribes via binary
-//       protocol (deploymentLogStreamRequest) — replay log_tail z DB, potem
+//       protocol (deploymentLogStreamRequest) - replay log_tail z DB, potem
 //       live chunki z runnera. Pokazuje pasek postępu, fazę i ogon build
 //       outputu. Strumień jest odtwarzalny: każdy terminal frame który NIE jest
 //       DeploymentStreamEnd (pad socketu, bezciałowy end serwera) oznacza
-//       przerwanie, nie koniec deployu — modal resubskrybuje i odzyskuje
+//       przerwanie, nie koniec deployu - modal resubskrybuje i odzyskuje
 //       zgubione linie z replayu log_tail. Po prawdziwym StreamEnd emituje
 //       toast i wypełnia status (sukces/błąd).
 // =============================================================================
@@ -14,7 +14,7 @@ import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { I18n } from '/js/i18n.js';
 import { escapeHtml, toast } from '/js/utils.js';
 
-// 2000 linii ≈ kilkaset kB docker buildu — dolny ogon, który przeglądarka
+// 2000 linii ≈ kilkaset kB docker buildu - dolny ogon, który przeglądarka
 // przerysowuje bez zadławienia. Starsze linie zostają w `deployments.log_tail`.
 const LOG_BUFFER_LIMIT = 2000;
 // Watchdog pyta o status deploymentu w tym rytmie i po tym porównuje, czy
@@ -63,16 +63,16 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
   let logLines = [];
   let finished = false;
   let disposed = false;
-  // Ustawiane tylko na czas otwierania strumienia — watchdog nie wtrąca się
+  // Ustawiane tylko na czas otwierania strumienia - watchdog nie wtrąca się
   // w trwającą (re)subskrypcję.
   let subscribing = false;
   let chipStatus = 'deploying';
-  // Rośnie przy każdej (re)subskrypcji — callbacki starej subskrypcji, które
+  // Rośnie przy każdej (re)subskrypcji - callbacki starej subskrypcji, które
   // dobiegną po zamianie, są po tym rozpoznawane i ignorowane.
   let streamEpoch = 0;
   let resubscribeAttempt = 0;
   // Pierwszy chunk nowej subskrypcji zaczyna replay z log_tail, więc podmienia
-  // bufor zamiast go dokleić — bez tego reconnect dublowałby cały log.
+  // bufor zamiast go dokleić - bez tego reconnect dublowałby cały log.
   let awaitingReplaySwap = false;
   let lastChunkAt = 0;
   let watchdogTailLen = -1;
@@ -111,7 +111,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
   }
 
   /**
-   * `step` wyroznia linie niosace postep (kroki builda, fazy) — to naturalne
+   * `step` wyroznia linie niosace postep (kroki builda, fazy) - to naturalne
    * naglowki logu. Escape i klasa liczone raz przy dopisaniu, bo render sklada
    * caly bufor od nowa na kazdej klatce.
    */
@@ -211,7 +211,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
    * Każdy terminal frame subskrypcji. Tylko DeploymentStreamEnd jest werdyktem
    * deployu; `StreamClosed` (syntetyczny end z BinaryWsClient po padzie
    * transportu) i bezciałowy end serwera (zamknięty log_bus) znaczą "stream
-   * ucięty" — deploy może dalej trwać, więc wracamy po niego resubskrypcją.
+   * ucięty" - deploy może dalej trwać, więc wracamy po niego resubskrypcją.
    */
   function onEnd(endBody) {
     unsubscribe = null;
@@ -245,7 +245,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
       return;
     }
     if (status === 'success') {
-      appendLine(`— ${I18n.t('deploy.success')} (${durationMs || 0} ms)`, { step: true });
+      appendLine(`- ${I18n.t('deploy.success')} (${durationMs || 0} ms)`, { step: true });
       toast(I18n.t('deploy.success'), 'success');
     }
   }
@@ -281,7 +281,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
 
   /**
    * Otwiera (lub odtwarza) strumień. Zawsze zaczyna od statusu z DB: jeśli
-   * deployment jest już terminalny, kończymy bez subskrypcji — dzięki temu
+   * deployment jest już terminalny, kończymy bez subskrypcji - dzięki temu
    * StreamEnd przespany w czasie rozłączenia nie ginie. Inaczej subskrybujemy
    * z `replayTail`, co dociąga wszystko, co ominęliśmy.
    */
@@ -319,7 +319,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
       unsubscribe = unsub;
       lastChunkAt = Date.now();
       applyStatus(summary?.status || 'deploying');
-      if (resumed) appendLine(`— ${I18n.t('deploy.stream_resumed')}`, { step: true });
+      if (resumed) appendLine(`- ${I18n.t('deploy.stream_resumed')}`, { step: true });
     } catch (err) {
       if (epoch === streamEpoch && !finished && !disposed) {
         awaitingReplaySwap = false;
@@ -343,7 +343,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
       const status = await ApiBinary.one('deploymentStatusRequest', { deployId });
       summary = status?.deployment;
     } catch (_) {
-      return; // transport w dołku — lifecycle 'open' wznowi
+      return; // transport w dołku - lifecycle 'open' wznowi
     }
     if (finished || disposed || !summary) return;
     applyPhase(summary.phase || '');
@@ -373,7 +373,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
   }
 
   // Serwer trzyma subskrypcje per-socket, więc po reconnekcie stare
-  // correlation_id jest martwe — bez tego okno zamierało na resztę deployu.
+  // correlation_id jest martwe - bez tego okno zamierało na resztę deployu.
   lifecycleOff = ApiBinary.onLifecycle((ev) => {
     if (finished || disposed) return;
     if (ev.type === 'disconnected' || ev.type === 'close') {
@@ -409,7 +409,7 @@ export function openDeployProgressModal({ deployId, engineId, deployMethod }) {
     win.close(true);
   };
   footer.querySelector('[data-close-btn]')?.addEventListener('click', closeModal);
-  // "Kontynuuj w tle" — deploy leci dalej na serwerze, znika tylko podgląd.
+  // "Kontynuuj w tle" - deploy leci dalej na serwerze, znika tylko podgląd.
   footer.querySelector('[data-background-btn]')?.addEventListener('click', closeModal);
   // tf-window emituje 'close-request' zanim usunie sam siebie (przycisk X, ESC).
   win.addEventListener('close-request', dispose);
@@ -454,7 +454,7 @@ function renderBodyInitial({ deployId, engineId, deployMethod }) {
         <tf-chip data-status-chip status="warn" dot>${escapeHtml(I18n.t('deploy.status_deploying'))}</tf-chip>
       </div>
       <div class="deploy-progress-phase">
-        <span data-phase-label>—</span>
+        <span data-phase-label>-</span>
         <span data-progress-label>0%</span>
       </div>
       <div class="deploy-progress-track">
@@ -479,6 +479,6 @@ function statusToChipVariant(status) {
   }
 }
 
-// Eksport dla testów jednostkowych — czyszczenie linii jest czystą funkcją i
+// Eksport dla testów jednostkowych - czyszczenie linii jest czystą funkcją i
 // jedyną częścią modalu, którą da się sprawdzić bez DOM-u i transportu.
 export { cleanLogLine };

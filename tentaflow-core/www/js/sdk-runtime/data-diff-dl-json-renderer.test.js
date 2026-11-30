@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: sdk-runtime/data-diff-dl-json-renderer.test.js
 // Opis: Testy Diff (0x021F), DataDefinitionList (0x0221), JsonViewer
-// (0x0222) — chunk 3.3d-14.
+// (0x0222) - chunk 3.3d-14.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -384,7 +384,7 @@ test('JsonViewer reaguje na patch value_path', () => {
   assertEq(el.querySelector('.tf-json-viewer__summary').textContent, 'Object(3)');
 });
 
-test('JsonViewer string scalar — addon-controlled, no XSS', () => {
+test('JsonViewer string scalar - addon-controlled, no XSS', () => {
   setup();
   const store = makeStore();
   store.applySnapshot({

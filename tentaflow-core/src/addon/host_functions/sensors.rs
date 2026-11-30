@@ -1,13 +1,13 @@
 // =============================================================================
 // File: addon/host_functions/sensors.rs
-// Purpose: positioning-sensor publish ABIs — a device addon (e.g. a phone) pushes its
+// Purpose: positioning-sensor publish ABIs - a device addon (e.g. a phone) pushes its
 //          canonical IMU / GNSS / barometer samples to Core's per-device fusion engine
 //          (LocalizationEngine → ESKF → GlobalPose → shared map georeference). Mirrors
 //          lidar_publish_v1: one bounded copy out of guest memory, fixed-size binary
 //          message (no JSON), audit only on deny/malformed (these run at sensor rate).
 //
 //          PER-SENSOR permissions (`sensor.imu` / `sensor.gps` / `sensor.baro`) so a
-//          user can grant e.g. lidar+IMU but not GPS — an ungranted sensor's publish
+//          user can grant e.g. lidar+IMU but not GPS - an ungranted sensor's publish
 //          is refused and the estimate simply widens (graceful degradation).
 // =============================================================================
 
@@ -160,7 +160,7 @@ fn read_sensor_bytes(
     Ok(bytes)
 }
 
-/// `imu_publish_v1(in_ptr, in_len) -> i32` — one canonical `ImuSample`.
+/// `imu_publish_v1(in_ptr, in_len) -> i32` - one canonical `ImuSample`.
 pub fn imu_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len: i32) -> i32 {
     let bytes = match read_sensor_bytes(
         &mut caller,
@@ -181,7 +181,7 @@ pub fn imu_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_le
     ABI_OK
 }
 
-/// `gnss_publish_v1(in_ptr, in_len) -> i32` — one canonical `GnssFix`.
+/// `gnss_publish_v1(in_ptr, in_len) -> i32` - one canonical `GnssFix`.
 pub fn gnss_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len: i32) -> i32 {
     let bytes = match read_sensor_bytes(
         &mut caller,
@@ -202,7 +202,7 @@ pub fn gnss_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_l
     ABI_OK
 }
 
-/// `robot_pose_publish_v1(in_ptr, in_len) -> i32` — one canonical `PoseSample` with a
+/// `robot_pose_publish_v1(in_ptr, in_len) -> i32` - one canonical `PoseSample` with a
 /// robot's own odometry pose in its map frame (the frame its LiDAR map lives in).
 /// Unlike a phone's AR pose this is trusted as-is (no AR↔ENU alignment), and it
 /// reaches the scene at the robot's own rate, so a camera frame is placed with the
@@ -234,7 +234,7 @@ pub fn robot_pose_publish_v1(
     ABI_OK
 }
 
-/// `baro_publish_v1(in_ptr, in_len) -> i32` — one canonical `BaroSample`.
+/// `baro_publish_v1(in_ptr, in_len) -> i32` - one canonical `BaroSample`.
 pub fn baro_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len: i32) -> i32 {
     let bytes = match read_sensor_bytes(
         &mut caller,
@@ -255,7 +255,7 @@ pub fn baro_publish_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_l
     ABI_OK
 }
 
-/// `mobile_sensor_drain_v1() -> i32` — drain the native MobileSensorQueue into the
+/// `mobile_sensor_drain_v1() -> i32` - drain the native MobileSensorQueue into the
 /// fusion engine + shared map, called from the phone addon's tick. Each sample's kind
 /// is gated by THIS addon's per-sensor permission (so "lidar yes, camera no, GPS no"
 /// is enforced here): an ungranted kind is dropped, never fed. Returns the count fed.

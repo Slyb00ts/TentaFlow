@@ -1,4 +1,4 @@
-// ============ File: services/org/mod.rs — F2 P1.a multi-tenant org module ============
+// ============ File: services/org/mod.rs - F2 P1.a multi-tenant org module ============
 //
 // Foundation for the F2 RBAC + org-isolation work. This chunk (P1.a) covers
 // schema, public types and the CRUD repository only. Middleware that scopes
@@ -22,7 +22,7 @@ pub use repo::{
 /// Slug of the default organization created by migration v32. All historical
 /// rows are backfilled to this org so an upgrade-in-place node keeps working
 /// without operator action. The slug is also the bootstrap target for the
-/// admin CLI in P1.c — `tentaflow-cli org create` requires a different slug.
+/// admin CLI in P1.c - `tentaflow-cli org create` requires a different slug.
 pub const DEFAULT_ORG_ID: &str = "org-default";
 pub const DEFAULT_ORG_SLUG: &str = "default";
 

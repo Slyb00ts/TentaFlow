@@ -48,7 +48,7 @@ where
 
     loop {
         tokio::select! {
-            // Ping co 15s — utrzymuje polaczenie przy zyciu przez proxy/load balancery
+            // Ping co 15s - utrzymuje polaczenie przy zyciu przez proxy/load balancery
             _ = ping_ticker.tick() => {
                 if sink.send(Message::Ping(vec![1, 2, 3, 4].into())).await.is_err() {
                     break;

@@ -1,4 +1,4 @@
-// ===== File: hip.rs — forge-hal: HIP/ROCm backend (device, memory, module load, launch) =====
+// ===== File: hip.rs - forge-hal: HIP/ROCm backend (device, memory, module load, launch) =====
 // Pełny odpowiednik backendu CUDA dla AMD: wykrycie urządzenia, trzy pule VRAM
 // na tych samych arenach (bump/slab/ring), streamy, eventy z pomiarem czasu,
 // ładowanie code objectu (HSACO), uruchamianie kerneli oraz przechwytywanie
@@ -49,7 +49,7 @@ extern "C" {
     fn hipFree(ptr: *mut c_void) -> c_int;
     fn hipHostMalloc(ptr: *mut *mut c_void, size: usize, flags: c_uint) -> c_int;
     fn hipHostFree(ptr: *mut c_void) -> c_int;
-    /// Kierunek rozpoznawany z adresow (UVA) — jedyny wariant poprawny, gdy
+    /// Kierunek rozpoznawany z adresow (UVA) - jedyny wariant poprawny, gdy
     /// jednym z buforow jest przypieta pamiec hosta.
     fn hipMemcpyAsync(
         dst: *mut c_void,
@@ -108,16 +108,16 @@ extern "C" {
 const HIP_SUCCESS: c_int = 0;
 const HIP_ERROR_NOT_READY: c_int = 34;
 const HIP_EVENT_DISABLE_TIMING: c_uint = 2;
-/// `hipStreamCaptureModeThreadLocal` — tak samo jak backend CUDA.
+/// `hipStreamCaptureModeThreadLocal` - tak samo jak backend CUDA.
 ///
 /// Tryb globalny unieważnia przechwytywanie przy KAŻDEJ ryzykownej operacji w
 /// całym procesie, także wykonanej przez inny wątek, który o grafie nic nie
 /// wie. Backend CUDA używa trybu wątkowego, więc HIP w trybie globalnym dawał
 /// błąd 906/901 tam, gdzie ta sama praca na NVIDII przechodziła.
 const HIP_CAPTURE_MODE_THREAD_LOCAL: c_uint = 1;
-/// `hipMemcpyDefault` — kierunek wyprowadzany z adresow.
+/// `hipMemcpyDefault` - kierunek wyprowadzany z adresow.
 const HIP_MEMCPY_DEFAULT: c_int = 4;
-/// `hipStreamNonBlocking` — strumień nie synchronizuje się ze strumieniem
+/// `hipStreamNonBlocking` - strumień nie synchronizuje się ze strumieniem
 /// domyślnym, tak jak strumienie backendu CUDA. Strumień blokujący sprawiał,
 /// że kopia na strumieniu domyślnym wywracała trwające przechwytywanie grafu.
 const HIP_STREAM_NON_BLOCKING: c_uint = 1;
@@ -150,7 +150,7 @@ pub struct HipDevice {
     /// Wlasny strumien kopii host<->GPU. `hipMemcpyHtoD`/`DtoH` chodza po
     /// strumieniu domyslnym, a ten koliduje z trwajacym przechwytywaniem grafu
     /// na innym strumieniu (kod 906). Kopie ida wiec po strumieniu jawnym,
-    /// zsynchronizowanym od razu — z zewnatrz nadal sa synchroniczne.
+    /// zsynchronizowanym od razu - z zewnatrz nadal sa synchroniczne.
     transfer: HipStream,
     weights: Arc<HipPool>,
     kv_cache: Arc<HipPool>,
@@ -159,7 +159,7 @@ pub struct HipDevice {
 
 impl HipDevice {
     /// Otwiera urządzenie HIP i zajmuje z góry trzy pule VRAM o podanych
-    /// budżetach — ten sam układ, co backend CUDA.
+    /// budżetach - ten sam układ, co backend CUDA.
     pub fn new(ordinal: usize, pools: PoolSizes) -> Result<Arc<Self>> {
         let ordinal = c_int::try_from(ordinal)
             .map_err(|_| ForgeError::Device("numer urządzenia HIP poza zakresem".into()))?;
@@ -212,15 +212,15 @@ impl HipDevice {
             max_shared_mem_per_block: raw.max_shared_mem_per_block as usize,
             max_threads_per_block: raw.max_threads_per_block as u32,
             warp_size: raw.warp_size as u32,
-            // UWAGA: na RDNA `multiProcessorCount` liczy WGP, nie CU — 6900 XT
+            // UWAGA: na RDNA `multiProcessorCount` liczy WGP, nie CU - 6900 XT
             // zgłasza tu 40, a `rocminfo` 80 CU (RDNA łączy 2 CU w jedno WGP).
             // Dla dobierania siatki WGP jest właściwym odpowiednikiem SM, bo
             // workgroup ląduje na jednym WGP; przy przenoszeniu heurystyk
             // liczących „bloki na SM" trzeba o tym pamiętać.
             sm_count: raw.cu_count as u32,
             // RDNA2/RDNA3 nie mają potoku FP8 ani FP4. RDNA4 ma
-            // `v_wmma_f32_16x16x16_fp8_fp8` — zmierzone na R9700 378 TFLOPS
-            // wobec 179 dla f16 — i kernel `gemm_fp8_wmma` na niej stoi.
+            // `v_wmma_f32_16x16x16_fp8_fp8` - zmierzone na R9700 378 TFLOPS
+            // wobec 179 dla f16 - i kernel `gemm_fp8_wmma` na niej stoi.
             // Rodzina wystarcza: `gfx12` to cała RDNA4, a brak artefaktu i tak
             // zatrzyma launcher.
             fp8_native: rdna4,
@@ -289,7 +289,7 @@ impl HipDevice {
         mem_get_info()
     }
 
-    /// Wolny VRAM w bajtach bez trzymania urządzenia — do wymiarowania pul,
+    /// Wolny VRAM w bajtach bez trzymania urządzenia - do wymiarowania pul,
     /// które zajmują cały swój budżet od razu przy tworzeniu.
     pub fn free_vram(ordinal: usize) -> Result<usize> {
         let ordinal = c_int::try_from(ordinal)
@@ -344,7 +344,7 @@ unsafe impl Sync for HipPool {}
 
 impl HipPool {
     fn new(capacity: usize, arena: PoolArena) -> Result<Arc<Self>> {
-        // Pula zerowa jest poprawna (np. silnik bez KV) — nie zajmuje VRAM,
+        // Pula zerowa jest poprawna (np. silnik bez KV) - nie zajmuje VRAM,
         // a każda alokacja z niej zgłasza OutOfMemory.
         let base = if capacity == 0 {
             std::ptr::null_mut()
@@ -411,7 +411,7 @@ impl Drop for HipBuffer {
                 match (&mut *arena, generation) {
                     (PoolArena::Slab(slab), _) => slab.free(*offset, *reserved),
                     (PoolArena::Ring(ring), Some(generation)) => ring.on_drop(*generation),
-                    // Wagi nie są zwalniane pojedynczo — pula oddaje całość przy
+                    // Wagi nie są zwalniane pojedynczo - pula oddaje całość przy
                     // rozbiórce modelu.
                     (PoolArena::Bump(_), _) => {}
                     (PoolArena::Ring(_), None) => {
@@ -580,7 +580,7 @@ impl GraphImpl for HipGraph {
     }
 }
 
-/// Zachowuje typowany `OutOfMemory` z areny i dokłada nazwę puli do logu —
+/// Zachowuje typowany `OutOfMemory` z areny i dokłada nazwę puli do logu -
 /// tak samo jak backend CUDA, bo admission i tiering rozpoznają ten wariant.
 fn pool_alloc_error(pool: Pool, error: ForgeError) -> ForgeError {
     if let ForgeError::OutOfMemory {
@@ -747,7 +747,7 @@ impl Device for HipDevice {
     }
 
     /// Włącza P2P w kierunku `peer`. HIP zgłasza błąd przy powtórnym włączeniu
-    /// tej samej pary, więc traktujemy to jako sukces — stan docelowy jest ten
+    /// tej samej pary, więc traktujemy to jako sukces - stan docelowy jest ten
     /// sam, a wołający nie musi śledzić, kto już otworzył dostęp.
     fn enable_peer_access(&self, peer_ordinal: usize) -> Result<()> {
         let peer = c_int::try_from(peer_ordinal)

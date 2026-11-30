@@ -1,4 +1,4 @@
-// ===== File: gemma_attn.rs — golden tests uwagi dla geometrii Gemmy 4 =====
+// ===== File: gemma_attn.rs - golden tests uwagi dla geometrii Gemmy 4 =====
 //
 // Warstwy globalne mają head_dim 512 i jedną głowicę KV na 16 głowic Q, a
 // warstwy okienne 256 z oknem 1024. Te kształty pojawiły się dopiero z Gemmą,
@@ -11,7 +11,7 @@ use forge_types::MemKind;
 use half::f16;
 use std::sync::Arc;
 
-/// Test MUSI działać na realnym urządzeniu — brak GPU to błąd, nie pominięcie
+/// Test MUSI działać na realnym urządzeniu - brak GPU to błąd, nie pominięcie
 /// (ciche `return` w starszych testach maskowało brak pokrycia na AMD).
 /// Pule są jawne i małe: testy w pliku biegną równolegle, a domyślne pule
 /// zabierają większość VRAM i drugie otwarcie urządzenia nie ma z czego wziąć.
@@ -115,7 +115,7 @@ fn attn_prefill_matches_reference_for_gemma_shapes() {
     let stream = dev.create_stream().unwrap();
     let page_size = 32usize;
 
-    // (head_dim, n_q_heads, n_kv_heads, window) — globalna i okienna warstwa.
+    // (head_dim, n_q_heads, n_kv_heads, window) - globalna i okienna warstwa.
     for &(head_dim, n_q, n_kv, window) in &[
         (512usize, 16usize, 1usize, 0usize),
         (256, 16, 8, 1024),
@@ -339,7 +339,7 @@ fn gemm_q4_0_matches_cpu_for_gemma_projections() {
 }
 
 /// Odtwarza kwantyzacje aktywacji q8_1 (skala na 32 kolumny, `d = amax/127`),
-/// ktora ścieżka int8 wykonuje przed GEMM. Referencja MUSI ja uwzgledniac —
+/// ktora ścieżka int8 wykonuje przed GEMM. Referencja MUSI ja uwzgledniac -
 /// inaczej test mierzy blad kwantyzacji, nie kernela, a przy wagach o duzej
 /// amplitudzie i kasowaniu skladnikow potrafi to dac dziesiatki procent.
 fn quantize_act_q8_1_host(x: &[f32], cols: usize) -> Vec<f32> {
@@ -444,8 +444,8 @@ fn gemm_q6_k_matches_canonical_dequant_shapes() {
         );
         // Próg batchowy jak w `golden.rs`. Referencja jest dokładną
         // dekwantyzacją f32, a kafel prefillowy trzyma rozpakowaną wagę w f16.
-        // Tam, gdzie iloczyn skalarny KASUJE SIĘ prawie do zera — zmierzone
-        // `want` 1,8e-3 przy członach rzędu 1 — daje to kilka procent błędu
+        // Tam, gdzie iloczyn skalarny KASUJE SIĘ prawie do zera - zmierzone
+        // `want` 1,8e-3 przy członach rzędu 1 - daje to kilka procent błędu
         // WZGLĘDNEGO bez żadnej usterki kernela, więc ostrzejszy próg mierzyłby
         // cancellation, a nie kernel.
         assert!(
@@ -455,7 +455,7 @@ fn gemm_q6_k_matches_canonical_dequant_shapes() {
     }
 }
 
-/// Wariant dzielony musi dawać ten sam wynik co generyczny — także z oknem
+/// Wariant dzielony musi dawać ten sam wynik co generyczny - także z oknem
 /// przesuwnym (40 z 48 warstw Gemmy 4 ma okno 1024). Porównanie idzie przez
 /// jeden launcher, więc test sprawdza dokładnie tę ścieżkę, którą bierze silnik.
 #[test]

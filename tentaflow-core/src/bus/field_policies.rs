@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/field_policies.rs — TentaBus field-level access policies
+// File: bus/field_policies.rs - TentaBus field-level access policies
 // =============================================================================
 // SUM/tentabus/POLITYKI-POL.md, decided with the owner via AskUserQuestion
 // on 01.09.2026:
@@ -9,7 +9,7 @@
 //     projected payload. F4 B7 (DECYZJE-2026-09-22.md, 23.09) adds two more
 //     read actions for a field the rule shows: MASK (last 3 characters kept,
 //     the rest `*`, a value shorter than 5 characters masked whole) and HASH
-//     (`blake3::keyed_hash` under the organization's key, 256 bit hex) — JSON,
+//     (`blake3::keyed_hash` under the organization's key, 256 bit hex) - JSON,
 //     XML and HL7 v2 only, never a binary format.
 //   - granularity     -> top-level JSON object keys only, v1 has no nested
 //     dotted-path support (e.g. `patient.address.street`).
@@ -30,12 +30,12 @@
 //     silently bypassing the policy.
 //
 // A topic with no matching `bus_field_policies` row is entirely unaffected
-// (opt-in feature) — `resolve` returning `None` is a plain indexed point
+// (opt-in feature) - `resolve` returning `None` is a plain indexed point
 // lookup, same uncached shape as `RbacBusAuthorizer::topic_acl_allows`
 // (not `BusService::topic_config_cache`: caching risks a stale "no policy"
 // entry surviving after a policy is created, which isn't worth it here
 // without a measured need). This keeps the overwhelmingly common no-policy
-// case exactly as fast as before this feature — the JSON decode/validate
+// case exactly as fast as before this feature - the JSON decode/validate
 // cost this file adds is only ever paid by a topic that actually opted in.
 // =============================================================================
 
@@ -56,7 +56,7 @@ use super::{topics, BusServiceError};
 
 /// Sentinel `subject_id` for the topic-wide wildcard row. Chosen over
 /// `NULL` specifically to avoid SQLite's NULL-uniqueness pitfall in the
-/// table's composite `PRIMARY KEY` — two `subject_type='any'` rows for the
+/// table's composite `PRIMARY KEY` - two `subject_type='any'` rows for the
 /// same `(org_id, topic, direction)` would otherwise both satisfy a
 /// `NULL`-based uniqueness check.
 pub const SUBJECT_ANY: &str = "*";
@@ -102,7 +102,7 @@ impl Direction {
         }
     }
 
-    /// Inverse of `as_str` — for wire-facing callers (dispatch layer)
+    /// Inverse of `as_str` - for wire-facing callers (dispatch layer)
     /// decoding the `direction: String` field of `FieldPolicySetRequest`/
     /// `FieldPolicyDeleteRequest`.
     pub fn parse(s: &str) -> Option<Direction> {
@@ -163,7 +163,7 @@ impl FieldPolicy {
 
     /// The key a read through this rule hashes with: `None` when the rule
     /// hashes nothing (no key is looked up for it), and also when the node
-    /// holds no usable key — `project_read` then hides the hashed fields. A
+    /// holds no usable key - `project_read` then hides the hashed fields. A
     /// read never creates the key (`FieldHashKeys::for_read`).
     pub fn hash_key(&self, keys: &FieldHashKeys, org_id: &str) -> Option<Arc<FieldHashKey>> {
         if self.hashed_fields.is_empty() {
@@ -216,24 +216,24 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 /// Resolves the effective policy for `(org_id, topic, direction)` for
 /// `subject`. For an actor the caller decides its KIND (`FP-subject-type`,
 /// SUM/tentabus/DECYZJE-2026-09-22.md) from context it already has
-/// (`BusCallContext::actor_kind`) —
+/// (`BusCallContext::actor_kind`) -
 /// `BusCallContext.actor` itself carries no type tag.
 ///
 /// Precedence, most to least specific:
 ///   1. the subject's own row (`'user'`, `'addon'` or `'group'`). No row
 ///      can name an API key (`set_policy` and the table's CHECK admit no
 ///      `'api_key'` subject), so a general key reading over the records REST
-///      (package K) meets only step 3 — the topic-wide rule, never a user's
+///      (package K) meets only step 3 - the topic-wide rule, never a user's
 ///      rule that happens to carry the same id;
 ///   2. for a `User` only, a `subject_type='group'` row for one of the
-///      groups the user belongs to (`repository::get_user_groups` — the
+///      groups the user belongs to (`repository::get_user_groups` - the
 ///      platform's one source of group membership; groups are not a
 ///      meaningful concept for an addon or API key actor, so this step is
 ///      skipped for `Addon` and `ApiKey`, and a `Group` subject has already
 ///      been matched in step 1).
 ///      Group rows are checked in the same `(group.id)` ascending order
 ///      `get_user_groups` already returns; the first match wins if a user
-///      belongs to more than one group with a row on this topic — arbitrary
+///      belongs to more than one group with a row on this topic - arbitrary
 ///      but deterministic, same tie-break shape as everywhere else in this
 ///      file that has no ordering signal from the domain itself;
 ///   3. the `subject_type='any'` topic-wide wildcard row (the only step for
@@ -241,7 +241,7 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 ///      topic has rules of this direction for other subjects is refused
 ///      (`BusServiceError::KeyNeedsTopicWideRule`), never let through.
 ///
-/// `Ok(None)` means "unrestricted" — no matching row at any level — which is
+/// `Ok(None)` means "unrestricted" - no matching row at any level - which is
 /// also forced unconditionally for every OTHER `__`-prefixed reserved topic
 /// (broker-internal topics, e.g. `__bus.metrics`, are never
 /// subject-policy-bearing).
@@ -251,7 +251,7 @@ pub(crate) fn decode(row: DbBusFieldPolicy, topic: &str) -> Result<FieldPolicy, 
 /// reader must see exactly what they would see reading the SOURCE topic
 /// directly, so this resolves and returns the source topic's policy instead
 /// of exempting the DLQ topic. `set_policy` still refuses to store a policy
-/// row directly on `__dlq.<source_topic>` — there is nothing for such a row
+/// row directly on `__dlq.<source_topic>` - there is nothing for such a row
 /// to do, since a lookup on the DLQ topic is redirected here before it could
 /// ever be consulted.
 pub fn resolve(
@@ -265,13 +265,13 @@ pub fn resolve(
     if let Some(source_topic) = topic.strip_prefix(dlq::DLQ_TOPIC_PREFIX) {
         // A DLQ topic is only ever named after a non-reserved source topic
         // (`dlq::dlq_topic_name`), so `source_topic` never itself starts
-        // with `RESERVED_PREFIX` — no risk of looping back into this branch.
+        // with `RESERVED_PREFIX` - no risk of looping back into this branch.
         return resolve(pool, instance_id, org_id, source_topic, subject, direction);
     }
     // Every OTHER reserved topic is broker-owned and carries no subject of
     // its own, so no policy applies to it. `set_policy` refuses to store one
     // on such a topic, so no newly created row can be silently shadowed
-    // here; a row written before that guard shipped still is —
+    // here; a row written before that guard shipped still is -
     // `list_policies` returns it and `delete_policy` (which deliberately
     // does not refuse a reserved topic) removes it.
     if topic.starts_with(topics::RESERVED_PREFIX) {
@@ -313,7 +313,7 @@ pub fn resolve(
     // A key meets no rule but the topic-wide one. Rules written only for
     // chosen people, groups or addons say this topic's data is restricted;
     // reading or writing past them because no rule names a key would be the
-    // one caller they were never meant to leave unrestricted — so the key is
+    // one caller they were never meant to leave unrestricted - so the key is
     // refused until the topic-wide rule exists (fail closed).
     if let PolicySubject::Actor(ActorKind::ApiKey, _) = subject {
         let restricted =
@@ -335,7 +335,7 @@ pub fn resolve(
 /// returned as-is so the caller can fail the whole batch atomically, never
 /// silently stripping the offending fields. `format` is the topic's
 /// resolved wire format (`payload_format::PayloadFormat::from_content_type`)
-/// — the caller resolves it once per topic, not per record.
+/// - the caller resolves it once per topic, not per record.
 pub fn validate_write(
     policy: &FieldPolicy,
     format: PayloadFormat,
@@ -357,7 +357,7 @@ pub fn validate_write(
 /// or Thrift (F4 B6): the fields the record SETS (`SchemaAwareFieldFormat::
 /// list_fields`, decoded with the topic's current pattern; for Avro "set"
 /// means "not at its default or null") against the rule. A record that is not
-/// valid under the pattern is malformed — never let through unchecked.
+/// valid under the pattern is malformed - never let through unchecked.
 pub fn validate_write_binary(
     policy: &FieldPolicy,
     schema_type: super::schema_registry::SchemaType,
@@ -419,7 +419,7 @@ const MASK_MIN_LEN_FOR_TAIL: usize = 5;
 const MASK_OPAQUE: &str = "***";
 
 /// The mask of a value: its last 3 characters visible, every other character
-/// an asterisk — the length is kept — and a value of fewer than 5 characters
+/// an asterisk - the length is kept - and a value of fewer than 5 characters
 /// masked whole. Characters are Unicode scalar values (`char`), not bytes: a
 /// 5-character value of 4-byte emoji keeps its last 3 emoji. A combining mark
 /// or a joiner counts as its own character, so a tail can start on one.
@@ -468,7 +468,7 @@ impl FieldReplacer for PolicyReplacer<'_> {
 /// Projects one record's payload through a resolved READ policy: a field the
 /// rule does not show is absent, one it masks or hashes carries the mask or
 /// the hash of its value, every other shown field is as published. The result
-/// is in the SAME wire format. Fails CLOSED — any payload the format's codec
+/// is in the SAME wire format. Fails CLOSED - any payload the format's codec
 /// cannot parse becomes that format's empty projection (e.g. `{}` for JSON)
 /// rather than being returned verbatim, since a policy that cannot parse the
 /// payload cannot prove what is safe to show.
@@ -684,11 +684,11 @@ pub const MASK_HASH_OVERLAP: &str = "a field cannot be both masked and hashed";
 /// constraint since v167/`FP-subject-type`, validated here first so the
 /// caller gets a clean `InvalidArgument` instead of a raw SQL error);
 /// `subject_type="any"` requires `subject_id == SUBJECT_ANY`. For `"group"`,
-/// `subject_id` is a `user_groups.id` — not validated for existence here,
+/// `subject_id` is a `user_groups.id` - not validated for existence here,
 /// same as `"user"`'s `subject_id` is never checked against a real user:
 /// this feature is opt-in and tolerates a row naming a subject that has not
 /// been created (or has since been deleted) yet.
-/// `required_fields` must be a subset of `fields` — a field cannot be
+/// `required_fields` must be a subset of `fields` - a field cannot be
 /// required if it is not even allowed. `masked_fields` and `hashed_fields`
 /// are the fields of `fields` a READ rule shows masked or hashed: subsets of
 /// `fields`, disjoint, and empty for a write rule. A binary topic, which takes
@@ -730,7 +730,7 @@ pub fn set_policy(
 /// `set_policy` for a caller that may not know masks and hashes exist (a
 /// client from before F4 B7 that sends only `fields`). `None` for
 /// `masked_fields`/`hashed_fields` means "keep what the stored rule has,
-/// narrowed to `fields`" — never "show them as they are": a stale editor must
+/// narrowed to `fields`" - never "show them as they are": a stale editor must
 /// not turn a masked field into a clear one. `Some` (even empty) is the new
 /// list. Kept marks are written against the stored row's `updated_at_ms`
 /// (`expect` is tightened to it when it was `Any`), so a rule changed meanwhile
@@ -769,7 +769,7 @@ pub fn set_policy_marks(
 
 /// A rule that passed every check of `set_policy_marks` and waits to be
 /// written (`commit_policy`). The step between the two is for a caller that
-/// must do something only a VALID request deserves — the dispatcher makes the
+/// must do something only a VALID request deserves - the dispatcher makes the
 /// organization's hash key here, so a request that is refused leaves no key
 /// behind.
 #[derive(Debug)]
@@ -897,7 +897,7 @@ pub fn prepare_policy(
     // SUM/tentabus/POLITYKI-POL-FORMATY.md (F0): a policy's field names are
     // meaningless without a wire format to interpret them against, and a
     // policy on a topic that does not exist is an orphaned row nothing can
-    // ever enforce — both fail closed here rather than writing a silently
+    // ever enforce - both fail closed here rather than writing a silently
     // unusable row.
     let cfg = topics::get_topic(pool, instance_id, org_id, topic)?.ok_or_else(|| {
         BusServiceError::TopicNotFound {
@@ -905,7 +905,7 @@ pub fn prepare_policy(
         }
     })?;
     // What the topic's messages are decides what a field name means: a key of
-    // JSON, an element of XML, an address of HL7 v2 — or, for a topic checked
+    // JSON, an element of XML, an address of HL7 v2 - or, for a topic checked
     // with an Avro, Protobuf or Thrift pattern, a top-level field of that
     // pattern (F4 B6). A rule hides fields of a binary record by re-encoding it
     // under a sub-schema (`binary_projection`); masking and hashing need text
@@ -1313,7 +1313,7 @@ mod tests {
 
     /// `FP-reserved-bypass` (SUM/tentabus/DECYZJE-2026-09-22.md): a DLQ
     /// reader must see exactly what they would see reading the source topic
-    /// — resolving a read policy on `__dlq.<topic>` must return the SAME
+    /// - resolving a read policy on `__dlq.<topic>` must return the SAME
     /// policy as resolving it on `<topic>` directly, not `None`.
     #[test]
     fn resolve_on_a_dlq_topic_inherits_the_source_topics_read_policy() {
@@ -1426,7 +1426,7 @@ mod tests {
     }
 
     /// A non-DLQ reserved topic (e.g. `__bus.metrics`) still gets the
-    /// unconditional exemption — only `__dlq.*` inherits.
+    /// unconditional exemption - only `__dlq.*` inherits.
     #[test]
     fn resolve_on_a_non_dlq_reserved_topic_stays_exempt() {
         let db = test_db();
@@ -1444,7 +1444,7 @@ mod tests {
 
     /// `FP-subject-type`: a `subject_type='addon'` row applies only to an
     /// `Addon`-kind actor, never to a `User`-kind actor with the same raw
-    /// id string — the two subject kinds must not collide.
+    /// id string - the two subject kinds must not collide.
     #[test]
     fn resolve_matches_addon_subject_only_for_an_addon_actor() {
         let db = test_db();
@@ -1505,7 +1505,7 @@ mod tests {
 
     /// `FP-subject-type`: a `subject_type='group'` row applies to a `User`
     /// actor who belongs to that group, resolved through the platform's own
-    /// group membership (`repository::get_user_groups`) — not to a user who
+    /// group membership (`repository::get_user_groups`) - not to a user who
     /// does not belong.
     #[test]
     fn resolve_falls_through_to_a_group_policy_for_a_member() {
@@ -2180,8 +2180,8 @@ mod tests {
     }
 
     /// The subjects the administrator's preview asks about directly: a
-    /// group resolves its own row, else the topic-wide one — never a row of
-    /// one of its members — and `Any` is the topic-wide row alone, even when
+    /// group resolves its own row, else the topic-wide one - never a row of
+    /// one of its members - and `Any` is the topic-wide row alone, even when
     /// the group has its own.
     #[test]
     fn resolve_for_a_group_or_any_subject_skips_member_rows() {

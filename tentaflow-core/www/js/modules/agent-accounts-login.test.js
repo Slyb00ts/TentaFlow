@@ -2,7 +2,7 @@
 // File: modules/agent-accounts-login.test.js
 // Description: The A02 sign-in state machine, driven with a fake request layer.
 //       The flow lives on a NODE, not in the browser: this file pins what the
-//       window may do to it — start once, type a code once, stop polling the
+//       window may do to it - start once, type a code once, stop polling the
 //       moment the node reports a terminal state, and cancel exactly the flows
 //       that are still running. It also pins the two translations of a server
 //       answer the screens depend on: a refusal sentence turned into the
@@ -39,8 +39,8 @@ if (typeof globalThis.localStorage === 'undefined') {
 
 // Switching the language tells Core about the preference, which would open the
 // dashboard's WebSocket and leave it reconnecting for as long as the process
-// lives. The flow under test never touches this layer — it is handed a fake
-// request layer — so the one call i18n makes answers here.
+// lives. The flow under test never touches this layer - it is handed a fake
+// request layer - so the one call i18n makes answers here.
 const { ApiBinary } = await import('/js/protocol/api-binary-shim.js');
 ApiBinary.action = () => Promise.resolve({});
 
@@ -302,7 +302,7 @@ test('the fleet refusal is translated and the node\'s own sentence is kept under
 });
 
 // `errorText` is the toast string: the translation alone. The node's English
-// sentence — with a 64-hex node id in it — is what a window keeps for its
+// sentence - with a 64-hex node id in it - is what a window keeps for its
 // `title`, never what an operator reads in their own language.
 test('a toast carries the translation and never the node\'s English sentence', () => {
   const fleet = "node '6b09c33d' is the home of 2 agent account(s); paste their API key "
@@ -402,7 +402,7 @@ test('a start the node is slow to answer keeps waiting instead of failing', asyn
 // `LoginStartRequest` answers with the id only once the CLI printed its
 // address, so for up to 45 s there is a terminal running on the node that the
 // browser cannot yet name. Giving up in that window has to reach the node
-// anyway — otherwise the CLI holds a PTY until the flow's own ten-minute
+// anyway - otherwise the CLI holds a PTY until the flow's own ten-minute
 // deadline, which is exactly the failure this wizard replaced.
 // =============================================================================
 

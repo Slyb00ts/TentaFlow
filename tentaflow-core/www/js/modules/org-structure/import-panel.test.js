@@ -607,7 +607,7 @@ test('the confirmation window lists what ends and who loses a seat', async () =>
   btn('apply').click();
   await sleep(0);
   const note = document.querySelector('tf-window.tf-act-window .tf-act__note').getAttribute('message');
-  assert.ok(note.includes('Old unit (OLD)') && note.includes('Accountant (P-7) — Ewa Zet, Jan Nowy'), note);
+  assert.ok(note.includes('Old unit (OLD)') && note.includes('Accountant (P-7) - Ewa Zet, Jan Nowy'), note);
 });
 
 test('a file the server never read shows its name, not a row count of zero', async () => {

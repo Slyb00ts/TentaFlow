@@ -1,9 +1,9 @@
-# FORGE — Konfiguracja (INFER_CONFIGURATION.md)
+# FORGE - Konfiguracja (INFER_CONFIGURATION.md)
 
 Kompletny opis wszystkich parametrów silnika: flagi CLI, parametry API,
 zmienne środowiskowe. **Reguła utrzymania: każda zmiana/nowy parametr MUSI być
 dopisany do tego pliku w tym samym commicie, który go wprowadza.** Źródłem
-prawdy jest `forge <cmd> --help` — ten plik dodaje kontekst, zakresy i zalecenia.
+prawdy jest `forge <cmd> --help` - ten plik dodaje kontekst, zakresy i zalecenia.
 
 Ostatnia aktualizacja: 2026-07-18.
 
@@ -21,7 +21,7 @@ forge transcribe  # transkrypcja WAV (Whisper)
 forge onnx-run    # załaduj model ONNX, wypisz pokrycie opów, uruchom na GPU (VAD)
 ```
 
-Wspólny wzorzec: pierwszy argument pozycyjny to ścieżka modelu — plik `.gguf`
+Wspólny wzorzec: pierwszy argument pozycyjny to ścieżka modelu - plik `.gguf`
 LUB katalog snapshotu HF (safetensors + config.json + tokenizer.json).
 
 ---
@@ -30,7 +30,7 @@ LUB katalog snapshotu HF (safetensors + config.json + tokenizer.json).
 
 | Flaga | Domyślnie | Opis |
 |---|---|---|
-| `--ctx <N>` | `0` | Maksymalna długość kontekstu w tokenach. `0` = maksimum modelu (`max_position_embeddings`). Dowolna wartość jest honorowana (256, 200000, …) do limitu modelu; KV cache jest sizowany pod tę wartość — o tym, czy się zmieści, decyduje VRAM. |
+| `--ctx <N>` | `0` | Maksymalna długość kontekstu w tokenach. `0` = maksimum modelu (`max_position_embeddings`). Dowolna wartość jest honorowana (256, 200000, …) do limitu modelu; KV cache jest sizowany pod tę wartość - o tym, czy się zmieści, decyduje VRAM. |
 | `--weights-pool-gb <F>` | serve: `16`; run/bench/embed: `0` | Rozmiar puli VRAM na wagi w GiB. `0` = automatyczny podział wolnego VRAM (KV dostaje swój wyliczony budżet najpierw, reszta minus margines idzie na wagi). W serve wartość jest przycinana, żeby wagi+KV+aktywacje zawsze mieściły się w wolnym VRAM. |
 | `--kv-pages <N>` (serve) | `512` | Liczba stron KV cache (32 tokeny/strona) współdzielonych przez wszystkie sekwencje. Bez tieringu automatycznie podnoszona do co najmniej jednego pełnego okna `--ctx` (budżet ponad okno = współbieżne sekwencje). Z `--kv-tier` wartość `0` oznacza pełne okno, a wartość jawna jest przycinana do okna i musi spełniać minimum rezydencji. |
 | `--kv-pages <N>` (run / bench) | `0` | `0` = pula na pełne okno `--ctx`. Bez tieringu jawna wartość mniejsza od okna jest podnoszona do pełnego okna; z `--kv-tier` ogranicza gorący working set VRAM, a reszta kontekstu trafia do RAM/NVMe. |
@@ -43,23 +43,23 @@ Wewnętrzne (ModelConfig, niewystawione jako flagi): `kv_page_size=32` tokeny/st
 
 `TierManager` (SPEC §5.4B, `forge-engine/src/tier.rs`): zimne strony KV są
 spillowane z VRAM w **chunkach 4–16 MB** per (sekwencja × warstwy zarządzane
-przez tier) do przypiętego RAM-u, a po przekroczeniu budżetu RAM — do append-only pliku
+przez tier) do przypiętego RAM-u, a po przekroczeniu budżetu RAM - do append-only pliku
 NVMe (FIFO demote, zapis sekwencyjny; żadnych małych losowych I/O na dysk).
 Sekwencja, której spilled KV nie mieści się z powrotem w VRAM, dekoduje przez
 ścieżkę STRUMIENIOWANĄ: per warstwa staging slab dostaje PEŁNY kontekst tej
 warstwy (chunki z RAM/pliku + strony rezydentne D2D) i attention działa na
 identity page table. Wynik jest **bitowo identyczny** z przebiegiem bez
 tieringu (bajty KV są przenoszone, nie transformowane; te same kernele w tej
-samej kolejności) — udowodnione testami `forge-engine/tests/kv_tier.rs` i na
+samej kolejności) - udowodnione testami `forge-engine/tests/kv_tier.rs` i na
 Bielik-7B-NVFP4 (8k kontekstu na budżecie VRAM 2k tokenów, needle-recall przez
 granicę spillu, identyczne id tokenów greedy).
 
 `TierManager` zarządza tylko WYBRANYMI warstwami: dla modeli gęstych/rot to
 wszystkie warstwy (`layer_kinds` jest w całości `Attention` → zero zmian
-zachowania), a dla hybrydy `qwen35moe` — tylko ~10 warstw atencji (30 warstw
+zachowania), a dla hybrydy `qwen35moe` - tylko ~10 warstw atencji (30 warstw
 DeltaNet trzyma rezydentny stan SSM, nigdy nie paged). Chunki pakują te warstwy
 po ich pozycji w liście (indeks „kompaktowy"), więc hybrydowy chunk niesie ~10
-warstw atencji zamiast 41 — patrz sekcja qwen35moe.
+warstw atencji zamiast 41 - patrz sekcja qwen35moe.
 
 Rezydentny target KV używa tego samego zwartego mapowania
 `global_layer -> kv_layer`: slaby są alokowane wyłącznie dla warstw
@@ -78,9 +78,9 @@ wchodzi do tej mapy.
 Zasady i zmierzone charakterystyki (Bielik-7B-NVFP4, RTX 4090, PCIe 4.0):
 
 - **Hot path bez spillu: zerowa kara.** Decode 154.2 tok/s z tieringiem ON
-  (bez presji) i OFF — identycznie; graf CUDA decode nietknięty.
+  (bez presji) i OFF - identycznie; graf CUDA decode nietknięty.
 - **Streamed decode** (kontekst 8k na 2k-tokenowym VRAM): ~8.6 tok/s (ram) /
-  ~8.1 tok/s (nvme) vs 113 tok/s bez tieringu — koszt to ~0.7 GB transferu KV
+  ~8.1 tok/s (nvme) vs 113 tok/s bez tieringu - koszt to ~0.7 GB transferu KV
   na token przez PCIe. Prefill 8k: 1984 tok/s vs 2321 bez tieringu.
 - **Pasma (EMA z realnych transferów):** spill D2H ~11 GB/s, restore ~4.5-4.8
   GB/s, zapis pliku ~5 GB/s (buforowany; odczyty wspiera page cache OS).
@@ -88,11 +88,11 @@ Zasady i zmierzone charakterystyki (Bielik-7B-NVFP4, RTX 4090, PCIe 4.0):
   decision:`) z estymatami z mierzonych pasm; recompute (pełny re-prefill
   z zachowanych tokenów) wybierany tylko gdy wygrywa czasowo I historia jest
   czysto prefillowa (KV pisane przez decode nie jest bitowo odtwarzalne
-  re-prefillem — wtedy zawsze transfer).
+  re-prefillem - wtedy zawsze transfer).
 - **Hot tail:** ostatnie 4 strony (128 tokenów) sekwencji nigdy nie są
   spillowane (decode zawsze czyta ogon; append idzie do strony rezydentnej).
 
-Zakres v2 (dawne ograniczenia v1 — usunięte):
+Zakres v2 (dawne ograniczenia v1 - usunięte):
 - Tryby `rot4`/`rot3` współpracują z `--kv-tier`: spillowane są paged regiony
   packed + skale (ring rezydualny zostaje w VRAM), a streamed attention czyta
   packed store przez staging za identity page table. `f16`/`fp8` bez zmian.
@@ -109,14 +109,14 @@ Zakres v2 (dawne ograniczenia v1 — usunięte):
   warstwy l+1 jedzie osobnym streamem transferowym (ping-pong 2 sloty
   stagingu + eventy) podczas attention warstwy l; pełny restore overlapuje
   odczyt pliku z H2D (2 pinned scratche). Plik spillu reużywa zwolnione
-  extenty (exact-size free list) — rośnie do szczytowego working setu, nie
+  extenty (exact-size free list) - rośnie do szczytowego working setu, nie
   monotonicznie; znika przy wyjściu.
 
 ### KVFlash: stały mały gorący budżet VRAM (serve / run / bench)
 
 Tryb Luce-KVFlash: **ślad KV w VRAM jest stałą, małą gorącą pulą niezależnie
 od długości kontekstu**, a wszystko poza nią żyje w RAM/NVMe. Kontekst
-pojedynczej sekwencji jest ograniczony przez RAM+dysk, nie przez VRAM — pula
+pojedynczej sekwencji jest ograniczony przez RAM+dysk, nie przez VRAM - pula
 VRAM nie rośnie z kontekstem. To nadbudówka konfiguracyjna nad tieringiem: gdy
 `--kv-hot-pages` jest ustawione, **nadpisuje** domyślne sizowanie
 `kv_pages = pełne okno kontekstu`, przez co VRAM pozostaje stały gdy kontekst
@@ -124,7 +124,7 @@ rośnie.
 
 | Flaga | Domyślnie | Opis |
 |---|---|---|
-| `--kv-hot-pages <N>` | `0` | Ustala gorącą pulę KV w VRAM na dokładnie N stron (32 tokeny/strona) niezależnie od `--ctx`; reszta okna strumieniuje przez tier. `0` = dzisiejsze zachowanie (pula VRAM na pełne okno). Wymaga `--kv-tier ram\|nvme` — bez tieru nie ma dokąd wypchnąć nadmiaru (jasny błąd). Musi pokryć co najmniej minimalną rezydencję silnika (jeden chunk prefillu + gorący ogon, `min_resident_pages` = 37 stron przy page_size=32); niższa wartość to jasny błąd zamiast zakleszczenia. |
+| `--kv-hot-pages <N>` | `0` | Ustala gorącą pulę KV w VRAM na dokładnie N stron (32 tokeny/strona) niezależnie od `--ctx`; reszta okna strumieniuje przez tier. `0` = dzisiejsze zachowanie (pula VRAM na pełne okno). Wymaga `--kv-tier ram\|nvme` - bez tieru nie ma dokąd wypchnąć nadmiaru (jasny błąd). Musi pokryć co najmniej minimalną rezydencję silnika (jeden chunk prefillu + gorący ogon, `min_resident_pages` = 37 stron przy page_size=32); niższa wartość to jasny błąd zamiast zakleszczenia. |
 | `--kvflash` | `false` | Skrót: włącza tier `nvme` + małą domyślną gorącą pulę (`256` stron = 8k tokenów gorące), jeśli użytkownik nie ustawił `--kv-tier` / `--kv-hot-pages` jawnie. Komponuje się z `--kv-tier-dir` / `--kv-tier-ram-gb`. |
 
 Przykłady:
@@ -143,13 +143,13 @@ się w całości (spill przez granicę + restore).
 
 ---
 
-## KV cache — drabinka kwantyzacji (serve / run / bench)
+## KV cache - drabinka kwantyzacji (serve / run / bench)
 
 | Flaga | Domyślnie | Opis |
 |---|---|---|
 | `--kv-cache <MODE>` | `f16` | Tryb przechowywania KV: `f16` \| `fp8` \| `rot4` \| `rot3`. |
 | `--kv-residual-window <N>` | `128` | Tryby rot: liczba najświeższych tokenów trzymanych w f16 (okno rezydualne). |
-| `--kv-activate-at <N>` | `4096` | Tryby rot: długość kontekstu, od której sekwencja przechodzi na magazyn rotacyjny (poniżej — czysty f16; narzut rotacji przegrywa na krótkim kontekście). |
+| `--kv-activate-at <N>` | `4096` | Tryby rot: długość kontekstu, od której sekwencja przechodzi na magazyn rotacyjny (poniżej - czysty f16; narzut rotacji przegrywa na krótkim kontekście). |
 
 Charakterystyka trybów (Bielik-7B, RTX 4090, zmierzone):
 
@@ -163,7 +163,7 @@ Charakterystyka trybów (Bielik-7B, RTX 4090, zmierzone):
 Zasada wyboru: `f16` domyślnie; `fp8` gdy potrzeba 2× kontekstu/sekwencji;
 `rot4` gdy liczy się bardzo długi kontekst (≈4× f16) za ~1.5× kosztu decode.
 Ograniczenie: tryby rot są obecnie single-stream (batched decode z rot zwraca
-jawny błąd Unsupported — tracked follow-up).
+jawny błąd Unsupported - tracked follow-up).
 
 ---
 
@@ -172,7 +172,7 @@ jawny błąd Unsupported — tracked follow-up).
 | Flaga | Domyślnie | Opis |
 |---|---|---|
 | `--max-active <N>` | `8` dla modelu dense, `1` dla hybrydowego lub MTP | Maksimum jednocześnie dekodujących sekwencji (górny rozmiar batcha; ≥1). Jawna wartość zawsze ma pierwszeństwo. |
-| `--batch-min <N>` | `12` | Próg włączenia batched forward: poniżej N jednocześnie dekodujących sekwencji działa strojona ścieżka pojedynczej sekwencji (szybsza przy małej współbieżności — crossover z GEMM-ów tensor-core zmierzony ~12). |
+| `--batch-min <N>` | `12` | Próg włączenia batched forward: poniżej N jednocześnie dekodujących sekwencji działa strojona ścieżka pojedynczej sekwencji (szybsza przy małej współbieżności - crossover z GEMM-ów tensor-core zmierzony ~12). |
 | `--prefill-chunk <N>` | `16` | Ile tokenów promptu jedna sekwencja może prefillować w jednej iteracji schedulera (chroni ITL pozostałych sekwencji). Wewnętrzny sufit chunka: 1024. |
 
 Admission control wylicza dla każdego żądania logiczny budżet stron na cały
@@ -220,10 +220,10 @@ kolejnych żądań.
 **Poprawność (twarda):** bajty KV to deterministyczna funkcja prefiksu tokenów
 ORAZ ścieżki kerneli prefillu. Cache trzyma WYŁĄCZNIE strony zbudowane przez
 prefill, więc pożyczony prefiks jest bajt-w-bajt identyczny z tym, co
-zprefillowałoby żądanie bez trafienia — drugie żądanie ze wspólnym prefiksem daje
+zprefillowałoby żądanie bez trafienia - drugie żądanie ze wspólnym prefiksem daje
 DOKŁADNIE te same tokeny co bez cache. Współdzielenie jest na granularności
 CAŁYCH stron (32 tokeny), więc borrower nigdy nie pisze do współdzielonej strony
-(strony KV są append-only, a pierwszy zapis trafia w nową stronę na granicy) — nie
+(strony KV są append-only, a pierwszy zapis trafia w nową stronę na granicy) - nie
 ma potrzeby copy-on-write częściowej strony granicznej.
 
 **Eviction:** gdy wolnych stron brakuje, wyrzucane są liście drzewa z refcount 0
@@ -234,7 +234,7 @@ cache nigdy nie zagłodzi puli.
 
 | Flaga | Domyślnie | Opis |
 |---|---|---|
-| `--prefix-cache <M>` | `on` | `on` \| `off`. `on` = dedup współdzielonych prefiksów KV; **ścisła optymalizacja** — włącza się tylko gdy nic nie psuje. `off` = bajt-w-bajt dzisiejsze zachowanie (zero akwizycji/donacji). |
+| `--prefix-cache <M>` | `on` | `on` \| `off`. `on` = dedup współdzielonych prefiksów KV; **ścisła optymalizacja** - włącza się tylko gdy nic nie psuje. `off` = bajt-w-bajt dzisiejsze zachowanie (zero akwizycji/donacji). |
 
 Zakres i komponowanie:
 
@@ -242,7 +242,7 @@ Zakres i komponowanie:
   Z `--kv-tier`/`--kvflash` (spill przepisuje/przenosi strony), trybami `rot4`/
   `rot3` (residual ring indeksowany pozycją, nie stroną) i arch hybrydową
   `qwen35moe` (rezydentny stan SSM nie żyje w stronach KV) cache jest CICHO
-  nieaktywny — zachowanie bit-identyczne z dzisiejszym. MoE gęste (`f16`) i modele
+  nieaktywny - zachowanie bit-identyczne z dzisiejszym. MoE gęste (`f16`) i modele
   dense są wspierane.
 - Usage API zwraca `prompt_tokens_details.cached_tokens` = długość trafionego
   prefiksu (pomijana gdy 0). To pole `cache_read_tokens` ze SPEC §8.1.2.
@@ -250,7 +250,7 @@ Zakres i komponowanie:
 Zweryfikowane (RTX 4090, qwen3-0.6b-q8_0, `tests/prefix_cache.rs`):
 
 - **Współdzielony prefiks bit-identyczny + pominięty prefill:** dwa żądania z tym
-  samym prefiksem 2048 tokenów (greedy) — drugie raportuje `cache_read=2016`
+  samym prefiksem 2048 tokenów (greedy) - drugie raportuje `cache_read=2016`
   (63 pełne strony), a prefill spada z **68.8 ms (cold, ~29.8k tok/s) do 14.8 ms
   (hit) = 4.7× szybciej**; wygenerowane id są identyczne co do bitu z przebiegiem
   cold ORAZ z przebiegiem `--prefix-cache off`.
@@ -258,7 +258,7 @@ Zweryfikowane (RTX 4090, qwen3-0.6b-q8_0, `tests/prefix_cache.rs`):
   (`cache_read=128`), poprawnie i szybciej; wynik identyczny z przebiegiem od
   zera bez cache.
 - Golden NVFP4 (Bielik-7B, `tests/batched_bielik.rs`, `--prefix-cache off`)
-  reprodukuje dokładne id — ścieżka OFF jest bit-identyczna z dzisiejszą.
+  reprodukuje dokładne id - ścieżka OFF jest bit-identyczna z dzisiejszą.
 
 ---
 
@@ -273,7 +273,7 @@ draft JEDNYM przebiegiem (mini-prefill nad pozycjami draftu), akceptuje najdłu�
 prefiks, którego token równa się argmaxowi modelu na poprzedniej pozycji, a
 odrzucone pozycje KV wycofuje (`KvCache::rollback`). Jeden forward daje 1..=k+1
 tokenów, **identycznych co do tokena** z dekodowaniem sekwencyjnym tam, gdzie
-argmax jest jednoznaczny — akcelerator dokładnego dekodowania, nie przybliżenie.
+argmax jest jednoznaczny - akcelerator dokładnego dekodowania, nie przybliżenie.
 
 Natywne MTP jest dostępne dla obsługiwanego, gęstego hybrydowego GGUF `qwen35`
 z `nextn_predict_layers`. Model generuje draft K=2 lub K=3 na GPU, a target
@@ -440,7 +440,7 @@ Zakres i komponowanie:
   penalty i bez host-logit features: grammar / `logit_bias` / `min_tokens` /
   `logprobs`) na **gęstej ścieżce F16 paged-KV** (bez `--kv-tier`/`--kvflash`,
   bez `rot4`/`rot3`, nie-hybrid, nie-MoE, głowica `lm_head` f16/q8_0). Pozostałe
-  żądania CICHO spadają do zwykłego dekodowania — wynik bez zmian.
+  żądania CICHO spadają do zwykłego dekodowania - wynik bez zmian.
 - **Wymusza `--prefix-cache off`** (obie funkcje zarządzają własnością stron KV;
   weryfikacja dopisuje i wycofuje draftowe strony na gołej puli).
 - Natywne MTP i `mtp+ngram` wymagają obsługiwanego modelowego runtime MTP oraz greedy z próbkowaniem
@@ -450,7 +450,7 @@ Zakres i komponowanie:
   preflightu. Pure MTP greedy-exact paruje zgodne sekwencje same-K po B2;
   router n-gram i niezgodne pary pozostają seryjne. Nie ma cichego fallbacku: niezgodna
   konfiguracja kończy się błędem przed uruchomieniem workera.
-- Spekulacja stochastyczna (`temp > 0`) NIE jest zaimplementowana w v1 — tylko
+- Spekulacja stochastyczna (`temp > 0`) NIE jest zaimplementowana w v1 - tylko
   greedy-exact. Statystyki akceptacji per-proposer i adaptive-disable (usypianie
   proposera, gdy szacowany zysk < 1.05 w oknie) są aktywne.
 - Weryfikacja idzie NIEGRAFOWANĄ ścieżką prefill, więc na małym modelu opłaca się
@@ -469,7 +469,7 @@ Zweryfikowane (RTX 4090, qwen3-0.6b-q8_0, `tests/e2e_speculative.rs`):
   forwardach weryfikacji = **16 akceptowanych/krok, 17 tok/forward**.
 - **Prompt zwykły**: akceptacja ≈ 0, wynik identyczny, brak regresji (fallback na
   pojedynczy graf-krok; ~0.88× to koszt taniego proposera per krok).
-- Golden NVFP4 (Bielik-7B, `--speculative off`) reprodukuje dokładne id — ścieżka
+- Golden NVFP4 (Bielik-7B, `--speculative off`) reprodukuje dokładne id - ścieżka
   OFF jest bit-identyczna z dzisiejszą.
 - Rollback stron KV: jednostkowy `tests/kv_rollback.rs`; `verify_greedy`
   (długość akceptowanego prefiksu): `speculation::tests`.
@@ -522,8 +522,8 @@ Pełny protokół i porównanie: `docs/BENCH_QWEN35_MTP_NVFP4.md`.
 | `--model-id <ID>` | nazwa pliku/katalogu | Id modelu zwracany w `/v1/models` i wymagany w żądaniach. |
 | `--api-key <KEY>` | brak | Gdy ustawione: wymagane `Authorization: Bearer <key>` na `/v1/*` (porównanie constant-time; `/healthz` bez auth). |
 | `--tool-call-parser <P>` | auto | Parser tool-calli z wyjścia modelu: `hermes` \| `llama3` \| `none`. Auto-detekcja: szablon zawierający `<tool_call>` → hermes; llama-arch z tool-aware szablonem → llama3; szablon bez `tools` → none. |
-| `--whisper-model <DIR>` | brak | Katalog HF Whispera — włącza `POST /v1/audio/transcriptions` (osobny device/mutex; 4 równoległe uploady, nadmiar → 429). |
-| `--embed-model <PATH>` | brak | Model embeddingowy — włącza `POST /v1/embeddings`. Gdy pominięte, a serwowany model sam jest embeddingowy, jest reużywany. |
+| `--whisper-model <DIR>` | brak | Katalog HF Whispera - włącza `POST /v1/audio/transcriptions` (osobny device/mutex; 4 równoległe uploady, nadmiar → 429). |
+| `--embed-model <PATH>` | brak | Model embeddingowy - włącza `POST /v1/embeddings`. Gdy pominięte, a serwowany model sam jest embeddingowy, jest reużywany. |
 | `--speculative <M>` | `off` | Dekodowanie spekulatywne (patrz sekcja wyżej): `off` \| `on` \| `ngram` \| `ngram:<k>`. Wymusza `--prefix-cache off`. |
 
 Endpointy: `/v1/chat/completions`, `/v1/completions`, `/v1/messages`
@@ -607,19 +607,19 @@ bloku tekstowego). Braki: bloki `tool_use`/`tool_result`, `thinking`,
 | `presence_penalty` | 0.0 | OpenAI `[-2, 2]`; odejmuje wartość raz dla każdego obecnego tokenu. |
 | `repeat_last_n` | 0 | Okno historii dla wszystkich kar; `0` oznacza całą przekazaną historię. |
 | `seed` | czas | Deterministyczny strumień per (seed, krok). |
-| `max_tokens` / `max_completion_tokens` | — | Walidowane względem `--ctx`: prompt+max_tokens ≤ ctx, inaczej 400 `context_length_exceeded`. |
-| `stop` | — | String lub tablica; holdback bez wycieków częściowych dopasowań. |
+| `max_tokens` / `max_completion_tokens` | - | Walidowane względem `--ctx`: prompt+max_tokens ≤ ctx, inaczej 400 `context_length_exceeded`. |
+| `stop` | - | String lub tablica; holdback bez wycieków częściowych dopasowań. |
 | `stream` | false | SSE; `stream_options.include_usage` → osobny finalny chunk z usage. |
 
 Usage: `usage.prompt_tokens_details.cached_tokens` raportuje prefiks promptu
-obsłużony z radix prefix-cache (SPEC §5.2; pomijane gdy 0) — patrz sekcja
+obsłużony z radix prefix-cache (SPEC §5.2; pomijane gdy 0) - patrz sekcja
 „Radix prefix cache".
-| `tools` / `tool_choice` | — | `tools` musi być tablicą; `tool_choice`: `auto`/`none`/`required`/named. `required`/named wymuszają poprawne wywołanie przez constrained decoding (patrz niżej). Odpowiedź: `tool_calls[]`, `finish_reason:"tool_calls"`. |
-| `response_format` | — | Constrained decoding — patrz niżej. |
-| `grammar` | — | Passthrough gramatyki GBNF/EBNF (root `root`). Constrained decoding. |
-| `logit_bias` | — | `{token_id: bias}` (klucze-stringi), bias w [-100, 100]; ±100 ≈ twardy force/ban. Dodawany do logitów PRZED próbkowaniem. Wymusza sampler CPU. |
+| `tools` / `tool_choice` | - | `tools` musi być tablicą; `tool_choice`: `auto`/`none`/`required`/named. `required`/named wymuszają poprawne wywołanie przez constrained decoding (patrz niżej). Odpowiedź: `tool_calls[]`, `finish_reason:"tool_calls"`. |
+| `response_format` | - | Constrained decoding - patrz niżej. |
+| `grammar` | - | Passthrough gramatyki GBNF/EBNF (root `root`). Constrained decoding. |
+| `logit_bias` | - | `{token_id: bias}` (klucze-stringi), bias w [-100, 100]; ±100 ≈ twardy force/ban. Dodawany do logitów PRZED próbkowaniem. Wymusza sampler CPU. |
 | `min_tokens` | 0 | Dolny próg wygenerowanych tokenów: wszystkie EOS tłumione (logit → -inf) aż do progu. Musi być ≤ `max_tokens`. Wymusza sampler CPU. |
-| `logprobs` | — | Chat: `true` + `top_logprobs:N` (0..20) → `choices[].logprobs.content[]` (token, `logprob`, `bytes`, `top_logprobs[]`). Completions: `logprobs:N` (0..20) → legacy `{tokens, token_logprobs, top_logprobs, text_offset}`. Log-softmax na hoście; przy temp 0 top-1 = token próbkowany. Wymusza sampler CPU. Tylko non-streaming. |
+| `logprobs` | - | Chat: `true` + `top_logprobs:N` (0..20) → `choices[].logprobs.content[]` (token, `logprob`, `bytes`, `top_logprobs[]`). Completions: `logprobs:N` (0..20) → legacy `{tokens, token_logprobs, top_logprobs, text_offset}`. Log-softmax na hoście; przy temp 0 top-1 = token próbkowany. Wymusza sampler CPU. Tylko non-streaming. |
 | `echo` (completions) | false | Dokleja prompt do odpowiedzi; z `logprobs` tokeny promptu dostają `token_logprobs=null`. Tylko non-streaming. |
 
 Aktywne kary korzystają z kompaktowego histogramu unikalnych tokenów na GPU.
@@ -645,7 +645,7 @@ prompt raz. Streaming odrzucany gdy `prompts × n > 1` (400).
 
 `logit_bias`/`min_tokens`/`logprobs` (oraz maska gramatyki) wymuszają sampler CPU
 (pełne logity na hoście); żądanie bez żadnej z tych funkcji zostaje na samplerze
-GPU — ścieżka bit-identyczna (golden Bielik NVFP4 bez zmian).
+GPU - ścieżka bit-identyczna (golden Bielik NVFP4 bez zmian).
 
 Myślenie (`<think>…</think>`, np. Qwen3) jest ekstrahowane do
 `reasoning_content` (nie liczy się jako content).
@@ -658,15 +658,15 @@ nie utrzymują gramatyki spełnialną, PRZED próbkowaniem (działa dla greedy i
 stochastycznego). Trzy front-endy kompilują się do jednego byte-level automatu
 (`forge-grammar`):
 
-- **`response_format: {"type":"json_object"}`** — dowolny poprawny JSON.
-- **`response_format: {"type":"json_schema","json_schema":{"schema":{…}}}`** —
+- **`response_format: {"type":"json_object"}`** - dowolny poprawny JSON.
+- **`response_format: {"type":"json_schema","json_schema":{"schema":{…}}}`** -
   JSON zgodny ze schematem.
-- **`response_format: {"type":"regex","regex":"…"}`** — całe wyjście pasuje do
+- **`response_format: {"type":"regex","regex":"…"}`** - całe wyjście pasuje do
   regexa (rozszerzenie poza OpenAI).
 - **`response_format: {"type":"grammar","grammar":"…"}`** lub top-level
-  **`grammar`** — gramatyka GBNF/EBNF (kompatybilna z llama.cpp; root `root`).
+  **`grammar`** - gramatyka GBNF/EBNF (kompatybilna z llama.cpp; root `root`).
 - **`tool_choice: "required"`** / **`{"type":"function","function":{"name":…}}`**
-  — model MUSI wyemitować poprawne wywołanie: parametry narzędzia (JSON Schema)
+  - model MUSI wyemitować poprawne wywołanie: parametry narzędzia (JSON Schema)
   są kompilowane do gramatyki owiniętej w składnię tool-call modelu (obecnie
   Hermes/Qwen; inne parsery → 400). Parser i tak dekoduje wynik do `tool_calls[]`.
 
@@ -674,8 +674,8 @@ Automaty są prekompilowane i cache'owane per napis gramatyki; maski dozwolonych
 tokenów są cache'owane per stan parsera + prefiltr pierwszego bajtu.
 
 Obsługiwany subset **JSON Schema**: `object` (`properties`, `required`,
-zagnieżdżenia), `array` (`items` — bez formy krotkowej), `string`
-(+ `pattern` przez konwerter regex — alfabet wzorca nie może wymagać
+zagnieżdżenia), `array` (`items` - bez formy krotkowej), `string`
+(+ `pattern` przez konwerter regex - alfabet wzorca nie może wymagać
 escapowania JSON), `integer`, `number`, `boolean`, `null`, `enum`, `const`.
 Niewspierane (świadomie): `anyOf`/`oneOf`/`allOf`/`$ref`, krotkowe `items`,
 `additionalProperties:false` NIE jest osobno egzekwowane (nienazwane klucze po
@@ -691,7 +691,7 @@ greedy modelowi zawiesić się na spacjach).
 akceptowane i ignorowane. Bez backreferencji/lookaround/nazwanych grup.
 
 **Wydajność**: ścieżka constrained wymusza CPU sampler (maska potrzebuje pełnych
-logitów na hoście) i skan słownika per krok — v1 stawia na poprawność, nie
+logitów na hoście) i skan słownika per krok - v1 stawia na poprawność, nie
 prędkość. Pomiar (RTX 4090, qwen3-0.6b Q8_0): ~48 tok/s constrained vs ~800 tok/s
 unconstrained. Ścieżka bez ograniczeń jest bit-identyczna (golden Bielik NVFP4
 bez zmian).
@@ -716,7 +716,7 @@ forge pull <repo> [--file <name>] [--revision <rev>] [--token <hf_token>] [--dir
 
 | Flaga | Domyślnie | Opis |
 |---|---|---|
-| `<repo>` (pozycyjny) | — | Repo HF, np. `Qwen/Qwen3-0.6B-GGUF` albo `bartowski/...`. |
+| `<repo>` (pozycyjny) | - | Repo HF, np. `Qwen/Qwen3-0.6B-GGUF` albo `bartowski/...`. |
 | `--file <name>` | auto | Konkretny plik GGUF (nazwa lub pełna ścieżka w repo, case-insensitive). Wymagany, gdy repo ma wiele kwantyzacji i brak domyślnego `Q4_K_M`. Nieużywany dla snapshotów safetensors. |
 | `--revision <rev>` | `main` | Gałąź, tag lub commit git. |
 | `--token <hf_token>` | `HF_TOKEN` | Token do repo gated/prywatnych (`Authorization: Bearer`). Gdy pominięty, brany z env `HF_TOKEN`. |
@@ -764,7 +764,7 @@ forge run /tmp/qwen/Qwen3-0.6B-Q8_0.gguf "Hi" -n 4
 | + `--ctx`, `--kv-pages`, `--kv-cache`, `--kv-residual-window`, `--kv-activate-at`, `--kv-tier*`, `--prefix-cache`, `--speculative` | jw. | |
 
 Uwaga metodyczna: prefill mierzony do pierwszego WIDOCZNEGO tokenu (zawiera
-≥1 krok decode); bezczynna 4090 siedzi na ~210 MHz — porównuj rozgrzane przebiegi.
+≥1 krok decode); bezczynna 4090 siedzi na ~210 MHz - porównuj rozgrzane przebiegi.
 
 ## forge embed
 
@@ -816,7 +816,7 @@ onnxruntime (|Δ| ~1e-6, tol 1e-3). Model VAD można wskazać przez
 
 | Zmienna | Opis |
 |---|---|
-| `FORGE_KERNEL_DIR` | Ścieżka do `kernels/mojo/build` — nadpisuje wbudowane artefakty PTX (iteracja nad kernelami bez rebuildu Rusta). |
+| `FORGE_KERNEL_DIR` | Ścieżka do `kernels/mojo/build` - nadpisuje wbudowane artefakty PTX (iteracja nad kernelami bez rebuildu Rusta). |
 | `FORGE_SILERO_VAD` | Ścieżka do `silero_vad.onnx` dla testu integracyjnego `forge-onnx` (domyślnie lokalizacja w `.runtime`). |
 | `FORGE_BATCH_MIN` | Nadpisuje próg `--batch-min` (diagnostyka). |
 | `FORGE_PREFILL_TRACE=1` | Wypisuje czasy faz prefill_chunk (profilowanie). |
@@ -827,16 +827,16 @@ onnxruntime (|Δ| ~1e-6, tol 1e-3). Model VAD można wskazać przez
 
 ## Formaty modeli i kwantyzacje (co silnik przyjmuje)
 
-- **GGUF v2/v3** — wszystkie kwantyzacje GGML natywnie w VRAM (bez
+- **GGUF v2/v3** - wszystkie kwantyzacje GGML natywnie w VRAM (bez
   materializacji do f16): F16/BF16, Q4_0/Q4_1/Q5_0/Q5_1/Q8_0,
   Q2_K…Q6_K/Q8_K, IQ1_S/M, IQ2_XXS/XS/S, IQ3_XXS/S, IQ4_NL/XS, MXFP4.
   Tokenizer i szablon czatu czytane z metadanych GGUF.
-- **safetensors + HF config** — BF16/F16/F32; compressed-tensors
+- **safetensors + HF config** - BF16/F16/F32; compressed-tensors
   `nvfp4-pack-quantized` (NVFP4, programowy FP4) i `float-quantized`
   (FP8 → f16 przy ładowaniu); sharding przez `model.safetensors.index.json`.
 - Architektury: qwen3, llama, mistral, **olmoe** (MoE), **qwen3moe** (MoE),
   **qwen35** (gęsty hybrid SSM z natywnym MTP) oraz **qwen35moe**
-  (hybrid SSM+MoE — działa E2E, patrz sekcja qwen35moe)
+  (hybrid SSM+MoE - działa E2E, patrz sekcja qwen35moe)
   (rejestr deklaratywny w forge-formats); Whisper (osobny silnik); modele
   embeddingowe (pooling z metadanych).
 - head_dim: 64, 128 (specjalizacje attention generacji) i 256 (tylko f16 KV,
@@ -857,11 +857,11 @@ onnxruntime (|Δ| ~1e-6, tol 1e-3). Model VAD można wskazać przez
   (`expert_feed_forward_length`), renormalizacja wag (`expert_weights_norm`),
   opcjonalny shared expert (`expert_shared_feed_forward_length`). Router to
   `ffn_gate_inp`, eksperci to stackowane `ffn_{gate,up,down}_exps`.
-- Bez flag — działa jak zwykły model (`forge run olmoe.gguf "…" -n 24 --temp 0`).
+- Bez flag - działa jak zwykły model (`forge run olmoe.gguf "…" -n 24 --temp 0`).
 - Routing zgodny z HF: softmax po WSZYSTKICH ekspertach → top-k → opcjonalny
   renorm. Obsługiwane QK-norm: pełny wektor (OLMoE) i per-head (qwen3moe).
 - Ograniczenia MoE (v1, correctness-first): tylko KV `f16` (bez fp8/rot),
-  KV-tiering tylko dla hybrydy `qwen35moe` (patrz niżej — nie-hybrydowe MoE:
+  KV-tiering tylko dla hybrydy `qwen35moe` (patrz niżej - nie-hybrydowe MoE:
   OLMoE/qwen3moe → jawny Unsupported, bo brak ścieżki staged-attention decode),
   tylko single-stream decode (batched/`--max-active`>1 → jawny Unsupported).
   Prefill przetwarza całą paczkę naraz; decode jeden token/krok (wybór ekspertów
@@ -869,20 +869,20 @@ onnxruntime (|Δ| ~1e-6, tol 1e-3). Model VAD można wskazać przez
   permute/unpermute i batched-MoE decode.
 - Warstwy MTP/NextN (`nextn_predict_layers`) są pomijane w podstawowej generacji.
 
-### qwen35moe (Qwen3.6-35B-A3B, hybrid SSM+MoE) — DZIAŁA E2E
+### qwen35moe (Qwen3.6-35B-A3B, hybrid SSM+MoE) - DZIAŁA E2E
 
 `forge run test-models/gguf/qwen36-moe.gguf "The capital of France is" -n 32
 --temp 0 --weights-pool-gb 20 --ctx 4096` → „The capital of France is Paris."
 (spójny angielski). W trybie `--chat` (model myślący) strumień greedy jest
 identyczny co do znaku z `llama-cli`. Decode ~17 tok/s na RTX 4090 (ścieżka
-correctness-first — host round-tripy per warstwa, bez grafu/wsadu; llama.cpp
-~194 tok/s — optymalizacja to follow-up).
+correctness-first - host round-tripy per warstwa, bez grafu/wsadu; llama.cpp
+~194 tok/s - optymalizacja to follow-up).
 
 - **Loader** (`weights.rs::load_hybrid`): per-`LayerKind`; warstwa DeltaNet
   ładuje in-proj (`attn_qkv`)/conv1d (f16)/`ssm_dt`+`ssm_a` (f16)/beta+alpha
-  proj/`ssm_norm`/out-proj; atencja — bramkowane Q (split, bez fuzji) + QK-norm;
+  proj/`ssm_norm`/out-proj; atencja - bramkowane Q (split, bez fuzji) + QK-norm;
   MoE z bramką shared expert (`ffn_gate_inp_shexp`). Tabela embeddingów trzymana
-  host-side (gather per token) — 22 GB kwantowanych wag mieści się w VRAM 24 GB.
+  host-side (gather per token) - 22 GB kwantowanych wag mieści się w VRAM 24 GB.
 - **Stan SSM** (`Model.hybrid_states`): pula rezydentnych slotów per sekwencja;
   każdy przechowuje `[n_v_heads, d_state, d_state]` f32 oraz okno conv
   `[conv_dim, d_conv-1]` f16 dla każdej warstwy DeltaNet. Lease zawiera numer
@@ -899,13 +899,13 @@ correctness-first — host round-tripy per warstwa, bez grafu/wsadu; llama.cpp
   out-proj), MoE + bramkowany shared expert. Prefill = sekwencyjny scan
   rekurencyjny; decode = 1 token/krok. Ograniczenia jak MoE (KV f16, single-stream).
 - **KV-tiering / KVFlash DZIAŁA** (jedyne MoE, które tieruje). Kluczowy fakt
-  architektoniczny: z 41 warstw tylko ~10 to ATENCJA (paged KV) — 30 warstw
+  architektoniczny: z 41 warstw tylko ~10 to ATENCJA (paged KV) - 30 warstw
   DeltaNet trzyma rezydentny stan SSM, który NIGDY nie jest paged/spillowany.
   `TierManager` dostaje listę indeksów warstw atencji (`layer_kinds` filtrowane po
   `Attention`) i pakuje chunki tylko z tych ~10 warstw (kompaktowy indeks warstwy),
   więc ślad KV tieringu jest ~4× mniejszy niż dla modelu czysto-atencyjnego.
   `hybrid_attn_mixer` przyjmuje `AttnSrc`: `Paged` (rezydentny paged KV) albo
-  `Staged` (pełny kontekst warstwy strumieniowany ze slabów tieru — te same
+  `Staged` (pełny kontekst warstwy strumieniowany ze slabów tieru - te same
   kernele/kolejność, więc tokeny greedy są bit-identyczne z przebiegiem bez tieru).
   Prefill (`prefill_hybrid`) i decode (`step_streamed`) są tier-świadome:
   `tier_ensure_capacity` spilluje najzimniejsze strony atencji przed `kv.grow`, a
@@ -916,7 +916,7 @@ correctness-first — host round-tripy per warstwa, bez grafu/wsadu; llama.cpp
   Uruchomienie: `forge run qwen36-moe.gguf "…" -n 24 --temp 0 --weights-pool-gb 20
   --ctx 4096 --kvflash --kv-hot-pages 64`.
 
-### qwen35moe — szczegóły rejestru/kerneli
+### qwen35moe - szczegóły rejestru/kerneli
 
 - **Rejestr architektury** jest wpięty (`forge-formats`): detekcja z GGUF,
   reguła warstw hybrydowych (`(idx+1)%full_attention_interval==0` → pełna
@@ -929,7 +929,7 @@ correctness-first — host round-tripy per warstwa, bez grafu/wsadu; llama.cpp
   (warstwa 40). Atencja: `head_dim=256`, bramkowane wyjście Q (`wq` szerokości
   `head_dim*n_heads*2`), per-head QK-norm.
 - **Referencja CPU Gated-DeltaNet** (`forge-formats::deltanet`): causal conv1d,
-  reguła delta z bramkowaniem (krok autoregresyjny), gated-RMSNorm — numeryczne
+  reguła delta z bramkowaniem (krok autoregresyjny), gated-RMSNorm - numeryczne
   oracle dla kernela/silnika.
 - **Kernele Mojo GOTOWE i zwalidowane** (`kernels/mojo/src/deltanet.mojo`,
   hd256 w `attention.mojo`/`prefill.mojo`, partial M-RoPE w `rope.mojo`):
@@ -978,18 +978,18 @@ i `1`; inne wartości bezpiecznie wybierają fallback.
 ## Ograniczenia znane (uczciwie)
 
 - Tryby rot (`rot4`/`rot3`) KV: tylko single-stream decode (batched → jawny
-  Unsupported); decode ~1.5× wolniejszy od f16 — wartość to pamięć/max-ctx.
+  Unsupported); decode ~1.5× wolniejszy od f16 - wartość to pamięć/max-ctx.
 - Kontekst ponad VRAM wymaga `--kv-tier ram|nvme` (sekcja KV tiering wyżej);
   prędkość streamed decode ogranicza PCIe (~0.7 GB KV na token przy 8k na
-  modelu 7B f16-KV — rośnie liniowo z głębokością).
+  modelu 7B f16-KV - rośnie liniowo z głębokością).
 - Tokenizer HF (`tokenizer.json`) jest używany z wbudowanymi ustawieniami
-  truncation modelu — np. snapshot Bielika przycina pojedyncze `encode` do
+  truncation modelu - np. snapshot Bielika przycina pojedyncze `encode` do
   2048 tokenów; długie prompty składaj z kawałków (patrz
   `examples/kv_tier_longctx.rs`).
 - ONNX: niewspierany (planowany). TTS: brak silnika (planowany).
 - MoE: tylko single-stream decode + KV f16 (patrz sekcja MoE). Hybrydy SSM+MoE
   (Qwen3.6 `qwen35moe`) generują E2E, ale ścieżka jest correctness-first
-  (~17 tok/s, host round-tripy per warstwa, bez grafu/wsadu — patrz sekcja
+  (~17 tok/s, host round-tripy per warstwa, bez grafu/wsadu - patrz sekcja
   qwen35moe). Target i MTP mają izolowane sloty per sekwencja oraz wspólny paged
   cache MTP. Dwie niespekulacyjne sekwencje targetu używają B2 ze wspólnymi
   batch GEMM FFN i głowy logits; mixery zachowują osobne sloty DeltaNet. Native
@@ -998,5 +998,5 @@ i `1`; inne wartości bezpiecznie wybierają fallback.
   tiering lub inny niespełniony warunek wybiera seryjny fallback przed zmianą KV.
 - `logprobs`/`echo`/`n>1`: obsługiwane tylko na ścieżce non-streaming (streaming
   przy `n>1` lub completions z `echo`/`logprobs` = 400). Streaming chat NIE dokłada
-  `logprobs` do delt (parser reorganizuje tekst — token↔delta nie są 1:1). Prompt-token
+  `logprobs` do delt (parser reorganizuje tekst - token↔delta nie są 1:1). Prompt-token
   logprobs przy `echo` mają `null` (pozycje prefill nie są punktowane osobno).

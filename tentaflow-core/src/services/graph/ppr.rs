@@ -1,13 +1,13 @@
-// ===== Plik: services/graph/ppr.rs — Personalized PageRank w Rust nad CSR =====
+// ===== Plik: services/graph/ppr.rs - Personalized PageRank w Rust nad CSR =====
 //
 // Cozo ma wbudowany PageRank, ale BEZ wektora personalizacji (potwierdzone w
 // źródle spike'a). MemGraphRAG §4.3.3 wymaga PPR z `P_init` skupionym na seed-
 // subgrafie, więc liczymy go tu: bounded power-iteration nad CSR wyeksportowanym
-// z Cozo (`backend::export_edges`). Funkcja jest REALNA (nie stub) — pełne
+// z Cozo (`backend::export_edges`). Funkcja jest REALNA (nie stub) - pełne
 // wpięcie host-fn `graph_ppr_v1` przychodzi w slice B1.
 //
 // Model: na każdym kroku masa `damping` jest rozprowadzana po out-krawędziach
-// PROPORCJONALNIE DO WAGI krawędzi (graf faktów jest ważony — poprawka codex
+// PROPORCJONALNIE DO WAGI krawędzi (graf faktów jest ważony - poprawka codex
 // pkt 7), a `(1 - damping)` teleportuje z powrotem na wektor personalizacji
 // (seedy). Węzły bez out-krawędzi (dangling) oddają swoją masę z powrotem do
 // teleportacji (rozłożoną wg wektora personalizacji), żeby zachować sumę
@@ -28,7 +28,7 @@ pub type PprScores = Vec<(String, f64)>;
 ///   * indeksy poza zakresem `< n` są ignorowane,
 ///   * powtórzone indeksy są deduplikowane przez SUMOWANIE wag (ten sam węzeł
 ///     podany dwa razy = jedna kotwica o połączonej wadze, nie podwójny teleport),
-///   * wagi `<= 0` (oraz NaN) są odfiltrowane — kotwica bez dodatniej masy nie
+///   * wagi `<= 0` (oraz NaN) są odfiltrowane - kotwica bez dodatniej masy nie
 ///     personalizuje teleportu,
 ///   * po czyszczeniu wagi są normalizowane do sumy 1 (zachowanie sumy
 ///     prawdopodobieństwa).
@@ -38,7 +38,7 @@ pub type PprScores = Vec<(String, f64)>;
 /// `iters` to liczba iteracji power-iteration.
 ///
 /// UWAGA: ta funkcja jest niskopoziomowa i celowo NIE rozróżnia „seedów nie
-/// podano" od „podano same nieznane id" — z jej perspektywy oba to pusty wektor
+/// podano" od „podano same nieznane id" - z jej perspektywy oba to pusty wektor
 /// → uniform. Rozróżnienie semantyczne (retrieval z jawnymi kotwicami: same
 /// nieznane seedy → PUSTY wynik, nie uniform) egzekwuje `GraphManager::ppr`
 /// PRZED wywołaniem tej funkcji.
@@ -82,7 +82,7 @@ pub fn personalized_pagerank(
 
     for _ in 0..iters {
         let mut next = vec![0.0f64; n];
-        // Masa z węzłów dangling (brak out-krawędzi lub zerowa suma wag) —
+        // Masa z węzłów dangling (brak out-krawędzi lub zerowa suma wag) -
         // rozdzielana wg teleportacji.
         let mut dangling_mass = 0.0f64;
 

@@ -1,4 +1,4 @@
-# ===== File: test_rotkv.mojo — end-to-end GPU gate for rotational KV attention =====
+# ===== File: test_rotkv.mojo - end-to-end GPU gate for rotational KV attention =====
 # Packs synthetic paged K/V through kv_pack_rot (rot4 / rot3), runs the
 # rotational decode-attention kernel attn_decode_rot, and compares its output
 # against an exact f64 reference softmax attention over the ORIGINAL K/V. This

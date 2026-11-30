@@ -1,4 +1,4 @@
-// ============ File: services/vector/namespace.rs — per-(org, addon) namespace registry (F1c P3 + F2 P1.c) ============
+// ============ File: services/vector/namespace.rs - per-(org, addon) namespace registry (F1c P3 + F2 P1.c) ============
 //
 // Owns a process-wide `(org_id, addon_id, namespace) -> Arc<UsearchBackend>`
 // cache keyed by `dashmap` for lock-free reads on hot lookup paths. Each open
@@ -168,14 +168,14 @@ fn namespace_file_path(org_id: &str, addon_id: &str, namespace: &str) -> Result<
 
 /// Validates a caller-supplied directory for creating a data collection (vector:
 /// `get_or_create_at` / `*_with_quota`; graph:
-/// `GraphManager::ensure_collection_at`). It must be absolute and free of `..` —
+/// `GraphManager::ensure_collection_at`). It must be absolute and free of `..` -
 /// the path is later joined with a file name and stored in
 /// `addon_vector_namespaces` / `addon_graph_collections` as the durable source of
 /// truth about where the data lives, so a traversal would persist data outside
 /// the data area for good.
 ///
 /// Wartosc jest emitowana przez serwer (rejestr projektow), nie przez wolajacego
-/// addona — to zabezpieczenie w glab, nie jedyna bariera.
+/// addona - to zabezpieczenie w glab, nie jedyna bariera.
 pub(crate) fn validate_custom_dir(dir: &Path) -> Result<()> {
     if !dir.is_absolute() {
         return Err(VectorError::Db(format!(
@@ -246,7 +246,7 @@ impl Default for VectorBackendConfig {
     }
 }
 
-/// 12 znakow hex z SHA-256 — deterministyczny, charset-safe segment nazwy.
+/// 12 znakow hex z SHA-256 - deterministyczny, charset-safe segment nazwy.
 fn hash12(s: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(s.as_bytes());
@@ -255,7 +255,7 @@ fn hash12(s: &str) -> String {
 
 /// Stabilna, charset-safe nazwa kolekcji Milvus. Milvus wymaga
 /// `^[A-Za-z_][A-Za-z0-9_]{0,254}$`. Skladamy `v_o_<orghash>_a_<addonhash>_n_<nshash>`
-/// (hash org/addon/namespace) — ten addon w dwoch tenantach NIGDY nie dzieli
+/// (hash org/addon/namespace) - ten addon w dwoch tenantach NIGDY nie dzieli
 /// kolekcji, a addon_id==instancja daje izolacje miedzy instancjami. (Crate
 /// milvus-sdk-rust nie wspiera wyboru bazy, wiec izolacja jest na poziomie nazwy
 /// kolekcji zamiast osobnej bazy per org.) `override` doklejany jako bezpieczny
@@ -297,7 +297,7 @@ fn remote_service_ref(cfg: &VectorBackendConfig) -> Option<&VectorServiceRef> {
     cfg.service_ref.as_ref().filter(|sr| !sr.node_id.is_empty())
 }
 
-/// Result of [`NamespaceManager::reconcile_namespace`] — the metadata columns
+/// Result of [`NamespaceManager::reconcile_namespace`] - the metadata columns
 /// added and dropped to bring the live collection in line with the manifest.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReconcileReport {
@@ -322,7 +322,7 @@ struct NamespaceKey {
 pub struct NamespaceManager {
     pool: DbPool,
     backends: DashMap<NamespaceKey, Arc<dyn VectorBackend>>,
-    /// Override for the on-disk root — production uses `dirs::home_dir()`;
+    /// Override for the on-disk root - production uses `dirs::home_dir()`;
     /// tests inject a tempdir to avoid polluting `~`.
     root_override: Option<PathBuf>,
     /// Mesh transport for remote (`service_ref` with a non-empty `node_id`)
@@ -362,7 +362,7 @@ impl NamespaceManager {
         *self.remote_transport.write() = Some(transport);
     }
 
-    /// True once the mesh transport is wired — i.e. remote (`node_id`) backends
+    /// True once the mesh transport is wired - i.e. remote (`node_id`) backends
     /// can be built. The picker uses this to refuse a remote `service_ref` while
     /// the mesh is not yet up, instead of saving a config that fails on use.
     pub fn remote_transport_ready(&self) -> bool {
@@ -372,13 +372,13 @@ impl NamespaceManager {
     /// Drop every cached open backend for `addon_id`. Called after the vector
     /// backend config changes so the next access rebuilds against the new config
     /// (zvec ⇄ local Milvus ⇄ remote Milvus) without a process restart. The
-    /// on-disk zvec data and remote collections are untouched — only the
+    /// on-disk zvec data and remote collections are untouched - only the
     /// in-memory handle cache is cleared.
     pub fn invalidate_addon(&self, addon_id: &str) {
         self.backends.retain(|k, _| k.addon_id != addon_id);
     }
 
-    /// Zrzuca WSZYSTKIE otwarte backendy (migracja katalogu danych addonow —
+    /// Zrzuca WSZYSTKIE otwarte backendy (migracja katalogu danych addonow -
     /// uchwyty plikowe musza byc zamkniete przed przeniesieniem katalogu).
     /// Nastepny dostep otwiera indeks z nowej lokalizacji zapisanej w bazie.
     pub fn invalidate_all(&self) {
@@ -412,7 +412,7 @@ impl NamespaceManager {
 
     /// Strukturalny config backendu wektorowego instancji. BRAK configu =>
     /// domyslny (zvec). Obecny ale NIEPOPRAWNY JSON => blad (nie cichy fallback
-    /// na zvec — inaczej literowka w configu Milvus tworzylaby pusty namespace
+    /// na zvec - inaczej literowka w configu Milvus tworzylaby pusty namespace
     /// zvec i dane wygladalyby na utracone).
     fn vector_config(&self, addon_id: &str) -> Result<VectorBackendConfig> {
         // Czytamy raw (BEZ filtra pustych z addon_cfg), zeby odroznic brak wiersza
@@ -484,7 +484,7 @@ impl NamespaceManager {
 
     /// Build a `RemoteMeshVectorBackend` proxying ops to the Milvus owned by
     /// `sr.node_id`. Ungated on purpose: the client only ships CBOR over the
-    /// mesh and never links the Milvus SDK — so a node without `vector-milvus`
+    /// mesh and never links the Milvus SDK - so a node without `vector-milvus`
     /// can still use another node's Milvus. The owner connects to its loopback.
     #[allow(clippy::too_many_arguments)]
     fn build_remote_milvus(
@@ -586,7 +586,7 @@ impl NamespaceManager {
                 })?;
                 self.resolve_local_milvus_endpoint(sr).ok_or_else(|| {
                     VectorError::Backend(format!(
-                        "addon {addon_id}: serwis Milvus '{}' nie znaleziony / nieosiagalny na tym nodzie",
+                        "addon {addon_id}: serwis Milvus '{}' nie znaleziony / nieosiągalny na tym nodzie",
                         sr.service_id
                     ))
                 })
@@ -599,7 +599,7 @@ impl NamespaceManager {
 
     /// Lokalny serwis Milvus -> endpoint_url. Slice-1 obsluguje TYLKO lokalny
     /// node: puste `node_id` == ten node. Niepuste `node_id` => ref zdalny, brak
-    /// resolucji tu (mesh discovery w nastepnym slice) — to chroni przed
+    /// resolucji tu (mesh discovery w nastepnym slice) - to chroni przed
     /// trafieniem zdalnego `service_id` w lokalny wiersz o tym samym i64 id.
     /// Filtr: engine 'milvus', niespauzowany, status running/degraded, endpoint set.
     #[cfg(feature = "vector-milvus")]
@@ -649,7 +649,7 @@ impl NamespaceManager {
 
     /// Returns the namespace handle, opening (or creating) the backing index
     /// on first access. If a DB row for `(org_id, addon_id, namespace)`
-    /// exists, its dim/metric must match the caller-supplied values —
+    /// exists, its dim/metric must match the caller-supplied values -
     /// mismatch is an `Err` (an addon is not allowed to silently reshape an
     /// existing index).
     pub fn get_or_create(
@@ -674,7 +674,7 @@ impl NamespaceManager {
     /// per-(org, addon) quotas are identical to `get_or_create`.
     ///
     /// If the namespace already EXISTS (DB row present), `custom_dir` is
-    /// ignored and the persisted `file_path` wins — the row is the single
+    /// ignored and the persisted `file_path` wins - the row is the single
     /// source of truth for where the data lives (`load_row` opens by it), so
     /// honoring a different directory on reopen would fork the collection and
     /// make the existing vectors look lost. Same-arguments reopen therefore
@@ -814,7 +814,7 @@ impl NamespaceManager {
         Ok(entry.value().clone())
     }
 
-    /// Lookup without creation — used by `vector_search_v1` / `vector_delete_v1`.
+    /// Lookup without creation - used by `vector_search_v1` / `vector_delete_v1`.
     pub fn get(
         &self,
         org_id: &str,
@@ -847,7 +847,7 @@ impl NamespaceManager {
     }
 
     /// Whether the namespace stores sparse vectors beside the dense ones;
-    /// `None` when it does not exist yet. Fixed at creation — a collection
+    /// `None` when it does not exist yet. Fixed at creation - a collection
     /// cannot gain the sparse field later.
     pub fn stores_sparse(
         &self,
@@ -885,7 +885,7 @@ impl NamespaceManager {
 
     /// Transactional upsert scoped to `(org_id, addon_id)`. Checks the
     /// per-tenant quota, runs the backend upsert (which persists internally),
-    /// and bumps the cached `count` row — all under a single `IMMEDIATE`
+    /// and bumps the cached `count` row - all under a single `IMMEDIATE`
     /// SQLite transaction so two concurrent upserts at the cap cannot both
     /// succeed.
     ///
@@ -893,7 +893,7 @@ impl NamespaceManager {
     ///
     /// `create_dir` dziala jak w [`Self::get_or_create_at`]: wskazuje katalog dla
     /// przestrzeni, ktora jeszcze NIE istnieje (wlasciciel spoza drzewa addonow,
-    /// np. projekt). Dla istniejacego wiersza jest ignorowany — zrodlem prawdy o
+    /// np. projekt). Dla istniejacego wiersza jest ignorowany - zrodlem prawdy o
     /// lokalizacji zostaje zapisany `file_path`.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_with_quota(
@@ -1209,7 +1209,7 @@ impl NamespaceManager {
     /// Reconcile the live schema of one namespace against the addon's currently
     /// declared `[[vector_namespace]].fields`. Called on addon update. Adds new
     /// columns, drops removed ones, and rebuilds a column whose type changed
-    /// (drop + add — the stored values are incompatible with the new type). A
+    /// (drop + add - the stored values are incompatible with the new type). A
     /// namespace with no DB row yet is a no-op: it will be created with the new
     /// schema on first use. Returns the applied diff for auditing.
     pub fn reconcile_namespace(
@@ -1300,7 +1300,7 @@ impl NamespaceManager {
         Ok(())
     }
 
-    /// Admin op — drops both the DB row and the on-disk file. Not exposed to
+    /// Admin op - drops both the DB row and the on-disk file. Not exposed to
     /// addons (no host function); reached from the CLI in a later phase.
     /// Idempotent: missing row / missing file are both treated as success so
     /// the operation can be retried after a partial failure.
@@ -1477,7 +1477,7 @@ mod tests {
             be.save().unwrap();
 
             // The persisted file_path must live under custom_dir, NOT the
-            // manager root — that is the whole point of the variant.
+            // manager root - that is the whole point of the variant.
             let conn = pool.read().unwrap();
             let p: String = conn
                 .query_row(
@@ -1638,12 +1638,12 @@ mod tests {
 
     #[test]
     fn test_cross_org_get_returns_not_found() {
-        // F2 P1.c — same addon_id + namespace lookup under a different org
+        // F2 P1.c - same addon_id + namespace lookup under a different org
         // must NOT see the other tenant's namespace. The SQL WHERE clause is
         // `addon_id = ? AND namespace = ? AND org_id = ?`; the migration v32
         // PK `(addon_id, namespace)` still applies, so the production
         // assumption is that no two orgs share the same literal `addon_id`
-        // (per-org install paths in P1.b enforce this — `addon_data_dir`
+        // (per-org install paths in P1.b enforce this - `addon_data_dir`
         // composes org_id into the path). The test below exercises the SQL
         // org_id filter directly: even with the row physically present in
         // org A, a lookup under org B sees nothing.
@@ -2105,7 +2105,7 @@ mod tests {
     }
 
     /// `create_dir` w scieżce quota-upsert tworzy przestrzen U SIEBIE, a nie w
-    /// drzewie addonow — to jest cala mechanika, ktora pozwala jednemu flow
+    /// drzewie addonow - to jest cala mechanika, ktora pozwala jednemu flow
     /// obsluzyc wlasciciela spoza tego drzewa (projekt).
     #[test]
     fn upsert_with_quota_creates_namespace_in_custom_dir() {

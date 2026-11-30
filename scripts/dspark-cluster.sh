@@ -1,5 +1,5 @@
 #!/bin/bash
-# ===== File: scripts/dspark-cluster.sh — manual 2-node vLLM launcher for tuning =====
+# ===== File: scripts/dspark-cluster.sh - manual 2-node vLLM launcher for tuning =====
 # Runs the same cluster TentaFlow's distributed deploy would, but directly from
 # the native bundle, so a flag change costs seconds instead of a wizard walk plus
 # the P0-P6 phase chain. Benchmarking and tuning ONLY -- production goes through
@@ -44,17 +44,17 @@ UTIL="${UTIL:-0.80}"
 # validates against. nvfp4_ds_mla is a third-party dtype that upstream does not
 # thread through its ~20 layout decisions, so it silently degrades to bf16 rows.
 KVDTYPE="${KVDTYPE:-fp8_ds_mla}"
-# "dspark" albo "off" — do izolowania bledow dispatchu kerneli.
+# "dspark" albo "off" - do izolowania bledow dispatchu kerneli.
 SPEC="${SPEC:-off}"
-# "on"/"off" — parsery reasoning/tool-call dzialaja per token w strumieniu.
+# "on"/"off" - parsery reasoning/tool-call dzialaja per token w strumieniu.
 PARSERS="${PARSERS:-on}"
-# "on"/"off" — async scheduling rozdziela execute_model i sample_tokens na osobne
+# "on"/"off" - async scheduling rozdziela execute_model i sample_tokens na osobne
 # RPC; zawieszenia widzimy wlasnie w sample_tokens.
 ASYNC="${ASYNC:-on}"
-# "on"/"off" — cache prefiksow; czesciowe trafienie + prefill w kawalkach to
+# "on"/"off" - cache prefiksow; czesciowe trafienie + prefill w kawalkach to
 # najlepszy kandydat na zrodlo pelzania przy promptach > max-num-batched-tokens.
 PREFIX="${PREFIX:-on}"
-# "on"/"off" — grafy CUDA. Zawis siedzi w cudaEventSynchronize po async D2H
+# "on"/"off" - grafy CUDA. Zawis siedzi w cudaEventSynchronize po async D2H
 # copy; grafy sa ostatnia warstwa, ktora moze na to wplywac.
 GRAPHS="${GRAPHS:-off}"
 BREAKABLE="${BREAKABLE:-1}"
@@ -216,7 +216,7 @@ mkdir -p "$CACHE_DIR"
 
 case "$cmd" in
   up)
-    [ -x "$VENV/bin/vllm" ] || { echo "brak bundla: $VENV — uruchom scripts/build-vllm-spark-venv.sh"; exit 1; }
+    [ -x "$VENV/bin/vllm" ] || { echo "brak bundla: $VENV - uruchom scripts/build-vllm-spark-venv.sh"; exit 1; }
     echo "profil: tp=$TP pp=$PP util=$UTIL seqs=$SEQS capture=$CAPTURE maxlen=$MAXLEN batched=$BATCHED k=$KVEC kv=$KVDTYPE spec=$SPEC parsery=$PARSERS async=$ASYNC prefix=$PREFIX grafy=$GRAPHS breakable=$BREAKABLE"
     "$0" down >/dev/null 2>&1
     # Worker pierwszy: head binduje TCPStore master i od razu szuka rankow.

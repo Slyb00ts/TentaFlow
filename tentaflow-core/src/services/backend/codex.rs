@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/backend/codex.rs — ChatGPT subscription backend (Codex)
+// File: services/backend/codex.rs - ChatGPT subscription backend (Codex)
 //
 // Drives a ChatGPT Plus/Pro plan via OpenAI's Codex backend instead of a
 // pay-per-token API key. Mirrors how OpenAI's own `codex` CLI authenticates and
@@ -143,7 +143,7 @@ fn now_secs() -> u64 {
 async fn refresh(client: &reqwest::Client, creds: &mut CodexCreds) -> Result<()> {
     let refresh_token = creds.refresh_token.clone().ok_or_else(|| CoreError::BackendError {
         backend_url: OAUTH_TOKEN_URL.to_string(),
-        message: "subscription access token expired and no refresh_token is present — re-run `codex login` and paste the full ~/.codex/auth.json".to_string(),
+        message: "subscription access token expired and no refresh_token is present - re-run `codex login` and paste the full ~/.codex/auth.json".to_string(),
         source: None,
     })?;
     let resp = client
@@ -387,7 +387,7 @@ pub async fn list_models(blob: &str) -> Result<Vec<crate::services::providers::P
     if creds.access_token.is_empty() {
         return Err(CoreError::BackendError {
             backend_url: CHATGPT_CODEX_MODELS_URL.to_string(),
-            message: "no subscription access token — sign in again".to_string(),
+            message: "no subscription access token - sign in again".to_string(),
             source: None,
         }
         .into());
@@ -667,7 +667,7 @@ pub async fn chat_completion_stream(
                 }
             }
         }
-        // Stream ended without an explicit response.completed — emit a stop
+        // Stream ended without an explicit response.completed - emit a stop
         // without usage rather than guessing token counts.
         yield Ok(finish_chunk(&id, &model, created, None));
     };

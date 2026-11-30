@@ -1,11 +1,11 @@
-// ===== File: events/db.rs — dedicated SQLite pool + migrations for the event log =====
+// ===== File: events/db.rs - dedicated SQLite pool + migrations for the event log =====
 //
 // The timeline lives in `<data>/events.db`, NOT in `tentaflow.db`. The deciding
 // argument is not file size: the main database has ONE writer connection and
-// every write serialises on it (`db/mod.rs` — `write()` hands out the single
+// every write serialises on it (`db/mod.rs` - `write()` hands out the single
 // writer connection from under a `Mutex`). An event log is high-frequency, so
 // in the main database it would contend for that lock with settings, flows,
-// agents and audit writes. The literal precedent is `code_studio/workspace_db.rs` —
+// agents and audit writes. The literal precedent is `code_studio/workspace_db.rs` -
 // runtime state of a single node, written constantly, outside the Sync Ledger.
 //
 // ONE file per node, not per session (§2.2): the browser asks across origins,
@@ -18,12 +18,12 @@
 // and it reads every one of them from the MAIN pool, so a table in a different
 // file with no descriptor is unreachable to it.
 // `no_table_of_the_event_log_is_a_core_sync_table` in `store.rs` pins the half
-// that is assertable — no table of this file carries a descriptor. The other
+// that is assertable - no table of this file carries a descriptor. The other
 // half is structural: the ledger reads the main pool, and this is another file.
 //
 // The file gets its own READ POOL for the same reason it got its own file.
 // `Db::from_connection` builds a pool of one connection, and `Db::read()`
-// without a read pool hands back the WRITER MUTEX — so a browser query would
+// without a read pool hands back the WRITER MUTEX - so a browser query would
 // serialise against every append and every append behind the browser, worse
 // than the main database this log moved out of. `Db::with_read_pool` opens the
 // readers WAL already permits; the writer stays single, which is what invariant
@@ -73,8 +73,8 @@ pub fn checkpoint_wal() -> Result<()> {
 /// call leaves the original pool in place and returns it.
 ///
 /// The read pool is built AFTER the pragmas and the migrations: its
-/// connections open read-only, so they would find no schema — and no WAL
-/// journal mode — on a file the writer has not prepared yet.
+/// connections open read-only, so they would find no schema - and no WAL
+/// journal mode - on a file the writer has not prepared yet.
 pub fn init(db_path: &Path) -> Result<DbPool> {
     if let Some(existing) = EVENTS_POOL.get() {
         return Ok(existing.clone());
@@ -97,8 +97,8 @@ pub fn init(db_path: &Path) -> Result<DbPool> {
 
 /// `auto_vacuum` is set FIRST and in its own statement on purpose: SQLite only
 /// honours a change of it on a database that still has no tables (otherwise it
-/// takes a full `VACUUM`), so batching it after `journal_mode` — or after the
-/// migrations — would silently leave the file on `NONE`. Incremental rather
+/// takes a full `VACUUM`), so batching it after `journal_mode` - or after the
+/// migrations - would silently leave the file on `NONE`. Incremental rather
 /// than full: retention deletes in bulk and the freed pages are reclaimed by
 /// the sweeper's `incremental_vacuum` instead of by a stop-the-world rewrite.
 fn apply_pragmas(conn: &Connection) -> Result<()> {
@@ -120,8 +120,8 @@ fn apply_pragmas(conn: &Connection) -> Result<()> {
 /// process-wide pool. Every test gets its own file this way, and the writer
 /// stays a function of the pool it is handed rather than of global state.
 ///
-/// Same shape as [`init`] — pragmas, migrations, then the read pool over the
-/// prepared file — so a test exercises the pool production actually runs on.
+/// Same shape as [`init`] - pragmas, migrations, then the read pool over the
+/// prepared file - so a test exercises the pool production actually runs on.
 pub fn open_pool_at(db_path: &Path) -> Result<DbPool> {
     if let Some(parent) = db_path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -169,7 +169,7 @@ const MIGRATIONS: &[(i64, &str)] = &[(1, INITIAL_SCHEMA)];
 /// §2.3, verbatim, plus the audit outbox.
 ///
 /// `PRIMARY KEY (run_id, seq)` is load-bearing and not decoration. Concurrent
-/// writers are handled by the IMMEDIATE transaction `store::append` opens —
+/// writers are handled by the IMMEDIATE transaction `store::append` opens -
 /// they queue and each allocates its own `seq`. The key catches the other case:
 /// a writer that allocated `MAX(seq) + 1` OUTSIDE its transaction writes on a
 /// fresh snapshot, which SQLite is happy to accept, and only the constraint
@@ -177,20 +177,20 @@ const MIGRATIONS: &[(i64, &str)] = &[(1, INITIAL_SCHEMA)];
 /// (invariant 2).
 ///
 /// The outbox deliberately carries NO foreign key to `run_events`. Its row is
-/// self-contained — everything `audit_log` needs is in `payload_json` — so the
+/// self-contained - everything `audit_log` needs is in `payload_json` - so the
 /// timeline's retention sweep can delete an event without touching an audit
 /// obligation that has not been delivered yet. A cascade would let a
 /// diagnostic-grade retention term destroy a compliance-grade record; a
 /// `RESTRICT` would let one stuck row block the whole sweep. §2.8: the
-/// asymmetry is the point — the audit trail may not lose an entry, the
+/// asymmetry is the point - the audit trail may not lose an entry, the
 /// timeline may lose its tail.
 ///
 /// `org_id` is NULLABLE by decision. Retention terms are resolved per
 /// organisation, so a row that cannot name its tenant cannot be purged on that
-/// tenant's term — but a run genuinely started by no tenant exists: camera
+/// tenant's term - but a run genuinely started by no tenant exists: camera
 /// ingest, the scheduler and internal maintenance carry `FlowRequestMeta.org_id
 /// = None`. `NOT NULL` would force those rows to name an organisation they do
-/// not belong to, and the only value available would be the default tenant —
+/// not belong to, and the only value available would be the default tenant -
 /// exactly the fabrication invariant 6 forbids. NULL therefore means "no
 /// organisation was minted for this run", and `retention.rs` gives that state
 /// its own explicit rule instead of guessing an owner.
@@ -247,7 +247,7 @@ mod tests {
     use crate::events::test_support::events_db;
 
     /// §2.3 is the contract another track writes SQL against, so it is asserted
-    /// against `sqlite_master` — what actually reached the file — and not
+    /// against `sqlite_master` - what actually reached the file - and not
     /// against the constant a few lines above.
     #[test]
     fn schema_matches_the_specification() {
@@ -303,7 +303,7 @@ mod tests {
             );
         }
 
-        // PRIMARY KEY (run_id, seq) — the constraint that refuses a `seq`
+        // PRIMARY KEY (run_id, seq) - the constraint that refuses a `seq`
         // allocated outside the insert transaction (invariant 2).
         let pk: Vec<String> = {
             let mut stmt = conn
@@ -319,8 +319,8 @@ mod tests {
         assert_eq!(pk, vec!["run_id".to_string(), "seq".to_string()]);
 
         // §2.3 specifies SIX indexes on `run_events` AND the columns of each.
-        // A name proves nothing on its own — an index on the wrong columns
-        // still answers to it — so every entry below is transcribed from
+        // A name proves nothing on its own - an index on the wrong columns
+        // still answers to it - so every entry below is transcribed from
         // `docs/DOKONCZENIE_RAG_I_ZDARZENIA.md` §2.3 and not from
         // `INITIAL_SCHEMA`, which would only compare the constant with itself.
         // The set is compared for EQUALITY, so an index nobody wrote down has
@@ -342,8 +342,8 @@ mod tests {
         // `origin` separates the indexes §2.3 writes out ('c') from the one
         // SQLite builds for `PRIMARY KEY (run_id, seq)` ('pk'), which has no
         // CREATE INDEX of its own and is asserted above through
-        // `pragma_table_info`. Anything else — a UNIQUE constraint smuggled
-        // into the table body, say — would show up here as a third class.
+        // `pragma_table_info`. Anything else - a UNIQUE constraint smuggled
+        // into the table body, say - would show up here as a third class.
         let index_list: Vec<(String, bool, String, bool)> = {
             let mut stmt = conn
                 .prepare(
@@ -434,7 +434,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             auto_vacuum, 2,
-            "auto_vacuum is {auto_vacuum}, expected 2 (INCREMENTAL) — retention \
+            "auto_vacuum is {auto_vacuum}, expected 2 (INCREMENTAL) - retention \
              deletes in bulk and would otherwise never return a page"
         );
     }

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: inference/mod.rs
-// Opis: Lokalna inferencja modeli LLM — trait InferenceEngine i manager.
+// Opis: Lokalna inferencja modeli LLM - trait InferenceEngine i manager.
 // =============================================================================
 
 #[cfg(feature = "inference-llamacpp")]
@@ -8,7 +8,7 @@ pub mod llamacpp;
 #[cfg(feature = "inference-llamacpp")]
 pub mod llama_aux;
 
-// MLX inference — implementacja przez Swift bridge (mlx-swift / MLXLLM).
+// MLX inference - implementacja przez Swift bridge (mlx-swift / MLXLLM).
 // Stary modul `mlx` (mlx-rs / mlx-models w Rust) zostal usuniety bo Rust port
 // mial bug w 4-bit forward pass: Bielik / Qwen generowaly losowe tokeny.
 #[cfg(feature = "inference-mlx")]
@@ -25,7 +25,7 @@ use std::path::Path;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-/// Globalny wspoldzielony InferenceManager — singleton per proces.
+/// Globalny wspoldzielony InferenceManager - singleton per proces.
 /// Uzywany przez handle_deploy_ws_native do ladowania modeli
 /// i przez Router (LocalInferenceHandler) do obslugi requestow in-process.
 static SHARED_INFERENCE: std::sync::OnceLock<Arc<RwLock<InferenceManager>>> =
@@ -50,7 +50,7 @@ pub struct ModelInfo {
     pub loaded: bool,
     pub vram_used_mb: u64,
     pub backend: String,
-    /// Wykryty szablon chatu — np. "chatml", "llama3", "plain"
+    /// Wykryty szablon chatu - np. "chatml", "llama3", "plain"
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_template: Option<String>,
 }
@@ -94,7 +94,7 @@ pub struct ChatConversation {
     pub enable_thinking: bool,
 }
 
-/// Ceiling on a single answer, in tokens. Not a product limit — a guard against
+/// Ceiling on a single answer, in tokens. Not a product limit - a guard against
 /// a model with a huge advertised window running away forever. Anything the
 /// model can hold below this is allowed in full.
 pub const RESPONSE_TOKEN_CEILING: u32 = 128_000;
@@ -123,7 +123,7 @@ impl Default for GenerateParams {
             // 1.0 = no-op (zgodnie z mlx-swift z iOS gdzie Bielik dziala czysto).
             // Dla 4-bit quantized modeli (Bielik 4.5B 4-bit, Qwen 0.8B 4-bit)
             // dodatkowy repeat_penalty na juz zdegradowanej kwantyzacja
-            // dystrybucji logitow rozwala koherencje — model losuje tokeny z
+            // dystrybucji logitow rozwala koherencje - model losuje tokeny z
             // calego corpusu zamiast trzymac sie watku.
             repeat_penalty: 1.0,
             stop_sequences: vec![],
@@ -186,7 +186,7 @@ impl GenerateParams {
 pub struct GenerateResult {
     pub text: String,
     pub tokens_generated: u32,
-    /// Tokeny na sekunde — liczone od momentu wygenerowania 1-szego tokena (bez prefill)
+    /// Tokeny na sekunde - liczone od momentu wygenerowania 1-szego tokena (bez prefill)
     pub tokens_per_second: f64,
     pub prompt_tokens: u32,
     pub stop_reason: StopReason,
@@ -211,7 +211,7 @@ pub enum StopReason {
 pub struct StreamToken {
     pub text: String,
     pub is_final: bool,
-    /// Powód zakończenia — ustawiany WYŁĄCZNIE na tokenie finalnym (is_final=true).
+    /// Powód zakończenia - ustawiany WYŁĄCZNIE na tokenie finalnym (is_final=true).
     /// `None` dla fragmentów. Pozwala konsumentowi zmapować realny finish_reason
     /// zamiast twardego "stop". Backendy, które nie znają powodu, ustawiają
     /// `Some(StopReason::EndOfText)` na finale.
@@ -238,7 +238,7 @@ pub struct StreamToken {
 
 /// Przepustowość prefillu w t/s. Pomiar silnika wygrywa: silnik zna realne
 /// granice faz swojego slotu, a zegar konsumenta łapie dodatkowo kolejkę kanału
-/// i harmonogram tokio. `engine_tps == 0.0` znaczy „silnik nie zmierzył" — tylko
+/// i harmonogram tokio. `engine_tps == 0.0` znaczy „silnik nie zmierzył" - tylko
 /// wtedy liczymy z okna prefillu. Jeden kontrakt dla KAŻDEGO silnika, żeby
 /// kolumny t/s z różnych backendów dało się porównywać.
 pub fn prefill_tps(engine_tps: f32, prompt_tokens: u32, prefill_secs: f32) -> f32 {
@@ -252,7 +252,7 @@ pub fn prefill_tps(engine_tps: f32, prompt_tokens: u32, prefill_secs: f32) -> f3
 }
 
 /// Przepustowość dekodowania w t/s, ta sama zasada co `prefill_tps`. Okno liczy
-/// N-1 interwałów między pierwszym a ostatnim tokenem — pierwszy token nie ma
+/// N-1 interwałów między pierwszym a ostatnim tokenem - pierwszy token nie ma
 /// poprzednika, więc wliczenie go zawyżałoby tempo.
 pub fn decode_tps(engine_tps: f32, completion_tokens: u32, decode_secs: f32) -> f32 {
     if engine_tps > 0.0 {
@@ -282,7 +282,7 @@ pub struct EmbeddingResult {
 }
 
 /// Snapshot deploy-time parametrow zwiazanych z aktywnym modelem.
-/// Wszystkie mapy `key → JSON value` — backend interpretuje per silnik
+/// Wszystkie mapy `key → JSON value` - backend interpretuje per silnik
 /// (np. llama-cpp czyta `ctx_size`/`n_gpu_layers`/`threads`/`batch_size`,
 /// MLX trzyma `default_max_tokens`/`default_temperature` jako request-
 /// time defaults). Empty snapshot = sensowne defaulty per backend.
@@ -293,7 +293,7 @@ pub struct DeployParamsSnapshot {
 }
 
 impl DeployParamsSnapshot {
-    /// Convenience: legacy `gpu_layers` jako pojedyncze pole — trzymane
+    /// Convenience: legacy `gpu_layers` jako pojedyncze pole - trzymane
     /// dla zachowania prostej sciezki migracji starych callerow ktorzy
     /// znaja tylko `gpu_layers`.
     pub fn with_gpu_layers(layers: Option<u32>) -> Self {
@@ -306,7 +306,7 @@ impl DeployParamsSnapshot {
     }
 }
 
-/// Interfejs silnika inferencji — implementowany przez backendy (llama.cpp, MLX)
+/// Interfejs silnika inferencji - implementowany przez backendy (llama.cpp, MLX)
 #[async_trait]
 pub trait InferenceEngine: Send + Sync {
     /// Nazwa backendu ("llamacpp", "mlx")
@@ -316,7 +316,7 @@ pub trait InferenceEngine: Send + Sync {
     fn supported_formats(&self) -> Vec<String>;
 
     /// Zaladuj model z podanej sciezki. `deploy_params` niesie typed
-    /// load-time tunables — llama-cpp czyta `ctx_size`/`n_gpu_layers`/
+    /// load-time tunables - llama-cpp czyta `ctx_size`/`n_gpu_layers`/
     /// `threads`/`batch_size`, MLX nic z load-time nie konsumuje
     /// (deploy defaults zyja przy modelu w `InferenceManager` i sa
     /// materializowane przy kazdym `generate`).
@@ -332,7 +332,7 @@ pub trait InferenceEngine: Send + Sync {
     /// Informacje o zaladowanym modelu (None jesli nie zaladowany)
     fn model_info(&self) -> Option<ModelInfo>;
 
-    /// Generuj tekst (blokujace — czeka na caly wynik)
+    /// Generuj tekst (blokujace - czeka na caly wynik)
     async fn generate(&self, params: GenerateParams) -> anyhow::Result<GenerateResult>;
 
     /// Generuj tekst ze streamingiem (zwraca kanal z tokenami)
@@ -341,10 +341,10 @@ pub trait InferenceEngine: Send + Sync {
         params: GenerateParams,
     ) -> anyhow::Result<mpsc::Receiver<StreamToken>>;
 
-    /// Oblicz embeddingi (opcjonalne — nie kazdy backend wspiera)
+    /// Oblicz embeddingi (opcjonalne - nie kazdy backend wspiera)
     async fn embeddings(&self, _params: EmbeddingParams) -> anyhow::Result<EmbeddingResult> {
         anyhow::bail!(
-            "Embeddingi nie sa obslugiwane przez backend {}",
+            "Embeddingi nie są obsługiwane przez backend {}",
             self.backend_name()
         )
     }
@@ -448,7 +448,7 @@ impl InferenceManager {
             },
         };
         let engine = Self::new_engine(backend)
-            .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostepny", backend))?;
+            .ok_or_else(|| anyhow::anyhow!("Backend '{}' nie jest dostępny", backend))?;
 
         self.unload_model(model_name).await?;
         let info = engine.load_model(model_path, &deploy_params).await?;
@@ -478,7 +478,7 @@ mod throughput_tests {
 
     #[test]
     fn engine_measurement_wins_over_wall_clock() {
-        // Zegar konsumenta dałby tu 4x mniej — pomiar silnika nie może przegrać.
+        // Zegar konsumenta dałby tu 4x mniej - pomiar silnika nie może przegrać.
         assert_eq!(prefill_tps(800.0, 512, 2.0), 800.0);
         assert_eq!(decode_tps(120.0, 101, 10.0), 120.0);
     }

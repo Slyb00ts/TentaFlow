@@ -1,10 +1,10 @@
-// ===== File: modules/tentabus/topic-creator.js — "Nowy topik" (T04): a three-step window over the topic list =====
+// ===== File: modules/tentabus/topic-creator.js - "Nowy topik" (T04): a three-step window over the topic list =====
 //
 // Step 1 names the topic, takes an optional description, picks what the
 // programs will send (the kinds this server can read,
 // `BusCapabilities.contentTypes`) and how many partitions it has; step 2 how long it keeps messages and how safely it writes them, with
 // the sentence about copies taken from the server's own resolution
-// (`defaultReplicationFactor` / `nodeCount` — the number `create_topic`
+// (`defaultReplicationFactor` / `nodeCount` - the number `create_topic`
 // will use, so the window never promises a different one); step 3 the
 // message pattern, offered only among patterns that fit the chosen content
 // and are not withdrawn, and the summary. The number of copies is never sent:
@@ -73,7 +73,7 @@ export function creatorContentTypes(contentTypes) {
 /**
  * Patterns a topic of `contentType` may be checked with: the right format
  * for that content, one this server can validate with (`schemaTypes`), and
- * not withdrawn — a withdrawn pattern cannot be chosen for a new topic.
+ * not withdrawn - a withdrawn pattern cannot be chosen for a new topic.
  */
 export function compatibleSchemas(subjects, contentType, schemaTypes) {
   const allowed = new Set(SCHEMA_TYPES_BY_KIND[contentKind(contentType)] || []);
@@ -96,7 +96,7 @@ export const MAX_COPIES = 3;
  * How many copies the new topic gets and why, from the server's resolution:
  * `many` (one per node), `capped` (more nodes than the most copies a topic
  * gets), `single` (one node, one copy) or `unknown` (a server that does not
- * say, or a number that rule does not explain — then no reason is given).
+ * say, or a number that rule does not explain - then no reason is given).
  */
 export function copiesPlan({ defaultReplicationFactor, nodeCount } = {}) {
   const count = Number(defaultReplicationFactor) || 0;
@@ -108,19 +108,19 @@ export function copiesPlan({ defaultReplicationFactor, nodeCount } = {}) {
   return { kind: 'unknown', count: 0, nodes };
 }
 
-/** "3 kopie" — the bold part of the copies sentence. */
+/** "3 kopie" - the bold part of the copies sentence. */
 export function copiesCount(plan) {
   return T('topics.creator.copies_count', { count: fmtCount(plan.count), n: plan.count });
 }
 
-/** "bo w tej instancji są 3 nody" — the reason part, shared by step 2 and the summary. */
+/** "bo w tej instancji są 3 nody" - the reason part, shared by step 2 and the summary. */
 export function copiesReason(plan) {
   return T(`topics.creator.copies_reason_${plan.kind}`, { nodes: fmtCount(plan.nodes), n: plan.nodes, max: fmtCount(MAX_COPIES), m: MAX_COPIES });
 }
 
 /**
  * Whether a description fits: at most `DESCRIPTION_MAX` characters once
- * trimmed, counted as the server counts them — code points, so an emoji is
+ * trimmed, counted as the server counts them - code points, so an emoji is
  * one character here too. The field carries no `maxlength`: the browser
  * counts UTF-16 units and would cut such a text short of the real limit.
  */
@@ -178,7 +178,7 @@ export function buildTopicCreateRequest(instanceId, draft) {
 /**
  * Opens the creator. `capabilities` = the instance's `BusCapabilities`,
  * `subjects` = its message patterns, or `null` when they have not been read
- * — the window then asks `reloadSubjects()` (resolving the list, or
+ * - the window then asks `reloadSubjects()` (resolving the list, or
  * throwing), and when that fails step 3 says so and offers to ask again. `existingNames` = the listed topics.
  * `create(request)` sends the request (it may throw; the window stays open
  * with `describeError(err)`), `onCreated({ name, schemaId, plan })` runs
@@ -477,7 +477,7 @@ export function openTopicCreator({ instanceLabel, capabilities = {}, subjects = 
   };
 
   // Asks for the pattern list (again). Only step 3 shows it, so only there
-  // is the window redrawn — elsewhere a redraw would take the field being
+  // is the window redrawn - elsewhere a redraw would take the field being
   // typed in away. `fromButton`: the retry button asked, so the keyboard
   // lands on what replaced it.
   const reload = async (fromButton = false) => {

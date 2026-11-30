@@ -58,7 +58,7 @@ function spriteRaw(id) {
 }
 
 // Maps a manifest category to a default sprite id when the manifest omits `icon`.
-// Categories are stable labels from `[addon].category` — see SCHEMA.md.
+// Categories are stable labels from `[addon].category` - see SCHEMA.md.
 function iconForCategory(category) {
   switch ((category || '').toLowerCase()) {
     case 'communication': return 'i-meeting';
@@ -138,7 +138,7 @@ function footerTextForAddon({ enabled, usersWithOauth, oauthMode, runtime }) {
   }
   if (oauthMode === 'global') return I18n.t('addons.shared_account');
   if (oauthMode === 'none') return I18n.t('addons.oauth_disabled');
-  return runtime || '—';
+  return runtime || '-';
 }
 
 const AddonsScreen = {
@@ -159,8 +159,8 @@ const AddonsScreen = {
         </div>
 
         <div class="tf-filter-group addons-view-switch" role="tablist" style="margin-bottom:10px;">
-          <tf-chip class="view-chip" clickable active data-view="installed" icon="puzzle">Zainstalowane</tf-chip>
-          <tf-chip class="view-chip" clickable data-view="catalog" icon="globe">Katalog</tf-chip>
+          <tf-chip class="view-chip" clickable active data-view="installed" icon="puzzle">${escapeHtml(I18n.t('addons.view_installed'))}</tf-chip>
+          <tf-chip class="view-chip" clickable data-view="catalog" icon="globe">${escapeHtml(I18n.t('addons.view_catalog'))}</tf-chip>
         </div>
 
         <div class="addons-toolbar">
@@ -187,7 +187,7 @@ const AddonsScreen = {
     await loadList();
     await loadCatalog();
     attachListHandlers();
-    // `#/addons?install=<packageId>` — another screen sent the user here to add
+    // `#/addons?install=<packageId>` - another screen sent the user here to add
     // an instance of one package. Generic on purpose: every screen that owns a
     // multi-instance package (TentaQuant's "+ new laboratory" tile is the first)
     // routes here instead of growing its own copy of the install wizard.
@@ -279,7 +279,7 @@ function updateSubtitle() {
     total,
     enabled,
     oauth,
-    runtimes: runtimes || '—',
+    runtimes: runtimes || '-',
   });
 }
 
@@ -323,7 +323,7 @@ function showCatalog() {
 // Opens the install wizard for the package a route named, under exactly the
 // conditions the catalog card applies to its own "install" button: only an
 // administrator installs, and a singleton that is already installed has nothing
-// to add. Anything else leaves the user in the catalog rather than on an error —
+// to add. Anything else leaves the user in the catalog rather than on an error -
 // the package may simply not be in this node's catalog, and the catalog is where
 // they would look for it.
 function openInstallFromRoute(packageId) {
@@ -366,7 +366,7 @@ function renderList() {
       AddonsScreen.showDetail(card.dataset.addonCard);
     });
   });
-  // Toggle enabled — binary handler AddonToggleRequest wlacza/wylacza addon.
+  // Toggle enabled - binary handler AddonToggleRequest wlacza/wylacza addon.
   grid.querySelectorAll('tf-toggle[data-role="enabled"]').forEach((t) => {
     t.addEventListener('click', (e) => e.stopPropagation());
     t.addEventListener('change', async (e) => {
@@ -376,7 +376,7 @@ function renderList() {
       if (!addonId) return;
       const enabled = !!(e.detail?.checked ?? t.hasAttribute('checked'));
       // n18d: switching an app OFF first says what that does on every node
-      // it reaches — the app's own consequences, from each node's real
+      // it reaches - the app's own consequences, from each node's real
       // state. Dismissing the dialog puts the switch back and sends nothing;
       // so does a parked "stop sharing" request (the node disables only
       // once a second admin releases it).
@@ -396,7 +396,7 @@ function renderList() {
         await ApiBinary.action('addonToggleRequest', { addonId, enabled });
         toast(I18n.t(enabled ? 'addon_toggle.success_enabled' : 'addon_toggle.success_disabled'), 'success');
         // Enable/disable does not go through `refreshAll`, so it needs its own
-        // nudge — a freshly enabled native app must appear in the sidebar
+        // nudge - a freshly enabled native app must appear in the sidebar
         // without a reload, and a disabled one must stop being reachable.
         notifyAppsChanged();
         // Zaktualizuj lokalny model, zeby filtr enabled/disabled pokazal spojny stan.
@@ -412,7 +412,7 @@ function renderList() {
       }
     });
   });
-  // Akcje instancji (update/duplicate/uninstall) — stopPropagation, bo karta
+  // Akcje instancji (update/duplicate/uninstall) - stopPropagation, bo karta
   // otwiera detal.
   grid.querySelectorAll('.a-actions tf-button[data-act]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -437,7 +437,7 @@ function renderCatalog() {
     return hay.includes(filterSearch);
   });
   const sub = byId('addons-sub');
-  if (sub) sub.textContent = `${catalogList.length} pakiet(ow) w katalogu`;
+  if (sub) sub.textContent = I18n.t('addons.catalog_count', { count: catalogList.length });
   if (filtered.length === 0) {
     grid.innerHTML = `<div class="addons-empty">${escapeHtml(I18n.t('addons.empty'))}</div>`;
     return;
@@ -550,7 +550,7 @@ function renderCard(a) {
       className: 'runtime',
     }));
   }
-  // Native apps: compiled into core, versioned with it — the badge tells the
+  // Native apps: compiled into core, versioned with it - the badge tells the
   // admin why there is no separate update/duplicate lifecycle.
   if (runtime === 'native') {
     badges.push(renderAddonBadge(I18n.t('addons.badges.runtime_native'), {
@@ -570,9 +570,9 @@ function renderCard(a) {
   const actions = isAdmin
     ? `
       <div class="a-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-        ${updateAvailable ? `<tf-button size="sm" variant="primary" icon="download" data-act="update" data-id="${escapeAttr(id)}">Aktualizuj</tf-button>` : ''}
-        ${runtime === 'native' ? '' : `<tf-button size="sm" variant="secondary" icon="copy" data-act="duplicate" data-id="${escapeAttr(id)}">Duplikuj</tf-button>`}
-        <tf-button size="sm" variant="ghost" icon="trash" data-act="uninstall" data-id="${escapeAttr(id)}" data-name="${escapeAttr(displayName)}">Odinstaluj</tf-button>
+        ${updateAvailable ? `<tf-button size="sm" variant="primary" icon="download" data-act="update" data-id="${escapeAttr(id)}">${escapeHtml(I18n.t('addons.instance_update'))}</tf-button>` : ''}
+        ${runtime === 'native' ? '' : `<tf-button size="sm" variant="secondary" icon="copy" data-act="duplicate" data-id="${escapeAttr(id)}">${escapeHtml(I18n.t('addons.instance_duplicate'))}</tf-button>`}
+        <tf-button size="sm" variant="ghost" icon="trash" data-act="uninstall" data-id="${escapeAttr(id)}" data-name="${escapeAttr(displayName)}">${escapeHtml(I18n.t('addons.instance_uninstall'))}</tf-button>
       </div>`
     : '';
 
@@ -701,18 +701,18 @@ function openInstallInstanceModal(pkg) {
       const config = [];
       for (const p of params) {
         const el = win.querySelector(`tf-input[data-param-key="${CSS.escape(p.key)}"]`);
-        // Trim regardless of type — leading/trailing whitespace is never a valid
+        // Trim regardless of type - leading/trailing whitespace is never a valid
         // connection-param value and the server trims too.
         const value = (el?.value || '').trim();
         if (p.required && !value) {
-          toast(`Pole "${p.label || p.key}" jest wymagane`, 'error');
+          toast(I18n.t('addons.param_required', { name: p.label || p.key }), 'error');
           return false;
         }
         // Operator-feedback gate mirroring the server host rule (the server is the
         // real gate). A host-type param must be a bare host: no spaces or scheme.
         if (value && paramType(p) === 'host') {
           if (/\s/.test(value) || /:\/\//.test(value)) {
-            toast(`Pole "${p.label || p.key}": podaj sam adres IP lub nazwe hosta (bez schematu i spacji)`, 'error');
+            toast(I18n.t('addons.param_host_invalid', { name: p.label || p.key }), 'error');
             return false;
           }
         }
@@ -734,14 +734,14 @@ function openInstallInstanceModal(pkg) {
       } catch { /* the catalog refreshes on its own schedule; the step does not wait for it */ }
       // The elevation step is raised NOW, not whenever somebody next navigates
       // into an unconfigured node. The route only FORCES the step: it carries
-      // no password and configures nothing by itself — the existing channel
+      // no password and configures nothing by itself - the existing channel
       // wizard collects the sudo password, on the node it is configuring.
       //
       // What `navigate` guarantees is narrow, and this comment used to claim
       // more: it returns false only for an unknown id or a screen that blocked
       // the leave, and TRUE even when the target's render/mount threw (router.js
       // paints an error box and still reports success). So routing here is not
-      // proof the step reached the admin — only that nothing refused it. The
+      // proof the step reached the admin - only that nothing refused it. The
       // screen-open gate in tentanas.js `drawTab` is the backstop that catches
       // every case this misses, which is why no error handling is invented here.
       if (pkgId === TENTANAS_PACKAGE_ID) await Router.navigate('tentanas', { setup: '1' });
@@ -788,29 +788,29 @@ async function openUpdateModal(addonId) {
   const hasNewer = available.some((v) => v !== current);
   const opts = available
     .map((v) => {
-      const label = v === current ? `${escapeHtml(v)} (przeładuj zawartość)` : escapeHtml(v);
+      const label = v === current ? escapeHtml(I18n.t('addons.update_reload_option', { version: v })) : escapeHtml(v);
       const selected = (hasNewer ? v !== current : v === current) ? ' selected' : '';
       return `<option value="${escapeAttr(v)}"${selected}>${label}</option>`;
     })
     .join('');
   openModal({
-    title: `Aktualizuj instancje`,
+    title: I18n.t('addons.update_title'),
     icon: 'download',
-    confirmLabel: 'Aktualizuj',
+    confirmLabel: I18n.t('addons.instance_update'),
     confirmIcon: 'download',
     bodyHtml: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;">
-        <div style="color:var(--text-2);">Aktualna wersja: <b>${escapeHtml(current)}</b></div>
-        <label style="display:flex;flex-direction:column;gap:4px;">Wersja docelowa
+        <div style="color:var(--text-2);">${escapeHtml(I18n.t('addons.update_current_version'))} <b>${escapeHtml(current)}</b></div>
+        <label style="display:flex;flex-direction:column;gap:4px;">${escapeHtml(I18n.t('addons.update_target_version'))}
           <tf-select id="upd-version">${opts}</tf-select>
         </label>
       </div>`,
     onConfirm: async (win) => {
       const target = win.querySelector('#upd-version')?.value || '';
-      if (!target) { toast('Wybierz wersje', 'error'); return false; }
+      if (!target) { toast(I18n.t('addons.update_pick_version'), 'error'); return false; }
       const res = await ApiBinary.action('addonInstanceUpdateRequest', { addonId, targetVersion: target });
-      if (!res.ok) { toast(res.error || 'Aktualizacja nieudana', 'error'); return false; }
-      toast(`Zaktualizowano do v${target}`, 'success');
+      if (!res.ok) { toast(res.error || I18n.t('addons.update_failed'), 'error'); return false; }
+      toast(I18n.t('addons.update_done', { version: target }), 'success');
       await refreshAll();
       return true;
     },
@@ -820,26 +820,26 @@ async function openUpdateModal(addonId) {
 // Instancja → "Duplikuj": nowa nazwa, pusta kopia.
 function openDuplicateModal(sourceAddonId) {
   openModal({
-    title: 'Duplikuj instancje',
+    title: I18n.t('addons.duplicate_title'),
     icon: 'copy',
-    confirmLabel: 'Duplikuj',
+    confirmLabel: I18n.t('addons.instance_duplicate'),
     confirmIcon: 'copy',
     bodyHtml: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;">
-        <div style="color:var(--text-2);">Nowa instancja tego samego pakietu, z pustymi danymi.</div>
-        <label style="display:flex;flex-direction:column;gap:4px;">Nazwa nowej instancji
+        <div style="color:var(--text-2);">${escapeHtml(I18n.t('addons.duplicate_hint'))}</div>
+        <label style="display:flex;flex-direction:column;gap:4px;">${escapeHtml(I18n.t('addons.duplicate_name'))}
           <tf-input id="dup-name"></tf-input>
         </label>
       </div>`,
     onConfirm: async (win) => {
       const name = (win.querySelector('#dup-name')?.value || '').trim();
-      if (!name) { toast('Podaj nazwe instancji', 'error'); return false; }
+      if (!name) { toast(I18n.t('addons.instance_name_required'), 'error'); return false; }
       const res = await ApiBinary.action('addonInstanceDuplicateRequest', {
         sourceAddonId,
         newDisplayName: name,
       });
-      if (!res.ok) { toast(res.error || 'Duplikacja nieudana', 'error'); return false; }
-      toast(`Utworzono instancje "${name}"`, 'success');
+      if (!res.ok) { toast(res.error || I18n.t('addons.duplicate_failed'), 'error'); return false; }
+      toast(I18n.t('addons.duplicate_done', { name }), 'success');
       await refreshAll();
       return true;
     },
@@ -860,7 +860,7 @@ function onUninstallInstance(addonId, displayName) {
 export function notifyAppsChanged() {
   document.dispatchEvent(new CustomEvent('tf:apps-changed'));
   // The sidebar's own "addons" count badge is fed by `refreshNavCounts`,
-  // which already listens for this event — otherwise the badge kept the
+  // which already listens for this event - otherwise the badge kept the
   // count it had at page load while the Addons header showed the new one.
   window.dispatchEvent(new CustomEvent('tf:nav-counts-stale'));
 }
@@ -911,7 +911,7 @@ async function onInstallZip() {
       return;
     }
     try {
-      // Wczytaj plik jako Uint8Array — binary message niesie surowe bajty bez multipart parsowania.
+      // Wczytaj plik jako Uint8Array - binary message niesie surowe bajty bez multipart parsowania.
       const buf = await f.arrayBuffer();
       const result = await ApiBinary.action('addonInstallRequest', {
         filename: f.name,
@@ -1096,7 +1096,7 @@ function renderDetailHeader(d) {
       className: 'visibility',
     }));
   }
-  // Native apps: per-node reconcile registry (plan §3.1) — one badge per
+  // Native apps: per-node reconcile registry (plan §3.1) - one badge per
   // state so the admin sees at a glance which nodes are ready, unsupported
   // or failed; the failing node ids ride in the tooltip.
   const nodeStatuses = d.nodeStatuses ?? [];
@@ -1111,7 +1111,7 @@ function renderDetailHeader(d) {
       const statusKind = stateKey === 'ready' ? 'ok' : stateKey === 'unsupported' ? 'info' : 'warn';
       const label = `${I18n.t('addons.badges.node_status_' + stateKey)}: ${entries.length}`;
       const title = entries
-        .map((s) => `${s.nodeId ?? ''}${s.detail ? ` — ${s.detail}` : ''}`)
+        .map((s) => `${s.nodeId ?? ''}${s.detail ? ` - ${s.detail}` : ''}`)
         .join('\n');
       badges.push(`<span title="${escapeAttr(title)}">${renderAddonBadge(label, {
         status: statusKind,
@@ -1122,7 +1122,7 @@ function renderDetailHeader(d) {
   }
 
   // Note: previously had "Konfiguruj" button which opened the install wizard
-  // (F2-P7 6-step UI). Removed — that wizard is for fresh installs only, and
+  // (F2-P7 6-step UI). Removed - that wizard is for fresh installs only, and
   // for an already-installed addon it duplicated functionality covered by
   // the per-addon tabs (Ustawienia / Uprawnienia / OAuth / Sieć / etc.).
   // The TentaVision-specific cameras step shouldn't appear for unrelated

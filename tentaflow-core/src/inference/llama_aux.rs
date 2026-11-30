@@ -1,4 +1,4 @@
-// ===== File: inference/llama_aux.rs — in-process llama.cpp embedding and reranker models =====
+// ===== File: inference/llama_aux.rs - in-process llama.cpp embedding and reranker models =====
 //
 // `InferenceManager` holds the generation models, keyed by model name. An
 // embedding or reranker GGUF is not a generation engine: it needs only a

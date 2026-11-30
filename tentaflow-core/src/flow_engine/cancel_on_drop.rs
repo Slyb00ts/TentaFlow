@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/cancel_on_drop.rs
-// Opis: Stream wrapper that fires a CancellationToken when dropped — but only
+// Opis: Stream wrapper that fires a CancellationToken when dropped - but only
 //       when the inner stream did NOT reach EOF. Used in routing/streaming.rs
 //       to detect client disconnects and propagate cancel into the executor
 //       finalizer task. Normal collect-to-end MUST NOT cancel; only mid-stream
@@ -143,14 +143,14 @@ mod tests {
         let mut wrapped = Box::pin(CancelOnDropStream::new(inner, cancel.clone()));
         assert_eq!(wrapped.next().await, Some(7));
         assert_eq!(wrapped.next().await, None);
-        // Extra poll past EOF — wrapper must short-circuit, NOT delegate.
+        // Extra poll past EOF - wrapper must short-circuit, NOT delegate.
         assert_eq!(wrapped.next().await, None);
         assert_eq!(wrapped.next().await, None);
     }
 
     #[tokio::test]
     async fn works_with_non_unpin_stream() {
-        // async_stream produces a !Unpin stream — pin_project must handle it.
+        // async_stream produces a !Unpin stream - pin_project must handle it.
         let cancel = CancellationToken::new();
         let s = async_stream::stream! {
             yield 1u32;

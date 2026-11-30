@@ -15,7 +15,7 @@ const window = new Window({ url: 'http://localhost/sdk-tests/' });
 // Renderers reach codec.js through ApiBinary, and its module-level
 // `codecReady` fetches `wasm_glue_bg.wasm` next to the glue as a `file:` URL
 // under Node. undici refuses that scheme, and the unhandled rejection would
-// kill the test process after every assertion already passed — so `file:`
+// kill the test process after every assertion already passed - so `file:`
 // URLs are served from disk and the real codec initialises (~60 ms).
 const hostFetch = globalThis.fetch;
 globalThis.fetch = (url, init) => {
@@ -29,7 +29,7 @@ globalThis.fetch = (url, init) => {
 };
 
 // Eksponujemy gołe globals, których oczekuje rendering engine. Listę
-// trzymamy explicite — żaden „assign every Window key” głęboki kopirajt
+// trzymamy explicite - żaden „assign every Window key” głęboki kopirajt
 // żeby nie mieszać z hostem Node.
 const EXPORTED_GLOBALS = [
   'document',
@@ -48,7 +48,7 @@ const EXPORTED_GLOBALS = [
 ];
 
 // Only plain functions need `this` pinned to the window object. DOM classes
-// (HTMLElement, Event, ...) MUST be exposed unbound — a bound constructor has
+// (HTMLElement, Event, ...) MUST be exposed unbound - a bound constructor has
 // no own `prototype`, which silently breaks custom elements that extend it
 // (no `style`, attributeChangedCallback never fires).
 const BOUND_FUNCTIONS = new Set([

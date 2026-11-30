@@ -1,5 +1,5 @@
 @@ pl
-Kubit zaczyna w stanie |0⟩. Zbuduj obwód, który przygotuje go w stanie `|+⟩ = (|0⟩ + |1⟩)/√2` — równej superpozycji zera i jedynki.
+Kubit zaczyna w stanie |0⟩. Zbuduj obwód, który przygotuje go w stanie `|+⟩ = (|0⟩ + |1⟩)/√2` - równej superpozycji zera i jedynki.
 
 Nie mierz kubitu: sprawdzenie porównuje cały wektor stanu (z dokładnością do fazy globalnej), a nie wynik pomiaru.
 

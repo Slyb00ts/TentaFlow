@@ -1,4 +1,4 @@
-// ===== File: process-import.js — the window that reports what a Camunda import found before anything is loaded =====
+// ===== File: process-import.js - the window that reports what a Camunda import found before anything is loaded =====
 
 import { escapeAttr, escapeHtml, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';

@@ -1,8 +1,8 @@
-// ===== File: modules/tentabus/topic-hiding-key.js — "Zmień klucz haszowania": rotating the organization's hash key, confirmed by retyping words =====
+// ===== File: modules/tentabus/topic-hiding-key.js - "Zmień klucz haszowania": rotating the organization's hash key, confirmed by retyping words =====
 //
 // A "Zahaszuj" rule replaces a value with a keyed hash. The key belongs to the
 // ORGANIZATION, not to the instance or the topic, so every instance of the
-// organization hashes with the same one — and rotating it changes every hash
+// organization hashes with the same one - and rotating it changes every hash
 // in all of them at once: the old hashes stop matching the new ones, and
 // whatever joined data by a hash (a report, a program) stops finding the older
 // messages. The window says exactly that before anyone confirms, and wants the
@@ -77,7 +77,7 @@ const impactHtml = (impact) => impact.map((line, i) => `<li${i < CONSEQUENCES ? 
  * `onRotated(key)` runs after the window closed. `reload()` (optional) reads
  * the key again: when somebody changed it first (`bus.field_hash_key_changed`)
  * the window takes the current version, repaints what it lists, says so, and
- * stays open — a second confirmation then names the version that is stored,
+ * stays open - a second confirmation then names the version that is stored,
  * where the frozen one would be refused for ever.
  */
 export function openHashKeyRotate({ info: opened, orgName, rotate, describeError, onRotated, reload = null }) {

@@ -1,4 +1,4 @@
-// ===== File: delta_net.rs — the recurrent mixer, against the formula =====
+// ===== File: delta_net.rs - the recurrent mixer, against the formula =====
 //
 // `Op::DeltaNet` is one operation covering nine: four projections, a causal
 // convolution with SiLU, a per-head L2 normalization, the repeat that lets four
@@ -8,7 +8,7 @@
 // None of it fails loudly, and two of its mistakes are invisible for one token
 // and only wrong from the second one on: a convolution window that does not
 // advance, and a state matrix that is rebuilt instead of carried. So this file
-// runs a SEQUENCE and checks three separate things — that the arithmetic
+// runs a SEQUENCE and checks three separate things - that the arithmetic
 // matches a formula written out here, that the second token's answer depends on
 // the first, and that a lane restarting at position zero forgets.
 //
@@ -277,7 +277,7 @@ fn put<E: WeightStore>(exec: &mut E, values: &[f32], rows: usize, cols: usize) -
 }
 
 /// f32 bytes, because that is what `norm_weights` in the spec declares the
-/// source keeps them in — the executors narrow on upload, and handing them
+/// source keeps them in - the executors narrow on upload, and handing them
 /// halves would have them read pairs of them as single numbers.
 fn plain<E: WeightStore>(exec: &mut E, values: &[f32]) -> WeightId {
     exec.put_plain(values.iter().flat_map(|v| v.to_le_bytes()).collect())
@@ -375,7 +375,7 @@ fn the_recurrent_mixer_matches_the_formula_and_carries_its_state() {
     let moved = spread_error(&want[0], &want[3]);
     assert!(
         moved > 0.2,
-        "ten sam token dał ten sam wynik ({:.3}%) — fikstura nie niesie stanu",
+        "ten sam token dał ten sam wynik ({:.3}%) - fikstura nie niesie stanu",
         moved * 100.0
     );
 
@@ -402,7 +402,7 @@ fn the_recurrent_mixer_matches_the_formula_and_carries_its_state() {
     }
 
     // A lane starting at position zero forgets. Fed the same prompt again from
-    // the front, the same executor must reproduce it exactly — a state left
+    // the front, the same executor must reproduce it exactly - a state left
     // half-full would be fluent and different.
     let mut exec = CudaExec::new(device as Arc<_>, spec()).expect("wykonawca CUDA");
     let first = run(&mut exec, &f, &PROMPT, 0);

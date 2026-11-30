@@ -1,4 +1,4 @@
-// ===== File: code_studio/egress/proxy.rs — the listener the sandbox's only route leads to =====
+// ===== File: code_studio/egress/proxy.rs - the listener the sandbox's only route leads to =====
 //
 // An explicit HTTP/HTTPS proxy, not a NAT. The sandbox has no default route and
 // no resolver; `HTTP_PROXY`/`HTTPS_PROXY` point here, so a destination that this
@@ -15,7 +15,7 @@
 //     `EgressGateway::screen_redirect` before they do.
 //   * Anything that is not an HTTP request or a `CONNECT` is refused at the
 //     first bytes. An `ssh` client speaking its banner into this port gets a
-//     closed connection and an event — there is no tunnel to take.
+//     closed connection and an event - there is no tunnel to take.
 //
 // The listener is a TCP socket because the sandbox reaches it from its own
 // network namespace, where a unix socket of the host is not visible. In native
@@ -40,7 +40,7 @@ use super::{
     EgressScheme, PinnedRoute, RequestKind,
 };
 
-/// Where screening events go. The proxy never touches a database — the caller
+/// Where screening events go. The proxy never touches a database - the caller
 /// owns the session event log and decides how an event is persisted.
 pub trait EgressEventSink: Send + Sync + 'static {
     fn record(&self, event: EgressEvent);
@@ -140,7 +140,7 @@ struct RequestHead {
     method: String,
     target: String,
     headers: Vec<(String, String)>,
-    /// Bytes that arrived after the header block — the beginning of the body.
+    /// Bytes that arrived after the header block - the beginning of the body.
     rest: Vec<u8>,
 }
 
@@ -304,7 +304,7 @@ async fn handle_plain(
     };
     // A proxy request carries an absolute URL. Origin form means the client is
     // talking to us as if we were the origin server, and `https://` absolute
-    // form would need us to terminate TLS — neither is a route.
+    // form would need us to terminate TLS - neither is a route.
     let url = match Url::parse(&head.target) {
         Ok(url) if url.scheme() == "http" => url,
         Ok(url) => {
@@ -436,7 +436,7 @@ fn sni_denial(gateway: &EgressGateway, route: &PinnedRoute, detail: &str) -> Den
     gateway.refuse(&request, DenialReason::SniMismatch, detail)
 }
 
-/// Connects to a PINNED address. The name is never resolved again here — that
+/// Connects to a PINNED address. The name is never resolved again here - that
 /// second lookup is exactly the window a rebinding attack needs.
 async fn dial(route: &PinnedRoute) -> Result<TcpStream> {
     let mut last_error = None;

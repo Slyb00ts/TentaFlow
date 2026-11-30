@@ -3,7 +3,7 @@
 // Description: The "assign a person to a position" window of the edit mode. It
 //   is the shared form window (lib/actions) with the shared person picker, plus
 //   what only the structure has: a person without an account (typed in, created
-//   as an external person by the write) and the assignment's own fields — type,
+//   as an external person by the write) and the assignment's own fields - type,
 //   share and whether it is the person's main position. The shared
 //   openAssignWindow cannot host these, because it insists on a picked person.
 // =============================================================================

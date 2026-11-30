@@ -18,7 +18,7 @@ use crate::db::DbPool;
 const COLLAPSE_WINDOW_SECS: u64 = 60;
 
 // =============================================================================
-// RiskClass — UI-channel specific (A = attack, B = security, C = ops, D = info)
+// RiskClass - UI-channel specific (A = attack, B = security, C = ops, D = info)
 // =============================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -150,7 +150,7 @@ pub struct UiAuditEntry {
 }
 
 // =============================================================================
-// CollapseWindow — per-(addon, action) 60 s window for C-class dedup
+// CollapseWindow - per-(addon, action) 60 s window for C-class dedup
 // =============================================================================
 
 struct CollapseWindow {
@@ -174,7 +174,7 @@ impl UiAuditWriter {
         }
     }
 
-    /// Main entry point — route by risk class.
+    /// Main entry point - route by risk class.
     pub async fn log(&self, entry: UiAuditEntry, db: &DbPool) {
         match entry.risk_class {
             RiskClass::A | RiskClass::B => {
@@ -249,7 +249,7 @@ impl UiAuditWriter {
         let mut windows = self.collapse_windows.lock();
         if let Some(w) = windows.get_mut(&key) {
             if now.duration_since(w.window_start) >= window_dur {
-                // Window expired — flush the accumulated count, then start a new one.
+                // Window expired - flush the accumulated count, then start a new one.
                 let addon_id = key.0.clone();
                 let action_str = key.1.clone();
                 let old_window = CollapseWindow {

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: profiling/nsys.rs
-// Opis: Nsight Systems support — auto-discovery binarki nsys, capability cache
+// Opis: Nsight Systems support - auto-discovery binarki nsys, capability cache
 //       (nsys --version, TTL 5s), build_nsys_args mapujace zakres profilowania
 //       na flagi `nsys profile`, send_sigterm dla cooperative teardown.
 //       Single source of truth dla multi-source NVIDIA collectora.
@@ -54,7 +54,7 @@ pub enum ProfilingError {
 // -----------------------------------------------------------------------------
 
 /// Lokalny zakres profilowania uzywany do tlumaczenia ProfileScope na flagi
-/// `nsys profile`. Nie jest typem wire — uzywany wewnatrz collectora NVIDIA.
+/// `nsys profile`. Nie jest typem wire - uzywany wewnatrz collectora NVIDIA.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NsightScope {
     /// Tylko CPU (sampling + osapi).
@@ -72,11 +72,11 @@ pub enum NsightScope {
 /// Buduje argumenty `nsys profile` dla danego `NsightScope`. Output_path jest
 /// walidowany przez storage przed wywolaniem.
 ///
-/// nsys 2025.x wymaga target-command na koncu — bez tego pierwsza flaga jest
+/// nsys 2025.x wymaga target-command na koncu - bez tego pierwsza flaga jest
 /// traktowana jako exe i sesja nie startuje. Uzywamy `sleep` jako standardowy
 /// NVIDIA idiom dla system-wide profiling: proces nic nie robi, nsys zbiera
 /// metryki przez czas trwania sleepa. Manual-mode (`duration_secs == 0`)
-/// dostaje bardzo dlugi sleep — SIGTERM przerywa go i nsys
+/// dostaje bardzo dlugi sleep - SIGTERM przerywa go i nsys
 /// wykonuje teardown z flushem `.nsys-rep`.
 pub(crate) fn build_nsys_args(
     scope: &NsightScope,
@@ -120,7 +120,7 @@ pub(crate) fn build_nsys_args(
     if duration_secs > 0 {
         args.push(duration_secs.to_string());
     } else {
-        // Manual mode — bardzo dlugi sleep (24h), SIGTERM przerwie sleep,
+        // Manual mode - bardzo dlugi sleep (24h), SIGTERM przerwie sleep,
         // nsys propaguje teardown i flushuje raport.
         args.push("86400".into());
     }
@@ -210,7 +210,7 @@ fn nsys_in_dir(dir: &Path) -> Option<PathBuf> {
 }
 
 fn resolve_nsys_path() -> Option<PathBuf> {
-    // 1. PATH split — implementacja `which nsys`.
+    // 1. PATH split - implementacja `which nsys`.
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
             if let Some(found) = nsys_in_dir(&dir) {

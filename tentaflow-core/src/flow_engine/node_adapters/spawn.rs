@@ -1,8 +1,8 @@
-// ===== File: flow_engine/node_adapters/spawn.rs — SpawnNodeAdapter
+// ===== File: flow_engine/node_adapters/spawn.rs - SpawnNodeAdapter
 // (node_type "spawn", category logic, 1-in/1-out). Deterministic, graph-driven
 // counterpart to the `core.agent_spawn` tool: a flow node delegates a sub-agent
 // in the background without the model deciding to. It builds the same CallerRun
-// the harness loop uses and calls AgentRunManager::handle_agent_spawn — the
+// the harness loop uses and calls AgentRunManager::handle_agent_spawn - the
 // child run is detached (the manager owns a tokio task), so the handler returns
 // the `run_ids` immediately. Those ids are written to a flow variable so a later
 // `await_subagents` / `subagent_status` block can wait on or poll them. The
@@ -68,7 +68,7 @@ impl SpawnNodeAdapter {
     /// Resolves the task text. `task` is CEL-interpolable over the envelope
     /// (payload/vars/meta), mirroring `ask_user`'s question handling: a value
     /// expression is evaluated, a plain string is taken verbatim. An empty task
-    /// is a node error — there is nothing to delegate.
+    /// is a node error - there is nothing to delegate.
     fn resolve_task(node: &FlowNode, envelope: &FlowEnvelope) -> Result<String> {
         let raw = node
             .config
@@ -116,7 +116,7 @@ impl SpawnNodeAdapter {
     /// Every round of a review loop is a fresh run. Without this the planner
     /// rewrote a plan it was never told had been rejected, the implementer was
     /// asked to fix objections it could not see, and the critic reviewed from
-    /// zero each time — a loop built that way does not converge, it drifts.
+    /// zero each time - a loop built that way does not converge, it drifts.
     fn resolve_feedback(node: &FlowNode, envelope: &FlowEnvelope) -> Option<String> {
         let entries = node.config.get("feedback")?.as_object()?;
         let sections: Vec<String> = entries
@@ -147,7 +147,7 @@ impl SpawnNodeAdapter {
             .to_string()
     }
 
-    /// Core spawn step against an explicit manager — the path `execute` takes
+    /// Core spawn step against an explicit manager - the path `execute` takes
     /// once it has resolved the process-global manager. Split out so a test can
     /// drive it with a manager bound to its own in-memory db (the global is
     /// set-once and would otherwise leak the first test's pool across the binary).
@@ -169,7 +169,7 @@ impl SpawnNodeAdapter {
         };
         let output_variable = Self::output_variable(node);
 
-        // §2.5 — the run inherits the flow context's provenance verbatim; nothing
+        // §2.5 - the run inherits the flow context's provenance verbatim; nothing
         // here derives an actor from `user_id`.
         let principal = AgentPrincipal::new(
             ctx.user_id.clone(),
@@ -264,7 +264,7 @@ impl NodeAdapter for SpawnNodeAdapter {
             .ok_or_else(|| anyhow!("spawn: missing input edge"))?;
         let envelope = &input.envelope;
 
-        // The manager owns the background tokio task — without it the deterministic
+        // The manager owns the background tokio task - without it the deterministic
         // delegation cannot run (headless / unwired), which is a node error, not a
         // silent pass-through (the flow author asked to spawn work).
         let manager = crate::agents::agent_run_manager_global()
@@ -302,7 +302,7 @@ mod tests {
         Arc::new(parking_lot::RwLock::new(Some(svc)))
     }
 
-    /// Runner that completes instantly — a spawned child settles to `completed`
+    /// Runner that completes instantly - a spawned child settles to `completed`
     /// without a live flow dispatcher.
     struct InstantRunner;
     #[async_trait]

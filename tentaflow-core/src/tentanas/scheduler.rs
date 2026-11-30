@@ -1,8 +1,8 @@
 // =============================================================================
-// File: tentanas/scheduler.rs — the node's recurring work (plan-02 §5.2, tab
+// File: tentanas/scheduler.rs - the node's recurring work (plan-02 §5.2, tab
 //       "Zadania"): scrubs, automatic snapshots with GFS retention, SMART
 //       self-tests and the automatic Elastic cache mover. One loop per node, one tick a minute, every decision made
-//       in the node's LOCAL time — "daily at 02:00" means 02:00 where the
+//       in the node's LOCAL time - "daily at 02:00" means 02:00 where the
 //       disks are, not 02:00 UTC.
 //
 //       The loop also closes four-eyes requests (§5.10) whose TTL passed, so
@@ -36,13 +36,13 @@ pub const STARTED_BY: &str = "scheduler";
 
 // ----- the outcome of one slot ------------------------------------------------------
 
-/// What one due slot of a schedule came to — the `last_result` column of
+/// What one due slot of a schedule came to - the `last_result` column of
 /// every schedule table, stored as JSON.
 ///
 /// WHY a structure and not the sentence it replaces: the column used to hold
 /// "started job <uuid>" / "failed to start: <error>" / "pominięto: …", which
 /// a screen could only pattern-match, and whose job id it then had to look
-/// up by hand to learn what happened — the id riding the wire into the
+/// up by hand to learn what happened - the id riding the wire into the
 /// browser to get there. Now the node resolves the job's status itself when
 /// it answers the list (`dispatch` `schedules_list`), and the id stays here.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -54,7 +54,7 @@ pub enum ScheduleOutcome {
     /// array, a running self-test) or a failed spawn. `detail` is the node's
     /// own sentence; a CODED refusal (`tentanas::refusal`, wave 13) is kept
     /// as its code and parameters in `refusal`, and `detail` is then only its
-    /// sentence — never the wire form, which is not text to show.
+    /// sentence - never the wire form, which is not text to show.
     StartFailed {
         detail: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -121,7 +121,7 @@ impl ScheduleOutcome {
         serde_json::to_string(self).unwrap_or_default()
     }
 
-    /// A stored value read back — the JSON this build writes, or the
+    /// A stored value read back - the JSON this build writes, or the
     /// sentence an older build wrote. `None` for a slot that never ran and
     /// for a form nothing here understands.
     pub fn parse(stored: &str) -> Option<Self> {
@@ -199,7 +199,7 @@ fn period_and_offset(schedule: &NasSchedule) -> Option<(i64, i64)> {
     }
 }
 
-/// Minutes between two runs of `schedule` — the length of one 'frequent'
+/// Minutes between two runs of `schedule` - the length of one 'frequent'
 /// retention slot. The calendar cadences use their nominal length (a month is
 /// 30 days): this answers "how much history do N snapshots cover", which is a
 /// budget, not a timestamp. `None` for a cadence the node does not know, the
@@ -217,7 +217,7 @@ pub fn cadence_minutes(schedule: &NasSchedule) -> Option<i64> {
 }
 
 /// The first run of `schedule` strictly after `after`, in node local time.
-/// `None` for a cadence string the node does not know — an unknown schedule
+/// `None` for a cadence string the node does not know - an unknown schedule
 /// never fires rather than firing at a guessed time.
 pub fn next_run_after(schedule: &NasSchedule, after: DateTime<Local>) -> Option<DateTime<Local>> {
     // Whole minutes only: the loop ticks once a minute.
@@ -340,7 +340,7 @@ fn stopped() -> &'static std::sync::atomic::AtomicBool {
     &FLAG
 }
 
-/// Stops the loop for good — the uninstall teardown, before it touches the
+/// Stops the loop for good - the uninstall teardown, before it touches the
 /// services a schedule would otherwise use half a second later.
 pub fn stop() {
     stopped().store(true, std::sync::atomic::Ordering::Relaxed);
@@ -374,7 +374,7 @@ pub fn start(main_db: DbPool, db: DbPool) {
 async fn tick(main_db: &DbPool, db: &DbPool) {
     let now = Local::now();
     // A parked red-path operation must expire on the clock, not on somebody
-    // opening the Tasks tab (§5.10) — an operation nobody decided on may never
+    // opening the Tasks tab (§5.10) - an operation nobody decided on may never
     // become executable a week later.
     let node_id = crate::sync::runtime::local_node_id().unwrap_or_else(|| "local".to_string());
     for expired in super::approvals::expire_due(main_db, db, &node_id) {
@@ -413,8 +413,8 @@ async fn tick(main_db: &DbPool, db: &DbPool) {
 ///
 /// NOTHING RUNS WHILE THE STARTUP RESTORES DO (A1 of the second review).
 /// After a boot every private array waits for its Restore; a run started
-/// before it is refused by the helper — and for the mover that refusal cost
-/// the whole retrigger cooldown — while the probe it takes first holds the
+/// before it is refused by the helper - and for the mover that refusal cost
+/// the whole retrigger cooldown - while the probe it takes first holds the
 /// node lock the Restore needs, which refused the Restore as busy.
 async fn run_elastic_passes(
     db: &DbPool,
@@ -484,7 +484,7 @@ async fn run_due_pool_tasks(db: &DbPool, task: store::PoolTask, now: DateTime<Lo
 }
 
 /// The Elastic Array's three cadences (§5.3): the mover, the nightly sync and
-/// the scrub. One table, one row shape, one loop — `run_due_pool_tasks` over
+/// the scrub. One table, one row shape, one loop - `run_due_pool_tasks` over
 /// two tables, with the array in place of the pool.
 ///
 /// A REFUSED SPAWN IS NORMAL AND DOES NOT FAIL THE TICK. `insert_job` refuses
@@ -537,7 +537,7 @@ async fn run_due_elastic_tasks(
             // array row (`insert_default_scrub_schedule`), before the create
             // job has done anything. A create that FAILED closes the array
             // `needs_attention`, which the parity admission accepts (it is how
-            // a failed parity run is settled) — so the scrub would run over a
+            // a failed parity run is settled) - so the scrub would run over a
             // half-made array; one still running is refused and read as a
             // failed schedule. Neither is a slot of a real array: it is
             // skipped with its reason (`CREATION_UNFINISHED`) and moves on, so
@@ -554,8 +554,8 @@ async fn run_due_elastic_tasks(
             }
             // AN UNATTENDED SYNC DOES NOT RUN OVER A SCRUB'S REPORTED ERRORS.
             //
-            // A Sync is admitted on an array that needs attention — that is
-            // what gives a failed or interrupted parity run a way out — but the
+            // A Sync is admitted on an array that needs attention - that is
+            // what gives a failed or interrupted parity run a way out - but the
             // cadence must not take it while a scrub's errors are still
             // unrepaired. MEASURED on rig11 (snapraid 13.0-1, M3 f1-f4, raw
             // logs in the design repository's
@@ -657,7 +657,7 @@ async fn run_due_elastic_tasks(
             // A scheduled mover marks the retrigger clock too. Without it the
             // automatic pass later in this SAME tick finds an unmarked array,
             // measures a cache the run it just started has not drained yet,
-            // and asks for a second run `insert_job` can only refuse — a
+            // and asks for a second run `insert_job` can only refuse - a
             // recurring warning, and the 20-minute cooldown burned on a run
             // that did happen.
             if task == store::ElasticTask::Mover && started.is_ok() {
@@ -707,10 +707,10 @@ impl CacheObserver for HelperCacheObserver<'_> {
 /// cache is automatic, like any cache, and nobody has to configure it).
 ///
 /// Two triggers start a run, both through `mover_trigger`:
-/// * cache pressure — the cache fell below its minimum free space. Measured
+/// * cache pressure - the cache fell below its minimum free space. Measured
 ///   every tick for an array that is cooled down, exactly as before, and it
 ///   overrides a restricting schedule;
-/// * aged files — the helper's age probe found files a run would move. The
+/// * aged files - the helper's age probe found files a run would move. The
 ///   probe walks the cache as root, so it runs at most once per cooldown per
 ///   array, only when pressure did not already fire, and never while an
 ///   operation of the array runs (the helper would hold its lock). A schedule
@@ -786,7 +786,7 @@ async fn run_automatic_movers(
         // ONCE THE SETTLING HAS STOPPED the cache is measured again. Skipping
         // it for ever would silence the very alerts that say the cache is
         // filling and that a file was left in two versions, for exactly the
-        // array whose runs are failing — and the measurement is what the
+        // array whose runs are failing - and the measurement is what the
         // stuck-cache and conflict alerts are made of.
         let settling = array.mover_settles_unresolved
             && array.mover_failed_runs < super::elastic::SETTLE_ATTEMPTS;
@@ -913,8 +913,8 @@ async fn run_due_snapshots(db: &DbPool, now: DateTime<Local>) {
 /// Elastic path: `insert_job` refuses a self-test on a disk that is already
 /// running one, because the second test would ABORT the first (ATA, SPC and
 /// NVMe all behave this way) and a long test spans many ticks of a daily short
-/// schedule. That refusal IS the serialisation this needs — for the scheduled
-/// and the manual start alike — and a second lock here would only be able to
+/// schedule. That refusal IS the serialisation this needs - for the scheduled
+/// and the manual start alike - and a second lock here would only be able to
 /// disagree with it.
 /// `disks` is `(disk_id, kernel name)` of every disk that reports SMART.
 async fn run_due_smart_tests(db: &DbPool, now: DateTime<Local>, disks: Vec<(String, String)>) {
@@ -933,8 +933,8 @@ async fn run_due_smart_tests(db: &DbPool, now: DateTime<Local>, disks: Vec<(Stri
     let read = smart.clone();
     let mut changed = false;
     // Long pass FIRST. Starting a short test aborts a long one already on the
-    // disk, so when both come due in the same tick the long pass — the one
-    // that reads the whole surface — takes the disks, and the short pass is
+    // disk, so when both come due in the same tick the long pass - the one
+    // that reads the whole surface - takes the disks, and the short pass is
     // refused on every disk the long pass has just occupied. Reversing these
     // two would make a daily short test cut every long test short.
     for long in [true, false] {
@@ -962,7 +962,7 @@ async fn run_due_smart_tests(db: &DbPool, now: DateTime<Local>, disks: Vec<(Stri
             tentanas_helper::SelfTestKind::Short
         };
         // The cadence re-arms FORWARD even when every disk refuses: a pass
-        // left due would retry — and log — on every tick for the hours a long
+        // left due would retry - and log - on every tick for the hours a long
         // test takes, and the next short test is wanted at the next deadline,
         // not the minute the long one ends.
         if long {
@@ -972,7 +972,7 @@ async fn run_due_smart_tests(db: &DbPool, now: DateTime<Local>, disks: Vec<(Stri
         }
         changed = true;
         // ONE job for the whole pass (owner decision 2026-09-26, wave 9b):
-        // n15's "SMART short — wszystkie · 18/18 OK" row, a line per disk. A
+        // n15's "SMART short - wszystkie · 18/18 OK" row, a line per disk. A
         // disk a self-test already runs on is its own refused line
         // (`store::insert_job_full`); a pass where EVERY disk is busy starts
         // no job at all, rather than a job whose every line is refused.
@@ -1180,7 +1180,7 @@ mod tests {
 
     /// §5.10: the recurring TRIM is due on its own clock, next to the scrub.
     /// A tick computes the first run of a schedule that has none, fires it
-    /// once the deadline passes, and records the run — the same contract the
+    /// once the deadline passes, and records the run - the same contract the
     /// scrub has always had, now for both tables.
     #[tokio::test]
     async fn a_trim_schedule_is_armed_then_fires_and_records_its_run() {
@@ -1281,8 +1281,8 @@ mod tests {
     /// §5.3: an Elastic cadence is armed on the first tick, fires once its
     /// deadline passes, records the run and re-arms FORWARD.
     ///
-    /// The mover fires here with no cache measurement available at all — a
-    /// unit test has no helper to ask — and that is the point. The minimum
+    /// The mover fires here with no cache measurement available at all - a
+    /// unit test has no helper to ask - and that is the point. The minimum
     /// free-space rule triggers EXTRA runs and never gates the scheduled ones;
     /// a gate would have to consult the cache, fail to read it, and skip, so
     /// this test fails the moment the threshold is turned into a condition.
@@ -1352,11 +1352,11 @@ mod tests {
     /// scheduled SCRUB beside it still runs.
     ///
     /// The admission rule that unblocked the repair (`parity_admission`) admits
-    /// a Sync on an array that needs attention — deliberately, because a failed
+    /// a Sync on an array that needs attention - deliberately, because a failed
     /// or interrupted parity run must have a way out. The cadence must not take
     /// that way out by itself. MEASURED on rig11 (snapraid 13.0-1, M3 f1-f4,
     /// design repository reviews/artifacts/elastic-measurements-2026-09-24):
-    /// a Sync drops no UNCHANGED file from the content file — unchanged files
+    /// a Sync drops no UNCHANGED file from the content file - unchanged files
     /// stay repairable, marked blocks and unreadable (EIO) files alike. It
     /// does drop the files deleted since the previous Sync, as every Sync
     /// does, and what it costs is the earlier version of every file deleted
@@ -1438,7 +1438,7 @@ mod tests {
         assert_eq!(alert.severity, "warning");
         assert_eq!(alert.subject_kind, "elastic-array");
         // The node's English, the tooltip: the fault-specific reason and the
-        // remedy (critic wave 6, MINOR 5 — it used to be Polish).
+        // remedy (critic wave 6, MINOR 5 - it used to be Polish).
         assert!(alert.title.contains("Sync held"), "{}", alert.title);
         assert!(alert.detail.contains("may be among the damaged ones") && alert.detail.contains("repair"), "{}", alert.detail);
         assert_eq!(alert.code, "elastic_sync_held", "worded by the screen, not by this text");
@@ -1454,9 +1454,14 @@ mod tests {
         assert!(!scrub_row.last_result.contains("pominięto"), "{}", scrub_row.last_result);
 
         // The scheduled scrub above is still running, and one array runs one
-        // operation at a time — close it the way a lost helper answer does.
-        for job in store::list_jobs(&p, 100).expect("jobs").into_iter().filter(|job| job.status == "running") {
-            store::finish_job(&p, &job.job_id, "failed", Some("test: helper unavailable")).expect("close");
+        // operation at a time - close it the way a lost helper answer does.
+        for job in store::list_jobs(&p, 100)
+            .expect("jobs")
+            .into_iter()
+            .filter(|job| job.status == "running")
+        {
+            store::finish_job(&p, &job.job_id, "failed", Some("test: helper unavailable"))
+                .expect("close");
         }
         // A SUCCEEDED REPAIR clears the fault, and the next slot runs: the skip
         // is a state an admin action leaves, not a dead end.
@@ -1514,7 +1519,7 @@ mod tests {
     }
 
     /// Minor 8 of the release review: a scrub whose LOG broke counts nothing,
-    /// so the history holds no scrub errors — but the helper records the
+    /// so the history holds no scrub errors - but the helper records the
     /// failure as the array's cause and refuses every Sync that does not
     /// acknowledge it. The cadence used to start one per slot anyway, each
     /// refused and each one more row in the short history, with no reason on
@@ -1658,7 +1663,7 @@ mod tests {
     }
     /// Owner decision 2026-09-22, end to end: the default scrub a new array
     /// is created with is armed on the first tick for the 15th at 04:00, and
-    /// when that slot passes the scheduler starts a real Elastic scrub job —
+    /// when that slot passes the scheduler starts a real Elastic scrub job -
     /// an `elastic_scrub` job, a `scrub` operation, and the helper command
     /// `ElasticScrub` (which the helper runs as `snapraid -p full scrub`).
     #[tokio::test]
@@ -1729,7 +1734,7 @@ mod tests {
     /// The first tick arms a row it read a moment earlier. An admin who
     /// switched the schedule off, changed its cadence or deleted it in that
     /// moment keeps the change: the tick sets `next_run_at` on the row as it
-    /// is NOW — computed from the cadence it holds now — or not at all. It
+    /// is NOW - computed from the cadence it holds now - or not at all. It
     /// used to write its stale copy back, re-enabling the new default scrub
     /// and re-inserting a deleted snapshot schedule.
     #[tokio::test]
@@ -1801,8 +1806,8 @@ mod tests {
 
     /// C2 (wave 6): the default scrub is written with the array row, before
     /// the create has done anything. On an array whose create is still
-    /// running, or FAILED — which closes it `needs_attention`, a state the
-    /// parity admission accepts — the slot is skipped with its reason, moves
+    /// running, or FAILED - which closes it `needs_attention`, a state the
+    /// parity admission accepts - the slot is skipped with its reason, moves
     /// on, and starts nothing.
     #[tokio::test]
     async fn the_default_scrub_skips_an_array_whose_create_did_not_finish() {
@@ -1855,7 +1860,7 @@ mod tests {
     }
 
     /// Critic wave 6, MINOR 14: a create that failed is made whole by a
-    /// Restore that SUCCEEDED after it — and from then on the default scrub
+    /// Restore that SUCCEEDED after it - and from then on the default scrub
     /// fires again (`CREATION_UNFINISHED`'s `(created_at, operation_id)`
     /// comparison). A Restore still running, or one that failed, is not that.
     #[tokio::test]
@@ -1919,12 +1924,12 @@ mod tests {
     }
 
     /// The stored outcome is JSON this build reads back, and the sentence an
-    /// older build wrote is read too — so a row written before the upgrade
+    /// older build wrote is read too - so a row written before the upgrade
     /// keeps its meaning on the Tasks tab.
     /// Critic wave 13, MAJOR 1: a scheduled run the store refuses in code
     /// (`elastic_operation_unresolved` on a busy array) is stored as the
-    /// code, its parameters and its sentence — never as the wire string a
-    /// tooltip would show raw — and goes out as a code the screen words.
+    /// code, its parameters and its sentence - never as the wire string a
+    /// tooltip would show raw - and goes out as a code the screen words.
     #[test]
     fn a_coded_refusal_of_a_scheduled_run_is_stored_as_code_and_params() {
         let refused: anyhow::Result<tentaflow_protocol::tentanas::NasJob> = Err(
@@ -2063,7 +2068,7 @@ mod tests {
 
     /// The owner's decision (2026-09-17), end to end over a real database: an
     /// array with a cache, NO schedule and a roomy cache starts a run by
-    /// itself once aged files wait — and then, cooling down, asks the helper
+    /// itself once aged files wait - and then, cooling down, asks the helper
     /// nothing at all until the cooldown has passed.
     #[tokio::test]
     async fn aged_files_start_a_run_with_no_schedule_and_a_roomy_cache_then_the_array_cools_down() {
@@ -2103,8 +2108,8 @@ mod tests {
         assert_eq!(helper.reads(), (2, 1));
     }
 
-    /// A run already going is the answer: no second run, and the helper — whose
-    /// lock that run holds — is not asked anything. A cacheless array has
+    /// A run already going is the answer: no second run, and the helper - whose
+    /// lock that run holds - is not asked anything. A cacheless array has
     /// nothing to move and is never measured.
     #[tokio::test]
     async fn a_running_operation_and_a_missing_cache_start_nothing() {
@@ -2143,7 +2148,7 @@ mod tests {
     }
 
     /// Cache pressure still starts a run, and does not pay for an age probe
-    /// it does not need — also on an array whose schedule restricts moving.
+    /// it does not need - also on an array whose schedule restricts moving.
     #[tokio::test]
     async fn cache_pressure_still_starts_a_run_without_an_age_probe() {
         let p = db();
@@ -2230,8 +2235,8 @@ mod tests {
         assert!(stuck_alerts(&p, "media").is_empty(), "the first probe below the threshold resolves it");
     }
 
-    /// A mover job that stopped with nothing recorded — the helper killed, the
-    /// job timed out, core restarted — as `finish_job` closes it.
+    /// A mover job that stopped with nothing recorded - the helper killed, the
+    /// job timed out, core restarted - as `finish_job` closes it.
     fn lost_mover_run(p: &DbPool, spec: &tentanas_helper::elastic::ElasticCreateSpec) -> String {
         let job = tentaflow_protocol::tentanas::NasJob {
             job_id: uuid::Uuid::now_v7().to_string(),
@@ -2262,8 +2267,8 @@ mod tests {
 
     /// H2 of the 2026-09-17 review: an unresolved mover run used to hold the
     /// array until a `fix` the helper refuses while that run is open. Now the
-    /// scheduler starts the settling run on its own — with no cache
-    /// measurement, since none is needed — and the array is active again as
+    /// scheduler starts the settling run on its own - with no cache
+    /// measurement, since none is needed - and the array is active again as
     /// soon as a run completes. An unresolved PARITY operation still blocks.
     #[tokio::test]
     async fn an_unresolved_mover_run_is_settled_by_the_next_run_not_by_a_fix() {
@@ -2394,16 +2399,20 @@ mod tests {
         (job, intent)
     }
 
-    /// A SnapRAID job of `kind` that ended with no result — core restarted
-    /// under it, or the helper died — as `finish_job` closes it.
-    fn lost_snapraid_run(p: &DbPool, spec: &tentanas_helper::elastic::ElasticCreateSpec, kind: tentanas_helper::elastic::ElasticSnapraidKind) {
+    /// A SnapRAID job of `kind` that ended with no result - core restarted
+    /// under it, or the helper died - as `finish_job` closes it.
+    fn lost_snapraid_run(
+        p: &DbPool,
+        spec: &tentanas_helper::elastic::ElasticCreateSpec,
+        kind: tentanas_helper::elastic::ElasticSnapraidKind,
+    ) {
         let (job, intent) = snapraid_job(spec, kind);
         store::insert_job(p, &job, Some(&intent)).expect("snapraid job");
         store::finish_job(p, &job.job_id, "failed", Some("interrupted by core restart")).expect("finish");
     }
 
     /// D2 of the second review: a Sync or a Scrub whose process never reported
-    /// is INTERRUPTED. It blocks nothing — the next Sync is what settles it —
+    /// is INTERRUPTED. It blocks nothing - the next Sync is what settles it -
     /// it reads as interrupted, and it is no evidence for a repair, which on a
     /// disk in use would revert users' files. A lost repair stays unresolved.
     #[tokio::test]
@@ -2430,8 +2439,12 @@ mod tests {
                 "13.0",
                 ("active", ""),
             );
-            assert_eq!(crate::tentanas::elastic::repair_evidence(&wire), None, "{kind:?}");
-            // The Sync the history row promises really is admitted — that is
+            assert_eq!(
+                crate::tentanas::elastic::repair_evidence(&wire),
+                None,
+                "{kind:?}"
+            );
+            // The Sync the history row promises really is admitted - that is
             // the whole point of leaving the array active.
             let (sync, sync_intent) = snapraid_job(&spec, tentanas_helper::elastic::ElasticSnapraidKind::Sync);
             store::insert_job(&p, &sync, Some(&sync_intent)).expect("the next Sync settles it");
@@ -2480,8 +2493,8 @@ mod tests {
         assert_eq!(crate::tentanas::elastic::repair_evidence(&wire), None);
     }
 
-    /// A2 of the second review: settling runs back off — one cooldown, then
-    /// two, then four — and after `SETTLE_ATTEMPTS` failures in a row nothing
+    /// A2 of the second review: settling runs back off - one cooldown, then
+    /// two, then four - and after `SETTLE_ATTEMPTS` failures in a row nothing
     /// starts on its own and an admin is told. W3: a run refused as busy is no
     /// failure and does not stop the settling.
     #[tokio::test]
@@ -2563,7 +2576,7 @@ mod tests {
     }
 
     /// Round 4: while the settling runs the tick pays for no measurement, but
-    /// once the settling has STOPPED the cache is measured again — the
+    /// once the settling has STOPPED the cache is measured again - the
     /// stuck-cache and conflict alerts are made of that measurement, and the
     /// array whose runs keep failing is the last one that should go quiet.
     #[tokio::test]
@@ -2591,8 +2604,8 @@ mod tests {
     }
 
     /// A1 of the second review: the Elastic passes wait while a startup restore
-    /// queue runs — a settling mover started before its Restore is refused by
-    /// the helper and costs the whole cooldown — and run once it is done.
+    /// queue runs - a settling mover started before its Restore is refused by
+    /// the helper and costs the whole cooldown - and run once it is done.
     #[tokio::test]
     async fn the_elastic_passes_wait_for_the_startup_restores() {
         let p = db();
@@ -2639,7 +2652,7 @@ mod tests {
         store::set_smart_schedule(p, &smart).expect("arm");
     }
 
-    /// The row a self-test holds while it runs — `insert_job` refuses a second
+    /// The row a self-test holds while it runs - `insert_job` refuses a second
     /// one on the same subject, which is the whole serialisation.
     fn occupy_disk(p: &DbPool, disk_id: &str) {
         let job = tentaflow_protocol::tentanas::NasJob {
@@ -2686,8 +2699,8 @@ mod tests {
     }
 
     /// A scheduled pass is ONE job over every disk (owner decision, wave 9b;
-    /// n15 "SMART short — wszystkie"). A second self-test on one disk ABORTS
-    /// the first, so a disk already under test is its own refused line — and
+    /// n15 "SMART short - wszystkie"). A second self-test on one disk ABORTS
+    /// the first, so a disk already under test is its own refused line - and
     /// the disks beside it still get theirs.
     #[tokio::test]
     async fn a_pass_is_one_job_and_a_busy_disk_is_its_own_refused_line() {
@@ -2998,8 +3011,8 @@ mod tests {
         assert_eq!(walks.count(), 1, "a refused name is an answer, not a reason to retry every pass");
     }
 
-    /// An answer that is not about the folders asked — another name, another
-    /// count, a figure and a gap at once — is not a measurement.
+    /// An answer that is not about the folders asked - another name, another
+    /// count, a figure and a gap at once - is not a measurement.
     #[tokio::test]
     async fn an_answer_about_other_folders_is_not_recorded() {
         let p = db();

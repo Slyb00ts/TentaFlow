@@ -16,7 +16,7 @@ if [ -n "${ENGINE_LAUNCH_CMD:-}" ]; then
 fi
 
 # Spark-specific runtime env. Te same wartosci sa w bundle.toml [launch.env]
-# dla deploy.native — duplikujemy tu zeby docker dzialal niezaleznie od bundla.
+# dla deploy.native - duplikujemy tu zeby docker dzialal niezaleznie od bundla.
 export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-12.1a}"
 export VLLM_USE_FLASHINFER_MXFP4_MOE="${VLLM_USE_FLASHINFER_MXFP4_MOE:-1}"
 export VLLM_SKIP_P2P_CHECK="${VLLM_SKIP_P2P_CHECK:-1}"
@@ -30,7 +30,7 @@ VLLM_PORT="${VLLM_PORT:-8000}"
 # gpu-memory, --enforce-eager) dodaje Rust docker.rs.
 ENGINE_ARGS=("$@")
 
-# DGX Spark to single-GPU SoC (jeden GB10) — TP=1 default. Dorzucamy tylko gdy
+# DGX Spark to single-GPU SoC (jeden GB10) - TP=1 default. Dorzucamy tylko gdy
 # user nie podal TP/PP. Multi-Spark mesh nie idzie przez jeden kontener.
 HAS_PARALLEL=0
 for _a in "${ENGINE_ARGS[@]}"; do
@@ -41,7 +41,7 @@ done
 if [[ "$HAS_PARALLEL" -eq 0 ]]; then
   GPU_COUNT=$(nvidia-smi -L 2>/dev/null | wc -l || echo 1)
   [[ "$GPU_COUNT" -lt 1 ]] && GPU_COUNT=1
-  echo "[entrypoint] DGX Spark vllm — GPU widocznych: $GPU_COUNT"
+  echo "[entrypoint] DGX Spark vllm - GPU widocznych: $GPU_COUNT"
   ENGINE_ARGS+=(--tensor-parallel-size "$GPU_COUNT")
 fi
 

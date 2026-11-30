@@ -1,10 +1,10 @@
-// ===== File: modules/tentabus/schemas.js — the Wzory wiadomości tab: the instance's message patterns =====
+// ===== File: modules/tentabus/schemas.js - the Wzory wiadomości tab: the instance's message patterns =====
 //
 // T08's list over `SchemaSubjectListRequest`: search, Wszystkie / W użyciu /
 // Wycofane with counts, one row per pattern with the topics using it, and the
 // compatibility legend. A row opens the pattern's page (schema-detail.js);
 // "Dodaj wzór" and the row's bin open the windows in schema-windows.js. The
-// bin is offered only for a pattern no topic uses — the server refuses to
+// bin is offered only for a pattern no topic uses - the server refuses to
 // delete a bound pattern (`registry::delete`), so for a used one it turns
 // into a lock that says, on hover, focus and tap alike, which topic holds it. Adding, withdrawing and deleting
 // are the instance administrator's (`gate_admin`); a reader sees the list
@@ -128,7 +128,7 @@ export function schemaState(s) {
 
 /**
  * Rows of one filter + search, and the per-filter counts of the segmented
- * control. "W użyciu" is what a topic checks with — a withdrawn pattern a
+ * control. "W użyciu" is what a topic checks with - a withdrawn pattern a
  * topic still uses is in it (and in "Wycofane").
  */
 export function filterSchemas(subjects, { filter = 'all', query = '' } = {}) {
@@ -186,7 +186,7 @@ function tableRow(s) {
   return {
     subject: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(s.subject)}</span></span>`,
     format: `<span class="tf-chip tf-chip--outline accent">${escapeHtml(schemaFormatLabel(s.schemaType))}</span>`,
-    version: s.latestVersion == null ? '—' : fmtCount(s.latestVersion),
+    version: s.latestVersion == null ? '-' : fmtCount(s.latestVersion),
     compatibility: escapeHtml(compatLabel(s.compatibility)),
     used,
     state: stateChip,
@@ -198,7 +198,7 @@ function tableRow(s) {
 
 // The row's own buttons: delete (administrators) and the arrow that opens it.
 // While a topic uses the pattern the bin is a lock that still answers a
-// click, a tap and Enter with the reason — a disabled button would keep it
+// click, a tap and Enter with the reason - a disabled button would keep it
 // in a hover-only tooltip. Each stops the click so it acts instead of
 // opening the row.
 function rowActions(ctx, canAdmin) {

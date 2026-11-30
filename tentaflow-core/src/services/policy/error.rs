@@ -1,7 +1,7 @@
-// ============ File: services/policy/error.rs — PolicyError enum ============
+// ============ File: services/policy/error.rs - PolicyError enum ============
 //
 // Errors surfaced by the policy/claims engine. The engine never panics on a
-// DB connection issue — those bubble up as `DbError` and the caller (host fn
+// DB connection issue - those bubble up as `DbError` and the caller (host fn
 // or CLI) decides whether to deny or short-circuit with a 5xx.
 
 use thiserror::Error;

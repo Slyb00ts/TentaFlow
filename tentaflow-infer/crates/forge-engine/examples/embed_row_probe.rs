@@ -30,7 +30,7 @@ fn main() -> forge_types::Result<()> {
         },
     )?;
     // Weryfikacja wag glowy: bufor na karcie musi byc bajt w bajt tym samym, co
-    // plik GGUF — DevWeight::Q8_0 trzyma surowe bloki, bez przepakowania.
+    // plik GGUF - DevWeight::Q8_0 trzyma surowe bloki, bez przepakowania.
     let gguf = forge_formats::Gguf::open(&path)?;
     let head_bytes = gguf.tensor_data("output.weight")?.to_vec();
     drop(gguf);

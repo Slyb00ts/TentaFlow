@@ -20,7 +20,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;
@@ -101,7 +101,7 @@ test('a refusal wrapped by the websocket client is still worded', { skip }, asyn
   const error = await refusedThroughTheClient('PolicyDenied', 'refusal:approval_own_request');
   // The premise: this is the wrapping a screen really catches.
   assert.equal(error.message, 'protocol error PolicyDenied: refusal:approval_own_request');
-  assert.equal(errMessage(error), 'Autor zgłoszenia nie może go zatwierdzić — potrzebny jest drugi administrator');
+  assert.equal(errMessage(error), 'Autor zgłoszenia nie może go zatwierdzić - potrzebny jest drugi administrator');
 
   const inUse = await refusedThroughTheClient('Conflict', 'refusal:share_user_in_use_elsewhere');
   assert.doesNotMatch(errMessage(inUse), /refusal:|protocol error/, errMessage(inUse));

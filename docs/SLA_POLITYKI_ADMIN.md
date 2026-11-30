@@ -1,4 +1,4 @@
-# Polityki SLA i limity usług — poradnik administratora
+# Polityki SLA i limity usług - poradnik administratora
 
 Stan implementacji: 2026-11-18 (TB-03, commit 9bea07469).
 
@@ -8,7 +8,7 @@ Ten dokument opisuje, jak działają polityki SLA przypisywane do przepływów (
 
 Polityka SLA to nazwany zestaw limitów i progów należący do organizacji. **Polityki przypisuje się wyłącznie do przepływów.** Serwisy AI nie dostają polityki SLA; mają własny limit wątków w sekcji „Limity” edycji serwisu (opis niżej). Przepływ ma najwyżej jedną politykę, a ponowne przypisanie zastępuje poprzednią. Przepływów systemowych (`is_system`) nie obejmuje się polityką.
 
-Polityki zarządza się w menu „Flow Builder”, zakładka „Polityki SLA” (obok zakładki „Przepływy”). Lista polityk ma kolumny „Nazwa”, „Wątki (na węźle)” (np. „2 / kolejka 2, czekanie do 10 s, potem 429”), „Limit / okno (na węźle)” (np. „60 / minuta, ostrzeżenie przy 80 %”), „Progi” oraz „Usługi” (liczba przypisanych przepływów, np. „1 przepływ”). Przypisanie robi się ikoną tarczy „Przypisz politykę SLA” w wierszu przepływu; zdjęcie polityki to wybór „—” w tym samym oknie (przycisk nadal nazywa się „Przypisz”). Kolumna „Polityka SLA” na liście przepływów pokazuje stan: OK, ostrzeżenie, naruszenie lub brak odpowiedzi. **Lista przepływów nie ma stanu „wstrzymany limitem”**: wstrzymanie odbioru z TentaBus otwiera naruszenie „Limit wywołań osiągnięty”, więc wiersz pokazuje „naruszenie” z „limit wywołań N/M”. Stan „wstrzymany limitem” istnieje tylko w karcie „Stan SLA” (patrz niżej).
+Polityki zarządza się w menu „Flow Builder”, zakładka „Polityki SLA” (obok zakładki „Przepływy”). Lista polityk ma kolumny „Nazwa”, „Wątki (na węźle)” (np. „2 / kolejka 2, czekanie do 10 s, potem 429”), „Limit / okno (na węźle)” (np. „60 / minuta, ostrzeżenie przy 80 %”), „Progi” oraz „Usługi” (liczba przypisanych przepływów, np. „1 przepływ”). Przypisanie robi się ikoną tarczy „Przypisz politykę SLA” w wierszu przepływu; zdjęcie polityki to wybór „-” w tym samym oknie (przycisk nadal nazywa się „Przypisz”). Kolumna „Polityka SLA” na liście przepływów pokazuje stan: OK, ostrzeżenie, naruszenie lub brak odpowiedzi. **Lista przepływów nie ma stanu „wstrzymany limitem”**: wstrzymanie odbioru z TentaBus otwiera naruszenie „Limit wywołań osiągnięty”, więc wiersz pokazuje „naruszenie” z „limit wywołań N/M”. Stan „wstrzymany limitem” istnieje tylko w karcie „Stan SLA” (patrz niżej).
 
 Przepływ udostępnia się jako model w API `/v1` w Flow Builderze: przycisk „Ustawienia” (z ikoną globusa) w pasku narzędzi, bezpośrednio przed „Zmienne”, za przyciskami powiększenia i tuż przed „Zapisz”, otwiera okno „Ustawienia przepływu” (z ikoną koła zębatego w nagłówku) z przełącznikiem „Udostępnij jako model w API /v1”, polem „Nazwa modelu” i polem tylko do odczytu „Adres wywołania”. Pusta nazwa albo wyłączony przełącznik odpublikowuje flow (toast „Publikacja przepływu została wycofana”); nazwa już zajęta daje błąd przy polu („Nazwa modelu jest już zajęta przez przepływ „…”.”). Po publikacji toast brzmi „Przepływ jest dostępny jako model „<model>””, a późniejszy zapis w edytorze nie kasuje publikacji. Opublikowany flow ma na liście chip „/v1 · <model>”. Katalog `/v1` obejmuje tylko flow o statusie Aktywny.
 
@@ -116,10 +116,10 @@ Zmiana limitów serwisu zapisuje `service.update` (szczegóły niżej).
 
 Endpoint `GET /v1/metrics/zabbix` z nagłówkiem `Authorization: Bearer <monitoring_zabbix_token>` działa tylko przy włączonym `monitoring_zabbix_enabled`. Szablon: `GET /v1/metrics/zabbix/template` (bez uwierzytelnienia). Metryki SLA (bez etykiet, per węzeł):
 
-- `tentaflow_sla_breaches_open` — otwarte naruszenia na węźle (wszystkie organizacje),
-- `tentaflow_sla_rejected_total` — odmowy (limit wywołań plus wątki) od startu procesu,
-- `tentaflow_sla_timeouts_total` — przekroczenia czasu od startu,
-- `tentaflow_sla_inflight` — wykonania w toku.
+- `tentaflow_sla_breaches_open` - otwarte naruszenia na węźle (wszystkie organizacje),
+- `tentaflow_sla_rejected_total` - odmowy (limit wywołań plus wątki) od startu procesu,
+- `tentaflow_sla_timeouts_total` - przekroczenia czasu od startu,
+- `tentaflow_sla_inflight` - wykonania w toku.
 
 Sumy są licznikami w pamięci i szablon przechowuje wartości surowe (bez kroku delta). Mogą spaść, gdy bramka zniknie (np. po odpięciu polityki) albo po restarcie.
 

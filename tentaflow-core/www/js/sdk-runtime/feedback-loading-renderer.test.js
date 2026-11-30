@@ -1,7 +1,7 @@
 // =============================================================================
 // File: sdk-runtime/feedback-loading-renderer.test.js
 // Description: Tests for Skeleton (0x0506), Spinner (0x0507),
-// LoadingBar (0x0508) — chunk 3.3e-2.
+// LoadingBar (0x0508) - chunk 3.3e-2.
 // =============================================================================
 
 import './_dom-test-harness.js';

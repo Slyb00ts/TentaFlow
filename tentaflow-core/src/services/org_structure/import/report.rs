@@ -265,7 +265,7 @@ pub struct RowOutcome {
     /// The person as the file names them.
     pub person: Option<String>,
     pub changes: Vec<FieldChange>,
-    /// Ids of the entities the row stands for in `preview` — new ones exist
+    /// Ids of the entities the row stands for in `preview` - new ones exist
     /// only there, the run never commits them unless it applies.
     pub unit_id: Option<String>,
     pub position_id: Option<String>,
@@ -281,7 +281,7 @@ pub struct Counts {
     pub unchanged: u32,
     /// Rows some error names (a row can be `added` and have an error).
     pub errors: u32,
-    /// Error issues — one row can have several, a cycle names several rows.
+    /// Error issues - one row can have several, a cycle names several rows.
     pub issues: u32,
     pub units_added: u32,
     pub units_changed: u32,

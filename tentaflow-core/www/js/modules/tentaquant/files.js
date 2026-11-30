@@ -1,4 +1,4 @@
-// ===== File: modules/tentaquant/files.js — project files on the CAS wire =====
+// ===== File: modules/tentaquant/files.js - project files on the CAS wire =====
 //
 // The upload path and the file-kind vocabulary, kept apart from the views
 // because the circuit Studio saves a `.qasm` through exactly the same request

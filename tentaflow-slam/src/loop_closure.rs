@@ -1,10 +1,10 @@
 // =============================================================================
-// File: loop_closure.rs — loop-closure verification + gating (phase-0 chunk 0d).
+// File: loop_closure.rs - loop-closure verification + gating (phase-0 chunk 0d).
 // Purpose: turn a CANDIDATE submap pair into a gated `LoopClosure` constraint per
 // the §5 correctness contract: (1) geometric verification by ICP with an inlier
 // ratio, (2) a χ² consistency gate against the current graph estimate. A pair that
 // passes becomes a `Confirmed` constraint; otherwise it is rejected (never fused).
-// Candidate SELECTION (which pairs to test — VPR / proximity) is a later chunk; here
+// Candidate SELECTION (which pairs to test - VPR / proximity) is a later chunk; here
 // we verify+gate a proposed pair.
 // =============================================================================
 
@@ -24,7 +24,7 @@ pub struct LoopGate {
     pub min_inlier_ratio: f64,
     /// Maximum Mahalanobis distance between the ICP relative and the current graph
     /// estimate (χ² consistency). A large value here means "trust ICP even if the
-    /// current (possibly drifted) estimate disagrees a lot" — set per use.
+    /// current (possibly drifted) estimate disagrees a lot" - set per use.
     pub max_mahalanobis: f64,
     pub icp: IcpConfig,
     /// Map voxel size for the `to`-submap NN structure used during verification.

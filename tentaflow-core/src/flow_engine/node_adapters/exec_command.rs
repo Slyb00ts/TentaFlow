@@ -1,7 +1,7 @@
-// ===== File: flow_engine/node_adapters/exec_command.rs —
+// ===== File: flow_engine/node_adapters/exec_command.rs -
 // ExecCommandNodeAdapter (node_type "exec_command", category service,
 // 1-in/1-out). The deterministic counterpart of `core.exec` (§16.4): a command
-// the GRAPH decides to run, not the model — a lint gate, a build step, a smoke
+// the GRAPH decides to run, not the model - a lint gate, a build step, a smoke
 // test that must happen whatever the agent concluded.
 //
 // The block chooses a profile, but it cannot widen one: the PEP is consulted
@@ -222,7 +222,7 @@ mod tests {
     use crate::flow_engine::node_adapter::test_support::stub_ctx;
     use std::sync::Arc;
 
-    /// A slot holding a service over a freshly seeded database — so the agents
+    /// A slot holding a service over a freshly seeded database - so the agents
     /// the sieve is tested against are the REAL seeded roster (§15), not a
     /// fixture written to agree with the test.
     fn seeded_slot() -> (crate::db::DbPool, crate::agents::AgentServiceSlot) {
@@ -260,7 +260,7 @@ mod tests {
         }]
     }
 
-    /// A9 — `agents.tools_json` is the FIRST sieve and it applies to the graph
+    /// A9 - `agents.tools_json` is the FIRST sieve and it applies to the graph
     /// too. `code-reviewer` holds no `core.exec`; dropping this block into its
     /// harness must refuse, not run the command. Before the fix the block called
     /// `tools::execute(CoreToolName::Exec)` with no allowlist check at all, so
@@ -282,7 +282,7 @@ mod tests {
         assert!(message.contains("allowlist"), "{message}");
     }
 
-    /// A run with no agent pinned has NO surface — the same answer `tool_exec`
+    /// A run with no agent pinned has NO surface - the same answer `tool_exec`
     /// gives a model-issued call on a misconfigured flow.
     #[tokio::test]
     async fn a_run_without_an_agent_has_no_surface_at_all() {

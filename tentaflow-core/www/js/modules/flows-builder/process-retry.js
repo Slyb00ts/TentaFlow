@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-retry.js — what an incident says about its retry: the offer and, when there is none, the reason in words ============
+// ============ File: flows-builder/process-retry.js - what an incident says about its retry: the offer and, when there is none, the reason in words ============
 
 import { I18n } from '/js/i18n.js';
 

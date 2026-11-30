@@ -1,10 +1,10 @@
-// ===== File: services/vision_worker/supervisor.rs — spawn + supervise vision worker processes =====
+// ===== File: services/vision_worker/supervisor.rs - spawn + supervise vision worker processes =====
 //
 // Stage A of docs/VISION_WORKER_SHARDING.md: the core spawns
 // `<current_exe> vision-worker …` per (GPU × `[vision].workers_per_gpu` from
 // the config TOML) and supervises them over the UDS link (Hello / Heartbeat /
 // Shutdown). With `workers_per_gpu = 0` (the default) nothing is spawned and
-// no listener is bound — production behavior is byte-identical. Spawn
+// no listener is bound - production behavior is byte-identical. Spawn
 // discipline mirrors services/deploy/binary.rs (process_group(0), piped
 // stdout/stderr into tracing with a worker prefix, PID tracking, group kill on
 // stop) and the probe/backoff/respawn loop shape mirrors services/supervisor.rs.
@@ -23,7 +23,7 @@ use tracing::{error, info, warn};
 
 use super::link::{self, LinkState};
 
-/// Hard sanity cap per GPU — each worker holds its own detector pool +
+/// Hard sanity cap per GPU - each worker holds its own detector pool +
 /// NVDEC/CUDA context (13-15 GB per the sharding plan's VRAM budget), so a
 /// fat-fingered config must not fork-bomb the box.
 const MAX_WORKERS_PER_GPU: usize = 16;
@@ -73,8 +73,8 @@ pub struct VisionWorkerSupervisor {
 
 impl VisionWorkerSupervisor {
     /// Boots the worker fleet from the `[vision]` config section (config TOML
-    /// is the ONLY configuration mechanism). Returns `None` — spawning nothing
-    /// and binding nothing — when the feature is off, or when the link socket
+    /// is the ONLY configuration mechanism). Returns `None` - spawning nothing
+    /// and binding nothing - when the feature is off, or when the link socket
     /// cannot be bound (logged; the core keeps running detection in-process).
     /// The whole section is serialized and handed to every worker as its
     /// `--vision-config` CLI argument, so worker processes share the core's
@@ -94,7 +94,7 @@ impl VisionWorkerSupervisor {
         let vision_json = match serde_json::to_string(vision) {
             Ok(json) => Arc::new(json),
             Err(e) => {
-                error!("[vision-worker] supervisor disabled — serialize [vision] config: {e}");
+                error!("[vision-worker] supervisor disabled - serialize [vision] config: {e}");
                 return None;
             }
         };
@@ -109,7 +109,7 @@ impl VisionWorkerSupervisor {
             Ok(handle) => handle,
             Err(e) => {
                 error!(
-                    "[vision-worker] supervisor disabled — link bind {} failed: {e:#}",
+                    "[vision-worker] supervisor disabled - link bind {} failed: {e:#}",
                     socket_path.display()
                 );
                 return None;
@@ -167,7 +167,7 @@ impl VisionWorkerSupervisor {
 
     /// Graceful fleet stop: every supervision task sends `Shutdown` over the
     /// link, waits [`GRACEFUL_EXIT_TIMEOUT`] for the process to exit, then
-    /// kills the process group. Bounded — a wedged worker never hangs core
+    /// kills the process group. Bounded - a wedged worker never hangs core
     /// shutdown.
     pub async fn stop(&self) {
         self.shutdown.store(true, Ordering::Relaxed);
@@ -189,7 +189,7 @@ impl VisionWorkerSupervisor {
 
 /// Why the health loop released a running worker.
 enum RunEnd {
-    /// Core is shutting down — stop the worker gracefully and return.
+    /// Core is shutting down - stop the worker gracefully and return.
     StopRequested,
     /// The process exited on its own.
     Died(Option<std::process::ExitStatus>),
@@ -216,7 +216,7 @@ async fn supervise_worker(
             return;
         }
 
-        // Fresh token per incarnation — registering it invalidates any stale
+        // Fresh token per incarnation - registering it invalidates any stale
         // connection from a previous, already-killed process.
         let token = new_token();
         state.register_worker(spec.worker_id, token.clone());
@@ -372,7 +372,7 @@ fn spawn_worker(
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
     // New process group with the worker as leader (pgid = child pid) so the
-    // group kill also reaps GPU-holding descendants — GPU memory is the zombie
+    // group kill also reaps GPU-holding descendants - GPU memory is the zombie
     // resource here. Mirrors services/deploy/binary.rs.
     cmd.process_group(0);
 
@@ -428,7 +428,7 @@ async fn sleep_backoff(
     !shutdown.load(Ordering::Relaxed)
 }
 
-/// 32 random bytes, hex-encoded — one per worker incarnation.
+/// 32 random bytes, hex-encoded - one per worker incarnation.
 fn new_token() -> String {
     use rand::Rng;
     let mut bytes = [0u8; 32];

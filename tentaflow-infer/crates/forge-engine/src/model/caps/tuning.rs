@@ -1,4 +1,4 @@
-// ===== File: model/tuning.rs — progi strojenia rozstrzygane kaskadą =====
+// ===== File: model/tuning.rs - progi strojenia rozstrzygane kaskadą =====
 use super::super::*;
 
 fn is_bielik_q4k_identity(arch: &str, name: &str, tensor_parallel: bool, moe: bool) -> bool {
@@ -8,7 +8,7 @@ fn is_bielik_q4k_identity(arch: &str, name: &str, tensor_parallel: bool, moe: bo
 /// Pokrętło, którego wartość zależy JEDNOCZEŚNIE od modelu i od karty.
 ///
 /// Nie każda stała tutaj należy. Kształt kernela (liczba warpów, szerokość
-/// kafla) jest własnością artefaktu — jest tyle wartości, ile zbudowanych
+/// kafla) jest własnością artefaktu - jest tyle wartości, ile zbudowanych
 /// wariantów, więc wybiera go obecność artefaktu, nie tablica. Tutaj trafiają
 /// wyłącznie PUNKTY PRZECIĘCIA dwóch implementacji, bo tam jedna krzywa kosztu
 /// zależy od formatu wag, a druga od pasma i narzutu uruchomienia karty.
@@ -20,7 +20,7 @@ pub(crate) enum Knob {
     MaxDecodeGroup,
 }
 
-/// Klasa kształtu modelu — NIE nazwa checkpointu. Dwa różne checkpointy o tym
+/// Klasa kształtu modelu - NIE nazwa checkpointu. Dwa różne checkpointy o tym
 /// samym kształcie i kwantyzacji mają to samo optimum, a ten sam model w innej
 /// kwantyzacji ma inne.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,7 +36,7 @@ pub(crate) enum ModelClass {
 }
 
 /// Do jak wąskiej klasy sprzętu stosuje się wpis. Im węższa, tym wyższy
-/// priorytet — `Card` bije `Arch`, `Arch` bije `Vendor`, `Vendor` bije `Any`.
+/// priorytet - `Card` bije `Arch`, `Arch` bije `Vendor`, `Vendor` bije `Any`.
 #[derive(Clone, Copy)]
 pub(crate) enum DeviceScope {
     Any,
@@ -79,7 +79,7 @@ pub(crate) struct Rule {
     pub measured_on: &'static str,
 }
 
-/// Kolejność w tablicy nie ma znaczenia — rozstrzyga specyficzność.
+/// Kolejność w tablicy nie ma znaczenia - rozstrzyga specyficzność.
 ///
 /// Wpis dodaje się dopiero wtedy, gdy pomiar na danej karcie RÓŻNI SIĘ od tego,
 /// co daje poziom wyżej. Wpisanie tej samej liczby ponownie tylko udaje wiedzę.
@@ -101,7 +101,7 @@ const RULES: &[Rule] = &[
         measured_on: "GB10",
     },
     // Ten próg stał na 4, bo grupowany MoE płacił sortowanie po ekspertach i
-    // odczyt routera na każdą warstwę — dwie linie tego nie pokrywały (73 tok/s
+    // odczyt routera na każdą warstwę - dwie linie tego nie pokrywały (73 tok/s
     // wsadowo wobec 87 po kolei). Dyspozycja adresowana na urządzeniu nie ma
     // ani sortowania, ani tego odczytu, więc dwie linie już się opłacają:
     // 109,8 wobec 85,8 po kolei. Qwen3-30B-A3B Q4_K_M, prompt 512.
@@ -187,7 +187,7 @@ impl Model {
     ///
     /// Wygrywa wpis o najwęższym zasięgu sprzętowym; przy równym zasięgu wpis
     /// dopasowany do klasy modelu bije wpis ogólny. Nadpisanie operatora
-    /// (`FORGE_BATCH_MIN`) obsługuje wołający — ono stoi ponad całą kaskadą.
+    /// (`FORGE_BATCH_MIN`) obsługuje wołający - ono stoi ponad całą kaskadą.
     pub(crate) fn tuned(&self, knob: Knob) -> Option<usize> {
         let caps = self.device.caps();
         let class = self.model_class();

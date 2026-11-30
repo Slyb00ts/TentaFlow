@@ -1,10 +1,11 @@
-// ===== File: agents/mod.rs — Agent harness service: registry access, tool
+// ===== File: agents/mod.rs - Agent harness service: registry access, tool
 // catalog resolution (addon tools ∩ allowlist ∩ permissions + core.* builtins)
-// and core builtin tool handlers (Harness §3.3, §3.4, §3.5). Thin by design —
+// and core builtin tool handlers (Harness §3.3, §3.4, §3.5). Thin by design -
 // the agent loop is a Flow Builder flow, not Rust code. =====
 
 mod builtins;
 mod catalog;
+pub mod flow_tools;
 pub(crate) mod interaction;
 mod principal;
 mod retention_purge;
@@ -46,6 +47,6 @@ pub use subagent_reactor::{
 /// `build_registry()` is argument-free and runs before `AddonManager` exists,
 /// so the agent_context / tool_exec adapters hold a clone of this empty slot;
 /// `main.rs` fills it once via `FlowDispatcher::set_agent_service`. An empty
-/// slot at `execute` time is a node error (unreachable after process start —
+/// slot at `execute` time is a node error (unreachable after process start -
 /// slots are filled before traffic).
 pub type AgentServiceSlot = Arc<parking_lot::RwLock<Option<Arc<AgentService>>>>;

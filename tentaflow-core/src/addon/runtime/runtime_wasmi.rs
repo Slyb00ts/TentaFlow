@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: addon/runtime/runtime_wasmi.rs
-// Opis: Backend wasmi — uzyty na iOS i Android (platformy mobilne).
+// Opis: Backend wasmi - uzyty na iOS i Android (platformy mobilne).
 //       Eksportuje ujednolicone type aliasy i funkcje do operacji na WASM.
-//       wasmi jest interpreterem — wolniejszy niz Wasmtime ale dziala wszedzie.
+//       wasmi jest interpreterem - wolniejszy niz Wasmtime ale dziala wszedzie.
 // =============================================================================
 
 use anyhow::Result;
@@ -17,7 +17,7 @@ use crate::addon::AddonState;
 use crate::addon::DEFAULT_FUEL_LIMIT;
 
 // =============================================================================
-// Type aliasy — ujednolicone nazwy dla obu backendow
+// Type aliasy - ujednolicone nazwy dla obu backendow
 // =============================================================================
 
 pub type WasmEngine = wasmi::Engine;
@@ -43,7 +43,7 @@ pub use wasmi::AsContextMut;
 pub fn create_engine() -> Result<WasmEngine> {
     let mut config = wasmi::Config::default();
 
-    // Fuel metering — kazda instrukcja WASM zuzywa paliwo,
+    // Fuel metering - kazda instrukcja WASM zuzywa paliwo,
     // pozwala na ograniczanie czasu wykonania
     config.consume_fuel(true);
 
@@ -61,7 +61,7 @@ pub fn create_engine() -> Result<WasmEngine> {
 /// Kompiluje bajty WASM do modulu wasmi z walidacja
 pub fn compile_module(engine: &WasmEngine, wasm_bytes: &[u8]) -> Result<WasmModule> {
     let module = WasmModule::new(engine, wasm_bytes)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie skompilowac modulu WASM: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się skompilować modułu WASM: {}", e))?;
 
     info!("Modul WASM skompilowany ({} bajtow)", wasm_bytes.len(),);
 
@@ -79,12 +79,12 @@ pub fn create_store(engine: &WasmEngine, state: AddonState) -> Result<WasmStore<
     let memory_limit = state.memory_limit;
     let mut store = WasmStore::new(engine, state);
 
-    // Ustaw poczatkowe paliwo — addon zuzywa paliwo z kazdej instrukcji WASM
+    // Ustaw poczatkowe paliwo - addon zuzywa paliwo z kazdej instrukcji WASM
     store
         .set_fuel(DEFAULT_FUEL_LIMIT)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie ustawic paliwa: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się ustawić paliwa: {}", e))?;
 
-    // Limit pamieci — ogranicza memory.grow i table.grow per instancja
+    // Limit pamieci - ogranicza memory.grow i table.grow per instancja
     // Uzywamy store_limits z AddonState (pole cfg-gated)
     store.limiter(|state| &mut state.store_limits);
 
@@ -101,7 +101,7 @@ pub fn create_store(engine: &WasmEngine, state: AddonState) -> Result<WasmStore<
 pub fn refuel_store(store: &mut WasmStore<AddonState>, fuel: u64) -> Result<()> {
     store
         .set_fuel(fuel)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie doladowac paliwa: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Nie udało się doładować paliwa: {}", e))?;
     Ok(())
 }
 
@@ -109,11 +109,11 @@ pub fn refuel_store(store: &mut WasmStore<AddonState>, fuel: u64) -> Result<()> 
 pub fn remaining_fuel(store: &WasmStore<AddonState>) -> Result<u64> {
     store
         .get_fuel()
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie odczytac poziomu paliwa: {}", e))
+        .map_err(|e| anyhow::anyhow!("Nie udało się odczytać poziomu paliwa: {}", e))
 }
 
 // =============================================================================
-// Pomocnicze funkcje — dostep do pamieci WASM
+// Pomocnicze funkcje - dostep do pamieci WASM
 // =============================================================================
 
 /// Pobiera obiekt memory z instancji WASM przez Caller
@@ -226,7 +226,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
                     return WASI_ERRNO_INVAL;
                 };
                 // `getrandom` reads directly from the OS CSPRNG (no rand crate
-                // RNG needed) — matches what wasmtime_wasi backs random_get with.
+                // RNG needed) - matches what wasmtime_wasi backs random_get with.
                 if getrandom::fill(slot).is_err() {
                     return WASI_ERRNO_INVAL;
                 }
@@ -239,7 +239,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
     // Sink: nothing is written, but we still report the requested byte count
     // so libc / Rust panic / log paths see the message as "delivered".
     // Only stdout (fd=1) and stderr (fd=2) are accepted; any other fd returns
-    // EBADF — addons have no preopens, so no real fds exist.
+    // EBADF - addons have no preopens, so no real fds exist.
     // Both `iovs_ptr/iovs_len` and each ciovec's `buf_ptr/buf_len` must lie
     // entirely within guest memory; out-of-range or negative inputs return
     // EINVAL (matches WASI preview1 spec).
@@ -264,7 +264,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
                     None => return WASI_ERRNO_INVAL,
                 };
                 let mem_size = memory.data(&caller).len();
-                // Each ciovec is { buf_ptr: u32, buf_len: u32 } — 8 bytes.
+                // Each ciovec is { buf_ptr: u32, buf_len: u32 } - 8 bytes.
                 let iovs_off = iovs_ptr as usize;
                 let iovs_count = iovs_len as usize;
                 let Some(iovs_bytes) = iovs_count.checked_mul(8) else {
@@ -336,7 +336,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
         )
         .expect("define wasi_snapshot_preview1::environ_get");
 
-    // proc_exit(rval) -> ! — issues a wasmi i32_exit trap so the addon
+    // proc_exit(rval) -> ! - issues a wasmi i32_exit trap so the addon
     // instance terminates cleanly without panicking the host process.
     linker
         .func_wrap(
@@ -365,7 +365,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
                         .map(|d| d.as_nanos() as u64)
                         .unwrap_or(0),
                     1 => {
-                        // Monotonic — anchor to a process-static Instant so the
+                        // Monotonic - anchor to a process-static Instant so the
                         // clock starts near zero and never goes backwards.
                         use std::sync::OnceLock;
                         static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
@@ -391,7 +391,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
     // The remaining preview1 symbols below are imported by .NET NativeAOT (and
     // any C stdlib-based) reactor modules because their libc references the full
     // fd/poll surface, even though a TentaFlow addon opens no preopens and never
-    // touches a real filesystem — all addon IO flows through the `tentaflow`
+    // touches a real filesystem - all addon IO flows through the `tentaflow`
     // host namespace. With no preopened directories, the correct preview1 answer
     // for every fd operation is EBADF ("bad file descriptor"): the guest libc
     // treats stdio as a sink (handled by fd_write above) and simply gets "no
@@ -495,7 +495,7 @@ fn wire_wasi_preview1(linker: &mut WasmLinker<AddonState>) {
 
 /// Instancjacja modulu WASM w podanym store.
 ///
-/// wasmi 1.0.x eksportuje tylko `instantiate_and_start` — nie ma publicznego
+/// wasmi 1.0.x eksportuje tylko `instantiate_and_start` - nie ma publicznego
 /// `InstancePre`/`ensure_no_start` jak w 0.x, ani jak w Wasmtime. Jesli modul
 /// ma funkcje `_start`, zostanie uruchomiona. Addony TentaFlow powinny
 /// eksportowac funkcje wywolywane na zadanie, wiec `_start` nie jest oczekiwany.
@@ -506,5 +506,5 @@ pub fn instantiate(
 ) -> Result<WasmInstance> {
     linker
         .instantiate_and_start(&mut *store, module)
-        .map_err(|e| anyhow::anyhow!("Nie udalo sie utworzyc instancji WASM: {}", e))
+        .map_err(|e| anyhow::anyhow!("Nie udało się utworzyć instancji WASM: {}", e))
 }

@@ -1,11 +1,11 @@
-// ===== File: Program.cs — Translator (Tłumacz) addon =====
+// ===== File: Program.cs - Translator (Tłumacz) addon =====
 // Local translation addon with three modes:
 //  - "text": two panels; the source textarea is translated token-by-token from a
 //    local LLM via the streaming LLM host API (StatePatch per batch);
 //  - "live": single-user live captioning. The device mic (AudioCapture VAD) hears
 //    the speaker, stt_transcribe turns it into text, the LLM streams a translation,
 //    and the translated line is rendered onto THIS user's own screen as large
-//    subtitles (current line + a couple of fading prior lines). Fully local — no
+//    subtitles (current line + a couple of fading prior lines). Fully local - no
 //    session, no sharing, subtitles never leave the device;
 //  - "settings": LLM/STT model names, default language pair, speech
 //    auto-detection, subtitle delay and history toggle, persisted to storage.
@@ -176,13 +176,13 @@ internal sealed class TranslatorAddon : AddonBase
         BumpGeneration(userId);
         SendPatch(
             SetOp("translating", TfValue.Bool(false)),
-            SetOp("pipeline", "Gotowy — mów, aby rozpocząć"));
+            SetOp("pipeline", "Gotowy - mów, aby rozpocząć"));
         RenderMode(mode);
         return Ok();
     }
 
     // Mirrors an input's current value into per-user storage so a later action
-    // (translate / utterance) can read it — backend actions never receive the
+    // (translate / utterance) can read it - backend actions never receive the
     // live panel state, only their own event detail.
     private string HandleSetDraft(JsonElement pars, string userId)
     {
@@ -197,7 +197,7 @@ internal sealed class TranslatorAddon : AddonBase
         if (key == "source")
         {
             SendPatch(SetOp("char_count", value.Length.ToString(CultureInfo.InvariantCulture)));
-            // "Translate automatically while typing" — the textarea commits its
+            // "Translate automatically while typing" - the textarea commits its
             // value on change, which we treat as the debounce boundary.
             if (AutoTranslate() && value.Trim().Length > 0)
             {
@@ -223,7 +223,7 @@ internal sealed class TranslatorAddon : AddonBase
     {
         string src = DraftOr(userId, "src", DefaultSrc());
         string tgt = DraftOr(userId, "tgt", DefaultTgt());
-        // "auto" cannot become a target — fall back to the current target's code
+        // "auto" cannot become a target - fall back to the current target's code
         // as the new source, keeping a valid pair.
         string newSrc = tgt;
         string newTgt = src == "auto" ? DefaultTgt() : src;
@@ -269,7 +269,7 @@ internal sealed class TranslatorAddon : AddonBase
     // that they take effect on the next session.
     private string HandleSaveSettings()
     {
-        SendPatch(SetOp("settings_saved", "Zapisano — zmiany działają od następnej sesji"));
+        SendPatch(SetOp("settings_saved", "Zapisano - zmiany działają od następnej sesji"));
         return Ok();
     }
 
@@ -299,7 +299,7 @@ internal sealed class TranslatorAddon : AddonBase
             source, BuildSystemPrompt(src, tgt), "target_text",
             () => IsStaleGeneration(userId, gen));
 
-        // A newer translation / utterance or a mode switch took over — leave the
+        // A newer translation / utterance or a mode switch took over - leave the
         // display to the newest generation instead of clobbering it.
         if (IsStaleGeneration(userId, gen))
         {
@@ -325,7 +325,7 @@ internal sealed class TranslatorAddon : AddonBase
 
     // Single-user live captioning: the phone mic hears the speaker, we transcribe
     // and translate locally, and the translated line is streamed onto THIS user's
-    // own screen. No session, no sharing — the subtitles never leave the device.
+    // own screen. No session, no sharing - the subtitles never leave the device.
     private string HandleAudioUtterance(JsonElement pars, string userId)
     {
         string? docRef = GetString(pars, "doc_ref");
@@ -344,7 +344,7 @@ internal sealed class TranslatorAddon : AddonBase
         string speaker = DraftOr(userId, "speaker", "en");
         string subtitle = DraftOr(userId, "subtitle", DefaultTgt());
 
-        // STT is authorized by the host on the plain "stt" permission only — it
+        // STT is authorized by the host on the plain "stt" permission only - it
         // does NOT resolve or re-check aliases. So we re-validate the selected STT
         // alias against the LIVE grants here and pass the resolved concrete model;
         // a revoked/deactivated grant blocks the call. An unset selection = host
@@ -356,19 +356,19 @@ internal sealed class TranslatorAddon : AddonBase
             sttModel = ResolveTargetModel(sttAlias);
             if (sttModel == null)
             {
-                SendPatch(SetOp("pipeline", "Wybrany model transkrypcji jest niedostępny — sprawdź Ustawienia"));
+                SendPatch(SetOp("pipeline", "Wybrany model transkrypcji jest niedostępny - sprawdź Ustawienia"));
                 return Ok();
             }
         }
 
-        // This fresh utterance supersedes any still-streaming previous one — we
+        // This fresh utterance supersedes any still-streaming previous one - we
         // want the latest speech, not a backlog. The bump also lets the older
         // stream (possibly on another worker) abort and free its LLM slot.
         long gen = BumpGeneration(userId);
         SendPatch(SetOp("pipeline", "Transkrypcja mowy…"));
 
         // Read the captured WAV back from the document store and transcribe it.
-        // "auto" is not an ISO code — with auto-detection (or an explicit "auto"
+        // "auto" is not an ISO code - with auto-detection (or an explicit "auto"
         // speaker) we omit the language and let the STT engine detect it.
         var (audio, audioMime) = Documents.Get(docRef);
         string? sttLanguage = (AutoDetect() || speaker == "auto") ? null : speaker;
@@ -384,13 +384,13 @@ internal sealed class TranslatorAddon : AddonBase
         if (orig.Length == 0)
         {
             // Terminal path: clear the streaming caret, but only if this is still
-            // the current generation (a newer utterance owns the flag otherwise) —
+            // the current generation (a newer utterance owns the flag otherwise) -
             // a prior superseded utterance may have left `translating` true.
             if (!IsStaleGeneration(userId, gen))
             {
                 SendPatch(
                     SetOp("translating", TfValue.Bool(false)),
-                    SetOp("pipeline", "Gotowy — mów, aby rozpocząć"));
+                    SetOp("pipeline", "Gotowy - mów, aby rozpocząć"));
             }
             return Ok();
         }
@@ -414,13 +414,13 @@ internal sealed class TranslatorAddon : AddonBase
             SetOp("live_cur", ""),
             // `translating` drives the streaming caret on the current line.
             SetOp("translating", TfValue.Bool(true)),
-            SetOp("pipeline", $"{ModelLabel()} — tłumaczenie…"));
+            SetOp("pipeline", $"{ModelLabel()} - tłumaczenie…"));
 
         var (trans, finish, _) = StreamTranslation(
             orig, BuildSystemPrompt(detectedSpeaker, subtitle), "live_cur",
             () => IsStaleGeneration(userId, gen));
 
-        // Superseded mid-translation — don't append the stale line or clobber the
+        // Superseded mid-translation - don't append the stale line or clobber the
         // newest utterance's display.
         if (IsStaleGeneration(userId, gen))
         {
@@ -431,7 +431,7 @@ internal sealed class TranslatorAddon : AddonBase
         {
             SendPatch(
                 SetOp("translating", TfValue.Bool(false)),
-                SetOp("pipeline", "Błąd tłumaczenia — spróbuj ponownie"));
+                SetOp("pipeline", "Błąd tłumaczenia - spróbuj ponownie"));
             return Ok();
         }
 
@@ -444,7 +444,7 @@ internal sealed class TranslatorAddon : AddonBase
 
         SendPatch(
             SetOp("translating", TfValue.Bool(false)),
-            SetOp("pipeline", "Gotowy — mów dalej"));
+            SetOp("pipeline", "Gotowy - mów dalej"));
 
         if (SaveHistory())
         {
@@ -544,7 +544,7 @@ internal sealed class TranslatorAddon : AddonBase
     private const long StreamDeadlineMs = 120_000;
 
     /// <summary>
-    /// Consecutive empty (timed-out) batches after which we give up — a stalled
+    /// Consecutive empty (timed-out) batches after which we give up - a stalled
     /// backend must not pin the addon action forever. 5 s × 12 ≈ 60 s of silence.
     /// </summary>
     private const int StreamMaxEmptyBatches = 12;
@@ -569,7 +569,7 @@ internal sealed class TranslatorAddon : AddonBase
         try
         {
             // The instruction goes in the SYSTEM message; the user message is the
-            // pure source text — no "Text:"/"Translation:" scaffolding, so an
+            // pure source text - no "Text:"/"Translation:" scaffolding, so an
             // instruction-tuned model won't echo a label.
             stream = Llm.GenerateStream(userText, ConfigOrNull("llm_model"),
                 "{\"temperature\":0.2,\"max_tokens\":2048}", system);
@@ -589,13 +589,13 @@ internal sealed class TranslatorAddon : AddonBase
             {
                 if (isStale != null && isStale())
                 {
-                    Log.Info("translation superseded — aborting");
+                    Log.Info("translation superseded - aborting");
                     finish = "stop";
                     break;
                 }
                 if (DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - start > StreamDeadlineMs)
                 {
-                    Log.Warn("translation exceeded wall-clock deadline — aborting");
+                    Log.Warn("translation exceeded wall-clock deadline - aborting");
                     finish = "error";
                     break;
                 }
@@ -624,11 +624,11 @@ internal sealed class TranslatorAddon : AddonBase
                 }
                 else if (!batch.Finished)
                 {
-                    // Timed-out poll with no data — a live backend keeps producing;
+                    // Timed-out poll with no data - a live backend keeps producing;
                     // a stalled one trips this cap and we bail.
                     if (++emptyBatches >= StreamMaxEmptyBatches)
                     {
-                        Log.Warn("translation stalled (no data) — aborting");
+                        Log.Warn("translation stalled (no data) - aborting");
                         finish = "error";
                         break;
                     }
@@ -674,7 +674,7 @@ internal sealed class TranslatorAddon : AddonBase
         return
             $"You are a professional translator. Translate from {src} to {tgt}. " +
             "Preserve the original meaning, tone, line breaks and formatting. " +
-            "Output ONLY the translation — no labels, no preamble, no quotes, no explanations.";
+            "Output ONLY the translation - no labels, no preamble, no quotes, no explanations.";
     }
 
     // -------------------------------------------------------------------------
@@ -725,7 +725,7 @@ internal sealed class TranslatorAddon : AddonBase
         }
         catch (HostCallException e) when (e.Code == LegacyAbi.ErrPermission)
         {
-            // No storage.read grant (permission-limited boot) — fall back to the
+            // No storage.read grant (permission-limited boot) - fall back to the
             // neutral default. Any OTHER host error is a real fault, so re-throw.
             return null;
         }
@@ -752,7 +752,7 @@ internal sealed class TranslatorAddon : AddonBase
     // -------------------------------------------------------------------------
 
     // Cache of alias_id → resolved target_model, only for display labels (avoids
-    // a host call per status patch). Never used for the runtime path — STT
+    // a host call per status patch). Never used for the runtime path - STT
     // re-resolves live per call so a revoked grant is honored immediately.
     private readonly Dictionary<string, string> _modelDisplayCache = new();
 
@@ -807,7 +807,7 @@ internal sealed class TranslatorAddon : AddonBase
         { "transcribe", "recognize", "stt", "asr", "speech" };
 
     // Models this addon may consume (its [[uses_alias]] grants). Missing the
-    // alias.read grant is not a render failure — we simply have nothing to offer.
+    // alias.read grant is not a render failure - we simply have nothing to offer.
     private List<AvailableAlias> AvailableModels()
     {
         try
@@ -874,7 +874,7 @@ internal sealed class TranslatorAddon : AddonBase
     private void SendShell(ulong epoch)
     {
         // App title with a leading accent glyph (a badge carrying the addon's
-        // translate icon — no CSS ::before).
+        // translate icon - no CSS ::before).
         var title = new Box
         {
             Id = "app-title",
@@ -932,7 +932,7 @@ internal sealed class TranslatorAddon : AddonBase
 
         // Layout is just the top bar; the main content slot is appended after
         // it by the panel host. Wrapping the slot in a titled Inspector card
-        // duplicated the app title and boxed the content — the dashboard panel
+        // duplicated the app title and boxed the content - the dashboard panel
         // already provides the outer chrome.
         var layout = new Stack
         {
@@ -979,14 +979,14 @@ internal sealed class TranslatorAddon : AddonBase
             Entry("auto_translate", TfValue.Bool(false)),
             Entry("status", TfValue.Text($"{model} · gotowy")),
             Entry("engine_label", TfValue.Text(model)),
-            Entry("stat_time", TfValue.Text("—")),
-            Entry("stat_tps", TfValue.Text("—")),
-            Entry("stat_tokens", TfValue.Text("—")),
+            Entry("stat_time", TfValue.Text("-")),
+            Entry("stat_tps", TfValue.Text("-")),
+            Entry("stat_tokens", TfValue.Text("-")),
             Entry("settings_saved", TfValue.Text("")),
             Entry("speaker_lang", TfValue.Text("en")),
             Entry("subtitle_lang", TfValue.Text("pl")),
             Entry("recording", TfValue.Bool(false)),
-            Entry("pipeline", TfValue.Text("Gotowy — mów, aby rozpocząć")),
+            Entry("pipeline", TfValue.Text("Gotowy - mów, aby rozpocząć")),
             Entry("live_orig", TfValue.Text("")),
             Entry("live_cur", TfValue.Text("")),
             Entry("live_prev1", TfValue.Text("")),
@@ -1241,7 +1241,7 @@ internal sealed class TranslatorAddon : AddonBase
         };
 
     // Single-user live captioning, phone-first: stacked language rows, a big mic
-    // button, and a large scalable subtitle stage. Everything stays local — the
+    // button, and a large scalable subtitle stage. Everything stays local - the
     // subtitles are rendered onto this user's own screen only.
     private Component LiveMode()
     {
@@ -1257,7 +1257,7 @@ internal sealed class TranslatorAddon : AddonBase
                 Radius = AllCorners(RadiusToken.Lg),
                 Background = BackgroundToken.Subtle,
             },
-            // On a phone the reading stage goes first — keep the language pair on top.
+            // On a phone the reading stage goes first - keep the language pair on top.
             Responsive = new List<ResponsiveRule>
             {
                 new ResponsiveRule { MaxWidth = Px(460), Order = 0 },
@@ -1366,7 +1366,7 @@ internal sealed class TranslatorAddon : AddonBase
             },
         };
 
-        // Width-capped, centered column (no margin-auto — center via the parent).
+        // Width-capped, centered column (no margin-auto - center via the parent).
         var column = new Box
         {
             Id = "live-mode",
@@ -1470,7 +1470,7 @@ internal sealed class TranslatorAddon : AddonBase
                         "Język, na który tłumaczymy domyślnie.",
                         LangSelectRaw("set-default-tgt", "set_default_tgt", "set_config", "default_tgt", withAuto: false)),
                     SettingRow("Automatyczne wykrywanie języka mowy",
-                        "Model transkrypcji sam rozpoznaje język mówcy — nie trzeba wybierać przed sesją.",
+                        "Model transkrypcji sam rozpoznaje język mówcy - nie trzeba wybierać przed sesją.",
                         new Toggle
                         {
                             Id = "set-auto-detect",
@@ -1483,7 +1483,7 @@ internal sealed class TranslatorAddon : AddonBase
                 SettingsCard("Napisy na żywo", new List<Component>
                 {
                     SettingRow("Opóźnienie napisów (s)",
-                        "Dłuższy bufor stabilizuje tekst (mniej korekt), krótszy — szybsze napisy.",
+                        "Dłuższy bufor stabilizuje tekst (mniej korekt), krótszy - szybsze napisy.",
                         new Slider
                         {
                             Id = "set-delay",
@@ -1531,8 +1531,8 @@ internal sealed class TranslatorAddon : AddonBase
         if (models.Count == 0)
         {
             string msg = stt
-                ? "Brak przydzielonych modeli transkrypcji — używany jest domyślny model hosta."
-                : "Brak przydzielonych modeli — przydziel dostęp do modelu w uprawnieniach addonu.";
+                ? "Brak przydzielonych modeli transkrypcji - używany jest domyślny model hosta."
+                : "Brak przydzielonych modeli - przydziel dostęp do modelu w uprawnieniach addonu.";
             return new Text
             {
                 Id = $"{id}-empty",
@@ -1555,7 +1555,7 @@ internal sealed class TranslatorAddon : AddonBase
         {
             if (a.AliasId.Length == 0 || string.IsNullOrEmpty(a.TargetModel))
             {
-                continue; // unresolved (pending) — nothing concrete to select
+                continue; // unresolved (pending) - nothing concrete to select
             }
             options.Add(new SelectOption
             {

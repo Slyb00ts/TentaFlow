@@ -1,11 +1,11 @@
-# DeepSeek V4 Flash — stan obsługi w FORGE
+# DeepSeek V4 Flash - stan obsługi w FORGE
 
 Model odniesienia: `nvidia/DeepSeek-V4-Flash-NVFP4` (157 GB, 46 shardów
 safetensors, 135 235 tensorów, 43 warstwy pnia + 1 głowa MTP).
 
 Checkpoint zawiera **kompletną implementację referencyjną** w `inference/`
 (`model.py`, 827 linii, plus `kernel.py`). Każdy element poniżej jest opisany z
-tego kodu, nie z papieru — to on jest źródłem prawdy przy odtwarzaniu matematyki.
+tego kodu, nie z papieru - to on jest źródłem prawdy przy odtwarzaniu matematyki.
 
 ## Co jest zrobione
 
@@ -20,8 +20,8 @@ Sprawdzone wykonawczo na prawdziwym checkpoincie
 - rozkład kompresorów i indekserów po warstwach zgadza się z `compress_ratios`.
 
 Przy okazji wyszła wada ścieżki HF, naprawiona: opis budowany z `config.json`
-deklarował role opcjonalne dla WSZYSTKICH warstw, bo — w odróżnieniu od ścieżki
-GGUF — nie widział tabeli tensorów. Dla architektury, w której 2 z 43 warstw nie
+deklarował role opcjonalne dla WSZYSTKICH warstw, bo - w odróżnieniu od ścieżki
+GGUF - nie widział tabeli tensorów. Dla architektury, w której 2 z 43 warstw nie
 mają kompresora, a 22 nie mają indeksera, oznaczało to obietnicę 183 tensorów,
 których nie ma. Doszło `ModelDescriptor::prune_absent_optional`.
 
@@ -36,13 +36,13 @@ Warstwa kwantyzacji, zmierzona na prawdziwych tensorach
 - **Wagi nieekspertowe FP8: kafelkowa skala E8M0 → skala na wiersz, błąd wyjścia
   projekcji 4-12e-7.** FORGE ma kernel FP8 tylko ze skalą na wiersz. Skala E8M0
   jest czystą potęgą dwójki, więc różnicę wykładników można wtopić w same bajty
-  E4M3 — zmierzony rozrzut skal w obrębie wiersza to najwyżej JEDNA potęga
+  E4M3 - zmierzony rozrzut skal w obrębie wiersza to najwyżej JEDNA potęga
   dwójki, więc przesunięcie dotyka jednego bitu wykładnika, a jedyną stratą są
   najmniejsze wartości schodzące do zakresu subnormalnego. Zostaje jeden bajt na
   wagę i istniejący kernel.
 
   **Odrzucone po pomiarze: przekwantyzowanie na Q8_0.** Kosztowało 5,4e-3 na
-  wyjściu projekcji — 11 000 razy więcej, przy tym samym bajcie na wagę. Warto
+  wyjściu projekcji - 11 000 razy więcej, przy tym samym bajcie na wagę. Warto
   zapamiętać dlaczego: założenie, że iloczyn skalarny uśredni błędy po tysiącach
   wag, jest FAŁSZYWE. Błąd Q8_0 jest systematyczny (int8 z jedną skalą na 32
   elementy zeruje wartości dużo mniejsze od maksimum grupy), więc błąd wyjścia
@@ -56,7 +56,7 @@ Dwie konwencje ustalone POMIAREM, bo obie mylą się bezgłośnie:
 
 - `weight_scale_2` DeepSeeka **mnoży** wynik, podczas gdy
   `weight_global_scale` compressed-tensors przez wynik **dzieli**. Podstawienie
-  jednego pod drugie daje wagi rzędu 10^6 zamiast 10^-2 — bez błędu, bez
+  jednego pod drugie daje wagi rzędu 10^6 zamiast 10^-2 - bez błędu, bez
   ostrzeżenia, po prostu śmieci na wyjściu.
 - Kod skali `0x7F` (NaN w E4M3) układ GGUF mapuje na zero, co wyzerowałoby całą
   szesnastkę wag. Jest odrzucany zamiast przepuszczany.
@@ -66,7 +66,7 @@ Dwie konwencje ustalone POMIAREM, bo obie mylą się bezgłośnie:
 `tools/deepseek_v4_oracle.py` liczy referencyjne aktywacje na PRAWDZIWYCH wagach
 i zrzuca je do pliku; testy Rusta odtwarzają tę samą matematykę i porównują.
 `RMSNorm`, `precompute_freqs_cis` i `apply_rotary_emb` są w nim skopiowane
-DOSŁOWNIE z `inference/model.py` — to ma być oracle, a nie druga interpretacja
+DOSŁOWNIE z `inference/model.py` - to ma być oracle, a nie druga interpretacja
 tego samego kodu.
 
 ```
@@ -104,18 +104,18 @@ przeniesienie FP8 na skalę wierszową.
 Wychwycone przy okazji szczegóły, które przy pomyłce nie krzyczą, tylko dają
 liczby wyglądające sensownie:
 
-- rope obraca pary SĄSIADUJĄCE `(2i, 2i+1)`, a nie połówki wektora — reszta
+- rope obraca pary SĄSIADUJĄCE `(2i, 2i+1)`, a nie połówki wektora - reszta
   FORGE używa układu NeoX. Osobny test kontrolny potwierdza, że próg
   porównania faktycznie odróżnia oba układy.
 - rope obejmuje tylko ostatnie 64 wymiary głowicy z 512, a na wyjściu uwagi jest
   nakładane ODWROTNIE (sprzężenie tego samego obrotu).
-- Q dostaje drugą normalizację RMS — per głowica i BEZ wagi — już po projekcji.
+- Q dostaje drugą normalizację RMS - per głowica i BEZ wagi - już po projekcji.
 - Warstwy z kompresją KV używają YaRN i bazy 160000, pozostałe czystego rope 10000.
 - Wyjście uwagi dzieli się na 8 grup, każda z własnym blokiem `wo_a`;
   potraktowanie `wo_a` jako jednej macierzy daje poprawny kształt i złe liczby.
 - Bias bramki wpływa WYŁĄCZNIE na wybór top-k; wagi bierze się z wyników bez
   niego, normalizuje do sumy 1 i dopiero mnoży przez `route_scale` 1,5.
-- SwiGLU obcina bramkę tylko od góry, a wejście obustronnie — obie operacje
+- SwiGLU obcina bramkę tylko od góry, a wejście obustronnie - obie operacje
   przed mnożeniem.
 - Kompresor o stopniu 4 pracuje na oknach Z ZAKŁADKĄ: projekcja daje dwa razy
   szerszy wektor, którego pierwsza połowa opisuje okno przesunięte o blok wstecz.
@@ -124,7 +124,7 @@ liczby wyglądające sensownie:
   oba ze skalą zaokrągloną do potęgi dwójki.
 - Wynik rotacji Hadamarda wraca do bf16. Pominięcie tego zaokrąglenia przesuwa
   maksimum grupy przez granicę potęgi dwójki i zmienia skalę całej grupy przy
-  kwantyzacji FP4 — kosztowało 2,9e-2 na punktowaniu indeksera, zanim zostało
+  kwantyzacji FP4 - kosztowało 2,9e-2 na punktowaniu indeksera, zanim zostało
   znalezione.
 - Indeks `-1` w liście pozycji oznacza maskę, a nie pozycję; kotwica uwagi wchodzi
   WYŁĄCZNIE do mianownika softmaxu, jako logit o zerowym wektorze wartości.
@@ -154,27 +154,27 @@ referencją na 2,3e-2 (`crates/forge-engine/tests/deepseek_v4_attention_gpu.rs`)
 Wagi warstwy wczytują się na urządzenie z prawdziwego checkpointu, przez
 produkcyjne konwersje kwantyzacji.
 
-Test złożenia zarobił na siebie od razu — złapał trzy błędy niewidoczne dla
+Test złożenia zarobił na siebie od razu - złapał trzy błędy niewidoczne dla
 testów pojedynczych kerneli:
 
 - krok tablicy slotów kompresora liczony przez `head_dim` UWAGI, podczas gdy
-  indekser ma własny, mniejszy — krok wychodził zerowy,
+  indekser ma własny, mniejszy - krok wychodził zerowy,
 - kompresor liczony w f16: wyniki bramki wychodzą poza zakres, dają `inf`, a
   softmax z `inf - inf` daje NaN. Referencja mówi o tym jednym zdaniem
   („compression need fp32") i nie jest to kwestia dokładności, tylko poprawności,
 - kodowanie pozycji `ape` czytane jako f16, gdy w checkpoincie jest f32.
 
 Diagnoza szła po objawie: pierwsze TRZY tokeny zgadzały się z referencją, a NaN
-zaczynał się od czwartego — czyli dokładnie tam, gdzie do uwagi wchodzi pierwszy
+zaczynał się od czwartego - czyli dokładnie tam, gdzie do uwagi wchodzi pierwszy
 wpis skompresowany.
 
 Budowanie kerneli ma tryb przyrostowy (`FORGE_KERNEL_BUILD_ONLY=nazwa,...`):
-pełny przebieg to ~55 minut na 518 kerneli, dobudowa pojedynczego — 2 sekundy.
+pełny przebieg to ~55 minut na 518 kerneli, dobudowa pojedynczego - 2 sekundy.
 Publikacja pozostaje atomowa. Tryb NIE usuwa artefaktów spoza katalogu:
 część kerneli budują osobne skrypty `build_*.mojo`, których parser katalogu nie
 zna, więc automatyczne czyszczenie kasowało działające pliki.
 
-## Architektura — co trzeba odtworzyć
+## Architektura - co trzeba odtworzyć
 
 Siedem niezależnych mechanizmów, z których FORGE nie ma żadnego.
 
@@ -182,11 +182,11 @@ Siedem niezależnych mechanizmów, z których FORGE nie ma żadnego.
 
 Q idzie przez `wq_a` (4096 → 1024), normę RMS i `wq_b` (1024 → 64 głowice × 512),
 po czym jest normalizowane RMS **per głowica** i dostaje rope na ostatnich 64
-wymiarach. KV to **jedna** głowica (`wkv`: 4096 → 512) — MQA, nie GQA.
+wymiarach. KV to **jedna** głowica (`wkv`: 4096 → 512) - MQA, nie GQA.
 
 Wyjście uwagi jest dzielone na 8 grup, każda przechodzi przez własny blok `wo_a`
 (einsum po grupach), a złączony wynik przez `wo_b`. Do tego rope **odwrotne**
-nakładane na wyjście uwagi przed projekcją — rzecz, której nie ma żaden inny
+nakładane na wyjście uwagi przed projekcją - rzecz, której nie ma żaden inny
 obsługiwany model.
 
 Każda głowica ma skalarną kotwicę (`attn_sink`) doliczaną do softmaxu.
@@ -205,25 +205,25 @@ własny stan dekodowania (bufory `kv_state` / `score_state`).
 
 ### 3. Indekser rzadkiej uwagi
 
-Warstwy o ratio 4 mają drugi kompresor — z rotacją Hadamarda i symulacją FP4 —
+Warstwy o ratio 4 mają drugi kompresor - z rotacją Hadamarda i symulacją FP4 -
 którego wyjście służy do punktowania pozycji: `relu(q·k)` ważone per głowica,
 sumowane, potem top-512. Wybrane indeksy trafiają razem z indeksami okna do
 rzadkiej uwagi.
 
 ### 4. Rzadka uwaga po zebranych indeksach
 
-`sparse_attn(q, kv, sink, topk_idxs, scale)` — uwaga liczona wyłącznie po liście
+`sparse_attn(q, kv, sink, topk_idxs, scale)` - uwaga liczona wyłącznie po liście
 indeksów, z kotwicą. FORGE ma tylko uwagę gęstą i okienną; to jest nowy kernel.
 
 ### 5. MoE
 
 256 ekspertów, top-6, jeden ekspert dzielony, `moe_intermediate_size` 2048.
 Bramka ma bias (`noaux_tc`) i funkcję `sqrtsoftplus`. Trzy warstwy mają zamiast
-tego tablicę `tid2eid` — routing haszowany po identyfikatorze tokena.
+tego tablicę `tid2eid` - routing haszowany po identyfikatorze tokena.
 
 Eksperci są zapisani **pojedynczo** (`ffn.experts.{e}.w1/w2/w3`), nie jako jeden
 sklejony tensor. To akurat pasuje do rezydencji per ekspert bez żadnej pracy
-dodatkowej — patrz `MOE_RESIDENCY.md`.
+dodatkowej - patrz `MOE_RESIDENCY.md`.
 
 ### 6. Modulacja warunkowana haszem
 
@@ -248,22 +248,22 @@ Aktywacje kwantyzowane dynamicznie do FP8 przed każdym GEMM-em.
 
 ## Czego brakuje, w kolejności
 
-Matematyka modelu — od wejścia bloku po logity, w prefillu i w dekodowaniu —
+Matematyka modelu - od wejścia bloku po logity, w prefillu i w dekodowaniu -
 jest przypięta testami wobec referencji. Poza zasięgiem oracle'a został tylko
 blok MTP.
 
 Zostaje warstwa wykonawcza:
 
-1. **Ścieżka FFN** — eksperty i ekspert dzielony spięte z bramką, oraz routing
+1. **Ścieżka FFN** - eksperty i ekspert dzielony spięte z bramką, oraz routing
    haszowany przez `tid2eid`.
-2. **Blok** — hyper-connections spięte wokół uwagi i FFN.
-3. **Model** — 43 warstwy, głowa wyjściowa, dekodowanie ze stanem okna.
+2. **Blok** - hyper-connections spięte wokół uwagi i FFN.
+3. **Model** - 43 warstwy, głowa wyjściowa, dekodowanie ze stanem okna.
 4. **MTP.**
-5. **Wybór top-k indeksera na GPU** — dziś liczony na hoście, co kosztuje jedną
+5. **Wybór top-k indeksera na GPU** - dziś liczony na hoście, co kosztuje jedną
    synchronizację na warstwę.
 
 Każdy z tych punktów da się zwalidować numerycznie przeciwko `inference/model.py`
-osobno, i tak trzeba je robić — model, który nie mieści się w VRAM i nie ma
+osobno, i tak trzeba je robić - model, który nie mieści się w VRAM i nie ma
 punktu odniesienia, nie da się sprawdzić „na oko" po fakcie.
 
 ## Ograniczenie sprzętowe
@@ -271,4 +271,4 @@ punktu odniesienia, nie da się sprawdzić „na oko" po fakcie.
 Model ma 157 GB przy 16 GiB VRAM i 62 GiB RAM, więc nawet po pełnym porcie
 większość ekspertów będzie stronicowana z NVMe. Pomiar rezydencji na OLMoE
 (`MOE_RESIDENCY.md`) daje przy 39% modelu na dysku spadek 1,4× względem układu
-bez dysku — tu udział dysku będzie znacznie wyższy.
+bez dysku - tu udział dysku będzie znacznie wyższy.

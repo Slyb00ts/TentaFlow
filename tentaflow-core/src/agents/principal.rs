@@ -1,4 +1,4 @@
-// ===== File: agents/principal.rs — AgentPrincipal: the identity a harness run
+// ===== File: agents/principal.rs - AgentPrincipal: the identity a harness run
 // acts under. Threads user_id/org_id into addon tool permission checks
 // (Harness §3.3). A run ALWAYS has a principal; `user_id == None` is the
 // unattended-call case where addon tools are denied (core.* still work). =====
@@ -18,16 +18,16 @@ pub struct AgentPrincipal {
     pub user_id: Option<String>,
     /// Owning organization for compliance attribution (multi-tenant).
     pub org_id: Option<String>,
-    /// §2.5 — provenance of the run: where the request that started this agent
+    /// §2.5 - provenance of the run: where the request that started this agent
     /// entered the system. A child agent inherits it verbatim, so a sub-agent
     /// three levels down still reports the Code Studio / chat / API entry that
     /// set the whole chain in motion.
     pub origin: FlowOrigin,
-    /// §2.5 — the authenticated caller behind the run, inherited by children
+    /// §2.5 - the authenticated caller behind the run, inherited by children
     /// alongside `origin`. An API key stays an API key: nothing derives this
     /// from `user_id`, because that would report a service key as a user.
     pub actor: FlowActor,
-    /// §2.5 — ties every run in the chain to the audit / compliance trail of
+    /// §2.5 - ties every run in the chain to the audit / compliance trail of
     /// the turn that started it. Inherited by children like the rest.
     pub correlation_id: Option<String>,
 }
@@ -43,7 +43,7 @@ impl AgentPrincipal {
             && self.actor.user_id().is_none()
     }
 
-    /// §2.5: `origin` and `actor` are mandatory positional arguments — there is
+    /// §2.5: `origin` and `actor` are mandatory positional arguments - there is
     /// no defaulted variant and no optional stamping step, so a caller that
     /// does not say where a run came from fails to COMPILE rather than
     /// reporting an invented `agent` origin with an actor guessed from
@@ -83,8 +83,8 @@ impl AgentPrincipal {
     /// This is a READ, not a derivation: `actor_kind` / `actor_id` /
     /// `actor_user_id` come back exactly as they were written, so an API key
     /// stays an API key. `None` when `origin` or `actor_kind` is not a spelling
-    /// [`FlowOrigin::as_str`] / [`ActorKind::as_str`] produces — an unreadable
-    /// stamp must REFUSE — including a run written BEFORE migration v135, whose
+    /// [`FlowOrigin::as_str`] / [`ActorKind::as_str`] produces - an unreadable
+    /// stamp must REFUSE - including a run written BEFORE migration v135, whose
     /// columns are NULL. Falling back to "a user named by `user_id`" is how a
     /// service key gets reported as a person, and a fallback chain here would be
     /// invisible at exactly the moment it lies.
@@ -155,7 +155,7 @@ mod tests {
         pool
     }
 
-    /// §2.5 — a run started by a SERVICE API key must come back off its row as
+    /// §2.5 - a run started by a SERVICE API key must come back off its row as
     /// an API key with no user behind it. The old test cloned a principal inside
     /// the test body, which proved only that `Clone` copies fields; this drives
     /// the real path a continuation uses: `create_agent_run` writes the stamp,
@@ -330,7 +330,7 @@ mod tests {
     }
 
     /// `FlowOrigin::parse` / `ActorKind::parse` are exact inverses of `as_str`
-    /// — every variant survives a write/read cycle, so a variant without its
+    /// - every variant survives a write/read cycle, so a variant without its
     /// parse arm is caught here rather than silently becoming unreadable rows.
     ///
     /// The variant lists come from `all_flow_origins` / `all_actor_kinds`, which
@@ -366,7 +366,7 @@ mod tests {
 
     /// A run written BEFORE migration v135 has NULL provenance columns. That is
     /// the honest "predates the stamp", and it must refuse the same way a
-    /// corrupt value does — a continuation of such a run would otherwise be
+    /// corrupt value does - a continuation of such a run would otherwise be
     /// launched under a principal nobody ever observed.
     #[test]
     fn pre_migration_row_without_a_stamp_refuses() {

@@ -1,4 +1,4 @@
-// ===== File: mlx_whisper_load.rs — loading a real MLX Whisper checkpoint =====
+// ===== File: mlx_whisper_load.rs - loading a real MLX Whisper checkpoint =====
 //
 // Runs the whole loader against `mlx-community/whisper-large-v3-turbo-4bit`
 // on the CPU backend, so the path is exercised end to end without a GPU:

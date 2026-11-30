@@ -1,4 +1,4 @@
-// === File: addon/ui/feedback.rs — feedback primitives (Alert/Banner/Callout/Toast/Spinner/ProgressBar/Skeleton/Hint/GateScreen) ===
+// === File: addon/ui/feedback.rs - feedback primitives (Alert/Banner/Callout/Toast/Spinner/ProgressBar/Skeleton/Hint/GateScreen) ===
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use super::theme::IconName;
 use super::UiComponent;
 
 // =============================================================================
-// FeedbackComponent — sub-enum for status/notification/loading primitives
+// FeedbackComponent - sub-enum for status/notification/loading primitives
 // =============================================================================
 
 /// Feedback primitives covering inline status messages (Alert/Banner/Callout/Hint),
@@ -23,7 +23,7 @@ use super::UiComponent;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FeedbackComponent {
-    /// Inline alert — sticky within its section. Not auto-dismissed.
+    /// Inline alert - sticky within its section. Not auto-dismissed.
     Alert {
         tone: FeedbackTone,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -38,7 +38,7 @@ pub enum FeedbackComponent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_dismiss: Option<String>,
     },
-    /// Full-width strip at the top of a view — global announcement
+    /// Full-width strip at the top of a view - global announcement
     /// ("system maintenance", "trial ending in 3 days").
     Banner {
         tone: FeedbackTone,
@@ -54,7 +54,7 @@ pub enum FeedbackComponent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on_dismiss: Option<String>,
     },
-    /// Stronger explanatory block — wizard "what happens next" info cards.
+    /// Stronger explanatory block - wizard "what happens next" info cards.
     /// Larger than `Alert`; renders rich body content via `children`.
     Callout {
         tone: FeedbackTone,
@@ -66,7 +66,7 @@ pub enum FeedbackComponent {
     },
     /// Transient popup. The schema here is declarative (e.g. seeded toasts
     /// in initial panel state). Runtime toasts will be emitted by the
-    /// `ui_toast` host fn — same payload shape.
+    /// `ui_toast` host fn - same payload shape.
     Toast {
         id: String,
         tone: FeedbackTone,
@@ -89,7 +89,7 @@ pub enum FeedbackComponent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Linear progress bar — collides with `Legacy::Progress` so JSON tag is
+    /// Linear progress bar - collides with `Legacy::Progress` so JSON tag is
     /// `progress_v2`.
     #[serde(rename = "progress_v2")]
     ProgressBar {
@@ -116,7 +116,7 @@ pub enum FeedbackComponent {
         #[serde(default)]
         shape: SkeletonShape,
     },
-    /// Compact helper text under form fields or section headers — smaller
+    /// Compact helper text under form fields or section headers - smaller
     /// than `Alert`, closer to a tooltip-style hint.
     Hint {
         message: String,

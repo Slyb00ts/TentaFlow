@@ -1,14 +1,14 @@
-// ===== File: services/cancel_registry.rs — cooperative cancellation for in-process runs =====
+// ===== File: services/cancel_registry.rs - cooperative cancellation for in-process runs =====
 //
 // One registry type for "a long-running job this process owns can be asked to
-// stop". Three copies of the same map had grown independently — Project Studio
+// stop". Three copies of the same map had grown independently - Project Studio
 // ingest (whose comment admitted it was "a module-local mirror of
 // dispatch/benchmark.rs"), Project Studio auto-runs, and the benchmark handler.
 //
 // The contract is deliberately narrow. A flag is cooperative: the worker decides
 // where it is safe to stop and no work is interrupted mid-write. Registration is
 // per PROCESS, so `signal` returning false means "this node does not own that
-// run", never "that run does not exist" — the caller decides whether to forward
+// run", never "that run does not exist" - the caller decides whether to forward
 // the request to another node.
 
 use std::collections::HashMap;
@@ -46,7 +46,7 @@ impl CancelRegistry {
     }
 
     /// Drops the entry. The worker's `Arc` keeps the flag alive until it exits,
-    /// so unregistering while it runs is safe — it only stops NEW cancel
+    /// so unregistering while it runs is safe - it only stops NEW cancel
     /// requests from reaching a run that is already finishing.
     pub fn unregister(&self, id: &str) {
         self.map().write().remove(id);

@@ -1,15 +1,15 @@
 // =============================================================================
-// Plik: dispatch/bus.rs — TentaBus M1 dispatch handlers (SUM/tentabus/PLAN.md §6.2)
+// Plik: dispatch/bus.rs - TentaBus M1 dispatch handlers (SUM/tentabus/PLAN.md §6.2)
 // =============================================================================
 //
 // plan-app-platform §4.2/§7 W7: ONE dispatch function, `bus_dispatch`, at
 // session tier `UserSession`. PLAN §6.2's original two-tier split
-// (`#[policy(UserSession)]`/`#[policy(Admin)]` — a global site-admin
+// (`#[policy(UserSession)]`/`#[policy(Admin)]` - a global site-admin
 // session for `OffsetReset`/`AclSet`/`QuotaSet`/etc. via a separate
 // `bus_dispatch_admin` fn) is RETIRED: every request now names its
 // instance on the wire (`BusEnvelope`, §3.1), and authority is the
 // addressed instance's addon permission matrix (`bus.read`/`bus.write`/
-// `bus.admin`) — for admin variants, the DOUBLE LOCK of `gate_admin`
+// `bus.admin`) - for admin variants, the DOUBLE LOCK of `gate_admin`
 // (matrix `bus.admin` AND the caller's org Admin role, see `gate_admin`'s
 // own doc). Every request/response variant is registered via
 // `inventory::submit!` (wzór `dispatch/benchmark.rs:248-298`), all pointing
@@ -19,14 +19,14 @@
 // are synchronous and may block on disk I/O or a bounded sleep (see
 // `bus/mod.rs`'s own module-level BLOCKING warning). Every call into them
 // from this file goes through `run_blocking`, which wraps
-// `tokio::task::spawn_blocking` — never called directly from an async body.
+// `tokio::task::spawn_blocking` - never called directly from an async body.
 //
 // MessagesBrowse/DlqList (follow-up toru P task 1): both now call
-// `BusService::peek` — a stateless, one-shot, no-`bus_groups`-row read added
-// specifically for this UI surface — instead of opening a throwaway
+// `BusService::peek` - a stateless, one-shot, no-`bus_groups`-row read added
+// specifically for this UI surface - instead of opening a throwaway
 // consumer under a random group name the way M1's first cut did. `peek`
 // audits `bus.messages.browse` itself (once per partition it reads that
-// actually returns >= 1 record — P3-5 follow-up, `KRYTYK-M1-R3.md`: an
+// actually returns >= 1 record - P3-5 follow-up, `KRYTYK-M1-R3.md`: an
 // empty read of a partition is not a data access), so this file no longer
 // writes that row a second time. See `peek_topic`'s doc for how a
 // multi-partition browse's `limit`/`from_offset(s)` map onto per-partition
@@ -34,24 +34,24 @@
 //
 // `TopicDetail`'s per-partition figures (`log_end_offset`/`earliest_offset`/
 // `size_bytes`/`segments`) similarly come from `BusService::partition_stats`
-// (also follow-up toru P task 1/3) — another no-consumer-session read.
+// (also follow-up toru P task 1/3) - another no-consumer-session read.
 //
 // M1-R2 review N-1/N-7, coordinator decisions 1/3: this file used to keep a
 // fixed, reused `tf-system-probe` ("PROBE_GROUP") consumer group alive
 // purely to read a partition's high watermark via `lag()` on a group that
-// never actually consumes anything — `GroupDetail`'s per-partition high
+// never actually consumes anything - `GroupDetail`'s per-partition high
 // watermark and `OffsetReset::Latest` both used it. Both now read
 // `BusService::partition_stats` instead (a no-consumer-session,
 // no-`bus_groups`-row read), so nothing in this file opens that probe
 // consumer anymore. `OffsetReset::Earliest` also used to go through a REAL
 // consumer's `seek_to_earliest` (which internally commits via the same
-// monotonicity-guarded path a normal consumer's `commit` uses) — it now
+// monotonicity-guarded path a normal consumer's `commit` uses) - it now
 // goes through the same `svc.reset_offset` admin path
 // (`force_commit`/`bus.offset.reset` audit) every other reset mode already
 // used, since `Earliest` moving a commit BACKWARD is exactly `reset_offset`'s
 // job, not a real consumer's. `GROUP_ID_HIDDEN_PREFIX` below is defense in
 // depth against a leftover `tf-*`-named row (the old probe's, or a future
-// one) ever surfacing in `GroupList`/KPI counts/lag totals — `bus::init`
+// one) ever surfacing in `GroupList`/KPI counts/lag totals - `bus::init`
 // also deletes any leftover legacy `tf-system-probe` row outright.
 //
 // ACL/RBAC split: see `services::bus_authorizer`'s module doc for exactly
@@ -94,11 +94,11 @@ const PERM_WRITE: &str = "bus.write";
 const PERM_ADMIN: &str = "bus.admin";
 
 /// Any group whose id starts with this prefix is internal/ephemeral
-/// tooling, never a real consumer — hidden from `GroupList`, group KPI
+/// tooling, never a real consumer - hidden from `GroupList`, group KPI
 /// counts (`StatsSnapshot.group_count`/`paused_group_count`), and lag
 /// totals (M1-R2 review N-7, coordinator decision 3). Currently the only
 /// group ever created under it was the now-retired `tf-system-probe`
-/// (`bus::LEGACY_PROBE_GROUP_ID`, deleted outright at `bus::init`) — this
+/// (`bus::LEGACY_PROBE_GROUP_ID`, deleted outright at `bus::init`) - this
 /// filter stays even though nothing in this file creates a `tf-`-prefixed
 /// group anymore, as defense in depth against a leftover row (or a future
 /// internal tool reusing the convention) ever leaking into the UI.
@@ -108,7 +108,7 @@ fn is_hidden_group(group_id: &str) -> bool {
     group_id.starts_with(GROUP_ID_HIDDEN_PREFIX)
 }
 
-/// Per-record payload preview budget (PLAN §6.2's "podgląd... zredagowany" —
+/// Per-record payload preview budget (PLAN §6.2's "podgląd... zredagowany" -
 /// this is the per-row cut, independent of the 1 MiB TOTAL response budget
 /// `fetch`'s own `max_bytes` argument enforces at the source).
 const PREVIEW_MAX_BYTES: usize = 4096;
@@ -118,7 +118,7 @@ const PREVIEW_MAX_BYTES: usize = 4096;
 const BROWSE_MAX_RECORDS: u32 = 100;
 
 /// Server-side ceiling for `DlqRetryAllRequest.max_records` (PLAN §6.2:
-/// "Ponów wszystkie" — bounded batch, never "retry the entire DLQ" in one
+/// "Ponów wszystkie" - bounded batch, never "retry the entire DLQ" in one
 /// call).
 const DLQ_RETRY_ALL_MAX: u32 = 500;
 /// Waiting DLQ records one "Ponów wszystkie" reads at most, in total over
@@ -134,7 +134,7 @@ fn require_org(ctx: &HandlerContext) -> Result<&OrgContext, ProtocolError> {
         .ok_or_else(|| ProtocolError::new(ProtocolErrorCode::AuthRequired, "org context required"))
 }
 
-/// plan-app-platform §4.2: one gated call's resolved context — the
+/// plan-app-platform §4.2: one gated call's resolved context - the
 /// instance, its running engine, and the caller. Replaces the W4 stopgap
 /// (`resolve_instance_addon_id`/`resolve_instance_id` via `app_gate::
 /// sole_enabled_instance`, finding 2): the instance now comes from the
@@ -148,12 +148,12 @@ struct Gate {
     user_id: String,
 }
 
-/// `BusInstanceId::parse` (shape only, before any DB read — the trust
+/// `BusInstanceId::parse` (shape only, before any DB read - the trust
 /// boundary for an externally supplied id) → the addon permission matrix of
 /// THAT instance (`app_gate::require_instance_permission`: existence,
-/// enabled, and the caller's grant — `AppUnavailable`/`PolicyDenied`) → the
+/// enabled, and the caller's grant - `AppUnavailable`/`PolicyDenied`) → the
 /// running engine (`bus::instance`, `None` only when the DB says enabled
-/// but nothing actually started it on this node yet — a narrower race than
+/// but nothing actually started it on this node yet - a narrower race than
 /// the app gate's own check, same `AppUnavailable` code either way).
 fn gate(ctx: &HandlerContext, instance_id: &str, permission: &str) -> Result<Gate, ProtocolError> {
     let id = BusInstanceId::parse(instance_id)
@@ -184,7 +184,7 @@ fn gate_write(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolE
 
 /// DOUBLE LOCK (plan-app-platform §4.2, owner decision): `bus.admin` in the
 /// instance matrix AND the caller's org Admin role. The matrix can delegate
-/// `bus.admin` to a non-admin operator; the org role cannot be delegated —
+/// `bus.admin` to a non-admin operator; the org role cannot be delegated -
 /// every destructive/admin action needs both. `bus_dispatch_admin` (the
 /// separate site-Admin-tier dispatch fn + `register_bus_admin_variant!`)
 /// is retired: every admin variant now runs at `UserSession` tier through
@@ -203,7 +203,7 @@ fn gate_admin(ctx: &HandlerContext, instance_id: &str) -> Result<Gate, ProtocolE
     Ok(g)
 }
 
-/// Builds a `BusCallContext` from an already-resolved `Gate` — `actor` is
+/// Builds a `BusCallContext` from an already-resolved `Gate` - `actor` is
 /// the session's `user_id` (same string `PermissionMatrix`/`log_audit` key
 /// against), `origin` is always `"ui"` (this dispatch surface is the ONLY
 /// caller of `bus::*` that speaks for the dashboard, as opposed to flow/
@@ -225,10 +225,10 @@ fn bus_ctx(g: &Gate) -> BusCallContext {
 }
 
 /// Resolves the engine for a `BusCallContext` that already names its
-/// instance — used by helpers below the gate (`peek_topic`/
+/// instance - used by helpers below the gate (`peek_topic`/
 /// `filter_out_discarded`) that only carry a `bctx`, not the whole `Gate`.
 /// Same `AppUnavailable` shape `gate` itself uses; this is what `service()`/
-/// `bus::global()` (the W4 single-instance shim) used to paper over here —
+/// `bus::global()` (the W4 single-instance shim) used to paper over here -
 /// those helpers previously resolved the shim's "the one running engine"
 /// instead of `bctx.instance_id`, silently correct only because exactly one
 /// instance ever ran on this node.
@@ -262,7 +262,7 @@ fn db_err(scope: &str, error: anyhow::Error) -> ProtocolError {
 
 /// Maps every `BusServiceError` variant to a `ProtocolError` carrying a
 /// stable `bus.<snake_case>` code as the FIRST token of `message` (PLAN
-/// §6.2: "błędy mapowane... ze stabilnymi kodami stringowymi") — this
+/// §6.2: "błędy mapowane... ze stabilnymi kodami stringowymi") - this
 /// crate's `ProtocolError` has no separate string-code field, only the
 /// coarse `ProtocolErrorCode` enum, so the stable code rides in `message`
 /// exactly like every other domain-specific error prefix already used
@@ -336,7 +336,7 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
         // PLAN §7.2: `bus.autocreate` is off for this org, so a publish that
         // opted into auto-creation may not have it. `PolicyDenied` rather
         // than `bad_request`: the request itself was well-formed, an
-        // org-level setting refused it — same class as `PermissionDenied`.
+        // org-level setting refused it - same class as `PermissionDenied`.
         BusServiceError::AutocreateDisabled { org_id: _, topic } => ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
             format!(
@@ -453,7 +453,7 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             acked.len()
         )),
         // WHY: dedicated variant (follow-up toru P, task 6) replacing the
-        // earlier `InvalidArgument(MAX_GROUPS_EXCEEDED_PREFIX)` workaround —
+        // earlier `InvalidArgument(MAX_GROUPS_EXCEEDED_PREFIX)` workaround -
         // reuses the SAME stable code string via `bus::MAX_GROUPS_EXCEEDED_
         // PREFIX` so no client-visible error code changes.
         BusServiceError::MaxGroupsExceeded {
@@ -464,7 +464,7 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             "{}: {current}/{max}",
             bus::MAX_GROUPS_EXCEEDED_PREFIX
         )),
-        // M2 (PLAN-M2 §1e): `Conflict` for `NotLeader` — same "retry
+        // M2 (PLAN-M2 §1e): `Conflict` for `NotLeader` - same "retry
         // against a different node/target" shape as `TopicAlreadyExists`/
         // `ProducerFenced` above, not a client input error. `NotAvailable`
         // for the other three: the partition/replica set genuinely cannot
@@ -506,7 +506,7 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             "bus.remote_error: the partition leader failed while serving the request",
         ),
         // SUM/tentabus/POLITYKI-POL.md: a field policy rejected this
-        // request/payload — a client input error, same shape as
+        // request/payload - a client input error, same shape as
         // `InvalidArgument` above.
         BusServiceError::FieldNotAllowed { topic, fields } => ProtocolError::bad_request(format!(
             "bus.field_not_allowed: topic '{topic}' fields={fields:?}"
@@ -532,11 +532,11 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             ProtocolErrorCode::Conflict,
             format!("bus.field_hash_key_changed: organization '{org_id}'"),
         ),
-        // SUM/tentabus/PLAN-F3.md §4.7/§6 — schema registry errors.
+        // SUM/tentabus/PLAN-F3.md §4.7/§6 - schema registry errors.
         // `SchemaViolation`/`SchemaIncompatible`/`SchemaRefIdCollision` are
         // all caller input problems (a bad payload, an incompatible new
         // version, an astronomically unlikely hash collision the caller can
-        // retry past) — `bad_request`, same shape
+        // retry past) - `bad_request`, same shape
         // as the field-policy errors above. `SchemaNotFound`/
         // `SchemaVersionNotFound` name a missing resource, like
         // `TopicNotFound` above.
@@ -572,7 +572,7 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
             format!("bus.schema_ref_id_collision: '{subject}' version {version}"),
         ),
         // plan-app-platform §7 W4 findings 1/4: these two variants are the
-        // engine's own last-line defence against a mis-resolved instance —
+        // engine's own last-line defence against a mis-resolved instance -
         // they should never actually surface through a correctly-wired
         // dispatch gate (which already resolved `bctx.instance_id` from the
         // same lookup as `service()`/`require_read`/`require_admin`), but if
@@ -593,9 +593,9 @@ fn map_bus_error(e: BusServiceError) -> ProtocolError {
     }
 }
 
-/// Maps `ReplError` (PLAN-M2 §1e) — the narrower error surface
+/// Maps `ReplError` (PLAN-M2 §1e) - the narrower error surface
 /// `ReplicationCoordinator::{reassign,transfer_leader}` return directly,
-/// separate from `BusServiceError`/`map_bus_error` above — to a stable
+/// separate from `BusServiceError`/`map_bus_error` above - to a stable
 /// `bus.<snake_case>` code, same convention as `map_bus_error`. Only
 /// `Reassign`/`LeaderTransfer` (`bus_dispatch_admin`) call into this: every
 /// other M2 write path (`publish`/`open_consumer`/`fetch`/`commit`, agent
@@ -812,14 +812,14 @@ fn topic_config_to_summary_wire(cfg: &topics::TopicConfig) -> BusTopicSummaryWir
     }
 }
 
-/// Display names for the ids the bus screens show — ACL/field-policy
-/// subjects and the `created_by` of registry rows — resolved in Core like the
+/// Display names for the ids the bus screens show - ACL/field-policy
+/// subjects and the `created_by` of registry rows - resolved in Core like the
 /// Analytics screen does, so the UI never titles a row with a bare id. Built
 /// with one batched lookup per subject kind.
 #[derive(Default)]
 struct SubjectLabels {
     users: std::collections::HashMap<String, repository::UserNameRow>,
-    /// `group_id -> (name, members inside the caller's organization)` — the
+    /// `group_id -> (name, members inside the caller's organization)` - the
     /// same count the subject directory shows, so a picker and the access
     /// table never disagree about one group.
     groups: std::collections::HashMap<String, (String, i64)>,
@@ -895,7 +895,7 @@ impl SubjectLabels {
         Ok(labels)
     }
 
-    /// `display_name`, else `username` — never the e-mail address, which
+    /// `display_name`, else `username` - never the e-mail address, which
     /// Analytics' `user_presentation` falls back to: these labels reach
     /// callers with nothing more than `bus.read` (ACL list, the topic's
     /// administrators shown to a non-admin, schema authors).
@@ -935,7 +935,7 @@ impl SubjectLabels {
 /// Heuristic BlobRef detector (PLAN §2.4/§6.2 D11): `true` iff `payload`
 /// parses as a JSON object carrying (at least) the four
 /// `flow_engine::blob_store::BlobRef` fields. No M1 producer in this repo
-/// actually emits one yet (that is M3a's `bus_publish` flow block) — this
+/// actually emits one yet (that is M3a's `bus_publish` flow block) - this
 /// exists so a preview never re-inlines a large blob's bytes SHOULD a
 /// future producer (an addon via M3b host functions, or a hand-rolled
 /// in-process publisher) already write one, rather than silently treating
@@ -1036,11 +1036,11 @@ fn resolve_partition_starts(
 /// (R3-2 follow-up, `KRYTYK-M1-R3.md`): `Some(p)` must already have been
 /// checked against the topic's partition count by
 /// `validate_partition_filter` before this runs, so `peek_topic` itself
-/// never rejects `p` — it only decides which partition(s) to iterate.
+/// never rejects `p` - it only decides which partition(s) to iterate.
 ///
 /// Validates `partition` (if present) against `partitions` (the topic's
 /// actual partition count) and returns the STABLE wire error code
-/// `bus.partition_out_of_range` on a miss — kept as its own code (rather
+/// `bus.partition_out_of_range` on a miss - kept as its own code (rather
 /// than folded into the generic `bus.invalid_argument` `BusService::peek`
 /// itself would raise for the same condition) because the UI needs to
 /// distinguish "you asked for a partition that does not exist" from every
@@ -1061,20 +1061,20 @@ fn validate_partition_filter(
 }
 
 /// Shared read-only fetch behind `MessagesBrowse`/`DlqList` (follow-up toru
-/// P task 1): calls `BusService::peek` once per partition — no throwaway
+/// P task 1): calls `BusService::peek` once per partition - no throwaway
 /// consumer, no `bus_groups` row, no per-message audit duplication (`peek`
-/// audits `bus.messages.browse` itself) — and merges the results in
+/// audits `bus.messages.browse` itself) - and merges the results in
 /// partition order, spending `limit`'s total record budget partition by
 /// partition until it runs out. A partition absent from `starts` reads from
 /// its OWN earliest retained offset: `peek` at offset 0 is retried at the
 /// engine-reported `earliest` on `OffsetOutOfRange` (retention has moved
 /// the floor past 0), but only when the caller did not explicitly ask for
-/// offset 0 on that partition — an EXPLICIT out-of-range request still
+/// offset 0 on that partition - an EXPLICIT out-of-range request still
 /// fails loudly, exactly like `peek` already does for a caller that opens a
 /// real consumer.
 ///
 /// `partition_filter` (R3-2 follow-up): `Some(p)` restricts the whole read
-/// to that single partition — the caller MUST have already validated `p`
+/// to that single partition - the caller MUST have already validated `p`
 /// against `partitions` via `validate_partition_filter`. `None` keeps the
 /// original "walk every partition in order" behavior unchanged.
 ///
@@ -1174,7 +1174,7 @@ fn peek_topic(
 }
 
 /// `DlqListRequest { newest_first: true }`: pages a DLQ BACKWARDS, newest
-/// arrival first, over the records still waiting — a record retried or
+/// arrival first, over the records still waiting - a record retried or
 /// discarded (`dlq_discarded_offsets`) is skipped, so a page is never short
 /// or empty only because the newest records were already handled. `ends`
 /// holds each partition's EXCLUSIVE upper bound (a partition absent from
@@ -1182,7 +1182,7 @@ fn peek_topic(
 /// first, in chunks of `ceil(limit / partitions)` waiting records located
 /// from the handled set alone and read as ranges of waiting offsets
 /// (`BusService::peek_runs`, payloads cut to a preview as they are read),
-/// and a partition is read again only when its chunk ran out — so one page
+/// and a partition is read again only when its chunk ran out - so one page
 /// reads at most `limit + partitions * chunk` records, whatever the number
 /// of partitions or of handled records between the waiting ones. The
 /// partitions' heads are merged by always taking the one with the latest
@@ -1191,7 +1191,7 @@ fn peek_topic(
 /// just below its bound, so its `next_offset` (the lowest offset taken, or
 /// the unchanged bound) is the exact bound of the next page: no record is
 /// skipped or repeated across pages even when two partitions' arrival
-/// clocks interleave — provided the next page names EVERY partition's
+/// clocks interleave - provided the next page names EVERY partition's
 /// `next_offset`, also of a partition with nothing left (`has_more` false).
 /// `has_more` says whether a waiting record is left below that bound. The
 /// top-level `next_offset` is the lowest per-partition one.
@@ -1349,7 +1349,7 @@ enum RunsFrom {
 }
 
 /// The ranges (ascending, disjoint) of `from..to` that hold its `want`
-/// waiting offsets — those not in `handled` — nearest `to` (`Newest`) or
+/// waiting offsets - those not in `handled` - nearest `to` (`Newest`) or
 /// nearest `from` (`Oldest`); fewer when the range holds fewer. Walks the
 /// handled markers between them, never the log, so a caller reads exactly
 /// the waiting records it asked for (`BusService::peek_runs`).
@@ -1406,7 +1406,7 @@ fn waiting_runs(
 }
 
 /// Drops every record in `records` (already fetched from `dlq_topic` via
-/// `peek_topic`) that `BusService::dlq_discard` has marked handled — the
+/// `peek_topic`) that `BusService::dlq_discard` has marked handled - the
 /// `DlqList`/`DlqRetryAll` half of M1-R2 review N-5, coordinator decision 2.
 /// `BusService::peek` itself deliberately stays unaware of discard state
 /// (`dlq_discard`'s own doc): it also backs `MessagesBrowse`, which never
@@ -1439,17 +1439,17 @@ fn filter_out_discarded(
 }
 
 // =============================================================================
-// bus_dispatch — #[policy(UserSession)]
+// bus_dispatch - #[policy(UserSession)]
 //
 // plan-app-platform §4.2/§7 W7: the former `bus_dispatch_admin` (site-Admin
-// session tier, `#[policy(Admin)]`) is GONE — every admin variant listed in
+// session tier, `#[policy(Admin)]`) is GONE - every admin variant listed in
 // the old `register_bus_admin_variant!` block below now routes through
 // THIS function at `UserSession` tier and is gated by `gate_admin` in its
 // own handler body (the double lock: instance-matrix `bus.admin` AND the
 // caller's org Admin role). This is a real session-tier change, not just a
 // file move: an admin action no longer requires a site-admin SESSION, it
 // requires the matrix grant + the org role, both scoped to the addressed
-// instance/org — see `gate_admin`'s doc for why that is at least as strong
+// instance/org - see `gate_admin`'s doc for why that is at least as strong
 // and strictly more auditable per instance.
 // =============================================================================
 
@@ -1833,7 +1833,7 @@ pub async fn bus_dispatch(
             ))
         }
     };
-    // Echo the SAME instance_id the request named (§3.1) — a client with
+    // Echo the SAME instance_id the request named (§3.1) - a client with
     // two open instance screens can attribute this response to the right
     // one without a second round trip.
     Ok(MessageBody::BusBody(tentaflow_protocol::BusEnvelope {
@@ -1974,7 +1974,7 @@ register_bus_variant!(
 
 // plan-app-platform §4.2/§7 W7: the 11 variants formerly routed through
 // `bus_dispatch_admin` (`#[policy(Admin)]`, site-Admin session tier) via
-// `register_bus_admin_variant!` — that dispatch fn and macro are deleted;
+// `register_bus_admin_variant!` - that dispatch fn and macro are deleted;
 // every one of these now runs at `UserSession` tier through `bus_dispatch`
 // above and is gated by `gate_admin` inside its own handler body (§4.3
 // table). Every caller already had a live route here BEFORE the admin fn
@@ -2121,7 +2121,7 @@ async fn topic_detail_v1(
     let mut topic_wire = topic_to_wire(ctx, cfg.clone()).await?;
     if !can_read {
         // The description and the author say what the topic carries and who
-        // runs it — content of the topic, not of the list every reader sees.
+        // runs it - content of the topic, not of the list every reader sees.
         topic_wire.description = String::new();
         topic_wire.created_by = None;
         topic_wire.created_by_label = None;
@@ -2155,7 +2155,7 @@ async fn topic_detail_v1(
     let local_node_id = ctx.state.local_node_id.to_string();
     let svc = g.svc.clone();
     // Follow-up toru P task 3: per-partition figures now come from
-    // `BusService::partition_stats` — a no-consumer-session, no-`bus_groups`
+    // `BusService::partition_stats` - a no-consumer-session, no-`bus_groups`
     // -row read (unlike the earlier PROBE_GROUP-backed `open_consumer` this
     // replaced), which also supplies `earliest_offset`/`size_bytes`/
     // `segments` for free.
@@ -2163,7 +2163,7 @@ async fn topic_detail_v1(
     // M2 (PLAN-M2 §1f), additive: `leader_node_id`/`leader_epoch`/
     // `isr_count`/`replica_count`/`high_watermark` come from ONE
     // `coordinator.snapshot()` call for the whole topic (not one per
-    // partition — the coordinator itself decides what a whole-topic
+    // partition - the coordinator itself decides what a whole-topic
     // snapshot costs) when a `ReplicationCoordinator` is installed; the
     // honest RF=1 fallback otherwise mirrors `replica_list_v1`'s own
     // (this node is the sole replica, `leader_epoch=0`).
@@ -2251,7 +2251,7 @@ async fn topic_detail_v1(
     })
 }
 
-/// Names of the subjects holding an `admin`/`*` ALLOW row in `topic`'s ACL —
+/// Names of the subjects holding an `admin`/`*` ALLOW row in `topic`'s ACL -
 /// what a caller without admin rights is told ("zmiany może robić …").
 /// Subjects this node cannot name (deleted user/group) are left out: an id
 /// would not tell the reader anything.
@@ -2371,7 +2371,7 @@ fn is_org_admin(ctx: &HandlerContext) -> bool {
 /// The one check behind everything that changes who is restricted from what
 /// on a topic (its data-hiding rules, the schema derived from them, its access
 /// entries, and an API key's topic right) and behind listing the rules: the
-/// caller must administer THAT topic — a topic ACL deny on `admin` counts —
+/// caller must administer THAT topic - a topic ACL deny on `admin` counts -
 /// and hold the organisation Admin role. The instance `bus.admin` tier alone
 /// is not enough; it is what an operator delegated by the matrix holds without
 /// being an administrator of every topic. Reading the access list itself
@@ -2438,7 +2438,7 @@ impl TopicAccessCache {
 }
 
 /// The org's consumer groups this caller may see: hidden `tf-*` groups are
-/// dropped, and so is every group of a topic the caller may not Consume —
+/// dropped, and so is every group of a topic the caller may not Consume -
 /// a group's name, commit mode and paused state describe that topic's
 /// readers and must not reach someone who cannot read the topic itself.
 fn visible_groups(
@@ -2456,7 +2456,7 @@ fn visible_groups(
 
 /// A group's lag summed over the topic's partitions, or `None` when this
 /// session cannot measure it on this node (see `BusGroupSummaryWire::
-/// lag_total`'s doc) — never a guessed `0`.
+/// lag_total`'s doc) - never a guessed `0`.
 fn group_lag_total(
     svc: &bus::BusService,
     bctx: &BusCallContext,
@@ -2581,7 +2581,7 @@ async fn offset_reset_v1(
     partition: u32,
     mode: BusOffsetResetMode,
 ) -> Result<BusPayload, ProtocolError> {
-    // §4.3: rewrites committed consumer state — admin tier.
+    // §4.3: rewrites committed consumer state - admin tier.
     let g = gate_admin(ctx, instance_id)?;
     let bctx = bus_ctx(&g);
     let svc = g.svc.clone();
@@ -2598,11 +2598,11 @@ async fn offset_reset_v1(
         // exact same admin path (`svc.reset_offset`, `force_commit`,
         // `bus.offset.reset` audit) as `Explicit`/`Latest`/`Timestamp`
         // below, unlike the OLD implementation's `open_consumer` +
-        // `seek_to_earliest` — which internally calls `GroupOffsetStore::
+        // `seek_to_earliest` - which internally calls `GroupOffsetStore::
         // commit` (the CONSUMER path, whose monotonicity guard rejects any
         // move backward with `OffsetRegression`). That made "Najwcześniejszy"
         // the one reset mode that could never actually move a commit
-        // backward for a group that had committed anything at all — exactly
+        // backward for a group that had committed anything at all - exactly
         // backward, the single most common reason an operator resets a
         // group in the first place ("replay the whole backlog").
         BusOffsetResetMode::Earliest => {
@@ -2619,7 +2619,7 @@ async fn offset_reset_v1(
         }
         // Follow-up toru P/M1-R2 decision 3: `partition_stats` (a
         // no-consumer-session read) replaces the old `PROBE_GROUP`-backed
-        // `open_consumer`/`lag()` probe for "what is the high watermark" —
+        // `open_consumer`/`lag()` probe for "what is the high watermark" -
         // see this file's module doc.
         BusOffsetResetMode::Latest => {
             run_blocking(move || -> Result<u64, ProtocolError> {
@@ -2636,7 +2636,7 @@ async fn offset_reset_v1(
         // Follow-up toru P task 4: PLAN M04's 4th reset mode, resolved via
         // `BusService::resolve_offset_for_timestamp` (wraps the engine's
         // `PartitionReader::fetch_from_timestamp`) rather than requiring a
-        // real consumer session — this is a read-only lookup, not a commit,
+        // real consumer session - this is a read-only lookup, not a commit,
         // so it needs no `open_consumer`/`bus_groups` row of its own.
         BusOffsetResetMode::Timestamp { ts_ms } => {
             run_blocking(move || -> Result<u64, ProtocolError> {
@@ -2718,8 +2718,8 @@ async fn messages_browse_v1(
     let starts = resolve_partition_starts(from_offset, &from_offsets, partitions);
     let topic_for_fetch = topic.clone();
     // `BusService::peek` audits `bus.messages.browse` itself (once per
-    // partition it actually reads AND returns >= 1 record — P3-5 follow-up,
-    // `KRYTYK-M1-R3.md`) — this handler no longer writes its own row, which
+    // partition it actually reads AND returns >= 1 record - P3-5 follow-up,
+    // `KRYTYK-M1-R3.md`) - this handler no longer writes its own row, which
     // used to duplicate that audit under the OLD throwaway-consumer
     // implementation (follow-up toru P task 1).
     let (records, has_more, next_offset, partitions_wire) = run_blocking(move || {
@@ -2812,7 +2812,7 @@ async fn dlq_list_v1(
         };
         // M1-R2 review N-5, coordinator decision 2: `peek` itself stays
         // discard-unaware (it also backs `MessagesBrowse`, which never
-        // reads a DLQ topic) — filtering a discarded record out of what
+        // reads a DLQ topic) - filtering a discarded record out of what
         // `DlqList` shows happens here, at this dispatch-layer wrapper.
         let records = filter_out_discarded(&bctx, &dlq_topic_for_filter, records)?;
         Ok((records, has_more, next_offset, partitions_wire))
@@ -2836,7 +2836,7 @@ async fn dlq_retry_v1(
     partition: u32,
     offset: u64,
 ) -> Result<BusPayload, ProtocolError> {
-    // §4.3: republishes an existing record — write tier.
+    // §4.3: republishes an existing record - write tier.
     let g = gate_write(ctx, instance_id)?;
     let bctx = bus_ctx(&g);
     let svc = g.svc.clone();
@@ -2846,8 +2846,8 @@ async fn dlq_retry_v1(
             .map_err(map_bus_error)
     })
     .await?;
-    // 1 when the message is back in its topic — also when an earlier,
-    // interrupted retry had already put it there — and 0 when the topic's
+    // 1 when the message is back in its topic - also when an earlier,
+    // interrupted retry had already put it there - and 0 when the topic's
     // validation sent it back to the unprocessed ones.
     Ok(BusPayload::DlqRetryResponse {
         accepted: u32::from(bus::dlq_republished(&result)),
@@ -2861,7 +2861,7 @@ async fn dlq_discard_v1(
     partition: u32,
     offset: u64,
 ) -> Result<BusPayload, ProtocolError> {
-    // §4.3: destroys the only remaining copy of a failed record — admin tier.
+    // §4.3: destroys the only remaining copy of a failed record - admin tier.
     let g = gate_admin(ctx, instance_id)?;
     let bctx = bus_ctx(&g);
     let svc = g.svc.clone();
@@ -2954,11 +2954,11 @@ async fn dlq_retry_all_v1(
 /// The oldest `max_records` records of `dlq_topic` "Ponów wszystkie" acts
 /// on, oldest arrival (`dlq::arrival_ms`) first across all partitions:
 /// waiting ones only (a retried or discarded record is never republished
-/// again — M1-R2 review N-5), and never one rejected at write time
+/// again - M1-R2 review N-5), and never one rejected at write time
 /// (`dlq::rejected_at_write`), which the topic's validation would only send
 /// back as a new record. At most `scan_cap` waiting records are read in
 /// total, each partition getting an even share of what is left of it when
-/// its turn comes (what one partition does not use goes to the next) —
+/// its turn comes (what one partition does not use goes to the next) -
 /// located from the handled set alone and read as ranges of waiting offsets
 /// (`BusService::peek_runs`, keeping no payload), so handled records are
 /// never read and one call reads a bounded number of records whatever sits
@@ -3041,7 +3041,7 @@ fn retryable_dlq_records(
 }
 
 // =============================================================================
-// ACL (thin wrapper over `resource_permissions`, resource_type = "topic" —
+// ACL (thin wrapper over `resource_permissions`, resource_type = "topic" -
 // see `services::bus_authorizer`'s doc for what this does NOT model)
 // =============================================================================
 
@@ -3093,9 +3093,9 @@ async fn acl_set_v1(
     access_level: String,
     action: String,
 ) -> Result<BusPayload, ProtocolError> {
-    // §4.3: authorization surface — admin tier.
+    // §4.3: authorization surface - admin tier.
     let g = gate_admin(ctx, instance_id)?;
-    // Every access change — granting, denying and clearing alike — is
+    // Every access change - granting, denying and clearing alike - is
     // administration of THIS topic, so a topic administrator's deny holds
     // against an operator holding only the instance tier, and against that
     // operator clearing it. The one exception is a site administrator, who
@@ -3108,13 +3108,13 @@ async fn acl_set_v1(
     // path. A `clear` request must always be able to remove an ACL row,
     // even one keyed by a topic name that a LATER rule change made invalid
     // or reserved (e.g. a name that would fail `validate_user_topic_name`
-    // today but did not when the row was created) — otherwise such a row
+    // today but did not when the row was created) - otherwise such a row
     // can never be removed through this API at all.
     if access_level != "clear" {
         crate::bus::topics::validate_user_topic_name(&topic).map_err(map_bus_error)?;
     }
     // migration 168: `action` is independently keyed, so `clear` removes
-    // only the row for THIS action — clearing a `write` deny must never
+    // only the row for THIS action - clearing a `write` deny must never
     // also drop a subject's separately-granted `read`/`admin` rows.
     if !matches!(action.as_str(), "read" | "write" | "admin" | "*") {
         return Err(ProtocolError::bad_request(
@@ -3122,7 +3122,7 @@ async fn acl_set_v1(
         ));
     }
     // An addon is its own kind of subject (migration 177), never a user row
-    // carrying the addon's id — see `bus_authorizer::topic_acl_allows`.
+    // carrying the addon's id - see `bus_authorizer::topic_acl_allows`.
     if !matches!(
         subject_type.as_str(),
         "user" | "group" | "api_key" | "addon"
@@ -3131,7 +3131,7 @@ async fn acl_set_v1(
             "bus.invalid_argument: subject_type must be 'user', 'group', 'api_key' or 'addon'",
         ));
     }
-    // Removing a row accepts any stored id — one replicated from a peer or
+    // Removing a row accepts any stored id - one replicated from a peer or
     // written before ids were checked must always be removable; only a
     // write is held to the id charset.
     if access_level == "clear" {
@@ -3165,7 +3165,7 @@ async fn acl_set_v1(
         }
     }
     // A `'user'` row naming an addon admits nothing and only denies through
-    // the fail-closed fallback — never what an administrator granting access
+    // the fail-closed fallback - never what an administrator granting access
     // meant. Clearing one stays possible: that is how a pre-177 stand-in row
     // is removed.
     if access_level != "clear" && subject_type == "user" {
@@ -3178,7 +3178,7 @@ async fn acl_set_v1(
         .await?;
         if names_addon {
             return Err(ProtocolError::bad_request(format!(
-                "bus.subject_is_addon: '{subject_id}' is an addon, not a user — use subject_type 'addon'"
+                "bus.subject_is_addon: '{subject_id}' is an addon, not a user - use subject_type 'addon'"
             )));
         }
     }
@@ -3234,7 +3234,7 @@ async fn acl_set_v1(
     .await?;
     // Any consumer holding a `ConsumerHandle` re-checks its permission
     // generation on the very next `fetch`/`commit` (PLAN §8.1); this is
-    // what makes that generation counter actually move for an ACL edit —
+    // what makes that generation counter actually move for an ACL edit -
     // see `services::bus_authorizer::bump_acl_generation`'s doc.
     crate::services::bus_authorizer::bump_acl_generation();
     audit_acl_set(
@@ -3279,7 +3279,7 @@ pub(crate) fn audit_acl_set(
 /// entry, however it is written. The API key handlers (`ApiKeyCreateRequest`
 /// scopes, `ApiKeyScopeSetRequest`/`ClearRequest`) are site-admin only, but
 /// that alone would let a site administrator open a topic of an organisation
-/// they do not administer; so they also pass the gates `AclSetRequest` does —
+/// they do not administer; so they also pass the gates `AclSetRequest` does -
 /// `bus.admin` on the instance plus the organisation's admin role for the
 /// organisation the entry names, and administration of that topic (a topic
 /// deny on `admin` holds here too). Returns the caller's user id and the
@@ -3307,13 +3307,13 @@ pub(crate) fn require_key_topic_rights_admin(
 
 /// The revocation side of `require_key_topic_rights_admin`: taking a right
 /// away must always be possible, so nothing that only matters for USING a
-/// topic is asked — not whether the instance is enabled, nor whether its
+/// topic is asked - not whether the instance is enabled, nor whether its
 /// engine runs on this node. While the instance is installed and the
 /// organisation exists, the caller still needs `bus.admin` on the instance
 /// and the admin role of that organisation; once either is gone there is no
 /// topic administrator left to ask, and the site administrator the key
 /// handlers already require may clear the leftover right alone. The id is
-/// checked for shape only — clearing never writes, so a name a later rule
+/// checked for shape only - clearing never writes, so a name a later rule
 /// made invalid stays removable. Returns the caller's user id and the topic.
 pub(crate) fn require_key_topic_rights_clear(
     ctx: &HandlerContext,
@@ -3361,9 +3361,9 @@ pub(crate) fn require_key_topic_rights_clear(
 
 // =============================================================================
 // Field policies (SUM/tentabus/POLITYKI-POL.md, F0 follow-up
-// SUM/tentabus/POLITYKI-POL-FORMATY.md — per-field access control, distinct
+// SUM/tentabus/POLITYKI-POL-FORMATY.md - per-field access control, distinct
 // from the coarse per-topic ACL above). List, Set and Delete are the admin
-// tier (authorization surface — a field policy gates exactly what PII a
+// tier (authorization surface - a field policy gates exactly what PII a
 // subject can see or write, and listing it names who is restricted from what).
 // List is narrower than `gate_read` + instance admin: the caller must be an
 // administrator of THAT topic, the same check that gives the dashboard its
@@ -3459,7 +3459,7 @@ async fn field_policy_set_v1(
         (topic.clone(), subject_type.clone(), subject_id.clone());
     let fields_set: std::collections::BTreeSet<String> = fields.into_iter().collect();
     let required_set: std::collections::BTreeSet<String> = required_fields.into_iter().collect();
-    // `None`: a client from before masking — the stored rule's marks stay
+    // `None`: a client from before masking - the stored rule's marks stay
     // (`field_policies::set_policy_marks`).
     let masked_set: Option<std::collections::BTreeSet<String>> =
         masked_fields.map(|v| v.into_iter().collect());
@@ -3492,7 +3492,7 @@ async fn field_policy_set_v1(
         )
         .map_err(map_bus_error)?;
         // The organization's key exists, and starts to replicate, from the
-        // first rule that hashes — a read never makes it. Only a rule that
+        // first rule that hashes - a read never makes it. Only a rule that
         // hashes a field the stored one did not needs it now: an edit that
         // keeps its hashes (the UI always sends them) is not held up by a key
         // that has not reached this node yet. Made BEFORE the rule is written,
@@ -3567,12 +3567,12 @@ fn require_operator_node(
 /// Whether this node may make the organization's FIRST hash key now. Two
 /// different refusals, because they have different ways out:
 /// - the organization already has rules that hash (so its key exists on some
-///   node) and this node has not received it yet: `bus.hash_key_not_synced` —
+///   node) and this node has not received it yet: `bus.hash_key_not_synced` -
 ///   a key made here would be a second key, and the fleet's older one would
 ///   replace it, leaving the hashes made meanwhile matching nothing. Wait for
 ///   the synchronization (or check the connection to the operator node);
 /// - the organization has no key anywhere and this node is not an operator:
-///   `bus.operator_node_required` — it could not hand the key to the others.
+///   `bus.operator_node_required` - it could not hand the key to the others.
 fn require_key_maker(
     db: &crate::db::DbPool,
     node_id: &str,
@@ -3646,7 +3646,7 @@ async fn field_hash_key_info_v1(
 /// instance (`bus.admin` and the organization Admin role), only with the
 /// version the confirmation named: every hash made with the old key stops
 /// matching, in EVERY instance of the organization. Audited as
-/// `bus.field_policy.hash_key.rotate` — the versions and the counters of what
+/// `bus.field_policy.hash_key.rotate` - the versions and the counters of what
 /// the rotation affects, never the key. The new key goes to the trusted peers
 /// at once.
 async fn field_hash_key_rotate_v1(
@@ -3753,7 +3753,7 @@ async fn field_policy_delete_v1(
 // grant access and write data-hiding rules, which only an administrator has.
 // =============================================================================
 
-/// Entries one `SubjectDirectoryResponse` carries at most — a picker shows a
+/// Entries one `SubjectDirectoryResponse` carries at most - a picker shows a
 /// short list and the administrator narrows it by typing.
 const SUBJECT_DIRECTORY_MAX_ENTRIES: usize = 50;
 /// Longest accepted `SubjectDirectoryRequest.query`, in characters.
@@ -3762,16 +3762,16 @@ const SUBJECT_DIRECTORY_QUERY_MAX_CHARS: usize = 200;
 /// Users, groups or addons an administrator can name in this instance's
 /// topic access list or data-hiding rules, from the caller's organization:
 ///
-/// - `user` — active members of the organization (`org_memberships`),
+/// - `user` - active members of the organization (`org_memberships`),
 ///   labelled `display_name`, else `username`; never the e-mail address,
 ///   like every other subject label (`SubjectLabels::user`);
-/// - `group` — groups with at least one active member in the organization,
+/// - `group` - groups with at least one active member in the organization,
 ///   with that member count (`repository::list_org_groups`, the rule the
-///   addon directory host functions already apply — groups are
+///   addon directory host functions already apply - groups are
 ///   platform-global and only membership ties one to an organization);
-/// - `addon` — enabled, non-native addons that declare a bus host permission
+/// - `addon` - enabled, non-native addons that declare a bus host permission
 ///   (`bus.publish`/`bus.subscribe`) AND to which this instance's permission
-///   matrix grants `bus.read` or `bus.write` — exactly the addons whose calls
+///   matrix grants `bus.read` or `bus.write` - exactly the addons whose calls
 ///   pass the first layer of `InstanceBusAuthorizer::authorize`, so a topic
 ///   rule written for one of them is a rule that can actually apply. Addons
 ///   are installed per node, not per organization.
@@ -3861,7 +3861,7 @@ async fn subject_directory_v1(
 /// read with the CALLER's rights (`BusService::peek`: Consume on the topic,
 /// the caller's own read rule already applied, the `bus.messages.browse`
 /// audit row), and the subject's effective read rule is applied on top, so
-/// the answer is the subject's view narrowed to what the caller may see —
+/// the answer is the subject's view narrowed to what the caller may see -
 /// never more. The rule is resolved exactly as a real read by that subject
 /// would resolve it (`field_policies::resolve`): a user's own rule, else one
 /// of its groups', else the topic-wide one; a group's or an addon's own rule,
@@ -3869,7 +3869,7 @@ async fn subject_directory_v1(
 ///
 /// Needs the admin tier and admin rights on the topic: the preview reveals
 /// what a rule shows, and only someone who may change the rule needs that. A
-/// `user` subject must be an active member of the caller's organization —
+/// `user` subject must be an active member of the caller's organization -
 /// its group memberships decide the answer, and those of someone outside the
 /// organization are not the caller's to probe. Audited as
 /// `bus.field_policy.preview` with the subject and position only, never the
@@ -3953,7 +3953,7 @@ fn preview_is_limited(
 /// The subject's rule as the preview applies it over the record the caller
 /// already reads through its own rule. A field the caller reads masked or
 /// hashed is already that value: masking it again is harmless (`mask_text` is
-/// idempotent) but hashing it again — or masking a hash, or hashing a mask —
+/// idempotent) but hashing it again - or masking a hash, or hashing a mask -
 /// would show something no real read ever returns. Such a field is therefore
 /// passed on as the caller reads it. When the subject's form of it is the
 /// same one that IS the subject's value (the caller's hash is the hash under
@@ -4031,8 +4031,8 @@ const SUBJECT_ID_MAX_CHARS: usize = 128;
 
 /// A subject id names a user/group (UUID), an addon (slug), an API key (uid)
 /// or the wildcard `*`: ASCII letters, digits and `-_.:@*`, at most
-/// `SUBJECT_ID_MAX_CHARS`. Anything else — spaces, `=`, quotes, control
-/// characters — could only be an attempt to shape an audit row or a label.
+/// `SUBJECT_ID_MAX_CHARS`. Anything else - spaces, `=`, quotes, control
+/// characters - could only be an attempt to shape an audit row or a label.
 fn valid_subject_id(id: &str) -> bool {
     !id.is_empty()
         && id.chars().count() <= SUBJECT_ID_MAX_CHARS
@@ -4262,7 +4262,7 @@ async fn field_policy_preview(
 
 // =============================================================================
 // Schema registry (SUM/tentabus/PLAN-F3.md §6). §4.3: List/Get/DerivedGet
-// are `gate_read` (reading a schema is not itself privileged — a bound
+// are `gate_read` (reading a schema is not itself privileged - a bound
 // schema affects writers, not readers); Register/CompatibilitySet/Delete
 // are `gate_admin` (a bound schema can start DLQ-diverting live traffic).
 // =============================================================================
@@ -4449,7 +4449,7 @@ async fn schema_derived_get_v1(
     Ok(BusPayload::SchemaDerivedGetResponse { schema_text })
 }
 
-/// The schema a reader decodes a record of a binary topic with — as the
+/// The schema a reader decodes a record of a binary topic with - as the
 /// caller itself reads the topic (`BusService::schema_for_reader`): a reader
 /// whose rule hides fields gets the sub-schema of what it sees. Read tier
 /// plus the topic's own access (`BusAction::Consume`, checked by the service).
@@ -4638,7 +4638,7 @@ async fn schema_delete_v1(
     .await?;
     // A deprecation is a soft, reversible-in-spirit action (PLAN-F3 owner
     // decision 3); a real delete of one or more immutable versions is not
-    // — distinct audit actions so an operator reviewing the log does not
+    // - distinct audit actions so an operator reviewing the log does not
     // have to inspect `details` to tell them apart.
     let (action, details) = if deprecate_only {
         let details = match version {
@@ -4670,14 +4670,14 @@ async fn schema_delete_v1(
 
 // =============================================================================
 // Stats snapshot (PLAN §6.2 StatsSubscribe/StatsEvent, delivered as polling
-// instead — see this file's module doc)
+// instead - see this file's module doc)
 // =============================================================================
 
 /// DLQ figures of one source topic for `StatsSnapshot`: records waiting
-/// (discarded ones excluded — M1-R2 review N-5, coordinator decision 2), how
+/// (discarded ones excluded - M1-R2 review N-5, coordinator decision 2), how
 /// many of them arrived since `since_ms`, and when the newest arrived. All
 /// zero/`None` when `__dlq.<source_topic>` does not exist yet (the source
-/// topic has never needed its DLQ) — a normal outcome, not an error — and
+/// topic has never needed its DLQ) - a normal outcome, not an error - and
 /// when this session cannot read the DLQ.
 #[derive(Debug, Default, Clone, Copy)]
 struct DlqStats {
@@ -4725,8 +4725,8 @@ async fn stats_snapshot_v1(
         let topics = topics::list_topics(&db, &instance_id, &org_id).map_err(map_bus_error)?;
         // Filtered here, once, exactly like `GroupList` (hidden `tf-*`
         // groups and groups of topics the caller may not read), so every
-        // KPI/lag figure below derived from `groups` — `group_count`,
-        // `paused_group_count`, and the per-topic lag loop — agrees with
+        // KPI/lag figure below derived from `groups` - `group_count`,
+        // `paused_group_count`, and the per-topic lag loop - agrees with
         // what `GroupList` itself shows (M1-R2 review N-2/N-7, coordinator
         // decisions 3/7).
         let groups = visible_groups(&svc, &bctx_groups, &org_id)?;
@@ -4779,7 +4779,7 @@ async fn stats_snapshot_v1(
                     *lag_by_topic.entry(row.topic.clone()).or_insert(0) += lag;
                 }
                 // The trend is derived from the same lag, so it is shown
-                // only to a caller allowed to read that lag here — never
+                // only to a caller allowed to read that lag here - never
                 // "rośnie od …" for a group whose lag the caller may not see.
                 let trend = if lag_total.is_some() {
                     svc.lag_trend(&org_id2, &row.group_id, &row.topic)
@@ -4806,7 +4806,7 @@ async fn stats_snapshot_v1(
             // real disk usage and the UI reconciles the per-topic column with
             // the org-wide total. A DLQ topic has no DLQ of its own, so its
             // `dlq_depth` is 0 and it never feeds `total_dlq_depth`.
-            // The DLQs that exist, from the list already in hand — no
+            // The DLQs that exist, from the list already in hand - no
             // per-topic lookup.
             let existing: std::collections::HashSet<&str> =
                 topics.iter().map(|t| t.name.as_str()).collect();
@@ -4875,7 +4875,7 @@ async fn stats_snapshot_v1(
 }
 
 // =============================================================================
-// Lag / DLQ history (PLAN-UI-20260923 B1b) — the persisted per-minute samples
+// Lag / DLQ history (PLAN-UI-20260923 B1b) - the persisted per-minute samples
 // `bus::lag_history` keeps for 24 h on this node.
 // =============================================================================
 
@@ -4963,7 +4963,7 @@ async fn lag_history_v1(
 }
 
 // =============================================================================
-// Capabilities (permission introspection for the UI, PLAN §8.1 — follow-up
+// Capabilities (permission introspection for the UI, PLAN §8.1 - follow-up
 // toru P task 5)
 // =============================================================================
 
@@ -4984,7 +4984,7 @@ const FIELD_ACTIONS: [field_policies::FieldAction; 3] = [
 const BINARY_CONTENT_TYPE: &str = "application/octet-stream";
 
 /// plan-app-platform §4.4: unlike the rest of this table, `read` here is a
-/// HARD gate, not a graceful degrade to "nothing" — the request now names a
+/// HARD gate, not a graceful degrade to "nothing" - the request now names a
 /// concrete `instance_id` (no more `resolve_instance_addon_id` guess), so a
 /// caller with no read grant on THAT instance, or an instance that does not
 /// exist/is disabled, gets the same `PolicyDenied`/`AppUnavailable` every
@@ -5054,7 +5054,7 @@ async fn capabilities_v1(
 }
 
 // =============================================================================
-// M2 replication (SUM/tentabus/PLAN-M2.md §1e/§1f) — node cards, the
+// M2 replication (SUM/tentabus/PLAN-M2.md §1e/§1f) - node cards, the
 // per-partition role matrix, and failover history for the M06 "Partycje i
 // repliki" view, plus the two admin mutations (`Reassign`/`LeaderTransfer`).
 // =============================================================================
@@ -5164,7 +5164,7 @@ fn replica_lag_wire(l: &ReplicaLagInfo) -> BusReplicaLagWire {
     }
 }
 
-/// 'no_assignment' | 'epoch_fenced' | 'no_isr' — the wire tag for
+/// 'no_assignment' | 'epoch_fenced' | 'no_isr' - the wire tag for
 /// `bus::UnavailableReason` (see `BusPartitionReplicaWire::unavailable_
 /// reason`'s doc for why this crosses as a string, not the Rust enum).
 fn unavailable_reason_str(r: UnavailableReason) -> &'static str {
@@ -5192,7 +5192,7 @@ fn partition_replica_wire(p: &PartitionReplicaInfo) -> BusPartitionReplicaWire {
     }
 }
 
-/// Audit action a leader promotion/failover (agent S/EL, wave 2 — nothing
+/// Audit action a leader promotion/failover (agent S/EL, wave 2 - nothing
 /// in THIS build writes it yet) MUST log under, for `replica_list_v1`'s
 /// M06 timeline below to find it. Contract (matches `bus::mod`'s own
 /// `audit_details(org_id, extra)` helper's output shape exactly, since
@@ -5213,11 +5213,11 @@ const BUS_FAILOVER_AUDIT_ACTION: &str = "bus.leader.failover";
 /// from_epoch=<u32> target_node_id=<id> leader_epoch=<u32> duration_ms=<u64>`.
 const BUS_LEADER_TRANSFER_AUDIT_ACTION: &str = bus::leader_balance::LEADER_TRANSFER_AUDIT_ACTION;
 
-/// `BusFailoverEventWire::reason` of a manual transfer — failover reasons
+/// `BusFailoverEventWire::reason` of a manual transfer - failover reasons
 /// come from the replication layer, a transfer has none of its own.
 const LEADER_TRANSFER_REASON: &str = "manual_transfer";
 
-/// Upper bound on `audit_log` rows scanned per `ReplicaList` call — `audit_
+/// Upper bound on `audit_log` rows scanned per `ReplicaList` call - `audit_
 /// log` has no `org_id`/tenant column (PLAN-M2 §1f's own note: sourced from
 /// the existing table, no new one), so this handler filters by `org_id=`
 /// inside `details` in Rust rather than in SQL. A large-but-bounded scan
@@ -5226,7 +5226,7 @@ const LEADER_TRANSFER_REASON: &str = "manual_transfer";
 const BUS_FAILOVER_AUDIT_SCAN_LIMIT: i64 = 1000;
 
 /// Failover events actually returned to the UI, after org/topic filtering
-/// — the M06 timeline is a recent-history strip, not a full audit export
+/// - the M06 timeline is a recent-history strip, not a full audit export
 /// (that already exists as the separate, generic audit log viewer).
 const BUS_FAILOVER_HISTORY_MAX: usize = 50;
 
@@ -5266,7 +5266,7 @@ fn transfer_failover_reason(audit_reason: Option<&str>) -> String {
 }
 
 /// Builds the M06 failover timeline directly from `audit_log` (PLAN-M2 §1f:
-/// "no dedicated table") — deliberately independent of whatever a
+/// "no dedicated table") - deliberately independent of whatever a
 /// `ReplicationCoordinator::snapshot`'s own `failovers` field returns
 /// (wave 1, agent EL owns that implementor), so this list is correct even
 /// before/without a coordinator wired up, and does not depend on EL having
@@ -5274,7 +5274,7 @@ fn transfer_failover_reason(audit_reason: Option<&str>) -> String {
 ///
 /// Manual transfers (`bus.leader.transfer`, written by `leader_transfer_v1`
 /// with the same `key=value` details plus `target_node_id`) are part of the
-/// same timeline — T10's "historia przejęć" lists both — and are the rows
+/// same timeline - T10's "historia przejęć" lists both - and are the rows
 /// that carry an actor, reported as `actor_label`. A transfer row written
 /// before its details carried `org_id` cannot be attributed to an org and is
 /// skipped, like any other row of a foreign org.
@@ -5371,7 +5371,7 @@ fn failover_events_from_audit(
         };
         let actor_label = row.user_id.as_deref().and_then(|u| labels.actor(u));
         // `audit_log.timestamp` is `%Y-%m-%d %H:%M:%S` UTC, second precision
-        // (`log_audit_conn`'s own format) — the only precision this table
+        // (`log_audit_conn`'s own format) - the only precision this table
         // has, not a limitation introduced here.
         let at_ms = chrono::NaiveDateTime::parse_from_str(&row.timestamp, "%Y-%m-%d %H:%M:%S")
             .map(|dt| dt.and_utc().timestamp_millis())
@@ -5398,8 +5398,8 @@ fn failover_events_from_audit(
 /// With a `ReplicationCoordinator` installed (`BusService::replication()`
 /// is `Some`, wave 2, agent EL's `ReplicationManager`), `nodes`/`partitions`
 /// come straight from `coordinator.snapshot(org, topic)`. With NONE
-/// installed — every build until wave 2 wires one up, and any RF=1
-/// deployment forever after — this returns an HONEST single-node snapshot
+/// installed - every build until wave 2 wires one up, and any RF=1
+/// deployment forever after - this returns an HONEST single-node snapshot
 /// instead of an empty one: this node is the sole replica of every
 /// partition it owns (`leader_epoch=0`, `isr=[this node]`), which is
 /// exactly M1's real, unreplicated behavior, so the M06 screen has
@@ -5559,7 +5559,7 @@ async fn replica_list_v1(
 
 /// Admin-triggered replica-set change for one partition, or (`partition:
 /// None`) every partition of the topic. `gate_admin` (§4.3: "moves data
-/// between nodes") — same double-lock tier every other destructive bus
+/// between nodes") - same double-lock tier every other destructive bus
 /// mutation runs at, and PLAN-M2 §1f's own `// Admin` annotation on this
 /// wire request.
 async fn replica_reassign_v1(
@@ -5946,7 +5946,7 @@ async fn leader_balance_apply_v1(
 }
 
 // =============================================================================
-// Quotas (Admin, per org — full replace; `QuotaGet` reports the real
+// Quotas (Admin, per org - full replace; `QuotaGet` reports the real
 // configured rates/`max_groups` via `QuotaManager`'s getters, follow-up toru
 // P task 7)
 // =============================================================================
@@ -5978,7 +5978,7 @@ fn quota_set_v1(
     max_bytes_total: u64,
     produce_msgs_per_sec: u32,
     produce_bytes_per_sec: u64,
-    // `None` = leave `max_groups` unchanged (follow-up toru P task 6/7) —
+    // `None` = leave `max_groups` unchanged (follow-up toru P task 6/7) -
     // the same "omitted means unchanged" convention `TopicUpdateRequest`
     // already uses, so a client not yet aware of this field cannot
     // silently reset an org's group ceiling to some arbitrary default.
@@ -5997,14 +5997,14 @@ fn quota_set_v1(
     // Persisted BEFORE it is applied in memory, and fatal if it fails: a
     // quota that is live on this engine but absent from `bus_org_quotas`
     // reverts to `QuotaConfig::default()` at the next restart with nothing
-    // to signal it did — the exact silent regression this table exists to
+    // to signal it did - the exact silent regression this table exists to
     // close. Written through the ENGINE's own pool (`BusService::db`), the
     // one `BusService::new` reads back at startup.
     quota::persist_org_quota(g.svc.db(), g.svc.instance_id(), &g.org_id, cfg)
         .map_err(map_bus_error)?;
     g.svc.quota().set_org_quota(&g.org_id, cfg);
     // Not in PLAN §8.2's literal audit-action list (quotas are absent from
-    // it entirely) — added anyway because every OTHER admin mutation in
+    // it entirely) - added anyway because every OTHER admin mutation in
     // this file has an audit row, and a silent quota change would be the
     // one exception to that pattern rather than a deliberate omission.
     let _ = repository::log_audit(
@@ -6112,7 +6112,7 @@ mod tests {
     }
 
     /// The `PermissionChecker` backing the shared engine's
-    /// `InstanceBusAuthorizer` — kept in its own `OnceLock` (not
+    /// `InstanceBusAuthorizer` - kept in its own `OnceLock` (not
     /// just built inside `bus_fixture` and dropped) so `seed_membership`
     /// can reach the SAME instance to grant a permission and refresh it;
     /// building a second `PermissionChecker` over the same `db` would grant
@@ -6130,7 +6130,7 @@ mod tests {
             .clone()
     }
 
-    /// Builds an `Arc<AppState>` sharing `db` and its `shared_checker` — the
+    /// Builds an `Arc<AppState>` sharing `db` and its `shared_checker` - the
     /// same wiring `handler_ctx` needs for a request `HandlerContext` and
     /// `bus_fixture` needs for `app_gate::test_support::install_app_instance`
     /// (which takes `&Arc<AppState>`, not a bare `DbPool`). Factored out so
@@ -6146,7 +6146,7 @@ mod tests {
     }
 
     /// One shared, migrated in-memory DB for every test in this module and
-    /// ONE `bus::init` call for the whole test binary — `bus::init`'s
+    /// ONE `bus::init` call for the whole test binary - `bus::init`'s
     /// `OnceLock` (like `sync::runtime::init`'s, see `dispatch/environment.
     /// rs`'s `locked_env_fixture`) only honors its FIRST caller's config, so
     /// every test that needs a live `BusService` must share the exact same
@@ -6206,13 +6206,13 @@ mod tests {
             })
             .expect("bus init");
             // Kept alive for the process (mirrors `locked_env_fixture`'s own
-            // `mem::forget` of its tempdir) — `BusService` holds file
+            // `mem::forget` of its tempdir) - `BusService` holds file
             // handles under this path for as long as the singleton lives.
             std::mem::forget(dir);
 
             // plan-app-platform §7 W7: the dispatch gate now resolves the
             // instance through `gate`/`app_gate::require_instance_permission`
-            // + the addon permission matrix, exactly like a real request —
+            // + the addon permission matrix, exactly like a real request -
             // so the fixture needs a real, ENABLED `addons` row for
             // `fixture_instance_id()`, not just a live engine. Routed through
             // the shared `app_gate::test_support::install_app_instance`
@@ -6231,12 +6231,12 @@ mod tests {
         (guard, db)
     }
 
-    /// Builds an `OrgContext` carrying only ORG-RBAC flags — as of
+    /// Builds an `OrgContext` carrying only ORG-RBAC flags - as of
     /// plan-app-platform §7 W4 finding 2, `bus.read`/`bus.write`/`bus.admin`
     /// are addon-matrix permissions, not org-RBAC ones, so `perms` here must
     /// never carry them (a test that does would be asserting against a flag
     /// `require_read`/`require_admin` no longer reads at all). The one flag
-    /// still meaningful here is `"org.admin"` — the org-role half of
+    /// still meaningful here is `"org.admin"` - the org-role half of
     /// `require_admin`'s double lock; the matrix half is granted separately
     /// through `seed_membership`/`seed_bus_permissions`.
     fn org_context(
@@ -6254,7 +6254,7 @@ mod tests {
 
     /// plan-app-platform §7 W4: grants exactly `perms` through the addon
     /// permission matrix on the shared `bus_fixture` instance for `user_id`
-    /// and refreshes the live checker — the real authority `require_read`/
+    /// and refreshes the live checker - the real authority `require_read`/
     /// `require_admin`/`InstanceBusAuthorizer` all consult. `seed_membership`
     /// (below) is the common "grant everything" case; this is the partial-
     /// grant primitive it (and `capabilities_v1`'s tests, which need
@@ -6279,13 +6279,13 @@ mod tests {
     }
 
     /// plan-app-platform §7 W4: TentaBus authorization comes from the addon
-    /// permission matrix now (`InstanceBusAuthorizer`), not org-RBAC — grants
+    /// permission matrix now (`InstanceBusAuthorizer`), not org-RBAC - grants
     /// the full `bus.read`/`bus.write`/`bus.admin` set on the shared
     /// `bus_fixture` instance for `user_id`, instead of seeding an org-RBAC
-    /// role/membership row. `role` is accepted but unused — kept so every
+    /// role/membership row. `role` is accepted but unused - kept so every
     /// one of this file's existing call sites needs no change. Callers that
     /// also exercise `require_admin`'s double lock must additionally pass
-    /// `"org.admin"` to `org_context` — this function only grants the
+    /// `"org.admin"` to `org_context` - this function only grants the
     /// MATRIX half.
     fn seed_membership(db: &DbPool, user_id: &str, _role: &str) -> String {
         seed_bus_permissions(db, user_id, &["bus.read", "bus.write", "bus.admin"])
@@ -6324,7 +6324,7 @@ mod tests {
     }
 
     /// Test-only helper: opens a FRESH consumer handle for `(group, topic)`
-    /// off the async runtime (`tokio::task::spawn_blocking` — `bus::*`
+    /// off the async runtime (`tokio::task::spawn_blocking` - `bus::*`
     /// calls block synchronously, this file's own module-level BLOCKING
     /// doc) and returns its total lag across every subscribed partition.
     /// Opening a new handle each call (rather than keeping one alive
@@ -6357,7 +6357,7 @@ mod tests {
     }
 
     /// Test-only helper: the sorted list of offsets `DlqList` currently
-    /// returns for `topic` — used by the discard tests below to assert on
+    /// returns for `topic` - used by the discard tests below to assert on
     /// what a discard did/did not remove from the page.
     async fn dlq_list_offsets(ctx: &HandlerContext, topic: String) -> Vec<u64> {
         match dlq_list_v1(
@@ -6435,7 +6435,7 @@ mod tests {
     }
 
     /// C4's WRITE half: `quota_set_v1` must leave a `bus_org_quotas` row
-    /// behind, not only an in-memory `QuotaManager` entry — otherwise a
+    /// behind, not only an in-memory `QuotaManager` entry - otherwise a
     /// restart silently reverts the org to `QuotaConfig::default()`, which
     /// is the whole regression the table exists to close. Deleting the
     /// `quota::persist_org_quota` call from the handler makes this fail.
@@ -6501,7 +6501,7 @@ mod tests {
     /// Owner decision B: `durability_class: "critical"` in a create request
     /// resolves to `FsyncBatchFull` server-side (Critical resolves the same
     /// way in every `NodeEnvironment`), and `TopicDetailResponse` reports
-    /// both the resolved policy AND the class it derives from — the class
+    /// both the resolved policy AND the class it derives from - the class
     /// is read back out of the resolved policy, not stored separately, so
     /// this exercises `TopicConfig::durability_class` end to end through
     /// the dispatch layer.
@@ -6547,7 +6547,7 @@ mod tests {
     }
 
     /// v143 (`SUM/tentabus/KRYTYK-M1-R5.md` R5-1): `TopicListResponse` rows
-    /// carry the same durability/class/explicit trio as `TopicDetail` —
+    /// carry the same durability/class/explicit trio as `TopicDetail` -
     /// previously the list had none of this at all, so the M01 table could
     /// never show a topic's real durability tier.
     #[tokio::test]
@@ -6610,7 +6610,7 @@ mod tests {
     /// The R5 P1-2 case (`SUM/tentabus/KRYTYK-M1-R5.md` b.2): an update
     /// that sends ONLY `durability_class` (no explicit `durability`) must
     /// actually downgrade a Critical topic to Standard, through the full
-    /// dispatch path — not silently no-op the way the UI's stale-prefill
+    /// dispatch path - not silently no-op the way the UI's stale-prefill
     /// bug made it look in the critique.
     #[tokio::test]
     async fn topic_update_with_class_only_downgrades_critical_to_standard() {
@@ -6707,7 +6707,7 @@ mod tests {
                 assert!(!topic.durability_explicit);
                 // Critical resolves to the same FsyncBatchFull policy in
                 // every environment, so the wire policy string is
-                // unchanged — only `durability_explicit` flips.
+                // unchanged - only `durability_explicit` flips.
                 assert_eq!(topic.durability, "fsync_batch_full");
                 assert_eq!(topic.durability_class, "critical");
             }
@@ -6725,11 +6725,11 @@ mod tests {
         let ctx = handler_ctx(db.clone(), org.clone());
 
         // Single partition so this browse call maps to EXACTLY one
-        // `BusService::peek` call — `peek` (not this handler) audits
+        // `BusService::peek` call - `peek` (not this handler) audits
         // `bus.messages.browse` once per partition it reads AND actually
         // returns records (follow-up toru P task 1 + P3-5 follow-up,
         // `KRYTYK-M1-R3.md`: an empty read is not a data access, so this
-        // test publishes a record first — see
+        // test publishes a record first - see
         // `messages_browse_of_an_empty_topic_writes_no_audit_row` for the
         // empty-partition counterpart).
         topic_create_v1(
@@ -6818,7 +6818,7 @@ mod tests {
 
     /// P3-5 follow-up (`KRYTYK-M1-R3.md`, coordinator decision "Decyzje po
     /// R3"): browsing a topic with no records yet must not write a
-    /// `bus.messages.browse` row — the concrete regression this closes is 8
+    /// `bus.messages.browse` row - the concrete regression this closes is 8
     /// audit rows (7 of them `count=0`) for one M08/M05 open on a topic with
     /// data on only one of several partitions.
     #[tokio::test]
@@ -6843,7 +6843,7 @@ mod tests {
         .expect("topic create");
 
         // `bus_fixture` shares ONE db (behind the module-level `LOCK`) across
-        // every test in this file — count before/after rather than asserting
+        // every test in this file - count before/after rather than asserting
         // the whole log is empty, same pattern as
         // `messages_browse_writes_one_audit_row_per_partition_peeked_with_records`.
         let before = repository::list_audit_logs(
@@ -6889,7 +6889,7 @@ mod tests {
     }
 
     /// R3-2 follow-up (`KRYTYK-M1-R3.md`, coordinator decision "Decyzje po
-    /// R3"): `partition: Some(3)` must peek ONLY partition 3 — a topic with
+    /// R3"): `partition: Some(3)` must peek ONLY partition 3 - a topic with
     /// records on partitions 0 AND 3 must come back with partition-3
     /// records exclusively and a single `partitions[]` entry, not the old
     /// client-side-filter dead end where the server always answered from
@@ -7032,7 +7032,7 @@ mod tests {
     }
 
     /// Follow-up toru P task 1: `MessagesBrowse` uses `BusService::peek`, a
-    /// stateless read that creates no `bus_groups` row — unlike the earlier
+    /// stateless read that creates no `bus_groups` row - unlike the earlier
     /// throwaway-consumer implementation, which left one behind per call.
     #[tokio::test]
     async fn messages_browse_leaves_no_bus_groups_row_behind() {
@@ -7339,7 +7339,7 @@ mod tests {
                 assert_eq!(capabilities.field_actions, vec!["hide", "mask", "hash"]);
                 assert_eq!(capabilities.binary_field_actions, vec!["hide"]);
                 // `handler_ctx` always mints an "admin"-role `UserSession`
-                // (see its own doc) — this is the SEPARATE
+                // (see its own doc) - this is the SEPARATE
                 // `SessionAuthKind::Admin` site-admin tier, independent of
                 // `bus.admin`; both must be readable independently of the
                 // other (see `capabilities_is_site_admin_false_for_a_non_
@@ -7430,7 +7430,7 @@ mod tests {
     }
 
     /// plan-app-platform §4.4: `capabilities_v1` is now a hard `gate_read`
-    /// gate — it resolves the ADDRESSED INSTANCE before it ever looks at
+    /// gate - it resolves the ADDRESSED INSTANCE before it ever looks at
     /// `org_context` (`gate` → `app_gate::require_instance_permission`
     /// checks the instance exists/is enabled first, the caller's org
     /// context second). A fully instance-less DB (this test's setup before
@@ -7438,7 +7438,7 @@ mod tests {
     /// lookup, never reaching the `AuthRequired` check this test means to
     /// exercise. SETUP adapted to `bus_fixture()` (a real installed,
     /// ENABLED instance) so the instance lookup succeeds and the missing
-    /// `org_context` is what actually fails the call — the ASSERTION
+    /// `org_context` is what actually fails the call - the ASSERTION
     /// itself (`AuthRequired`) is unchanged.
     #[tokio::test]
     async fn capabilities_requires_an_org_context() {
@@ -7465,7 +7465,7 @@ mod tests {
 
     /// N-1: `Earliest` used to route through `ConsumerHandle::
     /// seek_to_earliest`, which commits via the ordinary CONSUMER path
-    /// (`GroupOffsetStore::commit`) — that path's own monotonicity guard
+    /// (`GroupOffsetStore::commit`) - that path's own monotonicity guard
     /// rejects any move backward with `OffsetRegression`, so resetting to
     /// earliest was IMPOSSIBLE for any group that had ever committed past
     /// offset 0 (i.e. every group an operator would actually want to reset).
@@ -7500,7 +7500,7 @@ mod tests {
 
         // `BusService::publish`/`open_consumer`/`ConsumerHandle::fetch`/
         // `commit` are synchronous and BLOCK (this file's own module-level
-        // BLOCKING doc) — calling them directly from a `#[tokio::test]`
+        // BLOCKING doc) - calling them directly from a `#[tokio::test]`
         // body panics ("cannot block the current thread from within a
         // runtime"), so every direct engine call below goes through
         // `tokio::task::spawn_blocking`, exactly like the dispatch
@@ -7611,7 +7611,7 @@ mod tests {
     /// `GroupList` and `StatsSnapshot`'s group KPI/lag figures must never
     /// surface a `tf-`-prefixed group, even if a `bus_groups` row for one
     /// exists (a leftover from before this filter existed, or any future
-    /// internal tool reusing the convention) — defense in depth independent
+    /// internal tool reusing the convention) - defense in depth independent
     /// of `bus::init`'s own leftover-row cleanup.
     #[tokio::test]
     async fn group_list_and_stats_snapshot_hide_tf_prefixed_groups() {
@@ -7650,7 +7650,7 @@ mod tests {
         )
         .expect("open real consumer");
 
-        // A leftover/rogue `tf-`-prefixed row — simulates the retired probe
+        // A leftover/rogue `tf-`-prefixed row - simulates the retired probe
         // (or any future internal tool) rather than going through
         // `open_consumer` under that name, which nothing in this codebase
         // does anymore.
@@ -7704,7 +7704,7 @@ mod tests {
     // ---- DLQ discard (M1-R2 review N-5, coordinator decision 2) -----------
 
     /// End-to-end: discard hides a record from `DlqList`, decrements
-    /// `StatsSnapshot`'s `dlq_depth`, and `DlqRetryAll` skips it — while the
+    /// `StatsSnapshot`'s `dlq_depth`, and `DlqRetryAll` skips it - while the
     /// record's bytes remain physically in the DLQ log (M1's engine still
     /// has no per-record delete; only these caller-facing surfaces change).
     #[tokio::test]
@@ -7734,7 +7734,7 @@ mod tests {
         let svc = g.svc.clone();
         let bctx = bus_ctx(&g);
 
-        // 3 records, each exhausting its single allowed delivery attempt —
+        // 3 records, each exhausting its single allowed delivery attempt -
         // the REAL failure path, not a raw publish into the DLQ topic.
         // `publish`/`note_delivery_failure` block synchronously (this
         // file's own module-level BLOCKING doc), so this whole setup runs
@@ -7850,7 +7850,7 @@ mod tests {
         }
 
         // The record's bytes are still physically present in the DLQ log
-        // (M1's engine has no per-record delete) — only the surfaces above
+        // (M1's engine has no per-record delete) - only the surfaces above
         // treat it as gone.
         let dlq_topic = dlq::dlq_topic_name(&source_topic);
         assert!(
@@ -7866,7 +7866,7 @@ mod tests {
     // =========================================================================
 
     /// Deterministic stand-in for `bus::replication::ReplicationManager`
-    /// (wave 1, agent EL — not built yet). Every method NOT exercised by
+    /// (wave 1, agent EL - not built yet). Every method NOT exercised by
     /// `replica_list_v1`/`replica_reassign_v1`/`leader_transfer_v1` returns
     /// a harmless value rather than `unimplemented!()`: nothing in this
     /// build calls `role`/`preflight`/`await_acks`/`note_offset_commit`/
@@ -8280,7 +8280,7 @@ mod tests {
         assert!(!unknown.message.contains("leader_node_id"));
     }
 
-    /// Pure-function coverage for `map_repl_error` (PLAN-M2 §1e) — every
+    /// Pure-function coverage for `map_repl_error` (PLAN-M2 §1e) - every
     /// `ReplError` variant must map to the stable `bus.<snake_case>` code
     /// the coordinator report promises (`bus.partition_unavailable`,
     /// `bus.not_enough_replicas`, `bus.not_a_replica`, `bus.not_leader`),
@@ -8433,7 +8433,7 @@ mod tests {
 
     /// plan-app-platform §7 W7: the two-tier split this test used to
     /// verify (`bus_dispatch` UserSession-only vs. `bus_dispatch_admin`
-    /// Admin-only, mirror-image routing tables) no longer exists —
+    /// Admin-only, mirror-image routing tables) no longer exists -
     /// `bus_dispatch_admin` and its separate site-Admin session tier are
     /// deleted (§4.2). Every `BusPayload` variant, including the two admin
     /// mutations, now routes through this ONE `bus_dispatch` and is gated
@@ -8441,7 +8441,7 @@ mod tests {
     /// to keep covering what is still a real regression risk: that
     /// `ReplicaListRequest`/`ReassignRequest`/`LeaderTransferRequest` are
     /// each wired to their correct handler in `bus_dispatch`'s match table
-    /// — exercised through the real wire path (`MessageBody::BusBody` +
+    /// - exercised through the real wire path (`MessageBody::BusBody` +
     /// `BusEnvelope`), which the direct `_v1` fn calls elsewhere in this
     /// module do not cover.
     #[tokio::test]
@@ -8489,7 +8489,7 @@ mod tests {
 
     /// Full lifecycle in ONE test, in a fixed order, deliberately: `bus::
     /// global()` is a process-wide singleton (`bus_fixture`'s own doc) and
-    /// `BusService::set_replication` has no unset — installing a
+    /// `BusService::set_replication` has no unset - installing a
     /// coordinator is a one-way door for the rest of this test binary's
     /// process. Every assertion that depends on NO coordinator being
     /// installed (the RF=1 fallback, `bus.replication_disabled`) MUST run
@@ -8672,7 +8672,7 @@ mod tests {
             .unwrap();
         }
 
-        // ---- 4. Install the coordinator — every assertion from here on
+        // ---- 4. Install the coordinator - every assertion from here on
         // depends on it, and nothing above this line may run again in this
         // process. ----
         let closed_partition = bus::PartitionReplicaInfo {
@@ -8796,7 +8796,7 @@ mod tests {
         assert_eq!(partitions[0].lagging[0].node_id, "gczd-edge-02");
 
         // A different (org, topic) the fake does not recognize falls back
-        // to the coordinator's own EMPTY default, not RF=1 — confirms
+        // to the coordinator's own EMPTY default, not RF=1 - confirms
         // `replica_list_v1` never re-derives an RF=1 answer once a
         // coordinator is installed, even for data it knows nothing about.
         let (other_nodes, other_partitions) =
@@ -8965,7 +8965,7 @@ mod tests {
     }
 
     /// Package K: an API key's topic entry is `read` or `write` for a
-    /// general key — never `admin`, never `'*'`, never for a key that does
+    /// general key - never `admin`, never `'*'`, never for a key that does
     /// not exist or acts as its user. Clearing stays possible for any row.
     #[tokio::test]
     async fn acl_set_holds_api_key_entries_to_read_or_write_for_a_general_key() {
@@ -9186,7 +9186,7 @@ mod tests {
     /// An operator whose own admin right on the topic is denied by the
     /// topic's ACL has the instance tier and the organisation role, and still
     /// neither lists, writes, deletes, previews nor derives from the topic's
-    /// rules, nor grants, denies or clears access on it — the one check
+    /// rules, nor grants, denies or clears access on it - the one check
     /// (`require_topic_admin`) stands behind all of them. Only a site
     /// administrator may still clear (see the tests below).
     #[tokio::test]
@@ -9896,7 +9896,7 @@ mod tests {
     // ---- SUM/tentabus/PLAN-F3.md (F3): schema registry CRUD ----
 
     /// plan-app-platform §4.3: `SchemaSubjectListRequest` is `gate_read`,
-    /// not `gate_admin` — same rationale/shape as `field_policy_list_
+    /// not `gate_admin` - same rationale/shape as `field_policy_list_
     /// denied_without_bus_read_permission` above: the ASSERTION changes
     /// (not just the setup) because the plan moves the boundary itself, a
     /// caller with only `bus.read` now succeeds
@@ -10007,7 +10007,7 @@ mod tests {
         }
 
         // Deleting the ONLY version removes the subject row itself, not
-        // just the version — there is no "subject with zero versions"
+        // just the version - there is no "subject with zero versions"
         // state (`SubjectInfo::latest_version` is only ever `Some`).
         let err = schema_version_list_v1(&ctx, fixture_instance_id().as_str(), subject.clone())
             .await
@@ -10277,7 +10277,7 @@ mod tests {
         let (_guard, db) = bus_fixture();
         let user_id = format!("u-matrix-only-{}", uuid::Uuid::new_v4());
         let org_id = seed_bus_permissions(&db, &user_id, &["bus.admin"]);
-        // No "org.admin" among `perms` — the org-role half of the lock.
+        // No "org.admin" among `perms` - the org-role half of the lock.
         let org = org_context(&org_id, &user_id, &[]);
         let ctx = handler_ctx(db, org);
         let err = topic_create_v1(
@@ -10292,7 +10292,7 @@ mod tests {
     }
 
     /// The other half: the org Admin role WITHOUT a matrix `bus.admin`
-    /// grant must also be denied — the role cannot be delegated, but it
+    /// grant must also be denied - the role cannot be delegated, but it
     /// alone is not authority over any one instance either.
     #[tokio::test]
     async fn admin_variant_denied_with_org_admin_role_but_no_bus_admin_grant() {
@@ -10314,12 +10314,12 @@ mod tests {
     }
 
     /// A grant on one instance must not carry over to a second, unrelated
-    /// instance of the same package — the whole point of naming the
+    /// instance of the same package - the whole point of naming the
     /// instance on the wire (§3.1) instead of resolving a process-global
     /// default. No live `bus::init_instance` for instance B: the denial
     /// this test exercises happens entirely inside `app_gate::
     /// require_instance_permission`, before `gate` ever tries to resolve a
-    /// running engine, so a second live `BusService` is not needed —
+    /// running engine, so a second live `BusService` is not needed -
     /// starting one would permanently break `bus::global()`'s "exactly one
     /// running instance" assumption for the rest of this test binary (see
     /// `bus_fixture`'s own doc).
@@ -10352,7 +10352,7 @@ mod tests {
             .expect("bus.read on instance A must still work");
     }
 
-    /// A disabled instance rejects even a caller with a real matrix grant —
+    /// A disabled instance rejects even a caller with a real matrix grant -
     /// `gate`'s instance-existence/enabled check runs before the
     /// permission check.
     #[tokio::test]
@@ -10366,7 +10366,7 @@ mod tests {
         crate::db::repository::set_addon_enabled(&db, fixture_instance_id().as_str(), false)
             .expect("disable the fixture instance");
         let err = topic_list_v1(&ctx, fixture_instance_id().as_str()).await;
-        // Restore FIRST, before asserting — `fixture_instance_id()` is the
+        // Restore FIRST, before asserting - `fixture_instance_id()` is the
         // shared, process-wide `bus::global()` singleton's row; every OTHER
         // test in this module needs it ENABLED, and `bus_fixture`'s
         // `OnceLock` never re-inserts it once created.
@@ -10379,7 +10379,7 @@ mod tests {
     /// Locates the next `fn <name>_v1(` (sync or async) definition at or
     /// after `search_from`, returning its name, its body (the balanced
     /// `{ ... }` after the signature), and the offset right after that
-    /// body — or `None` once the source is exhausted. A hand-rolled scan
+    /// body - or `None` once the source is exhausted. A hand-rolled scan
     /// (no regex) mirrors `ml_studio.rs::every_ml_handler_body_calls_a_
     /// matrix_gate`'s style: precise enough for this file's own syntax,
     /// without pulling a parser dependency into a test.
@@ -10472,7 +10472,7 @@ mod tests {
     }
 
     /// Makes `user_id` a member of `org_id` (creating the organization row
-    /// on first use) — what ties a user, and through users a group, to the
+    /// on first use) - what ties a user, and through users a group, to the
     /// organization a bus directory answers for.
     fn seed_org_member(db: &DbPool, org_id: &str, user_id: &str) {
         let conn = db.write().unwrap();
@@ -10511,7 +10511,7 @@ mod tests {
     /// `GroupDetail`, `TopicDetail` and `GroupList` used to open a consumer
     /// with `CommitMode::Explicit` under the REAL group id, so every
     /// dashboard poll rewrote the `commit_mode` the group's own program had
-    /// chosen. Polls ten times each and requires the row to be untouched —
+    /// chosen. Polls ten times each and requires the row to be untouched -
     /// while the lag itself is still reported.
     #[tokio::test]
     async fn polling_lag_views_never_rewrites_the_groups_commit_mode() {
@@ -11042,7 +11042,7 @@ mod tests {
     }
 
     /// A topic with `validation = dlq` quarantines violating records into
-    /// `__dlq.<topic>` — the real DLQ path, with `dlq.rejected_at_ms` set.
+    /// `__dlq.<topic>` - the real DLQ path, with `dlq.rejected_at_ms` set.
     /// Returns the source topic name.
     async fn topic_with_rejected_records(ctx: &HandlerContext, rejected: usize) -> String {
         let inst = fixture_instance_id();
@@ -11194,7 +11194,7 @@ mod tests {
     }
 
     /// "Ponów" takes the message off the list and the counters, and a
-    /// second "Ponów" of it — or "Ponów wszystkie" after it — does not send
+    /// second "Ponów" of it - or "Ponów wszystkie" after it - does not send
     /// it to the topic's consumers again.
     #[tokio::test]
     async fn a_retried_dlq_record_leaves_the_list_and_is_never_republished_twice() {
@@ -11350,7 +11350,7 @@ mod tests {
     }
 
     /// Records of `bus.messages.browse` the reads of `topic` wrote, summed
-    /// from their `count=` detail — how many log records were read.
+    /// from their `count=` detail - how many log records were read.
     fn browsed_records(db: &DbPool, topic: &str) -> u64 {
         repository::list_audit_logs(
             db,
@@ -11675,7 +11675,7 @@ mod tests {
     }
 
     /// The read cap is one budget for the whole call, shared by the
-    /// partitions — not a cap per partition that grows with their number.
+    /// partitions - not a cap per partition that grows with their number.
     #[tokio::test]
     async fn dlq_retry_all_shares_one_read_budget_across_partitions() {
         let (_guard, db) = bus_fixture();
@@ -11878,7 +11878,7 @@ mod tests {
         }
 
         // PLAN-UI review 1: a reader denied read on the topic sees neither
-        // the lag nor anything derived from it — no trend in the snapshot,
+        // the lag nor anything derived from it - no trend in the snapshot,
         // no series in the history (group or DLQ).
         let reader_id = format!("u-reader-{}", uuid::Uuid::new_v4());
         seed_bus_permissions(&db, &reader_id, &["bus.read"]);
@@ -11968,7 +11968,7 @@ mod tests {
 
     /// Two topics of one org, each with one consumer group row, and a
     /// reader holding `bus.read` whom `hidden`'s ACL denies read. Rows are
-    /// written straight into `bus_groups` — `open_consumer` would depend on
+    /// written straight into `bus_groups` - `open_consumer` would depend on
     /// whichever coordinator another test left on the shared instance.
     async fn groups_with_a_reader_denied_one_topic(
         db: &DbPool,
@@ -12033,7 +12033,7 @@ mod tests {
 
     /// A consumer group describes who reads a topic: someone who may not
     /// read the topic must not learn its groups from any list, count or
-    /// detail lookup — and `can_admin` follows the topic page's rule.
+    /// detail lookup - and `can_admin` follows the topic page's rule.
     #[tokio::test]
     async fn groups_of_an_unreadable_topic_are_invisible_to_the_reader() {
         let (_guard, db) = bus_fixture();
@@ -12571,7 +12571,7 @@ mod tests {
     /// rs::every_ml_handler_body_calls_a_matrix_gate`): every `BusPayload::
     /// …Request` variant `bus_dispatch`'s match table routes to a `_v1`
     /// handler whose OWN body calls `gate_read`/`gate_write`/`gate_admin`
-    /// — checked against the SOURCE, not a hand-maintained parallel table
+    /// - checked against the SOURCE, not a hand-maintained parallel table
     /// (the §4.3 table in the plan is documentation, not what this test
     /// reads), so a new variant/handler added later without a gate call
     /// fails this test instead of silently shipping ungated.
@@ -12604,11 +12604,11 @@ mod tests {
         );
         assert!(
             total >= 30,
-            "suspiciously few _v1 handlers found ({total}) — the scan itself may be broken"
+            "suspiciously few _v1 handlers found ({total}) - the scan itself may be broken"
         );
 
         // Part 2: every `_v1(` CALL inside `bus_dispatch`'s own match body
-        // must name a handler Part 1 found gated — proves the match table
+        // must name a handler Part 1 found gated - proves the match table
         // does not route a variant to something ungated or nonexistent.
         let dispatch_start = source
             .find("pub async fn bus_dispatch(")
@@ -12634,7 +12634,7 @@ mod tests {
         }
         assert!(
             !called.is_empty(),
-            "scan found no `_v1(` calls inside bus_dispatch — the scan itself may be broken"
+            "scan found no `_v1(` calls inside bus_dispatch - the scan itself may be broken"
         );
         for name in &called {
             assert!(
@@ -12785,9 +12785,9 @@ mod tests {
     }
 
     /// B3: the user and group directory answers for the caller's
-    /// organization only — an active member of another organization, an
+    /// organization only - an active member of another organization, an
     /// inactive member and a group with no member here are absent, a group's
-    /// count is its members here — labels never carry an e-mail address, and
+    /// count is its members here - labels never carry an e-mail address, and
     /// the query matches a label case-insensitively (Polish letters too).
     #[tokio::test]
     async fn subject_directory_lists_only_the_callers_organization() {
@@ -12896,7 +12896,7 @@ mod tests {
     }
 
     /// Addons: only enabled wasm addons that declare a bus host permission
-    /// AND hold `bus.read`/`bus.write` in THIS instance's matrix — the ones a
+    /// AND hold `bus.read`/`bus.write` in THIS instance's matrix - the ones a
     /// topic rule can actually apply to.
     #[tokio::test]
     async fn subject_directory_lists_addons_granted_on_this_instance() {
@@ -13043,7 +13043,7 @@ mod tests {
             err.message
         );
 
-        // A `'user'` row naming an installed addon would never admit it —
+        // A `'user'` row naming an installed addon would never admit it -
         // refused with the kind to use; clearing one stays possible.
         let addon_id = format!("asystent-{}", uuid::Uuid::new_v4().simple());
         seed_bus_addon(&db, &addon_id, "Asystent");
@@ -13286,8 +13286,8 @@ mod tests {
     }
 
     /// B3 "how does … see it": each subject gets the rule a real read by it
-    /// would resolve — its own, else (for a user) its group's, else the
-    /// topic-wide one — and `applied` names what that rule does per field.
+    /// would resolve - its own, else (for a user) its group's, else the
+    /// topic-wide one - and `applied` names what that rule does per field.
     #[tokio::test]
     async fn field_policy_preview_applies_the_subjects_effective_rule() {
         let (_guard, db) = bus_fixture();
@@ -13310,7 +13310,7 @@ mod tests {
             group_view.1,
             actions(&[("id", "show"), ("name", "show"), ("pesel", "hide")])
         );
-        // A member without a rule of its own reads through its group — the
+        // A member without a rule of its own reads through its group - the
         // group wins over the topic-wide rule.
         assert_eq!(preview(&f, "user", &f.member).await.unwrap(), group_view);
 
@@ -13466,7 +13466,7 @@ mod tests {
 
     /// The preview still never exceeds the caller: a field the caller reads
     /// masked is not shown clear to a subject whose rule shows it, and the view
-    /// is flagged as narrowed — but equal forms, and forms a caller reads clear,
+    /// is flagged as narrowed - but equal forms, and forms a caller reads clear,
     /// do not flag it.
     #[tokio::test]
     async fn field_policy_preview_is_limited_by_the_callers_mask_and_hash() {
@@ -13503,7 +13503,7 @@ mod tests {
         assert!(limited);
 
         // The same forms as the caller's: not limited, and the caller's own
-        // hash and mask ARE the subject's value — never hashed or masked a
+        // hash and mask ARE the subject's value - never hashed or masked a
         // second time (a hash of a hash matches no hash anywhere).
         set_rule(
             &f,
@@ -14308,7 +14308,7 @@ mod tests {
 
     /// F4 B7 review R1 P3-2: only an operator node can hand a new key to the
     /// others, so a node that is none neither makes the key (with the first
-    /// hashing rule) nor rotates it — a clear refusal, not a silent "ok" that
+    /// hashing rule) nor rotates it - a clear refusal, not a silent "ok" that
     /// leaves the node hashing with a key of its own.
     #[tokio::test]
     async fn a_node_that_is_not_an_operator_neither_makes_nor_rotates_the_hash_key() {
@@ -14568,7 +14568,7 @@ mod tests {
     }
 
     /// F4 B7 review R1: the DLQ list (`peek_runs`) reads a failed record
-    /// through the reader's rule, hash included — the same value a read of the
+    /// through the reader's rule, hash included - the same value a read of the
     /// source topic returns.
     #[tokio::test]
     async fn field_policy_dlq_list_hashes_and_masks_like_the_source_topic() {

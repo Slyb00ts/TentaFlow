@@ -2,10 +2,10 @@
 # Plik: gen_fixtures.py
 # Opis: Generuje wektory wzorcowe dla dekodera kwantyzacji MLX `affine` wprost
 #       z biblioteki MLX. To ma być WYROCZNIA, a nie druga interpretacja tego
-#       samego kodu — dlatego wartości oczekiwane liczy `mx.dequantize`,
+#       samego kodu - dlatego wartości oczekiwane liczy `mx.dequantize`,
 #       a nie własna implementacja wzoru.
 # Użycie: ./mlxenv/bin/python gen_fixtures.py <katalog-checkpointu> <plik-wyjściowy>
-#         [nazwa,nazwa,...]   — bazowe nazwy tensorów; domyślnie zestaw dla modelu
+#         [nazwa,nazwa,...]   - bazowe nazwy tensorów; domyślnie zestaw dla modelu
 #                               gęstego w nazewnictwie HF
 # =============================================================================
 
@@ -67,13 +67,13 @@ def main() -> int:
     for name in tensors:
         wkey, skey, bkey = f"{name}.weight", f"{name}.scales", f"{name}.biases"
         if wkey not in weights:
-            print(f"pomijam {name} — brak w pliku")
+            print(f"pomijam {name} - brak w pliku")
             continue
         w = weights[wkey][:ROWS]
         s = weights[skey][:ROWS]
         b = weights[bkey][:ROWS]
 
-        # Pełny dequant — wartości oczekiwane liczy MLX.
+        # Pełny dequant - wartości oczekiwane liczy MLX.
         deq = mx.dequantize(w, s, b, group_size=group_size, bits=bits, mode=mode)
         scale_bits, param_dtype = param_bits(s)
         bias_bits, bias_dtype = param_bits(b)

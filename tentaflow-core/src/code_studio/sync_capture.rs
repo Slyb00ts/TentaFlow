@@ -1,4 +1,4 @@
-// ===== File: code_studio/sync_capture.rs — registry writes → Sync Ledger =====
+// ===== File: code_studio/sync_capture.rs - registry writes → Sync Ledger =====
 //
 // Registering a table in `sync/core_registry.rs` only declares that it MAY
 // travel; a row reaches the outbox because a write captured it. This module is
@@ -10,7 +10,7 @@
 // the HLC is minted there, and a capture committed without its row (or a row
 // committed without its capture) would replicate a state that never existed.
 //
-// The vault (`code_workspace_secrets`) has no capture here and never will — its
+// The vault (`code_workspace_secrets`) has no capture here and never will - its
 // material is encrypted with the per-node SettingsCipher key (plan §5.2). It
 // does not even share this database: the vault and the saga state live in the
 // instance content DB (`code_studio::db`). Provider credentials are not part of

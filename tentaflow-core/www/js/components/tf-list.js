@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-list.js
-// Description: <tf-list> — scrollable list with selectable items, severity
+// Description: <tf-list> - scrollable list with selectable items, severity
 //              borders, trailing chips and icon/avatar support. Light DOM.
 // Example: const list = document.querySelector('tf-list');
 //          list.items = [{id:'1', title:'Server A', sub:'Online', severity:'success'}];

@@ -1,4 +1,4 @@
-// ============ File: services_repo/models.rs — CRUD over model_registry ============
+// ============ File: services_repo/models.rs - CRUD over model_registry ============
 
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -325,7 +325,7 @@ pub fn list_alive(conn: &Connection) -> Result<Vec<ModelWithService>> {
 /// default, so without the tag an embeddings or speech service registered
 /// before any LLM handed an agent a model that cannot answer a conversation.
 ///
-/// Returns `None` on a node with no usable model at all — the caller turns that
+/// Returns `None` on a node with no usable model at all - the caller turns that
 /// into an actionable message instead of a bare "no model".
 pub fn default_llm_model(conn: &Connection) -> rusqlite::Result<Option<String>> {
     conn.query_row(

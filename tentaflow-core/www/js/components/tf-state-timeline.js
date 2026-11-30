@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-state-timeline.js
-// Description: <tf-state-timeline> — the transport of the evolution animation
+// Description: <tf-state-timeline> - the transport of the evolution animation
 //              (plan §13.6; mockup Q15 "Ewolucja"): a compact circuit strip
 //              with a PLAYHEAD that slides between gates, the play/pause/step
 //              buttons, the 0,5× / 1× / 2× speed and the time slider that drags
@@ -8,7 +8,7 @@
 //
 //              The strip is built from the RECORDED STEPS, not from a circuit:
 //              one column per keyframe, each naming the gate it was taken after
-//              and the qubits it touched. That is deliberate — a run's evolution
+//              and the qubits it touched. That is deliberate - a run's evolution
 //              is exactly the frames that were recorded, and a strip drawn from
 //              some other source could show a gate no frame exists for.
 //
@@ -19,8 +19,8 @@
 //              keeps `prefers-reduced-motion` a decision of the one place that
 //              can honour it.
 //
-//  Properties: steps — [{step, name, qubits, collapsing}], numQubits,
-//              position, labels — i18n dict.
+//  Properties: steps - [{step, name, qubits, collapsing}], numQubits,
+//              position, labels - i18n dict.
 //  Attributes: playing, speed, column, row.
 //  Events    : "seek" detail {position}; "transport" detail {action};
 //              "speed-change" detail {speed}.
@@ -56,7 +56,7 @@ const DEFAULT_LABELS = {
 };
 
 // ---------------------------------------------------------------------------
-// Layout — pure
+// Layout - pure
 // ---------------------------------------------------------------------------
 
 /// The strip as coordinates: one column per step, one row per qubit, and the
@@ -101,7 +101,7 @@ export function stripLayout(steps, numQubits, { column = DEFAULT_COLUMN, row = D
 
 /// Where the playhead sits for a continuous position. One step is one column
 /// WIDE, so position 0 is the left edge of the first column and position 0.5
-/// is its centre — which is exactly where that column's gate is drawn, so the
+/// is its centre - which is exactly where that column's gate is drawn, so the
 /// head crosses the gate at the moment the gate is half applied.
 export function playheadX(layout, position) {
   const total = layout.columns.length;

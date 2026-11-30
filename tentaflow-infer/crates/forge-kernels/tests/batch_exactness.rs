@@ -1,4 +1,4 @@
-// ===== File: batch_exactness.rs — czy kernel wsadowy liczy to samo co seryjny =====
+// ===== File: batch_exactness.rs - czy kernel wsadowy liczy to samo co seryjny =====
 // Batch hybrydy wolno włączyć bez zastrzeżeń tylko dla formatu, którego kernel
 // wsadowy nie rozjeżdża się z dekodowaniem po jednej sekwencji. Ten plik trzyma
 // odpowiedź na to pytanie w postaci wykonywalnej, zamiast w komentarzu.
@@ -57,7 +57,7 @@ fn download_f16(dev: &dyn Device, buf: &DevBuffer, count: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Batchowy dp4a Q4_K NIE jest bitowo równy seryjnemu GEMV — i to jest powód,
+/// Batchowy dp4a Q4_K NIE jest bitowo równy seryjnemu GEMV - i to jest powód,
 /// dla którego batch dekodowania hybrydy ma własny, luźniejszy kontrakt niż
 /// prefill B2 i MTP.
 ///

@@ -17,7 +17,7 @@ import tempfile
 import pytest
 from PIL import Image
 
-# server.py przy imporcie tworzy katalogi artefaktów/cache z env — kierujemy je do
+# server.py przy imporcie tworzy katalogi artefaktów/cache z env - kierujemy je do
 # tmp, żeby test nie dotykał HOME.
 _TMP_ROOT = tempfile.mkdtemp(prefix="clf-test-")
 os.environ.setdefault("ARTIFACTS_ROOT", os.path.join(_TMP_ROOT, "artifacts"))
@@ -101,7 +101,7 @@ def test_bbox_crop_ma_rozmiar_ramki_i_zawiera_wlasciwy_fragment(dataset):
 
     stats = server._collect_crops(req, "job1")
 
-    # Foldery nazwane są INDEKSEM wartości (czysta=0) — nazwa wartości nie trafia
+    # Foldery nazwane są INDEKSEM wartości (czysta=0) - nazwa wartości nie trafia
     # do ścieżki (ochrona przed path traversal).
     crop_path = os.path.join(stats["data_root"], "train", "0", "0.jpg")
     assert os.path.isfile(crop_path)
@@ -131,7 +131,7 @@ def test_split_stratyfikowany_zachowuje_proporcje_i_jest_deterministyczny(datase
     # Proporcje ~15% na klasę, min. 1 do valid.
     assert s1["counts_split"]["czysta"] == {"train": 8, "valid": 2}
     assert s1["counts_split"]["brudna"] == {"train": 8, "valid": 2}
-    # Deterministyczny — inny job_id, ten sam podział.
+    # Deterministyczny - inny job_id, ten sam podział.
     assert s1["counts_split"] == s2["counts_split"]
 
 
@@ -172,7 +172,7 @@ def test_source_class_filtruje_po_kategorii(dataset):
 
 
 def test_remap_kolejnosci_klas_imagefolder_do_values(dataset):
-    # Foldery nazwane są INDEKSEM wartości (czysta=0, brudna=1) — nazwa wartości
+    # Foldery nazwane są INDEKSEM wartości (czysta=0, brudna=1) - nazwa wartości
     # NIGDY nie trafia do ścieżki. Remap odczytuje indeks wprost z nazwy foldera,
     # a mapowanie indeks→nazwa (= kolejność `values`) trzyma classes.json.
     import torch
@@ -190,7 +190,7 @@ def test_remap_kolejnosci_klas_imagefolder_do_values(dataset):
 
     train_ds = ImageFolder(os.path.join(stats["data_root"], "train"))
     folder_classes = train_ds.classes
-    # Same indeksy w nazwach folderów — żadnej nazwy wartości.
+    # Same indeksy w nazwach folderów - żadnej nazwy wartości.
     assert folder_classes == ["0", "1"]
 
     remap = torch.tensor([int(c) for c in folder_classes], dtype=torch.long)

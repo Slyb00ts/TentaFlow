@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: gen-rust.sh — regenerate the Rust addon-SDK UI catalog module =====
+# ===== File: gen-rust.sh - regenerate the Rust addon-SDK UI catalog module =====
 # Emits tentaflow-core/addon-sdk/sdk/src/ui_v1/components_g.rs from the
 # tentaflow-sdk-spec registry via the tentaflow-sdk-gen gen_rust binary.
 set -euo pipefail

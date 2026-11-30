@@ -1,28 +1,28 @@
 // =============================================================================
-// File: tentanas/forward.rs — the alert pipeline leaving the node (plan-02
+// File: tentanas/forward.rs - the alert pipeline leaving the node (plan-02
 //       §5.9/§5.10): the node's alerts and, when asked for, its audited file
 //       accesses, handed to an external syslog collector and/or a webhook.
 //
 //       WHY here and not a metrics stack: §5.9 rejects one. What an operator
-//       needs from a NAS is the EVENT — "a disk went to warning", "a delete was
-//       refused on projekty" — in the collector they already run, and that is
+//       needs from a NAS is the EVENT - "a disk went to warning", "a delete was
+//       refused on projekty" - in the collector they already run, and that is
 //       one UDP line or one HTTP POST, not a scrape target.
 //
 //       The queue is the rows themselves: `forwarded_at` on `nas_alerts` and on
 //       `nas_access_events`. There is no separate outbox, because the rows are
 //       already durable and already ordered, and a second table would only add
-//       a way for the two to disagree. Delivery is AT LEAST ONCE on purpose —
+//       a way for the two to disagree. Delivery is AT LEAST ONCE on purpose -
 //       the mark happens after the send, so a crash in between repeats a line
 //       instead of dropping it.
 //
 //       ONE TARGET PER ORGANISATION (wave 9b). `tentanas.db` is one per
 //       node and holds every tenant's alerts and access lines, so a target
 //       one organisation's admin points at its own collector may receive
-//       exactly what that organisation may READ — the rule of the screens
+//       exactly what that organisation may READ - the rule of the screens
 //       (`db::VISIBLE_TO_ORG_SQL`): its own alerts, the node-wide ones every
-//       organisation sees (disks, pools), and — when it asks for them — the
+//       organisation sees (disks, pools), and - when it asks for them - the
 //       access lines of its OWN shares. Never another organisation's row,
-//       never a row whose owner is gone ('' — the sole-organisation reading
+//       never a row whose owner is gone ('' - the sole-organisation reading
 //       of those is a screen rule, not extended to a collector outside the
 //       product). Each organisation sets its target once for the fleet (the
 //       synced `addon_config`), and every node sends it that organisation's
@@ -47,8 +47,8 @@
 //       its subject changes hands (an array adopted by another organisation),
 //       so its rowid does not move. A cursor of the NEW owner that already
 //       passed that rowid never sends it; the old owner's cursor may have
-//       sent it while it was theirs. Nothing leaks — each send happened
-//       while the row was visible to that target — the new owner only misses
+//       sent it while it was theirs. Nothing leaks - each send happened
+//       while the row was visible to that target - the new owner only misses
 //       the alert on its collector (it sees it on the screen). Same rule as
 //       the old single `forwarded_at` mark; a fix would need a new row per
 //       owner change.
@@ -62,7 +62,7 @@ use tentaflow_protocol::tentanas::NasForwardSettings;
 use super::db::{self as store, ForwardRow};
 use crate::db::DbPool;
 
-/// The node-wide target, in the instance's synced `addon_config` — the one
+/// The node-wide target, in the instance's synced `addon_config` - the one
 /// setting there was before targets were per organisation (module header).
 const SETTINGS_KEY: &str = "__nas_alert_forward";
 
@@ -76,7 +76,7 @@ const BATCH: u32 = 200;
 
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// RFC 5424 facility 16 (`local0`) — the range reserved for local use, which
+/// RFC 5424 facility 16 (`local0`) - the range reserved for local use, which
 /// is what an application's own events are.
 const SYSLOG_FACILITY: u8 = 16;
 
@@ -163,7 +163,7 @@ fn stored(main_db: &DbPool, addon_id: &str, target: Target<'_>) -> Option<Stored
 /// Who reads a target's settings. A webhook URL is a bearer secret (a Slack
 /// or SIEM ingest URL authorises whoever holds it), so nobody gets it back
 /// whole: an organisation's admin sees it masked (scheme and host), anyone
-/// else sees neither address — only whether forwarding is on and how it
+/// else sees neither address - only whether forwarding is on and how it
 /// fares (critic wave 9b, MAJOR 5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Viewer {
@@ -171,7 +171,7 @@ pub enum Viewer {
     Reader,
 }
 
-/// `https://siem.example.com/…` — the scheme and the host of a webhook URL,
+/// `https://siem.example.com/…` - the scheme and the host of a webhook URL,
 /// never its path, query or credentials. An unparseable URL masks to `…`.
 pub fn mask_webhook(url: &str) -> String {
     if url.is_empty() {
@@ -190,7 +190,7 @@ pub fn mask_webhook(url: &str) -> String {
 }
 
 /// The settings of one target as the card shows them, with this node's
-/// backlog for it and its last outcome — a target that is configured but
+/// backlog for it and its last outcome - a target that is configured but
 /// unreachable has to be visible. See `Viewer` for what each reader gets.
 pub fn settings(
     main_db: &DbPool,
@@ -279,7 +279,7 @@ pub fn set_settings(
     let syslog_target = syslog_target.trim();
     let webhook_url = webhook_url.trim();
     let policy = AddressPolicy::load(main_db);
-    // The mask sent back keeps the stored URL — and is not judged again: a
+    // The mask sent back keeps the stored URL - and is not judged again: a
     // webhook stored before the https rule is shown as needing a change
     // (`webhook_needs_migration`) and is not used, but it must not block
     // switching the target off or changing its syslog address (critic R3).
@@ -335,14 +335,14 @@ pub fn set_settings(
 // tenant's card (critic wave 9b, MAJOR 4). So:
 // - a webhook is `https://` only;
 // - a target's host is resolved at send time and EVERY address it resolves
-//   to must be public — no loopback, link-local, private or ULA, CGNAT,
-//   multicast, broadcast or unspecified address — and the connection is
+//   to must be public - no loopback, link-local, private or ULA, CGNAT,
+//   multicast, broadcast or unspecified address - and the connection is
 //   pinned to the address that was checked, so a second resolution cannot
 //   swap in another (DNS rebinding);
 // - redirects are not followed and no proxy is used (a proxy would connect
 //   on our behalf to wherever it is told);
 // - what the card shows of a failed send is only "not accepted" or the HTTP
-//   status of a public endpoint that answered — never a socket error, an
+//   status of a public endpoint that answered - never a socket error, an
 //   address or a port.
 
 /// Whether a target may be sent to at this address (see above).
@@ -391,7 +391,7 @@ pub fn address_allowed(ip: std::net::IpAddr) -> bool {
 /// (`siem.lan`), an address (`10.0.5.20`) or a network (`10.0.5.0/24`),
 /// each with whether plain `http://` is allowed to it. A replicated platform
 /// setting (`repository::SHARED_SETTING_KEYS`), edited only through the
-/// platform admin's settings (`SettingsUpdateRequest`, Admin policy) — never
+/// platform admin's settings (`SettingsUpdateRequest`, Admin policy) - never
 /// by an organisation.
 pub const ALLOWLIST_SETTING: &str = "tentanas.forward_allowlist";
 
@@ -548,7 +548,7 @@ impl AddressPolicy {
     }
 
     /// Whether plain `http://` may be used to `host` (reached at `addrs`):
-    /// only to a listed entry the platform admin marked "allow http" — by
+    /// only to a listed entry the platform admin marked "allow http" - by
     /// its name, or every address it reaches inside such a network.
     fn allows_http(&self, host: &str, addrs: &[std::net::IpAddr], port: u16) -> bool {
         if addrs.iter().all(|ip| self.test_loopback(*ip)) && !addrs.is_empty() {
@@ -601,7 +601,7 @@ pub const FORWARD_ALLOWLIST_REFUSED: &str = "refusal:forward_allowlist_refused";
 
 /// Why a send failed, as the card may show it: a code the screen words.
 /// `forward:http_status:<n>` for a public endpoint that answered with an
-/// error, `forward:not_accepted` for everything else — whether the address
+/// error, `forward:not_accepted` for everything else - whether the address
 /// was refused, did not resolve, did not connect or timed out is NOT said.
 #[derive(Debug)]
 struct NotAccepted(String);
@@ -632,7 +632,7 @@ fn neutral_error(stored: &str) -> String {
     }
 }
 
-/// Resolves `host:port` and returns the one address the send may use — the
+/// Resolves `host:port` and returns the one address the send may use - the
 /// first, and only when EVERY address the name resolves to is allowed: a name
 /// that also resolves to a refused address is refused outright rather than
 /// raced against it. `http` asks for plain HTTP, which only an allowlist
@@ -662,12 +662,12 @@ async fn checked_address(host: &str, port: u16, policy: &AddressPolicy, http: bo
 
 /// `host:port`, with a port that fits. A literal address must be one a
 /// target may use (public, or on the platform admin's list); a host NAME is
-/// resolved when it is used, not here — a name that resolves later is a
+/// resolved when it is used, not here - a name that resolves later is a
 /// valid target, and a DNS lookup is not a validation.
 pub fn validate_syslog_target(target: &str, policy: &AddressPolicy) -> Result<()> {
     let Some((host, port)) = target.rsplit_once(':') else {
         return Err(anyhow!(
-            "'{target}' is not a syslog target — expected host:port"
+            "'{target}' is not a syslog target - expected host:port"
         ));
     };
     if host.is_empty() || host.len() > 253 {
@@ -700,7 +700,7 @@ pub const FORWARD_ADDRESS_REFUSED: &str = "refusal:forward_address_refused";
 /// listed internal host marked "allow http").
 pub const FORWARD_HTTPS_ONLY: &str = "refusal:forward_https_only";
 
-/// An `https://` endpoint — or `http://` to an entry of the platform admin's
+/// An `https://` endpoint - or `http://` to an entry of the platform admin's
 /// list marked "allow http". The payload names the tenant's disks, arrays and
 /// files, and a webhook URL is a secret that plain HTTP would hand to every
 /// hop on the way.
@@ -728,7 +728,7 @@ pub fn validate_webhook_url(url: &str, policy: &AddressPolicy) -> Result<()> {
             return Err(anyhow!("{FORWARD_ADDRESS_REFUSED}"));
         }
     }
-    // Plain http: only to a listed entry marked "allow http" — by name, or a
+    // Plain http: only to a listed entry marked "allow http" - by name, or a
     // literal inside such a network. A name only on a network entry is
     // judged when it is used (`checked_address`).
     if http {
@@ -746,8 +746,8 @@ pub fn validate_webhook_url(url: &str, policy: &AddressPolicy) -> Result<()> {
 /// One RFC 5424 line. `severity` maps onto syslog's: a critical alert is
 /// `crit` (2), a warning is `warning` (4), everything else `info` (6).
 ///
-/// The structured-data field carries the two facts a collector filters on —
-/// which node and which kind of row — so a rule can pick out "TentaNas access
+/// The structured-data field carries the two facts a collector filters on -
+/// which node and which kind of row - so a rule can pick out "TentaNas access
 /// denials from helios" without parsing the message text.
 pub fn syslog_line(row: &ForwardRow, hostname: &str, node_id: &str) -> String {
     let severity = match row.severity.as_str() {
@@ -856,7 +856,7 @@ fn active_orgs(main_db: &DbPool) -> Option<std::collections::BTreeSet<String>> {
 /// Whether an organisation's target is served on this pass: only while the
 /// organisation is `active` (critic wave 9b, MINOR 13). A soft-deleted one's
 /// admins are gone, and a suspended one's cannot sign in to see or change
-/// where its rows go — neither gets its own alerts nor the node-wide ones.
+/// where its rows go - neither gets its own alerts nor the node-wide ones.
 /// Nothing is dropped: the target's cursor stays where it stood, so a
 /// suspended organisation that is active again receives what was raised
 /// meanwhile (at least once, like any other pause). An organisation no row
@@ -1081,7 +1081,7 @@ mod tests {
     }
 
     /// An organisation that asked for its access lines gets the lines of its
-    /// OWN shares — never another tenant's — and the node-wide target never
+    /// OWN shares - never another tenant's - and the node-wide target never
     /// gets an access line, whatever its stored switch says.
     #[tokio::test]
     async fn access_lines_reach_only_the_owning_organisation() {
@@ -1271,8 +1271,8 @@ mod tests {
         assert!(validate_syslog_target("siem.example.com:514", &AddressPolicy::public()).is_ok(), "a name is judged when it is used");
     }
 
-    /// The production policy refuses a loopback collector at SEND time — a
-    /// name that resolves there, or a literal stored before the rule — and
+    /// The production policy refuses a loopback collector at SEND time - a
+    /// name that resolves there, or a literal stored before the rule - and
     /// the card is told only "not accepted".
     #[tokio::test]
     async fn the_public_policy_sends_nothing_to_a_loopback_collector() {
@@ -1290,7 +1290,7 @@ mod tests {
     }
 
     /// Critic wave 9b, MINOR 13: only an ACTIVE organisation's target is
-    /// served — not a suspended or deleted one, not one no row names, and
+    /// served - not a suspended or deleted one, not one no row names, and
     /// none at all when the list cannot be read.
     #[test]
     fn only_an_active_organisations_target_is_served() {
@@ -1337,8 +1337,8 @@ mod tests {
         (port, hits)
     }
 
-    /// Redirects are not followed — a 302 to the node's own port is just an
-    /// answer that was not an acceptance — and what the card keeps is the
+    /// Redirects are not followed - a 302 to the node's own port is just an
+    /// answer that was not an acceptance - and what the card keeps is the
     /// status alone.
     #[tokio::test]
     async fn a_redirect_is_not_followed_and_only_the_status_is_kept() {
@@ -1487,7 +1487,7 @@ mod tests {
     }
 
     /// Critic R3: a webhook stored before the https rule does not block
-    /// saving the rest — switching the target off, changing its syslog — and
+    /// saving the rest - switching the target off, changing its syslog - and
     /// is shown as needing a change.
     #[test]
     fn an_old_http_webhook_does_not_block_saving_the_rest() {

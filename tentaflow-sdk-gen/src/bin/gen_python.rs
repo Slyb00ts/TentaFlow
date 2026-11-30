@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bin/gen_python.rs — emit Python SDK source to stdout
+// File: bin/gen_python.rs - emit Python SDK source to stdout
 //
 // Usage:
 //   tentaflow-sdk-gen-python > components.py

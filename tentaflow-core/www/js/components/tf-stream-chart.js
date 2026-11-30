@@ -4,21 +4,21 @@
 // TfCartesianChart (tf-line-chart.js). Nowe próbki wchodzą przez `push()`,
 // a nie przez ponowne przypisanie `series`: istniejące polilinie są
 // re-projektowane w miejscu i cała warstwa serii przesuwa się transformem
-// CSS o szerokość jednej próbki — bez pełnego re-renderu.
+// CSS o szerokość jednej próbki - bez pełnego re-renderu.
 // Light DOM, klasy .tf-chart__* z controls.css.
 //
-// Kontrakt danych (property `series`) — jak tf-line-chart:
+// Kontrakt danych (property `series`) - jak tf-line-chart:
 //   Array<{ id, name, tone, style, showInLegend,
 //           points: Array<{x: number (epoch ms), y: number}> }>   // seed
 // Property `window`: number sekund widocznych (domyślnie 300).
 // Property `yAxis`: { min (domyślnie 0), max (null → auto, zaokrąglone do
 //   ładnego ticka; skala rośnie natychmiast, maleje dopiero gdy maksimum
-//   spadnie poniżej połowy), ticks, format, integer }. `integer: true` —
+//   spadnie poniżej połowy), ticks, format, integer }. `integer: true` -
 //   seria liczy całe rzeczy (wiadomości/s): domena rośnie co najmniej do
 //   liczby ticków, więc krok podziałki nigdy nie jest ułamkiem.
 // Property `xAxis`: { format: ((secondsAgo: number) => string) | null }
-//   — etykiety osi X są względne (-300 … 0 s), domyślnie "-4m" / "-30s" / "0".
-// Property `fill`: boolean — wypełnienie pod linią (domyślnie true).
+//   - etykiety osi X są względne (-300 … 0 s), domyślnie "-4m" / "-30s" / "0".
+// Property `fill`: boolean - wypełnienie pod linią (domyślnie true).
 // Property `tooltip`/`legend`/`height`/`locale`/`animate`: jak w bazie.
 //
 // Metoda `push(x, values)`: `x` epoch ms, `values` = { [seriesId]: y }.
@@ -26,9 +26,10 @@
 // (plus jedna próbka zapasu, żeby linia dochodziła do lewej krawędzi) są
 // odrzucane.
 //
-// Eventy (bubbles:false): 'series-toggle', 'point-hover' — jak w bazie.
+// Eventy (bubbles:false): 'series-toggle', 'point-hover' - jak w bazie.
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import {
   SVG_NS, TfCartesianChart,
   scaleX, scaleY, generateLinearTicks,
@@ -56,7 +57,7 @@ function formatRelative(secs) {
   return `-${abs}s`;
 }
 
-/// The highest "nice" tick covering `max` — the top of the auto Y domain.
+/// The highest "nice" tick covering `max` - the top of the auto Y domain.
 function niceCeiling(max, ticks) {
   if (!(max > 0)) return 1;
   const generated = generateLinearTicks(0, max, ticks);
@@ -121,7 +122,7 @@ class TfStreamChart extends TfCartesianChart {
   }
 
   _hostClasses() { return ['tf-chart--stream']; }
-  _ariaLabel() { return 'Streaming chart'; }
+  _ariaLabel() { return I18n.t('components.chart_stream'); }
 
   _formatXLabel(x) {
     try {
@@ -276,7 +277,7 @@ class TfStreamChart extends TfCartesianChart {
     if (ys.max !== this._usedYMax || ys.min !== this._lastDomain?.ys.min) {
       // Scale change: axes and gridlines have to be redrawn anyway. The redraw
       // replaces the layer, so a frame queued against the OLD one has to go
-      // with it — it would otherwise wake up and transform a detached node.
+      // with it - it would otherwise wake up and transform a detached node.
       this._cancelSlide();
       this._animPending = false;
       this._renderPlot(true);
@@ -290,7 +291,7 @@ class TfStreamChart extends TfCartesianChart {
 
   /// Drops the frame a previous push queued and puts the layer back at rest.
   /// Every early return in `_slide` is a decision NOT to slide, and a frame
-  /// left armed would still apply a transform computed from the OLD delta —
+  /// left armed would still apply a transform computed from the OLD delta -
   /// precisely in the hidden-tab case the wide-gap return below exists for.
   /// Cancelling alone is not enough: the queued frame is what eases the layer
   /// back to zero, so dropping it without clearing the transform would strand

@@ -1,4 +1,4 @@
-// ===== File: ml_studio/export_llm.rs — async LLM export-to-GGUF background task =====
+// ===== File: ml_studio/export_llm.rs - async LLM export-to-GGUF background task =====
 //
 // Asynchroniczny eksport wytrenowanego modelu FT do GGUF. Merge adaptera i
 // konwersja do GGUF trwają (q8_0 ~ pół minuty+, f16 więcej), więc NIE mogą
@@ -13,7 +13,7 @@
 //
 // Źródła danych w tasku: task NIE ma `HandlerContext`, więc service discovery
 // idzie przez `crate::db::global_pool()`, a dane ML Studio przez `repository::*`.
-// HTTP: `ureq` jest BLOKUJĄCY — każde żądanie opakowane w `spawn_blocking`,
+// HTTP: `ureq` jest BLOKUJĄCY - każde żądanie opakowane w `spawn_blocking`,
 // między pollami `tokio::time::sleep`.
 
 use std::time::Duration;
@@ -36,7 +36,7 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Startuje eksport GGUF w tle. Model musi już mieć ustawione
 /// `export_status="running"` w `metrics_json` (robi to handler). Funkcja wraca
-/// natychmiast — błędy lądują w stanie eksportu na modelu (`failed` +
+/// natychmiast - błędy lądują w stanie eksportu na modelu (`failed` +
 /// `export_error`), nie są propagowane.
 pub fn spawn_ft_export(
     model_id: String,
@@ -164,7 +164,7 @@ fn resolve_endpoint() -> anyhow::Result<String> {
     let conn = pool.read().map_err(|_| anyhow::anyhow!("core db read"))?;
     let svcs = services_repo::services::list_by_category(&conn, "training", Some("ml-training"))?;
     let svc = svcs.into_iter().next().ok_or_else(|| {
-        anyhow::anyhow!("Serwis ml-training niedostępny — uruchom go w Serwisach")
+        anyhow::anyhow!("Serwis ml-training niedostępny - uruchom go w Serwisach")
     })?;
     svc.endpoint_url
         .ok_or_else(|| anyhow::anyhow!("serwis ml-training bez endpointu"))
@@ -221,7 +221,7 @@ fn get_export_status(url: &str) -> anyhow::Result<ExportStatusResponse> {
         .map_err(|e| anyhow::anyhow!("decode /export_status response: {}", e))
 }
 
-/// Surowy GET /export_status — body jako String (proxy statusu eksportu do A).
+/// Surowy GET /export_status - body jako String (proxy statusu eksportu do A).
 fn get_export_status_raw(url: &str) -> anyhow::Result<String> {
     let http = http_agent();
     let mut resp = http
@@ -257,7 +257,7 @@ pub fn is_mesh_export(export_id: &str) -> bool {
 /// `spec_json` (adapter_path/base_model/outtype/export_id). Adapter MUSI być na
 /// tym węźle (tu został wytrenowany). Inicjator (A) odpytuje przez `MlExportStatus`.
 pub async fn mesh_export_start(export_id: &str, spec_json: &str) -> anyhow::Result<()> {
-    // Fail-closed walidacja export_id (przychodzi od peera) — [A-Za-z0-9._-], ≤128.
+    // Fail-closed walidacja export_id (przychodzi od peera) - [A-Za-z0-9._-], ≤128.
     if export_id.is_empty()
         || export_id.len() > 128
         || !export_id

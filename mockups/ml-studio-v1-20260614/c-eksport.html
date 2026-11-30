@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: c-eksport.html — FT vision/audio/obraz, Krok 5: Eksport i deploy (audio/Whisper, capability-gated) ===== -->
+<!-- ===== Plik: c-eksport.html - FT vision/audio/obraz, Krok 5: Eksport i deploy (audio/Whisper, capability-gated) ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Whisper PL · Eksport i deploy</title>
+<title>TentaFlow - ML Studio · Whisper PL · Eksport i deploy</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -61,7 +61,7 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Whisper PL · Krok 5: Eksport i deploy (audio)</h1>
+  <h1>ML Studio - Whisper PL · Krok 5: Eksport i deploy (audio)</h1>
   <p class="lead">
     Eksport jest <strong>bramkowany możliwościami</strong> modelu. Dla modelu <strong>audio/Whisper</strong> dostępne formaty to
     silniki ASR: <strong>CT2 / faster-whisper</strong> (wybrany), <strong>ONNX</strong>, <strong>GGUF (whisper.cpp)</strong>,
@@ -70,7 +70,7 @@
   </p>
   <div class="rules">
     <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-mic"/></svg>Formaty ASR</h3><p>CT2/faster-whisper, ONNX, GGUF whisper.cpp, CoreML, HF. LLM-only odpada (capability-gated).</p></div>
-    <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Benchmark audio</h3><p>WER vs rozmiar vs RTF (real-time factor) — nie tok/s, bo to transkrypcja mowy.</p></div>
+    <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Benchmark audio</h3><p>WER vs rozmiar vs RTF (real-time factor) - nie tok/s, bo to transkrypcja mowy.</p></div>
     <div class="rule"><h3><svg class="icon icon-sm"><use href="#i-rocket"/></svg>Deploy ASR</h3><p>Manifest TOML z <code>engine=faster-whisper</code>, <code>task=asr</code>, <code>language=pl</code>.</p></div>
   </div>
 </div>
@@ -78,7 +78,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">CE</span>
-    <h2>Eksport + benchmark + deploy — Whisper PL → faster-whisper int8</h2>
+    <h2>Eksport + benchmark + deploy - Whisper PL → faster-whisper int8</h2>
     <div class="desc">Format ASR · kwantyzacja per format · benchmark WER/RTF · deploy.</div>
   </div>
 
@@ -139,13 +139,13 @@
             <div class="s-line done"></div>
             <div class="step done"><div class="num"><svg class="icon icon-sm" style="stroke-width:3"><use href="#i-check"/></svg></div><div class="s-meta"><div class="s-label">Trening</div><div class="s-desc">Krok 4</div></div></div>
             <div class="s-line done"></div>
-            <div class="step active"><div class="num">5</div><div class="s-meta"><div class="s-label">Eksport</div><div class="s-desc">Krok 5 — aktywny</div></div></div>
+            <div class="step active"><div class="num">5</div><div class="s-meta"><div class="s-label">Eksport</div><div class="s-desc">Krok 5 - aktywny</div></div></div>
           </div>
         </div>
 
         <!-- Eksport: format + kwantyzacja -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 5.1 — Format eksportu (bramkowany: model audio/Whisper)</h3>
+          <h3><svg class="icon"><use href="#i-package"/></svg>Krok 5.1 - Format eksportu (bramkowany: model audio/Whisper)</h3>
           <p class="section-sub">Dla wytrenowanego Whispera dostępne są silniki ASR. Formaty LLM-only są wyszarzone z powodem.</p>
           <div class="fmt-tab">
             <span class="filter-chip active"><svg class="icon"><use href="#i-mic"/></svg>CT2 / faster-whisper</span>
@@ -155,7 +155,7 @@
             <span class="filter-chip"><svg class="icon"><use href="#i-brain"/></svg>HuggingFace</span>
             <span class="filter-chip disabled" data-why="LLM-only: NVFP4 to format wag LLM dla vLLM, nie dla modelu ASR"><svg class="icon"><use href="#i-lock"/></svg>NVFP4 (vLLM)</span>
           </div>
-          <p class="text-xs text-3" style="margin:-4px 0 10px;">Poziomy kwantyzacji zmieniają się z formatem — poniżej siatka dla aktywnego formatu (CT2 / faster-whisper). Tabela „Poziomy per format" pokazuje warianty każdego formatu.</p>
+          <p class="text-xs text-3" style="margin:-4px 0 10px;">Poziomy kwantyzacji zmieniają się z formatem - poniżej siatka dla aktywnego formatu (CT2 / faster-whisper). Tabela „Poziomy per format" pokazuje warianty każdego formatu.</p>
           <div class="quant-grid" style="grid-template-columns:repeat(3,1fr);">
             <div class="quant-opt selected"><div class="q-name">int8</div><div class="q-size">~480 MB (szacowany)</div></div>
             <div class="quant-opt"><div class="q-name">int8_float16</div><div class="q-size">~620 MB (szacowany)</div></div>
@@ -164,7 +164,7 @@
           <!-- Poziomy kwantyzacji zależne od formatu (capability-gated) -->
           <div class="section-card" style="background:var(--bg-input);margin:16px 0 0;">
             <h3><svg class="icon"><use href="#i-info"/></svg>Poziomy per format (model audio/Whisper)</h3>
-            <p class="section-sub">Wybór kwantyzacji jest bramkowany formatem — każdy silnik ASR ma własny zestaw poziomów.</p>
+            <p class="section-sub">Wybór kwantyzacji jest bramkowany formatem - każdy silnik ASR ma własny zestaw poziomów.</p>
             <table class="tf-table">
               <thead><tr><th>Format</th><th>Dostępne kwantyzacje</th><th>Warunek</th></tr></thead>
               <tbody>
@@ -173,7 +173,7 @@
                 <tr><td class="mono">GGUF (whisper.cpp)</td><td class="mono">Q5_0 · Q8_0 · F16</td><td class="text-xs text-3">whisper.cpp</td></tr>
                 <tr><td class="mono">CoreML</td><td class="mono">FP16</td><td class="text-xs text-3">Apple (macOS/iOS)</td></tr>
                 <tr><td class="mono">HuggingFace</td><td class="mono">FP16 · BF16 · FP32</td><td class="text-xs text-3">zawsze (transformers)</td></tr>
-                <tr style="opacity:0.45;"><td class="mono">NVFP4 (vLLM)</td><td class="mono">— niedostępny</td><td class="text-xs text-3">LLM-only, nie dla ASR</td></tr>
+                <tr style="opacity:0.45;"><td class="mono">NVFP4 (vLLM)</td><td class="mono">- niedostępny</td><td class="text-xs text-3">LLM-only, nie dla ASR</td></tr>
               </tbody>
             </table>
           </div>
@@ -187,7 +187,7 @@
 
         <!-- Benchmark: leaderboard WER vs rozmiar vs RTF -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-cpu"/></svg>Krok 5.2 — Benchmark wariantów (WER × rozmiar × RTF)</h3>
+          <h3><svg class="icon"><use href="#i-cpu"/></svg>Krok 5.2 - Benchmark wariantów (WER × rozmiar × RTF)</h3>
           <p class="section-sub">Zestaw ewaluacyjny: 320 nagrań val (z kroku Dane). RTF = real-time factor (czas transkrypcji / czas audio; &lt;1 = szybciej niż na żywo).</p>
           <table class="leaderboard">
             <thead>
@@ -232,12 +232,12 @@
             </tbody>
           </table>
           <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
-            faster-whisper int8: WER 4.9% (tylko +0.1 pp vs float16) przy 480 MB i RTF 0.15 — rekomendowany do deploy. Dotrenowanie obniżyło WER z 7.2% (baza) do 4.9%.</p>
+            faster-whisper int8: WER 4.9% (tylko +0.1 pp vs float16) przy 480 MB i RTF 0.15 - rekomendowany do deploy. Dotrenowanie obniżyło WER z 7.2% (baza) do 4.9%.</p>
         </div>
 
         <!-- Deploy -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-rocket"/></svg>Krok 5.3 — Deploy</h3>
+          <h3><svg class="icon"><use href="#i-rocket"/></svg>Krok 5.3 - Deploy</h3>
           <div class="grid-2">
             <div class="radio-card selected" style="border-radius:var(--radius);">
               <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">Lokalnie do models/ + TOML</span></div>

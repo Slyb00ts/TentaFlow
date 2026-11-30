@@ -1,4 +1,4 @@
-// ===== File: error.rs — crate error type and source positions =====
+// ===== File: error.rs - crate error type and source positions =====
 
 use std::fmt;
 
@@ -67,7 +67,7 @@ pub enum Error {
     DeviceUnavailable { device: String, reason: String },
 
     /// The caller's [`crate::sim::Cancel`] hook ended a shot loop. Why it did
-    /// is the caller's business — a person cancelled, a deadline elapsed — so
+    /// is the caller's business - a person cancelled, a deadline elapsed - so
     /// the crate reports only that it happened.
     #[error("run stopped at the caller's request")]
     Cancelled,

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tentaquant.rs
-// Purpose: Binary CBOR protocol for TentaQuant — the quantum lab application.
+// Purpose: Binary CBOR protocol for TentaQuant - the quantum lab application.
 //          One lab is one INSTANCE of the `tentaquant` package, so every
 //          request but `LabListRequest` names the instance it means through
 //          `instance_id`; the server proves that id is an enabled instance of
@@ -9,11 +9,11 @@
 //
 //          Lab membership is not modelled here: it is the instance's
 //          permission matrix in Addons INTERSECTED with that instance's
-//          Visibility (plan §10.1-10.2) — `quant.read` defaults to allow, so
+//          Visibility (plan §10.1-10.2) - `quant.read` defaults to allow, so
 //          the matrix alone would admit the whole organization and Visibility
 //          is what scopes a lab to its group. There are deliberately no
-//          variants for granting permissions — `AddonPermission*` and the
-//          Visibility tab already do that — and `LabPeople*` is a READ of that
+//          variants for granting permissions - `AddonPermission*` and the
+//          Visibility tab already do that - and `LabPeople*` is a READ of that
 //          intersection. `PeopleCandidates*` is the wider read next to it: the
 //          organization's accounts, so a project owner can invite anybody with
 //          a TentaFlow account and be told which of them the lab admits today.
@@ -43,7 +43,7 @@ pub const PERMISSION_IDS: [&str; 6] = [
 ///
 /// There is no `owner` field and there will not be one: a lab is not owned
 /// (§18 decision 26). What the tile shows instead is how many people the lab
-/// admits — the matrix intersected with the instance's Visibility — and which
+/// admits - the matrix intersected with the instance's Visibility - and which
 /// permissions the caller holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LabInfo {
@@ -52,7 +52,7 @@ pub struct LabInfo {
     pub instance_id: String,
     pub display_name: String,
     /// A disabled instance is listed for admins only, and refuses every other
-    /// request — the tile has to be able to say WHY it is inert.
+    /// request - the tile has to be able to say WHY it is inert.
     pub enabled: bool,
     /// Granted subset of [`PERMISSION_IDS`] for the calling user, resolved
     /// through the permission checker.
@@ -80,8 +80,8 @@ pub struct LabNodeInfo {
     pub instance_status: String,
 }
 
-/// One person the instance admits — granted `quant.read` by the matrix and
-/// inside the instance's Visibility — with the permissions they actually
+/// One person the instance admits - granted `quant.read` by the matrix and
+/// inside the instance's Visibility - with the permissions they actually
 /// resolve to. Purely derived: there is no membership table to disagree with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LabPersonInfo {
@@ -96,8 +96,8 @@ pub struct LabPersonInfo {
 pub const PEOPLE_CANDIDATES_LIMIT_MAX: u32 = 20;
 
 /// One account the share picker may offer. Every TentaFlow user of the
-/// organization is a candidate — inviting somebody is not gated on their lab
-/// access — so `in_lab` says which of them the share reaches TODAY: the
+/// organization is a candidate - inviting somebody is not gated on their lab
+/// access - so `in_lab` says which of them the share reaches TODAY: the
 /// instance matrix intersected with its Visibility, the same predicate
 /// `ProjectShareInfo.has_lab_access` reports for a share already made.
 ///
@@ -110,8 +110,8 @@ pub struct PersonCandidate {
     pub user_id: String,
     pub display_name: String,
     /// Whether this person is in the laboratory the request named. `false` is
-    /// not a refusal to share — the share is stored dormant and the window says
-    /// so — it is what the picker has to warn about before the click.
+    /// not a refusal to share - the share is stored dormant and the window says
+    /// so - it is what the picker has to warn about before the click.
     #[serde(default)]
     pub in_lab: bool,
 }
@@ -152,7 +152,7 @@ fn default_max_concurrent_core_runs() -> u32 {
 /// The half of the settings document `quant.admin` owns alone (§10.2): how
 /// untrusted code is isolated, who accepted running it natively, and how long
 /// run artifacts are kept. Kept apart from [`LabSettings`] because the wire
-/// answer must be able to OMIT it — a member reads the qubit ceilings (the
+/// answer must be able to OMIT it - a member reads the qubit ceilings (the
 /// `device="auto"` rule of §4.2 needs them) without reading the lab's
 /// isolation posture.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -211,9 +211,9 @@ pub struct ProjectInfo {
     /// "owner" | "editor" | "viewer" | "none". `none` is the answer to a
     /// transfer that left the caller without any access to the project they
     /// just handed over; every other response names a role they hold. It can
-    /// only ever reach a client on that one `ProjectResponse` — a project the
+    /// only ever reach a client on that one `ProjectResponse` - a project the
     /// caller has no role in is filtered out of every list and answers
-    /// `NotFound` on a get — so a UI reads it as "you no longer have this
+    /// `NotFound` on a get - so a UI reads it as "you no longer have this
     /// project", not as a role to render.
     pub my_role: String,
     pub share_count: u32,
@@ -228,8 +228,8 @@ pub struct ProjectInfo {
 }
 
 /// One share row. `has_lab_access` is false when the person is not in the lab
-/// — the matrix withholds `quant.read` or the instance's Visibility does not
-/// reach them — and the share is then dormant, which the UI has to say instead
+/// - the matrix withholds `quant.read` or the instance's Visibility does not
+/// reach them - and the share is then dormant, which the UI has to say instead
 /// of showing an access that does not exist.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectShareInfo {
@@ -293,7 +293,7 @@ pub struct NotebookVersionInfo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CircuitDiagnostic {
     /// "syntax" | "semantic" | "unsupported" | "parser" | "input" | "invalid"
-    /// | "capacity" | "not_clifford" — the class the editor colours by.
+    /// | "capacity" | "not_clifford" - the class the editor colours by.
     pub kind: String,
     pub message: String,
     /// 1-based, absent for a diagnostic the parser could not place (a rejected
@@ -312,12 +312,12 @@ pub struct CircuitDiagnostic {
 pub struct SimulateOptions {
     pub shots: u64,
     /// Seed of the measurement stream. The same circuit, options and seed
-    /// produce the same counts on every tier — that is what `method.md`
+    /// produce the same counts on every tier - that is what `method.md`
     /// promises and what the golden tests assert.
     pub seed: u64,
     /// "auto" | "statevector" | "stabilizer" (plan §6.1).
     pub method: String,
-    /// "single" | "double" — amplitude precision of the state vector.
+    /// "single" | "double" - amplitude precision of the state vector.
     pub precision: String,
     /// Record one [`StateKeyframe`] per gate (plan §13.6, "record evolution").
     ///
@@ -379,7 +379,7 @@ pub const KEYFRAME_ALL_PAIRS_QUBITS: u32 = 16;
 pub const MAX_KEYFRAME_TOP_K: u32 = 1024;
 pub const MAX_KEYFRAME_PROBS_TOP: u32 = 256;
 
-/// Measured facts of one finished (or running) run — `runs.metrics_json`.
+/// Measured facts of one finished (or running) run - `runs.metrics_json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RunMetrics {
@@ -390,11 +390,11 @@ pub struct RunMetrics {
     /// Bytes the state vector occupied, the number `max_qubits` bounds.
     pub memory_bytes: u64,
     /// Gates of the circuit. Measurements, resets and barriers are steps of the
-    /// program and are NOT counted here — `keyframes` is the number that
+    /// program and are NOT counted here - `keyframes` is the number that
     /// follows the step count, because §13.6 records one frame per step.
     pub gates: u32,
     pub keyframes: u32,
-    /// "statevector" | "stabilizer" — what actually ran, after `auto` decided.
+    /// "statevector" | "stabilizer" - what actually ran, after `auto` decided.
     pub method: String,
     pub precision: String,
     /// Seed the measurement stream ran with. It is a MEASURED fact of the run
@@ -477,11 +477,11 @@ pub struct RunInfo {
     #[serde(default)]
     pub pinned_at: Option<String>,
     /// The run's gallery tile as the stored `runs.tile_json` document holds it
-    /// — a [`RunTile`] serialized to JSON, written once at run close and
+    /// - a [`RunTile`] serialized to JSON, written once at run close and
     /// carried VERBATIM from the column (plan §13.6, §18 decision 27). The
     /// tile is DRAWN by the client from these few numbers; the server renders
     /// no picture and stores no image. `None` for a run with nothing to
-    /// picture — one that measured nothing and was asked for no state — and
+    /// picture - one that measured nothing and was asked for no state - and
     /// for every run that did not reach a terminal success.
     #[serde(default)]
     pub tile_json: Option<String>,
@@ -507,20 +507,20 @@ pub const RUN_TILE_CONVERGENCE: &str = "convergence";
 ///
 /// It is a SUMMARY, not a picture: the server draws nothing and stores no
 /// image, and the client renders one of the three shapes of mockup Q16 from
-/// these few numbers. That is the whole point of the decision — a tile drawn
+/// these few numbers. That is the whole point of the decision - a tile drawn
 /// on the server would mean reading a state vector of up to
 /// `MAX_STATE_ARTIFACT_BYTES` back off disk to produce a thumbnail, and an
 /// image endpoint to serve it.
 ///
 /// Which fields are filled follows `kind`, and the kind follows what the run
 /// actually produced:
-///   * `histogram` — a measured run: `counts_top` holds its heaviest
+///   * `histogram` - a measured run: `counts_top` holds its heaviest
 ///     bitstrings with their measured probability;
-///   * `state` — a run with no measurement but a final state: `bloch` holds a
+///   * `state` - a run with no measurement but a final state: `bloch` holds a
 ///     vector for the first few qubits (a tile shows a short row of spheres,
 ///     not a whole register) and `counts_top` the heaviest exact
 ///     probabilities;
-///   * `convergence` — a variational run: `series` holds the value per
+///   * `convergence` - a variational run: `series` holds the value per
 ///     iteration. Written by the tier that runs optimization loops; the T1
 ///     circuit executor produces the first two kinds only.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -532,7 +532,7 @@ pub struct RunTile {
     pub counts_top: Vec<(String, f64)>,
     /// One value per iteration, for `convergence`.
     pub series: Vec<f64>,
-    /// One `[x, y, z]` per qubit, for `state` — the leading qubits only, as
+    /// One `[x, y, z]` per qubit, for `state` - the leading qubits only, as
     /// many as a tile can draw.
     pub bloch: Vec<[f64; 3]>,
 }
@@ -573,7 +573,7 @@ pub struct KeyframePartner {
     pub amplitude: [f64; 2],
 }
 
-/// State of the register after one gate: everything §13.6 draws — Bloch
+/// State of the register after one gate: everything §13.6 draws - Bloch
 /// vectors, purity, pair density matrices, the heaviest amplitudes and the
 /// heaviest bitstring probabilities.
 ///
@@ -635,7 +635,7 @@ pub const RUN_STREAM_REPLAY_FRAMES: usize = 512;
 /// nowhere to go.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TargetInfo {
-    /// "browser" or `core:<node_id>` — what a run stores in `runs.target`.
+    /// "browser" or `core:<node_id>` - what a run stores in `runs.target`.
     pub target: String,
     /// "T0" | "T1".
     pub tier: String,
@@ -666,7 +666,7 @@ pub struct TargetUnavailable {
 pub const RUN_COMPARE_MAX: usize = 8;
 
 /// Bitstrings a comparison aligns its series over. The union of the compared
-/// distributions is unbounded — 2^n columns — so the answer carries the
+/// distributions is unbounded - 2^n columns - so the answer carries the
 /// heaviest ones and the metrics below are computed over the FULL
 /// distributions, never over this window.
 pub const RUN_COMPARE_BARS: usize = 16;
@@ -678,7 +678,7 @@ pub struct RunComparison {
     pub run_id: String,
     /// What the chip and the metrics table are labelled with: the run's
     /// project name when it has one, otherwise its kind. Derived from stored
-    /// rows — a run carries no title of its own.
+    /// rows - a run carries no title of its own.
     pub label: String,
     /// The target the run was placed on, as `runs.target` holds it.
     pub target: String,
@@ -704,7 +704,7 @@ pub struct RunComparison {
     pub hellinger_fidelity: Option<f64>,
 }
 
-/// Pairs one state query may ask for at once — every pair of a 32-qubit
+/// Pairs one state query may ask for at once - every pair of a 32-qubit
 /// register. Each pair is a pass over the state vector, so an unbounded `all`
 /// on a wide register would be a request that never returns.
 pub const RUN_STATE_QUERY_MAX_PAIRS: usize = 496;
@@ -770,7 +770,7 @@ pub struct KataInfo {
     /// "locked" (its group is not open yet) | "open" | "attempted" | "passed".
     pub status: String,
     pub attempts: u32,
-    /// Best score of any attempt, in [0, 1] — fidelity for state katas, one
+    /// Best score of any attempt, in [0, 1] - fidelity for state katas, one
     /// minus the distance for distribution katas. Absent before the first one.
     #[serde(default)]
     pub best_score: Option<f64>,
@@ -782,7 +782,7 @@ pub struct KataInfo {
 /// The verdict on one submission.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KataGrade {
-    /// "passed" | "failed" | "invalid" — invalid is a program the front end
+    /// "passed" | "failed" | "invalid" - invalid is a program the front end
     /// rejected, which is not an attempt at the answer and is not counted as one.
     pub outcome: String,
     /// Why a failed attempt failed, as a code the client words: "mismatch" |
@@ -921,7 +921,7 @@ pub enum TentaQuantPayload {
         #[serde(default)]
         admin: Option<LabAdminSettings>,
     },
-    /// Answer to both `SettingsGetRequest` and `SettingsSetRequest` — the
+    /// Answer to both `SettingsGetRequest` and `SettingsSetRequest` - the
     /// stored document after the operation, so a rejected field never leaves
     /// the form showing a value the server did not keep. `admin` is filled
     /// only for a caller holding `quant.admin`; for everyone else the admin
@@ -1121,8 +1121,8 @@ pub enum TentaQuantPayload {
     // ---- Directory search (the share picker) ----
     /// Searches the organization's TentaFlow accounts so a project owner can
     /// invite anybody who has an account, not only the people already in this
-    /// laboratory. Answered for any caller the instance admits — `quant.read`
-    /// plus Visibility, the same membership every other request needs — because
+    /// laboratory. Answered for any caller the instance admits - `quant.read`
+    /// plus Visibility, the same membership every other request needs - because
     /// sharing is the owner's decision and needs no supervisor to enumerate the
     /// lab first. `instance_id` is still what makes the answer meaningful: it
     /// is the laboratory `in_lab` is resolved against.
@@ -1130,7 +1130,7 @@ pub enum TentaQuantPayload {
         instance_id: String,
         /// Matched case-insensitively as a substring of the display name and of
         /// the login. An empty query answers with nothing rather than the whole
-        /// organization — a picker opens empty and fills as the user types.
+        /// organization - a picker opens empty and fills as the user types.
         #[serde(default)]
         query: String,
         /// Clamped to [`PEOPLE_CANDIDATES_LIMIT_MAX`]; `0` means "as many as
@@ -1157,7 +1157,7 @@ pub enum TentaQuantPayload {
     CircuitValidateResponse {
         instance_id: String,
         valid: bool,
-        /// The circuit IR as JSON — the same shape the browser tier returns —
+        /// The circuit IR as JSON - the same shape the browser tier returns -
         /// or an empty string when the program was rejected.
         ir_json: String,
         num_qubits: u32,
@@ -1264,7 +1264,7 @@ pub enum TentaQuantPayload {
         event: RunEvent,
     },
     /// Terminal frame of a run stream: "completed" (the run reached a terminal
-    /// state — the `done` frame carries which one), "cancelled" (a person
+    /// state - the `done` frame carries which one), "cancelled" (a person
     /// stopped it), "gap" (`after_seq` is older than the replay buffer, so the
     /// timeline has a hole) or "not_found" (the run is not on this node, or the
     /// caller may not see it).
@@ -1293,7 +1293,7 @@ pub enum TentaQuantPayload {
         instance_id: String,
         local_node_id: String,
         targets: Vec<TargetInfo>,
-        /// Tiers the laboratory does not offer yet, with the reason — the UI
+        /// Tiers the laboratory does not offer yet, with the reason - the UI
         /// must not present T2/T3/T4 as choices that silently do nothing.
         unavailable: Vec<TargetUnavailable>,
     },
@@ -1361,7 +1361,7 @@ pub enum TentaQuantPayload {
         url: String,
         expires_at_ms: u64,
         size_bytes: u64,
-        /// Entry names actually written, in archive order — a part the run has
+        /// Entry names actually written, in archive order - a part the run has
         /// no data for is absent rather than empty.
         entries: Vec<String>,
     },
@@ -1604,7 +1604,7 @@ mod tests {
     }
 
     /// The tier-T1 families: every one of them has to survive the wire, and
-    /// the keyframe is the one that would hurt most if it did not — it is the
+    /// the keyframe is the one that would hurt most if it did not - it is the
     /// stored artifact as well as the streamed frame.
     #[test]
     fn circuit_run_and_target_families_round_trip() {
@@ -2026,7 +2026,7 @@ mod tests {
 
     /// A run of one circuit produces one keyframe per gate and the browser
     /// interpolates between them, so the CBOR has to carry the numbers a
-    /// frame is built from — losing `partners` or `rho` would be a silent
+    /// frame is built from - losing `partners` or `rho` would be a silent
     /// downgrade of the animation rather than a decode failure.
     #[test]
     fn a_keyframe_survives_the_wire_with_its_numbers() {
@@ -2060,7 +2060,7 @@ mod tests {
 
     /// The options struct defaults as a WHOLE (`#[serde(default)]` on the
     /// container), so a dashboard that knows only `shots` gets the server's
-    /// defaults for the rest instead of zeros — a zero `keyframe_top_k` would
+    /// defaults for the rest instead of zeros - a zero `keyframe_top_k` would
     /// silently produce empty frames.
     #[test]
     fn simulate_options_default_field_by_field() {
@@ -2093,7 +2093,7 @@ mod tests {
     /// silent break of every deployed peer.
     #[test]
     fn tentaquant_wire_golden() {
-        // TentaQuantPayload::LabListRequest {} — the family's entry point and
+        // TentaQuantPayload::LabListRequest {} - the family's entry point and
         // the one request without an instance id.
         let list = TentaQuantPayload::LabListRequest {};
         let bytes = crate::cbor::encode(&list).expect("encode");
@@ -2103,7 +2103,7 @@ mod tests {
             "LabListRequest wire drift"
         );
 
-        // MessageBody::TentaQuantBody(LabListRequest) — outer body tag + variant tag.
+        // MessageBody::TentaQuantBody(LabListRequest) - outer body tag + variant tag.
         let body = MessageBody::TentaQuantBody(list);
         let bytes = crate::cbor::encode(&body).expect("encode");
         assert_eq!(
@@ -2112,7 +2112,7 @@ mod tests {
             "MessageBody::TentaQuantBody wire drift"
         );
 
-        // Every other request carries the lab it means — pin that field name.
+        // Every other request carries the lab it means - pin that field name.
         let overview = TentaQuantPayload::LabOverviewRequest {
             instance_id: "tentaquant-0a1b2c3d".to_string(),
         };
@@ -2125,7 +2125,7 @@ mod tests {
             "LabOverviewRequest wire drift"
         );
 
-        // The optimistic-locking save — full field set, `expected_version` last.
+        // The optimistic-locking save - full field set, `expected_version` last.
         let save = TentaQuantPayload::NotebookSaveRequest {
             instance_id: "tentaquant-0a1b2c3d".to_string(),
             project_id: "p1".to_string(),
@@ -2175,7 +2175,7 @@ mod tests {
             "PeopleCandidatesRequest wire drift"
         );
 
-        // One candidate row — `in_lab` is what the picker warns on, so its name
+        // One candidate row - `in_lab` is what the picker warns on, so its name
         // is part of the contract.
         let answer = TentaQuantPayload::PeopleCandidatesResponse {
             instance_id: "tentaquant-0a1b2c3d".to_string(),
@@ -2195,7 +2195,7 @@ mod tests {
         );
 
         // The request that STARTS a run. It pins the whole `SimulateOptions`
-        // document — every field name and every default — because the browser
+        // document - every field name and every default - because the browser
         // encoder builds it from a JSON object keyed exactly like this, and a
         // renamed field would silently fall back to a default instead of
         // failing.

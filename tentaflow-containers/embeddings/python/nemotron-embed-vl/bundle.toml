@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: embeddings/python/nemotron-embed-vl/bundle.toml
-# Opis: NVIDIA Llama-Nemotron Embed VL jako natywny python-bundle — vLLM (PyPI
+# Opis: NVIDIA Llama-Nemotron Embed VL jako natywny python-bundle - vLLM (PyPI
 #       pinned 0.34.0) serwowany w trybie embeddings multimodalnych
 #       (--runner pooling). Model liczy embeddingi z tekstu i obrazow. CUDA (cu130)
 #       oraz ROCm (rocm7.0). Eksponuje OpenAI-compatible /v1/embeddings.
@@ -10,7 +10,7 @@
 engine = "nemotron-embed-vl"
 description = "NVIDIA Llama-Nemotron Embed VL (multimodal) via vLLM (PyPI, pinned 0.34.0, --runner pooling)"
 python_version = "3.12"
-# Pinned na 0.34.0 dla reproducibility — git main moze rozjechac sie z deps.
+# Pinned na 0.34.0 dla reproducibility - git main moze rozjechac sie z deps.
 source = "pypi"
 pypi_package = "vllm==0.34.0"
 
@@ -19,7 +19,7 @@ command = "python"
 # Bundle dostarcza identity flags (model + transport) i baseline defaults.
 # `--runner pooling` przelacza vLLM na sciezke embeddingow. `--trust-remote-code`
 # laduje wlasny procesor multimodalny modelu, a `--limit-mm-per-prompt` wlacza
-# sciezke obrazow. `--gpu-memory-utilization` celowo NIE jest tu — backend
+# sciezke obrazow. `--gpu-memory-utilization` celowo NIE jest tu - backend
 # (`python_bundle.rs::prepare`) zarzadza ta flaga.
 args = [
     "-m", "vllm.entrypoints.openai.api_server",

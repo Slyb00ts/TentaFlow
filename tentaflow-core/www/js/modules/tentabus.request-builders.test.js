@@ -1,15 +1,15 @@
 // =============================================================================
 // File: modules/tentabus.request-builders.test.js
-// Description: Unit tests for tentabus.js's pure helpers — request builders
+// Description: Unit tests for tentabus.js's pure helpers - request builders
 //       (replica list, leader transfer, the per-partition
 //       `buildFromOffsetsForNextPage` cursor of the unprocessed-message
 //       pages), the stats join
 //       (`findTopicStats`) and the server-error-code mapper
 //       (`busErrorCode`/`mapBusErrorMessage`).
 //       tentabus.js imports DOM-only custom-element modules at load time
-//       (`customElements.define(...)` has no global under plain Node), so —
+//       (`customElements.define(...)` has no global under plain Node), so -
 //       exactly like `services.row-lifecycle.test.js` and `ml-studio.derive-
-//       targets.test.js` — the functions under test are cut out of the real
+//       targets.test.js` - the functions under test are cut out of the real
 //       source file by brace matching and evaluated in isolation. The code
 //       tested here is the code that ships, not a reimplementation of it.
 // =============================================================================
@@ -44,7 +44,7 @@ function cut(src, name) {
 }
 
 // A handful of pure helpers close over a module-level `const` (a regex or a
-// lookup table) instead of a literal — those constants have to be cut out
+// lookup table) instead of a literal - those constants have to be cut out
 // and prepended too, or the extracted function throws a ReferenceError the
 // moment it runs.
 function cutConst(src, name) {
@@ -92,7 +92,7 @@ const helpers = new Function(`${consts}\n${body}\nreturn { ${NAMES.join(', ')}, 
 const IID = 'tentabus-1a2b3c4d';
 
 // ---------------------------------------------------------------------------
-// requireInstanceId (W9, SUM/tentabus/PLAN-APP-PLATFORM.md §3.1/§6.1) — the
+// requireInstanceId (W9, SUM/tentabus/PLAN-APP-PLATFORM.md §3.1/§6.1) - the
 // one guard every request builder below routes its instance id through.
 // ---------------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ test('isInternalGroupId recognizes the tf-* prefix used by internal probes', () 
 });
 
 // ---------------------------------------------------------------------------
-// findTopicStats — M01/M03's join between a topic row and
+// findTopicStats - M01/M03's join between a topic row and
 // `BusStatsSnapshotWire.topics` (tor U task 3).
 // ---------------------------------------------------------------------------
 
@@ -137,7 +137,7 @@ test('findTopicStats returns null when the topic is not (yet) in the snapshot', 
 });
 
 // ---------------------------------------------------------------------------
-// buildFromOffsetsForNextPage — the per-partition cursor of the next page of
+// buildFromOffsetsForNextPage - the per-partition cursor of the next page of
 // a topic's unprocessed messages.
 // ---------------------------------------------------------------------------
 
@@ -160,7 +160,7 @@ test('buildFromOffsetsForNextPage returns an empty array without partitions', ()
 });
 
 // ---------------------------------------------------------------------------
-// unwrapCapabilities (P1-1) — `busCapabilitiesRequest` decodes to the
+// unwrapCapabilities (P1-1) - `busCapabilitiesRequest` decodes to the
 // ENVELOPE `tentaflow-protocol-wasm/src/lib.rs`'s `decode_bus_payload`
 // builds for `BP::CapabilitiesResponse`: `{ variant: 'BusCapabilitiesResponse',
 // capabilities: { canRead, canWrite, canAdmin, isSiteAdmin } }`. Reading
@@ -196,7 +196,7 @@ test('unwrapCapabilities fails closed to NO_CAPABILITIES for null/undefined/garb
 
 // ---------------------------------------------------------------------------
 // Server error code mapping (dispatch/bus.rs::map_bus_error's "bus.<code>"
-// convention) — every code this test exercises must have a translation in
+// convention) - every code this test exercises must have a translation in
 // ALL FIVE locales, guarding the same "raw i18n key leaked to the user"
 // regression `services.row-lifecycle.test.js` guards for its own module.
 // ---------------------------------------------------------------------------
@@ -209,7 +209,7 @@ test('busErrorCode extracts the stable bus.<code> token', () => {
 });
 
 // P1-2: the string `busErrorCode` actually receives at runtime is NEVER the
-// bare `bus.<code>: ...` shape above — `binary-ws-client.js`'s pending-
+// bare `bus.<code>: ...` shape above - `binary-ws-client.js`'s pending-
 // request rejection wraps `ProtocolError` as `protocol error ${code}:
 // ${message}` before `busErrorCode` ever sees it, and `ProtocolError`'s own
 // `Display` (`message_body.rs`) is `"{Kind:?}: {message}"`, so `bus.<code>`
@@ -299,7 +299,7 @@ test('mapBusErrorMessage falls back to errors.generic for a non-"bus." message',
 });
 
 // ---------------------------------------------------------------------------
-// M2 (PLAN-M2.md §1f) — M06 replication/failover request builders
+// M2 (PLAN-M2.md §1f) - M06 replication/failover request builders
 // ---------------------------------------------------------------------------
 
 test('buildReplicaListRequest omits an empty/falsy topic (org-wide scope)', () => {
@@ -321,7 +321,7 @@ test('buildReplicaListRequest/buildLeaderTransferRequest throw without an instan
 });
 
 // ---------------------------------------------------------------------------
-// extractNotLeaderHint — best-effort leader-node extraction from a
+// extractNotLeaderHint - best-effort leader-node extraction from a
 // `bus.not_leader` server message
 // ---------------------------------------------------------------------------
 
@@ -353,14 +353,14 @@ test('extractNotLeaderHint returns null when the message does not carry a recogn
 });
 
 // ---------------------------------------------------------------------------
-// mapBusErrorMessage — M2's not_leader hint appended when both the code
+// mapBusErrorMessage - M2's not_leader hint appended when both the code
 // resolves AND a hint node id is extractable
 // ---------------------------------------------------------------------------
 
 // `mapBusErrorMessage` calls `translate(path, params)` with the RAW
-// `errors.<code>` path (no `tentabus.` prefix — that prefix only appears in
+// `errors.<code>` path (no `tentabus.` prefix - that prefix only appears in
 // a MISS's own return value, `T`'s real convention: see `makeTranslate`
-// above), and only THIS module's real `T` does `{param}` interpolation — a
+// above), and only THIS module's real `T` does `{param}` interpolation - a
 // minimal stand-in for that here, params-aware, so these three tests do not
 // need `pl.json` to already carry the not-yet-pasted M2 keys.
 function makeNotLeaderTranslate({ withHint } = {}) {
@@ -408,7 +408,7 @@ test('mapBusErrorMessage names the leader of the source partition a retried mess
 });
 
 // ---------------------------------------------------------------------------
-// resolveInstanceGate — the Playwright critic pass (05.09.2026) opened
+// resolveInstanceGate - the Playwright critic pass (05.09.2026) opened
 // `?instance=<id of an uninstalled instance>` from a stale sidebar entry and
 // was shown ANOTHER instance's data under that URL. The gate is async and
 // closes over `fetchTentaBusInstances`, so it is cut out and evaluated with
@@ -421,7 +421,7 @@ function makeGate(instances) {
   return new Function(
     'fetchTentaBusInstances',
     // `cut` matches on `function <name>(`, so the `async` keyword in front of
-    // the real declaration is left behind — put it back, or the extracted
+    // the real declaration is left behind - put it back, or the extracted
     // body's `await` is a SyntaxError.
     `async ${cut(source, 'resolveInstanceGate')}\nreturn resolveInstanceGate;`,
   )(async () => instances);
@@ -490,12 +490,12 @@ test('no control in tentabus.js is gated on isSiteAdmin', () => {
   assert.deepEqual(
     calls,
     [],
-    'every admin control must gate on canAdmin() — the site-admin dispatch tier is gone',
+    'every admin control must gate on canAdmin() - the site-admin dispatch tier is gone',
   );
 });
 
 // ---------------------------------------------------------------------------
-// loadTopicHiding — the shell's loader of a topic's rules. Only the newest
+// loadTopicHiding - the shell's loader of a topic's rules. Only the newest
 // answer for the open topic of the open instance may land: a slow answer for
 // an earlier call, or for a topic left in the meantime, must not paint over it.
 // ---------------------------------------------------------------------------

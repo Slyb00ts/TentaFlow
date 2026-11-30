@@ -118,7 +118,7 @@
 }
 
 /* The shared tf-select is a full-width form control; in the toolbar row it has
-   to shrink to its own label, so only the box metrics are overridden — colours,
+   to shrink to its own label, so only the box metrics are overridden - colours,
    focus ring and the chevron stay the component's. */
 .fb-status-select { display: inline-block; width: auto; flex-shrink: 0; }
 .fb-status-select .tf-select-wrap { width: auto; }
@@ -263,7 +263,7 @@
 .fb-palette-cat-header > .tf-btn > span { display: flex; flex: 1; gap: 8px; text-align: left; }
 .fb-palette-cat-header > .tf-btn > span > span:first-child { flex: 1; }
 .fb-palette-cat-header:hover { background: var(--tf-bg-3, #131736); color: var(--tf-text-2, #c1c5e0); }
-/* Nagłówek grupy: etykieta, licznik, strzałka — licznik odpycha strzałkę na
+/* Nagłówek grupy: etykieta, licznik, strzałka - licznik odpycha strzałkę na
    prawo, więc rozkład zostaje ten sam co przed dodaniem liczby. */
 .fb-palette-cat-header > span:first-child { flex: 1; }
 .fb-palette-cat-count {
@@ -325,7 +325,7 @@
 }
 .fb-node-icon svg {
   width: 16px; height: 16px;
-  /* Ikony sprite uzywaja stroke-based outline — nadaj im stroke currentColor
+  /* Ikony sprite uzywaja stroke-based outline - nadaj im stroke currentColor
      i fill:none, inaczej renderuja sie jako czarne wypelnienia na ciemnym tle. */
   fill: none;
   stroke: currentColor;
@@ -333,7 +333,7 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* i-bolt ma inline fill="currentColor" — wtedy zachowujemy wypelnienie
+/* i-bolt ma inline fill="currentColor" - wtedy zachowujemy wypelnienie
    zamiast stroke. Inne ikony wypelnione (polygon solid) moga byc oznaczone
    klasa .fb-icon-filled. */
 .fb-node-icon svg [fill="currentColor"] { fill: currentColor; stroke: none; }
@@ -439,7 +439,7 @@
   z-index: 1;
 }
 
-/* Warstwa transformacji (zoom/pan) — zawiera nody i SVG */
+/* Warstwa transformacji (zoom/pan) - zawiera nody i SVG */
 .fb-canvas-world {
   position: absolute;
   left: 0;
@@ -449,7 +449,7 @@
   transform-origin: 0 0;
 }
 
-/* Warstwa regionow petli — kontenery-tlo za wezlami i krawedziami.
+/* Warstwa regionow petli - kontenery-tlo za wezlami i krawedziami.
    pointer-events: none, zeby nie blokowac drag/connect. */
 .fb-regions-layer {
   position: absolute;
@@ -494,7 +494,7 @@
   opacity: 0.85;
 }
 
-/* Krawedz wsteczna regionu (loop_back) — przerywana + znacznik "loop". */
+/* Krawedz wsteczna regionu (loop_back) - przerywana + znacznik "loop". */
 .fb-edge-path.loop-back {
   stroke-dasharray: 7 5;
   stroke: var(--node-loop-region, #f59e0b);
@@ -568,9 +568,9 @@
   transform: scale(1.15);
 }
 
-/* Animowany "przepływ energii" po krawędzi — pokazuje kierunek from→to.
+/* Animowany "przepływ energii" po krawędzi - pokazuje kierunek from→to.
    Czysty CSS (animacja stroke-dashoffset na nakładce path), nie SVG
-   animateMotion — dzięki temu znika czysto przy `svg.innerHTML=''` (pan/zoom)
+   animateMotion - dzięki temu znika czysto przy `svg.innerHTML=''` (pan/zoom)
    i nie zostawia duchów. Krótki jasny segment biegnie cyklicznie wzdłuż linii. */
 @keyframes fb-edge-flow-dash {
   to { stroke-dashoffset: -16; }
@@ -646,7 +646,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Znacznik typu jest maszynowy, tytuł jest ludzki — przy długim typie
+/* Znacznik typu jest maszynowy, tytuł jest ludzki - przy długim typie
    (`compact_context`) to znacznik ma się skrócić, nie nazwa bloku. */
 .fb-node-type {
   font-size: 9px;
@@ -684,7 +684,7 @@
   min-width: 0;
 }
 /* The field NAME is what tells you which value you are looking at, so it takes
-   whatever the (usually short) value leaves — a fixed 45 % cut `max_result_chars`
+   whatever the (usually short) value leaves - a fixed 45 % cut `max_result_chars`
    in half while `16000` sat in an empty half-row. */
 .fb-node-row .fb-key {
   color: var(--tf-text-3, #6a7196);
@@ -743,18 +743,18 @@
 .fb-port-in { left: -9px; }
 .fb-port-out { right: -9px; }
 
-/* Porty streamujace (LLM, TTS) — obramowanie przerywane zeby wizualnie
+/* Porty streamujace (LLM, TTS) - obramowanie przerywane zeby wizualnie
    odroznic od pelnej odpowiedzi. Wypelnienie po hoverze zachowane. */
 .fb-port[data-port-kind="stream"] {
   border-style: dashed;
   background: color-mix(in srgb, var(--node-color, #818cf8) 18%, transparent);
 }
 .fb-port[data-port-kind="full"] {
-  /* Pelne kolko — jawna klasa dla przewidywalnosci stylu nad heurystyka. */
+  /* Pelne kolko - jawna klasa dla przewidywalnosci stylu nad heurystyka. */
   border-style: solid;
 }
 
-/* Typed port colors — kazdy `FlowDataType` dostaje wlasny kolor obwodki +
+/* Typed port colors - kazdy `FlowDataType` dostaje wlasny kolor obwodki +
    accent dla hover/drop-target. Wartosci czerpiemy z wire string'a
    (`data-port-type`) ktory backend przesyla w `output_port_types`/
    `input_port_types` (Rust `FlowDataType::as_wire_str`). `any` zostaje przy
@@ -763,7 +763,7 @@
 .fb-port-type-text     { --port-color: #38bdf8; border-color: var(--port-color); }
 .fb-port-type-audio    { --port-color: #f472b6; border-color: var(--port-color); }
 
-/* Port, ktorego WYBRANY MODEL nie obsluguje. Typ portu sie nie zmienia — to
+/* Port, ktorego WYBRANY MODEL nie obsluguje. Typ portu sie nie zmienia - to
    wylacznie podpowiedz, ze to polaczenie nie zadziala z tym modelem. Port
    zostaje klikalny: kto wie lepiej (model spoza katalogu, swiezy deploy),
    moze go uzyc, a bieg i tak powie prawde. */
@@ -779,7 +779,7 @@
 .fb-port-type-other    { --port-color: #94a3b8; border-color: var(--port-color); }
 .fb-port-type-json     { --port-color: #facc15; border-color: var(--port-color); }
 
-/* Hover/drop dla typed portów uzywa `--port-color` zamiast `--node-color` —
+/* Hover/drop dla typed portów uzywa `--port-color` zamiast `--node-color` -
    port niesie typ niezaleznie od koloru noda. */
 .fb-port[class*="fb-port-type-"]:hover,
 .fb-port[class*="fb-port-type-"].drop-target {
@@ -787,7 +787,7 @@
   box-shadow: 0 0 12px color-mix(in srgb, var(--port-color) 70%, transparent);
 }
 
-/* Hover nad NIEKOMPATYBILNYM portem podczas łączenia — czerwony, żeby user
+/* Hover nad NIEKOMPATYBILNYM portem podczas łączenia - czerwony, żeby user
    widział, że typy się nie zgadzają, zanim puści (połączenie i tak odrzuci
    walidacja typed na drop). Nadpisuje typed/accent kolory. */
 .fb-port.drop-incompatible,
@@ -926,7 +926,7 @@
   margin-top: 2px;
   font-family: ui-monospace, monospace;
 }
-/* Cztery zakładki nie mieszczą się w panelu o szerokości 320 px — bez zawijania
+/* Cztery zakładki nie mieszczą się w panelu o szerokości 320 px - bez zawijania
    ostatnia ("Zaawansowane") kończyła się 54 px za krawędzią i była przycięta. */
 .fb-config-tabs {
   display: flex;
@@ -948,7 +948,7 @@
 .fb-config-body::-webkit-scrollbar-thumb { background: var(--tf-border, #1f2548); border-radius: 4px; }
 
 .fb-field { display: flex; flex-direction: column; gap: 6px; }
-/* Section divider in the config tab — separates the region-entry loop config
+/* Section divider in the config tab - separates the region-entry loop config
    from the node's own schema-driven fields. */
 .fb-field-section {
   margin: 14px 0 8px;
@@ -999,7 +999,7 @@
 .fb-field-hint { font-size: 11px; color: var(--tf-text-3, #6a7196); }
 /* The banner lists one problem per line; a line break in its message is kept. */
 .fb-shell tf-alert[data-role="error"] .tf-alert-message { white-space: pre-line; }
-/* Activity data I/O editor — declarations, associations, and repeat coordinator. */
+/* Activity data I/O editor - declarations, associations, and repeat coordinator. */
 .fb-activity-io {
   display: flex;
   flex-direction: column;
@@ -1266,7 +1266,7 @@
   .fb-zoom-controls { order: 7; }
   .fb-topbar > [data-role="variables"] { order: 8; }
   .fb-topbar > [data-role="history"] { order: 10; }
-  /* Sam znacznik wystarczy — pełne "Zapisano" zjadało cały rząd. */
+  /* Sam znacznik wystarczy - pełne "Zapisano" zjadało cały rząd. */
   .fb-autosave [data-role="autosave-text"] { display: none; }
   .fb-bottombar {
     padding: 0;
@@ -1293,12 +1293,12 @@
 }
 
 /* ============================================================================
-   Lista flow (flows.js) — ikon-only akcje + status chip
+   Lista flow (flows.js) - ikon-only akcje + status chip
    ============================================================================ */
 .flows-row-actions { display: flex; align-items: center; gap: 6px; }
 
 /* ============================================================================
-   Edytor zmiennych flow (variables.js) — tabela {name, type, default, desc}
+   Edytor zmiennych flow (variables.js) - tabela {name, type, default, desc}
    ============================================================================ */
 .fb-vars-table {
   display: flex;
@@ -1337,7 +1337,7 @@
 }
 
 /* ============================================================================
-   Edytor io-mapping per node (config.js, zakladka "Mapowanie") — wiersze
+   Edytor io-mapping per node (config.js, zakladka "Mapowanie") - wiersze
    {klucz konfiguracji -> CEL} oraz {zmienna -> CEL}
    ============================================================================ */
 .fb-map-section {
@@ -1793,3 +1793,9 @@ body:has(.fb-shell) .toast-container { top: 64px; right: auto; left: 50%; transf
 
 /* Why a bus consumer is not running, under its chip in the flow list: a phone has no hover, so the reason is not left to the chip's title. */
 .flows-consumer-reason { font-size: 12px; font-weight: 400; color: var(--text-3, #8a8f98); overflow-wrap: anywhere; white-space: normal; margin-top: 2px; }
+
+/* Editor of a flow's declaration as an agent tool. */
+.fb-agent-tool { display: flex; flex-direction: column; gap: 12px; }
+.fb-agent-tool__hint { margin: 0; font-size: 12px; color: var(--tf-text-3); }
+.fb-agent-tool__switch { display: flex; align-items: center; gap: 8px; }
+.fb-agent-tool__error { color: var(--tf-danger); font-size: 12px; min-height: 16px; }

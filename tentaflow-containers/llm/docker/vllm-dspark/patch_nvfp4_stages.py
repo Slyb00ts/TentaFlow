@@ -1,4 +1,4 @@
-# ===== File: llm/docker/vllm-dspark/patch_nvfp4_stages.py — nvfp4_ds_mla stage A/B/C patches =====
+# ===== File: llm/docker/vllm-dspark/patch_nvfp4_stages.py - nvfp4_ds_mla stage A/B/C patches =====
 # Verbatim replacement payloads from the pinned recipe's
 # recipe/nvfp4/Dockerfile.stage-{a,b,c}, applied sequentially in one pass.
 # Stage A: plumb the "nvfp4_ds_mla" kv-cache dtype through config/torch utils.

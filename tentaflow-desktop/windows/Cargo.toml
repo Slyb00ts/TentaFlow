@@ -2,7 +2,7 @@
 name = "tentaflow-desktop-windows"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow Desktop — Windows wrapper"
+description = "TentaFlow Desktop - Windows wrapper"
 
 [[bin]]
 name = "tentaflow-desktop"

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/services/agent-accounts-tab.js — the "Konta agentów" tab of the
+// File: modules/services/agent-accounts-tab.js - the "Konta agentów" tab of the
 //       Services screen: the account list (A01) and the node × application
 //       matrix (N01) behind one segmented control.
 //
@@ -50,7 +50,7 @@ const state = {
   accounts: [],
   engines: [],
   nodes: [],
-  // The list's own error as `{ message, detail }` — the same shape the account
+  // The list's own error as `{ message, detail }` - the same shape the account
   // window renders: the translation (or the node's sentence) in `.aa-error`,
   // the node's raw English as that element's `title`, the way
   // `agent-accounts-window.js` keeps its inline errors.
@@ -171,7 +171,7 @@ function paintToolbar() {
 }
 
 // The catalog arrives with the first response, so the filter is filled through
-// `setOptions` — a tf-select consumes its light-DOM options when it builds, and
+// `setOptions` - a tf-select consumes its light-DOM options when it builds, and
 // re-setting innerHTML afterwards would leave the built list untouched.
 function paintEngineFilter() {
   const select = state.host?.querySelector('[data-field="engine"]');
@@ -193,7 +193,7 @@ function paint() {
 }
 
 // =============================================================================
-// A01 — accounts
+// A01 - accounts
 // =============================================================================
 
 function paintAccounts(body) {
@@ -226,7 +226,7 @@ function paintAccounts(body) {
     status: statusChipHtml(account),
     sessions: sessionsCell(account),
     // The nodes that hold this account's credential, as this node measured
-    // them — the column header carries the same caveat as its tooltip.
+    // them - the column header carries the same caveat as its tooltip.
     nodes: usedOnLabel(account),
     _accountId: account.accountId,
     _manageable: account.scope === 'global',
@@ -304,7 +304,7 @@ function openAccount(accountId) {
 }
 
 // =============================================================================
-// N01 — applications on nodes
+// N01 - applications on nodes
 // =============================================================================
 
 function paintRuntime(body) {
@@ -414,7 +414,7 @@ function sandboxChip(capable) {
 
 /**
  * "5 · 3 osoby" as in the mockup: the people are named only when there is more
- * than one of them — "2 · 1 osoba" says nothing the reader did not assume.
+ * than one of them - "2 · 1 osoba" says nothing the reader did not assume.
  */
 function sessionsCell(account) {
   const sessions = Number(account.sessionCount ?? 0);
@@ -460,7 +460,7 @@ function installCell(node, engineId, entry, gate) {
       + (reason ? `<div class="tf-table__cell-sub">${escapeHtml(reason)}</div>` : '');
   }
   // `tf-table__ent` is the shared "icon plus text on one line" cell layout from
-  // controls.css — the only sheet a shadow root adopts, so this is what a cell
+  // controls.css - the only sheet a shadow root adopts, so this is what a cell
   // may use; a class from agent-accounts.css would never reach it.
   return `<div class="tf-table__ent">${label}${trigger}</div>`;
 }
@@ -469,7 +469,7 @@ function installCell(node, engineId, entry, gate) {
  * One menu for the whole matrix, opened from the cell that was clicked.
  *
  * A click inside a shadow root is `composed`, so it reaches this listener with
- * `composedPath()` naming the button it started on — which is how a cell
+ * `composedPath()` naming the button it started on - which is how a cell
  * written as HTML gets a real, anchored `tf-menu` without every cell building
  * one of its own.
  */

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: TentaFlow UI — wspolna biblioteka GUI dla Desktop i Mobile.
+// Opis: TentaFlow UI - wspolna biblioteka GUI dla Desktop i Mobile.
 // =============================================================================
 
 pub mod theme;

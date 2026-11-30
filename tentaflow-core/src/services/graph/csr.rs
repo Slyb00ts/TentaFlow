@@ -1,4 +1,4 @@
-// ===== Plik: services/graph/csr.rs — reprezentacja CSR grafu (snapshot z Cozo) =====
+// ===== Plik: services/graph/csr.rs - reprezentacja CSR grafu (snapshot z Cozo) =====
 //
 // Compressed-Sparse-Row dla skierowanego grafu krawędzi wyeksportowanego z
 // kolekcji Cozo. `offsets[u]..offsets[u+1]` to przedział out-krawędzi węzła `u`
@@ -7,7 +7,7 @@
 //
 // Każda krawędź niesie wagę (`weights`, równolegle do `targets`). PPR rozkłada
 // masę proporcjonalnie do wagi, więc projekt zakłada wagi faktów (poprawka codex
-// pkt 7) — eksport z Cozo MUSI te wagi przenieść.
+// pkt 7) - eksport z Cozo MUSI te wagi przenieść.
 
 use std::collections::HashMap;
 
@@ -38,7 +38,7 @@ impl Csr {
 
     /// Indeks węzła po jego id (lub `None`, gdy nieobecny).
     pub fn index_of(&self, id: &str) -> Option<usize> {
-        // Budujemy lokalną mapę tylko gdy potrzeba — przy małych seedach to
+        // Budujemy lokalną mapę tylko gdy potrzeba - przy małych seedach to
         // tańsze niż trzymać HashMap w strukturze. Dla wielu lookupów użyj
         // `id_index()`.
         self.ids.iter().position(|x| x == id)
@@ -92,7 +92,7 @@ impl Csr {
     }
 
     /// Buduje CSR z listy id węzłów i ważonych krawędzi `(src_id, dst_id, weight)`.
-    /// Krawędzie wskazujące na nieznane id (spoza `ids`) są pomijane — eksport z
+    /// Krawędzie wskazujące na nieznane id (spoza `ids`) są pomijane - eksport z
     /// Cozo nie powinien ich produkować, ale to chroni przed niespójnym
     /// snapshotem. Wagi <= 0 są podnoszone do 0 (krawędź nie przenosi masy, ale
     /// nadal liczy się do `edge_count` snapshotu).

@@ -7,7 +7,7 @@
 //   stanowisko" and the export / import entries in the screen's header.
 //   Everyone in the organization reads the list and exports it (the server
 //   decides which columns a member gets); the row menu, "Dodaj stanowisko"
-//   and the import exist only for `org.admin` — a control a non-admin could
+//   and the import exist only for `org.admin` - a control a non-admin could
 //   only be refused by is not drawn at all. Writes live in list-actions.js and
 //   the import window in import-panel.js.
 // =============================================================================
@@ -66,7 +66,7 @@ function tableRow(row) {
     _id: row._id,
     person: { display: personCell(row), value: row.personName },
     unit: { display: unitCell(row), value: row.unitName },
-    reportsTo: row.reportsTo || '—',
+    reportsTo: row.reportsTo || '-',
     since: { display: escapeHtml(formatDay(row.since)), value: row.since },
   };
 }

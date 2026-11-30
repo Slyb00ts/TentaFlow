@@ -7,7 +7,7 @@
 //       issue tracker + observacji w produkcji.
 //
 //       Strategia: porownujemy znormalizowany input (lowercase, bez interpunkcji,
-//       trimmed) z lista znanych fraz. Jesli match jest exact lub prefix —
+//       trimmed) z lista znanych fraz. Jesli match jest exact lub prefix -
 //       caly segment uznajemy za halucynacje i zwracamy "".
 //       NIE porownujemy `contains` zeby nie wycinac prawdziwej mowy ktora
 //       *zawiera* wzorzec (np. ktos faktycznie powiedzial "dziekuje bardzo").
@@ -17,9 +17,9 @@ import Foundation
 
 public enum WhisperHallucinationFilter {
     /// Lista znormalizowanych fraz halucynacji. Dodawaj nowe gdy zaobserwujesz
-    /// w produkcji — Whisper ma bias do konkretnego subsetu z treningu.
+    /// w produkcji - Whisper ma bias do konkretnego subsetu z treningu.
     private static let knownHallucinations: Set<String> = [
-        // PL — outra polskich podcastow / napisy z YT
+        // PL - outra polskich podcastow / napisy z YT
         "dziekuje bardzo",
         "dziekuje za uwage",
         "dziekuje za obejrzenie",
@@ -36,7 +36,7 @@ public enum WhisperHallucinationFilter {
         "do zobaczenia nastepnym razem",
         "zapraszam do subskrypcji",
 
-        // EN — outra YT/podcastow
+        // EN - outra YT/podcastow
         "thank you",
         "thank you very much",
         "thank you for watching",
@@ -49,7 +49,7 @@ public enum WhisperHallucinationFilter {
         "bye",
         "goodbye",
 
-        // Inne — instrumental / muzyka detekcja Whispera (klasyczne false positives)
+        // Inne - instrumental / muzyka detekcja Whispera (klasyczne false positives)
         "music",
         "applause",
         "laughter",
@@ -73,7 +73,7 @@ public enum WhisperHallucinationFilter {
             s = folded
         }
         // Usun interpunkcje + cyfry (poza spacja). Whisper czesto dodaje
-        // koncowa kropke albo emotki — chcemy te same fingerprinty.
+        // koncowa kropke albo emotki - chcemy te same fingerprinty.
         let allowed = CharacterSet.lowercaseLetters.union(.whitespaces)
         s = String(s.unicodeScalars.filter { allowed.contains($0) })
         // Multi-space -> single

@@ -8,7 +8,7 @@
 //   - staff nodes hang to the right of their manager's card, on the manager's
 //     own row, so they widen the manager's block but never push its reports;
 //   - a manager whose reports are all leaves gets them stacked under the card
-//     (indented, spine on the left) — a team of eight stays one narrow column
+//     (indented, spine on the left) - a team of eight stays one narrow column
 //     instead of a row 1.7 kpx wide. Long stacks wrap into columns.
 //   Contours are indexed by ROW, so a stack occupies the rows it visually
 //   covers and neighbouring subtrees cannot slide underneath it.

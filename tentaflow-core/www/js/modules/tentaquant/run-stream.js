@@ -1,14 +1,14 @@
-// ===== File: modules/tentaquant/run-stream.js — one run's live timeline =====
+// ===== File: modules/tentaquant/run-stream.js - one run's live timeline =====
 //
 // A T1 run answers with its row and then TALKS: `RunSubscribe` opens a stream
-// of `RunEvent{seq, kind}` frames — outputs, state keyframes, metrics and the
-// final row — with a monotonic `seq` and a 512-frame replay buffer on the node
+// of `RunEvent{seq, kind}` frames - outputs, state keyframes, metrics and the
+// final row - with a monotonic `seq` and a 512-frame replay buffer on the node
 // that runs it (plan §11.2). Everything a screen shows while a run is in
 // flight is folded out of those frames here, in one pure reducer, so the
 // ordering rules can be tested without a socket:
 //
 //   * a frame whose `seq` is not newer than what we hold is a REPLAY, not new
-//     work — `after_seq` resumption deliberately re-sends the tail — so it is
+//     work - `after_seq` resumption deliberately re-sends the tail - so it is
 //     dropped rather than appended twice. The one exception is the synthetic
 //     `done` frame a LATE subscriber gets for a run whose stream this process
 //     no longer holds: it carries `seq: 0` and is still the answer.
@@ -39,7 +39,7 @@ export const END_NOT_FOUND = 'not_found';
 
 /// How long the row poll waits between reads once a gap ended the stream.
 /// A gap is `after_seq + 1 < oldest` on the node (`tentaquant/runs.rs`), and
-/// nothing on the wire hands the browser a fresh cursor — resubscribing with
+/// nothing on the wire hands the browser a fresh cursor - resubscribing with
 /// the one we hold would gap again, forever. So the run is followed by its row
 /// until it reaches a terminal status, slowly: the row is the whole answer for
 /// a finished run and there is no frame left to miss.
@@ -120,7 +120,7 @@ export function applyRunEvent(state, event) {
 }
 
 /// The stored outputs of a run merged over what the stream delivered. The row
-/// is authoritative — an output the stream lost is in it — so it wins on a key
+/// is authoritative - an output the stream lost is in it - so it wins on a key
 /// collision.
 export function mergeOutputs(streamed, stored) {
   const byKey = new Map((streamed || []).map((o) => [outputKey(o), o]));
@@ -133,7 +133,7 @@ export function applyRunEnd(state, reason) {
 }
 
 // ---------------------------------------------------------------------------
-// Selectors — what a panel draws out of the folded state
+// Selectors - what a panel draws out of the folded state
 // ---------------------------------------------------------------------------
 
 /// The newest output of one mime type, or null. A run writes at most one of
@@ -196,7 +196,7 @@ export function keyframeStateBundle(keyframe, numQubits) {
 
 /// The step distribution a keyframe carries, as the histogram renderer reads
 /// it. These are PROBABILITIES, not draws, so the bundle carries no shot
-/// count — a footer saying "0 shots" would be a lie about a measured run.
+/// count - a footer saying "0 shots" would be a lie about a measured run.
 export function keyframeProbsBundle(keyframe) {
   const rows = (keyframe && keyframe.probsTop) || [];
   if (!rows.length) return null;
@@ -220,12 +220,12 @@ export function keyframeGateLabel(keyframe) {
 /// Drives one run's stream: subscribe, fold, resume.
 ///
 /// It owns three recoveries, and each is a different fact:
-///   * the SOCKET dropped — the server's subscription died with it, so the
+///   * the SOCKET dropped - the server's subscription died with it, so the
 ///     next `open` resubscribes from the cursor we hold;
-///   * the server reported a GAP — our cursor is older than its buffer and
+///   * the server reported a GAP - our cursor is older than its buffer and
 ///     nothing can move it forward, so the stream is abandoned and the row is
 ///     re-read on a slow timer until the run is terminal;
-///   * the run FINISHED — nothing to resume, and the handle is released.
+///   * the run FINISHED - nothing to resume, and the handle is released.
 export class RunStream {
   constructor(screen, runId, { onUpdate = () => {}, onEnd = () => {} } = {}) {
     this.screen = screen;
@@ -312,7 +312,7 @@ export class RunStream {
 
   /// The row is the authority after a gap: it carries the outputs the stream
   /// dropped and says whether the run is still going. The stream itself is over
-  /// — the cursor cannot be repaired from the browser — so a run still going is
+  /// - the cursor cannot be repaired from the browser - so a run still going is
   /// followed by re-reading that row until it stops, and the panel keeps the
   /// `gap` flag that tells the user the evolution on screen is incomplete.
   async pollRow() {

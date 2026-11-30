@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ===== File: llm/patches/dspark/apply.py — DSpark + B12X patch set for vLLM =====
+# ===== File: llm/patches/dspark/apply.py - DSpark + B12X patch set for vLLM =====
 # Applies the DeepSeek V4 DSpark runtime onto a stock vLLM install: six files the
 # recipe adds outright, twelve it modifies. Replaces the previous `cp -a` of a
 # whole overlay tree, which silently reverted every upstream fix inside the ~24k
@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 
 def find_vllm(explicit: str | None) -> Path:
     """Katalog pakietu `vllm`. Jawna sciezka wygrywa; inaczej pytamy interpreter,
-    ktory nas uruchomil — w bundlu to venv, w obrazie /opt/env."""
+    ktory nas uruchomil - w bundlu to venv, w obrazie /opt/env."""
     if explicit:
         p = Path(explicit)
         return p if p.name == "vllm" else p / "vllm"
@@ -33,7 +33,7 @@ def find_vllm(explicit: str | None) -> Path:
 
         return Path(vllm.__file__).resolve().parent
     except Exception as exc:  # noqa: BLE001
-        sys.exit(f"nie znajduje pakietu vllm ({exc}) — podaj --site-packages")
+        sys.exit(f"nie znajduje pakietu vllm ({exc}) - podaj --site-packages")
 
 
 def vllm_version() -> str:
@@ -66,7 +66,7 @@ _THREE_WAY: bool | None = None
 def git_apply(patch: Path, root: Path, *extra: str) -> subprocess.CompletedProcess:
     # -p2 zdejmuje `a/vllm/` z naglowkow, wiec sciezki w patchu sa wzgledem
     # katalogu pakietu. --3way (gdy dostepne) nakłada latke mimo drobnego dryfu
-    # kontekstu — to cala poanta przy bumpie wersji.
+    # kontekstu - to cala poanta przy bumpie wersji.
     global _THREE_WAY  # noqa: PLW0603
     if _THREE_WAY is None:
         _THREE_WAY = _supports_3way(root)
@@ -91,7 +91,7 @@ def main() -> int:
     ap.add_argument(
         "--check",
         action="store_true",
-        help="tylko sprawdz, czy zestaw sie nalozy — nic nie zmienia",
+        help="tylko sprawdz, czy zestaw sie nalozy - nic nie zmienia",
     )
     args = ap.parse_args()
 
@@ -105,7 +105,7 @@ def main() -> int:
     additive = sorted((HERE / "additive").rglob("*.py"))
     patches = sorted((HERE / "patches").glob("*.patch"))
     if not patches:
-        sys.exit("brak latek w patches/ — zestaw jest niekompletny")
+        sys.exit("brak latek w patches/ - zestaw jest niekompletny")
 
     # --- pliki dodawane -----------------------------------------------------
     add_todo = []
@@ -149,7 +149,7 @@ def main() -> int:
         return 1
 
     if args.check:
-        print("\nOK — zestaw nalozy sie na ten vLLM.")
+        print("\nOK - zestaw nalozy sie na ten vLLM.")
         return 0
 
     for src, dst, rel in add_todo:
@@ -159,13 +159,13 @@ def main() -> int:
     for p in ok:
         res = git_apply(p, root)
         if res.returncode != 0:
-            # Check przeszedl, a aplikacja nie — zatrzymujemy sie z nazwa pliku
+            # Check przeszedl, a aplikacja nie - zatrzymujemy sie z nazwa pliku
             # zamiast zostawiac drzewo w polowie zalatanym.
             print(f"BLAD przy {p.name}:\n{res.stderr}", file=sys.stderr)
             return 1
         print(f"  * {p.name}")
 
-    print("\nOK — DSpark/B12X nalozony.")
+    print("\nOK - DSpark/B12X nalozony.")
     return 0
 
 

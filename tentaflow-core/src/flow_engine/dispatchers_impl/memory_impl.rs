@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/memory_impl.rs
-// Opis: MemoryStoreImpl — wrapper nad memory engine'em rozmawiającym po QUIC
+// Opis: MemoryStoreImpl - wrapper nad memory engine'em rozmawiającym po QUIC
 //       (CBOR `MemoryPayload`). Adapter `memory` (stage 1c) widzi tylko
 //       narrow trait `MemoryStore::recall/store`. QuicClientFinder oddziela
 //       wrapper od `ServiceManager` (D4 invariant).
@@ -16,7 +16,7 @@ use crate::flow_engine::dispatchers::{
 };
 use tentaflow_protocol::*;
 
-/// Domyślna nazwa serwisu memory engine w katalogu — zgodne z
+/// Domyślna nazwa serwisu memory engine w katalogu - zgodne z
 /// `adapters/memory.rs:34` (`find_quic_client_for_model("memory")`).
 const MEMORY_SERVICE_NAME: &str = "memory";
 

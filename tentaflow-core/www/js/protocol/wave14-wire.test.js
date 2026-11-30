@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const artifact = new URL('./wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 const wasm = skip ? null : await import('./wasm_glue.js');
 let codec;
 if (!skip) {

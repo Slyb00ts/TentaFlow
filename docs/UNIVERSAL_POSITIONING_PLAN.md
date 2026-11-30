@@ -1,4 +1,4 @@
-# Universal Positioning / Localization — Plan ("always know where we are")
+# Universal Positioning / Localization - Plan ("always know where we are")
 
 ## 0. Goal & guiding principle
 
@@ -11,7 +11,7 @@ ground / underground), from **any subset of available sensors**, a single answer
 Hard requirements:
 
 - **Self-locating** ("kidnapped robot"): boot with no prior and figure out where it
-  is — both *in the world* and *inside a building* — automatically.
+  is - both *in the world* and *inside a building* - automatically.
 - **Robust to sensor loss / jamming**: if every wireless signal is jammed, a device
   with only a camera (e.g. a drone in flight) must still localize against **saved
   maps**. No single sensor is load-bearing.
@@ -25,7 +25,7 @@ Everything else is plumbing.
 
 ---
 
-## 1. Core idea — one state, sensors as constraints
+## 1. Core idea - one state, sensors as constraints
 
 - A single estimated **state**: global pose + velocity + IMU biases (+ clock /
   per-sensor extrinsics where needed), with covariance.
@@ -56,7 +56,7 @@ absolute corrections** (no long-term drift). This is the standard winning patter
 
 ---
 
-## 3. Coordinate frames — the transform chain (how it all ties together)
+## 3. Coordinate frames - the transform chain (how it all ties together)
 
 ```
  body (device)  ──T_body→map──►  local scene/map frame  ──T_map→ECEF──►  ECEF / WGS84
@@ -64,7 +64,7 @@ absolute corrections** (no long-term drift). This is the standard winning patter
 ```
 
 - `T_body→map`: from localization (odometry + map-relative reloc).
-- `T_map→ECEF`: the **georeference** of each scene — fixed when the map was built
+- `T_map→ECEF`: the **georeference** of each scene - fixed when the map was built
   (with GNSS, or from surveyed control points / cross-view alignment). Lives with
   the scene in the SPATIAL store (`SPATIAL_3D_PLAN.md` §11).
 - Compose → `T_body→ECEF` → GPS. **The output is uniform** (a global pose) no
@@ -90,11 +90,11 @@ message; it does not hardcode device types.
 | GNSS / RTK | global position (+vel) | abs | m / cm(RTK) | sky view, not jammed |
 | WiFi / BLE RSSI | coarse position vs AP DB / fingerprint | abs | 2–10 m | known AP map / fingerprint exists |
 | UWB / anchors | precise range/bearing to known points | abs | cm–dm | anchors deployed (optional) |
-| Camera — VO/VIO | Δpose, scale (with IMU) | rel | drifts | texture/parallax present |
-| Camera — VPR + PnP | 6DoF pose vs **map** | abs | dm–m | map of the place exists |
-| Camera — cross-view | global pos vs satellite/orthophoto | abs | m–tens m | aerial / open view + ortho tiles |
-| LiDAR — odometry | Δpose | rel | drifts slowly | geometric structure |
-| LiDAR — scan-to-map (ICP/NDT) | 6DoF pose vs **map** | abs | cm | metric map of the place exists |
+| Camera - VO/VIO | Δpose, scale (with IMU) | rel | drifts | texture/parallax present |
+| Camera - VPR + PnP | 6DoF pose vs **map** | abs | dm–m | map of the place exists |
+| Camera - cross-view | global pos vs satellite/orthophoto | abs | m–tens m | aerial / open view + ortho tiles |
+| LiDAR - odometry | Δpose | rel | drifts slowly | geometric structure |
+| LiDAR - scan-to-map (ICP/NDT) | 6DoF pose vs **map** | abs | cm | metric map of the place exists |
 | Wheel / leg odometry | Δpose (planar) | rel | slip-prone | ground contact |
 | Cellular / TDOA | very coarse position | abs | tens–hundreds m | last-resort outdoor |
 
@@ -108,12 +108,12 @@ scenes are **georeferenced** (`T_map→ECEF`), so a pose-in-map becomes a GPS fi
 - **Ground + LiDAR**: scan-to-map registration (ICP / NDT / learned) → 6DoF pose in
   the scene → GPS. cm-level.
 - **Drone / device + camera only**: 
-  1. **Visual Place Recognition (VPR)** — a learned global image descriptor
+  1. **Visual Place Recognition (VPR)** - a learned global image descriptor
      (NetVLAD-style) retrieves candidate keyframes from the scene's map index.
   2. **PnP / 2D-3D match** against the map's keypoints → 6DoF pose → GPS.
   3. **VIO bridges between VPR fixes**, so localization continues *in flight*
      between recognitions; each VPR fix corrects drift.
-- **Aerial, no local map**: **cross-view geolocalization** — match the downward /
+- **Aerial, no local map**: **cross-view geolocalization** - match the downward /
   oblique camera view to **public satellite / orthophoto tiles** (a learned
   cross-view embedding, or render-and-compare). Gives a global fix without any
   pre-flown local map. Refined by VIO + a barometer/altimeter for altitude.
@@ -128,7 +128,7 @@ saved maps" scenario, decomposed into retrieval → geometric verification → f
 On boot with no prior, resolve *which place* before refining *where in it*:
 
 1. **GNSS** → instant global, pick the scene whose georeference contains it.
-2. **Global place recognition** over **all known scene maps** — a single VPR /
+2. **Global place recognition** over **all known scene maps** - a single VPR /
    LiDAR-descriptor index across scenes returns candidate scene(s) + coarse pose;
    verify geometrically (PnP / registration). This is "sam się odnaleźć": it
    *searches the map database*, indoors or out.
@@ -149,13 +149,13 @@ geometric verification and odometry converge.
   with marginalization of old nodes. Naturally loosely-coupled and heterogeneous;
   factors appear/disappear with sensor availability → graceful degradation is the
   default, not a special case.
-- **Lightweight profile: Error-State Kalman Filter (ESKF)** for MCUs / phones —
+- **Lightweight profile: Error-State Kalman Filter (ESKF)** for MCUs / phones -
   same canonical inputs and `GlobalPose` output, smaller compute. The engine picks
   a profile from the device's declared capability.
 - **Robustness built in:**
   - Robust kernels (Huber / DCS) + per-factor χ² gating reject outliers.
   - **GNSS spoof/jam detection**: a GNSS fix inconsistent with VIO/LIO + map is
-    down-weighted or dropped — map-relative becomes the trusted anchor. No single
+    down-weighted or dropped - map-relative becomes the trusted anchor. No single
     absolute source is ever blindly trusted.
   - Every output carries covariance + a **source bitmask** (what contributed), so
     consumers know how much to trust it.
@@ -179,7 +179,7 @@ TentaFlow's mesh makes positioning a fleet capability, not a per-device silo:
 ## 9. TentaFlow architecture mapping
 
 - **Canonical measurement messages** (fixed binary, same philosophy as the LiDAR
-  frame — versioned header + packed body, no JSON on hot paths):
+  frame - versioned header + packed body, no JSON on hot paths):
   `ImuSample`, `BaroSample`, `MagSample`, `GnssFix`, `WifiScan`, `RangeSample`,
   `VisualKeyframe` (features + global descriptor), `LidarScan` (reuse
   `SpatialFrame`). Each carries timestamp + noise model.
@@ -197,25 +197,25 @@ TentaFlow's mesh makes positioning a fleet capability, not a per-device silo:
 
 ## 10. Phasing (rough; each phase codex-reviewed, real-device verified)
 
-- **P-A — Outdoor baseline**: ESKF fusing IMU + GNSS + barometer (+ mag) →
+- **P-A - Outdoor baseline**: ESKF fusing IMU + GNSS + barometer (+ mag) →
   `GlobalPose`. Establishes the canonical messages + engine skeleton + output.
-- **P-B — Relative odometry**: VIO (camera+IMU) and LIO (lidar+IMU) as relative
+- **P-B - Relative odometry**: VIO (camera+IMU) and LIO (lidar+IMU) as relative
   constraints; drift-bounded local trajectory.
-- **P-C — Map georeference + map-relative reloc (GNSS-denied ground)**: scene
+- **P-C - Map georeference + map-relative reloc (GNSS-denied ground)**: scene
   `T_map→ECEF`; LiDAR scan-to-map + visual PnP reloc → drift-free indoors/jammed.
-- **P-D — Global place recognition + kidnapped**: cross-scene VPR/descriptor index;
+- **P-D - Global place recognition + kidnapped**: cross-scene VPR/descriptor index;
   cold-start self-location.
-- **P-E — Aerial cross-view**: camera↔satellite/orthophoto geolocalization for
+- **P-E - Aerial cross-view**: camera↔satellite/orthophoto geolocalization for
   drones with no local map.
-- **P-F — Mesh collaborative**: map sharing + relative co-localization across nodes.
-- **P-G — Robustness upgrade**: full sliding-window factor graph, spoof/jam
+- **P-F - Mesh collaborative**: map sharing + relative co-localization across nodes.
+- **P-G - Robustness upgrade**: full sliding-window factor graph, spoof/jam
   detection, robust kernels, marginalization.
 
 ---
 
 ## 11. Open questions for codex
 
-1. Factor graph vs ESKF as the *primary* (vs profile-per-device) — maintenance and
+1. Factor graph vs ESKF as the *primary* (vs profile-per-device) - maintenance and
    accuracy trade-off; which Rust libraries (gtsam-rs? hand-rolled iSAM? `factrs`?).
 2. VPR descriptor choice and on-device cost (learned vs classical BoW); how the
    cross-scene index is stored/sharded in the SPATIAL store and synced over mesh.
@@ -227,6 +227,6 @@ TentaFlow's mesh makes positioning a fleet capability, not a per-device silo:
    (per-sensor latency/clock model in the canonical message?).
 6. GNSS spoofing detection thresholds and the precise rule for when map-relative
    overrides a plausible-but-wrong GNSS fix.
-7. State observability bookkeeping — detect & report when the available sensor mix
+7. State observability bookkeeping - detect & report when the available sensor mix
    leaves the global pose unobservable (e.g. featureless corridor, no map, no RF),
    instead of emitting an overconfident wrong fix.

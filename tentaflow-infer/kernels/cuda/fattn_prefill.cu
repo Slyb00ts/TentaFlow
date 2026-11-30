@@ -1,4 +1,4 @@
-// ===== File: fattn_prefill.cu — nvcc tensor-core flash-attention prefill =====
+// ===== File: fattn_prefill.cu - nvcc tensor-core flash-attention prefill =====
 //
 // Causal flash-attention prefill over FORGE's paged KV cache, computed with f16
 // tensor-core mma (m16n8k16) instead of the scalar/SIMD dot products of the Mojo
@@ -6,7 +6,7 @@
 // through the existing cuModuleLoadData path and is routed only under
 // FORGE_ATTN=fa, so the default scalar path stays bit-exact.
 //
-// I/O CONTRACT — byte-identical to Mojo `attn_prefill` so it is a drop-in:
+// I/O CONTRACT - byte-identical to Mojo `attn_prefill` so it is a drop-in:
 //   out       : f16  [T][n_q_heads][head_dim]     row-major
 //   q         : f16  [T][n_q_heads][head_dim]     row-major (already rope'd/normed)
 //   k_cache   : f16  [n_pages][n_kv_heads][page_size][head_dim]
@@ -23,7 +23,7 @@
 //
 // The tensor-core FA scheme (mma QK^T, online softmax, mma P·V, KV tiling) mirrors
 // llama.cpp's fattn-mma-f16.cuh (ggml, MIT, Copyright (c) 2023-2024 The ggml
-// authors) — adapted to FORGE's paged cache and I/O contract.
+// authors) - adapted to FORGE's paged cache and I/O contract.
 
 #include <cstdint>
 #include <cuda_fp16.h>
@@ -245,7 +245,7 @@ __device__ __forceinline__ void fattn_prefill_core(
         l_b += sum_b;
 
         // O += P * V. P (16 query x BK key) reinterpreted as mma A operand: the S
-        // accumulator layout equals the A-operand layout, so no repack — pack the
+        // accumulator layout equals the A-operand layout, so no repack - pack the
         // f32 probs to f16 pairs. B = V via ldmatrix.trans (keys x head-dim).
 #pragma unroll
         for (int kck = 0; kck < KCK; ++kck) {

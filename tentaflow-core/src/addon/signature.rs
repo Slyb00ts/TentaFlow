@@ -3,7 +3,7 @@
 // Opis: Weryfikacja podpisow Ed25519 nad bundlami `[[ui_component]]`.
 //       Algorytm: SHA-256(bundle_bytes) → 32-byte digest → Ed25519 verify
 //       z `publisher.ed25519_public_key`. Klucz wydawcy musi byc w trust
-//       store (`trusted_publishers`, migracja v26) — w przeciwnym razie
+//       store (`trusted_publishers`, migracja v26) - w przeciwnym razie
 //       install jest odrzucany (default-deny). Brak fallbacku / soft mode:
 //       kazdy nie-OK przypadek = blad twardy.
 // =============================================================================
@@ -52,7 +52,7 @@ pub enum SignatureError {
 /// Verifies a single `[[ui_component]]` bundle against publisher key + sig.
 ///
 /// Steps (any failure stops the chain and returns a typed error):
-/// 1. trust store lookup — `publisher_pk_b64` must be a row in `trusted_publishers`
+/// 1. trust store lookup - `publisher_pk_b64` must be a row in `trusted_publishers`
 /// 2. decode pk: standard base64 → 32 bytes
 /// 3. decode signature (strip optional `ed25519:` prefix) → 64 bytes
 /// 4. read bundle, compute SHA-256(bytes), verify Ed25519 over the digest
@@ -123,7 +123,7 @@ pub fn verify_ui_component_bundle(
     Ok(())
 }
 
-/// Trust store query (light wrapper over repository — kept here so the
+/// Trust store query (light wrapper over repository - kept here so the
 /// signature module owns its single source of "is this key trusted?").
 pub fn is_publisher_trusted(pool: &DbPool, key_b64: &str) -> Result<bool, SignatureError> {
     let conn = pool
@@ -153,7 +153,7 @@ mod tests {
     use std::sync::Arc;
     use tempfile::NamedTempFile;
 
-    // Deterministic key derivation for tests — XOR a counter into a fixed
+    // Deterministic key derivation for tests - XOR a counter into a fixed
     // seed so each call yields a distinct keypair without pulling in an
     // RNG version that may not match the vendored ed25519-dalek's
     // `rand_core` interface. Pure-bytes path avoids any RNG trait mismatch.

@@ -1,5 +1,5 @@
 /* =============================================================================
-   Analityka 2026-08 — design tokens + wzorce spójne z tentaflow-core/www.
+   Analityka 2026-08 - design tokens + wzorce spójne z tentaflow-core/www.
    Bazuje na projekty-20260723/shared/styles.css; sekcja `an-*` jest nowa
    i odpowiada docelowemu www/css/analytics.css (na tokenach --tf-*).
    ============================================================================= */
@@ -238,7 +238,7 @@ button { font-family: inherit; }
 .quota-bar i.warn { background: linear-gradient(90deg,#f59e0b,#fbbf24); }
 .quota-bar i.err { background: linear-gradient(90deg,#ef4444,#f97316); }
 
-/* ----- Animacje (wyłącznie transform/opacity — kompozytor) ----- */
+/* ----- Animacje (wyłącznie transform/opacity - kompozytor) ----- */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes growX { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes growY { from { transform: scaleY(0); } to { transform: scaleY(1); } }
@@ -253,7 +253,7 @@ button { font-family: inherit; }
 }
 
 /* =============================================================================
-   Responsywność — tablet (≤1020px) i telefon (≤720px).
+   Responsywność - tablet (≤1020px) i telefon (≤720px).
    Tabele NIGDY nie rozpychają strony: karta dostaje własny scroll poziomy.
    ============================================================================= */
 .topbar-mobile { display: none; }
@@ -314,7 +314,7 @@ button { font-family: inherit; }
   .an-card .c-head h3 { white-space: nowrap; }
   .an-card .c-head .hint { flex-basis: 100%; margin-left: 0; }
 
-  /* Stopki tabel: scroll razem z tabelą psuł odstępy — na mobile zwijamy */
+  /* Stopki tabel: scroll razem z tabelą psuł odstępy - na mobile zwijamy */
   .an-tfoot { min-width: 0; flex-direction: column; gap: 2px; }
 
   /* Karty encji / nodów: statystyki schodzą pod nagłówek, liczby bez łamania */
@@ -327,7 +327,7 @@ button { font-family: inherit; }
   .share { min-width: 90px; }
   .share .pct { width: auto; }
   .legend { flex-wrap: wrap; gap: 10px; }
-  .chart-tip { display: none; } /* na dotyku brak hovera — pełne wartości w tabelach */
+  .chart-tip { display: none; } /* na dotyku brak hovera - pełne wartości w tabelach */
 }
 
 @media (max-width: 420px) {

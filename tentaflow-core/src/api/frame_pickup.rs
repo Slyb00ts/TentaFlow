@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/frame_pickup.rs — Service-to-Core POST /core/frame/pickup
+// File: api/frame_pickup.rs - Service-to-Core POST /core/frame/pickup
 // =============================================================================
 //
 // Endpoint a TentaVision service (yolo, ocr, …) hits to fetch the raw bytes
@@ -7,7 +7,7 @@
 // PickupToken. This is the **only** way frame bytes leave the core process,
 // so the security model lives here: HMAC on the token, header cross-checks
 // against the token payload, one-shot consume of both the token and the LRU
-// entry. Every outcome — ok or not — writes a row to `frame_pickup_log`.
+// entry. Every outcome - ok or not - writes a row to `frame_pickup_log`.
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,7 +20,7 @@ use crate::services::pickup_tokens::{
     PickupTokenIssuer, PickupVerifyError, TokenPayload, VerifySource,
 };
 
-/// Header names — kept here so the test suite, the host-side service_call_v1
+/// Header names - kept here so the test suite, the host-side service_call_v1
 /// wiring, and the HTTP handler agree on a single source of truth.
 pub const HDR_PICKUP_TOKEN: &str = "X-Pickup-Token";
 pub const HDR_FRAME_REF: &str = "X-Frame-Raw-Ref";
@@ -55,12 +55,12 @@ pub enum PickupOutcome {
     HeaderMismatch(&'static str),
     /// Frame already evicted from the LRU before pickup.
     FramePurged,
-    /// F1b P3.C-3 — peer reported NotFound for a cross-node fetch.
+    /// F1b P3.C-3 - peer reported NotFound for a cross-node fetch.
     UpstreamNotFound,
-    /// F1b P3.C-3 — peer reported Unavailable / dispatch failure / timeout.
+    /// F1b P3.C-3 - peer reported Unavailable / dispatch failure / timeout.
     /// Caller MUST send `Retry-After: 5` along with the 503.
     UpstreamUnavailable(&'static str),
-    /// F1b P3.C-3 — cross-node B-side replay protection rejected the token
+    /// F1b P3.C-3 - cross-node B-side replay protection rejected the token
     /// (a previous mesh-fallback consume for the same wire already won).
     Replay,
 }
@@ -103,12 +103,12 @@ pub struct PickupRequest<'a> {
     pub request_id: Option<&'a str>,
 }
 
-/// F1b P3.C-3 — outcome of the header-verify split. On success the caller
+/// F1b P3.C-3 - outcome of the header-verify split. On success the caller
 /// inspects the `VerifySource` to decide between the local fast path
 /// (`handle_pickup`) and the cross-node mesh-fallback path
 /// (`dashboard/server.rs` → `frame_proxy::client::fetch_from_peer`). On
 /// failure the caller emits the same audit row + HTTP response it would
-/// have emitted before the split — the failure-mode contract is unchanged.
+/// have emitted before the split - the failure-mode contract is unchanged.
 #[derive(Debug)]
 pub struct VerifiedPickup {
     pub token: String,
@@ -116,7 +116,7 @@ pub struct VerifiedPickup {
     pub source: VerifySource,
 }
 
-/// F1b P3.C-3 — header extraction + HMAC verify + header cross-check, WITHOUT
+/// F1b P3.C-3 - header extraction + HMAC verify + header cross-check, WITHOUT
 /// consuming the one-shot bit and WITHOUT touching the local LRU. The hyper
 /// handler runs this first; on `Ok(VerifiedPickup)` it dispatches by
 /// `source` (Local → `handle_pickup`, Peer → frame proxy fetch). On `Err`
@@ -213,7 +213,7 @@ pub fn verify_pickup_headers(
 
 /// Local-source pickup. Header verify already passed; consume the one-shot
 /// inflight entry, then remove the bytes from the local LRU. Cross-node
-/// callers go through `dashboard/server.rs` proxy dispatch instead — this
+/// callers go through `dashboard/server.rs` proxy dispatch instead - this
 /// function never reaches a peer.
 pub fn handle_pickup(
     req: PickupRequest<'_>,
@@ -225,7 +225,7 @@ pub fn handle_pickup(
         Ok(v) => v,
         Err(outcome) => return outcome,
     };
-    // Local path only — Peer source is handled by the HTTP layer dispatch.
+    // Local path only - Peer source is handled by the HTTP layer dispatch.
     debug_assert!(matches!(verified.source, VerifySource::Local));
 
     if let Err(e) = issuer.consume_one_shot(&verified.token) {

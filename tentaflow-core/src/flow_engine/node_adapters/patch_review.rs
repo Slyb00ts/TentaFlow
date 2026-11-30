@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/patch_review.rs —
+// ===== File: flow_engine/node_adapters/patch_review.rs -
 // PatchReviewNodeAdapter (node_type "patch_review", category logic, 1-in/1-out)
 // plus `InteractionGate`, the ONE bridge between Code Studio's policy layer and
 // the operator (§16.4).
@@ -6,7 +6,7 @@
 // The block is optional. A flow that wants the review at a fixed point puts it
 // here; a flow that leaves the decision to the agent gets the same review from
 // PEP gate 5a the moment `core.git_commit` is called without an accepted set.
-// Both call `code_studio::tools::run_review` — there is exactly one
+// Both call `code_studio::tools::run_review` - there is exactly one
 // implementation of "what was accepted", because two would eventually disagree.
 //
 // `InteractionGate` is also what the tool_exec block hands to every Code Studio
@@ -344,7 +344,7 @@ impl NodeAdapter for PatchReviewNodeAdapter {
             .ok_or_else(|| anyhow!("patch_review: missing input edge"))?;
         let envelope = &input.envelope;
 
-        // The review closes a change set into ACCEPTED blobs — the exact half of
+        // The review closes a change set into ACCEPTED blobs - the exact half of
         // `core.git_commit` that gate 5a performs. It therefore passes the same
         // first sieve (§10): an agent without the commit verb cannot obtain an
         // accepted set by putting this block in its graph.
@@ -464,7 +464,7 @@ mod tests {
         }]
     }
 
-    /// A9 — the review closes a change set into ACCEPTED blobs, which is gate 5a
+    /// A9 - the review closes a change set into ACCEPTED blobs, which is gate 5a
     /// of `core.git_commit`. `code-tester` holds no commit verb (§15 gives it
     /// exec and nothing that publishes), so it must not obtain an accepted set
     /// by putting the block in its graph. Before the fix the block called
@@ -483,7 +483,7 @@ mod tests {
     }
 
     /// And the committer, which does hold the verb, gets past the sieve and
-    /// stops at the next gate — so the check is a sieve, not a wall.
+    /// stops at the next gate - so the check is a sieve, not a wall.
     #[tokio::test]
     async fn the_committer_passes_the_sieve_and_stops_at_the_next_gate() {
         let (pool, slot) = seeded_slot();

@@ -1,10 +1,10 @@
-// ===== File: eks_apple.swift — EKS-A1/A3: memory ceiling and dispatch cost on Apple GPUs =====
+// ===== File: eks_apple.swift - EKS-A1/A3: memory ceiling and dispatch cost on Apple GPUs =====
 //
 // EKS-A1 answers what fraction of the catalogue memory bandwidth a streaming
 // kernel actually delivers, with an ILP sweep, because a measurement taken with
 // too few accumulation chains is latency bound and reports about half the
 // ceiling. EKS-A3 answers what one dispatch costs inside a command buffer,
-// what one command buffer costs, and what a host round trip costs — which is
+// what one command buffer costs, and what a host round trip costs - which is
 // what decides whether kernel fusion is a lever on this platform at all.
 //
 // Build and run: tools/eks-apple/run.sh
@@ -102,7 +102,7 @@ else {
     exit(1)
 }
 
-print("# EKS-A1/A3 — Apple GPU")
+print("# EKS-A1/A3 - Apple GPU")
 print("urządzenie: \(device.name)")
 print("pamięć unified: \(device.hasUnifiedMemory)")
 print("zalecany budżet roboczy: \(device.recommendedMaxWorkingSetSize / (1 << 20)) MiB")
@@ -112,7 +112,7 @@ print("")
 
 // -------------------------------------------------------------------- EKS-A1
 
-print("## EKS-A1 — przepustowość pamięci, sweep ILP")
+print("## EKS-A1 - przepustowość pamięci, sweep ILP")
 print("")
 print("| akumulatory | grup roboczych | mediana [ms] | IQR/mediana | ważny | GB/s | % z 120 GB/s |")
 print("|---|--:|--:|--:|---|--:|--:|")
@@ -199,7 +199,7 @@ print("")
 
 // -------------------------------------------------------------------- EKS-A3
 
-print("## EKS-A3 — koszt dyspozycji, command buffera i powrotu na hosta")
+print("## EKS-A3 - koszt dyspozycji, command buffera i powrotu na hosta")
 print("")
 
 guard let dl = try? device.makeLibrary(source: dispatchSource, options: nil),

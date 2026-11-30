@@ -1,4 +1,4 @@
-// ===== File: metal_backend.rs — the Metal backend through the public Device trait =====
+// ===== File: metal_backend.rs - the Metal backend through the public Device trait =====
 //
 // Exercised the way the engine uses it: allocate, write, load a module, launch
 // on a stream, synchronize, read back. Skips cleanly when no Metal device is
@@ -156,7 +156,7 @@ fn a_sub_buffer_addresses_a_window_of_its_parent() {
         vec![8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0]
     );
 
-    // Zapis przez dziecko musi być widoczny w rodzicu — to ta sama pamięć.
+    // Zapis przez dziecko musi być widoczny w rodzicu - to ta sama pamięć.
     write_f32(dev.as_ref(), &child, &[100.0]);
     assert_eq!(read_f32(dev.as_ref(), &parent, n)[8], 100.0);
 
@@ -231,7 +231,7 @@ fn unsupported_paths_say_so_instead_of_pretending() {
     assert!(dev.begin_capture(&stream).is_err());
     assert!(dev.end_capture(&stream).is_err());
 
-    // Druga oś siatki JEST obsługiwana — używa jej batchowy matmul, który
+    // Druga oś siatki JEST obsługiwana - używa jej batchowy matmul, który
     // kafelkuje wiersze wyjścia i tokeny naraz. Trzecia oś i wielowymiarowy
     // blok nie mają dziś kernela, który by ich potrzebował, więc są odrzucane
     // zamiast po cichu spłaszczane. Pamięć grupy roboczej deklarowana przy

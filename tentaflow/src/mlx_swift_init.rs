@@ -68,10 +68,10 @@ fn locate_dylib() -> Option<PathBuf> {
 }
 
 /// Laduje bridge dylib i rejestruje callbacki w tentaflow-core. Wolane przy
-/// starcie main(). Bledy logowane jako warn — fallback na inne backendy.
+/// starcie main(). Bledy logowane jako warn - fallback na inne backendy.
 pub fn init() -> Result<()> {
     let dylib_path = locate_dylib().context(
-        "Nie znaleziono libMLXBridge.dylib (build.rs powinien go skopiowac do target/release/)",
+        "Nie znaleziono libMLXBridge.dylib (build.rs powinien go skopiować do target/release/)",
     )?;
 
     info!("[mlx-swift] Ladowanie {}", dylib_path.display());
@@ -112,31 +112,31 @@ pub fn init() -> Result<()> {
         tentaflow_register_mlx_swift(*load_fn, *unload_fn, *generate_fn, *model_info_fn, context);
     }
 
-    // Embeddingi MLX — osobny symbol; starsze dyliby go nie maja, wiec brak
+    // Embeddingi MLX - osobny symbol; starsze dyliby go nie maja, wiec brak
     // symbolu logujemy jako warn i jedziemy dalej (sama generacja dziala).
     match unsafe { lib.get::<EmbedFn>(b"MLXBridge_embed\0") } {
         Ok(embed_fn) => unsafe { tentaflow_register_mlx_swift_embed(*embed_fn) },
-        Err(_) => warn!("[mlx-swift] Brak symbolu MLXBridge_embed — embeddingi MLX niedostepne"),
+        Err(_) => warn!("[mlx-swift] Brak symbolu MLXBridge_embed - embeddingi MLX niedostepne"),
     }
 
-    // Ladowanie embeddera — wymusza EmbedderModelFactory dla repo bez 1_Pooling
+    // Ladowanie embeddera - wymusza EmbedderModelFactory dla repo bez 1_Pooling
     // (jina-embed-mlx / qwen3). Osobny symbol; starsze dyliby go nie maja.
     match unsafe { lib.get::<LoadEmbedderFn>(b"MLXBridge_loadEmbedder\0") } {
         Ok(load_fn) => unsafe { tentaflow_register_mlx_swift_load_embedder(*load_fn) },
         Err(_) => {
             warn!(
-                "[mlx-swift] Brak symbolu MLXBridge_loadEmbedder — load embeddera MLX niedostepny"
+                "[mlx-swift] Brak symbolu MLXBridge_loadEmbedder - load embeddera MLX niedostepny"
             )
         }
     }
 
-    // Reranker MLX (embedded jina-reranker-v3) — osobny symbol; starsze dyliby
+    // Reranker MLX (embedded jina-reranker-v3) - osobny symbol; starsze dyliby
     // go nie maja, wiec brak logujemy jako warn i jedziemy dalej.
     match unsafe { lib.get::<RerankFn>(b"MLXBridge_rerank\0") } {
         Ok(rerank_fn) => unsafe { tentaflow_register_mlx_swift_rerank(*rerank_fn) },
-        Err(_) => warn!("[mlx-swift] Brak symbolu MLXBridge_rerank — reranker MLX niedostepny"),
+        Err(_) => warn!("[mlx-swift] Brak symbolu MLXBridge_rerank - reranker MLX niedostepny"),
     }
 
-    info!("[mlx-swift] Bridge zarejestrowany — MLX inferencja idzie przez mlx-swift");
+    info!("[mlx-swift] Bridge zarejestrowany - MLX inferencja idzie przez mlx-swift");
     Ok(())
 }

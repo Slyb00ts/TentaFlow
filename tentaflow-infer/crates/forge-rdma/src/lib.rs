@@ -1,4 +1,4 @@
-// ===== File: lib.rs — transport RoCE miedzy wezlami =====
+// ===== File: lib.rs - transport RoCE miedzy wezlami =====
 //
 // Model 156 GB nie miesci sie w 121 GB jednego GB10, wiec podzial na dwa wezly
 // nie jest optymalizacja, tylko warunkiem uruchomienia. `cluster.rs` obsluguje
@@ -9,7 +9,7 @@
 // wprost do pamieci. Zwykle gniazda przepuscilyby kazdy bajt przez stos jadra
 // i kopie hosta.
 //
-// Czym pamiec zunifikowana GB10 (`integrated == 1`) POMAGA, a czym nie —
+// Czym pamiec zunifikowana GB10 (`integrated == 1`) POMAGA, a czym nie -
 // zmierzone, bo intuicja tu myli:
 //
 //   cuMemAlloc (pule FORGE)      -> ibv_reg_mr ODMAWIA
@@ -18,7 +18,7 @@
 //   dmabuf z cuMemAlloc          -> ODMAWIA (eksport wymaga VMM cuMemCreate)
 //
 // Czyli: NIE da sie zarejestrowac istniejacych pul. Bufor ladowania musi byc
-// osobna klasa alokacji. Za to gdy juz nia jest, `integrated` placi naprawde —
+// osobna klasa alokacji. Za to gdy juz nia jest, `integrated` placi naprawde -
 // bajty wladowane przez NIC sa widoczne dla kerneli BEZ zadnej kopii, podczas
 // gdy klaster z osobna pamiecia karty musi tu robic GPUDirect albo staging.
 //
@@ -119,11 +119,11 @@ impl Link {
     ///
     /// # Bezpieczenstwo
     /// `buf` musi zyc co najmniej tak dlugo jak `Link` i miec `len` bajtow.
-    /// Musi tez pochodzic z alokacji, ktora `ibv_reg_mr` przyjmuje — na tej
+    /// Musi tez pochodzic z alokacji, ktora `ibv_reg_mr` przyjmuje - na tej
     /// maszynie `cuMemHostAlloc` albo zwykle strony hosta; `cuMemAlloc` i
     /// `cuMemAllocManaged` sa ODRZUCANE (patrz naglowek pliku).
     ///
-    /// Strona `listen` czeka, strona laczaca sie dzwoni — obie musza podac ten
+    /// Strona `listen` czeka, strona laczaca sie dzwoni - obie musza podac ten
     /// sam rozmiar bufora, bo adres i `rkey` opisuja caly zarejestrowany obszar.
     pub unsafe fn bind(
         device: &str,
@@ -174,7 +174,7 @@ impl Link {
     }
 
     /// Jednorazowa wymiana adresow po TCP. Obie strony wysylaja swoj adres, po
-    /// czym czytaja adres drugiej — kolejnosc jest symetryczna, wiec ta sama
+    /// czym czytaja adres drugiej - kolejnosc jest symetryczna, wiec ta sama
     /// funkcja obsluguje obie role.
     fn handshake(addr: &str, listen: bool, local: PeerAddr) -> Result<PeerAddr> {
         let mut stream = if listen {
@@ -224,7 +224,7 @@ impl Link {
 
     /// Zapis `len` bajtow spod `off` naszego bufora pod ten sam offset u sasiada.
     ///
-    /// `signaled` decyduje o wpisie do kolejki ukonczen — przy strumieniu
+    /// `signaled` decyduje o wpisie do kolejki ukonczen - przy strumieniu
     /// zapisow sygnalizuje sie co n-ty, inaczej CQ sie przepelnia.
     pub fn write(&self, off: u64, len: u32, wr_id: u64, signaled: bool) -> Result<()> {
         let rc = unsafe {
@@ -260,7 +260,7 @@ impl Link {
         Ok(n)
     }
 
-    /// Czeka na `count` ukonczen, kręcąc się w miejscu — na tej sciezce chodzi
+    /// Czeka na `count` ukonczen, kręcąc się w miejscu - na tej sciezce chodzi
     /// o opoznienie, wiec nie ma tu usypiania.
     pub fn wait(&self, count: i32) -> Result<()> {
         let mut left = count;

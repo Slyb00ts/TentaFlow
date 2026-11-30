@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/control.rs — control-channel payloads (§5)
+// File: protocol/control.rs - control-channel payloads (§5)
 // Purpose: typed CBOR payloads for handshake (§5.1), lifecycle (§5.2) and
 // flow control (§5.3). Maps use integer keys (canonical compact form);
 // free-form `map<tstr, Value>` lives in `CborMap` with bytewise key sort.
@@ -69,7 +69,7 @@ impl<'b, C> Decode<'b, C> for CborMap {
 }
 
 // -----------------------------------------------------------------------------
-// §5.1 Handshake — Capability, AuthContext, CreditBudget, ServerLimits, Resume*
+// §5.1 Handshake - Capability, AuthContext, CreditBudget, ServerLimits, Resume*
 // -----------------------------------------------------------------------------
 
 /// Capability descriptor (§5.1).
@@ -542,7 +542,7 @@ pub struct ProtocolReject {
 }
 
 // -----------------------------------------------------------------------------
-// §5.2 Lifecycle — Heartbeat, SessionEnd, CapabilityRevoked, RateLimitUpdate
+// §5.2 Lifecycle - Heartbeat, SessionEnd, CapabilityRevoked, RateLimitUpdate
 // -----------------------------------------------------------------------------
 
 /// Heartbeat (0x0510): empty payload, timing source = envelope.ts_ms.
@@ -726,7 +726,7 @@ pub struct RateLimitUpdate {
 }
 
 // -----------------------------------------------------------------------------
-// §5.3 Flow control — CreditGrant, Backpressure, QueueDepth
+// §5.3 Flow control - CreditGrant, Backpressure, QueueDepth
 // -----------------------------------------------------------------------------
 
 string_enum! {
@@ -789,7 +789,7 @@ pub struct QueueDepth {
 }
 
 // -----------------------------------------------------------------------------
-// ControlPayload — tagged union over §5 messages
+// ControlPayload - tagged union over §5 messages
 // -----------------------------------------------------------------------------
 
 /// Wire tags for control-channel payloads (§5).

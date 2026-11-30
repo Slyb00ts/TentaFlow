@@ -1,4 +1,4 @@
-// ===== File: project_studio/project_db.rs — pool cache for per-project project.db files =====
+// ===== File: project_studio/project_db.rs - pool cache for per-project project.db files =====
 //
 // Every project stores its content (sources, files, ingest jobs, activity,
 // settings, tags) in its own SQLite file `<dir_path>/project.db`. This module
@@ -67,7 +67,7 @@ fn now_ms() -> i64 {
 
 /// Validates a project id used as a registry key and (indirectly) a path
 /// component. Project ids are server-minted UUIDv4 (lowercase hex + hyphens);
-/// anything outside `[a-z0-9-]` — in particular `/`, `\` and `..` — is
+/// anything outside `[a-z0-9-]` - in particular `/`, `\` and `..` - is
 /// rejected so a hostile wire value can never traverse out of the projects
 /// tree, even though `dir_path` itself is read from the registry and never
 /// recomputed from the id.
@@ -100,7 +100,7 @@ fn registered_dir(project_id: &str) -> Result<String> {
 
 /// Returns the pool for `project_id`, opening `<dir_path>/project.db` when it
 /// is not cached. `dir_path` is read from the central registry (single source
-/// of truth — NOT recomputed from the id), migrations run on every fresh open
+/// of truth - NOT recomputed from the id), migrations run on every fresh open
 /// and the resulting schema version is mirrored into
 /// `projects.schema_version_cache`.
 pub fn open(project_id: &str) -> Result<DbPool> {
@@ -176,7 +176,7 @@ pub fn open(project_id: &str) -> Result<DbPool> {
     }
 
     // Fresh open only: close jobs orphaned by a restart, then GC stale upload
-    // parts and unreferenced blobs — both need the pool but must not observe a
+    // parts and unreferenced blobs - both need the pool but must not observe a
     // half-initialised registry entry.
     super::ingest::recover_orphaned_jobs(&pool);
     super::ingest::cleanup_files_dir(&pool, Path::new(&dir_path));
@@ -235,7 +235,7 @@ pub(crate) fn open_pool_at(dir: &Path) -> Result<(DbPool, i64)> {
 
 /// Project id of a pool handed out by [`open`]. A `DbPool` carries no path, so
 /// pointer identity against this cache is the only way back from a handle to
-/// its project — the terminal-run path (`schedules::settle`) has nothing else
+/// its project - the terminal-run path (`schedules::settle`) has nothing else
 /// to resolve a notification target from.
 pub fn project_id_of(pool: &DbPool) -> Option<String> {
     let key = Arc::as_ptr(pool) as usize;
@@ -431,7 +431,7 @@ CREATE TABLE tags (
 
 /// F2: manual test cases + versions + tags, suites, runs with pinned item
 /// snapshots, tasks/defects with comments and agent generation runs. Cases
-/// carry `review_state` — agent output stays 'pending' (hidden everywhere)
+/// carry `review_state` - agent output stays 'pending' (hidden everywhere)
 /// until review. Run items snapshot case_version + case_title, steps copy
 /// action/expected from the case content, so later edits never mutate a
 /// running execution.
@@ -712,7 +712,7 @@ CREATE INDEX idx_run_items_assignee ON test_run_items(assigned_to, status);
 
 /// F4: run schedules with their trigger history and ML Studio links.
 ///
-/// Pure additive migration — no table is rebuilt, because no existing CHECK
+/// Pure additive migration - no table is rebuilt, because no existing CHECK
 /// changes: `test_runs.run_type` has never been constrained (so the new 'perf'
 /// schedules write it freely) and `tasks.status` already allows exactly the
 /// four kanban columns.

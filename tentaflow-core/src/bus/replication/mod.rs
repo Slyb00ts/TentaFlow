@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/mod.rs — M2 replication & failover (PLAN-M2)
+// File: bus/replication/mod.rs - M2 replication & failover (PLAN-M2)
 // =============================================================================
 //
 // Wave 0 (coordinator): only `frames.rs` (the frozen wire contract, PLAN-M2
@@ -8,17 +8,17 @@
 // hold is wave-1 work, one file per agent, all building against `frames.rs`
 // and against `tentaflow_bus::Partition`'s contract (PLAN-M2 §1a) read-only:
 //
-//   leader.rs    (agent RL) — leader-side feeder/ACK bookkeeping/ISR.
-//   follower.rs  (agent RF) — follower-side stream handling, Truncate,
+//   leader.rs    (agent RL) - leader-side feeder/ACK bookkeeping/ISR.
+//   follower.rs  (agent RF) - follower-side stream handling, Truncate,
 //                             leader-lease watchdog.
-//   election.rs  (agent EL) — promotion state machine (LeoQuery, majority,
+//   election.rs  (agent EL) - promotion state machine (LeoQuery, majority,
 //                             epoch monotonicity).
-//   manager.rs   (agent EL) — `ReplicationManager`, the
+//   manager.rs   (agent EL) - `ReplicationManager`, the
 //                             `bus::ReplicationCoordinator` implementor,
 //                             ALPN_BUS dial/accept lifecycle.
-//   metrics.rs   (agent RL) — replication gauges/counters.
+//   metrics.rs   (agent RL) - replication gauges/counters.
 //
-// None of those are declared here yet — adding `pub mod leader;` etc.
+// None of those are declared here yet - adding `pub mod leader;` etc.
 // before the corresponding file exists would not compile, and this module
 // is deliberately left buildable with just the two wave-0 files so every
 // other wave-0 deliverable (which depends on `tentaflow-core` compiling as

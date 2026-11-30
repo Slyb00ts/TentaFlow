@@ -151,7 +151,7 @@ fn has_utf8_multibyte(bytes: &[u8]) -> bool {
 
 /// A BOM names its encoding. Without one the file is UTF-8 when it is valid
 /// UTF-8. Excel's "CSV" of a Polish machine is Windows-1250, so bytes that are
-/// not valid UTF-8 are read as Windows-1250 — but only when that reading is
+/// not valid UTF-8 are read as Windows-1250 - but only when that reading is
 /// safe: no byte Windows-1250 leaves undefined, and no well-formed UTF-8
 /// multibyte sequence anywhere (a file that mixes both encodings would be
 /// decoded into wrong letters, silently). Anything else is a typed error.
@@ -360,7 +360,7 @@ fn ensure_sheet_bounded(source: impl Read) -> Result<(), FileError> {
 }
 
 /// Inflates every entry of the workbook once, counting the bytes that really
-/// come out — the sizes the archive declares are not trusted — and checks
+/// come out - the sizes the archive declares are not trusted - and checks
 /// every worksheet's extent, before calamine allocates anything.
 fn ensure_workbook_bounded(bytes: &[u8]) -> Result<(), FileError> {
     let unreadable = |detail: String| FileError::Unreadable {

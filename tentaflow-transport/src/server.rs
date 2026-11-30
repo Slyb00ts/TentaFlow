@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tentaflow-transport/src/server.rs
-// Opis: Serwer-helper — `serve_model_requests` uruchamia akceptor bidi streamow
+// Opis: Serwer-helper - `serve_model_requests` uruchamia akceptor bidi streamow
 //       i dla kazdego requestu wola `ModelHandler::handle`. Uzywany przez
 //       sidecar oraz tentaflow-core (endpoint przyjmujacy klientow .NET/WASM).
 // =============================================================================
@@ -28,7 +28,7 @@ pub enum HandleError {
     UpstreamUnavailable(String),
     #[error("handler: niewspierany request: {0}")]
     UnsupportedRequest(String),
-    #[error("handler: blad wewnetrzny: {0}")]
+    #[error("handler: błąd wewnętrzny: {0}")]
     Internal(String),
 }
 

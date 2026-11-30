@@ -1,4 +1,4 @@
-# ===== File: activation.mojo — elementwise activation kernels (SwiGLU) =====
+# ===== File: activation.mojo - elementwise activation kernels (SwiGLU) =====
 
 from std.gpu import block_dim, block_idx, thread_idx, global_idx
 from std.math import exp
@@ -26,7 +26,7 @@ def gelu_mul_f16(
 ):
     """out = gelu(gate) * up nad n kolejnymi elementami (GeGLU, rodzina Gemma).
 
-    Wariant tanh (`gelu_pytorch_tanh`), bo to on jest w referencji Gemmy — nie
+    Wariant tanh (`gelu_pytorch_tanh`), bo to on jest w referencji Gemmy - nie
     dokladny erf. Rozjazd miedzy nimi jest rzedu 1e-3 i widoczny w logitach.
     """
     i = Int(global_idx.x)
@@ -65,7 +65,7 @@ def deinterleave_gate_f16(
     """De-interleave the gated Q projection [n_heads, 2*head_dim] into query and
     gate halves: for element i (head h = i // head_dim, lane d = i % head_dim),
     qc[i] = q_full[h*2*head_dim + d], gatec[i] = q_full[h*2*head_dim + head_dim + d].
-    Pure data move (no math) — bit-identical to the per-head copy loop."""
+    Pure data move (no math) - bit-identical to the per-head copy loop."""
     i = Int(global_idx.x)
     if i < n:
         h = i // head_dim
@@ -84,7 +84,7 @@ def scale_f16(
 
     Potrzebne rodzinie Gemma, która mnoży embedding wejściowy przez
     `sqrt(hidden)`. Sama norma RMS tego nie widzi (jest niezmiennicza na skalę),
-    ale strumień rezydualny już tak — dlatego to nie jest operacja pusta.
+    ale strumień rezydualny już tak - dlatego to nie jest operacja pusta.
     """
     i = Int(global_idx.x)
     if i < n:
@@ -138,7 +138,7 @@ def cast_f32_f16(
 
     Tensor parallel sumuje wyniki cząstkowe projekcji `down` w f32, bo dodawanie
     w f16 gubiłoby bity przy każdej karcie. Strumień rezydualny silnika jest
-    natomiast f16 — ten kernel jest jedynym miejscem, gdzie te dwie
+    natomiast f16 - ten kernel jest jedynym miejscem, gdzie te dwie
     reprezentacje się spotykają.
     """
     i = Int(global_idx.x)
@@ -153,8 +153,8 @@ def residual_add_f16(
 ):
     """h += delta over n elements, summed in f32 and rounded once.
 
-    The catalogue had every FUSED form of this — `rmsnorm_residual_f16`,
-    `gemv_residual_*` — because the engine hand-fuses the residual add into
+    The catalogue had every FUSED form of this - `rmsnorm_residual_f16`,
+    `gemv_residual_*` - because the engine hand-fuses the residual add into
     whichever kernel touches the stream next. A vocabulary of separate
     operations needs the unfused one, and this is it.
 
@@ -178,7 +178,7 @@ def add_f32_out_f16(
     Ogon podziału kolumnowego na dwie karty: suma cząstkowa karty zbierającej
     plus przysłana suma drugiej karty, od razu zawężona do f16 strumienia
     rezydualnego. Osobne dodawanie i osobne zawężenie to były dwa uruchomienia na
-    warstwę, czyli 130 na token — przy zmierzonym narzucie rzędu 4,5 us na
+    warstwę, czyli 130 na token - przy zmierzonym narzucie rzędu 4,5 us na
     uruchomienie to więcej niż cała wymiana aktywacji między kartami.
     """
     i = Int(global_idx.x)
@@ -197,7 +197,7 @@ def all_reduce_sum_out_f16(
     The tail of a row-parallel projection: every rank holds one f32 partial per
     element, every rank adds ALL of them and rounds once. `sources` is a pointer
     TABLE in device memory, so the work per reduction point does not grow with
-    the number of ranks — one launch covers one rank exactly as well as eight.
+    the number of ranks - one launch covers one rank exactly as well as eight.
     This is what the previous shape got wrong: one rank cast, two ranks used a
     fused add, and three or more ran N-1 dependent adds into a private
     accumulator plus a separate cast, which on four cards cost three launches
@@ -210,7 +210,7 @@ def all_reduce_sum_out_f16(
     launcher contract.
 
     The bulk loop folds four sources per turn. Every source costs two dependent
-    global loads — the table entry, then the element — so with many ranks a
+    global loads - the table entry, then the element - so with many ranks a
     one-at-a-time walk would leave the peer reads serialised behind each other.
     """
     i = Int(global_idx.x)

@@ -1,4 +1,4 @@
-// ===== File: dtype.rs — scalar element types used across HAL, formats and kernels =====
+// ===== File: dtype.rs - scalar element types used across HAL, formats and kernels =====
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ pub enum DType {
     BF16,
     F8E4M3,
     F8E5M2,
-    /// Skala blokowa FP8 bez mantysy (sam wykładnik) — DeepSeek V4 trzyma w
+    /// Skala blokowa FP8 bez mantysy (sam wykładnik) - DeepSeek V4 trzyma w
     /// niej skale wag FP8.
     F8E8M0,
     F64,

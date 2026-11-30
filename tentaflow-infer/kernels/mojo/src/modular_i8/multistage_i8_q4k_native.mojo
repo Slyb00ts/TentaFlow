@@ -11,7 +11,7 @@
 # limitations under the License.
 # ===----------------------------------------------------------------------=== #
 #
-# NATIVE-LAYOUT Q4_K int8 multistage GEMM — reads the raw GGUF `block_q4_K`
+# NATIVE-LAYOUT Q4_K int8 multistage GEMM - reads the raw GGUF `block_q4_K`
 # superblock bytes IN-KERNEL, so it needs NO separate weight copy: it consumes
 # the EXACT same `DevWeight::Q4K.buf` bytes the decode dp4a GEMV reads (true 1×
 # VRAM). Derived from the earlier PACKED variant (Finding O), but the
@@ -23,7 +23,7 @@
 #   low nibble and col b+32 in its high nibble).
 #
 # The native qs bytes are read directly from global memory (32 bytes per row per
-# BK=64 k-tile — the same byte count as the packed variant), de-interleaved into
+# BK=64 k-tile - the same byte count as the packed variant), de-interleaved into
 # the plain int8 tile the s8 mma consumes (b_swizzle=False → straight row-major
 # write). The per-32-block f16 scales `dsc[kb]=d·sc[kb]`, `dm[kb]=dmin·m[kb]` are
 # computed IN-KERNEL from the native block header (get_scale_min_k4), not read
@@ -454,7 +454,7 @@ def multistage_gemm_q4k_native_kernel[
         a_smem, IteratorTypeA.linear_uint_type(a_smem_size)
     )
 
-    # B smem: double-buffered unpacked int8 [2*BN, BK] (no packed staging — the
+    # B smem: double-buffered unpacked int8 [2*BN, BK] (no packed staging - the
     # native qs bytes are read straight from global into these buffers).
     var b_smem = (a_smem + a_smem_size).bitcast[Scalar[a_type]]()
     comptime b_smem_size: Int = 2 * BN * BK

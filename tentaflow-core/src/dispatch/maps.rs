@@ -1,11 +1,11 @@
 // =============================================================================
-// File: dispatch/maps.rs — shared map: places, scenes and device placement
+// File: dispatch/maps.rs - shared map: places, scenes and device placement
 // =============================================================================
 //
 // `MessageBody::MapBody` is the control plane of the persistent map: the places
 // an organization manages, the reconstructions inside them, which node owns
 // each one and which device may write into it. Geometry never passes through
-// here — chunks live on the owning node's disk and reach a viewer over the
+// here - chunks live on the owning node's disk and reach a viewer over the
 // `map:` stream.
 //
 // Every handler is org-scoped and answers `NotFound` for a row of another
@@ -236,7 +236,7 @@ fn scene_delete(
             .map_err(db_error)?
     {
         return Err(ProtocolError::bad_request(
-            "the scene still holds mapped geometry — confirm the deletion",
+            "the scene still holds mapped geometry - confirm the deletion",
         ));
     }
     crate::db::repository::map_scene_delete(&ctx.state.db, &org.org_id, scene_id)
@@ -385,7 +385,7 @@ fn device_unassign(
     }))
 }
 
-// `#[handler]` registers the family name, which no frame carries —
+// `#[handler]` registers the family name, which no frame carries -
 // `variant_name_of` reports the concrete request variant, so each one needs its
 // own registry entry pointing at the same dispatch wrapper. The tier is
 // `UserSession` for all of them; the permission check inside the handler is the
@@ -424,7 +424,7 @@ mod tests {
     use std::collections::HashSet;
     use tentaflow_protocol::SessionAuth;
 
-    /// The organization the fixture database really has — the capture journal
+    /// The organization the fixture database really has - the capture journal
     /// has an FK on `org_id`, so an invented tenant fails every write.
     const ORG: &str = crate::services::org::DEFAULT_ORG_ID;
 
@@ -533,7 +533,7 @@ mod tests {
         }
     }
 
-    /// An operator places devices but does not create or delete places — that
+    /// An operator places devices but does not create or delete places - that
     /// is an organization-wide decision.
     #[test]
     fn an_operator_places_devices_but_owns_no_places() {
@@ -541,7 +541,7 @@ mod tests {
         let site = created_site(&admin, "Hala");
         let scene = created_scene(&admin, &site.site_id, "Parter");
 
-        // Same node and database as the admin — a fresh fixture would refuse
+        // Same node and database as the admin - a fresh fixture would refuse
         // for the trivial reason that it has no scenes.
         let operator = with_perms(&admin, &["map.read", "map.write"]);
         assert_eq!(
@@ -579,7 +579,7 @@ mod tests {
         let site = created_site(&admin, "Hala");
         let scene = created_scene(&admin, &site.site_id, "Parter");
 
-        // The SAME node and database, a different tenant — a stranger with his
+        // The SAME node and database, a different tenant - a stranger with his
         // own state would find nothing for the trivial reason that his database
         // is empty, which proves nothing.
         let mut stranger = admin.clone();

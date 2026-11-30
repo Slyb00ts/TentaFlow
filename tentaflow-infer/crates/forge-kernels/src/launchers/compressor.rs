@@ -1,8 +1,8 @@
-// ===== File: compressor.rs — launchery kompresora kontekstu =====
+// ===== File: compressor.rs - launchery kompresora kontekstu =====
 use super::*;
 
 impl Kernels {
-    /// `acc += src` w f32 — kodowanie pozycji kompresora jest w checkpoincie
+    /// `acc += src` w f32 - kodowanie pozycji kompresora jest w checkpoincie
     /// zapisane w tej precyzji.
     pub fn compressor_add_ape_f32(
         &self,
@@ -100,7 +100,7 @@ impl Kernels {
     }
 
     /// Wagi hyper-connections: redukcja, rozprowadzenie i macierz mieszająca po
-    /// Sinkhornie. Jeden wątek na token — macierz ma `hc * hc` elementów.
+    /// Sinkhornie. Jeden wątek na token - macierz ma `hc * hc` elementów.
     #[allow(clippy::too_many_arguments)]
     pub fn hc_sinkhorn_f32(
         &self,

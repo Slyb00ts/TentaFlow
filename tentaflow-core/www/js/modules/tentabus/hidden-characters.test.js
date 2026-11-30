@@ -1,5 +1,5 @@
 // =============================================================================
-// File: hidden-characters.test.js — the dashboard's list equals the server's
+// File: hidden-characters.test.js - the dashboard's list equals the server's
 // =============================================================================
 // `src/bus/schema_registry/hidden_characters.json` is the table the Rust screen
 // reads. Every code point is classified here and must agree with it, name

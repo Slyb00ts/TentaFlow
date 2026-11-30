@@ -9,7 +9,7 @@
     "cpu_sampling_hz": 99,
     "target": "SystemWide",
     "duration_seconds": 298,
-    "label": "Stable Diffusion XL — full pipeline"
+    "label": "Stable Diffusion XL - full pipeline"
   },
   "t0_monotonic_ns": 18204000000000,
   "t0_wallclock_unix_ns": 1745798582000000000,
@@ -21,7 +21,7 @@
     "tolerance_ns": 5000000
   },
   "warnings": [
-    "rapl.power: EPERM — sudo refused for /sys/class/powercap/intel-rapl",
+    "rapl.power: EPERM - sudo refused for /sys/class/powercap/intel-rapl",
     "intel.gpu_top: kernel-level metrics unavailable (engine util only)"
   ],
   "names": [
@@ -209,7 +209,7 @@
       }
     ],
     "power_domains": {
-      "_doc": "rapl.power skipped — these readings come from synthesized aggregation. Real fixtures should mark domains absent so banner-degraded shows.",
+      "_doc": "rapl.power skipped - these readings come from synthesized aggregation. Real fixtures should mark domains absent so banner-degraded shows.",
       "synthesized": true,
       "CpuPkg":   [40, 56, 72, 84, 96, 104, 112, 118, 122, 124, 122, 118, 110, 100, 92, 96, 104, 112, 118, 124, 126, 124, 120, 114, 106, 98, 92, 86, 80, 76, 74, 78, 86, 94, 102, 110, 116, 120, 124, 120, 114, 106, 98, 90, 84, 78, 74, 70, 66, 70, 76, 82, 88, 92, 94, 92, 86, 78, 68, 56],
         "Dram":     [6, 8, 10, 12, 14, 14, 16, 16, 18, 18, 18, 16, 14, 14, 12, 14, 14, 16, 16, 18, 18, 18, 16, 16, 14, 14, 12, 12, 10, 10, 10, 10, 12, 14, 14, 16, 16, 18, 18, 16, 16, 14, 14, 12, 10, 10, 10, 8, 8, 8, 10, 10, 12, 12, 14, 12, 12, 10, 8, 6]

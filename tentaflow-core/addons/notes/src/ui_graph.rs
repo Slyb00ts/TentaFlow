@@ -3,7 +3,7 @@
 // Purpose: Graph view of the Notes addon (mockup n02). Three columns:
 //          filters (260px) | RelationGraph canvas (grows) | node detail
 //          (300px, Inspector slot). Nodes and edges are built from the
-//          addon's OWN SQLite through the read ACL (db::graph_*) — Cozo is
+//          addon's OWN SQLite through the read ACL (db::graph_*) - Cozo is
 //          the PPR/traversal store, never a bypass of note access control.
 //          Everything except the detail slot is state-driven: filter and
 //          selection changes go out as StatePatch, so the force layout in
@@ -35,10 +35,10 @@ use crate::ui::{
 
 pub const SLOT_DETAIL: &str = "graph-detail";
 
-/// Component cap of tf-relation-graph (max_nodes) — the build prunes to it.
+/// Component cap of tf-relation-graph (max_nodes) - the build prunes to it.
 pub const MAX_GRAPH_NODES: usize = 500;
 
-/// RelationGraph wire tag (catalog §0x0703 — FieldMap-validated, no typed
+/// RelationGraph wire tag (catalog §0x0703 - FieldMap-validated, no typed
 /// struct in the spec).
 const RELATION_GRAPH_TAG: u16 = 0x0703;
 
@@ -67,7 +67,7 @@ fn count_path(key: &str) -> String {
 }
 
 // =============================================================================
-// Pure graph build — filters, BFS depth, node cap. Unit-tested natively.
+// Pure graph build - filters, BFS depth, node cap. Unit-tested natively.
 // =============================================================================
 
 /// Raw ACL-passed rows the view is built from.
@@ -149,11 +149,11 @@ pub struct GraphView {
     pub edges: Vec<GEdge>,
     /// Node count BEFORE the 500 cap ("pokazano X z Y").
     pub total_nodes: usize,
-    /// Accessible note counts per bucket [mine, shared, group, org] —
+    /// Accessible note counts per bucket [mine, shared, group, org] -
     /// independent of the scope toggles.
     pub scope_counts: [usize; 4],
     /// Entity/note counts per type [person, project, company, topic, note]
-    /// among the scope-kept notes — independent of the type checkboxes.
+    /// among the scope-kept notes - independent of the type checkboxes.
     pub type_counts: [usize; 5],
 }
 
@@ -204,7 +204,7 @@ fn type_enabled(f: &GraphFilters, entity_type: &str) -> bool {
 
 /// Builds the view: scope/type filters → edges → optional BFS neighbourhood
 /// of the selected node → 500-node cap by recency. ACL is NOT re-checked
-/// here — the input rows already passed it in db.rs; edges additionally
+/// here - the input rows already passed it in db.rs; edges additionally
 /// require both endpoints present, so a filtered-out or inaccessible note
 /// can never appear through a link.
 pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
@@ -280,7 +280,7 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
     }
     let node_ids: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
 
-    // Edges — mention (note→entity) plus deduped note↔note links.
+    // Edges - mention (note→entity) plus deduped note↔note links.
     let mut edges: Vec<GEdge> = Vec::new();
     if f.note {
         for (note_id, entity_id, etype) in &mention_pairs {
@@ -318,7 +318,7 @@ pub fn build_graph(input: &GraphInput, f: &GraphFilters) -> GraphView {
                 continue;
             }
             let dashed = l.kind == "similar";
-            // The weight slider hides weak SEMANTIC edges only — entity and
+            // The weight slider hides weak SEMANTIC edges only - entity and
             // manual links carry explicit intent and always stay.
             if dashed && l.weight < f.min_weight {
                 continue;
@@ -556,7 +556,7 @@ fn data_state_entries(view: &GraphView, sess: &Session) -> Vec<StateEntry> {
     entries
 }
 
-/// StatePatch with fresh nodes/edges/counter/counts + selection — everything
+/// StatePatch with fresh nodes/edges/counter/counts + selection - everything
 /// the state-bound graph UI needs after a filter or selection change.
 pub fn push_graph_data(view: &GraphView, sess: &Session) {
     let mut ops: Vec<PatchOp> = data_state_entries(view, sess)
@@ -720,7 +720,7 @@ fn filters_panel() -> Component {
             content: vec![text_c(
                 "g-acl-text",
                 lit(
-                    "Graf zawiera wyłącznie notatki, do których masz dostęp — powiązania \
+                    "Graf zawiera wyłącznie notatki, do których masz dostęp - powiązania \
                      z cudzymi prywatnymi notatkami nie istnieją w Twoim widoku.",
                 ),
                 TextStyle::Caption,
@@ -803,7 +803,7 @@ fn legend_row(id: &str, label: &str) -> Component {
     text_c(id, lit(label), TextStyle::Caption, Some(Tone::Muted))
 }
 
-/// The RelationGraph component (hand-built FieldMap — the catalog defines
+/// The RelationGraph component (hand-built FieldMap - the catalog defines
 /// §0x0703 without a typed spec struct).
 fn relation_graph_component() -> Component {
     let nodes_path = encode_to_value(&state_path(SP_G_NODES)).expect("StatePath encode");
@@ -835,7 +835,7 @@ fn relation_graph_component() -> Component {
     }
 }
 
-/// Counter pill of the topbar (graph mode only — visibility bound by ui.rs).
+/// Counter pill of the topbar (graph mode only - visibility bound by ui.rs).
 pub fn topbar_counter_pill() -> Component {
     Chip {
         variant: ChipVariant::Soft,
@@ -851,7 +851,7 @@ pub fn topbar_counter_pill() -> Component {
     .expect("Chip encode")
 }
 
-/// Gradient app tile from the mockup topbar — Avatar Icon with primary tone.
+/// Gradient app tile from the mockup topbar - Avatar Icon with primary tone.
 pub fn app_icon_tile() -> Component {
     Avatar {
         source: AvatarRef::Icon {
@@ -963,7 +963,7 @@ pub fn graph_view_component() -> Component {
     }]);
     let canvas = canvas.into_component("g-col-canvas").expect("Box encode");
 
-    // Detail rail — Inspector holds the only slot of this mode.
+    // Detail rail - Inspector holds the only slot of this mode.
     let inspector = Inspector {
         title: lit("Szczegóły"),
         content_slot: SLOT_DETAIL.to_string(),
@@ -1549,7 +1549,7 @@ pub fn refresh_after_change(ctx: &UserCtx, sess: &mut Session) -> JsonValue {
     if !sess.g_selected.is_empty() && !view.nodes.iter().any(|n| n.id == sess.g_selected) {
         sess.g_selected.clear();
         crate::ui::store_session(sess);
-        // The selection anchor is gone — rebuild without the BFS restriction.
+        // The selection anchor is gone - rebuild without the BFS restriction.
         return refresh_after_change(ctx, sess);
     }
     push_graph_data(&view, sess);
@@ -1623,7 +1623,7 @@ pub fn action_graph_deselect(ctx: &UserCtx, sess: &mut Session) -> JsonValue {
 }
 
 // =============================================================================
-// Tests — pure graph build (no host fns on the native target)
+// Tests - pure graph build (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]
@@ -1670,7 +1670,7 @@ mod tests {
     fn inaccessible_note_produces_no_node_and_no_edge() {
         // ACL scenario: note "x" is NOT in the input (db.rs never returned
         // it), yet a mention and links still point at it. Nothing about "x"
-        // may surface — no node, no dangling edge.
+        // may surface - no node, no dangling edge.
         let input = GraphInput {
             notes: vec![note("a", "mine", 10)],
             mentions: vec![mention("a", "e1", "person"), mention("x", "e2", "company")],
@@ -1841,7 +1841,7 @@ mod tests {
         let mut notes: Vec<GraphNoteRow> = (0..600)
             .map(|i| note(&format!("z{i:04}"), "mine", 1000 + i as i64))
             .collect();
-        // The selected note is the OLDEST — recency alone would prune it.
+        // The selected note is the OLDEST - recency alone would prune it.
         notes.push(note("old", "mine", 0));
         let input = GraphInput {
             notes,
@@ -1851,7 +1851,7 @@ mod tests {
         let f = GraphFilters {
             selected: "n:old".to_string(),
             // Depth restriction would trivially keep it; disable by selecting
-            // a node with no edges (BFS keeps just the node) — so the cap
+            // a node with no edges (BFS keeps just the node) - so the cap
             // path is what proves the guarantee here.
             depth: 3,
             org: true,

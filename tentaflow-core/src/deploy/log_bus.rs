@@ -86,7 +86,7 @@ pub fn now_ms() -> i64 {
 }
 
 // ---------------------------------------------------------------------------
-// Emit helpers — shared between deploy::runner and deploy::redeploy. Same
+// Emit helpers - shared between deploy::runner and deploy::redeploy. Same
 // semantics: append to deployments.log_tail AND broadcast to live subscribers.
 // ---------------------------------------------------------------------------
 

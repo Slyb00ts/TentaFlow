@@ -18,7 +18,7 @@ fi
 
 CLANG_RT_DIR=$(dirname "$(xcrun --toolchain default -f clang)")/../lib/clang
 
-# Preferuj krotka, czysto numeryczna nazwe (np. "21") — to tam faktycznie siedza
+# Preferuj krotka, czysto numeryczna nazwe (np. "21") - to tam faktycznie siedza
 # pliki; warianty typu "21.0.0" to symlinki, ktore moga zniknac przy upgrade.
 CLANG_VERSION=$(ls "$CLANG_RT_DIR" 2>/dev/null | grep -E '^[0-9]+$' | sort -V | tail -1)
 
@@ -33,11 +33,11 @@ if [ -z "$CLANG_VERSION" ]; then
 fi
 
 # Sprawdz czy trzeba cokolwiek zmieniac (idempotent).
-# Regex musi lapac zarowno "21" jak i "21.0.0" — oba sa legalne nazwy katalogow.
+# Regex musi lapac zarowno "21" jak i "21.0.0" - oba sa legalne nazwy katalogow.
 CURRENT=$(grep -oE 'clang/[0-9][0-9.]*/lib/darwin' "$PBXPROJ" | head -1 | cut -d/ -f2)
 
 if [ "$CURRENT" = "$CLANG_VERSION" ]; then
-    echo "pbxproj juz uzywa clang/$CLANG_VERSION — nic do zrobienia"
+    echo "pbxproj juz uzywa clang/$CLANG_VERSION - nic do zrobienia"
     exit 0
 fi
 

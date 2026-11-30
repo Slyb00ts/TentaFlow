@@ -212,7 +212,7 @@ test('"Dodaj wzór": formats from the server, a taken name and a broken text kee
   pick(win.querySelector('[data-role="compat"]'), 'full');
   assert.equal(win.querySelector('[data-role="compat"]').getAttribute('hint'), 'Oba warunki naraz. Sprawdzane, gdy ktoś doda kolejną wersję.');
   assert.equal(save.hasAttribute('disabled'), false);
-  assert.equal(norm(win.querySelector('[data-role="impact"]').textContent), 'Co się stanie po dodaniu: powstanie wzór skierowanie (JSON Schema), wersja 1. Żaden topik go jeszcze nie używa — wybierzesz go w ustawieniach topiku.');
+  assert.equal(norm(win.querySelector('[data-role="impact"]').textContent), 'Co się stanie po dodaniu: powstanie wzór skierowanie (JSON Schema), wersja 1. Żaden topik go jeszcze nie używa - wybierzesz go w ustawieniach topiku.');
   save.click();
   await tick();
   assert.deepEqual(sent, [{ instanceId: 'tentabus-1a2b3c4d', subject: 'skierowanie', schemaType: 'json_schema', schemaText: V1, compatibility: 'full' }]);
@@ -266,7 +266,7 @@ test('"Nowa wersja": starts from the newest text, says the difference, is refuse
   });
   const text = win.querySelector('[data-role="text"]');
   assert.equal(text.value, V1);
-  assert.equal(text.getAttribute('label'), 'Tekst wzoru — wersja 3');
+  assert.equal(text.getAttribute('label'), 'Tekst wzoru - wersja 3');
   assert.ok(win.querySelector('[data-act="save"]').hasAttribute('disabled'), 'the same text adds nothing');
   const next = JSON.stringify({ ...JSON.parse(V1), required: ['pacjent', 'termin', 'lekarz'], properties: { ...JSON.parse(V1).properties, lekarz: { type: 'string' } } });
   type(text, next);
@@ -283,7 +283,7 @@ test('"Nowa wersja": starts from the newest text, says the difference, is refuse
   closeAll();
   const reopened = openSchemaVersion({ instanceId: 'i', subject: wizyta, latestText: V1, draftText: next, register: async () => ({ version: 3, deduplicated: false }), describeError: String, onAdded: () => {}, onDraft: () => {} });
   assert.equal(reopened.querySelector('[data-role="text"]').value, next);
-  assert.match(reopened.querySelector('.tb-explain-box').textContent, /To tekst z poprzedniego otwarcia tego okna — nie został dodany jako wersja\./);
+  assert.match(reopened.querySelector('.tb-explain-box').textContent, /To tekst z poprzedniego otwarcia tego okna - nie został dodany jako wersja\./);
 });
 
 test('"Nowa wersja": the question before closing a changed draft says the text is kept, because it is', async () => {
@@ -402,7 +402,7 @@ test('the note after "Dodaj wzór" says what the server did: a new pattern, a ve
   assert.equal(version.tone, 'warning');
   assert.equal(version.title, 'Wzór wizyta już istniał');
   assert.match(version.text, /jako wersja 4/);
-  assert.match(addedNotice({ subject: 'wizyta', schemaType: 'json_schema', version: 3, deduplicated: true }).text, /\(wersja 3\) — nic się nie zmieniło/);
+  assert.match(addedNotice({ subject: 'wizyta', schemaType: 'json_schema', version: 3, deduplicated: true }).text, /\(wersja 3\) - nic się nie zmieniło/);
 });
 
 test('Escape on a changed draft asks once; "Anuluj" asks too', async () => {
@@ -544,7 +544,7 @@ test('"Nowa wersja" of an HL7 profile: "Usuń OBX-8 i dodaj wersję" removes the
   const button = win.querySelector('[data-act="drop-required"]');
   assert.ok(button, 'the refusal offers the fix');
   assert.equal(norm(button.textContent), 'Usuń OBX-8 i dodaj wersję');
-  assert.match(norm(win.querySelector('[data-role="error"]').textContent), /Opis wzoru zostanie bez zmian — popraw go, jeśli wspominał usunięte pola\./, 'the description is kept, and the window says so before the click');
+  assert.match(norm(win.querySelector('[data-role="error"]').textContent), /Opis wzoru zostanie bez zmian - popraw go, jeśli wspominał usunięte pola\./, 'the description is kept, and the window says so before the click');
   button.click();
   await tick();
   assert.equal(sent.length, 2);
@@ -649,7 +649,7 @@ test('a refused HL7 profile text says in plain words what is wrong, the server\'
     ['not a valid HL7 v2 profile: unknown field `required`, expected one of `description`, `required_segments`, `required_fields` at line 1 column 11', /W profilu nie ma klucza „required”\. Dozwolone są: description, required_segments i required_fields\./],
     ["required_fields lists 'PID-3' more than once", /„PID-3” jest na liście wymaganych pól więcej niż raz\. Zostaw jedno wystąpienie\./],
     ["required_segments lists 'PID' more than once", /na liście wymaganych segmentów/],
-    ['required_fields lists 513 entries, exceeding the 512-entry limit', /Lista ma za dużo pozycji — najwyżej 512\./],
+    ['required_fields lists 513 entries, exceeding the 512-entry limit', /Lista ma za dużo pozycji - najwyżej 512\./],
     ['description exceeds 1000 characters', /Opis jest za długi/],
     ['not a valid HL7 v2 profile: invalid type: string "x", expected a sequence at line 1 column 20', /Tekst nie jest profilem HL7 v2\./],
   ];
@@ -1127,7 +1127,7 @@ test('a refused Thrift version names the field, the type, the enum value or the 
   );
   assert.match(
     reason('backward', `${backwardLead}<root>: the old schema is written in the binary protocol, the new one in the compact protocol`),
-    /stary wzór jest zapisany w protokole binary, nowy w protokole compact — danych zapisanych jednym nie da się odczytać drugim\..*Zostaw protokół poprzedniej wersji/,
+    /stary wzór jest zapisany w protokole binary, nowy w protokole compact - danych zapisanych jednym nie da się odczytać drugim\..*Zostaw protokół poprzedniej wersji/,
   );
   assert.match(
     reason('forward', `${forwardLead}<root>: the old schema is written in the compact protocol, the new one in the binary protocol`),
@@ -1233,7 +1233,7 @@ test('the common characters have a plain name and the pasted-text and emoji caus
   const say = (code, name) => refused('json_schema', `the schema contains an invisible or direction-controlling character ${code} (${name}) at line 2, column 7`).text;
   assert.match(say('U+00AD', 'SOFT HYPHEN'), /U\+00AD \(miękki łącznik\)\..*często pochodzi z tekstu wklejonego z Worda lub strony WWW\. W wierszu 2, w kolumnie 7\.$/);
   assert.match(say('U+200B', 'ZERO WIDTH SPACE'), /\(spacja o zerowej szerokości\)\..*wklejonego z Worda/);
-  assert.match(say('U+200D', 'ZERO WIDTH JOINER'), /\(łącznik złączający o zerowej szerokości \(ZWJ\)\)\..*emoji złożone z kilku \(np\. 👨\u200D👩\u200D👧\) — użyj pojedynczego emoji albo zwykłego tekstu\./);
+  assert.match(say('U+200D', 'ZERO WIDTH JOINER'), /\(łącznik złączający o zerowej szerokości \(ZWJ\)\)\..*emoji złożone z kilku \(np\. 👨\u200D👩\u200D👧\) - użyj pojedynczego emoji albo zwykłego tekstu\./);
   assert.match(say('U+FEFF', 'ZERO WIDTH NO-BREAK SPACE'), /\(znacznik kolejności bajtów \(BOM\)\)/);
   assert.doesNotMatch(say('U+202E', 'RIGHT-TO-LEFT OVERRIDE'), /Worda|emoji/);
 });
@@ -1372,7 +1372,7 @@ test('a renamed rule keeps everything but the name, a rule without the name is l
   assert.equal(renamedRuleRequest('i', RULES[2], renames), null);
 });
 
-test('a renamed rule keeps a masked or hashed field masked or hashed under its new name — it is never shown as it is', () => {
+test('a renamed rule keeps a masked or hashed field masked or hashed under its new name - it is never shown as it is', () => {
   const renames = [{ from: `pac${RLO}jent`, to: 'pacjent' }, { from: `ter${RLO}min`, to: 'termin' }];
   const rule = { topic: 'wizyty', subjectType: 'group', subjectId: 'g1', direction: 'read', fields: [`pac${RLO}jent`, `ter${RLO}min`, 'lekarz'], requiredFields: [], maskedFields: [`pac${RLO}jent`], hashedFields: [`ter${RLO}min`, 'lekarz'] };
   assert.deepEqual(renamedRuleRequest('i', rule, renames), {
@@ -1383,7 +1383,7 @@ test('a renamed rule keeps a masked or hashed field masked or hashed under its n
   assert.deepEqual([renamedRuleRequest('i', old, renames).maskedFields, renamedRuleRequest('i', old, renames).hashedFields], [[], []], 'a rule from an older server has none');
 });
 
-test('"Nowa wersja" warns about the rules whose fields the new text lacks and renames the ones a correction only respelled — only when asked, and says so', async () => {
+test('"Nowa wersja" warns about the rules whose fields the new text lacks and renames the ones a correction only respelled - only when asked, and says so', async () => {
   closeAll();
   const renamed = [];
   const done = [];

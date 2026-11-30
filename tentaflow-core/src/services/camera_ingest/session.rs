@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/session.rs — per-camera session task + lifecycle
+// File: services/camera_ingest/session.rs - per-camera session task + lifecycle
 // =============================================================================
 //
 // Each camera registered with the supervisor owns one `CameraSession`. The
@@ -73,7 +73,7 @@ pub struct CameraConfig {
     pub url: String,
     pub target_fps: u32,
     pub resolution: Option<(u32, u32)>,
-    /// Owning addon id — set by `camera_add_v1` so the supervisor can
+    /// Owning addon id - set by `camera_add_v1` so the supervisor can
     /// enforce per-addon DoS quotas. `None` only in pre-quota call sites
     /// (legacy tests); global cap still applies.
     #[doc(hidden)]
@@ -82,11 +82,11 @@ pub struct CameraConfig {
     /// open streams (e.g. `fake_file` or a public RTSP camera). The RTSP
     /// connector decrypts this on each pipeline build and overlays the
     /// resulting credentials onto `url` before handing the URL to
-    /// GStreamer — `url` itself never persists credentials in plaintext.
+    /// GStreamer - `url` itself never persists credentials in plaintext.
     pub credentials_encrypted: Option<Vec<u8>>,
     /// Ręczna nadpiska wyboru dekodera. `None` = automatyczny dobór wg
     /// wykrytego sprzętu (domyślne, zalecane). Ustawienie konkretnego
-    /// wariantu wymusza go niezależnie od detekcji — przydatne do diagnostyki
+    /// wariantu wymusza go niezależnie od detekcji - przydatne do diagnostyki
     /// lub gdy operator wie lepiej niż heurystyka. `Software` wymusza zawsze
     /// działający fallback CPU. `CameraConfig` nie jest serializowany (brak
     /// derive serde), więc default „None" jest wymuszany przez konstruktory.
@@ -128,11 +128,11 @@ pub struct SnapshotData {
     pub height: u32,
     pub pixel_format: PixelFormat,
     pub timestamp_unix_ms: u64,
-    /// PTS klatki w osi mediów (nanosekundy) — propagowany z appsink do detekcji.
+    /// PTS klatki w osi mediów (nanosekundy) - propagowany z appsink do detekcji.
     pub pts_ns: Option<u64>,
     pub data: Vec<u8>,
     /// Pixel layout of `data`. `Rgb24` for every non-NVDEC path (the historical
-    /// default) — `data` is directly usable RGB. `Nv12` on the GPU-resident path
+    /// default) - `data` is directly usable RGB. `Nv12` on the GPU-resident path
     /// (Stage 3): `data` holds packed `[Y | UV]` and a consumer that needs RGB
     /// calls [`SnapshotData::rgb_data`], which converts LAZILY (only when a
     /// snapshot is actually taken, never per frame). Analysis keeps the raw NV12.
@@ -164,8 +164,8 @@ impl SnapshotData {
             DetectFrameFormat::Rgb24 => std::borrow::Cow::Borrowed(&self.data),
             DetectFrameFormat::Nv12 { .. } => {
                 // Zero-copy crops: `data` is empty (the frame was never downloaded
-                // per-frame). Download the FULL NV12 ON DEMAND here — this is the
-                // only place a snapshot actually needs the whole frame — then
+                // per-frame). Download the FULL NV12 ON DEMAND here - this is the
+                // only place a snapshot actually needs the whole frame - then
                 // convert to RGB. The analysis path never calls `rgb_data`; it
                 // reads `crops_device` directly for small per-crop downloads.
                 if self.data.is_empty() {
@@ -211,7 +211,7 @@ pub enum SessionCommand {
     /// Attach an on-demand fMP4 mux branch (Branch B) to the running
     /// pipeline and route its appsink output into the supplied publisher.
     /// Sent by the `StreamHub` factory the first time a consumer subscribes
-    /// to `camera:<id>` (or `camera:<id>#preview` — the publisher carries the
+    /// to `camera:<id>` (or `camera:<id>#preview` - the publisher carries the
     /// variant via `is_preview()`; full and preview are two independent
     /// branches on the same tee). Idempotent: if a branch of that variant is
     /// already attached the session marks the publisher unsupported (its
@@ -268,7 +268,7 @@ pub fn spawn_session(config: CameraConfig) -> Result<CameraHandle> {
         "fake_file" => spawn_fakefile_inner(config)?,
         "local_camera" | "v4l2" => spawn_local_inner(config)?,
         // MJPEG (HTTP multipart) współdzieli z RTSP pętlę sesji
-        // (reconnect/backoff/health) — spawn_rtsp_session dobiera pipeline
+        // (reconnect/backoff/health) - spawn_rtsp_session dobiera pipeline
         // i walidację URL wg `vendor`.
         "rtsp" | "mjpeg" => {
             use super::rtsp::{spawn_rtsp_session, ReconnectPolicy};
@@ -340,7 +340,7 @@ fn spawn_local_inner(
 
 /// Spawn a camera session backed by a WebRTC video track (H.264 Annex-B over
 /// `rx`). Separate from `spawn_session` because the source is a live handle, not
-/// a URL — the supervisor's backed-camera path supplies the receiver.
+/// a URL - the supervisor's backed-camera path supplies the receiver.
 pub fn spawn_webrtc_session(
     config: CameraConfig,
     rx: mpsc::Receiver<bytes::Bytes>,
@@ -378,7 +378,7 @@ pub fn spawn_webrtc_session(
     })
 }
 
-/// Wykonuje przejscie stanu pipeline'u na puli blocking — `set_state` potrafi
+/// Wykonuje przejscie stanu pipeline'u na puli blocking - `set_state` potrafi
 /// blokowac sekundami (np. teardown rtspsrc po sieci), wiec nie moze biec na
 /// watku tokio. Uchwyt pipeline'u to tani refcount (obiekt GLib), a Pipeline
 /// jest Send+Sync, wiec klon bezpiecznie przechodzi do closure.
@@ -442,7 +442,7 @@ async fn run_session(
     // and the live branch state while a consumer is subscribed. `None` for
     // File/Local sources, which do not support fMP4 streaming. Flaga `bool`
     // przy stanie gałęzi to wariant publishera (preview/full), którym sesja
-    // dopasowuje `DetachMp4Branch { preview }` — webrtc nie transkoduje, więc
+    // dopasowuje `DetachMp4Branch { preview }` - webrtc nie transkoduje, więc
     // preview jest tu passthroughem pełnej jakości (jedna gałąź naraz).
     let mut webrtc_fanout: Option<super::webrtc_source::WebRtcFanout> = None;
     let mut webrtc_mp4_branch: Option<(super::rtsp::Mp4BranchState, bool)> = None;
@@ -554,7 +554,7 @@ async fn run_session(
                     }
                     Some(SessionCommand::Restart(_new)) => {
                         // fake_file has no credentials and no remote endpoint
-                        // — a Restart signal cannot happen in the normal path
+                        // - a Restart signal cannot happen in the normal path
                         // (only rtsp sessions receive it). Treat as no-op so
                         // the match stays exhaustive and a stray signal does
                         // not crash the task.
@@ -563,7 +563,7 @@ async fn run_session(
                         // Only the live webrtc (robot camera) pipeline carries a
                         // tee for fMP4 fan-out. File/Local are synthetic or raw
                         // capture sources without an H.264 ES on the wire, so
-                        // mark the publisher unsupported — the hub-side
+                        // mark the publisher unsupported - the hub-side
                         // `init_segment()` returns None immediately instead of
                         // stalling for the full 3 s timeout window.
                         match webrtc_fanout.as_ref() {
@@ -603,7 +603,7 @@ async fn run_session(
                         }
                     }
                     Some(SessionCommand::DetachMp4Branch { preview }) => {
-                        // Wariant detach musi pasować do wariantu wpiętej gałęzi —
+                        // Wariant detach musi pasować do wariantu wpiętej gałęzi -
                         // detach od odrzuconego publishera (mark_unsupported) drugiej
                         // jakości nie może zrywać żywej gałęzi.
                         let matches_variant = webrtc_mp4_branch
@@ -621,7 +621,7 @@ async fn run_session(
                                 tracing::info!(camera_id = %cam_id, "webrtc: fMP4 branch detached");
                             }
                         }
-                        // No branch ever attached for File/Local — nothing to
+                        // No branch ever attached for File/Local - nothing to
                         // tear down. Drop arrives here on publisher destruct.
                     }
                     Some(SessionCommand::SetPrivacy(options)) => {
@@ -686,7 +686,7 @@ async fn run_session(
                     }
                     Some(SessionCommand::Snapshot(reply)) => {
                         // Wait up to 4.5s for the first frame to land (the
-                        // supervisor wrap-timeout is 5s — leave headroom).
+                        // supervisor wrap-timeout is 5s - leave headroom).
                         // We poll the mailbox + health watch so terminal
                         // Error short-circuits without waiting the full
                         // window.
@@ -709,7 +709,7 @@ async fn run_session(
                                     crops_format: f.format,
                                     detect: mailbox.get_detect(),
                                     // Zero-copy crops: pass the device handle
-                                    // through WITHOUT downloading — the analysis
+                                    // through WITHOUT downloading - the analysis
                                     // loop crops per-detection off it; `rgb_data`
                                     // downloads the full frame only on a UI
                                     // snapshot. `None` on every other path.
@@ -843,7 +843,7 @@ async fn run_session(
 /// pipeline, stopping the old one and pointing the pump at the new appsrc. The
 /// mailbox and counters are carried over, so frame history and health are
 /// continuous. On failure the session has no pipeline left and the caller ends
-/// the session — it must never keep running the OLD graph under the NEW
+/// the session - it must never keep running the OLD graph under the NEW
 /// options, which for "blur on" would publish unprocessed frames.
 #[allow(clippy::too_many_arguments)]
 async fn rebuild_webrtc_for_privacy(
@@ -953,7 +953,7 @@ fn teardown_webrtc_branch(
 
 /// After a terminal error we keep the task alive so the supervisor can
 /// observe the failure state and issue Stop in its own time. Snapshot and
-/// GetHealth must still reply (with the cached terminal status) — silently
+/// GetHealth must still reply (with the cached terminal status) - silently
 /// dropping the oneshot would force every caller to wait the supervisor's
 /// outer 5 s timeout for every probe.
 async fn drain_until_stop(
@@ -979,16 +979,16 @@ async fn drain_until_stop(
                 // camera to recover.
             }
             SessionCommand::AttachMp4Branch(pub_) => {
-                // Session is dead — attach is impossible, but the hub-side
+                // Session is dead - attach is impossible, but the hub-side
                 // `init_segment()` waiter must not block. Surface a clean
                 // failure so the WS handler sees `FactoryFailed` quickly.
                 pub_.mark_unsupported();
             }
             SessionCommand::DetachMp4Branch { .. } => {
-                // Already drained / pipeline already Null — no-op.
+                // Already drained / pipeline already Null - no-op.
             }
             SessionCommand::SetPrivacy(_) => {
-                // Session is dead — the options are read again when the
+                // Session is dead - the options are read again when the
                 // supervisor re-adds the camera.
             }
         }

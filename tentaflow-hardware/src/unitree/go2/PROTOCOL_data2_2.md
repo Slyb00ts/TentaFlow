@@ -1,4 +1,4 @@
-# Unitree Go2 WebRTC LAN protocol — `data2=2` (legacy, Go2 firmware < 1.1.15)
+# Unitree Go2 WebRTC LAN protocol - `data2=2` (legacy, Go2 firmware < 1.1.15)
 
 Reverse-engineered from `legion1581/unitree_webrtc_connect` (read-only reference).
 Target robot: firmware 1.1.12, LAN signaling port `:9991` (con_notify). Port 8081
@@ -58,7 +58,7 @@ the inbound H.264 track fine (bug #164 did not trigger).
 - Telemetry subscribe (`type:"subscribe"`, no data): `rt/lf/lowstate`, `rt/sportmodestate`.
 - Video on: `{"type":"vid","topic":"","data":"on"}` (publish_without_callback). Frames then on the video track.
 - LiDAR: subscribe `rt/utlidar/voxel_map_compressed` AFTER `{"type":"msg","topic":"rt/utlidar/switch","data":"on"}`.
-- Heartbeat: periodic keepalive on the channel (see msgs/heartbeat.py) — required for long sessions.
+- Heartbeat: periodic keepalive on the channel (see msgs/heartbeat.py) - required for long sessions.
 
 ## 6. Crypto crates (Rust)
 - AES-128-GCM: `aes-gcm` (already a repo dep).
@@ -67,5 +67,5 @@ the inbound H.264 track fine (bug #164 did not trigger).
 - MD5: `md-5`. base64: `base64`. hex: `hex`.
 
 ## 7. Constraints
-- ONE WebRTC client at a time — the phone app must be disconnected (else `con_ing` / ICE fails).
+- ONE WebRTC client at a time - the phone app must be disconnected (else `con_ing` / ICE fails).
 - Robot at 192.168.0.188 (later .190). `:9991` confirmed OPEN, `:8081` closed (→ con_notify path).

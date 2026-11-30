@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 // =============================================================================
-// File: collectors/macos/vm_stat_ram.rs — macOS RAM collector backed by
+// File: collectors/macos/vm_stat_ram.rs - macOS RAM collector backed by
 // `vm_stat 0.5`. Spawns the binary, parses the multi-line frames it emits,
 // computes used/available bytes and page-fault rate per period, and appends
 // the result to `ram.csv` for the parser stage.
@@ -100,7 +100,7 @@ impl ProfileCollector for MacosVmStatRamCollector {
 }
 
 // =============================================================================
-// Parser — converts the appended `ram.csv` rows into RamSample events.
+// Parser - converts the appended `ram.csv` rows into RamSample events.
 // =============================================================================
 
 pub struct MacosVmStatRamParser;
@@ -171,7 +171,7 @@ fn find_csv(raw: &RawCapture) -> Option<PathBuf> {
 }
 
 // =============================================================================
-// Header parser — pulls the page size from `vm_stat`'s header line. Exposed
+// Header parser - pulls the page size from `vm_stat`'s header line. Exposed
 // to tests at module level (not gated on target_os) because the parser logic
 // is pure string manipulation.
 // =============================================================================
@@ -198,7 +198,7 @@ fn parse_kv_line(line: &str) -> Option<(String, u64)> {
 }
 
 // =============================================================================
-// macOS implementation — child process driver that runs in a std::thread.
+// macOS implementation - child process driver that runs in a std::thread.
 // =============================================================================
 
 #[cfg(target_os = "macos")]

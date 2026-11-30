@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/flow_blocks.rs
-// Opis: Integracja addonow z Flow Builder — parsowanie blocks.json, rejestracja
+// Opis: Integracja addonow z Flow Builder - parsowanie blocks.json, rejestracja
 //       bloczkow addonowych w AdapterRegistry, adapter wezla addon dla DAG.
 // =============================================================================
 
@@ -53,16 +53,16 @@ struct RawBlockDefinition {
     /// JSON Schema konfiguracji bloczka
     #[serde(default)]
     config_schema: Value,
-    /// Porty wejsciowe (legacy format — lista nazw string)
+    /// Porty wejsciowe (legacy format - lista nazw string)
     #[serde(default)]
     input_ports: Vec<serde_json::Value>,
-    /// Porty wyjsciowe (legacy format — lista nazw string)
+    /// Porty wyjsciowe (legacy format - lista nazw string)
     #[serde(default)]
     output_ports: Vec<serde_json::Value>,
-    /// Porty wejsciowe (nowy format — obiekty BlockPort)
+    /// Porty wejsciowe (nowy format - obiekty BlockPort)
     #[serde(default)]
     inputs: Vec<serde_json::Value>,
-    /// Porty wyjsciowe (nowy format — obiekty BlockPort)
+    /// Porty wyjsciowe (nowy format - obiekty BlockPort)
     #[serde(default)]
     outputs: Vec<serde_json::Value>,
     /// Dodatkowa konfiguracja bloczka
@@ -117,7 +117,7 @@ pub fn load_blocks_from_addon(addon_id: &str, addon_dir: &Path) -> Result<Vec<Ad
 
     if !blocks_path.exists() {
         debug!(
-            "Addon '{}' nie ma pliku blocks.json — brak bloczkow flow",
+            "Addon '{}' nie ma pliku blocks.json - brak bloczkow flow",
             addon_id
         );
         return Ok(Vec::new());
@@ -125,7 +125,7 @@ pub fn load_blocks_from_addon(addon_id: &str, addon_dir: &Path) -> Result<Vec<Ad
 
     let content = std::fs::read_to_string(&blocks_path).with_context(|| {
         format!(
-            "Nie udalo sie odczytac blocks.json dla addonu '{}'",
+            "Nie udało się odczytać blocks.json dla addonu '{}'",
             addon_id
         )
     })?;
@@ -153,7 +153,7 @@ pub fn parse_blocks_json(addon_id: &str, json_content: &str) -> Result<Vec<Addon
     let mut blocks = Vec::with_capacity(raw_blocks.len());
 
     for raw_block in raw_blocks {
-        // Parsuj porty wejsciowe — obsluga obu formatow
+        // Parsuj porty wejsciowe - obsluga obu formatow
         let inputs = parse_ports(&raw_block.inputs, &raw_block.input_ports, true);
         let outputs = parse_ports(&raw_block.outputs, &raw_block.output_ports, false);
 
@@ -187,7 +187,7 @@ pub fn parse_blocks_json(addon_id: &str, json_content: &str) -> Result<Vec<Addon
     Ok(blocks)
 }
 
-/// Parsuje porty — obsluguje format nowy (obiekty BlockPort) i legacy (lista stringow).
+/// Parsuje porty - obsluguje format nowy (obiekty BlockPort) i legacy (lista stringow).
 fn parse_ports(
     new_format: &[serde_json::Value],
     legacy_format: &[serde_json::Value],
@@ -242,7 +242,7 @@ fn parse_ports(
 }
 
 // =============================================================================
-// AddonFlowRegistry — rejestr bloczkow addonowych
+// AddonFlowRegistry - rejestr bloczkow addonowych
 // =============================================================================
 
 /// Rejestr bloczkow flow builder dostarczanych przez addony.

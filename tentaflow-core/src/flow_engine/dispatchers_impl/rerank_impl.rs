@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/rerank_impl.rs
-// Opis: RerankDispatcherImpl — wrapper nad
+// Opis: RerankDispatcherImpl - wrapper nad
 //       `services::runtime::executor::ModelRuntimeExecutor::execute_rerank`.
 //       Adapter widzi tylko narrow trait; failover aliasu `rag-reranker` jest
 //       TEN SAM co embeddings/chat (A1). Świeży runtime `ExecutionContext`
@@ -48,7 +48,7 @@ impl RerankDispatcher for RerankDispatcherImpl {
             top_n: req.top_n,
         };
 
-        // §2.5 — the calling node's stamp travels with the request; a fresh
+        // §2.5 - the calling node's stamp travels with the request; a fresh
         // runtime context here would report the inner dispatch as `system`.
         let mut rctx = RuntimeContext::new_with_flow_depth(
             user,
@@ -68,7 +68,7 @@ impl RerankDispatcher for RerankDispatcherImpl {
             .await
             .map_err(|e| super::dispatcher_failure("RerankDispatcher", e.into_anyhow()))?;
 
-        // Guard: backend nie może zwrócić indeksu spoza zakresu dokumentów —
+        // Guard: backend nie może zwrócić indeksu spoza zakresu dokumentów -
         // inaczej adapter zmapowałby score na zły kandydat.
         let mut results: Vec<RerankResult> = Vec::with_capacity(response.results.len());
         for entry in response.results {
@@ -84,7 +84,7 @@ impl RerankDispatcher for RerankDispatcherImpl {
                 score: entry.relevance_score,
             });
         }
-        // Dispatcher gwarantuje kolejność malejącą po score — backend bywa
+        // Dispatcher gwarantuje kolejność malejącą po score - backend bywa
         // out-of-order, a adapter polega na tym kontrakcie.
         results.sort_by(|a, b| b.score.total_cmp(&a.score));
 

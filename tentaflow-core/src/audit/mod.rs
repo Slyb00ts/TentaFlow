@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: audit/mod.rs
-// Opis: Centralny system logowania audytowego — kazda operacja addonu jest
+// Opis: Centralny system logowania audytowego - kazda operacja addonu jest
 //       logowana. Buforowanie wpisow z batch INSERT i cyklicznym flush.
 // Przyklad: audit_logger.log(AuditEntry { action: "addon.install".into(), .. });
 // =============================================================================
@@ -17,22 +17,22 @@ pub mod chain;
 pub mod verify;
 
 // =============================================================================
-// RiskClass — klasyfikacja RODO wpisu audytowego (F1a §6.2.Y)
+// RiskClass - klasyfikacja RODO wpisu audytowego (F1a §6.2.Y)
 // =============================================================================
 
 /// Klasa ryzyka wpisu audit log. Wartosc zapisywana do kolumny `risk_class`.
-/// `Unclassified` — domyslna gdy wywolanie nie deklaruje klasy.
+/// `Unclassified` - domyslna gdy wywolanie nie deklaruje klasy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RiskClass {
-    /// Klasa A — operacje administracyjne i operacyjne bez danych osobowych
+    /// Klasa A - operacje administracyjne i operacyjne bez danych osobowych
     /// wysokiej kategorii.
     A,
-    /// Klasa B — operacje na danych osobowych zwyklych (RODO art. 6).
+    /// Klasa B - operacje na danych osobowych zwyklych (RODO art. 6).
     B,
-    /// Klasa C — operacje na danych wrazliwych / biometrycznych / decyzje
+    /// Klasa C - operacje na danych wrazliwych / biometrycznych / decyzje
     /// automatyczne (RODO art. 9, art. 22).
     C,
-    /// Nieklasyfikowane — backward compat dla wpisow sprzed F1a.
+    /// Nieklasyfikowane - backward compat dla wpisow sprzed F1a.
     Unclassified,
 }
 
@@ -102,7 +102,7 @@ const DEFAULT_BUFFER_CAPACITY: usize = 100;
 const DEFAULT_FLUSH_INTERVAL_MS: u64 = 5_000;
 
 // =============================================================================
-// AuditEntry — pojedynczy wpis audytowy
+// AuditEntry - pojedynczy wpis audytowy
 // =============================================================================
 
 /// Pojedynczy wpis w logu audytowym
@@ -110,13 +110,13 @@ const DEFAULT_FLUSH_INTERVAL_MS: u64 = 5_000;
 pub struct AuditEntry {
     /// Czas zdarzenia
     pub timestamp: DateTime<Utc>,
-    /// ID uzytkownika (opcjonalne — operacje systemowe nie maja user_id)
+    /// ID uzytkownika (opcjonalne - operacje systemowe nie maja user_id)
     pub user_id: Option<String>,
-    /// ID addonu (opcjonalne — operacje na uzytkow. nie dotycza addonu)
+    /// ID addonu (opcjonalne - operacje na uzytkow. nie dotycza addonu)
     pub addon_id: Option<String>,
-    /// Akcja — np. "addon.install", "user.create", "tool.call"
+    /// Akcja - np. "addon.install", "user.create", "tool.call"
     pub action: String,
-    /// Zasob — np. nazwa narzedzia, klucz storage
+    /// Zasob - np. nazwa narzedzia, klucz storage
     pub resource: Option<String>,
     /// Szczegoly dodatkowe (format dowolny)
     pub details: Option<String>,
@@ -179,7 +179,7 @@ impl AuditEntry {
 }
 
 // =============================================================================
-// AuditFilters — filtry do zapytan
+// AuditFilters - filtry do zapytan
 // =============================================================================
 
 /// Filtry do przeszukiwania logu audytowego
@@ -198,7 +198,7 @@ pub struct AuditFilters {
 }
 
 // =============================================================================
-// AuditLogger — centralny logger z buforowaniem
+// AuditLogger - centralny logger z buforowaniem
 // =============================================================================
 
 /// Centralny system logowania audytowego z buforowaniem batch INSERT
@@ -286,7 +286,7 @@ impl AuditLogger {
             return;
         }
 
-        // W9: Przygotuj statement raz przed petla — unika parsowania SQL przy kazdym wpisie.
+        // W9: Przygotuj statement raz przed petla - unika parsowania SQL przy kazdym wpisie.
         // F1b P4: kazdy wiersz w aktywnym chain'ie musi miec policzone prev_hash/hash,
         // wiec wstawiamy je takze tutaj (bufor `AuditLogger`).
         let mut stmt = match conn.prepare(
@@ -392,7 +392,7 @@ impl AuditLogger {
         let conn = self
             .db
             .write()
-            .map_err(|e| anyhow::anyhow!("Blad blokady DB: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd blokady DB: {}", e))?;
 
         let deleted = conn.execute(
             "DELETE FROM audit_log WHERE timestamp < datetime('now', ?1)",
@@ -413,7 +413,7 @@ impl AuditLogger {
         let conn = self
             .db
             .read()
-            .map_err(|e| anyhow::anyhow!("Blad blokady DB: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd blokady DB: {}", e))?;
 
         // Buduj zapytanie dynamicznie z filtrami
         let mut sql = String::from(
@@ -488,7 +488,7 @@ impl AuditLogger {
         let conn = self
             .db
             .read()
-            .map_err(|e| anyhow::anyhow!("Blad blokady DB: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd blokady DB: {}", e))?;
 
         let mut sql = String::from("SELECT COUNT(*) FROM audit_log WHERE 1=1");
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
@@ -527,7 +527,7 @@ impl AuditLogger {
     }
 
     /// Eksportuje wpisy audytowe jako CSV.
-    /// W10: Przetwarzanie w batches po 1000 — zapobiega OOM przy duzych zbiorach danych.
+    /// W10: Przetwarzanie w batches po 1000 - zapobiega OOM przy duzych zbiorach danych.
     pub fn export_csv(&self, filters: &AuditFilters) -> anyhow::Result<String> {
         const BATCH_SIZE: u32 = 1_000;
 
@@ -561,7 +561,7 @@ impl AuditLogger {
                 ));
             }
 
-            // Jesli batch jest mniejszy niz BATCH_SIZE — to ostatni batch
+            // Jesli batch jest mniejszy niz BATCH_SIZE - to ostatni batch
             if batch_len < BATCH_SIZE {
                 break;
             }
@@ -573,7 +573,7 @@ impl AuditLogger {
     }
 }
 
-/// Escapuje pole CSV — owija w cudzyslowy jesli zawiera przecinek, cudzyslowy lub nowa linie
+/// Escapuje pole CSV - owija w cudzyslowy jesli zawiera przecinek, cudzyslowy lub nowa linie
 fn escape_csv_field(s: &str) -> String {
     if s.contains(',') || s.contains('"') || s.contains('\n') {
         format!("\"{}\"", s.replace('"', "\"\""))

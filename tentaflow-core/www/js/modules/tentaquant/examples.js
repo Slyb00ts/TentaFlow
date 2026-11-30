@@ -1,8 +1,8 @@
-// ===== File: modules/tentaquant/examples.js — Q10, the Przykłady tab of one laboratory =====
+// ===== File: modules/tentaquant/examples.js - Q10, the Przykłady tab of one laboratory =====
 //
 // The gallery of circuits that ship inside Core (plan §12.1) and the page of
 // one of them: its README, the circuit drawn by the same `tf-quantum-circuit`
-// the Studio uses, and the outcome a correct run lands on — the very
+// the Studio uses, and the outcome a correct run lands on - the very
 // `expected.json` a Rust test holds each shipped circuit to.
 //
 // Two actions, both backed by `Example::Fork`: "Kopiuj do moich" makes a new
@@ -12,7 +12,7 @@
 //
 // What the mockup shows and this does NOT build: CPU / GPU / QPU variants (no
 // example ships a file for a tier that cannot run it), run times per tier and
-// fork counters (no run or fork history is recorded), and the category tabs —
+// fork counters (no run or fork history is recorded), and the category tabs -
 // the wire carries a level and tags, so those are the filters.
 
 import { I18n } from '/js/i18n.js';
@@ -60,7 +60,7 @@ export function widthLabel(example) {
 export const isParametric = (example) => Number(example?.qubitsMin) !== Number(example?.qubitsMax);
 
 /// A width typed into the control: a whole number inside the example's range,
-/// otherwise the previous one — never a request the server would refuse.
+/// otherwise the previous one - never a request the server would refuse.
 export function clampWidth(example, raw, fallback) {
   const n = Math.trunc(Number(raw));
   if (!Number.isFinite(n)) return fallback;

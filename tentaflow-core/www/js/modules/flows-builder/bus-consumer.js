@@ -34,7 +34,7 @@ export function busConsumerText(status) {
     if (status.detail) why.push(String(status.detail).slice(0, HALT_DETAIL_MAX));
     why.push(I18n.t('flows_config.consumer_halted_hint'));
   }
-  const reason = why.join(' — ');
+  const reason = why.join(' - ');
   const parts = reason ? [reason] : [];
   if (status.nodeId) {
     const node = String(status.nodeId);

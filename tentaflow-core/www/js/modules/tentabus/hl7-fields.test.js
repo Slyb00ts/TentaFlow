@@ -47,7 +47,7 @@ test('a name comes from the dictionary only; another address has none', () => {
   assert.equal(hl7FieldLabel('pacjent'), '');
 });
 
-test('the unnamed positions of the dictionary\'s segments are allowed by default: set-ids, EVN, the rest of MSH — never the separators', () => {
+test('the unnamed positions of the dictionary\'s segments are allowed by default: set-ids, EVN, the rest of MSH - never the separators', () => {
   assert.equal(new Set(HL7_IMPLICIT_FIELDS).size, HL7_IMPLICIT_FIELDS.length);
   for (const address of HL7_IMPLICIT_FIELDS) assert.equal(fieldNameProblem('hl7v2', address), null, address);
   for (const must of ['MSH-13', 'PID-1', 'PID-4', 'PID-9', 'PV1-1', 'OBX-1', 'EVN-1', 'EVN-2', 'NTE-3']) assert.ok(HL7_IMPLICIT_FIELDS.includes(must), must);

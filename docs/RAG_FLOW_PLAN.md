@@ -1,4 +1,4 @@
-# RAG jako dwa czytelne, edytowalne flow — plan docelowy
+# RAG jako dwa czytelne, edytowalne flow - plan docelowy
 
 Stan: **plan do akceptacji, nic z niego nie jest wdrożone.** Data: 2026-11-26.
 Zastępuje kierunek z `RAG_UNIFICATION_PLAN.md` w jednym punkcie: flow RAG przestają być
@@ -29,7 +29,7 @@ systemowe i zamknięte, stają się edytowalnymi flow fabrycznymi.
 | Chunking | Stały rozmiar 2048 znaków z nakładką 200 | Nie patrzy na nagłówki ani tabele |
 | Obejścia w Projektach | Kod i URL: własna ścieżka w Rust. Narzędzie agenta `core.project_knowledge_search`: własne wyszukiwanie. Streszczenia: własny kod | Zmiana flow ich nie dotyczy |
 | Graf | Metoda MemGraphRAG na wbudowanym CozoDB (to nie jest baza Memgraph). Ekstrakcja w bloku rdzenia, konflikty i scalanie encji w kodzie addona RAG | W Projektach domyślnie wyłączony; logika rozdzielona między rdzeń i addon |
-| Grafiki, skany, tabele | Aliasy `rag-parse`, `rag-ocr`, `rag-page-elements`, `rag-table-structure`, `rag-graphic-elements` | Na węźle deweloperskim wszystkie puste — ta ścieżka nie działa |
+| Grafiki, skany, tabele | Aliasy `rag-parse`, `rag-ocr`, `rag-page-elements`, `rag-table-structure`, `rag-graphic-elements` | Na węźle deweloperskim wszystkie puste - ta ścieżka nie działa |
 
 ## 3. Co mówi research (listopad 2026)
 
@@ -49,7 +49,7 @@ Uporządkowane od największego zysku na jednostkę kosztu. Źródła na końcu.
 
 Wnioski dla nas:
 - Trzy najtańsze i największe zyski (embedder, reranker, chunking) są dziś niewykorzystane.
-- Semantyczny chunking i dzielenie na „propozycje" nie zwracają kosztu — nie budujemy.
+- Semantyczny chunking i dzielenie na „propozycje" nie zwracają kosztu - nie budujemy.
 - Graf ma sens jako **drugi kanał** obok wektorów, nie zamiast. Tak jest już pomyślany
   nasz MemGraphRAG; koszt ekstrakcji trzeba pokazać użytkownikowi.
 - Baza Memgraph nie jest potrzebna: to osobny serwer, nie zadziała na telefonie, a CozoDB
@@ -63,14 +63,14 @@ Wnioski dla nas:
    Uruchamia jednak cały flow agenta (historia, pętla narzędzi, zapis tury) i zwraca samą
    odpowiedź końcową. Do sprawdzenia w etapie 2: czy strumieniuje tokeny i ile dokłada czasu
    przy krótkim wywołaniu sędziego. Jeśli nie nadaje się wprost, rozszerzamy ten blok o tryb
-   „jedno wywołanie, bez narzędzi" — nie dodajemy drugiego bloku.
+   „jedno wywołanie, bez narzędzi" - nie dodajemy drugiego bloku.
 3. **Flow fabryczne zamiast systemowych.** Jak Default Chat: edytowalne, start węzła nie
    nadpisuje zmian, w UI jest „przywróć wersję fabryczną". Nowa binarka przynosi nową wersję
-   fabryczną, ale nie rusza flow zmienionego przez użytkownika — builder pokazuje wtedy
+   fabryczną, ale nie rusza flow zmienionego przez użytkownika - builder pokazuje wtedy
    „dostępna nowsza wersja fabryczna".
 4. **Wybór flow w ustawieniach projektu.** Projekt ma dwa pola: „Flow wrzucania plików" i
    „Flow wyszukiwania", domyślnie para platformowa, do zmiany na dowolny inny flow. Pole „agent
-   czatu" znika z projektu — agent odpowiadający jest częścią wybranego flow. Zostaje pole
+   czatu" znika z projektu - agent odpowiadający jest częścią wybranego flow. Zostaje pole
    „Model projektu": używają go ci agenci we flow, którzy nie mają własnego modelu. Agent z
    ustawionym modelem zawsze używa swojego. Ta reguła jest opisana pod polem w ustawieniach
    projektu, razem z listą agentów wybranego flow i informacją, który z nich weźmie model
@@ -80,7 +80,7 @@ Wnioski dla nas:
 
 - **Pętlę można wstawić samemu.** „Loop" jest w palecie, da się ją przeciągnąć na nowy flow i
   ustawić: flow-ciało (lista flow), warunek końca, maks. iteracji, iteracja podsumowująca.
-  Nie jest zaszyta — ale ciało musi być osobnym flow, a warunek końca to wyrażenie CEL nad
+  Nie jest zaszyta - ale ciało musi być osobnym flow, a warunek końca to wyrażenie CEL nad
   kluczami, których nikt nie widzi (`meta.harness_done`).
 - **Blok „Agent" jest w palecie**, z gotowym wpisem dla każdego agenta.
 - **Żadnego z bloków wyszukiwania RAG nie ma w palecie** (84 pozycje, zero z nich). Użytkownik
@@ -118,29 +118,29 @@ oznacza „model wskazany w projekcie", więc na telefonie nie trzeba trzymać d
 | „RAG Pytanie” | Zamienia pytanie z rozmowy na samodzielne zapytanie; rozbija złożone | wyszukiwanie | z projektu |
 | „RAG Weryfikator” | Sprawdza, czy każde zdanie odpowiedzi ma pokrycie w kontekście | wyszukiwanie (opcjonalnie) | z projektu |
 | „RAG Kontekst fragmentu” | Pisze 1–2 zdania „skąd jest ten fragment" | wrzucanie | `rag-llm` |
-| „RAG Graf — ekstrakcja” | Wyciąga encje i relacje z fragmentów | wrzucanie | `rag-llm` |
-| „RAG Graf — konflikty” | Rozstrzyga sprzeczne fakty na podstawie dowodów | wrzucanie / harmonogram | `rag-llm` |
-| „RAG Graf — scalanie encji” | Decyduje, czy dwie encje to ta sama rzecz | wrzucanie / harmonogram | `rag-llm` |
+| „RAG Graf - ekstrakcja” | Wyciąga encje i relacje z fragmentów | wrzucanie | `rag-llm` |
+| „RAG Graf - konflikty” | Rozstrzyga sprzeczne fakty na podstawie dowodów | wrzucanie / harmonogram | `rag-llm` |
+| „RAG Graf - scalanie encji” | Decyduje, czy dwie encje to ta sama rzecz | wrzucanie / harmonogram | `rag-llm` |
 | „RAG Grafiki i wykresy” | Opisuje grafikę lub wykres i wyciąga z niego dane | wrzucanie | model z wizją |
 | „RAG Streszczenie” | Streszcza plik (hierarchicznie) | wrzucanie | `rag-llm` |
 
 Każdy agent RAG ma pole modelu jak każdy inny agent: puste = model projektu, wpisany model
 lub alias wygrywa zawsze. Gdy serwer i telefon mają używać różnych modeli w tej samej roli,
 w agencie ustawia się **alias** z modelem serwera jako celem i modelem telefonu jako
-zapasowym (istniejący mechanizm aliasów, strategia „pierwszy dostępny") — agent i flow
+zapasowym (istniejący mechanizm aliasów, strategia „pierwszy dostępny") - agent i flow
 zostają wspólne dla obu węzłów, bez osobnej logiki.
 
 Projekt nie wskazuje już agenta czatu: kto chce innego odpowiadającego, podmienia agenta w
 bloku „Odpowiedz" swojego flow. Pozostałe funkcje agentów w projekcie (generatory testów,
 krytyk, dokumentalista) nie dotyczą RAG i zostają.
 
-## 6. Flow 1: „RAG — wrzucanie dokumentu"
+## 6. Flow 1: „RAG - wrzucanie dokumentu"
 
 Kolejność bloków. „Ustawienia" to pola widoczne w builderze.
 
 | # | Blok | Co dokładnie robi | Ustawienia |
 |---|---|---|---|
-| 1 | Wyzwalacz | Przyjmuje plik albo adres URL i metadane (dokument, źródło, ścieżka) | — |
+| 1 | Wyzwalacz | Przyjmuje plik albo adres URL i metadane (dokument, źródło, ścieżka) | - |
 | 2 | Rozpoznaj typ dokumentu | Po typie MIME i sygnaturze pliku kieruje na jedną gałąź | mapowanie typ → gałąź, limit rozmiaru |
 | 3a | Tekst z Worda / Excela / PowerPointa | Wyciąga tekst, nagłówki i tabele bez modelu | arkusze/slajdy do pominięcia, limit wierszy |
 | 3b | Tekst z pliku tekstowego lub kodu | Dekoduje plik; dla kodu zapamiętuje numery linii | kodowanie, lista rozszerzeń kodu |
@@ -149,25 +149,25 @@ Kolejność bloków. „Ustawienia" to pola widoczne w builderze.
 | 3e | Strony na obrazy | Renderuje strony do odczytu przez model | DPI, limit stron |
 | 3f | Odczytaj stronę modelem (OCR) | Zamienia obraz strony na markdown z tabelami HTML i wzorami | model, format tabel, limit tokenów |
 | 3g | Opisz grafiki i wykresy | Agent „RAG Grafiki i wykresy” opisuje każdą grafikę i wyciąga dane wykresu do tabeli | agent, minimalny rozmiar grafiki, język opisu |
-| 4 | Scal dokument | Składa wyniki gałęzi w jeden markdown w kolejności czytania | — |
+| 4 | Scal dokument | Składa wyniki gałęzi w jeden markdown w kolejności czytania | - |
 | 5 | Podziel na fragmenty | Tnie po nagłówkach i akapitach; tabel nie rozcina; kod tnie po liniach | tryb (struktura / zdania / linie kodu), rozmiar, nakładka, rozmiar fragmentu-rodzica |
 | 6 | Dodaj kontekst fragmentu | Dokleja prefiks: tytuł pliku i ścieżka nagłówków; opcjonalnie zdanie od agenta „RAG Kontekst fragmentu” | tryb (wyłączony / nagłówki / agent), agent |
 | 7 | Policz wektory | Embeduje fragmenty | model, wymiary, rozmiar partii |
 | 8 | Zbuduj indeks słów | Lematyzuje (polski, angielski) i liczy wektor rzadki do wyszukiwania po słowach | język, włącz/wyłącz |
 | 9 | Zapisz w bazie wektorowej | Usuwa stare fragmenty dokumentu i zapisuje nowe, transakcyjnie | przestrzeń, metryka |
-| 10 | Wyciągnij graf wiedzy | Agent „RAG Graf — ekstrakcja” wyciąga encje i relacje; zapis z pochodzeniem per dokument | agent, znaków na wywołanie, próg pewności faktu, włącz/wyłącz |
-| 11 | Scal encje | Znajduje kandydatów na tę samą encję; agent „RAG Graf — scalanie encji” decyduje | agent, próg podobieństwa, limit par |
-| 12 | Rozstrzygnij sprzeczne fakty | Wykrywa sprzeczności bez modelu; agent „RAG Graf — konflikty” rozstrzyga | agent, limit konfliktów na przebieg |
+| 10 | Wyciągnij graf wiedzy | Agent „RAG Graf - ekstrakcja” wyciąga encje i relacje; zapis z pochodzeniem per dokument | agent, znaków na wywołanie, próg pewności faktu, włącz/wyłącz |
+| 11 | Scal encje | Znajduje kandydatów na tę samą encję; agent „RAG Graf - scalanie encji” decyduje | agent, próg podobieństwa, limit par |
+| 12 | Rozstrzygnij sprzeczne fakty | Wykrywa sprzeczności bez modelu; agent „RAG Graf - konflikty” rozstrzyga | agent, limit konfliktów na przebieg |
 | 13 | Streść plik | Agent „RAG Streszczenie” pisze jedno streszczenie pliku | agent, limit długości, włącz/wyłącz |
-| 14 | Wyjście | Raport: liczba fragmentów, encji, pominiętych stron i powód | — |
+| 14 | Wyjście | Raport: liczba fragmentów, encji, pominiętych stron i powód | - |
 
 Bloki 10–13 biegną równolegle do 7–9 i nie blokują dostępności dokumentu w wyszukiwaniu.
 
-## 7. Flow 2: „RAG — wyszukiwanie i odpowiedź"
+## 7. Flow 2: „RAG - wyszukiwanie i odpowiedź"
 
 | # | Blok | Co dokładnie robi | Ustawienia |
 |---|---|---|---|
-| 1 | Wyzwalacz | Przyjmuje pytanie, zakres (projekt/kolekcja) i rozmowę | — |
+| 1 | Wyzwalacz | Przyjmuje pytanie, zakres (projekt/kolekcja) i rozmowę | - |
 | 2 | Historia rozmowy | Dokłada poprzednie wiadomości | limit znaków, limit na wiadomość |
 | 3 | Przygotuj pytanie | Agent „RAG Pytanie” robi z pytania samodzielne zapytanie | agent, tryb (wyłączony / przepisz / rozbij) |
 | 4 | **Pętla wyszukiwania** | Powtarza bloki 4a–4h, aż sędzia uzna kontekst za wystarczający | maks. rund (1 = bez sędziego) |
@@ -193,12 +193,12 @@ domyślnymi.
 
 | Zadanie | Dziś | Kandydaci | Uwaga |
 |---|---|---|---|
-| Embeddingi | jina-v5-small (CC BY-NC 4.0 — niekomercyjna, potwierdzone na karcie) | patrz §8a | zmiana modelu = ponowne zindeksowanie |
+| Embeddingi | jina-v5-small (CC BY-NC 4.0 - niekomercyjna, potwierdzone na karcie) | patrz §8a | zmiana modelu = ponowne zindeksowanie |
 | Reranker | jina-reranker-v3 (CC BY-NC 4.0; wyłączony w praktyce) | patrz §8b | Najpierw naprawić sam blok |
-| OCR stron (`rag-parse`) | brak | PaddleOCR-VL-1.6 (0,9B, Apache-2.0, są GGUF i MLX), OvisOCR3 (0,8B, Apache-2.0) | Oba ~96–97 pkt OmniDocBench; brak pomiarów polskich znaków dla wersji 2026 — test własny obowiązkowy |
+| OCR stron (`rag-parse`) | brak | PaddleOCR-VL-1.6 (0,9B, Apache-2.0, są GGUF i MLX), OvisOCR3 (0,8B, Apache-2.0) | Oba ~96–97 pkt OmniDocBench; brak pomiarów polskich znaków dla wersji 2026 - test własny obowiązkowy |
 | Grafiki i wykresy | brak | Gemma 4 E4B (już wdrożona, ma wizję), Qwen3.5 4B/9B | Indeksujemy opis + tabelę danych, zachowujemy wycinek obrazu |
 | Odpowiedź | Bielik Minitron | Gemma 4 E4B, Bielik 11B v3.1 | Wynik dzisiejszych testów |
-| Sędzia | ten sam model co odpowiedź | bez zmiany — patrz §8c | Decyzja właściciela: nie mnożymy modeli |
+| Sędzia | ten sam model co odpowiedź | bez zmiany - patrz §8c | Decyzja właściciela: nie mnożymy modeli |
 
 ### 8a. Embeddingi: Nemotron a modele polskie
 
@@ -207,9 +207,9 @@ domyślnymi.
 | Nemotron 3.5 Embed 8B (tekst + obraz, 20.10.2026) | 8,4 mld | 4096 | OpenMDW-1.1, komercyjna | brak pomiaru | ok. 5 GB |
 | Nemotron 3.5 Embed 1B (tekst + obraz) | 1,55 mld | 2048 | OpenMDW-1.1 | brak pomiaru | ok. 1 GB |
 | Nemotron 3 Embed 1B (sam tekst, 16.07.2026) | 1,14 mld | 2048 | OpenMDW-1.1 | brak pomiaru | 749 MB |
-| PolDense-1B | 1 mld | 1792 | Gemma | 64,1 | — |
-| PolDense-400M | 0,4 mld | 1024 | Gemma | 63,2 | — |
-| PolDense-150M | 0,15 mld | 768 | niesprawdzona | 61,1 | — |
+| PolDense-1B | 1 mld | 1792 | Gemma | 64,1 | - |
+| PolDense-400M | 0,4 mld | 1024 | Gemma | 63,2 | - |
+| PolDense-150M | 0,15 mld | 768 | niesprawdzona | 61,1 | - |
 | PolDense-68M | 68 mln | 512 | Gemma | 59,0 | ok. 70 MB |
 | EmbeddingGemma-300M | 0,3 mld | 768 | Gemma | 55,2 | oficjalne wersje mobilne |
 
@@ -219,20 +219,20 @@ domyślnymi.
 - Modele polskie są mniejsze: PolDense-400M ok. 3 razy, PolDense-68M ok. 17 razy od
   Nemotrona 1B.
 - Wersje GGUF Nemotrona są społecznościowe, a obsługa jego dwukierunkowej uwagi w llama.cpp
-  nie jest potwierdzona — wektory trzeba porównać z wynikiem referencyjnym przed użyciem.
+  nie jest potwierdzona - wektory trzeba porównać z wynikiem referencyjnym przed użyciem.
 - **Jeden indeks = jeden embedder.** Projekt synchronizowany między serwerem a telefonem
   przenosi wektory tylko wtedy, gdy oba węzły mają ten sam model; inaczej telefon indeksuje
   od nowa. To przemawia za modelem, który uciągnie telefon.
 
 Uzupełnienie z żywej tabeli PIRB (stan 23.11.2026):
-- Poprzednik Nemotrona tej samej wielkości, llama-nemotron-embed-1b-v2, ma 58,2 — mniej niż
+- Poprzednik Nemotrona tej samej wielkości, llama-nemotron-embed-1b-v2, ma 58,2 - mniej niż
   PolDense-68M (59,0), który jest 18 razy mniejszy. Nemotron 3 Embed 1B nie jest na liście.
 - EuroDense-435M (9 języków, w tym polski i angielski): 61,2 po polsku i 59,2 po angielsku
   (pomiar autorów). PolDense jest strojony pod polski i nie ma podanego wyniku angielskiego.
 - Bez licencji Gemma: snowflake-arctic-embed-l-v2.0 (Apache-2.0, 59,2) i pplx-embed-v1-0.6b
   (MIT, 59,1).
 - **Bielik nie wydał gęstego embeddera.** Wydał Bielik-SPLADE (24.11.2026; 82M i 50M, tylko
-  polski, licencja Gemma) — model wektorów rzadkich, czyli dokładnie to, czego potrzebuje blok
+  polski, licencja Gemma) - model wektorów rzadkich, czyli dokładnie to, czego potrzebuje blok
   „Zbuduj indeks słów". Kandydat na ten blok zamiast klasycznego BM25 z lematyzacją.
 
 Licencja Gemma (PolDense, EuroDense, Bielik-SPLADE, polskie rerankery) pozwala na użycie
@@ -240,22 +240,22 @@ komercyjne, ale z warunkami: przekazanie ograniczeń użycia dalej, plik NOTICE,
 zakazanych zastosowań, a Google może ograniczyć użycie naruszające warunki. Do oceny prawnej.
 
 Decyzja przez pomiar w etapie 0, jeden model dla serwera i telefonu: Nemotron 3 Embed 1B,
-PolDense-400M, PolDense-150M, EuroDense-435M — po polsku i po angielsku, także po kwantyzacji.
+PolDense-400M, PolDense-150M, EuroDense-435M - po polsku i po angielsku, także po kwantyzacji.
 Model jest ustawieniem bloku „Policz wektory", więc wybór nie blokuje reszty planu.
 
 ### 8a-bis. Bielik-SPLADE jako indeks słów (karta modelu sprawdzona 26.11.2026)
 
 - Model wektorów rzadkich dla polskiego: tekst → ważony zbiór słów ze słownika 50 001 pozycji,
   średnio 379 niezerowych na fragment i 123 na pytanie. Limit 512 tokenów, bez prefiksów.
-- Wynik (pomiar autorów, 32 publiczne zadania PIRB): 82M — 55,0; 50M — 53,8; wariant
-  „static" (pytanie kodowane tabelą, bez sieci) — 52,4; klasyczny BM25 — 40,3.
+- Wynik (pomiar autorów, 32 publiczne zadania PIRB): 82M - 55,0; 50M - 53,8; wariant
+  „static" (pytanie kodowane tabelą, bez sieci) - 52,4; klasyczny BM25 - 40,3.
 - Szybkość: 3,7 ms na pytanie na CPU w wersji ONNX int8 (pomiar autorów); wariant „static"
-  nie uruchamia modelu przy pytaniu wcale — dobre dla telefonu.
+  nie uruchamia modelu przy pytaniu wcale - dobre dla telefonu.
 - Pasuje do naszego backendu bez zmian formatu: wektor rzadki to u nas `{indices, values}`,
   a wyszukiwanie hybrydowe z fuzją już istnieje.
 - Do zrobienia: silnik liczący wektory rzadkie (ONNX), blok „Zbuduj indeks słów", zapis
   wektora rzadkiego w bloku zapisu (dziś zawsze pusty), przestrzeń tworzona z obsługą
-  wektorów rzadkich — istniejące projekty wymagają ponownego zindeksowania.
+  wektorów rzadkich - istniejące projekty wymagają ponownego zindeksowania.
 - Ograniczenia: tylko polski (dla tekstów angielskich potrzebny drugi kanał albo sam embedder),
   fragment dłuższy niż 512 tokenów jest ucinany, licencja Gemma.
 
@@ -289,9 +289,9 @@ prawdopodobieństwa dla podanych opcji (tak/nie, wybór, ocena, wybór narzędzi
 basal-omni-pico 0,75 mld, basal-2.0-mini 1,6 mld, 4.5B, max 11 mld; są wersje GGUF i MLX.
 Bielik-One (SpeakLeash, 4B/7B/11B, Apache-2.0) to ten sam rodzaj modelu.
 
-- **Jako reranker — nie.** Działa, ale słabo jak na rozmiar: basal-2.0-mini (1,6 mld) 61,2,
+- **Jako reranker - nie.** Działa, ale słabo jak na rozmiar: basal-2.0-mini (1,6 mld) 61,2,
   basal-2.0-max (11 mld) 68,7, a polish-reranker-roberta-v3 (0,44 mld) 68,9 w tym samym teście.
-- **Jako sędzia — pasuje do zadania, ale sam z siebie nie przyspiesza.** Pytanie „czy kontekst
+- **Jako sędzia - pasuje do zadania, ale sam z siebie nie przyspiesza.** Pytanie „czy kontekst
   wystarcza" to decyzja tak/nie z pewnością, więc model decyzyjny daje skalibrowany wynik
   zamiast JSON-u do parsowania. Czas sędziego to jednak prawie w całości wczytanie promptu:
   w pomiarze 1942 tokeny promptu i 9 tokenów odpowiedzi (ok. 2 s wobec 0,1 s). Brak
@@ -303,9 +303,9 @@ Bielik-One (SpeakLeash, 4B/7B/11B, Apache-2.0) to ten sam rodzaj modelu.
 - Co naprawdę skraca sędziego (ustawienia bloków, do zmierzenia w etapie 5):
   mniejszy kontekst dla sędziego (tylko fragmenty po rerankingu, przycięte), mały model o
   szybkim wczytywaniu, oraz wspólny początek promptu sędziego i odpowiedzi (najpierw fragmenty,
-  potem polecenie), żeby ten sam model nie wczytywał tych samych fragmentów dwa razy —
+  potem polecenie), żeby ten sam model nie wczytywał tych samych fragmentów dwa razy -
   wymaga pamięci podręcznej promptu w silniku, do sprawdzenia.
-- Skuteczność w roli sędziego nie ma niezależnego pomiaru (autorzy podają własny benchmark) —
+- Skuteczność w roli sędziego nie ma niezależnego pomiaru (autorzy podają własny benchmark) -
   sprawdzamy na złotym zestawie, zwłaszcza basal-omni-pico i 2.0-mini pod telefon.
 
 Wyszukiwania po obrazach stron (rodzina ColPali) nie budujemy teraz: po rerankingu ścieżka
@@ -339,19 +339,19 @@ TentaVision i Code Studio są poza zakresem: to inne zadania (obraz z kamer, ind
 
 ### 10-stan. Stan wdrożenia (2026-11-26)
 
-- **Etap 1 — zrobiony.** Dziewięć bloków RAG jest w palecie z polską nazwą, opisem i polami
+- **Etap 1 - zrobiony.** Dziewięć bloków RAG jest w palecie z polską nazwą, opisem i polami
   ustawień; limity, które były stałymi w kodzie, czyta się z ustawień bloku (wartości domyślne
   bez zmian). Bloki „Model LLM" i „Historia rozmowy" pokazują ustawienia, których faktycznie
   używają. Sprawdzone w Flow Builderze na obu flow wyszukiwania.
-- **Etap 2 — zrobiony dla wyszukiwania.** Sędzia i odpowiedź to bloki „Agent" z agentami
+- **Etap 2 - zrobiony dla wyszukiwania.** Sędzia i odpowiedź to bloki „Agent" z agentami
   „RAG Sędzia" i „RAG Odpowiedź" (prompt, model, temperatura i limit tokenów w agencie; pusty
-  model = model projektu). Agenci działają przez flow „RAG — wywołanie agenta" (jedno wywołanie
+  model = model projektu). Agenci działają przez flow „RAG - wywołanie agenta" (jedno wywołanie
   modelu, bez historii, narzędzi i wpisu przebiegu). Blok „Werdykt sędziego" kończy pętlę, gdy
   sędzia powtarza pod-pytanie. Pozostali agenci z §5 dochodzą razem ze swoimi blokami (etap 5).
 - Zmierzone: Bielik Minitron bywa gadatliwy jako sędzia (dopisuje tekst po JSON-ie do limitu
   96 tokenów, ok. 0,9 s); werdykt jest czytany poprawnie. Gemma 4 E4B kończy po 5 tokenach.
-- **Etap 3 — zrobiony (2026-11-27).**
-  - Są dwa flow zamiast trzech: pętla wyszukiwania jest ramką w „RAG — wyszukiwanie i
+- **Etap 3 - zrobiony (2026-11-27).**
+  - Są dwa flow zamiast trzech: pętla wyszukiwania jest ramką w „RAG - wyszukiwanie i
     odpowiedź" (blok startu rundy ma pole „Maks. rund wyszukiwania", blok „Werdykt sędziego"
     kończy pętlę). Osobne flow rundy zostało wycofane. Silnik w trybie strumieniowym wykonuje
     ramkę stojącą przed blokiem, który strumieniuje odpowiedź.
@@ -360,9 +360,9 @@ TentaVision i Code Studio są poza zakresem: to inne zadania (obraz z kamer, ind
     dostaje nową wersję fabryczną automatycznie.
   - Ustawienia projektu mają kartę „RAG projektu": flow wrzucania plików, flow wyszukiwania i
     „Model projektu" (kolejność: model agenta → model projektu → alias z flow `rag-llm`).
-    Pole „agent czatu" zniknęło — agenci czatu są blokami we flow wyszukiwania.
+    Pole „agent czatu" zniknęło - agenci czatu są blokami we flow wyszukiwania.
   - Bloki RAG mają nazwy i opisy w pięciu językach.
-- **Graf wiedzy przy wrzucaniu — przebudowany (2026-11-27).**
+- **Graf wiedzy przy wrzucaniu - przebudowany (2026-11-27).**
   - Ekstrakcja idzie w dwóch krokach, każdy jest agentem: „RAG Ekstraktor encji" wypisuje
     encje fragmentu, „RAG Ekstraktor grafu" łączy je relacjami, mając tę listę przed sobą
     (wzór: HippoRAG / MemGraphRAG). Puste pole agenta encji = jeden krok.
@@ -372,10 +372,10 @@ TentaVision i Code Studio są poza zakresem: to inne zadania (obraz z kamer, ind
   - **Próg częstości**: relacja wypowiedziana raz jest zapisana jako oczekująca i wchodzi do
     użycia, gdy powtórzy się w innym fragmencie lub dokumencie (ustawienia: próg, liczenie z
     typami encji). Widok „Graf" w wiedzy projektu pokazuje encje, relacje i liczbę oczekujących.
-  - W dwóch krokach relacja z końcem spoza listy encji jest pomijana (ustawienie bloku) —
+  - W dwóch krokach relacja z końcem spoza listy encji jest pomijana (ustawienie bloku) -
     tak z grafu wypadają rzeczy pospolite.
-  - Zmierzone na jednym dokumencie (12 fragmentów): Gemma 4 E4B — 59 faktów w użyciu, 11
-    oczekujących, 0 nieczytelnych odpowiedzi, ok. 60 s. Gemma 4 12B (4-bit) — 21 faktów, 3 z 12
+  - Zmierzone na jednym dokumencie (12 fragmentów): Gemma 4 E4B - 59 faktów w użyciu, 11
+    oczekujących, 0 nieczytelnych odpowiedzi, ok. 60 s. Gemma 4 12B (4-bit) - 21 faktów, 3 z 12
     odpowiedzi nieczytelne (model gubi klucze JSON, tak samo w referencyjnym mlx w Pythonie).
     Bielik do grafu się nie nadaje.
   - Czat: blok faktów loguje, ile dokłada (`graph facts added to the context`); w pomiarze
@@ -384,12 +384,12 @@ TentaVision i Code Studio są poza zakresem: to inne zadania (obraz z kamer, ind
   ekstrakcji, z dwoma agentami jak w artykule (arXiv 2606.00610) i jego repozytorium:
   - kandydaci bez modelu: fakty o tym samym źródle i relacji, ale różnych celach;
   - „RAG Wykrywacz konfliktów" ocenia grupę (relacja jedno- czy wielowartościowa; konflikt
-    wzajemny / czasowy / ziarnistości / duplikat / brak) i ma być zachowawczy — dalej idzie
+    wzajemny / czasowy / ziarnistości / duplikat / brak) i ma być zachowawczy - dalej idzie
     tylko twardy konflikt z pewnością od progu (ustawienie, domyślnie 0,85);
   - „RAG Arbiter konfliktów" dostaje sprzeczne fakty z fragmentami dokumentów, z których
     pochodzą, i każdy zostawia, odrzuca albo doprecyzowuje (czas, poziom szczegółowości);
   - oceniona grupa nie jest oceniana ponownie, dopóki nie dojdzie do niej nowy fakt.
-  Różnice wobec artykułu: sprawdzamy grupę jednym wywołaniem (oni — każdy fakt osobno), nie
+  Różnice wobec artykułu: sprawdzamy grupę jednym wywołaniem (oni - każdy fakt osobno), nie
   mamy listy relacji odwracalnych („ojciec") i nie rozbijamy dużych skupisk na składowe.
 - **Równoległe gałęzie.** Wrzucanie: graf (ekstrakcja → konflikty) biegnie obok wektorów
   (embedding → zapis). Wyszukiwanie: od wektora pytania ruszają razem gałąź fragmentów i gałąź
@@ -422,10 +422,10 @@ stałych w kodzie, z własnymi promptami i aliasami `notes-llm` / `notes-embeddi
 Powinien działać na tych samych blokach: te same kroki, a każde ulepszenie RAG (reranker,
 chunking, wyszukiwanie po słowach) trzeba by inaczej robić drugi raz. Trzy rzeczy są w Notes
 swoiste i muszą zostać obsłużone ustawieniami bloków, nie osobnym kodem:
-- **uprawnienia per notatka** — blok „Szukaj fragmentów" musi przyjąć listę dozwolonych
+- **uprawnienia per notatka** - blok „Szukaj fragmentów" musi przyjąć listę dozwolonych
   dokumentów jako filtr przed rankingiem,
-- **powiązania między notatkami** (podobieństwo + wspólne encje) — osobny blok po zapisie,
-- **kolejka analizy z opóźnieniem po zapisie** — zostaje w addonie jako wyzwalacz flow.
+- **powiązania między notatkami** (podobieństwo + wspólne encje) - osobny blok po zapisie,
+- **kolejka analizy z opóźnieniem po zapisie** - zostaje w addonie jako wyzwalacz flow.
 
 ## 11. Decyzje właściciela
 

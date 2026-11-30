@@ -51,7 +51,7 @@ export class FlowPalette {
     this.processDepth = 0;
     this.templates = [];
     // node_type występujące w kilku wariantach (presety agentów). Dla nich
-    // nazwa z i18n jest wspólna, więc paleta musi pokazać etykietę szablonu —
+    // nazwa z i18n jest wspólna, więc paleta musi pokazać etykietę szablonu -
     // inaczej 17 różnych presetów to 17 wierszy "Agent".
     this.presetTypes = new Set();
     // Read-only builder: templates still load (the canvas needs them for
@@ -93,7 +93,7 @@ export class FlowPalette {
       }, 120);
     });
 
-    // Alongside the palette: which model can take what. Fire-and-forget — a
+    // Alongside the palette: which model can take what. Fire-and-forget - a
     // canvas that renders before the catalog lands simply dims nothing, and the
     // next render (any edit) picks it up.
     if (this.mode !== 'bpmn') ModelModalities.load();
@@ -121,7 +121,7 @@ export class FlowPalette {
     if (this.listEl) this._render();
   }
 
-  /** Nazwa wpisu palety — preset mówi własną etykietą, reszta tłumaczeniem typu. */
+  /** Nazwa wpisu palety - preset mówi własną etykietą, reszta tłumaczeniem typu. */
   _nameOf(tpl) {
     if ((tpl.preset || this.presetTypes.has(tpl.nodeType)) && tpl.label) return tpl.label;
     return getNodeName(tpl.nodeType, tpl.label);

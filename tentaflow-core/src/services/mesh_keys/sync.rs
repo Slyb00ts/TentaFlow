@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/mesh_keys/sync.rs — advertise + receive logic for mesh HMAC sync
+// File: services/mesh_keys/sync.rs - advertise + receive logic for mesh HMAC sync
 // =============================================================================
 //
 // Glue between the local HMAC issuers (`pickup_tokens` + `signed_urls`),
@@ -19,7 +19,7 @@ use crate::services::{
 };
 
 /// Build the advertise payload from the live local issuer state. Called every
-/// time we want to push our keys to a peer — initial advertise on
+/// time we want to push our keys to a peer - initial advertise on
 /// `PeerConnected`, and re-advertise after a local key rotation.
 pub fn build_local_advertise(local_node_id: &str) -> HmacKeysSyncPayload {
     let mut entries = Vec::with_capacity(6);
@@ -82,7 +82,7 @@ pub fn encode_advertise(payload: &HmacKeysSyncPayload) -> Option<Vec<u8>> {
 }
 
 /// Ingest an advertise we just received from `peer_id`. Caller is responsible
-/// for the trust gate — this function assumes the sender is already trusted
+/// for the trust gate - this function assumes the sender is already trusted
 /// (mirror of the `TrustedKeysSync` accept path in `pipeline.rs`).
 pub fn ingest_advertise(peer_id: &str, payload: HmacKeysSyncPayload) -> u32 {
     let pool = mesh_key_pool();
@@ -126,7 +126,7 @@ pub fn ingest_advertise(peer_id: &str, payload: HmacKeysSyncPayload) -> u32 {
     accepted
 }
 
-/// Drop every scope held for `peer_id` — called on disconnect or trust revoke.
+/// Drop every scope held for `peer_id` - called on disconnect or trust revoke.
 pub fn forget_peer(peer_id: &str) {
     mesh_key_pool().remove_peer(peer_id);
     debug!(peer = peer_id, "mesh_keys: forgot peer keys");

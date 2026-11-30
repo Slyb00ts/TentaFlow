@@ -9,7 +9,7 @@ echo "=== Building TentaFlow Mobile (Rust core) ==="
 
 # Metal Toolchain check. Ten skrypt buduje TYLKO rdzen Rust; Swift/MLX (shadery
 # Metal) kompiluje Xcode przy Cmd+R. Na macOS 26+ kompilator Metala jest osobnym
-# komponentem — bez niego Xcode zbuduje zepsuty metallib i KAZDY model MLX bedzie
+# komponentem - bez niego Xcode zbuduje zepsuty metallib i KAZDY model MLX bedzie
 # belkotac (zle logity), bez bledu builda. Ostrzegamy tu wczesnie, zanim trafisz
 # do Xcode i zmarnujesz czas na zagadke.
 if ! xcrun --sdk iphoneos metal --version &>/dev/null; then
@@ -25,7 +25,7 @@ fi
 # Pre-flight: vision modele musza byc na dysku zanim build.rs odpali
 # embed_vision_models. Bez tego embedded blob'y sa puste i deploy yolov8n-pose
 # / movenet-lightning na iOS wybucha na "vision model is not available after
-# download". Pobieramy inline (idempotentne — skip gdy plik > 100KB istnieje)
+# download". Pobieramy inline (idempotentne - skip gdy plik > 100KB istnieje)
 # zeby build-rust.sh nie wymagal wczesniejszego odpalenia setup.sh.
 VISION_DIR="$PROJECT_ROOT/../tentaflow-core/models/vision"
 mkdir -p "$VISION_DIR"
@@ -55,7 +55,7 @@ fetch_vision_model "yolov8n-pose.onnx" \
     "https://huggingface.co/Xenova/yolov8n-pose/resolve/main/onnx/model.onnx"
 fetch_vision_model "movenet-lightning.onnx" \
     "https://huggingface.co/Xenova/movenet-singlepose-lightning/resolve/main/onnx/model.onnx"
-# Uwaga: scrfd.onnx wymaga unzip z buffalo_s.zip — robi to wylacznie setup.sh.
+# Uwaga: scrfd.onnx wymaga unzip z buffalo_s.zip - robi to wylacznie setup.sh.
 # Jesli go brak na dysku, deploy SCRFD bedzie failowal; build kontynuuje.
 
 # Synchronizuj wersje clang w pbxproj z aktywnym Xcode. Po major upgrade Xcode
@@ -67,7 +67,7 @@ fetch_vision_model "movenet-lightning.onnx" \
 DEVICE_TARGET="aarch64-apple-ios"
 SIMULATOR_TARGET="aarch64-apple-ios-sim"
 
-# Minimum iOS version — musi pasowac do Info.plist i Xcode project
+# Minimum iOS version - musi pasowac do Info.plist i Xcode project
 IOS_MIN_VERSION="16.0"
 
 # Ensure targets are installed
@@ -76,9 +76,9 @@ rustup target add "$SIMULATOR_TARGET" 2>/dev/null || true
 
 find_gstreamer_pkg_config_dir() {
     # 1) Repo-local pkgconfig generowany przez scripts/setup.sh w
-    #    tentaflow-mobile/ios/Frameworks/pkgconfig (preferowane — zero zaleznosci
+    #    tentaflow-mobile/ios/Frameworks/pkgconfig (preferowane - zero zaleznosci
     #    od lokalnej instalacji w $HOME/Downloads albo /Library/Frameworks).
-    # 2) GSTREAMER_IOS_ROOT — override env var dla niestandardowych instalacji.
+    # 2) GSTREAMER_IOS_ROOT - override env var dla niestandardowych instalacji.
     # 3) System-wide /Library/Frameworks/GStreamer.framework (legacy fallback).
     local repo_pkgconfig="$SCRIPT_DIR/../Frameworks/pkgconfig"
     local override_root="${GSTREAMER_IOS_ROOT:-}"
@@ -133,11 +133,11 @@ if [ "$BUILD_MODE" = "release" ]; then
     OUTPUT_DIR="release"
 fi
 
-# Minimum iOS version — globalna, ale cc-rs aplikuje ja automatycznie
+# Minimum iOS version - globalna, ale cc-rs aplikuje ja automatycznie
 # tylko do targetow Apple (nie do hostowych build scripts).
 export IPHONEOS_DEPLOYMENT_TARGET="$IOS_MIN_VERSION"
 
-# Per-target C/C++ flags. NIE ustawiaj globalnego CFLAGS/CXXFLAGS/RUSTFLAGS —
+# Per-target C/C++ flags. NIE ustawiaj globalnego CFLAGS/CXXFLAGS/RUSTFLAGS -
 # cargo stosuje te zmienne rowniez do build scriptow hostowych (np. ring, aws-lc-sys),
 # ktore kompiluja dla hosta macOS i dostaja konflikt:
 #   clang: error: invalid argument '-mmacosx-version-min=X' not allowed with '-mios-version-min=Y'
@@ -147,7 +147,7 @@ export CXXFLAGS_aarch64_apple_ios="-mios-version-min=$IOS_MIN_VERSION"
 export CFLAGS_aarch64_apple_ios_sim="-mios-simulator-version-min=$IOS_MIN_VERSION"
 export CXXFLAGS_aarch64_apple_ios_sim="-mios-simulator-version-min=$IOS_MIN_VERSION"
 
-# ___chkstk_darwin fix — ta funkcja nie istnieje na iOS, ale jest generowana
+# ___chkstk_darwin fix - ta funkcja nie istnieje na iOS, ale jest generowana
 # przez kompilator dla duzych ramek stosu. Linkujemy z libclang_rt ktora ja dostarcza.
 SDKROOT=$(xcrun --sdk iphoneos --show-sdk-path)
 CLANG_RT_DIR=$(dirname $(xcrun --toolchain default -f clang))/../lib/clang
@@ -158,7 +158,7 @@ if [ ! -f "$CLANG_RT_LIB" ]; then
     CLANG_RT_LIB=$(find "$(xcode-select -p)" -name "libclang_rt.ios.a" 2>/dev/null | head -1)
 fi
 
-# iOS bierze tylko staticlib (libtentaflow_mobile.a) — cdylib (.dylib) jest
+# iOS bierze tylko staticlib (libtentaflow_mobile.a) - cdylib (.dylib) jest
 # budowany przez cargo, ale nieuzywany. cdylib linkuje sie eagerly i wywala sie
 # na symbolach C dostarczanych dopiero przez aplikacje Swift (tentaflow_get_device_name,
 # tentaflow_get_ram_mb z DeviceInfo.swift). `-undefined dynamic_lookup` odklada ich
@@ -170,10 +170,10 @@ if [ -n "$CLANG_RT_LIB" ] && [ -f "$CLANG_RT_LIB" ]; then
     echo "Using clang_rt: $CLANG_RT_LIB"
     DEVICE_RUSTFLAGS="-C link-arg=$CLANG_RT_LIB $DEVICE_RUSTFLAGS"
 else
-    echo "WARNING: Brak libclang_rt.ios.a — ___chkstk_darwin moze byc undefined"
+    echo "WARNING: Brak libclang_rt.ios.a - ___chkstk_darwin moze byc undefined"
 fi
 
-# Per-target RUSTFLAGS — stosowane tylko przy kompilacji tego targetu,
+# Per-target RUSTFLAGS - stosowane tylko przy kompilacji tego targetu,
 # nie przy hostowych build scriptach.
 export CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS="$DEVICE_RUSTFLAGS"
 export CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS="$DEFER_HOST_SYMBOLS -C link-arg=-mios-simulator-version-min=$IOS_MIN_VERSION"
@@ -189,9 +189,9 @@ cargo build --target "$DEVICE_TARGET" $CARGO_FLAGS || { echo "ERROR: Build dla d
 echo ""
 echo "Building for simulator ($SIMULATOR_TARGET)..."
 echo "UWAGA: Simulator build moze sie nie powiesc (MLX wymaga Metal na fizycznym urzadzeniu)"
-cargo build --target "$SIMULATOR_TARGET" $CARGO_FLAGS || echo "Simulator build pominity (oczekiwane — MLX nie obsluguje symulatora)"
+cargo build --target "$SIMULATOR_TARGET" $CARGO_FLAGS || echo "Simulator build pominity (oczekiwane - MLX nie obsluguje symulatora)"
 
-# Output paths. NIE hardcodujemy $PROJECT_ROOT/target — repo ma
+# Output paths. NIE hardcodujemy $PROJECT_ROOT/target - repo ma
 # `.cargo/config.toml` z `target-dir = "target_shared"`, wiec cargo pisze .a
 # gdzie indziej. Hardcoded sciezka kopiowala STARY .a (sprzed zmiany target-dir),
 # przez co zadna zmiana Rusta nie docierala na iOS. Pytamy cargo o realny
@@ -200,7 +200,7 @@ TARGET_DIR=$(cargo metadata --format-version 1 --no-deps 2>/dev/null \
     | python3 -c "import sys,json; print(json.load(sys.stdin)['target_directory'])" 2>/dev/null)
 if [ -z "$TARGET_DIR" ]; then
     TARGET_DIR="$PROJECT_ROOT/target"
-    echo "WARN: cargo metadata nie zwrocilo target_directory — fallback $TARGET_DIR"
+    echo "WARN: cargo metadata nie zwrocilo target_directory - fallback $TARGET_DIR"
 fi
 echo "Cargo target dir: $TARGET_DIR"
 DEVICE_LIB="$TARGET_DIR/$DEVICE_TARGET/$OUTPUT_DIR/libtentaflow_mobile.a"
@@ -216,10 +216,10 @@ if [ -f "$DEVICE_LIB" ]; then
     echo "Copied device library to $OUTPUT_FAT"
     echo "Size: $(du -h "$OUTPUT_FAT" | cut -f1)"
 else
-    echo "ERROR: Brak pliku $DEVICE_LIB — build prawdopodobnie FAILED!"
+    echo "ERROR: Brak pliku $DEVICE_LIB - build prawdopodobnie FAILED!"
     exit 1
 fi
-# Uwaga: libsherpa-onnx.a + libonnxruntime.a NIE sa kopiowane osobno — Rust
+# Uwaga: libsherpa-onnx.a + libonnxruntime.a NIE sa kopiowane osobno - Rust
 # `staticlib` (libtentaflow_mobile.a) jest samowystarczalny i bundluje natywne
 # zaleznosci (sherpa-onnx + onnxruntime). Osobne -lsherpa-onnx/-lonnxruntime
 # dawalo duplicate symbols (_OBJC_CLASS_$_CoreMLExecution). Linkujemy tylko

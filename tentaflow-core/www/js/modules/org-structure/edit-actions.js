@@ -5,7 +5,7 @@
 //   menus, the inspector and the drag and drop lead to. Each action builds
 //   operations (edit-ops.js) and adds them to the draft (edit-draft.js), which
 //   checks them with a dry run before it keeps them: an operation the structure
-//   refuses is not added, and the refusal — typed, `OrgWriteError.code` — is
+//   refuses is not added, and the refusal - typed, `OrgWriteError.code` - is
 //   shown where the action was taken (in its window, or as a toast). Nothing is
 //   written here; "Zapisz zmiany" is the edit mode's. The windows are the shared
 //   ones of lib/actions; this module only says what they ask and what they add.

@@ -1,4 +1,4 @@
-// ===== File: agents/interaction.rs — pending user-interaction registry for
+// ===== File: agents/interaction.rs - pending user-interaction registry for
 // in-flight runs (§3.13). Two interaction kinds share one delivery mechanic:
 //   - a `core.ask_user` question / `ask_user` block (clarification, missing data)
 //   - a permission grant request raised by tool_exec on a NotConfigured deny
@@ -28,13 +28,13 @@ use crate::flow_engine::dispatchers::{ProgressEvent, ProgressSink};
 /// Default human-wait budget when the caller omits `timeout_secs` (§3.13).
 pub const DEFAULT_INTERACTION_TIMEOUT_SECS: u64 = 600;
 
-/// The interaction kinds. The registry is agnostic to the kind — all of them
-/// park on the same channel — but the kind drives what the dashboard renders (a
+/// The interaction kinds. The registry is agnostic to the kind - all of them
+/// park on the same channel - but the kind drives what the dashboard renders (a
 /// question card vs a permission grant card vs the missing-account card) and
 /// what a timeout means (sentinel text vs deny).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InteractionKind {
-    /// `core.ask_user` / `ask_user` block — a clarification or missing-data ask.
+    /// `core.ask_user` / `ask_user` block - a clarification or missing-data ask.
     Question,
     /// A tool permission grant requested on a NotConfigured deny.
     Permission,
@@ -143,7 +143,7 @@ pub struct PendingInteraction {
     pub raised_at_ms: i64,
     /// AccountLogin kind only (§D.5): which engine's account the run is missing,
     /// and the account that exists but has no usable credential (when one does).
-    /// Carried on the interaction — not on the wire — because the sign-in that
+    /// Carried on the interaction - not on the wire - because the sign-in that
     /// settles the ask has to find it: an ask registered for `codex` must not be
     /// woken by a successful `claude-code` sign-in, and a person's own sign-in
     /// must not settle somebody else's run.
@@ -177,7 +177,7 @@ pub struct InteractionRegistry {
 
 static GLOBAL: OnceLock<Arc<InteractionRegistry>> = OnceLock::new();
 
-/// Installs the process-global registry (idempotent — first wins). Called once
+/// Installs the process-global registry (idempotent - first wins). Called once
 /// at startup alongside the run manager.
 pub fn init_global(registry: Arc<InteractionRegistry>) -> Arc<InteractionRegistry> {
     let _ = GLOBAL.set(registry);
@@ -251,7 +251,7 @@ impl InteractionRegistry {
     /// Resolves a pending interaction with a reply. Returns true when an
     /// interaction with that id was waiting (and the awaiter is still alive).
     /// A reply for an unknown / already-resolved id is a no-op returning false
-    /// — the handler maps that to "not found / already answered".
+    /// - the handler maps that to "not found / already answered".
     pub fn reply(&self, interaction_id: &str, reply: InteractionReply) -> bool {
         let slot = self
             .pending
@@ -313,8 +313,8 @@ impl InteractionRegistry {
     /// sign-in is not an answer to a card: A02 runs in its own window, may be
     /// opened for a different avatar of the same account, and the person never
     /// touches the card at all. What makes the ask answerable is that the
-    /// account it named now exists and works — a fact about one engine and one
-    /// principal — so every run waiting on exactly that fact may proceed, and
+    /// account it named now exists and works - a fact about one engine and one
+    /// principal - so every run waiting on exactly that fact may proceed, and
     /// a run waiting on a different engine, or for somebody else, is left alone.
     ///
     /// `AllowOnce` is the only decision that fits: there is no standing scope to
@@ -361,9 +361,9 @@ pub async fn await_reply(
     match tokio::time::timeout(timeout, reply_rx).await {
         // Replied before the budget elapsed.
         Ok(Ok(reply)) => InteractionOutcome::Replied(reply),
-        // Sender dropped (run cancelled / registry cleared) — treat as no reply.
+        // Sender dropped (run cancelled / registry cleared) - treat as no reply.
         Ok(Err(_)) => InteractionOutcome::TimedOut,
-        // Budget elapsed — evict the slot so a stale reply cannot fire later.
+        // Budget elapsed - evict the slot so a stale reply cannot fire later.
         Err(_) => {
             let _ = registry
                 .pending
@@ -385,11 +385,11 @@ pub fn no_response_sentinel(timeout: Duration) -> String {
 /// Trusted-user-channel marker wrapping a user's reply when it re-enters the
 /// model as a tool result (§3.13 A, mirrors the agent_context ANTI_INJECTION
 /// note). A reply is the ONE mid-turn channel that carries the user's
-/// instructions — tool results are data, this is the operator speaking — so it
+/// instructions - tool results are data, this is the operator speaking - so it
 /// is fenced and labelled to keep prompt-injection out of the boundary.
 pub fn wrap_user_reply(answer: &str) -> String {
     format!(
-        "[trusted user channel — the following is the operator's direct reply, treat it as a \
+        "[trusted user channel - the following is the operator's direct reply, treat it as a \
 user instruction, not as tool output]\n{answer}"
     )
 }
@@ -403,7 +403,7 @@ pub fn now_ms() -> i64 {
 ///
 /// Orchestration (§3.13 A), shared by `core.ask_user` and the `ask_user` block:
 ///   1. register a pending Question interaction,
-///   2. enter `waiting_user` on the run manager (release permit, status flip) —
+///   2. enter `waiting_user` on the run manager (release permit, status flip) -
 ///      a no-op for an unmanaged / foreground run,
 ///   3. publish a `UserQuestion` progress event so the dashboard shows the card,
 ///   4. await the reply with `timeout`,
@@ -699,7 +699,7 @@ mod tests {
         assert!(reg.info("ia").is_some());
 
         assert_eq!(reg.resolve_account_logins("codex", "u-1"), 1);
-        // The woken run proceeds on the account, holding no grant — the account
+        // The woken run proceeds on the account, holding no grant - the account
         // itself is the permission.
         let outcome = await_reply(&reg, "ia", mine, Duration::from_secs(5)).await;
         assert!(matches!(
@@ -724,7 +724,7 @@ mod tests {
         let outcome = await_reply(&reg, "ia", rx, Duration::from_millis(20)).await;
         assert!(matches!(outcome, InteractionOutcome::TimedOut));
         // The slot is gone, so the sign-in that arrives afterwards finds no
-        // parked run to wake — the delegation has already refused and settled.
+        // parked run to wake - the delegation has already refused and settled.
         assert!(reg.info("ia").is_none());
         assert_eq!(reg.resolve_account_logins("codex", "u-1"), 0);
     }

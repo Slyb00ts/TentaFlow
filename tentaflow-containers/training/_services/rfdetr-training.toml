@@ -1,7 +1,7 @@
-# Manifest serwisu RF-DETR Training — serwer treningowy detekcji obiektów
+# Manifest serwisu RF-DETR Training - serwer treningowy detekcji obiektów
 # (RF-DETR). Realne fine-tuningi na zbiorach COCO sterowane przez REST API
 # (POST /train). Wariant modelu (nano/small/medium/base/large) i dane (dataset
-# COCO) są parametrem JOBA, nie wybierane przy deployu — requires_model = false.
+# COCO) są parametrem JOBA, nie wybierane przy deployu - requires_model = false.
 
 [engine]
 id = "rfdetr-training"

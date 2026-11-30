@@ -36,7 +36,7 @@ fn main() -> std::process::ExitCode {
     }
     let input = Tensor::<B, 4>::zeros([1, 3, 224, 224], &device);
     let out = model.forward(input);
-    println!("[roundtrip-stan] forward OK — wyjście: {:?}", out.dims());
+    println!("[roundtrip-stan] forward OK - wyjście: {:?}", out.dims());
     println!("[roundtrip-stan] WYNIK: OK");
     std::process::ExitCode::SUCCESS
 }

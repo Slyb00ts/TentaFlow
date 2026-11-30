@@ -1,9 +1,9 @@
-// ===== File: mlx_source.rs — MLX checkpoints as a source for the existing engine =====
+// ===== File: mlx_source.rs - MLX checkpoints as a source for the existing engine =====
 //
 // Nothing here is a new inference path. The engine takes weights through one
 // interface, `TensorSource`, and this is one implementation of it: MLX affine
 // 4-bit repacked into GGML Q4_1, which the CUDA and HIP kernels already
-// compute. Everything downstream — scheduler, KV cache, speculation, tiering —
+// compute. Everything downstream - scheduler, KV cache, speculation, tiering -
 // is untouched and unaware the checkpoint came from MLX.
 
 use crate::safetensors::ShardedSafeTensors;
@@ -17,7 +17,7 @@ use crate::source::{Fp8Host, NvFp4Host, TensorFetch, TensorSource};
 ///
 /// Cała obsługa modeli MLX na CUDA i HIP sprowadza się do tego jednego typu.
 /// Silnik ma już wszystko: dwadzieścia trzy kernele Q4_1, harmonogram, cache
-/// KV, spekulację — i wczytuje wagi wyłącznie przez `TensorSource`. MLX affine
+/// KV, spekulację - i wczytuje wagi wyłącznie przez `TensorSource`. MLX affine
 /// 4-bit liczy dokładnie to samo co Q4_1 (`q * skala + przesunięcie` na grupę
 /// kolejnych wag), więc brakowało nie kernela, tylko przełożenia bitów.
 ///
@@ -29,7 +29,7 @@ pub struct MlxSource<'a> {
 }
 
 impl<'a> MlxSource<'a> {
-    /// `None`, gdy katalog nie jest checkpointem MLX affine 4-bit — czyli gdy
+    /// `None`, gdy katalog nie jest checkpointem MLX affine 4-bit - czyli gdy
     /// wagi ma wziąć zwykłe źródło safetensors.
     pub fn detect(config_text: &str, st: &'a ShardedSafeTensors) -> Option<Self> {
         let cfg = serde_json::from_str::<serde_json::Value>(config_text)
@@ -80,7 +80,7 @@ impl<'a> MlxSource<'a> {
         };
         if self.st.tensor(&biases_name).is_none() {
             // Trójka niepełna to nie jest tensor niekwantyzowany, tylko zepsuty
-            // checkpoint — cicha zamiana na zwykły odczyt dałaby śmieci.
+            // checkpoint - cicha zamiana na zwykły odczyt dałaby śmieci.
             return Err(ForgeError::Format(format!(
                 "MLX: {name} ma skale, ale nie ma przesunięć"
             )));
@@ -95,7 +95,7 @@ impl<'a> MlxSource<'a> {
         let cols = packed_t.shape[1] * self.cfg.per_word();
 
         // Typ skal jest własnością KONWERTERA, nie formatu: mlx-lm zapisuje
-        // bf16, mlx-whisper f16. Czytany jest więc z pliku, a nie zakładany —
+        // bf16, mlx-whisper f16. Czytany jest więc z pliku, a nie zakładany -
         // pomyłka tutaj daje wynik bez podobieństwa do właściwego.
         let param_dtype = scales_t.dtype;
         let packed = self.u32s(name)?;
@@ -239,8 +239,8 @@ mod mlx_source_tests {
     /// Tensor wzięty przez źródło MLX musi dać te same liczby, co ścieżka MLX.
     ///
     /// To jest bramka pod uruchamianie modeli MLX na CUDA i HIP. Silnik nie
-    /// dostaje tu żadnego nowego kernela — dostaje wagi w Q4_1, który już umie
-    /// liczyć — więc jedyne, co może pójść źle, to przełożenie bitów. Sprawdzane
+    /// dostaje tu żadnego nowego kernela - dostaje wagi w Q4_1, który już umie
+    /// liczyć - więc jedyne, co może pójść źle, to przełożenie bitów. Sprawdzane
     /// jest ono, a nie „czy się wczytało".
     #[test]
     fn mlx_source_hands_the_engine_the_same_numbers_mlx_would() {
@@ -256,7 +256,7 @@ mod mlx_source_tests {
         let st = ShardedSafeTensors::load_dir(&dir).unwrap();
         let src = MlxSource::new(&st, cfg);
 
-        // Dwa kształty: wąska projekcja uwagi i szeroka FFN — to one decydują
+        // Dwa kształty: wąska projekcja uwagi i szeroka FFN - to one decydują
         // o liczbie grup na wiersz, czyli o tym, gdzie przełożenie może się
         // rozjechać.
         for name in [
@@ -303,7 +303,7 @@ mod mlx_source_tests {
                 assert_eq!(
                     g.to_bits(),
                     w.to_bits(),
-                    "{name}: element {i} — źródło MLX zmieniło wartość ({g} wobec {w})"
+                    "{name}: element {i} - źródło MLX zmieniło wartość ({g} wobec {w})"
                 );
             }
             eprintln!("{name}: [{rows} x {cols}] zgodne co do bitu");

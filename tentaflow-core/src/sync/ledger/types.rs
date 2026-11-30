@@ -27,15 +27,15 @@ pub enum SyncLedgerError {
         partition: String,
         snapshot_id: String,
     },
-    #[error("snapshot nie zgadza sie z ledgerem: snapshot_id={snapshot_id}, field={field}")]
+    #[error("snapshot nie zgadza się z ledgerem: snapshot_id={snapshot_id}, field={field}")]
     SnapshotIntegrityMismatch {
         snapshot_id: String,
         field: &'static str,
     },
-    #[error("hash operacji nie zgadza sie z trescia: {op_id}")]
+    #[error("hash operacji nie zgadza się z treścią: {op_id}")]
     InvalidOperationHash { op_id: OperationId },
     #[error(
-        "identyfikator operacji nie zgadza sie z hashem: expected={expected}, actual={actual}"
+        "identyfikator operacji nie zgadza się z hashem: expected={expected}, actual={actual}"
     )]
     InvalidOperationId {
         expected: OperationId,
@@ -44,21 +44,21 @@ pub enum SyncLedgerError {
     #[error("niepoprawny identyfikator operacji: {value}")]
     InvalidOperationIdHex { value: String },
     #[error(
-        "actor_node_id operacji nie zgadza sie z signerem: expected={expected}, actual={actual}"
+        "actor_node_id operacji nie zgadza się z signerem: expected={expected}, actual={actual}"
     )]
     ActorNodeMismatch { expected: String, actual: String },
-    #[error("niepoprawna dlugosc podpisu: {len}")]
+    #[error("niepoprawna długość podpisu: {len}")]
     InvalidSignatureLength { len: usize },
     #[error("niepoprawny podpis operacji od {actor_node_id}")]
     InvalidSignature { actor_node_id: String },
     #[error("niepoprawny klucz publiczny dla {actor_node_id}")]
     InvalidPublicKey { actor_node_id: String },
-    #[error("hash-chain noda nie zgadza sie: node={node}, node_seq={node_seq}")]
+    #[error("hash-chain noda nie zgadza się: node={node}, node_seq={node_seq}")]
     HashChainMismatch { node: String, node_seq: u64 },
     /// Two distinct operations carry the same `(actor_node_id, node_seq)` but
     /// different `op_hash`. A node is single-writer over its own chain, so this
     /// can only mean the author signed two conflicting histories (Byzantine
-    /// equivocation). The operation is rejected outright — never repaired.
+    /// equivocation). The operation is rejected outright - never repaired.
     #[error("equivocation noda: node={node}, node_seq={node_seq}, existing={existing}, incoming={incoming}")]
     NodeEquivocation {
         node: String,
@@ -68,9 +68,9 @@ pub enum SyncLedgerError {
     },
     /// `hlc_timestamp.node_id` must equal `actor_node_id`. A node mints HLC
     /// timestamps only on its own behalf, so a divergence means a forged HLC
-    /// origin — an attempt to skew last-writer-wins resolution by pretending an
+    /// origin - an attempt to skew last-writer-wins resolution by pretending an
     /// op came from a different (e.g. higher-priority) node. Rejected outright.
-    #[error("hlc.node_id nie zgadza sie z actor_node_id: actor={actor}, hlc={hlc}")]
+    #[error("hlc.node_id nie zgadza się z actor_node_id: actor={actor}, hlc={hlc}")]
     HlcNodeMismatch { actor: String, hlc: String },
     /// `node_seq` is 1-based and dense; seq 0 is never a valid chain position.
     #[error("niepoprawny node_seq=0 dla noda {node}")]
@@ -85,14 +85,14 @@ pub enum SyncLedgerError {
         expected: BaselineEpoch,
         actual: BaselineEpoch,
     },
-    /// Independent from `EpochMismatch` — a node's environment (Dev/Test/Prod)
+    /// Independent from `EpochMismatch` - a node's environment (Dev/Test/Prod)
     /// and its baseline epoch are two separate fencing dimensions (ROADMAP
     /// Z12). An operation minted under a different declared environment than
     /// the local node's is rejected outright, never repaired, mirroring
     /// `NodeEquivocation`/`EpochMismatch`. Enforced at the SAME admission
     /// point as `EpochMismatch` (`fjall_store.rs::put_verified_in_inbox` /
     /// `admit_verified_operation`).
-    #[error("operacja z innego srodowiska: expected={expected}, actual={actual}")]
+    #[error("operacja z innego środowiska: expected={expected}, actual={actual}")]
     EnvironmentMismatch {
         expected: NodeEnvironment,
         actual: NodeEnvironment,
@@ -113,7 +113,7 @@ pub enum SyncLedgerError {
     Runtime(String),
     /// A purely ordering-related failure: the operation could not be applied yet
     /// because a causally-prior operation (the INSERT that creates the target row
-    /// of an UPDATE) has not landed. NOT a data conflict — the inbox entry must
+    /// of an UPDATE) has not landed. NOT a data conflict - the inbox entry must
     /// stay retryable so a later drain applies it once the prerequisite arrives.
     #[error("operacja odroczona (brak operacji przyczynowej): {0}")]
     DeferredOrdering(String),
@@ -285,7 +285,7 @@ pub struct NewSyncOperation {
     pub actor_node_id: String,
     pub hlc_timestamp: HybridLogicalTimestamp,
     pub epoch: BaselineEpoch,
-    // Independent, append-only field alongside `epoch` (ROADMAP Z12) — the
+    // Independent, append-only field alongside `epoch` (ROADMAP Z12) - the
     // node's declared environment (Dev/Test/Prod) at mint time. NOT a
     // replacement for `epoch`: a schema migration inside one environment
     // still bumps `epoch` alone, and switching environment bumps both.
@@ -327,7 +327,7 @@ pub struct SyncOperationBody {
     // (ROADMAP Z12). A pre-Z12 operation (or one from an un-upgraded peer)
     // decodes as `NodeEnvironment::default()` (Prod) and is then fenced by
     // `EnvironmentMismatch` in admission like any other cross-environment
-    // operation — never silently accepted as same-environment.
+    // operation - never silently accepted as same-environment.
     #[serde(default)]
     pub environment: NodeEnvironment,
     // Hash of the previous operation in THIS node's chain (None = node genesis).
@@ -521,12 +521,12 @@ impl NodeChainEntry {
 
 /// A chain position the local node knows ONLY as a verified placeholder: the
 /// authoring node minted it, the signature checks out over `operation_hash`, and
-/// it links the per-node chain via `prev_node_hash` — but the body was withheld
+/// it links the per-node chain via `prev_node_hash` - but the body was withheld
 /// because the local node is not a sync target for the underlying resource. It
 /// lets the receiver advance its node-frontier and detect equivocation at this
 /// `(actor_node_id, node_seq)` without ever materializing the resource. If the
 /// receiver later gains permission, the full op (same `op_id`) replaces this
-/// record and is materialized — never a fork, always a completion.
+/// record and is materialized - never a fork, always a completion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RedactedRecord {
     pub op_id: OperationId,
@@ -601,7 +601,7 @@ pub struct InboxEntry {
 
 /// What the local node has observed of one remote node's chain: the highest
 /// contiguous `node_seq` accepted and that operation's hash. Replaces the old
-/// per-(peer, partition) cursor — the node-frontier is keyed by the authoring
+/// per-(peer, partition) cursor - the node-frontier is keyed by the authoring
 /// node, not by partition, because admission is now per-node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeFrontierEntry {
@@ -612,7 +612,7 @@ pub struct NodeFrontierEntry {
 
 /// A pending catch-up pull for a gap in one node's chain. `peer` is the mesh
 /// peer we ask; `target_node_id` is the authoring node whose chain we need from
-/// `from_node_seq` onward (peer and target may differ — any peer can relay
+/// `from_node_seq` onward (peer and target may differ - any peer can relay
 /// another node's chain).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepairQueueEntry {
@@ -640,7 +640,7 @@ pub struct SyncSnapshot {
     /// the AUTHORITATIVE coverage axis in the per-node model (`up_to_sequence` is
     /// only a 1-based count watermark + storage key). A node that adopts this
     /// snapshot sets its node-frontier to exactly this map, then pulls each
-    /// writer's chain forward from `last_node_seq` — so the catch-up tail is bounded
+    /// writer's chain forward from `last_node_seq` - so the catch-up tail is bounded
     /// per writer with no fork. It is bound into the snapshot signature, so the
     /// frontier a receiver commits to is attested by the author, not merely
     /// reconstructed from the blob.
@@ -689,7 +689,7 @@ pub trait SyncLedgerStore: Send + Sync {
     /// independent of partition. Used by the authority-side permission backfill to
     /// re-evaluate outbox targets for ops minted BEFORE a grant: a redacted op
     /// carries no partition/resource, so a freshly-permitted receiver cannot ask
-    /// for the right partition — the authority must reverse the gate and re-enqueue.
+    /// for the right partition - the authority must reverse the gate and re-enqueue.
     /// A summary is derived once per operation and persisted, so repeated calls
     /// decode only operations added since the previous call.
     fn list_operation_summaries(&self) -> LedgerResult<Vec<OperationSummary>>;
@@ -713,7 +713,7 @@ pub trait SyncLedgerStore: Send + Sync {
         -> LedgerResult<Option<OperationId>>;
     /// The lowest `node_seq` for `node_id` whose operation row is still present
     /// (not compacted away) AND carries the current baseline epoch, i.e. the
-    /// earliest position this node can RELAY to a peer — an op kept under an
+    /// earliest position this node can RELAY to a peer - an op kept under an
     /// abandoned epoch is rejected by every peer's admission fence, so it is not
     /// servable. `None` if we hold nothing live for that chain. A pull asking
     /// below this floor cannot be served from the log: it escalates to a snapshot
@@ -738,8 +738,8 @@ pub trait SyncLedgerStore: Send + Sync {
     /// Atomically verifies + stores an accepted op in the inbox AND advances the
     /// author's node-frontier in ONE durable batch. The two MUST be atomic: if a
     /// crash advanced the frontier without persisting the inbox entry, that seq
-    /// would be skipped forever (the op is neither pulled again — frontier is past
-    /// it — nor applied — it never reached the inbox), silently losing data.
+    /// would be skipped forever (the op is neither pulled again - frontier is past
+    /// it - nor applied - it never reached the inbox), silently losing data.
     fn admit_verified_operation(
         &self,
         source: PeerId,
@@ -749,7 +749,7 @@ pub trait SyncLedgerStore: Send + Sync {
     ) -> LedgerResult<()>;
     /// Atomically verifies a redacted chain placeholder, records it on the per-node
     /// axis (`node_log` + a `redacted_log` row) and advances the author's
-    /// node-frontier — all in ONE durable batch, for the same crash-safety reason
+    /// node-frontier - all in ONE durable batch, for the same crash-safety reason
     /// as `admit_verified_operation`. It deliberately writes NOTHING to the inbox
     /// or the partition view: a redacted op carries no body, so there is nothing to
     /// materialize or relay as full. `get_node_log_entry` still resolves this
@@ -849,14 +849,14 @@ pub trait SyncLedgerStore: Send + Sync {
     fn set_epoch(&self, epoch: BaselineEpoch) -> LedgerResult<()>;
     /// Returns the locally-declared node environment (Dev/Test/Prod, ROADMAP
     /// Z12), stamped on every operation minted here and checked against every
-    /// operation admitted into the inbox — independent of, and enforced
+    /// operation admitted into the inbox - independent of, and enforced
     /// alongside, `current_epoch`. Defaults to `Prod` (the conservative
     /// choice) before the node has ever declared an environment.
     fn current_environment(&self) -> LedgerResult<NodeEnvironment>;
     /// Persists `environment` as the locally-declared node environment.
     /// Called by `SetKind` (after server-side confirmation for a Prod
     /// target) together with a core baseline wipe+reseed
-    /// (`reset_core_partitions` + `bump_epoch`) — a node's environment
+    /// (`reset_core_partitions` + `bump_epoch`) - a node's environment
     /// identity change fences it from every sync partner still on its old
     /// core partitions.
     fn set_environment(&self, environment: NodeEnvironment) -> LedgerResult<()>;
@@ -898,7 +898,7 @@ pub const CORE_PARTITION_PREFIX: &str = "core/";
 /// It deliberately does NOT use the HLC: HLC carries a wall-clock component, so
 /// under clock skew two nodes can disagree on the relative HLC order of ops from
 /// different authors, which would make the Merkle root un-reconcilable. Instead
-/// the order is `(actor_node_id, node_seq)` — each per-node chain is dense and
+/// the order is `(actor_node_id, node_seq)` - each per-node chain is dense and
 /// strictly monotonic in `node_seq`, so this is a stable total order regardless
 /// of clock skew. `operation_hash` is a final tie-break that can only matter if
 /// the input set is already Byzantine (equivocation), which the chain validators
@@ -1071,14 +1071,14 @@ mod tests {
         assert_eq!(decoded.epoch, BaselineEpoch::default());
         assert_eq!(decoded.epoch.counter, 0);
         assert!(decoded.epoch.origin_node.is_empty());
-        // Same append-only pattern for `environment` (ROADMAP Z12) — a
+        // Same append-only pattern for `environment` (ROADMAP Z12) - a
         // pre-Z12 operation decodes as `Prod`, the conservative default. On
         // an existing all-Prod mesh this MATCHES the local node's own
         // environment, so admission's environment fence does not reject it
         // (P1-2's whole point: upgrading an existing Prod-Prod deployment
         // must not break sync). This is decode-only, not proof that a
         // byte-identical legacy operation replays cleanly through admission
-        // end-to-end — the operation hash used to exclude `environment` from
+        // end-to-end - the operation hash used to exclude `environment` from
         // its input and now includes it, so a REAL legacy blob would fail
         // signature/hash verification (`InvalidOperationHash`) before the
         // environment/epoch fence is ever reached; that failure mode is

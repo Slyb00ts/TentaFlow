@@ -23,7 +23,7 @@ GB10, 121 GiB pamięci zunifikowanej.
 
 12,3 GB/s to około 98 Gb/s, czyli łącze pracuje jako 100 GbE. Przepustowość jest
 płaska od 1 MiB w górę, więc powyżej tego rozmiaru nie ma już czego zbierać
-większymi transferami — liczy się tylko liczba przekroczeń granicy.
+większymi transferami - liczy się tylko liczba przekroczeń granicy.
 
 ## Co z tego wynika dla podziału modelu
 
@@ -35,7 +35,7 @@ warstwy to 8 KiB na token w bf16. Przy powyższych liczbach:
 | podział warstwowy, 1 granica | 2,85 µs | 2,73 ms |
 | podział tensorowy, 43 warstwy × 2 fazy | 244,8 µs | 234,8 ms |
 
-**Podział warstwowy jest tu jedyną sensowną opcją** — 86× tańszy komunikacyjnie.
+**Podział warstwowy jest tu jedyną sensowną opcją** - 86× tańszy komunikacyjnie.
 234 ms samej komunikacji na prefill 4096 tokenów przekreśla podział tensorowy na
 tym łączu, mimo że w dekodowaniu obie opcje mieszczą się w budżecie. Warstwowy
 jest przy okazji naturalnym podziałem pamięci: 156 GiB modelu nie mieści się w

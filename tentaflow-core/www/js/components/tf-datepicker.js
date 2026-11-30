@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-datepicker.js
-// Description: <tf-datepicker> — calendar date selector with month navigation,
+// Description: <tf-datepicker> - calendar date selector with month navigation,
 //              range selection support, min/max constraints. Light DOM.
 //              Weekday names, month names and the first day of the week come
 //              from Intl in the UI language; the value is always `YYYY-MM-DD`.

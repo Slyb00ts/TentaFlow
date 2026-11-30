@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/mod.rs — §8 Specialized components (Parts A+B)
+// File: protocol/ui/specialized/mod.rs - §8 Specialized components (Parts A+B)
 // 13 typed: VideoStream/LiveCameraTile/Audio (media), MapView (map),
 // CodeEditor/Terminal (text_io), FpsCounter/Stopwatch (telemetry),
 // ImageGallery/Carousel/PdfViewer (gallery), StepProgress (wizard), IFrame (iframe).
@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn audio_capture_minimal_roundtrip() {
-        // Optional fields absent — decode must not require them.
+        // Optional fields absent - decode must not require them.
         let v = AudioCapture {
             action_id: "utteranceCaptured".into(),
             mode: AudioCaptureMode::PushToTalk,

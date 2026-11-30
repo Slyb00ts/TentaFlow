@@ -1,9 +1,9 @@
-// ===== File: code_studio/exec/windows.rs — job objects on Windows =====
+// ===== File: code_studio/exec/windows.rs - job objects on Windows =====
 //
 // Windows has no process groups that survive the parent, so the equivalent of
 // `setsid` + `killpg` is a Job Object with `KILL_ON_JOB_CLOSE`: every process
 // the command starts is inside the job, terminating the job removes the whole
-// tree, and even a crashed Core cannot leave the tree running — closing the
+// tree, and even a crashed Core cannot leave the tree running - closing the
 // last handle to the job kills it.
 //
 // The bindings are declared here rather than taken from `windows-sys`, because
@@ -106,8 +106,8 @@ extern "system" {
     fn GetExitCodeProcess(process: Handle, exit_code: *mut u32) -> i32;
 }
 
-/// Owner of one job object. Dropping it closes the last handle, which — with
-/// `KILL_ON_JOB_CLOSE` — is itself a kill of everything still inside.
+/// Owner of one job object. Dropping it closes the last handle, which - with
+/// `KILL_ON_JOB_CLOSE` - is itself a kill of everything still inside.
 #[derive(Debug)]
 pub struct Guard {
     job: Handle,

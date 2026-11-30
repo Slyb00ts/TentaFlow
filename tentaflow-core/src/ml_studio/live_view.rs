@@ -1,11 +1,11 @@
-// ===== File: ml_studio/live_view.rs — live-view treningu + statystyki GPU =====
+// ===== File: ml_studio/live_view.rs - live-view treningu + statystyki GPU =====
 //
 // Wspiera podgląd trenowania NA ŻYWO i panel jobów ML Studio. Dwie warstwy:
 //  1. Rejestr LOKALNYCH jobów (run_id → base URL serwisu + job_id serwisu),
 //     zapełniany przez lokalne pętle treningu (recognition/classifier) tuż po
 //     starcie jobu i czyszczony po jego zakończeniu. Pozwala handlerom odpytać
 //     serwis `/status/{job_id}` o pola live-view (eta/elapsed/gpu_mem/stage).
-//  2. Odczyt statystyk GPU węzła przez wspólny kolektor noda (tolerancyjny —
+//  2. Odczyt statystyk GPU węzła przez wspólny kolektor noda (tolerancyjny -
 //     brak karty = zera, nigdy błąd).
 
 use std::collections::HashMap;
@@ -42,7 +42,7 @@ pub fn register_local_job(run_id: &str, base: &str, job_id: &str) {
     }
 }
 
-/// Usuwa wpis jobu (wołane po zakończeniu treningu — sukces lub błąd).
+/// Usuwa wpis jobu (wołane po zakończeniu treningu - sukces lub błąd).
 pub fn clear_local_job(run_id: &str) {
     if let Ok(mut m) = local_jobs().lock() {
         m.remove(run_id);
@@ -58,10 +58,10 @@ pub fn local_job(run_id: &str) -> Option<(String, String)> {
 }
 
 // Runy, których pętla nadzoru żyje W TYM procesie. Marker zakłada się przy starcie
-// taska treningowego — czyli ZANIM serwis przyjmie job i pojawi się wpis w
+// taska treningowego - czyli ZANIM serwis przyjmie job i pojawi się wpis w
 // `LOCAL_JOBS` (przygotowanie datasetu potrafi trwać minuty). Dzięki temu brak
 // markera jednoznacznie znaczy „ten proces nie nadzoruje tego runu", co pozwala
-// odróżnić trening w toku od runu OSIEROCONEGO przez restart Core — bez zgadywania
+// odróżnić trening w toku od runu OSIEROCONEGO przez restart Core - bez zgadywania
 // po czasie startu.
 static LOCAL_RUNS: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
 
@@ -120,7 +120,7 @@ pub fn is_cancel_requested(run_id: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Zdejmuje żądanie anulowania (po domknięciu runu — bez tego kolejny run o tym
+/// Zdejmuje żądanie anulowania (po domknięciu runu - bez tego kolejny run o tym
 /// samym id nigdy by nie wystartował; id są UUID, więc to czysto higieniczne).
 pub fn clear_cancel(run_id: &str) {
     if let Ok(mut m) = cancel_requests().lock() {

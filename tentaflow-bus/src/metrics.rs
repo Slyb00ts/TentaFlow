@@ -1,10 +1,10 @@
-// ===== File: metrics.rs — TentaBus M2: process-wide engine latency reservoirs (PLAN §8.4) =====
+// ===== File: metrics.rs - TentaBus M2: process-wide engine latency reservoirs (PLAN §8.4) =====
 //
 // Bounded latency reservoirs sampled by the writer thread for the two
 // hot-path timings the Zabbix exporter surfaces as p99 latencies:
 // `append_us` (one batch landing in a segment) and `fsync_us` (one fsync
-// call against the active segment). Kept in this crate — rather than
-// tentaflow-core, which owns the exporter — so the writer thread that
+// call against the active segment). Kept in this crate - rather than
+// tentaflow-core, which owns the exporter - so the writer thread that
 // actually measures these durations can record them with a plain function
 // call, no channel or trait indirection on the hot path.
 
@@ -51,7 +51,7 @@ impl Reservoir {
 
     /// 99th percentile over the samples currently held in the ring (0 when
     /// none have been recorded yet). Copies the live slots, sorts them, and
-    /// takes the p99 rank — cheap enough for an exporter's `collect` path,
+    /// takes the p99 rank - cheap enough for an exporter's `collect` path,
     /// never called from the hot path itself.
     pub fn p99(&self) -> u64 {
         let filled = self
@@ -144,7 +144,7 @@ mod tests {
     fn ring_wraps_and_keeps_only_the_most_recent_samples() {
         let r = Reservoir::new();
         // Fill well past the ring capacity with a low plateau, then a high
-        // tail — p99 must reflect only the still-resident high tail, not
+        // tail - p99 must reflect only the still-resident high tail, not
         // the overwritten low plateau.
         for _ in 0..(RESERVOIR_SIZE * 2) {
             r.record(1);

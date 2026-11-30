@@ -11,7 +11,7 @@
 //              tf-table assertions through the component's `.rows` property (shadow
 //              DOM), never textContent. Confirms model + run rows land in
 //              ml_studio.db. Proves the whole tabular flow (m04) works end-to-end.
-//              Standalone node script — does NOT spawn its own binary.
+//              Standalone node script - does NOT spawn its own binary.
 //              Screenshots land in /tmp/mlstudio-shots7/.
 // =============================================================================
 
@@ -313,7 +313,7 @@ function readLeaderboard(page) {
       const pass = fail.length === 0;
       step('4. Leaderboard: >=2 modele, realne metryki, logreg>=baseline, najlepszy wyróżniony', pass,
         pass
-          ? `OK — ${okList.join(' | ')}`
+          ? `OK - ${okList.join(' | ')}`
           : `BŁĘDY: ${fail.join(' | ')} || OK: ${okList.join(' | ')}`);
     } catch (e) {
       await shot(page, '05-leaderboard-FAIL.png');
@@ -435,7 +435,7 @@ function readLeaderboard(page) {
     }
 
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     console.log(`NAZWA PROJEKTU: ${PROJECT_NAME}`);

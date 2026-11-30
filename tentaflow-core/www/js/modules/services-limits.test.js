@@ -91,7 +91,7 @@ test('a service on a node without limit support gets a disabled section with the
   const initial = l.limitsFromService({ maxConcurrent: 4, timeoutMs: 5000 });
   const root = dom(l.renderLimitsSection(initial, { editable: false }));
   for (const input of root.querySelectorAll('[data-limit]')) assert.ok(input.disabled);
-  assert.match(root.querySelector('[data-limits-old-node]').textContent, /ma starszą wersję — zaktualizuj go, aby zmieniać limity\./);
+  assert.match(root.querySelector('[data-limits-old-node]').textContent, /ma starszą wersję - zaktualizuj go, aby zmieniać limity\./);
   assert.equal(root.querySelector('[data-limit="max_concurrent"]').value, '4', 'current values stay visible');
   const editable = dom(l.renderLimitsSection(initial));
   assert.equal(editable.querySelector('[data-limits-old-node]'), null);

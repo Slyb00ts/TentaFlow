@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/layout/containers.rs — Flex/Grid/Stack/Cluster/Split/ScrollContainer (catalog §3)
+// File: protocol/ui/layout/containers.rs - Flex/Grid/Stack/Cluster/Split/ScrollContainer (catalog §3)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -127,7 +127,7 @@ impl Flex {
 // -----------------------------------------------------------------------------
 /// CSS Grid container (catalog §3 0x0102).
 ///
-/// `row_gap` / `column_gap`: `None` on the wire means "inherit `gap`" — the
+/// `row_gap` / `column_gap`: `None` on the wire means "inherit `gap`" - the
 /// renderer materialises the catalog-specified default. Decoding preserves
 /// absent → `None` to keep the bit-identical roundtrip invariant.
 #[derive(Debug, Clone, PartialEq)]
@@ -195,7 +195,7 @@ impl Grid {
         Ok(Grid {
             columns: columns.ok_or_else(|| missing_field("Grid", "columns"))?,
             gap: gap.ok_or_else(|| missing_field("Grid", "gap"))?,
-            // §3 0x0102: row_gap / column_gap absent means "inherit `gap`" —
+            // §3 0x0102: row_gap / column_gap absent means "inherit `gap`" -
             // renderer materialises the default. We preserve absent=None on
             // the wire to keep the bit-identical roundtrip invariant.
             row_gap,
@@ -211,14 +211,14 @@ impl Grid {
 // -----------------------------------------------------------------------------
 // Stack
 // -----------------------------------------------------------------------------
-/// Vertical Stack — Flex column with built-in defaults (catalog §3 0x0103).
+/// Vertical Stack - Flex column with built-in defaults (catalog §3 0x0103).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stack {
     pub gap: super::super::tokens::Spacing,
     pub align: FlexAlign,
     pub children: Vec<Component>,
     pub padding: Option<super::super::tokens::Spacing>,
-    /// Główna oś (pionowa) — pozwala rozłożyć dzieci (np. `space_between`)
+    /// Główna oś (pionowa) - pozwala rozłożyć dzieci (np. `space_between`)
     /// w Stacku o ustalonej wysokości; brak = domyślne pakowanie od startu.
     pub justify: Option<FlexJustify>,
     pub style: Option<BoxStyle>,
@@ -447,7 +447,7 @@ pub struct ScrollContainer {
     pub sticky_header_slot: Option<String>,
     pub virtualize: bool,
     /// Gdy ustawiony, kontener przełącza się w tryb `display:flex` z odstępem
-    /// między dziećmi — bez tego goła lista (np. kolekcji) nie ma żadnego gapu.
+    /// między dziećmi - bez tego goła lista (np. kolekcji) nie ma żadnego gapu.
     pub gap: Option<super::super::tokens::Spacing>,
 }
 
@@ -518,7 +518,7 @@ impl ScrollContainer {
 /// badge stały"), `width` ustala wymiar, `margin` dokłada zewnętrzny odstęp.
 /// `style` daje pełną, HTML-podobną kontrolę pudełka (BoxStyle §1.5), a
 /// opcjonalne `direction`/`gap`/`align`/`justify` włączają proste zachowanie
-/// flex dla dzieci. Wszystkie pola opcjonalne — pusty Box jest przezroczystym
+/// flex dla dzieci. Wszystkie pola opcjonalne - pusty Box jest przezroczystym
 /// `div`em.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Box {

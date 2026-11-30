@@ -1,4 +1,4 @@
-// ============ File: flows-builder/process-diagram.js — read-only diagram of a process run with the live token overlay ============
+// ============ File: flows-builder/process-diagram.js - read-only diagram of a process run with the live token overlay ============
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { escapeAttr, escapeHtml } from '/js/utils.js';

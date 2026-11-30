@@ -1,4 +1,4 @@
-# Model Metrics — spec współdzielony mockupów
+# Model Metrics - spec współdzielony mockupów
 
 Statystyki użycia i wydajności modeli AI w sieci mesh TentaFlow. Każdy node widzi
 dane CAŁEJ sieci (rollup replikowany jak `token_usage_daily`). Wszystkie mockupy
@@ -9,7 +9,7 @@ dzielą `shared/styles.css` (TentaFlow design tokens, Manrope, dark indigo/viole
   `.chip/.status-pill`, `.segmented`, `.filter-chip`, `.btn`, `.tabs-bar/.tab`,
   `.grid-2/.grid-3/.grid-4`, `.mono`, `.breadcrumb`, `.app/.sidebar/.main`.
 - Liczby zawsze `font-variant-numeric: tabular-nums` (klasa `.mono` lub inline).
-- Wykresy: czysty inline SVG (słupki/linie) albo paski CSS — ZERO bibliotek JS.
+- Wykresy: czysty inline SVG (słupki/linie) albo paski CSS - ZERO bibliotek JS.
 - Percentyle pokazuj jako p50 / p90 / p99 (nie średnią) tam gdzie wydajność.
 - Polski w UI. Jednostki: tok, tok/s, ms, s, GPU-h, zł.
 
@@ -63,23 +63,23 @@ m02-detail.html (home, dashboard, services, settings, cpu, activity, users, audi
 Dodaj symbole: i-coins (monety), i-gauge (prędkościomierz), i-server, i-zap, i-trend.
 
 ## Strony
-- index.html — opis zestawu + 3 karty zasad + grid linków do stron (jak robots/index).
-- m01-overview.html — Przegląd globalny (mesh-wide): rząd KPI (total tokenów, zapytania,
+- index.html - opis zestawu + 3 karty zasad + grid linków do stron (jak robots/index).
+- m01-overview.html - Przegląd globalny (mesh-wide): rząd KPI (total tokenów, zapytania,
   TTFT p50/p90/p99, decode p50, error %, koszt zł), wykres tokenów w czasie (SVG słupki
   prompt vs completion), top modele / top userzy / top nody (3 mini-tabele), pasek nodów online.
-- m02-users-groups.html — Rozliczanie userów i grup: zakładki „Użytkownicy" / „Grupy".
+- m02-users-groups.html - Rozliczanie userów i grup: zakładki „Użytkownicy" / „Grupy".
   Tabela userów (tokeny prompt/completion/total, zapytania, audio, obrazy, koszt zł, quota bar).
   Tabela grup = rollup. Drill-down panel jednego usera (per-model breakdown + trend).
-- m03-models.html — Modele: tabela per-model (total tokeny, zapytania, decode p50/p90,
+- m03-models.html - Modele: tabela per-model (total tokeny, zapytania, decode p50/p90,
   TTFT p50/p90, error %, koszt). Sekcja „Porównanie model×node×backend" (ten sam
-  Qwen3.6-27B na rig24 vLLM vs rig25 vLLM vs mac MLX — obok siebie KPI + paski wydajności).
-- m04-nodes-services.html — Nody i serwisy: karty nodów (produkcja tokenów, GPU-h,
+  Qwen3.6-27B na rig24 vLLM vs rig25 vLLM vs mac MLX - obok siebie KPI + paski wydajności).
+- m04-nodes-services.html - Nody i serwisy: karty nodów (produkcja tokenów, GPU-h,
   throughput sustained/peak, obłożenie %), pod każdym tabela serwisów na tym nodzie
   (serwis, backend, model, zapytania, TTFT p50/p99, decode p50, error %, status pill).
-- m05-requests.html — Eksplorator zapytań (drill-down request-level): pasek filtrów +
+- m05-requests.html - Eksplorator zapytań (drill-down request-level): pasek filtrów +
   tabela ostatnich zapytań (czas, user, model, node, serwis, prompt/compl tok, TTFT,
   decode tok/s, e2e ms, status). Wiersz rozwijany = szczegóły jednego zapytania
   (timeline: admission→prefill→1.token→decode→koniec). Nuta: per-request lokalny/on-demand.
-- m06-billing.html — Rozliczenia/koszty: przełącznik „Wg userów / Wg grup / Wg sprzętu".
+- m06-billing.html - Rozliczenia/koszty: przełącznik „Wg userów / Wg grup / Wg sprzętu".
   Tabela kosztów (podmiot, tokeny, GPU-h, koszt zł, udział %), wykres udziału (paski),
   panel cennika modeli (edytowalny), przyciski Eksport CSV / PDF, zakres dat.

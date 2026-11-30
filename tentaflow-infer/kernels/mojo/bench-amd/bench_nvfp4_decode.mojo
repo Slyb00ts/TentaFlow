@@ -51,7 +51,7 @@ def main() raises:
     bench(ctx, "o      ", 4096, 4096)
     bench(ctx, "gate+up", 22528, 4096)
     bench(ctx, "down   ", 4096, 11264)
-    # Kształt POZA Infinity Cache — dopiero to jest realny decode, bo w modelu
+    # Kształt POZA Infinity Cache - dopiero to jest realny decode, bo w modelu
     # 4 GB wag przelatuje przez pamięć raz na token i nic się nie cache'uje.
     print("--- poza Infinity Cache (realny streaming) ---")
     bench(ctx, "stream ", 180224, 4096)

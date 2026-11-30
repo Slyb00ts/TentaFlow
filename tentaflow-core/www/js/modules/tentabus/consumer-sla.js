@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/consumer-sla.js — what a flow's SLA policy adds to a consumer's page =====
+// ===== File: modules/tentabus/consumer-sla.js - what a flow's SLA policy adds to a consumer's page =====
 //
 // A consumer of the bus is read by a flow (`bus_consume` node) under the group
 // `k:<service account>.<group>`. The policy belongs to that flow, so the page

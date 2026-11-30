@@ -5,7 +5,7 @@
 #       sidecara). vLLM laduje Qwen3 Reranker jako sequence-classification i
 #       serwuje /v1/rerank + /v1/score na 0.0.0.0:${VLLM_PORT}.
 #       Qwen3 Reranker wymaga --hf-overrides (architektura
-#       Qwen3ForSequenceClassification + mapowanie tokenow yes/no) — Core
+#       Qwen3ForSequenceClassification + mapowanie tokenow yes/no) - Core
 #       przekazuje go w ENGINE_ARGS dla presetu qwen3.
 # =============================================================================
 
@@ -25,7 +25,7 @@ done
 if [[ "$HAS_PARALLEL" -eq 0 ]]; then
   GPU_COUNT=$(nvidia-smi -L 2>/dev/null | wc -l || echo 1)
   [[ "$GPU_COUNT" -lt 1 ]] && GPU_COUNT=1
-  echo "[entrypoint] wykryto $GPU_COUNT GPU — auto TP/PP"
+  echo "[entrypoint] wykryto $GPU_COUNT GPU - auto TP/PP"
   case "$GPU_COUNT" in
     1) ENGINE_ARGS+=(--tensor-parallel-size 1) ;;
     2) ENGINE_ARGS+=(--tensor-parallel-size 2) ;;

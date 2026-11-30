@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/address.rs — NodeAddress (UFP/2 §3.3)
+// File: protocol/frame/address.rs - NodeAddress (UFP/2 §3.3)
 // Purpose: universal participant identifier. Ed25519 32-byte pubkey is the
 // identity for nodes, users, services, addons. Anonymous and Broadcast use
 // the all-zero 32-byte sentinel.

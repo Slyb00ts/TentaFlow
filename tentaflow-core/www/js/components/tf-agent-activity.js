@@ -1,6 +1,6 @@
 // =============================================================================
-// File: tf-agent-activity.js — agent run activity widget (Harness plan §3.9)
-// Description: <tf-agent-activity> — a compact, drill-in activity surface fed by
+// File: tf-agent-activity.js - agent run activity widget (Harness plan §3.9)
+// Description: <tf-agent-activity> - a compact, drill-in activity surface fed by
 //   AgentRunEvent frames (§3.11 C). Three levels:
 //     0 collapsed bar  : pulsing dot + current step line + background-run badge.
 //                         Auto-hides when nothing runs. variant="chat-audio" is
@@ -18,15 +18,15 @@
 //   and a run created by replay would otherwise date itself from the moment the
 //   client happened to look.
 //
-//   Attributes: variant (chat|chat-audio), level (bar|tree|detail — pins the
+//   Attributes: variant (chat|chat-audio), level (bar|tree|detail - pins the
 //     surface to a level instead of forcing the host to synthesise a click on
 //     the internal expand control; when present it also tracks internal
 //     navigation, when absent the widget behaves exactly as before),
 //     cards ("off" suppresses the question/permission cards for hosts that own
-//     a single answering surface elsewhere — the waiting state still shows,
+//     a single answering surface elsewhere - the waiting state still shows,
 //     the amber dot and the waiting line stay),
 //     background-only (the bar shows only while a delegated run works or a
-//     card is pending — for a host that words the foreground run itself).
+//     card is pending - for a host that words the foreground run itself).
 // Example: const w = document.createElement('tf-agent-activity');
 //          w.labels = { ... }; w.applyEvent(runEvent);
 //          w.addEventListener('agent-cancel', e => cancel(e.detail.runId));
@@ -47,11 +47,11 @@ function esc(value) {
 // Run status → tf-chip status tone. Spans both vocabularies the widget receives:
 // `agent_runs`'s CHECK set plus the `session_runs` states it alone has
 // (`cancelling`, `timed_out`).
-// `cancelling` is still in flight — the request has been made, the CLI has not
-// acknowledged it — so it reads as active (`accent`), not as `info` beside
+// `cancelling` is still in flight - the request has been made, the CLI has not
+// acknowledged it - so it reads as active (`accent`), not as `info` beside
 // `queued`/`cancelled` and not as `warn`, which would ask the operator for
 // something that is already handled. `timed_out` is a terminal end that no
-// error describes, which is `warn` — the same tone `interrupted` takes.
+// error describes, which is `warn` - the same tone `interrupted` takes.
 const STATUS_TONE = {
   queued: 'info',
   running: 'accent',
@@ -73,13 +73,13 @@ function runLabel(run) {
 
 // child_finished status → run status (the run row updates from lifecycle events).
 // A timed-out run has ENDED: it must not be counted as activity, kept in a badge
-// or offered a Cancel button. `cancelling` is deliberately absent — a requested
+// or offered a Cancel button. `cancelling` is deliberately absent - a requested
 // cancellation is not a finished one.
 const TERMINAL_STATUSES = new Set(['completed', 'failed', 'cancelled', 'interrupted', 'timed_out']);
 
 // Run status → the word the chip states. English, like every other default here:
 // the widget carries no locale of its own. It is the FLOOR under a host's map,
-// not a replacement for it — a host that words one run family's states must not
+// not a replacement for it - a host that words one run family's states must not
 // blank the widget's word for the other's. A status in NEITHER map is printed
 // exactly as it arrived: a wire id is a fact the operator can look up, a
 // `run_status.*` key is a translation nobody asked for.
@@ -115,6 +115,7 @@ const DEFAULT_LABELS = {
   iteration: 'iteration',
   idle: 'idle',
   thinking: 'thinking…',
+  bar_aria: 'agent activity',
   runs_title: 'Active runs',
   no_runs: 'No active runs',
   timeline_title: 'Timeline',
@@ -163,7 +164,7 @@ function eventToStep(ev, labels) {
     case 'compaction':
       return { tone: 'info', kind: l.step_compaction, detail: ev.nodeId };
     case 'router_decision':
-      return { tone: 'info', kind: l.step_router, detail: `${ev.selected} — ${ev.reason}` };
+      return { tone: 'info', kind: l.step_router, detail: `${ev.selected} - ${ev.reason}` };
     case 'child_spawned':
       return { tone: 'accent', kind: l.step_child, detail: ev.agent };
     case 'child_finished':
@@ -290,7 +291,7 @@ class TfAgentActivity extends HTMLElement {
     return this._variant;
   }
 
-  // Shared step renderer — reused by Agents → Runs (one renderer, two contexts).
+  // Shared step renderer - reused by Agents → Runs (one renderer, two contexts).
   // `steps` is an array of { tone, kind, detail, ts? }.
   static renderTimeline(steps, labels) {
     const l = { ...DEFAULT_LABELS, ...(labels || {}) };
@@ -327,7 +328,7 @@ class TfAgentActivity extends HTMLElement {
       model: '',
       accountLabel: '',
       // Observation time, replaced by the row's own `started_at` as soon as one
-      // is hydrated — a run replayed from the timeline starts "now" otherwise.
+      // is hydrated - a run replayed from the timeline starts "now" otherwise.
       startedAt: Date.now(),
       finishedAt: 0,
       steps: [],
@@ -336,7 +337,7 @@ class TfAgentActivity extends HTMLElement {
       currentStep: '',
       // The tool call still executing, and when the run last showed a sign of
       // life. Together they tell "running a tool" from "the model is thinking"
-      // — a run between two events is working, not idle.
+      // - a run between two events is working, not idle.
       toolInFlight: '',
       lastEventAt: Date.now(),
     };
@@ -368,7 +369,7 @@ class TfAgentActivity extends HTMLElement {
     if (ev.kind === 'child_spawned') {
       // The child row is created above by the generic path (it is keyed by
       // ev.runId), so the parent link has to be written onto the EXISTING
-      // entry — the previous "create if missing" branch never fired and every
+      // entry - the previous "create if missing" branch never fired and every
       // spawned run stayed a root, flattening the tree.
       const childId = ev.runId;
       const parentId = ev.scope || '';
@@ -379,7 +380,7 @@ class TfAgentActivity extends HTMLElement {
       // Only link to a run we already hold: the tree renders from roots down, so
       // pointing at an unknown id would drop the child off the surface entirely.
       // ChildSpawned is published on the parent's own scope, so in practice the
-      // parent row already exists; when it does not, the child stays a root —
+      // parent row already exists; when it does not, the child stays a root -
       // exactly what it was before.
       if (child && parentId && parentId !== childId && !child.parentRunId
         && this._runs.has(parentId)) {
@@ -440,7 +441,7 @@ class TfAgentActivity extends HTMLElement {
   // Hydrate a run from a persisted row: `{ agent, status, parentRunId,
   // startedAt, finishedAt, promptTokens, completionTokens, model, accountLabel }`,
   // timestamps as epoch milliseconds (a string is parsed, which only works for a
-  // form `Date.parse` reads unambiguously — the host owns naive server
+  // form `Date.parse` reads unambiguously - the host owns naive server
   // timestamps). `accountLabel` is the account the run's CLI ran on, ALREADY
   // translated by the host: this widget holds no engine or scope vocabulary of
   // its own, and an empty label is a run with no account behind it.
@@ -475,7 +476,7 @@ class TfAgentActivity extends HTMLElement {
   }
 
   // How many runs the expanded tree lists. A host that puts a badge next to this
-  // widget has to read the number off the widget itself — deriving it from a
+  // widget has to read the number off the widget itself - deriving it from a
   // second source is how a badge ends up disagreeing with the list under it.
   get runCount() { return this._runs.size; }
 
@@ -534,7 +535,7 @@ class TfAgentActivity extends HTMLElement {
   }
 
   // What the driving run is doing NOW, with how long it has been at it. A run
-  // that is running but has no tool in flight is waiting on its model — that is
+  // that is running but has no tool in flight is waiting on its model - that is
   // work, so it reads "thinking", never "idle", and the clock keeps moving so a
   // long generation is visibly alive.
   _currentLine() {
@@ -547,7 +548,7 @@ class TfAgentActivity extends HTMLElement {
     return `${agent}${best.currentStep || this._labels.idle}`;
   }
 
-  // The account chip of a run. The label is the host's, already translated —
+  // The account chip of a run. The label is the host's, already translated -
   // this widget renders the fact and holds no engine or scope vocabulary.
   _accountChip(run) {
     return run && run.accountLabel
@@ -611,14 +612,14 @@ class TfAgentActivity extends HTMLElement {
       : '';
     if (this._variant === 'chat-audio') {
       // Narrowest variant: dot + badge only.
-      return `<button class="tf-aa-bar tf-aa-bar-audio ${waiting ? 'is-waiting' : ''}" data-action="expand" aria-label="agent activity">
+      return `<button class="tf-aa-bar tf-aa-bar-audio ${waiting ? 'is-waiting' : ''}" data-action="expand" aria-label="${esc(this._labels.bar_aria)}">
         <span class="tf-aa-dot ${waiting ? 'is-waiting' : 'is-active'}"></span>
         ${badge}
       </button>`;
     }
     const line = waiting ? this._waitingLine() : this._currentLine();
     const waitingCard = waiting ? this._renderWaitingCards() : '';
-    // The account belongs to the run the line is about — the same run, read
+    // The account belongs to the run the line is about - the same run, read
     // once, so the chip can never name one agent and the text another.
     const account = waiting ? '' : this._accountChip(this._driver());
     return `<div class="tf-aa-bar-wrap">
@@ -789,7 +790,7 @@ class TfAgentActivity extends HTMLElement {
       detail: { runId, interactionId, answer: String(answer) },
       bubbles: true,
     }));
-    // Optimistic dismiss — the server confirms via interaction_resolved.
+    // Optimistic dismiss - the server confirms via interaction_resolved.
     if (run) run.question = null;
     if (run && run.status === 'waiting_user') run.status = 'running';
     this._render();

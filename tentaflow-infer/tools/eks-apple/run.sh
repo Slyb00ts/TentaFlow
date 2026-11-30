@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ===== File: run.sh — build and run the Apple experiments =====
+# ===== File: run.sh - build and run the Apple experiments =====
 # Usage: ./run.sh        -> EKS-A1 + EKS-A3
 #        ./run.sh a2     -> EKS-A2
 #        ./run.sh a9 <katalog_modeli> [sekcja] -> EKS-A9 (modele: eks_a9_gen.py)

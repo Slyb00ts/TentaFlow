@@ -1,29 +1,29 @@
 // =============================================================================
-// File: bus/replication/router.rs — process-global ALPN_BUS accept demux
+// File: bus/replication/router.rs - process-global ALPN_BUS accept demux
 //       (plan-app-platform §1.6/§7 W5)
 // =============================================================================
 //
 // `mesh/iroh_manager.rs` holds exactly ONE `Option<BusAcceptHandler>` slot
-// (`IrohMeshManager::bus_accept_handler`) — a leftover from the M2 world
+// (`IrohMeshManager::bus_accept_handler`) - a leftover from the M2 world
 // where one process ever ran one TentaBus engine. `plan-app-platform`
 // turns TentaBus into a `singleton = false` native app: N instances can be
 // enabled on the same node, each with its OWN `ReplicationManager`
-// (`manager::ReplicationManagerConfig::instance_id`'s doc — one manager per
+// (`manager::ReplicationManagerConfig::instance_id`'s doc - one manager per
 // instance, never shared), but the mesh still only ever calls ONE handler
 // per accepted `ALPN_BUS` connection. Whoever installs that one handler
 // LAST used to win outright (`ReplicationManager::install_accept_handler`,
-// deleted by this file) — every other instance's replication traffic would
+// deleted by this file) - every other instance's replication traffic would
 // simply never reach its manager.
 //
 // This module is the fix: install the mesh's ONE handler on every
-// `register` call (unconditionally — the handler is stateless, so
+// `register` call (unconditionally - the handler is stateless, so
 // re-installing on a second/third instance's enable, or a second mesh in
 // the same process, is free and correct; W5 review finding D3), and demux
 // every accepted bi-stream by the `instance_id` its first frame names,
 // using a process-global registry of every instance's manager.
 // `PartitionKey`'s own doc (`manager.rs`) explains why a manager's internal
 // `registry` needs no instance component once this demux happens BEFORE
-// any `PartitionKey` lookup — this file is where that "before" actually
+// any `PartitionKey` lookup - this file is where that "before" actually
 // happens.
 
 use std::sync::{Arc, OnceLock, Weak};
@@ -42,7 +42,7 @@ use crate::bus::replication::{consume_forward, forward};
 use crate::mesh::iroh_manager::{BusAcceptHandler, IrohMeshManager};
 
 /// Every instance currently running replication on this node, keyed by its
-/// own `BusInstanceId` — the demux table `route_stream` reads.
+/// own `BusInstanceId` - the demux table `route_stream` reads.
 static MANAGERS: OnceLock<DashMap<BusInstanceId, Arc<ReplicationManager>>> = OnceLock::new();
 
 fn managers() -> &'static DashMap<BusInstanceId, Arc<ReplicationManager>> {
@@ -52,7 +52,7 @@ fn managers() -> &'static DashMap<BusInstanceId, Arc<ReplicationManager>> {
 /// W5 review round 2 finding 3: `route_stream`'s two unknown-instance
 /// `warn!` sites log `hello.instance_id`/`query.instance_id` BEFORE any
 /// shape validation succeeds (`BusInstanceId::parse`'s result is discarded
-/// with `.ok()` — only the lookup outcome is used), so the value is a raw
+/// with `.ok()` - only the lookup outcome is used), so the value is a raw
 /// CBOR string bounded only by `frames::MAX_FRAME_BYTES` (16 MiB), and
 /// `warn!` runs at essentially every deployment's default log level with no
 /// rate limiting. A shape-valid `BusInstanceId` is always exactly 17 bytes
@@ -83,10 +83,10 @@ fn truncate_for_log(s: &str) -> std::borrow::Cow<'_, str> {
 /// `native_on_enable`'s (§7 W6) route to the mesh manager `replication::
 /// init` needs but does not itself own: `main.rs` stashes a `Weak` handle
 /// here right after the mesh pipeline starts (before this file's own
-/// `register` — the first instance to enable might race mesh startup), and
+/// `register` - the first instance to enable might race mesh startup), and
 /// every later `native_on_enable` call upgrades it instead of threading the
 /// mesh handle through the native app hook signature (`NativeAppContext`
-/// carries no mesh reference — widening it for this alone would leak a
+/// carries no mesh reference - widening it for this alone would leak a
 /// mesh-specific concern into every other native app's hook contract). A
 /// `Weak`, not an `Arc`: this module must never be the reason
 /// `IrohMeshManager` outlives mesh shutdown.
@@ -97,20 +97,20 @@ fn mesh_manager_cell() -> &'static parking_lot::RwLock<Weak<IrohMeshManager>> {
 }
 
 /// Called once from `main.rs`, right after the mesh pipeline hands back its
-/// manager — before any TentaBus instance has necessarily enabled yet.
+/// manager - before any TentaBus instance has necessarily enabled yet.
 pub fn set_mesh_manager(mesh: &Arc<IrohMeshManager>) {
     *mesh_manager_cell().write() = Arc::downgrade(mesh);
 }
 
 /// `native_on_enable`'s (§7 W6) own doc: `None` means either the mesh was
-/// never started (single-node / mesh-disabled config — today's RF=1
+/// never started (single-node / mesh-disabled config - today's RF=1
 /// behavior) or it has since shut down; either way replication is skipped,
 /// not an error.
 pub fn mesh_manager() -> Option<Arc<IrohMeshManager>> {
     mesh_manager_cell().read().upgrade()
 }
 
-/// Registers `mgr` under `id` without touching the mesh — the pure registry
+/// Registers `mgr` under `id` without touching the mesh - the pure registry
 /// mutation half of `register`, split out so tests can populate `MANAGERS`
 /// directly with fakes, no real `IrohMeshManager`/`iroh` connection
 /// required. Idempotent: registering the same id again just replaces the
@@ -123,7 +123,7 @@ pub fn register_manager(id: BusInstanceId, mgr: Arc<ReplicationManager>) {
 /// has a manager registered. `bus::native`'s own enable/disable tests use
 /// this to prove `native_on_enable`'s replication half actually reaches
 /// `router::register` and `native_on_disable`'s reaches `unregister_if_
-/// current` — not just that the ENGINE registry (`bus::instances()`)
+/// current` - not just that the ENGINE registry (`bus::instances()`)
 /// changes, which the router never observes on its own. Not used by any
 /// production code path; `route_stream`'s own `managers().get(...)` is the
 /// real lookup this mirrors.
@@ -137,7 +137,7 @@ pub(crate) fn is_registered_for_test(id: &BusInstanceId) -> bool {
 /// `handle_inbound_connection` as `mesh`'s `ALPN_BUS` accept handler.
 ///
 /// W5 review finding D3: installs UNCONDITIONALLY on every call, not just
-/// the first — `IrohMeshManager::set_bus_accept_handler` is a plain
+/// the first - `IrohMeshManager::set_bus_accept_handler` is a plain
 /// `*write = Some(handler)` and the handler itself is stateless (it
 /// captures nothing; every stream is routed by `route_stream` reading the
 /// frame's OWN `instance_id`), so re-installing costs one lock swap and is
@@ -148,7 +148,7 @@ pub(crate) fn is_registered_for_test(id: &BusInstanceId) -> bool {
 /// or any in-process multi-mesh test) would then never get a handler
 /// installed at all, and every inbound `ALPN_BUS` connection on that mesh
 /// closes with `b"bus-disabled"` (`iroh_manager.rs`'s own accept arm,
-/// logged only at `debug!`) — replication silently deaf on that mesh, with
+/// logged only at `debug!`) - replication silently deaf on that mesh, with
 /// `managers()` still reporting the instance as registered.
 pub async fn register(mesh: &IrohMeshManager, id: BusInstanceId, mgr: Arc<ReplicationManager>) {
     register_manager(id, mgr);
@@ -160,7 +160,7 @@ pub async fn register(mesh: &IrohMeshManager, id: BusInstanceId, mgr: Arc<Replic
 
 /// Removes `id` from the demux table (`replication::stop`, §7 W5/W6's
 /// `native_on_disable`/`native_teardown`). Does NOT uninstall the mesh
-/// handler — it stays installed for whichever OTHER instances remain (or
+/// handler - it stays installed for whichever OTHER instances remain (or
 /// for the next one to enable); an inbound frame for `id` after this call
 /// simply falls into `route_stream`'s unknown-instance arm, the same
 /// `UnknownInstance`/zero-reply a never-registered instance gets.
@@ -169,7 +169,7 @@ pub fn unregister(id: &BusInstanceId) {
 }
 
 /// Removes `id` from the demux table ONLY IF the manager CURRENTLY
-/// registered under it is `mgr` (`Arc::ptr_eq`) — `replication::stop`'s own
+/// registered under it is `mgr` (`Arc::ptr_eq`) - `replication::stop`'s own
 /// entry point (`init.rs::stop`). Closes plan-app-platform §7 W6's carried-
 /// over finding #1: `register`/`register_manager` are a plain `insert`, so
 /// an enable→disable→enable cycle that replaces the `Arc` under the SAME
@@ -178,7 +178,7 @@ pub fn unregister(id: &BusInstanceId) {
 /// tests cleaning up their OWN ids) would then unregister the NEW, healthy
 /// manager from the demux: the instance keeps running (`bus::instance`
 /// still resolves it), but every inbound `Hello`/`LeoQuery` for it now
-/// falls into `route_stream`'s unknown-instance arm — deaf, not dead, which
+/// falls into `route_stream`'s unknown-instance arm - deaf, not dead, which
 /// is worse to notice. A mismatch here is a silent no-op: whichever manager
 /// the router actually still has is the correct one to keep, and this
 /// call's caller (an old manager's own `stop`) has nothing further to do
@@ -194,7 +194,7 @@ pub fn unregister_if_current(id: &BusInstanceId, mgr: &Arc<ReplicationManager>) 
 ///
 /// A dialer writes its `Hello`/`LeoQuery` immediately after opening the
 /// bi-stream (`leader.rs`'s replica dial, `election`'s leo round trip), so
-/// a healthy peer's first frame arrives within one RTT — sub-millisecond
+/// a healthy peer's first frame arrives within one RTT - sub-millisecond
 /// on a LAN, tens of milliseconds through a relay. 5 s is more than an
 /// order of magnitude above `election::LEO_QUERY_TIMEOUT` (300 ms, the
 /// budget a whole leo query AND its reply already get), so it cannot fire
@@ -211,9 +211,9 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
 /// Ceiling on how many streams from ONE peer connection may sit in
 /// `route_stream` at the same time.
 ///
-/// A slot is held only for as long as ROUTING takes — the first frame,
+/// A slot is held only for as long as ROUTING takes - the first frame,
 /// plus (worst case, and only while this node's own assignment
-/// materialization is racing the dial) `manager::ASSIGNMENT_AWAIT` — never
+/// materialization is racing the dial) `manager::ASSIGNMENT_AWAIT` - never
 /// for the stream's lifetime: an accepted `Hello` hands `recv`/`send` to a
 /// follower runner and releases the slot right away. So this caps
 /// simultaneously-UNROUTED streams, not how many partitions a peer may
@@ -235,8 +235,8 @@ async fn handle_inbound_connection(remote_hex: String, connection: iroh::endpoin
     }
 }
 
-/// Takes one of the connection's routing slots — waiting HERE, inside the
-/// accept loop, while they are all held — and spawns `route_stream`
+/// Takes one of the connection's routing slots - waiting HERE, inside the
+/// accept loop, while they are all held - and spawns `route_stream`
 /// owning it for as long as routing runs. Split out of
 /// `handle_inbound_connection` so the cap is reachable from a test
 /// without an `iroh::endpoint::Connection` to accept from.
@@ -267,14 +267,14 @@ async fn spawn_routed_stream(
 ///   caller drops `send`/`recv` on return, same as every other
 ///   `accept_hello` reject path), logged at `warn!` (D4 below);
 /// - `LeoQuery` for an unregistered/unparseable instance -> `LeoReply{
-///   leo: 0, hw: 0, leader_epoch: 0, in_isr: false }` — `ReplLeoReply` has
+///   leo: 0, hw: 0, leader_epoch: 0, in_isr: false }` - `ReplLeoReply` has
 ///   no `reject` field, so this mirrors the existing "let the candidate's
 ///   own deadline resolve it" behavior an unknown PARTITION already gets
 ///   (`ReplicationManager::answer_leo_query`'s doc), now also covering an
 ///   unknown INSTANCE, also logged at `warn!`. Safe in the direction that
-///   matters — `election::choose_candidate` picks the HIGHEST leo, so an
+///   matters - `election::choose_candidate` picks the HIGHEST leo, so an
 ///   answering peer that got zeroed here simply loses the vote, never wins
-///   one it should not — but not risk-free in the mirror direction worth
+///   one it should not - but not risk-free in the mirror direction worth
 ///   naming rather than leaving silent: a peer that is genuinely AHEAD yet
 ///   only momentarily unregistered (mid `native_on_disable`, between
 ///   `router::unregister` and its manager's own shutdown finishing) also
@@ -282,7 +282,7 @@ async fn spawn_routed_stream(
 ///   exists and later `SendTruncate` that ahead replica when it reappears.
 ///   Split-brain safety does not depend on this reply being accurate (the
 ///   epoch/ISR admission gate is what actually prevents two leaders), so
-///   this is a data-freshness footgun, not a safety one — worth a fix if
+///   this is a data-freshness footgun, not a safety one - worth a fix if
 ///   `native_on_disable`'s ordering ever needs revisiting, not urgent today;
 /// - a stream that sends nothing (or dribbles its first frame) for
 ///   `FIRST_FRAME_TIMEOUT` is dropped, logged at `debug!` for the same
@@ -298,33 +298,33 @@ async fn spawn_routed_stream(
 /// - anything else (a frame kind that must never open a stream, or a
 ///   decode error) is dropped silently at the protocol level (matching
 ///   `ReplicationManager::accept_stream`'s own `_ => return` arm), logged
-///   at `debug!` only — this arm is reachable by any TCP-level noise on the
+///   at `debug!` only - this arm is reachable by any TCP-level noise on the
 ///   ALPN, not just a misbehaving peer, so it does not warrant `warn!`.
 ///
 /// W5 review finding D4: every arm below that used to be silent now logs
 /// with the peer's `remote_hex` and (where known) the instance id involved
-/// — this router is the ONLY mechanism enforcing "two instances must never
+/// - this router is the ONLY mechanism enforcing "two instances must never
 /// see each other's data", and it previously had no detection surface at
 /// all: an operator could not tell a misconfigured peer dialing the wrong
 /// instance id from someone probing which instances this node hosts.
 ///
 /// W5 review finding D5: the `HelloAck.environment` on the `UnknownInstance`
-/// arm is `hello.environment` — the DIALER's own claimed environment
+/// arm is `hello.environment` - the DIALER's own claimed environment
 /// echoed back, not this node's. Every other `HelloAck` on this ALPN
 /// reports the RESPONDER's own environment (`manager.rs`'s `reject_ack`,
-/// `follower.rs`'s Hello-accepted path) — this is the one exception,
+/// `follower.rs`'s Hello-accepted path) - this is the one exception,
 /// because `route_stream` runs before any manager (and therefore any
 /// `local_env`) has been resolved for an instance nobody here recognizes.
 /// Reading this node's own environment fresh (`services::environment::
 /// get_node_environment`) would need a `DbPool` threaded through this free
-/// function and `register`/`handle_inbound_connection` — a real API
+/// function and `register`/`handle_inbound_connection` - a real API
 /// widening for a field nothing downstream reads today (`ReplHelloAck.
 /// environment` has no consumer once `reject` is `Some`). Left undone,
 /// documented here instead: `environment` on an `UnknownInstance` ack is
-/// UNSPECIFIED — never this node's own claim, and callers must not read it
+/// UNSPECIFIED - never this node's own claim, and callers must not read it
 /// as one.
 ///
-/// A free function, not a method on `ReplicationManager` — no single
+/// A free function, not a method on `ReplicationManager` - no single
 /// manager owns "which instance is this" before this function has already
 /// answered that question, and once it has, `accept_hello`/
 /// `answer_leo_query` are the manager's own `pub(crate)` entry points
@@ -341,7 +341,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
             tracing::debug!(
                 peer = %remote_hex,
                 timeout_ms = FIRST_FRAME_TIMEOUT.as_millis() as u64,
-                "replication::router: inbound stream sent no first frame in time — dropping it"
+                "replication::router: inbound stream sent no first frame in time - dropping it"
             );
             return;
         }
@@ -358,7 +358,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         peer = %remote_hex,
                         instance_id = %truncate_for_log(&hello.instance_id),
                         "replication::router: Hello named an unregistered/unparseable \
-                         instance — replying UnknownInstance"
+                         instance - replying UnknownInstance"
                     );
                     let ack = ReplHelloAck {
                         accepted: false,
@@ -366,7 +366,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         follower_hw: 0,
                         follower_epoch: 0,
                         // D5: the DIALER's own claimed environment, not
-                        // this node's — see this function's own doc.
+                        // this node's - see this function's own doc.
                         // UNSPECIFIED on this arm; do not read as ours.
                         environment: hello.environment,
                         reject: Some(ReplReject::UnknownInstance),
@@ -389,7 +389,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         peer = %remote_hex,
                         instance_id = %truncate_for_log(&query.instance_id),
                         "replication::router: LeoQuery named an unregistered/unparseable \
-                         instance — replying zeroed LeoReply"
+                         instance - replying zeroed LeoReply"
                     );
                     let reply = ReplFrame::LeoReply(ReplLeoReply {
                         leo: 0,
@@ -426,7 +426,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         peer = %remote_hex,
                         instance_id = %truncate_for_log(&request.instance_id),
                         "replication::router: ProduceForward named an unregistered/unparseable \
-                         instance — refusing it"
+                         instance - refusing it"
                     );
                     let reply =
                         ReplFrame::ProduceForwardReply(forward::refusal("unknown_instance"));
@@ -445,7 +445,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         peer = %remote_hex,
                         instance_id = %truncate_for_log(&request.instance_id),
                         "replication::router: ConsumeForward named an unregistered/unparseable \
-                         instance — refusing it"
+                         instance - refusing it"
                     );
                     let reply = ReplFrame::ConsumeForwardReply(consume_forward::refusal(
                         "unknown_instance",
@@ -468,7 +468,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
                         peer = %remote_hex,
                         instance_id = %truncate_for_log(&request.instance_id),
                         "replication::router: TransferForward named an unregistered/unparseable \
-                         instance — refusing it"
+                         instance - refusing it"
                     );
                     let reply = ReplFrame::TransferForwardReply(TransferForwardReply {
                         leader_epoch: None,
@@ -485,7 +485,7 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
         }
         Ok(other) => {
             // W5 review round 2 finding 2: log the frame KIND only, never
-            // `?other` — `ReplFrame::Batch { bytes: Bytes }` can carry up to
+            // `?other` - `ReplFrame::Batch { bytes: Bytes }` can carry up to
             // `MAX_FRAME_BYTES` (16 MiB, `frames.rs`), and
             // `handle_inbound_connection` bounds how many inbound streams a
             // connection routes AT ONCE
@@ -510,12 +510,12 @@ pub async fn route_stream(remote_hex: String, mut recv: BusRecv, mut send: BusSe
     }
 }
 
-/// Every `ReplicationManager` currently registered with the demux —
+/// Every `ReplicationManager` currently registered with the demux -
 /// `tentaflow/src/main.rs` shutdown iterates this to stop each instance's
 /// replication (`replication::init::stop`) before that instance's own
 /// engine sweeper (plan-app-platform §1.8's shutdown row: "iterates
 /// `bus::running_instances()` -> `replication::init::stop` + `svc.
-/// shutdown()`" — this is the replication half, keyed independently since
+/// shutdown()`" - this is the replication half, keyed independently since
 /// not every running `BusService` necessarily has replication started,
 /// e.g. mesh-disabled single-node builds).
 pub fn running_managers() -> Vec<Arc<ReplicationManager>> {
@@ -548,7 +548,7 @@ mod tests {
     // below pass. `with_decoy_manager` registers one REAL (never-driven)
     // manager under a THIRD, distinct id before each test body runs, so a
     // `None` result for a DIFFERENT id now actually proves "this specific
-    // id was not found in a non-empty registry" — the router's `.get` was
+    // id was not found in a non-empty registry" - the router's `.get` was
     // exercised against real data, not a trivially-empty map. Every trait
     // impl below `unimplemented!()`s: no test in this file ever drives an
     // inbound stream INTO the decoy manager, only ever looks it up by an id
@@ -686,7 +686,7 @@ mod tests {
 
     /// Each caller passes its OWN decoy id. `MANAGERS` is process-global and
     /// cargo runs these tests on parallel threads, while `Guard::drop`
-    /// removes by KEY, not by identity — so a single shared id lets one
+    /// removes by KEY, not by identity - so a single shared id lets one
     /// test's guard delete the entry another test is still relying on
     /// (`A.insert -> B.insert -> A.drop -> B.lookup` leaves the map empty
     /// exactly when B asserts). That never produces a false failure, only a
@@ -766,7 +766,7 @@ mod tests {
     }
 
     // W5 review finding T2: covers the router's OWN half of "empty
-    // instance_id is never some instance" — `BusInstanceId::parse("")`
+    // instance_id is never some instance" - `BusInstanceId::parse("")`
     // fails shape validation, so `route_stream`'s
     // `.ok().and_then(|id| managers().get(&id)...)` must resolve to `None`
     // for an empty string exactly like it does for a shape-valid-but-
@@ -933,7 +933,7 @@ mod tests {
     /// The per-connection cap: while every slot is held, the accept loop
     /// must WAIT for one rather than spawning another task. Driven through
     /// `spawn_routed_stream` with a one-permit semaphore (the production
-    /// `MAX_INBOUND_STREAMS_PER_CONNECTION` needs no separate proof — the
+    /// `MAX_INBOUND_STREAMS_PER_CONNECTION` needs no separate proof - the
     /// mechanism is the same, and 64 silent streams would only make the
     /// test slower), because `handle_inbound_connection` itself needs a
     /// real `iroh::endpoint::Connection` to accept from.
@@ -965,7 +965,7 @@ mod tests {
             tokio::time::timeout(FIRST_FRAME_TIMEOUT / 2, &mut second)
                 .await
                 .is_err(),
-            "the second stream must wait for a slot while the first still holds one — \
+            "the second stream must wait for a slot while the first still holds one - \
              without the cap it is spawned immediately"
         );
 
@@ -979,7 +979,7 @@ mod tests {
 
     /// Builds a real (never-driven) `ReplicationManager` for `instance_id`,
     /// same fixture shape as `with_decoy_manager` but WITHOUT registering
-    /// it — the caller decides when/whether to register, since this test
+    /// it - the caller decides when/whether to register, since this test
     /// exercises two DIFFERENT managers under the same id.
     fn build_manager(instance_id: &str) -> Arc<ReplicationManager> {
         ReplicationManager::new(ReplicationManagerConfig {
@@ -999,7 +999,7 @@ mod tests {
 
     /// W6 carried-over finding #1: `unregister_if_current` must remove the
     /// OLD manager it names but leave a NEW manager registered under the
-    /// SAME id untouched — the exact enable→disable→enable race
+    /// SAME id untouched - the exact enable→disable→enable race
     /// `replication::init::stop`'s doc describes. A plain by-id
     /// `unregister` would fail this test (it cannot tell the two `Arc`s
     /// apart at all).
@@ -1017,7 +1017,7 @@ mod tests {
         unregister_if_current(&id, &old);
         assert!(
             managers().get(&id).is_some(),
-            "the NEW manager must still be registered — a stale stop() for \
+            "the NEW manager must still be registered - a stale stop() for \
              the OLD one must not deafen the live instance"
         );
         assert!(
@@ -1033,19 +1033,19 @@ mod tests {
     }
 
     // `make_test_mesh_manager` now lives in `super::test_support` (shared
-    // with `init.rs`'s and `bus::native`'s test modules — it used to be
+    // with `init.rs`'s and `bus::native`'s test modules - it used to be
     // copy-pasted three times, see that module's doc).
     use super::super::test_support::make_test_mesh_manager;
 
     // W5 review finding T1: the test this replaces built a LOCAL
     // `parking_lot::RwLock<Weak<IrohMeshManager>>` and asserted
-    // `std::sync::Weak`'s own upgrade contract — `set_mesh_manager`/
+    // `std::sync::Weak`'s own upgrade contract - `set_mesh_manager`/
     // `mesh_manager` were never called, so a broken implementation of
     // EITHER could not have failed it. This drives both through a real
     // `Arc<IrohMeshManager>`: `set_mesh_manager` must make `mesh_manager()`
     // resolve to the SAME `Arc` (not merely `Some` of anything), and
     // dropping every strong reference must make it resolve to `None`
-    // again — the `Weak`, never owning, contract `set_mesh_manager`'s own
+    // again - the `Weak`, never owning, contract `set_mesh_manager`'s own
     // doc promises.
     #[tokio::test]
     async fn set_mesh_manager_round_trips_through_mesh_manager_and_clears_on_drop() {
@@ -1063,7 +1063,7 @@ mod tests {
 
         assert!(
             mesh_manager().is_none(),
-            "mesh_manager() must be None once every strong Arc has been dropped — \
+            "mesh_manager() must be None once every strong Arc has been dropped - \
              this module must never be the reason IrohMeshManager outlives mesh shutdown"
         );
     }

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: benches/streaming_pickup_perf.rs — M1.W7 perf acceptance benches
+// File: benches/streaming_pickup_perf.rs - M1.W7 perf acceptance benches
 // =============================================================================
 //
 // Criterion benches that drive the hot paths used by `service_call_v1` and the
@@ -12,14 +12,14 @@
 //
 // We cover the underlying primitives. The service_call_overhead target is
 // approximated from BELOW by `pickup_core_model` (mint + verify + consume +
-// LRU remove + audit row) — this is the pickup segment of `service_call_v1`,
+// LRU remove + audit row) - this is the pickup segment of `service_call_v1`,
 // NOT the full call. Router lookup, rate limit, QUIC dispatch, and the
 // `alias_calls` audit write live outside this micro-bench. The
 // `pickup_roundtrip` group adds the metadata-formatting cost the in-process
 // `handle_pickup` does. A dedicated end-to-end `service_call_v1_overhead`
 // bench (router fixtures + mock dispatch + audit) is queued for M3.
 //
-// Run: `cargo bench --bench streaming_pickup_perf` (camera feature optional —
+// Run: `cargo bench --bench streaming_pickup_perf` (camera feature optional -
 // these benches are camera-free).
 
 use std::sync::Arc;
@@ -68,7 +68,7 @@ fn issuer() -> PickupTokenIssuer {
 }
 
 // -----------------------------------------------------------------------------
-// 1. PickupToken issuance (HMAC) — target < 1 ms p99
+// 1. PickupToken issuance (HMAC) - target < 1 ms p99
 // -----------------------------------------------------------------------------
 
 fn bench_pickup_token_issue(c: &mut Criterion) {
@@ -90,7 +90,7 @@ fn bench_pickup_token_issue(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 2. verify_only + consume_one_shot — building blocks of the pickup path.
+// 2. verify_only + consume_one_shot - building blocks of the pickup path.
 // -----------------------------------------------------------------------------
 
 fn bench_pickup_token_verify_only(c: &mut Criterion) {
@@ -131,7 +131,7 @@ fn bench_pickup_token_consume(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 3. Frame storage micro-benches — insert, get, remove.
+// 3. Frame storage micro-benches - insert, get, remove.
 // -----------------------------------------------------------------------------
 
 fn bench_frame_storage(c: &mut Criterion) {
@@ -164,7 +164,7 @@ fn bench_frame_storage(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 4. Streaming bus — broadcast + subscriber poll on a hot buffer.
+// 4. Streaming bus - broadcast + subscriber poll on a hot buffer.
 // -----------------------------------------------------------------------------
 
 fn bench_streaming_bus(c: &mut Criterion) {
@@ -229,7 +229,7 @@ fn bench_streaming_bus(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 5a. Pickup handler direct (in-process pure-function path) — baseline.
+// 5a. Pickup handler direct (in-process pure-function path) - baseline.
 //     Skips the Bytes::copy_from_slice the production handler does when it
 //     builds the HTTP response body, so this is a LOWER BOUND on the real
 //     roundtrip cost. Group 5b below measures the full hyper/reqwest path.
@@ -243,7 +243,7 @@ fn bench_pickup_handler_direct(c: &mut Criterion) {
         group.bench_function(&label, |b| {
             // Fresh issuer + storage + db per call so consume_one_shot has
             // something live to remove. The audit row write hits in-memory
-            // SQLite — that is the realistic production cost.
+            // SQLite - that is the realistic production cost.
             b.iter_batched(
                 || {
                     let iss = issuer();
@@ -276,9 +276,9 @@ fn bench_pickup_handler_direct(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 5b. Pickup HTTP roundtrip — full wire path through a real hyper server and
+// 5b. Pickup HTTP roundtrip - full wire path through a real hyper server and
 //     a reqwest client over loopback. This exercises Bytes::copy_from_slice
-//     in the response builder + TCP loopback + serde header parsing — i.e.
+//     in the response builder + TCP loopback + serde header parsing - i.e.
 //     what production actually pays per service-to-core pickup.
 // -----------------------------------------------------------------------------
 
@@ -417,7 +417,7 @@ fn bench_pickup_http_roundtrip(c: &mut Criterion) {
         .worker_threads(2)
         .build()
         .expect("rt");
-    // One hyper server + one reqwest client shared across all sizes — keeps
+    // One hyper server + one reqwest client shared across all sizes - keeps
     // the per-iteration cost focused on the request, not server boot.
     let server = rt.block_on(http_bench::spawn());
     let client = reqwest::Client::builder()
@@ -434,7 +434,7 @@ fn bench_pickup_http_roundtrip(c: &mut Criterion) {
             b.iter_custom(|iters| {
                 rt.block_on(async {
                     // Pre-issue `iters` distinct (token, raw_ref) pairs so each
-                    // iteration consumes a fresh one — consume_one_shot would
+                    // iteration consumes a fresh one - consume_one_shot would
                     // otherwise reject after the first call.
                     let mut prepared = Vec::with_capacity(iters as usize);
                     for i in 0..iters {
@@ -472,7 +472,7 @@ fn bench_pickup_http_roundtrip(c: &mut Criterion) {
 }
 
 // -----------------------------------------------------------------------------
-// 6. pickup_core_model — mint + verify + consume + LRU remove + audit row.
+// 6. pickup_core_model - mint + verify + consume + LRU remove + audit row.
 //    This is the *pickup segment* of `service_call_v1`, NOT the full call:
 //    router lookup, rate limit, QUIC dispatch, and `alias_calls` audit live
 //    outside this micro-bench. A dedicated `service_call_v1_overhead` end-to-end

@@ -4,7 +4,7 @@ Dokument **generowany** przez `cargo xtask env-inventory --write`. Nie edytuj r�
 
 Podstawa pod kontrakt konfiguracji (`PLAN_NAPRAWY.md` §4.5). Klasa rozstrzyga, dokąd
 zmienna trafia: przełącznik ścieżki do `forge.toml`, oprzyrządowanie do flagi CLI,
-hak testowy do atrybutu testu. **Do zera musi zejść wyłącznie pierwsza klasa** — i to
+hak testowy do atrybutu testu. **Do zera musi zejść wyłącznie pierwsza klasa** - i to
 ona jest mierzona bramką `env` w `cargo xtask lint`.
 
 | klasa | sztuk | dokąd trafia |

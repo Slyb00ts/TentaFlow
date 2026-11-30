@@ -1,9 +1,9 @@
-// ===== File: provider_accounts/mod.rs — agent provider accounts, the model =====
+// ===== File: provider_accounts/mod.rs - agent provider accounts, the model =====
 //
 // An "account" here is the identity a CLI agent runs as at its provider
 // (Claude Code, Codex, Grok Build, Muse Code): either a provider LOGIN whose
 // token TentaFlow stores, or an organisation API KEY. Migration 156 gives it
-// its own org-scoped, replicated tables, which is the whole point — a
+// its own org-scoped, replicated tables, which is the whole point - a
 // `services` row is node-local, so an account written into one can only ever
 // exist on the node that holds it.
 //
@@ -113,8 +113,8 @@ pub struct AccountRecord {
     /// The node that WAS this account's home and is gone from the registry, so
     /// `home_node_id` is NULL (migration 164). It is set by `forget_node_tx` and
     /// cleared by `claim_home_tx`, never at creation, so a non-NULL value is the
-    /// difference between "no home has ever been recorded" — where this node's
-    /// session list is the account's whole list — and "the home was deleted from
+    /// difference between "no home has ever been recorded" - where this node's
+    /// session list is the account's whole list - and "the home was deleted from
     /// the registry", where the account's sessions may still be running on a
     /// machine nobody can see from here. The value travels on the ledger with the
     /// rest of the row because the card must read the same on every node, and it
@@ -133,7 +133,7 @@ pub struct AccountRecord {
     /// is indistinguishable from the node that cleared it being offline.
     pub credential_revoked_revision: i64,
     /// How many sessions of this account may be open at once on one node (A03),
-    /// and `0` for "no limit" — which is what every account means until an
+    /// and `0` for "no limit" - which is what every account means until an
     /// operator sets a number, and what this column meant before it existed.
     /// The count it is compared against is node-local (`provider_account_sessions`
     /// never replicates), so the limit bounds one node's concurrency.
@@ -141,7 +141,7 @@ pub struct AccountRecord {
 }
 
 impl AccountRecord {
-    /// A user account is usable by its owner and nobody else — not even an
+    /// A user account is usable by its owner and nobody else - not even an
     /// administrator (plan §2.2). A global account is decided by its grants.
     pub fn is_owned_by(&self, user_id: &str) -> bool {
         self.owner_user_id.as_deref() == Some(user_id)
@@ -164,7 +164,7 @@ pub struct NewAccount {
 
 /// The fields an administrator may edit after creation. `None` leaves the
 /// stored value alone; `engine_id`, `scope` and `credential_kind` are absent on
-/// purpose — changing any of them would make the stored credential meaningless
+/// purpose - changing any of them would make the stored credential meaningless
 /// without deleting it, and deleting an account is the honest way to say that.
 #[derive(Debug, Clone, Default)]
 pub struct AccountUpdate {
@@ -174,7 +174,7 @@ pub struct AccountUpdate {
     pub home_node_id: Option<String>,
     /// Sessions of this account per node, in the range the column stores: a
     /// positive number is a limit, `0` is "no limit". Unlike the fields above,
-    /// `0` is a VALUE a caller can write — the row's default is the same zero,
+    /// `0` is a VALUE a caller can write - the row's default is the same zero,
     /// which is why turning a limit off needs no separate clearing flag.
     pub max_sessions: Option<i64>,
 }
@@ -216,7 +216,7 @@ pub struct CredentialMeta {
     pub expires_at: Option<String>,
     pub refreshed_by_node: Option<String>,
     /// Who caused this write, for the audit row. `None` is a write nobody
-    /// requested — a refresh the home node performed on its own schedule.
+    /// requested - a refresh the home node performed on its own schedule.
     pub actor: Option<String>,
 }
 
@@ -225,7 +225,7 @@ pub struct CredentialMeta {
 pub enum CredentialWrite {
     /// Stored; the row now carries this revision.
     Applied { revision: i64 },
-    /// The same material at the same revision — a replay, not a change.
+    /// The same material at the same revision - a replay, not a change.
     Unchanged { revision: i64 },
     /// The same revision claimed for DIFFERENT material. The row is left
     /// exactly as it was and the account moves to `needs_login`: two writers
@@ -240,7 +240,7 @@ pub enum CredentialWrite {
 ///
 /// `started_at` is a READ-side field: `list_sessions` fills it from the row and
 /// the account detail shows it, while `upsert_session` does not write the
-/// column at all — the table's own DEFAULT stamps the moment the row was first
+/// column at all - the table's own DEFAULT stamps the moment the row was first
 /// recorded, which is the answer a caller writing the row does not have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRecord {
@@ -255,7 +255,7 @@ pub struct SessionRecord {
     pub last_used_at: Option<String>,
 }
 
-/// One `provider_account_node_state` row — what THIS node did with an account.
+/// One `provider_account_node_state` row - what THIS node did with an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeStateRecord {
     pub account_id: String,

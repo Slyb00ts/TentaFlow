@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/legal/signed_url.rs — F2 P8.c HMAC-signed download URLs
+// File: services/legal/signed_url.rs - F2 P8.c HMAC-signed download URLs
 // =============================================================================
 //
 // Mints + verifies the four-component download tokens that gate
@@ -10,11 +10,11 @@
 //
 // Composite ref format: `<doc_id>|<org_id>|<nonce>`. The pipe is deliberate
 // (not a URL-safe character) so a malformed `doc_id` cannot smuggle org / nonce
-// bits past the splitter. The issuer signs the full composite — the HMAC
+// bits past the splitter. The issuer signs the full composite - the HMAC
 // already covers all four fields together with the scope literal and expiry.
 //
 // `nonce` is a fresh UUIDv4 minted per issuance. It is not a one-shot guard
-// (the issuer is multi-use within TTL) — it simply ensures two identical
+// (the issuer is multi-use within TTL) - it simply ensures two identical
 // (doc_id, org_id, expiry) tuples produce different signatures, so URLs are
 // unguessable by replay even if the operator double-clicks "Generate".
 
@@ -24,12 +24,12 @@ use uuid::Uuid;
 
 use crate::services::signed_urls::{SignedUrl, SignedUrlError, SignedUrlIssuer};
 
-/// Default download TTL — 1 h. Matches `UrlScope::LegalUrl::max_ttl_secs()`,
+/// Default download TTL - 1 h. Matches `UrlScope::LegalUrl::max_ttl_secs()`,
 /// callers can override down to 60 s (the per-scope minimum).
 pub const DEFAULT_LEGAL_URL_TTL_SECS: u64 = 3600;
 
 /// Field separator inside the composite `ref_id` consumed by the generic
-/// issuer. `|` is intentional — not a valid character in UUIDs / nonces, so
+/// issuer. `|` is intentional - not a valid character in UUIDs / nonces, so
 /// any malformed input fails the `Composite::parse` split.
 const REF_SEP: char = '|';
 
@@ -58,7 +58,7 @@ fn compose_ref(doc_id: &str, org_id: &str, nonce: &str) -> String {
 }
 
 /// Mint a fresh signed URL for `doc_id` scoped to `org_id`. Each call produces
-/// a unique URL (new nonce + signature) — duplicate clicks do not surface the
+/// a unique URL (new nonce + signature) - duplicate clicks do not surface the
 /// same string twice.
 pub fn mint_legal_url(
     issuer: &Arc<SignedUrlIssuer>,
@@ -92,7 +92,7 @@ pub fn mint_legal_url(
 }
 
 /// Verify a presented `(doc_id, org_id, nonce, expiry, token)` quintuple.
-/// Wraps the generic issuer's constant-time HMAC compare — the issuer drives
+/// Wraps the generic issuer's constant-time HMAC compare - the issuer drives
 /// scope-mismatch, expiry, and per-key candidate folding.
 pub fn verify_legal_token(
     issuer: &Arc<SignedUrlIssuer>,
@@ -106,7 +106,7 @@ pub fn verify_legal_token(
     issuer.verify(&composite, expiry_unix_ms, token_b64)
 }
 
-/// Minimal RFC 3986 unreserved-only escaping — matches the encoding the
+/// Minimal RFC 3986 unreserved-only escaping - matches the encoding the
 /// `SignedUrl::query_string()` helper uses for `ref` / `token`. Kept local so
 /// this module is free of any dependency on `urlencoding` (the runtime crate
 /// already vendors a different escape behaviour for the query parser).

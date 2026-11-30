@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentaflow-cli/src/commands/audit.rs — audit chain verification CLI
+// File: tentaflow-cli/src/commands/audit.rs - audit chain verification CLI
 // (F1b P4, DoD-15). Walks every row in `audit_log`, recomputes the Merkle
 // hash chain, and reports tamper findings. Exit code 0 when the chain is
 // clean, 1 when any row fails verification (so operators can wire the
@@ -73,7 +73,7 @@ fn print_report(report: &VerifyReport) {
                 TamperKind::NullHashAfterChainStart => "NULL hash after chain start (bypassed writer)",
                 TamperKind::MalformedHashBlob => "malformed hash blob (not 32 bytes)",
             };
-            println!("  id={} — {}", t.id, reason);
+            println!("  id={} - {}", t.id, reason);
         }
     }
 }

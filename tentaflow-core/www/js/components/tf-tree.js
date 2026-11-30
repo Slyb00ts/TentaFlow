@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-tree.js
-// Description: <tf-tree> — hierarchical tree with chevron expand/collapse,
+// Description: <tf-tree> - hierarchical tree with chevron expand/collapse,
 //              selectable rows, disabled nodes, DOM-node icons, status badges,
 //              lazy children and roving-tabindex keyboard navigation. Controlled
 //              component: expansion/selection state comes in via
@@ -14,7 +14,7 @@
 //                icon? (a DOM element, rendered BEFORE the label), actions?
 //                (a DOM element after the badge), draggable?, droppable?,
 //                badge? (a short status marker rendered AFTER the label and
-//                  pushed to the row's right edge — either a string, or
+//                  pushed to the row's right edge - either a string, or
 //                  { text, tone } with tone a|m|d|c = added/modified/deleted/
 //                  conflict) }
 // Example: const tree = document.querySelector('tf-tree');

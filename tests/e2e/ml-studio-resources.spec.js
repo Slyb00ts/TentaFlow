@@ -10,7 +10,7 @@
 //              project's "Zasoby" tab (proof project_resources works end-to-end),
 //              exercise server-side subject validation (bogus user id), revoke
 //              the grant, and finally assert the ml_studio.db resource_grants
-//              table. Standalone node script — does NOT spawn its own binary.
+//              table. Standalone node script - does NOT spawn its own binary.
 //              Screenshots land in /tmp/mlstudio-shots6/.
 // =============================================================================
 
@@ -47,7 +47,7 @@ function sqlGrants() {
 }
 
 // Drive a tf-select (wrapper over a native <select>) by selecting the option on
-// the inner native control — the native `change` is re-dispatched by the
+// the inner native control - the native `change` is re-dispatched by the
 // component as the CustomEvent the form listeners expect.
 async function selectTf(page, hostSelector, value) {
   await page.locator(`${hostSelector} select`).first().selectOption(value);
@@ -77,7 +77,7 @@ async function selectTfByLabel(page, hostSelector, label) {
     ws.on('socketerror', (e) => failedRequests.push(`WS error ${ws.url()} :: ${e}`));
   });
 
-  // Toast capture — the resource form reports success/errors via tf-toast.
+  // Toast capture - the resource form reports success/errors via tf-toast.
   async function readToasts() {
     return page.evaluate(() => Array.from(document.querySelectorAll('tf-toast, .tf-toast, [class*="toast"]'))
       .map((t) => (t.textContent || '').trim())
@@ -175,7 +175,7 @@ async function selectTfByLabel(page, hostSelector, label) {
       }
       await shot(page, '02-projects-list.png');
       step('2. Projekt "Zasoby test" istnieje', projectExists,
-        projectExists ? `Projekt obecny na liście (${names.length} kart)` : `NIE znaleziono — karty: [${names.map((n) => n.trim()).join(', ')}]`);
+        projectExists ? `Projekt obecny na liście (${names.length} kart)` : `NIE znaleziono - karty: [${names.map((n) => n.trim()).join(', ')}]`);
     } catch (e) {
       await shot(page, '02-project-FAIL.png');
       step('2. Projekt "Zasoby test"', false, `Błąd: ${e.message}`);
@@ -257,7 +257,7 @@ async function selectTfByLabel(page, hostSelector, label) {
       step('4. Zakładka "Zasoby" projektu pokazuje przydział', ok,
         ok
           ? `Tabela z zasobem (NIE empty-state). Zasób: [${tabResource.map((c) => c.trim()).join(' | ')}]; quota w tabeli zawiera "4 rdzenie": ${/4 rdzenie/.test(tabQuota.join(' '))}`
-          : `empty-state=${tabHasEmpty}, table=${tabHasTable}, zasób:[${tabResource.join(',')}] — project_resources NIE zwrócił grantu`);
+          : `empty-state=${tabHasEmpty}, table=${tabHasTable}, zasób:[${tabResource.join(',')}] - project_resources NIE zwrócił grantu`);
     } catch (e) {
       await shot(page, '04-project-tab-FAIL.png');
       step('4. Zakładka "Zasoby" projektu', false, `Błąd: ${e.message}`);
@@ -293,7 +293,7 @@ async function selectTfByLabel(page, hostSelector, label) {
       const rejected = !bogusLeaked;
       step('5. Walidacja serwera odrzuca nieistniejący podmiot', rejected,
         rejected
-          ? `Brak grantu dla bogus usera. Toast: "${errorToast || '(brak — sprawdź czy backend zwrócił błąd)'}"`
+          ? `Brak grantu dla bogus usera. Toast: "${errorToast || '(brak - sprawdź czy backend zwrócił błąd)'}"`
           : `BŁĄD: bogus user trafił do tabeli przydziałów: [${subjectCellsAfter.join(', ')}]`);
     } catch (e) {
       await shot(page, '05-bogus-FAIL.png');

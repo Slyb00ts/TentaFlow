@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ffi_discovery.rs
-// Opis: FFI dla LAN discovery — iOS nie moze robic raw multicast mDNS bez
+// Opis: FFI dla LAN discovery - iOS nie moze robic raw multicast mDNS bez
 //       Apple entitlementa, wiec Swift NWBrowser znajduje peerow przez
 //       systemowy Bonjour i karmi Rust przez te funkcje. Rust buduje
 //       EndpointAddr z znanego EndpointId + direct IP i wola iroh.
@@ -15,13 +15,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tentaflow_core::mesh::iroh_manager::IrohMeshManager;
 use tracing::{debug, info, warn};
 
-/// Globalny uchwyt do IrohMeshManager — ustawiany raz po starcie mesh pipeline,
+/// Globalny uchwyt do IrohMeshManager - ustawiany raz po starcie mesh pipeline,
 /// odczytywany przez FFI z watkow Swift (NWBrowser callback).
 static MESH_HANDLE: OnceLock<Arc<IrohMeshManager>> = OnceLock::new();
 
 /// Peer id (hex) dla ktorych w tej chwili leci async connect_to_peer_direct.
 /// NWBrowser callback moze zawolac FFI wielokrotnie dla tego samego peera
-/// zanim pierwszy handshake sie zakonczy — bez tego zestawu dostajemy
+/// zanim pierwszy handshake sie zakonczy - bez tego zestawu dostajemy
 /// connection storm (8 QUIC connectow w 30ms).
 static INFLIGHT_CONNECTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
@@ -61,7 +61,7 @@ fn parse_endpoint_id_str(s: &str) -> Option<String> {
 ///
 /// # Safety
 /// Wszystkie pointery musza byc waznymi C-stringami (NUL-terminated UTF-8).
-/// Wolane z Swift — Apple gwarantuje poprawnosc pointerow dla swych stringow.
+/// Wolane z Swift - Apple gwarantuje poprawnosc pointerow dla swych stringow.
 #[no_mangle]
 pub unsafe extern "C" fn tentaflow_mobile_add_discovered_peer(
     endpoint_id_ptr: *const c_char,
@@ -107,15 +107,15 @@ pub unsafe extern "C" fn tentaflow_mobile_add_discovered_peer(
         }
     };
 
-    // Dedup — dla tego samego peer_id moze lecieć co najwyzej 1 connect na raz.
-    // Swift wola FFI wielokrotnie (browser update + retry loop) — bez tego
+    // Dedup - dla tego samego peer_id moze lecieć co najwyzej 1 connect na raz.
+    // Swift wola FFI wielokrotnie (browser update + retry loop) - bez tego
     // dostajemy 8 QUIC connectow zanim pierwsze handshake sie skonczy.
     {
         let mut set = inflight().lock().expect("inflight poisoned");
         if set.contains(&endpoint_id_hex) {
             debug!(
                 endpoint_id = %&endpoint_id_hex[..16.min(endpoint_id_hex.len())],
-                "skip — connect w toku"
+                "skip - connect w toku"
             );
             return true;
         }
@@ -155,7 +155,7 @@ pub unsafe extern "C" fn tentaflow_mobile_add_discovered_peer(
             Ok(()) => info!(endpoint_id = %ep_short, "connect_to_peer_direct OK"),
             Err(e) => debug!(endpoint_id = %ep_short, "connect_to_peer_direct: {}", e),
         }
-        // Odblokuj slot w inflight — ok albo error, obie sciezki pozwalaja
+        // Odblokuj slot w inflight - ok albo error, obie sciezki pozwalaja
         // na kolejne proby (ok → nastepne FFI bede odfiltrowane przez
         // is_connected; err → retry z NWBrowser cache ma sens).
         let _ = inflight().lock().map(|mut s| s.remove(&endpoint_id_hex));
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn tentaflow_mobile_add_discovered_peer(
 }
 
 /// Globalny uchwyt do runtime'u tokio w ktorym dziala mesh. Ustawiany raz
-/// razem z MESH_HANDLE — FFI uzywa go do spawnu async connect_to_peer_direct.
+/// razem z MESH_HANDLE - FFI uzywa go do spawnu async connect_to_peer_direct.
 static MESH_RUNTIME: OnceLock<tokio::runtime::Handle> = OnceLock::new();
 
 pub fn set_mesh_runtime(handle: tokio::runtime::Handle) {

@@ -1,4 +1,4 @@
-# ===== File: reduce.mojo — shared block-level reduction primitives =====
+# ===== File: reduce.mojo - shared block-level reduction primitives =====
 
 from std.gpu import block_dim, thread_idx
 from std.gpu.sync import barrier

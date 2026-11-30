@@ -1,4 +1,4 @@
-// ===== File: Ui/Component.cs — Component envelope + FieldMap + HandlerMap =====
+// ===== File: Ui/Component.cs - Component envelope + FieldMap + HandlerMap =====
 // Mirrors spec protocol/ui/component.rs: every UI tree node is a map
 // {0: tag, 1: id, 2: fields, 3?: handlers, 4?: bind, 5?: a11y,
 //  6?: visibility, 7?: test_id} with u8 keys, Option fields omitted.

@@ -1,7 +1,7 @@
 // =============================================================================
 // File: sdk-runtime/data-specialised-renderer.test.js
 // Description: Tests for CalendarMonth (0x0223), Image (0x0224), VisuallyHidden
-// (0x0225), LiveRegionComponent (0x0226) — chunk 3.3d-15.
+// (0x0225), LiveRegionComponent (0x0226) - chunk 3.3d-15.
 // =============================================================================
 
 import './_dom-test-harness.js';

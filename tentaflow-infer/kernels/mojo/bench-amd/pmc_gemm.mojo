@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: pmc_gemm.mojo
 # Opis: Rozbiera czas GEMM Q4_0 na skladniki. UWAGA: warianty `noepi`, `nostage`
-#       i `wide` sa NARZEDZIAMI POMIAROWYMI — dwa pierwsze licza WYNIK BLEDNY
+#       i `wide` sa NARZEDZIAMI POMIAROWYMI - dwa pierwsze licza WYNIK BLEDNY
 #       (celowo pomijaja epilog albo staging), zeby zmierzyc ich udzial. Nie
 #       wolno ich uzyc w silniku. Zmierzone na RX 6900 XT, T=1024, N=15360,
 #       K=3840: pelny 2921 us (41,3 TOPS), bez epilogu 2075 us (58,1),
@@ -31,7 +31,7 @@ def gemm_q4_0_noepi[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int](
     n_tokens: Int,
 ):
     """Ten sam staging i te same `v_dot4`, ale akumulacja zostaje w int32 i
-    skale NIE sa nakladane. Wynik jest bledny — sluzy wylacznie do zmierzenia,
+    skale NIE sa nakladane. Wynik jest bledny - sluzy wylacznie do zmierzenia,
     ile szczeliny wydania zjada epilog."""
     comptime NT = (BM // TM) * (BN // TN)
     comptime ROWS_TX = BN // TN
@@ -127,7 +127,7 @@ def gemm_q4_0_nostage[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int](
     n_tokens: Int,
 ):
     """Sama petla MAC z pelnym epilogiem, BEZ zapelniania LDS (czyta smieci).
-    Wynik jest bledny — mierzy koszt stagingu: odczytow globalnych, rozpakowania
+    Wynik jest bledny - mierzy koszt stagingu: odczytow globalnych, rozpakowania
     polbajtow i zapisow do LDS."""
     comptime NT = (BM // TM) * (BN // TN)
     comptime ROWS_TX = BN // TN
@@ -195,7 +195,7 @@ def gemm_q4_0_wide[BM: Int, BN: Int, TM: Int, TN: Int, KB: Int](
 ):
     """Ten sam wynik co `gemm_q4_0_dot4_impl`, ale SZERSZY staging: dwa watki na
     wiersz zamiast czterech. Aktywacja idzie jednym odczytem 16 B, a waga jednym
-    odczytem 8 B, z ktorego watek rozpakowuje OBA polbajty (16 kodow) — dotad te
+    odczytem 8 B, z ktorego watek rozpakowuje OBA polbajty (16 kodow) - dotad te
     same 16 B wagi czytaly dwa watki."""
     comptime NT = (BM // TM) * (BN // TN)
     comptime ROWS_TX = BN // TN

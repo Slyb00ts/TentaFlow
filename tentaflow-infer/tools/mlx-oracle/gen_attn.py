@@ -7,7 +7,7 @@
 #
 #       GQA jest tu istotą testu: 32 głowice zapytań na 8 głowic KV znaczy, że
 #       cztery zapytania dzielą jeden strumień kluczy. Zła mapa nie zmienia ani
-#       kształtu, ani normy wyniku — daje model, który czyta cudzą pamięć.
+#       kształtu, ani normy wyniku - daje model, który czyta cudzą pamięć.
 # Użycie: ./mlxenv/bin/python gen_attn.py <katalog-checkpointu> <plik>
 # =============================================================================
 

@@ -5,7 +5,7 @@
 //       macOS/iOS. Mirror `tts/apple_tts.rs`: dlopen na macOS, rejestracja
 //       wskaznikow ze Swift na iOS.
 //
-//       Vision przyjmuje zakodowane bajty obrazu (PNG/JPG), a nie surowy RGB —
+//       Vision przyjmuje zakodowane bajty obrazu (PNG/JPG), a nie surowy RGB -
 //       runner enkoduje crop RGB24 do PNG przed wywolaniem FFI, zeby pasowac do
 //       kontraktu `OcrRunner` uzywanego przez VisionDispatcher i camera enrich.
 // =============================================================================
@@ -33,12 +33,12 @@ type RecognizeFn = unsafe extern "C" fn(
     use_language_correction: i32,
     out_len: *mut i32,
 ) -> *mut c_char;
-/// `MLXAppleOCR_freeString(ptr)` — zwalnia JSON z `recognize` (NULL-safe).
+/// `MLXAppleOCR_freeString(ptr)` - zwalnia JSON z `recognize` (NULL-safe).
 type FreeStringFn = unsafe extern "C" fn(ptr: *mut c_char);
 
 struct Bridge {
     // macOS trzyma `Library` zywa przez caly czas (dlopen libMLXBridge.dylib).
-    // iOS nie ma dylib do dlopen — Swift rejestruje wskazniki przy starcie
+    // iOS nie ma dylib do dlopen - Swift rejestruje wskazniki przy starcie
     // (tentaflow_register_apple_ocr), wiec tam _lib = None.
     _lib: Option<&'static Library>,
     recognize: RecognizeFn,
@@ -77,8 +77,8 @@ fn open_bridge() -> Result<Bridge> {
 #[cfg(target_os = "ios")]
 fn open_bridge() -> Result<Bridge> {
     let reg = APPLE_OCR_REG.get().context(
-        "Apple OCR nie zarejestrowany ze Swift — tentaflow_register_apple_ocr \
-         nie zostalo wywolane przy starcie aplikacji",
+        "Apple OCR nie zarejestrowany ze Swift - tentaflow_register_apple_ocr \
+         nie zostało wywołane przy starcie aplikacji",
     )?;
     Ok(Bridge {
         _lib: None,
@@ -116,7 +116,7 @@ pub extern "C" fn tentaflow_register_apple_ocr(recognize: RecognizeFn, free_stri
 
 /// Ksztalt JSON zwracanego przez `MLXAppleOCR_recognize`: `{ text, lines: [{
 /// text, confidence, x, y, width, height }] }`. `read` uzywa `text`, a
-/// `read_lines` — obserwacji per-linia (z boxem, do sortowania top->bottom).
+/// `read_lines` - obserwacji per-linia (z boxem, do sortowania top->bottom).
 #[derive(Debug, Deserialize)]
 struct OcrJson {
     text: String,
@@ -133,7 +133,7 @@ struct OcrLineJson {
 }
 
 /// Domyslne jezyki rozpoznawania. Vision sam dobiera model per-jezyk; podajemy
-/// pl+en bo to typowy zestaw deploymentu. Korekta jezykowa wlaczona — lepsza dla
+/// pl+en bo to typowy zestaw deploymentu. Korekta jezykowa wlaczona - lepsza dla
 /// prozy/dokumentow (glowny przypadek apple-ocr to OCR dokumentow, nie tablic).
 const DEFAULT_LANGUAGES: &str = "pl-PL,en-US";
 const DEFAULT_USE_LANGUAGE_CORRECTION: bool = true;
@@ -236,13 +236,13 @@ impl OcrRunner for AppleOcrEngine {
 }
 
 /// Enkoduje tightly-packed RGB24 (`width*height*3`) do PNG w pamieci. Vision
-/// (CGImageSource) dekoduje formaty obrazow, nie surowe bufory pikseli — wiec
+/// (CGImageSource) dekoduje formaty obrazow, nie surowe bufory pikseli - wiec
 /// musimy zakodowac crop, zanim przekazemy bajty do FFI.
 fn encode_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     let expected = width as usize * height as usize * 3;
     if rgb.len() < expected {
         anyhow::bail!(
-            "apple-ocr: bufor RGB za maly ({} < {}x{}x3={})",
+            "apple-ocr: bufor RGB za mały ({} < {}x{}x3={})",
             rgb.len(),
             width,
             height,

@@ -75,7 +75,7 @@ pub(crate) fn bump_generation() -> u64 {
 }
 
 // =============================================================================
-// Shell subtree — hero (search box + scope chips), never re-rendered
+// Shell subtree - hero (search box + scope chips), never re-rendered
 // =============================================================================
 
 pub(crate) fn initial_search_state() -> Vec<StateEntry> {
@@ -104,7 +104,7 @@ pub(crate) fn initial_search_state() -> Vec<StateEntry> {
 }
 
 /// Model pill (mockup n05 top-right): the REAL notes-llm target name with a
-/// live-status dot. Absent when the alias is unbound — never a hardcoded name.
+/// live-status dot. Absent when the alias is unbound - never a hardcoded name.
 /// Lives in the shell topbar (same row as the mode switch), not the hero.
 pub(crate) fn model_pill() -> Option<Component> {
     let model = analysis::llm_target()?;
@@ -165,7 +165,7 @@ pub(crate) fn search_hero_component() -> Component {
     chips.handlers = Some(backend(EventKind::Change, "search_scope"));
 
     // Standalone recency toggle after the scope chips (mockup n05): a real
-    // filter — its selected state binds to SP_RECENT and drives run_search.
+    // filter - its selected state binds to SP_RECENT and drives run_search.
     let mut recent_chip = Chip {
         variant: ChipVariant::Soft,
         tone: Tone::Neutral,
@@ -238,7 +238,7 @@ fn method_badge(id: &str, method: &Method) -> Component {
 }
 
 /// Word-level snippet with structural highlight: matched words render as
-/// BodyStrong — the content string is never treated as markup.
+/// BodyStrong - the content string is never treated as markup.
 fn snippet_component(id: &str, snippet: &[(String, bool)]) -> Component {
     let words: Vec<Component> = snippet
         .iter()
@@ -533,7 +533,7 @@ fn result_card(index: usize, hit: &SearchHit) -> Component {
 
 /// Citation pill label for source `index` (0-based): a bracketed number that
 /// mirrors the inline `[n]` markers the LLM emits in the answer body, followed
-/// by the source title. Pure — unit-tested.
+/// by the source title. Pure - unit-tested.
 fn citation_label(index: usize, title: &str) -> String {
     let title = if title.trim().is_empty() {
         "(bez tytułu)"
@@ -554,7 +554,7 @@ fn answer_card(sources: &[&SearchHit]) -> Component {
         Some(Tone::Primary),
     );
     // Streaming chip labels with the REAL notes-llm target (mockup shows a
-    // sample model — never hardcode it). Falls back to a bare "streaming" when
+    // sample model - never hardcode it). Falls back to a bare "streaming" when
     // the alias target can't be resolved.
     let streaming_label = match analysis::llm_target() {
         Some(model) => format!("streaming · {model}"),
@@ -877,7 +877,7 @@ fn results_fragment(
         let (heading, message) = if query.trim().is_empty() {
             (
                 "Szukaj w notatkach",
-                "Zadaj pytanie w polu powyżej — wyniki połączą podobieństwo semantyczne z grafem powiązań.",
+                "Zadaj pytanie w polu powyżej - wyniki połączą podobieństwo semantyczne z grafem powiązań.",
             )
         } else {
             (
@@ -1004,7 +1004,7 @@ fn set_answer_ops(text: &str, streaming: bool) -> Vec<PatchOp> {
 }
 
 /// Runs a search (query commit, scope change, narrowing). Renders the results
-/// slot first, then — in hybrid mode — streams the answer synthesis into the
+/// slot first, then - in hybrid mode - streams the answer synthesis into the
 /// bound Text, superseded by any newer generation.
 pub(crate) fn run_search(ctx: &UserCtx) -> JsonValue {
     let sess = crate::ui::load_session();
@@ -1082,7 +1082,7 @@ fn stream_answer(query: &str, output: &SearchOutput, generation: u64) {
         Err(e) => {
             log::warn(&format!("notes: answer stream start failed: {e:?}"));
             crate::ui::send_state_patch(set_answer_ops(
-                "Nie udało się uruchomić syntezy odpowiedzi — sprawdź alias notes-llm.",
+                "Nie udało się uruchomić syntezy odpowiedzi - sprawdź alias notes-llm.",
                 false,
             ));
             return;
@@ -1127,13 +1127,13 @@ fn stream_answer(query: &str, output: &SearchOutput, generation: u64) {
             }
             // The addon gets no panel-close callback (the host consumes
             // PanelClose without calling into the instance), but the host
-            // DOES reject outbound StatePatch for a closed panel — a refused
+            // DOES reject outbound StatePatch for a closed panel - a refused
             // patch is therefore the close signal: stop consuming and cancel
             // the host stream instead of generating into the void until the
             // 90 s deadline. The host's 60 s idle reaper backstops paths that
             // never reach this send.
             if !crate::ui::send_state_patch(set_answer_ops(&answer, true)) {
-                log::info("notes: answer stream aborted — panel closed");
+                log::info("notes: answer stream aborted - panel closed");
                 break;
             }
         }
@@ -1149,9 +1149,9 @@ fn stream_answer(query: &str, output: &SearchOutput, generation: u64) {
         let _ = stream.cancel();
     }
     // A dangling partial marker withheld by the filter is prose, not a
-    // citation — it belongs in the final text.
+    // citation - it belongs in the final text.
     answer.push_str(&citations.finish());
-    // Only the OWNING generation clears the streaming chip — a superseding
+    // Only the OWNING generation clears the streaming chip - a superseding
     // search already repainted the card.
     if load_generation() == generation {
         crate::ui::send_state_patch(set_answer_ops(&answer, false));

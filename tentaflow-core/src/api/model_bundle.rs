@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/model_bundle.rs — GET /models/manifest/<bundle_ref> +
+// File: api/model_bundle.rs - GET /models/manifest/<bundle_ref> +
 //       GET /models/file/<bundle_ref>/<name> signed-URL handlers
 // =============================================================================
 //
@@ -17,18 +17,18 @@
 // 2. API keys (UNPAIRED instances): `Authorization: Bearer <key>` with the
 //    same verifier pipeline as `/v1` (pepper + HMAC, fail-closed) plus an
 //    explicit `resource_permissions` allow rule on
-//    `('model_bundle', <bundle_ref>)` for the key (default-DENY — only
+//    `('model_bundle', <bundle_ref>)` for the key (default-DENY - only
 //    'general' keys carry such scopes). API-key manifests deliberately return
 //    per-file urls WITHOUT tokens: the client repeats the same Bearer header
 //    on each `/models/file/...` GET, which keeps the flow stateless (no
 //    signed-URL minting on behalf of a key) while the file endpoint stays
-//    airtight — it re-checks the key's bundle scope on every request.
+//    airtight - it re-checks the key's bundle scope on every request.
 //    Rejected bearers are audited (key id only, never the key).
 //
 // Files are served straight out of `paths::vision_models_dir()` behind a
 // strict filename allowlist (no dotfiles, no subdirectories, extension gate)
 // plus symlink rejection and canonical-path containment. Bodies are streamed
-// in chunks — bundle weights reach ~126 MB, far past the buffered-Vec pattern
+// in chunks - bundle weights reach ~126 MB, far past the buffered-Vec pattern
 // used by `/recordings`.
 //
 // Every manifest/file fetch writes one `audit_log` row with
@@ -53,11 +53,11 @@ use crate::services::signed_urls::{SignedUrl, SignedUrlError, SignedUrlIssuer};
 const STREAM_CHUNK_BYTES: usize = 256 * 1024;
 
 /// Hard cap on manifest-endpoint fan-out. `vision_models_dir()` is a curated
-/// deploy target, not user storage — more entries than this means something
+/// deploy target, not user storage - more entries than this means something
 /// is wrong and hashing them all per request would be a DoS lever.
 const MAX_MANIFEST_FILES: usize = 256;
 
-/// Hard cap on directory entries EXAMINED during the `vision-all` scan —
+/// Hard cap on directory entries EXAMINED during the `vision-all` scan -
 /// bounds the walk itself, not just the accepted names, so a directory
 /// stuffed with allowlist-failing junk cannot stretch the request.
 const MAX_SCAN_ENTRIES: usize = 2048;
@@ -65,7 +65,7 @@ const MAX_SCAN_ENTRIES: usize = 2048;
 /// Pseudo bundle_ref exposing every allowlisted file in `vision_models_dir()`.
 pub const BUNDLE_REF_ALL: &str = "vision-all";
 
-/// Default TTL when the (future) dashboard handler mints a manifest link —
+/// Default TTL when the (future) dashboard handler mints a manifest link -
 /// 24 h fits "generate a link, pull it from the other site later today".
 pub const DEFAULT_MODEL_BUNDLE_TTL_SECS: u64 = 24 * 3600;
 
@@ -98,7 +98,7 @@ pub fn validate_file_name(name: &str) -> bool {
 
 /// A bundle_ref is one of: the literal `vision-all`, a fixed camera-CV engine
 /// id from `BUNDLES`, or a `vision_models` registry model name. Only the
-/// STRUCTURE is checked here (no DB) — an admin may scope a key to a model
+/// STRUCTURE is checked here (no DB) - an admin may scope a key to a model
 /// name before that model exists, exactly like `model`/`flow`/`alias` scopes.
 /// Registry existence is resolved (and 404'd) at manifest/file build time.
 pub fn validate_bundle_ref(bundle_ref: &str) -> bool {
@@ -139,7 +139,7 @@ pub enum BearerAuthResult {
     Ok(crate::db::models::DbApiKey),
     /// Unknown, inactive or malformed key.
     Invalid,
-    /// Pepper unavailable — verification MUST fail closed (same posture as
+    /// Pepper unavailable - verification MUST fail closed (same posture as
     /// the /v1 gate: an empty pepper would derive the HMAC under the wrong
     /// key and could match a forged row).
     Unavailable,
@@ -248,7 +248,7 @@ pub fn verify_model_bundle_file_token(
 // SHA-256 with an in-memory (name, mtime, size) cache
 // -----------------------------------------------------------------------------
 
-/// Streaming SHA-256 of a file, hex-encoded. Runs on the blocking pool — the
+/// Streaming SHA-256 of a file, hex-encoded. Runs on the blocking pool - the
 /// biggest bundle file is ~126 MB and must not stall the async runtime.
 pub async fn sha256_file_hex(path: &Path) -> std::io::Result<String> {
     let path = path.to_path_buf();
@@ -270,7 +270,7 @@ pub async fn sha256_file_hex(path: &Path) -> std::io::Result<String> {
     .map_err(|e| std::io::Error::other(format!("sha256 task join: {e}")))?
 }
 
-/// Hash cache keyed by file name — a hit requires the on-disk (mtime, size)
+/// Hash cache keyed by file name - a hit requires the on-disk (mtime, size)
 /// pair to match, so a re-deployed weight file is re-hashed exactly once.
 static HASH_CACHE: OnceLock<parking_lot::Mutex<HashMap<String, (u64, u64, String)>>> =
     OnceLock::new();
@@ -287,7 +287,7 @@ static HASH_SINGLEFLIGHT: OnceLock<
     parking_lot::Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
 > = OnceLock::new();
 
-/// Global bound on concurrent hashing work across DIFFERENT files — two
+/// Global bound on concurrent hashing work across DIFFERENT files - two
 /// blocking-pool hashers at a time keeps a cold-cache manifest burst from
 /// saturating disk + CPU.
 static HASH_CONCURRENCY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -344,7 +344,7 @@ async fn cached_sha256(
 // Outcomes + audit
 // -----------------------------------------------------------------------------
 
-/// Caller identity collected for the audit row — HMAC-only endpoints have no
+/// Caller identity collected for the audit row - HMAC-only endpoints have no
 /// authenticated principal.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RequestContext<'a> {
@@ -403,7 +403,7 @@ impl ManifestOutcome {
 #[derive(Debug)]
 pub enum FileOutcome {
     /// Token verified + file opened (O_NOFOLLOW) + fstat'ed. The HTTP layer
-    /// streams the already-open handle — no path re-open, no TOCTOU window.
+    /// streams the already-open handle - no path re-open, no TOCTOU window.
     Ok {
         file: tokio::fs::File,
         size: u64,
@@ -413,7 +413,7 @@ pub enum FileOutcome {
     /// API-key caller without an `allow` scope on this bundle.
     Forbidden(&'static str),
     NotFound,
-    /// Symlink or canonical path escaping `vision_models_dir()` — tampering.
+    /// Symlink or canonical path escaping `vision_models_dir()` - tampering.
     PathTraversal,
     IoError,
 }
@@ -503,7 +503,7 @@ fn audit_access(
 // -----------------------------------------------------------------------------
 
 /// Extract (token, exp) after enforcing that the `ref` query param matches
-/// the path-derived resource — same contract as `/recordings`.
+/// the path-derived resource - same contract as `/recordings`.
 fn checked_query<'q>(
     query: &'q FrameQuery,
     expected_ref: &str,
@@ -520,7 +520,7 @@ fn checked_query<'q>(
     }
 }
 
-/// GET /models/manifest/<bundle_ref> — authenticate (signed token OR API key
+/// GET /models/manifest/<bundle_ref> - authenticate (signed token OR API key
 /// scope), enumerate the bundle's on-disk files, hash them (cached) and emit
 /// one per-file URL per entry. Signed callers get per-file signed URLs bound
 /// to the manifest token's expiry; API-key callers get token-less paths and
@@ -603,7 +603,7 @@ async fn handle_manifest_inner(
         let path = dir.join(&name);
         let meta = match std::fs::symlink_metadata(&path) {
             Ok(m) if m.file_type().is_file() => m,
-            // Symlinks/dirs are silently excluded — the manifest only ever
+            // Symlinks/dirs are silently excluded - the manifest only ever
             // advertises regular files the file endpoint would actually serve.
             Ok(_) => continue,
             Err(_) => continue,
@@ -614,7 +614,7 @@ async fn handle_manifest_inner(
         };
         // Per-file token inherits the manifest token's absolute expiry, so a
         // stashed manifest response cannot outlive the link the admin minted.
-        // API-key manifests carry plain paths — the client's Bearer header is
+        // API-key manifests carry plain paths - the client's Bearer header is
         // the credential and the file endpoint re-checks its scope.
         let url = match file_url_expiry {
             Some(exp_ms) => match mint_file_url(issuer, bundle_ref, &name, exp_ms) {
@@ -642,7 +642,7 @@ async fn handle_manifest_inner(
         "files": files,
     });
     // Registry manifests carry the row metadata so an unpaired client can
-    // `register_vision_model` after downloading — a fixed engine bundle never
+    // `register_vision_model` after downloading - a fixed engine bundle never
     // does (its runner is compiled in, nothing to register).
     if let Some(row) = registry_row {
         body["model"] = registry_model_meta(&row);
@@ -656,9 +656,9 @@ async fn handle_manifest_inner(
 /// `vision_models` row so the manifest can embed the metadata an unpaired
 /// client needs to `register_vision_model` locally.
 enum ResolvedBundle {
-    /// `vision-all` or a fixed camera-CV engine — file names only.
+    /// `vision-all` or a fixed camera-CV engine - file names only.
     Fixed(Vec<String>),
-    /// A `vision_models` registry model — its ONNX (+ optional external-data
+    /// A `vision_models` registry model - its ONNX (+ optional external-data
     /// sibling on disk) and the row.
     Registry {
         files: Vec<String>,
@@ -696,7 +696,7 @@ fn resolve_bundle(pool: &DbPool, bundle_ref: &str) -> ResolvedBundle {
                 files.push(row.file_name.clone());
             }
             // ONNX external-data sibling (`model.onnx.data`) if the exporter
-            // emitted one — bounded to this one candidate, allowlist-gated.
+            // emitted one - bounded to this one candidate, allowlist-gated.
             let sibling = format!("{}.data", row.file_name);
             if validate_file_name(&sibling) && vision_models_dir().join(&sibling).is_file() {
                 files.push(sibling);
@@ -746,7 +746,7 @@ fn registry_model_meta(row: &crate::db::repository::VisionModelRow) -> serde_jso
     })
 }
 
-/// GET /models/file/<bundle_ref>/<name> — verify the per-file token, contain
+/// GET /models/file/<bundle_ref>/<name> - verify the per-file token, contain
 /// the path, and hand back the file location + size for the HTTP layer to
 /// stream. The audit row is written here for every outcome; streaming errors
 /// after the 200 status has been sent surface as a truncated body (the
@@ -805,7 +805,7 @@ async fn handle_file_inner(
             }
         }
         BundleAuth::ApiKey { key_uid } => {
-            // Same scope gate as the manifest — a key without the bundle's
+            // Same scope gate as the manifest - a key without the bundle's
             // allow rule cannot fetch files even with a leaked manifest body.
             if !api_key_bundle_allowed(pool, bundle_ref, key_uid) {
                 return FileOutcome::Forbidden("api_key_scope_denied");
@@ -829,13 +829,13 @@ async fn handle_file_inner(
 
     // The validated name cannot traverse (no separators, no `..`), so the
     // joined path is contained in `vision_models_dir()` by construction. The
-    // file is opened here with O_NOFOLLOW and fstat'ed through the handle —
+    // file is opened here with O_NOFOLLOW and fstat'ed through the handle -
     // validation and serving use the same inode, closing the TOCTOU window a
     // check-then-reopen sequence would leave.
     let path = vision_models_dir().join(name);
     #[cfg(not(unix))]
     {
-        // No O_NOFOLLOW off unix — a pre-open symlink probe is the best
+        // No O_NOFOLLOW off unix - a pre-open symlink probe is the best
         // available filter there.
         match tokio::fs::symlink_metadata(&path).await {
             Ok(m) if m.file_type().is_symlink() => return FileOutcome::PathTraversal,
@@ -864,7 +864,7 @@ async fn handle_file_inner(
         Ok(Err(_)) => return FileOutcome::IoError,
         Err(_) => return FileOutcome::IoError,
     };
-    // fstat the OPEN handle — metadata of what will actually be streamed.
+    // fstat the OPEN handle - metadata of what will actually be streamed.
     let meta = match std_file.metadata() {
         Ok(m) => m,
         Err(_) => return FileOutcome::IoError,
@@ -970,7 +970,7 @@ mod tests {
         verify_model_bundle_file_token(&iss, BUNDLE_REF_ALL, "rfdetr-base.bpk", exp, token)
             .expect("verify file token");
 
-        // Same token presented for a DIFFERENT file must fail — the composite
+        // Same token presented for a DIFFERENT file must fail - the composite
         // ref is part of the HMAC payload.
         assert_eq!(
             verify_model_bundle_file_token(&iss, BUNDLE_REF_ALL, "model_stan.bpk", exp, token)
@@ -1125,7 +1125,7 @@ mod tests {
     fn manifest_api_key_missing_scope_is_forbidden() {
         let db = fresh_db();
         let cipher = test_cipher();
-        // Key scoped to `rfdetr-adr` only — asking for `vision-all` must 403,
+        // Key scoped to `rfdetr-adr` only - asking for `vision-all` must 403,
         // and it must NOT collapse to NotFound (which would mean auth passed).
         let (_t, uid) = make_key(&db, &cipher, Some("rfdetr-adr"));
         let iss = issuer();
@@ -1159,7 +1159,7 @@ mod tests {
             RequestContext::default(),
         ));
         // Auth passed the scope gate: the only reasons left are Ok (files on
-        // disk) or NotFound (empty vision dir) — never Forbidden/Denied.
+        // disk) or NotFound (empty vision dir) - never Forbidden/Denied.
         assert!(
             matches!(
                 outcome,

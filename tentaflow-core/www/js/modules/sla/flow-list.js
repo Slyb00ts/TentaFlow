@@ -1,4 +1,4 @@
-// ===== File: modules/sla/flow-list.js — the flow list, which takes no payload =====
+// ===== File: modules/sla/flow-list.js - the flow list, which takes no payload =====
 //
 // `flowListRequest` has no body, so it cannot go through `ApiBinary.action(kind, payload, options)`:
 // the payload would land in the encoder's sequence slot. Its request options (a node to forward to,

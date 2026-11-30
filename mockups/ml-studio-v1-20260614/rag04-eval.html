@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: rag04-eval.html — Ewaluacja + Playground + Deploy RAG: zestaw pytań testowych, metryki retrieval (recall@k/MRR/nDCG), playground z cytowaniem fragmentów, deploy endpointu RAG (manifest TOML). ===== -->
+<!-- ===== Plik: rag04-eval.html - Ewaluacja + Playground + Deploy RAG: zestaw pytań testowych, metryki retrieval (recall@k/MRR/nDCG), playground z cytowaniem fragmentów, deploy endpointu RAG (manifest TOML). ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Ewaluacja + Deploy (RAG)</title>
+<title>TentaFlow - ML Studio · Ewaluacja + Deploy (RAG)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -78,10 +78,10 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Ewaluacja + Playground + Deploy (RAG)</h1>
+  <h1>ML Studio - Ewaluacja + Playground + Deploy (RAG)</h1>
   <p class="lead">
     Indeks z poprzedniego kroku odpytujemy <strong>zestawem pytań testowych</strong> i liczymy metryki retrieval na
-    realnych trafieniach — każda metryka jest średnią po <strong>48 pytaniach</strong>. Playground pokazuje odpowiedź
+    realnych trafieniach - każda metryka jest średnią po <strong>48 pytaniach</strong>. Playground pokazuje odpowiedź
     z <strong>cytowaniem fragmentów</strong> (dokument + strona), więc nic nie jest „wymyślone”. Na końcu wdrażasz
     endpoint RAG z manifestem opisującym dokładnie embedding, indeks i reranker.
   </p>
@@ -92,11 +92,11 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-book"/></svg>Odpowiedź z cytowaniem</h3>
-      <p>Każda odpowiedź wskazuje fragmenty źródłowe (dokument + strona) jak przypisy — zero halucynacji bez źródła.</p>
+      <p>Każda odpowiedź wskazuje fragmenty źródłowe (dokument + strona) jak przypisy - zero halucynacji bez źródła.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-rocket"/></svg>Manifest = pełna receptura</h3>
-      <p>Deploy zapisuje embedding=bge-m3, index=hnsw, reranker, top_k — endpoint odtwarza dokładnie ten pipeline.</p>
+      <p>Deploy zapisuje embedding=bge-m3, index=hnsw, reranker, top_k - endpoint odtwarza dokładnie ten pipeline.</p>
     </div>
   </div>
 </div>
@@ -104,7 +104,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">RAG4</span>
-    <h2>Ewaluacja + Playground + Deploy — metryki retrieval, cytowania, endpoint (zakładka „Ewaluacja”)</h2>
+    <h2>Ewaluacja + Playground + Deploy - metryki retrieval, cytowania, endpoint (zakładka „Ewaluacja”)</h2>
     <div class="desc">Zestaw pytań · stat-cards metryk · playground z cytatami · deploy + manifest TOML.</div>
   </div>
 
@@ -202,7 +202,7 @@
         <!-- Sekcja 2: Metryki retrieval (stat-cards) -->
         <section class="section-card ml-enter ml-enter-2">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-chart"/></svg>Metryki retrieval — średnie na 48 pytaniach</div>
+            <div class="title"><svg class="icon"><use href="#i-chart"/></svg>Metryki retrieval - średnie na 48 pytaniach</div>
             <span class="hint">Liczone z trafień indeksu względem fragmentów referencyjnych</span>
           </div>
           <div class="grid-3">
@@ -238,7 +238,7 @@
         <!-- Sekcja 3: Playground z cytowaniem -->
         <section class="section-card ml-enter ml-enter-3">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-search"/></svg>Playground — odpowiedź z cytowaniem fragmentów</div>
+            <div class="title"><svg class="icon"><use href="#i-search"/></svg>Playground - odpowiedź z cytowaniem fragmentów</div>
             <span class="hint">top_k = 5 · embedding bge-m3 · reranker on</span>
           </div>
           <div class="pg-q">
@@ -284,7 +284,7 @@
             </div>
           </div>
           <div class="text-xs text-3 mt-md" style="line-height:1.6">
-            Każde zdanie odpowiedzi ma przypis <sup>[n]</sup> wskazujący fragment, z którego pochodzi — dokument,
+            Każde zdanie odpowiedzi ma przypis <sup>[n]</sup> wskazujący fragment, z którego pochodzi - dokument,
             strona i numer chunku z kroku Chunking. Wynik obok cytatu to score rerankera (trafność do pytania).
           </div>
         </section>
@@ -292,7 +292,7 @@
         <!-- Sekcja 4: Deploy -->
         <section class="section-card ml-enter ml-enter-4">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-rocket"/></svg>Deploy — endpoint RAG</div>
+            <div class="title"><svg class="icon"><use href="#i-rocket"/></svg>Deploy - endpoint RAG</div>
             <span class="hint">Manifest opisuje dokładnie pipeline z poprzednich kroków</span>
           </div>
           <div class="radio-card-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:14px;">
@@ -307,7 +307,7 @@
             </div>
           </div>
 
-          <div class="code-block"><span class="c"># manifest endpointu RAG — odtwarza pipeline z kroków Korpus → Chunking → Indeks</span>
+          <div class="code-block"><span class="c"># manifest endpointu RAG - odtwarza pipeline z kroków Korpus → Chunking → Indeks</span>
 <span class="k">type</span> = <span class="s">"rag-endpoint"</span>
 <span class="k">name</span> = <span class="s">"baza-wiedzy-adr"</span>
 

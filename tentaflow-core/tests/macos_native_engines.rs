@@ -29,7 +29,7 @@ fn open_db() -> DbPool {
     Arc::new(tentaflow_core::db::Db::from_connection(conn))
 }
 
-/// Deterministyczny cipher dla `deploy()` — testy nie zapisuja sekretu HF, wiec
+/// Deterministyczny cipher dla `deploy()` - testy nie zapisuja sekretu HF, wiec
 /// klucz jest dowolny; wzorzec lustruje `tests/services_e2e.rs`.
 fn test_cipher() -> tentaflow_core::crypto::SettingsCipher {
     tentaflow_core::crypto::SettingsCipher::new(&[0u8; 32])
@@ -109,7 +109,7 @@ fn assert_deployed(db: &DbPool, outcome: &DeployOutcome, engine_id: &str) {
     );
 }
 
-// ----- Embedded — Apple TTS (zero downloadu, system voices) ----------------
+// ----- Embedded - Apple TTS (zero downloadu, system voices) ----------------
 
 #[tokio::test]
 async fn deploy_apple_tts_zosia_pl() {
@@ -194,9 +194,9 @@ async fn deploy_sherpa_onnx_jarvis_pl() {
 // ----- Embedded vision (tract-onnx) ----------------------------------------
 //
 // Vision strategy faktycznie laduje model ONNX z embedowanych bytes do tract.
-// To realne side effecty — model jest registrowany w globalnym `vision::register_engine`.
+// To realne side effecty - model jest registrowany w globalnym `vision::register_engine`.
 // Test moze przejsc lokalnie bez sieci, bo modele sa wkompilowane w binarke.
-// Wyjatek: emonet — build.rs zglosil "pusty placeholder", wiec test go ignoruje.
+// Wyjatek: emonet - build.rs zglosil "pusty placeholder", wiec test go ignoruje.
 
 #[tokio::test]
 async fn deploy_vision_yolov8n_pose() {
@@ -272,7 +272,7 @@ async fn deploy_vision_hsemotion() {
 // ----- Native binary (stable-diffusion-cpp) --------------------------------
 
 #[tokio::test]
-#[ignore = "requires build.sh execution and binary spawn — env-heavy"]
+#[ignore = "requires build.sh execution and binary spawn - env-heavy"]
 async fn deploy_stable_diffusion_cpp() {
     let db = open_db();
     let ports = make_ports(47_300, 47_399);

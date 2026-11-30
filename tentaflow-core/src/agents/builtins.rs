@@ -1,10 +1,10 @@
-// ===== File: agents/builtins.rs — core.* builtin tools executed in Core (not
+// ===== File: agents/builtins.rs - core.* builtin tools executed in Core (not
 // WASM). The `core` addon id is reserved (addon install rejects it), so the
 // tool_exec block dispatches `core.*` here BEFORE the ToolDispatcher.
 // `skill_view` is synchronous (DB read) and runs through `execute_core_tool`.
 // The background-run builtins (`agent_spawn`/`agent_wait`/`agent_list`/
 // `agent_cancel`) are ASYNC and need the AgentRunManager (run registry +
-// semaphore + flow dispatcher) — they own only their LLM-facing specs here and
+// semaphore + flow dispatcher) - they own only their LLM-facing specs here and
 // execute through `AgentRunManager` (Harness §3.6), never `execute_core_tool`.
 // =====
 
@@ -18,58 +18,58 @@ use crate::flow_engine::dispatchers::LlmToolSpec;
 pub const CORE_ADDON_ID: &str = "core";
 
 /// The core builtin tools recognised by the dispatch table. Kept as an enum so
-/// the tool_exec block and the catalog agree on the exact set — an unknown
+/// the tool_exec block and the catalog agree on the exact set - an unknown
 /// `core.*` name is an error, never a silent passthrough to the ToolDispatcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CoreToolName {
-    /// `core.skill_view(name, file_path?)` — loads a skill's SKILL.md (or a
+    /// `core.skill_view(name, file_path?)` - loads a skill's SKILL.md (or a
     /// reference file under it) into the turn and bumps the skill's use_count.
     SkillView,
-    /// `core.agent_spawn` — delegate one task (or a batch) to a sub-agent. Runs
+    /// `core.agent_spawn` - delegate one task (or a batch) to a sub-agent. Runs
     /// in the background; returns the run ids immediately (§3.6).
     AgentSpawn,
-    /// `core.agent_wait` — block until named child runs settle, returning each
+    /// `core.agent_wait` - block until named child runs settle, returning each
     /// child's status + result. Releases the parent's concurrency permit while
     /// waiting (anti-livelock, §3.6).
     AgentWait,
-    /// `core.agent_list` — list the active child runs of the current run.
+    /// `core.agent_list` - list the active child runs of the current run.
     AgentList,
-    /// `core.agent_cancel` — cancel one child run.
+    /// `core.agent_cancel` - cancel one child run.
     AgentCancel,
-    /// `core.ask_user(question, choices?, timeout_secs?)` — ask the operator a
+    /// `core.ask_user(question, choices?, timeout_secs?)` - ask the operator a
     /// clarification and block (in `waiting_user`) until they answer or the
     /// timeout elapses (§3.13). Async: it awaits a human reply, so it routes
     /// through the interaction registry, never the synchronous core path. Not in
-    /// sub-agent allowlists by default — only top-level agents ask directly.
+    /// sub-agent allowlists by default - only top-level agents ask directly.
     AskUser,
-    /// `core.project_search(project_id, query, top_k?, source_ids?)` — semantic
+    /// `core.project_search(project_id, query, top_k?, source_ids?)` - semantic
     /// search over a Project Studio knowledge base. Async (query embedding goes
     /// through the platform executor); membership of the run's user principal
     /// is enforced per call.
     ProjectSearch,
-    /// `core.project_list_sources(project_id)` — the knowledge-source catalog
+    /// `core.project_list_sources(project_id)` - the knowledge-source catalog
     /// of a project. Async path (same membership gate as project_search).
     ProjectListSources,
-    /// `core.project_list()` — the projects whose knowledge the run's user may
+    /// `core.project_list()` - the projects whose knowledge the run's user may
     /// read. What lets an agent start from a question instead of a project id.
     ProjectList,
     /// `core.project_file_summaries(project_id, mode?, count?, offset?, limit?,
-    /// source_ids?, file_ids?)` — the stored per-file summaries of a project,
+    /// source_ids?, file_ids?)` - the stored per-file summaries of a project,
     /// listed, sampled at random, or fetched for given files. Same membership
     /// gate as project_search.
     ProjectFileSummaries,
     /// `core.project_digest(project_id, focus?, file_ids?, source_ids?,
-    /// random_count?, max_tokens?)` — one condensed text over the summaries of
+    /// random_count?, max_tokens?)` - one condensed text over the summaries of
     /// many files. The tool splits the work across model calls itself, so the
     /// result fits a reply however many files go in.
     ProjectDigest,
-    /// `core.project_case_save(...)` — saves ONE generated manual test case
+    /// `core.project_case_save(...)` - saves ONE generated manual test case
     /// into a Project Studio generation. The target project/generation is NOT
     /// a parameter: it binds server-side via `envelope.meta["ps_generation"]`
     /// minted at spawn, so the model can never redirect output to another
     /// project. Async path (per-call membership + editor re-check).
     CaseSave,
-    /// `core.task_complete(...)` — the ONE way an agent step of a process ends.
+    /// `core.task_complete(...)` - the ONE way an agent step of a process ends.
     /// The invocation it reports for is not a parameter: it binds server-side
     /// via `envelope.meta["process_activity"]`, minted when the process layer
     /// spawns the run, so a model can never complete another activity. The
@@ -80,57 +80,57 @@ pub enum CoreToolName {
     // one of these binds its session server-side through
     // `envelope.meta["code_session"]` (never a model argument), passes
     // `code_studio::pep::authorize` and journals a `session_operations` row.
-    /// `core.fs_read` — read one file of the session worktree.
+    /// `core.fs_read` - read one file of the session worktree.
     FsRead,
-    /// `core.fs_list` — list one directory of the session worktree.
+    /// `core.fs_list` - list one directory of the session worktree.
     FsList,
-    /// `core.fs_glob` — match worktree paths against a glob pattern.
+    /// `core.fs_glob` - match worktree paths against a glob pattern.
     FsGlob,
-    /// `core.fs_grep` — regex search over worktree file contents.
+    /// `core.fs_grep` - regex search over worktree file contents.
     FsGrep,
-    /// `core.fs_write` — write a whole file (CAS precondition).
+    /// `core.fs_write` - write a whole file (CAS precondition).
     FsWrite,
-    /// `core.fs_edit` — replace one unambiguous literal occurrence in a file.
+    /// `core.fs_edit` - replace one unambiguous literal occurrence in a file.
     FsEdit,
-    /// `core.fs_move` — rename/move a worktree path (CAS precondition).
+    /// `core.fs_move` - rename/move a worktree path (CAS precondition).
     FsMove,
-    /// `core.fs_delete` — delete a worktree path (CAS precondition).
+    /// `core.fs_delete` - delete a worktree path (CAS precondition).
     FsDelete,
-    /// `core.fs_mkdir` — create a directory inside the worktree.
+    /// `core.fs_mkdir` - create a directory inside the worktree.
     FsMkdir,
-    /// `core.exec` — run a command in the session sandbox.
+    /// `core.exec` - run a command in the session sandbox.
     Exec,
-    /// `core.git_read` — read-only git through the broker.
+    /// `core.git_read` - read-only git through the broker.
     GitRead,
-    /// `core.git_branch` — branch inspection/creation within the session branch.
+    /// `core.git_branch` - branch inspection/creation within the session branch.
     GitBranch,
-    /// `core.git_sync` — `fetch` / `pull` through the broker.
+    /// `core.git_sync` - `fetch` / `pull` through the broker.
     GitSync,
-    /// `core.git_stage` — stage worktree paths through the broker.
+    /// `core.git_stage` - stage worktree paths through the broker.
     GitStage,
-    /// `core.git_commit` — commit from ACCEPTED blobs (PEP gate 5a).
+    /// `core.git_commit` - commit from ACCEPTED blobs (PEP gate 5a).
     GitCommit,
-    /// `core.git_push` — push the session branch (`mandatory_interactive`).
+    /// `core.git_push` - push the session branch (`mandatory_interactive`).
     GitPush,
-    /// `core.git_merge` — merge into a detached integration worktree.
+    /// `core.git_merge` - merge into a detached integration worktree.
     GitMerge,
-    /// `core.git_merge_finalize` — commit the merge result and move the ref.
+    /// `core.git_merge_finalize` - commit the merge result and move the ref.
     GitMergeFinalize,
-    /// `core.code_search` — semantic search over the workspace index (§14).
+    /// `core.code_search` - semantic search over the workspace index (§14).
     /// A shortcut, never the source of truth: grep stays authoritative, and a
     /// `degraded` answer means the index does not describe the current head.
     CodeSearch,
-    /// `core.workspace_info` — the session's workspace facts, no host paths.
+    /// `core.workspace_info` - the session's workspace facts, no host paths.
     WorkspaceInfo,
-    /// `core.task_plan(tasks)` — writes THE plan as rows: an ordered list of
+    /// `core.task_plan(tasks)` - writes THE plan as rows: an ordered list of
     /// tasks with completion criteria, replacing whatever plan the session had.
     /// A plan in prose cannot be checked; a plan in rows can, which is what
     /// lets the build loop refuse to finish while work is still open.
     TaskPlan,
-    /// `core.task_update(ordinal, status, note?)` — moves ONE task of the plan
+    /// `core.task_update(ordinal, status, note?)` - moves ONE task of the plan
     /// between pending / in_progress / done / blocked.
     TaskUpdate,
-    /// `core.task_list()` — the plan and where each task stands.
+    /// `core.task_list()` - the plan and where each task stands.
     TaskList,
 }
 
@@ -205,7 +205,7 @@ impl CoreToolName {
         matches!(self, CoreToolName::SkillView)
     }
 
-    /// True for `core.ask_user` — the async builtin that blocks the run on a
+    /// True for `core.ask_user` - the async builtin that blocks the run on a
     /// human reply via the interaction registry (§3.13). Routed on the async
     /// path in tool_exec, like the sub-agent control builtins, but distinct: it
     /// is offered to top-level agents by default, not gated on `max_subagents`.
@@ -213,7 +213,7 @@ impl CoreToolName {
         matches!(self, CoreToolName::AskUser)
     }
 
-    /// True for the Project Studio knowledge builtins — async in tool_exec
+    /// True for the Project Studio knowledge builtins - async in tool_exec
     /// (query embedding via the flow context's dispatcher), never routed
     /// through `execute_core_tool`.
     pub fn is_project_knowledge(self) -> bool {
@@ -227,14 +227,14 @@ impl CoreToolName {
         )
     }
 
-    /// True for `core.project_case_save` — the generation sink routed through
+    /// True for `core.project_case_save` - the generation sink routed through
     /// its own async arm in tool_exec (needs the envelope's server-minted
     /// `ps_generation` binding, which the other paths never read).
     pub fn is_case_save(self) -> bool {
         matches!(self, CoreToolName::CaseSave)
     }
 
-    /// True for `core.task_complete` — the process-activity sink. It is offered
+    /// True for `core.task_complete` - the process-activity sink. It is offered
     /// only to a run that carries the server-minted binding, never through an
     /// allow-list, so it is also kept out of the editor's pickable catalog.
     pub fn is_process_sink(self) -> bool {
@@ -253,7 +253,7 @@ impl CoreToolName {
         )
     }
 
-    /// True for the Code Studio tool set (§10) — the coding agent's complete
+    /// True for the Code Studio tool set (§10) - the coding agent's complete
     /// verb list. Async in tool_exec: each call binds its session from
     /// `envelope.meta["code_session"]`, runs the policy enforcement point and
     /// journals an operation, none of which the synchronous core path can do.
@@ -444,7 +444,7 @@ impl CoreToolName {
             CoreToolName::AskUser => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Ask the operator a clarifying question and wait for their reply. \
-                              Use it for genuine ambiguity or missing information — NOT to confirm \
+                              Use it for genuine ambiguity or missing information - NOT to confirm \
                               dangerous actions (those go through the permission flow). Offer up \
                               to 4 choices, or ask an open question. If the user does not respond \
                               within the timeout you receive a sentinel and should adapt rather \
@@ -484,7 +484,7 @@ impl CoreToolName {
                     "properties": {
                         "project_id": {
                             "type": "string",
-                            "description": "Id of the project whose knowledge base to search. Omit it in a project chat: the project of the conversation is used."
+                            "description": "Id of one project to search, as returned by core.project_list - an id, never a project name. Omit it to search the project of the conversation, or every project the user may read when there is none."
                         },
                         "queries": {
                             "type": "array",
@@ -633,11 +633,11 @@ impl CoreToolName {
             CoreToolName::CaseSave => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Save ONE generated test case into the current generation. Call \
-                              it IMMEDIATELY after designing each case — only saved cases \
+                              it IMMEDIATELY after designing each case - only saved cases \
                               count. The target project, generation and case KIND are bound \
                               server-side; do not pass any ids or a kind. Manual generations \
                               expect `steps`; code generations (ui/api/unit/perf/security) \
-                              expect `script` plus the extras of their kind — the other \
+                              expect `script` plus the extras of their kind - the other \
                               fields are ignored. A [TOOL_ERROR] rejects only THIS case: fix \
                               it per the message and retry."
                     .to_string(),
@@ -747,7 +747,7 @@ impl CoreToolName {
             // --- Code Studio (§10) ---
             // Every description below is written FOR THE MODEL: what the verb
             // does, what it refuses, and what it costs. None of them takes a
-            // workspace or session argument — the session is bound server-side.
+            // workspace or session argument - the session is bound server-side.
             CoreToolName::FsRead => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Read a text file from the repository you are working in. \
@@ -779,7 +779,7 @@ impl CoreToolName {
             CoreToolName::FsList => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "List the entries of one directory in the repository. Returns \
-                              name, kind (file/dir/symlink) and size. It does NOT recurse — \
+                              name, kind (file/dir/symlink) and size. It does NOT recurse - \
                               use core.fs_glob to match paths across the tree."
                     .to_string(),
                 parameters: serde_json::json!({
@@ -864,7 +864,7 @@ impl CoreToolName {
                 description: "Write a file in the repository, creating it or replacing its \
                               whole content. To replace an EXISTING file you must first read it \
                               and pass the `blob_id` core.fs_read returned as `expected_blob_id` \
-                              — a mismatch means someone else changed the file and the write is \
+                              - a mismatch means someone else changed the file and the write is \
                               refused instead of overwriting their work. For a small change \
                               prefer core.fs_edit."
                     .to_string(),
@@ -882,7 +882,7 @@ impl CoreToolName {
                         "expected_blob_id": {
                             "type": "string",
                             "description": "The `blob_id` core.fs_read returned for an existing \
-                                            file — copy it, never compute it. Pass \"\" (empty) \
+                                            file - copy it, never compute it. Pass \"\" (empty) \
                                             to assert the file does not exist yet."
                         }
                     },
@@ -892,7 +892,7 @@ impl CoreToolName {
             CoreToolName::FsEdit => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Replace one exact literal occurrence in a file. `old_string` must \
-                              appear EXACTLY ONCE — if it matches zero or several times the \
+                              appear EXACTLY ONCE - if it matches zero or several times the \
                               edit is refused, so include enough surrounding lines to make it \
                               unique. Pass the `blob_id` from your read of the file as \
                               `expected_blob_id` so a concurrent change cannot be clobbered."
@@ -949,7 +949,7 @@ impl CoreToolName {
             CoreToolName::FsDelete => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Delete a file from the repository. Pass the `blob_id` you read \
-                              as `expected_blob_id` — deleting a file that changed meanwhile is \
+                              as `expected_blob_id` - deleting a file that changed meanwhile is \
                               refused. Deleting a directory requires `recursive: true`."
                     .to_string(),
                 parameters: serde_json::json!({
@@ -989,7 +989,7 @@ impl CoreToolName {
             },
             CoreToolName::Exec => LlmToolSpec {
                 name: self.public_name().to_string(),
-                description: "Run a command in the session sandbox — this is how you build, \
+                description: "Run a command in the session sandbox - this is how you build, \
                               run tests and use project tooling. Pass the command as an argv \
                               ARRAY (e.g. [\"cargo\",\"test\",\"--lib\"]); there is no shell, so \
                               pipes, redirections and `&&` do not work. Returns exit code, \
@@ -1016,7 +1016,7 @@ impl CoreToolName {
                         },
                         "purpose": {
                             "type": "string",
-                            "description": "One short sentence on why you are running this — \
+                            "description": "One short sentence on why you are running this - \
                                             shown to the operator when the command needs \
                                             approval."
                         }
@@ -1027,7 +1027,7 @@ impl CoreToolName {
             CoreToolName::GitRead => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Read git state through the repository broker: `status`, `diff`, \
-                              `log`, `show`, `ls_files`. Read-only — it never changes the \
+                              `log`, `show`, `ls_files`. Read-only - it never changes the \
                               repository. Use `diff` to see what you have changed so far."
                     .to_string(),
                 parameters: serde_json::json!({
@@ -1065,7 +1065,7 @@ impl CoreToolName {
                 description: "List the repository's branches with their upstream and how far \
                               ahead or behind each one is, and say which branch this session \
                               owns. You cannot leave that branch, and creating a branch is not \
-                              offered — a session gets its branch when it opens."
+                              offered - a session gets its branch when it opens."
                     .to_string(),
                 parameters: serde_json::json!({
                     "type": "object",
@@ -1117,7 +1117,7 @@ impl CoreToolName {
             CoreToolName::GitCommit => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Commit the reviewed changes. If the operator has not accepted a \
-                              patch set yet, this call does NOT fail — it opens the change \
+                              patch set yet, this call does NOT fail - it opens the change \
                               review and waits for their decision, then commits. The commit is \
                               always built from the ACCEPTED content, not from whatever is on \
                               disk at that moment, so editing files after the review does not \
@@ -1138,7 +1138,7 @@ impl CoreToolName {
             CoreToolName::GitPush => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Push this session's branch to the remote. The operator is asked \
-                              EVERY time — there is no way to pre-approve it — so call it only \
+                              EVERY time - there is no way to pre-approve it - so call it only \
                               when publishing the work is what the user asked for."
                     .to_string(),
                 parameters: serde_json::json!({
@@ -1159,7 +1159,7 @@ impl CoreToolName {
             CoreToolName::GitMerge => LlmToolSpec {
                 name: self.public_name().to_string(),
                 description: "Merge this session's branch into a target branch inside a \
-                              DETACHED integration worktree. It never moves the target branch — \
+                              DETACHED integration worktree. It never moves the target branch - \
                               it produces the merge result (or the conflicts) for you to test \
                               and review. The operator is asked every time. Finish with \
                               core.git_merge_finalize once the result is verified."
@@ -1199,12 +1199,12 @@ impl CoreToolName {
                               are looking for (\"where the retry budget is applied\") and get \
                               back the closest code chunks with their path and line range. It \
                               is a shortcut for locating unfamiliar code, NOT the source of \
-                              truth — core.fs_grep is authoritative here, because it reads the \
+                              truth - core.fs_grep is authoritative here, because it reads the \
                               files while this searches an index built earlier. When the answer \
                               comes back with `degraded: true` the index does not describe the \
                               repository's current state, so treat its hits as leads and verify \
                               them; a degraded answer with NO hits says nothing at all about \
-                              the code — repeat the search with core.fs_grep before concluding \
+                              the code - repeat the search with core.fs_grep before concluding \
                               that something does not exist."
                     .to_string(),
                 parameters: serde_json::json!({
@@ -1262,7 +1262,7 @@ impl CoreToolName {
                 description: "Move one task of the plan to a new state. Use 'in_progress' \
                               when you start it, 'done' only once its completion criterion \
                               is actually met, and 'blocked' with a note when something \
-                              stops you — a blocked task keeps the work open rather than \
+                              stops you - a blocked task keeps the work open rather than \
                               quietly passing as finished."
                     .to_string(),
                 parameters: serde_json::json!({
@@ -1306,7 +1306,7 @@ pub fn is_core_tool(name: &str) -> bool {
 }
 
 /// Errors a core builtin can return. Surfaced to the model as a `[TOOL_ERROR]`
-/// result by the tool_exec block — never an aborted run.
+/// result by the tool_exec block - never an aborted run.
 #[derive(Debug, thiserror::Error)]
 pub enum BuiltinToolError {
     #[error("unknown core tool '{0}'")]
@@ -1318,12 +1318,12 @@ pub enum BuiltinToolError {
     #[error("skill '{skill}' has no reference file '{path}'")]
     SkillFileNotFound { skill: String, path: String },
     /// An async sub-agent builtin was routed to the synchronous path. Indicates
-    /// a tool_exec wiring bug, not model input — the model never sees it.
+    /// a tool_exec wiring bug, not model input - the model never sees it.
     #[error("core tool '{0}' is async; dispatch it through AgentRunManager")]
     NotSynchronous(&'static str),
 }
 
-/// Executes one `core.*` builtin call. Synchronous (DB read + bump) — the
+/// Executes one `core.*` builtin call. Synchronous (DB read + bump) - the
 /// caller (tool_exec block) runs it on a blocking thread alongside addon
 /// dispatch. Returns the JSON value handed back to the model as the tool result.
 pub fn execute_core_tool(
@@ -1336,12 +1336,12 @@ pub fn execute_core_tool(
     match tool {
         CoreToolName::SkillView => skill_view(db, arguments),
         // Sub-agent control is async (AgentRunManager). Reaching here means
-        // tool_exec failed to route it to the manager — a wiring bug.
+        // tool_exec failed to route it to the manager - a wiring bug.
         other => Err(BuiltinToolError::NotSynchronous(other.public_name()).into()),
     }
 }
 
-/// `core.skill_view` — loads a skill (or one of its reference files) and bumps
+/// `core.skill_view` - loads a skill (or one of its reference files) and bumps
 /// `use_count`. The bump is the curator's usage signal (§3.2); it is a
 /// node-local stat, never synced. Loading a missing skill is a tool error the
 /// model can recover from, not a run failure.

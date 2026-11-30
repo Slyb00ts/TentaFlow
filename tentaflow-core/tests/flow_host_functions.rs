@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/flow_host_functions.rs
-// Purpose: F1c P5 chunk D — integration tests for the flow_invoke_v1 /
+// Purpose: F1c P5 chunk D - integration tests for the flow_invoke_v1 /
 //          flow_status_v1 / flow_cancel_v1 host functions. The wasmtime ABI
 //          shells are thin pass-throughs to `dispatch_*` + `run_*` helpers;
 //          this file exercises both the engine-level error mapping (no
@@ -129,7 +129,7 @@ async fn flow_invoke_permission_check_precedes_payload_parse() {
     // A caller without `flow.invoke` must be rejected with Permission even when
     // the operator payload is malformed. If the capability check did not run
     // first, dispatch_invoke would parse `input_toml`, hit the bad-input branch
-    // and return Operation instead — proving the permission boundary sits ahead
+    // and return Operation instead - proving the permission boundary sits ahead
     // of attacker-controlled payload parsing.
     let db = fresh_db();
     let sched = Arc::new(FlowScheduler::new(db.clone()));
@@ -353,7 +353,7 @@ async fn flow_cancel_marks_invocation_cancelled() {
     .expect("invoke ok");
 
     // Cancel is idempotent regardless of whether the invocation has
-    // already drained — the scheduler returns Ok for both in-flight and
+    // already drained - the scheduler returns Ok for both in-flight and
     // terminal invocations as long as the addon owns the row.
     let cancel_out = tokio::task::spawn_blocking({
         let sched = sched.clone();
@@ -375,7 +375,7 @@ async fn flow_invoke_concurrency_cap_quota_exceeded() {
     let flow_id = format!("flow-{}", uuid::Uuid::new_v4());
     registry::global().register(&addon, make_flow(&flow_id));
 
-    // Oversubscribe 3x — the scheduler caps concurrent invocations at
+    // Oversubscribe 3x - the scheduler caps concurrent invocations at
     // DEFAULT_CONCURRENCY_CAP per addon. The blocking call must surface
     // QuotaExceeded for at least one of the racers.
     let attempts = (DEFAULT_CONCURRENCY_CAP * 3) as u32;

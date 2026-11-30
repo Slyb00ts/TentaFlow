@@ -1,4 +1,4 @@
-// ===== File: lib/actions/index.js — the shared action module: menu, windows, undo toast, bulk bar =====
+// ===== File: lib/actions/index.js - the shared action module: menu, windows, undo toast, bulk bar =====
 //
 //   import { openActionMenu, openAssignWindow, ... } from '/js/lib/actions/index.js';
 //

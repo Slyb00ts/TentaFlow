@@ -1,4 +1,4 @@
-// ===== File: vocab.rs — vocabulary byte table for token-level masking =====
+// ===== File: vocab.rs - vocabulary byte table for token-level masking =====
 // The grammar engine is pure (no tokenizer dependency); the host builds this
 // table once from the tokenizer and shares it across requests. `token_bytes`
 // gives the raw bytes a token contributes to the output stream, or `None` for

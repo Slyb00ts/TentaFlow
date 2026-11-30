@@ -1,11 +1,11 @@
 // =============================================================================
 // File: webrtc/channel.rs
-// Purpose: Generic WebRTC channel — the vendor-agnostic "dumb pipe" Core will
+// Purpose: Generic WebRTC channel - the vendor-agnostic "dumb pipe" Core will
 //          expose to addons. Owns the peer connection, one data channel and an
 //          optional inbound video track. Knows NOTHING about any robot: the
 //          caller drives signaling (offer out / answer in) and the data channel
 //          (send / drain). Inbound messages are buffered for pull-style draining
-//          (the model a WASM addon uses — it cannot hold async callbacks).
+//          (the model a WASM addon uses - it cannot hold async callbacks).
 // =============================================================================
 
 use std::collections::VecDeque;
@@ -91,7 +91,7 @@ pub enum DcMessage {
 
 /// An inbound message with the wall-clock time it arrived. A consumer polls the
 /// queue on its own cadence, so the poll time can trail the arrival by a whole
-/// poll interval — too late for data matched against other sensors by time.
+/// poll interval - too late for data matched against other sensors by time.
 #[derive(Debug, Clone)]
 pub struct DcInbound {
     pub msg: DcMessage,
@@ -120,7 +120,7 @@ pub struct WebRtcConfig {
     /// Add a recvonly video transceiver so the peer offers/sends video.
     pub want_video: bool,
     /// Disable ICE mDNS so the raw host IP is advertised (LAN peers that reject
-    /// `.local` candidates need this). Caller decides — not a channel default.
+    /// `.local` candidates need this). Caller decides - not a channel default.
     pub disable_mdns: bool,
     /// Max time to wait for ICE gathering to complete (non-trickle). On timeout
     /// the partial local description (host candidates) is used rather than
@@ -133,7 +133,7 @@ pub struct WebRtcConfig {
     pub keepalive: Option<KeepaliveConfig>,
     /// IPv4 addresses ICE is allowed to gather host candidates from. When
     /// non-empty the channel restricts gathering to UDP/IPv4 on exactly these
-    /// local IPs — a multi-homed host would otherwise advertise candidates from
+    /// local IPs - a multi-homed host would otherwise advertise candidates from
     /// docker/link-local/unrelated interfaces and fail ICE against a LAN peer.
     /// Empty = no restriction (default, so non-robot callers are unaffected).
     pub ice_ipv4_allowlist: Vec<std::net::Ipv4Addr>,
@@ -418,7 +418,7 @@ impl WebRtcChannel {
         Ok(())
     }
 
-    /// Drain all buffered inbound messages (pull model — the addon polls this).
+    /// Drain all buffered inbound messages (pull model - the addon polls this).
     pub async fn dc_drain(&self) -> Vec<DcMessage> {
         let mut q = self.inbound.lock().await;
         q.drain(..).map(|i| i.msg).collect()
@@ -488,7 +488,7 @@ impl WebRtcChannel {
     }
 
     /// Take the inbound video as a stream of H.264 Annex-B access units
-    /// (depacketized from RTP). Single consumer — returns `None` if already
+    /// (depacketized from RTP). Single consumer - returns `None` if already
     /// taken or the channel has no video. The first delivered data begins at an
     /// IDR with SPS/PPS prepended, so a decoder can start cleanly mid-stream.
     pub fn take_h264_rx(&self) -> Option<mpsc::Receiver<Bytes>> {
@@ -575,7 +575,7 @@ fn split_annexb(buf: &Bytes) -> Vec<Bytes> {
 
 /// Gates a NAL stream so a decoder can start (and recover) cleanly. Caches the
 /// latest SPS (7) / PPS (8). Before the first IDR it drops non-parameter NALs;
-/// it prepends SPS+PPS before EVERY IDR so the stream is self-healing — after
+/// it prepends SPS+PPS before EVERY IDR so the stream is self-healing - after
 /// any drop/reset, the next IDR is independently decodable.
 #[derive(Default)]
 struct H264Gate {
@@ -609,7 +609,7 @@ impl H264Gate {
                 }
             }
             5 => {
-                // IDR — prepend the cached parameter sets, coalesced with the
+                // IDR - prepend the cached parameter sets, coalesced with the
                 // IDR into a SINGLE buffer. The robot delimits NALs with AUDs and
                 // delivers SPS/PPS in their own access units, so emitting SPS,
                 // PPS and IDR as three separate buffers makes a downstream
@@ -710,7 +710,7 @@ async fn h264_reader(
                 match tx.try_send(chunk) {
                     Ok(()) => {}
                     Err(mpsc::error::TrySendError::Full(_)) => {
-                        // Consumer behind — re-prime at the next IDR and DROP the
+                        // Consumer behind - re-prime at the next IDR and DROP the
                         // rest of this admitted batch. Breaking the drain iterator
                         // discards the remaining chunks, so a half-sent IDR prefix
                         // [SPS, PPS, IDR] can never deliver the IDR without its
@@ -719,7 +719,7 @@ async fn h264_reader(
                         break;
                     }
                     Err(mpsc::error::TrySendError::Closed(_)) => {
-                        // Consumer gone — release the binding for reattach.
+                        // Consumer gone - release the binding for reattach.
                         *sink.lock().unwrap_or_else(|p| p.into_inner()) = None;
                         video_taken.store(false, Ordering::SeqCst);
                         had_sink = false;

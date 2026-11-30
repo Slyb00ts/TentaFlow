@@ -5,7 +5,7 @@
 //       automatyczna rekompilacje po zmianie jakiegokolwiek pliku dashboardu.
 // =============================================================================
 
-// Wygenerowany przez build.rs — mapa sciezka -> (content_type, bytes).
+// Wygenerowany przez build.rs - mapa sciezka -> (content_type, bytes).
 // Nazwa pliku pozostala historyczna po usunieciu wwwroot/.
 use bytes::Bytes;
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 
 include!(concat!(env!("OUT_DIR"), "/wwwroot_embed.rs"));
 
-// Wygenerowany przez build.rs — zbiorczy SHA-256 calego frontu. Serwer wysyla go
+// Wygenerowany przez build.rs - zbiorczy SHA-256 calego frontu. Serwer wysyla go
 // w MetaSchemaVersionAck; front porownuje z wlasnym (zbakowanym w
 // asset-manifest.js) i przy roznicy proponuje reload (nieaktualny front po
 // aktualizacji backendu/addonu).
@@ -77,7 +77,7 @@ fn disk_mime(path: &str) -> &'static str {
 
 /// Reads `<dir>/<rel>` from disk for the TENTAFLOW_WWW_DIR dev path. `None` if the
 /// file is absent (caller falls back to the embedded copy). ETag = per-file
-/// SHA-256 (16 hex) liczony w locie — dev sciezka tez wspiera warunkowe GET.
+/// SHA-256 (16 hex) liczony w locie - dev sciezka tez wspiera warunkowe GET.
 fn serve_from_disk(dir: &str, rel: &str) -> Option<(u16, &'static str, Bytes, String)> {
     let full = std::path::Path::new(dir).join(rel);
     std::fs::read(&full).ok().map(|bytes| {
@@ -101,10 +101,10 @@ fn disk_etag(bytes: &[u8]) -> String {
 
 /// Resolves (status, content_type, body, etag) for an HTTP path. Embedded files are
 /// served as `&'static [u8]` without a copy.
-/// Pliki sa wbudowane w binarie — zero zaleznosci od systemu plikow. `etag`
+/// Pliki sa wbudowane w binarie - zero zaleznosci od systemu plikow. `etag`
 /// jest pusty dla odpowiedzi bez cache (403/404).
 fn resolve(path: &str) -> (u16, &'static str, Bytes, String) {
-    // Normalizuj sciezke — domyslnie index.html
+    // Normalizuj sciezke - domyslnie index.html
     let clean_path = match path {
         "/" | "" => "index.html",
         p => p.trim_start_matches('/'),

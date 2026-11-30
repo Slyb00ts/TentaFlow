@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Szczegół przebiegu + wyniki (T11)</title>
+<title>TentaFlow - Projekty · Szczegół przebiegu + wyniki (T11)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* T11 — drobiazgi ekranowe (reszta z shared) */
+  /* T11 - drobiazgi ekranowe (reszta z shared) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
 
   .subnav-wrap { overflow-x: auto; margin-bottom: 16px; }
@@ -195,7 +195,7 @@
 </defs></svg>
 
 <!-- ============================================================= -->
-<!-- T11a — Szczegół przebiegu funkcjonalnego (auto/manual) -->
+<!-- T11a - Szczegół przebiegu funkcjonalnego (auto/manual) -->
 <!-- ============================================================= -->
 <section class="screen">
   <div class="screen-header">
@@ -391,14 +391,14 @@
               </thead>
               <tbody>
 
-                <!-- 1 — passed -->
+                <!-- 1 - passed -->
                 <tr>
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
-                  <td class="c-name"><div class="cn-title">Logowanie — poprawne dane</div><div class="cn-id">TC-011 · ui (Playwright)</div></td>
+                  <td class="c-name"><div class="cn-title">Logowanie - poprawne dane</div><div class="cn-id">TC-011 · ui (Playwright)</div></td>
                   <td><span class="chip">ui</span></td>
                   <td><span class="status-pill ok">zaliczony</span></td>
                   <td><span class="dur">4,2 s</span></td>
-                  <td class="muted">—</td>
+                  <td class="muted">-</td>
                   <td>
                     <span class="artifacts">
                       <button class="art-btn" title="Log wykonania"><svg class="icon"><use href="#i-terminal"/></svg></button>
@@ -412,10 +412,10 @@
                   </td>
                 </tr>
 
-                <!-- 2 — FAILED (rozwinięty) -->
+                <!-- 2 - FAILED (rozwinięty) -->
                 <tr class="failed">
                   <td class="c-exp"><button class="exp-toggle open" title="Zwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
-                  <td class="c-name"><div class="cn-title">Checkout — płatność kartą <span class="chip danger" title="Powiązana usterka">#DEF-042</span></div><div class="cn-id">TC-042 · ui (Playwright)</div></td>
+                  <td class="c-name"><div class="cn-title">Checkout - płatność kartą <span class="chip danger" title="Powiązana usterka">#DEF-042</span></div><div class="cn-id">TC-042 · ui (Playwright)</div></td>
                   <td><span class="chip">ui</span></td>
                   <td><span class="status-pill err">niezaliczony</span></td>
                   <td><span class="dur">12,8 s</span></td>
@@ -457,7 +457,7 @@
 <span class="em">tests/checkout/test_payment.py:87: in test_card_payment</span>
     expect(page.get_by_role("heading")).to_have_text("Zamówienie potwierdzone")
 E   AssertionError: Locator expected to have text "Zamówienie potwierdzone"
-E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
+E   Actual text: "Błąd płatności - kod 402 (payment_declined)"
 <span class="em">    czas oczekiwania: 5000 ms · powtórzenia: 3</span></div>
                         <div class="flex gap-sm mt-md wrap">
                           <button class="btn btn-primary btn-sm"><!-- otwiera: T03 --><svg class="icon"><use href="#i-sparkles"/></svg>Popraw błąd z AI (edytor kodu)</button>
@@ -480,10 +480,10 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
                   </td>
                 </tr>
 
-                <!-- 3 — FAILED -->
+                <!-- 3 - FAILED -->
                 <tr class="failed">
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
-                  <td class="c-name"><div class="cn-title">Koszyk — przelicza rabat B2B <span class="chip danger" title="Powiązana usterka">#DEF-043</span></div><div class="cn-id">TC-039 · ui (Playwright)</div></td>
+                  <td class="c-name"><div class="cn-title">Koszyk - przelicza rabat B2B <span class="chip danger" title="Powiązana usterka">#DEF-043</span></div><div class="cn-id">TC-039 · ui (Playwright)</div></td>
                   <td><span class="chip">ui</span></td>
                   <td><span class="status-pill err">niezaliczony</span></td>
                   <td><span class="dur">8,1 s</span></td>
@@ -502,14 +502,14 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
                   </td>
                 </tr>
 
-                <!-- 4 — passed -->
+                <!-- 4 - passed -->
                 <tr>
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
                   <td class="c-name"><div class="cn-title">Dodanie produktu do koszyka</div><div class="cn-id">TC-018 · ui (Playwright)</div></td>
                   <td><span class="chip">ui</span></td>
                   <td><span class="status-pill ok">zaliczony</span></td>
                   <td><span class="dur">3,5 s</span></td>
-                  <td class="muted">—</td>
+                  <td class="muted">-</td>
                   <td>
                     <span class="artifacts">
                       <button class="art-btn" title="Log wykonania"><svg class="icon"><use href="#i-terminal"/></svg></button>
@@ -523,14 +523,14 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
                   </td>
                 </tr>
 
-                <!-- 5 — passed (api) -->
+                <!-- 5 - passed (api) -->
                 <tr>
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
-                  <td class="c-name"><div class="cn-title">Lista zamówień — filtrowanie po statusie</div><div class="cn-id">TC-055 · api (pytest)</div></td>
+                  <td class="c-name"><div class="cn-title">Lista zamówień - filtrowanie po statusie</div><div class="cn-id">TC-055 · api (pytest)</div></td>
                   <td><span class="chip info">api</span></td>
                   <td><span class="status-pill ok">zaliczony</span></td>
                   <td><span class="dur">0,8 s</span></td>
-                  <td class="muted">—</td>
+                  <td class="muted">-</td>
                   <td>
                     <span class="artifacts">
                       <button class="art-btn" title="Log wykonania"><svg class="icon"><use href="#i-terminal"/></svg></button>
@@ -544,14 +544,14 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
                   </td>
                 </tr>
 
-                <!-- 6 — blocked -->
+                <!-- 6 - blocked -->
                 <tr>
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
                   <td class="c-name"><div class="cn-title">Rejestracja konta B2B</div><div class="cn-id">TC-061 · ui (Playwright)</div></td>
                   <td><span class="chip">ui</span></td>
                   <td><span class="status-pill warn">zablokowany</span></td>
-                  <td class="muted">—</td>
-                  <td class="c-err" style="color:var(--warning)">Nie wykonano — nieudany warunek wstępny (rejestracja konta testowego niedostępna).</td>
+                  <td class="muted">-</td>
+                  <td class="c-err" style="color:var(--warning)">Nie wykonano - nieudany warunek wstępny (rejestracja konta testowego niedostępna).</td>
                   <td>
                     <span class="artifacts">
                       <button class="art-btn" title="Log wykonania"><svg class="icon"><use href="#i-terminal"/></svg></button>
@@ -564,13 +564,13 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
                   </td>
                 </tr>
 
-                <!-- 7 — skipped -->
+                <!-- 7 - skipped -->
                 <tr>
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
                   <td class="c-name"><div class="cn-title">Eksport faktury do PDF</div><div class="cn-id">TC-070 · api (pytest)</div></td>
                   <td><span class="chip info">api</span></td>
                   <td><span class="status-pill idle">pominięty</span></td>
-                  <td class="muted">—</td>
+                  <td class="muted">-</td>
                   <td class="muted">Pominięty: brak danych testowych (faktura demo).</td>
                   <td>
                     <span class="artifacts">
@@ -584,14 +584,14 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
                   </td>
                 </tr>
 
-                <!-- 8 — passed -->
+                <!-- 8 - passed -->
                 <tr>
                   <td class="c-exp"><button class="exp-toggle" title="Rozwiń kroki"><svg class="icon"><use href="#i-chevron-r"/></svg></button></td>
-                  <td class="c-name"><div class="cn-title">Wyszukiwarka produktów — podpowiedzi</div><div class="cn-id">TC-047 · ui (Playwright)</div></td>
+                  <td class="c-name"><div class="cn-title">Wyszukiwarka produktów - podpowiedzi</div><div class="cn-id">TC-047 · ui (Playwright)</div></td>
                   <td><span class="chip">ui</span></td>
                   <td><span class="status-pill ok">zaliczony</span></td>
                   <td><span class="dur">5,1 s</span></td>
-                  <td class="muted">—</td>
+                  <td class="muted">-</td>
                   <td>
                     <span class="artifacts">
                       <button class="art-btn" title="Log wykonania"><svg class="icon"><use href="#i-terminal"/></svg></button>
@@ -625,12 +625,12 @@ E   Actual text: "Błąd płatności — kod 402 (payment_declined)"
 </section>
 
 <!-- ============================================================= -->
-<!-- T11b — Szczegół przebiegu wydajnościowego (perf) -->
+<!-- T11b - Szczegół przebiegu wydajnościowego (perf) -->
 <!-- ============================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T11b</span>
-    <h2>Szczegół przebiegu — wydajnościowy</h2>
+    <h2>Szczegół przebiegu - wydajnościowy</h2>
     <div class="desc">Ten sam widok dla przebiegu perf: KPI obciążenia, wykresy p50/p90/p99 per endpoint oraz RPS wraz z odsetkiem błędów w czasie, a pod nimi tabela surowych metryk per endpoint (p50/p90/p99, RPS, odsetek błędów).</div>
   </div>
   <div class="screen-frame">

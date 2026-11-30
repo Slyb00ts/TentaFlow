@@ -7,6 +7,8 @@
 //       below it when the row is narrow).
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
+
 const TONE_ICONS = {
   info:    'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-6h2zm0-8h-2V7h2z',
   success: 'M22 11.08V12a10 10 0 1 1-5.93-9.14M22 4 12 14.01l-3-3',
@@ -73,7 +75,7 @@ class TfAlert extends HTMLElement {
     // Fallback for the common `<tf-alert>text</tf-alert>` form: capture loose child
     // text (NOT element children like the actions container) before the clear
     // below drops it. Without this the message is silently lost and the alert
-    // renders as an empty coloured box — `message` attribute still wins when set.
+    // renders as an empty coloured box - `message` attribute still wins when set.
     this._childText = Array.from(this.childNodes)
       .filter((n) => n.nodeType === Node.TEXT_NODE)
       .map((n) => n.textContent)
@@ -159,7 +161,7 @@ class TfAlert extends HTMLElement {
     if (dismissable) {
       const btn = document.createElement('button');
       btn.className = 'tf-alert-close';
-      btn.setAttribute('aria-label', 'Dismiss');
+      btn.setAttribute('aria-label', I18n.t('common.close'));
       btn.appendChild(document.createTextNode('×'));
       btn.addEventListener('click', () => {
         this.dispatchEvent(new CustomEvent('dismiss', { bubbles: true }));

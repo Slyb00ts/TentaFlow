@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/layout/nav.rs — Sidebar/Tabs/NavTabs/Breadcrumb/Pagination (catalog §3)
+// File: protocol/ui/layout/nav.rs - Sidebar/Tabs/NavTabs/Breadcrumb/Pagination (catalog §3)
 // =============================================================================
 
 use super::super::super::value::Value;

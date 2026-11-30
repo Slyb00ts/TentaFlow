@@ -1,4 +1,4 @@
-// ===== File: model/arch/hybrid/decode.rs — dekodowanie hybrydowe =====
+// ===== File: model/arch/hybrid/decode.rs - dekodowanie hybrydowe =====
 use super::super::super::*;
 
 impl Model {
@@ -131,7 +131,7 @@ impl Model {
 
     /// Record every launch of one decode step into a replayable graph.
     /// Stream capture does not execute the work, so buffer contents during
-    /// capture are irrelevant — only addresses and launch geometry matter.
+    /// capture are irrelevant - only addresses and launch geometry matter.
     pub(crate) fn capture_hybrid_step(&self) -> Result<ExecGraph> {
         self.device.begin_capture(&self.stream)?;
         match self.hybrid_forward_staged(true, AttnSrc::Paged) {
@@ -146,12 +146,12 @@ impl Model {
 
     /// Czy batchowany target policzy TE SAME tokeny co seryjny.
     ///
-    /// To nie jest pytanie o to, czy kernel batchowy istnieje — istnieje dla
+    /// To nie jest pytanie o to, czy kernel batchowy istnieje - istnieje dla
     /// każdego formatu. Dekodowanie idzie rodziną GEMV, batch kaflem GEMM, a to
     /// jest inne zaokrąglenie i inny wygenerowany tekst (patrz `ffn_dense_block`).
     /// Parity daje więc tylko format z DOKŁADNYM kernelem małego batcha: NVFP4
     /// liczy B1 tą samą matematyką co B2-B4, a Q8_0 ma `gemm_q8_0_f16_exact`.
-    /// K-kwanty nie mają żadnego z nich — ich batch kwantyzuje aktywacje do q8_1
+    /// K-kwanty nie mają żadnego z nich - ich batch kwantyzuje aktywacje do q8_1
     /// i rozjeżdża się z seryjnym. Zmierzone na ThinkingCap-Qwen3.6-27B Q4_K_M
     /// (GB10): `mtp.hidden` max_abs 0,18 wobec tolerancji 0,125, a wygenerowane
     /// ID rozchodzą się na piątej pozycji.
@@ -193,7 +193,7 @@ impl Model {
             })
     }
 
-    /// Kontrakt zwykłego batcha dekodowania — LUŹNIEJSZY niż
+    /// Kontrakt zwykłego batcha dekodowania - LUŹNIEJSZY niż
     /// `hybrid_batch_weights_capable`, bo nie żąda bitowej zgodności z serialem.
     ///
     /// Ta zgodność jest wymagana tam, gdzie jej brak psuje coś poza tekstem:
@@ -204,7 +204,7 @@ impl Model {
     /// 13 tok/s przy ośmiu sekwencjach, bo batch nie włączał się nigdy.
     pub fn hybrid_batch_capable(&self) -> bool {
         // Scalone `gate_up` czyta batch oknem, którego NVFP4 w układzie GGUF nie
-        // ma — to brak kernela, nie kwestia zaokrągleń, więc zostaje.
+        // ma - to brak kernela, nie kwestia zaokrągleń, więc zostaje.
         fn window_capable(weight: &DevWeight) -> bool {
             !matches!(weight, DevWeight::NvFp4Gguf { .. })
         }
@@ -237,7 +237,7 @@ impl Model {
     /// po `down` FFN. Podział na rangi wstawia tam redukcję, a jedna karta
     /// wywołuje te trzy części jedna po drugiej i nie widzi różnicy.
     ///
-    /// To nie jest podział kosmetyczny — te dwa miejsca są jedynymi, w których
+    /// To nie jest podział kosmetyczny - te dwa miejsca są jedynymi, w których
     /// cokolwiek przechodzi między kartami, i wynikają z kształtu warstwy:
     /// kolumnowa -> lokalne przetwarzanie -> wierszowa -> redukcja.
     pub(crate) fn hybrid_decode_layer(&self, l: usize, src: &AttnSrc) -> Result<()> {
@@ -336,7 +336,7 @@ impl Model {
     /// Wgrywa wejścia jednego chunka batchowego prefill na TĘ rangę.
     ///
     /// Dane hosta są wspólne dla całego podziału (te same tokeny, te same
-    /// pozycje, ta sama tablica stron — strony przydziela wyłącznie ranga
+    /// pozycje, ta sama tablica stron - strony przydziela wyłącznie ranga
     /// zerowa), ale bufory przypięte i docelowe należą do rangi, więc każda
     /// wykonuje wgranie u siebie.
     #[allow(clippy::too_many_arguments)]
@@ -501,7 +501,7 @@ impl Model {
 
         for layer_index in 0..self.weights.layers.len() {
             // Projekcje DeltaNet są bezstanowe, więc lecą raz dla całego batcha
-            // z `bb.x` — jeden przebieg po wagach zamiast jednego na lane.
+            // z `bb.x` - jeden przebieg po wagach zamiast jednego na lane.
             match &self.weights.layers[layer_index].mixer {
                 LayerMixer::DeltaNet(delta) => {
                     let bb = self.batch_bufs.as_ref().expect("batch bufs provisioned");
@@ -584,7 +584,7 @@ impl Model {
                         )?;
                     }
                     // DeltaNet czyta wyłącznie batchowe wejścia projekcji i swój
-                    // stan, a wynik zostawia w wierszu `normed` tej linii — bez
+                    // stan, a wynik zostawia w wierszu `normed` tej linii - bez
                     // przelotu przez jednowierszowe `bufs`.
                     LayerMixer::DeltaNet(delta) => {
                         self.hybrid_delta_mixer(layer_index, delta, lane)?;

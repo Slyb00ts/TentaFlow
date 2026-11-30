@@ -1,4 +1,4 @@
-// ===== File: code_studio/egress/resolver.rs — the gateway does its own name resolution =====
+// ===== File: code_studio/egress/resolver.rs - the gateway does its own name resolution =====
 //
 // The sandbox never resolves anything: it has no route to a resolver, and a
 // name it resolved itself would be a name the gateway did not check. So the

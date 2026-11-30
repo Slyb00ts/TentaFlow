@@ -1,7 +1,7 @@
-// ===== File: project_studio/runs.rs — test runs, run items and step execution (F2) =====
+// ===== File: project_studio/runs.rs - test runs, run items and step execution (F2) =====
 //
 // SQL layer for run execution: run creation with pinned snapshots
-// (case_version + case_title + copied steps — later case edits never mutate a
+// (case_version + case_title + copied steps - later case edits never mutate a
 // running execution), the atomic pool claim (single UPDATE…RETURNING, no
 // select-then-update race), step verdicts and item finish with derived
 // results. Counters are always SQL aggregates over items, never denormalized.
@@ -459,7 +459,7 @@ pub fn run_assignees(pool: &DbPool, run_id: &str) -> Result<Vec<String>> {
         .map_err(Into::into)
 }
 
-/// Claims one item for `user_id` as a SINGLE atomic UPDATE…RETURNING — two
+/// Claims one item for `user_id` as a SINGLE atomic UPDATE…RETURNING - two
 /// testers can never claim the same item (SQLite single-writer serializes the
 /// statement; there is no separate SELECT to race). `item_id = None` claims
 /// the nearest pending item that is unassigned or already assigned to the
@@ -508,7 +508,7 @@ pub fn claim_item(
     }
 }
 
-/// The next claimable item AFTER a finish — same selection as the pool claim
+/// The next claimable item AFTER a finish - same selection as the pool claim
 /// but WITHOUT claiming (the tester decides whether to continue).
 pub fn next_claimable(pool: &DbPool, run_id: &str, user_id: &str) -> Result<Option<RunItemRecord>> {
     let conn = pool.read().map_err(read_err)?;
@@ -550,7 +550,7 @@ pub fn release_item(pool: &DbPool, item_id: &str, clear_assignee: bool) -> Resul
 }
 
 /// Records one step verdict of an in-progress item. The run must still be
-/// running — the guard closes the claim-vs-close TOCTOU window.
+/// running - the guard closes the claim-vs-close TOCTOU window.
 pub fn set_step(
     pool: &DbPool,
     item_id: &str,
@@ -627,7 +627,7 @@ pub fn finish_item(
 }
 
 /// Case-content extras (preconditions/test_data) of the version an item is
-/// pinned to — read from the version history, NOT the live case row, so the
+/// pinned to - read from the version history, NOT the live case row, so the
 /// tester always executes the pinned snapshot.
 pub fn item_pinned_content(pool: &DbPool, case_id: &str, version: u32) -> Result<(String, String)> {
     let conn = pool.read().map_err(read_err)?;

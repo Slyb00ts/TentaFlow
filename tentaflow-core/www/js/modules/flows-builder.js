@@ -12,6 +12,7 @@ import { FlowCanvas } from '/js/modules/flows-builder/canvas.js';
 import { FlowPalette } from '/js/modules/flows-builder/palette.js';
 import { FlowConfig } from '/js/modules/flows-builder/config.js';
 import { openVariablesEditor } from '/js/modules/flows-builder/variables.js';
+import { openAgentToolEditor } from '/js/modules/flows-builder/agent-tool.js';
 import { currentPublication, openPublicationWindow } from '/js/modules/flows-builder/publication.js';
 import { TfWindow } from '/js/components/tf-window.js';
 import { I18n } from '/js/i18n.js';
@@ -87,6 +88,7 @@ const FlowBuilderScreen = {
           <tf-menu data-role="more-menu" placement="bottom-end">
             <tf-menu-item icon="fit" data-role="zoom-fit-more" hidden>${escapeHtml(I18n.t('flows_builder.zoom_fit'))}</tf-menu-item>
             <tf-menu-item icon="code" data-role="variables">${escapeHtml(I18n.t('flows_vars.button'))}</tf-menu-item>
+            ${process ? '' : `<tf-menu-item icon="brain" data-role="agent-tool">${escapeHtml(I18n.t('flow_agent_tool.button'))}</tf-menu-item>`}
             <tf-menu-item icon="arrow-up" data-role="import">${escapeHtml(I18n.t('bpmn.import_xml'))}</tf-menu-item>
             <tf-menu-item icon="download" data-role="export">${escapeHtml(I18n.t('bpmn.export_xml'))}</tf-menu-item>
             <tf-menu-divider></tf-menu-divider>
@@ -152,7 +154,7 @@ const FlowBuilderScreen = {
 
   async mount({ flowId, mode = 'flow' } = {}) {
     if (!flowId) {
-      // No flow selected (e.g. the builder route was hit directly) — the flow
+      // No flow selected (e.g. the builder route was hit directly) - the flow
       // list is the real entry point, so just go there. Not a warning.
       Router.navigate('flows');
       return;
@@ -185,7 +187,7 @@ const FlowBuilderScreen = {
       archiveCommand: processCommand(),
       templatesMap: new Map(),
       // Deklaracje zmiennych flow (§3.12 / R10). Wczytane z flow_json i
-      // dopisywane z powrotem przy zapisie — bez tego save gubilby sekcje.
+      // dopisywane z powrotem przy zapisie - bez tego save gubilby sekcje.
       flowVariables: [],
       // What an import left for the author: the elements with warnings not yet reviewed, and the lines to tell why.
       attention: emptyAttention(),
@@ -234,6 +236,7 @@ const FlowBuilderScreen = {
       parsed = JSON.parse(state.flow.flow_json || '{"nodes":[],"edges":[]}');
     } catch (_) { parsed = { nodes: [], edges: [] }; }
     state.flowVariables = Array.isArray(parsed.variables) ? parsed.variables : [];
+    state.flowAgentTool = parsed.agent_tool && typeof parsed.agent_tool === 'object' ? parsed.agent_tool : null;
 
     // Paleta
     state.palette = new FlowPalette(root.querySelector('[data-role="palette"]'), {
@@ -430,6 +433,7 @@ const FlowBuilderScreen = {
     root.querySelector('[data-role="zoom-fit-more"]')?.addEventListener('click', () => state.canvas.fitToContent());
     root.querySelector('[data-role="save"]').addEventListener('click', () => this._save());
     root.querySelector('[data-role="variables"]').addEventListener('click', () => this._openVariables());
+    root.querySelector('[data-role="agent-tool"]')?.addEventListener('click', () => this._openAgentTool());
     root.querySelector('[data-role="flow-settings"]')?.addEventListener('click', (event) => this._openPublication(event.currentTarget));
     root.querySelector('[data-role="history"]').addEventListener('click', () => this._openHistory());
 
@@ -1301,7 +1305,7 @@ const FlowBuilderScreen = {
     this._updateStats();
   },
 
-  // Jeden punkt, w którym powstaje napis o stanie zapisu — „Zapisano" obok
+  // Jeden punkt, w którym powstaje napis o stanie zapisu - „Zapisano" obok
   // trzech bloków z czerwoną obwódką i wierszem „wymagane" przeczy płótnu, więc
   // stan zapisany raportuje też, ile bloków czeka na konfigurację.
   _setAutosave(kind, reason = '') {
@@ -1455,7 +1459,7 @@ const FlowBuilderScreen = {
         return false;
       }
     }
-    // Walidacja klient-side przed wyslaniem do backendu — porty, wiszace
+    // Walidacja klient-side przed wyslaniem do backendu - porty, wiszace
     // krawedzie, cykle. Backend ma swoj validate_flow_json_str, wiec to jest
     // ochrona przed zbednym round-tripem i czytelnym komunikatem inline.
     const drafts = s.mode === 'bpmn' ? this._draftSaveProblem(s) : null;
@@ -1496,12 +1500,13 @@ const FlowBuilderScreen = {
         if (!silent) toast(I18n.t('bpmn.saved'), 'success');
         return true;
       }
-      // `variables` dopisujemy tylko gdy niepuste — pusty flow round-trippuje
+      // `variables` dopisujemy tylko gdy niepuste - pusty flow round-trippuje
       // byte-identycznie z legacy flow_json (serde skip_serializing_if).
       const graph = { nodes: data.nodes, edges: data.edges };
       if (Array.isArray(s.flowVariables) && s.flowVariables.length > 0) {
         graph.variables = s.flowVariables;
       }
+      if (s.flowAgentTool) graph.agent_tool = s.flowAgentTool;
       const graphJson = JSON.stringify(graph);
       await ApiBinary.action('flowUpdateRequest', {
         flowId: String(s.flowId),
@@ -1679,6 +1684,17 @@ const FlowBuilderScreen = {
     s.flowVariables = result;
     this._markDirty();
     toast(I18n.t('flows_vars.saved', { count: result.length }), 'success');
+  },
+
+  // Whether agents may call this flow as a tool, and under which name.
+  async _openAgentTool() {
+    const s = this._state;
+    if (!s || s.readOnly || s.mode === 'bpmn') return;
+    const result = await openAgentToolEditor(s.flowAgentTool);
+    if (result === undefined || !this._current(s)) return;
+    s.flowAgentTool = result;
+    this._markDirty();
+    toast(I18n.t(result ? 'flow_agent_tool.saved_on' : 'flow_agent_tool.saved_off', { name: result?.name ?? '' }), 'success');
   },
 
   _onKey(ev) {
@@ -1881,11 +1897,11 @@ const FlowBuilderScreen = {
     } else {
       body.innerHTML = versions.map((v) => {
         const id = v.id;
-        const author = v.createdBy || '—';
+        const author = v.createdBy || '-';
         const ts = v.createdAtEpoch || 0;
-        const rel = typeof ts === 'number' ? formatRelative(ts) : '—';
-        const name = v.name || s.flow.name || '—';
-        const status = v.status || '—';
+        const rel = typeof ts === 'number' ? formatRelative(ts) : '-';
+        const name = v.name || s.flow.name || '-';
+        const status = v.status || '-';
         return `
           <div class="fb-history-item" data-version-id="${escapeAttr(id)}" style="display:flex;align-items:center;gap:10px;padding:10px;border:1px solid var(--tf-border);border-radius:10px;">
             <div style="flex:1;min-width:0;">

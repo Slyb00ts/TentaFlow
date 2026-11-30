@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: seq_rm_probe.rs
-// Opis: De-risk B.0 — sprawdza, czy llama_memory_seq_rm(mem, seq, p, -1) zwraca
+// Opis: De-risk B.0 - sprawdza, czy llama_memory_seq_rm(mem, seq, p, -1) zwraca
 //       true dla modelu rekurencyjnego (Qwen3.6) gdy kontekst utworzono z
 //       n_rs_seq > 0. To warunek konieczny rollbacku odrzuconych draftów ngram.
 // Przykład: cargo run --release --example seq_rm_probe --features llama -- \
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("nie udało się załadować modelu".into());
         }
 
-        // Kontekst z n_rs_seq > 0 — to jest sedno testu B.0.
+        // Kontekst z n_rs_seq > 0 - to jest sedno testu B.0.
         let mut cparams = sys::llama_context_default_params();
         cparams.n_ctx = 2048;
         cparams.n_batch = 512;
@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let n_decode = 8_i32;
         let mut batch = sys::llama_batch_init(1, 0, 1);
         for pos in 0..n_decode {
-            // Token bez znaczenia semantycznego (BOS) — wystarczy zbudować stan KV/rs.
+            // Token bez znaczenia semantycznego (BOS) - wystarczy zbudować stan KV/rs.
             *batch.token.offset(0) = bos;
             *batch.pos.offset(0) = pos;
             *batch.n_seq_id.offset(0) = 1;
@@ -108,12 +108,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sys::llama_model_free(model);
 
         if removed && removed2 {
-            println!("\nWYNIK B.0: seq_rm zwraca TRUE z n_rs_seq>0 — rollback rekurencyjny działa.");
+            println!("\nWYNIK B.0: seq_rm zwraca TRUE z n_rs_seq>0 - rollback rekurencyjny działa.");
             Ok(())
         } else {
             Err(format!(
                 "WYNIK B.0: seq_rm zwróciło FALSE (removed={removed}, removed2={removed2}) \
-                 mimo n_rs_seq={reported_rs} — ZATRZYMAJ, projekt wymaga checkpointów"
+                 mimo n_rs_seq={reported_rs} - ZATRZYMAJ, projekt wymaga checkpointów"
             )
             .into())
         }

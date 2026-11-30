@@ -1,4 +1,4 @@
-// Test WeSpeaker — załaduj model, ekstrahuj embedding z WAV, porównaj z reference ort.
+// Test WeSpeaker - załaduj model, ekstrahuj embedding z WAV, porównaj z reference ort.
 use tentaflow_voice::{cosine_similarity, WeSpeaker};
 
 fn main() -> anyhow::Result<()> {

@@ -18,7 +18,7 @@ specific addons (large collections, shared external store).
   ports `9000/9001` are bound to `127.0.0.1` (internal to the stack).
 - Disk for the named volumes `milvus-etcd`, `milvus-minio`, `milvus-data`.
 
-Pinned to Milvus **2.5.x** — required for sparse vectors and online add-field,
+Pinned to Milvus **2.5.x** - required for sparse vectors and online add-field,
 which the TentaFlow hybrid search and schema reconciliation paths use.
 
 ## Deploy
@@ -34,7 +34,7 @@ Or paste `stack.yml` into Portainer > Stacks > Add stack.
 ## Wire it into TentaFlow
 
 The backend is selected **per addon** via reserved `addon_config` keys (set in
-the dashboard under the addon's Settings — they appear automatically for addons
+the dashboard under the addon's Settings - they appear automatically for addons
 that declare a `[[vector_namespace]]`):
 
 | Key | Value |

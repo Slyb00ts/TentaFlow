@@ -1,4 +1,4 @@
-# ===== File: build_onnx_kernels.mojo — AOT compile the ONNX f32 kernels only =====
+# ===== File: build_onnx_kernels.mojo - AOT compile the ONNX f32 kernels only =====
 # Compiles just the src/onnx_ops.mojo kernels to build/<arch>/<name>.ptx and
 # merges their entries into the existing manifest.json, so the large main kernel
 # set does not have to be rebuilt to add the ONNX executor's ops. Run:
@@ -67,4 +67,4 @@ def main() raises:
     _finalize(out_dir, "reduce_mean_f32")
     _ = ctx.compile_function[lstm_f32, dump_asm = Path("lstm_f32.ptx")]()
     _finalize(out_dir, "lstm_f32")
-    print("done — now run scripts/merge_onnx_manifest.py")
+    print("done - now run scripts/merge_onnx_manifest.py")

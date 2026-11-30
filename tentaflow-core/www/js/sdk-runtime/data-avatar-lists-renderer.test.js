@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-avatar-lists-renderer.test.js
-// Opis: Testy Avatar/AvatarGroup/BulletList/Timeline — chunk 3.3d-3.
+// Opis: Testy Avatar/AvatarGroup/BulletList/Timeline - chunk 3.3d-3.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -435,7 +435,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

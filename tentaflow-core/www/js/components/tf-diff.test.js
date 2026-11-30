@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-diff.test.js
-// Description: Tests for <tf-diff> — per-hunk review, unified/split rendering
+// Description: Tests for <tf-diff> - per-hunk review, unified/split rendering
 // and the conflict block. The important guarantee is surgical: deciding one hunk
 // must not rebuild the rest of the diff, or the reviewer loses scroll position
 // and selection mid-review.
@@ -225,7 +225,7 @@ test('split mode builds two independent panes: base and accepted result', () => 
 test('the split grid collapses to one column below 900 px', () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const css = readFileSync(join(here, '..', '..', 'css', 'controls.css'), 'utf8');
-  // The rule has to sit inside a 900 px media query — several such blocks exist,
+  // The rule has to sit inside a 900 px media query - several such blocks exist,
   // so locate the one that actually carries the split grid.
   const idx = css.indexOf('.tf-diff__split { grid-template-columns: 1fr; }');
   assert.ok(idx > 0, 'the single-column split rule exists');
@@ -277,7 +277,7 @@ test('the second number column is dropped below 480 px, and only when both exist
   assert.match(selector, /:not\(\[gutters="old"\]\)/);
   assert.match(selector, /:not\(\[gutters="new"\]\)/);
   assert.match(selector, /:not\(\[mode="split"\]\)/);
-  // A deletion has no line in the result, so its empty cell gets a marker — and
+  // A deletion has no line in the result, so its empty cell gets a marker - and
   // that marker has to live inside the same narrow block, not at every width.
   const blockEnd = css.indexOf('\n}\n', idx);
   const marker = css.indexOf('.tf-diff__line--del .tf-diff__ln--new::after', mediaOpen);

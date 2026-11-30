@@ -1,5 +1,5 @@
 // =============================================================================
-// File: addon/native_apps.rs — registry of NATIVE core applications
+// File: addon/native_apps.rs - registry of NATIVE core applications
 //       (app-platform). A native app is compiled into core and reuses the
 //       whole addon platform (catalog, instances, permission matrix); this
 //       registry supplies the per-app lifecycle hooks the WASM runtime cannot.
@@ -11,7 +11,7 @@ use anyhow::Result;
 
 use crate::addon::install_steps::{InstallStepOutcome, InstallStepRun};
 
-/// Process-global handle to the node's settings cipher — the one made from the
+/// Process-global handle to the node's settings cipher - the one made from the
 /// master key the entry point loaded (`load_or_create_master_key_in` with the
 /// desktop/mobile `data_dir`, or the default location). `AddonManager::new`
 /// publishes it, as it does the permission checker, so a lifecycle hook that is
@@ -39,7 +39,7 @@ pub fn global_settings_cipher() -> Option<std::sync::Arc<crate::crypto::Settings
 }
 
 /// Instance-scoped context handed to lifecycle hooks. `data_dir` is the
-/// instance's own directory (orgs/<org>/addons/<addon_id>/) — the same
+/// instance's own directory (orgs/<org>/addons/<addon_id>/) - the same
 /// containment every addon instance gets. `db` is the MAIN database (platform
 /// layer); the app's own content database comes from `app_db::open`.
 pub struct NativeAppContext<'a> {
@@ -51,8 +51,8 @@ pub struct NativeAppContext<'a> {
 
 /// Key prefix of the per-node reconcile status rows in `addon_config`
 /// (double-underscore namespace, same convention as `__vector_config`). The
-/// rows replicate with the instance's config partition — one key per node, so
-/// there are no LWW collisions — and instance uninstall purges them with the
+/// rows replicate with the instance's config partition - one key per node, so
+/// there are no LWW collisions - and instance uninstall purges them with the
 /// rest of the scoped tables.
 pub const NODE_STATUS_KEY_PREFIX: &str = "__node_status/";
 
@@ -82,7 +82,7 @@ pub struct TeardownEntry {
     pub path: PathBuf,
     /// Stable id the dashboard localizes (`addon_uninstall.entries.<kind>`).
     pub kind: &'static str,
-    /// English description for logs and the audit trail — usually a static
+    /// English description for logs and the audit trail - usually a static
     /// literal (`Cow::Borrowed`), but widened from `&'static str` for
     /// plan-app-platform §7 W6 (`addon/mod.rs`'s own correction #8): the
     /// teardown-plan table conflict (three planned entries vs. the byte-
@@ -119,7 +119,7 @@ pub struct NativeAppHooks {
     /// route to open). Such an app still runs wherever an instance exists.
     pub catalog_name: Option<&'static str>,
     /// Prepare instance state (data dir exists when called; create the app's
-    /// own database/schema here). Must be idempotent — reconcile re-runs it.
+    /// own database/schema here). Must be idempotent - reconcile re-runs it.
     pub init: fn(&NativeAppContext) -> Result<()>,
     /// Instance was enabled (admin toggle or replicated enable). `None` = the
     /// app has nothing to start beyond what `init` already did. Must be
@@ -129,7 +129,7 @@ pub struct NativeAppHooks {
     /// and `background_on_disable` describe the intent; this executes it).
     pub on_disable: Option<fn(&NativeAppContext)>,
     /// Enumerate app state for the uninstall dialog: what the wipe removes and
-    /// what it consciously leaves behind. Must be side-effect free — the
+    /// what it consciously leaves behind. Must be side-effect free - the
     /// dialog calls it on every open, long before the admin confirms.
     pub teardown_plan: fn(&NativeAppContext) -> Result<Vec<TeardownEntry>>,
     /// App-specific cleanup OUTSIDE the data dir, run right before the platform
@@ -144,8 +144,9 @@ pub struct NativeAppHooks {
     /// goes off without a dialog as before. The `&str` is the organisation of
     /// the admin asking: a consequence may NAME only that organisation's
     /// resources and count the others. Must be side-effect free.
-    pub disable_consequences: Option<fn(&NativeAppContext, &str) -> Result<Vec<DisableConsequence>>>,
-    /// The app's teardown may REFUSE (its plan carries `blocks` entries —
+    pub disable_consequences:
+        Option<fn(&NativeAppContext, &str) -> Result<Vec<DisableConsequence>>>,
+    /// The app's teardown may REFUSE (its plan carries `blocks` entries -
     /// TentaNas with Elastic Arrays under supervision). Such an app:
     /// - publishes each node's blockers (`record_teardown_blocks`), and an
     ///   uninstall is refused BEFORE the removal replicates while any node
@@ -296,8 +297,8 @@ pub fn peer_teardown_refusal(
         // A CONNECTED node that refuses now is not a node to proceed without:
         // its teardown refuses for certain the moment the removal reaches it,
         // and the state it protects loses supervision (wave-9b critic, round
-        // 3, MAJOR C). It is resolved on that node — its arrays dissolved or
-        // moved — not acknowledged. Offline and unknown nodes can be.
+        // 3, MAJOR C). It is resolved on that node - its arrays dissolved or
+        // moved - not acknowledged. Offline and unknown nodes can be.
         let acknowledgeable = !(reason == "blocked" && node.online);
         if acknowledgeable && acks.get(&node.node_id).map(|typed| typed.trim()) == Some(expected.as_str()) {
             acknowledged.push(AcknowledgedPeer { name: expected, reason });
@@ -305,9 +306,9 @@ pub fn peer_teardown_refusal(
         }
         let shown = if node.name.trim().is_empty() { "a node without a name".to_string() } else { node.name.clone() };
         return Err(match reason {
-            "unknown" => format!("refusal:teardown_peer_unknown — {shown} has not published what its teardown would refuse"),
+            "unknown" => format!("refusal:teardown_peer_unknown - {shown} has not published what its teardown would refuse"),
             _ => format!(
-                "refusal:teardown_peer_blocked — {shown} refuses the teardown ({})",
+                "refusal:teardown_peer_blocked - {shown} refuses the teardown ({})",
                 published.get(&node.node_id).map(|b| b.iter().map(|x| x.kind.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
             ),
         });
@@ -324,7 +325,7 @@ pub struct DisableConsequence {
     /// 'continues' | 'stops' | 'kept'.
     pub effect: &'static str,
     pub count_vars: std::collections::BTreeMap<String, i64>,
-    /// Real names the sentence lists — never ids.
+    /// Real names the sentence lists - never ids.
     pub names: Vec<String>,
 }
 
@@ -341,7 +342,7 @@ pub mod teardown_status {
     pub struct Status {
         /// 'running' | 'done' | 'failed'.
         pub state: &'static str,
-        /// The step running now — or, once failed, the step that failed.
+        /// The step running now - or, once failed, the step that failed.
         pub phase: String,
         /// What the teardown could not do although it went on (codes).
         pub warnings: Vec<String>,
@@ -503,7 +504,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
     },
     // TentaVM's hooks are registered even though the package is not in the
     // catalog yet (`catalog_name: None`, the tile needs the UI shell): a hook
-    // registered late is a hook nobody notices is missing. Teardown has no work of its own — the
+    // registered late is a hook nobody notices is missing. Teardown has no work of its own - the
     // machines belong to the hypervisor and keep running, and uninstall only
     // reaches the `addon_*` tables plus the data dir, so the environment's
     // `vm_*` registry rows STAY in the shared database; the teardown plan says
@@ -564,7 +565,7 @@ pub(crate) static REGISTRY: &[NativeAppHooks] = &[
 ];
 
 /// Plan for apps whose whole instance state lives in the data dir (their own
-/// database included — `app_db::close` runs before the wipe).
+/// database included - `app_db::close` runs before the wipe).
 fn data_dir_only_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>> {
     Ok(vec![TeardownEntry {
         path: ctx.data_dir.clone(),
@@ -599,7 +600,7 @@ pub fn hooks_for(package_id: &str) -> Option<&'static NativeAppHooks> {
 ///
 /// Idempotence contract: this fires on EVERY reconcile of a synced instance
 /// (`addon::AddonManager::reconcile_synced_addon`), not only on a real
-/// enabled ↔ disabled transition — a node catching up on a replicated
+/// enabled ↔ disabled transition - a node catching up on a replicated
 /// install/update has no "previous state" of its own to diff against, only
 /// the current `is_enabled` flag. The dashboard toggle handler, by contrast,
 /// calls this once, only when `set_addon_enabled` actually flips the flag.
@@ -624,7 +625,7 @@ pub fn notify_enabled(
         Ok(Some(_)) => {}
         Ok(None) => {
             tracing::warn!(
-                "native app '{addon_id}': not an instance of package '{package_id}' — \
+                "native app '{addon_id}': not an instance of package '{package_id}' - \
                  refusing enable-notify"
             );
             return;
@@ -660,7 +661,7 @@ pub fn notify_enabled(
     } else if let Some(on_disable) = hooks.on_disable {
         // Non-creating resolver: a disable notification must never resurrect
         // a data dir an uninstall already removed (or one an in-flight
-        // install has not created yet) — `addon_data_dir` would create it.
+        // install has not created yet) - `addon_data_dir` would create it.
         let data_dir = match crate::addon::fs_sandbox::addon_data_dir_no_create(org_id, addon_id) {
             Ok(d) => d,
             Err(e) => {
@@ -689,7 +690,7 @@ pub mod test_support {
     use anyhow::Result;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Package id of the fixture — never a real shipped app.
+    /// Package id of the fixture - never a real shipped app.
     pub const PACKAGE_ID: &str = "test-hook-app";
     pub static ENABLE_CALLS: AtomicUsize = AtomicUsize::new(0);
     pub static DISABLE_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -890,7 +891,7 @@ fn platform_supported(platforms: &[String]) -> bool {
 }
 
 /// Why this node does not run native package `package_id`, or `None` when it
-/// does — the detail recorded with an `unsupported` node status.
+/// does - the detail recorded with an `unsupported` node status.
 ///
 /// The platforms come from the package manifest COMPILED INTO this binary,
 /// never from the instance row. An instance replicates with the manifest of
@@ -948,7 +949,7 @@ mod tests {
     }
 
     /// MAJOR A of round 2: how the preflight judges each peer, and the two
-    /// ways out — an unpaired node does not count, and a node acknowledged
+    /// ways out - an unpaired node does not count, and a node acknowledged
     /// by its retyped name is passed (and reported for the audit).
     #[test]
     fn the_preflight_passes_unpaired_and_acknowledged_nodes_only() {
@@ -980,16 +981,21 @@ mod tests {
         );
         assert!(peer_teardown_refusal(&published, &[peer("orion", "orion", "ready", false)], &acks).is_err(), "names are retyped exactly");
         // MAJOR C (round 3): a CONNECTED node that refuses now cannot be
-        // acknowledged — only resolved on that node.
-        let online_vega = PeerForTeardown { online: true, ..peer("vega", "vega", "ready", false) };
-        assert!(peer_teardown_refusal(&published, &[online_vega], &acks).unwrap_err().starts_with("refusal:teardown_peer_blocked"));
+        // acknowledged - only resolved on that node.
+        let online_vega = PeerForTeardown {
+            online: true,
+            ..peer("vega", "vega", "ready", false)
+        };
+        assert!(peer_teardown_refusal(&published, &[online_vega], &acks)
+            .unwrap_err()
+            .starts_with("refusal:teardown_peer_blocked"));
         // An online node that never published (the mesh reaches it, but its
         // record is missing) may still be acknowledged.
         let online_x = PeerForTeardown { online: true, ..peer("x", "", "init_error", false) };
         assert_eq!(peer_teardown_refusal(&published, &[online_x], &acks).map(|a| a.len()), Ok(1));
     }
 
-    /// MAJOR 22: a node's teardown record — the step it is in, what it could
+    /// MAJOR 22: a node's teardown record - the step it is in, what it could
     /// not do, and how it ended in the step it had reached.
     #[test]
     fn a_teardown_record_keeps_its_phase_its_warnings_and_its_end() {
@@ -1026,7 +1032,7 @@ mod tests {
     }
 
     /// Every registered app previews its wipe without side effects and lists
-    /// its data dir as removed — the uninstall dialog relies on both.
+    /// its data dir as removed - the uninstall dialog relies on both.
     #[test]
     fn every_teardown_plan_lists_the_data_dir_and_leaves_it_untouched() {
         let conn = rusqlite::Connection::open_in_memory().expect("open mem");
@@ -1088,7 +1094,7 @@ mod tests {
     }
 
     /// Each compiled manifest is a native package named after the hooks that
-    /// carry it — the platform check and the catalog read the same text, so a
+    /// carry it - the platform check and the catalog read the same text, so a
     /// manifest under the wrong entry would decide another app's platforms.
     #[test]
     fn every_compiled_manifest_is_the_native_package_of_its_hooks() {
@@ -1115,7 +1121,7 @@ mod tests {
 }
 
 // =============================================================================
-// Benchmark Studio — definitions, runs and results live in the instance
+// Benchmark Studio - definitions, runs and results live in the instance
 // database declared by the manifest (`native.db_file`); the main DB holds only
 // the platform layer. Teardown needs no extra step: the data dir wipe takes
 // the file with it.
@@ -1123,7 +1129,7 @@ mod tests {
 
 fn benchmark_init(ctx: &NativeAppContext) -> Result<()> {
     // Opening runs the schema migration, so the content db exists and is
-    // current right after install/reconcile — the first request never pays
+    // current right after install/reconcile - the first request never pays
     // for it, and a migration failure surfaces as `init_error` node status
     // instead of a failing handler later.
     crate::addon::app_db::open(ctx.db, ctx.org_id, ctx.addon_id, crate::benchmark::db::migrate)?;
@@ -1136,7 +1142,7 @@ fn benchmark_init(ctx: &NativeAppContext) -> Result<()> {
 }
 
 // =============================================================================
-// ML Studio — content (projects, datasets, models, runs) still lives in the
+// ML Studio - content (projects, datasets, models, runs) still lives in the
 // main DB until the P2.1 retrofit moves it into the instance database
 // declared by the manifest.
 // =============================================================================
@@ -1151,7 +1157,7 @@ fn ml_studio_init(ctx: &NativeAppContext) -> Result<()> {
 }
 
 // =============================================================================
-// Projekty — the project registry and per-project databases stay where they
+// Projekty - the project registry and per-project databases stay where they
 // are until the P2.1-style content move; the hooks manage only the platform
 // instance surface.
 // =============================================================================
@@ -1166,7 +1172,7 @@ fn projekty_init(ctx: &NativeAppContext) -> Result<()> {
 }
 
 // =============================================================================
-// Code Studio — the workspace registry and memberships stay in the main DB
+// Code Studio - the workspace registry and memberships stay in the main DB
 // per plan §6 (they replicate); the node-local vault and provisioning saga
 // state live in the instance's own `code_studio.db`; per-workspace runtime
 // content lives with each workspace on its owner node.
@@ -1190,7 +1196,7 @@ fn code_studio_init(ctx: &NativeAppContext) -> Result<()> {
 }
 
 // =============================================================================
-// Meeting Bot — transcripts and recording blobs stay where they are until the
+// Meeting Bot - transcripts and recording blobs stay where they are until the
 // content move; full wipe of recording blobs waits on blob GC (research/04).
 // =============================================================================
 

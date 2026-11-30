@@ -1,4 +1,4 @@
-// ============ File: tf-toggle.label.test.js — visible and accessible toggle captions ============
+// ============ File: tf-toggle.label.test.js - visible and accessible toggle captions ============
 
 import { window } from '../sdk-runtime/_dom-test-harness.js';
 import test, { afterEach } from 'node:test';

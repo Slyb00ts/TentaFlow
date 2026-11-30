@@ -3,10 +3,10 @@
 // Opis: Vanilla virtualizer pionowej listy. Cechy:
 //       - Dynamic item heights via getItemHeight(index, item) callback
 //         (cache + invalidation gdy resize)
-//       - Overscan (default 5) — pre-render poza viewport dla plynnego scroll
+//       - Overscan (default 5) - pre-render poza viewport dla plynnego scroll
 //       - Total height = suma wszystkich itemSize (cumulative offsets)
 //       - Scroll-to-bottom auto-pin (chat use case)
-//       - ResizeObserver na container — invalidate cache + remeasure
+//       - ResizeObserver na container - invalidate cache + remeasure
 //       - rAF-throttled scroll handler
 //
 //       Przyklad:
@@ -72,12 +72,12 @@ export function createVirtualList(host, opts) {
   // (gałąź existing, measureHeights). updateTail bywa wołane co token
   // (100-250 tok/s); tani patch treści robimy synchronicznie co token, ale
   // drogi odczyt offsetHeight + scroll + render planujemy raz na klatkę.
-  // Mechanizm jest niezależny od rafId (scroll/render) — własna flaga, by
+  // Mechanizm jest niezależny od rafId (scroll/render) - własna flaga, by
   // tail-rAF nie kolidował ze scroll-rAF i nie planował kaskady renderów.
   let tailMeasureRaf = null;
 
   // rAF łańcucha zbieżności scrollToBottom (gałąź measureHeights). Trzymamy id
-  // ostatnio zaplanowanego `step`, by destroy() mógł go anulować — czat reużywa
+  // ostatnio zaplanowanego `step`, by destroy() mógł go anulować - czat reużywa
   // ten sam host element, a osierocony step trzymałby referencję do hosta i
   // wymuszał scrollTop na NOWEJ liście po remount.
   let scrollBottomRaf = null;
@@ -90,7 +90,7 @@ export function createVirtualList(host, opts) {
   // scrollToBottom iteruje przez rAF do zbieżności; każdy przebieg dociąga
   // widok na dno i re-pinuje. Gdy user przewinie w GÓRĘ między zaplanowanymi
   // klatkami, kolejny przebieg ściągnąłby go z powrotem na dno i przejął
-  // kontrolę — nie dałoby się czytać podczas długiej zbieżności. Flaga
+  // kontrolę - nie dałoby się czytać podczas długiej zbieżności. Flaga
   // scrollToBottomActive mówi że pętla trwa; userScrolledDuringConverge zapala
   // się przy PRAWDZIWYM user-scrollu (gałąź poza adjustingScroll), co przerywa
   // pętlę i zostawia usera tam gdzie przewinął.
@@ -103,14 +103,14 @@ export function createVirtualList(host, opts) {
   // zerowała scrollToBottomActive (gasząc detekcję user-scrolla dla nowszej), a
   // jej zakolejkowany rAF ściągał czat z powrotem na dno. Każde wywołanie bumpuje
   // ten licznik; każdy step sprawdza swój domknięty myGen i jeśli jest
-  // przestarzały — cicho wychodzi bez dotykania wspólnych flag (należą do nowszej).
+  // przestarzały - cicho wychodzi bez dotykania wspólnych flag (należą do nowszej).
   let scrollToBottomGen = 0;
 
   // Programowy zapis scrollTop z ustawieniem flagi anty-loop TYLKO gdy wartość
   // realnie się zmieni. Klampujemy do prawidłowego zakresu PRZED porównaniem,
   // bo przeglądarka i tak ogranicza scrollTop do [0, scrollHeight - clientHeight].
   // Porównanie z realną docelową wartością (po klampie) gwarantuje, że gdy
-  // przypisanie byłoby no-opem (np. już na dnie), nie uzbroimy flagi — inaczej
+  // przypisanie byłoby no-opem (np. już na dnie), nie uzbroimy flagi - inaczej
   // brak zdarzenia 'scroll' zostawiłby flagę wiszącą i połknął kolejny prawdziwy
   // user-scroll.
   function setScrollTop(value) {
@@ -156,7 +156,7 @@ export function createVirtualList(host, opts) {
   }
 
   // Przelicza offsetCache od indeksu `from` w górę (do końca) na podstawie
-  // aktualnego heightCache. Używane po pomiarze realnych wysokości — nie ma
+  // aktualnego heightCache. Używane po pomiarze realnych wysokości - nie ma
   // sensu liczyć od zera, bo offsety poniżej `from` się nie zmieniły.
   function recomputeOffsetsFrom(from) {
     const len = items.length;
@@ -171,17 +171,17 @@ export function createVirtualList(host, opts) {
   }
 
   // Mierzy realne wysokości właśnie wyrenderowanych itemów (offsetHeight) i
-  // koryguje heightCache. getItemHeight daje tylko ESTYMATĘ — realna treść
+  // koryguje heightCache. getItemHeight daje tylko ESTYMATĘ - realna treść
   // (markdown, kod, zwijane <think>, avatar/meta) bywa wyższa/niższa, przez co
   // matematyka scrolla liczona z estymat nie trafia w realne dno i widok skacze.
   //
   // Po korekcie stosujemy scroll-anchoring: trzymamy wizualnie nieruchomy
-  // pierwszy WIDOCZNY wiersz — ten przecinający górną krawędź viewportu, NIE
+  // pierwszy WIDOCZNY wiersz - ten przecinający górną krawędź viewportu, NIE
   // pierwszy renderowany startIdx. Przy overscan>0 startIdx leży ~overscan
   // wierszy NAD viewportem; offsetCache[startIdx] zwykle się nie zmienia (bo
   // minChanged>=startIdx), więc kotwiczenie do startIdx dawałoby delta=0 i
   // ZERO kompensacji, mimo że wiersze overscan między startIdx a krawędzią
-  // viewportu mogą zmienić wysokość — wtedy offset pierwszego widocznego się
+  // viewportu mogą zmienić wysokość - wtedy offset pierwszego widocznego się
   // przesuwa i widoczna treść jedzie. Kotwicząc do pierwszego widocznego
   // (anchorIdx) kompensujemy zmiany wysokości WSZYSTKICH wierszy nad nim
   // (łącznie z overscan nad viewportem), trzymając go nieruchomo.
@@ -210,7 +210,7 @@ export function createVirtualList(host, opts) {
 
     // Anchor = pierwszy widoczny wiersz. anchorIdx i prevAnchorOffset liczone
     // PRZED recompute na STARYCH offsetach (spójnych z prevScrollTop);
-    // newAnchorOffset PO recompute na nowych — różnica to dryf nad kotwicą.
+    // newAnchorOffset PO recompute na nowych - różnica to dryf nad kotwicą.
     const prevScrollTop = host.scrollTop;
     const anchorIdx = findStartIndex(prevScrollTop);
     const prevAnchorOffset = offsetCache[anchorIdx];
@@ -218,7 +218,7 @@ export function createVirtualList(host, opts) {
     recomputeOffsetsFrom(minChanged);
 
     // transform ustawiamy wg startIdx (placement renderowanego bloku) i PO
-    // recompute, z aktualnego offsetCache — spójny ze scrollTop liczonym niżej,
+    // recompute, z aktualnego offsetCache - spójny ze scrollTop liczonym niżej,
     // bo oba czytają ten sam świeży offsetCache.
     viewport.style.transform = `translateY(${offsetCache[startIdx]}px)`;
 
@@ -267,7 +267,7 @@ export function createVirtualList(host, opts) {
     const offsetTop = offsetCache[startIdx];
     viewport.style.transform = `translateY(${offsetTop}px)`;
 
-    // Render — buduj string, jednorazowy innerHTML write
+    // Render - buduj string, jednorazowy innerHTML write
     const parts = [];
     for (let i = startIdx; i < endIdx; i++) {
       parts.push(`<div class="vlist-item" data-vidx="${i}" style="min-height:${heightCache[i]}px;">${renderItem(i, items[i])}</div>`);
@@ -275,21 +275,21 @@ export function createVirtualList(host, opts) {
     viewport.innerHTML = parts.join('');
 
     // Pomiar realnych wysokości + anchoring jest OPT-IN. Bez measureHeights
-    // render kończy się tu jak w oryginale — czyste estymaty, bez pomiaru i bez
+    // render kończy się tu jak w oryginale - czyste estymaty, bez pomiaru i bez
     // planowania kolejnego renderu.
     if (!measureHeights) return;
 
-    // Pomiar realnych wysokości + anchoring. NIE wołamy render() rekurencyjnie —
+    // Pomiar realnych wysokości + anchoring. NIE wołamy render() rekurencyjnie -
     // pomiar koryguje cache i scrollTop, a kolejny scroll/rAF dokończy render
     // jeśli zakres się zmienił (chroni przed pętlą render→measure→render).
     const changed = measureRendered(startIdx);
 
     // Gdy pomiar SKURCZYŁ wysokości (np. getItemHeight przeszacował zwinięty
     // <think> / krótkie wiersze), endIdx powyżej został policzony na starych
-    // zawyżonych estymatach — viewport mógł zostać niedopełniony i na dole DOM
+    // zawyżonych estymatach - viewport mógł zostać niedopełniony i na dole DOM
     // robi się pusta dziura DOPÓKI user nie zascrolluje. Planujemy JEDEN kolejny
     // render przez rAF, by dobrać brakujące wiersze na świeżych wysokościach.
-    // Konwergencja: przerenderowujemy TYLKO gdy pomiar coś zmienił — gdy
+    // Konwergencja: przerenderowujemy TYLKO gdy pomiar coś zmienił - gdy
     // wysokości są już dokładne, measureRendered zwróci false → brak kolejnego
     // renderu → STOP (zbiega w 1-2 przebiegach, brak pętli render→measure→render).
     // Guard rafId==null: nie nadpisujemy rAF zajętego przez onScrollHandler.
@@ -305,7 +305,7 @@ export function createVirtualList(host, opts) {
   }
 
   function onScrollHandler() {
-    // Programowa korekta scrollTop (anchoring / pin) odpala ten listener —
+    // Programowa korekta scrollTop (anchoring / pin) odpala ten listener -
     // resetujemy flagę i wychodzimy bez przeliczania pinned/render, żeby nie
     // traktować kompensacji jak user-scroll.
     if (adjustingScroll) {
@@ -314,7 +314,7 @@ export function createVirtualList(host, opts) {
     }
     // Tu jesteśmy tylko przy PRAWDZIWYM user-scrollu (programowy setScrollTop
     // wpada w gałąź adjustingScroll powyżej). Jeśli trwa zbieżność
-    // scrollToBottom, user właśnie chce przejąć kontrolę — sygnalizujemy to,
+    // scrollToBottom, user właśnie chce przejąć kontrolę - sygnalizujemy to,
     // by następny `step` przerwał pętlę zamiast ściągać go na dno.
     if (scrollToBottomActive) userScrolledDuringConverge = true;
     // Recompute pinned state: <30px from bottom counts as "still pinned".
@@ -332,7 +332,7 @@ export function createVirtualList(host, opts) {
     }
   }
 
-  // ResizeObserver — gdy szerokosc kontenera sie zmienia, wszystkie wysokosci
+  // ResizeObserver - gdy szerokosc kontenera sie zmienia, wszystkie wysokosci
   // moga sie zmienic (text wrapping). Recompute + render.
   const resizeObserver = new ResizeObserver((entries) => {
     const newWidth = entries[0].contentRect.width;
@@ -363,7 +363,7 @@ export function createVirtualList(host, opts) {
     else render();
   }
 
-  // Dokłada JEDEN item na koniec rozszerzając cache INKREMENTALNIE — bez pełnego
+  // Dokłada JEDEN item na koniec rozszerzając cache INKREMENTALNIE - bez pełnego
   // recompute, które przeliczyłoby cały heightCache z estymat getItemHeight,
   // gubiąc realne wysokości zmierzone wcześniej dla wierszy nad viewportem. Nowy
   // item dostaje estymatę (zmierzy się po renderze), istniejące wartości zostają.
@@ -403,14 +403,14 @@ export function createVirtualList(host, opts) {
   // pozycja dna się zmieniły, powtórz. Iterujemy do ZBIEŻNOŚCI, nie do stałej
   // liczby przebiegów: przy długiej liście wiele przeszacowanych okien po kolei
   // koryguje wysokości, a każda korekta kurczy totalHeight i odsłania WCZEŚNIEJSZE,
-  // jeszcze niezmierzone okno — sztywny limit 3 zostawiał viewport powyżej dna,
+  // jeszcze niezmierzone okno - sztywny limit 3 zostawiał viewport powyżej dna,
   // a programowy setScrollTop nie odpala onScrollHandler→render, więc ostatnie
   // okno nie było renderowane. Każde okno mierzymy raz, więc liczba przebiegów
   // jest skończona; SAFETY_CAP to tylko bezpiecznik anty-loop na subpikselowe
   // oscylacje (realnie zbiega w 2-4 przebiegach).
   function scrollToBottom() {
     // Bez pomiaru wysokości totalHeight/scrollHeight liczone są z estymat i są
-    // stabilne — wystarczy oryginalne proste zachowanie: jedno przejście rAF,
+    // stabilne - wystarczy oryginalne proste zachowanie: jedno przejście rAF,
     // skok na dno, pin, render. Bez pętli zbieżności i tokenów generacji.
     if (!measureHeights) {
       requestAnimationFrame(() => {
@@ -431,9 +431,9 @@ export function createVirtualList(host, opts) {
     const step = () => {
       scrollBottomRaf = null;
       // Przestarzała pętla: nowsze scrollToBottom() przejęło kontrolę. Wychodzimy
-      // cicho — NIE zerujemy wspólnych flag, bo należą teraz do nowszej generacji.
+      // cicho - NIE zerujemy wspólnych flag, bo należą teraz do nowszej generacji.
       if (myGen !== scrollToBottomGen) return;
-      // User przewinął w górę w trakcie zbieżności — przerywamy pętlę i NIE
+      // User przewinął w górę w trakcie zbieżności - przerywamy pętlę i NIE
       // domykamy na dno. onScrollHandler ustawił już pinned=false na podstawie
       // jego pozycji, więc zostaje tam gdzie przewinął. Obsługuje to tylko
       // najnowsza generacja (starsze wyszły wyżej na checku generacji).
@@ -462,7 +462,7 @@ export function createVirtualList(host, opts) {
       }
 
       if (!converged) {
-        // Bezpiecznik zadziałał — coś oscyluje subpikselowo. Ostrzegamy raz.
+        // Bezpiecznik zadziałał - coś oscyluje subpikselowo. Ostrzegamy raz.
         console.warn('virtual-list: scrollToBottom nie zbiegło w', SAFETY_CAP, 'przebiegach');
       }
 
@@ -473,7 +473,7 @@ export function createVirtualList(host, opts) {
       pinned = true;
       lastRenderRange = { start: -1, end: -1 };
       render();
-      // Zeruj wspólną flagę tylko jeśli wciąż jesteśmy najnowszą generacją —
+      // Zeruj wspólną flagę tylko jeśli wciąż jesteśmy najnowszą generacją -
       // w trakcie tego stepu mogło wystartować nowsze scrollToBottom().
       if (myGen === scrollToBottomGen) scrollToBottomActive = false;
     };
@@ -482,7 +482,7 @@ export function createVirtualList(host, opts) {
 
   // Incremental tail update: only the last item changed (streaming case).
   // Patchuje `innerHTML` istniejacego `.vlist-item[data-vidx=lastIdx]` zamiast
-  // przepisywac caly viewport.innerHTML — przy streaming LLM (100-250 tok/s)
+  // przepisywac caly viewport.innerHTML - przy streaming LLM (100-250 tok/s)
   // render calego viewport co klatke powodowal skoki UI. Pelny render robimy
   // tylko gdy item spadl poza widoczny zakres (musi pojawic sie od nowa).
   function updateTail() {
@@ -498,7 +498,7 @@ export function createVirtualList(host, opts) {
       existing.innerHTML = renderItem(lastIdx, items[lastIdx]);
       if (measureHeights) {
         // Tani patch treści zrobiliśmy synchronicznie powyżej (co token). Drogi
-        // odczyt offsetHeight wymusza layout — robienie go co token przy 100-250
+        // odczyt offsetHeight wymusza layout - robienie go co token przy 100-250
         // tok/s daje per-token layout thrash i jank na main-thread. Dlatego pomiar
         // realnej wysokości, korektę cache, pin-scroll i ewentualny re-render
         // KOALESCUJEMY do JEDNEJ klatki rAF: niezależnie ile tokenów wpadnie między
@@ -508,13 +508,13 @@ export function createVirtualList(host, opts) {
           tailMeasureRaf = requestAnimationFrame(() => {
             tailMeasureRaf = null;
             // Stan mógł się zmienić między zaplanowaniem a wykonaniem klatki
-            // (kolejne tokeny, setItems, przebudowa listy) — przeliczamy aktualny
+            // (kolejne tokeny, setItems, przebudowa listy) - przeliczamy aktualny
             // ogon zamiast domykać na nieaktualnym lastIdx/prevH.
             const curLen = items.length;
             if (curLen === 0) return;
             const curIdx = curLen - 1;
             // el z gałęzi synchronicznej mógł wypaść z zakresu / lista mogła się
-            // przebudować — pobieramy świeży węzeł. Brak węzła → nie czytamy
+            // przebudować - pobieramy świeży węzeł. Brak węzła → nie czytamy
             // martwego DOM, tylko wymuszamy render dolnego okna (po pinie).
             const el = viewport.querySelector(`[data-vidx="${curIdx}"]`);
             if (!el) {
@@ -524,7 +524,7 @@ export function createVirtualList(host, opts) {
               return;
             }
             // Zerujemy min-height, by offsetHeight oddał też SKURCZENIE treści
-            // (koniec streamingu, zwinięty <think>) — inaczej min-height = stara
+            // (koniec streamingu, zwinięty <think>) - inaczej min-height = stara
             // wysokość trzymałby zawyżony pomiar i spacer zostałby za duży.
             el.style.minHeight = '0px';
             const realH = el.offsetHeight;
@@ -537,11 +537,11 @@ export function createVirtualList(host, opts) {
             }
             // Pin: skacz na dno, a następnie wymuś render dolnego okna W TEJ SAMEJ
             // klatce. setScrollTop oznacza zdarzenie scroll jako programowe, więc
-            // onScrollHandler je zignoruje i sam z siebie nie przeliczy zakresu —
+            // onScrollHandler je zignoruje i sam z siebie nie przeliczy zakresu -
             // bez tego renderu skurczenie ogona zostawiałoby pustą dziurę na górze
             // dolnego viewportu do następnego user-scrolla. Render PO setScrollTop,
             // by zakres policzył się na dolnym scrollTop. Render w tym callbacku
-            // korzysta z osobnego rafId (scroll/render) — nie planuje kolejnego
+            // korzysta z osobnego rafId (scroll/render) - nie planuje kolejnego
             // tail-rAF, więc nie powstaje pętla.
             // render() skips an unchanged range on its own, so the settled rows
             // (and a text selection inside them) survive a token; only a window
@@ -554,7 +554,7 @@ export function createVirtualList(host, opts) {
         }
       } else {
         // Bez pomiaru (meeting): aktualizuj wysokość z estymaty getItemHeight jak
-        // w oryginale — bez rAF, bez odczytu layoutu.
+        // w oryginale - bez rAF, bez odczytu layoutu.
         const estH = getItemHeight(lastIdx, items[lastIdx]);
         if (estH !== prevH) {
           heightCache[lastIdx] = estH;
@@ -567,7 +567,7 @@ export function createVirtualList(host, opts) {
       return;
     }
 
-    // Item poza widocznym zakresem — pelny render (pomiar w render() skoryguje
+    // Item poza widocznym zakresem - pelny render (pomiar w render() skoryguje
     // realną wysokość, gdy item wejdzie w viewport).
     const estH = getItemHeight(lastIdx, items[lastIdx]);
     if (estH !== prevH) {
@@ -578,7 +578,7 @@ export function createVirtualList(host, opts) {
     }
     // Gdy przypięte do dna: najpierw skacz na dno, DOPIERO potem renderuj.
     // setScrollTop oznacza następne zdarzenie scroll jako programowe, więc
-    // onScrollHandler je zignoruje — gdyby render() poszedł przed skokiem,
+    // onScrollHandler je zignoruje - gdyby render() poszedł przed skokiem,
     // policzyłby zakres na starym (górnym) scrollTop i ogon zostałby pusty,
     // dopóki user sam nie zascrolluje. Render po skoku liczy zakres na nowym
     // (dolnym) scrollTop i od razu rysuje dolne okno z ogonem.

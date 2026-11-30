@@ -24,7 +24,7 @@ use crate::native::{NativeError, NativeLayout};
 pub use llama_cpp_sys_2 as sys;
 
 pub const ENGINE_ID: &str = "llama-cpp";
-// 0 = pelny kontekst modelu. Rozwiazywane przy ladowaniu z naglowka GGUF —
+// 0 = pelny kontekst modelu. Rozwiazywane przy ladowaniu z naglowka GGUF -
 // zadna stala nie moze byc mniejsza od tego, co model faktycznie uniesie.
 pub const DEFAULT_CTX_SIZE: u32 = 0;
 pub const DEFAULT_GPU_LAYERS: u32 = 99;
@@ -346,7 +346,7 @@ impl LlamaLoadConfig {
         if let Some(value) = read("batch_size").and_then(|v| v.as_u64()) {
             config.batch_size = value as u32;
         }
-        // 0 = auto (silnik dobiera sam) — parametr deployu wystawia 0 jako
+        // 0 = auto (silnik dobiera sam) - parametr deployu wystawia 0 jako
         // wartosc domyslna, a llama.cpp nie umie startowac z zerem watkow.
         config.threads = read("threads")
             .and_then(|v| v.as_u64())
@@ -420,7 +420,7 @@ pub fn inspect_gguf(path: &Path) -> Result<LlamaGgufInfo, LlamaError> {
     let version = read_u32(&mut file)?;
     if version < 2 {
         return Err(LlamaError::InvalidGguf(format!(
-            "nieobslugiwana wersja GGUF {version}"
+            "nieobsługiwana wersja GGUF {version}"
         )));
     }
 
@@ -573,12 +573,12 @@ pub enum LlamaError {
     DecodeFailed(i32),
     #[error("prompt jest pusty po tokenizacji")]
     EmptyPrompt,
-    #[error("prompt ma {prompt_tokens} tokenow i przekracza kontekst {context_tokens}")]
+    #[error("prompt ma {prompt_tokens} tokenów i przekracza kontekst {context_tokens}")]
     PromptTooLong {
         prompt_tokens: usize,
         context_tokens: usize,
     },
-    #[error("batch llama.cpp przekroczyl pojemnosc {capacity}")]
+    #[error("batch llama.cpp przekroczył pojemność {capacity}")]
     BatchCapacityExceeded { capacity: i32 },
     #[error("model nie wspiera embeddingów")]
     EmbeddingsUnsupported,
@@ -613,7 +613,7 @@ impl LlamaRuntime {
         params.load_mtp = config.load_mtp;
         // tensor_split przekazujemy jako surowy wskaźnik do FFI, więc wektor MUSI
         // żyć aż do końca llama_model_load_from_file. `tensor_split` jest tu lokalną
-        // zmienną i nie jest dropowany przed loadem. Waga 0.0 wyklucza kartę —
+        // zmienną i nie jest dropowany przed loadem. Waga 0.0 wyklucza kartę -
         // bez tego embedded llama.cpp rozkładałby model na WSZYSTKIE karty mimo
         // ustawionego main_gpu (CUDA_VISIBLE_DEVICES nie działa w jednym procesie).
         let tensor_split = config.tensor_split.clone();
@@ -1170,8 +1170,8 @@ fn detect_quantization(path: &Path) -> Option<String> {
 /// Grammar that constrains generation once a trigger appears in the output.
 ///
 /// Tool calls are the reason this exists. Told only in prose to answer with
-/// `<tool_call>{...}</tool_call>`, a model produces near-misses constantly —
-/// a missing closing tag, one brace too many, a foreign tag syntax — and every
+/// `<tool_call>{...}</tool_call>`, a model produces near-misses constantly -
+/// a missing closing tag, one brace too many, a foreign tag syntax - and every
 /// one of those is a call that never runs. A grammar makes the malformed
 /// version unreachable: the sampler will not emit a token the grammar forbids.
 ///
@@ -1186,8 +1186,8 @@ pub struct GrammarSpec {
     pub root: String,
     /// Regex patterns that switch the grammar on. Each MUST contain a capture
     /// group: llama.cpp feeds the grammar the contents of that group, not the
-    /// whole output. Without one it hands over everything generated so far —
-    /// prose included — and the grammar rejects it on the first character,
+    /// whole output. Without one it hands over everything generated so far -
+    /// prose included - and the grammar rejects it on the first character,
     /// which llama.cpp reports by throwing a C++ exception that terminates the
     /// process.
     pub triggers: Vec<String>,
@@ -1354,7 +1354,7 @@ pub(crate) fn token_to_piece_with_model(
     decoder: &mut encoding_rs::Decoder,
 ) -> String {
     let vocab = unsafe { sys::llama_model_get_vocab(model) };
-    // c_char = i8 (x86_64) / u8 (aarch64) — patrz model_meta_string.
+    // c_char = i8 (x86_64) / u8 (aarch64) - patrz model_meta_string.
     let mut buf = vec![0 as std::os::raw::c_char; 256];
     let mut n = unsafe {
         sys::llama_token_to_piece(vocab, token, buf.as_mut_ptr(), buf.len() as i32, 0, false)
@@ -1426,7 +1426,7 @@ fn read_gguf_string(read: &mut impl Read) -> Result<String, LlamaError> {
     let len = read_u64(read)?;
     if len > 16 * 1024 * 1024 {
         return Err(LlamaError::InvalidGguf(format!(
-            "za dlugi string metadata: {len} bajtow"
+            "za długi string metadata: {len} bajtów"
         )));
     }
     let mut buf = vec![0_u8; len as usize];
@@ -1475,14 +1475,14 @@ fn skip_gguf_array(
                 GGUF_TYPE_U64 | GGUF_TYPE_I64 | GGUF_TYPE_F64 => 8,
                 _ => {
                     return Err(LlamaError::InvalidGguf(format!(
-                        "nieobslugiwany typ tablicy metadata {other}"
+                        "nieobsługiwany typ tablicy metadata {other}"
                     )));
                 }
             };
             seek_forward(
                 reader,
                 len.checked_mul(item_size).ok_or_else(|| {
-                    LlamaError::InvalidGguf("przepelnienie rozmiaru tablicy".to_string())
+                    LlamaError::InvalidGguf("przepełnienie rozmiaru tablicy".to_string())
                 })?,
             )
         }
@@ -1491,7 +1491,7 @@ fn skip_gguf_array(
 
 fn seek_forward(reader: &mut impl Seek, bytes: u64) -> Result<(), LlamaError> {
     let offset = i64::try_from(bytes)
-        .map_err(|_| LlamaError::InvalidGguf("za duzy offset metadata".to_string()))?;
+        .map_err(|_| LlamaError::InvalidGguf("za duży offset metadata".to_string()))?;
     reader.seek(SeekFrom::Current(offset))?;
     Ok(())
 }

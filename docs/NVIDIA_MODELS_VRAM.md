@@ -1,4 +1,4 @@
-# Realne zużycie VRAM — modele NVIDIA / NeMo Retriever
+# Realne zużycie VRAM - modele NVIDIA / NeMo Retriever
 
 Pomiary wykonane na **hazai** (RTX 3090, 24 GB), deploy przez dashboard (Docker,
 pin na pojedynczą kartę), odczyt `nvidia-smi` po załadowaniu modelu oraz wagi z
@@ -6,13 +6,13 @@ logów silnika.
 
 ## Jak czytać liczby
 
-- **Wagi** — faktyczny rozmiar wag w VRAM (z logu vLLM `Model loading took …`).
+- **Wagi** - faktyczny rozmiar wag w VRAM (z logu vLLM `Model loading took …`).
   To twarde minimum, żeby model się załadował.
-- **`nvidia-smi`** — pełna alokacja procesu po starcie.
+- **`nvidia-smi`** - pełna alokacja procesu po starcie.
   - Silniki **vLLM dla czatu/VLM** rezerwują KV-cache do `gpu_memory_utilization`
     × VRAM karty, więc na pustej karcie 24 GB potrafią zająć ~19–22 GB
     **niezależnie od rozmiaru wag**. Liczba `nvidia-smi` to NIE zapotrzebowanie
-    modelu — to KV-cache skalujący się z kontekstem i równoległością. Planuj wg
+    modelu - to KV-cache skalujący się z kontekstem i równoległością. Planuj wg
     kolumny *Wagi* + zapas na KV-cache pod swój kontekst.
   - Silniki **embeddings/rerank** (vLLM pooling) NIE alokują KV-cache → `smi`
     ≈ wagi + narzut.
@@ -26,11 +26,11 @@ logów silnika.
 | nemotron-embed-vl | llama-nemotron-embed-vl-1b-v2 | vLLM (embed) | **3.13 GiB** | ~4.3 GB | multimodalny |
 | nemotron-rerank | llama-nemotron-rerank-1b-v2 | vLLM (score) | **2.32 GiB** | ~3.6 GB | |
 | nemotron-rerank-vl | llama-nemotron-rerank-vl-1b-v2 | vLLM (score) | **3.13 GiB** | ~4.3 GB | multimodalny |
-| nemotron-ocr | nemotron-ocr-v1 | torch (custom) | — | **~1.0 GB** | detector+recognizer+relational |
-| nemotron-page-elements | nemotron-page-elements-v3 | YOLOX-L (torch) | — | **~0.8 GB** | |
-| nemotron-table-structure | nemotron-table-structure-v1 | YOLOX-L (torch) | — | ~0.8 GB | ten sam backbone co page-elements |
-| nemotron-graphic-elements | nemotron-graphic-elements-v1 | YOLOX-L (torch) | — | ~0.8 GB | ten sam backbone |
-| nemotron-parse | NVIDIA-Nemotron-Parse-v1.2 | transformers VLM | — | **~2.1 GB** | C-RADIO ViT-H + mBART 885M |
+| nemotron-ocr | nemotron-ocr-v1 | torch (custom) | - | **~1.0 GB** | detector+recognizer+relational |
+| nemotron-page-elements | nemotron-page-elements-v3 | YOLOX-L (torch) | - | **~0.8 GB** | |
+| nemotron-table-structure | nemotron-table-structure-v1 | YOLOX-L (torch) | - | ~0.8 GB | ten sam backbone co page-elements |
+| nemotron-graphic-elements | nemotron-graphic-elements-v1 | YOLOX-L (torch) | - | ~0.8 GB | ten sam backbone |
+| nemotron-parse | NVIDIA-Nemotron-Parse-v1.2 | transformers VLM | - | **~2.1 GB** | C-RADIO ViT-H + mBART 885M |
 | granite-vision | granite-vision-3.3-2b | vLLM | **5.54 GiB** | do ~22 GB | `smi` = KV-cache do util |
 | vllm (chat) | Qwen3.5-0.8B | vLLM | **1.72 GiB** | do ~19 GB | `smi` = KV-cache do util |
 
@@ -53,12 +53,12 @@ Każdy z powyższych jest wystawiany przez tentaflow-core po HTTP z kluczem API
 (`Authorization: Bearer`) i uprawnieniem per-model (klucz `general` + scope na
 model). Trasy:
 
-- `POST /v1/chat/completions` — LLM i VLM (chat + obraz): vllm, granite-vision,
+- `POST /v1/chat/completions` - LLM i VLM (chat + obraz): vllm, granite-vision,
   qwen3-vl, **nemotron-parse** (kontrakt NVIDIA nemoretriever-parse).
-- `POST /v1/embeddings` — nemotron-embed / embed-vl.
-- `POST /v1/rerank` — reranking w stylu Cohere/Jina (vLLM).
-- `POST /v1/ranking` — **kontrakt NVIDIA NeMo Retriever** (`query`/`passages` →
+- `POST /v1/embeddings` - nemotron-embed / embed-vl.
+- `POST /v1/rerank` - reranking w stylu Cohere/Jina (vLLM).
+- `POST /v1/ranking` - **kontrakt NVIDIA NeMo Retriever** (`query`/`passages` →
   `rankings`/`logit`); Core tłumaczy na `/v1/rerank` backendu.
-- `POST /v1/infer` — **kontrakt NVIDIA NIM** dla OCR i detektorów: nemotron-ocr,
+- `POST /v1/infer` - **kontrakt NVIDIA NIM** dla OCR i detektorów: nemotron-ocr,
   paddle-ocr (`text_detections`), nemotron-page-elements / table-structure /
   graphic-elements (`bounding_boxes` po klasach).

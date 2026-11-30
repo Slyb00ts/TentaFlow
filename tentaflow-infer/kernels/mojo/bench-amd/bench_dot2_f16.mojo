@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_dot2_f16.mojo
-# Opis: Sprawdza poprawność i mierzy pułap `v_dot2_f32_f16` na RDNA — dźwignię
+# Opis: Sprawdza poprawność i mierzy pułap `v_dot2_f32_f16` na RDNA - dźwignię
 #       prefillu f16 na kartach bez jednostki macierzowej.
 # Przykład: pixi run mojo run -I . bench-amd/bench_dot2_f16.mojo
 # =============================================================================
@@ -35,7 +35,7 @@ def dot2_exact(dst: UnsafePointer[Float32, MutAnyOrigin]):
         )
 
 
-# Osiem niezaleznych lancuchow akumulacji — to jest jednoczesnie wymaganie
+# Osiem niezaleznych lancuchow akumulacji - to jest jednoczesnie wymaganie
 # projektowe dla kerneli GEMM na RDNA2: mniej niz osiem akumulatorow na watek
 # nie wyciagnie z karty wiecej niz polowy pulapu.
 comptime CHAINS = 8
@@ -77,7 +77,7 @@ def main() raises:
                 )
     # RDNA2 liczy te przypadki dokładnie, RDNA3 mija się o 1 ULP na przypadku 1
     # (-24.0000019 zamiast -24). To WŁAŚCIWOŚĆ instrukcji na gfx11, nie usterka
-    # helpera — `v_fma_mix_f32` daje tam wynik dokładny, ale kosztuje dwie
+    # helpera - `v_fma_mix_f32` daje tam wynik dokładny, ale kosztuje dwie
     # instrukcje. Raportujemy zamiast przerywać, żeby pomiar pułapu był
     # wykonalny na obu rodzinach.
     if inexact == 0:

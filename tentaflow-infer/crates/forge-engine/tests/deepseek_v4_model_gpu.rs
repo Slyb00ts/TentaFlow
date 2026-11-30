@@ -1,10 +1,10 @@
-// ===== File: deepseek_v4_model_gpu.rs — złożenie przebiegu modelu na GPU =====
+// ===== File: deepseek_v4_model_gpu.rs - złożenie przebiegu modelu na GPU =====
 //
 // Sprawdza to, czego nie widzą testy pojedynczych bloków: embedding rozdzielony
 // na kopie strumienia, przejście przez warstwy z aktualizacją stanu, głowa z
 // własną redukcją i logity ostatniej pozycji.
 //
-// Model jest obcięty do kilku warstw, bo pełny ma 157 GB — ale jest to poprawny
+// Model jest obcięty do kilku warstw, bo pełny ma 157 GB - ale jest to poprawny
 // model o mniejszej liczbie warstw, więc ścieżka wykonania jest ta sama.
 
 use std::path::PathBuf;
@@ -159,7 +159,7 @@ fn model_prefill_produces_finite_logits() {
         "logity zawierają wartości nieskończone lub NaN"
     );
     // Rozkład zdegenerowany (same zera, albo jedna wartość) oznacza, że coś po
-    // drodze wyzerowało stan — a to przeszłoby test na samą skończoność.
+    // drodze wyzerowało stan - a to przeszłoby test na samą skończoność.
     let max = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let min = logits.iter().cloned().fold(f32::INFINITY, f32::min);
     assert!(

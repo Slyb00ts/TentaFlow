@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: addons/sharepoint-rag/Cargo.toml
-# Opis: Definicja crate'a addonu SharePoint RAG — kompilacja do WASM (cdylib).
+# Opis: Definicja crate'a addonu SharePoint RAG - kompilacja do WASM (cdylib).
 # =============================================================================
 
 [package]

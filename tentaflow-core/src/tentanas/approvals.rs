@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/approvals.rs — the second pair of eyes (plan-02 §5.10).
+// File: tentanas/approvals.rs - the second pair of eyes (plan-02 §5.10).
 //       A red-path operation (destroy pool, lift a snapshot's protection,
 //       delete a share that holds data, overwrite the configuration) does not
 //       run when it is requested: it is PARKED in `tentanas.db` with a TTL,
@@ -47,7 +47,7 @@ pub const OP_ELASTIC_MOVER: &str = "elastic_mover";
 /// the parity checkpoint says it should hold.
 pub const OP_ELASTIC_FIX: &str = "elastic_fix";
 /// Adding a data disk to a live array. The disk is formatted before it joins,
-/// so this destroys whatever was on it — the same blast radius as one disk of
+/// so this destroys whatever was on it - the same blast radius as one disk of
 /// a create.
 pub const OP_ELASTIC_ADD_DISK: &str = "elastic_add_disk";
 /// Undoing an unfinished add of a data disk. It ERASES the filesystem that
@@ -56,19 +56,19 @@ pub const OP_ELASTIC_ADD_DISK: &str = "elastic_add_disk";
 pub const OP_ELASTIC_ADD_DISK_ABORT: &str = "elastic_add_disk_abort";
 /// DORMANT: disk replacement is withdrawn (round 4), the dispatch handler
 /// refuses the request before anything is parked, and this operation therefore
-/// cannot appear in the queue — which is why the UI's label allowlist
+/// cannot appear in the queue - which is why the UI's label allowlist
 /// (`approvals.js`) deliberately does not carry it.
 ///
 /// Replacing one data disk and rebuilding the array onto it. The replacement
 /// is FORMATTED and a whole disk is written from parity, so it carries the
-/// blast radius of an add and of a repair at once — and it is the operation
+/// blast radius of an add and of a repair at once - and it is the operation
 /// whose truth an admin is least likely to know without being told: a rebuild
 /// restores the disk to its state at the last sync.
 pub const OP_ELASTIC_REPLACE_DISK: &str = "elastic_replace_disk";
 /// Dissolving the array.
 ///
-/// It joins the four-eyes list even though it is REVERSIBLE — the disks keep
-/// their filesystems and the array import takes the array back — because what
+/// It joins the four-eyes list even though it is REVERSIBLE - the disks keep
+/// their filesystems and the array import takes the array back - because what
 /// is at stake is not the bytes: dissolving is what takes an array's shares
 /// off every client at once, and it is the one operation that lets the addon be
 /// uninstalled (`db::block_elastic_teardown` refuses while any array row
@@ -83,7 +83,7 @@ pub const OP_ELASTIC_DESTROY: &str = "elastic_destroy";
 /// Its own operation rather than the per-kind ones above, because what is
 /// approved here is not the run: approving `elastic_mover` and getting a saved
 /// schedule instead of a mover would make the audit row say something that did
-/// not happen. It is a red path all the same — a schedule is a cheaper door to
+/// not happen. It is a red path all the same - a schedule is a cheaper door to
 /// exactly the privileged work the per-kind operations guard, deferred and
 /// repeating, so one admin alone must not be able to arm one.
 pub const OP_ELASTIC_SCHEDULE: &str = "elastic_schedule";
@@ -100,13 +100,13 @@ pub const OP_SHARING_STOP: &str = "sharing_stop";
 /// that a forgotten request cannot be approved next month.
 pub const DEFAULT_TTL_HOURS: u32 = 24;
 
-/// The switch, in the instance's synced `addon_config` — per fleet (§5.10),
-/// because `tentanas.db` is per node — and PER ORGANISATION under
+/// The switch, in the instance's synced `addon_config` - per fleet (§5.10),
+/// because `tentanas.db` is per node - and PER ORGANISATION under
 /// `__nas_four_eyes/<org_id>`.
 ///
 /// WHY per organisation: TentaNas is ONE instance per node shared by every
 /// tenant, and `addon_config` is keyed by that instance alone. One key for
-/// everybody let an admin of org B switch four eyes OFF for org A — the
+/// everybody let an admin of org B switch four eyes OFF for org A - the
 /// second pair of eyes guarding A's Elastic destroy would then be whatever B
 /// decided. The admins who can approve are already counted per organisation
 /// (`approver_ids`), so the switch they are the second pair for is too.
@@ -116,7 +116,7 @@ const SETTINGS_KEY: &str = "__nas_four_eyes";
 const PERM_ADMIN: &str = "nas.admin";
 
 /// Four eyes is on by default as soon as a second admin exists to be the
-/// second pair — a single-admin fleet would only be locking itself out.
+/// second pair - a single-admin fleet would only be locking itself out.
 pub fn default_enabled(admin_count: u32) -> bool {
     admin_count >= 2
 }
@@ -142,7 +142,7 @@ pub enum ApprovalError {
     NotFound,
     /// The author may never approve their own request (§5.10).
     OwnRequest,
-    /// Already approved, rejected or expired — nothing left to decide.
+    /// Already approved, rejected or expired - nothing left to decide.
     Closed(String),
     /// The TTL passed; the row is closed as expired by the same call.
     Expired,
@@ -187,7 +187,7 @@ fn settings_key(org_id: &str) -> String {
 
 fn stored(main_db: &DbPool, org_id: &str, addon_id: &str) -> Option<StoredSettings> {
     // The prefixed read strips the prefix from every key it returns, so asking
-    // for the organisation's whole key back comes with an EMPTY remainder —
+    // for the organisation's whole key back comes with an EMPTY remainder -
     // that row is the one, and any other is a longer key that merely starts
     // the same way (`org-a` must not read `org-ab`'s switch).
     //
@@ -202,7 +202,7 @@ fn stored(main_db: &DbPool, org_id: &str, addon_id: &str) -> Option<StoredSettin
 }
 
 /// Admins who could approve: org Admins of this org that also hold
-/// `nas.admin` on the instance — exactly the pair of checks `gate_admin`
+/// `nas.admin` on the instance - exactly the pair of checks `gate_admin`
 /// makes, read from the live membership rather than from a stored number.
 pub fn approver_ids(
     main_db: &DbPool,
@@ -275,7 +275,7 @@ pub fn required(a: &Actor<'_>) -> bool {
     settings(a.main_db, a.checker, a.org_id, a.addon_id).enabled
 }
 
-/// Whether a SECOND pair of eyes exists on this fleet at all — two or more
+/// Whether a SECOND pair of eyes exists on this fleet at all - two or more
 /// admins who could approve, counted from the live membership.
 ///
 /// This is not the four-eyes switch: lifting a snapshot protection ignores the
@@ -284,7 +284,7 @@ pub fn required(a: &Actor<'_>) -> bool {
 /// ruling of 2026-09-03: with FEWER than two admins there is nobody to be the
 /// second pair, so the release runs as an ordinary red path (retype + sudo)
 /// instead of a protected snapshot becoming unremovable forever and the pool
-/// having no way out of the GUI. Server-side by construction — the count comes
+/// having no way out of the GUI. Server-side by construction - the count comes
 /// from `approver_ids`, never from the client.
 pub fn second_pair_available(a: &Actor<'_>) -> bool {
     default_enabled(approver_ids(a.main_db, a.checker, a.org_id, a.addon_id).len() as u32)
@@ -294,8 +294,8 @@ pub fn second_pair_available(a: &Actor<'_>) -> bool {
 /// node's own pipeline (§5.9) so the pending operation reaches whoever is
 /// watching alerts rather than only whoever opens the Tasks tab.
 ///
-/// The payload is stored WITHOUT its sudo password — a password never reaches
-/// disk (§3.4) — so the approver supplies their own when the operation runs.
+/// The payload is stored WITHOUT its sudo password - a password never reaches
+/// disk (§3.4) - so the approver supplies their own when the operation runs.
 ///
 /// `detail` is what the approver decides on, in both forms (`CodedText`): the
 /// code the approver's screen words in the approver's language, and the
@@ -313,8 +313,8 @@ pub fn park(
 
 /// `park` for a subject that is not its own name: `subject` is stored (the
 /// request, the alert's `subject` parameter) and resolved at the read
-/// boundary, while the alert's English title — forwarded to syslog and
-/// webhooks as written — names `shown_subject`, or no subject when it is
+/// boundary, while the alert's English title - forwarded to syslog and
+/// webhooks as written - names `shown_subject`, or no subject when it is
 /// empty. A config import from an export without a node name stores the
 /// node's id; its title must never carry it (owner's rule: no ids).
 pub fn park_shown(
@@ -366,7 +366,7 @@ pub fn park_shown(
 
 /// Takes one pending operation for execution. Returns the row (with the
 /// request to replay) only when this caller is allowed to release it and the
-/// row was still pending — which is what makes the execution happen once.
+/// row was still pending - which is what makes the execution happen once.
 pub fn claim(a: &Actor<'_>, request_id: &str) -> Result<store::ApprovalRow, ApprovalError> {
     let mut row = load(a, request_id)?;
     if row.approval.requested_by == a.user_id {
@@ -421,7 +421,7 @@ pub fn reject(
 
 /// The pending sharing stops parked in OTHER organisations on this node
 /// (critic wave 10, R2-2). A stop blocks the whole node, so a platform admin
-/// of any organisation must be able to see one and reject it — but not read
+/// of any organisation must be able to see one and reject it - but not read
 /// it: the row carries the node only, with a neutral coded detail; the
 /// author, the other organisation's share names and the payload stay out.
 pub fn foreign_pending_stops(a: &Actor<'_>) -> Result<Vec<NasPendingApproval>> {
@@ -444,7 +444,7 @@ pub fn foreign_pending_stops(a: &Actor<'_>) -> Result<Vec<NasPendingApproval>> {
         .collect())
 }
 
-/// Rejects a pending sharing stop parked in ANOTHER organisation — the
+/// Rejects a pending sharing stop parked in ANOTHER organisation - the
 /// only foreign request anyone may decide, and only by rejecting it. The
 /// caller's platform role is the dispatcher's check.
 pub fn reject_foreign_stop(a: &Actor<'_>, request_id: &str, note: &str) -> Result<NasPendingApproval, ApprovalError> {
@@ -480,7 +480,7 @@ pub fn finish(a: &Actor<'_>, request_id: &str, job_id: Option<&str>) {
 
 /// Closes every parked operation whose TTL has passed. Runs from the schedule
 /// loop and from every list read, so an expired operation is expired whether
-/// or not anybody is looking — and it is never executed afterwards, because
+/// or not anybody is looking - and it is never executed afterwards, because
 /// `claim` only accepts a row that is still 'pending'.
 pub fn expire_due(main_db: &DbPool, nas_db: &DbPool, node_id: &str) -> Vec<NasPendingApproval> {
     let now = store::now();
@@ -511,20 +511,20 @@ pub fn expire_due(main_db: &DbPool, nas_db: &DbPool, node_id: &str) -> Vec<NasPe
     closed
 }
 
-/// Whether `row` is a request of the caller's organisation — the ONLY
+/// Whether `row` is a request of the caller's organisation - the ONLY
 /// requests a caller may see or decide.
 ///
 /// WHY: `tentanas.db` is one per node and shared by every tenant on it, so
 /// `nas_pending_approvals` holds every organisation's parked requests. Without
 /// this an admin of org B saw org A's queue (array names, author) and could
-/// APPROVE org A's parked Elastic destroy — replayed, moreover, under B's own
+/// APPROVE org A's parked Elastic destroy - replayed, moreover, under B's own
 /// request context. An empty caller org matches nothing, so a request with no
 /// real tenant can never see rows whose owner was recorded as empty.
 fn is_callers(a: &Actor<'_>, row: &store::ApprovalRow) -> bool {
     !a.org_id.is_empty() && row.org_id == a.org_id
 }
 
-/// The list the Tasks tab shows — the caller's organisation's requests only —
+/// The list the Tasks tab shows - the caller's organisation's requests only -
 /// with `is_own_request` resolved for the caller so the dashboard can grey out
 /// its own approve button; the node refuses it either way.
 pub fn list(a: &Actor<'_>, include_closed: bool) -> Result<Vec<NasPendingApproval>> {
@@ -541,7 +541,7 @@ pub fn list(a: &Actor<'_>, include_closed: bool) -> Result<Vec<NasPendingApprova
 }
 
 /// The stored request, decoded. A row whose payload no longer parses belongs
-/// to a build that spoke a different wire — refusing to execute it is the only
+/// to a build that spoke a different wire - refusing to execute it is the only
 /// safe answer for a red path.
 pub fn stored_payload(row: &store::ApprovalRow) -> Result<TentaNasPayload> {
     serde_json::from_str(&row.payload_json)
@@ -550,8 +550,8 @@ pub fn stored_payload(row: &store::ApprovalRow) -> Result<TentaNasPayload> {
 
 /// The caller's pending request `request_id`.
 ///
-/// Another organisation's request is `NotFound` — the very answer an id that
-/// does not exist gets — and that check comes BEFORE the status and the TTL:
+/// Another organisation's request is `NotFound` - the very answer an id that
+/// does not exist gets - and that check comes BEFORE the status and the TTL:
 /// "already approved" or "expired" about a row the caller may not see would
 /// confirm it exists and leak how it ended. Nor does it run the expiry sweep
 /// on the caller's behalf, so the answer takes the same path as a missing id.
@@ -581,7 +581,7 @@ fn approval_alert_text(operation: &str, subject: &str, shown_subject: &str, deta
         .param("subject", subject)
 }
 
-/// The English title of a parked request's alert, naming `shown_subject` —
+/// The English title of a parked request's alert, naming `shown_subject` -
 /// or, when it is empty, the operation alone. Also what the read boundary
 /// rewrites a config import's stored title to once it has resolved the node
 /// (`dispatch::tentanas::alerts_list`).
@@ -795,7 +795,7 @@ mod tests {
 
         /// A SECOND tenant on the same node: its own organisation, whose
         /// `admins` are org Admins holding `nas.admin` on the one shared
-        /// instance — exactly what makes them approvers in their own org.
+        /// instance - exactly what makes them approvers in their own org.
         fn second_org(&self, admins: &[&str]) -> String {
             let org = crate::services::org::repo::create_organization(
                 &self.main, "Beta", "beta", None, None, None, None,
@@ -818,7 +818,7 @@ mod tests {
     }
 
     /// One org with `admins` as org Admins holding `nas.admin` and `members`
-    /// as plain members (org_viewer) holding the same grant — the grant alone
+    /// as plain members (org_viewer) holding the same grant - the grant alone
     /// must not make an approver.
     fn fixture(admins: &[&str], members: &[&str]) -> Fixture {
         let (dir, main) = main_pool();
@@ -954,7 +954,7 @@ mod tests {
 
         let claimed = claim(&f.actor("u-piotr"), &parked.request_id).expect("claim");
         assert_eq!(claimed.approval.decided_by.as_deref(), Some("u-piotr"));
-        // The stored request is the one to replay — without the author's
+        // The stored request is the one to replay - without the author's
         // password, which never reached the database.
         match stored_payload(&claimed).expect("payload") {
             TentaNasPayload::PoolDestroyRequest {
@@ -1049,7 +1049,7 @@ mod tests {
 
         finish(&f.actor("u-piotr"), &parked.request_id, Some("job-1"));
 
-        // A second claim — a retry, or a second admin in another tab — finds
+        // A second claim - a retry, or a second admin in another tab - finds
         // nothing to execute.
         assert_eq!(
             claim(&f.actor("u-piotr"), &parked.request_id).unwrap_err(),
@@ -1115,7 +1115,7 @@ mod tests {
         assert!(open.is_empty());
         let all = list(&f.actor("u-piotr"), true).expect("list");
         assert_eq!(all[0].status, "expired");
-        assert_eq!(all[0].decided_by, None, "nobody decided — the clock did");
+        assert_eq!(all[0].decided_by, None, "nobody decided - the clock did");
 
         // And the approval is refused afterwards, so nothing executes late.
         assert_eq!(
@@ -1166,7 +1166,7 @@ mod tests {
 
     /// Wave-4 round-2 critic M-B: a config import from an export without a
     /// node name is stored under the node's id, and the alert's English
-    /// title — forwarded as written, and the screens' tooltip — read "a
+    /// title - forwarded as written, and the screens' tooltip - read "a
     /// red-path operation on '<64 hex>' …". The title names what the caller
     /// resolved, or no subject; the id stays only in the stored parameter,
     /// which the read boundary resolves.
@@ -1190,11 +1190,11 @@ mod tests {
         assert_eq!(title_of("helios"), "a red-path operation on 'helios' waits for a second admin");
     }
 
-    /// §5.10: a protection comes off through exactly TWO doors — the approval
+    /// §5.10: a protection comes off through exactly TWO doors - the approval
     /// executor, and the single-admin red path the owner ruled on 2026-09-03,
     /// which only runs when `second_pair_available` says no second admin
     /// exists. The mistake this guards against is a THIRD call site, which no
-    /// runtime test can see — so the invariant is checked against the crate's
+    /// runtime test can see - so the invariant is checked against the crate's
     /// own source.
     #[test]
     fn nothing_outside_the_two_release_doors_can_lift_a_protection() {
@@ -1261,7 +1261,7 @@ mod tests {
         );
     }
 
-    /// Every `.rs` file under `src`, as (path relative to `src`, contents) —
+    /// Every `.rs` file under `src`, as (path relative to `src`, contents) -
     /// except this one, whose test above quotes the very names it looks for.
     fn collect_rs(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1334,7 +1334,7 @@ mod tests {
     }
 
     /// TentaNas is one instance and one `tentanas.db` per node, shared by
-    /// every organisation on it. Org B's admins are real approvers — in B —
+    /// every organisation on it. Org B's admins are real approvers - in B -
     /// and must neither see org A's parked request nor be able to decide it:
     /// every answer B gets is the one a request id that does not exist gets,
     /// whether A's request is pending, decided or expired.

@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/tentaquant/examples.test.js
-// Description: The Przykłady tab (Q10). The decisions — which text, which
+// Description: The Przykłady tab (Q10). The decisions - which text, which
 // examples a filter leaves, which width is allowed, how the reference outcome
-// reads — are pure and pinned without a DOM; the gallery and the page of one
+// reads - are pure and pinned without a DOM; the gallery and the page of one
 // example are driven through a fake screen whose `tq` answers what Core's
 // `Example*` handlers answer, including the fork that hands the Studio the new
 // circuit cell. The wasm front end is absent in Node, so the drawing falls back
@@ -30,7 +30,7 @@ const BELL = {
 const GHZ = {
   exampleId: 'ghz',
   position: 2,
-  titles: { pl: 'Stan GHZ — n kubitów', en: 'GHZ state — n qubits' },
+  titles: { pl: 'Stan GHZ - n kubitów', en: 'GHZ state - n qubits' },
   descriptions: { pl: 'Splątanie n kubitów jednym łańcuchem CNOT.', en: 'Entangles n qubits.' },
   level: 'advanced',
   tags: ['entanglement', 'scaling'],
@@ -137,8 +137,8 @@ const cleanup = () => { window.document.body.innerHTML = ''; };
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const click = (el) => el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 const FORK = (payload) => ({
-  project: { projectId: 'p1', name: 'Stan GHZ — n kubitów' },
-  notebook: { notebookId: 'n1', name: 'Stan GHZ — n kubitów' },
+  project: { projectId: 'p1', name: 'Stan GHZ - n kubitów' },
+  notebook: { notebookId: 'n1', name: 'Stan GHZ - n kubitów' },
   circuitCellId: 'c1',
   echo: payload,
 });
@@ -227,7 +227,7 @@ test('Open in studio forks, then hands the Studio the circuit cell that was just
   await tick();
   assert.deepEqual(screen.opened, ['p1']);
   assert.deepEqual(screen.studio, [{
-    notebookId: 'n1', cellId: 'c1', source: 'OPENQASM 3.0;\nqubit[2] q;\n', name: 'Stan GHZ — n kubitów',
+    notebookId: 'n1', cellId: 'c1', source: 'OPENQASM 3.0;\nqubit[2] q;\n', name: 'Stan GHZ - n kubitów',
   }]);
   cleanup();
 });

@@ -9,7 +9,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, default-features = true }
 # `anyhow` is used by host-side validators (`parse_and_validate_ui_json`,
 # `validate_and_normalize_component`). It is wasm-compatible, so guest
-# addons that only build PanelTree values still link cleanly — LTO strips
+# addons that only build PanelTree values still link cleanly - LTO strips
 # the unused validator code in release builds.
 anyhow = { workspace = true }
 # Used by `form::validate_validation` to reject malformed regex patterns

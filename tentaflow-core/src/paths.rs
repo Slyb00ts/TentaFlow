@@ -22,8 +22,8 @@
 //       bundle-templates/<engine>/<hash>/venv
 //       bundle-instances/<engine>/<name>/venv
 //
-// Rationale: anything pulled from HuggingFace — whether the container is
-// Docker vLLM, a native venv vLLM or in-process inference — uses the same
+// Rationale: anything pulled from HuggingFace - whether the container is
+// Docker vLLM, a native venv vLLM or in-process inference - uses the same
 // HF cache format. Pointing HF_HOME at the shared root means the model is
 // downloaded ONCE and reused across every deploy backend.
 // =============================================================================
@@ -34,7 +34,7 @@ use std::sync::{OnceLock, RwLock};
 /// Kategorie katalogow danych sterowane z Ustawien → Magazyn danych.
 /// Kazda kategoria ma klucz ustawienia (`*_dir`), domyslna lokalizacje pod
 /// `tentaflow_home()` i flage czy da sie ja migrowac na zywo. `Data` (SQLite)
-/// i `Sync` (ledger Fjall) trzymaja otwarte uchwyty w globalnych OnceLockach —
+/// i `Sync` (ledger Fjall) trzymaja otwarte uchwyty w globalnych OnceLockach -
 /// ich zmiana jest zapisywana jako pending i aplikowana przy nastepnym starcie
 /// (przed otwarciem bazy / ledgera).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -67,7 +67,7 @@ pub const ALL_STORAGE_CATEGORIES: [StorageCategory; STORAGE_CATEGORY_COUNT] = [
 
 impl StorageCategory {
     /// Klucz ustawienia w tabeli `settings` (kategorie live) albo w pliku
-    /// `storage-paths.conf` (Data/Sync — patrz `boot_override`). Node-local,
+    /// `storage-paths.conf` (Data/Sync - patrz `boot_override`). Node-local,
     /// nigdy nie synchronizowany przez mesh.
     pub fn setting_key(self) -> &'static str {
         match self {
@@ -107,7 +107,7 @@ impl StorageCategory {
     }
 
     /// Czy dane tej kategorii da sie przeniesc bez restartu (uchwyty da sie
-    /// zamknac / sa per-wywolanie). Data i Sync wymagaja restartu — sa trzymane
+    /// zamknac / sa per-wywolanie). Data i Sync wymagaja restartu - sa trzymane
     /// w globalnych OnceLockach bez API zamkniecia.
     pub fn live_migratable(self) -> bool {
         !matches!(self, StorageCategory::Data | StorageCategory::Sync)
@@ -115,7 +115,7 @@ impl StorageCategory {
 }
 
 /// `RwLock::new` i tablica `None` sa const, wiec static inicjalizuje sie bez
-/// OnceLock. Override czytane przy KAZDYM wywolaniu paths (tani read-lock) —
+/// OnceLock. Override czytane przy KAZDYM wywolaniu paths (tani read-lock) -
 /// celowo nie cache'owane, zeby zmiana ustawienia dzialala natychmiast.
 static PATH_OVERRIDES: RwLock<[Option<PathBuf>; STORAGE_CATEGORY_COUNT]> =
     RwLock::new([None, None, None, None, None, None, None, None, None]);
@@ -183,8 +183,8 @@ pub fn category_override(category: StorageCategory) -> Option<PathBuf> {
 ///
 /// `set_category_override` writes ONE slot per category, shared by the whole
 /// test binary, and `cargo test` runs that binary's tests on parallel threads.
-/// Two tests that redirect the same category — or one that redirects it and
-/// one that clears it — are therefore two writers to one variable, and the
+/// Two tests that redirect the same category - or one that redirects it and
+/// one that clears it - are therefore two writers to one variable, and the
 /// loser silently reads the winner's tempdir, or the real `.runtime/`, where
 /// it finds nothing. It then fails as "the cache is empty" rather than as the
 /// race it is.
@@ -193,7 +193,7 @@ pub fn category_override(category: StorageCategory) -> Option<PathBuf> {
 /// to one test module does not guard anything: the crate had three of them
 /// (`paths::tests`, `dispatch::tentavm::tests`, and nothing at all in
 /// `dispatch::code_studio::tests`) over one global, which is the same as
-/// having none — measured as `dispatch::tentavm` passing alone and failing
+/// having none - measured as `dispatch::tentavm` passing alone and failing
 /// next to `dispatch::code_studio`.
 ///
 /// Every test that calls `set_category_override` must hold this guard from
@@ -203,7 +203,7 @@ pub(crate) fn lock_category_overrides() -> std::sync::MutexGuard<'static, ()> {
     static GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
     // A test that panicked while holding it poisoned the mutex. What it
     // guards is a path slot that the next taker overwrites anyway, so taking
-    // over is the correct recovery — the alternative is one failing test
+    // over is the correct recovery - the alternative is one failing test
     // turning into every later test failing.
     GUARD.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -211,7 +211,7 @@ pub(crate) fn lock_category_overrides() -> std::sync::MutexGuard<'static, ()> {
 // ---------------------------------------------------------------------------
 // Data/Sync: konfiguracja plikowa + migracja przy starcie
 //
-// Wartosc `data_dir` nie moze lezec w bazie (baza lezy w `data_dir` — cykl),
+// Wartosc `data_dir` nie moze lezec w bazie (baza lezy w `data_dir` - cykl),
 // a `sync_dir` musi byc znane przed inicjalizacja SyncRuntime. Oba klucze
 // zyja w prostym pliku `<tentaflow_home>/storage-paths.conf` (`klucz=wartosc`
 // po linii). Zadanie przeniesienia zapisuje sie do
@@ -280,14 +280,14 @@ pub fn pending_boot_migration(category: StorageCategory) -> Option<String> {
 }
 
 /// Wartosc override kategorii restartowej zapisana w storage-paths.conf
-/// (moze roznic sie od aktywnej — zmiana bez przenoszenia danych czeka na
+/// (moze roznic sie od aktywnej - zmiana bez przenoszenia danych czeka na
 /// restart).
 pub fn boot_override_value(category: StorageCategory) -> Option<String> {
     boot_overrides().get(category.setting_key()).cloned()
 }
 
 /// Zapisuje override kategorii restartowej do storage-paths.conf (bez
-/// przenoszenia danych — nowa sciezka obowiazuje od nastepnego startu).
+/// przenoszenia danych - nowa sciezka obowiazuje od nastepnego startu).
 pub fn set_boot_override(category: StorageCategory, value: Option<&str>) -> std::io::Result<()> {
     let conf_path = storage_paths_conf();
     let mut map = read_conf(&conf_path);
@@ -303,7 +303,7 @@ pub fn set_boot_override(category: StorageCategory, value: Option<&str>) -> std:
 }
 
 /// Wykonuje zaplanowane przeniesienia Data/Sync. MUSI byc wolane w main
-/// PRZED `db::init` i przed startem SyncRuntime — wtedy zadne uchwyty nie sa
+/// PRZED `db::init` i przed startem SyncRuntime - wtedy zadne uchwyty nie sa
 /// jeszcze otwarte i katalog da sie bezpiecznie przeniesc. Bledny wpis jest
 /// logowany i porzucany (stara lokalizacja zostaje aktywna).
 pub fn apply_pending_boot_migrations() {
@@ -339,7 +339,7 @@ pub fn apply_pending_boot_migrations() {
             }
             Err(e) => {
                 eprintln!(
-                    "tentaflow: storage migration {} FAILED ({} -> {}): {} — zostaje stara lokalizacja",
+                    "tentaflow: storage migration {} FAILED ({} -> {}): {} - zostaje stara lokalizacja",
                     key,
                     src.display(),
                     dst.display(),
@@ -371,7 +371,7 @@ fn category_dir_from_conf(
 
 /// Przenosi zawartosc katalogu `src` do `dst`: `rename` gdy ten sam system
 /// plikow, inaczej rekurencyjna kopia + usuniecie zrodla. `src` nieistniejacy
-/// = no-op (katalog powstanie na zadanie). Publiczne — uzywane tez przez
+/// = no-op (katalog powstanie na zadanie). Publiczne - uzywane tez przez
 /// migracje live w storage_admin.
 pub fn move_dir_contents(src: &Path, dst: &Path) -> std::io::Result<()> {
     if src == dst {
@@ -428,29 +428,29 @@ fn libc_exdev() -> i32 {
 ///      layout runs on first init when `.runtime/` does not yet exist.
 ///   3. `~/.tentaflow/` when running as an installed binary outside the
 ///      source tree.
-///   4. Directory containing `current_exe()` (last resort — preserves the
+///   4. Directory containing `current_exe()` (last resort - preserves the
 ///      old behavior for unusual deployments where neither a repo nor a
 ///      home directory is reachable).
 ///
 /// **An explicit `TENTAFLOW_HOME` is honoured on EVERY call; everything else is
 /// resolved once.** The `cfg(test)` split this first carried was wrong: an
 /// integration test in `tests/` links the crate built WITHOUT `cfg(test)`, and
-/// `security_fs_isolation.rs` and `multi_tenant_isolation.rs` — the two suites
-/// whose whole subject is isolation — call `with_tmp_home` eleven times between
+/// `security_fs_isolation.rs` and `multi_tenant_isolation.rs` - the two suites
+/// whose whole subject is isolation - call `with_tmp_home` eleven times between
 /// them. They would have kept the cached home while the unit tests got the
 /// live one.
 ///
 /// Why the variable must win every time: `with_tmp_home` sets it for the
 /// duration of a test body, and a value cached at the first call silently
 /// ignores it unless that test happened to ask first. The helper then LOOKS
-/// like isolation — it takes a lock, sets the variable, restores it, and even
-/// carries a comment explaining why `HOME` alone is not enough — while
+/// like isolation - it takes a lock, sets the variable, restores it, and even
+/// carries a comment explaining why `HOME` alone is not enough - while
 /// changing nothing, so the test writes into the repository's live `.runtime/`
 /// beside whatever an earlier test left there.
 ///
 /// Measured 2026-09-07: `sync_conflict_resolve_dispatch_marks_conflict_for_admin`
 /// passed alone and failed after `agent_run_detail_hidden_from_other_principal`,
-/// identically single-threaded — no race, just whichever test asked first. Its
+/// identically single-threaded - no race, just whichever test asked first. Its
 /// database was found in `<repo>/.runtime/`, not in the temporary directory its
 /// own helper had created.
 ///
@@ -572,7 +572,7 @@ fn dirs_home_tentaflow() -> Option<PathBuf> {
 
 /// One-shot copy of the legacy `target/<profile>/{data,keys,containers,
 /// cache,models}` layout into the new `.runtime/` root. Best-effort: any
-/// IO error is logged via stderr and ignored — the next call to
+/// IO error is logged via stderr and ignored - the next call to
 /// `ensure_app_dirs()` will create whatever is still missing. Only runs
 /// when the destination directory does NOT yet contain the corresponding
 /// child (so re-runs after a successful migration are no-ops, and a user
@@ -590,7 +590,7 @@ fn migrate_legacy_runtime_into(dest: &Path) {
         repo_root.join("target_shared").join("release"),
     ];
     // Subdirs that hold persistent state. `models/` is intentionally
-    // excluded — it can be tens of GB of HF cache, and is harmless to
+    // excluded - it can be tens of GB of HF cache, and is harmless to
     // re-download. `cache/` (venv bundles) is also skipped for the same
     // reason; both will be re-created on demand.
     let migrate_children = ["data", "keys", "containers"];
@@ -699,7 +699,7 @@ pub fn hf_home() -> PathBuf {
     models_root()
 }
 
-/// Value for TORCH_HOME — separated so HF's `hub/` and torch's `hub/` do
+/// Value for TORCH_HOME - separated so HF's `hub/` and torch's `hub/` do
 /// not collide.
 pub fn torch_home() -> PathBuf {
     models_root().join("torch")
@@ -877,13 +877,13 @@ pub fn containers_install_root() -> PathBuf {
 }
 
 /// Persistent application data (sqlite database, runtime state). Override
-/// (`data_dir` w storage-paths.conf) aplikowany wylacznie przy starcie —
+/// (`data_dir` w storage-paths.conf) aplikowany wylacznie przy starcie -
 /// otwarta baza nie wedruje w trakcie dzialania.
 pub fn data_dir() -> PathBuf {
     category_dir(StorageCategory::Data)
 }
 
-/// Katalog blob-store (audio z flow, nagrania rozmow). Per-wywolanie — brak
+/// Katalog blob-store (audio z flow, nagrania rozmow). Per-wywolanie - brak
 /// trzymanych uchwytow, wiec kategoria migruje sie na zywo.
 pub fn blobs_dir() -> PathBuf {
     category_dir(StorageCategory::Blobs)
@@ -907,7 +907,7 @@ pub fn keys_dir() -> PathBuf {
 
 /// Katalog geometrii wspolnej mapy (`<data>/maps/<scene_id>/`): snapshoty
 /// chunkow, submapy sesji i WAL. Pochodna `data_dir()`, bo geometria sceny musi
-/// lezec obok bazy, ktora ja indeksuje — rozjechanie tych dwoch daje indeks
+/// lezec obok bazy, ktora ja indeksuje - rozjechanie tych dwoch daje indeks
 /// wskazujacy na nieistniejace pliki.
 pub fn maps_dir() -> PathBuf {
     data_dir().join("maps")
@@ -918,7 +918,7 @@ pub fn tls_dir() -> PathBuf {
     data_dir().join("tls")
 }
 
-/// Katalog stanu synchronizacji (`<sync>/ledger` — Fjall). Override aplikowany
+/// Katalog stanu synchronizacji (`<sync>/ledger` - Fjall). Override aplikowany
 /// przy starcie (ledger trzyma otwarty keyspace przez caly czas zycia procesu).
 pub fn sync_dir() -> PathBuf {
     category_dir(StorageCategory::Sync)
@@ -950,7 +950,7 @@ pub fn cache_dir() -> PathBuf {
 
 /// Katalog na artefakty treningu ML Studio (adaptery LoRA, scalone modele,
 /// pliki GGUF z eksportu). Serwis `ml-training` dostaje to jako `ARTIFACTS_ROOT`.
-/// Leży pod `cache_dir()` — podąża za override'em (np. `/mnt/d`), więc
+/// Leży pod `cache_dir()` - podąża za override'em (np. `/mnt/d`), więc
 /// wielogigabajtowe artefakty NIE lądują na dysku root przy `tentaflow_home`.
 pub fn ml_artifacts_dir() -> PathBuf {
     cache_dir().join("ml-training-artifacts")
@@ -958,7 +958,7 @@ pub fn ml_artifacts_dir() -> PathBuf {
 
 /// Directory holding finished ML Studio project export archives (the zip the
 /// browser downloads from `/ml-studio/exports/<ref>`). Lives under
-/// `cache_dir()` — like `ml_artifacts_dir()` it follows the override, so
+/// `cache_dir()` - like `ml_artifacts_dir()` it follows the override, so
 /// multi-gigabyte archives do NOT land on the root disk under `tentaflow_home`.
 pub fn ml_studio_exports_dir() -> PathBuf {
     cache_dir().join("ml-studio-exports")
@@ -1030,7 +1030,7 @@ pub fn ensure_app_dirs() -> std::io::Result<()> {
     std::fs::create_dir_all(&containers_parent)?;
 
     if !crate::deploy::bundle::is_embedded() {
-        // build.rs ran without the source tree (e.g. docs build) — skip
+        // build.rs ran without the source tree (e.g. docs build) - skip
         // extraction silently. Manifest deploys will fail later with a
         // clear error if they actually need the bundle.
         return Ok(());
@@ -1094,7 +1094,7 @@ mod tests {
     #[test]
     fn hf_home_equals_models_root() {
         // Critical invariant: HF_HOME must be the shared root, not a
-        // subdir — otherwise Docker and native users each get their own
+        // subdir - otherwise Docker and native users each get their own
         // HF cache and re-download the same models.
         let _guard = super::lock_category_overrides();
         assert_eq!(hf_home(), models_root());
@@ -1154,7 +1154,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         ensure_layout_in(tmp.path()).unwrap();
         // Running again must not fail and (when bundle is present) must not
-        // re-extract — we detect re-extraction by mtime drift on the marker.
+        // re-extract - we detect re-extraction by mtime drift on the marker.
         let marker = tmp.path().join("containers").join(".bundle_hash");
         let before = if marker.exists() {
             Some(std::fs::metadata(&marker).unwrap().modified().unwrap())

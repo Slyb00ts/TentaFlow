@@ -1,3 +1,3 @@
 # =============================================================================
-# File: executor/__init__.py — test-runner executor package marker.
+# File: executor/__init__.py - test-runner executor package marker.
 # =============================================================================

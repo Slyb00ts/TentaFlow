@@ -33,7 +33,7 @@ pub struct ModelMetricsFilterWire {
 /// model/node/service/day/hour). Percentiles are computed from the SUMMED
 /// histograms of all rows in the group; `None` = no samples in that histogram.
 /// `display_name`/`subtitle`/`member_count`/`last_seen_at` are entity names
-/// resolved Core-side (D3) — `None` when the dimension has none.
+/// resolved Core-side (D3) - `None` when the dimension has none.
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct ModelMetricsRowWire {
     pub key: String,
@@ -47,7 +47,7 @@ pub struct ModelMetricsRowWire {
     pub success_count: i64,
     pub error_count: i64,
     pub cost: f64,
-    /// `true` gdy w grupie sa tokeny modeli BEZ wpisu w cenniku — pozwala UI
+    /// `true` gdy w grupie sa tokeny modeli BEZ wpisu w cenniku - pozwala UI
     /// odroznic "0 zl bo darmowy" od "brak cennika".
     pub missing_pricing: bool,
     pub error_rate: f64,

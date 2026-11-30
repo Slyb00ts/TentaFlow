@@ -50,7 +50,7 @@ export async function getControlsSheet() {
 //
 // A selector cannot cross the shadow boundary, so a screen sheet whose rules
 // are all prefixed (`.nas-root .trend polyline { ... }`) matches NOTHING inside
-// a shadow root — there is no `.nas-root` ancestor in there. Cells that tf-table
+// a shadow root - there is no `.nas-root` ancestor in there. Cells that tf-table
 // writes with `td.innerHTML` therefore rendered unstyled (a sparkline polyline
 // fell back to the UA default fill: black).
 //
@@ -61,7 +61,7 @@ export async function getControlsSheet() {
 // boundary, so `var(--accent-1)` resolves from the host's cascade unchanged.
 //
 // Such a sheet must stay out of the document cascade (its class names are
-// generic: .mono, .text-3, .muted) — index.html links it with `media="not all"`.
+// generic: .mono, .text-3, .muted) - index.html links it with `media="not all"`.
 // =============================================================================
 
 const _scopedSheets = new Map();
@@ -69,7 +69,7 @@ const _scopedCss = new Map();
 
 // A FAILED fetch must never stay in the cache. Caching the rejected promise
 // would make every later table re-reject the same stale failure for the life of
-// the page, with no retry — one 404 (or one dropped connection) would disable
+// the page, with no retry - one 404 (or one dropped connection) would disable
 // the sheet permanently. Evict on rejection so the next caller tries again.
 function cacheOnce(map, href, start) {
   if (!map.has(href)) {
@@ -102,7 +102,7 @@ function getScopedSheet(href) {
 
 /// Starts fetching every marked sheet as soon as this module loads, instead of
 /// when the first table is built. Without it the first TentaNas table of a
-/// session paints its cells while a real network fetch is still in flight — the
+/// session paints its cells while a real network fetch is still in flight - the
 /// sheet is linked `media="not all"`, so the browser has no reason to load it
 /// on its own and the cells flash unstyled. With the cache warm, adoption
 /// resolves in a microtask and lands before the first paint.
@@ -135,15 +135,15 @@ export async function adoptScopedSheetsInto(shadowRoot, host) {
         if (!current.includes(sheet)) shadowRoot.adoptedStyleSheets = [...current, sheet];
         continue;
       }
-      // fallback — dump the CSS into a <style> (Safari < 16.4).
+      // fallback - dump the CSS into a <style> (Safari < 16.4).
       // APPEND, not prepend: adoptControlsInto's own fallback prepends its
       // <style>, so prepending here too would put the screen sheet BEFORE the
-      // control base and let controls.css win every equal-specificity rule —
+      // control base and let controls.css win every equal-specificity rule -
       // the inverse of the adopted-sheet order this refines.
       const style = document.createElement('style');
       style.textContent = await fetchScopedCss(href);
       shadowRoot.append(style);
-    } catch { /* sheet unavailable — the cell keeps the control base styles */ }
+    } catch { /* sheet unavailable - the cell keeps the control base styles */ }
   }
 }
 
@@ -153,7 +153,7 @@ warmScopedSheets();
 // Sprite z symbolami ikon (<symbol id="i-*">) zywuje w light DOM (body).
 // W Shadow DOM referencje <use href="#i-..."> nie osiagaja symboli z document
 // (spec ambiguity + ograniczenia Chrome/Safari), dlatego klonujemy sprite
-// do shadow root raz — aby <use> mialo lokalny target.
+// do shadow root raz - aby <use> mialo lokalny target.
 // =============================================================================
 
 let _cachedSprite = null;
@@ -169,7 +169,7 @@ export function injectSpriteIntoShadow(shadowRoot) {
     const src = getSourceSprite();
     if (!src) return;
     _cachedSprite = src.cloneNode(true);
-    // wyzerowanie atrybutow rozmiaru — sprite ma byc niewidoczny
+    // wyzerowanie atrybutow rozmiaru - sprite ma byc niewidoczny
     _cachedSprite.setAttribute('width', '0');
     _cachedSprite.setAttribute('height', '0');
     _cachedSprite.setAttribute('aria-hidden', 'true');
@@ -188,7 +188,7 @@ export async function adoptControlsInto(shadowRoot) {
     shadowRoot.adoptedStyleSheets = [...(shadowRoot.adoptedStyleSheets || []), sheet];
     return;
   }
-  // fallback — zrzut CSS do <style>
+  // fallback - zrzut CSS do <style>
   const css = await fetchCss();
   const style = document.createElement('style');
   style.textContent = css;

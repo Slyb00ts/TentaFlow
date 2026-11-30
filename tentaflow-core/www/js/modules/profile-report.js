@@ -132,7 +132,7 @@ export class ProfileReportView {
 export default ProfileReportView;
 
 // =============================================================================
-// Context — derived once per render, carries grouped events + tab visibility.
+// Context - derived once per render, carries grouped events + tab visibility.
 // =============================================================================
 
 function buildContext(report) {
@@ -205,7 +205,7 @@ function buildContext(report) {
     counts: countUsedCollectors(report.collectors || []),
     hasGpu, hasDisk, hasPower, hasMemory, hasNetwork,
     kpis,
-    // Lazy cache for rendered tab HTML — see renderTab. Most tabs are pure
+    // Lazy cache for rendered tab HTML - see renderTab. Most tabs are pure
     // functions of ctx so we can cache the string and skip the work on revisit.
     _tabHtml: new Map(),
   };
@@ -219,14 +219,14 @@ function renderShell(ctx) {
   const { report, counts } = ctx;
   const startedAt = formatDateTime(report.t0_wallclock_unix_ns);
   const dur = formatDurationNs(report.duration_ns);
-  const scopeLabel = escape(report.scope?.label || '—');
+  const scopeLabel = escape(report.scope?.label || '-');
   const sessionShort = escape((report.session_id || '').slice(0, 8));
-  const node = escape(report.node_id || '—');
+  const node = escape(report.node_id || '-');
   const sourcesPill = t('profiling.report.header_sources_used', { used: counts.used, total: counts.total }, `${counts.used}/${counts.total} sources used`);
   const sourcesPillCls = counts.skipped > 0 || counts.failed > 0 ? 'warn' : 'ok';
 
   // Mockup #04: jedna linia mono z czterema segmentami. Bez relative time
-  // (redundantny z absolute) i bez prefixu "started" — sam timestamp wystarcza.
+  // (redundantny z absolute) i bez prefixu "started" - sam timestamp wystarcza.
   const headerActions = `
     <span class="pr-status-pill ${sourcesPillCls}" role="status">
       ${counts.skipped > 0 || counts.failed > 0
@@ -507,7 +507,7 @@ function renderOverviewTab(ctx) {
       <div class="pr-kpi-tile ${badge.cls}">
         <div class="pr-kpi-head">
           <span class="pr-kpi-ico"><span class="pr-vendor-badge ${badge.cls}">${escape(badge.label)}</span></span>
-          <span class="pr-kpi-label">${escape(t('profiling.report.kpi_gpu_label', { id: d.device_id, name: d.name }, `GPU ${d.device_id} — ${d.name}`))}</span>
+          <span class="pr-kpi-label">${escape(t('profiling.report.kpi_gpu_label', { id: d.device_id, name: d.name }, `GPU ${d.device_id} - ${d.name}`))}</span>
         </div>
         <div class="pr-kpi-value">${formatPct(k.peakCompute, 0)}</div>
         <div class="pr-kpi-sub">${vendorPeakLabel(badge.cls, k)}</div>
@@ -616,9 +616,9 @@ function renderOverviewTab(ctx) {
 }
 
 // =============================================================================
-// Tab: CPU Detail (mockup #07) — per-core grid + PMU counters + top symbols
-// + hot threads. Source: linux.proc.cpu_util (CpuUtil events) — zawsze
-// dostepne. CpuSample / CpuCounter — opcjonalnie (perf record + perf stat),
+// Tab: CPU Detail (mockup #07) - per-core grid + PMU counters + top symbols
+// + hot threads. Source: linux.proc.cpu_util (CpuUtil events) - zawsze
+// dostepne. CpuSample / CpuCounter - opcjonalnie (perf record + perf stat),
 // banner-degraded gdy brak.
 // =============================================================================
 
@@ -741,7 +741,7 @@ function renderCpuDetailTab(ctx) {
 
     // KPI tabela (Counter | Total | Per-instr | Trend).
     const formatNumber = (n) => {
-      if (!Number.isFinite(n)) return '—';
+      if (!Number.isFinite(n)) return '-';
       if (Math.abs(n) >= 1e12) return (n / 1e12).toFixed(2) + 'T';
       if (Math.abs(n) >= 1e9)  return (n / 1e9).toFixed(2) + 'G';
       if (Math.abs(n) >= 1e6)  return (n / 1e6).toFixed(2) + 'M';
@@ -749,7 +749,7 @@ function renderCpuDetailTab(ctx) {
       return n.toFixed(2);
     };
     const perInstr = (kind, sum) => {
-      if (kind === 'Ipc' || kind === 'Instructions' || !instructionsTotal) return '—';
+      if (kind === 'Ipc' || kind === 'Instructions' || !instructionsTotal) return '-';
       const r = sum / instructionsTotal;
       if (r >= 1) return r.toFixed(3);
       if (r >= 0.001) return (r * 100).toFixed(2) + '%';
@@ -875,7 +875,7 @@ function renderCpuDetailTab(ctx) {
           totalCounts.set(s, (totalCounts.get(s) || 0) + 1);
         }
       }
-      // Hot threads (TID heuristic — cmd resolution: brak dedykowanego pola,
+      // Hot threads (TID heuristic - cmd resolution: brak dedykowanego pola,
       // probujemy pierwszy frame stacku jako hint).
       if (typeof p.tid === 'number') {
         if (!threadCounts.has(p.tid)) {
@@ -905,7 +905,7 @@ function renderCpuDetailTab(ctx) {
     const symbolRows = top.map((r) => `
       <tr data-symbol="${escape(r.sym)}">
         <td class="mono">${escape(r.sym)}</td>
-        <td class="mono dim">${escape(r.module || '—')}</td>
+        <td class="mono dim">${escape(r.module || '-')}</td>
         <td class="num mono">${r.selfPct.toFixed(1)}%</td>
         <td class="num mono">${r.totalPct.toFixed(1)}%</td>
       </tr>
@@ -934,7 +934,7 @@ function renderCpuDetailTab(ctx) {
       return `
         <tr>
           <td class="mono accent">${t.tid}</td>
-          <td class="mono">${escape(t.cmdHint || '—')}</td>
+          <td class="mono">${escape(t.cmdHint || '-')}</td>
           <td class="num mono">${cpuPct.toFixed(1)}%</td>
           <td class="num mono">${t.samples.toLocaleString()}</td>
         </tr>
@@ -1030,7 +1030,7 @@ function renderGpuTab(ctx) {
     return `
       <button type="button" class="pr-vendor-tab" data-gpu-tab="${d.device_id}" ${idx === 0 ? 'data-active="true"' : ''} role="tab" aria-selected="${idx === 0 ? 'true' : 'false'}">
         <span class="pr-vendor-badge ${badge.cls}">${escape(badge.label)}</span>
-        <span>${escape(t('profiling.report.kpi_gpu_label', { id: d.device_id, name: d.name }, `GPU ${d.device_id} — ${d.name}`))}</span>
+        <span>${escape(t('profiling.report.kpi_gpu_label', { id: d.device_id, name: d.name }, `GPU ${d.device_id} - ${d.name}`))}</span>
       </button>
     `;
   }).join('');
@@ -1084,7 +1084,7 @@ function renderGpuDeviceCard(ctx, d) {
 
   // Memory chart: Apple Silicon → unified memory banner; otherwise mem%.
   const memChart = d.vendor === 'apple'
-    ? `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_memory_pct', null, 'Memory %'))}</span><span class="v">${escape(t('profiling.report.kpi_unified_mem', null, 'unified'))}</span></div><div class="pr-banner-degraded inline"><div>${escape(t('profiling.report.gpu_unified_mem_banner', null, 'Unified memory — see RAM tab for combined pressure.'))}</div></div></div>`
+    ? `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_memory_pct', null, 'Memory %'))}</span><span class="v">${escape(t('profiling.report.kpi_unified_mem', null, 'unified'))}</span></div><div class="pr-banner-degraded inline"><div>${escape(t('profiling.report.gpu_unified_mem_banner', null, 'Unified memory - see RAM tab for combined pressure.'))}</div></div></div>`
     : `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_memory_pct', null, 'Memory %'))}</span><span class="v">${escape(t('profiling.report.gpu_max_suffix', { val: formatPct(k.peakMem, 0) }, `${formatPct(k.peakMem, 0)} max`))}</span></div>${renderLineChart(memSeries, { color, height: 60, ariaLabel: t('profiling.report.gpu_aria_memory', null, 'GPU memory utilization') })}</div>`;
 
   const charts = `
@@ -1112,7 +1112,7 @@ function renderGpuDeviceCard(ctx, d) {
     if (d.vendor === 'apple') {
       return `<div class="pr-banner-degraded">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-        <div>${t('profiling.report.gpu_apple_kernel_banner', null, '<strong>Apple Silicon — utilization and power only.</strong> For kernel-level insight, capture a Metal trace via <code class=\"mono\">Xcode Instruments</code>.')}</div>
+        <div>${t('profiling.report.gpu_apple_kernel_banner', null, '<strong>Apple Silicon - utilization and power only.</strong> For kernel-level insight, capture a Metal trace via <code class=\"mono\">Xcode Instruments</code>.')}</div>
       </div>`;
     }
     return '';
@@ -1139,7 +1139,7 @@ function renderGpuDeviceCard(ctx, d) {
     </div>
   `;
 
-  // Kernels table — precomputed in single-pass aggregation.
+  // Kernels table - precomputed in single-pass aggregation.
   const kernels = k.kernels;
   const kernelNoCapture = d.vendor === 'apple' ? t('profiling.report.gpu_apple_kernel_table_note', null, 'Per-kernel timings require Metal capture (Xcode Instruments).')
     : d.vendor === 'intel' ? t('profiling.report.gpu_intel_kernel_table_note', null, 'Per-kernel timings require Intel GPA / Level Zero tracer.')
@@ -1162,7 +1162,7 @@ function renderGpuDeviceCard(ctx, d) {
     ? (d.vendor === 'apple'
         ? `<table class="pr-table">
             <thead><tr><th>${escape(t('profiling.report.col_api', null, 'API'))}</th><th class="num">${escape(t('profiling.report.col_calls', null, 'Calls'))}</th><th class="num">${escape(t('profiling.report.col_total_ms', null, 'Total ms'))}</th></tr></thead>
-            <tbody><tr><td class="mono muted">${escape(t('profiling.report.gpu_apple_api_placeholder', null, '— Metal calls available only with Xcode Instruments trace'))}</td><td></td><td></td></tr></tbody>
+            <tbody><tr><td class="mono muted">${escape(t('profiling.report.gpu_apple_api_placeholder', null, '- Metal calls available only with Xcode Instruments trace'))}</td><td></td><td></td></tr></tbody>
           </table>`
         : `<div class="pr-banner-degraded inline"><div>${escape(apiNoCapture)}</div></div>`)
     : `<table class="pr-table">
@@ -1171,14 +1171,14 @@ function renderGpuDeviceCard(ctx, d) {
       </table>`;
 
   const transferBlock = d.vendor === 'apple'
-    ? `<div class="pr-banner-degraded"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="10"/></svg><div>${t('profiling.report.gpu_transfer_apple', null, '<strong>Unified memory architecture</strong> — no explicit host/device transfers on Apple Silicon. See RAM tab for combined memory pressure.')}</div></div>`
+    ? `<div class="pr-banner-degraded"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18"/><circle cx="12" cy="12" r="10"/></svg><div>${t('profiling.report.gpu_transfer_apple', null, '<strong>Unified memory architecture</strong> - no explicit host/device transfers on Apple Silicon. See RAM tab for combined memory pressure.')}</div></div>`
     : renderTransferChart(events, d, color);
 
   return `
     <article class="pr-gpu-device-card ${badge.cls}">
       <header class="gd-head">
         <span class="pr-vendor-badge ${badge.cls}">${escape(badge.label)}</span>
-        <div class="gd-name">${escape(t('profiling.report.kpi_gpu_label', { id: d.device_id, name: d.name }, `GPU ${d.device_id} — ${d.name}`))}</div>
+        <div class="gd-name">${escape(t('profiling.report.kpi_gpu_label', { id: d.device_id, name: d.name }, `GPU ${d.device_id} - ${d.name}`))}</div>
         ${d.version ? `<span class="gd-id mono">${escape(d.version)}</span>` : ''}
         <span class="gd-status">${collectorStatus}</span>
       </header>
@@ -1242,7 +1242,7 @@ function renderTransferChart(events, d, color) {
     const barW = (v / peak) * (w - 80);
     return `<g><text x="0" y="${18 + i * 18}" font-family="JetBrains Mono" font-size="10" fill="#a0a8c8">${label}</text><rect x="40" y="${10 + i * 18}" width="${barW.toFixed(0)}" height="10" fill="${color}" opacity="${0.9 - i * 0.2}"/><text x="${44 + barW}" y="${18 + i * 18}" font-family="JetBrains Mono" font-size="9" fill="#e8ebf5">${formatBytesPerSec(v)}</text></g>`;
   }).join('');
-  return `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_transfer_legend', null, 'MB/s — H2D · D2H · D2D'))}</span><span class="v">${escape(t('profiling.report.gpu_transfer_peak', { val: formatBytesPerSec(peak) }, `peak ${formatBytesPerSec(peak)}`))}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(t('profiling.report.gpu_aria_transfer_peaks', null, 'GPU transfer peaks'))}">${bars}</svg></div>`;
+  return `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_transfer_legend', null, 'MB/s - H2D · D2H · D2D'))}</span><span class="v">${escape(t('profiling.report.gpu_transfer_peak', { val: formatBytesPerSec(peak) }, `peak ${formatBytesPerSec(peak)}`))}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(t('profiling.report.gpu_aria_transfer_peaks', null, 'GPU transfer peaks'))}">${bars}</svg></div>`;
 }
 
 function renderTransferTimeSeries(transferEvents, d, color) {
@@ -1288,7 +1288,7 @@ function renderTransferTimeSeries(transferEvents, d, color) {
     `<path d="${path(series.D2D)}" stroke="${baseColors.d2d}" stroke-width="1.2" fill="none" stroke-dasharray="2 3"/>`,
   ].join('');
 
-  return `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_transfer_legend', null, 'MB/s — H2D · D2H · D2D'))}</span><span class="v">${escape(t('profiling.report.gpu_transfer_peak', { val: formatBytesPerSec(peak) }, `peak ${formatBytesPerSec(peak)}`))}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(t('profiling.report.gpu_aria_transfer_ts', null, 'GPU transfer time-series H2D D2H D2D'))}">${lines}</svg></div>`;
+  return `<div class="pr-mini-chart"><div class="mc-title"><span>${escape(t('profiling.report.gpu_transfer_legend', null, 'MB/s - H2D · D2H · D2D'))}</span><span class="v">${escape(t('profiling.report.gpu_transfer_peak', { val: formatBytesPerSec(peak) }, `peak ${formatBytesPerSec(peak)}`))}</span></div><svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="${escape(t('profiling.report.gpu_aria_transfer_ts', null, 'GPU transfer time-series H2D D2H D2D'))}">${lines}</svg></div>`;
 }
 
 // Stroke palette per vendor, matching mockup #08 (NV greens, AMD reds, Intel blues).
@@ -1316,7 +1316,7 @@ function renderMemoryTab(ctx) {
   const usedPeak = used.reduce((m, [, v]) => Math.max(m, v), 0);
   const availMin = avail.reduce((m, [, v]) => Math.min(m, v), Infinity);
   const faultsPeak = faults.reduce((m, [, v]) => Math.max(m, v), 0);
-  // Total fizyczny RAM aproksymujemy jako max(used+available) — w typowym Linux
+  // Total fizyczny RAM aproksymujemy jako max(used+available) - w typowym Linux
   // sumie tej dwojki nie zmienia sie istotnie (pamiec klasyfikowana inaczej).
   const totalGbApprox = (() => {
     let max = 0;
@@ -1339,7 +1339,7 @@ function renderMemoryTab(ctx) {
         ${renderAreaChart(used, { color: '#a78bfa', fill: 'rgba(167,139,250,0.25)', height: 60 })}
       </div>
       <div class="pr-mini-chart">
-        <div class="mc-title"><span>${escape(t('profiling.report.memory_avail_gb', null, 'Available GB'))}</span><span class="v">${availMin === Infinity ? '—' : escape(t('profiling.report.memory_avail_min', { val: availMin.toFixed(1) }, `${availMin.toFixed(1)} min`))}</span></div>
+        <div class="mc-title"><span>${escape(t('profiling.report.memory_avail_gb', null, 'Available GB'))}</span><span class="v">${availMin === Infinity ? '-' : escape(t('profiling.report.memory_avail_min', { val: availMin.toFixed(1) }, `${availMin.toFixed(1)} min`))}</span></div>
         ${renderLineChart(avail, { color: '#22c55e', height: 60 })}
       </div>
       <div class="pr-mini-chart">
@@ -1482,7 +1482,7 @@ function renderDiskTab(ctx) {
     return `
       <section class="pr-card">
         <h2 class="pr-card-title">
-          ${escape(device)}${model ? ` — <span class="muted">${escape(model)}</span>` : ''}
+          ${escape(device)}${model ? ` - <span class="muted">${escape(model)}</span>` : ''}
           <span class="pr-card-actions">
             <span class="pr-status-pill ok">${escape(t('profiling.report.disk_active_pill', null, 'Active'))}</span>
           </span>
@@ -1678,7 +1678,7 @@ function renderPowerTab(ctx) {
   const hasAne = byDomain.has('Ane');
   const anePlaceholder = !hasAne ? `
     <div class="pr-mini-chart">
-      <div class="mc-title"><span>${escape(t('profiling.report.power_ane_not_detected', null, 'ANE W'))}</span><span class="v">${escape(t('profiling.report.power_ane_not_detected_v', null, '— not detected'))}</span></div>
+      <div class="mc-title"><span>${escape(t('profiling.report.power_ane_not_detected', null, 'ANE W'))}</span><span class="v">${escape(t('profiling.report.power_ane_not_detected_v', null, '- not detected'))}</span></div>
       <svg viewBox="0 0 200 60" preserveAspectRatio="none" aria-label="${escape(t('profiling.report.power_ane_aria', null, 'ANE not detected'))}">
         <path d="M0 56 L200 56" stroke="#71717a" stroke-width="1" stroke-dasharray="2 3" fill="none"/>
       </svg>
@@ -1696,7 +1696,7 @@ function renderPowerTab(ctx) {
     `;
   }).join('') + anePlaceholder;
 
-  // Banner gdy RAPL/CPU pkg niedostępne — pokazujemy częściowe dane (np. tylko GPU).
+  // Banner gdy RAPL/CPU pkg niedostępne - pokazujemy częściowe dane (np. tylko GPU).
   const raplSkipped = (report.collectors || []).some((c) => {
     const id = (c.id || '').toLowerCase();
     if (!id.includes('rapl') && !id.includes('power')) return false;
@@ -1706,7 +1706,7 @@ function renderPowerTab(ctx) {
   const partialBanner = (raplSkipped && !byDomain.has('CpuPkg') && !byDomain.has('Dram')) ? `
     <div class="pr-banner-degraded inline" style="margin-bottom:10px;">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
-      <div>${t('profiling.report.power_rapl_unavailable', null, '<strong>RAPL unavailable</strong> — CPU pkg / DRAM power missing. Showing GPU-only domains. Re-run with sudo for full breakdown.')}</div>
+      <div>${t('profiling.report.power_rapl_unavailable', null, '<strong>RAPL unavailable</strong> - CPU pkg / DRAM power missing. Showing GPU-only domains. Re-run with sudo for full breakdown.')}</div>
     </div>
   ` : '';
 
@@ -1767,7 +1767,7 @@ function renderSourcesTab(ctx) {
 
   // Heurystyka: kolektor w kategorii wymagajacej elewacji + status Used ⇒ sudo
   // dostarczone w czasie sesji. Pozwala uzupelnic kolumne "Reason" dla wierszy
-  // USED, zgodnie z mockupem (#12 — sudo provided przy linux.uncore.imc, rapl).
+  // USED, zgodnie z mockupem (#12 - sudo provided przy linux.uncore.imc, rapl).
   const elevationHintCategories = new Set(['ram bw', 'power', 'memory bandwidth']);
   const elevationHintIdPatterns = /(rapl|uncore|imc|powermetrics|ebpf|perf\.pmu|perf\.kernel)/i;
 
@@ -1785,11 +1785,11 @@ function renderSourcesTab(ctx) {
     }
     return `<tr${dim}>
       <td class="mono">${escape(c.id)}</td>
-      <td>${escape(c.primary_category || '—')}</td>
+      <td>${escape(c.primary_category || '-')}</td>
       <td><span class="pr-src-status ${statusCls}">${escape(statusLabel)}</span></td>
-      <td>${escape(reason || '—')}</td>
-      <td class="num mono">${c.samples_collected ? formatInt(c.samples_collected) : '—'}</td>
-      <td class="num mono">${c.raw_size_bytes ? formatBytes(c.raw_size_bytes) : '—'}</td>
+      <td>${escape(reason || '-')}</td>
+      <td class="num mono">${c.samples_collected ? formatInt(c.samples_collected) : '-'}</td>
+      <td class="num mono">${c.raw_size_bytes ? formatBytes(c.raw_size_bytes) : '-'}</td>
     </tr>`;
   }).join('');
 
@@ -1799,7 +1799,7 @@ function renderSourcesTab(ctx) {
   const driftOk = !drift.exceeded_tolerance;
   const perCollectorClocks = Array.isArray(drift.per_collector) ? drift.per_collector.length : 0;
   // NTP "yes" tylko gdy mamy wiele zrodel czasu i drift jest dobrze wewnatrz tolerancji.
-  // W przeciwnym razie nie wiemy — pokazujemy "unknown" aby nie klamac.
+  // W przeciwnym razie nie wiemy - pokazujemy "unknown" aby nie klamac.
   const ntpKnownOk = perCollectorClocks >= 2 && drift.max_observed_drift_ns < (drift.tolerance_ns || 5_000_000) / 2;
 
   // Klasyfikacja kolektorow wedlug rodzaju powodu pominiecia. Bierzemy reason
@@ -1844,8 +1844,8 @@ function renderSourcesTab(ctx) {
     ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>`
     : `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>`;
   const alertBody = driftOk
-    ? t('profiling.report.sources_drift_ok', null, '<strong>Within tolerance</strong> — cross-source correlation reliable.')
-    : t('profiling.report.sources_drift_bad', null, '<strong>Exceeded tolerance</strong> — cross-source correlation unreliable; re-collect with NTP-synced clocks.');
+    ? t('profiling.report.sources_drift_ok', null, '<strong>Within tolerance</strong> - cross-source correlation reliable.')
+    : t('profiling.report.sources_drift_bad', null, '<strong>Exceeded tolerance</strong> - cross-source correlation unreliable; re-collect with NTP-synced clocks.');
 
   return `
     <section class="pr-card">

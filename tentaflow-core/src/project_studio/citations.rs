@@ -1,4 +1,4 @@
-// ===== File: project_studio/citations.rs — settles the footnotes of a chat answer =====
+// ===== File: project_studio/citations.rs - settles the footnotes of a chat answer =====
 //
 // The answering model is told to cite fragments as `[Fn]`, the label a
 // fragment carried in its context; the stored answer shows plain `[n]`. A model still writes a number no fragment
@@ -87,6 +87,56 @@ pub fn settle(answer: &str, citations: Option<&Value>) -> Settled {
     Settled {
         text,
         citations: (!kept.is_empty()).then(|| Value::Array(kept)),
+    }
+}
+
+/// The answer of a search flow as its reader keeps it. `streamed` is the text
+/// the flow produced and `meta` its final envelope: the fragments the model
+/// was given, the question, the notices of the finalize and verdict blocks.
+/// The project chat and a flow called as an agent tool both end here, so an
+/// answer reads the same whichever of them asked.
+pub fn finish_answer(streamed: &str, meta: &std::collections::BTreeMap<String, Value>) -> Settled {
+    use crate::flow_engine::node_adapters::rag_multihop::{
+        META_ANSWER_REJECTED, META_ANSWER_REPAIRED, META_ORIGINAL_QUESTION,
+    };
+    let text = |key: &str| meta.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+    let given = meta.get("rag_citations");
+    // After a rejected answer the flow wrote a second one from fresh
+    // fragments; that one is what the reader keeps, not the streamed text.
+    let repaired = text(META_ANSWER_REPAIRED);
+    let answer = if repaired.is_empty() {
+        streamed
+    } else {
+        repaired
+    };
+    let settled = settle(answer, given);
+    // A figure may come from any fragment the model was given or from the
+    // question itself; one that stands in neither was made up.
+    let mut sources: Vec<&str> = given
+        .and_then(|v| v.as_array())
+        .map(|fragments| {
+            fragments
+                .iter()
+                .filter_map(|f| f.get("text")?.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
+    sources.push(text(META_ORIGINAL_QUESTION));
+    let settled = confirm_figures(settled, text(UNCONFIRMED_NOTICE_META), &sources);
+    // The flow's verifier read the answer against the fragments it cites and
+    // rejected it. The flow's notice decides what the reader gets: the answer
+    // under a warning (the notice quotes it, so its sources stay) or the
+    // reason alone.
+    const ANSWER_PLACEHOLDER: &str = "{answer}";
+    let rejected = text(META_ANSWER_REJECTED);
+    if rejected.is_empty() {
+        return settled;
+    }
+    Settled {
+        citations: settled
+            .citations
+            .filter(|_| rejected.contains(ANSWER_PLACEHOLDER)),
+        text: rejected.replace(ANSWER_PLACEHOLDER, &settled.text),
     }
 }
 
@@ -226,7 +276,7 @@ fn resolve(inner: &str, given: &[Value]) -> Option<Vec<usize>> {
     }
     // A label followed by a pointer into the fragment ("F3, Art. 30 ust. 1"):
     // the label is the reference, the rest is the model being helpful. Only
-    // lettered labels count here — "[2 lata]" is text.
+    // lettered labels count here - "[2 lata]" is text.
     let lettered: Vec<usize> = trimmed
         .split([',', ';'])
         .map(str::trim)

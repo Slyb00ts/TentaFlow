@@ -1,13 +1,13 @@
 // =============================================================================
-// File: tentanas-helper/tests/no_polish_literals.rs — the helper speaks
+// File: tentanas-helper/tests/no_polish_literals.rs - the helper speaks
 // English, and codes what an admin acts on (wave 16).
 //
 // The core puts the first line of the helper's stderr on a job's error line,
 // and a SnapRAID run's detail on the array's history, so every sentence the
 // helper writes can reach a screen. The ones an admin acts on are coded
 // refusals (`src/refusal.rs`), worded by the screen in five locales; the rest
-// is English. This scan reads EVERY production file of `src/` from disk — a
-// file added later is guarded too — and holds it to that.
+// is English. This scan reads EVERY production file of `src/` from disk - a
+// file added later is guarded too - and holds it to that.
 //
 // The detector is the core's (`dispatch::tentanas`,
 // `no_polish_literal_remains_in_the_production_code`): comments dropped, raw

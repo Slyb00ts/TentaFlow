@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Przebiegi: lista (T07)</title>
+<title>TentaFlow - Projekty · Przebiegi: lista (T07)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* T07 — drobiazgi ekranowe (reszta z shared) */
+  /* T07 - drobiazgi ekranowe (reszta z shared) */
   @keyframes cardIn { from { opacity: 0; transform: translateY(-6px) scale(.98); } to { opacity: 1; transform: none; } }
   @keyframes pulseDot { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
@@ -35,7 +35,7 @@
   /* mały chip rodzaju testów obok typu przebiegu */
   .k-chip { display: inline-block; margin-left: 4px; padding: 2px 7px; border-radius: 10px; font-size: 10px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; background: var(--bg-3); color: var(--text-3); border: 1px solid var(--border); }
 
-  /* status przebiegu — „w toku" (pulsujący) + „anulowany" */
+  /* status przebiegu - „w toku" (pulsujący) + „anulowany" */
   .status-pill.run { color: var(--accent-2); background: var(--accent-glow); }
   .status-pill.run::before { animation: pulseDot 1.2s infinite; }
   .status-pill.cancel { color: var(--text-3); background: var(--bg-3); }
@@ -299,9 +299,9 @@
             </thead>
             <tbody>
 
-              <!-- #243 — w toku (running, na żywo) -->
+              <!-- #243 - w toku (running, na żywo) -->
               <tr class="running">
-                <td class="r-name"><div class="tt">Regresja checkout — sprint 24</div><div class="r-id">#243</div></td>
+                <td class="r-name"><div class="tt">Regresja checkout - sprint 24</div><div class="r-id">#243</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Regresja checkout</span></td>
                 <td><span class="chip">manualny</span><span class="k-chip">ui</span></td>
                 <td><div class="env"><div class="e-name">Staging</div><div class="e-sub">web · staging.portalb2b.pl</div></div></td>
@@ -323,22 +323,22 @@
                 </td>
               </tr>
 
-              <!-- #242 — błąd: utracono kontakt z runnerem -->
+              <!-- #242 - błąd: utracono kontakt z runnerem -->
               <tr>
                 <td class="r-name"><div class="tt">Nightly smoke API</div><div class="r-id">#242</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Smoke API</span></td>
                 <td><span class="chip info">automatyczny</span><span class="k-chip">api</span></td>
                 <td><div class="env"><div class="e-name">Staging API</div><div class="e-sub">api · api.staging.portalb2b.pl</div></div></td>
-                <td><span class="status-pill err" title="Runner przestał odpowiadać — utracono kontakt">błąd</span></td>
+                <td><span class="status-pill err" title="Runner przestał odpowiadać - utracono kontakt">błąd</span></td>
                 <td><div class="run-progress"><div class="progress err"><span style="width:62%"></span></div><span class="pct">62%</span></div></td>
                 <td><span class="mini-res"><span class="p">12</span><span class="f">0</span><span class="muted">/ 20</span></span></td>
                 <td><span class="trig"><svg class="icon"><use href="#i-calendar"/></svg>harmonogram</span></td>
-                <td><div class="when">dziś 03:00<br><span class="end">— przerwany 03:07</span></div></td>
+                <td><div class="when">dziś 03:00<br><span class="end">- przerwany 03:07</span></div></td>
                 <td><span class="who"><span class="av-mini sys"><svg class="icon"><use href="#i-clock"/></svg></span>Harmonogram</span></td>
                 <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
               </tr>
 
-              <!-- #241 — częściowy (passed z failami) -->
+              <!-- #241 - częściowy (passed z failami) -->
               <tr>
                 <td class="r-name"><div class="tt">Pełna regresja przed release</div><div class="r-id">#241</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Pełna regresja</span></td>
@@ -348,12 +348,12 @@
                 <td><div class="run-progress"><div class="progress warn"><span style="width:100%"></span></div><span class="pct">100%</span></div></td>
                 <td><span class="mini-res"><span class="p">58</span><span class="f">2</span><span class="muted">/ 60</span></span></td>
                 <td><span class="trig"><svg class="icon"><use href="#i-play"/></svg>ręcznie</span></td>
-                <td><div class="when">wczoraj 22:04<br><span class="end">— 22:41 (37 min)</span></div></td>
+                <td><div class="when">wczoraj 22:04<br><span class="end">- 22:41 (37 min)</span></div></td>
                 <td><span class="who"><span class="av-mini">AK</span>Anna K.</span></td>
                 <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
               </tr>
 
-              <!-- #240 — zaliczony (manualny, produkcja) -->
+              <!-- #240 - zaliczony (manualny, produkcja) -->
               <tr>
                 <td class="r-name"><div class="tt">Regresja checkout (produkcja)</div><div class="r-id">#240</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Regresja checkout</span></td>
@@ -363,12 +363,12 @@
                 <td><div class="run-progress"><div class="progress"><span style="width:100%"></span></div><span class="pct">100%</span></div></td>
                 <td><span class="mini-res"><span class="p">18</span><span class="muted">/ 18</span></span></td>
                 <td><span class="trig"><svg class="icon"><use href="#i-play"/></svg>ręcznie</span></td>
-                <td><div class="when">wczoraj 16:10<br><span class="end">— 17:35 (1 h 25 min)</span></div></td>
+                <td><div class="when">wczoraj 16:10<br><span class="end">- 17:35 (1 h 25 min)</span></div></td>
                 <td><span class="who"><span class="av-mini">MN</span>Marek N.</span></td>
                 <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
               </tr>
 
-              <!-- #239 — zaliczony (automatyczny, perf) -->
+              <!-- #239 - zaliczony (automatyczny, perf) -->
               <tr>
                 <td class="r-name"><div class="tt">Wydajność zamówień · 200 RPS</div><div class="r-id">#239</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Wydajność zamówień</span></td>
@@ -378,12 +378,12 @@
                 <td><div class="run-progress"><div class="progress"><span style="width:100%"></span></div><span class="pct">100%</span></div></td>
                 <td><span class="mini-res"><svg class="icon" style="color:var(--success)"><use href="#i-gauge"/></svg><span class="p">p95 412 ms</span></span></td>
                 <td><span class="trig"><svg class="icon"><use href="#i-play"/></svg>ręcznie</span></td>
-                <td><div class="when">wczoraj 11:20<br><span class="end">— 11:35 (15 min)</span></div></td>
+                <td><div class="when">wczoraj 11:20<br><span class="end">- 11:35 (15 min)</span></div></td>
                 <td><span class="who"><span class="av-mini">AK</span>Anna K.</span></td>
                 <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
               </tr>
 
-              <!-- #238 — anulowany -->
+              <!-- #238 - anulowany -->
               <tr>
                 <td class="r-name"><div class="tt">Smoke API (przerwany ręcznie)</div><div class="r-id">#238</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Smoke API</span></td>
@@ -393,12 +393,12 @@
                 <td><div class="run-progress"><div class="progress cancel"><span style="width:30%"></span></div><span class="pct">30%</span></div></td>
                 <td><span class="mini-res"><span class="p">6</span><span class="muted">/ 20</span></span></td>
                 <td><span class="trig"><svg class="icon"><use href="#i-calendar"/></svg>harmonogram</span></td>
-                <td><div class="when">21.07 03:00<br><span class="end">— anulowany 03:02</span></div></td>
+                <td><div class="when">21.07 03:00<br><span class="end">- anulowany 03:02</span></div></td>
                 <td><span class="who"><span class="av-mini">MN</span>Marek N.</span></td>
                 <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
               </tr>
 
-              <!-- #237 — częściowy (bezpieczeństwo) -->
+              <!-- #237 - częściowy (bezpieczeństwo) -->
               <tr>
                 <td class="r-name"><div class="tt">Testy bezpieczeństwa API</div><div class="r-id">#237</div></td>
                 <td><span class="chip"><svg class="icon"><use href="#i-layers"/></svg>Testy bezpieczeństwa</span></td>
@@ -408,7 +408,7 @@
                 <td><div class="run-progress"><div class="progress warn"><span style="width:100%"></span></div><span class="pct">100%</span></div></td>
                 <td><span class="mini-res"><span class="p">22</span><span class="f">3</span><span class="muted">/ 25</span></span></td>
                 <td><span class="trig"><svg class="icon"><use href="#i-play"/></svg>ręcznie</span></td>
-                <td><div class="when">21.07 15:40<br><span class="end">— 16:05 (25 min)</span></div></td>
+                <td><div class="when">21.07 15:40<br><span class="end">- 16:05 (25 min)</span></div></td>
                 <td><span class="who"><span class="av-mini">MN</span>Marek N.</span></td>
                 <td class="r-act"><button class="icon-btn" style="width:28px;height:28px;" title="Akcje"><svg class="icon"><use href="#i-more"/></svg></button></td>
               </tr>

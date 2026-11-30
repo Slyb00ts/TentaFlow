@@ -1,4 +1,4 @@
-/* ===== File: skills.css — Skills registry screen + editor window styles ===== */
+/* ===== File: skills.css - Skills registry screen + editor window styles ===== */
 
 .skills-card {
   padding: 0;
@@ -20,7 +20,7 @@
 }
 
 /* tf-select/tf-input default to width:100%, which would push every filter onto
-   its own toolbar row — pin them to their content width instead. */
+   its own toolbar row - pin them to their content width instead. */
 .skills-toolbar tf-select,
 .skills-toolbar tf-input {
   flex: 0 0 auto;
@@ -28,7 +28,7 @@
   min-width: 170px;
 }
 
-/* The hub source field takes a full owner/repo/path or a URL — give it room
+/* The hub source field takes a full owner/repo/path or a URL - give it room
    to breathe instead of clipping the placeholder. */
 .skills-toolbar tf-input {
   flex: 1 1 260px;

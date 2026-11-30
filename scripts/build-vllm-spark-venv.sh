@@ -1,5 +1,5 @@
 #!/bin/bash
-# ===== File: scripts/build-vllm-spark-venv.sh — native vLLM bundle for DGX Spark =====
+# ===== File: scripts/build-vllm-spark-venv.sh - native vLLM bundle for DGX Spark =====
 # Builds vLLM 0.28 from source into a self-contained venv for GB10 (sm_121a),
 # then applies the one patch upstream still lacks (nvfp4_ds_mla). The version
 # follows the patch, not the newest vLLM: it is the one `vllm-dspark-src` pins.
@@ -63,14 +63,14 @@ mkdir -p "$STAMP" || die "nie moge utworzyc $PREFIX"
 
 command -v python3.12 >/dev/null || command -v python3 >/dev/null || die "brak pythona 3.12"
 PYBIN=$(command -v python3.12 || command -v python3)
-[ -x "$CUDA_HOME/bin/nvcc" ] || die "brak nvcc w $CUDA_HOME/bin — zainstaluj CUDA toolkit"
+[ -x "$CUDA_HOME/bin/nvcc" ] || die "brak nvcc w $CUDA_HOME/bin - zainstaluj CUDA toolkit"
 # A venv does NOT provide these -- CMake resolves Python_INCLUDE_DIRS from the
 # BASE interpreter, so without the dev package the vLLM build dies at configure
 # with "Could NOT find Python (missing: Python_INCLUDE_DIRS ...)" after the whole
 # torch install has already succeeded.
 PYVER=$("$PYBIN" -c 'import sys;print(f"{sys.version_info.major}.{sys.version_info.minor}")')
 "$PYBIN" -c 'import sysconfig,os,sys; sys.exit(0 if os.path.isfile(os.path.join(sysconfig.get_paths()["include"],"Python.h")) else 1)' \
-  || die "brak naglowkow Pythona — zainstaluj: sudo apt-get install -y python${PYVER}-dev"
+  || die "brak naglowkow Pythona - zainstaluj: sudo apt-get install -y python${PYVER}-dev"
 
 log "venv: $VENV  (python: $($PYBIN -V 2>&1))"
 if ! done_step venv; then
@@ -115,7 +115,7 @@ export CMAKE_BUILD_PARALLEL_LEVEL="$JOBS"
 export PATH="$CUDA_HOME/bin:$PATH"
 
 if ! done_step build; then
-  log "kompiluje vLLM dla sm_${ARCH_LIST/./}a — MAX_JOBS=$JOBS, to potrwa 30-60 min"
+  log "kompiluje vLLM dla sm_${ARCH_LIST/./}a - MAX_JOBS=$JOBS, to potrwa 30-60 min"
   ( cd "$SRC" && "$PY" -m pip install --no-build-isolation -r requirements/build/cuda.txt ) || die "build deps"
   # Non-editable on purpose: an editable install leaves $SRC/vllm on sys.path,
   # where it SHADOWS the installed package. The patch below would then report
@@ -137,7 +137,7 @@ for so in "$SITE"/_C*.abi3.so "$SITE"/_moe_C*.abi3.so; do
   printf '  %-38s %s\n' "$(basename "$so")" "$archs"
   case "$archs" in
     *sm_120*|*sm_121*) ;;
-    *) die "$(basename "$so") nie ma zadnego celu z rodziny 12.x — sprawdz TORCH_CUDA_ARCH_LIST" ;;
+    *) die "$(basename "$so") nie ma zadnego celu z rodziny 12.x - sprawdz TORCH_CUDA_ARCH_LIST" ;;
   esac
 done
 
@@ -146,7 +146,7 @@ done
 # prints `sm_120` for both. Reading the label proves nothing -- launching a
 # kernel does. This is also what catches a build that quietly targeted the wrong
 # family, which otherwise only surfaces mid-inference as "no kernel image".
-"$PY" - <<'EOF' || die "kernel vLLM nie uruchamia sie na tym GPU — build celuje w niewlasciwa rodzine"
+"$PY" - <<'EOF' || die "kernel vLLM nie uruchamia sie na tym GPU - build celuje w niewlasciwa rodzine"
 import sys
 import torch
 from vllm import _custom_ops as ops
@@ -171,7 +171,7 @@ EOF
 # says nothing about whether the running interpreter imports THAT tree -- which
 # is exactly how the docker attempt lied. Assert against the imported package.
 grep -q nvfp4_ds_mla "$SITE/config/cache.py" \
-  || die "nvfp4_ds_mla brak w $SITE/config/cache.py — latka trafila w inne drzewo"
+  || die "nvfp4_ds_mla brak w $SITE/config/cache.py - latka trafila w inne drzewo"
 echo "  latka nvfp4_ds_mla: OK ($SITE)"
 
 log "gotowe: $VENV"

@@ -1,8 +1,8 @@
 # =============================================================================
-# File: server.py — FastAPI facade of the TentaFlow test-runner service.
+# File: server.py - FastAPI facade of the TentaFlow test-runner service.
 # Executes agent-authored test items (pytest / Playwright / Locust / httpx)
 # in killable subprocesses with a per-run network allowlist. The environment
-# secret is held in memory only — never persisted, never logged.
+# secret is held in memory only - never persisted, never logged.
 # Example: POST /runs {"run_id":"r1","items":[...],"environment":{...}}
 # =============================================================================
 
@@ -73,7 +73,7 @@ _manager: Optional[JobManager] = None
 async def ensure_chromium_installed() -> None:
     """Best-effort Playwright browser install for native deployments. The
     docker image ships browsers preinstalled (skip flag). A failure here must
-    not kill the service — api/perf/unit kinds work without a browser; ui
+    not kill the service - api/perf/unit kinds work without a browser; ui
     items will fail with a clear launch error instead."""
     if os.environ.get("TEST_RUNNER_SKIP_BROWSER_INSTALL") == "1":
         return

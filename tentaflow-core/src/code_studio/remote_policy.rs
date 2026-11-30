@@ -1,17 +1,17 @@
-// ===== File: code_studio/remote_policy.rs — which git remotes a workspace may reach =====
+// ===== File: code_studio/remote_policy.rs - which git remotes a workspace may reach =====
 //
 // This is deliberately NOT the `web_research` guard. That one serves addons
 // reading the public web, so it refuses anything private. A code workspace is
 // the opposite case: a company git server on the LAN is the normal target, and
 // refusing it would make the module useless inside an office network.
 //
-// So private and LAN addresses are ALLOWED and merely flagged — adding such a
+// So private and LAN addresses are ALLOWED and merely flagged - adding such a
 // remote needs `secret_manage` and produces an audit event (§11.4). What stays
 // blocked for everyone is the set of addresses that are never a git server and
 // are a credential-theft or lateral-movement target: cloud instance metadata,
 // the cluster control plane, and loopback.
 //
-// Every resolved address is checked, not just the first — a name resolving to
+// Every resolved address is checked, not just the first - a name resolving to
 // one public and one metadata address must not pass on a lucky ordering.
 
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -43,13 +43,13 @@ pub enum RemoteScheme {
 
 /// Hosts that are never a git server and always a target worth stealing from.
 /// Public because the egress gateway (§7.6) applies the identical name list
-/// before it resolves anything — the blocked set is a property of the address,
+/// before it resolves anything - the blocked set is a property of the address,
 /// not of the caller.
 pub fn is_forbidden_host_literal(host: &str) -> bool {
     // The SAME normalisation the egress gateway applies, not a second one:
     // `kubernetes.default.svc.` and `kubernetes.default.svc` are one name in
     // DNS, and a list that only knows the dotless spelling is a list with a
-    // documented way around it. The second layer does not catch it either —
+    // documented way around it. The second layer does not catch it either -
     // a ClusterIP is RFC1918, and private addresses are allowed here on
     // purpose.
     let lower = super::egress::normalize_host(host);
@@ -118,7 +118,7 @@ pub fn is_private_ip(ip: IpAddr) -> bool {
 }
 
 /// Parses and checks a git remote. Accepts `https://…`, `ssh://…` and the
-/// scp-like `user@host:path` form git also understands — rejecting the last one
+/// scp-like `user@host:path` form git also understands - rejecting the last one
 /// would just push users to a form that skips the check.
 pub fn validate_remote(raw: &str) -> Result<RemoteTarget> {
     let raw = raw.trim();
@@ -218,7 +218,7 @@ fn scp_like_host(raw: &str) -> Option<String> {
     if raw.contains("://") {
         return None;
     }
-    // `transport::address` is git's remote-helper syntax — `ext::sh -c …` runs
+    // `transport::address` is git's remote-helper syntax - `ext::sh -c …` runs
     // a command. It looks superficially like `host:path`, so it is rejected
     // here rather than mistaken for a hostname.
     if raw.contains("::") {
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn adversarial_a_token_only_remote_url_passes_the_credential_guard() {
         // §11.3: a credential "nie trafia do linii poleceń, URL ani ps/cmdline".
-        // The guard is `!username().is_empty() && password().is_some()` — an AND.
+        // The guard is `!username().is_empty() && password().is_some()` - an AND.
         // `https://<token>@host/repo.git` has a username and NO password, which
         // is exactly how GitLab, Bitbucket and Azure DevOps PATs are written,
         // so it sails past and lands in git argv (git_broker clone/fetch/push),
@@ -272,7 +272,7 @@ mod tests {
         //
         // The host is `.invalid` (RFC 2606, guaranteed not to resolve) so this
         // asserts on the REASON, not on the outcome: an `is_err()` assertion
-        // would pass on the DNS failure alone — which is exactly why the
+        // would pass on the DNS failure alone - which is exactly why the
         // existing `credentials_in_the_url_are_refused_before_they_reach_ps`
         // never noticed.
         let err = validate_remote(GITLAB_PAT_REMOTE)

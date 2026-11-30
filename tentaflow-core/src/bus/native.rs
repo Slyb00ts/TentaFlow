@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/native.rs — TentaBus as a native app (plan-app-platform §7 W6).
+// File: bus/native.rs - TentaBus as a native app (plan-app-platform §7 W6).
 //       Lifecycle hooks the platform calls per instance: `native_init`
 //       provisions the instance's own `tentabus.db`, `native_on_enable`/
 //       `native_on_disable` start/stop the engine (and, when a mesh manager
@@ -8,7 +8,7 @@
 //
 //       Until this file's `native_on_enable` runs for at least one enabled
 //       instance, the production binary holds no running TentaBus engine at
-//       all — W4 deliberately removed the process-wide `bus::init` call from
+//       all - W4 deliberately removed the process-wide `bus::init` call from
 //       `main.rs`, and W5 stashed the mesh manager handle in
 //       `replication::router` for exactly this file to pick up.
 // =============================================================================
@@ -37,12 +37,12 @@ use super::instance::BusInstanceId;
 pub const PACKAGE_ID: &str = BusInstanceId::PACKAGE_ID;
 
 /// `BusInitConfig::retention_interval`'s own doc: "PLAN's own default once
-/// wired into real startup is 5 minutes" — this is that wiring.
+/// wired into real startup is 5 minutes" - this is that wiring.
 const DEFAULT_RETENTION_INTERVAL: Duration = Duration::from_secs(300);
 /// `BusInitConfig::dedup_expected_rate_per_sec`'s own doc: "PLAN's own
 /// default... is 10,000 msg/s".
 const DEFAULT_DEDUP_RATE_PER_SEC: u64 = 10_000;
-/// `BusInitConfig::partition_handle_lru` stays `None` here — arming it is
+/// `BusInitConfig::partition_handle_lru` stays `None` here - arming it is
 /// NOT the one-line change the M2 A9 note implies, and two hazards in
 /// `bus::mod` have to be closed first.
 ///
@@ -51,25 +51,25 @@ const DEFAULT_DEDUP_RATE_PER_SEC: u64 = 10_000;
 ///    equivalent for a PRODUCER holding a `Partition` clone. Evicting under
 ///    a live producer drops the map entry while that clone keeps the
 ///    directory flock, so a concurrent publish re-opens the directory and
-///    gets `PartitionLocked` — the exact outage `partition_handle`'s own
+///    gets `PartitionLocked` - the exact outage `partition_handle`'s own
 ///    doc (mod.rs:2680-2683) describes.
 /// 2. `partition_access` is pruned only inside a successful eviction
 ///    (mod.rs:2770); `run_retention_sweep`'s close-out, `delete_topic` and
 ///    `purge_org` all drop from `partitions` without it, so it grows once
 ///    per partition ever touched. Whenever the map sits above the cap
 ///    because candidates keep being skipped, every publish pays a full
-///    clone-and-sort of that map — and the 5-minute sweep opens every
+///    clone-and-sort of that map - and the 5-minute sweep opens every
 ///    partition of every topic, so a node past the cap stays there.
 ///
 /// Until both are fixed, `None` keeps M1's unbounded-but-correct behavior.
 /// plan-app-platform §8 R7: how many TentaBus engines this node is sized for
-/// (the register's own "expected N (2-3)"). Purely advisory — nothing refuses
+/// (the register's own "expected N (2-3)"). Purely advisory - nothing refuses
 /// an enable past it; `warn_if_instance_budget_exceeded` names the per-instance
 /// cost once at boot and leaves the decision to the operator.
 const RECOMMENDED_MAX_INSTANCES: usize = 4;
 
 /// Serializes the WHOLE enable/disable transition, across every TentaBus
-/// instance — closes the TOCTOU carried over from W5 (plan-app-platform §7
+/// instance - closes the TOCTOU carried over from W5 (plan-app-platform §7
 /// W6's "two defects W5 handed forward" #2): `replication::init` resolves
 /// `bus::instance(&id)` at its very top and only calls `set_replication`/
 /// `set_assignment_store` at its very end (`init.rs`'s own doc on that
@@ -83,7 +83,7 @@ const RECOMMENDED_MAX_INSTANCES: usize = 4;
 /// closes the race completely, not just narrows it.
 ///
 /// Global rather than per-instance: enable/disable is admin-toggle/
-/// reconcile-rate, never a hot path — mirrors `bus::mod::INIT_INSTANCE_LOCK`'s
+/// reconcile-rate, never a hot path - mirrors `bus::mod::INIT_INSTANCE_LOCK`'s
 /// own reasoning for the same tradeoff on the engine registry itself.
 static ENABLE_DISABLE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
@@ -91,7 +91,7 @@ static ENABLE_DISABLE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(())
 /// replication `native_on_enable` started. `BusService::replication()` only
 /// exposes the trait object `Arc<dyn ReplicationCoordinator>`, which cannot
 /// be downcast back to the concrete `Arc<ReplicationManager>`
-/// `replication::init::stop` needs — so this module remembers the concrete
+/// `replication::init::stop` needs - so this module remembers the concrete
 /// value directly instead. `native_on_disable`/`native_teardown` (via
 /// `native_on_disable`) remove and stop the entry for their own instance;
 /// nothing else reads this map. Safe against the enable/disable race
@@ -105,15 +105,15 @@ fn replication_managers() -> &'static DashMap<BusInstanceId, Arc<ReplicationMana
 }
 
 /// The instance's own `tentabus.db` (consumer groups, pause state), opened
-/// on first use. Everything else — topics, partitions, schemas, field
-/// policies, ACLs — stays in the main database (§1.4); nothing else lives
+/// on first use. Everything else - topics, partitions, schemas, field
+/// policies, ACLs - stays in the main database (§1.4); nothing else lives
 /// here.
 pub fn open_db(main_db: &DbPool, org_id: &str, addon_id: &str) -> Result<DbPool> {
     crate::addon::app_db::open(main_db, org_id, addon_id, db::migrate)
 }
 
 /// Native init hook: creates the instance's `tentabus.db` and brings its
-/// schema up to date. Idempotent — it re-runs on install, on every enable
+/// schema up to date. Idempotent - it re-runs on install, on every enable
 /// (`native_on_enable` calls it again below), on a replicated
 /// install/update (`AddonManager::reconcile_synced_addon`), and on every
 /// boot for every ENABLED instance (`AddonManager::start_installed_native_
@@ -132,12 +132,12 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
     Ok(())
 }
 
-/// plan-app-platform §8 R3. Every row this bus writes — topics, partitions,
-/// consumer groups, schemas, field policies, ACLs — is keyed by
+/// plan-app-platform §8 R3. Every row this bus writes - topics, partitions,
+/// consumer groups, schemas, field policies, ACLs - is keyed by
 /// `instance_id = ctx.addon_id`, and the fleet only agrees on that id because
 /// `AddonManager::reconcile_synced_addon` recreates the SAME `addons` row on
 /// every node. An instance whose row cannot replicate (no matching
-/// `addon_packages` row — `repository::addon_is_syncable`'s own join) mints an
+/// `addon_packages` row - `repository::addon_is_syncable`'s own join) mints an
 /// id no other node will ever hold, so its instance-keyed rows are invisible
 /// fleet-wide and its replicated segments address a partition no peer can
 /// resolve. On a node that HAS a sync identity that is a data-integrity bug,
@@ -151,7 +151,7 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
 ///
 /// The status row deliberately stays node-local. `record_node_status` writes
 /// through `upsert_addon_config_value`, whose sync capture is itself gated on
-/// the addon being syncable — so for exactly the instance this guard fires on,
+/// the addon being syncable - so for exactly the instance this guard fires on,
 /// other nodes' Addons screens will NOT show the red status. The node with the
 /// problem is the node that shows it.
 ///
@@ -159,7 +159,7 @@ pub fn native_init(ctx: &NativeAppContext) -> Result<()> {
 /// is missing, and `bundled::install_native_packages` is failure-tolerant at
 /// both levels (`main.rs` only warns on its `Err`, and it logs-and-continues
 /// per package). A boot where that reconcile fails therefore refuses every
-/// TentaBus instance on this node — turning a transient catalog problem into a
+/// TentaBus instance on this node - turning a transient catalog problem into a
 /// bus outage. That is the trade the risk register accepts: divergent
 /// instance-keyed rows are silent and permanent, an outage is loud and clears
 /// on the next successful boot.
@@ -173,7 +173,7 @@ fn guard_fleet_identity(ctx: &NativeAppContext, node_id: Option<String>) -> Resu
     let detail = format!(
         "TentaBus instance '{}' has no addon_packages row, so its install cannot replicate. \
          Its instance id would be local to node {node_id} and every row keyed by it invisible \
-         to the rest of the fleet — refusing to provision instead of diverging.",
+         to the rest of the fleet - refusing to provision instead of diverging.",
         ctx.addon_id
     );
     tracing::error!("{detail}");
@@ -185,23 +185,23 @@ fn guard_fleet_identity(ctx: &NativeAppContext, node_id: Option<String>) -> Resu
 }
 
 /// Starts the engine, its three background threads (metrics rollup,
-/// retention sweeper, audit-flush timer — all three spawned by
-/// `bus::init_instance` itself), and — when a mesh manager is running on
+/// retention sweeper, audit-flush timer - all three spawned by
+/// `bus::init_instance` itself), and - when a mesh manager is running on
 /// this node (`replication::router::mesh_manager()`, set by `main.rs` right
-/// after the mesh pipeline starts, W5) — replication and the accept-handler
+/// after the mesh pipeline starts, W5) - replication and the accept-handler
 /// registration. Idempotent: `bus::init_instance` returns the already-
 /// running engine on a second call, and this function only ever attempts
 /// `replication::init` ONCE per instance (guarded by `REPLICATION_MANAGERS`
-/// already holding an entry) — a re-run after the mesh case succeeded
+/// already holding an entry) - a re-run after the mesh case succeeded
 /// already is a plain no-op past that check.
 ///
 /// When the mesh is absent (single-node / mesh-disabled build, or this call
-/// races AHEAD of mesh startup at boot — `main.rs` starts the mesh AFTER
+/// races AHEAD of mesh startup at boot - `main.rs` starts the mesh AFTER
 /// the native-instance boot pass, an ordering gap this hook cannot close
-/// from its own side), replication is skipped — exactly today's RF=1
+/// from its own side), replication is skipped - exactly today's RF=1
 /// behavior, not an error. Review finding F2 (fixed): `main.rs` closes that
 /// exact gap right after the mesh starts, via `start_replication_for_
-/// already_enabled_instances` below — every already-enabled instance that
+/// already_enabled_instances` below - every already-enabled instance that
 /// came up through THIS call with no mesh yet gets one more, deterministic
 /// chance to start replication a few lines later in `main.rs`, not only on
 /// its next dashboard-toggle/reconcile. A later successful `native_on_
@@ -221,7 +221,7 @@ fn native_on_enable_with(
 ) -> Result<()> {
     let _guard = ENABLE_DISABLE_LOCK.lock();
 
-    // Re-provisions the content db — cheap and idempotent (`native_init`'s
+    // Re-provisions the content db - cheap and idempotent (`native_init`'s
     // own doc); a reconcile-driven enable may arrive without a prior local
     // `init` call having ever run on this node.
     native_init(ctx)?;
@@ -238,36 +238,36 @@ fn native_on_enable_with(
 
     // The SAME warm, cached `PermissionChecker` every dispatch request
     // authorizes through (`addon::permissions::global_permission_checker`'s
-    // own doc) — never a fresh, empty-cache one, which would deny every
+    // own doc) - never a fresh, empty-cache one, which would deny every
     // `bus.*` permission check until its own background refresh caught up.
     //
     // Review finding F6: in EVERY real production boot this branch is
-    // unreachable — `AddonManager::new` (which calls `set_global_
+    // unreachable - `AddonManager::new` (which calls `set_global_
     // permission_checker`) always runs before `AddonManager::
     // start_installed_native_instances` can call this hook, and the
     // manager itself lives for the process's whole lifetime, so the `Weak`
     // cell stays warm for as long as any instance could possibly enable.
     // It IS reachable from a bare test/tooling context that builds a
     // `NativeAppContext` directly, with no `AddonManager` ever
-    // constructed — this file's own tests do exactly that. The fallback
+    // constructed - this file's own tests do exactly that. The fallback
     // used to build a `PermissionChecker` and hand it straight to
     // `InstanceBusAuthorizer` with NO `refresh_all()`/`start_background_
     // refresh()` ever called on it: a cache that starts empty and is never
-    // populated denies every check FOREVER, not merely "until it warms" —
+    // populated denies every check FOREVER, not merely "until it warms" -
     // a silent, permanent deny-all that would be very hard to diagnose in
     // whatever unusual boot path actually hits it. Warmed synchronously
     // here (one DB read, the same `refresh_all` `AddonManager::new` itself
     // calls) and kept warm for as long as this authorizer/engine lives
     // (`start_background_refresh`, same 5-minute cadence, when a Tokio
-    // runtime is actually available — `PermissionChecker::start_background_
+    // runtime is actually available - `PermissionChecker::start_background_
     // refresh` unconditionally `tokio::spawn`s, which panics rather than
     // erroring outside one, so this hook cannot call it unguarded from a
-    // plain `#[test]` fn the way this file's own bare-context tests do) —
+    // plain `#[test]` fn the way this file's own bare-context tests do) -
     // an honest, functioning degraded mode instead of a trap.
     let checker = global_permission_checker().unwrap_or_else(|| {
         tracing::warn!(
             "native_on_enable '{}': no global PermissionChecker registered yet \
-             (AddonManager not constructed on this node?) — building and warming a \
+             (AddonManager not constructed on this node?) - building and warming a \
              standalone one for this instance's own authorizer",
             ctx.addon_id
         );
@@ -284,7 +284,7 @@ fn native_on_enable_with(
         checker,
     ));
 
-    // The node's own settings cipher — the one `AddonManager::new` was given
+    // The node's own settings cipher - the one `AddonManager::new` was given
     // and the mesh seals with (the master key of the entry point's data dir:
     // desktop and mobile keep it elsewhere than the default location, and
     // reading the default one would create a stray file). The bus is not
@@ -292,7 +292,7 @@ fn native_on_enable_with(
     // hide the field (`field_hash_key`).
     if settings_cipher.is_none() {
         tracing::warn!(
-            "native_on_enable '{}': the node's settings cipher is not available — hashed \
+            "native_on_enable '{}': the node's settings cipher is not available - hashed \
              fields stay hidden on this bus until it is",
             ctx.addon_id
         );
@@ -317,7 +317,7 @@ fn native_on_enable_with(
 
     let Some(mesh) = router::mesh_manager() else {
         tracing::info!(
-            "native_on_enable '{}': no mesh manager on this node — RF=1, replication \
+            "native_on_enable '{}': no mesh manager on this node - RF=1, replication \
              skipped (today's single-node behavior)",
             ctx.addon_id
         );
@@ -326,12 +326,12 @@ fn native_on_enable_with(
 
     // `replication::init` is async; this hook is not (`NativeAppHooks::
     // on_enable`'s signature). Mirrors `tentanas::native_teardown`'s own
-    // `block_in_place` idiom for the same reason — enable/disable is a
+    // `block_in_place` idiom for the same reason - enable/disable is a
     // rare, deliberate transition, not a hot path, so blocking this worker
     // for the length of it is the honest trade.
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         tracing::warn!(
-            "native_on_enable '{}': no tokio runtime on this thread — replication not \
+            "native_on_enable '{}': no tokio runtime on this thread - replication not \
              started (unit-test context?)",
             ctx.addon_id
         );
@@ -344,11 +344,11 @@ fn native_on_enable_with(
 
 /// Shared tail of `native_on_enable`'s own replication step and
 /// `start_replication_for_already_enabled_instances`'s boot-time re-arm
-/// (plan-app-platform §8 R10, review finding F2) — both need the exact same
+/// (plan-app-platform §8 R10, review finding F2) - both need the exact same
 /// `ReplicationInitConfig` construction and success/failure handling, for a
 /// `service` that is already running and a `mesh` that is already known to
 /// exist. Idempotent via the SAME `REPLICATION_MANAGERS` guard both callers
-/// also check up front — calling this twice for an instance that already
+/// also check up front - calling this twice for an instance that already
 /// has a manager is a silent no-op, not a duplicate `ReplicationManager`.
 fn try_start_replication(
     instance_id: &BusInstanceId,
@@ -381,7 +381,7 @@ fn try_start_replication(
         Err(e) => {
             // Best-effort: the engine itself is up and serving at RF=1
             // (today's behavior for any topic whose replication factor
-            // cannot be honored) — a replication wiring failure must not
+            // cannot be honored) - a replication wiring failure must not
             // fail the whole enable and leave the instance unreachable.
             tracing::warn!(
                 "TentaBus '{instance_id}': replication init failed, continuing without a \
@@ -393,36 +393,36 @@ fn try_start_replication(
 
 /// plan-app-platform §8 R10 remediation (review finding F2, BLOCKER):
 /// `tentaflow/src/main.rs` calls `AddonManager::start_installed_native_
-/// instances` — which runs `native_on_enable` for every already-enabled
-/// instance — strictly BEFORE the mesh pipeline starts and `replication::
+/// instances` - which runs `native_on_enable` for every already-enabled
+/// instance - strictly BEFORE the mesh pipeline starts and `replication::
 /// router::set_mesh_manager` runs. Every such instance's own `native_on_
 /// enable` call therefore observed `router::mesh_manager() == None` and
-/// came up at RF=1 even on a node where a mesh IS configured — replication
+/// came up at RF=1 even on a node where a mesh IS configured - replication
 /// silently never started for any pre-existing enabled instance across a
 /// restart. `main.rs` calls this function ONCE, synchronously, right after
 /// `router::set_mesh_manager` (its own call site is right there, no
-/// sleep/retry involved — deterministic by construction: the mesh handle
+/// sleep/retry involved - deterministic by construction: the mesh handle
 /// is known-set the instant this runs), to re-arm replication for exactly
 /// those engines.
 ///
 /// A no-op for:
 ///  - a build with no mesh configured at all (`router::mesh_manager()` is
-///    `None` here too) — the legitimate RF=1 case (R10's own remediation
+///    `None` here too) - the legitimate RF=1 case (R10's own remediation
 ///    text: "skips replication when absent, which is exactly today's RF=1
 ///    behaviour"). Every already-running instance stays exactly as `native_
 ///    on_enable` left it: enabled, serving, usable, just without a
-///    coordinator. No log at all for this case — `native_on_enable`'s own
+///    coordinator. No log at all for this case - `native_on_enable`'s own
 ///    `info!` already covered it once, at enable time, per instance;
 ///  - an instance whose `native_on_enable` already started replication (a
 ///    first install/enable happening AFTER mesh startup, or a second call
-///    racing this one under `ENABLE_DISABLE_LOCK`) — `REPLICATION_MANAGERS`
+///    racing this one under `ENABLE_DISABLE_LOCK`) - `REPLICATION_MANAGERS`
 ///    already holding an entry is the exact idempotency guard `native_on_
 ///    enable` itself relies on, reused here via `try_start_replication`'s
 ///    own check.
 ///
 /// Logs at `warn!` (not silently) when a mesh DOES exist but a specific
 /// already-running instance still ends up with no coordinator for any
-/// OTHER reason (`replication::init` itself failing) — `try_start_
+/// OTHER reason (`replication::init` itself failing) - `try_start_
 /// replication`'s own `warn!` on that path covers it; unlike the "no mesh
 /// at all" case, that is unexpected and must stay visible.
 pub fn start_replication_for_already_enabled_instances() {
@@ -433,7 +433,7 @@ pub fn start_replication_for_already_enabled_instances() {
     let Ok(handle) = tokio::runtime::Handle::try_current() else {
         tracing::warn!(
             "start_replication_for_already_enabled_instances: no tokio runtime on this \
-             thread — replication re-arm skipped"
+             thread - replication re-arm skipped"
         );
         return;
     };
@@ -454,7 +454,7 @@ pub fn start_replication_for_already_enabled_instances() {
 }
 
 /// plan-app-platform §8 R7 remediation. `tentaflow/src/main.rs` calls this
-/// ONCE, right after `AddonManager::start_installed_native_instances` — the one
+/// ONCE, right after `AddonManager::start_installed_native_instances` - the one
 /// boot pass that runs `native_on_enable` (and through it `bus::init_instance`)
 /// for every enabled instance, so `bus::running_instances()` is complete
 /// exactly at that point and nothing else at boot adds to it.
@@ -489,29 +489,29 @@ fn instance_budget_warning(running: usize) -> Option<String> {
         return None;
     }
     Some(format!(
-        "TentaBus: {running} instances are running on this node, above the {RECOMMENDED_MAX_INSTANCES}          this node is sized for. Each one holds its own fjall database, a writer thread and an flock          per open partition, and three background threads (metrics rollup 1 s, audit flush 60 s,          retention sweep 5 min). Nothing is refused — this is a capacity note."
+        "TentaBus: {running} instances are running on this node, above the {RECOMMENDED_MAX_INSTANCES}          this node is sized for. Each one holds its own fjall database, a writer thread and an flock          per open partition, and three background threads (metrics rollup 1 s, audit flush 60 s,          retention sweep 5 min). Nothing is refused - this is a capacity note."
     ))
 }
 
 /// `disable_semantics = "stop"`: stops replication first (both leader and
-/// follower runners, plus the router registration — `replication::init::
+/// follower runners, plus the router registration - `replication::init::
 /// stop`), then the engine itself via `bus::stop_instance`, which now
 /// (plan-app-platform §1.2, review finding F1/F5) calls `BusService::
 /// shutdown()` on the value the registry removal returns: cancels the
 /// three background threads (metrics rollup, retention sweeper,
 /// audit-flush timer, all three gated by the same shutdown flag), and
-/// eagerly drops every partition handle this engine cached — its own
+/// eagerly drops every partition handle this engine cached - its own
 /// (`partitions`) and every one a still-open `ConsumerHandle` is
-/// separately holding (`consumer_partitions`) — so another process could
+/// separately holding (`consumer_partitions`) - so another process could
 /// take the segments over. Requests already reject at the gate
 /// (`AppUnavailable`); in-flight consumers fail their own authorizer
 /// generation re-check on their next fetch/commit.
 ///
 /// Together with `bus::replication::glue`'s `Weak<dyn PartitionProvider>`
 /// fix (review finding F1a), this closes the reference cycle that used to
-/// keep the disabled instance's `Arc<BusService>` — and the OS-level
+/// keep the disabled instance's `Arc<BusService>` - and the OS-level
 /// advisory lock over `<data dir>/log/_meta`, `fjall::Database` is
-/// `Arc`-backed internally — alive forever: stopping a replicating
+/// `Arc`-backed internally - alive forever: stopping a replicating
 /// instance no longer leaks the engine, and re-enabling the SAME instance
 /// no longer risks opening a second `fjall::Database` over the same
 /// directory.
@@ -519,14 +519,14 @@ fn instance_budget_warning(running: usize) -> Option<String> {
 /// Review finding F3 (closed): a `ConsumerHandle` opened through the WASM
 /// host-function surface (`addon::host_functions::bus`) holds its OWN
 /// clone of the engine's `offsets` store, entirely independent of the maps
-/// `BusService::shutdown()` clears — left open across a disable, it used
+/// `BusService::shutdown()` clears - left open across a disable, it used
 /// to keep the SAME `_meta` lock alive for up to that module's own
 /// `CONSUMER_IDLE_TIMEOUT` (300 s), which on its own would have defeated
 /// F1's fix (the next enable would still race a stale fjall lock). Closed
 /// by calling `addon::host_functions::bus::close_consumers_for_instance`
 /// here, BEFORE `bus::stop_instance` (so the underlying engine the handle's
 /// `fetch`/`commit` calls resolve against is still valid for however long
-/// an already-in-flight call takes to finish) — this instance's own open
+/// an already-in-flight call takes to finish) - this instance's own open
 /// consumers are gone from that registry by the time this function
 /// returns, not merely eligible for the idle sweeper to find eventually.
 ///
@@ -538,20 +538,20 @@ fn instance_budget_warning(running: usize) -> Option<String> {
 /// need to: `reactor::build_subscriptions` tracks enabled state PER
 /// `instance_id` (via `app_gate::instance_enabled`) and reconciles it on
 /// every cycle, dropping any subscription whose instance is no longer
-/// enabled — so a disabled instance's subscriptions age out on the
+/// enabled - so a disabled instance's subscriptions age out on the
 /// reactor's own next reconcile pass without this function calling
 /// anything reactor-side. `subscription_loop` resolves the specific engine
 /// through `bus::instance(&config.instance_id)`, never a global/singleton
 /// lookup, so it naturally stops finding an engine once `bus::stop_instance`
 /// has removed it from the registry. §1.8's "disable" row lists exactly
-/// `bus::stop_instance` + `replication::stop` + `router::unregister` — no
-/// explicit reactor call — because the reactor's own reconcile loop is
+/// `bus::stop_instance` + `replication::stop` + `router::unregister` - no
+/// explicit reactor call - because the reactor's own reconcile loop is
 /// what makes that sufficient.
 pub fn native_on_disable(ctx: &NativeAppContext) {
     let _guard = ENABLE_DISABLE_LOCK.lock();
     let Ok(instance_id) = BusInstanceId::parse(ctx.addon_id) else {
         tracing::warn!(
-            "native_on_disable: '{}' is not a valid TentaBus instance id — nothing to stop",
+            "native_on_disable: '{}' is not a valid TentaBus instance id - nothing to stop",
             ctx.addon_id
         );
         return;
@@ -561,7 +561,7 @@ pub fn native_on_disable(ctx: &NativeAppContext) {
     }
     // Review finding F3: closes every WASM-side `ConsumerHandle` this
     // instance's own addons still have open, BEFORE tearing the engine
-    // down — see this function's own doc for why the ordering matters.
+    // down - see this function's own doc for why the ordering matters.
     crate::addon::host_functions::bus::close_consumers_for_instance(instance_id.as_str());
     crate::bus::stop_instance(&instance_id);
 }
@@ -582,25 +582,25 @@ fn count_core_rows(db: &DbPool, table: &str, instance_id: &str) -> Result<u32> {
 }
 
 /// Consumer-group row count from the instance's OWN `tentabus.db`
-/// (`bus_groups` has no `instance_id` column — the file IS the instance,
+/// (`bus_groups` has no `instance_id` column - the file IS the instance,
 /// §1.4). Best-effort: `native_teardown_plan` must work for a disabled, or
 /// even never-fully-provisioned, instance, and the dialog must never fail
-/// over a missing content db — a fresh install whose `native_init` has not
+/// over a missing content db - a fresh install whose `native_init` has not
 /// run yet simply reports 0 groups rather than erroring the whole plan.
 ///
 /// Review finding F7 (BLOCKER-adjacent): this used to call `open_db`
-/// (`app_db::open`), which — on the common path where `tentabus.db` does
-/// not exist yet — CREATES the file and runs the whole migration ladder on
+/// (`app_db::open`), which - on the common path where `tentabus.db` does
+/// not exist yet - CREATES the file and runs the whole migration ladder on
 /// it. A "plan" call (called on every uninstall-dialog open, including for
 /// an instance nobody has enabled yet) must never have that side effect.
-/// This resolves `ctx.data_dir.join(db_file)` — in PRODUCTION the exact
+/// This resolves `ctx.data_dir.join(db_file)` - in PRODUCTION the exact
 /// path `native_init` itself wrote to (the platform always computes
 /// `ctx.data_dir` as `fs_sandbox::addon_data_dir(org_id, addon_id)` before
 /// calling any hook, §1.3), so no second call into `fs_sandbox` is needed
-/// here — and opens it `SQLITE_OPEN_READ_ONLY` ONLY IF the file already
+/// here - and opens it `SQLITE_OPEN_READ_ONLY` ONLY IF the file already
 /// exists on disk; a missing row, an unparseable manifest, no declared
 /// `db_file`, or a missing file all fold into the same honest "0 groups",
-/// not an error — `native_teardown_plan` must keep working for a disabled,
+/// not an error - `native_teardown_plan` must keep working for a disabled,
 /// or even never-fully-provisioned, instance.
 fn count_bus_groups(ctx: &NativeAppContext) -> u32 {
     let Some(db_path) = resolve_content_db_path(ctx) else {
@@ -634,10 +634,10 @@ fn count_bus_groups(ctx: &NativeAppContext) -> u32 {
 /// instance's content database, computed the SAME way (the `addons` row's
 /// manifest `native.db_file`, joined onto `ctx.data_dir`) but WITHOUT any
 /// of `app_db::open`'s side effects (no `Connection::open` create-if-
-/// missing, no migration, no process-global registry insert) — a genuine
+/// missing, no migration, no process-global registry insert) - a genuine
 /// "where would it be" lookup for `count_bus_groups`'s read-only caller.
 /// `None` for anything that would have made `app_db::open` itself fail (no
-/// `addons` row, an unparseable manifest, no declared `db_file`) — all of
+/// `addons` row, an unparseable manifest, no declared `db_file`) - all of
 /// which mean "nothing to count" here, not an error worth surfacing from a
 /// plan call.
 fn resolve_content_db_path(ctx: &NativeAppContext) -> Option<std::path::PathBuf> {
@@ -652,7 +652,7 @@ fn resolve_content_db_path(ctx: &NativeAppContext) -> Option<std::path::PathBuf>
     Some(ctx.data_dir.join(db_file))
 }
 
-/// Teardown plan (§7 W6), side-effect free — the uninstall dialog calls it
+/// Teardown plan (§7 W6), side-effect free - the uninstall dialog calls it
 /// on every open, including for a DISABLED instance, so this makes no
 /// engine call. `lifecycle::teardown_plan` sizes each returned entry
 /// INDEPENDENTLY via `path_size` and the uninstall dialog SUMS `sizeBytes`
@@ -661,8 +661,8 @@ fn resolve_content_db_path(ctx: &NativeAppContext) -> Option<std::path::PathBuf>
 /// would double- or triple-count bytes in the operator-facing total.
 ///
 /// §7 W6's own table lists THREE entries (`tentabus_log` at `<data dir>/log`,
-/// `tentabus_data_dir` at `<data dir>`, and `tentabus_core_rows` — marked
-/// "(marker)" — also at `<data dir>`), which is exactly that double/triple
+/// `tentabus_data_dir` at `<data dir>`, and `tentabus_core_rows` - marked
+/// "(marker)" - also at `<data dir>`), which is exactly that double/triple
 /// count: `log/` is a subset of the data dir, and the "marker" entry
 /// repeats the data dir's own path a third time with no bytes of its own.
 /// The two tests below (`teardown_plan_lists_exactly_one_entry_covering_
@@ -673,7 +673,7 @@ fn resolve_content_db_path(ctx: &NativeAppContext) -> Option<std::path::PathBuf>
 /// this): `TeardownEntry::description` is widened from `&'static str` to
 /// `Cow<'static, str>` so the per-instance row counts the plan's table
 /// wanted can be folded into this ONE entry's description as formatted
-/// text instead of a second/third entry — the operator still sees every
+/// text instead of a second/third entry - the operator still sees every
 /// number the plan asked for, the dialog's byte total stays correct, and
 /// neither pre-existing test needed to change.
 pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>> {
@@ -683,7 +683,7 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
     let schema_subjects = count_core_rows(ctx.db, "bus_schema_subjects", ctx.addon_id)?;
     let schema_versions = count_core_rows(ctx.db, "bus_schema_versions", ctx.addon_id)?;
     let org_quotas = count_core_rows(ctx.db, "bus_org_quotas", ctx.addon_id)?;
-    // Amendment 9f: NOT a hand-rolled `"<instance>/"` prefix — the same
+    // Amendment 9f: NOT a hand-rolled `"<instance>/"` prefix - the same
     // length-prefixed codec the ACL write side keys with
     // (`services::bus_authorizer::topic_acl_resource_id`), whose first
     // segment is a genuine prefix of every longer id built from the same
@@ -730,27 +730,27 @@ pub fn native_teardown_plan(ctx: &NativeAppContext) -> Result<Vec<TeardownEntry>
 
 /// Full teardown (§7 W6), run right before the platform wipes the data dir
 /// (`lifecycle.rs:429-434`), in order:
-/// 1. `native_on_disable` — stop the engine + replication + router
+/// 1. `native_on_disable` - stop the engine + replication + router
 ///    unregister (via `replication::stop`), so nothing is still writing to
 ///    what steps 3-4 are about to delete;
-/// 2. `app_db::close` — MANDATORY before the platform's `remove_dir_all`:
+/// 2. `app_db::close` - MANDATORY before the platform's `remove_dir_all`:
 ///    an open WAL handle blocks it on Windows (`lifecycle.rs:461-463`'s own
 ///    comment);
 /// 3. delete this instance's rows in the six core tables, CHILDREN FIRST
-///    (`bus_schema_versions` before `bus_schema_subjects` — the one real
+///    (`bus_schema_versions` before `bus_schema_subjects` - the one real
 ///    FK/cascade relationship among them, see `bus_schema_versions_
 ///    delete_by_instance`'s doc for why each version still gets its own op
 ///    instead of relying solely on the cascade), each publishing a sync
 ///    Delete tombstone so the uninstall propagates fleet-wide instead of
-///    resurrecting on the next reconcile — except `bus_org_quotas`, which
+///    resurrecting on the next reconcile - except `bus_org_quotas`, which
 ///    is node-local and has no ledger resource to tombstone;
 /// 4. delete this instance's topic ACL rows the same way (amendment 9f's
 ///    prefix, not a literal slash-join);
-/// 5. bump the schema-registry generation — every node's cached validator
+/// 5. bump the schema-registry generation - every node's cached validator
 ///    for this instance's subjects is now stale;
 /// 6. audit `bus.instance.teardown` with the counts.
 ///
-/// Does NOT remove `<data dir>/log/` itself — the platform removes it with
+/// Does NOT remove `<data dir>/log/` itself - the platform removes it with
 /// the rest of the data dir right after this call returns.
 ///
 /// Topic incarnations need no step of their own: the incarnation is a
@@ -773,7 +773,7 @@ pub fn native_teardown(ctx: &NativeAppContext) -> Result<()> {
     let schema_subjects =
         crate::db::repository::bus_schema_subjects_delete_by_instance(ctx.db, instance_id)?;
     // Migration v154: this instance's persisted org quotas. No sync
-    // tombstone to publish — `bus_org_quotas` is node-local by design (see
+    // tombstone to publish - `bus_org_quotas` is node-local by design (see
     // its DDL comment), so an uninstall only has to erase the local rows.
     let quotas = crate::db::repository::bus_quotas_delete_by_instance(ctx.db, instance_id)?;
 
@@ -838,10 +838,10 @@ mod tests {
     /// `native.db_file` to open. Deliberately NOT the compiled manifest of
     /// `native_apps::hooks_for("tentabus")`: that reads the compiled-in manifest catalog, which is
     /// EMPTY under `TENTAFLOW_FAST_BUILD=1` (`build.rs` skips addon
-    /// bundling) — these are `bus::` tests, gated under the fast build, so
+    /// bundling) - these are `bus::` tests, gated under the fast build, so
     /// they must not depend on it. `native_apps::test_support::
     /// fixture_manifest_toml` is a pure string generator with no bundling
-    /// dependency; its own declared `db_file`/`routes` are irrelevant here —
+    /// dependency; its own declared `db_file`/`routes` are irrelevant here -
     /// `app_db::open` only ever reads `native.db_file` off whatever manifest
     /// the row carries, never cross-checks it against `addon_id`/
     /// `package_id`.
@@ -861,7 +861,7 @@ mod tests {
     /// Review finding F8: every test in this module that calls
     /// `native_init`/`native_on_enable` reaches `open_db`/`app_db::open`,
     /// which resolves its content-database DIRECTORY via `fs_sandbox::
-    /// addon_data_dir(org_id, addon_id)` — a path derived from the REAL
+    /// addon_data_dir(org_id, addon_id)` - a path derived from the REAL
     /// `paths::tentaflow_home()`, entirely independent of whatever tempdir
     /// a test passes as its own `NativeAppContext::data_dir` (that field
     /// only ever backs the bus LOG directory, `bus_dir = ctx.data_dir.
@@ -876,7 +876,7 @@ mod tests {
     /// "confirmed safe to coexist"): `paths::tentaflow_home()` is a
     /// process-wide `OnceLock`, resolved at most once per test BINARY, so
     /// the FIRST caller anywhere in the (possibly filtered) test run wins
-    /// for every test that follows — this redirects it exactly once, to a
+    /// for every test that follows - this redirects it exactly once, to a
     /// tempdir deliberately leaked (`std::mem::forget`) so it outlives
     /// every test using it, not just this function call, and serializes
     /// every caller of any of these three copies against each other via
@@ -896,12 +896,12 @@ mod tests {
         guard
     }
 
-    /// A fresh `tentabus-<8hex>` id for every test invocation — see
+    /// A fresh `tentabus-<8hex>` id for every test invocation - see
     /// `locked_test_home`'s doc: a hardcoded literal (this file's OWN
     /// scheme before this fix, F8) collides across the `app_db::
     /// registry()` process-global `DashMap` (keyed by `addon_id` alone) the
     /// moment two tests race under the SAME shared home directory. 8
-    /// lowercase hex chars — `BusInstanceId::parse`'s own shape (`bus::
+    /// lowercase hex chars - `BusInstanceId::parse`'s own shape (`bus::
     /// instance`), not `fs_sandbox::unique_test_addon_id`'s 32-char UUID
     /// suffix.
     fn unique_addon_id() -> String {
@@ -925,7 +925,7 @@ mod tests {
         assert_eq!(
             kinds,
             vec!["tentabus_data_dir"],
-            "one entry per path — a second entry whose path is a subset of \
+            "one entry per path - a second entry whose path is a subset of \
              the data dir would double-count bytes in the uninstall dialog's \
              total (it sums sizeBytes over every removed entry independently)"
         );
@@ -949,7 +949,7 @@ mod tests {
         assert_eq!(
             paths.len(),
             before,
-            "no two entries may share a path — the uninstall dialog would \
+            "no two entries may share a path - the uninstall dialog would \
              render the same directory twice and the byte total would be \
              inflated by however many entries repeat it"
         );
@@ -973,7 +973,7 @@ mod tests {
         let db = test_db();
         let tmp = tempfile::tempdir().expect("tempdir");
         let c = ctx(&db, "tentabus-00000001", tmp.path().to_path_buf());
-        // No instance row installed — teardown must still succeed: closing an
+        // No instance row installed - teardown must still succeed: closing an
         // addon_id that was never opened is a documented no-op
         // (`addon/app_db.rs::close`), and every delete_by_instance call below
         // is a legitimate zero-row no-op against a fresh migrated db.
@@ -1071,13 +1071,13 @@ mod tests {
 
     /// Review finding F7 (BLOCKER-adjacent): the OLD `count_bus_groups`
     /// reached `open_db`/`app_db::open`, which CREATES the content db file
-    /// (and its migration ladder) on first open — a real side effect a
+    /// (and its migration ladder) on first open - a real side effect a
     /// "plan" call must never have, called as it is on every uninstall-
     /// dialog open including for an instance nothing has ever provisioned.
     /// This installs a real `addons` row (so the row-lookup half of the
     /// new read-only path succeeds) but points `data_dir` at a directory
-    /// that was NEVER created — exactly the state a freshly-installed,
-    /// never-enabled instance is in before its own `native_init` runs —
+    /// that was NEVER created - exactly the state a freshly-installed,
+    /// never-enabled instance is in before its own `native_init` runs -
     /// and asserts the plan call leaves that directory exactly as absent
     /// as it found it.
     #[test]
@@ -1098,7 +1098,7 @@ mod tests {
 
         assert!(
             !data_dir.exists(),
-            "native_teardown_plan must not create the instance data dir — a \
+            "native_teardown_plan must not create the instance data dir - a \
              plan call is side-effect free"
         );
     }
@@ -1217,7 +1217,7 @@ mod tests {
 
     /// F4 B7 review R1 P2-4: the bus seals the organization's hash key with
     /// the node's own settings cipher (the one the mesh uses), never with a
-    /// master key it reads from the default location itself — on desktop and
+    /// master key it reads from the default location itself - on desktop and
     /// mobile the master key lives in the data dir, and the default lookup
     /// would also create a stray `master.key`. A node that gives no cipher
     /// still gets a running bus.
@@ -1279,7 +1279,7 @@ mod tests {
         let c = ctx(&db, addon_id, tmp.path().to_path_buf());
         let id = BusInstanceId::parse(addon_id).expect("valid id");
 
-        // No mesh manager registered in this test process — replication is
+        // No mesh manager registered in this test process - replication is
         // skipped, exercising only the engine registry half of the cycle
         // (the router identity guard has its own dedicated unit test in
         // `replication::router`).
@@ -1298,7 +1298,7 @@ mod tests {
         );
 
         // `native_on_disable` calls `BusService::shutdown` (bus/mod.rs),
-        // whose sweeper-stop half only sets a flag — the old engine's
+        // whose sweeper-stop half only sets a flag - the old engine's
         // background threads
         // (metrics-rollup, audit-flush, and the retention sweeper this test
         // configures via `DEFAULT_RETENTION_INTERVAL`) each hold their own
@@ -1309,7 +1309,7 @@ mod tests {
         // wave specifically because this test first exposed the bug: with
         // a single un-interruptible `thread::sleep(interval)`, the
         // retention sweeper alone could hold the lock for the FULL
-        // configured interval — minutes, not milliseconds) bounds that to
+        // configured interval - minutes, not milliseconds) bounds that to
         // one ~100 ms poll tick per thread regardless of the configured
         // interval. A same-millisecond re-enable racing that teardown can
         // still legitimately need a couple of poll ticks, so this retries
@@ -1337,7 +1337,7 @@ mod tests {
 
     // `make_test_mesh_manager` now lives in
     // `bus::replication::test_support` (shared with `router.rs`'s and
-    // `replication::init`'s test modules — it used to be copy-pasted three
+    // `replication::init`'s test modules - it used to be copy-pasted three
     // times, see that module's doc). Every test below only ever needs
     // `router::set_mesh_manager`/`replication::init` to see a live mesh
     // handle, never an actual peer dial.
@@ -1346,7 +1346,7 @@ mod tests {
     /// Review finding F1 (BLOCKER): proves the `BusService` <->
     /// `ReplicationManager` reference cycle is actually gone, not merely
     /// that the plain (no-replication) engine registry drops its own
-    /// reference — `enable_disable_enable_cycle_replaces_the_engine_and_
+    /// reference - `enable_disable_enable_cycle_replaces_the_engine_and_
     /// the_router_entry` above deliberately runs with NO mesh manager, so
     /// it never proves anything about the cycle this finding is about.
     /// This test drives REAL replication (a real, loopback `IrohMeshManager`,
@@ -1358,7 +1358,7 @@ mod tests {
     /// held a STRONG clone of this exact `Arc<BusService>` inside its
     /// `leader_factory`/`follower_factory`, while this SAME `BusService`
     /// strongly held that SAME `ReplicationManager` back via `set_
-    /// replication` — a self-contained cycle `native_on_disable`'s registry
+    /// replication` - a self-contained cycle `native_on_disable`'s registry
     /// removals alone could never have broken.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn disable_drops_the_engine_even_when_replication_was_running() {
@@ -1390,7 +1390,7 @@ mod tests {
 
         // `BusService::shutdown()` (called by `native_on_disable` via
         // `bus::stop_instance`) only REQUESTS its three background threads
-        // stop — each notices within one bounded poll tick of its own sleep
+        // stop - each notices within one bounded poll tick of its own sleep
         // loop, not synchronously before `shutdown()` returns (`bus::mod`'s
         // own `interruptible_sleep`/`SHUTDOWN_POLL_INTERVAL` doc: "bounds
         // shutdown-detection latency to one chunk per thread", deliberately
@@ -1410,7 +1410,7 @@ mod tests {
         assert!(
             dropped,
             "review finding F1: disabling a REPLICATING instance must not \
-             leak its Arc<BusService> — the reference cycle through the \
+             leak its Arc<BusService> - the reference cycle through the \
              ReplicationManager's leader/follower factories must be broken \
              (waited up to 2s for the bounded-latency background threads to \
              exit)"
@@ -1421,12 +1421,12 @@ mod tests {
         );
 
         // enable -> disable -> enable must not open a SECOND `fjall::
-        // Database` over the same `<data dir>/log/_meta` directory — with
+        // Database` over the same `<data dir>/log/_meta` directory - with
         // the `Weak` upgrade above already proving zero references remain,
         // this is the production-shaped consequence: the same directory is
         // immediately reopenable, not stuck behind a stale advisory lock.
         native_on_enable(&c).expect(
-            "re-enable must succeed immediately — a still-held fjall lock \
+            "re-enable must succeed immediately - a still-held fjall lock \
              from the leaked engine would make this `Err`",
         );
         assert!(crate::bus::instance(&id).is_some());
@@ -1434,7 +1434,7 @@ mod tests {
     }
 
     /// Review finding F3: proves the WASM-consumer-handle half of the same
-    /// reference-cycle hazard F1 closes on the replication side — F1's own
+    /// reference-cycle hazard F1 closes on the replication side - F1's own
     /// `Weak` fix only reaches the `ReplicationManager` holder; a
     /// `ConsumerHandle` opened through `addon::host_functions::bus` is a
     /// SEPARATE, independent holder of the engine's `offsets` store that
@@ -1443,8 +1443,8 @@ mod tests {
     /// `bus_consume_open_v1` inserts into), leaves it open across
     /// `native_on_disable`, and proves two things: the handle is gone from
     /// that registry immediately (not merely eligible for the idle sweeper
-    /// to find within `CONSUMER_IDLE_TIMEOUT`), and — the actual
-    /// production hazard this closes — a second `native_on_enable` right
+    /// to find within `CONSUMER_IDLE_TIMEOUT`), and - the actual
+    /// production hazard this closes - a second `native_on_enable` right
     /// after does not race a fjall lock the leaked handle would otherwise
     /// still be holding.
     #[test]
@@ -1463,7 +1463,7 @@ mod tests {
 
         // `__bus.metrics` + `SYSTEM_ACTOR` (`services::bus_authorizer`'s own
         // doc: "reserved for exactly [broker-internal code]... NOT reachable
-        // from any external input") — the one topic/actor pair this test can
+        // from any external input") - the one topic/actor pair this test can
         // open a real consumer against without first seeding ACL/matrix
         // grant rows through the real `InstanceBusAuthorizer` this hook
         // wires up.
@@ -1504,7 +1504,7 @@ mod tests {
         );
 
         // This test's OWN `svc` binding is itself a strong `Arc<BusService>`
-        // — unlike F1's test above (which only ever takes a temporary before
+        // - unlike F1's test above (which only ever takes a temporary before
         // downgrading it), holding it alive across the disable below would
         // be a self-inflicted leak this test does not intend to prove
         // anything about; drop it explicitly so the ONLY thing keeping the
@@ -1525,11 +1525,11 @@ mod tests {
 
         // `bus::stop_instance` (called by `native_on_disable`, via
         // `BusService::shutdown`) only REQUESTS the engine's own background
-        // threads stop — same bounded, not-instant, latency the F1 test
+        // threads stop - same bounded, not-instant, latency the F1 test
         // above polls for (`bus::mod`'s own `SHUTDOWN_POLL_INTERVAL` doc).
         // The assertion just above already proved the CONSUMER half of this
         // fix works (the handle is gone from the registry immediately, no
-        // polling needed for that part) — this retry loop tolerates only
+        // polling needed for that part) - this retry loop tolerates only
         // the separate, already-established general engine-shutdown
         // latency, not a second consumer-specific one.
         let mut reenabled = false;
@@ -1549,7 +1549,7 @@ mod tests {
         assert!(
             reenabled,
             "re-enable must succeed within the bounded shutdown-detection \
-             window — a still-open ConsumerHandle left over from before \
+             window - a still-open ConsumerHandle left over from before \
              disable would otherwise keep holding the same fjall lock this \
              re-enable needs INDEFINITELY, not just for a bounded window: \
              {last_err:?}"
@@ -1562,8 +1562,8 @@ mod tests {
     /// Review finding F9: `enable_disable_enable_cycle_replaces_the_engine_
     /// and_the_router_entry` proves the ENGINE registry half of the cycle
     /// but deliberately runs with no mesh manager, so the replication half
-    /// of `native_on_enable` — the part that actually touches `replication::
-    /// router` — had ZERO coverage. This test drives real replication with
+    /// of `native_on_enable` - the part that actually touches `replication::
+    /// router` - had ZERO coverage. This test drives real replication with
     /// a real mesh manager and proves all three legs: `native_on_enable`
     /// registers this instance's manager with the router, `native_on_
     /// disable` unregisters it, and a stream addressed to the now-disabled
@@ -1588,7 +1588,7 @@ mod tests {
         assert!(
             router::is_registered_for_test(&id),
             "native_on_enable must register this instance's ReplicationManager \
-             with the router once a mesh manager exists — the replication half \
+             with the router once a mesh manager exists - the replication half \
              of native_on_enable had zero router coverage before this test \
              (review finding F9)"
         );
@@ -1600,7 +1600,7 @@ mod tests {
         );
 
         // A stream addressed to the now-disabled instance is rejected
-        // rather than routed — same `UnknownInstance` reject a
+        // rather than routed - same `UnknownInstance` reject a
         // never-registered id gets.
         let (client, server) = tokio::io::duplex(16 * 1024);
         let (mut client_recv, mut client_send) = tokio::io::split(client);
@@ -1639,7 +1639,7 @@ mod tests {
                     ack.reject,
                     Some(crate::bus::replication::frames::ReplReject::UnknownInstance),
                     "a disabled instance's Hello must be rejected as UnknownInstance, \
-                     exactly like an id that was never registered — the router must \
+                     exactly like an id that was never registered - the router must \
                      not keep routing to a manager whose engine has been stopped"
                 );
             }
@@ -1651,7 +1651,7 @@ mod tests {
     /// §8 R10. `tentaflow/src/main.rs` calls `AddonManager::
     /// start_installed_native_instances` (which runs `native_on_enable` for
     /// every already-enabled instance) strictly BEFORE the mesh pipeline
-    /// starts and `router::set_mesh_manager` runs — every such instance's
+    /// starts and `router::set_mesh_manager` runs - every such instance's
     /// own `native_on_enable` call therefore ran while `router::
     /// mesh_manager()` was still `None`, and came up at RF=1 forever, even
     /// on a node where a mesh IS configured, unless something re-arms it
@@ -1660,7 +1660,7 @@ mod tests {
     /// This does not depend on the process-global `router::mesh_manager()`
     /// cell happening to be unset when this test runs (a real hazard: it is
     /// shared with every other test in this binary, including this file's
-    /// own) — instead it forces the EXACT state the ordering bug leaves
+    /// own) - instead it forces the EXACT state the ordering bug leaves
     /// behind, deterministically: an engine running with no
     /// `REPLICATION_MANAGERS` entry at all, regardless of whatever `native_
     /// on_enable` itself managed to do with whatever mesh state happened to
@@ -1680,7 +1680,7 @@ mod tests {
         // Simulates `start_installed_native_instances` running before the
         // mesh pipeline: the engine comes up, but (whatever the ambient
         // global mesh state actually was) this test forces the "no
-        // replication manager yet" state the real boot-order bug leaves —
+        // replication manager yet" state the real boot-order bug leaves -
         // exactly what `start_replication_for_already_enabled_instances`
         // must repair.
         native_on_enable(&c).expect("enable");
@@ -1692,11 +1692,11 @@ mod tests {
         assert!(
             !replication_managers().contains_key(&id),
             "test setup: this instance must start with NO replication manager \
-             — the exact state the boot-order bug leaves"
+             - the exact state the boot-order bug leaves"
         );
 
         // The mesh becomes available (mirrors `main.rs`'s own `router::
-        // set_mesh_manager` call site) — WITHOUT this fix, the instance
+        // set_mesh_manager` call site) - WITHOUT this fix, the instance
         // would simply stay in the state asserted above forever.
         let mesh = make_test_mesh_manager().await;
         router::set_mesh_manager(&mesh);
@@ -1707,7 +1707,7 @@ mod tests {
             replication_managers().contains_key(&id),
             "review finding F2: an instance that was enabled before the mesh \
              existed must have replication started for it once the mesh \
-             becomes available — this is exactly what would fail against the \
+             becomes available - this is exactly what would fail against the \
              pre-fix ordering (native boot pass strictly before `set_mesh_\
              manager`, with nothing ever re-arming replication afterward)"
         );
@@ -1752,7 +1752,7 @@ mod tests {
     }
 
     /// M2 A9: this is the only call site that could arm the partition-handle
-    /// LRU — every other `BusInitConfig` in the tree is a test fixture — and
+    /// LRU - every other `BusInitConfig` in the tree is a test fixture - and
     /// it deliberately does not, for the two reasons spelled out where the
     /// field is set. Pinning that here means arming it cannot happen by a
     /// one-line edit that skips them: whoever flips this must first give

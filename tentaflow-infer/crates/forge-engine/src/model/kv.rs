@@ -1,4 +1,4 @@
-// ===== File: model/kv.rs — strony KV, prefiks wspoldzielony, cykl zycia sekwencji =====
+// ===== File: model/kv.rs - strony KV, prefiks wspoldzielony, cykl zycia sekwencji =====
 use super::*;
 
 impl Model {
@@ -64,7 +64,7 @@ impl Model {
             }
             // Zwolnienie MUSI objąć każdą rangę. Pule rang są identyczne i
             // wybierają slot tą samą kolejnością, więc pominięcie zwolnienia u
-            // jednej z nich rozjeżdża listy wolnych slotów — druga sekwencja
+            // jednej z nich rozjeżdża listy wolnych slotów - druga sekwencja
             // dostaje wtedy inny slot na randze zerowej niż na pozostałych.
             for index in 0..self.tp_rank_count() {
                 let rank = &mut self.tp.as_mut().expect("podział sprawdzony").ranks[index];
@@ -98,7 +98,7 @@ impl Model {
 
     /// Czy sekwencja ma zapamiętywać swoje tokeny.
     ///
-    /// Tiering trzyma je pod recompute, prefiks pod darowiznę — a darowizna
+    /// Tiering trzyma je pod recompute, prefiks pod darowiznę - a darowizna
     /// obejmuje też strony zapisane przez dekodowanie, więc token wygenerowany
     /// liczy się tak samo jak token promptu.
     pub(crate) fn records_tokens(&self) -> bool {
@@ -144,7 +144,7 @@ impl Model {
         }
         // Recurrent state only ever stands for a whole number of pages, so the
         // position this sequence will checkpoint at is fixed here, before a
-        // single token is prefilled — and it holds whether or not the borrow
+        // single token is prefilled - and it holds whether or not the borrow
         // below finds anything.
         if hybrid {
             seq.state_target = prompt.len() / ps * ps;
@@ -165,7 +165,7 @@ impl Model {
         // counts toward `prefilled_len`. The final logits are not: the divergent
         // tail is prefilled at a different token count than a cold run would
         // use, and the GEMM tile depends on that count. Greedy output can
-        // therefore flip on near-tied logits depending on cache state — that is
+        // therefore flip on near-tied logits depending on cache state - that is
         // why `forge bench` refuses to measure with the cache enabled.
         seq.tokens = prompt[..shared].to_vec();
         seq.prefilled_len = shared;
@@ -277,7 +277,7 @@ impl Model {
     }
 
     /// Whether `seq`'s spilled pages can be restored without dropping the pool
-    /// below the watermark reserve — restoring tighter than that would only
+    /// below the watermark reserve - restoring tighter than that would only
     /// thrash (the next step's capacity check would spill the pages again).
     pub(crate) fn tier_can_restore(&self, seq: &SeqKv) -> bool {
         let Some(tier) = &self.tier else { return false };
@@ -286,7 +286,7 @@ impl Model {
     }
 
     /// Cross-sequence eviction (SPEC §5.4B): spill the globally coldest pages
-    /// — across every provided sequence — until the pool can absorb
+    /// - across every provided sequence - until the pool can absorb
     /// `upcoming_pages` of growth plus the watermark reserve. Sequences with
     /// the largest spillable cold prefix donate first, so one long-context
     /// request no longer stalls behind neighbors' cold history. No-op with
@@ -414,7 +414,7 @@ impl Model {
     /// `t`. `wait_for_completion` opróżnia stream przed zwróceniem dla wywołań,
     /// które odczytują `x` na hoście. Operacje device-only mogą kontynuować na
     /// tym samym streamie bez pośredniej synchronizacji.
-    /// Dzielniki częstotliwości rope dla warstwy `l` — tylko warstwy globalne
+    /// Dzielniki częstotliwości rope dla warstwy `l` - tylko warstwy globalne
     /// architektur z naprzemienną uwagą (Gemma 4) i tylko gdy model niesie
     /// tensor `rope_freqs`.
     pub(crate) fn rope_freqs_at(
@@ -430,7 +430,7 @@ impl Model {
     }
 
     /// Stage [token, pos, seq_len] in pinned memory and push them with async
-    /// copies on the compute stream — pinned H2D avoids the pageable
+    /// copies on the compute stream - pinned H2D avoids the pageable
     /// legacy-stream drain that plain write() must perform.
     /// Bierze kolejny slot pierscienia i CZEKA, az jego poprzednia kopia
     /// dotarla na urzadzenie. Bez tego host nadpisuje przypiete bajty, ktore

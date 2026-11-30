@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/boot.rs — startup-time reconciliation of flow_invocations
+// File: flow_runtime/boot.rs - startup-time reconciliation of flow_invocations
 // =============================================================================
 //
 // Process crashes (or a clean restart) leave `flow_invocations` rows in

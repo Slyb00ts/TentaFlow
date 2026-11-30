@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/backend/codex_oauth.rs — ChatGPT subscription OAuth login
+// File: services/backend/codex_oauth.rs - ChatGPT subscription OAuth login
 //
 // Real OAuth login for the ChatGPT plan using the DEVICE-CODE flow, identical to
 // OpenAI's `codex login` device-code path. This works no matter where the

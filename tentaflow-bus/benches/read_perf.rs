@@ -1,11 +1,11 @@
-// ===== File: benches/read_perf.rs — fan-out reads, seeks, pread vs mmap (PLAN §5.4 item 3) =====
+// ===== File: benches/read_perf.rs - fan-out reads, seeks, pread vs mmap (PLAN §5.4 item 3) =====
 //
 // Everything here reads data the same process just wrote and fsynced, so it
-// stays resident in the OS page cache — this is deliberately *not* a
+// stays resident in the OS page cache - this is deliberately *not* a
 // cold-disk benchmark (PLAN §5.2 P3: "consume z page cache"). Three things
 // are measured: (1) aggregate throughput fanning out to 4 independent
 // readers (P3's actual scenario), (2) single-seek latency by offset and by
-// time using the sparse indexes, (3) — only with `--features mmap-read` —
+// time using the sparse indexes, (3) - only with `--features mmap-read` -
 // a head-to-head of the production `pread` path against a raw `mmap` scan
 // over the same bytes, which is the data `mmap-read`'s on/off decision is
 // made from (PLAN §2.1).
@@ -15,18 +15,18 @@
 // `PartitionReader::fetch_from_offset` uses (partition.rs's `ReadBuf`),
 // instead of two full `pread`s per batch (one that only reads the header,
 // then a second that re-reads the header as part of reading the whole
-// batch again) — that double-read would be the unfair half of the mmap
+// batch again) - that double-read would be the unfair half of the mmap
 // comparison below: `scan_via_mmap` pays neither a syscall nor an
 // allocation, so `scan_via_pread` must not pay for either twice. They are
 // still not identical (mmap's zero-copy slice vs. pread's mandatory one
 // copy into an owned buffer is an inherent difference, not an artifact of
-// the harness) — matching the read strategy removes the *artifact*, not
+// the harness) - matching the read strategy removes the *artifact*, not
 // the fundamental difference the `mmap-read` decision is supposed to be
 // measured on.
 //
 // Each bench function gets its own dataset directory (via
 // `support::bench_dir`, keyed by function name) instead of multiple
-// functions sharing — and therefore racing to delete — one fixed path.
+// functions sharing - and therefore racing to delete - one fixed path.
 
 use std::fs::File;
 use std::thread;
@@ -44,7 +44,7 @@ use support::bench_dir;
 const RECORD_SIZE: usize = 1024;
 const RECORDS_PER_BATCH: usize = 64;
 const BATCH_COUNT: usize = 800; // ~50 MiB total, comfortably page-cache-resident
-/// Matches `partition.rs`'s `READAHEAD_BYTES` — the point of this bench is
+/// Matches `partition.rs`'s `READAHEAD_BYTES` - the point of this bench is
 /// to measure the same strategy the production reader uses.
 const READAHEAD_BYTES: usize = 1024 * 1024;
 
@@ -145,7 +145,7 @@ fn bench_seeks(c: &mut Criterion) {
 
 /// Sequential full-segment scan via the same readahead-buffer, single
 /// -syscall-in-the-common-case strategy `PartitionReader::fetch_from_offset`
-/// uses internally — a `readbuf` reused across every batch in the scan, one
+/// uses internally - a `readbuf` reused across every batch in the scan, one
 /// `pread` covering header+body for any batch that fits inside
 /// `READAHEAD_BYTES`.
 fn scan_via_pread(file: &File, seg_len: u64) -> (u64, u64) {

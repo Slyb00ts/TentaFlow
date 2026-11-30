@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/table_structure.rs
-// Opis: TableStructureNodeAdapter — rekonstrukcja struktury tabeli z obrazu
+// Opis: TableStructureNodeAdapter - rekonstrukcja struktury tabeli z obrazu
 //       (region tabeli) na markdown GFM przez typed surface Documents (`/v1/infer`,
 //       task=table_structure). Z DocRegion.cells (bbox+text) składa siatkę
 //       wiersz/kolumna i renderuje tabelę GFM. Input: image(Image) → output:
@@ -55,7 +55,7 @@ impl TableStructureNodeAdapter {
 
     /// Składa markdown GFM z komórek pierwszego regionu, który je niesie.
     /// Pusto / brak komórek → pusty string (caller dostaje pustą tabelę, nie
-    /// błąd — region może nie mieć rozpoznanej struktury).
+    /// błąd - region może nie mieć rozpoznanej struktury).
     fn cells_to_markdown(regions: &[DocRegion]) -> String {
         let Some(cells) = regions.iter().find_map(|r| r.cells.as_ref()) else {
             return String::new();
@@ -71,7 +71,7 @@ impl TableStructureNodeAdapter {
     /// to puste pola. Pierwszy wiersz traktujemy jako nagłówek (GFM wymaga
     /// separatora `---` po pierwszym wierszu).
     fn grid_to_markdown(cells: &[DocCell]) -> String {
-        // Środki kolumn i wierszy — sortujemy i scalamy bliskie linie.
+        // Środki kolumn i wierszy - sortujemy i scalamy bliskie linie.
         let mut row_centers = Self::cluster_centers(cells.iter().map(|c| Self::cy(c.bbox)));
         let mut col_centers = Self::cluster_centers(cells.iter().map(|c| Self::cx(c.bbox)));
         row_centers.sort_by(|a, b| a.total_cmp(b));

@@ -114,7 +114,7 @@ async function fillSetting(page, storeKey, value) {
   await page.waitForTimeout(150);
 }
 
-test.describe('TentaVision Settings — DB-backed defaults, save + audit, persistence', () => {
+test.describe('TentaVision Settings - DB-backed defaults, save + audit, persistence', () => {
   test('defaults render, change path/toggle/select, save persists across fresh context + audit row', async ({ page, browser }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);

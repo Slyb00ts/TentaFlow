@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/state.rs — shared in-memory state host-function ABI payloads
+// File: protocol/state.rs - shared in-memory state host-function ABI payloads
 // CBOR types for the `state.*` host functions (A3) that expose the host-side
 // AddonStateStore to WASM addons. All state is scoped to the calling addon_id;
 // these structs only carry the cross-boundary arguments/results. `tier` is the
@@ -14,7 +14,7 @@ pub const STATE_TIER_EPHEMERAL: u8 = 0;
 /// Tier wire value for a durable (persisted) entry.
 pub const STATE_TIER_DURABLE: u8 = 1;
 
-/// Input for `state_set_v1` — write a value under `key` with the given `tier`.
+/// Input for `state_set_v1` - write a value under `key` with the given `tier`.
 /// `value` carries the raw bytes (CBOR byte string), so binary state needs no
 /// base64 framing. `tier` MUST be `STATE_TIER_EPHEMERAL` or `STATE_TIER_DURABLE`;
 /// the host rejects any other value as an operation error.
@@ -43,7 +43,7 @@ pub struct StateEntryMeta {
     pub tier: u8,
 }
 
-/// Output of `state_list_v1` — the metadata for every key under the requested
+/// Output of `state_list_v1` - the metadata for every key under the requested
 /// prefix (or all keys when no prefix is given). Order is unspecified.
 ///
 /// `truncated` is `true` when the host clipped the result because the shard had

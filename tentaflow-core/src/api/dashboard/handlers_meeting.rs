@@ -27,7 +27,7 @@ fn internal(e: impl std::fmt::Display) -> ProtocolError {
 const PACKAGE_ID: &str = "meeting-bot";
 const PERM_READ: &str = "meeting.read";
 const PERM_WRITE: &str = "meeting.write";
-/// Sending the bot into a meeting (and pulling it out) is its own grant —
+/// Sending the bot into a meeting (and pulling it out) is its own grant -
 /// a recorder joining a call is a heavier act than editing meeting notes.
 const PERM_CONTROL: &str = "meeting.control";
 
@@ -187,7 +187,7 @@ pub async fn meeting_session_start(
         return Err(bad_request("meeting_url wymagany"));
     }
     if r.meeting_url.len() > 2048 {
-        return Err(bad_request("meeting_url za dlugi"));
+        return Err(bad_request("meeting_url za długi"));
     }
     validate_meeting_url(&r.meeting_url)?;
     let owner = current_user_id(ctx);
@@ -237,12 +237,12 @@ pub async fn meeting_session_start(
         } else {
             Some(r.tts_alias.clone())
         },
-        // Wire protocol ma jedno pole llm_alias — teams-bot rozdziela LLM na:
+        // Wire protocol ma jedno pole llm_alias - teams-bot rozdziela LLM na:
         //   * summarization (okresowe podsumowanie, default teams-summarization)
         //   * llm (real-time odpowiedzi bota, default teams-llm)
         //   * flow (orchestrator, default teams-flow)
         // Aktualnie wire `llm_alias` mapuje sie i na summarization i na llm
-        // jednoczesnie — caller posylajacy `llm_alias` chce miec ten sam model
+        // jednoczesnie - caller posylajacy `llm_alias` chce miec ten sam model
         // na obu rolach. Operator moze pozniej rozdzielic w dashboardzie.
         summarization_alias: if r.llm_alias.is_empty() {
             None
@@ -327,7 +327,7 @@ pub fn meeting_session_list(
     let MeetingPayload::ReqSessionList(r) = payload else {
         return Err(bad_request("expected ReqSessionList"));
     };
-    // BOLA: only_mine=false widzi wszystkie sesje — wymagamy admina. User bez
+    // BOLA: only_mine=false widzi wszystkie sesje - wymagamy admina. User bez
     // admina dostaje tylko swoje sesje niezależnie od flagi.
     let uid = current_user_id(ctx);
     let owner = if !r.only_mine && is_admin(ctx) {
@@ -420,7 +420,7 @@ pub fn meeting_transcripts_list(
 }
 
 // =============================================================================
-// 6. Active session — UI refresh helper
+// 6. Active session - UI refresh helper
 // =============================================================================
 
 #[handler(variant = "MeetingActiveSessionRequest", since = (1, 0))]
@@ -501,10 +501,10 @@ pub fn meeting_settings_update(
     })?;
     for kv in &r.settings {
         if kv.key.is_empty() || kv.key.len() > 128 {
-            return Err(bad_request("key pusty lub >128 znakow"));
+            return Err(bad_request("key pusty lub >128 znaków"));
         }
         if kv.value.len() > 1024 {
-            return Err(bad_request("value >1024 znakow"));
+            return Err(bad_request("value >1024 znaków"));
         }
         repository::transcripts::set_user_setting(&ctx.state.db, &uid, &kv.key, &kv.value)
             .map_err(internal)?;
@@ -537,7 +537,7 @@ fn owned_session_detail(
         if desc.owner_user_id.is_none() || me != desc.owner_user_id {
             return Err(ProtocolError::new(
                 ProtocolErrorCode::PolicyDenied,
-                "nie masz dostepu do tej sesji",
+                "nie masz dostępu do tej sesji",
             ));
         }
     }
@@ -545,7 +545,7 @@ fn owned_session_detail(
 }
 
 /// Weryfikuje ownership sesji i zwraca session_id. Admin widzi wszystko.
-/// Sesje bez ownera (legacy) — tylko admin.
+/// Sesje bez ownera (legacy) - tylko admin.
 fn resolve_owned_session_id(ctx: &HandlerContext, meeting_key: &str) -> Result<i64, ProtocolError> {
     let session_id = repository::transcripts::session_id_by_meeting_key(&ctx.state.db, meeting_key)
         .map_err(internal)?
@@ -564,7 +564,7 @@ fn resolve_owned_session_id(ctx: &HandlerContext, meeting_key: &str) -> Result<i
     if owner != Some(me.clone()) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "nie masz dostepu do tej sesji",
+            "nie masz dostępu do tej sesji",
         ));
     }
     Ok(session_id)
@@ -620,11 +620,11 @@ pub fn meeting_action_items_list(
     };
     let session_id = resolve_owned_session_id(ctx, &r.meeting_key)?;
     // Wczesna walidacja statusu: CHECK constraint w DB ogranicza sie do trzech
-    // wartosci, ale filtr wchodzi w WHERE — niepoprawna wartosc zwrocilaby
+    // wartosci, ale filtr wchodzi w WHERE - niepoprawna wartosc zwrocilaby
     // pusta liste zamiast bledu. Zwracamy 400 dla czytelnego feedbacku GUI.
     if let Some(s) = r.status_filter.as_deref() {
         if !matches!(s, "pending" | "done" | "cancelled") {
-            return Err(bad_request("status_filter musi byc pending/done/cancelled"));
+            return Err(bad_request("status_filter musi być pending/done/cancelled"));
         }
     }
     let rows = repository::transcripts::list_action_items_for_meeting(
@@ -667,7 +667,7 @@ pub fn meeting_action_item_status_update(
         return Err(bad_request("expected ReqActionItemStatusUpdate"));
     };
     if !matches!(r.status.as_str(), "pending" | "done" | "cancelled") {
-        return Err(bad_request("status musi byc pending/done/cancelled"));
+        return Err(bad_request("status musi być pending/done/cancelled"));
     }
     // Ownership: sprawdzamy przez join item -> session -> owner. Bezposredniego
     // helpera nie ma, wiec czytamy session_id z wiersza i delegujemy do
@@ -701,7 +701,7 @@ pub fn meeting_action_item_status_update(
         )
         .map_err(internal)?
     };
-    // Ta sama sciezka ACL co przy list/export — admin albo owner sesji.
+    // Ta sama sciezka ACL co przy list/export - admin albo owner sesji.
     resolve_owned_session_id(ctx, &meeting_key)?;
 
     let ok =
@@ -719,7 +719,7 @@ pub fn meeting_action_item_status_update(
 // =============================================================================
 
 fn format_ts_ms(ms: i64) -> String {
-    // Zamiana epoch-ms na "YYYY-MM-DD HH:MM:SS" w UTC. Celowo bez strefy —
+    // Zamiana epoch-ms na "YYYY-MM-DD HH:MM:SS" w UTC. Celowo bez strefy -
     // transkrypt jest artefaktem sesji, nie wiadomoscia wyslana o tej godzinie
     // do usera; dodawanie TZ mylaco.
     let secs = ms / 1000;
@@ -811,7 +811,7 @@ mod tests {
             .as_bytes();
         // The handlers gate through the app-permission matrix now: register
         // the enabled meeting-bot instance (idempotent) and give the acting
-        // user the full grant set — these tests exercise the OWNERSHIP rules
+        // user the full grant set - these tests exercise the OWNERSHIP rules
         // behind the gate, not the matrix itself.
         let instance = crate::dispatch::app_gate::test_support::install_app(
             &state,

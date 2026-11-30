@@ -70,7 +70,7 @@ async function playTts(text, ttsModels) {
 
 async function loadTts(host) {
   const rules = await ApiBinary.list('ttsRuleListRequest', { arrayKey: 'rules' });
-  // Modele TTS (do podgladu play). Filtr po kategorii — jak chat.js.
+  // Modele TTS (do podgladu play). Filtr po kategorii - jak chat.js.
   const allModels = (await ApiBinary.list('modelListRequest', { arrayKey: 'models' })) || [];
   const ttsModels = allModels.filter(
     (m) => (m.category || '').toLowerCase() === 'tts',
@@ -78,7 +78,7 @@ async function loadTts(host) {
   // Formularz dodawania substytucji (pattern -> zamiennik). Reguly sa
   // stosowane przed TTS (clean_cache): kazde wystapienie `pattern` w tekscie
   // czytanym przez TTS zamieniane jest na `replacement`. Tekst odpowiedzi
-  // (bąbel) NIE jest zmieniany — czyszczenie dotyczy wylacznie galezi TTS.
+  // (bąbel) NIE jest zmieniany - czyszczenie dotyczy wylacznie galezi TTS.
   const form = `
     <div class="tf-toolbar rules-add-row">
       <tf-input id="tts-pattern" label="${escapeHtml(I18n.t('rules.col_pattern'))}" placeholder="WWW"></tf-input>
@@ -117,7 +117,7 @@ async function loadTts(host) {
     if (!pattern) { toast(I18n.t('rules.pattern_required'), 'error'); return; }
     try {
       // Pole `voiceId` w protokole TtsRule niesie tekst zamiennika (historyczna
-      // nazwa) — handler zapisuje regule typu `phonetic` (substytucja).
+      // nazwa) - handler zapisuje regule typu `phonetic` (substytucja).
       await ApiBinary.action('ttsRuleCreateRequest', { pattern, voiceId: replacement, priority });
       toast(I18n.t('rules.added_ok'), 'success');
       await loadTts(host);

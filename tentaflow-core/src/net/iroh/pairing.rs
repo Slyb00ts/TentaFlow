@@ -95,8 +95,8 @@ impl PairingHandler {
         // Environment fencing (ROADMAP Z12), checked BEFORE the PIN so a
         // strict-isolation node never even reaches PIN validation for a
         // cross-environment peer. Without `strict`, pairing across
-        // environments is still allowed (a hard guarantee elsewhere — the
-        // sync envelope, ledger admission and alias resolver — keeps the two
+        // environments is still allowed (a hard guarantee elsewhere - the
+        // sync envelope, ledger admission and alias resolver - keeps the two
         // environments from actually synchronizing data), but the UI shows a
         // cross-env warning (`mesh.pairing_cross_env_warned`).
         let local_environment =
@@ -107,7 +107,7 @@ impl PairingHandler {
             return (
                 PairingFirstContactResponse::Reject {
                     reason: format!(
-                        "izolacja srodowisk: lokalny nod jest '{}', peer zglasza '{}'",
+                        "izolacja środowisk: lokalny nod jest '{}', peer zgłasza '{}'",
                         local_environment, req.sender_environment
                     ),
                 },
@@ -133,7 +133,7 @@ impl PairingHandler {
         if req.pin.len() != 6 || !req.pin.chars().all(|c| c.is_ascii_digit()) {
             return (
                 PairingFirstContactResponse::Reject {
-                    reason: "PIN musi miec 6 cyfr".into(),
+                    reason: "PIN musi mieć 6 cyfr".into(),
                 },
                 None,
             );
@@ -167,7 +167,7 @@ impl PairingHandler {
 
         if self.security.consume_invite_pin(&req.pin) {
             // `confirm_pairing` stamps `trusted_nodes.environment` internally
-            // (P1-2, single place for every confirm path) — no separate
+            // (P1-2, single place for every confirm path) - no separate
             // `set_trusted_node_environment` call needed here anymore.
             if let Err(e) = self.security.confirm_pairing(
                 &req.sender_node_id,
@@ -334,20 +334,20 @@ fn validate_pairing_identity(
     transport_node_id: &str,
 ) -> Result<(), String> {
     if node_id != transport_node_id {
-        return Err("sender_node_id nie zgadza sie z iroh remote_id".into());
+        return Err("sender_node_id nie zgadza się z iroh remote_id".into());
     }
     validate_public_key_shape(node_id, public_key_hex)
 }
 
 fn validate_public_key_shape(node_id: &str, public_key_hex: &str) -> Result<(), String> {
     if node_id.len() != 64 || !node_id.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("node_id musi miec 64 hex znaki".into());
+        return Err("node_id musi mieć 64 hex znaki".into());
     }
     if public_key_hex.len() != 128 || !public_key_hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("klucz publiczny musi miec 128 hex znakow".into());
+        return Err("klucz publiczny musi mieć 128 hex znaków".into());
     }
     if !public_key_hex.starts_with(node_id) {
-        return Err("Ed25519 czesc klucza publicznego nie zgadza sie z node_id".into());
+        return Err("Ed25519 część klucza publicznego nie zgadza się z node_id".into());
     }
     Ok(())
 }
@@ -369,15 +369,15 @@ pub async fn initiate_pairing_over_iroh(
     // Czekamy az nasz endpoint dopnie do home relay i zdazy opublikowac sie
     // w pkarr DNS. Bez tego pierwsze pairing-y po starcie czesto leca na
     // stare/brakujace rekordy i padaja z 'connect: timed out' 25s.
-    // Timeout 8s — relay connect zwykle <1s, publikacja <5s; gdy sie nie
+    // Timeout 8s - relay connect zwykle <1s, publikacja <5s; gdy sie nie
     // uda w 8s i tak probujemy dalej (moze byc tryb offline-LAN).
     if let Err(_) = tokio::time::timeout(std::time::Duration::from_secs(8), endpoint.online()).await
     {
-        tracing::debug!("pairing: online() timeout 8s — proba bez pelnej rejestracji relay");
+        tracing::debug!("pairing: online() timeout 8s - proba bez pelnej rejestracji relay");
     }
 
     // Zawsze pairing relay-first: jesli hints nie niosa relay_url, uzupelniamy
-    // go naszym home relay. Direct adresy (gdy sa) zostaja — iroh probuje ich
+    // go naszym home relay. Direct adresy (gdy sa) zostaja - iroh probuje ich
     // rownolegle i hole-punchuje LAN-side po otwartej sesji relay.
     let receiver_hints = hints_with_relay_fallback(endpoint, receiver, Some(&local_relay_url));
     let endpoint_addr = endpoint_addr_from_hints(&receiver_hints)?;
@@ -392,7 +392,7 @@ pub async fn initiate_pairing_over_iroh(
         sender_environment: crate::services::environment::get_node_environment(&security.db),
     };
 
-    // Retry na timeout — pierwszy strzal moze trafic na stary pkarr rekord
+    // Retry na timeout - pierwszy strzal moze trafic na stary pkarr rekord
     // (race po restarcie peera). Drugi strzal po 2s pauzie zwykle uderza w
     // juz wypublikowane swieze adresy.
     let connection =
@@ -425,7 +425,7 @@ pub async fn initiate_pairing_over_iroh(
 
             let local_environment =
                 crate::services::environment::get_node_environment(&security.db);
-            // Initiator-side strict gate (ROADMAP Z12, P2-9) — mirrors the
+            // Initiator-side strict gate (ROADMAP Z12, P2-9) - mirrors the
             // receiver's own `verify_request` rejection. Without this, an
             // initiator with `strict` set could still end up trusting a
             // cross-environment receiver: the receiver only refuses when
@@ -435,7 +435,7 @@ pub async fn initiate_pairing_over_iroh(
                 && receiver_environment != local_environment
             {
                 anyhow::bail!(
-                    "izolacja srodowisk: lokalny nod jest '{}', peer zglasza '{}'",
+                    "izolacja środowisk: lokalny nod jest '{}', peer zgłasza '{}'",
                     local_environment,
                     receiver_environment
                 );
@@ -477,7 +477,7 @@ pub async fn initiate_pairing_over_iroh(
             Ok(PairingAttemptOutcome::Confirmed)
         }
         PairingFirstContactResponse::Pending { .. } => {
-            info!(peer = %receiver.node_id, "PairingRequest dostarczony — oczekuje na potwierdzenie");
+            info!(peer = %receiver.node_id, "PairingRequest dostarczony - oczekuje na potwierdzenie");
             Ok(PairingAttemptOutcome::Pending)
         }
         PairingFirstContactResponse::Reject { reason } => {
@@ -719,7 +719,7 @@ fn node_id_hex_to_bytes(remote_node_id: &str) -> anyhow::Result<[u8; 32]> {
     let bytes = hex::decode(remote_node_id).map_err(|e| anyhow::anyhow!("node_id hex: {e}"))?;
     let arr: [u8; 32] = bytes
         .try_into()
-        .map_err(|_| anyhow::anyhow!("node_id musi miec 32 bajty"))?;
+        .map_err(|_| anyhow::anyhow!("node_id musi mieć 32 bajty"))?;
     Ok(arr)
 }
 
@@ -757,10 +757,10 @@ pub fn merge_contact_hints(
     merged
 }
 
-/// Wzorce hostow uznanych za martwe relay URL — usuwane przy starcie mesh.
+/// Wzorce hostow uznanych za martwe relay URL - usuwane przy starcie mesh.
 /// Do commitu e9552dc zapisywalismy domyslne `https://use.iroh.network/`, ktore
 /// od dawna nie resolwuje DNS. Po naprawie Fazy 1 nowe eventy zapisuja pusty
-/// string, ale w bazie starych instalacji moze lezec martwy URL — sanitizer
+/// string, ale w bazie starych instalacji moze lezec martwy URL - sanitizer
 /// musi go wyczyscic zanim `connect_to_peer_with_hints` wejdzie w dial fail.
 const DEAD_RELAY_PATTERNS: &[&str] = &["use.iroh.network"];
 
@@ -797,7 +797,7 @@ pub fn sanitize_trusted_contacts(db: &crate::db::DbPool) -> anyhow::Result<usize
             hints.relay_url.clear();
         }
 
-        // Filter addresses. Format "ip:port" — wyluskujemy IPv4, odrzucamy IPv6
+        // Filter addresses. Format "ip:port" - wyluskujemy IPv4, odrzucamy IPv6
         // oraz adresy ktorych filtr advertise nie przepuszcza.
         hints.addresses = hints
             .addresses
@@ -848,7 +848,7 @@ pub fn sanitize_trusted_contacts(db: &crate::db::DbPool) -> anyhow::Result<usize
     Ok(cleaned)
 }
 
-/// Gwarantuje ze `hints.relay_url` jest ustawiony — gdy peer go nie dostarczyl
+/// Gwarantuje ze `hints.relay_url` jest ustawiony - gdy peer go nie dostarczyl
 /// (bare node_id, stary QR bez relay, autodiscovery LAN bez relay pola),
 /// wpisujemy nasz wlasny home relay. Przy domyslnym secie obie strony sa w n0
 /// relay mesh i peer jest osiagalny przez ten sam URL. Relay-first: adresy
@@ -865,7 +865,7 @@ pub fn hints_with_relay_fallback(
     }
     // endpoint.addr() lists the relay only once the home-relay session is up;
     // right after startup it is empty, so the configured relay from config/DB
-    // is the backstop — without it early dials create p2p-only connections
+    // is the backstop - without it early dials create p2p-only connections
     // with no relay path to fail over to.
     let our_relay = endpoint
         .addr()
@@ -905,13 +905,13 @@ async fn connect_pairing_with_retry(
             }
             tracing::info!(
                 peer = %peer_id_hex,
-                "pairing: pierwszy dial timeout — retry za 2s (pkarr moze publikowac swieze adresy)"
+                "pairing: pierwszy dial timeout - retry za 2s (pkarr moze publikowac swieze adresy)"
             );
         }
     }
 
-    // Pauza — daje iroh chwile na rezolucje swiezszych rekordow pkarr.
-    // Drugi retry z dluzszym czasem (15s) — gdy pierwszy 2s zabraklo na
+    // Pauza - daje iroh chwile na rezolucje swiezszych rekordow pkarr.
+    // Drugi retry z dluzszym czasem (15s) - gdy pierwszy 2s zabraklo na
     // propagacje DHT po restarcie peera (pkarr TTL default 5-10s).
     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
 
@@ -925,7 +925,7 @@ async fn connect_pairing_with_retry(
             }
             tracing::info!(
                 peer = %peer_id_hex,
-                "pairing: drugi dial timeout — ostatnia proba za 15s"
+                "pairing: drugi dial timeout - ostatnia proba za 15s"
             );
         }
     }
@@ -970,7 +970,7 @@ fn parse_endpoint_id(hex_str: &str) -> anyhow::Result<iroh::EndpointId> {
     let bytes = hex::decode(hex_str).map_err(|e| anyhow::anyhow!("hex decode node_id: {e}"))?;
     let arr: [u8; 32] = bytes
         .try_into()
-        .map_err(|_| anyhow::anyhow!("node_id musi byc 32 bajtami"))?;
+        .map_err(|_| anyhow::anyhow!("node_id musi być 32 bajtami"))?;
     iroh::EndpointId::from_bytes(&arr).map_err(|e| anyhow::anyhow!("EndpointId: {e}"))
 }
 
@@ -1014,7 +1014,7 @@ mod tests {
 
         let err = validate_pairing_identity(&node_id, &public_key, &other_node_id)
             .expect_err("spoofowany transport musi byc odrzucony");
-        assert_eq!(err, "sender_node_id nie zgadza sie z iroh remote_id");
+        assert_eq!(err, "sender_node_id nie zgadza się z iroh remote_id");
     }
 
     #[test]
@@ -1027,13 +1027,13 @@ mod tests {
             .expect_err("klucz niepasujacy do node_id musi byc odrzucony");
         assert_eq!(
             err,
-            "Ed25519 czesc klucza publicznego nie zgadza sie z node_id"
+            "Ed25519 część klucza publicznego nie zgadza się z node_id"
         );
     }
 
     /// ROADMAP Z12 hard guarantee: `environment_isolation=strict` rejects a
     /// pairing attempt from a peer declaring a DIFFERENT environment BEFORE
-    /// PIN validation — checked here directly through `verify_request`.
+    /// PIN validation - checked here directly through `verify_request`.
     #[test]
     fn strict_isolation_rejects_cross_environment_pairing() {
         let db = crate::db::init(std::path::Path::new(":memory:")).expect("init test DB");
@@ -1067,7 +1067,7 @@ mod tests {
     }
 
     /// Without `strict`, pairing across environments still goes through the
-    /// normal PIN flow — the environment mismatch alone must not reject it
+    /// normal PIN flow - the environment mismatch alone must not reject it
     /// (isolation is opt-in; the hard sync fence lives elsewhere).
     #[test]
     fn non_strict_allows_cross_environment_pairing_to_reach_pin_flow() {
@@ -1095,7 +1095,7 @@ mod tests {
 
         let (response, _hints) = handler.verify_request(&req, &sender_node_id);
         // No invite PIN was armed, so the request lands as `Pending`, never
-        // `Reject` — proves the environment mismatch alone did not short-circuit it.
+        // `Reject` - proves the environment mismatch alone did not short-circuit it.
         assert!(
             matches!(response, PairingFirstContactResponse::Pending { .. }),
             "non-strict cross-environment request must reach the normal PIN flow, got {response:?}"
@@ -1259,7 +1259,7 @@ mod tests {
             .expect("empty present");
         assert!(loaded_empty.relay_url.is_empty(), "pusty dalej pusty");
 
-        // Idempotentnosc — drugi przebieg nie powinien nic zmieniac.
+        // Idempotentnosc - drugi przebieg nie powinien nic zmieniac.
         let cleaned2 = sanitize_trusted_contacts(&db).expect("sanitize idempotent");
         assert_eq!(cleaned2, 0, "drugi przebieg nie powinien nic czyscic");
     }

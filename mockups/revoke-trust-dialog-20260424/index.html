@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TentaFlow — Revoke trust dialog (mockup)</title>
+<title>TentaFlow - Revoke trust dialog (mockup)</title>
 <style>
 /* =============================================================================
-   Confirm dialog — usuwanie sparowania noda.
+   Confirm dialog - usuwanie sparowania noda.
    Zastapienie window.confirm() (dziala flaky w WKWebView na iOS) wlasnym
    tf-window modalem. Ten sam pattern mozna zastosowac do wszystkich innych
    potwierdzen usuwania (users, groups, OAuth secret itd.).
@@ -121,7 +121,7 @@ body {
 }
 .tf-window-body .lead strong { color: var(--text); font-weight: 700; }
 
-/* Peer summary card — pokazuje kogo dokladnie usuwamy */
+/* Peer summary card - pokazuje kogo dokladnie usuwamy */
 .peer-summary {
   display: flex; align-items: center; gap: 12px;
   padding: 12px 14px;
@@ -151,7 +151,7 @@ body {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
-/* Consequence bulletlist — co zostanie zrobione po potwierdzeniu */
+/* Consequence bulletlist - co zostanie zrobione po potwierdzeniu */
 .consequences {
   display: flex; flex-direction: column; gap: 7px;
   padding: 12px 14px;
@@ -207,7 +207,7 @@ body {
   outline-offset: 2px;
 }
 
-/* Mobile tweaks — iOS WKWebView viewport */
+/* Mobile tweaks - iOS WKWebView viewport */
 @media (max-width: 520px) {
   .tf-window { width: 100%; max-width: 100%; margin: 0 12px; border-radius: var(--radius); }
   .tf-window-foot { flex-direction: column-reverse; gap: 8px; }
@@ -221,7 +221,7 @@ body {
 <div class="tf-window-backdrop"></div>
 
 <!-- =============================================================================
-     Revoke trust dialog — mockup.
+     Revoke trust dialog - mockup.
      Struktura: head (ikona warning + tytul + close), body (lead + peer card +
      consequences), foot (Anuluj + Usun).
      ============================================================================= -->

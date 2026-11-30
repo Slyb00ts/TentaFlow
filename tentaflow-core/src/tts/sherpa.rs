@@ -24,21 +24,21 @@ fn prepared_voices_dir() -> PathBuf {
     crate::paths::models_root().join("sherpa-onnx")
 }
 
-/// Repo HF z gwarantowanym katalogiem `espeak-ng-data/` — uzywany jako shared
+/// Repo HF z gwarantowanym katalogiem `espeak-ng-data/` - uzywany jako shared
 /// fallback dla raw Piper voices (ktore maja tylko `<voice>.onnx` + `.onnx.json`,
 /// bez espeak data). ~25 MB, sprawdzony bundle.
 const ESPEAK_FALLBACK_REPO: &str = "csukuangfj/vits-piper-en_US-amy-medium";
 
 /// Per-voice inference tuning for known-weak community voices. Piper ships
 /// models with training-time defaults (noise_scale 0.667, length_scale 1.0),
-/// but some fine-tunes trained on tiny datasets articulate poorly there —
+/// but some fine-tunes trained on tiny datasets articulate poorly there -
 /// whole words smear into neighbors (ASR hears "łódź" as "uc"/"łycz").
 /// Slower tempo plus less sampling noise stabilizes articulation; measured
 /// with a whisper-small round-trip (3/3 clean repetitions vs 0/3 on defaults).
 /// Keyed by a fragment of the picked `<voice>.onnx` stem, so multi-voice
 /// repos only affect the matching voice.
 const VOICE_SYNTH_TUNING: &[(&str, f32, f32)] = &[
-    // WitoldG/polish_piper_models — fine-tuned from the en_US lessac
+    // WitoldG/polish_piper_models - fine-tuned from the en_US lessac
     // checkpoint on ~10 h of speech; mushes [w] („ł”) and soft affricates
     // (ć/dź) at training defaults.
     ("jarvis_wg_glos", 1.3, 0.45),
@@ -258,7 +258,7 @@ fn place_directory(from: &Path, to: &Path) -> Result<()> {
 /// "'sample_rate' does not exist in the metadata". Wstrzykujemy je raz, czytajac
 /// wartosci z `<voice>.onnx.json` (Piper config) i dopisujac `metadata_props` do
 /// protobuf modelu. Idempotentne (marker per voice). Voices z formatu
-/// sherpa-bundle (bez `.onnx.json`) pomijamy — maja juz metadane.
+/// sherpa-bundle (bez `.onnx.json`) pomijamy - maja juz metadane.
 fn ensure_piper_onnx_metadata(dir: &Path) -> Result<()> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Ok(());
@@ -292,7 +292,7 @@ fn ensure_piper_onnx_metadata(dir: &Path) -> Result<()> {
 }
 
 /// Buduje wpisy metadanych VITS z Piper `<voice>.onnx.json`. Wszystkie wartosci
-/// sa stringami — ONNX `metadata_props` to mapa string→string, sherpa parsuje
+/// sa stringami - ONNX `metadata_props` to mapa string→string, sherpa parsuje
 /// inty z napisow.
 fn piper_metadata_from_json(json_path: &Path) -> Result<Vec<(String, String)>> {
     let bytes =
@@ -334,7 +334,7 @@ fn piper_metadata_from_json(json_path: &Path) -> Result<Vec<(String, String)>> {
 
     Ok(vec![
         ("model_type".to_string(), "vits".to_string()),
-        // `comment` musi zawierac "piper" — sherpa po tym wykrywa is_piper i
+        // `comment` musi zawierac "piper" - sherpa po tym wykrywa is_piper i
         // wlacza espeak phonemizer + interspersed blanks.
         ("comment".to_string(), "piper".to_string()),
         ("language".to_string(), language),
@@ -421,7 +421,7 @@ struct VitsParams<'a> {
 
 fn c_path(path: &Path) -> Result<CString> {
     CString::new(path.to_string_lossy().into_owned())
-        .with_context(|| format!("sciezka z bajtem NUL: {}", path.display()))
+        .with_context(|| format!("ścieżka z bajtem NUL: {}", path.display()))
 }
 
 impl VitsTts {
@@ -451,7 +451,7 @@ impl VitsTts {
         };
         if tts.is_null() {
             anyhow::bail!(
-                "sherpa-onnx nie utworzyl TTS dla {} (zly model lub tokens)",
+                "sherpa-onnx nie utworzył TTS dla {} (zły model lub tokens)",
                 p.model.display()
             );
         }
@@ -467,11 +467,11 @@ impl VitsTts {
             let audio =
                 sherpa_rs_sys::SherpaOnnxOfflineTtsGenerate(self.tts, text.as_ptr(), sid, speed);
             if audio.is_null() {
-                anyhow::bail!("sherpa-onnx nie zwrocil audio");
+                anyhow::bail!("sherpa-onnx nie zwrócił audio");
             }
             let a = &*audio;
             let result = if a.n < 0 || a.samples.is_null() {
-                Err(anyhow!("sherpa-onnx zwrocil puste audio"))
+                Err(anyhow!("sherpa-onnx zwrócił puste audio"))
             } else {
                 let samples = std::slice::from_raw_parts(a.samples, a.n as usize).to_vec();
                 Ok((samples, a.sample_rate as u32))
@@ -529,7 +529,7 @@ impl SherpaTtsEngine {
 /// Wybiera `<voice>.onnx` z katalogu pasujacy do podpowiedzi voice (stem pliku
 /// zawarty w `hint`, np. `pl_PL-jarvis_wg_glos-medium` w
 /// `vits-piper-pl_PL-jarvis_wg_glos-medium`). Bez dopasowania spada na pierwszy
-/// `.onnx` — zachowanie dla single-voice repo.
+/// `.onnx` - zachowanie dla single-voice repo.
 fn pick_onnx_for_voice(dir: &Path, hint: Option<&str>) -> Option<PathBuf> {
     if let Some(hint) = hint {
         let entries = std::fs::read_dir(dir).ok()?;
@@ -607,7 +607,7 @@ impl TtsEngine for SherpaTtsEngine {
             noise_scale_w: 0.8,
             num_threads: 2,
         })?;
-        // Sample rate poznajemy po pierwszej syntezie — ustawiamy domyslny
+        // Sample rate poznajemy po pierwszej syntezie - ustawiamy domyslny
         // VITS 22050 Hz; faktyczna wartosc dopowiada SynthesizeResult.
         let info = TtsModelInfo {
             name: model_path
@@ -636,7 +636,7 @@ impl TtsEngine for SherpaTtsEngine {
     }
 
     fn model_info(&self) -> Option<&TtsModelInfo> {
-        // Mutex nie pozwala na safe & — caller dostaje clone przez load_model.
+        // Mutex nie pozwala na safe & - caller dostaje clone przez load_model.
         // Zwracamy None zeby nie naruszac borrow rules; w praktyce caller
         // trzyma zwrocony info z load_model.
         None
@@ -654,11 +654,11 @@ mod tests {
     #[test]
     fn pick_onnx_for_voice_prefers_matching_voice() {
         let dir = tempfile::tempdir().unwrap();
-        // Wielogłosowe repo — kilka voices obok siebie.
+        // Wielogłosowe repo - kilka voices obok siebie.
         touch(dir.path(), "pl_PL-jarvis_wg_glos-medium.onnx");
         touch(dir.path(), "pl_PL-justyna_wg_glos-medium.onnx");
         touch(dir.path(), "pl_PL-zenski_wg_glos-medium.onnx");
-        // Piper config sibling — picker musi go pomijac (to nie model).
+        // Piper config sibling - picker musi go pomijac (to nie model).
         touch(dir.path(), "pl_PL-jarvis_wg_glos-medium.onnx.json");
 
         let picked =

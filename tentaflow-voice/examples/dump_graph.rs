@@ -1,4 +1,4 @@
-// Wypisuje operacje z grafu (i sub-grafow) — kolejnosc + inputs/outputs + atrybuty
+// Wypisuje operacje z grafu (i sub-grafow) - kolejnosc + inputs/outputs + atrybuty
 use prost::Message;
 
 #[allow(clippy::all)]

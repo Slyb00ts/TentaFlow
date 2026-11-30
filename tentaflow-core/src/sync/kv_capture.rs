@@ -124,7 +124,7 @@ pub fn ledger_kv_capture_now(pool: &crate::db::DbPool, capture: &KvWriteCapture)
         Ok(Some(record)) => {
             let mut conn = pool
                 .write()
-                .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
             mark_kv_capture_status(
                 &mut conn,
                 &capture.capture_id,
@@ -137,7 +137,7 @@ pub fn ledger_kv_capture_now(pool: &crate::db::DbPool, capture: &KvWriteCapture)
         Err(e) => {
             let mut conn = pool
                 .write()
-                .map_err(|lock| anyhow::anyhow!("Blad blokady bazy: {}", lock))?;
+                .map_err(|lock| anyhow::anyhow!("Błąd blokady bazy: {}", lock))?;
             mark_kv_capture_status(
                 &mut conn,
                 &capture.capture_id,
@@ -154,7 +154,7 @@ pub fn drain_pending_kv_captures(pool: &crate::db::DbPool, limit: usize) -> Resu
     let captures = {
         let conn = pool
             .read()
-            .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
         load_pending_kv_captures(&conn, limit)?
     };
     let mut drained = 0usize;
@@ -163,7 +163,7 @@ pub fn drain_pending_kv_captures(pool: &crate::db::DbPool, limit: usize) -> Resu
             Ok(Some(record)) => {
                 let mut conn = pool
                     .write()
-                    .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
                 mark_kv_capture_status(
                     &mut conn,
                     &capture.capture_id,
@@ -177,7 +177,7 @@ pub fn drain_pending_kv_captures(pool: &crate::db::DbPool, limit: usize) -> Resu
             Err(e) => {
                 let mut conn = pool
                     .write()
-                    .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
                 mark_kv_capture_status(
                     &mut conn,
                     &capture.capture_id,

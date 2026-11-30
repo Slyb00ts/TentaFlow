@@ -1,4 +1,4 @@
-# 00 · Katalog ról — plan implementacyjny
+# 00 · Katalog ról - plan implementacyjny
 
 **Dokument źródłowy:** [00-platform-roles-catalog.md](./00-platform-roles-catalog.md)
 **Mockup:** [O2 Katalog ról](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/o02-roles-catalog.html)
@@ -12,41 +12,41 @@
 ## Realia stack'u (poprawione)
 
 - **DB to SQLite** (rusqlite, nie PostgreSQL!). Migracje w `src/db/migrations.rs` jako `Vec<(version, name, MigrationStep)>`. Następny wolny numer: **40** (po `(39, "scheduled_jobs", ...)`).
-- **Brak PostgreSQL ENUM, JSONB** — zastępujemy `CHECK (col IN (...))` i `TEXT` zawierający JSON (SQLite ma `json_*()` funkcje).
+- **Brak PostgreSQL ENUM, JSONB** - zastępujemy `CHECK (col IN (...))` i `TEXT` zawierający JSON (SQLite ma `json_*()` funkcje).
 - **Istnieje `services/org/`** z multi-tenant orgs + auth roles (admin/member/viewer z permissions strings). Nasz katalog ról to **inna domena** (role biznesowe / typy stanowisk). Nazwa modułu: **`services/role_catalog/`** żeby uniknąć kolizji.
 - **Auth/admin check:** istnieje wzorzec `is_admin(ctx: &HandlerContext) -> bool` w `src/api/dashboard/`. Używamy go bezpośrednio.
 - **Audit log:** istnieje tabela `audit_log` używana w `services/legal/`, `services/mesh_keys/`, `services/service_call.rs`. Wzorzec INSERT z polami: user_id, addon_id, instance_id, action, resource_type, resource_id, result, action_hash, risk_class, request_id, timestamp, prev_hash, hash, org_id.
-- **Binary protocol:** `tentaflow-protocol/src/message_body.rs` — `pub enum MessageBody` z handrolled wariantami per operation (`RoleCatalogListRequest`, `RoleCatalogListResponse`, ...). Używa `CBOR::Archive, Deserialize, Serialize`. Typy w `types.rs`.
+- **Binary protocol:** `tentaflow-protocol/src/message_body.rs` - `pub enum MessageBody` z handrolled wariantami per operation (`RoleCatalogListRequest`, `RoleCatalogListResponse`, ...). Używa `CBOR::Archive, Deserialize, Serialize`. Typy w `types.rs`.
 
 ---
 
 ## Założenia stałe
 
-- **i18n od dnia 1** — `name_translations` i `description_translations` jako JSONB, walidacja kompletności wszystkich aktywnych języków
-- **Multi-tenant od dnia 1** — wszystko per-tenant, FK na `tenant_id` we wszystkich tabelach
-- **Brak addon-specific flag** — tylko `is_manager` + `default_visibility_scope`
-- **Soft delete** — `is_active=false`, brak DELETE
-- **Audit log** — każda zmiana w `audit_log` (już istnieje w TentaFlow)
+- **i18n od dnia 1** - `name_translations` i `description_translations` jako JSONB, walidacja kompletności wszystkich aktywnych języków
+- **Multi-tenant od dnia 1** - wszystko per-tenant, FK na `tenant_id` we wszystkich tabelach
+- **Brak addon-specific flag** - tylko `is_manager` + `default_visibility_scope`
+- **Soft delete** - `is_active=false`, brak DELETE
+- **Audit log** - każda zmiana w `audit_log` (już istnieje w TentaFlow)
 
 ---
 
-## Faza 0 — Decyzje techniczne (przed kodem)
+## Faza 0 - Decyzje techniczne (przed kodem)
 
 Te muszą być rozstrzygnięte przed pierwszym commitem:
 
 | # | Decyzja | Rekomendacja |
 |---|---|---|
-| D1 | Migracje DB — czy używamy istniejącej infrastruktury TentaFlow (`migrations/` w `tentaflow-core`)? | TAK — kolejna migracja w sekwencji (np. `25_roles_catalog.sql`) |
-| D2 | `default_visibility_scope` jako enum w SQL czy w aplikacji? | **Enum w SQL** (PostgreSQL ENUM type) — typowanie, indeksacja |
-| D3 | Walidacja kompletności translacji — w DB constraint czy aplikacji? | **W aplikacji** (host fn `create/update` sprawdza). DB constraint za skomplikowany dla JSONB. |
-| D4 | Lista aktywnych języków platformowych — gdzie? | Tabela `platform_locales` (id, code, name, is_default) per-tenant. Seed: `pl` (default), `en`. |
-| D5 | Host fn naming — `roles.list` czy `tenta.roles.list`? | Bez prefiksu — namespacing przez moduł WASM. Zgodne z istniejącymi host fn (`http.request`, `sql.query`). |
-| D6 | API stylu — REST czy binary protocol (`MessageBody`)? | **Binary protocol** — zgodnie z CLAUDE.md i ustaloną Tier 1 architekturą TentaFlow. |
-| D7 | Co z istniejącymi tabelami `Jobs` z IntrApp w bazie production? | Migracja danych w **osobnym kroku** (`00-migrate-intrapp.md`) — nie blokuje rozwoju 00. |
+| D1 | Migracje DB - czy używamy istniejącej infrastruktury TentaFlow (`migrations/` w `tentaflow-core`)? | TAK - kolejna migracja w sekwencji (np. `25_roles_catalog.sql`) |
+| D2 | `default_visibility_scope` jako enum w SQL czy w aplikacji? | **Enum w SQL** (PostgreSQL ENUM type) - typowanie, indeksacja |
+| D3 | Walidacja kompletności translacji - w DB constraint czy aplikacji? | **W aplikacji** (host fn `create/update` sprawdza). DB constraint za skomplikowany dla JSONB. |
+| D4 | Lista aktywnych języków platformowych - gdzie? | Tabela `platform_locales` (id, code, name, is_default) per-tenant. Seed: `pl` (default), `en`. |
+| D5 | Host fn naming - `roles.list` czy `tenta.roles.list`? | Bez prefiksu - namespacing przez moduł WASM. Zgodne z istniejącymi host fn (`http.request`, `sql.query`). |
+| D6 | API stylu - REST czy binary protocol (`MessageBody`)? | **Binary protocol** - zgodnie z CLAUDE.md i ustaloną Tier 1 architekturą TentaFlow. |
+| D7 | Co z istniejącymi tabelami `Jobs` z IntrApp w bazie production? | Migracja danych w **osobnym kroku** (`00-migrate-intrapp.md`) - nie blokuje rozwoju 00. |
 
 ---
 
-## Faza 1 — Schema bazy (1-2 dni)
+## Faza 1 - Schema bazy (1-2 dni)
 
 ### Migracja `migrations/25_roles_catalog.sql`
 
@@ -111,19 +111,19 @@ CREATE TRIGGER roles_set_updated_at
 ### Test schema
 
 - Insert minimalnego roli, GET, UPDATE, soft-delete
-- Insert z brakującym językiem default — powinno przejść (walidacja w app)
-- 2 role z tym samym slug w tym samym tenant — błąd UNIQUE
+- Insert z brakującym językiem default - powinno przejść (walidacja w app)
+- 2 role z tym samym slug w tym samym tenant - błąd UNIQUE
 
 ---
 
-## Faza 2 — Host functions (3-4 dni)
+## Faza 2 - Host functions (3-4 dni)
 
 Dodajemy do `tentaflow-core/src/`. Plik: `src/services/roles_catalog.rs`.
 
 ### 2.1 Funkcje read (start)
 
 ```rust
-// Pseudocode — pełen sygnatury
+// Pseudocode - pełen sygnatury
 
 /// Lista ról z filtrami
 pub async fn roles_list(
@@ -182,15 +182,15 @@ pub async fn roles_deactivate(
 1. `slug` non-empty, regex `^[a-z][a-z0-9_]*$`, max 50 znaków
 2. `name_translations` musi mieć klucze dla **wszystkich aktywnych locale** danego tenantu (zapytanie do `platform_locales`)
 3. Każdy translation non-empty
-4. `description_translations` — opcjonalnie, ale jeśli podane, musi być kompletne
+4. `description_translations` - opcjonalnie, ale jeśli podane, musi być kompletne
 5. `icon` jeśli podana, musi być w whitelist (lista ikon `tf-*`)
 6. `color_hint` jeśli podany, regex hex lub `--<css-var>`
 7. Audit log entry przy każdym create/update/deactivate
 
 **Walidacja przy deactivate:**
-1. Brak — soft delete zawsze przechodzi
+1. Brak - soft delete zawsze przechodzi
 2. Side-effect: emit event `roles.deactivated`
-3. Konsekwencje w P2 (permissions) — addony zareagują same przez subscription
+3. Konsekwencje w P2 (permissions) - addony zareagują same przez subscription
 
 ### 2.3 Event publishing
 
@@ -205,7 +205,7 @@ pub enum RolesEvent {
 
 Każda mutacja emituje odpowiedni event z payloadem.
 
-### 2.4 Binary protocol — MessageBody
+### 2.4 Binary protocol - MessageBody
 
 W `tentaflow-protocol`:
 
@@ -225,11 +225,11 @@ pub enum RolesPayload {
 }
 ```
 
-Dispatch w `dashboard.rs` / `unified_server.rs` — gałąź `MessageBody::Roles(payload)`.
+Dispatch w `dashboard.rs` / `unified_server.rs` - gałąź `MessageBody::Roles(payload)`.
 
 ### 2.5 Testy host fn
 
-`tests/services/roles_catalog_test.rs` — `cargo test`:
+`tests/services/roles_catalog_test.rs` - `cargo test`:
 
 - create_basic / create_missing_translation / create_invalid_slug / create_duplicate_slug
 - update_partial / update_with_invalid_translation
@@ -240,12 +240,12 @@ Dispatch w `dashboard.rs` / `unified_server.rs` — gałąź `MessageBody::Roles
 
 ---
 
-## Faza 3 — Seed migracji (1 dzień)
+## Faza 3 - Seed migracji (1 dzień)
 
-Plik `migrations/26_seed_roles.sql` — uruchamiany tylko na świeżej bazie lub gdy `roles` jest pusta:
+Plik `migrations/26_seed_roles.sql` - uruchamiany tylko na świeżej bazie lub gdy `roles` jest pusta:
 
 ```sql
--- Seed platform_locales (per tenant — przykład dla default tenant)
+-- Seed platform_locales (per tenant - przykład dla default tenant)
 INSERT INTO platform_locales (tenant_id, code, display_name, is_default) VALUES
   ('00000000-0000-0000-0000-000000000001', 'pl', 'Polski', true),
   ('00000000-0000-0000-0000-000000000001', 'en', 'English', false);
@@ -275,7 +275,7 @@ INSERT INTO roles (tenant_id, slug, kind, name_translations, description_transla
 
 ---
 
-## Faza 4 — UI (3-4 dni)
+## Faza 4 - UI (3-4 dni)
 
 W `tentaflow-core/www/js/modules/`. Nowy plik: `roles_catalog.js`.
 
@@ -286,10 +286,10 @@ W globalnym menu TentaFlow (sekcja Zarządzanie) dodać item „Struktura organi
 ### 4.2 Komponenty
 
 Wszystko z istniejącej biblioteki `tf-*`:
-- `tf-table` — lista ról (kolumny zgodne z mockupem O2)
-- `tf-input`, `tf-select`, `tf-toggle` — formularz
-- `tf-window` — modal Edycja roli / Nowa rola
-- `tf-chip` — kind, scope
+- `tf-table` - lista ról (kolumny zgodne z mockupem O2)
+- `tf-input`, `tf-select`, `tf-toggle` - formularz
+- `tf-window` - modal Edycja roli / Nowa rola
+- `tf-chip` - kind, scope
 - `tf-button`
 
 ### 4.3 Stan widoku
@@ -328,7 +328,7 @@ class RolesCatalogView {
 - W edytorze: walidacja inline (każdy język w `name_translations` non-empty); zapis przez `api.roles.create` lub `api.roles.update`; po sukcesie modal się zamyka + `refresh()`
 - „Usuń rolę" → confirm dialog + `api.roles.deactivate`; po sukcesie refresh
 
-### 4.5 Form editor — i18n inputs
+### 4.5 Form editor - i18n inputs
 
 Dla każdego aktywnego locale tabki (Polski, English, ...) z polami nazwa + opis. Toolbar nad polami: „Pokaż wszystkie języki" / „Tylko aktywny". Walidacja: zielony tick przy języku z kompletem, czerwony marker gdy puste.
 
@@ -342,7 +342,7 @@ Dla każdego aktywnego locale tabki (Polski, English, ...) z polami nazwa + opis
 
 ---
 
-## Faza 5 — Audit log integration (0.5 dnia)
+## Faza 5 - Audit log integration (0.5 dnia)
 
 Wpis do istniejącej tabeli `audit_log` (TentaFlow ma już infrastrukturę) przy każdej mutacji:
 
@@ -365,9 +365,9 @@ Wpis do istniejącej tabeli `audit_log` (TentaFlow ma już infrastrukturę) przy
 
 ---
 
-## Faza 6 — Event subscription smoke-test (0.5 dnia)
+## Faza 6 - Event subscription smoke-test (0.5 dnia)
 
-Dummy consumer (test-only) — addon słuchający `roles.*` eventów + loguje do stdout. Sprawdzić:
+Dummy consumer (test-only) - addon słuchający `roles.*` eventów + loguje do stdout. Sprawdzić:
 - Create role → event przychodzi z pełnym payloadem
 - Update → event z diffem (before/after)
 - Deactivate → event z `role_id` + `deactivated_by`
@@ -376,7 +376,7 @@ To zapewnia że event bus działa dla naszych pierwszych eventów platformowych.
 
 ---
 
-## Faza 7 — Permissions na sam katalog (0.5 dnia)
+## Faza 7 - Permissions na sam katalog (0.5 dnia)
 
 Tymczasowe rozwiązanie zanim mamy [02 Permissions](./02-platform-permissions.md):
 
@@ -389,7 +389,7 @@ fn check_admin(actor: Uuid, tenant_id: Uuid) -> Result<(), Error> {
 
 Wszystkie write functions (`create`, `update`, `deactivate`) wymagają `check_admin`. Read dostępne dla każdego zalogowanego (`tenant_id` matchuje).
 
-Po implementacji P2 (krok 2) — zastąpimy na proper rules.
+Po implementacji P2 (krok 2) - zastąpimy na proper rules.
 
 ---
 
@@ -402,23 +402,23 @@ Po implementacji P2 (krok 2) — zastąpimy na proper rules.
 - [ ] Binary protocol `RolesPayload` + dispatcher w unified_server
 - [ ] UI O2 wdrożony: tabela + filtry + search + modal editor (zgodny z mockupem)
 - [ ] Audit log entry przy każdej mutacji
-- [ ] Event publishing — 3 eventy
+- [ ] Event publishing - 3 eventy
 - [ ] Testy unit: 12+ scenariuszy host fn
 - [ ] Test ręczny UI: create / update / delete / filter / search
 - [ ] Admin auth check tymczasowy (zastąpiony przy 02)
-- [ ] Brak hardcoded ról / typów w kodzie — wszystko z katalogu
+- [ ] Brak hardcoded ról / typów w kodzie - wszystko z katalogu
 
 ---
 
 ## Otwarte pytania do rozstrzygnięcia w trakcie
 
-1. **Pierwszy język w edytorze** — który jest domyślnie otwarty? Locale defaultowy tenantu, czy ostatnio używany przez usera?
-2. **Sortowanie w tabeli** — default po `kind` potem `name` (current locale)? Czy po `created_at DESC`?
-3. **Limit liczby ról** — sanity check (np. 200 per tenant) czy bez limitu?
-4. **Dezaktywowane role w UI** — pokazujemy w osobnej zakładce „Zarchiwizowane" czy ukrywamy zupełnie? Rekomendacja: ukrywamy, ale admin może przełączyć toggle „Pokaż nieaktywne".
+1. **Pierwszy język w edytorze** - który jest domyślnie otwarty? Locale defaultowy tenantu, czy ostatnio używany przez usera?
+2. **Sortowanie w tabeli** - default po `kind` potem `name` (current locale)? Czy po `created_at DESC`?
+3. **Limit liczby ról** - sanity check (np. 200 per tenant) czy bez limitu?
+4. **Dezaktywowane role w UI** - pokazujemy w osobnej zakładce „Zarchiwizowane" czy ukrywamy zupełnie? Rekomendacja: ukrywamy, ale admin może przełączyć toggle „Pokaż nieaktywne".
 
 ---
 
 ## Następny krok po 00
 
-Jak tylko katalog jest stabilny i wdrożony (Definition of Done check), zaczynamy **01 Struktura organizacyjna** ([01-impl.md](./01-impl.md) — do napisania) — to gruba robota głównie przez `tf-org-tree` komponent (canvas SVG z zoom/pan/drag-drop, ~2-3 tygodnie samego komponentu).
+Jak tylko katalog jest stabilny i wdrożony (Definition of Done check), zaczynamy **01 Struktura organizacyjna** ([01-impl.md](./01-impl.md) - do napisania) - to gruba robota głównie przez `tf-org-tree` komponent (canvas SVG z zoom/pan/drag-drop, ~2-3 tygodnie samego komponentu).

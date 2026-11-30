@@ -28,7 +28,7 @@ enum RerankError: Error {
 enum RerankEngine {
     // Special tokens from the jina-reranker-v3 tokenizer. We locate their
     // positions by ID rather than by decoding, matching the reference
-    // `input_ids == 151670` logic — the tokenizer may not expose these as
+    // `input_ids == 151670` logic - the tokenizer may not expose these as
     // named/encodable strings, but it does emit the IDs when the raw marker
     // strings are present in the prompt.
     static let queryEmbedTokenId = 151671  // <|rerank_token|>

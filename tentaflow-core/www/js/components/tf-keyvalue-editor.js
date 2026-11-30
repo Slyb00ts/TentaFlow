@@ -1,20 +1,20 @@
 // =============================================================================
 // File: tf-keyvalue-editor.js
-// Description: <tf-keyvalue-editor> — editable list of string key -> string
+// Description: <tf-keyvalue-editor> - editable list of string key -> string
 //       value pairs, rendered as repeatable rows (tf-input or tf-textarea
 //       for key and value, tf-button remove) plus a trailing add button.
 //       Light DOM (no Shadow DOM) so controls.css styles it like every other
 //       tf-* primitive. Built for the generic node-config-form renderer's
 //       JSON-schema `type: "object"` arm (additionalProperties: string), but
-//       carries no flow-builder-specific knowledge — labels/placeholders are
+//       carries no flow-builder-specific knowledge - labels/placeholders are
 //       supplied by the caller via attributes, same as <tf-tag-input>.
 //       Attributes: label (a heading above the rows that also names the group for
 //       assistive technology), disabled, multiline, key-placeholder,
 //       value-placeholder, add-label, remove-label.
-//       Property: .value — plain object, e.g. {"content-type": "text/plain"}.
+//       Property: .value - plain object, e.g. {"content-type": "text/plain"}.
 //       Rows with an empty key or an empty value are dropped from `.value`
 //       (a half-typed row stays visible while editing, never reaches config).
-//       Event: "change" (detail: {value}), bubbles — fired after every row
+//       Event: "change" (detail: {value}), bubbles - fired after every row
 //       edit, add and remove.
 // Example:
 //   <tf-keyvalue-editor key-placeholder="Key" value-placeholder="Value"></tf-keyvalue-editor>

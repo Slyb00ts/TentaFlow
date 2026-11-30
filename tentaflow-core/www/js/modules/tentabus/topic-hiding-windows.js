@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/topic-hiding-windows.js — the windows of Ukrywanie danych: add, change and delete a rule =====
+// ===== File: modules/tentabus/topic-hiding-windows.js - the windows of Ukrywanie danych: add, change and delete a rule =====
 //
 // One rule is one subject (a person, a group, an addon or everyone) in one
 // direction (reading or writing). "Dodaj zasadę" picks the subject from the
@@ -8,15 +8,15 @@
 // like the access rights: the field and its name, one segmented control.
 //
 // A window opened before somebody else saved the same rule must not overwrite
-// it. The request therefore says what the window started from — "no such rule
-// yet" for an add, the rule's `updatedAtMs` for a change or a removal — and the server
+// it. The request therefore says what the window started from - "no such rule
+// yet" for an add, the rule's `updatedAtMs` for a change or a removal - and the server
 // refuses it (`bus.field_policy_changed`) when the stored rule is another one,
 // in the same transaction as the write. The window then closes with a note
 // saying nothing was saved, and the table shows the rules as they are now: a
 // window left open on a rule that has moved on would only refuse again.
 //
 // Fields come from the topic (`source`, see `fieldSource`): a row per known
-// field, and below them the typed-in ones — the server keeps only what is
+// field, and below them the typed-in ones - the server keeps only what is
 // allowed, so a field the window does not list is hidden too, and the fields
 // of a topic nobody listed are typed in as "the ones that stay visible".
 // A reading rule can also mask or hash a field ("Zamaskuj", "Zahaszuj", where
@@ -157,7 +157,7 @@ function paintFields(win, { direction, form, source, format, fieldActions, stale
 export function binaryNoteHtml(direction, source) {
   const lines = direction === 'read'
     ? [
-      `<div><b>${escapeHtml(T('hiding.action.hide'))}</b> — ${escapeHtml(T('hiding.binary.hide_means'))}</div>`,
+      `<div><b>${escapeHtml(T('hiding.action.hide'))}</b> - ${escapeHtml(T('hiding.binary.hide_means'))}</div>`,
       `<div class="muted">${escapeHtml(T('hiding.binary.mask_hash_off'))}</div>`,
       `<div class="muted">${escapeHtml(T('hiding.binary.read_subschema'))}</div>`,
     ]
@@ -175,14 +175,14 @@ export function actionsNoteHtml(offered, format) {
   if (!offered.includes('mask') && !offered.includes('hash')) return '';
   const items = offered
     .filter((action) => action !== 'show')
-    .map((action) => `<div><b>${escapeHtml(T(`hiding.action.${action}`))}</b> — ${escapeHtml(T(`hiding.legend.${action}`, { example: T('hiding.legend.mask_example') }))}</div>`);
+    .map((action) => `<div><b>${escapeHtml(T(`hiding.action.${action}`))}</b> - ${escapeHtml(T(`hiding.legend.${action}`, { example: T('hiding.legend.mask_example') }))}</div>`);
   items.push(`<div class="muted">${escapeHtml(T(`hiding.explain_action.format_${format}`))}</div>`);
   return items.join('');
 }
 
 /**
  * Marks each typed-in address the format refuses on its chip and says why
- * right under the field it was typed into — whether or not anyone is chosen
+ * right under the field it was typed into - whether or not anyone is chosen
  * yet, so a wrong address is never found only after the rest is filled in.
  */
 function markTyped(win, format) {

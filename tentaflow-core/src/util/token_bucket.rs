@@ -1,12 +1,12 @@
 // =============================================================================
-// File: util/token_bucket.rs — classic token-bucket primitive
+// File: util/token_bucket.rs - classic token-bucket primitive
 // =============================================================================
 //
 // A standalone token bucket extracted from `api::rate_limit` so that both the
 // HTTP-side limiter (per-IP, signed-URL endpoints) and the WASM-side limiter
 // (per-addon `service_call_v1`) share one implementation. The split between
 // `refill_and_peek` and `commit_one` lets a composite limiter validate every
-// nested bucket before debiting any single one — avoids the double-debit bug
+// nested bucket before debiting any single one - avoids the double-debit bug
 // where the inner token is consumed and then the outer denies the request.
 
 use std::time::Instant;

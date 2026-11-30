@@ -2,7 +2,7 @@
 // File: tests/e2e/sdk-showcase-panel.spec.js
 // Description: E2E tests for the sdk-showcase addon panel (CBOR UI runtime).
 //              Covers: deterministic first-attempt panel open, reactive Live
-//              counter (every click must count — regression for the state
+//              counter (every click must count - regression for the state
 //              revision drift fixed in b5316b65), close/reopen, all catalog
 //              tabs, and the SQL / KV / Vector demo actions. Every test also
 //              asserts zero browser console errors.
@@ -22,7 +22,7 @@ const {
   diagnostics,
 } = require('./helpers/addon-setup');
 
-// Base port/db — offset per Playwright worker so --repeat-each (which may
+// Base port/db - offset per Playwright worker so --repeat-each (which may
 // schedule repeats on parallel workers) never collides on port or SQLite.
 const BASE_PORT = 18121;
 let PORT;
@@ -97,7 +97,7 @@ async function clickTab(page, tabId) {
   await tab.click();
 }
 
-test.describe('sdk-showcase — panel open & Live tab', () => {
+test.describe('sdk-showcase - panel open & Live tab', () => {
   test('panel opens on the FIRST attempt with shell + Live content, zero console errors', async ({ page }) => {
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, { port: PORT });
@@ -114,7 +114,7 @@ test.describe('sdk-showcase — panel open & Live tab', () => {
     assertNoConsoleErrors(errors);
   });
 
-  test('increment clicked 10x — counter shows exactly 10 (no dropped clicks)', async ({ page }) => {
+  test('increment clicked 10x - counter shows exactly 10 (no dropped clicks)', async ({ page }) => {
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, { port: PORT });
     await openPanelFromAppsMenu(page);
@@ -126,7 +126,7 @@ test.describe('sdk-showcase — panel open & Live tab', () => {
     const btn = page.locator('[data-component-id="btn-increment"]');
     for (let i = 1; i <= 10; i++) {
       await btn.click();
-      // Every single click must be reflected — this is the regression guard
+      // Every single click must be reflected - this is the regression guard
       // for the "only every ~4th click counted" revision-drift bug.
       await expect(counter, diagnostics(errors, proc)).toHaveText(String(i), { timeout: 5000 });
     }
@@ -134,7 +134,7 @@ test.describe('sdk-showcase — panel open & Live tab', () => {
     assertNoConsoleErrors(errors);
   });
 
-  test('close panel, reopen — counter resets and clicks still register', async ({ page }) => {
+  test('close panel, reopen - counter resets and clicks still register', async ({ page }) => {
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, { port: PORT });
     await openPanelFromAppsMenu(page);
@@ -163,7 +163,7 @@ test.describe('sdk-showcase — panel open & Live tab', () => {
   });
 });
 
-test.describe('sdk-showcase — catalog tabs', () => {
+test.describe('sdk-showcase - catalog tabs', () => {
   test('every catalog tab renders content with zero console errors', async ({ page }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);
@@ -186,7 +186,7 @@ test.describe('sdk-showcase — catalog tabs', () => {
   });
 });
 
-test.describe('sdk-showcase — SQL / KV / Vector demos', () => {
+test.describe('sdk-showcase - SQL / KV / Vector demos', () => {
   test('demo buttons update the result text with success messages', async ({ page }) => {
     const errors = collectConsoleErrors(page);
     await loginAsAdmin(page, { port: PORT });

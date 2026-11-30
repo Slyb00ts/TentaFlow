@@ -113,7 +113,7 @@ test('the slide is paced by the measured interval, not by a fixed sprint', async
   assert.equal(el.querySelector('.tf-chart__stream-layer') === layer, true, 'the layer is re-projected, not rebuilt');
   assert.match(layer.style.transform, /^translateX\([\d.]+px\)$/, 'starts one sample to the right');
   await new Promise((r) => requestAnimationFrame(r));
-  // Nearly the whole measured interval, not a sprint followed by a freeze —
+  // Nearly the whole measured interval, not a sprint followed by a freeze -
   // only the wait for this animation frame is deducted (see below).
   const ms = Number(/transform ([\d.]+)ms linear/.exec(layer.style.transition)[1]);
   assert.equal(ms > 4_000 && ms <= 5_000, true, `paced by the 5 s interval, got ${ms}ms`);
@@ -160,7 +160,7 @@ test('a gap wider than the window places the samples instead of crawling across 
 
 // The wide-gap return used to fire BEFORE the pending frame was cancelled, so
 // a slide queued by the previous push stayed armed and still applied a
-// transform computed from the OLD delta — in exactly the hidden-tab case the
+// transform computed from the OLD delta - in exactly the hidden-tab case the
 // return exists for. The frame is now dropped and the layer put back at rest
 // before any decision not to slide.
 test('a wide gap drops the frame a previous push queued instead of sliding on it', async () => {

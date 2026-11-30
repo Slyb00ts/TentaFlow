@@ -1,4 +1,4 @@
-// ===== File: project_studio/activity.rs — per-project activity log + org security audit =====
+// ===== File: project_studio/activity.rs - per-project activity log + org security audit =====
 //
 // Every mutation records a row in the project's own `activity_log` (the feed
 // on the overview screen). Org-level security events (project create/delete,

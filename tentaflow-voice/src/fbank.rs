@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: fbank.rs
-// Opis: Kaldi-compatible Fbank features dla WeSpeaker — pure Rust implementacja
+// Opis: Kaldi-compatible Fbank features dla WeSpeaker - pure Rust implementacja
 //       zgodna z torchaudio.compliance.kaldi.fbank(window_type='hamming').
 //
 //       Pipeline (per frame 25ms = 400 samples):
@@ -20,7 +20,7 @@ use rustfft::{num_complex::Complex, FftPlanner};
 use std::sync::OnceLock;
 use wide::f32x8;
 
-/// SIMD dot product f32x8 4-way unrolled — dla mel filterbank × power spectrum.
+/// SIMD dot product f32x8 4-way unrolled - dla mel filterbank × power spectrum.
 #[inline]
 fn simd_dot(a: &[f32], b: &[f32]) -> f32 {
     debug_assert_eq!(a.len(), b.len());
@@ -108,7 +108,7 @@ fn mel_to_hz(mel: f32) -> f32 {
 }
 
 /// Mel filterbank HTK-style (jak w kaldi z use_htk_mel_scale=true).
-/// Zwraca flat array [n_mels * n_freqs] — wagi triangular filters.
+/// Zwraca flat array [n_mels * n_freqs] - wagi triangular filters.
 fn build_mel_filterbank(n_fft: usize, sample_rate: f32, n_mels: usize) -> Vec<f32> {
     let n_freqs = n_fft / 2 + 1;
     let low_freq = 20.0_f32;
@@ -148,7 +148,7 @@ fn build_mel_filterbank(n_fft: usize, sample_rate: f32, n_mels: usize) -> Vec<f3
 }
 
 /// Kaldi-compatible Fbank features: audio 16kHz mono f32 → flat [N_MELS, T]
-/// Format wyjscia jest od razu gotowy dla Conv1d — [mel_bin, time_frame] row-major.
+/// Format wyjscia jest od razu gotowy dla Conv1d - [mel_bin, time_frame] row-major.
 ///
 /// Per-thread scratch: planner FFT, fft_buffer, frame_buf, power_buf, mel_buf,
 /// means. Wszystkie zyja w thread_local i rosna lazy. Hot path nie alokuje.
@@ -162,7 +162,7 @@ pub fn compute_fbank_into(samples: &[f32], out: &mut Vec<f32>) -> usize {
     let n_freqs = N_FFT / 2 + 1;
     let n_frames = (samples.len() - FRAME_LENGTH) / FRAME_SHIFT + 1;
 
-    // out bedzie [N_MELS, n_frames] — rosniemy w razie potrzeby
+    // out bedzie [N_MELS, n_frames] - rosniemy w razie potrzeby
     let total = N_MELS * n_frames;
     if out.len() < total {
         out.resize(total, 0.0);
@@ -184,7 +184,7 @@ pub fn compute_fbank_into(samples: &[f32], out: &mut Vec<f32>) -> usize {
             s.power.resize(n_freqs, 0.0);
         }
 
-        // Destructure s raz — osobne &mut refs
+        // Destructure s raz - osobne &mut refs
         let FbankScratch { fft, fft_buffer, frame, power } = &mut *s;
         let fft = fft.as_ref().unwrap().clone();
         let frame = &mut frame[..FRAME_LENGTH];
@@ -225,7 +225,7 @@ pub fn compute_fbank_into(samples: &[f32], out: &mut Vec<f32>) -> usize {
                 power[i] = re * re + im * im;
             }
 
-            // 6+7. Mel filterbank + log — SIMD dot product per mel bin.
+            // 6+7. Mel filterbank + log - SIMD dot product per mel bin.
             //    fb_row × power = 257 MACs per bin × 80 bins = 20.5K MACs/frame.
             //    Z f32x8 4-way unroll powinno byc ~3us per frame.
             for m in 0..N_MELS {

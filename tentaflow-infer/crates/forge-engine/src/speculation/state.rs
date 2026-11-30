@@ -1,4 +1,4 @@
-// ===== File: speculation/state.rs — per-sequence speculation state =====
+// ===== File: speculation/state.rs - per-sequence speculation state =====
 //! One `SpeculativeState` per running sequence: it owns the token history,
 //! the cascade composer with per-proposer stats, and the draft/commit cycle
 //! the engine drives on the linear verification path.

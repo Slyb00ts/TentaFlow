@@ -8,9 +8,11 @@
 //   Array<{ id: string|null, label: string, value: number (>0, skończona),
 //           tone: string|null }>
 // Properties: `variant`: 'pie'|'donut'; `showLabels`, `showLegend`: boolean;
-// `maxSegments`: number (>0 — nadmiar agregowany w "Other");
+// `maxSegments`: number (>0 - nadmiar agregowany w "Other");
 // `height`: number px.
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // Tone cycle for slices without an explicit tone.
@@ -66,7 +68,7 @@ class TfPieChart extends HTMLElement {
     svg.setAttribute('width', '100%');
     svg.setAttribute('height', '100%');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', this._variant === 'donut' ? 'Donut chart' : 'Pie chart');
+    svg.setAttribute('aria-label', this._variant === 'donut' ? I18n.t('components.chart_donut') : I18n.t('components.chart_pie'));
     svg.classList.add('tf-pie-chart__svg');
     this._plot.appendChild(svg);
     layout.appendChild(this._plot);
@@ -100,7 +102,7 @@ class TfPieChart extends HTMLElement {
       const kept = slices.slice(0, this._maxSegments - 1);
       const rest = slices.slice(this._maxSegments - 1);
       const restValue = rest.reduce((acc, s) => acc + s.value, 0);
-      kept.push({ id: '__other__', label: 'Other', value: restValue, tone: 'muted' });
+      kept.push({ id: '__other__', label: I18n.t('components.pie_other'), value: restValue, tone: 'muted' });
       slices = kept;
     }
     const total = slices.reduce((acc, s) => acc + s.value, 0);
@@ -143,7 +145,7 @@ class TfPieChart extends HTMLElement {
         ].join(' ');
       }
       const a11yLabel = `${slice.label}: ${slice.value} (${(fraction * 100).toFixed(1)}%)`;
-      // Single 100% slice: the arc cannot close on itself (start == end) —
+      // Single 100% slice: the arc cannot close on itself (start == end) -
       // render a circle for pie, circle + hole for donut.
       if (slices.length === 1 || fraction >= 0.9999) {
         const circle = document.createElementNS(SVG_NS, 'circle');

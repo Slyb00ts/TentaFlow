@@ -30,7 +30,7 @@ impl StrategyState {
     /// Bump the counter and return the previous value. Wrap-around is
     /// handled at rank time by modulo against the candidate count, so the
     /// counter itself is allowed to grow unbounded across the process
-    /// lifetime — overflow on `usize` is millennia away in practice.
+    /// lifetime - overflow on `usize` is millennia away in practice.
     fn fetch_and_advance(&self) -> usize {
         self.counter.fetch_add(1, Ordering::Relaxed)
     }
@@ -41,7 +41,7 @@ impl StrategyState {
 /// fallbacks in `model_aliases.fallback_targets` order); this function
 /// is the only place that ever permutes them.
 ///
-/// The returned vec is a fresh allocation — callers walk it in order and
+/// The returned vec is a fresh allocation - callers walk it in order and
 /// stop on the first successful dispatch (the executor handles fallback
 /// failures separately).
 pub fn rank(

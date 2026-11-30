@@ -1,5 +1,5 @@
 // =============================================================================
-// File: pose.rs — SE(3) pose wrapper (f64) for the unified SLAM state.
+// File: pose.rs - SE(3) pose wrapper (f64) for the unified SLAM state.
 // Purpose: one rigid-transform type used for every pose in the system (submap →
 // scene, body → submap, scene → ECEF). f64 because global poses span large
 // metric extents where f32 loses millimetre precision.
@@ -56,7 +56,7 @@ impl Pose {
     }
 
     /// Relative transform such that `self.compose(&self.relative_to(&other)) == other`
-    /// (i.e. `self.inverse() * other`) — the measurement an odometry/loop edge stores
+    /// (i.e. `self.inverse() * other`) - the measurement an odometry/loop edge stores
     /// between two pose nodes.
     pub fn relative_to(&self, other: &Pose) -> Self {
         Pose(self.0.inverse() * other.0)

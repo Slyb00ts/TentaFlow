@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1221 956" role="img" aria-labelledby="tf-logo-title">
+  <title id="tf-logo-title">TentaFlow</title>
+  <defs>
+    <radialGradient id="skin" gradientUnits="userSpaceOnUse" cx="520" cy="170" r="700">
+      <stop offset="0" stop-color="#b3e4f4"/>
+      <stop offset=".24" stop-color="#a1c0ee"/>
+      <stop offset=".52" stop-color="#99a3e6"/>
+      <stop offset="1" stop-color="#8780d6"/>
+    </radialGradient>
+    <radialGradient id="lavender" gradientUnits="userSpaceOnUse" cx="790" cy="330" r="330">
+      <stop offset="0" stop-color="#b596e4" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#b79ae6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="0" y1="72" x2="0" y2="540">
+      <stop offset="0" stop-color="#e0f6fc" stop-opacity=".6"/>
+      <stop offset=".6" stop-color="#e0f0fc" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#e0f0fc" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="arm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a6d3f2"/>
+      <stop offset=".45" stop-color="#90a5e5"/>
+      <stop offset="1" stop-color="#8483d6"/>
+    </linearGradient>
+    <linearGradient id="under" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#dcb4ee"/>
+      <stop offset="1" stop-color="#a682d8"/>
+    </linearGradient>
+    <radialGradient id="blush">
+      <stop offset="0" stop-color="#ff7686"/>
+      <stop offset=".5" stop-color="#fb8496" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#ee9cba" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#241858"/>
+      <stop offset=".55" stop-color="#33247a"/>
+      <stop offset="1" stop-color="#5a45b0"/>
+    </linearGradient>
+    <linearGradient id="sclera" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe6fa"/>
+    </linearGradient>
+
+    <!-- head, torso and the two front arms as one silhouette -->
+    <path id="body" d="M607 72C457 72 335 195 335 345c0 85 27 160 60 215 9 16 13 42 8 66-4 22-19 38-46 53-5-15 1-31-3-47-3-15-24-18-36-4-18 22-34 62-37 102-3 60 39 120 119 134 70 12 140-14 178-74 12-20 20-40 29-53 9 13 17 33 29 53 38 60 108 86 178 74 80-14 122-74 119-134-3-40-19-80-37-102-12-14-33-11-36 4-4 16 2 32-3 47-27-15-42-31-46-53-5-24-1-50 8-66 33-55 60-130 60-215C879 195 757 72 607 72Z"/>
+    <clipPath id="body-clip"><use xlink:href="#body"/></clipPath>
+
+    <path id="raised" d="M420 690V596c-32 4-68-6-88-36-17-27-10-60-13-95-3-35-16-60-36-73-15-9-33-8-38 4-5 12 5 24 13 36 14 23 4 50-8 83-14 37-14 85 0 117 12 28 40 48 80 58Z"/>
+    <clipPath id="raised-clip"><use xlink:href="#raised"/></clipPath>
+    <path id="low" d="M55 600c3-20 30-38 65-42 40-4 75 27 102 57 23 25 46 41 70 47l48 38v100l-48-6c-42-8-77-29-102-54-25-28-32-60-44-88-10-22-26-36-48-38-18-2-40 8-43-14Z"/>
+    <clipPath id="low-clip"><use xlink:href="#low"/></clipPath>
+
+    <!-- left-side details; the right side reuses them mirrored around x=607 -->
+    <g id="raised-arm">
+      <use xlink:href="#raised" fill="url(#arm)"/>
+      <g clip-path="url(#raised-clip)">
+        <path d="M236 414c22 24 30 54 28 84-2 40-10 92 16 154v48h-80V414Z" fill="url(#under)"/>
+        <path d="M288 404c16 18 20 46 21 76 1 30-4 58 16 88" fill="none" stroke="#dff5fc" stroke-opacity=".7" stroke-width="9" stroke-linecap="round"/>
+      </g>
+      <use xlink:href="#raised" fill="none" stroke="#3a2b7e" stroke-width="11" stroke-linejoin="round"/>
+    </g>
+    <g id="low-arm">
+      <use xlink:href="#low" fill="url(#arm)"/>
+      <g clip-path="url(#low-clip)">
+        <path d="M92 604c40 0 62 26 80 62 20 40 54 74 128 96l40 10v60H90L30 640Z" fill="url(#under)"/>
+        <g fill="#8a67c8" stroke="#6a4aae" stroke-width="3">
+          <ellipse cx="148" cy="657" rx="6" ry="12" transform="rotate(-22 148 657)"/>
+          <ellipse cx="184" cy="712" rx="8" ry="14" transform="rotate(-36 184 712)"/>
+          <ellipse cx="238" cy="760" rx="14" ry="8" transform="rotate(26 238 760)"/>
+        </g>
+        <path d="M76 590c32-18 78-14 110 14 22 20 46 44 78 56" fill="none" stroke="#dff5fc" stroke-opacity=".75" stroke-width="9" stroke-linecap="round"/>
+      </g>
+      <use xlink:href="#low" fill="none" stroke="#3a2b7e" stroke-width="11" stroke-linejoin="round"/>
+    </g>
+    <g id="front-arm">
+      <!-- shadow under the body, inside the curl -->
+      <path d="M362 684C356 712 372 730 392 738C426 750 462 732 478 694C456 716 426 722 402 714C382 708 368 698 362 684Z" fill="#6656c2" fill-opacity=".55"/>
+      <!-- underside with suckers -->
+      <path d="M352 618l-60-24-50 136 50 150 200 20 110-124-12-16c-20 28-50 52-90 66-50 16-110 10-148-16-27-20-36-55-34-85 2-35 20-65 30-89Z" fill="url(#under)"/>
+      <path d="M346 640c-10 24-26 52-28 85-2 30 7 65 34 85 38 26 98 32 148 16 36-12 62-32 82-56" fill="none" stroke="#f6e3fb" stroke-opacity=".7" stroke-width="5" stroke-linecap="round"/>
+      <g fill="#8a67c8" stroke="#6a4aae" stroke-width="3">
+        <ellipse cx="301" cy="697" rx="7" ry="13" transform="rotate(6 301 697)"/>
+        <ellipse cx="306" cy="766" rx="9" ry="16" transform="rotate(-16 306 766)"/>
+        <ellipse cx="353" cy="830" rx="17" ry="9" transform="rotate(28 353 830)"/>
+        <ellipse cx="440" cy="860" rx="22" ry="9"/>
+      </g>
+      <!-- rim light along the curl -->
+      <path d="M352 716c6 28 30 44 58 46 42 4 72-22 84-62" fill="none" stroke="#d6f2fb" stroke-opacity=".8" stroke-width="7" stroke-linecap="round"/>
+      <ellipse cx="505" cy="708" rx="5" ry="9" transform="rotate(20 505 708)" fill="#e6f8fd" fill-opacity=".8"/>
+      <ellipse cx="428" cy="776" rx="13" ry="5" transform="rotate(-8 428 776)" fill="#e6f8fd" fill-opacity=".55"/>
+      <!-- fold line of the curl, tapering towards the body -->
+      <path d="M350 674C336 702 350 736 382 753C426 774 474 750 490 704C497 682 497 652 489 628C489 654 484 676 476 696C462 730 424 748 390 734C366 722 357 700 366 682Z" fill="#3a2b7e" stroke="#3a2b7e" stroke-width="2" stroke-linejoin="round"/>
+    </g>
+
+    <clipPath id="eye-clip"><path id="eye" d="M431 452c-13-32-11-72 14-94 25-20 65-18 87 4 20 22 18 63 3 94-30-16-73-18-104-4Z"/></clipPath>
+    <g id="eye-base">
+      <use xlink:href="#eye" fill="url(#sclera)"/>
+      <circle cx="503" cy="413" r="50" fill="url(#iris)" clip-path="url(#eye-clip)"/>
+      <path d="M431 452c-13-32-11-72 14-94 25-20 65-18 87 4 20 22 18 63 3 94" fill="none" stroke="#2f2170" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M427 400c4-28 25-50 57-53 26-2 48 10 58 32" fill="none" stroke="#2f2170" stroke-width="12" stroke-linecap="round"/>
+    </g>
+  </defs>
+
+  <use xlink:href="#raised-arm"/>
+  <use xlink:href="#raised-arm" transform="matrix(-1 0 0 1 1214 0)"/>
+  <use xlink:href="#low-arm"/>
+  <use xlink:href="#low-arm" transform="matrix(-1 0 0 1 1214 0)"/>
+
+  <use xlink:href="#body" fill="url(#skin)"/>
+  <g clip-path="url(#body-clip)">
+    <rect x="440" y="0" width="480" height="680" fill="url(#lavender)"/>
+    <use xlink:href="#front-arm"/>
+    <use xlink:href="#front-arm" transform="matrix(-1 0 0 1 1214 0)"/>
+    <!-- glassy inner rim -->
+    <path d="M607 72C457 72 335 195 335 345c0 85 27 160 60 215" fill="none" stroke="url(#rim)" stroke-width="34"/>
+    <path d="M607 72c150 0 272 123 272 273 0 85-27 160-60 215" fill="none" stroke="url(#rim)" stroke-width="34"/>
+  </g>
+  <use xlink:href="#body" fill="none" stroke="#3a2b7e" stroke-width="11" stroke-linejoin="round"/>
+
+  <!-- highlights -->
+  <g fill="#e4f9fc">
+    <ellipse cx="489" cy="174" rx="50" ry="27" transform="rotate(-34 489 174)" fill-opacity=".8"/>
+    <ellipse cx="566" cy="140" rx="15" ry="12" transform="rotate(-20 566 140)" fill-opacity=".9"/>
+    <ellipse cx="423" cy="232" rx="9" ry="13" transform="rotate(32 423 232)" fill-opacity=".85"/>
+    <circle cx="773" cy="168" r="4" fill-opacity=".8"/>
+  </g>
+
+  <!-- brows -->
+  <g fill="none" stroke="#2f2170" stroke-width="14" stroke-linecap="round">
+    <path d="M446 299c9-12 23-18 39-18"/>
+    <path d="M768 299c-9-12-23-18-39-18"/>
+  </g>
+
+  <!-- cheeks -->
+  <ellipse cx="458" cy="485" rx="46" ry="29" fill="url(#blush)"/>
+  <ellipse cx="752" cy="484" rx="46" ry="29" fill="url(#blush)"/>
+
+  <!-- eyes -->
+  <use xlink:href="#eye-base"/>
+  <use xlink:href="#eye-base" transform="matrix(-1 0 0 1 1214 0)"/>
+  <g>
+    <circle cx="480" cy="393" r="13" fill="#fffdf0"/>
+    <circle cx="522" cy="435" r="8" fill="#a48de2"/>
+    <circle cx="698" cy="391" r="13" fill="#fffdf0"/>
+    <circle cx="735" cy="427" r="8" fill="#a48de2"/>
+  </g>
+
+  <!-- mouth -->
+  <path d="M556 478c5-5 10-1 16 3 20 10 50 8 68-3 6-4 12-6 16 0 3 6-3 10-5 16-7 26-25 42-47 42s-38-16-44-42c-2-6-8-10-4-16Z" fill="#2c1c5c" stroke="#2f2170" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M579 517c11-11 41-12 54-2-7 13-18 18-29 18s-19-6-25-16Z" fill="#f96f7f"/>
+  <path d="M586 514c10-6 30-7 41-1" fill="none" stroke="#ffa3a6" stroke-width="4" stroke-linecap="round"/>
+</svg>

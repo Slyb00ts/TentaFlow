@@ -1,8 +1,8 @@
 // =============================================================================
 // File: components/tf-mime-output.js
-// Description: <tf-mime-output> — renders one mime bundle (plan §13.2; mockups
+// Description: <tf-mime-output> - renders one mime bundle (plan §13.2; mockups
 //              Q06/Q15). A notebook cell, a run artifact and a kata check all
-//              hand back the same shape a Jupyter kernel does — {mime: value} —
+//              hand back the same shape a Jupyter kernel does - {mime: value} -
 //              and this is the single place the dashboard turns that into DOM.
 //
 //              Only the RICHEST representation is drawn, the way a notebook
@@ -11,7 +11,7 @@
 //              Standard types: text/plain, text/markdown (the dashboard's own
 //              renderer), sanitised text/html, image/png|jpeg,
 //              application/json (a tf-tree), text/x-traceback.
-//              TentaQuant types (plan §4.3 — the suffix names the payload's
+//              TentaQuant types (plan §4.3 - the suffix names the payload's
 //              serialisation, and these strings are the SAME ones the T1
 //              executor writes into `cell_outputs`, so a browser run and a
 //              node run of one circuit land in this element identically):
@@ -29,9 +29,9 @@
 //              Long text collapses behind a "show all" button rather than
 //              pushing the rest of a notebook off the screen.
 //
-//  Properties: bundle   — {mime: value},
-//              preferred — mime types to try before MIME_PREFERENCE,
-//              labels   — i18n dict, English fallbacks only.
+//  Properties: bundle   - {mime: value},
+//              preferred - mime types to try before MIME_PREFERENCE,
+//              labels   - i18n dict, English fallbacks only.
 //  Attributes: max-lines (default 40), max-rows (default 32); aria-label is
 //              read once and defaults to labels.output.
 //  Events    : "expand" detail {mime} when the reader opens a collapsed output.
@@ -234,7 +234,7 @@ export function phaseColor(phase) {
   return `hsl(${degrees.toFixed(1)} 80% 66%)`;
 }
 
-/// Normalises the two amplitude shapes a state output really carries — the
+/// Normalises the two amplitude shapes a state output really carries - the
 /// flat interleaved vector of `QuantumSimulator.amplitudes()`, or the sparse
 /// `top` list of a keyframe, whose entries are `AmplitudeGroup` objects
 /// (`{index, amplitude: [re, im], partners}`; num-complex serialises a complex
@@ -337,7 +337,7 @@ class TfMimeOutput extends HTMLElement {
     this._render();
   }
 
-  /// The mime type currently drawn — the host's hook for a "change view" menu.
+  /// The mime type currently drawn - the host's hook for a "change view" menu.
   get mime() { return pickMimeType(this._bundle, this._preferred); }
 
   _maxLines() {
@@ -528,7 +528,7 @@ class TfMimeOutput extends HTMLElement {
 
   /// The exact distribution of a state (`-probs+json`): a dense array of 2^n
   /// numbers indexed by basis state. It is the same picture as a histogram, so
-  /// it is the same renderer — the array is turned into the labelled map
+  /// it is the same renderer - the array is turned into the labelled map
   /// `_renderCounts` takes. Only the largest bars are drawn: past a few dozen
   /// columns the chart is a solid block, and "show all" opens the rest the way
   /// every other long output in this element does.

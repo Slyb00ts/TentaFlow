@@ -1,4 +1,4 @@
-// ===== File: cluster_peer.rs — peer-access probe for the local multi-GPU rig =====
+// ===== File: cluster_peer.rs - peer-access probe for the local multi-GPU rig =====
 // Sprawdza, czy karty w maszynie widzą się nawzajem bez powrotu do hosta, i mierzy
 // koszt wymiany bloku wielkości ukrytego stanu. Ta liczba decyduje o kształcie
 // tensor parallel: all-reduce po każdej warstwie płaci ją dwa razy na warstwę.
@@ -22,7 +22,7 @@ fn peer_access_and_exchange_cost() {
     println!("peer access: {}", cluster.peer_access());
 
     // Rozmiary, które REALNIE występują w podziale: ukryty stan tokena,
-    // projekcje DeltaNet i pełny wektor logitów. Jedna liczba nie wystarczy —
+    // projekcje DeltaNet i pełny wektor logitów. Jedna liczba nie wystarczy -
     // mała wymiana mierzy opóźnienie, duża przepustowość, a decyzja o tym, co
     // wolno dzielić, potrzebuje obu.
     let cap = 4 << 20;

@@ -1,4 +1,4 @@
-// ===== File: GoldenWireTests.cs — byte-for-byte compatibility with the Rust encoders =====
+// ===== File: GoldenWireTests.cs - byte-for-byte compatibility with the Rust encoders =====
 // golden/vectors.txt is produced by the Rust `tentaflow-sdk-spec` encoders
 // (see tentaflow-sdk-dotnet/README.md for the regeneration snippet). Every
 // test rebuilds the same value with the C# SDK and compares the hex output.

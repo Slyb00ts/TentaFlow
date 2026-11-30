@@ -5,9 +5,9 @@
 //       zajmuje GPU (sunshine, chrome itp.) oraz do liczenia recommended
 //       gpu_memory_utilization który *uwzględnia* external usage.
 //
-//       Nie persystuje, nie pollu w background — collect_vram_snapshot()
+//       Nie persystuje, nie pollu w background - collect_vram_snapshot()
 //       wywoływane on-demand przez handler `service.vram_hint`. Dla
-//       refreshów per 2s frontend ponownie wywołuje request — koszt jednego
+//       refreshów per 2s frontend ponownie wywołuje request - koszt jednego
 //       snapshot to ~2× exec nvidia-smi (~50-150ms).
 // =============================================================================
 
@@ -15,13 +15,13 @@ use anyhow::Result;
 use std::process::Command;
 use tentaflow_protocol::{GpuProcessInfo, GpuVramSnapshot};
 
-/// Desktop reserve — ile MiB trzymamy "z zapasem" dla X11/Wayland +
+/// Desktop reserve - ile MiB trzymamy "z zapasem" dla X11/Wayland +
 /// chrome compositor, żeby `recommended_utilization` nie zjadało
 /// całego wolnego VRAM-u i nie crashowało desktopu user'a.
 ///
 /// 1 GiB = bezpieczny default dla typowego dev hosta z kompozytorem
 /// + okazjonalnym chrome tabem. Headless / serwerowy bare-metal nie
-/// ma desktopu — tam całe `free_mib` pójdzie pod cap.
+/// ma desktopu - tam całe `free_mib` pójdzie pod cap.
 const DESKTOP_RESERVE_MIB: u64 = 1024;
 
 /// Zbiera snapshot VRAM z `nvidia-smi`. Zwraca pustą listę gdy:
@@ -30,7 +30,7 @@ const DESKTOP_RESERVE_MIB: u64 = 1024;
 ///
 /// `gpu_index` zawęża zwracaną listę do jednej karty; `None` = wszystkie.
 /// `exclude_pids` to PIDs procesów do wykluczenia z `external_processes`
-/// (np. własny serwis który już startuje — chcemy zobaczyć tylko *cudze*
+/// (np. własny serwis który już startuje - chcemy zobaczyć tylko *cudze*
 /// zajęcie GPU).
 pub async fn collect_vram_snapshot(
     gpu_index: Option<u32>,
@@ -48,11 +48,11 @@ pub async fn collect_vram_snapshot(
 /// reserve. Wzór: `(free_mib - DESKTOP_RESERVE_MIB) / total_mib`.
 ///
 /// Gdy wolnego po reserve jest mniej niż 10% total, klampuje do 0.10
-/// (minimum żeby slider się nie zerował) — wtedy GUI pokazuje czerwony
+/// (minimum żeby slider się nie zerował) - wtedy GUI pokazuje czerwony
 /// banner "za mało VRAM" i admin sam podejmuje decyzję.
 pub fn recommended_utilization(snapshot: &GpuVramSnapshot) -> f32 {
     if snapshot.total_mib == 0 {
-        return 0.9; // brak telemetrii — fallback na vLLM default
+        return 0.9; // brak telemetrii - fallback na vLLM default
     }
     let free_after_reserve = snapshot.free_mib.saturating_sub(DESKTOP_RESERVE_MIB);
     let raw = free_after_reserve as f32 / snapshot.total_mib as f32;
@@ -61,9 +61,9 @@ pub fn recommended_utilization(snapshot: &GpuVramSnapshot) -> f32 {
 
 /// Sync wnętrze (uruchamiane przez spawn_blocking). Dwa wywołania
 /// nvidia-smi:
-///   1. `--query-gpu=index,name,memory.total,memory.free,memory.used` —
+///   1. `--query-gpu=index,name,memory.total,memory.free,memory.used` -
 ///      per-GPU agregaty.
-///   2. `--query-compute-apps=gpu_uuid,pid,process_name,used_memory` —
+///   2. `--query-compute-apps=gpu_uuid,pid,process_name,used_memory` -
 ///      lista procesów. Łączymy z (1) po `gpu_uuid` (zmieniamy mapowanie
 ///      UUID → index przez dodatkowe `--query-gpu=uuid`).
 fn collect_blocking(target_idx: Option<u32>, exclude_pids: &[u32]) -> Vec<GpuVramSnapshot> {
@@ -148,7 +148,7 @@ fn query_gpu_inventory() -> Result<Vec<GpuInventoryRow>> {
 
 /// Zwraca mapę `gpu_uuid → Vec<GpuProcessInfo>`. nvidia-smi może raportować
 /// procesy z process_name jako pełna ścieżka (np. `/usr/bin/sunshine`); my
-/// trzymamy raw — frontend obetnie sobie do basename gdy potrzeba.
+/// trzymamy raw - frontend obetnie sobie do basename gdy potrzeba.
 fn query_compute_apps() -> Result<Vec<(String, Vec<GpuProcessInfo>)>> {
     let out = Command::new("nvidia-smi")
         .args([

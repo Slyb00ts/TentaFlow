@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/slot_msg.rs — slot mutation wire messages (§6.3)
+// File: protocol/ui/slot_msg.rs - slot mutation wire messages (§6.3)
 // Purpose: SlotContent (0x0110), SlotClear (0x0111), SlotShow (0x0112),
 // SlotHide (0x0113). SlotContent replaces slot fragment + optional atomic
 // state_overlay.

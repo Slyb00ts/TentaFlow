@@ -1,10 +1,10 @@
-// ===== Plik: services/graph/compute_guard.rs — cap współbieżności ciężkich obliczeń grafowych =====
+// ===== Plik: services/graph/compute_guard.rs - cap współbieżności ciężkich obliczeń grafowych =====
 //
 // Ciężkie prymitywy grafowe (neighbors/pagerank/ppr) trzymają read-lock kolekcji
-// i liczą — bez ograniczenia współbieżności pojedynczy addon mógłby odpalić N
+// i liczą - bez ograniczenia współbieżności pojedynczy addon mógłby odpalić N
 // takich obliczeń równolegle i wysycić CPU. Ten moduł jest JEDNYM, WSPÓŁDZIELONYM
 // mechanizmem capa: te same liczniki (globalny + per-addon) i ten sam RAII-guard
-// obsługują OBIE ścieżki wejścia — host-fn `addon::host_functions::graph` ORAZ
+// obsługują OBIE ścieżki wejścia - host-fn `addon::host_functions::graph` ORAZ
 // węzeł flow `flow_engine::node_adapters::graph_search`. Dzięki temu addon nie
 // obchodzi kontroli DoS, wywołując ciężkie obliczenia przez flow zamiast host-fn:
 // liczniki są te same.
@@ -40,7 +40,7 @@ fn per_addon_compute() -> &'static DashMap<String, AtomicUsize> {
 /// RAII-guard slotu obliczeń grafowych. `acquire` inkrementuje globalny i
 /// per-addon licznik PRZED pracą; jeśli którykolwiek przekroczyłby cap, roluje
 /// inkrement z powrotem i zwraca `Err(ComputeBusy)` (fail-closed). `Drop`
-/// dekrementuje oba liczniki — slot wraca także przy panice/błędzie pracy.
+/// dekrementuje oba liczniki - slot wraca także przy panice/błędzie pracy.
 pub struct GraphComputeGuard {
     addon_id: String,
 }

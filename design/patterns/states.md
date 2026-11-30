@@ -4,7 +4,7 @@ Zasada 8 w [`../README.md`](../README.md): „każda lista ma stan pusty, każda
 operacja sieciowa stan ładowania i błędu”. Ten dokument definiuje jak te
 stany wyglądają, kiedy dokładnie się pojawiają i jaki ton ma ich treść.
 
-## Cztery obowiązkowe stany — przegląd
+## Cztery obowiązkowe stany - przegląd
 
 | Stan | Komponent/mechanizm | Kiedy |
 |---|---|---|
@@ -29,10 +29,10 @@ Rozróżniaj **dwa różne empty**, jak w `users.js`:
 
 ```js
 const empty = users.length === 0
-  ? I18n.t('users.no_users')  // naprawdę brak danych — pokaż CTA „Dodaj”
-  : I18n.t('users.no_match'); // filtr/wyszukiwanie nic nie znalazło — pokaż „wyczyść filtr”
+  ? I18n.t('users.no_users')  // naprawdę brak danych - pokaż CTA „Dodaj”
+  : I18n.t('users.no_match'); // filtr/wyszukiwanie nic nie znalazło - pokaż „wyczyść filtr”
 ```
-Pierwszy przypadek dostaje CTA tworzenia; drugi — wskazówkę zmiany
+Pierwszy przypadek dostaje CTA tworzenia; drugi - wskazówkę zmiany
 filtru/wyszukiwania (nigdy tego samego CTA co pierwszy, bo dodanie kolejnego
 rekordu nie rozwiąże „nic nie pasuje do filtra”).
 
@@ -42,7 +42,7 @@ rekordu nie rozwiąże „nic nie pasuje do filtra”).
   kształt) → `<tf-skeleton variant="text|circle|rect" lines width height>`.
   Przykład z `cluster-detail.js` (`renderSkeleton()`): nagłówek jako
   `<span class="skeleton" style="width:240px;height:24px">`, dwie karty
-  140 px wysokie — kształt skeletonu kopiuje kształt docelowej treści, nie
+  140 px wysokie - kształt skeletonu kopiuje kształt docelowej treści, nie
   jest generycznym paskiem.
 - **Layout nieznany / operacja bez reprezentacji wizualnej** (submit
   formularza, akcja w toku) → `<tf-spinner size="sm|md|lg">`, zwykle obok
@@ -56,23 +56,23 @@ rekordu nie rozwiąże „nic nie pasuje do filtra”).
   (`cluster-detail.js`, `renderDeploySection`).
 - **Pierwsze pełne ładowanie ekranu** (Router w trybie render/mount) ma
   wbudowany fallback w `router.js`: `content.innerHTML =
-  '<div style="padding:48px;text-align:center;">Ładowanie…</div>'` —
+  '<div style="padding:48px;text-align:center;">Ładowanie…</div>'` -
   zastępowane wynikiem `render()` natychmiast po rozwiązaniu. Nie polegaj
   wyłącznie na tym dla własnych zapytań asynchronicznych wewnątrz `mount()`
-  — ten fallback pokrywa tylko czas budowy samego `render()`.
+  - ten fallback pokrywa tylko czas budowy samego `render()`.
 - **Minimalny czas wyświetlenia (anti-flash)**: jeśli operacja może
   zakończyć się w < 300 ms, pokazanie i natychmiastowe schowanie
   spinnera/skeletonu miga i jest gorsze niż brak wskaźnika. **Nie znaleziono
   w repo współdzielonego helpera wymuszającego minimalny czas
-  wyświetlenia** — to zalecenie ogólne (branżowe), nie potwierdzony wzorzec
+  wyświetlenia** - to zalecenie ogólne (branżowe), nie potwierdzony wzorzec
   z kodu. Przy nowej implementacji: opóźnij pokazanie wskaźnika ładowania o
   ~150 ms (`setTimeout`) i, jeśli już pokazany, trzymaj go minimum 300 ms
-  zanim zniknie — zamiast pokazywać/chować natychmiast przy każdej
+  zanim zniknie - zamiast pokazywać/chować natychmiast przy każdej
   odpowiedzi.
 
 ## Error
 
-Wzorzec z `router.js` (fallback dla `render()`/`show()` który rzucił) —
+Wzorzec z `router.js` (fallback dla `render()`/`show()` który rzucił) -
 alert inline, nigdy pusty ekran:
 
 ```js
@@ -89,21 +89,21 @@ host.innerHTML = `<div class="empty-big" style="padding:24px;color:var(--danger)
 </div>`;
 ```
 Reguła: kolor tekstu błędu = `semantic.critical` (`--danger`/`--tf-danger`,
-patrz [`forms.md`](forms.md)); treść błędu (`err.message`) pokazana wprost —
+patrz [`forms.md`](forms.md)); treść błędu (`err.message`) pokazana wprost -
 serwer zwraca komunikaty już przeznaczone do wyświetlenia usera, nie surowe
 stack trace'y.
 
 **Retry**: audytowane moduły odzyskują się głównie przez **przycisk
 odświeżenia sekcji**, obecny obok tytułu karty niezależnie od tego, czy
 poprzednie ładowanie się powiodło (`settings.js`: `#general-refresh`,
-`#sso-refresh`, `#registries-refresh` — zawsze widoczne, nie pojawiają się
+`#sso-refresh`, `#registries-refresh` - zawsze widoczne, nie pojawiają się
 tylko po błędzie). Jeśli dodajesz dedykowany błąd-z-retry, dołącz przycisk
 „Spróbuj ponownie” wprost w bloku błędu, nie każ userowi szukać ogólnego
 odświeżenia gdzie indziej na stronie.
 
 **Toasty a błędy**: `toast(msg, 'error')` (`utils.js`) informuje o wyniku
 POJEDYNCZEJ akcji (np. „Nie udało się zapisać”) i deduplikuje identyczne
-komunikaty (`×N` licznik zamiast stosu identycznych toastów) — nie zastępuje
+komunikaty (`×N` licznik zamiast stosu identycznych toastów) - nie zastępuje
 trwałego stanu błędu sekcji, gdy user ma coś poprawić i spróbować ponownie
 (to idzie do `.form-error`, patrz [`forms.md`](forms.md)).
 
@@ -112,19 +112,19 @@ trwałego stanu błędu sekcji, gdy user ma coś poprawić i spróbować ponowni
 Dwa poziomy, oba oparte o jeden mechanizm (`connection-overlay.js`):
 
 1. **Platformowy** (`ConnectionOverlay.init()`, wołane raz w `app.js`
-   `bootstrap()`) — przeglądarka straciła demona, **nic** na stronie nie
+   `bootstrap()`) - przeglądarka straciła demona, **nic** na stronie nie
    może z niczym rozmawiać. Reaguje na cykl życia `ApiBinary`, przyciemnia
    całą aplikację.
-2. **Modułowy** (`createConnectionOverlay(config)`) — ta sama karta
+2. **Modułowy** (`createConnectionOverlay(config)`) - ta sama karta
    (nagłówek z pulsującą kropką, ikona w pierścieniu, pierścień odliczania
    1 Hz, log ze znacznikiem czasu, stopka z akcjami), dla modułu zgłaszającego
    INNĄ utratę połączenia niż platformowa (Code Studio: węzeł-właściciel
    nieosiągalny mimo że platforma działa).
-   - **`isPlatformDown()` rozstrzyga pierwszeństwo** — nakładka modułu nie
+   - **`isPlatformDown()` rozstrzyga pierwszeństwo** - nakładka modułu nie
      może przykryć platformowej („demon zniknął” wygrywa z „jeden węzeł
      zniknął”).
-   - Utrata połączenia to **degradacja, nie awaria** — węzeł nadal wykonuje
-     swoją pracę — dlatego karta nosi ton `warning`, nie `critical`.
+   - Utrata połączenia to **degradacja, nie awaria** - węzeł nadal wykonuje
+     swoją pracę - dlatego karta nosi ton `warning`, nie `critical`.
    - Karta zawsze odpowiada na trzy pytania w tej kolejności: CZYJE
      połączenie padło (to urządzenie czy węzeł), CO dzieje się z pracą, która
      akurat trwała, KIEDY nastąpi kolejna próba.
@@ -132,24 +132,24 @@ Dwa poziomy, oba oparte o jeden mechanizm (`connection-overlay.js`):
 ## Częściowe / nieaktualne dane (stale) i aktualizacje optymistyczne
 
 - **Stale data**: gdy strumień danych przestaje napływać, ale ostatnia
-  wartość wciąż jest wyświetlana, oznacz ją jawnie — wzorzec z `robots.js`
+  wartość wciąż jest wyświetlana, oznacz ją jawnie - wzorzec z `robots.js`
   (LiDAR): świeżość liczona jako `now - frame.timestampUs`; klatka starsza
-  niż `LIDAR_STALE_AFTER_MS` (1500 ms — przy ~5 fps to około 7 brakujących
+  niż `LIDAR_STALE_AFTER_MS` (1500 ms - przy ~5 fps to około 7 brakujących
   klatek) przełącza odznakę na „nieaktualne”; sweep co
   `LIDAR_STALE_SWEEP_MS` (500 ms) re-renderuje odznakę **bez** dodatkowego
-  ruchu sieciowego — to lokalny zegar, nie poll.
+  ruchu sieciowego - to lokalny zegar, nie poll.
 - **Reconnect z backoffem**: po zakończeniu strumienia z powodu
   `subscriber_lagged`, `robots.js` czeka `LIDAR_RESUBSCRIBE_DELAY_MS`
-  (1000 ms) i próbuje **dokładnie raz** ponownie — świadomie bez pętli
+  (1000 ms) i próbuje **dokładnie raz** ponownie - świadomie bez pętli
   ponawiania, żeby UI nie migotało.
 - **Aktualizacje optymistyczne**: nie znaleziono w audytowanych modułach
-  wzorca „zmień UI natychmiast, cofnij jeśli serwer odrzuci” — operacje
+  wzorca „zmień UI natychmiast, cofnij jeśli serwer odrzuci” - operacje
   (np. `setShareEnabled` w `tentanas/shares.js`) czekają na odpowiedź
   serwera i dopiero wtedy odświeżają widok (`onDone`/`refresh()`). Wyjątek
   częściowy: `users.js`, segment uprawnień (`tf-segmented[data-resource-type]`)
   **cofa** kontrolkę do ostatniej potwierdzonej wartości przy błędzie zapisu
   (`seg.value = prev`), co jest de facto odwrotnością optymistycznej
-  aktualizacji — kontrolka reaguje natychmiast na klik (optymistycznie), ale
+  aktualizacji - kontrolka reaguje natychmiast na klik (optymistycznie), ale
   jawnie się wycofuje przy porażce, z osobnym toastem błędu. Traktuj to jako
   jedyny potwierdzony wzorzec optymistyczny w repo; kopiuj go (zmiana +
   rollback + toast), nie wymyślaj nowego.
@@ -161,7 +161,7 @@ Dwa poziomy, oba oparte o jeden mechanizm (`connection-overlay.js`):
 - Treść błędu = to, co naprawdę poszło nie tak (`err.message` z serwera),
   nie generyczne „Wystąpił błąd” gdy serwer dał konkretniejszy komunikat.
 - Wszystkie teksty stanów przez i18n (`I18n.t('…')`), we wszystkich pięciu
-  językach — pusty/loading/error to najczęściej odwiedzane stany strony,
+  językach - pusty/loading/error to najczęściej odwiedzane stany strony,
   brakujący klucz tu jest widoczny natychmiast.
 
 ## Tabela decyzyjna
@@ -179,7 +179,7 @@ Dwa poziomy, oba oparte o jeden mechanizm (`connection-overlay.js`):
 
 ## Checklist
 
-- [ ] Każda lista ma `tf-empty-state` z CTA — i osobny tekst dla „naprawdę
+- [ ] Każda lista ma `tf-empty-state` z CTA - i osobny tekst dla „naprawdę
       pusto” vs „nic nie pasuje do filtra”.
 - [ ] Każde zapytanie sieciowe ma stan loading dobrany do tego, czy kształt
       docelowej treści jest znany (`tf-skeleton`) czy nie (`tf-spinner`).

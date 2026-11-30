@@ -1,4 +1,4 @@
-// ===== File: services/vision_worker/fleet.rs — camera assignment authority + link-frame router =====
+// ===== File: services/vision_worker/fleet.rs - camera assignment authority + link-frame router =====
 //
 // Stage B of docs/VISION_WORKER_SHARDING.md. The fleet is the core-side brain
 // of camera sharding:
@@ -7,7 +7,7 @@
 //     (`fnv1a(camera_id) % total_workers`), persisted by the CORE only, and
 //     cached in memory so hot paths (ensure_analysis gating, dashboard
 //     subscribe) never touch SQLite. Workers act solely on link commands.
-//   * Replay: a worker (re)connecting gets one AssignCamera per owned camera —
+//   * Replay: a worker (re)connecting gets one AssignCamera per owned camera -
 //     workers are stateless, so a respawn re-learns its subset here.
 //   * Router: worker-originated data frames land here. DetectionsBatch is
 //     republished verbatim into the core `detection_bus` (dashboard consumer
@@ -35,7 +35,7 @@ use super::link::{CameraAssignment, LinkFrame, LinkState};
 use super::source::WorkerCameraStreamSource;
 
 /// A worker health report older than this no longer masks the DB row's
-/// persisted status — a dead worker must not keep a camera "online" forever.
+/// persisted status - a dead worker must not keep a camera "online" forever.
 const HEALTH_TTL: Duration = Duration::from_secs(10);
 
 /// One active per-tile relay stream (core side).
@@ -66,7 +66,7 @@ pub fn global() -> Option<&'static Arc<WorkerFleet>> {
     FLEET.get()
 }
 
-/// Slot of a worker-owned camera (in-memory cache only — cheap enough for
+/// Slot of a worker-owned camera (in-memory cache only - cheap enough for
 /// per-subscribe gating). `None` = the camera runs in-process (or sharding is
 /// disabled entirely).
 pub fn is_worker_camera(camera_id: &str) -> Option<u32> {
@@ -97,7 +97,7 @@ impl WorkerFleet {
         match FLEET.set(fleet) {
             Ok(()) => FLEET.get().cloned(),
             Err(_) => {
-                // Double install is a supervisor bug — keep the first fleet.
+                // Double install is a supervisor bug - keep the first fleet.
                 warn!("[vision-fleet] install called twice; keeping the existing fleet");
                 FLEET.get().cloned()
             }
@@ -110,7 +110,7 @@ impl WorkerFleet {
 
     /// Deterministic slot for a NEW camera, or `None` when this camera kind
     /// never shards (WebRTC cameras are bound to a live in-core track).
-    /// Pure planning — nothing is persisted; the caller commits after its DB
+    /// Pure planning - nothing is persisted; the caller commits after its DB
     /// insert succeeds.
     pub fn plan_slot(&self, camera_id: &str, vendor: &str) -> Option<u32> {
         if vendor == "webrtc" {
@@ -183,7 +183,7 @@ impl WorkerFleet {
 
     /// Drops a camera from the fleet (camera removal): clears the cache,
     /// unregisters the relay factories and tells the owning worker to stop
-    /// the session. The soft-deleted row keeps its slot column (harmless —
+    /// the session. The soft-deleted row keeps its slot column (harmless -
     /// reads filter on `removed_at IS NULL`).
     pub fn forget_camera(self: &Arc<Self>, camera_id: &str) {
         let slot = self.assigned.write().remove(camera_id);
@@ -221,7 +221,7 @@ impl WorkerFleet {
         {
             let mut assigned = self.assigned.write();
             if assigned.insert(camera_id.to_string(), slot) == Some(slot) {
-                return; // unchanged — factories are already registered
+                return; // unchanged - factories are already registered
             }
         }
         for preview in [false, true] {
@@ -295,7 +295,7 @@ impl WorkerFleet {
     // =========================================================================
 
     /// Handles one worker-originated data frame (called from the link read
-    /// loop — must stay non-blocking).
+    /// loop - must stay non-blocking).
     pub fn handle_worker_frame(&self, worker_id: u32, frame: LinkFrame) {
         match frame {
             LinkFrame::DetectionsBatch { frames } => {
@@ -335,7 +335,7 @@ impl WorkerFleet {
                 };
                 match source {
                     Some(source) => source.push_frame(is_init, base_pts_ns, data),
-                    // Source already dropped (tile closed) — StreamStop is on
+                    // Source already dropped (tile closed) - StreamStop is on
                     // its way; a few in-flight frames are expected.
                     None => debug!(stream_id, "[vision-fleet] frame for gone stream dropped"),
                 }
@@ -367,7 +367,7 @@ impl WorkerFleet {
             let claim_fleet = Arc::clone(&fleet);
             let assignments = tokio::task::spawn_blocking(move || {
                 let Some(pool) = crate::db::global_pool() else {
-                    warn!("[vision-fleet] no global DB pool — assignment replay skipped");
+                    warn!("[vision-fleet] no global DB pool - assignment replay skipped");
                     return Vec::new();
                 };
                 let rows = match repository::list_all_active_cameras(&pool) {
@@ -389,7 +389,7 @@ impl WorkerFleet {
                 return;
             }
             let Some(tx) = fleet.link.sender(worker_id) else {
-                return; // already gone again — the next reconnect replays
+                return; // already gone again - the next reconnect replays
             };
             let count = assignments.len();
             for camera in assignments {
@@ -403,7 +403,7 @@ impl WorkerFleet {
 
     /// Worker link dropped: every relay stream it fed is terminal (tiles
     /// resubscribe once the respawned worker replays). Health entries expire
-    /// via [`HEALTH_TTL`] rather than being cleared here — the respawn
+    /// via [`HEALTH_TTL`] rather than being cleared here - the respawn
     /// usually reports fresh health within a heartbeat or two.
     pub fn on_worker_disconnected(&self, worker_id: u32) {
         let dropped: Vec<_> = {
@@ -431,7 +431,7 @@ impl WorkerFleet {
         let Some(tx) = self.link.sender(worker_id) else {
             debug!(
                 worker_id,
-                "[vision-fleet] worker not connected — frame deferred to replay"
+                "[vision-fleet] worker not connected - frame deferred to replay"
             );
             return;
         };
@@ -490,7 +490,7 @@ mod tests {
         for (slot, &count) in counts.iter().enumerate() {
             assert!(
                 count > 50,
-                "slot {slot} starved ({count}/300) — hash is not spreading"
+                "slot {slot} starved ({count}/300) - hash is not spreading"
             );
         }
     }

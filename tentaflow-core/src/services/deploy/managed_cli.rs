@@ -1,4 +1,4 @@
-// ============ File: managed_cli.rs — Versioned installations shared by isolated agent accounts. ============
+// ============ File: managed_cli.rs - Versioned installations shared by isolated agent accounts. ============
 
 use std::path::{Path, PathBuf};
 use tokio::process::Command;
@@ -17,13 +17,13 @@ const MUSE_CHANNEL: &str = "https://api.meta.ai/muse-code/channels/muse-stable";
 /// own "newest" channel at that moment. The engines differ in what the vendor
 /// attests, and an answer is only accepted when the vendor vouches for the bytes:
 ///
-/// * `claude-code` — `…/claude-code-releases/latest` names the version, and that
+/// * `claude-code` - `…/claude-code-releases/latest` names the version, and that
 ///   version's `manifest.json` carries the per-platform checksum and size.
-/// * `codex` — the newest GitHub release; its package tarball is covered by
+/// * `codex` - the newest GitHub release; its package tarball is covered by
 ///   `codex-package_SHA256SUMS` published in the same release.
-/// * `muse-code` — the `muse-stable` channel names the version and links a
+/// * `muse-code` - the `muse-stable` channel names the version and links a
 ///   manifest with per-platform checksums, the same shape as Claude's.
-/// * `grok-build` — `x.ai/cli/stable` names the version and the artifact URL is
+/// * `grok-build` - `x.ai/cli/stable` names the version and the artifact URL is
 ///   deterministic, but the vendor publishes NO checksum anywhere. Its bytes are
 ///   accepted on trust and recorded by this node's first download
 ///   (`remember_unverified_digest`), which catches an artifact that changes
@@ -259,7 +259,7 @@ fn codex_checksum(listing: &str, archive: &str, version: &str) -> DeployResult<S
 
 /// A version is a filesystem component (`coding-agents/<engine>/<version>`), so
 /// it is refused unless it can only ever be one. Starting with an alphanumeric
-/// is what keeps `.` and `..` — both otherwise made only of permitted bytes —
+/// is what keeps `.` and `..` - both otherwise made only of permitted bytes -
 /// from naming a directory other than the version's own.
 ///
 /// The refusal does not blame the vendor: the same check runs on a version a
@@ -861,7 +861,7 @@ mod tests {
     /// The resolver validates what the vendor said, but `installation` is
     /// reached with a version this node read from the synchronized
     /// `agent_runtime_engines` column, so the refusal has to hold where the
-    /// version becomes a path too — otherwise a synced `..` walks out of the
+    /// version becomes a path too - otherwise a synced `..` walks out of the
     /// engine's cache directory.
     #[test]
     fn a_synced_version_that_could_escape_the_cache_is_refused_when_it_becomes_a_path() {

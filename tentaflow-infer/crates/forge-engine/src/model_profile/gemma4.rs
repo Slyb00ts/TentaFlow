@@ -1,4 +1,4 @@
-// ===== File: model_profile/gemma4.rs — Gemma 4 =====
+// ===== File: model_profile/gemma4.rs - Gemma 4 =====
 //
 // Okno kontekstu Gemmy 4 jest tak duże, że pule startowe liczone z pełnego
 // kontekstu żądają ponad 100 GB VRAM i uruchomienie kończy się błędem pamięci.

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/addons/visibility.js
-// Opis: Tab Visibility (admin) — 1:1 z mockupem addons-permissions-20260420.
+// Opis: Tab Visibility (admin) - 1:1 z mockupem addons-permissions-20260420.
 //       Zawiera: info alert o roznicy visibility vs permissions, liste grup
 //       uzytkownikow z toggle per grupa (group-row), sekcje "Opcje dodatkowe"
 //       z toggle Admin only i Pokaz w katalogu. Subskrybuje
@@ -32,7 +32,7 @@ export const VisibilityTab = {
         if (echoGuard.isOwnEcho(`${st}:${sid}:${pid}`)) return;
         loadAndRenderGroups(container).catch(() => {});
       });
-    } catch (_) { /* brak push — ignoruj */ }
+    } catch (_) { /* brak push - ignoruj */ }
   },
 
   unmount() {

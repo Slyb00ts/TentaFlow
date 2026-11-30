@@ -157,9 +157,9 @@ impl Default for ServiceStatus {
 impl std::fmt::Display for ServiceStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Running => write!(f, "Dziala"),
+            Self::Running => write!(f, "Działa"),
             Self::Stopped => write!(f, "Zatrzymany"),
-            Self::Error => write!(f, "Blad"),
+            Self::Error => write!(f, "Błąd"),
             Self::Starting => write!(f, "Uruchamianie"),
         }
     }
@@ -290,7 +290,7 @@ impl std::fmt::Display for FlowStatus {
         match self {
             Self::Active => write!(f, "Aktywny"),
             Self::Inactive => write!(f, "Nieaktywny"),
-            Self::Failed => write!(f, "Blad"),
+            Self::Failed => write!(f, "Błąd"),
             Self::Draft => write!(f, "Szkic"),
             Self::Archived => write!(f, "Zarchiwizowany"),
         }
@@ -445,7 +445,7 @@ pub struct Notification {
 }
 
 // ---------------------------------------------------------------------------
-// UI Commands — komunikacja UI → Core (CRUD)
+// UI Commands - komunikacja UI → Core (CRUD)
 // ---------------------------------------------------------------------------
 
 /// Komendy wysylane z UI do Core w celu wykonania operacji na bazie

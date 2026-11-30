@@ -1,4 +1,4 @@
-// ===== File: eks_a2.swift — EKS-A2: simdgroup_matrix instruction throughput =====
+// ===== File: eks_a2.swift - EKS-A2: simdgroup_matrix instruction throughput =====
 //
 // Closes the last experiment blocking the Apple prefill target. Until this runs,
 // that target rests on scaling 14.8 TFLOP/s measured on an M4 Max by GPU core
@@ -133,11 +133,11 @@ guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeComman
     exit(1)
 }
 
-print("# EKS-A2 — przepustowość simdgroup_matrix")
+print("# EKS-A2 - przepustowość simdgroup_matrix")
 print("urządzenie: \(device.name), stan termiczny: \(thermalState())")
 print("")
 print("Jedna instrukcja `simdgroup_multiply_accumulate` na kafle 8×8×8 to 1024 operacje")
-print("zmiennoprzecinkowe. Pętla nie dotyka pamięci — mierzy sufit arytmetyczny.")
+print("zmiennoprzecinkowe. Pętla nie dotyka pamięci - mierzy sufit arytmetyczny.")
 print("")
 print("| wariant | akumulatory | grup roboczych | mediana [ms] | IQR | ważny | TFLOPS |")
 print("|---|--:|--:|--:|--:|---|--:|")
@@ -159,7 +159,7 @@ for v in variants {
             library = try device.makeLibrary(source: mmaKernel(v, acc: acc), options: nil)
         } catch {
             let msg = "\(error)".replacingOccurrences(of: "\n", with: " ").prefix(90)
-            print("| \(v.id) | \(acc) | — | kompilacja nieudana | | NIE | \(msg) |")
+            print("| \(v.id) | \(acc) | - | kompilacja nieudana | | NIE | \(msg) |")
             break
         }
         guard let fn = library?.makeFunction(name: "mma_rate"),

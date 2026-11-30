@@ -233,7 +233,7 @@ def _strips[
 
     Kazde wywolanie czyta wlasny plaster B o rozmiarze STRIP*K i zapisuje
     wycinek kolumn do pelnej macierzy o kroku wiersza N, wiec wynik jest
-    identyczny — zmienia sie wylacznie to, ile wag musi przejsc przez pamiec.
+    identyczny - zmienia sie wylacznie to, ile wag musi przejsc przez pamiec.
     """
     comptime COUNT = N // STRIP
     var y = ctx.enqueue_create_buffer[DType.float16](M * N)

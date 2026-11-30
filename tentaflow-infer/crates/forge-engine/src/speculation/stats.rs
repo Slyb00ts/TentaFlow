@@ -1,4 +1,4 @@
-// ===== File: speculation/stats.rs — per-proposer acceptance stats + adaptive disable =====
+// ===== File: speculation/stats.rs - per-proposer acceptance stats + adaptive disable =====
 //! Bookkeeping per proposer per sequence: lifetime proposed/accepted totals,
 //! a sliding window of recent propose calls, and the adaptive-disable rule
 //! from SPEC §6: when the acceptance-adjusted speedup estimate over the
@@ -43,7 +43,7 @@ impl ProposerStats {
 
     /// Record the outcome of one propose call. Empty proposals cost nothing
     /// and carry no signal, so they neither fill the window nor wake/penalize
-    /// anything — an idle proposer must not get disabled for finding no match.
+    /// anything - an idle proposer must not get disabled for finding no match.
     pub fn record(&mut self, proposed: usize, accepted: usize) {
         if proposed == 0 {
             return;

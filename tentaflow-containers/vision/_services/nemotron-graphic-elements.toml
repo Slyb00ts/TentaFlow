@@ -11,7 +11,7 @@
 id = "nemotron-graphic-elements"
 category = "vision"
 name = "Nemotron Graphic Elements"
-description_pl = "Detektor elementow graficznych (YOLOX, NeMo Retriever). Wykrywa komponenty wykresow/schematow do ekstrakcji. Wagi .pth -> ONNX przy deployu."
+description_pl = "Detektor elementów graficznych (YOLOX, NeMo Retriever). Wykrywa komponenty wykresów/schematów do ekstrakcji. Wagi .pth -> ONNX przy deployu."
 description_en = "Graphic-element detector (YOLOX, NeMo Retriever). Detects chart/diagram components for extraction. .pth -> ONNX export at deploy."
 homepage = "https://huggingface.co/nvidia/nemotron-graphic-elements-v1"
 license = "Apache-2.0"

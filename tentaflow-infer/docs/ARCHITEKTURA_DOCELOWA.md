@@ -1,32 +1,32 @@
-# Architektura docelowa — mierzona kosztem dokładania, nie elegancją
+# Architektura docelowa - mierzona kosztem dokładania, nie elegancją
 
 Pytanie brzmi: co będzie najtańsze w utrzymaniu, gdy dojdą nowe modele, nowe
 kwantyzacje i nowy sprzęt. Nie „co jest ładne". Miarą jest więc jedna liczba:
 
-> **ile miejsc trzeba ruszyć, żeby dołożyć jedną rzecz** — i czy kompilator
+> **ile miejsc trzeba ruszyć, żeby dołożyć jedną rzecz** - i czy kompilator
 > wymienia te miejsca sam, czy trzeba je pamiętać.
 
 Poniżej wnioski z tej sesji, w której dołożyliśmy jeden format (GGUF), dwie
 kwantyzacje (Q4_K, Q6_K) i podeszliśmy do drugiego backendu.
 
-## 1. Co zadziałało — i dlaczego warto to powtórzyć
+## 1. Co zadziałało - i dlaczego warto to powtórzyć
 
 ### Format: jedna implementacja, zero zmian w modelu
 
 Dodanie GGUF-a do ścieżki Metalowej nie wymagało **ani jednej gałęzi** w modelu.
 Zadziałało, bo warstwa formatów opisuje wejście DANYMI:
 
-- `TensorSource` — skąd wziąć bajty
-- `ModelDescriptor` — która nazwa pełni którą rolę
-- `Checkpoint` — jedno wejście, ukrywa katalog kontra plik
+- `TensorSource` - skąd wziąć bajty
+- `ModelDescriptor` - która nazwa pełni którą rolę
+- `Checkpoint` - jedno wejście, ukrywa katalog kontra plik
 
 Model pyta o rolę, dostaje bajty. To jest wzorzec do skopiowania wszędzie
 indziej.
 
 ### Wybór wariantu: dane z przypiętym pomiarem
 
-`variant.rs` — uporządkowana lista form, każda z predykatem i liczbą, która ją
-tam postawiła — złapał realny klif przy pierwszym uruchomieniu i przyjął drugą
+`variant.rs` - uporządkowana lista form, każda z predykatem i liczbą, która ją
+tam postawiła - złapał realny klif przy pierwszym uruchomieniu i przyjął drugą
 oś (szerokość kodu) bez przebudowy. Selekcja jako dane działa.
 
 ### Kwantyzacja: cztery formaty okazały się jedną formułą
@@ -37,10 +37,10 @@ Dodanie Q6_K to był **jeden konwerter i jeden parametr kernela**, nie nowa
 rodzina.
 
 Ale uwaga na przesadę w drugą stronę: Q8_0 nie ma przesunięcia, Q5_K trzyma
-piąty bit inaczej. Formuł jest kilka, nie jedna — i nie wolno ich zlewać po
+piąty bit inaczej. Formuł jest kilka, nie jedna - i nie wolno ich zlewać po
 cichu.
 
-## 2. Co nie zadziałało — i co to mówi o projekcie
+## 2. Co nie zadziałało - i co to mówi o projekcie
 
 ### Cztery razy wziąłem własność WAGI za stałą MODELU
 
@@ -54,7 +54,7 @@ najmniej właściwości to model, który najmniej może pomylić.
 ### Cztery błędy z tej sesji dawały płynny, błędny tekst
 
 Permutacja Q/K, zgubione przesunięcie aktywacji, mieszane grupy, normy f32.
-Żaden nie objawił się awarią — wszystkie dawały poprawnie wyglądające zdania.
+Żaden nie objawił się awarią - wszystkie dawały poprawnie wyglądające zdania.
 
 **Wniosek projektowy:** ta klasa błędów nie znika przez staranność. Znika przez
 to, że niezgodność jest **niereprezentowalna albo sprawdzana**. Stąd jedno
@@ -86,34 +86,34 @@ To jest §5.1 planu z **jedną istotną zmianą**, którą uzasadniam niżej.
 
 Stałem przed wyborem i wybór ma konsekwencje na lata.
 
-**Wariant A — trait z metodą na operację.** Model woła `exec.op_matmul(...)`.
+**Wariant A - trait z metodą na operację.** Model woła `exec.op_matmul(...)`.
 Prosty, bez alokacji. Ale: dodanie operacji zmienia trait, więc **każdy backend
 przestaje się kompilować**, nawet jeśli go nie dotyczy. I model musi zależeć od
 `forge-kernels`, żeby ten trait zobaczyć.
 
-**Wariant B — operacje jako typ danych.** Model emituje `Op::MatMul { out, w, x }`,
+**Wariant B - operacje jako typ danych.** Model emituje `Op::MatMul { out, w, x }`,
 backend ma jeden `execute(&Op)`.
 
 Wybieram **B**, z czterech powodów, z których trzy wynikają wprost z tej sesji:
 
 1. **Kierunek zależności.** Przy B `forge-model` zależy WYŁĄCZNIE od
-   `forge-graph` — nie od kerneli, nie od HAL-a. Granica sprzętowa przestaje być
+   `forge-graph` - nie od kerneli, nie od HAL-a. Granica sprzętowa przestaje być
    regułą do pilnowania, a staje się faktem: model fizycznie nie ma czym nazwać
    bufora. Przy A model musi znać kernele.
 2. **Kompilator wymienia miejsca do zmiany.** Nowa operacja to nowy wariant
-   `enum` i jeden brakujący `match` na backend — kompilator je wypisze. Nowa
+   `enum` i jeden brakujący `match` na backend - kompilator je wypisze. Nowa
    metoda w traicie też, ale przy B backend, który danej operacji nie obsługuje,
    zwraca `Unsupported` w jednym miejscu zamiast implementować zaślepkę.
 3. **Passy.** Plan nazywa D1 pierwszym długiem: „forward pisany ręcznie, brak
    IR, fuzja jako praca ręczna". Ciąg operacji jako dane da się przepisać przed
-   wykonaniem — fuzja, zmiana kolejności, autotuning — **bez dotykania modeli**.
+   wykonaniem - fuzja, zmiana kolejności, autotuning - **bez dotykania modeli**.
    Przy traicie każda taka zmiana to zmiana w każdym modelu.
 4. **To ten sam wzorzec, który już tu wygrywa.** Format opisany danymi zadziałał.
    Wybór wariantu opisany danymi zadziałał. Nie ma powodu, żeby akurat operacje
    były wyjątkiem.
 
 Koszt B: jedna warstwa dyspozycji i trochę więcej maszynerii na start. Przy
-jednym backendzie A wygląda taniej — i to jest dokładnie ta pułapka, w którą
+jednym backendzie A wygląda taniej - i to jest dokładnie ta pułapka, w którą
 wpadł ten projekt raz już przy `mlx_dense`.
 
 **Wejście najmniejszymi drzwiami:** `Vec<Op>` bez żadnych passów, wykonywany po
@@ -139,8 +139,8 @@ model, kernele i loader naraz.
 - **Systemów budowania kerneli.** CUDA buduje PTX wcześniej, Metal kompiluje MSL
   przy starcie. To dwie różne rzeczy i wspólny „system budowania" byłby warstwą
   bez treści.
-- **Prefillu i dekodowania.** Uderzają w różne ściany — obliczeniową i pamięciową
-  — i chcą różnych decyzji. Zmierzone: CPU pomaga w jednym o kilkanaście procent,
+- **Prefillu i dekodowania.** Uderzają w różne ściany - obliczeniową i pamięciową
+  - i chcą różnych decyzji. Zmierzone: CPU pomaga w jednym o kilkanaście procent,
   w drugim szkodzi o 14%.
 - **Jednego uniwersalnego `Tensor`.** Nieprzezroczyste uchwyty plus nazwane sloty
   wystarczyły dla modelu gęstego i są dużo prostsze. Uogólniać dopiero, gdy druga
@@ -154,10 +154,10 @@ model, kernele i loader naraz.
    trzyma wykonawcę w `forge-model`. Plan i tak mówi, że kształty tam mieszkają.
 2. **`forge-graph` z samym `enum Op` i wykonawcą sekwencyjnym.** Bez passów.
 3. **`dense` emituje operacje**; `MetalExec` staje się `impl Executor` w
-   `forge-kernels`. Wtedy `forge-model` przestaje zależeć od HAL-a i od kerneli —
+   `forge-kernels`. Wtedy `forge-model` przestaje zależeć od HAL-a i od kerneli -
    sprawdzalne zapadką. ZROBIONE: zapadka `hal_boundary` dla `forge-model/src`
    spadła z 3 na 0, a wykonawca dochodzi jako WYTWÓRNIA, bo nie może powstać
-   przed odczytaniem checkpointu — dopiero ten mówi, ile warstw dostanie cache
+   przed odczytaniem checkpointu - dopiero ten mówi, ile warstw dostanie cache
    i dla jakiego typu skompilować kernele.
 4. **Drugi wykonawca tego samego kontraktu.** ZROBIONE dla jednej sekwencji.
    Wzorzec hostowy (`HostExec`) liczy te same operacje w zwykłym Ruście i
@@ -166,13 +166,13 @@ model, kernele i loader naraz.
    przestał nim być. Wzorzec jest przy okazji jedyną bramką na cały przebieg,
    którą da się uruchomić na maszynie bez akceleratora.
 
-   **CUDA — TAK, dla jednej sekwencji.** `CudaExec` liczy to samo słownictwo na
+   **CUDA - TAK, dla jednej sekwencji.** `CudaExec` liczy to samo słownictwo na
    GGUF-ie Q4_K_M, zgadza się ze wzorcem hostowym na 0,013–0,039% rozpiętości
    logitów przy identycznych tokenach i kontynuuje polski prompt poprawnie
    (`crates/forge-model/tests/cuda_vs_reference.rs`, DGX Spark GB10). Trzeci
    wykonawca rozstrzygnął przy okazji dwie rzeczy, których dwaj pierwsi nie
    mogli: postać wagi jest sprawą WYKONAWCY, nie modelu (Metal chce trójki
-   afinicznej, CUDA bloków źródła — trzymanie jednej z nich w modelu wybierało
+   afinicznej, CUDA bloków źródła - trzymanie jednej z nich w modelu wybierało
    przeciwko drugiemu i było stratne dla Q6_K), a permutacja wierszy RoPE należy
    przez to do bajtów źródła. Szczegóły i odstępstwa:
    `docs/ZADANIE_CUDA_EXECUTOR.md`.
@@ -184,27 +184,27 @@ model, kernele i loader naraz.
    (`run_step_rot`, `run_step_separate`, `run_step_fused`), bramkowanie fuzji po
    dwudziestu kilku formatach wag, `batched_decode` i `mixed_prefill_decode_step`.
    Dzisiejsze `Op` nie wyraża ani stronicowanego KV, ani lane'ów wsadu, ani sum
-   częściowych pod tensor parallel, ani szerokości spekulacji — a scalony
+   częściowych pod tensor parallel, ani szerokości spekulacji - a scalony
    łańcuch to nie inna kolejność, tylko FUZJA tej samej, czyli krok 6, nie 4.
 
    Dlatego krok 4 rozpada się na: (a) rozszerzenie słownictwa o lane'y i
    stronicowane KV, (b) fuzję jako pass nad `Vec<Op>` zamiast trzech ręcznych
    łańcuchów, (c) dopiero wtedy chudnięcie pliku silnika. Żadnego z nich nie
    wolno napisać na ślepo: ten dokument w całości jest o tym, że błąd w takiej
-   ścieżce nie objawia się awarią, tylko płynnym, złym tekstem — więc każdy z
+   ścieżce nie objawia się awarią, tylko płynnym, złym tekstem - więc każdy z
    nich potrzebuje karty, wzorca i wykonanego porównania, a nie przeglądu.
 
-   (a) jest zrobione. `Op` niesie `Step` — lane'y i tokeny na lane — a
+   (a) jest zrobione. `Op` niesie `Step` - lane'y i tokeny na lane - a
    stronicowane KV zmieściło się CAŁE po stronie wykonawcy: lane mówi, w którym
    slocie siedzi i od której pozycji, a strony, lista wolnych i tablica stron
    nie mają w słownictwie ani jednego pola. Cztery sekwencje naraz kosztują 6%
    na sekwencję i dają 3,8x łącznie (35,7 -> 133,9 tok/s, Bielik 7B Q4_K_M na
    DGX Spark). Przy okazji wyszła rzecz, której nie dało się zgadnąć: kafel
    prefillu jest ZŁYM kernelem dla wsadu dekodowania i przy trzech lane'ach był
-   wolniejszy niż trzy osobne przebiegi — szczegóły w
+   wolniejszy niż trzy osobne przebiegi - szczegóły w
    `docs/ZADANIE_CUDA_EXECUTOR.md`.
 5. **`forge-quant` wydzielony z `forge-formats`**, z wzorcem CPU jako wyrocznią.
-6. **Passy nad `Vec<Op>`** — fuzja i autotuning, bez dotykania modeli.
+6. **Passy nad `Vec<Op>`** - fuzja i autotuning, bez dotykania modeli.
 
 Kroki 1–3 są mechaniczne i sprawdzalne istniejącymi testami. Krok 4 jest tym, po
 którym widać zysk; jego pierwsza część jest zrobiona, reszta czeka na
@@ -221,15 +221,15 @@ Dziś w repozytorium liczą DWIE rzeczy i dzielą tylko kernele:
 | radix, continuous batching, spekulacja, TP | **jest** | nie ma |
 | Apple / Metal | **zero wystąpień** | jedyna, która tam liczy |
 
-Na Apple `MetalExec` dzieli prefill między GPU, CPU (Accelerate, EKS-A7) i —
-za cechą `ane` — Neural Engine (`forge-hal::coreml`, `forge-kernels::ane_matmul`,
+Na Apple `MetalExec` dzieli prefill między GPU, CPU (Accelerate, EKS-A7) i -
+za cechą `ane` - Neural Engine (`forge-hal::coreml`, `forge-kernels::ane_matmul`,
 modele z `tools/ane-export`; pomiar `docs/pomiary/eks-a10-ane-prefill-m1.md`).
 Podział jest sprawą wykonawcy: model emituje te same `Op`, forma
 `MatrixUnitsSharedWithCpuAndAne` jest wybierana z rejestru wariantów po kształcie.
 
 Kierunek zejścia nie jest wyborem. Silnik nie przeniesie się na Metal ani na
 żaden następny backend, bo jego model JEST kodem wołającym kernele jednej
-rodziny kart — „przeniesienie" znaczyłoby napisanie go drugi raz, czyli
+rodziny kart - „przeniesienie" znaczyłoby napisanie go drugi raz, czyli
 dokładnie ten błąd, który ten dokument opisuje w §2. Nowa ścieżka wyraża to
 samo danymi i ma trzech wykonawców. Więc: nowa ścieżka rośnie o to, co silnik
 ma, silnik chudnie, a produkcja przechodzi DOPIERO po zrównaniu w pomiarze.
@@ -238,7 +238,7 @@ Kolejność, w której każdy krok odblokowuje następny:
 
 1. **Wspólna warstwa stanu.** ZROBIONE dla KV: `forge-state` trzyma stronicowany
    cache i drzewo radix, oba wyjęte z `forge-engine` bez zmiany ani jednej linii
-   logiki, a `CudaExec` porzucił własne stronicowanie na ich rzecz — te same
+   logiki, a `CudaExec` porzucił własne stronicowanie na ich rzecz - te same
    slaby, te same identyfikatory stron, ta sama arytmetyka (0,019% prefillu i
    0,572% kroku wobec wzorca, bez zmiany po przesiadce). Zostaje admission i
    continuous batching (`server.rs`), które idą tą samą drogą: też nie zależą od
@@ -248,7 +248,7 @@ Kolejność, w której każdy krok odblokowuje następny:
    przez to jeden lane.
 
    Przesiadka pokazała jedną rzecz wartą zapisania: `KvCache::grow` liczy tokeny
-   PRZYROSTOWO, a mapowanie stron woła się raz na warstwę — czterdzieści razy na
+   PRZYROSTOWO, a mapowanie stron woła się raz na warstwę - czterdzieści razy na
    krok. Ręczna wersja była idempotentna przypadkiem, wspólna musi być celowo, i
    jest na to asercja, która sama powiedziała, co się stało.
 
@@ -257,19 +257,19 @@ Kolejność, w której każdy krok odblokowuje następny:
    mapą tożsamościową. Dla stosu, w którym uwagę ma co czwarta warstwa, kosztuje
    to CZTEROKROTNIE większą pulę na tę samą pojemność (zmierzone: 1,28 GiB wobec
    320 MiB). Wniosek nie dotyczy tej jednej mapy: **wspólny kod, którego druga
-   ścieżka nie woła, nie jest wspólny** — jest drugą implementacją czekającą, aż
+   ścieżka nie woła, nie jest wspólny** - jest drugą implementacją czekającą, aż
    ktoś napisze ją od nowa.
 2. **Fuzja jako pass** (§7.3 `ZADANIE_CUDA_EXECUTOR.md`). ZROBIONE dla dwóch
    par, ZMIERZONE, i pomiar okazał się ważniejszy niż sam pass.
 
    `forge-graph::fuse` przepisuje `RmsNorm`+`MatMul` oraz `MatMul`+`Residual`
    na operacje scalone, a wykonawca, który nie ma scalonego kernela, rozkłada
-   je z powrotem na składowe — dzięki temu pass jest niezależny od backendu i
+   je z powrotem na składowe - dzięki temu pass jest niezależny od backendu i
    wzorzec hostowy pozostaje wyrocznią dla ścieżki scalonej. Bielik 7B Q4_K_M,
    DGX Spark, dekodowanie jednej sekwencji, mediana z trzech przebiegów jednej
    sesji: **35,8 tok/s bez fuzji, 36,1 z nią**.
 
-   Czyli fuzja przy dekodowaniu jest oszczędnością URUCHOMIEŃ, a nie pasma —
+   Czyli fuzja przy dekodowaniu jest oszczędnością URUCHOMIEŃ, a nie pasma -
    0,8%. I to jest odpowiedź na „szesnaście uruchomień na warstwę wobec
    trzech": ta różnica jest realna, ale kosztuje mniej, niż zakładaliśmy, więc
    nie ona blokuje porównanie obu ścieżek. Przy dekodowaniu obie i tak czytają
@@ -277,19 +277,19 @@ Kolejność, w której każdy krok odblokowuje następny:
 
    Trzecia para, `RmsNorm`+gate+up+`SiLU`, została USUNIĘTA po pomiarze:
    dawała 0,0% ponad pozostałe dwie, bo scalenie gate i up przenosi te same
-   bajty, a kosztowała kopię obu macierzy na warstwę — ~2 GiB na Q4_K_M i
+   bajty, a kosztowała kopię obu macierzy na warstwę - ~2 GiB na Q4_K_M i
    3,7 GiB na Q8_0, na którym po prostu nie mieściła się w puli. Wniosek
    ogólniejszy niż ta jedna operacja: **scalenie, które nie zmniejsza ruchu
    bajtów, nie ma czego przyspieszyć przy dekodowaniu**, a scalenie kupione
    drugą kopią wag musi mieć pomiar, dokładnie jak przepakowanie NVFP4→FP8 w
    `PLAN_ARCHITEKTURA.md`.
-3. **Formaty wag.** ZROBIONE — i „24 wobec 2" było nieprawdą już w chwili
+3. **Formaty wag.** ZROBIONE - i „24 wobec 2" było nieprawdą już w chwili
    pisania. Tabela w wykonawcy (`block_formats!`) dyspozycjonuje **22
    kwantyzacje**: całą rodzinę legacy, K-kwanty, I-kwanty, MXFP4 i NVFP4
    w układzie GGUF-a. Dodanie kolejnej to jeden wiersz, a `match` nie ma
    gałęzi „reszta", więc format spoza tabeli odbija się przy wgraniu.
 
-   Brakowało natomiast drugiej połowy — bramki. Osiemnaście z tych
+   Brakowało natomiast drugiej połowy - bramki. Osiemnaście z tych
    dwudziestu dwóch było nazwą kernela i niczym więcej: nigdy nie zostały
    URUCHOMIONE. To najgorszy możliwy stan akurat dla tej tabeli, bo wiersz
    wskazujący zły kernel zwraca liczby, a nie błąd, i formaty, z którymi
@@ -297,7 +297,7 @@ Kolejność, w której każdy krok odblokowuje następny:
 
    Bramka jest hermetyczna, bo checkpoint per format się nie skaluje (jedno
    pobranie na format plus kwantyzator, którego nie mamy):
-   `forge-kernels/tests/format_table.rs` mnoży TE SAME BAJTY dwa razy —
+   `forge-kernels/tests/format_table.rs` mnoży TE SAME BAJTY dwa razy -
    kernelem, który wybiera tabela, i przez `forge-formats::dequantize_to_f32`,
    który dekoduje wszystkie 22 i nie dzieli z Mojo ani jednej linii. Idzie
    przez publiczny kontrakt, więc trzyma też ścieżkę wgrania i sprawdzenie
@@ -305,7 +305,7 @@ Kolejność, w której każdy krok odblokowuje następny:
    być dobry w jednej i zły w drugiej.
 
    Wszystkie 22 zgadzają się, najgorszy przypadek 0,384% rozpiętości wiersza.
-   Q4_K, Q6_K i Q8_0 mają w GEMV 0,25–0,38%, bo idą ścieżką int8 — to ta sama
+   Q4_K, Q6_K i Q8_0 mają w GEMV 0,25–0,38%, bo idą ścieżką int8 - to ta sama
    liczba, co zgodność formy wsadowej z wektorową.
 
    Czego ta bramka NIE obejmuje i trzeba o tym wiedzieć: bajty kodów są
@@ -313,13 +313,13 @@ Kolejność, w której każdy krok odblokowuje następny:
    bez znajomości, gdzie który układ je trzyma. Górne dwa bity kodu sprawdzają
    więc tylko cztery formaty mające prawdziwe checkpointy.
 4. **MoE i hybrid w słownictwie.** ZROBIONE. Karta:
-   `docs/ZADANIE_MOE_HYBRID.md`. Obie rodziny weszły JEDNĄ operacją każda —
-   `Op::MoeFfn` i `Op::DeltaNet` — dokładnie jak `Attention`, którego
+   `docs/ZADANIE_MOE_HYBRID.md`. Obie rodziny weszły JEDNĄ operacją każda -
+   `Op::MoeFfn` i `Op::DeltaNet` - dokładnie jak `Attention`, którego
    stronicowanie zmieściło się całe po stronie wykonawcy. MoE poszło pierwsze,
    bo routing da się odtworzyć na wzorcu dokładnie, a stan rekurencyjny wymaga,
    żeby porównywalny był też sam stan.
 
-   Przeszkoda, którą karta nazwała — brak małego checkpointu MoE — okazała się
+   Przeszkoda, którą karta nazwała - brak małego checkpointu MoE - okazała się
    nie istnieć: Qwen3-30B-A3B (18,6 GiB, Q4_K_M) aktywuje ~3B parametrów na
    token, więc wzorzec liczy go SZYBCIEJ niż gęstego Bielika 7B. Hybrydę wziął
    Qwen3.6-35B-A3B MXFP4, który wnosi naraz DeltaNet, eksperta współdzielonego z
@@ -329,7 +329,7 @@ Kolejność, w której każdy krok odblokowuje następny:
 
    - **Granica operacji ma leżeć tam, gdzie granica STANU.** `Op::DeltaNet`
      obejmuje dziewięć kroków, bo jedno jej wywołanie to jedno posunięcie okna
-     splotu i macierzy — czyli dokładnie ta jednostka, którą krok 5 będzie
+     splotu i macierzy - czyli dokładnie ta jednostka, którą krok 5 będzie
      cofać. Rozbita na kawałki wymagałaby czterech slotów aktywacji istniejących
      dla jednej architektury i wycofania bez jednej rzeczy do wycofania.
    - **Stan rekurencyjny jest TAŃSZY niż uwaga, nie droższy.** Karta ostrzegała,
@@ -337,7 +337,7 @@ Kolejność, w której każdy krok odblokowuje następny:
      tokenów wobec 24,9 s gęstego Bielika na sześciu. Stan ma stały rozmiar,
      więc token na pozycji 5000 kosztuje tyle co na 5; kosztem są projekcje.
    - **„Kernele istnieją w komplecie" było prawdą dla 4a i nie dla 4b.** Stosy
-     ekspertów MXFP4 nie miały kernela adresowanego na urządzeniu — istniały
+     ekspertów MXFP4 nie miały kernela adresowanego na urządzeniu - istniały
      tylko Q4_K i Q6_K, akurat te dwa, których używa Qwen3-30B. Checkpoint
      wczytywał się w całości i zatrzymywał na pierwszym routowanym mnożeniu.
    - **Postać wagi należy do wykonawcy, ale ROLA wiersza do modelu.** Bramkowana
@@ -347,7 +347,7 @@ Kolejność, w której każdy krok odblokowuje następny:
 
    Zmierzone wobec wzorca: Qwen3-30B-A3B 0,433% / 0,204%, Qwen3.6-35B-A3B
    0,356% / 0,178%, ten sam token po obu stronach. Metal odmawia obu rodzin w
-   jednym miejscu każdej — kerneli MSL nie ma, a napisanie ich na ślepo na
+   jednym miejscu każdej - kerneli MSL nie ma, a napisanie ich na ślepo na
    maszynie, która ich nie uruchomi, dałoby płynny, zły tekst dokładnie tam,
    gdzie nikt nie patrzy.
 5. **Spekulacja jako pass plus kontrakt proposera.** `forge-engine::speculation`
@@ -362,35 +362,35 @@ checkpoincie.
 ### Drugą połowę tej reguły przez cztery kroki płacono tylko obietnicą
 
 Poprawność była mierzona za każdym razem. Wydajność nie była mierzona ANI RAZU
-wobec silnika — i różnica, gdy wreszcie padło pytanie, wynosiła **czterokrotność**
+wobec silnika - i różnica, gdy wreszcie padło pytanie, wynosiła **czterokrotność**
 na prefillu. Bielik 7B Q4_K_M, GB10, prompt 512 tokenów: silnik 5535 tok/s, nowa
 ścieżka 1256. Dekodowanie było równe od początku (35,8 wobec 34,2), więc nic w
 poprzednich pomiarach tego nie pokazywało.
 
 Bisekcja przez osobne drzewo robocze wykluczyła regresję: przed krokiem 4 było
-947 tok/s, po nim 939. Nie zepsuliśmy niczego — po prostu nigdy nie zbudowaliśmy
+947 tok/s, po nim 939. Nie zepsuliśmy niczego - po prostu nigdy nie zbudowaliśmy
 tego, co silnik ma. Złożyły się na to dwie rzeczy i obie były jedną linią decyzji:
 
 - **Tabela formatów wysyłała prefill na przenośny kafel f16**, gdy dla Q4_K i
   Q8_0 istniały warianty na całkowitoliczbowych jednostkach macierzowych.
   939 → 1256 tok/s po zmianie dwóch wierszy. Wiersz tabeli, który wskazuje
-  wolniejszy kernel, nie różni się niczym od dobrego — liczy to samo.
+  wolniejszy kernel, nie różni się niczym od dobrego - liczy to samo.
 - **Prefill mnożył przez postać z dysku.** Postać blokowa jest właściwa dla
   dekodowania, gdzie kosztem są przenoszone bajty; przy prompcie kosztem jest
   arytmetyka, a superbloki dekodują się w pętli wewnętrznej. Silnik od dawna
   trzymał DRUGĄ postać wagi (e4m3, skala na wiersz) i przełączał się na nią przy
-  szerokości promptu — nowa ścieżka nie miała jej wcale.
+  szerokości promptu - nowa ścieżka nie miała jej wcale.
 
 Po dołożeniu drugiej postaci (`cuda_exec/fp8.rs`): **5230 tok/s wobec 5535
 silnika, czyli 95%**, przy 1478 tok/s tej samej ścieżki bez niej. Kosztuje to
 1,7× większy rozjazd z wzorcem na prefillu (0,326% → 0,557% rozpiętości, ten sam
-token i ta sama czołówka) — dokładnie tę samą wymianę robi silnik, bo to te same
+token i ta sama czołówka) - dokładnie tę samą wymianę robi silnik, bo to te same
 kernele.
 
 Trzy rzeczy z tego, ważniejsze niż sam mnożnik:
 
 - **Paczka powstaje przy PIERWSZYM szerokim mnożeniu, nie przy wczytaniu.**
-  Wykonawca nie zna roli wagi — `put_quant` widzi wiersze, kolumny i format —
+  Wykonawca nie zna roli wagi - `put_quant` widzi wiersze, kolumny i format -
   więc pakowanie przy wczytaniu znaczyłoby pakowanie wszystkiego, ze stosami
   ekspertów włącznie, których prefill i tak idzie kernelami adresowanymi na
   urządzeniu i nie ma dla nich gęstego GEMM-u. Czekanie na użycie odpowiada na
@@ -400,10 +400,10 @@ Trzy rzeczy z tego, ważniejsze niż sam mnożnik:
   `(wiersze, kolumny)`; w katalogu stoją dokładnie kształty Bielika. Poza nimi
   zostaje kafel `gemm_fp8`, który obsługuje każdy kształt. Liczba 5535 nie jest
   więc własnością silnika, tylko własnością modelu, dla którego ktoś te kernele
-  wpisał — i to samo dotyczy teraz nowej ścieżki.
+  wpisał - i to samo dotyczy teraz nowej ścieżki.
 - **Mieszance i hybrydzie druga postać nie pomogła wcale** (83 i 38 tok/s przed i
   po). Ich wąskim gardłem nie są projekcje gęste. Qwen3-30B: silnik 87,1 tok/s,
-  nowa ścieżka 83 — obie ścieżki są tam tak samo wolne, więc to dług całej bazy,
+  nowa ścieżka 83 - obie ścieżki są tam tak samo wolne, więc to dług całej bazy,
   a nie tej ścieżki. Dla Qwen3.6-35B punktu odniesienia nie ma: silnik przewraca
   się na nim na `CUDA_ERROR_STREAM_CAPTURE_UNSUPPORTED`.
 
@@ -428,7 +428,7 @@ na tych samych wagach, dla których ustalona przepustowość to 5230).
 
 ### Mieszanka: pętla po tokenach kosztowała ośmiokrotność
 
-Druga postać wagi nie ruszyła mieszanki ani hybrydy, i to był właściwy wynik —
+Druga postać wagi nie ruszyła mieszanki ani hybrydy, i to był właściwy wynik -
 ich prefill nie stał na arytmetyce projekcji, tylko na LICZBIE URUCHOMIEŃ.
 `op_moe_ffn` szedł token po tokenie, bo kernele czytające numer eksperta na
 urządzeniu biorą jeden wiersz aktywacji: przy prompcie 512 tokenów i ośmiu
@@ -438,7 +438,7 @@ eksperta dla jednego wiersza. Silnik robi to tak samo i ma tę samą liczbę.
 Zamiast tego krok się PRZESTAWIA: wybory sortują się po ekspercie, każdy ekspert
 mnoży swój blok wierszy jednym GEMM-em, a odpowiedzi wracają na miejsca swoich
 tokenów. Liczba uruchomień przestaje zależeć od liczby tokenów i zaczyna od
-liczby ekspertów, a ekspert, którego nikt nie wybrał, nie kosztuje nic — gdzie
+liczby ekspertów, a ekspert, którego nikt nie wybrał, nie kosztuje nic - gdzie
 wcześniej kosztował raz na każdy token, który go nie wybrał.
 
 Zmierzone, prompt 256 tokenów: **Qwen3-30B-A3B 83 → 685 tok/s** (8,3×, wobec
@@ -450,31 +450,31 @@ Trzy rzeczy warte zapamiętania:
 
 - **Nowe kernele prawie nie były potrzebne.** GEMM-y formatów przyjmują
   przesunięcie bajtowe wagi, więc plaster jednego eksperta jest zwykłym
-  mnożeniem — wystarczyło przepuścić to przesunięcie przez `gemm_by_kind`.
+  mnożeniem - wystarczyło przepuścić to przesunięcie przez `gemm_by_kind`.
   Doszedł jeden kernel scalający i rozszerzenie sigmoidu bramki na cały krok.
 - **Jedna synchronizacja na warstwę jest ceną, a nie wadą.** Rozmiar bloku
   każdego eksperta jest siatką jego uruchomienia, a siatki nie da się podać na
-  urządzeniu — więc wybory wracają na hosta. To `rows·top_k` liczb całkowitych
+  urządzeniu - więc wybory wracają na hosta. To `rows·top_k` liczb całkowitych
   wobec dwunastu tysięcy uruchomień, których nie ma.
 - **Bramka złapała regres, którego nikt nie szukał.** Wydłużenie promptu
-  porównywanego z wzorcem do 20 tokenów — powyżej progu grupowania — pokazało
+  porównywanego z wzorcem do 20 tokenów - powyżej progu grupowania - pokazało
   2,931% rozjazdu z prawdziwą zamianą w czołówce. Winne nie było grupowanie,
   tylko druga postać wagi w projekcjach DeltaNet: **rekurencja składa swoje
   wejście przez całą sekwencję, więc cztery bity mantysy stracone na wejściu
-  wracają pomnożone.** Po ich wyłączeniu 0,545% — a przepustowość 69 wobec 68
+  wracają pomnożone.** Po ich wyłączeniu 0,545% - a przepustowość 69 wobec 68
   tok/s, czyli e4m3 nie dawało tam NIC. Uwaga takiej dźwigni nie ma, i dlatego ta
   sama wymiana jest tam dobra, a tutaj zła.
 
 Drugi krok domknął to od strony DEKODOWANIA i od strony kerneli.
 
-Zgrupowanie po ekspercie zostawiło 384 uruchomienia na warstwę — po jednym na
-eksperta i projekcję — i każde obejmowało kilkanaście bloków. Profil `nsys`
+Zgrupowanie po ekspercie zostawiło 384 uruchomienia na warstwę - po jednym na
+eksperta i projekcję - i każde obejmowało kilkanaście bloków. Profil `nsys`
 nazwał to wprost: 74,5% czasu w GEMM-ach ekspertów, po 39 µs przy 100 MFLOP-ach,
 czyli 2,6 TFLOPS na karcie robiącej ponad sto. To nie był narzut uruchomienia,
 tylko pusta karta. Kernel zgrupowany indeksuje KAFEL przez `block_idx.y`; kafel
 mówi, do którego eksperta należy i które wiersze obejmuje, więc jedna siatka
-obejmuje wszystkich ekspertów. Wzorzec był już w repozytorium — `triplet_bm64`
-scala trzy macierze w jedno uruchomienie — więc to rozszerzenie, nie wynalazek.
+obejmuje wszystkich ekspertów. Wzorzec był już w repozytorium - `triplet_bm64`
+scala trzy macierze w jedno uruchomienie - więc to rozszerzenie, nie wynalazek.
 
 Dekodowanie dostało to samo w wariancie wektorowym: `block_idx.y` JEST wyborem,
 więc warstwa kosztuje pięć kerneli zamiast pięciu na eksperta.
@@ -494,26 +494,26 @@ Trzy rzeczy, których nie dałoby się przewidzieć bez pomiaru:
   (siatka przegrywa 1,3×). Kafle int8 ogranicza to, ile karty pracuje, więc
   siatka je ratuje; kafel MXFP4 rozpakowuje do f16 i ogranicza go pamięć, a tam
   siatka dotykająca naraz 256 ekspertów traci na lokalności więcej, niż zyskuje
-  na zajętości. MXFP4 zostaje więc przy dyspozycji per ekspert — i to jest
+  na zajętości. MXFP4 zostaje więc przy dyspozycji per ekspert - i to jest
   wybór z pomiaru, nie preferencja.
 - **`n_tokens` w kaflu int8 jest SKOKIEM, nie granicą.** Skale kwantyzacji
   aktywacji leżą blokowo-głównie (`xd_g[stage * n_tokens + token]`), więc kafel,
   któremu poda się koniec jego bloku, czyta skale cudzego eksperta. Rozdzielone
   na `n_tokens` i `t_end`.
 - **Wąski krok też nie miał bramki.** Test hermetyczny mieszanki puszczał jeden
-  token, a szeroki krok dopiero model 30B — gdzie błąd wyszedł jako NaN bez
+  token, a szeroki krok dopiero model 30B - gdzie błąd wyszedł jako NaN bez
   niczego małego do bisekcji. Po dopisaniu szerokiego kroku do fikstury każdy
   kolejny błąd wychodził w sekundę.
 
 Zmieniła się też sama reguła porównania. „Krok po kroku" trzymałem początkowo
-przy wyniku trasy zgrupowanej, czyli przy DRUGIM PRZYBLIŻENIU — a reguła remisu
+przy wyniku trasy zgrupowanej, czyli przy DRUGIM PRZYBLIŻENIU - a reguła remisu
 pyta, czy wzorzec rozdziela zamienioną parę bardziej niż błąd, co nie znaczy nic,
 gdy to, co nazywa się wzorcem, samo jest przybliżeniem. Obie trasy są teraz
 trzymane wprost przy wzorcu f32.
 
 Skoro szeroki prompt włącza inną trasę niż wąski, DŁUGOŚĆ PROMPTU W TEŚCIE
 ODNIESIENIA JEST CZĘŚCIĄ BRAMKI. Pięciotokenowy prompt zostawiał grupowanie,
-wsadowego eksperta współdzielonego i e4m3 w DeltaNet bez żadnej wyroczni —
+wsadowego eksperta współdzielonego i e4m3 w DeltaNet bez żadnej wyroczni -
 a wszystkie trzy dawały poprawną angielszczyznę.
 
 ### Kontrakt zmienia się na WSZYSTKICH platformach naraz
@@ -524,15 +524,15 @@ by to zobaczyła, była tą jedną z Makiem. Przy trzech wykonawcach i celu „t
 na każdej platformie" taka dziura kosztuje tyle, ile trwa zauważenie.
 
 Dlatego `forge-kernels` ma cechę `metal-check`, która TYPUJE wykonawcę Metalowego
-wszędzie — bez backendu HAL-a i bez linkowania frameworków Apple:
+wszędzie - bez backendu HAL-a i bez linkowania frameworków Apple:
 
 ```bash
 cargo check -p forge-kernels --features metal-check
 ```
 
 Zmiana `Op`, `Executor` albo `WeightStore` nie jest skończona, dopóki to nie
-przechodzi. Nie zastępuje budowy na Macu — kernele MSL kompilują się dopiero
-tam — ale łapie całą warstwę rustową, czyli to, co się właśnie zepsuło.
+przechodzi. Nie zastępuje budowy na Macu - kernele MSL kompilują się dopiero
+tam - ale łapie całą warstwę rustową, czyli to, co się właśnie zepsuło.
 
 ### Cztery bity to nie oszczędność pamięci, tylko podwojenie jednostki
 
@@ -555,15 +555,15 @@ mediana z siedmiu przebiegów:
 
 Każdy rodzaj zajmuje ten sam czas. Jednostka macierzowa oddaje JEDNĄ instrukcję
 na takt niezależnie od szerokości elementu, więc przepustowość skaluje się
-wyłącznie z `k` — a maszyneria skal blokowych, wraz z dobieraniem czterech bajtów
+wyłącznie z `k` - a maszyneria skal blokowych, wraz z dobieraniem czterech bajtów
 skali na wiersz, jest darmowa. Cztery bity dają więc czterokrotność kafla f16, na
 którym stoi reszta katalogu, i dwukrotność drugiej postaci FP8 z poprzedniej
 sekcji.
 
 Oba formaty czterobitowe, które ten projekt już czyta z dysku, trafiają w te
 instrukcje bez przepakowania: blok `NVFP4Gguf` to 64 wartości, cztery skale E4M3
-i 32 bajty — dokładnie `scale_vec::4X` z `ue4m3`; blok `MXFP4` to 32 wartości i
-jedna skala E8M0 — dokładnie `scale_vec::2X` z `ue8m0`.
+i 32 bajty - dokładnie `scale_vec::4X` z `ue4m3`; blok `MXFP4` to 32 wartości i
+jedna skala E8M0 - dokładnie `scale_vec::2X` z `ue8m0`.
 
 Układ fragmentów wyprowadzony jest pomiarem, nie założeniem, i ma własną bramkę
 (`crates/forge-kernels/tests/mma_fp4.rs`), bo źle ułożony fragment nie zgłasza
@@ -577,14 +577,14 @@ reprezentowalnych niezależnie od kolejności dodawania.
 ### Kafel FP4: nie instrukcja go ograniczała, tylko czekanie na pamięć
 
 Pierwszy kafel na `kind::mxf4nvf4` był WOLNIEJSZY od ścieżki f16, którą miał
-zastąpić — 0,36-0,69x, przy 20-40 TFLOP/s wobec zmierzonego sufitu 488. PTX nie
+zastąpić - 0,36-0,69x, przy 20-40 TFLOP/s wobec zmierzonego sufitu 488. PTX nie
 miał ani jednego dostępu do pamięci lokalnej, a odczyty LDS wyszły bezkonfliktowe
 (adres pasa to `const + 36g + t`, a `36g mod 32 = 4g`, więc `4g + t` przebiega
 całe 32 banki). Ograniczeniem były dwie inne rzeczy, obie o ruchu, nie o liczeniu.
 
 PIERWSZA to WIELOKROTNE CZYTANIE KAFLA. Waga jest czytana `tokeny / BTOK` razy,
 aktywacja `wiersze / BROWS` razy. Dla 5120x5120 i 2048 tokenów kafel 128x128 to
-236 MB wagi plus 236 MB aktywacji, czyli 1,73 ms samego ruchu przy 273 GB/s —
+236 MB wagi plus 236 MB aktywacji, czyli 1,73 ms samego ruchu przy 273 GB/s -
 przy zmierzonych 2,75 ms. Poszerzenie kafla tokenów do 256 połowi pierwszy
 składnik.
 
@@ -596,7 +596,7 @@ na wątek, czyli 14 przy BM128/BN256.
 
 Te dwie rzeczy razem dały 38,0 -> 83,5 TFLOP/s na projekcji QKV. Trzecia
 własność wypadła z nich obu: `KSTEP` musi być MAŁY, bo pobranie żyje w
-rejestrach — przy `KSTEP = 4` akumulator zaczynał lądować w pamięci lokalnej,
+rejestrach - przy `KSTEP = 4` akumulator zaczynał lądować w pamięci lokalnej,
 a to jest zapaść, nie regresja.
 
 Zmierzone na GB10, mediana z siedmiu, kwantyzacja aktywacji JEST wliczona w czas
@@ -612,7 +612,7 @@ musiałby ją zapłacić):
 | gate/up 17408x5120 | 2048 | 8,257 | 5,225 | 69,9 | 1,58x |
 | down 5120x17408 | 2048 | 7,031 | 5,368 | 68,0 | 1,31x |
 
-87 TFLOP/s to nadal 18% sufitu instrukcji, więc kafel ma jeszcze zapas — ale
+87 TFLOP/s to nadal 18% sufitu instrukcji, więc kafel ma jeszcze zapas - ale
 ścieżka f16 osiągała 68 z własnych 122, czyli 56%, i to jest liczba, wobec
 której FP4 musiało wygrać, żeby w ogóle wejść.
 
@@ -622,25 +622,25 @@ trzy rzędy wielkości wewnątrz tokena kosztuje ona 14,2% rozpiętości wyniku
 POJEDYNCZEGO GEMM-u, przy błędzie samego kernela 0,04%. Te dwie liczby mierzy
 się osobno i mylenie ich jest tu najłatwiejszym błędem: pierwsza jest własnością
 FORMATU i nie zmniejszy jej lepszy kafel. Ile z niej zostaje na prawdziwym
-checkpoincie — tak jak przy e4m3, gdzie 3-5% na danych syntetycznych zeszło do
-0,56% na Bieliku — jest osobnym pomiarem i warunkiem wpięcia tej ścieżki w model.
+checkpoincie - tak jak przy e4m3, gdzie 3-5% na danych syntetycznych zeszło do
+0,56% na Bieliku - jest osobnym pomiarem i warunkiem wpięcia tej ścieżki w model.
 
 ### Mieszanka MXFP4: 94% promptu szło w osiem bloków na uruchomienie
 
 Prefill hybrydy Qwen3.6-35B stał na 77,6 tok/s wobec 2609 llama.cpp i pierwsza
-hipoteza — sekwencyjna pętla po tokenach w DeltaNecie — była BŁĘDNA. Zwinięcie
+hipoteza - sekwencyjna pętla po tokenach w DeltaNecie - była BŁĘDNA. Zwinięcie
 jej z ośmiu uruchomień na token do trzech na kawałek dało 72,5 -> 77,6, czyli
 siedem procent. Profil powiedział dlaczego: 94,1% czasu siedziało w
 `gemm_mxfp4_gguf`, w 43 206 uruchomieniach po 283 us.
 
 Ten model ma 256 ekspertów, 8 wybranych na token, 41 warstw. Mieszanka
-uruchamiała JEDEN GEMM NA EKSPERTA NA PROJEKCJĘ — 31 488 uruchomień na prompt,
+uruchamiała JEDEN GEMM NA EKSPERTA NA PROJEKCJĘ - 31 488 uruchomień na prompt,
 każde o siatce ośmiu bloków (512 wierszy wyjścia dzielone przez 64) na karcie o
 kilkudziesięciu multiprocesorach. Ekspert dostaje średnio szesnaście wierszy z
 512-tokenowego promptu, więc każde z tych uruchomień było i małe, i samotne.
 
 Wcześniejszy pomiar mówił, że kafel zgrupowany jest dla MXFP4 GORSZY (55,4 wobec
-77,6 tok/s), i to prawda — ale mierzył coś innego, niż się wydawało. Q4_K i Q8_0
+77,6 tok/s), i to prawda - ale mierzył coś innego, niż się wydawało. Q4_K i Q8_0
 mają pod sobą CAŁKOWITOLICZBOWĄ JEDNOSTKĘ MACIERZOWĄ (`gemm_q4_k_i8mma_grouped`),
 a MXFP4 i Q6_K rozpakowują do f16 i liczą skalarnie. Porównywane były dwa
 kształty tego samego braku, a nie dwa kształty.
@@ -652,7 +652,7 @@ MXFP4 to blokowo skalowane cztery bity, czyli dokładnie to, co je
 WYŁĄCZNIE wyrównanie: 17 bajtów nie jest wielokrotnością słowa.
 
 Pierwsza wersja przepakowywała stos ekspertów do drugiej postaci wagi, jak
-ścieżka FP8 — 1011 tok/s, ale 17 GiB dodatkowej pamięci na 20-gigabajtowy model,
+ścieżka FP8 - 1011 tok/s, ale 17 GiB dodatkowej pamięci na 20-gigabajtowy model,
 czyli tyle, że testy odniesienia przestawały się mieścić. Składanie pary bloków
 w słowa fragmentu W TRAKCIE WPISYWANIA KAFLA DO PAMIĘCI WSPÓŁDZIELONEJ kosztuje
 8,7% przepustowości i ZERO pamięci: 923 tok/s przy tych samych pulach co
@@ -665,14 +665,14 @@ CENA JEST REALNA I TRZEBA JĄ NAZWAĆ. Instrukcja żąda czterech bitów PO OBU
 STRONACH, więc aktywacja ekspertów jest kwantyzowana do MXFP4, czego ścieżka f16
 nie robiła. Błąd logitów wobec wzorca f32 rośnie z 0,545% do 0,975% rozpiętości.
 Argmax i kolejność czołówki są zachowane, więc bramka przechodzi, ale margines
-jest mniejszy niż był. Sam kafel jest tu bez winy — w izolacji trzyma się 0,04%
+jest mniejszy niż był. Sam kafel jest tu bez winy - w izolacji trzyma się 0,04%
 rozpiętości wobec arytmetyki hosta na tych samych kodach; to jest koszt FORMATU.
 
 Skala UE8M0 nie ma mantysy, więc zaokrąglenie wykładnika w górę marnuje do
-jednego bitu z dwóch, które ma e2m1, a w dół — przycina szczyt bloku do 6. Który
+jednego bitu z dwóch, które ma e2m1, a w dół - przycina szczyt bloku do 6. Który
 kandydat jest lepszy, zależy od rozkładu w bloku, więc wybiera go błąd kwadratowy
 policzony dla obu. Bez tego wyboru rozpiętość wychodziła 0,806%, ale czwarte
-miejsce czołówki było ZAMIENIONE przy separacji pięciokrotnie większej od błędu —
+miejsce czołówki było ZAMIENIONE przy separacji pięciokrotnie większej od błędu -
 czyli liczba mniejsza, a wynik gorszy. To jest powód, dla którego bramką jest
 kolejność, a nie norma.
 
@@ -680,14 +680,14 @@ kolejność, a nie norma.
 
 Sufit generacji jest tu policzalny i warto go mieć przed sobą. Qwen3.6-35B czyta
 na token 3,258 GB (2,710 GB części gęstej plus 8 z 256 ekspertów), więc 68,15
-tok/s llama.cpp to **222 GB/s** — praktycznie tyle, ile ta pamięć oddaje.
+tok/s llama.cpp to **222 GB/s** - praktycznie tyle, ile ta pamięć oddaje.
 Ścieżka gęsta FORGE jest już przy około 217 GB/s; cały dystans siedzi w
 mieszance.
 
 `moe_router_f16` liczył iloczyny ekspertów I wybór w JEDNYM BLOKU NA TOKEN. Przy
 prefillu bloków jest tyle, ile tokenów, i to jest w porządku. Przy generacji
-token jest jeden, więc cała projekcja routera — dla 256 ekspertów i 2048 kanałów
-milion bajtów wagi — przechodziła przez jeden multiprocesor. To było 29,5% kroku.
+token jest jeden, więc cała projekcja routera - dla 256 ekspertów i 2048 kanałów
+milion bajtów wagi - przechodziła przez jeden multiprocesor. To było 29,5% kroku.
 
 Dwie połówki mają przeciwne kształty, więc są teraz dwoma uruchomieniami:
 projekcja jest zwykłym GEMV (albo GEMM przy wielu wierszach), a jednym blokiem
@@ -706,17 +706,17 @@ stawia sprawę jednoznacznie:
 | gate/up 512x2048 | 43,8 GB/s | 349,0 | 255,2 |
 | down 2048x512 | 38,9 GB/s | 222,9 | 84,1 |
 
-Ten sam launcher, ta sama siatka, te same selekcje — więc kształt wywołania jest
+Ten sam launcher, ta sama siatka, te same selekcje - więc kształt wywołania jest
 bez winy, a różnica należy do formatu. Trzy wyjaśnienia sprawdzono i KAŻDE
 OKAZAŁO SIĘ NIEPRAWDĄ:
 
 1. **Tablica wartości w LDS.** `_dot_lut_block32` robił 32 skalarne odczyty
    wspólne na blok szesnastu bajtów. Zastąpienie ich arytmetycznym
-   `_e2m1x8_f16` — tym samym, którym zdjęto tę ścianę w GEMV NVFP4 — dało 6%.
+   `_e2m1x8_f16` - tym samym, którym zdjęto tę ścianę w GEMV NVFP4 - dało 6%.
 2. **Powtórny odczyt aktywacji.** Każda fala czytała cały wektor z pamięci
    globalnej: 4096 fal razy 4 KiB to 16,8 MB wobec 4,46 MB wagi. Zbuforowanie go
    raz na blok, dokładnie jak robi to Q4_K, dało wynik GORSZY (109 zamiast 102
-   us) — aktywacja była już obsługiwana z cache'u, a 16 KiB pamięci
+   us) - aktywacja była już obsługiwana z cache'u, a 16 KiB pamięci
    współdzielonej kosztowało więcej, niż oszczędziło.
 3. **Szerokość jednostki pracy.** Q6_K liczy 128 wartości na linię na iterację i
    ma około 7 instrukcji na wartość wobec 29 w MXFP4; przejście na tę samą
@@ -724,7 +724,7 @@ OKAZAŁO SIĘ NIEPRAWDĄ:
    bo szeroka jednostka zostawia bezczynne linie, a ten kernel traci na tym
    więcej, niż zyskuje.
 
-Co zostaje niesprawdzone: Q4_K różni się jeszcze JEDNĄ rzeczą — liczy w DP4A na
+Co zostaje niesprawdzone: Q4_K różni się jeszcze JEDNĄ rzeczą - liczy w DP4A na
 aktywacji skwantyzowanej do int8, gdzie MXFP4 mnoży w f16. Wartości e2m1
 pomnożone przez dwa to dokładnie `{0,±1,±2,±3,±4,±6,±8,±12}`, czyli tablica
 MXFP4 GGML-a, więc int8 jest tu DOKŁADNY, nie przybliżony. Przeliczenie półbajtu
@@ -741,16 +741,16 @@ TE SAME BAJTY w tej samej siatce, różniące się wyłącznie wyrównaniem odcz
 | krok 17 bajtów (bloki MXFP4, `17b+1`) | 98,0 | 45,5 |
 | krok 16 bajtów, wyrównany | 9,2 | **482,7** |
 
-DZIESIĘĆ RAZY, na samym wyrównaniu. Druga sonda — czytająca bajty i nierobiąca
-z nimi nic — zajmowała 98,0 us wobec 101,4 us pełnego kernela, więc
+DZIESIĘĆ RAZY, na samym wyrównaniu. Druga sonda - czytająca bajty i nierobiąca
+z nimi nic - zajmowała 98,0 us wobec 101,4 us pełnego kernela, więc
 dekwantyzacja kosztowała TRZY PROCENT, a nie połowę, jak sugerowały dwie
 pierwsze hipotezy. Blok MXFP4 ma siedemnaście bajtów, czyli linia `l` dostaje
-adres `17l+1` — i scalacz dostępów nie ma z czego złożyć transakcji.
+adres `17l+1` - i scalacz dostępów nie ma z czego złożyć transakcji.
 
 Waga wchodzi więc do pamięci współdzielonej KAWAŁKAMI WYRÓWNANYMI DO SZESNASTU
 BAJTÓW (od wyrównanego dołu okna, stąd jeden kawałek zapasu), a dopiero stamtąd
 jest dekodowana. Blok zaczyna się pod dowolnym bajtem kafla, więc szesnaście
-bajtów ładunku składa się z PIĘCIU WYROWNANYCH SŁÓW przesunięciem lejkowym —
+bajtów ładunku składa się z PIĘCIU WYROWNANYCH SŁÓW przesunięciem lejkowym -
 odczyt niewyrównany wprost z pamięci współdzielonej schodził do przestrzeni
 generycznej (`ld.v4.b32` bez kwalifikatora), co jest i wolne, i dla adresu
 niewyrównanego niezdefiniowane.
@@ -760,7 +760,7 @@ gate/up 43,8 -> 137,8 GB/s, down 38,7 -> 75,4 GB/s, generacja hybrydy
 0,350%), więc składanie słów jest dokładne.
 
 `down` zostaje przy połowie tempa `gate/up`, bo jego wiersz ma szesnaście bloków
-na trzydzieści dwie linie — połowa fali nie ma czego liczyć. To jest następna
+na trzydzieści dwie linie - połowa fali nie ma czego liczyć. To jest następna
 rzecz do zrobienia, a nie własność formatu.
 
 ### Wybór top-k szedł jednym wątkiem, a wyrównanie nie jest regułą uniwersalną
@@ -768,21 +768,21 @@ rzecz do zrobienia, a nie własność formatu.
 Osiem rund argmaxa po 256 ekspertach na ZEROWYM WĄTKU to kilka tysięcy iteracji
 szeregowych: zmierzone 45,7 us na warstwę, czyli 8,8% kroku generacji. Redukcja
 drzewiasta przez cały blok robi z tego osiem rund po dziewięć kroków. Remisy
-nadal rozstrzyga niższy indeks — to część porównania ze wzorcem, nie szczegół
+nadal rozstrzyga niższy indeks - to część porównania ze wzorcem, nie szczegół
 implementacji. Generacja: 44,3 -> 47,1 tok/s na hybrydzie i 58,3 -> 60,7 na
 mieszance Q4_K.
 
 Ten sam kafel wyrównany zastosowany do Q8_0 jest GORSZY: 45,7 zamiast 47,1.
 Blok Q8_0 ma trzydzieści cztery bajty, czyli daje linii adres wyrównany do
-DWÓCH, a nie — jak siedemnastobajtowy blok MXFP4 — nieparzysty. Dwa bajty
+DWÓCH, a nie - jak siedemnastobajtowy blok MXFP4 - nieparzysty. Dwa bajty
 scalaczowi wystarczają, więc koszt kafla i barier przewyższa zysk. Wyrównanie
 jest odpowiedzią na NIEPARZYSTY krok, a nie na każdy krok niebędący potęgą dwójki.
 
 ### Krótki wiersz dzieli się na dwie linie, a jednostka macierzowa nie zastąpi wektorowej
 
 `down` miał połowę tempa `gate/up` przy tej samej liczbie bajtów. Pierwsza
-hipoteza — że kafel o stałej szerokości ściąga dla niego dwa razy więcej, niż
-przeczyta — jest ZMIERZONA I NIEPRAWDZIWA: ograniczenie sztaplowania do
+hipoteza - że kafel o stałej szerokości ściąga dla niego dwa razy więcej, niż
+przeczyta - jest ZMIERZONA I NIEPRAWDZIWA: ograniczenie sztaplowania do
 faktycznej liczby bloków dało 73,4 zamiast 75,3 GB/s, bo nadmiarowe kawałki
 sąsiednich wierszy i tak leżały w L2. Kosztowało za to `gate/up` 6,5% na
 dzieleniu przez wartość nieznaną w czasie kompilacji.
@@ -792,7 +792,7 @@ trzydzieści dwie linie. Kernel jest związany DEKODOWANIEM, a nie pasmem, więc
 bezczynna połowa fali to wprost połowa tempa. Blok idzie teraz na dwie linie po
 osiem bajtów kodów każda: 75,3 -> 115,6 GB/s, przy `gate/up` bez zmian.
 
-Kuszące było oddać dekodowanie sprzętowi — blokowo-skalowane FP4 MMA rozpakowuje
+Kuszące było oddać dekodowanie sprzętowi - blokowo-skalowane FP4 MMA rozpakowuje
 `e2m1` samo, a przy prefillu `gemm_mxf4_grouped` przenosi te same bajty ekspertów
 z prędkością 199 GB/s wobec 126 GB/s formy wektorowej. Przy kroku to NIE DZIAŁA i
 różnica jest ilościowa, nie jakościowa: osiem selekcji to osiem kafli, a przy
@@ -808,7 +808,7 @@ Prefill 512 tokenów po ośmiu ekspertach ze stu dwudziestu ośmiu (albo ośmiu 
 256) dotyka PRAKTYCZNIE KAŻDEGO eksperta, więc musi przeczytać cały plik: 18 GB
 dla Qwen3-30B Q4_K i 19 GB dla Qwen3.6-35B MXFP4. To jest miara, w której
 trzeba czytać wynik. llama.cpp robi oba w 183 i 194 ms, czyli oba przy 98 GB/s
-— nie przy suficie pamięci. My jesteśmy przy 78 GB/s na hybrydzie i 57 GB/s na
+- nie przy suficie pamięci. My jesteśmy przy 78 GB/s na hybrydzie i 57 GB/s na
 mieszance, i cała różnica siedzi w kaflu zgrupowanym MoE.
 
 Dwa pomiary z tej ścieżki, oba zaskakujące w przeciwną stronę:
@@ -824,7 +824,7 @@ Wyrównanie odczytu wagi, które w formie wektorowej dało dziesięciokrotność
 kaflu dało 0,8%. Kafel czyta z każdego wiersza tylko `34 * KSTEP` bajtów, a
 wiersze dzieli cały `blocks_per_row * 34`, więc kosztuje go GŁĘBOKOŚĆ
 PRZEJŚCIA, a nie wyrównanie: dwa bloki `k` zamiast jednego dały 1989 -> 2119
-tok/s, a cztery — 1904, bo trzydzieści sześć rejestrów zapowiedzi zabiera
+tok/s, a cztery - 1904, bo trzydzieści sześć rejestrów zapowiedzi zabiera
 zajętość. Optimum jest wewnątrz i trzeba je znaleźć pomiarem.
 
 Ta sama diagnoza czeka na `gemm_i8mma_grouped` (63% prefillu mieszanki, 66
@@ -840,7 +840,7 @@ generacji na gęstym Q8_0. Liczył go blok CZTERECH OSNÓW, w którym każda lin
 trzymała osiemnaście słów zapowiedzi kolejnego kafla.
 
 `WARPS_TOK` dzieli kolumnę tokenów między osnowy, więc kształt kafla i jego
-arytmetyka zostają te same — zmienia się tylko, ile linii go liczy, a przez to
+arytmetyka zostają te same - zmienia się tylko, ile linii go liczy, a przez to
 ile rejestrów zapowiedzi przypada na jedną. Prefill 512 tokenów:
 
     4 osnowy, k1   1989 tok/s        8 osnów,  k2   2245
@@ -861,25 +861,25 @@ przepisania mapy sztaplowania, nie zmiany parametru.
 ### Kafel MXFP4 gubił wiersze gorących ekspertów
 
 Tablica kafli zgrupowanych powstawała krokiem `GROUPED_TILE_ROWS = 64`, a kafel
-MXFP4 liczy TRZYDZIEŚCI DWA tokeny i nie pętli po nich — pisze swoją szerokość
+MXFP4 liczy TRZYDZIEŚCI DWA tokeny i nie pętli po nich - pisze swoją szerokość
 od `tile_first` i kończy. Blok eksperta dłuższy niż trzydzieści dwa wiersze
 tracił ogon: nikt go nie liczył, a `moe_combine` wkładał tokenom to, co akurat
 zostało w scratchu. Przy 512 tokenach po ośmiu ekspertach z 256 średnia to
-szesnaście wierszy na eksperta, więc dotyczyło to wyłącznie gorących — i
+szesnaście wierszy na eksperta, więc dotyczyło to wyłącznie gorących - i
 dlatego bramka wzorca, na krótszym prompcie, tego nie łapała.
 
 Krok tablicy jest teraz WYNIKIEM wybranego kafla (`grouped_tile_rows`), a nie
-stałą, i bierze się minimum z trzech projekcji warstwy — bo Q4_K_M daje sześć
+stałą, i bierze się minimum z trzech projekcji warstwy - bo Q4_K_M daje sześć
 bitów na `ffn_down` i cztery na pozostałe dwie, więc formaty w jednej warstwie
 nie muszą być te same.
 
 Poprawka KOSZTUJE, i to jest uczciwa cena za policzenie tego, co było pomijane:
 2510 -> 2343 tok/s. Gorący ekspert dzieli się teraz na dwa kafle, a każdy czyta
 całą wagę swoich wierszy. Szerszy kafel usunąłby to podwójne czytanie, ale
-liczyłby dopełnienie dla zimnych ekspertów, których jest większość — zmierzone
+liczyłby dopełnienie dla zimnych ekspertów, których jest większość - zmierzone
 2181 tok/s przy kaflu 64-tokenowym. Wąski kafel z pasującym krokiem wygrywa.
 
-### Dlaczego gęsty wygrywa, a mieszanka nie — to są dwa różne reżimy
+### Dlaczego gęsty wygrywa, a mieszanka nie - to są dwa różne reżimy
 
 Gęsty prefill czyta wagę RAZ i używa jej dla 512 tokenów, więc na element wagi
 przypada 1024 operacje: jest związany JEDNOSTKĄ MACIERZOWĄ. Tam wygrywamy o
@@ -888,7 +888,7 @@ przypada 1024 operacje: jest związany JEDNOSTKĄ MACIERZOWĄ. Tam wygrywamy o
 Mieszanka rozdaje te same 512 tokenów po ośmiu ekspertach ze 128 albo 256, więc
 na eksperta przypada kilkanaście wierszy, a intensywność arytmetyczna spada
 około trzydziestokrotnie. Reżim przeskakuje na PASMO PAMIĘCI, i tam lepsza
-jednostka macierzowa nie kupuje nic — liczy się wyłącznie to, jak szybko
+jednostka macierzowa nie kupuje nic - liczy się wyłącznie to, jak szybko
 osiemnaście gigabajtów przechodzi przez magistralę. Dlatego z pracy nad gęstym
 przenosi się zajętość, sztaplowanie i wyrównanie, a nie sama arytmetyka.
 
@@ -899,7 +899,7 @@ rzeczy, z których pięć jest u nas nieobecnych.
 
 **Instrukcja jest ta sama.** `mma.cuh` woła
 `mma.sync.aligned.kind::mxf4.block_scale.scale_vec::2X.m16n8k64.row.col.f32.e2m1.e2m1.f32.ue8m0`
-oraz wariant `mxf4nvf4` ze skalami `ue4m3` — dokładnie to, czym liczy nasz
+oraz wariant `mxf4nvf4` ze skalami `ue4m3` - dokładnie to, czym liczy nasz
 kafel FP4. Na MXFP4 nie przegrywamy sprzętem.
 
 **Iteracja `k` obejmuje CAŁY superblok, nie trzydzieści dwie kolumny.**
@@ -911,8 +911,8 @@ cztery linie na wiersz po osiem bajtów i powtarza to osiem razy na superblok.
 
 **Kernel jest kompilowany OSOBNO dla każdej szerokości tokenów.** `J` przyjmuje
 8, 16, 24, ... 128, a `mul_mat_q_switch_J` wybiera tę, która daje najmniej
-kafli. To jest dokładnie ten kompromis, który dziś zmierzyłem — kafel 32-tokenowy
-2343 tok/s wobec 64-tokenowego 2181 — tyle że oni go nie zawierają, tylko
+kafli. To jest dokładnie ten kompromis, który dziś zmierzyłem - kafel 32-tokenowy
+2343 tok/s wobec 64-tokenowego 2181 - tyle że oni go nie zawierają, tylko
 specjalizują.
 
 **`occupancy = 1`.** Jeden blok na multiprocesor z wielkim kaflem w pamięci
@@ -922,18 +922,18 @@ nasz: my stroiliśmy w stronę wielu małych bloków.
 **Dekompozycja stream-K** (`stream_k = true` dla Q4_K i MXFP4). Blok bierze
 ciągły wycinek spłaszczonej przestrzeni pracy `(i, j, k)`, liczy wynik
 częściowy, a osobne przejście `fixup` je składa. To jest lekarstwo na nierówne
-bloki ekspertów — i wprost na naszą zapaść przy kroku generacji, gdzie osiem
+bloki ekspertów - i wprost na naszą zapaść przy kroku generacji, gdzie osiem
 selekcji dawało trzydzieści dwa bloki i 222 us zamiast 35 us.
 
 **Tablicy kafli nie ma w ogóle.** Ścieżka MMQ czyta `expert_bounds` (sumy
 prefiksowe) NA URZĄDZENIU, a blok, dla którego `jt*J >= col_diff`, po prostu
 wraca. Nasza `moe_grouped` buduje tablicę na hoście i płaci za to synchronizacją
-na warstwę — a to właśnie sprzężenie kroku tablicy z szerokością kafla było
+na warstwę - a to właśnie sprzężenie kroku tablicy z szerokością kafla było
 źródłem dzisiejszego błędu gubionych wierszy.
 
 ### Zmierzone wiązanie kafla zgrupowanego Q4_K: linia L2, a nie kształt
 
-Strojenie kształtu tego kafla jest WYCZERPANE — pięć wariantów, każdy gorszy od
+Strojenie kształtu tego kafla jest WYCZERPANE - pięć wariantów, każdy gorszy od
 obecnego `[64, 64, 8]` (1639 tok/s): `[64,128,8]` 1593, `[64,128,16]` 1582,
 `[32,128,16]` 1365, `[32,128,8]` 1236. To, co na kaflu MXFP4 dało +24%, tu nie
 daje nic, i Nsight Compute mówi dlaczego.
@@ -955,7 +955,7 @@ Trzysta czterdzieści dwa megabajty żądań globalnych wobec 1,65 GB ruchu L2 t
 czwórka wątków pokrywa trzydzieści dwa bajty wiersza i skacze o `blocks_per_row
 * 144` dalej. Każdy taki dostęp dotyka jednego sektora, ale ciągnie linię L2, z
 której zużywamy ćwiartkę. llama.cpp czyta 128 bajtów wiersza PEŁNĄ FALĄ
-(`threads_per_row = MMQ_ITER_K / (4 * QR4_K) = 32`) — jedna linia, w całości
+(`threads_per_row = MMQ_ITER_K / (4 * QR4_K) = 32`) - jedna linia, w całości
 zużyta.
 
 Zajętość jest przy tym związana REJESTRAMI (dwa bloki, choć pamięć współdzielona
@@ -964,7 +964,7 @@ pamięci i 31% obliczeń więcej bloków tylko mocniej dobijałoby L2.
 
 Wniosek jest jednoznaczny i zgodny z tym, co robi MMQ: trzeba POSZERZYĆ ITERACJĘ
 `k` do całego superbloku, żeby czwórka wątków czytała 128 ciągłych bajtów. Przy
-etapie 32-kolumnowym jest to niemożliwe — wątek `part` musiałby trzymać dane
+etapie 32-kolumnowym jest to niemożliwe - wątek `part` musiałby trzymać dane
 etapu, którego akurat nie liczy.
 
 ### Pomiary sprzed i po restarcie maszyny NIE SĄ porównywalne
@@ -993,7 +993,7 @@ Właściwą przyczynę pokazały dopiero liczniki przestojów. Jednostka macierz
 pracowała na 6,06% mocy przy 19% aktywności wydawania, a przestoje rozkładały
 się tak (instrukcji na wydanie): `long_scoreboard` 3,93, `barrier` 3,65,
 `mio_throttle` 2,90, `short_scoreboard` 1,76. Kafel nie był głodny pasma ani
-arytmetyki — był głodny PRACY MIĘDZY SYNCHRONIZACJAMI. Przy jednym podbloku na
+arytmetyki - był głodny PRACY MIĘDZY SYNCHRONIZACJAMI. Przy jednym podbloku na
 etap przechodził barierę co 32 kolumny.
 
 llama.cpp stawia CZTERY bariery na 256 kolumn (`MMQ_ITER_K = 256`, kafel wagi
@@ -1003,7 +1003,7 @@ podwójnego buforowania. My mieliśmy osiem barier na te same 256 kolumn.
 Etap ma teraz cztery podbloki (128 kolumn) i jeden bufor: dwie bariery na etap,
 czyli 32 na 2048 kolumn zamiast 64, przy tym samym budżecie 48 KiB pamięci
 współdzielonej i dwóch blokach na SM. Q4_K wchodzi w to naturalnie, bo
-superblok ma 144 CIĄGŁE bajty i ośmiu podblokom wystarczy jeden nagłówek —
+superblok ma 144 CIĄGŁE bajty i ośmiu podblokom wystarczy jeden nagłówek -
 czwórka wątków bierze po ćwiartce. Q8_0 zostaje przy jednym podbloku: jego blok
 ma 34 bajty i własną skalę, więc nie ma czego poszerzać.
 
@@ -1011,13 +1011,13 @@ Pomiar: mieszanka 1638 -> 2227 tok/s (+36%), czas kernela 2,29 -> 1,34 ms, ruch
 L2 1,64 GB -> 989 MB, jednostka macierzowa 6,06% -> 10,46%. Bramka referencyjna
 0,310% rozpiętości, ten sam argmax.
 
-Po tej zmianie czołowym przestojem stał się `mio_throttle` (6,04) — kolejka
+Po tej zmianie czołowym przestojem stał się `mio_throttle` (6,04) - kolejka
 przed potokiem pamięci współdzielonej. Dwanaście z szesnastu odczytów na etap
-było KSIĘGOWANIEM SKAL, nie danymi. Skale trzymane PARAMI — `(d, d*suma)` na
-token, `(d*skala, dmin*min)` na wiersz — zbijają to o połowę (10,69 M -> 5,35 M
+było KSIĘGOWANIEM SKAL, nie danymi. Skale trzymane PARAMI - `(d, d*suma)` na
+token, `(d*skala, dmin*min)` na wiersz - zbijają to o połowę (10,69 M -> 5,35 M
 odczytów, `mio_throttle` 6,04 -> 1,58). Czas się nie zmienił, bo zysk zjadła
 zajętość: pary kosztowały 33 rejestry i drugi blok na SM. Zwinięcie pętli
-podbloków odzyskuje 16 z nich, ale mierzy się gorzej (2219 wobec 2236) —
+podbloków odzyskuje 16 z nich, ale mierzy się gorzej (2219 wobec 2236) -
 rozwinięcie zostaje.
 
 ### Dekod: 15,7% czasu karta stoi, a same GEMV-y są blisko sufitu
@@ -1031,11 +1031,11 @@ innego, niż mówił prefill. Przepustowości pojedynczych kerneli są DOBRE:
     lm_head Q6_K    18992x1    1,48 ms/token   173 GB/s
     uwaga Q4_K        256x1 i 384x1            144-175 GB/s
 
-Sufit strumienia na tej karcie to około 215 GB/s, więc gate/up jest na 90% —
+Sufit strumienia na tej karcie to około 215 GB/s, więc gate/up jest na 90% -
 tam nie ma czego szukać. Za to KROK JAKO CAŁOŚĆ osiąga ~110 GB/s, bo:
 
   * 15,7% czasu ściany to PRZERWY MIĘDZY KERNELAMI. 29 295 przerw, mediana
-    2,24 us, p99 3,01 us, maksimum 14,8 us — rozkład jest płaski, więc to nie
+    2,24 us, p99 3,01 us, maksimum 14,8 us - rozkład jest płaski, więc to nie
     są synchronizacje, tylko stały koszt uruchomienia. `cuLaunchKernel`
     kosztuje 2,35 us po stronie CPU przy 39 660 wywołaniach.
   * krok emituje ~860 uruchomień na token (143 rmsnorm, 240 GEMV, 72
@@ -1043,13 +1043,13 @@ tam nie ma czego szukać. Za to KROK JAKO CAŁOŚĆ osiąga ~110 GB/s, bo:
 
 Stąd dwa kolejne kroki, w tej kolejności wartości: GRAFY CUDA dla kroku dekodu
 (HAL ma `begin_capture`/`end_capture`/`ExecGraph`, używa ich `forge-engine`, a
-ścieżka `CudaExec` — czyli ta docelowa — nie używa ich wcale) i dopiero potem
+ścieżka `CudaExec` - czyli ta docelowa - nie używa ich wcale) i dopiero potem
 zrastanie drobnych kerneli. Warunkiem przechwycenia jest, żeby pozycja w
 sekwencji i adresy stron KV szły przez BUFOR URZĄDZENIA, a nie przez argument
 uruchomienia; inaczej graf trzeba by przechwytywać co krok.
 
 Q6_K na `ffn_down` (126 GB/s przy 177 GB/s wariantu Q4_K tego samego kształtu)
-to osobny, mniejszy dług — 0,57 ms na token.
+to osobny, mniejszy dług - 0,57 ms na token.
 
 ### Stan wobec llama.cpp, jeden stan maszyny, 2026-08-07
 
@@ -1069,7 +1069,7 @@ Dwie zmiany, i pierwsza jest warunkiem drugiej.
 
 **Sztaplowanie bez drenażu.** Zapis HAL-a ląduje na strumieniu zastanym, a nasz
 jest nieblokujący, więc nie jest uporządkowany względem tego, co już stoi w
-kolejce. Dotąd rozwiązywał to pełny `synchronize` przed każdym zapisem — cztery
+kolejce. Dotąd rozwiązywał to pełny `synchronize` przed każdym zapisem - cztery
 opróżnienia potoku na krok dekodu. Teraz każdy z pięciu buforów sterujących ma
 przypięte lustro, a kopia idzie NA TYM STRUMIENIU: jest uporządkowana z
 konstrukcji i jest węzłem grafu, a nie wywołaniem hosta. Zysk sam w sobie
@@ -1083,10 +1083,10 @@ drugi jest nagrywany, każdy kolejny to jedno uruchomienie grafu.
 
 Trzy warunki i miejsce, gdzie każdy jest egzekwowany:
 
-  * Ciąg operacji musi się powtarzać — klucz to liczba lane'ów kroku
+  * Ciąg operacji musi się powtarzać - klucz to liczba lane'ów kroku
     jednotokenowego. Kafel promptu nigdy nie jest nagrywany.
   * Krok z lane'em na POZYCJI ZERO nie jest ani nagrywany, ani odtwarzany.
-    Sekwencja, która się zaczyna, oddaje strony i zeruje stan rekurencyjny —
+    Sekwencja, która się zaczyna, oddaje strony i zeruje stan rekurencyjny -
     to inny ciąg operacji. Nagranie go zerowałoby stan co token, a odtworzenie
     zwykłego w jego miejsce nie zerowałoby nigdy. Bramka hybrydowa złapała to
     natychmiast (`CUDA_ERROR_STREAM_CAPTURE_UNSUPPORTED` na zapisie zerującym).
@@ -1095,7 +1095,7 @@ Trzy warunki i miejsce, gdzie każdy jest egzekwowany:
 
 Ten ostatni błąd jest UTAJONY i dlatego test trzyma go licznikiem nagrań, a nie
 tokenami: zwolniony obszar zostaje zmapowany, więc nieaktualne nagranie czyta i
-pisze do własnego, już nieswojego scratcha i odpowiada poprawnie — do chwili,
+pisze do własnego, już nieswojego scratcha i odpowiada poprawnie - do chwili,
 gdy tę pamięć dostanie ktoś inny. Sprawdzone: bez kasowania test pada, z nim
 przechodzi (`a_recorded_step_does_not_outlive_the_buffers_it_names`).
 
@@ -1103,7 +1103,7 @@ Pomiar. Bezczynność GPU między kernelami spadła z 15,7% na 4,6%, mediana
 przerwy z 2,24 us na 0,10 us (`nsys --cuda-graph-trace=node`). Dekod:
 mieszanka 63,0 -> 71,7 tok/s (+13,8%), hybryda 55,1 -> 61,9 (+12,3%), gęsty
 36,2 -> 37,4 (+3,3%). Gęsty zyskuje najmniej, bo ma najmniej uruchomień na
-token — nie ma mieszanki.
+token - nie ma mieszanki.
 
 ### Stan wobec llama.cpp, jeden stan maszyny, 2026-08-07 (po grafach)
 
@@ -1125,18 +1125,18 @@ Trzy zmiany, wszystkie wzięte z porównania z ich kernelami.
 między dwa formaty: sześć bitów na `ffn_down`, cztery na gate i up. Ścieżka
 adresowana na urządzeniu (`_gidx`) istniała tylko dla czterech bitów, więc
 połowa projekcji `down` szła wariantem f16, który dekwantyzuje superblok przed
-mnożeniem — zmierzone 126 GB/s wobec 179 dla czterobitowej połowy TEGO SAMEGO
+mnożeniem - zmierzone 126 GB/s wobec 179 dla czterobitowej połowy TEGO SAMEGO
 kształtu, przy suficie strumienia około 215. Doszedł
 `gemv_q6_k_dp4a_f16_gidx` (+ wariant wsadowy), matematyka to istniejący
 `_dot_q6k_i8`.
 
 **Gate i up mnożą się razem.** llama.cpp zrasta `{MUL_MAT_ID, MUL_MAT_ID, GLU}`
 w jeden kernel; my mieliśmy trzy uruchomienia. Osobno KAŻDY blok kwantyzował tę
-samą aktywację do pamięci współdzielonej dwa razy — 3,1 MB sztaplowanych
+samą aktywację do pamięci współdzielonej dwa razy - 3,1 MB sztaplowanych
 odczytów na 7,1 MB wagi w uruchomieniu, czyli jedna trzecia ruchu była połową,
 która nie musiała się wydarzyć. Razem: sztaplowanie raz, oba wyniki spotykają
 się w rejestrach, a bramka SiLU jest epilogiem zamiast osobnego uruchomienia.
-Dla gęstego FFN taki kernel już istniał (`gemv_norm_silu_q4_k_dp4a_f16`) —
+Dla gęstego FFN taki kernel już istniał (`gemv_norm_silu_q4_k_dp4a_f16`) -
 brakowało wariantu z tablicą ekspertów, więc `_dot2_q4k_i8`/`_dot2_q6k_i8`
 przyjmują teraz DWA wskaźniki bazowe (gęsty stos podaje ten sam dwa razy).
 
@@ -1164,11 +1164,11 @@ Zostaje prefill hybrydy (0,93x) i dekod gęstego (0,91x).
 
 ### Dekod gęstego: co zmierzono i co z tego wyszło
 
-Trzy hipotezy, dwie obalone, jedna częściowa — zapisane, bo każda kosztowała
+Trzy hipotezy, dwie obalone, jedna częściowa - zapisane, bo każda kosztowała
 przebieg i żadnej nie warto sprawdzać drugi raz.
 
 **`PERSIST_GRID = 384` NIE jest strojeniem pod tę kartę, ale też nie szkodzi.**
-Stała nosi komentarz „zmierzone na R9700" — innej karcie, o innej liczbie
+Stała nosi komentarz „zmierzone na R9700" - innej karcie, o innej liczbie
 multiprocesorów. Na GB10 (48 SM) 384 bloków po 256 wątków to 64 warpy na SM
 przy limicie 48, więc trwałość siatki wygląda na pozorną. Przemiatanie
 96/144/192/240/288/384 dało 37,1-37,9 tok/s: PŁASKO. Hipoteza obalona,
@@ -1176,7 +1176,7 @@ stała zostaje.
 
 **Wąskie sztaplowanie nie podniosło zajętości.** Kernel rezerwował 20 KiB
 pamięci współdzielonej (16 KiB `X_MAX` int8 + skale) niezależnie od tego, że
-Bielik potrzebuje 5 KiB. Wariant parametryzowany pojemnością zszedł do 5120 B —
+Bielik potrzebuje 5 KiB. Wariant parametryzowany pojemnością zszedł do 5120 B -
 a zajętość nie drgnęła (58,4% -> 56,9%), bo ogranicza ją REJESTR (56 na wątek,
 cztery bloki na SM), nie pamięć współdzielona. Wariant zostaje, bo jest
 strukturalnie właściwy, ale sam z siebie nic nie dał.
@@ -1189,7 +1189,7 @@ wydaje wszystkie odczyty czterech superbloków przed konsumpcją któregokolwiek
 kolejność akumulacji jest zachowana, więc wynik jest bitowo ten sam.
 `long_scoreboard` spadł 53,14 -> 46,22, czas kernela 65,1 -> 62,3 us, dekod
 gęstego 37,7 -> 38,7 tok/s. Kompilator NIE utrzymał pełnej czwórki w rejestrach
-(56 rejestrów bez zmian), więc zysk jest częściowy — reszta wymagałaby
+(56 rejestrów bez zmian), więc zysk jest częściowy - reszta wymagałaby
 przepisania iloczynu na dekompozycję llama.cpp (dwa warpy na wiersz,
 `blocks_per_iter` obejmujące kilka superbloków).
 
@@ -1203,19 +1203,19 @@ przepisania iloczynu na dekompozycję llama.cpp (dwa warpy na wiersz,
     Bielik 7B Q4_K         2636,8      5217,9         41,48      39,0
 
 Hybryda WYPRZEDZA w dekodzie (1,006x), gęsty prefill 1,98x. Zostaje prefill
-hybrydy (0,93x), dekod mieszanki (0,96x) i dekod gęstego (0,94x) — a dekod obu
+hybrydy (0,93x), dekod mieszanki (0,96x) i dekod gęstego (0,94x) - a dekod obu
 jest ograniczony odczytem wag, więc dalsza przewaga wymaga wyższej sprawności
 kernela, nie mniejszej liczby bajtów.
 
 ## Dekodowy iloczyn Q4_K: szerokość ŻĄDANIA, nie liczba warpów
 
 Poprzednia sekcja kończyła się wnioskiem, że dekod jest ograniczony odczytem
-wag i że dalsza przewaga wymaga wyższej sprawności kernela. Wymagała — i
+wag i że dalsza przewaga wymaga wyższej sprawności kernela. Wymagała - i
 sprawność wzięła się z jednej wielkości, o którą wcześniej nikt nie zapytał:
 ILE BAJTÓW BIERZE JEDNO ŻĄDANIE.
 
 **Najpierw pomiar sufitu.** Zwykły kernel przemiatający 4 GiB odczytami
-`float4` osiąga na GB10 237 GB/s (192 bloki: 237,4; 4096 bloków: 232,6 — czyli
+`float4` osiąga na GB10 237 GB/s (192 bloki: 237,4; 4096 bloków: 232,6 - czyli
 sufit jest płaski i osiąga się go garścią bloków). Wobec tego dekod llama.cpp
 szedł 193 GB/s, a nasz 176. Obaj daleko od sufitu, więc nie było to „obie
 implementacje stoją na pamięci".
@@ -1223,13 +1223,13 @@ implementacje stoją na pamięci".
 **Zajętość nie była wąskim gardłem.** `ncu` na naszym GEMV: zajętość
 teoretyczna 75%, osiągnięta 46,55%, 97,8% z 46,9 cykli między wydaniami na
 `long_scoreboard`. Siatka trwała 288 bloków po 128 wątków to 6 bloków na SM
-przy 9 mieszczących się — więc warpów było mniej, niż karta trzyma. Dołożenie
+przy 9 mieszczących się - więc warpów było mniej, niż karta trzyma. Dołożenie
 ich POGORSZYŁO wynik monotonicznie (96 bloków: 41,5 tok/s; 288: 40,6; 480:
 38,2). Warp tego kernela czyta DŁUGI ciągły odcinek jednej macierzy; więcej
 warpów to krótsze odcinki, nie więcej pasma.
 
 **Wąskim gardłem była szerokość odczytu.** `vec_dot_q4_K_q8_1` daje lane'owi
-dwa słowa int32 oddalone o szesnaście bajtów — jedna instrukcja warpa dotyka
+dwa słowa int32 oddalone o szesnaście bajtów - jedna instrukcja warpa dotyka
 czterech rozłącznych odcinków superbloku i rusza cztery bajty na lane. Nowe
 odwzorowanie: osiem lane'ów na superblok, SZESNAŚCIE KOLEJNYCH BAJTÓW na lane,
 cztery superbloki na warp. Te same bajty, ta sama arytmetyka, ćwierć żądań.
@@ -1255,7 +1255,7 @@ Cztery z sześciu pomiarów po naszej stronie, jeden remis (dekod hybrydy,
 
 `cuda_lanes_match_solo_runs` porównywał CIĄG TOKENÓW przebiegu wsadowego z
 ciągiem przebiegu samotnego i żądał równości co do identyfikatora. Obie drogi
-liczą INNYM kernelem — komentarz w samym teście to mówił — więc różnią się
+liczą INNYM kernelem - komentarz w samym teście to mówił - więc różnią się
 zaokrągleniem, a przy porównaniu ciągów jeden remis rozjeżdża całą resztę
 przebiegu. Zmierzone: na wersji, na której test przechodził, zmiana JEDNEGO
 identyfikatora w promptach wystarczała, żeby przestał. Test mówił więc o tym,
@@ -1263,7 +1263,7 @@ czy dobrano szczęśliwy prompt, a nie o adresowaniu lane'ów.
 
 Teraz wsad dostaje na wejściu token przebiegu samotnego (każdy krok liczy się z
 tego samego stanu, więc różnica może być tylko zaokrągleniem TEGO kroku), a
-porównywane są logity regułą remisu tej samej postaci co `common::agrees` —
+porównywane są logity regułą remisu tej samej postaci co `common::agrees` -
 z tą różnicą, że pierwsze miejsce też jej podlega, bo tu obie strony są nasze i
 żadna nie jest wzorcem. Zgodne lane'y dają 1,6% rozpiętości, podstawiony cudzy
 token daje 14,7%: reguła nie jest poluzowaniem, tylko właściwą miarą.
@@ -1277,11 +1277,11 @@ to więc poprawa jednego kernela.
 
 `ncu` na nim: 54,4 cykla między wydaniami, z tego **28,3 na `long_scoreboard`
 i 18,7 na `barrier`**, przepustowość pamięci 27%, obliczeń 27%. Wygląda to na
-podręcznikowy przypadek podwójnego buforowania — i nim nie jest.
+podręcznikowy przypadek podwójnego buforowania - i nim nie jest.
 
 **Zajętość jest już maksymalna i nie da się jej podnieść ŻADNYM kształtem
 bloku.** Kernel bierze 64 rejestry, a plik rejestrów multiprocesora ma 65536,
-więc mieści się dokładnie 1024 wątki — niezależnie od tego, czy to jeden blok
+więc mieści się dokładnie 1024 wątki - niezależnie od tego, czy to jeden blok
 po 1024, dwa po 512, czy trzy po 256. Wariant 768-wątkowy (`bm96_bn32_w24`,
 te same akumulatory na wątek) wyszedł na 72 rejestry, czyli JEDEN blok na
 multiprocesor i 50% zajętości zamiast 66,7%. Blok 1024/64 jest optymalny, a nie
@@ -1290,28 +1290,28 @@ przypadkowy: wykorzystuje cały plik rejestrów.
 **Podwójne buforowanie kafla nie dało nic.** Dwa komplety pamięci współdzielonej
 na przemian zdejmują jedną z dwóch barier iteracji (zapis następnego kompletu
 nie może wejść na wciąż czytany, jeśli idzie do drugiego). Zmierzone:
-2325,3 wobec 2328,1 tok/s. Bariera nie była tym, co trzymało — czas i tak
+2325,3 wobec 2328,1 tok/s. Bariera nie była tym, co trzymało - czas i tak
 schodzi na `long_scoreboard`.
 
 **Kernel stoi JEDEN REJESTR od niewystartowania, i nikt tego nie pilnuje.**
 `ptxas` nie zna rozmiaru bloku (Mojo nie emituje `.maxntid`), więc alokuje
 rejestry swobodnie i wylądował na 64 przypadkiem. Każda zmiana, która doda
-choć jeden — podwójny bufor daje 69-72, `KSTEP = 4` dawało 104 — kończy się
+choć jeden - podwójny bufor daje 69-72, `KSTEP = 4` dawało 104 - kończy się
 `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES` W CZASIE DZIAŁANIA, bo build przechodzi.
 Zweryfikowane lekarstwo: `.maxntid 1024, 1, 1` w PTX sprawia, że `ptxas` celuje
 w 64 rejestry sam (0 bajtów zrzutów na obecnym kernelu, 8 na podwójnie
 buforowanym) i wariant, który wcześniej nie startował, startuje. Wstrzyknięcie
 tej dyrektywy należałoby do `normalized_ptx` w
 `scripts/build_kernel_catalog.py`, z rozmiarem bloku zadeklarowanym w katalogu
-obok kernela — nie zrobione, bo dziś nic nie przyspiesza, ale to jedyna droga
+obok kernela - nie zrobione, bo dziś nic nie przyspiesza, ale to jedyna droga
 do jakiejkolwiek zmiany rejestrochłonnej w tym kaflu.
 
 Prawdziwym kosztem jest więc `long_scoreboard`, a jego źródłem `_mxfp4_word`:
 blok MXFP4 ma 17 bajtów, więc każde słowo fragmentu składa się z DWÓCH
 wyrównanych odczytów i przesunięcia 64-bitowego. To dwa razy tyle żądań, ile
 niesie bajtów. Usunięcie drugiego odczytu (pomiar na celowo błędnym wyniku) nie
-zmniejszyło rejestrów — podniosło je do 72, bo harmonogram zrobił się luźniejszy
-— więc zysk musiałby przyjść z PRZEPAKOWANIA wagi przy wczytaniu do układu
+zmniejszyło rejestrów - podniosło je do 72, bo harmonogram zrobił się luźniejszy
+- więc zysk musiałby przyjść z PRZEPAKOWANIA wagi przy wczytaniu do układu
 36-bajtowego fragmentu, kosztem 5,9% bajtów. To jedyna niesprawdzona hipoteza,
 jaka tu została.
 
@@ -1330,7 +1330,7 @@ Kod wrócił do postaci zwiniętej.
 
 Dekod hybrydy dzieli się tak (`nsys`, 64 kroki): 30,3% `gemv_mxfp4_f16_gidx`,
 28,4% `gemv_q8_0_f16_v2`, **14,1% JEDNO uruchomienie `gemv_q8_0_dp4a` na krok
-(2,36 ms — głowa logitów)** i 12,7% `gemv_q8_0_dp4a` drobnych. Głowa logitów
+(2,36 ms - głowa logitów)** i 12,7% `gemv_q8_0_dp4a` drobnych. Głowa logitów
 sama jest 15% kroku i idzie około 140 GB/s, czyli 59% osiągalnego pasma.
 
 Powód widać w PTX jednym poleceniem:
@@ -1364,7 +1364,7 @@ Odczyt grupowy jest napisany i zmierzony w OBU mapowaniach, i OBA są wolniejsze
     stan obecny (lane na blok, 16 odczytow dwubajtowych) 62,5 tok/s
 
 Zbieżność tych dwóch liczb jest odpowiedzią: mapowanie nie ma znaczenia, bo oba
-robią TO SAMO — lane obejmuje osiem bloków zamiast jednego, więc wiersz liczy
+robią TO SAMO - lane obejmuje osiem bloków zamiast jednego, więc wiersz liczy
 się CZTEROKROTNIE MNIEJSZĄ liczbą lane'ów (albo tyloma samo, ale przy czterech
 razy mniejszej liczbie warpów). Kernel jest związany opóźnieniem, nie
 przepustowością instrukcji, a ośmiokrotnie szerszy odczyt nie odrabia
@@ -1375,9 +1375,9 @@ faktycznie się poszerzył (17 x `b16` znika, zostaje 13 x `v4.b32` + 4 x
 Wniosek jest ostry i wskazuje jedyne wyjście: **34-bajtowego bloku Q8_0 nie da
 się czytać szeroko bez oddania czterokrotnie mniejszej równoległości, a to
 kosztuje więcej, niż szerokość przynosi.** Zysk jest osiągalny wyłącznie przez
-PRZEPAKOWANIE wagi przy wczytaniu na dwie płaszczyzny — `qs` (32 bajty na blok,
+PRZEPAKOWANIE wagi przy wczytaniu na dwie płaszczyzny - `qs` (32 bajty na blok,
 ciągle, więc każdy blok zaczyna się na granicy trzydziestu dwóch bajtów) i `d`
-(2 bajty na blok) — o tej samej sumie bajtów. Wtedy lane zostaje przy JEDNYM
+(2 bajty na blok) - o tej samej sumie bajtów. Wtedy lane zostaje przy JEDNYM
 bloku, czyta swoje trzydzieści dwa bajty jednym `ld.global.v8.b32` (dokładnie
 tak, jak już czyta aktywację), trzydzieści dwa lane'y pokrywają kilobajt ciągły,
 a równoległość zostaje nietknięta. To samo dotyczy Q6_K (210 bajtów) i MXFP4
@@ -1397,7 +1397,7 @@ o czas i wzorzec dostępu) daje na Qwen3.6-35B MXFP4:
 
 **+38,9%.** Ten jeden szczegół układu bajtów jest całą różnicą między jedynym
 pomiarem, w którym przegrywamy, a przewagą o niemal trzydzieści procent.
-(Pomiar był w ogóle możliwy dopiero po dopisaniu `.maxntid` — bez niego wariant
+(Pomiar był w ogóle możliwy dopiero po dopisaniu `.maxntid` - bez niego wariant
 brał 72 rejestry i nie startował.)
 
 Przepakowanie na płaszczyzny daje dokładnie ten wzorzec dostępu, tylko z
@@ -1406,49 +1406,49 @@ przez 32 (słowa 1..8 wyrównane do czterech) plus dwubajtowa para skal z
 płaszczyzny `e`. Suma bajtów bez zmian.
 
 Układ, który NIE rusza żadnej arytmetyki wskaźników na zewnątrz kernela:
-płaszczyzny na EKSPERTA (czy szerzej — na stos wierszy), czyli `[qs][e]` w
+płaszczyzny na EKSPERTA (czy szerzej - na stos wierszy), czyli `[qs][e]` w
 obrębie tego samego bloku pamięci. Krok eksperta zostaje `rows * bpr * 17`, więc
 `wtab[e]`, okna wierszy i `_at` liczą się jak dziś; zmienia się wyłącznie to,
-jak kernel liczy adres bloku — `qs` pod `base + blk * 16`, skala pod
+jak kernel liczy adres bloku - `qs` pod `base + blk * 16`, skala pod
 `base + rows * bpr * 16 + blk`.
 
 Do przejścia (nie zaczęte): `put_quant` w `cuda_exec/mod.rs` dzieli bajty przy
 wgraniu, `Quantized` niesie przesunięcie płaszczyzny, i piętnaście miejsc
-adresowania w czterech plikach Mojo — `gemm_fp4.mojo` (`_mxfp4_word`),
+adresowania w czterech plikach Mojo - `gemm_fp4.mojo` (`_mxfp4_word`),
 `gemv2.mojo` (siedem miejsc, w tym sztaplowanie do LDS), `decode_fused.mojo`,
-`gemm.mojo` — plus fikstury MXFP4 w `tests/golden.rs`, które budują bloki
+`gemm.mojo` - plus fikstury MXFP4 w `tests/golden.rs`, które budują bloki
 siedemnastobajtowe ręcznie. Trzynaście kerneli w katalogu czyta ten format.
 Ta sama przeprowadzka, tym samym mechanizmem, czeka Q8_0 i Q6_K.
 
 ## Przeniesienie sklejania do LDS nie działa: kafel stoi na ścianie rejestrów
 
 Zysk z przepakowania MXFP4 (+39%) bierze się z tego, że `_mxfp4_word` robi DWA
-wyrównane odczyty na cztery użyteczne bajty — nie z niewyrównania jako takiego,
+wyrównane odczyty na cztery użyteczne bajty - nie z niewyrównania jako takiego,
 bo oba odczyty SĄ wyrównane. Nasuwa się więc tańsza droga niż przeprowadzka
 formatu: wgrać do pamięci współdzielonej SUROWE bajty źródła (odczytami
 wyrównanymi i w pełni scalonymi), a sklejanie przenieść na stronę LDS, gdzie
 drugi odczyt kosztuje kilkanaście cykli zamiast kilkuset.
 
-Zrobione i zmierzone. Strona globalna faktycznie się wyprostowała — z pary
-odczytów na słowo zostaje ciąg wyrównanych `ld.global.b32` — ale wynik jest
+Zrobione i zmierzone. Strona globalna faktycznie się wyprostowała - z pary
+odczytów na słowo zostaje ciąg wyrównanych `ld.global.b32` - ale wynik jest
 GORSZY: 2286 wobec 2323 tok/s. Powód widać w `ptxas`: **80 bajtów zrzutu**.
 Kernel bierze 64 rejestry przy 1024 wątkach, czyli cały plik rejestrów
 multiprocesora, więc każda dodatkowa praca na odczyt nie ma gdzie zamieszkać i
 ląduje w pamięci lokalnej. Uproszczenie sklejania do przesunięć 32-bitowych i
 policzenie cofnięcia okna z samej parzystości niczego nie odzyskało.
 
-Wniosek domyka temat: **zysku nie da się wziąć przez PRZENIESIENIE pracy —
+Wniosek domyka temat: **zysku nie da się wziąć przez PRZENIESIENIE pracy -
 tylko przez jej USUNIĘCIE.** Odczyt musi być pojedynczy i bez składania, a to
 znaczy, że zmienić się musi POSTAĆ ZAPISANEJ WAGI, nie kernel. To samo wyszło
 przy Q8_0 od drugiej strony: tam szersze odczyty wymagały oddania
 czterokrotnej równoległości. Trzy formaty, trzy różne obejścia, ta sama
-odpowiedź — płaszczyzny.
+odpowiedź - płaszczyzny.
 
 ## Silnik i wykonawca grafowy rozeszły się na mieszance ekspertów
 
 Optymalizacje MoE z lipca i sierpnia trafiały do `CudaExec`, a `forge-engine`
 zostawał przy pierwszej, poprawnościowej wersji. `bench`, `serve` i `run`
-uruchamiają WYŁĄCZNIE silnik — `CudaExec` nie ma z nich ani jednego wywołania —
+uruchamiają WYŁĄCZNIE silnik - `CudaExec` nie ma z nich ani jednego wywołania -
 więc każdy pomiar zrobiony przez `forge-model` opisywał kod, którego użytkownik
 nie dostaje. Rozjazd urósł do 24× na prefillu i 1,6× na dekodowaniu, zanim
 ktokolwiek go zobaczył, bo model gęsty (Bielik) odtwarzał się co do procenta i
@@ -1478,7 +1478,7 @@ opierała się na liczbie 256 razy za dużej.
 
 `hybrid_batched_prefill_capable` ma warunek `!self.weights.is_moe()`, a droga
 layer-major wymaga `LayerFfn::Dense`. Model hybrydowy z mieszanką ekspertów nie
-przechodzi przez żadną z nich i liczy prefill token po tokenie — tą samą
+przechodzi przez żadną z nich i liczy prefill token po tokenie - tą samą
 warstwą co dekodowanie. Stąd Qwen3.6-35B-A3B MXFP4 ma prefill 6,4 tok/s przy
 dekodowaniu 6,3: to nie zbieżność, to ta sama pętla. Profil: 92,6% czasu GPU w
 `gemm_mxfp4_gguf_impl`, router wołany 20480 razy zamiast raz na warstwę.
@@ -1488,7 +1488,7 @@ wymiarowane na `MAX_PREFILL_CHUNK`, a arena layer-major dobiera segmenty do
 T2048/T4096, więc segment dla modelu MoE musiałby być osobno ograniczony.
 Zgrupowany kafel MXFP4 jest też innym wywołaniem niż `gemm_grouped_experts`
 (`gemm_mxf4_grouped`, kwantyzowana para aktywacji) i wg pomiaru w
-`launchers/moe.rs` przegrywa 1,3× z rozsyłką per ekspert — dla tego formatu
+`launchers/moe.rs` przegrywa 1,3× z rozsyłką per ekspert - dla tego formatu
 grupowanie ma dotyczyć WIERSZY, nie siatki.
 
 ## Sufit dekodowania Qwen3-30B-A3B na GB10
@@ -1497,16 +1497,16 @@ Na token: 1,18 GB wag ekspertów (8 z 128, trzy projekcje, 48 warstw), 0,51 GB
 projekcji uwagi, 0,26 GB głowy. Razem 1,94 GB, co przy zmierzonych 237 GB/s
 daje 8,2 ms i 122 tok/s. FORGE jest na 14,7 ms (56% sufitu), llama.cpp na
 12,3 ms (67%). Sam FFN ekspertów zajmuje 5,99 ms wobec 4,96 ms wynikających z
-bajtów, czyli 83% pasma — tam nie ma już zapasu. Reszta różnicy siedzi w
+bajtów, czyli 83% pasma - tam nie ma już zapasu. Reszta różnicy siedzi w
 projekcjach uwagi i głowie, rozdrobniona.
 
-### MoE w prefillu hybrydy — rozwiązane
+### MoE w prefillu hybrydy - rozwiązane
 
 Blokadą nie była poprawność, tylko dobór kernela, i rozeszła się na cztery
 rzeczy. Kolejność ma znaczenie, bo trzy pierwsze bez czwartej dawały regres.
 
 1. **Ekspert współdzielony wsadowo.** Gęste SwiGLU po wszystkich `t` wierszach,
-   dokładane po scaleniu — dzięki czemu pożycza jego scratch. Scalenie po
+   dokładane po scaleniu - dzięki czemu pożycza jego scratch. Scalenie po
    identyczności z `top_k = 1` JEST skalowanym dodawaniem per wiersz, więc nie
    trzeba było ani nowego kernela, ani uruchomienia na token.
 2. **Bramka per token dla tego eksperta.** Prefill wpisywał skalę 1,0, decode
@@ -1515,16 +1515,16 @@ rzeczy. Kolejność ma znaczenie, bo trzy pierwsze bez czwartej dawały regres.
    docierała.
 3. **Zgrupowany GEMM dla MXFP4.** Bez niego prefill wsadowy schodził na pętlę
    pięciu uruchomień na eksperta na token i był **dziesięciokrotnie wolniejszy**
-   niż pętla „token po tokenie", która wcale nie jest wolna — idzie przez
+   niż pętla „token po tokenie", która wcale nie jest wolna - idzie przez
    `moe_decode_ffn`, czyli rozsyłkę adresowaną na urządzeniu.
 4. **Jednostka czterobitowa.** llama.cpp jest tu zbudowana na `arch 121`, więc
-   jej MXFP4 przechodzi przez `mma.sync.aligned.kind::mxf4.block_scale` — e2m1
+   jej MXFP4 przechodzi przez `mma.sync.aligned.kind::mxf4.block_scale` - e2m1
    po OBU stronach z ue8m0. Odpowiadanie na to aktywacją f16 nie jest tą samą
    operacją i nigdy jej nie dogoni: 834,9 wobec 2351,8 tok/s.
 
 Do tego dwie rzeczy spoza mieszanki: aktywacja zgrupowana przygotowywana raz na
 AKTYWACJĘ, nie raz na wagę (gate i up czytają te same wiersze), oraz uwaga
-dobierana liczbą zapytań, a nie producentem karty — kafel zrównoleglony po
+dobierana liczbą zapytań, a nie producentem karty - kafel zrównoleglony po
 tokenach był osiągalny wyłącznie poza NVIDIĄ.
 
 RTX pominięty; wszystko zmierzone na GB10, `pp512`, wobec llama.cpp `6db1304`

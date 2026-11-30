@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/unprocessed.js — Nieprzetworzone wiadomości: the instance tab (T06) and a topic's section =====
+// ===== File: modules/tentabus/unprocessed.js - Nieprzetworzone wiadomości: the instance tab (T06) and a topic's section =====
 //
 // An unprocessed message is a record of `__dlq.<topic>`: a copy of a message
 // its consumer gave up on after the topic's retries (`dlq.group_id`, the
@@ -46,7 +46,7 @@ const asNumber = (text) => (text != null && /^\d+$/.test(text) ? Number(text) : 
 /**
  * One wire record of `__dlq.<topic>` as the screen reads it. `source*` is
  * where the message sits in its topic (a message rejected at write never
- * got there), `arrivalMs` when it became unprocessed — the server's own
+ * got there), `arrivalMs` when it became unprocessed - the server's own
  * ordering key (`dlq::arrival_ms`).
  */
 export function unprocessedRecord(topic, r) {
@@ -261,10 +261,10 @@ function pathSentence(path, message) {
 }
 
 /**
- * The checker's sentence for one message in plain words — the HL7 profile's
+ * The checker's sentence for one message in plain words - the HL7 profile's
  * and message parser's sentences (hl7v2_profile.rs, payload_format/hl7v2.rs)
  * and the XSD checker's (xsd.rs) and Avro, Protobuf and Thrift checkers' (avro.rs, protobuf.rs, thrift/walker.rs), the latter four
- * after their element or field path — or `''`
+ * after their element or field path - or `''`
  * for any other text, which the caller then shows as the server wrote it.
  */
 export function plainCheckError(text) {
@@ -296,7 +296,7 @@ export function sourceText(rec) {
 export function attemptsText(rec, maxAttempts) {
   if (rec.atWrite) return T('unprocessed.attempts_at_write');
   const made = rec.attempts ?? maxAttempts;
-  if (made == null) return '—';
+  if (made == null) return '-';
   return T('unprocessed.attempts', { count: fmtCount(made), max: fmtCount(Math.max(made, maxAttempts ?? 0)) });
 }
 
@@ -413,7 +413,7 @@ function reasonCell(rec) {
 }
 
 function consumerCell(rec) {
-  return rec.group ? `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(rec.group)}</span></span>` : '—';
+  return rec.group ? `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(rec.group)}</span></span>` : '-';
 }
 
 /** A row of the instance list: the topic above where the message sits. */

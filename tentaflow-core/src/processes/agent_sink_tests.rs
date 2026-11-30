@@ -1,4 +1,4 @@
-// ===== File: agent_sink_tests.rs — agent steps: publication, binding and the core.task_complete sink =====
+// ===== File: agent_sink_tests.rs - agent steps: publication, binding and the core.task_complete sink =====
 
 use std::collections::BTreeMap;
 use std::sync::Arc;

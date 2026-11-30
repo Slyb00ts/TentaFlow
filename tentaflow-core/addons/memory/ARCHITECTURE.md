@@ -1,16 +1,16 @@
-# TentaFlow Memory Addon — Architecture
+# TentaFlow Memory Addon - Architecture
 
 ## Overview
 
-Memory addon for TentaFlow providing persistent, multi-layered AI memory with knowledge graph, vector search, and automatic consolidation. Designed for real-time conversations where the LLM context window holds only the last 4 messages — everything else comes from memory retrieval.
+Memory addon for TentaFlow providing persistent, multi-layered AI memory with knowledge graph, vector search, and automatic consolidation. Designed for real-time conversations where the LLM context window holds only the last 4 messages - everything else comes from memory retrieval.
 
 ## Design Principles
 
 1. **Hybrid storage**: Knowledge graph (facts + relations) + vector store (semantic search) + raw messages (full history)
 2. **4 memory layers**: Global → Project → User → Conversation
-3. **Real-time ingestion**: Every message is processed in-flight — facts extracted, embeddings generated, graph updated
+3. **Real-time ingestion**: Every message is processed in-flight - facts extracted, embeddings generated, graph updated
 4. **REM consolidation**: Periodic background process that strengthens important memories, removes duplicates, builds abstractions
-5. **Model-assisted**: Qwen 0.8B handles extraction, summarization, and retrieval queries — trained specifically for this
+5. **Model-assisted**: Qwen 0.8B handles extraction, summarization, and retrieval queries - trained specifically for this
 
 ## Memory Layers
 
@@ -42,7 +42,7 @@ Memory addon for TentaFlow providing persistent, multi-layered AI memory with kn
 ┌─────────────────────────────────────────────┐
 │  Layer 4: CONVERSATION                      │
 │  Per conversation session                   │
-│  Working memory — dies after session end    │
+│  Working memory - dies after session end    │
 │  Facts from current conversation            │
 │  Example: "We're debugging the auth bug"    │
 └─────────────────────────────────────────────┘
@@ -60,7 +60,7 @@ When retrieving memories, the system searches ALL layers and merges results:
 
 | Layer | Created | Destroyed | Consolidation target |
 |-------|---------|-----------|---------------------|
-| Global | Manual / REM | Never | — |
+| Global | Manual / REM | Never | - |
 | Project | When project created | When project deleted | Global (shared facts) |
 | User | When user first chats | When user deleted | Project (if relevant) |
 | Conversation | When chat starts | After REM consolidation | User + Project |
@@ -138,7 +138,7 @@ Message: {
 
 ## Hierarchical Summary Tree
 
-Conversation summaries are stored as a tree — each level summarizes 5 items from the level below. This scales to any conversation length while preserving detail access.
+Conversation summaries are stored as a tree - each level summarizes 5 items from the level below. This scales to any conversation length while preserving detail access.
 
 ```
 Raw messages:  [1][2][3][4][5]  [6][7][8][9][10]  [11][12][13][14][15]  ...
@@ -155,7 +155,7 @@ L3 summaries:    [Sum of L2:1-3 ──────────]
 (every 5 L2s)    ~250 tok (covers 125 messages)
 
                                        │
-TOP summary:     [Rolling summary — ALWAYS up to date]
+TOP summary:     [Rolling summary - ALWAYS up to date]
                   ~300 tok max, refreshed at every new L1
 ```
 
@@ -200,14 +200,14 @@ SummaryNode: {
 - 5 L1 summaries ≈ 750 tokens → also fits
 - Branching factor 5 means: L1 = 5 msgs, L2 = 25, L3 = 125, L4 = 625
 - Most conversations (< 100 messages) need only L1 + TOP
-- Very long conversations (500+) go up to L3 — still manageable
+- Very long conversations (500+) go up to L3 - still manageable
 
 ### TOP summary update strategy
 
-TOP is NOT a summary of all L1s — it would grow unbounded. Instead:
+TOP is NOT a summary of all L1s - it would grow unbounded. Instead:
 - At every new L1, Qwen receives: `previous TOP summary + new L1 summary`
 - Output: `updated TOP summary` (max 300 tokens)
-- This is a ROLLING summary — old details may fade, but key facts persist
+- This is a ROLLING summary - old details may fade, but key facts persist
 - Critical corrections (UserCorrected) are ALWAYS preserved in TOP
 
 ## Real-Time Pipeline (per message)
@@ -500,20 +500,20 @@ The main LLM receives a context window built from memory:
 ```
 [System prompt]
 
-[Relevant memories from knowledge graph — max 500 tokens]
+[Relevant memories from knowledge graph - max 500 tokens]
 - Project uses PostgreSQL 16 with pgvector extension
 - User prefers Rust over Python
 - Last week we decided to use FAISS for vector search
 
-[Conversation summary — max 300 tokens]
+[Conversation summary - max 300 tokens]
 We've been discussing the memory system architecture. Key decisions:
 RAG with HNSW, 4 memory layers, Qwen for extraction.
 
-[User corrections to remember — max 200 tokens]
+[User corrections to remember - max 200 tokens]
 - User corrected: "Not MySQL, we use PostgreSQL 16"
 - User said: "Don't suggest mocking the database in tests"
 
-[Last 4 messages — full text]
+[Last 4 messages - full text]
 USER: ...
 ASSISTANT: ...
 USER: ...

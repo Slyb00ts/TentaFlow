@@ -1,7 +1,7 @@
 // =============================================================================
 // File: sdk-runtime/data-specialised-renderer.js
 // Description: Renderers for CalendarMonth (0x0223), Image (0x0224),
-// VisuallyHidden (0x0225), LiveRegionComponent (0x0226) — chunk 3.3d-15.
+// VisuallyHidden (0x0225), LiveRegionComponent (0x0226) - chunk 3.3d-15.
 //
 // CalendarMonth: static month view (7-column grid). month BindRef
 // "YYYY-MM", optional events_path (array of {date, tone?, label?}),
@@ -31,6 +31,7 @@ import {
   requirePath, assertOnlyKnownFields,
 } from './data-chart-shared.js';
 import { renderIcon } from './icon-renderer.js';
+import { I18n } from '../i18n.js';
 
 // =============================================================================
 // CalendarMonth (0x0223)
@@ -40,8 +41,16 @@ export const CALENDAR_MONTH_TAG = 0x0223;
 const CALENDAR_MONTH_FIELD_KEYS = new Set([0, 1, 2, 3]);
 const DAYS_OF_WEEK = new Set(['sunday', 'monday']);
 const MONTH_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/;
-const DAY_NAMES_SUN = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-const DAY_NAMES_MON = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+
+const t = (key, vars) => I18n.t(`sdk_runtime.${key}`, vars);
+
+// Two-letter weekday names in the given locale, starting on Sunday or Monday.
+// 2023-01-01 was a Sunday, which anchors the sequence.
+function dayNames(locale, mondayFirst) {
+  const format = new Intl.DateTimeFormat(locale, { weekday: 'short' });
+  return Array.from({ length: 7 }, (_, i) =>
+    format.format(new Date(2023, 0, 1 + i + (mondayFirst ? 1 : 0))).slice(0, 2));
+}
 
 // Deliberately NOT <tf-calendar>: that element is an interactive scheduling
 // calendar (day/week/month/timeline views, internal nav state, drag slot
@@ -50,7 +59,7 @@ const DAY_NAMES_MON = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 // CalendarMonth contract is a passive, host-bound month grid (BindRef month,
 // {date,tone} event markers, sunday/monday first-day, week numbers, plain
 // day_click). Adapting tf-calendar would require gating its header/nav/click
-// behavior — non-additive changes — so this stays a hand-rolled grid styled
+// behavior - non-additive changes - so this stays a hand-rolled grid styled
 // by the shared .tf-calendar__* block in controls.css.
 function renderCalendarMonth(component, ctx) {
   assertOnlyKnownFields(component.fields, CALENDAR_MONTH_FIELD_KEYS, 'CalendarMonth');
@@ -67,7 +76,7 @@ function renderCalendarMonth(component, ctx) {
   const wrapper = document.createElement('div');
   wrapper.classList.add('tf-calendar-month');
   wrapper.setAttribute('role', 'grid');
-  wrapper.setAttribute('aria-label', 'Calendar');
+  wrapper.setAttribute('aria-label', t('calendar_aria'));
 
   let rebuildCleanups = [];
   const runRebuildCleanups = () => {
@@ -83,7 +92,7 @@ function renderCalendarMonth(component, ctx) {
     if (typeof monthStr !== 'string' || !MONTH_RE.test(monthStr)) {
       const err = document.createElement('div');
       err.classList.add('tf-calendar__error');
-      err.textContent = monthStr == null ? '—' : `Invalid month: ${monthStr}`;
+      err.textContent = monthStr == null ? '-' : t('calendar_invalid_month', { month: monthStr });
       wrapper.appendChild(err);
       return;
     }
@@ -113,12 +122,11 @@ function renderCalendarMonth(component, ctx) {
     const title = document.createElement('span');
     title.classList.add('tf-calendar__title');
     const monthDate = new Date(year, month, 1);
-    title.textContent = monthDate.toLocaleString(ctx.locale || 'en', { month: 'long', year: 'numeric' });
+    title.textContent = monthDate.toLocaleString(ctx.locale || I18n.getLanguage(), { month: 'long', year: 'numeric' });
     header.appendChild(title);
     wrapper.appendChild(header);
 
     // Day-of-week header row.
-    const dayNames = firstDay === 'monday' ? DAY_NAMES_MON : DAY_NAMES_SUN;
     const dowRow = document.createElement('div');
     dowRow.classList.add('tf-calendar__dow-row');
     if (showWeekNumbers) {
@@ -127,7 +135,7 @@ function renderCalendarMonth(component, ctx) {
       wk.textContent = '#';
       dowRow.appendChild(wk);
     }
-    for (const dn of dayNames) {
+    for (const dn of dayNames(ctx.locale || I18n.getLanguage(), firstDay === 'monday')) {
       const cell = document.createElement('span');
       cell.classList.add('tf-calendar__dow-cell');
       cell.textContent = dn;
@@ -435,14 +443,14 @@ function renderLiveRegion(component, ctx) {
 
 
 // -----------------------------------------------------------------------------
-// 0x0F01 — ZoneEditor (TentaFlow extension, outside catalog v1)
+// 0x0F01 - ZoneEditor (TentaFlow extension, outside catalog v1)
 // -----------------------------------------------------------------------------
 
 const ZONE_EDITOR_TAG = 0x0f01;
 const ZONE_EDITOR_FIELD_KEYS = new Set([0, 1]);
 
 /// Parses the persisted zone shape: `[[[x,y],...], ...]` normalized 0..1.
-/// Anything malformed yields an empty set — the editor then starts blank
+/// Anything malformed yields an empty set - the editor then starts blank
 /// instead of throwing and taking the whole panel down.
 function parseZones(raw) {
   if (typeof raw !== 'string' || raw.trim() === '') return [];
@@ -497,7 +505,7 @@ function renderZoneEditor(component, ctx) {
 
   const img = document.createElement('img');
   img.classList.add('tf-zone-editor__img');
-  img.alt = 'Podgląd kamery';
+  img.alt = t('zone_camera_preview');
   // `fill` (not `contain`) keeps normalized zone coordinates aligned with the
   // box: the box IS the frame, so no letterboxing offset can creep in.
   Object.assign(img.style, {
@@ -567,7 +575,7 @@ function renderZoneEditor(component, ctx) {
   ctx.registerCleanup(() => img.removeEventListener('load', onLoad));
 
   // Pointer geometry helpers. Coordinates are normalized 0..1 against the frame
-  // box, which IS the camera frame — see the layout note above.
+  // box, which IS the camera frame - see the layout note above.
   const HIT_PX = 10;
   const norm = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -606,7 +614,7 @@ function renderZoneEditor(component, ctx) {
     const hit = hitVertex(p);
     movedWhileDown = false;
     if (hit) {
-      // Grabbing an existing vertex edits it — including vertices of zones that
+      // Grabbing an existing vertex edits it - including vertices of zones that
       // were already saved, so a stored polygon stays adjustable.
       drag = hit;
       canvas.setPointerCapture?.(e.pointerId);
@@ -634,7 +642,7 @@ function renderZoneEditor(component, ctx) {
     const p = norm(e);
     if (!p) return;
     if (wasDragging) return;                     // tapped an existing vertex
-    // Clicking the first vertex closes the ring — the gesture operators expect,
+    // Clicking the first vertex closes the ring - the gesture operators expect,
     // without hunting for the toolbar button.
     if (current.length >= 3) {
       const dx = (current[0][0] - p.x) * p.w;
@@ -690,16 +698,16 @@ function renderZoneEditor(component, ctx) {
   };
   // A polygon needs three vertices to bound an area; closing with fewer is a
   // no-op rather than saving a degenerate zone the engine would discard.
-  mkBtn('Zamknij wielokąt', () => {
+  mkBtn(t('zone_close_polygon'), () => {
     if (current.length >= 3) { zones.push(current); current = []; draw(); }
   });
-  mkBtn('Cofnij punkt', () => {
+  mkBtn(t('zone_undo_point'), () => {
     if (current.length) current.pop();
     else if (zones.length) current = zones.pop();
     draw();
   });
-  mkBtn('Wyczyść wszystko', () => { zones = []; current = []; draw(); });
-  mkBtn('Zapisz strefy', () => {
+  mkBtn(t('zone_clear_all'), () => { zones = []; current = []; draw(); });
+  mkBtn(t('zone_save'), () => {
     if (current.length >= 3) { zones.push(current); current = []; }
     draw();
     wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('commit', {

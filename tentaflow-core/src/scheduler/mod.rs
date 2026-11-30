@@ -186,7 +186,7 @@ pub const INGEST_DRAIN_MAX_RUNTIME_SECS: i64 = 1800;
 /// The addon-side reclaim window, MIRRORED BY HAND from
 /// `tentaflow-core/addons/rag/src/lib.rs:738` (`STALE_RUNNING_SECS` in
 /// `reclaim_stale_running_jobs`). Core cannot import it: the addon is a separate
-/// wasm32 crate shipped as a bundle, and its `bundle_hash` gates approval — a
+/// wasm32 crate shipped as a bundle, and its `bundle_hash` gates approval - a
 /// rebuild made only to export this number would take the addon offline until an
 /// admin re-approves it. Anyone changing the addon constant MUST change this one
 /// in the same commit; the const assert below is what makes forgetting it a
@@ -377,7 +377,7 @@ async fn execute_job(
 
     let task = {
         let actor_user_id = actor_user_id.clone();
-        // §2.5 — the job id is the ACTOR of everything this tick starts, and it
+        // §2.5 - the job id is the ACTOR of everything this tick starts, and it
         // is a server value (`scheduled_jobs.id`), never anything the addon or a
         // model can influence.
         let job_id = job.id.clone();
@@ -389,26 +389,26 @@ async fn execute_job(
                 addon_manager
                     .start_addon(&addon_id, Some(actor_user_id.clone()), job_org_id.clone())
                     .map_err(|e| {
-                        anyhow::anyhow!("nie udalo sie uruchomic addonu '{}': {e}", addon_id)
+                        anyhow::anyhow!("nie udało się uruchomić addonu '{}': {e}", addon_id)
                     })?;
             } else if let Some(job_org) = job_org_id.as_deref() {
                 // Izolacja multi-tenant (blocker 3). `addon_id` jest GLOBALNIE UNIKALNY per
                 // zainstalowana instancja (lifecycle::install_instance -> unique_instance_id
                 // dokleja uuid i przepisuje [addon].id), wiec pula `instances` keyowana po
-                // addon_id NIGDY nie miesza organizacji — wszystkie workery danego addon_id
+                // addon_id NIGDY nie miesza organizacji - wszystkie workery danego addon_id
                 // dziedzicza org instancji glownej (acquire_instance: instance_org_id z first).
                 // Gdy instancja JUZ dziala (start_addon pominiety), jej org jest USTALONA przy
                 // starcie i moze sie roznic od job_org_id, jesli wystartowal ja boot/system
                 // (org=None) albo inny najemca. call_tool nie przyjmuje org_id, wiec wykonalby
                 // sie na danych org dzialajacej instancji. Zamiast cichej rozbieznosci ASERTUJEMY
-                // zgodnosc i przerywamy run bledem (audyt scheduled_runs.failed) — to wymusza
+                // zgodnosc i przerywamy run bledem (audyt scheduled_runs.failed) - to wymusza
                 // start instancji we wlasciwej org, a nie wykonanie na cudzych danych.
                 match addon_manager.instance_org_id(&addon_id) {
                     Some(inst_org) if inst_org == job_org => {}
                     other => {
                         bail!(
-                            "izolacja multi-tenant: addon '{}' dziala w org {:?}, a job zada org '{}' \
-                             — przerywam (zatrzymaj instancje albo uruchom ja w org joba)",
+                            "izolacja multi-tenant: addon '{}' działa w org {:?}, a job żąda org '{}' \
+                             - przerywam (zatrzymaj instancje albo uruchom ja w org joba)",
                             addon_id,
                             other,
                             job_org
@@ -417,14 +417,14 @@ async fn execute_job(
                 }
             }
             // Joby systemowe (auto-harmonogram core, np. ingest_drain) nie maja realnego
-            // principala — wolamy jako System (omija per-user ACL, jak inne core-internal
+            // principala - wolamy jako System (omija per-user ACL, jak inne core-internal
             // wywolania toolow). Joby uzytkownika (created_by=admin) ida normalna sciezka ACL.
             //
-            // §2.5 — both branches go through `call_tool_scheduled`, so whatever
+            // §2.5 - both branches go through `call_tool_scheduled`, so whatever
             // the tool starts inside core (llm / stt / ingest / document parse)
             // is reported as `scheduler` with THIS job as the actor. Calling
             // `call_tool` / `call_tool_system` here would stamp `addon`, which
-            // says an addon decided to act — nobody did; a schedule fired.
+            // says an addon decided to act - nobody did; a schedule fired.
             let scheduled_user = (actor_user_id != "system").then_some(actor_user_id.as_str());
             addon_manager.call_tool_scheduled(
                 &addon_id,
@@ -788,7 +788,7 @@ mod tests {
     /// The one coupling core cannot express as a dependency. The RAG addon
     /// re-queues an ingest job whose `running` row outlived ITS reclaim window
     /// and DELETES the document's artifacts on the way, so the drain job core
-    /// auto-registers has to finish well inside that window — otherwise a run
+    /// auto-registers has to finish well inside that window - otherwise a run
     /// still legitimately embedding a large document is reclaimed mid-flight.
     ///
     /// The constants carry a compile-time assert on the ordering; what only a

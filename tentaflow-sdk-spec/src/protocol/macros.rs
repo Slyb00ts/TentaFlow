@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/macros.rs — internal CBOR encoding helper macros
+// File: protocol/macros.rs - internal CBOR encoding helper macros
 // Purpose: deduplicate string-discriminated enum codecs used across control
 // and UI modules. Macros emit Encode/Decode impls that map variants to/from
 // tstr wire form and reject unknown values.

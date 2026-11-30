@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-input.stepper.test.js
-// Description: tf-input `stepper` — the − / + buttons around a number field
+// Description: tf-input `stepper` - the − / + buttons around a number field
 // (the topic creator's "Partycje"): they move the value by `step` inside
 // [min, max], emit the same input/change events as typing, carry their own
 // accessible names and disable themselves at a bound.

@@ -1,9 +1,9 @@
 // =============================================================================
-// File: addon/host_functions/state.rs — host ABI for the shared AddonStateStore
+// File: addon/host_functions/state.rs - host ABI for the shared AddonStateStore
 // Purpose: expose the host-side in-memory state store (A1/A2) to WASM addons so
 //          every instance (service / pooled / ephemeral) of the SAME addon
 //          reads and writes one fast shared view instead of round-tripping
-//          SQLite. All access is scoped to `caller.data().addon_id` ONLY — there
+//          SQLite. All access is scoped to `caller.data().addon_id` ONLY - there
 //          is no cross-addon read/write path here.
 // Permissions: "state.read" (get/list) and "state.write" (set/delete).
 //          Fail-closed: a missing permission blocks the call before the store is
@@ -78,7 +78,7 @@ fn store_error_to_abi(err: StateStoreError) -> AbiError {
 }
 
 // =============================================================================
-// state_get_v1 — read one value from the calling addon's shared state
+// state_get_v1 - read one value from the calling addon's shared state
 // =============================================================================
 
 /// Host function: returns the value for `key` from the calling addon's shard.
@@ -86,11 +86,11 @@ fn store_error_to_abi(err: StateStoreError) -> AbiError {
 /// ABI:
 /// - key_ptr/key_len: key (UTF-8)
 /// - out_ptr/out_cap: buffer for the raw value bytes
-/// - out_len_ptr: bytes written (u32 LE) — on too-small, the required size
+/// - out_len_ptr: bytes written (u32 LE) - on too-small, the required size
 /// - Returns: `AbiError::Ok`, `AbiError::NotFound` (absent), `OutputBufferTooSmall`
 ///   (retry with a bigger buffer) or another error code.
 ///
-/// Reads are light (no audit log) — matching the config/storage read convention.
+/// Reads are light (no audit log) - matching the config/storage read convention.
 pub fn state_get_v1(
     mut caller: WasmCaller<'_, AddonState>,
     key_ptr: i32,
@@ -147,7 +147,7 @@ pub fn state_get_v1(
 }
 
 // =============================================================================
-// state_set_v1 — write one value into the calling addon's shared state
+// state_set_v1 - write one value into the calling addon's shared state
 // =============================================================================
 
 /// Host function: writes `value` under `key` with the requested `tier`.
@@ -158,7 +158,7 @@ pub fn state_get_v1(
 ///   per-value cap), `QuotaExceeded` (over the per-addon cap) or `Operation`
 ///   (malformed input / bad key / unknown tier).
 ///
-/// Writes are significant — audit-logged like the other mutating host fns.
+/// Writes are significant - audit-logged like the other mutating host fns.
 pub fn state_set_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len: i32) -> i32 {
     let _timer = crate::services::pipeline_rate::timer("host.state_set", &caller.data().addon_id);
     let memory = match get_memory(&mut caller) {
@@ -257,7 +257,7 @@ pub fn state_set_v1(mut caller: WasmCaller<'_, AddonState>, in_ptr: i32, in_len:
 }
 
 // =============================================================================
-// state_delete_v1 — remove one key from the calling addon's shared state
+// state_delete_v1 - remove one key from the calling addon's shared state
 // =============================================================================
 
 /// Host function: removes `key`. Returns 1 if it existed, 0 if it was absent
@@ -316,7 +316,7 @@ pub fn state_delete_v1(mut caller: WasmCaller<'_, AddonState>, key_ptr: i32, key
 }
 
 // =============================================================================
-// state_list_v1 — list key metadata under an optional prefix
+// state_list_v1 - list key metadata under an optional prefix
 // =============================================================================
 
 /// Host function: lists `{key, size, tier}` for every key under `prefix` (or all
@@ -325,10 +325,10 @@ pub fn state_delete_v1(mut caller: WasmCaller<'_, AddonState>, key_ptr: i32, key
 /// ABI:
 /// - prefix_ptr/prefix_len: prefix (UTF-8); (0,0) lists all keys
 /// - out_ptr/out_cap: buffer for CBOR `StateListOutput`
-/// - out_len_ptr: bytes written (u32 LE) — on too-small, the required size
+/// - out_len_ptr: bytes written (u32 LE) - on too-small, the required size
 /// - Returns: `AbiError::Ok`, `Permission`, `OutputBufferTooSmall` or error.
 ///
-/// Lists are light (no audit log) — matching the storage list-read convention.
+/// Lists are light (no audit log) - matching the storage list-read convention.
 pub fn state_list_v1(
     mut caller: WasmCaller<'_, AddonState>,
     prefix_ptr: i32,

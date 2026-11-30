@@ -1,4 +1,4 @@
-// ===== File: audio.rs — WAV decoding to 16 kHz mono f32 for the STT frontend =====
+// ===== File: audio.rs - WAV decoding to 16 kHz mono f32 for the STT frontend =====
 // Accepts PCM i16/i24/i32 and IEEE f32 WAVs; multi-channel input is averaged
 // to mono and non-16 kHz input is resampled. Downsampling first applies a
 // windowed-sinc low-pass (7.2 kHz cutoff) so energy above the target Nyquist

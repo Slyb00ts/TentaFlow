@@ -58,7 +58,7 @@ pub(crate) const SP_VIEW_SEARCH: &str = "view.search";
 
 // Hard server-side input limits (client caps mirror them where the component
 // supports one). Values beyond a limit are rejected with a readable message
-// in `editor.save_status` — never a panic, never a partial write.
+// in `editor.save_status` - never a panic, never a partial write.
 const MAX_TITLE_CHARS: usize = 512;
 const MAX_CONTENT_BYTES: usize = 256 * 1024;
 const MAX_SEARCH_CHARS: usize = 256;
@@ -66,7 +66,7 @@ const MAX_TAGS: usize = 32;
 const MAX_TAG_CHARS: usize = 64;
 
 // =============================================================================
-// Module state — epoch/revision statics + per-call session identity (the WASM
+// Module state - epoch/revision statics + per-call session identity (the WASM
 // instance is pooled per (addon, user); the action-carried __panel_epoch is
 // the source of truth for each call, same pattern as the rag addon).
 // =============================================================================
@@ -115,7 +115,7 @@ pub fn adopt_action_epoch(epoch: u64) {
 }
 
 // The StatePatch base revision is tracked per (user, panel_epoch) in the
-// host KV — a global static would let two open panels (or two users on one
+// host KV - a global static would let two open panels (or two users on one
 // pooled instance) corrupt each other's base_revision and get every patch
 // rejected by the session.
 fn revision_key() -> String {
@@ -183,7 +183,7 @@ pub(crate) struct Session {
     /// carries the generation of its render ("egen" param), so a Change from
     /// a widget predating the CURRENT note's creation is dropped instead of
     /// writing text meant for the new note into the previous one. Plain
-    /// navigation (open_note) does NOT bump it — a late blur-save of the
+    /// navigation (open_note) does NOT bump it - a late blur-save of the
     /// previously open note stays valid and is written to ITS note_id.
     pub editor_gen: i64,
     /// Dictation mode (mockup n04): active flag, the not-yet-committed
@@ -194,7 +194,7 @@ pub(crate) struct Session {
     pub d_paused: bool,
     pub d_started_ms: i64,
     pub d_elapsed_ms: i64,
-    /// Highest utterance seq already applied — an out-of-order/duplicate
+    /// Highest utterance seq already applied - an out-of-order/duplicate
     /// delivery (seq <= d_seq) is dropped instead of committing stale speech.
     pub d_seq: i64,
 }
@@ -331,7 +331,7 @@ pub(crate) fn send(payload: &UiPayload) -> bool {
 
 /// Sends a StatePatch; returns whether the host accepted it. The host
 /// validates panel ownership + epoch on every outbound frame, so `false`
-/// reliably means "this panel/epoch is gone" (closed or superseded) — the
+/// reliably means "this panel/epoch is gone" (closed or superseded) - the
 /// streaming loop uses that as its cancellation signal.
 pub(crate) fn send_state_patch(ops: Vec<PatchOp>) -> bool {
     let base = load_revision();
@@ -391,7 +391,7 @@ pub(crate) fn icon(name: IconName) -> IconRef {
     }
 }
 
-/// Accessible name for label-less form components — the form renderers REJECT
+/// Accessible name for label-less form components - the form renderers REJECT
 /// SearchBox / Input / Textarea without one and the whole SlotContent is
 /// dropped (tentavision pattern).
 pub(crate) fn with_a11y_label(mut component: Component, label: &str) -> Component {
@@ -451,7 +451,7 @@ pub(crate) fn text_c(id: &str, content: BindRef, style: TextStyle, tone: Option<
     .expect("Text encode")
 }
 
-/// Relative timestamp text ("2 min temu") — formatting done by the renderer.
+/// Relative timestamp text ("2 min temu") - formatting done by the renderer.
 fn rel_time(id: &str, unix_secs: i64) -> Component {
     Text {
         content: lit_value(CborValue::U64((unix_secs.max(0) as u64) * 1000)),
@@ -494,7 +494,7 @@ fn initials(display_name: &str) -> String {
 /// Addon topbar (mockups n01/n02): gradient app tile + title + mode switch
 /// (Notatki/Graf; "Szukaj" lands with the search stage) on the left, the
 /// auto-graph status pill on the right. The pill reflects the REAL alias
-/// state at panel open — both notes-embeddings and notes-llm bound =
+/// state at panel open - both notes-embeddings and notes-llm bound =
 /// analysis runs; otherwise the admin is pointed at alias configuration.
 fn topbar() -> Component {
     let left = Cluster {
@@ -549,7 +549,7 @@ fn topbar() -> Component {
     .into_component("topbar-right")
     .expect("Cluster encode");
 
-    // Mockup n01: the topbar sits directly on the page background — no pill.
+    // Mockup n01: the topbar sits directly on the page background - no pill.
     Flex {
         direction: FlexDirection::Row,
         gap: Spacing::Md,
@@ -577,7 +577,7 @@ pub fn send_panel_shell() {
         resizable: false,
         primary_slot: SLOT_LIST.into(),
         secondary_slot: SLOT_MAIN.into(),
-        // Xs: only phone-width containers stack the list above the editor —
+        // Xs: only phone-width containers stack the list above the editor -
         // the tablet keeps two columns like the mockup's 1180px rule.
         collapse_below: Some(ui::Breakpoint::Xs),
         divider: Some(ui::SplitDivider::None),
@@ -588,7 +588,7 @@ pub fn send_panel_shell() {
     .expect("Split encode");
 
     // The split must own the leftover shell height (mockup: columns flex:1,
-    // min 640px) — without min-height the columns collapse to content height.
+    // min 640px) - without min-height the columns collapse to content height.
     let split_grow = ui::Box {
         width: None,
         grow: Some(true),
@@ -613,7 +613,7 @@ pub fn send_panel_shell() {
 
     // All view subtrees live in the ONE shell; visibility bound to the mode.
     // The search RESULTS live in their own slot (its container sits at the
-    // shell root, so the fragment binds its own visibility) — only the hero
+    // shell root, so the fragment binds its own visibility) - only the hero
     // is part of this subtree.
     let notes_view = with_visible_bound(split_grow, SP_VIEW_NOTES);
     let graph_view = with_visible_bound(
@@ -668,7 +668,7 @@ pub fn send_panel_shell() {
             slot_decl(SLOT_MAIN, SlotSemantics::MainContent),
             slot_decl(crate::ui_graph::SLOT_DETAIL, SlotSemantics::SidePanel),
             slot_decl(crate::ui_search::SLOT_RESULTS, SlotSemantics::MainContent),
-            // Share-modal body/footer: Modal + Hidden — the declaration
+            // Share-modal body/footer: Modal + Hidden - the declaration
             // satisfies slot ownership while the real containers are created
             // dynamically by the Modal (tentavision pattern).
             SlotDecl {
@@ -747,7 +747,7 @@ pub fn send_panel_shell() {
 }
 
 // =============================================================================
-// Left column — list header (new note, search, scope chips) + note cards
+// Left column - list header (new note, search, scope chips) + note cards
 // =============================================================================
 
 pub fn send_list(ctx: &UserCtx) {
@@ -923,12 +923,12 @@ fn list_fragment(notes: &[NoteSummary], sess: &Session) -> Component {
 /// Visual spec of the scope badge (mockup n01/n05). The reader's relation to the
 /// note drives the vocabulary, not just the widest share:
 ///
-/// - org share → "Organizacja" (amber) — the broadest reach is the headline,
-/// - group share → "Grupa · {name}" (blue) — with the group name when resolved,
-/// - own note → "Moje" (green) — private OR shared-by-me,
-/// - shared to me → "Udostępnione" (neutral) — a user share from someone else.
+/// - org share → "Organizacja" (amber) - the broadest reach is the headline,
+/// - group share → "Grupa · {name}" (blue) - with the group name when resolved,
+/// - own note → "Moje" (green) - private OR shared-by-me,
+/// - shared to me → "Udostępnione" (neutral) - a user share from someone else.
 ///
-/// Pure — unit-tested. `group_name` is only consulted for the group tone.
+/// Pure - unit-tested. `group_name` is only consulted for the group tone.
 pub(crate) fn scope_badge_spec(
     is_owner: bool,
     scope: &str,
@@ -1071,7 +1071,7 @@ fn note_card(index: usize, note: &NoteSummary, active_id: &str) -> Component {
 }
 
 // =============================================================================
-// Main area — editor (grows) + links panel, stacking to a column on narrow
+// Main area - editor (grows) + links panel, stacking to a column on narrow
 // containers. Rendered as ONE slot: everything that re-renders it happens on
 // explicit navigation (open/new/delete), never while the user is typing.
 // =============================================================================
@@ -1536,7 +1536,7 @@ fn editor_fragment(ctx: &UserCtx, n: &NoteDetail, gen: i64) -> Component {
         Some(Tone::Muted),
     );
     // Autosave indicator (mockup n01: "✓ Zapisano · przed chwilą"): a success
-    // badge and a danger badge sharing the spot, toggled by StatePatch only —
+    // badge and a danger badge sharing the spot, toggled by StatePatch only -
     // the editor slot is never re-rendered while typing.
     let save_ok = with_visible_bound(
         Badge {
@@ -1713,7 +1713,7 @@ fn editor_fragment(ctx: &UserCtx, n: &NoteDetail, gen: i64) -> Component {
 }
 
 // =============================================================================
-// Right column — links panel: analysis status, related-note cards (weight %,
+// Right column - links panel: analysis status, related-note cards (weight %,
 // reason, "nowe" chip for links younger than 24 h), detected entity chips,
 // open merge suggestions (Scal / Odrzuć) and recent merges (Cofnij).
 // =============================================================================
@@ -1874,7 +1874,7 @@ fn links_fragment(ctx: &UserCtx, n: &NoteDetail) -> Component {
         } else {
             text_c(
                 "analysis-status",
-                lit("Analiza nie powiodła się — spróbujemy ponownie po edycji notatki."),
+                lit("Analiza nie powiodła się - spróbujemy ponownie po edycji notatki."),
                 TextStyle::Caption,
                 Some(Tone::Critical),
             )
@@ -2186,7 +2186,7 @@ pub(crate) fn merge_suggestion_card(index: usize, s: &analysis::MergeSuggestionV
     let text = text_c(
         &format!("msug-{index}-text"),
         lit(format!(
-            "„{}” i „{}” wyglądają na tę samą encję — zbieżność nazw {percent}%.",
+            "„{}” i „{}” wyglądają na tę samą encję - zbieżność nazw {percent}%.",
             s.name_a, s.name_b
         )),
         TextStyle::Caption,
@@ -2310,7 +2310,7 @@ fn entity_chip(index: usize, name: &str, entity_type: &str) -> Component {
     entity_chip_id(&format!("ent-{index}"), name, entity_type)
 }
 
-/// Tone of an entity type — shared by chips, graph nodes and detail rows.
+/// Tone of an entity type - shared by chips, graph nodes and detail rows.
 pub(crate) fn entity_tone(entity_type: &str) -> Tone {
     match entity_type {
         "person" => Tone::Info,
@@ -2467,7 +2467,7 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
     // UI response is delayed by at most one embed+extract pass. The 3 s
     // debounce keeps the note being typed out of the drain; set_search is
     // excluded as the highest-frequency action. Heavy lifting (LLM/embed) runs
-    // as host calls and does not burn wasm fuel — the in-wasm work (chunking,
+    // as host calls and does not burn wasm fuel - the in-wasm work (chunking,
     // JSON parsing) is far below the 200M fuel budget.
     // dictation_utterance is excluded like set_search: the drain would add a
     // full embed+extract pass of latency between speech and the partial line.
@@ -2482,8 +2482,8 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
             let active = sess.active;
             // Refresh the panel only when the open note gained fresh links and
             // the user is not mid-typing (save_note keeps the caret alive).
-            // In graph mode the editor slot does not exist — skip. Mid-dictation
-            // a re-render would reset the dock overlay — skip as well.
+            // In graph mode the editor slot does not exist - skip. Mid-dictation
+            // a re-render would reset the dock overlay - skip as well.
             if sess.mode == "notes"
                 && processed.iter().any(|id| id == &active)
                 && action_id != "save_note"
@@ -2547,7 +2547,7 @@ fn action_set_mode(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     if sess.mode == mode {
         return json!({"ok": true});
     }
-    // Leaving the notes view ends dictation like "Zakończ i zapisz" — the
+    // Leaving the notes view ends dictation like "Zakończ i zapisz" - the
     // pending partial is committed, never dropped, and the finish patch
     // releases the microphone via the active_path bind.
     if sess.dictating {
@@ -2683,7 +2683,7 @@ pub fn render_full(user_id: &str) {
             send_slot(SLOT_MAIN, error_fragment("main-error", &e), None);
         }
     }
-    // The graph detail slot is declared in the same shell — give it its
+    // The graph detail slot is declared in the same shell - give it its
     // empty-selection content up front. Same for the search results slot.
     crate::ui_graph::send_empty_detail();
     crate::ui_search::send_search_placeholder();
@@ -2755,12 +2755,12 @@ fn open_active(ctx: &UserCtx, note_id: &str) {
 }
 
 /// True when the action was emitted by an editor widget whose render
-/// generation predates the current one. Pure — unit-tested natively.
+/// generation predates the current one. Pure - unit-tested natively.
 ///
 /// The generation is bumped ONLY by new_note: the E2E race is text typed for
 /// the freshly created note landing in the previously rendered widget (which
 /// still carries the old note_id). A missing "egen" or a matching one keeps
-/// the write — in particular a late blur-save of note A arriving after the
+/// the write - in particular a late blur-save of note A arriving after the
 /// user navigated to note B is legitimate (its note_id and value both come
 /// from A's widget) and MUST persist.
 fn stale_editor_gen(param_gen: Option<i64>, session_gen: i64) -> bool {
@@ -2785,28 +2785,28 @@ fn is_stale_note_action(action: &str, note_id: &str, params: &JsonValue) -> Opti
     Some(json!({"ok": true, "dropped": true}))
 }
 
-/// Hard-limit check for one save_note value. Pure — unit-tested natively.
+/// Hard-limit check for one save_note value. Pure - unit-tested natively.
 fn validate_note_field(field: &str, value: &str) -> Result<(), String> {
     match field {
         "title" if value.chars().count() > MAX_TITLE_CHARS => Err(format!(
-            "Tytuł przekracza limit {MAX_TITLE_CHARS} znaków — nie zapisano."
+            "Tytuł przekracza limit {MAX_TITLE_CHARS} znaków - nie zapisano."
         )),
         "content" if value.len() > MAX_CONTENT_BYTES => Err(format!(
-            "Treść przekracza limit {} KB — nie zapisano.",
+            "Treść przekracza limit {} KB - nie zapisano.",
             MAX_CONTENT_BYTES / 1024
         )),
         _ => Ok(()),
     }
 }
 
-/// Hard-limit check for the tag set. Pure — unit-tested natively.
+/// Hard-limit check for the tag set. Pure - unit-tested natively.
 fn validate_tags(tags: &[String]) -> Result<(), String> {
     if tags.len() > MAX_TAGS {
-        return Err(format!("Za dużo tagów (limit {MAX_TAGS}) — nie zapisano."));
+        return Err(format!("Za dużo tagów (limit {MAX_TAGS}) - nie zapisano."));
     }
     if tags.iter().any(|t| t.chars().count() > MAX_TAG_CHARS) {
         return Err(format!(
-            "Tag przekracza limit {MAX_TAG_CHARS} znaków — nie zapisano."
+            "Tag przekracza limit {MAX_TAG_CHARS} znaków - nie zapisano."
         ));
     }
     Ok(())
@@ -2822,7 +2822,7 @@ fn action_save_note(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
     }
     let field = param_str(params, "field").unwrap_or("content");
     let raw = params.get("value").and_then(|v| v.as_str()).unwrap_or("");
-    // The title renders as a single-row auto-grow textarea — typed or pasted
+    // The title renders as a single-row auto-grow textarea - typed or pasted
     // line breaks become spaces so the stored title stays one logical line.
     let value: std::borrow::Cow<'_, str> = if field == "title" && raw.contains(['\r', '\n']) {
         std::borrow::Cow::Owned(raw.replace(['\r', '\n'], " "))
@@ -2956,7 +2956,7 @@ fn action_set_search(ctx: &UserCtx, params: &JsonValue) -> JsonValue {
 }
 
 // =============================================================================
-// Tests — pure UI helpers (no host fns on the native target)
+// Tests - pure UI helpers (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]
@@ -3020,7 +3020,7 @@ mod tests {
         assert!(validate_note_field("title", &"t".repeat(MAX_TITLE_CHARS + 1)).is_err());
         assert!(validate_note_field("content", &"c".repeat(MAX_CONTENT_BYTES)).is_ok());
         assert!(validate_note_field("content", &"c".repeat(MAX_CONTENT_BYTES + 1)).is_err());
-        // Unknown fields pass here — db::update_note_field rejects them.
+        // Unknown fields pass here - db::update_note_field rejects them.
         assert!(validate_note_field("other", "x").is_ok());
     }
 
@@ -3038,7 +3038,7 @@ mod tests {
     fn late_save_after_note_switch_is_kept() {
         // Scenario (a): the user edits note A, clicks note B; A's blur-save
         // arrives after open_note(B). Navigation does NOT bump editor_gen, so
-        // the widget generation still matches and the save goes through — it
+        // the widget generation still matches and the save goes through - it
         // carries A's note_id and A's value; dropping it would lose user data.
         let gen_at_render_of_a = 3;
         let session_gen_after_open_b = 3;
@@ -3046,7 +3046,7 @@ mod tests {
             Some(gen_at_render_of_a),
             session_gen_after_open_b
         ));
-        // Editor widgets always carry egen; a missing param is permissive —
+        // Editor widgets always carry egen; a missing param is permissive -
         // note_id + the write ACL still gate the mutation.
         assert!(!stale_editor_gen(None, 7));
     }
@@ -3055,7 +3055,7 @@ mod tests {
     fn save_from_widget_predating_new_note_is_dropped() {
         // Scenario (b): the user clicks "Nowa notatka" and types before the
         // editor re-rendered. The stale widget still carries the PREVIOUS
-        // note's id — new_note bumped editor_gen, so the mutation is dropped
+        // note's id - new_note bumped editor_gen, so the mutation is dropped
         // instead of writing the new note's title into the old note.
         let gen_at_render_of_old_widget = 3;
         let session_gen_after_new_note = 4;

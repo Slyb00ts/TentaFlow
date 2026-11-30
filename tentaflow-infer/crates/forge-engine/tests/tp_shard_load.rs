@@ -1,11 +1,11 @@
-// ===== File: tp_shard_load.rs — loader podziału tensor-parallel na realnym checkpoincie =====
+// ===== File: tp_shard_load.rs - loader podziału tensor-parallel na realnym checkpoincie =====
 // Plan cięcia jest zabramkowany testami jednostkowymi (`forge-formats`), ale one
 // sprawdzają arytmetykę zakresów, a nie to, co loader FAKTYCZNIE wgrał na kartę.
 // Ten test ładuje rangę modelu hybrydowego i porównuje kształty każdej dzielonej
 // macierzy z kontraktem `Hyperparams::shard`.
 //
 // Dlaczego to jest osobna bramka: podział, który się nie dzieli, nie rzuca
-// wyjątku — daje model liczący co innego. Jedyne miejsce, w którym da się to
+// wyjątku - daje model liczący co innego. Jedyne miejsce, w którym da się to
 // złapać tanio, to kształt tuż po załadowaniu.
 //
 // Model wskazuje `FORGE_TP_TEST_MODEL` (hybrydowy GGUF, np. Qwen3.6-27B).
@@ -78,7 +78,7 @@ fn ranga_wczytuje_swoj_fragment_kazdej_dzielonej_macierzy() {
         match &layer.mixer {
             LayerMixer::DeltaNet(d) => {
                 delta_layers += 1;
-                // Wejściowa projekcja niesie q|k|v jedno za drugim — wiersze
+                // Wejściowa projekcja niesie q|k|v jedno za drugim - wiersze
                 // rangi muszą sumować się DOKŁADNIE do jej lokalnego conv_dim,
                 // inaczej mikser czytałby poza własnym fragmentem.
                 assert_eq!(d.in_proj.rows(), conv_dim, "warstwa {index} in_proj");

@@ -135,7 +135,7 @@ async function pickMode(page, mode) {
   await page.waitForTimeout(500);
 }
 
-test.describe('TentaVision Wyszukiwarka — REAL attribute SQL + REAL/honest semantic, persistence', () => {
+test.describe('TentaVision Wyszukiwarka - REAL attribute SQL + REAL/honest semantic, persistence', () => {
   test('attribute search returns real rows; text search is real or honest; recents persist', async ({ page, browser }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);
@@ -194,7 +194,7 @@ test.describe('TentaVision Wyszukiwarka — REAL attribute SQL + REAL/honest sem
     await page.waitForTimeout(1200);
 
     // The outcome is EITHER real semantic hits (model deployed) OR the honest
-    // model-unavailable message — never the old "brak backendu", never fake hits.
+    // model-unavailable message - never the old "brak backendu", never fake hits.
     const bodyText = await shell.innerText();
     const modelUnavailable = /Model embedding[oó]w niedost[eę]pny/i.test(bodyText);
     const realHits = /Znaleziono \d+ zdarzeń/.test(bodyText) || /podobie[nń]stwo \d+%/.test(bodyText);

@@ -64,7 +64,7 @@ def gemv_nvfp4_gguf_q8_1_out_f32(
 
     Podział kolumnowy między karty daje SUMY CZĄSTKOWE, które dopiero po
     zsumowaniu tworzą wiersz wyniku. Zapis takiej sumy w f16 gubiłby bity przy
-    każdej karcie, a to jest jedyna różnica wobec wariantu jednokartowego —
+    każdej karcie, a to jest jedyna różnica wobec wariantu jednokartowego -
     matematyka iloczynu zostaje ta sama.
     """
     tid = Int(thread_idx.x)
@@ -172,7 +172,7 @@ def gemv_nvfp4_gguf_q8_1_group4_f16(
     """Do czterech projekcji NVFP4 na WSPOLNEJ aktywacji, jednym uruchomieniem.
 
     DeltaNet liczy cztery projekcje wejsciowe z tego samego znormalizowanego `x`,
-    a FFN dwie — dotad kazda szla osobnym uruchomieniem. Poza samym narzutem
+    a FFN dwie - dotad kazda szla osobnym uruchomieniem. Poza samym narzutem
     uruchomienia bolal rozmiar siatki: waska projekcja mierzyla 425 GB/s wobec
     960 GB/s szerokiej, bo nie miala czym wypelnic karty. Zlozone razem daja
     siatke o sumie wierszy i pracuja blizej szerokiego przypadku.
@@ -235,7 +235,7 @@ def gemv_nvfp4_gguf_q8_1_batch_impl[TOKENS: Int](
     Weryfikacja MTP liczy 2-4 tokeny na przebieg. Rodzina `gemm_nvfp4_gguf_f16_b*`
     ma wlasciwa strukture (fala na wiersz), ale idzie sciezka f16: dekwantyzacja
     do float i mnozenie zmiennoprzecinkowe. Przy T=4 mierzyla 152 us wobec 63 us
-    tego samego ksztaltu w GEMV int8 — 2,4x drozej za 4x tokenow, mimo ze czyta
+    tego samego ksztaltu w GEMV int8 - 2,4x drozej za 4x tokenow, mimo ze czyta
     TE SAME wagi. Tutaj wagi sa dekodowane RAZ na fale i uzyte dla wszystkich
     tokenow, a iloczyn idzie przez `dp4a`.
 

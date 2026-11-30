@@ -211,7 +211,7 @@ pub fn load(model_path: &Path) -> Result<MovenetEngine> {
         .model_for_path(model_path)
         .with_context(|| format!("tract: MoveNet ONNX from {}", model_path.display()))?;
 
-    // Re-root: wejscie modelu na tensor PO transpozycji (NCHW f32) — omija prefiks
+    // Re-root: wejscie modelu na tensor PO transpozycji (NCHW f32) - omija prefiks
     // preprocessingu int32, na ktorym optymalizator tracta nie konczy. Wyjscia to
     // cztery surowe glowy (center/heatmap/regress/offset); decode liczymy w `decode_pose`.
     let inlet = model
@@ -226,7 +226,7 @@ pub fn load(model_path: &Path) -> Result<MovenetEngine> {
         ),
     )?;
     model.select_outputs_by_name([HEAD_CENTER, HEAD_HEATMAP, HEAD_REGRESS, HEAD_OFFSET])?;
-    // compact() fizycznie usuwa osierocony prefiks preprocessingu — bez tego analiza
+    // compact() fizycznie usuwa osierocony prefiks preprocessingu - bez tego analiza
     // tracta wciaz przetwarza martwe wezly int32 i nie konczy optymalizacji.
     model.compact()?;
     let model = model.into_optimized()?.into_runnable()?;

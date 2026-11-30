@@ -1,5 +1,5 @@
 // =============================================================================
-// File: service.rs — `tentaflow start|stop|restart|status`
+// File: service.rs - `tentaflow start|stop|restart|status`
 // =============================================================================
 //
 // A thin, honest wrapper over the platform service manager. TentaFlow runs as a
@@ -8,7 +8,7 @@
 // supervision, so a service started here is the same service the machine starts
 // at boot.
 //
-// Scope is discovered from where the unit actually lives — a user install
+// Scope is discovered from where the unit actually lives - a user install
 // (`systemctl --user`) must not silently fall back to the system manager and
 // report "not installed" for a service that is running.
 
@@ -25,15 +25,15 @@ use crate::receipt::InstallReceipt;
 /// directories and separate `systemctl` namespaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Manager {
-    /// systemd system unit — /etc/systemd/system/tentaflow.service
+    /// systemd system unit - /etc/systemd/system/tentaflow.service
     SystemdSystem,
-    /// systemd user unit — ~/.config/systemd/user/tentaflow.service
+    /// systemd user unit - ~/.config/systemd/user/tentaflow.service
     SystemdUser,
-    /// launchd DAEMON — /Library/LaunchDaemons/ai.tentaflow.plist. This is what
+    /// launchd DAEMON - /Library/LaunchDaemons/ai.tentaflow.plist. This is what
     /// "starts with the system" means on macOS: an agent only runs once someone
     /// logs in, which is not a server.
     LaunchdDaemon,
-    /// launchd agent — ~/Library/LaunchAgents/ai.tentaflow.plist (user install)
+    /// launchd agent - ~/Library/LaunchAgents/ai.tentaflow.plist (user install)
     LaunchdAgent,
     /// Windows service `TentaFlow`, registered by install.ps1 with the Service
     /// Control Manager and started automatically at boot.
@@ -63,7 +63,7 @@ const UNIT: &str = "tentaflow.service";
 const LAUNCHD_LABEL: &str = "ai.tentaflow";
 
 /// Candidate config paths, most specific first. The receipt wins when there is
-/// one — it records the exact file the service is started with. Otherwise the
+/// one - it records the exact file the service is started with. Otherwise the
 /// installer default, then a portable or repo run next to the binary.
 fn config_candidates(receipt: Option<&InstallReceipt>) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -322,7 +322,7 @@ fn launchd_pid(manager: Manager) -> Option<u32> {
         .and_then(|v| v.trim().parse().ok())
 }
 
-// `getuid(2)` — launchd domains are per-uid (`gui/<uid>`) and there is no
+// `getuid(2)` - launchd domains are per-uid (`gui/<uid>`) and there is no
 // portable std API for it. Declared locally so the binary does not take a libc
 // dependency for one call.
 extern "C" {
@@ -334,7 +334,7 @@ extern "C" {
 ///
 /// These are two different URLs on purpose. The one printed is for a human, so
 /// it says `localhost`; the one probed is built from the configured bind
-/// address, because a bind is not always something `localhost` reaches — a
+/// address, because a bind is not always something `localhost` reaches - a
 /// server bound to a LAN address answers there and nowhere else, and a
 /// `localhost` that resolves to `::1` first misses an IPv4-only listener.
 struct Endpoint {
@@ -362,7 +362,7 @@ fn probe_url(bind: &str) -> String {
 }
 
 /// Resolves the endpoint from the installed configuration. Falls back to the
-/// documented default port when no config file is readable — a status command
+/// documented default port when no config file is readable - a status command
 /// must still say something useful on a half-installed machine.
 fn dashboard_url(receipt: Option<&InstallReceipt>) -> Endpoint {
     for path in config_candidates(receipt) {
@@ -409,7 +409,7 @@ pub fn status() -> Result<()> {
         println!("  edition:   {} ({})", r.edition, r.variant);
         println!("  prefix:    {}", r.prefix.display());
         if r.version != env!("CARGO_PKG_VERSION") {
-            // The running binary is not the one the installer recorded — an
+            // The running binary is not the one the installer recorded - an
             // update that swapped files without rewriting the receipt, or a
             // developer build shadowing the installed one in PATH.
             println!(
@@ -548,7 +548,7 @@ mod scm {
             if matches!(&err, windows_service::Error::Winapi(io)
                 if io.kind() == std::io::ErrorKind::PermissionDenied)
             {
-                anyhow!("access denied to the {SERVICE_NAME} service — run this in a terminal started as Administrator")
+                anyhow!("access denied to the {SERVICE_NAME} service - run this in a terminal started as Administrator")
             } else {
                 anyhow!(err).context(format!("opening the {SERVICE_NAME} service"))
             }

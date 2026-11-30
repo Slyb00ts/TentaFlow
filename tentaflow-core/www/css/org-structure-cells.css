@@ -1,5 +1,5 @@
 /* =============================================================================
-   org-structure-cells.css — markup written into the cells of the Lista tab's
+   org-structure-cells.css - markup written into the cells of the Lista tab's
    table. tf-table renders inside a shadow root, where org-structure.css cannot
    reach, so this sheet is adopted into it (data-shadow-scope on its <link>).
    ============================================================================= */

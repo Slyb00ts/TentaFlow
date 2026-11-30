@@ -1,10 +1,10 @@
 // =============================================================================
-// File: tentanas/fleet.rs — the node list of the header (plan-02 §4). Every
+// File: tentanas/fleet.rs - the node list of the header (plan-02 §4). Every
 //       node publishes a one-row summary of itself into the instance's
 //       `addon_config` under `__nas_summary/<node_id>`; the rows travel with
 //       the instance's config partition exactly like the platform's
 //       `__node_status/<node_id>` rows, so the node that shows the dashboard
-//       answers `NodesListRequest` from its own DB — no round trip to each
+//       answers `NodesListRequest` from its own DB - no round trip to each
 //       node, and an offline node still shows its last known state.
 // =============================================================================
 
@@ -49,14 +49,14 @@ pub struct NodeSummary {
     pub uptime_secs: u64,
     /// Disks whose health is 'critical', counted APART from `disks_warning`.
     /// The two used to be one number, so a node that had LOST a disk published
-    /// it as a warning while `health` beside it already said 'critical' — and
+    /// it as a warning while `health` beside it already said 'critical' - and
     /// the chip that reads the count, not the grade, said "warning" too.
     /// `disks_warning` therefore keeps counting warnings only: the two are
     /// read side by side, never one minus the other.
     #[serde(default)]
     pub disks_critical: u32,
     /// Elastic Arrays, counted BESIDE `pools_total` rather than folded into
-    /// it — a node whose only storage is an array reported zero pools, and
+    /// it - a node whose only storage is an array reported zero pools, and
     /// the two kinds of storage are answered by different tools with
     /// different vocabularies.
     ///
@@ -91,7 +91,7 @@ pub struct NodeSummary {
 }
 
 /// The capability labels of a node, from the same feature probe the
-/// Environment tab shows — the fleet column is a summary of that table, not a
+/// Environment tab shows - the fleet column is a summary of that table, not a
 /// second opinion about what is installed. Only working features are listed:
 /// a column of things the node cannot do is noise.
 fn feature_labels(env: Option<&tentaflow_protocol::tentanas::NasEnvironment>) -> Vec<String> {
@@ -117,7 +117,7 @@ fn feature_labels(env: Option<&tentaflow_protocol::tentanas::NasEnvironment>) ->
                 _ => return None,
             };
             // The version is part of the label where it decides what the node
-            // can do at all ("OpenZFS 2.3.1" — RAIDZ expansion or not).
+            // can do at all ("OpenZFS 2.3.1" - RAIDZ expansion or not).
             Some(match (f.id.as_str(), f.version.as_deref()) {
                 ("zfs", Some(v)) => format!("{label} {v}"),
                 _ => label.to_string(),
@@ -135,7 +135,7 @@ struct ArrayBytes {
     unmeasured: u32,
 }
 
-/// The branch directories of one array's DATA disks — the same paths
+/// The branch directories of one array's DATA disks - the same paths
 /// `elastic::branch_to_protocol` files its measurements under, so the fleet
 /// row and the array's own screen cannot disagree about which filesystem a
 /// branch is.
@@ -175,8 +175,8 @@ fn parse_df(text: &str) -> BTreeMap<String, (u64, u64)> {
 /// `zpool list` is its whole budget and df takes as many paths as it is
 /// given, so the node's arrays cost one more process, never one each. The
 /// privileged `ElasticInspect` the Pools tab uses is the expensive answer to
-/// the same question — a helper round trip, an elevation channel and a 30 s
-/// timeout PER ARRAY — which a row published every minute must not pay.
+/// the same question - a helper round trip, an elevation channel and a 30 s
+/// timeout PER ARRAY - which a row published every minute must not pay.
 async fn branch_usage(arrays: &[super::elastic::ElasticArrayRow]) -> BTreeMap<String, (u64, u64)> {
     let paths: Vec<String> = arrays.iter().flat_map(data_branch_paths).collect();
     if paths.is_empty() {
@@ -199,8 +199,8 @@ async fn branch_usage(arrays: &[super::elastic::ElasticArrayRow]) -> BTreeMap<St
 /// One array's (capacity, used), ALL OR NOTHING: `None` unless every data
 /// branch was measured.
 ///
-/// Capacity is the DATA branches and nothing else — parity adds no capacity
-/// and the cache is a staging area — and it is summed PER BRANCH, never off
+/// Capacity is the DATA branches and nothing else - parity adds no capacity
+/// and the cache is a staging area - and it is summed PER BRANCH, never off
 /// the union mount: MEASURED (2026-09-06, mergerfs 2.42.0) `df` on a union
 /// reports ONE branch, so a union reading would understate a three-disk array
 /// by two thirds and look plausible doing it (see `elastic::to_protocol`).
@@ -224,8 +224,8 @@ fn one_array_bytes(
     })
 }
 
-/// Sums `readings` — one entry per array, `None` for an array nobody
-/// measured — into the row's figures.
+/// Sums `readings` - one entry per array, `None` for an array nobody
+/// measured - into the row's figures.
 fn sum_arrays<'a>(readings: impl IntoIterator<Item = Option<&'a (u64, u64)>>) -> ArrayBytes {
     let mut out = ArrayBytes::default();
     for reading in readings {
@@ -240,7 +240,7 @@ fn sum_arrays<'a>(readings: impl IntoIterator<Item = Option<&'a (u64, u64)>>) ->
     out
 }
 
-/// A set of arrays measured by one `df` — the per-array rule and the sum
+/// A set of arrays measured by one `df` - the per-array rule and the sum
 /// together, which is what the measurement tests below hold to.
 #[cfg(test)]
 fn array_bytes(
@@ -258,7 +258,7 @@ fn array_bytes(
 /// Held in the process rather than published: it is per array, so per
 /// organisation, and the published row is read by every tenant. The read
 /// path (`scope_local_arrays`) picks the asking tenant's arrays out of it,
-/// which costs no `df` per request — the figures are exactly as fresh as the
+/// which costs no `df` per request - the figures are exactly as fresh as the
 /// rest of the row they are added to. Names key it because an array's name is
 /// unique on a node (its union is `/mnt/<name>`).
 fn local_array_readings() -> &'static parking_lot::RwLock<BTreeMap<String, Option<(u64, u64)>>> {
@@ -287,7 +287,7 @@ fn parse_root_datasets(text: &str) -> BTreeMap<String, (u64, u64)> {
 
 /// One `zfs list` for the root dataset of every pool on the node. Depth 0
 /// with no dataset named lists exactly the pools' roots, so this costs one
-/// process however many pools there are — the same budget as the row's one
+/// process however many pools there are - the same budget as the row's one
 /// `zpool list`.
 async fn pool_root_usage() -> BTreeMap<String, (u64, u64)> {
     match super::zfs::zfs(&["list", "-Hp", "-d", "0", "-t", "filesystem", "-o", "name,used,avail"]).await {
@@ -300,7 +300,7 @@ async fn pool_root_usage() -> BTreeMap<String, (u64, u64)> {
 }
 
 /// The pools' (capacity, used) in the node screen's unit: each pool's root
-/// dataset, `used + avail` against `used` — exactly what `pools::assemble`
+/// dataset, `used + avail` against `used` - exactly what `pools::assemble`
 /// puts into `NasPool::usable_bytes` / `used_bytes` and the n02 capacity
 /// tile sums.
 ///
@@ -356,7 +356,7 @@ pub async fn local_summary(db: &DbPool) -> NodeSummary {
         .any(|p| matches!(p.state.as_str(), "degraded" | "offline") || p.capacity_pct >= 80);
     // Shares are NOT counted here (migration 20): each belongs to one
     // organisation and this row is read by every tenant of every node, so a
-    // count — or a "warning" caused by one tenant's broken share — would tell
+    // count - or a "warning" caused by one tenant's broken share - would tell
     // the others about it. The asking tenant's own shares, and the warning a
     // share of theirs that the node cannot export deserves, are added to
     // THIS node's row at read time (`scope_local_shares`).
@@ -389,7 +389,7 @@ pub async fn local_summary(db: &DbPool) -> NodeSummary {
         // BOTH figures come from the same set, which is the point of them.
         // Capacity used to sum the node's RAW DISKS while used summed the ZFS
         // pools, so the percentage compared a pool's allocation against disks
-        // that were never in a pool — every free disk, every system disk and
+        // that were never in a pool - every free disk, every system disk and
         // every parity disk made the node look emptier than it was. What is
         // summed is the storage the node actually serves: here its ZFS pools
         // (node hardware, every tenant's to see), and at read time the asking
@@ -476,14 +476,14 @@ pub fn scope_local_alerts<'v>(nodes: &mut [NasNodeInfo], db: &DbPool, viewer: im
 }
 
 /// Adds the asking organisation's own Elastic Arrays to THIS node's row:
-/// their count, and their measured bytes on top of the pools' — the array
+/// their count, and their measured bytes on top of the pools' - the array
 /// half of the figures the published summary leaves out.
 ///
 /// The same shape as `scope_local_alerts`, for the same reason: the published
 /// row is read by every tenant of every node, so it carries node-wide figures
 /// only (pools), and only the local row can be completed, because only this
 /// node's database knows whose arrays are whose. A remote row keeps its
-/// pools-only figures — it undercounts the tenant's arrays there but never
+/// pools-only figures - it undercounts the tenant's arrays there but never
 /// reveals another tenant's. A failed read adds nothing, for the same reason.
 ///
 /// Returns whether the tenant's arrays were counted: false for a caller with
@@ -503,14 +503,14 @@ pub fn scope_local_arrays(nodes: &mut [NasNodeInfo], db: &DbPool, org_id: &str) 
 /// its SMB/NFS shares AND its iSCSI/NVMe-oF targets, counted together, and
 /// "warning" when one of them is in `error` (a share the node cannot export,
 /// or a target it cannot serve, is a node problem the fleet view has to show
-/// — for the tenant it belongs to). The Sharing tab lists both kinds and the
+/// - for the tenant it belongs to). The Sharing tab lists both kinds and the
 /// mockups count them as one figure (n01 "Share 6" = 2×SMB · 2×NFS · iSCSI ·
 /// NVMe-oF); counting shares alone left every block target out of the node
 /// card, the tab badge and the fleet total.
 ///
 /// The same shape and the same limits as `scope_local_alerts`: the published
 /// row carries no such figure at all, only the local row can be completed,
-/// and a remote row keeps 0 — it undercounts the tenant's resources there but
+/// and a remote row keeps 0 - it undercounts the tenant's resources there but
 /// never reveals another tenant's. A failed read of EITHER table leaves the
 /// row as published: half a count is not a count.
 ///
@@ -525,8 +525,8 @@ pub fn scope_local_shares(nodes: &mut [NasNodeInfo], db: &DbPool, org_id: &str) 
     true
 }
 
-/// Both per-organisation completions of THIS node's row — its arrays and its
-/// shares — and the flag that says they happened (`per_org_counted`).
+/// Both per-organisation completions of THIS node's row - its arrays and its
+/// shares - and the flag that says they happened (`per_org_counted`).
 ///
 /// WHY the flag: a scoped read that fails leaves the published figure, which
 /// is 0 for shares and arrays alike, and a 0 on the local row read exactly
@@ -580,7 +580,7 @@ fn prefixed_map(db: &DbPool, addon_id: &str, prefix: &str) -> HashMap<String, St
         .collect()
 }
 
-/// A node's name for the screen — the platform rule
+/// A node's name for the screen - the platform rule
 /// (`dispatch::app_route::node_display_name`), which every fleet surface
 /// shares with the app platform's own node lists.
 pub(crate) fn node_name(ctx: &HandlerContext, node_id: &str) -> String {
@@ -653,7 +653,7 @@ pub fn nodes(ctx: &HandlerContext, addon_id: &str) -> Vec<NasNodeInfo> {
                 armed_until: armed.clone(),
                 // Counted here, by the answering node's clock, so the browser
                 // never compares an instant with its own (MINOR 11). A peer's
-                // instant is judged by this node's clock — nodes of one mesh
+                // instant is judged by this node's clock - nodes of one mesh
                 // keep time far closer than an arbitrary browser does.
                 armed_secs_left: super::elevation::armed_secs_left(armed.as_deref()),
                 updated_at: (!s.updated_at.is_empty()).then_some(s.updated_at),
@@ -701,7 +701,7 @@ mod tests {
     }
 
     /// The header line is not a row, and a branch is found by ITS OWN path or
-    /// not at all — the unmounted branch must not inherit the root
+    /// not at all - the unmounted branch must not inherit the root
     /// filesystem's 997 GB just because df answered for `/` in its place.
     #[test]
     fn df_rows_are_keyed_by_the_mountpoint_df_answered_for() {
@@ -735,7 +735,7 @@ mod tests {
     }
 
     /// An array with no data branch recorded at all is unmeasured, not an
-    /// array of size zero — zero would read as "measured and empty".
+    /// array of size zero - zero would read as "measured and empty".
     #[test]
     fn an_array_without_data_branches_is_unmeasured() {
         let bytes = array_bytes(&[array("empty", 0, true)], &BTreeMap::new());
@@ -798,7 +798,7 @@ mod tests {
     }
 
     /// MAJOR 17: the published row carries until when mode B is armed, and a
-    /// peer's row hands it on unchanged — the front compares it with the clock.
+    /// peer's row hands it on unchanged - the front compares it with the clock.
     #[test]
     fn the_summary_carries_armed_until_to_the_fleet_row() {
         let summary = NodeSummary {
@@ -823,7 +823,7 @@ mod tests {
     }
 
     /// Critic wave 7, MINOR 11: the seconds left are counted by the node's
-    /// clock when it answers — a browser adds them to the moment it received
+    /// clock when it answers - a browser adds them to the moment it received
     /// the answer instead of comparing the instant with its own clock.
     #[test]
     fn the_seconds_left_of_an_armed_channel_are_counted_by_the_node() {
@@ -837,8 +837,8 @@ mod tests {
     }
 
     /// The published row carries pools only; THIS node's row gets the asking
-    /// tenant's own arrays added — their count, their measured bytes, and
-    /// how many of them nobody measured — and never another tenant's. A
+    /// tenant's own arrays added - their count, their measured bytes, and
+    /// how many of them nobody measured - and never another tenant's. A
     /// remote row is left exactly as it was published.
     #[test]
     fn the_local_row_adds_only_the_asking_tenants_arrays() {
@@ -916,7 +916,7 @@ mod tests {
     }
 
     /// The fleet badge of THIS node, per tenant: node-wide alerts plus the
-    /// asking organisation's own — never another tenant's — while a remote
+    /// asking organisation's own - never another tenant's - while a remote
     /// row keeps the node-wide figure it published.
     #[test]
     fn the_local_alert_badge_counts_what_the_asking_tenant_is_shown() {
@@ -963,8 +963,8 @@ mod tests {
         super::super::pools::PoolListRow { name: name.into(), size_bytes: size, alloc_bytes: alloc, ..Default::default() }
     }
 
-    /// M6: the fleet card and the node screen sum the SAME unit — the root
-    /// dataset's used + avail — so n01's "28.9 / 44.8 TiB" is n02's. zpool's
+    /// M6: the fleet card and the node screen sum the SAME unit - the root
+    /// dataset's used + avail - so n01's "28.9 / 44.8 TiB" is n02's. zpool's
     /// raw SIZE/ALLOC (parity included) must not reach either figure.
     #[test]
     fn pool_capacity_is_the_usable_figure_the_node_screen_shows() {
@@ -980,8 +980,8 @@ mod tests {
         assert_ne!(cap, pools.iter().map(|p| p.size_bytes).sum::<u64>(), "raw zpool size leaked into the fleet row");
     }
 
-    /// A pool whose root dataset was not read adds nothing — the node
-    /// screen's `root.map_or(0, …)` — and a malformed line is no reading.
+    /// A pool whose root dataset was not read adds nothing - the node
+    /// screen's `root.map_or(0, …)` - and a malformed line is no reading.
     #[test]
     fn a_pool_without_a_root_reading_adds_nothing() {
         let roots = parse_root_datasets("tank\t100\t900\nbroken\tx\t1\nshort\t5\n");
@@ -995,7 +995,7 @@ mod tests {
 
     /// The published row carries no share figure (every tenant reads it);
     /// the local row gets the asking tenant's own count and turns "warning"
-    /// only for a broken share of THAT tenant — never downgrading a worse
+    /// only for a broken share of THAT tenant - never downgrading a worse
     /// grade, and never touching a remote row.
     #[test]
     fn the_local_row_counts_only_the_callers_shares() {
@@ -1094,7 +1094,7 @@ mod tests {
 
     /// `per_org_counted` is what lets the front tell a real 0 from a figure
     /// nobody counted: true on THIS node's row only when both scoped reads
-    /// succeeded for a caller with an organisation — never on a remote row,
+    /// succeeded for a caller with an organisation - never on a remote row,
     /// never for a caller without an organisation, never after a failed read.
     #[test]
     fn the_local_row_is_counted_only_when_both_scoped_reads_succeed() {
@@ -1116,7 +1116,7 @@ mod tests {
             (nodes[0].per_org_counted, nodes[1].per_org_counted)
         };
 
-        // Both reads succeed — an organisation with nothing on this node is a
+        // Both reads succeed - an organisation with nothing on this node is a
         // counted 0, which is exactly the case the flag exists for.
         let db = pool(migrated());
         assert_eq!(counted(&db, "org-a"), (true, false));

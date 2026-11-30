@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>Platform — AI Tools registry (P3)</title>
+<head><meta charset="UTF-8"><title>Platform - AI Tools registry (P3)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"></head>
 <body>
@@ -50,15 +50,15 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>Platform — AI Tools registry (P3)</h1>
+  <h1>Platform - AI Tools registry (P3)</h1>
   <p class="lead">
     <strong>Globalna pula narzędzi AI</strong> z konkretnych addonów, kontrolowana centralnie. Każdy tool ma: addon-providera, input/output schema, required grants, risk class, confirmation policy, audit policy.
-    Chat AI w jakimkolwiek addonie ma dostęp do <strong>kontekstowej podzbioru</strong> tej puli — np. chat w widoku kontaktu dostaje narzędzia kontaktowe + crm + activity, chat globalny dostaje wszystkie read + wybrane write.
+    Chat AI w jakimkolwiek addonie ma dostęp do <strong>kontekstowej podzbioru</strong> tej puli - np. chat w widoku kontaktu dostaje narzędzia kontaktowe + crm + activity, chat globalny dostaje wszystkie read + wybrane write.
   </p>
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">P3</span><h2>AI Tools — registry (18 narzędzi z 6 addonów)</h2><div class="desc">Tylko admin · audit log na każde wywołanie · write tools wymagają confirm.</div></div>
+<div class="screen-header"><span class="num">P3</span><h2>AI Tools - registry (18 narzędzi z 6 addonów)</h2><div class="desc">Tylko admin · audit log na każde wywołanie · write tools wymagają confirm.</div></div>
 
 <div class="screen-frame">
 <div class="tf-shell">
@@ -153,8 +153,8 @@
 <tr><td><strong>crm.update_deal_from_context</strong><div class="text-xs text-3">Update deala z transkrypcji/maila</div></td><td><span class="chip accent">crm</span></td><td><span class="chip warning">act</span></td><td class="text-xs"><code>crm.deal.write</code></td><td><span class="chip">required</span></td><td><span class="chip success">full</span></td><td class="num">18</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr><td><strong>crm.move_stage</strong><div class="text-xs text-3">Zmiana fazy deala</div></td><td><span class="chip accent">crm</span></td><td><span class="chip warning">act</span></td><td class="text-xs"><code>crm.deal.write</code></td><td><span class="chip">required</span></td><td><span class="chip success">full</span></td><td class="num">28</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 
-<tr><td><strong>crm.read_deal</strong><div class="text-xs text-3">Wczytanie szczegółów deala</div></td><td><span class="chip accent">crm</span></td><td><span class="chip info">read</span></td><td class="text-xs"><code>crm.deal.read</code></td><td>—</td><td><span class="chip">summary</span></td><td class="num">847</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
-<tr><td><strong>crm.search_deals</strong><div class="text-xs text-3">Wyszukanie po nazwie/tagu</div></td><td><span class="chip accent">crm</span></td><td><span class="chip info">read</span></td><td class="text-xs"><code>crm.deal.read</code></td><td>—</td><td><span class="chip">summary</span></td><td class="num">312</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
+<tr><td><strong>crm.read_deal</strong><div class="text-xs text-3">Wczytanie szczegółów deala</div></td><td><span class="chip accent">crm</span></td><td><span class="chip info">read</span></td><td class="text-xs"><code>crm.deal.read</code></td><td>-</td><td><span class="chip">summary</span></td><td class="num">847</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
+<tr><td><strong>crm.search_deals</strong><div class="text-xs text-3">Wyszukanie po nazwie/tagu</div></td><td><span class="chip accent">crm</span></td><td><span class="chip info">read</span></td><td class="text-xs"><code>crm.deal.read</code></td><td>-</td><td><span class="chip">summary</span></td><td class="num">312</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 <tr><td><strong>crm.forecast_deal</strong><div class="text-xs text-3">Probability prediction (jawne reguły, nie ML)</div></td><td><span class="chip accent">crm</span></td><td><span class="chip">draft</span></td><td class="text-xs"><code>crm.deal.read</code></td><td><span class="chip" style="font-size:9px">1 click</span></td><td><span class="chip">summary</span></td><td class="num">88</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>
 
 <tr><td><strong>email.draft_followup</strong><div class="text-xs text-3">Draft odpowiedzi z kontekstem</div></td><td><span class="chip accent">email</span></td><td><span class="chip">draft</span></td><td class="text-xs"><code>email.read</code> + <code>email.draft</code></td><td><span class="chip">1 click</span></td><td><span class="chip">summary</span></td><td class="num">156</td><td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td></tr>

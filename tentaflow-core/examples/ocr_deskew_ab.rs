@@ -17,7 +17,7 @@ fn main() -> anyhow::Result<()> {
         .nth(1)
         .expect("usage: ocr_deskew_ab <dir-of-crop-pngs>");
 
-    // Default vision settings: deskew ON, no dump dir — the harness drives both
+    // Default vision settings: deskew ON, no dump dir - the harness drives both
     // arms explicitly via `read_ab`, so nothing else needs tuning.
     tentaflow_core::vision::settings::init(Default::default())?;
 
@@ -96,7 +96,7 @@ fn main() -> anyhow::Result<()> {
     );
     println!(
         "NOTE: 'gained' = deskew produced a valid read where stretch read nothing; \
-         'lost' = the reverse (investigate — deskew must not regress frontal plates). \
+         'lost' = the reverse (investigate - deskew must not regress frontal plates). \
          Ground-truth accuracy needs labelled captures from the live camera."
     );
     Ok(())

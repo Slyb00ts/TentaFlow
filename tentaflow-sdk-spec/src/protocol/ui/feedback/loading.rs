@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/feedback/loading.rs — Skeleton/Spinner/LoadingBar (catalog §7)
+// File: protocol/ui/feedback/loading.rs - Skeleton/Spinner/LoadingBar (catalog §7)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -27,7 +27,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0506 — Skeleton
+// 0x0506 - Skeleton
 // -----------------------------------------------------------------------------
 
 /// Loading placeholder (catalog §7 0x0506).
@@ -86,7 +86,7 @@ impl Skeleton {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0507 — Spinner
+// 0x0507 - Spinner
 // -----------------------------------------------------------------------------
 
 /// Loading spinner (catalog §7 0x0507).
@@ -138,7 +138,7 @@ impl Spinner {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0508 — LoadingBar
+// 0x0508 - LoadingBar
 // -----------------------------------------------------------------------------
 
 /// Top-of-page progress indicator (catalog §7 0x0508).

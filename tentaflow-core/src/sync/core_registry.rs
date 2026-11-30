@@ -86,7 +86,7 @@ pub enum CoreSyncResourceKind {
     VmAccessRequest,
     VmAccessDecision,
     /// M2 (PLAN-M2 §1c, K-M2-4): a topic's own config as a mesh-wide sync
-    /// resource — `create_topic` on any node must be visible everywhere,
+    /// resource - `create_topic` on any node must be visible everywhere,
     /// same as any other org-scoped config. Materialized into
     /// `bus_topics`; wave 1 (agent L) wires the real `apply_bus_topic`.
     BusTopic,
@@ -96,35 +96,35 @@ pub enum CoreSyncResourceKind {
     /// `bus_schema_subjects`, LWW by `updated_at_ms` like `BusFieldPolicy`.
     BusSchemaSubject,
     /// PLAN-F3 §7: one immutable schema version row. Materialized into
-    /// `bus_schema_versions` — insert-if-absent, never LWW-overwritten (see
+    /// `bus_schema_versions` - insert-if-absent, never LWW-overwritten (see
     /// `core_materializer::apply_bus_schema_version`'s content-hash divergence
     /// guard).
     BusSchemaVersion,
     /// M2 (PLAN-M2 §1c, K-M2-4): `PartitionAssignment` (leader/replicas/
     /// ISR/epoch) as a mesh-wide sync resource, materialized into
-    /// `bus_partition_assignments` — a MATERIALIZATION of the ledger
+    /// `bus_partition_assignments` - a MATERIALIZATION of the ledger
     /// resource, not a second source of truth (K-M2-4's whole point).
     /// `core_materializer::apply_bus_partition_assignment` (wave 1, agent
     /// L) adds the epoch/node_id tiebreak gate ON TOP of HLC-LWW that this
-    /// one resource kind needs — see that function's doc once it exists.
+    /// one resource kind needs - see that function's doc once it exists.
     BusPartitionAssignment,
     /// A cluster definition (name, strategy, failover, measured aggregates).
     /// Clusters used to travel on the ad-hoc `MESH_MSG_ROUTING_SYNC` broadcast,
     /// which reached only the peers connected at the instant of the write and
-    /// had no catch-up — a node paired later never learned the cluster existed.
+    /// had no catch-up - a node paired later never learned the cluster existed.
     Cluster,
     /// One node's membership in a cluster, including the interface and RDMA
     /// wiring the deploy path needs. Removing a member is a revocation, so it
     /// is LWW-tracked: a stale add must never resurrect it.
     ClusterMember,
-    /// An agent provider account (migration 156). The metadata only — WHICH
+    /// An agent provider account (migration 156). The metadata only - WHICH
     /// accounts exist, whose they are and who may use them. The credential is
     /// a separate resource that does not exist yet: it needs per-node
     /// re-encryption and an ACL that keeps it off nodes without an agent
     /// runtime, and a half-registered secret would replicate to every trusted
     /// node in the mesh.
     ProviderAccount,
-    /// Who may use a global account. Revocation-bearing, composite PK —
+    /// Who may use a global account. Revocation-bearing, composite PK -
     /// the same shape as `CodeWorkspaceMember`.
     ProviderAccountGrant,
     /// Whether a node may hold account credentials. An administrator's
@@ -137,7 +137,7 @@ pub enum CoreSyncResourceKind {
     /// node's identity is known); it replicates so N01 is a fleet view.
     AgentRuntimeEngine,
     /// A place the organization manages (migration 169). The building exists
-    /// for everyone, so every node has to be able to name it — a site known to
+    /// for everyone, so every node has to be able to name it - a site known to
     /// one node only would make the scene under it unaddressable elsewhere.
     MapSite,
     /// One reconstruction, including WHICH node owns its geometry. The owner
@@ -146,7 +146,7 @@ pub enum CoreSyncResourceKind {
     MapScene,
     /// Where a device's odometry frame sits inside a scene. Revocation-bearing
     /// (unassigning a device is a removal), composite PK, and written only by
-    /// the scene's owner — which is what keeps LWW from ever deciding between
+    /// the scene's owner - which is what keeps LWW from ever deciding between
     /// a human's placement and a drift correction.
     MapDevicePlacement,
     /// Organization structure (migration 180). Every one of these is a fact
@@ -200,7 +200,7 @@ pub struct CoreSyncDescriptor {
 
 impl CoreSyncDescriptor {
     /// `environment` MUST sit right after the `core/` prefix
-    /// (`core/env/{env}/org/{org_id}/{suffix}`), never in front of it — a
+    /// (`core/env/{env}/org/{org_id}/{suffix}`), never in front of it - a
     /// leading `env/{env}/core/...` segment would fall OUTSIDE
     /// `reset_partitions_with_prefix(CORE_PARTITION_PREFIX)` (`CORE_PARTITION_PREFIX
     /// = "core/"`), silently turning a core baseline reset into a no-op that
@@ -234,17 +234,17 @@ impl CoreSyncDescriptor {
     /// only (`is_bus_instance_scoped`). Same `"core/env/{env}/org/{org}/
     /// {suffix}"` shape as the shared-partition case above, with the hosting
     /// TentaBus instance appended as its own trailing segment
-    /// (`.../bus/instance/{instance_id}`) — so instance A's topics/schema/
+    /// (`.../bus/instance/{instance_id}`) - so instance A's topics/schema/
     /// assignments live in a DIFFERENT ledger partition than instance B's,
     /// where a node's replication layer can subscribe to one without the
     /// other. This reverses the doc note above `BusTopic`'s own descriptor
     /// ("partition_suffix deliberately stays the single shared 'bus'
-    /// string") — the owner decided the instance dimension is worth the
+    /// string") - the owner decided the instance dimension is worth the
     /// signature change THIS method is, rather than widening `partition_id`
     /// itself for every resource kind that never needed it.
     ///
     /// Every non-bus resource keeps calling the 3-arg `partition_id` above,
-    /// completely unchanged — this method exists purely alongside it.
+    /// completely unchanged - this method exists purely alongside it.
     pub fn bus_instance_partition_id(
         &self,
         org_id: &str,
@@ -278,7 +278,7 @@ pub fn is_bus_instance_scoped(kind: CoreSyncResourceKind) -> bool {
 }
 
 /// Recovers the hosting TentaBus instance id from a bus resource's own
-/// `resource_id`, for `kind`s `is_bus_instance_scoped` accepts — `None` for
+/// `resource_id`, for `kind`s `is_bus_instance_scoped` accepts - `None` for
 /// every other kind (the caller falls back to the shared `partition_id`) and
 /// `None` on a malformed composite id (`decode_first_segment`'s own doc: a
 /// caller that gets `None` here must never guess a partition, only fall
@@ -402,7 +402,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         retention: CoreSyncRetention::Durable,
         partition_suffix: "flows",
     },
-    // Skills registry (Harness §3.2) — replicates like flows. Node-local usage
+    // Skills registry (Harness §3.2) - replicates like flows. Node-local usage
     // stats (use_count, last_used_at) are intentionally NOT part of the synced
     // field set; see the capture builders in db/repository.rs.
     CoreSyncDescriptor {
@@ -426,7 +426,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         retention: CoreSyncRetention::Durable,
         partition_suffix: "skills",
     },
-    // Agents registry (Harness §3.3) — replicates like flows/skills. Runtime
+    // Agents registry (Harness §3.3) - replicates like flows/skills. Runtime
     // `agent_runs` are deliberately absent: like `flow_executions`, they are
     // node-local execution state and never travel through sync.
     CoreSyncDescriptor {
@@ -502,7 +502,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         partition_suffix: "addons",
     },
     // Per-subject app permission matrix rows (allow/deny/inherit). Replicated so
-    // an admin's grant made on any node applies fleet-wide — the executing node
+    // an admin's grant made on any node applies fleet-wide - the executing node
     // re-validates the caller against ITS OWN matrix, so the matrix must be
     // global (T8). Same "addons" partition as the instance so grants apply after
     // the install row. `inherit` travels as an Update (it is a stored row), a
@@ -517,7 +517,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         partition_suffix: "addons",
     },
     // Admin-set per-permission default (allow|deny) that overrides the manifest
-    // seed. The catalog itself (addon_permission_catalog) is NOT synced — every
+    // seed. The catalog itself (addon_permission_catalog) is NOT synced - every
     // node rebuilds it from the replicated manifest via sync_manifest_metadata.
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::AddonPermissionDefault,
@@ -541,7 +541,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         partition_suffix: "addons",
     },
     // External-app API keys (Tier-2 /v1 surface). Replicated so a key issued on
-    // one node verifies on every node — the verifier travels, NEVER the raw key.
+    // one node verifies on every node - the verifier travels, NEVER the raw key.
     // Node-local `last_used_at` is deliberately excluded from the synced field
     // set (same scheme as skills usage stats); the materializer preserves it on
     // UPSERT so a synced edit cannot reset a node's local usage timestamp.
@@ -595,7 +595,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     },
     // Compliance config (GDPR/RODO catalog). Seeded per-org and editable by
     // org_admin/dpo on any node, so each table is LWW. Runtime AI-audit event
-    // tables are deliberately NOT here — only the static config replicates.
+    // tables are deliberately NOT here - only the static config replicates.
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::ComplianceDataCategory,
         table_name: "compliance_data_categories",
@@ -719,7 +719,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     },
     // Vision model registry (dynamic camera-CV ONNX models). Row METADATA
     // replicates fleet-wide (LWW, admin edited) so pipelines referencing a
-    // model alias validate on every node; the model FILE does not sync — a
+    // model alias validate on every node; the model FILE does not sync - a
     // node without the ONNX serves nothing locally and inference reaches the
     // owning node through the existing mesh camera_cv forward (alias
     // resolution picks the node whose catalog advertises the model).
@@ -732,7 +732,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         retention: CoreSyncRetention::Durable,
         partition_suffix: "cameras",
     },
-    // Code Studio registry (plan §5.1) — the catalog of WHAT exists and who may
+    // Code Studio registry (plan §5.1) - the catalog of WHAT exists and who may
     // touch it, org-scoped and replicated so a workspace created on the desktop
     // is visible on the phone. Only its `node_id` may RUN it; every other node
     // renders it and says whose it is (`is_local` is computed against the local
@@ -745,19 +745,19 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     // conflict.
     //
     // NEVER add here, and the omission is a security boundary, not an oversight:
-    //   * `code_workspace_secrets` (§5.2) — key material encrypted with the
+    //   * `code_workspace_secrets` (§5.2) - key material encrypted with the
     //     PER-NODE SettingsCipher key. Replicated it would be undecryptable at
     //     the far end anyway, so shipping it would only widen the attack surface
     //     for no gain. Same decision as `addon_config`, which replicates
     //     `is_secret=0` rows only. Since migration 138 the vault is not even in
     //     this database: it lives in the Code Studio instance's content DB
     //     (`code_studio::db`), which the sync engine never opens.
-    //   * `session_assertion_jti` (§12.1) — a replay guard is meaningful only on
+    //   * `session_assertion_jti` (§12.1) - a replay guard is meaningful only on
     //     the node that verifies the assertion.
     //   * everything in `workspace.db` (sessions, events, operations, patch sets)
-    //     — owner-node runtime; remote access is `RemoteProxy` over the mesh
+    //     - owner-node runtime; remote access is `RemoteProxy` over the mesh
     //     (§3, §12), not replication.
-    //   * `code_workspace_saga_steps` — the provisioning run state of ONE node's
+    //   * `code_workspace_saga_steps` - the provisioning run state of ONE node's
     //     saga. No other node can resume, retry or compensate it, and the durable
     //     outcome a remote UI needs (`status` + `status_detail`) already travels
     //     on the workspace row. Same class as `flow_executions` / `agent_runs`,
@@ -802,7 +802,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     // AUTOINCREMENT`: two nodes hand the same rowid to different rows, so a
     // rowid-keyed resource would make one node's `net_egress` grant overwrite
     // another's `git_push` grant. Nothing reads or writes an allowlist row by
-    // `id` — every query in Code Studio already keys on the triple.
+    // `id` - every query in Code Studio already keys on the triple.
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::CodeWorkspaceAllowlist,
         table_name: "code_workspace_allowlist",
@@ -825,7 +825,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     //
     // `primary_key_column` is the replicated identity, and the arms in
     // `sync/tentavm_registry.rs` derive both the resource id and the WHERE clause
-    // from it — `registry_primary_keys_match_the_schema` checks every one of them
+    // from it - `registry_primary_keys_match_the_schema` checks every one of them
     // against the PRIMARY KEY the migration actually created.
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::VmHost,
@@ -1008,14 +1008,14 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         partition_suffix: "tentavm",
     },
     // M2 (PLAN-M2 §1c): both bus resources share the "bus" partition
-    // suffix — a topic's assignments must always be ordered after the
+    // suffix - a topic's assignments must always be ordered after the
     // topic's own config, which one shared partition guarantees the same
     // way `code-studio`'s satellite rows are ordered after their
     // workspace above.
     //
     // plan-app-platform §1.5/W3: `instance_id` leads every bus
     // `primary_key_column` below, matching the five core tables' PKs
-    // (migrations 141-144) — TentaBus is a multi-instance native app, and
+    // (migrations 141-144) - TentaBus is a multi-instance native app, and
     // an instance-keyed row's identity is incomplete without it.
     // `partition_suffix` deliberately STAYS the single shared `"bus"` string
     // (no instance dimension): `CoreSyncDescriptor::partition_id` takes
@@ -1023,7 +1023,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     // adding one would change a signature every core resource shares for a
     // benefit only TentaBus needs. Consequence, stated plainly: every
     // TentaBus instance's bus metadata for one org/environment shares ONE
-    // ledger partition (`core/env/{env}/org/{org}/bus`) — a baseline reset
+    // ledger partition (`core/env/{env}/org/{org}/bus`) - a baseline reset
     // of that partition resets every instance's bus metadata together, and
     // the "assignments ordered after their topic" guarantee this shared
     // suffix exists for still holds across instances, because an
@@ -1050,7 +1050,7 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
         partition_suffix: "bus",
     },
     // SUM/tentabus/POLITYKI-POL.md (01.09.2026): same "bus" partition suffix
-    // as the other two bus resources above, for the same reason —
+    // as the other two bus resources above, for the same reason -
     // ordering matters relative to a topic's own config existing locally.
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::BusFieldPolicy,
@@ -1112,14 +1112,14 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     // travels on the same ordered stream.
     //
     // NEVER add here, and each omission is a decision:
-    //   * `provider_account_credentials` — the material is sealed with the
+    //   * `provider_account_credentials` - the material is sealed with the
     //     PER-NODE SettingsCipher key, so it can only travel decrypted with
     //     the receiver re-encrypting (the `SharedSettingSecret` model), and it
     //     must reach ONLY the nodes flagged `receives_accounts`. Both halves
     //     land together or not at all;
-    //   * `provider_account_sessions` — runtime state, like `flow_executions`;
+    //   * `provider_account_sessions` - runtime state, like `flow_executions`;
     //     a remote account's sessions are read from the node running them;
-    //   * `provider_account_node_state` — what THIS node measured about its own
+    //   * `provider_account_node_state` - what THIS node measured about its own
     //     copy of a credential. A replicated `applied_revision` would claim a
     //     materialization that never happened locally.
     CoreSyncDescriptor {
@@ -1165,10 +1165,10 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     // prerequisite travels on the same ordered stream.
     //
     // NEVER add here, and each omission is a decision:
-    //   * `map_chunks` — an INDEX of files on the owner's disk. The bytes are
+    //   * `map_chunks` - an INDEX of files on the owner's disk. The bytes are
     //     pulled on demand (§6.2); replicating the index alone would promise
     //     geometry the receiver cannot open;
-    //   * `map_device_sessions` — node-local runtime state whose
+    //   * `map_device_sessions` - node-local runtime state whose
     //     `clock_offset_us` is measured against THIS node's clock, like
     //     `flow_executions`.
     CoreSyncDescriptor {
@@ -1306,10 +1306,10 @@ pub const CORE_SYNC_DESCRIPTORS: &[CoreSyncDescriptor] = &[
     // One partition, so an assignment is ordered after the policy it names.
     //
     // NEVER add here, and each omission is a decision:
-    //   * `sla_breaches` — what THIS node measured against a policy; limits are
+    //   * `sla_breaches` - what THIS node measured against a policy; limits are
     //     counted per node, so a replicated breach would describe traffic the
     //     receiver never saw;
-    //   * `sla_samples` — per-minute node-local measurements, like
+    //   * `sla_samples` - per-minute node-local measurements, like
     //     `bus_lag_samples`.
     CoreSyncDescriptor {
         kind: CoreSyncResourceKind::SlaPolicy,
@@ -1527,7 +1527,7 @@ mod tests {
             .unwrap()
                 > 0
         };
-        // §5.2 — key material encrypted with the per-node SettingsCipher key —
+        // §5.2 - key material encrypted with the per-node SettingsCipher key -
         // and the provisioning run state of one node's saga, both in the Code
         // Studio instance's content DB (`code_studio::db`).
         for table in ["code_workspace_secrets", "code_workspace_saga_steps"] {
@@ -1544,7 +1544,7 @@ mod tests {
         // main database because assertion verification has no instance in hand.
         assert!(in_main_db("session_assertion_jti"));
         assert!(!is_core_sync_table("session_assertion_jti"));
-        // §5.3 — owner-node runtime (`workspace.db`), reached over the mesh.
+        // §5.3 - owner-node runtime (`workspace.db`), reached over the mesh.
         for table in [
             "sessions",
             "events",
@@ -1564,8 +1564,8 @@ mod tests {
     /// The partition matters more than it looks. A satellite cannot be ordered
     /// before its machine and a machine cannot be ordered before its host, and
     /// `DeferredOrdering` is only a useful retry hint while the prerequisite
-    /// travels on the same ordered stream. Splitting these across partitions —
-    /// per environment, say — would put the two halves of one registry on
+    /// travels on the same ordered stream. Splitting these across partitions -
+    /// per environment, say - would put the two halves of one registry on
     /// different streams and turn every out-of-order arrival into a race.
     #[test]
     fn registry_contains_the_tentavm_tables() {
@@ -1635,7 +1635,7 @@ mod tests {
 
     /// Plan §6.1: "baseline nie zawiera tabel aplikacji". A joining node gets the
     /// platform's identity and RBAC in the snapshot and the application registry
-    /// through the permission-epoch backfill — putting an app's tables in the
+    /// through the permission-epoch backfill - putting an app's tables in the
     /// baseline would make every app's schema part of the join protocol.
     #[test]
     fn the_baseline_carries_no_application_tables() {
@@ -1648,7 +1648,7 @@ mod tests {
     }
 
     /// The shared map: three metadata tables in one partition. The two that
-    /// are NOT here are the point of the test — the chunk index (an index of
+    /// are NOT here are the point of the test - the chunk index (an index of
     /// files on the owner's disk) and the device sessions (node-local, with a
     /// clock offset measured against this node's clock).
     #[test]
@@ -1714,7 +1714,7 @@ mod tests {
 
     /// The provider-account registry: four metadata tables, one partition,
     /// org scope. The three tables that are NOT here are the point of the
-    /// test — the secret, the sessions and the per-node state.
+    /// test - the secret, the sessions and the per-node state.
     #[test]
     fn registry_contains_the_provider_account_tables() {
         for (table, resource_type, primary_key) in [
@@ -1798,7 +1798,7 @@ mod tests {
     }
 
     /// The environment segment sits AFTER the `core/` prefix (`core/env/{env}/
-    /// org/...`), never before it — `reset_core_partitions` wipes by matching
+    /// org/...`), never before it - `reset_core_partitions` wipes by matching
     /// the `core/` prefix (`CORE_PARTITION_PREFIX`), so a leading `env/{env}/
     /// core/...` segment would silently escape the wipe (ZADANIA.md Z12
     /// pitfall #5, coordinator's binding decision after the delta review).
@@ -1817,7 +1817,7 @@ mod tests {
                 .as_str(),
             "core/env/test/org/org-default/flows"
         );
-        // `CORE_PARTITION_PREFIX` itself ("core/") — asserted as a literal so
+        // `CORE_PARTITION_PREFIX` itself ("core/") - asserted as a literal so
         // this test does not depend on importing it from `sync::ledger`.
         assert!(flow
             .partition_id("org-default", None, NodeEnvironment::Prod)
@@ -1900,7 +1900,7 @@ mod tests {
             );
         }
         // A coincidentally bus-shaped resource_id on a NON-bus kind must
-        // still fall through to the shared partition — `is_bus_instance_
+        // still fall through to the shared partition - `is_bus_instance_
         // scoped` gates on `kind`, never on what the string looks like.
         assert_eq!(
             bus_instance_id_from_resource_id(CoreSyncResourceKind::Flow, &resource_id),

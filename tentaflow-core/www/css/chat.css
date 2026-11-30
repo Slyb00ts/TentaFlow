@@ -1,6 +1,6 @@
 /* =============================================================================
    File: css/chat.css
-   Purpose: Chat screen (text mode) — conversation list, the three-cell top bar,
+   Purpose: Chat screen (text mode) - conversation list, the three-cell top bar,
             messages, composer and the empty state. Audio mode
             lives in chat-audio.css. Layout follows the width of the screen
             itself (container queries on .chat-cq), not the viewport, so it holds

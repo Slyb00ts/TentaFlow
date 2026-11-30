@@ -1,9 +1,9 @@
 // =============================================================================
-// File: services/event_recorder.rs — per-vehicle event recording
+// File: services/event_recorder.rs - per-vehicle event recording
 // =============================================================================
 //
 // Operator requirement: "Potrzebujemy nagrania zawsze jak pojawia się nowy
-// samochód i aż odjedzie" — whenever a vehicle appears at a camera, record
+// samochód i aż odjedzie" - whenever a vehicle appears at a camera, record
 // video until the scene empties.
 //
 // One background task per LOCAL camera, spawned lazily from the
@@ -24,12 +24,12 @@
 // Pre-roll: while EMPTY the task keeps the hub subscription alive and holds
 // the last `event_preroll_secs` of media segments in a ring buffer, so the
 // vehicle is on tape from BEFORE its first detection. Fragments are 200 ms of
-// passthrough H.264 — the buffer costs ~`preroll × bitrate` RAM per camera and
+// passthrough H.264 - the buffer costs ~`preroll × bitrate` RAM per camera and
 // zero transcode CPU. `event_preroll_secs = 0` subscribes only for the
 // duration of a recording (Branch B detaches between events).
 //
 // Camera scope: the recorder handles every camera whose VIDEO is reachable on
-// this node — core-owned sessions and Stage-B vision-worker cameras alike
+// this node - core-owned sessions and Stage-B vision-worker cameras alike
 // (worker detections are republished on the core detection bus and worker
 // video is relayed through the same `camera:<id>` hub factories). Cameras that
 // live on ANOTHER mesh node are excluded by the node-local `cameras` table
@@ -37,7 +37,7 @@
 //
 // All knobs live in the `[vision]` config section (`event_recording`,
 // `event_stop_hysteresis_secs`, `event_preroll_secs`,
-// `event_max_duration_secs`) — deliberately NO environment variables.
+// `event_max_duration_secs`) - deliberately NO environment variables.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -86,14 +86,14 @@ fn handled() -> &'static Mutex<HashSet<String>> {
 
 /// Hook called by `detection_bus::publish_detections` for EVERY analysis
 /// frame (empty ones included, so the pre-roll buffer is warm before the
-/// first vehicle). Must stay cheap — it runs per frame per camera: one config
+/// first vehicle). Must stay cheap - it runs per frame per camera: one config
 /// read plus one hash-set probe on the hot path.
 pub fn on_detections_published(camera_id: &str) {
     if !crate::vision::settings::get().event_recording {
         return;
     }
     // Vision WORKER processes run this same publish path for their local bus
-    // but never initialize the core DB pool — recording (catalog rows, camera
+    // but never initialize the core DB pool - recording (catalog rows, camera
     // identity) is the core's job, which sees the same detections republished
     // by the fleet link. The pool gate keeps workers (and early core boot,
     // which self-heals on the next frame) out without per-frame task churn.
@@ -120,7 +120,7 @@ pub fn on_detections_published(camera_id: &str) {
     rt.spawn(async move {
         let respawnable = run_recorder(&camera_id).await;
         // A camera that is not node-local can never become recordable under
-        // this id — keep it marked so remote/mesh detections stop probing the
+        // this id - keep it marked so remote/mesh detections stop probing the
         // DB per frame. Idle exits DO unmark so a later frame respawns.
         if respawnable {
             handled()
@@ -199,7 +199,7 @@ struct TextVote {
 ///
 /// Confidence is DISABLED (0.0): the plate-OCR model's per-char softmax is
 /// near-uniform, so its mean confidence sits at ~0.05 even for a plate read
-/// identically thousands of times at 99%+ agreement — gating on it marked every
+/// identically thousands of times at 99%+ agreement - gating on it marked every
 /// real plate `unreadable`. The trustworthy signal is AGREEMENT (a consistent
 /// read across the event), so we report the agreement-majority winner and never
 /// suppress a confidently-agreed plate. A tiny agreement floor still drops pure
@@ -246,7 +246,7 @@ struct VehicleMeta {
     /// class → best (highest-confidence) full-frame thumbnail seen for that
     /// class: the snapshot ref plus the confidence that backs it.
     best_thumb: BTreeMap<String, (String, f32)>,
-    /// Running sum of detection box CENTER-X (0..1) and its count — the mean is
+    /// Running sum of detection box CENTER-X (0..1) and its count - the mean is
     /// the bucket's horizontal position, used to cluster track fragments into
     /// physical lanes (see [`EventMeta::consolidated`]).
     cx_sum: f64,
@@ -282,7 +282,7 @@ const LANE_SPLIT_GAP: f64 = 0.20;
 /// as `"<label> <state>"` (e.g. `"nalepka_3 czysta"`, `"znak_srodowiskowy
 /// uszkodzona"`), so the LAST whitespace token is the condition and everything
 /// before it is the label. A bare single-token flag (`"uszkodzona"`, `"ok"`)
-/// has no separate label — it is voted under itself as both.
+/// has no separate label - it is voted under itself as both.
 fn split_stan(raw: &str) -> (String, String) {
     let raw = raw.trim();
     match raw.rsplit_once(char::is_whitespace) {
@@ -295,7 +295,7 @@ fn split_stan(raw: &str) -> (String, String) {
 
 impl VehicleMeta {
     /// Folds ONE detection (already routed to this vehicle) into the tally. This
-    /// is the exact per-detection logic the old scene-wide `absorb` ran — the
+    /// is the exact per-detection logic the old scene-wide `absorb` ran - the
     /// per-truck split only changed WHICH `VehicleMeta` a detection lands in.
     fn absorb_one(&mut self, d: &Detection) {
         *self.classes.entry(d.klasa.clone()).or_insert(0) += 1;
@@ -352,7 +352,7 @@ impl VehicleMeta {
                 } else {
                     (sticker.to_string(), s.to_string())
                 };
-                // The plate and ADR placard are NOT stickers — they surface as
+                // The plate and ADR placard are NOT stickers - they surface as
                 // their own Rejestracja/ADR columns, so their condition never
                 // pollutes the "Nalepki" list.
                 if label == CLASS_PLATE || label == CLASS_ADR {
@@ -421,7 +421,7 @@ impl VehicleMeta {
 
     /// Confidence+agreement gate over one class's votes: winner = heaviest
     /// variant, agreement = winner_weight / total_weight, reported only when the
-    /// winner's mean confidence and agreement clear the floors — otherwise the
+    /// winner's mean confidence and agreement clear the floors - otherwise the
     /// class is `unreadable`.
     fn winner(votes: &BTreeMap<String, TextVote>) -> TextWinner {
         let counts: BTreeMap<String, u64> =
@@ -481,7 +481,7 @@ impl VehicleMeta {
         }
     }
 
-    /// Folds another bucket's tallies into this one — consolidating track-fragment
+    /// Folds another bucket's tallies into this one - consolidating track-fragment
     /// buckets that resolve to the SAME physical truck (see [`EventMeta::consolidated`]).
     fn merge_from(&mut self, other: &VehicleMeta) {
         for (k, c) in &other.classes {
@@ -539,7 +539,7 @@ impl EventMeta {
 
     /// Consolidates track-fragment buckets into PHYSICAL vehicles by LANE. One
     /// truck driving in, stopping, and leaving is re-acquired by the IOU tracker
-    /// under dozens of `vehicle_id`s — but it stays in ITS lane, so all its
+    /// under dozens of `vehicle_id`s - but it stays in ITS lane, so all its
     /// fragments share a horizontal position. The scene has at most two vehicles
     /// (two adjacent entry lanes side by side), so we cluster buckets by mean
     /// center-x into AT MOST TWO lanes: sort by position, split at the single
@@ -595,7 +595,7 @@ impl EventMeta {
     /// The PRIMARY vehicle (post-consolidation): the physical truck with the most
     /// detection frames (ties → smallest id). Its plate/ADR/thumb feed the scalar
     /// DB columns so the panel row + search stay working with NO migration.
-    /// `vehicle_id = 0` (unassigned) only wins when it is the ONLY bucket — a real
+    /// `vehicle_id = 0` (unassigned) only wins when it is the ONLY bucket - a real
     /// (non-zero) vehicle always outranks it at equal frames. `None` for an empty
     /// event.
     fn primary(&self) -> Option<(u32, VehicleMeta)> {
@@ -643,7 +643,7 @@ impl EventMeta {
     }
 
     /// Serialize the summary for one finalized file. Keeps the historical
-    /// top-level `classes`/`texts`/`stany`/`tracks`/`detection_frames` — for a
+    /// top-level `classes`/`texts`/`stany`/`tracks`/`detection_frames` - for a
     /// single vehicle those equal that vehicle, so ONE-truck JSON stays
     /// byte-identical there; multi-truck top-level fields are the UNION across
     /// vehicles. The new `vehicles[]` array carries the per-truck breakdown the
@@ -653,7 +653,7 @@ impl EventMeta {
         // Consolidate track fragments into physical trucks BEFORE serializing, so
         // the panel shows one entry per real truck (not one per re-acquisition).
         let vehicles_map = self.consolidated();
-        // Top-level aggregate (union across vehicles) — back-compat shape.
+        // Top-level aggregate (union across vehicles) - back-compat shape.
         let mut classes: BTreeMap<String, u64> = BTreeMap::new();
         let mut texts_merged: BTreeMap<String, BTreeMap<String, TextVote>> = BTreeMap::new();
         let mut stany_merged: BTreeMap<String, BTreeMap<String, u64>> = BTreeMap::new();
@@ -695,7 +695,7 @@ impl EventMeta {
             })
             .collect();
 
-        // Per-vehicle breakdown — one object per CONSOLIDATED truck (unassigned
+        // Per-vehicle breakdown - one object per CONSOLIDATED truck (unassigned
         // bucket 0 included for completeness; the panel prefers non-zero vehicles).
         let vehicles: Vec<serde_json::Value> = vehicles_map
             .iter()
@@ -737,7 +737,7 @@ impl EventMeta {
 
 /// Four-CC of the first top-level box in a publisher chunk. Media chunks start
 /// with `moof`; a mid-stream `ftyp` means the camera pipeline rebuilt and a
-/// NEW init segment (new PTS axis) follows — appending across that boundary
+/// NEW init segment (new PTS axis) follows - appending across that boundary
 /// would corrupt the file, so the recorder rotates on it.
 fn fmp4_box_kind(chunk: &[u8]) -> Option<[u8; 4]> {
     if chunk.len() < 8 {
@@ -774,7 +774,7 @@ impl PrerollBuffer {
         self.bytes = 0;
     }
 
-    /// Age of the oldest buffered fragment — the pre-roll actually achieved.
+    /// Age of the oldest buffered fragment - the pre-roll actually achieved.
     fn span(&self, now: Instant) -> Duration {
         self.segments
             .front()
@@ -892,7 +892,7 @@ fn now_unix_ms() -> u64 {
 // -----------------------------------------------------------------------------
 
 /// `(owner_addon_id, org_id, retention_class)` of the local camera. `None` =
-/// not a local camera (mesh-remote or already removed) — the recorder exits.
+/// not a local camera (mesh-remote or already removed) - the recorder exits.
 async fn camera_identity(camera_id: &str) -> Option<(String, String, String)> {
     let id = camera_id.to_string();
     tokio::task::spawn_blocking(move || {
@@ -913,7 +913,7 @@ async fn camera_identity(camera_id: &str) -> Option<(String, String, String)> {
 /// Catalog the finalized file. Attribution goes to the camera's OWNING addon
 /// so the recording shows up in the exact same dashboard surfaces (addon
 /// storage stats, signed-URL playback) as addon-saved segments. On a DB
-/// failure the file is purged — same compensation as the host-function path.
+/// failure the file is purged - same compensation as the host-function path.
 #[allow(clippy::too_many_arguments)]
 async fn insert_event_row(
     camera_id: &str,
@@ -1007,7 +1007,7 @@ struct VideoStream {
 enum VideoEvent {
     /// A media segment (starts with `moof`, or a stray forwardable box).
     Media(Bytes),
-    /// A new init segment was sealed — the PTS axis reset (pipeline rebuild);
+    /// A new init segment was sealed - the PTS axis reset (pipeline rebuild);
     /// any open file must rotate before the carried media segment (the
     /// sealing `moof` chunk, first of the new axis) is written.
     InitReset(Bytes),
@@ -1071,7 +1071,7 @@ impl VideoStream {
 /// Returns whether the publish hook may respawn a recorder for this camera
 /// later (`false` = permanently out of scope on this node).
 async fn run_recorder(camera_id: &str) -> bool {
-    // The id becomes a filesystem path component — same containment rule as
+    // The id becomes a filesystem path component - same containment rule as
     // every other recording entry point. Real ids (`cam_<uuid>`) always pass;
     // this shields against synthetic bus publishers with hostile ids.
     if validate_camera_id(camera_id).is_err() {
@@ -1118,7 +1118,7 @@ async fn run_recorder(camera_id: &str) -> bool {
 
     loop {
         // Keep the pre-roll subscription warm while idle (only when a pre-roll
-        // window is configured — otherwise Branch B attaches per event).
+        // window is configured - otherwise Branch B attaches per event).
         let want_video = !preroll.is_zero() || sm.recording();
         if want_video && video.is_none() && Instant::now() >= video_retry_at {
             video = VideoStream::subscribe(camera_id).await;
@@ -1236,7 +1236,7 @@ async fn handle_detections(
     // the zone, an RF-DETR false-positive), so "scene empty" never arrived and the
     // force-cut file had no finalised MP4 header → unplayable.
     //
-    // `msg.motion` is directional optical flow inside the zone — robust to
+    // `msg.motion` is directional optical flow inside the zone - robust to
     // weather/lighting/flicker because it keys on coherent movement, not
     // brightness. The vehicle detector misses tankers that fill the frame, so we
     // do NOT require a vehicle box.
@@ -1346,7 +1346,7 @@ async fn handle_video_chunk(
         VideoEvent::Absorbed => return,
         VideoEvent::InitReset(seg) => {
             // New PTS axis: the buffered pre-roll belongs to the old axis and
-            // an open file cannot span the boundary — rotate onto the new
+            // an open file cannot span the boundary - rotate onto the new
             // init, then write the carried first segment of the new axis.
             ring.clear();
             if sm.recording() && file.is_some() {
@@ -1376,7 +1376,7 @@ async fn handle_video_chunk(
 
 /// Finalize the open file and immediately continue the SAME event in a fresh
 /// file (max-duration rotation or a pipeline-rebuild init reset). On any
-/// failure the event simply ends — the next detection re-triggers cleanly.
+/// failure the event simply ends - the next detection re-triggers cleanly.
 async fn rotate_file(
     camera_id: &str,
     identity: &(String, String, String),
@@ -1416,7 +1416,7 @@ async fn finalize_and_catalog(
         file.discard().await;
         debug!(
             camera_id,
-            "[event_recorder] event had no vehicle content — clip discarded (not cataloged)"
+            "[event_recorder] event had no vehicle content - clip discarded (not cataloged)"
         );
         return;
     }
@@ -1431,7 +1431,7 @@ async fn finalize_and_catalog(
             let (plate_text, adr_text) = meta.winner_texts();
             // One representative truck thumbnail per event; carried in the
             // repurposed `plate_thumb_ref` column (the old per-class `adr_thumb`
-            // is no longer populated — the list shows a single photo).
+            // is no longer populated - the list shows a single photo).
             let event_thumb = meta.event_thumb();
             insert_event_row(
                 camera_id,
@@ -1486,7 +1486,7 @@ mod tests {
         }
     }
 
-    /// Like `det` but stamped with an explicit `vehicle_id` — for the per-truck
+    /// Like `det` but stamped with an explicit `vehicle_id` - for the per-truck
     /// routing tests.
     fn det_veh(klasa: &str, tekst: Option<&str>, track_id: u32, vehicle_id: u32) -> Detection {
         let mut d = det(klasa, tekst, &[], track_id);
@@ -1514,14 +1514,14 @@ mod tests {
     #[test]
     fn event_meta_two_trucks_do_not_mix() {
         let mut meta = EventMeta::default();
-        // Truck 1 (left lane, cx≈0.25) — plate + ADR, seen in 3 frames.
+        // Truck 1 (left lane, cx≈0.25) - plate + ADR, seen in 3 frames.
         for _ in 0..3 {
             meta.absorb(&[
                 det_veh_at(CLASS_PLATE, Some("WGM11111"), 10, 1, 0.25),
                 det_veh_at(CLASS_ADR, Some("30/1202"), 11, 1, 0.25),
             ]);
         }
-        // Truck 2 (right lane, cx≈0.75) — a DIFFERENT plate, seen in 1 frame.
+        // Truck 2 (right lane, cx≈0.75) - a DIFFERENT plate, seen in 1 frame.
         meta.absorb(&[det_veh_at(CLASS_PLATE, Some("KR22222"), 20, 2, 0.75)]);
 
         let v: serde_json::Value =
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(t1["adr"], "30/1202");
         assert_eq!(t1["detection_frames"], 3);
         let t2 = vehicles.iter().find(|x| x["plate"] == "KR22222").unwrap();
-        assert!(t2["adr"].is_null(), "truck 2 has no ADR — not truck 1's");
+        assert!(t2["adr"].is_null(), "truck 2 has no ADR - not truck 1's");
         assert_eq!(t2["detection_frames"], 1);
 
         // Scalar columns = the PRIMARY vehicle (truck 1, more frames).
@@ -1543,7 +1543,7 @@ mod tests {
     }
 
     /// Track fragmentation: ONE truck driving in / stopping / leaving is
-    /// re-acquired by the IOU tracker under dozens of `vehicle_id`s — but it stays
+    /// re-acquired by the IOU tracker under dozens of `vehicle_id`s - but it stays
     /// in its lane, so ALL fragments share a horizontal position and MUST collapse
     /// to a single vehicle (else the panel shows "50 vehicles" for one truck).
     #[test]
@@ -1672,8 +1672,8 @@ mod tests {
     /// Gate semantics after the confidence floor was disabled (0.0) and the
     /// AGREEMENT floor (0.34) became the sole trust signal, because the plate-OCR
     /// softmax is near-uniform. A consistent majority read (4/7 = 0.57 agreement)
-    /// at NEAR-ZERO per-char confidence must now be REPORTED — never suppressed by
-    /// the broken confidence — mirroring a plate read the same way thousands of
+    /// at NEAR-ZERO per-char confidence must now be REPORTED - never suppressed by
+    /// the broken confidence - mirroring a plate read the same way thousands of
     /// times in the field.
     #[test]
     fn event_meta_reports_agreement_majority_at_low_confidence() {
@@ -1697,7 +1697,7 @@ mod tests {
         assert_eq!(plate["votes"]["M88901"], 4);
     }
 
-    /// Pure scatter — every frame a DIFFERENT string — stays `unreadable`: no
+    /// Pure scatter - every frame a DIFFERENT string - stays `unreadable`: no
     /// variant clears the agreement floor, so the recorder reports nothing rather
     /// than a fabricated plate.
     #[test]
@@ -1721,7 +1721,7 @@ mod tests {
     }
 
     /// A single high-confidence, valid read is reported immediately (agreement
-    /// 1.0) — the gate must not require many frames.
+    /// 1.0) - the gate must not require many frames.
     #[test]
     fn event_meta_single_confident_read_is_reported() {
         let mut meta = EventMeta::default();
@@ -1868,7 +1868,7 @@ mod tests {
         // znak_srodowiskowy is uszkodzona in the only frame it appears.
         meta.absorb(&[det("nalepka", None, &["znak_srodowiskowy uszkodzona"], 2)]);
         // A bare single-token state ("ok") has no separate label, so it is keyed
-        // under the detection CLASS ("pojazd") — the sticker it belongs to (per
+        // under the detection CLASS ("pojazd") - the sticker it belongs to (per
         // the per-class aggregation).
         meta.absorb(&[det("pojazd", None, &["ok"], 3)]);
 

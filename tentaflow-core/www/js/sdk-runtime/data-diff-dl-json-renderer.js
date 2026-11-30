@@ -1,12 +1,12 @@
 // =============================================================================
 // Plik: sdk-runtime/data-diff-dl-json-renderer.js
 // Opis: Renderery Diff (0x021F), DataDefinitionList (0x0221), JsonViewer
-// (0x0222) — chunk 3.3d-14.
+// (0x0222) - chunk 3.3d-14.
 //
 // Diff: dwa BindRef-y do before/after text przez StatePath. Renderuje
 // LCS-based line diff (split/inline/unified variants). word_wrap +
 // show_line_numbers konfiguracyjne. language opcjonalny (przekazany jako
-// data-attr; bez kolorowania składni — to robi dedykowany syntax-highlight
+// data-attr; bez kolorowania składni - to robi dedykowany syntax-highlight
 // addon).
 //
 // DataDefinitionList: <dl> z parą term/definition per item. Layout
@@ -147,7 +147,7 @@ function renderDiff(component, ctx) {
       grid.appendChild(rightCol);
       wrapper.appendChild(grid);
     } else {
-      // inline / unified — różnica głównie wizualna (CSS).
+      // inline / unified - różnica głównie wizualna (CSS).
       const list = document.createElement('div');
       list.classList.add('tf-diff__lines');
       let lnBefore = 0, lnAfter = 0;
@@ -302,7 +302,7 @@ function renderJsonViewer(component, ctx) {
   treeRoot.classList.add('tf-json-viewer__tree');
   wrapper.appendChild(treeRoot);
 
-  // Persistent collapsed state per-node-path — kept across rebuilds tak
+  // Persistent collapsed state per-node-path - kept across rebuilds tak
   // długo jak ścieżka istnieje. Key: ścieżka jako string "a.b.0.c".
   const collapsedState = new Map();
 

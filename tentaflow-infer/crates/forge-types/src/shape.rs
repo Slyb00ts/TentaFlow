@@ -1,4 +1,4 @@
-// ===== File: shape.rs — tensor shapes with row-major strides =====
+// ===== File: shape.rs - tensor shapes with row-major strides =====
 
 use serde::{Deserialize, Serialize};
 
@@ -53,7 +53,7 @@ impl std::fmt::Display for Shape {
 ///
 /// Mieszkają tu, a nie przy modelu, bo potrzebują ich OBIE strony granicy
 /// sprzętowej: model, żeby opisać kolejność operacji, i wykonawca, żeby
-/// wymiarować bufory. Gdyby leżały wyżej, wykonawca musiałby sięgnąć w górę —
+/// wymiarować bufory. Gdyby leżały wyżej, wykonawca musiałby sięgnąć w górę -
 /// czego układ zależności zabrania i słusznie.
 ///
 /// Nie ma tu rozmiaru grupy kwantyzacji. To NIE jest własność architektury,
@@ -75,12 +75,12 @@ pub struct DenseShape {
     ///
     /// Equal to `head_dim` for every architecture that rotates a whole head,
     /// which is most of them. Qwen3.6 turns 64 of each 256 and passes the rest
-    /// through — and the pairing changes with it, since a partial rotary pairs
+    /// through - and the pairing changes with it, since a partial rotary pairs
     /// dimension `j` with `j + rot/2` rather than with `j + head_dim/2`.
     ///
     /// It lives in the shape rather than on `Op::Rope` deliberately. It is one
     /// number for the whole model, so a per-operation field would let Q and K
-    /// disagree — and rotating a query and its key by different amounts is not
+    /// disagree - and rotating a query and its key by different amounts is not
     /// a crash, it is a model that answers about the wrong position.
     pub rope_rot: u32,
 }
@@ -90,7 +90,7 @@ impl DenseShape {
         self.kv_heads * self.head_dim
     }
 
-    /// The width of Q and of the attention output — heads times head width.
+    /// The width of Q and of the attention output - heads times head width.
     ///
     /// This is NOT `hidden`, although llama and Bielik make them equal.
     /// Qwen3-MoE has 32 heads of 128 against a hidden of 2048, so its Q

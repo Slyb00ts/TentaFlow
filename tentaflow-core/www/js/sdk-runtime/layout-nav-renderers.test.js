@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/layout-nav-renderers.test.js
-// Opis: NavTabs (0x010C) tests — renderer output is the <tf-tabs> + <tf-tab>
+// Opis: NavTabs (0x010C) tests - renderer output is the <tf-tabs> + <tf-tab>
 // dashboard web components.
 // =============================================================================
 
@@ -395,7 +395,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

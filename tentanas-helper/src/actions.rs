@@ -1,8 +1,8 @@
 // =============================================================================
-// File: tentanas-helper/src/actions.rs — the builtin catalog entries, i.e. the
+// File: tentanas-helper/src/actions.rs - the builtin catalog entries, i.e. the
 // ones the root-side wrapper performs ITSELF instead of exec'ing one program.
 //
-// WHY: writing a service config is not a command, it is a transaction —
+// WHY: writing a service config is not a command, it is a transaction -
 // validate the candidate, write it next to the target, let the service's own
 // parser judge it, rename it into place, reload, verify, and put the previous
 // content back when any of that fails. Splitting that into several sudo calls
@@ -141,7 +141,7 @@ impl Exit {
 }
 
 /// Runs a tool with a sanitized environment and captures both streams. Nothing
-/// from the caller's environment reaches it — same rule as the exec path.
+/// from the caller's environment reaches it - same rule as the exec path.
 fn exec(program: &Path, args: &[&str], stdin_data: Option<&[u8]>) -> Result<Exit, String> {
     let mut child = Command::new(program)
         .args(args)
@@ -251,7 +251,7 @@ fn strip_block(text: &str) -> (String, bool) {
 /// WHY the position matters (§5.4b): `interfaces` and `bind interfaces only`
 /// are GLOBAL parameters, and the app-owned include now carries them whenever
 /// ksmbd takes the RDMA interfaces. An include line sitting at the end of the
-/// file — where this used to put it — lands inside whatever section came last
+/// file - where this used to put it - lands inside whatever section came last
 /// (`[homes]`, `[printers]`), so those two would configure a SHARE and the
 /// listener split would silently not happen.
 ///
@@ -377,7 +377,7 @@ fn smb_config_write(payload: &[u8]) -> Result<String, String> {
         Ok(p) => {
             let out = exec(&p, &["all", "reload-config"], None)?;
             // A stopped smbd cannot be told to reload, and that is not a reason
-            // to throw away a config testparm just accepted — it becomes live
+            // to throw away a config testparm just accepted - it becomes live
             // when the service starts.
             log.push(if out.ok() {
                 "smbd reloaded".to_string()
@@ -398,20 +398,20 @@ fn smb_config_write(payload: &[u8]) -> Result<String, String> {
 /// The file is applied AS A WHOLE and rolled back as a whole: `exportfs -ra`
 /// reads the whole file, and if it refuses anything in it the previous file is
 /// put back and re-applied, so the node keeps serving exactly what it served
-/// before and the apply fails with `exportfs`'s own message — which names the
+/// before and the apply fails with `exportfs`'s own message - which names the
 /// path it refused.
 ///
 /// Attributing the failure to the offending share and keeping the other
-/// exports was weighed when Elastic Array unions became exportable — a union
+/// exports was weighed when Elastic Array unions became exportable - a union
 /// is the shape most likely to be refused, because it is a FUSE mount that
-/// only an explicit `fsid=` can identify — and deliberately not done. Deciding
+/// only an explicit `fsid=` can identify - and deliberately not done. Deciding
 /// WHICH share to drop means parsing `exportfs`'s human-readable, untranslated
 /// stderr, and acting on that guess would silently unshare a share the admin
 /// created: core stores the document it generated after a successful write and
 /// the reconcile loop compares the next one against it, so a file that no
 /// longer matches the desired state would never be retried while the share
 /// still reported itself active. An all-or-nothing apply keeps one answer for
-/// "what is this node exporting" — the file — and turns a bad export into a
+/// "what is this node exporting" - the file - and turns a bad export into a
 /// failed apply the UI shows rather than a share that is configured, healthy
 /// and unreachable.
 ///
@@ -568,7 +568,7 @@ fn ksmbd_wait(running: bool) -> bool {
 /// `ksmbd.control --reload` covers shares and users. `interfaces` and
 /// `bind interfaces only` are global, so a listener change that was only
 /// reloaded would leave ksmbd bound to the interfaces of the PREVIOUS config
-/// — the one case this whole feature may not get wrong.
+/// - the one case this whole feature may not get wrong.
 fn ksmbd_global_section(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut inside = false;
@@ -745,7 +745,7 @@ fn user_exists(user: &str) -> bool {
         return false;
     };
     // getpwnam reads whatever NSS is configured, which is what useradd would
-    // collide with — /etc/passwd alone would miss an LDAP account.
+    // collide with - /etc/passwd alone would miss an LDAP account.
     !unsafe { libc::getpwnam(name.as_ptr()) }.is_null()
 }
 
@@ -1033,7 +1033,7 @@ fn require_configfs(root: &str) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{root} does not exist — run the block module load first"
+        "{root} does not exist - run the block module load first"
     ))
 }
 
@@ -1047,10 +1047,10 @@ const CONFIGFS_MOUNT: &str = "/sys/kernel/config";
 /// units restore a configuration from a second source of truth. Same shape as
 /// the `modprobe ksmbd` step above, and the same reason.
 ///
-/// Loading a module that is already loaded is success — this runs before every
+/// Loading a module that is already loaded is success - this runs before every
 /// first apply and on every restore.
 fn block_modules_load(protocol: &str) -> Result<String, String> {
-    // THE one list — see `block::modules_for`. The core's verdict ("can this
+    // THE one list - see `block::modules_for`. The core's verdict ("can this
     // node serve the protocol at all?") reads the same function, so the module
     // set the probe checks for and the module set this loads cannot drift
     // apart.
@@ -1115,7 +1115,7 @@ fn iscsi_target_apply(payload: &[u8]) -> Result<String, String> {
         serde_json::from_slice(payload).map_err(|e| format!("iSCSI target spec: {e}"))?;
     require_configfs(block::TARGET_CONFIGFS)?;
     // Observe, plan, rebuild an open TPG that gets an allowlist, apply, and
-    // check the allowlist's post-condition — see `block::execute_iscsi_apply`,
+    // check the allowlist's post-condition - see `block::execute_iscsi_apply`,
     // where the sequence lives so it can run against a fake configfs.
     block::execute_iscsi_apply(Path::new(block::TARGET_CONFIGFS), &spec)
 }
@@ -1123,7 +1123,7 @@ fn iscsi_target_apply(payload: &[u8]) -> Result<String, String> {
 /// "Rozłącz" for one allowlisted initiator: drop its ACL, re-create it at
 /// once (`block::plan_session_reset`, L1 measured on rig11).
 ///
-/// Observed HERE, as root, right before acting — the core checked the same
+/// Observed HERE, as root, right before acting - the core checked the same
 /// preconditions a moment ago, but the session it saw may be gone, and the
 /// refusal must describe the kernel this process is about to change.
 ///
@@ -1131,7 +1131,7 @@ fn iscsi_target_apply(payload: &[u8]) -> Result<String, String> {
 /// happened to the client that matters; a failed RE-CREATE after a successful
 /// drop means the initiator has LOST ACCESS until the ACL is back, and the
 /// error says exactly that, so the core re-applies the target instead of
-/// treating it as a failed button press. Only the steps taken are reported —
+/// treating it as a failed button press. Only the steps taken are reported -
 /// the rendered plan, which redacts every secret; no session id anywhere.
 fn iscsi_session_reset(initiator: &str, payload: &[u8]) -> Result<String, String> {
     let spec: block::IscsiTargetSpec =
@@ -1163,7 +1163,7 @@ fn nvmet_subsystem_apply(payload: &[u8]) -> Result<String, String> {
 ///
 /// ALWAYS `Ok`. "This kernel does not publish its controllers" is an ANSWER,
 /// not a failure: the core has to be able to tell it apart from a call that
-/// broke, because the two mean different things in the UI — a dash with a
+/// broke, because the two mean different things in the UI - a dash with a
 /// reason versus a number nobody could measure. A non-zero exit would collapse
 /// both into "no data".
 ///
@@ -1181,7 +1181,7 @@ fn audit_rules_clear() -> Result<String, String> {
     }
     std::fs::remove_file(target).map_err(|e| format!("cannot remove {AUDIT_RULES_PATH}: {e}"))?;
     // The watches live in the kernel until the rules are recompiled, so the
-    // reload is part of the removal — leaving them loaded would keep auditing
+    // reload is part of the removal - leaving them loaded would keep auditing
     // paths the app no longer claims. A host without augenrules cannot have
     // had our watches loaded in the first place, so the file removal is the
     // whole job there.

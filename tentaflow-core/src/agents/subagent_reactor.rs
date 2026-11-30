@@ -1,4 +1,4 @@
-// ===== File: agents/subagent_reactor.rs — SubagentReactor: turns sub-agent
+// ===== File: agents/subagent_reactor.rs - SubagentReactor: turns sub-agent
 // completion events into REACTIVE flow runs (Harness §3.6 phase 4b).
 //
 // A long-lived tokio task subscribes once to the AgentRunManager's process-
@@ -73,7 +73,7 @@ pub struct ReactiveDispatchError(pub DispatchError);
 
 /// Production dispatch: drives an event-driven flow through the FlowDispatcher's
 /// background path (no foreground deadline; governed by its own flow). Holds a
-/// `Weak` to the dispatcher to avoid an ownership cycle — a dropped dispatcher
+/// `Weak` to the dispatcher to avoid an ownership cycle - a dropped dispatcher
 /// (shutdown) surfaces as a dispatch error the reactor logs.
 pub struct FlowDispatcherReactorDispatch {
     dispatcher: std::sync::Weak<crate::flow_engine::dispatcher::FlowDispatcher>,
@@ -141,7 +141,7 @@ pub fn bus_source_of(
 
 /// The request meta of a reactive run (sub-agent completion or bus record).
 ///
-/// §2.5 — a reactive run is not a fresh anonymous request: it continues the
+/// §2.5 - a reactive run is not a fresh anonymous request: it continues the
 /// finished child's work, so it carries that run's provenance, including the
 /// correlation id. The progress sink puts the run on the `run_events`
 /// timeline (without a sink the run is silent, and a bus-triggered chain
@@ -179,7 +179,7 @@ struct Subscription {
 }
 
 /// Cached set of subscriptions, rebuilt only when the flow set changes. The
-/// signature is the concatenation of (id, version) over active flows — any
+/// signature is the concatenation of (id, version) over active flows - any
 /// add/remove/edit (version bump on save) invalidates it.
 struct SubscriptionRegistry {
     db: DbPool,
@@ -241,7 +241,7 @@ impl SubscriptionRegistry {
 
 /// Parses each active flow's JSON and keeps those whose sole entry node is
 /// `on_subagent_complete` with a well-formed filter. A malformed filter (no
-/// agent_id and no match_status) or unparseable flow is skipped with a warning —
+/// agent_id and no match_status) or unparseable flow is skipped with a warning -
 /// it cannot have passed save validation, so this only guards hand-edited rows.
 fn build_subscriptions(flows: &[(String, String)]) -> Vec<Subscription> {
     let mut subs = Vec::new();
@@ -330,7 +330,7 @@ impl SubagentReactor {
     async fn handle(&mut self, event: ChildFinishedEvent) {
         // Match BEFORE recording the run id: a run that matches no subscription
         // must not consume a de-dup slot (so a later flow add could still react
-        // to a re-derived event for the same run — though the manager fires once,
+        // to a re-derived event for the same run - though the manager fires once,
         // this keeps the window meaningful for matched runs only).
         let matching: Vec<String> = self
             .registry
@@ -353,19 +353,19 @@ impl SubagentReactor {
             .ok()
             .flatten();
         let result = finished.as_ref().and_then(|r| r.result.clone());
-        // §2.5 — the reactive run inherits the finished run's provenance
+        // §2.5 - the reactive run inherits the finished run's provenance
         // VERBATIM off its row: the entry point that started the chain and the
         // actor behind it, an API key included. Rebuilding a principal from
         // `user_id` alone would report a service key as a user, and that
         // derived stamp is what the event log would keep. A row we cannot read
         // (missing, or a stamp neither `FlowOrigin::parse` nor
         // `ActorKind::parse` accepts) means we do not know who this run acts
-        // for — we refuse instead of guessing.
+        // for - we refuse instead of guessing.
         let principal = match finished.as_ref().and_then(AgentPrincipal::from_run_row) {
             Some(p) => p,
             None => {
                 tracing::warn!(
-                    "subagent reactor: run '{}' has no readable provenance — \
+                    "subagent reactor: run '{}' has no readable provenance - \
 skipping reactive dispatch rather than running under a guessed principal",
                     event.run_id
                 );
@@ -420,13 +420,13 @@ pub fn start(
                 _ = cancel.cancelled() => break,
                 recv = events.recv() => match recv {
                     Ok(event) => reactor.handle(event).await,
-                    // A slow reactor overran the ring — events were dropped.
+                    // A slow reactor overran the ring - events were dropped.
                     // Reactive flows are best-effort, so log and keep going; the
                     // durable mailbox / agent_runs record is unaffected.
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         tracing::warn!("subagent reactor: lagged, dropped {n} completion event(s)");
                     }
-                    // Sender gone (manager dropped) — nothing more will arrive.
+                    // Sender gone (manager dropped) - nothing more will arrive.
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
@@ -450,7 +450,7 @@ pub fn init_global(
     events: broadcast::Receiver<ChildFinishedEvent>,
 ) {
     if GLOBAL.get().is_some() {
-        tracing::warn!("subagent reactor: init_global called twice — ignoring second call");
+        tracing::warn!("subagent reactor: init_global called twice - ignoring second call");
         return;
     }
     let dispatch: Arc<dyn ReactorFlowDispatch> =
@@ -531,7 +531,7 @@ mod tests {
     /// Spy dispatch: records (flow_id, seed payload text, principal) and signals
     /// each dispatch on an mpsc so the test can await it without sleeping. The
     /// principal is recorded because it is the §2.5 contract of a reactive run
-    /// — a spy that drops it can watch the inheritance path break in silence.
+    /// - a spy that drops it can watch the inheritance path break in silence.
     struct SpyDispatch {
         calls: Arc<Mutex<Vec<(String, String, AgentPrincipal)>>>,
         tx: mpsc::UnboundedSender<()>,
@@ -555,7 +555,7 @@ mod tests {
         }
     }
 
-    /// The stamp of a run nothing outside started. Stated, never defaulted —
+    /// The stamp of a run nothing outside started. Stated, never defaulted -
     /// the same rule the production entry points follow.
     fn system_principal() -> AgentPrincipal {
         AgentPrincipal::new(None, None, FlowOrigin::System, FlowActor::system())
@@ -692,10 +692,10 @@ mod tests {
         assert_eq!(got[0].1, "the answer", "seed payload is the child result");
     }
 
-    /// §2.5 — a reactive run CONTINUES the finished child's work, so it must act
+    /// §2.5 - a reactive run CONTINUES the finished child's work, so it must act
     /// under that run's stamp. The dangerous shape is a user-bound API key: it
     /// has a `user_id`, so a principal rebuilt from anything but the row looks
-    /// plausible while the call stops being recognisable as an API key — and
+    /// plausible while the call stops being recognisable as an API key - and
     /// degrading to `system` would make it unattributable outright.
     #[tokio::test]
     async fn reactive_dispatch_inherits_the_finished_runs_origin_and_actor() {

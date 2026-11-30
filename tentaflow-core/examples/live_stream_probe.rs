@@ -1,8 +1,8 @@
-// ===== File: live_stream_probe.rs — analyse the LIVE Axis stream, no tentaflow =====
+// ===== File: live_stream_probe.rs - analyse the LIVE Axis stream, no tentaflow =====
 //
 // Every off-camera reproduction (file, mediamtx, with/without DTS) decodes fine,
 // so the fault is exclusively the live Axis RTP feed into nvh264dec. This probe
-// connects DIRECTLY to the camera in ONE short session — outside the app — and
+// connects DIRECTLY to the camera in ONE short session - outside the app - and
 // feeds the live stream through the SAME hardware path plus a parallel software
 // decode as a liveness control. It logs, per buffer entering the decoder, the
 // PTS/DTS/flags/size, plus caps and any bus warning the decoder emits, so we see
@@ -72,16 +72,16 @@ fn probe(url: &str) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
 
-    // Hardware branch — byte-stream into nvh264dec, exactly like production.
+    // Hardware branch - byte-stream into nvh264dec, exactly like production.
     // With `full-downstream` the decoder feeds the app's real tail
     // (cudadownload → tee → queue → appsink) instead of a fakesink, to test
-    // whether that tail — not the decoder — is what stalls nvdec in the app.
+    // whether that tail - not the decoder - is what stalls nvdec in the app.
     let full_downstream = std::env::args().any(|a| a == "full-downstream");
     let hq = mk("queue")?;
     let hdec = mk("nvh264dec")?;
     let hsink = mk("fakesink")?;
     hsink.set_property("sync", false);
-    // Software control branch — proves the live stream itself is decodable.
+    // Software control branch - proves the live stream itself is decodable.
     let sq = mk("queue")?;
     let sdec = mk("avdec_h264")?;
     let ssink = mk("fakesink")?;
@@ -105,7 +105,7 @@ fn probe(url: &str) -> Result<(), String> {
         // The app's real NvdecNv12 tail: nvh264dec → cudadownload → tee →
         // queue → appsink that actually pulls (mimicking analysis consumption).
         // `fixed-tail`: insert a leaky=downstream queue BETWEEN the decoder and
-        // cudadownload — the proposed fix. It lets a slow 4K download drop decoded
+        // cudadownload - the proposed fix. It lets a slow 4K download drop decoded
         // frames instead of backpressuring nvh264dec into a stall.
         let fixed_tail = std::env::args().any(|a| a == "fixed-tail");
         let dl = mk("cudadownload")?;

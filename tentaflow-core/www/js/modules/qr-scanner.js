@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: modules/qr-scanner.js
-// Opis: QR scanner dla telefonow/tabletow — kamera + native BarcodeDetector
+// Opis: QR scanner dla telefonow/tabletow - kamera + native BarcodeDetector
 //       (Chrome/Edge/Android Chrome/Safari iOS 17+). Brak fallback dla
-//       przegladrek bez BarcodeDetector — graceful degradation: przycisk
+//       przegladrek bez BarcodeDetector - graceful degradation: przycisk
 //       "Zeskanuj kamerą" ukryty jak API niedostepne.
 // =============================================================================
 
@@ -24,7 +24,7 @@ function loadJsQR() {
 }
 
 /**
- * Sprawdza czy można użyć skanera QR — BarcodeDetector (natywne) albo jsQR
+ * Sprawdza czy można użyć skanera QR - BarcodeDetector (natywne) albo jsQR
  * (canvas pixel scan, fallback dla Firefox/starszych Safari). Wymaga kamery.
  */
 export async function isScannerSupported() {
@@ -36,13 +36,13 @@ export async function isScannerSupported() {
       if (formats.includes('qr_code')) return true;
     } catch { /* fall through */ }
   }
-  // Fallback — jsQR dziala wszedzie, potrzebuje tylko canvas + video.
+  // Fallback - jsQR dziala wszedzie, potrzebuje tylko canvas + video.
   return true;
 }
 
 /**
  * Otwiera fullscreen overlay z podgladem kamery + automatycznym skanowaniem QR.
- * Zwraca Promise<string|null> — odczytany string z QR albo null gdy user anuluje.
+ * Zwraca Promise<string|null> - odczytany string z QR albo null gdy user anuluje.
  */
 export async function scanQr() {
   if (!(await isScannerSupported())) {
@@ -119,7 +119,7 @@ export async function scanQr() {
     };
     document.addEventListener('keydown', onKey);
 
-    // Sprawdzamy secure context — getUserMedia wymaga HTTPS albo localhost.
+    // Sprawdzamy secure context - getUserMedia wymaga HTTPS albo localhost.
     if (!window.isSecureContext) {
       showError(I18n.t('mesh.qr_scan_insecure'));
       return;
@@ -177,7 +177,7 @@ export async function scanQr() {
               if (raw) { cleanup(raw); return; }
             }
           } else if (jsqrFn && ctx) {
-            // jsQR fallback — grab klatke do canvas + scan pixel.
+            // jsQR fallback - grab klatke do canvas + scan pixel.
             const w = video.videoWidth;
             const h = video.videoHeight;
             if (w > 0 && h > 0) {

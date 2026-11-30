@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: i18n.js
-// Opis: Modul tlumaczen ES — laduje JSON z /i18n/{lang}.json, lookup po
+// Opis: Modul tlumaczen ES - laduje JSON z /i18n/{lang}.json, lookup po
 //       sciezce dot-notation, fallback do en, persistuje wybor w localStorage,
 //       interpolacja {placeholderow}, lista wspieranych jezykow.
 // Przyklad:
@@ -140,7 +140,7 @@ function t(path, vars = null) {
 // Próbuje pobrać zapisaną w backendzie preferencję języka. Best-effort:
 // brak sesji jest cichy, błędy sieciowe nie blokują startu UI.
 //
-// Pre-check JWT w localStorage zanim odpalimy request — niezalogowany user
+// Pre-check JWT w localStorage zanim odpalimy request - niezalogowany user
 // nie powinien w ogole strzelac do backendu o preferencje.
 async function syncFromBackend() {
   try {
@@ -160,7 +160,7 @@ async function syncFromBackend() {
 }
 
 // Zapisuje wybór języka po stronie backendu. ApiBinary.action rzuca przy
-// bledzie protokolu — caller dostaje sciezke success/throw bez statusow HTTP.
+// bledzie protokolu - caller dostaje sciezke success/throw bez statusow HTTP.
 async function syncToBackend(lang) {
   return await (await loadApi()).action('mePreferencesUpdateRequest', { language: lang });
 }
@@ -179,7 +179,7 @@ async function setLanguage(lang) {
   }
   await loadTranslations(lang);
   applyDataI18n();
-  // Backend sync best-effort — protokolowy blad (np. unsupported language code,
+  // Backend sync best-effort - protokolowy blad (np. unsupported language code,
   // brak sesji) re-throw zeby UI mogl pokazac toast; transport/network swallow.
   try {
     await syncToBackend(lang);

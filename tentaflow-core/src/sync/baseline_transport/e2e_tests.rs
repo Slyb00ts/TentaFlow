@@ -20,7 +20,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
 // =============================================================================
-// Fake stream (in-memory duplex) — same wire format as iroh, no sockets.
+// Fake stream (in-memory duplex) - same wire format as iroh, no sockets.
 // =============================================================================
 
 struct DuplexFrameStream {
@@ -79,7 +79,7 @@ impl FrameStream for DuplexFrameStream {
 }
 
 // =============================================================================
-// Fixtures — each node boots from a fresh migrated DB, then keeps only ONE
+// Fixtures - each node boots from a fresh migrated DB, then keeps only ONE
 // organization (a real single-org node before its first pairing).
 // =============================================================================
 
@@ -90,7 +90,7 @@ fn test_cipher() -> Arc<SettingsCipher> {
 /// The single org id every node ships with: migrations seed it, and the core
 /// capture journal is FK-bound to it, so the real `create_*` helpers (which emit
 /// captures) require it to exist. Two independently-installed nodes therefore
-/// share this org id by construction — the redesign's claim is that UUID
+/// share this org id by construction - the redesign's claim is that UUID
 /// resource ids stay collision-free EVEN THOUGH the org id matches.
 const NODE_ORG_ID: &str = "org-default";
 
@@ -200,7 +200,7 @@ fn donor_security_below(
         // Real pairing always stamps the peer's declared environment
         // (`MeshSecurity::confirm_pairing`, P1-2); `run_donor_session`'s
         // environment fence (N4) fails closed on an unstamped peer, so this
-        // e2e fixture — which exercises the happy path, not the fence —
+        // e2e fixture - which exercises the happy path, not the fence -
         // must stamp it explicitly, same as `prod`-default `donor_security`.
         repository::set_trusted_node_environment(
             &donor_pool,
@@ -284,7 +284,7 @@ fn flow_params<'a>(name: &'a str, model: Option<&'a str>) -> FlowParams<'a> {
 }
 
 // =============================================================================
-// Scenario 1: independent bootstrap — colliding "first" resources get distinct
+// Scenario 1: independent bootstrap - colliding "first" resources get distinct
 // UUIDs, NOT a colliding autoincrement id.
 // =============================================================================
 
@@ -306,7 +306,7 @@ async fn e2e_independent_bootstrap_first_resources_get_distinct_uuids() {
     let group_a = repository::create_group(&node_a, "Team", "first group").unwrap();
     let group_b = repository::create_group(&node_b, "Team", "first group").unwrap();
 
-    // The "first" resources are NOT id=1 — they are UUIDs, and they differ
+    // The "first" resources are NOT id=1 - they are UUIDs, and they differ
     // across the two independent installs.
     assert_ne!(
         flow_a, flow_b,
@@ -327,7 +327,7 @@ async fn e2e_independent_bootstrap_first_resources_get_distinct_uuids() {
 }
 
 // =============================================================================
-// Scenario 2: pairing + baseline adopt end-to-end — two independent nodes merge
+// Scenario 2: pairing + baseline adopt end-to-end - two independent nodes merge
 // into the donor's single logical organization with no duplicated system roles.
 // =============================================================================
 
@@ -339,7 +339,7 @@ async fn e2e_pairing_adopt_merges_into_single_org_no_role_duplication() {
     let joiner_pool = fresh_node_pool();
 
     // System role shared by exact id on both nodes (deterministic seed). After
-    // adopt it must NOT be duplicated — same role_id collapses on upsert.
+    // adopt it must NOT be duplicated - same role_id collapses on upsert.
     {
         let conn = donor_pool.write().unwrap();
         conn.execute(
@@ -410,7 +410,7 @@ async fn e2e_pairing_adopt_merges_into_single_org_no_role_duplication() {
     assert_eq!(report.donor_org_id, NODE_ORG_ID);
 
     // After adopt there is exactly ONE logical organization, and every
-    // membership lives in it — donor and joiner have merged.
+    // membership lives in it - donor and joiner have merged.
     assert_eq!(
         count(
             &joiner_pool,
@@ -428,7 +428,7 @@ async fn e2e_pairing_adopt_merges_into_single_org_no_role_duplication() {
         "all memberships belong to the single merged org"
     );
 
-    // System role NOT duplicated — exactly one row keyed by the shared id.
+    // System role NOT duplicated - exactly one row keyed by the shared id.
     assert_eq!(
         count(
             &joiner_pool,
@@ -503,7 +503,7 @@ async fn e2e_both_nodes_published_version2_flow_no_unique_error_after_adopt() {
     let joiner_pool = fresh_node_pool();
 
     // Each node independently published a flow as "version 2" advertising the
-    // same model name — the exact symptom from the original bug report.
+    // same model name - the exact symptom from the original bug report.
     let donor_flow =
         repository::create_flow(&donor_pool, &flow_params("version 2", Some("shared/model")))
             .unwrap();
@@ -569,7 +569,7 @@ async fn e2e_both_nodes_published_version2_flow_no_unique_error_after_adopt() {
         "joiner flow unpublished on model-name collision"
     );
 
-    // No published_model_name appears twice — the UNIQUE invariant holds post-merge.
+    // No published_model_name appears twice - the UNIQUE invariant holds post-merge.
     assert_eq!(
         count(
             &joiner_pool,

@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-grammar: byte-level constrained-decoding engine =====
+// ===== File: lib.rs - forge-grammar: byte-level constrained-decoding engine =====
 // SPEC §8.1.2 constrained decoding. Three front-ends compile to one shared
 // automaton (`grammar::Grammar`): GBNF/EBNF (llama.cpp-compatible), a common
 // JSON-Schema subset, and a regex subset. A per-sequence `GrammarMatcher`

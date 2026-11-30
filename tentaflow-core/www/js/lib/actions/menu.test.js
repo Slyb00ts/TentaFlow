@@ -1,6 +1,6 @@
 // =============================================================================
 // File: lib/actions/menu.test.js
-// Description: The "⋯" menu — items, separators, danger, disabled items with
+// Description: The "⋯" menu - items, separators, danger, disabled items with
 //   their reason, keyboard, and where focus goes.
 // =============================================================================
 

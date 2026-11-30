@@ -1,9 +1,9 @@
-// ===== File: code_studio/egress/sni.rs — reading the server name out of a ClientHello =====
+// ===== File: code_studio/egress/sni.rs - reading the server name out of a ClientHello =====
 //
 // A `CONNECT` names the destination in cleartext; the TLS handshake that
 // follows names it again in the SNI extension. Only the second one reaches the
 // server, so unless the two agree the tunnel goes somewhere the gateway never
-// approved. Reading the SNI is the only way to compare them — the gateway does
+// approved. Reading the SNI is the only way to compare them - the gateway does
 // not terminate TLS and sees nothing else.
 //
 // The parser is length-driven and never trusts a length field past the end of

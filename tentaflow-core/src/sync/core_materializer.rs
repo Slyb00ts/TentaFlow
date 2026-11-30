@@ -26,8 +26,8 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::Organization
             | CoreSyncResourceKind::Role
             // `sync_nodes` is deliberately NOT here. Whole-row last-writer-wins
-            // would let a node freeze its entire registry row — including the
-            // operator flag it may not write — simply by describing itself with
+            // would let a node freeze its entire registry row - including the
+            // operator flag it may not write - simply by describing itself with
             // a clock from the future, and an administrator's later decision
             // would then be dropped silently as "stale". `apply_sync_node`
             // versions the one revocation-bearing field on its own instead; see
@@ -41,7 +41,7 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::AddonConfig
             // The app-permission matrix is revocation-bearing: an admin's deny
             // (or a row removal) must never be resurrected by a stale allow
-            // that took the long way round — same reason as resource_permissions.
+            // that took the long way round - same reason as resource_permissions.
             | CoreSyncResourceKind::AddonPermission
             | CoreSyncResourceKind::AddonPermissionDefault
             | CoreSyncResourceKind::AddonVisibility
@@ -72,8 +72,8 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             | CoreSyncResourceKind::CodeWorkspaceAllowlist
             // TentaVM (plan §6.1): "LWW stays as the ORDER, not as the
             // authorization". Ownership decides who may write a registry row;
-            // this decides which of the owner's own writes — and which restated
-            // row after a baseline reset — is the later one. Without it a
+            // this decides which of the owner's own writes - and which restated
+            // row after a baseline reset - is the later one. Without it a
             // re-seeded copy of an old host row could overwrite a newer one that
             // took a shorter path through the mesh.
             | CoreSyncResourceKind::VmHost
@@ -101,25 +101,25 @@ fn is_lww_tracked(kind: CoreSyncResourceKind) -> bool {
             // every leader/replica-set change), so both need the same
             // HLC-LWW gate every other multi-writer resource above uses.
             // `BusPartitionAssignment` gets an ADDITIONAL epoch/node_id gate
-            // ON TOP of this one — see `apply_bus_partition_assignment`'s
+            // ON TOP of this one - see `apply_bus_partition_assignment`'s
             // doc; HLC-LWW alone is not enough to prevent two same-epoch
             // leaders from clobbering each other (K-M2-2/K-M2-3).
             | CoreSyncResourceKind::BusTopic
             | CoreSyncResourceKind::BusPartitionAssignment
             // SUM/tentabus/POLITYKI-POL.md (01.09.2026): a policy row can be
-            // edited from any node the same way a topic's own config can —
+            // edited from any node the same way a topic's own config can -
             // same HLC-LWW gate as its sibling bus resources above.
             | CoreSyncResourceKind::BusFieldPolicy
             // PLAN-F3 §7 (schema registry, 02.09.2026): a subject's mutable
             // config (compatibility mode, soft-delete) can be edited from
-            // any node — same HLC-LWW gate as `BusFieldPolicy`.
+            // any node - same HLC-LWW gate as `BusFieldPolicy`.
             // `BusSchemaVersion` is deliberately ABSENT here: version rows
             // are immutable after insert, so they use insert-if-absent
-            // semantics in `apply_bus_schema_version` instead of HLC-LWW —
+            // semantics in `apply_bus_schema_version` instead of HLC-LWW -
             // the same reasoning that keeps `FlowVersion` off this list.
             | CoreSyncResourceKind::BusSchemaSubject
             // A cluster is edited from any node in it, and removing a member is
-            // a revocation — LWW makes the Delete tombstone win over an older
+            // a revocation - LWW makes the Delete tombstone win over an older
             // add that arrived the long way round.
             | CoreSyncResourceKind::Cluster
             | CoreSyncResourceKind::ClusterMember
@@ -210,7 +210,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     let lww_tracked = is_lww_tracked(descriptor.kind);
     let mut conn = pool
         .write()
-        .map_err(|e| SyncLedgerError::Runtime(format!("Blad blokady bazy: {e}")))?;
+        .map_err(|e| SyncLedgerError::Runtime(format!("Błąd blokady bazy: {e}")))?;
     let tx = conn
         .transaction()
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
@@ -317,7 +317,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         // of the same SQL. See `sync/tentavm_registry.rs`.
         //
         // This is the one arm that reports whether the author had a TITLE, not
-        // just how many rows moved — see the `authorized` flag below.
+        // just how many rows moved - see the `authorized` flag below.
         CoreSyncResourceKind::VmHost
         | CoreSyncResourceKind::VmConnector
         | CoreSyncResourceKind::VmConnectorSecretGrant
@@ -452,12 +452,12 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     // version keeps validating against a stale schema until restart.
     // `bus::mod::BusService::resolve_validator` reads this counter; bumping
     // it here on every applied write (including deletes/deprecation) is
-    // deliberately cheap and coarse — one global counter, not a per-subject
-    // one — because schema registration is rare next to publish volume, so
+    // deliberately cheap and coarse - one global counter, not a per-subject
+    // one - because schema registration is rare next to publish volume, so
     // invalidating every cached validator on any registry change is not a
     // hot path. The counter itself lives in `bus::schema_registry` (moved
     // there once that module's registration logic landed, per the frozen
-    // PLAN-F3 contract) — both this materializer and a local registry write
+    // PLAN-F3 contract) - both this materializer and a local registry write
     // (`bus::schema_registry::registry::{register,set_compatibility,delete}`)
     // reach it the same way, with no import cycle either direction.
     if rows > 0
@@ -470,8 +470,8 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
     }
     // A topic's access entries decide what an open TentaBus consumer may read,
     // and a consumer re-checks only when the ACL generation moves
-    // (`bus_authorizer::bump_acl_generation`). A replicated entry — and a
-    // topic op, whose create/delete removes the topic's entries here — moves
+    // (`bus_authorizer::bump_acl_generation`). A replicated entry - and a
+    // topic op, whose create/delete removes the topic's entries here - moves
     // it like a local write does, or a deny set on another node would not
     // reach a consumer already reading on this one.
     // Every node caches the topic configs its publishes and deliveries read;
@@ -499,7 +499,7 @@ pub fn apply_core_operation(pool: &DbPool, operation: &SyncOperation) -> LedgerR
         )
     {
         // A replicated account DELETE took its credential row with it through
-        // the FK cascade, so the reconcile — which looks at stored rows — can no
+        // the FK cascade, so the reconcile - which looks at stored rows - can no
         // longer see it. The file the bridge holds is dropped from here instead.
         if descriptor.kind == CoreSyncResourceKind::ProviderAccount
             && operation.body.action == ActionType::Delete
@@ -554,8 +554,8 @@ pub(crate) fn incoming_hlc_wins(
 /// The slot is meant to move FORWARD ONLY: it is what `is_newer_than_stored`
 /// compares an incoming operation against, so a stamp that moves it backwards
 /// makes an already-rejected operation acceptable again. This function does not
-/// enforce that today — every caller happens to stamp a timestamp it just
-/// minted — and making it enforce the rule touches ~50 resource kinds at once,
+/// enforce that today - every caller happens to stamp a timestamp it just
+/// minted - and making it enforce the rule touches ~50 resource kinds at once,
 /// which is why it is a step of its own rather than a line here. Until then:
 /// stamp with the clock you just took, never with one you received.
 pub(crate) fn upsert_resource_version(
@@ -617,7 +617,7 @@ fn apply_shared_setting_secret(
 /// Insert carries the full row (the origin's package is identical here, but
 /// carrying the row keeps the receiver from re-deriving anything in this tx).
 /// Update covers the enable/disable toggle. The runtime is loaded/unloaded by a
-/// post-commit reconcile (see sync runtime), NOT here — no wasmtime in a tx.
+/// post-commit reconcile (see sync runtime), NOT here - no wasmtime in a tx.
 fn apply_addon_instance(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -793,7 +793,7 @@ fn apply_api_key(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> L
 /// pre-168 op that never carried the field. A `clear` on the origin replicates
 /// as Delete (tombstone): the LWW gate in `apply_core_operation` records the
 /// clear's HLC in `core_resource_versions`, so a later-arriving but OLDER
-/// `allow` for the same rule loses the comparison and is dropped — the
+/// `allow` for the same rule loses the comparison and is dropped - the
 /// cleared rule is never resurrected.
 ///
 /// The composite id's shape depends on `action` the SAME way
@@ -1288,7 +1288,7 @@ fn apply_org_membership(
 /// Everything else on that row is knowledge a node has about itself first-hand:
 /// its keys (`public_key`, `public_key_type`), whether this node trusts it
 /// (`trust_status`), how it participates in sync (`sync_profile`) and whose it
-/// is (`owner_user_id`). The two sets are complementary **by construction** —
+/// is (`owner_user_id`). The two sets are complementary **by construction** -
 /// `is_organizational_node_field` is the only predicate, and a column added to
 /// `sync_nodes` later falls on the protected side without anyone remembering to
 /// put it there.
@@ -1325,7 +1325,7 @@ enum NodeWriteScope {
 /// Version slot for the one `sync_nodes` field that carries a revocation.
 ///
 /// Taking a node off the operator list must not be undone by an older
-/// `operator = 1` that reached this node the long way round — the reason
+/// `operator = 1` that reached this node the long way round - the reason
 /// `resource_permissions` is last-writer-wins. Versioning the FIELD rather than
 /// the row keeps that guarantee while denying a self-describing peer any way to
 /// touch the slot: only an operator's operation ever carries `operator`, so only
@@ -1341,7 +1341,7 @@ pub(crate) const OPERATOR_VERSION_RESOURCE_TYPE: &str = "core.sync_node.operator
 /// omitted the column meant "no statement" to two of them and "clear the flag"
 /// to the third. One operation from the wire then emptied the operator list
 /// without ever naming the field. Absence means "not stating it" everywhere now,
-/// the upsert included — see `apply_peer_node_row`.
+/// the upsert included - see `apply_peer_node_row`.
 fn stated_operator(operation: &SyncOperation) -> LedgerResult<Option<bool>> {
     optional_present_bool(operation, "operator")
 }
@@ -1359,7 +1359,7 @@ fn node_kind_or_unknown(kind: String) -> String {
 }
 
 /// `trust_status`, `sync_profile` and `public_key_type` cannot be guessed the
-/// way a device kind can — reject with our own message so the conflict reason is
+/// way a device kind can - reject with our own message so the conflict reason is
 /// readable, not a raw `SQLITE_CONSTRAINT`. Same shape as `check_skill_source`.
 fn check_node_enum_field(field: &str, value: &str, allowed: &[&str]) -> LedgerResult<()> {
     if allowed.contains(&value) {
@@ -1417,7 +1417,7 @@ pub(crate) fn node_is_operator(
 /// Which node this installation is, read from the database inside the apply
 /// transaction rather than from the process-global sync runtime.
 ///
-/// The global works in production and is invisible in tests — a unit test never
+/// The global works in production and is invisible in tests - a unit test never
 /// initializes it, so a rule written against it silently evaporates and no
 /// mutation of that call site can be caught. `sync::runtime::init` records the
 /// same id in `settings` (`LOCAL_NODE_ID_SETTING`) precisely so this decision can
@@ -1432,7 +1432,7 @@ fn local_node_id(tx: &rusqlite::Transaction<'_>) -> LedgerResult<Option<String>>
     .map_err(sql_error)
 }
 
-/// How many nodes this registry currently counts as operators — the same
+/// How many nodes this registry currently counts as operators - the same
 /// question, in the same words, that the local admin edit and the baseline
 /// importer ask (`repository::count_operator_nodes`).
 fn operator_count(tx: &rusqlite::Transaction<'_>) -> LedgerResult<i64> {
@@ -1470,10 +1470,10 @@ fn check_operator_floor(
 /// Two ways in, and no third: the operation comes from a node on the operator
 /// list, or it is a node describing itself within `SELF_DESCRIBED_NODE_FIELDS`.
 /// Whichever it is, an operation about THIS node's own row is narrowed to the
-/// organizational fields — the wire does not get to state this node's keys, its
+/// organizational fields - the wire does not get to state this node's keys, its
 /// trust or its sync profile.
 ///
-/// Until this existed, `actor_node_id` was not consulted at all — any trusted
+/// Until this existed, `actor_node_id` was not consulted at all - any trusted
 /// peer could write any node's row, `node_kind` included, which is exactly why
 /// `node_kind` could not be believed.
 ///
@@ -1546,7 +1546,7 @@ fn sync_node_operation_changes_nothing(
 /// knows: one it has paired with (`trusted_nodes`) or itself.
 ///
 /// Without it an operator could put an invented node into the registry with
-/// `operator = 1` — a node nobody can reach, that nobody can unpair, and that
+/// `operator = 1` - a node nobody can reach, that nobody can unpair, and that
 /// counts towards the operator floor forever. The rule is about creation only:
 /// an existing row keeps working after an unpair, which is what lets the prune
 /// path (`repository::delete_sync_node`) be the one thing that removes it.
@@ -1594,7 +1594,7 @@ fn apply_sync_node(
         // exercises no authority, so it needs none: it is ignored rather than
         // refused. `reseed_core_state_from_current_rows` replays a whole-row
         // `Insert` for every node on every baseline reset, and most of those
-        // rows every peer already agrees with — refusing them would fill every
+        // rows every peer already agrees with - refusing them would fill every
         // inbox with conflicts about rows nobody was changing. Ignoring also
         // keeps it away from the version slot below, where an unauthorized peer
         // could otherwise pin the order with a clock from the future while
@@ -1611,7 +1611,7 @@ fn apply_sync_node(
     // already held included: it is still a real author saying something at a
     // real time, and skipping it leaves a hole in the order that a later-arriving
     // older operation walks straight through. An operation that lost this race is
-    // dropped whole — it is one administrator decision, and applying the device
+    // dropped whole - it is one administrator decision, and applying the device
     // kind out of a decision the mesh has already superseded would record half of
     // something that no longer holds.
     let carries_operator = stated_operator(operation)?.is_some();
@@ -1644,8 +1644,8 @@ fn apply_sync_node(
 /// This node's own registry row: only the organizational fields are taken from
 /// the wire, whatever the operation says about the rest.
 ///
-/// `Insert` and `Update` mean the same thing here — merge what the organization
-/// decided — because a reseed states the whole row as an `Insert` and this node's
+/// `Insert` and `Update` mean the same thing here - merge what the organization
+/// decided - because a reseed states the whole row as an `Insert` and this node's
 /// row always exists already (`ensure_local_node_in_sync_identity` at boot).
 fn apply_own_node_row(
     tx: &rusqlite::Transaction<'_>,
@@ -1767,7 +1767,7 @@ fn apply_peer_node_row(
                 // (`db::repository::delete_sync_node`), in the same transaction
                 // and for the same reason: `agent_runtime_nodes` and the accounts
                 // homed on this node have no FK to `sync_nodes` (migration 156),
-                // so a bare DELETE leaves a row in the fleet view and — worse —
+                // so a bare DELETE leaves a row in the fleet view and - worse -
                 // leaves `home_node_id` pointing at a node that is gone from the
                 // registry, with no lost-home state on the account card. The
                 // invariant has to hold no matter WHICH node applied the removal,
@@ -1789,7 +1789,7 @@ fn apply_peer_node_row(
 /// Until this existed the table had NO origin rule at all: any trusted peer
 /// could overwrite the identity key of any user, and the key is what an
 /// administrator's decision will be signed with (plan §6.1, step 15). Publishing
-/// a key for somebody else is the whole attack — the verifier only asks whether
+/// a key for somebody else is the whole attack - the verifier only asks whether
 /// an active key of that user signed the message, so adding one is as good as
 /// replacing one.
 ///
@@ -1818,7 +1818,7 @@ fn apply_user_identity_key(
     operation: &SyncOperation,
 ) -> LedgerResult<usize> {
     // A restatement of a key everybody already agrees on exercises no authority,
-    // so it needs none — `reseed_core_state_from_current_rows` replays this whole
+    // so it needs none - `reseed_core_state_from_current_rows` replays this whole
     // table after every baseline reset, from whichever node happens to reset.
     if let Err(error) = authorize_user_identity_key_origin(tx, operation) {
         if operation_changes_nothing(
@@ -1997,7 +1997,7 @@ fn apply_flow(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Ledg
     // Seed-guard for system flows (ps-chat & co.). System flows are seeded
     // per-node with a fixed id and refreshed by the LOCAL seed, so the mesh is
     // never their source of truth: EVERY remote write (Insert/Update/Delete)
-    // reaching a row locally marked is_system=1 is rejected — a synced write
+    // reaching a row locally marked is_system=1 is rejected - a synced write
     // would desync one node's copy of a platform resource and break the module
     // that depends on it (project chat dispatches ps-chat by this fixed id).
     // The wire is_system flag is never trusted either: no node legitimately
@@ -2133,7 +2133,7 @@ fn skill_status_or_active(status: String) -> String {
     }
 }
 
-/// A `source` outside the CHECK set cannot be guessed — reject the operation
+/// A `source` outside the CHECK set cannot be guessed - reject the operation
 /// with our own message so the conflict reason is readable, not raw SQL.
 fn check_skill_source(source: &str) -> LedgerResult<()> {
     if matches!(source, "user" | "addon" | "hub") {
@@ -2240,7 +2240,7 @@ fn apply_skill(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> Led
 /// Apply a replicated skill reference file. Components travel in the fields
 /// (`skill_id`, `path`, `content`); the resource id is the composite
 /// (skill_id, path) for per-file LWW. `skill_files` carries an FK to `skills`,
-/// so a file landing before its skill is a causal-ordering gap — surfaced as
+/// so a file landing before its skill is a causal-ordering gap - surfaced as
 /// DeferredOrdering to keep the inbox entry retryable until the skill arrives.
 fn apply_skill_file(
     tx: &rusqlite::Transaction<'_>,
@@ -2589,7 +2589,7 @@ fn apply_sync_explicit_share(
 /// Apply a replicated flow_versions snapshot. The history is append-only, so
 /// Insert and Update both upsert the full row; the id is the resource id. The
 /// FK to `flows(id)` means a snapshot landing before its parent flow is a
-/// causal-ordering gap — surfaced as DeferredOrdering so the inbox retries it
+/// causal-ordering gap - surfaced as DeferredOrdering so the inbox retries it
 /// until the flow arrives (mirrors `apply_skill_file`).
 ///
 /// `version_num` is allocated per node as `MAX + 1`, so two nodes that edited
@@ -2920,7 +2920,7 @@ fn apply_compliance_processor(
 }
 
 /// Apply a replicated `token_usage_daily` row. Counters are single-writer (the
-/// owning node), so the synced cumulative value is authoritative — we replace the
+/// owning node), so the synced cumulative value is authoritative - we replace the
 /// whole counter set. `updated_at` is a node-local watermark and is NOT synced,
 /// so it is omitted: an INSERT keeps the column DEFAULT and an UPDATE leaves the
 /// receiver's own watermark untouched.
@@ -3054,7 +3054,7 @@ fn apply_token_lease(
 
 /// Apply a replicated `model_metrics_rollup` row. Counters/histograms are
 /// single-writer (the owning node), so the synced cumulative value is
-/// authoritative — we replace the whole set. `updated_at` is a node-local
+/// authoritative - we replace the whole set. `updated_at` is a node-local
 /// watermark and is NOT synced, so it is omitted (INSERT keeps DEFAULT, UPDATE
 /// leaves the receiver's own watermark untouched). Mirrors `apply_token_usage_daily`.
 fn apply_model_metrics_rollup(
@@ -3167,7 +3167,7 @@ fn apply_model_metrics_rollup(
                     // default, so the account dimension travels without a
                     // `SCHEMA_VERSION` bump: a peer that predates it sends no
                     // `account_id` and its rows are the no-account bucket, which
-                    // is exactly what `''` means — a totals-correct row missing
+                    // is exactly what `''` means - a totals-correct row missing
                     // one breakdown, never a row read as something else.
                     field_string_or(operation, "account_id", "")?,
                 ],
@@ -3310,12 +3310,12 @@ fn apply_camera_cv_pipeline(
         ActionType::Insert | ActionType::Update => {
             let pipeline_json = field_string(operation, "pipeline_json")?;
             // A malformed replicated pipeline must not land in the table the
-            // engine reads from — skip the write (the sender's local validator
+            // engine reads from - skip the write (the sender's local validator
             // should have rejected it; a bad payload here means a buggy or
             // hostile peer). Alias existence is deliberately NOT checked:
             // `model_aliases` rows may replicate after the pipeline does.
             // The schema lives in `camera_ingest`, so a build without camera ingest
-            // cannot validate it — and does not need to: nothing here runs the
+            // cannot validate it - and does not need to: nothing here runs the
             // pipeline, the row is inert. It is still written so the ledger
             // converges, and every node that does run cameras validates its own copy.
             #[cfg(feature = "camera")]
@@ -3344,7 +3344,7 @@ fn apply_camera_cv_pipeline(
             // converge into a constraint violation.
             let is_default = id == crate::db::seed::CAMERA_CV_PIPELINE_ID
                 && field_bool_or(operation, "is_default", false)?;
-            // Pre-org-scope senders omit org_id — default them into the
+            // Pre-org-scope senders omit org_id - default them into the
             // single default org, matching the v110 column default.
             let org_id =
                 field_string_or(operation, "org_id", crate::services::org::DEFAULT_ORG_ID)?;
@@ -3369,7 +3369,7 @@ fn apply_camera_cv_pipeline(
         }
         ActionType::Delete => {
             // A replicated delete must win mesh-wide, but local cameras may
-            // still point at the row — clear those references explicitly
+            // still point at the row - clear those references explicitly
             // (they fall back to the default pipeline) instead of leaving
             // dangling ids behind.
             let referencing: Vec<String> = {
@@ -3388,7 +3388,7 @@ fn apply_camera_cv_pipeline(
             };
             if !referencing.is_empty() {
                 tracing::warn!(
-                    "core sync: pipeline '{}' deleted by node '{}' while assigned to cameras [{}] — clearing to default",
+                    "core sync: pipeline '{}' deleted by node '{}' while assigned to cameras [{}] - clearing to default",
                     id,
                     operation.body.actor_node_id,
                     referencing.join(", ")
@@ -3408,7 +3408,7 @@ fn apply_camera_cv_pipeline(
     }
 }
 
-/// Apply a replicated `vision_models` row. Only the row METADATA replicates —
+/// Apply a replicated `vision_models` row. Only the row METADATA replicates -
 /// the ONNX file stays on the node that published it, and the local `onnx-cv`
 /// service reconciler skips rows whose file is absent, so a metadata-only node
 /// never advertises a model it cannot serve. Structural validation reuses the
@@ -3458,7 +3458,7 @@ fn apply_vision_model(
             }
             // Org-guarded upsert (mirror of the local `register_vision_model`):
             // `model_name` is the PK, so a replicated row from ANOTHER org must
-            // not overwrite an existing row — 0 changed rows means a cross-org
+            // not overwrite an existing row - 0 changed rows means a cross-org
             // name collision, which we log and skip instead of hijacking.
             let changed = tx
                 .execute(
@@ -3497,7 +3497,7 @@ fn apply_vision_model(
             if changed == 0 {
                 tracing::warn!(
                     "core sync: vision model '{}' from node '{}' collides with another org's \
-                     row — skipped",
+                     row - skipped",
                     model_name,
                     operation.body.actor_node_id
                 );
@@ -3655,7 +3655,7 @@ fn apply_code_workspace_member(
 }
 
 /// Apply a replicated creator grant. It carries no FK, so it can land before any
-/// workspace exists — which is the point: the right to CREATE one must reach a
+/// workspace exists - which is the point: the right to CREATE one must reach a
 /// node that holds nothing yet.
 fn apply_code_workspace_creator_grant(
     tx: &rusqlite::Transaction<'_>,
@@ -3720,7 +3720,7 @@ fn apply_code_workspace_project_link(
 }
 
 /// Apply a replicated standing capability grant. The local `id` is left to the
-/// receiver's AUTOINCREMENT and never travels — identity is the UNIQUE triple
+/// receiver's AUTOINCREMENT and never travels - identity is the UNIQUE triple
 /// (workspace_id, capability, pattern), so the same grant converges to one row
 /// on every node instead of colliding with a foreign rowid.
 fn apply_code_workspace_allowlist(
@@ -3759,38 +3759,38 @@ fn apply_code_workspace_allowlist(
     }
 }
 
-/// SUM/tentabus/DECYZJE-2026-09-22.md, `R4-9e-ledger-leak`: "full isolation —
+/// SUM/tentabus/DECYZJE-2026-09-22.md, `R4-9e-ledger-leak`: "full isolation -
 /// a node materializes only the metadata of the TentaBus instances it
 /// hosts." Every `apply_bus_*` function below calls this FIRST, on the
 /// `row.instance_id`/`incoming.instance_id` its own payload names, and
 /// returns `Ok(0)` (the same "accept the op, write nothing" shape
 /// `apply_core_operation`'s own stale-HLC skip above already uses) when it
-/// is `false` — the op is still acked/consumed normally, so replication
+/// is `false` - the op is still acked/consumed normally, so replication
 /// bookkeeping never retries it forever, but no row for a SIBLING node's
 /// instance is ever written here.
 ///
 /// SELF-AUTHORED OPS ALWAYS PASS, before the catalog check below is even
 /// read: `bus::replication::assignment::AssignmentStore::propose`
 /// deliberately materializes the author's OWN op locally at mint time
-/// (`sync::runtime::apply_core_operation_locally`'s doc — "LOCAL
+/// (`sync::runtime::apply_core_operation_locally`'s doc - "LOCAL
 /// MATERIALIZATION AT MINT TIME", the fix for a measured ~40s leadership
 /// regression) via this SAME `apply_core_operation` entry point a peer's
 /// inbound op also goes through. At THAT instant a brand-new instance's
-/// `addons` catalog row may not exist yet — a topic being created IS this
+/// `addons` catalog row may not exist yet - a topic being created IS this
 /// node hosting the instance, whether or not a separate install record has
-/// caught up — so gating a node's own freshly-minted op on that catalog
+/// caught up - so gating a node's own freshly-minted op on that catalog
 /// row would make the very first write of a new instance vanish. A peer
 /// cannot forge this bypass: `actor_node_id` is set by the authoring node
 /// and is covered by the op's signature (`validate_integrity`), so a
 /// SIBLING node's op still carries the SIBLING's id here, never ours.
 ///
 /// "Hosts" (for a REMOTE-authored op) means an `addons` row exists for
-/// `(package_id = "tentabus", addon_id = instance_id)` — installed,
+/// `(package_id = "tentabus", addon_id = instance_id)` - installed,
 /// REGARDLESS of enabled/disabled: a disabled instance (`disable_semantics
 /// = "drain"`) still needs its own local data to keep draining, so gating
 /// on `is_enabled` too would delete a live instance's data out from under
 /// it the moment an operator disables it. An instance never installed on
-/// this node at all has no such row — that is exactly the sibling-node
+/// this node at all has no such row - that is exactly the sibling-node
 /// case this rung closes. Reads through the SAME transaction the caller is
 /// about to write into (rather than a fresh `DbPool` connection), so the
 /// check observes this transaction's own prior writes and stays inside the
@@ -3818,18 +3818,18 @@ fn bus_instance_is_local(
 /// (migration v141; M2 makes this table ledger-tracked, K-M2-4). Payload
 /// shape: unlike every `apply_*` function above (one `FieldValue` per
 /// column), the WHOLE row travels as a single JSON-encoded field,
-/// `changed_fields["row_json"]` — the serialized `DbBusTopic`
+/// `changed_fields["row_json"]` - the serialized `DbBusTopic`
 /// (`db/repository.rs`, which derives `Serialize`/`Deserialize`
 /// specifically for this). Chosen deliberately for this resource:
 /// `DbBusTopic` has 23 columns, every write replaces the row wholesale (no
 /// per-field partial-update semantics to preserve), and the capture side
 /// (`bus::mod::create_topic`/`update_topic`, wave 2 agent S) already has a
-/// complete `DbBusTopic` in hand before writing it locally — re-flattening
+/// complete `DbBusTopic` in hand before writing it locally - re-flattening
 /// it into 23 individual `FieldValue`s would be pure busywork with no
 /// correctness benefit this resource actually needs. The producer is
 /// `db::repository::publish_bus_topic_capture`, called by every local
-/// `bus_topics` writer (create, update — including the startup legacy-DLQ
-/// durability sweep — delete, and the `__dlq.*` auto-create).
+/// `bus_topics` writer (create, update - including the startup legacy-DLQ
+/// durability sweep - delete, and the `__dlq.*` auto-create).
 fn apply_bus_topic(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -3860,18 +3860,18 @@ fn apply_bus_topic(
     // before any materializer runs (`sync/ledger/fjall_store.rs`'s two
     // `operation.body.environment != local_environment` gates, pinned by
     // `inbox_rejects_operation_from_other_environment`). That fence is
-    // generic — it covers `core.bus_topic` exactly as it covers every other
-    // core resource — so the row this function writes is always an
+    // generic - it covers `core.bus_topic` exactly as it covers every other
+    // core resource - so the row this function writes is always an
     // same-environment row, and `row.environment` is the environment being
     // recorded rather than a second thing to verify against.
     //
     // C7: `delivery = 'fire_and_forget'` is refused at the local admin
     // boundary (`bus::topics::reject_fire_and_forget`) because nothing in
-    // this build implements the mode — every topic is served at-least-once
+    // this build implements the mode - every topic is served at-least-once
     // whatever the column says. Replication is the same trust boundary: the
     // upsert below writes the payload's `delivery` verbatim, so without this
     // a peer on an older build would still land the value on this node.
-    // Coerced rather than rejected deliberately — the field drives no
+    // Coerced rather than rejected deliberately - the field drives no
     // runtime behaviour here, so dropping a whole synced topic over it would
     // cost far more than storing the mode this node actually serves. Rows
     // already on disk are untouched (this only rewrites what an INCOMING op
@@ -3880,7 +3880,7 @@ fn apply_bus_topic(
     if row.delivery == crate::bus::topics::DeliveryMode::FireAndForget.as_str() {
         tracing::warn!(
             "core sync: bus topic '{}/{}' from node '{}' asks for \
-             delivery=fire_and_forget, which this build does not implement — \
+             delivery=fire_and_forget, which this build does not implement - \
              storing at_least_once instead",
             row.org_id,
             row.name,
@@ -3900,7 +3900,7 @@ fn apply_bus_topic(
         if clean != *description {
             tracing::warn!(
                 "core sync: bus topic '{}/{}' from node '{}' carries a description this \
-                 build does not accept — storing it shortened / without control characters",
+                 build does not accept - storing it shortened / without control characters",
                 row.org_id,
                 row.name,
                 operation.body.actor_node_id
@@ -3995,7 +3995,7 @@ fn apply_bus_topic(
                 // placements must not outlive it here either.
                 drop_placements_of_other_incarnations(tx, &row)?;
                 // Same for its rules and its dead letters: whatever this node
-                // holds under the name from before this incarnation — the old
+                // holds under the name from before this incarnation - the old
                 // incarnation's, whether or not this node ever held that
                 // incarnation's row or applied its delete.
                 if row.generation != 0 && held != Some(row.generation) {
@@ -4007,7 +4007,7 @@ fn apply_bus_topic(
             }),
         ActionType::Delete => {
             // The tombstone names the generation actually removed here, or
-            // the op's own if later — the op's may be `0` (a peer from before
+            // the op's own if later - the op's may be `0` (a peer from before
             // incarnations, already read as the held one above) or name an
             // incarnation this node never held.
             let removed: Option<i64> = tx
@@ -4027,7 +4027,7 @@ fn apply_bus_topic(
                 .map_err(sql_error)?;
             // At least the generation the op concerns: a delete of a newer
             // incarnation than the one held here also closes the order for
-            // everything up to that incarnation — recorded as the older one
+            // everything up to that incarnation - recorded as the older one
             // it happened to remove, the newer one's own late insert would
             // bring it back on this node alone.
             let removed = removed
@@ -4054,18 +4054,18 @@ fn apply_bus_topic(
 }
 
 /// Drops the access entries and data-hiding rules of `topic` whose last write
-/// is ordered before `boundary` — the instant its incarnation ended (the
+/// is ordered before `boundary` - the instant its incarnation ended (the
 /// topic's Delete) or the instant a newer incarnation began (its creation,
 /// when this node replaces one incarnation's row with the next without ever
 /// applying the delete in between). The deleting node already replicates one
 /// Delete per row it held; this covers rows only THIS node had, which no
-/// peer's Delete names — left behind they would apply to the next topic
+/// peer's Delete names - left behind they would apply to the next topic
 /// created under the name.
 ///
 /// Neither table is keyed by incarnation, so HLC is the only order they have
 /// against the topic: a row whose last write is ordered after `boundary` was
-/// written by a node that had already seen it — a rule of a newer incarnation
-/// — and is kept. A row with no recorded version predates versioning and
+/// written by a node that had already seen it - a rule of a newer incarnation
+/// - and is kept. A row with no recorded version predates versioning and
 /// belongs to the incarnation that ended.
 fn drop_topic_rules_written_before(
     tx: &rusqlite::Transaction<'_>,
@@ -4180,7 +4180,7 @@ fn drop_topic_rules_written_before(
 /// node that holds its source (`topics::create_internal_topic`), so its
 /// generation is later than that source's creation:
 /// - the source is here and not newer than the DLQ: write it;
-/// - the source here is a newer incarnation: the DLQ is the old one's — drop;
+/// - the source here is a newer incarnation: the DLQ is the old one's - drop;
 /// - the source was deleted here: a DLQ created before that delete is the
 ///   deleted topic's (drop); a later one belongs to a re-creation whose own
 ///   op is still in flight (defer), as is a DLQ whose source has not arrived.
@@ -4218,7 +4218,7 @@ fn dead_letter_topic_has_its_source(
 
 /// Removes `source`'s dead-letter topic from this node when `source` is
 /// deleted (`below = None`) or replaced by the incarnation `below` (only a
-/// DLQ older than it goes), with its tombstone and placements — the same
+/// DLQ older than it goes), with its tombstone and placements - the same
 /// removal the deleting node replicates, for a DLQ this node may have created
 /// itself before the delete reached it.
 fn drop_dead_letter_topic(
@@ -4314,7 +4314,7 @@ fn topic_ended_at(
 
 /// Whether a write to one of a topic's rules (an access entry or a
 /// data-hiding rule), stamped `hlc`, is older than the incarnation this node
-/// holds for the topic — older than the current incarnation's creation, or
+/// holds for the topic - older than the current incarnation's creation, or
 /// older than the Delete that removed the name. Such a write concerns a topic
 /// that no longer exists, and applying it would hand its rule to whatever
 /// topic holds the name now. `false` when nothing about the topic has reached
@@ -4324,7 +4324,7 @@ fn topic_ended_at(
 /// Judging against the CURRENT incarnation's creation is sound because a rule
 /// is written only on a node that holds its topic (`acl_set_v1`,
 /// `field_policies::set_policy`), and holding an incarnation means having
-/// folded its creation into the clock — a rule of that incarnation is always
+/// folded its creation into the clock - a rule of that incarnation is always
 /// stamped after it. A rule stamped earlier is an older incarnation's, and the
 /// node that creates a topic drops such rules too (`bus_topic_create`), so the
 /// creator and every receiver end with the same rules whatever the order of
@@ -4347,15 +4347,15 @@ fn topic_rule_write_is_stale(
 /// The order `core.bus_topic` ops are applied in: by topic incarnation
 /// first, and by HLC only within one incarnation. Plain HLC order let a
 /// concurrent edit of a deleted incarnation, stamped after the re-creation,
-/// overwrite the new row's generation on the nodes that had the re-creation —
+/// overwrite the new row's generation on the nodes that had the re-creation -
 /// dropping its placements, after which the new incarnation's placements
-/// were refused there for good — while the node that made the edit kept
+/// were refused there for good - while the node that made the edit kept
 /// serving the deleted one.
 ///
 /// One total order for every op, the stored state included: the key is
 /// (generation the op concerns, HLC). An insert or update concerns the
 /// incarnation it writes, a delete the one it removed; what this node holds
-/// is keyed the same way — the row's generation, or the generation its
+/// is keyed the same way - the row's generation, or the generation its
 /// tombstone removed (`TopicIncarnation`), with the HLC of the op that put
 /// it there. An op wins iff its key is greater, so every delivery order ends
 /// on the op with the greatest key. A row from a build before incarnations
@@ -4389,7 +4389,7 @@ fn bus_topic_op_wins(
     }
 }
 
-/// Which generation a delete removed — the stored half of
+/// Which generation a delete removed - the stored half of
 /// `bus_topic_op_wins`'s order key for a deleted name.
 /// Never lowered: once a generation is known removed, an older delete
 /// arriving later does not bring its incarnation back into the order.
@@ -4429,7 +4429,7 @@ fn drop_placements_of_other_incarnations(
 enum TopicIncarnation {
     /// The row exists: its `generation`.
     Current(u64),
-    /// No row, but the name has a place in the order — the op that put it
+    /// No row, but the name has a place in the order - the op that put it
     /// there removed the row: the generation that op removed
     /// (`bus_topic_tombstones`). A delete recorded before that table existed
     /// removed a topic from before incarnations: generation `0`.
@@ -4490,7 +4490,7 @@ fn topic_incarnation(
 /// Materializes a replicated `core.bus_field_policy` op into
 /// `bus_field_policies` (migration v145, SUM/tentabus/POLITYKI-POL.md).
 /// Same whole-row-JSON shape and defensive `expected_id` check as
-/// `apply_bus_topic` — see that function's doc for the full rationale.
+/// `apply_bus_topic` - see that function's doc for the full rationale.
 fn apply_bus_field_policy(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -4595,7 +4595,7 @@ fn apply_bus_field_policy(
 
 /// Materializes a replicated `core.bus_schema_subject` op into
 /// `bus_schema_subjects` (migration v146, PLAN-F3 §2/§7). Same whole-row-JSON
-/// shape and defensive `expected_id` check as `apply_bus_field_policy` — a
+/// shape and defensive `expected_id` check as `apply_bus_field_policy` - a
 /// subject is a small, always-replace-wholesale row, LWW-gated by the outer
 /// `is_lww_tracked` check in `apply_core_operation`.
 fn apply_bus_schema_subject(
@@ -4622,7 +4622,7 @@ fn apply_bus_schema_subject(
                 }
                 // A peer from before incarnations cannot say which one it
                 // writes about: its other fields go by LWW, but nothing it
-                // says deprecated reaches the incarnation held here — it may
+                // says deprecated reaches the incarnation held here - it may
                 // be about the deleted one.
                 (Some(held), Some(SubjectRelation::Unknown)) => {
                     row.generation = held.generation;
@@ -4631,8 +4631,8 @@ fn apply_bus_schema_subject(
                     row.created_at_ms = held.created_at_ms;
                     held.deprecations
                 }
-                // A newer incarnation — the name deleted and registered
-                // again — replaces the held one whole, its versions
+                // A newer incarnation - the name deleted and registered
+                // again - replaces the held one whole, its versions
                 // included: nothing said about the deleted subject applies.
                 (Some(_), _) => {
                     drop_schema_versions_of_other_incarnations(tx, &row)?;
@@ -4683,7 +4683,7 @@ fn apply_bus_schema_subject(
         // `ON DELETE CASCADE` on `bus_schema_versions.(instance_id, org_id,
         // subject)` removes this subject's versions on every replica the
         // same way it does locally
-        // (`db::repository::bus_schema_subject_delete`'s doc) — no separate
+        // (`db::repository::bus_schema_subject_delete`'s doc) - no separate
         // version-delete op is ever minted for a cascaded row. The removed
         // incarnation is recorded, so a later op about it cannot bring it
         // back.
@@ -4716,7 +4716,7 @@ enum SubjectRelation {
     /// The op is from a build before incarnations (`0`) while the held row
     /// names one: it cannot tell which incarnation it concerns.
     Unknown,
-    /// Another incarnation — one that won the order, i.e. a newer one, or a
+    /// Another incarnation - one that won the order, i.e. a newer one, or a
     /// stamped one over a held row from before incarnations.
     Other,
 }
@@ -4732,7 +4732,7 @@ fn subject_relation(held: u64, incoming: u64) -> SubjectRelation {
 /// When an incarnation replaces the held one, the versions registered under
 /// any other go first: `resolve_effective` must never validate with them,
 /// and a new version would collide with their numbers. A version from
-/// before incarnations (`subject_generation = 0`) goes too — it was
+/// before incarnations (`subject_generation = 0`) goes too - it was
 /// registered under the subject held so far, never under a stamped
 /// incarnation that is only arriving now. This runs only when a stamped
 /// incarnation replaces the held one; a subject from before incarnations
@@ -4834,8 +4834,8 @@ fn decode_bus_schema_subject(
 /// The order `core.bus_schema_subject` ops are applied in: by the subject's
 /// incarnation first (`DbBusSchemaSubject::generation`), and by HLC only
 /// within one. A subject deleted and registered again is a new incarnation;
-/// an edit of the deleted one — even one stamped later, from a node that had
-/// not seen the delete — must not overwrite it, and a deleted incarnation
+/// an edit of the deleted one - even one stamped later, from a node that had
+/// not seen the delete - must not overwrite it, and a deleted incarnation
 /// (`bus_schema_subject_tombstones`) never comes back. Where either side is
 /// from a build before incarnations (`0`) nothing says which incarnation it
 /// concerns, and the HLC alone decides, as for any other LWW resource.
@@ -4891,8 +4891,8 @@ fn bus_schema_subject_op_wins(
 /// of the SAME incarnation still carries deprecations the winner may not
 /// know of: they are merged into the stored row (and the subject's own
 /// deprecation, once made, is kept) while every other field stays the
-/// winner's. An op about another incarnation — a deleted subject whose name
-/// was registered again — or one that cannot say which (a peer from before
+/// winner's. An op about another incarnation - a deleted subject whose name
+/// was registered again - or one that cannot say which (a peer from before
 /// incarnations over a stamped row) changes nothing. Returns the rows
 /// changed.
 fn merge_losing_bus_schema_subject(
@@ -4937,7 +4937,7 @@ fn merge_losing_bus_schema_subject(
 /// content_hash matches); two nodes registering DIFFERENT content that
 /// happened to land on the same version number is a documented divergence
 /// (PLAN-F3 §11 risk register) this function logs and skips rather than
-/// silently picking a winner — the row already on disk keeps stamping
+/// silently picking a winner - the row already on disk keeps stamping
 /// records until an operator intervenes (re-register under the next version).
 fn apply_bus_schema_version(
     tx: &rusqlite::Transaction<'_>,
@@ -4984,7 +4984,7 @@ fn apply_bus_schema_version(
             let incoming = row.subject_generation;
             match held.map(|g| g as u64) {
                 // Same "arrived out of order" tolerance as
-                // `apply_flow_version`'s missing-flow check — the two bus
+                // `apply_flow_version`'s missing-flow check - the two bus
                 // schema-registry resources share one partition suffix
                 // precisely so this stays rare, not impossible. A version
                 // of an incarnation already deleted here waits for nothing.
@@ -5043,7 +5043,7 @@ fn apply_bus_schema_version(
                     .map_err(sql_error),
                 Some(hash) if hash == row.content_hash => {
                     // Already materialized (redelivery, or two nodes
-                    // independently registering identical content) — an
+                    // independently registering identical content) - an
                     // expected no-op, not an error.
                     Ok(0)
                 }
@@ -5065,7 +5065,7 @@ fn apply_bus_schema_version(
             // `db::repository::bus_schema_version_delete` DOES emit a
             // standalone version Delete (`registry::delete`'s `Some(v)`
             // arm, PLAN-F3 §6.1 `SchemaDeleteRequest { version: Some(_),
-            // .. }`) — this arm is reached in normal operation, not just
+            // .. }`) - this arm is reached in normal operation, not just
             // defensively. Deleting a whole SUBJECT still cascades its
             // versions via FK instead (`apply_bus_schema_subject`'s doc);
             // no separate version-delete op is ever minted for THAT case.
@@ -5089,8 +5089,8 @@ struct AssignmentApplied {
     rows: usize,
     /// `false` for a placement of a deleted topic incarnation: it must not
     /// take the partition's slot in the HLC-LWW order, or a stale op minted
-    /// by a node that had not seen the delete — with a clock ahead of the
-    /// new incarnation's author — would make every later placement of the
+    /// by a node that had not seen the delete - with a clock ahead of the
+    /// new incarnation's author - would make every later placement of the
     /// new incarnation look older than it and be dropped.
     orders_the_resource: bool,
 }
@@ -5103,21 +5103,21 @@ struct AssignmentApplied {
 ///
 /// K-M2-2/K-M2-3/K-M2-4 (`SUM/tentabus/PLAN-M2.md` §0, §1c): on top of the
 /// OUTER HLC-LWW gate (`is_lww_tracked`, `apply_core_operation`), this
-/// resource needs a SECOND, epoch-based gate — HLC alone would let a stale
+/// resource needs a SECOND, epoch-based gate - HLC alone would let a stale
 /// ex-leader's op (minted at an OLDER epoch but observed with a NEWER
 /// wall-clock HLC, e.g. through clock skew) clobber a legitimately
 /// promoted leader's row. The gate: admit when
 /// `incoming.leader_epoch > stored.leader_epoch`, or on a tie,
 /// `incoming.leader_node_id < stored.leader_node_id` (lowest node id wins
-/// the tie — the same rule `election.rs`, wave 1 agent EL, uses to pick a
+/// the tie - the same rule `election.rs`, wave 1 agent EL, uses to pick a
 /// candidate when `LeoQuery` also ties), and on the same epoch AND leader
-/// — two replica-set changes minted from one row, e.g. two evictions made
-/// on different nodes at once — the later HLC: the outer gate already let
+/// - two replica-set changes minted from one row, e.g. two evictions made
+/// on different nodes at once - the later HLC: the outer gate already let
 /// only an op newer than the stored row's through. No stored row yet:
 /// always admitted.
 ///
-/// A rejected (stale-epoch) op returns `Ok(0)` — "applied but no-op", the
-/// same convention the outer HLC gate itself uses for a stale op — NOT an
+/// A rejected (stale-epoch) op returns `Ok(0)` - "applied but no-op", the
+/// same convention the outer HLC gate itself uses for a stale op - NOT an
 /// error, and it does not take the resource's slot in the HLC-LWW order
 /// (`AssignmentApplied::orders_the_resource`). So the order's watermark is
 /// always the HLC of the row actually stored, which is what makes "the later
@@ -5126,7 +5126,7 @@ struct AssignmentApplied {
 /// past the later of the two and have it refused on one node only. What the
 /// outer gate still decides alone: an op of a higher epoch whose HLC is older
 /// than the stored row's (clock skew larger than an election takes) is
-/// refused there — accepted, as elections take far longer than realistic
+/// refused there - accepted, as elections take far longer than realistic
 /// skew.
 ///
 /// An incoming row without epoch slots (written by a node that predates
@@ -5169,7 +5169,7 @@ fn apply_bus_partition_assignment(
     // Incarnation first, epochs second: a topic deleted and re-created under
     // the same name restarts at epoch 1, so its placements cannot be ordered
     // against the deleted incarnation's by epoch. The reference is the topic
-    // row as the ledger has ordered it here — never a side table of its own,
+    // row as the ledger has ordered it here - never a side table of its own,
     // which could settle differently from the row on different nodes:
     //   - the row names another incarnation: an older placement is of an
     //     incarnation already replaced here (dropped for good), a newer one
@@ -5240,7 +5240,7 @@ fn apply_bus_partition_assignment(
                 });
             }
             // The parent topic's row carries `environment`
-            // (`PartitionAssignment` itself deliberately does not — see that
+            // (`PartitionAssignment` itself deliberately does not - see that
             // type's doc). Both resources share the "bus" ledger partition,
             // which orders a topic's own op before any of its assignments'
             // ops (`core_registry.rs`'s descriptor table comment), so the
@@ -5337,7 +5337,7 @@ fn require_existing(operation: &SyncOperation) -> impl FnOnce(usize) -> LedgerRe
 }
 
 /// Applies a replicated cluster definition. The whole row travels on every
-/// mutation, so the receiver upserts it wholesale — there is no field-level
+/// mutation, so the receiver upserts it wholesale - there is no field-level
 /// merge to get wrong, and the HLC-LWW gate above decides which write wins.
 fn apply_cluster(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> LedgerResult<usize> {
     let cluster_id = &operation.body.resource_id;
@@ -5392,7 +5392,7 @@ fn apply_cluster(tx: &rusqlite::Transaction<'_>, operation: &SyncOperation) -> L
 /// Applies a replicated cluster membership. An insert whose cluster has not
 /// arrived yet is skipped rather than failed: `cluster_members` has an FK to
 /// `clusters`, the two resources are independent operations, and the ledger
-/// redelivers — failing here would poison the inbox over ordering alone.
+/// redelivers - failing here would poison the inbox over ordering alone.
 fn apply_cluster_member(
     tx: &rusqlite::Transaction<'_>,
     operation: &SyncOperation,
@@ -5465,7 +5465,7 @@ fn apply_cluster_member(
 ///
 /// `provider_subject` is IMMUTABLE once non-NULL: an operation carrying a
 /// different one is refused and logged, because a different provider identity
-/// under the same account id is a mistake and never a rename — taking the newer
+/// under the same account id is a mistake and never a rename - taking the newer
 /// one would leave every grant, session and agent pointing at somebody else's
 /// subscription. A NULL in the operation does not erase a stored one either:
 /// the account learned it at a login this node may not have seen.
@@ -5548,7 +5548,7 @@ fn apply_provider_account(
                     field_i64_or(operation, "credential_revoked_revision", 0)?,
                     // Absent in an operation minted before the limit existed,
                     // which means exactly what 0 means: no limit. Unlike the
-                    // revocation mark there is no high-water rule here — raising
+                    // revocation mark there is no high-water rule here - raising
                     // a limit is an ordinary edit, and HLC-LWW already says
                     // which edit is the newer one.
                     field_i64_or(operation, "max_sessions", 0)?,
@@ -5855,7 +5855,7 @@ fn apply_agent_runtime_node(
 
 /// Apply one cell of the node matrix. The runtime-node row is created if it is
 /// missing rather than deferred: the engine row's FK needs it, and a node that
-/// reports an installed CLI IS an agent-runtime node — with the flag at its
+/// reports an installed CLI IS an agent-runtime node - with the flag at its
 /// default 0, so arriving here never grants anybody a credential.
 fn apply_agent_runtime_engine(
     tx: &rusqlite::Transaction<'_>,
@@ -5866,7 +5866,7 @@ fn apply_agent_runtime_engine(
     // An engine row is a MEASUREMENT of one node's own filesystem, so only that
     // node may assert it. Without this, any trusted peer could tell us that our
     // own `claude-code` is installed, and the matrix would show an install this
-    // machine never made — the operator would then route work to a node with no
+    // machine never made - the operator would then route work to a node with no
     // binary. Terminal, not deferred: no later state makes this operation legal.
     if local_node_id(tx)?.as_deref() == Some(node_id.as_str())
         && operation.body.actor_node_id != node_id
@@ -6081,7 +6081,7 @@ pub(crate) struct ColumnInfo {
 /// The columns of `table_name`, in schema order.
 ///
 /// `table_name` always comes from a `CoreSyncDescriptor`, so it is a compiled-in
-/// identifier and never wire input — the wire only ever names FIELDS, which are
+/// identifier and never wire input - the wire only ever names FIELDS, which are
 /// then checked against what this returns.
 pub(crate) fn table_columns(
     tx: &rusqlite::Transaction<'_>,
@@ -6110,7 +6110,7 @@ pub(crate) fn table_columns(
 }
 
 /// True when every column this operation states already holds the value it asks
-/// for — including the case where it states nothing but the key.
+/// for - including the case where it states nothing but the key.
 ///
 /// An operation that changes nothing exercises no authority, so it needs none,
 /// and every arm that has an origin rule uses this to say so. It is not a
@@ -6456,7 +6456,7 @@ mod tests {
     /// `user_identity_keys` had NO origin rule at all: any trusted peer could
     /// publish or replace the identity key of any user, which is the key an
     /// administrator's decisions will be signed with (step 15). Publishing one
-    /// for somebody else IS the attack — the verifier only asks whether an active
+    /// for somebody else IS the attack - the verifier only asks whether an active
     /// key of that user signed, so adding a key is as good as replacing one.
     #[test]
     fn user_identity_keys_are_written_only_by_operator_nodes() {
@@ -6535,7 +6535,7 @@ mod tests {
     /// stranger writing someone else's row, a node describing itself inside and
     /// outside its own field set, and an operator writing anything.
     ///
-    /// Before the rule existed, every one of these applied — `actor_node_id` was
+    /// Before the rule existed, every one of these applied - `actor_node_id` was
     /// not read at all, which is why `node_kind` could not be believed and why
     /// any trusted peer could have marked itself `trusted` in the registry.
     #[test]
@@ -6547,7 +6547,7 @@ mod tests {
         seed_node(&tx, "node-b", false);
         seed_node(&tx, "node-op", true);
 
-        // 1. A stranger writing someone else's row: refused, and DEFERRABLE —
+        // 1. A stranger writing someone else's row: refused, and DEFERRABLE -
         //    the op that puts the author on the operator list may still be
         //    behind this one in the inbox.
         let stranger = node_operation(
@@ -6574,7 +6574,7 @@ mod tests {
         assert_eq!(apply_sync_node(&tx, &self_kind).unwrap(), 1);
         assert_eq!(node_row(&tx, "node-a").0, "laptop");
 
-        // 3. The same node reaching past that set: refused, and TERMINAL —
+        // 3. The same node reaching past that set: refused, and TERMINAL -
         //    no later arrival can make "I am an operator, signed me" valid.
         for forbidden in [
             ("operator", FieldValue::Bool(true)),
@@ -6603,7 +6603,7 @@ mod tests {
             ("laptop", false, "untrusted")
         );
 
-        // 4. And it may not claim a whole row through an insert either — the
+        // 4. And it may not claim a whole row through an insert either - the
         //    upsert would carry every column at once, field set or no field set.
         let self_insert = node_operation(
             "node-a",
@@ -6621,7 +6621,7 @@ mod tests {
         ));
         assert_eq!(node_row(&tx, "node-a").2, "untrusted");
 
-        // 5. An operator node writes any row, the operator flag included — that
+        // 5. An operator node writes any row, the operator flag included - that
         //    is how an admin's decision reaches the rest of the organization.
         let promote = node_operation(
             "node-a",
@@ -6833,7 +6833,7 @@ mod tests {
     ///
     /// `apply_sync_node` asks `settings` which node this installation is. Before
     /// that it asked `sync::runtime::local_node_id()`, which is `None` in every
-    /// unit test — so the whole rule evaporated under test and no mutation of it
+    /// unit test - so the whole rule evaporated under test and no mutation of it
     /// could be caught. This test fails if the lookup stops finding the id.
     #[test]
     fn the_own_row_rule_reads_this_node_s_identity_from_the_database() {
@@ -6853,7 +6853,7 @@ mod tests {
         };
 
         // Without the setting this node has no idea which row is its own, so the
-        // operation lands as an ordinary peer write — that is the state the rule
+        // operation lands as an ordinary peer write - that is the state the rule
         // must not be tested in.
         assert_eq!(apply_sync_node(&tx, &attack()).unwrap(), 1);
         assert_eq!(full_node_row(&tx, "node-me").1, "revoked");
@@ -6878,7 +6878,7 @@ mod tests {
     /// This is why `sync_nodes` is not whole-row last-writer-wins: `wall_time_ms`
     /// comes off the wire with no skew ceiling anywhere in the ledger, so a
     /// self-description at `i64::MAX` would set the row's version out of reach
-    /// and every later demotion would be dropped as "stale" — silently, with the
+    /// and every later demotion would be dropped as "stale" - silently, with the
     /// inbox entry marked applied.
     #[test]
     fn a_future_dated_self_description_cannot_pin_the_operator_flag() {
@@ -6932,7 +6932,7 @@ mod tests {
     /// Values outside a column's CHECK arrive from peers. A device kind degrades
     /// to the column default; the fields that cannot be guessed are refused with
     /// our own message. Neither may reach SQLite and come back as a terminal
-    /// conflict carrying raw SQL — the rule `skill_status_or_active` and
+    /// conflict carrying raw SQL - the rule `skill_status_or_active` and
     /// `check_skill_source` already state for replicated skills.
     #[test]
     fn out_of_set_registry_values_never_reach_the_sql_check() {
@@ -6992,7 +6992,7 @@ mod tests {
     /// `reseed_core_state_from_current_rows` replays a whole-row `Insert` for
     /// every node on every baseline reset, this node's own row included. An
     /// operation that asks for what the row already holds exercises no authority,
-    /// so it needs none and must not leave a conflict behind — otherwise every
+    /// so it needs none and must not leave a conflict behind - otherwise every
     /// reseed poisons every peer's inbox with rows nobody was changing.
     #[test]
     fn a_reseed_of_rows_everybody_agrees_on_is_a_no_op() {
@@ -7028,7 +7028,7 @@ mod tests {
                 )
             };
 
-        // Our own row, restated exactly: no write, no conflict — even though the
+        // Our own row, restated exactly: no write, no conflict - even though the
         // author is a stranger who could not otherwise touch the registry.
         let own = reseed_row("node-me", "mykey", "server", "trusted", "authority", true);
         assert_eq!(apply_sync_node(&tx, &own).unwrap(), 0);
@@ -7084,7 +7084,7 @@ mod tests {
     /// An `Insert` that does not name a column must not decide it.
     ///
     /// The arm is an upsert, and it used to substitute the column default for a
-    /// field the operation omitted — so an `Insert` about a display name silently
+    /// field the operation omitted - so an `Insert` about a display name silently
     /// wrote `operator = 0`, `trust_status = 'untrusted'` and
     /// `sync_profile = 'standard'` over a row that said otherwise. Two further
     /// readings of the same field (the version slot and the floor) meanwhile
@@ -7145,7 +7145,7 @@ mod tests {
         // …and the same operation cannot walk past the version slot either: an
         // explicit promotion at 9000 stands against a later insert dated 100.
         // A second operator first, so the refusal below comes from the ORDER and
-        // not from the floor — two rules, two tests.
+        // not from the floor - two rules, two tests.
         seed_node(&tx, "node-anchor", true);
         let promote = at_wall_time(
             node_operation(
@@ -7192,7 +7192,7 @@ mod tests {
     }
 
     /// `owner_user_id` is nullable, so "the operation did not name it" and "the
-    /// operation named it as null" are two different statements — and only the
+    /// operation named it as null" are two different statements - and only the
     /// second one clears it.
     ///
     /// The `Update` arm has always told them apart; the `Insert` arm collapsed
@@ -7301,7 +7301,7 @@ mod tests {
         assert_eq!(apply_sync_node(&tx, &demote("node-op", 1000)).unwrap(), 1);
         assert!(!full_node_row(&tx, "node-x").3);
 
-        // Restates `operator = false` — writes nothing, but it is a real author
+        // Restates `operator = false` - writes nothing, but it is a real author
         // speaking at a real time, so the order moves to 3000.
         assert_eq!(apply_sync_node(&tx, &demote("node-op2", 3000)).unwrap(), 0);
 
@@ -7321,7 +7321,7 @@ mod tests {
         );
         assert!(!full_node_row(&tx, "node-x").3);
 
-        // An UNAUTHORIZED no-op must not move the order — otherwise a stranger
+        // An UNAUTHORIZED no-op must not move the order - otherwise a stranger
         // pins it with a clock from the future while "changing nothing".
         seed_node(&tx, "node-stranger", false);
         let stranger = demote("node-stranger", i64::MAX - 1);
@@ -7345,7 +7345,7 @@ mod tests {
     /// Every organizational field reaches this node's own row.
     ///
     /// The classification is one constant and `apply_own_node_row` writes the
-    /// same three columns in SQL — two spellings of one list, which is the shape
+    /// same three columns in SQL - two spellings of one list, which is the shape
     /// that produced the first critical finding of this step at a larger scale.
     /// Driven by the constant, so a fourth entry that never reaches the statement
     /// fails here instead of disappearing silently.
@@ -7401,7 +7401,7 @@ mod tests {
     ///
     /// `sync_node_operation_changes_nothing` names its columns one by one, and a
     /// column it forgets makes an operation that changes only that column look
-    /// like a no-op — a silently dropped write rather than a refusal. Driven by
+    /// like a no-op - a silently dropped write rather than a refusal. Driven by
     /// the live schema so a new column cannot slip past the comparison.
     #[test]
     fn a_change_to_any_writable_column_is_not_a_no_op() {
@@ -7537,7 +7537,7 @@ mod tests {
     }
 
     /// An assignment says which person a node acts for. Only operator nodes
-    /// write it — including for themselves, which is the case a "the author is
+    /// write it - including for themselves, which is the case a "the author is
     /// the subject" exception would have quietly allowed.
     #[test]
     fn node_user_assignments_are_written_only_by_operator_nodes() {
@@ -7579,8 +7579,8 @@ mod tests {
     }
 
     /// Replicated matrix rows (grant / default / visibility) must materialize as
-    /// upserts, replay idempotently, honor the composite-id binding, and — for
-    /// visibility — skip a row whose user_groups parent is gone instead of
+    /// upserts, replay idempotently, honor the composite-id binding, and - for
+    /// visibility - skip a row whose user_groups parent is gone instead of
     /// tripping the FK and poisoning the drain.
     #[test]
     fn addon_permission_matrix_ops_round_trip_through_materializer() {
@@ -7799,8 +7799,8 @@ mod tests {
         assert_eq!(got.e2e_sample_count, 1);
 
         // A node that predates the account dimension sends no `account_id` at
-        // all. That operation must still materialize — into the no-account
-        // bucket — because a row whose totals are right and whose account is
+        // all. That operation must still materialize - into the no-account
+        // bucket - because a row whose totals are right and whose account is
         // unknown is useful, while a refused operation is a hole in the fleet.
         let mut legacy = repository::model_metrics_changed_fields(&original);
         legacy.remove("account_id");
@@ -7821,7 +7821,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // TentaBus M2 (SUM/tentabus/PLAN-M2.md §1c) — `apply_bus_topic` /
+    // TentaBus M2 (SUM/tentabus/PLAN-M2.md §1c) - `apply_bus_topic` /
     // `apply_bus_partition_assignment`.
     // -------------------------------------------------------------------
 
@@ -7831,7 +7831,7 @@ mod tests {
         // `R4-9e-ledger-leak`: every `apply_bus_*` materializer now refuses
         // an instance this node has no `addons` row for. Every existing
         // fixture in this file materializes onto `"tentabus-00000001"`, so
-        // that is the one instance seeded as "installed" by default —
+        // that is the one instance seeded as "installed" by default -
         // isolation tests below seed a SECOND, deliberately un-hosted
         // instance id instead of touching this default.
         seed_bus_instance_installed(&pool, "tentabus-00000001");
@@ -7839,7 +7839,7 @@ mod tests {
     }
 
     /// Marks `instance_id` as installed on this node (`addons` row,
-    /// `package_id = "tentabus"`) — the precondition `bus_instance_is_local`
+    /// `package_id = "tentabus"`) - the precondition `bus_instance_is_local`
     /// checks. `is_enabled` is irrelevant to that check (see its own doc),
     /// so this always installs enabled; no test needs a disabled row.
     fn seed_bus_instance_installed(pool: &crate::db::DbPool, instance_id: &str) {
@@ -7931,8 +7931,8 @@ mod tests {
     }
 
     /// Builds the inbound op exactly as the writer side mints it: the capture
-    /// comes from `repository::bus_topic_write_capture` — the function the
-    /// local `bus_topics` writers call — so this test suite cannot drift from
+    /// comes from `repository::bus_topic_write_capture` - the function the
+    /// local `bus_topics` writers call - so this test suite cannot drift from
     /// the payload contract it is meant to be checking.
     fn bus_topic_op(row: &repository::DbBusTopic, action: ActionType) -> SyncOperation {
         let capture = repository::bus_topic_write_capture(
@@ -8070,7 +8070,7 @@ mod tests {
     }
 
     /// plan-app-platform W3: `row_json.instance_id` disagreeing with the
-    /// `resource_id` the op claims must be rejected — same `expected_id`
+    /// `resource_id` the op claims must be rejected - same `expected_id`
     /// guard as `bus_topic_resource_id_mismatch_is_rejected`, but exercised
     /// specifically on the `instance_id` component (org_id/name both stay
     /// correct) rather than an arbitrary garbled resource_id.
@@ -8080,7 +8080,7 @@ mod tests {
         let row = bus_topic_row("org-1", "orders.created");
         let op = bus_topic_op(&row, ActionType::Insert);
         // `resource_id` was built from `row`'s own instance_id
-        // (`"tentabus-00000001"`); claim a DIFFERENT one instead — org_id
+        // (`"tentabus-00000001"`); claim a DIFFERENT one instead - org_id
         // and name are untouched, isolating the instance_id component.
         let mut forged = op.clone();
         forged.body.resource_id = crate::sync::resource_id::composite_resource_id(&[
@@ -8100,7 +8100,7 @@ mod tests {
     /// SUM/tentabus/DECYZJE-2026-09-22.md, `R4-9e-ledger-leak`: a node that
     /// only hosts `"tentabus-00000001"` must not materialize a topic op for
     /// a SIBLING node's instance (`"tentabus-bbbbbbbb"`, deliberately never
-    /// installed here) — the op is accepted (no error, cursor advances) but
+    /// installed here) - the op is accepted (no error, cursor advances) but
     /// writes nothing.
     #[test]
     fn apply_bus_topic_skips_an_instance_this_node_does_not_host() {
@@ -8140,7 +8140,7 @@ mod tests {
     }
 
     /// The other half of the same rung: a node hosting BOTH instances
-    /// materializes topics for both, independently — isolation is per
+    /// materializes topics for both, independently - isolation is per
     /// instance, not "only ever the first one seeded".
     #[test]
     fn apply_bus_topic_materializes_every_hosted_instance() {
@@ -8215,7 +8215,7 @@ mod tests {
         );
     }
 
-    /// Stamps `op` with HLC wall time `wall_ms` — the bus resources are
+    /// Stamps `op` with HLC wall time `wall_ms` - the bus resources are
     /// HLC-LWW tracked, so a sequence of ops must carry increasing stamps.
     fn at(mut op: SyncOperation, wall_ms: i64) -> SyncOperation {
         op.body.hlc_timestamp.wall_time_ms = wall_ms;
@@ -8250,8 +8250,8 @@ mod tests {
     /// A topic deleted and created again under the same name restarts at
     /// epoch 1. Its placements must not be ordered against the deleted
     /// incarnation's by epoch: the delete takes the old rows with it, the old
-    /// incarnation's late ops are dropped — before and after the re-creation
-    /// lands — and the new incarnation's epoch-1 placement is admitted, where
+    /// incarnation's late ops are dropped - before and after the re-creation
+    /// lands - and the new incarnation's epoch-1 placement is admitted, where
     /// before it was refused as older than the dead epoch-3 row (and the dead
     /// partition kept electing leaders on every replica).
     #[test]
@@ -8272,9 +8272,9 @@ mod tests {
             "the deleted incarnation's placement goes with the topic"
         );
 
-        // A late op of the deleted incarnation — minted by a node that had
+        // A late op of the deleted incarnation - minted by a node that had
         // not seen the delete yet, so its stamp may even be later than the
-        // new incarnation's — is dropped, not deferred until a topic of the
+        // new incarnation's - is dropped, not deferred until a topic of the
         // same name reappears, and does not take the partition's slot in
         // the LWW order: the new placement below still lands after it.
         let late = placement(first.generation, "node-a", 4);
@@ -8429,8 +8429,8 @@ mod tests {
     }
 
     /// A delete that reaches this node from a peer takes the topic's
-    /// data-hiding rules and access entries with it — also those written
-    /// here, which the deleting peer never had and so never names — and no
+    /// data-hiding rules and access entries with it - also those written
+    /// here, which the deleting peer never had and so never names - and no
     /// rule of the deleted topic reaches the topic re-created under its name,
     /// in any delivery order. The re-created topic's own rules, written after
     /// the delete, stay. Neither table is keyed by incarnation, so this holds
@@ -8490,10 +8490,10 @@ mod tests {
 
     /// A node that never held the old incarnation (C) still ends without its
     /// rules. B wrote a rule on g1 that only B had, and dropped it when A's
-    /// delete reached B — no op names that removal. C receives B's rule
+    /// delete reached B - no op names that removal. C receives B's rule
     /// first (nothing about the topic yet: applied), then the re-creation g2,
     /// then g1's delete, which loses to g2. The rule must not be enforced on
-    /// g2 — nor when it reaches C after the re-creation.
+    /// g2 - nor when it reaches C after the re-creation.
     #[test]
     fn a_node_that_never_held_the_old_topic_drops_its_rules_at_the_re_creation() {
         let first = incarnation(1_000);
@@ -8595,8 +8595,8 @@ mod tests {
     }
 
     /// Migration 177: a replicated `'addon'` entry of a topic's access list
-    /// lands as an addon row — distinct from a `'user'` row with the same id,
-    /// which lands beside it — while an addon entry on any other resource is
+    /// lands as an addon row - distinct from a `'user'` row with the same id,
+    /// which lands beside it - while an addon entry on any other resource is
     /// refused (nothing would ever consult it).
     #[test]
     fn a_replicated_addon_topic_entry_lands_as_its_own_subject() {
@@ -8667,7 +8667,7 @@ mod tests {
 
     /// The HIGH case behind migration 177 keeping stand-in rows: a `'user'`
     /// deny with an addon's id written before the upgrade is still in the
-    /// ledger and replays unchanged — to a node joining later, rebuilt, or
+    /// ledger and replays unchanged - to a node joining later, rebuilt, or
     /// installing the addon only afterwards. Replayed, it must still deny the
     /// addon (and only an `'addon'` row could allow it).
     #[test]
@@ -8865,7 +8865,7 @@ mod tests {
     /// delivered than a re-creation elsewhere) and the re-creation itself,
     /// delivered in different orders on different nodes. The incarnation a
     /// node settles on must follow the topic row's own LWW order, so every
-    /// node ends up with the same row and the same placement — a marker kept
+    /// node ends up with the same row and the same placement - a marker kept
     /// outside that order let the nodes disagree for good.
     #[test]
     fn nodes_converge_on_one_incarnation_whatever_order_deletes_and_a_recreation_arrive_in() {
@@ -8944,8 +8944,8 @@ mod tests {
     /// B deletes the topic and re-creates it; A, not having seen either,
     /// edits the deleted incarnation with a LATER stamp than the
     /// re-creation. Under plain HLC order A's edit reverted B and C to the
-    /// deleted incarnation and dropped the new placement — refused there for
-    /// good afterwards — while A kept serving the deleted topic. Ordered by
+    /// deleted incarnation and dropped the new placement - refused there for
+    /// good afterwards - while A kept serving the deleted topic. Ordered by
     /// incarnation first, every delivery order settles on the re-creation.
     #[test]
     fn a_late_edit_of_a_deleted_incarnation_never_reverts_its_re_creation() {
@@ -9039,7 +9039,7 @@ mod tests {
     }
 
     /// I2 case 1: a delete of incarnation `g` and a later-stamped edit of the
-    /// same `g`, concurrent. One key orders both — (g, stamp) — so every
+    /// same `g`, concurrent. One key orders both - (g, stamp) - so every
     /// node ends the same, whichever arrives first.
     #[test]
     fn a_delete_and_a_later_edit_of_one_incarnation_converge_in_every_order() {
@@ -9063,7 +9063,7 @@ mod tests {
     }
 
     /// I2 case 2: D deletes `g` and re-creates `g'` (stamped 2000); A,
-    /// concurrently, deletes `g` stamped 3000 — after the re-creation. A
+    /// concurrently, deletes `g` stamped 3000 - after the re-creation. A
     /// delete keyed by its own stamp outranked the re-creation where it
     /// arrived first, while D refused it: the nodes split for good. Keyed by
     /// the generation it removed, A's delete concerns `g` and loses to `g'`
@@ -9102,7 +9102,7 @@ mod tests {
     }
 
     /// A holds G1, deletes it, re-creates G2; B deletes G2. A node still on
-    /// G1 that receives B's delete first removes G1 — the tombstone must
+    /// G1 that receives B's delete first removes G1 - the tombstone must
     /// still close the order up to G2, or A's G2 insert arriving later
     /// resurrects G2 on that node alone. Every delivery order ends with no
     /// topic.
@@ -9127,7 +9127,7 @@ mod tests {
     }
 
     /// X5: a delete from a build before incarnations carries generation 0.
-    /// The tombstone must name the generation actually removed here — named
+    /// The tombstone must name the generation actually removed here - named
     /// 0, a late placement of that removed incarnation looked like a
     /// re-creation still in flight and waited for good instead of being
     /// dropped.
@@ -9151,7 +9151,7 @@ mod tests {
 
     /// X5: the local delete, its row and its tombstone commit together. A
     /// tombstone that cannot be written leaves the topic in place and the
-    /// caller told — never a delete nothing orders.
+    /// caller told - never a delete nothing orders.
     #[test]
     fn a_local_delete_whose_tombstone_fails_deletes_nothing() {
         let db = bus_db();
@@ -9204,7 +9204,7 @@ mod tests {
         );
     }
 
-    /// Same isolation, exercised on `apply_bus_partition_assignment` — the
+    /// Same isolation, exercised on `apply_bus_partition_assignment` - the
     /// one materializer that ALSO reads `bus_topics` mid-apply (the parent
     /// topic's `environment`). An unhosted instance must be recognized and
     /// skipped BEFORE that lookup, or it would misread "topic not yet
@@ -9224,9 +9224,9 @@ mod tests {
     }
 
     /// C7: `create_topic`/`update_topic` refuse `delivery =
-    /// 'fire_and_forget'` (the mode is not implemented — every topic is
+    /// 'fire_and_forget'` (the mode is not implemented - every topic is
     /// served at-least-once), so replication must not be the way around
-    /// that check. The op still APPLIES — dropping a whole synced topic
+    /// that check. The op still APPLIES - dropping a whole synced topic
     /// over a field that drives no runtime behaviour would cost more than
     /// storing the mode this node actually serves.
     #[test]
@@ -9356,8 +9356,8 @@ mod tests {
         }
         // The scope above is load-bearing, not decoration: `acquire_for_baseline`
         // hands out the process-wide writer mutex and `parking_lot` is NOT
-        // reentrant, so any `repository::*` call that takes `pool` — including
-        // the two reads below — self-deadlocks the thread that still holds the
+        // reentrant, so any `repository::*` call that takes `pool` - including
+        // the two reads below - self-deadlocks the thread that still holds the
         // guard. Dropping only the `Transaction` was not enough: it borrows
         // `conn`, so the guard lived to the end of the function.
         // The deferral must not have quietly manufactured the config it was
@@ -9394,7 +9394,7 @@ mod tests {
         assert_eq!(apply_core_operation(&db, &fresh_op).unwrap(), 1);
 
         // Same resource, LOWER leader_epoch, but a strictly NEWER HLC so the
-        // OUTER LWW gate would admit it — only the epoch gate inside
+        // OUTER LWW gate would admit it - only the epoch gate inside
         // `apply_bus_partition_assignment` must reject it.
         let stale = test_assignment("org-1", "orders.created", 0, "node-z", 4);
         let mut stale_op = bus_assignment_op(&stale, ActionType::Insert);
@@ -9464,8 +9464,8 @@ mod tests {
     }
 
     /// Review round 6, F1: two replica-set changes minted from one row carry
-    /// the same epoch and leader. Every node must keep the same one — the
-    /// later HLC — whatever order they arrive in, even with a stale
+    /// the same epoch and leader. Every node must keep the same one - the
+    /// later HLC - whatever order they arrive in, even with a stale
     /// lower-epoch op of a still later HLC arriving in between (which used to
     /// raise the HLC watermark past the later change on one node only).
     #[test]
@@ -9502,8 +9502,8 @@ mod tests {
     }
 
     /// Review round 6, F3: a row an older node writes carries no epoch slots.
-    /// The stored ones stay — re-derived from the new set they would hand a
-    /// departed member's reserved slot to someone else — unless the row is
+    /// The stored ones stay - re-derived from the new set they would hand a
+    /// departed member's reserved slot to someone else - unless the row is
     /// of another topic incarnation.
     #[test]
     fn a_row_without_epoch_slots_keeps_the_stored_ones() {
@@ -9565,7 +9565,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // PLAN-F3 §7 (schema registry, 02.09.2026) — `apply_bus_schema_subject` /
+    // PLAN-F3 §7 (schema registry, 02.09.2026) - `apply_bus_schema_subject` /
     // `apply_bus_schema_version`.
     // -------------------------------------------------------------------
 
@@ -9607,7 +9607,7 @@ mod tests {
     }
 
     /// Same "build the op from the writer's own capture function" discipline
-    /// as `bus_topic_op` — this test suite cannot drift from the payload
+    /// as `bus_topic_op` - this test suite cannot drift from the payload
     /// contract `repository::bus_schema_subject_write_capture` produces.
     fn bus_schema_subject_op(
         row: &repository::DbBusSchemaSubject,
@@ -9832,7 +9832,7 @@ mod tests {
         assert_eq!(apply_core_operation(&db, &local_op).unwrap(), 1);
 
         // Same (org, subject, version) but a DIFFERENT content_hash/schema_ref_id
-        // — a documented mesh divergence: must be skipped, never overwritten.
+        // - a documented mesh divergence: must be skipped, never overwritten.
         let divergent_row =
             schema_version_row_for_test("org-1", "orders.v1", 1, "hash-divergent", 902);
         let mut divergent_op = bus_schema_version_op(&divergent_row, ActionType::Insert);
@@ -9881,7 +9881,7 @@ mod tests {
 
     /// Review finding #12: `db::repository::bus_schema_version_delete`
     /// (`registry::delete`'s `Some(v)` arm) DOES mint a standalone version
-    /// Delete op — this is not just a defensive/theoretical arm. Deleting
+    /// Delete op - this is not just a defensive/theoretical arm. Deleting
     /// ONE version out of several must remove exactly that row, by
     /// composite key, and leave the subject's other versions untouched.
     #[test]
@@ -9934,8 +9934,8 @@ mod tests {
 
     /// The credential material never travels on the ledger, so the account row
     /// is the ONLY thing that can tell a node holding a copy to drop it. The
-    /// mark therefore only ever moves up: a row restated from an older state —
-    /// a re-seed, a peer that was offline through the clear — must not un-revoke
+    /// mark therefore only ever moves up: a row restated from an older state -
+    /// a re-seed, a peer that was offline through the clear - must not un-revoke
     /// a credential every node was told to stop using.
     #[test]
     fn a_credential_revocation_never_travels_backwards() {
@@ -10000,7 +10000,7 @@ mod tests {
         );
 
         // An operation minted before the mark existed says nothing about it,
-        // which is what the default answers — not "nothing is revoked".
+        // which is what the default answers - not "nothing is revoked".
         let mut without_mark = operation(0);
         without_mark
             .body
@@ -10012,7 +10012,7 @@ mod tests {
 
     /// A lost home is account metadata and travels with the row, so the
     /// materializer has to carry it: the column is written by hand here, and one
-    /// missing from this INSERT would be dropped silently — every peer would keep
+    /// missing from this INSERT would be dropped silently - every peer would keep
     /// rendering a deleted home as an account that was never homed, which is the
     /// defect the marker exists to remove.
     #[test]
@@ -10097,7 +10097,7 @@ mod tests {
     /// the local removal cleans up. `sync_nodes` has no FK from
     /// `agent_runtime_nodes` or `provider_accounts` (migration 156), so a bare
     /// DELETE left an account whose `home_node_id` named a node that is gone
-    /// from the registry — the card then rendered a home nobody could resolve
+    /// from the registry - the card then rendered a home nobody could resolve
     /// and, because the lost-home marker is what the card words it from, no
     /// record that a home had been there at all. Which node applied the removal
     /// is not part of the state, so this is the store's own call and not a
@@ -10229,7 +10229,7 @@ mod tests {
     }
 
     // -------------------------------------------------------------------
-    // Migration 176 — topic description/author and deprecated schema
+    // Migration 176 - topic description/author and deprecated schema
     // versions ride inside the LWW rows; deprecations merge as a set.
     // -------------------------------------------------------------------
 
@@ -10311,8 +10311,8 @@ mod tests {
         assert_eq!(row.description.as_deref(), Some(""));
     }
 
-    /// A description another build let through — too long, or carrying
-    /// control characters — is stored in a shape this build's own update
+    /// A description another build let through - too long, or carrying
+    /// control characters - is stored in a shape this build's own update
     /// accepts, so a later local change of the topic is not refused over it.
     #[test]
     fn a_replicated_description_this_build_refuses_is_stored_cleaned() {
@@ -10424,7 +10424,7 @@ mod tests {
     }
 
     /// A node that had not seen a deprecation yet writes the subject (a
-    /// compatibility change, with its empty list) later than it — or a peer
+    /// compatibility change, with its empty list) later than it - or a peer
     /// on a build before the column writes it with no list at all. Neither
     /// erases the deprecation, nor the subject's own.
     #[test]
@@ -10484,8 +10484,8 @@ mod tests {
 
     /// A hard delete travels as a tombstone in the subject's list. A
     /// deprecation of the deleted version from a node that had not seen the
-    /// delete stays covered by it — also once the same content is registered
-    /// again under the freed number, and once other content is — in either
+    /// delete stays covered by it - also once the same content is registered
+    /// again under the freed number, and once other content is - in either
     /// delivery order. A later deprecation of the re-registered version
     /// counts.
     #[test]
@@ -10544,7 +10544,7 @@ mod tests {
     }
 
     /// C deprecates `orders` and one of its versions, then is cut off; A
-    /// deletes `orders` and registers it again — a new incarnation. C's op,
+    /// deletes `orders` and registers it again - a new incarnation. C's op,
     /// arriving late on a node that holds the new incarnation, changes
     /// nothing there, whether its HLC is before or after the re-creation.
     #[test]
@@ -10630,7 +10630,7 @@ mod tests {
 
     /// A peer from before incarnations (generation `0`) writing a subject
     /// held here as a stamped incarnation: its other fields land by LWW, but
-    /// nothing it says deprecated reaches the held incarnation — it may be
+    /// nothing it says deprecated reaches the held incarnation - it may be
     /// about a deleted one.
     #[test]
     fn an_op_from_before_incarnations_never_deprecates_a_stamped_subject() {
@@ -10654,7 +10654,7 @@ mod tests {
     }
 
     /// A held row from before incarnations against a stamped op: the HLC
-    /// decides, not the stamp — an older stamped op does not win just by
+    /// decides, not the stamp - an older stamped op does not win just by
     /// carrying one.
     #[test]
     fn a_stamped_op_over_a_row_from_before_incarnations_goes_by_hlc() {
@@ -10672,7 +10672,7 @@ mod tests {
     }
 
     /// A deleted subject stays deleted: an op about its incarnation arriving
-    /// later — stamped after the delete, from a node that missed it — does
+    /// later - stamped after the delete, from a node that missed it - does
     /// not bring it back, while a newer incarnation does come in.
     #[test]
     fn a_deleted_subject_is_not_brought_back_by_a_late_edit() {
@@ -10726,7 +10726,7 @@ mod tests {
         let mut late = before.clone();
         late.compatibility = "full".to_string();
         // Later than the local delete on the ledger's clock without moving
-        // the process-wide clock ahead of the wall — other tests stamp
+        // the process-wide clock ahead of the wall - other tests stamp
         // relative to it.
         let mut op = bus_schema_subject_op(&late, ActionType::Update);
         let mut stamp = crate::sync::runtime::core_hlc_now();
@@ -10739,7 +10739,7 @@ mod tests {
     }
 
     /// `orders` held here as incarnation G1 with its v1, and incarnation G2
-    /// (the name deleted and registered again elsewhere) with its own v1 —
+    /// (the name deleted and registered again elsewhere) with its own v1 -
     /// stamped on a node whose clock ran behind, so the version is older
     /// than the subject by wall clock.
     fn two_incarnations() -> (
@@ -10778,8 +10778,8 @@ mod tests {
     }
 
     /// A newer incarnation replacing the held one takes the deleted one's
-    /// versions with it, and its own versions — whichever order they arrive
-    /// in, whatever the clocks say — are the ones validation resolves to.
+    /// versions with it, and its own versions - whichever order they arrive
+    /// in, whatever the clocks say - are the ones validation resolves to.
     #[test]
     fn a_new_incarnation_replaces_the_versions_of_the_one_it_replaces_in_either_order() {
         let (db, second, new_v1) = two_incarnations();

@@ -26,7 +26,7 @@ use super::{ALPN_ARTIFACT, ALPN_BASELINE, ALPN_BUS, ALPN_MESH, ALPN_PAIRING};
 /// Konfiguracja uruchomienia iroh endpointa dla daemona.
 #[derive(Clone)]
 pub struct IrohConfig {
-    /// Ed25519 secret key serwisu — rowniez tozsamosc w mesh.
+    /// Ed25519 secret key serwisu - rowniez tozsamosc w mesh.
     pub secret_key: SecretKey,
     /// Adres bind dla QUIC UDP. `0.0.0.0:0` → dowolny wolny port.
     pub bind_addr: SocketAddr,
@@ -66,7 +66,7 @@ impl IrohConfig {
 
 /// Opakowanie na `iroh::Endpoint`.
 /// Trzyma tez uchwyt na `MdnsAddressLookup` zeby udostepnic strumien
-/// `DiscoveryEvent` warstwie mesh — bez tego autodiscovery po LAN nie
+/// `DiscoveryEvent` warstwie mesh - bez tego autodiscovery po LAN nie
 /// propaguje sie do gossip/peer_manager.
 pub struct IrohEndpoint {
     endpoint: Endpoint,
@@ -85,12 +85,12 @@ impl IrohEndpoint {
     /// Tworzy i bind'uje endpoint z podana konfiguracja.
     pub async fn bind(config: IrohConfig) -> Result<Self, IrohEndpointError> {
         // QUIC keep-alive + idle timeout. Bez tego iroh zostawia polaczenie
-        // kompletnie na lasce ruchu aplikacyjnego — gdy peer na chwile zamilczy
+        // kompletnie na lasce ruchu aplikacyjnego - gdy peer na chwile zamilczy
         // (NAT rebind, wifi roam, krotki packet-loss), Quinn nie wysyla PINGow,
         // idle timer po swojemu zabija sesje a my dopiero pozniej przez liveness
         // wykrywamy zgon. Keep-alive co 10s utrzymuje sesje przy zyciu; idle 40s
         // (ponizej liveness-reconnect 45s) daje wygranemu polaczeniu zapas na
-        // krotkie blipy sieci, zeby nie padalo "z byle powodu" — realna awaria
+        // krotkie blipy sieci, zeby nie padalo "z byle powodu" - realna awaria
         // i tak konczy sie idle-closem zanim liveness wymusi reconnect.
         let transport_config = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_secs(10))
@@ -133,7 +133,7 @@ impl IrohEndpoint {
         // Pin interfejsu / filtry advertise z GUI: ten filtr przycina liste
         // adresow JESZCZE przed publikacja na poziomie AddressLookupServices,
         // wiec peer nigdy nie dostaje kandydatow z docker/tailscale/zapasowych
-        // NIC — to gasi oscylacje selekcji sciezki QUIC (p2p<->relay flapping).
+        // NIC - to gasi oscylacje selekcji sciezki QUIC (p2p<->relay flapping).
         if let Some(filter) = config.addr_filter.clone() {
             builder = builder.addr_filter(filter);
         }
@@ -142,7 +142,7 @@ impl IrohEndpoint {
             builder = builder.portmapper_config(PortmapperConfig::Disabled);
         }
 
-        // Pkarr/DNS n0 swiadomie nie podlaczone — patrz komentarz przy
+        // Pkarr/DNS n0 swiadomie nie podlaczone - patrz komentarz przy
         // `presets::Minimal` wyzej. `_` na importy zostawia je w prelude
         // gdyby pozniejsza konfiguracja chciala je opcjonalnie dolaczyc.
         let _ = PkarrPublisher::n0_dns;
@@ -155,10 +155,10 @@ impl IrohEndpoint {
 
         // mDNS musi byc zbudowane z endpoint.id() i zachowane jako instancja,
         // zeby mozna bylo subskrybowac DiscoveryEvent-y. Builder przekazany
-        // do Endpoint pre-bind nie daje uchwytu do subscribe — bug 137#.
+        // do Endpoint pre-bind nie daje uchwytu do subscribe - bug 137#.
         let mdns = if config.enable_lan_discovery {
             // mDNS publikuje adresy lokalnie niezaleznie od relay/AddressLookup,
-            // wiec ten sam filtr musi trafic na jego builder — inaczej peerzy w
+            // wiec ten sam filtr musi trafic na jego builder - inaczej peerzy w
             // LAN nadal zobaczyliby odfiltrowane (docker/tailscale) adresy.
             let mut mdns_builder = MdnsAddressLookup::builder();
             if let Some(filter) = config.addr_filter.clone() {

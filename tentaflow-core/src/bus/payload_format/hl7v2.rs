@@ -1,18 +1,18 @@
 // =============================================================================
-// File: bus/payload_format/hl7v2.rs — HL7 v2 (ER7) payload field format (F2)
+// File: bus/payload_format/hl7v2.rs - HL7 v2 (ER7) payload field format (F2)
 // =============================================================================
 // SUM/tentabus/POLITYKI-POL-FORMATY.md, phase F2. Decided with the owner via
 // AskUserQuestion on 02.09.2026:
-//   - granularity: field ADDRESS only ("PID-5"), not whole-segment — matches
+//   - granularity: field ADDRESS only ("PID-5"), not whole-segment - matches
 //     JSON's/XML's top-level-only granularity, generalized to HL7's
 //     positional model. There is no component/subcomponent addressing
 //     ("PID-5.1") in v1, and no per-OCCURRENCE addressing: a message with
 //     three OBX segments has exactly one field-address space (`OBX-1`,
-//     `OBX-2`, ...) shared by all three occurrences — write validation
+//     `OBX-2`, ...) shared by all three occurrences - write validation
 //     unions every occurrence's fields, and a `project` blanks a
 //     disallowed address at EVERY occurrence uniformly.
 //   - fail-closed empty projection: always keeps a minimal MSH header
-//     (never the fully-empty byte string) — an HL7 message without MSH
+//     (never the fully-empty byte string) - an HL7 message without MSH
 //     isn't a message at all, so "hide everything" still needs to remain
 //     a syntactically valid (if content-free) HL7 document, the same way
 //     JSON's fail-closed fallback is `{}` (a valid, empty JSON value) and
@@ -22,7 +22,7 @@
 // first one: its MSH-2 is structural, its first ordinary field is MSH-3.
 //
 // MSH-1 (the field separator character itself) and MSH-2 (the encoding
-// characters `^~\&`) are NOT addressable/filterable fields — they define
+// characters `^~\&`) are NOT addressable/filterable fields - they define
 // how the rest of the message is split at all, so blanking or hiding them
 // would corrupt every other field's addressing. `validate_field_name`
 // rejects "MSH-1"/"MSH-2" outright; `project` always copies them through
@@ -40,7 +40,7 @@
 // component or escape sequence. An empty field stays empty.
 //
 // Segment terminator: the spec mandates bare CR (0x0D), but real-world
-// producers routinely use LF or CRLF — this parser treats any of CR, LF,
+// producers routinely use LF or CRLF - this parser treats any of CR, LF,
 // or CRLF as a segment boundary (`split_segments`) and always normalizes
 // `project`'s OUTPUT to bare CR between segments; it does not attempt to
 // preserve the original terminator byte-for-byte.
@@ -112,7 +112,7 @@ fn segment_fields<'a>(seg: &'a str, fsep: char) -> Result<(&'a str, Vec<&'a str>
 }
 
 /// Extracts MSH's field separator (MSH-1) and its own fields starting at
-/// MSH-2 (`msh_fields[0]` is `MSH-2`, `msh_fields[1]` is `MSH-3`, ...) — see
+/// MSH-2 (`msh_fields[0]` is `MSH-2`, `msh_fields[1]` is `MSH-3`, ...) - see
 /// this module's header for why MSH's layout is offset by one relative to
 /// every other segment.
 fn parse_msh<'a>(msh_segment: &'a str) -> Result<(char, Vec<&'a str>), FormatError> {
@@ -172,7 +172,7 @@ impl PayloadFieldFormat for Hl7V2Format {
         };
         let (fsep, msh_fields) = parse_msh(first)?;
         let mut out = BTreeSet::new();
-        // `msh_fields[0]` is MSH-2 (encoding characters) — structural,
+        // `msh_fields[0]` is MSH-2 (encoding characters) - structural,
         // never an addressable field (see module header), so skipped here
         // exactly as `project` always copies it through.
         for (idx, _) in msh_fields.iter().enumerate().skip(1) {
@@ -266,7 +266,7 @@ impl PayloadFieldFormat for Hl7V2Format {
 
     fn empty_projection(&self) -> Bytes {
         // Minimal, syntactically valid MSH-only message with the
-        // conventional default separators (`|`, `^~\&`) — the specific
+        // conventional default separators (`|`, `^~\&`) - the specific
         // separators of the ORIGINAL payload are unknowable here (this
         // method takes no payload), same limitation as XML's
         // `empty_projection` not knowing the original root tag name.
@@ -399,7 +399,7 @@ mod tests {
         let out = HL7V2_FORMAT.empty_projection();
         let text = String::from_utf8(out.to_vec()).unwrap();
         assert!(text.starts_with("MSH|^~\\&"));
-        // Round-trips through list_fields without erroring — it IS a
+        // Round-trips through list_fields without erroring - it IS a
         // parseable, if content-free, HL7 message.
         assert!(HL7V2_FORMAT.list_fields(out.as_ref()).is_ok());
     }

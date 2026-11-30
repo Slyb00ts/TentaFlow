@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/tests/scheduler_tests.rs — DAG orchestrator unit tests
+// File: flow_runtime/tests/scheduler_tests.rs - DAG orchestrator unit tests
 // =============================================================================
 //
 // Tests construct a local `FlowScheduler::new(db)` rather than touching the
@@ -164,7 +164,7 @@ async fn cancel_marks_invocation_cancelled() {
         .await
         .expect("cancel ok");
 
-    // Poll DB until terminal — bounded loop avoids flakiness on slow CI.
+    // Poll DB until terminal - bounded loop avoids flakiness on slow CI.
     for _ in 0..50 {
         let st = sched
             .status(&running.invocation_id, &addon)
@@ -243,7 +243,7 @@ async fn backpressure_drop_emits_audit_on_finalize() {
     // cannot by itself overflow a 100-deep edge. Exercise the audit path
     // by hammering the same edge from a dedicated test fixture: register a
     // flow, run it once, then inject extra sends directly on the in-flight
-    // edge via the bounded primitive — except that the scheduler owns the
+    // edge via the bounded primitive - except that the scheduler owns the
     // edge map privately.
     //
     // The realistic surrogate: encode 250 records into a single TOML array
@@ -266,7 +266,7 @@ async fn backpressure_drop_emits_audit_on_finalize() {
     registry::global().register(&addon, make_flow(&flow_id));
 
     // Drive a normal invocation to completion to exercise finalize. No
-    // backpressure expected — assert the audit row is NOT written so the
+    // backpressure expected - assert the audit row is NOT written so the
     // happy path stays quiet.
     let st = sched
         .invoke(&addon, &flow_id, toml::Value::Integer(1), 5_000, None, None)
@@ -329,7 +329,7 @@ async fn multi_input_operator_waits_all_eofs() {
         .expect("invoke");
     assert_eq!(st.status, "completed", "status: {:?}", st);
 
-    // Sink received one record from src_a and one from src_b — two total.
+    // Sink received one record from src_a and one from src_b - two total.
     let toml_text = st.result_toml.expect("result_toml present");
     let parsed: toml::Value = toml::from_str(&toml_text).expect("toml parse");
     let records = parsed
@@ -373,7 +373,7 @@ async fn cap_released_on_panic() {
         let _ = h.await.expect("join");
     }
 
-    // All slots must be released — a fresh invocation must succeed.
+    // All slots must be released - a fresh invocation must succeed.
     let st = sched
         .invoke(&addon, &flow_id, toml::Value::Integer(1), 5_000, None, None)
         .await

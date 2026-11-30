@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/store.rs
-// Opis: StoreNodeAdapter — zapis chunków z embeddingami do przestrzeni wektorowej
+// Opis: StoreNodeAdapter - zapis chunków z embeddingami do przestrzeni wektorowej
 //       (ctx.vectors), scoped do (org, addon_instance, namespace). Odtwarza
 //       transakcyjny cleanup z addona RAG: cleanup-then-reingest (kasuje stare
 //       wektory dokumentu PRZED zapisem) + cleanup-on-failure (kasuje wszystko
@@ -45,12 +45,12 @@ impl StoreNodeAdapter {
             .unwrap_or_else(|| DEFAULT_ORG_ID.to_string())
     }
 
-    /// Tożsamość instancji addona — bez niej węzeł nie wie w którą przestrzeń
+    /// Tożsamość instancji addona - bez niej węzeł nie wie w którą przestrzeń
     /// pisać, więc odmawia (lustro vector.rs::addon_scope).
     fn addon_scope(ctx: &ExecutionContext) -> Result<&str> {
         ctx.addon_id.as_deref().ok_or_else(|| {
             anyhow!(
-                "store: brak tożsamości addona (ctx.addon_id=None) — węzeł store \
+                "store: brak tożsamości addona (ctx.addon_id=None) - węzeł store \
                  wymaga wywołania flow JAKO MODEL przez addon (RAG E1.0)"
             )
         })
@@ -74,7 +74,7 @@ impl StoreNodeAdapter {
     }
 
     /// doc_id z node.config albo z envelope.meta["doc_id"]/["collection_id"
-    /// kontekstu]. To klucz tożsamości dokumentu — po nim robimy
+    /// kontekstu]. To klucz tożsamości dokumentu - po nim robimy
     /// cleanup-then-reingest. Brak → błąd (bez doc_id nie ma stabilnego
     /// re-ingestu ani izolacji per-dokument).
     fn pick_doc_id(node: &FlowNode, envelope: &FlowEnvelope) -> Result<String> {
@@ -95,7 +95,7 @@ impl StoreNodeAdapter {
             return Ok(d.to_string());
         }
         Err(anyhow!(
-            "store: brak 'doc_id' (node.config ani envelope.meta) — wymagany do \
+            "store: brak 'doc_id' (node.config ani envelope.meta) - wymagany do \
              cleanup-then-reingest i izolacji per-dokument"
         ))
     }
@@ -113,7 +113,7 @@ impl StoreNodeAdapter {
     }
 
     /// Parsuje wejściowe chunki+embeddingi z payloadu Json. Akceptujemy
-    /// `{chunks:[{index,text,embedding|vector:[f32]}]}` — upstream embed dokłada
+    /// `{chunks:[{index,text,embedding|vector:[f32]}]}` - upstream embed dokłada
     /// wektor do każdego chunka. WALIDACJA-PRZED-ZAPISEM: wszystkie chunki
     /// parsujemy i sprawdzamy PRZED jakimkolwiek zapisem (zły chunk w batchu → nic
     /// nie zapisane, jak w vector.rs::op_upsert).
@@ -231,7 +231,7 @@ impl NodeAdapter for StoreNodeAdapter {
         let doc_id = Self::pick_doc_id(node, envelope)?;
         let collection_id = Self::pick_doc_field(node, envelope, "collection_id");
         // Metadane zrodla (Projekty): bez nich cytaty w czacie projektowym trafiaja
-        // na puste nazwe zrodla i pusta sciezke — `knowledge::search` czyta
+        // na puste nazwe zrodla i pusta sciezke - `knowledge::search` czyta
         // dokladnie te trzy pola.
         let source_id = Self::pick_doc_field(node, envelope, "source_id");
         let path = Self::pick_doc_field(node, envelope, "path");
@@ -242,7 +242,7 @@ impl NodeAdapter for StoreNodeAdapter {
 
         // Schema pól metadanych: doc_id, chunk_index, text zawsze; collection_id,
         // source_id, path i location gdy caller je poda. Te same nazwy czyta
-        // retrieval — vector.rs (citations_from_hits / merge_collection_filter) oraz
+        // retrieval - vector.rs (citations_from_hits / merge_collection_filter) oraz
         // project_studio::knowledge::search, ktory z source_id/path/location buduje
         // cytat w czacie projektowym.
         let mut field_specs = vec![
@@ -269,7 +269,7 @@ impl NodeAdapter for StoreNodeAdapter {
                 indexed: true,
             });
         }
-        // Pola opcjonalne deklarujemy tylko gdy caller je poda — zapisany schemat
+        // Pola opcjonalne deklarujemy tylko gdy caller je poda - zapisany schemat
         // przestrzeni jest nadrzedny przy ponownym otwarciu, wiec przestrzenie
         // addona (bez tych pol) i projektu (z nimi) nie wchodza sobie w droge.
         if source_id.is_some() {
@@ -297,9 +297,9 @@ impl NodeAdapter for StoreNodeAdapter {
         // Cleanup-then-reingest: skasuj WSZYSTKIE stare wektory tego dokumentu
         // PRZED zapisem nowych. Re-ingest tego samego doc_id ze ZMIENIONĄ liczbą
         // chunków zostawiłby orphany (stare chunki o wyższym indeksie), gdyby nie
-        // ten krok — deterministyczny ref_id nadpisuje tylko chunki o tym samym
+        // ten krok - deterministyczny ref_id nadpisuje tylko chunki o tym samym
         // indeksie. Szukamy istniejących wektorów po filtrze doc_id i kasujemy je.
-        // Namespace może jeszcze nie istnieć (pierwszy ingest) — NamespaceNotFound
+        // Namespace może jeszcze nie istnieć (pierwszy ingest) - NamespaceNotFound
         // traktujemy jako „nic do sprzątania", nie błąd.
         match ctx.vectors.get(&org, addon, &namespace) {
             Ok(backend) => crate::services::vector::doc_vectors::delete_doc_vectors(
@@ -309,7 +309,7 @@ impl NodeAdapter for StoreNodeAdapter {
             )
             .map_err(|e| anyhow!("store: cleanup-then-reingest: {e}"))?,
             Err(crate::services::vector::error::VectorError::NamespaceNotFound { .. }) => {
-                // Pierwszy ingest do tej przestrzeni — nic do sprzątania.
+                // Pierwszy ingest do tej przestrzeni - nic do sprzątania.
             }
             Err(e) => return Err(anyhow!("store: cleanup-then-reingest: {e}")),
         }
@@ -354,7 +354,7 @@ impl NodeAdapter for StoreNodeAdapter {
             Vec::new()
         };
 
-        // Faza 2: zapis. Cały dokument idzie JEDNYM batched upsertem — zvec buduje
+        // Faza 2: zapis. Cały dokument idzie JEDNYM batched upsertem - zvec buduje
         // graf HNSW znacznie taniej z N doków naraz niż z N pojedynczych insertów
         // (pojedyncze insert+flush per chunk to anty-wzorzec: ~100-150 s na
         // dokument). Metadane chunków budujemy z wyprzedzeniem (muszą przeżyć
@@ -427,7 +427,7 @@ impl NodeAdapter for StoreNodeAdapter {
         ) {
             // Cleanup-on-failure: batch jest transakcyjny po stronie quoty i
             // robi jeden insert, ale gdyby częściowo zapisał (błąd backendu po
-            // wstawieniu części doków), kasujemy wszystkie ref_id dokumentu —
+            // wstawieniu części doków), kasujemy wszystkie ref_id dokumentu -
             // zero częściowego ingestu (lustro run_ingest_pipeline z addona).
             let all_refs: Vec<u64> = prepared.iter().map(|c| c.ref_id).collect();
             let cleanup_err = Self::rollback(ctx, &org, addon, &namespace, &all_refs);
@@ -454,7 +454,7 @@ impl NodeAdapter for StoreNodeAdapter {
         // -> embed -> store (każdy klonuje base envelope). store, jako terminalny
         // węzeł, przepisuje go do finalnego JSON, by `flow_outcome_to_ingest_response`
         // zwrócił REALNĄ liczbę stron zamiast defaultu 1. Brak meta (obraz/office/
-        // tekst — pojedyncza "strona") = mapper defaultuje na 1.
+        // tekst - pojedyncza "strona") = mapper defaultuje na 1.
         let page_count = envelope
             .meta
             .get("pdf_page_count")
@@ -485,7 +485,7 @@ impl NodeAdapter for StoreNodeAdapter {
 
 impl StoreNodeAdapter {
     /// Kasuje listę ref_id z przestrzeni (cleanup-on-failure). Zwraca `Some(msg)`
-    /// gdy KTÓRYKOLWIEK delete padł — caller doklei to do błędu ingestu.
+    /// gdy KTÓRYKOLWIEK delete padł - caller doklei to do błędu ingestu.
     fn rollback(
         ctx: &ExecutionContext,
         org: &str,
@@ -590,7 +590,7 @@ mod tests {
 
     /// Metadane źródła (`source_id`/`path`/`location`) muszą realnie trafić na
     /// wektor. `project_studio::knowledge::search` czyta dokładnie te trzy pola i
-    /// buduje z nich cytat — gdyby węzeł ich nie zapisywał, czat projektowy
+    /// buduje z nich cytat - gdyby węzeł ich nie zapisywał, czat projektowy
     /// pokazywałby puste nazwy źródeł, nie zgłaszając żadnego błędu.
     #[tokio::test]
     async fn source_metadata_is_written_to_the_vector() {
@@ -634,7 +634,7 @@ mod tests {
     }
 
     /// Wołający, który tych pól nie podaje (addon RAG), nie dostaje ich w
-    /// schemacie — przestrzenie obu właścicieli zostają takie, jakie były.
+    /// schemacie - przestrzenie obu właścicieli zostają takie, jakie były.
     #[tokio::test]
     async fn optional_fields_stay_absent_when_not_supplied() {
         let v = stub_vectors();
@@ -790,7 +790,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("embedding"), "{err}");
-        // Namespace nie powstał (walidacja przed zapisem) — search pada.
+        // Namespace nie powstał (walidacja przed zapisem) - search pada.
         assert!(ctx.vectors.get("org-1", "inst-a", "p").is_err());
     }
 

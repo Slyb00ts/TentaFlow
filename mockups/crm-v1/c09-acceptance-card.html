@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>CRM — Karta akceptacji (C9)</title>
+<head><meta charset="UTF-8"><title>CRM - Karta akceptacji (C9)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"></head>
 <body>
@@ -52,14 +52,14 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>CRM — Karta akceptacji budżetu (C9)</h1>
+  <h1>CRM - Karta akceptacji budżetu (C9)</h1>
   <p class="lead">
     Migracja z IntrAppa, czystsze UI. Workflow: handlowiec klika <em>Wyślij kartę</em> → renderer (Typst / HTML→PDF) generuje PDF → mail do zatwierdzającego z 3 linkami (<strong>accept</strong> / <strong>decline</strong> / <strong>view</strong>) → kliknięcie zwrotne ustawia flagi w bazie i odblokowuje przejście do realizacji.
   </p>
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">C9</span><h2>Karta akceptacji — wysyłka i status</h2><div class="desc">Deal Acme · Cyfryzacja CRO · wartość 420k · Anna chce wysłać do dyrektora Marka Pawlaka.</div></div>
+<div class="screen-header"><span class="num">C9</span><h2>Karta akceptacji - wysyłka i status</h2><div class="desc">Deal Acme · Cyfryzacja CRO · wartość 420k · Anna chce wysłać do dyrektora Marka Pawlaka.</div></div>
 <div class="screen-frame">
 <div class="tf-shell">
 <aside class="tf-side">
@@ -132,7 +132,7 @@
 
 <div class="grid-2">
 
-<!-- LEWA — workflow status -->
+<!-- LEWA - workflow status -->
 <div>
   <div class="section-card">
     <h3><svg class="icon"><use href="#i-shield-check"/></svg>Status workflow</h3>
@@ -169,7 +169,7 @@
       <div class="tl-item">
         <div class="tl-dot pink"><svg class="icon"><use href="#i-rocket"/></svg></div>
         <div class="tl-body">
-          <div class="tl-head"><span class="who">CRM</span><span class="action">deal może przejść do <strong>Realizacja</strong> — wymaga ostatniego kliknięcia handlowca</span><span class="when">teraz</span></div>
+          <div class="tl-head"><span class="who">CRM</span><span class="action">deal może przejść do <strong>Realizacja</strong> - wymaga ostatniego kliknięcia handlowca</span><span class="when">teraz</span></div>
           <div class="flex gap-sm" style="margin-top:8px;">
             <button class="btn btn-primary"><svg class="icon"><use href="#i-arrow-right"/></svg>Promuj do realizacji</button>
             <button class="btn btn-ghost btn-sm">Otwórz deal</button>
@@ -184,14 +184,14 @@
     <div class="flex col gap-sm" style="font-size:12.5px;">
       <div>· <code>trade_costs</code> (plan) → klon do <code>trade_realization_costs</code> z nowymi kodami</div>
       <div>· <code>project_incomes</code> (plan) → klon do <code>project_realization_incomes</code> z remapem <code>linked_costs</code></div>
-      <div>· <code>deal.stage</code> = <code>realization</code> (z magic-number 100 jak w IntrAppie — ale teraz to enum, nie liczba)</div>
+      <div>· <code>deal.stage</code> = <code>realization</code> (z magic-number 100 jak w IntrAppie - ale teraz to enum, nie liczba)</div>
       <div>· Eventy: <code>deal.promoted_to_realization</code>, <code>acceptance_card.accepted</code></div>
       <div>· Realizacja widoczna w forecast jako <strong>real</strong> nie <em>planowane</em>.</div>
     </div>
   </div>
 </div>
 
-<!-- PRAWA — preview maila i karty -->
+<!-- PRAWA - preview maila i karty -->
 <div>
   <!-- Email preview -->
   <div class="section-card">
@@ -202,7 +202,7 @@
     <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:14px;font-size:12px;line-height:1.6;">
       <div class="text-xs text-3" style="margin-bottom:6px;">Do: <strong style="color:var(--text-2)">m.pawlak@nasza-firma.pl</strong></div>
       <div class="text-xs text-3" style="margin-bottom:6px;">Od: <strong style="color:var(--text-2)">Anna Kowalska &lt;a.kowalska@nasza-firma.pl&gt;</strong></div>
-      <div class="text-xs text-3" style="margin-bottom:10px;">Temat: <strong style="color:var(--text-2)">Karta akceptacji budżetu — Acme · Cyfryzacja CRO (420 000 PLN)</strong></div>
+      <div class="text-xs text-3" style="margin-bottom:10px;">Temat: <strong style="color:var(--text-2)">Karta akceptacji budżetu - Acme · Cyfryzacja CRO (420 000 PLN)</strong></div>
       <div class="text-2">
         Cześć Marek,<br><br>
         Proszę o akceptację budżetu dla deala <strong style="color:var(--text)">Acme · Cyfryzacja CRO</strong> o wartości <strong style="color:var(--text)">420 000 PLN</strong>.
@@ -223,7 +223,7 @@
   <!-- PDF preview -->
   <div class="section-card">
     <div class="section-card-head">
-      <div class="title"><svg class="icon"><use href="#i-file"/></svg>Karta budżetowa — preview PDF</div>
+      <div class="title"><svg class="icon"><use href="#i-file"/></svg>Karta budżetowa - preview PDF</div>
       <span class="contrib-tag documents">documents</span>
     </div>
     <div style="background:white;color:#111;border-radius:6px;padding:20px;font-size:11px;line-height:1.5;min-height:340px;">
@@ -238,7 +238,7 @@
         <thead><tr style="background:#f0f0f0;"><th style="text-align:left;padding:4px 6px;border:1px solid #ccc;">Pozycja</th><th style="text-align:right;padding:4px 6px;border:1px solid #ccc;">Kwota netto</th></tr></thead>
         <tbody>
           <tr><td style="padding:4px 6px;border:1px solid #ccc;">Wartość kontraktu</td><td style="padding:4px 6px;border:1px solid #ccc;text-align:right;font-weight:700">420 000,00 PLN</td></tr>
-          <tr><td style="padding:4px 6px;border:1px solid #ccc;">Koszty planowe — łącznie</td><td style="padding:4px 6px;border:1px solid #ccc;text-align:right;">340 200,00 PLN</td></tr>
+          <tr><td style="padding:4px 6px;border:1px solid #ccc;">Koszty planowe - łącznie</td><td style="padding:4px 6px;border:1px solid #ccc;text-align:right;">340 200,00 PLN</td></tr>
           <tr><td style="padding:4px 6px;border:1px solid #ccc;padding-left:14px;">· Materiały (4)</td><td style="padding:4px 6px;border:1px solid #ccc;text-align:right;">158 000</td></tr>
           <tr><td style="padding:4px 6px;border:1px solid #ccc;padding-left:14px;">· Usługi zewn. (3)</td><td style="padding:4px 6px;border:1px solid #ccc;text-align:right;">94 200</td></tr>
           <tr><td style="padding:4px 6px;border:1px solid #ccc;padding-left:14px;">· Usługi wewn. (5)</td><td style="padding:4px 6px;border:1px solid #ccc;text-align:right;">68 000</td></tr>

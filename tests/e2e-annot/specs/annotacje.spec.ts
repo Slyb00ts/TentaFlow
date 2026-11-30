@@ -55,7 +55,7 @@ async function clickHost(page: Page, id: string) {
   await page.locator(`#${id}`).click();
 }
 
-test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async ({ page }) => {
+test('Edytor anotacji COCO - pełna pętla z zapisem i trwałością', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`[console] ${m.text()}`); });
   page.on('pageerror', (e) => errors.push(`[pageerror] ${e.message}`));
@@ -70,7 +70,7 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
   await setTfInput(page, 'login-password', 'power123');
   await page.locator('#login-form #login-submit').click();
 
-  // Po zalogowaniu nawigacja staje się dostępna — czekamy na nav ML Studio.
+  // Po zalogowaniu nawigacja staje się dostępna - czekamy na nav ML Studio.
   const nav = page.locator('.nav-item[data-view="ml-studio"]');
   await expect(nav).toBeVisible({ timeout: 30000 });
   await nav.click();
@@ -81,7 +81,7 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
   // Sterujemy kreatorem przez prawdziwe kontrolki: nazwa, wybór typu (radio
   // card recognition), przejście Dalej × do „Utwórz projekt".
   // -------------------------------------------------------------------------
-  // Otwórz kreator — przycisk „nowy projekt" w widoku listy ML Studio.
+  // Otwórz kreator - przycisk „nowy projekt" w widoku listy ML Studio.
   const newBtn = page.locator('#ml-studio-new, [id*="ml-studio-new"], button:has-text("Nowy projekt")').first();
   await newBtn.click();
   await expect(page.locator('#ml-studio-wiz-name')).toBeVisible({ timeout: 20000 });
@@ -126,7 +126,7 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
   await page.locator('#ml-studio-tabs tf-tab[label="Anotacje"]').click();
   await expect(page.locator('#ml-studio-annot-dataset')).toBeVisible({ timeout: 20000 });
 
-  // Dataset wybiera się automatycznie (pierwszy coco_path) — czekamy na galerię.
+  // Dataset wybiera się automatycznie (pierwszy coco_path) - czekamy na galerię.
   const thumbs = page.locator('#ml-studio-annot-gallery .ml-studio-annot-thumb');
   await expect(thumbs.first()).toBeVisible({ timeout: 30000 });
   const galleryCount = await thumbs.count();
@@ -154,7 +154,7 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
   expect(idxAnnotated).toBeGreaterThanOrEqual(0);
   await thumbs.nth(idxAnnotated).click();
 
-  // Po wczytaniu obrazu z anotacjami policz <rect> w SVG (bez .annot-handle —
+  // Po wczytaniu obrazu z anotacjami policz <rect> w SVG (bez .annot-handle -
   // te pojawiają się dopiero po zaznaczeniu; przy wczytaniu jest 0 zaznaczeń).
   await expect(page.locator('#annot-svg rect').first()).toBeVisible({ timeout: 20000 });
   const rectCount = await page.locator('#annot-svg rect:not(.annot-handle)').count();
@@ -189,7 +189,7 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
   await page.waitForTimeout(300);
 
   // -------------------------------------------------------------------------
-  // KROK 5: EDYCJA + ZAPIS — dodanie ramki przez pointer na SVG, potem Zapisz.
+  // KROK 5: EDYCJA + ZAPIS - dodanie ramki przez pointer na SVG, potem Zapisz.
   // -------------------------------------------------------------------------
   const svg = page.locator('#annot-svg');
   await expect(svg).toBeVisible();
@@ -272,7 +272,7 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
 
   // -------------------------------------------------------------------------
   // KROK 7: Przeładowanie zakładki → ramka wczytana z dysku (licznik +N).
-  // (Krok 6 — asercja na dysku — robi osobny skrypt Bash między run #1 a tym.)
+  // (Krok 6 - asercja na dysku - robi osobny skrypt Bash między run #1 a tym.)
   // Tu re-otwieramy zakładkę Anotacje i sprawdzamy licznik wybranego obrazu.
   // -------------------------------------------------------------------------
   await page.locator('#ml-studio-tabs tf-tab[label="Dane"]').click();
@@ -289,5 +289,5 @@ test('Edytor anotacji COCO — pełna pętla z zapisem i trwałością', async (
   // Licznik po przeładowaniu = przed + 1 (dodaliśmy jedną ramkę).
   expect(reloadedCount).toBe(chosen.annCount + 1);
 
-  if (errors.length) console.log('UWAGA — błędy konsoli/strony:', JSON.stringify(errors, null, 2));
+  if (errors.length) console.log('UWAGA - błędy konsoli/strony:', JSON.stringify(errors, null, 2));
 });

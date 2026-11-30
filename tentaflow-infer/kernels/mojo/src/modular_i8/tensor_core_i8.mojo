@@ -93,7 +93,7 @@ from std.sys import _RegisterPackType
 from std.sys._assembly import inlined_assembly
 
 
-# int8 tensor-core mma (m16n8k32 s8×s8→s32) — the stdlib `mma()` free function
+# int8 tensor-core mma (m16n8k32 s8×s8→s32) - the stdlib `mma()` free function
 # has NO NVIDIA int8 arm, so the s8 IMMA is emitted via raw inline asm exactly
 # like FORGE's `_mma_s8`. Fragment register layout is byte-identical to fp8:
 # A = 16×int8 (4 u32 regs), B = 8×int8 (2 u32 regs), C = 4×int32.

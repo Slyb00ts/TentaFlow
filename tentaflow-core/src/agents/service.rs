@@ -1,6 +1,6 @@
-// ===== File: agents/service.rs — AgentService: thin harness service wiring
+// ===== File: agents/service.rs - AgentService: thin harness service wiring
 // registry access, tool catalog resolution and core.* builtin execution. It
-// does NOT run the agent loop — the loop is a Flow Builder flow (Harness §3.4).
+// does NOT run the agent loop - the loop is a Flow Builder flow (Harness §3.4).
 // Constructed in main.rs and pinned into FlowDispatcher's AgentServiceSlot so
 // the phase-3 blocks (agent_context, tool_exec) read it. =====
 
@@ -63,14 +63,14 @@ impl AgentService {
         repository::get_agent(&self.db, id)
     }
 
-    /// Loads an agent definition by name (soft-unique — oldest row wins).
+    /// Loads an agent definition by name (soft-unique - oldest row wins).
     pub fn get_agent_by_name(&self, name: &str) -> Result<Option<DbAgent>> {
         repository::get_agent_by_name(&self.db, name)
     }
 
     /// The model to use when an agent definition names none. A fresh install
     /// seeds every agent with `model = NULL`, so without this the first turn of
-    /// a new deployment dies in the llm block with "no model" — a message that
+    /// a new deployment dies in the llm block with "no model" - a message that
     /// names the node config and the envelope, neither of which the operator
     /// set. See `services_repo::models::default_llm_model` for what counts.
     pub fn default_llm_model(&self) -> Option<String> {
@@ -80,7 +80,7 @@ impl AgentService {
             .flatten()
     }
 
-    /// Direct DB handle — the agent_context block uses it to read the skills
+    /// Direct DB handle - the agent_context block uses it to read the skills
     /// repository (skills index) and create the `agent_runs` row. Sharing the
     /// pool keeps the service the single owner of agent-domain persistence.
     pub fn db(&self) -> &DbPool {
@@ -88,7 +88,7 @@ impl AgentService {
     }
 
     /// The node's settings key. `delegate_cli` needs it to open the Code Studio
-    /// vault row holding the provider credential (§5.2) — the key is per node,
+    /// vault row holding the provider credential (§5.2) - the key is per node,
     /// which is what makes that credential node-local.
     pub fn settings_cipher(&self) -> &Arc<crate::crypto::SettingsCipher> {
         self.addon_manager.settings_cipher()
@@ -135,7 +135,7 @@ impl AgentService {
     // ------------------------------------------------------------------
 
     /// The addons a model may actually use this turn, derived from the RESOLVED
-    /// tool catalog — the allowlist ∩ permission intersection is computed once,
+    /// tool catalog - the allowlist ∩ permission intersection is computed once,
     /// in `tool_catalog_from_allowlist`, and this reads its result. An addon the
     /// principal cannot call therefore never appears in the prompt.
     ///
@@ -175,7 +175,7 @@ impl AgentService {
     }
 
     /// Same as `tool_catalog` but driven by a raw allowlist JSON + an explicit
-    /// `can_spawn` flag — the harness passes the agent's `tools_json` through
+    /// `can_spawn` flag - the harness passes the agent's `tools_json` through
     /// flow variables, so the block can resolve the catalog without re-loading
     /// the agent row.
     pub fn tool_catalog_from_allowlist(
@@ -187,22 +187,37 @@ impl AgentService {
         let addon_tools = self.addon_manager.list_tools();
         let checker = self.addon_manager.permission_checker();
         let user_id = principal.user_id().map(|s| s.to_string());
-        ToolCatalog::resolve(tools_json, principal, &addon_tools, can_spawn, |addon_id| {
-            // No user → no addon tool admission (the catalog already short-
-            // circuits, but keep the check explicit). Admin bypass and grant
-            // logic live entirely in the permission engine.
-            match user_id.as_deref() {
-                Some(uid) => checker
-                    .check(
-                        addon_id,
-                        uid,
-                        crate::addon::permissions::LLM_PERMISSION_ID,
-                        None,
-                    )
-                    .is_granted(),
-                None => false,
+        let mut specs =
+            ToolCatalog::resolve(tools_json, principal, &addon_tools, can_spawn, |addon_id| {
+                // No user → no addon tool admission (the catalog already short-
+                // circuits, but keep the check explicit). Admin bypass and grant
+                // logic live entirely in the permission engine.
+                match user_id.as_deref() {
+                    Some(uid) => checker
+                        .check(
+                            addon_id,
+                            uid,
+                            crate::addon::permissions::LLM_PERMISSION_ID,
+                            None,
+                        )
+                        .is_granted(),
+                    None => false,
+                }
+            });
+        // A flow runs as the user who asked, so a run without one is offered
+        // none - the same rule as for addon tools.
+        if principal.user_id().is_some() {
+            match super::flow_tools::declared(&self.db) {
+                Ok(flows) => specs.extend(
+                    flows
+                        .iter()
+                        .filter(|flow| tool_in_allowlist(tools_json, &flow.public_name(), None))
+                        .map(|flow| flow.spec()),
+                ),
+                Err(error) => tracing::warn!("flow tools unavailable: {error:#}"),
             }
-        })
+        }
+        specs
     }
 
     // ------------------------------------------------------------------
@@ -214,7 +229,7 @@ impl AgentService {
         is_core_tool(name)
     }
 
-    /// LLM-facing specs of every core builtin — used to advertise builtins
+    /// LLM-facing specs of every core builtin - used to advertise builtins
     /// independent of an agent allowlist (e.g. the tools-catalog protocol).
     pub fn core_tool_specs(&self) -> Vec<LlmToolSpec> {
         CoreToolName::all().iter().map(|c| c.spec()).collect()
@@ -234,7 +249,7 @@ impl AgentService {
 
     /// Records one executed tool call against an agent run's latest AI event
     /// (§3.10). Best-effort: a missing run event or an audit write error is
-    /// logged and swallowed — the tool loop must never abort on audit failure.
+    /// logged and swallowed - the tool loop must never abort on audit failure.
     pub fn record_tool_execution(&self, agent_run_id: &str, execution: &ToolExecution<'_>) {
         if let Err(e) = AiGateway::record_run_tool_execution(&self.db, agent_run_id, execution) {
             tracing::warn!("agent tool-execution audit failed (skipping): {e}");
@@ -285,7 +300,7 @@ impl AgentService {
         )
     }
 
-    /// Executes one addon tool call skipping the addon permission check — the
+    /// Executes one addon tool call skipping the addon permission check - the
     /// harness already adjudicated a grant (§3.13 B, AllowOnce / AllowForRun
     /// retries). NEVER call without first gating permission via
     /// `permission_for_tool`.
@@ -358,7 +373,7 @@ impl AgentService {
         Ok(())
     }
 
-    /// Whether a model-issued tool name is inside the agent's allowlist — the
+    /// Whether a model-issued tool name is inside the agent's allowlist - the
     /// tool_exec block rejects out-of-surface calls before dispatch (§3.3).
     /// The package behind the called instance comes from the SAME live registry
     /// the catalog resolves against, so a package-level allowlist entry admits
@@ -433,7 +448,7 @@ impl AgentService {
     /// deterministic block that runs a core verb read the surface here, so the
     /// graph can never out-rank the agent definition.
     ///
-    /// No agent id, or an id that no longer resolves, yields `"[]"` — an empty
+    /// No agent id, or an id that no longer resolves, yields `"[]"` - an empty
     /// surface rejects everything, which is the right answer for a
     /// misconfigured flow.
     pub fn agent_tools_json(&self, agent_id: Option<&str>) -> String {
@@ -480,7 +495,7 @@ impl AgentService {
     /// Executes every call of one assistant turn for a run principal: core.*
     /// builtins run in Core, addon tools go through the ToolDispatcher. A call
     /// outside the agent allowlist, or to an unknown tool, becomes an error
-    /// result (never an aborted batch — the model expects a reply per call id).
+    /// result (never an aborted batch - the model expects a reply per call id).
     /// An unattended principal (no user) can only run core builtins.
     pub fn process_tool_calls(
         &self,
@@ -968,7 +983,7 @@ mod tests {
         assert_eq!(index[1].skill_name, None);
     }
 
-    /// An addon the catalog did NOT admit contributes no line — the prompt can
+    /// An addon the catalog did NOT admit contributes no line - the prompt can
     /// never advertise an addon whose tools the principal may not call.
     // `AddonManager::new` starts the permission-cache refresh task, so the
     // service needs a reactor.

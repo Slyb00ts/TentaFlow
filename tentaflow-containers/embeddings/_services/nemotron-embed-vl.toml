@@ -1,10 +1,10 @@
-# Manifest serwisu NVIDIA Llama-Nemotron Embed VL — multimodalne embeddingi
+# Manifest serwisu NVIDIA Llama-Nemotron Embed VL - multimodalne embeddingi
 # (tekst + obraz) serwowane przez vLLM w trybie --runner pooling. Docker
 # (sidecar QUIC) oraz natywny python-bundle (CUDA/ROCm).
 
 [engine]
 id = "nemotron-embed-vl"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 provider = "tentaflow"
 category = "embeddings"
 name = "NVIDIA Llama-Nemotron Embed VL"

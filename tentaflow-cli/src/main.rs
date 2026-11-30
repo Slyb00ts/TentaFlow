@@ -12,7 +12,7 @@ mod commands;
 #[command(
     name = "tentaflow-cli",
     version,
-    about = "Narzedzia developerskie TentaFlow (validate, package, ...)"
+    about = "Narzędzia developerskie TentaFlow (validate, package, ...)"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -41,17 +41,17 @@ enum TopCommand {
         #[command(subcommand)]
         sub: commands::audit::AuditCommand,
     },
-    /// Multi-tenant organizations (F2 P1 — create / invite / list / delete)
+    /// Multi-tenant organizations (F2 P1 - create / invite / list / delete)
     Org {
         #[command(subcommand)]
         sub: commands::org::OrgCommand,
     },
-    /// Policy / claims engine (F1c P4 — DPIA / FRIA / legal grants)
+    /// Policy / claims engine (F1c P4 - DPIA / FRIA / legal grants)
     Policy {
         #[command(subcommand)]
         sub: commands::policy::PolicyCommand,
     },
-    /// User-centric admin (F2 P1 — assign-role for (user, org) pair)
+    /// User-centric admin (F2 P1 - assign-role for (user, org) pair)
     User {
         #[command(subcommand)]
         sub: commands::user::UserCommand,

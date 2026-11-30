@@ -1,7 +1,7 @@
 # =============================================================================
 # File:        .github/workflows/build-windows.yml
-# Description: Builds the Windows x86_64 release archives — `slim`,
-#              `full-vulkan` and `full-cuda13` — through the same three scripts
+# Description: Builds the Windows x86_64 release archives - `slim`,
+#              `full-vulkan` and `full-cuda13` - through the same three scripts
 #              a developer runs on a clean machine: scripts\setup.ps1,
 #              scripts\native-libs\build-all.ps1 and scripts\build.ps1. A CI
 #              that provisioned its own way would prove nothing about them.
@@ -62,7 +62,7 @@ defaults:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # native-libs — one per backend. `slim` links only zvec + pdfium, which the
+  # native-libs - one per backend. `slim` links only zvec + pdfium, which the
   # vulkan artifact carries too, so it needs no build of its own.
   # ---------------------------------------------------------------------------
   native-libs:
@@ -153,7 +153,7 @@ jobs:
           retention-days: 7
 
   # ---------------------------------------------------------------------------
-  # build — one per archive. The CUDA archive links the CUDA llama.cpp/whisper
+  # build - one per archive. The CUDA archive links the CUDA llama.cpp/whisper
   # variant with the portable `gpu-vulkan` features, exactly like the Linux
   # full-cuda archives: CUDA for the language and speech models, WGPU for
   # vision, and no TensorRT/cuDNN in the download.

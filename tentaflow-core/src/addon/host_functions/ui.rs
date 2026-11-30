@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addon/host_functions/ui.rs
-// UI host functions — CBOR-based UI channel + notifications.
+// UI host functions - CBOR-based UI channel + notifications.
 // =============================================================================
 
 use std::cell::RefCell;
@@ -24,7 +24,7 @@ thread_local! {
 }
 
 // =============================================================================
-// ui_render_cbor — CBOR UI payload from addon guest
+// ui_render_cbor - CBOR UI payload from addon guest
 // =============================================================================
 
 /// Host function: receives CBOR-encoded UI payload from addon.
@@ -38,7 +38,7 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
         None => return ABI_ERR_OPERATION,
     };
 
-    // Size check before copying — avoids allocation for oversized payloads.
+    // Size check before copying - avoids allocation for oversized payloads.
     let payload_len = cbor_len as usize;
     if enforce_payload_size(payload_len, PayloadKind::UiRender).is_err() {
         audit_log(
@@ -118,7 +118,7 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
         }
     };
 
-    // Single clone of addon_id — used by session validation, cache key,
+    // Single clone of addon_id - used by session validation, cache key,
     // event bus payload, and tracing.  All error paths above borrow from
     // caller.data() directly to avoid cloning on rejection.
     let addon_id = caller.data().addon_id.clone();
@@ -133,7 +133,7 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
             let session_lock = registry.get_or_create(conn_id);
             let mut session = session_lock.lock();
 
-            // Credit-based rate limiting — consume 1 credit per outbound message.
+            // Credit-based rate limiting - consume 1 credit per outbound message.
             if session.try_consume_credit().is_err() {
                 tracing::warn!(addon = %addon_id, "ui_render_cbor: UI credits exhausted");
                 audit_log(
@@ -172,7 +172,7 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
     // The addon binary stamps its compile-time package id into every payload,
     // but multi-instance addons run under a host-assigned instance id. The
     // host is authoritative about sender identity, so the addon_id field is
-    // rewritten before the bytes reach any sink — this also prevents an addon
+    // rewritten before the bytes reach any sink - this also prevents an addon
     // from impersonating another addon's panels.
     let cbor_bytes = rewrite_addon_id(&cbor_bytes, &addon_id).unwrap_or(cbor_bytes);
 
@@ -184,7 +184,7 @@ pub fn ui_render_cbor(mut caller: WasmCaller<'_, AddonState>, cbor_ptr: i32, cbo
     );
 
     // Store raw validated CBOR bytes in the ui_panels cache.
-    // Key uses "cbor_msg" as the panel slot — the actual panel routing
+    // Key uses "cbor_msg" as the panel slot - the actual panel routing
     // happens downstream in the CBOR dispatch layer.
     let cache_user_id = caller.data().user_id.clone();
     let cbor_arc: Arc<[u8]> = cbor_bytes.into();
@@ -285,7 +285,7 @@ fn extract_ui_tag(bytes: &[u8]) -> Option<UiTag> {
 /// across tags; a `Batch` body holds nested `[tag, body]` members instead, so
 /// each member's body gets the same key-0 splice. Returns `None` when no
 /// rewrite is needed (values already match) or the payload shape carries no
-/// key-0 text value (e.g. Command) — callers must then forward the original
+/// key-0 text value (e.g. Command) - callers must then forward the original
 /// bytes unchanged.
 fn rewrite_addon_id(cbor: &[u8], addon_id: &str) -> Option<Vec<u8>> {
     let mut dec = minicbor::Decoder::new(cbor);
@@ -365,7 +365,7 @@ fn find_key0_splice(body: &[u8], addon_id: &str) -> Option<(usize, usize)> {
 }
 
 // =============================================================================
-// ui_notify — user notification
+// ui_notify - user notification
 // =============================================================================
 
 /// Host function: wyswietla notyfikacje uzytkownikowi.
@@ -467,7 +467,7 @@ fn extract_panel_and_slot_id(bytes: &[u8]) -> Option<(String, String)> {
     let _arr_len = dec.array().ok()??;
     let _tag = dec.u16().ok()?;
 
-    // Body is a map — scan for keys 1 and 3.
+    // Body is a map - scan for keys 1 and 3.
     let map_len = dec.map().ok()??;
     let mut panel_id: Option<String> = None;
     let mut slot_id: Option<String> = None;
@@ -646,7 +646,7 @@ fn extract_component_declared_actions(
 }
 
 // =============================================================================
-// State dispatch helpers — StateSnapshot / StatePatch / StateReset
+// State dispatch helpers - StateSnapshot / StatePatch / StateReset
 // =============================================================================
 
 /// Decode the body struct after skipping the outer array + tag u16.
@@ -1081,7 +1081,7 @@ mod tests {
     #[test]
     fn panel_shell_registration_declares_component_action_fields() {
         // AudioCapture carries its action as a declarative field (no
-        // HandlerMap) — the renderer emits it itself, so registration must
+        // HandlerMap) - the renderer emits it itself, so registration must
         // pick it up from the catalog schema or the dispatch rejects it.
         let capture = tentaflow_sdk_spec::AudioCapture {
             action_id: "dictation_utterance".into(),
@@ -1792,7 +1792,7 @@ mod tests {
 
     #[test]
     fn rewrite_addon_id_non_string_key0_returns_none() {
-        // Hand-encoded body map {0: 5} — key 0 holds an int, not text.
+        // Hand-encoded body map {0: 5} - key 0 holds an int, not text.
         let mut buf = Vec::new();
         {
             let mut enc = minicbor::Encoder::new(&mut buf);

@@ -35,7 +35,7 @@ const TONE_MAP = {
 };
 
 // =============================================================================
-// ProgressBar (0x021D) — uses <tf-progress-bar> web component
+// ProgressBar (0x021D) - uses <tf-progress-bar> web component
 // =============================================================================
 
 export const PROGRESS_BAR_TAG = 0x021D;
@@ -100,7 +100,7 @@ function renderProgressBar(component, ctx) {
       el.removeAttribute('aria-valuenow');
       if (raw != null) el.setAttribute('aria-invalid', 'true');
       else el.removeAttribute('aria-invalid');
-      if (showLabel) el.setAttribute('label', '—');
+      if (showLabel) el.setAttribute('label', '-');
       else el.removeAttribute('label');
       return;
     }
@@ -132,7 +132,7 @@ function renderProgressBar(component, ctx) {
 }
 
 // =============================================================================
-// RatingDisplay (0x021E) — uses <tf-rating> web component
+// RatingDisplay (0x021E) - uses <tf-rating> web component
 // =============================================================================
 
 export const RATING_DISPLAY_TAG = 0x021E;
@@ -154,7 +154,7 @@ function renderRatingDisplay(component, ctx) {
   const showValue = requireBool(ctx.readField(component.fields, 3), 'RatingDisplay.show_value');
   const precision = requireEnum(ctx.readField(component.fields, 4), RATING_PRECISIONS, 'RatingDisplay.precision');
 
-  // <tf-rating> web component — renderer only maps validated fields onto it.
+  // <tf-rating> web component - renderer only maps validated fields onto it.
   const el = document.createElement('tf-rating');
   el.setAttribute('max', String(max));
   el.setAttribute('variant', variant);

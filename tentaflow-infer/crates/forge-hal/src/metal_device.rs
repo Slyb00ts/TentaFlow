@@ -1,4 +1,4 @@
-// ===== File: metal_device.rs — the Device trait over the Metal context =====
+// ===== File: metal_device.rs - the Device trait over the Metal context =====
 //
 // What the rest of FORGE sees. Three contract points differ from the CUDA
 // backend and each difference is deliberate:
@@ -10,8 +10,8 @@
 //     something forces a submission. This is the whole reason the backend is
 //     shaped this way: 0.61 us per dispatch inside a buffer, 19.6 us for a
 //     buffer of its own, ~94 us for a host round trip (EKS-A3).
-//   * Graph capture is refused rather than emulated. It buys nothing here —
-//     batching already removes what a graph would remove — and a fake capture
+//   * Graph capture is refused rather than emulated. It buys nothing here -
+//     batching already removes what a graph would remove - and a fake capture
 //     that silently does nothing is worse than an error.
 
 use std::any::Any;
@@ -202,7 +202,7 @@ impl ModuleImpl for MetalModule {
             name: name.to_string(),
             pipeline,
             // Retaining the module keeps the library alive for as long as any
-            // pipeline built from it — the HIP backend lost a day to exactly
+            // pipeline built from it - the HIP backend lost a day to exactly
             // this lifetime being implicit.
             _module: self,
         })))
@@ -412,7 +412,7 @@ impl Device for MetalDevice {
 
     fn begin_capture(&self, _stream: &Stream) -> Result<()> {
         Err(ForgeError::Unsupported(
-            "Metal: przechwytywanie grafu nie jest obsługiwane — dyspozycje pakuje \
+            "Metal: przechwytywanie grafu nie jest obsługiwane - dyspozycje pakuje \
              się do jednego bufora poleceń (EKS-A3)"
                 .into(),
         ))

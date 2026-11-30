@@ -1,7 +1,7 @@
-# ===== File: onnx_ops.mojo — f32 GPU kernels for the ONNX subset executor =====
+# ===== File: onnx_ops.mojo - f32 GPU kernels for the ONNX subset executor =====
 # These back forge-onnx's hybrid interpreter: the heavy VAD arithmetic (Conv,
 # LSTM, activations, magnitude, reduction) runs here on the GPU. Shape/control
-# ops stay on the host. Everything is Float32 — Silero VAD (and the other staged
+# ops stay on the host. Everything is Float32 - Silero VAD (and the other staged
 # ONNX models) run in single precision, so there is no f16 path.
 
 from std.gpu import block_dim, block_idx, thread_idx
@@ -34,7 +34,7 @@ def conv1d_f32(
       w:      [out_ch, in_ch, ksize]
       bias:   [out_ch]        (ignored when has_bias == 0)
       out:    [out_ch, out_t]
-    Grid: (ceil(out_t / block), out_ch) — one thread per output sample.
+    Grid: (ceil(out_t / block), out_ch) - one thread per output sample.
     """
     t = Int(block_idx.x) * Int(block_dim.x) + Int(thread_idx.x)
     oc = Int(block_idx.y)

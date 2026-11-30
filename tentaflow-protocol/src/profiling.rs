@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: profiling.rs
 // Opis: Typy protokolu dla multi-source profilowania (CPU + GPU + RAM + Disk +
-//       Power + Network) — sterowanie sesjami i raport ProfileReportV2 z
+//       Power + Network) - sterowanie sesjami i raport ProfileReportV2 z
 //       eventami timeline, side tables (frames/stacks/names) oraz drift-report.
 //       Format wire: CBOR zero-copy.
 // =============================================================================
@@ -129,7 +129,7 @@ pub enum ElevationRequirement {
 }
 
 // =============================================================================
-// ProfileSourceFlags — CBOR-friendly bitfield, no external bitflags crate.
+// ProfileSourceFlags - CBOR-friendly bitfield, no external bitflags crate.
 // =============================================================================
 
 /// Bitfield describing which data sources are enabled for a session.
@@ -151,7 +151,7 @@ impl ProfileSourceFlags {
     pub const POWER: u32 = 1 << 7;
     pub const NETWORK: u32 = 1 << 8;
 
-    /// Mask covering every defined flag — used for `all()` and `iter_set` bounds.
+    /// Mask covering every defined flag - used for `all()` and `iter_set` bounds.
     const ALL_MASK: u32 = Self::CPU_SAMPLING
         | Self::CPU_COUNTERS
         | Self::CPU_UTIL
@@ -391,11 +391,11 @@ pub fn validate_collector_id(s: &str) -> Result<(), CollectorIdError> {
 }
 
 // =============================================================================
-// Side tables — symbol/stack/name interning shared across events.
+// Side tables - symbol/stack/name interning shared across events.
 // FrameId / StackId / NameId are plain u32 indices (CBOR-friendly).
 // =============================================================================
 
-/// One stack frame — index into `ProfileReportV2.frames` is the `FrameId`.
+/// One stack frame - index into `ProfileReportV2.frames` is the `FrameId`.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     pub symbol: String,
@@ -405,7 +405,7 @@ pub struct Frame {
 }
 
 // =============================================================================
-// EventPayload — concrete per-event data.
+// EventPayload - concrete per-event data.
 // =============================================================================
 
 /// Per-event payload. Each variant encodes one row in the timeline; the parent
@@ -489,7 +489,7 @@ pub enum EventPayload {
     },
     NetworkSample {
         /// `iface_name_id` indexes `ProfileReportV2.names`. Same rationale as
-        /// `DiskIoBurst::device_name_id` — keep per-event payloads alloc-free.
+        /// `DiskIoBurst::device_name_id` - keep per-event payloads alloc-free.
         iface_name_id: u32,
         rx_bps: u64,
         tx_bps: u64,
@@ -532,7 +532,7 @@ pub struct TimelineEvent {
     /// Equal to `t_start_ns` for point events.
     pub t_end_ns: u64,
     pub category: EventCategory,
-    /// GUI grouping hint (e.g. core_id, device_id) — not interpreted server-side.
+    /// GUI grouping hint (e.g. core_id, device_id) - not interpreted server-side.
     pub lane_hint: u16,
     pub payload: EventPayload,
 }
@@ -575,7 +575,7 @@ impl DriftReport {
 }
 
 // =============================================================================
-// ProfileReportV2 — top-level report shape.
+// ProfileReportV2 - top-level report shape.
 // =============================================================================
 
 /// Schema version embedded in every report.
@@ -608,7 +608,7 @@ pub struct ProfileReportV2 {
 }
 
 // =============================================================================
-// Multi-source profiling — request / response payloads.
+// Multi-source profiling - request / response payloads.
 // =============================================================================
 
 /// Lightweight session row used by `ProfilingSessionsResponse`.
@@ -625,7 +625,7 @@ pub struct ProfilingSessionEntry {
     pub size_bytes: u64,
 }
 
-/// One skipped collector — mirrors the storage `SkippedCollector` so it can
+/// One skipped collector - mirrors the storage `SkippedCollector` so it can
 /// travel over CBOR without depending on serde JSON.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProfilingSkippedCollector {
@@ -720,7 +720,7 @@ pub struct ProfilingDownloadRequest {
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
 pub struct ProfilingDownloadResponse {
     pub session_id: String,
-    /// Suggested filename — `profiling-<session_id>.tar.gz`.
+    /// Suggested filename - `profiling-<session_id>.tar.gz`.
     pub filename: String,
     /// Tar.gz of the session directory (manifest.json, summary.bin, raw/).
     pub tarball_bytes: Vec<u8>,
@@ -738,7 +738,7 @@ pub struct ProfilingActiveInfoResponse {
 }
 
 // =============================================================================
-// ValidateSudo + CollectorsStatus — settings/permissions screen.
+// ValidateSudo + CollectorsStatus - settings/permissions screen.
 // =============================================================================
 
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
@@ -780,7 +780,7 @@ pub struct ProfilingCollectorsStatusResponse {
     pub age_seconds: u64,
 }
 
-/// Inner-enum pack — keeps every multi-source profiling message in a single
+/// Inner-enum pack - keeps every multi-source profiling message in a single
 /// `MessageBody::ProfilingBody` variant, so one feature is one slot and that
 /// enum stays readable.
 ///

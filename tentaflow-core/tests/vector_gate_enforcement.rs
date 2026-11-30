@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/vector_gate_enforcement.rs
-// Purpose: F1c P4 integration — verifies that a gated vector namespace
+// Purpose: F1c P4 integration - verifies that a gated vector namespace
 //          (manifest [[vector_namespace]] with `gate=...`) is correctly
 //          enforced against the policy engine via `enforce_gate_with_policy`.
 //          P3 only validated structural presence; P4 validates the claim
@@ -66,7 +66,7 @@ fn vector_spec(name: &str, gate_id: Option<&str>) -> VectorNamespaceSpec {
     }
 }
 
-/// Builds a barebones AddonState — only the fields touched by gate
+/// Builds a barebones AddonState - only the fields touched by gate
 /// enforcement (`db`, `addon_id`, `manifest.gates`) carry meaningful values.
 fn make_state(
     pool: tentaflow_core::db::DbPool,
@@ -263,7 +263,7 @@ fn gate_denial_carries_attempted_claim_id_for_audit_chain() {
 #[test]
 fn gate_denial_without_claim_has_no_chain_reference() {
     // When the addon never supplied a claim id, the audit row cannot link
-    // to a `policy_claims` row — `attempted_claim_id` stays None and the
+    // to a `policy_claims` row - `attempted_claim_id` stays None and the
     // host fn writes `related_claim_id = NULL`.
     let (_d, pool) = open_pool();
     let state = make_state(pool, "addon-x", vec![gate("d4-historical")]);

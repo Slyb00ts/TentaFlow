@@ -1,5 +1,5 @@
 // =============================================================================
-// Prompts — zarzadzanie promptami (jak web Prompts.js)
+// Prompts - zarzadzanie promptami (jak web Prompts.js)
 // =============================================================================
 
 use eframe::egui;
@@ -27,7 +27,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                     widgets::badge(ui, &prompt.prompt_type.to_string(), type_color);
 
                     ui.add_space(8.0);
-                    ui.label("Model domyslny:");
+                    ui.label("Model domyślny:");
                     ui.label(RichText::new(&prompt.default_model).monospace());
 
                     ui.add_space(8.0);
@@ -36,7 +36,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
 
                     ui.add_space(12.0);
                     ui.separator();
-                    ui.label("Tresc promptu:");
+                    ui.label("Treść promptu:");
                     let mut content = prompt.content.clone();
                     let edit_name = prompt.name.clone();
                     let edit_prompt_type = prompt.prompt_type.to_string();
@@ -89,7 +89,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             let s = state.read().unwrap_or_else(|e| e.into_inner());
 
             if s.prompts.is_empty() {
-                widgets::empty_table(ui, "Brak promptow");
+                widgets::empty_table(ui, "Brak promptów");
             } else {
                 egui_extras::TableBuilder::new(ui)
                     .striped(true)
@@ -135,7 +135,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                         if ui.small_button("\u{270F}").on_hover_text("Edytuj").clicked() {
                                             ctx.memory_mut(|m| m.data.insert_temp(egui::Id::new("prompt_edit_id"), pid));
                                         }
-                                        if ui.small_button("\u{2716}").on_hover_text("Usun").clicked() {
+                                        if ui.small_button("\u{2716}").on_hover_text("Usuń").clicked() {
                                             state.read().unwrap_or_else(|e| e.into_inner()).send_command(
                                                 UiCommand::DeletePrompt(pid),
                                             );
@@ -164,7 +164,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                     ui.text_edit_singleline(&mut name);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("pmt_name"), name));
 
-                    ui.label("Tresc:");
+                    ui.label("Treść:");
                     ui.add(egui::TextEdit::multiline(&mut content).desired_rows(8));
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("pmt_content"), content));
 

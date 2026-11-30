@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/gstreamer_runtime.rs — runtime environment for GStreamer
+// File: services/gstreamer_runtime.rs - runtime environment for GStreamer
 // =============================================================================
 //
 // Prepares dynamic-library and plugin-scanner paths before `gst::init()` so

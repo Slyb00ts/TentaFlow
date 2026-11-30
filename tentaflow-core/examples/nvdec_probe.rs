@@ -1,4 +1,4 @@
-// ===== File: nvdec_probe.rs — does NVDEC actually decode on this GPU? =====
+// ===== File: nvdec_probe.rs - does NVDEC actually decode on this GPU? =====
 //
 // The ingest ladder demotes to software decode with "no frames within warmup
 // window" and never recovers, so the question is whether `nvh264dec` can decode
@@ -73,7 +73,7 @@ fn probe(clip: &str, decoder: &str, gpu: u32) -> Result<(u64, Option<u128>), Str
     let parse = mk("h264parse")?;
     let dec = mk(decoder)?;
     // `cuda-device-id` is READ-ONLY on this GStreamer build, so the decoder cannot
-    // be steered at the element level — device selection has to happen outside the
+    // be steered at the element level - device selection has to happen outside the
     // process. Left here as a probe of that fact rather than a working knob.
     if decoder.starts_with("nv") {
         let writable = dec
@@ -85,7 +85,7 @@ fn probe(clip: &str, decoder: &str, gpu: u32) -> Result<(u64, Option<u128>), Str
             if writable {
                 "yes"
             } else {
-                "NO — decode lands on the process default device"
+                "NO - decode lands on the process default device"
             }
         );
         if writable {

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/catalog.js
-// Opis: Service Catalog — flow:
+// Opis: Service Catalog - flow:
 //       1) User wybiera deploy target (local / trusted mesh node / cluster)
 //       2) Katalog renderuje sie z filtrowaniem pod target (OS, GPU vendor)
 //       3) Klik kafelka otwiera EngineDeployWizard albo NIM deploy modal z
@@ -43,7 +43,7 @@ const CatalogScreen = {
   async mount(params) {
     await Manifest.init();
     await loadTargets();
-    // Prescoped target (np. "Wdróż model" ze strony klastra) — otwiera katalog
+    // Prescoped target (np. "Wdróż model" ze strony klastra) - otwiera katalog
     // od razu na wybranym targecie, z pominięciem target pickera. "Zmień" nadal
     // działa, bo loadTargets zawsze wypełnia nodes/clusters.
     if (params && params.target) target = params.target;
@@ -66,7 +66,7 @@ async function loadTargets() {
         ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' }),
         ApiBinary.list('clusterListRequest', { arrayKey: 'clusters' }).catch(() => []),
       ]);
-      // MeshNodeInfo proto nie ma `isTrusted` — patrz engine-deploy-wizard.
+      // MeshNodeInfo proto nie ma `isTrusted` - patrz engine-deploy-wizard.
       const list = (nodesResp || []).filter((n) => n?.isLocal === true || n?.source === 'trusted');
       if (list.length > 0) {
         nodes = list;
@@ -79,7 +79,7 @@ async function loadTargets() {
     attempt += 1;
     await new Promise((r) => setTimeout(r, 100 * attempt));
   }
-  throw new Error('Backend nie zwrócił local node — sprawdź log daemona');
+  throw new Error(I18n.t('catalog.err_no_local_node'));
 }
 
 // ---- Root rendering -------------------------------------------------------
@@ -291,7 +291,7 @@ function bindTargetPicker() {
         gpuNames,
         // A cluster counts as DGX Spark only when EVERY member is one. The
         // engines behind this gate ship sm_121 images, and a tensor-parallel
-        // deploy runs the SAME image on every member — one non-Spark node and
+        // deploy runs the SAME image on every member - one non-Spark node and
         // that image cannot start there. Leaving the field undefined (as this
         // did before) inverted the gate: `dgx_spark = true` engines were hidden
         // from a Spark cluster and `dgx_spark = false` ones were the only ones
@@ -404,7 +404,7 @@ function renderProviderTab(provider) {
           if (p && p.featured && Manifest.presetFitsHost(p, target)) featured.push({ engine: e, preset: p });
         }
       }
-      // Runtime'y `preset_only` nie dostaja wlasnego kafelka — ich presety i tak
+      // Runtime'y `preset_only` nie dostaja wlasnego kafelka - ich presety i tak
       // sa osobnymi kafelkami, a karta silnika nazwana modelem czytala sie jak
       // duplikat tego presetu.
       const engineCards = engines.filter((e) => !Manifest.isPresetOnly(e));
@@ -461,21 +461,21 @@ function renderEngineCard(service, targetOs, host) {
   const iconHtml = renderIcon(iconKey, 28);
   const desc = I18n.getLanguage() === 'pl' ? (e.description_pl || e.description_en) : (e.description_en || e.description_pl);
   const deployMethods = Manifest.availableDeployMethods(service, targetOs, host);
-  const methodsLabel = deployMethods.map((m) => escapeHtml(I18n.t(`catalog.method_${m}`))).join(' · ') || '—';
+  const methodsLabel = deployMethods.map((m) => escapeHtml(I18n.t(`catalog.method_${m}`))).join(' · ') || '-';
   const resourceKind = Manifest.resourceKind(service);
   const resourceBadge = resourceKind === 'infra'
     ? `<span class="platform-badge infra">${escapeHtml(I18n.t('catalog.badge_infra'))}</span>`
     : `<span class="platform-badge ai">${escapeHtml(I18n.t('catalog.badge_ai'))}</span>`;
 
   // A CLI agent is not deployed here at all, so its card neither lists deploy
-  // methods nor promises a deploy — it leads to the account screen.
+  // methods nor promises a deploy - it leads to the account screen.
   const managedCli = Manifest.isManagedCliAgent(service);
   return `
     <div class="catalog-card" data-engine-id="${escapeAttr(e.id || '')}">
       <div class="catalog-card-head">
         <div class="catalog-card-ico">${iconHtml}</div>
         <div class="catalog-card-title">
-          <div class="name-t">${escapeHtml(e.name || e.id || '—')}</div>
+          <div class="name-t">${escapeHtml(e.name || e.id || '-')}</div>
           <div class="details">${escapeHtml(desc || '')}</div>
         </div>
       </div>
@@ -497,7 +497,7 @@ function renderFeaturedCard(service, preset, targetOs, host) {
   const iconKey = e.icon || categoryIconKey[e.category] || 'cpu';
   const iconHtml = renderIcon(iconKey, 28);
   const deployMethods = Manifest.availableDeployMethods(service, targetOs, host);
-  const methodsLabel = deployMethods.map((m) => escapeHtml(I18n.t(`catalog.method_${m}`))).join(' · ') || '—';
+  const methodsLabel = deployMethods.map((m) => escapeHtml(I18n.t(`catalog.method_${m}`))).join(' · ') || '-';
   const presetId = preset?.id || '';
 
   return `
@@ -505,7 +505,7 @@ function renderFeaturedCard(service, preset, targetOs, host) {
       <div class="catalog-card-head">
         <div class="catalog-card-ico">${iconHtml}</div>
         <div class="catalog-card-title">
-          <div class="name-t">${escapeHtml(preset?.display_name || presetId || '—')}</div>
+          <div class="name-t">${escapeHtml(preset?.display_name || presetId || '-')}</div>
           <div class="details">${escapeHtml(e.name || e.id || '')}</div>
         </div>
       </div>
@@ -523,7 +523,7 @@ function renderFeaturedCard(service, preset, targetOs, host) {
 }
 
 function bindCards(host) {
-  // onclick (nie addEventListener) — renderActiveTab woła bindCards przy kazdej
+  // onclick (nie addEventListener) - renderActiveTab woła bindCards przy kazdej
   // zmianie zakladki na tym samym #catalog-content; przypisanie zastepuje
   // poprzedni handler, addEventListener kumulowalby je (wielokrotny wizard).
   host.onclick = (e) => {
@@ -532,7 +532,7 @@ function bindCards(host) {
     const engineId = btn?.dataset.engineDeploy || card?.dataset.engineId;
     const presetId = btn?.dataset.presetId || card?.dataset.presetId || null;
     if (!engineId || !target) return;
-    // A managed-CLI coding agent is never a `services` row — it runs through a
+    // A managed-CLI coding agent is never a `services` row - it runs through a
     // provider account and an on-demand bridge instead, so its tile opens the
     // account screen rather than a deploy wizard the server would refuse anyway.
     if (Manifest.isManagedCliAgent(Manifest.byId(engineId))) {

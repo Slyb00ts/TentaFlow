@@ -1,14 +1,14 @@
-// ===== File: tentaquant/state.rs — reduced quantities of a run's state, on demand =====
+// ===== File: tentaquant/state.rs - reduced quantities of a run's state, on demand =====
 //
 // Plan §13.6 keeps the entanglement map cheap by recording only the pairs a
-// gate touched, and answers the full map — every pair, the whole register — as
+// gate touched, and answers the full map - every pair, the whole register - as
 // a REQUEST (`StateQuery`). This is that request.
 //
 // It has two sources and they are not interchangeable, which is why the answer
 // says which one it came from:
 //
 //   * the STORED FINAL STATE. Every quantity is computed here and now, so any
-//     pair can be asked for, and the numbers are the crate's own — the same
+//     pair can be asked for, and the numbers are the crate's own - the same
 //     functions the browser tier calls, so a query and a keyframe of the same
 //     state agree bit for bit.
 //   * the LAST KEYFRAME, for a run that recorded its evolution but stored no
@@ -62,7 +62,7 @@ pub enum StateQueryError {
 /// The whole query as ONE blocking step: pick the source, read it and reduce
 /// it.
 ///
-/// It belongs on a blocking thread — reading the state artifact and computing
+/// It belongs on a blocking thread - reading the state artifact and computing
 /// up to [`RUN_STATE_QUERY_MAX_PAIRS`] reduced density matrices are both
 /// passes over 2^n amplitudes, which is not work an async reactor thread may
 /// do.
@@ -96,7 +96,7 @@ pub fn answer(
 /// The pairs a request asks for: the ones it named, or every pair of the
 /// register when it named none.
 ///
-/// Each pair is a pass over the state vector, so "all" is bounded — an
+/// Each pair is a pass over the state vector, so "all" is bounded - an
 /// unbounded `all` on a wide register is a request that never returns, which
 /// is a refusal the caller can act on rather than a timeout.
 pub fn requested_pairs(num_qubits: u32, asked: &[[u32; 2]]) -> Result<Vec<(usize, usize)>> {
@@ -164,8 +164,8 @@ pub fn from_state(
     }
     Ok(StateAnswer {
         source: SOURCE_STATE,
-        // A stored final state carries no step index — it IS the end of the
-        // program — so the answer says 0 rather than inventing a position in
+        // A stored final state carries no step index - it IS the end of the
+        // program - so the answer says 0 rather than inventing a position in
         // a timeline this source does not have.
         step: 0,
         num_qubits: state.num_qubits,
@@ -176,7 +176,7 @@ pub fn from_state(
     })
 }
 
-/// The same answer out of a recorded frame — restricted to what that frame
+/// The same answer out of a recorded frame - restricted to what that frame
 /// holds. `asked` empty means "every pair", and for a frame that is every pair
 /// it recorded.
 pub fn from_keyframe(frame: &StateKeyframe, asked: &[[u32; 2]], top_k: u32) -> StateAnswer {
@@ -212,12 +212,12 @@ pub fn from_keyframe(frame: &StateKeyframe, asked: &[[u32; 2]], top_k: u32) -> S
 /// storage ceiling is millions of amplitudes and `k` reaches
 /// [`tentaflow_protocol::tentaquant::RUN_STATE_QUERY_TOP_K_MAX`], so neither
 /// collecting them all nor shifting a sorted window per candidate is
-/// acceptable — this is `O(n log k)` with `k` entries live. Equal probabilities keep the lower index, which is the lower
+/// acceptable - this is `O(n log k)` with `k` entries live. Equal probabilities keep the lower index, which is the lower
 /// bitstring, so two queries of one state answer in the same order.
 ///
 /// The heap is keyed on the probability's BIT PATTERN, which orders positive
 /// finite floats exactly as the floats do, so the comparison needs no wrapper
-/// type and cannot be tripped by a NaN — the loop filters those out.
+/// type and cannot be tripped by a NaN - the loop filters those out.
 fn top_probabilities(
     amplitudes: &[Complex64],
     num_qubits: usize,
@@ -227,7 +227,7 @@ fn top_probabilities(
         return Vec::new();
     }
     // `(Reverse(bits), index)`: the heap's MAXIMUM is the smallest
-    // probability and, among equals, the largest index — exactly the entry to
+    // probability and, among equals, the largest index - exactly the entry to
     // evict.
     let mut heap: BinaryHeap<(Reverse<u64>, usize)> = BinaryHeap::with_capacity(k + 1);
     for (index, amplitude) in amplitudes.iter().enumerate() {
@@ -321,7 +321,7 @@ mod tests {
     }
 
     /// The bounded selection must answer exactly what a full sort would: the
-    /// k largest, biggest first, and the lower bitstring among equals — with
+    /// k largest, biggest first, and the lower bitstring among equals - with
     /// an ASCENDING state, the case that makes a naive window shift on every
     /// amplitude.
     #[test]

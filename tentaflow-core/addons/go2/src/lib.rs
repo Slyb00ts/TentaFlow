@@ -40,7 +40,7 @@ const VISION_ADDON_ID: &str = "tentavision";
 const B64: base64::engine::general_purpose::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 const ADDON_ID: &str = "go2";
 // The robot IP is provided per-install via the `ip` connection_param and read
-// from addon_config at runtime — there is intentionally NO hardcoded default.
+// from addon_config at runtime - there is intentionally NO hardcoded default.
 const IP_CONFIG_KEY: &str = "ip";
 // Per-device AES-128 key (32 hex characters) required for Go2 firmware >= 1.1.15 (data2=3).
 const AES_KEY_CONFIG_KEY: &str = "aes_key";
@@ -50,7 +50,7 @@ const BATTERY_ALERT_PCT: i64 = 20;
 // that stops advancing telemetry (persistent drain/state errors) is declared dead.
 // Connecting runs on a worker while the tick keeps going, so its watchdog must
 // outlast the slowest legitimate connect: ICE gathering (8 s) plus two signaling
-// calls of up to 12 s connect + 15 s answer each — 62 s.
+// calls of up to 12 s connect + 15 s answer each - 62 s.
 const CONNECT_TIMEOUT_SECS: i64 = 75;
 const VALIDATION_TIMEOUT_SECS: i64 = 20;
 // Auto-connect backoff: when offline with connect-intent on, the tick retries a
@@ -72,8 +72,8 @@ static REQ_ID: AtomicU64 = AtomicU64::new(1);
 // table, NOT the DDS `unitree_sdk2` header. Cross-checked on 2026-06-18 against:
 //   - DDS:    https://raw.githubusercontent.com/unitreerobotics/unitree_sdk2/main/include/unitree/robot/go2/sport/sport_api.hpp
 //   - WebRTC: https://raw.githubusercontent.com/legion1581/unitree_webrtc_connect/master/unitree_webrtc_connect/constants.py (SPORT_CMD)
-// 19 of the 22 ids appear in BOTH tables identically. The remaining three —
-// BODY_HEIGHT (1013), FOOT_RAISE_HEIGHT (1014) and WIGGLE_HIPS (1033) — are NOT in
+// 19 of the 22 ids appear in BOTH tables identically. The remaining three -
+// BODY_HEIGHT (1013), FOOT_RAISE_HEIGHT (1014) and WIGGLE_HIPS (1033) - are NOT in
 // the DDS sport_api.hpp but ARE in the WebRTC SPORT_CMD table, which is the table
 // this transport uses. 1036 is `FingerHeart`/HEART in both, mapped to `heart`.
 // These IDs move a REAL robot, so they are not invented.
@@ -105,7 +105,7 @@ const SPORT_FRONT_POUNCE: u32 = 1032;
 const SPORT_WIGGLE_HIPS: u32 = 1033;
 const SPORT_FINGER_HEART: u32 = 1036;
 
-// Safe parameter clamps (mirrors core robot_control limits) — applied here too so
+// Safe parameter clamps (mirrors core robot_control limits) - applied here too so
 // a LOCAL tool/block call (which does not pass through the mesh sanitizer) can
 // never send an out-of-range pose to the robot.
 const EULER_LIMIT: f64 = 0.75;
@@ -171,7 +171,7 @@ fn publish_lidar_frame(frame: &[u8]) {
 }
 
 /// Reads an install-time connection param from `addon_config` (scoped to this
-/// instance). Returns None when the key is absent/empty — there is NO default.
+/// instance). Returns None when the key is absent/empty - there is NO default.
 fn config_get(key: &str) -> Option<String> {
     let mut cap = 256usize;
     loop {
@@ -246,7 +246,7 @@ mod log {
         unsafe { log_warn(m.as_ptr() as i32, m.len() as i32); }
     }
     /// Error-level host log. The host exposes only info/warn import symbols, so
-    /// error routes through `log_warn` with an explicit `ERROR` prefix — there is
+    /// error routes through `log_warn` with an explicit `ERROR` prefix - there is
     /// no separate error import to add. Used by the panic hook to make a future
     /// trap loud and unmistakable.
     pub fn error(m: &str) {
@@ -258,7 +258,7 @@ mod log {
 /// Sub-millisecond clocks for pipeline timing. The addon targets `wasm32-wasip1`
 /// and both the wasmtime (desktop) and wasmi (mobile) hosts back WASI
 /// `clock_time_get` for clock_id 0 (realtime) and 1 (monotonic), so `std::time`
-/// works here with real precision — no extra host-fn is needed just to measure.
+/// works here with real precision - no extra host-fn is needed just to measure.
 /// `wall_micros` stamps the canonical frame header so the browser can compute a
 /// true end-to-end latency; `mono_micros` measures stage durations (immune to
 /// wall-clock steps).
@@ -300,7 +300,7 @@ fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, body: &str) -> i
         *(out_len_ptr as *mut i32) = bytes.len() as i32;
     }
     if bytes.len() > out_cap as usize {
-        return 6; // OutputBufferTooSmall — host retries with a larger buffer.
+        return 6; // OutputBufferTooSmall - host retries with a larger buffer.
     }
     unsafe {
         core::ptr::copy_nonoverlapping(bytes.as_ptr(), out_ptr as *mut u8, bytes.len());
@@ -319,7 +319,7 @@ fn publish_event(event_type: &str, payload: JsonValue) {
 }
 
 // =============================================================================
-// CBOR host-call helper (for webrtc_* — typed sdk-spec structs)
+// CBOR host-call helper (for webrtc_* - typed sdk-spec structs)
 // =============================================================================
 
 // Single-threaded WASM: reusable CBOR encode + host-output buffers, never freed
@@ -586,7 +586,7 @@ fn dispatch_result_json(resp: RobotControlResponseWire) -> JsonValue {
 /// Send a sport command with the e-stop + online gates. StopMove/Damp bypass the
 /// e-stop gate (they ARE the stop). When the robot is NOT online on THIS node it
 /// is owned by another mesh node: route the equivalent `RobotAction` through the
-/// host dispatcher instead of failing — the owner re-checks trust, permission and
+/// host dispatcher instead of failing - the owner re-checks trust, permission and
 /// safety before actuating.
 fn send_sport_gated(api_id: u32, parameter: &str) -> JsonValue {
     let robot = match db::get_robot() {
@@ -599,7 +599,7 @@ fn send_sport_gated(api_id: u32, parameter: &str) -> JsonValue {
         // latch is local-only; cross-node motion is governed by the owner, so we
         // gate non-stop actions on the local latch here too (defense in depth).
         if robot.estop_active && !is_stop {
-            return json!({ "error": "e-stop active — reset it first" });
+            return json!({ "error": "e-stop active - reset it first" });
         }
         return match sport_to_action(api_id, parameter) {
             Some(action) => match robot_dispatch(action) {
@@ -610,7 +610,7 @@ fn send_sport_gated(api_id: u32, parameter: &str) -> JsonValue {
         };
     }
     if robot.estop_active && !is_stop {
-        return json!({ "error": "e-stop active — reset it first" });
+        return json!({ "error": "e-stop active - reset it first" });
     }
     match wc_send_text(&robot.channel_id, &build_sport(api_id, parameter)) {
         Ok(()) => json!({ "status": "sent" }),
@@ -677,7 +677,7 @@ fn send_speed_level(params: &JsonValue) -> JsonValue {
 }
 
 /// Composite body pose: Euler orientation (1007) + optional BodyHeight delta (1013).
-/// This is deliberately NOT the canonical `Pose` (1028) toggle — 1028 is a mode
+/// This is deliberately NOT the canonical `Pose` (1028) toggle - 1028 is a mode
 /// switch whose bool-flag semantics vary across Go2 firmware variants, so it can
 /// leave the robot in an unexpected state. The composite gives a deterministic
 /// body-orientation+height pose on every firmware; 1028 is intentionally omitted.
@@ -797,7 +797,7 @@ fn parse_soc(bytes: &[u8]) -> Option<i64> {
 // =============================================================================
 
 /// Most-recent values parsed from the high-rate telemetry streams. Every field is
-/// optional so an absent value is NEVER fabricated — a stream that omits a field
+/// optional so an absent value is NEVER fabricated - a stream that omits a field
 /// (or a whole sub-block) simply leaves it `None`/empty. This lives in process
 /// memory (single-threaded WASM) and is overwritten with the latest values on
 /// every tick; `go2.status` reads it at the existing status cadence (it is NOT
@@ -858,7 +858,7 @@ const LIDAR_GRID_BYTES: usize = 80_000;
 // Hard cap on retained decoded points. The Go2 voxel map is sparse (a few k
 // occupied voxels per frame in practice); this bounds memory if a frame decodes
 // to an unexpectedly dense grid. Exceeding it marks the frame unavailable and is
-// logged — we never keep a half-decoded point set (which would misplace points).
+// logged - we never keep a half-decoded point set (which would misplace points).
 const LIDAR_MAX_POINTS: usize = 300_000;
 // Periodic cadence (seconds) for refreshing the small LiDAR status in the shared
 // DB on steady-state frames. A ~1s refresh keeps point_count/frame_seq fresh for
@@ -900,8 +900,8 @@ struct LidarState {
     resolution: Option<f32>,
     origin: Option<[f64; 3]>,
     // Cheap occupied-voxel count of the latest frame (popcount over the bitfield).
-    // The on_tick path NEVER materializes the full point cloud — it only counts set
-    // bits — so a dense frame cannot blow the per-tick fuel budget and wedge the
+    // The on_tick path NEVER materializes the full point cloud - it only counts set
+    // bits - so a dense frame cannot blow the per-tick fuel budget and wedge the
     // connection. The canonical packed-f32 cloud is decoded directly on the tick
     // (decode_voxel_to_canonical) and published to the host LidarStreamHub; this
     // addon never retains the full Vec<[f32;3]> or the raw frame.
@@ -955,7 +955,7 @@ struct DiagState {
     lowstate_dumped: bool,
 }
 
-/// Log each DISTINCT inbound topic exactly once (cap 64) — enumerates what the
+/// Log each DISTINCT inbound topic exactly once (cap 64) - enumerates what the
 /// robot actually publishes over WebRTC.
 fn diag_note_topic(raw: &[u8]) {
     let needle = b"\"topic\":\"";
@@ -1038,7 +1038,7 @@ fn lidar_reset_session() {
 
 /// Mirror the connection-status fields the advertise path (and a future host-side
 /// reader) consumes into the shared store under `live:status`. Ephemeral: this is
-/// a fast cross-worker READ cache, NOT the source of truth — the `robot` SQLite
+/// a fast cross-worker READ cache, NOT the source of truth - the `robot` SQLite
 /// row (with its CAS connect lock) stays authoritative. Written on every status
 /// transition so a worker / host can read status/camera/battery/rtt without a
 /// WASM call or a SQL round-trip.
@@ -1050,7 +1050,7 @@ fn mirror_status(robot: &db::Robot) {
         "rtt_ms": robot.rtt_ms,
     });
     // The mirror is a best-effort read-cache, but a write failure must be
-    // observable, not silently swallowed — a stale mirror misleads cross-worker
+    // observable, not silently swallowed - a stale mirror misleads cross-worker
     // / host-side readers about the connection state.
     if let Err(e) = state::set_ephemeral(state::KEY_STATUS, snapshot.to_string().into_bytes()) {
         log::warn(&alloc::format!("go2: status mirror write failed: {e}"));
@@ -1079,7 +1079,7 @@ fn set_offline_mirrored(status: &str, msg: &str) -> Result<(), AbiError> {
 /// Build the SMALL LiDAR availability sub-object from the in-tick thread_local
 /// (no point cloud). `available` is true only when at least one frame decoded this
 /// session. Absent fields (resolution/origin) are omitted, never fabricated. ONLY
-/// the service instance calls this — it persists the result to the shared store;
+/// the service instance calls this - it persists the result to the shared store;
 /// the cross-worker `go2.status` reads it back via `lidar_status_from_store`.
 fn lidar_status_json() -> JsonValue {
     LIDAR.with(|cell| {
@@ -1112,7 +1112,7 @@ fn count_voxel_points(buf: &[u8]) -> usize {
 }
 
 /// Decode the Go2 voxel-map occupancy bitfield DIRECTLY into a canonical,
-/// vendor-agnostic `LidarFrame` (packed f32, sdk-spec layout) — the format Core
+/// vendor-agnostic `LidarFrame` (packed f32, sdk-spec layout) - the format Core
 /// and the renderer consume identically for every robot. This is the path used
 /// on the service tick instead of building a `Vec<[f32;3]>` + JSON.
 ///
@@ -1122,7 +1122,7 @@ fn count_voxel_points(buf: &[u8]) -> usize {
 /// buffer for a single WASM->host copy in `publish_lidar_frame`.
 ///
 /// Returns `None` if the occupied count exceeds `LIDAR_MAX_POINTS` (caller logs
-/// + drops the frame — never a partial cloud, which would misplace points).
+/// + drops the frame - never a partial cloud, which would misplace points).
 fn decode_voxel_to_canonical(
     decompressed: &[u8],
     resolution: f32,
@@ -1159,7 +1159,7 @@ fn decode_voxel_to_canonical(
     // never overflow usize and panic the allocation size. point_count is already
     // capped at LIDAR_MAX_POINTS above, so the checked path always succeeds here;
     // the saturating fallback is a defensive belt-and-braces (still a finite,
-    // bounded reserve — never a panic). The body is `point_count * 3 * 2` bytes
+    // bounded reserve - never a panic). The body is `point_count * 3 * 2` bytes
     // (3 i16 grid indices per point, XYZ_I16 layout).
     let body_cap = point_count
         .checked_mul(3)
@@ -1236,7 +1236,7 @@ fn parse_origin3(v: Option<&JsonValue>) -> Option<[f64; 3]> {
 ///     the `len`-byte JSON object follows, then the LZ4-compressed bitfield. The
 ///     JSON starts either immediately after the length (raw[8]) or after a 4-byte
 ///     pad (raw[12]) depending on firmware. We AUTO-DETECT by trying both and
-///     keeping the one that parses as the voxel topic — the JSON is exactly `len`
+///     keeping the one that parses as the voxel topic - the JSON is exactly `len`
 ///     bytes, so each candidate boundary is unambiguous to validate, and the
 ///     compressed tail follows it. This avoids a fragile hard-coded offset (an
 ///     off-by-4 there silently yields zero points / a broken decode).
@@ -1315,8 +1315,8 @@ fn parse_voxel_frame(raw: &[u8]) -> Option<(JsonValue, &[u8])> {
 /// oversized frame updates the diagnostic byte size + logs, but leaves the prior
 /// metadata untouched and `available` unchanged rather than fabricating data.
 ///
-/// INVARIANT: the per-tick cost is O(bitfield) — popcount + a single bit-scan into
-/// one preallocated buffer — so a dense frame cannot exceed the fuel budget.
+/// INVARIANT: the per-tick cost is O(bitfield) - popcount + a single bit-scan into
+/// one preallocated buffer - so a dense frame cannot exceed the fuel budget.
 fn ingest_voxel_map(raw: &[u8]) {
     let Some((data, compressed)) = parse_voxel_frame(raw) else {
         return;
@@ -1345,22 +1345,22 @@ fn ingest_voxel_map(raw: &[u8]) {
         .and_then(JsonValue::as_u64)
         .map(|n| n as usize);
     let (Some(resolution), Some(origin), Some(src_size)) = (resolution, origin, src_size) else {
-        log::warn("go2 lidar: frame missing resolution/origin/src_size — skipped");
+        log::warn("go2 lidar: frame missing resolution/origin/src_size - skipped");
         return;
     };
     // Range-check resolution/origin BEFORE allocating/decompressing. A non-positive
-    // or non-finite resolution, or any non-finite origin component, is malformed —
+    // or non-finite resolution, or any non-finite origin component, is malformed -
     // reject the frame rather than spend CPU/memory decoding an unplaceable grid.
     if !resolution.is_finite() || resolution <= 0.0 {
-        log::warn("go2 lidar: non-positive or non-finite resolution — frame skipped");
+        log::warn("go2 lidar: non-positive or non-finite resolution - frame skipped");
         return;
     }
     if origin.iter().any(|c| !c.is_finite()) {
-        log::warn("go2 lidar: non-finite origin component — frame skipped");
+        log::warn("go2 lidar: non-finite origin component - frame skipped");
         return;
     }
     if src_size == 0 || src_size > LIDAR_GRID_BYTES {
-        log::warn("go2 lidar: src_size out of bounds — frame skipped");
+        log::warn("go2 lidar: src_size out of bounds - frame skipped");
         return;
     }
     // Stage 2: addon decode duration starts here (LZ4-decompress + the bit-scan
@@ -1371,15 +1371,15 @@ fn ingest_voxel_map(raw: &[u8]) {
     let n = match lz4_flex::block::decompress_into(compressed, &mut decompressed) {
         Ok(n) => n,
         Err(_) => {
-            log::warn("go2 lidar: LZ4 decompress failed — frame skipped");
+            log::warn("go2 lidar: LZ4 decompress failed - frame skipped");
             return;
         }
     };
     // `src_size` is the documented uncompressed grid size: a short decompress means
-    // the declared size and the actual block disagree — malformed, not a partial
+    // the declared size and the actual block disagree - malformed, not a partial
     // grid. Reject and keep prior state.
     if n != src_size {
-        log::warn("go2 lidar: decompressed length != src_size — frame skipped");
+        log::warn("go2 lidar: decompressed length != src_size - frame skipped");
         return;
     }
     // Clamp the valid-byte length to the buffer even though `n == src_size ==
@@ -1446,7 +1446,7 @@ fn ingest_voxel_map(raw: &[u8]) {
     // LIDAR_MAX_POINTS is dropped + logged.
     //
     // The header `timestamp_us` is the REAL wall-clock microsecond of decode time
-    // (WASI realtime clock), not the old second-granularity `now*1e6` — the
+    // (WASI realtime clock), not the old second-granularity `now*1e6` - the
     // browser subtracts its own wall clock from this to get end-to-end latency, so
     // sub-millisecond precision is required (1 s granularity would make every
     // latency look like 0–1000 ms of pure rounding noise).
@@ -1465,12 +1465,12 @@ fn ingest_voxel_map(raw: &[u8]) {
                 // Stage 2 end: decode duration covers LZ4 + canonical bit-scan.
                 decode_us = clock::mono_micros() - decode_start_us;
                 published_bytes = frame.len();
-                // Stage 3: publish duration — the WASM->host copy into the hub.
+                // Stage 3: publish duration - the WASM->host copy into the hub.
                 let publish_start_us = clock::mono_micros();
                 publish_lidar_frame(&frame);
                 publish_us = clock::mono_micros() - publish_start_us;
             }
-            None => log::warn("go2 lidar: frame exceeds LIDAR_MAX_POINTS — not published"),
+            None => log::warn("go2 lidar: frame exceeds LIDAR_MAX_POINTS - not published"),
         }
         // Rate-limited timing line: one concise summary per LIDAR_TIMING_LOG_EVERY
         // frames so a multi-Hz stream doesn't flood the log. Covers stages 1–3.
@@ -1492,7 +1492,7 @@ fn ingest_voxel_map(raw: &[u8]) {
     }
     // Persist the SMALL status (metadata only) so any worker's go2.status /
     // lidar_frame sees the latest availability. The full point cloud stays in the
-    // service instance's memory (never persisted — see lidar_frame).
+    // service instance's memory (never persisted - see lidar_frame).
     if should_persist {
         let _ = state::set_ephemeral(
             state::KEY_LIDAR_STATUS,
@@ -1517,7 +1517,7 @@ fn set_lidar(enabled: bool) -> JsonValue {
     // state. The intent must persist for the local owner regardless of online
     // status; on_tick applies the actual switch when the link is back.
     if config_get(IP_CONFIG_KEY).filter(|ip| !ip.is_empty()).is_none() {
-        // Robot owned by another node — route the toggle over the mesh.
+        // Robot owned by another node - route the toggle over the mesh.
         let kind = if enabled { "lidar_on" } else { "lidar_off" };
         return match robot_dispatch(RobotActionWire::simple(kind)) {
             Ok(resp) => dispatch_result_json(resp),
@@ -1629,7 +1629,7 @@ fn lidar_enabled_intent() -> Result<bool, AbiError> {
 /// Read a fixed-layout `[a, b, c, ...]` JSON sensor array of numbers into a
 /// `Vec<f64>`. All-or-nothing: these arrays carry positional identity (e.g.
 /// `foot_force[0]` is one specific foot), so if ANY element is missing/null/
-/// non-numeric the WHOLE vector is dropped rather than compacted — a compacted
+/// non-numeric the WHOLE vector is dropped rather than compacted - a compacted
 /// partial would silently shift indices and corrupt the per-position mapping.
 /// Empty when the value is absent, not an array, or any element is non-numeric
 /// (no invented entries, no shifted entries).
@@ -1693,7 +1693,7 @@ fn ingest_robot_pose(raw: &[u8], received_unix_ms: u64) {
 
 /// Parse a `rt/sportmodestate` message body into the latest-telemetry snapshot,
 /// overwriting ONLY the fields actually present (an absent field keeps the prior
-/// value rather than clobbering it to None — the stream sometimes omits sub-blocks
+/// value rather than clobbering it to None - the stream sometimes omits sub-blocks
 /// between frames). The documented go2_webrtc_connect shape carries the sport
 /// fields under `data`.
 fn ingest_sportmodestate(raw: &[u8]) {
@@ -1800,7 +1800,7 @@ fn ingest_lowstate_battery(raw: &[u8]) {
         {
             t.bat_temperature = Some(temp);
         }
-        // IMU lives in `rt/lf/lowstate` (`data.imu_state.rpy`) on this firmware —
+        // IMU lives in `rt/lf/lowstate` (`data.imu_state.rpy`) on this firmware -
         // `rt/sportmodestate` is NOT published over WebRTC, so lowstate is the only
         // live source of orientation. Same `imu_state` shape sportmodestate carries.
         if let Some(imu) = data.get("imu_state") {
@@ -1838,7 +1838,7 @@ fn ingest_lowstate_battery(raw: &[u8]) {
 /// Build the structured `telemetry` JSON object from the in-tick thread_local
 /// accumulator, INCLUDING only the fields actually received (absent → omitted,
 /// never a fabricated value). Returns `JsonValue::Null` when nothing has been
-/// received yet. ONLY the service instance (which drains the stream) calls this —
+/// received yet. ONLY the service instance (which drains the stream) calls this -
 /// it then persists the result to the shared DB for cross-worker reads.
 fn telemetry_json() -> JsonValue {
     TELEMETRY.with(|cell| {
@@ -1917,7 +1917,7 @@ fn telemetry_json() -> JsonValue {
 }
 
 /// Read the structured `telemetry` object for `go2.status` from the SHARED STORE
-/// (the cross-worker source of truth) — the calling worker is NOT the service
+/// (the cross-worker source of truth) - the calling worker is NOT the service
 /// instance that drains the stream, so the thread_local accumulator is empty
 /// here. Returns the same shape `telemetry_json` produces; `JsonValue::Null`
 /// when nothing has been persisted yet so `go2.status` omits the key entirely.
@@ -1939,9 +1939,9 @@ fn telemetry_from_store() -> JsonValue {
 /// Same shape `lidar_status_json` builds. Distinguishes a REAL host-fn read error
 /// from the legitimate "absent = default disabled / no frame yet" case instead of
 /// fabricating a "disabled" object on any failure:
-///   - `Ok(obj)` — a real persisted status, or (when none yet) the desired-enable
+///   - `Ok(obj)` - a real persisted status, or (when none yet) the desired-enable
 ///     INTENT with `available:false` (enabled by default when never written).
-///   - `Err` — a REAL host-fn read error: the caller MUST omit the lidar field
+///   - `Err` - a REAL host-fn read error: the caller MUST omit the lidar field
 ///     rather than emit a fabricated "disabled" object that misreports the robot.
 fn lidar_status_from_store() -> Result<JsonValue, AbiError> {
     if let Some(raw) = state::get_string(state::KEY_LIDAR_STATUS)? {
@@ -1976,11 +1976,11 @@ fn do_connect() -> JsonValue {
     let _ = state::set_durable(state::KEY_CONNECT_INTENT, alloc::vec![1u8]);
     let robot = db::get_robot().unwrap_or_default();
     // The configured IP (install-time `ip` connection_param) is the single source
-    // of truth. No default — an unconfigured instance refuses to connect.
+    // of truth. No default - an unconfigured instance refuses to connect.
     let ip = match config_get(IP_CONFIG_KEY) {
         Some(ip) => ip,
         None => {
-            log::warn("go2: no IP configured — cannot connect");
+            log::warn("go2: no IP configured - cannot connect");
             let _ = set_offline_mirrored("error", "no IP configured");
             return json!({ "error": "no IP configured" });
         }
@@ -2072,11 +2072,11 @@ fn do_connect() -> JsonValue {
     }
     // Signaling can take 10+ s (the robot answers con_ing slowly). The validation
     // watchdog measures from this transition, so stamp it with the time now, not
-    // the tick start — otherwise ICE is left a few seconds before the watchdog
+    // the tick start - otherwise ICE is left a few seconds before the watchdog
     // closes a handshake that was about to finish.
     db::resync_now_secs();
     // CAS connecting -> validating. If a disconnect raced (we lost), the fresh
-    // channel is orphaned — close it so we don't leak a peer connection.
+    // channel is orphaned - close it so we don't leak a peer connection.
     match db::set_channel(&channel_id) {
         Ok(true) => {
             mirror_status_from_db();
@@ -2116,7 +2116,7 @@ fn do_estop() -> JsonValue {
             let _ = wc_send_text(&robot.channel_id, &build_sport(SPORT_STOP_MOVE, ""));
             let _ = wc_send_text(&robot.channel_id, &build_sport(SPORT_DAMP, ""));
         } else {
-            // Robot owned by another node — an e-stop must ALWAYS reach it. Route a
+            // Robot owned by another node - an e-stop must ALWAYS reach it. Route a
             // stop (e-stop class: bypasses the addon robot.control gate, never
             // blocked by latch/dedup) to the owner. Surface any failure so the UI
             // never claims the robot stopped when the command did not get through.
@@ -2162,11 +2162,11 @@ fn connect_intent() -> bool {
 
 std::thread_local! {
     // Wall-clock second of the last auto-connect attempt (backoff gate). Resets on
-    // restart, which is fine — a fresh process should attempt promptly. (In the wasm
+    // restart, which is fine - a fresh process should attempt promptly. (In the wasm
     // instance this thread_local is effectively a per-instance global, so it persists
     // across ticks.)
     static LAST_CONNECT_ATTEMPT: core::cell::Cell<i64> = const { core::cell::Cell::new(0) };
-    // Consecutive failed auto-connect attempts — drives the exponential backoff
+    // Consecutive failed auto-connect attempts - drives the exponential backoff
     // delay. Reset to 0 when the link reaches `online`.
     static RECONNECT_FAILS: core::cell::Cell<u32> = const { core::cell::Cell::new(0) };
     // Latest lowstate receipt `(unix secs, battery %)`, kept in memory: it arrives
@@ -2253,7 +2253,7 @@ fn finish_tick_timing(took: std::time::Duration) {
 }
 
 /// Hands `go2.connect` to a host worker. Not started again while a previous
-/// connect is still running — the backoff above spaces the attempts anyway.
+/// connect is still running - the backoff above spaces the attempts anyway.
 fn start_background_connect() {
     const TOOL: &str = "go2.connect";
     let params = b"{}";
@@ -2289,7 +2289,7 @@ fn tick() {
             // Stuck-connect watchdog: do_connect normally flips connecting ->
             // validating within one request. If the addon trapped / was killed /
             // a host call wedged after try_begin_connect, the row would block all
-            // future connects forever — release it.
+            // future connects forever - release it.
             if db::now_secs() - robot.last_update > CONNECT_TIMEOUT_SECS {
                 if !robot.channel_id.is_empty() {
                     wc_close(&robot.channel_id);
@@ -2337,7 +2337,7 @@ fn tick() {
                                 analysis_fps: 5,
                                 // Go2 front camera streaming FOV (spec): H 100°, V 56°.
                                 // The depth model runs on a square frame stretched from
-                                // the 16:9 stream, so vertical ≪ horizontal — supplying
+                                // the 16:9 stream, so vertical ≪ horizontal - supplying
                                 // both stops the depth cloud over-spreading off the floor.
                                 camera_fov_deg: Some(100.0),
                                 camera_fov_v_deg: Some(56.0),
@@ -2388,7 +2388,7 @@ fn tick() {
                                     }
                                     grant_vision_camera(&cam_id);
                                     mirror_status_from_db();
-                                    // Link is up — clear the reconnect backoff so a
+                                    // Link is up - clear the reconnect backoff so a
                                     // later drop reconnects promptly, not on a stale
                                     // widened delay.
                                     RECONNECT_FAILS.with(|c| c.set(0));
@@ -2398,7 +2398,7 @@ fn tick() {
                                 }
                                 _ => {
                                     wc_close(&robot.channel_id);
-                                    log::warn("go2: validation won a race it lost — channel closed");
+                                    log::warn("go2: validation won a race it lost - channel closed");
                                 }
                             }
                         } else {
@@ -2463,7 +2463,7 @@ fn tick() {
                 } else if !desired_lidar && (enabled_local || pending_disable) {
                     // Disable transition: unsubscribe the voxel topic only. The sensor
                     // keeps running because its odometry (robot_pose) places the
-                    // camera-depth cloud — switching it off would freeze the camera's
+                    // camera-depth cloud - switching it off would freeze the camera's
                     // placement. Only clear local enabled/subscribed AFTER a successful
                     // send; a transient failure keeps a pending-disable that a later
                     // tick retries (mirrors the enable path's robustness).
@@ -2510,7 +2510,7 @@ fn tick() {
                 let mut dec = cell.borrow_mut();
                 // Index of the LAST binary frame drained this tick. The voxel map is
                 // a stream where each frame supersedes the prior one, so we decode at
-                // most ONE per tick (the latest) — this bounds per-tick lidar work
+                // most ONE per tick (the latest) - this bounds per-tick lidar work
                 // regardless of stream rate so it can never blow the fuel budget.
                 let last_binary = drained
                     .messages
@@ -2598,7 +2598,7 @@ fn tick() {
             if let Some((position, quat, received_ms)) = PENDING_POSE.with(core::cell::Cell::take) {
                 publish_robot_pose(position, quat, received_ms as i64 * 1000);
             }
-            // Once per second: persist the telemetry, poll RTT, publish status —
+            // Once per second: persist the telemetry, poll RTT, publish status -
             // the high-rate stream never hammers SQLite. The shared-DB snapshot is
             // the source of truth for cross-worker go2.status reads; the
             // thread_locals are only the in-tick accumulators.
@@ -2665,7 +2665,7 @@ fn tick() {
                 let delay = reconnect_backoff_secs(fails);
                 if last == 0 || now - last >= delay {
                     LAST_CONNECT_ATTEMPT.with(|c| c.set(now));
-                    // Count this attempt up front — do_connect blocks on LAN
+                    // Count this attempt up front - do_connect blocks on LAN
                     // signaling and only clears the counter (via set_online) once
                     // the robot actually answers, so a persistently-down robot
                     // keeps widening the gap instead of retrying every few seconds.
@@ -2749,7 +2749,7 @@ fn handle(tool: &str, params: &JsonValue) -> JsonValue {
                     "actions_meta": actions_meta(),
                 });
                 // Structured telemetry snapshot, read from the SHARED DB (the
-                // cross-worker source of truth — this worker is not the service
+                // cross-worker source of truth - this worker is not the service
                 // instance that drains the stream). Only emitted when something has
                 // been persisted; an empty stream omits the key entirely.
                 let telemetry = telemetry_from_store();
@@ -2759,7 +2759,7 @@ fn handle(tool: &str, params: &JsonValue) -> JsonValue {
                     }
                 }
                 // SMALL LiDAR availability sub-object (enabled/available/point
-                // count/resolution/origin/frame_seq/ts) — NEVER the point cloud.
+                // count/resolution/origin/frame_seq/ts) - NEVER the point cloud.
                 // Read from the shared store so any worker reports the live status.
                 // On a REAL read error OMIT the field rather than fabricate a
                 // "disabled" object that would misreport the robot's LiDAR.
@@ -2869,7 +2869,7 @@ fn flow_value_num(fv: &JsonValue) -> Option<f64> {
 
 /// Read a clamped velocity (-1..1) from the flow envelope's `variables[key]`
 /// FlowValue. Variables are THE contract for go2.move (vx/vy/vyaw), as declared
-/// in blocks.json — there is no payload/config source. Missing/unparseable = 0.
+/// in blocks.json - there is no payload/config source. Missing/unparseable = 0.
 fn block_num(params: &JsonValue, key: &str) -> f64 {
     if let Some(fv) = params.get("variables").and_then(|v| v.get(key)) {
         if let Some(n) = flow_value_num(fv) {
@@ -3007,9 +3007,9 @@ fn install_panic_hook() {
 }
 
 /// Session defaults, applied once per host process:
-///   * LiDAR ON — camera + 3D preview come up with the connection without the
+///   * LiDAR ON - camera + 3D preview come up with the connection without the
 ///     operator having to enable them;
-///   * gesture reactions OFF — they move the robot on their own, so a restart
+///   * gesture reactions OFF - they move the robot on their own, so a restart
 ///     (nobody at the robot) must not leave them armed.
 /// The GUI toggles change both during the run, and those choices hold across
 /// reconnects. `on_start` runs for every pooled worker, so the defaults are
@@ -3076,7 +3076,7 @@ pub extern "C" fn on_tick(ts_ms: i64) -> i32 {
 // the upstream go2_webrtc_connect NATIVE decoder
 // (unitree_webrtc_connect/lidar/lidar_decoder_native.py). These synthetic-frame
 // tests assert THIS implementation matches that reference for hand-computed
-// indices/bits. They do NOT — and cannot, offline — prove the bytes a real Go2
+// indices/bits. They do NOT - and cannot, offline - prove the bytes a real Go2
 // emits map to physically correct geometry; that needs a live robot.
 
 // Host-import stubs so the lib's `#[link(wasm_import_module="tentaflow")]` externs
@@ -3231,7 +3231,7 @@ mod tests {
         assert_eq!(got.len(), expected.len());
         // Point ORDER within a byte differs (the canonical decoder bit-scans
         // LSB-first for speed; the reference walks MSB-first), but the SET of
-        // points must be identical — compare order-insensitively.
+        // points must be identical - compare order-insensitively.
         let key = |p: &[f32; 3]| {
             (
                 (p[0] * 1000.0).round() as i64,
@@ -3249,7 +3249,7 @@ mod tests {
     #[test]
     fn decode_voxel_to_canonical_rejects_over_cap() {
         // A grid whose popcount exceeds LIDAR_MAX_POINTS must return None (the
-        // caller drops + logs it) — never a partial cloud.
+        // caller drops + logs it) - never a partial cloud.
         let bytes_needed = (LIDAR_MAX_POINTS / 8) + 16;
         let grid = vec![0xFFu8; bytes_needed];
         assert!(count_voxel_points(&grid) > LIDAR_MAX_POINTS);
@@ -3260,7 +3260,7 @@ mod tests {
     fn decode_voxel_to_canonical_large_count_uses_fallible_reserve() {
         // A dense grid at (just under) the cap drives the largest allocation the
         // decoder will ever attempt. try_reserve_exact must succeed and produce a
-        // full frame — proving the fallible-reserve path does not regress the happy
+        // full frame - proving the fallible-reserve path does not regress the happy
         // case and never aborts on a legitimately large (but bounded) point count.
         let bytes = (LIDAR_MAX_POINTS / 8) - 1;
         let grid = vec![0xFFu8; bytes];
@@ -3301,7 +3301,7 @@ mod tests {
     #[test]
     fn tick_path_uses_cheap_count_not_full_cloud() {
         // ingest_voxel_map (the tick path) must materialize ONLY the cheap popcount,
-        // identical to count_voxel_points over the decompressed grid — never a Vec.
+        // identical to count_voxel_points over the decompressed grid - never a Vec.
         let _clock_guard = CLOCK_LOCK.lock().unwrap();
         db::set_now_secs(1_700_000_000);
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
@@ -3739,7 +3739,7 @@ mod tests {
         });
         // Mirror the tick disable branch with a failing send.
         let unsub_ok = wc_send_text("chan", &unsubscribe_msg(LIDAR_TOPIC)).is_ok();
-        assert!(!unsub_ok, "native stub send fails — exercises the failure path");
+        assert!(!unsub_ok, "native stub send fails - exercises the failure path");
         if unsub_ok {
             LIDAR.with(|cell| {
                 let mut l = cell.borrow_mut();
@@ -3752,7 +3752,7 @@ mod tests {
         }
         LIDAR.with(|cell| {
             let l = cell.borrow();
-            assert!(l.enabled, "still enabled — unsubscribe failed, no leak as disabled");
+            assert!(l.enabled, "still enabled - unsubscribe failed, no leak as disabled");
             assert!(l.pending_disable, "pending-disable armed for retry");
         });
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
@@ -3840,7 +3840,7 @@ mod tests {
     #[test]
     fn set_lidar_local_persists_intent_while_offline() {
         // No `ip` config in native tests (config_get_v1 stub returns 2 = not found),
-        // so set_lidar() would route over the mesh as "remote-owned" — assert that
+        // so set_lidar() would route over the mesh as "remote-owned" - assert that
         // boundary holds (the dispatch path returns an error from the inert stub),
         // then assert the LOCAL path (state store) persists intent regardless of
         // online state, which is what on_tick reads to re-subscribe on reconnect.
@@ -3890,11 +3890,11 @@ mod tests {
         LIDAR.with(|cell| *cell.borrow_mut() = LidarState::default());
         set_lidar_intent(true);
         // The live cloud flows through the binary host hub now; this tool returns
-        // only the small availability snapshot — never points, never a fabricated
+        // only the small availability snapshot - never points, never a fabricated
         // pending flag.
         let frame = lidar_frame();
         assert!(frame.get("points").is_none(), "cloud is never returned by this tool");
-        assert!(frame.get("frame_pending_renderer").is_none(), "no pending flag — points moved off this path");
+        assert!(frame.get("frame_pending_renderer").is_none(), "no pending flag - points moved off this path");
         assert_eq!(frame.get("enabled").and_then(JsonValue::as_bool), Some(true));
         state::test_reset();
     }
@@ -4002,7 +4002,7 @@ pub extern "C" fn on_request(
     out_len_ptr: i32,
 ) -> i32 {
     // Requests run on workers that never tick, so the cached clock there is
-    // whatever an earlier request left — read the real time first.
+    // whatever an earlier request left - read the real time first.
     db::resync_now_secs();
     let input = read_string(input_ptr, input_len);
     let req: JsonValue = serde_json::from_str(&input).unwrap_or(JsonValue::Null);

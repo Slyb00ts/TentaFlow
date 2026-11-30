@@ -26,7 +26,7 @@ pub enum LicenseError {
 
 /// Trait sprawdzajacy poziom licencji. Implementacje:
 /// - StaticLicenseChecker (stub Free, v1)
-/// - HttpLicenseChecker (przyszlosc — sprawdzanie online)
+/// - HttpLicenseChecker (przyszlosc - sprawdzanie online)
 pub trait LicenseChecker: Send + Sync {
     /// Aktualny tier licencji.
     fn tier(&self) -> LicenseTier;

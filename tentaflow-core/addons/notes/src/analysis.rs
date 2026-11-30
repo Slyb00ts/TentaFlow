@@ -23,7 +23,7 @@ use tentaflow_addon_sdk::{
 
 use crate::db::{new_id, now_unix};
 
-// Raw llm_generate binding with the full ABI (model + options) — the same
+// Raw llm_generate binding with the full ABI (model + options) - the same
 // mechanism as rag/embeddings-chunker (the host routes to the embeddings
 // service when options.task == "embedding").
 #[link(wasm_import_module = "tentaflow")]
@@ -54,7 +54,7 @@ const EMBED_ALIAS: &str = "notes-embeddings";
 /// (router/backend unreachable, e.g. an alias whose target is a remote mesh
 /// model that is not in the catalog yet during cold-start), as opposed to a
 /// content/parse/DB error. A transient host-call failure is NOT the note's
-/// fault, so `process_queue` DEFERS it without spending a retry attempt —
+/// fault, so `process_queue` DEFERS it without spending a retry attempt -
 /// exactly like the unbound-alias path. Without this, a cold-mesh window
 /// burns all `MAX_ATTEMPTS` and poisons every note (empty entity column) even
 /// though the model becomes reachable seconds later.
@@ -68,7 +68,7 @@ fn is_transient_llm_error(err: &str) -> bool {
 
 /// Instance KV key with the real embedding dimension of notes-embeddings.
 /// Seeded lazily from the first embedding (the namespace takes its dimension
-/// from data, the manifest value is declarative only) — rag pattern.
+/// from data, the manifest value is declarative only) - rag pattern.
 const EMBED_DIM_STATE_KEY: &str = "embed_dimensions";
 
 /// Embedding response buffer (a 2048-f32 vector as JSON is tens of KB).
@@ -101,7 +101,7 @@ const MERGE_SUGGEST_THRESHOLD: f32 = 0.80;
 const MERGE_KNN_K: u32 = 3;
 
 // Queue behavior.
-/// A note is analyzed only when its last edit is at least this old — typing
+/// A note is analyzed only when its last edit is at least this old - typing
 /// bursts never grind the pipeline.
 const DEBOUNCE_SECS: i64 = 3;
 /// Poisoned entries stop retrying after this many failures (last_error stays
@@ -116,7 +116,7 @@ const OUTBOX_DRAIN_MAX_ITERS: usize = 4096;
 // Pure helpers (unit-tested natively)
 // =============================================================================
 
-/// FNV-1a 64-bit — stable ref_id derivation for vector keys. Deterministic so
+/// FNV-1a 64-bit - stable ref_id derivation for vector keys. Deterministic so
 /// re-embedding the same (note, chunk) / entity OVERWRITES its vector.
 pub fn fnv64(s: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -145,7 +145,7 @@ pub fn normalize_name(name: &str) -> String {
         .to_lowercase()
 }
 
-/// Stable entity id per (type, normalized name) — the same entity found in
+/// Stable entity id per (type, normalized name) - the same entity found in
 /// different notes dedups to a single row.
 pub fn entity_id_for(entity_type: &str, normalized_name: &str) -> String {
     format!("ent_{:016x}", fnv64(&format!("{entity_type}|{normalized_name}")))
@@ -158,7 +158,7 @@ const MERGE_CHAIN_MAX_DEPTH: usize = 16;
 /// Resolves the canonical ROOT of an entity by following canonical_id
 /// pointers. `lookup` returns the pointer of an id (None = canonical).
 /// Errors on a cycle or when the chain exceeds the depth cap. Pure w.r.t. the
-/// injected lookup — unit-tested natively with a map.
+/// injected lookup - unit-tested natively with a map.
 pub fn resolve_root<F>(lookup: F, id: &str) -> Result<String, String>
 where
     F: Fn(&str) -> Result<Option<String>, String>,
@@ -227,7 +227,7 @@ fn chat_completion_content(raw: &str) -> Option<String> {
 }
 
 /// Finds the first balanced JSON array `[...]` in free text, counting brackets
-/// OUTSIDE strings (escape-aware) — tolerates prose / ```json fences around.
+/// OUTSIDE strings (escape-aware) - tolerates prose / ```json fences around.
 pub fn extract_json_array(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let start = bytes.iter().position(|&b| b == b'[')?;
@@ -263,7 +263,7 @@ pub fn extract_json_array(text: &str) -> Option<&str> {
 /// Parses the extraction LLM response into validated entities. Tolerant of
 /// garbage around the JSON array and of malformed items (skipped); invalid
 /// types are rejected. Names not literally present in `source_text`
-/// (normalized containment) are dropped — kills prompt-example echoes and
+/// (normalized containment) are dropped - kills prompt-example echoes and
 /// hallucinations. Deduped by (normalized, type), capped.
 pub fn parse_entities_response(raw: &str, source_text: &str) -> Vec<ExtractedEntity> {
     let inner = chat_completion_content(raw).unwrap_or_else(|| raw.to_string());
@@ -417,7 +417,7 @@ fn split_sentences(paragraph: &str) -> Vec<String> {
     out
 }
 
-/// Canonical dedup key of one outbox intent — op + target key. Combined with
+/// Canonical dedup key of one outbox intent - op + target key. Combined with
 /// the partial-unique index (WHERE applied = 0) the same pending intent is
 /// enqueued once; after applied = 1 the key frees up for re-materialization.
 pub fn outbox_dedup_key(op: &str, parts: &[&str]) -> String {
@@ -436,7 +436,7 @@ pub fn entity_link_weight(shared_count: usize) -> f64 {
 }
 
 /// Link kinds a save re-materializes. `similar` edges are a product of the
-/// embeddings tier — when it is off (`rebuild_similar = false`) they are
+/// embeddings tier - when it is off (`rebuild_similar = false`) they are
 /// preserved verbatim and only `entity` edges are rebuilt, so a temporary
 /// notes-embeddings outage never wipes the semantic link graph.
 pub fn managed_link_kinds(rebuild_similar: bool) -> &'static [&'static str] {
@@ -456,7 +456,7 @@ fn value_f64(v: &SqlValue) -> Option<f64> {
 }
 
 // =============================================================================
-// Embeddings (llm_generate task=embedding — rag / embeddings-chunker pattern)
+// Embeddings (llm_generate task=embedding - rag / embeddings-chunker pattern)
 // =============================================================================
 
 fn llm_call(prompt: &str, model: &str, options: &JsonValue, buffer_size: usize) -> Result<String, String> {
@@ -478,7 +478,7 @@ fn llm_call(prompt: &str, model: &str, options: &JsonValue, buffer_size: usize) 
         )
     };
     if rc < 0 {
-        // Router/backend failure (model not resolvable, backend down) — transient
+        // Router/backend failure (model not resolvable, backend down) - transient
         // from the note's perspective; defer instead of poisoning (see prefix doc).
         return Err(format!(
             "{LLM_UNAVAILABLE_PREFIX}llm_generate ({model}) returned error {rc}"
@@ -605,7 +605,7 @@ fn alias_active(alias: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Real target name behind an active alias (empty when unbound) — used to
+/// Real target name behind an active alias (empty when unbound) - used to
 /// label the answer stream / model pill with the actual model, never a
 /// hardcoded name.
 pub fn alias_target(alias: &str) -> Option<String> {
@@ -623,7 +623,7 @@ pub fn llm_target() -> Option<String> {
 
 /// Tier 1 gate: the notes-llm alias is bound to a model. Enables entity
 /// extraction, the mention / co-occurrence graph, text + graph search and the
-/// streamed LLM answer card — all WITHOUT embeddings.
+/// streamed LLM answer card - all WITHOUT embeddings.
 pub fn llm_ready() -> bool {
     alias_active(LLM_ALIAS)
 }
@@ -647,7 +647,7 @@ pub fn embed_query(text: &str) -> Result<Vec<f32>, String> {
 }
 
 /// kNN over the 'notes' chunk namespace aggregated per note: max similarity
-/// over all chunk hits, best first. NO ACL here — callers MUST intersect the
+/// over all chunk hits, best first. NO ACL here - callers MUST intersect the
 /// result with an acl_read-filtered note set BEFORE ranking or disclosure.
 pub fn query_note_vectors(vector: &[f32], k: u32) -> Result<Vec<(String, f64)>, String> {
     let hits = vector_search(NOTES_NS, vector, k, None, None, &["note_id"])
@@ -662,7 +662,7 @@ pub fn query_note_vectors(vector: &[f32], k: u32) -> Result<Vec<(String, f64)>, 
         }) else {
             continue;
         };
-        // Cosine score is a DISTANCE (lower = closer) — rag convention.
+        // Cosine score is a DISTANCE (lower = closer) - rag convention.
         let similarity = f64::from(1.0 - hit.score);
         match best.iter_mut().find(|(id, _)| id == &note_id) {
             Some((_, s)) if *s < similarity => *s = similarity,
@@ -678,7 +678,7 @@ pub fn query_note_vectors(vector: &[f32], k: u32) -> Result<Vec<(String, f64)>, 
 // Queue
 // =============================================================================
 
-/// Durable enqueue on save/delete. INSERT OR REPLACE resets attempts —
+/// Durable enqueue on save/delete. INSERT OR REPLACE resets attempts -
 /// fresh content deserves fresh retries.
 pub fn enqueue(note_id: &str) {
     let res = sql_exec(
@@ -743,11 +743,11 @@ pub fn process_queue(budget: usize) -> Vec<String> {
     };
 
     // Live-note analysis needs the notes-llm alias (entity extraction). Without
-    // it, live notes stay queued — no attempt is spent — until the admin binds
+    // it, live notes stay queued - no attempt is spent - until the admin binds
     // the alias; a tombstone cleanup needs no model and always runs.
     let llm = llm_ready();
     if !llm {
-        log::info("notes: analysis deferred — notes-llm alias not bound (tombstones still run)");
+        log::info("notes: analysis deferred - notes-llm alias not bound (tombstones still run)");
     }
 
     let mut processed = Vec::new();
@@ -786,12 +786,12 @@ pub fn process_queue(budget: usize) -> Vec<String> {
                 processed.push(note_id);
             }
             Err(e) if is_transient_llm_error(&e) => {
-                // Model host call failed (backend/router unreachable) — NOT the
+                // Model host call failed (backend/router unreachable) - NOT the
                 // note's fault. Keep it queued WITHOUT spending an attempt so a
                 // cold-mesh window can't poison every note; it retries once the
                 // model becomes reachable. Mirrors the unbound-alias defer.
                 log::info(&format!(
-                    "notes: analysis of '{note_id}' deferred — model unavailable: {e}"
+                    "notes: analysis of '{note_id}' deferred - model unavailable: {e}"
                 ));
                 let _ = sql_exec(
                     "UPDATE analysis_queue SET last_error = ? \
@@ -806,7 +806,7 @@ pub fn process_queue(budget: usize) -> Vec<String> {
             Err(e) => {
                 log::warn(&format!("notes: analysis of '{note_id}' failed: {e}"));
                 // Guarded by the captured enqueued_at: a save that raced the
-                // failed run re-queued the note with fresh attempts — the
+                // failed run re-queued the note with fresh attempts - the
                 // stale failure must not poison the new entry.
                 let _ = sql_exec(
                     "UPDATE analysis_queue SET attempts = attempts + 1, last_error = ? \
@@ -852,7 +852,7 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
 
     // Embeddings are the second tier: when notes-embeddings is unbound the
     // whole vector path (chunk embed, similar_to edges, entity-merge-by-kNN) is
-    // skipped WITHOUT touching already-registered vectors — a later analysis
+    // skipped WITHOUT touching already-registered vectors - a later analysis
     // with the alias bound backfills them. The llm tier (entities + graph) runs
     // regardless (the caller only reaches analyze_note when llm_ready).
     let do_vectors = embeddings_ready();
@@ -915,7 +915,7 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
         .and_then(|r| r.first().and_then(|v| v.as_i64()))
         .unwrap_or(0) as usize;
     } else {
-        log::info("notes: embeddings tier skipped — notes-embeddings alias not bound");
+        log::info("notes: embeddings tier skipped - notes-embeddings alias not bound");
     }
 
     // --- 2. Extract entities ----------------------------------------------
@@ -926,7 +926,7 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
         parse_entities_response(&call_extraction_llm(&extract_input)?, &extract_input)
     };
 
-    // Previous entity set (canonical ids) — for stale mentions-edge deletes.
+    // Previous entity set (canonical ids) - for stale mentions-edge deletes.
     let old_entity_ids = note_canonical_entities(note_id)?;
 
     // Which extracted entities are NEW rows (merge scan runs only for those).
@@ -982,7 +982,7 @@ fn analyze_note(note_id: &str) -> Result<(), String> {
             ],
         ));
     }
-    // The chunk registry is rewritten only when the vector tier ran — without
+    // The chunk registry is rewritten only when the vector tier ran - without
     // embeddings we must NOT reset chunk_count to 0 (that would make the
     // tombstone / shrink logic think the note has no live vectors).
     if do_vectors {
@@ -1125,7 +1125,7 @@ fn similar_notes(note_id: &str, chunk_vectors: &[Vec<f32>]) -> Result<Vec<(Strin
             if other == note_id {
                 continue;
             }
-            // Cosine score is a DISTANCE (lower = closer) — rag convention.
+            // Cosine score is a DISTANCE (lower = closer) - rag convention.
             let similarity = 1.0 - hit.score;
             if similarity < SIMILAR_THRESHOLD {
                 continue;
@@ -1157,7 +1157,7 @@ fn similar_notes(note_id: &str, chunk_vectors: &[Vec<f32>]) -> Result<Vec<(Strin
 }
 
 /// Other live notes sharing canonical entities with this note:
-/// (note_id, shared_count, representative canonical entity id). NO names —
+/// (note_id, shared_count, representative canonical entity id). NO names -
 /// the persisted reason carries only the identifier; display names are
 /// resolved per reader at read time (visibility rules). The representative is
 /// the lexicographically smallest shared canonical id (deterministic).
@@ -1209,7 +1209,7 @@ fn persist_links_and_graph(
     now: i64,
 ) -> Result<(), String> {
     // Which link kinds this pass rewrites. When the embeddings tier is off,
-    // `similar` links are preserved verbatim — only `entity` links are rebuilt.
+    // `similar` links are preserved verbatim - only `entity` links are rebuilt.
     let managed_kinds = managed_link_kinds(rebuild_similar);
     let kinds_in = managed_kinds
         .iter()
@@ -1290,7 +1290,7 @@ fn persist_links_and_graph(
         ));
     };
 
-    // Persisted reasons are machine tokens only — entity names are resolved
+    // Persisted reasons are machine tokens only - entity names are resolved
     // per reader at read time (a canonical name from a private note must not
     // be baked into a row other users can read).
     for (other, sim) in similar {
@@ -1305,7 +1305,7 @@ fn persist_links_and_graph(
     }
 
     // Graph delta. FIFO drain order guarantees deletes land before re-upserts.
-    // Both stored directions of a dropped pair are deleted — the analysis of
+    // Both stored directions of a dropped pair are deleted - the analysis of
     // either endpoint owns the full pair (SQL rows and graph edges alike).
     let note_node = format!("note:{note_id}");
     for (src, dst, kind, _) in &old_links {
@@ -1383,14 +1383,14 @@ fn persist_links_and_graph(
 // =============================================================================
 
 /// Removes all analysis artifacts of a soft-deleted note: link rows, entity
-/// attachments, chunk registry — and, through the outbox, its graph node
+/// attachments, chunk registry - and, through the outbox, its graph node
 /// (edges cascade) plus its chunk vectors. Entities orphaned by this note lose
 /// their graph node and name vector but keep their SQLite row (merge history
 /// stays intact; a future mention re-materializes them).
 fn cleanup_deleted_note(note_id: &str) -> Result<(), String> {
     let now = now_unix();
     // Historical high-water mark, not the current count: a failed analysis
-    // may have upserted vectors above the registered range — purge them all.
+    // may have upserted vectors above the registered range - purge them all.
     let chunk_count = sql_query_one(
         "SELECT max_chunk_count FROM note_chunks WHERE note_id = ?",
         &[SqlValue::String(note_id.to_string())],
@@ -1473,7 +1473,7 @@ fn cleanup_deleted_note(note_id: &str) -> Result<(), String> {
 }
 
 // =============================================================================
-// Entity merge — detection, accept/reject, undo
+// Entity merge - detection, accept/reject, undo
 // =============================================================================
 
 /// Embeds the name of a NEW entity into 'entities' and scans kNN neighbors of
@@ -1608,7 +1608,7 @@ fn entity_pointer(id: &str) -> Result<Option<String>, String> {
 /// Merges `from` into the canonical ROOT of `into`: canonical_id pointer +
 /// path compression (aliases of `from` re-point to the root, so chains never
 /// grow past depth 1) + merge log (reversibility) + graph re-pointing through
-/// the outbox. note_entities rows keep their original entity_id — reads
+/// the outbox. note_entities rows keep their original entity_id - reads
 /// resolve through canonical_id, which is what makes the merge reversible
 /// without an edge diff. Cycle-safe: merging into a chain that leads back to
 /// `from` is rejected.
@@ -1625,7 +1625,7 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
     }
 
     let merge_id = new_id("merge");
-    // Notes referencing `from` (directly or via its aliases) — their mentions
+    // Notes referencing `from` (directly or via its aliases) - their mentions
     // edges re-point to the root.
     let notes = notes_mentioning(from)?;
 
@@ -1645,7 +1645,7 @@ fn perform_merge(from: &str, into: &str, now: i64) -> Result<String, String> {
             SqlValue::String(from.to_string()),
         ],
     ));
-    // The log records the ROOT actually merged into — undo restores exactly
+    // The log records the ROOT actually merged into - undo restores exactly
     // this transition.
     stmts.push((
         "INSERT INTO entity_merge_log (id, from_entity_id, into_entity_id, merged_at) \
@@ -1711,7 +1711,7 @@ fn notes_mentioning(entity_id: &str) -> Result<Vec<String>, String> {
 }
 
 /// Loads an open suggestion and enforces the acting user's visibility of BOTH
-/// entities (each must be reachable through at least one readable note) —
+/// entities (each must be reachable through at least one readable note) -
 /// merge decisions are never available on entities the user cannot see.
 fn load_visible_suggestion(
     ctx: &crate::db::UserCtx,
@@ -1947,12 +1947,12 @@ pub fn merge_undo(ctx: &crate::db::UserCtx, merge_id: &str) -> Result<(), String
 }
 
 // =============================================================================
-// Graph outbox — enqueue + idempotent drain (rag pattern)
+// Graph outbox - enqueue + idempotent drain (rag pattern)
 // =============================================================================
 
 /// Appends an outbox INSERT. The partial-unique pending index dedups the same
 /// intent while it waits; a re-enqueue of a pending key REFRESHES its payload
-/// (labels/weights change between analyses — the drain must apply the newest
+/// (labels/weights change between analyses - the drain must apply the newest
 /// intent, not the stalest). After applied=1 the key frees up so re-analysis
 /// re-materializes (see migration 001).
 fn push_outbox(
@@ -1978,7 +1978,7 @@ fn push_outbox(
 }
 
 /// Materializes pending outbox intents (applied = 0) into 'notes_kg' / vector
-/// namespaces and marks them applied. Source is SQLite, not call memory — a
+/// namespaces and marks them applied. Source is SQLite, not call memory - a
 /// crash between commit and drain is recovered by the NEXT drain (any analysis
 /// or panel action). First host-fn error aborts the drain leaving applied=0
 /// rows for the next pass.
@@ -2061,7 +2061,7 @@ fn apply_outbox_op(op: &str, payload: &JsonValue) -> Result<(), String> {
             let ns = payload.get("ns").and_then(|v| v.as_str()).unwrap_or(NOTES_NS);
             let reference = payload.get("ref").and_then(|v| v.as_u64()).unwrap_or(0);
             // Obsolescence is checked AT DRAIN TIME: a shrink→grow race
-            // re-registers the same ref_id before the pending delete runs —
+            // re-registers the same ref_id before the pending delete runs -
             // executing it would kill the fresh vector. An obsolete intent is
             // simply marked applied.
             if vector_delete_is_obsolete(payload)? {
@@ -2191,7 +2191,7 @@ pub fn open_suggestions_for(
 }
 
 /// Recent (24 h), not yet undone merge whose survivor is one of the note's
-/// entities — surfaced with a "Cofnij" action.
+/// entities - surfaced with a "Cofnij" action.
 #[derive(Debug, Clone)]
 pub struct RecentMergeView {
     pub merge_id: String,
@@ -2248,7 +2248,7 @@ pub fn recent_merges_for(
 }
 
 // =============================================================================
-// Tests — pure helpers only (no host fns on the native target)
+// Tests - pure helpers only (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]
@@ -2260,7 +2260,7 @@ mod tests {
     #[test]
     fn transient_classifier_matches_host_call_failures() {
         // The two shapes `llm_call` emits on a host-side failure both classify
-        // as transient — process_queue must defer them without spending a retry.
+        // as transient - process_queue must defer them without spending a retry.
         assert!(is_transient_llm_error(&format!(
             "{LLM_UNAVAILABLE_PREFIX}llm_generate (notes-llm) returned error -2"
         )));
@@ -2272,7 +2272,7 @@ mod tests {
     #[test]
     fn transient_classifier_rejects_content_and_db_errors() {
         // Content / DB / parse errors are the note's problem and DO burn an
-        // attempt — they must never be misread as transient (infinite defer).
+        // attempt - they must never be misread as transient (infinite defer).
         assert!(!is_transient_llm_error("chunk vector upsert 0: db locked"));
         assert!(!is_transient_llm_error("embedding dimension mismatch: 512 (expected 1024)"));
         assert!(!is_transient_llm_error("note vanished before analysis"));
@@ -2394,7 +2394,7 @@ mod tests {
 
     #[test]
     fn chunking_is_utf8_safe_on_multibyte_text() {
-        // Every char is multibyte — any byte-offset cut would panic.
+        // Every char is multibyte - any byte-offset cut would panic.
         let text = "żółćąęśźń ".repeat(500);
         let chunks = split_into_chunks(&text, 100, 30);
         assert!(chunks.len() > 1);
@@ -2429,7 +2429,7 @@ mod tests {
     fn managed_link_kinds_preserve_similar_without_embeddings() {
         // Full tier (embeddings on) rebuilds both kinds.
         assert_eq!(managed_link_kinds(true), &["similar", "entity"]);
-        // Llm-only tier leaves `similar` edges untouched — only `entity` is
+        // Llm-only tier leaves `similar` edges untouched - only `entity` is
         // rewritten, so an embeddings outage can't wipe semantic links.
         assert_eq!(managed_link_kinds(false), &["entity"]);
     }
@@ -2549,7 +2549,7 @@ mod tests {
     fn merge_into_alias_targets_root_and_compresses_paths() {
         let mut m = MergeModel::new(&["a", "b", "c"]);
         m.merge("a", "b").unwrap();
-        // B is now merged into C — merging INTO the alias B must land on C
+        // B is now merged into C - merging INTO the alias B must land on C
         // and re-point A (path compression), never build a→b→c chains.
         m.merge("b", "c").unwrap();
         assert_eq!(m.ptr["a"].as_deref(), Some("c"));
@@ -2589,12 +2589,12 @@ mod tests {
     #[test]
     fn pending_chunk_delete_is_obsolete_after_regrow() {
         // Shrink 5→2 enqueues deletes for chunks 2..5. Before the drain runs,
-        // a grow re-registers 4 chunks — deletes for 2 and 3 are obsolete
+        // a grow re-registers 4 chunks - deletes for 2 and 3 are obsolete
         // (their ref_ids are live again), the delete for 4 still applies.
         assert!(chunk_delete_obsolete(2, 4));
         assert!(chunk_delete_obsolete(3, 4));
         assert!(!chunk_delete_obsolete(4, 4));
-        // No registry row (0 registered) — every pending delete applies.
+        // No registry row (0 registered) - every pending delete applies.
         assert!(!chunk_delete_obsolete(2, 0));
         assert!(!chunk_delete_obsolete(-1, 4));
     }

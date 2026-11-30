@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/leader_return.rs — a topic goes back to its preferred leader
+// File: bus/leader_return.rs - a topic goes back to its preferred leader
 //       by itself, and a split topic is gathered (TB-04 K6)
 // =============================================================================
 //

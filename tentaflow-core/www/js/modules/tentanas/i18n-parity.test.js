@@ -4,7 +4,7 @@
 // across the five locales and interpolation placeholders matching the Polish
 // source, so a missing translation never surfaces as a raw key. The single
 // keys the screen owns outside that namespace (the uninstall entries) are
-// checked one by one — and no locale may carry a value with its diacritics
+// checked one by one - and no locale may carry a value with its diacritics
 // stripped, which is what a key set comparison alone cannot see.
 // =============================================================================
 
@@ -76,8 +76,8 @@ test('the single keys added around the namespace exist everywhere and are non-em
 // form somebody types when they translate without the keyboard for it.
 //
 // WHY this test exists: the key-set comparison above is what let 155 target
-// strings ship in `es.json` and `fr.json` with zero accented characters — and
-// 16 German ones with `oe`/`ue`/`ss` — while the rest of those same files were
+// strings ship in `es.json` and `fr.json` with zero accented characters - and
+// 16 German ones with `oe`/`ue`/`ss` - while the rest of those same files were
 // properly written. A missing accent is not a typo in a UI: it is a different
 // register, and half a file in it reads as machine output.
 //
@@ -153,7 +153,7 @@ test('every literal key the block modules ask for exists in all five locales', (
   // The parity test above compares the five FILES with each other, which says
   // nothing about the code: a key deleted from all five, or typed wrong in a
   // `T(...)` call, renders as the raw string `tentanas.targets.whatever` on
-  // screen and no test anywhere fails. This closes that from the other side —
+  // screen and no test anywhere fails. This closes that from the other side -
   // the JS asks, the bundles answer.
   //
   // Only LITERAL keys are checked. A handful of call sites build the key from
@@ -195,13 +195,13 @@ test('no locale key of this namespace is dead: something in the JS asks for it',
     .join('\n')
     + readFileSync(join(WWW_ROOT, 'js/modules/tentanas.js'), 'utf8');
   const dead = [];
-  // `targets` was NOT scanned, so a dead `tentanas.targets.*` key passed —
+  // `targets` was NOT scanned, so a dead `tentanas.targets.*` key passed -
   // and that section is the bigger of the two.
   for (const section of ['wizard_target', 'targets']) {
     for (const key of Object.keys(bundles.pl[NAMESPACE][section])) {
       // The fully qualified key, or an interpolated tail: `T(\`${section}.${…}\`)`
       // and `T(key)` where `key` was chosen a line earlier. The tail form is
-      // matched as `'<key>'` INSIDE a `T(` or a `${` — a bare substring match
+      // matched as `'<key>'` INSIDE a `T(` or a `${` - a bare substring match
       // let a short name like `title` be satisfied by any unrelated string
       // literal in twenty scanned files.
       const qualified = sources.includes(`${section}.${key}`);

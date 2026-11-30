@@ -1,4 +1,4 @@
-// ===== File: chat.js — behaviour shared by the chat mockups: frame size, drawers, sparkline, streaming demo =====
+// ===== File: chat.js - behaviour shared by the chat mockups: frame size, drawers, sparkline, streaming demo =====
 (function () {
   'use strict';
 

@@ -31,7 +31,7 @@ pub fn detect_network_manager() -> NetworkManager {
         return NetworkManager::Windows;
     }
 
-    // Linux — priorytet detekcji wg design doc
+    // Linux - priorytet detekcji wg design doc
     if command_exists("netplan") {
         return NetworkManager::Netplan;
     }
@@ -73,7 +73,7 @@ pub fn build_config_command(
 
     // MTU-only update (P1-4): gdy nie podano adresu ani DHCP, ale jest MTU,
     // zmieniamy WYLACZNIE MTU bez przepisywania konfiguracji IP. To chroni
-    // interfejs interconnectu — pelny zapis netplan/networkd nadpisalby jego
+    // interfejs interconnectu - pelny zapis netplan/networkd nadpisalby jego
     // istniejace adresowanie. Robimy to runtime (`ip link set ... mtu`), bo to
     // operacja non-destructive na adresach.
     if ipv4.is_none() && gateway.is_none() && !dhcp {
@@ -119,7 +119,7 @@ pub fn execute_with_sudo(command: &str, sudo_password: &str) -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Nie udalo sie uruchomic sudo")?;
+        .context("Nie udało się uruchomić sudo")?;
 
     // Podaj haslo przez stdin
     if let Some(ref mut stdin) = child.stdin {
@@ -139,15 +139,15 @@ pub fn execute_with_sudo(command: &str, sudo_password: &str) -> Result<String> {
             || stderr.contains("Sorry, try again")
             || stderr.contains("Authentication failure")
         {
-            bail!("Nieprawidlowe haslo sudo");
+            bail!("Nieprawidłowe hasło sudo");
         }
         if stderr.contains("no tty present") || stderr.contains("requiretty") {
             bail!(
-                "sudo wymaga tty — dodaj 'Defaults !requiretty' w /etc/sudoers \
-                 lub uzyj polkit (pkexec)"
+                "sudo wymaga tty - dodaj 'Defaults !requiretty' w /etc/sudoers \
+                 lub użyj polkit (pkexec)"
             );
         }
-        bail!("Blad wykonania komendy: {}", stderr.trim())
+        bail!("Błąd wykonania komendy: {}", stderr.trim())
     }
 }
 
@@ -178,10 +178,10 @@ pub fn apply_network_config(
 // Walidacja wejsc
 // ---------------------------------------------------------------------------
 
-/// Walidacja nazwy interfejsu — tylko alfanumeryczne, myslnik, podkreslenie
+/// Walidacja nazwy interfejsu - tylko alfanumeryczne, myslnik, podkreslenie
 fn validate_interface_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 64 {
-        bail!("Nazwa interfejsu musi miec 1-64 znakow");
+        bail!("Nazwa interfejsu musi mieć 1-64 znaków");
     }
     if !name
         .chars()
@@ -192,7 +192,7 @@ fn validate_interface_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Walidacja adresu IPv4 — format i zakresy oktetow
+/// Walidacja adresu IPv4 - format i zakresy oktetow
 fn validate_ipv4(ip: &str) -> Result<()> {
     let parts: Vec<&str> = ip.split('.').collect();
     if parts.len() != 4 {
@@ -210,7 +210,7 @@ fn validate_ipv4(ip: &str) -> Result<()> {
 }
 
 /// Buduje komende zmieniajaca TYLKO MTU interfejsu, bez dotykania adresacji IP.
-/// Na Linuksie uzywamy `ip link set` (runtime) niezaleznie od managera — to
+/// Na Linuksie uzywamy `ip link set` (runtime) niezaleznie od managera - to
 /// najprostsza droga, ktora nie nadpisuje istniejacej konfiguracji IP karty.
 fn build_mtu_only_command(manager: &NetworkManager, interface: &str, mtu: u32) -> Result<String> {
     match manager {
@@ -227,7 +227,7 @@ fn build_mtu_only_command(manager: &NetworkManager, interface: &str, mtu: u32) -
     }
 }
 
-/// Walidacja MTU — zakres akceptowany przez karty Ethernet/RoCE (jumbo do 9216).
+/// Walidacja MTU - zakres akceptowany przez karty Ethernet/RoCE (jumbo do 9216).
 fn validate_mtu(mtu: u32) -> Result<()> {
     if !(576..=9216).contains(&mtu) {
         bail!("MTU poza zakresem 576-9216: {}", mtu);
@@ -551,11 +551,11 @@ fn wait_with_timeout(
             Ok(None) => {
                 if start.elapsed() > timeout {
                     let _ = child.kill();
-                    bail!("Przekroczono limit czasu (30s) — node nie odpowiedzial");
+                    bail!("Przekroczono limit czasu (30s) - node nie odpowiedział");
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            Err(e) => bail!("Blad oczekiwania na proces: {}", e),
+            Err(e) => bail!("Błąd oczekiwania na proces: {}", e),
         }
     }
 }

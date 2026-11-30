@@ -30,7 +30,7 @@ document.addEventListener('wheel', (e) => {
   e.preventDefault();
 }, { passive: false });
 
-// Double-tap zoom na iOS — wykryj dwa tap'y w < 300ms w tym samym miejscu.
+// Double-tap zoom na iOS - wykryj dwa tap'y w < 300ms w tym samym miejscu.
 let lastTapTime = 0;
 let lastTapX = 0;
 let lastTapY = 0;
@@ -50,7 +50,7 @@ document.addEventListener('touchend', (e) => {
   }
 }, { passive: false });
 
-// Ctrl/Cmd + '+' / '-' / '0' klawiatura — blokuje zoom przez skroty.
+// Ctrl/Cmd + '+' / '-' / '0' klawiatura - blokuje zoom przez skroty.
 window.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey)) return;
   if (e.key === '+' || e.key === '-' || e.key === '=' || e.key === '0') {

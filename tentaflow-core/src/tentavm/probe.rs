@@ -1,4 +1,4 @@
-// ===== File: tentavm/probe.rs — what this node can virtualize (plan §8.1) ===
+// ===== File: tentavm/probe.rs - what this node can virtualize (plan §8.1) ===
 //
 // Every read here is UNPRIVILEGED and this file may never gain a privileged
 // one: the probe answers "what is on this host" long before the admin has
@@ -11,7 +11,7 @@
 //
 // The file is split in two on purpose:
 //
-//   `collect` does the I/O and produces `SystemFacts` — the raw readings, no
+//   `collect` does the I/O and produces `SystemFacts` - the raw readings, no
 //       verdicts;
 //   `evaluate` is a PURE function of those facts and produces the whole
 //       `VmHostEnvironment`: the feature table, the engine chips, the
@@ -29,7 +29,7 @@
 // shared `system/features.rs` holding the spec side for every app that
 // installs system dependencies; that module does not exist and creating it
 // means moving TentaNas's table too, which is not this step's decision. The
-// RESULT side is already shared — `tentaflow_protocol::features::FeatureState`
+// RESULT side is already shared - `tentaflow_protocol::features::FeatureState`
 // is the same wire shape both apps' environment screens read.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -53,8 +53,8 @@ use crate::db::DbPool;
 
 /// Where a system binary may live. The four `lib`/`libexec` entries are not
 /// padding: `virtiofsd` is installed OFF the PATH by every distribution that
-/// ships it — `/usr/lib/virtiofsd` on Arch, `/usr/libexec/virtiofsd` on
-/// Fedora, `/usr/lib/qemu/virtiofsd` on Debian — so a PATH-only search reports
+/// ships it - `/usr/lib/virtiofsd` on Arch, `/usr/libexec/virtiofsd` on
+/// Fedora, `/usr/lib/qemu/virtiofsd` on Debian - so a PATH-only search reports
 /// the one binary shared directories need as missing on all three.
 const TOOL_DIRS: &[&str] = &[
     "/usr/bin",
@@ -85,7 +85,7 @@ const OVMF_FIRMWARE: &[&str] = &[
 
 /// The two daemon binaries that decide the libvirt family (§5.3). They are
 /// looked for but belong to no feature row: which of them is installed is not
-/// something to install or to report as missing — `libvirt` brings whichever
+/// something to install or to report as missing - `libvirt` brings whichever
 /// the distribution builds, and the answer only picks which units the
 /// installer enables.
 const LIBVIRT_DAEMONS: &[&str] = &["virtqemud", "libvirtd"];
@@ -108,8 +108,8 @@ const PROBE_TTL: Duration = Duration::from_secs(600);
 const INSTANCE_DB_FILE: &str = "tentavm.db";
 
 /// `vm_host_settings` key an engine's root-equivalence consent is stored under
-/// (§8.3, dialog D01). Nothing writes it yet — the consent dialog belongs to
-/// the install step — so every engine that needs consent reports
+/// (§8.3, dialog D01). Nothing writes it yet - the consent dialog belongs to
+/// the install step - so every engine that needs consent reports
 /// `needs_consent`, which is exactly the onboarding of §17.5 step 5.
 const CONSENT_KEY_PREFIX: &str = "engine_consent:";
 
@@ -128,11 +128,11 @@ const F_VFIO: &str = "vfio";
 // The feature table (§8.2)
 // =============================================================================
 
-/// The package manager the install step would drive. §8.2 has three columns —
-/// Debian/Ubuntu, Fedora/RHEL, Arch — and no openSUSE one, so `zypper` is
+/// The package manager the install step would drive. §8.2 has three columns -
+/// Debian/Ubuntu, Fedora/RHEL, Arch - and no openSUSE one, so `zypper` is
 /// deliberately NOT detected: reporting it would enable an install button with
 /// no package names behind it, while an empty `package_manager` is the
-/// documented "unknown — install is disabled" state of `VmHostEnvironment`.
+/// documented "unknown - install is disabled" state of `VmHostEnvironment`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PackageManager {
     Apt,
@@ -220,13 +220,13 @@ struct FeatureSpec {
     dnf: &'static [&'static str],
     pacman: &'static [&'static str],
     /// The repository the `apt` / `dnf` column needs FIRST, per §8.2. Until it
-    /// is configured this row offers no packages at all — an install list the
+    /// is configured this row offers no packages at all - an install list the
     /// package manager cannot resolve is worse than an empty one, and the
     /// empty-`package_manager` case already established that shape.
     apt_repo: Option<Repo>,
     dnf_repo: Option<Repo>,
     /// Binaries the `pacman` column cannot deliver. §8.2 puts `virt-v2v` in
-    /// the AUR, so on Arch the install button fixes this row only partly —
+    /// the AUR, so on Arch the install button fixes this row only partly -
     /// said out loud in `detail` instead of leaving an admin pressing a button
     /// that can never finish the row.
     unavailable_pacman: &'static [&'static str],
@@ -236,13 +236,13 @@ struct FeatureSpec {
 ///
 /// One contract about `FeatureState.detail` holds for every row below, and it
 /// is narrower than the field's own documentation (`features::FeatureState`
-/// calls it presentational prose): TentaVM puts DATA there — the names of what
-/// is missing — and leaves it EMPTY wherever another field of the same row
+/// calls it presentational prose): TentaVM puts DATA there - the names of what
+/// is missing - and leaves it EMPTY wherever another field of the same row
 /// already carries the fact. `outdated` is described by `version` +
 /// `required_version`, `missing_module` by `kernel_module`, `no_device` by
 /// `status` alone. That leaves step 9 with something it can translate instead
 /// of an English sentence it can only print. The single exception is the
-/// clause about a repository or the AUR — see `feature_state`.
+/// clause about a repository or the AUR - see `feature_state`.
 const FEATURES: &[FeatureSpec] = &[
     // The one mandatory row: without it this node runs no machines at all.
     // `qemu-system-<arch>` is not listed because the emulator's name depends
@@ -339,7 +339,7 @@ const FEATURES: &[FeatureSpec] = &[
         required_version: None,
         optional: true,
         // Rootless Podman runs under the unprivileged `tentavm` account and
-        // reaches the daemon through a socket in `/run/tentavm` — no group
+        // reaches the daemon through a socket in `/run/tentavm` - no group
         // membership, so nothing about the daemon changes.
         restart_after_install: false,
         apt: &["podman", "uidmap", "slirp4netns", "passt"],
@@ -538,7 +538,7 @@ impl LibvirtMode {
 }
 
 /// The hardware columns of `VmHost`. They are NOT part of `VmHostEnvironment`
-/// — that shape is pinned and carries no capacity or utilization — so they
+/// - that shape is pinned and carries no capacity or utilization - so they
 /// travel beside it in the node-local cache and are stitched onto the host row
 /// by `apply_hardware`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -546,7 +546,7 @@ pub struct HostHardware {
     pub os_name: String,
     pub os_version: String,
     pub arch: String,
-    /// Logical CPUs (`cpuN` lines of /proc/stat) — what an overcommit ratio is
+    /// Logical CPUs (`cpuN` lines of /proc/stat) - what an overcommit ratio is
     /// computed against, not the socket's physical core count.
     pub cpu_cores: u32,
     pub cpu_used_pct: f64,
@@ -587,12 +587,12 @@ fn read_trimmed(path: &str) -> Option<String> {
 /// The absolute path of a system binary, or None. Deliberately not `$PATH`:
 /// the daemon's environment is whatever systemd handed it, and a probe whose
 /// answer depends on that is a probe that disagrees with itself between a
-/// service start and a shell — worse, it lets a user-writable directory early
+/// service start and a shell - worse, it lets a user-writable directory early
 /// on `PATH` decide which binary this app later EXECUTES.
 ///
 /// The ORDER is a decision too, and it is the opposite of `PATH`: `/usr/bin`
 /// is searched before `/usr/local/bin`. What this file reports has to be what
-/// will actually run, and what runs is the distribution's package — libvirtd
+/// will actually run, and what runs is the distribution's package - libvirtd
 /// is started by a system unit and picks its QEMU from its own configuration,
 /// so a newer local build in `/usr/local/bin` would change the number on the
 /// card without changing anything about the machine. It is also the copy the
@@ -653,7 +653,7 @@ async fn tool_version(path: &str, args: &[&str]) -> Option<String> {
 
 /// The first dotted number of the first line: "QEMU emulator version 11.1.0"
 /// → 11.1.0, "Docker version 29.7.2, build a7dcaa6fdb" → 29.7.2, "12.6.0" →
-/// 12.6.0. Only the first LINE is read — the copyright line below a version
+/// 12.6.0. Only the first LINE is read - the copyright line below a version
 /// banner carries a year range that looks like a number.
 fn first_version(text: &str) -> Option<String> {
     let line = text.lines().find(|line| !line.trim().is_empty())?;
@@ -704,7 +704,7 @@ fn os_release() -> (String, String) {
     (name, version)
 }
 
-/// The virtualization flag of this CPU. Only the first `flags:` line is read —
+/// The virtualization flag of this CPU. Only the first `flags:` line is read -
 /// every core repeats the same set and a 128-thread machine would otherwise
 /// have its /proc/cpuinfo scanned to the end for an answer given on line 10.
 fn cpu_virt_flag(cpuinfo: &str) -> String {
@@ -765,7 +765,7 @@ fn parse_cpu_stat(stat: &str) -> (Option<CpuTimes>, u32) {
 }
 
 /// Utilization between two /proc/stat samples. A single sample cannot express
-/// it — the counters are monotonic totals since boot, so one reading says how
+/// it - the counters are monotonic totals since boot, so one reading says how
 /// busy the machine has been since it started, which is not what a host card
 /// means by "CPU 42%".
 fn cpu_used_pct(before: CpuTimes, after: CpuTimes) -> f64 {
@@ -910,7 +910,7 @@ fn running_libvirt_socket() -> Option<LibvirtMode> {
 }
 
 /// Reads every fact this file draws a verdict from. `storage_root` is the
-/// directory the machines' disks would land in — the probe measures THAT
+/// directory the machines' disks would land in - the probe measures THAT
 /// filesystem, because the root filesystem's free space says nothing about
 /// where a 40 GB disk image will go.
 pub async fn collect(storage_root: &Path, consents: BTreeSet<String>) -> SystemFacts {
@@ -974,7 +974,7 @@ pub async fn collect(storage_root: &Path, consents: BTreeSet<String>) -> SystemF
     //
     // CONCURRENTLY, and that is the whole reason for the spawns: each probe
     // carries its own five-second timeout, and five of them in a row is a
-    // twenty-five-second `HostProbeRequest` — which is exactly what
+    // twenty-five-second `HostProbeRequest` - which is exactly what
     // `TOOL_TIMEOUT` promises not to do to the dashboard. Side by side the
     // worst case is one timeout, not five.
     let mut version_tasks = Vec::new();
@@ -1017,12 +1017,12 @@ pub async fn collect(storage_root: &Path, consents: BTreeSet<String>) -> SystemF
     // The one unbounded reading in this file, and the only one that leaves the
     // process without a leash of its own: `sysinfo::Disks` calls `statvfs` on
     // each mount point it enumerates, and on a hung NFS export that call never
-    // returns. It does NOT enumerate them all — measured on this machine: 4 of
-    // 32 — which is a separate problem (the figure can describe a parent
+    // returns. It does NOT enumerate them all - measured on this machine: 4 of
+    // 32 - which is a separate problem (the figure can describe a parent
     // filesystem instead of the pool) and belongs to the crate this shares with
     // TentaNas, not here. TentaVM is the app whose pools live on NFS by default
-    // (§5.3), so this runs where the crate already runs it — a blocking thread
-    // — with the same timeout the version probes get. A machine whose storage
+    // (§5.3), so this runs where the crate already runs it - a blocking thread
+    // - with the same timeout the version probes get. A machine whose storage
     // cannot be measured reports zero, which `status` explains.
     let root = storage_root.to_path_buf();
     let (storage_bytes, storage_free) = tokio::time::timeout(
@@ -1129,7 +1129,7 @@ fn feature_state(spec: &FeatureSpec, facts: &SystemFacts) -> FeatureState {
         .cloned()
         .collect();
     if !spec.firmware_any_of.is_empty() && !facts.firmware_present {
-        // A NAME, like every other item in this list — the row's `status`
+        // A NAME, like every other item in this list - the row's `status`
         // already says these are missing, so the field carries data and not a
         // sentence about it.
         missing.push("OVMF".to_string());
@@ -1142,7 +1142,7 @@ fn feature_state(spec: &FeatureSpec, facts: &SystemFacts) -> FeatureState {
         .kernel_module
         .is_none_or(|module| facts.kernel_modules.contains(module));
 
-    // `detail` carries only what NO OTHER FIELD of this row carries — see the
+    // `detail` carries only what NO OTHER FIELD of this row carries - see the
     // contract above `FEATURES`. Which items are missing is such a fact;
     // "found 10.0.0, need at least 11.1.0" is not, because `version` and
     // `required_version` are right there, and "kernel module vfio_pci not
@@ -1228,7 +1228,7 @@ fn feature_state(spec: &FeatureSpec, facts: &SystemFacts) -> FeatureState {
 
 /// The hardware side of §8.1. `hardware_virtualization` is the CPU's own
 /// answer; `/dev/kvm` is a separate fact because a host with the flag and no
-/// device has virtualization DISABLED (firmware) or the module unloaded — a
+/// device has virtualization DISABLED (firmware) or the module unloaded - a
 /// state an install can fix, unlike a CPU that never had it.
 fn virt_support(facts: &SystemFacts) -> VmVirtSupport {
     // ARM64 hosts have no vmx/svm flag at all: there the character device is
@@ -1343,8 +1343,8 @@ fn engine_detail(
 /// The capabilities the PROBE can decide, and only those. Every row here has a
 /// measured basis: a version §5.4 names, or hardware the kernel reports.
 ///
-/// The rest of §5.4's list — `live_migrate`, `migrate_offline`, `exec`,
-/// `stats`, `clone`, `template` — is deliberately absent. Those are answered
+/// The rest of §5.4's list - `live_migrate`, `migrate_offline`, `exec`,
+/// `stats`, `clone`, `template` - is deliberately absent. Those are answered
 /// by `effective_capabilities(base, guest, host_ctx, pool_ctx)` (§5.2), which
 /// needs the driver and the machine; emitting them here with a constant
 /// verdict would put a decision this file cannot make on the wire.
@@ -1352,7 +1352,7 @@ fn capability_states(facts: &SystemFacts, engines: &[VmEngine]) -> Vec<VmCapabil
     // `needs_consent` counts as ready HERE and nowhere else: the packages are
     // installed and the stack can do these things, which is what a capability
     // says. Whether the daemon may USE it is the consent's question, and the
-    // engine chip is where that answer lives — folding the two together would
+    // engine chip is where that answer lives - folding the two together would
     // make a freshly installed host report that it cannot take a console.
     let kvm_ready = engines.iter().any(|engine| {
         engine.id == "kvm" && (engine.status == "ready" || engine.status == "needs_consent")
@@ -1403,7 +1403,7 @@ fn capability_states(facts: &SystemFacts, engines: &[VmEngine]) -> Vec<VmCapabil
 }
 
 /// The union of what every unfinished feature would install, in the order the
-/// feature table declares and without repeats — the "Do zainstalowania (6)"
+/// feature table declares and without repeats - the "Do zainstalowania (6)"
 /// block of M02 and H04 is a shopping list, not a set of per-row lists.
 fn missing_packages(features: &[FeatureState]) -> Vec<String> {
     let mut seen = BTreeSet::new();
@@ -1604,7 +1604,7 @@ pub fn cached(instance_db: &DbPool, host_id: &str) -> Option<CachedProbe> {
     Some(CachedProbe { probe, expired })
 }
 
-/// True when this node has an instance database for `instance_id` — which is
+/// True when this node has an instance database for `instance_id` - which is
 /// the same as "`init` has run here". Everything that MEASURES is gated on it:
 /// a node that never initialized the environment has nothing to cache into,
 /// and a read path that created the database to find that out would be the
@@ -1619,7 +1619,7 @@ pub fn instance_db_exists(org_id: &str, instance_id: &str) -> bool {
 /// dashboard poll arrives every few seconds, so without this a page left open
 /// during a slow first probe would start a new one on every poll. Waiting
 /// rather than skipping is what makes the answer deterministic: when
-/// `ensure_local_probe` returns, there IS a fresh probe — whether this call
+/// `ensure_local_probe` returns, there IS a fresh probe - whether this call
 /// measured it or the one it waited for did. Same shape as the mesh manager's
 /// per-peer `dial_locks`.
 fn probe_lock(instance_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -1629,13 +1629,13 @@ fn probe_lock(instance_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     let mut locks = locks.lock().unwrap_or_else(|e| e.into_inner());
     // Drop the locks nobody is holding any more (the map's own reference is
     // the only one left). Without this the map keeps an entry per instance id
-    // for the life of the process — a handful in production, dozens across a
+    // for the life of the process - a handful in production, dozens across a
     // test run, and never fewer.
     locks.retain(|_, lock| Arc::strong_count(lock) > 1);
     locks.entry(instance_id.to_string()).or_default().clone()
 }
 
-/// Measure, store, publish — the registry row FIRST, the node-local cache
+/// Measure, store, publish - the registry row FIRST, the node-local cache
 /// second, and no cache at all when the row did not land.
 ///
 /// The two writes go to two different databases, so there is no transaction to
@@ -1660,14 +1660,14 @@ async fn measure_and_store(
     //
     // Losing the cache costs one re-measurement: the next read finds nothing
     // fresh and measures again. Losing the registry row costs the FLEET a lie
-    // — every other node draws this host with empty engines — and nothing
+    // - every other node draws this host with empty engines - and nothing
     // retries it, because a fresh cache makes every later read return before
     // it ever reaches the measuring path. So the write that can be lost
     // without consequence goes LAST, and the cache is not written at all when
     // the row was not.
     //
     // `updated == 0` is the same condition, not a different one: a node whose
-    // host row does not exist (no mesh identity — `native_init` skips it and
+    // host row does not exist (no mesh identity - `native_init` skips it and
     // says so) or is another node's must not end up with a fresh local cache
     // and nothing published.
     let updated = apply_to_registry(main_db, org_id, node_id, node_id, &probe)?;
@@ -1689,7 +1689,7 @@ async fn measure_and_store(
 }
 
 /// The filesystem whose free space the probe reports: the one the machines'
-/// disks land on (§4.3), never the root one — free space on `/` says nothing
+/// disks land on (§4.3), never the root one - free space on `/` says nothing
 /// about where a 40 GB image goes.
 ///
 /// It is a FUNCTION rather than an argument of `measure_and_store` so that
@@ -1720,7 +1720,7 @@ pub async fn refresh_local_probe(
 /// on the very first visit. `native_init` schedules one (see
 /// `schedule_local_probe`), but the daemon has NO startup pass over installed
 /// native instances (PLAN §19 still lists that as phase-0 work), so after a
-/// restart nothing would re-run it — the dashboard read is the anchor that
+/// restart nothing would re-run it - the dashboard read is the anchor that
 /// survives that, and it is also the moment the answer is actually needed.
 ///
 /// Returns None only where this node never initialized the environment or is
@@ -1774,7 +1774,7 @@ pub async fn ensure_local_probe(
 /// the caller happens to be on.
 ///
 /// `native_init` is a synchronous hook called from install and from sync
-/// reconcile, so it cannot await a probe that costs several process spawns —
+/// reconcile, so it cannot await a probe that costs several process spawns -
 /// and blocking an install for it would be the wrong trade anyway. Returns
 /// false when there is no runtime to schedule on, which is a state to LOG
 /// rather than to hide: the dashboard read is then the only trigger left, and
@@ -1804,7 +1804,7 @@ pub fn schedule_local_probe(
 /// read runs on every node and on every page render; `app_db::open` creates
 /// the database file, so calling it from a read would bring an instance
 /// database into existence on a node where the environment was never
-/// initialized — and, in a unit test, inside the repository's own runtime
+/// initialized - and, in a unit test, inside the repository's own runtime
 /// directory.
 pub fn cached_local(
     main_db: &DbPool,
@@ -1821,7 +1821,7 @@ pub fn cached_local(
 
 /// Fills the hardware columns of a host row from that host's probe.
 ///
-/// Capacity — cores, total RAM, total storage, the OS name — is reported from
+/// Capacity - cores, total RAM, total storage, the OS name - is reported from
 /// an expired probe too: a machine does not grow cores while nobody is
 /// looking. UTILIZATION is not. A CPU percentage measured an hour ago drawn on
 /// a live-looking gauge is a number the card would present as now, and there
@@ -1850,7 +1850,7 @@ pub fn apply_hardware(host: &mut VmHost, cached: &CachedProbe) {
 /// per tenant, so without it a probe could describe a row another
 /// organization owns.
 ///
-/// `node_id` is IDENTITY — §6.1's actual rule for `kind = 'node'` is
+/// `node_id` is IDENTITY - §6.1's actual rule for `kind = 'node'` is
 /// "`node_id == actor_node_id`", i.e. a node describes ITSELF. Ownership is
 /// not the same thing: §6.1 also has `switch_owner`, after which node B owns
 /// node A's row, and a write scoped only by ownership would publish B's
@@ -1860,7 +1860,7 @@ pub fn apply_hardware(host: &mut VmHost, cached: &CachedProbe) {
 /// write the row at all.
 ///
 /// `maintenance` is the one status this write must not touch. It is the
-/// service mode of §8.4/H05 — a decision a human took about this host — and
+/// service mode of §8.4/H05 - a decision a human took about this host - and
 /// no measurement of packages says anything about it. The engines and
 /// capabilities still refresh: they do not lie about the mode, and a host in
 /// service mode still has the software it has.
@@ -1885,7 +1885,7 @@ pub fn apply_to_registry(
     let tx = conn.transaction()?;
     // The COUNT is the point of the return value: a probe whose row was not
     // there (a node with no mesh identity never got one), or is somebody
-    // else's, updates nothing — and `measure_and_store` must not cache a
+    // else's, updates nothing - and `measure_and_store` must not cache a
     // result the fleet never received.
     let updated = tx.execute(
         "UPDATE vm_hosts \
@@ -2145,7 +2145,7 @@ mod tests {
     }
 
     /// UEFI is the default firmware of every machine this app defines (§5.3),
-    /// so a host with every binary and no OVMF image is not ready — and the
+    /// so a host with every binary and no OVMF image is not ready - and the
     /// row has to say which half is missing.
     #[test]
     fn missing_uefi_firmware_fails_the_mandatory_row() {
@@ -2162,7 +2162,7 @@ mod tests {
     }
 
     /// The install list is the union of what the unfinished rows would pull,
-    /// deduplicated — H04 prints a count next to it.
+    /// deduplicated - H04 prints a count next to it.
     #[test]
     fn the_install_list_is_a_deduplicated_union_of_the_unfinished_rows() {
         let probe = evaluate(&bare_linux());
@@ -2287,7 +2287,7 @@ mod tests {
 
     /// Root-equivalence is a separate decision from installation (§8.3,
     /// §17.5 step 5): an installed engine whose consent nobody gave reports
-    /// `needs_consent`, and the host is still `ready` — the packages ARE
+    /// `needs_consent`, and the host is still `ready` - the packages ARE
     /// there.
     #[test]
     fn an_installed_engine_still_waits_for_the_admins_consent() {
@@ -2339,7 +2339,7 @@ mod tests {
 
     /// H04 warns BEFORE it starts that the socket will drop. The warning is
     /// true exactly when the install list still holds a row whose install puts
-    /// the daemon in a new group — which only takes effect after a restart.
+    /// the daemon in a new group - which only takes effect after a restart.
     #[test]
     fn the_restart_warning_follows_the_rows_that_change_the_daemons_groups() {
         assert!(
@@ -2355,7 +2355,7 @@ mod tests {
             install_feature(&mut all_grouped, id);
         }
         // What is left missing is Podman, the guest tools, the NVIDIA toolkit
-        // and vfio — none of which touches a group of the daemon. Rootless
+        // and vfio - none of which touches a group of the daemon. Rootless
         // Podman in particular runs under its own unprivileged account.
         assert!(
             !evaluate(&all_grouped).environment.requires_service_restart,
@@ -2392,7 +2392,7 @@ mod tests {
         assert_eq!(
             feature(&probe.environment.features, F_VFIO).expect("vfio").status,
             "missing_module",
-            "an IOMMU is there, the module is not — that IS fixable"
+            "an IOMMU is there, the module is not - that IS fixable"
         );
         assert!(probe.environment.virt.iommu);
         assert_eq!(probe.environment.virt.iommu_groups, 36);
@@ -2474,8 +2474,8 @@ mod tests {
     // =========================================================================
 
     /// The claim the file header makes. `evaluate` reading the clock made it
-    /// false, and made "did anything change since the last probe" — which step
-    /// 7 needs for "a boot with no change writes nothing" — a question with no
+    /// false, and made "did anything change since the last probe" - which step
+    /// 7 needs for "a boot with no change writes nothing" - a question with no
     /// answer.
     #[test]
     fn evaluate_is_a_function_of_its_facts_alone() {
@@ -2516,7 +2516,7 @@ mod tests {
     }
 
     /// Three distributions, three columns. A manager reading somebody else's
-    /// column would offer Debian names to `dnf` — and the whole Fedora/RHEL
+    /// column would offer Debian names to `dnf` - and the whole Fedora/RHEL
     /// column of §8.2 was, in round 1, without a single guard.
     #[test]
     fn each_package_manager_reads_its_own_column() {
@@ -2551,7 +2551,7 @@ mod tests {
     }
 
     /// §8.2 writes the `docker`, `nvidia_container_toolkit` and `incus` cells
-    /// as an ACTION — "repo Docker (klucz wbudowany w helper)" — and §8.3 has
+    /// as an ACTION - "repo Docker (klucz wbudowany w helper)" - and §8.3 has
     /// the command for it (`RepoKeyInstall { Docker, Nvidia, Zabbly }`).
     /// Printing package names before that repository exists puts an install
     /// list on H04 that `apt-get` answers with "not found".
@@ -2608,7 +2608,7 @@ mod tests {
             feature(&probe.environment.features, F_INCUS).expect("incus").packages,
             vec!["incus".to_string()]
         );
-        // Fedora ships Incus too — only `apt` needs zabbly (§8.2).
+        // Fedora ships Incus too - only `apt` needs zabbly (§8.2).
         let mut fedora = bare_linux();
         fedora.manager = Some(PackageManager::Dnf);
         let probe = evaluate(&fedora);
@@ -2624,7 +2624,7 @@ mod tests {
 
     /// The repository clause is APPENDED, not assigned over. Today every row
     /// behind a repository names exactly one binary, so overwriting looked
-    /// harmless — it dropped a list of length one. A second binary in such a
+    /// harmless - it dropped a list of length one. A second binary in such a
     /// row would have made the names disappear with no other symptom.
     #[test]
     fn the_repository_clause_does_not_swallow_the_missing_names() {
@@ -2710,7 +2710,7 @@ mod tests {
         assert_eq!(row.status, "no_device");
         assert_eq!(row.detail, "");
 
-        // missing: the one fact no other field carries — WHICH items.
+        // missing: the one fact no other field carries - WHICH items.
         let mut without_swtpm = ready_linux();
         without_swtpm.binaries.remove("swtpm");
         let row = feature_state(&FEATURES[0], &without_swtpm);
@@ -2964,7 +2964,7 @@ mod tests {
         let db = main_db();
         for (id, facts, expected) in [
             ("node-ready", ready_linux(), "ready"),
-            // A machine that CAN virtualize and has nothing installed — the
+            // A machine that CAN virtualize and has nothing installed - the
             // state §17.5 walks a fresh Ubuntu through.
             ("node-install", {
                 let mut facts = bare_linux();
@@ -2990,7 +2990,7 @@ mod tests {
     /// The argument that used to be free. §4.3 puts the machines' disks in the
     /// environment's own runtime directory, and the whole reason
     /// `probe_storage_root` exists is that the choice cannot be checked by
-    /// comparing numbers — `sysinfo` does not enumerate every mount point of
+    /// comparing numbers - `sysinfo` does not enumerate every mount point of
     /// this machine, so pointing the probe at `/` and at a tmpfs under it
     /// returns the SAME pair of numbers. What can be checked is the path.
     #[test]
@@ -3012,7 +3012,7 @@ mod tests {
 
     /// Service mode (§8.4, H05) is a decision a human took about this host.
     /// No measurement of packages says anything about it, so the probe may not
-    /// overwrite it — while the engines and capabilities beside it still
+    /// overwrite it - while the engines and capabilities beside it still
     /// refresh, because a host in service mode has the software it has.
     #[test]
     fn the_probe_does_not_take_a_host_out_of_service_mode() {
@@ -3040,7 +3040,7 @@ mod tests {
     /// A probe result that reaches only this node's SQLite is a probe the fleet
     /// cannot see: every other node keeps drawing this host with empty engines
     /// and no capabilities, and nothing retries, because a fresh local cache
-    /// turns away every later read. So the registry write mints a capture — in
+    /// turns away every later read. So the registry write mints a capture - in
     /// its own transaction, on the registry side of the ordering rule, never the
     /// cache side.
     ///
@@ -3086,7 +3086,7 @@ mod tests {
         assert_eq!(captures(&db), vec!["test-node".to_string()]);
 
         // The capture describes the row as it now stands, not as the caller
-        // remembers it — that is what makes the arm on the other side and this
+        // remembers it - that is what makes the arm on the other side and this
         // one impossible to drift apart.
         let conn = db.read().unwrap();
         let capture_id: String = conn
@@ -3111,7 +3111,7 @@ mod tests {
     }
 
     /// Owning a row is not being that host. After §6.1's own `switch_owner`,
-    /// node B owns node A's row — and a write scoped only by ownership would
+    /// node B owns node A's row - and a write scoped only by ownership would
     /// publish B's hostname, libvirt and QEMU as the description of A.
     #[test]
     fn a_probe_describes_only_the_node_it_is() {
@@ -3140,7 +3140,7 @@ mod tests {
         assert_eq!(stored_status(&db, "test-node"), "ready");
     }
 
-    /// `vm_hosts.id` is a node id — unique per fleet, not per tenant — so the
+    /// `vm_hosts.id` is a node id - unique per fleet, not per tenant - so the
     /// write has to name the organization as well.
     #[test]
     fn a_probe_does_not_write_across_organizations() {
@@ -3182,7 +3182,7 @@ mod tests {
         );
     }
 
-    /// A probe goes in and comes back whole, hardware readings included — they
+    /// A probe goes in and comes back whole, hardware readings included - they
     /// have no field anywhere on the wire, so the cache is the only place they
     /// live. Storing twice for the same host replaces the row instead of
     /// growing the table.
@@ -3226,8 +3226,8 @@ mod tests {
         cached(db, host_id).expect("stored probe").probe.hardware.cpu_cores
     }
 
-    /// Past its expiry the answer still exists — it is what an admin last
-    /// measured — but it is marked, and `apply_hardware` then stops reporting
+    /// Past its expiry the answer still exists - it is what an admin last
+    /// measured - but it is marked, and `apply_hardware` then stops reporting
     /// the numbers that were only true at that moment.
     #[test]
     fn an_expired_row_is_marked_and_stops_reporting_utilization() {
@@ -3278,7 +3278,7 @@ mod tests {
     }
 
     /// A row written by an older build, whose shape this one cannot read, is
-    /// treated as "not probed" — re-probing is both the fix and what the
+    /// treated as "not probed" - re-probing is both the fix and what the
     /// caller wanted. An error there would leave a host permanently unreadable
     /// behind a cache nobody can clear from the UI.
     #[test]

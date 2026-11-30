@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/topic-detail.js — a topic's page: title, section menu and one section at a time =====
+// ===== File: modules/tentabus/topic-detail.js - a topic's page: title, section menu and one section at a time =====
 //
 // The page lives under the Topiki tab (PROJEKT-SZCZEGOLOW.md): "← Wszystkie
 // topiki", the topic's name with its description (or, without one, what it
@@ -320,8 +320,8 @@ function paintPartitionsSection(host, view, ctx) {
     ].join('');
     return {
       partition: `<span class="tf-table__cell-title">${escapeHtml(T('partitions.name', { n: fmtCount(r.partition) }))}</span>${subs}`,
-      leader: r.leader ? nodeNameHtml(r.leader, r.leaderTitle) : '—',
-      copies: r.copies.length ? r.copies.map(copyChipHtml).join(' ') : '—',
+      leader: r.leader ? nodeNameHtml(r.leader, r.leaderTitle) : '-',
+      copies: r.copies.length ? r.copies.map(copyChipHtml).join(' ') : '-',
       range: escapeHtml(rangeText(r.range)),
       _key: String(r.partition),
       _partition: r.partition,

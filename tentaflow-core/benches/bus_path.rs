@@ -1,22 +1,22 @@
-// ===== File: benches/bus_path.rs — TentaBus M1 full-service-path gates =====
+// ===== File: benches/bus_path.rs - TentaBus M1 full-service-path gates =====
 // (PLAN /Users/critix/repos/rust/SUM/tentabus/PLAN.md §5.1-5.4: P1, P4, P5,
 // P10, P13)
 //
 // Unlike `tentaflow-bus/benches/log_perf.rs`/`device_ceiling.rs` (M0's own
-// benches, which drive the bare engine — `tentaflow_bus::Partition` directly
-// — to characterize the log/fsync path in isolation), everything in this
+// benches, which drive the bare engine - `tentaflow_bus::Partition` directly
+// - to characterize the log/fsync path in isolation), everything in this
 // file goes through `tentaflow_core::bus::BusService`: `publish`,
 // `open_consumer`/`fetch`/`commit`, `note_delivery_failure`,
 // `run_retention_sweep`. That is the ONLY thing M1 adds on top of M0's
-// engine — authz, quota, per-record header stamping, the topic-config
-// cache, DLQ, retention — so every number here should be read as "M0's
+// engine - authz, quota, per-record header stamping, the topic-config
+// cache, DLQ, retention - so every number here should be read as "M0's
 // engine number, plus whatever the service layer costs on top", not as an
 // independent measurement of the disk.
 //
 // `harness = false` (same rationale as `log_perf.rs`): every gate drives its
 // own explicit warm-up/measure loop and prints a human-readable summary via
-// `eprintln!` — one absolute number, its full durability/compression
-// config, and (where a device ceiling applies) % of that ceiling — rather
+// `eprintln!` - one absolute number, its full durability/compression
+// config, and (where a device ceiling applies) % of that ceiling - rather
 // than relying on Criterion's own statistical sampler, whose warm-up phase
 // calls a routine an indeterminate number of times with no signal
 // distinguishing warm-up from measurement (see `log_perf.rs`'s module doc).
@@ -31,7 +31,7 @@
 //
 // DEVICE CEILING (re-measured today via `tentaflow-bus/benches/
 // device_ceiling.rs`, `cargo bench --bench device_ceiling -- --noplot`,
-// same machine, same disk, "growing"-layout numbers — the engine's
+// same machine, same disk, "growing"-layout numbers - the engine's
 // `RollPolicy::preallocate` defaults to `false`, M1-R2 decision 5, so a
 // growing file is what `Partition`/`BusService` actually write into; NOT
 // the "preallocated" layout `device_ceiling.rs` also measures for
@@ -41,7 +41,7 @@
 //   1 MiB chunk, os (no fsync): 1.36 GiB/s
 //   64 KiB chunk, sync_data: 12.74 MiB/s, 4.91 ms/op
 // These are ~13% BELOW M0-WYNIKI.md's original 26.08 numbers (161.9 MiB/s /
-// 6.18 ms at 1 MiB) — Criterion's own regression detector flagged this on
+// 6.18 ms at 1 MiB) - Criterion's own regression detector flagged this on
 // every single durability/chunk combination it re-ran, so this is a real,
 // reproducible difference in today's disk/thermal/background-load state,
 // not measurement noise on one data point. M1-WYNIKI.md's % figures use
@@ -52,15 +52,15 @@
 // OWNER DECISION B (28.08, `src/bus/topics.rs`): `DurabilityClass::Standard`
 // (the new DEFAULT class for a topic whose `TopicOptions` leaves both
 // `durability`/`durability_class` unset) resolves in Prod/Test to
-// `DurabilityPolicy::FsyncInterval{ms: 50}` — the writer thread's ACK
+// `DurabilityPolicy::FsyncInterval{ms: 50}` - the writer thread's ACK
 // returns as soon as the write itself lands, not after that batch's fsync;
 // a background fsync then runs at most once per 50 ms. `DurabilityClass::
 // Critical` still resolves to `FsyncBatchFull` (fsync BEFORE ack) in every
-// environment — unchanged from before decision B. Every DLQ topic
+// environment - unchanged from before decision B. Every DLQ topic
 // (`dlq::dlq_topic_options`) is ALWAYS `FsyncInterval{ms: 50}` regardless of
 // its source topic's class. Because `FsyncInterval`'s ack does not wait on
 // its own fsync, its P1 throughput ceiling is NOT the `fsync_batch`/
-// `fsync_batch_full` per-op number above — it is the raw `os` (no-fsync)
+// `fsync_batch_full` per-op number above - it is the raw `os` (no-fsync)
 // ceiling (1.36 GiB/s = 1392.64 MiB/s), minus the amortized cost of one
 // ~7 ms fsync stall roughly every 50 ms of wall time. Every `[P1]` line
 // below that reports a `standard`/`fsync_interval` result states which
@@ -88,21 +88,21 @@ const RECORD_SIZE: usize = 1024; // 1 KiB, every gate's record size (PLAN §5.2)
 const RECORDS_PER_BATCH: usize = 1024; // ~1 MiB/batch at 1 KiB records (PLAN P1: "batch 1 MiB / ~1000 records")
 
 /// `keyed`: every record in ONE call gets the SAME key (derived from `seed`
-/// alone, not `seed` x record index) — not a per-record-unique key. A real
+/// alone, not `seed` x record index) - not a per-record-unique key. A real
 /// high-throughput keyed producer buffers per PARTITION client-side and
 /// flushes one batch per partition (Kafka's own producer does exactly
 /// this); `BusService::publish` accepts one `PublishBatch` that CAN span
 /// multiple partitions, but internally groups-then-appends them ONE AT A
 /// TIME within that single call (`BusService::publish`'s `for (partition,
-/// records) in groups` loop, `bus/mod.rs`) — so a batch whose records hash
+/// records) in groups` loop, `bus/mod.rs`) - so a batch whose records hash
 /// to N different partitions pays N sequential engine appends (and, under
 /// `fsync_batch`, N sequential fsyncs) inside what looks like one call, with
 /// none of group commit's cross-THREAD batching benefit. A per-record
 /// unique key (this function's first version) hits that pathology on
 /// EVERY call; a same-key-per-call batch keeps each call single-partition,
 /// which is what "8 producers, per-record keyed routing, 8 partitions"
-/// is meant to measure — parallel, largely-uncontended writers, one per
-/// partition — while `seed` still varying call-to-call still spreads
+/// is meant to measure - parallel, largely-uncontended writers, one per
+/// partition - while `seed` still varying call-to-call still spreads
 /// different calls across different partitions over the run.
 fn build_records(n: usize, seed: u64, keyed: bool) -> Vec<PublishRecord> {
     let key = keyed.then(|| Bytes::from(format!("k-{seed}")));
@@ -132,12 +132,12 @@ fn make_batch(n: usize, seed: u64, partition: Option<u32>, keyed: bool) -> Publi
 }
 
 /// Publishes `batch`, retrying on `BusServiceError::Throttled` (the
-/// `Partition`'s bounded write channel — 256 slots, `BusService::
-/// partition_handle`'s hardcoded `channel_capacity` — filling faster than
+/// `Partition`'s bounded write channel - 256 slots, `BusService::
+/// partition_handle`'s hardcoded `channel_capacity` - filling faster than
 /// the single writer thread's fsync can drain it, exactly the group-commit
 /// backpressure PLAN §5.3.7 calls for). `BusServiceError`'s own doc notes
 /// the engine's returned (unconsumed) batch bytes are DROPPED on
-/// translation to `Throttled`, so the caller must retry with its OWN copy —
+/// translation to `Throttled`, so the caller must retry with its OWN copy -
 /// `PublishBatch`/`PublishRecord` are `Clone` over `Bytes`, so cloning
 /// before each attempt is a cheap refcount bump, not a payload copy.
 fn publish_with_retry(
@@ -162,7 +162,7 @@ fn mib(bytes: u64) -> f64 {
 }
 
 // =============================================================================
-// P1 — full path throughput (PLAN §5.2 P1, M1 column: >= 300k msg/s / 300 MB/s)
+// P1 - full path throughput (PLAN §5.2 P1, M1 column: >= 300k msg/s / 300 MB/s)
 // =============================================================================
 
 /// P1's device-ceiling reference for a given resolved `DurabilityPolicy`
@@ -170,7 +170,7 @@ fn mib(bytes: u64) -> f64 {
 /// own fsync, so their ceiling is `device_ceiling.rs`'s per-op fsync number
 /// (module doc above); `FsyncInterval`'s ACK does NOT wait on its own
 /// fsync, so its ceiling is the raw `os` (no-fsync) write bandwidth instead
-/// — comparing it against the fsync number would understate how close to
+/// - comparing it against the fsync number would understate how close to
 /// "no fsync at all" it actually runs. `Os` reuses the same raw-bandwidth
 /// ceiling for the same reason (no fsync at all, ever).
 fn p1_ceiling_for(durability: topics::DurabilityPolicy) -> (f64, &'static str) {
@@ -183,15 +183,15 @@ fn p1_ceiling_for(durability: topics::DurabilityPolicy) -> (f64, &'static str) {
     }
 }
 
-/// Single producer, 1 partition — the latency/throughput FLOOR this disk's
+/// Single producer, 1 partition - the latency/throughput FLOOR this disk's
 /// fsync physics impose on any one writer, matching M0-WYNIKI.md's own
 /// "single-producer reported separately as the latency ceiling" framing
 /// (M0's coordinator redefinition of P1, see that file's final verdict
 /// section). Measured under BOTH of owner decision B's durability classes
 /// (topic name suffixed with the class so each gets its own topic/
 /// partition): `Standard` (`FsyncInterval{ms:50}` in this bench's default-
-/// Prod environment — the new headline number for a default topic) and
-/// `Critical` (`FsyncBatchFull` — unchanged durability-first reference).
+/// Prod environment - the new headline number for a default topic) and
+/// `Critical` (`FsyncBatchFull` - unchanged durability-first reference).
 /// `measure` lets a caller reduce the sample count for a variant that is
 /// only a cross-check, not the headline (see `gate_p1`).
 fn p1_single_producer(
@@ -251,9 +251,9 @@ fn p1_single_producer(
     (msg_s, mib_s, report, durability)
 }
 
-/// Bare-engine equivalent of `p1_single_producer` — same record/batch shape,
+/// Bare-engine equivalent of `p1_single_producer` - same record/batch shape,
 /// same durability, `tentaflow_bus::Partition::append_batch` directly, NO
-/// `BusService` in the loop at all — quantifies exactly what the service
+/// `BusService` in the loop at all - quantifies exactly what the service
 /// layer (authz, quota, per-record header stamping, topic-config cache
 /// lookup) costs on top of M0's own engine number, in this SAME process
 /// (same machine state, same moment) rather than trusting a stale M0
@@ -316,9 +316,9 @@ struct MultiProducerShape {
 }
 
 /// Runs `shape.producers` threads concurrently publishing to `topic`
-/// (`partition`: `Some(p)` pins the WHOLE run to one partition — group
+/// (`partition`: `Some(p)` pins the WHOLE run to one partition - group
 /// commit; `None` lets each record's independent key hash across every
-/// partition the topic has — parallel, uncontended writers). Returns
+/// partition the topic has - parallel, uncontended writers). Returns
 /// aggregate msg/s, MiB/s (from `partition_stats`, summed per touched
 /// partition), and merged per-append p50/p99.
 fn run_multi_producer(
@@ -388,8 +388,8 @@ fn run_multi_producer(
 
 /// `DurabilityPolicy` -> matching raw `tentaflow_bus::Durability` for the
 /// engine-only comparisons below (`FsyncBatch` never appears here post-
-/// decision-B — only `Critical`'s `FsyncBatchFull` and `Standard`'s
-/// `FsyncInterval` do — but it is handled for completeness/robustness
+/// decision-B - only `Critical`'s `FsyncBatchFull` and `Standard`'s
+/// `FsyncInterval` do - but it is handled for completeness/robustness
 /// against a future class resolving to it).
 fn engine_durability_for(durability: topics::DurabilityPolicy) -> tentaflow_bus::Durability {
     match durability {
@@ -408,7 +408,7 @@ fn engine_durability_for(durability: topics::DurabilityPolicy) -> tentaflow_bus:
 /// this session exists to establish; `Critical`/`FsyncBatchFull` is an
 /// unchanged reference already characterized at full sample count in the
 /// "Po decyzji B" section's predecessor (the original M1 run, `fsync_batch`
-/// which measures ~equal to `fsync_batch_full` on this disk) — a reduced
+/// which measures ~equal to `fsync_batch_full` on this disk) - a reduced
 /// sample here is a cross-check that decision B did not move it, not a
 /// fresh characterization from scratch.
 fn p1_classes() -> [(topics::DurabilityClass, usize); 2] {
@@ -468,7 +468,7 @@ fn gate_p1(_c: &mut Criterion) {
         );
     }
 
-    // -- 8 producers / 1 partition, explicit target — group commit ------
+    // -- 8 producers / 1 partition, explicit target - group commit ------
     // (both classes), plus its engine-only equivalent + service-layer
     // overhead, same process, per class.
     for (class, per_thread) in p1_classes() {
@@ -577,13 +577,13 @@ fn gate_p1(_c: &mut Criterion) {
 }
 
 // =============================================================================
-// P5 — p99 publish -> ACK, single 1 KiB x ~1000-record batch
+// P5 - p99 publish -> ACK, single 1 KiB x ~1000-record batch
 // (PLAN §5.2 P5: <= 5 ms; M1 stretch column <= 3 ms)
 //
 // Owner decision B REDEFINES P5's scope: a `Standard`-class topic's ACK
 // returns as soon as the write lands, not after any fsync (`FsyncInterval`,
 // see the module doc's DECISION B block), so "publish->ACK, dominated by
-// one batch's fsync" no longer describes what a default topic pays — only
+// one batch's fsync" no longer describes what a default topic pays - only
 // a `Critical`-class topic still blocks its ACK on `FsyncBatchFull`. P5
 // below therefore measures `Critical` ONLY; `Standard`'s end-to-end
 // producer-to-consumer number is P4's `standard` variant instead.
@@ -627,23 +627,23 @@ fn gate_p5(_c: &mut Criterion) {
 }
 
 // =============================================================================
-// P4 — p99 publish -> consume, 1 node, 1 KiB, ~1 ms linger
+// P4 - p99 publish -> consume, 1 node, 1 KiB, ~1 ms linger
 // (PLAN §5.2 P4: <= 3 ms; M1 stretch column <= 2 ms)
 // =============================================================================
 
 /// Producer publishes a small batch every ~1 ms (the "linger" window);
 /// consumer polls in a tight `fetch` loop with a small `max_wait_ms`.
 /// Per-record end-to-end latency is `fetch_wall_clock_ms - record.
-/// timestamp_ms` — MILLISECOND resolution (the only clock `PublishRecord::
+/// timestamp_ms` - MILLISECOND resolution (the only clock `PublishRecord::
 /// timestamp_ms`/`FetchedRecordMeta::timestamp_ms` carry), so individual
 /// samples are quantized to whole milliseconds even though the true latency
 /// is finer-grained; with a target this close to the quantization step
 /// (<=2-3 ms), p50/p99 read off this data are directionally correct but
-/// carry roughly +-1 ms of measurement noise — stated explicitly here and
+/// carry roughly +-1 ms of measurement noise - stated explicitly here and
 /// in the report rather than presented as more precise than the instrument
 /// actually is.
 ///
-/// Exactly one of `durability`/`durability_class` should be `Some` — mirrors
+/// Exactly one of `durability`/`durability_class` should be `Some` - mirrors
 /// `TopicOptions`' own "explicit policy wins over class" rule (owner
 /// decision B) so a caller can exercise either the advanced override (`os`/
 /// `fsync_batch`, this gate's pre-decision-B variants, kept for comparison)
@@ -722,7 +722,7 @@ fn gate_p4(_c: &mut Criterion) {
     // is also the closest single-fsync-per-batch-less proxy for how
     // `standard`/`fsync_interval` should behave BETWEEN its periodic
     // background fsyncs. `standard`: owner decision B's new default path
-    // — every topic that leaves `durability`/`durability_class` unset now
+    // - every topic that leaves `durability`/`durability_class` unset now
     // resolves to this.
     for (label, topic_suffix, durability, durability_class) in [
         ("os", "os", Some(topics::DurabilityPolicy::Os), None),
@@ -753,7 +753,7 @@ fn gate_p4(_c: &mut Criterion) {
 }
 
 // =============================================================================
-// P10 — retry/DLQ overhead at 0.1% failure rate vs P1 group commit
+// P10 - retry/DLQ overhead at 0.1% failure rate vs P1 group commit
 // (PLAN §5.2 P10: <= 5% throughput drop vs P1)
 //
 // Owner decision B changes what this gate's "baseline"/"degraded" durability
@@ -796,11 +796,11 @@ fn run_p10_pair(
 
     // Degraded: same producer shape, PLUS a consumer that fails ~0.1% of
     // records via `note_delivery_failure` with `max_delivery_attempts = 1`
-    // (so a single failure sends straight to `__dlq.<topic>` — no retry
+    // (so a single failure sends straight to `__dlq.<topic>` - no retry
     // delay diluting the signal). The DLQ topic is auto-created on first
     // failure via `dlq::dlq_topic_options`, which ALWAYS assigns
     // `FsyncInterval{ms: STANDARD_FSYNC_INTERVAL_MS}` regardless of
-    // `main_class` (owner decision B) — any throughput drop this shows is
+    // `main_class` (owner decision B) - any throughput drop this shows is
     // real physical fsync/write contention on this disk between the main
     // and DLQ partitions, not a shared lock between the two topics.
     let topic_degraded = format!("p10-degraded-{label}");
@@ -895,7 +895,7 @@ fn gate_p10(_c: &mut Criterion) {
     let world = bench_world("p10");
 
     // Standard: main topic AND its DLQ both resolve to FsyncInterval{ms:50}
-    // — the DLQ always does; the main topic does here because Standard is
+    // - the DLQ always does; the main topic does here because Standard is
     // now the platform DEFAULT (owner decision B). This is the headline
     // number: "the service now forces" this shape by default.
     run_p10_pair(
@@ -925,9 +925,9 @@ fn gate_p10(_c: &mut Criterion) {
 }
 
 // =============================================================================
-// P13 — retention sweep wall time vs segment count (PLAN §5.2 P13: <= 2 s,
+// P13 - retention sweep wall time vs segment count (PLAN §5.2 P13: <= 2 s,
 // O(segments) not O(bytes); M0-WYNIKI notes 256 MiB is the smallest segment
-// size `BusService::partition_handle` uses — `RollPolicy` is not exposed
+// size `BusService::partition_handle` uses - `RollPolicy` is not exposed
 // through `TopicOptions`, so 256 MiB is also the ONLY size reachable through
 // the public service API, matching this gate's own brief.)
 // =============================================================================
@@ -984,7 +984,7 @@ fn run_p13(world: &support::BenchWorld, topic: &str, target_bytes: u64) {
                 durability: Some(topics::DurabilityPolicy::Os),
                 compression: Some(topics::CompressionPolicy::None),
                 // `retention_ms` cannot go below `MIN_RETENTION_MS` (1 hour,
-                // PLAN §7.1 range table) — age alone can never expire
+                // PLAN §7.1 range table) - age alone can never expire
                 // anything written moments ago in the same process, so this
                 // gate expires purely on the BYTES side: setting
                 // `retention_bytes_per_partition` to its allowed MINIMUM (64
@@ -1030,10 +1030,10 @@ fn run_p13(world: &support::BenchWorld, topic: &str, target_bytes: u64) {
 fn gate_p13(_c: &mut Criterion) {
     let world = bench_world("p13");
     // Two data points at the SAME fixed 256 MiB segment size (not
-    // independently variable through the public API — see this gate's
+    // independently variable through the public API - see this gate's
     // module doc) so the comparison isolates segment COUNT, not segment
     // size: ~2 sealed segments, then ~4x that (~8 sealed segments). Neither
-    // reaches PLAN's literal 10 GiB (40 segments at 256 MiB) — see
+    // reaches PLAN's literal 10 GiB (40 segments at 256 MiB) - see
     // M1-WYNIKI.md for the extrapolation and the architectural argument
     // (`bus/retention.rs`'s own module doc: "delete WHOLE closed segments,
     // unlink = O(1) per segment, independent of record count") for why this
@@ -1045,14 +1045,14 @@ fn gate_p13(_c: &mut Criterion) {
     // `P13-never-at-full-scale`): the plan's literal target is 10 GiB, but
     // forcing every default run (CI included) through a full 10 GiB
     // write+sweep would multiply this gate's wall time for no gain on a
-    // shared host — the write phase alone is the dominant cost, and it
+    // shared host - the write phase alone is the dominant cost, and it
     // scales linearly with target size regardless of what the sweep does.
     // `TENTABUS_P13_TARGET_GIB` opts a local run into an arbitrary scale,
     // including the literal 10 GiB target, without changing the default
     // fast path above:
     //   TENTABUS_P13_TARGET_GIB=10 cargo bench --bench bus_path -- gate_p13
     //
-    // Measured 2026-09-22 (release-fast, this machine, `=3`) — three points
+    // Measured 2026-09-22 (release-fast, this machine, `=3`) - three points
     // now, where M1-WYNIKI.md only ever had two:
     //     512 MiB ->  1 segment  swept in  11.43 ms (11.43 ms/segment)
     //   2 048 MiB ->  7 segments swept in  99.40 ms (14.20 ms/segment)
@@ -1060,7 +1060,7 @@ fn gate_p13(_c: &mut Criterion) {
     // Per-SEGMENT cost is flat across a 6x range of total bytes, which is
     // the O(segments)-not-O(bytes) claim measured rather than argued. At
     // 256 MiB/segment the literal 10 GiB target is 40 segments, i.e.
-    // ~0.56 s at the measured ~14 ms/segment — still well inside the 2 s
+    // ~0.56 s at the measured ~14 ms/segment - still well inside the 2 s
     // gate. The full 10 GiB pass itself remains unrun here purely for wall
     // time (the WRITE phase dominates: 8.22 s for 3 GiB scales to ~27 s).
     if let Ok(gib_str) = std::env::var("TENTABUS_P13_TARGET_GIB") {

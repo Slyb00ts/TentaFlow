@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================================
-# File: scripts/soak/seed_cameras.py — install 4 FakeFile cameras for soak run
+# File: scripts/soak/seed_cameras.py - install 4 FakeFile cameras for soak run
 # ============================================================================
 #
 # Status: PLACEHOLDER. The dashboard uses a custom binary WebSocket protocol

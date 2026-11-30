@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-whisper: Whisper STT engine (encoder-decoder over FORGE kernels) =====
+# ===== File: Cargo.toml - forge-whisper: Whisper STT engine (encoder-decoder over FORGE kernels) =====
 [package]
 name = "forge-whisper"
 version.workspace = true

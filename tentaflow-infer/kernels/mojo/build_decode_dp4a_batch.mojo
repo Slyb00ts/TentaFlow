@@ -1,4 +1,4 @@
-# ===== File: build_decode_dp4a_batch.mojo — isolated AOT build of the small-batch dp4a GEMV kernels =====
+# ===== File: build_decode_dp4a_batch.mojo - isolated AOT build of the small-batch dp4a GEMV kernels =====
 # Usage: cd kernels/mojo && pixi run mojo build_decode_dp4a_batch.mojo
 # Emits build/<arch>/gemv_q{4,6}_k_dp4a_batch_b{2,4,8,16}.ptx retargeted to
 # sm_80 (dp4a needs sm_61+, no fp8/nvfp4 instructions involved).

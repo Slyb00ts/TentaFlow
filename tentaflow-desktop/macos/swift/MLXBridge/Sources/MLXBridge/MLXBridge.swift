@@ -9,7 +9,7 @@
 //         MLXBridge_generate
 //         MLXBridge_modelInfo
 //       Plus akcesor `MLXBridge_getContext` zwracajacy pointer na singleton
-//       silnika — Rust przekazuje go jako `context` do callbackow.
+//       silnika - Rust przekazuje go jako `context` do callbackow.
 //
 //       The engine keeps several LLMs resident, keyed by model directory:
 //       load adds one, unload releases one, and generate/modelInfo name the
@@ -25,11 +25,11 @@ import MLXLLM
 import MLXLMCommon
 import Tokenizers
 
-/// Silnik MLX na macOS — singleton zarzadzajacy modelem MLX i FFI callbacks.
+/// Silnik MLX na macOS - singleton zarzadzajacy modelem MLX i FFI callbacks.
 /// @unchecked Sendable: dostep z watkow FFI Rusta jest serializowany przez
 /// DispatchSemaphore w kazdej metodzie (Swift 6 nie widzi tego sam).
 public final class MLXBridgeEngine: @unchecked Sendable {
-    /// Globalny singleton — Swift gwarantuje thread-safe lazy init.
+    /// Globalny singleton - Swift gwarantuje thread-safe lazy init.
     public static let shared = MLXBridgeEngine()
 
     /// One resident LLM. `weightBytes` is what loading it added to MLX's
@@ -145,19 +145,19 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     private let generationLock = NSLock()
     private let promptCaches = PromptCacheStore()
 
-    /// Kontener modelu embeddingow (osobny od LLM — moga wspolistniec).
+    /// Kontener modelu embeddingow (osobny od LLM - moga wspolistniec).
     /// Ladowany przez `loadModel` gdy katalog ma `1_Pooling/config.json`
     /// (sentence-transformers, np. jina-embeddings-v5 / Qwen3-Embedding).
     private var embedderContainer: EmbedderModelContainer?
     private var embedderModelPath: String?
 
-    /// Kontener rerankera — ODDZIELNY od embeddera. Embedder (jina-embed-mlx)
+    /// Kontener rerankera - ODDZIELNY od embeddera. Embedder (jina-embed-mlx)
     /// i reranker (jina-reranker-v3-mlx) sa osobnymi embedded serwisami i oba
     /// wchodza przez `loadEmbedder`; dziela jeden `MLXBridgeEngine`, wiec musza
     /// trzymac wlasne kontenery/sciezki, inaczej zdeployowany drugi nadpisuje
     /// pierwszy. Backbone Qwen3 rerankera (bez projektora) laduje sie tutaj.
     private var rerankerContainer: EmbedderModelContainer?
-    /// Oryginalny katalog modelu rerankera (z `projector.safetensors`) — zrodlo
+    /// Oryginalny katalog modelu rerankera (z `projector.safetensors`) - zrodlo
     /// dla `RerankEngine.loadProjector`, niezalezne od `modelPath` embeddera.
     private var rerankerModelPath: String?
 
@@ -165,12 +165,12 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     /// lazy-ladowane z `projector.safetensors` przy pierwszym `rerank`. Model
     /// Qwen3 rerankera zyje w `rerankerContainer`.
     private var rerankProjector: (MLXArray, MLXArray)?
-    /// Katalog, z ktorego zaladowano `rerankProjector` — pozwala wykryc zmiane
+    /// Katalog, z ktorego zaladowano `rerankProjector` - pozwala wykryc zmiane
     /// modelu i przeladowac projector.
     private var rerankModelDir: String?
 
     private init() {
-        // Limit cache GPU — wystarczy duzo dla M-series, ale nie bezgranicznie.
+        // Limit cache GPU - wystarczy duzo dla M-series, ale nie bezgranicznie.
         // 256 MB dziala dobrze dla modeli 4-7B 4-bit; wieksze modele beda
         // korzystac z system memory through unified memory architecture.
         MLX.GPU.set(cacheLimit: 256 * 1024 * 1024)
@@ -186,7 +186,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
             return false
         }
 
-        // Sentence-transformers (embeddingi) maja `1_Pooling/config.json` —
+        // Sentence-transformers (embeddingi) maja `1_Pooling/config.json` -
         // wtedy ladujemy przez EmbedderModelFactory zamiast LLMModelFactory.
         let poolingConfig = url.appending(components: "1_Pooling", "config.json")
         if FileManager.default.fileExists(atPath: poolingConfig.path) {
@@ -232,8 +232,8 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         return success
     }
 
-    /// Releases the model loaded from `path` — an LLM, the embedder or the
-    /// reranker — and leaves every other resident model untouched.
+    /// Releases the model loaded from `path` - an LLM, the embedder or the
+    /// reranker - and leaves every other resident model untouched.
     public func unloadModel(path: String) {
         print("[MLXBridge] Wyladowywanie modelu: \(path)")
         promptCaches.drop(model: path)
@@ -274,7 +274,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
     /// Synchroniczne (blokuje watek wolajacy), jak loadModel.
     ///
     /// A reranker directory (jina-reranker-v3-mlx) additionally ships
-    /// `projector.safetensors` — the reranker head, NOT part of the Qwen3
+    /// `projector.safetensors` - the reranker head, NOT part of the Qwen3
     /// backbone. `EmbedderModelFactory` -> `loadWeights` globs EVERY
     /// `*.safetensors` in the directory and applies them with `verify: [.all]`,
     /// so the projector's `linear1/linear2` keys land on Qwen3Model and blow up
@@ -302,7 +302,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                 let filtered = try makeProjectorFreeMirror(of: url)
                 loadURL = filtered
                 scratchDir = filtered
-                print("[MLXBridge] Wykryto reranker (projector.safetensors) — ladowanie backbone bez projektora")
+                print("[MLXBridge] Wykryto reranker (projector.safetensors) - ladowanie backbone bez projektora")
             } catch {
                 print("[MLXBridge] Blad przygotowania katalogu bez projektora: \(error)")
                 return false
@@ -376,7 +376,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
 
     /// Liczy embedding dla jednego tekstu. Zwraca wektor floatow albo nil.
     /// Pooling (mean/last/cls) i L2-normalizacja sa wyznaczane z 1_Pooling
-    /// config modelu — dla jina-embeddings-v5 to last-token + normalize.
+    /// config modelu - dla jina-embeddings-v5 to last-token + normalize.
     public func embed(text: String) -> [Float]? {
         guard let container = embedderContainer else {
             print("[MLXBridge] Brak zaladowanego modelu embeddingow")
@@ -499,7 +499,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
         // Limit pamieci MLX z relaxed:true: pozwala MLX zwalniac cache/eviction
         // zamiast wywalac caly proces (natywny abort/trap) przy przekroczeniu
         // budzetu. Przy wspolrezydencji wielu modeli MLX (np. whisper STT + LLM)
-        // suma wag + KV moze przekroczyc budzet — relaxed:false ubilby proces.
+        // suma wag + KV moze przekroczyc budzet - relaxed:false ubilby proces.
         // Budzet egzekwuje czysto miekki straznik snapshotu w callbacku tokenow
         // (zwraca .stop -> kod -10), wiec nie potrzebujemy twardego trapa.
         //
@@ -578,13 +578,13 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                     // call; past it the model would write the tool's answer itself.
                     let stopStrings = ["<|im_end|>", "<|endoftext|>", "</s>", "<turn|>", "<|tool_response>"]
 
-                    // Flaga OOM w scope `perform` (jak `lastOutput`) — unika
+                    // Flaga OOM w scope `perform` (jak `lastOutput`) - unika
                     // mutacji zmiennej func-scope w @Sendable token-closure.
                     var lastOutput = ""
                     let startsInReasoning = outputRules.opensReasoning(prompt: prompt)
                     var memExceeded = false
                     // Licznik wygenerowanych tokenow (perform-scope, jak lastOutput)
-                    // — mutowany w @Sendable token-closure, zwracany na koncu.
+                    // - mutowany w @Sendable token-closure, zwracany na koncu.
                     var genCount = 0
                     let sampler = RecordingSampler(base: parameters.sampler())
                     let processor: LogitProcessor? =
@@ -606,7 +606,7 @@ public final class MLXBridgeEngine: @unchecked Sendable {
                                 return .stop
                             }
                         }
-                        // Inkrementalny dekod — emituj tylko nowy fragment.
+                        // Inkrementalny dekod - emituj tylko nowy fragment.
                         let fullText = outputRules.answer(
                             in: context.tokenizer.decode(tokenIds: tokens),
                             startsInReasoning: startsInReasoning)
@@ -795,12 +795,12 @@ private final class PromptCacheStore: @unchecked Sendable {
     }
 }
 
-/// Sygnalizuje, ze sam prompt nie miesci sie w limicie kontekstu — mapowane na
+/// Sygnalizuje, ze sam prompt nie miesci sie w limicie kontekstu - mapowane na
 /// kod -10 (brak pamieci) przez @_cdecl, zeby Rust dal czysty komunikat.
 private struct MLXContextBudgetExceeded: Error {}
 
 // =============================================================================
-// C-ABI exports — Rust uzywa ich przez FFI w tentaflow_register_mlx_swift.
+// C-ABI exports - Rust uzywa ich przez FFI w tentaflow_register_mlx_swift.
 // Sygnatury MUSZA pasowac dokladnie do typow w
 // tentaflow-core/src/inference/mlx_swift_bridge.rs.
 // =============================================================================
@@ -891,7 +891,7 @@ public func MLXBridge_modelInfo(
           let ctx = context else { return nil }
     let engine = Unmanaged<MLXBridgeEngine>.fromOpaque(ctx).takeUnretainedValue()
     guard let json = engine.modelInfo(path: path) else { return nil }
-    // strdup() alokuje przez malloc — Rust zwolni przez libc free().
+    // strdup() alokuje przez malloc - Rust zwolni przez libc free().
     return strdup(json)
 }
 

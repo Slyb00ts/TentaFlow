@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/protobuf.rs — Protocol Buffers schemas (F4 B2)
+// File: bus/schema_registry/protobuf.rs - Protocol Buffers schemas (F4 B2)
 // =============================================================================
 // SUM/tentabus/PLAN-F4-REST.md §B.2. The pure-Rust `.proto` parser of
 // `protobuf-parse` (no `protoc`) reads the SCHEMA; everything that touches
@@ -144,7 +144,7 @@
 // check allows `MAX_DERIVED_TEXT_BYTES`.
 //
 // Violation messages are PATH + CONSTRAINT only (path = field names from the
-// designated message, `<root>` for the message itself) — never a payload
+// designated message, `<root>` for the message itself) - never a payload
 // value; they reach audit rows, warn logs and DLQ headers.
 // =============================================================================
 
@@ -1893,7 +1893,7 @@ pub(super) static PROTOBUF_OPS: ProtobufOps = ProtobufOps;
 // finds where every top-level occurrence starts and ends (a field the schema
 // does not declare is walked for its framing and is never kept: the
 // sub-schema cannot name it), and a kept occurrence is copied byte for byte,
-// in its original order — a repeated field keeps all its occurrences, a
+// in its original order - a repeated field keeps all its occurrences, a
 // nested message is not touched. The result is what `derive_subschema`
 // describes: the designated message with only the kept fields.
 

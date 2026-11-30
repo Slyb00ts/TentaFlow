@@ -71,7 +71,7 @@ const STEPS = [
 ];
 
 // Cluster deploy runs across the whole cluster, so there is no single deploy
-// method, GPU picker or per-container runtime — those steps are node-only. The
+// method, GPU picker or per-container runtime - those steps are node-only. The
 // cluster-config step is the mirror image (cluster-only).
 function shouldSkipMethodStep() { return selection.isCluster; }
 function shouldSkipRuntimeStep() { return selection.isCluster; }
@@ -83,12 +83,12 @@ let advancedRecommendation = null;
 let advancedRecommendDebounceTimer = null;
 
 // Cache `model_spec` (num_layers, num_kv_heads, head_dim, dtype) z pierwszego
-// fetchu — pomocniczy kontekst dla readoutow (np. dtype wag). Pamiec KV NIE
+// fetchu - pomocniczy kontekst dla readoutow (np. dtype wag). Pamiec KV NIE
 // jest juz liczona client-side: model puli vLLM (KRYT-1) i osobne K/V llama.cpp
 // liczy backend, a wizard pokazuje `vram_estimate.kv_pool_gb`/`pool_tokens`.
 let cachedModelSpec = null;
 
-// Poprzedni stan "at_limit" — gdy zmienia sie z false->true, dodajemy
+// Poprzedni stan "at_limit" - gdy zmienia sie z false->true, dodajemy
 // klase pulse na adv-pill zeby user zauwazyl ze jest na granicy.
 let prevAtLimit = false;
 let deployInFlight = false;
@@ -160,7 +160,7 @@ export async function openDeployWizard(engineId, opts = {}) {
     // Pusty na start; render czyta default z manifestu gdy brak wpisu.
     genericParams: {},
     // Advanced (vLLM Auto-tuned) - wartosci uzywane do build vllm_args.
-    // `lockedParam` = ostatnio dotkniety przez usera slider/chip — backend
+    // `lockedParam` = ostatnio dotkniety przez usera slider/chip - backend
     // dostaje `lock_<param>: true` tylko dla niego, reszte parametrow
     // dopasowuje sam (auto-fit).
     advanced: {
@@ -171,7 +171,7 @@ export async function openDeployWizard(engineId, opts = {}) {
       max_num_seqs: null,
       kv_cache_dtype: 'auto',
       // llama.cpp: osobny typ V cache (None = rowny K). vLLM/MLX nie maja
-      // osobnego V — uzywaja samego `kv_cache_dtype`.
+      // osobnego V - uzywaja samego `kv_cache_dtype`.
       kv_cache_dtype_v: null,
       // vLLM: opcjonalny `--max-num-batched-tokens` (driver szczytu aktywacji).
       max_num_batched_tokens: 8192,
@@ -191,7 +191,7 @@ export async function openDeployWizard(engineId, opts = {}) {
       extra_args: '',
       // MLX-only: budzet pamieci (MB) dla Apple unified memory. Backend liczy
       // realny `pool_tokens` (engine='mlx') z tego budzetu + wybranych kv-bits.
-      // Default 16 GB — 8 GB jest mniejsze niz wagi modelu 7B+, wiec wizard
+      // Default 16 GB - 8 GB jest mniejsze niz wagi modelu 7B+, wiec wizard
       // otwieralby sie w permanentnym overflow. User moze zwiekszyc.
       mlx_max_memory_mb: MLX_DEFAULT_MEMORY_MB,
       // MLX kv-bits: 'none' | '8' | '4'. Mapowane na request `kv_cache_dtype`
@@ -203,7 +203,7 @@ export async function openDeployWizard(engineId, opts = {}) {
       lockedParam: null,           // 'max_model_len' | 'max_num_seqs' | 'tensor_parallel' | 'gpu_memory_utilization' | null
       // Speculative decoding via vLLM `--speculative-config`. Pre-fillsuje
       // sie z presetu (model_preset.speculator_*) jezeli wybrany preset go
-      // ma — patrz `applySpeculatorPreset()`.
+      // ma - patrz `applySpeculatorPreset()`.
       speculative: {
         enabled: false,
         model: '',         // HF repo, np. 'RedHatAI/gemma-4-31B-it-speculator.dflash'
@@ -237,7 +237,7 @@ export async function openDeployWizard(engineId, opts = {}) {
     // Cluster deploy is tensor-parallel: the model is sharded across EVERY GPU
     // of EVERY member (TP = members × gpusPerNode). Pick a representative member
     // that the mesh reports with GPUs so the calculator can read a per-GPU VRAM
-    // and derive gpusPerNode from real hardware — TP must be known already in the
+    // and derive gpusPerNode from real hardware - TP must be known already in the
     // Advanced step, which runs before cluster-config.
     selection.clusterMembers = await fetchClusterMembers(selection.clusterId);
     const memberIds = selection.clusterMembers.map((m) => m.nodeId).filter(Boolean);
@@ -277,7 +277,7 @@ export async function openDeployWizard(engineId, opts = {}) {
     if (rec) {
       selection.modelPresetId = rec.id;
       applySpeculatorPreset(rec);
-      // Domyslny wariant kwantyzacji (gdy preset go ma) — repo wariantu jako
+      // Domyslny wariant kwantyzacji (gdy preset go ma) - repo wariantu jako
       // model_repo (wygrywa nad preset.repo w backendzie).
       const dv = defaultQuantVariant(rec);
       selection.quantVariant = dv ? dv.quantization : null;
@@ -296,7 +296,7 @@ export async function openDeployWizard(engineId, opts = {}) {
 }
 
 /// Pre-fillsuje pola Speculative Decoding z `model_preset.speculator_*`.
-/// Wywolywane przy starcie wizardu i przy zmianie presetu — gdy preset NIE
+/// Wywolywane przy starcie wizardu i przy zmianie presetu - gdy preset NIE
 /// ma sparowanego speculatora, panel zostaje resetowany do disabled (zeby
 /// stary speculator z poprzedniego presetu nie wyciekal).
 function applySpeculatorPreset(preset) {
@@ -305,7 +305,7 @@ function applySpeculatorPreset(preset) {
     sp.model = preset.speculator_repo;
     sp.method = preset.speculator_method || 'dflash';
     sp.num_tokens = preset.speculator_num_tokens || 8;
-    // Featured presety to gotowe, turnkey bloczki (np. Bielik NVFP4 + draft) —
+    // Featured presety to gotowe, turnkey bloczki (np. Bielik NVFP4 + draft) -
     // speculative wlacza sie automatycznie, zeby deploy nie wymagal recznego
     // toggle. Zwykle (nie-featured) presety ze sparowanym draftem zostaja
     // user-opt-in jak dotad.
@@ -316,7 +316,7 @@ function applySpeculatorPreset(preset) {
     sp.method = 'dflash';
     sp.num_tokens = 8;
   }
-  // Quantization presetu — self-quant (vllm.quantize, np. NVFP4) ma priorytet
+  // Quantization presetu - self-quant (vllm.quantize, np. NVFP4) ma priorytet
   // nad statyczna etykieta `quantization`. Bez tego kalkulator liczyl wagi w
   // dtype zrodla (BF16) i odrzucal NVFP4-owy model na GPU ktory by go zmiescil.
   const presetQuant = (preset && preset.vllm && preset.vllm.quantize)
@@ -344,7 +344,7 @@ async function fetchNodes() {
   try {
     const resp = await ApiBinary.list('meshNodeListRequest', { arrayKey: 'nodes' });
     if (Array.isArray(resp) && resp.length > 0) {
-      // MeshNodeInfo proto nie ma pola `isTrusted` — backend zwraca tylko
+      // MeshNodeInfo proto nie ma pola `isTrusted` - backend zwraca tylko
       // `source` ("local"|"trusted"|"discovered"). Dlatego filtrujemy po
       // isLocal + source==="trusted", inaczej paired peery wypadaja z
       // listy i wizard pokazuje tylko lokalny node.
@@ -356,7 +356,7 @@ async function fetchNodes() {
   return [];
 }
 
-/// Cluster members for a cluster deploy — reduced to `{ nodeId, hostname }`.
+/// Cluster members for a cluster deploy - reduced to `{ nodeId, hostname }`.
 async function fetchClusterMembers(clusterId) {
   if (!clusterId) return [];
   try {
@@ -505,7 +505,7 @@ function renderStepBody() {
 // vision/image-gen) maja stalsze konfiguracje i nie maja kalkulatora VRAM.
 /// Manifest [[parameter]] list for engines outside the vLLM/MLX families
 /// (generated manifest serializes them under the singular key `parameter`).
-/// Drives a generic Advanced step (enum/int/float/bool/string) — ds4 uses this
+/// Drives a generic Advanced step (enum/int/float/bool/string) - ds4 uses this
 /// for backend / ctx / SSD streaming / MTP knobs.
 function manifestParams() {
   const p = engineEntry?.parameter;
@@ -517,7 +517,7 @@ function manifestParams() {
 const ADV_CALC_ENGINES = ['vllm', 'vllm-spark', 'sglang', 'sglang-glm53', 'llama-cpp', 'tensorrt-llm', 'mlx'];
 
 // vLLM-backed engines (embed / rerank / VL pooling models) carry backend="vllm"
-// in the manifest — they get the SAME VRAM calculator + gpu_memory_utilization
+// in the manifest - they get the SAME VRAM calculator + gpu_memory_utilization
 // slider as the named vLLM engines, without a second hand-maintained id list.
 function isAdvCalcEngine(id) {
   return ADV_CALC_ENGINES.includes(id) || engineEntry?.engine?.backend === 'vllm';
@@ -545,7 +545,7 @@ function shouldSkipAdvancedStep() {
   if (!isAdvCalcEngine(id)) return true;
   // Bez wybranego modelu nie ma jak liczyc VRAM/KV
   if (!selection.modelRepo && !selection.modelPresetId) return true;
-  // Bez wybranych GPU tez nie — ale MLX nie ma dyskretnego GPU (unified memory),
+  // Bez wybranych GPU tez nie - ale MLX nie ma dyskretnego GPU (unified memory),
   // tam krok dziala z samego budzetu pamieci.
   if (id !== 'mlx' && selection.gpuSelectMode === 'none') return true;
   return false;
@@ -606,7 +606,7 @@ function renderStepMethod() {
 
   // OpenAI / Gemini support BOTH a pay-per-token API key and an OAuth
   // subscription (ChatGPT plan / Google AI), so their single "external" method
-  // splits into two tiles — like Docker/Native are separate tiles.
+  // splits into two tiles - like Docker/Native are separate tiles.
   const cards = availableMethods.flatMap((m) => {
     if (m === 'external' && subscriptionSupportedEngine()) {
       return [renderMethodCard('external', 'api'), renderMethodCard('external', 'subscription')];
@@ -644,7 +644,7 @@ function renderStepMethod() {
 function renderStepModel() {
   const presets = presetsForSelectedNode();
   const hasPresets = presets.length > 0;
-  // Camera-CV bundle engines pull fixed weights, not HF repos — their second
+  // Camera-CV bundle engines pull fixed weights, not HF repos - their second
   // source is "Custom": another TentaFlow instance's /models manifest + API key.
   const cameraCv = isCameraCvEngine();
 
@@ -696,7 +696,7 @@ function renderCustomBundleSource() {
         hint="${escapeAttr(I18n.t('wizard.customBundleApiKeyHint'))}"></tf-input>
     </div>
     <div class="form-group">
-      <tf-button id="edw-bundle-preview" variant="ghost" icon="search">${escapeHtml(I18n.t('wizard.customBundlePreview') || 'Sprawdź manifest')}</tf-button>
+      <tf-button id="edw-bundle-preview" variant="ghost" icon="search">${escapeHtml(I18n.t('wizard.customBundlePreview'))}</tf-button>
     </div>
     <div id="edw-bundle-preview-result"></div>
   `;
@@ -730,19 +730,19 @@ function renderBundlePreview(container) {
       <div class="model-item selected">
         <div class="model-item-main">
           <div class="model-item-name">${escapeHtml(m.modelName)}</div>
-          <div class="model-item-info">${escapeHtml(m.op || '')} · ${classes} ${escapeHtml(I18n.t('wizard.customBundleClasses') || 'klas')}</div>
+          <div class="model-item-info">${escapeHtml(m.op || '')} · ${classes} ${escapeHtml(I18n.t('wizard.customBundleClasses'))}</div>
         </div>
       </div>
       <div class="form-group" style="margin-top:12px;">
         <tf-input type="text" id="edw-bundle-alias"
-          label="${escapeAttr(I18n.t('wizard.customBundleAlias') || 'Alias (opcjonalnie)')}"
+          label="${escapeAttr(I18n.t('wizard.customBundleAlias'))}"
           value="${escapeAttr(selection.visionImportAlias || '')}" autocomplete="off"></tf-input>
       </div>
       <div class="form-group">
-        <tf-button id="edw-bundle-import" variant="primary" icon="download">${escapeHtml(I18n.t('wizard.customBundleImport') || 'Importuj do rejestru')}</tf-button>
+        <tf-button id="edw-bundle-import" variant="primary" icon="download">${escapeHtml(I18n.t('wizard.customBundleImport'))}</tf-button>
       </div>`;
   } else {
-    importHtml = `<p class="form-hint">${escapeHtml(I18n.t('wizard.customBundleFixedHint') || 'To bundle silnika (nie pojedynczy model rejestru) — zostanie pobrany przy wdrożeniu tego silnika.')}</p>`;
+    importHtml = `<p class="form-hint">${escapeHtml(I18n.t('wizard.customBundleFixedHint'))}</p>`;
   }
   container.innerHTML = `
     <div class="wizard-tab-content">
@@ -764,7 +764,7 @@ function renderBundlePreview(container) {
 async function previewCustomManifest() {
   const url = String(selection.visionBundleUrl || '').trim();
   const key = String(selection.visionBundleApiKey || '').trim();
-  if (!url) { toast(I18n.t('wizard.customBundleUrlInvalid') || 'Podaj URL manifestu', 'error'); return; }
+  if (!url) { toast(I18n.t('wizard.customBundleUrlInvalid'), 'error'); return; }
   customBundlePreview = null;
   customBundlePreviewError = '';
   customBundlePreviewLoading = true;
@@ -800,10 +800,10 @@ async function importCustomModel() {
       alias: selection.visionImportAlias || null,
     }, { timeoutMs: 10 * 60 * 1000 });
     if (!resp || !resp.ok) throw new Error((resp && resp.error) || 'import odrzucony');
-    toast(`${I18n.t('wizard.customBundleImported') || 'Model zaimportowany'}: ${resp.importedModelName || m.modelName}`, 'success');
+    toast(`${I18n.t('wizard.customBundleImported')}: ${resp.importedModelName || m.modelName}`, 'success');
   } catch (e) {
     if (btn) btn.removeAttribute('disabled');
-    toast(`${I18n.t('wizard.customBundleImportFailed') || 'Import nieudany'}: ${e.message || e}`, 'error');
+    toast(`${I18n.t('wizard.customBundleImportFailed')}: ${e.message || e}`, 'error');
   }
 }
 
@@ -924,7 +924,7 @@ function renderHfGgufFilesHtml() {
   }
   if (hfGgufFilesRepo !== selection.modelRepo) return '';
   if (hfGgufFiles.length === 0) {
-    return `<p class="form-hint">${escapeHtml(I18n.t('wizard.ggufNoFiles') || 'No GGUF files found in this repository.')}</p>`;
+    return `<p class="form-hint">${escapeHtml(I18n.t('wizard.ggufNoFiles'))}</p>`;
   }
   const rows = hfGgufFiles.map((file) => {
     const sel = selection.modelFile === file.path ? ' selected' : '';
@@ -942,9 +942,9 @@ function renderHfGgufFilesHtml() {
   }).join('');
   return `
     <div class="form-group" style="margin-top:12px;">
-      <label>${escapeHtml(I18n.t('wizard.ggufFileLabel') || 'GGUF file')}</label>
+      <label>${escapeHtml(I18n.t('wizard.ggufFileLabel'))}</label>
       <div class="model-list">${rows}</div>
-      <p class="form-hint">${escapeHtml(I18n.t('wizard.ggufFileHint') || 'Choose one GGUF quantization file. TentaFlow will download only this file, not the whole repository.')}</p>
+      <p class="form-hint">${escapeHtml(I18n.t('wizard.ggufFileHint'))}</p>
     </div>
   `;
 }
@@ -969,9 +969,9 @@ function isMlxEngine() {
   return engineId() === 'mlx';
 }
 
-// What one MLX device may still take is the node's FREE unified memory — on
+// What one MLX device may still take is the node's FREE unified memory - on
 // iOS what the app's jetsam limit leaves above its current footprint, not
-// physical RAM — so the default budget never exceeds it: a budget the node
+// physical RAM - so the default budget never exceeds it: a budget the node
 // cannot hold only moves the failure from the calculator to a kill while
 // loading. A GPU that reports no usage counts its whole memory as free, and a
 // full one still yields 1 MB: a budget of 0 means "no cap" to the backend.
@@ -998,7 +998,7 @@ function isVllmFamilyEngine() {
 
 // Pooling engines (embeddings / reranker) have no KV-cache pool, so their
 // resting gpu_memory_utilization default is a tight budget, not the generative
-// 0.9 — mirrors Core's `auto_gpu_memory_utilization(is_pooling)` cap.
+// 0.9 - mirrors Core's `auto_gpu_memory_utilization(is_pooling)` cap.
 function isPoolingEngine() {
   const cat = String(engineEntry?.engine?.category || '').toLowerCase();
   return cat === 'embeddings' || cat === 'reranker';
@@ -1040,7 +1040,7 @@ function getAdvancedModelName() {
 }
 
 function getAdvancedGpus() {
-  // MLX nie ma dyskretnego GPU — wysylamy REALNY budzet Apple unified memory
+  // MLX nie ma dyskretnego GPU - wysylamy REALNY budzet Apple unified memory
   // jako pojedyncze "urzadzenie". Backend (engine='mlx', estimate_mlx_vram)
   // liczy z niego pule KV bez workspace'u vLLM, wiec maly budzet nie wywala
   // juz handlera twardym BadRequest. `gpu_memory_gb_each` = budzet / 1024.
@@ -1066,7 +1066,7 @@ function getAdvancedGpus() {
 
 // Full tensor-parallel device list for a cluster deploy. TP shards the model
 // across every GPU of every member (members × gpusPerNode), so the VRAM
-// calculator must see ALL devices — not one node's GPUs. Each member contributes
+// calculator must see ALL devices - not one node's GPUs. Each member contributes
 // `gpusPerNode` devices carrying that node's per-GPU VRAM; members whose GPU
 // inventory has not yet propagated over the mesh reuse the representative node's
 // per-GPU VRAM (identical Spark hardware). Single-node deploy falls back to the
@@ -1118,7 +1118,7 @@ async function fetchVllmRecommendation(overrides = {}) {
   // Jawne pole `engine` mowi backendowi ktorym modelem fizycznym liczyc VRAM.
   // Bez niego GGUF wykrywa sie po nazwie pliku, ale jawne pole jest pewne i
   // dziala tez dla nie-GGUF modeli llama.cpp. MLX czyta config.json (NIE GGUF),
-  // ale ma wlasna fizyke unified-memory (estimate_mlx_vram) — bez engine='mlx'
+  // ale ma wlasna fizyke unified-memory (estimate_mlx_vram) - bez engine='mlx'
   // backend cicho spadalby na vLLM math i raportowal fałszywy budzet.
   if (isLlamaCppEngine()) body.engine = 'llama-cpp';
   else if (isMlxEngine()) body.engine = 'mlx';
@@ -1128,7 +1128,7 @@ async function fetchVllmRecommendation(overrides = {}) {
   if (selection.deployMethod) body.deploy_method = selection.deployMethod;
   // llama.cpp/GGUF: repo nie ma config.json, wiec backend liczy VRAM z metadanych
   // wybranego pliku .gguf. Bez sciezki pliku backend nie ma czego odczytac.
-  // Wysylamy pole tylko gdy plik jest wybrany — pusty string oznaczalby dla
+  // Wysylamy pole tylko gdy plik jest wybrany - pusty string oznaczalby dla
   // backendu "podano sciezke", a to nieprawda.
   if (isLlamaCppEngine() && selection.modelFile) {
     body.gguf_file = selection.modelFile;
@@ -1153,7 +1153,7 @@ async function fetchVllmRecommendation(overrides = {}) {
 
 // Human label of the weight storage format for the summary readouts. A
 // quantized checkpoint (AWQ / compressed-tensors / fp8 / nvfp4) still reports
-// the config `dtype` (bf16) — the calculator's detected `quantization` label is
+// the config `dtype` (bf16) - the calculator's detected `quantization` label is
 // what the weights are actually stored in, so it wins when present.
 const QUANT_LABELS = {
   awq: 'int4 (awq)',
@@ -1180,7 +1180,7 @@ function mlxKvDtypeLabel() {
   return 'none';
 }
 
-// Maksymalny kontekst per sekwencja jaki zmiesci sie w budzecie — z backendu.
+// Maksymalny kontekst per sekwencja jaki zmiesci sie w budzecie - z backendu.
 // `pool_tokens` to cala pula KV; przy N sekwencjach kontekst per sekwencja to
 // pool_tokens / N (mlx-lm dzieli pule miedzy sloty). Floor do 512.
 function mlxMaxContextFromBackend() {
@@ -1194,7 +1194,7 @@ function mlxMaxContextFromBackend() {
   return Math.max(0, Math.floor(perSeq / 512) * 512);
 }
 
-// Readout "max kontekst" — wydzielony, zeby handler inputa odswiezal tylko go
+// Readout "max kontekst" - wydzielony, zeby handler inputa odswiezal tylko go
 // (bez re-renderu calego body, co gubiloby focus na polu).
 function mlxReadoutHtml() {
   const rec = advancedRecommendation;
@@ -1214,11 +1214,11 @@ function mlxReadoutHtml() {
     <div class="adv-cell-sub">${escapeHtml(tAdv('mlx_readout_sub', {
       pool: kvPoolGb.toFixed(2),
       weights: weightsGb.toFixed(1),
-      max: maxPos ? maxPos.toLocaleString() : '—',
+      max: maxPos ? maxPos.toLocaleString() : '-',
     }))}</div>`;
 }
 
-// MLX advanced step — reuzywa ten sam krok co vLLM, ale liczy budzet pamieci +
+// MLX advanced step - reuzywa ten sam krok co vLLM, ale liczy budzet pamieci +
 // kv-bits + seqs -> max kontekst (z backendu). Single device: zadnych TP/PP,
 // zadnego gpu_memory_utilization-jako-VRAM, zadnego override kwantyzacji wag
 // (wagi wynikaja z pobranego repo mlx-community).
@@ -1328,10 +1328,10 @@ function renderStepAdvanced() {
   const gpuLabel = selection.isCluster
     ? (gpus.length > 0
       ? `Distributed tensor-parallel: ${gpus.length} GPU (${members} × ${perNode} GPU/node) · ${totalVramGb.toFixed(1)} GB · TP=${gpus.length}`
-      : '—')
+      : '-')
     : (gpus.length > 0
       ? `${gpus.length} × ${gpus[0].name} · ${totalVramGb.toFixed(1)} GB VRAM`
-      : '—');
+      : '-');
 
   const adv = selection.advanced;
   const rec = advancedRecommendation;
@@ -1357,8 +1357,8 @@ function renderStepAdvanced() {
           <div class="adv-cell-label">${escapeHtml(tk('summary_gpu'))}</div>
           <div class="adv-cell-value">${escapeHtml(gpuLabel)}</div>
           <div class="adv-cell-sub">${escapeHtml(selection.isCluster
-            ? (selection.clusterMembers.map((m) => nodeDisplayName(m.nodeId)).filter(Boolean).join(' · ') || '—')
-            : (gpus.map((g) => `GPU ${g.index}`).join(' · ') || '—'))}</div>
+            ? (selection.clusterMembers.map((m) => nodeDisplayName(m.nodeId)).filter(Boolean).join(' · ') || '-')
+            : (gpus.map((g) => `GPU ${g.index}`).join(' · ') || '-'))}</div>
         </div>
       </div>
     </div>
@@ -1366,7 +1366,7 @@ function renderStepAdvanced() {
 
   // VRAM calculator section.
   // `rec.error` to TWARDY blad pobrania/odczytu konfiguracji modelu (404
-  // config.json, parse, brak pliku .gguf) — NIE przepelnienie VRAM. Realne
+  // config.json, parse, brak pliku .gguf) - NIE przepelnienie VRAM. Realne
   // przepelnienie wraca jako poprawna odpowiedz z vram_estimate.fits_total ===
   // false i jest renderowane w renderVramCard (pill_oom + baner).
   const vramCard = isLoading
@@ -1415,7 +1415,7 @@ function renderStepAdvanced() {
   `;
 }
 
-// Free-text vLLM/SGLang flags. Both modes (auto/manual) — the text is
+// Free-text vLLM/SGLang flags. Both modes (auto/manual) - the text is
 // tokenized and appended after every generated flag, so it wins on the backend.
 function renderExtraArgsCard(adv) {
   return `
@@ -1433,9 +1433,9 @@ function renderExtraArgsCard(adv) {
   `;
 }
 
-// Speculative Decoding panel — emit `--speculative-config '{...}'` w VLLM_ARGS.
+// Speculative Decoding panel - emit `--speculative-config '{...}'` w VLLM_ARGS.
 // Pre-fillsuje sie z `model_preset.speculator_*`, ale toggle jest user-opt-in.
-// Speculative methods that draft from the target itself — no drafter repo.
+// Speculative methods that draft from the target itself - no drafter repo.
 const SPEC_METHODS_WITHOUT_MODEL = ['mtp', 'ngram'];
 
 function specMethodNeedsModel(method) {
@@ -1455,27 +1455,26 @@ function renderSpeculativeCard(adv) {
   const nativeMtpChip = nativeMtpAvailable()
     ? `<div class="adv-form-row"><tf-chip status="info" icon="zap">${escapeHtml(tk('spec_native_mtp'))}</tf-chip></div>`
     : '';
-  const tooltipPl = 'Speculative decoding (vLLM --speculative-config). Mały model-drafter predyktuje N tokenów do przodu, target verifuje równolegle. Zysk do 2× szybszy decode bez utraty jakości. Wymaga sparowanego speculatora (np. RedHatAI/...-speculator.dflash).';
   return `
     <div class="adv-section">
       <div class="adv-sec-title">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>
         Speculative Decoding
-        <span class="adv-cell-sub" style="margin-left:8px;font-weight:normal;" title="${escapeAttr(tooltipPl)}">vLLM --speculative-config</span>
+        <span class="adv-cell-sub" style="margin-left:8px;font-weight:normal;" title="${escapeAttr(tk('spec_tooltip'))}">vLLM --speculative-config</span>
       </div>
       <div class="adv-form-row">
-        <label><tf-toggle id="edw-adv-spec-enabled" ${enabled ? 'checked' : ''}></tf-toggle> <span>Włącz speculative decoding</span></label>
-        <div class="adv-hint">Drafter musi być kompatybilny z modelem (np. ten sam tokenizer / wytrenowany pod target). Brak parowania — startup vLLM zakończy się błędem.</div>
+        <label><tf-toggle id="edw-adv-spec-enabled" ${enabled ? 'checked' : ''}></tf-toggle> <span>${escapeHtml(tk('spec_enable'))}</span></label>
+        <div class="adv-hint">${escapeHtml(tk('spec_enable_hint'))}</div>
       </div>
       ${nativeMtpChip}
       <div class="adv-row-2" style="${enabled ? '' : 'display:none;'}" id="edw-adv-spec-fields">
         <div class="adv-form-row" id="edw-adv-spec-model-row" style="${needsModel ? '' : 'display:none;'}">
-          <label><span>Speculator (HF repo)</span></label>
+          <label><span>${escapeHtml(tk('spec_model_label'))}</span></label>
           <tf-input id="edw-adv-spec-model" placeholder="RedHatAI/gemma-4-31B-it-speculator.dflash" value="${escapeAttr(sp.model || '')}"></tf-input>
-          <div class="adv-hint">Repo z drafterem (sufix .dflash / .pflash / itd.).</div>
+          <div class="adv-hint">${escapeHtml(tk('spec_model_hint'))}</div>
         </div>
         <div class="adv-form-row">
-          <label><span>Method</span></label>
+          <label><span>${escapeHtml(tk('spec_method_label'))}</span></label>
           <tf-select id="edw-adv-spec-method" value="${escapeAttr(method)}">
             <option value="dflash">dflash</option>
             <option value="pflash">pflash</option>
@@ -1486,7 +1485,7 @@ function renderSpeculativeCard(adv) {
             <option value="draft_model">draft_model</option>
             <option value="ngram">ngram</option>
           </tf-select>
-          <div class="adv-hint">Wartość przekazywana do vLLM 1:1.</div>
+          <div class="adv-hint">${escapeHtml(tk('spec_method_hint'))}</div>
           <div class="adv-hint" id="edw-adv-spec-nomodel-hint" style="${needsModel ? 'display:none;' : ''}">${escapeHtml(tk('spec_no_model_hint'))}</div>
         </div>
       </div>
@@ -1494,7 +1493,7 @@ function renderSpeculativeCard(adv) {
         <div class="adv-form-row">
           <label><span>num_speculative_tokens</span><span class="v" id="edw-adv-spec-num-val">${sp.num_tokens || 8}</span></label>
           <input type="range" class="adv-range" id="edw-adv-spec-num" min="1" max="16" step="1" value="${sp.num_tokens || 8}">
-          <div class="adv-hint">Ile tokenów drafter predyktuje per krok. Typowo 4-8. Większa wartość = więcej zgadywania, ale więcej rejectów na trudnych promptach.</div>
+          <div class="adv-hint">${escapeHtml(tk('spec_tokens_hint'))}</div>
         </div>
       </div>
     </div>
@@ -1516,13 +1515,13 @@ function renderVramCard(rec, totalVramGb, gpuCount) {
   const headroomGb = totalVramGb - totalUsed;
   const pctUsed = totalVramGb > 0 ? Math.min(200, Math.round((totalUsed / totalVramGb) * 100)) : 0;
   // Werdykt OOM nalezy do backendu (model puli: dla vLLM total_gb ≈ util×VRAM
-  // gdy sie miesci, co jest POPRAWNE — vLLM realnie zajmuje util×VRAM). Czerwien
+  // gdy sie miesci, co jest POPRAWNE - vLLM realnie zajmuje util×VRAM). Czerwien
   // tylko gdy backend zwroci fits_per_gpu/fits_total == false. NIE traktujemy
   // wysokiego pctUsed jako OOM, inaczej "mieszczacy sie" deploy migalby na
   // czerwono mimo poprawnej konfiguracji.
   const backendFits = v.fitsPerGpu !== false && v.fitsTotal !== false;
 
-  // Backend raportuje `at_limit: true` gdy konfiguracja jest na granicy — wtedy
+  // Backend raportuje `at_limit: true` gdy konfiguracja jest na granicy - wtedy
   // pokazujemy zolty pill (auto_adjusted, mieści się, ale brak zapasu).
   const backendAtLimit = rec && rec.atLimit === true;
   let pillCls = 'adv-pill ok';
@@ -1564,7 +1563,7 @@ function renderVramCard(rec, totalVramGb, gpuCount) {
 
   // Realne przepelnienie VRAM (jedyne miejsce uzycia error_no_fit). Werdykt
   // nalezy do backendu (fits_per_gpu/fits_total). NIE eskalujemy na podstawie
-  // samego pctUsed — vLLM celowo zajmuje util*VRAM i to nie jest OOM.
+  // samego pctUsed - vLLM celowo zajmuje util*VRAM i to nie jest OOM.
   const doesNotFit = !backendFits;
   const noFitBanner = doesNotFit
     ? `<div class="adv-error-box"><strong>${escapeHtml(tAdv('error_no_fit'))}</strong>${escapeHtml(tAdv('error_no_fit_hint'))}</div>`
@@ -1638,7 +1637,7 @@ function renderAutoAlert(rec) {
       <div style="margin-top:10px; padding:10px; background:#fff4e0; border:1px solid #ffb84d; border-radius:6px; font-size:12px; color:#663d00;">
         ⚠️ <strong>${escapeHtml(tAdv('compat_warn_title'))}</strong>
         ${escapeHtml(compat.warning || '')}<br>
-        <em>${escapeHtml(tAdv('compat_better', { options: '' }))} ${better || '—'}</em>
+        <em>${escapeHtml(tAdv('compat_better', { options: '' }))} ${better || '-'}</em>
       </div>
     `;
   } else if (compat && !compat.usesAllGpus) {
@@ -1671,7 +1670,7 @@ function renderAutoAlert(rec) {
   `;
 }
 
-// Presety kontekstu pokazywane jako chipy. Górny limit 1M — nawet jeśli
+// Presety kontekstu pokazywane jako chipy. Górny limit 1M - nawet jeśli
 // model deklaruje mniej, chipy ponad max są wyszarzone (klasa "exceeds").
 const CTX_PRESETS = [
   { label: '4k',   value: 4096 },
@@ -1697,7 +1696,7 @@ function renderAdvancedManualControls(adv, rec) {
 
   // Limity per-param. Backend (po refaktorze rust) udostepnia
   // `max_supported_<param>` indywidualnie liczone pod aktualne overrides
-  // — dzieki temu po zalockowaniu np. ctx, max num_seqs natychmiast spada.
+  // - dzieki temu po zalockowaniu np. ctx, max num_seqs natychmiast spada.
   const modelMaxCtx = rec?.modelSpec?.maxPositionEmbeddings || 0;
   const vramMaxCtx = rec?.maxSupportedModelLen || 0;
   const ABSOLUTE_MAX = 1_048_576;
@@ -1723,7 +1722,7 @@ function renderAdvancedManualControls(adv, rec) {
   // Never let the slider clamp a backend-applied value.
   const maxSeqs = Math.max(seqsCap, Number(seqs) || 1);
   // llama.cpp has no 'auto' option (its selects list f16..iq4_nl), so normalize
-  // 'auto' to the engine default f16 — otherwise the tf-select renders empty.
+  // 'auto' to the engine default f16 - otherwise the tf-select renders empty.
   const normKv = (v) => (isLcpp && v === 'auto') ? 'f16' : v;
   const kv = normKv(adv.kv_cache_dtype || applied.kvCacheDtype || recCfg.kvCacheDtype || (isLcpp ? 'f16' : 'auto'));
   const kvV = normKv(adv.kv_cache_dtype_v || kv);
@@ -1737,7 +1736,7 @@ function renderAdvancedManualControls(adv, rec) {
     const fmt = (v) => typeof v === 'number' ? (v >= 1 ? v.toLocaleString() : v.toFixed(2)) : String(v ?? '?');
     const prevTxt = fmt(prevVal);
     const newTxt = fmt(newVal);
-    // "Auto-adjusted from X to X" is noise — only show a real delta.
+    // "Auto-adjusted from X to X" is noise - only show a real delta.
     if (prevTxt === newTxt) return '';
     return `<div class="adv-hint adjust-warn">⚙ ${escapeHtml(tAdv('auto_adjusted', { prev: prevTxt, new: newTxt }))}</div>`;
   };
@@ -1747,7 +1746,7 @@ function renderAdvancedManualControls(adv, rec) {
     ? `<span class="adv-lock-tag" title="${escapeAttr(tAdv('lock_title'))}">🔒 ${escapeHtml(tAdv('lock_tag'))}</span>`
     : '';
 
-  // Preset chips — disabled when they exceed the model's max context.
+  // Preset chips - disabled when they exceed the model's max context.
   const chips = CTX_PRESETS.map((p) => {
     const exceeds = p.value > maxCtx;
     const active = !exceeds && Math.abs(p.value - ctx) < 1024;
@@ -1759,14 +1758,14 @@ function renderAdvancedManualControls(adv, rec) {
       : tAdv('ctx_chip_set', { label: p.label });
     return `<button type="button" class="${cls.join(' ')}" data-ctx="${p.value}" title="${escapeAttr(title)}" ${exceeds ? 'disabled' : ''}>${escapeHtml(p.label)}</button>`;
   }).join('');
-  // "Max that fits in VRAM" — the backend's max_supported_model_len rounded
+  // "Max that fits in VRAM" - the backend's max_supported_model_len rounded
   // down to a 1024 boundary so the slider lands on a clean value.
   const vramFitCtx = Math.floor(vramMaxCtx / 1024) * 1024;
   const vramFitChip = vramFitCtx >= 1024
     ? `<tf-button size="sm" variant="ghost" icon="zap" id="edw-adv-ctx-vram-max" data-ctx="${vramFitCtx}" title="${escapeAttr(tAdv('ctx_chip_vram_max_title', { ctx: vramFitCtx.toLocaleString() }))}">${escapeHtml(tAdv('ctx_chip_vram_max'))}</tf-button>`
     : '';
 
-  // Hinty auto-adjust — porownujemy applied z recommended zeby pokazac
+  // Hinty auto-adjust - porownujemy applied z recommended zeby pokazac
   // delty. Backend powinien zwracac obie wartosci, ale dzialamy defensive
   // (graceful degradation): jezeli `auto_adjusted` puste, hint sie nie
   // pojawi, a porownanie applied vs recommended jest tylko podpowiedzia.
@@ -1779,7 +1778,7 @@ function renderAdvancedManualControls(adv, rec) {
     ? tAdv('ctx_hint_max_with_vram', { model: modelMaxCtx ? modelMaxCtx.toLocaleString() : '?', vram: vramMaxCtx.toLocaleString() })
     : tAdv('ctx_hint_max', { model: modelMaxCtx ? modelMaxCtx.toLocaleString() : '?' });
 
-  // Override kwantyzacji WAG — tylko vLLM-rodzina (safetensors). Dla llama.cpp
+  // Override kwantyzacji WAG - tylko vLLM-rodzina (safetensors). Dla llama.cpp
   // i MLX wagi wynikaja z pobranego pliku (GGUF / repo mlx-community), wiec
   // dropdown jest ukryty (zadnego pola na zapas).
   let quantRowHtml = '';
@@ -1801,7 +1800,7 @@ function renderAdvancedManualControls(adv, rec) {
     </div>`;
   }
 
-  // `--trust-remote-code` toggle (vLLM-rodzina). Default ON — wiele repo (Gemma
+  // `--trust-remote-code` toggle (vLLM-rodzina). Default ON - wiele repo (Gemma
   // 4, DeepSeek V4) wymaga wlasnego kodu modelujacego. Zdjecie = bezpieczniejsze
   // dla nieufnego repo (kod nie wykona sie przy ladowaniu).
   let trustRowHtml = '';
@@ -1814,10 +1813,10 @@ function renderAdvancedManualControls(adv, rec) {
     </div>`;
   }
 
-  // Sekcja KV cache — engine-aware. vLLM: jeden select (auto/fp8*) + opcjonalny
+  // Sekcja KV cache - engine-aware. vLLM: jeden select (auto/fp8*) + opcjonalny
   // max-num-batched-tokens. llama.cpp: osobne K i V (f16..iq4_nl) + chip
   // flash-attention gdy kwantyzowane. Etykiety = realne tokeny CLI silnika
-  // (vLLM nie ma fp16/bfloat16, llama nie ma fp8) — DRUG-11/DRUG-12.
+  // (vLLM nie ma fp16/bfloat16, llama nie ma fp8) - DRUG-11/DRUG-12.
   const VLLM_KV_OPTS = [
     ['auto', tAdv('kv_opt_auto')],
     ['fp8', tAdv('kv_opt_fp8')],
@@ -1991,14 +1990,14 @@ function bindAdvancedHandlers() {
       const v = Math.max(1, parseInt(mlxSeqs.value, 10) || 1);
       selection.advanced.mlx_max_num_seqs = v;
       if (mlxSeqsVal) mlxSeqsVal.textContent = String(v);
-      // Kontekst per sekwencja = pool_tokens / seqs — liczymy z aktualnej
+      // Kontekst per sekwencja = pool_tokens / seqs - liczymy z aktualnej
       // odpowiedzi bez ponownego fetchu (pula nie zalezy od seqs).
       const out = document.getElementById('edw-mlx-readout');
       if (out) out.innerHTML = mlxReadoutHtml();
     });
   }
 
-  // Auto/manual mode — tf-segmented emits "change" with detail.value.
+  // Auto/manual mode - tf-segmented emits "change" with detail.value.
   const modeSeg = document.getElementById('edw-adv-mode');
   if (modeSeg) {
     modeSeg.addEventListener('change', (e) => {
@@ -2024,7 +2023,7 @@ function bindAdvancedHandlers() {
   };
 
   // MLX: ten sam round-trip, ale odswiezamy WYLACZNIE readout (bez re-renderu
-  // calego MLX panelu) — zeby nie gubic focusu na polu budzetu pamieci.
+  // calego MLX panelu) - zeby nie gubic focusu na polu budzetu pamieci.
   const mlxDebounceRecompute = () => {
     if (advancedRecommendDebounceTimer) clearTimeout(advancedRecommendDebounceTimer);
     advancedRecommendDebounceTimer = setTimeout(async () => {
@@ -2045,7 +2044,7 @@ function bindAdvancedHandlers() {
         kv_cache_dtype: kvLabel !== 'none' ? kvLabel : undefined,
       };
     }
-    // `lock_<param>: true` informuje backend ze user zafiksowal ten parametr —
+    // `lock_<param>: true` informuje backend ze user zafiksowal ten parametr -
     // pozostale (auto-fit) zostana zmniejszone zeby zmiescic sie w VRAM. Bez
     // locka backend traktuje overrides jako sugestie i moze je obnizyc.
     const lock = a.lockedParam;
@@ -2084,7 +2083,7 @@ function bindAdvancedHandlers() {
     return overrides;
   };
 
-  // Po ruchu suwaka ctx/seqs/KV pokazujemy "przeliczam…" na kafelku KV — pula
+  // Po ruchu suwaka ctx/seqs/KV pokazujemy "przeliczam…" na kafelku KV - pula
   // (kv_pool_gb) i jej pojemnosc liczy backend, wiec nie estymujemy client-side
   // (to powielalo bug seqs-mnoznika). Backend nadpisze wartosc przy odpowiedzi.
   const markKvTileEstimating = () => {
@@ -2106,7 +2105,7 @@ function bindAdvancedHandlers() {
       if (key === 'gpu_memory_utilization') selection.advanced.gpu_memory_touched = true;
       if (lockable) selection.advanced.lockedParam = lockable;
       if (valSpan) valSpan.textContent = displayFn ? displayFn(v) : v.toLocaleString();
-      // Dla vLLM max_num_seqs to wylacznie cap schedulera — pula KV od niego
+      // Dla vLLM max_num_seqs to wylacznie cap schedulera - pula KV od niego
       // NIE zalezy, wiec ruch suwaka seqs NIE rusza kafelka KV. llama.cpp i MLX
       // licza n_ctx = max_model_len * max_num_seqs, wiec tam seqs REALNIE zmienia
       // pule i kafelek musi pokazac "przeliczam…" do round-tripu z backendem.
@@ -2117,14 +2116,14 @@ function bindAdvancedHandlers() {
 
   bindRange('edw-adv-ctx', 'edw-adv-ctx-val', 'max_model_len', (v) => parseInt(v, 10), (v) => v.toLocaleString(), 'max_model_len');
   bindRange('edw-adv-seqs', 'edw-adv-seqs-val', 'max_num_seqs', (v) => parseInt(v, 10), (v) => String(v), 'max_num_seqs');
-  // gpu_memory_utilization nie ma osobnego locka w backendzie — jest stale
+  // gpu_memory_utilization nie ma osobnego locka w backendzie - jest stale
   // wejscie do auto-fit, nie parametr do dopasowania. Lockable=null.
   bindRange('edw-adv-mem', 'edw-adv-mem-val', 'gpu_memory_utilization',
     (v) => parseFloat(v),
     (v) => `${(v * 100).toFixed(0)}%`,
     null);
 
-  // Chipy presetów kontekstu — klik ustawia suwak i wyzwala recompute.
+  // Chipy presetów kontekstu - klik ustawia suwak i wyzwala recompute.
   const applyCtxPreset = (v, chip) => {
     selection.advanced.max_model_len = v;
     selection.advanced.lockedParam = 'max_model_len';
@@ -2163,7 +2162,7 @@ function bindAdvancedHandlers() {
       const v = parseInt(raw, 10);
       if (Number.isFinite(v)) {
         selection.advanced[key] = v;
-        // TP locka — backend dostaje lock_tensor_parallel:true zeby auto-fit
+        // TP locka - backend dostaje lock_tensor_parallel:true zeby auto-fit
         // dopasowal ctx/seqs do wybranego TP. PP nie ma osobnego locka.
         if (key === 'tensor_parallel') selection.advanced.lockedParam = 'tensor_parallel';
         debounceRecompute(buildOverrides());
@@ -2171,7 +2170,7 @@ function bindAdvancedHandlers() {
     });
   });
 
-  // tf-select dla KV dtype (K). Nie ma osobnego locka — backend traktuje
+  // tf-select dla KV dtype (K). Nie ma osobnego locka - backend traktuje
   // kv_cache_dtype jako stale wejscie, nie jako parametr auto-fit.
   const kvSelect = document.getElementById('edw-adv-kv');
   if (kvSelect) {
@@ -2207,9 +2206,9 @@ function bindAdvancedHandlers() {
     });
   }
 
-  // Quantization wag — zmiana przelicza wagi w kalkulatorze VRAM (pusta
+  // Quantization wag - zmiana przelicza wagi w kalkulatorze VRAM (pusta
   // wartosc = dtype ze zrodla). To pozwala dopasowac model do GPU bez
-  // czekania na pre-quant — kalkulator od razu pokazuje docelowy rozmiar.
+  // czekania na pre-quant - kalkulator od razu pokazuje docelowy rozmiar.
   const quantSelect = document.getElementById('edw-adv-quant');
   if (quantSelect) {
     quantSelect.addEventListener('change', (e) => {
@@ -2219,7 +2218,7 @@ function bindAdvancedHandlers() {
     });
   }
 
-  // `--trust-remote-code` toggle — czysto przelacznik flagi CLI, nie wplywa na
+  // `--trust-remote-code` toggle - czysto przelacznik flagi CLI, nie wplywa na
   // estymacje VRAM, wiec bez recompute.
   const trustToggle = document.getElementById('edw-adv-trust');
   if (trustToggle) {
@@ -2238,9 +2237,9 @@ function bindAdvancedHandlers() {
     extraArgsTa.addEventListener('change', onExtra);
   }
 
-  // Speculative Decoding — toggle, model repo, method, num_tokens.
+  // Speculative Decoding - toggle, model repo, method, num_tokens.
   // Recompute VRAM nie jest wywolywane bo backend recommender (auto_fit_config)
-  // nie modeluje pamieci speculatora. To swiadomy trade-off — drafter to
+  // nie modeluje pamieci speculatora. To swiadomy trade-off - drafter to
   // mniejszy model (~10-30% targetu), zwykle miesci sie w headroomie po
   // auto-fit. Jezeli vllm padnie OOM przy starcie, user zmniejszy
   // max-model-len recznie.
@@ -2299,7 +2298,7 @@ function bindAdvancedHandlers() {
     });
   }
 
-  // "Reset to auto" — czysci wszystkie locki + manualne wartosci, backend
+  // "Reset to auto" - czysci wszystkie locki + manualne wartosci, backend
   // dostaje czysty /recommend (bez overrides) i zwraca pelne auto-tuning.
   const resetBtn = document.getElementById('edw-adv-reset-lock');
   if (resetBtn) {
@@ -2313,13 +2312,13 @@ function bindAdvancedHandlers() {
       a.gpu_memory_utilization = 0.9;
       a.gpu_memory_touched = false;
       a.kv_cache_dtype = 'auto';
-      // Quantization NIE jest tuningiem — to wlasciwosc presetu modelu. Reset
+      // Quantization NIE jest tuningiem - to wlasciwosc presetu modelu. Reset
       // czysci tylko auto-fit, kwantyzacja zostaje (buildOverrides ja niesie).
       debounceRecompute(buildOverrides());
     });
   }
 
-  // Initial fetch gdy jeszcze nie ma rekomendacji — z quantization_override
+  // Initial fetch gdy jeszcze nie ma rekomendacji - z quantization_override
   // presetu (inaczej kalkulator liczy wagi w dtype zrodla, nie NVFP4).
   if (!advancedRecommendation) {
     debounceRecompute(buildOverrides());
@@ -2339,7 +2338,7 @@ function clusterTpSize() {
 }
 
 /// Budzet fazy P6 (zaladowanie wag -> /v1/models 200). Przekroczenie NIE jest
-/// bledem modelu — Core rozbiera wtedy caly klaster, wiec wartosc musi byc do
+/// bledem modelu - Core rozbiera wtedy caly klaster, wiec wartosc musi byc do
 /// ustawienia. Default skaluje sie z rozmiarem wag: pierwszy start czyta je z
 /// dysku na kazdym czlonku, po czym dochodzi CUDA-graph capture i autotune.
 function defaultReadyTimeoutSecs() {
@@ -2539,13 +2538,13 @@ function renderStepRuntime() {
   }
 
   // Pole portu pokazujemy dla KAZDEGO docker deploy (single-container i compose
-  // stack) — host port w mapowaniu host:container jest editable. Wartosc jest
+  // stack) - host port w mapowaniu host:container jest editable. Wartosc jest
   // wstepnie wypelniana pierwszym wolnym portem ktory przydzielilby serwer
   // (patrz bindStepRuntimeInputs -> suggestServicePortRequest), z mozliwoscia
   // zmiany. Dla native (python-bundle / binary / embedded) backend zawsze sam
   // alokuje port z puli i ignoruje wartosc z formularza, wiec tam pokazujemy
   // tylko informacyjny opis.
-  // Cloud API providers have no local port — the endpoint is the provider URL.
+  // Cloud API providers have no local port - the endpoint is the provider URL.
   const isCloudExternal = externalCredsConfig().requiresApiKey;
   const isDocker = selection.deployMethod === 'docker';
   const portField = isCloudExternal
@@ -2589,14 +2588,14 @@ function renderLaunchCommandPanel() {
   const value = mode === 'custom' ? (selection.launchCommandText || autoCmd) : autoCmd;
   return `
     <div class="form-group">
-      <label>Komenda startowa silnika</label>
+      <label>${escapeHtml(I18n.t('wizard.launchCommandLabel'))}</label>
       <tf-segmented id="edw-launch-mode" value="${escapeAttr(mode)}" size="sm">
-        <option value="auto" variant="neutral">Auto</option>
-        <option value="custom" variant="accent">Własna</option>
+        <option value="auto" variant="neutral">${escapeHtml(I18n.t('wizard.launchCommandAuto'))}</option>
+        <option value="custom" variant="accent">${escapeHtml(I18n.t('wizard.launchCommandCustom'))}</option>
       </tf-segmented>
       <tf-textarea id="edw-launch-cmd" rows="4" ${mode === 'auto' ? 'disabled' : ''}
         value="${escapeAttr(value)}"></tf-textarea>
-      <span class="form-hint">Placeholdery <code>$MODEL</code>/<code>$PORT</code> rozwija powłoka przy starcie. W trybie „Własna" cała komenda leci verbatim.</span>
+      <span class="form-hint">${I18n.t('wizard.launchCommandHint')}</span>
     </div>
   `;
 }
@@ -2610,7 +2609,7 @@ function externalCredsConfig() {
   const requiresApiKey = selection.deployMethod === 'external' && !!ext?.requires_api_key;
   const api = String(eng.api || '').toLowerCase();
   const isGeneric = String(eng.id || '').toLowerCase() === 'openai-compatible';
-  // Subscription mode (OpenAI/Gemini) takes an OAuth token, not an API key —
+  // Subscription mode (OpenAI/Gemini) takes an OAuth token, not an API key -
   // base URL / api-version overrides don't apply there.
   const subscription = requiresApiKey
     && subscriptionSupportedEngine()
@@ -2697,15 +2696,15 @@ function renderSubscriptionLogin() {
 
 // ---- Step 3: GPUs ---------------------------------------------------------
 
-// Model selection step ma sens tylko dla engines gdzie deploy wymaga modelu —
+// Model selection step ma sens tylko dla engines gdzie deploy wymaga modelu -
 // LLM, STT, TTS, embeddings, vision, image-gen itd. Agenty (teams-bot) i tools
-// są self-contained — nie pobierają modeli HuggingFace przy deploy. Manifest
+// są self-contained - nie pobierają modeli HuggingFace przy deploy. Manifest
 // może jawnie wymusić przez `engine.requires_model = true/false`; bez tego
 // heurystyka po category + obecności [[model_preset]].
 function shouldSkipModelStep() {
   const eng = engineEntry?.engine;
   if (!eng) return false;
-  // Cloud API providers don't pick a model at deploy time — the model picker in
+  // Cloud API providers don't pick a model at deploy time - the model picker in
   // the service edit view selects from the provider's live catalog instead.
   if (externalCredsConfig().requiresApiKey) return true;
   if (eng.requires_model === false) return true;
@@ -2724,7 +2723,7 @@ function shouldSkipGpuStep() {
   // Cluster deploy allocates GPUs on every member (all GPUs per node), so the
   // per-node GPU picker does not apply.
   if (selection.isCluster) return true;
-  // Cloud API providers run remotely — there is no local GPU to allocate.
+  // Cloud API providers run remotely - there is no local GPU to allocate.
   if (externalCredsConfig().requiresApiKey) return true;
   const gpus = nodeGpus(selection.nodeId);
   if (gpus.length === 0) return true;
@@ -2736,7 +2735,7 @@ function shouldSkipGpuStep() {
 
 // GPU mode actually sent to the backend. An engine whose manifest declares
 // `gpu_supported = false` never shows the GPU step, so `selection.gpuSelectMode`
-// keeps its 'all' default — emitting that hands a CPU-only container every card
+// keeps its 'all' default - emitting that hands a CPU-only container every card
 // on the host. Such an engine is pinned to an explicit 'none' rather than
 // omitting the key: 'none' is already part of the deploy contract and reads back
 // unambiguously from a stored config_json, whereas a missing key means "decide
@@ -2762,7 +2761,7 @@ function nodeDisplayName(nodeId) {
 
 function fmtMb(mb) {
   const n = Number(mb) || 0;
-  if (n <= 0) return '—';
+  if (n <= 0) return '-';
   if (n >= 1024) return `${Math.round(n / 1024)} GB`;
   return `${Math.round(n)} MB`;
 }
@@ -2812,7 +2811,7 @@ function renderStepGpu() {
   const selectedSet = new Set(selection.gpuIds);
   const nodeName = escapeHtml(nodeDisplayName(selection.nodeId));
 
-  // Option cards — zastepuja natywne radio buttony. Aktywna karta ma gradient
+  // Option cards - zastepuja natywne radio buttony. Aktywna karta ma gradient
   // accent jako checkmark + tint tla + inner box-shadow.
   const icoAll = `<svg viewBox="0 0 24 24"><rect x="3" y="8" width="8" height="8" rx="1"/><rect x="13" y="8" width="8" height="8" rx="1"/><line x1="3" y1="3" x2="3" y2="6"/><line x1="21" y1="3" x2="21" y2="6"/><line x1="7" y1="4" x2="7" y2="7"/><line x1="17" y1="4" x2="17" y2="7"/></svg>`;
   const icoSpec = `<svg viewBox="0 0 24 24"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z"/></svg>`;
@@ -2845,7 +2844,7 @@ function renderStepGpu() {
     if (vendor.includes('nvidia')) brandClass = 'nvidia';
     else if (vendor.includes('amd') || vendor.includes('radeon')) brandClass = 'amd';
     else if (vendor.includes('intel')) brandClass = 'intel';
-    const brandLabel = g.vendor || '—';
+    const brandLabel = g.vendor || '-';
     return `
       <div class="gpu-row${selected ? ' selected' : ''}" data-gpu-idx="${idx}" role="checkbox" aria-checked="${selected}" tabindex="0">
         <div class="gpu-check"></div>
@@ -2899,7 +2898,7 @@ function renderStepGpu() {
 }
 
 function bindStepGpuInputs() {
-  // Option cards — klik wybiera tryb.
+  // Option cards - klik wybiera tryb.
   document.querySelectorAll('.gpu-mode-card[data-gpu-mode]').forEach((card) => {
     card.addEventListener('click', () => {
       const mode = card.dataset.gpuMode;
@@ -2915,7 +2914,7 @@ function bindStepGpuInputs() {
     });
   });
 
-  // GPU cards — klik toggle selected.
+  // GPU cards - klik toggle selected.
   const toggleGpu = (row) => {
     const idx = String(row.dataset.gpuIdx);
     const set = new Set(selection.gpuIds);
@@ -2995,12 +2994,12 @@ function bindStepModelInputs() {
       if (preset) applySpeculatorPreset(preset);
       // Wariant kwantyzacji: domyslny (dopasowany do quantization presetu). Repo
       // wariantu ida jako `model_repo`, ktory w backendzie wygrywa nad preset.repo
-      // (resolve_model_repo) — bez wariantow dv=null → modelRepo=null (repo presetu).
+      // (resolve_model_repo) - bez wariantow dv=null → modelRepo=null (repo presetu).
       const dv = preset ? defaultQuantVariant(preset) : null;
       selection.quantVariant = dv ? dv.quantization : null;
       selection.modelRepo = dv ? dv.repo : null;
       if (dv) selection.advanced.quantization = dv.quantization;
-      // Zmiana modelu uniewaznia estymacje VRAM — wymus ponowny /recommend.
+      // Zmiana modelu uniewaznia estymacje VRAM - wymus ponowny /recommend.
       advancedRecommendation = null;
       cachedModelSpec = null;
       // Re-render, zeby pokazac dropdown wariantow dla wybranego presetu.
@@ -3067,7 +3066,7 @@ function bindHfResultClicks() {
       selection.modelFile = null;
       document.querySelectorAll('.model-item[data-repo]').forEach((x) => x.classList.remove('selected'));
       it.classList.add('selected');
-      // Free-form HF model nie ma sparowanego speculatora w manifescie —
+      // Free-form HF model nie ma sparowanego speculatora w manifescie -
       // reset, niech user wpisze recznie jak chce.
       applySpeculatorPreset(null);
       advancedRecommendation = null;
@@ -3106,7 +3105,7 @@ function bindStepRuntimeInputs() {
     });
   }
   // Pre-fill the (editable) port with the first free host port the server would
-  // assign — instead of the static manifest default. Docker only (native
+  // assign - instead of the static manifest default. Docker only (native
   // ignores the port). Fire-and-forget; updates the field when it returns.
   if (selection.deployMethod === 'docker' && !selection.portUserEdited) {
     ApiBinary.action('suggestServicePortRequest', {
@@ -3185,11 +3184,11 @@ async function startOauthLogin() {
       nodeId: selection.nodeId,
     });
     if (!res || res.error || !res.authorizeUrl) {
-      throw new Error((res && res.error) || 'no authorize URL');
+      throw new Error((res && res.error) || I18n.t('wizard.oauthNoAuthorizeUrl'));
     }
     const url = res.authorizeUrl;
     const code = res.userCode || '';
-    try { window.open(url, '_blank', 'noopener'); } catch (_e) { /* popup blocked — link shown below */ }
+    try { window.open(url, '_blank', 'noopener'); } catch (_e) { /* popup blocked - link shown below */ }
     if (statusEl) {
       statusEl.innerHTML = `${escapeHtml(I18n.t('external.oauth_enter_code'))}
         <a href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHtml(url)}</a>
@@ -3268,7 +3267,7 @@ function canAdvance() {
         return false;
       }
       if (isLlamaCppEngine() && selection.modelRepo && !selection.modelFile) {
-        toast(I18n.t('wizard.selectGgufFile') || 'Choose a GGUF file to download.', 'error');
+        toast(I18n.t('wizard.selectGgufFile'), 'error');
         return false;
       }
       return true;
@@ -3346,7 +3345,7 @@ async function loadHfGgufFiles(repo) {
   } catch (err) {
     console.error('[wizard] HF GGUF files error:', err);
     hfGgufFiles = [];
-    hfGgufFilesError = I18n.t('wizard.ggufFilesError') || 'Could not load GGUF files for this repository.';
+    hfGgufFilesError = I18n.t('wizard.ggufFilesError');
   } finally {
     hfGgufFilesLoading = false;
     updateHfGgufFiles();
@@ -3403,8 +3402,8 @@ function quoteCliArg(tok) {
 }
 
 // Apply `overrides` (`{ flag, value }` for valued flags, `{ flag, present }`
-// for boolean flags) to a tokenized argv: an existing occurrence — either
-// `--flag value` or `--flag=value` — is rewritten in place, otherwise the flag
+// for boolean flags) to a tokenized argv: an existing occurrence - either
+// `--flag value` or `--flag=value` - is rewritten in place, otherwise the flag
 // is appended. `value: null` / `present: false` remove the flag; `value:
 // undefined` leaves whatever the base argv carries untouched (an "unset" user
 // choice must not strip a recipe-provided flag).
@@ -3441,7 +3440,7 @@ function buildVllmArgs() {
   const a = selection.advanced;
   const recArgs = (rec.recommendedVllmArgs || '').trim();
   // llama.cpp: the backend already returned llama-server flags after the
-  // round-trip with the manual overrides — use them verbatim in both modes.
+  // round-trip with the manual overrides - use them verbatim in both modes.
   if (isLlamaCppEngine()) return recArgs || null;
 
   let argv = tokenizeCliArgs(recArgs);
@@ -3532,21 +3531,21 @@ async function startDeploy() {
   const vllmArgs = buildVllmArgs();
 
   // Suwak gpu_memory_utilization w panelu Advanced jest wspolny dla obu trybow
-  // (auto/manual) — w auto mode `vllmArgs` bierzemy z `recommended_vllm_args`
+  // (auto/manual) - w auto mode `vllmArgs` bierzemy z `recommended_vllm_args`
   // ale nie zawiera on tego co user faktycznie ustawil na suwaku. Wysylamy
   // wartosc jako osobne pole, zeby backend zaklemowal ja przeciwko aktualnie
   // wolnemu VRAM (`min(user, auto_safe)`) niezaleznie od trybu i wpisu w
   // vllm_args. Jezeli Advanced step nie jest aktywny dla tego silnika,
   // `selection.advanced.gpu_memory_utilization` nadal istnieje (default state),
   // ale wtedy `shouldSkipAdvancedStep()` jest prawdziwe i wartosc nie ma
-  // znaczenia — wysylamy mimo to bo to tylko hint, backend zdecyduje.
+  // znaczenia - wysylamy mimo to bo to tylko hint, backend zdecyduje.
   const advActive = !shouldSkipAdvancedStep();
   // MLX: budzet pamieci + max kontekst ida do config_json.parameters{} po
-  // kluczach manifestowych [[parameter]] (mlx_field) — apply_parameters_deploy
+  // kluczach manifestowych [[parameter]] (mlx_field) - apply_parameters_deploy
   // je persistuje, a runtime guard egzekwuje. NIE uzywamy vllm_args dla MLX.
   let mlxParameters = null;
   if (advActive && isMlxEngine()) {
-    // Max kontekst per sekwencja liczy backend (pool_tokens / seqs) — patrz
+    // Max kontekst per sekwencja liczy backend (pool_tokens / seqs) - patrz
     // mlxMaxContextFromBackend. 0 = sentinel "natywny kontekst / bez capa".
     mlxParameters = {
       memory_budget_mb: Number(selection.advanced.mlx_max_memory_mb) || 0,
@@ -3568,7 +3567,7 @@ async function startDeploy() {
     model_repo: selection.modelRepo || null,
     model_file: selection.modelFile || null,
     // Native (python-bundle / binary / embedded) zawsze dostaje port z
-    // PortAllocatora — wartosc z formularza jest ignorowana po stronie
+    // PortAllocatora - wartosc z formularza jest ignorowana po stronie
     // backendu, wiec wysylamy null. Docker honoruje user-provided host port:
     // single-container mapuje go bezposrednio, compose przekazuje jako
     // MILVUS_GRPC_PORT (a gdy zajety, backend bierze nastepny wolny).
@@ -3633,7 +3632,7 @@ async function startDeploy() {
       configJson,
     });
     const id = data?.deployId || '';
-    if (!id) throw new Error('brak deployId w odpowiedzi serwera');
+    if (!id) throw new Error(I18n.t('wizard.deployNoId'));
     toast(I18n.t('wizard.deployStarted').replace('{id}', id), 'success');
     // Zamknij wizard i pokaż live progress modal. Progress subscribes do
     // deploymentLogStreamRequest i pokazuje pasek + tail logów do zakończenia.
@@ -3681,7 +3680,7 @@ async function startClusterDeploy() {
 
   if (btn) btn.setAttribute('disabled', '');
   const readyTimeoutSecs = clusterReadyTimeoutSecs();
-  // `config_json` niesie `vllm_args` — backend dokleja je PO argumentach silnika,
+  // `config_json` niesie `vllm_args` - backend dokleja je PO argumentach silnika,
   // wiec argparse pozwala nimi nadpisac kazdy zaszyty domysl bez przebudowy.
   // Protokol mial to pole od poczatku, ale sciezka klastrowa go nie wysylala,
   // przez co jedyna droga do zmiany np. `--max-num-seqs` byl rebuild.
@@ -3711,7 +3710,7 @@ async function startClusterDeploy() {
     );
     if (resp && resp.ok) {
       toast(I18n.t('cluster_detail.deploy_ok'), 'success');
-      // Deploy klastra leci teraz w tle — zamknij wizard i pokaż ten sam live
+      // Deploy klastra leci teraz w tle - zamknij wizard i pokaż ten sam live
       // progress modal co node deploy. Subskrybuje deploymentLogStreamRequest
       // keyed by deployment_cluster_id (fazy P0-P6 + serve log).
       close();

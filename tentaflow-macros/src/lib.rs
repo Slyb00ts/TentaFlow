@@ -51,7 +51,7 @@ impl Parse for HandlerArgs {
                 other => {
                     return Err(syn::Error::new(
                         key.span(),
-                        format!("unknown key '{}' — expected 'variant' or 'since'", other),
+                        format!("unknown key '{}' - expected 'variant' or 'since'", other),
                     ));
                 }
             }
@@ -75,13 +75,13 @@ impl Parse for HandlerArgs {
 
 /// Rejestruje funkcje jako handler MessageBody variantu.
 ///
-/// Obsluguje zarowno `fn` (sync) jak i `async fn` (async) — macro generuje
+/// Obsluguje zarowno `fn` (sync) jak i `async fn` (async) - macro generuje
 /// wrapper `__tentaflow_dispatch_<fn>` ktory zawsze zwraca boxed future
 /// o zunifikowanej signaturze `HandlerDispatchFn`. Sync fn sa wolane
 /// przez `run_sync_handler` (blokujace SQLite/mutexy nie zajmuja workera tokio)
 /// i owijane w `async move { ... }`; async fn sa po prostu `.await`-owane.
 ///
-/// Wymaga jednoczesnie obecnosci `#[policy]` i `#[observed]` na tej samej funkcji —
+/// Wymaga jednoczesnie obecnosci `#[policy]` i `#[observed]` na tej samej funkcji -
 /// bez nich expansion generuje referencje do nieistniejacych symboli (compile error).
 #[proc_macro_attribute]
 pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
@@ -118,7 +118,7 @@ pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
             let _check_observed = #observed_marker;
         };
 
-        // Zunifikowany wrapper — zawsze zwraca boxed future zgodny z HandlerDispatchFn.
+        // Zunifikowany wrapper - zawsze zwraca boxed future zgodny z HandlerDispatchFn.
         // Signatura `for<'a> fn(&'a MessageBody, &'a HandlerContext) -> HandlerFuture<'a>`.
         #[doc(hidden)]
         #[allow(non_snake_case)]
@@ -141,7 +141,7 @@ pub fn handler(attr: TokenStream, item: TokenStream) -> TokenStream {
             }
         }
 
-        // Registration fn jest placeholder/ no-op — handler widzialny przez inventory.
+        // Registration fn jest placeholder/ no-op - handler widzialny przez inventory.
         // Trzymamy dla debug/diagnostics.
         #[doc(hidden)]
         #[allow(non_snake_case)]
@@ -220,7 +220,7 @@ pub fn observed(_attr: TokenStream, item: TokenStream) -> TokenStream {
 // =============================================================================
 
 // NOTE: proc-macro crate nie moze miec #[test] modules directly wolanych z cargo test
-// — test expansion logic wymaga trybuild. Zostawiamy poza scope bootstrap.
+// - test expansion logic wymaga trybuild. Zostawiamy poza scope bootstrap.
 fn _unused() -> TokenStream2 {
     quote! {}
 }

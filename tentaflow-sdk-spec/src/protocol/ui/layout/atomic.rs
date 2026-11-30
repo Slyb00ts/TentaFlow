@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/layout/atomic.rs — Divider/Spacer/Tooltip (catalog §3)
+// File: protocol/ui/layout/atomic.rs - Divider/Spacer/Tooltip (catalog §3)
 // =============================================================================
 
 use super::super::super::value::Value;

@@ -1,16 +1,16 @@
 // =============================================================================
-// File: dispatch/tentaquant.rs — the TentaQuant request family (plan §11.1).
+// File: dispatch/tentaquant.rs - the TentaQuant request family (plan §11.1).
 //
 //       TentaQuant is the first MULTI-instance native app: one instance is one
 //       laboratory. So every request but `LabListRequest` carries the
 //       `instance_id` it means, and the very first thing each handler does is
-//       `require_instance_permission` — the gate proves that id is an
+//       `require_instance_permission` - the gate proves that id is an
 //       ENABLED instance of THIS package and then evaluates that instance's
 //       permission matrix. Resolving the instance by package would pick an
 //       arbitrary lab, which is why nothing here calls the singleton gate.
 //
 //       Two independent layers of access, and both always apply:
-//         * membership of the lab — the instance matrix (Addons) INTERSECTED
+//         * membership of the lab - the instance matrix (Addons) INTERSECTED
 //           with the instance's Visibility. `quant.read`/`quant.run` are
 //           `default = "allow"` (§10.2), so the matrix alone admits the whole
 //           organization; Visibility is what scopes an instance to the group it
@@ -19,7 +19,7 @@
 //         * project ownership (ML Studio model, §18 decision 15) decides who
 //           sees one project. A supervisor (`quant.instruct`) sees run metadata
 //           and course progress, NEVER the content of someone else's private
-//           project — there is no bypass in `db::access` and none may be added.
+//           project - there is no bypass in `db::access` and none may be added.
 //
 //       A caller who is not in a project gets the same `NotFound` as for a
 //       project that does not exist: the wire must not reveal that a private
@@ -81,12 +81,12 @@ struct Lab {
 /// missing instance, a disabled one, one of another package, a matrix that
 /// withholds `quant.read` and a Visibility that does not reach the caller all
 /// come out as `app_gate::unavailable`, which is ONE indistinguishable answer
-/// for a non-admin — a caller who can tell those apart has learned that a lab
+/// for a non-admin - a caller who can tell those apart has learned that a lab
 /// it may not see exists. An admin keeps the gate's own diagnostic reason,
 /// because `unavailable` already decides that per session and the two classes
 /// only an admin can reach (`quant.read` withheld, Visibility miss) are
 /// unreachable for one: the checker and `LabVisibility::admits` both bypass for
-/// admins. What a MEMBER may then do is not a secret — `permission` is refused
+/// admins. What a MEMBER may then do is not a secret - `permission` is refused
 /// with an honest `PolicyDenied` naming it, the way every other permission
 /// decision in the dashboard reads. Only a genuine server fault travels as
 /// itself: an internal error does not depend on which instance was named, so it
@@ -100,7 +100,7 @@ fn lab(ctx: &HandlerContext, instance_id: &str, permission: &str) -> Result<Lab,
     {
         return Err(match error.code {
             // Already the uniform refusal, and it carries the admin-only reason
-            // the gate chose — forwarding it keeps that diagnostic alive.
+            // the gate chose - forwarding it keeps that diagnostic alive.
             ProtocolErrorCode::AppUnavailable
             | ProtocolErrorCode::Internal
             | ProtocolErrorCode::AuthRequired => error,
@@ -152,7 +152,7 @@ fn checker(
 }
 
 /// Whether the caller holds one permission in this lab, without turning a
-/// missing grant into an error — used where a permission WIDENS what a handler
+/// missing grant into an error - used where a permission WIDENS what a handler
 /// does instead of gating it. Only the matrix question: [`lab`] establishes
 /// membership and the instance itself before this is ever asked.
 fn holds(ctx: &HandlerContext, instance_id: &str, permission: &str) -> bool {
@@ -227,7 +227,7 @@ fn lab_nodes(ctx: &HandlerContext, instance_id: &str) -> Vec<LabNodeInfo> {
 /// listed at all, and every other request about it answers `AppUnavailable`.
 ///
 /// A lab nobody has scoped yet has no visibility rule, which the platform reads
-/// as "visible to the organization" — scoping an instance to the group it was
+/// as "visible to the organization" - scoping an instance to the group it was
 /// created for is the administrator's act at install (plan §10.2), and this
 /// handler reports exactly that state rather than inventing a stricter one.
 ///
@@ -339,10 +339,10 @@ fn lab_people(ctx: &HandlerContext, instance_id: &str) -> Result<MessageBody, Pr
 }
 
 /// The share picker's directory: the organization's TentaFlow accounts, with
-/// `in_lab` per row. Open to every member (`quant.read` — what [`lab`] already
+/// `in_lab` per row. Open to every member (`quant.read` - what [`lab`] already
 /// proves), NOT to `quant.instruct` alone: sharing a project is the owner's
 /// decision, and an owner who cannot look anybody up cannot make it. It is a
-/// wider read than [`lab_people`] on purpose — the answer says who has a
+/// wider read than [`lab_people`] on purpose - the answer says who has a
 /// TentaFlow account, which the person doing the sharing already knows from
 /// every other screen of the dashboard, and `in_lab` is what turns "this share
 /// will be dormant" into something the window can warn about BEFORE the click.
@@ -374,7 +374,7 @@ fn people_candidates(
     }))
 }
 
-/// Every member reads the operational half — the `device="auto"` rule of §4.2
+/// Every member reads the operational half - the `device="auto"` rule of §4.2
 /// runs in the browser and needs the qubit ceilings and the default tier. The
 /// admin half (isolation, retention, the trusted-native acknowledgement) is
 /// `quant.admin` alone (§10.2), and is OMITTED rather than defaulted for
@@ -399,8 +399,8 @@ fn admin_half(ctx: &HandlerContext, g: &Lab) -> Result<Option<LabAdminSettings>,
 }
 
 /// Settings are split by who may decide what (§10.2): a supervisor turns the
-/// course ranking on and off, everything else — qubit ceilings, timeouts and
-/// the whole admin half — is `quant.admin`. So the gate is `instruct`, and any
+/// course ranking on and off, everything else - qubit ceilings, timeouts and
+/// the whole admin half - is `quant.admin`. So the gate is `instruct`, and any
 /// field that actually CHANGES beyond the ranking additionally demands `admin`;
 /// sending an unchanged document through as a supervisor is fine.
 fn settings_set(
@@ -577,8 +577,8 @@ fn validate_name(name: &str) -> Result<String, ProtocolError> {
 /// looked up: a single project answers with one query each, a listing resolves
 /// both in bulk, and neither shape is hidden inside this mapping.
 ///
-/// `role` is `None` only where the caller has just lost their access — a
-/// transfer of a private project — and the wire says `"none"` rather than
+/// `role` is `None` only where the caller has just lost their access - a
+/// transfer of a private project - and the wire says `"none"` rather than
 /// naming a role the very next request would refuse.
 fn project_info(
     record: &store::ProjectRecord,
@@ -647,8 +647,8 @@ fn project_list(
     let g = lab(ctx, instance_id, PERM_READ)?;
     let records = store::list_projects(&g.db, &g.user_id, include_archived)
         .map_err(|e| internal("project list", e))?;
-    // Three bulk reads for the whole list — the caller's share rows, every
-    // project's counters and one scan of the org roster — instead of four
+    // Three bulk reads for the whole list - the caller's share rows, every
+    // project's counters and one scan of the org roster - instead of four
     // queries per listed project across two databases.
     let shares = store::shared_roles(&g.db, &g.user_id).map_err(|e| internal("shares", e))?;
     let stats = store::project_stats_all(&g.db).map_err(|e| internal("project stats", e))?;
@@ -656,7 +656,7 @@ fn project_list(
     let mut projects = Vec::with_capacity(records.len());
     for record in records {
         // `list_projects` already filtered to the visible set, so a record
-        // without a role here would be a disagreement between the two rules —
+        // without a role here would be a disagreement between the two rules -
         // and the safe reading of that is to leave it out.
         let Some(role) = store::role_of(&record, &g.user_id, &shares) else {
             continue;
@@ -679,7 +679,7 @@ fn project_list(
 }
 
 /// Share rows resolved for display, each carrying whether the person is in the
-/// lab at all — a share to somebody the lab does not admit is dormant, and the
+/// lab at all - a share to somebody the lab does not admit is dormant, and the
 /// UI has to say so rather than imply access that does not exist.
 fn shares_of(
     ctx: &HandlerContext,
@@ -1003,8 +1003,8 @@ async fn file_upload_chunk(
     }))
 }
 
-/// The refusal both upload checks answer with — the pre-transfer one and the
-/// one at the write — so an uploader cannot tell which of the two stopped it
+/// The refusal both upload checks answer with - the pre-transfer one and the
+/// one at the write - so an uploader cannot tell which of the two stopped it
 /// and gets the same instruction either way.
 fn notebook_backed_path() -> ProtocolError {
     ProtocolError::new(
@@ -1110,7 +1110,7 @@ fn notebook_create(
         })),
         store::NotebookCreation::PathTaken => Err(ProtocolError::new(
             ProtocolErrorCode::Conflict,
-            format!("'{path}' already exists in this project — choose another name"),
+            format!("'{path}' already exists in this project - choose another name"),
         )),
     }
 }
@@ -1210,7 +1210,7 @@ fn notebook_save(
         }
         store::SaveOutcome::Conflict => Err(ProtocolError::new(
             ProtocolErrorCode::Conflict,
-            "the notebook changed since it was loaded — reload before saving",
+            "the notebook changed since it was loaded - reload before saving",
         )),
         store::SaveOutcome::NotFound => Err(ProtocolError::new(
             ProtocolErrorCode::NotFound,
@@ -1289,7 +1289,7 @@ fn diagnostic_error(
 }
 
 /// Parse without running. Answers the IR the editor draws, or the diagnostic
-/// with its position — a rejected program is the normal case here, not an
+/// with its position - a rejected program is the normal case here, not an
 /// error response: the editor calls this while the user types.
 fn circuit_validate(
     ctx: &HandlerContext,
@@ -1321,7 +1321,7 @@ fn circuit_validate(
     Ok(tq(answer))
 }
 
-/// Canonical OpenQASM 3, a Qiskit program or the JSON IR — all three out of
+/// Canonical OpenQASM 3, a Qiskit program or the JSON IR - all three out of
 /// the circuit that would run, so an export is never a different program.
 fn circuit_export(
     ctx: &HandlerContext,
@@ -1345,8 +1345,8 @@ fn circuit_export(
 /// Starts a T1 run of one circuit on THIS node and answers with the row.
 ///
 /// Everything that can refuse the run does so before the row exists: the
-/// permission, the project role, the parse and — the one plan §4.2 insists on
-/// — the qubit ceiling, which is a validation error naming the tiers above,
+/// permission, the project role, the parse and - the one plan §4.2 insists on
+/// - the qubit ceiling, which is a validation error naming the tiers above,
 /// never an out-of-memory kill halfway through.
 fn circuit_simulate(
     ctx: &HandlerContext,
@@ -1358,8 +1358,8 @@ fn circuit_simulate(
     cell_id: Option<&str>,
 ) -> Result<MessageBody, ProtocolError> {
     let g = lab(ctx, instance_id, PERM_RUN)?;
-    // A run writes into the project (its outputs and its row), so a viewer —
-    // who may only run in the browser, without storing anything (§10.3) — is
+    // A run writes into the project (its outputs and its row), so a viewer -
+    // who may only run in the browser, without storing anything (§10.3) - is
     // refused here rather than at the artifact.
     if let Some(project_id) = project_id {
         writable_role(&g, project_id)?;
@@ -1382,8 +1382,8 @@ fn circuit_simulate(
         )));
     }
     // The keyframe budgets are allocation sizes inside the simulator and they
-    // come straight from the wire, so they are refused here — before the row
-    // exists and before anything is allocated — exactly like the qubit ceiling
+    // come straight from the wire, so they are refused here - before the row
+    // exists and before anything is allocated - exactly like the qubit ceiling
     // above (plan §4.2, §13.6).
     // An explicit one is refused; a budget that only the §13.6 size rule asked
     // for is dropped by the executor with a note, because a default must not
@@ -1522,7 +1522,7 @@ fn supervises_runs(ctx: &HandlerContext, instance_id: &str) -> bool {
 
 /// One run the caller may see, with the orphan sweep applied. A run this node
 /// left open across a restart is closed HERE rather than shown as eternally
-/// running — the same lazy reconciliation ML Studio does, with the same exact
+/// running - the same lazy reconciliation ML Studio does, with the same exact
 /// condition and no time heuristic.
 fn visible_run(
     ctx: &HandlerContext,
@@ -1541,7 +1541,7 @@ fn visible_run(
     Ok(record)
 }
 
-/// The one refusal a caller who may not see a run gets — identical to the one
+/// The one refusal a caller who may not see a run gets - identical to the one
 /// for a run that does not exist.
 fn run_not_found() -> ProtocolError {
     ProtocolError::new(ProtocolErrorCode::NotFound, "run not found")
@@ -1767,8 +1767,8 @@ fn run_artifact(
 /// The cell id an export writes its archive under. It is deliberately not a
 /// real cell: a notebook would render a `cell_outputs` row keyed by one of its
 /// cells as a result of that cell, and the package is a result of the RUN.
-/// Under a key no cell can have, the archive is still a first-class artifact —
-/// `RunArtifact` mints a fresh URL for it after this one expires — without
+/// Under a key no cell can have, the archive is still a first-class artifact -
+/// `RunArtifact` mints a fresh URL for it after this one expires - without
 /// appearing anywhere a cell's outputs are drawn.
 ///
 /// `#` is outside the alphabet `validated_cell_id` accepts, so no caller can
@@ -1779,7 +1779,7 @@ const EXPORT_CELL_ID: &str = "#export";
 
 /// The longest cell id a run may be filed under. Ids are minted by the
 /// dashboard (`cells.js`), never typed, so this is a bound on a wire string
-/// that becomes part of a primary key — not a shape anybody has to satisfy by
+/// that becomes part of a primary key - not a shape anybody has to satisfy by
 /// hand.
 const MAX_CELL_ID_LEN: usize = 128;
 
@@ -1922,8 +1922,8 @@ async fn run_compare(
 }
 
 /// Builds the scientific package of one run and answers with the link to it
-/// (plan §13.6). The zip is built on a blocking thread — it reads a state
-/// vector of up to the storage ceiling and deflates it — and lands in the
+/// (plan §13.6). The zip is built on a blocking thread - it reads a state
+/// vector of up to the storage ceiling and deflates it - and lands in the
 /// laboratory's content store as an artifact of the run.
 async fn run_export(
     ctx: &HandlerContext,
@@ -1971,8 +1971,8 @@ async fn run_export(
     .await
     .map_err(|e| internal("export task", e))?
     .map_err(|e| match e {
-        // A refusal is the caller's answer — the state over the §18 decision 9
-        // ceiling — while a fault is ours and must not read as a bad request.
+        // A refusal is the caller's answer - the state over the §18 decision 9
+        // ceiling - while a fault is ours and must not read as a bad request.
         export::ExportError::Refused(why) => ProtocolError::bad_request(why),
         export::ExportError::Internal(error) => internal("export", error),
     })?;
@@ -2368,7 +2368,7 @@ fn pick_language<'a>(
 /// Copies an example into a new private project of the caller's: one notebook
 /// whose first cell is the README and whose second is the circuit. It goes
 /// through the same two store writes as creating a project and a notebook by
-/// hand, so a fork is an ordinary project from the first moment — owned,
+/// hand, so a fork is an ordinary project from the first moment - owned,
 /// shareable and deletable like any other. A notebook that cannot be written
 /// takes the project it was meant for with it, so a failed fork leaves nothing
 /// half-made behind.
@@ -2724,7 +2724,7 @@ fn variant_of(payload: &P) -> String {
 // =============================================================================
 
 /// `#[handler]` registers the dispatcher under the family name, which no frame
-/// ever carries — `variant_name_of` reports the concrete variant. Each request
+/// ever carries - `variant_name_of` reports the concrete variant. Each request
 /// variant therefore needs its own registry entry pointing at the same
 /// dispatch wrapper, or `dispatch::find` answers NotImplemented.
 macro_rules! register_tentaquant_variant {
@@ -3159,7 +3159,7 @@ mod tests {
     /// the matrix withholds and `AppUnavailable` for an instance that is
     /// missing, disabled or another package's; a caller able to tell those
     /// apart has learned that a lab it may not see exists. What a member may
-    /// then DO is a different question, and an honest `PolicyDenied` —
+    /// then DO is a different question, and an honest `PolicyDenied` -
     /// `the_people_of_a_lab_are_readable_only_with_instruct` pins that half.
     #[tokio::test]
     async fn every_refusal_of_a_lab_is_one_indistinguishable_answer() {
@@ -3215,7 +3215,7 @@ mod tests {
     /// The uniform refusal is a NON-ADMIN rule. `app_gate::unavailable` gives an
     /// administrator the real cause so they can tell "no such lab" from "that
     /// lab is switched off" while debugging their own installation, and this
-    /// family must forward that instead of flattening it — there is nothing to
+    /// family must forward that instead of flattening it - there is nothing to
     /// hide from someone who may edit the instance table.
     #[tokio::test]
     async fn an_admin_still_reads_why_a_lab_is_unavailable() {
@@ -3581,7 +3581,7 @@ mod tests {
     /// Membership is the matrix INTERSECTED with the instance's Visibility.
     /// With the manifest's own defaults (`quant.read`/`quant.run` = allow) the
     /// matrix admits the whole organization, so Visibility is what scopes a lab
-    /// to its group — and it is a gate, not decoration: the lab is absent from
+    /// to its group - and it is a gate, not decoration: the lab is absent from
     /// the list AND every request about it answers exactly like one that is not
     /// installed.
     #[tokio::test]
@@ -3610,7 +3610,7 @@ mod tests {
             MessageBody::TentaQuantBody(P::LabListResponse { labs, .. }) => {
                 let ids: Vec<&str> = labs.iter().map(|l| l.instance_id.as_str()).collect();
                 assert_eq!(ids, vec![mine.as_str()]);
-                // The defaults are what she holds — nobody granted her a row.
+                // The defaults are what she holds - nobody granted her a row.
                 assert!(labs[0].my_permissions.contains(&PERM_READ.to_string()));
                 assert!(!labs[0].my_permissions.contains(&PERM_INSTRUCT.to_string()));
                 // The headcount is the same intersection, not the org roster.
@@ -3680,7 +3680,7 @@ mod tests {
 
     /// The share picker searches every TentaFlow account of the organization,
     /// not the laboratory's roster: an owner invites people, and somebody the
-    /// lab does not admit is still offered — flagged `in_lab: false`, because
+    /// lab does not admit is still offered - flagged `in_lab: false`, because
     /// the share to them is stored dormant and the window has to say so. The
     /// permission it needs is plain membership, so an ordinary owner (no
     /// `quant.instruct`) gets the answer.
@@ -3783,8 +3783,8 @@ mod tests {
     }
 
     /// The settings split: a supervisor turns the ranking off, but the qubit
-    /// ceilings are `quant.admin` decisions, and the admin half — isolation,
-    /// retention, the trusted-native acknowledgement — is not even readable
+    /// ceilings are `quant.admin` decisions, and the admin half - isolation,
+    /// retention, the trusted-native acknowledgement - is not even readable
     /// without `quant.admin`.
     #[tokio::test]
     async fn only_admin_may_read_and_change_the_laboratory_limits() {
@@ -3921,7 +3921,7 @@ mod tests {
     }
 
     /// A file arrives in 4 MiB chunks and lands in the lab's own content store
-    /// under its sha256 — inside THIS instance's directory, nowhere else.
+    /// under its sha256 - inside THIS instance's directory, nowhere else.
     #[tokio::test]
     async fn an_uploaded_file_lands_in_this_labs_content_store() {
         let mut fx = fixture();
@@ -3972,8 +3972,8 @@ mod tests {
 
     /// Uninstalling one laboratory must take that laboratory and nothing else.
     /// The test lives here because only this fixture installs REAL instances:
-    /// it drives the platform's sequence — `native_teardown` closes the pool,
-    /// the platform then removes the planned path — on lab A and shows lab B
+    /// it drives the platform's sequence - `native_teardown` closes the pool,
+    /// the platform then removes the planned path - on lab A and shows lab B
     /// still open, still holding its content, and A's pool gone rather than
     /// left serving a deleted file.
     #[tokio::test]
@@ -4015,7 +4015,7 @@ mod tests {
 
     /// Names of every request variant this dispatcher must serve, read out of
     /// the PROTOCOL SOURCE rather than from a list kept next to the
-    /// registrations — a list policing itself cannot notice a variant missing
+    /// registrations - a list policing itself cannot notice a variant missing
     /// from both, which is exactly how a request type goes unreachable.
     fn dispatched_request_variants() -> Vec<String> {
         const PROTOCOL_SRC: &str = include_str!("../../../tentaflow-protocol/src/tentaquant.rs");
@@ -4077,7 +4077,7 @@ mod tests {
             assert_eq!(
                 handler.required_auth,
                 crate::dispatch::SessionAuthKind::UserSession,
-                "{registered} must stay at UserSession — the lab matrix is the gate"
+                "{registered} must stay at UserSession - the lab matrix is the gate"
             );
         }
     }
@@ -4148,7 +4148,7 @@ mod tests {
 
     /// Polls the row until it reaches a terminal state. The supervising task
     /// is a real task on this runtime, so this is the same wait the dashboard
-    /// does — with a bound, so a stuck run fails the test instead of hanging.
+    /// does - with a bound, so a stuck run fails the test instead of hanging.
     async fn await_run(c: &HandlerContext, lab: &str, run_id: &str) -> RunInfo {
         for _ in 0..400 {
             let info = run_get(c, lab, run_id).await;
@@ -4235,7 +4235,7 @@ mod tests {
     }
 
     /// Plan §4.2: a register over the laboratory's ceiling is refused BEFORE
-    /// anything is allocated — no run row, no memory, and the message names
+    /// anything is allocated - no run row, no memory, and the message names
     /// the tiers that would have taken it.
     #[tokio::test]
     async fn a_circuit_over_the_ceiling_is_refused_before_a_row_exists() {
@@ -4272,7 +4272,7 @@ mod tests {
     /// The same refusal for the OTHER numbers a run allocates against. Every
     /// keyframe budget comes from the wire and sizes a buffer inside the
     /// simulator, so an impossible one is a validation error before the row
-    /// exists — never a 64 GiB reservation inside the executor.
+    /// exists - never a 64 GiB reservation inside the executor.
     #[tokio::test]
     async fn an_impossible_keyframe_budget_is_refused_before_a_row_exists() {
         let mut fx = fixture();
@@ -4601,7 +4601,7 @@ mod tests {
         assert_eq!(seqs.first(), Some(&1));
         assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]));
 
-        // Resuming from a cursor replays only what came after it — the whole
+        // Resuming from a cursor replays only what came after it - the whole
         // point of `after_seq` (plan §11.2).
         let cursor = seqs[seqs.len() / 2];
         let (resumed, reason) = subscribe(&anna, &lab_id, &started.run_id, cursor).await;
@@ -4625,7 +4625,7 @@ mod tests {
 
         let pool = crate::tentaquant::open_db(&fx.state.db, "org-test", &lab_id).expect("lab db");
 
-        // A run whose buffer this process no longer holds — reclaimed after
+        // A run whose buffer this process no longer holds - reclaimed after
         // its retention, or left behind by a restart. The row is terminal, so
         // the answer is a single `done` frame numbered after the client's
         // cursor rather than a refusal.
@@ -4933,7 +4933,7 @@ mod tests {
             other => panic!("expected RunExportResponse, got {other:?}"),
         };
         // This run measured but was never asked for a state, so the package
-        // holds the counts, the program and the notes — and no statevector.
+        // holds the counts, the program and the notes - and no statevector.
         assert!(entries.contains(&"counts.json".to_string()));
         assert!(entries.contains(&"counts.csv".to_string()));
         assert!(entries.contains(&"circuit.qasm".to_string()));
@@ -5197,7 +5197,7 @@ mod tests {
         }
     }
 
-    /// Export is a read of the circuit that would run — three forms, one IR.
+    /// Export is a read of the circuit that would run - three forms, one IR.
     #[tokio::test]
     async fn export_answers_every_declared_form() {
         let mut fx = fixture();
@@ -5531,7 +5531,7 @@ mod tests {
         else {
             panic!("expected ExampleForkResponse, got {fork:?}");
         };
-        assert_eq!(project.name, "Stan GHZ — n kubitów");
+        assert_eq!(project.name, "Stan GHZ - n kubitów");
         assert_eq!(project.visibility, "private");
         assert_eq!(project.my_role, "owner");
         assert_eq!(project.notebook_count, 1);

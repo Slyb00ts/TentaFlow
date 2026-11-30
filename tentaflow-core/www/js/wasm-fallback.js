@@ -1,5 +1,5 @@
 // =============================================================================
-// File: wasm-fallback.js — start a wasm-bindgen module, or its plain-JS twin
+// File: wasm-fallback.js - start a wasm-bindgen module, or its plain-JS twin
 // =============================================================================
 // iOS Lockdown Mode removes the WebAssembly global from every WKWebView, and
 // an app cannot opt out without Apple's browser entitlement. build.rs therefore

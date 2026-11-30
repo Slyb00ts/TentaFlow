@@ -1,4 +1,4 @@
-// ===== File: AliasDecodeTests.cs — alias_list_available JSON decoding =====
+// ===== File: AliasDecodeTests.cs - alias_list_available JSON decoding =====
 // The host emits alias_list_available_v1 as a JSON `{ "aliases": [...] }`
 // document (serde), so the C# wrapper parses JSON (not CBOR). These tests pin
 // the field mapping to the host `AvailableAliasOut` shape in

@@ -1,4 +1,4 @@
-// ===== File: w4a8.rs — Q4_K/fp16 -> QServe W4A8 requant + weight interleave =====
+// ===== File: w4a8.rs - Q4_K/fp16 -> QServe W4A8 requant + weight interleave =====
 // Produces the buffers QServe's `w4a8_per_group` `dense_kernel0` reads (kernels/
 // cuda/w4a8_gemm.cu): int4 weight codes in the 8-D interleave, per-group int8
 // secondary scale + (-zero)*s2, per-channel fp16 primary scale. Two-level QoQ
@@ -8,14 +8,14 @@
 // (relL2 ~2e-4 = fp16 noise). Layout mirrors omniserve/.../w4a8_linear.py.
 //
 // The `zero` this module carries is the packed int8 zero-point `(-zero)*s2`
-// (2's complement), a FULL integer — NOT a [0,15] nibble. Clamping it to a nibble
+// (2's complement), a FULL integer - NOT a [0,15] nibble. Clamping it to a nibble
 // silently collapses every group that does not straddle 0 (a large fraction of
 // real weights), which is what made the earlier requant produce garbage.
 //
 // NOTE (quality): requantizing an already-Q4_K weight through W4A8 is a double
 // quantization; the mandatory per-row stage-1 int8 leaves ~+25% PPL vs the native
 // Q4_K path even after the clip search (docs/BENCH_COMPARISON.md). A from-fp16
-// requant or weight-side rotation — not activation smoothing — would close it.
+// requant or weight-side rotation - not activation smoothing - would close it.
 
 use half::f16;
 
@@ -89,7 +89,7 @@ fn quantize_row(
 }
 
 /// Natural-layout quant of one weight matrix `W[N][K]` (row-major fp32).
-/// Returns `(q4[N*K], s2[N*KG], zero[N*KG], s1[N])` — the shared quant both the
+/// Returns `(q4[N*K], s2[N*KG], zero[N*KG], s1[N])` - the shared quant both the
 /// packer and the reconstruction reference consume, so they never diverge.
 ///
 /// The stage-1 per-channel scale is chosen by a small grid search over clip
@@ -108,7 +108,7 @@ fn quantize(w: &[f32], n: usize, k: usize, group: usize) -> (Vec<u8>, Vec<u8>, V
     let mut s1 = vec![0.0f32; n];
 
     // The clip search is CPU-heavy (9× the quant per row over a whole 7B model),
-    // so rows — which are independent — are split across the available cores.
+    // so rows - which are independent - are split across the available cores.
     let nthreads = std::thread::available_parallelism()
         .map(|p| p.get())
         .unwrap_or(1)
@@ -373,7 +373,7 @@ mod tests {
     }
 
     // The requant must be a proper 4-bit quantizer: a few-percent relL2 on
-    // smooth weights, and — the regression guard for the zero-point-clamp bug —
+    // smooth weights, and - the regression guard for the zero-point-clamp bug -
     // a finer group must never be WORSE than a coarser one.
     #[test]
     fn requant_quality_and_group_monotonicity() {

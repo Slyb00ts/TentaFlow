@@ -1,4 +1,4 @@
-// ============ File: tf-kanban.summary.test.js — Authoritative aggregate counts with paged cards ============
+// ============ File: tf-kanban.summary.test.js - Authoritative aggregate counts with paged cards ============
 
 import { window } from '../sdk-runtime/_dom-test-harness.js';
 import test, { after } from 'node:test';

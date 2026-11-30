@@ -1,4 +1,4 @@
-// ===== File: k_gather.rs — reading single rows out of k-quantized tables =====
+// ===== File: k_gather.rs - reading single rows out of k-quantized tables =====
 //
 // An embedding table is k-quantized like any other weight, but nothing about
 // reading ONE of its rows is a matrix product: no activation, no accumulation,

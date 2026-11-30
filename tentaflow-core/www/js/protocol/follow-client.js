@@ -1,4 +1,4 @@
-// ============ File: protocol/follow-client.js — runs a callback for the current socket and again for every socket that replaces it ============
+// ============ File: protocol/follow-client.js - runs a callback for the current socket and again for every socket that replaces it ============
 
 import { ApiBinary } from './api-binary-shim.js';
 

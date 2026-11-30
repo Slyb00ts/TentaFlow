@@ -1,9 +1,9 @@
-# TentaFlow Tool Calling — Architektura Pipeline
+# TentaFlow Tool Calling - Architektura Pipeline
 
 ## Problem
 
 System ma ~800 addonów z ~20,000 tooli. Model 0.8B ma kontekst 4-8k tokenów.
-Jeden tool z opisem i parametrami = ~50-100 tokenów. 20,000 tooli = ~1-2M tokenów — nie zmieści się.
+Jeden tool z opisem i parametrami = ~50-100 tokenów. 20,000 tooli = ~1-2M tokenów - nie zmieści się.
 Nawet 100 tooli to za dużo dla małego modelu.
 
 ## Rozwiązanie: 3-etapowy pipeline
@@ -33,11 +33,11 @@ User prompt
 └─────────────────────────┘
 ```
 
-## Etap 1 — Klasyfikacja intencji
+## Etap 1 - Klasyfikacja intencji
 
 Szybka decyzja: czy prompt wymaga narzędzia, czy to pytanie o wiedzę / small talk.
 
-**Input:** sam prompt użytkownika (bez listy tooli — oszczędność tokenów)
+**Input:** sam prompt użytkownika (bez listy tooli - oszczędność tokenów)
 ```
 <|intent|>
 Wyślij Kasi maila że spotkanie przesunięte na 15:00
@@ -70,7 +70,7 @@ Lub:
 | "Podsumuj naszą rozmowę" | #TEXT |
 | "Zaplanuj spotkanie z Markiem" | #TOOL |
 
-## Etap 2 — Semantic Retrieval (szukanie toola)
+## Etap 2 - Semantic Retrieval (szukanie toola)
 
 Każdy z 20,000 tooli ma **prekomputowany embedding** wygenerowany z tekstu opisowego.
 
@@ -118,7 +118,7 @@ Embedding tego tekstu (np. 384 lub 768 wymiarów) trafia do **indeksu wektoroweg
 | 20,000 | <5ms | ~60MB |
 | 100,000 | <10ms | ~300MB |
 
-Model ZAWSZE widzi max 5-10 tooli — reszta to retrieval.
+Model ZAWSZE widzi max 5-10 tooli - reszta to retrieval.
 
 ### Aktualizacja indeksu
 
@@ -128,7 +128,7 @@ Indeks jest aktualizowany automatycznie:
 - Przy aktualizacji → zastąp
 - Dynamiczna rejestracja (`register_tool()` w `on_start()`) → dodaj
 
-## Etap 3 — Tool Call z parametrami (Qwen3.5-0.8B)
+## Etap 3 - Tool Call z parametrami (Qwen3.5-0.8B)
 
 Model dostaje TYLKO top 5-10 kandydatów z etapu 2 w kompaktowym formacie.
 
@@ -146,7 +146,7 @@ Wyślij Kasi maila że spotkanie przesunięte na 15:00
 @outlook.send_email|to=kasia|subject=Zmiana terminu spotkania|body=Cześć, spotkanie zostało przesunięte na 15:00.
 ```
 
-### Format TOON — reguły
+### Format TOON - reguły
 
 ```
 # Single tool call
@@ -170,7 +170,7 @@ Reguły:
 - `=` = separator klucz-wartość
 - `?` = brakujący required parametr
 - `*` w definicji = required, `?` = optional
-- Brak cudzysłowów — mniej tokenów, mniej błędów
+- Brak cudzysłowów - mniej tokenów, mniej błędów
 - Każdy tool call na osobnej linii
 
 ### Czas: <50ms (mały model, krótki output)
@@ -189,7 +189,7 @@ Reguły:
 
 **Łączny czas: ~48ms**
 
-### Przykład 2: Chain — szukaj i wyślij
+### Przykład 2: Chain - szukaj i wyślij
 
 **User:** "Znajdź raport kwartalny i wyślij go Markowi na Teams"
 
@@ -219,9 +219,9 @@ Reguły:
 |------|-------|--------|------|
 | 1. Intent | prompt | `#TEXT` | 5ms |
 
-**Koniec — przekaż do głównego LLM.**
+**Koniec - przekaż do głównego LLM.**
 
-### Przykład 5: Niejednoznaczne — Teams czy mail?
+### Przykład 5: Niejednoznaczne - Teams czy mail?
 
 **User:** "Napisz do Ani"
 
@@ -256,13 +256,13 @@ Model domyślnie wybiera email (wyższy score) i pyta o brakujące dane.
 
 ### Uwaga o etapie 1 i 3
 
-Etap 1 (intent) i etap 3 (tool call) mogą używać **tego samego modelu** Qwen3.5-0.8B — fine-tuned na oba zadania jednocześnie. Model rozróżnia task po special tokenach:
+Etap 1 (intent) i etap 3 (tool call) mogą używać **tego samego modelu** Qwen3.5-0.8B - fine-tuned na oba zadania jednocześnie. Model rozróżnia task po special tokenach:
 - `<|intent|>` → klasyfikacja #TOOL/#TEXT
 - `<|tools|>...<|query|>` → generacja TOON
 
-Jeden model, dwa tryby — oszczędność pamięci GPU.
+Jeden model, dwa tryby - oszczędność pamięci GPU.
 
-## Dane treningowe — co generować
+## Dane treningowe - co generować
 
 ### Dla etapu 1 (intent)
 ```jsonl
@@ -282,20 +282,20 @@ Jeden model, dwa tryby — oszczędność pamięci GPU.
 ## Skalowalność na 20,000 tooli
 
 Model NIE musi znać wszystkich tooli. Model umie:
-1. Rozpoznać intencję (etap 1) — bez wiedzy o toolach
-2. Wybrać z **małej listy kandydatów** (etap 3) — lista pochodzi z retrieval (etap 2)
+1. Rozpoznać intencję (etap 1) - bez wiedzy o toolach
+2. Wybrać z **małej listy kandydatów** (etap 3) - lista pochodzi z retrieval (etap 2)
 3. Wygenerować poprawny format TOON z parametrami
 
-Wiedzę o tym JAKIE toole istnieją ma **indeks wektorowy** — budowany automatycznie z manifestów addonów przy ich instalacji. Model jest agnostyczny wobec liczby tooli w systemie.
+Wiedzę o tym JAKIE toole istnieją ma **indeks wektorowy** - budowany automatycznie z manifestów addonów przy ich instalacji. Model jest agnostyczny wobec liczby tooli w systemie.
 
 Dodanie nowego addona z 25 toolami:
 1. Zainstaluj addon → manifest.toml parsowany automatycznie
 2. Wygeneruj embeddingi dla 25 tooli → dodaj do indeksu wektorowego
-3. Gotowe — model od razu je "widzi" przez retrieval
+3. Gotowe - model od razu je "widzi" przez retrieval
 
 **Nie trzeba retrenować modelu przy dodawaniu nowych addonów.**
 
-## Ekosystem addonów — architektura danych
+## Ekosystem addonów - architektura danych
 
 ### Podział odpowiedzialności
 
@@ -315,14 +315,14 @@ addon.wasm       = KOD addona (runtime)
 
 ### Język
 
-- **manifest.toml** — angielski (keywords, opisy, disambiguation)
-- **SKILL.md** — angielski (uniwersalny, cross-language embedding)
-- **Wielojęzyczność** — rozwiązana na poziomie modelu:
-  - Model embeddingowy jest multilingual — "wyślij" ≈ "send" w przestrzeni wektorowej
+- **manifest.toml** - angielski (keywords, opisy, disambiguation)
+- **SKILL.md** - angielski (uniwersalny, cross-language embedding)
+- **Wielojęzyczność** - rozwiązana na poziomie modelu:
+  - Model embeddingowy jest multilingual - "wyślij" ≈ "send" w przestrzeni wektorowej
   - Dane treningowe generowane w wielu językach (PL, EN, DE, FR, ES...) przez pipeline
-  - Twórca addona pisze TYLKO po angielsku — zero dodatkowej pracy
+  - Twórca addona pisze TYLKO po angielsku - zero dodatkowej pracy
 
-### manifest.toml — format z keywords i disambiguation
+### manifest.toml - format z keywords i disambiguation
 
 ```toml
 [addon]
@@ -345,7 +345,7 @@ type = "object"
 required = ["to", "subject", "body"]
 ```
 
-### SKILL.md — czysty EN markdown
+### SKILL.md - czysty EN markdown
 
 ```markdown
 # Outlook
@@ -381,7 +381,7 @@ Embedding per tool generowany z połączenia:
 ```
 {addon_id}.{tool_name}: {description}
 Keywords: {keywords z manifest.toml}
-{fragment SKILL.md dla tego toola — sekcja "When to use"}
+{fragment SKILL.md dla tego toola - sekcja "When to use"}
 ```
 
 Przykład:
@@ -428,13 +428,13 @@ Gdy retrieval zwróci 2+ toole z podobnym score:
 
 ### Kluczowe wnioski
 
-1. **Brak fine-tuningu** — wszystkie projekty zakładają że LLM z pudełka ogarnia tool calling. My robimy coś czego oni nie mają: mały, szybki, dedykowany model.
+1. **Brak fine-tuningu** - wszystkie projekty zakładają że LLM z pudełka ogarnia tool calling. My robimy coś czego oni nie mają: mały, szybki, dedykowany model.
 
-2. **Schema normalization jest krytyczna** — Gemini odrzuca połowę JSON Schema keywords ($ref, $defs, additionalProperties, pattern, format, minLength, maxLength...). ZeroClaw ma 4 strategie czyszczenia. To potwierdza słuszność formatu TOON — omijamy problem normalizacji.
+2. **Schema normalization jest krytyczna** - Gemini odrzuca połowę JSON Schema keywords ($ref, $defs, additionalProperties, pattern, format, minLength, maxLength...). ZeroClaw ma 4 strategie czyszczenia. To potwierdza słuszność formatu TOON - omijamy problem normalizacji.
 
-3. **Filtrowanie tooli** — ZeroClaw filtruje toole per-turn po keywordach w wiadomości usera. To jest prymitywna wersja naszego etapu 2 (semantic retrieval). Nasz jest lepszy bo używa embeddingów zamiast keyword match.
+3. **Filtrowanie tooli** - ZeroClaw filtruje toole per-turn po keywordach w wiadomości usera. To jest prymitywna wersja naszego etapu 2 (semantic retrieval). Nasz jest lepszy bo używa embeddingów zamiast keyword match.
 
-4. **Loop detection** — OpenFang wykrywa pętle tool-call przez SHA256 hashowanie. Warto zapamiętać dla przyszłej integracji.
+4. **Loop detection** - OpenFang wykrywa pętle tool-call przez SHA256 hashowanie. Warto zapamiętać dla przyszłej integracji.
 
 ## Status implementacji (zrealizowane)
 
@@ -461,7 +461,7 @@ Gdy retrieval zwróci 2+ toole z podobnym score:
 
 ## Następne kroki
 
-1. **Generowanie danych treningowych** — GENDATA_PROMPT.md + pipeline w tentaflow-models/toolcalling/
-2. **Trening Qwen3.5-0.8B** — QLoRA na RTX 4090 z danymi TOON
-3. **Indeks wektorowy** — budowanie embeddingów z manifest.toml + SKILL.md
-4. **Integracja z tentaflow-core** — parser TOON w Rust, podłączenie do ToolDispatcher
+1. **Generowanie danych treningowych** - GENDATA_PROMPT.md + pipeline w tentaflow-models/toolcalling/
+2. **Trening Qwen3.5-0.8B** - QLoRA na RTX 4090 z danymi TOON
+3. **Indeks wektorowy** - budowanie embeddingów z manifest.toml + SKILL.md
+4. **Integracja z tentaflow-core** - parser TOON w Rust, podłączenie do ToolDispatcher

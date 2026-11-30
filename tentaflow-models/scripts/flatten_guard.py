@@ -5,12 +5,12 @@
 #       Qwen3_5ForConditionalGeneration do czystego tekstowego CausalLM.
 #       Pelny zapis zagniezdza dekoder tekstowy pod powtorzonymi prefiksami
 #       `language_model.` (np. model.language_model.language_model.language_model.*)
-#       i dorzuca wieze wizyjna — tekstowe loadery (AutoModelForCausalLM uzywany
+#       i dorzuca wieze wizyjna - tekstowe loadery (AutoModelForCausalLM uzywany
 #       przez export_nvfp4.py, MLX, llama.cpp) oczekuja plaskiego `model.layers.*`,
 #       wiec inaczej laduja losowe wagi.
 #
 #       Zwija wszystkie `language_model.`, usuwa wizje i glowice `mtp`, NIE dodaje
-#       jawnego lm_head (tie_word_embeddings — transformers zwiaze go sam, a MLX
+#       jawnego lm_head (tie_word_embeddings - transformers zwiaze go sam, a MLX
 #       odrzuca jawny lm_head). Obsluguje wejscie sharded (po index.json) oraz
 #       tryb in-place (dst == src lub dst=None).
 #
@@ -84,7 +84,7 @@ def flatten_checkpoint(src, dst=None):
     os.replace(tmp, os.path.join(out_dir, "model.safetensors"))
 
     # Wylacz glowice MTP (multi-token-prediction): full-FT gubi jej wagi, a my je
-    # odrzucamy — zostawienie mtp_num_hidden_layers>0 sprawia, ze konwersja GGUF
+    # odrzucamy - zostawienie mtp_num_hidden_layers>0 sprawia, ze konwersja GGUF
     # oczekuje dodatkowego bloku (blk.<N>) i runtime llama.cpp odmawia zaladowania
     # ("missing tensor blk.24.attn_norm.weight"). Guard go nie uzywa.
     cfg_path = os.path.join(out_dir, "config.json")

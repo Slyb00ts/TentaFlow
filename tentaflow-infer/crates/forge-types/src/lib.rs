@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-types: shared scalar, quant, shape and device types =====
+// ===== File: lib.rs - forge-types: shared scalar, quant, shape and device types =====
 
 pub mod dtype;
 pub mod error;
@@ -28,15 +28,15 @@ pub struct DeviceCaps {
     pub sm_count: u32,
     /// Native FP8 (E4M3/E5M2) matrix pipeline available.
     pub fp8_native: bool,
-    /// Block-scaled FP4 MMA with UE8M0 (power-of-two) scales — the MXFP4
+    /// Block-scaled FP4 MMA with UE8M0 (power-of-two) scales - the MXFP4
     /// instruction. Doubles K per instruction against FP8.
     pub fp4_block_scale_ue8m0: bool,
-    /// Block-scaled FP4 MMA with E4M3 scales — NVFP4 computed natively, with
+    /// Block-scaled FP4 MMA with E4M3 scales - NVFP4 computed natively, with
     /// no repack and no second copy of the weights.
     pub fp4_block_scale_e4m3: bool,
-    /// `wgmma` warp-group MMA — the core of FlashAttention-3.
+    /// `wgmma` warp-group MMA - the core of FlashAttention-3.
     pub wgmma: bool,
-    /// `tcgen05` plus tensor memory — the core of FlashAttention-4.
+    /// `tcgen05` plus tensor memory - the core of FlashAttention-4.
     pub tcgen05: bool,
     /// Tensor Memory Accelerator (`cp.async.bulk.tensor`).
     pub tma: bool,
@@ -45,7 +45,7 @@ pub struct DeviceCaps {
     pub supports_graph_capture: bool,
 }
 
-/// Czy urządzenie ma jednostkę macierzową i falę 32 — warunek wariantów
+/// Czy urządzenie ma jednostkę macierzową i falę 32 - warunek wariantów
 /// pisanych pod ten kształt.
 ///
 /// Świadomie NIE pyta o producenta. Warunek `vendor == Nvidia` stał kiedyś w
@@ -61,7 +61,7 @@ pub fn matrix_warp32(vendor: Vendor, warp_size: u32) -> bool {
 ///
 /// To węższe pytanie od [`matrix_warp32`] i takie ma pozostać dopóki
 /// odpowiednika dla AMD nie ma w zestawie artefaktów albo nikt go nie zmierzył.
-/// Każde użycie jest kandydatem na tę samą usterkę co powyżej — sprawdzenie
+/// Każde użycie jest kandydatem na tę samą usterkę co powyżej - sprawdzenie
 /// wymaga jednak Radeona, więc nie zgaduje się go z fotela.
 pub fn nvidia_warp32(vendor: Vendor, warp_size: u32) -> bool {
     vendor == Vendor::Nvidia && warp_size == 32

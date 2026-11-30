@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/log.rs — VirtualizedLog (catalog §8 0x0611)
+// File: protocol/ui/specialized/log.rs - VirtualizedLog (catalog §8 0x0611)
 // =============================================================================
 
 use super::super::super::value::Value;

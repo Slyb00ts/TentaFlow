@@ -1,4 +1,4 @@
-// ===== File: batched_decode.rs — continuous-batching decode correctness on a real model =====
+// ===== File: batched_decode.rs - continuous-batching decode correctness on a real model =====
 // Proves the batched forward path: (a) a single-sequence batch matches the
 // legacy fused single-seq greedy stream; (b) N identical prompts decoded
 // together produce identical streams; (c) N distinct prompts each match their

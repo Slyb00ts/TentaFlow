@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-org-tree.js
-// Description: <tf-org-tree> — the organization chart. SVG drawn inside one
+// Description: <tf-org-tree> - the organization chart. SVG drawn inside one
 //   viewport group, so pan and zoom are a single `transform` write and never
 //   touch the markup. Only what is expanded is laid out, and only what is near
 //   the viewport is drawn (the slice is redrawn when the view leaves it), which
@@ -10,7 +10,7 @@
 //   the line, leaf teams stacked) and units (a frame per unit with its head on
 //   top and the team in a grid).
 //   Data in: `model` from modules/org-structure/tree.js, `labels` (every string
-//   and plural the chart shows — the component holds no translations).
+//   and plural the chart shows - the component holds no translations).
 //   Events out: `node-select` {id, kind: 'position'|'unit'}, `node-open` (same
 //   detail; double click, or Enter on a card with nothing to expand),
 //   `present-toggle`, `export-menu` {anchor}.

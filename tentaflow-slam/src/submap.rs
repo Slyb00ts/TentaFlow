@@ -1,5 +1,5 @@
 // =============================================================================
-// File: submap.rs — frozen submaps (the core correctness/speed invariant).
+// File: submap.rs - frozen submaps (the core correctness/speed invariant).
 // Purpose: a submap accumulates geometry while ACTIVE, then is SEALED into an
 // immutable unit. Sealed geometry is shared (Arc) and has NO mutation API, so
 // loop closure / relocalization / mesh merge can only REPOSITION a submap (move
@@ -29,7 +29,7 @@ impl SubmapId {
     }
 }
 
-/// One point in a submap's LOCAL frame. f32 — local extents are small, so f32 is
+/// One point in a submap's LOCAL frame. f32 - local extents are small, so f32 is
 /// plenty and halves memory. Optional color unifies camera (XYZRGB) with lidar
 /// (XYZ) at the geometry level (UNIFIED_SLAM_ARCHITECTURE §11).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -105,7 +105,7 @@ impl SubmapGeometry {
 }
 
 /// A SEALED submap: frozen local geometry + identity. There is deliberately NO
-/// method that mutates `geometry` — immutability is enforced by the type, which is
+/// method that mutates `geometry` - immutability is enforced by the type, which is
 /// the whole correctness argument (§1). A submap's position in the world lives in
 /// the pose graph, not here.
 #[derive(Debug, Clone)]
@@ -129,7 +129,7 @@ impl Submap {
     }
 
     /// Project this submap's local geometry into a parent frame given the submap's
-    /// pose (e.g. submap→scene from the graph). Allocates a fresh Vec — the source
+    /// pose (e.g. submap→scene from the graph). Allocates a fresh Vec - the source
     /// geometry stays frozen. Used by the renderer / scan-to-map registration.
     pub fn points_in(&self, submap_pose: &Pose) -> Vec<[f64; 3]> {
         self.geometry

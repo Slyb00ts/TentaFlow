@@ -2,7 +2,7 @@
 // Plik: flow_engine/blob_store.rs
 // Opis: BlobStore trait + dwie implementacje (FileBlobStore sharded path,
 //       InMemoryBlobStore for tests). Trzyma duze payloady (audio/image/video)
-//       poza FlowEnvelope — envelope niesie tylko BlobRef (id + metadata).
+//       poza FlowEnvelope - envelope niesie tylko BlobRef (id + metadata).
 // =============================================================================
 
 use anyhow::{anyhow, Context, Result};
@@ -32,7 +32,7 @@ pub trait BlobStore: Send + Sync {
     async fn put(&self, bytes: Vec<u8>, mime: &str) -> Result<BlobRef>;
     async fn get(&self, blob_ref: &BlobRef) -> Result<Vec<u8>>;
     /// GC orphan blobs older than `retention`. Returns count removed.
-    /// Stub in stage 1 — scheduler + orphan tracking dochodzi w stage 2.
+    /// Stub in stage 1 - scheduler + orphan tracking dochodzi w stage 2.
     /// Per-ref delete jest świadomie pominięty dla TRWAŁYCH blobów: dedup-by-sha
     /// sprawia że dwa `BlobRef` mogą wskazywać na ten sam plik i naiwne usunięcie
     /// po jednym rozsadza drugi. GC z refcount/orphan registry rozwiązuje to w E2.
@@ -51,7 +51,7 @@ pub trait BlobStore: Send + Sync {
 /// Filesystem-backed blob store with sharded layout to keep directories small:
 /// `<root>/<sha[0:2]>/<sha[2:4]>/<full_sha>.bin`
 ///
-/// Audio/video to GB — SQLite BLOB ma write perf issues > 1MB, fs page cache
+/// Audio/video to GB - SQLite BLOB ma write perf issues > 1MB, fs page cache
 /// for free, GC = `rm -rf orphans`, backup = `rsync`.
 pub struct FileBlobStore {
     /// `Some` = korzen przypiety na sztywno (testy). `None` = korzen liczony
@@ -143,9 +143,9 @@ impl BlobStore for FileBlobStore {
 
         // Dedup: jeśli plik istnieje, weryfikujemy zawartość zanim go reuse.
         // Crash mid-write z poprzedniego put-a mógł zostawić uszkodzony plik
-        // pod finalną nazwą — wtedy traktujemy go jak nieobecny i nadpisujemy
+        // pod finalną nazwą - wtedy traktujemy go jak nieobecny i nadpisujemy
         // przez normalną ścieżkę temp+rename. Transient I/O error (permission,
-        // sharing) propaguje się jako Err — bez kasowania pliku.
+        // sharing) propaguje się jako Err - bez kasowania pliku.
         if fs::try_exists(&path).await.unwrap_or(false) {
             match verify_sha_on_disk(&path, &sha256).await {
                 Ok(true) => {
@@ -153,7 +153,7 @@ impl BlobStore for FileBlobStore {
                     return Ok(blob_ref);
                 }
                 Ok(false) => {
-                    // Realnie corrupted blob — usuwamy i przepisujemy.
+                    // Realnie corrupted blob - usuwamy i przepisujemy.
                     let _ = fs::remove_file(&path).await;
                 }
                 Err(e) => {
@@ -182,7 +182,7 @@ impl BlobStore for FileBlobStore {
             // Race: równoległy put tej samej zawartości mógł już dograć target.
             // Na Windows rename do istniejącego pliku failuje z "target exists";
             // na Unix nadpisuje. W obu przypadkach jeśli docelowy plik ma
-            // poprawne sha, to jest zdrowy i nasz temp jest redundantny —
+            // poprawne sha, to jest zdrowy i nasz temp jest redundantny -
             // sprzątamy temp i zwracamy success.
             let target_ok = matches!(verify_sha_on_disk(&path, &sha256).await, Ok(true));
             let _ = fs::remove_file(&tmp_path).await;
@@ -205,7 +205,7 @@ impl BlobStore for FileBlobStore {
             .await
             .with_context(|| format!("read blob {}", path.display()))?;
 
-        // Integrity check — corrupted file would silently propagate otherwise.
+        // Integrity check - corrupted file would silently propagate otherwise.
         let mut hasher = Sha256::new();
         hasher.update(&bytes);
         let actual = hex::encode(hasher.finalize());
@@ -254,7 +254,7 @@ impl BlobStore for FileBlobStore {
                         if !meta.is_file() {
                             continue;
                         }
-                        // Skip *.tmp-* (in-progress put — atomic write rename
+                        // Skip *.tmp-* (in-progress put - atomic write rename
                         // jeszcze się nie wydarzyło).
                         if let Some(ext) = blob.path().extension().and_then(|s| s.to_str()) {
                             if ext.starts_with("tmp-") {
@@ -432,7 +432,7 @@ impl BlobStore for EphemeralBlobStore {
 ///   flow's nodes resolve both the ephemeral frame and any durable blob via the
 ///   single `ctx.blobs` handle.
 /// - `put`/`gc` go to `persistent` (durable is the default for node-produced
-///   blobs — unchanged behavior for every normal flow).
+///   blobs - unchanged behavior for every normal flow).
 /// - `delete` goes ONLY to `ephemeral`. Durable blobs are never per-ref deleted
 ///   here (that was the dedup-by-sha data-loss hazard); frames are removed from
 ///   the in-memory layer alone.
@@ -464,7 +464,7 @@ impl BlobStore for CompositeBlobStore {
     }
 
     async fn delete(&self, blob_ref: &BlobRef) -> Result<()> {
-        // `put` zapisuje do `persistent`, więc kasowanie MUSI sięgnąć obu warstw —
+        // `put` zapisuje do `persistent`, więc kasowanie MUSI sięgnąć obu warstw -
         // inaczej blob wrzucony tą drogą zostaje w trwałym store mimo `delete`
         // (osierocony obraz strony przy parse-as-flow do grubego GC).
         let ephemeral = self.ephemeral.delete(blob_ref).await;
@@ -562,7 +562,7 @@ mod tests {
             .join(&blob.sha256[0..2])
             .join(&blob.sha256[2..4])
             .join(format!("{}.bin", blob.sha256));
-        // Tamper with bytes — sha256 in BlobRef won't match anymore.
+        // Tamper with bytes - sha256 in BlobRef won't match anymore.
         std::fs::write(&on_disk, b"corrupted").unwrap();
         let err = store.get(&blob).await.unwrap_err();
         assert!(err.to_string().contains("sha256 mismatch"), "{err}");
@@ -578,7 +578,7 @@ mod tests {
             .join(&blob.sha256[0..2])
             .join(&blob.sha256[2..4])
             .join(format!("{}.bin", blob.sha256));
-        // Symuluj crashed mid-write z poprzedniej sesji — plik istnieje pod
+        // Symuluj crashed mid-write z poprzedniej sesji - plik istnieje pod
         // finalną nazwą, ale sha się nie zgadza.
         std::fs::write(&on_disk, b"corrupted").unwrap();
         // Kolejny put tej samej zawartości powinien wykryć korupcję, usunąć
@@ -644,7 +644,7 @@ mod tests {
     async fn file_gc_skips_in_progress_temp_files() {
         let dir = tempdir().unwrap();
         let store = FileBlobStore::new(dir.path().to_path_buf());
-        // Symuluj crashed mid-write — plik tmp pod "tmp-*" nie powinien być
+        // Symuluj crashed mid-write - plik tmp pod "tmp-*" nie powinien być
         // dotknięty przez gc (in-progress put).
         let shard = dir.path().join("aa").join("bb");
         std::fs::create_dir_all(&shard).unwrap();
@@ -673,7 +673,7 @@ mod tests {
     }
 
     /// `CompositeBlobStore::put` ląduje w warstwie `persistent`, więc `delete`
-    /// MUSI z niej skasować — inaczej blob (np. obraz strony przy parse-as-flow)
+    /// MUSI z niej skasować - inaczej blob (np. obraz strony przy parse-as-flow)
     /// zostaje osierocony do grubego GC. Test: put → delete → persistent pusty.
     #[tokio::test]
     async fn composite_delete_clears_persistent_layer() {

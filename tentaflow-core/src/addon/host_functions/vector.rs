@@ -1,10 +1,10 @@
-// ============ File: addon/host_functions/vector.rs — Vector storage host functions (F1c P3) ============
+// ============ File: addon/host_functions/vector.rs - Vector storage host functions (F1c P3) ============
 //
 // Three host functions exposing the embedded usearch backend to addons:
 //
-//   * `vector_upsert_v1(namespace, ref_id, vector_b64)` — insert/replace
-//   * `vector_search_v1(namespace, query_b64, k, gate_claim_id?)` — k-NN
-//   * `vector_delete_v1(namespace, ref_id)` — remove a single key
+//   * `vector_upsert_v1(namespace, ref_id, vector_b64)` - insert/replace
+//   * `vector_search_v1(namespace, query_b64, k, gate_claim_id?)` - k-NN
+//   * `vector_delete_v1(namespace, ref_id)` - remove a single key
 //
 // Every call:
 //   1. checks `vector.read` / `vector.write` permission,
@@ -117,7 +117,7 @@ pub fn decode_vector(b64: &str) -> Result<Vec<f32>, &'static str> {
 }
 
 /// Locates the `[[vector_namespace]]` block in the addon manifest by name.
-/// Addons MUST declare every namespace they read/write in their manifest —
+/// Addons MUST declare every namespace they read/write in their manifest -
 /// this binds the namespace to a fixed dim/metric/gate at install time and
 /// stops an addon from creating arbitrary ad-hoc namespaces at runtime.
 fn lookup_namespace_spec<'a>(
@@ -159,7 +159,7 @@ fn spec_fields(spec: &VectorNamespaceSpec) -> Result<Vec<FieldSpec>, &'static st
         .collect()
 }
 
-/// Structural gate check — kept as the first defence so callers always
+/// Structural gate check - kept as the first defence so callers always
 /// supply `gate_claim_id` for a gated namespace before we even touch the
 /// policy DB. Full claim validation (DPIA / FRIA / signers / validity
 /// window) happens in `enforce_gate_with_policy` below, which delegates to
@@ -277,7 +277,7 @@ fn manager(state: &AddonState) -> &'static std::sync::Arc<NamespaceManager> {
 ///
 /// Input CBOR: `namespace`, `ref_id`, `vector_b64` (base64 of LE f32 bytes).
 /// Output CBOR: `namespace`, `ref_id`, `count` (post-upsert vector count).
-/// Requires `vector.write` permission. Risk class B — embeddings of regulated
+/// Requires `vector.write` permission. Risk class B - embeddings of regulated
 /// data classes (faces / persons) flow through here.
 pub fn vector_upsert_v1(
     mut caller: WasmCaller<'_, AddonState>,
@@ -412,7 +412,7 @@ pub fn vector_upsert_v1(
 
     // Wymiar przestrzeni bierzemy z RZECZYWISTEGO wektora, nie z manifestu.
     // Model embeddingu jest konfigurowalny (np. RAG: jina=1024d / nemotron=2048d),
-    // wiec `spec.dimensions` z manifestu nie moze pinowac przestrzeni — robi to ta
+    // wiec `spec.dimensions` z manifestu nie moze pinowac przestrzeni - robi to ta
     // sama sciezka co flow-store (tworzy namespace na dlugosci wektora). Manifest
     // nadal DEKLARUJE namespace (gate dostepu wyzej), ale jego `dimensions` jest
     // pogladowe. get_or_create i tak kapuje wymiar do 1..=4096, a istniejacy
@@ -1071,7 +1071,7 @@ pub fn vector_delete_v1(
 
     // Delete is idempotent at the namespace level: a delete on a namespace
     // that was never written to is reported as removed=false, count=0
-    // rather than NotFound — matches REST DELETE semantics and lets addons
+    // rather than NotFound - matches REST DELETE semantics and lets addons
     // call this without first checking existence.
     let backend = match mgr.get(&org_id_for_query, &addon_id, &input.namespace) {
         Ok(b) => Some(b),
@@ -1116,7 +1116,7 @@ pub fn vector_delete_v1(
         );
     };
 
-    // backend.delete() persists internally before returning Ok — a success
+    // backend.delete() persists internally before returning Ok - a success
     // implies durability. Failure here propagates upstream rather than
     // returning success with a non-durable in-memory delete.
     let removed = match backend.delete(input.ref_id) {
@@ -1167,12 +1167,12 @@ pub fn vector_delete_v1(
 }
 
 // =============================================================================
-// Public test surface — invoked from `tests/vector_host_functions.rs`
+// Public test surface - invoked from `tests/vector_host_functions.rs`
 // =============================================================================
 
 /// Re-exports the decode/gate helpers so integration tests can exercise the
 /// validation path without spinning up a wasmtime store. Marked
-/// `#[doc(hidden)]` — not part of the addon-facing API.
+/// `#[doc(hidden)]` - not part of the addon-facing API.
 #[doc(hidden)]
 pub mod test_api {
     pub use super::{

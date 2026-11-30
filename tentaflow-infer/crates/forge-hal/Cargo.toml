@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-hal: hardware abstraction layer (Device/Stream/Event traits + CUDA/CPU backends) =====
+# ===== File: Cargo.toml - forge-hal: hardware abstraction layer (Device/Stream/Event traits + CUDA/CPU backends) =====
 [package]
 name = "forge-hal"
 version.workspace = true

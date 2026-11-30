@@ -1,5 +1,5 @@
 /* =============================================================================
-   File: tentabus.css — the TentaBus screen: the shell and Przegląd (U0),
+   File: tentabus.css - the TentaBus screen: the shell and Przegląd (U0),
    Topiki with the creator, delete and preview windows (U1), a topic's page
    and Kopie i nody (U2), Odbiorcy with a consumer's page (U3),
    Nieprzetworzone wiadomości (U4) and Wzory wiadomości with a pattern's
@@ -134,7 +134,7 @@
   padding: 28px 16px; font-size: 12px; color: var(--tf-text-3);
 }
 
-/* A list's "last load failed" state — a `.tb-state` that also carries an
+/* A list's "last load failed" state - a `.tb-state` that also carries an
    icon, the mapped error text and a retry button on one line, wrapping to a
    stacked layout on narrow cards instead of squeezing the button under the
    message text. */
@@ -167,18 +167,18 @@
    below `tf-modal`'s backdrop (z-index: 9990) / card (9991), so an error
    toast raised while a TentaBus wizard/dialog is open (invalid partition
    count, ACL/offset-reset failures, …) is created but invisible behind the
-   dialog — every mutation this module's modals can fail on relies on
+   dialog - every mutation this module's modals can fail on relies on
    `toast()` for feedback. There is no shared z-index token to reuse
    (`--tf-z-*` does not exist anywhere in this codebase) and no other module
    already patches this, so this raises the toast layer above the modal
-   stack for as long as any `tf-modal` is open — a page-level `:has()` rule
+   stack for as long as any `tf-modal` is open - a page-level `:has()` rule
    (already an established pattern here, see code-studio.css/events.css/
    meeting-live.css's own `body:has(...)`) that also fixes the identical gap
    for every OTHER module's modals, not just TentaBus's. */
 body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 
 /* =============================================================================
-   U1 Topiki (T02/T04): the topic list, and the windows opened over it — the
+   U1 Topiki (T02/T04): the topic list, and the windows opened over it - the
    topic creator, the delete window and the message preview. A tf-window is
    appended to <body>, outside `.tb-root`, so window rules are scoped by
    `.tb-window` instead.
@@ -287,7 +287,7 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
   border-radius: var(--tf-radius-sm); font-size: 12.5px; color: var(--tf-text-2);
 }
 .tb-window .confirm-type { display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--tf-text-2); }
-/* The name to retype is shown exactly as it must be typed — never upper-cased. */
+/* The name to retype is shown exactly as it must be typed - never upper-cased. */
 .tb-window .confirm-type .field > label { font-size: 13px; letter-spacing: 0; text-transform: none; }
 .tb-window .tb-retype-name { font-family: var(--tf-font-mono, ui-monospace, monospace); color: var(--tf-danger); font-weight: 700; white-space: nowrap; }
 .tb-window .num-err { color: var(--tf-danger); font-size: 12px; font-weight: 600; }
@@ -349,7 +349,7 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
    U2 a topic's page (PROJEKT-SZCZEGOLOW.md): "← Wszystkie topiki", the title
    with one line of what the topic carries, the vertical section menu beside
    one section, and on a phone a "Sekcja: …" list under the title instead.
-   Values read as "label — value" rows; locks say why a value stays.
+   Values read as "label - value" rows; locks say why a value stays.
    ============================================================================= */
 .tb-detail { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .tb-back { display: flex; }
@@ -485,8 +485,8 @@ body:has(tf-modal[open]) .toast-container { z-index: 10000; }
 }
 
 /* =============================================================================
-   U5 Wzory wiadomości (T08): a pattern's page — the title with its chips and
-   actions, the text of a version beside the versions and the compatibility —
+   U5 Wzory wiadomości (T08): a pattern's page - the title with its chips and
+   actions, the text of a version beside the versions and the compatibility -
    and the pattern windows (add, new version, compatibility).
    ============================================================================= */
 .tb-title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }

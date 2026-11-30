@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/tests/operator_tests.rs — per-operator unit tests
+// File: flow_runtime/tests/operator_tests.rs - per-operator unit tests
 // =============================================================================
 //
 // Each test exercises one operator in isolation against a `:memory:` DB. The
@@ -376,7 +376,7 @@ fn branch_compile_expr_smoke() {
 
 #[tokio::test]
 async fn branch_expr_with_op_in_string_literal() {
-    // The lexer must split on the FIRST operator outside quotes — the `<`
+    // The lexer must split on the FIRST operator outside quotes - the `<`
     // inside the quoted RHS literal is not a separator.
     let db = fresh_db();
     let sched = Arc::new(FlowScheduler::new(db.clone()));
@@ -661,7 +661,7 @@ async fn sink_sql_exec_requires_permission() {
         }}"#
     );
     registry::global().register(&addon, compile_flow(&json));
-    // Addon has zero declared permissions — sql.write missing → fail.
+    // Addon has zero declared permissions - sql.write missing → fail.
     let s = sched
         .invoke(
             &addon,
@@ -711,7 +711,7 @@ async fn sink_ui_notify_requires_events_permission() {
         )
         .await
         .expect("invoke");
-    // Addon has zero declared permissions — `events` missing → publish_event
+    // Addon has zero declared permissions - `events` missing → publish_event
     // denies and Sink audits the error. Skip policy keeps the flow running
     // so it still completes.
     assert_eq!(s.status, "completed");
@@ -778,7 +778,7 @@ async fn sink_sql_exec_honors_cancel() {
 }
 
 // -----------------------------------------------------------------------------
-// Source — camera.<id> (real streaming_bus subscription)
+// Source - camera.<id> (real streaming_bus subscription)
 // -----------------------------------------------------------------------------
 //
 // These tests use the process-wide `services::streaming_bus()` singleton.
@@ -1025,7 +1025,7 @@ async fn camera_source_unknown_camera_id_fails_fast() {
 #[tokio::test]
 async fn camera_source_rejects_cross_addon_owner() {
     // Camera installed by addon_a; addon_b in the same org_default tries to
-    // subscribe — ownership guard refuses without leaking existence.
+    // subscribe - ownership guard refuses without leaking existence.
     let db = fresh_db();
     let sched = Arc::new(FlowScheduler::new(db.clone()));
     let addon_a = unique_addon("src-owner-a");

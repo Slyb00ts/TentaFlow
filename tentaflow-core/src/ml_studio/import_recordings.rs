@@ -1,4 +1,4 @@
-// ===== File: ml_studio/import_recordings.rs — import TentaVision frames into a dataset =====
+// ===== File: ml_studio/import_recordings.rs - import TentaVision frames into a dataset =====
 //
 // Takes recordings picked in TentaVision, decodes them to frames at a chosen fps
 // and APPENDS those frames to an EXISTING recognition COCO dataset, optionally
@@ -13,7 +13,7 @@
 //
 // Decoding hundreds of clips and running three model stages per frame is MINUTES
 // of work, so this runs as a background job (job id returned immediately, UI polls
-// `ImportProgress`) under the SAME per-dataset guard as auto-label — the two jobs
+// `ImportProgress`) under the SAME per-dataset guard as auto-label - the two jobs
 // both republish `_annotations.coco.json` and must never interleave.
 //
 // The vision stages are feature-gated behind `inference-vision-gpu` (mirroring
@@ -38,7 +38,7 @@ const MAX_RECORDINGS_PER_JOB: usize = 500;
 const MAX_IMPORT_FRAMES: u64 = 50_000;
 /// Overall wall-clock budget for one import job.
 const IMPORT_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
-/// Model stages are skipped for boxes smaller than this — a 1–3 px crop carries no
+/// Model stages are skipped for boxes smaller than this - a 1–3 px crop carries no
 /// signal and only wastes a forward pass.
 #[cfg(feature = "inference-vision-gpu")]
 const MIN_CROP_PX: i64 = 4;
@@ -104,7 +104,7 @@ pub struct RecordingOutcome {
 /// Live progress of an async import job, polled by the UI. `status` is
 /// "running" | "succeeded" | "failed"; `phase` is "extracting" | "labeling" |
 /// "publishing". `project_id`/`owner_user_id` let the status handler authorize the
-/// caller — a job id alone must not expose progress to an unrelated user.
+/// caller - a job id alone must not expose progress to an unrelated user.
 #[derive(Clone, Debug)]
 pub struct ImportProgress {
     pub status: String,
@@ -175,7 +175,7 @@ pub fn spawn_import_recordings(spec: ImportRecordingsSpec) -> Result<String> {
     #[cfg(not(feature = "camera"))]
     {
         anyhow::bail!(
-            "import nagrań wymaga modułu kamer (feature camera) — niedostępny w tej kompilacji"
+            "import nagrań wymaga modułu kamer (feature camera) - niedostępny w tej kompilacji"
         );
     }
 
@@ -187,14 +187,14 @@ pub fn spawn_import_recordings(spec: ImportRecordingsSpec) -> Result<String> {
             anyhow::bail!("dataset nie zawiera train/_annotations.coco.json");
         }
         let pool = crate::db::global_pool().ok_or_else(|| {
-            anyhow::anyhow!("baza główna niedostępna — nie można odczytać nagrań")
+            anyhow::anyhow!("baza główna niedostępna - nie można odczytać nagrań")
         })?;
 
         // Shared with auto-label: both jobs republish the same COCO file, so a
         // dataset may host only one of them at a time.
         if !super::autolabel_recog_dataset::try_claim_dataset(&spec.dataset_id) {
             anyhow::bail!(
-                "inne zadanie tego datasetu już trwa (import lub auto-etykietowanie) — poczekaj na jego zakończenie"
+                "inne zadanie tego datasetu już trwa (import lub auto-etykietowanie) - poczekaj na jego zakończenie"
             );
         }
 
@@ -217,7 +217,7 @@ pub fn spawn_import_recordings(spec: ImportRecordingsSpec) -> Result<String> {
             // `pull_remote` round trip (block_on on a spawn_blocking thread is safe;
             // that thread is not itself an async execution context).
             let handle = tokio::runtime::Handle::current();
-            // ffmpeg + decode + GPU inference are blocking — keep them off the
+            // ffmpeg + decode + GPU inference are blocking - keep them off the
             // async worker.
             let result = tokio::task::spawn_blocking(move || {
                 run_import(&job_id_task, &spec, &pool, &handle)
@@ -261,7 +261,7 @@ fn validate_spec(spec: &ImportRecordingsSpec) -> Result<()> {
     #[cfg(not(feature = "inference-vision-gpu"))]
     if spec.autolabel {
         anyhow::bail!(
-            "auto-etykietowanie wymaga wbudowanego detektora wizyjnego (feature inference-vision-gpu) — niedostępne w tej kompilacji"
+            "auto-etykietowanie wymaga wbudowanego detektora wizyjnego (feature inference-vision-gpu) - niedostępne w tej kompilacji"
         );
     }
     Ok(())
@@ -302,14 +302,14 @@ fn path_is_contained(canonical: &Path, base: Option<&Path>) -> bool {
 
 /// Resolves a `recordings.file_path` to a canonical path that is proven to live
 /// inside the recordings tree. The DB row is NOT trusted: symlinks are rejected
-/// BEFORE canonicalize (which would silently resolve them — the recorder never
+/// BEFORE canonicalize (which would silently resolve them - the recorder never
 /// writes symlinks, so one here means the row was tampered with).
 #[cfg(feature = "camera")]
 fn validated_recording_path(file_path: &str) -> Result<PathBuf> {
     let meta = std::fs::symlink_metadata(file_path)
         .with_context(|| format!("plik nagrania niedostępny: {file_path}"))?;
     if meta.file_type().is_symlink() {
-        anyhow::bail!("ścieżka nagrania jest dowiązaniem symbolicznym — odrzucona");
+        anyhow::bail!("ścieżka nagrania jest dowiązaniem symbolicznym - odrzucona");
     }
     let canonical = std::fs::canonicalize(file_path)
         .with_context(|| format!("kanonizacja ścieżki nagrania: {file_path}"))?;
@@ -317,13 +317,13 @@ fn validated_recording_path(file_path: &str) -> Result<PathBuf> {
         .ok()
         .and_then(|b| std::fs::canonicalize(b).ok());
     if !path_is_contained(&canonical, base.as_deref()) {
-        anyhow::bail!("ścieżka nagrania leży poza katalogiem nagrań — odrzucona");
+        anyhow::bail!("ścieżka nagrania leży poza katalogiem nagrań - odrzucona");
     }
     Ok(canonical)
 }
 
 // ---------------------------------------------------------------------------
-// COCO helpers (pure — unit tested without models or a GPU)
+// COCO helpers (pure - unit tested without models or a GPU)
 // ---------------------------------------------------------------------------
 
 /// Highest `id` in a COCO array, or 0 when there is none. Existing datasets have a
@@ -340,7 +340,7 @@ fn max_id(items: &[Value]) -> i64 {
 /// Converts a detector bbox (NORMALIZED 0..1 xywh) to absolute pixel xywh clamped
 /// to the frame. Clamping the CORNERS (not the width/height) is what makes a box
 /// running off an edge get truncated instead of shifted inwards. `None` when the
-/// clamped box has no area — a degenerate box is not a usable annotation.
+/// clamped box has no area - a degenerate box is not a usable annotation.
 #[cfg(any(feature = "inference-vision-gpu", test))]
 fn norm_bbox_to_pixels(bbox: [f32; 4], w: u32, h: u32) -> Option<[i64; 4]> {
     if w == 0 || h == 0 || !bbox.iter().all(|v| v.is_finite()) {
@@ -420,7 +420,7 @@ struct ClassAttrs {
 #[cfg(any(feature = "inference-vision-gpu", test))]
 impl ClassAttrs {
     /// Keeps a predicted state label only when the schema declares `stan` AND the
-    /// label is one of its values — the editor renders `stan` as a select over that
+    /// label is one of its values - the editor renders `stan` as a select over that
     /// list, so a value outside it would be unselectable.
     fn accept_stan(&self, labels: &[String]) -> Option<String> {
         labels
@@ -475,7 +475,7 @@ fn parse_schema(schema_json: &str) -> HashMap<String, ClassAttrs> {
 /// Trims a `snap_adr` result (`"33/1203 opis materiału"`) down to the bare
 /// `kemler/UN` code the dataset stores in the `kod` attribute. Only called by
 /// `AdrReader::read_code`, which itself exists solely on non-Apple platforms
-/// (the Apple ADR OCR stack is Apple Vision, wired separately) — mirror that
+/// (the Apple ADR OCR stack is Apple Vision, wired separately) - mirror that
 /// gate here so an Apple `inference-vision-gpu` build does not carry a
 /// production-unreachable helper.
 #[cfg(any(
@@ -500,7 +500,7 @@ fn adr_code_only(snapped: &str) -> String {
 /// NAMES (not ids) are carried so the COCO category ids can be resolved against
 /// the FRESH file at publish time.
 struct PendingFrame {
-    /// Index into the job's outcome list — attributes counts back to its recording.
+    /// Index into the job's outcome list - attributes counts back to its recording.
     outcome_idx: usize,
     source: PathBuf,
     desired_name: String,
@@ -695,7 +695,7 @@ fn run_import(
 }
 
 /// Resolves ONE recording ref and turns it into extracted frames on disk.
-/// Snapshots are accepted as a single image (a snapshot IS one frame of interest —
+/// Snapshots are accepted as a single image (a snapshot IS one frame of interest -
 /// the recorder captures it at the best OCR read), so `fps` does not apply to them;
 /// segments are decoded with the shared ffmpeg helper.
 #[cfg(feature = "camera")]
@@ -711,7 +711,7 @@ fn extract_recording(
     remote: Option<&HashMap<String, RemotePulled>>,
 ) -> Result<Vec<PendingFrame>> {
     // Remote source: the file was already pulled into a temp path and its metadata
-    // travelled in the listing — never touch the local DB row or local disk. A ref
+    // travelled in the listing - never touch the local DB row or local disk. A ref
     // missing from the map is one the node refused to stream.
     let (src, kind) = match remote {
         Some(map) => {
@@ -843,7 +843,7 @@ impl AdrReader {
 
 /// Runs the three model stages over every pending frame. Each model is loaded ONCE
 /// for the whole job. A frame that fails to decode or infer keeps zero boxes and
-/// stays editable by hand — one bad frame must never abort the import.
+/// stays editable by hand - one bad frame must never abort the import.
 #[cfg(feature = "inference-vision-gpu")]
 fn label_frames(
     job_id: &str,
@@ -1000,7 +1000,7 @@ fn publish(
         })
         .unwrap_or_default();
     if name_to_cat.is_empty() {
-        anyhow::bail!("COCO bez kategorii — uruchom najpierw budowę datasetu");
+        anyhow::bail!("COCO bez kategorii - uruchom najpierw budowę datasetu");
     }
 
     let images = coco
@@ -1052,7 +1052,7 @@ fn publish(
 
         let image_id = next_image_id;
         next_image_id += 1;
-        // Imported frames are unreviewed by definition — never `approved`.
+        // Imported frames are unreviewed by definition - never `approved`.
         new_images.push(json!({
             "id": image_id,
             "file_name": name,
@@ -1297,7 +1297,7 @@ mod tests {
             adr.accept_stan(&["brudna".to_string()]),
             Some("brudna".to_string())
         );
-        // A predicted label outside the schema's value list is not written — the
+        // A predicted label outside the schema's value list is not written - the
         // editor renders `stan` as a select over exactly those values.
         assert_eq!(adr.accept_stan(&["uszkodzona".to_string()]), None);
 

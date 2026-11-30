@@ -1,4 +1,4 @@
-// ===== File: deepseek_v4_ffn_gpu.rs — SwiGLU eksperta DeepSeeka na GPU =====
+// ===== File: deepseek_v4_ffn_gpu.rs - SwiGLU eksperta DeepSeeka na GPU =====
 //
 // Sprawdza ścieżkę eksperta od wagi NVFP4 na dysku po wyjście: przepakowanie do
 // układu jednobuforowego, GEMV, SwiGLU z niesymetrycznym obcięciem i projekcję
@@ -7,7 +7,7 @@
 //
 // Obcięcia SwiGLU są tu istotne: bramka ograniczana jest tylko od góry, a
 // wejście obustronnie. Symetryczne obcięcie obu przechodzi bez błędu i psuje
-// wynik tylko na skrajnych wartościach — czyli tam, gdzie średnia go ukryje.
+// wynik tylko na skrajnych wartościach - czyli tam, gdzie średnia go ukryje.
 
 use std::path::PathBuf;
 use std::sync::Arc;

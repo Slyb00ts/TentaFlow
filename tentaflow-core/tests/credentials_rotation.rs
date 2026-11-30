@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/credentials_rotation.rs — End-to-end coverage for the
+// File: tests/credentials_rotation.rs - End-to-end coverage for the
 // per-camera `camera_credentials_rotate_v1` host function plus the master-key
 // rotation path that `tentaflow-cli camera rotate-key` drives.
 // =============================================================================
@@ -198,7 +198,7 @@ fn rotate_key_re_encrypts_every_row() {
     let n = replace_camera_credentials_blobs(&db, &updates).unwrap();
     assert_eq!(n, 3);
 
-    // Every row should now decrypt under the new key — and NOT under the
+    // Every row should now decrypt under the new key - and NOT under the
     // old one.
     for (cid, expected) in &ids {
         let row =
@@ -217,7 +217,7 @@ fn rotate_key_re_encrypts_every_row() {
 #[test]
 fn overlay_credentials_round_trips_through_validator() {
     // The overlay helper produces a URL that `validate_rtsp_url` already
-    // accepts — guards against future drift where the validator gains a
+    // accepts - guards against future drift where the validator gains a
     // stricter rule that rejects creds we just inserted.
     let out = overlay_credentials("rtsp://cam.local:554/s", "u:p").unwrap();
     tentaflow_core::services::camera_ingest::rtsp::validate_rtsp_url(&out).unwrap();
@@ -228,7 +228,7 @@ fn overlay_credentials_round_trips_through_validator() {
 fn write_key_bytes_forces_0600_on_preexisting_file() {
     // Simulate the case where an interrupted rotation left a `*.key.new`
     // (or any sibling) on disk with a wider permission. `write_key_bytes`
-    // must clamp the mode back to 0600 — relying solely on `OpenOptions::mode`
+    // must clamp the mode back to 0600 - relying solely on `OpenOptions::mode`
     // would leave the existing inode at its current (wider) permissions
     // because O_TRUNC preserves them.
     use std::os::unix::fs::PermissionsExt;
@@ -262,7 +262,7 @@ fn recovery_promotes_dot_new_when_live_key_stale() {
     let live = td.path().join("cameras.key");
     let dot_new = td.path().join("cameras.key.new");
 
-    // Seed a (stale) live key — represents the OLD key that the rotation
+    // Seed a (stale) live key - represents the OLD key that the rotation
     // was replacing.
     let old_cipher = CredentialsCipher::load_or_generate_at(&live).unwrap();
     // Generate a NEW key, persist as cameras.key.new on disk, and encrypt a
@@ -327,7 +327,7 @@ fn plaintext_credentials_reject_url_breakers() {
     // The host-side validator in `prepare_credentials_blob` rejects any
     // userinfo character that would break URL parsing or open an injection
     // when overlaid into the rtsp:// location. We exercise it through the
-    // public encrypt path — the cipher-level check stays permissive (only
+    // public encrypt path - the cipher-level check stays permissive (only
     // verifying ':' presence and length), so we validate the rejection on
     // the helper's contract by re-implementing the same rule and asserting
     // the documented bad-shapes round-trip through overlay_credentials in a
@@ -381,7 +381,7 @@ fn plaintext_credentials_reject_url_breakers() {
 fn explicit_key_path_is_picked_up() {
     // Exercise the helper by passing the path explicitly through
     // load_or_generate_at, which is what the programmatic path override
-    // (`set_key_path_override`) eventually resolves to. Smoke-test only —
+    // (`set_key_path_override`) eventually resolves to. Smoke-test only -
     // the process-wide override itself is exercised by tests/camera_admin_rpcs.rs.
     let td = tempfile::tempdir().unwrap();
     let p = fresh_key_path(&td, "override.key");

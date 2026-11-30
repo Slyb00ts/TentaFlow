@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/pipeline.rs
-// Opis: Reużywalny pipeline mesh networking — mDNS discovery, QUIC mesh,
+// Opis: Reużywalny pipeline mesh networking - mDNS discovery, QUIC mesh,
 //       heartbeat sender, Docker container cache, NodeInfo exchange.
 //       Uzywany przez Router.New, Desktop i Mobile (ta sama logika).
 // =============================================================================
@@ -12,7 +12,7 @@ use anyhow::Result;
 use tracing::{debug, error, info, warn};
 
 use crate::config::MeshConfig;
-// use crate::mesh::discovery::{MdnsDiscovery, PeerEvent}; — usuniete wraz z mesh/discovery.rs
+// use crate::mesh::discovery::{MdnsDiscovery, PeerEvent}; - usuniete wraz z mesh/discovery.rs
 use crate::mesh::iroh_manager::{IrohMeshConfig, IrohMeshEvent, IrohMeshManager};
 use crate::mesh::node_info_collector;
 use crate::mesh::peer_store::{HeartbeatMetrics, MeshPeerInfo, MeshPeerStore, NodeInfo};
@@ -27,7 +27,7 @@ use crate::routing::live_metrics;
 use parking_lot::RwLock as PlRwLock;
 use tokio_util::sync::CancellationToken;
 
-/// Snapshot live-metrics routera — zwracany do heartbeat.
+/// Snapshot live-metrics routera - zwracany do heartbeat.
 fn routing_metrics_snapshot() -> (u32, f32) {
     live_metrics::snapshot()
 }
@@ -66,18 +66,18 @@ pub struct MeshPipelineConfig {
     pub role: String,
     /// Konfiguracja mesh z pliku config
     pub mesh_config: MeshConfig,
-    /// Konfiguracja metryk tokenow — bramkuje flushera i koordynatora dzierzaw.
+    /// Konfiguracja metryk tokenow - bramkuje flushera i koordynatora dzierzaw.
     pub token_metrics: crate::config::TokenMetricsConfig,
 }
 
-/// Wynik uruchomienia mesh pipeline — trzeba trzymac alive do konca zycia aplikacji
+/// Wynik uruchomienia mesh pipeline - trzeba trzymac alive do konca zycia aplikacji
 pub struct MeshPipelineHandles {
     /// Legacy: zachowane jako `Option<()>` dla compat z istniejacymi callerami.
     /// iroh obsluguje LAN mDNS przez MdnsAddressLookup, nie ma osobnego handle.
     pub mdns: Option<()>,
-    /// IrohMeshManager — forward handler, connections, wszystkie send_* metody.
+    /// IrohMeshManager - forward handler, connections, wszystkie send_* metody.
     pub quic_mesh: Option<Arc<IrohMeshManager>>,
-    /// MeshSecurity — tozsamosc Ed25519, trusted_keys, pairing.
+    /// MeshSecurity - tozsamosc Ed25519, trusted_keys, pairing.
     pub security: Option<Arc<MeshSecurity>>,
     /// Snapshot zdrowia relay (URL, RTT, status, faktyczny bind addr) odswiezany
     /// w tle co 30s. Wstrzykiwany do `AppState.mesh_relay_health` zeby handler
@@ -89,7 +89,7 @@ pub struct MeshPipelineHandles {
 }
 
 impl MeshPipelineHandles {
-    /// Graceful shutdown — zamyka iroh endpoint i wszystkie polaczenia.
+    /// Graceful shutdown - zamyka iroh endpoint i wszystkie polaczenia.
     pub async fn shutdown(mut self) {
         self.background_shutdown.cancel();
         if let Some(ref qm) = self.quic_mesh {
@@ -105,7 +105,7 @@ impl MeshPipelineHandles {
 
 /// Uruchamia caly mesh pipeline: mDNS + QUIC + heartbeat + Docker cache.
 ///
-/// To jest ta sama logika co byla w Router.New i Desktop — teraz jest w Core.
+/// To jest ta sama logika co byla w Router.New i Desktop - teraz jest w Core.
 /// Kazda aplikacja (Router, Desktop, Mobile) wywoluje te jedna funkcje.
 ///
 /// Zwraca `MeshPipelineHandles` ktore MUSZA zyc do konca aplikacji.
@@ -127,19 +127,19 @@ pub async fn start_mesh_pipeline(
         &app_node_id[..16.min(app_node_id.len())]
     );
 
-    // iroh endpoint: LAN mDNS + pkarr-DHT discovery + relay — wszystko wbudowane.
+    // iroh endpoint: LAN mDNS + pkarr-DHT discovery + relay - wszystko wbudowane.
     // mdns_enabled=false na iOS bo Apple blokuje raw multicast bez entitlementa;
     // zamiast tego Swift NWBrowser karmi iroh przez FFI tentaflow_mobile_add_discovered_peer.
-    // DHT wylaczony na mobile — mainline bootstrap spowalnia start, a LAN Bonjour
+    // DHT wylaczony na mobile - mainline bootstrap spowalnia start, a LAN Bonjour
     // + iroh relay wystarczaja do discovery peerow. Na desktop respektujemy
-    // `mesh.dht_enabled` z config.toml (default true) — uzytkownicy z ISP
+    // `mesh.dht_enabled` z config.toml (default true) - uzytkownicy z ISP
     // blokujacym BitTorrent UDP moga wylaczyc i nie zalewac logow timeout-ami.
     let enable_dht =
         cfg!(not(any(target_os = "ios", target_os = "android"))) && mesh_config.dht_enabled;
     let relay_url = load_relay_url(db_pool.as_ref(), Some(mesh_config));
 
     // Wyczysc stare wpisy `trusted_contact:*` z martwym relay URL zanim
-    // IrohMeshManager zacznie reconnect — inaczej dial idzie na DNS NXDOMAIN.
+    // IrohMeshManager zacznie reconnect - inaczej dial idzie na DNS NXDOMAIN.
     if let Some(ref db) = db_pool {
         match crate::net::iroh::pairing::sanitize_trusted_contacts(db) {
             Ok(n) if n > 0 => info!(
@@ -152,7 +152,7 @@ pub async fn start_mesh_pipeline(
     }
 
     // Bind address: domyslnie `0.0.0.0:port` (mode=auto). Gdy user wybral
-    // `custom` i wpisal istniejace IPv4 hosta — iroh bindne sie tylko na ten
+    // `custom` i wpisal istniejace IPv4 hosta - iroh bindne sie tylko na ten
     // jeden interfejs. Fallback do 0.0.0.0 z warnem gdy custom IP znikloby z
     // systemu (np. VPN wylaczony po restartcie).
     let bind_addr = match &db_pool {
@@ -166,7 +166,7 @@ pub async fn start_mesh_pipeline(
     );
 
     // Klon URL relay zachowujemy zeby spawn_relay_health_monitor mogl pingowac
-    // ten sam endpoint co iroh — `IrohMeshConfig` zjada `relay_url` mov'em.
+    // ten sam endpoint co iroh - `IrohMeshConfig` zjada `relay_url` mov'em.
     let relay_url_for_health = relay_url.clone();
     let bind_addr_actual = bind_addr.to_string();
     let relay_health = Arc::new(PlRwLock::new(RelayHealth::initial_pending(
@@ -181,7 +181,7 @@ pub async fn start_mesh_pipeline(
     // Pin interfejsu + filtry advertise z GUI musza dotrzec do transportu iroh,
     // nie tylko do warstwy NodeInfo. Bez tego iroh enumeruje wszystkie karty
     // hosta (docker/tailscale/zapasowe NIC) i rozglasza je peerom jako
-    // kandydatow hole-punchingu — selekcja sciezki QUIC oscyluje p2p<->relay i
+    // kandydatow hole-punchingu - selekcja sciezki QUIC oscyluje p2p<->relay i
     // polaczenia migocza. Snapshot wczytujemy raz (closure musi byc
     // Send+Sync+'static, bez DbPool); zmiana ustawien i tak restartuje pipeline.
     let (addr_filter, disable_portmapper) = match &db_pool {
@@ -197,7 +197,7 @@ pub async fn start_mesh_pipeline(
                     addrs
                         .iter()
                         .filter(|a| match a {
-                            // Relay zawsze przepuszczamy — to fallback dla NAT.
+                            // Relay zawsze przepuszczamy - to fallback dla NAT.
                             TransportAddr::Relay(_) => true,
                             TransportAddr::Ip(sa) => match sa.ip() {
                                 std::net::IpAddr::V4(v4) => snapshot.keep_transport_ip(v4),
@@ -205,7 +205,7 @@ pub async fn start_mesh_pipeline(
                                 // (link-local) zostawiamy iroh bez ingerencji.
                                 std::net::IpAddr::V6(_) => true,
                             },
-                            // TransportAddr jest non_exhaustive — przyszle warianty
+                            // TransportAddr jest non_exhaustive - przyszle warianty
                             // (np. nowy transport) przepuszczamy, nie blokujemy.
                             _ => true,
                         })
@@ -250,7 +250,7 @@ pub async fn start_mesh_pipeline(
                 iroh_view,
             );
 
-            // F2 P5 — register the mesh broadcast-on-rotate hook so the
+            // F2 P5 - register the mesh broadcast-on-rotate hook so the
             // on-disk key watcher in `services::mod` can push the rotated
             // HMAC keys to every trust-paired peer without waiting for the
             // next `PeerConnected`. Idempotent: a second mesh boot in the
@@ -338,7 +338,7 @@ pub async fn start_mesh_pipeline(
                 });
             }
 
-            // Reconnect do trusted peerow po EndpointId — iroh sam rozwiazuje adres.
+            // Reconnect do trusted peerow po EndpointId - iroh sam rozwiazuje adres.
             {
                 let sec = mesh_security.clone();
                 if let Ok(trusted) = crate::db::repository::list_trusted_nodes(&mesh_security.db) {
@@ -488,7 +488,7 @@ pub async fn start_mesh_pipeline(
                         background_shutdown.clone(),
                     );
                 } else {
-                    warn!("token-metrics wlaczone, ale brak db_pool — taski tokenow pominiete");
+                    warn!("token-metrics wlaczone, ale brak db_pool - taski tokenow pominiete");
                 }
             }
 
@@ -546,7 +546,7 @@ fn upsert_local_peer(
 ) {
     let raw_addresses = node_info_collector::collect_local_addresses();
     // IPv4 only + user-defined hide_* filtry. Bez DB (test/embed) przepuszczamy
-    // IPv4 wszystkie, IPv6 ucinamy zawsze — mesh nie obsluguje v6.
+    // IPv4 wszystkie, IPv6 ucinamy zawsze - mesh nie obsluguje v6.
     let local_addresses = match db_pool {
         Some(db) => {
             let filters = crate::mesh::network_interfaces::load_advertise_filters(db);
@@ -682,7 +682,7 @@ async fn handle_peer_connected(
     if !qm_events.is_connected(&node_id).await {
         debug!(
             peer_id = %node_id,
-            "QUIC peer — PeerConnected zniwelowane przez tie-break w ciagu 150ms"
+            "QUIC peer - PeerConnected zniwelowane przez tie-break w ciagu 150ms"
         );
         peer_store.set_quic_connected(&node_id, false);
         peer_store.set_status(&node_id, "disconnected");
@@ -693,18 +693,18 @@ async fn handle_peer_connected(
     // poprzedniego polaczenia (jego is_connected-check zdazyl zobaczyc pusta
     // mape ZANIM nowe polaczenie sie zarejestrowalo, a zapis false wykonal sie
     // juz PO inline true). Bez tego store zostaje "disconnected" na zawsze
-    // mimo zywego transportu — routing i sync omijaja zywego peera.
+    // mimo zywego transportu - routing i sync omijaja zywego peera.
     peer_store.set_quic_connected(&node_id, true);
     peer_store.set_status(&node_id, "connected");
     info!(peer_id = %node_id, "QUIC peer polaczony");
 
-    // Cache is_trusted raz — unikamy 3x DashMap lookup w dalszej czesci handlera.
+    // Cache is_trusted raz - unikamy 3x DashMap lookup w dalszej czesci handlera.
     let is_trusted = match &mesh_security {
         Some(sec) => sec.is_trusted(&node_id),
         None => false,
     };
 
-    // Emit event do GUI — toast "peer connected" + refresh mesh view.
+    // Emit event do GUI - toast "peer connected" + refresh mesh view.
     let hostname_ev = peer_store.get_hostname(&node_id).unwrap_or_default();
     crate::dispatch::system_event_broadcast::publish_mesh_peer_status(
         &node_id,
@@ -713,7 +713,7 @@ async fn handle_peer_connected(
         "",
     );
 
-    // Hello + KnownPeers + NodeInfo + TrustedKeysSync — TYLKO do zaufanych
+    // Hello + KnownPeers + NodeInfo + TrustedKeysSync - TYLKO do zaufanych
     // (is_trusted scache'owany powyzej).
     if is_trusted {
         // Hello and KnownPeers are trust-gated on the sending side too: the
@@ -731,8 +731,8 @@ async fn handle_peer_connected(
             }
         }
 
-        // KnownPeers — pozwala peerowi polaczyc sie z sasiadami bez mDNS.
-        // known_peers_snapshot omija klonowanie Vec<MeshPeerInfo> — single-pass po DashMap,
+        // KnownPeers - pozwala peerowi polaczyc sie z sasiadami bez mDNS.
+        // known_peers_snapshot omija klonowanie Vec<MeshPeerInfo> - single-pass po DashMap,
         // wyciagamy 4 pola zamiast ~20. Przy 1000 peerow ~95% mniej alokacji.
         let known = peer_store.known_peers_snapshot(&node_id, &local_node_id);
         if !known.is_empty() {
@@ -800,7 +800,7 @@ async fn handle_peer_connected(
                 last_sync_sent.insert(node_id.clone(), std::time::Instant::now());
             }
 
-            // F1b P3.B — push our HMAC issuer keys (pickup_token, frame_url,
+            // F1b P3.B - push our HMAC issuer keys (pickup_token, frame_url,
             // recording_url) so the peer can verify tokens we mint. Only sent
             // to already-trusted peers; the receiver enforces the same gate.
             let advertise = crate::services::mesh_keys::sync::build_local_advertise(&local_node_id);
@@ -816,7 +816,7 @@ async fn handle_peer_connected(
 
             // Anti-entropy for agent-account credentials: a node that was added
             // to the account fleet, or that was offline through a sign-in, has
-            // no other way to learn of a credential minted meanwhile — the
+            // no other way to learn of a credential minted meanwhile - the
             // material never travels on the ledger.
             if let Err(e) = qm_events.send_provider_credentials_sync(&node_id).await {
                 warn!("ProviderCredentialsSync to {} failed: {}", node_id, e);
@@ -825,7 +825,7 @@ async fn handle_peer_connected(
 
         // Pull-on-connect: poprosic peera o pelny snapshot jego serwisow.
         // Wynik trafia do `MeshServicesRegistry` w handlerze
-        // `ServicesGetResponseReceived`. Wysylamy tylko dla zaufanych — peer
+        // `ServicesGetResponseReceived`. Wysylamy tylko dla zaufanych - peer
         // i tak odrzuci request od niezaufanego (defense in depth).
         let pull = tentaflow_protocol::mesh::MeshServicesGetPayload {
             from_node_id: local_node_id.clone(),
@@ -845,11 +845,11 @@ async fn handle_peer_connected(
 
         // Pull-on-connect for robots: ask the newly-connected peer for its full
         // owned-robot snapshot. Without this, a node that joins later never
-        // discovers robots that were already advertised before it connected — the
+        // discovers robots that were already advertised before it connected - the
         // periodic ANNOUNCE would eventually fill the gap, but only after up to
         // ~5 min. Mirrors the MeshServicesGet pull above; the response lands in
         // the global robot registry via `RobotsGetResponseReceived`. Trusted-only
-        // (the responder re-checks trust — defense in depth).
+        // (the responder re-checks trust - defense in depth).
         let robots_pull = crate::mesh::robot_dispatch::RobotsGetPayload {
             from_node_id: local_node_id.clone(),
         };
@@ -891,7 +891,7 @@ async fn handle_peer_connected(
             Err(e) => warn!(peer = %node_id, "SyncPush build failed: {}", e),
         }
     } else {
-        debug!(peer_id = %node_id, "Peer niezaufany — pomijam wysylanie NodeInfo");
+        debug!(peer_id = %node_id, "Peer niezaufany - pomijam wysylanie NodeInfo");
     }
 
     // Persist adresy trusted peera do DB (is_trusted scache'owany na poczatku handlera).
@@ -912,7 +912,7 @@ async fn handle_peer_connected(
                     if filtered_ips.is_empty() {
                         debug!(
                             peer_id = %node_id,
-                            "contact_snapshot: wszystkie adresy odrzucone przez advertise filters — pomijam persist"
+                            "contact_snapshot: wszystkie adresy odrzucone przez advertise filters - pomijam persist"
                         );
                     } else {
                         let mut direct_addresses: Vec<String> = filtered_ips
@@ -970,7 +970,7 @@ async fn handle_peer_connected(
         }
     }
 
-    // Znacz routing do przeliczenia — heartbeat tick (co ~5s) zrobi BFS.
+    // Znacz routing do przeliczenia - heartbeat tick (co ~5s) zrobi BFS.
     peer_store.mark_routes_dirty();
 }
 
@@ -1007,14 +1007,14 @@ async fn handle_peer_disconnected(
     mesh_security: Option<Arc<MeshSecurity>>,
     last_sync_sent: Arc<dashmap::DashMap<String, std::time::Instant>>,
 ) {
-    // Po disconnect czyscimy cooldown — przy reconnecie od razu zsynchronizujemy klucze.
+    // Po disconnect czyscimy cooldown - przy reconnecie od razu zsynchronizujemy klucze.
     last_sync_sent.remove(&node_id);
     // Debounce: tie-break swap moze podstawic inna sciezke w <150ms.
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     if qm_events.is_connected(&node_id).await {
         debug!(
             peer_id = %node_id,
-            "QUIC peer — PeerDisconnected zniwelowane przez natychmiastowy reconnect (tie-break swap)"
+            "QUIC peer - PeerDisconnected zniwelowane przez natychmiastowy reconnect (tie-break swap)"
         );
         return;
     }
@@ -1023,14 +1023,14 @@ async fn handle_peer_disconnected(
     peer_store.clear_heartbeat(&node_id);
     info!(peer_id = %node_id, "QUIC peer rozlaczony");
 
-    // F1b P3.B — disconnected peer's HMAC keys are no longer trustworthy
+    // F1b P3.B - disconnected peer's HMAC keys are no longer trustworthy
     // for verifying new tokens; drop them from the pool. They will be
     // re-acquired on the next reconnect's advertise.
     crate::services::mesh_keys::sync::forget_peer(&node_id);
     // Same rule for the Code Studio assertion verification keys: verifier-only
     // material that must not outlive the connection it arrived on. A reconnect
     // re-advertises, and a peer that misses the advertisement is pulled from on
-    // the first unknown `kid`. The STREAMS are deliberately left open — a
+    // the first unknown `kid`. The STREAMS are deliberately left open - a
     // disconnect is not a loss of trust, and the consumer resumes from
     // `after_seq` out of the replay buffer, so closing here would turn every
     // transient drop into a dead session.
@@ -1097,7 +1097,7 @@ fn spawn_quic_event_handler(
     // Ends with the loop below: dropped with it, it cancels what is running.
     let command_tasks = Arc::new(crate::mesh::command_tasks::CommandTasks::new());
 
-    // [SCALE] last_sync_sent wspoldzielony Arc<DashMap> — debouncowany
+    // [SCALE] last_sync_sent wspoldzielony Arc<DashMap> - debouncowany
     // handler PeerConnected wyrzucony do tokio::spawn potrzebuje dostepu
     // z roznych taskow.
     let last_sync_sent: Arc<dashmap::DashMap<String, std::time::Instant>> =
@@ -1115,14 +1115,14 @@ fn spawn_quic_event_handler(
         let sync_gc = last_sync_sent.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));
-            tick.tick().await; // pierwszy tick natychmiast — pomin
+            tick.tick().await; // pierwszy tick natychmiast - pomin
             loop {
                 tick.tick().await;
                 // Lock entry usuwamy gdy tylko mapa go trzyma (zaden handler
-                // nie ma clone'a Arc) — strong_count == 1. Jesli wciaz ktos
+                // nie ma clone'a Arc) - strong_count == 1. Jesli wciaz ktos
                 // pracuje, zostaje.
                 locks_gc.retain(|_, arc| Arc::strong_count(arc) > 1);
-                // last_sync_sent: wyrzuc wpisy starsze niz 10min — po takiej
+                // last_sync_sent: wyrzuc wpisy starsze niz 10min - po takiej
                 // ciszy peer i tak potrzebuje ponownego full-sync.
                 let cutoff = std::time::Duration::from_secs(600);
                 sync_gc.retain(|_, t| t.elapsed() < cutoff);
@@ -1133,13 +1133,13 @@ fn spawn_quic_event_handler(
     tokio::spawn(async move {
         const SYNC_COOLDOWN_SECS: u64 = 30;
 
-        // Dedup cache dla TopologyAnnounce — klucz (origin_node_id, epoch).
+        // Dedup cache dla TopologyAnnounce - klucz (origin_node_id, epoch).
         // Max 512 wpisow, FIFO eviction. Zapobiega zapetleniom przy flood rebroadcast.
         let mut topo_seen: std::collections::VecDeque<(String, u64)> =
             std::collections::VecDeque::with_capacity(512);
         const TOPO_SEEN_CAP: usize = 512;
 
-        // Cooldown na auto-dial z KnownPeers — zapobiega dial stormow gdy peer
+        // Cooldown na auto-dial z KnownPeers - zapobiega dial stormow gdy peer
         // wysyla wielokrotnie KnownPeers w jednej sekundzie (iroh multi-path).
         let mut last_dial_at: std::collections::HashMap<String, std::time::Instant> =
             std::collections::HashMap::new();
@@ -1148,7 +1148,7 @@ fn spawn_quic_event_handler(
         loop {
             match event_rx.recv().await {
                 Ok(IrohMeshEvent::HelloReceived { node_id, data }) => {
-                    // Hello przyjmujemy od KAZDEGO peera — to tylko identyfikacja
+                    // Hello przyjmujemy od KAZDEGO peera - to tylko identyfikacja
                     // (hostname + platform), bez metryk. Daje GUI czytelna nazwe
                     // na karcie discovered przed pairingiem.
                     use tentaflow_protocol::mesh::MeshHelloPayload;
@@ -1300,7 +1300,7 @@ fn spawn_quic_event_handler(
                     }
                 }
                 Ok(IrohMeshEvent::TopologyAnnounceReceived { from_node_id, data }) => {
-                    // Gossip multi-hop — wprowadza nody osiagalne przez relay.
+                    // Gossip multi-hop - wprowadza nody osiagalne przez relay.
                     // Akceptujemy TYLKO od trusted peerow (bezpieczenstwo).
                     let sender_trusted = match &mesh_security {
                         Some(sec) => sec.is_trusted(&from_node_id),
@@ -1338,7 +1338,7 @@ fn spawn_quic_event_handler(
                     // zamiast N osobnych COMMITow (N*fsync pod gossip burstem).
                     // Trzymamy tylko owned Stringi dla pol ktore sa SERIALIZOWANE
                     // (services_json, models_json); pozostale pola UpsertEntry
-                    // borrow'uja bezposrednio z payload.entries — brak klonowania
+                    // borrow'uja bezposrednio z payload.entries - brak klonowania
                     // node_id/hostname/platform/os_info/connected_to/direct_addrs.
                     type TopoRow = (usize, String, String); // (entry_idx, services_json, models_json)
                     let mut topo_batch: Vec<TopoRow> = Vec::new();
@@ -1383,7 +1383,7 @@ fn spawn_quic_event_handler(
                             entry.port,
                         );
                         peer_store.update_topology(&entry.node_id, entry.connected_to.clone());
-                        // Modele jako PeerModelInfo — przepisujemy z ModelSummary
+                        // Modele jako PeerModelInfo - przepisujemy z ModelSummary
                         if !entry.models.is_empty() {
                             let models: Vec<crate::mesh::peer_store::PeerModelInfo> = entry
                                 .models
@@ -1402,9 +1402,9 @@ fn spawn_quic_event_handler(
                         // `MeshServicesAnnounce/Update` protocol (discriminants
                         // 0x40-0x43) into `mesh_services_registry`. The legacy
                         // `service_registry().update_remote` path is gone.
-                        // Persystuj snapshot do DB — bootstrap po restarcie.
+                        // Persystuj snapshot do DB - bootstrap po restarcie.
                         // Serializujemy bezposrednio Vec<ServiceSummary>/<ModelSummary>
-                        // (derive SerdeSerialize) — omija intermediate serde_json::Value tree.
+                        // (derive SerdeSerialize) - omija intermediate serde_json::Value tree.
                         if db_pool.is_some() {
                             let services_json = serde_json::to_string(&entry.services)
                                 .unwrap_or_else(|_| "[]".to_string());
@@ -1492,7 +1492,7 @@ fn spawn_quic_event_handler(
                                 match qm.connect_to_peer_with_hints(&hints).await {
                                     Ok(_) => debug!(
                                         peer = %target,
-                                        "Auto-dial z TopologyAnnounce udany — iroh polaczony"
+                                        "Auto-dial z TopologyAnnounce udany - iroh polaczony"
                                     ),
                                     Err(e) => debug!(
                                         peer = %target,
@@ -1504,7 +1504,7 @@ fn spawn_quic_event_handler(
                         }
                     }
 
-                    // Flood-rebroadcast — TTL - 1, pomijamy nadawce i origin.
+                    // Flood-rebroadcast - TTL - 1, pomijamy nadawce i origin.
                     if payload.ttl > 1 {
                         let mut forwarded = payload.clone();
                         forwarded.ttl -= 1;
@@ -1539,10 +1539,10 @@ fn spawn_quic_event_handler(
                     }
                 }
                 Ok(IrohMeshEvent::NodeInfoReceived { node_id, data }) => {
-                    // Safety net — przetwarzaj NodeInfo TYLKO od trusted peerow
+                    // Safety net - przetwarzaj NodeInfo TYLKO od trusted peerow
                     let is_trusted = match &mesh_security {
                         Some(sec) => sec.is_trusted(&node_id),
-                        None => false, // Zero trust — bez MeshSecurity nie przetwarzaj danych
+                        None => false, // Zero trust - bez MeshSecurity nie przetwarzaj danych
                     };
                     if !is_trusted {
                         debug!(peer_id = %node_id, "Pomijam NodeInfo od niezaufanego peera (safety net)");
@@ -1561,7 +1561,7 @@ fn spawn_quic_event_handler(
                             );
                             peer_store.update_node_info(&node_id, &info);
                             // Keep `trusted_nodes.environment` current after
-                            // pairing time (ROADMAP Z12, P2-1) — NodeInfo is
+                            // pairing time (ROADMAP Z12, P2-1) - NodeInfo is
                             // re-sent on every reconnect, so a peer that later
                             // ran `SetKind` propagates its new environment
                             // here instead of leaving the one-time pairing
@@ -1572,7 +1572,7 @@ fn spawn_quic_event_handler(
                             // otherwise declare "prod" on reconnect and
                             // disarm every environment fence without ever
                             // re-pairing), and any change to an already-known
-                            // value is audited — a first NULL→value stamp is
+                            // value is audited - a first NULL→value stamp is
                             // not, to avoid spamming the audit log on every
                             // initial pairing.
                             if let Some(ref pool) = db_pool {
@@ -1642,7 +1642,7 @@ fn spawn_quic_event_handler(
                     }
                 }
                 Ok(IrohMeshEvent::PeerConnected { node_id }) => {
-                    // Deduplikuj — iroh czesto generuje wiele PeerConnected dla tego
+                    // Deduplikuj - iroh czesto generuje wiele PeerConnected dla tego
                     // samego peera (direct + relay path). Toast/event emitujemy tylko
                     // na prawdziwa transitioned offline→online.
                     // Make the peer visible to GUI as Discovered before any trust
@@ -1655,7 +1655,7 @@ fn spawn_quic_event_handler(
                     peer_store.set_status(&node_id, "connected");
                     peer_store.mark_heartbeat(&node_id);
                     if was_connected {
-                        debug!(peer_id = %node_id, "QUIC peer — duplicate connected event (iroh multi-path)");
+                        debug!(peer_id = %node_id, "QUIC peer - duplicate connected event (iroh multi-path)");
                         continue;
                     }
 
@@ -1664,7 +1664,7 @@ fn spawn_quic_event_handler(
                     // 150ms sleep'ie. Per-peer lock (peer_event_locks) zapewnia
                     // ze Connected/Disconnected dla TEGO SAMEGO peera sa
                     // serializowane, ale miedzy roznymi peerami pelna
-                    // rownoleglosc — 100 peerow wchodzacych rownoczesnie daje
+                    // rownoleglosc - 100 peerow wchodzacych rownoczesnie daje
                     // ~150ms total, nie 100*150ms sekwencyjnie.
                     let peer_lock = peer_event_locks
                         .entry(node_id.clone())
@@ -1693,15 +1693,15 @@ fn spawn_quic_event_handler(
                     continue;
                 }
                 Ok(IrohMeshEvent::PeerDisconnected { node_id }) => {
-                    // Dedup — iroh multi-path moze emitowac kilka disconnect dla tego
+                    // Dedup - iroh multi-path moze emitowac kilka disconnect dla tego
                     // samego peera. Emit event tylko na transition connected→offline.
                     let was_connected = peer_store.is_quic_connected(&node_id);
                     if !was_connected {
-                        debug!(peer_id = %node_id, "QUIC peer — duplicate disconnect event");
+                        debug!(peer_id = %node_id, "QUIC peer - duplicate disconnect event");
                         continue;
                     }
 
-                    // Mesh services registry — wyrzuc snapshot zerwanego peera.
+                    // Mesh services registry - wyrzuc snapshot zerwanego peera.
                     // Bez tego GUI aggregate (krok N3b) widzialby duchowe serwisy
                     // niedostepnego nodu az do nastepnego anti-drift broadcastu.
                     mesh_services_registry.remove_node(&node_id);
@@ -1733,11 +1733,11 @@ fn spawn_quic_event_handler(
                     });
                 }
                 Ok(IrohMeshEvent::HeartbeatReceived { node_id, heartbeat }) => {
-                    // Odnotuj heartbeat dla liveness timera ZAWSZE — sama ramka =
+                    // Odnotuj heartbeat dla liveness timera ZAWSZE - sama ramka =
                     // peer zyje, niezaleznie od trust. Inaczej liveness bedzie
                     // wywalac wszystkich niezaufanych peerow co 15s.
                     peer_store.mark_heartbeat(&node_id);
-                    // Safety net — przetwarzaj CONTENT heartbeatu TYLKO od trusted.
+                    // Safety net - przetwarzaj CONTENT heartbeatu TYLKO od trusted.
                     let is_trusted = match &mesh_security {
                         Some(sec) => sec.is_trusted(&node_id),
                         None => false,
@@ -1754,7 +1754,7 @@ fn spawn_quic_event_handler(
                     // Heartbeat nad zywym transportem = dowod polaczenia (to samo
                     // zalozenie, na ktorym peer_registry naprawia swoj stan w
                     // update_metrics). Jesli store ma quic_connected=false, to
-                    // stale disconnect wygral wyscig eventow — napraw flage od
+                    // stale disconnect wygral wyscig eventow - napraw flage od
                     // razu i odpal pelny handler connected pod per-peer lockiem,
                     // bo stale disconnect zdazyl tez wyrzucic klucze HMAC
                     // (forget_peer) i cooldown TrustedKeysSync.
@@ -1763,7 +1763,7 @@ fn spawn_quic_event_handler(
                     {
                         warn!(
                             peer_id = %node_id,
-                            "Heartbeat od peera oznaczonego jako rozlaczony — naprawiam stale disconnect"
+                            "Heartbeat od peera oznaczonego jako rozlaczony - naprawiam stale disconnect"
                         );
                         peer_store.set_quic_connected(&node_id, true);
                         peer_store.set_status(&node_id, "connected");
@@ -1831,17 +1831,17 @@ fn spawn_quic_event_handler(
                                     warn!("Blad zapisu PairingRequest od {}: {}", peer_id, e);
                                 } else {
                                     info!(
-                                        "PairingRequest od {} zapisany — oczekuje na potwierdzenie PIN",
+                                        "PairingRequest od {} zapisany - oczekuje na potwierdzenie PIN",
                                         from_node_id
                                     );
-                                    // Auto-confirm jesli PIN pochodzi z naszego QR invite —
+                                    // Auto-confirm jesli PIN pochodzi z naszego QR invite -
                                     // user na drugim nodzie juz zeskanowal kod i jego intent
                                     // jest jednoznaczny. Zadna dodatkowa akcja po stronie
                                     // wlasciciela tego noda nie jest potrzebna.
                                     if sec.consume_invite_pin(pin) {
                                         info!(
                                             from = %from_node_id,
-                                            "PairingRequest PIN zgodny z QR invite — auto-confirm"
+                                            "PairingRequest PIN zgodny z QR invite - auto-confirm"
                                         );
                                         let quic_mesh_clone = Some(qm_events.clone());
                                         let res = crate::mesh::admin_ops::confirm_pairing(
@@ -1927,21 +1927,21 @@ fn spawn_quic_event_handler(
                     }
                 }
                 Ok(IrohMeshEvent::PairingConfirmReceived { peer_id, data }) => {
-                    // Parsuj CBOR i zatwierdz parowanie — dodaj do zaufanych
+                    // Parsuj CBOR i zatwierdz parowanie - dodaj do zaufanych
                     if let Some(ref sec) = mesh_security {
                         match crate::mesh::cbor::decode::<
                             tentaflow_protocol::mesh::MeshPairingConfirmPayload,
                         >(&data)
                         {
                             Ok(val) => {
-                                // VULN-M1: bind tozsamosci — payload nie moze wskazywac
+                                // VULN-M1: bind tozsamosci - payload nie moze wskazywac
                                 // innego noda niz transport (peer_id). Potwierdzenie pod
                                 // cudzym id to spoofing.
                                 if !val.from_node_id.is_empty() && val.from_node_id != peer_id {
                                     warn!(
                                         claimed = %val.from_node_id,
                                         transport = %peer_id,
-                                        "PairingConfirm: from_node_id niezgodny z transportem — odrzucam"
+                                        "PairingConfirm: from_node_id niezgodny z transportem - odrzucam"
                                     );
                                     continue;
                                 }
@@ -1955,9 +1955,9 @@ fn spawn_quic_event_handler(
                                 let received_pin = val.pin.as_str();
 
                                 // VULN-M1: auto-confirm dotyczy wylacznie parowania, ktore MY
-                                // zainicjowalismy (pending "outgoing" — PIN wygenerowany
+                                // zainicjowalismy (pending "outgoing" - PIN wygenerowany
                                 // lokalnie). Pending "incoming" tworzy sama ramka
-                                // PairingRequest od obcego noda — zatwierdzanie go tutaj
+                                // PairingRequest od obcego noda - zatwierdzanie go tutaj
                                 // pozwoliloby na samoparowanie z PIN-em atakujacego.
                                 // Pusty PIN w potwierdzeniu jest odrzucany, nigdy nie
                                 // pomija weryfikacji.
@@ -1966,7 +1966,7 @@ fn spawn_quic_event_handler(
                                     Ok(Some(pin)) => pin,
                                     _ => {
                                         warn!(
-                                            "PairingConfirm od {} — brak outgoing pending, odrzucam",
+                                            "PairingConfirm od {} - brak outgoing pending, odrzucam",
                                             from_node_id
                                         );
                                         continue;
@@ -1974,7 +1974,7 @@ fn spawn_quic_event_handler(
                                 };
                                 if received_pin.is_empty() {
                                     warn!(
-                                        "PairingConfirm od {} — pusty PIN, odrzucam",
+                                        "PairingConfirm od {} - pusty PIN, odrzucam",
                                         from_node_id
                                     );
                                     continue;
@@ -1983,7 +1983,7 @@ fn spawn_quic_event_handler(
                                 // the step that draws from the attempt budget.
                                 if !sec.check_pin_rate_limit(&peer_id) {
                                     warn!(
-                                        "PairingConfirm od {} — przekroczony limit prob PIN",
+                                        "PairingConfirm od {} - przekroczony limit prob PIN",
                                         peer_id
                                     );
                                     continue;
@@ -1998,7 +1998,7 @@ fn spawn_quic_event_handler(
                                         );
                                     if !same {
                                         warn!(
-                                            "PairingConfirm od {} — nieprawidlowy PIN",
+                                            "PairingConfirm od {} - nieprawidlowy PIN",
                                             from_node_id
                                         );
                                         continue;
@@ -2025,9 +2025,9 @@ fn spawn_quic_event_handler(
                                         &sec.db,
                                         from_node_id,
                                     );
-                                    info!("Otrzymano PairingConfirm od {} — node zaufany", peer_id);
+                                    info!("Otrzymano PairingConfirm od {} - node zaufany", peer_id);
 
-                                    // Po sparowaniu — wyslij NodeInfo do nowo zaufanego peera
+                                    // Po sparowaniu - wyslij NodeInfo do nowo zaufanego peera
                                     let target_node_id = from_node_id.to_string();
                                     if let Ok(info_bytes) =
                                         crate::mesh::cbor::encode(&local_node_info)
@@ -2100,7 +2100,7 @@ fn spawn_quic_event_handler(
                                             };
                                         let broadcast_data =
                                             crate::mesh::cbor::encode(&payload).unwrap_or_default();
-                                        // Broadcast do wszystkich trusted — pomija nowo sparowanego (juz dostal wyzej)
+                                        // Broadcast do wszystkich trusted - pomija nowo sparowanego (juz dostal wyzej)
                                         let results = qm_events.broadcast_ufp2_to_trusted(
                                             tentaflow_protocol::mesh::MESH_MSG_TRUSTED_KEYS_SYNC,
                                             &broadcast_data,
@@ -2161,12 +2161,12 @@ fn spawn_quic_event_handler(
                         let sender_trusted = sec.is_trusted(&node_id);
                         let i_am_revoked = revoked_node_id == local_node_id;
 
-                        // Przypadek 1: ja zostalam odlaczony z mesh — usun WSZYSTKIE klucze
+                        // Przypadek 1: ja zostalam odlaczony z mesh - usun WSZYSTKIE klucze
                         if i_am_revoked && sender_trusted {
                             let all_trusted = sec.get_all_trusted_keys();
                             for (trusted_id, _, _) in &all_trusted {
                                 let _ = sec.unpair(trusted_id);
-                                // F1b P3.B — drop the peer's mirrored HMAC keys
+                                // F1b P3.B - drop the peer's mirrored HMAC keys
                                 // so their tokens stop verifying immediately.
                                 crate::services::mesh_keys::sync::forget_peer(trusted_id);
                                 // Drop their advertised robots so the resolver stops
@@ -2179,13 +2179,13 @@ fn spawn_quic_event_handler(
                                 );
                             }
                             info!(
-                                "Odlaczony z mesh przez {} — usunieto {} kluczy",
+                                "Odlaczony z mesh przez {} - usunieto {} kluczy",
                                 node_id,
                                 all_trusted.len()
                             );
 
                             let details = format!(
-                                "Odlaczony z mesh przez {} — {} kluczy usunietych",
+                                "Odłączony z mesh przez {} - {} kluczy usuniętych",
                                 node_id,
                                 all_trusted.len()
                             );
@@ -2202,12 +2202,12 @@ fn spawn_quic_event_handler(
                             continue;
                         }
 
-                        // Przypadek 2: ktos inny zostal odlaczony — usun TYLKO jego klucz
+                        // Przypadek 2: ktos inny zostal odlaczony - usun TYLKO jego klucz
                         if sender_trusted
                             && sec.is_stale_revocation(&revoked_node_id, revoked_at.as_deref())
                         {
                             debug!(
-                                "Pominieto TrustRevoked {} od {} — node sparowany ponownie po tej revokacji",
+                                "Pominieto TrustRevoked {} od {} - node sparowany ponownie po tej revokacji",
                                 revoked_node_id, node_id
                             );
                             continue;
@@ -2242,7 +2242,7 @@ fn spawn_quic_event_handler(
                                 "trust_revoked_propagation",
                                 None,
                                 Some(&format!(
-                                    "Usunieto {} propagacja od {}",
+                                    "Usunięto {} propagacja od {}",
                                     revoked_node_id, node_id
                                 )),
                                 None,
@@ -2281,14 +2281,14 @@ fn spawn_quic_event_handler(
                     }
 
                     if let Some(ref sec) = mesh_security {
-                        // VULN-M5: limit wpisow na ramke — jedna ramka nie moze
+                        // VULN-M5: limit wpisow na ramke - jedna ramka nie moze
                         // wstrzyknac nieograniczonej liczby zaufanych tozsamosci.
                         const MAX_SYNC_TRUST_ENTRIES: usize = 64;
                         if keys.len() > MAX_SYNC_TRUST_ENTRIES {
                             warn!(
                                 sender = %node_id,
                                 count = keys.len(),
-                                "TrustedKeysSync przekracza limit wpisow — obcinam do {}",
+                                "TrustedKeysSync przekracza limit wpisow - obcinam do {}",
                                 MAX_SYNC_TRUST_ENTRIES
                             );
                         }
@@ -2339,7 +2339,7 @@ fn spawn_quic_event_handler(
                 }
                 Ok(IrohMeshEvent::HmacKeysSyncReceived { node_id, payload }) => {
                     // SECURITY: HMAC keys sync MUST be post-trust. Reject from
-                    // untrusted peers — otherwise an attacker could inject fake
+                    // untrusted peers - otherwise an attacker could inject fake
                     // HMAC keys into our verify pool and mint tokens we would
                     // accept. The `is_trusted` check below is a load-bearing
                     // security boundary; the `mesh_key_sync_integration`
@@ -2359,7 +2359,7 @@ fn spawn_quic_event_handler(
                         info!(
                             from = %node_id,
                             scopes = accepted,
-                            "HmacKeysSync przyjety — peer keys zalezone do verify pool"
+                            "HmacKeysSync przyjety - peer keys zalezone do verify pool"
                         );
                     }
                 }
@@ -2440,7 +2440,7 @@ fn spawn_quic_event_handler(
                     from_node_id,
                     command,
                 }) => {
-                    debug!(from = %from_node_id, "Otrzymano MeshCommand — przekazuje do executora");
+                    debug!(from = %from_node_id, "Otrzymano MeshCommand - przekazuje do executora");
                     // Own task: a command may itself ask the sender something
                     // (an assertion key pull) and the answer arrives through
                     // THIS loop as a MeshCommandResponseReceived event. Awaiting
@@ -2544,7 +2544,7 @@ fn spawn_quic_event_handler(
                     }
                 }
                 Ok(IrohMeshEvent::ModelListUpdate { node_id, data }) => {
-                    // ModelsSync — nadpisuje liste modeli danego peera.
+                    // ModelsSync - nadpisuje liste modeli danego peera.
                     // Format: CBOR-zakodowany `ModelsSync { models: Vec<PeerModelInfo> }`.
                     match crate::mesh::cbor::decode::<crate::mesh::peer_store::ModelsSync>(&data) {
                         Ok(sync) => {
@@ -2575,14 +2575,14 @@ fn spawn_quic_event_handler(
                 }
                 Ok(IrohMeshEvent::ServicesGetReceived { from_node_id, .. }) => {
                     // Peer prosi o pelny snapshot lokalnych serwisow. Tylko
-                    // trusted — defense in depth, send_to_peer wymagal trustu
+                    // trusted - defense in depth, send_to_peer wymagal trustu
                     // po stronie inicjatora ale ktos moze otworzyc surowy stream.
                     let is_trusted = match &mesh_security {
                         Some(sec) => sec.is_trusted(&from_node_id),
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "MeshServicesGet od niezaufanego peera — ignoruje");
+                        debug!(peer = %from_node_id, "MeshServicesGet od niezaufanego peera - ignoruje");
                         continue;
                     }
                     let pool = match &db_pool {
@@ -2634,7 +2634,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "MeshServicesGetResponse od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "MeshServicesGetResponse od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -2665,7 +2665,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "MeshServicesAnnounce od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "MeshServicesAnnounce od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -2696,7 +2696,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "MeshServicesUpdate od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "MeshServicesUpdate od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -2723,7 +2723,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "RobotsAnnounce od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "RobotsAnnounce od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -2767,7 +2767,7 @@ fn spawn_quic_event_handler(
                                         warn!(
                                             peer = %from_node_id,
                                             claimed = %payload.from_node_id,
-                                            "RobotsAnnounce: from_node_id mismatch — dropping"
+                                            "RobotsAnnounce: from_node_id mismatch - dropping"
                                         );
                                     }
                                 }
@@ -2780,7 +2780,7 @@ fn spawn_quic_event_handler(
                 }
                 Ok(IrohMeshEvent::RobotsGetReceived { from_node_id, .. }) => {
                     // Peer asks for our complete owned-robot snapshot (pull-on-
-                    // connect). Trusted only — defense in depth, mirroring
+                    // connect). Trusted only - defense in depth, mirroring
                     // ServicesGetReceived: the initiator already gates on trust,
                     // but someone could open a raw stream.
                     let is_trusted = match &mesh_security {
@@ -2788,11 +2788,11 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "RobotsGet od niezaufanego peera — ignoruje");
+                        debug!(peer = %from_node_id, "RobotsGet od niezaufanego peera - ignoruje");
                         continue;
                     }
                     // Serve the GET from the CACHED local snapshot the advertiser
-                    // refreshes every ~10 s — NO addon status-tool calls on the GET
+                    // refreshes every ~10 s - NO addon status-tool calls on the GET
                     // path. Running status tools per GET let a noisy/compromised
                     // trusted peer force repeated blocking status probes (DoS); the
                     // in-memory read is cheap and the ~10 s staleness is acceptable.
@@ -2840,7 +2840,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "RobotsGetResponse od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "RobotsGetResponse od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -2878,7 +2878,7 @@ fn spawn_quic_event_handler(
                                         warn!(
                                             peer = %from_node_id,
                                             claimed = %payload.from_node_id,
-                                            "RobotsGetResponse: from_node_id mismatch — dropping"
+                                            "RobotsGetResponse: from_node_id mismatch - dropping"
                                         );
                                     }
                                 }
@@ -2895,7 +2895,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "RobotsUpdate od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "RobotsUpdate od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -2941,7 +2941,7 @@ fn spawn_quic_event_handler(
                                         warn!(
                                             peer = %from_node_id,
                                             claimed = %payload.from_node_id,
-                                            "RobotsUpdate: from_node_id mismatch — dropping"
+                                            "RobotsUpdate: from_node_id mismatch - dropping"
                                         );
                                     }
                                 }
@@ -2956,12 +2956,12 @@ fn spawn_quic_event_handler(
                     // Obsolete: clusters travel on the Sync Ledger now
                     // (`core.cluster` / `core.cluster_member`). The snapshot this
                     // message carries REPLACED the whole local config, so a peer
-                    // on an older build holding no clusters would wipe ours —
+                    // on an older build holding no clusters would wipe ours -
                     // decode it no further, just note that it arrived.
                     debug!(
                         peer = %from_node_id,
                         bytes = data.len(),
-                        "RoutingSync from an older peer — ignored, clusters sync through the ledger"
+                        "RoutingSync from an older peer - ignored, clusters sync through the ledger"
                     );
                 }
                 Ok(IrohMeshEvent::SyncPushReceived { from_node_id, data }) => {
@@ -2970,7 +2970,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "SyncPush od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "SyncPush od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncPushPayload>(
@@ -3012,7 +3012,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "SyncAck od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "SyncAck od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncAckPayload>(
@@ -3034,7 +3034,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "SyncPull od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "SyncPull od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<tentaflow_protocol::mesh::MeshSyncPullPayload>(
@@ -3098,7 +3098,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "SyncPullResponse od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "SyncPullResponse od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -3143,7 +3143,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "SyncSnapshotPull od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "SyncSnapshotPull od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -3191,7 +3191,7 @@ fn spawn_quic_event_handler(
                         None => false,
                     };
                     if !is_trusted {
-                        debug!(peer = %from_node_id, "SyncSnapshotResponse od niezaufanego — ignoruje");
+                        debug!(peer = %from_node_id, "SyncSnapshotResponse od niezaufanego - ignoruje");
                         continue;
                     }
                     match crate::mesh::cbor::decode::<
@@ -3235,7 +3235,7 @@ fn spawn_quic_event_handler(
                     from_node_id,
                     payload,
                 }) => {
-                    // Trust gate — only peers we have completed pairing
+                    // Trust gate - only peers we have completed pairing
                     // with may pull frame bytes out of our LRU. Mirrors
                     // the gate applied to ServicesAnnounce / KeysSync.
                     let is_trusted = match &mesh_security {
@@ -3246,7 +3246,7 @@ fn spawn_quic_event_handler(
                         debug!(
                             peer = %from_node_id,
                             request_id = %payload.request_id,
-                            "FrameProxyRequest from untrusted peer — dropped"
+                            "FrameProxyRequest from untrusted peer - dropped"
                         );
                         continue;
                     }
@@ -3268,7 +3268,7 @@ fn spawn_quic_event_handler(
                     if !is_trusted {
                         debug!(
                             peer = %from_node_id,
-                            "FrameProxyResponse from untrusted peer — dropped"
+                            "FrameProxyResponse from untrusted peer - dropped"
                         );
                         continue;
                     }
@@ -3286,7 +3286,7 @@ fn spawn_quic_event_handler(
                         debug!(
                             peer = %from_node_id,
                             request_id = %payload.request_id,
-                            "StorageProxyRequest from untrusted peer — dropped"
+                            "StorageProxyRequest from untrusted peer - dropped"
                         );
                         continue;
                     }
@@ -3294,7 +3294,7 @@ fn spawn_quic_event_handler(
                         debug!(
                             peer = %from_node_id,
                             request_id = %payload.request_id,
-                            "StorageProxyRequest without DB — dropped"
+                            "StorageProxyRequest without DB - dropped"
                         );
                         continue;
                     };
@@ -3319,7 +3319,7 @@ fn spawn_quic_event_handler(
                     if !is_trusted {
                         debug!(
                             peer = %from_node_id,
-                            "StorageProxyResponse from untrusted peer — dropped"
+                            "StorageProxyResponse from untrusted peer - dropped"
                         );
                         continue;
                     }
@@ -3361,7 +3361,7 @@ fn spawn_docker_cache() -> Arc<tokio::sync::RwLock<Vec<crate::mesh::peer_store::
 /// mesh heartbeats. Each tick refreshes this node's local advertisement (only
 /// PHYSICALLY CONNECTED robots, each status read bounded by `STATUS_CALL_TIMEOUT`)
 /// and broadcasts to trusted peers when the advertised SET changed since the last
-/// broadcast — so a remote node discovers a freshly-connected robot within ~10 s.
+/// broadcast - so a remote node discovers a freshly-connected robot within ~10 s.
 /// Change detection is order-insensitive (`sort_advertised`), avoiding a rebroadcast
 /// storm when the set is steady. A periodic anti-drift FULL broadcast every ~5 min
 /// repairs registry drift after a dropped delta or a peer that joined without
@@ -3433,7 +3433,7 @@ fn spawn_robot_advertiser(
     });
 }
 
-/// [OPT] Heartbeat sender — co 500ms, zoptymalizowany pod 1000 peerow:
+/// [OPT] Heartbeat sender - co 500ms, zoptymalizowany pod 1000 peerow:
 /// - Pre-alokowany bufor serializacji (reuse miedzy iteracjami)
 /// - Metryki klonowane raz zamiast 3 razy (gpus, containers, networks)
 /// - Serializacja RAZ, potem broadcast do wszystkich peerow
@@ -3468,7 +3468,7 @@ impl LocalMetricsSampler {
             .ok()?;
         let containers = self.docker_cache.read().await.clone();
 
-        // Snapshot licznikow routingu — uzywane do wyswietlenia
+        // Snapshot licznikow routingu - uzywane do wyswietlenia
         // "aktywne" i tok/s w Mesh UI per-node.
         let (active_requests, tokens_per_sec) = routing_metrics_snapshot();
 
@@ -3481,7 +3481,7 @@ impl LocalMetricsSampler {
         // Multi-source profiling capability. The discover() set is
         // static, but probe() per collector can shell out, so we only
         // refresh when the cached snapshot is older than PROBE_TTL.
-        // Probe runs on the blocking pool — never block the heartbeat
+        // Probe runs on the blocking pool - never block the heartbeat
         // task on `which`/binary detection.
         let cached = self
             .probe_cache
@@ -3558,19 +3558,19 @@ fn spawn_heartbeat_sender(
             let connected_peers = quic_mesh.connected_peer_ids().await;
             if let Some(mut hb) = sampler.sample(connected_peers.clone()).await {
                 hb.incarnation = quic_mesh.incarnation();
-                // Aktualizuj metryki lokalnego noda w store — pojedyncze klonowanie
+                // Aktualizuj metryki lokalnego noda w store - pojedyncze klonowanie
                 // wewnatrz update_metrics zamiast czterokrotnego u callera.
                 peer_store.update_metrics(&local_node_id, &hb);
 
                 // Aktualizuj topologie lokalnego noda
                 peer_store.update_topology(&local_node_id, connected_peers.clone());
 
-                // Serializuj RAZ — broadcast do wszystkich peerow uzywa tych samych bajtow
+                // Serializuj RAZ - broadcast do wszystkich peerow uzywa tych samych bajtow
                 if let Ok(data) = crate::mesh::cbor::encode(&hb) {
                     quic_mesh.send_heartbeat_data(&data).await;
                 }
 
-                // Tick routing co 10 heartbeatow (~5s) — faktyczny BFS odbywa sie
+                // Tick routing co 10 heartbeatow (~5s) - faktyczny BFS odbywa sie
                 // tylko jesli handlery zaznaczyly dirty. Coalescing: 100 PeerConnected
                 // w burst daje 1x BFS zamiast 100.
                 heartbeat_count += 1;
@@ -3578,7 +3578,7 @@ fn spawn_heartbeat_sender(
                     peer_store.maybe_recalculate_routes(&local_node_id);
                 }
 
-                // Mesh services registry — anti-drift snapshot broadcast co 600
+                // Mesh services registry - anti-drift snapshot broadcast co 600
                 // heartbeatow (~5 min). Naprawia rozjazd rejestru po nieudanych
                 // push delta'ach (`MeshServicesUpdate`) lub gdy peer dolaczyl
                 // bez pull-on-connect (np. po zmianie sieci, hardlinkowy reuse).
@@ -3622,7 +3622,7 @@ fn spawn_heartbeat_sender(
                     }
                 }
 
-                // TopologyAnnounce — gossip co 60 heartbeatow (~30s).
+                // TopologyAnnounce - gossip co 60 heartbeatow (~30s).
                 // Kazdy node anonsuje SIEBIE: hostname + platform + bezposredni sasiedzi
                 // + modele + uslugi. Flooding z dedupem (origin, epoch) dociera az do 5 hopow.
                 if heartbeat_count % 60 == 30 {
@@ -3688,7 +3688,7 @@ fn spawn_heartbeat_sender(
                         entries: vec![entry],
                     };
                     if let Ok(bv) = crate::mesh::cbor::encode(&payload) {
-                        // Rownolegly broadcast — kazdy send_topology_announce blokuje
+                        // Rownolegly broadcast - kazdy send_topology_announce blokuje
                         // sie na write do strumienia QUIC danego peera, sekwencyjne
                         // czekanie kumuluje sie liniowo z liczba peerow.
                         let sends = connected_peers.iter().map(|peer_id| {
@@ -3710,7 +3710,7 @@ fn spawn_heartbeat_sender(
 }
 
 /// Builds `PeerModelInfo` list from the local snapshot of the V2 mesh services
-/// registry. Only LOCAL services — peers' models arrive via `ModelsSync` from
+/// registry. Only LOCAL services - peers' models arrive via `ModelsSync` from
 /// their owners.
 fn collect_local_models(
     mesh_services_registry: &Arc<crate::services::mesh_registry::MeshServicesRegistry>,
@@ -3736,14 +3736,14 @@ fn collect_local_models(
         .collect()
 }
 
-/// Slow refresh — every 60 s, refresh the slowly changing data of the local
+/// Slow refresh - every 60 s, refresh the slowly changing data of the local
 /// node: IP addresses, the Docker server version, OS distro and the
 /// process-sandbox capability.
 ///
 /// A `NodeInfo` carrying a ready sandbox report goes to every trusted peer on
 /// connect, so a node that gains or loses the capability without a restart (a
 /// GUI session appears after login, the supervisor gets installed) would have to
-/// wait for a reconnect. Here it reaches the peers at most 60 s later — but ONLY
+/// wait for a reconnect. Here it reaches the peers at most 60 s later - but ONLY
 /// on a value change: an unconditional broadcast every minute would be gossip
 /// with no content.
 ///
@@ -3758,7 +3758,7 @@ fn spawn_slow_refresh(
 ) {
     tokio::spawn(async move {
         let mut local_node_info = local_node_info;
-        // What the peers already have — see `collect_sandbox_info`.
+        // What the peers already have - see `collect_sandbox_info`.
         let mut advertised = (
             local_node_info.supports_process_sandbox,
             local_node_info.process_sandbox_cause,
@@ -3809,8 +3809,8 @@ fn spawn_slow_refresh(
     });
 }
 
-/// Periodyczna rotacja kluczy szyfrowania — co 24h
-/// [CR-011] Periodyczne czyszczenie wygaslych parowan — co 30 sekund
+/// Periodyczna rotacja kluczy szyfrowania - co 24h
+/// [CR-011] Periodyczne czyszczenie wygaslych parowan - co 30 sekund
 fn spawn_pairing_cleanup(mesh_security: Arc<MeshSecurity>) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
@@ -3853,7 +3853,7 @@ fn approved_at_to_ms(approved_at: &str) -> Option<i64> {
 /// would otherwise sit `trusted` forever and the mesh would burn reconnect cycles dialing it.
 ///
 /// A peer that is currently connected, or whose persisted `last_seen_ms` (last successful
-/// connection, survives restart) is within the TTL, is NEVER pruned — only long-unreachable
+/// connection, survives restart) is within the TTL, is NEVER pruned - only long-unreachable
 /// identities are removed. `trust_expiry_days == 0` disables the prune entirely.
 fn spawn_trust_expiry_prune(
     qm: Arc<IrohMeshManager>,
@@ -3870,7 +3870,7 @@ fn spawn_trust_expiry_prune(
         // Daily cadence is far finer than a 30-day TTL, so the check is cheap and a node
         // crossing the threshold is removed within a day without spamming the DB/log.
         // The FIRST tick fires immediately (tokio interval semantics), i.e. at boot
-        // when the mesh has not dialled anyone yet — revoking peers there revoked
+        // when the mesh has not dialled anyone yet - revoking peers there revoked
         // daily-used pairings whose last_seen heartbeat had not been re-persisted
         // yet. Skip it: the first evaluation happens after the first daily period,
         // when every live peer is either reconnected (fresh heartbeats) or genuinely
@@ -3895,7 +3895,7 @@ fn spawn_trust_expiry_prune(
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
             for node in &trusted {
-                // Reachable peers are never candidates — guards against revoking a healthy
+                // Reachable peers are never candidates - guards against revoking a healthy
                 // node whose persisted last_seen happens to lag (bucketed every 30s).
                 if qm.is_connected(&node.node_id).await {
                     continue;
@@ -3926,7 +3926,7 @@ fn spawn_trust_expiry_prune(
                     "trust_expired",
                     None,
                     Some(&format!(
-                        "Auto-revoke zaufania dla {} — brak polaczenia od {} dni",
+                        "Auto-revoke zaufania dla {} - brak połączenia od {} dni",
                         node.node_id, idle_days
                     )),
                     None,
@@ -3976,7 +3976,7 @@ fn spawn_trust_expiry_prune(
 /// Flusher capture'ow zuzycia tokenow. Co `flush_secs` przepisuje swieze wiersze
 /// `token_usage_daily` (po watermarku) do Sync Ledger. Kazdy wezel flushuje
 /// WLASNE wiersze, wiec task biegnie wszedzie (nie tylko na koordynatorze).
-/// Watermark trzymany lokalnie w pamieci — po restarcie startuje od pustego
+/// Watermark trzymany lokalnie w pamieci - po restarcie startuje od pustego
 /// (flush jest idempotentny po stronie ledgera).
 fn spawn_token_usage_flusher(
     pool: crate::db::DbPool,
@@ -3987,7 +3987,7 @@ fn spawn_token_usage_flusher(
     tokio::spawn(async move {
         let mut watermark = String::new();
         let mut interval = tokio::time::interval(Duration::from_secs(flush_secs.max(1)));
-        interval.tick().await; // pierwszy tick natychmiast — pomin
+        interval.tick().await; // pierwszy tick natychmiast - pomin
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => {
@@ -4011,7 +4011,7 @@ fn spawn_token_usage_flusher(
 /// Flusher capture'ow rollupu metryk modelu. Bliznaczy do
 /// `spawn_token_usage_flusher`: co `flush_secs` przepisuje swieze wiersze
 /// `model_metrics_rollup` (po watermarku) do Sync Ledger. Kazdy wezel flushuje
-/// WLASNE wiersze, wiec task biegnie wszedzie. Watermark trzymany w pamieci —
+/// WLASNE wiersze, wiec task biegnie wszedzie. Watermark trzymany w pamieci -
 /// po restarcie startuje od pustego (flush jest idempotentny po stronie ledgera).
 fn spawn_model_metrics_flusher(
     pool: crate::db::DbPool,
@@ -4022,7 +4022,7 @@ fn spawn_model_metrics_flusher(
     tokio::spawn(async move {
         let mut watermark = String::new();
         let mut interval = tokio::time::interval(Duration::from_secs(flush_secs.max(1)));
-        interval.tick().await; // pierwszy tick natychmiast — pomin
+        interval.tick().await; // pierwszy tick natychmiast - pomin
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => {
@@ -4046,7 +4046,7 @@ fn spawn_model_metrics_flusher(
 /// Koordynator dzierzaw tokenow. Co `lease_secs` liczy zbior kandydatow
 /// (self + zaufane, osiagalne wezly), a nastepnie dla kazdej organizacji z
 /// aktywnymi limitami wybiera koordynatora metoda HRW (`elect_coordinator`).
-/// Tylko wybrany koordynator danej organizacji zapisuje dzierzawy — pozostale
+/// Tylko wybrany koordynator danej organizacji zapisuje dzierzawy - pozostale
 /// wezly pomijaja te organizacje. Pula tokenow jest dzielona rowno miedzy
 /// kandydatow; reszta z dzielenia trafia do koordynatora, wiec suma przydzialow
 /// nigdy nie przekracza pozostalego limitu.
@@ -4061,7 +4061,7 @@ fn spawn_token_lease_coordinator(
 ) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(lease_secs.max(1)));
-        interval.tick().await; // pierwszy tick natychmiast — pomin
+        interval.tick().await; // pierwszy tick natychmiast - pomin
         loop {
             tokio::select! {
                 _ = shutdown.cancelled() => {
@@ -4148,7 +4148,7 @@ async fn run_token_lease_coordinator_tick(
         }
     };
 
-    // Grupowanie po org_id — koordynator jest wybierany per organizacja.
+    // Grupowanie po org_id - koordynator jest wybierany per organizacja.
     let mut by_org: std::collections::HashMap<String, Vec<crate::db::models::TokenQuota>> =
         std::collections::HashMap::new();
     for quota in quotas {
@@ -4175,7 +4175,7 @@ async fn run_token_lease_coordinator_tick(
             };
             let remaining = (quota.max_total_tokens - global_used).max(0);
             let per_node = remaining / n;
-            // Reszta z dzielenia idzie do koordynatora — suma(granted) == remaining,
+            // Reszta z dzielenia idzie do koordynatora - suma(granted) == remaining,
             // nigdy ponad limit.
             let remainder = remaining - per_node * n;
             let expires_at = (chrono::Utc::now()
@@ -4467,14 +4467,14 @@ mod tests {
     #[test]
     fn lease_usage_grows_immediately_from_unflushed_cache() {
         let db = crate::db::init(std::path::Path::new(":memory:")).expect("test db");
-        // Unikalna org — globalny cache jest wspoldzielony w procesie testowym,
+        // Unikalna org - globalny cache jest wspoldzielony w procesie testowym,
         // a wszystkie odczyty overlay filtruja po org_id, wiec nic nie cieknie
         // do innych testow.
         let org = "org-lease-overlay-test";
         let node_self = "node-lease-overlay-test";
         let user = "u-lease-overlay";
         let model = "m-lease-overlay";
-        // token_usage_daily/token_quota mają FK na organizations — org musi istnieć.
+        // token_usage_daily/token_quota mają FK na organizations - org musi istnieć.
         {
             let conn = db.write().expect("db write");
             conn.execute(
@@ -4511,7 +4511,7 @@ mod tests {
         )
         .expect("seed quota");
 
-        // Niesflushowany przyrost +75 (50 prompt / 25 completion) — BEZ flusha.
+        // Niesflushowany przyrost +75 (50 prompt / 25 completion) - BEZ flusha.
         crate::services::runtime::token_usage_cache::record_chat_usage(
             node_self, org, user, model, 50, 25,
         );
@@ -4582,7 +4582,7 @@ mod tests {
             .await
             .expect("publish");
 
-        // Any valid advertisement will do — this node's own keys are the only
+        // Any valid advertisement will do - this node's own keys are the only
         // ones a unit test can mint, and ingest only cares that `kid` matches.
         assert!(
             assertion::ingest_peer_keys(node, &assertion::local_advertise()) > 0,

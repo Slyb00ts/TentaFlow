@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — TentaQuant · Ustawienia laboratorium (Q12)</title>
+<title>TentaFlow - TentaQuant · Ustawienia laboratorium (Q12)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/tentaquant.css?v=1">
@@ -126,7 +126,7 @@
   <div class="screen-header">
     <span class="num">Q12</span>
     <h2>Laboratorium · Ustawienia</h2>
-    <div class="desc">Zakładka widoczna tylko dla quant.admin (widok Piotra: opiekun + admin). Sekcje: Moje konto IBM (osobisty token, tylko dla właściciela tokenu), Konto laboratorium (jeden token, pula sekund na 28 dni, zgody), Limity osób, Kurs, Nody i izolacja, Dostęp (matryca tylko do odczytu — sześć uprawnień, edycja w Addons) i strefa niebezpieczna.</div>
+    <div class="desc">Zakładka widoczna tylko dla quant.admin (widok Piotra: opiekun + admin). Sekcje: Moje konto IBM (osobisty token, tylko dla właściciela tokenu), Konto laboratorium (jeden token, pula sekund na 28 dni, zgody), Limity osób, Kurs, Nody i izolacja, Dostęp (matryca tylko do odczytu - sześć uprawnień, edycja w Addons) i strefa niebezpieczna.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -230,7 +230,7 @@
               </div>
               <div class="callout" style="margin-top:4px">
                 <svg class="icon"><use href="#i-shield"/></svg>
-                <div>Domyślna droga na QPU: każda osoba z <span class="mono">quant.run.qpu</span> wpisuje tu <b>własny</b> klucz i CRN. Run z tego konta idzie od razu — bez zgody i bez puli laboratorium. Klucz jest szyfrowany per użytkownik; opiekun i admin go nie widzą.</div>
+                <div>Domyślna droga na QPU: każda osoba z <span class="mono">quant.run.qpu</span> wpisuje tu <b>własny</b> klucz i CRN. Run z tego konta idzie od razu - bez zgody i bez puli laboratorium. Klucz jest szyfrowany per użytkownik; opiekun i admin go nie widzą.</div>
               </div>
             </div>
 
@@ -243,7 +243,7 @@
                 <span class="toggle on"></span>
                 <div>
                   <div class="tc-name">Jedno wspólne konto IBM dla laboratorium</div>
-                  <div class="tc-sub">Dla osób bez własnego tokenu. Każdy run z tego konta <b>zawsze</b> wymaga zgody opiekuna (<span class="mono">quant.instruct</span>) — tej reguły nie da się wyłączyć.</div>
+                  <div class="tc-sub">Dla osób bez własnego tokenu. Każdy run z tego konta <b>zawsze</b> wymaga zgody opiekuna (<span class="mono">quant.instruct</span>) - tej reguły nie da się wyłączyć.</div>
                 </div>
               </div>
               <div class="prov-card">
@@ -352,7 +352,7 @@
                 <span class="toggle on"></span>
                 <div>
                   <div class="tc-name">„Sprawdź naprawdę” w katach 22–24</div>
-                  <div class="tc-sub">Ocena zawsze na symulatorze z szumem (T1/T2). Przycisk wysyła ten sam obwód na ibm_torino z <b>własnego</b> konta IBM użytkownika — poza oceną, bez puli laboratorium.</div>
+                  <div class="tc-sub">Ocena zawsze na symulatorze z szumem (T1/T2). Przycisk wysyła ten sam obwód na ibm_torino z <b>własnego</b> konta IBM użytkownika - poza oceną, bez puli laboratorium.</div>
                 </div>
               </div>
             </div>
@@ -404,13 +404,13 @@
               </table></div>
               <div class="callout warning" style="margin-top:12px">
                 <svg class="icon"><use href="#i-alert"/></svg>
-                <div><b>mac-m3</b> nie ma środowiska kontenerowego: <span class="mono">quantum-python</span> działa tam natywnie (python-bundle) — kod użytkowników <b>bez izolacji od hosta</b>. Matryca daje <span class="mono">quant.run</span> 40 osobom, więc wymagało to potwierdzenia admina.
+                <div><b>mac-m3</b> nie ma środowiska kontenerowego: <span class="mono">quantum-python</span> działa tam natywnie (python-bundle) - kod użytkowników <b>bez izolacji od hosta</b>. Matryca daje <span class="mono">quant.run</span> 40 osobom, więc wymagało to potwierdzenia admina.
                   <div class="ack"><span class="ack-box"><svg class="icon"><use href="#i-check"/></svg></span>Rozumiem, uruchamiam kod wielu osób bez izolacji <span class="text-3">· PJ · 2026-09-01 14:33</span></div>
                 </div>
               </div>
               <div class="callout" style="margin-top:8px">
                 <svg class="icon"><use href="#i-shield"/></svg>
-                <div><b>container</b> = izolowany kontener (read-only rootfs, limity CPU/RAM, sieć tylko do brokera QPU). Natywnie bez potwierdzenia tylko wtedy, gdy <span class="mono">quant.run</span> ma jedna osoba. T3 to silnik <span class="mono">tentaflow-quantum</span> wbudowany w Core na nodzie — nie ma osobnego obrazu.</div>
+                <div><b>container</b> = izolowany kontener (read-only rootfs, limity CPU/RAM, sieć tylko do brokera QPU). Natywnie bez potwierdzenia tylko wtedy, gdy <span class="mono">quant.run</span> ma jedna osoba. T3 to silnik <span class="mono">tentaflow-quantum</span> wbudowany w Core na nodzie - nie ma osobnego obrazu.</div>
               </div>
             </div>
 
@@ -421,7 +421,7 @@
               </div>
               <div class="callout warning" style="margin-bottom:12px">
                 <svg class="icon"><use href="#i-alert"/></svg>
-                <div>Uprawnienia laboratorium edytujesz w <b>Addons → TentaQuant → lab-kwanty-rd → Uprawnienia</b>. To jedyne miejsce, w którym nadaje się członkostwo — TentaQuant nie ma własnej listy członków ani właściciela instancji.</div>
+                <div>Uprawnienia laboratorium edytujesz w <b>Addons → TentaQuant → lab-kwanty-rd → Uprawnienia</b>. To jedyne miejsce, w którym nadaje się członkostwo - TentaQuant nie ma własnej listy członków ani właściciela instancji.</div>
                 <button class="btn btn-primary btn-sm"><!-- otwiera: Addons · instancja · Uprawnienia --><svg class="icon"><use href="#i-external"/></svg>Otwórz w Addons</button>
               </div>
               <div class="table-scroll"><table class="tf-table acl-table">
@@ -459,7 +459,7 @@
                 <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-archive"/></svg>Archiwizuj</button>
               </div>
               <div class="danger-row">
-                <div><div class="dr-t">Usuń laboratorium</div><div class="dr-s">Usuwa instancję w Addons razem z tentaquant.db (31 projektów, 128 runów). Nieodwracalne — wcześniej wyeksportuj projekty.</div></div>
+                <div><div class="dr-t">Usuń laboratorium</div><div class="dr-s">Usuwa instancję w Addons razem z tentaquant.db (31 projektów, 128 runów). Nieodwracalne - wcześniej wyeksportuj projekty.</div></div>
                 <button class="btn btn-danger btn-sm"><svg class="icon"><use href="#i-trash"/></svg>Usuń</button>
               </div>
             </div>

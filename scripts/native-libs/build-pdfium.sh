@@ -3,9 +3,9 @@
 # Plik: scripts/native-libs/build-pdfium.sh
 # Opis: Pobiera PREBUILT libpdfium (Google PDFium, BSD-3) z bblanchon/
 #       pdfium-binaries (pakiet MIT) i zapisuje go w native-libs/<platform>/
-#       lib-dynamic. Wariant NON-V8 (bez JS) — doc_parse rasteryzuje tylko
+#       lib-dynamic. Wariant NON-V8 (bez JS) - doc_parse rasteryzuje tylko
 #       strony do RGB, silnik JS jest zbędny i zwiększałby powierzchnię ataku.
-#       NIE buduje z C++ źródeł — to gotowy artefakt.
+#       NIE buduje z C++ źródeł - to gotowy artefakt.
 # =============================================================================
 
 set -euo pipefail
@@ -48,7 +48,7 @@ echo ">>> Pobieram prebuilt pdfium: $URL"
 require_cmd curl tar
 curl -fsSL "$URL" -o "$ARCHIVE"
 
-# Weryfikacja SHA256 prebuiltu PRZED ekstrakcją — bez tego MITM/zatruty cache
+# Weryfikacja SHA256 prebuiltu PRZED ekstrakcją - bez tego MITM/zatruty cache
 # mógłby podmienić bibliotekę ładowaną runtime'em. Nie ma trybu bez sumy:
 # inna wersja wymaga jej sumy (pinned_checksum).
 ACTUAL_SHA="$(sha256_of "$ARCHIVE")"
@@ -68,7 +68,7 @@ echo ">>> SHA256 OK: $ACTUAL_SHA"
 EXTRACT="$WORK/extract"
 reset_dir "$EXTRACT"
 if tar -tzf "$ARCHIVE" | grep -Eq '(^/|^\.\./|/\.\./|/\.\.$|^\.\.$)'; then
-  echo "BLAD: archiwum pdfium zawiera ścieżki path-traversal — odrzucam" >&2
+  echo "BLAD: archiwum pdfium zawiera ścieżki path-traversal - odrzucam" >&2
   tar -tzf "$ARCHIVE" | grep -E '(^/|\.\.)' >&2 || true
   exit 1
 fi
@@ -89,14 +89,14 @@ DYNAMIC_DIR="$NATIVE_ROOT/$PLATFORM/lib-dynamic"
 mkdir -p "$DYNAMIC_DIR"
 cp -f "$SRC_LIB" "$DYNAMIC_DIR/$LIBNAME"
 
-# Nagłówki (opcjonalne — wrapper pdfium-render nie linkuje statycznie, ale
+# Nagłówki (opcjonalne - wrapper pdfium-render nie linkuje statycznie, ale
 # trzymamy je dla spójności layoutu native-libs).
 if [ -d "$EXTRACT/include" ]; then
   mkdir -p "$NATIVE_ROOT/$PLATFORM/include/pdfium"
   cp -rf "$EXTRACT/include/." "$NATIVE_ROOT/$PLATFORM/include/pdfium/"
 fi
 
-# Licencje (PDFium BSD-3 + bblanchon MIT) obok biblioteki — wymóg dystrybucji.
+# Licencje (PDFium BSD-3 + bblanchon MIT) obok biblioteki - wymóg dystrybucji.
 for lic in LICENSE LICENSE.txt; do
   if [ -f "$EXTRACT/$lic" ]; then
     cp -f "$EXTRACT/$lic" "$DYNAMIC_DIR/LICENSE.pdfium"
@@ -116,10 +116,10 @@ if command -v nm >/dev/null 2>&1 && [ "${LIBNAME##*.}" = "so" ]; then
   GGML_CNT="$(nm -D --defined-only "$DYNAMIC_DIR/$LIBNAME" 2>/dev/null | grep -ic 'ggml_' || true)"
   echo ">>> nm: FPDF_*=$FPDF_CNT, ggml_*=$GGML_CNT (oczekiwane: FPDF>0, ggml=0)"
   if [ "${FPDF_CNT:-0}" -eq 0 ]; then
-    echo "OSTRZEŻENIE: brak symboli FPDF_* — czy to na pewno libpdfium?" >&2
+    echo "OSTRZEŻENIE: brak symboli FPDF_* - czy to na pewno libpdfium?" >&2
   fi
   if [ "${GGML_CNT:-0}" -ne 0 ]; then
-    echo "BLAD: libpdfium eksportuje symbole ggml_* — kolizja izolacji!" >&2
+    echo "BLAD: libpdfium eksportuje symbole ggml_* - kolizja izolacji!" >&2
     exit 1
   fi
 fi

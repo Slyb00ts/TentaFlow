@@ -1,4 +1,4 @@
-// ===== File: Ui/EventKind.cs — canonical event identifiers (spec protocol/ui/a11y.rs) =====
+// ===== File: Ui/EventKind.cs - canonical event identifiers (spec protocol/ui/a11y.rs) =====
 // Wire form: tstr. Used as HandlerMap keys; the renderer whitelists browser
 // events through this enum.
 

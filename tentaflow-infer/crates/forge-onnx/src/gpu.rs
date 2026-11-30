@@ -1,8 +1,8 @@
-// ===== File: gpu.rs — device staging + kernel dispatch for the ONNX executor =====
+// ===== File: gpu.rs - device staging + kernel dispatch for the ONNX executor =====
 //
 // Thin wrapper over a HAL `Device` and the forge-kernels launchers. Each method
 // takes host f32 slices, uploads them, launches the matching Mojo f32 kernel,
-// and downloads the result — so the VAD's real arithmetic (Conv, LSTM,
+// and downloads the result - so the VAD's real arithmetic (Conv, LSTM,
 // activations, magnitude, reduction) executes on the GPU while the interpreter
 // keeps values host-resident for the shape/control ops.
 

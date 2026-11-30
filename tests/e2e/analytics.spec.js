@@ -86,7 +86,7 @@ function trackErrors(page) {
 
 async function openAnalytics(page) {
   // The frontend is served from disk and its asset hash differs from the
-  // build embedded in the binary, which raises the "new version" overlay —
+  // build embedded in the binary, which raises the "new version" overlay -
   // irrelevant for these tests, so it is hidden before the app boots.
   await page.addInitScript(() => {
     document.addEventListener('DOMContentLoaded', () => {
@@ -117,7 +117,7 @@ async function openAnalytics(page) {
 // The overview is loaded once the KPI shows a real value and the three top
 // tables have rows.
 async function waitOverviewLoaded(page) {
-  await expect(page.locator('#an-kpi-tokens')).not.toHaveAttribute('value', '—');
+  await expect(page.locator('#an-kpi-tokens')).not.toHaveAttribute('value', '-');
   await expect(page.locator('#an-kpi-tokens')).toHaveAttribute('title', /\d/);
   await expect(page.locator('#an-top-users-table tbody tr').first()).toBeVisible();
   await expect(page.locator('#an-top-nodes-table tbody tr').first()).toBeVisible();
@@ -188,7 +188,7 @@ async function openDrillFromRow(page, tableSelector, text) {
   await expect(page.locator('.an-crumbs')).toBeVisible();
   await expect(page.locator('.an-hero-name')).toContainText(text);
   await waitPanelIdle(page);
-  await expect(page.locator('#an-mk-tokens')).not.toHaveText('—');
+  await expect(page.locator('#an-mk-tokens')).not.toHaveText('-');
 }
 
 async function crumbBack(page) {
@@ -207,7 +207,7 @@ function scenarios({ mobile }) {
     await openAnalytics(page);
 
     for (const id of ['an-kpi-tokens', 'an-kpi-requests', 'an-kpi-ttft', 'an-kpi-decode', 'an-kpi-errors', 'an-kpi-cost']) {
-      await expect(page.locator(`#${id}`)).not.toHaveAttribute('value', '—');
+      await expect(page.locator(`#${id}`)).not.toHaveAttribute('value', '-');
     }
     await expect.poll(() => page.locator('#an-chart tf-bar-chart svg .tf-chart__bar').count()).toBeGreaterThan(1);
     for (const t of ['an-top-models-table', 'an-top-users-table', 'an-top-nodes-table']) {
@@ -314,7 +314,7 @@ function scenarios({ mobile }) {
     await expect(page.locator('.an-crumbs')).toBeVisible();
     await expect(page.locator('.an-hero-name')).toContainText('hazai');
     await waitPanelIdle(page);
-    await expect(page.locator('#an-mk-tokens')).not.toHaveText('—');
+    await expect(page.locator('#an-mk-tokens')).not.toHaveText('-');
     if (mobile) await expectNoOverflow(page, 'drill-node');
     await crumbBack(page);
     await expect(page.locator('#an-nodes-list')).toContainText('hazai');
@@ -445,7 +445,7 @@ function scenarios({ mobile }) {
     await openAnalytics(page);
     await clickTab(page, 'limits');
     // The limits panel assigns its tables BEFORE it awaits the quotas, so a
-    // count taken right here reads the empty shell — and `waitPanelIdle` sees
+    // count taken right here reads the empty shell - and `waitPanelIdle` sees
     // no spinner to wait for. Wait for the seeded rows, then sample.
     await expect(page.locator('#an-quotas-table tbody tr').first()).toBeVisible();
     const rowsBefore = await page.locator('#an-quotas-table tbody tr').count();

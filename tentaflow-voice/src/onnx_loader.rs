@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: onnx_loader.rs
-// Opis: Parser plikow .onnx — wyciaga surowe tensory (wagi) po nazwach.
-//       Nie parsuje grafu operacji — tylko tensory z `model.graph.initializer`.
+// Opis: Parser plikow .onnx - wyciaga surowe tensory (wagi) po nazwach.
+//       Nie parsuje grafu operacji - tylko tensory z `model.graph.initializer`.
 //       Forward pass robimy recznie per-model.
 // =============================================================================
 
@@ -11,7 +11,7 @@ use prost::Message;
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Tensor reprezentacja — shape + dane f32 (po dekonwertowaniu z raw ONNX)
+/// Tensor reprezentacja - shape + dane f32 (po dekonwertowaniu z raw ONNX)
 #[derive(Debug, Clone)]
 pub struct Tensor {
     pub name: String,
@@ -38,7 +38,7 @@ impl Tensor {
     }
 }
 
-/// Kontener wag modelu ONNX — mapa nazwa → Tensor
+/// Kontener wag modelu ONNX - mapa nazwa → Tensor
 pub struct OnnxWeights {
     tensors: HashMap<String, Tensor>,
 }
@@ -80,7 +80,7 @@ impl OnnxWeights {
             }
         }
         Err(VoiceError::MissingTensor(format!(
-            "zadna z nazw: {:?}",
+            "żadna z nazw: {:?}",
             names
         )))
     }
@@ -164,8 +164,8 @@ fn extract_graph_tensors(
 }
 
 /// Konwertuje dane tensora ONNX na Vec<f32>, obslugujac rozne reprezentacje:
-/// - `float_data` (jeden z pól TensorProto) — bezposrednio f32
-/// - `raw_data` — bajty little-endian w zaleznosci od `data_type`
+/// - `float_data` (jeden z pól TensorProto) - bezposrednio f32
+/// - `raw_data` - bajty little-endian w zaleznosci od `data_type`
 fn decode_tensor_data(tensor: &crate::generated::TensorProto) -> VoiceResult<Vec<f32>> {
     let dtype = DataType::try_from(tensor.data_type).unwrap_or(DataType::Undefined);
 
@@ -174,7 +174,7 @@ fn decode_tensor_data(tensor: &crate::generated::TensorProto) -> VoiceResult<Vec
         return Ok(tensor.float_data.clone());
     }
 
-    // raw_data — bajty w formacie dtype
+    // raw_data - bajty w formacie dtype
     let raw = &tensor.raw_data;
     if raw.is_empty() {
         return Ok(Vec::new());
@@ -185,7 +185,7 @@ fn decode_tensor_data(tensor: &crate::generated::TensorProto) -> VoiceResult<Vec
             // f32 LE
             if raw.len() % 4 != 0 {
                 return Err(VoiceError::OnnxParse(format!(
-                    "raw_data f32 ma niepoprawna dlugosc {}",
+                    "raw_data f32 ma niepoprawną długość {}",
                     raw.len()
                 )));
             }
@@ -198,7 +198,7 @@ fn decode_tensor_data(tensor: &crate::generated::TensorProto) -> VoiceResult<Vec
         DataType::Float16 => {
             // f16 LE → f32
             if raw.len() % 2 != 0 {
-                return Err(VoiceError::OnnxParse("raw_data f16 ma nieparzysta dlugosc".into()));
+                return Err(VoiceError::OnnxParse("raw_data f16 ma nieparzystą długość".into()));
             }
             let mut out = Vec::with_capacity(raw.len() / 2);
             for chunk in raw.chunks_exact(2) {

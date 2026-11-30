@@ -25,7 +25,7 @@ test('what goes with the topic, in the mockup\'s words', () => {
   assert.deepEqual(lost.map(norm), [
     '38,2 GB wiadomości w 6 partycjach',
     '14 nieprzetworzonych wiadomości',
-    'Nieprzetworzone wiadomości są usuwane jako pierwsze — znikną nawet wtedy, gdy samego topiku nie uda się usunąć.',
+    'Nieprzetworzone wiadomości są usuwane jako pierwsze - znikną nawet wtedy, gdy samego topiku nie uda się usunąć.',
     '4 zasady ukrywania danych i 7 wpisów dostępu osób, grup i addonów',
     'odbiorcy aplikacja-lekarza i raporty-laboratorium przestaną dostawać wiadomości',
   ]);
@@ -37,7 +37,7 @@ test('one consumer, no rules, no pattern; rules that could not be counted are sa
   assert.deepEqual(lost.map(norm), [
     '2 puste partycje',
     '2 wpisy dostępu osób, grup i addonów',
-    'Zasad ukrywania danych tego topiku nie udało się policzyć — jeśli jakieś ma, też zostaną usunięte.',
+    'Zasad ukrywania danych tego topiku nie udało się policzyć - jeśli jakieś ma, też zostaną usunięte.',
     'odbiorca system-rozliczen przestanie dostawać wiadomości',
   ], 'null is a count that failed: not zero rules');
   assert.match(kept, /^Zostają: klucze API/);

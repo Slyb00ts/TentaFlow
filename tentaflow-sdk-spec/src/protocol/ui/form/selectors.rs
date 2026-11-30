@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/form/selectors.rs — Select/MultiSelect/Combobox/Autocomplete (catalog §5)
+// File: protocol/ui/form/selectors.rs - Select/MultiSelect/Combobox/Autocomplete (catalog §5)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -27,7 +27,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0303 — Select
+// 0x0303 - Select
 // -----------------------------------------------------------------------------
 
 /// Single-value dropdown (catalog §5 0x0303).
@@ -115,7 +115,7 @@ impl Select {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0304 — MultiSelect
+// 0x0304 - MultiSelect
 // -----------------------------------------------------------------------------
 
 /// Multi-value chip-based select (catalog §5 0x0304).
@@ -217,7 +217,7 @@ impl MultiSelect {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0305 — Combobox
+// 0x0305 - Combobox
 // -----------------------------------------------------------------------------
 
 /// Filterable input with autocomplete (catalog §5 0x0305).
@@ -251,7 +251,7 @@ impl Combobox {
         if let Some(v) = &self.label {
             e.push((3, encode_to_value(v)?));
         }
-        // §5 0x0305: searchable always true — hardcoded.
+        // §5 0x0305: searchable always true - hardcoded.
         e.push((4, encode_to_value(&true)?));
         e.push((5, encode_to_value(&self.clearable)?));
         e.push((6, encode_to_value(&self.virtualize)?));
@@ -339,7 +339,7 @@ impl Combobox {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0306 — Autocomplete
+// 0x0306 - Autocomplete
 // -----------------------------------------------------------------------------
 
 /// Remote-search autocomplete (catalog §5 0x0306).

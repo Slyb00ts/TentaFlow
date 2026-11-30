@@ -1,4 +1,4 @@
-// === File: liveness.rs — periodic liveness ticks driving registry transitions ===
+// === File: liveness.rs - periodic liveness ticks driving registry transitions ===
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -64,7 +64,7 @@ impl LivenessTask {
                 let needs_tick = match conn_tag {
                     ConnectionStateTag::Connected => match hb_age {
                         Some(d) => d >= DEGRADE_AFTER,
-                        // No heartbeat has been recorded yet — only flip
+                        // No heartbeat has been recorded yet - only flip
                         // to Degraded once the connection itself has been
                         // up long enough that we should have seen one.
                         None => since

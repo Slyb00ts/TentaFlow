@@ -1,4 +1,4 @@
-// ===== File: lib/actions/toast.js — the "done, undo?" toast that ends every shared action =====
+// ===== File: lib/actions/toast.js - the "done, undo?" toast that ends every shared action =====
 
 import { TfToast } from '/js/components/tf-toast.js';
 import { t } from './fields.js';

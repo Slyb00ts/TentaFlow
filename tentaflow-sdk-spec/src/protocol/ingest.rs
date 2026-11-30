@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ingest.rs — ingest-as-flow host-function ABI payloads
+// File: protocol/ingest.rs - ingest-as-flow host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // `ingest_invoke_v1` host function (RAG Partia 3 prerequisite). The addon hands
 // the host a `doc_id_blob` (a reference into the addon's per-instance document
@@ -17,13 +17,13 @@ use minicbor::{Decode, Encode};
 // -----------------------------------------------------------------------------
 
 /// Input for `ingest_invoke_v1`. The raw document bytes do NOT cross the WASM
-/// ABI here — `doc_id_blob` references the file already streamed into the
+/// ABI here - `doc_id_blob` references the file already streamed into the
 /// addon's per-instance document store (`document_put_v1`), so the host reads
 /// the bytes once on its side (zero double-transfer of a multi-MB file).
 /// `mime` is the document type (drives image vs generic-file seeding), `model`
 /// selects the ingest flow (`<model>:ingest:<modality>`), and `options_json`
 /// is an opaque JSON blob (collection_id, graph toggle, chunking params, …)
-/// forwarded into the flow meta — the host validates it as JSON only.
+/// forwarded into the flow meta - the host validates it as JSON only.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct IngestInvokeInput {

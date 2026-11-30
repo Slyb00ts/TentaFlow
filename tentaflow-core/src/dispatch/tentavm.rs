@@ -1,10 +1,10 @@
 // =============================================================================
-// File: dispatch/tentavm.rs — the TentaVM request family (plan §16, §3.1).
+// File: dispatch/tentavm.rs - the TentaVM request family (plan §16, §3.1).
 //
 //       TentaVM is MULTI-INSTANCE: one node can host several environments, and
 //       every request names the one it is talking to (`instance_id`). The gate
 //       is therefore `require_instance_permission`, never the package-level
-//       one — with two environments installed, resolving the instance from the
+//       one - with two environments installed, resolving the instance from the
 //       package id picks one arbitrarily and would answer with another
 //       environment's data.
 //
@@ -15,7 +15,7 @@
 //       - HARDWARE and NODE-LOCAL work (probing a host, reading a job's log)
 //         only exists on the node that owns the row. `route_to_owner` sends
 //         those to that node through `app_route`, which re-runs the whole
-//         pipeline there — including this gate — so the owner never trusts the
+//         pipeline there - including this gate - so the owner never trusts the
 //         forwarding node's authority.
 // =============================================================================
 
@@ -88,7 +88,7 @@ fn gate(
     // The gate returns the addon_id it resolved from the row, not the argument
     // this function was handed. Shadowing the parameter with it means every
     // later use of `Gate.instance_id` carries the id the gate actually
-    // verified — the caller cannot accidentally keep using the one it supplied.
+    // verified - the caller cannot accidentally keep using the one it supplied.
     let instance_id = super::app_gate::require_instance_permission(
         ctx,
         crate::tentavm::PACKAGE_ID,
@@ -144,7 +144,7 @@ fn gate_any(
 /// reading it here means the browser never has to know the fleet topology.
 ///
 /// A host that is not in the registry is reported as missing rather than
-/// routed anywhere — an unknown id must not become an unroutable request that
+/// routed anywhere - an unknown id must not become an unroutable request that
 /// dies on a timeout.
 fn owner_of_host(
     db: &DbPool,
@@ -174,8 +174,8 @@ fn owner_of_host(
 }
 
 /// The node that owns `job_id`, or None when this node owns it. The job row
-/// replicates but its LOG does not — `vm_job_logs` lives in the instance
-/// database of the node that ran the job — so a log read has to travel.
+/// replicates but its LOG does not - `vm_job_logs` lives in the instance
+/// database of the node that ran the job - so a log read has to travel.
 fn owner_of_job(
     db: &DbPool,
     org_id: &str,
@@ -205,7 +205,7 @@ fn owner_of_job(
 /// Sends the request body verbatim to `node_id` and returns its answer.
 /// The bytes are re-encoded from the decoded body rather than kept from the
 /// wire, because a forwarded request must carry exactly what this node
-/// understood — a peer that re-encodes differently would be answering a
+/// understood - a peer that re-encodes differently would be answering a
 /// different question than the one this gate approved.
 async fn forward(
     ctx: &HandlerContext,
@@ -226,7 +226,7 @@ async fn forward(
 /// The hardware columns (`os_*`, `cpu_*`, `ram_*`, `storage_*`) are the
 /// environment probe's, and `vm_hosts` has no columns for them: they arrive
 /// from `local_probe`, this node's own probe cache, and therefore ONLY for the
-/// local host. A remote host keeps its zeros — its probe lives in its owner's
+/// local host. A remote host keeps its zeros - its probe lives in its owner's
 /// node-local database and no mechanism carries it here yet (plan §5 puts that
 /// on the heartbeat as `PeerVirtInfo`). A zero next to an explicit status is
 /// the honest answer; a guess would not be.
@@ -279,7 +279,7 @@ fn host_row(
     if let (true, Some(cached)) = (host.is_local, local_probe) {
         crate::tentavm::probe::apply_hardware(&mut host, cached);
         // The engine chips and the capability list come from the same probe
-        // that wrote the registry row, so this is not a second opinion — it is
+        // that wrote the registry row, so this is not a second opinion - it is
         // the SAME measurement with the admin's current consent applied
         // (`probe::cached`). Without it, "Włącz silnik KVM" in D01 would leave
         // the card saying `needs_consent` until the next probe, because
@@ -316,7 +316,7 @@ fn status_reason(status: &str, online: bool) -> VmText {
 /// sentence. `VmHost.your_role` is what the browser draws the "Twoje
 /// uprawnienia" bar from and what decides which buttons the card offers; the
 /// gate that refuses those buttons reads `require_role` on the SAME map. Two
-/// independent reads of one fact — the report here, the enforcement there — is
+/// independent reads of one fact - the report here, the enforcement there - is
 /// the exact shape that cost this project three rounds in step 5, and it fails
 /// in the worst direction: a card offering an action the executor refuses.
 ///
@@ -328,7 +328,7 @@ fn status_reason(status: &str, online: bool) -> VmText {
 /// on EVERY host, including hosts no grant mentions, and a fresh environment
 /// has no grant rows at all.
 struct Access {
-    /// `vm.admin` — the environment administrator of §15, `manage` everywhere.
+    /// `vm.admin` - the environment administrator of §15, `manage` everywhere.
     is_env_admin: bool,
     /// The strongest role per host id, user grants and group grants merged.
     roles: std::collections::HashMap<String, String>,
@@ -364,8 +364,8 @@ impl Access {
     /// contains `view`.
     ///
     /// It is a method rather than the same disjunction written out twice,
-    /// because it IS asked twice — once per host id by `can_see`, once per
-    /// request by `visible_host_ids` — and a mutation showed that the two
+    /// because it IS asked twice - once per host id by `can_see`, once per
+    /// request by `visible_host_ids` - and a mutation showed that the two
     /// copies could disagree with no test noticing: forcing `can_see` to `true`
     /// left the host LIST and every counter correctly filtered, because they
     /// went through the OTHER copy. Two spellings of one predicate, which is
@@ -401,7 +401,7 @@ impl Access {
     }
 
     /// The SQL predicate "`column` names a host this caller may see", plus its
-    /// bind values — or `None` when nothing is hidden and no predicate belongs
+    /// bind values - or `None` when nothing is hidden and no predicate belongs
     /// in the query at all.
     ///
     /// An empty visible set becomes the literal `0`: "the caller may see no
@@ -443,8 +443,8 @@ impl Access {
 
     /// Does the caller hold `deploy` or better on ANY host?
     ///
-    /// §15 makes creating a machine a conjunction — `vm.create` says WHAT,
-    /// `deploy` on the target host says WHERE — and `VmSummary.can_create_guest`
+    /// §15 makes creating a machine a conjunction - `vm.create` says WHAT,
+    /// `deploy` on the target host says WHERE - and `VmSummary.can_create_guest`
     /// is what P00 chooses between "Utwórz maszynę" and "Poproś administratora"
     /// with. Reporting the permission alone puts a create button in front of
     /// somebody every host will refuse, and hides the request button that is the
@@ -471,12 +471,12 @@ impl Access {
 ///
 /// Three cases and they are not two:
 ///
-///   * ABSENT — the documented default is `'all'`, so nothing is hidden. A
+///   * ABSENT - the documented default is `'all'`, so nothing is hidden. A
 ///     fresh environment has no settings row at all and must not start out
 ///     hiding every host from everyone.
-///   * `'all'` / `'granted'` — the two values the protocol documents, honoured
+///   * `'all'` / `'granted'` - the two values the protocol documents, honoured
 ///     as written.
-///   * ANYTHING ELSE — hide. This is the case worth spelling out: `value` in
+///   * ANYTHING ELSE - hide. This is the case worth spelling out: `value` in
 ///     `vm_instance_settings` is free TEXT with no CHECK, and the row is
 ///     REPLICATED, so a peer can put a word this build does not know into it.
 ///     `== "granted"` would then read as "hide nothing" and one unknown string
@@ -496,7 +496,7 @@ fn hides_ungranted_hosts(stored: Option<&str>) -> bool {
 
 /// The host row's existence AND its visibility in one answer, because for a
 /// caller under `visibility = 'granted'` they are the same fact. A host that is
-/// hidden must be indistinguishable from a host that is not there — otherwise
+/// hidden must be indistinguishable from a host that is not there - otherwise
 /// the refusal itself enumerates the fleet.
 fn visible_host(
     ctx: &HandlerContext,
@@ -596,7 +596,7 @@ fn setting(db: &DbPool, instance_id: &str, org_id: &str, key: &str) -> Option<St
 }
 
 /// This node's last probe of ITSELF, when there is one to read. Never probes
-/// and never creates the instance database — a dashboard read runs on every
+/// and never creates the instance database - a dashboard read runs on every
 /// page render and on nodes that never initialized the environment.
 fn local_probe(ctx: &HandlerContext, g: &Gate) -> Option<crate::tentavm::probe::CachedProbe> {
     crate::tentavm::probe::cached_local(
@@ -651,11 +651,11 @@ fn hosts_list(
             .iter()
             .find(|host| host.is_local)
             .map(|host| host.host_id.clone()),
-        // The value the filter above was built from — the browser can then
+        // The value the filter above was built from - the browser can then
         // explain why a host the user knows exists is missing.
         // What the FILTER did, not what the row says. If a peer replicated a
         // word this build does not know, the honest answer to "why is this list
-        // short" is `granted` — because that is how the list was built.
+        // short" is `granted` - because that is how the list was built.
         visibility: if access.hide_ungranted {
             "granted".to_string()
         } else {
@@ -697,7 +697,7 @@ fn host_get(
         // The probe of a host lives in the node-local database of the node
         // that OWNS it, so this node can answer with one for itself and for
         // nobody else. None is the documented "never probed" answer and the
-        // state H02 draws "Sonduj" for — which is also what a remote host
+        // state H02 draws "Sonduj" for - which is also what a remote host
         // gets here until its own owner answers a `HostProbeRequest`.
         environment: host
             .is_local
@@ -718,7 +718,7 @@ const JOB_COLUMNS: &str = "j.id, j.instance_id, j.kind, j.guest_id, j.source_hos
                            COALESCE(h.display_name, '')";
 
 /// The join is scoped by organization as well as by id. `vm_hosts.id` is a node
-/// id or a connector id — unique per fleet, not per tenant — so a job row that
+/// id or a connector id - unique per fleet, not per tenant - so a job row that
 /// names one would otherwise pull ANOTHER organization's display name into the
 /// answer. The row is filtered by `org_id` two lines up; its join has to be too.
 const JOB_FROM: &str = "FROM vm_jobs j \
@@ -763,11 +763,11 @@ fn job_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<VmJob> {
 }
 
 /// Which jobs a caller under `visibility = 'granted'` may see, as a SQL
-/// predicate — and nothing at all when the setting hides nothing.
+/// predicate - and nothing at all when the setting hides nothing.
 ///
 /// Three disjuncts, and the third is the one that took a correction:
 ///
-///   * the job names no host — there is nothing to hide;
+///   * the job names no host - there is nothing to hide;
 ///   * its host is one the caller may see;
 ///   * **the caller created it.** Hiding hosts is about not discovering
 ///     infrastructure, not about hiding somebody's own work from them. A job
@@ -797,7 +797,7 @@ fn job_visibility_filter(access: &Access, user_id: &str) -> (String, Vec<String>
 /// The job itself is theirs to read (they started it); the host's display name
 /// is environment state the visibility setting withholds. `VmJob.host_name` is
 /// documented as joined by the answering node, and an empty string is the same
-/// value a job with no host at all carries — so a reader needs no new rule.
+/// value a job with no host at all carries - so a reader needs no new rule.
 fn redact_host_name(access: &Access, mut job: VmJob) -> VmJob {
     let host = job
         .target_host_id
@@ -820,7 +820,7 @@ fn jobs_list(
     limit: u32,
 ) -> Result<MessageBody, ProtocolError> {
     // Narrowing to a host the caller may not see would answer "no jobs" for a
-    // host that has them — an existence oracle dressed as an empty list. The
+    // host that has them - an existence oracle dressed as an empty list. The
     // named host answers as a missing one instead, exactly like `host_get`.
     if let Some(host_id) = host_id.as_deref() {
         visible_host(ctx, g, access, host_id)?;
@@ -831,7 +831,7 @@ fn jobs_list(
     // The state filter has to be INSIDE the query. Filtering the page after
     // `LIMIT` answers "the newest N jobs, of which these happen to be failed",
     // which for a caller asking for failed jobs is indistinguishable from
-    // "there are none" — and was: 2 failed jobs behind 100 newer ones came
+    // "there are none" - and was: 2 failed jobs behind 100 newer ones came
     // back as an empty list.
     let states_json = serde_json::to_string(states).map_err(|e| internal("state filter", e))?;
     let (visible, visible_ids) = job_visibility_filter(access, &g.user_id);
@@ -903,7 +903,7 @@ fn job_get(
 
 /// The job's log from THIS node's instance database. The caller reached this
 /// node because it owns the job (see `owner_of_job`), so an empty log means the
-/// job produced none — not that the log is somewhere else.
+/// job produced none - not that the log is somewhere else.
 fn job_log(
     ctx: &HandlerContext,
     g: &Gate,
@@ -941,7 +941,7 @@ fn job_log(
 /// which is the whole data split of §4.1/§4.2 in one function:
 ///
 ///   * the full result, hardware readings included, into the NODE-LOCAL
-///     `vm_probe_cache` — it describes this machine and must not replicate;
+///     `vm_probe_cache` - it describes this machine and must not replicate;
 ///   * the status, the engine chips and the capability list onto the
 ///     replicated `vm_hosts` row, because that is what every other node's host
 ///     list draws;
@@ -957,7 +957,7 @@ async fn host_probe(
     refresh: bool,
 ) -> Result<MessageBody, ProtocolError> {
     // A connector host is reached THROUGH an external hypervisor's API, not by
-    // reading this machine's /proc — probing one is a connector driver's job
+    // reading this machine's /proc - probing one is a connector driver's job
     // and there is no connector driver. Answering with this node's own
     // environment would describe the wrong machine entirely.
     let (kind, node_id): (String, Option<String>) = {
@@ -976,7 +976,7 @@ async fn host_probe(
         ));
     }
     // OWNING a host row is not being that host. §6.1 states the rule for
-    // `kind = 'node'` as identity — `node_id == actor_node_id` — and the two
+    // `kind = 'node'` as identity - `node_id == actor_node_id` - and the two
     // come apart the moment §6.1's own `switch_owner` runs: node B then owns
     // node A's row, routes the probe to itself, and would publish B's
     // hostname, B's libvirt and B's QEMU as the description of A. Everything
@@ -1024,7 +1024,7 @@ async fn host_probe(
 }
 
 /// Whether the caller holds `permission` on this environment. Used for the
-/// answer's own flags (`can_create_guest`, `can_edit`), never as a gate — a
+/// answer's own flags (`can_create_guest`, `can_edit`), never as a gate - a
 /// gate that returned a bool would be one `if` away from being forgotten.
 fn holds(ctx: &HandlerContext, instance_id: &str, permission: &str) -> bool {
     let Some(user_id) = ctx.org_context.as_ref().map(|o| o.user_id.as_str()) else {
@@ -1044,7 +1044,7 @@ fn holds(ctx: &HandlerContext, instance_id: &str, permission: &str) -> bool {
 ///
 /// The inbox has no table: every item is derived from the registry on demand
 /// (`VmInboxItem` documents the sources). Phase 0 derives the two kinds whose
-/// sources already exist — an unreachable host and a failed job. The rest
+/// sources already exist - an unreachable host and a failed job. The rest
 /// arrive with the mechanisms that produce them, and a kind with no source
 /// emits nothing rather than an empty-looking row.
 async fn summary(
@@ -1053,7 +1053,7 @@ async fn summary(
     access: &Access,
 ) -> Result<MessageBody, ProtocolError> {
     // The one read that MEASURES, and it happens before anything is read from
-    // the registry — including `local_host.status`, which the probe rewrites.
+    // the registry - including `local_host.status`, which the probe rewrites.
     //
     // Why here and not only in `init`: P00's whole sentence ("brakuje: qemu,
     // libvirt, swtpm", §17.5 step 3) is this field, and nobody clicks
@@ -1161,8 +1161,8 @@ async fn summary(
         .filter(|(id, _)| access.can_see(id));
 
     // Both sources are counted in full and read in pages. Counting the page
-    // would make `inbox_total` a copy of `inbox.len()` — the field exists to
-    // say "3 of 47" — and reading one source without a limit would let it push
+    // would make `inbox_total` a copy of `inbox.len()` - the field exists to
+    // say "3 of 47" - and reading one source without a limit would let it push
     // the other out of the list entirely: 25 unreachable hosts hid every failed
     // job when the hosts query had no LIMIT and ran first.
     //
@@ -1317,7 +1317,7 @@ async fn summary(
     // now.
     //
     // Who sees one: the environment administrator sees every open request, and
-    // somebody with `manage` on a host sees the requests about THAT host —
+    // somebody with `manage` on a host sees the requests about THAT host -
     // exactly the people `access_request_decide` will accept a decision from,
     // so the inbox never shows an item whose button would be refused.
     //
@@ -1400,7 +1400,7 @@ async fn summary(
     }
 
     // Round-robin instead of concatenate-and-cut. Twenty-five unreachable
-    // hosts would otherwise fill the page and hide every failed job — the tile
+    // hosts would otherwise fill the page and hide every failed job - the tile
     // would say "you have 26 things waiting" and show one kind of them.
     let mut inbox = Vec::with_capacity(INBOX_PAGE);
     let mut sources = [
@@ -1442,7 +1442,7 @@ async fn summary(
                 .map(|(_, status)| status.clone())
                 .unwrap_or_else(|| "unknown".to_string()),
             // Both come from this node's own probe, and an empty list with an
-            // empty reason stays the honest "nothing probed yet" — P00 draws
+            // empty reason stays the honest "nothing probed yet" - P00 draws
             // its onboarding from `local_host_status`. `local_missing_features`
             // carries FEATURE ids (`kvm_base`), not package names: the field is
             // read against `FeatureState.id`, which is what the browser has an
@@ -1463,7 +1463,7 @@ async fn summary(
                 .map(|cached| cached.probe.environment.virt.detail.clone())
                 .unwrap_or_else(|| text("")),
             inbox_total: inbox_total.max(0) as u32,
-            // The caller's own most recent request, whatever state it is in —
+            // The caller's own most recent request, whatever state it is in -
             // P00 has to draw the refusal and the expiry as well as the wait.
             access_request: crate::tentavm::access::latest_for_user(
                 &ctx.state.db,
@@ -1499,7 +1499,7 @@ fn settings_get(ctx: &HandlerContext, g: &Gate) -> Result<MessageBody, ProtocolE
 }
 
 /// `vm_instance_settings` is a key/value table and `VmInstanceSettings` is a
-/// fixed record, so the defaults live here — in the one place that turns rows
+/// fixed record, so the defaults live here - in the one place that turns rows
 /// into the record. They are the plan's defaults (§5.2, §17.5): everything
 /// visible, no pool or image preselected, a baseline CPU model so a machine
 /// stays migratable across a mixed fleet, and HA off.
@@ -1534,8 +1534,7 @@ fn settings_from_rows(
     }
 }
 
-
-/// The record back to `vm_instance_settings` rows — the exact inverse of
+/// The record back to `vm_instance_settings` rows - the exact inverse of
 /// `settings_from_rows`, and the one place that has to agree with it.
 ///
 /// Two functions naming the same fourteen keys is the figure this project has
@@ -1584,10 +1583,10 @@ fn settings_to_rows(
 }
 
 // =============================================================================
-// §7.1 — which NODE may issue a high-risk operation
+// §7.1 - which NODE may issue a high-risk operation
 // =============================================================================
 
-/// The node whose session issued this request — plan §7.1's "węzeł wystawcy".
+/// The node whose session issued this request - plan §7.1's "węzeł wystawcy".
 ///
 /// For a session held on this node that is this node; for a request relayed
 /// through `app_route` it is the forwarding node, which is the one a person is
@@ -1604,7 +1603,7 @@ fn issuer_node_id(ctx: &HandlerContext) -> &str {
 /// Plan §7.1 point 1: a high-risk operation is executed only when the node that
 /// issued it is on the organization's operator list.
 ///
-/// This is the rule behind "telefony/tablety domyślnie nie są operatorskie" —
+/// This is the rule behind "telefony/tablety domyślnie nie są operatorskie" -
 /// the mobile inbox shows a high-risk item read-only precisely because this gate
 /// would refuse it, and a button that fails on the executor is worse than one
 /// that is not offered.
@@ -1616,7 +1615,7 @@ fn issuer_node_id(ctx: &HandlerContext) -> &str {
 ///     no producer anywhere in this repository. `assign_node_to_user` has zero
 ///     production callers (measured); the only writers are tests, baseline
 ///     restore and the materializer arm that replicates what some other node
-///     wrote — and no node writes a first one. A gate on it would deny every
+///     wrote - and no node writes a first one. A gate on it would deny every
 ///     high-risk operation on every node forever, which is not "fail closed",
 ///     it is a gate with no key. Reported as its own step, with the editor that
 ///     would create the rows.
@@ -1668,7 +1667,7 @@ fn host_grants_list(
     // `VmHostGrant.subject_label` is documented as "so H06 need not join the
     // directory", and a browser cannot join against a user table it does not
     // hold. A subject with no row left in the directory keeps its id as its
-    // label — a grant outlives the account it names (the column deliberately
+    // label - a grant outlives the account it names (the column deliberately
     // has no foreign key), and drawing an empty cell would hide a live grant.
     let mut stmt = conn
         .prepare(
@@ -1701,7 +1700,7 @@ fn host_grants_list(
         .filter_map(Result::ok)
         .collect();
 
-    // Users of THIS organization, from `org_memberships` — the org boundary is
+    // Users of THIS organization, from `org_memberships` - the org boundary is
     // the same one every other read of this family respects. Groups are a
     // GLOBAL directory in TentaFlow (`user_groups` has no org column), so all
     // of them are offered; narrowing them to "groups with a member in this org"
@@ -1741,7 +1740,7 @@ fn host_grants_list(
 ///
 /// Validated BEFORE anything is written, and validated against the same value
 /// sets the migration's CHECK constraints hold: a bad `role` must be a sentence
-/// naming the column, not a raw `SQLITE_CONSTRAINT` — the same reason
+/// naming the column, not a raw `SQLITE_CONSTRAINT` - the same reason
 /// `sync/tentavm_registry.rs` states the enum lists for the incoming direction.
 async fn host_grants_set(
     ctx: &HandlerContext,
@@ -1816,7 +1815,7 @@ async fn host_grants_set(
 
     // Answered by RE-READING, not by echoing what was asked for. The protocol
     // says the matrix "redraws from what was actually stored", and this write
-    // also changes the CALLER's own access — an admin who removes their own
+    // also changes the CALLER's own access - an admin who removes their own
     // `manage` must see the read-only matrix that is now true for them.
     let access = Access::resolve(ctx, g);
     host_grants_list(ctx, g, &access, host_id)
@@ -1862,7 +1861,7 @@ async fn settings_set(
 // Access requests (P00)
 // =============================================================================
 
-/// "Poproś administratora" — files one request.
+/// "Poproś administratora" - files one request.
 ///
 /// Gated on `vm.read` and nothing more, deliberately: this is the button for
 /// somebody who has NO authority yet, and gating it on the permission they are
@@ -1879,7 +1878,7 @@ async fn access_request_file(
     reason: &str,
 ) -> Result<MessageBody, ProtocolError> {
     // The pair (`host_id`, `role`) is the DDL's CHECK, stated here so a bad
-    // request is a sentence naming the column rather than raw constraint text —
+    // request is a sentence naming the column rather than raw constraint text -
     // and so it never reaches the ledger, where it would be a terminal conflict.
     let (host_id, role) = match scope {
         "instance_create" => {
@@ -1901,7 +1900,7 @@ async fn access_request_file(
                     "role must be 'view', 'deploy' or 'manage', not '{role}'"
                 )));
             }
-            // The host has to exist — and be one this caller can see, because a
+            // The host has to exist - and be one this caller can see, because a
             // request naming a host they may not know about would answer the
             // question the visibility setting refuses to answer.
             visible_host(ctx, g, access, host_id)?;
@@ -1950,13 +1949,13 @@ async fn access_request_file(
 /// Three gates, and each closes something a different scenario opens:
 ///
 ///   * `vm.admin`, or `vm.hosts.manage` together with `manage` on the host the
-///     request is about — deciding who may touch a host is administering it;
+///     request is about - deciding who may touch a host is administering it;
 ///   * the operator-node rule of §7.1, because a decision writes a grant;
 ///   * the TERM. A request whose `expires_at` has passed is refused here and
 ///     the same rule is re-applied on every node by the materializer, judged
 ///     against the moment of the DECISION rather than of its arrival. Without
 ///     this half, a request forgotten a month ago could still be approved and
-///     would still write a real grant — approving IS executing.
+///     would still write a real grant - approving IS executing.
 async fn access_request_decide(
     ctx: &HandlerContext,
     g: &Gate,
@@ -2005,7 +2004,7 @@ async fn access_request_decide(
     require_operator_issuer(ctx, "deciding an access request")?;
 
     // §15: the decision is bound to the row that was SHOWN. The stored row is
-    // immutable, so this is not defending against an edit — it is defending
+    // immutable, so this is not defending against an edit - it is defending
     // against deciding from a list this node had not yet caught up on.
     let expected = crate::tentavm::access::content_digest(&request);
     if content_digest != expected {
@@ -2089,7 +2088,7 @@ pub async fn tentavm_dispatch(
             let g = gate(ctx, instance_id, PERM_HOSTS_MANAGE)?;
             let access = Access::resolve(ctx, &g);
             // §15: `vm.hosts.manage` says WHAT the caller may do, the `manage`
-            // grant says WHERE. Both, and both HERE — before the request is
+            // grant says WHERE. Both, and both HERE - before the request is
             // routed anywhere, so a node cannot be used as a relay to reach a
             // host its own user has no title on. The owner re-runs this same
             // gate against its own copy of the registry when the request lands.
@@ -2144,7 +2143,7 @@ pub async fn tentavm_dispatch(
             // `vm.hosts.manage`, not `vm.read`: this list enumerates the people
             // and teams of the organization against one host, which is a
             // different thing from seeing that the host exists. `can_edit` on
-            // the answer is the narrower question — see `host_grants_list`.
+            // the answer is the narrower question - see `host_grants_list`.
             let g = gate_any(ctx, instance_id, &[PERM_HOSTS_MANAGE, PERM_ADMIN])?;
             let access = Access::resolve(ctx, &g);
             host_grants_list(ctx, &g, &access, host_id)
@@ -2255,7 +2254,7 @@ pub async fn tentavm_dispatch(
 /// ever carries that: `variant_name_of` reports the concrete variant, and
 /// `dispatch::find` looks the handler up by it. Without an entry per request
 /// variant the whole family answers `NotImplemented` on the wire while every
-/// unit test that calls `tentavm_dispatch` directly stays green — which is
+/// unit test that calls `tentavm_dispatch` directly stays green - which is
 /// exactly how this shipped in the first round of this step.
 macro_rules! register_tentavm_variant {
     ($variant:literal, $metric:literal) => {
@@ -2313,13 +2312,13 @@ mod tests {
 
     /// The 16 bytes this test session carries. `dispatch()` turns them into a
     /// `user_accounts` id, so the account row must be derived from these same
-    /// bytes rather than typed out beside them — two literals that must agree
+    /// bytes rather than typed out beside them - two literals that must agree
     /// drift the moment one of them changes.
     const SESSION_USER: [u8; 16] = [3u8; 16];
 
     fn ctx_for(state: &Arc<AppState>) -> HandlerContext {
         // `dispatch()` resolves the session's user to a `user_accounts` row and
-        // answers `AuthRequired: account unavailable` when there is none —
+        // answers `AuthRequired: account unavailable` when there is none -
         // BEFORE the instance gate and before any handler. A test that calls a
         // handler directly never meets that step; a test that goes through the
         // real dispatcher does. That asymmetry is why this was invisible until
@@ -2401,7 +2400,7 @@ mod tests {
         tentavm_dispatch(&MessageBody::TentaVmBody(body), ctx).await
     }
 
-    /// The `sync_nodes` row a real node writes for ITSELF, `operator = 1` — the
+    /// The `sync_nodes` row a real node writes for ITSELF, `operator = 1` - the
     /// bootstrap of the organization's operator list in
     /// `repository::record_local_node_identity`. §7.1 point 1 reads exactly this
     /// row, so a fixture without it describes a node the fleet has never heard
@@ -2438,7 +2437,7 @@ mod tests {
     /// Everything a high-risk host operation needs besides the permission: the
     /// issuing node on the operator list (§7.1 point 1) and the `manage` grant
     /// on the host (§15). Both, because §15's whole point is that the two
-    /// answer different questions — WHAT and WHERE.
+    /// answer different questions - WHAT and WHERE.
     fn may_manage_host(state: &Arc<AppState>, instance: &str, host_id: &str) {
         operator_node(state, LOCAL);
         grant_host(state, instance, host_id, "manage");
@@ -2459,7 +2458,7 @@ mod tests {
 
     /// The property the whole family rests on: a grant is a grant ON ONE
     /// ENVIRONMENT. A package-level gate would resolve the instance from the
-    /// package id, find the granted one and answer — handing the caller data of
+    /// package id, find the granted one and answer - handing the caller data of
     /// an environment nobody gave them.
     #[tokio::test]
     async fn a_grant_on_one_environment_does_not_open_another() {
@@ -2491,7 +2490,7 @@ mod tests {
 
     /// An instance id of ANOTHER app must not open this family. Without the
     /// package check the matrix would be asked about a TentaNas instance and
-    /// could well say yes — the ids are opaque and the permissions are per
+    /// could well say yes - the ids are opaque and the permissions are per
     /// instance.
     #[tokio::test]
     async fn an_instance_of_another_app_is_not_an_environment() {
@@ -2515,7 +2514,7 @@ mod tests {
     }
 
     /// Disabling an environment has to refuse on the wire. Hiding its tile is
-    /// not a gate — the request never goes through the tile.
+    /// not a gate - the request never goes through the tile.
     #[tokio::test]
     async fn a_disabled_environment_refuses() {
         let state = AppState::for_test();
@@ -2581,7 +2580,7 @@ mod tests {
 
     /// Hardware work goes to the node that owns the hardware. A LOCAL host is
     /// probed here and answers with its environment; a REMOTE one reaches the
-    /// mesh — which is not running in a test, and that refusal is the proof
+    /// mesh - which is not running in a test, and that refusal is the proof
     /// the request was addressed elsewhere.
     #[tokio::test]
     async fn a_probe_is_routed_to_the_node_that_owns_the_host() {
@@ -2690,7 +2689,7 @@ mod tests {
     }
 
     /// The dashboard counts what the registry holds and derives its inbox from
-    /// it — there is no inbox table, so an item exists exactly as long as its
+    /// it - there is no inbox table, so an item exists exactly as long as its
     /// cause does, and its id is stable so "Później" can key on it.
     #[tokio::test]
     async fn the_summary_counts_the_registry_and_derives_the_inbox() {
@@ -2757,7 +2756,7 @@ mod tests {
 
     /// The registration test, and the only one here that goes through the real
     /// dispatcher. Every REQUEST variant the protocol declares must resolve to
-    /// a handler by the name a frame actually carries — the family name that
+    /// a handler by the name a frame actually carries - the family name that
     /// `#[handler]` registers is carried by nothing, so without one entry per
     /// variant the whole family answers `NotImplemented` on the wire while the
     /// eleven tests below, which call `tentavm_dispatch` directly, stay green.
@@ -2802,7 +2801,7 @@ mod tests {
             assert_eq!(
                 handler.required_auth,
                 crate::dispatch::SessionAuthKind::UserSession,
-                "{variant} must stay at UserSession — the environment is checked per request"
+                "{variant} must stay at UserSession - the environment is checked per request"
             );
         }
     }
@@ -2893,7 +2892,7 @@ mod tests {
     }
 
     /// A job belongs to ONE environment. Reading it from another must not work
-    /// even inside the same organization — two environments are two tenants of
+    /// even inside the same organization - two environments are two tenants of
     /// the registry.
     #[tokio::test]
     async fn a_job_of_another_environment_is_invisible() {
@@ -3145,7 +3144,7 @@ mod tests {
     }
 
     /// The four families that have no mechanism yet refuse with a typed error
-    /// and only AFTER the gate — an unauthorized caller must not learn which
+    /// and only AFTER the gate - an unauthorized caller must not learn which
     /// operations exist by getting a different answer than a authorized one.
     #[tokio::test]
     async fn unbuilt_operations_refuse_after_the_gate() {
@@ -3186,7 +3185,7 @@ mod tests {
         .expect_err("no storage for a deferral yet");
         assert_eq!(error.code, ProtocolErrorCode::NotImplemented);
 
-        // With `vm.admin` the gate opens and the request reaches the write —
+        // With `vm.admin` the gate opens and the request reaches the write -
         // which then refuses for a DIFFERENT reason, and the reason is the one
         // §7.1 gives: this fixture's node is on nobody's operator list, so the
         // environment policy it would write could never replicate.
@@ -3223,7 +3222,7 @@ mod tests {
         .expect("an operator node writes environment policy");
     }
 
-    /// Two grants on one host — one through the user, one through a team —
+    /// Two grants on one host - one through the user, one through a team -
     /// resolve to the STRONGER. Reporting the weaker one would tell an operator
     /// they cannot do what they can.
     #[tokio::test]
@@ -3275,7 +3274,7 @@ mod tests {
     }
 
     /// Reading is not operating. `vm.read` must not reach the probe or the
-    /// cancel — both act on hardware and jobs, and §15 puts them behind
+    /// cancel - both act on hardware and jobs, and §15 puts them behind
     /// `vm.hosts.manage`.
     #[tokio::test]
     async fn reading_does_not_authorize_acting() {
@@ -3322,7 +3321,7 @@ mod tests {
         assert_eq!(summary.local_host_status, "unknown");
     }
 
-    /// Machine counters and settings are read per organization too — the same
+    /// Machine counters and settings are read per organization too - the same
     /// rule as hosts and jobs, on the two queries that do not go through the
     /// listing helpers.
     #[tokio::test]
@@ -3379,7 +3378,7 @@ mod tests {
     }
 
     /// `limit = 0` means "the node decides", and the node's answer is a usable
-    /// page — not one row, and not the whole table.
+    /// page - not one row, and not the whole table.
     #[tokio::test]
     async fn an_omitted_limit_returns_a_usable_page() {
         let state = AppState::for_test();
@@ -3405,8 +3404,8 @@ mod tests {
         assert_eq!(jobs.len(), 100, "the node's own page, not one row and not all 120");
     }
 
-    /// A host id is a node id or a connector id — unique per fleet, not per
-    /// tenant — so the join that puts a host NAME on a job has to be scoped by
+    /// A host id is a node id or a connector id - unique per fleet, not per
+    /// tenant - so the join that puts a host NAME on a job has to be scoped by
     /// organization too. Without it a job of this tenant, naming a host id that
     /// also exists in another one, carries that tenant's display name.
     #[tokio::test]
@@ -3472,7 +3471,7 @@ mod tests {
     /// A job of another environment must not be ROUTED either. The earlier test
     /// covers a locally-owned job, where both a working and a broken
     /// `instance_id` filter end in the same `NotFound`; only a job owned by
-    /// ANOTHER node tells the two apart — a filter that does not bite sends the
+    /// ANOTHER node tells the two apart - a filter that does not bite sends the
     /// caller's request to that node.
     #[tokio::test]
     async fn a_remote_job_of_another_environment_is_not_routed() {
@@ -3500,7 +3499,7 @@ mod tests {
 
     /// What is stored has to come back. Two existing tests read defaults and
     /// another tenant's row, and both pass just as well when the table read is
-    /// dead — this one writes into the caller's OWN environment and demands the
+    /// dead - this one writes into the caller's OWN environment and demands the
     /// values return.
     #[tokio::test]
     async fn stored_settings_reach_the_caller() {
@@ -3660,7 +3659,7 @@ mod tests {
     ///
     /// The override is PROCESS-WIDE, and `cargo test` runs these in parallel:
     /// without the lock, one test's `Drop` clears the redirect while another is
-    /// still using it, and the second silently reads the real `.runtime/` —
+    /// still using it, and the second silently reads the real `.runtime/` -
     /// where it finds nothing, so it fails as "the probe cache is empty" rather
     /// than as the race it is.
     ///
@@ -3695,7 +3694,7 @@ mod tests {
             crate::paths::set_category_override(crate::paths::StorageCategory::AddonData, None);
             // `app_db` caches one pool per instance id for the LIFE OF THE
             // PROCESS, and that pool outlives this tempdir. Nothing here can
-            // close it — the guard does not know which ids the test opened —
+            // close it - the guard does not know which ids the test opened -
             // so every test that opens an instance database uses an id of its
             // own, and this comment is why.
         }
@@ -3704,7 +3703,7 @@ mod tests {
     /// A job's log is read from the instance database of the node that ran it,
     /// and it is the log of THAT job. The instance database is shared by every
     /// job of the environment, so a missing `job_id` predicate hands the caller
-    /// the log of every job on this node — including ones they asked nothing
+    /// the log of every job on this node - including ones they asked nothing
     /// about.
     #[tokio::test]
     async fn a_job_log_carries_only_that_job() {
@@ -3826,8 +3825,8 @@ mod tests {
 
     /// The whole local path in one test: the probe runs on the node that owns
     /// the hardware, its verdict lands on the REPLICATED host row (status,
-    /// engines, capabilities) and the full result — hardware readings included
-    /// — stays in the node-local cache, which the second call answers from.
+    /// engines, capabilities) and the full result - hardware readings included
+    /// - stays in the node-local cache, which the second call answers from.
     #[tokio::test]
     async fn a_probe_writes_the_host_row_and_then_answers_from_the_cache() {
         let _root = InstanceDataRoot::redirect();
@@ -4053,8 +4052,8 @@ mod tests {
         );
     }
 
-    /// An old probe still says how big the machine is — a host does not grow
-    /// cores while nobody looks — but it stops saying how busy it is. There is
+    /// An old probe still says how big the machine is - a host does not grow
+    /// cores while nobody looks - but it stops saying how busy it is. There is
     /// no field on `VmHost` for "measured at", so a stale percentage would be
     /// drawn as the current one.
     #[tokio::test]
@@ -4133,7 +4132,7 @@ mod tests {
     /// A dashboard read must not bring a database into existence. It runs on
     /// every page render and on nodes where the environment was never
     /// initialized; `app_db::open` creates the file, and a read that called it
-    /// would leave one behind — in production and, worse, in the repository's
+    /// would leave one behind - in production and, worse, in the repository's
     /// own runtime directory during a test run.
     #[tokio::test]
     async fn a_dashboard_read_creates_no_instance_database() {
@@ -4211,7 +4210,7 @@ mod tests {
 
     /// §17.5 step 2 → 3: install, then open the app and read "brakuje: qemu,
     /// libvirt, swtpm". Nothing is clicked in between, so the probe has to
-    /// have run by itself — and the status the fleet reads has to be the one
+    /// have run by itself - and the status the fleet reads has to be the one
     /// it measured, not the placeholder `init` wrote.
     #[tokio::test]
     async fn a_fresh_install_can_write_p00s_sentence() {
@@ -4269,7 +4268,7 @@ mod tests {
     }
 
     /// The same read on a node where the environment was never initialized
-    /// measures NOTHING and creates nothing — there is no instance database to
+    /// measures NOTHING and creates nothing - there is no instance database to
     /// cache into, and a read that made one would be creating state on a node
     /// that never installed the app.
     #[tokio::test]
@@ -4300,7 +4299,7 @@ mod tests {
 
     /// Owning a host row is not being that host (§6.1: for `kind = 'node'` the
     /// rule is `node_id == actor_node_id`). After `switch_owner` this node can
-    /// own another node's row — and everything the probe reads is THIS
+    /// own another node's row - and everything the probe reads is THIS
     /// machine's /proc, so answering would put this hostname, this libvirt and
     /// this QEMU on somebody else's card.
     #[tokio::test]
@@ -4340,7 +4339,7 @@ mod tests {
     }
 
     /// §17.5 step 5 → 6: the admin accepts the engine's root-equivalence and
-    /// the job starts. The measurement stays cached, the decision does not —
+    /// the job starts. The measurement stays cached, the decision does not -
     /// otherwise the card says `needs_consent` for up to ten minutes after the
     /// admin said yes.
     #[tokio::test]
@@ -4426,7 +4425,7 @@ mod tests {
     /// The two writes of one probe land in two different databases, so no
     /// transaction covers both. The rule that replaces one is an ORDER, and
     /// this is the state that proves it: an instance database exists (init ran
-    /// here) but no host row does — which is exactly what `native_init` leaves
+    /// here) but no host row does - which is exactly what `native_init` leaves
     /// behind on a node with no mesh identity, and it says so in its own log.
     ///
     /// Caching a measurement then would be the worst of both: the local
@@ -4461,7 +4460,7 @@ mod tests {
         }
         assert!(
             crate::tentavm::probe::cached_local(&state.db, ORG, &instance, LOCAL).is_none(),
-            "a measurement was cached although no registry row carries it — \
+            "a measurement was cached although no registry row carries it - \
              and a fresh cache is what stops the next read from retrying"
         );
 
@@ -4498,7 +4497,7 @@ mod tests {
 
     /// The half of K1 that nobody watches by looking at an answer: `init`
     /// schedules a probe and nothing waits for it. The only way to observe a
-    /// fire-and-forget task is to wait for what it writes — and waiting is
+    /// fire-and-forget task is to wait for what it writes - and waiting is
     /// also what keeps it from writing after this test's data root is gone.
     #[tokio::test]
     async fn init_schedules_a_probe_nobody_asked_for() {
@@ -4555,7 +4554,7 @@ mod tests {
 
     /// One rule, one implementation. The answer to `refresh = true` used to
     /// come straight out of the measurement while every cached read had the
-    /// consent re-applied — two paths, one of them untested, and they were
+    /// consent re-applied - two paths, one of them untested, and they were
     /// free to drift.
     #[tokio::test]
     async fn the_measured_answer_and_the_cached_one_agree_about_consent() {
@@ -4600,7 +4599,7 @@ mod tests {
     // =========================================================================
 
     /// A host row of another tenant, named by its id. `vm_hosts.id` is a node
-    /// id — unique per fleet, not per tenant — so without the organization
+    /// id - unique per fleet, not per tenant - so without the organization
     /// predicate the probe of a host this caller may not see would be
     /// forwarded to its owner, which is a request they never had the right to
     /// send. (U16 / X_OHORG, attack A35.)
@@ -4686,7 +4685,7 @@ mod tests {
     }
 
     /// And the same predicate in the read the routing hands over to. It cannot
-    /// be reached through the dispatcher — `owner_of_job` refuses first — so
+    /// be reached through the dispatcher - `owner_of_job` refuses first - so
     /// it is tested where it lives; the pair of them is what keeps another
     /// tenant's job out of an answer. (U16 / X_JOBGETORG.)
     #[tokio::test]
@@ -4758,7 +4757,7 @@ mod tests {
     }
 
     /// The inbox and its counter are both per tenant. Without the predicate a
-    /// tile would say "you have things waiting" about somebody else's fleet —
+    /// tile would say "you have things waiting" about somebody else's fleet -
     /// and the count beside it would be of their rows. (U16 / X_INBOXHOSTORG
     /// and X_JOBSTOTALORG.)
     #[tokio::test]
@@ -4845,7 +4844,7 @@ mod tests {
     }
 
     /// `progress_pct` is a `u8` on the wire and a percentage on the screen.
-    /// A stored value outside 0..=100 — a driver's bug, a partial write — must
+    /// A stored value outside 0..=100 - a driver's bug, a partial write - must
     /// not reach a progress bar as 200%. (U16 / X_CLAMP.)
     #[tokio::test]
     async fn a_progress_value_outside_the_range_is_clamped() {
@@ -4984,7 +4983,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Step 6 — enforcement of the three axes of §15
+    // Step 6 - enforcement of the three axes of §15
     // =========================================================================
 
     /// `visibility = 'granted'` is a FILTER, not a label. Before this step the
@@ -5037,7 +5036,7 @@ mod tests {
     }
 
     /// A hidden host answers exactly as a host that is not there. `PolicyDenied`
-    /// would be a refusal that confirms the id exists — the list refuses to name
+    /// would be a refusal that confirms the id exists - the list refuses to name
     /// it and the single read would name it back.
     #[tokio::test]
     async fn a_hidden_host_is_missing_not_forbidden() {
@@ -5068,7 +5067,7 @@ mod tests {
         assert_eq!(hidden.code, ProtocolErrorCode::NotFound);
         assert_eq!(absent.code, ProtocolErrorCode::NotFound);
         // Compared with the id blanked, because the id is the one thing the two
-        // answers may legitimately differ in — it is what the caller asked for.
+        // answers may legitimately differ in - it is what the caller asked for.
         // Everything else has to be the same sentence.
         assert_eq!(
             hidden.message.replace("hidden", "<id>"),
@@ -5160,7 +5159,7 @@ mod tests {
         else {
             panic!("expected a job list");
         };
-        // Both are the caller's own, so both stay — hiding hosts is about not
+        // Both are the caller's own, so both stay - hiding hosts is about not
         // discovering infrastructure, not about hiding somebody's work from
         // them. What the hidden host costs is its NAME.
         let mut seen: Vec<(&str, &str)> = jobs
@@ -5203,7 +5202,7 @@ mod tests {
         assert_eq!(error.code, ProtocolErrorCode::NotFound);
 
         // Narrowing to a hidden host is a question ABOUT THE HOST, so it is
-        // refused whoever started the jobs — otherwise the filter answers
+        // refused whoever started the jobs - otherwise the filter answers
         // "which of my jobs are on host X", which confirms X exists.
         let error = call(
             &ctx,
@@ -5311,7 +5310,7 @@ mod tests {
     }
 
     /// §7.1 point 1: a high-risk operation runs only when the node that issued
-    /// it is on the organization's operator list — for a local session that is
+    /// it is on the organization's operator list - for a local session that is
     /// this node, for a relayed one the node the person is sitting at.
     #[tokio::test]
     async fn a_high_risk_operation_needs_an_operator_node() {
@@ -5328,7 +5327,7 @@ mod tests {
             refresh: true,
         };
 
-        // Nothing on the operator list yet — the title is complete and the node
+        // Nothing on the operator list yet - the title is complete and the node
         // still is not one.
         let error = call(&ctx, probe())
             .await
@@ -5362,7 +5361,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Step 6 — the grant matrix (H06)
+    // Step 6 - the grant matrix (H06)
     // =========================================================================
 
     /// The matrix read: the rows with labels the browser cannot join for
@@ -5489,7 +5488,7 @@ mod tests {
 
     /// The matrix is the COMPLETE desired state of one host: a row absent from
     /// the request is removed, a changed role is updated, an unchanged row is
-    /// left alone — and every row that moved leaves for the mesh.
+    /// left alone - and every row that moved leaves for the mesh.
     #[tokio::test]
     async fn the_matrix_is_the_complete_desired_state_and_it_replicates() {
         use tentaflow_protocol::tentavm::VmHostGrantInput;
@@ -5640,7 +5639,7 @@ mod tests {
     /// A policy write from a node the fleet has not marked `operator` is
     /// REFUSED, not written locally. `OwnerRule::Organization` in the
     /// materializer refuses the same operation on every peer, so writing it here
-    /// would leave a grant that exists on one node and converges nowhere — a
+    /// would leave a grant that exists on one node and converges nowhere - a
     /// split of the authorization itself.
     #[tokio::test]
     async fn a_policy_write_from_a_non_operator_node_writes_nothing() {
@@ -5722,7 +5721,7 @@ mod tests {
 
     /// `settings_from_rows` and `settings_to_rows` name the same fourteen keys
     /// on two sides of one table. A key spelled differently on one side, or
-    /// missing from it, comes back as its default — silently, because the record
+    /// missing from it, comes back as its default - silently, because the record
     /// still round-trips structurally.
     #[test]
     fn every_setting_survives_a_round_trip() {
@@ -5825,7 +5824,7 @@ mod tests {
     }
 
     /// A value outside the set the setting is documented to take is refused
-    /// before it is stored — `visibility` decides what every other read of this
+    /// before it is stored - `visibility` decides what every other read of this
     /// family shows, and a third value would make the filter fall open.
     #[tokio::test]
     async fn an_unknown_visibility_is_refused_rather_than_stored() {
@@ -5890,7 +5889,7 @@ mod tests {
     /// A `visibility` value this build does not know hides hosts rather than
     /// showing them. `vm_instance_settings.value` is free TEXT with no CHECK and
     /// the row REPLICATES, so the word does not have to come from this node's
-    /// own settings screen — and `== "granted"` would have read one unknown
+    /// own settings screen - and `== "granted"` would have read one unknown
     /// string as "hide nothing" for the whole fleet.
     #[tokio::test]
     async fn an_unknown_visibility_hides_rather_than_shows() {
@@ -5943,7 +5942,7 @@ mod tests {
     /// §15 makes creating a machine a conjunction: `vm.create` says what,
     /// `deploy` on the target host says where. P00 chooses between "Utwórz
     /// maszynę" and "Poproś administratora" on this flag, so a caller who holds
-    /// the permission and `deploy` nowhere must read `false` — otherwise the
+    /// the permission and `deploy` nowhere must read `false` - otherwise the
     /// screen offers a button every host will refuse and hides the one that
     /// would actually help them.
     #[tokio::test]
@@ -5986,7 +5985,7 @@ mod tests {
 
 
     // =========================================================================
-    // Step 6 — the access-request path (P00), W1-W8
+    // Step 6 - the access-request path (P00), W1-W8
     // =========================================================================
 
     /// Files a request as USER and returns its id.
@@ -6048,7 +6047,7 @@ mod tests {
     }
 
     /// W8 + W5 point 3: the summary carries the caller's most recent request in
-    /// whatever state, with its TERM on the wire — without `expires_at` a
+    /// whatever state, with its TERM on the wire - without `expires_at` a
     /// browser can neither say "wygasa za" nor tell an expired request from a
     /// refused one, and it would offer a button the server refuses.
     #[tokio::test]
@@ -6127,7 +6126,7 @@ mod tests {
         .await
         .expect("reject");
 
-        // Filing again is allowed now — the first is no longer open.
+        // Filing again is allowed now - the first is no longer open.
         let second = file_request(&ctx, &instance, Some(LOCAL), "view").await;
         assert_ne!(second, first, "a new click is a new row with its own key");
 
@@ -6174,8 +6173,8 @@ mod tests {
         assert_eq!(error.code, ProtocolErrorCode::Conflict);
     }
 
-    /// W2: approving PRODUCES the grant, and it produces it as a computed row —
-    /// `source = 'access_request'` with the request's id — so a later rejection
+    /// W2: approving PRODUCES the grant, and it produces it as a computed row -
+    /// `source = 'access_request'` with the request's id - so a later rejection
     /// can take it away by the same mechanism.
     #[tokio::test]
     async fn an_approval_produces_a_computed_grant() {
@@ -6222,7 +6221,7 @@ mod tests {
 
     /// W1 + W3, the two rules that only exist on the WRITE side.
     ///
-    /// A request past its term cannot be decided — approving IS executing,
+    /// A request past its term cannot be decided - approving IS executing,
     /// because approval writes a real grant, so "expiry is presentation only"
     /// would let a request forgotten a month ago hand out access.
     #[tokio::test]
@@ -6388,7 +6387,7 @@ mod tests {
     }
 
     /// Somebody with no authority over the host does not see the request in
-    /// their inbox — the inbox must never show an item whose button the
+    /// their inbox - the inbox must never show an item whose button the
     /// decision handler would refuse.
     #[tokio::test]
     async fn a_request_is_not_in_the_inbox_of_somebody_who_cannot_decide_it() {
@@ -6420,7 +6419,7 @@ mod tests {
     }
 
     /// A request naming a host the caller may not see is refused as a missing
-    /// host — otherwise "Poproś administratora" would answer the question the
+    /// host - otherwise "Poproś administratora" would answer the question the
     /// visibility setting refuses to answer.
     #[tokio::test]
     async fn a_request_cannot_name_a_host_the_caller_may_not_see() {
@@ -6536,7 +6535,7 @@ mod tests {
 
             // The same frame against an environment this caller has no grant on
             // must stop at the instance gate, like every other member of the
-            // family — a new variant is new gating surface.
+            // family - a new variant is new gating surface.
             let other = super::super::app_gate::test_support::install_app_instance_with_manifest(
                 &state,
                 crate::tentavm::PACKAGE_ID,

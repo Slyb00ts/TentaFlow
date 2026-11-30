@@ -1,7 +1,7 @@
-// ===== File: multi_gpu.rs — podział pracy między RÓŻNE karty =====
+// ===== File: multi_gpu.rs - podział pracy między RÓŻNE karty =====
 //
 // Cel: dwie karty o różnej mocy mają dawać SUMĘ swoich możliwości, a nie
-// tempo najwolniejszej. Cały ten moduł jest o jednej rzeczy — jak wyznaczyć
+// tempo najwolniejszej. Cały ten moduł jest o jednej rzeczy - jak wyznaczyć
 // udziały, żeby obie skończyły w tym samym momencie.
 //
 // DLACZEGO NIE STAŁY STOSUNEK. Zmierzone na tej maszynie:
@@ -11,7 +11,7 @@
 //   | int8 `dot4`    |   97 TOPS  |   43 TOPS  |  <- 6900 jest 2,26x szybsza
 //
 // Stosunek mocy tych kart ZALEŻY OD RODZAJU PRACY i potrafi się odwrócić.
-// Dekodowanie jest ograniczone pasmem, prefill liczeniem — więc jeden podział
+// Dekodowanie jest ograniczone pasmem, prefill liczeniem - więc jeden podział
 // dla obu byłby zły dla któregoś z nich. Stąd `WorkKind` i osobna waga.
 
 use forge_types::{ForgeError, Result};
@@ -26,7 +26,7 @@ pub enum WorkKind {
 }
 
 /// Zmierzone możliwości jednej karty. Nic tu nie jest zgadywane z nazwy
-/// urządzenia — wszystko pochodzi z kalibracji albo z obserwacji.
+/// urządzenia - wszystko pochodzi z kalibracji albo z obserwacji.
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceCapability {
     pub stream_bytes_per_s: f64,
@@ -45,7 +45,7 @@ impl DeviceCapability {
 }
 
 /// Ile wierszy macierzy dostaje każde urządzenie. Suma jest DOKŁADNIE równa
-/// liczbie wierszy — reszta z zaokrąglenia idzie do najszybszego urządzenia.
+/// liczbie wierszy - reszta z zaokrąglenia idzie do najszybszego urządzenia.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitPlan {
     pub rows: Vec<usize>,
@@ -71,10 +71,10 @@ pub const MIN_USEFUL_ROWS: usize = 64;
 /// Dzieli `rows` wierszy proporcjonalnie do zmierzonej mocy, respektując wolny
 /// VRAM każdej karty.
 ///
-/// `min_useful` to najmniejszy udział, jaki ma sens przydzielić — poniżej niego
+/// `min_useful` to najmniejszy udział, jaki ma sens przydzielić - poniżej niego
 /// praca wraca do najszybszej karty, bo wymiana kosztowałaby więcej niż zysk.
 ///
-/// `bytes_per_row` służy wyłącznie do sprawdzenia, czy przydział się zmieści —
+/// `bytes_per_row` służy wyłącznie do sprawdzenia, czy przydział się zmieści -
 /// urządzenie, któremu zabrakłoby pamięci, dostaje tyle, ile utrzyma, a resztę
 /// przejmują pozostałe.
 pub fn plan_split(
@@ -120,7 +120,7 @@ pub fn plan_split(
     }
 
     // Przydział proporcjonalny, przycięty pojemnością. Nadwyżkę z przyciętych
-    // urządzeń rozdajemy ponownie, aż wszystko będzie rozdane — jedno przejście
+    // urządzeń rozdajemy ponownie, aż wszystko będzie rozdane - jedno przejście
     // nie wystarczy, bo przycięcie zmienia proporcje dla reszty.
     let mut assigned = vec![0usize; caps.len()];
     let mut pool = rows;
@@ -166,7 +166,7 @@ pub fn plan_split(
     }
 
     // Udział mniejszy niż próg opłacalności oddajemy najszybszej karcie, która
-    // go przyjmie — inaczej płacilibyśmy za wymianę aktywacji bez zysku.
+    // go przyjmie - inaczej płacilibyśmy za wymianę aktywacji bez zysku.
     for index in 0..assigned.len() {
         if assigned[index] == 0 || assigned[index] >= min_useful {
             continue;
@@ -215,7 +215,7 @@ const MAX_STEP: f64 = 0.25;
 /// karty kończyły razem.
 ///
 /// `assigned` to wykonana praca (wiersze), `elapsed` to zmierzony czas każdej
-/// karty. Urządzenia z zerowym przydziałem są pomijane — nie niosą informacji.
+/// karty. Urządzenia z zerowym przydziałem są pomijane - nie niosą informacji.
 pub fn update_capability(
     caps: &mut [DeviceCapability],
     assigned: &[usize],
@@ -234,7 +234,7 @@ pub fn update_capability(
         ));
     }
     // Zmierzona wydajność w wierszach na sekundę. Jednostka zapamiętanej wagi
-    // (bajty albo operacje) jest bez znaczenia — dla podziału liczy się WYŁĄCZNIE
+    // (bajty albo operacje) jest bez znaczenia - dla podziału liczy się WYŁĄCZNIE
     // stosunek, więc obserwacje normalizujemy do sumy dotychczasowych wag
     // uczestników. Dzięki temu skala nie dryfuje przez kolejne korekty.
     let participants: Vec<usize> = (0..caps.len())
@@ -268,7 +268,7 @@ pub fn update_capability(
 /// Mierzy możliwości KAŻDEJ karty tym samym testem, zamiast wpisywać liczby.
 ///
 /// Pasmo mierzymy kopią D2D w obrębie karty: to jedyny test niewymagający
-/// kerneli, więc działa identycznie na architekturze bez WMMA i z WMMA — a
+/// kerneli, więc działa identycznie na architekturze bez WMMA i z WMMA - a
 /// właśnie porównywalność między różnymi kartami jest tu celem. Kopia czyta i
 /// zapisuje, stąd czynnik 2.
 ///
@@ -276,7 +276,7 @@ pub fn update_capability(
 /// `quant` MUSI być formatem wag modelu, który faktycznie pojedzie. Stały probe
 /// był błędem i widać to w liczbach: dla NVFP4 stosunek tych dwóch kart wychodzi
 /// 1 : 8,8 (7900 XT liczy na WMMA, 6900 XT bez jednostki macierzowej kończy się
-/// na wsadzie T=16), a dla Q4_K tych SAMYCH kart 0,95 : 1 — bo Q4_K nie ma
+/// na wsadzie T=16), a dla Q4_K tych SAMYCH kart 0,95 : 1 - bo Q4_K nie ma
 /// kernela WMMA i obie liczą go na `dot4`, gdzie szybsza jest 6900 XT. Jeden
 /// pomiar nie opisuje obu przypadków, więc format musi wejść z zewnątrz.
 /// Mierzy JEDNĄ kartę. Wydzielone z `calibrate`, bo klaster trzyma zestawy
@@ -288,7 +288,7 @@ pub fn measure_device(
 ) -> Result<DeviceCapability> {
     // Wolne miejsce odczytywane PO sondach, nie przed. Sondy biorą swoje bufory
     // z tej samej puli wag i ich nie zwracają, więc odczyt sprzed nich obiecywał
-    // podziałowi pamięć, której już nie było — karta modelu, mająca i tak
+    // podziałowi pamięć, której już nie było - karta modelu, mająca i tak
     // najmniej luzu, kończyła ładowanie fragmentów brakiem pamięci.
     let stream_bytes_per_s = measure_gemv(device, kernels, quant)?;
     let matmul_ops_per_s = measure_matmul(device, kernels, quant)?;
@@ -336,11 +336,11 @@ fn measure_gemv(
     let x = device.alloc(COLS * 2, MemKind::Device, Pool::Weights)?;
     let y = device.alloc(ROWS * 2, MemKind::Device, Pool::Weights)?;
     let stream = device.create_stream()?;
-    // Dobór kernela jak w `Model::gemv` — mierzymy to, czym karta REALNIE liczy.
+    // Dobór kernela jak w `Model::gemv` - mierzymy to, czym karta REALNIE liczy.
     let run = || match quant {
         // GGUF NVFP4 idzie w modelu przez wariant grupowy z aktywacją Q8_1 i
         // dp4a, także dla pojedynczej projekcji. Sonda liczyła tu wariant f16,
-        // czyli mierzyła kernel, którego dekodowanie nigdy nie uruchamia — na
+        // czyli mierzyła kernel, którego dekodowanie nigdy nie uruchamia - na
         // dwóch identycznych kartach dawało to podział 7872/9536 zamiast równego.
         QuantKind::NVFP4Gguf => kernels.gemv_nvfp4_gguf_q8_1_group_f16(
             &[forge_kernels::Nvfp4GgufQ8Projection {
@@ -371,7 +371,7 @@ fn measure_gemv(
     stream.synchronize()?;
     // NAJKRÓTSZA z kilku serii, nie średnia z jednej. Kernel jest
     // deterministyczny, więc każde odchylenie w górę pochodzi z zakłócenia, a
-    // nie z karty — uśrednianie wpuszcza je do wyniku. Jedna seria dawała na
+    // nie z karty - uśrednianie wpuszcza je do wyniku. Jedna seria dawała na
     // dwóch IDENTYCZNYCH kartach podziały od 7872/9536 do 10048/7360, czyli
     // rozrzut większy niż jakakolwiek realna różnica mocy, i każdy taki podział
     // kosztuje przepustowość, bo krok trwa tyle, ile najdłuższy fragment.
@@ -421,7 +421,7 @@ fn measure_matmul(
     // Karty różnią się MAKSYMALNYM wsadem, jaki obsłuży ich ścieżka: bez
     // jednostki macierzowej NVFP4 kończy się na T=16. Schodzimy więc do
     // pierwszego wsadu, który dana karta uciągnie, i to jest jej realna
-    // przepustowość prefillu — nie artefakt pomiaru, tylko właściwość karty
+    // przepustowość prefillu - nie artefakt pomiaru, tylko właściwość karty
     // razem z kernelami, które na niej działają.
     const TOKEN_CANDIDATES: [usize; 3] = [128, 32, 16];
     const WARMUP: usize = 2;
@@ -472,7 +472,7 @@ fn measure_matmul(
             // `gemm_q4_k_f16` to rodzina wymagajaca artefaktow `_bm*`, ktorych
             // AMD nie ma. Wejscie `_i8mma_at` jest wspolne dla wszystkich
             // architektur i samo schodzi na kafle `dot4` tam, gdzie nie ma
-            // jednostki macierzowej — czyli mierzy to, czym karta REALNIE liczy.
+            // jednostki macierzowej - czyli mierzy to, czym karta REALNIE liczy.
             QuantKind::Q4K => kernels.gemm_q4_k_i8mma_at(
                 &output,
                 &weights,
@@ -515,7 +515,7 @@ fn measure_matmul(
 mod tests {
     use super::*;
 
-    /// Zmierzone na tej maszynie — te liczby są punktem odniesienia testów.
+    /// Zmierzone na tej maszynie - te liczby są punktem odniesienia testów.
     fn measured_pair() -> Vec<DeviceCapability> {
         vec![
             DeviceCapability {
@@ -617,7 +617,7 @@ mod tests {
 
     #[test]
     fn mala_praca_nie_jest_dzielona() {
-        // Poniżej progu opłacalności wszystko idzie na najszybszą kartę —
+        // Poniżej progu opłacalności wszystko idzie na najszybszą kartę -
         // wymiana aktywacji kosztuje 6,45 us i przy paru wierszach się nie zwraca.
         let plan = plan_split(
             &measured_pair(),

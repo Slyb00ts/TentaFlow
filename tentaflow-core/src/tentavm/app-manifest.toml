@@ -1,5 +1,5 @@
 # =============================================================================
-# File: tentavm/app-manifest.toml — native app package for TentaVM (virtual
+# File: tentavm/app-manifest.toml - native app package for TentaVM (virtual
 # machines, containers and clusters). Registered into the addon_packages
 # catalog at boot (source = "native"); the module is compiled into core, there
 # is no wasm bundle.
@@ -19,7 +19,7 @@ author = "TentaFlow"
 icon = "cluster"
 runtime = "native"
 # Every platform gets the screens; what a NODE can actually run is decided by
-# the host probe, not by the catalog — a node without a hypervisor is a host in
+# the host probe, not by the catalog - a node without a hypervisor is a host in
 # state `needs_install`, not a missing application. iOS is the exception: it
 # gets the screens as a console and publishes no host (`console_only_node`).
 platforms = ["linux", "macos", "windows", "ios"]
@@ -41,7 +41,7 @@ routes = ["tentavm"]
 db_file = "tentavm.db"
 i18n_namespace = "tentavm"
 
-# Ids are the ones plan §15 authorizes with, verbatim — the authorization rules
+# Ids are the ones plan §15 authorizes with, verbatim - the authorization rules
 # and the manifest must name the same permission. They say WHAT a caller may do;
 # the per-host grants (`vm_host_grants`, roles view/deploy/manage) say WHERE.
 # Both are checked.

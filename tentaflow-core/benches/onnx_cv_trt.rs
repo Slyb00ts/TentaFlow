@@ -1,12 +1,12 @@
 // =============================================================================
-// File: benches/onnx_cv_trt.rs — ONNX detector: FP32-CPU vs FP16-TensorRT
+// File: benches/onnx_cv_trt.rs - ONNX detector: FP32-CPU vs FP16-TensorRT
 // =============================================================================
 //
 // Measures raw `Session::run` latency of the RF-DETR detector graph at batch
 // 1/8/16 on two EP stacks: plain FP32 CPU and FP16 TensorRT with the explicit
 // batch shape profile from `vision::ort_common`. Criterion throughput is set
 // to Elements(n), so the report shows images/s next to the per-batch time.
-// Input tensors are synthetic and prebuilt per batch size — the numbers are
+// Input tensors are synthetic and prebuilt per batch size - the numbers are
 // pure inference, no preprocessing.
 //
 // A second group (`rfdetr_concurrent_sessions`) probes the session-pool
@@ -17,7 +17,7 @@
 //
 // Skips gracefully (prints why + returns) when the model file or the ORT
 // dylib is missing, and skips the TRT half when the loaded runtime has no
-// TensorRT EP — CI machines without a GPU never fail.
+// TensorRT EP - CI machines without a GPU never fail.
 //
 // B300 run:
 //   cargo bench --features inference-supertonic --bench onnx_cv_trt
@@ -25,7 +25,7 @@
 // ORT_DYLIB_PATH is auto-detected from `native-libs/<platform>/lib-dynamic/`
 // (that build carries the TensorRT + CUDA providers); override via env to
 // point at another runtime. The FIRST TRT run builds one engine for the whole
-// 1..16 batch profile — expect a minutes-scale one-off stall, cached under
+// 1..16 batch profile - expect a minutes-scale one-off stall, cached under
 // `trt-cache-bench/`; warm runs load the serialized plan. Delete
 // `trt-cache-bench/` after changing the profile, the model, or the GPU.
 
@@ -93,7 +93,7 @@ fn bench_session(c: &mut Criterion, label: &str, session: &mut ort::session::Ses
         .expect("detector graph has one input");
     let mut group = c.benchmark_group(label);
     // TRT engine builds happen inside the first `run` of each session, not at
-    // session creation — one untimed warmup per batch size keeps the one-off
+    // session creation - one untimed warmup per batch size keeps the one-off
     // engine build (and CUDA graph capture) out of the measured samples.
     for &n in &BATCHES {
         let value = synthetic_input(n);
@@ -119,17 +119,17 @@ fn bench_cpu_vs_trt(c: &mut Criterion) {
     let model_path = tentaflow_core::paths::vision_models_dir().join("rfdetr-base.onnx");
     if !model_path.exists() {
         eprintln!(
-            "onnx_cv_trt: skipping — model not available at {}",
+            "onnx_cv_trt: skipping - model not available at {}",
             model_path.display()
         );
         return;
     }
     ort_common::ensure_ort_dylib();
-    // With `load-dynamic`, a missing dylib PANICS inside ort on first API use —
+    // With `load-dynamic`, a missing dylib PANICS inside ort on first API use -
     // check the resolved path ourselves so a GPU-less CI box skips instead.
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_default();
     if !std::path::Path::new(&dylib).is_file() {
-        eprintln!("onnx_cv_trt: skipping — ORT dylib not found at '{dylib}'");
+        eprintln!("onnx_cv_trt: skipping - ORT dylib not found at '{dylib}'");
         return;
     }
 
@@ -137,14 +137,14 @@ fn bench_cpu_vs_trt(c: &mut Criterion) {
     match ort::session::Session::builder().and_then(|mut b| b.commit_from_file(&model_path)) {
         Ok(mut session) => bench_session(c, "rfdetr_fp32_cpu", &mut session),
         Err(e) => {
-            eprintln!("onnx_cv_trt: skipping CPU bench — session build failed: {e}");
+            eprintln!("onnx_cv_trt: skipping CPU bench - session build failed: {e}");
             return;
         }
     }
 
     use ort::ep::ExecutionProvider;
     if !ort::ep::TensorRT::default().is_available().unwrap_or(false) {
-        eprintln!("onnx_cv_trt: skipping TRT bench — TensorRT EP not available in this runtime");
+        eprintln!("onnx_cv_trt: skipping TRT bench - TensorRT EP not available in this runtime");
         return;
     }
     // FP16 TensorRT with the explicit 1..16 batch profile. Separate cache dir:
@@ -162,7 +162,7 @@ fn bench_cpu_vs_trt(c: &mut Criterion) {
     };
     match ort_common::build_ort_session(&model_path, &trt_cache, Some(&profile), 0, true) {
         Ok(mut session) => bench_session(c, "rfdetr_fp16_trt", &mut session),
-        Err(e) => eprintln!("onnx_cv_trt: skipping TRT bench — session build failed: {e}"),
+        Err(e) => eprintln!("onnx_cv_trt: skipping TRT bench - session build failed: {e}"),
     }
 }
 
@@ -197,7 +197,7 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
     let model_path = tentaflow_core::paths::vision_models_dir().join("rfdetr-base.onnx");
     if !model_path.exists() {
         eprintln!(
-            "onnx_cv_concurrency: skipping — model not available at {}",
+            "onnx_cv_concurrency: skipping - model not available at {}",
             model_path.display()
         );
         return;
@@ -205,19 +205,19 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
     ort_common::ensure_ort_dylib();
     let dylib = std::env::var("ORT_DYLIB_PATH").unwrap_or_default();
     if !std::path::Path::new(&dylib).is_file() {
-        eprintln!("onnx_cv_concurrency: skipping — ORT dylib not found at '{dylib}'");
+        eprintln!("onnx_cv_concurrency: skipping - ORT dylib not found at '{dylib}'");
         return;
     }
     use ort::ep::ExecutionProvider;
     if !ort::ep::TensorRT::default().is_available().unwrap_or(false) {
-        eprintln!("onnx_cv_concurrency: skipping — TensorRT EP not available in this runtime");
+        eprintln!("onnx_cv_concurrency: skipping - TensorRT EP not available in this runtime");
         return;
     }
 
     let model_bytes = match std::fs::read(&model_path) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("onnx_cv_concurrency: skipping — read model failed: {e}");
+            eprintln!("onnx_cv_concurrency: skipping - read model failed: {e}");
             return;
         }
     };
@@ -227,7 +227,7 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
     let input_name = match ort_common::onnx_first_input_name(&model_bytes) {
         Some(name) => name,
         None => {
-            eprintln!("onnx_cv_concurrency: skipping — could not read ONNX input name");
+            eprintln!("onnx_cv_concurrency: skipping - could not read ONNX input name");
             return;
         }
     };
@@ -249,8 +249,8 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
 
     // ONE pool of `widest` sessions serves BOTH the determinism gate and every
     // timed level. Building fresh sessions per phase (widest for the gate + one
-    // set per level) kept every prior phase's sessions resident — many large TRT
-    // arenas — and exhausted the 4090's 24 GB (`BFCArena Failed to allocate`).
+    // set per level) kept every prior phase's sessions resident - many large TRT
+    // arenas - and exhausted the 4090's 24 GB (`BFCArena Failed to allocate`).
     // A single `widest`-session pool caps resident VRAM at `widest` model copies
     // and each level times a prefix `&mut pool[..n]`. `widest` is the max of the
     // ACTUALLY-TIMED levels ([`concurrency_levels`], default `1,2`), so the gate
@@ -267,7 +267,7 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
     // Concurrent determinism gate: forward the SAME input on ALL sessions AT THE
     // SAME TIME (a Barrier releases every thread into `run` together) and assert
     // byte-identical dets+labels across sessions. Sequential comparison would
-    // miss races that only surface when sessions execute simultaneously — this
+    // miss races that only surface when sessions execute simultaneously - this
     // is the real corruption detector. Repeated for several iterations to catch
     // intermittent races. Runs before timing so a corrupt build aborts loudly
     // instead of publishing numbers.
@@ -298,12 +298,12 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
         for (i, out) in &results {
             assert_eq!(
                 *out, reference,
-                "iter {iter} session {i} diverged under concurrent load — GPU state corruption"
+                "iter {iter} session {i} diverged under concurrent load - GPU state corruption"
             );
         }
     }
     eprintln!(
-        "onnx_cv_concurrency: concurrent determinism OK — {widest} sessions × {DET_ITERS} iters, \
+        "onnx_cv_concurrency: concurrent determinism OK - {widest} sessions × {DET_ITERS} iters, \
          identical dets ({} floats) + labels ({} floats)",
         reference.0.len(),
         reference.1.len()
@@ -311,7 +311,7 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
 
     let mut group = c.benchmark_group("rfdetr_concurrent_sessions");
     for &n in &levels {
-        // Reuse a prefix of the single warmed pool — no new sessions per level,
+        // Reuse a prefix of the single warmed pool - no new sessions per level,
         // so resident VRAM never grows across phases.
         let slice = &mut pool[..n];
         let name = input_name.as_str();
@@ -320,7 +320,7 @@ fn bench_concurrent_sessions(c: &mut Criterion) {
         // criterion iteration. A fresh scoped thread per iteration made ORT's
         // CUDA EP accumulate per-OS-thread device resources (streams/handles it
         // caches by thread id and never frees), so ~1400 short-lived threads grew
-        // VRAM until even a 62 MB alloc OOM'd — a bench artifact, not the pool.
+        // VRAM until even a 62 MB alloc OOM'd - a bench artifact, not the pool.
         // Two barriers fence one synchronized round: `go` releases all workers
         // into `run` at once, `done` rejoins them; the timed closure just passes
         // through both, so a sample = wall time of the slowest of `n` parallel

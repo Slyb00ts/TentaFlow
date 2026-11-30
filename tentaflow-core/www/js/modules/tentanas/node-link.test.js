@@ -20,7 +20,7 @@ const { createNodeLink, isNodeUnreachable, retryDelayMs, RETRY_MAX_MS, NODE_LINK
 
 const REMOTE = { nodeId: 'n-remote', nodeName: 'vega', isLocal: false, online: true };
 const LOCAL = { nodeId: 'n-local', nodeName: 'orion', isLocal: true };
-// The forwarder's own sentence names the node by its id — exactly what must
+// The forwarder's own sentence names the node by its id - exactly what must
 // never reach a caller (critic wave 7, BLOCKER 1).
 const NODE_ID = 'a'.repeat(64);
 const lostError = () => Object.assign(new Error(`node '${NODE_ID}' did not answer: timeout`), { code: 'NodeUnreachable' });
@@ -109,8 +109,8 @@ test('a probe answered with a refusal of the remote node means the node is back'
 });
 
 // Critic wave 9a, MINOR 9: only TRANSPORT loss is "unreachable". A node
-// that answers with an application error — its environment read failing
-// (`Internal`), a gate refusing (`PolicyDenied`) — ends the lost state, the
+// that answers with an application error - its environment read failing
+// (`Internal`), a gate refusing (`PolicyDenied`) - ends the lost state, the
 // parked requests go out (each to be shown with its own error), and the
 // probe's error is shown as an error rather than an endless blurred card.
 test('a node that answers with an application error is not left blurred as unreachable', async () => {
@@ -146,8 +146,8 @@ test('a node that answers with an application error is not left blurred as unrea
   }
 });
 
-// Critic wave 7, MINOR 4: only an ANSWER from the node — a success or a
-// protocol refusal — is recovery. A transport error (the platform socket
+// Critic wave 7, MINOR 4: only an ANSWER from the node - a success or a
+// protocol refusal - is recovery. A transport error (the platform socket
 // down, a probe timeout) carries no code: the parked requests stay parked and
 // the next probe is scheduled. The probe itself waits at most 10 s.
 test('a probe that fails in the transport is no answer: nothing is released and the next probe is scheduled', async () => {
@@ -194,7 +194,7 @@ test('the card counts down to the next attempt in words and blurs the whole app'
 
 // Critic wave 7, MINOR 3: a node lost while its card could not be shown (the
 // platform overlay was up) gets its card when the platform's socket opens
-// again, and a probe at once — never parked requests with nothing on screen.
+// again, and a probe at once - never parked requests with nothing on screen.
 test('when the platform comes back, a lost node\'s card is shown and the node is probed at once', async () => {
   const lifecycle = [];
   let down = true;

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/sensors.rs — canonical positioning-sensor measurement messages.
+// File: protocol/sensors.rs - canonical positioning-sensor measurement messages.
 // Purpose: the fixed-binary inputs to the Localization Engine (UNIVERSAL_POSITIONING
 // _PLAN §9), same philosophy as the LiDAR frame / GlobalPose: a versioned LE header
 // + packed body, NO JSON on the hot path, each carrying a capture timestamp and a
@@ -36,7 +36,7 @@ fn rd_i64(b: &[u8], o: usize) -> i64 {
 }
 
 // ----------------------------------------------------------------------------
-// IMU — gyro + accel, the high-rate relative-motion backbone.
+// IMU - gyro + accel, the high-rate relative-motion backbone.
 // ----------------------------------------------------------------------------
 
 pub const IMU_SAMPLE_VERSION: u8 = 1;
@@ -90,7 +90,7 @@ impl ImuSample {
         })
     }
 
-    /// All numeric fields finite — the engine drops a sample that fails this.
+    /// All numeric fields finite - the engine drops a sample that fails this.
     pub fn is_finite(&self) -> bool {
         self.accel
             .iter()
@@ -102,7 +102,7 @@ impl ImuSample {
 }
 
 // ----------------------------------------------------------------------------
-// GNSS — absolute global position fix (drift-free anchor when sky is visible).
+// GNSS - absolute global position fix (drift-free anchor when sky is visible).
 // ----------------------------------------------------------------------------
 
 pub const GNSS_FIX_VERSION: u8 = 1;
@@ -167,7 +167,7 @@ impl GnssFix {
         })
     }
 
-    /// Finite + in-range lat/lon — the engine rejects an out-of-range/NaN fix.
+    /// Finite + in-range lat/lon - the engine rejects an out-of-range/NaN fix.
     pub fn is_valid(&self) -> bool {
         self.lat_deg.is_finite()
             && self.lon_deg.is_finite()
@@ -180,7 +180,7 @@ impl GnssFix {
 }
 
 // ----------------------------------------------------------------------------
-// Barometer — semi-absolute altitude (relative, weather-biased).
+// Barometer - semi-absolute altitude (relative, weather-biased).
 // ----------------------------------------------------------------------------
 
 pub const BARO_SAMPLE_VERSION: u8 = 1;
@@ -232,7 +232,7 @@ impl BaroSample {
 }
 
 // ----------------------------------------------------------------------------
-// Magnetometer — heading cue (good outdoors, poor in cluttered magnetic env).
+// Magnetometer - heading cue (good outdoors, poor in cluttered magnetic env).
 // ----------------------------------------------------------------------------
 
 pub const MAG_SAMPLE_VERSION: u8 = 1;
@@ -282,7 +282,7 @@ impl MagSample {
 }
 
 // ----------------------------------------------------------------------------
-// Device pose — the device's own local 6DoF pose (e.g. ARKit/ARCore world
+// Device pose - the device's own local 6DoF pose (e.g. ARKit/ARCore world
 // tracking), used to build the map in a smooth local frame AND to align that
 // frame to ENU/WGS84 against the ESKF's global estimate.
 // ----------------------------------------------------------------------------

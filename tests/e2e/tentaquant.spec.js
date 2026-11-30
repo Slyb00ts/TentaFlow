@@ -24,7 +24,7 @@
 //              The notebook (Q06) and the circuit Studio (Q07) compute in the
 //              BROWSER: they need `www/js/quantum/quantum_glue.{js,wasm}`, which
 //              tentaflow-core/build.rs generates. Without them the screens say
-//              so instead of computing, and the T0 assertions below fail — which
+//              so instead of computing, and the T0 assertions below fail - which
 //              is the intent: a build that cannot run a circuit is a broken one.
 // =============================================================================
 
@@ -44,7 +44,7 @@ const WWW_DIR = path.join(__dirname, '../../tentaflow-core/www');
 
 const LAB_NAME = 'Kwanty R&D';
 const PROJECT_NAME = 'Grover 4-kubitowy';
-const NOTEBOOK_NAME = 'Grover — notatnik';
+const NOTEBOOK_NAME = 'Grover - notatnik';
 
 let server = null;
 
@@ -85,7 +85,7 @@ function trackErrors(page) {
 
 async function open(page) {
   // The frontend is served from disk and its asset hash differs from the build
-  // embedded in the binary, which raises the "new version" overlay — irrelevant
+  // embedded in the binary, which raises the "new version" overlay - irrelevant
   // here, so it is hidden before the app boots.
   await page.addInitScript(() => {
     document.addEventListener('DOMContentLoaded', () => {
@@ -183,7 +183,7 @@ async function installLaboratory(page, name) {
 }
 
 // ---------------------------------------------------------------------------
-// Q01 — the laboratory list
+// Q01 - the laboratory list
 // ---------------------------------------------------------------------------
 
 test.describe.serial('TentaQuant', () => {
@@ -200,7 +200,7 @@ test.describe.serial('TentaQuant', () => {
     await expect(page.locator('.q-card[data-lab]')).toHaveCount(0);
     await expect(page.locator('.card-new[data-new-lab]')).toHaveCount(1);
     await expect(page.locator('tf-empty-state')).toBeVisible();
-    // Membership comes from the instance matrix in Addons — the screen says so.
+    // Membership comes from the instance matrix in Addons - the screen says so.
     await expect(page.locator('#tq-root tf-alert')).toHaveAttribute('message', /quant\.read/);
     await expect(page.locator('.tq-table-footer')).toContainText('0');
 
@@ -215,7 +215,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q02 — one laboratory is entered directly (plan §19.8)
+  // Q02 - one laboratory is entered directly (plan §19.8)
   // -------------------------------------------------------------------------
 
   test('installing one laboratory makes the route open it instead of the list', async ({ page }) => {
@@ -263,7 +263,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q03 + Q04 — projects and the new-project window
+  // Q03 + Q04 - projects and the new-project window
   // -------------------------------------------------------------------------
 
   test('Q04 creates a private project that lands in "Moje projekty"', async ({ page }) => {
@@ -307,7 +307,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q05 — sharing
+  // Q05 - sharing
   // -------------------------------------------------------------------------
 
   test('Q05 shows the owner, the role legend and the laboratory toggle', async ({ page }) => {
@@ -381,7 +381,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q06 + Q07 — one project: notebook, circuit Studio and files
+  // Q06 + Q07 - one project: notebook, circuit Studio and files
   // -------------------------------------------------------------------------
 
   test('a project card opens the project with the five tabs that exist', async ({ page }) => {
@@ -423,7 +423,7 @@ test.describe.serial('TentaQuant', () => {
     // The new notebook opens with the markdown cell it was seeded with.
     await expect(page.locator('.cells .cell')).toHaveCount(1);
     // The seed is a markdown heading, and the dashboard renderer draws it as
-    // one — a cell that showed a literal '#' would not be a notebook.
+    // one - a cell that showed a literal '#' would not be a notebook.
     await expect(page.locator('.cells .cell .md h1')).toHaveText(NOTEBOOK_NAME);
     // Nothing is dirty right after loading.
     await expect(page.locator('[data-act="save"]')).toHaveAttribute('disabled', '');
@@ -525,7 +525,7 @@ test.describe.serial('TentaQuant', () => {
     // H + CX + measure is a Clifford circuit and the badge says so.
     await expect(page.locator('#tq-studio-clifford tf-chip')).toBeVisible();
     // Only the tiers that exist are offered: the `auto` rule, this browser and
-    // Core on this node — no disabled QPU promises.
+    // Core on this node - no disabled QPU promises.
     await expect(page.locator('#tq-studio-target option')).toHaveCount(3, { timeout: 30000 });
     await expect(page.locator('#tq-studio-target option[value="auto"]')).toHaveCount(1);
     await expect(page.locator('#tq-studio-target option[value="browser"]')).toContainText('T0');
@@ -643,7 +643,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q08 — Runy
+  // Q08 - Runy
   // -------------------------------------------------------------------------
 
   test('Q08 lists nothing before the first run and says so instead of drawing headers', async ({ page }) => {
@@ -742,7 +742,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q16 — the project results gallery, and Q15 — the full-screen run result
+  // Q16 - the project results gallery, and Q15 - the full-screen run result
   // -------------------------------------------------------------------------
 
   test('Q16 draws the run tile client-side and opens the full result view', async ({ page }) => {
@@ -786,11 +786,11 @@ test.describe.serial('TentaQuant', () => {
     await expect(page.locator('#tq-evo-bloch tf-bloch-sphere').first()).toBeVisible();
 
     // The playhead starts BEFORE the first gate, so the Wyjaśnij box says the
-    // gate is still to come — never that it ran and changed nothing.
+    // gate is still to come - never that it ran and changed nothing.
     await expect(page.locator('#tq-explain-evolution')).not.toContainText('nie zmieniła nic widocznego');
 
     // Dragging to the end of the recording fills the histogram with the run's
-    // own counts — the whole shot budget, not a fresh browser sample.
+    // own counts - the whole shot budget, not a fresh browser sample.
     await page.evaluate(() => {
       const strip = document.querySelector('#tq-strip');
       strip.dispatchEvent(new CustomEvent('seek', { detail: { position: strip.steps.length } }));
@@ -870,7 +870,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q11 — the course: graded in Core, one group at a time
+  // Q11 - the course: graded in Core, one group at a time
   // -------------------------------------------------------------------------
 
   test('Q11 grades an answer in Core, pays the kata once and opens the next one', async ({ page }) => {
@@ -912,7 +912,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q09 — devices: only the tiers Core lists, and the `auto` rule asked live
+  // Q09 - devices: only the tiers Core lists, and the `auto` rule asked live
   // -------------------------------------------------------------------------
 
   test('Q09 lists the browser and this node and asks the auto rule for a width', async ({ page }) => {
@@ -921,7 +921,7 @@ test.describe.serial('TentaQuant', () => {
     await gotoTentaQuant(page);
     await page.locator('#tq-tabs tf-tab#devices').click();
 
-    // The browser (T0) and Core on the one node of this laboratory (T1) — no
+    // The browser (T0) and Core on the one node of this laboratory (T1) - no
     // row for a tier that cannot take a run.
     await expect(page.locator('.dev-card')).toHaveCount(2, { timeout: 30000 });
     await expect(page.locator('.dev-card .tier.t0')).toHaveCount(1);
@@ -938,7 +938,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q10 — examples: shipped circuits, forked into a project
+  // Q10 - examples: shipped circuits, forked into a project
   // -------------------------------------------------------------------------
 
   test('Q10 shows the two shipped examples and forks one into a new project', async ({ page }) => {
@@ -962,7 +962,7 @@ test.describe.serial('TentaQuant', () => {
   });
 
   // -------------------------------------------------------------------------
-  // Q12 — settings: what Core stores and applies
+  // Q12 - settings: what Core stores and applies
   // -------------------------------------------------------------------------
 
   test('Q12 switches the ranking off and on and changes a limit Core applies', async ({ page }) => {

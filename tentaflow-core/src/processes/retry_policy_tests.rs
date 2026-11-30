@@ -1,4 +1,4 @@
-// ============ File: retry_policy_tests.rs — BPMN B4.6 retry policy per activity: validation, schedule, automatic retries, one incident, restart ============
+// ============ File: retry_policy_tests.rs - BPMN B4.6 retry policy per activity: validation, schedule, automatic retries, one incident, restart ============
 
 use rusqlite::params;
 use tentaflow_protocol::processes::{

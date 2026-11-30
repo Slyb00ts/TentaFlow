@@ -1,4 +1,4 @@
-// ===== File: code_studio/db.rs — the instance content database of Code Studio =====
+// ===== File: code_studio/db.rs - the instance content database of Code Studio =====
 //
 // The node-local half of Code Studio lives in `<instance data dir>/code_studio.db`
 // (plan-01 §6): the vault and the provisioning saga state. Neither may travel
@@ -6,20 +6,20 @@
 // removes them from the sync engine's reach by construction instead of by an
 // entry it must remember not to add:
 //
-//   * `code_workspace_secrets` — key material encrypted with the PER-NODE
+//   * `code_workspace_secrets` - key material encrypted with the PER-NODE
 //     SettingsCipher key. Replicated it would be undecryptable at the far end
 //     anyway, so shipping it would only widen the attack surface for no gain.
 //     Provider credentials are NOT here: they belong to an account in the
 //     `provider_accounts` registry, which is addressed by account id rather
 //     than by (org, node, engine).
-//   * `code_workspace_saga_steps` — the provisioning run state of ONE node's
+//   * `code_workspace_saga_steps` - the provisioning run state of ONE node's
 //     saga. No other node can resume, retry or compensate it; the durable
 //     outcome a remote UI needs (`status` + `status_detail`) travels on the
 //     `code_workspaces` registry row in the main database.
 //
 // The database has no foreign keys outside itself: `workspace_id` values are
 // handles into the registry, resolved by the callers. Deleting a workspace
-// therefore removes the content rows here FIRST and the registry row second —
+// therefore removes the content rows here FIRST and the registry row second -
 // a registry tombstone with live key material behind it would be a secret
 // nobody can reach or revoke.
 //
@@ -75,7 +75,7 @@ CREATE INDEX idx_code_workspace_secrets_ws
     // Provider credentials moved to the `provider_accounts` registry, which
     // keys them by account rather than by (org, node, engine). A node-local
     // copy would keep a second, unrevocable answer to "which key does this
-    // engine run with" — dropping the table is what makes the registry the
+    // engine run with" - dropping the table is what makes the registry the
     // only one. `IF EXISTS` because only a database created by step 1 before
     // this rung ever had it.
     (
@@ -95,7 +95,7 @@ struct CredentialGroup {
 
 /// Whether this database still holds the credentials the drop rung retires.
 /// The probe has to answer BEFORE the runner, which is the only moment both
-/// facts are still true — and it is what keeps a database that already went
+/// facts are still true - and it is what keeps a database that already went
 /// through the rung from reporting a second time.
 fn credential_drop_is_pending(conn: &Connection) -> Result<bool> {
     let holds_credentials: i64 = conn.query_row(
@@ -147,7 +147,7 @@ fn credential_rows_about_to_drop(conn: &Connection) -> Result<Vec<CredentialGrou
 }
 
 /// The sentences the drop rung writes, rendered separately from the logging
-/// call so a test can read exactly what an operator would see — counts and the
+/// call so a test can read exactly what an operator would see - counts and the
 /// two id columns, never any part of a credential.
 fn dropped_credential_lines(groups: &[CredentialGroup]) -> Vec<String> {
     if groups.is_empty() {
@@ -157,7 +157,7 @@ fn dropped_credential_lines(groups: &[CredentialGroup]) -> Vec<String> {
         .iter()
         .map(|group| {
             format!(
-                "code-studio: dropping {} provider credential row(s) for node '{}', engine '{}' — \
+                "code-studio: dropping {} provider credential row(s) for node '{}', engine '{}' - \
                  this account is not migrated and needs a sign-in after the upgrade",
                 group.rows, group.node_id, group.engine_id
             )
@@ -224,7 +224,7 @@ mod tests {
 
     /// Step 1 as it looked while it still created the credential table. The
     /// live rung no longer does, so the shape a pre-upgrade database actually
-    /// has would otherwise be unreproducible — and the report would be tested
+    /// has would otherwise be unreproducible - and the report would be tested
     /// against a table nothing ever produced. Split in two because the last
     /// test re-creates the credential table alone, on a database whose other
     /// rungs have already run.
@@ -273,7 +273,7 @@ CREATE TABLE code_agent_credentials (
     }
 
     /// The old table was keyed `(org_id, node_id, engine_id)`, so a single
-    /// `(node, engine)` group reaches a count above one only across orgs — the
+    /// `(node, engine)` group reaches a count above one only across orgs - the
     /// org is not one of the two columns the report groups by.
     fn insert_credential(conn: &Connection, org: &str, node: &str, engine: &str, material: &str) {
         conn.execute(
@@ -472,7 +472,7 @@ CREATE TABLE code_agent_credentials (
     #[test]
     fn a_fresh_database_has_nothing_to_count_and_says_nothing() {
         let conn = Connection::open_in_memory().unwrap();
-        // The version table does not exist yet either — the probe must answer
+        // The version table does not exist yet either - the probe must answer
         // without one rather than fail the whole first open.
         assert!(!credential_drop_is_pending(&conn).unwrap());
         migrate(&conn).unwrap();

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tentanas/log_ids.rs — a job log names things; it never carries an id
+// File: tentanas/log_ids.rs - a job log names things; it never carries an id
 //       (owner decision 2026-09-26).
 //
 // Every line a job writes goes through `JobHandle::log`, and every line is
@@ -18,13 +18,13 @@
 //   link under `/dev/disk/by-{id,uuid,partuuid,partlabel}` on this node;
 // - an Elastic Array's id is its name, a member filesystem's UUID the member
 //   disk's kernel name, a known pool's GUID the pool's name;
-// - whatever is still shaped like an id — a UUID (a job, an operation, a
+// - whatever is still shaped like an id - a UUID (a job, an operation, a
 //   filesystem), an MBR PARTUUID or vfat UUID, a 32+ hex run, a by-id
-//   name, a `0x…`/`naa.`/`eui.`/`t10.` WWN, a `zfs-<hex>` label — is
+//   name, a `0x…`/`naa.`/`eui.`/`t10.` WWN, a `zfs-<hex>` label - is
 //   `HIDDEN`.
 //
 // Never hidden (critic wave 9a, MINOR 1/2): a plain decimal number (a size,
-// a count, a timestamp), and a name a person chose — a pool, array, share or
+// a count, a timestamp), and a name a person chose - a pool, array, share or
 // target name this node knows is kept as it is, and a by-id prefix is an id
 // only with a by-id body behind it (`ata-archive` is a pool name, `ata-WDC_…
 // _WD-WCC7K1234567` is a disk).
@@ -56,7 +56,7 @@ use regex::Regex;
 
 use crate::db::DbPool;
 
-/// What an id nothing names reads as: a token, not a word — the screen shows
+/// What an id nothing names reads as: a token, not a word - the screen shows
 /// it in the reader's language.
 pub const HIDDEN: &str = "⟦id⟧";
 
@@ -231,7 +231,7 @@ impl LogNames {
     /// Everything this node can name: the live disks, the disks it has seen
     /// before, its known pools, its Elastic Arrays and their members'
     /// filesystems, its shares and targets. A read that fails leaves those
-    /// ids to `HIDDEN` — never to themselves.
+    /// ids to `HIDDEN` - never to themselves.
     pub fn load(db: &DbPool) -> Self {
         let mut out = Self::default();
         let live = super::disks::snapshot().0;
@@ -338,7 +338,7 @@ impl LogNames {
         // A leaf zpool names by its GUID is a disk zpool cannot find. Its
         // remembered kernel name may already belong to the disk replacing it
         // (`zpool replace tank sdk /dev/sdk`, critic wave 9a round 3), so:
-        // - with the by-id link it was last seen under, that very disk — its
+        // - with the by-id link it was last seen under, that very disk - its
         //   live kernel name, or its model once gone (wave 11 round 2);
         // - with a kernel name only, the model of the ONE gone disk last seen
         //   under that name; with none or several, the remembered name (a
@@ -411,7 +411,7 @@ impl LogNames {
     }
 
     /// A disk (or partition) id as the kernel names its device: `sdb`,
-    /// `nvme0n1p1` — or the model of a gone disk, or what the link on this
+    /// `nvme0n1p1` - or the model of a gone disk, or what the link on this
     /// node resolves to. `None` when nothing names it.
     fn device_name(&self, base: &str, dirs: &[&str], resolve: Resolve<'_>) -> Option<String> {
         let (disk, part) = split_partition(base);
@@ -487,7 +487,7 @@ impl LogNames {
         }
         // A dataset path of a pool this node knows (`tank/usb-backup_2024`,
         // `tank/vm@auto-1`): every segment after the pool is a name a person
-        // chose — unless it is a strong id shape, which no one types as a
+        // chose - unless it is a strong id shape, which no one types as a
         // dataset name.
         // The head ends at the first `/`, `@` or `#`: `tank@<snapshot>` at
         // the pool root is a pool path too (wave 11 round 3).
@@ -613,7 +613,7 @@ mod tests {
         assert_eq!(n.scrub_with("/dev/disk/by-label/backup", NO_LINKS), "/dev/disk/by-label/backup", "a label is a name");
     }
 
-    /// Critic wave 9a, MINOR 3: the ids that used to pass — named where the
+    /// Critic wave 9a, MINOR 3: the ids that used to pass - named where the
     /// node can name them, hidden where it cannot.
     #[test]
     fn short_and_unprefixed_ids_are_named_or_hidden() {
@@ -654,7 +654,7 @@ mod tests {
 
     /// Critic wave 9a, R2-BLOCKER 1: a ZFS GUID never reaches the log. A leaf
     /// GUID the node knows is the disk's name, a known pool's GUID the pool's
-    /// name, any other 17-20 digit number is hidden — and a size stays.
+    /// name, any other 17-20 digit number is hidden - and a size stays.
     #[test]
     fn zfs_guids_are_named_or_hidden_and_sizes_stay() {
         let mut n = names();
@@ -737,7 +737,7 @@ mod tests {
         }
     }
 
-    /// Critic wave 9a, MINOR 10: through the REAL loader — a gone disk is its
+    /// Critic wave 9a, MINOR 10: through the REAL loader - a gone disk is its
     /// model under every by-id name it had, a known pool's GUID is its name,
     /// and the node's own names are kept.
     #[test]
@@ -783,7 +783,7 @@ mod tests {
             n.scrub_with("$ zpool replace tank 16051979283746501929 /dev/sdq", NO_LINKS),
             "$ zpool replace tank ST8000VN004-2M2101 /dev/sdq"
         );
-        // Wave 11 round 2: two gone disks were last seen as `sdr` — a kernel
+        // Wave 11 round 2: two gone disks were last seen as `sdr` - a kernel
         // name alone picks neither model; the leaf's by-id link names its
         // very disk.
         for (id, model, serial) in [("sn-gone-r1", "WDC WD80EFZZ", "R1SERIAL01"), ("sn-gone-r2", "ST4000VN008", "R2SERIAL02")] {

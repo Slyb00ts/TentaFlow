@@ -1,7 +1,7 @@
 // =============================================================================
 // File: lib/actions/i18n-parity.test.js
 // Description: The `actions` namespace has the same keys in all five locales,
-//   the same placeholders, real translations — and every key the code asks for
+//   the same placeholders, real translations - and every key the code asks for
 //   exists.
 // =============================================================================
 

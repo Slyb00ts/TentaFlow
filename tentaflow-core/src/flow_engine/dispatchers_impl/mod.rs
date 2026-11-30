@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/mod.rs
 // Opis: Konkretne implementacje capability dispatcherów (plan v4.2 D4).
-//       Każdy wrapper bierze NAJWĘŻSZY runtime/store potrzebny do logiki —
+//       Każdy wrapper bierze NAJWĘŻSZY runtime/store potrzebny do logiki -
 //       żaden impl nie trzyma `Arc<ServiceManager>`. Bootstrap (Router::new)
 //       buduje każdy `Arc<dyn ...>` raz i wstrzykuje do `ExecutionContext`.
 // =============================================================================
@@ -23,14 +23,14 @@ pub mod vision_impl;
 
 use std::sync::Arc;
 
-/// Slot na `ModelRuntimeExecutor` — Router::new tworzy slot pusty, później
+/// Slot na `ModelRuntimeExecutor` - Router::new tworzy slot pusty, później
 /// (po skonstruowaniu executora) wpina przez `slot.write() = Some(...)`. LLM,
 /// embeddings i TTS dispatcher impls czytają slot leniwie przy każdym calls.
 pub type ModelRuntimeSlot =
     Arc<parking_lot::RwLock<Option<Arc<crate::services::runtime::executor::ModelRuntimeExecutor>>>>;
 
 /// Buduje `UserContext` z opcjonalnych pól request DTO. Brak `user_id` =
-/// `None` (wewnętrzny / addon / mesh-reverse caller — ACL fail-open).
+/// `None` (wewnętrzny / addon / mesh-reverse caller - ACL fail-open).
 /// Brak `role` przy obecnym `user_id` defaultuje na "user" (najściślejsza
 /// rola, ACL i tak gateuje wcześniej w FlowDispatcher::acl_allow).
 pub(crate) fn build_user_context(

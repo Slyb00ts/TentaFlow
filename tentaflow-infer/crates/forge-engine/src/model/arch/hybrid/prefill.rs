@@ -1,4 +1,4 @@
-// ===== File: model/arch/hybrid/prefill.rs — prefill hybrydowy =====
+// ===== File: model/arch/hybrid/prefill.rs - prefill hybrydowy =====
 use super::super::super::*;
 
 fn hybrid_layer_major_tiled_prepare_requested() -> bool {
@@ -8,7 +8,7 @@ fn hybrid_layer_major_tiled_prepare_requested() -> bool {
 
 impl Model {
     /// Sprawdza target hybrydowy niezależnie od źródła tokenów draftu.
-    /// Warunki BATCHOWEGO prefillu hybrydowego — te same co dla verifiera
+    /// Warunki BATCHOWEGO prefillu hybrydowego - te same co dla verifiera
     /// spekulacyjnego, ale BEZ wymogu na format glowy logitow.
     ///
     /// Prefill zwraca logity wylacznie OSTATNIEGO tokenu i liczy je zwykla
@@ -19,7 +19,7 @@ impl Model {
     /// model hybrydowy schodzil na prefill token po tokenie. Qwen3.6-27B Q4_K_M:
     /// 28,4 wobec 200,2 tok/s prefillu, przy wyjsciu identycznym co do bajtu.
     pub(crate) fn hybrid_batched_prefill_capable(&self) -> bool {
-        // Pozyczony prefiks znaczy tylko niezerowy `seq.len` — prefill dopisuje.
+        // Pozyczony prefiks znaczy tylko niezerowy `seq.len` - prefill dopisuje.
         self.is_hybrid()
             && self.weights.descriptor.params.head_dim == 256
             && matches!(self.kv.cfg.quant, KvQuant::F16)
@@ -314,7 +314,7 @@ impl Model {
             && (self.weights.descriptor.params.ssm.as_ref()).is_some_and(|ssm| ssm.d_state == 128)
     }
 
-    /// Dodatkowo cały FFN w NVFP4 — tego wymaga dobór chunka NVFP4, nie kernele.
+    /// Dodatkowo cały FFN w NVFP4 - tego wymaga dobór chunka NVFP4, nie kernele.
     pub(crate) fn hybrid_prefill_extended_structural_capable(&self) -> bool {
         self.hybrid_prefill_shape_capable()
             && self.weights.layers.iter().all(|layer| {
@@ -1248,7 +1248,7 @@ impl Model {
         self.activate_hybrid_sequence(seq)?;
         // Warianty layer-major i batchowy liczą warstwę własnym kodem, poza
         // dwoma punktami redukcji, więc na randze z pociętymi wagami dałyby
-        // wynik po cichu zły. Podział prowadzi prefill token po tokenie — przez
+        // wynik po cichu zły. Podział prowadzi prefill token po tokenie - przez
         // tę samą warstwę co dekodowanie, a więc z redukcjami na miejscu.
         // Layer-major liczy warstwę własnym kodem, poza dwoma punktami redukcji,
         // więc na randze z pociętymi wagami dałby wynik po cichu zły. Batchowy

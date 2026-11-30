@@ -1,4 +1,4 @@
-// ===== File: model/debug.rs — sledzenie, profil i punkty kontrolne testow =====
+// ===== File: model/debug.rs - sledzenie, profil i punkty kontrolne testow =====
 use super::*;
 
 /// Zrzut sumy i skrajnych wartości bufora f16, włączany `FORGE_LAYER_TRACE=1`.
@@ -19,7 +19,7 @@ fn layer_dump_dir() -> Option<&'static str> {
 
 impl Model {
     /// Wypisuje, ile wag zostało w VRAM, a ile jest czytane z pamięci hosta
-    /// przez PCIe — bez tego łatwo nie zauważyć, że model cicho zszedł na
+    /// przez PCIe - bez tego łatwo nie zauważyć, że model cicho zszedł na
     /// wolniejszą ścieżkę.
     pub(crate) fn report_residency(res: WeightResidency) {
         if res.host_bytes == 0 {
@@ -82,7 +82,7 @@ impl Model {
                 "zaalokowano prototypową arenę layer-major"
             );
         }
-        // Ten sam predykat, co decyduje o trasie w `prefill_hybrid` — inaczej
+        // Ten sam predykat, co decyduje o trasie w `prefill_hybrid` - inaczej
         // profil rezerwuje spany na inna sciezke, niz sie wykona.
         let hybrid_batched = std::env::var("FORGE_HYBRID_BATCH_PREFILL")
             .map_or(true, |value| value != "0")
@@ -715,7 +715,7 @@ impl Model {
     }
 
     /// Fused decode step: six launches per layer instead of nine. The
-    /// residual stream is carried as the (h f16, h32 f32) pair — every
+    /// residual stream is carried as the (h f16, h32 f32) pair - every
     /// norm-consuming kernel recomputes the RMSNorm per block from that pair
     /// (bit-identical to the separate rmsnorm kernels, see decode_fused.mojo)
     /// and attn_decode_split folds the whole qkv_post stage into the

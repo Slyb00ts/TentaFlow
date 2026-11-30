@@ -161,7 +161,7 @@ extension PaddleOCRVLModel {
 
         for (key, value) in weights {
             if key.contains("rotary_emb.inv_freq") { continue }
-            // head MAP — nie modelowany.
+            // head MAP - nie modelowany.
             if key.hasPrefix("visual.vision_model.head.") { continue }
 
             var newKey = key

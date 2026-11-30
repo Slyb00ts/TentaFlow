@@ -45,7 +45,7 @@ struct RenderResponse {
     text: String,
     /// Rendered DOM. Asked for so the SAME readability pass the static reader
     /// uses can run here too; without it the browser path returned raw page
-    /// text — navigation menus, footers and cookie banners included.
+    /// text - navigation menus, footers and cookie banners included.
     #[serde(default)]
     html: Option<String>,
 }

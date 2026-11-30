@@ -200,7 +200,7 @@ const { drawSnapshots, openSnapshotNowDialog, isProtected, protectionShortfall, 
 
 const latestWindow = () => [...document.querySelectorAll('tf-window')].at(-1);
 // TfWindow.open resolves only once the window really left the DOM, and the
-// close is animated — so everything behind a confirmation is waited for
+// close is animated - so everything behind a confirmation is waited for
 // rather than slept on, which is what a loaded test run needs.
 const waitFor = async (read, timeoutMs = 3000) => {
   const deadline = Date.now() + timeoutMs;
@@ -237,7 +237,7 @@ test('the snapshot list marks a protected snapshot with the lock column and offe
     'the lock column is part of the n10 table',
   );
   assert.equal(table.rows.length, 3);
-  assert.match(table.rows[0].protection, /—/, 'an unprotected snapshot shows no lock');
+  assert.match(table.rows[0].protection, /-/, 'an unprotected snapshot shows no lock');
   assert.doesNotMatch(table.rows[0].protection, /i-lock/);
   assert.match(table.rows[1].protection, /#i-lock/, 'the protected one carries the lock icon');
   assert.match(table.rows[1].protection, /chroniony do/);
@@ -397,7 +397,7 @@ test('protection covers the coarse tiers only, so the shortfall never blames a 1
 // Switching the dataset used to paint the cards from the PREVIOUS dataset's
 // rows: `reloadList` is async and was called beside `paintCards` rather than
 // before it. The card then looked for the newest snapshot of the newly picked
-// dataset among the old one's snapshots, found none, and printed "—" — a
+// dataset among the old one's snapshots, found none, and printed "-" - a
 // dataset with snapshots reading as having none, and reading as current.
 test('switching the dataset paints the cards from the new dataset, not the previous one', async () => {
   const home = [snap('home-nowa', '2026-09-01 02:00:00'), snap('home-stara', '2026-08-30 02:00:00')];

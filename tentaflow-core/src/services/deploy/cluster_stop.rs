@@ -1,7 +1,7 @@
-// ===== File: services/deploy/cluster_stop.rs — stopping a whole distributed deployment =====
+// ===== File: services/deploy/cluster_stop.rs - stopping a whole distributed deployment =====
 //
-// A distributed (multi-node tensor-parallel) deployment has ONE record — the
-// `cluster_deployments` row, its member list and two leased ports — and that
+// A distributed (multi-node tensor-parallel) deployment has ONE record - the
+// `cluster_deployments` row, its member list and two leased ports - and that
 // record lives only on the node that coordinated the deploy. Every member node
 // holds its own service row and container. `stop_held` is the coordinator's
 // teardown; `coordinator_candidates` / `member_nodes` let a dashboard on any
@@ -39,7 +39,7 @@ pub struct ClusterStopDeps<'a> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StopHeldError {
-    /// This node holds no record of the deployment — it is not the coordinator.
+    /// This node holds no record of the deployment - it is not the coordinator.
     NotHeld,
     /// The request named a cluster the deployment does not belong to.
     ClusterMismatch,
@@ -82,8 +82,8 @@ async fn announce_removed(mesh: &Arc<IrohMeshManager>, local_node_id: &str, serv
     }
 }
 
-/// Tears down every member node of the deployment — this node directly, the
-/// others through `ServiceStopDistributed` — and reports one status per node.
+/// Tears down every member node of the deployment - this node directly, the
+/// others through `ServiceStopDistributed` - and reports one status per node.
 /// `hostname` is left empty: only the node answering the dashboard knows the
 /// names of its peers.
 pub async fn teardown_members(
@@ -191,13 +191,13 @@ pub async fn stop_held(
         ok: all_ok,
         members: statuses,
         message: (!all_ok)
-            .then(|| "teardown niekompletny — rekord zachowany, ponów STOP".to_string()),
+            .then(|| "teardown niekompletny - rekord zachowany, ponów STOP".to_string()),
     })
 }
 
 /// Remote nodes that may hold the record of `deployment_cluster_id`, most
 /// likely first: the coordinators member rows name, then every node carrying
-/// a member row — members deployed before the coordinator was recorded name
+/// a member row - members deployed before the coordinator was recorded name
 /// none, and such a deployment was normally started from one of its members.
 /// The local node is left out; the caller has already read its own database.
 pub fn coordinator_candidates(
@@ -340,7 +340,7 @@ mod tests {
     }
 
     /// A deployment coordinated by THIS node with a single member, also this
-    /// node, plus that member's service row — the shape a finished cluster
+    /// node, plus that member's service row - the shape a finished cluster
     /// deploy leaves behind. Returns the allocator holding the two leases.
     fn seed_held_deployment(db: &DbPool, serve_port: u16) -> Arc<PortAllocator> {
         let ports = Arc::new(

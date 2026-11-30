@@ -1,5 +1,5 @@
 // =============================================================================
-// File: examples/pipeline_bench.rs — AUTHORITATIVE end-to-end camera CV bench
+// File: examples/pipeline_bench.rs - AUTHORITATIVE end-to-end camera CV bench
 // =============================================================================
 //
 // Unlike `cam_scale.rs` (a micro-bench that REIMPLEMENTS the per-frame work by
@@ -20,7 +20,7 @@
 // only for isolated per-model micro-timing; use THIS bench for capacity.
 //
 // The pipeline is the seeded default "Analiza domyślna (ADR)" (detect +
-// nalepka-stan + plate-ocr + adr) — the ADR placard use case — resolved exactly
+// nalepka-stan + plate-ocr + adr) - the ADR placard use case - resolved exactly
 // as production does from the `camera_cv_pipelines` DB row via the cfg-check
 // tick. Cameras are real `fake_file` sessions decoding a looped synthetic clip;
 // the CODE PATH is what matters, not the pixels.
@@ -34,7 +34,7 @@
 // GPU dylib present, otherwise detection resolves to an error and throughput is
 // zero. Point `--video <path>` at real ADR footage for a representative
 // enrichment (cold-path) load; the default synthetic clip exercises every code
-// path but may yield few confident detections. All knobs are CLI flags — the
+// path but may yield few confident detections. All knobs are CLI flags - the
 // bench sets the process-wide vision settings itself (vision::settings::init)
 // and flips the fakefile/forced-detect bench hooks programmatically; there are
 // no environment variables.
@@ -161,7 +161,7 @@ fn parse_args() -> Args {
     a
 }
 
-/// First GPU index from the `--gpus` spec (default 0) — the card we sample
+/// First GPU index from the `--gpus` spec (default 0) - the card we sample
 /// with `nvidia-smi`. Mirrors `cam_scale`.
 fn gpu_index(gpus: &str) -> String {
     gpus.split([',', ' '])
@@ -250,9 +250,9 @@ fn embedded_service(id: i64, engine_id: &str, model_name: &str) -> ServiceInfo {
     }
 }
 
-/// Wires the real model router the way `Router::new` does — catalog + resolver +
+/// Wires the real model router the way `Router::new` does - catalog + resolver +
 /// executor over a live-handles cache holding the three embedded vision engines
-/// — and installs it into the always-on camera engine via `set_runtime_slot`.
+/// - and installs it into the always-on camera engine via `set_runtime_slot`.
 /// This is the exact construction production uses; only the network/health
 /// supervisor scaffolding is omitted (not needed to drive CV analysis).
 fn wire_executor(pool: &db::DbPool) -> anyhow::Result<()> {
@@ -271,7 +271,7 @@ fn wire_executor(pool: &db::DbPool) -> anyhow::Result<()> {
         live_handles.upsert_service_info(svc, None)?;
     }
     // Build the catalog snapshot from the registry (alias entries + service
-    // models) — same call the router/supervisor make.
+    // models) - same call the router/supervisor make.
     let catalog = Arc::new(CatalogProvider::new());
     catalog.rebuild(&registry, pool)?;
 
@@ -285,7 +285,7 @@ fn wire_executor(pool: &db::DbPool) -> anyhow::Result<()> {
     let executor = Arc::new(ModelRuntimeExecutor::new(
         catalog,
         resolver,
-        None, // no flow dispatcher — no camera is assigned an analysis flow
+        None, // no flow dispatcher - no camera is assigned an analysis flow
         local_inference,
         Arc::new(parking_lot::RwLock::new(None)), // stt_runtime
         Arc::new(parking_lot::RwLock::new(None)), // mesh_manager
@@ -324,7 +324,7 @@ fn ensure_sample_video(video: Option<&Path>) -> anyhow::Result<PathBuf> {
 
 /// Encodes a short 1280×720 test-pattern clip (motion JPEG in Matroska) with
 /// GStreamer so the bench needs no external ffmpeg. `decodebin` in the
-/// `fake_file` session loops it. Content is irrelevant — the decode → analysis
+/// `fake_file` session loops it. Content is irrelevant - the decode → analysis
 /// code path is what the bench exercises.
 fn generate_synthetic_clip(out: &Path) -> anyhow::Result<()> {
     ensure_gst_initialized().map_err(|e| anyhow::anyhow!("gst init: {e}"))?;
@@ -385,7 +385,7 @@ impl Metrics {
 
 /// Subscribes to one camera's detection bus and folds every publication into the
 /// shared metrics (only while a measurement window is open). Lives for the whole
-/// run — cameras are added cumulatively across ramp levels.
+/// run - cameras are added cumulatively across ramp levels.
 fn spawn_subscriber(camera_id: String, metrics: Arc<PlMutex<Metrics>>) {
     let mut rx = detection_bus::subscribe(&camera_id);
     tokio::spawn(async move {
@@ -443,7 +443,7 @@ async fn add_camera(
     )?;
     // Tolerate "already exists": the supervisor may have picked the camera up from
     // the DB insert (reconcile) before this explicit add, or it lingers from a prior
-    // run — either way the real camera + analysis are live, so reuse it.
+    // run - either way the real camera + analysis are live, so reuse it.
     if let Err(e) = add_fake_file_camera(camera_id, video, 30).await {
         if !e.to_string().contains("already exists") {
             return Err(e);
@@ -508,7 +508,7 @@ async fn main() -> anyhow::Result<()> {
 
     let cap = tentaflow_core::services::camera_ingest::MAX_CAMERAS_GLOBAL;
     println!(
-        "pipeline_bench (GPU {gpu}) — real engine end-to-end\n\
+        "pipeline_bench (GPU {gpu}) - real engine end-to-end\n\
          pipeline = seeded ADR (detect + nalepka-stan + plate-ocr + adr)\n\
          source   = {video}\n\
          analysis fps {} | budget {:.1} ms/frame | {} s/level | supervisor cap {}\n",
@@ -519,7 +519,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Warmup: register up to the LARGEST ramp level so every batch-size TRT engine
     // the ramp will hit (detect + cold classify/plate/adr) is built BEFORE any
-    // measurement — otherwise a level pays a multi-second engine build mid-window
+    // measurement - otherwise a level pays a multi-second engine build mid-window
     // (the symptom is 0/s then a burst, p99 in the tens of seconds). The warmup
     // cameras are then torn down and the ascending ramp re-adds FRESH cameras
     // against the now-warm engines (the process-wide model singletons keep their
@@ -559,7 +559,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Stage-1 gate: the NV12 device detect path MUST publish detections. Zero
     // means the raw-NV12 detect frame never reached `detect_batch_gpu` (or the
-    // GPU preprocess/forward failed) — fail loudly so the bench is a real gate.
+    // GPU preprocess/forward failed) - fail loudly so the bench is a real gate.
     if (args.nv12_detect || args.nv12) && warm_detect == 0 {
         anyhow::bail!(
             "NV12 detect gate FAILED: 0 detections via the GPU device path after {}s warmup \
@@ -587,7 +587,7 @@ async fn main() -> anyhow::Result<()> {
 
     for &n in &args.levels {
         if n > cap {
-            println!("{n:>5}  skipped — exceeds supervisor MAX_CAMERAS_GLOBAL ({cap})");
+            println!("{n:>5}  skipped - exceeds supervisor MAX_CAMERAS_GLOBAL ({cap})");
             continue;
         }
         // Ramp is monotonic (like cam_scale): only add the delta.
@@ -678,9 +678,9 @@ async fn main() -> anyhow::Result<()> {
     println!(
         "\nreal cameras/GPU (this build + models) = the LAST 'YES' row.\n\
          'enriched/s' = cold-path (state/plate/adr) completions; 0 means the source\n\
-         produced no confident ADR detections — point --video at real\n\
+         produced no confident ADR detections - point --video at real\n\
          ADR footage to load the enrichment path. This bench drives the REAL engine\n\
-         loop, detect-flush batching, executor and cold path — cam_scale does not."
+         loop, detect-flush batching, executor and cold path - cam_scale does not."
     );
 
     // Best-effort teardown so GStreamer sessions stop before the process exits.

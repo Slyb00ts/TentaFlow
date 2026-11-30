@@ -2,7 +2,7 @@
 # Plik: bench_gemm_fp8_wmma.mojo
 # Opis: Prototyp GEMM-u FP8 (e4m3) na jednostce macierzowej RDNA4 wobec kafla
 #       f16 o tej samej geometrii. Jednostka fp8 ma 378 TFLOPS wobec 179 f16, a
-#       fragment operandu jest CZTERY RAZY mniejszy (2 VGPR zamiast 8) — to
+#       fragment operandu jest CZTERY RAZY mniejszy (2 VGPR zamiast 8) - to
 #       drugie zdejmuje sciane rejestrow, o ktora rozbija sie kafel f16.
 # Przyklad: pixi run mojo run -I . bench-amd/bench_gemm_fp8_wmma.mojo
 # =============================================================================
@@ -43,7 +43,7 @@ def gemm_fp8_wmma_impl[
 ):
     """Y[t, r] = s_x[t] * s_w[r] * suma_k Xq[t,k] * Wq[r,k], oba operandy e4m3.
 
-    Skale sa PER WIERSZ i PER TOKEN, czyli stale wzdluz K — dzieki temu w petli
+    Skale sa PER WIERSZ i PER TOKEN, czyli stale wzdluz K - dzieki temu w petli
     wewnetrznej nie ma zadnego zrzucania akumulatora, inaczej niz przy formatach
     z blokowa skala co 32 kolumny.
 

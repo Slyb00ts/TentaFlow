@@ -1,10 +1,10 @@
 // =============================================================================
-// File: modules/org-structure/index.js — organization structure screen
+// File: modules/org-structure/index.js - organization structure screen
 //
 // One route (`#/org-structure`, deep-linkable as `?tab=list|visibility|history`)
 // over MessageBody::OrgStructureBody (binary protocol only, codec org* helpers).
 // Five tabs, in the order of the mockups: Drzewo, Lista i import, Widoczność,
-// Historia and Katalog ról — the last one is its own screen and the tab only
+// Historia and Katalog ról - the last one is its own screen and the tab only
 // navigates there, as the role catalog's own strip navigates back here.
 //
 // This is the foundation the tree, list/import, visibility and history work
@@ -13,7 +13,7 @@
 // Historia reads it as of a chosen day; Widoczność states the read rule.
 // Everyone in the organization may read; the server refuses writes without
 // `org.admin`, and `my_permissions` from the answer is what a later editing
-// surface will consult — nothing mutating is drawn from a guess.
+// surface will consult - nothing mutating is drawn from a guess.
 // tf-* components only; every visible string comes from i18n org_structure.*.
 // =============================================================================
 
@@ -159,7 +159,7 @@ function openPendingMenu(anchor) {
     return;
   }
   openActionMenu(anchor, state.pending.map((person) => ({
-    label: t('handover.pending_item', { name: person.displayName || '—', count: person.count }),
+    label: t('handover.pending_item', { name: person.displayName || '-', count: person.count }),
     icon: 'user',
     run: () => openHandover({ userId: person.userId, reason: 'departure' }),
   })), t('handover.pending_title'));

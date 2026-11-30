@@ -99,13 +99,13 @@ test('the portal cell names the address the kernel binds and the interface it ca
   const every = portalCellHtml(iscsiTarget({ portals: [{ interface: '', address: '0.0.0.0', port: 3260, transport: 'tcp' }] }));
   assert.match(every, /0\.0\.0\.0:3260/);
   assert.match(every, /0\.0\.0\.0\)/);
-  assert.equal(portalCellHtml(iscsiTarget({ portals: [] })), '—');
+  assert.equal(portalCellHtml(iscsiTarget({ portals: [] })), '-');
 });
 
 test('the source cell names the zvol, its size and whether it is thin', () => {
   assert.match(sourceCellHtml(iscsiTarget()), /zvol tank\/vm-store/);
   assert.match(sourceCellHtml(iscsiTarget()), /thin/);
-  assert.equal(sourceCellHtml(iscsiTarget({ luns: [] })), '—');
+  assert.equal(sourceCellHtml(iscsiTarget({ luns: [] })), '-');
 });
 
 test('an active target with no authentication carries the reason as a warning chip', () => {
@@ -113,7 +113,7 @@ test('an active target with no authentication carries the reason as a warning ch
   assert.ok(!clean.name.includes('status="warn"'), clean.name);
   const open = targetRow(iscsiTarget({
     auth: { method: 'none' },
-    stateDetail: 'no authentication — the IQN/NQN allowlist is a filter, not a login',
+    stateDetail: 'no authentication - the IQN/NQN allowlist is a filter, not a login',
   }));
   assert.match(open.name, /status="warn"/);
   assert.match(open.name, /filter, not a login/);
@@ -127,7 +127,7 @@ test('an active target with no authentication carries the reason as a warning ch
 // English; the row reads the reader's language and the English is only the
 // tooltip. A row stored before the codes shows its sentence as it came.
 test('a target\'s state detail is worded from its codes, the node\'s sentence only in the tooltip', () => {
-  const english = 'saved, but this node is not exporting it yet — the next reconcile applies it · no authentication — the IQN/NQN allowlist is a filter, not a login';
+  const english = 'saved, but this node is not exporting it yet - the next reconcile applies it · no authentication - the IQN/NQN allowlist is a filter, not a login';
   const pending = iscsiTarget({
     state: 'pending',
     auth: { method: 'none' },
@@ -135,7 +135,7 @@ test('a target\'s state detail is worded from its codes, the node\'s sentence on
     stateReasons: [{ code: 'target_not_exported', params: {} }, { code: 'target_no_auth', params: {} }],
   });
   const row = targetRow(pending).name;
-  assert.match(row, /Zapisany, ale węzeł jeszcze go nie eksportuje — zastosuje go następne uzgodnienie\. · Bez uwierzytelniania/);
+  assert.match(row, /Zapisany, ale węzeł jeszcze go nie eksportuje - zastosuje go następne uzgodnienie\. · Bez uwierzytelniania/);
   assert.match(row, new RegExp(`title="${english.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"`), 'the English is the sub-line tooltip');
   assert.equal((row.match(/filter, not a login/g) || []).length, 1, 'and never shown as text');
   // A code this build cannot word leaves the node's sentence on screen.
@@ -231,7 +231,7 @@ test('the detail window shows the allowlist, both warnings and the redacted conf
   assert.match(text, /surowy dysk/);
   // The ALUA/ANA group state is visible from the first version (R8).
   assert.match(win.querySelector('#nas-td-groups').textContent, /Active\/Optimized/);
-  // The preview is what the node writes — the REDACTION happens in Rust
+  // The preview is what the node writes - the REDACTION happens in Rust
   // (`block::render`, which has no mode that prints a secret), so what this
   // asserts is that the window shows the node's string unaltered and adds
   // nothing of its own. There is no redaction path in JS to exercise.
@@ -257,20 +257,20 @@ test('an nvmet node that cannot read debugfs says so instead of reporting zero a
   await flush();
   assert.match(win.textContent, /nie odczyta kontrolerów NVMe-oF/);
   // The count is a dash, never a 0 the node did not measure.
-  assert.equal(sessionsCountLabel(nvmetTarget()), '—');
+  assert.equal(sessionsCountLabel(nvmetTarget()), '-');
   screen.dispose();
 });
 
 test('an nvmet node that DID read debugfs lists the host NQNs and counts them', async () => {
   // OWNER DECISION (2026-09-04): where the kernel publishes its controllers,
   // the app reads them. `sessionsKnown` is what separates this from the test
-  // above — the same empty list means two different things.
+  // above - the same empty list means two different things.
   const target = nvmetTarget({ sessions: 1, sessionsKnown: true });
   const screen = fakeScreen({
     tentaNasTargetGetRequest: {
       target,
       // Measured on a node: nvmet publishes `host_traddr` next to `hostnqn`,
-      // so the session carries an address AND an identity — the detail shows
+      // so the session carries an address AND an identity - the detail shows
       // both, because only the first one is not client-declared.
       sessions: [{ client: '192.168.10.24', user: 'nqn.2014-08.org.nvmexpress:uuid:esx01', connectedAt: null, address: '192.168.10.24', state: 'ready' }],
       configPreview: '',
@@ -319,7 +319,7 @@ test('the detail allowlist warns about a host another NVMe-oF target already all
   assert.match(warning, /vm-a/);
   // WHICH sentence, not merely that one rendered. Both rows here authenticate
   // (`nvmetTarget` is `dhchap`), so the truthful sentence is the one about the
-  // keys having to match — and the test says so, rather than accepting any
+  // keys having to match - and the test says so, rather than accepting any
   // warning at all. The three cases where a DIFFERENT sentence is the true one
   // are the next test and the wizard's own.
   assert.match(warning, /Ustaw tutaj ten sam klucz/);
@@ -337,7 +337,7 @@ test('the detail allowlist warns about a host another NVMe-oF target already all
 });
 
 test('a malformed NQN is refused by the detail window instead of being sent', async () => {
-  // BOTH gates, on an nvmet target — the only save test there was used an
+  // BOTH gates, on an nvmet target - the only save test there was used an
   // iSCSI one, where the check is switched off by protocol, so neither gate
   // had ever run. The window NAMES a malformed NQN in an amber block; naming
   // it and then sending it anyway leaves the admin with a raw catalog string
@@ -384,14 +384,14 @@ test('a malformed NQN is refused by the detail window instead of being sent', as
 });
 
 test('an unauthenticated pair sharing a host is told there is nothing to collide over', async () => {
-  // The ordinary §6.1 topology — one LUN per target, two zvols to one VMware
-  // host — and the case every surface used to describe as a DH-HMAC-CHAP key
+  // The ordinary §6.1 topology - one LUN per target, two zvols to one VMware
+  // host - and the case every surface used to describe as a DH-HMAC-CHAP key
   // collision. There is no key on either side.
   const esx = 'nqn.2014-08.org.nvmexpress:uuid:1b4e28ba';
   const mine = nvmetTarget({ initiators: [], auth: { method: 'none' } });
   const other = nvmetTarget({ targetId: 't3', name: 'vm-a', initiators: [esx], auth: { method: 'none' } });
   // The window has no key field, so "set the same key here" can never be the
-  // right thing to print on it — that is MAJ-06, and it was printed for every
+  // right thing to print on it - that is MAJ-06, and it was printed for every
   // target regardless of method.
   const screen = fakeScreen({
     tentaNasTargetGetRequest: { target: mine, sessions: [], configPreview: '' },
@@ -414,7 +414,7 @@ test('an unauthenticated pair sharing a host is told there is nothing to collide
 test('an unauthenticated target sharing a host with an authenticated one is told the key stays', async () => {
   // The third of the four combinations, on the detail surface: our row has no
   // key, the neighbour does, and the object is one. Turning authentication off
-  // here does NOT take their key off it — the kernel keeps demanding it from
+  // here does NOT take their key off it - the kernel keeps demanding it from
   // this host, on this target too.
   const esx = 'nqn.2014-08.org.nvmexpress:uuid:1b4e28ba';
   const mine = nvmetTarget({ initiators: [], auth: { method: 'none' } });
@@ -437,7 +437,7 @@ test('an unauthenticated target sharing a host with an authenticated one is told
 
 test('editing from the detail window hands the wizard the whole node, not just this target', async () => {
   // `sharedHostTargets` excludes the target being edited, so the one-element
-  // list this path used to pass always filtered to empty — the shared-host
+  // list this path used to pass always filtered to empty - the shared-host
   // warning never rendered on the ordinary way to edit an existing target,
   // which is the only way to ADD an NQN to one.
   const esx = 'nqn.2014-08.org.nvmexpress:uuid:1b4e28ba';
@@ -468,7 +468,7 @@ test('an allowlist save is refused when the response carried no auth', async () 
   // between refusing and SILENTLY DOWNGRADING: `target_auth_columns` reads a
   // missing `auth` as "the admin chose no authentication" and wipes every
   // stored secret, so an allowlist edit would turn an authenticated target
-  // into an open one — with no prompt, no warning and a green job.
+  // into an open one - with no prompt, no warning and a green job.
   //
   // `to_protocol` always fills `auth` today, so this is a guard against a
   // future response shape. That is exactly why it needs a test: nothing else
@@ -507,17 +507,17 @@ test('an allowlist save is refused when the response carried no auth', async () 
 test('the shared nvmet factory gives every row an auth', () => {
   // The half a line-shaped scan cannot see. `nvmetTarget` is a multi-line
   // factory, so the fixture guard in `target-wizard.test.js` inspects none of
-  // it — that guard says so now, and this asserts the same property here, by
+  // it - that guard says so now, and this asserts the same property here, by
   // construction.
   //
   // The property: a row the server sent always carries `auth` (`to_protocol`
-  // fills it), so a fixture without one is not a smaller row — it is a
+  // fills it), so a fixture without one is not a smaller row - it is a
   // different one, and it is what pinned a false sentence for a whole round.
   const row = nvmetTarget();
   assert.ok(row.auth, 'the nvmet factory must produce a row with `auth`');
   assert.equal(typeof row.auth.method, 'string');
   assert.ok(nvmetTarget({ initiators: [] }).auth, 'and an override must not drop it');
-  assert.ok(iscsiTarget().auth, 'the iSCSI factory too — it is what nvmet builds on');
+  assert.ok(iscsiTarget().auth, 'the iSCSI factory too - it is what nvmet builds on');
 });
 
 test('no assertion in either block suite is satisfied by the string it denies', () => {
@@ -526,8 +526,8 @@ test('no assertion in either block suite is satisfied by the string it denies', 
   // passes for the wrong reason. Two shapes have actually bitten this project:
   //
   //   * `assert.ok(!text.includes(x))` where `x` is a prefix of a longer
-  //     string the page also renders — it can never fail;
-  //   * `assert.equal(f(a), f(b))` — a function compared with itself, true for
+  //     string the page also renders - it can never fail;
+  //   * `assert.equal(f(a), f(b))` - a function compared with itself, true for
   //     any implementation including one that returns '' for both.
   //
   // The second is checked here because it recurred twice after being named.
@@ -552,12 +552,12 @@ test('the session line, the protocol chip and the transport label say what they 
   // Three exports with no test call site at all. Two of them share a NAME with
   // a DIFFERENT function in another module of this same directory
   // (`shares.js` has its own `protocolChipHtml`, `format.js` its own
-  // `transportLabel` taking a boolean) — so an import fixed by autocomplete
+  // `transportLabel` taking a boolean) - so an import fixed by autocomplete
   // would compile, render, and be wrong.
   assert.match(sessionLine({ client: '192.168.10.24', user: 'nqn.x' }), /192\.168\.10\.24 · nqn\.x/);
-  // One identity, printed once — not "x · x".
+  // One identity, printed once - not "x · x".
   assert.equal(sessionLine({ client: 'iqn.a', user: 'iqn.a' }), 'iqn.a');
-  assert.equal(sessionLine({}), '—', 'a session the node could not name is a dash, not empty');
+  assert.equal(sessionLine({}), '-', 'a session the node could not name is a dash, not empty');
   assert.equal(sessionLine({ user: 'nqn.x' }), 'nqn.x');
 
   assert.match(protocolChipHtml('iscsi'), /iSCSI/);
@@ -679,7 +679,7 @@ test('every icon this module names exists in the application sprite', () => {
   // state, the wizard header, the iSCSI choice card and two window headers
   // all drew a blank box, which is the first thing an admin sees.
   //
-  // The mockups declare the symbols, so this is a contract, not a preference —
+  // The mockups declare the symbols, so this is a contract, not a preference -
   // and it is exactly the kind of cross-file gap no unit test of either file
   // alone can see.
   const sprite = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8');
@@ -689,15 +689,15 @@ test('every icon this module names exists in the application sprite', () => {
     const source = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8');
     // Interpolated icons count too. `icon="${t.enabled ? 'pause' : 'play'}"`
     // is how the pause button of EVERY row and of the detail footer picks its
-    // symbol, and the old regex — which required the whole attribute value to
-    // be a literal name — saw none of them. Third pattern: any quoted
+    // symbol, and the old regex - which required the whole attribute value to
+    // be a literal name - saw none of them. Third pattern: any quoted
     // lowercase word inside an `icon="${…}"` interpolation.
     const used = [...source.matchAll(/sprite\('([a-z0-9-]+)'\)|icon="([a-z0-9-]+)"/g)]
       .map((m) => m[1] || m[2]);
     for (const m of source.matchAll(/icon="\$\{([^}]*)\}"/g)) {
       for (const lit of m[1].matchAll(/'([a-z0-9-]+)'/g)) used.push(lit[1]);
     }
-    // `format.js` names no icon at all — it only re-exports `sprite` — so it
+    // `format.js` names no icon at all - it only re-exports `sprite` - so it
     // is allowed to contribute nothing. Every other file in the list draws,
     // and a scan that suddenly finds nothing there is a broken scan, not a
     // module that stopped using icons.
@@ -713,12 +713,12 @@ test('every icon this module names exists in the application sprite', () => {
 test('a session count nobody measured reads as a dash, and so does a missing field', () => {
   // The safe default is "unknown". A confident 0 in the delete dialog's blast
   // radius is the one number that costs a client its disk mid-write, and the
-  // node's own field is `#[serde(default)]` — so a response that carries
+  // node's own field is `#[serde(default)]` - so a response that carries
   // nothing must not print a number either.
   assert.equal(sessionsCountLabel({ sessions: 3, sessionsKnown: true }), '3');
   assert.equal(sessionsCountLabel({ sessions: 0, sessionsKnown: true }), '0');
-  assert.equal(sessionsCountLabel({ sessions: 0, sessionsKnown: false }), '—');
-  assert.equal(sessionsCountLabel({ sessions: 2 }), '—', 'a missing field is not a measurement');
+  assert.equal(sessionsCountLabel({ sessions: 0, sessionsKnown: false }), '-');
+  assert.equal(sessionsCountLabel({ sessions: 2 }), '-', 'a missing field is not a measurement');
   // Against the STRINGS, not against each other: comparing two calls of the
   // same function passes for any implementation, including one that returns
   // '' for both.
@@ -746,7 +746,7 @@ test('the allowlist parser drops blanks and duplicates, and the group states are
   // would report the most optimistic possible reading of a path whose real
   // state this build cannot name.
   assert.equal(groupStateLabel('zzz'), 'zzz');
-  assert.equal(groupStateLabel(''), '—');
+  assert.equal(groupStateLabel(''), '-');
 });
 
 // tf-table honours only its own breakpoint scale (480 640 720 900 1024 1180
@@ -923,7 +923,7 @@ test('the drift banner and the state line come and go with the data, the rest st
 });
 
 // Wave-6 critic MAJOR 2: an interface that is there with no address is not
-// "gone" — three heads for three states, and an older node's rows (no
+// "gone" - three heads for three states, and an older node's rows (no
 // `interface_state`) keep their two.
 test('the drift words tell an interface with no address from a missing one', () => {
   const drift = (params) => targetRow(iscsiTarget({
@@ -946,7 +946,7 @@ test('the drift words tell an interface with no address from a missing one', () 
 // whether anything listens there) and keeps the English as the tooltip; the
 // next poll patches the same paragraph.
 test('the drift banner words the portal drift from its codes, N19b', async () => {
-  const english = 'portal 10.10.0.99 is not on storage0 any more — storage0 now has 10.10.0.5, and the address moved to bond0';
+  const english = 'portal 10.10.0.99 is not on storage0 any more - storage0 now has 10.10.0.5, and the address moved to bond0';
   const moved = (inKernel) => iscsiTarget({
     state: 'error',
     portals: [{ interface: 'storage0', address: '10.10.0.99', port: 3260, transport: 'tcp' }],
@@ -964,7 +964,7 @@ test('the drift banner words the portal drift from its codes, N19b', async () =>
     const detail = win.querySelector('[data-part="drift-detail"] p') || win.querySelector('[data-part="drift-detail"]');
     const text = () => win.querySelector('[data-testid="portal-drift-banner"]').textContent;
     assert.match(text(), /Portal targetu nie jest już tam, gdzie go przypięto\. Adres 10\.10\.0\.99 należał do interfejsu storage0 \(który ma teraz 10\.10\.0\.5\)\./);
-    assert.match(text(), /Target nie jest w jądrze, więc pod tym adresem nic nie nasłuchuje — eksport nie jest osiągalny na bond0 i nie zostanie tam przepięty automatycznie\./);
+    assert.match(text(), /Target nie jest w jądrze, więc pod tym adresem nic nie nasłuchuje - eksport nie jest osiągalny na bond0 i nie zostanie tam przepięty automatycznie\./);
     assert.doesNotMatch(text(), /is not on storage0/);
     assert.ok(win.querySelector(`[title="${english}"]`), 'the English is the tooltip');
 
@@ -1068,8 +1068,8 @@ test('the poll stops once the detail is no longer on screen', async () => {
 });
 
 // MAJOR 27 front slice (owner decision, wave 7): the allowlist says whether
-// each host is connected, from the sessions the node already returns — and
-// "—" with the reason where the node could not measure sessions.
+// each host is connected, from the sessions the node already returns - and
+// "-" with the reason where the node could not measure sessions.
 test('the allowlist marks each host connected or not from the session list, and unknown sessions as a dash', () => {
   const known = { sessionsKnown: true };
   const sessions = [{ client: '10.10.0.21', user: 'nqn.2014-08.org.nvmexpress:uuid:host-a', connectedAt: null }];
@@ -1078,13 +1078,13 @@ test('the allowlist marks each host connected or not from the session list, and 
   // An iSCSI session carries the IQN as its client.
   assert.match(hostConnectionHtml(known, [{ client: 'iqn.1998-01.com.vmware:esx01', user: '' }], 'iqn.1998-01.com.vmware:esx01'), /Połączony/);
   const unknown = hostConnectionHtml({ sessionsKnown: false }, [], 'nqn.x');
-  assert.match(unknown, /^<span class="text-3" title="[^"]+">—<\/span>$/);
+  assert.match(unknown, /^<span class="text-3" title="[^"]+">-<\/span>$/);
   assert.ok(unknown.includes(sessionsEmptyText({ sessionsKnown: false }).replace(/"/g, '&quot;').slice(0, 20)));
   assert.doesNotMatch(unknown, /Niepołączony/, 'unmeasured is never "not connected"');
 });
 
 // Critic wave 7, R2-4: a host NQN built from a UUID is shown as n19 shows it
-// — the UUID cut in the middle — with the whole identity in the tooltip; an
+// - the UUID cut in the middle - with the whole identity in the tooltip; an
 // IQN or a named NQN is shown as it is.
 test('a UUID host NQN is shortened as n19 shows it, everything else is shown whole', async () => {
   const nqn = 'nqn.2014-08.org.nvmexpress:uuid:9f2c4b1e-0d3a-4c55-8e21-7c6d5b40a17b';
@@ -1151,7 +1151,7 @@ test('the iSCSI allowlist follows n19a: IQN, Opis, Stan and Ostatnie połączeni
     assert.equal(hosts.querySelector('tf-column[key="shown"]').getAttribute('label'), 'IQN initiatora');
     assert.equal(hosts.querySelector('tf-column[key="last"]').getAttribute('label'), 'Ostatnie połączenie');
     assert.equal(hosts.rows[0].description, 'Proxmox vmhost-01');
-    assert.match(hosts.rows[1].description, /—/);
+    assert.match(hosts.rows[1].description, /-/);
     // Connected now, last seen yesterday, never seen since recording began.
     assert.equal(hosts.rows[0].last, 'teraz');
     assert.match(hosts.rows[1].last, new RegExp(fmtDate('2026-09-25T18:00:00Z').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -1179,7 +1179,7 @@ test('the NVMe-oF allowlist follows n19b and says a removed host stays connected
   // The UUID is cut in the middle as n19 shows it.
   assert.match(hosts.rows[0].shown, /uuid:9f2c…a17b/);
   assert.match(win.querySelector('[data-testid="nvmet-remove-note"]').textContent, /nie rozłącza hosta, który jest już połączony/);
-  // The TCP listener and — its own row — the RDMA one; this answer is from
+  // The TCP listener and - its own row - the RDMA one; this answer is from
   // a node before the RDMA measurements, so RDMA reads "not measured".
   assert.equal(win.querySelector('[data-testid="portal_exposure"]').textContent, 'Brak nasłuchu');
   assert.equal(win.querySelector('[data-testid="portal_exposure_rdma"]').textContent, 'Nie zmierzono (RDMA)');
@@ -1235,7 +1235,7 @@ test('the last initiator can be saved away after a confirmation that the target 
   assert.equal(win.querySelector('[data-testid="allowlist-last-warning"]'), null);
   click(actionsOf(win.querySelector('#nas-td-hosts'), 0).querySelector('[data-act="remove-initiator"]'));
   await flush();
-  assert.match(win.querySelector('[data-testid="allowlist-last-warning"]').textContent, /target zostanie zamknięty — nikt się nie zaloguje/);
+  assert.match(win.querySelector('[data-testid="allowlist-last-warning"]').textContent, /target zostanie zamknięty - nikt się nie zaloguje/);
   // No: nothing is sent.
   click(win.querySelector('[data-act="save"]'));
   await flush();
@@ -1362,14 +1362,14 @@ test('Rozłącz on the only entry can revoke and says the target closes, and a t
   await flush();
   const table = win2.querySelector('#nas-td-sessions');
   assert.ok(actionsOf(table) === null, 'no Rozłącz without an allowlist');
-  assert.match(table.rows[0].address, /—/);
-  assert.match(table.rows[0].state, /—/);
+  assert.match(table.rows[0].address, /-/);
+  assert.match(table.rows[0].state, /-/);
   assert.match(win2.querySelector('[data-testid="reset-note"]').textContent, /wymaga listy dozwolonych/);
   open.dispose();
 });
 
-// Critic wave 12, MINOR 13: this test is about "Nasłuch" — it moves nothing
-// else — and says so; the duration has its own test below.
+// Critic wave 12, MINOR 13: this test is about "Nasłuch" - it moves nothing
+// else - and says so; the duration has its own test below.
 test('a poll that only moves Nasłuch patches its row in place, not the tables', async () => {
   const target = iscsiTarget({ initiators: [VMHOST1] });
   const first = { target, sessions: [liveSession(VMHOST1)], configPreview: '', listen: [{ address: '10.10.0.5', port: 3260, transport: 'tcp', state: 'listening' }] };
@@ -1386,7 +1386,7 @@ test('a poll that only moves Nasłuch patches its row in place, not the tables',
     assert.ok(win.querySelector('#nas-td-sessions') === sessions, 'the sessions table survives the poll');
     assert.ok(win.querySelector('#nas-td-hosts') === hosts, 'the allowlist table survives the poll');
     assert.ok(win.querySelector('[data-testid="portal_exposure"]') === exposure, 'the Nasłuch row is patched in place');
-    assert.equal(exposure.textContent, 'Port otwarty, target wyłączony — logowania odrzucane');
+    assert.equal(exposure.textContent, 'Port otwarty, target wyłączony - logowania odrzucane');
   } finally {
     screen.dispose();
   }
@@ -1435,7 +1435,7 @@ test('an allowlisted target offers «Otwórz dla wszystkich», an open one does 
     assert.equal(win.querySelector('[data-testid="open-blocked"]'), null);
     await runPoll(screen);
     assert.equal(win.querySelector('[data-testid="open-all"]'), null, 'nothing to open on an open target');
-    assert.equal(hosts.getAttribute('empty-message'), 'Pusta — łączy się każdy, kto dosięgnie portalu.');
+    assert.equal(hosts.getAttribute('empty-message'), 'Pusta - łączy się każdy, kto dosięgnie portalu.');
     assert.ok(win.querySelector('#nas-td-hosts') === hosts, 'patched, not rebuilt');
     await runPoll(screen);
     assert.ok(win.querySelector('[data-testid="open-all"]'), 'the way out of a blocked target');
@@ -1494,7 +1494,7 @@ test('«Otwórz dla wszystkich» is retype-gated, says who gets in, and sends th
   const bare = openTargetOpenDialog(fakeScreen({}), iscsiTarget({ auth: { method: 'none' }, initiators: [VMHOST1] }), null);
   await flush();
   assert.match(bare.textContent, /Lista dozwolonych \(1 wpis\)/, 'the Polish plural');
-  assert.match(bare.textContent, /dostanie surowy dysk — ten target nie ma uwierzytelnienia/);
+  assert.match(bare.textContent, /dostanie surowy dysk - ten target nie ma uwierzytelnienia/);
   assert.doesNotMatch(bare.textContent, /Uwierzytelnienie targetu nadal obowiązuje/);
   bare.remove();
 });
@@ -1507,24 +1507,24 @@ test('the Nasłuch words, the last-seen cell and the reset reasons are total fun
   assert.equal(listenText([{ state: 'rdma' }]), 'Nie zmierzono (RDMA)');
   // RDMA listeners 2026-09-27: the measured states, the device by kernel name.
   assert.equal(listenText([{ state: 'listening', transport: 'iser', rdmaDevices: ['rocep4s0'] }]), 'Nasłuch aktywny · urządzenie RDMA: rocep4s0');
-  assert.equal(listenText([{ state: 'target_disabled', transport: 'iser', rdmaDevices: ['rocep4s0'] }]), 'Port otwarty, target wyłączony — logowania odrzucane · urządzenie RDMA: rocep4s0');
+  assert.equal(listenText([{ state: 'target_disabled', transport: 'iser', rdmaDevices: ['rocep4s0'] }]), 'Port otwarty, target wyłączony - logowania odrzucane · urządzenie RDMA: rocep4s0');
   assert.match(listenText([{ state: 'listener_lost', transport: 'rdma', rdmaDevices: [] }]), /zatrzymaj i wznów target$/);
   assert.match(listenText([{ state: 'no_rdma_device', transport: 'rdma' }]), /jądro odrzuca nasłuch RDMA$/);
   assert.equal(listenText([{ state: 'brand-new', rdmaDevices: ['rocep4s0'] }]), 'Nie zmierzono', 'no device list after a state nobody worded');
   assert.equal(
     listenText([{ address: '10.10.0.5', port: 4420, transport: 'tcp', state: 'listening' }, { address: '10.10.0.5', port: 4420, transport: 'rdma', state: 'listening', rdmaDevices: ['mlx5_0'] }]),
-    '10.10.0.5:4420 (TCP) — Nasłuch aktywny; 10.10.0.5:4420 (RDMA) — Nasłuch aktywny · urządzenie RDMA: mlx5_0',
+    '10.10.0.5:4420 (TCP) - Nasłuch aktywny; 10.10.0.5:4420 (RDMA) - Nasłuch aktywny · urządzenie RDMA: mlx5_0',
   );
-  assert.match(lastSeenHtml(nvmetTarget(), [], [], '', 'x'), /—/, 'unmeasured sessions: a dash, not "brak zapisu"');
+  assert.match(lastSeenHtml(nvmetTarget(), [], [], '', 'x'), /-/, 'unmeasured sessions: a dash, not "brak zapisu"');
   assert.equal(resetUnavailableText(iscsiTarget()), '');
   assert.match(resetUnavailableText(iscsiTarget({ initiators: [] })), /listy dozwolonych/);
   assert.match(sessionStateHtml('FAILED'), /status="warn"/);
-  assert.match(sessionStateHtml(''), /—/);
+  assert.match(sessionStateHtml(''), /-/);
 });
 
 test('the RDMA listener is its own Nasłuch row, patched in place, and a session names its transport', async () => {
   const { sessionAddressHtml } = await import('./targets.js');
-  assert.equal(sessionAddressHtml({ address: '' }), '<span class="text-3">—</span>');
+  assert.equal(sessionAddressHtml({ address: '' }), '<span class="text-3">-</span>');
   assert.equal(sessionAddressHtml({ address: '10.10.0.21' }), '<span class="mono">10.10.0.21</span>', 'no transport from the node: none shown');
   // n19 shows a TCP session as its address only (critic RDMA r1, MINOR 4).
   assert.equal(sessionAddressHtml({ address: '10.10.0.21', transport: 'tcp' }), '<span class="mono">10.10.0.21</span>');
@@ -1548,7 +1548,7 @@ test('the RDMA listener is its own Nasłuch row, patched in place, and a session
     await runPoll(screen);
     const after = win.querySelector('[data-testid="portal_exposure_rdma"]');
     assert.ok(after === rdma, 'the RDMA row is patched in place, not rebuilt');
-    assert.match(after.textContent, /^Brak nasłuchu — konfiguracja jest w jądrze/);
+    assert.match(after.textContent, /^Brak nasłuchu - konfiguracja jest w jądrze/);
   } finally {
     screen.dispose();
   }
@@ -1565,7 +1565,7 @@ test('a lost RDMA listener is worded as the tick judged it, shared or not, and o
   });
   assert.equal(
     targetStateText(lost('false')),
-    'Nasłuch iSER (RDMA) na 10.10.0.5:3260 zniknął, choć konfiguracja jądra go wymaga — klienci nie połączą się przez RDMA. Wraca po ponownym utworzeniu portalu: zatrzymaj i wznów target.',
+    'Nasłuch iSER (RDMA) na 10.10.0.5:3260 zniknął, choć konfiguracja jądra go wymaga - klienci nie połączą się przez RDMA. Wraca po ponownym utworzeniu portalu: zatrzymaj i wznów target.',
   );
   // MINOR 3: a shared listener does not promise that one stop/resume fixes it.
   const shared = targetStateText(lost('true'));

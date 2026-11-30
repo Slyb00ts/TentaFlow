@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/envelope.rs — generic Envelope<P> with channel/flags/priority
+// File: protocol/envelope.rs - generic Envelope<P> with channel/flags/priority
 // Purpose: typed CBOR envelope per docs/ADDON_BINARY_PROTOCOL_v1.md §4.
 // Map encoding with integer keys 0..10, canonical (sorted by key).
 // =============================================================================
@@ -12,7 +12,7 @@ use super::ids::{SessionId, TraceId};
 pub const PROTOCOL_VERSION: u16 = 1;
 
 /// Newtype wrapping the wire protocol_version. Decoder enforces `== PROTOCOL_VERSION`
-/// (RFC says hard versioning, no forward/backward compat — §1 rule 11).
+/// (RFC says hard versioning, no forward/backward compat - §1 rule 11).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProtocolVersion(pub u16);
 
@@ -196,7 +196,7 @@ impl<'b, C> Decode<'b, C> for Flags {
 /// Generic envelope parameterised over the channel-specific payload type.
 ///
 /// Layout matches §4. Optional fields (`Option<T>`) are absent in the encoded
-/// CBOR map when None — CBOR `null` is NOT used. Integer key order (0..10) is
+/// CBOR map when None - CBOR `null` is NOT used. Integer key order (0..10) is
 /// canonical because all keys encode in a single byte (≤ 23) and bytewise
 /// lexicographic ordering matches numeric ordering.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]

@@ -36,7 +36,7 @@ cmake_minor_version() { cmake --version 2>/dev/null | sed -n '1s/.*version [0-9]
 
 # True (0) gdy zvec mozna zbudowac na Linuksie NATYWNIE (bez Dockera): potrzeba
 # gcc-11/g++-11 (RocksDB 8.1 nie kompiluje sie pod gcc>=13), ninja oraz cmake
-# w oknie [3.26, 4). Dolna granica jest rowniez twarda — zvec deklaruje
+# w oknie [3.26, 4). Dolna granica jest rowniez twarda - zvec deklaruje
 # `cmake_minimum_required(3.26)`, wiec cmake 3.22 z Ubuntu 22.04 przechodzil te
 # kontrole i wywracal caly build w polowie zamiast spasc na sciezke dockerowa.
 linux_native_zvec_ok() {
@@ -52,10 +52,10 @@ linux_native_zvec_ok() {
 # zvec submoduly (googletest/RocksDB/Arrow) wymagaja cmake<4 (CMake 4 usunal
 # kompatybilnosc z cmake_minimum_required<3.5, a wymuszenie starej polityki psuje
 # eksport include-dirs Arrow). Pinujemy cmake 3.x w lokalnym venv i wystawiamy go
-# na PATH (uzywane przez build macOS i iOS — oba sa Apple/Xcode).
+# na PATH (uzywane przez build macOS i iOS - oba sa Apple/Xcode).
 ensure_cmake_pin_on_path() {
   if ! command -v python3 >/dev/null 2>&1; then
-    echo "python3 nie znaleziony — wymagany do przypiecia cmake<4 (zainstaluj Xcode Command Line Tools)."
+    echo "python3 nie znaleziony - wymagany do przypiecia cmake<4 (zainstaluj Xcode Command Line Tools)."
     exit 1
   fi
   local pin="$SRC_DIR/.cmake-pin"
@@ -129,8 +129,8 @@ merge_static_archive() {
 }
 
 # Windows: the official prebuilt SDK of the same tag. Its zvec_c_api.dll links
-# the CRT statically, imports only system DLLs and exports only zvec_* — the
-# isolation the Linux build gets from its version script — so rebuilding
+# the CRT statically, imports only system DLLs and exports only zvec_* - the
+# isolation the Linux build gets from its version script - so rebuilding
 # RocksDB/Arrow/protobuf with MSVC here would only reproduce it slower.
 if [ "$PLATFORM" = "windows-x86_64" ]; then
   require_cmd curl unzip
@@ -172,7 +172,7 @@ fi
   # Inny ZVEC_REF niz obecny checkout zostawia nieśledzone pliki w katalogach
   # submodulow thirdparty/ pod wersjonowanymi sciezkami (np. CRoaring-2.0.4/
   # LICENSE), ktore blokuja checkout. `git clean` pomija granice zainicjalizowanych
-  # submodulow, wiec samo czyszczenie nie wystarcza — najpierw deinit (odrejestrowanie
+  # submodulow, wiec samo czyszczenie nie wystarcza - najpierw deinit (odrejestrowanie
   # + usuniecie ich working tree), potem clean, potem wymuszony checkout.
   if ! git checkout -f "$ZVEC_REF" 2>/dev/null; then
     git submodule deinit -f --all 2>/dev/null || true
@@ -182,7 +182,7 @@ fi
   git submodule update --init --recursive --depth 1 --force
   # zvec laplikuje patche na thirdparty (glog/arrow/antlr) przez apply_patch_once,
   # ktory pilnuje sie UNTRACKED markerem .<name>_patched. `git submodule update
-  # --force` cofa zaplatany kod do recorded commitu, ale marker zostaje — wiec przy
+  # --force` cofa zaplatany kod do recorded commitu, ale marker zostaje - wiec przy
   # kolejnym buildzie patch NIE jest nakladany, a CMake generate pada (np. glog
   # eksportuje glog-targets z gflags_nothreads_static obecnym w dwoch zestawach
   # eksportu). Czyscimy untracked w submodulach, by patche nalozyly sie od nowa na
@@ -194,12 +194,12 @@ apply_zvec_patches
 OUT_LIB_DIR="$SYS_CRATE/vendor/lib/$PLATFORM"
 # Zapewnij, ze katalogi docelowe naleza do biezacego usera. Jesli istnieja jako
 # root-owned (np. po wczesniejszym sudo-buildzie albo klonie repo jako root w
-# /opt), odzyskaj wlasnosc przez sudo chown — inaczej cp ponizej pada na
+# /opt), odzyskaj wlasnosc przez sudo chown - inaczej cp ponizej pada na
 # "Permission denied". Uniwersalnie, niezaleznie od sposobu sklonowania repo.
 for _dir in "$OUT_LIB_DIR" "$VENDOR_INCLUDE"; do
   if ! ( mkdir -p "$_dir" 2>/dev/null && [ -w "$_dir" ] ); then
     _owner="$(id -un):$(id -gn)"
-    echo ">>> $_dir nie jest zapisywalny (root-owned?) — odzyskuje wlasnosc dla $_owner (sudo moze poprosic o haslo)..." >&2
+    echo ">>> $_dir nie jest zapisywalny (root-owned?) - odzyskuje wlasnosc dla $_owner (sudo moze poprosic o haslo)..." >&2
     if command -v sudo >/dev/null 2>&1; then
       sudo mkdir -p "$_dir" || true
       sudo chown -R "$_owner" "$_dir" || true
@@ -213,17 +213,17 @@ done
 
 # Desktop builds link zvec's self-contained shared library (it bundles RocksDB/
 # Arrow/protobuf + a static libstdc++ and exports only the C API). Mobile builds
-# need a static archive instead — see the ios/android note below.
+# need a static archive instead - see the ios/android note below.
 
 case "$PLATFORM" in
   linux-x86_64|linux-aarch64)
     # The shared lib statically bundles protobuf/abseil/RocksDB/Arrow AND a
     # static libstdc++. Without hiding them, those symbols are exported with
     # global visibility and INTERPOSE the same symbols in any other library the
-    # host loads — notably the system onnxruntime used by the camera-CV engine,
+    # host loads - notably the system onnxruntime used by the camera-CV engine,
     # whose protobuf/libstdc++ then bind to zvec's incompatible copies and
     # segfault. Upstream's own version script (src/binding/c/exported_symbols.lds)
-    # keeps only the `zvec_*` C API global and localizes everything else — the
+    # keeps only the `zvec_*` C API global and localizes everything else - the
     # same isolation we apply to the whisper dylib. A second script of ours
     # cannot be added: GNU ld refuses to combine two anonymous version tags. The
     # isolation is therefore verified on the built library below, not re-declared.
@@ -235,7 +235,7 @@ case "$PLATFORM" in
           -DBUILD_PYTHON_BINDINGS=OFF -DBUILD_TOOLS=OFF -DBUILD_TESTING=OFF -DBUILD_C_BINDINGS=ON ..
         ninja zvec_c_api -j"$(nproc)" )
     else
-      echo "  Brak natywnego gcc-11/ninja/cmake<4 — buduje w Dockerze (Ubuntu 22.04/gcc-11)."
+      echo "  Brak natywnego gcc-11/ninja/cmake<4 - buduje w Dockerze (Ubuntu 22.04/gcc-11)."
       # Wybor wywolania dockera: jesli biezacy user nie ma dostepu do socketu
       # (nie nalezy do grupy 'docker' ALBO dodano go do niej, ale zmiana wejdzie
       # dopiero po re-loginie), spadnij na 'sudo docker'. Artefakty i tak sa
@@ -244,7 +244,7 @@ case "$PLATFORM" in
       DOCKER="docker"
       if ! docker info >/dev/null 2>&1; then
         if command -v sudo >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
-          echo "  (brak dostepu do socketu dockera dla biezacego usera — uzywam 'sudo docker';"
+          echo "  (brak dostepu do socketu dockera dla biezacego usera - uzywam 'sudo docker';"
           echo "   aby dzialac bez sudo: 'sudo usermod -aG docker \$USER' i przeloguj sie / 'newgrp docker')"
           DOCKER="sudo docker"
         else
@@ -296,10 +296,10 @@ case "$PLATFORM" in
     # Thrift z Arrow 21 uzywa SSLv3_method/ASN1_STRING_data, usunietych w OpenSSL 4;
     # generyczny /opt/homebrew/opt/openssl wskazuje juz na openssl@4, wiec pinujemy 3.
     openssl3_prefix="$(brew --prefix openssl@3 2>/dev/null || true)"
-    [[ -d "$openssl3_prefix" ]] || { echo "[zvec] brak openssl@3 — brew install openssl@3" >&2; exit 1; }
+    [[ -d "$openssl3_prefix" ]] || { echo "[zvec] brak openssl@3 - brew install openssl@3" >&2; exit 1; }
     export OPENSSL_ROOT_DIR="$openssl3_prefix"
     # Izolacja symboli: eksportuj WYŁĄCZNIE C API zvec (`_zvec_*`), schowaj
-    # zbundlowane protobuf/abseil/RocksDB. macOS ld64 nie używa version-scriptów —
+    # zbundlowane protobuf/abseil/RocksDB. macOS ld64 nie używa version-scriptów -
     # odpowiednikiem jest allowlista `-exported_symbols_list` (tylko wymienione
     # symbole są eksportowane). macOS two-level namespace i tak chroni przed
     # interpozycją, ale to domyka temat dwóch kopii protobuf „na zawsze".
@@ -315,10 +315,10 @@ case "$PLATFORM" in
   ios-arm64|ios-sim-arm64)
     # iOS jest celem cross-compile: appka nie moze wozic luznego .dylib, wiec
     # build.rs linkuje DWA statyczne archiwa (uklad "model B"):
-    #   * libzvec_c_api.a  — wlasny kod zvec (binding C + 4 wewnetrzne biblioteki
+    #   * libzvec_c_api.a  - wlasny kod zvec (binding C + 4 wewnetrzne biblioteki
     #     zvec (src/db) / zvec_core / zvec_ailego / zvec_turbo, ktore nosza rejestracje
     #     static-init indeksow/metryk). Linkowane przez whole-archive.
-    #   * libzvec_deps.a   — third-party (protobuf/Arrow/RocksDB/...). Zwykly link.
+    #   * libzvec_deps.a   - third-party (protobuf/Arrow/RocksDB/...). Zwykly link.
     # zvec na iOS buduje wszystkie biblioteki statycznie (_add_library: na IOS glowny
     # target tez jest STATIC), a archiwa laduja w build/lib. Scalamy je tu przez
     # `libtool -static` (Apple ar nie laczy wielu .a w jedno).
@@ -355,7 +355,7 @@ case "$PLATFORM" in
     echo "  [1/2] cross-build zvec ($PLATFORM, SDK $IOS_SDK)..."
     IOS_BUILD="$SRC_DIR/build_ios_${PLATFORM}"
     # Generator: Unix Makefiles, NIE Ninja. Na iOS zvec (_add_library) tworzy cel
-    # ${NAME} ORAZ ${NAME}_static — oba STATIC z tym samym OUTPUT_NAME, wiec oba pisza
+    # ${NAME} ORAZ ${NAME}_static - oba STATIC z tym samym OUTPUT_NAME, wiec oba pisza
     # lib${NAME}.a. Ninja odrzuca to przy generate ("multiple rules generate ..."),
     # a Makefiles to toleruje (tak buduje upstreamowy zvec/scripts/build_ios.sh).
     ( cd "$SRC_DIR" && rm -rf "build_ios_${PLATFORM}" && mkdir -p "build_ios_${PLATFORM}" && cd "build_ios_${PLATFORM}"
@@ -385,7 +385,7 @@ case "$PLATFORM" in
         fi
         OWN_LIBS+=("$a")
     done
-    # Obiekt bindingu C (cel zvec_c_api nie ma wariantu .a — bierzemy jego .o).
+    # Obiekt bindingu C (cel zvec_c_api nie ma wariantu .a - bierzemy jego .o).
     CAPI_OBJ="$(find "$IOS_BUILD" -path '*zvec_c_api*' -name 'c_api.cc.o' -type f | head -n1)"
     if [ -z "$CAPI_OBJ" ]; then
         echo "Nie znaleziono obiektu bindingu C (c_api.cc.o) w $IOS_BUILD"
@@ -393,7 +393,7 @@ case "$PLATFORM" in
     fi
 
     # Third-party (.a) = wszystko OPROCZ wewnetrznych libzvec_*.a; dedup po nazwie.
-    # (bash 3.2 na macOS nie ma tablic asocjacyjnych — dedup po liscie nazw.)
+    # (bash 3.2 na macOS nie ma tablic asocjacyjnych - dedup po liscie nazw.)
     DEP_LIBS=()
     seen_bases=""
     while IFS= read -r a; do
@@ -523,7 +523,7 @@ case "$PLATFORM" in
     ;;
 esac
 
-# Vendor the header (committed) — keep it in sync with the built lib.
+# Vendor the header (committed) - keep it in sync with the built lib.
 cp -f "$SRC_DIR/src/include/zvec/c_api.h" "$VENDOR_INCLUDE/c_api.h"
 
 echo ""

@@ -1,8 +1,8 @@
 // =============================================================================
-// Plik: services/camera_ingest/mjpeg.rs — konektor kamer MJPEG po HTTP
+// Plik: services/camera_ingest/mjpeg.rs - konektor kamer MJPEG po HTTP
 // Opis: Pipeline GStreamer dla kamer strumieniujących MJPEG przez HTTP
 //       (multipart/x-mixed-replace, np. Axis: http://IP/axis-cgi/mjpg/video.cgi).
-//       Pętlę sesji (reconnect/backoff/health) współdzieli z RTSP —
+//       Pętlę sesji (reconnect/backoff/health) współdzieli z RTSP -
 //       `run_rtsp_session` dobiera builder pipeline'u wg `vendor`.
 // =============================================================================
 //
@@ -12,21 +12,21 @@
 //   Gałąź A (analiza, zawsze obecna):
 //     tee ! queue ! jpegdec ! queue leaky=downstream max-size-buffers=5 !
 //       videoconvert ! video/x-raw,format=RGB ! appsink
-//   Gałąź B (podgląd MSE, dowieszana na żądanie — MSE wymaga H.264, więc
+//   Gałąź B (podgląd MSE, dowieszana na żądanie - MSE wymaga H.264, więc
 //   transkodujemy JPEG → H.264 na CPU):
 //     tee ! queue ! jpegdec ! queue leaky=downstream max-size-buffers=5 !
 //       videoconvert ! x264enc tune=zerolatency
 //       speed-preset=veryfast bitrate=4000 key-int-max=50 ! h264parse !
 //       mp4mux (fMP4) ! appsink
 //
-//   Kolejki leaky stoją ZA jpegdec (nie przed) — przy spiętrzeniu gubimy
+//   Kolejki leaky stoją ZA jpegdec (nie przed) - przy spiętrzeniu gubimy
 //   całe zdekodowane klatki, nigdy dane wejściowe dekodera.
 //
 // Gałąź A używa DOKŁADNIE tego samego kontraktu appsink (RGB24, LatestFrame,
-// pts_ns) co RTSP — `rtsp::build_appsink` instaluje wspólny callback, więc
+// pts_ns) co RTSP - `rtsp::build_appsink` instaluje wspólny callback, więc
 // FrameStorage / StreamingBus / detekcje działają bez zmian. Gałąź B reużywa
 // `rtsp::wire_mp4_appsink` i probe bazy PTS na wejściu gałęzi
-// (`install_branch_input_base_pts_probe` — oba warianty transkodują przez
+// (`install_branch_input_base_pts_probe` - oba warianty transkodują przez
 // x264enc, który przesuwa timestampy), więc kontrakt publishera fMP4
 // (init segment + fragmenty) jest identyczny.
 
@@ -46,7 +46,7 @@ use super::rtsp::{
 use super::session::CameraConfig;
 use super::stream_publisher::Mp4StreamPublisher;
 
-/// Walidacja URL-a MJPEG — akceptujemy wyłącznie http:// i https:// z
+/// Walidacja URL-a MJPEG - akceptujemy wyłącznie http:// i https:// z
 /// niepustym hostem. Resztę (ścieżka CGI, query) zostawiamy souphttpsrc.
 pub fn validate_mjpeg_url(url: &str) -> Result<()> {
     if url.is_empty() {
@@ -69,7 +69,7 @@ pub fn validate_mjpeg_url(url: &str) -> Result<()> {
 
 /// Odszyfrowuje blob poświadczeń kamery do pary `(user, password)` dla
 /// souphttpsrc (`user-id`/`user-pw`). Blob przechowuje plaintext w formie
-/// `user:pass` — tej samej, którą RTSP nakłada na URL. Hasło może zawierać
+/// `user:pass` - tej samej, którą RTSP nakłada na URL. Hasło może zawierać
 /// `:` (dzielimy na PIERWSZYM dwukropku). `None` gdy kamera nie ma
 /// poświadczeń. Plaintext żyje tylko na stosie tej funkcji i callera.
 pub(super) fn resolve_http_credentials(
@@ -90,7 +90,7 @@ pub(super) fn resolve_http_credentials(
 /// Buduje pipeline MJPEG. Zwraca te same uchwyty co builder RTSP
 /// (`pipeline` + `tee`), więc pętla sesji i attach/detach gałęzi B działają
 /// bez rozgałęzień poza wyborem buildera. `tee` niesie sparsowane ramki
-/// `image/jpeg` (po jpegparse) — każda ramka JPEG jest samodzielna
+/// `image/jpeg` (po jpegparse) - każda ramka JPEG jest samodzielna
 /// (keyframe), więc fan-out przed dekodem jest bezpieczny.
 pub(super) fn build_mjpeg_pipeline(
     camera_id: String,
@@ -103,18 +103,18 @@ pub(super) fn build_mjpeg_pipeline(
 ) -> Result<RtspPipelineHandles> {
     let pipeline = gst::Pipeline::new();
 
-    // Źródło HTTP. `is-live=true` — strumień na żywo (bez seek). `do-timestamp=true`
-    // — souphttpsrc stempluje KAŻDY bufor running-time'em zegara pipeline'u JUŻ na
+    // Źródło HTTP. `is-live=true` - strumień na żywo (bez seek). `do-timestamp=true`
+    // - souphttpsrc stempluje KAŻDY bufor running-time'em zegara pipeline'u JUŻ na
     // surowym strumieniu JPEG (przed multipartdemux/jpegparse). Bez tego surowe
     // bufory nie niosą PTS: `install_branch_input_base_pts_probe` stoi na wejściu
     // gałęzi B (przed jpegdec) i bez PTS nigdy nie ustala `mux_base_pts_ns` →
     // serwer wysyła `base_pts_ns=null` → overlay nie ma osi mediów i NIE rysuje
     // boxów. (Gałąź A miała PTS tylko dlatego, że jpegdec syntetyzuje je z
-    // framerate — niespójne i skaczące względem gałęzi B.) Z `do-timestamp` obie
+    // framerate - niespójne i skaczące względem gałęzi B.) Z `do-timestamp` obie
     // gałęzie dzielą jedną, monotoniczną oś czasu detekcji.
-    // `retries=0` — retry zarządzamy na poziomie sesji (ten sam
+    // `retries=0` - retry zarządzamy na poziomie sesji (ten sam
     // backoff co RTSP), wewnętrzny retry souphttpsrc tylko by go maskował.
-    // `ssl-strict=false` — kamery IP (Axis, Hikvision, Dahua) serwują MJPEG
+    // `ssl-strict=false` - kamery IP (Axis, Hikvision, Dahua) serwują MJPEG
     // po https z self-signed certem; domyślna walidacja zrywa strumień
     // ("streaming stopped, reason error (-5)") mimo że test połączenia
     // przechodzi. Ten sam udokumentowany trade-off co `tls-validation-flags=0`
@@ -148,16 +148,16 @@ pub(super) fn build_mjpeg_pipeline(
         .map_err(|e| CameraIngestError::PipelineBuild(format!("jpegparse: {e}")))?;
 
     // Fan-out JPEG między gałąź A (analiza) i dowieszaną gałąź B (fMP4).
-    // `allow-not-linked=true` toleruje okresy bez gałęzi B — jak w RTSP.
+    // `allow-not-linked=true` toleruje okresy bez gałęzi B - jak w RTSP.
     let tee = gst::ElementFactory::make("tee")
         .property("name", "mjpeg_tee")
         .property("allow-not-linked", true)
         .build()
         .map_err(|e| CameraIngestError::PipelineBuild(format!("tee: {e}")))?;
 
-    // Kolejka gałęzi A — odcina dekod od fan-outu. NIE-leaky: gubienie klatek
+    // Kolejka gałęzi A - odcina dekod od fan-outu. NIE-leaky: gubienie klatek
     // przy spiętrzeniu odbywa się dopiero ZA jpegdec (queue_dec niżej), gdzie
-    // bufor to pełna zdekodowana klatka — ta sama zasada co w RTSP.
+    // bufor to pełna zdekodowana klatka - ta sama zasada co w RTSP.
     let queue_a = gst::ElementFactory::make("queue")
         .property("name", "queue_branch_a")
         .property("max-size-buffers", 30u32)
@@ -167,7 +167,7 @@ pub(super) fn build_mjpeg_pipeline(
     let jpegdec = gst::ElementFactory::make("jpegdec")
         .build()
         .map_err(|e| CameraIngestError::PipelineBuild(format!("jpegdec: {e}")))?;
-    // Kolejka leaky ZA dekoderem — zrzuca najstarsze zdekodowane klatki gdy
+    // Kolejka leaky ZA dekoderem - zrzuca najstarsze zdekodowane klatki gdy
     // konsument nie nadąża (analiza i tak bierze tylko najnowszą klatkę).
     let queue_dec = build_raw_leaky_queue("queue_decoded_a")?;
     let convert = gst::ElementFactory::make("videoconvert")
@@ -180,12 +180,12 @@ pub(super) fn build_mjpeg_pipeline(
         .property("caps", &caps)
         .build()
         .map_err(|e| CameraIngestError::PipelineBuild(format!("capsfilter: {e}")))?;
-    // Wspólny appsink RTSP/MJPEG — ten sam callback ramki (LatestFrame,
+    // Wspólny appsink RTSP/MJPEG - ten sam callback ramki (LatestFrame,
     // pts_ns, FrameStorage, StreamingBus).
     let appsink = build_appsink(camera_id, mailbox.clone(), counters)?;
 
     // Opcjonalny tee GPU-resize ZA jpegdec (surowe wideo w pamięci hosta): jpegdec
-    // dekoduje na CPU (brak nvjpegdec), ale skalowanie 4K→560 nadal idzie na GPU —
+    // dekoduje na CPU (brak nvjpegdec), ale skalowanie 4K→560 nadal idzie na GPU -
     // zdejmuje ~4 ms resize'u z detektora. Gałąź crops zostaje bez zmian.
     let decode_tee = if gpu_resize {
         Some(build_decode_tee("tee_decode")?)
@@ -252,7 +252,7 @@ pub(super) fn build_mjpeg_pipeline(
     gst::Element::link_many([&queue_dec, &convert, &capsfilter, &appsink])
         .map_err(|e| CameraIngestError::PipelineBuild(format!("link_many tail: {e}")))?;
 
-    // multipartdemux tworzy pad per część multipart — kamera MJPEG serwuje
+    // multipartdemux tworzy pad per część multipart - kamera MJPEG serwuje
     // jeden strumień obrazów, więc linkujemy pierwszy pad z caps image/jpeg.
     // Kolejne pady (nietypowe serwery mieszające typy) ignorujemy z logiem.
     let parse_weak = jpegparse.downgrade();
@@ -275,7 +275,7 @@ pub(super) fn build_mjpeg_pipeline(
             if !is_jpeg {
                 tracing::warn!(
                     caps = %caps,
-                    "mjpeg: multipartdemux wyeksponował część inną niż image/jpeg — pomijam"
+                    "mjpeg: multipartdemux wyeksponował część inną niż image/jpeg - pomijam"
                 );
                 return;
             }
@@ -294,7 +294,7 @@ pub(super) fn build_mjpeg_pipeline(
         tee,
         decode_tee: None,
         decode_tee_is_cuda: false,
-        // No dynamically-built hardware branch on this path — nothing can fail
+        // No dynamically-built hardware branch on this path - nothing can fail
         // after PLAYING, so the session never has a definitive demote signal here.
         branch_build_error: Arc::new(Mutex::new(None)),
     })
@@ -303,11 +303,11 @@ pub(super) fn build_mjpeg_pipeline(
 /// Dowiesza gałąź B (fMP4/MSE) do działającego pipeline'u MJPEG. Przeglądarka
 /// (MSE) wymaga H.264, więc transkodujemy: jpegdec → videoconvert → x264enc.
 /// Kontrakt publishera (init segment, fragmenty, baza PTS) jest ten sam co w
-/// RTSP — reużywamy `wire_mp4_appsink`; bazę PTS zdejmuje
+/// RTSP - reużywamy `wire_mp4_appsink`; bazę PTS zdejmuje
 /// `install_branch_input_base_pts_probe` na wejściu gałęzi (oś detekcji),
 /// bo x264enc przesuwa timestampy za sobą o stały offset.
 /// Gałąź jest budowana od zera przy każdym attachu, więc x264enc zaczyna od
-/// klatki kluczowej — init segment MSE jest kompletny bez force-key-unit.
+/// klatki kluczowej - init segment MSE jest kompletny bez force-key-unit.
 /// `preview = true` to wariant kafelków Live view: dokładamy videoscale do
 /// 1280x720 i obniżamy bitrate do 1,5 Mbit/s, żeby nie saturować łącza WAN;
 /// pełna jakość (`false`) transkoduje w natywnej rozdzielczości przy 4 Mbit/s.
@@ -321,9 +321,9 @@ pub(super) fn attach_mp4_branch_mjpeg(
     source_fps: u32,
 ) -> std::result::Result<Mp4BranchState, String> {
     let name_suffix = if preview { "_preview" } else { "" };
-    // Kolejka gałęzi B — NIE-leaky przed dekoderem; gubienie przy spiętrzeniu
+    // Kolejka gałęzi B - NIE-leaky przed dekoderem; gubienie przy spiętrzeniu
     // dopiero ZA jpegdec (queue_dec niżej), na pełnych zdekodowanych klatkach.
-    // Drop klatki przed x264enc jest bezpieczny dla fMP4 — enkoder generuje
+    // Drop klatki przed x264enc jest bezpieczny dla fMP4 - enkoder generuje
     // spójny strumień z tego, co dostanie.
     let queue_b = gst::ElementFactory::make("queue")
         .property("name", format!("queue_branch_b{name_suffix}"))
@@ -338,7 +338,7 @@ pub(super) fn attach_mp4_branch_mjpeg(
     let convert = gst::ElementFactory::make("videoconvert")
         .build()
         .map_err(|e| format!("videoconvert build: {e}"))?;
-    // Wariant podglądu skaluje do 720p przed enkoderem — kafelki są małe,
+    // Wariant podglądu skaluje do 720p przed enkoderem - kafelki są małe,
     // pełna rozdzielczość marnowałaby pasmo i CPU enkodera.
     let scaler = if preview {
         let scale = gst::ElementFactory::make("videoscale")
@@ -356,9 +356,9 @@ pub(super) fn attach_mp4_branch_mjpeg(
     } else {
         None
     };
-    // Transkoder CPU: zerolatency (bez opóźnienia B-ramek — podgląd live),
+    // Transkoder CPU: zerolatency (bez opóźnienia B-ramek - podgląd live),
     // veryfast (niski koszt CPU), 4 Mbit/s (pełna jakość) albo 1,5 Mbit/s
-    // (podgląd 720p), keyframe co ~2 s (skalowane do fps źródła) — MSE
+    // (podgląd 720p), keyframe co ~2 s (skalowane do fps źródła) - MSE
     // potrzebuje regularnych punktów wejścia.
     let enc = gst::ElementFactory::make("x264enc")
         .property("bitrate", if preview { 1500u32 } else { 4000u32 })
@@ -367,7 +367,7 @@ pub(super) fn attach_mp4_branch_mjpeg(
         .map_err(|e| format!("x264enc build: {e}"))?;
     enc.set_property_from_str("tune", "zerolatency");
     enc.set_property_from_str("speed-preset", "veryfast");
-    // mp4mux wymaga AVC (NALU z prefiksem długości) — jak w gałęzi B RTSP.
+    // mp4mux wymaga AVC (NALU z prefiksem długości) - jak w gałęzi B RTSP.
     let parse = gst::ElementFactory::make("h264parse")
         .property_from_str("config-interval", "-1")
         .build()
@@ -408,7 +408,7 @@ pub(super) fn attach_mp4_branch_mjpeg(
 
     // Od tego miejsca elementy SĄ w pipeline, więc KAŻDA ścieżka błędu musi je
     // usunąć: część ma stałe nazwy, a `gst_bin_add` odrzuca element o nazwie już
-    // obecnej w binie — osierocona gałąź blokuje każdą kolejną próbę wpięcia na
+    // obecnej w binie - osierocona gałąź blokuje każdą kolejną próbę wpięcia na
     // `add_many`, trwale, aż do przebudowy pipeline'u. Kroki fallible mają więc
     // JEDNO wspólne sprzątanie, którego nie da się pominąć przy kolejnej edycji.
     let wired = (|| -> std::result::Result<gst::Pad, String> {
@@ -422,7 +422,7 @@ pub(super) fn attach_mp4_branch_mjpeg(
         // Ta sama semantyka resetu bazy PTS co w RTSP (rebuild gałęzi = nowa oś),
         // ale probe stoi na WEJŚCIU gałęzi (src pad queue_b za tee, przed jpegdec):
         // oba warianty MJPEG transkodują przez x264enc, który przesuwa timestampy
-        // o stały offset — baza zdjęta za enkoderem leżałaby w innej osi niż PTS
+        // o stały offset - baza zdjęta za enkoderem leżałaby w innej osi niż PTS
         // detekcji (Branch A) i overlay w trybie PTS nie rysowałby boxów.
         publisher.reset_base_pts_ns();
         install_branch_input_base_pts_probe(&queue_b, publisher);
@@ -446,10 +446,10 @@ pub(super) fn attach_mp4_branch_mjpeg(
 
     // Pad tee linkujemy DOPIERO po aktywacji całej gałęzi. Push tee w okno
     // między linkiem a aktywacją queue_b zwraca FLUSHING, a tee trwale
-    // oznacza taki pad jako usunięty i nigdy więcej do niego nie pcha —
+    // oznacza taki pad jako usunięty i nigdy więcej do niego nie pcha -
     // gałąź wygląda na wpiętą, ale mux nie dostaje ani bajta i init segment
     // nigdy nie powstaje.
-    // Gałąź jest już AKTYWNA w pipeline — przy błędzie tego kroku trzeba ją
+    // Gałąź jest już AKTYWNA w pipeline - przy błędzie tego kroku trzeba ją
     // rozebrać (Null + remove), inaczej kolejny attach wywali się na kolizji
     // stałych nazw elementów, a osierocone elementy dalej mieliłyby dane.
     let Some(tee_src_pad) = tee.request_pad_simple("src_%u") else {

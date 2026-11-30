@@ -1,7 +1,7 @@
-// ===== File: Host.cs — high-level wrappers over the "tentaflow" host functions =====
+// ===== File: Host.cs - high-level wrappers over the "tentaflow" host functions =====
 // Public addon-facing API: logging, storage, shared state, secrets, config,
 // HTTP, LLM, events, users, SQL, flows, services and tool registration.
-// JSON uses Utf8JsonWriter / JsonDocument only (no reflection — NativeAOT safe).
+// JSON uses Utf8JsonWriter / JsonDocument only (no reflection - NativeAOT safe).
 
 #nullable enable
 
@@ -137,7 +137,7 @@ public sealed class StateListResult
 {
     public List<StateEntryMeta> Entries { get; init; } = new();
 
-    /// <summary>Host clipped the result — narrow the prefix to page further.</summary>
+    /// <summary>Host clipped the result - narrow the prefix to page further.</summary>
     public bool Truncated { get; init; }
 }
 
@@ -483,7 +483,7 @@ public static class Llm
                 optBytes.Length == 0 ? 0 : (int)op, optBytes.Length);
         }
         // stream_start returns callback_id (> 0) or a NEGATED error code
-        // (-1 permission, -4/-11 quota) — never a positive AbiError.
+        // (-1 permission, -4/-11 quota) - never a positive AbiError.
         if (rc <= 0)
         {
             throw new HostCallException("llm_generate_stream_start", rc);
@@ -611,7 +611,7 @@ public sealed class LlmStream
         }
         _finished = true;
         int rc = HostImports.LlmGenerateStreamCancel(_callbackId);
-        // StreamNotFound just means the host already reaped it — not an error.
+        // StreamNotFound just means the host already reaped it - not an error.
         if (rc != 0 && rc != (int)AbiError.StreamNotFound)
         {
             throw new HostCallException("llm_generate_stream_cancel", rc);
@@ -620,7 +620,7 @@ public sealed class LlmStream
 
     // Wire: CBOR LlmStreamNextOutput {0: chunks, 1: finished, 2: finish_reason?,
     // 3: error?}. minicbor omits `None` Option fields, but a re-encoder may emit
-    // an explicit CBOR null — both mean "absent", so guard the Option fields.
+    // an explicit CBOR null - both mean "absent", so guard the Option fields.
     internal static LlmStreamBatch DecodeBatch(byte[] data)
     {
         var r = new Cbor.CborReader(data);
@@ -668,21 +668,21 @@ public sealed class LlmStream
 }
 
 // -----------------------------------------------------------------------------
-// Bus (M3b, PLAN §6.4) — batch publish + handle-based consume over TentaBus.
+// Bus (M3b, PLAN §6.4) - batch publish + handle-based consume over TentaBus.
 //
 // "nigdy per komunikat": `Bus.Publish` always takes a batch of records (up to
-// 1000 / 8 MiB per call — the host's `PayloadKind::BusBatch`); consuming is a
+// 1000 / 8 MiB per call - the host's `PayloadKind::BusBatch`); consuming is a
 // handle+batch pattern (open once via `Bus.ConsumeOpen`, drain repeated
 // `NextBatch` calls, `Commit`, `Close`), mirroring `LlmStream`'s shape.
 //
 // Requires the addon manifest to declare "bus.publish" (for `Bus.Publish`)
-// and/or "bus.subscribe" (for the consume quartet) — both fail-closed,
+// and/or "bus.subscribe" (for the consume quartet) - both fail-closed,
 // per-topic checks the host re-verifies on every `NextBatch` call, not just
 // at `ConsumeOpen`.
 // -----------------------------------------------------------------------------
 
 /// <summary>One record to publish via <see cref="Bus.Publish"/>. Header values
-/// are raw bytes — a caller that wants a text header value encodes it itself.</summary>
+/// are raw bytes - a caller that wants a text header value encodes it itself.</summary>
 public sealed class BusRecord
 {
     public byte[]? Key { get; init; }
@@ -690,7 +690,7 @@ public sealed class BusRecord
     public byte[] Payload { get; init; } = System.Array.Empty<byte>();
 }
 
-/// <summary>One record returned by <see cref="BusConsumer.NextBatch"/> — carries
+/// <summary>One record returned by <see cref="BusConsumer.NextBatch"/> - carries
 /// the delivery metadata (`Topic`/`Partition`/`Offset`) needed to build the
 /// offsets later passed to <see cref="BusConsumer.Commit"/>.</summary>
 public sealed class BusConsumedRecord
@@ -705,14 +705,14 @@ public sealed class BusConsumedRecord
 }
 
 /// <summary>Batch returned by <see cref="BusConsumer.NextBatch"/>. An empty
-/// `Records` list means the long-poll window elapsed with nothing new — a
+/// `Records` list means the long-poll window elapsed with nothing new - a
 /// normal, expected outcome, never an error; call `NextBatch` again.</summary>
 public sealed class BusConsumeBatch
 {
     public List<BusConsumedRecord> Records { get; init; } = new();
 }
 
-/// <summary>Full outcome of <see cref="Bus.PublishEx"/> — the fields of the
+/// <summary>Full outcome of <see cref="Bus.PublishEx"/> - the fields of the
 /// wire `BusPublishOutput` (SUM/tentabus/PLAN-F3.md §4.5), as a struct
 /// instead of the bare <c>uint</c> <see cref="Bus.Publish"/> returns, now
 /// that a batch can partially divert to `__dlq.&lt;topic&gt;` rather than
@@ -723,14 +723,14 @@ public sealed class BusPublishResult
     public uint Published { get; init; }
 
     /// <summary>Records diverted to `__dlq.&lt;topic&gt;` for failing schema
-    /// validation under `validation = dlq` — `0` for a topic with no bound
+    /// validation under `validation = dlq` - `0` for a topic with no bound
     /// schema, or `validation` other than `dlq`. `0` by default so an OLDER
     /// host that never sends key 1 decodes as "no schema enforcement ran".</summary>
     public uint SchemaRejected { get; init; }
 
     /// <summary>Records that failed schema validation under
     /// `validation = dlq` and whose quarantine copy could not be written:
-    /// neither published nor in the DLQ — lost. `0` from an older host that
+    /// neither published nor in the DLQ - lost. `0` from an older host that
     /// never sends key 2.</summary>
     public uint SchemaDropped { get; init; }
 }
@@ -745,7 +745,7 @@ public static class Bus
     /// appended.
     ///
     /// Does not surface <see cref="BusPublishResult.SchemaRejected"/>
-    /// (PLAN-F3 §4.5) — kept as a stable, narrow <c>uint</c> return for
+    /// (PLAN-F3 §4.5) - kept as a stable, narrow <c>uint</c> return for
     /// existing callers; use <see cref="PublishEx"/> for the full outcome
     /// including how many records a `dlq`-mode schema violation diverted.
     /// </summary>
@@ -774,7 +774,7 @@ public static class Bus
 
     // Wire: CBOR BusPublishInput {0: topic, 1: records, 2: create_if_missing?,
     // 3: instance_id?}. Keys 2 and 3 are each written only when the caller
-    // set them — `#[cbor(default)]` on the Rust side decodes their absence
+    // set them - `#[cbor(default)]` on the Rust side decodes their absence
     // as `None`, so an OLDER host that never learns about key 3 still
     // decodes keys 0-2 exactly as before. Split out from `PublishEx` (rather
     // than inlined) so a unit test can inspect the emitted map header/keys
@@ -825,7 +825,7 @@ public static class Bus
 
     // Wire: CBOR BusPublishOutput {0: published, 1: schema_rejected,
     // 2: schema_dropped}. Keys 1 and 2 may be absent from an older host.
-    // `schema_rejected` (key 1) is absent from a pre-F3 host's payload —
+    // `schema_rejected` (key 1) is absent from a pre-F3 host's payload -
     // defaults to 0 below, same as `#[cbor(default)]` on the Rust side.
     // An unrecognized key (future field) is skipped via `Value.Decode`,
     // same forward-compatible discipline as every other key already here.
@@ -868,7 +868,7 @@ public static class Bus
     /// Opens a consume handle for <paramref name="group"/> across
     /// <paramref name="topics"/>. <paramref name="commitMode"/>:
     /// `"auto_after_success"` (the default when null) | `"explicit"` |
-    /// `"at_most_once"` — same values the `bus_consume` flow node accepts.
+    /// `"at_most_once"` - same values the `bus_consume` flow node accepts.
     /// </summary>
     /// <param name="instanceId">TentaBus instance (`tentabus-&lt;8hex&gt;`)
     /// to open the consumer against (plan-app-platform §3.4). `null` = the
@@ -887,7 +887,7 @@ public static class Bus
 
     // Wire: CBOR BusConsumeOpenInput {0: topics, 1: group, 2: commit_mode?,
     // 3: instance_id?}. Same additive discipline as `EncodePublishInput`
-    // above — keys 2 and 3 are each written only when set. Split out (rather
+    // above - keys 2 and 3 are each written only when set. Split out (rather
     // than inlined in `ConsumeOpen`) so a unit test can inspect the emitted
     // map header/keys without a real host import behind `HostCalls.CallInOut`.
     internal static CborWriter EncodeConsumeOpenInput(IReadOnlyList<string> topics, string group, string? commitMode, string? instanceId)
@@ -941,7 +941,7 @@ public static class Bus
 /// <summary>
 /// Handle-based bus consumer over the CBOR batch ABI
 /// (`bus_consume_next/commit/close_v1`). The host force-closes an idle
-/// handle after 300 s of inactivity — call <see cref="Close"/> explicitly
+/// handle after 300 s of inactivity - call <see cref="Close"/> explicitly
 /// when done rather than relying on the reaper, which exists only to catch
 /// a crashed addon.
 /// </summary>
@@ -958,7 +958,7 @@ public sealed class BusConsumer
     /// <summary>
     /// Bounded-await poll for the next batch. `maxRecords` and `timeoutMs`
     /// are clamped by the host (1000 records, 5000 ms). The underlying
-    /// `fetch` is byte-bounded, not record-bounded — the returned count can
+    /// `fetch` is byte-bounded, not record-bounded - the returned count can
     /// run over or under `maxRecords`; never assume an exact match.
     /// </summary>
     public BusConsumeBatch NextBatch(uint maxRecords = 1000, uint timeoutMs = 1000)
@@ -992,7 +992,7 @@ public sealed class BusConsumer
             switch (k)
             {
                 case 0:
-                    r.ReadText(); // "batch" | "empty" — records.Count already distinguishes them
+                    r.ReadText(); // "batch" | "empty" - records.Count already distinguishes them
                     break;
                 case 1:
                     {
@@ -1069,7 +1069,7 @@ public sealed class BusConsumer
     /// <summary>
     /// Durably advances the committed offset for each `(topic, partition,
     /// offset)` triple. Required before <see cref="Close"/> under
-    /// `commit_mode = "explicit"` — an unfetched-past offset is silently
+    /// `commit_mode = "explicit"` - an unfetched-past offset is silently
     /// ignored, never rewound.
     /// </summary>
     public void Commit(IReadOnlyList<(string Topic, uint Partition, ulong Offset)> offsets)
@@ -1099,7 +1099,7 @@ public sealed class BusConsumer
     }
 
     /// <summary>Drops the consumer handle. Subsequent `NextBatch`/`Commit`
-    /// calls throw `NotFound`. Idempotent — a second `Close` is a no-op.</summary>
+    /// calls throw `NotFound`. Idempotent - a second `Close` is a no-op.</summary>
     public void Close()
     {
         if (_closed)
@@ -1150,7 +1150,7 @@ public sealed class SttResult
 
 public static class Stt
 {
-    /// <summary>25 MiB — mirrors the host PayloadKind::AudioInline ceiling.</summary>
+    /// <summary>25 MiB - mirrors the host PayloadKind::AudioInline ceiling.</summary>
     private const int MaxAudioBytes = 25 * 1024 * 1024;
 
     /// <summary>
@@ -1245,7 +1245,7 @@ public static class Stt
 
 public static class Documents
 {
-    /// <summary>256 KiB — matches the host document-store chunk size.</summary>
+    /// <summary>256 KiB - matches the host document-store chunk size.</summary>
     private const int ChunkBytes = 256 * 1024;
 
     /// <summary>
@@ -1663,7 +1663,7 @@ public static class Directory
 // -----------------------------------------------------------------------------
 
 /// <summary>
-/// One alias/model this addon MAY consume — the result of the access-grant
+/// One alias/model this addon MAY consume - the result of the access-grant
 /// system (its <c>[[uses_alias]]</c> declarations joined with the concrete
 /// target model, methods, strategy, visibility and grant status). Mirrors the
 /// host <c>AvailableAlias</c>.

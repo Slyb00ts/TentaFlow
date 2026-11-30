@@ -1,4 +1,4 @@
-// ===== File: model/loader.rs — wczytanie wag, paczki FP8, kalibracja =====
+// ===== File: model/loader.rs - wczytanie wag, paczki FP8, kalibracja =====
 use super::*;
 
 impl Model {
@@ -27,8 +27,8 @@ impl Model {
     /// Ładuje model rozłożony na `devices` jako podział tensor-parallel.
     ///
     /// KOLEJNOŚĆ JEST WYMUSZONA: rangi powstają PIERWSZE, a dostęp P2P otwiera
-    /// się dopiero nad ICH urządzeniami. Odwrotna kolejność — otwarcie kart
-    /// najpierw, a potem budowanie na nich modeli — dałaby na każdej karcie
+    /// się dopiero nad ICH urządzeniami. Odwrotna kolejność - otwarcie kart
+    /// najpierw, a potem budowanie na nich modeli - dałaby na każdej karcie
     /// drugi komplet pul pamięci i drugi zestaw artefaktów kerneli, a bufory,
     /// na których liczy redukcja, nie byłyby tymi, na których liczy ranga.
     pub fn load_tp(devices: &[Arc<dyn Device>], path: &Path, cfg: ModelConfig) -> Result<Self> {
@@ -68,7 +68,7 @@ impl Model {
         // partial in rank order. UVA + peer access make those addresses valid on
         // all cards, and the reduction kernel indexes the table, so the number
         // of ranks never enters the launch. The table is written ONCE, here, on
-        // the card that will read it — a reduction must not copy anything.
+        // the card that will read it - a reduction must not copy anything.
         let addresses = std::iter::once(&zero)
             .chain(ranks.iter())
             .map(|member| {
@@ -401,7 +401,7 @@ impl Model {
 
     /// Build the fp8 packs from the RESIDENT GGUF weights on the GPU (no disk
     /// re-read, no CPU dequant). Returns `Ok(false)` when any projection is
-    /// not Q4_K/Q6_K/Q8_0 — the caller falls back to the CPU rebuild.
+    /// not Q4_K/Q6_K/Q8_0 - the caller falls back to the CPU rebuild.
     pub fn build_fp8_gpu(&mut self) -> Result<bool> {
         let pack_full = |w: &DevWeight| -> Result<Option<Fp8Weight>> {
             let Some((buf, rows, cols, quant, output_scale)) = w.fp8_repack_source() else {

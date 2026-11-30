@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — Code Studio · Flow Builder — Code Harness (F01)</title>
+<title>TentaFlow - Code Studio · Flow Builder - Code Harness (F01)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=11">
 <link rel="stylesheet" href="shared/code-studio.css?v=11">
@@ -62,7 +62,7 @@
 </defs></svg><section class="screen">
   <div class="screen-header">
     <div class="num">F01</div>
-    <h2>Code Harness — agent decyduje</h2>
+    <h2>Code Harness - agent decyduje</h2>
     <div class="desc">Wariant domyślny, jak Claude Code: 9 bloków, a testy, commit i delegacja to wywołania w pętli.</div>
   </div>
 
@@ -131,7 +131,7 @@
                   <span class="mono">fs_read</span>, <span class="mono">fs_edit</span>,
                   <span class="mono">exec</span> (testy, build), <span class="mono">git_commit</span>,
                   <span class="mono">git_push</span>. Agenci przez
-                  <span class="mono">core.agent_spawn</span>: reviewer, tester, committer —
+                  <span class="mono">core.agent_spawn</span>: reviewer, tester, committer -
                   każdy ze swoim modelem i własną allowlistą.
                 </div>
                 <div class="text-3" style="font-size:11.5px;line-height:1.7;margin-top:8px">
@@ -141,17 +141,17 @@
 
                 <div class="fb-field-section">Bramki są w polityce (PEP)</div>
                 <div class="text-3" style="font-size:11.5px;line-height:1.7">
-                  <span class="mono">git_commit</span> — dozwolony dopiero, gdy istnieje
+                  <span class="mono">git_commit</span> - dozwolony dopiero, gdy istnieje
                   <b>zaakceptowany patch set</b>. Wywołanie bez niego pokazuje Ci diff do przeglądu
                   i czeka; commit i tak powstaje z zaakceptowanych blobów, więc nie da się
                   zacommitować czegoś innego niż to, co zatwierdziłeś.<br><br>
-                  <span class="mono">git_push</span> i <span class="mono">git_merge</span> —
+                  <span class="mono">git_push</span> i <span class="mono">git_merge</span> -
                   <b>zawsze pytają</b>, niezależnie od trybu autonomii. Tego nie da się wyłączyć.
                 </div>
 
                 <div class="fb-field-section">Kiedy agent to robi</div>
                 <div class="text-3" style="font-size:11.5px;line-height:1.7">
-                  Sam decyduje — z kontekstu rozmowy z Tobą. Napisałeś „popraw i wypchnij" → wywoła
+                  Sam decyduje - z kontekstu rozmowy z Tobą. Napisałeś „popraw i wypchnij" → wywoła
                   testy, potem commit, potem push. Napisałeś „zobacz tylko, co jest nie tak" →
                   nie dotknie gita. To jest zachowanie Claude Code i domyślny wariant tego flow.
                 </div>
@@ -167,7 +167,7 @@
 <section class="screen">
   <div class="screen-header">
     <div class="num">F01·b</div>
-    <h2>Code Harness — wymuszony łańcuch</h2>
+    <h2>Code Harness - wymuszony łańcuch</h2>
     <div class="desc">Ten sam harness z gwarancją: po agencie głównym ZAWSZE przegląd, testy i git.</div>
   </div>
   <div class="screen-frame">
@@ -191,7 +191,7 @@
       </aside>
       <main class="main">
         <div class="fb-shell"><div class="fb-topbar">
-            <input class="fb-flow-name" value="Code Harness — zespół QA">
+            <input class="fb-flow-name" value="Code Harness - zespół QA">
             <select class="fb-status-select"><option>aktywny</option></select>
             <div class="fb-topbar-separator"></div>
             <button class="btn btn-sm btn-ghost"><svg class="icon"><use href="#i-history"/></svg>Wersje</button>
@@ -230,7 +230,7 @@
               <div class="fb-config-body">
                 <div class="field"><label>Agent</label><input class="input" value="code-reviewer"></div>
                 <div class="field"><label>Tryb</label>
-                  <select class="select"><option>blokujący — czekaj na wynik</option><option>detach</option></select></div>
+                  <select class="select"><option>blokujący - czekaj na wynik</option><option>detach</option></select></div>
 
                 <div class="fb-field-section">Po co wymuszać agenta w grafie</div>
                 <div class="text-3" style="font-size:11.5px;line-height:1.7">
@@ -241,13 +241,13 @@
                 </div>
                 <div class="text-3" style="font-size:11.5px;line-height:1.7;margin-top:8px">
                   Cena jest realna: agent główny nie może już poprawić się przed pokazaniem wyniku,
-                  bo łańcuch rusza natychmiast po jego turze. Dlatego to wybór na poziomie flow —
+                  bo łańcuch rusza natychmiast po jego turze. Dlatego to wybór na poziomie flow -
                   jeden workspace może mieć wymuszony przegląd i testy, a inny zostawiać wszystko
                   agentowi.
                 </div>
                 <div class="text-3" style="font-size:11.5px;line-height:1.7;margin-top:8px">
                   Mieszanie jest normalne: <b>zawsze</b> testy i przegląd, ale git zostawiony
-                  agentowi — bo tylko on wie z rozmowy, czy w ogóle chciałeś cokolwiek wypychać.
+                  agentowi - bo tylko on wie z rozmowy, czy w ogóle chciałeś cokolwiek wypychać.
                 </div>
 </div>
             </div>

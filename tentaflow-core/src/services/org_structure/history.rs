@@ -1072,7 +1072,7 @@ pub fn unit_type_names(pool: &DbPool, org_id: &str) -> Result<HashMap<String, St
         .collect())
 }
 
-/// A snapshot of a PAST day shows who held what then — the position history
+/// A snapshot of a PAST day shows who held what then - the position history
 /// of every person (§6.3). For a viewer who may not see it, the people on it are
 /// replaced by "Osoba #n" (numbered in this answer only, so nothing links the
 /// same person across two answers), except the viewer's own seats; the

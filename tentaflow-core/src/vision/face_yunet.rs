@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/face_yunet.rs — YuNet face detector on ort (CUDA) for the privacy probe
+// File: vision/face_yunet.rs - YuNet face detector on ort (CUDA) for the privacy probe
 // =============================================================================
 //
 // YuNet (OpenCV zoo, MIT, `face_detection_yunet_2023mar.onnx`) finds faces the

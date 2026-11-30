@@ -1,4 +1,4 @@
-# ===== File: misc.mojo — embedding gather and f32-logit GEMV =====
+# ===== File: misc.mojo - embedding gather and f32-logit GEMV =====
 
 from std.gpu import block_dim, block_idx, thread_idx
 from src.reduce import block_reduce_sum

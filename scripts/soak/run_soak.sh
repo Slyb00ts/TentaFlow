@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================================
-# File: scripts/soak/run_soak.sh — orchestrate tentaflow soak test + metric sampling
+# File: scripts/soak/run_soak.sh - orchestrate tentaflow soak test + metric sampling
 # ============================================================================
 #
 # Usage:
@@ -13,9 +13,9 @@
 #   scripts/soak/run_soak.sh 0.05                 # ~3 min smoke
 #
 # Output layout:
-#   $OUTPUT_DIR/logs/tentaflow.log       — full stdout/stderr
-#   $OUTPUT_DIR/metrics/snapshot.csv     — sampled metrics (1-min cadence)
-#   $OUTPUT_DIR/summary.txt              — analyze.py result (post-run)
+#   $OUTPUT_DIR/logs/tentaflow.log       - full stdout/stderr
+#   $OUTPUT_DIR/metrics/snapshot.csv     - sampled metrics (1-min cadence)
+#   $OUTPUT_DIR/summary.txt              - analyze.py result (post-run)
 #
 # Acceptance targets (per tentavision-f1a §17.9 / M3.W14):
 #   - RSS growth < 5% / 24h
@@ -133,7 +133,7 @@ if [[ -x "${REPO_ROOT}/scripts/soak/analyze.py" ]]; then
     python3 "${REPO_ROOT}/scripts/soak/analyze.py" "${OUTPUT_DIR}" \
         | tee "${OUTPUT_DIR}/summary.txt"
 else
-    echo "analyze.py missing — raw CSV at ${CSV}"
+    echo "analyze.py missing - raw CSV at ${CSV}"
 fi
 
 echo

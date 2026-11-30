@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/recording/storage.rs — filesystem layout + hashing helpers
+// File: services/recording/storage.rs - filesystem layout + hashing helpers
 // =============================================================================
 //
 // All recordings live under `paths::recordings_dir()/<camera_id>/<kind>/`
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::error::{RecordingError, Result};
 
-/// Kind of a recording — drives subdirectory + file extension selection.
+/// Kind of a recording - drives subdirectory + file extension selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordingKind {
     Snapshot,
@@ -35,7 +35,7 @@ impl RecordingKind {
     }
 }
 
-/// Opaque reference into the recordings table — `snap_<uuid>` or `clip_<uuid>`.
+/// Opaque reference into the recordings table - `snap_<uuid>` or `clip_<uuid>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordingRef(pub String);
 
@@ -51,13 +51,13 @@ impl From<RecordingRef> for String {
     }
 }
 
-/// Katalog nagran — `paths::recordings_dir()` (respektuje `recordings_dir`
+/// Katalog nagran - `paths::recordings_dir()` (respektuje `recordings_dir`
 /// z Ustawien → Magazyn danych i wspolny `tentaflow_home()`).
 pub fn recording_base_dir() -> Result<PathBuf> {
     Ok(crate::paths::recordings_dir())
 }
 
-/// `<base>/<camera_id>/<snapshots|segments>` — caller must `create_dir_all`.
+/// `<base>/<camera_id>/<snapshots|segments>` - caller must `create_dir_all`.
 pub fn camera_subdir(base: &Path, camera_id: &str, kind: RecordingKind) -> PathBuf {
     base.join(camera_id).join(kind.subdir())
 }
@@ -107,7 +107,7 @@ pub async fn read_recording(file_path: &Path) -> Result<Vec<u8>> {
     Ok(tokio::fs::read(file_path).await?)
 }
 
-/// Idempotent removal — missing file is not an error.
+/// Idempotent removal - missing file is not an error.
 pub async fn purge_recording(file_path: &Path) -> Result<()> {
     match tokio::fs::remove_file(file_path).await {
         Ok(_) => Ok(()),
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn test_recording_base_dir_uses_home() {
         // Recordings are a `StorageCategory`, so the base dir is the
-        // installation's TentaFlow home plus that category's leaf — NOT a
+        // installation's TentaFlow home plus that category's leaf - NOT a
         // hard-coded `~/.tentaflow` (a source checkout resolves home to
         // `<repo>/.runtime`, and an admin can redirect the category outright).
         // The home is resolved from process-wide env, so this reads it under

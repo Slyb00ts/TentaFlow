@@ -10,7 +10,7 @@
 //       odswieza panel przez SlotContent / StatePatch. Sidebar i workspace to dwa
 //       osobne sloty (Split renderuje puste data-slot-id, tresc kazdego idzie
 //       osobnym SlotContent). Historia czatu zyje w KV (`chat_log:{collection_id}`),
-//       bo addon nie czyta stanu panelu hosta — dymki buduje z KV przy renderze.
+//       bo addon nie czyta stanu panelu hosta - dymki buduje z KV przy renderze.
 // =============================================================================
 
 use serde_json::{json, Value as JsonValue};
@@ -66,7 +66,7 @@ const SLOT_SIDEBAR: &str = "sidebar";
 const SLOT_WORKSPACE: &str = "workspace";
 pub const DEFAULT_TAB: &str = "chat";
 
-// Zakladki workspace (NavTabs). Kolekcje nie ma juz zakladki — ich role pelni sidebar.
+// Zakladki workspace (NavTabs). Kolekcje nie ma juz zakladki - ich role pelni sidebar.
 const TAB_DOCUMENTS: &str = "documents";
 const TAB_CHAT: &str = "chat";
 const TAB_GRAPH: &str = "graph";
@@ -106,7 +106,7 @@ static mut STATE_REVISION: u64 = 0;
 
 /// Tozsamosc uzytkownika biezacego wywolania (z request JSON `user_id`, ktore host
 /// nadaje per-call w `call_tool`). Instancja WASM jest pulowana per-(addon,user),
-/// ale KV hosta jest scope'owane TYLKO po addon_id — wiec bez tego pola wartosci
+/// ale KV hosta jest scope'owane TYLKO po addon_id - wiec bez tego pola wartosci
 /// pol formularza przeciekalyby miedzy userami/sesjami tej samej instancji. Trzymane
 /// jako String, bo `on_request` ustawia je na poczatku kazdego wywolania UI.
 static mut SESSION_USER_ID: Option<String> = None;
@@ -123,7 +123,7 @@ pub fn set_session_user(user_id: Option<&str>) {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
-    // Zapis przez surowy wskaznik (bez tworzenia &mut do static mut — unika UB i
+    // Zapis przez surowy wskaznik (bez tworzenia &mut do static mut - unika UB i
     // lintu static_mut_refs); WASM addon jest jednowatkowy w obrebie wywolania.
     unsafe {
         *std::ptr::addr_of_mut!(SESSION_USER_ID) = normalized;
@@ -149,7 +149,7 @@ fn session_key(field: &str) -> String {
 
 /// Reset stanu modulu na reopen panelu (host nadaje swiezy epoch, resetuje rewizje do 0).
 /// Best-effort GC kluczy pol sesji, ktora ta instancja obslugiwala ostatnio (stary
-/// `SESSION_USER_ID` + stary epoch), PRZED adopcja nowego epocha — zeby nie zostawic
+/// `SESSION_USER_ID` + stary epoch), PRZED adopcja nowego epocha - zeby nie zostawic
 /// osieroconych wpisow `f:{user}:{epoch}:{field}`. Backstop dla przypadkow, w ktorych
 /// instancja jest reuzyta dla innego usera bez reopen: tier `Ephemeral` (RAM-only,
 /// eksmitowany pod per-addon cap), wiec wpisy nie utrwalaja sie na dysku.
@@ -158,7 +158,7 @@ pub fn reset_for_open(epoch: u64) {
     set_panel_epoch(epoch);
 }
 
-/// Adoptuje nowy epoch panelu i zeruje licznik rewizji — bez GC (czysta mutacja
+/// Adoptuje nowy epoch panelu i zeruje licznik rewizji - bez GC (czysta mutacja
 /// statykow). Wydzielone z `reset_for_open`, by testy mogly ustawiac epoch bez
 /// wywolywania host-fn `state_delete` (niedostepnego poza wasm).
 fn set_panel_epoch(epoch: u64) {
@@ -174,9 +174,9 @@ fn set_panel_epoch(epoch: u64) {
 /// `session_key`, `set_kv`, `field_value` kluczowalyby pola pod zlym epoch, a emisja
 /// StatePatch/SlotContent szlaby z epoch, ktory host odrzuca jako stale.
 ///
-/// Gdy epoch akcji == biezacy: NO-OP — zachowujemy licznik rewizji tej sesji (host
+/// Gdy epoch akcji == biezacy: NO-OP - zachowujemy licznik rewizji tej sesji (host
 /// sledzi rewizje per-epoch; reset zlamalby base_revision kolejnych patchy). Gdy
-/// epoch akcji != biezacy: instancja zostala reuzyta dla innego panelu/karty — adoptujemy
+/// epoch akcji != biezacy: instancja zostala reuzyta dla innego panelu/karty - adoptujemy
 /// nowy epoch i zerujemy rewizje (host startuje licznik per-epoch od 0). Bez GC: to nie
 /// reopen, a samo przeklucze biezacego wywolania na poprawny epoch.
 pub fn adopt_action_epoch(epoch: u64) {
@@ -239,7 +239,7 @@ fn with_a11y_label(mut c: Component, label: &str) -> Component {
 }
 
 // =============================================================================
-// PanelShell — NavTabs (5 zakladek) + host slotu tresci
+// PanelShell - NavTabs (5 zakladek) + host slotu tresci
 // =============================================================================
 
 fn nav_tab(id: &str, label: &str) -> NavTab {
@@ -248,7 +248,7 @@ fn nav_tab(id: &str, label: &str) -> NavTab {
 
 /// Zakladka NavTabs z opcjonalnym zamkiem. Graf i Konflikty sa `locked` gdy warstwa
 /// grafu jest wylaczona (czysty RAG wektorowy nie ma grafu ani konfliktow do pokazania)
-/// — uzytkownik widzi, ze funkcja istnieje, ale jest niedostepna do czasu zalaczenia
+/// - uzytkownik widzi, ze funkcja istnieje, ale jest niedostepna do czasu zalaczenia
 /// grafu w zakladce Kolekcje.
 fn nav_tab_locked(id: &str, label: &str, locked: bool) -> NavTab {
     NavTab {
@@ -340,12 +340,12 @@ pub fn send_panel_shell() {
 
     send_ui(&UiPayload::PanelShell(shell));
 
-    // Split renderuje puste sloty — wypchnij tresc obu osobnym SlotContent.
+    // Split renderuje puste sloty - wypchnij tresc obu osobnym SlotContent.
     send_sidebar();
     send_workspace(&active_tab());
 }
 
-/// Stan poczatkowy panelu — wszystkie sciezki, ktorych dotykaja bind-y/tabele,
+/// Stan poczatkowy panelu - wszystkie sciezki, ktorych dotykaja bind-y/tabele,
 /// musza istniec od startu (inaczej tabele renderuja sie puste, a inputy bez wartosci).
 fn initial_state_entries() -> Vec<StateEntry> {
     let empty_arr = || CborValue::Array(vec![]);
@@ -441,7 +441,7 @@ fn active_tab() -> String {
 }
 
 // =============================================================================
-// SlotContent — sidebar + workspace (dwa osobne sloty Splitu)
+// SlotContent - sidebar + workspace (dwa osobne sloty Splitu)
 // =============================================================================
 
 /// Wypycha tresc sidebara (lista baz wiedzy). Overlay niesie pola sterowane bindami
@@ -492,7 +492,7 @@ pub fn send_workspace(tab: &str) {
     }));
 }
 
-/// Dane (wiersze tabel) ladowane razem z fragmentem workspace — tabele czytaja je
+/// Dane (wiersze tabel) ladowane razem z fragmentem workspace - tabele czytaja je
 /// ze sciezek stanu (rows_path), wiec overlay musi je dostarczyc przy renderze.
 fn workspace_data_overlay(tab: &str) -> Vec<StateEntry> {
     let collection = selected_collection();
@@ -547,7 +547,7 @@ fn workspace_field_overlay(tab: &str) -> Vec<StateEntry> {
 }
 
 // =============================================================================
-// Sidebar — lista baz wiedzy (klikalne karty)
+// Sidebar - lista baz wiedzy (klikalne karty)
 // =============================================================================
 
 /// Czy panel inline-create kolekcji jest otwarty (KV sesji "1"/"0").
@@ -565,7 +565,7 @@ fn sidebar_filter() -> String {
 }
 
 /// Widok sidebara: naglowek + przycisk "Nowa", wyszukiwarka, lista kart kolekcji.
-/// Karty buduje JAWNIE (Sidebar.items sa plaskie — nie obsluguja bogatych itemow).
+/// Karty buduje JAWNIE (Sidebar.items sa plaskie - nie obsluguja bogatych itemow).
 fn sidebar_view() -> Component {
     let title = heading("sb-title", "Bazy wiedzy");
     let mut new_btn = Button {
@@ -652,7 +652,7 @@ fn sidebar_view() -> Component {
             "sb-empty",
             IconName::Database,
             "Brak baz wiedzy",
-            Some("Utworz pierwsza baze przyciskiem „Nowa”."),
+            Some("Utwórz pierwszą bazę przyciskiem „Nowa”."),
             EmptyStateVariant::Compact,
             None,
         )
@@ -664,7 +664,7 @@ fn sidebar_view() -> Component {
             children: cards,
             sticky_header_slot: None,
             virtualize: false,
-            // gap:Sm wymusza display:flex z odstepem miedzy kartami — naprawia
+            // gap:Sm wymusza display:flex z odstepem miedzy kartami - naprawia
             // stykajace sie pionowo karty kolekcji (gola lista nie ma zadnego gapu).
             gap: Some(Spacing::Sm),
         }
@@ -676,7 +676,7 @@ fn sidebar_view() -> Component {
     if create_open() {
         children.push(sidebar_create_card());
     }
-    // Sidebar zwarty: gap:Sm (nie Md) — naglowek, search i lista trzymaja sie ciasno.
+    // Sidebar zwarty: gap:Sm (nie Md) - naglowek, search i lista trzymaja sie ciasno.
     sidebar_stack("tab-sidebar", children)
 }
 
@@ -717,7 +717,7 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
         icon: None,
         count: None,
         // Dot badge nie pokazuje liczby, ale renderer (data-stat-labels-renderer.js:495)
-        // wymaga `max > 0` dla KAZDEGO wariantu Badge — stad sentinel 99.
+        // wymaga `max > 0` dla KAZDEGO wariantu Badge - stad sentinel 99.
         max: 99,
         pulse: false,
     }
@@ -733,7 +733,7 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
     );
 
     // Aktywna karta: wypelnienie + akcent + lekki cien (wyrazny stan „selected").
-    // Nieaktywna: tlo `Muted` (8% jasnosci) zamiast `Subtle` (4%, karty znikaly) —
+    // Nieaktywna: tlo `Muted` (8% jasnosci) zamiast `Subtle` (4%, karty znikaly) -
     // powierzchnia musi byc wyczuwalna jako karta; hairline-ramka domyka ksztalt.
     let (variant, accent, shadow, border, background) = if active {
         (
@@ -756,7 +756,7 @@ fn collection_card(index: usize, c: &JsonValue, selected: &str, graph_on: bool) 
     };
     let mut card = Card {
         variant,
-        // padding:Sm zamiast Md — karta ~48-52px (gesta lista) zamiast 75px.
+        // padding:Sm zamiast Md - karta ~48-52px (gesta lista) zamiast 75px.
         padding: Spacing::Sm,
         gap: Spacing::Xs,
         radius: RadiusToken::Md,
@@ -788,7 +788,7 @@ fn sidebar_create_card() -> Component {
     let name = text_input("sb-new-name", SP_NEW_COLLECTION, "", "Nazwa nowej bazy");
     let create = action_button(
         "sb-create-ok",
-        "Utworz",
+        "Utwórz",
         "create-collection",
         ButtonVariant::Primary,
         Tone::Primary,
@@ -829,7 +829,7 @@ fn sidebar_create_card() -> Component {
 }
 
 // =============================================================================
-// Workspace — naglowek bazy + NavTabs + widok aktywnej zakladki
+// Workspace - naglowek bazy + NavTabs + widok aktywnej zakladki
 // =============================================================================
 
 /// Widok workspace. Bez wybranej bazy => EmptyState zachecajacy do wyboru/utworzenia.
@@ -843,13 +843,13 @@ fn workspace_view(tab: &str) -> Component {
             ButtonVariant::Primary,
             Tone::Primary,
         );
-        // Default (nie Illustrated) — mniej pustej przestrzeni, zwarty stos
+        // Default (nie Illustrated) - mniej pustej przestrzeni, zwarty stos
         // ikona+tytul+podtytul+CTA wysrodkowany przez sam komponent EmptyState.
         return empty_state(
             "ws-empty",
             IconName::Database,
-            "Wybierz baze wiedzy",
-            Some("Wybierz baze z listy po lewej albo utworz nowa, aby zaczac rozmowe."),
+            "Wybierz bazę wiedzy",
+            Some("Wybierz bazę z listy po lewej albo utwórz nową, aby zacząć rozmowę."),
             EmptyStateVariant::Default,
             Some(new_btn),
         );
@@ -910,7 +910,7 @@ fn workspace_header() -> Component {
 
     let delete = action_button(
         "ws-delete",
-        "Usun baze",
+        "Usuń bazę",
         "delete-collection",
         ButtonVariant::Ghost,
         Tone::Critical,
@@ -962,7 +962,7 @@ fn workspace_nav(_tab: &str) -> Component {
 }
 
 // =============================================================================
-// Czat — dymki z historii (KV) + pasek wejscia
+// Czat - dymki z historii (KV) + pasek wejscia
 // =============================================================================
 
 /// Widok czatu: przewijalna lista dymkow z historii KV + pinowany pasek wejscia.
@@ -988,7 +988,7 @@ fn chat_view() -> Component {
             "chat-empty",
             IconName::Chat,
             "Zadaj pierwsze pytanie",
-            Some("Np. „Podsumuj kluczowe wnioski z dokumentow w tej bazie.”"),
+            Some("Np. „Podsumuj kluczowe wnioski z dokumentów w tej bazie.”"),
             EmptyStateVariant::Default,
             None,
         )
@@ -1031,11 +1031,11 @@ fn chat_view() -> Component {
         set_field_handler(EventKind::Change, SP_CHAT_INPUT),
         set_field_handler(EventKind::Submit, SP_CHAT_INPUT),
     ]));
-    let input = with_a11y_label(input, "Tresc pytania");
+    let input = with_a11y_label(input, "Treść pytania");
 
     let send = action_button(
         "chat-send",
-        "Wyslij",
+        "Wyślij",
         "ask-question",
         ButtonVariant::Primary,
         Tone::Primary,
@@ -1115,7 +1115,7 @@ fn message_bubble(index: usize, role: &str, content: &str) -> Component {
             radius: RadiusToken::Lg,
             shadow: ShadowToken::None,
             border: BorderToken::None,
-            // Muted (8%) zamiast Subtle (4%) — dymek asystenta ma byc wyrazna
+            // Muted (8%) zamiast Subtle (4%) - dymek asystenta ma byc wyrazna
             // powierzchnia odrozniona od tla panelu, podobnie jak karty kolekcji.
             background: BackgroundToken::Muted,
             accent: None,
@@ -1130,7 +1130,7 @@ fn message_bubble(index: usize, role: &str, content: &str) -> Component {
             gap: Spacing::Sm,
             align: FlexAlign::Start,
             justify: FlexJustify::Start,
-            // Avatar staly, dymek rosnie — bez zawijania, by avatar nie odskakiwal pod tresc.
+            // Avatar staly, dymek rosnie - bez zawijania, by avatar nie odskakiwal pod tresc.
             children: vec![avatar, box_grow(&format!("msg-grow-{index}"), card)],
             wrap: Some(false),
         }
@@ -1139,7 +1139,7 @@ fn message_bubble(index: usize, role: &str, content: &str) -> Component {
     }
 }
 
-/// Markdown odpowiedzi asystenta (literal — tresc juz wbudowana w dymek z KV).
+/// Markdown odpowiedzi asystenta (literal - tresc juz wbudowana w dymek z KV).
 fn chat_markdown(id: &str, content: &str) -> Component {
     Markdown {
         content: lit(content),
@@ -1187,14 +1187,14 @@ fn bound_heading(id: &str, key: &str) -> Component {
     .expect("kodowanie Heading bound")
 }
 
-/// Cluster z trescia rozsunieta na krawedzie (space-between) — naglowki sidebara/workspace.
+/// Cluster z trescia rozsunieta na krawedzie (space-between) - naglowki sidebara/workspace.
 fn cluster_between(id: &str, children: Vec<Component>) -> Component {
     Cluster {
         gap: Spacing::Sm,
         align: FlexAlign::Center,
         justify: FlexJustify::SpaceBetween,
         children,
-        // Naglowki sidebara/workspace nie moga sie zawijac — tytul i akcje zostaja
+        // Naglowki sidebara/workspace nie moga sie zawijac - tytul i akcje zostaja
         // w jednym rzedzie nawet przy ciasnej szerokosci.
         wrap: Some(false),
     }
@@ -1216,7 +1216,7 @@ fn cluster_row_between(id: &str, children: Vec<Component>) -> Component {
     .expect("kodowanie Cluster row")
 }
 
-/// Box rosnacy (flex-grow) wokol dziecka — w wierszu „info ⟷ badge" pozwala kolumnie
+/// Box rosnacy (flex-grow) wokol dziecka - w wierszu „info ⟷ badge" pozwala kolumnie
 /// informacji zajac cala wolna szerokosc, a element po prawej zostaje staly.
 fn box_grow(id: &str, child: Component) -> Component {
     Box {
@@ -1307,7 +1307,7 @@ fn body_text(id: &str, content: BindRef) -> Component {
     .expect("kodowanie Text")
 }
 
-/// Pogrubiony tekst (np. nazwa kolekcji w karcie) — wyrazna hierarchia wzgledem
+/// Pogrubiony tekst (np. nazwa kolekcji w karcie) - wyrazna hierarchia wzgledem
 /// sekundarnego podpisu „N dok".
 fn strong_text(id: &str, content: &str) -> Component {
     Text {
@@ -1353,7 +1353,7 @@ fn stack(id: &str, children: Vec<Component>) -> Component {
     .expect("kodowanie Stack")
 }
 
-/// Zwarty stos sidebara: gap:Sm i padding:Sm — sidebar ma byc gesty (naglowek,
+/// Zwarty stos sidebara: gap:Sm i padding:Sm - sidebar ma byc gesty (naglowek,
 /// search, lista kart blisko siebie), inaczej niz luzny workspace (`stack` gap:Md).
 fn sidebar_stack(id: &str, children: Vec<Component>) -> Component {
     Stack {
@@ -1369,7 +1369,7 @@ fn sidebar_stack(id: &str, children: Vec<Component>) -> Component {
     .expect("kodowanie Stack sidebar")
 }
 
-/// Pionowy stos sekcji workspace bez wlasnego paddingu — sekcje (SectionCard) maja
+/// Pionowy stos sekcji workspace bez wlasnego paddingu - sekcje (SectionCard) maja
 /// juz swoj padding, wiec zewnetrzny stos daje tylko rytm `md` miedzy nimi.
 fn section_stack(id: &str, children: Vec<Component>) -> Component {
     Stack {
@@ -1521,7 +1521,7 @@ fn row_action(id: &str, label: &str, action_id: &str, tone: Tone) -> Component {
 }
 
 // =============================================================================
-// Zakladka — Dokumenty + status ingestu
+// Zakladka - Dokumenty + status ingestu
 // =============================================================================
 
 fn documents_tab() -> Component {
@@ -1556,7 +1556,7 @@ fn documents_tab() -> Component {
         upload_action_id: "ingest-uploaded".into(),
         label: Some(lit("Wgraj dokumenty (PDF / obrazy / xlsx / docx / tekst)")),
         hint: Some(lit(
-            "Po wgraniu uruchamiany jest pelny ingest (PDF / obrazy / xlsx / docx / tekst): parse -> chunk -> embedding.",
+            "Po wgraniu uruchamiany jest pełny ingest (PDF / obrazy / xlsx / docx / tekst): parse -> chunk -> embedding.",
         )),
     }
     .into_component("doc-upload")
@@ -1569,7 +1569,7 @@ fn documents_tab() -> Component {
 
     let refresh = action_button(
         "doc-refresh",
-        "Odswiez",
+        "Odśwież",
         "refresh-documents",
         ButtonVariant::Secondary,
         Tone::Neutral,
@@ -1620,7 +1620,7 @@ fn documents_tab() -> Component {
         ],
         vec![row_action(
             "doc-delete",
-            "Usun",
+            "Usuń",
             "delete-document",
             Tone::Critical,
         )],
@@ -1630,7 +1630,7 @@ fn documents_tab() -> Component {
     let ingest_section = section_card(
         "doc-ingest-section",
         "Wgraj dokumenty",
-        Some("Po wgraniu uruchamiany jest pelny ingest: parse -> chunk -> embedding."),
+        Some("Po wgraniu uruchamiany jest pełny ingest: parse -> chunk -> embedding."),
         vec![],
         vec![
             upload,
@@ -1652,7 +1652,7 @@ fn documents_tab() -> Component {
 }
 
 // =============================================================================
-// Zakladka — Graf (explorer)
+// Zakladka - Graf (explorer)
 // =============================================================================
 
 fn graph_tab() -> Component {
@@ -1678,7 +1678,7 @@ fn graph_tab() -> Component {
         vec![
             col(
                 "n-name",
-                "Sasiad",
+                "Sąsiad",
                 "name",
                 TableColumnWidth::Fr { value: 3 },
             ),
@@ -1692,7 +1692,7 @@ fn graph_tab() -> Component {
         ],
         vec![row_action(
             "n-open",
-            "Wejdz",
+            "Wejdź",
             "explore-neighbor",
             Tone::Primary,
         )],
@@ -1705,7 +1705,7 @@ fn graph_tab() -> Component {
         vec![
             col(
                 "f-src",
-                "Zrodlo",
+                "Źródło",
                 "source",
                 TableColumnWidth::Fr { value: 2 },
             ),
@@ -1736,7 +1736,7 @@ fn graph_tab() -> Component {
     let explore_section = section_card(
         "graph-explore-section",
         "Graf wiedzy",
-        Some("Eksploruj encje i ich powiazania w bazie."),
+        Some("Eksploruj encje i ich powiązania w bazie."),
         vec![],
         vec![
             explore_row,
@@ -1747,7 +1747,7 @@ fn graph_tab() -> Component {
 
     let neighbors_section = section_card(
         "graph-neighbors-section",
-        "Sasiedztwo",
+        "Sąsiedztwo",
         None,
         vec![],
         vec![neighbors],
@@ -1761,7 +1761,7 @@ fn graph_tab() -> Component {
 }
 
 // =============================================================================
-// Zakladka 5 — Konflikty (panel D7)
+// Zakladka 5 - Konflikty (panel D7)
 // =============================================================================
 
 fn conflicts_tab() -> Component {
@@ -1862,10 +1862,10 @@ fn conflicts_tab() -> Component {
             ),
         ],
         vec![
-            row_action("k-detail", "Szczegoly", "conflict-detail", Tone::Primary),
+            row_action("k-detail", "Szczegóły", "conflict-detail", Tone::Primary),
             row_action(
                 "k-approve",
-                "Zatwierdz (escalated)",
+                "Zatwierdź (escalated)",
                 "approve-escalated",
                 Tone::Success,
             ),
@@ -1889,7 +1889,7 @@ fn conflicts_tab() -> Component {
     let controls_section = section_card(
         "conf-controls-section",
         "Konflikty",
-        Some("Filtruj liste i recznie wyzwalaj agentow detekcji/adjudykacji."),
+        Some("Filtruj listę i ręcznie wyzwalaj agentów detekcji/adjudykacji."),
         vec![],
         vec![
             filter_row,
@@ -1900,14 +1900,14 @@ fn conflicts_tab() -> Component {
 
     let list_section = section_card(
         "conf-list-section",
-        "Lista konfliktow",
+        "Lista konfliktów",
         None,
         vec![],
         vec![tbl],
     );
     let detail_section = section_card(
         "conf-detail-section",
-        "Szczegoly konfliktu",
+        "Szczegóły konfliktu",
         None,
         vec![],
         vec![detail],
@@ -1920,11 +1920,11 @@ fn conflicts_tab() -> Component {
 }
 
 // =============================================================================
-// Ladowanie danych (wiersze tabel) — wolane przez read tooly z lib.rs
+// Ladowanie danych (wiersze tabel) - wolane przez read tooly z lib.rs
 // =============================================================================
 
 /// Wybor kolekcji/filtr trzymamy w KV scope'owanym na biezaca sesje panelu
-/// (`session_key`), by przetrwaly miedzy wywolaniami on_request — statyki WASM nie
+/// (`session_key`), by przetrwaly miedzy wywolaniami on_request - statyki WASM nie
 /// sa niezawodnie wspoldzielone miedzy wywolaniami modulu w runtime hosta. Klucz
 /// per-sesja => wybor jednego usera nie nadpisuje wyboru innego na tej instancji.
 fn selected_collection() -> String {
@@ -1937,7 +1937,7 @@ fn selected_collection() -> String {
 
 /// Czy warstwa grafu (MemGraphRAG) jest wlaczona dla tej instancji. Czyta TEN SAM
 /// instancyjny klucz KV, ktorego uzywa `lib.rs::graph_enabled()` (config instancji, nie
-/// pole sesji — wiec BEZ session_key). UI bramkuje nim widocznosc zakladek Graf/Konflikty
+/// pole sesji - wiec BEZ session_key). UI bramkuje nim widocznosc zakladek Graf/Konflikty
 /// i stan przelacznika; backend (`graph_enabled()`) pozostaje jedynym zrodlem prawdy dla
 /// logiki ingest/query/tools.
 fn ui_graph_enabled() -> bool {
@@ -2009,7 +2009,7 @@ fn collection_doc_count(id: &str) -> i64 {
 }
 
 // =============================================================================
-// Historia czatu w KV (`chat_log:{collection_id}`) — addon nie czyta stanu panelu,
+// Historia czatu w KV (`chat_log:{collection_id}`) - addon nie czyta stanu panelu,
 // wiec dymki buduje z KV. Wartosc to JSON array {id, role, content}.
 // =============================================================================
 
@@ -2066,7 +2066,7 @@ fn load_document_rows(collection_id: &str) -> CborValue {
                 "chunk_count": d.get("chunk_count").and_then(|v| v.as_i64()).unwrap_or(0),
                 "entity_count": d.get("entity_count").and_then(|v| v.as_i64()).unwrap_or(0),
                 "relation_count": d.get("relation_count").and_then(|v| v.as_i64()).unwrap_or(0),
-                "graph_flag": if partial { "czesciowy" } else { "pelny" },
+                "graph_flag": if partial { "częściowy" } else { "pełny" },
                 "status": d.get("status").and_then(|v| v.as_str()).unwrap_or(""),
             })
         })
@@ -2081,7 +2081,7 @@ fn load_ingest_summary(collection_id: &str) -> String {
         None => return "Brak danych statusu ingestu.".to_string(),
     };
     format!(
-        "Dokumenty: {} | gotowe: {} | w toku: {} | bledy: {} | graf czesciowy: {}",
+        "Dokumenty: {} | gotowe: {} | w toku: {} | błędy: {} | graf częściowy: {}",
         d.get("total").and_then(|v| v.as_i64()).unwrap_or(0),
         d.get("ingested").and_then(|v| v.as_i64()).unwrap_or(0),
         d.get("pending").and_then(|v| v.as_i64()).unwrap_or(0),
@@ -2138,7 +2138,7 @@ fn conflict_status_options() -> Vec<SelectOption> {
         opt("open", "Otwarte"),
         opt("resolving", "W trakcie"),
         opt("escalated", "Eskalowane"),
-        opt("resolved_auto", "Rozwiazane (auto)"),
+        opt("resolved_auto", "Rozwiązane (auto)"),
         opt("resolved_merge_pending", "Do scalenia"),
         opt("all", "Wszystkie"),
     ]
@@ -2156,13 +2156,13 @@ fn graph_enabled_options() -> Vec<SelectOption> {
         description: None,
     };
     vec![
-        opt("0", "Wylaczona (czysty RAG wektorowy)"),
-        opt("1", "Wlaczona (MemGraphRAG)"),
+        opt("0", "Wyłączona (czysty RAG wektorowy)"),
+        opt("1", "Włączona (MemGraphRAG)"),
     ]
 }
 
 // =============================================================================
-// Akcje UI — host wola "ui.main.<action>" -> tu -> read/write tool -> StatePatch
+// Akcje UI - host wola "ui.main.<action>" -> tu -> read/write tool -> StatePatch
 // =============================================================================
 
 pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
@@ -2227,7 +2227,7 @@ pub fn handle_ui_action(action_id: &str, params: &JsonValue) -> JsonValue {
 
 /// Akcja `set-graph-enabled`: utrwala config warstwy grafu (per-instancja) i
 /// przerenderowuje CALY shell, bo zmiana wlacza/wylacza zakladki Graf/Konflikty (locked).
-/// Wartosc "1"/"true" => on, reszta => off — `lib.rs::graph_enabled()` to JEDYNE zrodlo
+/// Wartosc "1"/"true" => on, reszta => off - `lib.rs::graph_enabled()` to JEDYNE zrodlo
 /// prawdy dla logiki; tu zapisujemy ten sam klucz instancyjny (Durable, NIE per-sesja:
 /// to ustawienie instancji, ma przetrwac restart i obowiazywac wszystkich userow panelu).
 fn action_set_graph_enabled(params: &JsonValue) -> JsonValue {
@@ -2254,7 +2254,7 @@ fn action_set_graph_enabled(params: &JsonValue) -> JsonValue {
 
 /// Zapis wartosci pola formularza do KV scope'owanego na biezaca sesje panelu
 /// (`f:{user}:{epoch}:{field}`). Ephemeral: wartosci pol to stan jednej sesji UI,
-/// nie ma sensu utrwalac ich na dysku ani dzielic miedzy sesjami — RAM-only znika
+/// nie ma sensu utrwalac ich na dysku ani dzielic miedzy sesjami - RAM-only znika
 /// z instancja i nie zostawia osieroconych wpisow po restarcie.
 fn set_kv(field: &str, value: &str) {
     let _ = crate::state_set(
@@ -2278,7 +2278,7 @@ fn field_value(field: &str) -> Option<String> {
 
 /// Akcja `set-field`: zapisuje wartosc pola (input/textarea/select) do KV pod
 /// kluczem `field` (z handler.params). Wartosc przychodzi w `value` (detail eventu
-/// `change`). Pusty `value` tez zapisujemy (czysci pole) — dzieki temu skasowanie
+/// `change`). Pusty `value` tez zapisujemy (czysci pole) - dzieki temu skasowanie
 /// tresci jest widoczne dla submita. NIE przerenderowuje panelu (bind reaktywny
 /// trzyma widok inputu; re-render zabilby focus przy kazdym keystroke/commit).
 fn action_set_field(params: &JsonValue) -> JsonValue {
@@ -2312,7 +2312,7 @@ fn parse_upload_detail(params: &JsonValue) -> Result<(String, String, String), S
         .get("doc_ref")
         .and_then(|v| v.as_str())
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Upload nie zwrocil referencji pliku (doc_ref).".to_string())?;
+        .ok_or_else(|| "Upload nie zwrócił referencji pliku (doc_ref).".to_string())?;
     let mime = params
         .get("mime")
         .and_then(|v| v.as_str())
@@ -2328,7 +2328,7 @@ fn parse_upload_detail(params: &JsonValue) -> Result<(String, String, String), S
 }
 
 /// Chirurgiczne odswiezenie widoku dokumentow (tabela + summary + licznik) przez
-/// StatePatch — BEZ re-pushu calego slotu workspace. `send_workspace` odbudowuje
+/// StatePatch - BEZ re-pushu calego slotu workspace. `send_workspace` odbudowuje
 /// caly fragment zakladki (upload + lista), co niszczy `tf-file-input` w trakcie
 /// uploadu i przerywa masowy upload (pliki po 2. gina po cichu). Tabela bind-uje sie
 /// do `SP_DOCUMENT_ROWS`, wiec patch tego pola odswieza WYLACZNIE liste; kontrolka
@@ -2352,7 +2352,7 @@ fn patch_documents_view(collection: &str) {
 fn action_ingest_uploaded(params: &JsonValue) -> JsonValue {
     let collection = selected_collection();
     if collection.is_empty() {
-        patch_status("Najpierw wybierz baze wiedzy w panelu po lewej.");
+        patch_status("Najpierw wybierz bazę wiedzy w panelu po lewej.");
         return json!({"ok": false, "error": "brak wybranej kolekcji"});
     }
     let (doc_ref, mime, filename) = match parse_upload_detail(params) {
@@ -2380,7 +2380,7 @@ fn action_ingest_uploaded(params: &JsonValue) -> JsonValue {
             .unwrap_or("");
         if status == "duplicate" {
             patch_status(&format!(
-                "Pominieto duplikat '{filename}' — ta sama tresc juz w bazie."
+                "Pominięto duplikat '{filename}' - ta sama treść już w bazie."
             ));
         } else {
             patch_status(&format!("Dodano '{filename}' do kolejki ingestu."));
@@ -2388,7 +2388,7 @@ fn action_ingest_uploaded(params: &JsonValue) -> JsonValue {
     } else {
         patch_status(&format!("Nie dodano '{filename}': {}", error_text(&res)));
     }
-    // Chirurgiczne odswiezenie listy (nowy dokument jako 'pending') — NIE wolno
+    // Chirurgiczne odswiezenie listy (nowy dokument jako 'pending') - NIE wolno
     // re-pushowac calej zakladki, bo zabija to file-input trwajacego uploadu.
     patch_documents_view(&collection);
     res
@@ -2400,13 +2400,13 @@ fn action_create_collection(_params: &JsonValue) -> JsonValue {
     let name = match field_value(SP_NEW_COLLECTION) {
         Some(n) => n,
         None => {
-            patch_status("Podaj nazwe kolekcji.");
+            patch_status("Podaj nazwę kolekcji.");
             return json!({"ok": false, "error": "brak nazwy"});
         }
     };
     let res = crate::handle_create_collection(&json!({ "name": name }));
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status(&format!("Utworzono baze '{name}'."));
+        patch_status(&format!("Utworzono bazę '{name}'."));
         // Zamknij inline-create i wyczysc pole nazwy; nowa kolekcja staje sie aktywna,
         // wiec ustaw wybor i otworz workspace na czacie.
         set_kv(SP_NEW_COLLECTION, "");
@@ -2435,8 +2435,8 @@ fn action_delete_collection(_params: &JsonValue) -> JsonValue {
     }
     let res = crate::handle_delete_collection(&json!({ "collection_id": id }));
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status("Usunieto baze wiedzy.");
-        // Wyczysc wybor — workspace wroci do EmptyState.
+        patch_status("Usunięto bazę wiedzy.");
+        // Wyczysc wybor - workspace wroci do EmptyState.
         set_kv(SP_SELECTED_COLLECTION, "");
         set_kv(SP_SELECTED_COLLECTION_NAME, "");
         set_kv(SP_WS_DOCCOUNT, "");
@@ -2481,7 +2481,7 @@ fn action_delete_document(params: &JsonValue) -> JsonValue {
     };
     let res = crate::handle_delete_document(&json!({ "document_id": id }));
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status("Usunieto dokument.");
+        patch_status("Usunięto dokument.");
         patch_documents_view(&selected_collection());
     } else {
         patch_status(&error_text(&res));
@@ -2500,7 +2500,7 @@ fn action_ask(_params: &JsonValue) -> JsonValue {
     };
     let collection = selected_collection();
     if collection.is_empty() {
-        patch_status("Wybierz baze wiedzy do pytania.");
+        patch_status("Wybierz bazę wiedzy do pytania.");
         return json!({"ok": false, "error": "brak kolekcji"});
     }
 
@@ -2518,11 +2518,11 @@ fn action_ask(_params: &JsonValue) -> JsonValue {
             .to_string()
     } else {
         // Blad zapisujemy jako dymek asystenta, zeby kontekst rozmowy byl spojny.
-        format!("Blad: {}", error_text(&res))
+        format!("Błąd: {}", error_text(&res))
     };
     append_chat_message(&collection, "assistant", &answer);
     patch_status("Gotowe.");
-    // Przebuduj workspace na czacie — dymki czyta z KV historii.
+    // Przebuduj workspace na czacie - dymki czyta z KV historii.
     send_workspace(TAB_CHAT);
     res
 }
@@ -2532,14 +2532,14 @@ fn action_explore_graph(params: &JsonValue, from_neighbor: bool) -> JsonValue {
     let req = if from_neighbor {
         match row_key(params, "key").or_else(|| row_key(params, "id")) {
             Some(node_id) => json!({ "node_id": node_id }),
-            None => return json!({"ok": false, "error": "brak node_id sasiada"}),
+            None => return json!({"ok": false, "error": "brak node_id sąsiada"}),
         }
     } else {
         // Zapytanie tekstowe czytane z KV (zapisane przez `set-field` on-change).
         match field_value(SP_GRAPH_QUERY) {
             Some(q) => json!({ "entity_query": q }),
             None => {
-                patch_status("Wpisz nazwe encji.");
+                patch_status("Wpisz nazwę encji.");
                 return json!({"ok": false, "error": "brak zapytania"});
             }
         }
@@ -2601,7 +2601,7 @@ fn action_explore_graph(params: &JsonValue, from_neighbor: bool) -> JsonValue {
     patch_set(SP_NEIGHBOR_ROWS, rows_to_cbor(neighbor_rows));
     patch_set(SP_FACT_ROWS, rows_to_cbor(fact_rows));
     patch_status(&format!(
-        "{} sasiadow, {} faktow.",
+        "{} sąsiadów, {} faktów.",
         neighbors.len(),
         facts.len()
     ));
@@ -2623,7 +2623,7 @@ fn action_conflict_detail(params: &JsonValue) -> JsonValue {
         SP_CONFLICT_DETAIL,
         CborValue::Text(format_conflict_detail(&d)),
     );
-    patch_status("Wczytano szczegoly konfliktu.");
+    patch_status("Wczytano szczegóły konfliktu.");
     res
 }
 
@@ -2639,7 +2639,7 @@ fn action_approve_escalated(params: &JsonValue) -> JsonValue {
     let data = detail.get("data").cloned().unwrap_or(json!({}));
     let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("");
     if status != "escalated" {
-        patch_status("Zatwierdzic mozna tylko konflikt eskalowany.");
+        patch_status("Zatwierdzić można tylko konflikt eskalowany.");
         return json!({"ok": false, "error": "konflikt nie jest eskalowany"});
     }
     let conflict_id = data.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -2655,8 +2655,8 @@ fn action_approve_escalated(params: &JsonValue) -> JsonValue {
     let winner = match winner {
         Some(w) => w,
         None => {
-            patch_status("Brak aktywnego faktu do uznania za zwyciezce.");
-            return json!({"ok": false, "error": "brak zwyciezcy"});
+            patch_status("Brak aktywnego faktu do uznania za zwycięzcę.");
+            return json!({"ok": false, "error": "brak zwycięzcy"});
         }
     };
     let res = crate::handle_resolve_escalated(&json!({
@@ -2665,7 +2665,7 @@ fn action_approve_escalated(params: &JsonValue) -> JsonValue {
         "winner_fact_key": winner,
     }));
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
-        patch_status("Konflikt rozstrzygniety (keep_winner).");
+        patch_status("Konflikt rozstrzygnięty (keep_winner).");
         send_workspace(TAB_CONFLICTS);
     } else {
         patch_status(&error_text(&res));
@@ -2721,7 +2721,7 @@ fn collection_name(id: &str) -> Option<String> {
 fn error_text(res: &JsonValue) -> String {
     res.get("error")
         .and_then(|e| e.as_str())
-        .unwrap_or("Nieznany blad")
+        .unwrap_or("Nieznany błąd")
         .to_string()
 }
 
@@ -2768,7 +2768,7 @@ fn format_conflict_detail(d: &JsonValue) -> String {
             if let Some(ev) = m.get("evidence").and_then(|e| e.as_array()) {
                 for e in ev.iter().take(2) {
                     let passage = e.get("passage").and_then(|v| v.as_str()).unwrap_or("");
-                    out.push_str(&format!("     dowod: {}\n", truncate_chars(passage, 160)));
+                    out.push_str(&format!("     dowód: {}\n", truncate_chars(passage, 160)));
                 }
             }
         }
@@ -2782,7 +2782,7 @@ fn patch_status(text: &str) {
 }
 
 /// Pojedynczy StatePatch ustawiajacy jedna sciezke. Rewizje advance'ujemy tylko gdy
-/// host zaakceptowal patch (jak sdk-showcase) — inaczej liczniki rozjechalyby sie.
+/// host zaakceptowal patch (jak sdk-showcase) - inaczej liczniki rozjechalyby sie.
 fn patch_set(key: &str, value: CborValue) {
     send_state_patch(vec![PatchOp {
         path: state_path(key),
@@ -2827,7 +2827,7 @@ mod tests {
 
     #[test]
     fn truncate_chars_respects_utf8_boundaries() {
-        // Liczymy ZNAKI (nie bajty) — bez przeciecia wielobajtowego znaku.
+        // Liczymy ZNAKI (nie bajty) - bez przeciecia wielobajtowego znaku.
         let s = "ąęółść-dlugi-tekst";
         let t = truncate_chars(s, 4);
         assert_eq!(t.chars().count(), 4);
@@ -2847,7 +2847,7 @@ mod tests {
             assert!(is_known_field(f), "pole {f} powinno byc dozwolone");
         }
         // Klucze stanu NIE bedace polami formularza (np. wybrana kolekcja, doc-count) sa
-        // odrzucane — set-field nie moze pisac dowolnego klucza KV.
+        // odrzucane - set-field nie moze pisac dowolnego klucza KV.
         assert!(!is_known_field(SP_SELECTED_COLLECTION));
         assert!(!is_known_field(SP_WS_DOCCOUNT));
         assert!(!is_known_field("dowolny_inny_klucz"));
@@ -2925,7 +2925,7 @@ mod tests {
     #[test]
     fn error_text_extracts_message_with_fallback() {
         assert_eq!(error_text(&json!({"error": "boom"})), "boom");
-        assert_eq!(error_text(&json!({"ok": false})), "Nieznany blad");
+        assert_eq!(error_text(&json!({"ok": false})), "Nieznany błąd");
     }
 
     #[test]
@@ -2936,12 +2936,12 @@ mod tests {
         set_panel_epoch(1);
         set_session_user(Some("user-A"));
         let a1 = session_key(SP_NEW_COLLECTION);
-        // User B, ten sam epoch 1 — INNY klucz (izolacja userow).
+        // User B, ten sam epoch 1 - INNY klucz (izolacja userow).
         set_session_user(Some("user-B"));
         let b1 = session_key(SP_NEW_COLLECTION);
         assert_ne!(a1, b1, "rozni userzy nie moga dzielic klucza pola");
 
-        // Ten sam user, INNY epoch (np. druga karta / reopen) — INNY klucz.
+        // Ten sam user, INNY epoch (np. druga karta / reopen) - INNY klucz.
         set_session_user(Some("user-A"));
         set_panel_epoch(2);
         let a2 = session_key(SP_NEW_COLLECTION);

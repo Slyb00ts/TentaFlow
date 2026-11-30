@@ -27,7 +27,7 @@ pub fn flow_outcome_to_chat_response(
     };
     let finish_reason = outcome.finish_reason.as_openai_str().map(|s| s.to_string());
     // The LLM adapter records tool calls on the assistant message it appends
-    // to conversation context — the last assistant message is the response
+    // to conversation context - the last assistant message is the response
     // this outcome represents.
     let tool_calls = outcome
         .final_envelope

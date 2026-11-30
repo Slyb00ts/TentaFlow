@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — Code Studio · Git i scalanie (K03)</title>
+<title>TentaFlow - Code Studio · Git i scalanie (K03)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=11">
 <link rel="stylesheet" href="shared/code-studio.css?v=11">
@@ -79,7 +79,7 @@
 </defs></svg><section class="screen">
   <div class="screen-header">
     <div class="num">K03</div>
-    <h2>Git — scalanie przez worktree integracyjny</h2>
+    <h2>Git - scalanie przez worktree integracyjny</h2>
     <div class="desc">Gałąź docelowa jest ruszana dopiero na końcu, atomowo i po Twojej zgodzie.</div>
   </div>
 
@@ -161,7 +161,7 @@
                   <div class="cs-dock-title">Przebieg</div>
 <div class="mstep done">
                     <span class="mstep-col"><span class="num">1</span><span class="rail"></span></span>
-                    <span><h4>Worktree integracyjny</h4><p>Utworzony jako odłączony na <span class='mono'>7b31d20</span> — na tej samej wartości, którą później sprawdzi <span class='mono'>update-ref</span>. Gałąź docelowa nie została ruszona.</p></span>
+                    <span><h4>Worktree integracyjny</h4><p>Utworzony jako odłączony na <span class='mono'>7b31d20</span> - na tej samej wartości, którą później sprawdzi <span class='mono'>update-ref</span>. Gałąź docelowa nie została ruszona.</p></span>
                   </div><div class="mstep done">
                     <span class="mstep-col"><span class="num">2</span><span class="rail"></span></span>
                     <span><h4>Scalenie</h4><p>Bez konfliktów. Wynik zapisany pod prywatnym refem <span class='mono'>refs/code-studio/integration/op-8c11</span>, żeby przeżył restart.</p></span>
@@ -173,10 +173,10 @@
                     <span><h4>Przegląd agenta</h4><p>code-reviewer bez uwag. Zmiany po scaleniu identyczne z tym, co zaakceptowałeś w patch secie.</p></span>
                   </div><div class="mstep now">
                     <span class="mstep-col"><span class="num">5</span><span class="rail"></span></span>
-                    <span><h4>Twoja akceptacja</h4><p>Ostatni krok przed dotknięciem <span class='mono'>main</span>. Tego pytania nie da się wyłączyć — <span class='mono'>git_merge</span> jest zawsze interaktywne.</p></span>
+                    <span><h4>Twoja akceptacja</h4><p>Ostatni krok przed dotknięciem <span class='mono'>main</span>. Tego pytania nie da się wyłączyć - <span class='mono'>git_merge</span> jest zawsze interaktywne.</p></span>
                   </div><div class="mstep wait">
                     <span class="mstep-col"><span class="num">6</span></span>
-                    <span><h4>Aktualizacja gałęzi docelowej</h4><p><span class='mono'>update-ref refs/heads/main &lt;merge&gt; 7b31d20</span> — atomowo, z oczekiwaną poprzednią wartością. Gdyby ktoś ruszył main w międzyczasie, próba zostanie unieważniona w całości.</p></span>
+                    <span><h4>Aktualizacja gałęzi docelowej</h4><p><span class='mono'>update-ref refs/heads/main &lt;merge&gt; 7b31d20</span> - atomowo, z oczekiwaną poprzednią wartością. Gdyby ktoś ruszył main w międzyczasie, próba zostanie unieważniona w całości.</p></span>
                   </div>
                 </div>
                 <div class="cs-pane-foot">
@@ -324,7 +324,7 @@
                     <h4 style="font-size:12.5px;font-weight:800;color:var(--cs-ask);display:flex;gap:8px;align-items:center">
                       <svg class="icon"><use href="#i-alert"/></svg>Konflikt nie jest błędem operacji</h4>
                     <p style="font-size:11.5px;color:var(--text-2);line-height:1.65;margin-top:6px">
-                      Worktree integracyjny został <b>zachowany</b> w stanie <span class="mono">held</span> —
+                      Worktree integracyjny został <b>zachowany</b> w stanie <span class="mono">held</span> -
                       kolejny run sesji dostanie go w tym stanie i rozwiąże konflikt na miejscu.
                       Gdybyśmy go teraz usunęli, nie byłoby na czym pracować.</p>
                   </div>
@@ -337,7 +337,7 @@
                   <div class="text-3" style="font-size:11.5px;line-height:1.7">
                     Uruchomiony zostanie run rewizji z powodem <span class="mono">merge_conflict</span>.
                     Po rozwiązaniu konfliktu commit scalenia powstanie krokiem
-                    <span class="mono">finalize_merge</span> — <b>z zaakceptowanych blobów</b>, a nie z drzewa,
+                    <span class="mono">finalize_merge</span> - <b>z zaakceptowanych blobów</b>, a nie z drzewa,
                     w którym agent grzebał przy konflikcie. Potem znów testy, przegląd i dopiero
                     <span class="mono">update-ref</span>.
                   </div>

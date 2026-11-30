@@ -14,7 +14,7 @@
 try {
   importScripts('/js/generated/sw-version.js');
 } catch (e) {
-  // Brak wygenerowanego pliku (np. front bez zbudowanego manifestu) — SW
+  // Brak wygenerowanego pliku (np. front bez zbudowanego manifestu) - SW
   // dziala wtedy jako pass-through, bez precache.
 }
 
@@ -35,7 +35,7 @@ self.addEventListener('install', (event) => {
   const firstInstall = !self.registration.active;
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_VERSION);
-    // allowFail — pojedynczy 404 nie wywala instalacji calego kompletu.
+    // allowFail - pojedynczy 404 nie wywala instalacji calego kompletu.
     await Promise.allSettled(PRECACHE.map(async (url) => {
       try {
         const resp = await fetch(url, { cache: 'reload' });
@@ -102,7 +102,7 @@ self.addEventListener('fetch', (event) => {
       }
       return fresh;
     } catch {
-      // Offline — SPA fallback na index.html dla routingu klienta.
+      // Offline - SPA fallback na index.html dla routingu klienta.
       const shell = await cache.match('/index.html');
       if (shell) return shell;
       return new Response('Offline', { status: 503 });

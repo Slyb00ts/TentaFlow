@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: llm/python/qwen3-vl-mlx/bundle.toml
 # Opis: Zamiennik VLM Qwen3-VL dla Apple Silicon (macOS) jako natywny
-#       python-bundle — mlx-vlm z wbudowanym serwerem OpenAI-compatible
+#       python-bundle - mlx-vlm z wbudowanym serwerem OpenAI-compatible
 #       (python -m mlx_vlm.server). Model przyjmuje tekst i obrazy, generuje
 #       tekst; serwuje /v1/chat/completions. Wariant instalacji metal (MLX).
 # =============================================================================
@@ -17,7 +17,7 @@ pypi_package = "mlx-vlm==0.8.1"
 command = "python"
 # mlx-vlm dostarcza wlasny serwer OpenAI-compatible. Model wskazuje preset/repo,
 # port z deploy configu (domyslnie 8000). Serwer sam laduje multimodalny
-# procesor modelu Qwen3-VL — bez dodatkowych flag obrazow.
+# procesor modelu Qwen3-VL - bez dodatkowych flag obrazow.
 args = [
     "-m", "mlx_vlm.server",
     "--model", "${MODEL}",

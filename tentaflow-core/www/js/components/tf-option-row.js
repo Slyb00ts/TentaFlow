@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-option-row.js
-// Description: <tf-option-row> — ONE row of a list you pick from: an optional
+// Description: <tf-option-row> - ONE row of a list you pick from: an optional
 //              leading marker (a status dot, a shortcut key, an icon), a label,
 //              an optional second line, and the selected / disabled states.
 //              It renders a real <button>, so keyboard, focus order and screen
@@ -12,11 +12,11 @@
 //
 // Attributes : value, label, sub, marker, selected, disabled
 // Properties : value, label, sub, marker, selected, disabled,
-//              lead — an Element inserted verbatim before the text, which is
+//              lead - an Element inserted verbatim before the text, which is
 //              how a module keeps its own status-dot dictionary. `marker` is
 //              the string form (a shortcut key) and exists as an attribute so a
 //              row can be written in one template string; `lead` wins.
-// Events     : "option-select" (bubbles; detail { value }) — the row does NOT
+// Events     : "option-select" (bubbles; detail { value }) - the row does NOT
 //              select itself; the list that owns the state decides.
 //
 // Example: const row = document.createElement('tf-option-row');

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-entanglement-graph.js
-// Description: <tf-entanglement-graph> — the entanglement map of plan §13.6
+// Description: <tf-entanglement-graph> - the entanglement map of plan §13.6
 //              (mockup Q15): the qubits ON THE CIRCUIT'S OWN ROWS, and an arc
 //              between every pair that shares something. Edge THICKNESS is the
 //              mutual information (how much the two qubits know about each
@@ -17,8 +17,8 @@
 //              they have in the circuit strip and the Bloch row above, so the
 //              eye carries q2 from one picture to the next.
 //
-//  Properties: pairs — [{qubits: [i, j], mutualInformation, concurrence}],
-//              numQubits, labels — i18n dict.
+//  Properties: pairs - [{qubits: [i, j], mutualInformation, concurrence}],
+//              numQubits, labels - i18n dict.
 //  Attributes: height (px per qubit row, default 34), width.
 //
 // Example: graph.numQubits = 4; graph.pairs = frame.pairs;
@@ -41,7 +41,7 @@ const DEFAULT_LABELS = {
 };
 
 // ---------------------------------------------------------------------------
-// Layout — pure
+// Layout - pure
 // ---------------------------------------------------------------------------
 
 /// One node per qubit, stacked in circuit order. `x` is the wire's left anchor;
@@ -195,7 +195,7 @@ class TfEntanglementGraph extends HTMLElement {
       arc.setAttribute('stroke', concurrenceColor(edge.concurrence));
       arc.setAttribute('stroke-width', edgeWidth(edge.mutualInformation).toFixed(2));
       const title = document.createElementNS(SVG_NS, 'title');
-      title.textContent = `q${edge.a} · q${edge.b} — ${this._labels.mutual} ${edge.mutualInformation.toFixed(3)} ${this._labels.bits}`
+      title.textContent = `q${edge.a} · q${edge.b} - ${this._labels.mutual} ${edge.mutualInformation.toFixed(3)} ${this._labels.bits}`
         + ` · ${this._labels.concurrence} ${edge.concurrence.toFixed(3)}`;
       arc.appendChild(title);
       this._svg.appendChild(arc);

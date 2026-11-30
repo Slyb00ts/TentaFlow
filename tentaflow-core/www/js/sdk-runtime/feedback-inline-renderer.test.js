@@ -1,7 +1,7 @@
 // =============================================================================
 // File: sdk-runtime/feedback-inline-renderer.test.js
 // Description: Tests for Alert (0x0501), Banner (0x0502), Callout (0x0503),
-// Toast (0x0504), Hint (0x0505), OfflineBanner (0x050F) — chunk 3.3e-1.
+// Toast (0x0504), Hint (0x0505), OfflineBanner (0x050F) - chunk 3.3e-1.
 // Alert/Toast render through the <tf-alert>/<tf-toast> web components, which
 // are imported after the DOM harness so elements upgrade for real behavior.
 // =============================================================================

@@ -1,4 +1,4 @@
-// ============ File: validate.rs — semantic validation for service manifests ============
+// ============ File: validate.rs - semantic validation for service manifests ============
 
 use super::types::*;
 use std::path::Path;
@@ -37,14 +37,14 @@ pub enum ValidationError {
     DockerRequiresSingleSource { engine_id: String },
 
     #[error(
-        "Engine '{engine_id}': [deploy.docker] is missing required `transport` field — \
+        "Engine '{engine_id}': [deploy.docker] is missing required `transport` field - \
          set it to \"sidecar-quic\" or \"direct-http\""
     )]
     DockerRequiresTransport { engine_id: String },
 
     #[error(
         "Engine '{engine_id}': deploy.native.runtime = embedded must not define \
-         binary_path or bundle_path (feature_flag is optional — engines gated \
+         binary_path or bundle_path (feature_flag is optional - engines gated \
          purely by target_os, e.g. apple-tts or tract-onnx vision, may omit it)"
     )]
     EmbeddedRequiresFeatureFlag { engine_id: String },
@@ -83,12 +83,12 @@ pub enum ValidationError {
         allowed: Vec<&'static str>,
     },
 
-    /// Explicit empty list (`service_surfaces = []`) is rejected — it
+    /// Explicit empty list (`service_surfaces = []`) is rejected - it
     /// is ambiguous between "no advertised surface" and "fall back to
     /// category default". Manifests must omit the field for the
     /// fallback or list every value they intend to advertise.
     #[error(
-        "Engine '{engine_id}': {field} is an explicit empty list — omit \
+        "Engine '{engine_id}': {field} is an explicit empty list - omit \
          the field to fall back to category defaults"
     )]
     EmptyEnumList {

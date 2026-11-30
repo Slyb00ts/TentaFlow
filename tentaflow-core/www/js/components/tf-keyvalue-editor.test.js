@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-keyvalue-editor.test.js
-// Description: Tests for <tf-keyvalue-editor> — the editable key/value row
+// Description: Tests for <tf-keyvalue-editor> - the editable key/value row
 //       list backing the generic node-config-form's `type: "object"` arm
 //       (config.js), first needed for bus_publish's `headers` param. What
 //       matters: `.value` round-trips a plain object through the rendered

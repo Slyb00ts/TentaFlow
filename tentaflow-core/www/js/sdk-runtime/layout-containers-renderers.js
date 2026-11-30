@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: sdk-runtime/layout-containers-renderers.js
 // Opis: Rendererzy containerów Layout (Faza 6 Krok 3.3a-2):
-//   - Flex    (tag 0x0101) — flexbox container
-//   - Grid    (tag 0x0102) — CSS Grid z GridTrack + GridChild
-//   - Stack   (tag 0x0103) — Flex column z domyślnymi gap="md", align="stretch"
-//   - Cluster (tag 0x0104) — horizontal auto-wrap flow
-//   - Split   (tag 0x0105) — 2-pane split with optional resizable divider
+//   - Flex    (tag 0x0101) - flexbox container
+//   - Grid    (tag 0x0102) - CSS Grid z GridTrack + GridChild
+//   - Stack   (tag 0x0103) - Flex column z domyślnymi gap="md", align="stretch"
+//   - Cluster (tag 0x0104) - horizontal auto-wrap flow
+//   - Split   (tag 0x0105) - 2-pane split with optional resizable divider
 // ScrollContainer (0x0112) lives in form-search-scroll-renderer.js.
 // Spec ref: `tentaflow-sdk-spec/src/protocol/ui/layout/containers.rs`.
 // =============================================================================
@@ -87,7 +87,7 @@ function requireU32(value, ctx) {
 }
 
 /// Odrzuca każdy klucz FieldMap-y, który nie jest w `allowedKeys`. Mirror
-/// Rust `unknown_field(...)` — addon wysyłający nieznane pole MUSI dostać
+/// Rust `unknown_field(...)` - addon wysyłający nieznane pole MUSI dostać
 /// błąd zamiast cichego ignorowania.
 function assertOnlyKnownFields(fields, allowedKeys, componentName) {
   for (const [k] of fields) {
@@ -111,7 +111,7 @@ function assertOnlyKnownObjectKeys(obj, allowedKeys, ctx) {
 
 function assertOnlyKnownFieldMapKeys(fields, allowedKeys, ctx) {
   if (!Array.isArray(fields)) throw new TypeError(`${ctx}: expected FieldMap`);
-  // Mirror of Rust `ensure_no_duplicate_keys` — a duplicate key would
+  // Mirror of Rust `ensure_no_duplicate_keys` - a duplicate key would
   // silently resolve first-wins in readField, so reject it outright.
   const seen = new Set();
   for (const entry of fields) {
@@ -126,13 +126,13 @@ function assertOnlyKnownFieldMapKeys(fields, allowedKeys, ctx) {
   }
 }
 
-// Limity strukturalne dla Grid — bez tego addon mógłby wymusić ogromny
+// Limity strukturalne dla Grid - bez tego addon mógłby wymusić ogromny
 // layout (DoS przez setki/tysiące kolumn lub wartość px = u32::MAX).
 const MAX_GRID_COLS = 256;
 const MAX_GRID_PX = 100_000;
 
 // =============================================================================
-// BoxStyle (spec §1.5) — shared container styling (margin/padding/border/
+// BoxStyle (spec §1.5) - shared container styling (margin/padding/border/
 // background/radius/dimensions/overflow). Px values go to inline style
 // (controlled fields, not free CSS); tokens map to `var(--tf-*)` variables.
 // =============================================================================
@@ -203,7 +203,7 @@ function applyEdgeValues(el, raw, cssProp, ctx) {
 // BorderSide: 0=width_px(u8), 1=color(BorderColor), 2=style(BorderLineStyle).
 const BORDER_SIDE_KEYS = new Set([0, 1, 2]);
 
-// Longhands instead of the `borderTop` shorthand — precise and independent
+// Longhands instead of the `borderTop` shorthand - precise and independent
 // of shorthand-parser behavior in the test environment.
 function applyBorderSide(el, raw, side, ctx) {
   if (!Array.isArray(raw)) throw new TypeError(`${ctx}: BorderSide must be FieldMap`);
@@ -244,7 +244,7 @@ function applyCornerValues(el, raw, ctx) {
   }
 }
 
-/// Local reader for an int-keyed FieldMap (pair-array [[u8, Value], ...]) —
+/// Local reader for an int-keyed FieldMap (pair-array [[u8, Value], ...]) -
 /// like ctx.readField, but also usable for nested BoxStyle structures.
 function readFieldMap(fields, key) {
   for (const [k, v] of fields) {
@@ -270,7 +270,7 @@ const SHADOW_TOKEN_CSS = {
 /// Applies BoxStyle (spec §1.5) to an element. `raw` is an int-keyed FieldMap:
 /// 0=margin, 1=padding, 2=border, 3=background, 4=radius, 5=width, 6=height,
 /// 7=min_width, 8=min_height, 9=max_width, 10=max_height, 11=overflow_x,
-/// 12=overflow_y. Called AFTER the container token classes — inline style
+/// 12=overflow_y. Called AFTER the container token classes - inline style
 /// overrides classes per the CSS cascade.
 export function applyBoxStyle(el, raw, ctx) {
   if (raw === undefined) return;
@@ -320,10 +320,10 @@ export function applyBoxStyle(el, raw, ctx) {
 }
 
 // =============================================================================
-// ResponsiveRule (spec inline.rs) — container-query driven layout adaptation.
+// ResponsiveRule (spec inline.rs) - container-query driven layout adaptation.
 // A container declares a list of overrides keyed by a `max_width`; the renderer
 // generates `@container addon (max-width: Npx)` rules scoped by a stable
-// `data-responsive="<hash>"` attribute set on the element. No per-addon CSS —
+// `data-responsive="<hash>"` attribute set on the element. No per-addon CSS -
 // the same declaration renders identically for every addon.
 // =============================================================================
 
@@ -346,7 +346,7 @@ function requireI32(value, ctx) {
   return value;
 }
 
-/// FNV-1a 32-bit hex — a compact, stable content hash for the generated rules
+/// FNV-1a 32-bit hex - a compact, stable content hash for the generated rules
 /// so identical declarations dedup to one injected `@container` block.
 function fnv1aHex(str) {
   let h = 0x811c9dc5;
@@ -453,12 +453,12 @@ export function applyResponsive(el, rulesRaw, ctx, name) {
       props.push(['min-width', '0']);
       props.push(['max-width', 'none']);
     }
-    if (props.length === 0) continue; // max_width only — nothing to override
+    if (props.length === 0) continue; // max_width only - nothing to override
     decls.push({ maxPx, props });
   }
   if (decls.length === 0) return;
 
-  // Hash from a canonical ascending order — deterministic and independent of
+  // Hash from a canonical ascending order - deterministic and independent of
   // author order, so identical declarations always dedup to one injection.
   const ascending = [...decls].sort((a, b) => a.maxPx - b.maxPx);
   const canonical = ascending
@@ -474,8 +474,8 @@ export function applyResponsive(el, rulesRaw, ctx, name) {
   //
   // Every property is `!important`: the base layout is applied as INLINE style
   // (e.g. `el.style.flexDirection`, `el.style.background`) by the container
-  // renderers, and inline style beats any stylesheet rule — including
-  // `@container` — without `!important`. This is the intended, deliberate
+  // renderers, and inline style beats any stylesheet rule - including
+  // `@container` - without `!important`. This is the intended, deliberate
   // responsive override of the deliberately-inline base.
   const descending = [...decls].sort((a, b) => b.maxPx - a.maxPx);
   const sel = `[data-responsive="${hash}"]`;
@@ -605,7 +605,7 @@ function renderGrid(component, ctx) {
   if (columnGap) el.classList.add(`tf-grid--col-gap-${columnGap}`);
   if (padding) el.classList.add(`tf-grid--padding-${padding}`);
   if (alignItems) el.classList.add(`tf-grid--align-${alignItems}`);
-  // grid-template-columns musi być dynamiczne — semantic tokens nie
+  // grid-template-columns musi być dynamiczne - semantic tokens nie
   // pokrywają arbitralnego trackingu kolumn. Trzymamy je w inline style
   // jako jedyną dozwoloną drogę; addon nie kontroluje raw CSS poza tym.
   el.style.gridTemplateColumns = columnsCss;
@@ -654,7 +654,7 @@ function renderGrid(component, ctx) {
 
 /// Konwertuje `GridTrack` z spec'u (Equal | Explicit) do wartości CSS
 /// `grid-template-columns`. Wartość zwracana jest stringiem zwalidowanym
-/// — wyłącznie tokeny z whitelist'y `GridCol`, więc bezpieczne do wsadzenia
+/// - wyłącznie tokeny z whitelist'y `GridCol`, więc bezpieczne do wsadzenia
 /// w `style.gridTemplateColumns`.
 function gridTrackToCss(track) {
   if (!track || typeof track !== 'object') {
@@ -763,7 +763,7 @@ function renderStack(component, ctx) {
     SPACINGS,
     'Stack.padding'
   );
-  // Klucz 4 (justify) opcjonalny — główna (pionowa) oś rozkładu dzieci.
+  // Klucz 4 (justify) opcjonalny - główna (pionowa) oś rozkładu dzieci.
   const justify = optionalEnum(
     ctx.readField(component.fields, 4),
     FLEX_JUSTIFIES,
@@ -812,7 +812,7 @@ function renderCluster(component, ctx) {
   );
   const childrenRaw = ctx.readField(component.fields, 3);
   const children = childrenRaw === undefined ? [] : requireArray(childrenRaw, 'Cluster.children');
-  // Klucz 4 (wrap) opcjonalny — undefined/true zachowuje domyślne zawijanie,
+  // Klucz 4 (wrap) opcjonalny - undefined/true zachowuje domyślne zawijanie,
   // false wymusza jeden rząd (np. badge bez zawijania do nowej linii).
   const wrapRaw = ctx.readField(component.fields, 4);
   let wrap = true;
@@ -1069,7 +1069,7 @@ function boxDimensionToCss(raw, ctx) {
 
 function renderBox(component, ctx) {
   assertOnlyKnownFields(component.fields, BOX_FIELD_KEYS, 'Box');
-  // Wszystkie pola opcjonalne — pusty Box to przezroczysty div.
+  // Wszystkie pola opcjonalne - pusty Box to przezroczysty div.
   const widthRaw = ctx.readField(component.fields, 0);
   const widthCss = widthRaw === undefined
     ? null : boxDimensionToCss(widthRaw, 'Box.width');
@@ -1098,7 +1098,7 @@ function renderBox(component, ctx) {
   );
   const childrenRaw = ctx.readField(component.fields, 5);
   const children = childrenRaw === undefined ? [] : requireArray(childrenRaw, 'Box.children');
-  // Keys 7-10: simple flex behavior for children — any of them enables
+  // Keys 7-10: simple flex behavior for children - any of them enables
   // display:flex (mirror of Rust Box.direction/gap/align/justify).
   const direction = optionalEnum(
     ctx.readField(component.fields, 7),

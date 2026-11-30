@@ -2,7 +2,7 @@
 name = "tentaflow-sdk-gen"
 version = "0.1.0"
 edition = "2021"
-description = "TentaFlow codegen — emits catalog-manifest/v1.cbor and generated SDK code (Rust / C# / Python targets) from the tentaflow-sdk-spec registry."
+description = "TentaFlow codegen - emits catalog-manifest/v1.cbor and generated SDK code (Rust / C# / Python targets) from the tentaflow-sdk-spec registry."
 license = "MIT OR Apache-2.0"
 publish = false
 

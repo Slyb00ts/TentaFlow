@@ -1,4 +1,4 @@
-// ============ File: services/deploy/python_bundle.rs — python-bundle deploy strategy ============
+// ============ File: services/deploy/python_bundle.rs - python-bundle deploy strategy ============
 //
 // Thin adapter over `crate::deploy::python_venv`: that module owns the full
 // "bundle.toml → venv → wheels → spawn" flow (pypi / git / vllm-metal /
@@ -29,7 +29,7 @@ use crate::services::transport::Transport;
 use crate::services_repo::services::{self as services_repo, DeployMethod, ServiceStatus};
 
 /// Wstrzykuje `HF_TOKEN` do env procesu silnika z tokenu rozwiazanego per-node
-/// w `deploy()` (secure setting), NIGDY z `user_config` — sekret nie moze trafic
+/// w `deploy()` (secure setting), NIGDY z `user_config` - sekret nie moze trafic
 /// do config_json. Symetria z docker (`vllm_deploy_env`): native bez tego leci do
 /// HF nieuwierzytelniony, a gated/throttled repo (Bielik NVFP4) wisi przy
 /// pobieraniu wag. Sekret idzie ENV procesu, NIGDY przez argv
@@ -170,14 +170,14 @@ impl DeployStrategy for PythonBundleDeploy {
             )));
         }
 
-        // Resolve model PRZED acquire portu — inaczej kazda nieudana proba
+        // Resolve model PRZED acquire portu - inaczej kazda nieudana proba
         // (wizard bez modelu, API call z pustym configiem) leasuje port ktory
         // dispatcher.rs nie zwalnia w sciezce bledu. Kilka takich w petli
         // wyczerpuje pule 5000-6000.
         let model_repo = super::resolve_model_repo(&self.manifest, &self.user_config);
         if model_repo.is_none() && self.manifest.engine.requires_model.unwrap_or(true) {
             return Err(DeployError::Manifest(format!(
-                "engine '{}' requires a model — wizard must send `model_repo` or `model_preset_id`, or the manifest must declare at least one [[model_preset]]",
+                "engine '{}' requires a model - wizard must send `model_repo` or `model_preset_id`, or the manifest must declare at least one [[model_preset]]",
                 self.manifest.engine.id
             )));
         }
@@ -203,7 +203,7 @@ impl DeployStrategy for PythonBundleDeploy {
             .map_err(|e| DeployError::PortAlloc(e.to_string()))?;
         let allocated_ports = vec![port];
 
-        // Native deploys ignore any user-provided port — PortAllocator owns
+        // Native deploys ignore any user-provided port - PortAllocator owns
         // the truth. Surface that loudly when the wizard or external caller
         // sent one, so debugging logs don't show "I asked for 8000, got
         // 5001" mystery.
@@ -211,7 +211,7 @@ impl DeployStrategy for PythonBundleDeploy {
             if requested as u16 != port {
                 if let Some(s) = &self.log_sink {
                     s.info(&format!(
-                        "[python-bundle] ignoring user-provided port={} — native deploys always allocate from the pool; using {}",
+                        "[python-bundle] ignoring user-provided port={} - native deploys always allocate from the pool; using {}",
                         requested, port
                     ));
                 }
@@ -243,14 +243,14 @@ impl DeployStrategy for PythonBundleDeploy {
         }
         let is_cuda_vllm = self.manifest.engine.is_cuda_vllm();
         // Pooling engines (embeddings / reranker) get a tight gpu_memory_utilization
-        // cap — they have no KV-cache pool to fill, so the generative-sized budget
+        // cap - they have no KV-cache pool to fill, so the generative-sized budget
         // would starve a shared GPU and make vLLM refuse to start.
         let is_pooling = matches!(
             self.manifest.engine.category,
             crate::services::manifest::Category::Embeddings
                 | crate::services::manifest::Category::Reranker
         );
-        // HF_TOKEN tylko dla bundli, ktore realnie pobieraja model z HF —
+        // HF_TOKEN tylko dla bundli, ktore realnie pobieraja model z HF -
         // searxng/browser-renderer (python-bundle bez modelu) nie moga dziedziczyc
         // sekretu. Single source: `engine_uses_hf_model` (jak docker w P2.1).
         let hf_token_for_env = if super::engine_uses_hf_model(&self.manifest, &self.user_config) {
@@ -287,7 +287,7 @@ impl DeployStrategy for PythonBundleDeploy {
 
         // Strukturalne argi CLI budowane przez Rust (speculative, gpu-memory).
         // Plyna do silnika jako osobne elementy argv przez
-        // `NativeDeployRequest.extra_args` — NIE przez stringowy VLLM_ARGS.
+        // `NativeDeployRequest.extra_args` - NIE przez stringowy VLLM_ARGS.
         // Stary round-trip przez VLLM_ARGS + shlex zjadal cudzyslowy w JSON
         // `--speculative-config`, a doklejanie tych samych flag co bundle.toml
         // dawalo duplikaty. Dedup last-wins w build_engine_args zalatwia kolizje.
@@ -295,7 +295,7 @@ impl DeployStrategy for PythonBundleDeploy {
 
         // vLLM featured presets (Bielik draft, Qwen MTP): `--speculative-config`
         // <json> jako dwa osobne elementy argv. (NVFP4 self-quant dla native
-        // nadal serwuje niequantyzowane HF repo — quantize prelaunch jest na
+        // nadal serwuje niequantyzowane HF repo - quantize prelaunch jest na
         // razie tylko docker.)
         if let Some(spec_args) =
             super::vllm_native_speculative_arg(&self.manifest, &self.user_config)
@@ -303,7 +303,7 @@ impl DeployStrategy for PythonBundleDeploy {
             extra_args.extend(spec_args);
         }
 
-        // Chat template gemma-4 (tool-calling) — absolutna sciezka do
+        // Chat template gemma-4 (tool-calling) - absolutna sciezka do
         // zbundlowanego szablonu; recepta vLLM podawala repo-relative
         // `examples/...`, ktorego pip-owy vLLM nie ma. `.exists()` guard w
         // helperze chroni deploy przed crashem gdy pliku brak.
@@ -348,10 +348,10 @@ impl DeployStrategy for PythonBundleDeploy {
                 .and_then(|raw| parse_gpu_memory_utilization_arg(raw))
         };
         // Wybor finalnej wartosci:
-        //   1. user explicit (osobne pole) — zawsze wygrywa, manual mode
+        //   1. user explicit (osobne pole) - zawsze wygrywa, manual mode
         //   2. wartosc w vllm_args (gdy wizard manual jeszcze nie laduje
-        //      do osobnego pola) — manual mode legacy
-        //   3. auto-safe z aktualnego free VRAM — auto mode / no-input
+        //      do osobnego pola) - manual mode legacy
+        //   3. auto-safe z aktualnego free VRAM - auto mode / no-input
         let final_ratio: Option<f64> = if !is_cuda_vllm {
             None
         } else {
@@ -360,7 +360,7 @@ impl DeployStrategy for PythonBundleDeploy {
                 .or_else(|| auto_gpu_memory_utilization(is_pooling))
         };
         if let Some(ratio) = final_ratio {
-            // Stare wystapienia flagi w user VLLM_ARGS wytnij — dedup last-wins
+            // Stare wystapienia flagi w user VLLM_ARGS wytnij - dedup last-wins
             // i tak by je usunal, ale czyszczenie tu trzyma VLLM_ARGS w czystym
             // stanie i upraszcza detekcje `--enforce-eager` ponizej.
             let cleaned = match env.get("VLLM_ARGS") {
@@ -395,7 +395,7 @@ impl DeployStrategy for PythonBundleDeploy {
                 extra_args.push("--enforce-eager".to_string());
                 if let Some(s) = &self.log_sink {
                     s.info(
-                        "[python-bundle] dolepiono --enforce-eager (user_ratio<auto_safe) — wylacza CUDA graph capture, peak alloc w budgecie",
+                        "[python-bundle] dolepiono --enforce-eager (user_ratio<auto_safe) - wyłącza CUDA graph capture, peak alloc w budgecie",
                     );
                 }
             }
@@ -406,7 +406,7 @@ impl DeployStrategy for PythonBundleDeploy {
                     let auto_ratio = auto_gpu_memory_utilization(is_pooling);
                     let warn = match auto_ratio {
                         Some(safe) if ratio > safe => format!(
-                            " — UWAGA: przekracza bezpieczna wartosc {:.2} (free={}/total={} MiB), vllm moze paść przy starcie",
+                            " - UWAGA: przekracza bezpieczną wartość {:.2} (free={}/total={} MiB), vllm może paść przy starcie",
                             safe, free_mib, total_mib
                         ),
                         _ => String::new(),
@@ -436,7 +436,7 @@ impl DeployStrategy for PythonBundleDeploy {
             env,
             extra_args,
             // Bundle wspoldzielony (np. nemotron-yolox dla 3 silnikow) ma engine_id
-            // rozny od nazwy katalogu — przekazujemy jawny bundle_path z manifestu.
+            // rozny od nazwy katalogu - przekazujemy jawny bundle_path z manifestu.
             bundle_subpath: native.bundle_path.clone(),
         };
         let log = self.build_venv_log();
@@ -477,15 +477,15 @@ impl DeployStrategy for PythonBundleDeploy {
                 format!("http://127.0.0.1:{}/v1/models", port),
                 format!("http://127.0.0.1:{}/health", port),
                 // SearXNG i inne aplikacje webowe wystawiaja /healthz (konwencja
-                // k8s) zamiast /health — pierwszy 2xx wygrywa, reszta ignorowana.
+                // k8s) zamiast /health - pierwszy 2xx wygrywa, reszta ignorowana.
                 format!("http://127.0.0.1:{}/healthz", port),
-                // ComfyUI nie ma /health ani /v1/models — gotowosc po /system_stats.
+                // ComfyUI nie ma /health ani /v1/models - gotowosc po /system_stats.
                 format!("http://127.0.0.1:{}/system_stats", port),
             ],
             status_report_interval: Duration::from_secs(30),
             log_sink: self.log_sink.clone(),
             bearer: None,
-            // Brak hard timeoutu (None) — duze modele (70B+, 100GB load
+            // Brak hard timeoutu (None) - duze modele (70B+, 100GB load
             // z dysku, HF download multi-GB) moga sie ladowac 10-30 min.
             // Probe konczy sie tylko gdy proces zginie (CUDA OOM crash
             // → ProcessExited) albo readiness URL odpowie 2xx (Ready).
@@ -496,7 +496,7 @@ impl DeployStrategy for PythonBundleDeploy {
         };
         let outcome = smart_health_probe(probe_cfg, move || async move {
             // None = still alive; Some(_) = exited (we cannot recover the
-            // exit code via kill(pid, 0), only liveness — that's fine).
+            // exit code via kill(pid, 0), only liveness - that's fine).
             if process_ctl::is_alive(pid) {
                 None
             } else {
@@ -510,7 +510,7 @@ impl DeployStrategy for PythonBundleDeploy {
             SmartProbeOutcome::ProcessExited(code) => {
                 if let Some(s) = &self.log_sink {
                     s.info(&format!(
-                        "[python-bundle] engine process exited{} — see {}/engine.log",
+                        "[python-bundle] engine process exited{} - see {}/engine.log",
                         code.map(|c| format!(" with code {}", c))
                             .unwrap_or_default(),
                         venv_dir.display()
@@ -538,7 +538,7 @@ impl DeployStrategy for PythonBundleDeploy {
             instance_dir: Some(venv_dir),
         };
         let models = models_from_manifest(&self.manifest, &self.user_config);
-        // Merge typed `request_time_parameters` do config_json — bez tego
+        // Merge typed `request_time_parameters` do config_json - bez tego
         // snapshot_builder.parse_request_time_parameters dostaje pusta mape
         // i BackendClient nigdy nie materializuje overrides do request body.
         let config_json = super::merge_config_json(&self.user_config, &request_time)

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib/chat-transcript.test.js — sentence and word timing of the live transcript
+// File: lib/chat-transcript.test.js - sentence and word timing of the live transcript
 // =============================================================================
 
 import { test } from 'node:test';

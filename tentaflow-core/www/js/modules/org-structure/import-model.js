@@ -10,7 +10,7 @@
 
 /**
  * The dashboard socket carries a frame of at most 1 MiB and the file travels inside one request,
- * so a bigger file is refused before it is sent — with the server's own `file_too_large` sentence.
+ * so a bigger file is refused before it is sent - with the server's own `file_too_large` sentence.
  */
 export const MAX_FILE_BYTES = 900 * 1024;
 
@@ -26,7 +26,7 @@ export function formatOfFile(name) {
   return extension === 'csv' || extension === 'xlsx' ? extension : null;
 }
 
-/** The payload of a dry run, an apply and an error export — the same for all three, so they cannot disagree. */
+/** The payload of a dry run, an apply and an error export - the same for all three, so they cannot disagree. */
 export function runPayload({ format, bytes, mode, asOf, confirmBackdated, confirmEnded = false, resolutions }) {
   return {
     format,
@@ -107,7 +107,7 @@ export function seatsLost(report) {
   return new Set(endedItems(report).flatMap((item) => item.holders)).size;
 }
 
-/** What "replace" would end, from the counts of the dry run — the only honest number, the server's own. */
+/** What "replace" would end, from the counts of the dry run - the only honest number, the server's own. */
 export function replaceImpact(report) {
   const counts = report?.counts ?? {};
   const units = counts.unitsEnded ?? 0;
@@ -118,7 +118,7 @@ export function replaceImpact(report) {
 
 /**
  * How many problems the report lists. The server also counts rows in error (`counts.errors`), which can be more
- * than the problems — a cycle is one problem on two rows — so the screen shows one number everywhere: the list.
+ * than the problems - a cycle is one problem on two rows - so the screen shows one number everywhere: the list.
  */
 export function errorCount(report) {
   if (!report?.errors) return report?.counts?.errors ?? 0;

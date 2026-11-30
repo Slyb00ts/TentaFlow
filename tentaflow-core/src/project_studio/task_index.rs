@@ -1,4 +1,4 @@
-// ============ File: project_studio/task_index.rs — project task projection into the central registry ============
+// ============ File: project_studio/task_index.rs - project task projection into the central registry ============
 
 use std::collections::HashSet;
 

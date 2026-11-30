@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: api/mod.rs
-// Opis: Handlery API — OpenAI-compatible API i Dashboard REST API.
+// Opis: Handlery API - OpenAI-compatible API i Dashboard REST API.
 // =============================================================================
 
 pub mod openai;

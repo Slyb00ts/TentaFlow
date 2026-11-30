@@ -1,8 +1,8 @@
-// ===== File: modules/tentaquant/explain.js — the "Wyjaśnij" sentences of §13.6 =====
+// ===== File: modules/tentaquant/explain.js - the "Wyjaśnij" sentences of §13.6 =====
 //
 // Every state view of the run view (Q15) carries a "Wyjaśnij" toggle, and the
 // sentence behind it is generated DETERMINISTICALLY from the features of the
-// state — superposition, relative phase, entanglement out of purity and
+// state - superposition, relative phase, entanglement out of purity and
 // concurrence, the heaviest basis states, and what the LAST gate changed. No
 // model is called: §13.6 draws the line explicitly, and the assistant of §12.4
 // is a separate, explicit action.
@@ -13,7 +13,7 @@
 // forms go through the i18n selector instead of being pasted together here
 // (rule 8). `explainText` is the one place a descriptor list becomes a string.
 //
-// Everything is pure — a frame in, sentences out — so the state panel, the
+// Everything is pure - a frame in, sentences out - so the state panel, the
 // evolution animation and a test all get the same words for the same state.
 
 import { T } from '/js/modules/tentaquant/format.js';
@@ -62,7 +62,7 @@ export function stateFeatures(frame) {
       length,
       purity: Number.isFinite(value) ? value : (1 + length * length) / 2,
       // A qubit whose vector is off both poles is in a superposition of |0⟩
-      // and |1⟩ — and only a PURE one is, a mixed vector is short for a
+      // and |1⟩ - and only a PURE one is, a mixed vector is short for a
       // different reason entirely.
       superposed: length > MIN_EQUATOR && Math.abs(Number(vector[2]) || 0) < 1 - MIN_EQUATOR,
     };
@@ -148,7 +148,7 @@ export function explainState(frame) {
     });
   } else if (features.entangled.length >= 2) {
     // Purity says the qubits are not on their own, but this frame carries no
-    // pair matrix to name the partner — so the sentence says exactly that much.
+    // pair matrix to name the partner - so the sentence says exactly that much.
     out.push({
       key: 'explain.entangled_purity',
       params: { n: features.entangled.length, qubits: qubitList(features.entangled) },
@@ -169,7 +169,7 @@ export function explainState(frame) {
 
 /// What the last gate CHANGED, by comparing the frame with the one before it.
 /// The plan asks for a highlight, not a diff dump, so this answers one leading
-/// sentence and at most two changes — the ones the eye can find in the picture.
+/// sentence and at most two changes - the ones the eye can find in the picture.
 export function explainGate(frame, previous) {
   const gate = frame && frame.gate;
   if (!gate) return [];
@@ -177,7 +177,7 @@ export function explainGate(frame, previous) {
   const qubits = qubitList(Array.from(gate.qubits || [], Number));
   if (frame.collapsing) return [{ key: 'explain.gate_measure', params: { qubits } }];
   // At fraction 0 the playhead sits BEFORE this gate: it has not run, so it
-  // has changed nothing — and saying "it changed nothing" would read as a
+  // has changed nothing - and saying "it changed nothing" would read as a
   // verdict on a gate that is still to come.
   if (Number(frame.fraction) <= 1e-9) return [{ key: 'explain.gate_pending', params: { gate: name, qubits } }];
   const changes = gateChanges(frame, previous);

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: gpu-topology-view.js — GPU pair/topology helpers shared by the deploy
+// File: gpu-topology-view.js - GPU pair/topology helpers shared by the deploy
 // wizard GPU step and the mesh node detail (fast-link groups, pair chips,
 // selection link stats, NxN link matrix). Reads `node.gpuLinks`
 // [{a, b, link, p2pOk}] where a<b index `node.gpus`.
@@ -172,7 +172,7 @@ export function gpuTopologyMatrixHtml(gpuCount, gpuLinks) {
   for (let r = 0; r < gpuCount; r++) {
     const cells = [`<div class="gpu-topo-head">GPU${r}</div>`];
     for (let c = 0; c < gpuCount; c++) {
-      if (r === c) { cells.push('<div class="gpu-topo-cell self">—</div>'); continue; }
+      if (r === c) { cells.push('<div class="gpu-topo-cell self">-</div>'); continue; }
       const info = links.get(pairKey(r, c));
       const link = info ? info.link : 'UNKNOWN';
       const tip = I18n.t('gpu_topology.cell_tip', {

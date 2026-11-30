@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/action/menus.rs — MenuButton/Menu (catalog §6)
+// File: protocol/ui/action/menus.rs - MenuButton/Menu (catalog §6)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -27,7 +27,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0406 — MenuButton
+// 0x0406 - MenuButton
 // -----------------------------------------------------------------------------
 
 /// Button with dropdown menu (catalog §6 0x0406).
@@ -87,7 +87,7 @@ impl MenuButton {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0407 — Menu
+// 0x0407 - Menu
 // -----------------------------------------------------------------------------
 
 /// Standalone menu (catalog §6 0x0407).

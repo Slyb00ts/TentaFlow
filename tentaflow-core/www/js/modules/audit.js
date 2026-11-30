@@ -5,7 +5,7 @@
 //       Komunikacja wylacznie przez binary protocol (AuditLog*Request).
 //       Live update laczy server-push AuditEvent (prepend nowych zdarzen)
 //       z polling co 10s (fallback dla sync z baza po odlaczeniu WS).
-//       Wpis przebiegu niesie `correlation_id` — okno szczegolow pokazuje go
+//       Wpis przebiegu niesie `correlation_id` - okno szczegolow pokazuje go
 //       jako wiersz i oferuje przejscie do ekranu Zdarzenia zawezonego do tej
 //       korelacji (#/events?correlation=<id>).
 // =============================================================================
@@ -118,7 +118,7 @@ const AuditScreen = {
         }
       });
     } catch (_) {
-      // brak server-push — polling i tak podnosi nowe zdarzenia.
+      // brak server-push - polling i tak podnosi nowe zdarzenia.
     }
   },
 
@@ -296,7 +296,7 @@ function buildDetailsText(e) {
     const compact = String(e.details).replace(/\s+/g, ' ').trim();
     bits.push(compact.length > 80 ? compact.slice(0, 77) + '…' : compact);
   }
-  return bits.join(' · ') || '—';
+  return bits.join(' · ') || '-';
 }
 
 function formatTimestamp(ts) {
@@ -343,7 +343,7 @@ function updateSubtitle() {
 }
 
 function openEntryDetail(entry) {
-  const prettyDetails = entry.details ? tryPrettyJson(entry.details) : '—';
+  const prettyDetails = entry.details ? tryPrettyJson(entry.details) : '-';
   // Written by events/audit_outbox.rs for flow-run rows only; an entry from
   // another writer has none and the row says so rather than inventing a link.
   const correlationId = entry.correlationId ?? null;
@@ -351,12 +351,12 @@ function openEntryDetail(entry) {
     ['id', entry.id],
     [I18n.t('audit.timestamp'), formatTimestamp(entry.timestamp)],
     [I18n.t('audit.action'), entry.action],
-    [I18n.t('audit.user'), entry.userId ?? '—'],
-    [I18n.t('audit.addon'), entry.addonId ?? '—'],
-    [I18n.t('audit.resource'), entry.resource ?? '—'],
-    [I18n.t('audit.ip'), entry.ipAddress ?? '—'],
-    [I18n.t('audit.node'), entry.nodeId ?? '—'],
-    [I18n.t('audit.correlation'), correlationId ?? '—'],
+    [I18n.t('audit.user'), entry.userId ?? '-'],
+    [I18n.t('audit.addon'), entry.addonId ?? '-'],
+    [I18n.t('audit.resource'), entry.resource ?? '-'],
+    [I18n.t('audit.ip'), entry.ipAddress ?? '-'],
+    [I18n.t('audit.node'), entry.nodeId ?? '-'],
+    [I18n.t('audit.correlation'), correlationId ?? '-'],
   ];
   const html = `
     <div style="display: grid; grid-template-columns: 140px 1fr; gap: 8px 16px; font-size: 13px;">

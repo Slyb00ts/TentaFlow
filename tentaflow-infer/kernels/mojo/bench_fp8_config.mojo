@@ -7,7 +7,7 @@
 # `gemm_fp8_modular.mojo` podaje `MatmulConfig` tylko dwa ksztalty kafla, wiec
 # CALA reszta zostaje na wartosciach domyslnych: `num_pipeline_stages=4`,
 # `k_group_size=1`, `num_k_partitions=1`. `k_group_size` to glebokosc
-# podwojnego buforowania fragmentow w rejestrach — przy 8 warpach na SM to
+# podwojnego buforowania fragmentow w rejestrach - przy 8 warpach na SM to
 # jedyne, co moze zaslonic opoznienie `ldmatrix`, bo zajetosci podniesc sie nie
 # da: kafel warpa musi zostac 64x64, a 16 warpow z takim akumulatorem nie
 # miesci sie w pliku rejestrow.

@@ -1,11 +1,11 @@
-# ===== File: gemm_fp8_modular.mojo — Modular multistage fp8 prefill GEMM (AOT) =====
-# Wraps Modular's `multistage_gemm_kernel` (linalg) — a deep cp.async multi-stage
-# e4m3×e4m3→f32 tensor-core GEMM — as a self-contained AOT kernel FORGE launches
+# ===== File: gemm_fp8_modular.mojo - Modular multistage fp8 prefill GEMM (AOT) =====
+# Wraps Modular's `multistage_gemm_kernel` (linalg) - a deep cp.async multi-stage
+# e4m3×e4m3→f32 tensor-core GEMM - as a self-contained AOT kernel FORGE launches
 # through its cudarc/PTX path (docs/CODEGEN_PROOF.md Finding G). The wrapper takes
 # BARE pointers + a runtime token count `m` so every param is one 8-byte slot
 # (FORGE's HAL contract), builds the operand `TileTensor`s device-side with a
 # DYNAMIC M and STATIC (N,K), and fuses the per-token × per-row scale + f16
-# downcast into the GEMM's epilogue (`elementwise_lambda_fn`) — no extra HBM pass.
+# downcast into the GEMM's epilogue (`elementwise_lambda_fn`) - no extra HBM pass.
 #
 # Jeden PTX na wariant (N,K,BN) obsługuje dowolne T odczytywane w czasie
 # wykonania. Kafel bloku ma 128×BN×64, warp 64×64×64 i cztery etapy. FP8 mma
@@ -110,7 +110,7 @@ comptime gemm_fp8_mod_4096x14336_4096 = gemm_fp8_mod_tile[4096, 4096, 256, 14336
 comptime gemm_fp8_mod_2048x14336_4096 = gemm_fp8_mod_tile[2048, 4096, 256, 14336]
 
 
-# Plastry po 1536 kolumn — dobrane pod LICZBE SM, nie pod „N=4096".
+# Plastry po 1536 kolumn - dobrane pod LICZBE SM, nie pod „N=4096".
 #
 # Siatka to (plaster/256, tokeny/128). Przy pelnym kawalku prefillu (1024
 # tokenow) wychodzi 8 wierszy M, wiec plaster 1536 daje 6 kafli kolumnowych,
@@ -121,13 +121,13 @@ comptime gemm_fp8_mod_2048x14336_4096 = gemm_fp8_mod_tile[2048, 4096, 256, 14336
 # W silniku to jest cala roznica, bo kazda z 40 warstw ma inne wagi i L2 nigdy
 # nie pomaga miedzy wywolaniami: `nsys` pokazal 44,1 GB ruchu wag na prefill
 # (197 ms) przy podlodze obliczeniowej 118 ms. Jeden przebieg to 14,7 GB (66 ms),
-# czyli ponizej podlogi. Mikrobench tego NIE pokazywal — tam ta sama macierz
+# czyli ponizej podlogi. Mikrobench tego NIE pokazywal - tam ta sama macierz
 # wracala do L2 co iteracje i plastry wychodzily gorzej.
 #
 # Launcher NIE ma juz tabeli ksztaltow: liczy docelowa szerokosc z liczby SM i
 # liczby tokenow, a potem sklada N z tych plastrow, ktore SA w artefaktach.
 # Drabina schodzi do 256, wiec kazde N podzielne przez 256 da sie zlozyc.
-# Dolozenie modelu to dopisanie ponizszych szesciu linii dla jego (LDY, K) —
+# Dolozenie modelu to dopisanie ponizszych szesciu linii dla jego (LDY, K) -
 # launcher zostaje bez zmian.
 #
 # Runtime'owe LDY nie wchodzi w gre, mimo ze skusiloby sie o jedna instancje na

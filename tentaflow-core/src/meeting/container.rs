@@ -19,7 +19,7 @@ use tracing::{info, warn};
 
 use super::port_pool::AllocatedPorts;
 
-/// Tag obrazu bota — DOKLADNIE ten, ktory buduje deploy silnika `teams-bot`
+/// Tag obrazu bota - DOKLADNIE ten, ktory buduje deploy silnika `teams-bot`
 /// (`services::deploy::docker`). Tag zawiera wersje z manifestu i hash kontekstu
 /// budowania, wiec nie mozna go zapisac na sztywno: zmiana Dockerfile'a daje nowy
 /// tag i staly `:latest` wskazywalby na obraz, ktorego deploy nigdy nie zbudowal.
@@ -32,12 +32,12 @@ fn image_tag() -> Result<String> {
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("manifest 'teams-bot' nie ma sekcji [deploy.docker]"))?;
     // Silnik z build-argsami dostaje tag per architektura GPU; odtworzenie go tutaj
-    // wymagaloby powtorzenia calego wyboru build-argsow z deployu. Bot ich nie ma —
+    // wymagaloby powtorzenia calego wyboru build-argsow z deployu. Bot ich nie ma -
     // gdyby doszly, lepiej zatrzymac sie z czytelnym bledem niz szukac zlego tagu.
     if !docker.default_build_args.is_empty() || !docker.arch_variants.is_empty() {
         anyhow::bail!(
-            "manifest 'teams-bot' deklaruje docker build-args — tag obrazu jest wtedy \
-             zalezny od architektury GPU i musi byc pobrany z deployu, nie odtworzony"
+            "manifest 'teams-bot' deklaruje docker build-args - tag obrazu jest wtedy \
+             zależny od architektury GPU i musi być pobrany z deployu, nie odtworzony"
         );
     }
     Ok(crate::services::deploy::docker::plain_image_tag(manifest))
@@ -49,7 +49,7 @@ pub struct SpawnRequest {
     pub session_id: i64,
     pub meeting_url: String,
     /// Klucz sesji = meeting_sessions.meeting_key. Przekazywany botowi jako env
-    /// MEETING_ID — każdy transkrypt router zapisze pod tym samym session_id.
+    /// MEETING_ID - każdy transkrypt router zapisze pod tym samym session_id.
     pub meeting_key: String,
     pub ports: AllocatedPorts,
     /// Ed25519 secret key bota (hex, 64 znaki). Host używa go żeby obliczyć
@@ -76,16 +76,16 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
     use bollard::Docker;
 
     let docker = Docker::connect_with_local_defaults()
-        .context("Nie mozna polaczyc z Docker daemon — sprawdz socket i uprawnienia")?;
+        .context("Nie można połączyć z Docker daemon - sprawdź socket i uprawnienia")?;
 
-    // Upewnij sie ze obraz istnieje — jesli nie, zwracamy wyraźny błąd żeby
+    // Upewnij sie ze obraz istnieje - jesli nie, zwracamy wyraźny błąd żeby
     // frontend pokazał "addon nie wdrozony". Inaczej bollard sam spróbuje pullować
     // z Docker Hub i wisimy przez minute.
     let image_tag = image_tag()?;
     let image_exists = docker.inspect_image(&image_tag).await.is_ok();
     if !image_exists {
         anyhow::bail!(
-            "Obraz {} nie istnieje — zbuduj kontener teams-bot z Services (agents/teams-bot)",
+            "Obraz {} nie istnieje - zbuduj kontener teams-bot z Services (agents/teams-bot)",
             image_tag
         );
     }
@@ -102,7 +102,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
         )
         .await;
 
-    // Port mappings — container ports → host dynamic ports.
+    // Port mappings - container ports → host dynamic ports.
     let mut port_bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
     port_bindings.insert(
         "5000/udp".into(),
@@ -129,7 +129,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
     let exposed_ports: Vec<String> = vec!["5000/udp".into(), "5900/tcp".into(), "6080/tcp".into()];
 
     let env = build_env(req);
-    // Model Silero VAD nie jest w obrazie — deploy pobral go raz do
+    // Model Silero VAD nie jest w obrazie - deploy pobral go raz do
     // `<models>/engine-assets/teams-bot/`, kontener widzi go read-only pod
     // `mount_path` z manifestu.
     let binds: Vec<String> = asset_binds()?
@@ -196,7 +196,7 @@ pub async fn stop(session_id: i64) -> Result<()> {
 
     let docker = Docker::connect_with_local_defaults()?;
     let name = super::container_name(session_id);
-    // Grace stop (10s) — pozwala botowi wyslac leave do Teams.
+    // Grace stop (10s) - pozwala botowi wyslac leave do Teams.
     if let Err(e) = docker
         .stop_container(
             &name,
@@ -267,7 +267,7 @@ pub async fn cleanup_stale_containers() -> Result<()> {
 
 #[cfg(not(feature = "docker"))]
 pub async fn spawn(_req: &SpawnRequest) -> Result<SpawnOutcome> {
-    anyhow::bail!("feature `docker` wylaczone — Meeting Bot wymaga dockera")
+    anyhow::bail!("feature `docker` wyłączone - Meeting Bot wymaga dockera")
 }
 
 #[cfg(not(feature = "docker"))]
@@ -280,15 +280,15 @@ pub async fn cleanup_stale_containers() -> Result<()> {
     Ok(())
 }
 
-/// Manifest of the bot engine — source of truth for its required assets.
+/// Manifest of the bot engine - source of truth for its required assets.
 pub(super) fn bot_manifest() -> Result<&'static crate::services::manifest::ServiceManifest> {
     crate::services::manifest::registry()
         .by_id("teams-bot")
-        .ok_or_else(|| anyhow::anyhow!("manifest 'teams-bot' nie istnieje w rejestrze silnikow"))
+        .ok_or_else(|| anyhow::anyhow!("manifest 'teams-bot' nie istnieje w rejestrze silników"))
 }
 
 /// Read-only bind mounts for the bot's required assets. Fails loudly when a
-/// file is missing — a bot started without the VAD model would silently fall
+/// file is missing - a bot started without the VAD model would silently fall
 /// back to RMS detection.
 #[cfg_attr(not(feature = "docker"), allow(dead_code))]
 fn asset_binds() -> Result<Vec<(std::path::PathBuf, String, bool)>> {
@@ -301,11 +301,11 @@ fn asset_binds() -> Result<Vec<(std::path::PathBuf, String, bool)>> {
 pub(super) fn build_env(req: &SpawnRequest) -> Vec<String> {
     let mut env = vec![
         format!("MEETING_URL={}", req.meeting_url),
-        // Klucz sesji — bot kopiuje do każdego transkrypt eventu, router zapisuje
+        // Klucz sesji - bot kopiuje do każdego transkrypt eventu, router zapisuje
         // pod tym kluczem do meeting_sessions (get_or_create znajdzie naszą sesję).
         format!("MEETING_ID={}", req.meeting_key),
         // Wewnątrz kontenera bot nasluchuje na 5000/udp niezależnie od portu
-        // hosta — port-binding tylko mapuje zewnątrz.
+        // hosta - port-binding tylko mapuje zewnątrz.
         "TRANSPORT_PORT=5000".to_string(),
         format!("BOT_SECRET_KEY_HEX={}", req.secret_key_hex),
         format!("BOT_NAME={}", req.bot_name),
@@ -317,7 +317,7 @@ pub(super) fn build_env(req: &SpawnRequest) -> Vec<String> {
             if req.respond_enabled { "true" } else { "false" }
         ),
     ];
-    // Sciezki modeli w kontenerze (VAD_MODEL_PATH) — z manifestu, nie zgadywane.
+    // Sciezki modeli w kontenerze (VAD_MODEL_PATH) - z manifestu, nie zgadywane.
     if let Ok(manifest) = bot_manifest() {
         for (key, value) in crate::services::deploy::required_assets::asset_env(manifest, true) {
             env.push(format!("{}={}", key, value));
@@ -374,7 +374,7 @@ mod tests {
         assert!(env.contains(&"MEETING_ID=mtg-xyz".to_string()));
     }
 
-    // STT/LLM/TTS/flow are resolved by Core per turn — the bot must not get
+    // STT/LLM/TTS/flow are resolved by Core per turn - the bot must not get
     // them, or a stale env would silently win over the session row.
     #[test]
     fn build_env_carries_no_pipeline_aliases() {

@@ -131,7 +131,7 @@
     "type": "go2.dance1",
     "title": "Go2: Taniec 1",
     "category": "Robot · Go2",
-    "description": "Sekwencja tańca 1 (Dance1). Ruch o podwyższonym ryzyku — upewnij się, że jest miejsce.",
+    "description": "Sekwencja tańca 1 (Dance1). Ruch o podwyższonym ryzyku - upewnij się, że jest miejsce.",
     "inputs": [{ "name": "in", "type": "any", "required": false }],
     "outputs": [{ "name": "out", "type": "any" }]
   },
@@ -139,7 +139,7 @@
     "type": "go2.dance2",
     "title": "Go2: Taniec 2",
     "category": "Robot · Go2",
-    "description": "Sekwencja tańca 2 (Dance2). Ruch o podwyższonym ryzyku — upewnij się, że jest miejsce.",
+    "description": "Sekwencja tańca 2 (Dance2). Ruch o podwyższonym ryzyku - upewnij się, że jest miejsce.",
     "inputs": [{ "name": "in", "type": "any", "required": false }],
     "outputs": [{ "name": "out", "type": "any" }]
   },
@@ -155,7 +155,7 @@
     "type": "go2.front_flip",
     "title": "Go2: Front Flip (akrobacja)",
     "category": "Robot · Go2",
-    "description": "Akrobacja o WYSOKIM ryzyku (FrontFlip — salto w przód). Może być zablokowana w firmware Air.",
+    "description": "Akrobacja o WYSOKIM ryzyku (FrontFlip - salto w przód). Może być zablokowana w firmware Air.",
     "inputs": [{ "name": "in", "type": "any", "required": false }],
     "outputs": [{ "name": "out", "type": "any" }]
   },
@@ -163,7 +163,7 @@
     "type": "go2.front_jump",
     "title": "Go2: Front Jump (akrobacja)",
     "category": "Robot · Go2",
-    "description": "Akrobacja o WYSOKIM ryzyku (FrontJump — skok w przód). Może być zablokowana w firmware Air.",
+    "description": "Akrobacja o WYSOKIM ryzyku (FrontJump - skok w przód). Może być zablokowana w firmware Air.",
     "inputs": [{ "name": "in", "type": "any", "required": false }],
     "outputs": [{ "name": "out", "type": "any" }]
   },
@@ -171,7 +171,7 @@
     "type": "go2.front_pounce",
     "title": "Go2: Front Pounce (akrobacja)",
     "category": "Robot · Go2",
-    "description": "Akrobacja o WYSOKIM ryzyku (FrontPounce — wyskok w przód). Może być zablokowana w firmware Air.",
+    "description": "Akrobacja o WYSOKIM ryzyku (FrontPounce - wyskok w przód). Może być zablokowana w firmware Air.",
     "inputs": [{ "name": "in", "type": "any", "required": false }],
     "outputs": [{ "name": "out", "type": "any" }]
   }

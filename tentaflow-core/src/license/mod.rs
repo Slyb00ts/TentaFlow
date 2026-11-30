@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mod.rs
-// Opis: Modul licencji TentaFlow — abstrakcja sprawdzajaca tier uzytkownika.
+// Opis: Modul licencji TentaFlow - abstrakcja sprawdzajaca tier uzytkownika.
 //       W v1 stub zwraca zawsze Free. Pelna integracja z backendem licencji
 //       w przyszlej wersji Pro/Enterprise.
 // =============================================================================

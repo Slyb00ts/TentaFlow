@@ -1,4 +1,4 @@
-// ===== File: shim.c — punkt koncowy RC nad libibverbs =====
+// ===== File: shim.c - punkt koncowy RC nad libibverbs =====
 //
 // Rust dostaje stad uchwyt i cztery czasowniki: zarejestruj pamiec, wymien
 // adresy, zapisz, odpytaj. Cale ustawianie kolejki (`ibv_modify_qp` i jego
@@ -7,7 +7,7 @@
 //
 // Tryb: RC + RDMA WRITE. Na GB10 pamiec GPU JEST pamiecia hosta (`integrated`),
 // wiec rejestrujemy zwykle strony i nie ma tu sciezki GPUDirect ani zaleznosci
-// od `nvidia-peermem` — nie ma osobnej pamieci karty, do ktorej trzeba by
+// od `nvidia-peermem` - nie ma osobnej pamieci karty, do ktorej trzeba by
 // siegac.
 //
 // RoCE v2 wymaga GID-a opartego na IPv4; szukamy go po typie, a nie po stalym
@@ -174,7 +174,7 @@ int forge_rdma_connect(struct forge_rdma_ep *ep, const struct forge_rdma_addr *p
 }
 
 // RDMA WRITE bez powiadamiania zdalnego CPU. `signaled` steruje tym, czy
-// ukonczenie trafi do kolejki — przy strumieniu zapisow sygnalizuje sie co
+// ukonczenie trafi do kolejki - przy strumieniu zapisow sygnalizuje sie co
 // n-ty, zeby nie zapychac CQ.
 int forge_rdma_write(struct forge_rdma_ep *ep, struct ibv_mr *local, uint64_t local_off,
                      uint64_t remote_addr, uint32_t rkey, uint32_t len,

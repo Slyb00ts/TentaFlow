@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/update-overlay.js
-// Opis: Okno "Nowa wersja aplikacji" — modal w stylu connection-overlay. Pojawia
+// Opis: Okno "Nowa wersja aplikacji" - modal w stylu connection-overlay. Pojawia
 //       sie gdy handshake WS wykryje, ze front nie zgadza sie z backendem (zmiana
 //       zasobow lub twardy mismatch protokolu po aktualizacji backendu/addonu).
 //       "Odśwież" robi pelny hard-reload (kasuje service worker + cache), zeby
@@ -14,7 +14,7 @@ import { I18n } from '/js/i18n.js';
 
 let mounted = false;
 let el = null;
-// Dismiss trzymany per hash serwera — pominiecie jednej wersji nie ukrywa okna
+// Dismiss trzymany per hash serwera - pominiecie jednej wersji nie ukrywa okna
 // dla kolejnej, nowszej wersji.
 let dismissedHash = null;
 let currentServerHash = null;
@@ -25,13 +25,8 @@ function escapeHtml(s) {
   ));
 }
 
-function t(key, fallback, vars) {
-  const v = I18n.t(key, vars);
-  return v === key ? fallback : v;
-}
-
 function shortHash(h) {
-  return String(h ?? '').slice(0, 8) || '—';
+  return String(h ?? '').slice(0, 8) || '-';
 }
 
 function build() {
@@ -75,8 +70,8 @@ function build() {
         </div>
       </div>
       <div class="update-overlay-foot">
-        <tf-button size="sm" variant="ghost" data-action="dismiss">${escapeHtml(t('update.later', 'Później'))}</tf-button>
-        <tf-button size="sm" variant="primary" icon="refresh" data-action="reload">${escapeHtml(t('update.reload', 'Odśwież'))}</tf-button>
+        <tf-button size="sm" variant="ghost" data-action="dismiss">${escapeHtml(I18n.t('update.later'))}</tf-button>
+        <tf-button size="sm" variant="primary" icon="refresh" data-action="reload">${escapeHtml(I18n.t('update.reload'))}</tf-button>
       </div>
     </div>
   `;
@@ -94,17 +89,17 @@ function show(info) {
   const required = !!info?.required;
   el.classList.toggle('required', required);
   el.querySelector('#update-overlay-title').textContent = required
-    ? t('update.title_required', 'Wymagana aktualizacja')
-    : t('update.title', 'Nowa wersja aplikacji');
+    ? I18n.t('update.title_required')
+    : I18n.t('update.title');
   el.querySelector('.update-overlay-heading').textContent = required
-    ? t('update.title_required', 'Wymagana aktualizacja')
-    : t('update.title', 'Nowa wersja aplikacji');
+    ? I18n.t('update.title_required')
+    : I18n.t('update.title');
   el.querySelector('.update-overlay-desc').textContent = required
-    ? t('update.desc_required', 'Front jest niezgodny z serwerem. Odśwież, aby kontynuować.')
-    : t('update.desc', 'Serwer został zaktualizowany. Odśwież, aby załadować najnowszą wersję.');
+    ? I18n.t('update.desc_required')
+    : I18n.t('update.desc');
   el.querySelector('.update-overlay-vercmp .l1').textContent = required
-    ? t('update.cmp_required', 'Zmiana protokołu komunikacji')
-    : t('update.cmp', 'Aktualizacja gotowa do instalacji');
+    ? I18n.t('update.cmp_required')
+    : I18n.t('update.cmp');
   el.querySelector('.update-overlay-vercmp .old').textContent = shortHash(info?.current);
   el.querySelector('.update-overlay-vercmp .new').textContent = shortHash(info?.server);
   el.classList.add('visible');
@@ -136,11 +131,11 @@ async function hardReload() {
         keys.filter((k) => k.startsWith('tentaflow-')).map((k) => caches.delete(k)),
       );
     }
-  } catch { /* ignore — reload i tak pobierze swiezy front */ }
+  } catch { /* ignore - reload i tak pobierze swiezy front */ }
   window.location.reload();
 }
 
-/** Wspolny handler — zrodlo sygnalu (handshake WS albo DOM event) nie ma znaczenia. */
+/** Wspolny handler - zrodlo sygnalu (handshake WS albo DOM event) nie ma znaczenia. */
 function handleUpdate(info) {
   currentServerHash = info?.server ?? null;
   // Twardy mismatch pokazujemy zawsze; miekki pomijamy jesli user go odrzucil
@@ -151,7 +146,7 @@ function handleUpdate(info) {
   show(info);
 }
 
-/** init() — podpina sie do ApiBinary lifecycle ('update-available') oraz do DOM
+/** init() - podpina sie do ApiBinary lifecycle ('update-available') oraz do DOM
  *  eventu 'tf:update-available' (druga, niezalezna od WS sciezka sygnalu). */
 export function init() {
   if (mounted) return;
@@ -164,7 +159,7 @@ export function init() {
   window.addEventListener('tf:update-available', (ev) => handleUpdate(ev.detail));
 }
 
-/** Destroy — do testow / HMR. */
+/** Destroy - do testow / HMR. */
 export function destroy() {
   if (!mounted) return;
   if (el && el.parentNode) el.parentNode.removeChild(el);

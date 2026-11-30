@@ -1,6 +1,6 @@
 // =============================================================================
 // File: lib/actions/bulk.test.js
-// Description: The bulk bar over a selectable tf-table — hidden without a
+// Description: The bulk bar over a selectable tf-table - hidden without a
 //   selection, counts ticked rows (with plural forms), runs an action on them,
 //   clears the selection.
 // =============================================================================

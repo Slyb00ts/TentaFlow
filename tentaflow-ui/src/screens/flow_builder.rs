@@ -1,5 +1,5 @@
 // =============================================================================
-// Flow Builder — lista flow + podglad (jak web FlowBuilder.js)
+// Flow Builder - lista flow + podglad (jak web FlowBuilder.js)
 // =============================================================================
 
 use eframe::egui;
@@ -21,7 +21,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             let s = state.read().unwrap_or_else(|e| e.into_inner());
 
             if s.flows.is_empty() {
-                widgets::empty_table(ui, "Brak zdefiniowanych flow. Kliknij '+ Nowy flow' aby utworzyc.");
+                widgets::empty_table(ui, "Brak zdefiniowanych flow. Kliknij '+ Nowy flow' aby utworzyć.");
             } else {
                 egui_extras::TableBuilder::new(ui)
                     .striped(true)
@@ -65,7 +65,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                 row.col(|ui| {
                                     ui.horizontal(|ui| {
                                         ui.small_button("\u{270F}").on_hover_text("Edytuj");
-                                        if ui.small_button("\u{2716}").on_hover_text("Usun").clicked() {
+                                        if ui.small_button("\u{2716}").on_hover_text("Usuń").clicked() {
                                             let cmd = UiCommand::DeleteFlow(flow.id);
                                             state.read().unwrap_or_else(|e| e.into_inner()).send_command(cmd);
                                         }
@@ -81,7 +81,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             if selected_flow > 0 {
                 if let Some(flow) = s.flows.iter().find(|f| f.id == selected_flow) {
                     ui.add_space(16.0);
-                    widgets::section_header(ui, &format!("Podglad: {}", flow.name));
+                    widgets::section_header(ui, &format!("Podgląd: {}", flow.name));
                     ui.label(&flow.description);
                     ui.add_space(8.0);
 
@@ -128,7 +128,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
 
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Utworz").clicked() {
+                        if ui.button("Utwórz").clicked() {
                             let name = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("flow_name")).clone());
                             let desc = ui.memory_mut(|m| m.data.get_temp_mut_or_default::<String>(egui::Id::new("flow_desc")).clone());
                             let cmd = UiCommand::CreateFlow {
@@ -156,7 +156,7 @@ fn flow_status_display(status: &FlowStatus) -> (&'static str, Color32) {
     match status {
         FlowStatus::Active => ("Aktywny", Color32::from_rgb(34, 197, 94)),
         FlowStatus::Inactive => ("Nieaktywny", Color32::from_rgb(108, 112, 134)),
-        FlowStatus::Failed => ("Blad", Color32::from_rgb(239, 68, 68)),
+        FlowStatus::Failed => ("Błąd", Color32::from_rgb(239, 68, 68)),
         FlowStatus::Draft => ("Szkic", Color32::from_rgb(234, 179, 8)),
         FlowStatus::Archived => ("Archiwum", Color32::from_rgb(108, 112, 134)),
     }

@@ -1,9 +1,9 @@
 // =============================================================================
 // File: tests/e2e/code-studio-explore.spec.js
 // Description: A WALK through Code Studio rather than an assertion about one
-//              feature. It drives the app the way a person does — click the
+//              feature. It drives the app the way a person does - click the
 //              thing that is visible, type an ordinary sentence, open every
-//              panel, shrink the window to a phone — and writes down everything
+//              panel, shrink the window to a phone - and writes down everything
 //              that misbehaves on the way.
 //
 //              The difference from the other Code Studio specs matters: those
@@ -45,8 +45,8 @@ let model;
 // at the end so a single run yields a full defect list.
 const findings = [];
 function note(where, what) {
-  findings.push(`${where} — ${what}`);
-  console.log(`  [znalezione] ${where} — ${what}`);
+  findings.push(`${where} - ${what}`);
+  console.log(`  [znalezione] ${where} - ${what}`);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -177,7 +177,7 @@ test.describe('Spacer po Code Studio', () => {
       const next = page.locator('[data-action="next"]:visible').first();
       if (await next.count().catch(() => 0) === 0) break;
       const label = (await next.innerText().catch(() => '')).trim();
-      // What the step actually asks for — printed so a wizard that silently
+      // What the step actually asks for - printed so a wizard that silently
       // refuses to advance can be read rather than guessed at.
       const shown = (await page.locator('tf-modal:visible, .cs-wizard:visible, [role="dialog"]:visible')
         .first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 220);
@@ -217,7 +217,7 @@ test.describe('Spacer po Code Studio', () => {
 
     // An ordinary sentence, the way someone actually asks for something. The
     // composer is a `tf-textarea`, and it is painted after the session view
-    // becomes visible — waiting for the view alone is a race.
+    // becomes visible - waiting for the view alone is a race.
     const box = page.locator('#cs-session-view textarea').first();
     const ready = await step('pole wiadomosci pojawia sie',
       () => box.waitFor({ state: 'visible', timeout: 20_000 }), 25_000);
@@ -232,7 +232,7 @@ test.describe('Spacer po Code Studio', () => {
 
     // Wait for the turn the way a person does: watch the console until the
     // agent's own words appear, rather than sleeping a fixed number of seconds.
-    // The agent stops and ASKS before it touches anything — answering is part
+    // The agent stops and ASKS before it touches anything - answering is part
     // of using the app, so the walk answers. An earlier version waited on the
     // word "powitanie", which is a word from the request itself, so it saw the
     // user's own message echoed back, walked on while the run was still parked
@@ -245,12 +245,12 @@ test.describe('Spacer po Code Studio', () => {
       const deadline = Date.now() + 150_000;
       for (;;) {
         // Once the agent has stopped asking and stopped producing output, the
-        // turn has settled — parked on the review gate, most likely. Sitting out
+        // turn has settled - parked on the review gate, most likely. Sitting out
         // the full deadline would only report the walk's own patience as a
         // defect.
         if (asked > 0 && Date.now() - lastActivity > 30_000) return 'zaparkowana';
         // The agent asks permission before it touches anything, and answering
-        // is part of using the app — so the walk answers.
+        // is part of using the app - so the walk answers.
         const ask = page.locator('[data-answer]:not([hidden])').first();
         if (await ask.count().catch(() => 0) > 0) {
           const question = (await ask.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 110);
@@ -259,7 +259,7 @@ test.describe('Spacer po Code Studio', () => {
           // from blobs a human accepted. That gate is where the agent's turn
           // legitimately ends, so record it rather than treating it as a stall.
           if (/git_commit/i.test(question)) {
-            console.log('  [tura] agent doszedl do bramki przegladu — czeka na akceptacje zmian');
+            console.log('  [tura] agent doszedl do bramki przegladu - czeka na akceptacje zmian');
             return 'review-gate';
           }
 
@@ -270,7 +270,7 @@ test.describe('Spacer po Code Studio', () => {
             if (question === lastQuestion) {
               repeats += 1;
               if (repeats === 3) {
-                note('pytanie', `to samo pytanie wraca mimo odpowiedzi — klikniecie ginie: ${question}`);
+                note('pytanie', `to samo pytanie wraca mimo odpowiedzi - klikniecie ginie: ${question}`);
               }
               if (repeats >= 3) { await page.waitForTimeout(2000); continue; }
             } else {
@@ -302,21 +302,21 @@ test.describe('Spacer po Code Studio', () => {
     // wrote the file, ran it, and is waiting for a human to accept the change.
     // What has to be true either way is that it actually did the work.
     if (asked === 0) {
-      note('sesja', 'agent nie poprosil o ani jedna zgode — tura w ogole nie ruszyla');
+      note('sesja', 'agent nie poprosil o ani jedna zgode - tura w ogole nie ruszyla');
     }
 
     // The point of the console is that you can SEE what the agent did. If the
     // tool calls are invisible, the operator is trusting a black box.
     const shown = (await page.locator('#cs-session-view').innerText().catch(() => '')).toLowerCase();
-    // The console must SHOW what the agent did — an operator who cannot see the
+    // The console must SHOW what the agent did - an operator who cannot see the
     // tool calls is trusting a black box.
     for (const trace of ['fs_write', 'hello.py']) {
       if (!shown.includes(trace)) {
-        note('konsola', `konsola nie pokazuje sladu po "${trace}" — nie widac, co agent zrobil`);
+        note('konsola', `konsola nie pokazuje sladu po "${trace}" - nie widac, co agent zrobil`);
       }
     }
 
-    // Every dock panel, opened by clicking its TAB — the dock is a `tf-tabs`
+    // Every dock panel, opened by clicking its TAB - the dock is a `tf-tabs`
     // component, so the pane body is inert until the tab switches it.
     for (const pane of ['zmiany', 'pliki', 'git', 'terminal', 'agenci']) {
       const tab = page.locator(`tf-tab[panel="cs-dock-pane-${pane}"]`).first();
@@ -332,7 +332,7 @@ test.describe('Spacer po Code Studio', () => {
       console.log(`  [panel ${pane}] ${body.replace(/\s+/g, ' ').slice(0, 160)}`);
       // The file the agent wrote has to be findable where a person looks for
       // it: in the file tree and among the pending changes.
-      // The tree opens collapsed at the workspace root — expand it the way a
+      // The tree opens collapsed at the workspace root - expand it the way a
       // person does before deciding the file is missing.
       if (pane === 'pliki') {
         const root = page.locator(`#cs-dock-pane-${pane} [data-node], #cs-dock-pane-${pane} .cs-tree-row`).first();

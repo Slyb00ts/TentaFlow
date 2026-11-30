@@ -4,14 +4,14 @@
 //              .composer classes from style.css. Contains attach, textarea,
 //              voice and send buttons. Enter sends, Shift+Enter inserts newline.
 //              `compact` drops the attach/voice/hints furniture and labels the
-//              send button — the single-row form used by short test exchanges.
+//              send button - the single-row form used by short test exchanges.
 // Example: <tf-chat-composer placeholder="Ask anything..."></tf-chat-composer>
 // =============================================================================
 
 import { I18n } from '/js/i18n.js';
 
 // The composer is shared with the chat screen, so its furniture has to speak the
-// operator's language like the rest of the app — these strings were hardcoded.
+// operator's language like the rest of the app - these strings were hardcoded.
 function ct(key) {
   return I18n.t(`composer.${key}`);
 }
@@ -65,7 +65,7 @@ class TfChatComposer extends HTMLElement {
     const placeholder = this.getAttribute('placeholder') || ct('placeholder');
     // `compact` is the single-row form: no attachments, no dictation, no key
     // hints or counter, and the send button carries its label. It is what a
-    // short test exchange needs — the full form belongs to a real conversation.
+    // short test exchange needs - the full form belongs to a real conversation.
     const compact = this.hasAttribute('compact');
 
     this.innerHTML = `

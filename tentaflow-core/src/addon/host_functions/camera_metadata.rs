@@ -1,16 +1,16 @@
 // =============================================================================
-// File: addon/host_functions/camera_metadata.rs — ONVIF analytics metadata
+// File: addon/host_functions/camera_metadata.rs - ONVIF analytics metadata
 // host functions (F2 P6.b).
 // =============================================================================
 //
 // Three host functions:
-//   * camera_metadata_subscribe_v1   — register an addon-side metadata
+//   * camera_metadata_subscribe_v1   - register an addon-side metadata
 //                                       subscriber. Spawns (or refcounts) the
 //                                       per-camera PullPoint task.
-//   * camera_metadata_unsubscribe_v1 — release the subscriber; cancels the
+//   * camera_metadata_unsubscribe_v1 - release the subscriber; cancels the
 //                                       pull task when the last addon
 //                                       releases the camera.
-//   * camera_metadata_poll_v1        — long-poll for the next batch of
+//   * camera_metadata_poll_v1        - long-poll for the next batch of
 //                                       MetadataFrames. WASM addons cannot
 //                                       be invoked spontaneously by the host
 //                                       (no host->guest callback channel),
@@ -76,7 +76,7 @@ const MAX_POLL_ITEMS: u32 = 100;
 // `unsubscribe` call need to map that id back to the live
 // `MetadataSubscriber`. The subscriber is `!Send`-friendly but holds a
 // tokio mpsc receiver; we keep it inside a process-wide DashMap keyed by
-// the same id. The map intentionally outlives any single addon Store —
+// the same id. The map intentionally outlives any single addon Store -
 // an addon may be re-instantiated (cold reload, upgrade) and resume polling
 // against the same id, although the supervisor refcount machinery does not
 // rely on that.
@@ -93,7 +93,7 @@ struct ActiveSubscription {
     /// `unsubscribe` against cross-addon hijack: even if an addon learns
     /// the opaque id of a sibling addon's subscription, the gate denies.
     addon_id: String,
-    /// camera_id captured at subscription time — needed on unsubscribe to
+    /// camera_id captured at subscription time - needed on unsubscribe to
     /// drop the supervisor refcount once the bus row is gone.
     camera_id: String,
 }
@@ -158,7 +158,7 @@ pub fn camera_metadata_subscribe_v1(
     let db = caller.data().db.clone();
 
     // Org isolation + ownership. NotFound covers all three of: foreign
-    // addon, foreign org, soft-deleted — addons learn nothing about the
+    // addon, foreign org, soft-deleted - addons learn nothing about the
     // existence of cameras outside their tenancy.
     let row = match get_camera_for_addon(&db, &addon_id, &input.camera_id, org_id.as_deref()) {
         Ok(Some(r)) => r,
@@ -195,7 +195,7 @@ pub fn camera_metadata_subscribe_v1(
         return AbiError::Operation.as_i32();
     }
 
-    // The events service URL must come from a successful ONVIF discovery —
+    // The events service URL must come from a successful ONVIF discovery -
     // `onvif_url` carries the device-service endpoint, from which we derive
     // the events endpoint by swapping the path. Falling back to the same
     // host as a last resort is intentionally not done: an addon that hits
@@ -258,7 +258,7 @@ pub fn camera_metadata_subscribe_v1(
     let creds = OnvifCredentials { username, password };
 
     // First subscribe to the bus so the supervisor's first publish race is
-    // observable — if the supervisor publishes between create-task and
+    // observable - if the supervisor publishes between create-task and
     // subscribe, the addon would otherwise miss the very first frame.
     let subscriber = metadata_bus().subscribe(&input.camera_id);
     let stream_id = subscriber.stream_id.clone();
@@ -410,7 +410,7 @@ pub fn camera_metadata_unsubscribe_v1(
         }
     }
 
-    // Atomic remove — whichever thread wins the `remove` call is the one
+    // Atomic remove - whichever thread wins the `remove` call is the one
     // that drops the bus row and releases the supervisor refcount. Other
     // concurrent unsubscribes for the same id observe `None` and return
     // idempotent `unsubscribed=false` without double-decrementing.
@@ -661,7 +661,7 @@ fn apply_message(
 /// path-segment swap rather than a string replace so a vendor that
 /// formats `device_service` differently still routes correctly. Returns
 /// `None` on parse failure or when the URL is missing a recognisable
-/// suffix — callers map this to ABI_ERR_OPERATION.
+/// suffix - callers map this to ABI_ERR_OPERATION.
 fn derive_events_service_url(device_service_url: &str) -> Option<String> {
     let parsed = url::Url::parse(device_service_url).ok()?;
     let mut new_url = parsed.clone();
@@ -672,7 +672,7 @@ fn derive_events_service_url(device_service_url: &str) -> Option<String> {
         format!("{stripped}/events")
     } else {
         // Generic vendors that already encode the event service path can be
-        // detected via the `event` segment — if it's there, keep the URL.
+        // detected via the `event` segment - if it's there, keep the URL.
         if path.contains("event") {
             return Some(device_service_url.to_string());
         }
@@ -779,7 +779,7 @@ pub mod test_api {
     }
 }
 
-// `MetadataStreamId` has no public constructor from a borrowed &str — we
+// `MetadataStreamId` has no public constructor from a borrowed &str - we
 // need one to map the addon-supplied subscription_id back into the bus.
 // Live in this file (not `metadata_bus.rs`) so the bus API stays minimal.
 impl MetadataStreamId {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: profile-range-detail.js — Range Select cross-source fullscreen modal
+// File: profile-range-detail.js - Range Select cross-source fullscreen modal
 //                                 (mockup section 14).
 // Opens a tf-window showing aggregate stats for a time range selected in the
 // Unified Timeline (CPU symbols, GPU kernels per vendor, IO, power summary +
@@ -294,7 +294,7 @@ function renderIoSection(stats) {
   const items = [
     [ti('profiling.range.io_disk_read', null, 'Disk read'), fmtBytes(stats.diskRead)],
     [ti('profiling.range.io_disk_write', null, 'Disk write'), fmtBytes(stats.diskWrite)],
-    [ti('profiling.range.io_avg_iops', null, 'Avg IOPS'), stats.avgIops ? Math.round(stats.avgIops).toLocaleString() : '—'],
+    [ti('profiling.range.io_avg_iops', null, 'Avg IOPS'), stats.avgIops ? Math.round(stats.avgIops).toLocaleString() : '-'],
     [ti('profiling.range.io_net_in', null, 'Net in'), fmtBytes(stats.netIn)],
     [ti('profiling.range.io_net_out', null, 'Net out'), fmtBytes(stats.netOut)],
   ];
@@ -357,7 +357,7 @@ function renderPowerSection(stats, s, en) {
 
 function renderVendorColumn(vendor, group) {
   if (!group) {
-    // Empty placeholder column with degraded banner — vendor present in
+    // Empty placeholder column with degraded banner - vendor present in
     // collector list but no kernel data available.
     return `
       <div>
@@ -492,7 +492,7 @@ export function openRangeDetailModal({ report, range }) {
     return Promise.resolve({ action: 'fallback' });
   }
   return TfWindow.open({
-    title: ti('profiling.range.modal_title', null, 'Range Select — cross-source detail'),
+    title: ti('profiling.range.modal_title', null, 'Range Select - cross-source detail'),
     subtitle: `${fmtTime(range.tStartNs)} → ${fmtTime(range.tEndNs)} · ${fmtTime(range.tEndNs - range.tStartNs)}`,
     icon: 'i-grid-rows',
     body: host,

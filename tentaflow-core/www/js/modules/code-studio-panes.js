@@ -1,4 +1,4 @@
-// ===== File: code-studio-panes.js — Code Studio stage panes and dock lists =====
+// ===== File: code-studio-panes.js - Code Studio stage panes and dock lists =====
 //
 // Content of the Code Studio shell: the file/editor pane, the patch-set review
 // pane with per-hunk decisions (K02), the git pane driving a merge through an
@@ -12,14 +12,14 @@
 //   ctx = { workspaceId, sessionId, workspace, session, openInStage, ask }
 //   handle = { update(data), destroy() }
 //
-//   openInStage(stage, key, sub, extra) — 'plik' takes a path, 'zmiany' a path
+//   openInStage(stage, key, sub, extra) - 'plik' takes a path, 'zmiany' a path
 //     plus { patchSetId, patchFileId }, 'terminal' a terminal id plus { label }.
-//   ask({ capability, mandatoryInteractive, summary, detail, request }) — raises
+//   ask({ capability, mandatoryInteractive, summary, detail, request }) - raises
 //     the question in the composer; the shell sends `request` once the user says
 //     yes, so a pane never performs a mandatory-interactive operation itself.
 //
 // `update(data)` merges a patch into the pane state and touches ONLY the DOM
-// fragments the patch changed — a full re-render loses scroll position, the
+// fragments the patch changed - a full re-render loses scroll position, the
 // caret and expanded tree nodes.
 //
 // Every server round trip goes through the binary protocol (`ApiBinary` +
@@ -90,7 +90,7 @@ function hint(text) {
 }
 
 // tf-button with slot content. The content must be in place before the element
-// is connected — tf-button moves its light DOM inside the rendered <button> on
+// is connected - tf-button moves its light DOM inside the rendered <button> on
 // first connect.
 function button(opts, ...children) {
   const host = el('tf-button', {
@@ -135,7 +135,7 @@ function counts(add, del) {
   return wrap;
 }
 
-// A pane head is narrow, so the path has to give way — but the FILE NAME is the
+// A pane head is narrow, so the path has to give way - but the FILE NAME is the
 // part that identifies it. The directory shrinks and takes the ellipsis; the
 // name never shrinks, so 390 px shows "…/README.md", never ".d".
 function paintPath(host, path, emptyText) {
@@ -156,7 +156,7 @@ function paintPath(host, path, emptyText) {
 }
 
 // Seven characters is what `git log --oneline` prints, what the merge steps
-// quote and what the timeline shows — four was short enough to collide.
+// quote and what the timeline shows - four was short enough to collide.
 function shortSha(sha) {
   const text = String(sha || '');
   return text ? `${text.slice(0, 7)}…` : T('code_studio.panes.common.no_hash');
@@ -170,7 +170,7 @@ function shortOid(oid) {
 }
 
 // A worktree the session still has. `removed` and `detaching` rows are the
-// journal of finished merge operations — the tree is gone from disk, so it is
+// journal of finished merge operations - the tree is gone from disk, so it is
 // neither actionable nor "live". The git pane resolves the open merge with this
 // same predicate, so a finished operation cannot be listed in the dock while the
 // scene knows nothing about it.
@@ -196,7 +196,7 @@ function relDate(iso) {
 }
 
 // tf-diff carries English fallbacks only, so every instance is handed the
-// translated dict — the component is i18n-agnostic by design.
+// translated dict - the component is i18n-agnostic by design.
 function diffLabels() {
   return {
     diff: T('code_studio.panes.diff.diff'),
@@ -278,7 +278,7 @@ function hunkLines(hunk) {
     const text = row.slice(1);
     if (mark === '\\') continue; // "\ No newline at end of file"
     // tf-diff numbers a row from `oldLn`/`newLn`, so both sides travel with the
-    // line — an added row has no line on the old side, and vice versa.
+    // line - an added row has no line on the old side, and vice versa.
     if (mark === '+') out.push({ kind: 'add', oldLn: null, newLn: newLn++, text });
     else if (mark === '-') out.push({ kind: 'del', oldLn: oldLn++, newLn: null, text });
     else out.push({ kind: 'ctx', oldLn: oldLn++, newLn: newLn++, text });
@@ -365,7 +365,7 @@ function decisionOf(bus, hunk) {
 
 // ONE counting function for every hunk counter on the screen. The head chip
 // counts the hunks of the open file, the footer and the legend count the whole
-// patch set — the same arithmetic, only a different list of hunks, so the three
+// patch set - the same arithmetic, only a different list of hunks, so the three
 // readings can never disagree.
 function tallyHunks(bus, hunks) {
   let accepted = 0;
@@ -397,7 +397,7 @@ function tallyDecisions(bus) {
 }
 
 // Builds the PatchDecideRequest body from the decisions taken so far. Files
-// without a single decided hunk are left out — an untouched file must not be
+// without a single decided hunk are left out - an untouched file must not be
 // silently swept into a verdict.
 function decisionPayload(bus) {
   const files = [];
@@ -462,7 +462,7 @@ async function commitAccepted(ctx, bus) {
 }
 
 // ===========================================================================
-// File pane — editor over the session worktree
+// File pane - editor over the session worktree
 // ===========================================================================
 
 export function renderFilePane(hostEl, ctx) {
@@ -701,7 +701,7 @@ export function renderFilePane(hostEl, ctx) {
 }
 
 // ===========================================================================
-// Changes pane (K02) — per-hunk review, CAS conflict, reconstruction
+// Changes pane (K02) - per-hunk review, CAS conflict, reconstruction
 // ===========================================================================
 
 export function renderChangesPane(hostEl, ctx) {
@@ -767,7 +767,7 @@ export function renderChangesPane(hostEl, ctx) {
     } else {
       bus.decisions.delete(detail.hunkId);
     }
-    // Only the counters and the reconstruction move — the diff owns its own
+    // Only the counters and the reconstruction move - the diff owns its own
     // hunk chrome, and re-assigning `hunks` here would repaint the whole list
     // and lose scroll.
     paintProgress();
@@ -860,7 +860,7 @@ export function renderChangesPane(hostEl, ctx) {
   }
 
   // CAS conflict on a patch file: the set was built on one content hash, the
-  // worktree now holds another. §13.2 forbids guessing — the decision moves up
+  // worktree now holds another. §13.2 forbids guessing - the decision moves up
   // to whole-file level.
   function renderConflict(file) {
     const box = el('div', { class: 'confl' });
@@ -924,7 +924,7 @@ export function renderChangesPane(hostEl, ctx) {
     }
   }
 
-  // The reconstruction follows every decision, so it is rebuilt on its own —
+  // The reconstruction follows every decision, so it is rebuilt on its own -
   // it is the only fragment a decision changes besides the counters.
   function paintRecon() {
     reconSlot.replaceChildren();
@@ -941,8 +941,8 @@ export function renderChangesPane(hostEl, ctx) {
     const rejected = hunks.filter((h) => decisionOf(bus, h) === 'reject');
     if (!accepted.length || !rejected.length) return;
 
-    // Nobody asked for this view — it appears because the decisions split the
-    // file — so it has to open by saying what happened, what the two columns
+    // Nobody asked for this view - it appears because the decisions split the
+    // file - so it has to open by saying what happened, what the two columns
     // are and why they differ, before the reader starts comparing code.
     reconSlot.append(
       dockTitle(T('code_studio.panes.changes.recon_title')),
@@ -995,7 +995,7 @@ export function renderChangesPane(hostEl, ctx) {
   }
 
   // Each column lists ONE version of the file, so it carries the one line-number
-  // column of that version — a second, mirrored gutter would only claim width.
+  // column of that version - a second, mirrored gutter would only claim width.
   function reconColumn(iconName, title, lines, gutters) {
     const wrap = el('div', { class: 'diff' });
     wrap.appendChild(
@@ -1078,7 +1078,7 @@ export function renderChangesPane(hostEl, ctx) {
 }
 
 // ===========================================================================
-// Git pane (K03) — merge through a detached integration worktree
+// Git pane (K03) - merge through a detached integration worktree
 // ===========================================================================
 
 const MERGE_STEPS = [
@@ -1103,7 +1103,7 @@ export function renderGitPane(hostEl, ctx) {
   // The branch, its worktrees and its history are a LIST; the merge steps carry
   // the decision. On a phone the scene keeps the screen and the list slides in
   // from the right as a drawer, the same way the file tree and the change list
-  // already do — otherwise a merge could be inspected but never finished there.
+  // already do - otherwise a merge could be inspected but never finished there.
   const dockBtn = button(
     { variant: 'secondary', icon: 'branch', nav: true },
     T('code_studio.panes.git.dock_nav'),
@@ -1130,7 +1130,7 @@ export function renderGitPane(hostEl, ctx) {
 
   // ONE answer per step: the badge and the sentence under it are produced
   // together, so a step can never wear a state its own line contradicts. Every
-  // value comes from what the wire actually reports — `unknown` exists because
+  // value comes from what the wire actually reports - `unknown` exists because
   // the merge answer carries no test verdict, and "not reported" is a fact while
   // "running" would be a guess. Before any merge exists nothing has started, so
   // no step claims to be in progress.
@@ -1339,7 +1339,7 @@ export function renderGitPane(hostEl, ctx) {
   }
 
   /// The branch a merge would read FROM. Before the first merge exists there is
-  /// no `merge` object to read it off, and the session branch is the answer —
+  /// no `merge` object to read it off, and the session branch is the answer -
   /// `loadMerge` records exactly that value afterwards. Sending an empty string
   /// instead made the broker refuse an invalid ref, surfacing as an opaque
   /// "internal" toast, so a merge could never be started from the dashboard.
@@ -1398,8 +1398,8 @@ export function renderGitPane(hostEl, ctx) {
 
   // Routed through the composer for the same reason `askMerge` is: calling the
   // API straight from here swallowed an `approval_required` answer into a toast,
-  // so the first click appeared to do nothing and only a second one — after the
-  // question had been answered elsewhere — took effect.
+  // so the first click appeared to do nothing and only a second one - after the
+  // question had been answered elsewhere - took effect.
   function abandon() {
     if (!merge || !merge.opId) return;
     ctx.ask({
@@ -1414,7 +1414,7 @@ export function renderGitPane(hostEl, ctx) {
   }
 
   // A merge answer is delivered once, to the browser that asked for it. Everyone
-  // else — a reload, a second operator, the phone — reads the same merge off the
+  // else - a reload, a second operator, the phone - reads the same merge off the
   // session state: an integration worktree that is still alive IS the open
   // merge, its `held` state IS the conflict the broker stopped on, and its
   // `conflict_files` ARE the paths that conflict.
@@ -1452,7 +1452,7 @@ export function renderGitPane(hostEl, ctx) {
         patchSetId: patchSet ? patchSet.patchSetId : null,
         integrationWorktree: integration,
         // `headCommit` of an integration worktree is the target tip the merge
-        // was computed on — the value `update-ref` will be checked against.
+        // was computed on - the value `update-ref` will be checked against.
         expectedOld: integration.headCommit || '',
         sourceBranch: (ctx.session && ctx.session.branch) || '',
         patchSet,
@@ -1484,7 +1484,7 @@ export function renderGitPane(hostEl, ctx) {
 }
 
 // ===========================================================================
-// Terminal pane — server-side VT, the component only renders and sends keys
+// Terminal pane - server-side VT, the component only renders and sends keys
 // ===========================================================================
 
 export function renderTerminalPane(hostEl, ctx) {
@@ -1525,7 +1525,7 @@ export function renderTerminalPane(hostEl, ctx) {
     context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
     const cell = context.measureText('M').width || fontSize * 0.6;
     const rect = termEl.getBoundingClientRect();
-    // A pane that has not been laid out yet reports zero — opening an 0x0 grid
+    // A pane that has not been laid out yet reports zero - opening an 0x0 grid
     // would make the server wrap every line of the first command.
     if (rect.height < lineHeight || rect.width < cell) return { rows: 24, cols: 80 };
     return {
@@ -1635,7 +1635,7 @@ export function renderTerminalPane(hostEl, ctx) {
 }
 
 // ===========================================================================
-// Commit pane — what the commit is, and where it came from
+// Commit pane - what the commit is, and where it came from
 // ===========================================================================
 
 export function renderCommitPane(hostEl, ctx) {
@@ -1684,7 +1684,7 @@ export function renderCommitPane(hostEl, ctx) {
     const branch = (ctx.session && ctx.session.branch) || T('code_studio.panes.commit.branch_unknown');
     const base = patchSet ? shortOid(patchSet.baseCommit) : T('code_studio.panes.commit.base_unknown');
     originKv.entries = [
-      { key: T('code_studio.panes.commit.author'), value: commit ? commit.author : '—' },
+      { key: T('code_studio.panes.commit.author'), value: commit ? commit.author : '-' },
       { key: T('code_studio.panes.commit.branch'), value: branch },
       { key: T('code_studio.panes.commit.base'), value: base },
       {
@@ -1761,13 +1761,13 @@ export function renderCommitPane(hostEl, ctx) {
 }
 
 // ===========================================================================
-// Timeline pane — the run event log of THIS session
+// Timeline pane - the run event log of THIS session
 // ===========================================================================
 //
 // The bands come from `events.db` through the cross-run browse filtered by
 // `session_id`, not from `codeStudioSessionTimeline`: that call carries no
 // duration, no TTFT and no turn, so a band built from it would be invented
-// time. Rows are turned into records by `lib/run-events.js` — the same
+// time. Rows are turned into records by `lib/run-events.js` - the same
 // derivation the Zdarzenia browser uses, so both screens state the same
 // numbers for the same run.
 
@@ -1876,8 +1876,8 @@ export function renderTimelinePane(hostEl, ctx) {
     }
   }
 
-  // The pane is reached by two routes — the desktop dock tab and the phone
-  // bottom bar — and only the first one activates a tab, so a tab-driven load
+  // The pane is reached by two routes - the desktop dock tab and the phone
+  // bottom bar - and only the first one activates a tab, so a tab-driven load
   // would leave the phone route showing an empty plot forever. Loading on
   // VISIBILITY covers both, and a session that never opens the timeline pays
   // nothing for it. The pane is `display: none` until its stage is selected, so
@@ -2295,7 +2295,7 @@ export function renderGitDock(hostEl, ctx) {
     }
   }
 
-  // Push is mandatory_interactive too — the button raises the question, it does
+  // Push is mandatory_interactive too - the button raises the question, it does
   // not push.
   function askPush() {
     ctx.ask({

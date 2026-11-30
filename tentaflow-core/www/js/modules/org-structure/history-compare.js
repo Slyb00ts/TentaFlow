@@ -1,8 +1,8 @@
 // =============================================================================
 // File: modules/org-structure/history-compare.js
 // Description: "Przed i po" of the Historia tab (mockup F04): one unit of the
-//   structure drawn on two days side by side — today and a planned day, or the
-//   live structure and the same day with a reorganization applied — with the
+//   structure drawn on two days side by side - today and a planned day, or the
+//   live structure and the same day with a reorganization applied - with the
 //   differences marked on the cards (new, changed, removed). The differences and
 //   the two views come from the server; this draws them. The charts are the
 //   ordinary tf-org-tree, created once and only given a new model.

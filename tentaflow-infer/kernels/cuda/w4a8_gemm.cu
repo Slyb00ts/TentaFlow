@@ -1,14 +1,14 @@
-// ===== File: w4a8_gemm.cu — nvcc W4A8 (int4-weight x int8-activation) prefill GEMM =====
+// ===== File: w4a8_gemm.cu - nvcc W4A8 (int4-weight x int8-activation) prefill GEMM =====
 //
 // A raw-CUDA kernel family in FORGE (ADR-0001 exception).
 // QServe `w4a8_per_group` `dense_kernel0` (int4 weight, per-token int8 activation,
 // per-group int8 secondary scale + per-channel fp16 primary scale), brought in-tree
 // verbatim from mit-han-lab/qserve (MIT, (c) 2024 Lin/Tang/Yang/Han et al.;
 // docs/BENCH_COMPARISON.md W4A8 section). Reaches ~450 TFLOP-eq on Mistral FFN
-// shapes = 2.2x llama.cpp's MMQ (206) on the RTX 4090's int8 tensor cores — the
+// shapes = 2.2x llama.cpp's MMQ (206) on the RTX 4090's int8 tensor cores - the
 // only Marlin-family variant that uses the int8 (not fp16) TC path.
 //
-// I/O CONTRACT (QServe layout — validated byte-exact vs a CPU int4xint8 golden in
+// I/O CONTRACT (QServe layout - validated byte-exact vs a CPU int4xint8 golden in
 //   scratch/w4a8/harness.cu, relL2 ~2e-4 = fp16 noise):
 //   A     : i8   [M=tokens][K]                 per-token int8 activation codes
 //   B     : i8   [N/32][K/32][32][16] (packed)  int4 weight, 8-D interleave
@@ -23,7 +23,7 @@
 //
 // dense_kernel0 + its device helpers below are QServe's, unmodified. Only the
 // extern-C entry points (one per CTA config) and the host grid math (in the Rust
-// launcher) are FORGE's — a cubin loaded through the same cuModuleLoadData path.
+// launcher) are FORGE's - a cubin loaded through the same cuModuleLoadData path.
 
 #include <cstdint>
 #include <cuda_fp16.h>
@@ -658,7 +658,7 @@ __device__ void dense_kernel0(int8_t *__restrict__ A, int8_t *__restrict__ B,
 // amax reduction and quant. The matching packed weight was scaled by s per
 // column, so the product W'·X' == W·X while the per-token int8 range is no
 // longer dominated by outlier channels. inv_smooth == null is the identity
-// (bit-for-bit the pre-SmoothQuant path — the golden test keeps passing). ----
+// (bit-for-bit the pre-SmoothQuant path - the golden test keeps passing). ----
 extern "C" __global__ void forge_w4a8_quant_act_pertoken(
     const half* __restrict__ x, int8_t* __restrict__ a_i8,
     half* __restrict__ ascales, const half* __restrict__ inv_smooth, int M, int64_t K)

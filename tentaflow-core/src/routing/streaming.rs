@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/streaming.rs
-// Opis: Streaming SSE — route_chat_completion_stream, route_to_quic_llm_stream.
+// Opis: Streaming SSE - route_chat_completion_stream, route_to_quic_llm_stream.
 //       Audio input (STT + speaker ID), PII filtering w strumieniu, TTS
 //       buffering.
 // =============================================================================
@@ -22,7 +22,7 @@ use futures::Stream;
 pub enum ChatFlowSelector {
     /// Standardowa rezolucja: czysty model / alias→model → bezpośrednie
     /// wykonanie na backendzie; alias→flow / flow published as model → flow
-    /// engine (jawny flow albo — gdy brak — direct execution).
+    /// engine (jawny flow albo - gdy brak - direct execution).
     Auto,
     /// Konkretny flow użytkownika po ID (wybrany w selektorze czatu).
     FlowId(String),
@@ -33,7 +33,7 @@ pub enum ChatFlowSelector {
 /// jest spawnowany do background task'a (per plan: routing nie czeka na
 /// outcome). Disconnect klienta propaguje się przez `CancelOnDropStream`
 /// wstawiony przez SSE wrapper. PII cleaning siedzi w `pii_filter`
-/// StreamingNodeAdapter wewnątrz flow_engine (Krok 6) — wire layer już
+/// StreamingNodeAdapter wewnątrz flow_engine (Krok 6) - wire layer już
 /// nie filtruje.
 fn envelope_stream_to_chunk_stream(
     stream_exec: crate::flow_engine::executor::StreamingExecution,
@@ -59,7 +59,7 @@ fn envelope_stream_to_chunk_stream(
         .unwrap_or(0);
 
     if !include_usage {
-        // Pre-Etap-3a path — no usage tail chunk. The outcome is still read
+        // Pre-Etap-3a path - no usage tail chunk. The outcome is still read
         // when the stream ends: a node that failed (a `bus_publish` the key
         // was refused) ends the stream cleanly, so without it the caller
         // would see an ordinary empty answer. A detached task awaits it, so
@@ -90,7 +90,7 @@ fn envelope_stream_to_chunk_stream(
                     Some(Ok(make_chunk(&id_for_map, created, &model_for_map, c)))
                 }
                 // Voice flow invoked on the text-chat surface: its TTS audio
-                // deltas are meaningless here — drop them and keep the text
+                // deltas are meaningless here - drop them and keep the text
                 // stream alive instead of aborting mid-reply. Audio surfaces
                 // (FlowInvoke / /v1/audio) consume the same flow's audio.
                 Ok(EnvelopeDelta::Audio(_)) => None,
@@ -150,7 +150,7 @@ fn envelope_stream_to_chunk_stream(
                                 },
                             ));
                         }
-                        // Voice flow on the text-chat surface — TTS audio
+                        // Voice flow on the text-chat surface - TTS audio
                         // deltas are dropped, the text stream continues.
                         Some(Ok(EnvelopeDelta::Audio(_))) => continue,
                         Some(Err(e)) => {
@@ -176,7 +176,7 @@ fn envelope_stream_to_chunk_stream(
                                 }
                                 Err(_) => {
                                     tracing::warn!(
-                                        "flow finalizer dropped without outcome — no usage tail"
+                                        "flow finalizer dropped without outcome - no usage tail"
                                     );
                                     None
                                 }
@@ -213,7 +213,7 @@ struct ComplianceAuditStream {
     tool_calls: Vec<ToolCall>,
     finished: bool,
     // Gdy compliance jest aktywne, strumień jest budowany z usage-tail NIEZALEŻNIE
-    // od tego czy klient prosił o include_usage — token accounting (AiGateway
+    // od tego czy klient prosił o include_usage - token accounting (AiGateway
     // bump) musi widzieć realne usage także dla zwykłego streamingu z dashboardu.
     // Jeśli klient NIE prosił o usage, ten tail jest wewnętrzny: zbieramy z niego
     // usage, ale nie przepuszczamy go do klienta.
@@ -322,7 +322,7 @@ impl Drop for ComplianceAuditStream {
 }
 
 /// Hard cap on tool-call slots reassembled from one stream. `delta.index`
-/// comes from an untrusted backend (or a remote mesh node) — without a cap
+/// comes from an untrusted backend (or a remote mesh node) - without a cap
 /// a single forged chunk with a huge index would allocate slots until OOM.
 const MAX_TOOL_CALL_SLOTS: usize = 256;
 
@@ -491,9 +491,9 @@ fn build_flow_tail_chunk(
 /// modyfikacji.
 ///
 /// Po Universal Flow Gateway (stage 3d) production path nie używa już tego
-/// helpera — usage tail jest budowany w `envelope_stream_to_chunk_stream`
+/// helpera - usage tail jest budowany w `envelope_stream_to_chunk_stream`
 /// bezpośrednio z `FlowExecutionOutcome.usage`. Helper żyje wyłącznie pod
-/// `cfg(test)` jako oracle dla testów include_usage semantyki — kasowanie
+/// `cfg(test)` jako oracle dla testów include_usage semantyki - kasowanie
 /// całości razem z testami zostawiłoby bez pokrycia.
 #[cfg(test)]
 fn apply_include_usage_split<S>(
@@ -536,7 +536,7 @@ where
                         None => return None,
                     };
                     if next.usage.is_none() {
-                        // Regular chunk — przepuszczamy bez zmian.
+                        // Regular chunk - przepuszczamy bez zmian.
                         return Some((
                             Ok(next),
                             UsageSplitState::Active {
@@ -547,7 +547,7 @@ where
                     }
                     // Chunk niesie usage. Decyzja per flag.
                     if !include_usage {
-                        // Klient nie prosił — strip usage, emit chunk.
+                        // Klient nie prosił - strip usage, emit chunk.
                         let mut stripped = next;
                         stripped.usage = None;
                         return Some((
@@ -639,7 +639,7 @@ impl Router {
     /// Routuje chat completion request (STREAMING MODE). Czysty model /
     /// alias→model streamuje wprost z backendu (bez flow, bez PII buforowania).
     /// Flow published as a model / alias→flow idzie przez flow_engine: jawny
-    /// user-defined flow, a gdy go brak — model wykonywany BEZPOŚREDNIO na
+    /// user-defined flow, a gdy go brak - model wykonywany BEZPOŚREDNIO na
     /// executorze (bez pii_filter). User-defined blocking-only flow jest
     /// opakowywany w single-chunk stream (wrapper sync→stream w
     /// FlowDispatcher::try_dispatch_streaming). PII cleaning istnieje wyłącznie
@@ -682,15 +682,15 @@ impl Router {
             }
         }
 
-        // Audio capability guard — mirror of the non-streaming path. Without
+        // Audio capability guard - mirror of the non-streaming path. Without
         // it a client rejected on `POST /v1/chat/completions` could flip
         // `stream:true` and reach the legacy hidden-STT flow below, which
         // the unified catalog explicitly forbids. Alias surfaces follow
         // their primary target's modalities; an alias whose primary is
         // text-only rejects audio even when an audio-capable fallback
-        // exists — fallbacks are filtered per-request inside the resolver,
+        // exists - fallbacks are filtered per-request inside the resolver,
         // not at the handler boundary.
-        // R6.P3: empty `Some(vec![])` is a client bug — reject before
+        // R6.P3: empty `Some(vec![])` is a client bug - reject before
         // capability guard so the operator sees the empty payload, not
         // a confusing capability error downstream.
         if let Some(ref bytes) = request.audio_input {
@@ -738,7 +738,7 @@ impl Router {
                 gateway
                     .start_chat_event(&request, user.as_ref(), compliance_context.as_ref())
                     // Zachowaj realny błąd domenowy (np. RateLimitExceeded z limitu
-                    // tokenów) — inaczej klient widzi mylące „błąd wewnętrzny".
+                    // tokenów) - inaczej klient widzi mylące „błąd wewnętrzny".
                     .map_err(|e| match e.downcast::<crate::error::CoreError>() {
                         Ok(core) => core,
                         Err(e) => crate::error::CoreError::InternalError {
@@ -770,7 +770,7 @@ impl Router {
                         let _ = event.finish_failed("runtime_executor_not_wired");
                     }
                     return Err(crate::error::CoreError::InternalError {
-                        message: "runtime executor not wired — direct model stream unavailable"
+                        message: "runtime executor not wired - direct model stream unavailable"
                             .to_string(),
                         source: None,
                     }
@@ -864,7 +864,7 @@ impl Router {
         // === FLOW ENGINE: proba wykonania przez konfigurowalny flow ===
         if let Some(ref dispatcher) = self.flow_dispatcher {
             let blobs = dispatcher.blobs();
-            // Najpierw streamowa sciezka — tylko gdy flow ma edge from_port="stream".
+            // Najpierw streamowa sciezka - tylko gdy flow ma edge from_port="stream".
             let (mut initial_stream, mut meta_stream) =
                 crate::routing::build_initial_envelope_for_user(
                     &request,
@@ -894,7 +894,7 @@ impl Router {
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),
                 );
-                // §2.5 — the same value as a struct field, so the run's audit
+                // §2.5 - the same value as a struct field, so the run's audit
                 // link cannot be rewritten by a node that edits `meta`.
                 meta_stream.correlation_id = Some(handle.request_id().to_string());
             }
@@ -929,7 +929,7 @@ impl Router {
                     // Token accounting (AiGateway bump) potrzebuje realnego usage
                     // także gdy klient nie prosił o include_usage. Gdy compliance
                     // jest aktywne, wymuszamy wewnętrzny usage-tail; ComplianceAuditStream
-                    // go zbierze i — jeśli klient nie prosił — nie przepuszcza dalej.
+                    // go zbierze i - jeśli klient nie prosił - nie przepuszcza dalej.
                     let need_usage = include_usage || compliance_event.is_some();
                     let chunk_stream =
                         envelope_stream_to_chunk_stream(stream_exec, model_for_stream, need_usage);
@@ -1006,7 +1006,7 @@ impl Router {
             }
         }
         Err(crate::error::CoreError::InternalError {
-            message: "flow_dispatcher not wired (DB-less router) — chat streaming \
+            message: "flow_dispatcher not wired (DB-less router) - chat streaming \
                       path requires Universal Flow Gateway"
                 .to_string(),
             source: None,

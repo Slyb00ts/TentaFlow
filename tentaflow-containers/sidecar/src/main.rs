@@ -15,7 +15,7 @@ use tentaflow_sidecar::roles;
 
 #[derive(Parser, Debug)]
 #[command(name = "tentaflow-sidecar")]
-#[command(about = "Generyczny sidecar iroh dla kontenerow TentaFlow")]
+#[command(about = "Generyczny sidecar iroh dla kontenerów TentaFlow")]
 struct Args {
     /// Sciezka do pliku konfiguracji. Jesli nie istnieje, probuje /data/config.toml
     /// a potem /app/config.default.toml.
@@ -48,15 +48,15 @@ async fn main() -> Result<()> {
             anyhow::bail!("Rola OnnxInProcess nie jest jeszcze zaimplementowana");
         }
         Role::TeamsBot => {
-            tracing::info!("Rola: TeamsBot (TODO — migracja z crate tentaflow-teams-bot)");
-            anyhow::bail!("Rola TeamsBot wymaga migracji istniejacego kodu z tentaflow-teams-bot");
+            tracing::info!("Rola: TeamsBot (TODO - migracja z crate tentaflow-teams-bot)");
+            anyhow::bail!("Rola TeamsBot wymaga migracji istniejącego kodu z tentaflow-teams-bot");
         }
     }
 
     Ok(())
 }
 
-/// Rozwiazuje faktyczna sciezke config — preferuje argument CLI, potem
+/// Rozwiazuje faktyczna sciezke config - preferuje argument CLI, potem
 /// /data/config.toml (volume mount), potem /app/config.default.toml (wbudowane).
 fn resolve_config_path(requested: &PathBuf) -> PathBuf {
     if requested.exists() {

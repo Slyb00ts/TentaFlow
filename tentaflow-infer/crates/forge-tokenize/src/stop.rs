@@ -1,9 +1,9 @@
-// ===== File: stop.rs — stop-sequence matcher with partial-suffix holdback (SPEC 8.1.2) =====
+// ===== File: stop.rs - stop-sequence matcher with partial-suffix holdback (SPEC 8.1.2) =====
 //
 // Stop strings can span multiple decoded fragments (multi-token stops, stops
 // crossing token boundaries). The matcher buffers the longest suffix of the
 // stream that is still a proper prefix of some stop string and only emits
-// text once it can no longer be part of a match — so clients never see a
+// text once it can no longer be part of a match - so clients never see a
 // partial stop sequence, and matched stops are excluded from the output.
 
 #[derive(Debug, Clone, PartialEq, Eq)]

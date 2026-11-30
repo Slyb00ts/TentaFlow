@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: d04-porownanie.html
-     Opis: Destylacja — porównanie nauczyciel vs uczeń (jakość, tok/s, rozmiar, koszt)
+     Opis: Destylacja - porównanie nauczyciel vs uczeń (jakość, tok/s, rozmiar, koszt)
            + eksport ucznia (GGUF/ONNX/MLX/HF) i deploy do models/ z manifestem TOML.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Destylacja: porównanie + eksport</title>
+<title>TentaFlow - ML Studio · Destylacja: porównanie + eksport</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -54,7 +54,7 @@
 </svg>
 
 <div class="intro">
-  <h1>Destylacja — porównanie nauczyciel vs uczeń, eksport</h1>
+  <h1>Destylacja - porównanie nauczyciel vs uczeń, eksport</h1>
   <p class="lead">
     Ostatni krok: zestawienie <strong>nauczyciela, ucznia po destylacji i ucznia bazowego</strong> (bez KD) na zestawie
     ewaluacyjnym. Cel destylacji = uczeń odzyskał większość jakości nauczyciela przy ~34× mniejszym rozmiarze i ~8× szybciej.
@@ -138,7 +138,7 @@
 
         <!-- Tabela porównawcza -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-scale"/></svg>Porównanie na zestawie ewaluacyjnym <span class="text-3">— 260 par eval (split 95/5 z datasetu KD)</span></h3>
+          <h3><svg class="icon"><use href="#i-scale"/></svg>Porównanie na zestawie ewaluacyjnym <span class="text-3">- 260 par eval (split 95/5 z datasetu KD)</span></h3>
           <p class="section-sub">Jakość = ocena odpowiedzi względem nauczyciela (sędzia LLM + dokładność faktów ADR). Throughput i rozmiar zmierzone lokalnie.</p>
           <table class="leaderboard">
             <thead>
@@ -147,32 +147,32 @@
             <tbody>
               <tr>
                 <td><span class="rank">1</span></td>
-                <td><strong>Nauczyciel — Qwen3.6-27B</strong> <span class="chip info">referencja</span></td>
+                <td><strong>Nauczyciel - Qwen3.6-27B</strong> <span class="chip info">referencja</span></td>
                 <td><span class="bench-mini"><div class="bench-bar"><span style="width:94%"></span></div> 0.94</span></td>
                 <td>12</td><td>16 GB</td><td>serwis / koszt API</td>
               </tr>
               <tr class="best">
                 <td><span class="rank">2</span></td>
-                <td><strong>Uczeń po destylacji — 0.8B</strong> <span class="chip accent">ten model</span></td>
+                <td><strong>Uczeń po destylacji - 0.8B</strong> <span class="chip accent">ten model</span></td>
                 <td><span class="bench-mini"><div class="bench-bar"><span style="width:88%"></span></div> 0.88</span></td>
                 <td>95</td><td>0.5 GB</td><td>lokalnie / 0 zł</td>
               </tr>
               <tr>
                 <td><span class="rank">3</span></td>
-                <td>Uczeń bazowy — 0.8B (bez KD)</td>
+                <td>Uczeń bazowy - 0.8B (bez KD)</td>
                 <td><span class="bench-mini"><div class="bench-bar"><span style="width:55%"></span></div> 0.55</span></td>
                 <td>95</td><td>0.5 GB</td><td>lokalnie / 0 zł</td>
               </tr>
             </tbody>
           </table>
           <p class="text-xs text-3 mt-sm"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--accent-2)"><use href="#i-info"/></svg>
-            Destylacja podniosła ucznia z 0.55 (bazowy) do 0.88 — odzyskał <strong>94% jakości nauczyciela</strong> (0.88/0.94)
+            Destylacja podniosła ucznia z 0.55 (bazowy) do 0.88 - odzyskał <strong>94% jakości nauczyciela</strong> (0.88/0.94)
             przy 34× mniejszym rozmiarze i ~8× wyższym throughpucie, bez kosztu API. To uzasadnia deploy ucznia lokalnie.</p>
         </div>
 
         <!-- Eksport ucznia -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-package"/></svg>Eksport ucznia — format</h3>
+          <h3><svg class="icon"><use href="#i-package"/></svg>Eksport ucznia - format</h3>
           <p class="section-sub">Uczeń to LLM, więc dostępne formaty są bramkowane zdolnością (LLM). Dla GGUF wybierz poziom kwantyzacji.</p>
           <div class="fmt-tab">
             <span class="filter-chip active"><svg class="icon"><use href="#i-package"/></svg>GGUF (llama.cpp)</span>
@@ -180,7 +180,7 @@
             <span class="filter-chip"><svg class="icon"><use href="#i-apple"/></svg>MLX (macOS)</span>
             <span class="filter-chip"><svg class="icon"><use href="#i-brain"/></svg>HuggingFace (safetensors)</span>
           </div>
-          <p class="text-xs text-3" style="margin:-4px 0 10px;">Rozmiary szacowane dla ucznia 0.8B — wartości potwierdzone po realnej konwersji wariantu.</p>
+          <p class="text-xs text-3" style="margin:-4px 0 10px;">Rozmiary szacowane dla ucznia 0.8B - wartości potwierdzone po realnej konwersji wariantu.</p>
           <div class="quant-grid">
             <div class="quant-opt"><div class="q-name">Q2_K</div><div class="q-size">~280 MB</div></div>
             <div class="quant-opt"><div class="q-name">Q3_K_M</div><div class="q-size">~360 MB</div></div>

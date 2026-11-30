@@ -2,7 +2,7 @@
 // Plik: KokoroEngine.swift
 // Opis: Native MLX Kokoro 82M na iOS przez pakiet KokoroBridge (KokoroSwiftLocal
 //       + MisakiSwift). Rejestruje wskazniki funkcji w Rust core przez
-//       tentaflow_register_kokoro — tak samo jak MLXSwiftEngine (LLM) i
+//       tentaflow_register_kokoro - tak samo jak MLXSwiftEngine (LLM) i
 //       AppleTTSEngine. Na iOS nie ma libKokoroBridge.dylib do dlopen, wiec
 //       Swift podaje wskazniki + context (engine) przy starcie aplikacji.
 // =============================================================================

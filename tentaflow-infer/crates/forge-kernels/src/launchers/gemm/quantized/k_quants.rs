@@ -1,4 +1,4 @@
-// ===== File: k_quants.rs — GGUF k-kwantyzacje: Q2_K..Q6_K =====
+// ===== File: k_quants.rs - GGUF k-kwantyzacje: Q2_K..Q6_K =====
 use super::persist::persist_wave;
 use super::q4k_decode_profile::{
     group4_artifact, persistent_artifact, plain_artifact, q4k_decode_profile, rows_per_block,
@@ -111,7 +111,7 @@ impl Kernels {
         // shape/token count with no bucket (or decode-sized n_tokens < 64) falls
         // through to the portable hand int8-MMQ tiles.
         // RDNA3 i nowsze: kafel WMMA czytajacy surowe superbloki Q4_K. Bez niego
-        // Q4_K schodzil na `dot4`, zostawiajac jednostke macierzowa bezczynna —
+        // Q4_K schodzil na `dot4`, zostawiajac jednostke macierzowa bezczynna -
         // zmierzone, ze wlasnie o to rozbijal sie prefill na 7900 XT.
         if self.gemm_q4_k_i8wmma(y, w_q4k, w_byte_off, x, rows, cols, n_tokens, stream)? {
             return Ok(());
@@ -175,7 +175,7 @@ impl Kernels {
         // jest na RDNA3 dwa razy szybsza, ale ten kernel nie stronicuje wag
         // przez LDS i ładuje skale aktywacji osobno dla każdego pola
         // akumulatora, co zjada całą przewagę. Zostaje za flagą do dalszej
-        // pracy — domyślnie NIE jest używany.
+        // pracy - domyślnie NIE jest używany.
         if !std::env::var("FORGE_Q4K_INT8_WMMA").is_ok_and(|v| v == "1") {
             return Ok(false);
         }
@@ -273,7 +273,7 @@ impl Kernels {
     }
 
     /// `gemv_q6_k_f16` over a row window of `w_q6k` (`w_byte_off` addresses the
-    /// window's first row). One block per 8 output rows — used for the routed
+    /// window's first row). One block per 8 output rows - used for the routed
     /// MoE down-projection so a single-token expert GEMV saturates the SMs
     /// instead of a 64-token GEMM tile with one live column.
     #[allow(clippy::too_many_arguments)]
@@ -648,7 +648,7 @@ impl Kernels {
     /// Do czterech projekcji Q4_K na WSPÓLNEJ aktywacji, jednym uruchomieniem.
     ///
     /// `Q4_K_M` trzyma w tym formacie projekcje uwagi, wejściowe projekcje
-    /// DeltaNet oraz `gate`/`up` FFN — wszystkie czytają ten sam znormalizowany
+    /// DeltaNet oraz `gate`/`up` FFN - wszystkie czytają ten sam znormalizowany
     /// `x`. Osobno każda ma za wąską siatkę, żeby wypełnić kartę; złożone razem
     /// dają siatkę o sumie wierszy. `false` znaczy „nie ma tej ścieżki, licz
     /// projekcje osobno".
@@ -737,7 +737,7 @@ impl Kernels {
         }
         // Narrow staging when the activation fits it: same arithmetic, a
         // quarter of the shared memory, and a block of four warps rather than
-        // eight — so a multiprocessor holds the same warps in more, and
+        // eight - so a multiprocessor holds the same warps in more, and
         // therefore shorter, grid strides.
         let narrow = (cols <= 4096)
             .then(|| self.artifacts.get("gemv_q4_k_dp4a_persist_x4k_f16").ok())
@@ -1007,7 +1007,7 @@ impl Kernels {
     /// `gemm_qk_dp4a_batch_at`, ale zapis w f32, którego wymaga sampling
     /// weryfikatora. Bez tego wariantu weryfikacja MTP przy głowie Q6_K czyta
     /// CAŁĄ głowę raz na token draftu (1,27 GiB x T) zamiast raz na cykl.
-    /// Zwraca `false`, gdy kształt, szerokość batcha albo artefakt nie pasują —
+    /// Zwraca `false`, gdy kształt, szerokość batcha albo artefakt nie pasują -
     /// wołający zostaje przy przemiatnięciu per token.
     #[allow(clippy::too_many_arguments)]
     pub fn gemv_q6_k_dp4a_batch_out_f32_at(
@@ -1412,7 +1412,7 @@ impl Kernels {
             )));
         }
         // RDNA3 i nowsze: kafel WMMA czytający surowe superbloki Q5_K. Rodzina
-        // `gemm_q5_k_f16{suffix}` wymaga fragmentu `mma`, którego AMD nie ma —
+        // `gemm_q5_k_f16{suffix}` wymaga fragmentu `mma`, którego AMD nie ma -
         // bez tej gałęzi Q5_K nie uruchamiał się tam w ogóle.
         if self.gemm_kblock_wmma(
             "gemm_q5_k_wmma_f16",

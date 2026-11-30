@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/stt_impl.rs
-// Opis: SttDispatcherImpl — wrapper nad
+// Opis: SttDispatcherImpl - wrapper nad
 //       `services::runtime::executor::ModelRuntimeExecutor::execute_stt`.
 //       Stage 3d-0b: D4 invariant relaxed. Capability dispatcher impl
-//       woła executor (parity z LLM/TTS/Embeddings) — single source of
+//       woła executor (parity z LLM/TTS/Embeddings) - single source of
 //       truth backend dispatch. Audio bytes pobieramy z BlobStore i
 //       budujemy `TranscriptionRequest` przekazywany do executor'a.
 // =============================================================================
@@ -63,7 +63,7 @@ impl SttDispatcher for SttDispatcherImpl {
             options: SttRequestOptions::default(),
         };
 
-        // §2.5 — the calling flow's stamp travels with the request; a fresh
+        // §2.5 - the calling flow's stamp travels with the request; a fresh
         // runtime context here would report the nested dispatch as `system`.
         let mut rctx = RuntimeContext::new(user, provenance.origin, provenance.actor);
         rctx.nested_in_run = provenance.nested_in_run;
@@ -104,7 +104,7 @@ impl SttDispatcher for SttDispatcherImpl {
     }
 }
 
-/// Buduje pseudo-nazwę pliku dla SttRuntime — engine używa tylko rozszerzenia
+/// Buduje pseudo-nazwę pliku dla SttRuntime - engine używa tylko rozszerzenia
 /// w logach/format detection. BlobRef.id (uuid) wystarcza za stable handle.
 fn blob_filename(id: &str, mime: &str) -> String {
     let ext = match mime {

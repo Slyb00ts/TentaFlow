@@ -1,11 +1,11 @@
-# ===== File: test_gemm_i8mma.mojo — int8 TENSOR-CORE MMQ prefill GEMM =====
+# ===== File: test_gemm_i8mma.mojo - int8 TENSOR-CORE MMQ prefill GEMM =====
 # The i8mma GEMM quantizes activations to q8_1 and runs s8xs8->s32 tensor-core
 # mma per 32-block, so it is NOT bit-exact vs the f16-dequant GEMM
-# (gemm_q8_0_f16 / gemm_q4_k_f16) — the same class of modeling error the decode
+# (gemm_q8_0_f16 / gemm_q4_k_f16) - the same class of modeling error the decode
 # dp4a path and llama.cpp's mul_mat_q accept. Two contracts:
 #   1. Kernel correctness: the kernel matches an EXACT CPU MMQ reference (same
 #      per-32-block q8_1 quantization + integer dot + scale math) to tight
-#      float tolerance — this proves the mma fragment layout / scaling is right.
+#      float tolerance - this proves the mma fragment layout / scaling is right.
 #   2. bm64 vs bm128 are BIT-identical (same per-element chain).
 # The i8mma-vs-f16 number is printed for context (int8 vs f16 modeling error).
 
@@ -19,7 +19,7 @@ comptime KERNEL_TOL: Float32 = 0.01  # i8mma kernel vs exact CPU MMQ reference
 
 
 def _fill(i: Int) -> Float32:
-    # Continuous, well-spread activations (an LCG mapped to [-1, 1]) — the
+    # Continuous, well-spread activations (an LCG mapped to [-1, 1]) - the
     # realistic regime for q8_1, matching the rmsnorm output decode feeds.
     seed = (UInt32(i) * 2654435761 + 1013904223) & 0xFFFFFFFF
     return Float32(seed) * (2.0 / 4294967296.0) - 1.0

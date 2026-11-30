@@ -1,8 +1,8 @@
-# ===== File: attention.mojo — paged flash-decode attention (GQA/MQA/MHA) =====
+# ===== File: attention.mojo - paged flash-decode attention (GQA/MQA/MHA) =====
 # Decode-step attention over a paged KV cache with online softmax. One block
 # per (sequence, q-head); each warp owns a strided subset of context positions
 # and keeps a distributed accumulator (head_dim spread across lanes), so no
-# score matrix is ever materialized. head_dim is a compile-time parameter —
+# score matrix is ever materialized. head_dim is a compile-time parameter -
 # specializations are registered in build_kernels.mojo per supported size.
 
 from std.gpu import WARP_SIZE, block_dim, block_idx, thread_idx
@@ -39,7 +39,7 @@ def attn_decode_f16[head_dim: Int](
     """out[seq, qh] = softmax(q[seq, qh] · K^T * scale) · V.
 
     `window` > 0 włącza okno przesuwne. W decode zapytanie siedzi na ostatniej
-    pozycji, więc okno sprowadza się do PRZESUNIĘCIA STARTU skanu — pozycje
+    pozycji, więc okno sprowadza się do PRZESUNIĘCIA STARTU skanu - pozycje
     starsze niż `ctx_len - window` są pomijane, a nie maskowane, więc kernel
     robi wtedy mniej pracy, nie więcej.
 
@@ -138,7 +138,7 @@ def attn_decode_f16[head_dim: Int](
 comptime attn_decode_f16_hd64 = attn_decode_f16[64]
 comptime attn_decode_f16_hd128 = attn_decode_f16[128]
 comptime attn_decode_f16_hd256 = attn_decode_f16[256]
-# head_dim 512 — warstwy globalne Gemmy 4 (16 głowic Q na jedną głowicę KV).
+# head_dim 512 - warstwy globalne Gemmy 4 (16 głowic Q na jedną głowicę KV).
 comptime attn_decode_f16_hd512 = attn_decode_f16[512]
 
 
@@ -159,7 +159,7 @@ def attn_decode_split8_f16[head_dim: Int](
     """Dekodowanie z podzialem kontekstu na HD256_SPLITS partycji.
 
     Wariant generyczny ma siatke (sekwencje, glowice), czyli przy JEDNEJ
-    sekwencji 16 grup roboczych na 80 CU — profiler pokazal 50 GB/s na
+    sekwencji 16 grup roboczych na 80 CU - profiler pokazal 50 GB/s na
     odczytach KV, gdy GEMV wag wyciaga 397 GB/s. Podzial kontekstu mnozy
     liczbe grup przez HD256_SPLITS i dopiero to wysyca pamiec.
 
@@ -669,7 +669,7 @@ def attn_decode_split[head_dim: Int, kv_dtype: DType](
     split factor at the cost of a regrouped (differently rounded) softmax.
 
     Each (seq, q-head, split) block processes the RAW q head from the QKV
-    GEMV (staged and rotated in shared memory — never written back) and its
+    GEMV (staged and rotated in shared memory - never written back) and its
     kv head's k/v append. GQA groups and splits repeat the k/v work per
     block; the duplicate stores write identical bytes, so the race is
     benign. All rounding points (f16 staging between norm and rope, f16
@@ -679,7 +679,7 @@ def attn_decode_split[head_dim: Int, kv_dtype: DType](
 
     kv_dtype = float8_e4m3fn stores the appended k/v as FP8: the value is
     rounded to f16 first (mirroring the f16 cache dataflow), then cast per
-    value to e4m3 (RN, satfinite; no scale — e4m3's ±448 range covers
+    value to e4m3 (RN, satfinite; no scale - e4m3's ±448 range covers
     post-norm K/V). Cache reads widen e4m3 exactly, so the attention math is
     bit-identical to the f16 kernel run on a dequantized cache.
     """
@@ -699,7 +699,7 @@ def attn_decode_split[head_dim: Int, kv_dtype: DType](
     # split): the prologue (q/k norm reductions, RoPE, paged append) repeats
     # per split block, so at ctx ~200 a fixed 8-way split pays 8x prologue
     # for ~25-token attention chunks. Surplus split blocks publish a neutral
-    # partial (m = -inf, l = 0 — zero weight in the combine) and exit before
+    # partial (m = -inf, l = 0 - zero weight in the combine) and exit before
     # the prologue; the surviving blocks each still perform the full benign
     # duplicate append. At ctx >= 256 * n_splits the chunking (and rounding)
     # is bit-identical to the fixed split.
@@ -794,7 +794,7 @@ def attn_decode_split[head_dim: Int, kv_dtype: DType](
     # shuffle reduction. Processing UNROLL positions per iteration issues all
     # their k/v loads up front (overlapping the warp.sum chains) while the
     # online-softmax updates stay strictly sequential in the original
-    # position order — the f32 math is bit-identical to the 1-per-iteration
+    # position order - the f32 math is bit-identical to the 1-per-iteration
     # loop, just faster.
     comptime UNROLL = 8
     step = UNROLL * n_warps
@@ -823,7 +823,7 @@ def attn_decode_split[head_dim: Int, kv_dtype: DType](
             scores[j] = warp.sum(dot) * scale
 
         # Prefetch the next group's k/v while this group's (strictly
-        # sequential, bit-exact) softmax updates run — v for the current
+        # sequential, bit-exact) softmax updates run - v for the current
         # group is already in registers, so overwriting kf2/vf2 is safe.
         next_pos = pos + step
         var kf2 = SIMD[DType.float32, UNROLL * epl](0.0)
@@ -922,7 +922,7 @@ def attn_decode_split[head_dim: Int, kv_dtype: DType](
 
 comptime attn_decode_split_f16_hd64 = attn_decode_split[64, DType.float16]
 comptime attn_decode_split_f16_hd128 = attn_decode_split[128, DType.float16]
-# head_dim 512 — warstwy globalne Gemmy 4 na ścieżce decode w batchu mieszanym.
+# head_dim 512 - warstwy globalne Gemmy 4 na ścieżce decode w batchu mieszanym.
 comptime attn_decode_split_f16_hd512 = attn_decode_split[512, DType.float16]
 comptime attn_decode_split_fp8_hd64 = attn_decode_split[64, DType.float8_e4m3fn]
 comptime attn_decode_split_fp8_hd128 = attn_decode_split[128, DType.float8_e4m3fn]

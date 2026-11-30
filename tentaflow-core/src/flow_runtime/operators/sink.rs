@@ -1,18 +1,18 @@
 // =============================================================================
-// File: flow_runtime/operators/sink.rs — terminal side-effect operator
+// File: flow_runtime/operators/sink.rs - terminal side-effect operator
 // =============================================================================
 //
 // Sink writes records out of the DAG. Four kinds are supported in F1c-P5:
 //
-//   * `invocation_result` — append to the per-invocation Vec the scheduler
+//   * `invocation_result` - append to the per-invocation Vec the scheduler
 //     encodes into `flow_invocations.result_toml` on completion.
-//   * `event`              — `event_publish::publish_event` on the global bus.
-//   * `sql_exec`           — `storage_sql_exec::exec_for_addon` (DML). Requires
+//   * `event`              - `event_publish::publish_event` on the global bus.
+//   * `sql_exec`           - `storage_sql_exec::exec_for_addon` (DML). Requires
 //                            manifest permission `sql.write`.
-//   * `ui_notify`          — publishes a `"ui.notification"` event carrying
+//   * `ui_notify`          - publishes a `"ui.notification"` event carrying
 //                            the per-record payload plus `level`/`message`.
 //
-// Per design, every per-record failure is `Skip` — Sink errors are audited
+// Per design, every per-record failure is `Skip` - Sink errors are audited
 // and the flow keeps running. A missing required parameter or a bad `kind`
 // IS a fail (caught before any record is pulled).
 
@@ -136,7 +136,7 @@ pub async fn run(
                         let addon_id = ctx.addon_id.clone();
                         // Prefer the org the invocation was started under;
                         // fall back to `org-default` (with a one-line warn)
-                        // when the scheduler had no resolved OrgContext —
+                        // when the scheduler had no resolved OrgContext -
                         // e.g. legacy host-fn callers or boot recovery
                         // sweeps. Single-tenant nodes keep working without
                         // any config change.
@@ -145,7 +145,7 @@ pub async fn run(
                             None => {
                                 tracing::warn!(
                                     "flow_runtime sink sql_exec: addon='{}' flow='{}' inv='{}' \
-                                     has no org_id — falling back to '{}'",
+                                     has no org_id - falling back to '{}'",
                                     ctx.addon_id,
                                     ctx.flow_id,
                                     ctx.invocation_id,
@@ -184,7 +184,7 @@ pub async fn run(
                         });
                         // Goes through `publish_event` so the `events`
                         // permission gate (and its audit row) applies the
-                        // same way an addon-issued event would — without
+                        // same way an addon-issued event would - without
                         // this an addon could emit `ui.notification`
                         // without declaring any event permission.
                         publish_event(
@@ -229,7 +229,7 @@ pub async fn run(
                             Some(json!({"kind": kind_str, "reason": e})),
                             ctx.org_id.as_deref(),
                         );
-                        // PM rule: Sink always Skip on error — flow continues.
+                        // PM rule: Sink always Skip on error - flow continues.
                     }
                 }
             }

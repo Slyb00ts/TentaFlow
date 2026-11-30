@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: addon/host_functions/http.rs
-// Opis: Host function HTTP API — proxy HTTP request z audit logowaniem.
-//       Addon nie wykonuje requestow bezposrednio — Core proxy sprawdza
+// Opis: Host function HTTP API - proxy HTTP request z audit logowaniem.
+//       Addon nie wykonuje requestow bezposrednio - Core proxy sprawdza
 //       uprawnienia, reguly sieciowe, waliduje URL (SSRF) i loguje kazdy request.
 // Uprawnienia: "http.request" oraz zatwierdzona network_rule dla host:port.
-//              Fail-closed — brak deklaracji blokuje request zanim opusci proces Core.
+//              Fail-closed - brak deklaracji blokuje request zanim opusci proces Core.
 // =============================================================================
 
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -18,14 +18,14 @@ use super::{
 use crate::addon::rate_limiter::ResourceType;
 
 // =============================================================================
-// Walidacja SSRF — blokowanie lokalnych adresow
+// Walidacja SSRF - blokowanie lokalnych adresow
 // =============================================================================
 
 /// VULN-006: Walidacja SSRF dla celow dopasowanych regula WILDCARD (`*`,
 /// `*.domena` = "publiczny web"). Blokuje: localhost, adresy prywatne
 /// (RFC 1918), link-local, metadata chmurowe, IPv4-mapped IPv6, numeryczne
 /// hosty, schematy inne niz http/https. Cele dopasowane regula exact-host
-/// NIE przechodza przez ten guard — admin jawnie zatwierdzil host:port w
+/// NIE przechodza przez ten guard - admin jawnie zatwierdzil host:port w
 /// ustawieniach, wiec moze to byc adres LAN/loopback.
 fn is_safe_url(url: &str) -> bool {
     let parsed = match url::Url::parse(url) {
@@ -58,7 +58,7 @@ fn is_safe_url(url: &str) -> bool {
         return false;
     }
 
-    // Sprawdz czy host jest adresem IP — jesli tak, waliduj zakresy
+    // Sprawdz czy host jest adresem IP - jesli tak, waliduj zakresy
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         match ip {
             std::net::IpAddr::V4(v4) => {
@@ -83,7 +83,7 @@ fn is_safe_url(url: &str) -> bool {
                 if v6.segments()[0] & 0xff00 == 0xfd00 {
                     return false;
                 }
-                // IPv4-mapped IPv6 (::ffff:x.x.x.x) — sprawdz wewnetrzny IPv4
+                // IPv4-mapped IPv6 (::ffff:x.x.x.x) - sprawdz wewnetrzny IPv4
                 if let Some(v4) = v6.to_ipv4_mapped() {
                     if v4.is_loopback()
                         || v4.is_private()
@@ -96,7 +96,7 @@ fn is_safe_url(url: &str) -> bool {
             }
         }
     } else {
-        // Host nie jest poprawnym IP — sprawdz czy to numeryczny host (bypass jak 0x7f000001)
+        // Host nie jest poprawnym IP - sprawdz czy to numeryczny host (bypass jak 0x7f000001)
         if host
             .chars()
             .all(|c| c.is_ascii_digit() || c == '.' || c == 'x' || c == 'X')
@@ -109,7 +109,7 @@ fn is_safe_url(url: &str) -> bool {
 }
 
 // =============================================================================
-// http_request — proxy HTTP request
+// http_request - proxy HTTP request
 // =============================================================================
 
 /// Host function: wykonuje HTTP request przez Core proxy.
@@ -188,7 +188,7 @@ pub fn http_request(
 
     // Fail-closed: jedynym zrodlem prawdy o dozwolonych celach jest lista
     // zatwierdzonych network_rules. Regula exact-host pozwala na dowolny
-    // adres (rowniez LAN/loopback — admin jawnie wpisal host:port);
+    // adres (rowniez LAN/loopback - admin jawnie wpisal host:port);
     // regula wildcard oznacza "publiczny web" i trzyma pelny guard SSRF.
     let rule_match = match approved_destination_match(caller.data(), &domain, port) {
         Some(m) => m,
@@ -217,7 +217,7 @@ pub fn http_request(
             Some("http"),
             Some(&url),
             "denied",
-            Some("SSRF: URL wskazuje na adres lokalny/wewnetrzny (regula wildcard)"),
+            Some("SSRF: URL wskazuje na adres lokalny/wewnętrzny (reguła wildcard)"),
         );
         return ABI_ERR_PERMISSION;
     }
@@ -321,7 +321,7 @@ fn url_path(url: &str) -> String {
 /// async scheduler. On a multi-thread runtime it hands the worker off via
 /// `block_in_place` (same pattern every other host fn uses for its `block_on`);
 /// off-runtime or on a current-thread runtime it just runs inline. Without this a
-/// blocking `raw_http10_post` (up to 27 s to a dead host) pins a tokio worker — in
+/// blocking `raw_http10_post` (up to 27 s to a dead host) pins a tokio worker - in
 /// the command path (`call_tool_inner`) the wasm call is NOT wrapped in
 /// `block_in_place`, so an addon hammering an offline endpoint could exhaust the
 /// pool and wedge the whole addon dispatcher.
@@ -470,7 +470,7 @@ pub fn http_raw_v1(
             Some("http"),
             Some(&url),
             "denied",
-            Some("SSRF: adres lokalny (regula wildcard)"),
+            Some("SSRF: adres lokalny (reguła wildcard)"),
         );
         return ABI_ERR_PERMISSION;
     }
@@ -568,7 +568,7 @@ enum ApprovedMatch {
 
 /// Sprawdza czy manifest addonu i DB pozwalaja na konkretny cel HTTP.
 /// Gdy cel pasuje do wielu zatwierdzonych regul, exact-host wygrywa z
-/// wildcardem — to od rodzaju dopasowania zalezy, czy SSRF guard obowiazuje.
+/// wildcardem - to od rodzaju dopasowania zalezy, czy SSRF guard obowiazuje.
 fn approved_destination_match(
     state: &AddonState,
     domain: &str,
@@ -678,7 +678,7 @@ fn is_public_ip(ip: std::net::IpAddr) -> bool {
 }
 
 /// Sprawdza HTTP rate limit addonu przez DB (fallback gdy brak in-memory rate limiter).
-/// CR-008: Fail-closed — w razie bledu DB blokujemy request zamiast go przepuszczac.
+/// CR-008: Fail-closed - w razie bledu DB blokujemy request zamiast go przepuszczac.
 fn check_http_rate_limit(state: &AddonState) -> bool {
     match state.db.read() {
         Ok(conn) => {
@@ -702,7 +702,7 @@ fn check_http_rate_limit(state: &AddonState) -> bool {
 
             count < limit
         }
-        // CR-008: Fail-closed — blokuj request w razie bledu DB
+        // CR-008: Fail-closed - blokuj request w razie bledu DB
         Err(_) => false,
     }
 }
@@ -716,7 +716,7 @@ fn execute_http_request(
     resolved_addrs: &[SocketAddr],
 ) -> serde_json::Value {
     // Redirecty wylaczone: walidacja i pinning DNS obejmuja tylko pierwotny
-    // host — follow na 3xx pozwolilby zatwierdzonemu hostowi przekierowac
+    // host - follow na 3xx pozwolilby zatwierdzonemu hostowi przekierowac
     // request na adres spoza zatwierdzonych regul (redirect SSRF). Addon
     // dostaje surowy 3xx i moze podazyc recznie przez zatwierdzone hosty.
     let client = match reqwest::blocking::Client::builder()
@@ -731,7 +731,7 @@ fn execute_http_request(
             return serde_json::json!({
                 "status": 0,
                 "headers": {},
-                "body": format!("Blad HTTP client: {}", e),
+                "body": format!("Błąd HTTP client: {}", e),
             });
         }
     };
@@ -764,7 +764,7 @@ fn execute_http_request(
             return serde_json::json!({
                 "status": 0,
                 "headers": {},
-                "body": format!("Nieobslugiwana metoda HTTP: {}", method),
+                "body": format!("Nieobsługiwana metoda HTTP: {}", method),
             });
         }
     };
@@ -810,7 +810,7 @@ fn execute_http_request(
             serde_json::json!({
                 "status": 0,
                 "headers": {},
-                "body": format!("Blad HTTP: {}", e),
+                "body": format!("Błąd HTTP: {}", e),
             })
         }
     }
@@ -1012,7 +1012,7 @@ mod tests {
             .unwrap();
         }
 
-        // Tylko wildcard zatwierdzony — LAN host dopasowany jako Wildcard,
+        // Tylko wildcard zatwierdzony - LAN host dopasowany jako Wildcard,
         // czyli guard SSRF go zablokuje.
         assert_eq!(
             approved_destination_match(&state, "192.168.11.122", 443),

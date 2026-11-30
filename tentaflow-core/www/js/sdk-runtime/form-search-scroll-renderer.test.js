@@ -80,7 +80,7 @@ function scrollFields({ orientation = 'vertical', virtualize = false, ...rest } 
 }
 
 // ============================================================================
-// SearchBox — render
+// SearchBox - render
 // ============================================================================
 
 test('SearchBox renders tf-searchbox with placeholder/variant/default debounce', () => {
@@ -133,7 +133,7 @@ test('SearchBox value comes from store via bind_path', () => {
 });
 
 // ============================================================================
-// SearchBox — reactive binds
+// SearchBox - reactive binds
 // ============================================================================
 
 test('SearchBox value reacts to store patch', () => {
@@ -168,7 +168,7 @@ test('SearchBox bound placeholder reacts to store patch', () => {
 });
 
 // ============================================================================
-// SearchBox — events
+// SearchBox - events
 // ============================================================================
 
 test('SearchBox re-emits search as {query, action_id} with on_search_action_id', () => {
@@ -198,7 +198,7 @@ test('SearchBox raw search is blocked (stopImmediatePropagation)', () => {
   const engine = makeEngine();
   const el = engine.render(comp(SEARCHBOX_TAG, searchFields(), A11Y));
   document.body.appendChild(el);
-  // Listener registered AFTER the renderer interceptor — must only see reemit.
+  // Listener registered AFTER the renderer interceptor - must only see reemit.
   const seen = [];
   el.addEventListener('search', (e) => { seen.push(e.__tfReemit === true); });
   el.dispatchEvent(new CustomEvent('search', { bubbles: true, detail: { value: 'q' } }));
@@ -239,7 +239,7 @@ test('SearchBox tags input/change as edits of the bound path, not search', () =>
 });
 
 // ============================================================================
-// SearchBox — validation
+// SearchBox - validation
 // ============================================================================
 
 test('SearchBox unknown field key throws', () => {
@@ -299,7 +299,7 @@ test('SearchBox without a11y.label throws', () => {
 });
 
 // ============================================================================
-// ScrollContainer — render
+// ScrollContainer - render
 // ============================================================================
 
 test('ScrollContainer renders div with scroll classes + default full height', () => {
@@ -392,7 +392,7 @@ test('ScrollContainer child carries reactive bind through renderChild', () => {
 });
 
 // ============================================================================
-// ScrollContainer — validation
+// ScrollContainer - validation
 // ============================================================================
 
 test('ScrollContainer unknown field key throws', () => {
@@ -450,7 +450,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

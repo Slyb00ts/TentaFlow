@@ -2,7 +2,7 @@
 // File: modules/tentanas/node-phrase.test.js
 // Description: `nodeT` picks a whole sentence for a nameless node instead of
 // dropping the "Węzeł bez nazwy" fallback into a template that already says
-// "węzeł" — for every template that needs it, in every locale — and the
+// "węzeł" - for every template that needs it, in every locale - and the
 // Pools heading uses it. Runs under happy-dom.
 // =============================================================================
 
@@ -34,7 +34,7 @@ test('a named node goes into the template, a nameless one gets its own sentence'
 
 // The header subline used to be its own copy of this same chooser, in
 // format.js (`nodeHeadSub`), with no `node.head_sub_node_unnamed` sibling
-// key of its own — the bare "Węzeł bez nazwy" already is the whole
+// key of its own - the bare "Węzeł bez nazwy" already is the whole
 // sentence. Routed through the single `nodeT` mechanism, a missing sibling
 // key must fall back to that phrase, never leak the raw
 // "tentanas.node.head_sub_node_unnamed" string onto the screen.

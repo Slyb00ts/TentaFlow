@@ -138,7 +138,7 @@ impl Recorder {
         &self.db_path
     }
 
-    /// Zapisuje jeden frame. Klasa log-and-drop — SQL errors loguja warn, nie panic.
+    /// Zapisuje jeden frame. Klasa log-and-drop - SQL errors loguja warn, nie panic.
     pub fn record(
         &self,
         direction: Direction,
@@ -206,7 +206,7 @@ impl Recorder {
     }
 
     /// Query: wychodzace (Outgoing) frame'y dla correlation_id z `id` > `after_id`.
-    /// Sluzy do resume replay — klient po reconnect prosi o frame'y po ostatnim
+    /// Sluzy do resume replay - klient po reconnect prosi o frame'y po ostatnim
     /// otrzymanym sequence; serwer zwraca brakujace chunki.
     pub fn outgoing_after(
         &self,
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn global_singleton_initializes_once() {
-        // Test izolowany — jesli inny test juz zainicjalizowal globalny,
+        // Test izolowany - jesli inny test juz zainicjalizowal globalny,
         // skip. Testy dzialaja w tym samym process, wiec OnceLock jest wspoldzielony.
         // W CI uruchamiamy sekwencyjnie lub w osobnych binarkach.
     }
@@ -375,7 +375,7 @@ mod tests {
         let rec1 = Recorder::open(&path).unwrap();
         rec1.record(Direction::Incoming, 1, 0x1, "X", 0, &[1]);
         drop(rec1);
-        // Ponowne otworzenie tego samego pliku — CREATE IF NOT EXISTS nie failuje.
+        // Ponowne otworzenie tego samego pliku - CREATE IF NOT EXISTS nie failuje.
         let rec2 = Recorder::open(&path).unwrap();
         assert_eq!(rec2.latest(10).unwrap().len(), 1);
     }

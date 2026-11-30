@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: tools/burn-spike/src/onnx2gen.rs
 // Opis: Narzędzie CLI regenerujące PARĘ artefaktów z modelu ONNX przez
-//       burn_onnx::ModelGen — plik architektury `.rs` (moduł `Model`) oraz plik
+//       burn_onnx::ModelGen - plik architektury `.rs` (moduł `Model`) oraz plik
 //       wag `.bpk` (BurnpackStore). Runtime TentaVision ładuje wagi z `.bpk` do
 //       architektury z zatwierdzonego `generated/*.rs`, więc oba muszą pochodzić
 //       z tego samego ONNX.
@@ -58,7 +58,7 @@ fn run(input: &Path, out_rs: &Path, out_bpk: &Path) -> Result<(), String> {
     eprintln!("[onnx2gen] regeneracja {} -> {} + {}", input.display(), out_rs.display(), out_bpk.display());
     let t0 = std::time::Instant::now();
 
-    // ModelGen wewnętrznie panikuje przy niepoprawnym ONNX — łapiemy panikę,
+    // ModelGen wewnętrznie panikuje przy niepoprawnym ONNX - łapiemy panikę,
     // aby zwrócić czytelny błąd zamiast surowego stack-trace.
     let input_owned = input_str.to_string();
     let work_owned = work_dir_str.to_string();

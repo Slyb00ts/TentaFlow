@@ -1,4 +1,4 @@
-# Konfiguracja Swift Package Manager — MLX dependencies
+# Konfiguracja Swift Package Manager - MLX dependencies
 
 ## Wymagane pakiety
 
@@ -34,8 +34,8 @@ Dodaj w Xcode: File > Add Package Dependencies...
 Target `TentaFlowAI` podpisuje sie plikiem `TentaFlowAI/TentaFlowAI.entitlements`
 (`CODE_SIGN_ENTITLEMENTS` w konfiguracjach Debug i Release) z dwoma uprawnieniami:
 
-- `com.apple.developer.kernel.increased-memory-limit` — podnosi limit jetsam aplikacji,
-- `com.apple.developer.kernel.extended-virtual-addressing` — wieksza przestrzen adresowa
+- `com.apple.developer.kernel.increased-memory-limit` - podnosi limit jetsam aplikacji,
+- `com.apple.developer.kernel.extended-virtual-addressing` - wieksza przestrzen adresowa
   dla mapowanych wag modeli.
 
 App ID `ai.tentaflow.mobile` musi miec wlaczone capabilities "Increased Memory Limit"
@@ -44,5 +44,5 @@ w App ID podczas buildu, jesli zespol (KZXD4ZWQ85) na to pozwala; w przeciwnym r
 wlacz je recznie w Certificates, Identifiers & Profiles i odswiez profil.
 
 TentaFlow raportuje jako pamiec GPU iOS realny limit aplikacji
-(`os_proc_available_memory()` + biezacy `phys_footprint`), a nie fizyczny RAM —
+(`os_proc_available_memory()` + biezacy `phys_footprint`), a nie fizyczny RAM -
 po zmianie uprawnien sprawdz wartosc w panelu wezla.

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/profile.js — Read-only user profile page. Data source:
+// File: modules/profile.js - Read-only user profile page. Data source:
 // AuthMeRequest (real backend handler, returns {username, role, ...}).
 // =============================================================================
 
@@ -47,11 +47,11 @@ const ProfileScreen = {
         <div class="profile-header">
           <div class="profile-avatar">${escapeHtml(initials)}</div>
           <div class="profile-identity">
-            <div class="profile-name">${escapeHtml(me?.username ?? '—')}</div>
+            <div class="profile-name">${escapeHtml(me?.username ?? '-')}</div>
             <div class="profile-role">${escapeHtml(I18n.t(roleKey))}</div>
           </div>
         </div>
-        <div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.username'))}</span><div>${escapeHtml(me?.username ?? '—')}</div></div>
+        <div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.username'))}</span><div>${escapeHtml(me?.username ?? '-')}</div></div>
         <div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.role'))}</span><div>${escapeHtml(I18n.t(roleKey))}</div></div>
         ${me?.userId ? `<div class="form-row"><span class="label">${escapeHtml(I18n.t('profile.user_id'))}</span><div><code>${escapeHtml(userIdText(me.userId))}</code></div></div>` : ''}
       `;

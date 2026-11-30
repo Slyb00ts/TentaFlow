@@ -5,10 +5,10 @@
 //       the raw instance id (`deep-research-043b6b64`), so an admin granting an
 //       agent access to an addon could not tell what the addon was or did. The
 //       head now carries the addon's display name and its manifest one-liner,
-//       and keeps the raw id as secondary text — two instances of the same
+//       and keeps the raw id as secondary text - two instances of the same
 //       package share a name and only the id separates them.
 //       agents.js imports the whole dashboard, so the functions under test are
-//       cut out of the real file by brace matching and evaluated against stubs —
+//       cut out of the real file by brace matching and evaluated against stubs -
 //       the code tested here is the code that ships.
 // =============================================================================
 
@@ -112,7 +112,7 @@ test('group head shows the addon name and description, id stays secondary', () =
 
   assert.match(html, /<tf-chip status="accent">Deep Research<\/tf-chip>/);
   assert.match(html, /agents-tool-group-sub[^>]*>Wielokrokowe badanie publicznego internetu\./);
-  // The raw id must remain readable — it is the only thing separating two
+  // The raw id must remain readable - it is the only thing separating two
   // instances of the same package.
   assert.match(html, /class="agents-tool-group-id"[^>]*>deep-research-043b6b64</);
   assert.match(html, /title="Identyfikator instancji: deep-research-043b6b64"/);

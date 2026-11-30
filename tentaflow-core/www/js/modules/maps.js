@@ -1,11 +1,11 @@
-// ===== File: maps.js — Shared map: places, their reconstructions and devices =====
+// ===== File: maps.js - Shared map: places, their reconstructions and devices =====
 //
 // P0 control surface over MessageBody::MapBody (binary protocol only, codec
 // map* helpers). Two in-module views behind ONE route (`#/maps`, deep-linkable
 // as `#/maps?site=<id>`):
-//   SITES — every place the organization manages (`tf-table`: name, address,
+//   SITES - every place the organization manages (`tf-table`: name, address,
 //           scene count, devices online, last update) behind a `.tf-toolbar`.
-//   SITE  — the scenes of one place plus the devices of the selected scene,
+//   SITE  - the scenes of one place plus the devices of the selected scene,
 //           reached by a row click and left through the breadcrumb.
 //
 // Geometry never passes through here: the 3D view, placement editing, drift
@@ -15,7 +15,7 @@
 // Permission gating reads `my_permissions` off the site list (plan §9): the
 // server computes `map.read` / `map.write` / `map.admin` from the caller's RBAC
 // permissions, so the screen never infers them from a role. Before that reply
-// lands nothing mutating is drawn — a guessed button is a button the server
+// lands nothing mutating is drawn - a guessed button is a button the server
 // will refuse. The server stays the real gate; a refused mutation surfaces its
 // own message.
 // tf-* components only; every visible string comes from i18n maps.*.
@@ -74,13 +74,13 @@ function sprite(id) {
 
 function formatMs(ms) {
   const n = Number(ms ?? 0);
-  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (!Number.isFinite(n) || n <= 0) return '-';
   return new Date(n).toLocaleString(I18n.getLanguage());
 }
 
 function formatNum(n) {
   const v = Number(n ?? 0);
-  if (!Number.isFinite(v)) return '—';
+  if (!Number.isFinite(v)) return '-';
   return v.toLocaleString(I18n.getLanguage());
 }
 
@@ -239,7 +239,7 @@ function numberField(body, id) {
 // =============================================================================
 
 // Rebuilt on every site-list reload, because the create button depends on
-// permissions that arrive with it — hence the searchbox carries `state.query`
+// permissions that arrive with it - hence the searchbox carries `state.query`
 // back, or a refresh would blank the field while the filter stayed applied.
 function renderToolbar() {
   const bar = byId('maps-toolbar');
@@ -326,7 +326,7 @@ function renderSites() {
     _id: String(s?.siteId ?? ''),
     name: `<div class="tf-table__cell-title">${escapeHtml(String(s?.name ?? ''))}</div>`
       + `<div class="tf-table__cell-sub">${escapeHtml(String(s?.description ?? ''))}</div>`,
-    address: String(s?.address ?? '') || '—',
+    address: String(s?.address ?? '') || '-',
     scenes: Number(s?.sceneCount ?? 0),
     devices: Number(s?.devicesOnline ?? 0),
     updated: formatMs(s?.lastUpdateMs ?? s?.updatedAtMs),
@@ -701,7 +701,7 @@ function openOwnerWindow(scene) {
     if (!nodeId) { toast(t('error_node_required'), 'warn'); return; }
     // `acceptLoss` stays false here: handing a scene over while the current
     // owner is unreachable means losing what it has not replicated, and P0 has
-    // no window that states that loss — the server refusal is surfaced instead.
+    // no window that states that loss - the server refusal is surfaced instead.
     const resp = await ApiBinary.action('mapSceneSetOwnerRequest', {
       sceneId: String(scene?.sceneId),
       nodeId,
@@ -765,7 +765,7 @@ function openGeoWindow(scene) {
 /// Deleting a scene is a two-answer decision: the first confirmation asks to
 /// delete it, and `force` is sent ONLY after the server refused because geometry
 /// exists AND the operator confirmed that second, harder question. The refusal
-/// text comes from the server — retrying silently would destroy the map the
+/// text comes from the server - retrying silently would destroy the map the
 /// server just protected.
 function openSceneDeleteWindow(scene) {
   if (!scene) return;
@@ -861,8 +861,8 @@ function renderDevices() {
       device: `<div class="tf-table__cell-title">${escapeHtml(String(d?.displayName ?? '') || deviceId)}</div>`
         + `<div class="tf-table__cell-sub">${escapeHtml(`${nodeLabel(nodeId)} · ${deviceId}`)}</div>`,
       state: { status: DEVICE_STATE_CHIP[st] ?? 'info', label: deviceStateLabel(st) },
-      method: method ? methodLabel(method) : '—',
-      drift: drift === null || drift === undefined ? '—' : t('drift_value', { m: Number(drift).toFixed(2) }),
+      method: method ? methodLabel(method) : '-',
+      drift: drift === null || drift === undefined ? '-' : t('drift_value', { m: Number(drift).toFixed(2) }),
       frame: formatMs(d?.lastFrameMs),
     };
   });
@@ -877,7 +877,7 @@ function renderDevices() {
 }
 
 function deviceStateLabel(st) {
-  return DEVICE_STATE_CHIP[st] ? t(`device_state_${st}`) : (st || '—');
+  return DEVICE_STATE_CHIP[st] ? t(`device_state_${st}`) : (st || '-');
 }
 
 function methodLabel(method) {
@@ -895,7 +895,7 @@ async function unassignDevice(key) {
 }
 
 // Opened from the assign button only. The unfiltered device list below is an
-// ORG-WIDE query — it must stay on this one-per-click path and never move into
+// ORG-WIDE query - it must stay on this one-per-click path and never move into
 // a render, where every scene selection and every reload would re-run it.
 async function openAssignWindow() {
   const { body, foot, cleanup } = openWindow({ title: t('assign_title'), icon: 'cpu' });

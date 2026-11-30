@@ -4,7 +4,7 @@
 //   what the server listed (before → after, planned ones marked), a day picked
 //   asks for that day and its differences from today, the privacy note and the
 //   missing reorganizations for anyone but an administrator, and every action of
-//   a planned reorganization sends its own request — approve (with the typed
+//   a planned reorganization sends its own request - approve (with the typed
 //   refusal shown in the window that stays open, and the author's button off),
 //   submit, withdraw, edit (the edit mode when one is registered, a basic window
 //   when not) and a new one. Runs under happy-dom.
@@ -343,7 +343,7 @@ test('"Przed i po" draws the reorganization\'s two states and its differences', 
   q('.org-reorg [data-act="compare"]').click();
   await settle();
   await sleep(20);
-  assert.match(q('[data-role="compare"] [data-role="title"]').textContent, /Przed i po — /);
+  assert.match(q('[data-role="compare"] [data-role="title"]').textContent, /Przed i po - /);
   assert.equal(all('[data-role="compare"] tf-org-tree').length, 2);
   assert.match(q('[data-role="after-label"]').textContent, /01\.11\.2026/);
   assert.equal(q('[data-role="big"]').textContent, '01.11.2026', 'the day of the reorganization is shown');

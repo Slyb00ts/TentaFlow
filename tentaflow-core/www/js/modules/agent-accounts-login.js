@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/agent-accounts-login.js — the provider sign-in window (A02) and
+// File: modules/agent-accounts-login.js - the provider sign-in window (A02) and
 //       the state machine behind it.
 //
 //       One window, three entry points: an administrator on a shared account
@@ -12,7 +12,7 @@
 //       sign-in instead of leaving a CLI holding a PTY on the node: nothing here
 //       owns the flow, so nothing here may abandon it.
 //
-//       No credential material ever reaches this file — `LoginStatusResponse`
+//       No credential material ever reaches this file - `LoginStatusResponse`
 //       carries a state, a provider identity and a message key, and the
 //       material goes from the bridge into the store on the node.
 // =============================================================================
@@ -53,7 +53,7 @@ export class LoginFlow {
     this.planLabel = null;
     this.message = '';
     // The node's own English sentence when `message` is its translation, so the
-    // window can show both — a mapped message must not be all that is left of
+    // window can show both - a mapped message must not be all that is left of
     // what the node said.
     this.detail = '';
     this.busy = false;
@@ -148,7 +148,7 @@ export class LoginFlow {
 
   /**
    * Abandons the sign-in. The account keeps whatever credential it had, and the
-   * node closes the terminal — a cancel that never reached it would leave a CLI
+   * node closes the terminal - a cancel that never reached it would leave a CLI
    * running for the flow's whole ten-minute deadline.
    *
    * Works while a start is still in flight: the flow is marked cancelled at
@@ -375,7 +375,7 @@ export function openLoginWizard({
 
   // The node the sign-in will run on: the picked one, else the account's home,
   // else the node answering. Its sandbox decides whether a start can work at
-  // all — a CLI that cannot be isolated dies before it prints an address.
+  // all - a CLI that cannot be isolated dies before it prints an address.
   const targetNode = () => {
     const id = picker ? picker.value : homeNodeId;
     return nodes.find((node) => node.nodeId === id)
@@ -455,7 +455,7 @@ export function openLoginWizard({
     }
 
     // One line for everything that went wrong: a refused start, a code the
-    // terminal would not take, and the outcome of a sign-in that failed — with
+    // terminal would not take, and the outcome of a sign-in that failed - with
     // the node's own sentence under it whenever the line above is a translation.
     const problem = flow.state === 'failed' ? (flow.message || T('login.result_failed')) : flow.message;
     body.querySelector('[data-error-text]').textContent = problem;

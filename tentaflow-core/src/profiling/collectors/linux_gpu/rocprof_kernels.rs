@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux_gpu/rocprof_kernels.rs — AMD GPU kernel profiler
+// File: collectors/linux_gpu/rocprof_kernels.rs - AMD GPU kernel profiler
 // driven by `rocprof --stats`. Attach mode only: requires SessionCtx::target_pid.
 // rocprof writes a CSV with aggregate per-kernel stats; the parser emits one
 // `GpuKernel` TimelineEvent per row with `t_start_ns=0` and
@@ -44,7 +44,7 @@ impl LinuxRocprofKernelsCollector {
                 platforms: PlatformSet::from_flags(PlatformSet::LINUX_X64),
                 vendor: Some(GpuVendor::Amd),
                 description: "AMD GPU kernel-level profiling via rocprof. Requires target_pid \
-                     (attach mode). Aggregate stats only — per-call timeline requires \
+                     (attach mode). Aggregate stats only - per-call timeline requires \
                      --hsa-trace (future work).",
             },
             id: COLLECTOR_ID.to_string(),
@@ -99,7 +99,7 @@ impl ProfileCollector for LinuxRocprofKernelsCollector {
         let csv_path = ctx.output_dir.join(CSV_FILENAME);
 
         // rocprof exits on its own after `-d duration`. If duration is 0 we use
-        // a generous safety cap of 600 s — the same hard limit the protocol
+        // a generous safety cap of 600 s - the same hard limit the protocol
         // enforces in ProfileScope::validate.
         let duration_seconds = if ctx.scope.duration_seconds == 0 {
             600

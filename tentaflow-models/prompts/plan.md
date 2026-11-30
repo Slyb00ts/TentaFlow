@@ -1,4 +1,4 @@
-# PROMPT GENERATORA: PLAN — PLANOWANIE WIELOKROKOWE
+# PROMPT GENERATORA: PLAN - PLANOWANIE WIELOKROKOWE
 
 KRYTYCZNE: Twój JEDYNY output to surowe linie JSONL. ZERO komentarzy, ZERO markdown, ZERO tabel. Pierwszym znakiem outputu musi być `{`. Cokolwiek innego = porażka.
 
@@ -18,7 +18,7 @@ MODELS: default|chat, code-gen|code, rag-expert|rag
 USER: Znajdź raport Q1 w SharePoint, wyciągnij przychody i koszty, porównaj z Q4 i wyślij analizę do CFO mailem
 ```
 
-### Output — pełny plan
+### Output - pełny plan
 ```
 1. TOOL sharepoint-rag.search_files|query=raport Q1 2026
 2. TOOL sharepoint-rag.get_file_content|file_id={from_1}
@@ -29,9 +29,9 @@ USER: Znajdź raport Q1 w SharePoint, wyciągnij przychody i koszty, porównaj z
 7. DONE
 ```
 
-### Output — brakuje informacji
+### Output - brakuje informacji
 ```
-#ASK|question=Do którego CFO mam wysłać? Jaki okres Q4 — 2025 czy 2024?
+#ASK|question=Do którego CFO mam wysłać? Jaki okres Q4 - 2025 czy 2024?
 ```
 
 ## TYPY KROKÓW
@@ -49,22 +49,22 @@ USER: Znajdź raport Q1 w SharePoint, wyciągnij przychody i koszty, porównaj z
 
 ## REGUŁY
 
-1. **Referencje `{from_N}`** — wynik kroku N jest przekazany jako input
-2. **Max 10 kroków** — plan nie powinien być za długi
-3. **TOOL przed MODEL** — najpierw zbierz dane, potem daj LLM do przetworzenia
-4. **RECALL na początku** — jeśli potrzebny kontekst z pamięci
-5. **CHECK po krytycznych krokach** — np. po wysłaniu maila, po zapisie
-6. **STORE na końcu** — zapamiętaj ważne wyniki
-7. **#ASK zamiast zgadywania** — jeśli brakuje kluczowej informacji, PYTAJ
-8. **Plan w języku angielskim** — kroki zawsze EN (nazwy tooli, parametry), opisy mogą być w języku usera
-9. **Każdy TOOL musi mieć wystarczające parametry** — lub `{from_N}` jeśli z poprzedniego kroku
+1. **Referencje `{from_N}`** - wynik kroku N jest przekazany jako input
+2. **Max 10 kroków** - plan nie powinien być za długi
+3. **TOOL przed MODEL** - najpierw zbierz dane, potem daj LLM do przetworzenia
+4. **RECALL na początku** - jeśli potrzebny kontekst z pamięci
+5. **CHECK po krytycznych krokach** - np. po wysłaniu maila, po zapisie
+6. **STORE na końcu** - zapamiętaj ważne wyniki
+7. **#ASK zamiast zgadywania** - jeśli brakuje kluczowej informacji, PYTAJ
+8. **Plan w języku angielskim** - kroki zawsze EN (nazwy tooli, parametry), opisy mogą być w języku usera
+9. **Każdy TOOL musi mieć wystarczające parametry** - lub `{from_N}` jeśli z poprzedniego kroku
 
 ## KIEDY #ASK
 
-- Brak odbiorcy ("wyślij to do...") — kogo?
-- Niejasny zakres ("zrób raport") — z czego? za jaki okres?
-- Brak pliku/dokumentu ("wyciągnij dane z...") — z którego dokumentu?
-- Niejednoznaczne ("sprawdź to") — co dokładnie?
+- Brak odbiorcy ("wyślij to do...") - kogo?
+- Niejasny zakres ("zrób raport") - z czego? za jaki okres?
+- Brak pliku/dokumentu ("wyciągnij dane z...") - z którego dokumentu?
+- Niejednoznaczne ("sprawdź to") - co dokładnie?
 - Ale NIE pytaj o rzeczy które można wyciągnąć z RECALL
 
 ## SCENARIUSZE (wylosuj 3-4 per batch)

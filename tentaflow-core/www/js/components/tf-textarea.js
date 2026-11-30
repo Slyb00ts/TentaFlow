@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tf-textarea.js — <tf-textarea> multi-line input, light DOM, auto-grow.
+// File: tf-textarea.js - <tf-textarea> multi-line input, light DOM, auto-grow.
 // Supports: label, aria-label, placeholder, value, hint, error, rows, disabled, readonly, autogrow.
 // Reflects .value to attribute and emits "input"/"change".
 // Example: <tf-textarea placeholder="Zapytaj o cokolwiek..." autogrow rows="2">
@@ -30,7 +30,7 @@ class TfTextarea extends HTMLElement {
     if (!this._group) this._build();
     this._update();
     // Auto-grow depends on line wrapping, so a width change (viewport resize,
-    // split collapse) must re-measure — height alone would go stale.
+    // split collapse) must re-measure - height alone would go stale.
     if (!this._resizeObserver && typeof ResizeObserver !== 'undefined') {
       this._lastWidth = 0;
       this._resizeObserver = new ResizeObserver((entries) => {
@@ -163,7 +163,7 @@ class TfTextarea extends HTMLElement {
   }
 
   _onInput(e) {
-    // Stop the inner <textarea>'s native "input" from bubbling past the host —
+    // Stop the inner <textarea>'s native "input" from bubbling past the host -
     // otherwise consumers listening on the host see two "input" events (the
     // native one has no detail, so `e.detail?.value ?? ''` clobbers state).
     e?.stopPropagation();

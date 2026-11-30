@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lib.rs — tentaflow-slam crate root (unified SLAM core).
+// File: lib.rs - tentaflow-slam crate root (unified SLAM core).
 // Purpose: the shared data model for spatial + positioning as ONE SLAM loop
 // (docs/UNIFIED_SLAM_ARCHITECTURE.md). Chunk 0a: frozen submaps + pose graph +
 // scene, with the correctness invariants that later chunks (LIO, TSDF, backend,
@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn duplicate_submap_insert_is_keep_first() {
         // The local invariant: a second insert for the same id NEVER overwrites the
-        // frozen geometry already there. (Same id is meant to imply same content —
+        // frozen geometry already there. (Same id is meant to imply same content -
         // the mesh ingest layer hash-verifies that; here we only guarantee that the
         // sealed map is immutable against a later insert, regardless of its payload.)
         let id = SubmapId::new(2, 9);
@@ -285,7 +285,7 @@ mod tests {
 
         let mut s = Scene::new(1);
         s.insert_submap(first.seal());
-        s.insert_submap(second.seal()); // ignored — first stays frozen
+        s.insert_submap(second.seal()); // ignored - first stays frozen
         assert_eq!(s.submap_count(), 1);
         assert_eq!(s.submap(id).unwrap().point_count(), 3, "second insert ignored");
     }

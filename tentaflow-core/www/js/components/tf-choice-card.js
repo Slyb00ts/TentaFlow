@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-choice-card.js
-// Description: <tf-choice-card> + <tf-choice-group> — a card that presents ONE
+// Description: <tf-choice-card> + <tf-choice-group> - a card that presents ONE
 //              option of an irreversible architectural choice together with its
 //              consequences, and the group that makes the options exclusive.
 //              The shape a wizard needs when the decision cannot be undone: an
@@ -11,12 +11,12 @@
 //
 // <tf-choice-card>
 //   Attributes: value, icon (sprite id), heading, description, pill,
-//     pill-tone (ok|warn|err|info|accent|neutral), note (shown under the card —
+//     pill-tone (ok|warn|err|info|accent|neutral), note (shown under the card -
 //     the "what to install" line for a disabled option), selected, disabled.
 //   Properties: value, heading, description, note, selected, disabled,
-//     features — [{ icon, tone, lead, text }]; `lead` renders bold in the
+//     features - [{ icon, tone, lead, text }]; `lead` renders bold in the
 //     line's tone, `text` follows in prose.
-//   Events  : "choice-select" (bubbles, cancelable; detail { value }) — the
+//   Events  : "choice-select" (bubbles, cancelable; detail { value }) - the
 //     card does NOT select itself; the group (or the host) owns the state.
 //
 // <tf-choice-group>
@@ -230,7 +230,7 @@ class TfChoiceCard extends HTMLElement {
     this._emitSelect();
   }
 
-  // Intent only. A disabled card is inert — an unavailable architecture must not
+  // Intent only. A disabled card is inert - an unavailable architecture must not
   // be selectable by keyboard just because it is still on screen.
   _emitSelect() {
     if (this.disabled) return;
@@ -281,7 +281,7 @@ class TfChoiceGroup extends HTMLElement {
 
   // Mirrors the group's value onto the cards and maintains a roving tabindex:
   // exactly one enabled card is in the tab order, the rest are reachable with
-  // the arrow keys — the APG radiogroup contract.
+  // the arrow keys - the APG radiogroup contract.
   _sync() {
     if (this._syncing) return;
     this._syncing = true;
@@ -340,7 +340,7 @@ class TfChoiceGroup extends HTMLElement {
       next = enabled[(from + step + enabled.length) % enabled.length];
     }
     if (!next) return;
-    // Arrow keys move AND select — the radiogroup contract.
+    // Arrow keys move AND select - the radiogroup contract.
     if (this.value !== next.value) {
       this.value = next.value;
       this.dispatchEvent(new CustomEvent('change', { bubbles: true, detail: { value: next.value } }));

@@ -10,7 +10,7 @@
 //          background task and answers immediately with `status="converting"`;
 //          the status handler is a cheap DB read the wizard polls.
 //
-// State lives in `services.config_json` of the TARGET service row — reused
+// State lives in `services.config_json` of the TARGET service row - reused
 // per the ZADANIA.md Z11 allocation, no new table. Packed into one
 // `ModelConversionPayload` inner enum so the whole surface burns one
 // `MessageBody` discriminant slot (same pack pattern as events.rs / storage.rs).
@@ -23,7 +23,7 @@
 // default: the caller (wizard) picks the acceptable numeric drift for the
 // specific model being converted, and the PASS/FAIL decision against it is
 // made by Core (`dispatch/model_conversion.rs::evaluate_tolerance`), not by
-// the converter service — the service only reports the measured
+// the converter service - the service only reports the measured
 // `max_abs_diff` it computed against a REAL test input (a synthetic/random
 // comparison would give a false sense of safety, see ZADANIA.md Z11 pitfalls).
 // =============================================================================
@@ -47,12 +47,12 @@ pub struct ModelConversionStartRequest {
     pub tolerance: f64,
     /// Path to a `.npy` file holding ONE real sample input, used by the
     /// converter to run a numeric-compatibility check between the original TF
-    /// model and the converted ONNX model. `None` skips the check entirely —
+    /// model and the converted ONNX model. `None` skips the check entirely -
     /// the conversion may still finish `succeeded`, but
     /// `ModelConversionStatusResponse::validated` is then explicitly `false`,
     /// never a silent pass (ZADANIA.md Z11 pitfall #2: a placeholder/absent
     /// comparison must not read as "close enough"). Added at the end of the
-    /// struct, wire-compatible via `#[serde(default)]` — no `SCHEMA_VERSION`
+    /// struct, wire-compatible via `#[serde(default)]` - no `SCHEMA_VERSION`
     /// bump needed.
     #[serde(default)]
     pub test_input_path: Option<String>,
@@ -61,7 +61,7 @@ pub struct ModelConversionStartRequest {
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
 pub struct ModelConversionStartResponse {
     pub service_id: i64,
-    /// Always "converting" on a successful start — the wizard polls
+    /// Always "converting" on a successful start - the wizard polls
     /// `StatusRequest` for the terminal state.
     pub status: String,
 }
@@ -73,7 +73,7 @@ pub struct ModelConversionStatusRequest {
 
 /// `status`: "none" (never started) | "converting" | "succeeded" | "failed"
 /// (conversion itself errored, OR it converted but the measured
-/// `max_abs_diff` exceeded the requested `tolerance` — both are a real
+/// `max_abs_diff` exceeded the requested `tolerance` - both are a real
 /// failure requiring the TF-serving fallback, not a warning; `error` carries
 /// the reason either way).
 #[derive(Debug, Clone, PartialEq, SerdeSerialize, SerdeDeserialize)]
@@ -93,7 +93,7 @@ pub struct ModelConversionStatusResponse {
     /// (`ModelConversionStartRequest::test_input_path` supplied AND
     /// `tolerance_passed == Some(true)`). A `succeeded` conversion with
     /// `validated=false` means an ONNX file exists but nobody compared it to
-    /// the original model — the wizard must never render that the same as a
+    /// the original model - the wizard must never render that the same as a
     /// validated pass.
     #[serde(default)]
     pub validated: bool,
@@ -146,7 +146,7 @@ mod tests {
     }
 
     /// `test_input_path` carries the real sample input path end to end, same
-    /// as any other field — pinned separately from `start_roundtrip` (which
+    /// as any other field - pinned separately from `start_roundtrip` (which
     /// covers the `None` / omitted case) so a regression in the `Some(..)`
     /// arm cannot hide behind the other test staying green.
     #[test]
@@ -216,7 +216,7 @@ mod tests {
         );
     }
 
-    /// Ciborium tags an externally-tagged enum by variant NAME, not by index —
+    /// Ciborium tags an externally-tagged enum by variant NAME, not by index -
     /// appending a variant is safe, renaming one is not. Pinned here rather
     /// than argued in a comment (mirrors `events::tests::
     /// message_body_is_tagged_by_variant_name`).

@@ -171,7 +171,7 @@ test('map.admin in the reply is what puts the create button on screen', async ()
   assert.ok(document.getElementById('maps-new'), 'the toolbar offers a new location');
   assert.ok(document.getElementById('maps-empty-new'), 'and so does the empty state');
   assert.equal(document.querySelector('tf-empty-state').getAttribute('message'), t('empty_admin_message'));
-  // The permission set is the ONLY source — no role request is made at all.
+  // The permission set is the ONLY source - no role request is made at all.
   assert.ok(!calls.some((c) => c.kind === 'authMeRequest'), 'the screen never asks for a role');
 
   MapsScreen.unmount();

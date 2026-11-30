@@ -1,6 +1,6 @@
 /* =============================================================================
-   Code Studio — warstwa modułu nad shared/styles.css
-   Język wizualny: „konsola z duszą" — gęsty strumień zdarzeń jak w aplikacji
+   Code Studio - warstwa modułu nad shared/styles.css
+   Język wizualny: „konsola z duszą" - gęsty strumień zdarzeń jak w aplikacji
    terminalowej, ale z pełną typografią, statusami i animacjami żywego procesu.
    Animacje wzorowane na connection-overlay.css / update-overlay.css
    (spring cubic-bezier(.34,1.56,.64,1), dotPulse, ringPulse) + flows-builder
@@ -43,7 +43,7 @@ html, body { height: 100%; overflow: hidden; }
   position: relative;             /* kotwica dla arkusza i przyciemnienia */
 }
 
-/* Chrome telefonu nie istnieje na szerokim ekranie — inaczej arkusz
+/* Chrome telefonu nie istnieje na szerokim ekranie - inaczej arkusz
    workspace'ów pozycjonuje się względem strony i zasłania widok. */
 .cs-mtop, .cs-mtabs, .cs-backchat, .cs-sheet, .cs-scrim { display: none; }
 
@@ -74,7 +74,7 @@ html, body { height: 100%; overflow: hidden; }
 .cs-proj-meta { font-size: 10.5px; color: var(--text-3); font-family: var(--cs-mono); }
 .cs-proj-txt { display: flex; flex-direction: column; gap: 1px; align-items: flex-start; }
 
-/* Kropka statusu — jeden słownik dla całego modułu */
+/* Kropka statusu - jeden słownik dla całego modułu */
 .cs-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; position: relative; }
 .cs-dot.run  { background: var(--cs-run);  animation: csDotRun 1.7s ease-in-out infinite; }
 .cs-dot.ask  { background: var(--cs-ask);  animation: csDotAsk 1.1s ease-in-out infinite; }
@@ -157,14 +157,14 @@ html, body { height: 100%; overflow: hidden; }
   scrollbar-width: thin;
 }
 /* KLUCZOWE: w kolumnie flex o ograniczonej wysokości dzieci mają domyślne
-   flex-shrink:1, więc przeglądarka ŚCISKA każdą wiadomość i kartę w pionie —
+   flex-shrink:1, więc przeglądarka ŚCISKA każdą wiadomość i kartę w pionie -
    teksty się urywają, a bloki dostają własne paski przewijania. Elementy
    rozmowy mają zajmować tyle, ile mierzy ich treść; przewija się kontener. */
 .cs-stream > * { flex-shrink: 0; }
 .cs-stream::-webkit-scrollbar { width: 7px; }
 .cs-stream::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
 
-/* Znacznik tury — cienka linia z etykietą */
+/* Znacznik tury - cienka linia z etykietą */
 .cs-turn {
   display: flex; align-items: center; gap: 10px; margin: 14px 0 8px;
   font-size: 10px; text-transform: uppercase; letter-spacing: .12em;
@@ -172,7 +172,7 @@ html, body { height: 100%; overflow: hidden; }
 }
 .cs-turn::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
-/* Wiersz zdarzenia — bazowy */
+/* Wiersz zdarzenia - bazowy */
 .ev { animation: csEvIn .3s ease-out both; border-radius: 8px; }
 @keyframes csEvIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
@@ -204,14 +204,14 @@ html, body { height: 100%; overflow: hidden; }
 }
 @keyframes csCaret { 50% { opacity: 0; } }
 
-/* Rozumowanie — przygaszone, zwijalne */
+/* Rozumowanie - przygaszone, zwijalne */
 .ev-think {
   padding: 3px 2px 7px; font-size: 12px; line-height: 1.6; color: var(--text-3);
   font-style: italic; max-width: 74ch; border-left: 2px solid var(--border);
   padding-left: 10px; margin: 2px 0 8px;
 }
 
-/* Wywołanie narzędzia — serce konsoli */
+/* Wywołanie narzędzia - serce konsoli */
 .ev-tool {
   display: flex; align-items: center; gap: 9px;
   padding: 6px 10px; margin: 1px 0; position: relative; overflow: hidden;
@@ -233,7 +233,7 @@ html, body { height: 100%; overflow: hidden; }
 .ev-tool.err  .t-ico { color: var(--cs-err); border-color: rgba(239,68,68,.3); background: rgba(239,68,68,.08); }
 .ev-tool.wait .t-ico { color: var(--cs-ask); border-color: rgba(245,158,11,.3); background: rgba(245,158,11,.08); }
 
-/* Narzędzie w trakcie — przesuwający się połysk + obracająca się ikona */
+/* Narzędzie w trakcie - przesuwający się połysk + obracająca się ikona */
 .ev-tool.run { border-color: rgba(99,102,241,.3); background: rgba(99,102,241,.05); }
 .ev-tool.run .t-ico { color: var(--accent-1); border-color: rgba(99,102,241,.4); background: rgba(99,102,241,.12); }
 .ev-tool.run .t-ico .icon { animation: csSpin 1.1s linear infinite; }
@@ -245,7 +245,7 @@ html, body { height: 100%; overflow: hidden; }
 @keyframes csSpin { to { transform: rotate(360deg); } }
 @keyframes csSweep { to { transform: translateX(100%); } }
 
-/* Znacznik zakończenia — sprężysty pop */
+/* Znacznik zakończenia - sprężysty pop */
 .t-done { color: var(--cs-ok); animation: csPop .32s var(--spring) both; }
 @keyframes csPop { from { transform: scale(.3); opacity: 0; } to { transform: none; opacity: 1; } }
 
@@ -371,7 +371,7 @@ html, body { height: 100%; overflow: hidden; }
 .cs-composer-bar .spacer { flex: 1; }
 .cs-hint-keys { font-size: 10.5px; color: var(--text-3); font-family: var(--cs-mono); }
 
-/* Pasek statusu pod kompozytorem — „co się teraz dzieje" */
+/* Pasek statusu pod kompozytorem - „co się teraz dzieje" */
 .cs-nowbar {
   display: flex; align-items: center; gap: 8px; padding: 7px 14px;
   border-top: 1px solid var(--border); background: rgba(99,102,241,.06);
@@ -418,7 +418,7 @@ html, body { height: 100%; overflow: hidden; }
 }
 .sa:hover { border-color: var(--border-hover); transform: translateY(-1px); box-shadow: var(--shadow-sm); }
 .sa.focused { border-color: var(--accent-1); box-shadow: 0 0 0 1px var(--accent-1), var(--glow-indigo); }
-/* Lewy pasek postępu — „płynie" gdy agent pracuje (jak krawędź we flow builderze) */
+/* Lewy pasek postępu - „płynie" gdy agent pracuje (jak krawędź we flow builderze) */
 .sa.run::before {
   content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
   background: linear-gradient(180deg, transparent, var(--accent-1), transparent);
@@ -596,7 +596,7 @@ html, body { height: 100%; overflow: hidden; }
 
 /* ============ PYTANIE AGENTA WEWNĄTRZ KOMPOZYTORA ======================== */
 /* Zasada: odpowiada się TAM, gdzie się pisze. Pytanie nie jest kartą gubiącą
-   się w historii, tylko przejmuje pole wejściowe — na desktopie i na telefonie
+   się w historii, tylko przejmuje pole wejściowe - na desktopie i na telefonie
    tak samo. W strumieniu zostaje tylko krótki znacznik. */
 
 .cs-composer.asking {
@@ -619,7 +619,7 @@ html, body { height: 100%; overflow: hidden; }
   font-family: var(--cs-mono); color: var(--text-3); font-size: 10px;
 }
 /* Chevron i licznik opcji są potrzebne tylko tam, gdzie opcje się chowają
-   (telefon) — na desktopie byłyby martwą kontrolką. */
+   (telefon) - na desktopie byłyby martwą kontrolką. */
 .cs-answer-head .chev,
 .cs-answer-head .optn { display: none; }
 .cs-answer-q { padding: 11px 12px 9px; font-size: 13.5px; line-height: 1.55; color: var(--text); font-weight: 600; }
@@ -644,7 +644,7 @@ html, body { height: 100%; overflow: hidden; }
 .cs-answer-opt .l { font-size: 12.5px; color: var(--text); font-weight: 600; display: block; }
 .cs-answer-opt .d { font-size: 11px; color: var(--text-3); margin-top: 2px; line-height: 1.5; display: block; }
 
-/* Znacznik w strumieniu — kotwica, nie karta */
+/* Znacznik w strumieniu - kotwica, nie karta */
 .ev-askmark {
   display: flex; align-items: center; gap: 9px; margin: 10px 0;
   padding: 9px 12px; border-radius: var(--radius);
@@ -664,7 +664,7 @@ html, body { height: 100%; overflow: hidden; }
 .cs-file-view .cs-editor { border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .cs-file-view .cs-code { max-height: 320px; }
 /* Na desktopie drzewo stoi NAD podglądem (w DOM jest niżej, bo na telefonie
-   staje się szufladą pozycjonowaną absolutnie — tam kolejność nie ma znaczenia). */
+   staje się szufladą pozycjonowaną absolutnie - tam kolejność nie ma znaczenia). */
 .cs-tree-panel { min-height: 0; order: -1; max-height: 300px; overflow-y: auto; margin-bottom: 10px; }
 .cs-tree-close { display: none; }
 
@@ -682,13 +682,13 @@ html, body { height: 100%; overflow: hidden; }
 .cs-wsbtn .chev { width: 13px; height: 13px; color: var(--text-3); flex-shrink: 0; }
 .cs-wsbtn .cs-proj-badge { margin-left: 1px; }
 
-/* Dolny pasek nawigacji — przypięty; przełącza widok POWYŻEJ siebie. */
+/* Dolny pasek nawigacji - przypięty; przełącza widok POWYŻEJ siebie. */
 .cs-mtabs { display: none; }
 
 /* Skrót powrotu do rozmowy z agentem głównym */
 .cs-backchat { display: none; }
 
-/* Arkusz wyboru workspace — zjeżdża OD GÓRY, bo przycisk który go otwiera
+/* Arkusz wyboru workspace - zjeżdża OD GÓRY, bo przycisk który go otwiera
    też jest u góry. Wysuwanie od dołu zmuszało do wędrówki kciukiem przez cały
    ekran między kliknięciem a wyborem. */
 .cs-sheet {
@@ -735,7 +735,7 @@ html, body { height: 100%; overflow: hidden; }
 }
 
 @media (max-width: 900px) {
-  /* Pełna wysokość przez jawny łańcuch — żadnego zgadywania calc(). Makieta
+  /* Pełna wysokość przez jawny łańcuch - żadnego zgadywania calc(). Makieta
      schodzi z drogi całkowicie: chcemy widzieć aplikację, nie ramkę. */
   .screen-header { display: none; }        /* chrome makiety znika całkowicie */
   .screen-frame { border: 0; }
@@ -744,7 +744,7 @@ html, body { height: 100%; overflow: hidden; }
   .cs-shell { grid-template-rows: auto 1fr auto; overflow: hidden; }
   .cs-sheet, .cs-scrim { display: block; }
 
-  /* Poziomy pasek projektów znika — zastępuje go przycisk u góry. */
+  /* Poziomy pasek projektów znika - zastępuje go przycisk u góry. */
   .cs-projects { display: none; }
 
   .cs-mtop {
@@ -756,15 +756,15 @@ html, body { height: 100%; overflow: hidden; }
                       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cs-mtop .ttl .t2 { display: block; font-size: 10px; color: var(--text-3); font-family: var(--cs-mono); }
 
-  /* Jedna kolumna: albo scena, albo dok — nigdy jedno pod drugim. */
+  /* Jedna kolumna: albo scena, albo dok - nigdy jedno pod drugim. */
   .cs-body { grid-template-columns: 1fr; grid-template-rows: 1fr; min-height: 0; }
   .cs-stage { border-right: 0; min-height: 0; }
   .cs-dock { min-height: 0; }
-  /* Zakładki doku są na desktopie u góry — na telefonie zastępuje je dolny pasek. */
+  /* Zakładki doku są na desktopie u góry - na telefonie zastępuje je dolny pasek. */
   .cs-dock-tabs { display: none; }
   .cs-dock-body { padding: 10px 11px 12px; }
 
-  /* Nagłówek sceny znika na telefonie — jego treść jest już w górnym pasku,
+  /* Nagłówek sceny znika na telefonie - jego treść jest już w górnym pasku,
      a każdy zabrany wiersz to wiersz mniej rozmowy. */
   .cs-stage-head { display: none; }
   .cs-stream { padding: 12px 11px 6px; }
@@ -775,16 +775,16 @@ html, body { height: 100%; overflow: hidden; }
   .cs-nowbar { font-size: 10.5px; padding: 6px 11px; }
 
   /* Wywołanie narzędzia łamie się na dwie linie zamiast urywać argument
-     wielokropkiem — na wąskim ekranie sama nazwa narzędzia nic nie mówi. */
+     wielokropkiem - na wąskim ekranie sama nazwa narzędzia nic nie mówi. */
   .ev-tool { flex-wrap: wrap; row-gap: 2px; padding: 6px 8px; }
   .ev-tool .t-arg { flex-basis: 100%; padding-left: 29px; white-space: normal; word-break: break-word; }
   .ev-tool .t-meta { margin-left: auto; }
   .ev-detail { margin-left: 8px; font-size: 10.5px; }
 
-  /* Pytanie jest ZAWSZE widoczne razem z opcjami — aktywne pytanie nie może
+  /* Pytanie jest ZAWSZE widoczne razem z opcjami - aktywne pytanie nie może
      mieć stanu ukrytego. Opcje to jeden przewijalny w poziomie rząd chipów:
      kosztuje ~48 px zamiast ~290 px, więc rozmowie zostaje ok. 60% ekranu.
-     Pływający panel nad kompozytorem został usunięty — potrafił wylądować
+     Pływający panel nad kompozytorem został usunięty - potrafił wylądować
      pod treścią, a i tak wymagał rozwijania. */
   .cs-composer { position: relative; }
   .cs-answer-head .chev { display: block; }
@@ -817,7 +817,7 @@ html, body { height: 100%; overflow: hidden; }
   .cs-answer-opt .l { font-size: 12px; }
   .cs-answer-opt .d { display: none; }
 
-  /* Chevron rozwija OPISY — ale w układzie, a nie nad nim: karty wracają do
+  /* Chevron rozwija OPISY - ale w układzie, a nie nad nim: karty wracają do
      pionu, dostają limit wysokości i własne przewijanie. */
   .cs-answer.expanded .cs-answer-opts {
     flex-direction: column; overflow-x: hidden; overflow-y: auto; max-height: 32dvh;
@@ -833,7 +833,7 @@ html, body { height: 100%; overflow: hidden; }
     background: linear-gradient(90deg, transparent, var(--bg-2)); pointer-events: none;
   }
 
-  /* Pasek kompozytora: zostaje spinacz, tryb i wysyłka — podpowiedź klawisza
+  /* Pasek kompozytora: zostaje spinacz, tryb i wysyłka - podpowiedź klawisza
      i słowo „Tryb" to na 390 px czysta strata miejsca. */
   .cs-composer-bar .cs-hint-keys { display: none; }
   .cs-composer-bar .btn-ghost span { display: none; }
@@ -881,7 +881,7 @@ html, body { height: 100%; overflow: hidden; }
 
   .cs-term { border: 0; border-radius: 0; flex: 1; min-height: 0; overflow: auto; font-size: 11px; }
 
-  /* Dolny pasek — przypięty, przełącza widok nad sobą */
+  /* Dolny pasek - przypięty, przełącza widok nad sobą */
   .cs-mtabs {
     display: flex; border-top: 1px solid var(--border); background: var(--bg-2);
     padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -908,7 +908,7 @@ html, body { height: 100%; overflow: hidden; }
   }
   .cs-mtab .cnt.hot { background: var(--cs-ask); color: #1a1200; border-color: transparent; }
 
-  /* Skrót „wróć do agenta głównego" — pływa nad treścią, gdy jesteś gdzie indziej */
+  /* Skrót „wróć do agenta głównego" - pływa nad treścią, gdy jesteś gdzie indziej */
   .cs-shell:not([data-view="konsola"]) .cs-backchat {
     display: inline-flex; align-items: center; gap: 7px;
     position: absolute; right: 12px; bottom: calc(56px + env(safe-area-inset-bottom, 0px));
@@ -959,7 +959,7 @@ html, body { height: 100%; overflow: hidden; }
 /* =========================================================================
    SCENA JAKO GŁÓWNE OKNO TREŚCI
    Dok jest nawigatorem (spisy: subagenci, drzewo, lista zmian, git), a to,
-   co wybierzesz, otwiera się w scenie — 372-pikselowa kolumna to za mało na
+   co wybierzesz, otwiera się w scenie - 372-pikselowa kolumna to za mało na
    czytanie kodu, diffa czy terminala.
    ========================================================================= */
 
@@ -997,7 +997,7 @@ html, body { height: 100%; overflow: hidden; }
 .cs-shell[data-dock="git"]      .cs-tabgroup[data-tabs="git"],
 .cs-shell[data-dock="terminal"] .cs-tabgroup[data-tabs="terminal"] { display: flex; }
 
-/* Powrót do rozmowy — przypięty do prawej krawędzi paska, jak skrót na telefonie */
+/* Powrót do rozmowy - przypięty do prawej krawędzi paska, jak skrót na telefonie */
 .cs-tab-home {
   flex-shrink: 0;
   display: flex; align-items: center; gap: 7px; padding: 8px 14px;
@@ -1015,7 +1015,7 @@ html, body { height: 100%; overflow: hidden; }
   color: var(--cs-ask); background: rgba(245,158,11,.08);
 }
 
-/* Panele sceny — widoczny dokładnie jeden */
+/* Panele sceny - widoczny dokładnie jeden */
 .cs-spane { display: none; flex-direction: column; flex: 1; min-height: 0; }
 .cs-shell[data-stage="konsola"]  .cs-spane[data-spane="konsola"],
 .cs-shell[data-stage="plik"]     .cs-spane[data-spane="plik"],
@@ -1058,10 +1058,10 @@ html, body { height: 100%; overflow: hidden; }
 .nav-row .n { margin-left: auto; font-size: 10.5px; flex-shrink: 0; }
 
 @media (max-width: 900px) {
-  /* Zakładki sceny znikają — steruje nimi dolny pasek */
+  /* Zakładki sceny znikają - steruje nimi dolny pasek */
   .cs-stage-tabs { display: none; }
 
-  /* Widoki treściowe pokazują scenę, spisowe — dok */
+  /* Widoki treściowe pokazują scenę, spisowe - dok */
   .cs-shell[data-view="agenci"] .cs-stage,
   .cs-shell[data-view="git"] .cs-stage { display: none; }
   .cs-shell[data-view="konsola"] .cs-dock,
@@ -1094,7 +1094,7 @@ html, body { height: 100%; overflow: hidden; }
 }
 
 /* ---- Okno kreatora ------------------------------------------------------
-   Reguła żyła dotąd tylko w projekty.css, którego ten zestaw nie ładuje —
+   Reguła żyła dotąd tylko w projekty.css, którego ten zestaw nie ładuje -
    bez niej klasa .wizard nic nie robiła i szerokość trzeba było wpisywać inline. */
 .window.wizard { width: min(880px, 94%); }
 .screen-frame .window { max-height: none; }

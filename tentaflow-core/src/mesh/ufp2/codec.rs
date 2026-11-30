@@ -1,8 +1,8 @@
 // =============================================================================
-// File: mesh/ufp2/codec.rs — UFP/2 envelope encode/decode for mesh traffic
+// File: mesh/ufp2/codec.rs - UFP/2 envelope encode/decode for mesh traffic
 // Purpose: build a complete UFP/2 envelope around an outgoing mesh payload,
 // or decode an arriving UFP/2 envelope back into (kind, body). The codec
-// is wire-format-only — it does NOT touch the iroh stream, signing keys,
+// is wire-format-only - it does NOT touch the iroh stream, signing keys,
 // or trust state; those concerns live in `send.rs` / `receive.rs`.
 //
 // Sender flow (`encode_outgoing`):
@@ -19,7 +19,7 @@
 //   1. Caller (`receive.rs`) has already peeked the first byte and decided
 //      this is a UFP/2 envelope (CBOR map header).
 //   2. Decode bytes → Envelope.
-//   3. Run structural `validate_envelope` (4c1g — enforces channel/kind
+//   3. Run structural `validate_envelope` (4c1g - enforces channel/kind
 //      ranges, auth invariants, source-subject binding, etc.).
 //   4. Return (legacy_discriminator, body_bytes) so existing legacy
 //      dispatch code can route the message into its existing handler.
@@ -50,7 +50,7 @@ pub struct DecodedMeshEnvelope {
 }
 
 /// Encode an outgoing mesh/sync payload into a canonical UFP/2 envelope. The
-/// returned envelope is UNSIGNED and UNENCRYPTED — caller's `send.rs`
+/// returned envelope is UNSIGNED and UNENCRYPTED - caller's `send.rs`
 /// applies signature/encryption via the sdk-spec `send_envelope_pipeline`
 /// based on per-pair crypto state.
 ///
@@ -96,12 +96,12 @@ pub fn build_envelope(
 /// Performs:
 ///   1. Canonical CBOR decode (`minicbor::decode::<Envelope>`).
 ///   2. Structural validation via `validate_envelope` (4c1g).
-///   3. Channel guard: accepts Mesh (0x04) and SyncLedger (0x06) only —
+///   3. Channel guard: accepts Mesh (0x04) and SyncLedger (0x06) only -
 ///      iroh mesh transport carries both steady-state mesh and ledger frames.
 ///   4. Discriminator extraction: legacy u8 derived from `kind`.
 ///
 /// Signature verification (`verify_envelope`) and replay protection
-/// (`ReplayGuard`) are the caller's responsibility — those need access to
+/// (`ReplayGuard`) are the caller's responsibility - those need access to
 /// per-peer state (trusted-keys pool, dedup LRU) that the codec doesn't own.
 pub fn decode_incoming(bytes: &[u8]) -> Result<DecodedMeshEnvelope, FrameError> {
     let envelope: Envelope = minicbor::decode(bytes).map_err(|e| {

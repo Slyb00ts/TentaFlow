@@ -1,4 +1,4 @@
-// ===== File: speculation/mod.rs — composable speculative-decoding framework (SPEC §6, PLAN chunk 8) =====
+// ===== File: speculation/mod.rs - composable speculative-decoding framework (SPEC §6, PLAN chunk 8) =====
 //! CPU-side speculation: the `Proposer` trait, an n-gram self-drafting
 //! proposer, cascade composition (SPEC 6.2) with per-proposer acceptance
 //! stats and adaptive disable, and the linear (greedy) verification helper.
@@ -120,7 +120,7 @@ impl<'a> SeqContext<'a> {
 /// draft-model / MTP / EAGLE proposers plug into the same slot later.
 pub trait Proposer: Send {
     /// Propose up to `budget` continuation tokens for the sequence in `ctx`.
-    /// Must be cheap (microseconds) — it runs on the decode hot path.
+    /// Must be cheap (microseconds) - it runs on the decode hot path.
     fn propose(&mut self, ctx: &SeqContext<'_>, budget: usize) -> forge_types::Result<DraftTree>;
 
     fn kind(&self) -> ProposerKind;

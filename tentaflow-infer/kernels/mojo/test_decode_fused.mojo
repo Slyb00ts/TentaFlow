@@ -1,4 +1,4 @@
-# ===== File: test_decode_fused.mojo — bit-exactness of the fused decode-layer kernels =====
+# ===== File: test_decode_fused.mojo - bit-exactness of the fused decode-layer kernels =====
 # Every fused kernel is compared against the exact separate-kernel chain it
 # replaces (same launch geometry launchers.rs uses), requiring max_err == 0:
 #   gemv_norm_*        vs rmsnorm_residual_f16/rmsnorm_f16 + gemv_*_v2

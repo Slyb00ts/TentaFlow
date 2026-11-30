@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ops/activation.rs
-// Opis: Funkcje aktywacji — sigmoid, tanh, ReLU.
+// Opis: Funkcje aktywacji - sigmoid, tanh, ReLU.
 //       sigmoid + tanh uzywaja fast exp approximation + SIMD dla wydajnosci.
 // =============================================================================
 
@@ -19,7 +19,7 @@ pub fn sigmoid_scalar(x: f32) -> f32 {
     }
 }
 
-/// Sigmoid f32x8 vectorized — operacja element-wise.
+/// Sigmoid f32x8 vectorized - operacja element-wise.
 /// Uzywa std exp() dla lane'ow (wide nie ma wbudowanego exp, ale kompilator
 /// autowektoryzuje w locie po lanes).
 #[inline]
@@ -52,7 +52,7 @@ pub fn tanh_f32(x: &mut [f32]) {
     }
 }
 
-/// ReLU (in-place) — szybki, SIMD-friendly
+/// ReLU (in-place) - szybki, SIMD-friendly
 #[inline]
 pub fn relu_inplace(x: &mut [f32]) {
     let simd_width = 8;

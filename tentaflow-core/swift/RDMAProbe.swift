@@ -98,7 +98,7 @@ func rdmaIsAvailable() -> Bool {
             }
         }
     } catch {
-        // system_profiler failed — assume no TB5
+        // system_profiler failed - assume no TB5
     }
 
     return false
@@ -206,7 +206,7 @@ func rdmaProbeServer(
                 return
             }
 
-            // Receive data loop — measure throughput
+            // Receive data loop - measure throughput
             func receiveLoop() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 1024 * 1024) { data, _, isComplete, error in
                     if let data = data {
@@ -295,7 +295,7 @@ func rdmaProbeClient(
 
                 func sendLoop() {
                     if DispatchTime.now() >= deadline {
-                        // Measurement complete — report results
+                        // Measurement complete - report results
                         let elapsed = UInt64(durationMs)
                         let bwMbps = elapsed > 0 ? Double(totalBytes) * 8.0 / Double(elapsed) / 1000.0 : 0.0
                         resultCallback(totalBytes, elapsed, bwMbps, callbackCtx)
@@ -307,7 +307,7 @@ func rdmaProbeClient(
                         if error == nil {
                             totalBytes += UInt64(data.count)
                         } else {
-                            // Connection error — report partial results
+                            // Connection error - report partial results
                             let elapsed = UInt64(durationMs)
                             let bwMbps = elapsed > 0 ? Double(totalBytes) * 8.0 / Double(elapsed) / 1000.0 : 0.0
                             resultCallback(totalBytes, elapsed, bwMbps, callbackCtx)

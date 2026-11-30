@@ -1,13 +1,13 @@
 // =============================================================================
-// Plik: services/runtime/token_usage_cache.rs — in-memory overlay token_usage_daily
+// Plik: services/runtime/token_usage_cache.rs - in-memory overlay token_usage_daily
 // =============================================================================
 // Zapisy `token_usage_daily` (chat / embeddings / STT) byly synchronicznymi
-// UPSERT-ami na sciezce requestu — kazdy bral pisarza SQLite. Od teraz caller
+// UPSERT-ami na sciezce requestu - kazdy bral pisarza SQLite. Od teraz caller
 // zapisuje inkrement DO PAMIECI tego cache'a, a metrics-worker flushuje delty
 // batchowo we wlasnym cyklu. Dzieki temu:
 //
 // 1. Enforcement (koordynator dzierzaw) czyta pamiec NATYCHMIAST po zapisie
-//    (read-your-writes) przez `overlay_usage_for_quota` — bez czekania na flush.
+//    (read-your-writes) przez `overlay_usage_for_quota` - bez czekania na flush.
 // 2. Baza dostaje jedna transakcje na cala partie zamiast jednej per request.
 //
 // Model danych: `totals` = stan klucza widziany z procesu (baseline wczytany
@@ -15,13 +15,13 @@
 // `watermark` = ile z tego stanu zostalo juz zapisane do bazy. Delta flusha i
 // delta dla enforcementu to to samo wyrazenie: `totals - watermark`. Po udanym
 // flushu watermark jest przesuwany o zapisana partie, a wpisy o zerowej delcie
-// sa usuwane (lazy eviction — stare dni znikaja same po ostatnim flushu).
+// sa usuwane (lazy eviction - stare dni znikaja same po ostatnim flushu).
 //
 // Rollover dobowy nie wymaga specjalnego kodu: nowy dzien to nowe klucze z
 // wlasnym baseline'em; wpisy poprzedniego dnia sa sprzatanie przy flushu.
 //
 // Retencja przy awarii: nieudany flush NIE rusza watermarka, wiec delty sa
-// retencjonowane BEZ LIMITU az do skutecznego zapisu (swiadoma decyzja —
+// retencjonowane BEZ LIMITU az do skutecznego zapisu (swiadoma decyzja -
 // enforcement ma dalej widziec pelne zuzycie read-your-writes, a pamiec jest
 // ograniczona liczba roznych kluczy dziennych, nie tempem requestow).
 //
@@ -47,7 +47,7 @@ pub(crate) struct UsageKey {
     pub day: String,
 }
 
-/// Sumy licznikow jednego klucza. `total_tokens` NIE jest przechowywany —
+/// Sumy licznikow jednego klucza. `total_tokens` NIE jest przechowywany -
 /// zawsze `prompt + completion` (embeddingi i audio licza sie osobno).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct UsageTotals {
@@ -126,7 +126,7 @@ static CACHE: OnceLock<Arc<TokenUsageCache>> = OnceLock::new();
 /// Inicjalizuje GLOBALNY cache pula do baseline'ow. Idempotentne i ODPORNE NA
 /// KOLEJNOSC: nawet gdy instancja globalna powstala wczesniej jako fallback bez
 /// bazy (np. petla metrics-workera zdazyła cos zapisac przed initem), pula i
-/// tak trafia do TEJ SAMEJ instancji (`set_db` nadpisuje bezwarunkowo — ostatni
+/// tak trafia do TEJ SAMEJ instancji (`set_db` nadpisuje bezwarunkowo - ostatni
 /// init wygrywa, w produkcji inicjalizator jest jeden).
 pub fn init_token_usage_cache(pool: DbPool) {
     global().set_db(pool);
@@ -150,13 +150,13 @@ impl TokenUsageCache {
         }
     }
 
-    /// Klon Arc puli (tani) — czytane z pod RwLock, bo pula moze dotrzec po
+    /// Klon Arc puli (tani) - czytane z pod RwLock, bo pula moze dotrzec po
     /// utworzeniu instancji.
     fn database(&self) -> Option<DbPool> {
         self.db.read().clone()
     }
 
-    /// Podpina pulę do instancji. Nadpisuje bezwarunkowo — dzięki temu
+    /// Podpina pulę do instancji. Nadpisuje bezwarunkowo - dzięki temu
     /// `init_token_usage_cache` nigdy nie przegrywa po cichu z fallbackiem
     /// utworzonym wcześniej przez `global()`.
     pub(crate) fn set_db(&self, pool: DbPool) {
@@ -295,7 +295,7 @@ impl TokenUsageCache {
         });
     }
 
-    /// Czlonkowie grupy — jedno zapytanie na tick (scope 'group' sumuje po
+    /// Czlonkowie grupy - jedno zapytanie na tick (scope 'group' sumuje po
     /// user_id zamiast filtrowac SQL-em).
     fn group_member_ids(&self, group_id: &str) -> HashSet<String> {
         let mut out = HashSet::new();
@@ -323,7 +323,7 @@ impl TokenUsageCache {
         out
     }
 
-    /// Niedoliczona (niesflushowana) czesc zuzycia pasujaca do limitu — doklada
+    /// Niedoliczona (niesflushowana) czesc zuzycia pasujaca do limitu - doklada
     /// ja koordynator dzierzaw do wyniku `global/node_usage_for_quota`, zeby
     /// enforcement widzial zapisy natychmiast (read-your-writes).
     pub(crate) fn overlay_usage_for_quota_impl(
@@ -424,7 +424,7 @@ impl TokenUsageCache {
         out
     }
 
-    /// Pobiera delty do flusha — DESTRUKCYJNIE: watermark przesuwa się do
+    /// Pobiera delty do flusha - DESTRUKCYJNIE: watermark przesuwa się do
     /// `totals` POD mutexem, więc ta sama delta nie moze zostac zapisana dwukrotnie
     /// przez nachodzace na siebie snapshoty. Nieudany flush COFA zmiany przez
     /// `restore_usage_delta` (retencja bez limitu az do skutecznego zapisu).
@@ -444,7 +444,7 @@ impl TokenUsageCache {
         out
     }
 
-    /// Cofa watermark o NIEZAPISANA partie (flush nieudany) — nastepny cykl
+    /// Cofa watermark o NIEZAPISANA partie (flush nieudany) - nastepny cykl
     /// widzi te delty ponownie. Wywoluje wylacznie jedyny konsument partii
     /// (petla metrics-workera), wiec wpisy nie moga zostac miedzy czasem usuniete.
     pub(crate) fn restore_usage_delta(&self, deltas: &[(UsageKey, UsageTotals)]) {
@@ -489,7 +489,7 @@ impl TokenUsageCache {
     }
 }
 
-/// Globalne wrappery — callerzy na sciezce requestu nie dotykaja instancji.
+/// Globalne wrappery - callerzy na sciezce requestu nie dotykaja instancji.
 pub fn record_chat_usage(
     node_id: &str,
     org_id: &str,
@@ -700,7 +700,7 @@ mod tests {
     }
 
     /// Rollover dobowy: nowy dzien to nowe klucze z wlasnym baseline'em, bez
-    /// zadnego specjalnego kodu — overlay per okres liczy tylko swoje dni.
+    /// zadnego specjalnego kodu - overlay per okres liczy tylko swoje dni.
     #[test]
     fn day_rollover_starts_fresh_key_with_own_baseline() {
         let db = pool();
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn group_scope_sums_members_from_db() {
         let db = pool();
-        // group_members ma FK na user_accounts — czlonkowie musza istniec.
+        // group_members ma FK na user_accounts - czlonkowie musza istniec.
         let mut member_ids = Vec::new();
         for username in ["u1-group-test", "u2-group-test"] {
             member_ids.push(
@@ -795,7 +795,7 @@ mod tests {
     }
 
     /// Regresja CR-001: instancja utworzona fallbackowo BEZ bazy musi po
-    /// `set_db` (droga `init_token_usage_cache`) faktycznie dostac pule —
+    /// `set_db` (droga `init_token_usage_cache`) faktycznie dostac pule -
     /// cichy przegrywajacy `OnceLock::set` sprawialby, że baseline i scope
     /// 'group' byłyby na zawsze martwe.
     #[test]
@@ -863,7 +863,7 @@ mod tests {
             }));
         }
         // Flusher zabiera delty i "zapisuje" je (ewikcja po udanym flushu) tak
-        // czesto, jak tylko moze — dokladnie ten ruch, ktory otwieral okna na
+        // czesto, jak tylko moze - dokladnie ten ruch, ktory otwieral okna na
         // utrate w poprzednich wariantach. Po zakonczeniu writerow dociaga reszte.
         let flusher_cache = cache.clone();
         let flushed = Arc::new(std::sync::atomic::AtomicI64::new(0));

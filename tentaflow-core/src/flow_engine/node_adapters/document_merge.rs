@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/document_merge.rs
-// Opis: DocumentMergeNodeAdapter — scala per-stronowe wyniki parsowania
+// Opis: DocumentMergeNodeAdapter - scala per-stronowe wyniki parsowania
 //       (markdown vision-parse + bloki regionów/OCR/tabel) w jeden markdown z
 //       narastającą numeracją stron (reading-order). Reużywa
 //       services::document::merge_page_responses. Input Json {pages:[...]} →
@@ -27,7 +27,7 @@ impl DocumentMergeNodeAdapter {
 
     /// Parsuje jeden blok layoutu z Json `{class, bbox:[x1,y1,x2,y2], text,
     /// confidence?}`. bbox opcjonalny (gdy brak → zera). Bloki niosą regiony z
-    /// detektorów (page_detect) oraz tekst z OCR/table — wszystkie wpadają do
+    /// detektorów (page_detect) oraz tekst z OCR/table - wszystkie wpadają do
     /// `DocBlock`, który `merge_page_responses` renumeruje per-strona.
     fn parse_block(v: &serde_json::Value) -> DocBlock {
         let class = v
@@ -65,7 +65,7 @@ impl DocumentMergeNodeAdapter {
     }
 
     /// Parsuje jedną stronę z Json `{markdown, blocks:[...]}`. Co najmniej jedno
-    /// pole musi nieść treść — pusta strona (bez markdown i bez bloków) i tak
+    /// pole musi nieść treść - pusta strona (bez markdown i bez bloków) i tak
     /// scala się czysto (merge pomija puste markdown), ale wymagamy obecności
     /// `markdown` LUB `blocks`, by złapać błędny kształt wejścia.
     fn parse_page(i: usize, v: &serde_json::Value) -> Result<DocumentParseResponse> {
@@ -142,7 +142,7 @@ impl NodeAdapter for DocumentMergeNodeAdapter {
 
         // Kolejność stron = kolejność w tablicy (reading-order). Caller (fan-in po
         // vision-parse / OCR per-strona) MUSI dostarczyć strony posortowane po
-        // indeksie — `merge_page_responses` nadaje numery stron po pozycji w Vec.
+        // indeksie - `merge_page_responses` nadaje numery stron po pozycji w Vec.
         let mut pages: Vec<DocumentParseResponse> = Vec::with_capacity(pages_json.len());
         for (i, page) in pages_json.iter().enumerate() {
             pages.push(Self::parse_page(i, page)?);

@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_gemm_wmma_vs_dot4.mojo
-# Opis: A/B prefillowego GEMM-u Q8_0 — kafel na jednostce macierzowej RDNA3
+# Opis: A/B prefillowego GEMM-u Q8_0 - kafel na jednostce macierzowej RDNA3
 #       (WMMA) wobec kafla na instrukcji dot (`v_dot4_i32_i8`), na tych samych
 #       kształtach i tych samych danych.
 # Przykład: pixi run mojo run -I . bench-amd/bench_gemm_wmma_vs_dot4.mojo

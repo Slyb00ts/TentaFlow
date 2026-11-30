@@ -21,7 +21,7 @@ reset_dir "$BUILD"
 case "$PLATFORM" in
   ios-arm64|ios-sim-arm64)
     # iOS: sherpa-onnx cross-compiluje przez własny toolchain (ios.toolchain.cmake),
-    # a onnxruntime NIE jest budowane ze źródeł — sherpa linkuje prebuilt statyczny
+    # a onnxruntime NIE jest budowane ze źródeł - sherpa linkuje prebuilt statyczny
     # onnxruntime z xcframework (csukuangfj/onnxruntime-libs). Wskazujemy slice przez
     # SHERPA_ONNXRUNTIME_LIB_DIR. PLATFORM=OS64 to device, SIMULATORARM64 to symulator.
     [ "$(uname -s)" = "Darwin" ] || { echo "Build iOS ($PLATFORM) wymaga macOS + Xcode." >&2; exit 1; }
@@ -88,11 +88,11 @@ case "$PLATFORM" in
 
     copy_matching "$BUILD" "$NATIVE_ROOT/$PLATFORM/lib-static" -name '*.a'
     # Slice symulatora w xcframework jest fat (x86_64 + arm64), a rustc/LLVM nie
-    # linkuje uniwersalnych archiwów ("Unsupported archive identifier") — wycinamy
+    # linkuje uniwersalnych archiwów ("Unsupported archive identifier") - wycinamy
     # czysty arm64. Slice device jest już single-arch, więc cp wystarcza.
     ORT_DST="$NATIVE_ROOT/$PLATFORM/lib-static/libonnxruntime.a"
     # Uwaga: dla cienkiego archiwum lipo wypisuje "Non-fat file: ...", co zawiera
-    # podłańcuch "fat file" — dlatego dopasowujemy dokładną frazę pliku uniwersalnego.
+    # podłańcuch "fat file" - dlatego dopasowujemy dokładną frazę pliku uniwersalnego.
     if lipo -info "$ORT_FRAMEWORK/onnxruntime" 2>/dev/null | grep -q 'Architectures in the fat file'; then
       lipo "$ORT_FRAMEWORK/onnxruntime" -thin arm64 -output "$ORT_DST"
     else

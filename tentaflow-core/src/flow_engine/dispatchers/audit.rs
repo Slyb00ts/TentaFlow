@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/audit.rs
-// Opis: AuditSink — narrow trait nad repository::log_audit. Adapter LLM /
+// Opis: AuditSink - narrow trait nad repository::log_audit. Adapter LLM /
 //       memory / pii_filter pisze event po istotnym rozstrzygnięciu (np.
 //       PII redaction, cache hit/miss, model fallback).
 // =============================================================================

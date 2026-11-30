@@ -8,7 +8,7 @@
 #
 # MULTI-INSTANCE BY DESIGN: TentaFlow launches each deploy as its own compose
 # PROJECT (`docker compose -p tentaflow-milvus-<port> ...`). Nothing here is
-# hard-named — no `container_name`, no explicit volume `name:` — so compose
+# hard-named - no `container_name`, no explicit volume `name:` - so compose
 # prefixes every container, volume and network with the project name. That means
 # N independent Milvus instances coexist on one host, each with its OWN data
 # volumes (no sharing/mixing). The only host-exposed port is the gRPC API, taken
@@ -39,7 +39,7 @@ services:
       retries: 3
 
   # Object storage for vector/index data (S3-compatible). Internal to the
-  # project network only — no host port binding (avoids cross-instance clashes).
+  # project network only - no host port binding (avoids cross-instance clashes).
   minio:
     image: minio/minio:RELEASE.2023-03-20T20-16-18Z
     restart: unless-stopped
@@ -55,7 +55,7 @@ services:
       timeout: 20s
       retries: 3
 
-  # The Milvus standalone server — the only host-exposed surface (gRPC). The
+  # The Milvus standalone server - the only host-exposed surface (gRPC). The
   # health port (9091) stays internal; the container healthcheck below probes it
   # on localhost inside the container, so `--wait` still gates readiness.
   milvus:
@@ -83,7 +83,7 @@ services:
       minio:
         condition: service_healthy
 
-# No explicit `name:` — compose prefixes these with the project name, so each
+# No explicit `name:` - compose prefixes these with the project name, so each
 # deployed instance keeps its data in its own volumes (no cross-instance mixing).
 volumes:
   etcd-data:

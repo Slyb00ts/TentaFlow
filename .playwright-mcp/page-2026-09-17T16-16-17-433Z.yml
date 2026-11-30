@@ -1,7 +1,7 @@
 - generic [ref=f5e2]:
   - generic [ref=f5e3]:
     - generic [ref=f5e4]: A03
-    - heading "Okno „Konto agenta” — zakładka Przegląd" [level=2] [ref=f5e5]
+    - heading "Okno „Konto agenta” - zakładka Przegląd" [level=2] [ref=f5e5]
     - generic [ref=f5e6]: "ISTNIEJĄCE okno „Konto agenta” (dziś zakładki: Dostęp, Przenieś). Dochodzi „Przegląd”; „Przenieś” znika, bo konto samo trafia na nody."
   - generic [ref=f5e7]:
     - generic [ref=f5e8]: "Gdzie w aplikacji:"
@@ -69,12 +69,12 @@
               - columnheader "Akcje" [ref=f5e91]
           - rowgroup [ref=f5e92]:
             - row [ref=f5e93]:
-              - cell "CC Claude Code — firma 2 zespol@euvic.pl · Max 20x" [ref=f5e94]:
+              - cell "CC Claude Code - firma 2 zespol@euvic.pl · Max 20x" [ref=f5e94]:
                 - generic [ref=f5e95]:
                   - generic [ref=f5e96]: CC
                   - generic [ref=f5e97]:
                     - generic [ref=f5e98]:
-                      - text: Claude Code — firma
+                      - text: Claude Code - firma
                       - generic [ref=f5e99]: "2"
                     - generic [ref=f5e100]: zespol@euvic.pl · Max 20x
               - cell "Globalne" [ref=f5e101]
@@ -85,11 +85,11 @@
               - cell [ref=f5e108]:
                 - button "Otwórz" [ref=f5e109] [cursor=pointer]
             - row [ref=f5e110]:
-              - cell "CX Codex — firma dev@euvic.pl · ChatGPT Business" [ref=f5e111]:
+              - cell "CX Codex - firma dev@euvic.pl · ChatGPT Business" [ref=f5e111]:
                 - generic [ref=f5e112]:
                   - generic [ref=f5e113]: CX
                   - generic [ref=f5e114]:
-                    - generic [ref=f5e115]: Codex — firma
+                    - generic [ref=f5e115]: Codex - firma
                     - generic [ref=f5e116]: dev@euvic.pl · ChatGPT Business
               - cell "Globalne" [ref=f5e117]
               - cell "Subskrypcja" [ref=f5e119]
@@ -99,41 +99,41 @@
               - cell [ref=f5e124]:
                 - button "Otwórz" [ref=f5e125] [cursor=pointer]
             - row [ref=f5e126]:
-              - cell "CC Claude Code — klucz API (CI) sk-ant-…4f2a · rozliczenie za tokeny" [ref=f5e127]:
+              - cell "CC Claude Code - klucz API (CI) sk-ant-…4f2a · rozliczenie za tokeny" [ref=f5e127]:
                 - generic [ref=f5e128]:
                   - generic [ref=f5e129]: CC
                   - generic [ref=f5e130]:
-                    - generic [ref=f5e131]: Claude Code — klucz API (CI)
+                    - generic [ref=f5e131]: Claude Code - klucz API (CI)
                     - generic [ref=f5e132]: sk-ant-…4f2a · rozliczenie za tokeny
               - cell "Globalne" [ref=f5e133]
               - cell "Klucz API" [ref=f5e135]
               - cell "Zweryfikowany" [ref=f5e136]
               - cell "0" [ref=f5e138]
-              - cell "—" [ref=f5e139]
+              - cell "-" [ref=f5e139]
               - cell [ref=f5e140]:
                 - button "Otwórz" [ref=f5e141] [cursor=pointer]
             - row [ref=f5e142]:
-              - cell "GK Grok Build — firma ai@euvic.pl" [ref=f5e143]:
+              - cell "GK Grok Build - firma ai@euvic.pl" [ref=f5e143]:
                 - generic [ref=f5e144]:
                   - generic [ref=f5e145]: GK
                   - generic [ref=f5e146]:
-                    - generic [ref=f5e147]: Grok Build — firma
+                    - generic [ref=f5e147]: Grok Build - firma
                     - generic [ref=f5e148]: ai@euvic.pl
               - cell "Globalne" [ref=f5e149]
               - cell "Subskrypcja" [ref=f5e151]
               - cell "Wymaga logowania" [ref=f5e152]
               - cell "0" [ref=f5e154]
-              - cell "—" [ref=f5e155]
+              - cell "-" [ref=f5e155]
               - cell [ref=f5e156]:
                 - button "3 Zaloguj" [ref=f5e157] [cursor=pointer]:
                   - generic [ref=f5e158]: "3"
                   - text: Zaloguj
             - row [ref=f5e159]:
-              - cell "CC Claude Code — Piotr Jarocki konto użytkownika" [ref=f5e160]:
+              - cell "CC Claude Code - Piotr Jarocki konto użytkownika" [ref=f5e160]:
                 - generic [ref=f5e161]:
                   - generic [ref=f5e162]: CC
                   - generic [ref=f5e163]:
-                    - generic [ref=f5e164]: Claude Code — Piotr Jarocki
+                    - generic [ref=f5e164]: Claude Code - Piotr Jarocki
                     - generic [ref=f5e165]: konto użytkownika
               - cell "Użytkownika" [ref=f5e166]
               - cell "Subskrypcja" [ref=f5e168]
@@ -142,11 +142,11 @@
               - cell "mac-critix, rig26" [ref=f5e172]
               - cell "tylko właściciel" [ref=f5e173]
             - row [ref=f5e174]:
-              - cell "CX Codex — Anna Kowalska konto użytkownika" [ref=f5e175]:
+              - cell "CX Codex - Anna Kowalska konto użytkownika" [ref=f5e175]:
                 - generic [ref=f5e176]:
                   - generic [ref=f5e177]: CX
                   - generic [ref=f5e178]:
-                    - generic [ref=f5e179]: Codex — Anna Kowalska
+                    - generic [ref=f5e179]: Codex - Anna Kowalska
                     - generic [ref=f5e180]: konto użytkownika
               - cell "Użytkownika" [ref=f5e181]
               - cell "Subskrypcja" [ref=f5e183]
@@ -158,18 +158,18 @@
         - generic [ref=f5e190]:
           - generic [ref=f5e191]:
             - generic [ref=f5e192]: "1"
-            - text: otwiera okno logowania — ekran A02
+            - text: otwiera okno logowania - ekran A02
           - generic [ref=f5e193]:
             - generic [ref=f5e194]: "2"
-            - text: kliknięcie wiersza konta globalnego otwiera okno „Konto agenta” — ekrany A03 (Przegląd) i A04 (Dostęp)
+            - text: kliknięcie wiersza konta globalnego otwiera okno „Konto agenta” - ekrany A03 (Przegląd) i A04 (Dostęp)
           - generic [ref=f5e195]:
             - generic [ref=f5e196]: "3"
-            - text: ponowne logowanie — to samo okno A02
+            - text: ponowne logowanie - to samo okno A02
     - generic [ref=f5e198]:
       - generic [ref=f5e199]:
         - generic [ref=f5e200]:
           - generic [ref=f5e201]: CC
-          - text: Konto agenta — Claude Code — firma
+          - text: Konto agenta - Claude Code - firma
         - button "✕" [ref=f5e202] [cursor=pointer]
       - generic [ref=f5e203]:
         - button "Przegląd" [ref=f5e204] [cursor=pointer]
@@ -183,7 +183,7 @@
           - generic [ref=f5e212]: Subskrypcja · zalogował Piotr Jarocki, 2026-09-17 10:12
           - generic [ref=f5e213]: Stan
           - generic [ref=f5e214]: Zalogowane
-        - heading "Aktywne sesje (5) — bez limitu równoległych" [level=4] [ref=f5e216]
+        - heading "Aktywne sesje (5) - bez limitu równoległych" [level=4] [ref=f5e216]
         - table [ref=f5e217]:
           - rowgroup [ref=f5e218]:
             - row [ref=f5e219]:

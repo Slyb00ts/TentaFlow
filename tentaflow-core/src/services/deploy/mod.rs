@@ -1,8 +1,8 @@
-// ============ File: services/deploy/mod.rs — unified atomic deploy entry point ============
+// ============ File: services/deploy/mod.rs - unified atomic deploy entry point ============
 //
 // Two-phase atomic deploy:
-//   1. PREPARE — side effects (port alloc, image build, process spawn, health check).
-//   2. COMMIT  — single DB transaction across services + model_registry +
+//   1. PREPARE - side effects (port alloc, image build, process spawn, health check).
+//   2. COMMIT  - single DB transaction across services + model_registry +
 //                deployments. If it fails, ROLLBACK is invoked to undo prepare.
 
 pub mod binary;
@@ -91,7 +91,7 @@ pub struct LogSink {
 
 impl LogSink {
     /// Persists `line` to log_tail and broadcasts it as a `BusMessage::Line`
-    /// with `kind` (e.g. "log", "phase", "info"). Errors are best-effort —
+    /// with `kind` (e.g. "log", "phase", "info"). Errors are best-effort -
     /// a failed DB write must not abort the deploy.
     pub fn emit(&self, kind: &str, line: &str) {
         let _ = deployments_repo::append_log_line(&self.db, &self.slug, line);
@@ -249,7 +249,7 @@ pub trait DeployStrategy: Send + Sync {
 /// before the audit row is written); when `None` a fresh UUID is used.
 /// Klucz w `user_config` przez ktory wizard/frontend moze (omylkowo) przeslac
 /// surowy token HF. Sekret rozwiazujemy lokalnie z secure setting i wstrzykujemy
-/// tylko do ENV procesu silnika — w `config_json` (services + deployments) nie
+/// tylko do ENV procesu silnika - w `config_json` (services + deployments) nie
 /// moze sie nigdy znalezc, bo te wiersze ida do bazy plaintextem i replikuja sie
 /// przez sync. Stad usuwamy ten klucz z configu przy KAZDEJ serializacji.
 const HF_TOKEN_CONFIG_KEY: &str = "hf_token";
@@ -295,7 +295,7 @@ pub(crate) fn strip_container_name(user_config: &serde_json::Value) -> serde_jso
 /// Rewrites the runtime-shaped hints in a prepared `config_json` so the row we
 /// are about to commit describes what the deploy GOT instead of what the form
 /// asked for: `port` becomes the allocator's answer, and is REMOVED when no port
-/// was allocated (on-demand engine, embedded/external service — nothing listens,
+/// was allocated (on-demand engine, embedded/external service - nothing listens,
 /// so any number there is fiction). `container_name` is dropped for the same
 /// reason. `runtime_port`/`endpoint_url` stay the source of truth; this only
 /// stops the config from contradicting them.
@@ -342,7 +342,7 @@ pub const VISION_BUNDLE_API_KEY_CONFIG_KEY: &str = "vision_bundle_api_key";
 /// Returns a copy of `user_config` with a plaintext `api_key` encrypted in place
 /// (`enc:…`). Unlike `hf_token` (which is stripped and resolved per-node from a
 /// secure setting), an external provider's key has no global setting to fall
-/// back on — it must be persisted with the service. We keep it encrypted at rest
+/// back on - it must be persisted with the service. We keep it encrypted at rest
 /// so it never lands in `config_json` (services + deployments rows, sync) in the
 /// clear. No-op when the key is absent, blank, or already encrypted. Called at
 /// the deploy ingestion boundary so the owning node encrypts with ITS cipher.
@@ -369,7 +369,7 @@ pub fn encrypt_api_key_in_config(
 /// Resolves the vision-bundle pull API key for an embedded camera-CV deploy:
 /// the per-deploy config value (decrypting the persisted `enc:` form with this
 /// node's cipher) wins over the org-wide secure setting
-/// `vision_bundle_api_key`. Returns `None` when neither is set — the pull then
+/// `vision_bundle_api_key`. Returns `None` when neither is set - the pull then
 /// relies on a signed manifest URL or a public release dir.
 pub(crate) fn resolve_vision_bundle_api_key(
     db: &DbPool,
@@ -457,13 +457,13 @@ pub fn create_deploy_job(
     existing_slug: Option<String>,
 ) -> DeployResult<DeployJob> {
     let slug = existing_slug.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    // Sekret nigdy do config_json — strip przed serializacja placeholdera i
+    // Sekret nigdy do config_json - strip przed serializacja placeholdera i
     // deployments row.
     let sanitized_config = strip_hf_token(user_config);
     let config_json = serde_json::to_string(&sanitized_config)
         .map_err(|e| DeployError::Other(format!("serialize config: {}", e)))?;
     // The `services` row describes the runtime, the `deployments` row records the
-    // request — so the wizard's container-name suggestion stays in the audit row
+    // request - so the wizard's container-name suggestion stays in the audit row
     // only. The port is still a wish here (nothing is allocated yet); commit
     // replaces it with the granted one.
     let row_config_json = serde_json::to_string(&strip_container_name(&sanitized_config))
@@ -502,7 +502,7 @@ pub fn create_deploy_job(
 /// jest aktualizowany w miejscu (`begin_redeploy_in_tx`): nowy `active_deploy_id`,
 /// nadpisany `config_json`, status zostaje `deploying`. Reszta potoku (`deploy`
 /// → `commit` → `finish_deploy_in_tx`) trafia w TEN sam `service_id`, więc po
-/// sukcesie wiersz przechodzi w `running`, a po błędzie zostaje `failed` —
+/// sukcesie wiersz przechodzi w `running`, a po błędzie zostaje `failed` -
 /// serwis NIGDY nie znika (odwrotnie niż delete+create_deploy_job).
 pub fn create_redeploy_job(
     method: DeployMethod,
@@ -514,7 +514,7 @@ pub fn create_redeploy_job(
     existing_service_id: i64,
 ) -> DeployResult<DeployJob> {
     let slug = uuid::Uuid::new_v4().to_string();
-    // Sekret nigdy do config_json — strip przed serializacją do services +
+    // Sekret nigdy do config_json - strip przed serializacją do services +
     // deployments (token HF leci dalej tylko jako ENV w `deploy()`).
     let sanitized_config = strip_hf_token(user_config);
     let config_json = serde_json::to_string(&sanitized_config)
@@ -564,7 +564,7 @@ pub async fn deploy(
 
     // Punkt wspolny dla deployu lokalnego (dispatch handler) i zdalnego
     // (handle_service_deploy_remote). Token HF rozwiazujemy TU, z secure setting
-    // TEGO noda — nigdy nie jest forwardowany przez mesh, wiec odbiorca uzywa
+    // TEGO noda - nigdy nie jest forwardowany przez mesh, wiec odbiorca uzywa
     // wlasnego. Wartosci nie logujemy. Jednoczesnie usuwamy `hf_token` z configu
     // przekazywanego strategiom, bo ich `prepare/commit` serializuje go do
     // config_json (services + deployments). Sekret leci dalej tylko jako ENV.
@@ -626,7 +626,7 @@ pub async fn deploy(
 
     // 1c. Materialise the engine's `[[required_asset]]` files into the central
     // host directory. Shared by docker (read-only bind mount) and native (env
-    // path), so it must happen BEFORE the strategy — a missing/corrupt model
+    // path), so it must happen BEFORE the strategy - a missing/corrupt model
     // has to fail the deploy here, not silently at engine start.
     if let Err(e) = required_assets::ensure_required_assets(manifest, sink.as_ref()).await {
         if let Some(s) = &sink {
@@ -720,7 +720,7 @@ pub async fn deploy(
         s.info("[commit] writing services + model_registry");
     }
 
-    // 4. COMMIT — single transaction over services + model_registry +
+    // 4. COMMIT - single transaction over services + model_registry +
     //    deployments.finish. Any failure triggers rollback of side effects.
     let commit_result: DeployResult<()> = with_tx(db, |tx| {
         strategy.commit(tx, job.service_id, &prepared)?;
@@ -785,7 +785,7 @@ pub async fn deploy(
 }
 
 /// Re-spawns the runtime side of an existing service (process / container)
-/// without touching `services`. Used by the supervisor's restart loop —
+/// without touching `services`. Used by the supervisor's restart loop -
 /// the caller is expected to update `runtime_pid/port/...` on the existing row
 /// after this returns.
 ///
@@ -829,7 +829,7 @@ pub async fn respawn(
     // Defensywnie: stare wiersze sprzed fixu moga miec `hf_token` w config_json.
     // Strip i tak, zeby respawn nie reintrodukowal sekretu do strategii/configu.
     let user_config = strip_hf_token(&parsed);
-    // Respawn gated-repo (vLLM/Bielik) tez musi miec HF_TOKEN — config_json juz
+    // Respawn gated-repo (vLLM/Bielik) tez musi miec HF_TOKEN - config_json juz
     // go nie niesie, wiec rozwiazujemy z secure setting TEGO noda.
     let hf_token =
         crate::db::repository::get_setting_secure(db, HF_TOKEN_CONFIG_KEY, settings_cipher)
@@ -838,7 +838,7 @@ pub async fn respawn(
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
 
-    // Same central asset step as `deploy()` — a respawn after a wiped models
+    // Same central asset step as `deploy()` - a respawn after a wiped models
     // directory must restore the engine's files instead of starting without them.
     required_assets::ensure_required_assets(&manifest, None).await?;
 
@@ -892,7 +892,7 @@ pub async fn respawn(
 
 /// Stops the runtime side of a deployed service: kills the process, removes
 /// the container, and releases its host-allocated ports. Does **not** delete
-/// the `services` row — the caller decides whether to mark it `stopped`
+/// the `services` row - the caller decides whether to mark it `stopped`
 /// or `DELETE` it (cascade removes `model_registry`). Errors are merged
 /// Shutdown wszystkich supervised services przy zamykaniu tentaflow.
 /// Iteruje po `services` rzedach w DB ze statusem != stopped i wola `stop()`
@@ -911,7 +911,7 @@ pub async fn stop_all_supervised(
     for svc in services {
         // Czlonek distributed-deploymentu (cluster TP): kontener zyje NIEZALEZNIE
         // od procesu core (detached docker) i serwuje klaster razem z rankami na
-        // INNYCH nodach. Restart/shutdown core nie moze go zatrzymywac — cyklem
+        // INNYCH nodach. Restart/shutdown core nie moze go zatrzymywac - cyklem
         // zycia zarzadza wylacznie cluster deploy/stop.
         if distributed::service_is_distributed_member(&svc.config_json) {
             tracing::info!(
@@ -954,7 +954,7 @@ pub async fn stop(
             // Per-instance project name (engine + host port), matching
             // prepare_compose, so the right stack is torn down. `down` (no `-v`)
             // removes the containers but keeps the project's named volumes, so a
-            // later restart preserves data — same contract as the single-container
+            // later restart preserves data - same contract as the single-container
             // path which leaves Docker volumes intact.
             if let Some(port) = svc.runtime_port {
                 let project = docker::compose_project_name(&svc.engine_id, port);
@@ -971,7 +971,7 @@ pub async fn stop(
             // from the row. When `runtime_port` is missing (row never finished
             // deploy / legacy), sweep every container for this engine by name
             // prefix so a delete can't silently orphan a running container that
-            // keeps eating GPU/RAM — the observed bug.
+            // keeps eating GPU/RAM - the observed bug.
             let prefix = format!("tentaflow-{}-", svc.engine_id);
             let mut names: Vec<String> = match svc.runtime_port {
                 Some(port) => vec![format!("tentaflow-{}-{}", svc.engine_id, port)],
@@ -1017,7 +1017,7 @@ pub async fn stop(
             // `terminate` przestaje pilnowac, gdy zginie rodzic, a workery vLLM
             // (`EngineCore`) schodza wolniej i zostawaly osierocone, trzymajac
             // VRAM. Nastepny deploy widzial wtedy mniej wolnej pamieci i padal.
-            // Sweep po porcie ponizej ich NIE lapie — worker nie slucha na porcie.
+            // Sweep po porcie ponizej ich NIE lapie - worker nie slucha na porcie.
             let _ = crate::deploy::process_ctl::terminate_group(pid as u32);
         }
         // Belt-and-suspenders: `terminate(runtime_pid)` misses the real port-holder
@@ -1031,7 +1031,7 @@ pub async fn stop(
         }
     }
 
-    // Embedded shutdown: in-process LLM/STT/TTS engines zyja w shared managerach —
+    // Embedded shutdown: in-process LLM/STT/TTS engines zyja w shared managerach -
     // nie maja kontenera ani PID. Bez wyladowania tutaj delete usuwa tylko row
     // z DB, a silnik dalej obsluguje requesty (objaw: "usunalem serwis a dalej
     // dzialal"). Backend routingu STT zdejmuje supervisor (`unregister_backend`),
@@ -1058,7 +1058,7 @@ pub async fn stop(
     }
 
     // NIE zwalniamy portow przy stop(). Port to permanentny atrybut serwisu
-    // — przyznany przy `deploy()`, zwalniany dopiero przy delete (gdy row
+    // - przyznany przy `deploy()`, zwalniany dopiero przy delete (gdy row
     // znika z DB). Restart / pause / crash zostawia port w `leased`,
     // zeby kolejny respawn dostal dokladnie ten sam port przez
     // `acquire_or_specific(svc.runtime_port)`.
@@ -1070,7 +1070,7 @@ pub async fn stop(
 /// Wariant `stop` z weryfikacją wyniku dla ścieżki redeploy. `stop` jest
 /// best-effort (świadomie zjada błędy Dockera, bo delete-row ma się udać nawet
 /// gdy daemon nie odpowiada), ale przy redeployu MUSIMY wiedzieć, czy stary
-/// kontener naprawdę zniknął — inaczej nowy deploy na tej samej maszynie GPU
+/// kontener naprawdę zniknął - inaczej nowy deploy na tej samej maszynie GPU
 /// wystartuje obok osieroconego kontenera i wpadną razem w OOM. Najpierw
 /// wykonujemy normalny `stop`, potem dla docker-deployów potwierdzamy w
 /// daemonie, że żaden kontener pasujący do wzorca nazwy już nie istnieje.
@@ -1084,7 +1084,7 @@ pub async fn stop_checked(
 
     // Native (binary / python-bundle): `stop()` woła `terminate()` best-effort i
     // ZJADA jego błąd, więc sam stop nie gwarantuje, że proces naprawdę zniknął.
-    // Przy redeployu to krytyczne — żywy stary proces trzymałby port/VRAM i nowy
+    // Przy redeployu to krytyczne - żywy stary proces trzymałby port/VRAM i nowy
     // deploy wpadłby w duplikat runtime'u / OOM. Reużywamy detektora żywotności
     // supervisora (`process_ctl::is_alive`, który wykrywa też zombie przez
     // /proc/<pid>/status), żeby potwierdzić śmierć po stopie.
@@ -1105,7 +1105,7 @@ pub async fn stop_checked(
 
     #[cfg(feature = "docker")]
     if svc.deploy_method == DM::Docker {
-        // Compose-stacki znikają jako cały projekt — `docker compose down`
+        // Compose-stacki znikają jako cały projekt - `docker compose down`
         // wyżej już to zrobił i nie mamy stabilnej nazwy pojedynczego
         // kontenera do sprawdzenia, więc weryfikujemy tylko single-container.
         let is_compose = crate::services::manifest::registry()
@@ -1152,7 +1152,7 @@ pub async fn stop_checked(
 }
 
 /// Znajduje PID nasłuchujacy na danym porcie (TCP, 127.0.0.1) i wysyla
-/// SIGTERM, po 1.5s SIGKILL. Uzywane przed respawn — gdy stary proces
+/// SIGTERM, po 1.5s SIGKILL. Uzywane przed respawn - gdy stary proces
 /// serwisu zyje na preserved_port (zombie po crash tentaflow albo
 /// run_loop respawn na zywym serwisie), strategy.prepare() dostalby
 /// "port zajety". No-op gdy nikt nie nasluchuje.
@@ -1237,7 +1237,7 @@ pub async fn stop_engine_orphans(engine_id: &str, keep_ports: &[u16]) {
                 let Some(rest) = name.strip_prefix(&name_prefix) else {
                     continue;
                 };
-                // Suffix must be ONLY the port digits — excludes `vllm-spark-*`
+                // Suffix must be ONLY the port digits - excludes `vllm-spark-*`
                 // when sweeping `vllm`.
                 if rest.is_empty() || !rest.chars().all(|c| c.is_ascii_digit()) {
                     continue;
@@ -1318,13 +1318,13 @@ fn mark_finished(db: &DbPool, id: i64, status: DeploymentStatus, err: Option<&st
 /// Marks a service row `failed` after the async `deploy()` worker failed.
 ///
 /// Redeploy vs świeży deploy rozchodzą się TUTAJ. Dla redeployu stary runtime
-/// został UBITY (`stop_checked`) zanim worker wystartował — gdyby `deploy()`
+/// został UBITY (`stop_checked`) zanim worker wystartował - gdyby `deploy()`
 /// padło, pola runtime'u (pid/port/sidecar/endpoint) na wierszu wskazują na ten
 /// martwy runtime. Bez ich wyzerowania `reconcile` dalej trzyma live handle, a
 /// resolver routuje ruch do martwego/stale endpointu. Stąd
 /// `mark_failed_clear_runtime` (failed + NULL na polach runtime'u). Dla świeżego
 /// deployu placeholder nigdy nie miał żywego runtime'u, więc generyczny
-/// `mark_deploy_failed` (zachowuje pola/active_deploy_id) jest poprawny — zero
+/// `mark_deploy_failed` (zachowuje pola/active_deploy_id) jest poprawny - zero
 /// regresji.
 fn mark_worker_deploy_failed(db: &DbPool, job: &DeployJob, deploy_id: &str, message: &str) {
     if let Ok(conn) = db.write() {
@@ -1370,12 +1370,12 @@ pub(crate) fn build_new_service(prepared: &PreparedDeploy, status: ServiceStatus
         // Domyslnie pinned na desktop/serwerze: po Ctrl+C stop_all_supervised
         // terminuje procesy (zwalnia VRAM/porty), a przy starcie
         // supervisor.first_tick → auto_start_pinned respawnuje serwis. Na mobile
-        // domyslnie UNPINNED (lazy load + memory guard) — patrz default_pinned().
+        // domyslnie UNPINNED (lazy load + memory guard) - patrz default_pinned().
         // Odpinanie/przypinanie zostaje pod kontrola usera (przycisk pin w GUI).
         //
         // Distributed (multi-node TP) serwisy zostaja UNPINNED: pojedynczy respawn
         // head-a przez supervisora zrestartowalby `ray start --head` bez
-        // ponownego dolaczenia workerow (martwa sesja Ray) — redeployem steruje
+        // ponownego dolaczenia workerow (martwa sesja Ray) - redeployem steruje
         // koordynator klastra, nie supervisor.
         //
         // On-demand engines are never pinned either: `auto_start_pinned`
@@ -1406,7 +1406,7 @@ pub(crate) fn build_new_service(prepared: &PreparedDeploy, status: ServiceStatus
 /// Domyslny `pinned` przy deployu zalezny od platformy.
 ///
 /// Mobile (iOS/Android) → `false`: pamiec aplikacji jest ograniczona, wiec
-/// modele domyslnie sa UNPINNED — przygotowane (pobrane, routowalne) ale NIE
+/// modele domyslnie sa UNPINNED - przygotowane (pobrane, routowalne) ale NIE
 /// ladowane przy boocie. Laduja sie leniwie na pierwsze zadanie, a memory guard
 /// zwalnia je gdy idle / przy wymianie (supervisor boot = pinned-only +
 /// eviction single-resident). User moze recznie przypiac.
@@ -1422,7 +1422,7 @@ pub(crate) fn default_pinned() -> bool {
 /// `Running` for a normal engine (the deploy left a live process behind).
 /// `Stopped` for an `on-demand` engine: the artifact is built and the engine is
 /// registered, but nothing runs until the owning subsystem starts an instance.
-/// `Stopped` is exactly that state — no runtime, deploy finished, startable.
+/// `Stopped` is exactly that state - no runtime, deploy finished, startable.
 pub(crate) fn deployed_status(manifest: &ServiceManifest) -> ServiceStatus {
     if manifest.engine.is_on_demand() {
         ServiceStatus::Stopped
@@ -1502,8 +1502,8 @@ pub struct SmartProbeConfig {
     /// route without one (`[engine] local_bearer`). `None` probes anonymously.
     pub bearer: Option<String>,
     /// Opcjonalny hard ceiling czasu warmupu. `None` = no timeout (default
-    /// zachowanie — duze modele 70B+ moga ladowac 10-30 min). Operator
-    /// moze ustawic explicit deadline (np. dla CI/CD) — po przekroczeniu
+    /// zachowanie - duze modele 70B+ moga ladowac 10-30 min). Operator
+    /// moze ustawic explicit deadline (np. dla CI/CD) - po przekroczeniu
     /// probe zwraca `ProcessExited(None)`, caller robi rollback.
     ///
     /// W produkcji preferujemy `None` zeby nie zabijac legitnych dlugich
@@ -1553,7 +1553,7 @@ where
             if started.elapsed() >= deadline {
                 if let Some(sink) = &cfg.log_sink {
                     sink.info(&format!(
-                        "[health] timeout after {}s — engine alive but not ready (likely crashed worker / CUDA OOM); failing deploy",
+                        "[health] timeout after {}s - engine alive but not ready (likely crashed worker / CUDA OOM); failing deploy",
                         started.elapsed().as_secs()
                     ));
                 }
@@ -1595,10 +1595,10 @@ where
 /// `service_id` is filled by the dispatcher after commit.
 ///
 /// Selection priority:
-///   1. `user_config.model_repo` — custom HF repo, single row, no preset.
-///   2. `user_config.model_preset_id` — single preset matched by id.
-///   3. Recommended preset (or first) — fallback when wizard sent neither.
-///   4. Empty Vec — engines without presets at all (e.g. teams-bot).
+///   1. `user_config.model_repo` - custom HF repo, single row, no preset.
+///   2. `user_config.model_preset_id` - single preset matched by id.
+///   3. Recommended preset (or first) - fallback when wizard sent neither.
+///   4. Empty Vec - engines without presets at all (e.g. teams-bot).
 pub(crate) fn models_from_manifest(
     manifest: &ServiceManifest,
     user_config: &serde_json::Value,
@@ -1606,7 +1606,7 @@ pub(crate) fn models_from_manifest(
     let capabilities = format!("[\"{}\"]", manifest.engine.capability_tag());
 
     // Cloud external providers (requires_api_key) are addressed by the real API
-    // model id — the preset's `repo` (e.g. "gpt-5.5") — not the catalog preset id
+    // model id - the preset's `repo` (e.g. "gpt-5.5") - not the catalog preset id
     // ("gpt-5-5"), so chat sends a name the provider accepts and the editor's
     // live-model picker can pre-check it.
     let cloud_external = manifest
@@ -1659,7 +1659,7 @@ pub(crate) fn models_from_manifest(
                 is_default: true,
             }];
         }
-        // Unknown id — fall through to default fallback so the deploy still
+        // Unknown id - fall through to default fallback so the deploy still
         // produces a usable row instead of failing silently.
     }
 
@@ -1686,38 +1686,38 @@ pub(crate) fn models_from_manifest(
 /// Resolves the actual model repository identifier (e.g. `Qwen/Qwen3.5-0.8B`)
 /// the engine should load. Mirrors `models_from_manifest` selection rules but
 /// returns the *repo string* the engine consumes via env (`${MODEL}`):
-///   1. `user_config.model_repo` — custom HF repo.
-///   2. `user_config.model_preset_id` — preset.repo lookup.
+///   1. `user_config.model_repo` - custom HF repo.
+///   2. `user_config.model_preset_id` - preset.repo lookup.
 ///   3. Recommended preset's repo (or first preset's repo as fallback).
-///   4. None — manifest has no presets and wizard sent no repo.
+///   4. None - manifest has no presets and wizard sent no repo.
 /// Czy ten deploy faktycznie pobiera model z Hugging Face. Single source dla
 /// bramkowania `HF_TOKEN` (docker + native): silniki infra bez modelu (searxng,
 /// browser-renderer, tools) NIE rozwiazuja repo modelu, wiec nie moga dostac
 /// sekretu w env. Token leci wylacznie do silnikow, ktore realnie sciagaja wagi
-/// z HF — inaczej sekret byl czytelny w env niezwiazanych kontenerow/procesow.
+/// z HF - inaczej sekret byl czytelny w env niezwiazanych kontenerow/procesow.
 pub(crate) fn engine_uses_hf_model(
     manifest: &ServiceManifest,
     user_config: &serde_json::Value,
 ) -> bool {
     // Allow-list, nie deny-list: token leci wylacznie do silnikow, ktore
     // POZYTYWNIE deklaruja model HF. Inaczej silnik kategorii Agents
-    // (np. teams-bot — brak `requires_model`, brak `model_presets`) ze
+    // (np. teams-bot - brak `requires_model`, brak `model_presets`) ze
     // spreparowanym `model_repo` w config_json przeszedlby bramke i dostal
     // HF_TOKEN do env. Sam `model_repo` w configu NIE wystarcza.
 
-    // Silniki bez rejestru modeli (Infra, Agents) NIGDY nie dostaja tokenu —
+    // Silniki bez rejestru modeli (Infra, Agents) NIGDY nie dostaja tokenu -
     // ten sam predykat co przy budowie wierszy modeli (single source).
     if manifest.engine.is_model_less() {
         return false;
     }
     // Silniki ciagnace wagi z WLASNEGO rejestru (Ollama -> rejestr Ollama,
     // ComfyUI -> civitai/wlasny mechanizm) NIGDY nie odpytuja HF, wiec token
-    // do nich nie leci — nawet jesli ich `model_presets`/`model_repo` wygladaja
+    // do nich nie leci - nawet jesli ich `model_presets`/`model_repo` wygladaja
     // jak repo HF. Niepusta lista presetow nie dowodzi pobierania z HF.
     if manifest.engine.uses_own_model_registry() {
         return false;
     }
-    // Silnik jawnie deklarujacy brak modelu — to samo: brak tokenu.
+    // Silnik jawnie deklarujacy brak modelu - to samo: brak tokenu.
     if matches!(manifest.engine.requires_model, Some(false)) {
         return false;
     }
@@ -1831,12 +1831,12 @@ pub(crate) fn resolve_selected_preset<'a>(
     )
 }
 
-/// Resolves the name the service advertises for its default model — the same
+/// Resolves the name the service advertises for its default model - the same
 /// value `models_from_manifest` writes as `model_name` and the executor
 /// rewrites `request.model` to before dispatch. For OpenAI-compatible HTTP
 /// engines (vLLM) this MUST be passed to the backend as `--served-model-name`,
 /// otherwise vLLM serves the model under its repo path (`--model ${MODEL}`)
-/// while we route by the preset id slug — a guaranteed 404 whenever
+/// while we route by the preset id slug - a guaranteed 404 whenever
 /// `preset.id != preset.repo`. Selection mirrors `resolve_model_repo`:
 ///   1. custom `model_repo` → the repo (model_name == repo in that path).
 ///   2. `model_preset_id` → `preset.id`.
@@ -1899,7 +1899,7 @@ fn vllm_spec_method(method: &str) -> Option<&'static str> {
 /// Engine env passthrough from the deploy config `engine_env` object (e.g. the
 /// vLLM recipe's `VLLM_USE_FLASHINFER_MOE_FP4`). Shared by the native and docker
 /// deploy paths. Reserved runtime keys owned by the deploy flow are never
-/// overridden — recipes only set `VLLM_*`-style tuning vars, guarded defensively.
+/// overridden - recipes only set `VLLM_*`-style tuning vars, guarded defensively.
 pub(crate) fn apply_engine_env(user_config: &serde_json::Value, env: &mut HashMap<String, String>) {
     const RESERVED: &[&str] = &[
         "PORT",
@@ -1932,12 +1932,12 @@ pub(crate) fn apply_engine_env(user_config: &serde_json::Value, env: &mut HashMa
 /// only portable knob is the vendor visibility env (`CUDA_VISIBLE_DEVICES` and
 /// the AMD/ROCm equivalents). Without this the engine grabs card 0 / all cards
 /// regardless of the wizard's GPU selection. Runs AFTER `apply_engine_env`, so an
-/// explicit `engine_env.CUDA_VISIBLE_DEVICES` wins — we only fill the gap.
+/// explicit `engine_env.CUDA_VISIBLE_DEVICES` wins - we only fill the gap.
 /// Argi CLI wymagane dla KAZDEGO deployu `vllm-spark` (GB10, sm_121a). Sm_121
 /// nie ma instrukcji `tcgen05`, wiec torch.compile + CUDA-graph capture bywa
 /// niestabilne, a autotune FlashInfer sie sypie. `--enforce-eager` jest escape-
 /// hatchem (dziala wolniej, ale stabilnie) i oszczedza 13-20 GB na unified memory
-/// Sparka. Puste dla innych silnikow — cluster nie-Spark ich NIE dostaje.
+/// Sparka. Puste dla innych silnikow - cluster nie-Spark ich NIE dostaje.
 /// Jedno zrodlo prawdy dla single (docker/native) i cluster (distributed).
 pub(crate) fn spark_engine_args(engine_id: &str) -> Vec<String> {
     if engine_id == "vllm-spark" {
@@ -1953,7 +1953,7 @@ pub(crate) fn spark_engine_args(engine_id: &str) -> Vec<String> {
 /// Env wymagane dla `vllm-spark`: natywny CUTLASS fp4 generuje na sm_121 PTX
 /// ktory pada (brak tcgen05), wiec NVFP4 musi isc przez Marlin (dequant fp4→fp16).
 /// Te zmienne sa NO-OP dla modeli nie-fp4 (konsultowane tylko na sciezce nvfp4),
-/// wiec ustawiamy je bezwarunkowo dla kazdego Sparka — bez plumbingu kwantyzacji.
+/// wiec ustawiamy je bezwarunkowo dla kazdego Sparka - bez plumbingu kwantyzacji.
 pub(crate) fn spark_engine_env(engine_id: &str) -> Vec<(String, String)> {
     if engine_id == "vllm-spark" {
         vec![
@@ -2005,7 +2005,7 @@ pub(crate) fn apply_gpu_selection_env(
                         .collect()
                 })
                 .unwrap_or_default();
-            // Empty / missing list behaves like "all" — inherit the environment.
+            // Empty / missing list behaves like "all" - inherit the environment.
             if !ids.is_empty() {
                 set_visibility(env, &ids.join(","));
             }
@@ -2021,7 +2021,7 @@ pub(crate) fn apply_gpu_selection_env(
 /// `VLLM_SPEC_NUM_TOKENS`). The entrypoint quantizes before serving and
 /// assembles `--speculative-config` with resolved local paths. `HF_TOKEN`
 /// (gated repos like Bielik) jest przekazywany jawnie z `deploy()` (rozwiazany
-/// per-node z secure setting), NIGDY z `user_config` — sekret nie moze trafic do
+/// per-node z secure setting), NIGDY z `user_config` - sekret nie moze trafic do
 /// config_json. Empty when the preset carries no vLLM speculative/quantize config
 /// AND no token.
 pub(crate) fn vllm_deploy_env(
@@ -2032,7 +2032,7 @@ pub(crate) fn vllm_deploy_env(
     let mut env = HashMap::new();
 
     // Token gated repo (Bielik) musi byc widoczny niezaleznie od tego czy preset
-    // niesie speculative/quantize — inaczej pobieranie wag dla zwyklego gated
+    // niesie speculative/quantize - inaczej pobieranie wag dla zwyklego gated
     // modelu leci nieuwierzytelnione i CDN throttluje do zawieszenia.
     if let Some(token) = hf_token.map(str::trim).filter(|s| !s.is_empty()) {
         env.insert("HF_TOKEN".into(), token.to_string());
@@ -2128,7 +2128,7 @@ pub(crate) fn vllm_native_chat_template_arg(model_repo: &str) -> Option<Vec<Stri
 /// Builds the canonical base URL we persist as `services.endpoint_url` for
 /// HTTP transports. `BackendClient` (in `services/backend/client.rs`) appends
 /// `/chat/completions`, `/embeddings`, `/audio/{transcriptions,speech}` to
-/// whatever we hand it — so for OpenAI-compatible engines the base URL must
+/// whatever we hand it - so for OpenAI-compatible engines the base URL must
 /// already include the `/v1` prefix or every request lands on a 404. Other
 /// API families (Ollama `/api/...`, sherpa native, comfyui) keep the bare
 /// `host:port` and rely on `custom_endpoint` overrides downstream.
@@ -2416,7 +2416,7 @@ mod apply_parameters_deploy_tests {
         let mut m = manifest_with_params(vec![p]);
         // Manifest musi mieć [deploy.native] z runtime=embedded zeby
         // walidacja w build.rs przeszla, ale ten test nie odpala
-        // walidacji — deploy section w manifestcie tylko dispatch, my
+        // walidacji - deploy section w manifestcie tylko dispatch, my
         // pytamy o NativeEmbedded.
         m.deploy.native = Some(crate::services::manifest::NativeDeploy {
             runtime: crate::services::manifest::NativeRuntime::Embedded,
@@ -2643,7 +2643,7 @@ mod hf_token_gate_tests {
 
     #[test]
     fn engine_without_positive_model_declaration_gets_no_token() {
-        // Brak `requires_model`, brak presetow — sam `model_repo` w configu
+        // Brak `requires_model`, brak presetow - sam `model_repo` w configu
         // (np. spreparowany payload) NIE wystarcza do bramki allow-list.
         let m = manifest(None, None, vec![]);
         assert!(!engine_uses_hf_model(
@@ -2656,13 +2656,13 @@ mod hf_token_gate_tests {
     fn agents_engine_never_gets_token_even_with_model_repo() {
         // Silnik kategorii Agents (np. teams-bot: brak model_presets, brak
         // requires_model=false) ze spreparowanym `model_repo` NIE moze dostac
-        // HF_TOKEN — kategoria Agents jest model-less.
+        // HF_TOKEN - kategoria Agents jest model-less.
         let m = manifest_cat(Category::Agents, None, None, vec![]);
         assert!(!engine_uses_hf_model(
             &m,
             &json!({ "model_repo": "Qwen/Qwen3-0.6B" })
         ));
-        // Nawet jesli ktos doda presety do manifestu Agents — wciaz brak tokenu.
+        // Nawet jesli ktos doda presety do manifestu Agents - wciaz brak tokenu.
         let m2 = manifest_cat(
             Category::Agents,
             None,
@@ -2721,7 +2721,7 @@ mod hf_token_gate_tests {
     #[test]
     fn comfyui_engine_never_gets_token_despite_hf_looking_preset() {
         // ComfyUI preset repo wyglada jak HF (`runwayml/...`) ale model
-        // pochodzi z wlasnego mechanizmu / civitai — token nie leci.
+        // pochodzi z wlasnego mechanizmu / civitai - token nie leci.
         let m = manifest_api(
             Category::ImageGen,
             Some(ResourceKind::Ai),
@@ -2791,7 +2791,7 @@ pub(crate) fn query_cuda0_vram_mib() -> Option<(u64, u64)> {
 /// Computes a safe `--gpu-memory-utilization` ratio so the resulting allocation
 /// fits in currently free VRAM with a headroom buffer. vLLM checks
 /// `total_mib * ratio <= free_mib` at startup and crashes otherwise. We aim at
-/// `min(0.92, 0.94 * free/total)` — leaves ~6% headroom for fragmentation,
+/// `min(0.92, 0.94 * free/total)` - leaves ~6% headroom for fragmentation,
 /// torch allocator slack, kernel JIT scratch. Returns `None` when nvidia-smi
 /// is unavailable (caller should keep the manifest default).
 pub(crate) fn auto_gpu_memory_utilization(is_pooling: bool) -> Option<f64> {
@@ -2801,7 +2801,7 @@ pub(crate) fn auto_gpu_memory_utilization(is_pooling: bool) -> Option<f64> {
     }
     let free_ratio = free_mib as f64 / total_mib as f64;
     // Pooling engines (embeddings / reranker) NIE maja autoregresyjnego KV-cache
-    // do wypelnienia — `--gpu-memory-utilization` to u nich gigantyczna, pusta
+    // do wypelnienia - `--gpu-memory-utilization` to u nich gigantyczna, pusta
     // rezerwacja. Na DGX (267 GiB) 0.85 = ~227 GiB pod model 1B: absurd, ktory na
     // WSPOLDZIELONYM GPU przekracza wolna pamiec i vLLM ODMAWIA startu ("free <
     // desired") -> "exited before readiness". Cap 0.30 (floor 0.15) trzyma im
@@ -2814,7 +2814,7 @@ pub(crate) fn auto_gpu_memory_utilization(is_pooling: bool) -> Option<f64> {
 }
 
 /// Wynik aplikacji typed schemy parametrów dla konkretnego deployu.
-/// **Deploy-time** wartości — konsumowane raz przy spawnie procesu albo
+/// **Deploy-time** wartości - konsumowane raz przy spawnie procesu albo
 /// load modelu. Per-binding-type rozsiane do osobnych map zeby caller mial
 /// to zone (env idzie do procesu/dockera, llamacpp/whisper/mlx do loadera).
 #[derive(Debug, Default, Clone)]
@@ -2841,10 +2841,10 @@ pub struct RequestTimeParameters {
     /// Pola POST body do generic Python wrappera (qwen-asr, kyutai-tts,
     /// xtts, voxcpm).
     pub python_request: HashMap<String, serde_json::Value>,
-    /// Whisper deploy defaults z `request_override = true` — backend
+    /// Whisper deploy defaults z `request_override = true` - backend
     /// przy `transcribe()` uzywa jako baseline; klient API moze nadpisac.
     pub whisper_overridable: HashMap<String, serde_json::Value>,
-    /// MLX deploy defaults z `request_override = true` — analogicznie.
+    /// MLX deploy defaults z `request_override = true` - analogicznie.
     pub mlx_overridable: HashMap<String, serde_json::Value>,
 }
 
@@ -2896,7 +2896,7 @@ pub enum ParameterError {
 ///      - `PythonRequestBody` → `req.python_request`
 ///
 /// Wizard wysyła `parameters: { key: value, ... }` jako mapę top-level.
-/// Klucze nieznane manifestowi są ignorowane (nie błąd — schema mogła się
+/// Klucze nieznane manifestowi są ignorowane (nie błąd - schema mogła się
 /// zmienić, redeploy starym configiem nie powinien failować).
 pub fn apply_parameters_deploy(
     manifest: &ServiceManifest,
@@ -3040,8 +3040,8 @@ pub(crate) fn transport_hint(user_config: &serde_json::Value) -> Option<String> 
 /// Detects whether the host's OS matches the manifest's declared platforms.
 ///
 /// Every OS the catalog can name is named here. A mobile host used to match any
-/// manifest, which let an engine that cannot run there — a managed CLI needs a
-/// sandbox mechanism iOS and Android do not offer — report a successful deploy;
+/// manifest, which let an engine that cannot run there - a managed CLI needs a
+/// sandbox mechanism iOS and Android do not offer - report a successful deploy;
 /// engines that do run on a phone declare `ios`/`android` themselves.
 pub(crate) fn host_os_supported(platforms: &[crate::services::manifest::TargetOs]) -> bool {
     use crate::services::manifest::TargetOs;
@@ -3157,7 +3157,7 @@ fn engine_env_over(models: &str, torch: &str) -> HashMap<String, String> {
     env.insert("HUGGINGFACE_HUB_CACHE".into(), models.to_string());
     env.insert("TRANSFORMERS_CACHE".into(), models.to_string());
     env.insert("TORCH_HOME".into(), torch.to_string());
-    // VLLM_CACHE_ROOT — shared persistent cache for Triton kernels,
+    // VLLM_CACHE_ROOT - shared persistent cache for Triton kernels,
     // torch.compile artifacts and FlashInfer JIT. Set unconditionally
     // (harmless for non-vLLM engines, big win for any vLLM family).
     // For Docker the container path is used; native deploys override
@@ -3167,9 +3167,9 @@ fn engine_env_over(models: &str, torch: &str) -> HashMap<String, String> {
         crate::paths::CONTAINER_VLLM_CACHE_PATH.to_string(),
     );
     // Read-timeout (sekundy) dla huggingface_hub. Bez niego martwe/throttled
-    // polaczenie z HF CDN wisi w nieskonczonosc przy pobieraniu wag — po
+    // polaczenie z HF CDN wisi w nieskonczonosc przy pobieraniu wag - po
     // timeoucie hub retryuje + resume. Dotyczy wszystkich silnikow pobierajacych
-    // z HF (docker + binary). NIE wlaczamy HF_HUB_ENABLE_HF_TRANSFER — wymaga
+    // z HF (docker + binary). NIE wlaczamy HF_HUB_ENABLE_HF_TRANSFER - wymaga
     // pakietu hf_transfer w obrazie (ImportError gdy go brak).
     env.insert("HF_HUB_DOWNLOAD_TIMEOUT".into(), "30".into());
     env
@@ -3871,7 +3871,7 @@ mod tests {
 
     /// Catalog id space is shared across services / flows / aliases. A
     /// deploy whose model name collides with an active alias must abort
-    /// before the strategy spawns anything — pre-fix the guard was only
+    /// before the strategy spawns anything - pre-fix the guard was only
     /// callable from tests, so the deploy would have succeeded and the
     /// catalog would publish two owners for the same id.
     #[tokio::test]
@@ -3915,7 +3915,7 @@ mod tests {
             other => panic!("expected DeployError::Manifest, got {:?}", other),
         }
 
-        // Audit row was created and marked failed — paper trail must
+        // Audit row was created and marked failed - paper trail must
         // exist even when the deploy is rejected pre-strategy.
         let conn = db.read().unwrap();
         let (status, error_text): (String, Option<String>) = conn
@@ -3934,7 +3934,7 @@ mod tests {
         let db = open_db();
         let ports = Arc::new(PortAllocator::new((45_900, 45_999), Default::default()).unwrap());
         // engine.id "llama-cpp" maps to a local inference backend; other ids
-        // (e.g. "emb-ok") are rejected by prepare_embedded_model — see
+        // (e.g. "emb-ok") are rejected by prepare_embedded_model - see
         // embedded.rs:145.
         let manifest = dummy_manifest("llama-cpp", NativeRuntime::Embedded);
         let cfg = serde_json::json!({});
@@ -3998,7 +3998,7 @@ mod tests {
         // Since the embedded manifest needs to be in the global manifest registry
         // for respawn() to find it, this branch is exercised only for engines
         // that exist in the registry. Use a manifest id that we know is missing
-        // and assert the expected error path — proving the function never
+        // and assert the expected error path - proving the function never
         // touches the DB even on the unhappy path.
         let err = respawn(
             "respawn-not-in-registry",
@@ -4025,7 +4025,7 @@ mod tests {
     }
 
     // P2.2 / kanal ENV: vllm_deploy_env wstawia HF_TOKEN z jawnie podanego
-    // tokenu (rozwiazanego per-node w deploy()), nie z user_config — nawet gdy
+    // tokenu (rozwiazanego per-node w deploy()), nie z user_config - nawet gdy
     // manifest nie ma presetu speculative/quantize (zwykly gated repo).
     #[test]
     fn vllm_deploy_env_injects_hf_token_from_explicit_arg() {
@@ -4061,7 +4061,7 @@ mod tests {
     }
 
     // P2.1/P2.2 bramka: silnik infra (searxng/browser-renderer) bez presetow i
-    // bez model_repo NIE rozwiazuje modelu — nie moze dostac HF_TOKEN w env.
+    // bez model_repo NIE rozwiazuje modelu - nie moze dostac HF_TOKEN w env.
     #[test]
     fn engine_uses_hf_model_false_without_model() {
         let manifest = manifest_without_model("searxng", NativeRuntime::PythonBundle);
@@ -4070,7 +4070,7 @@ mod tests {
     }
 
     // Custom model_repo z wizarda liczy sie jako model HF tylko gdy manifest
-    // POZYTYWNIE deklaruje model (`requires_model = true`) — bramka allow-list.
+    // POZYTYWNIE deklaruje model (`requires_model = true`) - bramka allow-list.
     #[test]
     fn engine_uses_hf_model_true_with_custom_repo() {
         let mut manifest = manifest_without_model("vllm", NativeRuntime::PythonBundle);
@@ -4080,7 +4080,7 @@ mod tests {
     }
 
     // Sam custom model_repo bez pozytywnej deklaracji modelu w manifescie NIE
-    // otwiera bramki — spreparowany payload nie wycieka HF_TOKEN.
+    // otwiera bramki - spreparowany payload nie wycieka HF_TOKEN.
     #[test]
     fn engine_uses_hf_model_false_with_custom_repo_but_no_declaration() {
         let manifest = manifest_without_model("vllm", NativeRuntime::PythonBundle);
@@ -4089,7 +4089,7 @@ mod tests {
     }
 
     // P1.1: forward cross-node zdejmuje hf_token z config_json zanim trafi do
-    // mesh command. Mirror logiki w dispatch::handlers — sekret nie opuszcza noda.
+    // mesh command. Mirror logiki w dispatch::handlers - sekret nie opuszcza noda.
     #[test]
     fn cross_node_forward_strips_hf_token_from_config_json() {
         let raw = serde_json::json!({
@@ -4113,7 +4113,7 @@ mod tests {
 
     /// A docker deploy that asked for 5003 and was granted 5005 must persist the
     /// GRANTED port, and must not persist the wizard's container-name
-    /// suggestion — the runtime container is `tentaflow-<engine>-<granted port>`.
+    /// suggestion - the runtime container is `tentaflow-<engine>-<granted port>`.
     #[test]
     fn commit_persists_granted_port_and_drops_container_name() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();

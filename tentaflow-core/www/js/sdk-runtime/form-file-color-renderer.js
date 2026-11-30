@@ -9,10 +9,10 @@
 // upload_action_id) or 'reject' when validation fails.
 //
 // ColorPicker has 4 variants:
-//   - swatch        — color grid (allowed_tokens or default palette)
-//   - wheel         — <tf-color-input> web component
-//   - compact       — swatch grid + <tf-input> hex field for fine-tuning
-//   - tokens_only   — pure semantic token list (allowed_tokens required)
+//   - swatch        - color grid (allowed_tokens or default palette)
+//   - wheel         - <tf-color-input> web component
+//   - compact       - swatch grid + <tf-input> hex field for fine-tuning
+//   - tokens_only   - pure semantic token list (allowed_tokens required)
 //
 // All variants use reactive bind_path (read-only). Spec ref:
 // tentaflow-sdk-spec/src/protocol/ui/form/file_color.rs.
@@ -24,8 +24,9 @@ import {
 } from './component-renderer.js';
 import { resolveBindRef, subscribeBindRef } from './bind-resolver.js';
 import { ApiBinary } from '../protocol/api-binary-shim.js';
+import { I18n } from '../i18n.js';
 
-// Fragment uploadu (256 KiB) — mieści się z zapasem w pojedynczej ramce WS i
+// Fragment uploadu (256 KiB) - mieści się z zapasem w pojedynczej ramce WS i
 // pasuje do rozmiaru kawałka odczytu w document store host-fn.
 const UPLOAD_CHUNK_SIZE = 256 * 1024;
 
@@ -43,10 +44,10 @@ const COLOR_TOKENS = new Set([
   'accent_primary', 'accent_secondary',
   'tone_neutral', 'tone_success', 'tone_warning', 'tone_critical', 'tone_info',
 ]);
-// Hex color #RGB / #RRGGBB / #RRGGBBAA — used when variant != tokens_only and
+// Hex color #RGB / #RRGGBB / #RRGGBBAA - used when variant != tokens_only and
 // the user picks an arbitrary color via the wheel / hex field.
 const HEX_COLOR_RE = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
-// Default swatch palette when allowed_tokens is absent — 16 sensible colors.
+// Default swatch palette when allowed_tokens is absent - 16 sensible colors.
 const DEFAULT_SWATCH_PALETTE = Object.freeze([
   '#000000', '#ffffff', '#9ca3af', '#374151',
   '#ef4444', '#f97316', '#eab308', '#84cc16',
@@ -159,7 +160,7 @@ function renderFileInput(component, ctx) {
   const labelBind = ctx.readField(component.fields, 8);
   const hintBind = ctx.readField(component.fields, 9);
 
-  // multiple=false but max_files>1 is contradictory — enforce consistency.
+  // multiple=false but max_files>1 is contradictory - enforce consistency.
   if (!multiple && maxFiles > 1) {
     throw new TypeError('FileInput.multiple=false requires max_files=1');
   }
@@ -211,7 +212,7 @@ function renderFileInput(component, ctx) {
     wrapper.appendChild(hint);
   }
 
-  // Selected-file list — rendered from the store (metadata after upload).
+  // Selected-file list - rendered from the store (metadata after upload).
   const fileList = document.createElement('ul');
   fileList.classList.add('tf-file-input__list');
   wrapper.appendChild(fileList);
@@ -306,13 +307,13 @@ function renderFileInput(component, ctx) {
     return arr;
   };
 
-  // Addon_id panelu — per-instancja. Host uploaduje do document store tej
+  // Addon_id panelu - per-instancja. Host uploaduje do document store tej
   // instancji; serwer i tak waliduje własność (org z sesji + otwarty panel).
   const addonId = ctx.store && ctx.store.addon_id;
 
   // Token przerwania bieżącej sekwencji uploadu. Tworzymy nowy obiekt na każdą
   // sekwencję `uploadFiles`; ustawienie `.aborted` (cleanup renderera albo nowy
-  // wybór plików) przerywa pętlę MIĘDZY fragmentami — nie wysyłamy kolejnych i
+  // wybór plików) przerywa pętlę MIĘDZY fragmentami - nie wysyłamy kolejnych i
   // nie startujemy następnego pliku. Współdzielony obiekt (nie goła zmienna), bo
   // stara sekwencja musi widzieć przerwanie nawet gdy ruszyła już nowa.
   let activeUpload = null;
@@ -329,7 +330,7 @@ function renderFileInput(component, ctx) {
       : '';
 
   // Generyczny chunked upload JEDNEGO pliku do document store addona. Czytamy
-  // PER FRAGMENT (`file.slice(start, end).arrayBuffer()`) — nigdy nie buforujemy
+  // PER FRAGMENT (`file.slice(start, end).arrayBuffer()`) - nigdy nie buforujemy
   // całego pliku w RAM, więc upload setek MiB nie wywala karty (anty-OOM). Każdy
   // fragment 256 KiB → AddonDocumentUploadChunkRequest. Emituje `upload_progress`
   // (pasek), a na końcu `upload_complete` z `doc_ref` (eventDispatcher przekaże
@@ -351,7 +352,7 @@ function renderFileInput(component, ctx) {
         if (token.aborted) return false;
         const start = seq * UPLOAD_CHUNK_SIZE;
         const end = Math.min(start + UPLOAD_CHUNK_SIZE, total);
-        // Odczyt JEDNEGO wycinka — slice jest leniwy (widok na plik), arrayBuffer
+        // Odczyt JEDNEGO wycinka - slice jest leniwy (widok na plik), arrayBuffer
         // materializuje tylko ten fragment. `slice` zwalniany po wysłaniu.
         let slice;
         try {
@@ -395,7 +396,7 @@ function renderFileInput(component, ctx) {
         }));
         return false;
       }
-      // upload_complete — detail trafia do addona jako action params przez
+      // upload_complete - detail trafia do addona jako action params przez
       // eventDispatcher (component-renderer applyEventHandlers nasłuchuje tej
       // nazwy EventKind na wrapperze). Kształt zgodny z kontraktem addona.
       wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_complete', {
@@ -422,7 +423,7 @@ function renderFileInput(component, ctx) {
   // Sekwencyjny upload listy plików: jeden plik na raz (await), łatwiejszy postęp
   // i mniejsze ryzyko przepełnienia bufora WS. Nowy wybór plików abortuje
   // poprzednią sekwencję (patrz onChange). Błąd JEDNEGO pliku PRZERYWA sekwencję
-  // (już wyemitował `upload_error`) — świadomy wybór: kolejne pliki często zależą
+  // (już wyemitował `upload_error`) - świadomy wybór: kolejne pliki często zależą
   // od poprzednich (np. komplet dokumentów), a ciche kontynuowanie po błędzie
   // ukryłoby częściowy upload przed addonem.
   const uploadFiles = async (arr) => {
@@ -439,7 +440,7 @@ function renderFileInput(component, ctx) {
     activeUpload = token;
     for (const f of arr) {
       if (token.aborted) return;
-      // A single file's failure must NOT drop the remaining files — bulk document
+      // A single file's failure must NOT drop the remaining files - bulk document
       // uploads are independent. uploadOne already emitted `upload_error` for the
       // failed one; keep going so the rest still upload.
       await uploadOne(f, token);
@@ -486,19 +487,19 @@ function renderFileInput(component, ctx) {
     }
     activeSig = null;
     // Gdy walidacja niczego nie zwróciła z POWODU braku plików (a nie odrzucenia
-    // przez accept/rozmiar — tam leci osobny `reject`), nie wolno zamilknąć:
+    // przez accept/rozmiar - tam leci osobny `reject`), nie wolno zamilknąć:
     // emitujemy `upload_error`, żeby użytkownik / Playwright zobaczyli porażkę
     // zamiast cichego zgonu dropzone'a.
     if (!files || files.length === 0) {
       wrapper.dispatchEvent(new (globalThis.CustomEvent || globalThis.Event)('upload_error', {
         bubbles: false,
-        detail: { reason: 'no_files', message: 'Brak plików w zdarzeniu wyboru — nic nie wgrano.' },
+        detail: { reason: 'no_files', message: I18n.t('sdk_runtime.upload_no_files') },
       }));
     }
   };
   fileEl.addEventListener('change', onChange);
   ctx.registerCleanup(() => fileEl.removeEventListener('change', onChange));
-  // Cleanup renderera (panel zamknięty / przerenderowany) przerywa upload —
+  // Cleanup renderera (panel zamknięty / przerenderowany) przerywa upload -
   // pętla nie wyśle kolejnych fragmentów po zwolnieniu kontekstu.
   ctx.registerCleanup(() => {
     if (activeUpload) activeUpload.aborted = true;
@@ -566,11 +567,11 @@ function renderColorPicker(component, ctx) {
     try { v = ctx.store.read(bindPath); } catch { v = undefined; }
     return typeof v === 'string' ? v : '';
   };
-  // The ColorPicker spec schema (schema/data.rs:1153) declares handlers=[] —
+  // The ColorPicker spec schema (schema/data.rs:1153) declares handlers=[] -
   // ColorPicker mutates state ONLY through bind_path write-back, with no
   // public handlers dispatched to the addon. A dedicated internal DOM event
   // `tf-bind-write` (absent from `EVENT_KIND_WIRE`) is used, so the addon
-  // cannot attach a handler under that name —
+  // cannot attach a handler under that name -
   // `ComponentRenderer.applyEventHandlers` rejects it via the wire-kind
   // validator. Chunk 3.6 listens for this signal locally.
   const emitChange = (val, isToken) => {
@@ -584,7 +585,7 @@ function renderColorPicker(component, ctx) {
 
   if (variant === 'wheel') {
     // <tf-color-input> web component (swatch trigger + native color input).
-    // No alpha — HTML5 color input does not support it.
+    // No alpha - HTML5 color input does not support it.
     const colorEl = document.createElement('tf-color-input');
     colorEl.classList.add('tf-color-picker__wheel');
     if (labelBind != null) {
@@ -617,7 +618,7 @@ function renderColorPicker(component, ctx) {
           ? `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}`
           : v.slice(0, 7);
       }
-      // Property write — applies to the inner input/swatch directly.
+      // Property write - applies to the inner input/swatch directly.
       colorEl.value = normalized;
     };
     sync();
@@ -634,7 +635,7 @@ function renderColorPicker(component, ctx) {
     return wrapper;
   }
 
-  // swatch / compact / tokens_only — swatch grid (no tf-* component covers a
+  // swatch / compact / tokens_only - swatch grid (no tf-* component covers a
   // semantic-token swatch grid; buttons are the correct primitive here).
   let labelEl = null;
   if (labelBind != null) {
@@ -703,7 +704,7 @@ function renderColorPicker(component, ctx) {
 
   wrapper.appendChild(grid);
 
-  // Compact also gets a hex text field for fine-tuning — <tf-input>.
+  // Compact also gets a hex text field for fine-tuning - <tf-input>.
   if (variant === 'compact') {
     const hexEl = document.createElement('tf-input');
     hexEl.classList.add('tf-color-picker__hex');
@@ -714,7 +715,7 @@ function renderColorPicker(component, ctx) {
       if (typeof aria === 'string') hexEl.setAttribute('aria-label', `${aria} (hex)`);
     }
     const applyHex = (force) => {
-      // Never clobber the field while the user is typing in it — unless this
+      // Never clobber the field while the user is typing in it - unless this
       // is an explicit revert after an invalid commit.
       if (!force && hexEl.contains(document.activeElement)) return;
       const cur = readCurrent();

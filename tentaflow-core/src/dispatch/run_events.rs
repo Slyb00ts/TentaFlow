@@ -1,11 +1,11 @@
-// ===== File: dispatch/run_events.rs — RunEvents subscribe stream handler (§3.11 C) =====
+// ===== File: dispatch/run_events.rs - RunEvents subscribe stream handler (§3.11 C) =====
 //
 // A streaming handler (R-STREAM): the dashboard sends one
 // `AgentRunEventsSubscribeRequest{scope}` and receives a long-lived stream of
 // `AgentRunEvent` frames drained from the process-global `ProgressBroker`. The
 // stream stays open until the client cancels (MetaCancelStream) or disconnects
 // (the writer task drops the subscription, the broker prunes the scope on its
-// next publish). Events are ephemeral — the UI reconciles backlog from
+// next publish). Events are ephemeral - the UI reconciles backlog from
 // `RunDetail` after a reconnect, never from here.
 //
 // ACL (§3.3): a `Run` scope must resolve to the caller's principal or an admin;
@@ -244,7 +244,7 @@ fn authorize_scope(
                     ProtocolError::not_found(format!("agent run not found: {run_id}"))
                 })?;
             if !session_is_admin(ctx) && run.user_id.as_deref() != Some(actor.as_str()) {
-                // Do not leak existence — report as not-found like the run views.
+                // Do not leak existence - report as not-found like the run views.
                 return Err(ProtocolError::not_found(format!(
                     "agent run not found: {run_id}"
                 )));
@@ -437,7 +437,7 @@ mod tests {
         );
         // The live view highlights the streaming node the moment it produces
         // something, so the kind string and the node it names are part of the
-        // wire contract. The NUMBER is not read from here — TTFT is
+        // wire contract. The NUMBER is not read from here - TTFT is
         // `request_started -> first_token` over the stored timeline, and this
         // stream carries no timestamps to subtract.
         let ft = to_wire(

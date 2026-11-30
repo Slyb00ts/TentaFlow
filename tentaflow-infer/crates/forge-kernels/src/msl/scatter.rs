@@ -1,10 +1,10 @@
-// ===== File: scatter.rs — rozrzut kolumn z ciągłego bufora ANE do wyjścia projekcji =====
+// ===== File: scatter.rs - rozrzut kolumn z ciągłego bufora ANE do wyjścia projekcji =====
 //
 // Neural Engine oddaje swój ogon wierszy jako CIĄGŁĄ macierz `[T_model, src_width]`
-// f16 — model CoreML ma stały kształt i nie umie pisać z krokiem obcego bufora.
+// f16 - model CoreML ma stały kształt i nie umie pisać z krokiem obcego bufora.
 // Wyjście projekcji ma natomiast krok `rows` (pełną szerokość wagi) i typ, jaki
 // wybrał wykonawca: f16 dla aktywacji, f32 dla tego, co trafia do rezyduum.
-// Ten kernel przenosi okno kolumn z jednego do drugiego, dla `tokens` wierszy —
+// Ten kernel przenosi okno kolumn z jednego do drugiego, dla `tokens` wierszy -
 // nie dla wszystkich `T_model`, bo kafel bywa krótszy niż model.
 //
 // Typ wyjścia jest parametrem tej samej rodziny (§6.3), tak jak w `qmv`:

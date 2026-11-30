@@ -1,10 +1,10 @@
 // =============================================================================
-// Plik: profiling/storage.rs — multi-source profiling session storage.
+// Plik: profiling/storage.rs - multi-source profiling session storage.
 // Opis: Layout per sesja:
 //   <TENTAFLOW_HOME>/profiling/<node_id>/<session_id>/
 //   ├── manifest.json     (serde JSON, operator-readable)
 //   ├── summary.bin       (CBOR ProfileReportV2)
-//   ├── flamegraph.bin    (optional, side-data — owned by CPU sampling parser)
+//   ├── flamegraph.bin    (optional, side-data - owned by CPU sampling parser)
 //   └── raw/<collector_id>/<artifact files...>
 //
 // Path traversal jest odrzucana w kazdym entry-poincie: node_id, session_id i
@@ -24,7 +24,7 @@ use tokio::fs;
 // Constants & validators
 // -----------------------------------------------------------------------------
 
-/// FIFO retention per node — newest N sessions are kept, the rest deleted.
+/// FIFO retention per node - newest N sessions are kept, the rest deleted.
 pub const DEFAULT_FIFO_LIMIT: usize = 20;
 
 /// Per-session disk budget: 1 GiB. Enforced after `write_session` plus on demand.
@@ -177,7 +177,7 @@ impl ProfileStorage {
         Ok(self.root.join(node_id))
     }
 
-    /// Validated session path without creating it — the only safe way to turn
+    /// Validated session path without creating it - the only safe way to turn
     /// a wire-supplied `session_id` into a filesystem path.
     pub fn session_dir_path(
         &self,
@@ -459,7 +459,7 @@ fn compute_dir_size_sync(dir: &Path) -> Result<u64, StorageError> {
             let md = std::fs::symlink_metadata(entry.path())?;
             let ft = md.file_type();
             if ft.is_symlink() {
-                // Skip symlinks — anti-traversal guard, also prevents double counting.
+                // Skip symlinks - anti-traversal guard, also prevents double counting.
                 continue;
             }
             if ft.is_dir() {

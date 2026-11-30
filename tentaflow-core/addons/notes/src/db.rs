@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addons/notes/src/db.rs
-// Purpose: data access for the Notes addon — note CRUD, tags, shares and the
+// Purpose: data access for the Notes addon - note CRUD, tags, shares and the
 //          ACL predicate every read/write path goes through. Pure SQL-building
 //          helpers are kept side-effect free so they are unit-testable on the
 //          native target (host fns exist only under wasm).
@@ -25,7 +25,7 @@ pub struct UserCtx {
 
 /// Resolves the acting user's display name and group ids from the directory.
 /// A user absent from the directory (e.g. deactivated mid-session) still gets
-/// a valid ctx with no groups — their own notes must stay reachable.
+/// a valid ctx with no groups - their own notes must stay reachable.
 pub fn resolve_user_ctx(user_id: &str) -> Result<UserCtx, String> {
     if user_id.is_empty() || user_id == "system" {
         return Err("Brak tożsamości użytkownika dla tej akcji.".to_string());
@@ -161,7 +161,7 @@ pub fn scope_clause(scope: &str, ctx: &UserCtx) -> (String, Vec<SqlValue>) {
         ),
         "group" => {
             if ctx.group_ids.is_empty() {
-                // No groups — the group scope matches nothing, not everything.
+                // No groups - the group scope matches nothing, not everything.
                 (" AND 0".to_string(), vec![])
             } else {
                 (
@@ -278,7 +278,7 @@ pub struct NoteSummary {
     pub title: String,
     pub preview: String,
     pub updated_at: i64,
-    /// "private" | "user" | "group" | "org" — widest share on the note.
+    /// "private" | "user" | "group" | "org" - widest share on the note.
     pub scope: String,
     /// True when the reader owns the note (drives the "Moje" scope badge).
     pub is_owner: bool,
@@ -306,7 +306,7 @@ pub struct NoteDetail {
     pub shares: Vec<ShareEntry>,
     pub can_write: bool,
     pub is_owner: bool,
-    /// "typed" | "dictated" — drives the „dyktowana" chip in the editor meta.
+    /// "typed" | "dictated" - drives the „dyktowana" chip in the editor meta.
     pub origin: String,
 }
 
@@ -412,10 +412,10 @@ const CARD_ENTITY_LIMIT: usize = 3;
 
 /// SQL of the batched card-entities read: one query for ALL listed notes.
 /// Local and canonical names come back separately together with a per-row
-/// canonical-visibility flag — the same direct-mention rule as
+/// canonical-visibility flag - the same direct-mention rule as
 /// `entity_visibility_sql` (correlated on `c.id` instead of a placeholder), so
 /// a merge never leaks a canonical name that originated in a note the reader
-/// cannot access. Pure — unit-tested natively.
+/// cannot access. Pure - unit-tested natively.
 /// Placeholder ORDER follows the SQL text: the visibility `EXISTS` lives in the
 /// SELECT list, so its `acl_params` come FIRST, then the `WHERE ne.note_id IN`
 /// ids. Callers MUST bind `acl_params` before the note ids (see
@@ -441,7 +441,7 @@ pub fn card_entities_sql(note_count: usize, group_count: usize) -> String {
 /// SELECT-clause visibility `EXISTS` FIRST, then the note ids of the `IN`
 /// clause. Binding the ids first (the intuitive but wrong order) makes SQLite
 /// feed note ids into the ACL owner/user slots and shift the `IN` list, so only
-/// one note ever matches — that was the empty search right-rail bug.
+/// one note ever matches - that was the empty search right-rail bug.
 pub fn card_entities_params(ctx: &UserCtx, note_ids: &[String]) -> Vec<SqlValue> {
     let mut params = acl_params(ctx);
     params.extend(note_ids.iter().map(|id| SqlValue::String(id.clone())));
@@ -450,7 +450,7 @@ pub fn card_entities_params(ctx: &UserCtx, note_ids: &[String]) -> Vec<SqlValue>
 
 /// Name shown on a card chip: the canonical (merged) name only when the
 /// reader can see the canonical entity through some readable note of their
-/// own; otherwise the alias name from the listed note. Pure — unit-tested.
+/// own; otherwise the alias name from the listed note. Pure - unit-tested.
 pub(crate) fn pick_card_entity_name(
     local: &str,
     canonical: Option<&str>,
@@ -474,11 +474,11 @@ fn attach_card_entities(ctx: &UserCtx, notes: &mut [NoteSummary]) {
     let params = card_entities_params(ctx, &note_ids);
     let rows = match sql_query(&sql, &params) {
         Ok(r) => r,
-        // Card chips are decoration — a failed lookup must not break the list.
+        // Card chips are decoration - a failed lookup must not break the list.
         Err(_) => return,
     };
     for note in notes.iter_mut() {
-        // Merged mentions can resolve to the same canonical — dedup per card.
+        // Merged mentions can resolve to the same canonical - dedup per card.
         let mut seen_ids: Vec<String> = Vec::new();
         for r in &rows {
             if r.first().and_then(|v| v.as_str()) != Some(note.id.as_str()) {
@@ -815,7 +815,7 @@ fn run_transaction(stmts: &[(String, Vec<SqlValue>)]) -> Result<(), String> {
 // =============================================================================
 
 /// One related-note card in the links panel. `reason` is the DISPLAY string,
-/// resolved at read time from the persisted machine token — entity names are
+/// resolved at read time from the persisted machine token - entity names are
 /// never stored in note_links (a canonical name from a private note must not
 /// leak to readers of the linked pair).
 #[derive(Debug, Clone)]
@@ -837,18 +837,18 @@ fn value_f64(v: &SqlValue) -> Option<f64> {
 }
 
 // =============================================================================
-// Link reason tokens — note_links.reason persists ONLY machine identifiers;
+// Link reason tokens - note_links.reason persists ONLY machine identifiers;
 // the human label (and any entity name) is resolved per reader at read time.
 // =============================================================================
 
 /// Parsed machine token from note_links.reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkReason {
-    /// "similar" — semantic similarity, no name involved.
+    /// "similar" - semantic similarity, no name involved.
     Similar,
-    /// "manual" — user-created link.
+    /// "manual" - user-created link.
     Manual,
-    /// "entity:{canonical_id}:{shared_count}" — shared-entity link.
+    /// "entity:{canonical_id}:{shared_count}" - shared-entity link.
     Entity { entity_id: String, shared: usize },
 }
 
@@ -879,7 +879,7 @@ pub fn parse_link_reason(raw: &str) -> Option<LinkReason> {
 }
 
 /// Display label of a link reason. For entity links `name` is the reader-
-/// visible entity name (None = the reader may not see any name — the label
+/// visible entity name (None = the reader may not see any name - the label
 /// stays generic).
 pub fn link_reason_label(reason: &LinkReason, name: Option<&str>) -> String {
     match reason {
@@ -895,9 +895,9 @@ pub fn link_reason_label(reason: &LinkReason, name: Option<&str>) -> String {
 }
 
 /// SQL resolving the entity name a READER is allowed to see for a canonical
-/// entity: prefer the canonical row itself, otherwise any alias — but only
+/// entity: prefer the canonical row itself, otherwise any alias - but only
 /// through rows directly mentioned by a live note the reader can open.
-/// Placeholders: entity id ×2, `acl_params`, entity id. Pure — unit-tested.
+/// Placeholders: entity id ×2, `acl_params`, entity id. Pure - unit-tested.
 pub fn visible_entity_name_sql(group_count: usize) -> String {
     let acl = acl_read_clause(group_count);
     format!(
@@ -926,7 +926,7 @@ pub fn visible_entity_name(ctx: &UserCtx, entity_id: &str) -> Option<String> {
 }
 
 /// SQL of the related-notes read: links joined to the TARGET note with the
-/// reader's ACL and liveness re-checked there. Pure — unit-tested natively.
+/// reader's ACL and liveness re-checked there. Pure - unit-tested natively.
 pub fn related_notes_sql(group_count: usize) -> String {
     let acl = acl_read_clause(group_count);
     format!(
@@ -994,8 +994,8 @@ pub struct NoteEntity {
 
 /// SQL of the note-entities read: attachments joined to the note with the
 /// reader's ACL and liveness. Local and canonical names are returned
-/// separately — the canonical name is DISCLOSED only after a separate
-/// visibility check (see `note_entities`). Pure — unit-tested natively.
+/// separately - the canonical name is DISCLOSED only after a separate
+/// visibility check (see `note_entities`). Pure - unit-tested natively.
 pub fn note_entities_sql(group_count: usize) -> String {
     let acl = acl_read_clause(group_count);
     format!(
@@ -1014,7 +1014,7 @@ pub fn note_entities_sql(group_count: usize) -> String {
 /// least one live note DIRECTLY mentioning the entity row? Direct semantics
 /// (ne.entity_id = ?) on purpose: resolution through an alias must not make a
 /// canonical name/entity visible to someone who only reads the alias' note.
-/// Pure — unit-tested natively. Placeholders: entity id, then `acl_params`.
+/// Pure - unit-tested natively. Placeholders: entity id, then `acl_params`.
 pub fn entity_visibility_sql(group_count: usize) -> String {
     let acl = acl_read_clause(group_count);
     format!(
@@ -1034,7 +1034,7 @@ pub fn entity_visible(ctx: &UserCtx, entity_id: &str) -> bool {
 /// Detected entities of a note, canonical entity preferred. Same read ACL +
 /// liveness as every other note read path. The canonical (merged) name is
 /// shown only when the reader can see the canonical entity through some
-/// readable note of their own — otherwise the alias name from THIS note is
+/// readable note of their own - otherwise the alias name from THIS note is
 /// used, so a merge never leaks a name that originated in a private note.
 pub fn note_entities(ctx: &UserCtx, note_id: &str) -> Result<Vec<NoteEntity>, String> {
     let sql = note_entities_sql(ctx.group_ids.len());
@@ -1048,7 +1048,7 @@ pub fn note_entities(ctx: &UserCtx, note_id: &str) -> Result<Vec<NoteEntity>, St
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
-        // Merged mentions can resolve to the same canonical — dedup for chips.
+        // Merged mentions can resolve to the same canonical - dedup for chips.
         if id.is_empty() || out.iter().any(|e| e.id == id) {
             continue;
         }
@@ -1120,13 +1120,13 @@ pub struct GraphNoteRow {
     pub id: String,
     pub title: String,
     pub updated_at: i64,
-    /// "mine" | "shared" (direct user share) | "group" | "org" — the grant
+    /// "mine" | "shared" (direct user share) | "group" | "org" - the grant
     /// through which THIS reader reaches the note (most specific wins).
     pub bucket: String,
 }
 
 /// SQL of the graph notes read: accessible live notes, newest first, with the
-/// reader-specific bucket. Pure — unit-tested natively. Placeholders: user id
+/// reader-specific bucket. Pure - unit-tested natively. Placeholders: user id
 /// (mine), user id (shared), group ids (group branch, when any), then
 /// `acl_params`.
 pub fn graph_notes_sql(group_count: usize) -> String {
@@ -1189,7 +1189,7 @@ pub struct GraphMentionRow {
     pub entity_type: String,
 }
 
-/// Entity mentions of the given (already ACL-passed) notes for the graph —
+/// Entity mentions of the given (already ACL-passed) notes for the graph -
 /// the same batched query + canonical-name disclosure rule as the list cards.
 pub fn graph_mentions(ctx: &UserCtx, note_ids: &[String]) -> Vec<GraphMentionRow> {
     if note_ids.is_empty() {
@@ -1274,7 +1274,7 @@ pub fn graph_links(ctx: &UserCtx, note_ids: &[String]) -> Vec<GraphLinkRow> {
 
 // =============================================================================
 // Hybrid search read side (mockup n05). Every helper here applies
-// acl_read_clause (and liveness) BEFORE any row leaves the database — the
+// acl_read_clause (and liveness) BEFORE any row leaves the database - the
 // engine in search.rs ranks only ids returned by these functions.
 // =============================================================================
 
@@ -1399,7 +1399,7 @@ pub fn text_search_notes(
 }
 
 /// Canonical entities whose name matches any query token, restricted to
-/// entities the reader can SEE (direct mention through a readable live note —
+/// entities the reader can SEE (direct mention through a readable live note -
 /// the same rule as chips). Returns (id, name, entity_type).
 pub fn match_query_entities(
     ctx: &UserCtx,
@@ -1415,7 +1415,7 @@ pub fn match_query_entities(
         .collect::<Vec<_>>()
         .join(" OR ");
     // Visibility: some live readable note mentions a row resolving to this
-    // canonical entity — the reader already knows the entity exists.
+    // canonical entity - the reader already knows the entity exists.
     let sql = format!(
         "SELECT DISTINCT e.id, e.name, e.entity_type FROM entities e \
          WHERE e.canonical_id IS NULL AND ({name_like}) \
@@ -1485,7 +1485,7 @@ pub fn notes_mentioning_entities(
 
 /// Accessible live notes linked to any of the given notes (second graph hop):
 /// (via_note_id, note_id, link_weight), strongest link first. The TARGET note
-/// carries the ACL — a link into an unreadable note never returns.
+/// carries the ACL - a link into an unreadable note never returns.
 pub fn notes_linked_to(
     ctx: &UserCtx,
     note_ids: &[String],
@@ -1578,7 +1578,7 @@ pub fn note_shares_list(ctx: &UserCtx, note_id: &str) -> Result<Vec<ShareEntry>,
     let (kept, skipped) = partition_stale_shares(entries, &users, &groups);
     for subject in &skipped {
         log::info(&format!(
-            "notes: pomijam nieaktualne udostępnienie notatki {note_id} — podmiot {subject} nie istnieje w katalogu"
+            "notes: pomijam nieaktualne udostępnienie notatki {note_id} - podmiot {subject} nie istnieje w katalogu"
         ));
     }
     Ok(kept)
@@ -1605,7 +1605,7 @@ fn directory_id_sets() -> Result<(Vec<String>, Vec<String>), String> {
 
 /// Splits share rows into (still resolvable in the directory, skipped subject
 /// ids). Org rows carry no subject and always stay. Pure w.r.t. the injected
-/// id sets — unit-tested natively.
+/// id sets - unit-tested natively.
 pub fn partition_stale_shares(
     entries: Vec<ShareEntry>,
     user_ids: &[String],
@@ -1630,7 +1630,7 @@ pub fn partition_stale_shares(
 
 /// Validates a share draft against the directory: every user id must resolve
 /// to an ACTIVE account, every group id must exist, org rows are read-only,
-/// access values constrained. Pure w.r.t. the injected id sets — unit-tested
+/// access values constrained. Pure w.r.t. the injected id sets - unit-tested
 /// natively (callers pass the active-only sets from `directory_id_sets`).
 pub fn validate_share_entries(
     entries: &[ShareEntry],
@@ -1645,7 +1645,7 @@ pub fn validate_share_entries(
         match e.subject_type.as_str() {
             "user" => {
                 if e.subject_id == owner_id {
-                    return Err("Właściciel ma zawsze pełny dostęp — nie dodawaj go do listy.".into());
+                    return Err("Właściciel ma zawsze pełny dostęp - nie dodawaj go do listy.".into());
                 }
                 if !user_ids.iter().any(|u| u == &e.subject_id) {
                     return Err(
@@ -1670,7 +1670,7 @@ pub fn validate_share_entries(
             other => return Err(format!("Nieznany typ podmiotu: {other}")),
         }
     }
-    // Duplicates would silently collapse on the PK — reject up front.
+    // Duplicates would silently collapse on the PK - reject up front.
     for (i, a) in entries.iter().enumerate() {
         if entries[i + 1..]
             .iter()
@@ -1682,7 +1682,7 @@ pub fn validate_share_entries(
     Ok(())
 }
 
-/// Replaces ALL shares of a note with the validated draft — owner only, one
+/// Replaces ALL shares of a note with the validated draft - owner only, one
 /// transaction, every statement re-checking ownership/liveness in its WHERE.
 pub fn replace_all_shares(
     ctx: &UserCtx,
@@ -1702,7 +1702,7 @@ pub fn replace_all_shares(
         return Err("Tylko właściciel może zmieniać udostępnianie.".to_string());
     }
 
-    // The directory is fetched HERE, right before the transaction — never
+    // The directory is fetched HERE, right before the transaction - never
     // from the draft: a modal left open across a user deactivation or group
     // deletion must fail validation wholesale, not persist stale subjects.
     let (users, groups) = directory_id_sets()?;
@@ -1766,7 +1766,7 @@ pub fn new_id(prefix: &str) -> String {
 }
 
 // =============================================================================
-// Tests — pure helpers only (no host fns on the native target)
+// Tests - pure helpers only (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]
@@ -1889,7 +1889,7 @@ mod tests {
         // Unknown access / subject type.
         assert!(validate_share_entries(&[entry("user", "u2", "admin")], &users, &groups, "u1").is_err());
         assert!(validate_share_entries(&[entry("robot", "r1", "read")], &users, &groups, "u1").is_err());
-        // Duplicate subject collapses on the PK — rejected explicitly.
+        // Duplicate subject collapses on the PK - rejected explicitly.
         assert!(validate_share_entries(
             &[entry("user", "u2", "read"), entry("user", "u2", "write")],
             &users,
@@ -1911,7 +1911,7 @@ mod tests {
         let (kept, skipped) = partition_stale_shares(
             vec![
                 entry("user", "u2", "write"),
-                // Deactivated/removed user — absent from the active id set.
+                // Deactivated/removed user - absent from the active id set.
                 entry("user", "u_gone", "read"),
                 entry("group", "g1", "read"),
                 entry("group", "g_deleted", "write"),
@@ -1979,7 +1979,7 @@ mod tests {
         let c = ctx(&[]);
         let sql = note_entities_sql(c.group_ids.len());
         assert!(sql.contains("COALESCE(e.canonical_id, e.id)"));
-        // Local and canonical names come back separately — the canonical name
+        // Local and canonical names come back separately - the canonical name
         // is disclosed only after entity_visible passes (no COALESCE leak).
         assert!(sql.contains("e.name, c.name"));
         assert!(!sql.contains("COALESCE(c.name"));
@@ -2058,7 +2058,7 @@ mod tests {
     fn card_entities_sql_guards_canonical_disclosure_per_reader() {
         let c = ctx(&["g1"]);
         let sql = card_entities_sql(3, c.group_ids.len());
-        // Local and canonical names are selected SEPARATELY — no blind
+        // Local and canonical names are selected SEPARATELY - no blind
         // COALESCE(c.name, e.name) that would leak a private canonical name.
         assert!(sql.contains("e.name, c.name"));
         assert!(!sql.contains("COALESCE(c.name"));
@@ -2188,7 +2188,7 @@ mod tests {
     // visibility EXISTS (with its ACL placeholders) in the SELECT list, so those
     // '?' come BEFORE the WHERE `IN (...)` ids. Binding the note ids first shifts
     // them into the ACL owner/user slots and only ONE note survives the IN list
-    // — leaving `graph_mentions`/`attach_card_entities` (hence the rail) empty.
+    // - leaving `graph_mentions`/`attach_card_entities` (hence the rail) empty.
     #[test]
     fn card_entities_returns_all_notes_only_with_correct_bind_order() {
         let c = ctx(&[]);
@@ -2205,7 +2205,7 @@ mod tests {
             "every result note must contribute its entities to the rail"
         );
 
-        // The old (buggy) order — note ids first, then acl_params — collapses to
+        // The old (buggy) order - note ids first, then acl_params - collapses to
         // a single matching note, which is exactly the empty-rail symptom.
         let mut bad: Vec<SqlValue> = ids.iter().map(|i| SqlValue::String(i.clone())).collect();
         bad.extend(acl_params(&c));

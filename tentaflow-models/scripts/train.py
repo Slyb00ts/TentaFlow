@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # =============================================================================
 # Plik: train.py
-# Opis: Unified trening — Qwen3.5-0.8B (QLoRA) lub Llama Prompt Guard (full).
+# Opis: Unified trening - Qwen3.5-0.8B (QLoRA) lub Llama Prompt Guard (full).
 # Uzycie:
-#   python3 train.py                      — trenuj Qwen na WSZYSTKICH datasetach
-#   python3 train.py guard                — trenuj Qwen na guard
-#   python3 train.py toolcalling          — trenuj Qwen na toolcalling
-#   python3 train.py memory               — trenuj Qwen na memory
-#   python3 train.py guard --model llama  — trenuj Llama Prompt Guard na guard short
+#   python3 train.py                      - trenuj Qwen na WSZYSTKICH datasetach
+#   python3 train.py guard                - trenuj Qwen na guard
+#   python3 train.py toolcalling          - trenuj Qwen na toolcalling
+#   python3 train.py memory               - trenuj Qwen na memory
+#   python3 train.py guard --model llama  - trenuj Llama Prompt Guard na guard short
 # =============================================================================
 import argparse
 import hashlib
@@ -31,12 +31,12 @@ from trl import SFTTrainer, SFTConfig
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
 # ---------------------------------------------------------------------------
-# Optymalizacje GPU — Ampere (RTX 3090): TF32 + NCCL tuning
+# Optymalizacje GPU - Ampere (RTX 3090): TF32 + NCCL tuning
 # ---------------------------------------------------------------------------
 torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
 
-# NCCL — optymalizacja komunikacji multi-GPU przez PCIe (bez NVLink)
+# NCCL - optymalizacja komunikacji multi-GPU przez PCIe (bez NVLink)
 os.environ.setdefault("NCCL_P2P_LEVEL", "PHB")
 os.environ.setdefault("NCCL_IB_DISABLE", "1")
 os.environ.setdefault("NCCL_TREE_THRESHOLD", "0")
@@ -73,7 +73,7 @@ def load_jsonl(path):
 
 
 # ---------------------------------------------------------------------------
-# Fingerprinting danych — wykrywanie zmian w datasetach
+# Fingerprinting danych - wykrywanie zmian w datasetach
 # ---------------------------------------------------------------------------
 
 FINGERPRINT_FILE = ".data_fingerprint"
@@ -124,9 +124,9 @@ def check_training_status(output_dir, current_fingerprint):
     saved_fp = load_fingerprint(output_dir)
 
     if saved_fp is None:
-        # Brak fingerprinta — ale moze byc stary output bez fingerprinta
+        # Brak fingerprinta - ale moze byc stary output bez fingerprinta
         if os.path.isdir(output_dir) and find_last_checkpoint(output_dir):
-            return "resume"  # stary trening bez fingerprinta — resume
+            return "resume"  # stary trening bez fingerprinta - resume
         return "fresh"
 
     if saved_fp == current_fingerprint:
@@ -136,10 +136,10 @@ def check_training_status(output_dir, current_fingerprint):
                      or os.path.exists(os.path.join(output_dir, "config.json")))
         if has_final:
             return "skip"
-        # Fingerprint pasuje ale brak finalnego modelu — resume z checkpointu
+        # Fingerprint pasuje ale brak finalnego modelu - resume z checkpointu
         return "resume"
 
-    # Dane sie zmienily — dotrenuj z ostatniego checkpointu
+    # Dane sie zmienily - dotrenuj z ostatniego checkpointu
     return "resume"
 
 
@@ -187,7 +187,7 @@ def get_qwen_datasets(task, fraction=1.0, balance=False):
             per_dataset_records[ds_name] = records
             print(f"  {f}: {len(records)} rekordow")
 
-    # Balansowanie — najwiekszy dataset cappowany do max 30% calego zbioru
+    # Balansowanie - najwiekszy dataset cappowany do max 30% calego zbioru
     # Reszta zostaje bez zmian (male datasety zachowane w calosci)
     if balance and len(per_dataset_records) > 1:
         max_pct = 0.30
@@ -209,7 +209,7 @@ def get_qwen_datasets(task, fraction=1.0, balance=False):
     for recs in per_dataset_records.values():
         train_records.extend(recs)
 
-    # Fraction — weź podzbiór danych treningowych
+    # Fraction - weź podzbiór danych treningowych
     if fraction < 1.0:
         train_records_original_len = len(train_records)
         rng = _random.Random(42)
@@ -239,7 +239,7 @@ def get_llama_datasets():
 # ---------------------------------------------------------------------------
 
 def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=False):
-    """Trening Qwen3.5-0.8B — qlora, lora, full, dora."""
+    """Trening Qwen3.5-0.8B - qlora, lora, full, dora."""
     print("=" * 60)
     print(f"Trening Qwen3.5-0.8B | task: {task} | method: {method}")
     print("=" * 60)
@@ -255,7 +255,7 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
             dir_name += "-high"
     output_dir = os.path.join(ROOT, "output", dir_name)
 
-    # Fingerprint danych — wykryj czy dane sie zmienily
+    # Fingerprint danych - wykryj czy dane sie zmienily
     datasets_map = {
         "intent": "intent", "guard": "guard", "model": "model",
         "plan": "plan", "check": "check", "toolcalling": "toolcalling",
@@ -298,14 +298,14 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
     num_added = tokenizer.add_special_tokens({"additional_special_tokens": special_tokens})
     print(f"  Special tokeny: +{num_added}")
 
-    # Multi-GPU (DeepSpeed) nie moze uzyc device_map="auto" — model ladowany na CPU,
+    # Multi-GPU (DeepSpeed) nie moze uzyc device_map="auto" - model ladowany na CPU,
     # DeepSpeed sam rozdziela na karty. Single-GPU uzywa device_map="auto".
     is_distributed = int(os.environ.get("WORLD_SIZE", "1")) > 1
     dm = None if is_distributed else "auto"
     if is_distributed:
         print(f"  Multi-GPU: device_map=None (DeepSpeed zarzadza dystrybucja)")
 
-    # Attention — flash_attention_2 > sdpa > eager (fallback)
+    # Attention - flash_attention_2 > sdpa > eager (fallback)
     try:
         import flash_attn  # noqa: F401
         attn_impl = "flash_attention_2"
@@ -324,7 +324,7 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
         load_kwargs["attn_implementation"] = attn_impl
 
     if method == "full":
-        # Full fine-tune — caly model, bez quantyzacji, bez LoRA
+        # Full fine-tune - caly model, bez quantyzacji, bez LoRA
         print("Model (full fine-tune, bf16)...")
         model = Qwen3_5ForConditionalGeneration.from_pretrained(
             QWEN_MODEL, **load_kwargs,
@@ -356,7 +356,7 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
         model.print_trainable_parameters()
 
     elif method == "dora":
-        # DoRA — Weight-Decomposed Low-Rank Adaptation
+        # DoRA - Weight-Decomposed Low-Rank Adaptation
         print("Model (bf16 + DoRA)...")
         model = Qwen3_5ForConditionalGeneration.from_pretrained(
             QWEN_MODEL, **load_kwargs,
@@ -378,7 +378,7 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
         model.print_trainable_parameters()
 
     else:
-        # QLoRA (domyslne — 4-bit quantyzacja + LoRA)
+        # QLoRA (domyslne - 4-bit quantyzacja + LoRA)
         print("Model (4-bit QLoRA)...")
         bnb_config = BitsAndBytesConfig(
             load_in_4bit=True,
@@ -431,10 +431,10 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
     is_multi_gpu = int(os.environ.get("WORLD_SIZE", "1")) > 1
     num_gpus = int(os.environ.get("WORLD_SIZE", "1"))
 
-    # Hiperparametry — model 0.8B na 1 GPU (24GB RTX 3090)
+    # Hiperparametry - model 0.8B na 1 GPU (24GB RTX 3090)
     # bf16 model (~1.6GB) + optimizer + gradienty + aktywacje
-    # QLoRA: 4-bit model (~0.5GB) — wiekszy batch
-    # LoRA/DoRA/Full: bf16 model — mniejszy batch (cross_entropy na vocab 150k zjada duzo)
+    # QLoRA: 4-bit model (~0.5GB) - wiekszy batch
+    # LoRA/DoRA/Full: bf16 model - mniejszy batch (cross_entropy na vocab 150k zjada duzo)
     if method == "full":
         lr = 5e-5
         batch = 2
@@ -498,17 +498,17 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
 
     print(f"\nZapis do {output_dir}...")
     if method == "full":
-        # Full fine-tune — zapisz caly model
+        # Full fine-tune - zapisz caly model
         model.save_pretrained(output_dir)
         print(f"  Zapisano pelny model ({method})")
     else:
-        # LoRA/QLoRA/DoRA — zapisz adapter
+        # LoRA/QLoRA/DoRA - zapisz adapter
         trainer.save_model(output_dir)
         print(f"  Zapisano adapter ({method})")
     tokenizer.save_pretrained(output_dir)
     save_fingerprint(output_dir, current_fp)
 
-    # Qwen3.5 to multimodalny Qwen3_5ForConditionalGeneration — pelny zapis
+    # Qwen3.5 to multimodalny Qwen3_5ForConditionalGeneration - pelny zapis
     # zagniezdza dekoder tekstowy pod powtorzonymi `language_model.` i dolacza
     # wieze wizyjna, czego tekstowe loadery/eksportery nie akceptuja. Dla full FT
     # splaszczamy zapis w miejscu do plaskiego tekstowego CausalLM. (Adaptery
@@ -527,7 +527,7 @@ def train_qwen(task, resume_from=None, method="qlora", fraction=1.0, balance=Fal
 # ---------------------------------------------------------------------------
 
 def train_llama():
-    """Trening Llama Prompt Guard 86M — klasyfikator BERT-like."""
+    """Trening Llama Prompt Guard 86M - klasyfikator BERT-like."""
     from transformers import TrainingArguments, Trainer, DataCollatorWithPadding
 
     print("=" * 60)
@@ -635,13 +635,13 @@ def main():
 Datasety:
   all            Jeden model ze WSZYSTKIM (domyslnie)
   orchestrator   Wszystko BEZ guard (osobny model)
-  guard          TYLKO guard — detekcja injection/jailbreak
-  intent         Intent router — routing taskow
-  model          Model router — wybor modelu LLM
-  plan           Plan — planowanie wielokrokowe
-  check          Check — walidacja wynikow
-  toolcalling    Tool calling — TOON format
-  memory         Memory — fakty, podsumowania, feedback
+  guard          TYLKO guard - detekcja injection/jailbreak
+  intent         Intent router - routing taskow
+  model          Model router - wybor modelu LLM
+  plan           Plan - planowanie wielokrokowe
+  check          Check - walidacja wynikow
+  toolcalling    Tool calling - TOON format
+  memory         Memory - fakty, podsumowania, feedback
 
 Metody treningu:
   qlora   4-bit quantyzacja + LoRA adapter (domyslna, ~8GB VRAM)

@@ -7,7 +7,7 @@
 //         4. Dispatch przez registry (dispatch::dispatch)
 //         5. Response body + envelope CBOR encode
 //         6. Klient decoduje envelope + body
-//       Nie odpala realnego TCP/WS — testuje tylko protocol layer.
+//       Nie odpala realnego TCP/WS - testuje tylko protocol layer.
 //       Pelny 3-nodowy e2e test (Task #34) wymaga spawned cluster.
 // =============================================================================
 
@@ -24,7 +24,7 @@ fn encode_request(correlation_id: u64, body: MessageBody) -> Vec<u8> {
     tentaflow_protocol::cbor::encode(&env).unwrap()
 }
 
-/// Helper: serwer-side flow — decode envelope + body, dispatch, encode response.
+/// Helper: serwer-side flow - decode envelope + body, dispatch, encode response.
 fn server_handle(request_bytes: &[u8], session: SessionAuth) -> Vec<u8> {
     let env = tentaflow_protocol::cbor::decode::<Envelope>(request_bytes).expect("decode envelope");
     assert!(matches!(env.routing, Routing::Direct));
@@ -41,7 +41,7 @@ fn server_handle(request_bytes: &[u8], session: SessionAuth) -> Vec<u8> {
         origin: tentaflow_core::dispatch::RequestOrigin::Local,
         org_context: None,
     };
-    // dispatch jest async — kazdy test buduje wlasny tokio runtime, zeby
+    // dispatch jest async - kazdy test buduje wlasny tokio runtime, zeby
     // zachowac sync `#[test]` API w tych testach pipeline.
     let (resp_body, is_error) = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -93,7 +93,7 @@ fn model_list_request_allows_anonymous() {
     let req = encode_request(1, MessageBody::ModelListRequest);
     let resp = server_handle(&req, SessionAuth::Anonymous);
     let (_env, body) = decode_response(&resp);
-    // Empty test DB — real handler zwraca empty Vec, not error.
+    // Empty test DB - real handler zwraca empty Vec, not error.
     match body {
         MessageBody::ModelListResponse { models } => assert!(models.is_empty()),
         other => panic!("expected ModelListResponse, got {:?}", other),
@@ -270,7 +270,7 @@ fn correlation_id_preserved_across_pipeline() {
 
 #[test]
 fn unknown_variant_returns_not_implemented() {
-    // MessageBody::Error nie ma handlera — dispatch zwraca NotImplemented.
+    // MessageBody::Error nie ma handlera - dispatch zwraca NotImplemented.
     let req = encode_request(
         1,
         MessageBody::Error(tentaflow_protocol::ProtocolError {

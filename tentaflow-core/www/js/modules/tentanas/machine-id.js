@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/machine-id.js — the shapes of an identifier that must never be printed as text =====
+// ===== File: modules/tentanas/machine-id.js - the shapes of an identifier that must never be printed as text =====
 //
 // The owner's rule cuts both ways: a machine identifier is never visible
 // text (a tooltip at most), and a real NAME is never hidden because it
@@ -12,11 +12,11 @@
 // So there are now two predicates, and every caller picks the one that
 // matches what it actually knows about the value:
 //
-// - `isOpaqueId` — valid EVERYWHERE, because nothing shaped like this is
+// - `isOpaqueId` - valid EVERYWHERE, because nothing shaped like this is
 //   ever a name a human chose: a UUID, a long-enough all-digit run (a ZFS
 //   device GUID is 15-20 digits; the bound here is 12 so it never mistakes
 //   a year or a small counter for one), or a 64-hex node id.
-// - `isDiskIdShape` — only valid where the value is KNOWN to name a disk
+// - `isDiskIdShape` - only valid where the value is KNOWN to name a disk
 //   (a SMART job's subject, a disk alert's subject, a ZFS pool leaf's
 //   name): the by-id / by-path prefixes `disks.rs` and `zfs.rs` build disk
 //   ids and by-id leaf basenames from, plus everything `isOpaqueId` already
@@ -26,7 +26,7 @@
 // Applying `isDiskIdShape` to a share/pool/target/dataset name would hide a
 // real name that starts with one of these prefixes; applying it there was
 // exactly last version's bug. Applying `isOpaqueId` to a disk subject is
-// fine but incomplete — it would leave `wwn-…`/`ata-…`/etc. visible as text,
+// fine but incomplete - it would leave `wwn-…`/`ata-…`/etc. visible as text,
 // which is the bug this file exists to prevent for disks. Callers:
 //
 // - `isUnresolvedLeafName` (pool-detail.js): a ZFS leaf name is only ever a
@@ -45,7 +45,7 @@
 //   `isOpaqueId`.
 //
 // Real kernel names must never match either predicate: `sdd`, `nvme0n1`,
-// `dm-0` (a LUKS/LVM device — only the `dm-name-`/`dm-uuid-` LINKS are
+// `dm-0` (a LUKS/LVM device - only the `dm-name-`/`dm-uuid-` LINKS are
 // ids), `md0`, `mmcblk0`, `vda`, `xvda`, `loop0`.
 
 const OPAQUE_ID = /^\d{12,}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{64}$/i;
@@ -53,10 +53,10 @@ const OPAQUE_ID = /^\d{12,}$|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const DISK_ID_PREFIX = /^(wwn-|sn-|dev-|eui\.|nqn\.|ata-|scsi-|nvme-|usb-|dm-name-|dm-uuid-|virtio-|mmc-|md-name-|md-uuid-|lvm-pv-uuid-|pci-)/i;
 
 /** Whether `value` is an opaque id shape (UUID, long digit-run GUID, 64-hex
- *  node id) — never a name a human chose, so this is valid everywhere. */
+ *  node id) - never a name a human chose, so this is valid everywhere. */
 export const isOpaqueId = (value) => OPAQUE_ID.test(String(value || '').trim());
 
-/** Whether `value` is a disk id shape — a by-id/by-path prefix, or anything
+/** Whether `value` is a disk id shape - a by-id/by-path prefix, or anything
  *  `isOpaqueId` already covers (a bare GUID/partition-UUID disk id). Only
  *  apply this where the value is known to name a disk: elsewhere a real
  *  name (a share, pool, target or dataset) can take the same shape. */
@@ -67,8 +67,8 @@ export const isDiskIdShape = (value) => {
 
 // ----- Ids inside a node's free text -----------------------------------------
 //
-// A node's own text — a helper's journal note, a failed step's error chain,
-// the kernel's refusal — is shown in the "Treść węzła" section and as a
+// A node's own text - a helper's journal note, a failed step's error chain,
+// the kernel's refusal - is shown in the "Treść węzła" section and as a
 // tooltip, and nothing guarantees it names things by name: a transfer path
 // carries `.tentanas-transfer-<operation uuid>-`, a by-id path a `wwn-…`, a
 // forwarded error a 64-hex node id. `scrubIds` replaces every such id in
@@ -78,7 +78,7 @@ export const isDiskIdShape = (value) => {
 // Free text is not a value, so the two predicates above are applied per
 // TOKEN, with the shapes that are unambiguous in prose:
 // - a UUID anywhere, even inside a longer token (the transfer path);
-// - a token that `isOpaqueId` calls an id, except a short all-digit run —
+// - a token that `isOpaqueId` calls an id, except a short all-digit run -
 //   in prose a 12-15 digit number is a byte count (a 2 TB disk is 13
 //   digits), so a digit run counts from 16 digits, as a ZFS GUID does;
 // - a hex run of 32 or more (a node id, a hash);
@@ -94,7 +94,7 @@ const TEXT_TOKEN = /[^\s'"`„”«»()[\]{}<>,;|=]+/g;
 // Prefixes that are an id whatever follows them.
 const TEXT_ID_ALWAYS = /^(nvme-eui\.|nvme-uuid\.|dm-uuid-|md-uuid-|lvm-pv-uuid-)/i;
 // Prefixes a name can start with too (a pool `ata-archive`, a share
-// `scsi-luns`, a pool `eui.lab`): an id only with an id body behind them —
+// `scsi-luns`, a pool `eui.lab`): an id only with an id body behind them -
 // hex for a WWN/EUI (critic wave 9a, MINOR 1), `<model>_<serial>` for a
 // by-id disk name.
 const TEXT_ID_HEX = /^(wwn-|eui\.|naa\.)(0x)?[0-9a-f]{16,}$/i;
@@ -122,10 +122,10 @@ function isTextId(token, digits) {
     || TEXT_ID_ALWAYS.test(token) || TEXT_ID_HEX.test(token) || isByIdName(token) || TEXT_ID_OWN_SERIAL.test(token);
 }
 
-/** `text` with every id replaced by `placeholder` — or by `nameOf(id)` when
+/** `text` with every id replaced by `placeholder` - or by `nameOf(id)` when
  *  that returns a name. See the section comment for what counts as an id.
  *  `guidDigits`: a plain decimal is an id only at a ZFS GUID's length, 17-20
- *  digits — for a job log, whose sizes and timestamps must stay readable
+ *  digits - for a job log, whose sizes and timestamps must stay readable
  *  (critic wave 9a, R2-BLOCKER 1); otherwise from 16 digits on. */
 export function scrubIds(text, placeholder, nameOf = () => '', { guidDigits = false } = {}) {
   const digits = guidDigits ? [17, 20] : [16, Infinity];

@@ -1,7 +1,7 @@
-// ===== File: gguf_vocab.rs — the tokenizer a GGUF carries inside itself =====
+// ===== File: gguf_vocab.rs - the tokenizer a GGUF carries inside itself =====
 //
 // A GGUF file embeds its own vocabulary, merges and template. Reading them is a
-// format question, and the answer is the same on every machine — so this lives
+// format question, and the answer is the same on every machine - so this lives
 // beside the tokenizer it feeds rather than inside one backend's engine, where
 // it spent long enough that the Metal path could not reach it.
 

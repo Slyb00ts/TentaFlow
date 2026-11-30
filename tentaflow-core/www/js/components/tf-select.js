@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tf-select.js — native select with optional full-width wrapped caption.
+// File: tf-select.js - native select with optional full-width wrapped caption.
 // Options remain on the real select; wrap-selected only mirrors the chosen text.
 // Attributes: value, disabled, name, label, prefix, dot, hint, wrap-selected.
 // Event: change with detail.value.
@@ -58,7 +58,7 @@ class TfSelect extends HTMLElement {
     this.setAttribute('value', v ?? '');
   }
 
-  // The host carries no tabindex, so focus has to reach the real <select> —
+  // The host carries no tabindex, so focus has to reach the real <select> -
   // same forwarding as tf-input, which callers already rely on.
   focus() { this._select?.focus(); }
 
@@ -68,8 +68,8 @@ class TfSelect extends HTMLElement {
   // `selected` keeps the current pick when present in the new list.
   setOptions(list, selected) {
     if (!this._select) this._build();
-    // A light-DOM <option> that has not been adopted yet — markup written by
-    // innerHTML whose mutation record has not been delivered — would be moved
+    // A light-DOM <option> that has not been adopted yet - markup written by
+    // innerHTML whose mutation record has not been delivered - would be moved
     // into the select AFTER this call and append itself to the list it was
     // meant to replace. Replacing the options replaces BOTH places.
     for (const node of Array.from(this.children)) {
@@ -91,7 +91,7 @@ class TfSelect extends HTMLElement {
   }
 
   // `innerHTML = '<option>…'` on an upgraded host destroys the built structure,
-  // while `appendChild(option)` leaves it intact — the two need different
+  // while `appendChild(option)` leaves it intact - the two need different
   // repairs, and neither may re-enter (the repair itself mutates children, but
   // leaves no top-level <option> behind, so the next callback returns early).
   _onLightMutation() {

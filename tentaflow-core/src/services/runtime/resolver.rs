@@ -6,7 +6,7 @@
 // request's surface and modality constraints. Strategy ranking happens
 // afterwards in `strategy::rank`.
 //
-// Modalities follow the **primary target** of an alias — fallbacks are
+// Modalities follow the **primary target** of an alias - fallbacks are
 // filtered per-request without changing the alias's advertised
 // signature. An audio-capable primary keeps audio input alive even when
 // every fallback is text-only; a request for audio simply lands on the
@@ -25,7 +25,7 @@ use crate::services::handles_cache::LiveHandlesCache;
 use crate::services::runtime::context::{ContextLimitError, ExecutionContext};
 use crate::services::runtime::target::ResolvedExecutionTarget;
 
-/// What the caller wants. Modalities are required-set semantics — the
+/// What the caller wants. Modalities are required-set semantics - the
 /// candidate must declare every requested modality (empty modalities on
 /// the candidate side count as "unconstrained" and pass).
 #[derive(Debug, Clone)]
@@ -36,12 +36,12 @@ pub struct ResolveRequest<'a> {
     pub required_output_modalities: &'a [OutputModality],
 }
 
-/// Outcome of `resolve` — either a non-empty ordered candidate list (the
+/// Outcome of `resolve` - either a non-empty ordered candidate list (the
 /// caller hands it to `strategy::rank` and tries them in order) or a
 /// reason why no candidate matched.
 #[derive(Debug, Clone)]
 pub struct ResolveOutcome {
-    /// Candidates in declaration order — primary first, fallbacks in
+    /// Candidates in declaration order - primary first, fallbacks in
     /// `model_aliases.fallback_targets` order. Strategy may permute later.
     pub candidates: Vec<ResolvedExecutionTarget>,
     /// Strategy declared on the alias chain root; `FirstAvailable` for
@@ -51,7 +51,7 @@ pub struct ResolveOutcome {
     /// Sterowanie `alias_fallback_total{alias}`: metryka liczy się WYŁĄCZNIE
     /// dla aliasów. Zwykły model z wieloma instancjami też ma failover między
     /// kandydatami, ale jego nazwa nie jest aliasem i nie może zaśmiecać
-    /// etykiety aliasowej (tanio — flaga z resolvera, bez zapytania DB w pętli).
+    /// etykiety aliasowej (tanio - flaga z resolvera, bez zapytania DB w pętli).
     pub requested_is_alias: bool,
 }
 
@@ -72,16 +72,16 @@ pub enum ResolveError {
     /// Kandydaci pasują capability-owo, ale każda instancja odpadła z
     /// powodu braku żywego handle'a (np. deploy w toku). Rozróżnione od
     /// `CapabilityUnsupported`, bo komunikat o surface/modality byłby tu
-    /// mylący — problem leży w braku żywej instancji, nie w możliwościach.
+    /// mylący - problem leży w braku żywej instancji, nie w możliwościach.
     #[error("model '{0}' has no live service instance")]
     NoLiveInstance(String),
     /// Every candidate that would otherwise have been emitted (a local
     /// handle or a mesh-forward target) was hosted on a node declaring a
-    /// DIFFERENT environment than the local node (ROADMAP Z12) — the alias
+    /// DIFFERENT environment than the local node (ROADMAP Z12) - the alias
     /// simply has no in-environment target right now. Distinguished from
     /// `NoLiveInstance` so the caller can emit `alias.cross_env_denied`
     /// (coordinator decision: emitted ONLY on this outcome, never per
-    /// silently-filtered candidate — see `dropped_cross_env` below).
+    /// silently-filtered candidate - see `dropped_cross_env` below).
     #[error("model '{0}' has no candidate in the local node's environment")]
     CrossEnvironmentDenied(String),
     #[error("alias chain limit hit while resolving '{requested}': {source}")]
@@ -93,14 +93,14 @@ pub enum ResolveError {
 }
 
 /// Provider lokalnego node_id. Resolver woła go per resolve żeby zawsze
-/// mieć aktualny id z mesh registry — wczesniejsza wersja capture'owala
+/// mieć aktualny id z mesh registry - wczesniejsza wersja capture'owala
 /// node_id w `Router::new`, gdy registry byl jeszcze `None` ⇒ resolver
 /// dostawal `""` i kazdy lokalny ModelInstance trafial w MeshForward
 /// (codex H2). Closure boxed jako `Send + Sync + 'static` zeby executor
 /// mogl byc trzymany w Arc i wolany z dowolnego watka.
 pub type LocalNodeIdProvider = Arc<dyn Fn() -> String + Send + Sync>;
 
-/// Stateless component — every call into `resolve` walks the supplied
+/// Stateless component - every call into `resolve` walks the supplied
 /// snapshot. Holds a clone of `LiveHandlesCache` so it can hydrate
 /// `Local` candidates without going through the executor.
 pub struct AliasResolver {
@@ -136,7 +136,7 @@ impl AliasResolver {
 /// odczytuje aktualny `local().node_id` z `ServiceManager.mesh_services_registry`.
 /// W momencie konstrukcji executor'a registry moze byc jeszcze None (Router::new
 /// jest sekwencyjny, ale `set_mesh_services_registry` woła sie dopiero w
-/// callerze) — provider obsluguje to bezpiecznie zwracajac pusty string,
+/// callerze) - provider obsluguje to bezpiecznie zwracajac pusty string,
 /// supervisor natychmiast przepisze snapshot i kolejne wywolania widza pelen id.
 pub fn local_node_id_provider_for_router(
     sm: &Arc<crate::services::runtime::quic_handle::ServiceManager>,
@@ -155,7 +155,7 @@ impl AliasResolver {
     /// Walk the catalog from `req.requested_model`, expand aliases, drop
     /// candidates whose surface/modalities don't satisfy the request, and
     /// return what's left. The context is mutated to track the alias
-    /// chain depth — the caller is expected to pass a fresh context (or
+    /// chain depth - the caller is expected to pass a fresh context (or
     /// one whose alias_stack has already accounted for the parent
     /// resolver call).
     pub fn resolve<'a>(
@@ -167,7 +167,7 @@ impl AliasResolver {
         let entry = lookup_entry(snapshot, req.requested_model)
             .ok_or_else(|| ResolveError::UnknownModel(req.requested_model.to_string()))?;
 
-        // Strategy is anchored on the root entry — alias-of-alias still
+        // Strategy is anchored on the root entry - alias-of-alias still
         // honors the root's choice; aliases without an explicit value
         // default to FirstAvailable inside `from_db`.
         let strategy = match &entry.kind {
@@ -191,7 +191,7 @@ impl AliasResolver {
 
         if candidates.is_empty() {
             // Cross-env candidates were silently filtered (no per-candidate
-            // audit noise) and NOTHING else dropped the resolution — the only
+            // audit noise) and NOTHING else dropped the resolution - the only
             // reason it failed was environment fencing. `dropped_no_live`
             // being false here means every instance that existed was
             // same-env-eligible-or-cross-env, never "same-env but no
@@ -204,7 +204,7 @@ impl AliasResolver {
                 ));
             }
             // Capabilities pasowały, ale każda instancja odpadła przez brak
-            // żywego handle'a — komunikat o surface/modality byłby mylący.
+            // żywego handle'a - komunikat o surface/modality byłby mylący.
             if dropped_no_live {
                 return Err(ResolveError::NoLiveInstance(
                     req.requested_model.to_string(),
@@ -224,12 +224,12 @@ impl AliasResolver {
         })
     }
 
-    /// Recursive walk — handles aliases (push onto ctx.alias_stack, dive
+    /// Recursive walk - handles aliases (push onto ctx.alias_stack, dive
     /// into target + fallbacks, pop) and direct entries (try to convert
     /// into a `ResolvedExecutionTarget` after capability check).
     ///
     /// Every successful `enter_alias` is paired with a `leave_alias` even
-    /// on the error path — without that an inherited `ExecutionContext`
+    /// on the error path - without that an inherited `ExecutionContext`
     /// (the case once flow nodes call into the resolver) would build up
     /// a stale stack across calls and start producing false-positive
     /// cycle errors. The closure-and-finalise pattern below makes the
@@ -281,7 +281,7 @@ impl AliasResolver {
                 // Nothing emitted for this entry. If the cross-env flag did
                 // NOT change during this call, the emptiness has nothing to
                 // do with environment fencing (e.g. a deploy-in-flight local
-                // handle gap) — flag it as the classic "no live instance".
+                // handle gap) - flag it as the classic "no live instance".
                 // If it DID change, leave `dropped_no_live` untouched so
                 // `resolve()` can still tell a purely-cross-env miss apart
                 // from a same-environment capacity gap.
@@ -307,7 +307,7 @@ impl AliasResolver {
     }
 
     /// Inner alias walk: visits the primary first, then each fallback in
-    /// declared order. A missing or broken primary is NOT fatal — an alias
+    /// declared order. A missing or broken primary is NOT fatal - an alias
     /// exists precisely so that when its primary is unreachable (its owning
     /// node offline is, functionally, a transport failure) traffic falls
     /// through to a live fallback. So the primary is tried like any other
@@ -315,7 +315,7 @@ impl AliasResolver {
     /// tried. If NOTHING resolves, the caller reports it as unresolved (404).
     /// A genuine typo in `target_model` therefore surfaces as persistent
     /// fallback usage (`alias_fallback_total`) and an empty resolution when
-    /// no fallback covers it — not a hard error that also kills the healthy
+    /// no fallback covers it - not a hard error that also kills the healthy
     /// fallback path (which used to break fallback exactly when it mattered).
     fn walk_alias_targets(
         &self,
@@ -346,7 +346,7 @@ impl AliasResolver {
                     // it reports the misconfiguration to the operator as
                     // `CapabilityUnsupported` and sends them looking at
                     // modalities instead of at the chain. A broken FALLBACK is a
-                    // different case and stays silent below — it must not tank
+                    // different case and stays silent below - it must not tank
                     // its healthy siblings.
                     if matches!(e, ResolveError::AliasLimit { .. }) {
                         return Err(e);
@@ -355,7 +355,7 @@ impl AliasResolver {
                         alias = alias_id,
                         primary = primary_target,
                         error = %e,
-                        "alias primary skipped — trying fallbacks"
+                        "alias primary skipped - trying fallbacks"
                     );
                 }
             }
@@ -363,7 +363,7 @@ impl AliasResolver {
                 tracing::trace!(
                     alias = alias_id,
                     primary = primary_target,
-                    "alias primary not in catalog (node offline?) — falling through to fallbacks"
+                    "alias primary not in catalog (node offline?) - falling through to fallbacks"
                 );
             }
         }
@@ -371,7 +371,7 @@ impl AliasResolver {
             let Some(fb_entry) = lookup_entry(snapshot, fb) else {
                 tracing::trace!(
                     fallback = fb,
-                    "alias fallback target not in catalog — skipped"
+                    "alias fallback target not in catalog - skipped"
                 );
                 continue;
             };
@@ -396,12 +396,12 @@ impl AliasResolver {
 
     /// Service models map to either a `Local` target (when we hold a live
     /// handle) or a `MeshForward` (when only a peer hosts it). Multiple
-    /// instances of the same model produce multiple candidates — strategy
+    /// instances of the same model produce multiple candidates - strategy
     /// ranking decides which one wins per request.
     ///
     /// Embedded MLX reranker (jina-reranker-v3) obsługuje `surface=Rerank`
     /// in-process przez MLXBridge, więc embedded handle rerankera JEST poprawnym
-    /// kandydatem Local{Embedded} — dispatch (rerank_forward / executor) kieruje
+    /// kandydatem Local{Embedded} - dispatch (rerank_forward / executor) kieruje
     /// go do `mlx_swift_bridge::rerank`. Mesh/HTTP/QUIC (zewnętrzny cross-encoder)
     /// bez zmian. Surface compatibility is already checked by `satisfies()` at
     /// the entry level before this is called, so no per-surface filtering here.
@@ -415,9 +415,9 @@ impl AliasResolver {
         let local_id = (self.local_node_id)();
         let local_environment = crate::sync::runtime::core_environment();
         for inst in instances {
-            // Environment fencing (ROADMAP Z12) — a candidate hosted on a
+            // Environment fencing (ROADMAP Z12) - a candidate hosted on a
             // node declaring a different environment than the local node is
-            // dropped SILENTLY here (no per-candidate audit — the
+            // dropped SILENTLY here (no per-candidate audit - the
             // coordinator decision is zero spam per request), before the
             // local/mesh-forward split below. An alias on a TEST node must
             // never resolve to a model deployed only on a PROD node.
@@ -428,7 +428,7 @@ impl AliasResolver {
             // Local-vs-remote routing turns on identity equality. An empty
             // `local_id` (mesh registry not yet populated) or an empty
             // instance `node_id` (peer announced before its identity loaded)
-            // must NEVER collapse to a Local match — `"" == ""` would route a
+            // must NEVER collapse to a Local match - `"" == ""` would route a
             // remote-owned model to a local supervisor port (127.0.0.1:5000)
             // that means nothing to us. Fail safe to MeshForward instead.
             let is_local =
@@ -441,7 +441,7 @@ impl AliasResolver {
                         handle,
                     });
                 }
-                // No local handle yet (deploy in flight) — skip silently;
+                // No local handle yet (deploy in flight) - skip silently;
                 // mesh fallback below covers the gap when a peer hosts
                 // the same model name.
             } else {
@@ -458,21 +458,21 @@ impl AliasResolver {
 /// Best-effort audit for the ONE diagnosable cross-env outcome (ROADMAP Z12,
 /// coordinator decision): resolution failed and every live-eligible
 /// candidate was cross-environment. `AliasResolver` is deliberately
-/// stateless (no `DbPool` — see its doc comment) and is reached from deep,
+/// stateless (no `DbPool` - see its doc comment) and is reached from deep,
 /// hot call stacks (chat/embeddings/flow dispatch) that would otherwise all
 /// need a `DbPool` parameter threaded through just for this. `global_pool()`
 /// is the same escape hatch `dispatch/model_conversion.rs`'s background task
 /// uses for audit writes outside a `HandlerContext`. A missing global pool
-/// (early boot / some test contexts) silently skips the audit — never a
+/// (early boot / some test contexts) silently skips the audit - never a
 /// panic on the request path.
-/// Debounce for `alias.cross_env_denied` — a hot-path resolver failure (a
+/// Debounce for `alias.cross_env_denied` - a hot-path resolver failure (a
 /// misconfigured alias, or a legitimate deploy-in-progress gap) can repeat on
 /// every request against the same model, and this function is reached from
 /// exactly those hot paths (chat/embeddings/flow dispatch). Without a
 /// dedup, a sustained failure floods the audit log identically to the
 /// `env_mismatch_warned`/`floor_anchor_warned` cases elsewhere in the sync
 /// layer (P3). One entry per (model, local environment) for the lifetime of
-/// the process — diagnosable via the FIRST occurrence, never re-silenced by
+/// the process - diagnosable via the FIRST occurrence, never re-silenced by
 /// a later environment switch (the key includes the environment).
 fn cross_env_denied_warned() -> &'static parking_lot::Mutex<std::collections::HashSet<String>> {
     static WARNED: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashSet<String>>> =
@@ -521,7 +521,7 @@ fn lookup_entry<'a>(snapshot: &'a CatalogSnapshot, id: &str) -> Option<&'a Catal
 /// - **Non-empty list** = strict set containment. A candidate that
 ///   advertises `output_modalities = [Audio]` and nothing else does
 ///   NOT serve text requests, even though Text is the implicit
-///   universal default — declaring a modality list opts the entry
+///   universal default - declaring a modality list opts the entry
 ///   into a closed world.
 fn satisfies(entry: &CatalogEntry, req: &ResolveRequest<'_>) -> bool {
     if !entry.service_surfaces.contains(&req.required_surface) {
@@ -599,7 +599,7 @@ mod tests {
     }
 
     /// Like `service_entry`, but with an explicit per-instance environment
-    /// (ROADMAP Z12) — used by the cross-environment resolver fencing tests.
+    /// (ROADMAP Z12) - used by the cross-environment resolver fencing tests.
     fn service_entry_with_environment(
         id: &str,
         node: &str,
@@ -639,7 +639,7 @@ mod tests {
                 fallback_targets: fallbacks.iter().map(|s| s.to_string()).collect(),
                 strategy,
             },
-            // Alias modalities mirror primary — set them to whatever the
+            // Alias modalities mirror primary - set them to whatever the
             // caller wants the wire to advertise (resolver does not look
             // at these; only at the underlying targets).
             service_surfaces: vec![ServiceSurface::Chat],
@@ -653,7 +653,7 @@ mod tests {
         AliasResolver::new_with_static_id(Arc::new(LiveHandlesCache::new()), local.to_string())
     }
 
-    /// Resolver z wstrzykniętym EMBEDDED handle dla `(local, service_id)` — w
+    /// Resolver z wstrzykniętym EMBEDDED handle dla `(local, service_id)` - w
     /// teście dowodzi, że embedded model (in-process, BEZ `endpoint_url`) jest
     /// żywym kandydatem, a nie odrzucany za brak endpointu (regresja, którą miał
     /// usunięty równoległy resolver A1).
@@ -703,7 +703,7 @@ mod tests {
 
     /// Alias primary = serwis na PEERZE (kandydat mesh-forward, pozycja 0),
     /// fallback = lokalny serwis EMBEDDED (pozycja 1). Resolver MUSI wystawić
-    /// oba kandydaty z embedded fallbackiem jako żywym `Local` — to jest cel
+    /// oba kandydaty z embedded fallbackiem jako żywym `Local` - to jest cel
     /// A1 serwer→telefon: gdy zdalny primary padnie przy dispatchu, executor
     /// schodzi na embedded model in-process, którego ta ścieżka NIE odrzuca za
     /// brak `endpoint_url`.
@@ -736,7 +736,7 @@ mod tests {
             .resolve(&chat_request("rag-llm"), &snap, &mut ctx)
             .expect("alias must resolve with mesh primary + embedded fallback");
 
-        // Root to faktyczny alias — metryka aliasowa wolna do liczenia.
+        // Root to faktyczny alias - metryka aliasowa wolna do liczenia.
         assert!(outcome.requested_is_alias);
         // Primary mesh-forward na pozycji 0, embedded local na pozycji 1.
         assert_eq!(outcome.candidates.len(), 2);
@@ -759,7 +759,7 @@ mod tests {
     }
 
     /// Wariant „serwer padł": w katalogu jest TYLKO embedded fallback (zdalny
-    /// primary zniknął z mesh). Embedded musi być jedynym, żywym kandydatem —
+    /// primary zniknął z mesh). Embedded musi być jedynym, żywym kandydatem -
     /// nie `NoLiveInstance`. Dowodzi, że brak `endpoint_url` ≠ niedostępność.
     #[test]
     fn embedded_only_target_is_live_not_rejected() {
@@ -802,12 +802,12 @@ mod tests {
     }
 
     /// `core_environment()` reads the process-global `sync::runtime`
-    /// singleton — shared by the WHOLE test binary, including `dispatch::
+    /// singleton - shared by the WHOLE test binary, including `dispatch::
     /// environment`'s `SetKind` tests, which intentionally flip it (ROADMAP
     /// Z12, P2-11). Without serialization + an explicit reset, this test's
     /// "local node is Prod" assumption depends on execution order relative
     /// to those tests. Mirrors `dispatch::environment::tests::
-    /// locked_env_fixture` — held for the WHOLE test body so a concurrently
+    /// locked_env_fixture` - held for the WHOLE test body so a concurrently
     /// running test in that module cannot flip the environment mid-assertion.
     fn locked_prod_environment() -> std::sync::MutexGuard<'static, ()> {
         let guard = crate::addon::fs_sandbox::test_home_lock()
@@ -834,7 +834,7 @@ mod tests {
                     .expect("mesh security"),
             );
             // Retry with backoff on a transient lock instead of failing
-            // outright — up to ~30s, matching the other Fjall-init fixtures
+            // outright - up to ~30s, matching the other Fjall-init fixtures
             // in the test binary (`dispatch/environment.rs`, `dispatch/mod.rs`).
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
             loop {
@@ -866,7 +866,7 @@ mod tests {
     /// hosted on a node declaring a DIFFERENT environment than the local
     /// node (forced to `Prod` here via `locked_prod_environment`, regardless
     /// of what other tests in the process did to the shared runtime) must
-    /// resolve to an empty candidate list — `CrossEnvironmentDenied`, never a
+    /// resolve to an empty candidate list - `CrossEnvironmentDenied`, never a
     /// `MeshForward` toward the cross-env peer.
     #[test]
     fn cross_environment_instance_never_resolves() {
@@ -892,7 +892,7 @@ mod tests {
         assert!(matches!(err, ResolveError::CrossEnvironmentDenied(_)));
     }
 
-    /// A same-environment instance resolves normally — the fence rejects
+    /// A same-environment instance resolves normally - the fence rejects
     /// only a MISMATCH, not every mesh-forward candidate.
     #[test]
     fn same_environment_instance_resolves_as_mesh_forward() {
@@ -924,7 +924,7 @@ mod tests {
 
     /// Embedded MLX reranker (jina-reranker-v3) obsługuje `Rerank` in-process,
     /// więc embedded handle JEST poprawnym kandydatem Local{Embedded} dla
-    /// `surface=Rerank` — dispatch kieruje go do `mlx_swift_bridge::rerank`.
+    /// `surface=Rerank` - dispatch kieruje go do `mlx_swift_bridge::rerank`.
     #[test]
     fn embedded_is_a_rerank_candidate() {
         let entry = service_entry_with_service_id(
@@ -996,7 +996,7 @@ mod tests {
 
     #[test]
     fn local_service_model_emits_mesh_forward_when_handle_missing() {
-        // Local node id is "local" but instance lives on "peer" — that's
+        // Local node id is "local" but instance lives on "peer" - that's
         // the canonical "remote service" case. No live handle needed.
         let entry = service_entry("m", "peer", vec![ServiceSurface::Chat], vec![], vec![]);
         let snap = snapshot(vec![entry]);
@@ -1010,7 +1010,7 @@ mod tests {
             .resolve(&chat_request("m"), &snap, &mut ctx)
             .unwrap();
         assert_eq!(outcome.candidates.len(), 1);
-        // Bezposredni model (nie alias) — `requested_is_alias` musi byc false,
+        // Bezposredni model (nie alias) - `requested_is_alias` musi byc false,
         // zeby jego failover NIE inkrementowal `alias_fallback_total`.
         assert!(!outcome.requested_is_alias);
         assert!(matches!(
@@ -1021,7 +1021,7 @@ mod tests {
 
     /// Alias's primary target is audio-capable, fallback is text-only.
     /// Audio request must drop the fallback **without** dropping the
-    /// primary — primary modalities define the alias's contract,
+    /// primary - primary modalities define the alias's contract,
     /// fallbacks are filtered per-request.
     #[test]
     fn audio_request_skips_text_only_fallback_keeps_audio_primary() {
@@ -1065,7 +1065,7 @@ mod tests {
         assert_eq!(outcome.candidates[0].requested_model(), "qwen-omni");
     }
 
-    /// Inverse case — primary is text-only, fallback is audio. Audio
+    /// Inverse case - primary is text-only, fallback is audio. Audio
     /// request drops the primary and falls through to the fallback.
     #[test]
     fn audio_request_falls_through_to_audio_fallback() {
@@ -1109,7 +1109,7 @@ mod tests {
     }
 
     /// Lokalna instancja z pasującymi capabilities, ale bez żywego
-    /// handle'a w cache (deploy w toku) — błąd musi nazwać brak żywej
+    /// handle'a w cache (deploy w toku) - błąd musi nazwać brak żywej
     /// instancji, a nie mylnie raportować niedopasowanie capabilities.
     #[test]
     fn local_instance_without_handle_returns_no_live_instance() {
@@ -1152,7 +1152,7 @@ mod tests {
         assert!(matches!(err, ResolveError::CapabilityUnsupported { .. }));
     }
 
-    /// Alias cycle — two aliases pointing at each other. Resolver must
+    /// Alias cycle - two aliases pointing at each other. Resolver must
     /// detect via the context's alias stack and bail out on the second
     /// entry, not loop until the depth limit hits.
     #[test]
@@ -1201,7 +1201,7 @@ mod tests {
         // First resolve trips the cycle.
         let _ = resolver.resolve(&chat_request("outer"), &snap, &mut ctx);
 
-        // Stack must be empty — otherwise the next resolve sees a
+        // Stack must be empty - otherwise the next resolve sees a
         // poisoned ctx.
         assert!(
             ctx.alias_stack.is_empty(),
@@ -1253,7 +1253,7 @@ mod tests {
     }
 
     /// Alias primary is offline (absent from the snapshot) but a healthy
-    /// fallback exists — resolution MUST fall through to the fallback. This
+    /// fallback exists - resolution MUST fall through to the fallback. This
     /// is the whole point of a fallback chain (OPZ RTG-02): the primary's
     /// node going offline is a transport failure, and the request has to
     /// keep working on the fallback instead of 404-ing.
@@ -1296,7 +1296,7 @@ mod tests {
         );
     }
 
-    /// Both primary and every fallback are absent — nothing resolves, so
+    /// Both primary and every fallback are absent - nothing resolves, so
     /// the caller gets an unresolved error (surfaced as 404 upstream), NOT
     /// a healthy path silently taken.
     #[test]
@@ -1324,7 +1324,7 @@ mod tests {
 
     /// One fallback alias is broken (cycle), the other points at a
     /// healthy service. The healthy fallback must still appear in the
-    /// candidate list — without the scope-guard fix the broken
+    /// candidate list - without the scope-guard fix the broken
     /// fallback's leftover alias_stack entry would tank the second
     /// fallback with a phantom cycle.
     #[test]
@@ -1380,7 +1380,7 @@ mod tests {
         assert_eq!(names.len(), 2, "expected 2 candidates, got {:?}", names);
     }
 
-    /// Alias of alias of … 9 deep — exceeds `MAX_ALIAS_DEPTH` (8).
+    /// Alias of alias of … 9 deep - exceeds `MAX_ALIAS_DEPTH` (8).
     /// 8-deep should resolve, 9 should reject before stack overflow.
     #[test]
     fn alias_chain_depth_8_passes_9_fails() {

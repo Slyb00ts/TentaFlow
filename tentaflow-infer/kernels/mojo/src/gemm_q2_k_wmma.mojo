@@ -8,7 +8,7 @@
 #
 # DLACZEGO TEN KERNEL W OGÓLE POWSTAŁ. Wszystkie ciała `gemm_*_impl` w
 # `src/gemm.mojo` wołają `mma()` z fragmentem NVIDIA `m16n8k16`. RDNA3 ma
-# fragment `16x16x16` — inny podział danych na linię — więc na AMD te kernele nie
+# fragment `16x16x16` - inny podział danych na linię - więc na AMD te kernele nie
 # kompilują się w ogóle i Q4_K schodził tam na `dot4`, zostawiając jednostkę
 # macierzową bezczynną. Pomiar: llama.cpp robił prefill Q4_K na 7900 XT 1,6x
 # szybciej od nas właśnie dlatego.
@@ -25,7 +25,7 @@
 # Wartość: `q * (d * sc) - dmin * mn`, gdzie `q` ma dwa bity.
 #
 # Szesnaście KOLEJNYCH kolumn (dokładnie bok kafla WMMA) leży zawsze w jednym
-# ciągłym odczycie 16 bajtów i ma JEDNĄ parę skal — dlatego kafel K=16 pokrywa
+# ciągłym odczycie 16 bajtów i ma JEDNĄ parę skal - dlatego kafel K=16 pokrywa
 # się tu równo z granicą skalowania i skalę wolno wmnożyć w wagi PRZED mnożeniem
 # macierzowym, zamiast rozbijać akumulację.
 
@@ -99,7 +99,7 @@ def gemm_q2_k_wmma_impl[
 
     var superblocks = n_cols // SUPERBLOCK
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -112,7 +112,7 @@ def gemm_q2_k_wmma_impl[
         fill=SIMD[DType.float32, 8](0.0)
     )
 
-    # Wagi rozpakowujemy RAZ NA BLOK do LDS — bez tego każda z WAVES_M fal wzdłuż
+    # Wagi rozpakowujemy RAZ NA BLOK do LDS - bez tego każda z WAVES_M fal wzdłuż
     # tokenów dekwantyzowałaby dokładnie te same kolumny. Kafel BN x 64 wartości
     # to 8 KiB dla BN=64.
     comptime WEIGHT_TILE = BN * CHUNK
@@ -176,7 +176,7 @@ comptime gemm_q2_k_wmma_f16_bm256 = gemm_q2_k_wmma_impl[4, 2, 4, 2]
 
 # ---------------------------------------------------------------------------
 # Wariant PRZENOŚNY: ta sama dekwantyzacja, ale mnożenie w rejestrach zamiast na
-# jednostce macierzowej. Powstał dla RDNA2 (gfx1030), która WMMA nie ma — bez
+# jednostce macierzowej. Powstał dla RDNA2 (gfx1030), która WMMA nie ma - bez
 # niego ten format nie uruchamiał się tam w ogóle.
 #
 # Układ: kafel BM x BN liczony przez BM/4 * BN/4 wątków, każdy trzyma 4x4 wyniki

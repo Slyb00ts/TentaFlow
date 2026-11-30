@@ -2,7 +2,7 @@
 // File: sdk-runtime/molecule-page-renderer.js
 // Description: Renderers for page-level molecule components: Header (0x0001),
 // PageHeader (0x0002), SectionHeader (0x0004), Toolbar (0x0005),
-// StatGroup (0x000A), Inspector (0x000C) — chunk 3.3f.
+// StatGroup (0x000A), Inspector (0x000C) - chunk 3.3f.
 //
 // Header maps onto the dashboard <tf-detail-header> component; inline
 // badges/chips/tabs render as <tf-badge>/<tf-chip>/<tf-tabs>. PageHeader,
@@ -30,7 +30,7 @@ import { SELECT_TAG } from './form-select-renderer.js';
 
 const DENSITIES = new Set(['default', 'compact', 'comfortable']);
 
-// SearchBox tag — 0x0307 per spec, no JS renderer export exists yet.
+// SearchBox tag - 0x0307 per spec, no JS renderer export exists yet.
 const SEARCHBOX_TAG = 0x0307;
 
 // SDK tone → <tf-badge tone> attribute values.
@@ -219,7 +219,7 @@ function renderFilterChips(filters, ctx) {
 }
 
 // =============================================================================
-// Header (0x0001) — 7 fields, maps onto <tf-detail-header>
+// Header (0x0001) - 7 fields, maps onto <tf-detail-header>
 // =============================================================================
 
 export const HEADER_TAG = 0x0001;
@@ -288,7 +288,7 @@ function renderHeader(component, ctx) {
 }
 
 // =============================================================================
-// PageHeader (0x0002) — 5 fields, structural page chrome (breadcrumbs and a
+// PageHeader (0x0002) - 5 fields, structural page chrome (breadcrumbs and a
 // tab strip have no place inside tf-detail-header; see class notes)
 // =============================================================================
 
@@ -356,7 +356,7 @@ function renderPageHeader(component, ctx) {
 }
 
 // =============================================================================
-// SectionHeader (0x0004) — 4 fields
+// SectionHeader (0x0004) - 4 fields
 // =============================================================================
 
 export const SECTION_HEADER_TAG = 0x0004;
@@ -418,7 +418,7 @@ function renderSectionHeader(component, ctx) {
 }
 
 // =============================================================================
-// Toolbar (0x0005) — 6 fields
+// Toolbar (0x0005) - 6 fields
 // =============================================================================
 
 export const TOOLBAR_TAG = 0x0005;
@@ -486,7 +486,7 @@ function renderToolbar(component, ctx) {
 }
 
 // =============================================================================
-// StatGroup (0x000A) — 3 fields, grid of <tf-stat-card> (children render via
+// StatGroup (0x000A) - 3 fields, grid of <tf-stat-card> (children render via
 // the registered StatCard renderer, so prop mapping lives in one place)
 // =============================================================================
 
@@ -518,7 +518,7 @@ function renderStatGroup(component, ctx) {
 }
 
 // =============================================================================
-// Inspector (0x000C) — 5 fields
+// Inspector (0x000C) - 5 fields
 // =============================================================================
 
 export const INSPECTOR_TAG = 0x000C;

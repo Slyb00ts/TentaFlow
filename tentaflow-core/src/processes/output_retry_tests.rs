@@ -1,4 +1,4 @@
-// ============ File: output_retry_tests.rs — BPMN B4.5 applying an accepted Service result again: same result, current variables, no second execution ============
+// ============ File: output_retry_tests.rs - BPMN B4.5 applying an accepted Service result again: same result, current variables, no second execution ============
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

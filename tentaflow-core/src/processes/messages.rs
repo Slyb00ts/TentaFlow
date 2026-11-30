@@ -1,4 +1,4 @@
-// ============ File: messages.rs — local durable message preparation, correlation, and bounded delivery ============
+// ============ File: messages.rs - local durable message preparation, correlation, and bounded delivery ============
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};

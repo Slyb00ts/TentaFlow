@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_q4k_gemv.mojo
-# Opis: Porownuje warianty GEMV Q4_K na ksztaltach dekodowania Mistrala 7B —
+# Opis: Porownuje warianty GEMV Q4_K na ksztaltach dekodowania Mistrala 7B -
 #       profiler pokazal tam 185 GB/s, gdy Q4_0 wyciaga 466 GB/s.
 # Przyklad: pixi run mojo run -I . bench-amd/bench_q4k_gemv.mojo
 # =============================================================================

@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Users &amp; Groups management</title>
+<title>TentaFlow - Users &amp; Groups management</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -448,11 +448,11 @@ html, body {
 <body>
 
 <div class="intro">
-  <h1>Users &amp; Groups — zarządzanie</h1>
+  <h1>Users &amp; Groups - zarządzanie</h1>
   <p class="lead">
     3 ekrany + 1 modal: (1) lista userów z filtrem/wyszukiwarką, (2) detail usera z zakładkami Profil / Grupy / Uprawnienia,
     (3) lista/detail grup z macierzą uprawnień do modeli/flowów/addonów. Defaults: każdy user widzi wszystko, admin może odebrać
-    wybranej grupie dostęp do konkretnego modelu/flowu/addonu. System ACL replikuje sprawdzony wzorzec z addon_permissions —
+    wybranej grupie dostęp do konkretnego modelu/flowu/addonu. System ACL replikuje sprawdzony wzorzec z addon_permissions -
     dodajemy generyczną tabelę <code>resource_permissions(resource_type, resource_id, subject_type, subject_id, access_level)</code>.
   </p>
 </div>
@@ -574,7 +574,7 @@ html, body {
                 </div>
               </td>
               <td><span style="color:var(--text-3);">User</span></td>
-              <td><span style="color:var(--text-3); font-size:12px;">—</span></td>
+              <td><span style="color:var(--text-3); font-size:12px;">-</span></td>
               <td><span class="chip local">Local</span></td>
               <td style="color:var(--text-3); font-size:12px;">3 mies. temu</td>
               <td><div class="row-actions"><button class="icon-btn"><svg viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button></div></td>
@@ -587,7 +587,7 @@ html, body {
 
   <!-- ======================= 2. USER DETAIL ======================= -->
   <section>
-    <div class="section-title">2. Detail użytkownika — zakładki Profil / Grupy / Uprawnienia</div>
+    <div class="section-title">2. Detail użytkownika - zakładki Profil / Grupy / Uprawnienia</div>
     <div class="screen">
       <div class="screen-head">
         <div>
@@ -657,9 +657,9 @@ html, body {
             <div class="field">
               <label>Rola</label>
               <select>
-                <option>User — czat, flowy, serwisy (consume)</option>
-                <option>Power User — User + Flow Builder, reguły, prompty</option>
-                <option>Admin — pełne zarządzanie: userzy, nody, deploye</option>
+                <option>User - czat, flowy, serwisy (consume)</option>
+                <option>Power User - User + Flow Builder, reguły, prompty</option>
+                <option>Admin - pełne zarządzanie: userzy, nody, deploye</option>
               </select>
             </div>
           </div>
@@ -667,8 +667,8 @@ html, body {
             <div class="field">
               <label>Status konta</label>
               <select>
-                <option>Aktywny — może logować się i używać aplikacji</option>
-                <option>Zablokowany — istnieje ale nie może się logować</option>
+                <option>Aktywny - może logować się i używać aplikacji</option>
+                <option>Zablokowany - istnieje ale nie może się logować</option>
               </select>
             </div>
           </div>
@@ -683,7 +683,7 @@ html, body {
 
   <!-- ======================= 3. GROUPS ======================= -->
   <section>
-    <div class="section-title">3. Grupy — macierz uprawnień do zasobów</div>
+    <div class="section-title">3. Grupy - macierz uprawnień do zasobów</div>
     <div class="screen">
       <div class="screen-head">
         <div>
@@ -721,7 +721,7 @@ html, body {
           <div class="perm-row">
             <div class="meta">
               <div class="name">qwen3.5-0.8b <span style="font-weight:400; color:var(--text-3); font-size:11px;">· LLM, llama-cpp</span></div>
-              <div class="descr">Lokalny Qwen 0.8B — preferowany dla szybkich zapytań orchestrator</div>
+              <div class="descr">Lokalny Qwen 0.8B - preferowany dla szybkich zapytań orchestrator</div>
             </div>
             <div style="font-size:10px; color:var(--text-3); text-transform:uppercase; letter-spacing:0.06em; font-weight:700;">Domyślnie</div>
             <div class="access-toggle">
@@ -745,7 +745,7 @@ html, body {
           <div class="perm-row denied">
             <div class="meta">
               <div class="name">gpt-4o</div>
-              <div class="descr">External API (OpenAI) — drogi, ograniczony do zespołu platform</div>
+              <div class="descr">External API (OpenAI) - drogi, ograniczony do zespołu platform</div>
             </div>
             <div style="font-size:10px; color:var(--danger); text-transform:uppercase; letter-spacing:0.06em; font-weight:700;">Odmówiono</div>
             <div class="access-toggle">
@@ -807,7 +807,7 @@ html, body {
           <div class="perm-row denied">
             <div class="meta">
               <div class="name">Teams Meeting Bot</div>
-              <div class="descr">Autobot na spotkania Teams — wysoki koszt VRAM</div>
+              <div class="descr">Autobot na spotkania Teams - wysoki koszt VRAM</div>
             </div>
             <div style="font-size:10px; color:var(--danger); text-transform:uppercase; letter-spacing:0.06em; font-weight:700;">Ukryty</div>
             <div class="access-toggle">
@@ -823,7 +823,7 @@ html, body {
 
   <!-- ======================= 4. CREATE USER MODAL ======================= -->
   <section>
-    <div class="section-title">4. Modal — tworzenie nowego usera</div>
+    <div class="section-title">4. Modal - tworzenie nowego usera</div>
     <div class="modal">
       <div class="modal-head">
         <div class="dot"></div>
@@ -870,7 +870,7 @@ html, body {
 
   <!-- ======================= 5. RESOURCE-SIDE (Models view) ======================= -->
   <section>
-    <div class="section-title">5. Widok z perspektywy zasobu — kto ma dostęp do modelu</div>
+    <div class="section-title">5. Widok z perspektywy zasobu - kto ma dostęp do modelu</div>
     <div class="screen">
       <div class="screen-head">
         <div>
@@ -927,7 +927,7 @@ html, body {
 
         <div style="font-size:12px; color:var(--text-3); padding: 10px 0; line-height:1.5;">
           Efekt: 1 user (Adam) ma zezwolenie, 7 userów z Developers ma odmowę, reszta (3 userów) ma dostęp defaultowy (zezwolenie).
-          <b style="color:var(--text-2);">User &gt; Grupa &gt; Default</b> — override usera wygrywa nad grupą.
+          <b style="color:var(--text-2);">User &gt; Grupa &gt; Default</b> - override usera wygrywa nad grupą.
         </div>
       </div>
     </div>
@@ -936,7 +936,7 @@ html, body {
 </div>
 
 <script>
-// Demo — access-toggle
+// Demo - access-toggle
 document.querySelectorAll('.access-toggle').forEach(group => {
   group.querySelectorAll('button').forEach(btn => {
     btn.addEventListener('click', () => {

@@ -1,4 +1,4 @@
-# ===== File: test_kv_fp8.mojo — numeric gates for the FP8-E4M3 KV cache =====
+# ===== File: test_kv_fp8.mojo - numeric gates for the FP8-E4M3 KV cache =====
 # Gate 1: kv_append_batch_fp8 stores exactly the e4m3 codes a CPU
 #         round-to-nearest-even satfinite reference produces.
 # Gate 2: attn_prefill_fp8 on an FP8 cache is BIT-EXACT (max_err 0.0) vs
@@ -11,7 +11,7 @@
 # Gate 3b: attn_decode_split_fp8 (+ f16 combine) is BIT-EXACT (max_err 0.0)
 #         vs the f16 split kernel when both read identical effective caches
 #         (fp8 cache dequantized to f16; the new token's append made
-#         lossless via e4m3-exact inputs at rope angle 0) — proving the
+#         lossless via e4m3-exact inputs at rope angle 0) - proving the
 #         in-kernel dequant + attention loop adds zero extra error.
 
 from std.gpu.host import DeviceContext
@@ -40,7 +40,7 @@ def _e4m3_ref_decode(b: Int) -> Float32:
     e = (b >> 3) & 0x0F
     man = Float32(b & 0x07)
     if (b & 0x7F) == 0x7F:
-        return sign * 448.0  # NaN code — never produced by satfinite encode
+        return sign * 448.0  # NaN code - never produced by satfinite encode
     if e == 0:
         return sign * man * (1.0 / 512.0)
     var scale: Float32 = 1.0
@@ -345,7 +345,7 @@ def main() raises:
 
     # ---- Gate 3b: lossless-append construction, full-path bit-exactness ----
     # Re-dequantize the WHOLE fp8 cache (token T's row becomes the
-    # fp8-rounded value in the f16 cache too — both kernels now see
+    # fp8-rounded value in the f16 cache too - both kernels now see
     # identical effective caches). The next token (position T+1) uses rope
     # angle 0 (positions[0] = 0 -> c=1, s=0), no q/k norm, and e4m3-exact
     # raw k/v (multiples of 0.25 within +/-1.75), so BOTH kernels append

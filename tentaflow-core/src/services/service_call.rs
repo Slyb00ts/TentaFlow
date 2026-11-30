@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/service_call.rs — pure-async service dispatch (no WASM)
+// File: services/service_call.rs - pure-async service dispatch (no WASM)
 // =============================================================================
 //
 // Extracts the QUIC dispatch path from `addon/host_functions/service.rs`
@@ -8,7 +8,7 @@
 // WASM host wrapper now just reads guest memory, checks permission, and
 // delegates here. Production semantics (rate limit, alias gate, pickup
 // token injection, alias_calls audit row, dispatch timeout) are preserved
-// — they belong to the dispatch, not the WASM ABI.
+// - they belong to the dispatch, not the WASM ABI.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,7 +36,7 @@ pub struct CallerContext {
     /// `true` skips the per-user permission resolve. Flow operators run
     /// system-side and inherit the addon's manifest permission set.
     pub is_system_call: bool,
-    /// F2 P1.b — owning organization of the call. `None` means "use the
+    /// F2 P1.b - owning organization of the call. `None` means "use the
     /// default tenant" and is recorded as `org-default` in audit rows.
     pub org_id: Option<String>,
     /// What made this call: an addon acting by itself, a scheduler job, a
@@ -75,7 +75,7 @@ pub struct ServiceCallRequest {
     pub timeout_ms: u32,
     /// When `true`, dispatch requires `service_name` to resolve to a row in
     /// `model_aliases`. The alias gate currently allows `Ok(None)` (treat as
-    /// concrete service name) — flow operators that mint calls explicitly
+    /// concrete service name) - flow operators that mint calls explicitly
     /// through an alias should set this so a revoked alias cannot fall
     /// through to a same-named live service.
     pub alias_required: bool,
@@ -109,7 +109,7 @@ pub enum ServiceCallError {
     Internal(String),
 }
 
-/// Bounded dispatch timeout — any service that legitimately needs >30 s is
+/// Bounded dispatch timeout - any service that legitimately needs >30 s is
 /// a bug, and an unbounded wait would leave the alias_calls table without
 /// any record of the call until the hang resolves (audit chain gap).
 pub const DISPATCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -250,18 +250,18 @@ pub async fn dispatch(
     // dispatch idzie przez TĘ SAMĄ ścieżkę co `/v1` i flow: `AliasResolver`
     // rozwiązuje alias na `ResolvedExecutionTarget` (embedded/local/remote-node),
     // a pętla failoveru w executorze próbuje kandydatów [target_model] +
-    // fallbacks w kolejności, schodząc na pierwszy DOSTĘPNY — w tym do modelu
+    // fallbacks w kolejności, schodząc na pierwszy DOSTĘPNY - w tym do modelu
     // EMBEDDED na telefonie (brak endpoint_url nie jest niedostępnością) i z
     // mesh-forwardem gdy właściciel modelu to inny węzeł. Bez executora (boot/
     // test DB-less) degradujemy do legacy dispatchu po nazwie aliasu poniżej.
     if let (Some(_), Some(executor)) = (&alias_row, executor) {
         let started = Instant::now();
-        // RAG E1.0 — zasiej tożsamość addona-callera (instance_id) i org z
+        // RAG E1.0 - zasiej tożsamość addona-callera (instance_id) i org z
         // `req.caller`. `service_call::dispatch` to ścieżka addon-as-model
         // (host-fn `service_request` + operatory flow_runtime), więc `addon_id`
         // jest tu zawsze instancją addona. Executor przepisze to do
         // `FlowRequestMeta` dla `ResolvedExecutionTarget::Flow`.
-        // §2.5 — addon-as-model: the caller IS the addon instance.
+        // §2.5 - addon-as-model: the caller IS the addon instance.
         let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
             None,
             req.caller.origin(),
@@ -584,7 +584,7 @@ fn permission_granted(
     let checker = match checker {
         Some(c) => c,
         // No checker available but addon declared the permission AND user_id
-        // is set — treat as not-granted (conservative). System calls without
+        // is set - treat as not-granted (conservative). System calls without
         // user_id already returned `true` above.
         None => return false,
     };
@@ -665,7 +665,7 @@ async fn dispatch_to_service(
     let quic_client = match quic_client {
         Some(c) => c,
         None => {
-            // No QUIC sidecar — direct-http engines (the standard since the
+            // No QUIC sidecar - direct-http engines (the standard since the
             // sidecar removal). Reach the service over HTTP via its BackendClient.
             if let Some(http) = service_manager.find_http_backend_for_model(service_name) {
                 return dispatch_http(&http, service_name, request_json).await;
@@ -772,14 +772,14 @@ async fn dispatch_http(
 }
 
 /// Wynik routingu aliasu przez `ModelRuntimeExecutor`. `target_model` to model,
-/// na którym dispatch realnie wylądował (primary albo fallback — telemetria
+/// na którym dispatch realnie wylądował (primary albo fallback - telemetria
 /// pozycji w `ExecutionContext.route_metadata`).
 struct AliasRouteResult {
     response_json: String,
     target_model: String,
 }
 
-/// Błąd routingu aliasu przez executor — rozdzielony, żeby `dispatch` mapowało
+/// Błąd routingu aliasu przez executor - rozdzielony, żeby `dispatch` mapowało
 /// "żaden target niedostępny" na `NotFound` (jak legacy `DispatchErr::NotFound`),
 /// a realny błąd backendu na `Internal`.
 enum AliasRouteError {
@@ -789,7 +789,7 @@ enum AliasRouteError {
 
 /// Routuje addonowy `service_request` celujący w alias przez TĘ SAMĄ ścieżkę co
 /// `/v1`/flow: `ModelRuntimeExecutor`. Najpierw próbuje powierzchni chat
-/// (`execute_chat`), a gdy resolver odrzuci ją jako capability-mismatch — alias
+/// (`execute_chat`), a gdy resolver odrzuci ją jako capability-mismatch - alias
 /// serwuje embeddingi, więc schodzi na `execute_embeddings`. Failover po
 /// kandydatach (primary + fallbacks, w tym EMBEDDED na telefonie) i metryka
 /// fallbacku dzieją się WEWNĄTRZ executora; tu tylko mapujemy payload addona
@@ -808,7 +808,7 @@ async fn route_alias_via_executor(
     use crate::services::runtime::resolver::ResolveError;
 
     // Chat: payload addona jako pojedyncza wiadomość user (lustro
-    // `dispatch_to_service`/`dispatch_http` — semantyka Completion zachowana).
+    // `dispatch_to_service`/`dispatch_http` - semantyka Completion zachowana).
     let chat_req: ChatCompletionRequest = serde_json::from_value(serde_json::json!({
         "model": alias,
         "messages": [{"role": "user", "content": payload_json}],
@@ -849,7 +849,7 @@ async fn route_alias_via_executor(
                 target_model: resp.model,
             });
         }
-        // Alias nie serwuje powierzchni chat — spróbuj embeddingów. Pozostałe
+        // Alias nie serwuje powierzchni chat - spróbuj embeddingów. Pozostałe
         // błędy resolvera (np. zła konfiguracja primary) propagujemy.
         Err(ExecutorError::Resolve(ResolveError::CapabilityUnsupported { .. })) => {}
         Err(ExecutorError::Resolve(
@@ -872,7 +872,7 @@ async fn route_alias_via_executor(
         }
     }
 
-    // Embeddings: input z pola `input` payloadu (string lub lista) — gdy brak,
+    // Embeddings: input z pola `input` payloadu (string lub lista) - gdy brak,
     // cały payload traktujemy jako pojedynczy tekst do osadzenia.
     let input = embeddings_input_from_payload(payload_json);
     let emb_req = EmbeddingRequest {
@@ -1001,7 +1001,7 @@ fn embeddings_input_from_payload(payload_json: &str) -> crate::api::openai::type
 }
 
 // =============================================================================
-// Audit helpers — write directly to DB so callers without an AddonState can
+// Audit helpers - write directly to DB so callers without an AddonState can
 // emit the same chain as the WASM host wrapper.
 // =============================================================================
 
@@ -1093,7 +1093,7 @@ fn emit_audit_inner(
             return;
         }
     };
-    // F2 P1.b — write `org_id` alongside the existing chained columns.
+    // F2 P1.b - write `org_id` alongside the existing chained columns.
     // The owning org rides on `CallerContext.org_id`; system calls / boot
     // paths that do not pin a tenant fall back to `org-default` so the
     // column stays populated for new rows.
@@ -1132,7 +1132,7 @@ struct AliasCallRoute<'a> {
 /// model_name kandydata, na ktorym dispatch wyladowal), a NIE `model` z body
 /// odpowiedzi: dla zdalnego `MeshForward` peer echo'uje alias jako `model`,
 /// wiec body niesie alias, nie realny target. Fallback na `body_model` tylko
-/// gdy metadane sa puste (dispatch padl przed wyborem targetu) — wtedy i tak
+/// gdy metadane sa puste (dispatch padl przed wyborem targetu) - wtedy i tak
 /// nie ma failoveru do zaudytowania.
 fn resolved_target_used<'a>(served_model: Option<&'a str>, body_model: &'a str) -> &'a str {
     served_model.unwrap_or(body_model)
@@ -1173,7 +1173,7 @@ fn log_alias_call(
 
     // A1 §0.4: realne wartości z rozwiązanego targetu zamiast twardych 0/NULL.
     // Bez `route` (executor niewpięty / dispatch padł przed wyborem) logujemy
-    // nazwę aliasu jako target i pozycję 0 — failover się nie odbył, więc to
+    // nazwę aliasu jako target i pozycję 0 - failover się nie odbył, więc to
     // nie jest cicha degradacja. `service_id` z lokalnego ownera targetu (gdy
     // znany); remote/embedded nie ma lokalnego id i zostaje NULL.
     let target_used = route.map(|r| r.target_used).unwrap_or(service_name);
@@ -1218,7 +1218,7 @@ mod tests {
     }
 
     /// Buduje executor z PUSTYM katalogiem (żaden model się nie rozwiązuje).
-    /// Mirror `executor::tests::dummy_executor` — używany do dowodu, że alias
+    /// Mirror `executor::tests::dummy_executor` - używany do dowodu, że alias
     /// idzie przez TĘ ścieżkę, a brak kandydata mapuje się na `no_target`.
     fn empty_executor() -> Arc<crate::services::runtime::executor::ModelRuntimeExecutor> {
         use crate::services::handles_cache::LiveHandlesCache;
@@ -1436,7 +1436,7 @@ mod tests {
     }
 
     /// Bez `route` (executor niewpięty) `log_alias_call` loguje nazwę aliasu
-    /// jako target i pozycję 0 — failover się nie odbył, brak cichej degradacji.
+    /// jako target i pozycję 0 - failover się nie odbył, brak cichej degradacji.
     #[test]
     fn log_alias_call_without_route_defaults_to_alias_name() {
         let db = make_db();
@@ -1481,18 +1481,18 @@ mod tests {
 
     /// Bug 1: zdalny (MeshForward) fallback. `served_model` z metadanych
     /// rozwiazanej sciezki niesie REALNY model targetu, a body odpowiedzi
-    /// echo'uje alias — `target_used` musi pochodzic z metadanych, nie z body.
+    /// echo'uje alias - `target_used` musi pochodzic z metadanych, nie z body.
     #[test]
     fn resolved_target_used_prefers_served_model_over_body_alias() {
         // Peer odeslal alias jako `model` (MeshForward echo), ale metadane
-        // zwycieskiego targetu znaja realny model_name — logujemy realny.
+        // zwycieskiego targetu znaja realny model_name - logujemy realny.
         assert_eq!(
             resolved_target_used(Some("tiny-emb-on-peer"), "rag-emb-alias"),
             "tiny-emb-on-peer"
         );
         // Brak metadanych (dispatch padl przed wyborem) → fallback na body.
         assert_eq!(resolved_target_used(None, "rag-emb-alias"), "rag-emb-alias");
-        // Local/Embedded: metadane i body sie zgadzaja — realny model.
+        // Local/Embedded: metadane i body sie zgadzaja - realny model.
         assert_eq!(
             resolved_target_used(Some("small-model"), "small-model"),
             "small-model"

@@ -1,21 +1,21 @@
 // =============================================================================
 // Plik: tf-window.js
-// Opis: Komponent <tf-window> — pelne okno z draggable/resizable, przyciskami
+// Opis: Komponent <tf-window> - pelne okno z draggable/resizable, przyciskami
 //       close/min/max/collapse, slotami body/footer/actions, wariantem
 //       transparent (glass). Metoda statyczna TfWindow.open(opts) tworzy
 //       okno programowo i zwraca Promise rozwiazujacy sie po finalnym
 //       zamknieciu okna.
 //
 //       Eventy:
-//         'action'        — cancelable; detail.action zawiera nazwe akcji.
+//         'action'        - cancelable; detail.action zawiera nazwe akcji.
 //                           preventDefault() anuluje domyslne zamkniecie.
-//         'close-request' — cancelable; emitowany PRZED zamknieciem.
+//         'close-request' - cancelable; emitowany PRZED zamknieciem.
 //                           preventDefault() zatrzymuje close flow.
 //
-//       Metody: win.close(force=false) — wymusza zamkniecie, z force=true
+//       Metody: win.close(force=false) - wymusza zamkniecie, z force=true
 //       pomija event close-request.
 //
-//       Event `closed` — fired once the window has left the document, however
+//       Event `closed` - fired once the window has left the document, however
 //       it went (close(), Escape, a router clearing the screen, remove()), so
 //       the code that opened it can release what it held.
 //
@@ -25,7 +25,7 @@
 //       however it closes. Tab and Shift+Tab stay inside a modal window;
 //       it takes focus when it opens and gives it back when it goes.
 //
-//       The `sheet` attribute — on a phone (<= 640px) the window docks to the
+//       The `sheet` attribute - on a phone (<= 640px) the window docks to the
 //       bottom edge as a bottom sheet instead of floating in the middle. Pure
 //       CSS (controls.css, `:host([sheet])`), so there is no JS logic here.
 //
@@ -363,7 +363,7 @@ class TfWindow extends HTMLElement {
     // Immediate placement using best-known dimensions. For axes with an
     // explicit numeric position, honour it; for centered axes compute
     // against the current layout (may still be stale if content loads
-    // async — ResizeObserver will correct it on next layout).
+    // async - ResizeObserver will correct it on next layout).
     if (!this._centerMode.x) {
       const left = parseInt(ix, 10);
       this._win.style.left = `${Number.isFinite(left) ? left : 12}px`;
@@ -384,7 +384,7 @@ class TfWindow extends HTMLElement {
     if (this._userMoved) return;
     if (this._win.classList.contains('maximized') || this._win.classList.contains('minimized')) return;
 
-    // Use offset metrics — they ignore CSS transforms, so the open-animation
+    // Use offset metrics - they ignore CSS transforms, so the open-animation
     // scale/translate does not distort centering math.
     const w = this._win.offsetWidth;
     const h = this._win.offsetHeight;
@@ -498,7 +498,7 @@ class TfWindow extends HTMLElement {
     e.stopPropagation();
     const action = btn.dataset.action;
 
-    // minimize/maximize/collapse to tylko zmiana stanu — nigdy nie zamykaja
+    // minimize/maximize/collapse to tylko zmiana stanu - nigdy nie zamykaja
     if (action === 'minimize' || action === 'maximize' || action === 'collapse') {
       this._emitAction(action, 'controls');
       const clsMap = { minimize: 'minimized', maximize: 'maximized', collapse: 'collapsed' };
@@ -659,7 +659,7 @@ class TfWindow extends HTMLElement {
 customElements.define('tf-window', TfWindow);
 
 // =============================================================================
-// Statyczny helper TfWindow.open({...}) — tworzy okno, zwraca Promise.
+// Statyczny helper TfWindow.open({...}) - tworzy okno, zwraca Promise.
 // Rozwiazuje { action, detail } po pierwszym evencie "action".
 // =============================================================================
 
@@ -761,20 +761,20 @@ TfWindow.open = function openWindow(opts = {}) {
       if (!action) return;
       lastAction = action;
 
-      // min/max/collapse — nigdy nie zamykaja
+      // min/max/collapse - nigdy nie zamykaja
       if (action === 'minimize' || action === 'maximize' || action === 'collapse') {
         return;
       }
 
       if (!closeOnAction) return;
 
-      // close i cancel — domyslne zamkniecie, chyba ze konsument wywolal preventDefault.
+      // close i cancel - domyslne zamkniecie, chyba ze konsument wywolal preventDefault.
       // Inne akcje tez zamykaja domyslnie (save, confirm, delete), ale konsument moze
       // zatrzymac przez e.preventDefault() i samodzielnie wywolac win.close(true).
       if (e.defaultPrevented) return;
 
       // 'close' z naglowka juz wyemitowal close-request przez _onControlClick -> close().
-      // W footer/actions uzytkownik klika tf-button[data-action=close] — tu musimy
+      // W footer/actions uzytkownik klika tf-button[data-action=close] - tu musimy
       // samodzielnie wywolac close (ale tylko jesli okno jeszcze zyje).
       if (win.isConnected && !win._closing) {
         win.close();
@@ -826,7 +826,7 @@ TfWindow.choose = function chooseDialog({
   }).then((result) => (choices.some(({ action }) => action === result.action) ? result.action : null));
 };
 
-// Confirm dialog helper — a choose() with a cancel and a confirm button
+// Confirm dialog helper - a choose() with a cancel and a confirm button
 TfWindow.confirm = function confirmDialog({
   title = I18n.t('common.confirm'),
   message = '',

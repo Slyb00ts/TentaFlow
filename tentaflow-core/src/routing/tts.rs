@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/tts.rs
-// Opis: Synteza mowy (TTS) — blocking `synthesize_speech`. Streaming idzie
+// Opis: Synteza mowy (TTS) - blocking `synthesize_speech`. Streaming idzie
 //       przez flow_engine `TtsDispatcher::stream_synthesize` (Etap 3c),
 //       a HTTP endpoint /v1/audio/speech/stream w api/openai/server.rs.
 // =============================================================================
@@ -10,7 +10,7 @@ use crate::routing::router::Router;
 
 use tracing::debug;
 
-/// TTS dispatch payload — bytes plus the actual container/codec the
+/// TTS dispatch payload - bytes plus the actual container/codec the
 /// backend produced. Codex R3b.4 M2: callers (HTTP handler) need the
 /// **actual** format to set `Content-Type` correctly when an embedded
 /// engine ignores the requested format and emits WAV.
@@ -22,13 +22,13 @@ pub struct TtsBytes {
 
 impl Router {
     /// Syntezuje mowe z tekstu przez FlowDispatcher. Jawny flow gdy
-    /// skonfigurowany; gdy brak — model TTS wykonywany BEZPOŚREDNIO na
+    /// skonfigurowany; gdy brak - model TTS wykonywany BEZPOŚREDNIO na
     /// executorze; backend dispatch (embedded sherpa, HTTP, QUIC, mesh) idzie
     /// przez TtsDispatcherImpl → executor.execute_tts.
     ///
     /// Parametry:
     /// - `request`: TTSRequest z OpenAI API format (model, input, voice, format, speed)
-    /// Wariant z user context — ACL gate przed wywolaniem backendu.
+    /// Wariant z user context - ACL gate przed wywolaniem backendu.
     pub async fn synthesize_speech_for_user(
         &self,
         request: &crate::api::openai::types::TTSRequest,
@@ -53,7 +53,7 @@ impl Router {
                 }
             }
         }
-        // Propaguj user dalej — Etap 2 odblokował TTS-as-flow, więc
+        // Propaguj user dalej - Etap 2 odblokował TTS-as-flow, więc
         // FlowDispatcher::acl_allow musi widzieć rzeczywistego callera, a
         // resolver/strategy w ModelRuntimeExecutor mogą gateować per-user.
         self.synthesize_speech(request, user, origin, actor).await
@@ -158,7 +158,7 @@ impl Router {
         self.log_tts_dispatch_diagnostics(&tts_model);
         Err(crate::error::CoreError::InternalError {
             message: format!(
-                "flow_dispatcher not wired for tts model '{}' — DB-less router \
+                "flow_dispatcher not wired for tts model '{}' - DB-less router \
                  nie wspiera Universal Flow Gateway",
                 tts_model
             ),
@@ -180,7 +180,7 @@ impl Router {
                 if alias.target_model.trim().is_empty() {
                     tracing::warn!(
                         alias = %tts_model,
-                        "TTS: alias exists but target_model is empty — deploy any TTS (Apple/Kokoro/Sherpa) so it auto-wires"
+                        "TTS: alias exists but target_model is empty - deploy any TTS (Apple/Kokoro/Sherpa) so it auto-wires"
                     );
                 } else {
                     tracing::warn!(
@@ -194,7 +194,7 @@ impl Router {
             Ok(None) => {
                 tracing::warn!(
                     model = %tts_model,
-                    "TTS: model is not an alias or service — check whether the TTS service is deployed"
+                    "TTS: model is not an alias or service - check whether the TTS service is deployed"
                 );
             }
             Err(e) => {

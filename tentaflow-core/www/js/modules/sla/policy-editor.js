@@ -1,4 +1,4 @@
-// ===== File: modules/sla/policy-editor.js — the "Edytuj politykę SLA" window (create and edit) =====
+// ===== File: modules/sla/policy-editor.js - the "Edytuj politykę SLA" window (create and edit) =====
 //
 // Built from the shared action window (`openFormWindow`) and its fields, like the
 // other editing windows of the dashboard. Rules the server enforces are checked

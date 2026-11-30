@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: runtime.rs
-// Opis: Modul uruchamiajacy serwisy Core w tle — Router, OpenAI API server,
+// Opis: Modul uruchamiajacy serwisy Core w tle - Router, OpenAI API server,
 //       Dashboard server, QUIC server, mesh (gossip + mDNS), inference manager,
 //       metryki. Graceful shutdown przez CancellationToken.
 // =============================================================================
@@ -25,19 +25,19 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::{error, info};
 
-/// Uchwyty do uruchomionych serwisow — potrzebne do graceful shutdown
+/// Uchwyty do uruchomionych serwisow - potrzebne do graceful shutdown
 pub struct ServiceHandles {
     /// Kanal sygnalizujacy zamkniecie
     shutdown_tx: watch::Sender<bool>,
-    /// Router — do wywolania shutdown()
+    /// Router - do wywolania shutdown()
     router: Option<Arc<Router>>,
-    /// Uchwyty mesh pipeline — MUSZA zyc, bo Drop wyrejestruje mDNS
+    /// Uchwyty mesh pipeline - MUSZA zyc, bo Drop wyrejestruje mDNS
     mesh_handles: Option<MeshPipelineHandles>,
     /// Uchwyt do zadania aktualizacji stanu UI
     state_sync_handle: Option<JoinHandle<()>>,
     /// Uchwyt do zadania przetwarzania komend UI
     cmd_handle: Option<JoinHandle<()>>,
-    /// Uchwyt do periodycznego rebuild katalogu — desktop nie ma supervisora
+    /// Uchwyt do periodycznego rebuild katalogu - desktop nie ma supervisora
     /// ktory na binary hostu zalatwialby to per-tick.
     catalog_rebuild_handle: Option<JoinHandle<()>>,
 }
@@ -63,14 +63,14 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
     })?;
     info!("Baza danych zainicjalizowana");
 
-    // Czyszczenie osieroconego settings.node_id (legacy UUID) — zastapiony
+    // Czyszczenie osieroconego settings.node_id (legacy UUID) - zastapiony
     // iroh EndpointId z MeshSecurity.public_key_hex().
     let _ = db::repository::delete_setting(&db, "node_id");
 
-    // Mesh services registry — agregator widokow `services` ze wszystkich zaufanych
+    // Mesh services registry - agregator widokow `services` ze wszystkich zaufanych
     // peerow. Pisze do niego pipeline mesh; czyta GUI/forwarding. Tworzony przed
     // routerem zeby `Router::start()` widzial pelny rejestr przy eager catalog
-    // rebuild — inaczej `/v1/models` byloby puste do pierwszej alias mutation.
+    // rebuild - inaczej `/v1/models` byloby puste do pierwszej alias mutation.
     let mesh_services_registry = Arc::new(
         tentaflow_core::services::mesh_registry::MeshServicesRegistry::new(),
     );
@@ -155,7 +155,7 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
         _ => {}
     }
 
-    // MeshSecurity — single source of truth dla tozsamosci. Ed25519 keypair
+    // MeshSecurity - single source of truth dla tozsamosci. Ed25519 keypair
     // zapisany zaszyfrowany w settings; iroh uzywa tego klucza jako EndpointId.
     // Dashboard mesh porownuje node_id po Ed25519 hex.
     let mesh_security = Arc::new(
@@ -176,7 +176,7 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
         s.set_command_sender(cmd_tx);
     }
 
-    // Store peerow mesh — wspoldzielony miedzy mDNS, QUIC, dashboard i UI sync
+    // Store peerow mesh - wspoldzielony miedzy mDNS, QUIC, dashboard i UI sync
     let mut mesh_peer_store = MeshPeerStore::new();
     // PR2: shadow registry receives every peer_store mutation so PR3 can
     // switch reads onto it without state loss.
@@ -200,7 +200,7 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
         let _writer_handle = writer.spawn();
     }
 
-    // Mesh networking — mDNS discovery + QUIC mesh (wspoldzielony pipeline z Core)
+    // Mesh networking - mDNS discovery + QUIC mesh (wspoldzielony pipeline z Core)
     // PRZED Dashboard server, zeby Dashboard mial dostep do quic_mesh
     let mesh_handles: Option<MeshPipelineHandles>;
     let mesh_enabled = config.mesh.as_ref().map_or(false, |m| m.enabled);
@@ -244,7 +244,7 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
     sync_all_to_state(&db, &state, &metrics, &mesh_peer_store);
     info!("Dane z bazy zaladowane do stanu UI");
 
-    // Unified HTTPS server (OpenAI API + Dashboard na jednym porcie) — z Core
+    // Unified HTTPS server (OpenAI API + Dashboard na jednym porcie) - z Core
     let quic_mesh_for_server = mesh_handles.as_ref().and_then(|h| h.quic_mesh.clone());
     let mesh_security_for_server = mesh_handles.as_ref().and_then(|h| h.security.clone());
     let mesh_relay_health_for_server = mesh_handles.as_ref().map(|h| h.relay_health.clone());
@@ -264,9 +264,9 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
         mesh_services_registry.clone(),
     )?;
 
-    // Inference manager — juz obslugiwany przez restore_native_services() wyzej
+    // Inference manager - juz obslugiwany przez restore_native_services() wyzej
 
-    // Periodyczny rebuild katalogu — desktop nie ma supervisora, ktory na
+    // Periodyczny rebuild katalogu - desktop nie ma supervisora, ktory na
     // binary hostu odswiezalby PublicModelCatalog po kazdym tick'u. Mesh
     // peer announces aktualizuja `mesh_services_registry`, ale bez tego
     // taska `/v1/models` i GUI patrzaly na snapshot ze startu az do
@@ -277,7 +277,7 @@ pub async fn start_services(config: NodeConfig, state: SharedAppState) -> Result
         let mut shutdown_rx = shutdown_rx.clone();
         Some(tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(5));
-            // Pierwszy tick odpala sie natychmiast — zjedz go, eager rebuild
+            // Pierwszy tick odpala sie natychmiast - zjedz go, eager rebuild
             // w router.start() juz to zrobil.
             interval.tick().await;
             loop {
@@ -364,7 +364,7 @@ pub async fn shutdown(handles: ServiceHandles) {
     // Wyslij sygnal zamkniecia do wszystkich taskow
     let _ = handles.shutdown_tx.send(true);
 
-    // Graceful shutdown mesh — zamyka QUIC endpoint i wyrejestruje mDNS
+    // Graceful shutdown mesh - zamyka QUIC endpoint i wyrejestruje mDNS
     if let Some(mesh) = handles.mesh_handles {
         mesh.shutdown().await;
     }
@@ -431,7 +431,7 @@ fn sync_all_to_state(
         .collect();
     s.metrics.active_services = s.services.len() as u64;
 
-    // Models — populated by PublicModelCatalog (work in progress); for now
+    // Models - populated by PublicModelCatalog (work in progress); for now
     // this view shows nothing until the catalog provider is wired up.
     s.models = Vec::new();
 
@@ -715,9 +715,9 @@ async fn process_ui_commands(
                         if let Err(e) = handle_ui_command(&db, &cmd) {
                             error!("Blad przetwarzania komendy UI: {}", e);
                             let mut s = state.write().unwrap_or_else(|e| e.into_inner());
-                            s.add_notification(ui_state::NotificationType::Error, format!("Blad: {}", e));
+                            s.add_notification(ui_state::NotificationType::Error, format!("Błąd: {}", e));
                         } else {
-                            // Po udanej operacji — odswierz stan
+                            // Po udanej operacji - odswierz stan
                             sync_all_to_state(&db, &state, &metrics, &mesh_peer_store);
                         }
                     }
@@ -886,7 +886,7 @@ fn handle_ui_command(db: &DbPool, cmd: &UiCommand) -> Result<()> {
                     flow_json,
                     status: "draft",
                     // Desktop UI does not yet expose the publish-as-model
-                    // toggle — flows reach the catalog through the binary
+                    // toggle - flows reach the catalog through the binary
                     // FlowCreate/Update handlers when this lands in GUI.
                     published_model_name: None,
                 },

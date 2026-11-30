@@ -1,4 +1,4 @@
-// TentaFlow Mobile — Android root project
+// TentaFlow Mobile - Android root project
 plugins {
     id("com.android.application") version "8.5.2" apply false
     id("org.jetbrains.kotlin.android") version "1.9.22" apply false

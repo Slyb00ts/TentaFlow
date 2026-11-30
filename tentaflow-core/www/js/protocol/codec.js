@@ -33,7 +33,7 @@ export const codecReady = (async () => {
 
 /**
  * Wersja schematu protokolu. Klient musi wyslac ten numer w MetaSchemaVersionCheck
- * przy handshake — mismatch z serwerem = disconnect.
+ * przy handshake - mismatch z serwerem = disconnect.
  */
 export function schemaVersion() {
   assertReady();
@@ -51,8 +51,8 @@ export function messageKind() {
 /**
  * Adresuje gotowy frame do innego wezla floty (Routing::Forward). Serwer
  * wykona request na wskazanym wezle i odpowie z tym samym correlation_id.
- * @param {Uint8Array} frame — wyjscie dowolnego `encode.*`
- * @param {string} nodeIdHex — 64-znakowy hex node id (jak w MeshNodeInfo)
+ * @param {Uint8Array} frame - wyjscie dowolnego `encode.*`
+ * @param {string} nodeIdHex - 64-znakowy hex node id (jak w MeshNodeInfo)
  */
 export function setForwardTarget(frame, nodeIdHex) {
   assertReady();
@@ -63,7 +63,7 @@ export function setForwardTarget(frame, nodeIdHex) {
 // Encode helpery (build binary frames)
 // =============================================================================
 
-/** Optional wire string: an absent value is `null`, never `''` — the core
+/** Optional wire string: an absent value is `null`, never `''` - the core
  * treats `Some("")` as a filter that matches nothing. */
 /** A list of names, or `undefined` (an Option the server reads as "not given") when it was omitted. */
 function _optionalNames(value) {
@@ -74,7 +74,7 @@ function strOrNull(v) {
   return v === undefined || v === null || v === '' ? null : String(v);
 }
 
-/** Optional wire number: an absent or unparseable value is `null`, not 0 —
+/** Optional wire number: an absent or unparseable value is `null`, not 0 -
  * a coordinate of 0 is a real place, so the two must stay distinguishable. */
 function numOrNull(v) {
   if (v === undefined || v === null || v === '') return null;
@@ -92,7 +92,7 @@ function orgRef(ref) {
   return { kind: String(ref?.kind ?? ''), id: String(ref?.id ?? '') };
 }
 
-/** Names of the fields a patch clears — the wire's way to say "set to null". */
+/** Names of the fields a patch clears - the wire's way to say "set to null". */
 function orgClear(payload) {
   const list = orgField(payload, 'clear');
   return Array.isArray(list) ? list.map(String) : [];
@@ -284,7 +284,7 @@ export const ORG_BATCH_MAX_OPS = 500;
  * (1009) on a frame over 1 MiB, so the file leaves 100 KiB for the envelope
  * and the decisions. The server states the same number as
  * `importMaxFileBytes` (structure answer) and `maxFileBytes` (report); check
- * a file BEFORE sending it — an oversized frame gets no answer, only a closed
+ * a file BEFORE sending it - an oversized frame gets no answer, only a closed
  * connection.
  */
 export const ORG_IMPORT_MAX_FILE_BYTES = 900 * 1024;
@@ -1170,7 +1170,7 @@ export const encode = {
     return processFrame(correlationId, sequence, 'InstanceGetRequest', payload);
   },
   /**
-   * ProcessPayload::InstanceTokensGetRequest — token state of one scope for the monitor overlay.
+   * ProcessPayload::InstanceTokensGetRequest - token state of one scope for the monitor overlay.
    * payload: { instanceId, scopeId?, ifRevision? }. `ifRevision` equal to the instance revision
    * answers `notModified: true` with empty collections.
    */
@@ -1178,7 +1178,7 @@ export const encode = {
     return processFrame(correlationId, sequence, 'InstanceTokensGetRequest', payload);
   },
   /**
-   * ProcessPayload::InstanceModelGetRequest — the model an instance is pinned to, for its diagram.
+   * ProcessPayload::InstanceModelGetRequest - the model an instance is pinned to, for its diagram.
    * payload: { instanceId }. Answers { version, model, structureOnly }: the definition owner gets
    * the model as published, every other reader a structural projection (ids, names, kinds, flows,
    * geometry; no expressions, scripts, mappings or settings).
@@ -1246,7 +1246,7 @@ export const encode = {
   processSimulationReleaseRequest(correlationId, payload, sequence = 1) {
     return processFrame(correlationId, sequence, 'SimulationReleaseRequest', payload);
   },
-  /** MessageBody::ModelListRequest — publiczny katalog modeli (Anonymous). */
+  /** MessageBody::ModelListRequest - publiczny katalog modeli (Anonymous). */
   modelListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeModelListRequest();
@@ -1258,7 +1258,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MetaSchemaVersionCheck — pierwszy frame po WSS upgrade. */
+  /** MessageBody::MetaSchemaVersionCheck - pierwszy frame po WSS upgrade. */
   metaSchemaVersionCheck(correlationId, clientVersion, sequence = 1) {
     assertReady();
     const body = requests.encodeMetaSchemaVersionCheck(clientVersion);
@@ -1270,7 +1270,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MetaHeartbeat — keepalive (liczy RTT na RTT). */
+  /** MessageBody::MetaHeartbeat - keepalive (liczy RTT na RTT). */
   metaHeartbeat(correlationId, sentAtEpoch, sequence = 1) {
     assertReady();
     const body = requests.encodeMetaHeartbeat(BigInt(sentAtEpoch));
@@ -1282,7 +1282,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MetaCancelStream — anulacja aktywnego streama po correlation_id. */
+  /** MessageBody::MetaCancelStream - anulacja aktywnego streama po correlation_id. */
   metaCancelStream(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeMetaCancelStream();
@@ -1452,7 +1452,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::FlowInvokeRequest — uniwersalny most do flow engine
+   * MessageBody::FlowInvokeRequest - uniwersalny most do flow engine
    * (audio-only wariant dla chat audio). `audio` to Uint8Array WAV.
    */
   flowInvokeRequest(
@@ -1627,7 +1627,7 @@ export const encode = {
    * MeshNodeProfileSetRequest { nodeId, nodeKind, operator }
    *
    * `nodeKind` omitted (or empty) and `operator` omitted both mean "leave that
-   * field alone" — the screen sends only the control the admin actually moved,
+   * field alone" - the screen sends only the control the admin actually moved,
    * so an untouched field never travels as an authority statement.
    */
   meshNodeProfileSetRequest(correlationId, { nodeId, nodeKind, operator }, sequence = 1) {
@@ -1659,7 +1659,7 @@ export const encode = {
 
   // ---- Sync baseline-adopt admin (FAZA C krok 3) ----
 
-  /** MessageBody::BaselineDonorListRequest (unit) — kandydaci na dawce. */
+  /** MessageBody::BaselineDonorListRequest (unit) - kandydaci na dawce. */
   baselineDonorListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeBaselineDonorListRequest();
@@ -1683,7 +1683,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::BaselineAdoptStatusRequest (unit) — faza + raport. */
+  /** MessageBody::BaselineAdoptStatusRequest (unit) - faza + raport. */
   baselineAdoptStatusRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeBaselineAdoptStatusRequest();
@@ -1695,7 +1695,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::BaselineAdoptClearRequest (unit) — odblokuj zawieszony stan. */
+  /** MessageBody::BaselineAdoptClearRequest (unit) - odblokuj zawieszony stan. */
   baselineAdoptClearRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeBaselineAdoptClearRequest();
@@ -1859,7 +1859,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::ClusterDeployRequest — deploy one model split across the whole
+   * MessageBody::ClusterDeployRequest - deploy one model split across the whole
    * cluster (vLLM tensor-parallel). Optional fields fall back to backend defaults.
    */
   clusterDeployRequest(correlationId, payload, sequence = 1) {
@@ -1903,7 +1903,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ClusterUpdateRequest — wszystkie pola opcjonalne. */
+  /** MessageBody::ClusterUpdateRequest - wszystkie pola opcjonalne. */
   clusterUpdateRequest(correlationId, opts, sequence = 1) {
     assertReady();
     const {
@@ -1995,7 +1995,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::CatalogListRequest — unified catalog (service models +
+   * MessageBody::CatalogListRequest - unified catalog (service models +
    * published flows + aliases) used by `/v1/models`, mesh `catalog.list`,
    * and the GUI. Pass `surfaceFilter` to narrow by service surface
    * ("chat" | "stt" | …); set `includeBlockingDiagnostics` only when an
@@ -2015,7 +2015,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelAliasListRequest — lista aliasow modeli. */
+  /** MessageBody::ModelAliasListRequest - lista aliasow modeli. */
   modelAliasListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeModelAliasListRequest();
@@ -2123,7 +2123,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelVisibilityListRequest — all models with their visibility. */
+  /** MessageBody::ModelVisibilityListRequest - all models with their visibility. */
   modelVisibilityListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeModelVisibilityListRequest();
@@ -2232,10 +2232,10 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
-  // Camera admin (F2 P7.a-bis) — ONVIF wizard
+  // Camera admin (F2 P7.a-bis) - ONVIF wizard
   // -------------------------------------------------------------------------
 
-  /** MessageBody::CameraAdminBody(DiscoverRequest) — start ONVIF WS-Discovery. */
+  /** MessageBody::CameraAdminBody(DiscoverRequest) - start ONVIF WS-Discovery. */
   cameraDiscoverRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeCameraDiscoverRequest();
@@ -2248,7 +2248,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::CameraAdminBody(AddOnvifRequest) — bind a discovered ONVIF
+   * MessageBody::CameraAdminBody(AddOnvifRequest) - bind a discovered ONVIF
    * device as a managed camera session.
    * payload: { displayName, deviceServiceUrl, username, password,
    *            profileToken?, targetFps? }
@@ -2272,7 +2272,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::CameraAdminBody(FrameUrlRequest) — live-preview tile URL.
+   * MessageBody::CameraAdminBody(FrameUrlRequest) - live-preview tile URL.
    * payload: { cameraId, ttlSecs }
    */
   cameraFrameUrlRequest(correlationId, payload, sequence = 1) {
@@ -2290,7 +2290,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::CameraAdminBody(DetectionsSubscribeRequest) — open a per-camera
+   * MessageBody::CameraAdminBody(DetectionsSubscribeRequest) - open a per-camera
    * detection overlay stream. The server replies with a long-lived stream of
    * CameraDetectionsFrame chunks (IS_STREAM_CHUNK) on the same correlation id
    * until MetaCancelStream or disconnect.
@@ -2311,7 +2311,7 @@ export const encode = {
   // Robots core app (MessageBody::RobotsBody)
   // -------------------------------------------------------------------------
 
-  /** MessageBody::RobotsBody(ListRequest) — org-scoped robot list (unit). */
+  /** MessageBody::RobotsBody(ListRequest) - org-scoped robot list (unit). */
   robotsListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeRobotsListRequest();
@@ -2324,7 +2324,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::RobotsBody(ControlRequest) — route a typed, allowlisted action
+   * MessageBody::RobotsBody(ControlRequest) - route a typed, allowlisted action
    * to a robot (local or over the mesh). `kind` is one of the closed allowlist
    * (move/stop/estop/reset_estop/recovery_stand/stand_up/stand_down/sit/hello/
    * stretch/status); vx/vy/vyaw are normalized -1..1 and only used for "move".
@@ -2355,7 +2355,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::RobotsBody(CameraShareRequest) — expose a robot's camera to
+   * MessageBody::RobotsBody(CameraShareRequest) - expose a robot's camera to
    * TentaVision (local: persists a cross-addon read grant; remote: view-only).
    * payload: { robotId, cameraId }
    */
@@ -2374,7 +2374,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::RobotsBody(GeoAnchorSetRequest) — pin/clear the robot's scene
+   * MessageBody::RobotsBody(GeoAnchorSetRequest) - pin/clear the robot's scene
    * origin in the real world. payload: { robotId, lat, lon, alt, heading } (all
    * present = set; all null/undefined = clear).
    */
@@ -2397,7 +2397,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::RobotsBody(GeoAnchorGetRequest) — read the robot's geo anchor +
+   * MessageBody::RobotsBody(GeoAnchorGetRequest) - read the robot's geo anchor +
    * live real-world position. payload: { robotId }
    */
   robotGeoAnchorGetRequest(correlationId, payload, sequence = 1) {
@@ -2518,10 +2518,10 @@ export const encode = {
   },
 
   /**
-   * MessageBody::FlowUpdateRequest — partial update flow.
+   * MessageBody::FlowUpdateRequest - partial update flow.
    * Pass `publishedModelName: "..."` to publish, `publishedModelName: null`
    * to un-publish. Omit the key (or pass `undefined`) to keep the existing
-   * value untouched — `publishSet` is auto-derived from key presence.
+   * value untouched - `publishSet` is auto-derived from key presence.
    */
   flowUpdateRequest(correlationId, payload, sequence = 1) {
     assertReady();
@@ -2623,9 +2623,9 @@ export const encode = {
   },
 
   /**
-   * MessageBody::ServiceBody(ServicePayload::ReqUpdate) — edycja serwisu
+   * MessageBody::ServiceBody(ServicePayload::ReqUpdate) - edycja serwisu
    * po deploy. Payload to JSON-encoded ServiceUpdateRequest (13 pól
-   * opcjonalnych — łatwiej tak niż 13 args wasm-bindgen).
+   * opcjonalnych - łatwiej tak niż 13 args wasm-bindgen).
    */
   serviceConfigUpdateRequest(correlationId, payload, sequence = 1) {
     assertReady();
@@ -2738,35 +2738,35 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe streaming log/progress — wywołuj przez ApiBinary.subscribe(...) */
+  /** Subscribe streaming log/progress - wywołuj przez ApiBinary.subscribe(...) */
   deploymentLogStreamRequest(correlationId, { deployId, replayTail = true }, sequence = 1) {
     assertReady();
     const body = requests.encodeDeploymentLogStreamRequest(String(deployId || ''), !!replayTail);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — otwiera tunel RFB dla sesji meeting, chunki to RFB bytes z kontenera. */
+  /** Subscribe - otwiera tunel RFB dla sesji meeting, chunki to RFB bytes z kontenera. */
   vncTunnelOpenRequest(correlationId, { sessionId }, sequence = 1) {
     assertReady();
     const body = requests.encodeVncTunnelOpenRequest(Number(sessionId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** One-shot — wysyła RFB input (keyboard/mouse) z przeglądarki do kontenera. */
+  /** One-shot - wysyła RFB input (keyboard/mouse) z przeglądarki do kontenera. */
   vncTunnelSendRequest(correlationId, { tunnelId, bytes }, sequence = 1) {
     assertReady();
     const body = requests.encodeVncTunnelSendRequest(String(tunnelId), bytes);
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** One-shot — zamyka tunel RFB i zwalnia zasoby po stronie backendu. */
+  /** One-shot - zamyka tunel RFB i zwalnia zasoby po stronie backendu. */
   vncTunnelCloseRequest(correlationId, { tunnelId }, sequence = 1) {
     assertReady();
     const body = requests.encodeVncTunnelCloseRequest(String(tunnelId));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** One-shot — capture screenshot (PNG) or DOM (HTML) from the bot's Chromium page. */
+  /** One-shot - capture screenshot (PNG) or DOM (HTML) from the bot's Chromium page. */
   browserCaptureRequest(correlationId, { sessionId, kind, fullPage = false }, sequence = 1) {
     assertReady();
     const body = requests.encodeBrowserCaptureRequest(Number(sessionId), String(kind), !!fullPage);
@@ -2831,7 +2831,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MeetingSummariesListRequest { meeting_key, limit? } — lista najnowszych podsumowan. */
+  /** MeetingSummariesListRequest { meeting_key, limit? } - lista najnowszych podsumowan. */
   meetingSummariesListRequest(correlationId, { meetingKey, limit } = {}, sequence = 1) {
     assertReady();
     const lim = limit == null ? undefined : Number(limit);
@@ -2854,7 +2854,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MeetingTranscriptExportRequest { meeting_key } — zwraca plain text w polu content. */
+  /** MeetingTranscriptExportRequest { meeting_key } - zwraca plain text w polu content. */
   meetingTranscriptExportRequest(correlationId, { meetingKey } = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeMeetingTranscriptExportRequest(String(meetingKey ?? ''));
@@ -2917,7 +2917,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::TtsPreviewRequest { text, model, voice } — podglad audio TTS */
+  /** MessageBody::TtsPreviewRequest { text, model, voice } - podglad audio TTS */
   ttsPreviewRequest(correlationId, { text, model, voice }, sequence = 1) {
     assertReady();
     const body = requests.encodeTtsPreviewRequest(text, model, voice);
@@ -2971,7 +2971,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::RerankBody(Request). Natywny rerank (Tier 1) — odpowiednik
+   * MessageBody::RerankBody(Request). Natywny rerank (Tier 1) - odpowiednik
    * REST /v1/rerank. `topN` opcjonalne (pomiń = wszystkie dokumenty).
    *
    * @param {string} correlationId
@@ -3049,7 +3049,7 @@ export const encode = {
   // Storage admin (Ustawienia → Magazyn danych)
   // -------------------------------------------------------------------------
 
-  /** MessageBody::StorageAdminBody(OverviewRequest) — unit. */
+  /** MessageBody::StorageAdminBody(OverviewRequest) - unit. */
   storageOverviewRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeStorageOverviewRequest();
@@ -3098,11 +3098,11 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
-  // Zdarzenia (Zarzadzanie -> Zdarzenia) — MessageBody::EventsBody
+  // Zdarzenia (Zarzadzanie -> Zdarzenia) - MessageBody::EventsBody
   // -------------------------------------------------------------------------
 
   /**
-   * MessageBody::EventsBody(BrowseRequest) — a page of events across runs.
+   * MessageBody::EventsBody(BrowseRequest) - a page of events across runs.
    *
    * The filter crosses into wasm as JSON in the wire's own snake_case, so the
    * `null`s below are load-bearing rather than cosmetic: `origins: null` is NO
@@ -3142,7 +3142,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::EventsBody(RunRequest { runId, afterSeq, limit }) — one run's timeline. */
+  /** MessageBody::EventsBody(RunRequest { runId, afterSeq, limit }) - one run's timeline. */
   eventsRunRequest(correlationId, { runId, afterSeq, limit } = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeEventsRunRequest(
@@ -3158,7 +3158,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::EventsBody(StepIoRequest { runId, seq }) — the content behind one step_io row. */
+  /** MessageBody::EventsBody(StepIoRequest { runId, seq }) - the content behind one step_io row. */
   eventsStepIoRequest(correlationId, { runId, seq } = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeEventsStepIoRequest(String(runId ?? ''), Number(seq ?? 0));
@@ -3171,17 +3171,17 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
-  // TF→ONNX model conversion (deploy wizard step, ROADMAP Z11) —
+  // TF→ONNX model conversion (deploy wizard step, ROADMAP Z11) -
   // MessageBody::ModelConversionBody
   // -------------------------------------------------------------------------
 
   /**
-   * MessageBody::ModelConversionBody(StartRequest) — starts an async TF→ONNX
+   * MessageBody::ModelConversionBody(StartRequest) - starts an async TF→ONNX
    * conversion for an existing `services` row (`serviceId`). `sourceFormat`
    * is 'tensorflow_savedmodel' | 'tensorflow_h5', `precision` is
    * 'fp32' | 'fp16'. `tolerance` is the max acceptable numeric drift the
    * converter's compatibility check measures against. `testInputPath` is an
-   * OPTIONAL path to a real `.npy` sample input — omitted, the conversion may
+   * OPTIONAL path to a real `.npy` sample input - omitted, the conversion may
    * still finish, but the wizard must show it as unvalidated (`validated:
    * false` on the status response), never a silent pass.
    */
@@ -3207,7 +3207,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelConversionBody(StatusRequest { serviceId }) — polls the conversion state. */
+  /** MessageBody::ModelConversionBody(StatusRequest { serviceId }) - polls the conversion state. */
   modelConversionStatusRequest(correlationId, { serviceId } = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeModelConversionStatusRequest(Number(serviceId ?? 0));
@@ -3223,7 +3223,7 @@ export const encode = {
   // Network (interfejsy hosta + konfiguracja bind/filter mesh)
   // -------------------------------------------------------------------------
 
-  /** MessageBody::NetworkBody(NetworkPayload::ReqInterfacesList) — unit. */
+  /** MessageBody::NetworkBody(NetworkPayload::ReqInterfacesList) - unit. */
   networkInterfacesListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeNetworkInterfacesListRequest();
@@ -3235,7 +3235,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::NetworkBody(NetworkPayload::ReqConfigGet) — unit. */
+  /** MessageBody::NetworkBody(NetworkPayload::ReqConfigGet) - unit. */
   networkConfigGetRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeNetworkConfigGetRequest();
@@ -3247,7 +3247,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::NetworkBody(NetworkPayload::ReqRelayStatus) — unit. */
+  /** MessageBody::NetworkBody(NetworkPayload::ReqRelayStatus) - unit. */
   networkRelayStatusRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeNetworkRelayStatusRequest();
@@ -3296,7 +3296,7 @@ export const encode = {
   },
 
   // -------------------------------------------------------------------------
-  // Multi-source profiling — ProfilingPayload w MessageBody::ProfilingBody.
+  // Multi-source profiling - ProfilingPayload w MessageBody::ProfilingBody.
   // `scope` musi byc obiektem zgodnym z ProfileScope:
   //   { sources: u32, gpuTargets: 'all'|'none'|{indices:[..]}|{byVendor:'nvidia'},
   //     cpuSamplingHz: u32, target: 'system_wide'|'own_process'|{pid:u32},
@@ -3396,7 +3396,7 @@ export const encode = {
     );
   },
 
-  /** ProfilingPayload::ValidateSudoRequest — sudo password (used once, never logged). */
+  /** ProfilingPayload::ValidateSudoRequest - sudo password (used once, never logged). */
   profilingValidateSudoRequest(correlationId, { nodeId, password }, sequence = 1) {
     assertReady();
     const body = requests.encodeProfilingValidateSudoRequest(
@@ -3411,7 +3411,7 @@ export const encode = {
     );
   },
 
-  /** ProfilingPayload::CollectorsStatusRequest — list collectors + binary paths. */
+  /** ProfilingPayload::CollectorsStatusRequest - list collectors + binary paths. */
   profilingCollectorsStatusRequest(correlationId, { nodeId }, sequence = 1) {
     assertReady();
     const body = requests.encodeProfilingCollectorsStatusRequest(String(nodeId ?? ''));
@@ -3439,7 +3439,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::SsoProviderCreateRequest — pelne dane providera. */
+  /** MessageBody::SsoProviderCreateRequest - pelne dane providera. */
   ssoProviderCreateRequest(correlationId, payload, sequence = 1) {
     assertReady();
     const body = requests.encodeSsoProviderCreateRequest(
@@ -3531,7 +3531,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonsListRequest (unit) — lista zainstalowanych addonow. */
+  /** MessageBody::AddonsListRequest (unit) - lista zainstalowanych addonow. */
   addonsListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonsListRequest();
@@ -3543,7 +3543,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonUiBody(ReqAppsList) — zunifikowana, serwerowo
+  /** MessageBody::AddonUiBody(ReqAppsList) - zunifikowana, serwerowo
    *  przefiltrowana lista aplikacji (native + WASM) dla launchera i sidebara. */
   appsListRequest(correlationId, sequence = 1) {
     assertReady();
@@ -3556,7 +3556,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstanceBody(ReqCatalogList) — lista pakietow w katalogu. */
+  /** MessageBody::AddonInstanceBody(ReqCatalogList) - lista pakietow w katalogu. */
   addonCatalogListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonCatalogListRequest();
@@ -3568,7 +3568,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstanceBody(ReqInstall) — instalacja instancji z katalogu. */
+  /** MessageBody::AddonInstanceBody(ReqInstall) - instalacja instancji z katalogu. */
   addonInstanceInstallRequest(
     correlationId,
     { packageId, version, displayName, config = [] },
@@ -3584,7 +3584,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstanceBody(ReqDuplicate) — duplikacja instancji. */
+  /** MessageBody::AddonInstanceBody(ReqDuplicate) - duplikacja instancji. */
   addonInstanceDuplicateRequest(
     correlationId,
     { sourceAddonId, newDisplayName },
@@ -3600,7 +3600,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstanceBody(ReqInstallStep) — one app step of an installed
+  /** MessageBody::AddonInstanceBody(ReqInstallStep) - one app step of an installed
    *  instance; `values` is an Array<[fieldId, value]>. */
   addonInstanceInstallStepRequest(
     correlationId,
@@ -3617,7 +3617,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstanceBody(ReqVersions) — wersje dostepne dla instancji. */
+  /** MessageBody::AddonInstanceBody(ReqVersions) - wersje dostepne dla instancji. */
   addonInstanceVersionsRequest(correlationId, { addonId }, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonInstanceVersionsRequest(addonId);
@@ -3629,7 +3629,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstanceBody(ReqUpdate) — hot-update instancji do wersji. */
+  /** MessageBody::AddonInstanceBody(ReqUpdate) - hot-update instancji do wersji. */
   addonInstanceUpdateRequest(correlationId, { addonId, targetVersion }, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonInstanceUpdateRequest(addonId, targetVersion);
@@ -3641,7 +3641,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonStorageBody(StatsRequest) — statystyki storage addona. */
+  /** MessageBody::AddonStorageBody(StatsRequest) - statystyki storage addona. */
   addonStorageStatsRequest(correlationId, { addonId }, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonStorageStatsRequest(addonId);
@@ -3653,7 +3653,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonVectorBody(GetConfigRequest) — config vector backendu. */
+  /** MessageBody::AddonVectorBody(GetConfigRequest) - config vector backendu. */
   addonVectorGetConfigRequest(correlationId, { addonId }, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonVectorGetConfigRequest(addonId);
@@ -3665,7 +3665,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonVectorBody(SetConfigRequest) — zapis config vector backendu. */
+  /** MessageBody::AddonVectorBody(SetConfigRequest) - zapis config vector backendu. */
   addonVectorSetConfigRequest(
     correlationId,
     {
@@ -3702,7 +3702,7 @@ export const encode = {
   },
 
 
-  /** MessageBody::UsersListRequest (unit, Admin) — lista uzytkownikow. */
+  /** MessageBody::UsersListRequest (unit, Admin) - lista uzytkownikow. */
   usersListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeUsersListRequest();
@@ -3715,7 +3715,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AuditLogListRequest — Admin. Lista logow audytowych z
+   * MessageBody::AuditLogListRequest - Admin. Lista logow audytowych z
    * filtrami + paginacja. Wszystkie pola filter sa optional.
    * payload: { userId?, addonId?, action?, fromDate?, toDate?, search?, offset?, limit? }
    */
@@ -3810,7 +3810,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::TokenUsageBody(UsageSummaryRequest) — agregat zuzycia tokenow. */
+  /** MessageBody::TokenUsageBody(UsageSummaryRequest) - agregat zuzycia tokenow. */
   tokenUsageSummaryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTokenUsageSummaryRequest(
@@ -3826,7 +3826,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::TokenUsageBody(ListQuotasRequest) — lista limitow org. */
+  /** MessageBody::TokenUsageBody(ListQuotasRequest) - lista limitow org. */
   tokenListQuotasRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeTokenListQuotasRequest();
@@ -3838,7 +3838,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::TokenUsageBody(UpsertQuotaRequest) — utworz/aktualizuj limit. */
+  /** MessageBody::TokenUsageBody(UpsertQuotaRequest) - utworz/aktualizuj limit. */
   tokenUpsertQuotaRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const quota = payload.quota ?? payload;
@@ -3859,7 +3859,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::TokenUsageBody(DeleteQuotaRequest) — usun limit po id. */
+  /** MessageBody::TokenUsageBody(DeleteQuotaRequest) - usun limit po id. */
   tokenDeleteQuotaRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTokenDeleteQuotaRequest(String(payload.id ?? ''));
@@ -3871,7 +3871,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::TokenUsageBody(CoordinatorStatusRequest) — status koordynatora. */
+  /** MessageBody::TokenUsageBody(CoordinatorStatusRequest) - status koordynatora. */
   tokenCoordinatorStatusRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeTokenCoordinatorStatusRequest();
@@ -3883,7 +3883,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelMetricsBody(SummaryRequest) — mesh-wide rollup agregacji. */
+  /** MessageBody::ModelMetricsBody(SummaryRequest) - mesh-wide rollup agregacji. */
   modelMetricsSummaryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const nz = (v) => {
@@ -3911,7 +3911,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelMetricsBody(NodeServiceRequest) — przekrój węzeł×serwis. */
+  /** MessageBody::ModelMetricsBody(NodeServiceRequest) - przekrój węzeł×serwis. */
   modelMetricsNodeServiceRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeModelMetricsNodeServiceRequest(
@@ -3926,7 +3926,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelMetricsBody(PricingGet) — odczyt cennika per-model. */
+  /** MessageBody::ModelMetricsBody(PricingGet) - odczyt cennika per-model. */
   modelMetricsPricingGet(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeModelMetricsPricingGet();
@@ -3938,7 +3938,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ModelMetricsBody(PricingSet) — zapis cennika jednego modelu. */
+  /** MessageBody::ModelMetricsBody(PricingSet) - zapis cennika jednego modelu. */
   modelMetricsPricingSet(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeModelMetricsPricingSet(
@@ -3957,14 +3957,14 @@ export const encode = {
     );
   },
 
-  /** MessageBody::BenchmarkBody(ListRequest) — Benchmark Studio overview. */
+  /** MessageBody::BenchmarkBody(ListRequest) - Benchmark Studio overview. */
   benchmarkListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeBenchmarkListRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::BenchmarkBody(GetRequest) — full definition for the editor. payload: { id }. */
+  /** MessageBody::BenchmarkBody(GetRequest) - full definition for the editor. payload: { id }. */
   benchmarkGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBenchmarkGetRequest(String(payload.id ?? ''));
@@ -3992,7 +3992,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::BenchmarkBody(StartRunRequest) — non-blocking, returns runId. payload: { benchmarkId }. */
+  /** MessageBody::BenchmarkBody(StartRunRequest) - non-blocking, returns runId. payload: { benchmarkId }. */
   benchmarkStartRunRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBenchmarkStartRunRequest(String(payload.benchmarkId ?? payload.benchmark_id ?? ''));
@@ -4013,14 +4013,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::BenchmarkBody(ListRunsRequest) — run history for one benchmark. payload: { benchmarkId }. */
+  /** MessageBody::BenchmarkBody(ListRunsRequest) - run history for one benchmark. payload: { benchmarkId }. */
   benchmarkListRunsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBenchmarkListRunsRequest(String(payload.benchmarkId ?? payload.benchmark_id ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::BenchmarkBody(RecentRunsRequest) — newest runs across all benchmarks. */
+  /** MessageBody::BenchmarkBody(RecentRunsRequest) - newest runs across all benchmarks. */
   benchmarkRecentRunsRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeBenchmarkRecentRunsRequest();
@@ -4034,7 +4034,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — live run progress. payload: { runId }. Chunks = BenchmarkRunStreamChunk. */
+  /** Subscribe - live run progress. payload: { runId }. Chunks = BenchmarkRunStreamChunk. */
   benchmarkRunStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBenchmarkRunStreamRequest(String(payload.runId ?? payload.run_id ?? ''));
@@ -4042,13 +4042,13 @@ export const encode = {
   },
 
   // ===========================================================================
-  // TentaBus (SUM/tentabus/PLAN.md §6.2) — MessageBody::BusBody(BusEnvelope)
+  // TentaBus (SUM/tentabus/PLAN.md §6.2) - MessageBody::BusBody(BusEnvelope)
   //
   // W7 (SUM/tentabus/PLAN-APP-PLATFORM.md §3.1/§9i) wrapped every
   // `BusPayload` in a `BusEnvelope { instance_id, payload }` and every
   // `encodeBus*Request` wasm export below gained a LEADING `instance_id:
   // String` parameter. `payload.instanceId` is REQUIRED on every request in
-  // this section — there is no "current instance" default once instances
+  // this section - there is no "current instance" default once instances
   // exist (see `BusEnvelope`'s own doc, `tentaflow-protocol/src/bus.rs`), so
   // a caller that forgets it fails loudly here instead of the server
   // guessing which bus the request meant.
@@ -4056,7 +4056,7 @@ export const encode = {
 
   /**
    * Reads and validates `payload.instanceId` (a `BusInstanceId`, e.g.
-   * `tentabus-1a2b3c4d`) — shared by every `busXxxRequest` below.
+   * `tentabus-1a2b3c4d`) - shared by every `busXxxRequest` below.
    */
   _busInstanceId(payload) {
     const id = payload?.instanceId ?? payload?.instance_id;
@@ -4067,10 +4067,10 @@ export const encode = {
   },
 
   /**
-   * BusPayload::TopicListRequest — topic list with KPI-ready summaries (M01).
+   * BusPayload::TopicListRequest - topic list with KPI-ready summaries (M01).
    * Response rows (`BusTopicSummaryWire`, decoded by `_wasm.decodeEnvelope`)
    * carry `durability`/`durabilityClass`/`durabilityExplicit` since v148
-   * (`SUM/tentabus/KRYTYK-M1-R5.md` R5-1) — see `busTopicUpdateRequest`'s
+   * (`SUM/tentabus/KRYTYK-M1-R5.md` R5-1) - see `busTopicUpdateRequest`'s
    * doc for what each means; previously M01 had no durability information
    * per row at all. payload: { instanceId }.
    */
@@ -4112,7 +4112,7 @@ export const encode = {
    * normalization as `busTopicCreateRequest` above.
    *
    * v148 durability update semantics (`SUM/tentabus/KRYTYK-M1-R5.md`
-   * R5-1/R5-2/R5-7 — owner decision B follow-up):
+   * R5-1/R5-2/R5-7 - owner decision B follow-up):
    *   - `options.durability` set to a CONCRETE policy string ('os' |
    *     'fsync_batch' | 'fsync_batch_full' | 'fsync_interval:<ms>') is an
    *     EXPLICIT override: it wins outright and the topic's
@@ -4120,7 +4120,7 @@ export const encode = {
    *   - `options.durability_class` set ('standard' | 'critical') with NO
    *     `options.durability` in the SAME call switches the topic back to
    *     class-derived policy: the server resolves that class against the
-   *     topic's own node environment and REPLACES the current policy —
+   *     topic's own node environment and REPLACES the current policy -
    *     this is what actually fixes the "Critical -> Standard downgrade
    *     silently no-ops" bug (R5-2): sending only `durability_class` is
    *     the correct, sufficient way to change class, the advanced
@@ -4138,9 +4138,9 @@ export const encode = {
    * Response `BusTopicConfigWire`/`BusTopicSummaryWire` fields (decoded by
    * `_wasm.decodeEnvelope`, not built in this file): `durability` (resolved
    * policy string), `durabilityClass` (`durability_class`, 'standard' |
-   * 'critical' — stored class if one is persisted, else derived from
+   * 'critical' - stored class if one is persisted, else derived from
    * `durability`'s policy family), `durabilityExplicit`
-   * (`durability_explicit`, boolean — `true` iff no class is currently
+   * (`durability_explicit`, boolean - `true` iff no class is currently
    * stored, i.e. `durability` is a genuine explicit override; this is the
    * only reliable way to tell "class-derived" apart from "explicit
    * override" for a "(polityka jawna)"-style UI label, `durabilityClass`
@@ -4163,21 +4163,21 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::TopicDetailRequest — config + partitions + group lag summary (M03). payload: { instanceId, name }. */
+  /** BusPayload::TopicDetailRequest - config + partitions + group lag summary (M03). payload: { instanceId, name }. */
   busTopicDetailRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBusTopicDetailRequest(encode._busInstanceId(payload), String(payload.name ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::GroupListRequest — consumer groups list (M04). payload: { instanceId }. */
+  /** BusPayload::GroupListRequest - consumer groups list (M04). payload: { instanceId }. */
   busGroupListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBusGroupListRequest(encode._busInstanceId(payload));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::GroupDetailRequest — per-partition committed/lag (M04). payload: { instanceId, group, topic }. */
+  /** BusPayload::GroupDetailRequest - per-partition committed/lag (M04). payload: { instanceId, group, topic }. */
   busGroupDetailRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBusGroupDetailRequest(encode._busInstanceId(payload), String(payload.group ?? ''), String(payload.topic ?? ''));
@@ -4202,7 +4202,7 @@ export const encode = {
    * BusPayload::OffsetResetRequest (#[policy(Admin)], audited `bus.offset.reset`).
    * payload: { group, topic, partition, mode: 'earliest'|'latest'|'explicit'|'timestamp',
    * offset?, tsMs? }. `tsMs` is required (and only used) for mode 'timestamp' (follow-up
-   * toru P task 4 — resolves to the first offset whose record timestamp is >= tsMs).
+   * toru P task 4 - resolves to the first offset whose record timestamp is >= tsMs).
    */
   busOffsetResetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4223,7 +4223,7 @@ export const encode = {
   /**
    * BusPayload::OffsetForTimestampRequest (bus.read + Consume on the topic, read-only):
    * the first offset of `partition` whose record timestamp is >= tsMs (the high watermark
-   * when none) — lets the reset dialog state how many messages a "from a chosen time"
+   * when none) - lets the reset dialog state how many messages a "from a chosen time"
    * move would re-read or skip before the admin confirms. payload: { instanceId, topic,
    * partition, tsMs }. Answers BusOffsetForTimestampResponse { offset }.
    */
@@ -4239,13 +4239,13 @@ export const encode = {
   },
 
   /**
-   * BusPayload::MessagesBrowseRequest (M08 — audited `bus.messages.browse`, <=100
+   * BusPayload::MessagesBrowseRequest (M08 - audited `bus.messages.browse`, <=100
    * records / <=1 MiB, redacted preview, never a real consumer; uses `BusService::peek`,
-   * follow-up toru P task 1 — no ephemeral consumer group/`bus_groups` row anymore).
+   * follow-up toru P task 1 - no ephemeral consumer group/`bus_groups` row anymore).
    * payload: { topic, fromOffset?, fromOffsets?: [{ partition, offset }], limit, partition?, correlationId? }.
    * `fromOffsets` (per-partition) wins over the legacy scalar `fromOffset` when non-empty.
    * `correlationId` (TB-02) keeps only the records stamped with that id: a bounded scan, so a page
-   * can be short or empty before the partition ends — each partition's `nextOffset` in the response
+   * can be short or empty before the partition ends - each partition's `nextOffset` in the response
    * says how far it got.
    * `partition` (R3-2 follow-up, `KRYTYK-M1-R3.md`): number = server-side filter restricting
    * the peek to that single partition; `null`/`undefined`/absent = every partition (unchanged).
@@ -4271,7 +4271,7 @@ export const encode = {
    * BusPayload::DlqListRequest (M05; uses `BusService::peek`, follow-up toru P task 1).
    * payload: { sourceTopic, fromOffset?, fromOffsets?: [{ partition, offset }], limit, partition?,
    * newestFirst? }.
-   * `partition`: see `busMessagesBrowseRequest`'s doc — same semantics, applied to the
+   * `partition`: see `busMessagesBrowseRequest`'s doc - same semantics, applied to the
    * derived `__dlq.<sourceTopic>` topic. `newestFirst: true` pages backwards from the newest
    * record: each `fromOffsets` entry is then an EXCLUSIVE upper bound and each partition's
    * `nextOffset` in the response is the bound of the next, older page.
@@ -4356,9 +4356,9 @@ export const encode = {
   },
 
   /**
-   * BusPayload::StatsSnapshotRequest — polling snapshot (M01/M06 KPI strip). NOT a live
+   * BusPayload::StatsSnapshotRequest - polling snapshot (M01/M06 KPI strip). NOT a live
    * push subscription: PLAN §6.2's `StatsSubscribe`/`StatsEvent` push path was not wired
-   * for M1 (see `dispatch/bus.rs`'s doc) — the UI must poll this on its own interval.
+   * for M1 (see `dispatch/bus.rs`'s doc) - the UI must poll this on its own interval.
    */
   busStatsSnapshotRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4367,8 +4367,8 @@ export const encode = {
   },
 
   /**
-   * BusPayload::LagHistoryRequest — persisted per-minute lag / DLQ-depth history of this
-   * node (24 h). payload: { instanceId, topic?, group?, sinceMs? } — every filter optional.
+   * BusPayload::LagHistoryRequest - persisted per-minute lag / DLQ-depth history of this
+   * node (24 h). payload: { instanceId, topic?, group?, sinceMs? } - every filter optional.
    */
   busLagHistoryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4390,7 +4390,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::QuotaSetRequest (Admin, per org — full replace, no partial merge; see
+   * BusPayload::QuotaSetRequest (Admin, per org - full replace, no partial merge; see
    * `dispatch/bus.rs`'s doc for why). payload: { maxTopics, maxPartitions, maxBytesTotal,
    * produceMsgsPerSec, produceBytesPerSec, maxGroups? }. `maxGroups` omitted/null leaves
    * the org's group ceiling unchanged (follow-up toru P task 6/7).
@@ -4411,7 +4411,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::CapabilitiesRequest (follow-up toru P task 5) — one round trip on module
+   * BusPayload::CapabilitiesRequest (follow-up toru P task 5) - one round trip on module
    * mount for { canRead, canWrite, canAdmin, isSiteAdmin }, computed server-side with the
    * same PermissionMatrix/BusAuthorizer the mutating handlers already enforce.
    */
@@ -4422,7 +4422,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::ReplicaListRequest (M06 "Partycje i repliki" — node cards, role matrix,
+   * BusPayload::ReplicaListRequest (M06 "Partycje i repliki" - node cards, role matrix,
    * failover history; PLAN-M2 §1f). payload: { topic? }. `topic` omitted/null lists every
    * topic in the caller's org; a topic name narrows the per-partition role matrix (and,
    * with no `ReplicationCoordinator` installed on a single node, the node card's role
@@ -4438,7 +4438,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::LeaderTransferRequest (Admin — M03/M06 "Przenieś lidera"). payload:
+   * BusPayload::LeaderTransferRequest (Admin - M03/M06 "Przenieś lidera"). payload:
    * { topic, partition, targetNodeId }.
    */
   busLeaderTransferRequest(correlationId, payload = {}, sequence = 1) {
@@ -4453,7 +4453,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::LeaderBalancePlanRequest (Admin — "Rozłóż prowadzenie", the preview). payload:
+   * BusPayload::LeaderBalancePlanRequest (Admin - "Rozłóż prowadzenie", the preview). payload:
    * { instanceId, topic? }. `topic` omitted plans the whole organisation.
    */
   busLeaderBalancePlanRequest(correlationId, payload = {}, sequence = 1) {
@@ -4467,7 +4467,7 @@ export const encode = {
 
   /**
    * BusPayload::LeaderBalanceApplyRequest (Admin). payload: { instanceId, moves: [{ topic,
-   * partitions, fromNodeId, toNodeId, returnsToPreferred }] } — the moves of a plan answer, as shown.
+   * partitions, fromNodeId, toNodeId, returnsToPreferred }] } - the moves of a plan answer, as shown.
    */
   busLeaderBalanceApplyRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4475,9 +4475,9 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  // ----- Field policies (SUM/tentabus/POLITYKI-POL.md — F0; JS-codec) -----
+  // ----- Field policies (SUM/tentabus/POLITYKI-POL.md - F0; JS-codec) -----
 
-  /** BusPayload::FieldPolicyListRequest — every field policy configured on `topic`. payload: { instanceId, topic }. */
+  /** BusPayload::FieldPolicyListRequest - every field policy configured on `topic`. payload: { instanceId, topic }. */
   busFieldPolicyListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBusFieldPolicyListRequest(encode._busInstanceId(payload), String(payload.topic ?? ''));
@@ -4530,11 +4530,11 @@ export const encode = {
   },
 
   /**
-   * BusPayload::SubjectDirectoryRequest (admin tier) — users, groups or addons of the
+   * BusPayload::SubjectDirectoryRequest (admin tier) - users, groups or addons of the
    * caller's organization to name in a topic's access list or data-hiding rules.
    * payload: { instanceId, kind: 'user'|'group'|'addon', query? }. Answers
    * BusSubjectDirectoryResponse { entries: [{ subjectType, subjectId, label, memberCount }],
-   * truncated } — at most 50 entries, ordered by label.
+   * truncated } - at most 50 entries, ordered by label.
    */
   busSubjectDirectoryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -4547,7 +4547,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::FieldPolicyPreviewRequest (admin tier + admin on the topic) — the record at
+   * BusPayload::FieldPolicyPreviewRequest (admin tier + admin on the topic) - the record at
    * (topic, partition, offset) as the subject would read it, never more than the caller
    * may read. payload: { instanceId, topic, partition, offset, subjectType:
    * 'user'|'group'|'addon'|'any', subjectId ('*' for 'any') }. Answers
@@ -4568,10 +4568,10 @@ export const encode = {
   },
 
   /**
-   * BusPayload::FieldHashKeyInfoRequest (admin tier: bus.admin + organization Admin) — the
+   * BusPayload::FieldHashKeyInfoRequest (admin tier: bus.admin + organization Admin) - the
    * organization's key of hashed fields, without the key. payload: { instanceId }. Answers
    * BusFieldHashKeyInfoResponse { key: { exists, keyVersion, createdAtMs, rotatedAtMs,
-   * hashingRules, hashingTopics, hashingInstances } } — the counters are what THIS node
+   * hashingRules, hashingTopics, hashingInstances } } - the counters are what THIS node
    * knows; instances hosted on other nodes of the mesh are not counted.
    */
   busFieldHashKeyInfoRequest(correlationId, payload = {}, sequence = 1) {
@@ -4582,9 +4582,9 @@ export const encode = {
 
   /**
    * BusPayload::FieldHashKeyRotateRequest (admin tier: bus.admin + organization Admin; audit
-   * bus.field_policy.hash_key.rotate) — replaces the organization's hash key: every hash made
+   * bus.field_policy.hash_key.rotate) - replaces the organization's hash key: every hash made
    * before stops matching, in EVERY instance of the organization. payload: { instanceId,
-   * expectedKeyVersion } — the `keyVersion` the confirmation window showed; another version
+   * expectedKeyVersion } - the `keyVersion` the confirmation window showed; another version
    * (or none) is refused with bus.field_hash_key_changed and rotates nothing. Without a key:
    * bus.field_hash_key_not_found. Answers BusFieldHashKeyRotateResponse { key } (same shape as
    * the info answer, the new version).
@@ -4599,9 +4599,9 @@ export const encode = {
   },
 
   /**
-   * BusPayload::SchemaForRecordGetRequest (read tier + the topic's own read right) — the schema
+   * BusPayload::SchemaForRecordGetRequest (read tier + the topic's own read right) - the schema
    * to decode a record of a binary topic (Avro/Protobuf/Thrift) with, AS THE CALLER READS IT.
-   * payload: { instanceId, topic, schemaRefId } — `topic` is the topic read (or its `__dlq.`
+   * payload: { instanceId, topic, schemaRefId } - `topic` is the topic read (or its `__dlq.`
    * topic), `schemaRefId` the `schemaRefId` of the record preview. A caller whose read rule
    * hides fields is served the sub-schema of what it sees (`derived: true`), never the full
    * pattern; the id of a rule changed since answers bus.schema_not_found. Answers
@@ -4619,9 +4619,9 @@ export const encode = {
   },
 
   /**
-   * BusPayload::SchemaFieldsGetRequest (read tier) — the top-level field names of a binary
+   * BusPayload::SchemaFieldsGetRequest (read tier) - the top-level field names of a binary
    * pattern (what a data-hiding rule on a topic checked with it may name). payload:
-   * { instanceId, subject, version? } — `version` omitted/null = the version the topic
+   * { instanceId, subject, version? } - `version` omitted/null = the version the topic
    * validates with. Answers BusSchemaFieldsGetResponse { subject, schemaType, version, fields }.
    */
   busSchemaFieldsGetRequest(correlationId, payload = {}, sequence = 1) {
@@ -4636,14 +4636,14 @@ export const encode = {
 
   // ----- Schema registry (SUM/tentabus/PLAN-F3.md §6; JS-codec) -----
 
-  /** BusPayload::SchemaSubjectListRequest — every schema subject registered in the caller's org. payload: { instanceId }. */
+  /** BusPayload::SchemaSubjectListRequest - every schema subject registered in the caller's org. payload: { instanceId }. */
   busSchemaSubjectListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBusSchemaSubjectListRequest(encode._busInstanceId(payload));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** BusPayload::SchemaVersionListRequest — every immutable version registered under `subject`. payload: { instanceId, subject }. */
+  /** BusPayload::SchemaVersionListRequest - every immutable version registered under `subject`. payload: { instanceId, subject }. */
   busSchemaVersionListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeBusSchemaVersionListRequest(encode._busInstanceId(payload), String(payload.subject ?? ''));
@@ -4662,7 +4662,7 @@ export const encode = {
   },
 
   /**
-   * BusPayload::SchemaDerivedGetRequest — derives a read-projected sub-schema from a stored
+   * BusPayload::SchemaDerivedGetRequest - derives a read-projected sub-schema from a stored
    * field policy (PLAN-F3 §5.4). payload: { subject, version?, topic, subjectType, subjectId,
    * direction: 'write'|'read' }. `version` omitted/null resolves to `subject`'s latest version.
    */
@@ -4726,7 +4726,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::MlStudioBody(ProjectsListRequest) — ML Studio projects list. */
+  /** MessageBody::MlStudioBody(ProjectsListRequest) - ML Studio projects list. */
   mlStudioProjectsListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeMlStudioProjectsListRequest();
@@ -4738,7 +4738,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MlStudioBody(ProjectTypesListRequest) — six fixed project types. */
+  /** MessageBody::MlStudioBody(ProjectTypesListRequest) - six fixed project types. */
   mlStudioProjectTypesListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeMlStudioProjectTypesListRequest();
@@ -4844,7 +4844,7 @@ export const encode = {
   /**
    * MessageBody::MlStudioBody(DatasetUploadRequest). Uploads a tabular file
    * (CSV/XLSX) into a project for profiling. `bytes` must be a Uint8Array of the
-   * raw file content — carried inline in the CBOR body (no multipart).
+   * raw file content - carried inline in the CBOR body (no multipart).
    * payload: { projectId, name, filename, bytes }
    */
   mlStudioDatasetUploadRequest(correlationId, payload = {}, sequence = 1) {
@@ -4867,7 +4867,7 @@ export const encode = {
 
   /**
    * MessageBody::MlStudioBody(DatasetUploadChunkRequest). Jeden fragment dużego
-   * pliku — klient dzieli plik na części o numerach seq (0..totalChunks) i wysyła
+   * pliku - klient dzieli plik na części o numerach seq (0..totalChunks) i wysyła
    * je sekwencyjnie pod wspólnym uploadId. Serwer tworzy dataset po ostatnim
    * fragmencie. payload: { projectId, name, filename, uploadId, seq, totalChunks, bytes }
    */
@@ -4896,7 +4896,7 @@ export const encode = {
    * MessageBody::AddonDocumentUploadChunkRequestBody. Jeden fragment pliku
    * wgrywanego z panelu UI addona do JEGO document store. Klient dzieli plik na
    * części `seq` (0..totalChunks) pod wspólnym `uploadId`; serwer zwraca `docRef`
-   * po ostatnim fragmencie. `org` bierze z sesji — NIE jest polem requestu.
+   * po ostatnim fragmencie. `org` bierze z sesji - NIE jest polem requestu.
    * payload: { addonId, uploadId, filename, mime, seq, totalChunks, bytes }
    */
   addonDocumentUploadChunkRequest(correlationId, payload = {}, sequence = 1) {
@@ -4950,7 +4950,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(DatasetRowsRequest) — pobranie WIERSZY datasetu
+   * MessageBody::MlStudioBody(DatasetRowsRequest) - pobranie WIERSZY datasetu
    * (linie JSONL) do podglądu/edycji. payload: { datasetId, limit? }.
    */
   mlStudioDatasetRowsRequest(correlationId, payload = {}, sequence = 1) {
@@ -4968,7 +4968,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(DatasetRowsSaveRequest) — nadpisanie datasetu
+   * MessageBody::MlStudioBody(DatasetRowsSaveRequest) - nadpisanie datasetu
    * ręcznie edytowanymi wierszami. payload: { datasetId, rows: string[] (linie JSONL) }.
    */
   mlStudioDatasetRowsSaveRequest(correlationId, payload = {}, sequence = 1) {
@@ -4987,14 +4987,14 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(TabularTrainRequest) — train the tabular baseline
+   * MessageBody::MlStudioBody(TabularTrainRequest) - train the tabular baseline
    * on a dataset's target column and get a ranked leaderboard back.
    * payload: { projectId, datasetId, targetColumn, task: 'classification'|'regression', engine?: 'rust'|'autogluon' }.
    */
   mlStudioTabularTrainRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     // engine wybiera silnik treningu (rust domyślny / autogluon przez serwis);
-    // pusty string gdy nie podano — backend potraktuje to jak silnik rust.
+    // pusty string gdy nie podano - backend potraktuje to jak silnik rust.
     const engine = payload.engine ?? payload.engine_id ?? '';
     const body = requests.encodeMlStudioTabularTrainRequest(
       String(payload.projectId ?? payload.project_id ?? ''),
@@ -5012,7 +5012,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ResourceGrantCreateRequest) — Admin allocates a
+   * MessageBody::MlStudioBody(ResourceGrantCreateRequest) - Admin allocates a
    * mesh node resource to a subject (§11.3). Pool of nodes comes from the mesh
    * registry (MeshNodeListRequest); this only records the GRANT.
    * payload: { subjectKind: 'user'|'group'|'project', subjectId, nodeId,
@@ -5036,7 +5036,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MlStudioBody(ResourceGrantsListRequest) — Admin: all grants. */
+  /** MessageBody::MlStudioBody(ResourceGrantsListRequest) - Admin: all grants. */
   mlStudioResourceGrantsListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeMlStudioResourceGrantsListRequest();
@@ -5063,7 +5063,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ProjectResourcesRequest) — a project member sees
+   * MessageBody::MlStudioBody(ProjectResourcesRequest) - a project member sees
    * the resources allocated to the project. payload: { projectId }.
    */
   mlStudioProjectResourcesRequest(correlationId, payload = {}, sequence = 1) {
@@ -5080,7 +5080,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ModelsListRequest) — lista wytrenowanych modeli
+   * MessageBody::MlStudioBody(ModelsListRequest) - lista wytrenowanych modeli
    * projektu (zakładka Modele). payload: { projectId }.
    */
   mlStudioModelsListRequest(correlationId, payload = {}, sequence = 1) {
@@ -5097,7 +5097,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(TrainingRunsListRequest) — historia treningów
+   * MessageBody::MlStudioBody(TrainingRunsListRequest) - historia treningów
    * projektu (zakładka Treningi). payload: { projectId }.
    */
   mlStudioTrainingRunsListRequest(correlationId, payload = {}, sequence = 1) {
@@ -5114,7 +5114,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ProjectGrantsListRequest) — granty zasobów
+   * MessageBody::MlStudioBody(ProjectGrantsListRequest) - granty zasobów
    * przydzielone projektowi (member-dostępne). payload: { projectId }.
    */
   mlStudioProjectGrantsListRequest(correlationId, payload = {}, sequence = 1) {
@@ -5131,7 +5131,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(FtTrainStartRequest) — startuje ASYNCHRONICZNY
+   * MessageBody::MlStudioBody(FtTrainStartRequest) - startuje ASYNCHRONICZNY
    * fine-tuning LLM. Odpowiedź wraca natychmiast z runId; postęp odpytuj przez
    * mlStudioFtTrainStatusRequest.
    * payload: { projectId, datasetId, baseModel, method, objective,
@@ -5174,7 +5174,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(DistillGenerateRequest) — start generowania
+   * MessageBody::MlStudioBody(DistillGenerateRequest) - start generowania
    * datasetu destylacji. payload: { projectId, datasetName, questionSource
    * ('import'|'generate'), sourceDatasetId?, questionField?, generatePrompt?,
    * questionModel?, numQuestions?, teacherModel, answerInstruction?,
@@ -5208,7 +5208,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(DistillGenerateStatusRequest) — polling postępu
+   * MessageBody::MlStudioBody(DistillGenerateStatusRequest) - polling postępu
    * generowania datasetu destylacji. payload: { datasetId }.
    */
   mlStudioDistillGenerateStatusRequest(correlationId, payload = {}, sequence = 1) {
@@ -5225,7 +5225,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(FtTrainStatusRequest) — polling postępu
+   * MessageBody::MlStudioBody(FtTrainStatusRequest) - polling postępu
    * fine-tuningu LLM. Zwraca status + krzywą straty (lossCurve) do wykresu.
    * payload: { runId }.
    */
@@ -5243,7 +5243,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogTrainStartRequest) — startuje ASYNCHRONICZNY
+   * MessageBody::MlStudioBody(RecogTrainStartRequest) - startuje ASYNCHRONICZNY
    * trening detekcji RF-DETR na datasecie COCO. Odpowiedź natychmiast z runId;
    * postęp (epoka, loss, mAP@50) odpytuj przez mlStudioRecogTrainStatusRequest.
    * payload: { projectId, datasetId, variant, hyperparams }.
@@ -5272,7 +5272,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogTrainStatusRequest) — polling postępu
+   * MessageBody::MlStudioBody(RecogTrainStatusRequest) - polling postępu
    * treningu detekcji. Zwraca status + krzywą (epoch, train_loss, map50).
    * payload: { runId }.
    */
@@ -5290,7 +5290,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(OcrTrainStartRequest) — startuje ASYNCHRONICZNY
+   * MessageBody::MlStudioBody(OcrTrainStartRequest) - startuje ASYNCHRONICZNY
    * trening CZYTNIKA OCR (CRNN + CTC) na wierszach wycinków (np. atrybut "kod"
    * klasy tablica_adr, wartości w formacie <kemler>/<UN>). Wycinki, podział na
    * wiersze i etykiety buduje serwis Python. Odpowiedź natychmiast z runId;
@@ -5323,7 +5323,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(TrainCancelRequest) — anuluje TRWAJĄCY trening
+   * MessageBody::MlStudioBody(TrainCancelRequest) - anuluje TRWAJĄCY trening
    * (dowolny tor). payload: { runId }.
    */
   mlStudioTrainCancelRequest(correlationId, payload = {}, sequence = 1) {
@@ -5340,7 +5340,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ClassifierTrainStartRequest) — startuje
+   * MessageBody::MlStudioBody(ClassifierTrainStartRequest) - startuje
    * ASYNCHRONICZNY trening KLASYFIKATORA ATRYBUTU na wycinkach (np. atrybut
    * "stan" o wartościach czysta/brudna). Cropy buduje serwis Python. Odpowiedź
    * natychmiast z runId; postęp odpytuj przez mlStudioGenericTrainStatusRequest.
@@ -5387,7 +5387,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(GenericTrainStatusRequest) — polling postępu
+   * MessageBody::MlStudioBody(GenericTrainStatusRequest) - polling postępu
    * treningu generycznego (klasyfikator atrybutu i inne tory nie-detekcyjne).
    * Zwraca status + krzywą [{epoch, metricName, value}]. payload: { runId }.
    */
@@ -5405,7 +5405,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogDetectRequest) — detekcja na obrazie
+   * MessageBody::MlStudioBody(RecogDetectRequest) - detekcja na obrazie
    * wytrenowanym modelem recognition. payload: { modelId, threshold, imageB64 }.
    * Zwraca detectionsJson (lista detekcji) + width/height.
    */
@@ -5424,7 +5424,7 @@ export const encode = {
     );
   },
 
-  /** MlStudioBody(RecogImagesListRequest) — lista obrazów datasetu do galerii
+  /** MlStudioBody(RecogImagesListRequest) - lista obrazów datasetu do galerii
    * anotacji. payload: { datasetId }. Zwraca imagesJson + categoriesJson. */
   mlStudioRecogImagesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5434,7 +5434,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(RecogImageRequest) — jeden obraz (downscaled b64) + jego bboxy.
+  /** MlStudioBody(RecogImageRequest) - jeden obraz (downscaled b64) + jego bboxy.
    * payload: { datasetId, imageId }. */
   mlStudioRecogImageRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5445,7 +5445,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(RecogSaveAnnotationsRequest) — zapis bboxów obrazu do COCO.
+  /** MlStudioBody(RecogSaveAnnotationsRequest) - zapis bboxów obrazu do COCO.
    * payload: { datasetId, imageId, annotationsJson, approve }. */
   mlStudioRecogSaveAnnotationsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5458,7 +5458,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(SchemaGetRequest) — odczyt schematu rozpoznawania projektu
+  /** MlStudioBody(SchemaGetRequest) - odczyt schematu rozpoznawania projektu
    * (JSON nieprzezroczysty dla Core). payload: { projectId }. Zwraca schemaJson. */
   mlStudioSchemaGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5468,7 +5468,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(SchemaSaveRequest) — upsert schematu rozpoznawania projektu.
+  /** MlStudioBody(SchemaSaveRequest) - upsert schematu rozpoznawania projektu.
    * Core zapisuje schemaJson dosłownie. payload: { projectId, schemaJson }. */
   mlStudioSchemaSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5479,7 +5479,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(LookupDictsListRequest) — lista słowników lookup projektu.
+  /** MlStudioBody(LookupDictsListRequest) - lista słowników lookup projektu.
    * payload: { projectId }. Zwraca dictsJson (tablica {dictId,name,rowsJson}). */
   mlStudioLookupDictsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5489,7 +5489,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(LookupDictSaveRequest) — upsert słownika lookup. Pusty dictId
+  /** MlStudioBody(LookupDictSaveRequest) - upsert słownika lookup. Pusty dictId
    * = INSERT (zwraca nowe id). payload: { projectId, dictId, name, rowsJson }. */
   mlStudioLookupDictSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5502,7 +5502,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(LookupDictDeleteRequest) — usuwa słownik lookup po id.
+  /** MlStudioBody(LookupDictDeleteRequest) - usuwa słownik lookup po id.
    * payload: { dictId }. */
   mlStudioLookupDictDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5512,7 +5512,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(ServiceModelsListRequest) — modele, do których pole schematu
+  /** MlStudioBody(ServiceModelsListRequest) - modele, do których pole schematu
    * może się przypiąć (service_models + wbudowane in-core). Pusta capability =
    * wszystkie. payload: { capability }. Zwraca modelsJson. */
   mlStudioServiceModelsListRequest(correlationId, payload = {}, sequence = 1) {
@@ -5524,7 +5524,7 @@ export const encode = {
   },
 
   /**
-   * MlStudioBody(VisionModelPublishRequest) — publikuje wytrenowany model do
+   * MlStudioBody(VisionModelPublishRequest) - publikuje wytrenowany model do
    * rejestru vision_models (kamery). payload: { modelId, modelName, op,
    * threshold?, alias? }. Zwraca { ok, error }.
    */
@@ -5542,7 +5542,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(VisionModelsListRequest) — lista rejestru modeli wizyjnych
+  /** MlStudioBody(VisionModelsListRequest) - lista rejestru modeli wizyjnych
    * (dynamiczne ONNX dla pipeline'ów kamer). Zwraca { models: [...] }. */
   mlStudioVisionModelsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5550,7 +5550,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** VisionImportBody(FetchManifestRequest) — Core pobiera zdalny manifest
+  /** VisionImportBody(FetchManifestRequest) - Core pobiera zdalny manifest
    * modeli przez klucz API (deploy wizard "Własny"). payload: { manifestUrl,
    * apiKey }. Zwraca { bundle, files, model, error }. */
   visionImportFetchManifestRequest(correlationId, payload = {}, sequence = 1) {
@@ -5562,7 +5562,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** VisionImportBody(ImportRequest) — Core importuje pojedynczy model rejestru
+  /** VisionImportBody(ImportRequest) - Core importuje pojedynczy model rejestru
    * ze zdalnej instancji do lokalnego rejestru vision_models. payload:
    * { manifestUrl, apiKey, modelName, alias? }. Zwraca { ok, importedModelName, error }. */
   visionImportModelRequest(correlationId, payload = {}, sequence = 1) {
@@ -5577,7 +5577,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MlStudioBody(VisionModelDeleteRequest) — usuwa model z rejestru vision.
+  /** MlStudioBody(VisionModelDeleteRequest) - usuwa model z rejestru vision.
    * payload: { modelName }. Zwraca { ok, error }. */
   mlStudioVisionModelDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -5588,7 +5588,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogDatasetRegisterRequest) — rejestruje dataset
+   * MessageBody::MlStudioBody(RecogDatasetRegisterRequest) - rejestruje dataset
    * COCO przez ŚCIEŻKĘ do katalogu na serwerze (duże zbiory obrazów ponad limit
    * ramki WS). payload: { projectId, name, path }.
    */
@@ -5608,7 +5608,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogStageMediaRequest) — jeden fragment surowego
+   * MessageBody::MlStudioBody(RecogStageMediaRequest) - jeden fragment surowego
    * pliku media (obraz/wideo) wgrywanego do staging projektu recognition.
    * payload: { projectId, filename, uploadId, seq, totalChunks, bytes }.
    */
@@ -5631,7 +5631,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogBuildDatasetRequest) — buduje dataset COCO z
+   * MessageBody::MlStudioBody(RecogBuildDatasetRequest) - buduje dataset COCO z
    * wcześniej wgranych plików staging (kopia obrazów, dekodowanie HEIC, ekstrakcja
    * klatek wideo). payload: { projectId, datasetName, fps, sourceDir? }. Gdy
    * sourceDir jest podane, Core skanuje ten katalog na serwerze rekurencyjnie
@@ -5655,7 +5655,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogBuildStatusRequest) — polling postępu
+   * MessageBody::MlStudioBody(RecogBuildStatusRequest) - polling postępu
    * asynchronicznej budowy datasetu COCO. payload: { buildId }. Zwraca status
    * (running|succeeded|failed), licznik plików/klatek i dataset po sukcesie.
    */
@@ -5673,7 +5673,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogAutolabelRequest) — auto-etykietuje cały dataset
+   * MessageBody::MlStudioBody(RecogAutolabelRequest) - auto-etykietuje cały dataset
    * COCO wbudowanym detektorem RF-DETR (ADR). payload: { datasetId, threshold, mode }
    * (mode: 'only_empty'|'overwrite'). Zwraca jobId do pollingu statusu.
    */
@@ -5693,7 +5693,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogAutolabelStatusRequest) — polling postępu
+   * MessageBody::MlStudioBody(RecogAutolabelStatusRequest) - polling postępu
    * asynchronicznego auto-etykietowania. payload: { jobId }. Zwraca status
    * (running|succeeded|failed), licznik obrazów i łączną liczbę detekcji.
    */
@@ -5711,7 +5711,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(FtExportRequest) — startuje ASYNCHRONICZNY eksport
+   * MessageBody::MlStudioBody(FtExportRequest) - startuje ASYNCHRONICZNY eksport
    * wytrenowanego modelu FT do GGUF. Odpowiedź wraca natychmiast ze statusem
    * 'running'; postęp odpytuj przez mlStudioFtExportStatusRequest.
    * payload: { modelId, outtype } (outtype: 'f16'|'q8_0').
@@ -5731,7 +5731,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(FtExportStatusRequest) — polling postępu eksportu
+   * MessageBody::MlStudioBody(FtExportStatusRequest) - polling postępu eksportu
    * GGUF. Zwraca status + ggufPath + sizeBytes po sukcesie.
    * payload: { modelId }.
    */
@@ -5749,7 +5749,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(FtDeployRequest) — DEPLOY wytrenowanego modelu FT
+   * MessageBody::MlStudioBody(FtDeployRequest) - DEPLOY wytrenowanego modelu FT
    * (lokalny GGUF po eksporcie) jako embedded serwisu inferencji llama.cpp.
    * Domyka cykl FT: trenuj→eksportuj→DEPLOY→używaj. Odpowiedź zawiera modelName
    * (alias w routingu /v1) + status ('deploying'|'failed').
@@ -5790,7 +5790,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ProjectExportStartRequest) — starts a background job
+   * MessageBody::MlStudioBody(ProjectExportStartRequest) - starts a background job
    * that packs the whole ML Studio project (datasets, classes, optional models and
    * history) into an archive. Poll progress via mlStudioProjectExportStatusRequest.
    * payload: { projectId, includeModels, includeHistory }.
@@ -5825,7 +5825,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ProjectImportUploadChunkRequest) — one fragment of a
+   * MessageBody::MlStudioBody(ProjectImportUploadChunkRequest) - one fragment of a
    * multi-GB project archive. The client splits the file into seq (0..totalChunks)
    * parts under a shared uploadId. payload: { uploadId, seq, totalChunks, filename, bytes }.
    */
@@ -5877,7 +5877,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(ProjectImportApplyRequest) — commits an uploaded
+   * MessageBody::MlStudioBody(ProjectImportApplyRequest) - commits an uploaded
    * archive. mode: 'new_project' | 'merge'. The three optional apply fields encode
    * as undefined (None) when absent, NOT empty string.
    * payload: { uploadId, mode, nameOverride?, targetProjectId?, targetDatasetId? }.
@@ -5931,7 +5931,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecordingsListRequest) — lists recordings filtered by
+   * MessageBody::MlStudioBody(RecordingsListRequest) - lists recordings filtered by
    * camera and time range (unix ms). Absent filters encode as undefined (None).
    * `sourceNodeId` names a paired node to list from; absent = local node.
    * payload: { cameraId?, dateFromMs?, dateToMs?, limit, sourceNodeId? }.
@@ -5958,7 +5958,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RecogImportRecordingsRequest) — imports recordings into
+   * MessageBody::MlStudioBody(RecogImportRecordingsRequest) - imports recordings into
    * a recognition dataset: extracts frames at fps, optional autolabel. collision:
    * 'suffix' | 'skip'. `sourceNodeId` pulls the clips from a paired node; absent =
    * local node. payload: { projectId, datasetId, recordingRefs, fps, autolabel,
@@ -6002,7 +6002,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RemoteImportPreviewRequest) — fetches ONLY the remote
+   * MessageBody::MlStudioBody(RemoteImportPreviewRequest) - fetches ONLY the remote
    * share manifest from an unpaired instance for a cheap preview (no archive
    * download). payload: { url, apiKey }.
    */
@@ -6021,7 +6021,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::MlStudioBody(RemoteImportStartRequest) — downloads the remote
+   * MessageBody::MlStudioBody(RemoteImportStartRequest) - downloads the remote
    * archive and imports it as a NEW local project. payload: { url, apiKey, nameOverride? }.
    */
   mlStudioRemoteImportStartRequest(correlationId, payload = {}, sequence = 1) {
@@ -6055,7 +6055,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::SkillsBody(ListRequest) — UserSession. Skills registry list
+   * MessageBody::SkillsBody(ListRequest) - UserSession. Skills registry list
    * with optional tag/source/status filters.
    * payload: { tag?, source?, status? }
    */
@@ -6124,7 +6124,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::SkillsBody(HubSearchRequest) — Admin. Search the configured
+   * MessageBody::SkillsBody(HubSearchRequest) - Admin. Search the configured
    * GitHub taps (or one given source) for importable skills.
    * payload: { query, source? }
    */
@@ -6143,7 +6143,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::SkillsBody(HubImportRequest) — Admin. Fetch a skill from a
+   * MessageBody::SkillsBody(HubImportRequest) - Admin. Fetch a skill from a
    * GitHub repo path or a direct SKILL.md URL into quarantine + scan it.
    * payload: { source, gitRef? }
    */
@@ -6185,7 +6185,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::SkillsBody(CuratorRunRequest) — Admin. Run a curator review pass:
+   * MessageBody::SkillsBody(CuratorRunRequest) - Admin. Run a curator review pass:
    * the auxiliary model proposes merge/umbrella/archive actions over the skill
    * index (no mutation). Returns { proposalJson, snapshotId }.
    */
@@ -6201,7 +6201,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::SkillsBody(CuratorApplyRequest) — Admin. Apply an admin-approved
+   * MessageBody::SkillsBody(CuratorApplyRequest) - Admin. Apply an admin-approved
    * subset of a curator proposal against its snapshot.
    * payload: { snapshotId, approvedActions: number[] }
    */
@@ -6221,7 +6221,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::SkillsBody(CuratorRollbackRequest) — Admin. Restore the captured
+   * MessageBody::SkillsBody(CuratorRollbackRequest) - Admin. Restore the captured
    * pre-apply rows of an applied snapshot.
    * payload: { snapshotId }
    */
@@ -6239,7 +6239,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(ListRequest) — UserSession. Agents registry list
+   * MessageBody::AgentsBody(ListRequest) - UserSession. Agents registry list
    * with optional enabled/routable filters (booleans or null = no filter).
    * payload: { enabled?, routable? }
    */
@@ -6332,7 +6332,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(RunCancelRequest) — UserSession. Cancels one live
+   * MessageBody::AgentsBody(RunCancelRequest) - UserSession. Cancels one live
    * run (ACL: run principal or admin). payload: { runId }
    */
   agentRunCancelRequest(correlationId, payload = {}, sequence = 1) {
@@ -6347,7 +6347,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(RunStartRequest) — UserSession. Starts a playground
+   * MessageBody::AgentsBody(RunStartRequest) - UserSession. Starts a playground
    * run for one agent with a free-form prompt. Response:
    * AgentRunStartResponse { runId }. payload: { agentId, prompt }
    */
@@ -6366,7 +6366,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(BuilderAssistRequest) — Admin. One turn of the
+   * MessageBody::AgentsBody(BuilderAssistRequest) - Admin. One turn of the
    * agent-builder assistant. `messages` is the full chat transcript
    * [{role:'user'|'assistant', content}]. Response: AgentBuilderAssistResponse
    * { resultJson } where resultJson = {"reply", "proposal"|null}.
@@ -6387,9 +6387,9 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(RunEventsSubscribeRequest) — UserSession. Long-lived
+   * MessageBody::AgentsBody(RunEventsSubscribeRequest) - UserSession. Long-lived
    * stream of AgentRunEvent frames for a scope. payload: { scopeKind:
-   * 'session'|'run', scopeId }. Use via ApiBinary.subscribe — the stream stays
+   * 'session'|'run', scopeId }. Use via ApiBinary.subscribe - the stream stays
    * open until cancel/disconnect.
    */
   agentRunEventsSubscribeRequest(correlationId, payload = {}, sequence = 1) {
@@ -6407,7 +6407,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(RunReplyRequest) — UserSession. Odpowiedź operatora
+   * MessageBody::AgentsBody(RunReplyRequest) - UserSession. Odpowiedź operatora
    * na pytanie agenta (core.ask_user). payload: { runId, questionId, answer }
    */
   agentRunReplyRequest(correlationId, payload = {}, sequence = 1) {
@@ -6426,7 +6426,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AgentsBody(PermissionReplyRequest) — UserSession. Decyzja
+   * MessageBody::AgentsBody(PermissionReplyRequest) - UserSession. Decyzja
    * operatora o zgodzie na narzędzie. payload: { runId, requestId, decision }
    */
   agentPermissionReplyRequest(correlationId, payload = {}, sequence = 1) {
@@ -6488,7 +6488,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AuditLogExportRequest — Admin. Eksport CSV z filtrami
+   * MessageBody::AuditLogExportRequest - Admin. Eksport CSV z filtrami
    * (max 100_000 wierszy). payload: { userId?, addonId?, action?, fromDate?, toDate?, search? }
    */
   auditLogExportRequest(correlationId, payload = {}, sequence = 1) {
@@ -6510,7 +6510,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::AuditLogCleanupRequest — Admin. Usuwa wpisy starsze niz
+   * MessageBody::AuditLogCleanupRequest - Admin. Usuwa wpisy starsze niz
    * `keepDays` dni. payload: { keepDays }
    */
   auditLogCleanupRequest(correlationId, payload = {}, sequence = 1) {
@@ -6528,7 +6528,7 @@ export const encode = {
   // Addon permissions + OAuth (migracja 38)
   // =============================================================================
 
-  /** MessageBody::AddonDetailRequest — szczegoly addona (perms + oauth providers). */
+  /** MessageBody::AddonDetailRequest - szczegoly addona (perms + oauth providers). */
   addonDetailRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonDetailRequest(String(payload.addonId ?? ''));
@@ -6540,7 +6540,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonVisibilityListRequest — widocznosc per grupa. */
+  /** MessageBody::AddonVisibilityListRequest - widocznosc per grupa. */
   addonVisibilityListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonVisibilityListRequest(String(payload.addonId ?? ''));
@@ -6552,7 +6552,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonVisibilitySetRequest — ustawia widocznosc per grupa. */
+  /** MessageBody::AddonVisibilitySetRequest - ustawia widocznosc per grupa. */
   addonVisibilitySetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonVisibilitySetRequest(
@@ -6568,7 +6568,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonAdminOnlySetRequest — przelacza admin_only dla addona. */
+  /** MessageBody::AddonAdminOnlySetRequest - przelacza admin_only dla addona. */
   addonAdminOnlySetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonAdminOnlySetRequest(
@@ -6583,7 +6583,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonShowInCatalogSetRequest — przelacza show_in_catalog. */
+  /** MessageBody::AddonShowInCatalogSetRequest - przelacza show_in_catalog. */
   addonShowInCatalogSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonShowInCatalogSetRequest(
@@ -6598,7 +6598,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonPermissionCatalogRequest — lista deklaracji uprawnien. */
+  /** MessageBody::AddonPermissionCatalogRequest - lista deklaracji uprawnien. */
   addonPermissionCatalogRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonPermissionCatalogRequest(String(payload.addonId ?? ''));
@@ -6610,7 +6610,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonPermissionMatrixRequest — aktualna macierz grantow + defaults. */
+  /** MessageBody::AddonPermissionMatrixRequest - aktualna macierz grantow + defaults. */
   addonPermissionMatrixRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonPermissionMatrixRequest(String(payload.addonId ?? ''));
@@ -6622,7 +6622,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonPermissionSetRequest — set grant dla (user|group). */
+  /** MessageBody::AddonPermissionSetRequest - set grant dla (user|group). */
   addonPermissionSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonPermissionSetRequest(
@@ -6640,7 +6640,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonPermissionDefaultSetRequest — domyslny grant dla addona. */
+  /** MessageBody::AddonPermissionDefaultSetRequest - domyslny grant dla addona. */
   addonPermissionDefaultSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonPermissionDefaultSetRequest(
@@ -6656,7 +6656,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonPermissionCheckRequest — sprawdz efektywny grant. */
+  /** MessageBody::AddonPermissionCheckRequest - sprawdz efektywny grant. */
   addonPermissionCheckRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const userId = payload.userId == null ? null : String(payload.userId);
@@ -6673,7 +6673,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthConfigListRequest — lista konfiguracji (zero secretow). */
+  /** MessageBody::AddonOAuthConfigListRequest - lista konfiguracji (zero secretow). */
   addonOAuthConfigListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonOAuthConfigListRequest(String(payload.addonId ?? ''));
@@ -6685,7 +6685,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthConfigSetRequest — zapis konfiguracji (secret opcjonalny). */
+  /** MessageBody::AddonOAuthConfigSetRequest - zapis konfiguracji (secret opcjonalny). */
   addonOAuthConfigSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const secret = payload.clientSecret == null ? null : String(payload.clientSecret);
@@ -6706,7 +6706,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthConfigClearSecretRequest — usun wylacznie secret. */
+  /** MessageBody::AddonOAuthConfigClearSecretRequest - usun wylacznie secret. */
   addonOAuthConfigClearSecretRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonOAuthConfigClearSecretRequest(
@@ -6721,7 +6721,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthAuthorizeStartRequest — inicjuje flow autoryzacji. */
+  /** MessageBody::AddonOAuthAuthorizeStartRequest - inicjuje flow autoryzacji. */
   addonOAuthAuthorizeStartRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const redirectAfter = payload.redirectAfter == null ? null : String(payload.redirectAfter);
@@ -6739,7 +6739,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthLinkedAccountsRequest — lista polaczonych kont. */
+  /** MessageBody::AddonOAuthLinkedAccountsRequest - lista polaczonych kont. */
   addonOAuthLinkedAccountsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonOAuthLinkedAccountsRequest(
@@ -6754,7 +6754,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthRevokeRequest — unieważnij konto. */
+  /** MessageBody::AddonOAuthRevokeRequest - unieważnij konto. */
   addonOAuthRevokeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonOAuthRevokeRequest(Number(payload.accountId ?? 0));
@@ -6766,7 +6766,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthReauthorizeRequest — nowy flow dla istniejacego konta. */
+  /** MessageBody::AddonOAuthReauthorizeRequest - nowy flow dla istniejacego konta. */
   addonOAuthReauthorizeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonOAuthReauthorizeRequest(Number(payload.accountId ?? 0));
@@ -6778,7 +6778,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonOAuthTestConnectionRequest — admin probes provider. */
+  /** MessageBody::AddonOAuthTestConnectionRequest - admin probes provider. */
   addonOAuthTestConnectionRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonOAuthTestConnectionRequest(
@@ -6793,7 +6793,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::MyOAuthAccountsListRequest (unit) — konta biezacego usera. */
+  /** MessageBody::MyOAuthAccountsListRequest (unit) - konta biezacego usera. */
   myOAuthAccountsListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeMyOAuthAccountsListRequest();
@@ -6809,7 +6809,7 @@ export const encode = {
   // Addon lifecycle (toggle/install/uninstall/config/logs/tools/resources/network/reload)
   // =============================================================================
 
-  /** MessageBody::AddonToggleRequest — wlacza/wylacza addon. */
+  /** MessageBody::AddonToggleRequest - wlacza/wylacza addon. */
   addonToggleRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonToggleRequest(
@@ -6824,7 +6824,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::DeployVllmRecommendRequest — vLLM config recommend (CBOR passthrough). */
+  /** MessageBody::DeployVllmRecommendRequest - vLLM config recommend (CBOR passthrough). */
   deployVllmRecommendRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeDeployVllmRecommendRequest(JSON.stringify(payload));
@@ -6836,7 +6836,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::SuggestServicePortRequest — first free host port for the deploy form. */
+  /** MessageBody::SuggestServicePortRequest - first free host port for the deploy form. */
   suggestServicePortRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeSuggestServicePortRequest(JSON.stringify(payload));
@@ -6848,7 +6848,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonInstallRequest — instaluje addon z ZIP (Uint8Array content). */
+  /** MessageBody::AddonInstallRequest - instaluje addon z ZIP (Uint8Array content). */
   addonInstallRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const content = payload.content instanceof Uint8Array
@@ -6866,7 +6866,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonUninstallRequest — odinstalowuje addon. */
+  /** MessageBody::AddonUninstallRequest - odinstalowuje addon. */
   addonUninstallRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     // `acknowledgedNodes`: the peers the admin proceeds without, each with
@@ -6884,7 +6884,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonTeardownPlanRequest — podglad tego, co uninstall usunie. */
+  /** MessageBody::AddonTeardownPlanRequest - podglad tego, co uninstall usunie. */
   addonTeardownPlanRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonTeardownPlanRequest(String(payload.addonId ?? ''));
@@ -6896,7 +6896,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonTeardownStatusRequest — where the uninstall stands on the node that answers (forwarded per node). */
+  /** MessageBody::AddonTeardownStatusRequest - where the uninstall stands on the node that answers (forwarded per node). */
   addonTeardownStatusRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonTeardownStatusRequest(String(payload.addonId ?? ''));
@@ -6908,7 +6908,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonTeardownArmRequest — arms the answering node's privilege channel for its teardown (n18a, mode B). payload: { addonId, sudoPassword } */
+  /** MessageBody::AddonTeardownArmRequest - arms the answering node's privilege channel for its teardown (n18a, mode B). payload: { addonId, sudoPassword } */
   addonTeardownArmRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -6924,7 +6924,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonTeardownDisarmRequest — drops the teardown password the answering node holds. payload: { addonId } */
+  /** MessageBody::AddonTeardownDisarmRequest - drops the teardown password the answering node holds. payload: { addonId } */
   addonTeardownDisarmRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonTeardownDisarmRequest(String(payload.addonId ?? ''));
@@ -6936,7 +6936,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonDisablePreviewRequest — what disabling the instance does on the answering node (n18d). */
+  /** MessageBody::AddonDisablePreviewRequest - what disabling the instance does on the answering node (n18d). */
   addonDisablePreviewRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonDisablePreviewRequest(String(payload.addonId ?? ''));
@@ -6948,7 +6948,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonConfigGetRequest — schema + values (secret pola puste). */
+  /** MessageBody::AddonConfigGetRequest - schema + values (secret pola puste). */
   addonConfigGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonConfigGetRequest(String(payload.addonId ?? ''));
@@ -6960,7 +6960,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonConfigSetRequest — zapisuje wartosci konfiguracji. */
+  /** MessageBody::AddonConfigSetRequest - zapisuje wartosci konfiguracji. */
   /** Installs one engine the addon declares as required, from its settings. */
   // wire: AddonRequirementInstallRequestBody
   addonRequirementInstallRequest(correlationId, payload = {}, sequence = 1) {
@@ -6974,7 +6974,7 @@ export const encode = {
 
   addonConfigSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
-    // payload.values = { key: value } lub tablica [[k,v],...] — normalizujemy.
+    // payload.values = { key: value } lub tablica [[k,v],...] - normalizujemy.
     const entries = Array.isArray(payload.values)
       ? payload.values
       : Object.entries(payload.values ?? {});
@@ -6993,7 +6993,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonLogsRequest — per-addon wpisy audytu z paginacja. */
+  /** MessageBody::AddonLogsRequest - per-addon wpisy audytu z paginacja. */
   addonLogsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonLogsRequest(
@@ -7011,7 +7011,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonToolsRequest — deklaracje narzedzi z manifestu. */
+  /** MessageBody::AddonToolsRequest - deklaracje narzedzi z manifestu. */
   addonToolsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonToolsRequest(String(payload.addonId ?? ''));
@@ -7023,7 +7023,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonResourcesGetRequest — pobiera limity zasobow. */
+  /** MessageBody::AddonResourcesGetRequest - pobiera limity zasobow. */
   addonResourcesGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonResourcesGetRequest(String(payload.addonId ?? ''));
@@ -7035,7 +7035,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonResourcesSetRequest — zapisuje limity zasobow. */
+  /** MessageBody::AddonResourcesSetRequest - zapisuje limity zasobow. */
   addonResourcesSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonResourcesSetRequest(
@@ -7055,7 +7055,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonNetworkRulesGetRequest — allowed/blocked + mode. */
+  /** MessageBody::AddonNetworkRulesGetRequest - allowed/blocked + mode. */
   addonNetworkRulesGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonNetworkRulesGetRequest(String(payload.addonId ?? ''));
@@ -7067,7 +7067,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonNetworkRulesSetRequest — zapisuje listy hostow + mode. */
+  /** MessageBody::AddonNetworkRulesSetRequest - zapisuje listy hostow + mode. */
   addonNetworkRulesSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const allowed = Array.isArray(payload.allowedHosts)
@@ -7090,7 +7090,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::AddonReloadRequest — re-inicjalizuje instance pool addona. */
+  /** MessageBody::AddonReloadRequest - re-inicjalizuje instance pool addona. */
   addonReloadRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeAddonReloadRequest(String(payload.addonId ?? ''));
@@ -7151,7 +7151,7 @@ export const encode = {
     const body = requests.encodeIamListGroupsRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
-  /** MessageBody::IamBody(ReqListOrganizations) — every organisation on this node (admin). */
+  /** MessageBody::IamBody(ReqListOrganizations) - every organisation on this node (admin). */
   iamListOrganizationsRequest(correlationId, _payload, sequence = 1) {
     assertReady();
     const body = requests.encodeIamListOrganizationsRequest();
@@ -7204,7 +7204,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  // ---- Services (Krok N2 — packed in MessageBody::ServiceBody) -----------
+  // ---- Services (Krok N2 - packed in MessageBody::ServiceBody) -----------
 
   /**
    * MessageBody::ServiceBody(ServicePayload::ReqList). The list shape lets the
@@ -7275,7 +7275,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::ServiceBody(ServicePayload::ReqStart) — unpause + spawn. */
+  /** MessageBody::ServiceBody(ServicePayload::ReqStart) - unpause + spawn. */
   serviceStartRequest(correlationId, { serviceId, nodeId }, sequence = 1) {
     assertReady();
     const body = requests.encodeServiceStartRequest(Number(serviceId), nodeId ?? undefined);
@@ -7290,7 +7290,7 @@ export const encode = {
   // ---- Legal documents (RODO/GDPR admin, F2-P8.d M10) -------------------
 
   /**
-   * MessageBody::LegalAdminBody(ListRequest) — admin list of generated RODO
+   * MessageBody::LegalAdminBody(ListRequest) - admin list of generated RODO
    * documents. `includeRevoked=false` hides soft-deleted rows.
    */
   legalDocumentsListRequest(correlationId, payload = {}, sequence = 1) {
@@ -7305,7 +7305,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::LegalAdminBody(GenerateRequest) — render and persist a new
+   * MessageBody::LegalAdminBody(GenerateRequest) - render and persist a new
    * RODO PDF. `variant` must be one of `short` | `standard` | `full`.
    */
   legalDocumentGenerateRequest(correlationId, payload = {}, sequence = 1) {
@@ -7320,7 +7320,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::LegalAdminBody(RevokeRequest) — soft-delete a legal document
+   * MessageBody::LegalAdminBody(RevokeRequest) - soft-delete a legal document
    * by its UUID.
    */
   legalDocumentRevokeRequest(correlationId, payload = {}, sequence = 1) {
@@ -7334,10 +7334,10 @@ export const encode = {
     );
   },
 
-  /** MessageBody::StreamBody(SubscribeRequest) — subskrypcja strumienia
+  /** MessageBody::StreamBody(SubscribeRequest) - subskrypcja strumienia
    *  zarejestrowanego w StreamHub (Chunk B). Server odpowiada
    *  SubscribeResponse + sekwencja Frame chunkow + Closed na tym samym
-   *  correlation_id. Payload: { streamId, preview? } — preview=true wybiera
+   *  correlation_id. Payload: { streamId, preview? } - preview=true wybiera
    *  wariant podgladu 720p/~1,5 Mbit/s dla strumieni camera: (kafelki Live
    *  view), domyslnie pelna jakosc. */
   streamSubscribeRequest(correlationId, payload, sequence = 1) {
@@ -7353,7 +7353,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::StreamBody(CloseRequest) — wczesna rezygnacja z aktywnej
+  /** MessageBody::StreamBody(CloseRequest) - wczesna rezygnacja z aktywnej
    *  subskrypcji. Wysylane na tym samym correlation_id co oryginalny
    *  SubscribeRequest. Payload: { streamId }. */
   streamCloseRequest(correlationId, payload, sequence = 1) {
@@ -7369,7 +7369,7 @@ export const encode = {
   },
 
   // ---------------------------------------------------------------------------
-  // RoleCatalogBody — katalog ról biznesowych (admin). Payload przekazywany do
+  // RoleCatalogBody - katalog ról biznesowych (admin). Payload przekazywany do
   // WASM jako JSON string aby wesprzec Vec<(String,String)> + Option<Option<_>>
   // bez serde-wasm-bindgen w tym crate'cie.
   // ---------------------------------------------------------------------------
@@ -7417,7 +7417,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::RoleCatalogBody(ListLocalesRequest) — unit. */
+  /** MessageBody::RoleCatalogBody(ListLocalesRequest) - unit. */
   roleCatalogListLocalesRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeRoleCatalogListLocalesRequest();
@@ -7455,7 +7455,7 @@ export const encode = {
     );
   },
 
-  /** MessageBody::RoleCatalogBody(UpdateRequest) — patch.
+  /** MessageBody::RoleCatalogBody(UpdateRequest) - patch.
    *  Pola w `payload` mogą być nieobecne (nie ruszaj), `null` (wyczysc) lub
    *  konkretną wartością. icon/colorHint mapowane na Option<Option<String>>. */
   roleCatalogUpdateRequest(correlationId, payload, sequence = 1) {
@@ -7476,7 +7476,7 @@ export const encode = {
     ) {
       req.description_translations = payload.descriptionTranslations;
     }
-    // icon: Option<Option<String>> — w JSON: brak pola = None, null = Some(None) (clear),
+    // icon: Option<Option<String>> - w JSON: brak pola = None, null = Some(None) (clear),
     // string = Some(Some(value)).
     if (Object.prototype.hasOwnProperty.call(payload, 'icon') && payload.icon !== undefined) {
       req.icon = payload.icon === null ? null : String(payload.icon);
@@ -7515,7 +7515,7 @@ export const encode = {
   },
 
   // ---------------------------------------------------------------------------
-  // ProjectStudioBody — "Projekty" module (registry, members, creator grants,
+  // ProjectStudioBody - "Projekty" module (registry, members, creator grants,
   // knowledge sources + chunked upload + ingest, KB search, overview/activity,
   // per-user chats, settings/tags). Requests carrying arrays of structs pass a
   // JSON string to WASM (serde parse, same policy as benchmarkSaveRequest);
@@ -7602,7 +7602,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(MemberCandidatesRequest). payload: { projectId?, query, limit } — projectId omitted = creation wizard. */
+  /** MessageBody::ProjectStudioBody(MemberCandidatesRequest). payload: { projectId?, query, limit } - projectId omitted = creation wizard. */
   projectStudioMemberCandidatesRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const projectId = payload.projectId ?? payload.project_id;
@@ -7710,14 +7710,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CreatorGrantsListRequest) — admin only. */
+  /** MessageBody::ProjectStudioBody(CreatorGrantsListRequest) - admin only. */
   projectStudioCreatorGrantsListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioCreatorGrantsListRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CreatorGrantSetRequest) — admin only. payload: { userId, granted }. */
+  /** MessageBody::ProjectStudioBody(CreatorGrantSetRequest) - admin only. payload: { userId, granted }. */
   projectStudioCreatorGrantSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioCreatorGrantSetRequest(
@@ -7751,7 +7751,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SourceCreateRequest). payload: { projectId, kind, name, configJson, fileRefs:[] } — starts the ingest job. */
+  /** MessageBody::ProjectStudioBody(SourceCreateRequest). payload: { projectId, kind, name, configJson, fileRefs:[] } - starts the ingest job. */
   projectStudioSourceCreateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const fileRefs = Array.isArray(payload.fileRefs ?? payload.file_refs)
@@ -7789,7 +7789,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SourceReingestRequest). payload: { projectId, sourceId, fileId? } — fileId = re-ingest one file. */
+  /** MessageBody::ProjectStudioBody(SourceReingestRequest). payload: { projectId, sourceId, fileId? } - fileId = re-ingest one file. */
   projectStudioSourceReingestRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const fileId = payload.fileId ?? payload.file_id;
@@ -7811,7 +7811,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(IngestStatusRequest) — poll 2-4 s, source of truth. payload: { projectId, jobId }. */
+  /** MessageBody::ProjectStudioBody(IngestStatusRequest) - poll 2-4 s, source of truth. payload: { projectId, jobId }. */
   projectStudioIngestStatusRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioIngestStatusRequest(
@@ -7854,7 +7854,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SourceFilePreviewRequest) — text-only, server clamps maxBytes. payload: { projectId, fileId, maxBytes }. */
+  /** MessageBody::ProjectStudioBody(SourceFilePreviewRequest) - text-only, server clamps maxBytes. payload: { projectId, fileId, maxBytes }. */
   projectStudioSourceFilePreviewRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioSourceFilePreviewRequest(
@@ -7865,7 +7865,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(KbSearchRequest). payload: { projectId, query, sourceIds:[], limit } — [] = all sources. */
+  /** MessageBody::ProjectStudioBody(KbSearchRequest). payload: { projectId, query, sourceIds:[], limit } - [] = all sources. */
   projectStudioKbSearchRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const sourceIds = Array.isArray(payload.sourceIds ?? payload.source_ids)
@@ -7880,14 +7880,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(OverviewRequest) — KPIs + recent activity. payload: { projectId }. */
+  /** MessageBody::ProjectStudioBody(OverviewRequest) - KPIs + recent activity. payload: { projectId }. */
   projectStudioOverviewRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioOverviewRequest(String(payload.projectId ?? payload.project_id ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ActivityListRequest). payload: { projectId, beforeId?, limit } — beforeId sent as decimal string (i64). */
+  /** MessageBody::ProjectStudioBody(ActivityListRequest). payload: { projectId, beforeId?, limit } - beforeId sent as decimal string (i64). */
   projectStudioActivityListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const beforeId = payload.beforeId ?? payload.before_id;
@@ -7899,7 +7899,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ChatsListRequest) — caller's own chats only. payload: { projectId }. */
+  /** MessageBody::ProjectStudioBody(ChatsListRequest) - caller's own chats only. payload: { projectId }. */
   projectStudioChatsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioChatsListRequest(String(payload.projectId ?? payload.project_id ?? ''));
@@ -7937,7 +7937,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ChatHistoryRequest) — paged, newest first. payload: { projectId, chatId, beforeMessageId?, limit }. */
+  /** MessageBody::ProjectStudioBody(ChatHistoryRequest) - paged, newest first. payload: { projectId, chatId, beforeMessageId?, limit }. */
   projectStudioChatHistoryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const beforeMessageId = payload.beforeMessageId ?? payload.before_message_id;
@@ -7957,7 +7957,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) — partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
+  /** MessageBody::ProjectStudioBody(SettingsSaveRequest) - partial save, absent fields untouched. payload: { projectId, name?, description?, agents?|agentsJson?, modules?, graphExtraction?, ingestFlowId?, searchFlowId?, projectModel? }. `modules` replaces the enabled module set; `graphExtraction` is the knowledge-graph ingest toggle. */
   projectStudioSettingsSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     let agentsJson;
@@ -7969,7 +7969,7 @@ export const encode = {
       agentsJson = JSON.stringify(payload.agents);
     }
     const modulesJson = Array.isArray(payload.modules) ? JSON.stringify(payload.modules.map(String)) : undefined;
-    // Tri-state: only a real boolean writes the toggle — `undefined` must stay
+    // Tri-state: only a real boolean writes the toggle - `undefined` must stay
     // undefined so an unrelated save leaves the stored value alone.
     // Same tri-state for the RAG choices: an empty string is a real value
     // ("back to the factory flow"), only an absent field means "leave it".
@@ -7991,7 +7991,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(TagSaveRequest). payload: { projectId, tagId?, name } — tagId omitted = create. */
+  /** MessageBody::ProjectStudioBody(TagSaveRequest). payload: { projectId, tagId?, name } - tagId omitted = create. */
   projectStudioTagSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const tagId = payload.tagId ?? payload.tag_id;
@@ -8013,7 +8013,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — live ingest logs/progress. payload: { projectId, jobId }. Chunks = ProjectStudioIngestStreamChunk, end = ProjectStudioIngestStreamEnd. */
+  /** Subscribe - live ingest logs/progress. payload: { projectId, jobId }. Chunks = ProjectStudioIngestStreamChunk, end = ProjectStudioIngestStreamEnd. */
   projectStudioIngestStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioIngestStreamRequest(
@@ -8023,7 +8023,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — send one user message, stream the assistant reply. payload: { projectId, chatId, message }. Chunks = ProjectStudioChatStreamChunk, end = ProjectStudioChatStreamEnd. */
+  /** Subscribe - send one user message, stream the assistant reply. payload: { projectId, chatId, message }. Chunks = ProjectStudioChatStreamChunk, end = ProjectStudioChatStreamEnd. */
   projectStudioChatStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioChatStreamRequest(
@@ -8040,7 +8040,7 @@ export const encode = {
   // set as ONE JSON string parsed by serde in WASM; simple requests keep
   // explicit parameters like the F1 section above. ---
 
-  /** MessageBody::ProjectStudioBody(CasesListRequest). payload: { projectId, kind?, status?, priority?, tagId?, origin?, search?, offset?, limit? } — empty filters mean "all". */
+  /** MessageBody::ProjectStudioBody(CasesListRequest). payload: { projectId, kind?, status?, priority?, tagId?, origin?, search?, offset?, limit? } - empty filters mean "all". */
   projectStudioCasesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioCasesListRequest(
@@ -8068,7 +8068,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CaseSaveRequest). payload: { projectId, caseId?, kind, title, priority, contentJson, tagIds:[], linkedSourceIds:[], attachmentsJson, expectedVersion?, changeNote? } — caseId null = create. */
+  /** MessageBody::ProjectStudioBody(CaseSaveRequest). payload: { projectId, caseId?, kind, title, priority, contentJson, tagIds:[], linkedSourceIds:[], attachmentsJson, expectedVersion?, changeNote? } - caseId null = create. */
   projectStudioCaseSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const caseId = payload.caseId ?? payload.case_id;
@@ -8093,7 +8093,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CaseStatusSetRequest). payload: { projectId, caseId, status, reason? } — every downgrade requires reason. */
+  /** MessageBody::ProjectStudioBody(CaseStatusSetRequest). payload: { projectId, caseId, status, reason? } - every downgrade requires reason. */
   projectStudioCaseStatusSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioCaseStatusSetRequest(
@@ -8149,7 +8149,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CaseRestoreVersionRequest). payload: { projectId, caseId, version, expectedVersion } — restore = NEW version (append-only history). */
+  /** MessageBody::ProjectStudioBody(CaseRestoreVersionRequest). payload: { projectId, caseId, version, expectedVersion } - restore = NEW version (append-only history). */
   projectStudioCaseRestoreVersionRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioCaseRestoreVersionRequest(
@@ -8161,7 +8161,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CasesImportCsvRequest). payload: { projectId, csvText, dryRun? } — server clamps 2 MiB / 500 rows, dryRun only validates. */
+  /** MessageBody::ProjectStudioBody(CasesImportCsvRequest). payload: { projectId, csvText, dryRun? } - server clamps 2 MiB / 500 rows, dryRun only validates. */
   projectStudioCasesImportCsvRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -8264,7 +8264,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SuiteSaveRequest). payload: { projectId, suiteId?, name, description?, caseIds:[] } — suiteId null = create, case order = positions. */
+  /** MessageBody::ProjectStudioBody(SuiteSaveRequest). payload: { projectId, suiteId?, name, description?, caseIds:[] } - suiteId null = create, case order = positions. */
   projectStudioSuiteSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const suiteId = payload.suiteId ?? payload.suite_id;
@@ -8355,7 +8355,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunItemClaimRequest). payload: { projectId, runId, itemId? } — itemId omitted = claim nearest pool item (atomic server-side). */
+  /** MessageBody::ProjectStudioBody(RunItemClaimRequest). payload: { projectId, runId, itemId? } - itemId omitted = claim nearest pool item (atomic server-side). */
   projectStudioRunItemClaimRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const itemId = payload.itemId ?? payload.item_id;
@@ -8402,7 +8402,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunItemFinishRequest). payload: { projectId, itemId, status?, resultNote?, testerConfig?, durationSecs, attachmentsJson? } — empty status = server derives the verdict. */
+  /** MessageBody::ProjectStudioBody(RunItemFinishRequest). payload: { projectId, itemId, status?, resultNote?, testerConfig?, durationSecs, attachmentsJson? } - empty status = server derives the verdict. */
   projectStudioRunItemFinishRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -8418,7 +8418,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(MyTestWorkRequest) — cross-project, no payload. */
+  /** MessageBody::ProjectStudioBody(MyTestWorkRequest) - cross-project, no payload. */
   projectStudioMyTestWorkRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioMyTestWorkRequest();
@@ -8454,7 +8454,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(TaskSaveRequest). payload: { projectId, taskId?, taskType, title, descriptionMd?, severity?, priority, status, assignedTo?, dueDate?, linksJson?, attachmentsJson? } — taskId null = create, defects require severity. */
+  /** MessageBody::ProjectStudioBody(TaskSaveRequest). payload: { projectId, taskId?, taskType, title, descriptionMd?, severity?, priority, status, assignedTo?, dueDate?, linksJson?, attachmentsJson? } - taskId null = create, defects require severity. */
   projectStudioTaskSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const taskId = payload.taskId ?? payload.task_id;
@@ -8606,7 +8606,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(GenerationStartRequest). payload: { projectId, kind, sourceIds:[], requestedCount?, instructions?, agentId? } — agentId null = project 'generator_manual' binding. */
+  /** MessageBody::ProjectStudioBody(GenerationStartRequest). payload: { projectId, kind, sourceIds:[], requestedCount?, instructions?, agentId? } - agentId null = project 'generator_manual' binding. */
   projectStudioGenerationStartRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const agentId = payload.agentId ?? payload.agent_id;
@@ -8629,7 +8629,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(GenerationGetRequest). payload: { projectId, genId } — polling is the progress source of truth. */
+  /** MessageBody::ProjectStudioBody(GenerationGetRequest). payload: { projectId, genId } - polling is the progress source of truth. */
   projectStudioGenerationGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioGenerationGetRequest(
@@ -8678,7 +8678,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(NotificationsListRequest). payload: { onlyUnread?, beforeId?, limit? } — caller-scoped, no projectId. */
+  /** MessageBody::ProjectStudioBody(NotificationsListRequest). payload: { onlyUnread?, beforeId?, limit? } - caller-scoped, no projectId. */
   projectStudioNotificationsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const beforeId = payload.beforeId ?? payload.before_id;
@@ -8690,7 +8690,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(NotificationsMarkReadRequest). payload: { notificationIds:[] } — empty = mark ALL as read. */
+  /** MessageBody::ProjectStudioBody(NotificationsMarkReadRequest). payload: { notificationIds:[] } - empty = mark ALL as read. */
   projectStudioNotificationsMarkReadRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -8703,7 +8703,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ReportQueryRequest). payload: { projectId, report, fromDate?, toDate?, suiteId?, runIds?:[] } — rows_json schema is per report; 'perf_compare' takes exactly two runIds. */
+  /** MessageBody::ProjectStudioBody(ReportQueryRequest). payload: { projectId, report, fromDate?, toDate?, suiteId?, runIds?:[] } - rows_json schema is per report; 'perf_compare' takes exactly two runIds. */
   projectStudioReportQueryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const runIds = payload.runIds ?? payload.run_ids;
@@ -8733,7 +8733,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(EnvironmentSaveRequest). payload: { projectId, environmentId?, name, envType, baseUrl, authType, secret?, extraHeadersJson?, hostAllowlist:[], justification? } — environmentId null = create; secret null/undefined = keep stored, '' = clear, value = replace. */
+  /** MessageBody::ProjectStudioBody(EnvironmentSaveRequest). payload: { projectId, environmentId?, name, envType, baseUrl, authType, secret?, extraHeadersJson?, hostAllowlist:[], justification? } - environmentId null = create; secret null/undefined = keep stored, '' = clear, value = replace. */
   projectStudioEnvironmentSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const environmentId = payload.environmentId ?? payload.environment_id;
@@ -8767,14 +8767,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(EnvApprovalsListRequest) — admin only, cross-project pending approvals; no payload. */
+  /** MessageBody::ProjectStudioBody(EnvApprovalsListRequest) - admin only, cross-project pending approvals; no payload. */
   projectStudioEnvApprovalsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioEnvApprovalsListRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(EnvApprovalDecideRequest). payload: { projectId, environmentId, approve, reason? } — rejection requires non-empty reason. */
+  /** MessageBody::ProjectStudioBody(EnvApprovalDecideRequest). payload: { projectId, environmentId, approve, reason? } - rejection requires non-empty reason. */
   projectStudioEnvApprovalDecideRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioEnvApprovalDecideRequest(
@@ -8796,7 +8796,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(BuildProfileSaveRequest). payload: { projectId, sourceId, toolchain, baseImage?, installCmd?, testCmd, workdir? } — upserts the single profile of a source. */
+  /** MessageBody::ProjectStudioBody(BuildProfileSaveRequest). payload: { projectId, sourceId, toolchain, baseImage?, installCmd?, testCmd, workdir? } - upserts the single profile of a source. */
   projectStudioBuildProfileSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -8812,14 +8812,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunnersListRequest). payload: { projectId } — test-runner discovery. */
+  /** MessageBody::ProjectStudioBody(RunnersListRequest). payload: { projectId } - test-runner discovery. */
   projectStudioRunnersListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioRunnersListRequest(String(payload.projectId ?? payload.project_id ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunStartAutoRequest). payload: { projectId, name, suiteId? XOR caseIds? XOR fromRunId?, environmentId, runnerServiceId?, perfProfileJson? } — environment must be approved; empty runnerServiceId lets the server match by toolchain. */
+  /** MessageBody::ProjectStudioBody(RunStartAutoRequest). payload: { projectId, name, suiteId? XOR caseIds? XOR fromRunId?, environmentId, runnerServiceId?, perfProfileJson? } - environment must be approved; empty runnerServiceId lets the server match by toolchain. */
   projectStudioRunStartAutoRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -8836,7 +8836,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunAutoGetRequest). payload: { projectId, runId } — polling snapshot, source of truth for automated-run progress. */
+  /** MessageBody::ProjectStudioBody(RunAutoGetRequest). payload: { projectId, runId } - polling snapshot, source of truth for automated-run progress. */
   projectStudioRunAutoGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioRunAutoGetRequest(
@@ -8856,7 +8856,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(TryRunStartRequest) — STREAM-INITIATING (no plain response): chunks = TryRunStreamChunk, end = TryRunStreamEnd. payload: { projectId, tryId (client-minted), caseId, environmentId, contentJsonOverride?, language?, perfProfileJson? } — '' override = run the saved case content. */
+  /** MessageBody::ProjectStudioBody(TryRunStartRequest) - STREAM-INITIATING (no plain response): chunks = TryRunStreamChunk, end = TryRunStreamEnd. payload: { projectId, tryId (client-minted), caseId, environmentId, contentJsonOverride?, language?, perfProfileJson? } - '' override = run the saved case content. */
   projectStudioTryRunStartRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -8872,7 +8872,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(TryRunCancelRequest). payload: { projectId, tryId } — addresses the ephemeral execution by the client-minted tryId. */
+  /** MessageBody::ProjectStudioBody(TryRunCancelRequest). payload: { projectId, tryId } - addresses the ephemeral execution by the client-minted tryId. */
   projectStudioTryRunCancelRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioTryRunCancelRequest(
@@ -8882,7 +8882,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SourceRefreshRequest). payload: { projectId, sourceId } — git sources only: fetch + delta re-index. */
+  /** MessageBody::ProjectStudioBody(SourceRefreshRequest). payload: { projectId, sourceId } - git sources only: fetch + delta re-index. */
   projectStudioSourceRefreshRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioSourceRefreshRequest(
@@ -8892,7 +8892,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ApiSpecEndpointsRequest). payload: { projectId, sourceId } — parsed endpoint list of an api_spec source. */
+  /** MessageBody::ProjectStudioBody(ApiSpecEndpointsRequest). payload: { projectId, sourceId } - parsed endpoint list of an api_spec source. */
   projectStudioApiSpecEndpointsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioApiSpecEndpointsRequest(
@@ -8902,7 +8902,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(SourceSecretSetRequest). payload: { projectId, sourceId, token? } — token null/'' = clear the stored git token (input-only, reads never return it). */
+  /** MessageBody::ProjectStudioBody(SourceSecretSetRequest). payload: { projectId, sourceId, token? } - token null/'' = clear the stored git token (input-only, reads never return it). */
   projectStudioSourceSecretSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const token = payload.token;
@@ -8914,7 +8914,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunArtifactGetRequest). payload: { projectId, artifactId, maxBytes? } — server clamps to 32 MiB, response.bytes arrives as Uint8Array. */
+  /** MessageBody::ProjectStudioBody(RunArtifactGetRequest). payload: { projectId, artifactId, maxBytes? } - server clamps to 32 MiB, response.bytes arrives as Uint8Array. */
   projectStudioRunArtifactGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioRunArtifactGetRequest(
@@ -8925,7 +8925,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(RunAutoStreamRequest). payload: { projectId, runId } — subscribe to the live view of an automated run (chunks = RunAutoStreamChunk, end = RunAutoStreamEnd). */
+  /** MessageBody::ProjectStudioBody(RunAutoStreamRequest). payload: { projectId, runId } - subscribe to the live view of an automated run (chunks = RunAutoStreamChunk, end = RunAutoStreamEnd). */
   projectStudioRunAutoStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioRunAutoStreamRequest(
@@ -8935,7 +8935,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(CodeAssistRequest) — STREAM-INITIATING: tokens via CodeAssistStreamChunk, final proposal in CodeAssistStreamEnd. payload: { projectId, caseId, kind, selection?, instruction, fullContent } — '' selection = whole script. */
+  /** MessageBody::ProjectStudioBody(CodeAssistRequest) - STREAM-INITIATING: tokens via CodeAssistStreamChunk, final proposal in CodeAssistStreamEnd. payload: { projectId, caseId, kind, selection?, instruction, fullContent } - '' selection = whole script. */
   projectStudioCodeAssistRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioCodeAssistRequest(
@@ -8956,14 +8956,14 @@ export const encode = {
   // string parsed by serde in WASM; simple requests keep explicit parameters
   // like the F1/F2/F3 sections above. ---
 
-  /** MessageBody::ProjectStudioBody(SchedulesListRequest). payload: { projectId } — response also carries the node's serverTimezone. */
+  /** MessageBody::ProjectStudioBody(SchedulesListRequest). payload: { projectId } - response also carries the node's serverTimezone. */
   projectStudioSchedulesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioSchedulesListRequest(String(payload.projectId ?? payload.project_id ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ScheduleSaveRequest). payload: { projectId, scheduleId?, name, runType, suiteId?, caseIds?:[], environmentId?, runnerServiceId?, perfProfileJson?, assignmentMode?, assignees?:[], scheduleKind, scheduleExpr, timezone?, enabled } — scheduleId null = create; this is the COMPLETE definition, every omitted field is a real clear (use projectStudioScheduleSetEnabledRequest for the row toggle). */
+  /** MessageBody::ProjectStudioBody(ScheduleSaveRequest). payload: { projectId, scheduleId?, name, runType, suiteId?, caseIds?:[], environmentId?, runnerServiceId?, perfProfileJson?, assignmentMode?, assignees?:[], scheduleKind, scheduleExpr, timezone?, enabled } - scheduleId null = create; this is the COMPLETE definition, every omitted field is a real clear (use projectStudioScheduleSetEnabledRequest for the row toggle). */
   projectStudioScheduleSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const scheduleId = payload.scheduleId ?? payload.schedule_id;
@@ -8998,7 +8998,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ScheduleSetEnabledRequest). payload: { projectId, scheduleId, enabled } — row toggle; re-enabling recomputes nextRunAt and clears the breaker. */
+  /** MessageBody::ProjectStudioBody(ScheduleSetEnabledRequest). payload: { projectId, scheduleId, enabled } - row toggle; re-enabling recomputes nextRunAt and clears the breaker. */
   projectStudioScheduleSetEnabledRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioScheduleSetEnabledRequest(
@@ -9009,7 +9009,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ScheduleRunNowRequest). payload: { projectId, scheduleId } — fires through the same gate chain as the loop, never moves nextRunAt. */
+  /** MessageBody::ProjectStudioBody(ScheduleRunNowRequest). payload: { projectId, scheduleId } - fires through the same gate chain as the loop, never moves nextRunAt. */
   projectStudioScheduleRunNowRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioScheduleRunNowRequest(
@@ -9019,7 +9019,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ScheduleRunsListRequest). payload: { projectId, scheduleId, limit? } — trigger history of one schedule. */
+  /** MessageBody::ProjectStudioBody(ScheduleRunsListRequest). payload: { projectId, scheduleId, limit? } - trigger history of one schedule. */
   projectStudioScheduleRunsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioScheduleRunsListRequest(
@@ -9030,7 +9030,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(MlLinksListRequest). payload: { projectId } — response carries canManage for the create/attach/detach actions. */
+  /** MessageBody::ProjectStudioBody(MlLinksListRequest). payload: { projectId } - response carries canManage for the create/attach/detach actions. */
   projectStudioMlLinksListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioMlLinksListRequest(String(payload.projectId ?? payload.project_id ?? ''));
@@ -9056,7 +9056,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(MlProjectCandidatesRequest). payload: { projectId } — ML projects the caller OWNS and that are not linked yet. */
+  /** MessageBody::ProjectStudioBody(MlProjectCandidatesRequest). payload: { projectId } - ML projects the caller OWNS and that are not linked yet. */
   projectStudioMlProjectCandidatesRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioMlProjectCandidatesRequest(String(payload.projectId ?? payload.project_id ?? ''));
@@ -9099,7 +9099,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(MlLinkDetachRequest). payload: { projectId, linkId, revokeMembers } — revokeMembers also drops the ML memberships this link granted; the ML project is never deleted. */
+  /** MessageBody::ProjectStudioBody(MlLinkDetachRequest). payload: { projectId, linkId, revokeMembers } - revokeMembers also drops the ML memberships this link granted; the ML project is never deleted. */
   projectStudioMlLinkDetachRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioMlLinkDetachRequest(
@@ -9120,7 +9120,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(TaskStatusSetRequest). payload: { projectId, taskId, status } — status-only kanban move; TaskSave would clear descriptionMd and attachments. */
+  /** MessageBody::ProjectStudioBody(TaskStatusSetRequest). payload: { projectId, taskId, status } - status-only kanban move; TaskSave would clear descriptionMd and attachments. */
   projectStudioTaskStatusSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioTaskStatusSetRequest(
@@ -9131,7 +9131,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ProjectExportStartRequest). payload: { projectId, includeRuns, includeVectors, includeUserNames } — includeUserNames copies display names into the archive (personal data, audited). */
+  /** MessageBody::ProjectStudioBody(ProjectExportStartRequest). payload: { projectId, includeRuns, includeVectors, includeUserNames } - includeUserNames copies display names into the archive (personal data, audited). */
   projectStudioProjectExportStartRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9145,7 +9145,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ProjectExportStatusRequest). payload: { projectId, jobId } — polling is the source of truth; the finished archive is downloaded over the returned signedUrl, not the binary protocol. */
+  /** MessageBody::ProjectStudioBody(ProjectExportStatusRequest). payload: { projectId, jobId } - polling is the source of truth; the finished archive is downloaded over the returned signedUrl, not the binary protocol. */
   projectStudioProjectExportStatusRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioProjectExportStatusRequest(
@@ -9155,7 +9155,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ProjectImportUploadChunkRequest). payload: { uploadId (client-minted), filename, seq, totalChunks, bytes:Uint8Array } — no projectId: the project does not exist yet. */
+  /** MessageBody::ProjectStudioBody(ProjectImportUploadChunkRequest). payload: { uploadId (client-minted), filename, seq, totalChunks, bytes:Uint8Array } - no projectId: the project does not exist yet. */
   projectStudioProjectImportUploadChunkRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const raw = payload.bytes;
@@ -9170,7 +9170,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ProjectImportPreviewRequest). payload: { uploadId } — reads ONLY the archive manifest, nothing is unpacked before confirmation. */
+  /** MessageBody::ProjectStudioBody(ProjectImportPreviewRequest). payload: { uploadId } - reads ONLY the archive manifest, nothing is unpacked before confirmation. */
   projectStudioProjectImportPreviewRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioProjectImportPreviewRequest(String(payload.uploadId ?? payload.upload_id ?? ''));
@@ -9190,14 +9190,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ProjectImportStatusRequest). payload: { jobId } — addressed by jobId alone: the project row exists only once the import succeeds. */
+  /** MessageBody::ProjectStudioBody(ProjectImportStatusRequest). payload: { jobId } - addressed by jobId alone: the project row exists only once the import succeeds. */
   projectStudioProjectImportStatusRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioProjectImportStatusRequest(String(payload.jobId ?? payload.job_id ?? ''));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::ProjectStudioBody(ArchiveStreamRequest) — STREAM-INITIATING (no plain response): chunks = ArchiveStreamChunk, end = ArchiveStreamEnd. payload: { jobId } — live progress of an export or import job, job owner only. */
+  /** MessageBody::ProjectStudioBody(ArchiveStreamRequest) - STREAM-INITIATING (no plain response): chunks = ArchiveStreamChunk, end = ArchiveStreamEnd. payload: { jobId } - live progress of an export or import job, job owner only. */
   projectStudioArchiveStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeProjectStudioArchiveStreamRequest(String(payload.jobId ?? payload.job_id ?? ''));
@@ -9332,7 +9332,7 @@ export const encode = {
   },
 
   // ---------------------------------------------------------------------------
-  // CodeStudioBody — "Code Studio" module: the workspace registry and sessions,
+  // CodeStudioBody - "Code Studio" module: the workspace registry and sessions,
   // then everything a session needs: filesystem, git broker, patch review,
   // timeline, operation journal, approvals and grants, runs, exec and terminal,
   // workspace settings and the semantic index.
@@ -9346,7 +9346,7 @@ export const encode = {
   // registration carries an absolute host path.
   // ---------------------------------------------------------------------------
 
-  /** MessageBody::CodeStudioBody(WorkspacesListRequest). payload: { includeArchived } — answers with workspaces + the caller's create grant + the node picker. */
+  /** MessageBody::CodeStudioBody(WorkspacesListRequest). payload: { includeArchived } - answers with workspaces + the caller's create grant + the node picker. */
   codeStudioWorkspacesListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioWorkspacesListRequest(
@@ -9388,14 +9388,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceGetRequest). payload: { workspaceId } — detail + members + provisioning steps. */
+  /** MessageBody::CodeStudioBody(WorkspaceGetRequest). payload: { workspaceId } - detail + members + provisioning steps. */
   codeStudioWorkspaceGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioWorkspaceGetRequest(csText(payload.workspaceId ?? payload.workspace_id));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceRetryRequest). payload: { workspaceId } — resumes provisioning; `done` steps are skipped. */
+  /** MessageBody::CodeStudioBody(WorkspaceRetryRequest). payload: { workspaceId } - resumes provisioning; `done` steps are skipped. */
   codeStudioWorkspaceRetryRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioWorkspaceRetryRequest(csText(payload.workspaceId ?? payload.workspace_id));
@@ -9412,7 +9412,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceMemberSetRequest). payload: { workspaceId, userId, role } — adds or re-roles a member. */
+  /** MessageBody::CodeStudioBody(WorkspaceMemberSetRequest). payload: { workspaceId, userId, role } - adds or re-roles a member. */
   codeStudioWorkspaceMemberSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioWorkspaceMemberSetRequest(
@@ -9433,7 +9433,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceCreatorGrantSetRequest). payload: { userId, granted } — the per-user right to create workspaces. */
+  /** MessageBody::CodeStudioBody(WorkspaceCreatorGrantSetRequest). payload: { userId, granted } - the per-user right to create workspaces. */
   codeStudioWorkspaceCreatorGrantSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioWorkspaceCreatorGrantSetRequest(
@@ -9443,14 +9443,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionsListRequest). payload: { workspaceId } — the CALLER's sessions; the server filters by user with no admin bypass. */
+  /** MessageBody::CodeStudioBody(SessionsListRequest). payload: { workspaceId } - the CALLER's sessions; the server filters by user with no admin bypass. */
   codeStudioSessionsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioSessionsListRequest(csText(payload.workspaceId ?? payload.workspace_id));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionOpenRequest). payload: { workspaceId, title, autonomyMode } — the branch is derived server-side, never sent from the UI, and the account is the AGENT's, so no picker travels. */
+  /** MessageBody::CodeStudioBody(SessionOpenRequest). payload: { workspaceId, title, autonomyMode } - the branch is derived server-side, never sent from the UI, and the account is the AGENT's, so no picker travels. */
   codeStudioSessionOpenRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioSessionOpenRequest(
@@ -9461,7 +9461,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionCloseRequest). payload: { workspaceId, sessionId } — drops the worktree, keeps the branch. */
+  /** MessageBody::CodeStudioBody(SessionCloseRequest). payload: { workspaceId, sessionId } - drops the worktree, keeps the branch. */
   codeStudioSessionCloseRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioSessionCloseRequest(
@@ -9483,7 +9483,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(FileReadRequest). payload: { workspaceId, sessionId, path, startLine?, endLine? } — 1-based inclusive range, both omitted = whole file. */
+  /** MessageBody::CodeStudioBody(FileReadRequest). payload: { workspaceId, sessionId, path, startLine?, endLine? } - 1-based inclusive range, both omitted = whole file. */
   codeStudioFileReadRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const startLine = payload.startLine ?? payload.start_line;
@@ -9498,7 +9498,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(FileWriteRequest). payload: { workspaceId, sessionId, path, content, expectedBlobSha? } — omitted sha means the file must not exist yet. */
+  /** MessageBody::CodeStudioBody(FileWriteRequest). payload: { workspaceId, sessionId, path, content, expectedBlobSha? } - omitted sha means the file must not exist yet. */
   codeStudioFileWriteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9557,7 +9557,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(FileGrepRequest). payload: { workspaceId, sessionId, query, glob, regex, maxResults } — regex=false keeps the query literal. */
+  /** MessageBody::CodeStudioBody(FileGrepRequest). payload: { workspaceId, sessionId, query, glob, regex, maxResults } - regex=false keeps the query literal. */
   codeStudioFileGrepRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9578,7 +9578,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitLogRequest). payload: { workspaceId, sessionId, path, limit } — empty path = whole branch. */
+  /** MessageBody::CodeStudioBody(GitLogRequest). payload: { workspaceId, sessionId, path, limit } - empty path = whole branch. */
   codeStudioGitLogRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9597,7 +9597,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitDiffRequest). payload: { workspaceId, sessionId, path, staged, base } — empty base = the session base commit. */
+  /** MessageBody::CodeStudioBody(GitDiffRequest). payload: { workspaceId, sessionId, path, staged, base } - empty base = the session base commit. */
   codeStudioGitDiffRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9610,7 +9610,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitCommitRequest). payload: { workspaceId, sessionId, message, patchSetId? } — no patch set opens the review gate instead of committing. */
+  /** MessageBody::CodeStudioBody(GitCommitRequest). payload: { workspaceId, sessionId, message, patchSetId? } - no patch set opens the review gate instead of committing. */
   codeStudioGitCommitRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9622,7 +9622,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitPushRequest). payload: { workspaceId, sessionId, remote, setUpstream } — mandatory-interactive, the answer may be an approval question. */
+  /** MessageBody::CodeStudioBody(GitPushRequest). payload: { workspaceId, sessionId, remote, setUpstream } - mandatory-interactive, the answer may be an approval question. */
   codeStudioGitPushRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9634,7 +9634,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitSyncRequest). payload: { workspaceId, sessionId, mode } — 'fetch' | 'pull'. */
+  /** MessageBody::CodeStudioBody(GitSyncRequest). payload: { workspaceId, sessionId, mode } - 'fetch' | 'pull'. */
   codeStudioGitSyncRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...csScope(payload), mode: csText(payload.mode, 'fetch') };
@@ -9642,7 +9642,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitMergeRequest). payload: { workspaceId, sessionId, sourceBranch, targetBranch } — a conflict comes back as a result, not an error. */
+  /** MessageBody::CodeStudioBody(GitMergeRequest). payload: { workspaceId, sessionId, sourceBranch, targetBranch } - a conflict comes back as a result, not an error. */
   codeStudioGitMergeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9666,7 +9666,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(GitMergeAbandonRequest). payload: { workspaceId, sessionId, opId } — drops a held integration worktree and its private ref. */
+  /** MessageBody::CodeStudioBody(GitMergeAbandonRequest). payload: { workspaceId, sessionId, opId } - drops a held integration worktree and its private ref. */
   codeStudioGitMergeAbandonRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...csScope(payload), op_id: csText(payload.opId ?? payload.op_id) };
@@ -9681,7 +9681,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(PatchSetsListRequest). payload: { workspaceId, sessionId, status } — empty status = every status. */
+  /** MessageBody::CodeStudioBody(PatchSetsListRequest). payload: { workspaceId, sessionId, status } - empty status = every status. */
   codeStudioPatchSetsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...csScope(payload), status: csText(payload.status) };
@@ -9689,7 +9689,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(PatchSetGetRequest). payload: { workspaceId, sessionId, patchSetId } — files with their hunks. */
+  /** MessageBody::CodeStudioBody(PatchSetGetRequest). payload: { workspaceId, sessionId, patchSetId } - files with their hunks. */
   codeStudioPatchSetGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9700,7 +9700,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(PatchDecideRequest). payload: { workspaceId, sessionId, patchSetId, files:[{ patchFileId, decision, note, hunks:[{ patchHunkId, decision }] }] } — decision: accept|reject|request_revision. */
+  /** MessageBody::CodeStudioBody(PatchDecideRequest). payload: { workspaceId, sessionId, patchSetId, files:[{ patchFileId, decision, note, hunks:[{ patchHunkId, decision }] }] } - decision: accept|reject|request_revision. */
   codeStudioPatchDecideRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const files = (Array.isArray(payload.files) ? payload.files : []).map((f) => ({
@@ -9732,7 +9732,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionTimelineRequest). payload: { workspaceId, sessionId, afterSeq, limit } — afterSeq is the resume cursor. */
+  /** MessageBody::CodeStudioBody(SessionTimelineRequest). payload: { workspaceId, sessionId, afterSeq, limit } - afterSeq is the resume cursor. */
   codeStudioSessionTimelineRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9744,7 +9744,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionOperationsRequest). payload: { workspaceId, sessionId, status, limit } — status='unknown' lists what needs a human. */
+  /** MessageBody::CodeStudioBody(SessionOperationsRequest). payload: { workspaceId, sessionId, status, limit } - status='unknown' lists what needs a human. */
   codeStudioSessionOperationsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9756,7 +9756,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(OperationResolveRequest). payload: { workspaceId, sessionId, opId, resolution, note } — resolution: completed|failed. */
+  /** MessageBody::CodeStudioBody(OperationResolveRequest). payload: { workspaceId, sessionId, opId, resolution, note } - resolution: completed|failed. */
   codeStudioOperationResolveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9777,7 +9777,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(ApprovalDecideRequest). payload: { workspaceId, sessionId, approvalId, decision } — allow_once|allow_for_run|allow_for_session|always|deny. */
+  /** MessageBody::CodeStudioBody(ApprovalDecideRequest). payload: { workspaceId, sessionId, approvalId, decision } - allow_once|allow_for_run|allow_for_session|always|deny. */
   codeStudioApprovalDecideRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9808,7 +9808,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceAllowlistListRequest). payload: { workspaceId } — the workspace-wide 'always' scope. */
+  /** MessageBody::CodeStudioBody(WorkspaceAllowlistListRequest). payload: { workspaceId } - the workspace-wide 'always' scope. */
   codeStudioWorkspaceAllowlistListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { workspace_id: csText(payload.workspaceId ?? payload.workspace_id) };
@@ -9840,21 +9840,21 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionRunsRequest). payload: { workspaceId, sessionId } — the revision chain with the trigger of every turn. */
+  /** MessageBody::CodeStudioBody(SessionRunsRequest). payload: { workspaceId, sessionId } - the revision chain with the trigger of every turn. */
   codeStudioSessionRunsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioSessionRunsRequest(JSON.stringify(csScope(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionTasksRequest). payload: { workspaceId, sessionId } — the session's plan, the rows the build loop's gate checks. */
+  /** MessageBody::CodeStudioBody(SessionTasksRequest). payload: { workspaceId, sessionId } - the session's plan, the rows the build loop's gate checks. */
   codeStudioSessionTasksRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeCodeStudioSessionTasksRequest(JSON.stringify(csScope(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionMessageSendRequest). payload: { workspaceId, sessionId, message } — a user turn to the session's root agent. */
+  /** MessageBody::CodeStudioBody(SessionMessageSendRequest). payload: { workspaceId, sessionId, message } - a user turn to the session's root agent. */
   codeStudioSessionMessageSendRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...csScope(payload), message: csText(payload.message) };
@@ -9862,7 +9862,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionCancelRequest). payload: { workspaceId, sessionId, runId? } — no runId cancels the whole session. */
+  /** MessageBody::CodeStudioBody(SessionCancelRequest). payload: { workspaceId, sessionId, runId? } - no runId cancels the whole session. */
   codeStudioSessionCancelRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...csScope(payload), run_id: csOptText(payload.runId ?? payload.run_id) };
@@ -9870,7 +9870,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(SessionAutonomySetRequest). payload: { workspaceId, sessionId, autonomyMode } — raising is clamped to the workspace ceiling server-side. */
+  /** MessageBody::CodeStudioBody(SessionAutonomySetRequest). payload: { workspaceId, sessionId, autonomyMode } - raising is clamped to the workspace ceiling server-side. */
   codeStudioSessionAutonomySetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9881,7 +9881,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(ExecStartRequest). payload: { workspaceId, sessionId, argv:[], cwd, timeoutSecs, mountAccess, networkAccess, ephemeral } — argv is always a vector. */
+  /** MessageBody::CodeStudioBody(ExecStartRequest). payload: { workspaceId, sessionId, argv:[], cwd, timeoutSecs, mountAccess, networkAccess, ephemeral } - argv is always a vector. */
   codeStudioExecStartRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const argv = (Array.isArray(payload.argv) ? payload.argv : []).map(String);
@@ -9906,7 +9906,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(ExecOutputRequest). payload: { workspaceId, sessionId, execId, afterSeq, limit } — afterSeq is a line cursor. */
+  /** MessageBody::CodeStudioBody(ExecOutputRequest). payload: { workspaceId, sessionId, execId, afterSeq, limit } - afterSeq is a line cursor. */
   codeStudioExecOutputRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9919,7 +9919,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(TerminalOpenRequest). payload: { workspaceId, sessionId, rows, cols } — the VT machine runs on the owner node. */
+  /** MessageBody::CodeStudioBody(TerminalOpenRequest). payload: { workspaceId, sessionId, rows, cols } - the VT machine runs on the owner node. */
   codeStudioTerminalOpenRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9967,7 +9967,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(TerminalSnapshotRequest). payload: { workspaceId, sessionId, terminalId } — full grid after a reload; the stream carries only changed rows. */
+  /** MessageBody::CodeStudioBody(TerminalSnapshotRequest). payload: { workspaceId, sessionId, terminalId } - full grid after a reload; the stream carries only changed rows. */
   codeStudioTerminalSnapshotRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -9978,7 +9978,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceSettingsUpdateRequest). payload: { workspaceId, name, autonomyCeiling, egressPolicy, targetBranch?, indexEnabled, quotaDiskBytes?, quotaSessions? } — execMode is immutable and has no field. */
+  /** MessageBody::CodeStudioBody(WorkspaceSettingsUpdateRequest). payload: { workspaceId, name, autonomyCeiling, egressPolicy, targetBranch?, indexEnabled, quotaDiskBytes?, quotaSessions? } - execMode is immutable and has no field. */
   codeStudioWorkspaceSettingsUpdateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const quotaDisk = payload.quotaDiskBytes ?? payload.quota_disk_bytes;
@@ -9997,7 +9997,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceSecretSetRequest). payload: { workspaceId, repoAuthKind, secretMaterial?, sshHostFingerprint? } — material travels once and never comes back. */
+  /** MessageBody::CodeStudioBody(WorkspaceSecretSetRequest). payload: { workspaceId, repoAuthKind, secretMaterial?, sshHostFingerprint? } - material travels once and never comes back. */
   codeStudioWorkspaceSecretSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10018,7 +10018,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(IndexStatusRequest). payload: { workspaceId } — index state per branch. */
+  /** MessageBody::CodeStudioBody(IndexStatusRequest). payload: { workspaceId } - index state per branch. */
   codeStudioIndexStatusRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { workspace_id: csText(payload.workspaceId ?? payload.workspace_id) };
@@ -10037,7 +10037,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(CodeSearchRequest). payload: { workspaceId, sessionId, query, pathPrefix, limit, mode } — a semantic request may answer with grep and degraded=true. */
+  /** MessageBody::CodeStudioBody(CodeSearchRequest). payload: { workspaceId, sessionId, query, pathPrefix, limit, mode } - a semantic request may answer with grep and degraded=true. */
   codeStudioCodeSearchRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10051,7 +10051,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — live session timeline. payload: { workspaceId, sessionId, afterSeq } — chunks = CodeStudioSessionStreamEvent, end = CodeStudioSessionStreamEnd. `afterSeq` is the resume cursor: pass the last `seq` rendered and the stream continues without a gap or a repeat; 0 replays from the first event. */
+  /** Subscribe - live session timeline. payload: { workspaceId, sessionId, afterSeq } - chunks = CodeStudioSessionStreamEvent, end = CodeStudioSessionStreamEnd. `afterSeq` is the resume cursor: pass the last `seq` rendered and the stream continues without a gap or a repeat; 0 replays from the first event. */
   codeStudioSessionStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10062,7 +10062,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — live terminal grid. payload: { workspaceId, sessionId, terminalId, afterRevision } — chunks = CodeStudioTerminalStreamSnapshot / CodeStudioTerminalStreamDelta, end = CodeStudioTerminalStreamEnd. Pass the revision already rendered to skip the snapshot; anything else earns a full grid first. Cells arrive parsed — the VT machine runs on the owner node. */
+  /** Subscribe - live terminal grid. payload: { workspaceId, sessionId, terminalId, afterRevision } - chunks = CodeStudioTerminalStreamSnapshot / CodeStudioTerminalStreamDelta, end = CodeStudioTerminalStreamEnd. Pass the revision already rendered to skip the snapshot; anything else earns a full grid first. Cells arrive parsed - the VT machine runs on the owner node. */
   codeStudioTerminalStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10074,7 +10074,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Subscribe — indexing progress. payload: { workspaceId, afterSeq } — end = CodeStudioIndexStreamEnd. The semantic index is phase 7, so the stream closes with reason 'index_unavailable' rather than reporting progress nothing produces. */
+  /** Subscribe - indexing progress. payload: { workspaceId, afterSeq } - end = CodeStudioIndexStreamEnd. The semantic index is phase 7, so the stream closes with reason 'index_unavailable' rather than reporting progress nothing produces. */
   codeStudioIndexStreamRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10085,7 +10085,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(PatchBlobGetRequest). payload: { workspaceId, sessionId, blobSha } — one CAS blob, so a partially accepted file is rebuilt whole instead of from hunk windows. */
+  /** MessageBody::CodeStudioBody(PatchBlobGetRequest). payload: { workspaceId, sessionId, blobSha } - one CAS blob, so a partially accepted file is rebuilt whole instead of from hunk windows. */
   codeStudioPatchBlobGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10096,7 +10096,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(TerminalsListRequest). payload: { workspaceId, sessionId } — shells already open in the session, so a reload rebuilds the dock instead of opening a second shell. */
+  /** MessageBody::CodeStudioBody(TerminalsListRequest). payload: { workspaceId, sessionId } - shells already open in the session, so a reload rebuilds the dock instead of opening a second shell. */
   codeStudioTerminalsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = csScope(payload);
@@ -10104,7 +10104,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(WorkspaceMemberCandidatesRequest). payload: { workspaceId?, query, limit } — omit `workspaceId` in the creation wizard, which has no workspace whose members could be excluded yet; pass it on the member tab and the answer leaves the current members out. */
+  /** MessageBody::CodeStudioBody(WorkspaceMemberCandidatesRequest). payload: { workspaceId?, query, limit } - omit `workspaceId` in the creation wizard, which has no workspace whose members could be excluded yet; pass it on the member tab and the answer leaves the current members out. */
   codeStudioWorkspaceMemberCandidatesRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10116,7 +10116,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(ProjectLinkListRequest). payload: { workspaceId } — projects this workspace is linked to. */
+  /** MessageBody::CodeStudioBody(ProjectLinkListRequest). payload: { workspaceId } - projects this workspace is linked to. */
   codeStudioProjectLinkListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { workspace_id: csText(payload.workspaceId ?? payload.workspace_id) };
@@ -10124,7 +10124,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(ProjectLinkSetRequest). payload: { workspaceId, projectId, linked } — `linked` picks the direction; the answer is the whole CodeStudioProjectLinkListResponse, so nothing has to be merged client-side. */
+  /** MessageBody::CodeStudioBody(ProjectLinkSetRequest). payload: { workspaceId, projectId, linked } - `linked` picks the direction; the answer is the whole CodeStudioProjectLinkListResponse, so nothing has to be merged client-side. */
   codeStudioProjectLinkSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10136,7 +10136,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::CodeStudioBody(RepoTreeRequest). payload: { workspaceId, projectId, commit, pathPrefix, limit } — structure of a PINNED commit of a linked workspace. `commit` is a resolved object id: a branch name would let the listed code drift from the tested one, and no host path exists on this wire. */
+  /** MessageBody::CodeStudioBody(RepoTreeRequest). payload: { workspaceId, projectId, commit, pathPrefix, limit } - structure of a PINNED commit of a linked workspace. `commit` is a resolved object id: a branch name would let the listed code drift from the tested one, and no host path exists on this wire. */
   codeStudioRepoTreeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -10176,7 +10176,7 @@ export const encode = {
   /**
    * MessageBody::EnvironmentPromotionBody(SetKindRequest { newKind, confirmEnvironmentName }).
    * `newKind`: "dev"|"test"|"prod". `confirmEnvironmentName` is REQUIRED
-   * (must equal exactly "PROD") when switching to Prod — the server rejects
+   * (must equal exactly "PROD") when switching to Prod - the server rejects
    * anything else, this is not a client-side convenience gate.
    */
   environmentSetKindRequest(correlationId, payload = {}, sequence = 1) {
@@ -10195,7 +10195,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::EnvironmentPromotionBody(ExportBundleRequest) (unit) — file-transport export of the local node's current config bundle. */
+  /** MessageBody::EnvironmentPromotionBody(ExportBundleRequest) (unit) - file-transport export of the local node's current config bundle. */
   environmentExportBundleRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeEnvironmentExportBundleRequest();
@@ -10205,7 +10205,7 @@ export const encode = {
   /**
    * MessageBody::EnvironmentPromotionBody(ImportFromFileRequest { archiveBytes }).
    * `archiveBytes` is a Uint8Array read from a `tf-file-input` file picker.
-   * Answers with a `PullStartResponse` (`pullId`) — the file path converges
+   * Answers with a `PullStartResponse` (`pullId`) - the file path converges
    * with the QUIC pull path immediately after upload, same diff/apply steps.
    */
   environmentImportFromFileRequest(correlationId, payload = {}, sequence = 1) {
@@ -10215,14 +10215,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::EnvironmentPromotionBody(PullDonorListRequest) (unit) — trusted peers eligible as a pull donor, with their declared environment. */
+  /** MessageBody::EnvironmentPromotionBody(PullDonorListRequest) (unit) - trusted peers eligible as a pull donor, with their declared environment. */
   environmentPullDonorListRequest(correlationId, sequence = 1) {
     assertReady();
     const body = requests.encodeEnvironmentPullDonorListRequest();
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::EnvironmentPromotionBody(PullStartRequest { donorNodeId }) — fetches the donor's bundle over QUIC, ready for preview/apply. */
+  /** MessageBody::EnvironmentPromotionBody(PullStartRequest { donorNodeId }) - fetches the donor's bundle over QUIC, ready for preview/apply. */
   environmentPullStartRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeEnvironmentPullStartRequest(
@@ -10238,7 +10238,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::EnvironmentPromotionBody(ImportPreviewDiffRequest { pullId}) — diff a fetched pull against local state, before anything is written. */
+  /** MessageBody::EnvironmentPromotionBody(ImportPreviewDiffRequest { pullId}) - diff a fetched pull against local state, before anything is written. */
   environmentImportPreviewDiffRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeEnvironmentImportPreviewDiffRequest(String(payload.pullId ?? payload.pull_id ?? ''));
@@ -10248,7 +10248,7 @@ export const encode = {
   /**
    * MessageBody::EnvironmentPromotionBody(ImportApplyRequest { pullId, confirmEnvironmentName, selectedResourceKeys }).
    * `confirmEnvironmentName` is REQUIRED (must equal the TARGET environment's
-   * name, uppercased) for an upward promotion (in particular onto Prod) —
+   * name, uppercased) for an upward promotion (in particular onto Prod) -
    * validated server-side (D-Z12.8). `selectedResourceKeys` are
    * `"table:resourceId"` strings, one per checked diff row.
    */
@@ -10263,10 +10263,10 @@ export const encode = {
   },
 
   // ===========================================================================
-  // Shared map — MessageBody::MapBody. Sites (places), scenes (one metric
+  // Shared map - MessageBody::MapBody. Sites (places), scenes (one metric
   // reconstruction each) and device placement. Fields are the wire's
   // snake_case; an absent filter is `null`, never an empty string. Geometry
-  // never travels here — it arrives on the `map:` stream.
+  // never travels here - it arrives on the `map:` stream.
   // ===========================================================================
 
   /** Every site of the caller's organization, with scene/device counts. */
@@ -10337,7 +10337,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  // wire: MapBody::SceneDeleteRequest — `force` also drops geometry on disk.
+  // wire: MapBody::SceneDeleteRequest - `force` also drops geometry on disk.
   mapSceneDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeMapSceneDeleteRequest(JSON.stringify({
@@ -10358,7 +10358,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  // wire: MapBody::SceneGeoAnchorSetRequest — a null component clears it.
+  // wire: MapBody::SceneGeoAnchorSetRequest - a null component clears it.
   mapSceneGeoAnchorSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeMapSceneGeoAnchorSetRequest(JSON.stringify({
@@ -10403,7 +10403,7 @@ export const encode = {
   },
 
   // ===========================================================================
-  // Organizational structure — MessageBody::OrgStructureBody. Effective-dated
+  // Organizational structure - MessageBody::OrgStructureBody. Effective-dated
   // units, positions, reporting lines and assignments. Fields are the wire's
   // snake_case; a date is `YYYY-MM-DD`; an absent optional is `null`. Every
   // write needs org.admin and a change dated before today needs
@@ -10619,7 +10619,7 @@ export const encode = {
    * letter: unitTypeCreate, unitTypeUpdate, unitTypeDelete, unitCreate,
    * unitUpdate, unitMove, unitEnd, headSet, deputyHeadsSet, positionCreate,
    * positionUpdate, positionMove, positionEnd, reportingLineSet,
-   * externalPersonCreate, assign, assignmentUpdate, assignmentEnd — and the
+   * externalPersonCreate, assign, assignmentUpdate, assignmentEnd - and the
    * fields are the ones of the single request (`orgUnitCreateRequest`...).
    * `tempId` ("tmp:" + anything) names what a creating operation makes; later
    * operations may use it wherever the request takes that id.
@@ -10669,7 +10669,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Who is away and which deputies are in force on a day (default today) — no reasons. */
+  /** Who is away and which deputies are in force on a day (default today) - no reasons. */
   // wire: OrgStructureBody::AvailabilityRequest
   orgAvailabilityRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -10779,7 +10779,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** Adds an absence — the caller's own, or anybody's for org.admin. `validTo` is exclusive; `kind` leave | training | other. */
+  /** Adds an absence - the caller's own, or anybody's for org.admin. `validTo` is exclusive; `kind` leave | training | other. */
   // wire: OrgStructureBody::AbsenceAddRequest
   orgAbsenceAddRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -10906,7 +10906,7 @@ export const encode = {
    * Tries a structure file (CSV or XLSX) without writing anything.
    * payload: { format, bytes: Uint8Array, mode?: 'upsert' | 'replace', asOf?, confirmBackdated?,
    * confirmEnded?: true when the administrator confirmed what a replace ends,
-   * resolutions?: [{ row, action: 'use_suggested_login' | 'leave_vacant' | 'skip_row', login? }] } —
+   * resolutions?: [{ row, action: 'use_suggested_login' | 'leave_vacant' | 'skip_row', login? }] } -
    * `login` pins the login the administrator saw suggested.
    */
   // wire: OrgStructureBody::ImportDryRunRequest
@@ -10944,7 +10944,7 @@ export const encode = {
   },
 
   // ===========================================================================
-  // Organizational structure — history and planned reorganizations
+  // Organizational structure - history and planned reorganizations
   // (OrgStructureBody::History*, ::ChangeSet*). A planned reorganization is an
   // administrator's document: its operations are the ones of `orgBatchRequest`
   // (`{ kind, tempId?, ...fields }`), stored and run as a batch on approval.
@@ -10994,7 +10994,7 @@ export const encode = {
 
   /**
    * Creates (no `id`) or replaces a draft, and dry-runs its operations.
-   * payload: { id?, name, effectiveDate, ops: [{ kind, tempId?, ...fields }] } — every operation dated on or after `effectiveDate`.
+   * payload: { id?, name, effectiveDate, ops: [{ kind, tempId?, ...fields }] } - every operation dated on or after `effectiveDate`.
    */
   // wire: OrgStructureBody::ChangeSetSaveRequest
   orgChangeSetSaveRequest(correlationId, payload = {}, sequence = 1) {
@@ -11055,15 +11055,15 @@ export const encode = {
   },
 
   // ===========================================================================
-  // Agent provider accounts — MessageBody::ProviderAccountBody. The fields are
-  // the wire's snake_case; an ABSENT filter is `null`, never an empty string —
+  // Agent provider accounts - MessageBody::ProviderAccountBody. The fields are
+  // the wire's snake_case; an ABSENT filter is `null`, never an empty string -
   // the core treats `Some("")` as a filter that matches nothing. A login id
   // names the node running its terminal, so the login exchange needs no node
   // parameter after the start.
   // ===========================================================================
 
   /** Robot vendor account → bound robots (serial, LAN key, discovered IP). */
-  // wire: RobotCloudBody::DevicesRequest — the password is never echoed back.
+  // wire: RobotCloudBody::DevicesRequest - the password is never echoed back.
   robotCloudDevicesRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeRobotCloudDevicesRequest(JSON.stringify({
@@ -11116,7 +11116,7 @@ export const encode = {
   /**
    * Zmiana nazwy, stanu albo limitu równoległych sesji konta; pominięte pole
    * zostaje bez zmian. Limit to jedyne pole, w którym 0 JEST wartością („bez
-   * limitu"), więc `csOptNumber` przepuszcza je jako 0, a nie jako null —
+   * limitu"), więc `csOptNumber` przepuszcza je jako 0, a nie jako null -
    * `null` znaczyłoby dla serwera „nie dotykaj".
    */
   // wire: AccountUpdateRequest
@@ -11163,7 +11163,7 @@ export const encode = {
   },
 
   /**
-   * Pełna lista grantów konta — czego nie ma na liście, zostaje odebrane.
+   * Pełna lista grantów konta - czego nie ma na liście, zostaje odebrane.
    * `display_name` i `member_count` są polami odpowiedzi; w żądaniu liczy się
    * para (subject_type, subject_id), a serwer rozwiązuje nazwy sam.
    */
@@ -11224,7 +11224,7 @@ export const encode = {
 
   /**
    * Rozpoczyna logowanie u dostawcy (A02). Bez `nodeId` konto loguje się na
-   * swoim nodzie macierzystym, a gdy go nie ma — na tym, który odpowiada.
+   * swoim nodzie macierzystym, a gdy go nie ma - na tym, który odpowiada.
    */
   // wire: LoginStartRequest
   providerAccountLoginStartRequest(correlationId, payload = {}, sequence = 1) {
@@ -11301,7 +11301,7 @@ export const encode = {
   },
 
   // ===========================================================================
-  // TentaNas — MessageBody::TentaNasBody. Every request except NodesList is
+  // TentaNas - MessageBody::TentaNasBody. Every request except NodesList is
   // forwarded to the node picked in the header (`targetNodeId`), the fields
   // are the wire's snake_case; `sudoPassword` rides the encrypted mesh in the
   // body and the core wipes it after the request.
@@ -11373,7 +11373,7 @@ export const encode = {
    * `acknowledgeParityFault` is the admin's confirm of a Sync over a recorded
    * Scrub or Repair fault: the id of THAT fault (`syncFaultId` of the array),
    * never shown. Absent means not acknowledged, and the node refuses such a
-   * Sync over a fault — as it refuses one that names another fault.
+   * Sync over a fault - as it refuses one that names another fault.
    */
   tentaNasElasticArraySyncRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -11402,7 +11402,7 @@ export const encode = {
   },
 
   /**
-   * Harmonogram movera RAZEM z jego regułami — okno n15 jest jednym
+   * Harmonogram movera RAZEM z jego regułami - okno n15 jest jednym
    * formularzem, więc jest też jednym żądaniem.
    */
   tentaNasElasticMoverScheduleSetRequest(correlationId, payload = {}, sequence = 1) {
@@ -11437,7 +11437,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::TentaNasBody(SharingStopRequest) — n18d "Wyłącz i zatrzymaj
+   * MessageBody::TentaNasBody(SharingStopRequest) - n18d "Wyłącz i zatrzymaj
    * udostępnianie…" (wave 10): a four-eyes request for the answering node.
    * No fields; answers with ApprovalPendingResponse.
    */
@@ -11448,7 +11448,7 @@ export const encode = {
   },
 
   /**
-   * MessageBody::TentaNasBody(DiskWipePlanRequest) — read-only, but privileged:
+   * MessageBody::TentaNasBody(DiskWipePlanRequest) - read-only, but privileged:
    * the refusals name this node's pools, arrays and journal owners.
    */
   tentaNasDiskWipePlanRequest(correlationId, payload = {}, sequence = 1) {
@@ -11604,7 +11604,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(EnvironmentRequest). payload: { refresh? } — true re-probes instead of answering from cache. */
+  /** MessageBody::TentaNasBody(EnvironmentRequest). payload: { refresh? } - true re-probes instead of answering from cache. */
   tentaNasEnvironmentRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { refresh: Boolean(payload.refresh) };
@@ -11619,7 +11619,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(ElevationProvisionRequest). payload: { sudoPassword } — answers with JobResponse. */
+  /** MessageBody::TentaNasBody(ElevationProvisionRequest). payload: { sudoPassword } - answers with JobResponse. */
   tentaNasElevationProvisionRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { sudo_password: csText(payload.sudoPassword ?? payload.sudo_password) };
@@ -11627,7 +11627,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(ElevationArmRequest). payload: { sudoPassword, ttlSecs? } — 0 = the node's configured TTL. */
+  /** MessageBody::TentaNasBody(ElevationArmRequest). payload: { sudoPassword, ttlSecs? } - 0 = the node's configured TTL. */
   tentaNasElevationArmRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -11645,7 +11645,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(ElevationRemoveRequest). payload: { sudoPassword } — answers with JobResponse. */
+  /** MessageBody::TentaNasBody(ElevationRemoveRequest). payload: { sudoPassword } - answers with JobResponse. */
   tentaNasElevationRemoveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { sudo_password: csText(payload.sudoPassword ?? payload.sudo_password) };
@@ -11653,7 +11653,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(PackagesInstallRequest). payload: { featureId, sudoPassword? } — answers with JobResponse. */
+  /** MessageBody::TentaNasBody(PackagesInstallRequest). payload: { featureId, sudoPassword? } - answers with JobResponse. */
   tentaNasPackagesInstallRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -11664,7 +11664,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(JobsListRequest). payload: { limit? } — 0 = server default. */
+  /** MessageBody::TentaNasBody(JobsListRequest). payload: { limit? } - 0 = server default. */
   tentaNasJobsListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { limit: Number(payload.limit ?? 0) };
@@ -11703,7 +11703,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(DiskSmartTestRequest). payload: { diskId, kind: 'short'|'long', sudoPassword? } — answers with JobResponse. */
+  /** MessageBody::TentaNasBody(DiskSmartTestRequest). payload: { diskId, kind: 'short'|'long', sudoPassword? } - answers with JobResponse. */
   tentaNasDiskSmartTestRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -11715,7 +11715,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(DiskSmartTestBatchRequest). payload: { diskIds: string[], kind: 'short'|'long', sudoPassword? } — one job over every disk; answers with JobResponse. */
+  /** MessageBody::TentaNasBody(DiskSmartTestBatchRequest). payload: { diskIds: string[], kind: 'short'|'long', sudoPassword? } - one job over every disk; answers with JobResponse. */
   tentaNasDiskSmartTestBatchRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const ids = payload.diskIds ?? payload.disk_ids;
@@ -11917,7 +11917,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(PoolDetachRequest) — `zpool detach` of the disk a hot
+  /** MessageBody::TentaNasBody(PoolDetachRequest) - `zpool detach` of the disk a hot
    *  spare replaced (`NasVdevDisk.detachable`). payload: { name, device, sudoPassword? } */
   tentaNasPoolDetachRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
@@ -12264,7 +12264,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(TargetsListRequest). payload: { summary? } — the block
+  /** MessageBody::TentaNasBody(TargetsListRequest). payload: { summary? } - the block
    *  targets of n12 plus what this node can serve (LIO, nvmet, iSER, NVMe-oF/RDMA,
    *  DH-HMAC-CHAP), its interfaces and the zvols the wizard may export. `summary: true` is
    *  the fleet poll's light answer: targets and service rows, no capabilities. */
@@ -12282,7 +12282,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(TargetCreateRequest) — the n14 wizard. */
+  /** MessageBody::TentaNasBody(TargetCreateRequest) - the n14 wizard. */
   tentaNasTargetCreateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12293,13 +12293,13 @@ export const encode = {
       create_size_bytes: Number(payload.createSizeBytes ?? payload.create_size_bytes ?? 0),
       thin: Boolean(payload.thin),
       // Empty means every interface, which the node refuses without the
-      // confirmation below — 0.0.0.0 is never a default (§5.5a).
+      // confirmation below - 0.0.0.0 is never a default (§5.5a).
       portal_interface: csText(payload.portalInterface ?? payload.portal_interface),
       transports: csTextList(payload.transports),
       auth: csTargetAuth(payload.auth),
       // nvmet keeps its DH-HMAC-CHAP keys on the HOST objects of the
       // allowlist, so an authenticated subsystem carries its host NQNs from
-      // the very first request — dropping them here would make every
+      // the very first request - dropping them here would make every
       // authenticated NVMe-oF target impossible to create.
       initiators: csTextList(payload.initiators),
       // "Opis" per entry (wave 12); a key off the list is refused by the node.
@@ -12312,13 +12312,13 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(TargetUpdateRequest) — portals, auth, the IQN/NQN allowlist
+  /** MessageBody::TentaNasBody(TargetUpdateRequest) - portals, auth, the IQN/NQN allowlist
    *  and the ALUA/ANA port groups.
    *
    *  `repick_portal` is the only way a portal's ADDRESS ever changes (owner
    *  decision 2026-09-04): the node keeps the address the admin picked unless
    *  the request asks for it to move, and only the wizard's step 2 asks. It
-   *  has to be carried here — a field this codec drops is a field the node
+   *  has to be carried here - a field this codec drops is a field the node
    *  never sees, and the wizard would silently lose the ability to re-pick an
    *  interface, which is the one repair the drift alert tells an admin to
    *  make. */
@@ -12342,7 +12342,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(TargetSessionResetRequest) — n19 "Rozłącz" (wave 12): reset
+  /** MessageBody::TentaNasBody(TargetSessionResetRequest) - n19 "Rozłącz" (wave 12): reset
    *  the iSCSI session of ONE allowlisted initiator, named by its IQN (no session id
    *  exists on the wire); `revoke` also takes it off the allowlist. JobResponse. */
   tentaNasTargetSessionResetRequest(correlationId, payload = {}, sequence = 1) {
@@ -12357,7 +12357,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(TargetOpenRequest) — "Otwórz dla wszystkich" (wave 14): the one
+  /** MessageBody::TentaNasBody(TargetOpenRequest) - "Otwórz dla wszystkich" (wave 14): the one
    *  deliberate road from an allowlisted target to an open one; retype-gated like the
    *  delete (`confirm_name` is the target's name). JobResponse. */
   tentaNasTargetOpenRequest(correlationId, payload = {}, sequence = 1) {
@@ -12374,7 +12374,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(TargetDeleteRequest) — retype-gated; the zvol and its data stay. */
+  /** MessageBody::TentaNasBody(TargetDeleteRequest) - retype-gated; the zvol and its data stay. */
   tentaNasTargetDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12471,7 +12471,7 @@ export const encode = {
    * payload: { snapshot, reason?, confirmSnapshot?, sudoPassword? }
    * The NODE decides which path it takes: with a second admin it parks and
    * answers ApprovalPendingResponse; on a single-admin fleet it runs as an
-   * ordinary red path and answers JobResponse — which is why the retyped name
+   * ordinary red path and answers JobResponse - which is why the retyped name
    * and the password travel even though most fleets never use them.
    */
   tentaNasSnapshotProtectionReleaseRequest(correlationId, payload = {}, sequence = 1) {
@@ -12501,7 +12501,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(AlertForwardSetRequest). payload: { enabled, syslogTarget?, webhookUrl?, includeAccess?, nodeWide? } — nodeWide false sets the asking organisation's own target. */
+  /** MessageBody::TentaNasBody(AlertForwardSetRequest). payload: { enabled, syslogTarget?, webhookUrl?, includeAccess?, nodeWide? } - nodeWide false sets the asking organisation's own target. */
   tentaNasAlertForwardSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12515,7 +12515,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(PoolTrimRequest). payload: { name, action, sudoPassword? } — 'start' answers JobResponse, the rest PoolResponse. */
+  /** MessageBody::TentaNasBody(PoolTrimRequest). payload: { name, action, sudoPassword? } - 'start' answers JobResponse, the rest PoolResponse. */
   tentaNasPoolTrimRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12547,7 +12547,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(ApprovalDecideRequest). payload: { requestId, approve, note?, sudoPassword? } — the APPROVER's password, never the author's. */
+  /** MessageBody::TentaNasBody(ApprovalDecideRequest). payload: { requestId, approve, note?, sudoPassword? } - the APPROVER's password, never the author's. */
   tentaNasApprovalDecideRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12560,7 +12560,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaNasBody(ApprovalSettingsSetRequest). payload: { enabled, ttlHours? } — 0 keeps the current TTL. */
+  /** MessageBody::TentaNasBody(ApprovalSettingsSetRequest). payload: { enabled, ttlHours? } - 0 keeps the current TTL. */
   tentaNasApprovalSettingsSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12572,27 +12572,27 @@ export const encode = {
   },
 
   // ===========================================================================
-  // TentaQuant — MessageBody::TentaQuantBody. The package is multi-instance:
+  // TentaQuant - MessageBody::TentaQuantBody. The package is multi-instance:
   // one instance is one laboratory, so every request but LabList carries
   // `instanceId` (the instance addon_id) and the server evaluates THAT
   // laboratory's permission matrix. Fields go on the wire in snake_case.
   // ===========================================================================
 
-  /** MessageBody::TentaQuantBody(LabListRequest). payload: {} — the laboratories the caller may enter. */
+  /** MessageBody::TentaQuantBody(LabListRequest). payload: {} - the laboratories the caller may enter. */
   tentaQuantLabListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantLabListRequest(JSON.stringify({}));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(LabOverviewRequest). payload: { instanceId } — dashboard counters of one laboratory. */
+  /** MessageBody::TentaQuantBody(LabOverviewRequest). payload: { instanceId } - dashboard counters of one laboratory. */
   tentaQuantLabOverviewRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantLabOverviewRequest(JSON.stringify(tqLab(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(LabPeopleRequest). payload: { instanceId } — the matrix expansion; `quant.instruct` only. */
+  /** MessageBody::TentaQuantBody(LabPeopleRequest). payload: { instanceId } - the matrix expansion; `quant.instruct` only. */
   tentaQuantLabPeopleRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantLabPeopleRequest(JSON.stringify(tqLab(payload)));
@@ -12601,7 +12601,7 @@ export const encode = {
 
   /**
    * MessageBody::TentaQuantBody(PeopleCandidatesRequest).
-   * payload: { instanceId, query, limit? } — the organization's accounts matching
+   * payload: { instanceId, query, limit? } - the organization's accounts matching
    * `query`, each flagged `inLab` for this laboratory. Every member may ask: the
    * share picker belongs to the project owner, not to the supervisor.
    */
@@ -12625,7 +12625,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(SettingsSetRequest). payload: { instanceId, settings, admin? } — whole documents; the server decides per field who may change what, and `admin` is `quant.admin` only. */
+  /** MessageBody::TentaQuantBody(SettingsSetRequest). payload: { instanceId, settings, admin? } - whole documents; the server decides per field who may change what, and `admin` is `quant.admin` only. */
   tentaQuantSettingsSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12637,7 +12637,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ProjectListRequest). payload: { instanceId, includeArchived? } — own ∪ shared ∪ published to the lab. */
+  /** MessageBody::TentaQuantBody(ProjectListRequest). payload: { instanceId, includeArchived? } - own ∪ shared ∪ published to the lab. */
   tentaQuantProjectListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12648,14 +12648,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ProjectGetRequest). payload: { instanceId, projectId } — the share list travels only to the owner. */
+  /** MessageBody::TentaQuantBody(ProjectGetRequest). payload: { instanceId, projectId } - the share list travels only to the owner. */
   tentaQuantProjectGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantProjectGetRequest(JSON.stringify(tqProject(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ProjectCreateRequest). payload: { instanceId, name, description?, visibility, linkedProjectId? } — `visibility: 'lab'` needs `quant.instruct`. */
+  /** MessageBody::TentaQuantBody(ProjectCreateRequest). payload: { instanceId, name, description?, visibility, linkedProjectId? } - `visibility: 'lab'` needs `quant.instruct`. */
   tentaQuantProjectCreateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12683,7 +12683,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ProjectArchiveRequest). payload: { instanceId, projectId, archived } — an archived project is read-only. */
+  /** MessageBody::TentaQuantBody(ProjectArchiveRequest). payload: { instanceId, projectId, archived } - an archived project is read-only. */
   tentaQuantProjectArchiveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...tqProject(payload), archived: Boolean(payload.archived) };
@@ -12702,14 +12702,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ProjectDeleteRequest). payload: { instanceId, projectId } — owner only. */
+  /** MessageBody::TentaQuantBody(ProjectDeleteRequest). payload: { instanceId, projectId } - owner only. */
   tentaQuantProjectDeleteRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantProjectDeleteRequest(JSON.stringify(tqProject(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ProjectShareSetRequest). payload: { instanceId, projectId, userId, role } — role `editor` or `viewer`. */
+  /** MessageBody::TentaQuantBody(ProjectShareSetRequest). payload: { instanceId, projectId, userId, role } - role `editor` or `viewer`. */
   tentaQuantProjectShareSetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12774,7 +12774,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(NotebookCreateRequest). payload: { instanceId, projectId, name, cellsJson? } — `cellsJson` is a JSON array. */
+  /** MessageBody::TentaQuantBody(NotebookCreateRequest). payload: { instanceId, projectId, name, cellsJson? } - `cellsJson` is a JSON array. */
   tentaQuantNotebookCreateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12786,7 +12786,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(NotebookGetRequest). payload: { instanceId, projectId, notebookId, version? } — absent version = the head. */
+  /** MessageBody::TentaQuantBody(NotebookGetRequest). payload: { instanceId, projectId, notebookId, version? } - absent version = the head. */
   tentaQuantNotebookGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const version = payload.version ?? null;
@@ -12798,7 +12798,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(NotebookSaveRequest). payload: { instanceId, projectId, notebookId, cellsJson, expectedVersion } — a stale version answers Conflict. */
+  /** MessageBody::TentaQuantBody(NotebookSaveRequest). payload: { instanceId, projectId, notebookId, cellsJson, expectedVersion } - a stale version answers Conflict. */
   tentaQuantNotebookSaveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12810,14 +12810,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(NotebookVersionsRequest). payload: { instanceId, projectId, notebookId } — the append-only history. */
+  /** MessageBody::TentaQuantBody(NotebookVersionsRequest). payload: { instanceId, projectId, notebookId } - the append-only history. */
   tentaQuantNotebookVersionsRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantNotebookVersionsRequest(JSON.stringify(tqNotebook(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(CircuitValidateRequest). payload: { instanceId, qasm3, inputsJson? } — the IR, or the diagnostic with its line. */
+  /** MessageBody::TentaQuantBody(CircuitValidateRequest). payload: { instanceId, qasm3, inputsJson? } - the IR, or the diagnostic with its line. */
   tentaQuantCircuitValidateRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12829,7 +12829,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(CircuitExportRequest). payload: { instanceId, qasm3, format, inputsJson? } — format `qasm3`, `qiskit` or `ir`. */
+  /** MessageBody::TentaQuantBody(CircuitExportRequest). payload: { instanceId, qasm3, format, inputsJson? } - format `qasm3`, `qiskit` or `ir`. */
   tentaQuantCircuitExportRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12875,21 +12875,21 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(RunGetRequest). payload: { instanceId, runId } — the row with its stored outputs. */
+  /** MessageBody::TentaQuantBody(RunGetRequest). payload: { instanceId, runId } - the row with its stored outputs. */
   tentaQuantRunGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantRunGetRequest(JSON.stringify(tqRun(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(RunCancelRequest). payload: { instanceId, runId } — stops a live run between gates or shots. */
+  /** MessageBody::TentaQuantBody(RunCancelRequest). payload: { instanceId, runId } - stops a live run between gates or shots. */
   tentaQuantRunCancelRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantRunCancelRequest(JSON.stringify(tqRun(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(RunPinRequest). payload: { instanceId, runId, pinned } — the results gallery. */
+  /** MessageBody::TentaQuantBody(RunPinRequest). payload: { instanceId, runId, pinned } - the results gallery. */
   tentaQuantRunPinRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...tqRun(payload), pinned: Boolean(payload.pinned) };
@@ -12897,14 +12897,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(RunKeyframesRequest). payload: { instanceId, runId } — the recorded evolution. */
+  /** MessageBody::TentaQuantBody(RunKeyframesRequest). payload: { instanceId, runId } - the recorded evolution. */
   tentaQuantRunKeyframesRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantRunKeyframesRequest(JSON.stringify(tqRun(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(RunArtifactRequest). payload: { instanceId, runId, sha256 } — a signed download URL. */
+  /** MessageBody::TentaQuantBody(RunArtifactRequest). payload: { instanceId, runId, sha256 } - a signed download URL. */
   tentaQuantRunArtifactRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...tqRun(payload), sha256: csText(payload.sha256) };
@@ -12914,7 +12914,7 @@ export const encode = {
 
   /**
    * MessageBody::TentaQuantBody(RunCompareRequest). payload: { instanceId, runIds }
-   * — up to 8 runs on one aligned axis, with TVD and Hellinger fidelity
+   * - up to 8 runs on one aligned axis, with TVD and Hellinger fidelity
    * against the FIRST id of the list. One run the caller may not read refuses
    * the whole request.
    */
@@ -12930,7 +12930,7 @@ export const encode = {
 
   /**
    * MessageBody::TentaQuantBody(RunExportRequest). payload: { instanceId, runId, parts? }
-   * — builds the scientific package as one .zip and answers with its signed
+   * - builds the scientific package as one .zip and answers with its signed
    * URL. `parts` empty means every part the run has data for.
    */
   tentaQuantRunExportRequest(correlationId, payload = {}, sequence = 1) {
@@ -12945,7 +12945,7 @@ export const encode = {
 
   /**
    * MessageBody::TentaQuantBody(RunStateQueryRequest). payload: { instanceId, runId, pairs?, topK? }
-   * — reduced density matrices, mutual information and concurrence on demand.
+   * - reduced density matrices, mutual information and concurrence on demand.
    * `pairs` is a list of [i, j]; empty asks for every pair of the register.
    */
   tentaQuantRunStateQueryRequest(correlationId, payload = {}, sequence = 1) {
@@ -12959,7 +12959,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(RunSubscribeRequest). payload: { instanceId, runId, afterSeq? } — a stream; `afterSeq` resumes it. */
+  /** MessageBody::TentaQuantBody(RunSubscribeRequest). payload: { instanceId, runId, afterSeq? } - a stream; `afterSeq` resumes it. */
   tentaQuantRunSubscribeRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...tqRun(payload), after_seq: Number(payload.afterSeq ?? payload.after_seq ?? 0) };
@@ -12967,14 +12967,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(TargetListRequest). payload: { instanceId } — tiers and nodes, with the reason a tier is missing. */
+  /** MessageBody::TentaQuantBody(TargetListRequest). payload: { instanceId } - tiers and nodes, with the reason a tier is missing. */
   tentaQuantTargetListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantTargetListRequest(JSON.stringify(tqLab(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(TargetResolveRequest). payload: { instanceId, numQubits, fromBrowser?, needsKernel? } — the `auto` rule before the run. */
+  /** MessageBody::TentaQuantBody(TargetResolveRequest). payload: { instanceId, numQubits, fromBrowser?, needsKernel? } - the `auto` rule before the run. */
   tentaQuantTargetResolveRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -12987,14 +12987,14 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(KataListRequest). payload: { instanceId } — the course in its fixed order with the caller's progress. */
+  /** MessageBody::TentaQuantBody(KataListRequest). payload: { instanceId } - the course in its fixed order with the caller's progress. */
   tentaQuantKataListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantKataListRequest(JSON.stringify(tqLab(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(KataGetRequest). payload: { instanceId, kataId } — task text and starter code; a locked kata answers NotFound. */
+  /** MessageBody::TentaQuantBody(KataGetRequest). payload: { instanceId, kataId } - task text and starter code; a locked kata answers NotFound. */
   tentaQuantKataGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = { ...tqLab(payload), kata_id: csText(payload.kataId ?? payload.kata_id) };
@@ -13002,7 +13002,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(KataSubmitRequest). payload: { instanceId, kataId, qasm3 } — graded in Core, deterministic. */
+  /** MessageBody::TentaQuantBody(KataSubmitRequest). payload: { instanceId, kataId, qasm3 } - graded in Core, deterministic. */
   tentaQuantKataSubmitRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -13014,21 +13014,21 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(KataRankingRequest). payload: { instanceId } — top five with names plus the caller's own place; empty when a supervisor switched it off. */
+  /** MessageBody::TentaQuantBody(KataRankingRequest). payload: { instanceId } - top five with names plus the caller's own place; empty when a supervisor switched it off. */
   tentaQuantKataRankingRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantKataRankingRequest(JSON.stringify(tqLab(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ExampleListRequest). payload: { instanceId } — the shipped examples in their fixed order. */
+  /** MessageBody::TentaQuantBody(ExampleListRequest). payload: { instanceId } - the shipped examples in their fixed order. */
   tentaQuantExampleListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const body = requests.encodeTentaQuantExampleListRequest(JSON.stringify(tqLab(payload)));
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ExampleGetRequest). payload: { instanceId, exampleId, qubits? } — README, circuit and reference outcome; `qubits` picks the width of a parametric example. */
+  /** MessageBody::TentaQuantBody(ExampleGetRequest). payload: { instanceId, exampleId, qubits? } - README, circuit and reference outcome; `qubits` picks the width of a parametric example. */
   tentaQuantExampleGetRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -13040,7 +13040,7 @@ export const encode = {
     return _wasm.encodeEnvelopeDirect(BigInt(correlationId), BigInt(sequence), _messageKind.META_HEARTBEAT, body);
   },
 
-  /** MessageBody::TentaQuantBody(ExampleForkRequest). payload: { instanceId, exampleId, qubits?, language } — a new private project holding the example as a notebook. */
+  /** MessageBody::TentaQuantBody(ExampleForkRequest). payload: { instanceId, exampleId, qubits?, language } - a new private project holding the example as a notebook. */
   tentaQuantExampleForkRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const request = {
@@ -13093,14 +13093,14 @@ export const encode = {
     return slaFrame(correlationId, sequence, requests.encodeSlaUnassignRequest(String(payload.flowId ?? payload.flow_id ?? '')));
   },
 
-  /** MessageBody::SlaBody(StatusRequest). payload: { flowId?, orgId? } — no flowId answers for every governed flow. */
+  /** MessageBody::SlaBody(StatusRequest). payload: { flowId?, orgId? } - no flowId answers for every governed flow. */
   slaStatusRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const flowId = payload.flowId ?? payload.flow_id;
     return slaFrame(correlationId, sequence, requests.encodeSlaStatusRequest(flowId == null ? null : String(flowId), slaOrg(payload)));
   },
 
-  /** MessageBody::SlaBody(BreachListRequest). payload: { flowId?, openOnly?, offset?, limit?, orgId? } — newest first; limit 0 = the default page. */
+  /** MessageBody::SlaBody(BreachListRequest). payload: { flowId?, openOnly?, offset?, limit?, orgId? } - newest first; limit 0 = the default page. */
   slaBreachListRequest(correlationId, payload = {}, sequence = 1) {
     assertReady();
     const flowId = payload.flowId ?? payload.flow_id;
@@ -13125,7 +13125,7 @@ export const encode = {
  *  - envelope: widok primitives (correlation_id BigInt, sequence u32, flags, ...)
  *  - body: plain JS object z pole `variant` i polami wariantu
  *
- * Rzuca Error na malformed frame — call site powinien logowac i disconnectowac.
+ * Rzuca Error na malformed frame - call site powinien logowac i disconnectowac.
  */
 export function decodeFrame(bytes) {
   assertReady();
@@ -13161,7 +13161,7 @@ export function validateFrame(bytes) {
  * (strumień PUSH `streamId = "lidar:<robotId>"`) do projekcji JS:
  * `{ hasFrame, frameSeq, pointCount, layout, resolution, origin, timestampUs,
  * raw, points }`. Layout 36-bajtowego nagłówka pochodzi z sdk-spec (jedno źródło
- * prawdy) — JS nie powiela parsowania. Zniekształcona/za krótka klatka zwraca
+ * prawdy) - JS nie powiela parsowania. Zniekształcona/za krótka klatka zwraca
  * `{ hasFrame: false }`.
  */
 export function decodeLidarFrame(bytes) {
@@ -13181,7 +13181,7 @@ export function decodeLidarFrame(bytes) {
  */
 function camelToSnakePayload(obj) {
   // i64 fields (e.g. service_id) decode to JS BigInt, which JSON.stringify
-  // cannot serialize. Coerce to Number — these ids are well within the safe
+  // cannot serialize. Coerce to Number - these ids are well within the safe
   // integer range, and the wasm decoder parses them back into i64.
   if (typeof obj === 'bigint') return Number(obj);
   if (obj == null || typeof obj !== 'object') return obj;
@@ -13206,7 +13206,7 @@ function csScope(payload) {
   };
 }
 
-/** The laboratory a TentaQuant request means — every one of them but LabList carries it. */
+/** The laboratory a TentaQuant request means - every one of them but LabList carries it. */
 function tqLab(payload) {
   return { instance_id: csText(payload.instanceId ?? payload.instance_id) };
 }
@@ -13296,7 +13296,7 @@ function tqSimulateOptions(value) {
 }
 
 /**
- * The admin half — isolation, retention, the trusted-native acknowledgement.
+ * The admin half - isolation, retention, the trusted-native acknowledgement.
  * Absent means "not edited": only `quant.admin` receives it in the response,
  * and only an admin form sends it back.
  */
@@ -13339,7 +13339,7 @@ function csOptBool(value) {
   return value == null ? null : Boolean(value);
 }
 
-/** NasSchedule with every field present — serde has no defaults for the cadence struct. */
+/** NasSchedule with every field present - serde has no defaults for the cadence struct. */
 function csSchedule(value) {
   const s = value || {};
   return {
@@ -13395,7 +13395,7 @@ function csNfsOptions(value) {
  * The two secrets travel OUTWARD only, and only when the user typed one: an
  * absent secret means "keep the stored one", which is what lets an admin edit
  * a portal without re-typing the CHAP password. `secretSet`/`mutualSecretSet`
- * are answers from the node and are never sent back — the node knows.
+ * are answers from the node and are never sent back - the node knows.
  */
 function csTargetAuth(value) {
   if (!value) return null;
@@ -13424,7 +13424,7 @@ function csTargetPortals(value) {
   }));
 }
 
-/** NasTargetPortGroup list — the ALUA/ANA state the target carries (R8). */
+/** NasTargetPortGroup list - the ALUA/ANA state the target carries (R8). */
 function csTargetPortGroups(value) {
   if (!Array.isArray(value)) return [];
   return value.map((g) => ({
@@ -13446,7 +13446,7 @@ function csPropertyChanges(value) {
 
 function assertReady() {
   if (!_wasm) {
-    throw new Error('codec not ready — await codecReady before calling codec functions');
+    throw new Error('codec not ready - await codecReady before calling codec functions');
   }
 }
 

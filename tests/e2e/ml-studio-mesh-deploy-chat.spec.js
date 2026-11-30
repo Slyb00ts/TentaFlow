@@ -3,9 +3,9 @@
 // Description: LIVE e2e of DEPLOY + USE of an FT LLM model over mesh. The model
 //              `b9323d8b…` was trained+exported on Node B (its `gguf_path` lives
 //              on B). From Node A (https://localhost:8095, power1) we open the FT
-//              project, DEPLOY it from the "Modele" tab — service_manifest_deploy
+//              project, DEPLOY it from the "Modele" tab - service_manifest_deploy
 //              forwards the deploy to B (ServiceDeployRemote), B loads its own
-//              local GGUF — then QUERY it ("Zapytaj"): A sends MlChat over mesh,
+//              local GGUF - then QUERY it ("Zapytaj"): A sends MlChat over mesh,
 //              B runs inference on its deployed engine and returns text. Proves
 //              the train→export→DEPLOY→USE loop closes from A for a model on B.
 //              Standalone node script; screenshots in /tmp/mlstudio-meshchat/.
@@ -77,7 +77,7 @@ async function shot(page, file) {
       if (!flags.found) throw new Error('brak wiersza modelu w tabeli');
 
       if (flags.canChat) {
-        step('2. Deploy modelu z mesh (A→B)', true, 'model już wdrożony wcześniej — pomijam Wdróż');
+        step('2. Deploy modelu z mesh (A→B)', true, 'model już wdrożony wcześniej - pomijam Wdróż');
       } else {
         if (!flags.canDeploy) throw new Error('model nie pokazuje akcji Wdróż (brak eksportu?)');
         // tf-button text pierces shadow DOM via Playwright text engine.
@@ -91,7 +91,7 @@ async function shot(page, file) {
           const row = (table?.rows || []).find((r) => String(r._modelId || '').startsWith(prefix));
           return row && row._canChat;
         }, MODEL_PREFIX, { timeout: 30000 });
-        step('2. Deploy modelu z mesh (A→B, klik „Wdróż")', true, 'deploy OK — pojawiła się akcja „Zapytaj"');
+        step('2. Deploy modelu z mesh (A→B, klik „Wdróż")', true, 'deploy OK - pojawiła się akcja „Zapytaj"');
       }
       await shot(page, '02-deploy.png');
     } catch (e) {
@@ -100,7 +100,7 @@ async function shot(page, file) {
       throw e;
     }
 
-    // ---- Step 3: USE the model — click "Zapytaj", send a prompt, read the answer ----
+    // ---- Step 3: USE the model - click "Zapytaj", send a prompt, read the answer ----
     try {
       // Open the chat modal via the row "Zapytaj" action (before the modal's own send btn exists).
       const askBtn = page.getByText('Zapytaj', { exact: true }).first();
@@ -150,7 +150,7 @@ async function shot(page, file) {
     console.log(`Błędy konsoli JS: ${consoleErrors.length}`);
     consoleErrors.slice(0, 20).forEach((e) => console.log('  JS> ' + e));
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     await browser.close();

@@ -1,4 +1,4 @@
-# Analityka — unifikacja „Analityka modeli" + „Zużycie tokenów"
+# Analityka - unifikacja „Analityka modeli" + „Zużycie tokenów"
 
 Data: 2026-08-19 · Mockupy: `m01`–`m06` · Wcześniejsze wersje: `model-metrics-20260630`
 
@@ -9,26 +9,26 @@ Dwa ekrany robią w ~70% to samo, a każdy robi to inaczej i brzydko:
 | Problem | Dowód |
 |---|---|
 | Duplikacja danych | `TokenUsageSummaryWire` (8 pól) to ścisły podzbiór `ModelMetricsRowWire`; tabela „Zużycie" = tabele model-metrics minus koszt/percentyle |
-| Dwie tabele źródłowe, dwie ścieżki zapisu | `token_usage_daily` (AI gateway) vs `model_metrics_rollup` (runtime executor) — liczby na ekranach MOGĄ się różnić; `bump_model_metric_row` hardkoduje `audio_ms:0, images:0` |
+| Dwie tabele źródłowe, dwie ścieżki zapisu | `token_usage_daily` (AI gateway) vs `model_metrics_rollup` (runtime executor) - liczby na ekranach MOGĄ się różnić; `bump_model_metric_row` hardkoduje `audio_ms:0, images:0` |
 | Gołe UUID | user = UUID, node = 64-hex; backend MA nazwy (`user_accounts.display_name`, `user_groups.name`, `sync_nodes.display_name`) ale ich nie dołącza |
 | Fałszywy status | chip „online" przy nodach jest bezwarunkowy (`model-metrics.js:823`); realny liveness leży w `sync_nodes.last_seen_at` |
-| Wykres ręczny SVG | `renderTokenChart` z `preserveAspectRatio="none"` — słupki rozciągają się nierównomiernie na każdej szerokości ≠ 960px; `<title>` zamiast tooltipa |
+| Wykres ręczny SVG | `renderTokenChart` z `preserveAspectRatio="none"` - słupki rozciągają się nierównomiernie na każdej szerokości ≠ 960px; `<title>` zamiast tooltipa |
 | Komponenty wykresów nieużywane | `TfCartesianChart` (tooltip, legenda, zoom, ResizeObserver) istnieje; model-metrics go nie importuje, token-usage nie włącza legendy/tooltipa |
 | Zero animacji | brak keyframes/transition w tf-line/bar-chart i w CSS obu ekranów |
 | token-usage bez CSS | klasy `.tu-*` nie istnieją w żadnym arkuszu; layout trzyma się na `.card` i inline style |
 | Rozjazd tokenów CSS | model-metrics.css używa `--text-2/--bg-3`, komponenty `--tf-*`; piksele na sztywno (11.5px, 14px…) |
-| i18n | tylko pl+en (de/es/fr — zero kluczy), ~20 kluczy zdublowanych między `token_usage.*` i `model_metrics.*` |
+| i18n | tylko pl+en (de/es/fr - zero kluczy), ~20 kluczy zdublowanych między `token_usage.*` i `model_metrics.*` |
 | Nieczytelne liczby | `121000000` w tabelach bez skalowania jednostek |
 
 ## 2. Decyzje projektowe
 
 **D1. Jeden ekran „Analityka"** zastępuje oba. Zakładki: Przegląd · Użytkownicy i grupy · Modele · Nody i serwisy · Limity · Rozliczenia. Nav: jedna pozycja, `token-usage` i `model-metrics` znikają.
 
-**D2. Jedno źródło danych.** Ekran czyta wyłącznie `model_metrics_rollup` (ma wszystko + percentyle + koszty). `token_usage_daily` zostaje TYLKO dla egzekwowania quot (AI gateway) — przestaje być źródłem UI. Zakładka „Zużycie" umiera (duplikat); „Limity" i „Koordynator" łączą się w jedną zakładkę „Limity".
+**D2. Jedno źródło danych.** Ekran czyta wyłącznie `model_metrics_rollup` (ma wszystko + percentyle + koszty). `token_usage_daily` zostaje TYLKO dla egzekwowania quot (AI gateway) - przestaje być źródłem UI. Zakładka „Zużycie" umiera (duplikat); „Limity" i „Koordynator" łączą się w jedną zakładkę „Limity".
 
-**D3. Nazwy zamiast UUID — rozwiązywane po stronie Core.** Wire rows dostają opcjonalne `display_name` (append-only, `#[serde(default)]`): user → `display_name||username||email`, group → `name`, node → `sync_nodes.display_name`, model → `display_name` z katalogu. UI pokazuje nazwę jako tytuł, skrócone ID jako drugi wiersz (`tf-table__cell-sub`). Liveness nodów z `last_seen_at` (zielona pulsująca kropka / szara), nie hardkod.
+**D3. Nazwy zamiast UUID - rozwiązywane po stronie Core.** Wire rows dostają opcjonalne `display_name` (append-only, `#[serde(default)]`): user → `display_name||username||email`, group → `name`, node → `sync_nodes.display_name`, model → `display_name` z katalogu. UI pokazuje nazwę jako tytuł, skrócone ID jako drugi wiersz (`tf-table__cell-sub`). Liveness nodów z `last_seen_at` (zielona pulsująca kropka / szara), nie hardkod.
 
-**D4. Adaptacyjne jednostki liczb.** Jedna funkcja `fmtCompact(n)`: `<10 tys` → pełna liczba z separatorem; `<1 mln` → `12,4 tys`; `<1 mld` → `121 mln`; dalej → `3,2 mld`. Pełna wartość zawsze w tooltipie (`title`). Wyjątek: Rozliczenia — kwoty i tokeny DOKŁADNE (separator tysięcy), bo to podstawa faktur. Osie wykresów: `fmtCompact`.
+**D4. Adaptacyjne jednostki liczb.** Jedna funkcja `fmtCompact(n)`: `<10 tys` → pełna liczba z separatorem; `<1 mln` → `12,4 tys`; `<1 mld` → `121 mln`; dalej → `3,2 mld`. Pełna wartość zawsze w tooltipie (`title`). Wyjątek: Rozliczenia - kwoty i tokeny DOKŁADNE (separator tysięcy), bo to podstawa faktur. Osie wykresów: `fmtCompact`.
 
 **D5. Wykresy: rozbudowa `TfCartesianChart`, żadnej zewnętrznej biblioteki.** Do komponentu dochodzą: animacja wejścia (słupki `scaleY` 420 ms cubic-bezier ze staggerem 12 ms/słupek, linie `stroke-dashoffset`; jednorazowo, wyłączana `prefers-reduced-motion`), crosshair + tooltip domyślnie ON, stacked bary z zaokrąglonym szczytem, poprawny `viewBox` liczony z `ResizeObserver` (koniec z `preserveAspectRatio="none"`). Model-metrics porzuca ręczny SVG.
 
@@ -41,7 +41,7 @@ Dwa ekrany robią w ~70% to samo, a każdy robi to inaczej i brzydko:
 **D9. Pełna responsywność (desktop → tablet → telefon).** Breakpointy ≤1020px (sidebar → sticky
 topbar z hamburgerem, gridy 1-kolumnowe) i ≤720px (zakładki przewijane palcem, toolbar
 pełną szerokością, KPI 2×2, mini-KPI encji/nodów gridem 2×2 z `white-space: nowrap`,
-nagłówki kart zawijane — hint pod tytułem, stopki tabel w kolumnie). Tabele NIGDY nie
+nagłówki kart zawijane - hint pod tytułem, stopki tabel w kolumnie). Tabele NIGDY nie
 rozpychają strony: `min-width: max-content` + scroll poziomy WEWNĄTRZ karty. Wykres
 renderuje viewBox z realnej szerokości kontenera (tekst osi zawsze ~10px), na wąskim
 ekranie mniej słupków i rzadsze etykiety. Tooltip wykresu wyłączony na dotyku.
@@ -63,25 +63,25 @@ liveness tylko przy nodach.
 
 ## 4. Plan implementacji (po akceptacji mockupów)
 
-1. Core: rozszerzyć `ModelMetricsRowWire`/`ModelNodeServiceRowWire` o `display_name` (+ join w dispatch), liveness nodów z `sync_nodes`, przenieść handlery quota/coordinator pod wspólny ekran (payloady zostają — tylko UI).
+1. Core: rozszerzyć `ModelMetricsRowWire`/`ModelNodeServiceRowWire` o `display_name` (+ join w dispatch), liveness nodów z `sync_nodes`, przenieść handlery quota/coordinator pod wspólny ekran (payloady zostają - tylko UI).
 2. `TfCartesianChart`: animacje, crosshair, stacked-rounded, naprawa viewBox (zyskują wszystkie moduły używające wykresów).
-3. Nowy `www/js/modules/analytics.js` + `www/css/analytics.css`; kasacja `token-usage.js`, `model-metrics.js`, `model-metrics.css`; nav i Router — jedna pozycja.
+3. Nowy `www/js/modules/analytics.js` + `www/css/analytics.css`; kasacja `token-usage.js`, `model-metrics.js`, `model-metrics.css`; nav i Router - jedna pozycja.
 4. i18n: namespace `analytics.*` w 5 locale; usunąć `token_usage.*`/`model_metrics.*`.
 5. `fmtCompact` w `utils.js` (wspólne dla innych ekranów, np. Benchmark Studio).
 
-## 5. Poza Analityką — wymagania integracji zewnętrznej z `/v1` (zgłoszone przez klienta API)
+## 5. Poza Analityką - wymagania integracji zewnętrznej z `/v1` (zgłoszone przez klienta API)
 
 Zgłoszenie z projektu integrującego się z bramką OpenAI-compatible (LAN, vLLM za bramką).
-Zweryfikowane w naszym kodzie — oba problemy są realne:
+Zweryfikowane w naszym kodzie - oba problemy są realne:
 
 **G1. Bramka gubi `response_format.json_schema` (i `guided_json`).**
-`ResponseFormat` (`api/openai/types.rs:205`) ma tylko pole `type` — typowana pętla
+`ResponseFormat` (`api/openai/types.rs:205`) ma tylko pole `type` - typowana pętla
 request→struct→request wycina `json_schema`, więc backend dostaje
 `{"type":"json_schema"}` bez schematu i zwraca 400 („the 'json_schema' field must be
 provided"). Vendorowe rozszerzenia top-level (`guided_json`) znikają tak samo po cichu.
 Zmiany:
 - `ResponseFormat` += `json_schema: Option<serde_json::Value>`
-  (`#[serde(default, skip_serializing_if = "Option::is_none")]`) — pełny passthrough.
+  (`#[serde(default, skip_serializing_if = "Option::is_none")]`) - pełny passthrough.
 - `ChatCompletionRequest` += `#[serde(flatten)] extra: serde_json::Map<String, Value>`,
   żeby ŻADNE nieznane pole vendorowe nie ginęło w przelocie (koniec klasy błędów, nie
   tylko tego jednego).

@@ -1,4 +1,4 @@
-// ===== File: linalg.rs — dense complex linear algebra for small matrices =====
+// ===== File: linalg.rs - dense complex linear algebra for small matrices =====
 //
 // Everything here works on row-major `n x n` buffers with `n` of 2 or 4: gate
 // matrices, reduced density matrices and their functions. Nothing in this file
@@ -45,7 +45,7 @@ pub fn dagger(a: &[Complex64], n: usize) -> Vec<Complex64> {
     out
 }
 
-/// Tr(rho^2) — 1 for a pure state, 1/d for the maximally mixed one.
+/// Tr(rho^2) - 1 for a pure state, 1/d for the maximally mixed one.
 pub fn purity(rho: &[Complex64], n: usize) -> f64 {
     let mut sum = 0.0;
     for i in 0..n {

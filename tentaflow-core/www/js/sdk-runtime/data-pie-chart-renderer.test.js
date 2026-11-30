@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-pie-chart-renderer.test.js
-// Opis: Testy PieChart (0x0219) — chunk 3.3d-11.
+// Opis: Testy PieChart (0x0219) - chunk 3.3d-11.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -187,7 +187,7 @@ test('PieChart max_segments aggregates overflow do "Other"', () => {
   // 3 slices: A, B, Other (C+D+E = 45).
   assertEq(el.querySelectorAll('.tf-pie-chart__slice').length, 3);
   const lastLegend = el.querySelectorAll('.tf-pie-chart__legend-label');
-  assertEq(lastLegend[lastLegend.length - 1].textContent, 'Other');
+  assertEq(lastLegend[lastLegend.length - 1].textContent, 'components.pie_other');
 });
 
 test('PieChart show_labels=true renderuje % na slice', () => {
@@ -334,7 +334,7 @@ test('PieChart SVG ma role=img + aria-label', () => {
   const el = engine.render(comp(PIE_CHART_TAG, pieFields({ variant: 'donut' })));
   const svg = el.querySelector('svg');
   assertEq(svg.getAttribute('role'), 'img');
-  assertEq(svg.getAttribute('aria-label'), 'Donut chart');
+  assertEq(svg.getAttribute('aria-label'), 'components.chart_donut');
 });
 
 // ---- report ----
@@ -346,7 +346,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

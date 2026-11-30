@@ -1,5 +1,5 @@
 // =============================================================================
-// File: addon/storage_sql_exec.rs — pure-async per-addon SQL exec/query
+// File: addon/storage_sql_exec.rs - pure-async per-addon SQL exec/query
 // =============================================================================
 //
 // Lifts the DDL guard + parameter bind + read-only enforcement + timeout
@@ -78,7 +78,7 @@ pub struct SyncConflictResolveResult {
 pub enum StorageSqlError {
     #[error("manifest does not declare [storage] sql = true")]
     NotDeclared,
-    #[error("DDL blocked at runtime — use migrations")]
+    #[error("DDL blocked at runtime - use migrations")]
     DdlBlocked,
     #[error("query is not read-only")]
     NotReadOnly,
@@ -95,7 +95,7 @@ pub enum StorageSqlError {
     /// a FOREIGN KEY violation (missing parent row) or an UPDATE that matched no
     /// row (the INSERT that creates the target has not been replicated yet). The
     /// inbox must keep the entry retryable so a later drain applies it once the
-    /// prerequisite arrives — never recorded as a sync conflict.
+    /// prerequisite arrives - never recorded as a sync conflict.
     #[error("replicated write deferred (missing prerequisite row): {0}")]
     OrderingGap(String),
     #[error("operation timeout")]
@@ -355,7 +355,7 @@ fn map_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
 /// Classifies a SQLite error raised while applying a REPLICATED write. Unlike
 /// `map_sqlite_error` (addon-driven local writes, where every constraint is a
 /// real error to surface), a FOREIGN KEY violation here means the parent row has
-/// not been replicated yet — a causal-ordering gap that must stay retryable, not
+/// not been replicated yet - a causal-ordering gap that must stay retryable, not
 /// a data conflict. Every other constraint (UNIQUE / PRIMARY KEY / CHECK /
 /// NOT NULL) is a genuine conflict in the replicated payload and stays terminal.
 fn map_replicated_sqlite_error(e: &rusqlite::Error) -> StorageSqlError {
@@ -375,8 +375,8 @@ fn acquire_pool(org_id: &str, addon_id: &str) -> Result<AddonDbPool, StorageSqlE
 /// uplywie `timeout_ms`. Drop guarda anuluje watek bez wycieku.
 ///
 /// The watchdog PARKS until the deadline instead of sleeping in fixed steps,
-/// and the drop unparks it. A stepped sleep made every query — including a
-/// microsecond one — wait for the current step to end before `join` returned:
+/// and the drop unparks it. A stepped sleep made every query - including a
+/// microsecond one - wait for the current step to end before `join` returned:
 /// a flat ~50 ms per SQL call, which alone pushed an addon's 100 ms tick over
 /// budget and dropped robot LiDAR frames.
 struct QueryTimeoutGuard {
@@ -423,7 +423,7 @@ impl Drop for QueryTimeoutGuard {
 }
 
 // =============================================================================
-// Public pure-async surface — flow_runtime operators wolają bezposrednio.
+// Public pure-async surface - flow_runtime operators wolają bezposrednio.
 // Permission check (sql.read / sql.write) jest odpowiedzialnoscia callera.
 // =============================================================================
 
@@ -476,7 +476,7 @@ pub fn exec_for_addon(
     Ok((rows as u64, last_id))
 }
 
-/// SELECT — wszystkie wiersze. `limit` ogranicza w pamieci (None = bez limitu).
+/// SELECT - wszystkie wiersze. `limit` ogranicza w pamieci (None = bez limitu).
 pub fn query_for_addon(
     org_id: &str,
     addon_id: &str,
@@ -666,7 +666,7 @@ fn apply_replicated_write_with_resolution(
         )
         .map_err(|e| map_replicated_sqlite_error(&e))?;
     // An UPDATE that matched no row means the INSERT creating the target has not
-    // been replicated yet — a causal-ordering gap, deferred (not a conflict).
+    // been replicated yet - a causal-ordering gap, deferred (not a conflict).
     // A DELETE matching no row is an idempotent no-op success: the row is already
     // absent, so the delete's intent ("ensure this row is gone") is satisfied and
     // there is nothing to wait for. Manual `accept_remote` resolution is exempt:

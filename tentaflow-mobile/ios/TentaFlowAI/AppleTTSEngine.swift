@@ -2,7 +2,7 @@
 // Plik: AppleTTSEngine.swift
 // Opis: Natywny TTS Apple (AVSpeechSynthesizer) na iOS. Renderuje PCM Float32
 //       offline przez `write(_:toBufferCallback:)` i rejestruje wskazniki
-//       funkcji w Rust core (tentaflow_register_apple_tts) — analogicznie do
+//       funkcji w Rust core (tentaflow_register_apple_tts) - analogicznie do
 //       MLXSwiftEngine. Na iOS nie ma libMLXBridge.dylib do dlopen, wiec Rust
 //       dostaje wskazniki przez rejestracje przy starcie aplikacji.
 // =============================================================================
@@ -41,7 +41,7 @@ enum AppleTTSEngine {
     }
 
     /// Synchroniczna synteza dla cdecl FFI. `write` dostarcza buffery przez
-    /// main run-loop — pompujemy go recznie az do pustego bufora (sygnal konca).
+    /// main run-loop - pompujemy go recznie az do pustego bufora (sygnal konca).
     /// Caller (Rust spawn_blocking) NIE moze byc na main queue.
     static func synthesizeSync(
         text: String,

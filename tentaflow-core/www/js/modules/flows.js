@@ -362,7 +362,7 @@ async function newFlow() {
       name: I18n.t('flows.default_name'),
       description: null,
       // R5 (flow_engine/validation.rs) rejects a graph with zero entry nodes,
-      // so a brand-new flow needs a seeded `trigger` node from the start —
+      // so a brand-new flow needs a seeded `trigger` node from the start -
       // same node/graph shape the builder canvas writes on save (`position`
       // nested, not flat x/y).
       graphJson: '{"nodes":[{"id":"t1","type":"trigger","position":{"x":0,"y":0},"config":{}}],"edges":[]}',

@@ -1,10 +1,10 @@
-// ===== File: project_studio/archive.rs — project export / import archives (F4) =====
+// ===== File: project_studio/archive.rs - project export / import archives (F4) =====
 //
 // One project becomes one self-contained zip:
 //
 //   manifest.json          census + embedding fingerprint + per-file sha256
 //   db/project.db          SANITIZED snapshot (see below)
-//   db/registry.json       name / description / template / modules — no org, no owner
+//   db/registry.json       name / description / template / modules - no org, no owner
 //   db/user_names.json     historical display names (opt-in, personal data)
 //   files/<sha256>         knowledge blobs
 //   runs/<run_id>/…        run artifacts (opt-in)
@@ -18,7 +18,7 @@
 //  * Secrets never travel. `environments.secret_enc` / `sources.secret_enc` are
 //    encrypted with a PER-NODE key, so a copy is useless on the target and
 //    dangerous in transit; both are blanked and every environment goes back to
-//    'pending' — an import must never resurrect an approved private target.
+//    'pending' - an import must never resurrect an approved private target.
 //  * A hostile archive is assumed. Extraction enforces `enclosed_name`,
 //    refuses symlink entries, whitelists the entry prefixes, caps entries and
 //    bytes, and verifies every declared sha256.
@@ -251,7 +251,7 @@ pub struct ProjectMeta {
 /// Fingerprint of the embedding space the archived vectors live in. The vector
 /// file is reused ONLY when every field matches on the importing node: the same
 /// dimension produced by a DIFFERENT model is the worst possible failure mode
-/// for a knowledge base — silently wrong retrieval, with no error anywhere.
+/// for a knowledge base - silently wrong retrieval, with no error anywhere.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmbeddingMeta {
     pub alias: String,
@@ -288,7 +288,7 @@ pub struct ExportOptions {
     pub include_runs: bool,
     pub include_vectors: bool,
     /// Copies display names into the archive so historical authorship stays
-    /// readable on the target node. Personal data — opt-in and audited.
+    /// readable on the target node. Personal data - opt-in and audited.
     pub include_user_names: bool,
 }
 
@@ -384,7 +384,7 @@ fn require_export_access(task: &ExportTask) -> Result<()> {
 // =============================================================================
 
 /// Live progress of one export/import job. `owner_user_id` is stored so the
-/// status handler authorizes the caller — a bare job id must never expose
+/// status handler authorizes the caller - a bare job id must never expose
 /// progress to an unrelated user.
 #[derive(Debug, Clone, Default)]
 pub struct ArchiveJob {
@@ -517,7 +517,7 @@ pub struct ExportTask {
 pub fn spawn_export(task: ExportTask) -> Result<String> {
     let key = format!("psexport:{}", task.project_id);
     if !try_claim(&key) {
-        bail!("eksport tego projektu juz trwa");
+        bail!("eksport tego projektu już trwa");
     }
     let job_id = uuid::Uuid::new_v4().to_string();
     set_job(
@@ -541,7 +541,7 @@ pub fn spawn_export(task: ExportTask) -> Result<String> {
     tokio::spawn(async move {
         let tx_task = tx.clone();
         let jid = job_task.clone();
-        // Hashing and copying gigabytes is blocking work — keep it off the async
+        // Hashing and copying gigabytes is blocking work - keep it off the async
         // worker; a panic must still release the claim and end the stream.
         let result =
             tokio::task::spawn_blocking(move || build_export(&job_task, &tx_task, &task)).await;
@@ -695,7 +695,7 @@ fn snapshot_database(pool: &DbPool, dest: &Path, options: &ExportOptions) -> Res
     // there: its `next_run_at` is in the past by the time the archive lands, and
     // its environment / runner ids belong to the exporting node. Left enabled,
     // the loop would create REAL runs (manual) or a stream of 'blocked'
-    // notifications (auto/perf) the moment the import finishes — the same reason
+    // notifications (auto/perf) the moment the import finishes - the same reason
     // environment approvals are reset above.
     copy.execute(
         "UPDATE schedules SET enabled = 0, auto_disabled = 0, next_run_at = NULL, \
@@ -788,7 +788,7 @@ fn build_export(
     let functions = super::repository::list_functions(&task.project_id)?;
     super::repository::validate_function_catalogue(&functions)?;
     let pool = super::project_db::open(&task.project_id)?;
-    emit(tx, job_id, "collecting", "zbieranie zawartosci projektu", 5);
+    emit(tx, job_id, "collecting", "zbieranie zawartości projektu", 5);
 
     let mut inventory = read_inventory(&pool, &task.options)?;
     let embedding = if task.options.include_vectors {
@@ -889,7 +889,7 @@ fn build_export(
             )?);
         }
 
-        emit(tx, job_id, "writing", "pakowanie plikow zrodel", 35);
+        emit(tx, job_id, "writing", "pakowanie plików źródeł", 35);
         let referenced = super::repository::referenced_blob_sha256s(&pool)?;
         for (rel, abs) in walk_sorted(&task.dir_path.join("files"))? {
             if rel.starts_with(".uploads/") || rel.starts_with(".previews/") {
@@ -930,7 +930,7 @@ fn build_export(
         }
 
         if task.options.include_runs {
-            emit(tx, job_id, "writing", "pakowanie artefaktow przebiegow", 60);
+            emit(tx, job_id, "writing", "pakowanie artefaktów przebiegów", 60);
             for (rel, abs) in walk_sorted(&task.dir_path.join("runs"))? {
                 let entry = write_file(&mut zip, &format!("runs/{rel}"), &abs, &|| {
                     require_export_access(task)
@@ -941,7 +941,7 @@ fn build_export(
         }
 
         if task.options.include_vectors {
-            emit(tx, job_id, "writing", "pakowanie indeksu wektorow", 80);
+            emit(tx, job_id, "writing", "pakowanie indeksu wektorów", 80);
             for (rel, abs) in walk_sorted(&task.dir_path.join("vectors"))? {
                 files.push(write_file(
                     &mut zip,
@@ -1139,7 +1139,7 @@ fn collect_user_names(pool: &DbPool, project_id: &str) -> HashMap<String, String
 // =============================================================================
 
 /// Reads ONLY `manifest.json`. Nothing is unpacked before the user confirms,
-/// and an archive from a NEWER schema is refused here — importing it would run
+/// and an archive from a NEWER schema is refused here - importing it would run
 /// this binary's migrations over a future layout.
 pub fn read_manifest(zip_path: &Path) -> Result<ArchiveManifest> {
     let file = std::fs::File::open(zip_path)
@@ -1149,7 +1149,7 @@ pub fn read_manifest(zip_path: &Path) -> Result<ArchiveManifest> {
     let manifest = {
         let mut entry = archive
             .by_name(MANIFEST_ENTRY)
-            .map_err(|_| anyhow!("archiwum bez {MANIFEST_ENTRY} — to nie jest eksport projektu"))?;
+            .map_err(|_| anyhow!("archiwum bez {MANIFEST_ENTRY} - to nie jest eksport projektu"))?;
         if entry.size() > MAX_MANIFEST_BYTES {
             bail!("manifest przekracza dopuszczalny rozmiar {MAX_MANIFEST_BYTES} B");
         }
@@ -1159,13 +1159,13 @@ pub fn read_manifest(zip_path: &Path) -> Result<ArchiveManifest> {
     };
     if manifest.version != ARCHIVE_VERSION {
         bail!(
-            "nieobslugiwana wersja archiwum {} (ta instancja obsluguje {ARCHIVE_VERSION})",
+            "nieobsługiwana wersja archiwum {} (ta instancja obsługuje {ARCHIVE_VERSION})",
             manifest.version
         );
     }
     if manifest.schema_version > super::project_db::LATEST_SCHEMA_VERSION {
         bail!(
-            "archiwum pochodzi z nowszej wersji TentaFlow (schemat {} > {}) — zaktualizuj wezel",
+            "archiwum pochodzi z nowszej wersji TentaFlow (schemat {} > {}) - zaktualizuj węzeł",
             manifest.schema_version,
             super::project_db::LATEST_SCHEMA_VERSION
         );
@@ -1287,13 +1287,13 @@ pub fn vectors_reusable(
     manifest: &ArchiveManifest,
 ) -> (bool, String) {
     let Some(embedding) = manifest.embedding.as_ref() else {
-        return (false, "archiwum nie zawiera indeksu wektorow".to_string());
+        return (false, "archiwum nie zawiera indeksu wektorów".to_string());
     };
     if embedding.vector_count == 0 {
         return (false, "archiwum ma pusty indeks".to_string());
     }
     let Ok(conn) = core_db.read() else {
-        return (false, "rejestr modeli niedostepny".to_string());
+        return (false, "rejestr modeli niedostępny".to_string());
     };
     let local_model: String = conn
         .query_row(
@@ -1323,7 +1323,7 @@ pub fn vectors_reusable(
         );
     }
     if local_field_fingerprint() != embedding.fields {
-        return (false, "schemat metadanych wektorow sie roznii".to_string());
+        return (false, "schemat metadanych wektorów się różni".to_string());
     }
     if embedding.metric != "cosine" {
         return (
@@ -1352,7 +1352,7 @@ pub fn vectors_reusable(
             return (
                 false,
                 format!(
-                    "wymiar wektorow archiwum to {}, a lokalne projekty uzywaja {local_dim}",
+                    "wymiar wektorów archiwum to {}, a lokalne projekty używają {local_dim}",
                     embedding.dim
                 ),
             );
@@ -1366,14 +1366,14 @@ pub fn vectors_reusable(
 // =============================================================================
 
 /// Validated, contained relative path of an archive entry. Rejects absolute
-/// paths, `..` traversal, symlink entries and anything outside the layout — a
+/// paths, `..` traversal, symlink entries and anything outside the layout - a
 /// hostile archive must not write a single byte outside the staging directory.
 fn safe_entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<Option<PathBuf>> {
     // Unix mode 0xA000 is S_IFLNK: a symlink entry's "content" is a target path,
     // and materializing it would let a LATER entry write through it.
     if let Some(mode) = entry.unix_mode() {
         if mode & 0xF000 == 0xA000 {
-            bail!("archiwum zawiera dowiazanie symboliczne: {}", entry.name());
+            bail!("archiwum zawiera dowiązanie symboliczne: {}", entry.name());
         }
     }
     let name = entry.name().to_string();
@@ -1382,7 +1382,7 @@ fn safe_entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<Option<
     }
     let rel = entry
         .enclosed_name()
-        .ok_or_else(|| anyhow!("niebezpieczna sciezka w archiwum: {name}"))?;
+        .ok_or_else(|| anyhow!("niebezpieczna ścieżka w archiwum: {name}"))?;
     if rel.components().count() == 0 {
         return Ok(None);
     }
@@ -1392,7 +1392,7 @@ fn safe_entry_path<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<Option<
             .iter()
             .any(|prefix| normalized.starts_with(prefix))
     {
-        bail!("wpis spoza dozwolonego ukladu archiwum: {normalized}");
+        bail!("wpis spoza dozwolonego układu archiwum: {normalized}");
     }
     Ok(Some(rel))
 }
@@ -1413,7 +1413,7 @@ fn extract_all(zip_path: &Path, staging: &Path, manifest: &ArchiveManifest) -> R
             .ok_or_else(|| anyhow!("archive size overflow"))
     })?;
     if total > MAX_IMPORT_BYTES {
-        bail!("archiwum deklaruje {total} B po rozpakowaniu — limit to {MAX_IMPORT_BYTES} B");
+        bail!("archiwum deklaruje {total} B po rozpakowaniu - limit to {MAX_IMPORT_BYTES} B");
     }
 
     let file = std::fs::File::open(zip_path)?;
@@ -1421,7 +1421,7 @@ fn extract_all(zip_path: &Path, staging: &Path, manifest: &ArchiveManifest) -> R
         .map_err(|e| anyhow!("plik nie jest poprawnym archiwum ZIP: {e}"))?;
     if archive.len() > MAX_IMPORT_ENTRIES {
         bail!(
-            "archiwum ma {} wpisow — limit to {MAX_IMPORT_ENTRIES}",
+            "archiwum ma {} wpisów - limit to {MAX_IMPORT_ENTRIES}",
             archive.len()
         );
     }
@@ -1458,7 +1458,7 @@ fn extract_all(zip_path: &Path, staging: &Path, manifest: &ArchiveManifest) -> R
             // The declared total is checked up front, but a LYING manifest must
             // not be able to make us write past the cap either.
             if written > MAX_IMPORT_BYTES {
-                bail!("rozpakowane dane przekroczyly limit {MAX_IMPORT_BYTES} B");
+                bail!("rozpakowane dane przekroczyły limit {MAX_IMPORT_BYTES} B");
             }
             hasher.update(&buf[..n]);
             out.write_all(&buf[..n])?;
@@ -1469,7 +1469,7 @@ fn extract_all(zip_path: &Path, staging: &Path, manifest: &ArchiveManifest) -> R
 
         if rel_str != MANIFEST_ENTRY {
             let Some(want) = expected.get(rel_str.as_str()) else {
-                bail!("wpis {rel_str} nie wystepuje w manifescie");
+                bail!("wpis {rel_str} nie występuje w manifeście");
             };
             if hex(&hasher.finalize()) != want.sha256 || size != want.size {
                 bail!("uszkodzony wpis {rel_str}: niezgodna suma kontrolna");
@@ -1480,7 +1480,7 @@ fn extract_all(zip_path: &Path, staging: &Path, manifest: &ArchiveManifest) -> R
     // otherwise import as a project with silently missing documents.
     for f in &manifest.files {
         if !staging.join(&f.path).is_file() {
-            bail!("archiwum niekompletne — brak {}", f.path);
+            bail!("archiwum niekompletne - brak {}", f.path);
         }
     }
     Ok(())
@@ -1523,7 +1523,7 @@ fn require_import_access(task: &ImportTask) -> Result<()> {
 pub fn spawn_import(task: ImportTask) -> Result<String> {
     let key = format!("psimport:{}", task.archive_path.to_string_lossy());
     if !try_claim(&key) {
-        bail!("import tego archiwum juz trwa");
+        bail!("import tego archiwum już trwa");
     }
     let job_id = uuid::Uuid::new_v4().to_string();
     set_job(
@@ -1765,7 +1765,7 @@ fn run_import(
 }
 
 /// Registry fields carried by a manifest, validated like the wire input of
-/// `project_create` — the manifest comes from a foreign node, and both paths
+/// `project_create` - the manifest comes from a foreign node, and both paths
 /// write the same registry row that every project list then renders. The
 /// description is bounded here rather than trusted: unlike the wire, nobody
 /// typed it into a form on this node.
@@ -1783,7 +1783,7 @@ fn validated_registry_meta(project: &ProjectMeta) -> Result<(String, String, Vec
     let mut modules = Vec::with_capacity(project.modules.len());
     for module in &project.modules {
         if !super::VALID_MODULES.contains(&module.as_str()) {
-            bail!("archiwum deklaruje nieznany modul '{module}'");
+            bail!("archiwum deklaruje nieznany moduł '{module}'");
         }
         if !modules.contains(module) {
             modules.push(module.clone());
@@ -1897,7 +1897,7 @@ fn move_tree(src: &Path, dest: &Path) -> Result<()> {
 /// stay readable through `settings.imported_user_display_names`; the ids
 /// themselves must not survive, because a user id from another node means
 /// nothing here (and could accidentally collide with a real local account).
-/// Assignments on rows that are still open are CLEARED — an imported project
+/// Assignments on rows that are still open are CLEARED - an imported project
 /// must not look like work is assigned to people who cannot see it.
 fn remap_identities(pool: &DbPool, importer: &str) -> Result<()> {
     let conn = pool
@@ -2062,7 +2062,7 @@ fn restore_vectors(
     staging: &Path,
 ) -> Result<(bool, String)> {
     if !task.import_vectors {
-        return Ok((false, "uzytkownik wybral przebudowe".to_string()));
+        return Ok((false, "użytkownik wybrał przebudowę".to_string()));
     }
     let (reusable, reason) = vectors_reusable(&task.core_db, &task.org_id, &task.manifest);
     if !reusable {
@@ -2089,7 +2089,7 @@ fn restore_vectors(
             false,
             &vectors_dir,
         )
-        .map_err(|e| anyhow!("rejestracja namespace wektorow: {e}"))?;
+        .map_err(|e| anyhow!("rejestracja namespace wektorów: {e}"))?;
     // The cached count comes from the fresh row (zero); the restored index knows
     // the truth, and the per-tenant quota reads that column.
     if let Ok(conn) = task.core_db.write() {
@@ -2107,7 +2107,7 @@ fn restore_vectors(
     Ok((true, String::new()))
 }
 
-/// Re-indexes every source from the blobs that travelled in the archive — no
+/// Re-indexes every source from the blobs that travelled in the archive - no
 /// network access is needed, the bytes are already on disk.
 fn reindex_sources(task: &ImportTask, project_id: &str, pool: &DbPool, dir: &Path) -> Vec<String> {
     let Ok(sources) = super::repository::list_sources(pool) else {
@@ -2445,13 +2445,13 @@ mod unit_tests {
             functions: super::super::models::default_project_functions(),
         };
 
-        // Path A — identical fingerprint: the file is moved verbatim. The local
+        // Path A - identical fingerprint: the file is moved verbatim. The local
         // namespace row carries the same dimension the archive was built with.
         let core = core_db_with_alias("jina-embeddings-v3", Some((1024, "cosine", &fields, 10)));
         let (reusable, reason) = vectors_reusable(&core, "org-t", &manifest(Some(base.clone())));
         assert!(reusable, "identical fingerprint must reuse: {reason}");
 
-        // Path B — same dimension, DIFFERENT model: re-index, with the reason
+        // Path B - same dimension, DIFFERENT model: re-index, with the reason
         // naming both models so the UI can explain itself.
         let core = core_db_with_alias("nemotron-embed", None);
         let (reusable, reason) = vectors_reusable(&core, "org-t", &manifest(Some(base.clone())));
@@ -2502,7 +2502,7 @@ mod unit_tests {
     }
 
     /// The snapshot is what travels, so it is what must be clean: encrypted
-    /// secrets blanked (the key is per node — a copy is useless and dangerous)
+    /// secrets blanked (the key is per node - a copy is useless and dangerous)
     /// and every environment back to 'pending', so an import cannot resurrect an
     /// approved private target.
     #[test]
@@ -2613,7 +2613,7 @@ mod unit_tests {
         assert!(last_run.is_empty() && last_status.is_empty());
         assert_eq!(failures, 0);
 
-        // The SOURCE schedule keeps running — the snapshot is a copy.
+        // The SOURCE schedule keeps running - the snapshot is a copy.
         let live_enabled: i64 = pool
             .read()
             .expect("read")
@@ -2625,7 +2625,7 @@ mod unit_tests {
             .expect("live schedule");
         assert_eq!(live_enabled, 1);
 
-        // The SOURCE database is untouched — the snapshot is a copy, not an edit.
+        // The SOURCE database is untouched - the snapshot is a copy, not an edit.
         let live: String = pool
             .read()
             .expect("read")
@@ -2639,7 +2639,7 @@ mod unit_tests {
     }
 
     /// Full round trip in a temp tree: export a real project, import it back as
-    /// a new one, and check what the import is REQUIRED to change — a fresh
+    /// a new one, and check what the import is REQUIRED to change - a fresh
     /// owner, re-mapped authorship, cleared open assignments, no ML links, and
     /// the import provenance recorded in settings.
     #[tokio::test]
@@ -3126,7 +3126,7 @@ mod unit_tests {
         );
     }
 
-    /// An archive from a newer schema is refused at manifest level — before
+    /// An archive from a newer schema is refused at manifest level - before
     /// anything is unpacked.
     #[test]
     fn manifest_refuses_a_newer_schema() {

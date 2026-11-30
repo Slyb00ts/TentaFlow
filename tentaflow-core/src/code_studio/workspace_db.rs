@@ -1,4 +1,4 @@
-// ===== File: code_studio/workspace_db.rs — per-workspace runtime database and its pool =====
+// ===== File: code_studio/workspace_db.rs - per-workspace runtime database and its pool =====
 //
 // Sessions, events, effects, patch sets and approvals of ONE workspace live in
 // `<workspace>/workspace.db` on the owner node. They are deliberately not in
@@ -7,7 +7,7 @@
 //
 // The pool follows `project_studio/project_db.rs`: a bounded LRU cache of open
 // pools with an idle sweeper, migrations on every fresh open, and a
-// `checkpoint_all` for shutdown. The bound matters — a node with a hundred
+// `checkpoint_all` for shutdown. The bound matters - a node with a hundred
 // workspaces must not hold a hundred open SQLite files, and a request must not
 // pay a reopen either.
 //
@@ -59,7 +59,7 @@ fn now_ms() -> i64 {
 }
 
 /// Returns the pool for `workspace_id`, opening `workspace.db` when it is not
-/// cached. The directory must already exist — the provisioning saga creates it,
+/// cached. The directory must already exist - the provisioning saga creates it,
 /// and silently creating it here would materialise an empty runtime database
 /// for a workspace that was never provisioned, masking the real failure.
 pub fn open(workspace_id: &str) -> Result<DbPool> {
@@ -219,7 +219,7 @@ fn run_migrations(conn: &Connection) -> Result<i64> {
 ///
 /// A plan written into the conversation is a suggestion: nothing can tell
 /// whether it was carried out, and "all tasks done" is a claim the model makes
-/// about itself. Rows make the same plan checkable — the gate that ends the
+/// about itself. Rows make the same plan checkable - the gate that ends the
 /// build loop can ask the database how many tasks are still open instead of
 /// believing a sentence.
 ///
@@ -253,8 +253,8 @@ CREATE INDEX idx_session_tasks_open ON session_tasks(session_id, status);
 /// window, and what the console has to draw while it waits is the question
 /// itself: which agent stopped, on which application, under which binding, and
 /// whether an account of the user's own already exists. None of that is on the
-/// row — `capability` says only that it is an account question and
-/// `target_pattern` names the engine — and none of it can be reconstructed at
+/// row - `capability` says only that it is an account question and
+/// `target_pattern` names the engine - and none of it can be reconstructed at
 /// read time either, because the run's binding may move between the ask and the
 /// poll (that is what the ask is FOR) and the refusal knows which account was
 /// unusable while the agent does not.
@@ -295,7 +295,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
 /// The row it used to name was local to one node and carried the account's
 /// identity only by accident; an account now lives in the provider registry and
 /// is addressed by its own id, so the column is replaced rather than
-/// reinterpreted. `cli_instances` is a LEAF — nothing references it — so the
+/// reinterpreted. `cli_instances` is a LEAF - nothing references it - so the
 /// rebuild is a plain new-table/copy/drop/rename. `sessions` is deliberately NOT
 /// rebuilt: the runner enables foreign keys, and dropping a parent table there
 /// would perform an implicit cascading delete across the whole workspace.
@@ -350,8 +350,8 @@ CREATE TABLE sessions (
 );
 CREATE INDEX idx_sessions_user ON sessions(user_id, status);
 
--- `head_commit` is the branch tip a working worktree currently sits on — moved
--- by `record_session_head` after every commit and every fast-forward pull — and
+-- `head_commit` is the branch tip a working worktree currently sits on - moved
+-- by `record_session_head` after every commit and every fast-forward pull - and
 -- the expected_old of the target ref for an integration one. `base_commit` is
 -- where the worktree started: for a session, the commit it branched from.
 -- `state='held'` marks a merge whose result is waiting for a conflict to be
@@ -584,7 +584,7 @@ ALTER TABLE audit_outbox ADD COLUMN next_attempt_at TEXT;
 /// enough to work incrementally: after a run that ran out of its time budget
 /// the branch is still at the old commit, and without a per-file record the
 /// next pass would re-embed everything it already paid for. The blob id is the
-/// comparison key — the same content under a new commit is not re-embedded —
+/// comparison key - the same content under a new commit is not re-embedded -
 /// and `chunks` makes deleting a file's vectors exact instead of an approximate
 /// filtered search.
 const WORKSPACE_SCHEMA_V3: &str = r#"
@@ -601,18 +601,18 @@ CREATE TABLE index_files (
 /// Three columns the wire already promises and the schema had no place for.
 ///
 /// `approvals.patch_set_id` is the review gate's own field (§9.3 step 5a). Until
-/// now the id of the set under review was stored in `detail_ref` — a column that
-/// means "the free-text detail of the question" — and the read path recovered it
+/// now the id of the set under review was stored in `detail_ref` - a column that
+/// means "the free-text detail of the question" - and the read path recovered it
 /// by testing `capability == 'git_commit'`. Two open sets (a work set and a merge
 /// set) are ordinary, so the link has to be a column, not an inference from a
 /// capability name. No foreign key: a permission question outlives the review it
-/// pointed at — §13.5 prunes patch sets on retention — and an approval that can
+/// pointed at - §13.5 prunes patch sets on retention - and an approval that can
 /// no longer be written because its set was collected would lose the audit fact
 /// the row exists for.
 ///
 /// `session_runs.{prompt_tokens,completion_tokens,model}` make §17.3 storable.
-/// Consumption is measured where it is spent — `AiGateway` for the harness, the
-/// adapter for a delegated CLI — and a ticket budget is only enforceable if the
+/// Consumption is measured where it is spent - `AiGateway` for the harness, the
+/// adapter for a delegated CLI - and a ticket budget is only enforceable if the
 /// measurement lands on the run.
 ///
 /// `session_operations.{mount_access,network_access}` record the profile an
@@ -636,9 +636,9 @@ ALTER TABLE session_operations ADD COLUMN network_access TEXT
 /// written in.
 ///
 /// §9.1 makes the object of a permission "capability + target", and the answer
-/// has to be storable as that pair. `target_digest` is a one-way hash — good for
+/// has to be storable as that pair. `target_digest` is a one-way hash - good for
 /// recognizing the same question again, useless for writing the grant it
-/// produced — so the decision path had nothing to store and fell back to `*`,
+/// produced - so the decision path had nothing to store and fell back to `*`,
 /// turning "yes, run cargo" into "yes, run anything". The pattern is therefore
 /// persisted when the question is RECORDED, by every writer, and read back when
 /// it is decided.
@@ -653,7 +653,7 @@ ALTER TABLE approvals ADD COLUMN target_pattern TEXT NOT NULL DEFAULT '';
 /// The scope existed only as an argument that chose which worktree to snapshot
 /// and was then dropped, so every selector was blind to it and the acceptance
 /// given for the session branch was what `git_merge_finalize` published onto the
-/// target branch — a commit past review (§2.2 pkt 5).
+/// target branch - a commit past review (§2.2 pkt 5).
 ///
 /// `op_id` is the merge operation the integration worktree belongs to
 /// (`worktrees.op_id`), so finalize looks its decision up by the operation it
@@ -677,8 +677,8 @@ CREATE INDEX idx_patch_sets_scope ON patch_sets(session_id, scope, status);
 /// org-wide and travels through the Sync Ledger to nodes that cannot even run
 /// the workspace. The reservation is what the node that holds the bytes
 /// enforces, and it lives next to them: the filesystem layer is reached with
-/// nothing but a workspace and a session id — from the tool path, from the
-/// protocol handlers and from a mesh call — so a limit it had to be handed
+/// nothing but a workspace and a session id - from the tool path, from the
+/// protocol handlers and from a mesh call - so a limit it had to be handed
 /// would be a limit some callers forgot to hand it.
 ///
 /// Written by the provisioning saga and refreshed whenever a session opens, so
@@ -695,8 +695,8 @@ CREATE TABLE workspace_reservation (
 ///
 /// §11.6 pkt 3 puts a conflicted merge into a `held` integration worktree "with
 /// the conflicting files recorded", and until now nothing recorded them: the
-/// list existed only in the answer to the merge call, so a reload — or a second
-/// operator, or the phone — saw a conflict with no files under it. The worktree
+/// list existed only in the answer to the merge call, so a reload - or a second
+/// operator, or the phone - saw a conflict with no files under it. The worktree
 /// row is where they belong, because the worktree is the thing that survives
 /// the connection and the revision run resumes from.
 ///
@@ -716,7 +716,7 @@ ALTER TABLE worktrees ADD COLUMN conflict_paths TEXT;
 ///
 /// Nullable REAL, and never computed here. On the metered path there is no
 /// price feed on the node, so a number derived from tokens would look measured
-/// while being a guess — NULL there means "nobody stated a cost", which is the
+/// while being a guess - NULL there means "nobody stated a cost", which is the
 /// truth, and it is also what tells the two provenances apart on the row
 /// (`usage.source` is already on the timeline event). USD because that is the
 /// currency the provider states; converting it would be inventing a rate.
@@ -841,7 +841,7 @@ mod tests {
     }
 
     /// v4 is an `ALTER TABLE` migration, so "applied twice" is not a harmless
-    /// no-op the way a `CREATE TABLE IF NOT EXISTS` would be — a second run
+    /// no-op the way a `CREATE TABLE IF NOT EXISTS` would be - a second run
     /// fails with "duplicate column name". Reopening has to leave exactly one
     /// row for version 4, and the columns have to be usable: the counters
     /// default to 0 for a run inserted without them, and the profile columns

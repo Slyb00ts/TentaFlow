@@ -35,7 +35,7 @@
 // fresh org/topic against the REAL `ReplicationManager`: it calls
 // `coordinator.snapshot(org, None)` and looks for a node with `is_local:
 // true` in the result, but `ReplicationManager::snapshot` derives its
-// entire `nodes` list from partitions ALREADY in `self.registry` — which
+// entire `nodes` list from partitions ALREADY in `self.registry` - which
 // is itself only ever populated by `apply_assignment`, i.e. by an
 // assignment this exact code path is supposed to be the one proposing.
 // Empty registry -> empty snapshot -> `local_node_id` is never found ->
@@ -43,14 +43,14 @@
 // of whether `replication_factor` was explicit or auto-computed. This
 // test therefore proposes the initial `PartitionAssignment` directly
 // through `bus::replication::assignment::SqliteLedgerAssignmentStore`
-// (real ledger capture, real materializer, real assignment-poll loop —
+// (real ledger capture, real materializer, real assignment-poll loop -
 // everything DOWNSTREAM of `create_topic`'s broken bootstrap step is
 // exercised for real) via the `ASSIGN` command below. This test also calls
 // `CREATE_TOPIC` on all three nodes individually, which since 30.08 is
 // belt-and-braces rather than the only way the row can exist: `create_topic`
 // now mints a real `core.bus_topic` ledger op (`repository.rs`'s
 // `CoreSyncResourceKind::BusTopic` capture, added under agent G2's extended
-// wave-3 mandate — the receiving side `apply_bus_topic` had been wired and
+// wave-3 mandate - the receiving side `apply_bus_topic` had been wired and
 // dead for two waves), so one node's topic row does reach the others. Two
 // consequences, both measured in this file's runs and NEITHER fixed here:
 //   * the "a replica has no local topic row" story behind an `isr=1` refusal
@@ -58,7 +58,7 @@
 //   * a `test`-environment node that `CREATE_TOPIC`s the same topic name
 //     makes the `prod` leader refuse its own publish with `TF3BUS ERR topic
 //     environment test does not match node environment prod; fail-closed per
-//     PLAN §4.4 (Z12)` (measured 30.08 18:47) — the fence working exactly as
+//     PLAN §4.4 (Z12)` (measured 30.08 18:47) - the fence working exactly as
 //     designed against a harness that assumed topic rows never cross. The
 //     Z12 scenario needs rethinking (create the topic on the same-environment
 //     pair only, then assert the fenced node stays empty) and that belongs to
@@ -69,7 +69,7 @@
 // (1) FIXED, by agent G2: `ReplicationManager::accept_stream` consumed the
 // stream's ONE `ReplHello` frame itself, then handed the stream to
 // `FollowerRunnerFactory::spawn` -> `follower::run_follower_stream`, which
-// tried to read Hello AGAIN — so the follower never sent a `ReplAck` and
+// tried to read Hello AGAIN - so the follower never sent a `ReplAck` and
 // every `acks=quorum` publish timed out with `acked=1, required=2`. The fix
 // threads the already-read Hello through
 // (`FollowerRunnerFactory::spawn(.., hello: ReplHello, ..)` /
@@ -89,20 +89,20 @@
 // `tests/bus_replication_three_node.rs` both hit it over an in-process
 // duplex transport, so it was never a transport or harness artifact).
 // `acks=leader` masked it completely (required=1 is satisfied by the leader's
-// own leo, so hw == leo and the feed runs) — that is why the pre-existing
+// own leo, so hw == leo and the feed runs) - that is why the pre-existing
 // green replication tests never caught it. `feed()` now reads through
 // `PartitionReader::fetch_raw_to_end_of_log`, whose bound is
 // `log_end_offset`, with an engine regression named
 // `fetch_raw_to_end_of_log_feeds_what_the_high_watermark_bound_hides`.
 // VERIFIED FIXED by this file: the chaos run at 18:15 reported
-// `chaos: 6000 records acked before kill` — the first `acks=quorum` traffic
+// `chaos: 6000 records acked before kill` - the first `acks=quorum` traffic
 // this three-process harness has ever ACKed.
 //
-// (3) CLOSED by `1e99dcea1` (06.09.2026) — this was a test-harness defect,
+// (3) CLOSED by `1e99dcea1` (06.09.2026) - this was a test-harness defect,
 // not a replication defect: the child served stdin SERIALLY at the 30 s
 // production `publish_ack_timeout`, so one publish blocking on a quorum
-// that never (yet) formed wedged the whole child for up to 30 s — it
-// stopped answering ROLE/ISR/every later PUBLISH_BATCH — while the parent's
+// that never (yet) formed wedged the whole child for up to 30 s - it
+// stopped answering ROLE/ISR/every later PUBLISH_BATCH - while the parent's
 // 700 ms probe budget gave up long before that and left the reply sitting
 // in the pipe, blocking the parent's next write once the child's stdin
 // filled. That looked exactly like "neither survivor promotes", below, but
@@ -110,7 +110,7 @@
 // With `publish_ack_timeout` lowered to 1,5 s (still comfortably above a
 // healthy quorum's real ack latency) and the parent's probe budget raised
 // above it (2 s), the SAME tree measures a real P8 of 3,59-6,21 s against
-// the PLAN <=8 s gate, zero-loss check passing — this chaos test now
+// the PLAN <=8 s gate, zero-loss check passing - this chaos test now
 // produces a valid, passing P8 number when run explicitly (`--ignored`).
 // The investigation below is kept as a historical record of what the
 // wedged-harness symptom looked like; none of it should be read as a live
@@ -126,7 +126,7 @@
 //     partition (leader_node_id=Some(<killed id>), leader_epoch=1)` and keep
 //     dialing the dead node.
 //   * From 16:15:58,230 (node c) and 16:15:58,385 (node b) the refusals carry
-//     `leader_epoch=2` — and the id each names is the OTHER survivor (c says
+//     `leader_epoch=2` - and the id each names is the OTHER survivor (c says
 //     `b1261a46…` = b, b says `c385b83f…` = c). Those are the two children's
 //     own `local iroh identity` ids from this run, so both nodes DID
 //     self-elect at the same epoch, both rows reached the other node, and
@@ -135,7 +135,7 @@
 //   * That state is stable: 104 further refusals from b and 105 from c until
 //     the window closes at 16:16:14, no progress, no lease/election line at
 //     INFO or WARN from either child (only QUIC path noise).
-// So the detection budget is NOT the gate — ~3,9 s (c) / ~4,1 s (b) from kill
+// So the detection budget is NOT the gate - ~3,9 s (c) / ~4,1 s (b) from kill
 // to an epoch-2 view fits inside the 3 s lease + 0,5 s `check_leases` poll
 // (`follower.rs`, `init.rs`, and `glue.rs` now flips `lease_expired` on a
 // transport-error stream exit too). What is missing is conflict resolution
@@ -151,7 +151,7 @@
 // `incoming.leader_node_id < stored_leader`). Under that rule node b
 // (`b1261a46…`) must REJECT c's same-epoch row (`c385b83f…`, higher) and keep
 // itself as leader; the run shows the opposite on both nodes. So either the
-// rule postdates this binary (mtimes cannot settle it — the file moved at
+// rule postdates this binary (mtimes cannot settle it - the file moved at
 // 18:45:30 and 18:50:49, after the 18:12 build), or a self-election writes
 // its own assignment through a path that does not go through that admission
 // gate. "No tie-break exists" and "the tie-break is bypassed" are different
@@ -162,7 +162,7 @@
 // [historical] P8 consequence noted at the time: the harness could not be
 // blamed for the missing number, since `first_ack_at` never fired because
 // there was no leader to ACK. That framing turned out to be the bug itself
-// — `1e99dcea1` (see the correction above) found the wedged-harness cause,
+// - `1e99dcea1` (see the correction above) found the wedged-harness cause,
 // and the fixed harness now produces a passing P8 number on the first try.
 //
 // Second reproduction (run started 19:19 local, kill at 17:19:50,403Z, exe built
@@ -171,25 +171,25 @@
 // mode the 20 s window could not see: at 17:20:41 node b answers PUBLISH_BATCH as
 // a leader (`not enough in-sync replicas: isr=1, required=2`), and node c answers
 // its own probe as a leader too, 30,03 s after that probe, with `timed out
-// waiting for replica acks: acked=1, required=2` — its full
+// waiting for replica acks: acked=1, required=2` - its full
 // `DEFAULT_PUBLISH_ACK_TIMEOUT`. So promotion is not exclusive here either: both
 // survivors reach Leader and neither can form an ISR, while both sit in a
 // symmetric `leader follower-stream ended, reconnecting` loop whose Hello the
-// peer refuses with `NotAReplica` — each dials the other as leader while
+// peer refuses with `NotAReplica` - each dials the other as leader while
 // rejecting the other's dial as a follower. [historical] At the time this was
 // read as: a same-epoch tie-break alone cannot produce a P8 pass, because the
 // node it promotes still has to (re)form the ISR, and the `NotAReplica`
 // refusal is where that dies. `1e99dcea1`'s fix (see the correction at the
 // top of this block) makes phase 4 wait for the survivors' live ISR to
-// reform BEFORE producing through the new leader — exactly the gap this
-// paragraph describes — and the chaos test now passes end to end, so this
+// reform BEFORE producing through the new leader - exactly the gap this
+// paragraph describes - and the chaos test now passes end to end, so this
 // symmetric-refusal window is no longer reachable from a normal run.
 //
 // Timing provenance for any future P8 number from this file: until 30.08 19:45
 // the parent-side probe consulted its deadline only BETWEEN blocking `read_line`
 // calls, so a child that answered late stalled the loop (8,18 s on a 700 ms
 // publish budget in the run above) and the late reply was then consumed as the
-// answer to the NEXT command — the 17:20:33 -> 17:21:03 pair is that exact
+// answer to the NEXT command - the 17:20:33 -> 17:21:03 pair is that exact
 // desync. `next_line` now waits on a channel with `recv_timeout`, `try_command`
 // discards exactly one stale reply, and the `/bin/sh` tests below pin both
 // behaviours plus EOF and the READY banner. Failover timings from before 19:45
@@ -200,7 +200,7 @@
 // entry), which converges strictly BEFORE the leader's live ISR does. An
 // independent run of this file on 30.08 measured all three roles converged
 // at 16:05:04.221156 and the publish issued 0.5 ms later was refused with
-// `not enough in-sync replicas: isr=1, required=2` — the replicas had the
+// `not enough in-sync replicas: isr=1, required=2` - the replicas had the
 // assignment, the leader had not yet gotten a Hello accepted by them.
 // `preflight`'s `NotEnoughReplicas` gate reads the LIVE set, so
 // `assign_and_wait` now waits for `wait_live_isr` (the leader's
@@ -242,7 +242,7 @@ use tentaflow_protocol::environment::NodeEnvironment;
 // "org-default": the seeded default org present in every fresh DB
 // (`db::migrations`'s org-default seed step). A freshly-invented org id
 // hits a foreign-key failure on `sync_policies.org_id` (no matching
-// `organizations` row) — matching `tests/process_four_node_sync.rs`'s own
+// `organizations` row) - matching `tests/process_four_node_sync.rs`'s own
 // choice of `"org-default"` for every `CoreWriteCapture`/`upsert_sync_policy`
 // call in that file.
 const ORG_ID: &str = "org-default";
@@ -250,7 +250,7 @@ const TOPIC: &str = "chaos.orders";
 const PARTITION: u32 = 0;
 const RECORD_BYTES: usize = 1024;
 const BATCH_RECORDS: usize = 1000;
-/// The term the harness's `ASSIGN` claims — see the child's `ASSIGN` arm
+/// The term the harness's `ASSIGN` claims - see the child's `ASSIGN` arm
 /// for why it must outrank the epoch-1 create-time placements.
 const ASSIGN_EPOCH: u32 = 2;
 
@@ -269,7 +269,7 @@ fn now_ms() -> i64 {
 }
 
 // ===== Allow-all authorizer (identical shape to `tests/bus_demo_seed.rs`'s
-// harness authorizer — RBAC is out of scope for a replication chaos test) ===
+// harness authorizer - RBAC is out of scope for a replication chaos test) ===
 
 struct AllowAllAuthorizer;
 
@@ -502,7 +502,7 @@ impl ChildNode {
             .any(|l| l.contains(needle))
     }
 
-    /// SIGKILL — the whole point of this test (`Drop`ping a `BusService`
+    /// SIGKILL - the whole point of this test (`Drop`ping a `BusService`
     /// cannot exercise `kill -9` semantics; see this file's module doc for
     /// why this test cannot be in-process).
     fn kill(&mut self) {
@@ -640,16 +640,16 @@ fn connect_nodes(a: &mut ChildNode, b: &mut ChildNode) {
         a.node_id, a.public_key, a.addr
     ));
     // `sync::runtime::target_environment_allowed` (ROADMAP Z12 P2-2) fails
-    // CLOSED — never a same-environment match — when a trusted peer's
+    // CLOSED - never a same-environment match - when a trusted peer's
     // environment is unstamped, so EVERY ledger op (including `core.
     // bus_partition_assignment`) silently never queues an outbox target for
     // a peer with no `trusted_nodes.environment` row, regardless of the
     // `sync_policies`/`sync_nodes` setup above being otherwise correct
-    // (found the hard way — no warning surfaces anywhere above `debug!`).
+    // (found the hard way - no warning surfaces anywhere above `debug!`).
     // Production stamps this at real PIN-pairing confirm time
     // (`MeshSecurity::confirm_pairing`); this harness pairs via `TRUST`/
     // `CONNECT` instead, so both directions are stamped `prod` (this
-    // harness's default `NodeEnvironment`) here — the Z12 test overrides
+    // harness's default `NodeEnvironment`) here - the Z12 test overrides
     // this for its env-mismatched node afterward.
     a.command(&format!("SET_PEER_ENV {} prod", b.node_id));
     b.command(&format!("SET_PEER_ENV {} prod", a.node_id));
@@ -674,7 +674,7 @@ fn topic_row_generation(node: &mut ChildNode) -> Option<u64> {
 /// `others` holds the same row. A topic is one incarnation replicated to
 /// its replicas; creating it on every node instead made one incarnation
 /// per node, which the ledger then resolves to whichever create sorts last
-/// — dropping every placement proposed for the others.
+/// - dropping every placement proposed for the others.
 fn create_topic_everywhere(creator: &mut ChildNode, others: &mut [&mut ChildNode]) {
     create_topic_on(creator, "quorum", "standard");
     let generation = topic_row_generation(creator).expect("creator holds its own topic row");
@@ -700,12 +700,12 @@ fn role_of(node: &mut ChildNode) -> String {
 }
 
 /// The live in-sync replica set for the harness partition, read from `node`
-/// (only the leader's answer is a convergence signal — a non-leader reports
+/// (only the leader's answer is a convergence signal - a non-leader reports
 /// the last materialized `assignment.isr`, not what the leader currently
 /// holds).
 fn live_isr(node: &mut ChildNode) -> Vec<String> {
     let line = node.command(&format!("ISR {ORG_ID} {TOPIC} {PARTITION}"));
-    // "TF3BUS OK ISR <count> [<member>,<member>…]" — same fixed-index shape as
+    // "TF3BUS OK ISR <count> [<member>,<member>…]" - same fixed-index shape as
     // the other child replies in this file.
     let parts: Vec<&str> = line.split_whitespace().collect();
     let count: usize = parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -722,7 +722,7 @@ fn live_isr(node: &mut ChildNode) -> Vec<String> {
 /// leader handle, the entry already reads `Leader` at the new epoch but has
 /// no handle yet: `ISR` falls back to the assignment's static set (every
 /// replica), while `preflight` refuses publishes as `NotLeader { None, epoch
-/// }` — measured: the smoke test's first publish refused exactly so, with
+/// }` - measured: the smoke test's first publish refused exactly so, with
 /// the roles and the ISR both converged, when the whole file ran at once.
 /// The swap is bounded (the old handle's `stop()` plus one spawn), so
 /// waiting it out is the harness's job, not a replication defect.
@@ -766,8 +766,8 @@ fn wait_role(node: &mut ChildNode, wants: &str, timeout: Duration) -> String {
 
 /// Waits until the two survivors agree on one leader and keep agreeing
 /// for longer than any competing promotion can still be in flight (its LEO
-/// query plus its majority wait — `election.rs`'s `LEO_QUERY_TIMEOUT` and
-/// `MAJORITY_AWAIT_TIMEOUT` — with margin): one reports `Leader { epoch: E }`
+/// query plus its majority wait - `election.rs`'s `LEO_QUERY_TIMEOUT` and
+/// `MAJORITY_AWAIT_TIMEOUT` - with margin): one reports `Leader { epoch: E }`
 /// and the other `Follower` of it at E. Returns the leader's name.
 fn wait_settled_leader(x: &mut ChildNode, y: &mut ChildNode, timeout: Duration) -> String {
     const STABLE_FOR: Duration = Duration::from_millis(2500);
@@ -838,7 +838,7 @@ fn hash_log(node: &mut ChildNode, upto_offset: u64) -> (String, u64) {
 
 fn partition_stats(node: &mut ChildNode) -> (u64, u64, u64) {
     // `ChildNode::command` hands back the WHOLE reply line, so the token
-    // layout is "TF3BUS OK STATS <earliest> <hw> <leo>" — index 3 is the
+    // layout is "TF3BUS OK STATS <earliest> <hw> <leo>" - index 3 is the
     // first field, same convention as `publish_batch` and `hash_log`. This
     // helper only runs after a publish succeeds, which is why the offset
     // stayed hidden while every wave of this file died at the publish step:
@@ -905,7 +905,7 @@ fn assign_and_wait(
     }
     // Local role convergence is NOT the gate a publish is checked against.
     // `preflight` refuses on the leader's LIVE ISR, which only fills in as
-    // the leader's dial reaches each replica and its Hello is accepted —
+    // the leader's dial reaches each replica and its Hello is accepted -
     // measurably ~0.5 ms later than the last `ROLE Follower` in a low-load
     // run (observed in an independent run of this file: all three roles
     // converged at 16:05:04,221156 and the publish 0.5 ms later was refused
@@ -918,7 +918,7 @@ fn assign_and_wait(
 //
 // Boots 3 nodes, pairs them, creates an RF=3 topic (acks=quorum, class
 // standard), and verifies 100 records replicate to all 3 nodes' logs
-// (byte-for-byte, via HASH_LOG) with no leader kill — the fast, always-run
+// (byte-for-byte, via HASH_LOG) with no leader kill - the fast, always-run
 // half of PLAN-M2 §1g's "two levels" split.
 #[test]
 fn process_three_node_bus_failover_smoke() {
@@ -951,7 +951,7 @@ fn process_three_node_bus_failover_smoke() {
     // Only 100 records for the smoke test (task spec: "100 records"),
     // sent as a single `PUBLISH_BATCH` (this harness's unit is 1000
     // records; a smaller batch just uses fewer per-record bytes so the
-    // total stays close to the spec — the important gate here is
+    // total stays close to the spec - the important gate here is
     // replication correctness, not throughput).
     let line = a
         .try_command(
@@ -1661,7 +1661,7 @@ fn restarted_peer_is_replicated_to_again(relay: Option<String>) {
 // new incarnation: every replica must apply the new incarnation's epoch-1
 // placement and replicate it, even though the deleted incarnation's
 // partition had reached a higher epoch. Real ledger, real materializer on
-// every node — the path the in-process fakes cannot exercise.
+// every node - the path the in-process fakes cannot exercise.
 #[test]
 fn process_three_node_bus_topic_recreated_after_delete_replicates_on_every_node() {
     if std::env::var_os("TENTAFLOW_BUS_CHAOS_CHILD").is_some() {
@@ -1673,7 +1673,7 @@ fn process_three_node_bus_topic_recreated_after_delete_replicates_on_every_node(
 // The same, re-created on a node that learned of the delete only through the
 // ledger: that node still holds the deleted incarnation's log (it followed
 // it), and the new incarnation it leads or follows (the placement decides
-// who leads) must start from an empty one — not serve the old records or
+// who leads) must start from an empty one - not serve the old records or
 // carry the old persisted leader epoch.
 #[test]
 fn process_three_node_bus_topic_recreated_on_another_node_starts_an_empty_log() {
@@ -1843,7 +1843,7 @@ fn recreate_after_delete(recreator: Recreator) {
 // Node C declares `node_environment = Test` while A/B are `Prod` (the
 // default). C is deliberately listed in the partition's `replicas`/`isr` (a
 // misconfigured admin action, or a node whose environment changed after
-// assignment) so the leader (A) actually attempts to dial it on ALPN_BUS —
+// assignment) so the leader (A) actually attempts to dial it on ALPN_BUS -
 // proving the rejection happens at the real accept gate
 // (`mesh/iroh_manager.rs`'s `bus_accept_env_check`), not merely because
 // `create_topic`'s env filter kept C out of the replica set to begin with.
@@ -1868,7 +1868,7 @@ fn process_three_node_bus_failover_z12_environment_fencing() {
 
     // Gate (a) in `mesh/iroh_manager.rs` (`bus_accept_env_check`) reads
     // EACH node's own `trusted_nodes.environment` column for the remote
-    // peer — populated at real pairing-confirm time in production
+    // peer - populated at real pairing-confirm time in production
     // (`MeshSecurity::confirm_pairing`), stamped directly here since this
     // harness pairs via `TRUST`/`CONNECT`, not the PIN flow.
     a.command(&format!("SET_PEER_ENV {} test", c.node_id));
@@ -1885,7 +1885,7 @@ fn process_three_node_bus_failover_z12_environment_fencing() {
     let leader_id = a.node_id.clone();
     let replicas = vec![a.node_id.clone(), b.node_id.clone(), c.node_id.clone()];
     // C is included on purpose (see test doc). Only A/B's roles are waited
-    // on here — C's outcome is asserted separately below as a functional
+    // on here - C's outcome is asserted separately below as a functional
     // proof, not merely a role label (role assignment is local intent, not
     // proof of a live replication stream).
     a.command(&format!(
@@ -1905,7 +1905,7 @@ fn process_three_node_bus_failover_z12_environment_fencing() {
     // Same reason as in `assign_and_wait`: publish only after the leader's
     // live ISR actually covers the healthy pair, so a refusal here is a
     // replication result rather than a setup race. C is deliberately NOT in
-    // the expected set — the env gate must keep it out, which is asserted
+    // the expected set - the env gate must keep it out, which is asserted
     // functionally below.
     let healthy: Vec<String> = vec![a.node_id.clone(), b.node_id.clone()];
     wait_live_isr(&mut a, &healthy, Duration::from_secs(20));
@@ -1940,7 +1940,7 @@ fn process_three_node_bus_failover_z12_environment_fencing() {
 
     // Evidence: the rejection log line, from whichever side observed it
     // (C's accept-side `bus_accept_env_check` warn, or A's dial-side "dial
-    // follower failed" warn — either proves the handshake never completed).
+    // follower failed" warn - either proves the handshake never completed).
     let rejected = c.stderr_contains("env mismatch")
         || c.stderr_contains("env-mismatch")
         || a.stderr_contains("dial follower failed")
@@ -1954,11 +1954,11 @@ fn process_three_node_bus_failover_z12_environment_fencing() {
     );
 
     eprintln!(
-        "process_three_node_bus_failover_z12_environment_fencing: OK — C never joined ISR, rejection logged"
+        "process_three_node_bus_failover_z12_environment_fencing: OK - C never joined ISR, rejection logged"
     );
 }
 
-// ===== Chaos test (ignored — PLAN-M2 §1g's real gate) ========================
+// ===== Chaos test (ignored - PLAN-M2 §1g's real gate) ========================
 //
 // `cargo test --test process_three_node_bus_failover -- --ignored --nocapture`
 #[test]
@@ -2012,7 +2012,7 @@ fn process_three_node_bus_failover_chaos() {
     a.kill();
     eprintln!("chaos: leader SIGKILLed");
 
-    // Whichever of b/c is promoted "wins" — this harness does not assume
+    // Whichever of b/c is promoted "wins" - this harness does not assume
     // which one (K-M2-3's tie-break is lowest node_id among equal LEO, not
     // something worth predicting here).
     // The PLAN gate is <=8s; 20s is this harness's own generous budget and
@@ -2020,7 +2020,7 @@ fn process_three_node_bus_failover_chaos() {
     // purpose: a promotion that lands at, say, 35s is a FAIL against the
     // gate but a DIFFERENT failure than one that never lands, and stopping
     // at the budget would throw that distinction away. The gate assert still
-    // fires at 20s — the extra window only adds a number to the report.
+    // fires at 20s - the extra window only adds a number to the report.
     let p8_budget = Duration::from_secs(20);
     let p8_probe_window = Duration::from_secs(60);
     let kill_at = Instant::now();
@@ -2065,7 +2065,7 @@ fn process_three_node_bus_failover_chaos() {
     // P8 is taken at the FIRST ack, but the first node to ack is not
     // necessarily the leader the partition settles on. Both survivors can
     // self-elect at the same epoch; the ledger resolves that tie to the lower
-    // node id, and the loser keeps serving — with the winner following it —
+    // node id, and the loser keeps serving - with the winner following it -
     // until the winner's own promotion lands and fences it (measured: the
     // higher-id survivor acked the P8 publish at epoch 3, the lower-id one
     // took over ~0.4 s later, and the next publish to the first one got
@@ -2087,7 +2087,7 @@ fn process_three_node_bus_failover_chaos() {
     // ---- Phase 3: zero-loss check ------------------------------------------
     // Every offset ACKed before the kill must be readable (no gaps) from
     // the new leader once it finishes reconciling hw to its own leo
-    // (K-M2-1: hw is monotonic — the new leader never regresses it, but may
+    // (K-M2-1: hw is monotonic - the new leader never regresses it, but may
     // take a short re-ack round trip to raise it all the way to leo).
     let acked_before_kill = total_acked; // last successful pre-kill ack point
     let catchup_deadline = Instant::now() + Duration::from_secs(10);
@@ -2107,7 +2107,7 @@ fn process_three_node_bus_failover_chaos() {
         count_on_new_leader, acked_before_kill,
         "LOSS DETECTED: new leader is missing acked records (expected {acked_before_kill} contiguous records, got {count_on_new_leader})"
     );
-    eprintln!("chaos: zero-loss check OK — {acked_before_kill} pre-kill acked records all present on new leader {new_leader_name}");
+    eprintln!("chaos: zero-loss check OK - {acked_before_kill} pre-kill acked records all present on new leader {new_leader_name}");
 
     // ---- Phase 4: keep producing through the new leader --------------------
     // Wait for the SURVIVORS' live ISR first, for exactly the reason
@@ -2115,7 +2115,7 @@ fn process_three_node_bus_failover_chaos() {
     // leader's LIVE ISR, and that only fills in as the new leader's own
     // dial reaches the other survivor and its Hello is accepted. The P8
     // number above is already taken (first ack after the kill), so this
-    // wait costs the measurement nothing — without it phase 4 races the
+    // wait costs the measurement nothing - without it phase 4 races the
     // new leader's own ISR reformation and fails with `acked=1,
     // required=2` while the reconnect supervisor is still mid-backoff.
     // The dead node is deliberately NOT in `want`: it rejoins in phase 5.
@@ -2135,7 +2135,7 @@ fn process_three_node_bus_failover_chaos() {
     // Re-pair: `a2`'s mesh endpoint binds a fresh random port, so the two
     // survivors' previously-learned address for the old "a" is stale.
     // `TRUST` is already persisted on disk from before the kill (same home
-    // dir => same `trusted_nodes` rows) — only re-dialing is needed.
+    // dir => same `trusted_nodes` rows) - only re-dialing is needed.
     a2.command(&format!(
         "CONNECT {} {} {}",
         new_leader.node_id, new_leader.public_key, new_leader.addr
@@ -2191,9 +2191,9 @@ fn process_three_node_bus_failover_chaos() {
     // followers at once (`run_follower_stream`'s `hw_changed` arm; before
     // that a follower learned it only from the next heartbeat, measured at
     // +501 ms, and this read trailed by a batch 0.8 s after the last ack).
-    // What is left is a stream that reconnects in between — its first
+    // What is left is a stream that reconnects in between - its first
     // heartbeat after the new `Hello` carries the watermark, at most one
-    // 500 ms `heartbeat_interval` — plus scheduling slack for three child
+    // 500 ms `heartbeat_interval` - plus scheduling slack for three child
     // processes and this 150 ms poll: four intervals, 2 s. Longer than that
     // is not propagation delay but a watermark that went backwards or never
     // arrives, which is what this loop exists to catch.
@@ -2238,7 +2238,7 @@ fn process_three_node_bus_failover_chaos() {
     assert_eq!(hash_leader, hash_a2, "log hash mismatch vs rejoined node");
 
     eprintln!(
-        "process_three_node_bus_failover_chaos: OK — P8={p8:?}, loss=0/{acked_before_kill}, \
+        "process_three_node_bus_failover_chaos: OK - P8={p8:?}, loss=0/{acked_before_kill}, \
          3-way log hash equal up to min(hw)={min_hw}"
     );
 }
@@ -2300,7 +2300,7 @@ async fn child_main() {
     //     (`runtime.rs:3084` -> `FjallSyncLedgerStore::current_environment`,
     //     `fjall_store.rs:1005`), and it defaults to `Prod` when the Fjall meta
     //     key is absent. Setting the knob after `init` therefore left this
-    //     node's own ops stamped `Prod` while its payload said `test` — which
+    //     node's own ops stamped `Prod` while its payload said `test` - which
     //     is how a `test` node's topic row got past a `prod` node's envelope
     //     admission and made that node fence its own publish (measured 30.08
     //     18:47; agent G2 traced the mechanism, this line is the fix).
@@ -2376,7 +2376,7 @@ async fn child_main() {
         }
     });
 
-    // Generic ledger sync event plumbing — mirrors `tests/
+    // Generic ledger sync event plumbing - mirrors `tests/
     // process_four_node_sync.rs`'s `child_main` (Push/Ack/Pull/PullResponse/
     // SnapshotPull/SnapshotResponse), trimmed to only what a bus-replication
     // chaos test needs (no storage-proxy/services-registry/robot dispatch).
@@ -2506,7 +2506,7 @@ async fn child_main() {
         }
     });
 
-    // TentaBus M1/M2 service + replication — mirrors `tentaflow/src/
+    // TentaBus M1/M2 service + replication - mirrors `tentaflow/src/
     // main.rs`'s wiring order (bus first with an allow-all authorizer
     // instead of `RbacBusAuthorizer`, then replication once the mesh
     // manager exists).
@@ -2528,7 +2528,7 @@ async fn child_main() {
     // without this row every bus op from a PEER was dropped there: topic
     // rows, placements and deletes converged only through replication
     // Hellos, never through the ledger this harness is meant to exercise
-    // (found reproducing topic re-creation — the delete never landed on the
+    // (found reproducing topic re-creation - the delete never landed on the
     // other nodes). `OR IGNORE`: a restarted child reopens the same home.
     db.write()
         .expect("db lock")
@@ -2551,18 +2551,18 @@ async fn child_main() {
         dedup_expected_rate_per_sec: 10_000,
         // NOT the 30 s production default: `handle_child_command` serves
         // stdin SERIALLY, so one publish blocking on a quorum that never
-        // forms wedges the whole child for 30 s — it stops answering ROLE,
+        // forms wedges the whole child for 30 s - it stops answering ROLE,
         // ISR and every later PUBLISH_BATCH, and the parent's 700 ms probe
         // budget leaves it permanently behind. The failure then looks like
         // "the new leader never replied" instead of naming itself. At
         // 500 ms a missing quorum comes back as `AckTimeout { acked,
-        // required }` — the number this harness actually needs — and the
+        // required }` - the number this harness actually needs - and the
         // child is responsive again seconds later instead of half a minute.
         // 1,5 s, not tighter: a healthy quorum acks in milliseconds, but
         // this harness runs three processes on one host and 500 ms was
         // already too tight for the very first steady-state publish under
         // load (`acked=1, required=2` before the kill). The P8 probe's own
-        // per-attempt budget below MUST stay above this value — a probe
+        // per-attempt budget below MUST stay above this value - a probe
         // that gives up before the child answers leaves the reply in the
         // pipe, blocks the parent's next write once the child's stdin
         // fills, and turns a diagnosable `AckTimeout { acked, required }`
@@ -2616,7 +2616,7 @@ async fn child_main() {
     let assignment_store = SqliteLedgerAssignmentStore::new(db.clone());
 
     // Background auto-sync (module doc): push-if-pending, fall back to a
-    // repair pull, then drain the inbox — every 150 ms, for every peer
+    // repair pull, then drain the inbox - every 150 ms, for every peer
     // this node has been told (via `TRUST`) to expect ledger traffic from.
     let trusted_peers: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     {
@@ -2748,7 +2748,7 @@ async fn handle_child_command(
             // Ledger sync targeting reads a SEPARATE table (`sync_nodes`,
             // `repository::list_sync_targets_for_resource` ->
             // `list_permission_filtered_sync_targets_with_conn`) plus a
-            // `sync_policies` row for this org/addon — without both, `core.
+            // `sync_policies` row for this org/addon - without both, `core.
             // bus_partition_assignment`/`core.bus_topic` ops never queue any
             // outbox targets at all, REGARDLESS of `CoreSyncScope::
             // Organization` (found the hard way: `queue_core_targets` ->
@@ -2782,7 +2782,7 @@ async fn handle_child_command(
             // establishes the GENERAL mesh QUIC connection (used for ledger
             // sync push/ack/pull) but does NOT persist an address hint for
             // `IrohMeshManager::connect_bus` (M2's SEPARATE ALPN_BUS dial
-            // path, `net/iroh/pairing.rs`'s `load_trusted_contact_hints`) —
+            // path, `net/iroh/pairing.rs`'s `load_trusted_contact_hints`) -
             // without this, a leader's `Transport::open_stream(peer)` fails
             // with "brak hintow dla {peer}" even though the general mesh
             // connection is up and `is_trusted` passes. Production populates
@@ -2872,7 +2872,7 @@ async fn handle_child_command(
                 // an incoming row only on a strictly higher epoch, or an
                 // equal epoch with a lexicographically lower leader id. This
                 // is an administrative reassignment on top of create-time
-                // placement, so it outranks it by epoch — the same thing a
+                // placement, so it outranks it by epoch - the same thing a
                 // real `transfer_leader` would do.
                 leader_epoch: ASSIGN_EPOCH,
                 updated_at_ms: now_ms(),
@@ -2891,18 +2891,18 @@ async fn handle_child_command(
             let op_id = assignment_store.propose(&assignment)?;
             // `propose` only appends to the ledger + queues this node's
             // OUTBOX for the OTHER replicas (`queue_core_targets` explicitly
-            // skips `target.node_id == self.local_node_id` — a node is
+            // skips `target.node_id == self.local_node_id` - a node is
             // never its own sync target). Nothing else applies a locally-
             // authored op back to THIS node's own materialized state: the
             // inbox/materializer path only runs for operations arriving FROM
-            // another node — confirmed against `sync/runtime.rs`'s own test
+            // another node - confirmed against `sync/runtime.rs`'s own test
             // helper `author_shared_secret`'s comment ("a real authoring
             // node also materializes its own write"), which calls
             // `core_materializer::apply_core_operation` by hand for exactly
             // this reason. Mirrored here: fetch the operation this node just
             // authored and materialize it locally the SAME way an inbound
             // push would, rather than calling `manager.apply_assignment`
-            // directly — a direct call here would make the PROPOSER become
+            // directly - a direct call here would make the PROPOSER become
             // Leader (and start dialing followers) immediately, while the
             // other two replicas only discover the assignment up to 1s later
             // via their own poll loop, which was observed to lose the
@@ -2994,7 +2994,7 @@ async fn handle_child_command(
             let started = std::time::Instant::now();
             // `publish` (sync) blocks the calling thread on the partition
             // writer's response (`Partition::append_batch`'s
-            // `resp_rx.blocking_recv()`) — fatal when called from a Tokio
+            // `resp_rx.blocking_recv()`) - fatal when called from a Tokio
             // worker thread ("Cannot block the current thread from within a
             // runtime"), since this handler runs inside the child's async
             // stdin command loop. `publish_async` is the documented async
@@ -3030,7 +3030,7 @@ async fn handle_child_command(
         ["HASH_LOG", org, topic, partition, upto_offset] => {
             let partition: u32 = partition.parse()?;
             let upto_offset: u64 = upto_offset.parse()?;
-            // Read-only: this node's own handle, whatever its role — never
+            // Read-only: this node's own handle, whatever its role - never
             // the replication provider, which may purge and restamp.
             let part = svc
                 .local_partition(&harness_ctx(svc, org), topic, partition)

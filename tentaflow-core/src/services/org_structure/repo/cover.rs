@@ -71,7 +71,7 @@ fn earliest(a: Option<NaiveDate>, b: Option<NaiveDate>) -> Option<NaiveDate> {
 }
 
 /// Who may change a deputy: the covered person themselves, or an administrator.
-/// A manager has no such right — the owner decided a substitution is the covered
+/// A manager has no such right - the owner decided a substitution is the covered
 /// person's own arrangement (docs §2.2, decision 2026-09-30).
 pub fn ensure_may_write_deputy(actor: &str, is_admin: bool, covered_user_id: &str) -> Result<()> {
     if is_admin || actor == covered_user_id {

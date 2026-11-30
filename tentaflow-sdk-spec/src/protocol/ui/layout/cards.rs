@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/layout/cards.rs — Card/SectionCard/Collapsible/Accordion (catalog §3)
+// File: protocol/ui/layout/cards.rs - Card/SectionCard/Collapsible/Accordion (catalog §3)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -33,7 +33,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 // Card
 // -----------------------------------------------------------------------------
 /// Generic container with padding/radius/shadow (catalog §3 0x0106).
-/// Handler: `"click"` (when clickable=true) — addon attaches on the returned
+/// Handler: `"click"` (when clickable=true) - addon attaches on the returned
 /// Component.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Card {

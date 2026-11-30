@@ -1,5 +1,5 @@
 // =============================================================================
-// File: cuda/crop_resize_normalize.cu — fused GPU crop resize + normalize
+// File: cuda/crop_resize_normalize.cu - fused GPU crop resize + normalize
 // =============================================================================
 //
 // One fused CUDA kernel that turns a batch of raw RGB24 u8 crops (each a
@@ -12,7 +12,7 @@
 // Parity notes (why this matches the CPU exactly):
 //   * Sampling geometry is the half-pixel map `src = (dst+0.5)*scale - 0.5`,
 //     clamped at 0, floor -> left index, round(frac*256) -> Q8 right weight,
-//     both indices clamped to [0, len-1] — identical to `AxisPlan::bilinear`.
+//     both indices clamped to [0, len-1] - identical to `AxisPlan::bilinear`.
 //   * The horizontal pass is recomputed on the fly for exactly the two source
 //     rows the vertical pass needs; each (row,dst_col) horizontal result is
 //     deterministic and rounded to u8, so on-the-fly recomputation yields the

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/test_frames.rs — real-image NV12 fixtures for the GPU detector tests
+// File: vision/test_frames.rs - real-image NV12 fixtures for the GPU detector tests
 // =============================================================================
 //
 // The COCO and YuNet GPU tests feed the SAME preprocess the privacy probe

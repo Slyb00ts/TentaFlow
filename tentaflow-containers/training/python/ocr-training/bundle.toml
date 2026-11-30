@@ -14,7 +14,7 @@ python_version = "3.12"
 # torch z wariantu CUDA przez install_variants.extra_index.
 source = "pypi"
 # Pakiet-tożsamość bundla (klucz cache), pinowany jak w pozostałych bundlach.
-# Realny graf zależności bierze się z `pyproject.toml` + `uv.lock` — bez LOCKA
+# Realny graf zależności bierze się z `pyproject.toml` + `uv.lock` - bez LOCKA
 # deployer nie uzna bundla za uv-native i zainstaluje TYLKO ten pakiet, pomijając
 # torch/fastapi/uvicorn zadeklarowane w pyproject (serwis wtedy nie wstaje).
 pypi_package = "opencv-python-headless==5.0.0.93"
@@ -35,7 +35,7 @@ disk_gb = 20
 platforms = ["linux-x86_64"]
 
 # torch z kołami CUDA 13.0 (PyPI domyślnie serwuje wariant CPU). Model ma ~1 M
-# parametrów, więc wariant `cpu` też jest użyteczny — tylko wolniejszy.
+# parametrów, więc wariant `cpu` też jest użyteczny - tylko wolniejszy.
 [[install_variants]]
 backend = "cuda"
 extra_index = "https://download.pytorch.org/whl/cu130"

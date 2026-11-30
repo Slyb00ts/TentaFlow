@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/tests/mod.rs — unit tests for parser + registry
+// File: flow_runtime/tests/mod.rs - unit tests for parser + registry
 // =============================================================================
 
 mod bounded_drop_oldest_tests;

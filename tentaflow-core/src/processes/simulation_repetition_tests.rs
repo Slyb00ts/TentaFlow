@@ -1,4 +1,4 @@
-// ============ File: simulation_repetition_tests.rs — multi-instance and loop groups in a private simulation ============
+// ============ File: simulation_repetition_tests.rs - multi-instance and loop groups in a private simulation ============
 
 use std::collections::BTreeMap;
 

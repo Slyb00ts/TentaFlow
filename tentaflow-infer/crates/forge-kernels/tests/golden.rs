@@ -1,4 +1,4 @@
-// ===== File: golden.rs — GPU kernel outputs vs CPU references (forge-formats) =====
+// ===== File: golden.rs - GPU kernel outputs vs CPU references (forge-formats) =====
 // Every kernel artifact must reproduce the CPU reference math within f16
 // tolerance. Skips cleanly when no CUDA device is present; on this machine
 // (RTX 4090) the tests are expected to run.
@@ -17,7 +17,7 @@ use common::*;
 
 const EPS: f32 = 1e-6;
 
-/// Otwarcie urządzenia przez wspólny selektor backendu — te testy muszą
+/// Otwarcie urządzenia przez wspólny selektor backendu - te testy muszą
 /// działać także na AMD (wcześniej wołały wprost CUDA i na innym sprzęcie
 /// pomijały się w ciszy, raportując „ok" bez żadnego pokrycia).
 fn device() -> Option<Arc<dyn Device>> {
@@ -121,7 +121,7 @@ fn rmsnorm_matches_reference() {
 }
 
 /// Silnik woła rmsnorm W MIEJSCU (normy Q/K/V pracują na buforze projekcji),
-/// przy cols równym rozmiarowi bloku — Gemma 4 ma head_dim 256 i 512.
+/// przy cols równym rozmiarowi bloku - Gemma 4 ma head_dim 256 i 512.
 #[test]
 fn rmsnorm_in_place_matches_reference() {
     let Some(dev) = device() else { return };
@@ -464,7 +464,7 @@ fn gemm_q6_k_matches_formats_dequant() {
     dev.synchronize().unwrap();
 
     // Referencja musi iść tą samą drogą co dispatch, a droga zależy od
-    // architektury — pytamy więc launcher, zamiast zgadywać po artefakcie.
+    // architektury - pytamy więc launcher, zamiast zgadywać po artefakcie.
     let xref = if kernels.gemm_q6_k_quantizes_activations(rows, n_tokens) {
         quantize_act_q8_1_host(&x, cols)
     } else {
@@ -623,7 +623,7 @@ fn gemv_nvfp4_gguf_q8_1_matches_cpu_dequant() {
     }
 }
 
-/// Wariant f32 musi liczyć DOKŁADNIE ten sam iloczyn co f16 — różni je wyłącznie
+/// Wariant f32 musi liczyć DOKŁADNIE ten sam iloczyn co f16 - różni je wyłącznie
 /// szerokość zapisu. Podział kolumnowy między karty sumuje te wyniki, więc gdyby
 /// matematyka się rozjechała, model na dwóch kartach liczyłby coś innego niż na
 /// jednej, a to jest jedyna rzecz, której podziałowi nie wolno zrobić.
@@ -1407,7 +1407,7 @@ fn mtp_gather_guards_device_token_out_of_range() {
 }
 
 /// Rozwinięcie pętli w `rmsnorm_residual_f16` zachowuje kolejność akumulacji,
-/// więc test sprawdza i wynik normy, i zaktualizowany strumień residuału —
+/// więc test sprawdza i wynik normy, i zaktualizowany strumień residuału -
 /// obie ścieżki (rozwinięta i resztkowa) na kolumnach niepodzielnych przez
 /// 256 * NORM_UNROLL.
 #[test]
@@ -2313,7 +2313,7 @@ fn amd_q4k_muse_wide_activations_match_cpu_and_preserve_guard() {
 // dot must match the CPU dequant reference within the q8_1 activation
 // tolerance, for both Q4_K (min term) and Q6_K.
 /// Wariant f32 batchowej głowy Q6_K liczy DOKŁADNIE tę samą matematykę co
-/// wariant f16 — różni się wyłącznie typem zapisu. Referencją jest więc wariant
+/// wariant f16 - różni się wyłącznie typem zapisu. Referencją jest więc wariant
 /// f16, a nie osobny rachunek: każda różnica poza zaokrągleniem f16 to usterka.
 #[test]
 fn gemv_q6_k_batch_out_f32_matches_f16_variant() {
@@ -2404,7 +2404,7 @@ fn gemm_qk_dp4a_batch_matches_formats_dequant() {
             }
             dev.synchronize().unwrap();
 
-            // Aggregate relative L2 vs the CPU dequant reference — the same
+            // Aggregate relative L2 vs the CPU dequant reference - the same
             // metric the i8mma/MMQ goldens use; the q8_1 activation quant
             // (and the quantized-sum min term) is per-element lossy.
             let got = download_f16(dev.as_ref(), &yb, n_tokens * rows);
@@ -2437,7 +2437,7 @@ fn pack_gguf_fp8_matches_cpu_pack() {
     let stream = dev.create_stream().unwrap();
 
     // `output_scale` mnozy skale wiersza, wiec kazdy format przechodzi raz z
-    // jedynka, a NVFP4 dodatkowo z mnoznikiem — tylko on go niesie w GGUF.
+    // jedynka, a NVFP4 dodatkowo z mnoznikiem - tylko on go niesie w GGUF.
     for (quant, output_scale) in [
         (QuantKind::Q4K, 1.0f32),
         (QuantKind::Q6K, 1.0),
@@ -2521,7 +2521,7 @@ fn pack_gguf_fp8_matches_cpu_pack() {
 }
 
 /// Deterministic quant streams for the extended formats: block headers get
-/// plausible small scales, everything else pseudo-random bytes — every scale
+/// plausible small scales, everything else pseudo-random bytes - every scale
 /// branch / high-bit path gets exercised.
 fn build_quant(quant: QuantKind, rows: usize, cols: usize) -> Vec<u8> {
     let bb = quant.block_bytes();
@@ -2602,7 +2602,7 @@ type GemmFn = fn(
 ) -> forge_types::Result<()>;
 
 /// Kernel nieskompilowany dla tej architektury (lista `unsupported.txt`) to
-/// brak wsparcia backendu, nie błąd numeryczny — raportujemy i pomijamy.
+/// brak wsparcia backendu, nie błąd numeryczny - raportujemy i pomijamy.
 /// Rozjazd wartości nadal jest błędem.
 fn skip_if_absent(e: &forge_types::ForgeError, what: &str) -> bool {
     let msg = e.to_string();
@@ -2727,7 +2727,7 @@ fn gemm_case(quant: QuantKind, gemm: GemmFn) {
             // Referencja to dokładna dekwantyzacja wagi razy aktywacja f32.
             // Ścieżki batch bez jednostki macierzowej (AMD, `v_dot4_i32_i8`)
             // kwantyzują aktywację do int8 per grupa 32, co samo wnosi kilka
-            // procent błędu — dlatego batch ma luźniejszy próg niż GEMV.
+            // procent błędu - dlatego batch ma luźniejszy próg niż GEMV.
             assert!(
                 rel < 0.05,
                 "{quant:?} t {t} row {r}: got {} want {want}",
@@ -3019,7 +3019,7 @@ fn gpu_pack_nvfp4_wspolpracuje_z_fp8_gemm_i_gemv() {
 ///
 /// Wariant rozdzielny czytał cache KV raz na głowicę Q, więc przemiatał go
 /// sześciokrotnie; ten kernel czyta go raz. Test pilnuje matematyki, bo pomyłka
-/// w mapowaniu głowic nie daje błędu — daje ciche liczenie na cudzych danych.
+/// w mapowaniu głowic nie daje błędu - daje ciche liczenie na cudzych danych.
 #[test]
 fn attn_decode_gqa6_hd256_matches_reference() {
     let Some(dev) = device() else { return };

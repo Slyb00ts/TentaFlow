@@ -1,4 +1,4 @@
-// ============ File: project-studio-tree.test.js — Permission-filtered paths and per-account view scope ============
+// ============ File: project-studio-tree.test.js - Permission-filtered paths and per-account view scope ============
 
 import { window } from '../sdk-runtime/_dom-test-harness.js';
 import test, { after } from 'node:test';

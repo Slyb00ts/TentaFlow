@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: platform.rs
-// Opis: Abstrakcja platformowa — sciezki danych, logging i informacje o
+// Opis: Abstrakcja platformowa - sciezki danych, logging i informacje o
 //       urzadzeniu dla iOS i Android. Fallback na standardowe dirs.
 // =============================================================================
 
@@ -46,7 +46,7 @@ pub fn data_dir() -> PathBuf {
 
 #[cfg(target_os = "ios")]
 fn ios_data_dir() -> PathBuf {
-    // NSDocumentDirectory — sandbox aplikacji iOS
+    // NSDocumentDirectory - sandbox aplikacji iOS
     // W produkcji uzywa sie objc runtime do pobrania sciezki
     dirs::document_dir()
         .unwrap_or_else(|| PathBuf::from("/var/mobile/Documents"))
@@ -80,7 +80,7 @@ pub fn init_logging() {
 
     #[cfg(target_os = "ios")]
     {
-        // iOS — tracing-subscriber z formatem compact (OSLog przez stdout)
+        // iOS - tracing-subscriber z formatem compact (OSLog przez stdout)
         use tracing_subscriber::EnvFilter;
 
         let filter = EnvFilter::try_from_default_env()
@@ -94,7 +94,7 @@ pub fn init_logging() {
 
     #[cfg(not(any(target_os = "ios", target_os = "android")))]
     {
-        // Fallback — standardowy tracing (dev/test)
+        // Fallback - standardowy tracing (dev/test)
         use tracing_subscriber::EnvFilter;
 
         let filter = EnvFilter::try_from_default_env()
@@ -159,7 +159,7 @@ fn ios_device_info() -> DeviceInfo {
 
 #[cfg(target_os = "ios")]
 extern "C" {
-    /// Zwraca nazwe urzadzenia (UIDevice.current.name) — caller musi zwolnic przez free()
+    /// Zwraca nazwe urzadzenia (UIDevice.current.name) - caller musi zwolnic przez free()
     fn tentaflow_get_device_name() -> *mut std::ffi::c_char;
     /// Zwraca ilosc RAM w MB
     fn tentaflow_get_ram_mb() -> u64;

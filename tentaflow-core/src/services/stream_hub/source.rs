@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/stream_hub/source.rs — BinaryStreamSource trait + factory alias
+// File: services/stream_hub/source.rs - BinaryStreamSource trait + factory alias
 // =============================================================================
 //
 // A source is any producer that pushes opaque binary chunks (fMP4 fragments,
@@ -50,12 +50,12 @@ pub trait BinaryStreamSource: Send + Sync {
     /// the current frame: an already-active source created before the first frame
     /// cached `None`, and a late subscriber attaches to the broadcast AFTER the
     /// last frame, so without a fresh init it would render blank until the next
-    /// publish — which may never come if publishing has paused.
+    /// publish - which may never come if publishing has paused.
     fn dynamic_init(&self) -> bool {
         false
     }
 
-    /// Bazowy PTS osi mediów (ns) dla strumieni fMP4 — offset, ktory klient MSE
+    /// Bazowy PTS osi mediów (ns) dla strumieni fMP4 - offset, ktory klient MSE
     /// odejmuje od PTS detekcji, by zakotwiczyc overlay na wlasciwej klatce wideo.
     /// Default `None`: zrodla bez wspolnej osi czasu z detekcjami (LiDAR, audio,
     /// relay) nie niosą tej wartosci.

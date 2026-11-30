@@ -7,7 +7,7 @@
 //              tf-file-input, and assert that the column profile is computed FROM
 //              the user's file (categorical class counts, numeric/id typing,
 //              missing-value ratio). Proves data provenance is real, not hardcode.
-//              Standalone node script — does NOT spawn its own binary.
+//              Standalone node script - does NOT spawn its own binary.
 //              Screenshots land in /tmp/mlstudio-shots5/.
 // =============================================================================
 
@@ -120,7 +120,7 @@ async function shot(page, file) {
       await shot(page, '04-after-upload.png');
 
       // tf-table renders its <table> inside a shadow root, so the profile columns
-      // live on the element's .rows JS property — not in host.textContent. Probe
+      // live on the element's .rows JS property - not in host.textContent. Probe
       // that property to decide whether the profile is already populated.
       const profileLoaded = () => page.evaluate(() => {
         const card = document.querySelector('#ml-studio-profile-card');
@@ -208,7 +208,7 @@ async function shot(page, file) {
       const checks = [];
       const fail = [];
 
-      // ryzyko: kategoria + wykryto 3 klasy (wysokie/srednie/niskie) — KLUCZOWY dowód.
+      // ryzyko: kategoria + wykryto 3 klasy (wysokie/srednie/niskie) - KLUCZOWY dowód.
       const ryzykoCat = ryzyko && /kategoria/i.test(ryzyko.type);
       const ryzyko3 = ryzyko && /wykryto\s+3\s+klas/i.test(ryzyko.name);
       const ryzykoVals = ryzyko && /wysokie/i.test(ryzyko.name) && /srednie/i.test(ryzyko.name) && /niskie/i.test(ryzyko.name);
@@ -239,7 +239,7 @@ async function shot(page, file) {
       const pass = fail.length === 0 && Boolean(ryzyko && masa && id && region && uwagi);
       step('3. Profil kolumn odzwierciedla plik usera', pass,
         pass
-          ? `OK — ${checks.join(' | ')}`
+          ? `OK - ${checks.join(' | ')}`
           : `BŁĘDY: ${fail.join(' | ')} || OK: ${checks.join(' | ')}`);
     } catch (e) {
       await shot(page, '05-profile-assert-FAIL.png');
@@ -310,7 +310,7 @@ async function shot(page, file) {
     }
 
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     console.log(`NAZWA PROJEKTU: ${PROJECT_NAME}`);

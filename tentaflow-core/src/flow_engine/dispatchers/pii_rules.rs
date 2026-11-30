@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/pii_rules.rs
-// Opis: PiiRulesStore — narrow trait dla PII rules registry. Implementacja
+// Opis: PiiRulesStore - narrow trait dla PII rules registry. Implementacja
 //       opakowuje `repository::list_pii_rules_active`. CRUD reguł żyje dalej
 //       w dashboard handlers (write side).
 // =============================================================================

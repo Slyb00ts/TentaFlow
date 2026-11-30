@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/chat.rs
-// Opis: Obsluga zapytan chat completion — non-streaming route, flow engine,
+// Opis: Obsluga zapytan chat completion - non-streaming route, flow engine,
 //       audio input processing (STT + speaker identification),
 //       QUIC LLM routing, protocol-native completion.
 // =============================================================================
@@ -26,7 +26,7 @@ impl Router {
     /// 1. Model-level ACL when a user is attached.
     /// 2. Czysty model / alias→model → bezpośrednie wykonanie na backendzie
     ///    (bez flow). Flow published as a model / alias→flow → FlowDispatcher:
-    ///    jawny user-defined flow, a gdy go brak — model wykonywany bezpośrednio
+    ///    jawny user-defined flow, a gdy go brak - model wykonywany bezpośrednio
     ///    (LlmDispatcherImpl → executor.execute_chat, bez pii_filter).
     pub async fn route_chat_completion(
         &self,
@@ -59,7 +59,7 @@ impl Router {
         }
 
         // Audio capability guard. Chat does not silently transcribe audio
-        // for the model — if the request carries `audio_input` the
+        // for the model - if the request carries `audio_input` the
         // resolved target must declare Audio in its `input_modalities`.
         // Otherwise we reject with a typed error so the client knows the
         // chosen model cannot process the payload (and the caller can
@@ -120,7 +120,7 @@ impl Router {
                 gateway
                     .start_chat_event(&request, user.as_ref(), compliance_context.as_ref())
                     // Zachowaj realny błąd domenowy (np. RateLimitExceeded z limitu
-                    // tokenów) — inaczej klient widzi mylące „błąd wewnętrzny".
+                    // tokenów) - inaczej klient widzi mylące „błąd wewnętrzny".
                     .map_err(|e| match e.downcast::<CoreError>() {
                         Ok(core) => core,
                         Err(e) => CoreError::InternalError {
@@ -146,7 +146,7 @@ impl Router {
                         let _ = event.finish_failed("runtime_executor_not_wired");
                     }
                     return Err(CoreError::InternalError {
-                        message: "runtime executor not wired — direct model dispatch unavailable"
+                        message: "runtime executor not wired - direct model dispatch unavailable"
                             .to_string(),
                         source: None,
                     }
@@ -244,7 +244,7 @@ impl Router {
                         .and_then(|ctx| ctx.org_id.as_deref()),
                 );
             }
-            // RAG E2.0 (enabler) — przeprowadź tożsamość addona-callera do
+            // RAG E2.0 (enabler) - przeprowadź tożsamość addona-callera do
             // FlowRequestMeta. Gdy chat jest wyzwolony przez addon (host-fn
             // llm_generate ustawia compliance_context.addon_id/org_id), executor
             // skopiuje to do ExecutionContext, dzięki czemu węzeł `vector` flow
@@ -257,7 +257,7 @@ impl Router {
                 if meta.org_id.is_none() {
                     meta.org_id = ctx.org_id.clone();
                 }
-                // RAG E2.0 — przenieś allowlistowane opcje retrievalu
+                // RAG E2.0 - przenieś allowlistowane opcje retrievalu
                 // (collection_id, top_k) z host-fn llm_generate do envelope.meta.
                 // Węzeł `vector` czyta z meta filtr po kolekcji i top_k. Klucze
                 // już-obecne w seedzie (z requestu) mają pierwszeństwo.
@@ -275,7 +275,7 @@ impl Router {
                     "correlation_id".into(),
                     serde_json::Value::String(handle.request_id().to_string()),
                 );
-                // §2.5 — the same value as a struct field, so the run's audit
+                // §2.5 - the same value as a struct field, so the run's audit
                 // link cannot be rewritten by a node that edits `meta`.
                 meta.correlation_id = Some(handle.request_id().to_string());
             }
@@ -363,7 +363,7 @@ impl Router {
             }
         }
         Err(crate::error::CoreError::InternalError {
-            message: "flow_dispatcher not wired (DB-less router) — chat path \
+            message: "flow_dispatcher not wired (DB-less router) - chat path \
                       requires Universal Flow Gateway"
                 .to_string(),
             source: None,
@@ -507,7 +507,7 @@ impl Router {
                 let content = crate::routing::extract_response_text(&response);
                 // Vision passes przez `route_chat_completion` → flow_engine,
                 // gdzie pii_filter już sprzątnął tekst. Nie filtrujemy
-                // dwa razy — w przeciwnym razie tracilibyśmy intencje
+                // dwa razy - w przeciwnym razie tracilibyśmy intencje
                 // syntetycznego/usera flow który wyłączył filter celowo.
                 let cleaned_content = content;
 
@@ -545,7 +545,7 @@ impl Router {
                     request_id,
                     result: ModelResult::Error(ErrorInfo {
                         error_type: ErrorType::InternalError,
-                        message: format!("Blad rozumienia obrazu: {}", e),
+                        message: format!("Błąd rozumienia obrazu: {}", e),
                         details: None,
                     }),
                     metrics: None,
@@ -589,7 +589,7 @@ impl Router {
     }
 }
 
-/// Whether `model` (or — for an alias — any candidate in its primary +
+/// Whether `model` (or - for an alias - any candidate in its primary +
 /// fallbacks expansion) advertises Audio in its `input_modalities`.
 ///
 /// D.17 says alias entries inherit `input_modalities` from the *primary*
@@ -635,14 +635,14 @@ pub(crate) fn catalog_target_accepts_audio(
 /// resolved to its primary target and classified by that target's kind, so
 /// `alias → flow` routes through the flow engine while `alias → model`
 /// stays direct. Unknown ids (internal callers that bypass the catalog)
-/// default to direct — the executor resolves or returns a typed error.
+/// default to direct - the executor resolves or returns a typed error.
 pub(crate) fn model_resolves_to_flow(
     snapshot: &crate::services::catalog::CatalogSnapshot,
     model: &str,
 ) -> bool {
     use crate::services::catalog::CatalogEntryKind;
-    // One alias hop is enough — aliases target models/flows, not other
-    // aliases — but a small depth guard keeps a misconfigured chain from
+    // One alias hop is enough - aliases target models/flows, not other
+    // aliases - but a small depth guard keeps a misconfigured chain from
     // looping.
     let mut current = model;
     for _ in 0..4 {
@@ -762,7 +762,7 @@ mod audio_policy_tests {
 
     /// Text-only target rejects audio. Guard egzekwuje że chat path
     /// nie próbuje silently transkrybować audio_input dla modeli bez
-    /// audio_input capability — request musi albo iść do audio-capable
+    /// audio_input capability - request musi albo iść do audio-capable
     /// modelu, albo eksplicitnie do `/v1/audio/transcriptions`.
     #[test]
     fn text_only_target_rejects_audio() {
@@ -771,7 +771,7 @@ mod audio_policy_tests {
     }
 
     /// Unknown model id (not in catalog) is treated as incapable. We
-    /// refuse to guess — the client gets a clear error rather than
+    /// refuse to guess - the client gets a clear error rather than
     /// having the request silently fall through to a default backend.
     #[test]
     fn unknown_model_id_rejects_audio() {
@@ -791,7 +791,7 @@ mod audio_policy_tests {
 
     /// R6.P3 documentation test: helper rejecting audio is unrelated to
     /// the empty-audio guard, but the empty-audio guard's rationale is
-    /// load-bearing — encoding it as a tested invariant keeps the path
+    /// load-bearing - encoding it as a tested invariant keeps the path
     /// from regressing. We assert the precise error message a future
     /// codepath cannot quietly downgrade.
     #[test]
@@ -807,7 +807,7 @@ mod audio_policy_tests {
     /// D.17: alias entry inherits primary modalities (text-only here)
     /// but `dispatch_with_fallback` iterates the full target list. The
     /// guard must admit audio when *any* candidate (primary OR
-    /// fallback) is audio-capable — otherwise text-only primaries with
+    /// fallback) is audio-capable - otherwise text-only primaries with
     /// audio fallbacks become unreachable for audio requests.
     #[test]
     fn alias_audio_falls_through_to_audio_capable_fallback() {
@@ -967,7 +967,7 @@ mod mesh_reverse_flow_discriminator_tests {
     }
 
     /// Unknown model id (not in the serving node's catalog) defaults to direct
-    /// dispatch — never silently wrapped in the local default flow.
+    /// dispatch - never silently wrapped in the local default flow.
     #[test]
     fn forwarded_unknown_model_is_not_a_flow() {
         let snap = snapshot_with(vec![]);

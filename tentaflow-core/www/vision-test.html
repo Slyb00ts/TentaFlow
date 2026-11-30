@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TentaFlow — Vision test</title>
+  <title>TentaFlow - Vision test</title>
   <style>
     body { font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
            background: #0b0e1a; color: #e6e8ef; margin: 0; padding: 20px; }
@@ -59,7 +59,7 @@
   </div>
 
   <h2 style="font-size:14px; margin-top:20px">Surowy wynik (JSON)</h2>
-  <pre id="out">—</pre>
+  <pre id="out">-</pre>
 
   <script type="module">
     import { initTransport, ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -97,7 +97,7 @@
       ctx.drawImage(imgBitmap, 0, 0);
       btn.disabled = !svc.value.trim();
       cameraBtn.disabled = !svc.value.trim();
-      setStatus(`Załadowano ${f.name} — ${imgBitmap.width}×${imgBitmap.height}`);
+      setStatus(`Załadowano ${f.name} - ${imgBitmap.width}×${imgBitmap.height}`);
     });
 
     svc.addEventListener('input', () => {
@@ -120,7 +120,7 @@
         const elapsed = (performance.now() - t0).toFixed(0);
         out.textContent = JSON.stringify(resp, null, 2);
         renderResult(resp);
-        setStatus(`OK — ${resp.latencyMs ?? '?'} ms server, ${elapsed} ms total`);
+        setStatus(`OK - ${resp.latencyMs ?? '?'} ms server, ${elapsed} ms total`);
       } catch (err) {
         out.textContent = String(err?.message ?? err);
         setStatus(`Blad: ${err?.message ?? err}`, true);
@@ -179,7 +179,7 @@
           targetFps: 8,
           onResult: (resp) => {
             out.textContent = JSON.stringify(resp, null, 2);
-            setStatus(`Live pose OK — ${resp.latencyMs ?? '?'} ms server`);
+            setStatus(`Live pose OK - ${resp.latencyMs ?? '?'} ms server`);
           },
           onError: (err) => setStatus(`Live pose: ${err?.message ?? err}`, true),
         });

@@ -242,7 +242,7 @@ widocznymi przez system i dyskiem NVMe. Repo leży na Btrfs z `noatime`
 i kompresją `zstd:3`; ścieżka `/mnt/d` na tej maszynie nie oznacza WSL.
 System używa swapu zram, więc odczyt `VmSwap` nie oznacza wymiany na dysk.
 Kompilator to Rust 1.97.1. Sekcja `.comment` istniejącej binarki potwierdziła
-**LLD 22.1.6 już przed zmianami** — przyspieszenie nie wynika z wymiany linkera.
+**LLD 22.1.6 już przed zmianami** - przyspieszenie nie wynika z wymiany linkera.
 Czas zbierano zegarem monotonicznym, a pamięć przez `resource.getrusage`
 i próbki procesów `/proc`; nie sumowano RSS wszystkich procesów jako jednego szczytu.
 

@@ -1,8 +1,8 @@
-# ML Training (HF) — native bundle
+# ML Training (HF) - native bundle
 
 Serwer treningowy LLM oparty o Hugging Face (`transformers` + `peft` + `trl`).
 Realne fine-tuning: SFT, LoRA, QLoRA oraz DPO. Model bazowy i dane podajesz per
-job przez REST API — nic nie jest wybierane przy deployu.
+job przez REST API - nic nie jest wybierane przy deployu.
 
 `server.py` w tym katalogu to **pojedyncze źródło** logiki serwera; obraz Docker
 (`training/docker/ml-training/Dockerfile`) kopiuje dokładnie ten plik, żeby nie
@@ -11,7 +11,7 @@ duplikować implementacji.
 ## Wymagania
 
 - GPU NVIDIA + sterownik CUDA 12.1 (QLoRA wymaga `bitsandbytes`).
-- [`uv`](https://docs.astral.sh/uv/) — sam zainstaluje izolowany Python 3.12,
+- [`uv`](https://docs.astral.sh/uv/) - sam zainstaluje izolowany Python 3.12,
   nawet gdy host ma 3.14 bez kół `torch`.
 
 ## Uruchomienie
@@ -31,7 +31,7 @@ PORT=8300 ./run.sh       # inny port
 - `GET /status/{job_id}` → `{status, step, total_steps, train_loss, eval_loss, error}`.
 - `GET /models/{job_id}/path` → ścieżka artefaktu po sukcesie.
 
-### Przykład — LoRA SFT
+### Przykład - LoRA SFT
 
 ```bash
 curl -X POST http://localhost:8200/train -H 'content-type: application/json' -d '{
@@ -49,7 +49,7 @@ curl -X POST http://localhost:8200/train -H 'content-type: application/json' -d 
 }'
 ```
 
-### Przykład — DPO
+### Przykład - DPO
 
 Rekordy muszą zawierać `prompt`, `chosen`, `rejected`:
 
@@ -70,7 +70,7 @@ Rekordy muszą zawierać `prompt`, `chosen`, `rejected`:
 | `method` | Co robi |
 |----------|---------|
 | `lora`   | LoRA na bf16 modelu bazowym |
-| `qlora`  | LoRA na 4-bit (nf4 + double quant) — najmniejsze VRAM |
+| `qlora`  | LoRA na 4-bit (nf4 + double quant) - najmniejsze VRAM |
 | `full`   | pełny fine-tune wszystkich wag |
 
 Rekordy SFT akceptują trzy kształty: `{text}`, `{prompt,response}` albo

@@ -17,7 +17,7 @@ use super::protocol;
 /// Minimal HTTP/1.0 POST over raw TCP. The robot's embedded signaling server
 /// does not handle hyper's HTTP/1.1 keep-alive on bodied POSTs (con_ing closes
 /// the connection mid-request), so we speak HTTP/1.0 + `Connection: close` and
-/// read the whole response until EOF — exactly what the firmware expects.
+/// read the whole response until EOF - exactly what the firmware expects.
 fn http_post(ip: &str, port: u16, path: &str, content_type: Option<&str>, body: &[u8]) -> Result<String> {
     let mut stream = TcpStream::connect((ip, port)).context("tcp connect to robot")?;
     stream.set_read_timeout(Some(Duration::from_secs(8)))?;

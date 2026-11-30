@@ -1,10 +1,10 @@
-# Manifest serwisu XTTS v2 — TTS Coqui z klonowaniem glosu.
+# Manifest serwisu XTTS v2 - TTS Coqui z klonowaniem glosu.
 
 [engine]
 id = "xtts"
 category = "tts"
 name = "XTTS v2"
-description_pl = "Silnik TTS od Coqui z funkcja klonowania glosu (voice cloning)."
+description_pl = "Silnik TTS od Coqui z funkcją klonowania głosu (voice cloning)."
 description_en = "Coqui TTS engine with voice cloning support."
 homepage = "https://github.com/coqui-ai/TTS"
 license = "CPML"

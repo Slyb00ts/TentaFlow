@@ -1,10 +1,10 @@
 // =============================================================================
-// File: services/camera_ingest/supervisor.rs — in-memory camera registry
+// File: services/camera_ingest/supervisor.rs - in-memory camera registry
 // =============================================================================
 //
 // Owns a `HashMap<camera_id, CameraHandle>` and brokers add/remove/health/
 // snapshot calls into the corresponding per-camera session task. Registry is
-// process-local in F1a — DB persistence comes with the host-functions chunk.
+// process-local in F1a - DB persistence comes with the host-functions chunk.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -74,7 +74,7 @@ impl CameraIngestSupervisor {
     }
 
     /// First-pass quota + duplicate check under a read lock. `insert_handle`
-    /// re-checks under the write lock — racing adds between this snapshot and
+    /// re-checks under the write lock - racing adds between this snapshot and
     /// the insert could otherwise blow past the cap.
     async fn precheck_add(&self, config: &CameraConfig) -> Result<()> {
         let g = self.registry.read().await;
@@ -193,7 +193,7 @@ impl CameraIngestSupervisor {
         // usunieciu (rejestr trackera jest procesowy, niezalezny od registry).
         #[cfg(feature = "inference-vision-gpu")]
         super::tracker::remove(camera_id);
-        // Razem z trackerem sprzataj cache wzbogacania kamery — licznik track_id
+        // Razem z trackerem sprzataj cache wzbogacania kamery - licznik track_id
         // startuje po re-dodaniu od 1, wiec stare wpisy (camera, stage, track)
         // przypisalyby nowym trackom stan/tekst poprzedniej sesji.
         #[cfg(feature = "inference-vision-gpu")]
@@ -301,7 +301,7 @@ fn check_caps(
 }
 
 /// Send Stop to a session and await its task with a bounded timeout. On
-/// timeout we abort the task — better to leak a GStreamer pipeline than to
+/// timeout we abort the task - better to leak a GStreamer pipeline than to
 /// hang the entire supervisor on a misbehaving session.
 async fn stop_and_join(handle: CameraHandle, timeout: Duration) {
     let _ = handle.cmd_tx.send(SessionCommand::Stop).await;
@@ -371,7 +371,7 @@ fn register_stream_factory(camera_id: String, cmd_tx: tokio::sync::mpsc::Sender<
                 preview,
             ));
             // Detach the attach signal from the synchronous factory call. The
-            // factory closure may run under the hub's read lock — blocking it on
+            // factory closure may run under the hub's read lock - blocking it on
             // an mpsc::send would deadlock if the session task is itself trying
             // to grab the hub for an unrelated operation.
             let cmd_tx_attach = cmd_tx.clone();
@@ -382,7 +382,7 @@ fn register_stream_factory(camera_id: String, cmd_tx: tokio::sync::mpsc::Sender<
                     .await
                     .is_err()
                 {
-                    // Session has stopped before the factory ran — wake any
+                    // Session has stopped before the factory ran - wake any
                     // hub-side waiter immediately so it does not stall the
                     // full 3 s init segment timeout.
                     pub_for_attach.mark_unsupported();

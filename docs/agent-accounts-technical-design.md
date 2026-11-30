@@ -1,4 +1,4 @@
-# Agent accounts — technical design
+# Agent accounts - technical design
 
 Sources: `docs/agent-accounts-global-user-plan.md` (§2, §4; §5 decisions accepted), `mockups/agent-accounts-20260917/` (A01–A04, N01, U01, G01, C01, C02).
 
@@ -8,7 +8,7 @@ Pinned facts verified now: highest migration = **155** (`tentaflow-core/src/db/m
 
 ## A. Data model
 
-### A.1 New tables — migration 156 `provider_accounts`
+### A.1 New tables - migration 156 `provider_accounts`
 
 All in the main DB (`tentaflow.db`), because they must travel through the Sync Ledger. Style follows `CODING_AGENT_ACCOUNT_ACCESS` (`tentaflow-core/src/db/migrations.rs:1030`) and `sync_nodes` (`:5774`).
 
@@ -77,7 +77,7 @@ CREATE INDEX idx_provider_account_sessions_user ON provider_account_sessions(acc
 
 Migration 161 replaces that index, which never fired: the vendor conversation is not
 among its columns (`agent_id` was NULL for every row the session recorder wrote, and
-SQLite treats NULLs as distinct). The index is now drawn on the conversation alone —
+SQLite treats NULLs as distinct). The index is now drawn on the conversation alone -
 one vendor conversation is driven by one recorded session, and `upsert_session` clears
 the row a conversation was recorded under before recording it for the session that has
 it now (`db/migrations.rs:1395-1398`):
@@ -121,11 +121,11 @@ CREATE TABLE agent_runtime_engines (          -- N01 matrix cells
 );
 ```
 
-`agent_runtime_nodes` / `agent_runtime_engines` ARE synced (the admin edits them from any node; N01 is a fleet view) — see §C.1. `provider_account_node_state` is not.
+`agent_runtime_nodes` / `agent_runtime_engines` ARE synced (the admin edits them from any node; N01 is a fleet view) - see §C.1. `provider_account_node_state` is not.
 
-Vault context string: `format!("provider-account:{account_id}")`, bound via `SettingsCipher::encrypt_bound` — the same bound-context mechanism the Code Studio vault uses (`tentaflow-core/src/code_studio/vault.rs:402`, `:627`); the cipher itself is in `tentaflow-core/src/crypto/mod.rs`.
+Vault context string: `format!("provider-account:{account_id}")`, bound via `SettingsCipher::encrypt_bound` - the same bound-context mechanism the Code Studio vault uses (`tentaflow-core/src/code_studio/vault.rs:402`, `:627`); the cipher itself is in `tentaflow-core/src/crypto/mod.rs`.
 
-### A.2 Migration 157 `retire_coding_agent_account_model` — `MigrationStep::Rust`
+### A.2 Migration 157 `retire_coding_agent_account_model` - `MigrationStep::Rust`
 
 Data moved (all inside one transaction, in this order):
 
@@ -146,14 +146,14 @@ Dropped in the same step: `coding_agent_account_grants`, `coding_agent_session_o
 > ladder instead of removing anything.
 > The table is dropped by the separate rung **163**
 > (`drop_coding_agent_account_moves`, `migrations.rs:1040`, const
-> `DROP_CODING_AGENT_ACCOUNT_MOVES` at `:1292`) — a fresh database creates
+> `DROP_CODING_AGENT_ACCOUNT_MOVES` at `:1292`) - a fresh database creates
 > it at 149 and drops it at 163.
 >
 > `coding_agent_account_grants` and `coding_agent_session_owners` were NOT
 > dropped and are not dead: rung 160 (`adopt_coding_agent_accounts`,
 > `migrations.rs:1025`) adopts their rows into `provider_account_grants` /
 > `provider_account_sessions` and deliberately keeps the old tables and their
-> rows — "nothing the running code still reads may move" — and
+> rows - "nothing the running code still reads may move" - and
 > `services/coding_agent.rs` still reads both (`:211`, `:221`, `:316`, `:342`).
 > They are created at `migrations.rs:1529` and `:1535`. The FK map at
 > `migrations.rs:4330-4332` therefore KEEPS its three entries, one line per
@@ -177,7 +177,7 @@ Dropped in the same step: `coding_agent_account_grants`, `coding_agent_session_o
 > beside the new one. `coding_agent_session_owners` and its index are now
 > dropped by rung **166** (`drop_coding_agent_legacy_service_path`), which also
 > deletes every surviving `services` row with `deploy_method =
-> 'native_managed_cli'` — the coding-agent-as-a-service-row itself.
+> 'native_managed_cli'` - the coding-agent-as-a-service-row itself.
 > `services/coding_agent.rs` no longer has an `account_permission`,
 > `execute_authorized`, `execute_chat`, `lock_account` or model-discovery
 > cache: only the on-disk account layout (`account_root`,
@@ -193,7 +193,7 @@ Dropped in the same step: `coding_agent_account_grants`, `coding_agent_session_o
 > tile for such an engine opens the "Konta agentów" screen instead of the
 > deploy wizard.
 
-**Credentials are NOT migrated.** `code_agent_credentials` lives in the Code Studio *content* DB (`tentaflow-core/src/code_studio/db.rs:243`), is keyed `(org_id,node_id,engine_id)` and is encrypted with the **per-node** `SettingsCipher` key — a platform migration has neither the pool nor the cipher, and a cross-DB adoption hook would be exactly the parallel path the rules forbid. The bridge-held provider logins (`accounts/<uuid>/` on disk) are likewise unreachable from SQL. Therefore:
+**Credentials are NOT migrated.** `code_agent_credentials` lives in the Code Studio *content* DB (`tentaflow-core/src/code_studio/db.rs:243`), is keyed `(org_id,node_id,engine_id)` and is encrypted with the **per-node** `SettingsCipher` key - a platform migration has neither the pool nor the cipher, and a cross-DB adoption hook would be exactly the parallel path the rules forbid. The bridge-held provider logins (`accounts/<uuid>/` on disk) are likewise unreachable from SQL. Therefore:
 
 - content-DB `STEPS` gains step `(2, "DROP TABLE code_agent_credentials;")` in `tentaflow-core/src/code_studio/db.rs:83`, and the idempotence test's table checks (`:103`, `:322`, `:427`) lose the entry;
 - migration 157 sets every adopted account to `status='needs_login'`;
@@ -204,7 +204,7 @@ Dropped in the same step: `coding_agent_account_grants`, `coding_agent_session_o
 > **Removed / did not land (2026-09-20).** This table is a PLAN inventory, not a
 > description of the tree: every line number in it points at the code as it stood
 > when the design was written. The manual "move an agent account between nodes"
-> mechanism is the part that was removed, by WP8 — `services/account_move.rs`
+> mechanism is the part that was removed, by WP8 - `services/account_move.rs`
 > (and its `Manifest`, phases, `operate`/`start`/`receive`/`recover`), the
 > bridge's `transfer.rs`, `MeshCommandType::AgentAccountMove` with its executor
 > branch, `services::mod`'s `mod account_move;`, the `account.move` dispatch
@@ -213,7 +213,7 @@ Dropped in the same step: `coding_agent_account_grants`, `coding_agent_session_o
 > which refuses a peer that still sends the variant at connect. The three rows
 > naming `account_move` itself, plus the last row (the frontend window and its
 > `move_*` keys), are WP8's; the rows between them belong to WP1–WP6 and are read
-> the same way — as the plan, against line numbers that have since moved. Nothing
+> the same way - as the plan, against line numbers that have since moved. Nothing
 > here is a navigation aid today.
 
 | Artifact | Path |
@@ -234,10 +234,10 @@ Dropped in the same step: `coding_agent_account_grants`, `coding_agent_session_o
 
 `MessageBody` is CBOR-tagged **by variant NAME** (proved by `events::tests::message_body_is_tagged_by_variant_name`), so deleting variants shifts nothing. The four variants at `tentaflow-protocol/src/code_studio.rs:1621-1657` plus `AgentCredentialInfo:614` and the golden-pin entry `("AgentCredentialInfo", 8, 0x8739_d280_a6ae_8d9f)` at `:1795` are **deleted outright**. The only exposure is a peer that still sends them; that is closed by:
 
-1. `SCHEMA_VERSION` 29 → **30** (`tentaflow-protocol/src/envelope.rs:256`) — old/new binaries reject each other at handshake, which is the documented mesh rule;
+1. `SCHEMA_VERSION` 29 → **30** (`tentaflow-protocol/src/envelope.rs:256`) - old/new binaries reject each other at handshake, which is the documented mesh rule;
 2. the dashboard is served by the same binary, so no browser can hold an older encoder.
 
-No deprecation window, no `#[serde(other)]` catch-all. `ServiceAgentRequest` (`tentaflow-core/src/dispatch/handlers.rs:11556-11665`) **stays** — it keeps carrying model-sync and chat commands; only its account branches die.
+No deprecation window, no `#[serde(other)]` catch-all. `ServiceAgentRequest` (`tentaflow-core/src/dispatch/handlers.rs:11556-11665`) **stays** - it keeps carrying model-sync and chat commands; only its account branches die.
 
 ---
 
@@ -278,7 +278,7 @@ Handler family registered like `tentaflow-core/src/dispatch/tentanas.rs:4194`:
 | `SessionRevokeRequest` | `account_id`, `session_id` | A03 |
 | `MyAccountListRequest` | `engine_id: Option<String>` | U01, any user |
 | `MyAccountListResponse` | `accounts: Vec<MyAccountInfo>` | |
-| `RuntimeListRequest` / `RuntimeListResponse` | — / `nodes: Vec<RuntimeNodeInfo>` | N01 |
+| `RuntimeListRequest` / `RuntimeListResponse` | - / `nodes: Vec<RuntimeNodeInfo>` | N01 |
 | `RuntimeSetReceivesAccountsRequest` | `node_id`, `enabled: bool` | N01 toggle |
 | `RuntimeInstallRequest` / `RuntimeUninstallRequest` | `node_id`, `engine_id` | N01 |
 | `RuntimeStatusResponse` | `node: RuntimeNodeInfo` | reply to all three |
@@ -326,7 +326,7 @@ Names follow `tentaflow-core/www/js/modules/analytics.js` conventions: Core reso
 A login and an install always execute **on the target node**, on behalf of a user who is not that node's session. Replacing the unsigned `MeshCommandType::AgentRpc{..., user_id}` (`tentaflow-protocol/src/mesh.rs:617`, forwarded at `tentaflow-core/src/dispatch/handlers.rs:11629`) for these paths:
 
 ```rust
-// tentaflow-protocol/src/mesh.rs — appended after the last MeshCommandType variant
+// tentaflow-protocol/src/mesh.rs - appended after the last MeshCommandType variant
 ProviderAccountOp {
     assertion: SessionAssertion,    // reuse of the type at mesh.rs:727
     op: String,                     // "login.start" | "login.input" | "login.status" | "login.cancel"
@@ -336,7 +336,7 @@ ProviderAccountOp {
 ProviderCredentialSubmit {
     assertion: SessionAssertion,
     account_id: String,
-    base_revision: i64,             // CAS — the revision the satellite started from
+    base_revision: i64,             // CAS - the revision the satellite started from
     material: Vec<u8>,              // plaintext under the mesh channel, same trust model as
                                     // the shared-secret ledger op (core_materializer.rs:426)
     provider_subject: Option<String>,
@@ -364,7 +364,7 @@ Added to `CORE_SYNC_DESCRIPTORS` in `tentaflow-core/src/sync/core_registry.rs` (
 | `AgentRuntimeNode` | `agent_runtime_nodes` | `core.agent_runtime_node` | `node_id` | `Organization` | `agent-accounts` |
 | `AgentRuntimeEngine` | `agent_runtime_engines` | `core.agent_runtime_engine` | `node_id,engine_id` | `Organization` | `agent-accounts` |
 
-`provider_account_sessions` is **runtime state** — like `flow_executions` it stays out of the ledger; A03's session list on a remote account is read through `ProviderAccountOp` (`session.revoke`) / a read forwarded the same way. `provider_account_node_state` is node-local by definition.
+`provider_account_sessions` is **runtime state** - like `flow_executions` it stays out of the ledger; A03's session list on a remote account is read through `ProviderAccountOp` (`session.revoke`) / a read forwarded the same way. `provider_account_node_state` is node-local by definition.
 
 `ensure_default_core_sync_policies` (`tentaflow-core/src/db/repository.rs:13991`) picks all five up automatically (it iterates `CORE_SYNC_DESCRIPTORS`), giving each `mode='replicated_by_permission'`.
 
@@ -372,16 +372,16 @@ Added to `CORE_SYNC_DESCRIPTORS` in `tentaflow-core/src/sync/core_registry.rs` (
 
 `ProviderAccountCredential` is the second member of the class that `SharedSettingSecret` already defines:
 
-- **capture (donor):** the op carries the credential **decrypted** — the pattern at `tentaflow-core/src/sync/core_baseline.rs:952-958` (snapshot decrypt) and `tentaflow-core/src/sync/runtime.rs:13176-13182` (`FieldValue::String` for `value`). New capture helper next to it emits fields `account_id`, `revision`, `material`, `material_sha256`, `provider_subject`, `expires_at`, `refreshed_by_node`.
+- **capture (donor):** the op carries the credential **decrypted** - the pattern at `tentaflow-core/src/sync/core_baseline.rs:952-958` (snapshot decrypt) and `tentaflow-core/src/sync/runtime.rs:13176-13182` (`FieldValue::String` for `value`). New capture helper next to it emits fields `account_id`, `revision`, `material`, `material_sha256`, `provider_subject`, `expires_at`, `refreshed_by_node`.
 - **materialize (receiver):** new `apply_provider_account_credential` beside `apply_shared_setting_secret` (`tentaflow-core/src/sync/core_materializer.rs:407-448`), re-encrypting with the local `SettingsCipher` (`encrypt_bound`, context `provider-account:<account_id>`), then `upsert_resource_version` (`:384`). It is **not** added to the "no special handling" list at `core_materializer.rs:36-40`.
 - **baseline import:** donor-wins, mirroring `core_baseline.rs:2115-2121`.
-- the allowlist analogue of `SHARED_SECRET_SETTING_KEYS` (`tentaflow-core/src/db/repository.rs:940`) is not needed — the resource kind itself is the allowlist; anything else in that table is a bug, and the materializer refuses an unknown field set the same way.
+- the allowlist analogue of `SHARED_SECRET_SETTING_KEYS` (`tentaflow-core/src/db/repository.rs:940`) is not needed - the resource kind itself is the allowlist; anything else in that table is a bug, and the materializer refuses an unknown field set the same way.
 
 ### C.3 Restricting credentials to agent-runtime nodes
 
 Mechanism verified in `can_node_receive_sync_resource_with_conn` (`tentaflow-core/src/db/repository.rs:15108-15150`): a core resource is blanket-replicated to every trusted node **only while it has no `sync_resource_acl` row** (`:15126-15137`). So:
 
-1. On credential create, write a `sync_resource_acl` row for `('core.provider_account_credential', account_id)` via `upsert_sync_resource_acl` (`repository.rs:14717`) with `visibility_scope='restricted'` — this *removes* the blanket allow.
+1. On credential create, write a `sync_resource_acl` row for `('core.provider_account_credential', account_id)` via `upsert_sync_resource_acl` (`repository.rs:14717`) with `visibility_scope='restricted'` - this *removes* the blanket allow.
 2. For every node with `agent_runtime_nodes.receives_accounts = 1`, `grant_sync_explicit_share(..., subject_type="node", subject_id=node_id, action="sync_receive", granted_by)` (`repository.rs:14851`).
 3. Toggling the flag off calls `revoke_sync_explicit_share` (`repository.rs:14915`).
 
@@ -392,7 +392,7 @@ Both writers already `bump_sync_permission_epoch_with_conn`, so `cached_sync_tar
 | Resource | Rule |
 |---|---|
 | `provider_accounts` | HLC last-writer-wins per row (the default for core kinds). `provider_subject` is **immutable once non-NULL**: a materialized op whose `provider_subject` differs from a stored non-NULL one is refused and logged (a different provider identity under the same account id is a mistake, never a rename). |
-| `provider_account_grants` | row-level LWW on a composite PK — the same shape as `CodeWorkspaceMember` (`core_registry.rs:636`). `GrantsSetRequest` diffs and emits per-row inserts/deletes, never a truncate. |
+| `provider_account_grants` | row-level LWW on a composite PK - the same shape as `CodeWorkspaceMember` (`core_registry.rs:636`). `GrantsSetRequest` diffs and emits per-row inserts/deletes, never a truncate. |
 | `provider_account_credentials` | **revision CAS**, not HLC: materialization applies the op only when `op.revision > local.revision`; equal revision with a different `material_sha256` is a conflict → the row is left untouched, `status` moves to `needs_login` and an audit entry is written. The home node is the only minting authority in the steady state (§C.5). |
 | `agent_runtime_engines` | LWW; `install_state` is per-node truth reported by the owning node, so only that node writes its own rows (enforced in the handler, not the materializer). |
 
@@ -402,7 +402,7 @@ Both writers already `bump_sync_permission_epoch_with_conn`, so `cached_sync_tar
 
 | Engine | Credential | Refresh mechanics | Bridge change (`tentaflow-containers/agents/native/coding-agent-bridge/src/main.rs`) |
 |---|---|---|---|
-| `claude` | static OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`, set in `prepare_session_profile:1649`) | none — revision changes only on a new login | credential dir becomes read-only for the CLI; `reconcile_session_credential:1720` deleted |
+| `claude` | static OAuth token (`CLAUDE_CODE_OAUTH_TOKEN`, set in `prepare_session_profile:1649`) | none - revision changes only on a new login | credential dir becomes read-only for the CLI; `reconcile_session_credential:1720` deleted |
 | `codex`, `muse` | refresh token that **rotates on use** | only the home node runs a session that may rotate; it mints `revision+1` and the ledger fans out. A satellite that nevertheless observes a changed credential file does **not** write locally: it calls `ProviderCredentialSubmit{base_revision}`; the home node applies CAS and re-mints. A rejected CAS makes the satellite refetch and restart the instance. | credential dir shared per account; a post-turn watcher compares the file hash and, on change, POSTs the new material to Core (new bridge route `POST /account/{id}/credential-observed`) instead of writing `pending-credential.json`; the `credential-review-required` quarantine is deleted |
 | `grok` | short-lived token from `auth_provider_command` | the command is a **Core broker call**: the bridge exports `GROK_AUTH_PROVIDER_COMMAND` pointing at a tiny exec that hits the bridge's loopback `GET /account/{id}/token`, which asks Core, which mints from the home node's credential. Nothing is persisted in the profile. | new route + env export in `prepare_session_profile:1649` |
 | any `api_key` account | admin-entered key | never refreshed; `CredentialSetRequest` bumps the revision | adapter path (`DelegationAuth::OrgCredential`) unchanged apart from where the key comes from |
@@ -423,11 +423,11 @@ After the change:
 |---|---|
 | account identity, grants, credential, status | `provider_account*` tables |
 | CLI binary present on a node, version, install state (`tentaflow-core/src/services/deploy/managed_cli.rs`) | `agent_runtime_engines`, installed by the existing `NativeManagedCli` deploy path, which resolves the vendor's newest release at install time |
-| the bridge process | one `services` row **per (engine, node)**, not per account — started on demand |
+| the bridge process | one `services` row **per (engine, node)**, not per account - started on demand |
 | egress allowlist per engine (`provider_config:121`) | unchanged, `tentaflow-core/src/services/coding_agent_proxy.rs` |
 | model catalogue sync (`sync_coding_agent_models:929-1002`) | unchanged, keyed by engine |
 
-`coding_agent_proxy::start(engine_id, account_id)` (`:97`) keeps both arguments — the proxy is still per account for egress attribution — but is called by the runtime manager, not by a deploy of an account service.
+`coding_agent_proxy::start(engine_id, account_id)` (`:97`) keeps both arguments - the proxy is still per account for egress attribution - but is called by the runtime manager, not by a deploy of an account service.
 
 > **Corrected (2026-09-22).** This section describes the transition PLAN, not
 > the tree any more: the "Today" half is gone, not merely superseded. The
@@ -435,15 +435,15 @@ After the change:
 > instead of keeping it beside the new one, so `ensure_account_config`,
 > `prepare_account_directory`, `sync_coding_agent_models` and the
 > `NativeManagedCli` branches of `deploy/mod.rs`/`deploy/binary.rs` this
-> section cites no longer exist — `binary.rs` no longer has a
+> section cites no longer exist - `binary.rs` no longer has a
 > `prepare_managed_cli_env` either, and a coding-agent bridge process is
 > started exclusively by `agent_runtime.rs` (§D.2), never by a `services`
 > deploy. `DeployMethod::NativeManagedCli` and `Transport::AgentRpc` are gone
 > from the Rust enums (`NativeRuntime::ManagedCli` in the MANIFEST schema
-> stays — it is what `agent_runtime::engine_source_hash` still reads).
+> stays - it is what `agent_runtime::engine_source_hash` still reads).
 > Deploying a managed-CLI manifest as a `services` row is refused server-side
 > before a `DeployMethod` is even resolved. `coding_agent_proxy::start` is
-> unaffected — it was already called only from `agent_runtime.rs`, never from
+> unaffected - it was already called only from `agent_runtime.rs`, never from
 > a services deploy strategy.
 
 ### D.2 On-demand bridge start
@@ -502,9 +502,9 @@ Every caller goes through this one function: `delegate_cli::execute` (`tentaflow
 | `reconcile_session_credential:1720` writes `pending-credential.json` and quarantines with `credential-review-required` | deleted; replaced by the per-engine mechanics in §C.5 |
 | `rollback_session_start:1772` undoes the credential copy | reduced to profile teardown |
 
-History, sessions and caches stay private per instance — that is what makes two agents in one workspace (C02) independent.
+History, sessions and caches stay private per instance - that is what makes two agents in one workspace (C02) independent.
 
-`vendor_session_id` is bound to the **conversation alone** by the unique index in §A.1 as migration 161 replaced it: one vendor conversation is driven by one recorded session, so the same user resuming that conversation reattaches the session that recorded it — whatever agent or workspace asks — and a second live session cannot claim a conversation one already holds, because `upsert_session` clears the previous row first. Sessions of one account in one workspace stay free to run at the same time; that concurrency is what the shared credential directory exists for (§2.5). `close_session_instances` (`tentaflow-core/src/code_studio/cli_bridge.rs:1515`) clears the runtime instance but leaves the binding row, so resume works after a restart.
+`vendor_session_id` is bound to the **conversation alone** by the unique index in §A.1 as migration 161 replaced it: one vendor conversation is driven by one recorded session, so the same user resuming that conversation reattaches the session that recorded it - whatever agent or workspace asks - and a second live session cannot claim a conversation one already holds, because `upsert_session` clears the previous row first. Sessions of one account in one workspace stay free to run at the same time; that concurrency is what the shared credential directory exists for (§2.5). `close_session_instances` (`tentaflow-core/src/code_studio/cli_bridge.rs:1515`) clears the runtime instance but leaves the binding row, so resume works after a restart.
 
 ### D.5 Paused turn and resume (C01)
 
@@ -521,12 +521,12 @@ Reuse `tentaflow-core/src/agents/interaction.rs`:
 
 | Item | Change |
 |---|---|
-| schema | migration 156 also runs `ALTER TABLE agents ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{}'` — precedent `agents_add_delegation_roster` (`tentaflow-core/src/db/migrations.rs:1146`); base table `AGENTS_REGISTRY:3037` |
-| shape | `{"account":{"mode":"user"\|"fixed"\|"engine","account_id":"…","engine_id":"…"}}` — `account_id` required iff `mode="fixed"`, `engine_id` required iff `mode="engine"` |
+| schema | migration 156 also runs `ALTER TABLE agents ADD COLUMN runtime_json TEXT NOT NULL DEFAULT '{}'` - precedent `agents_add_delegation_roster` (`tentaflow-core/src/db/migrations.rs:1146`); base table `AGENTS_REGISTRY:3037` |
+| shape | `{"account":{"mode":"user"\|"fixed"\|"engine","account_id":"…","engine_id":"…"}}` - `account_id` required iff `mode="fixed"`, `engine_id` required iff `mode="engine"` |
 | model | `DbAgent.runtime_json: String`, `AgentParams.runtime: AgentRuntimeParams` in `tentaflow-core/src/agents/mod.rs` |
-| validation | `validate_agent_params` (called from `agents_upsert` at `tentaflow-core/src/dispatch/handlers.rs:8292`): mode enum, referenced account exists in the org and its engine matches, `engine_id ∈ CREDENTIAL_ENGINES` (`tentaflow-core/src/dispatch/code_studio.rs:2410`). It does **not** check grants — a grant may be added later; the refusal is a run-time decision. |
+| validation | `validate_agent_params` (called from `agents_upsert` at `tentaflow-core/src/dispatch/handlers.rs:8292`): mode enum, referenced account exists in the org and its engine matches, `engine_id ∈ CREDENTIAL_ENGINES` (`tentaflow-core/src/dispatch/code_studio.rs:2410`). It does **not** check grants - a grant may be added later; the refusal is a run-time decision. |
 | wire | **none**. The agent travels as the opaque `agent_json` string (`AgentsPayload`, `tentaflow-protocol/src/message_body.rs:3769`); `runtime` is one more key in that JSON. |
-| sync | `CoreSyncResourceKind::Agent` (`tentaflow-core/src/sync/core_registry.rs:306`) already replicates the row; `apply_agent` (`core_materializer.rs:198`) and the baseline row builder gain the column. A `mode="fixed"` account id that does not exist on the receiver leaves the agent valid and the run refuses with `NotGranted` — an agent is not invalidated by a missing grant. |
+| sync | `CoreSyncResourceKind::Agent` (`tentaflow-core/src/sync/core_registry.rs:306`) already replicates the row; `apply_agent` (`core_materializer.rs:198`) and the baseline row builder gain the column. A `mode="fixed"` account id that does not exist on the receiver leaves the agent valid and the run refuses with `NotGranted` - an agent is not invalidated by a missing grant. |
 | UI | only the **"Model i generowanie"** section of `renderConfigTab` (`tentaflow-core/www/js/modules/agents.js:1222`, model block `:1259-1279`), exactly as G01: one `tf-select` "Konto agenta CLI" with the three modes plus a dependent `tf-select` of accounts; wired in `wireConfigInputs:1330` next to `refreshReasoningOptionsFor:1170`. No other section moves. |
 
 ---
@@ -535,16 +535,16 @@ Reuse `tentaflow-core/src/agents/interaction.rs`:
 
 | Mockup | Module / function to extend | New pieces (`tf-*` only) | i18n | Dies |
 |---|---|---|---|---|
-| A01 | `tentaflow-core/www/js/modules/services.js` — existing tab wiring `:293-302`, `codingAgentServices:720` | `tf-segmented` (Konta / Aplikacje na nodach); `tf-table` with columns engine / nazwa / zakres / właściciel / plan / status / dostęp / sesje, `row-click` → A03; `.tf-toolbar` + `tf-searchbox` + `tf-select` (silnik, zakres) + right-aligned `tf-button` "Dodaj konto" via `.tf-toolbar-spacer` | `agent_accounts.list.*` | the old per-service account list in `codingAgentServices:720` |
-| A02 | `tentaflow-core/www/js/modules/coding-agent.js` — `openAgentLogin:41` | 4-step stepper inside the existing `tf-window`: node `tf-select` → link (`tf-button` "Otwórz" + copy) → `tf-input` for the code → result; polls `LoginStatusRequest` | `agent_accounts.login.*` | `agentRequest:8` `auth.*` calls |
-| A03 | `coding-agent.js` — `openAgentAccount:141` | `tf-tabs` Przegląd / Dostęp / Agenci; Przegląd holds a `tf-stat-card` row, the per-node `tf-table` (węzeł / otrzymuje konta / rewizja / stan) and the sessions `tf-table` with a per-row "Zakończ" | `agent_accounts.detail.*`, `agent_accounts.sessions.*` | the "Przenieś" action and `mountAccountMove:253` |
+| A01 | `tentaflow-core/www/js/modules/services.js` - existing tab wiring `:293-302`, `codingAgentServices:720` | `tf-segmented` (Konta / Aplikacje na nodach); `tf-table` with columns engine / nazwa / zakres / właściciel / plan / status / dostęp / sesje, `row-click` → A03; `.tf-toolbar` + `tf-searchbox` + `tf-select` (silnik, zakres) + right-aligned `tf-button` "Dodaj konto" via `.tf-toolbar-spacer` | `agent_accounts.list.*` | the old per-service account list in `codingAgentServices:720` |
+| A02 | `tentaflow-core/www/js/modules/coding-agent.js` - `openAgentLogin:41` | 4-step stepper inside the existing `tf-window`: node `tf-select` → link (`tf-button` "Otwórz" + copy) → `tf-input` for the code → result; polls `LoginStatusRequest` | `agent_accounts.login.*` | `agentRequest:8` `auth.*` calls |
+| A03 | `coding-agent.js` - `openAgentAccount:141` | `tf-tabs` Przegląd / Dostęp / Agenci; Przegląd holds a `tf-stat-card` row, the per-node `tf-table` (węzeł / otrzymuje konta / rewizja / stan) and the sessions `tf-table` with a per-row "Zakończ" | `agent_accounts.detail.*`, `agent_accounts.sessions.*` | the "Przenieś" action and `mountAccountMove:253` |
 | A04 | `coding-agent.js`, same window's Dostęp tab | `tf-combobox` for users **and groups**, a "Cała organizacja" `tf-toggle`, `tf-chip` list of grants, one save → `GrantsSetRequest` | `agent_accounts.access.*` | `account.grants.set` over `ServiceAgentRequest` |
-| N01 | `services.js`, second segment of the same tab | `tf-table selectable="none"` matrix: row = node, first cell two-line (name + short id), a `tf-toggle` "Otrzymuje konta", one cell per engine with state + `tf-menu` (Zainstaluj / Odinstaluj) | `agent_accounts.runtime.*` | — |
-| U01 | `tentaflow-core/www/js/modules/my-accounts.js` — `loadAll:113`, `renderCard:212`, `renderBody:232`, `wireCardActions:286` | new "Aplikacje agentowe" card section built from the same `renderCard` shape; per account: status chip, "Zaloguj ponownie" → A02, "Usuń" for own accounts | `agent_accounts.my.*` | — |
-| G01 | `agents.js` (see §E) | two `tf-select`s | `agents.runtime_account.*` | — |
-| C01 | `tentaflow-core/www/js/modules/code-studio-session.js` — ask machinery `:157`, `:445`, `:523`, `:1081`, `:1123-1134`, routing `:1297-1332` | one more ask card kind `account_login` with actions `answer-login` (opens A02) and `answer-deny` | `code_studio.ask.account.*` | — |
-| C02 | `code-studio-session.js` — `openSubagentTab:1210` | `tf-chip` with the account name on each sub-agent tab/row | `code_studio.session.account_chip` | — |
-| — | `tentaflow-core/www/js/modules/code-studio.js` | `#cs-sess-account` (`:1663`) now lists resolved accounts, `agentServiceId` (`:1694`) → `accountId`, the `account.access` probe (`:1714`) → `MyAccountListRequest` | | the `agentServiceId` field |
+| N01 | `services.js`, second segment of the same tab | `tf-table selectable="none"` matrix: row = node, first cell two-line (name + short id), a `tf-toggle` "Otrzymuje konta", one cell per engine with state + `tf-menu` (Zainstaluj / Odinstaluj) | `agent_accounts.runtime.*` | - |
+| U01 | `tentaflow-core/www/js/modules/my-accounts.js` - `loadAll:113`, `renderCard:212`, `renderBody:232`, `wireCardActions:286` | new "Aplikacje agentowe" card section built from the same `renderCard` shape; per account: status chip, "Zaloguj ponownie" → A02, "Usuń" for own accounts | `agent_accounts.my.*` | - |
+| G01 | `agents.js` (see §E) | two `tf-select`s | `agents.runtime_account.*` | - |
+| C01 | `tentaflow-core/www/js/modules/code-studio-session.js` - ask machinery `:157`, `:445`, `:523`, `:1081`, `:1123-1134`, routing `:1297-1332` | one more ask card kind `account_login` with actions `answer-login` (opens A02) and `answer-deny` | `code_studio.ask.account.*` | - |
+| C02 | `code-studio-session.js` - `openSubagentTab:1210` | `tf-chip` with the account name on each sub-agent tab/row | `code_studio.session.account_chip` | - |
+| - | `tentaflow-core/www/js/modules/code-studio.js` | `#cs-sess-account` (`:1663`) now lists resolved accounts, `agentServiceId` (`:1694`) → `accountId`, the `account.access` probe (`:1714`) → `MyAccountListRequest` | | the `agentServiceId` field |
 
 i18n: `agent_accounts.*` must stay key-identical across `tentaflow-core/www/i18n/{pl,en,de,es,fr}.json`; the `agent_accounts.move_*` block (pl `:8340-8371`) is deleted in all five. Counts in the UI use the `{count|forma1|forma2|forma3}` plural form, never concatenation.
 
@@ -577,7 +577,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 > ("no reference to … remains") was false against it: the migration ladder keeps
 > rung 149 and its DDL const plus the rung-163 `DROP` (§A.3), and
 > `tentaflow-protocol/src/envelope.rs` carries the comment that documents the v31
-> variant removal. Those are the record of a removal, not a live path — the
+> variant removal. Those are the record of a removal, not a live path - the
 > ladder must not be rewritten, and the envelope comment is what tells a mixed
 > fleet why its handshake fails.
 
@@ -588,7 +588,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 > `agent-accounts-code-studio`) runs a real node with nothing stubbed below the
 > browser. A session is pinned to the harness flow (`resolve_harness_flow`), so
 > the turn runs the graph for real: the orchestrator's turn, the plan loop
-> (planner + critic), then the build loop — and because `code-implementer`
+> (planner + critic), then the build loop - and because `code-implementer`
 > carries a `mode="user"` CLI runtime, the graph's own implementer spawn is the
 > one that cannot resolve an account for the person driving the session. It
 > asserts the ask card the console really paints (both rows and their order, the
@@ -596,7 +596,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 > server wrote (field by field, `mandatory_interactive = false`), that every
 > standing grant decision is refused at the write with the remedy named while the
 > row stays pending, and that the deny settles the parked run as `failed` with
-> the C01 note — read back from the run list and from the workspace database
+> the C01 note - read back from the run list and from the workspace database
 > (`session_runs`, `approvals` including the exact `account_json`).
 >
 > **The resume half and C02's positive chip now run too**, on a node that has no
@@ -605,7 +605,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 > installation check reads (`<cache>/coding-agents/<engine>/<version>/
 > {installation-complete,bin/<exe>}`) and writes the `agent_runtime_nodes` /
 > `agent_runtime_engines` rows, so the node reaches it exactly the way it reaches
-> the vendor's binary — `services/agent_runtime.rs::start_bridge` puts the
+> the vendor's binary - `services/agent_runtime.rs::start_bridge` puts the
 > engine's `bin/` first on the PATH the bridge runs with. There is no test branch
 > in the product. Two tests then drive the console:
 >
@@ -614,29 +614,29 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 >   observable that means it: `delegate_cli` opens the `kind='cli'` run row only
 >   AFTER the account resolves, so the row appears with no click on the account
 >   card, and the `account_login` row settles `allow_once` with `decided_by` set.
->   The resumed run then asks its OWN question — `cli_delegate` goes past the PEP
+>   The resumed run then asks its OWN question - `cli_delegate` goes past the PEP
 >   in both delegation modes (`delegate_cli.rs` step 5) and, with no standing
->   grant for the engine, `pep.rs` rule 10 answers `AskUser` — so the operator
+>   grant for the engine, `pep.rs` rule 10 answers `AskUser` - so the operator
 >   allows it once and the CLI turn completes: `session_runs` `completed` with
 >   the delegated model, the `cli_instances` row naming the account, and the
 >   credential byte-identical to the one the CLI wrote.
 > - the third asserts C02 positively: `RunInfo.account` on the CLI run (engine,
 >   `user` scope, the account name) read from the wire, and the chip in the
->   agents dock rendered as one string — while the root run, which never started
+>   agents dock rendered as one string - while the root run, which never started
 >   a CLI, names no account.
 >
 > Both also prove the work is not a bypass: the account's `processes/` records
 > (written by `coding-agent-bridge/src/process.rs`) are watched while the
 > children live, and `supervisor_root` must match
-> `/private/tmp/tfp-<24 hex>` — the macOS supervisor's temporary root — for the
+> `/private/tmp/tfp-<24 hex>` - the macOS supervisor's temporary root - for the
 > `cli-login` terminal AND for the `codex-app-server` process that ran the turn.
 >
-> The seventh test drives the same account into its LAST state — gone. It signs in
+> The seventh test drives the same account into its LAST state - gone. It signs in
 > through the console, asserts the two files the bridge owns (canonical and login
 > home), disconnects through U01's own control and its confirmation, and then
 > reads the filesystem: both are absent. That is the half a store-only purge
-> cannot give — the login home is a copy the bridge made, so nothing else can
-> know it is there — and the third assertion is the one that would catch a
+> cannot give - the login home is a copy the bridge made, so nothing else can
+> know it is there - and the third assertion is the one that would catch a
 > regression: the account row is gone from the console, and the next turn parks
 > on a fresh `account_login` row with no `cli` run instead of delegating on the
 > credential the operator removed. `needs_login` is NOT what this path produces
@@ -645,7 +645,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 >
 > The eighth purges the same account with NO bridge running, which is the state a
 > purge normally meets: it signs in, stops the node, restarts it on the same
-> database — `IDLE_GRACE` and the restart between them leave no bridge process —
+> database - `IDLE_GRACE` and the restart between them leave no bridge process -
 > and only then disconnects. The subject is the two files again, asserted from the
 > filesystem after a purge that had no bridge to tell, so a fix that removed them
 > only through a running bridge fails here and passes in the seventh.
@@ -660,22 +660,22 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 > the canonical file still there and still byte-identical to what the sign-in
 > published, the store rows gone, and the node's warning naming the tree it could
 > not empty. That last assertion is the one that makes the acknowledgement
-> actionable — `AccountOpAck` carries no path, so the log is the only channel that
+> actionable - `AccountOpAck` carries no path, so the log is the only channel that
 > does. (The two arms' reports are NOT interchangeable here: the bridge names its
 > own path in the error body and `call_bridge` embeds it, and the assertion is a
 > substring of the account root, so it holds for either arm's wording.)
 >
 > The tenth is the case the ninth cannot be: a sign-in IN FLIGHT while the account
 > goes. The bridge refuses `DELETE /account/credential` WHOLE in that state
-> (`login_in_progress` — it will not promise a removal the sign-in would undo), so
+> (`login_in_progress` - it will not promise a removal the sign-in would undo), so
 > no path is attempted on its side at all, and the node has to remove the trees
 > itself once it has stopped the bridge. The test signs in, opens a SECOND sign-in
 > and leaves it blocked on its stdin (the node's side of it is detached from the
-> page, so a reload — which is also how the disconnect control becomes reachable,
-> the login window being modal — leaves it running), then disconnects through U01.
+> page, so a reload - which is also how the disconnect control becomes reachable,
+> the login window being modal - leaves it running), then disconnects through U01.
 > Asserted: both trees absent, the three store tables empty, the success sentence
 > rendered instead of `purge_incomplete`, and the sign-in process the purge met
-> gone — its `cli-login` record, which the bridge deletes only after verifying the
+> gone - its `cli-login` record, which the bridge deletes only after verifying the
 > pid is gone, does not survive. Without the fallback that test fails on exactly
 > the files the sign-in writes during the bridge's own shutdown.
 >
@@ -685,9 +685,9 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 > - **A real sign-in at a real provider**, a credential the provider would
 >   accept, and a vendor-side token ROTATION. The stand-in writes a well-formed
 >   credential file, prints a verification URL, exits 0 and answers `login
->   status` with "Logged in" — the shape the product reads, and nothing more.
+>   status` with "Logged in" - the shape the product reads, and nothing more.
 >   Anything the product claims about the account beyond "a credential exists and
->   the CLI exits 0" — a provider-reported plan, a subject, a rotation — needs the
+>   the CLI exits 0" - a provider-reported plan, a subject, a rotation - needs the
 >   vendor's own CLI and a real account (WP6's acceptance).
 > - **`cli_model`'s option list.** The options are the `<engine_id>/<model>` rows
 >   of the model catalogue, written only by `services::coding_agent::sync_models`,
@@ -695,7 +695,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 >   `auth.status.authenticated = true`. The stand-in DOES answer `model/list`, so
 >   the path is reachable, but what a real Codex reports there is not what the
 >   stand-in reports, so the resulting catalogue is not asserted. The G01 e2e
->   covers the stored-value half — the select must keep the model the agent was
+>   covers the stored-value half - the select must keep the model the agent was
 >   saved with while the catalogue offers nothing for the engine.
 > - **Windows/Linux sandbox proofs.** `supervisor_root` is the macOS supervisor's
 >   root (`macos_supervisor::new_root`); the same tests on another platform would
@@ -705,7 +705,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 >   the bridge's own process record. They do not prove that no writer survived the
 >   stop. The node waits for the bridge process and the bridge reaps the CLI
 >   children it tracked before it answers `/runtime/shutdown`, so the ordinary case
->   is closed — but a shutdown the bridge itself could not confirm (a session that
+>   is closed - but a shutdown the bridge itself could not confirm (a session that
 >   will not close) is only LOGGED by the node, and an orphan it left is reaped at
 >   the bridge's NEXT start. Core cannot see either, and neither case is
 >   reproducible on this machine, so neither test may be read as proving the trees
@@ -718,10 +718,10 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
 
 ## H. Risks and open questions that block a package
 
-1. **Credential loss at migration (blocks WP1 sign-off).** `code_agent_credentials` and the on-disk bridge logins are not migrated (§A.2). Every adopted account starts `needs_login`. Required: an explicit release note and a log line at drop time with the pre-drop row count per `(node_id, engine_id)`. Alternative if unacceptable: a pre-upgrade CLI export step — an extra deliverable, not in the packages above.
-2. **`DelegationAuth::OrgCredential` survives as `credential_kind='api_key'`** (§A.2, §D.3). Confirm this is the intended reading of the plan: the adapter/ticket/budget machinery in `cli_adapter.rs:230-297` is retained unchanged, only its credential source moves. If the intent was to drop API-key delegation, WP5 shrinks and `credential_kind` becomes a constant — decide before WP1 writes the CHECK constraint.
+1. **Credential loss at migration (blocks WP1 sign-off).** `code_agent_credentials` and the on-disk bridge logins are not migrated (§A.2). Every adopted account starts `needs_login`. Required: an explicit release note and a log line at drop time with the pre-drop row count per `(node_id, engine_id)`. Alternative if unacceptable: a pre-upgrade CLI export step - an extra deliverable, not in the packages above.
+2. **`DelegationAuth::OrgCredential` survives as `credential_kind='api_key'`** (§A.2, §D.3). Confirm this is the intended reading of the plan: the adapter/ticket/budget machinery in `cli_adapter.rs:230-297` is retained unchanged, only its credential source moves. If the intent was to drop API-key delegation, WP5 shrinks and `credential_kind` becomes a constant - decide before WP1 writes the CHECK constraint.
 3. **Plaintext credential on the ledger wire (WP3).** §C.2 copies the accepted `SharedSettingSecret` model, in which the operation body carries the decrypted secret and the receiver re-encrypts (`core_materializer.rs:426`, `core_baseline.rs:2116-2119`). That is a deliberate, already-shipped trust decision about the mesh channel; re-confirm it explicitly for a provider OAuth token, whose blast radius is larger than `hf_token`.
-4. **A03 sessions for a remote account.** `provider_account_sessions` is not synced (§C.1), so a remote account's session list needs a forwarded read. The design routes it through `ProviderAccountOp`; if the node is offline the tab must render "brak danych", not an empty list. Needs a decision on which one A03 shows — the mockup does not distinguish them.
+4. **A03 sessions for a remote account.** `provider_account_sessions` is not synced (§C.1), so a remote account's session list needs a forwarded read. The design routes it through `ProviderAccountOp`; if the node is offline the tab must render "brak danych", not an empty list. Needs a decision on which one A03 shows - the mockup does not distinguish them.
 5. **Prerequisites carried over from the plan's §3, unverified here and outside these packages:** Linux sandbox networking, the `with_proxy` gate at `process_sandbox.rs:182`, the bridge binary in the release archives, and grok/muse Linux artifacts. WP4 and WP6 cannot be accepted operationally on Linux until those land; a background check of the rust targets was still running when this design was written and its result should be read before WP4 starts.
 6. **`InteractionKind` string on the wire (WP7).** Adding `AccountLogin` is additive only if every existing consumer of `PendingInteraction.kind` ignores unknown values. Verify the dashboard's pending-interaction list (outside the files read for this design) before WP7, otherwise an older tab could render a blank card.
 
@@ -748,11 +748,11 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
    can reason about. Every account handler stays `#[policy(UserSession)]` and carries its own check, in
    the Project Studio pattern.
    Within that: a **personal** account's credential and display name answer to its OWNER alone
-   (`CredentialSet`, `CredentialClear`, rename). An administrator keeps `status` (disable) and delete —
+   (`CredentialSet`, `CredentialClear`, rename). An administrator keeps `status` (disable) and delete -
    taking a personal account out of service is a different power from putting a credential of one's
    choosing behind somebody else's name and having runs attributed to it (plan §2.2).
 6. **`SCHEMA_VERSION` stays 29 in this additive package.** Nothing on the wire is removed here, and a
-   bump would refuse the handshake of every node still on the old binary — including the ones this
+   bump would refuse the handshake of every node still on the old binary - including the ones this
    package is supposed to leave working. The consequence is stated rather than hidden: a node that has
    not been upgraded dead-letters the `core.provider_account*` operations it cannot materialize, and
    after its upgrade the state reaches it through `reseed_core_state_from_current_rows`, not through a
@@ -763,10 +763,10 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
    sandbox and failed: a session could overwrite, unlink or symlink-swap the account's canonical
    credential (planting a foreign provider identity for every other user of the account, or denying
    it to all of them), and by replacing `credentials/<engine>` with a directory symlink it could make
-   the UNSANDBOXED bridge read, hash, publish and write arbitrary host paths — including the Claude
+   the UNSANDBOXED bridge read, hash, publish and write arbitrary host paths - including the Claude
    sign-in writing a fresh token into a directory of the session's choosing. What replaces it:
    - `accounts/<id>/credentials/` as a DIRECTORY is in no session's sandbox policy. Of the account's
-     own credential store that ONE FILE is the only path any session reaches — the profile
+     own credential store that ONE FILE is the only path any session reaches - the profile
      names the source and a destination inside itself, and `ProcessSandbox::with_credential`
      (`process_sandbox.rs:717`) calls `CredentialExposure::install` (`:586-635`) → on Linux a `--bind` mount, so nothing inside the sandbox can
      replace, rename over or write around the mount point; on macOS a symlink with the source allowed
@@ -783,8 +783,8 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
      descriptor it is read from, and announces the digest; Core owns the revision CAS and returns
      early on a digest it already stores, so a late announcement moves nothing and a rotation this
      bridge never saw before a restart is still announced instead of staying on one node. The
-     identity comparison never suppresses the REPORT — every change is announced, as a publication or
-     as a refusal — but for codex it does decide whether the change is PUBLISHED: material
+     identity comparison never suppresses the REPORT - every change is announced, as a publication or
+     as a refusal - but for codex it does decide whether the change is PUBLISHED: material
      (`tokens.account_id`, else the `sub` claim of `tokens.id_token`) naming a different
      account is a `Foreign` refusal, and codex material naming nobody where the bridge had announced
      an account is `Unverifiable`. Neither becomes a revision, because material is fetched only on the
@@ -793,7 +793,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
      inventing a refusal from silence would disable accounts whose engine we cannot read
      (`credentials.rs:686-707`).
    - A refusal is reported as `credential_rejected {engine, reason, sha256}` carrying one of three
-     reasons — `identity_mismatch`, `identity_unverifiable`, `unsafe_credential_file` — and a
+     reasons - `identity_mismatch`, `identity_unverifiable`, `unsafe_credential_file` - and a
      publication as `credential_changed {engine, sha256}`; material never travels on either. The
      bridge names two further reasons it never reports, because it settles both on its own login
      home before anything is published: `unusable_credential`, when what the CLI left is not a
@@ -816,11 +816,11 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
    family travels on the existing `AppRouteOp`.** Both designed variants are "a signed assertion plus
    a CBOR payload routed to one node and dispatched there", which is exactly what `AppRouteOp` already
    is, and a second variant of it would have to be kept in step with the first for the rest of its
-   life — including `SCHEMA_VERSION`, which correction 6 keeps at 29 precisely to avoid a handshake
+   life - including `SCHEMA_VERSION`, which correction 6 keeps at 29 precisely to avoid a handshake
    break in this package. The guarantees §B.2 asked for are the ones `AppRouteOp` gives: the assertion
    is verified on the far node, the actor is RE-DERIVED there rather than taken from the message, the
    payload is bound by `args_digest`, `jti` is burned against replay and `exp`/`nbf` are enforced, and
-   the far node re-runs the same dispatch — so every ACL in `dispatch/provider_account.rs` applies
+   the far node re-runs the same dispatch - so every ACL in `dispatch/provider_account.rs` applies
    again on arrival. `ProviderCredentialSubmit` has no substitute because nothing needs it: a login
    stores the credential on the node that ran it, and the other nodes receive it through the ledger
    (§C.2), not through a mesh message carrying plaintext material.
@@ -828,14 +828,14 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
    `AppRouteOp` as `ActorAsserted`, so a COMPROMISED trusted peer can name any subject in an assertion
    it mints. Credential minting (`login.*`) and runtime install now sit behind that classification.
    It is the same trust model the ledger already gives a trusted peer for this data (correction 4,
-   H-3) — a peer that can mint assertions can also write the synced rows — but the blast radius grew
+   H-3) - a peer that can mint assertions can also write the synced rows - but the blast radius grew
    from "reads what it is allowed to read" to "starts a sign-in as somebody else". Tightening it means
    a stricter class for this op (and a reason for every other `AppRouteOp` user to follow), which is
    a mesh-policy change, not an account change, and is therefore open rather than done.
 9. **The fleet-wide-looking counts are node-local and the wire says so.** `used_on`,
    `MyAccountInfo.session_count`, `RuntimeNodeInfo.account_count` and `RuntimeNodeInfo.os` are derived
    from `provider_account_sessions` and `provider_account_node_state`, which §C.1 deliberately keeps
-   OUT of the ledger. They are therefore a subset — what the answering node itself measured — and the
+   OUT of the ledger. They are therefore a subset - what the answering node itself measured - and the
    doc comments in `tentaflow-protocol/src/provider_account.rs` say that instead of promising a fleet
    view. Making them fleet-wide is a forwarded read per node (§H.4), not a field rename, and is not
    part of this package; a screen must not print them as if they covered the mesh.
@@ -857,7 +857,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     produced) deliberately does NOT refuse: it is how a rotation is picked up at all, the canonical
     file is replaced by rename so the answer is whole whichever side of a settle it lands on, and
     refusing would leave a rotation unread for as long as somebody is at the provider's device
-    page — minutes, during which every node in the fleet keeps the retired token. The same
+    page - minutes, during which every node in the fleet keeps the retired token. The same
     ordering rule binds the end of a sign-in: `close_session` takes the login-home lease BEFORE it
     clears `login_flow` and holds both across the publication, in the one order every other holder
     uses (flag, then home). Clearing first left a window in which a probe saw "no sign-in running",
@@ -865,21 +865,21 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     and the sign-in then published nothing.
 12. **One `identity_mismatch` from a VERIFIED identity puts the account in `needs_login`.** The
     two-in-24-hours rule exists for a refusal that measured nothing, and among the reasons Core can
-    actually receive that is `identity_unverifiable` alone — `unsafe_credential_file` never moves the
+    actually receive that is `identity_unverifiable` alone - `unsafe_credential_file` never moves the
     status at all, and `stale_baseline`, which would not move it either, never reaches Core to try
-    (`repository.rs:1437-1500`, `main.rs:2641-2643`). A single refusal can be noise — a session closing late, a copy that never matched
-    — but `identity_mismatch` is not noise:
+    (`repository.rs:1437-1500`, `main.rs:2641-2643`). A single refusal can be noise - a session closing late, a copy that never matched
+    - but `identity_mismatch` is not noise:
     the bridge compared two identities it could both read and they named different provider accounts,
     which means the credential in front of the sessions is not the one the account is supposed to
     hold. Leaving it `active` would keep every session on a token whose owner has already changed.
     `identity_unverifiable` keeps the two-in-24-hours rule: it is the answer for CODEX material that
     names nobody while this bridge had announced an account, so it says nothing about the credential
-    at all. Muse and Grok cannot raise it — their format never announces an identity, so there is no
+    at all. Muse and Grok cannot raise it - their format never announces an identity, so there is no
     announced account for the comparison to lose.
 13. **§C.2's credential-on-the-ledger is replaced: the material travels sealed per recipient on the
     mesh, and only the account's METADATA travels on the ledger.** §C.2 was written against a
     reading of `SharedSettingSecret` that the code no longer supports: a fleet secret does NOT
-    ride the ledger re-encrypted by the receiver — `sync/runtime.rs::carries_shared_secret` turns
+    ride the ledger re-encrypted by the receiver - `sync/runtime.rs::carries_shared_secret` turns
     an operation naming one into a REDACTED chain position whose body is never stored, served or
     materialized, and the value reaches its peers through `MESH_MSG_SHARED_SECRETS_SYNC`
     (`mesh/shared_secrets.rs`), sealed for exactly one recipient. The reason is stated in
@@ -897,7 +897,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
       6): the frame is a new mesh discriminator, and an older peer that does not know it drops it.
       The value is a free slot INSIDE the Mesh channel kind range
       (`tentaflow-sdk-spec/src/protocol/frame/channel.rs::valid_kind_range`, 0x10..=0x51) because
-      `validate_channel_kind` runs before dispatch and rejects anything above it as `UnknownKind` —
+      `validate_channel_kind` runs before dispatch and rejects anything above it as `UnknownKind` -
       the first allocation (0x54) sat one past the bound and every fan-out was dropped in silence;
     - the ledger keeps `provider_accounts`, `provider_account_grants`, `agent_runtime_nodes` and
       `agent_runtime_engines` exactly as §C.1 registered them. `provider_account_credentials` is
@@ -905,22 +905,22 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
       the ledger there is no ledger row to restrict, and the gate is applied where the material is
       read out of the store instead (`repository::publishable_credentials`).
     Three gates decide every crossing, all three in the store rather than in the transport:
-    1. **fleet** — the peer must have `agent_runtime_nodes.receives_accounts = 1`. The sender builds
+    1. **fleet** - the peer must have `agent_runtime_nodes.receives_accounts = 1`. The sender builds
        no entry for any other node, and the receiver refuses the whole frame when its own flag is
        off. That flag is replicated, so both ends answer from the same administrator decision;
-    2. **home** — `credential_exchange_allowed(local, peer, home_node_id)`: one of the two ends must
+    2. **home** - `credential_exchange_allowed(local, peer, home_node_id)`: one of the two ends must
        be `provider_accounts.home_node_id`. The home node FANS OUT to its satellites, and a
        satellite whose CLI rotated the token SUBMITS it to the home, which applies the revision CAS
        and fans the result out. Two satellites never exchange credentials, so they cannot take turns
        overwriting each other's revision. A refusal is audited as
-       `provider_account.credential_refused {reason: "not_home_node"}` — nothing in the resulting
+       `provider_account.credential_refused {reason: "not_home_node"}` - nothing in the resulting
        state records it, so the refusal IS the record. An account with NO home is closed in both
        directions (an account that never had one is in the same state, and either way the honest
-       answer is that a new home must be named — by a sign-in at the provider, or by pasting a key
+       answer is that a new home must be named - by a sign-in at the provider, or by pasting a key
        on the chosen node);
-    3. **revocation** — the revision must be above `provider_accounts.credential_revoked_revision`.
-       A submission BELOW the revision the receiver already holds is dropped — the home is the
-       single refresher and the material it holds is the newer one — and, like a `not_home_node`
+    3. **revocation** - the revision must be above `provider_accounts.credential_revoked_revision`.
+       A submission BELOW the revision the receiver already holds is dropped - the home is the
+       single refresher and the material it holds is the newer one - and, like a `not_home_node`
        refusal, it is the record: `provider_account.credential_refused {reason: "stale_revision",
        revision, held_revision}`, naming the node that offered, the revision it offered and the
        revision held when the offer was dropped. Without that row a satellite whose copy trails
@@ -935,7 +935,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     the home explicitly (`login.rs::adopt_credential` → `update_account.home_node_id`, unchanged).
     That is what makes the rule stable: a rotation cannot promote its node, only a placement or a
     sign-in can. `AccountUpdate.home_node_id` exists in the store but no wire variant carries it, so
-    there is no "move home" button — the operator moves it by pasting the key or signing in on the
+    there is no "move home" button - the operator moves it by pasting the key or signing in on the
     target node; exposing a separate control would let an administrator name a node that never
     minted anything, and is not part of this package.
     **Revocation is metadata, because a removal has no material to travel.** Migration 159 adds
@@ -945,14 +945,14 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     an older row arriving late), and every node purges its own copy on the reconcile that the
     materializer starts after applying a `ProviderAccount` or `AgentRuntimeNode` row
     (`provider_accounts/credential_sync.rs`, also run at startup). A purge is BOTH halves: the store
-    row and EVERY file the node holds — the canonical credential and the private login home the
+    row and EVERY file the node holds - the canonical credential and the private login home the
     bridge keeps for its own sign-in, probe and discovery runs, each of the two trees whole. (That
     scope is the node's own view
     of the two account trees, measured on macOS with the codex bridge; on Linux they are the same
     two trees, but a session reaches the canonical file through a bubblewrap `--bind` mount point
     and no purge in this package was exercised against a live one.) The file half is done by
     whichever of the two can do it: a RUNNING bridge is told to drop both (bridge route `DELETE
-    /account/credential`, refused while a sign-in is running, exactly as the PUT is — correction 11)
+    /account/credential`, refused while a sign-in is running, exactly as the PUT is - correction 11)
     and is then stopped, while with NO bridge running Core removes both trees from the account root
     itself (`services::coding_agent::purge_account_credentials`, called from
     `agent_runtime::drop_account_credential`). The second case is the ordinary one, not an edge:
@@ -963,20 +963,20 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     inside each of them: the account's engine is a row that can move under a live account while the
     files of the previous one stay where they were (`sync/core_materializer.rs` writes `engine_id`
     from the incoming row), so a purge that named a path would leave exactly the copies it was
-    written to remove. Neither arm names one — Core walks the two directories, and so does the
+    written to remove. Neither arm names one - Core walks the two directories, and so does the
     bridge (`credentials::remove_account_credentials`). What goes with a tree is a credential and
     not state a later run needs: the per-engine directories exist before any engine uses them
     (`credentials::prepare`), the bridge writes only a provider credential into the canonical one,
     and the login home holds, beside its copy of that credential, whatever a sign-in, a probe or a
-    discovery run left in the CLI's own home — the scratch of a run that has ended, re-materialized
+    discovery run left in the CLI's own home - the scratch of a run that has ended, re-materialized
     from the canonical file by the next lease. A session's own home is a different root and no part
     of this.
-    That removal reaches BOTH trees even when one of them refuses — a `uchg` file on macOS, an
+    That removal reaches BOTH trees even when one of them refuses - a `uchg` file on macOS, an
     unreadable subtree, a `0500` parent directory: unlinking an entry needs write permission on its
     PARENT, so the walk still reads the directory and is refused at `unlink` (EACCES). A file held
     open by a running process is NOT one of those: POSIX unlinks it and the data leaves with the
     last descriptor. The one held-open refusal that exists is a busy DIRECTORY's final `rmdir`,
-    which macOS answers with `EBUSY`. A sign-in in flight is not a partial failure either — the
+    which macOS answers with `EBUSY`. A sign-in in flight is not a partial failure either - the
     bridge refuses that call whole (`login_in_progress`, so nothing is attempted on its side), and
     Core removes the two trees itself once the bridge has been stopped. A failure in `credentials/`
     used to return before `login/` was looked at, and the copy left behind is a retired token no row
@@ -987,17 +987,17 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     field for them): Core's `purge_account_credentials` names every tree it failed on, and a bridge
     names its own in the error body that `call_bridge` embeds in the warning. The reconcile returns
     an error for the same reason, after every stale account has been reached rather than instead of
-    reaching them — a store failure no longer stops the walk either, because the accounts it has not
+    reaching them - a store failure no longer stops the walk either, because the accounts it has not
     reached are the only names left for their own files.
     **What the walk does NOT protect against, stated because the opposite reads as a guarantee.** Both
-    arms remove a link as the link it is — neither descends into it — so a link planted where
+    arms remove a link as the link it is - neither descends into it - so a link planted where
     `credentials/` or `login/` should be cannot aim the purge at a host path of somebody else's
     choosing. The ACCOUNT DIRECTORY is not covered by that rule: it is resolved by joining
     `<keys>/coding-agents/accounts` with the account id, so only the FINAL component of the path the
     walk starts from is protected. An account directory that is ITSELF a symlink is followed by the
     kernel when the two names are unlinked, and the purge then removes `credentials` and `login`
-    inside whatever it points at. The blast radius is exactly those two literal names — the walk
-    never goes deeper than the two roots and never names a file inside them — but a purge is not a
+    inside whatever it points at. The blast radius is exactly those two literal names - the walk
+    never goes deeper than the two roots and never names a file inside them - but a purge is not a
     proof that the trees it removed were the account's own. Nothing in the product creates such a
     link: the account root is made by `coding_agent::prepare_account_root`, which creates it as a
     directory.
@@ -1005,7 +1005,7 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     so the lease that hands it out clears it when there is no canonical credential to put there
     rather than leaving the copy behind, and a publication from it cannot CREATE a credential the
     account no longer has. Without that, a copy that outlived its file is what a removed credential
-    comes back from — the next probe reads it, the vendor CLI answers that the account is signed in,
+    comes back from - the next probe reads it, the vendor CLI answers that the account is signed in,
     and the publication after it puts the retired material back in front of every session on the
     node. A sign-in is unaffected by either rule: it materializes BEFORE its CLI writes anything, so
     a clear can only ever reach a copy of an earlier run. A sign-in after a clear mints ABOVE
@@ -1018,8 +1018,8 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     for a node that is some account's home: there the purge would drop the one copy every other
     node's is fanned out from, and for an account whose material exists only there, the credential
     itself. The refusal names the count and the remedy for the kinds
-    actually homed there — a pasted key moves by being pasted on another node, a subscription by
-    being signed in there, and both sentences appear when both kinds are present — and is returned
+    actually homed there - a pasted key moves by being pasted on another node, a subscription by
+    being signed in there, and both sentences appear when both kinds are present - and is returned
     to the dashboard as a bad request, not swallowed as an internal error.
     What this does NOT do, stated rather than hidden: the material is only re-sent on a reconnect or
     a local write, so a node that is offline through BOTH the mint and every later push stays without
@@ -1027,22 +1027,22 @@ Each package compiles, passes its tests, and leaves no old path behind it. WP1�
     what makes that self-healing rather than lost). A node outside the fleet never relays credentials,
     so two account nodes that can only reach each other THROUGH a non-account node converge only when
     one of them reaches the other directly. And a revocation reaches a node that never comes back
-    online never at all — the material on its disk is exactly as retired as the token itself, which
+    online never at all - the material on its disk is exactly as retired as the token itself, which
     only the provider can invalidate.
     **A lost home is RECORDED, never inferred.** Deleting the home node NULLs
     `provider_accounts.home_node_id`, which is the same state an account that never had a home is in
-    — so migration rung 164 `provider_account_home_lost` (`db/migrations.rs:1045`) adds
+    - so migration rung 164 `provider_account_home_lost` (`db/migrations.rs:1045`) adds
     `home_lost_node_id TEXT NULL`. It is set by the one UPDATE that NULLs the home
     (`forget_node_tx`, `provider_accounts/repository.rs:697`) before the capture that publishes the
     row, so the record cannot be a second write that gets lost; it is cleared by every path that
-    leaves the local node as the home — `claim_home_tx` including its early return for a home
-    already here (`:134`, `:143`), and `update_account` in the same statement when it names one —
+    leaves the local node as the home - `claim_home_tx` including its early return for a home
+    already here (`:134`, `:143`), and `update_account` in the same statement when it names one -
     and nothing ever sets it at creation. It is account metadata: it travels with the row through
     `sync_capture` and the core materializer, so a peer receives the record of the loss together
     with the absent home it explains, and a copy can therefore arrive carrying a loss this node
     never recorded. That is why
     the clearing sits on the claim itself rather than on this node's memory of having deleted
     something. It is a node ID and not a name, because the node is gone from the registry and no
-    node can resolve one. A03 renders that state as its own — "Brak danych." plus the explanation
-    naming the deleted node by its short id (`www/js/modules/agent-accounts-window.js:240-247`) —
+    node can resolve one. A03 renders that state as its own - "Brak danych." plus the explanation
+    naming the deleted node by its short id (`www/js/modules/agent-accounts-window.js:240-247`) -
     never as "no sessions", which is what an account that never had a home shows.

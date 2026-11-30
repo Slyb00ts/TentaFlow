@@ -34,7 +34,7 @@
   --gradient-logo: linear-gradient(90deg, #ffffff 0%, #60a5fa 50%, #a78bfa 100%);
   --gradient-soft: linear-gradient(135deg, rgba(99,102,241,0.15) 0%, rgba(167,139,250,0.12) 100%);
 
-  /* Audio mode (chat głosowy) — listen/think/speak per stan rozmowy. */
+  /* Audio mode (chat głosowy) - listen/think/speak per stan rozmowy. */
   --listen: #22c55e;
   --listen-glow: rgba(34, 197, 94, 0.45);
   --speak: #a78bfa;
@@ -93,7 +93,7 @@ input, textarea, select {
 }
 
 /* =============================================================================
- * Search input — uniwersalny komponent wyszukiwania
+ * Search input - uniwersalny komponent wyszukiwania
  *
  * Markup:
  *   <label class="search-input">
@@ -194,7 +194,7 @@ input, textarea, select {
   }
 }
 
-/* Touch targets min 44x44 — Apple HIG */
+/* Touch targets min 44x44 - Apple HIG */
 @media (max-width: 767px) {
   .btn-icon {
     min-width: 44px;
@@ -274,7 +274,7 @@ input, textarea, select {
 /* ============ APP SHELL ============ */
 .app { display: grid; grid-template-columns: 260px 1fr; height: 100vh; height: 100dvh; overflow: hidden; }
 
-/* Mobile header — widoczny tylko na ≤767px */
+/* Mobile header - widoczny tylko na ≤767px */
 .mobile-header {
   display: none;
   position: sticky; top: 0; z-index: 50;
@@ -322,7 +322,7 @@ input, textarea, select {
   padding: 0 20px 20px;
   flex-shrink: 0;
 }
-/* Srodkowa sekcja — jedyny scrollowalny obszar sidebaru.
+/* Srodkowa sekcja - jedyny scrollowalny obszar sidebaru.
    min-height:0 konieczne, by flex child mogl byc krotszy niz content. */
 .sidebar-nav {
   flex: 1;
@@ -330,7 +330,7 @@ input, textarea, select {
   overflow-y: auto;
   overflow-x: hidden;
 }
-/* Spojny cienki scrollbar dla sidebar-nav i main — WebKit + Firefox. */
+/* Spojny cienki scrollbar dla sidebar-nav i main - WebKit + Firefox. */
 .sidebar-nav,
 .main {
   scrollbar-width: thin;
@@ -424,7 +424,7 @@ input, textarea, select {
 }
 /* Node environment badge (ROADMAP Z12, D1 rozstrzygnięte: sidebar footer, nie
    topbar). PROD w kolorze ostrzegawczym (danger), TEST bursztynowy (warning),
-   DEV neutralny — parytet w `.mobile-header` przez `.env-mobile-badge`. */
+   DEV neutralny - parytet w `.mobile-header` przez `.env-mobile-badge`. */
 .env-sidebar-badge {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   margin-bottom: 8px; padding: 4px 10px; border-radius: var(--radius-sm);
@@ -539,7 +539,7 @@ input, textarea, select {
   border: 1px solid var(--border);
 }
 
-/* Canvas z animowana siatka particles + linie — lib/hero-network.js renderuje
+/* Canvas z animowana siatka particles + linie - lib/hero-network.js renderuje
    ~90 punktow drftujacych po hero z liniami miedzy parami < 140 px (alpha
    proporcjonalna do dystansu). Pauzuje gdy zakladka schowana. */
 .hero-network {
@@ -561,7 +561,7 @@ input, textarea, select {
    pozwalaja .orb-wrap robic float keyframes bez nadpisywania orbital pozycji. */
 .hero .orbs {
   position: absolute;
-  /* Anchor pol-okregu na poziomie glowy maskotki, nie srodka hero — zeby
+  /* Anchor pol-okregu na poziomie glowy maskotki, nie srodka hero - zeby
      skrajne orby (-70deg/+70deg) byly nad ramionami a nie na ich poziomie. */
   top: calc(50% - 60px);
   left: 50%;
@@ -870,7 +870,7 @@ input, textarea, select {
   gap: 14px;
   margin-bottom: 12px;
 }
-/* Sekcja "This node" — single full-width tile zamiast jednej kolumny z 2.
+/* Sekcja "This node" - single full-width tile zamiast jednej kolumny z 2.
    Mockup zaznaczal ten kafelek jako "centralna karta sidebara" w mesh page,
    z 4 gauges + 2-pane connectivity (bind + relay) na pelnej szerokosci. */
 .mesh-grid--single { grid-template-columns: 1fr; }
@@ -940,7 +940,7 @@ input, textarea, select {
 .tag-status.offline { background: var(--bg-3); color: var(--text-3); }
 .tag-status.pending { background: rgba(245,158,11,0.15); color: var(--warning); }
 
-/* Gauges — kazdy gauge w osobnym kontenerze (.gauge dziala jak stat-cell
+/* Gauges - kazdy gauge w osobnym kontenerze (.gauge dziala jak stat-cell
    z mockupa: bg-3 + border + padding). Bez wrapper'a ringi "lewitowaly"
    bezposrednio na karcie i caly main tile wygladal placko. */
 .gauges {
@@ -1030,7 +1030,7 @@ input, textarea, select {
 .pair-pin-timer { font-size: 13px; color: var(--warning, #f59e0b); font-weight: 600; }
 .pair-pin-steps { font-size: 11px; color: var(--text-3); text-align: center; line-height: 1.6; white-space: pre-line; }
 
-/* Permission matrix — per grupa macierz dostepow do zasobow */
+/* Permission matrix - per grupa macierz dostepow do zasobow */
 .perm-header-hint {
   padding: 10px 12px;
   background: rgba(96, 165, 250, 0.06);
@@ -1181,7 +1181,7 @@ input, textarea, select {
   stroke-linecap: round; stroke-linejoin: round;
 }
 
-/* QR Scanner overlay — fullscreen kamera + viewfinder z animowana linia skanu */
+/* QR Scanner overlay - fullscreen kamera + viewfinder z animowana linia skanu */
 .qr-scanner-overlay {
   position: fixed; inset: 0;
   z-index: 10000;
@@ -1302,7 +1302,7 @@ input, textarea, select {
   pointer-events: auto;
 }
 
-/* Mobile — pair modal body: QR kolumny zwijamy + mniejsze rozmiary */
+/* Mobile - pair modal body: QR kolumny zwijamy + mniejsze rozmiary */
 @media (max-width: 640px) {
   .pair-qr-grid {
     grid-template-columns: 1fr;
@@ -1333,7 +1333,7 @@ input, textarea, select {
   margin-top: 10px;
 }
 
-/* tf-pin-input — OTP-style 6-digit PIN input */
+/* tf-pin-input - OTP-style 6-digit PIN input */
 .tf-pin-input { display: flex; justify-content: center; align-items: center; gap: 10px; margin: 16px 0 12px; }
 .tf-pin-group { display: flex; gap: 10px; }
 .tf-pin-sep { color: var(--text-3); font-size: 22px; font-weight: 300; user-select: none; padding: 0 2px; line-height: 1; }
@@ -1384,7 +1384,7 @@ input, textarea, select {
 .mesh-diagram-inner {
   position: absolute; inset: 0;
   /* Zoom/pan realizowany przez SVG viewBox + pikselowe left/top na nodach.
-     Zero CSS transform na wrapperze — inaczej GPU rasteryzuje layer i powoduje pikseloze. */
+     Zero CSS transform na wrapperze - inaczej GPU rasteryzuje layer i powoduje pikseloze. */
   --tf-diag-scale: 1;
 }
 .diag-reset-btn {
@@ -1845,7 +1845,7 @@ input, textarea, select {
 .audit-row:hover { background: var(--bg-card-hover); }
 .audit-row .ts { color: var(--text-3); font-family: 'SF Mono', monospace; font-size: 11px; }
 
-/* Mobile: sztywna siatka 5 kolumn (~440px) nie mieści się — reflow na kartę.
+/* Mobile: sztywna siatka 5 kolumn (~440px) nie mieści się - reflow na kartę.
    Timestamp + severity w jednym rzędzie, event/actor/details pełną szerokością. */
 @media (max-width: 720px) {
   .audit-head { display: none; }
@@ -1968,7 +1968,7 @@ input, textarea, select {
 }
 
 /* =============================================================================
- * Mesh — uzupelnienie: warm gauge, pending section, relay chip, loading state
+ * Mesh - uzupelnienie: warm gauge, pending section, relay chip, loading state
  * ============================================================================= */
 
 .tag-status.offline { background: var(--bg-3); color: var(--text-3); }
@@ -2082,7 +2082,7 @@ input, textarea, select {
 .gpu-card .card-head { display: flex; align-items: center; gap: 8px; }
 
 /* =============================================================================
-   Nsight Systems profiling — modal startu, badge sesji, lista sesji
+   Nsight Systems profiling - modal startu, badge sesji, lista sesji
    ============================================================================= */
 
 .nsight-form { display: grid; gap: 12px; }
@@ -2337,9 +2337,9 @@ input, textarea, select {
   .mesh-tabs::-webkit-scrollbar, .rules-tabs::-webkit-scrollbar { display: none; }
   .mesh-tab, .rules-tab { scroll-snap-align: start; flex-shrink: 0; }
   .mesh-tab-spacer { display: none; }
-  .mesh-legend-compact { display: none; } /* legenda zbyt szeroka — schowaj */
+  .mesh-legend-compact { display: none; } /* legenda zbyt szeroka - schowaj */
 
-  /* Modal — fullscreen sheet z slide-up */
+  /* Modal - fullscreen sheet z slide-up */
   .modal-backdrop {
     align-items: flex-end !important;
     padding: 0 !important;
@@ -2414,7 +2414,7 @@ input, textarea, select {
   .nim-filter { flex-shrink: 0; scroll-snap-align: start; }
   .nim-deploy-grid { grid-template-columns: 1fr; }
 
-  /* Network rows — bez gridu, kolumna */
+  /* Network rows - bez gridu, kolumna */
   .net-row {
     grid-template-columns: 14px 1fr auto;
     grid-template-areas: "dot name speed" "ip ip ip" "bw bw badges";
@@ -2427,7 +2427,7 @@ input, textarea, select {
   .net-bw { grid-area: bw; font-size: 10px; }
   .net-badges { grid-area: badges; justify-self: end; }
 
-  /* Models row — kompakt */
+  /* Models row - kompakt */
   .model-row {
     grid-template-columns: auto 1fr auto;
     grid-template-areas: "kind alias status" "backend backend size";
@@ -2443,7 +2443,7 @@ input, textarea, select {
 }
 
 /* =============================================================================
- * Service Catalog — grid kafelek silnikow per kategoria
+ * Service Catalog - grid kafelek silnikow per kategoria
  * ============================================================================= */
 
 .catalog-shell { padding: 24px 32px; }
@@ -2540,7 +2540,7 @@ input, textarea, select {
 }
 
 /* =============================================================================
- * Engine Deploy Wizard — 3-step modal
+ * Engine Deploy Wizard - 3-step modal
  * ============================================================================= */
 
 .wizard-step-indicator {
@@ -2672,7 +2672,7 @@ input, textarea, select {
   flex-wrap: wrap;
 }
 
-/* Filtry kategorii — chipy pill z subtelnym separatorem */
+/* Filtry kategorii - chipy pill z subtelnym separatorem */
 .nim-filters {
   display: flex; gap: 4px; flex-wrap: wrap;
   padding: 4px;
@@ -2791,7 +2791,7 @@ input, textarea, select {
 }
 
 /* =============================================================================
- * Catalog — target picker (step 1)
+ * Catalog - target picker (step 1)
  * ============================================================================= */
 
 .catalog-target-hint {
@@ -2857,7 +2857,7 @@ input, textarea, select {
 }
 
 /* =============================================================================
- * Virtual list — host scroll container + viewport
+ * Virtual list - host scroll container + viewport
  * ============================================================================= */
 
 .vlist-host {
@@ -2874,7 +2874,7 @@ input, textarea, select {
   contain: layout style;
 }
 
-/* Empty state z CTA — wspolny dla wszystkich zakladek */
+/* Empty state z CTA - wspolny dla wszystkich zakladek */
 .empty-big {
   background: var(--bg-card); border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -2885,7 +2885,7 @@ input, textarea, select {
 .empty-big h3 { font-size: 16px; color: var(--text); margin: 0; }
 .empty-big p { font-size: 13px; color: var(--text-2); max-width: 420px; }
 
-/* Info card — aliasy/routing wspolny hint */
+/* Info card - aliasy/routing wspolny hint */
 .info-card {
   background: var(--bg-card); border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -3211,7 +3211,7 @@ tf-chat-composer[compact] .composer textarea:focus {
 
 
 /* =============================================================================
-   Clusters — lista kafli, detail view, wizard
+   Clusters - lista kafli, detail view, wizard
    ============================================================================= */
 
 /* Lista kafli */
@@ -3460,7 +3460,7 @@ tf-chat-composer[compact] .composer textarea:focus {
 }
 
 /* =============================================================================
-   Native kontrolki (date/time/file picker, select arrow, scrollbar) — wymuszamy
+   Native kontrolki (date/time/file picker, select arrow, scrollbar) - wymuszamy
    ciemny schemat aby systemowe ikony byly jasne na ciemnym tle.
    ============================================================================= */
 html, body {
@@ -3482,7 +3482,7 @@ textarea {
 }
 
 /* =============================================================================
-   User apps home — greeting banner + tiled grid.
+   User apps home - greeting banner + tiled grid.
    ============================================================================= */
 .apps-greeting {
   text-align: center;
@@ -3625,7 +3625,7 @@ textarea {
 }
 
 
-/* Engine deploy wizard — GPU selection step.
+/* Engine deploy wizard - GPU selection step.
    Option cards (zastepujace natywne radio) + GPU list z custom checkbox. */
 .gpu-mode-cards {
   display: grid;
@@ -3701,7 +3701,7 @@ textarea {
 .gpu-mode-card .gpu-mode-desc {
   font-size: 11.5px; color: var(--text-3); line-height: 1.45;
 }
-/* Tryb 'all' — zielony akcent */
+/* Tryb 'all' - zielony akcent */
 .gpu-mode-card.all .gpu-mode-ico { background: rgba(34, 197, 94, 0.12); color: var(--success); }
 .gpu-mode-card.all.active {
   border-color: var(--success);
@@ -3715,7 +3715,7 @@ textarea {
   background-position: center;
   box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
 }
-/* Tryb 'none' (CPU) — niebieski akcent */
+/* Tryb 'none' (CPU) - niebieski akcent */
 .gpu-mode-card.none .gpu-mode-ico { background: rgba(96, 165, 250, 0.12); color: var(--info); }
 .gpu-mode-card.none.active {
   border-color: var(--info);
@@ -3730,7 +3730,7 @@ textarea {
   box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.2);
 }
 
-/* Lista GPU — zastepuje stare .gpu-row */
+/* Lista GPU - zastepuje stare .gpu-row */
 .gpu-list { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .gpu-list[hidden] { display: none; }
 .gpu-list-hint {
@@ -3803,7 +3803,7 @@ textarea {
 .gpu-vram tf-progress-bar { flex: 1; min-width: 80px; max-width: 220px; }
 .gpu-vram .gpu-vram-text { font-size: 11px; color: var(--text-2); white-space: nowrap; font-family: 'JetBrains Mono', ui-monospace, monospace; }
 
-/* GPU topology (pair chips, legend, selection hint, NxN matrix) — shared by
+/* GPU topology (pair chips, legend, selection hint, NxN matrix) - shared by
    the deploy wizard and the mesh node detail. Six group colors cycle by index. */
 :root {
   --gpu-group-0: #22c55e;
@@ -3831,7 +3831,7 @@ textarea {
 .gpu-topo-title { font-size: 12px; font-weight: 700; color: var(--text-2); margin: 14px 0 8px; text-transform: uppercase; letter-spacing: 0.06em; }
 .gpu-topo-matrix {
   display: grid;
-  /* minmax(0, 1fr) — an implicit `auto` minimum would let the row-label column
+  /* minmax(0, 1fr) - an implicit `auto` minimum would let the row-label column
      and the cell text push the tracks past the grid box, so the matrix would
      report horizontal overflow inside its own width:100% box. */
   grid-template-columns: minmax(34px, auto) repeat(var(--gpu-topo-n), minmax(0, 1fr));
@@ -3845,7 +3845,7 @@ textarea {
 }
 /* Only a narrow screen can run out of room for a large matrix; letting the
    cells shrink below the minimum (label ellipsized, full value in the cell
-   tooltip) keeps it inside the section without a scroll box — a scroll box
+   tooltip) keeps it inside the section without a scroll box - a scroll box
    would also clip the tooltips it scrolls. */
 @media (max-width: 720px) {
   .gpu-topo-matrix {
@@ -3878,13 +3878,13 @@ textarea {
 .gpu-topo-cell.link-sys { background: rgba(239, 68, 68, 0.16); color: #ef4444; }
 .gpu-topo-cell.no-p2p { border-color: rgba(239, 68, 68, 0.6); border-style: dashed; }
 .nd-gpu .gc-title-wrap .gpu-pair-chip { margin-left: 6px; vertical-align: middle; }
-/* PCIe link that currently idles below the slot maximum — dotted underline hints
+/* PCIe link that currently idles below the slot maximum - dotted underline hints
    the tooltip explaining the downshift instead of looking like a bad reading. */
 .gpu-pcie-idle { border-bottom: 1px dotted currentColor; cursor: help; }
 .gpu-pcie-idle::after { content: '↓'; margin-left: 2px; opacity: 0.7; }
 
 /* =============================================================================
-   Meeting Bot — per-meeting container app
+   Meeting Bot - per-meeting container app
    ============================================================================= */
 
 .meeting-app-root { display: flex; flex-direction: column; height: 100%; background: var(--bg); }
@@ -4041,7 +4041,7 @@ textarea {
   word-break: break-word;
 }
 
-/* transcript-list pelni role hosta dla VirtualList — pretext/virtual-list
+/* transcript-list pelni role hosta dla VirtualList - pretext/virtual-list
    wymaga block-level kontenera z overflow-y + jawną wysokością. Padding dajemy
    na vlist-item aby spacer odzwierciedlał pełną przestrzeń wpisów. */
 .transcript-list { flex: 1; overflow-y: auto; min-height: 0; padding: 0; background: var(--bg-2); }
@@ -4163,7 +4163,7 @@ textarea {
   .meeting-history-layout { grid-template-columns: 1fr; }
 }
 
-/* Deploy progress modal — live build log + progress bar + phase label. */
+/* Deploy progress modal - live build log + progress bar + phase label. */
 .deploy-progress { display: flex; flex-direction: column; gap: 12px; padding: 4px; }
 .deploy-progress-head { display: flex; justify-content: space-between; align-items: flex-start; }
 .deploy-progress-engine { font-size: 15px; font-weight: 700; color: var(--text); }
@@ -4201,7 +4201,7 @@ textarea {
   color: var(--danger, #ef4444); font-size: 12px; line-height: 1.6;
 }
 
-/* ============ Users screen — lista na wzor .accounts-table z mockup
+/* ============ Users screen - lista na wzor .accounts-table z mockup
    users-groups-20260422 (okragly maly awatar 28px, tlo bg-3, tekst accent-2). ============ */
 
 .tf-accounts-table {
@@ -4297,7 +4297,7 @@ textarea {
   font-size: 13px;
 }
 
-/* Modal form grid — two-column rows with .users-form-row */
+/* Modal form grid - two-column rows with .users-form-row */
 .users-form-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -4311,7 +4311,7 @@ textarea {
   text-transform: uppercase; color: var(--text-2);
 }
 
-/* Group picker — removable tags + input */
+/* Group picker - removable tags + input */
 .group-picker {
   display: flex; flex-wrap: wrap; gap: 6px;
   padding: 10px 12px;
@@ -4366,9 +4366,9 @@ textarea {
   .tf-accounts-table td:nth-child(5) { display: none; }
 }
 
-/* ============ tf-screen — shell ekranu (wzor: mockup addons-permissions) ============
+/* ============ tf-screen - shell ekranu (wzor: mockup addons-permissions) ============
    Sticky head (breadcrumb + header + tabs) jako flex-shrink:0; body scrolluje
-   sie wewnatrz komponentu. Brak tla/ramki/pasow — wszystko na --bg, zeby
+   sie wewnatrz komponentu. Brak tla/ramki/pasow - wszystko na --bg, zeby
    zlewalo sie z reszta aplikacji.
 
    Kiedy .main zawiera <tf-screen>, wyzerowujemy jego padding i overflow: to
@@ -4423,7 +4423,7 @@ tf-screen {
 
 /* ---- Helpery uzywane w slotach tf-screen ---- */
 
-/* Breadcrumb (slot="breadcrumb") — wzor: .breadcrumb w addons-permissions. */
+/* Breadcrumb (slot="breadcrumb") - wzor: .breadcrumb w addons-permissions. */
 .tf-breadcrumb {
   display: flex; align-items: center; gap: 6px;
   font-size: 12px; color: var(--text-3);
@@ -4442,7 +4442,7 @@ tf-screen {
 }
 .tf-breadcrumb .sep svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
 
-/* Page header (slot="header") dla widokow listy — wzor: .page-header w mockupie. */
+/* Page header (slot="header") dla widokow listy - wzor: .page-header w mockupie. */
 .tf-page-header {
   display: flex; align-items: center; gap: 12px;
 }
@@ -4483,7 +4483,7 @@ tf-screen {
   .bubble-status-dot { animation: none; }
 }
 
-/* Detail header jako karta — wzor .detail-header z addons-permissions mockupa.
+/* Detail header jako karta - wzor .detail-header z addons-permissions mockupa.
    Duza ikona po lewej, meta (name/sub/badges) w srodku, akcje po prawej. */
 .tf-detail-header {
   background: var(--bg-2);
@@ -4533,7 +4533,7 @@ tf-screen {
   }
 }
 
-/* Karta sekcyjna dla tresci widokow detail — stack pod .tf-detail-header,
+/* Karta sekcyjna dla tresci widokow detail - stack pod .tf-detail-header,
    kazdy segment tresci (form, tabela, lista) w osobnej karcie. */
 .tf-section-card {
   background: var(--bg-2);
@@ -4559,7 +4559,7 @@ tf-screen {
   margin-top: 16px;
 }
 
-/* Toolbar (search + filtry) nad tabela users/groups — ten sam padding co reszta body. */
+/* Toolbar (search + filtry) nad tabela users/groups - ten sam padding co reszta body. */
 .users-toolbar {
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
   margin-bottom: 16px;
@@ -4567,7 +4567,7 @@ tf-screen {
 .users-toolbar tf-searchbox { flex: 1; max-width: 360px; }
 
 /* =============================================================================
-   Confirm dialog (lib/confirm-dialog.js) — modal potwierdzenia na tf-window.
+   Confirm dialog (lib/confirm-dialog.js) - modal potwierdzenia na tf-window.
    Zastepuje window.confirm() (flaky w iOS WKWebView). Uzywany m.in. przy
    usuwaniu sparowanego noda, usuwaniu uzytkownika/grupy, rewokacji OAuth.
    ============================================================================= */
@@ -4639,7 +4639,7 @@ tf-screen {
 .confirm-dlg__consequences--danger .confirm-dlg__item svg { stroke: var(--danger); }
 .confirm-dlg__consequences--primary .confirm-dlg__item svg { stroke: var(--accent-2); }
 
-/* Footer — prawostronne przyciski, na mobile stack column-reverse */
+/* Footer - prawostronne przyciski, na mobile stack column-reverse */
 .confirm-dlg__foot {
   display: flex; justify-content: flex-end; gap: 8px;
 }
@@ -4649,8 +4649,8 @@ tf-screen {
 }
 
 /* =============================================================================
-   Pair progress dialog (lib/pair-progress.js) — animowana timeline krokow
-   handshake parowania. Zastepuje stary modal "Wpisz ID + PIN" — submit
+   Pair progress dialog (lib/pair-progress.js) - animowana timeline krokow
+   handshake parowania. Zastepuje stary modal "Wpisz ID + PIN" - submit
    otwiera ten dialog, kroki przewijaja sie podczas RPC, final success/error
    pokazany na head-icon + bannerze. Sukces = auto-close po 1.5s.
    ============================================================================= */
@@ -4831,7 +4831,7 @@ tf-screen {
 }
 
 /* =============================================================================
- * Services — update modal (ServiceRedeployRequest live stream)
+ * Services - update modal (ServiceRedeployRequest live stream)
  * ============================================================================= */
 .svc-update-body { min-height: 280px; }
 .svc-update-warning {
@@ -4870,7 +4870,7 @@ tf-screen {
 .svc-update-log-error { color: var(--danger, #ef4444); }
 .svc-update-log-success { color: #4ade80; }
 
-/* Meeting live — bot diagnostics window */
+/* Meeting live - bot diagnostics window */
 .diag-window-body {
   display: flex;
   flex-direction: column;
@@ -5048,7 +5048,7 @@ tf-screen {
 .role-pill.role-virt { background: rgba(245, 158, 11, 0.14); color: var(--warning, #f59e0b); }
 .role-pill.role-loop { color: var(--text-3); background: transparent; padding-left: 0; padding-right: 0; }
 
-/* Adresy IP w tabeli — monospace, wielolinijkowo (primary + fallbacks). */
+/* Adresy IP w tabeli - monospace, wielolinijkowo (primary + fallbacks). */
 .ip-mono {
   font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   font-size: 12px; color: var(--text);
@@ -5097,7 +5097,7 @@ tf-screen {
 
 /* === Mesh: relay status + transport per peer === */
 
-/* 2-pane "Mesh bind | Relay" pokazywany na karcie This node — pokazuje
+/* 2-pane "Mesh bind | Relay" pokazywany na karcie This node - pokazuje
    gdzie iroh nasluchuje i status polaczenia z relay-em. */
 .local-connectivity {
   display: grid;
@@ -5228,7 +5228,7 @@ tf-screen {
 }
 
 /* =============================================================================
-   Node Detail (redesign 2026-04-27) — namespace .nd-*
+   Node Detail (redesign 2026-04-27) - namespace .nd-*
    Spojny ze stylem ekranu Mesh & Network settings.
    ============================================================================= */
 .nd-shell { display: flex; flex-direction: column; min-height: 100%; gap: 0; }
@@ -5579,7 +5579,7 @@ tf-screen {
 }
 
 /* =============================================================================
-   Engine deploy wizard — krok Advanced (vLLM Auto-tuned)
+   Engine deploy wizard - krok Advanced (vLLM Auto-tuned)
    Sekcje, KPI tiles, VRAM bar, presety kontekstu (chipy do 1M).
    ============================================================================= */
 .adv-section {
@@ -5842,7 +5842,7 @@ tf-screen {
 }
 
 /* ============================================================================
-   Services list — pin toggle visual states + per-row inline error.
+   Services list - pin toggle visual states + per-row inline error.
    The pin button reuses tf-button "ghost" variant; .pinned switches the SVG
    from outlined to a filled accent color so a glance tells you the row is
    pinned in memory. Inline error sits under the action cell and auto-fades.
@@ -5913,7 +5913,7 @@ tf-screen {
   color: var(--text-2);
 }
 
-/* Donor-select modal shell — shared by the mesh config-pull wizard. */
+/* Donor-select modal shell - shared by the mesh config-pull wizard. */
 .baseline-loading { display: flex; justify-content: center; padding: 32px 0; }
 .baseline-intro { color: var(--text-2); font-size: 13px; margin: 0 0 10px; }
 .baseline-empty {

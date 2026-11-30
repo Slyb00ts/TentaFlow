@@ -20,7 +20,7 @@ use super::container::{self, SpawnRequest};
 use super::native;
 use super::port_pool;
 
-/// Tryb uruchomienia bota — wykrywany w `start_session` przez query do tabeli
+/// Tryb uruchomienia bota - wykrywany w `start_session` przez query do tabeli
 /// `services` i pole `config_json.deploy_mode`. Default Docker (zachowanie pre-v0.0.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BotBackend {
@@ -30,13 +30,13 @@ enum BotBackend {
 
 /// Patrzy w `services` i decyduje czy teams-bot ma byc uruchomiony jako
 /// subprocess (`runtime=binary` po `deploy.native`) czy kontener Docker.
-/// Brak wpisu = Docker (wstecznie kompatybilne — przed dodaniem native
+/// Brak wpisu = Docker (wstecznie kompatybilne - przed dodaniem native
 /// botow tabela `services` nie zawierala teams-bota wcale).
 ///
 /// Patrzymy na WSZYSTKIE wiersze, nie tylko `running`: teams-bot jest silnikiem
 /// `lifecycle = "on-demand"`, wiec po deployu jego wiersz stoi w `stopped`
 /// (artefakt gotowy, instancja startuje dopiero tutaj). Liczy sie NAJNOWSZY
-/// wiersz (najwyzsze id) — po przedeployowaniu z native na docker wygrywa ten
+/// wiersz (najwyzsze id) - po przedeployowaniu z native na docker wygrywa ten
 /// ostatni, a nie pierwszy z brzegu.
 fn detect_backend(db: &DbPool) -> BotBackend {
     use crate::services_repo::services::{self as services_repo, DeployMethod};
@@ -89,7 +89,7 @@ pub const DEFAULT_STT_ALIAS: &str = "teams-stt";
 pub const DEFAULT_SUMMARIZATION_ALIAS: &str = "teams-summarization";
 pub const DEFAULT_TTS_ALIAS: &str = "teams-tts";
 pub const DEFAULT_LLM_ALIAS: &str = "teams-llm";
-/// Aliasy vision dla sesji meeting bota — face detection (SCRFD/YOLOv8-Face)
+/// Aliasy vision dla sesji meeting bota - face detection (SCRFD/YOLOv8-Face)
 /// i emotion classifier (HSEmotion). Pipeline per-uczestnik w
 /// `mesh/inference_proxy.rs::VideoFrame` rozwiązuje te aliasy do
 /// `service_name` zarejestrowanego w `vision::registry`. Pusty target =
@@ -142,7 +142,7 @@ pub struct SessionDescriptor {
 #[derive(Clone)]
 pub struct MeetingManager {
     db: DbPool,
-    /// Opcjonalny — cleanup path (startup) nie potrzebuje ServiceManagera.
+    /// Opcjonalny - cleanup path (startup) nie potrzebuje ServiceManagera.
     /// Production start_session wywołany przez handler zawsze dostaje Some.
     service_manager: Option<Arc<ServiceManager>>,
 }
@@ -161,9 +161,9 @@ impl MeetingManager {
     /// 3. Wygeneruj Ed25519 secret key bota, oblicz endpoint_id (public key hex)
     /// 4. Zaktualizuj sesję (status=joining, container info, ports, keys)
     /// 5. Spawn kontener z env
-    /// Jeśli którykolwiek krok zawiedzie — cofnij i zwroc blad.
+    /// Jeśli którykolwiek krok zawiedzie - cofnij i zwroc blad.
     pub async fn start_session(&self, req: StartSessionRequest) -> Result<SessionDescriptor> {
-        // User mógł usunąć alias w DB albo system jest świeżo po upgrade bazy —
+        // User mógł usunąć alias w DB albo system jest świeżo po upgrade bazy -
         // idempotentnie przywracamy domyślne aliasy i flow przed spawnem. Best-effort,
         // błąd nie blokuje startu (bot może i tak działać z częściową konfiguracją).
         if let Err(e) =
@@ -172,7 +172,7 @@ impl MeetingManager {
             warn!("ensure_teams_bot_defaults przy start_session: {}", e);
         }
 
-        // meeting_key — UUID zapewnia unikalność, przekazywany przez env MEETING_ID
+        // meeting_key - UUID zapewnia unikalność, przekazywany przez env MEETING_ID
         // do kontenera. Bot umieszcza ten sam string w `meeting_id` każdego STT
         // responsu, przez co router zapisuje transkrypty pod tą samą sesją
         // (meeting_sessions.meeting_key) którą tu tworzymy. Jedna sesja w DB, nie
@@ -201,19 +201,19 @@ impl MeetingManager {
         info!(
             session = session_id,
             ?backend,
-            "Meeting session — wybrany backend"
+            "Meeting session - wybrany backend"
         );
 
-        // Generuj secret key bota — iroh::SecretKey ma endpoint_id (public key) wbudowany.
+        // Generuj secret key bota - iroh::SecretKey ma endpoint_id (public key) wbudowany.
         let secret = SecretKey::generate();
         let secret_key_hex = hex::encode(secret.to_bytes());
         let bot_endpoint_id = hex::encode(secret.public().as_bytes());
 
-        // Efektywne aliasy — nadpisanie od callera lub domyślne z T1.5.
+        // Efektywne aliasy - nadpisanie od callera lub domyślne z T1.5.
         let (stt_alias, summarization_alias, tts_alias, flow_id, llm_alias) = resolve_aliases(&req);
         let respond_enabled = req.respond_enabled.unwrap_or(false);
 
-        // Alokuj porty + spawn — drogi rozne per backend, ale na koniec obie maja
+        // Alokuj porty + spawn - drogi rozne per backend, ale na koniec obie maja
         // ten sam efekt: serwis zarejestrowany w ServiceManager z iroh URL i
         // direct_addr 127.0.0.1:<quic_port>.
         let quic_port = match backend {
@@ -222,7 +222,7 @@ impl MeetingManager {
                     Ok(p) => p,
                     Err(e) => {
                         let _ = repository::transcripts::mark_session_ended(&self.db, session_id);
-                        return Err(anyhow!("alokacja portow: {e}"));
+                        return Err(anyhow!("alokacja portów: {e}"));
                     }
                 };
 
@@ -274,7 +274,7 @@ impl MeetingManager {
                     Ok(p) => p,
                     Err(e) => {
                         let _ = repository::transcripts::mark_session_ended(&self.db, session_id);
-                        return Err(anyhow!("alokacja portow native: {e}"));
+                        return Err(anyhow!("alokacja portów native: {e}"));
                     }
                 };
 
@@ -336,7 +336,7 @@ impl MeetingManager {
         )
         .context("persist session pipeline")?;
 
-        // Core dials the bot (iroh endpoint id + loopback direct address —
+        // Core dials the bot (iroh endpoint id + loopback direct address -
         // identical for Docker and native) and, because the teams-bot manifest
         // declares `reverse_requests`, accepts the streams the bot opens back.
         match self.service_manager.as_ref() {
@@ -365,26 +365,26 @@ impl MeetingManager {
                         }),
                         None => warn!(
                             session = session_id,
-                            "reverse router not wired — bot requests will not be served"
+                            "reverse router not wired - bot requests will not be served"
                         ),
                     }
                 } else {
                     warn!(
                         session = session_id,
-                        "teams-bot manifest lacks reverse_requests — bot requests will not be served"
+                        "teams-bot manifest lacks reverse_requests - bot requests will not be served"
                     );
                 }
                 sm.register_meeting_bot(name, handle);
             }
             None => warn!(
                 session = session_id,
-                "no ServiceManager — bot spawned but Core will not connect to it"
+                "no ServiceManager - bot spawned but Core will not connect to it"
             ),
         }
 
         let mut desc = self
             .session_detail(session_id)?
-            .ok_or_else(|| anyhow!("nie udalo sie pobrac sesji po spawnie"))?;
+            .ok_or_else(|| anyhow!("nie udało się pobrać sesji po spawnie"))?;
         desc.summarization_alias = summarization_alias;
         Ok(desc)
     }
@@ -395,7 +395,7 @@ impl MeetingManager {
     ///
     /// `docker stop` waits up to 10s for SIGTERM grace before killing, and
     /// that wait used to block the dispatcher slot of the calling WSS
-    /// connection — every other binary request from that user queued behind
+    /// connection - every other binary request from that user queued behind
     /// Leave for the full grace period. We now do the synchronous bookkeeping
     /// that the GUI needs to see immediately (status=leaving, service
     /// unregistered) and detach the slow container teardown into a background
@@ -438,7 +438,7 @@ impl MeetingManager {
             warn!(
                 session = row.id,
                 status = %row.status,
-                "stale meeting session po poprzednim starcie — oznaczam jako ended"
+                "stale meeting session po poprzednim starcie - oznaczam jako ended"
             );
             let _ = port_pool::release_for_session(&self.db, row.id);
             let _ = repository::transcripts::mark_session_ended(&self.db, row.id);
@@ -488,7 +488,7 @@ fn row_to_descriptor(row: &repository::transcripts::SessionRow) -> SessionDescri
         bot_endpoint_id: row.bot_endpoint_id.clone(),
         container_name: row.container_name.clone(),
         owner_user_id: row.owner_user_id.clone(),
-        // Rows older than migration 131 carry NULLs — same defaults the spawn
+        // Rows older than migration 131 carry NULLs - same defaults the spawn
         // would have written. Summarization is not on the row (it still goes
         // to the bot as env), so it is known only in the start_session reply.
         stt_alias: pipeline.stt_alias,

@@ -1,11 +1,11 @@
 // =============================================================================
-// File: service.rs — the core-facing SLAM service (chunk 0e).
+// File: service.rs - the core-facing SLAM service (chunk 0e).
 // Purpose: one object that core wires per robot/scene: feed it canonical LiDAR
 // frame bytes (exactly what the Go2 addon publishes), get back a canonical
 // `GlobalPoseFrame`. Internally it decodes (frame.rs) → tracks/maps
 // (MappingFrontend) → emits the pose with an honest state/covariance. Until a
 // georeference exists the state is `SceneLocal` (metric scene metres); a rejected
-// scan yields `Lost` with inflated covariance — never a confident wrong pose (§5b).
+// scan yields `Lost` with inflated covariance - never a confident wrong pose (§5b).
 // =============================================================================
 
 use nalgebra::Point3;
@@ -62,7 +62,7 @@ impl SlamService {
 
     /// Pin the scene to a real-world position so emitted poses become `Global` (WGS84).
     /// A malformed anchor (out-of-range / non-finite) is rejected and ignored, leaving
-    /// the service scene-local — never map every pose to nonsense. Returns whether it
+    /// the service scene-local - never map every pose to nonsense. Returns whether it
     /// was accepted.
     pub fn set_geo_anchor(&mut self, anchor: GeoAnchor) -> bool {
         if !anchor.is_valid() {
@@ -111,7 +111,7 @@ impl SlamService {
     pub fn adopt_pose(&mut self, pose: Pose, timestamp_us: i64) -> GlobalPoseFrame {
         self.last_timestamp_us = timestamp_us;
         let step = self.fe.ingest_posed(pose);
-        // The pose is the device's own odometry/fused estimate — NOT LiDAR/ICP.
+        // The pose is the device's own odometry/fused estimate - NOT LiDAR/ICP.
         self.pose_frame(&step.track, POSE_SRC_ODOM)
     }
 
@@ -131,9 +131,9 @@ impl SlamService {
     /// trusted world pose (no ICP) AND mirror its world-frame occupancy voxels into the
     /// shared scene map. The device re-sends its WHOLE current map every frame, so the
     /// scene map is REPLACED with exactly this frame's cells (dedup per cell) rather than
-    /// accumulated — geometry the device dropped (a moved/removed object) disappears here
+    /// accumulated - geometry the device dropped (a moved/removed object) disappears here
     /// too, while a re-sent identical frame leaves the set (and `revision`) untouched.
-    /// `placement` maps the device's odom frame into the shared scene frame — `None` for
+    /// `placement` maps the device's odom frame into the shared scene frame - `None` for
     /// a single robot whose odom frame IS the scene frame; the robot→scene alignment for
     /// cross-robot fusion otherwise. Returns the device-odometry `GlobalPose`.
     pub fn ingest_world_voxels(
@@ -205,7 +205,7 @@ impl SlamService {
             (POSE_STATE_SCENE_LOCAL, [tvar, tvar, tvar, rvar, rvar, rvar])
         };
         // Default: scene-local metres. With a georeference anchor AND a usable track,
-        // convert to real-world WGS84 and report `Global`. A `Lost` pose stays Lost —
+        // convert to real-world WGS84 and report `Global`. A `Lost` pose stays Lost -
         // we never dress an unobservable estimate up as a confident global fix.
         let position = match self.geo_anchor {
             Some(anchor) if state == POSE_STATE_SCENE_LOCAL => {
@@ -256,7 +256,7 @@ mod tests {
     use nalgebra::Point3;
 
     fn svc() -> SlamService {
-        // 0.05 m grid (Go2), default seal/lio — only the option-B path is exercised.
+        // 0.05 m grid (Go2), default seal/lio - only the option-B path is exercised.
         SlamService::new(1, 7, LioConfig::default(), 0.05, SealPolicy::default())
     }
 

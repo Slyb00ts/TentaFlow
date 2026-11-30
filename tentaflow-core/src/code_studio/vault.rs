@@ -1,11 +1,11 @@
-// ===== File: code_studio/vault.rs — node-local key material for Code Studio =====
+// ===== File: code_studio/vault.rs - node-local key material for Code Studio =====
 //
 // The registry (§5.1) says WHAT a workspace is and travels through the Sync
 // Ledger. This module holds what must never travel: the git credential of a
 // workspace and the provider credential of an agent CLI, encrypted with the
 // per-node `SettingsCipher` key. The tables live in the instance content
 // database (`code_studio::db`, plan-01 §6), not in `tentaflow.db`, so the sync
-// engine cannot reach them by construction — a key encrypted with this node's
+// engine cannot reach them by construction - a key encrypted with this node's
 // key is meaningless anywhere else, and replicating the rows would only spread
 // ciphertext nobody can open.
 //
@@ -17,7 +17,7 @@
 //
 // Where material may go: the git broker (§11) and the provider adapter (§7.5),
 // both of which run OUTSIDE the sandbox. Nothing else. That is why the only
-// way out of this module is `SecretMaterial` — a type whose `Debug` prints
+// way out of this module is `SecretMaterial` - a type whose `Debug` prints
 // `<redacted>` and whose `Drop` wipes the buffer, so a stray `{:?}` in a log
 // line or a leftover allocation cannot become a credential leak.
 //
@@ -63,7 +63,7 @@ pub enum VaultError {
     /// "the key lives on another node" instead of "authentication failed".
     #[error("secret_missing: no credential material for '{0}' on this node")]
     SecretMissing(String),
-    /// A stored row is not what this module wrote — plaintext where ciphertext
+    /// A stored row is not what this module wrote - plaintext where ciphertext
     /// belongs, or an unknown kind. Never decrypted, never used.
     #[error("vault row '{0}' is corrupt")]
     Corrupt(String),
@@ -235,7 +235,7 @@ impl fmt::Debug for AgentCredential {
 /// Identifies stored material WITHOUT being able to reconstruct it.
 ///
 /// For an OpenSSH private key this is the real public-key fingerprint, byte for
-/// byte what `ssh-keygen -lf` prints — the openssh-key-v1 container carries the
+/// byte what `ssh-keygen -lf` prints - the openssh-key-v1 container carries the
 /// public half in the clear, so no key parsing or external binary is needed.
 /// For anything else (a token, or a key in a container we cannot read) it is a
 /// SHA-256 digest of the material, labelled as such so nobody mistakes it for a
@@ -301,7 +301,7 @@ fn read_ssh_string(buf: &[u8]) -> Option<(&[u8], &[u8])> {
 // =============================================================================
 
 /// Stores credential material for a workspace and returns the HANDLE the
-/// registry keeps. The caller owns the plaintext it passed in — the wire buffer
+/// registry keeps. The caller owns the plaintext it passed in - the wire buffer
 /// is its responsibility, this module only guarantees what it stores itself.
 pub fn put_workspace_secret(
     local: &DbPool,
@@ -421,7 +421,7 @@ pub fn get_workspace_secret(
 }
 
 /// The handle the registry currently holds for a workspace: `Ok(None)` for a
-/// workspace that stores no credential OR does not exist — the callers that
+/// workspace that stores no credential OR does not exist - the callers that
 /// need the distinction ask the registry first.
 fn registry_handle(db: &DbPool, workspace_id: &str) -> Result<Option<Option<String>>> {
     let conn = db.read().map_err(db_err)?;
@@ -435,7 +435,7 @@ fn registry_handle(db: &DbPool, workspace_id: &str) -> Result<Option<Option<Stri
 }
 
 /// Rotation, §5.2: write the new row, swap the registry handle, and LEAVE the
-/// previous row in place. The order matters — swapping first would leave a
+/// previous row in place. The order matters - swapping first would leave a
 /// window where the handle points at nothing, and deleting the old row here
 /// would strand a workspace whose new key turns out to be wrong.
 ///
@@ -564,7 +564,7 @@ pub fn confirm_rotation(db: &DbPool, local: &DbPool, workspace_id: &str) -> Resu
 
 /// Removes every piece of material a workspace owns and detaches the handle.
 /// Called the moment a workspace is deleted and when its credential is cleared
-/// — §13.5 gives secrets no grace period, unlike events or artifacts.
+/// - §13.5 gives secrets no grace period, unlike events or artifacts.
 ///
 /// Material first, handle second. A handle detached while the material
 /// survives is a key that nothing can reach and nothing will ever delete; a
@@ -645,8 +645,8 @@ fn decrypt_material(
         // this module wrote, and it is never handed back as "material".
         return Err(VaultError::Corrupt(label.into()));
     }
-    // A bound row that no longer matches its own identity — a row copied from
-    // another workspace by someone with database access but no master key —
+    // A bound row that no longer matches its own identity - a row copied from
+    // another workspace by someone with database access but no master key -
     // fails the tag and comes back as a cipher failure, not as a credential.
     cipher
         .decrypt_bound(stored, context)
@@ -893,7 +893,7 @@ mod tests {
     }
 
     /// A row that is not ciphertext is refused instead of being handed back as
-    /// material — `SettingsCipher::decrypt` alone would return it verbatim.
+    /// material - `SettingsCipher::decrypt` alone would return it verbatim.
     #[test]
     fn a_plaintext_row_is_corrupt_not_material() {
         let (db, local, cipher) = test_db();
@@ -1041,7 +1041,7 @@ mod tests {
         let (db, local, cipher) = test_db();
         workspace(&db, "ws-1");
         {
-            // The registry refuses the swap after the existence check passed —
+            // The registry refuses the swap after the existence check passed -
             // the same shape as a main database that fails mid-rotation.
             let conn = db.write().unwrap();
             conn.execute(
@@ -1081,7 +1081,7 @@ mod tests {
     }
 
     /// An OpenSSH private key carries its public half in the clear, so the
-    /// fingerprint we show is the real `ssh-keygen -lf` one — not a digest of
+    /// fingerprint we show is the real `ssh-keygen -lf` one - not a digest of
     /// the private key wearing its name.
     #[test]
     fn an_openssh_key_is_fingerprinted_by_its_public_half() {

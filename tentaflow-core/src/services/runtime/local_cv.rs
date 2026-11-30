@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: services/runtime/local_cv.rs
-// Opis: Typy żądań i lokalny handler typed surface `CameraCv` — dispatch po
+// Opis: Typy żądań i lokalny handler typed surface `CameraCv` - dispatch po
 //       `engine_id` embedded backendu do procesowych singletonów CV (RF-DETR,
 //       klasyfikator stanu, OCR tablic / in-process OCR runner).
 // =============================================================================
@@ -11,7 +11,7 @@ use tentaflow_protocol::{CameraCvResult, CvOcrMode};
 
 /// Żądanie operacji CV dla `ModelRuntimeExecutor::execute_camera_cv`. `model`
 /// to alias/nazwa serwisu z katalogu (resolve przez `ServiceSurface::CameraCv`);
-/// klatki w `op` są współdzielone przez `Arc` — lokalny dispatch jest zero-copy,
+/// klatki w `op` są współdzielone przez `Arc` - lokalny dispatch jest zero-copy,
 /// kopiowanie do payloadu drutu następuje dopiero w gałęzi MeshForward.
 #[derive(Debug, Clone)]
 pub struct CameraCvRequest {
@@ -19,7 +19,7 @@ pub struct CameraCvRequest {
     pub op: CameraCvOpLocal,
 }
 
-/// Operacja CV w wariancie lokalnym — lustro `tentaflow_protocol::CameraCvOp`,
+/// Operacja CV w wariancie lokalnym - lustro `tentaflow_protocol::CameraCvOp`,
 /// tylko z klatkami zero-copy zamiast `Vec<u8>`.
 #[derive(Debug, Clone)]
 pub enum CameraCvOpLocal {
@@ -38,7 +38,7 @@ pub enum CameraCvOpLocal {
 }
 
 /// Klatka RGB24 (row-major, 3 bajty/piksel, stride = `width * 3`) współdzielona
-/// przez `Arc` — lokalny dispatch nie kopiuje pikseli.
+/// przez `Arc` - lokalny dispatch nie kopiuje pikseli.
 #[derive(Debug, Clone)]
 pub struct CvFrameLocal {
     pub data: Arc<[u8]>,
@@ -48,9 +48,9 @@ pub struct CvFrameLocal {
 
 /// Lokalny handler surface `CameraCv`: mapuje `engine_id` embedded backendu na
 /// procesowy singleton modelu i wykonuje operację. `model_name` to ROZWIĄZANA
-/// nazwa modelu z katalogu (po aliasach) — silniki o stałych modelach ją
+/// nazwa modelu z katalogu (po aliasach) - silniki o stałych modelach ją
 /// ignorują, a `onnx-cv` wybiera nią wiersz rejestru `vision_models`. Błędy
-/// jako `String` — executor mapuje je na `ExecutorError::Internal`, żeby pętla
+/// jako `String` - executor mapuje je na `ExecutorError::Internal`, żeby pętla
 /// failover mogła próbować kolejnych kandydatów.
 pub struct LocalCameraCvHandler;
 
@@ -76,7 +76,7 @@ impl LocalCameraCvHandler {
                 _ => Err("silnik 'plate-ocr' obsługuje wyłącznie operację Ocr".into()),
             },
             // In-process OCR runnery (PP-OCRv5 / Apple Vision) rejestrowane przez
-            // deploy — działają niezależnie od feature `inference-vision-gpu`.
+            // deploy - działają niezależnie od feature `inference-vision-gpu`.
             // Tryb OCR jest ignorowany: runner czyta tekst ogólnie.
             "onnx-ocr" | "apple-ocr" => match op {
                 CameraCvOpLocal::Ocr { crop, .. } => ocr_runner_local(crop).await,
@@ -86,7 +86,7 @@ impl LocalCameraCvHandler {
                 )),
             },
             // Generyczny runner dynamicznych modeli ONNX z rejestru
-            // `vision_models` — wiersz wybierany po rozwiązanej nazwie modelu.
+            // `vision_models` - wiersz wybierany po rozwiązanej nazwie modelu.
             "onnx-cv" => onnx_cv_local(model_name, op).await,
             other => Err(format!("nieznany silnik camera-cv: '{}'", other)),
         }
@@ -94,7 +94,7 @@ impl LocalCameraCvHandler {
 }
 
 /// Dispatch do `vision::onnx_cv`: pobiera wiersz rejestru po nazwie modelu
-/// (nazwy są globalnie unikalne — PK tabeli) i wykonuje operację zgodną z
+/// (nazwy są globalnie unikalne - PK tabeli) i wykonuje operację zgodną z
 /// zarejestrowanym kontraktem.
 #[cfg(feature = "vision-ort")]
 async fn onnx_cv_local(model_name: &str, op: CameraCvOpLocal) -> Result<CameraCvResult, String> {
@@ -113,10 +113,10 @@ async fn onnx_cv_local(_model_name: &str, _op: CameraCvOpLocal) -> Result<Camera
     Err("onnx-cv wymaga feature 'vision-ort' (ONNX Runtime)".into())
 }
 
-/// Detekcja RF-DETR na batchu klatek (ort) — pulowany singleton
+/// Detekcja RF-DETR na batchu klatek (ort) - pulowany singleton
 /// `vision_analysis::get_detector` (`&self`, Send+Sync). Forward idzie przez
 /// zwykły `spawn_blocking` z puli sesji ort (round-robin), a NIE przez
-/// jednowątkowy egzekutor Burn/wgpu ani globalny lock — wiele batchowanych
+/// jednowątkowy egzekutor Burn/wgpu ani globalny lock - wiele batchowanych
 /// forwardów detektora może biec równolegle na GPU.
 #[cfg(all(feature = "inference-vision-gpu", feature = "vision-ort"))]
 async fn detect_local(
@@ -154,9 +154,9 @@ async fn detect_local(
     Ok(CameraCvResult::Detections { per_frame })
 }
 
-/// Detekcja RF-DETR na batchu klatek (Burn) — singleton
+/// Detekcja RF-DETR na batchu klatek (Burn) - singleton
 /// `vision_analysis::get_detector`, forward przez `burn_backend::run_blocking`
-/// (pojedynczy wątek inferencji gwarantuje jeden forward GPU naraz — równoległe
+/// (pojedynczy wątek inferencji gwarantuje jeden forward GPU naraz - równoległe
 /// forwardy wgpu = korupcja stanu).
 #[cfg(all(feature = "inference-vision-gpu", not(feature = "vision-ort")))]
 async fn detect_local(
@@ -195,10 +195,10 @@ async fn detect_local(
     Ok(CameraCvResult::Detections { per_frame })
 }
 
-/// Klasyfikacja stanu na cropie (ort) — singleton `vision_analysis::get_classifier`
+/// Klasyfikacja stanu na cropie (ort) - singleton `vision_analysis::get_classifier`
 /// jest wewnętrznie pulowany (`&self`, Send+Sync), więc forward idzie przez
 /// zwykły `spawn_blocking` z puli ort, a NIE przez jednowątkowy egzekutor
-/// Burn/wgpu — cold-path nie serializuje się na tym wątku ani nie konkuruje z
+/// Burn/wgpu - cold-path nie serializuje się na tym wątku ani nie konkuruje z
 /// detektorem.
 #[cfg(all(feature = "inference-vision-gpu", feature = "vision-ort"))]
 async fn classify_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
@@ -215,8 +215,8 @@ async fn classify_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
     Ok(CameraCvResult::Labels { stan })
 }
 
-/// Klasyfikacja stanu na cropie (Burn) — singleton `vision_analysis::get_classifier`,
-/// forward przez `burn_backend::run_blocking` (jeden forward GPU naraz — wgpu psuje
+/// Klasyfikacja stanu na cropie (Burn) - singleton `vision_analysis::get_classifier`,
+/// forward przez `burn_backend::run_blocking` (jeden forward GPU naraz - wgpu psuje
 /// pamięć przy równoległych forwardach).
 #[cfg(all(feature = "inference-vision-gpu", not(feature = "vision-ort")))]
 async fn classify_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
@@ -234,7 +234,7 @@ async fn classify_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
     Ok(CameraCvResult::Labels { stan })
 }
 
-/// OCR tablic na cropie (ort) — pulowany singleton `vision_analysis::get_ocr`
+/// OCR tablic na cropie (ort) - pulowany singleton `vision_analysis::get_ocr`
 /// (`&self`), forward przez `spawn_blocking` z puli ort (poza wątkiem Burn/wgpu).
 /// Tryb `Adr` idzie przez ogólny OCR PP-OCRv5 (`read_lines` → `adr::snap_adr_from_lines`);
 /// `Plate`/`Generic` przez model tablic (`read`).
@@ -255,7 +255,7 @@ async fn ocr_local(crop: CvFrameLocal, mode: CvOcrMode) -> Result<CameraCvResult
     Ok(CameraCvResult::Text { tekst })
 }
 
-/// OCR tablic na cropie (Burn) — singleton `vision_analysis::get_ocr`, forward
+/// OCR tablic na cropie (Burn) - singleton `vision_analysis::get_ocr`, forward
 /// przez `burn_backend::run_blocking` (jeden forward GPU naraz). Tryb `Adr` jak
 /// wyżej idzie przez ogólny PP-OCRv5, poza wątkiem Burn.
 #[cfg(all(feature = "inference-vision-gpu", not(feature = "vision-ort")))]
@@ -282,7 +282,7 @@ async fn ocr_local(crop: CvFrameLocal, mode: CvOcrMode) -> Result<CameraCvResult
 /// (kemler + opis z trafionego wpisu `adr-list.json`). FALLBACK, gdy nasz model
 /// jest niedostępny, nic nie odczyta lub UN nie dopasuje się do listy: ogólny
 /// PP-OCRv5 (`read_lines` → `adr::snap_adr_from_lines`). Żaden z silników nie
-/// jest Burn/GPU — wystarczy `spawn_blocking`.
+/// jest Burn/GPU - wystarczy `spawn_blocking`.
 #[cfg(feature = "inference-vision-gpu")]
 async fn ocr_adr_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
     #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -303,7 +303,7 @@ async fn ocr_adr_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
 
     crate::vision::ensure_camera_ocr_runner();
     let runner = crate::vision::get_ocr_runner()
-        .ok_or_else(|| "OCR ogólny (PP-OCRv5) niedostępny — deploy ppocrv5-ocr".to_string())?;
+        .ok_or_else(|| "OCR ogólny (PP-OCRv5) niedostępny - deploy ppocrv5-ocr".to_string())?;
     let tekst = tokio::task::spawn_blocking(move || {
         let lines = runner
             .read_lines(&crop.data, crop.width, crop.height)
@@ -334,7 +334,7 @@ async fn ocr_local(_crop: CvFrameLocal, _mode: CvOcrMode) -> Result<CameraCvResu
 }
 
 /// OCR przez nadpisany in-process runner (`vision::get_ocr_runner`, np.
-/// PP-OCRv5 / Apple Vision). Runner nie jest silnikiem Burn/GPU — wystarczy
+/// PP-OCRv5 / Apple Vision). Runner nie jest silnikiem Burn/GPU - wystarczy
 /// `spawn_blocking`, dokładnie jak w `vision_impl::try_override_ocr`.
 async fn ocr_runner_local(crop: CvFrameLocal) -> Result<CameraCvResult, String> {
     let runner = crate::vision::get_ocr_runner()

@@ -1,8 +1,8 @@
 // =============================================================================
 // File: addons/notes/src/search.rs
 // Purpose: hybrid search engine of the Notes addon (mockup n05). Two engines
-//          run side by side — vector kNN over note-chunk embeddings and a
-//          graph walk over visible entities + note links (≤ 2 hops) — fused
+//          run side by side - vector kNN over note-chunk embeddings and a
+//          graph walk over visible entities + note links (≤ 2 hops) - fused
 //          with Reciprocal Rank Fusion. EVERY candidate passes the reader's
 //          acl_read_clause BEFORE ranking or disclosure (over-fetched vector
 //          hits are intersected with the accessible set first). When the
@@ -49,7 +49,7 @@ fn recent_cutoff(recent: bool) -> Option<i64> {
 // Result model
 // =============================================================================
 
-/// How a result reached the page — drives the method badge and breadcrumb.
+/// How a result reached the page - drives the method badge and breadcrumb.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Method {
     /// Semantic chunk similarity.
@@ -69,7 +69,7 @@ pub enum Method {
 pub struct SearchHit {
     pub note_id: String,
     pub title: String,
-    /// Snippet words with a bold flag per word (structural highlight — the
+    /// Snippet words with a bold flag per word (structural highlight - the
     /// note content is never interpreted as markup).
     pub snippet: Vec<(String, bool)>,
     pub updated_at: i64,
@@ -100,7 +100,7 @@ pub struct RailEntity {
 pub struct SearchOutput {
     pub hits: Vec<SearchHit>,
     pub entities: Vec<RailEntity>,
-    /// True when the LIKE fallback ran — the UI shows "tekstowo" badges and
+    /// True when the LIKE fallback ran - the UI shows "tekstowo" badges and
     /// skips the answer card.
     pub text_fallback: bool,
 }
@@ -127,7 +127,7 @@ pub fn tokenize_query(query: &str) -> Vec<String> {
 }
 
 /// Reciprocal Rank Fusion over ranked id lists: score(id) = Σ 1/(k + rank).
-/// Input lists are already ACL-filtered — fusion introduces no new ids.
+/// Input lists are already ACL-filtered - fusion introduces no new ids.
 pub fn rrf_fuse(rankings: &[Vec<String>], k: f64) -> Vec<(String, f64)> {
     let mut scores: Vec<(String, f64)> = Vec::new();
     for list in rankings {
@@ -193,7 +193,7 @@ pub fn graph_hit_score(hops: u8, mention_count: i64, link_weight: f64) -> f64 {
 
 /// Builds the Polish synthesis prompt: numbered sources with titles, an
 /// instruction to answer ONLY from them and cite with [n]. Sources are the
-/// top accessible hits — the accessible-set invariant is the caller's.
+/// top accessible hits - the accessible-set invariant is the caller's.
 pub fn build_answer_prompt(query: &str, sources: &[(String, String)]) -> String {
     let mut prompt = String::with_capacity(1024);
     prompt.push_str(
@@ -212,7 +212,7 @@ pub fn build_answer_prompt(query: &str, sources: &[(String, String)]) -> String 
 }
 
 /// Removes complete `[n]` citation markers whose number falls outside
-/// `1..=source_count` — the prompt numbers at most [`ANSWER_SOURCES`] sources,
+/// `1..=source_count` - the prompt numbers at most [`ANSWER_SOURCES`] sources,
 /// but nothing stops the model from emitting `[7]` or `[99]`, which would
 /// render as citations pointing at nothing. Brackets that are not a pure
 /// digit run (e.g. `[abc]`, a lone `[`) pass through verbatim.
@@ -234,7 +234,7 @@ pub fn strip_out_of_range_citations(text: &str, source_count: usize) -> String {
             j += 1;
         }
         if j > next + 1 && j < bytes.len() && bytes[j] == b']' {
-            // Complete [digits] marker — keep only when it cites a real
+            // Complete [digits] marker - keep only when it cites a real
             // source (an unparsable digit run overflows to "invalid").
             let keep = text[next + 1..j]
                 .parse::<usize>()
@@ -255,7 +255,7 @@ pub fn strip_out_of_range_citations(text: &str, source_count: usize) -> String {
 /// Streaming wrapper over [`strip_out_of_range_citations`]: a marker can be
 /// split across batch boundaries (`"… ["` + `"7] …"`), so a trailing partial
 /// marker is withheld from the output and re-joined with the next chunk. The
-/// tail is bounded at 4 bytes (`"[999"`) — a longer bracket run can never
+/// tail is bounded at 4 bytes (`"[999"`) - a longer bracket run can never
 /// complete into a marker this filter would remove, so it flows through.
 pub struct CitationFilter {
     source_count: usize,
@@ -282,7 +282,7 @@ impl CitationFilter {
     }
 
     /// Flushes the withheld tail at end of stream. An unterminated `"[2"` is
-    /// plain prose at this point, not a marker — it is emitted verbatim.
+    /// plain prose at this point, not a marker - it is emitted verbatim.
     pub fn finish(&mut self) -> String {
         std::mem::take(&mut self.tail)
     }
@@ -302,12 +302,12 @@ fn partial_marker_suffix_len(s: &str) -> usize {
 /// Which engines a query runs, decided by the two alias tiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchTier {
-    /// No llm alias — pure LIKE, no answer card ("tekstowo").
+    /// No llm alias - pure LIKE, no answer card ("tekstowo").
     TextOnly,
-    /// llm bound, embeddings not — graph + text fusion, answer card, no
+    /// llm bound, embeddings not - graph + text fusion, answer card, no
     /// "wektorowo" badge.
     GraphText,
-    /// Both bound — vector + graph fusion, answer card.
+    /// Both bound - vector + graph fusion, answer card.
     VectorGraph,
 }
 
@@ -499,7 +499,7 @@ fn text_search(
 
 /// Graph + text hybrid used when the llm alias is bound but the embeddings
 /// alias is not: the graph engine (entity → note walk) is fused with the LIKE
-/// text engine through RRF. No vector similarity, so no "wektorowo" badge — a
+/// text engine through RRF. No vector similarity, so no "wektorowo" badge - a
 /// hit is either `Graph` (walked) or `Text` (LIKE). The answer card still
 /// streams (llm is available), so `text_fallback` stays false.
 fn graph_text_search(
@@ -673,7 +673,7 @@ fn rail_entities(ctx: &UserCtx, hits: &[SearchHit]) -> Vec<RailEntity> {
 }
 
 // =============================================================================
-// Tests — pure helpers only (no host fns on the native target)
+// Tests - pure helpers only (no host fns on the native target)
 // =============================================================================
 
 #[cfg(test)]
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn rrf_never_introduces_ids_outside_the_input_lists() {
         // ACL contract: the input lists are already filtered to the reader's
-        // accessible set — fusion must not resurrect a filtered-out note. A
+        // accessible set - fusion must not resurrect a filtered-out note. A
         // note that HAD a vector hit but failed the ACL is absent from the
         // ranked input, so it cannot exist in the fused output either.
         let accessible_vector = vec!["a".to_string()];
@@ -823,7 +823,7 @@ mod tests {
         assert_eq!(out, "koniec ");
         out.push_str(&f.finish());
         assert_eq!(out, "koniec [2");
-        // finish() is idempotent — the tail is emitted once.
+        // finish() is idempotent - the tail is emitted once.
         assert_eq!(f.finish(), "");
     }
 

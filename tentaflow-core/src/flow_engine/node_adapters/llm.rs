@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/llm.rs
-// Opis: LlmNodeAdapter — adapter LLM nowego stacku (plan v4.2). Implementuje
+// Opis: LlmNodeAdapter - adapter LLM nowego stacku (plan v4.2). Implementuje
 //       NodeAdapter (blocking execute) i LlmAdapter (typed accessor
 //       prepare_llm_request używany przez streaming executor). Czyta state
 //       wyłącznie z `inputs[0].envelope` zgodnie z hard rule 1 (1-input edge).
@@ -31,7 +31,7 @@ impl LlmNodeAdapter {
     }
 
     fn pick_model(node: &FlowNode, envelope: &FlowEnvelope) -> Result<String> {
-        // 1. Override z node config — najwyższy priorytet (operator pin'uje
+        // 1. Override z node config - najwyższy priorytet (operator pin'uje
         //    konkretny backend dla tej ścieżki flow).
         if let Some(m) = node
             .config
@@ -41,7 +41,7 @@ impl LlmNodeAdapter {
         {
             return Ok(m.to_string());
         }
-        // 2. Model z envelope.meta — trigger seed'uje go z requestu. `model` is
+        // 2. Model z envelope.meta - trigger seed'uje go z requestu. `model` is
         //    the default entry, but a flow published AS a model gets its own
         //    published name seeded there by routing, so a shell that must not
         //    dispatch itself names a dedicated entry via `model_meta_key`.
@@ -59,7 +59,7 @@ impl LlmNodeAdapter {
         {
             return Ok(m.to_string());
         }
-        // 3. `model_fallback` — the model a caller that supplied none gets. It
+        // 3. `model_fallback` - the model a caller that supplied none gets. It
         //    is a fallback, NOT a pin: a caller that names one always wins.
         if let Some(m) = node
             .config
@@ -71,13 +71,13 @@ impl LlmNodeAdapter {
         }
         Err(anyhow!(
             "llm adapter: no model. The agent has none, the block has none, and \
-             the node has no model a service can serve — deploy a model or set \
+             the node has no model a service can serve - deploy a model or set \
              one on the agent (Agents → the agent → Model)."
         ))
     }
 
     /// `node.config[key]` ma priorytet, fallback do `envelope.meta[key]`
-    /// (request seed). Etap 2 — symetrycznie do `pick_model`.
+    /// (request seed). Etap 2 - symetrycznie do `pick_model`.
     fn pick_optional_f32(node: &FlowNode, envelope: &FlowEnvelope, key: &str) -> Option<f32> {
         node.config
             .get(key)
@@ -87,7 +87,7 @@ impl LlmNodeAdapter {
     }
 
     /// Lustro `pick_optional_f32` dla wartosci tekstowych. Pusty napis traktujemy
-    /// jak brak — inaczej wyczyszczone pole w formularzu wysylaloby `""` jako
+    /// jak brak - inaczej wyczyszczone pole w formularzu wysylaloby `""` jako
     /// poziom rozumowania.
     fn pick_optional_string(node: &FlowNode, envelope: &FlowEnvelope, key: &str) -> Option<String> {
         node.config
@@ -199,7 +199,7 @@ impl LlmNodeAdapter {
     ///    dodatkowego user'a.
     ///
     /// Sklejanie, a nie osobne wiadomości (jak zakładał plan v4.2): ścisłe
-    /// szablony czatu — Qwen3, Mistral, Gemma — dopuszczają DOKŁADNIE jedną
+    /// szablony czatu - Qwen3, Mistral, Gemma - dopuszczają DOKŁADNIE jedną
     /// wiadomość systemową na pozycji zerowej i przerywają renderowanie
     /// wyjątkiem „System message must be at the beginning" przy drugiej.
     /// `agent_context` sam produkuje ich kilka (prompt agenta, indeks skilli,
@@ -240,7 +240,7 @@ impl LlmNodeAdapter {
     ///
     /// Extracted so `execute` can PERSIST it into the conversation. The user's
     /// prompt arrives in `envelope.payload`, and `execute` overwrites that
-    /// payload with the model's answer — so without persisting it the prompt
+    /// payload with the model's answer - so without persisting it the prompt
     /// survives exactly ONE iteration of the harness loop. From the second
     /// iteration on the model reasons over tool results with no idea what it
     /// was asked to do, and a strict chat template (Qwen3) refuses to render a
@@ -252,14 +252,14 @@ impl LlmNodeAdapter {
     /// Folds every arriving edge into ONE envelope for the turn.
     ///
     /// With typed ports per modality a multimodal turn legitimately arrives as
-    /// several edges — the prompt down `in`, the picture down `image` — and one
+    /// several edges - the prompt down `in`, the picture down `image` - and one
     /// of them has to carry the conversation while the others contribute their
     /// media. The text branch wins the base (it holds history, system prompts
     /// and meta accumulated by `agent_context`), and a media payload is folded
     /// into it; when no text edge arrived the media envelope IS the base.
     ///
     /// Media is carried in `meta` rather than in the payload of the base, so a
-    /// single turn can hold both a prompt and a picture — `payload` has room
+    /// single turn can hold both a prompt and a picture - `payload` has room
     /// for exactly one value, which is why simply picking `inputs.first()` used
     /// to make the second edge disappear.
     fn merge_inputs(inputs: &[NodeInput]) -> Result<FlowEnvelope> {
@@ -325,12 +325,12 @@ impl LlmNodeAdapter {
     /// nothing was dropped).
     ///
     /// A generation cut by the token budget ends mid-string, so the backend
-    /// hands back a REAL tool call carrying half a JSON object — that is
+    /// hands back a REAL tool call carrying half a JSON object - that is
     /// correct behaviour, not a broken model. The damage starts if we keep it:
     /// the call goes into the conversation, and the next turn replays the whole
     /// history to a server whose template parses `arguments` back into an
     /// object (`supports_object_arguments`). It fails on the unterminated
-    /// string and answers 500 — for every following request, because the
+    /// string and answers 500 - for every following request, because the
     /// poisoned message never leaves the history. One truncated turn kills the
     /// session.
     ///
@@ -359,7 +359,7 @@ impl LlmNodeAdapter {
             format!(
                 "[System] Odpowiedź została ucięta na limicie tokenów w środku wywołania: \
                  {names}. Argumenty są niekompletne, więc wywołanie zostało odrzucone. \
-                 Powtórz je z krótszą treścią — na przykład zapisz plik w częściach."
+                 Powtórz je z krótszą treścią - na przykład zapisz plik w częściach."
             )
         } else {
             format!(
@@ -431,8 +431,8 @@ impl LlmNodeAdapter {
 
         if image.is_some() || audio.is_some() {
             let mut parts = Vec::with_capacity(3);
-            // The prompt for a picture is the turn's text when there is one —
-            // that is the whole point of wiring both edges — and falls back to
+            // The prompt for a picture is the turn's text when there is one -
+            // that is the whole point of wiring both edges - and falls back to
             // an explicit caption in meta.
             let caption = match &envelope.payload {
                 FlowValue::Text(t) if !t.trim().is_empty() => Some(t.clone()),
@@ -471,14 +471,14 @@ impl LlmNodeAdapter {
         // The payload only becomes a user turn when it is not already the last
         // thing said in the turn this run is building. It can be that in two
         // ways. Either the caller seeded the prompt into `context.messages` as
-        // well as into `payload`; or — inside a loop region — the previous
+        // well as into `payload`; or - inside a loop region - the previous
         // iteration wrote the MODEL'S OWN answer into `payload` and nothing
         // between two iterations rewrites it, so re-deriving a user message
         // here would feed the model its own output as if the user had said it.
         //
         // Tool messages are stepped over: they sit between the model's request
         // and its continuation, so the last thing SAID is the assistant message
-        // in front of them. Comparison only when that message is plain Text —
+        // in front of them. Comparison only when that message is plain Text -
         // a multimodal turn has no `text()` and always counts as different, so
         // `payload.Text` is appended as another user message.
         let already_said = Self::live_tail(envelope, prior)
@@ -557,7 +557,7 @@ impl LlmNodeAdapter {
             );
         }
         Ok(LlmRequest {
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
             model,
             messages,
@@ -614,13 +614,13 @@ const LLM_RETRY_BACKOFF_MS: u64 = 250;
 /// Czy ten blad ma sens powtarzac.
 ///
 /// Klasyfikacja jest HEURYSTYKA po tekscie, bo `execute_chat` zwraca `anyhow`, a
-/// nie typowany blad — i lepiej to powiedziec wprost, niz udawac precyzje.
+/// nie typowany blad - i lepiej to powiedziec wprost, niz udawac precyzje.
 /// Kierunek pomylki dobrany swiadomie: przy nieznanym bledzie NIE powtarzamy.
 /// Powtorzenie deterministycznej odmowy (zly model, za dlugi kontekst, brak
 /// uprawnien) to trzy razy ta sama porazka i trzy razy ten sam rachunek.
 fn is_retryable_llm_error(err: &anyhow::Error) -> bool {
     let text = format!("{err:#}").to_lowercase();
-    // Deterministyczne odmowy — powtorka nic nie zmieni.
+    // Deterministyczne odmowy - powtorka nic nie zmieni.
     const PERMANENT: &[&str] = &[
         "context length",
         "context_length",
@@ -736,7 +736,7 @@ impl NodeAdapter for LlmNodeAdapter {
     /// Declaring only `in: Text` made an image impossible to WIRE: the edge
     /// failed R6 before anyone could ask whether the model has vision. The
     /// Flow Builder greys out the ports the selected model does not accept,
-    /// reading `input_modalities` off the catalog entry — so what changes with
+    /// reading `input_modalities` off the catalog entry - so what changes with
     /// the model is the port's availability, not its type.
     fn input_ports(&self) -> Vec<PortSpec> {
         vec![
@@ -746,7 +746,7 @@ impl NodeAdapter for LlmNodeAdapter {
         ]
     }
     fn output_ports(&self) -> Vec<PortSpec> {
-        // Adapter umie wyprodukować obie formy outputu — streaming
+        // Adapter umie wyprodukować obie formy outputu - streaming
         // (przez prepare_llm_request + ctx.llm.stream_chat) i blocking
         // (execute → ctx.llm.execute_chat). Wybór ścieżki zależy od
         // executora (compiled.is_streaming); end-shape validation
@@ -757,7 +757,7 @@ impl NodeAdapter for LlmNodeAdapter {
             PortSpec::new("stream", FlowDataType::Text),
             PortSpec::new("full", FlowDataType::Text),
             // An omni model SPEAKS AND WRITES in one turn, so `audio` is not an
-            // alternative to the text ports — it lights up alongside them. The
+            // alternative to the text ports - it lights up alongside them. The
             // recording rides in `artifacts["audio"]` because an envelope has
             // one payload and that payload is the answer's text; a consumer
             // reads the artifact. `active_output_ports` keeps the port dark on
@@ -826,13 +826,13 @@ impl NodeAdapter for LlmNodeAdapter {
 
         // Uderzenie w sufit tokenow jest LEPKIE: raz ustawione, nie kasujemy go
         // nigdzie. Odpowiedz ucieta w polowie to fakt o calej turze, a nie o
-        // jednym wywolaniu — pozniejsza iteracja, ktora zmiescila sie w limicie,
+        // jednym wywolaniu - pozniejsza iteracja, ktora zmiescila sie w limicie,
         // nie moze go zamaskowac. Dlatego zapisujemy WYLACZNIE `true`.
         let truncated_now = response.finish_reason == FinishReason::Length;
 
         // Output envelope: klon input + nadpisany payload + dopisana
         // assistant message. Provenance trzymamy tylko dla artifacts
-        // bag (envelope.artifacts) — payload jest głównym slotem flow,
+        // bag (envelope.artifacts) - payload jest głównym slotem flow,
         // jego pochodzenie wynika z trace (executor produkuje TraceStep).
         let mut out: FlowEnvelope = envelope.clone();
         if truncated_now {
@@ -905,7 +905,7 @@ impl LlmAdapter for LlmNodeAdapter {
         inputs: &[NodeInput],
         ctx: &ExecutionContext,
     ) -> LlmRequest {
-        // prepare_llm_request jest sync — używany przez streaming branch
+        // prepare_llm_request jest sync - używany przez streaming branch
         // executora po wykonaniu wszystkich pre-LLM nodów. Brakujący input
         // albo brak modelu zwracają minimalny fallback z pustym modelem;
         // executor i tak złapie błąd w stream_chat (LlmDispatcher zwróci
@@ -921,7 +921,7 @@ impl LlmAdapter for LlmNodeAdapter {
         Self::build_llm_request(node, envelope, ctx).unwrap_or_else(|_| {
             let (tools, tool_choice) = Self::pick_tools(envelope);
             LlmRequest {
-                // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+                // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
                 provenance: ctx.provenance(),
                 audio_out: None,
                 model: String::new(),
@@ -949,9 +949,9 @@ impl LlmAdapter for LlmNodeAdapter {
     }
 }
 
-/// §3.11 B — LLM jest jednym z producentów strumienia. Ten impl owija
+/// §3.11 B - LLM jest jednym z producentów strumienia. Ten impl owija
 /// dotychczasową ścieżkę streamingu (`prepare_llm_request` + `ctx.llm.
-/// stream_chat`) bez duplikacji budowania requestu — executor woła
+/// stream_chat`) bez duplikacji budowania requestu - executor woła
 /// `produce_stream` zamiast inline'owego `ctx.llm.stream_chat`, a slot
 /// producenta jest teraz uniwersalny (`AdapterRegistry::stream_producer`).
 #[async_trait]
@@ -1003,7 +1003,7 @@ mod tests {
 
     /// Sekcje systemowe lądują w JEDNEJ wiadomości System na pozycji zerowej.
     /// Ścisłe szablony (Qwen3/Mistral/Gemma) przerywają na drugiej wiadomości
-    /// systemowej, a `agent_context` produkuje ich kilka — rozdzielone
+    /// systemowej, a `agent_context` produkuje ich kilka - rozdzielone
     /// wiadomości wywracały każdą turę na lokalnym modelu.
     #[test]
     fn build_messages_merges_system_prompts_into_one() {
@@ -1031,7 +1031,7 @@ mod tests {
     /// Regresja złapana na żywym modelu: prompt użytkownika żyje wyłącznie
     /// w `payload`, który `execute` nadpisuje odpowiedzią. Bez utrwalenia go
     /// w rozmowie druga iteracja pętli harnessu widziała już tylko
-    /// [system, assistant(tool_calls), tool] — model rozumował nad wynikami
+    /// [system, assistant(tool_calls), tool] - model rozumował nad wynikami
     /// narzędzi, nie wiedząc, o co go poproszono, a ścisłe szablony odmawiały
     /// renderowania („No user query found in messages.").
     #[test]
@@ -1068,7 +1068,7 @@ mod tests {
     /// payload must NOT come back as the next iteration's user turn. A model
     /// that narrates before calling a tool ("Let me check…") would otherwise
     /// read its own words as an instruction from the user, and the corruption
-    /// is silent — the conversation simply grows a User message nobody wrote.
+    /// is silent - the conversation simply grows a User message nobody wrote.
     #[test]
     fn a_model_answer_left_on_the_payload_is_not_a_user_turn() {
         let mut env = FlowEnvelope::empty();
@@ -1101,7 +1101,7 @@ mod tests {
     }
 
     /// The duplicate check is scoped to the turn this run is building. Text
-    /// that only matches REPLAYED history is a genuine prompt — a user who
+    /// that only matches REPLAYED history is a genuine prompt - a user who
     /// pastes an earlier answer back must not have it silently dropped.
     #[test]
     fn a_pasted_answer_from_replayed_history_still_becomes_a_user_turn() {
@@ -1162,7 +1162,7 @@ mod tests {
 
     /// Regresja zmierzona na rig24: wiadomość `assistant` z niedokończonym
     /// JSON-em w `arguments` wywraca llama.cpp błędem 500 („invalid string:
-    /// missing closing quote") przy RENDEROWANIU historii — zanim model cokolwiek
+    /// missing closing quote") przy RENDEROWANIU historii - zanim model cokolwiek
     /// wygeneruje. Zapisana raz, zatruwa sesję na stałe, bo wraca w każdym
     /// kolejnym żądaniu.
     #[test]
@@ -1238,7 +1238,7 @@ mod tests {
         );
     }
 
-    /// Poprawne wywołania przechodzą nietknięte i bez noty — inaczej każda tura
+    /// Poprawne wywołania przechodzą nietknięte i bez noty - inaczej każda tura
     /// dokładałaby modelowi szum.
     #[test]
     fn valid_tool_calls_pass_through_untouched() {
@@ -1253,7 +1253,7 @@ mod tests {
     }
 
     /// Brak jakiejkolwiek sekcji systemowej nie może wyprodukować pustej
-    /// wiadomości System — część backendów odrzuca pustą treść.
+    /// wiadomości System - część backendów odrzuca pustą treść.
     #[test]
     fn build_messages_emits_no_system_when_there_is_nothing_to_say() {
         let mut env = FlowEnvelope::empty();
@@ -1314,7 +1314,7 @@ mod tests {
         assert_eq!(LlmNodeAdapter::pick_model(&n, &env).unwrap(), "projekt-llm");
     }
 
-    /// Same node, caller without a model (the addon's `ask`) — the alias.
+    /// Same node, caller without a model (the addon's `ask`) - the alias.
     #[test]
     fn pick_model_falls_back_when_the_configured_meta_key_is_absent() {
         let mut env = FlowEnvelope::empty();
@@ -1449,7 +1449,7 @@ mod tests {
     }
 
     /// Poziom rozumowania i temperatura docieraja z `envelope.meta` (tam wpisuje je
-    /// `agent_context` z definicji agenta), a `node.config` je przesłania — ta sama
+    /// `agent_context` z definicji agenta), a `node.config` je przesłania - ta sama
     /// kolejnosc co przy modelu.
     #[test]
     fn reasoning_effort_comes_from_config_then_meta() {
@@ -1476,7 +1476,7 @@ mod tests {
         assert_eq!(overridden.as_deref(), Some("low"), "config przesłania meta");
     }
 
-    /// Wyczyszczone pole w formularzu zapisuje pusty napis — nie moze wyjsc na wire
+    /// Wyczyszczone pole w formularzu zapisuje pusty napis - nie moze wyjsc na wire
     /// jako poziom rozumowania, bo backend odrzucilby ""; ma zniknac jak brak.
     #[test]
     fn blank_reasoning_effort_is_treated_as_unset() {
@@ -1515,7 +1515,7 @@ mod tests {
         ] {
             assert!(
                 !super::is_retryable_llm_error(&anyhow!("{msg}")),
-                "'{msg}' jest deterministyczny — powtorka nic nie da"
+                "'{msg}' jest deterministyczny - powtorka nic nie da"
             );
         }
     }

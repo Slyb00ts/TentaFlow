@@ -1,12 +1,12 @@
 // =============================================================================
 // File: tf-date-field.js
-// Description: <tf-date-field> — a day field that shows and accepts the day in
+// Description: <tf-date-field> - a day field that shows and accepts the day in
 //   the UI language's own format (30.09.2026), opens a calendar popup
 //   (<tf-datepicker>) and exposes the day as ISO `YYYY-MM-DD` through `value`.
 //   Typing, pasting and the keyboard work without the popup: ArrowDown or
 //   Alt+ArrowDown opens it, Escape closes it. `change`/`input` events carry the
 //   ISO day in `detail.value` and fire whenever the day itself changes (a
-//   complete valid date, a pick, a clear) — never for half-typed text.
+//   complete valid date, a pick, a clear) - never for half-typed text.
 // Example:
 //   <tf-date-field label="Od kiedy" value="2026-09-30" min="2026-01-01" required></tf-date-field>
 // Attributes: value, label, hint, error, min, max, required, disabled, aria-label

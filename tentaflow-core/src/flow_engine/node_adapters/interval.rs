@@ -1,7 +1,7 @@
-// ===== File: flow_engine/node_adapters/interval.rs — IntervalNodeAdapter
+// ===== File: flow_engine/node_adapters/interval.rs - IntervalNodeAdapter
 // (node_type "interval", category transform, 1-in/1-out). A time gate: it sleeps
 // for the configured number of seconds, then passes the envelope through
-// unchanged. The sleep is interruptible — it races the run's cancel token and the
+// unchanged. The sleep is interruptible - it races the run's cancel token and the
 // effective deadline (the human-wait-extended deadline, §3.13), so a cancelled or
 // expired run returns immediately instead of parking. Built to pace a polling
 // watch region ("subagent_status → interval → loop_back") so a flow checks child
@@ -74,7 +74,7 @@ impl NodeAdapter for IntervalNodeAdapter {
         let envelope = &input.envelope;
 
         let mut wait = Self::duration(node);
-        // Never sleep past the effective deadline — a region polling on this gate
+        // Never sleep past the effective deadline - a region polling on this gate
         // must wake to let the executor's deadline check fire.
         if let Some(deadline) = ctx.effective_deadline() {
             let remaining = deadline.saturating_duration_since(Instant::now());

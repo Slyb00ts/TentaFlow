@@ -1,19 +1,13 @@
 // =============================================================================
 // File: tf-stage.js
-// Description: <tf-stage stage="qualify"> — pipeline stage indicator with
+// Description: <tf-stage stage="qualify"> - pipeline stage indicator with
 //              colored left border and label. Light DOM.
 // Example: <tf-stage stage="won"></tf-stage>
 // =============================================================================
 
-const STAGE_LABELS = {
-  lead: 'Lead',
-  qualify: 'Qualify',
-  offer: 'Offer',
-  commit: 'Commit',
-  execute: 'Execute',
-  won: 'Won',
-  lost: 'Lost',
-};
+import { I18n } from '/js/i18n.js';
+
+const STAGES = new Set(['lead', 'qualify', 'offer', 'commit', 'execute', 'won', 'lost']);
 
 class TfStage extends HTMLElement {
   static get observedAttributes() {
@@ -45,7 +39,7 @@ class TfStage extends HTMLElement {
   _update() {
     const stage = (this.getAttribute('stage') || 'lead').toLowerCase();
     this._el.className = `tf-stage ${stage}`;
-    this._el.textContent = STAGE_LABELS[stage] || stage;
+    this._el.textContent = STAGES.has(stage) ? I18n.t(`components.stage_${stage}`) : stage;
   }
 }
 

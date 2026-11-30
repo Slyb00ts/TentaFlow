@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/tts.rs
-// Opis: TtsNodeAdapter — JEDEN node TTS obsługujący oba tryby:
+// Opis: TtsNodeAdapter - JEDEN node TTS obsługujący oba tryby:
 //   * blocking (NodeAdapter): cały tekst → audio za jednym razem.
 //   * streaming (StreamingNodeAdapter): konsumuje stream LLM, buforuje tokeny w
-//     całe zdania, czyści (ctx.tts_cleaning) i syntetyzuje audio per zdanie —
+//     całe zdania, czyści (ctx.tts_cleaning) i syntetyzuje audio per zdanie -
 //     pierwsze audio dociera po pierwszym zdaniu (niska latencja). W tym czasie
 //     już zbiera kolejne zdanie. `forward_text=true` przepuszcza też oryginalny
 //     tekst (do bąbla) obok audio. Oba tryby robią cleaning, więc osobny node
@@ -64,7 +64,7 @@ impl TtsNodeAdapter {
             return Ok(m.to_string());
         }
         Err(anyhow!(
-            "tts adapter: no model — node config 'model' nor envelope.meta['tts_model']"
+            "tts adapter: no model - node config 'model' nor envelope.meta['tts_model']"
         ))
     }
 
@@ -176,7 +176,7 @@ impl NodeAdapter for TtsNodeAdapter {
             user_id: ctx.user_id.clone(),
             user_role: ctx.user_role.clone(),
             cancel_token: ctx.cancel_token.clone(),
-            // §2.5 — the run's stamp, from `ctx`, never from `envelope.meta`.
+            // §2.5 - the run's stamp, from `ctx`, never from `envelope.meta`.
             provenance: ctx.provenance(),
         };
 
@@ -250,7 +250,7 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
         let speed = Self::pick_optional_f32(node, &seed_envelope, "speed");
         let user_id = ctx.user_id.clone();
         let user_role = ctx.user_role.clone();
-        // §2.5 — captured once for the whole stream: the node's own stamp.
+        // §2.5 - captured once for the whole stream: the node's own stamp.
         let provenance = ctx.provenance();
         let cancel = ctx.cancel_token.clone();
         let tts = ctx.tts.clone();
@@ -474,7 +474,7 @@ impl StreamingNodeAdapter for TtsNodeAdapter {
     }
 }
 
-/// Helper — clean + synthesize + zwróć AudioStreamChunk z bytes.
+/// Helper - clean + synthesize + zwróć AudioStreamChunk z bytes.
 #[allow(clippy::too_many_arguments)]
 async fn synthesize_chunk(
     text: &str,
@@ -485,7 +485,7 @@ async fn synthesize_chunk(
     speed: Option<f32>,
     user_id: Option<String>,
     user_role: Option<String>,
-    // §2.5 — the streaming node's own stamp, cloned per chunk.
+    // §2.5 - the streaming node's own stamp, cloned per chunk.
     provenance: crate::flow_engine::dispatcher::CallProvenance,
     cancel: tokio_util::sync::CancellationToken,
     tts: &Arc<dyn crate::flow_engine::dispatchers::TtsDispatcher>,
@@ -743,7 +743,7 @@ mod tests {
         assert!(audio >= 1, "spodziewano się audio");
     }
 
-    /// Dispatcher that fails loudly — pass-through must never reach it.
+    /// Dispatcher that fails loudly - pass-through must never reach it.
     struct PanicTts;
     #[async_trait]
     impl TtsDispatcher for PanicTts {
@@ -766,7 +766,7 @@ mod tests {
         let mut ctx = stub_ctx();
         ctx.tts = Arc::new(PanicTts);
 
-        // No `model` in node config nor meta — pass-through must not need one.
+        // No `model` in node config nor meta - pass-through must not need one.
         let out = TtsNodeAdapter::new()
             .execute(&node(json!({})), &[input(env)], &ctx)
             .await
@@ -811,7 +811,7 @@ mod tests {
             .collect();
         let upstream = futures::stream::iter(chunks).boxed();
 
-        // No `model` anywhere and a forward_text config — pass-through ignores both.
+        // No `model` anywhere and a forward_text config - pass-through ignores both.
         let mut out = TtsNodeAdapter::new()
             .process_stream(
                 &node(json!({"forward_text": true})),

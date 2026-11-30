@@ -1,11 +1,11 @@
-// ===== File: ml_studio/coco_annotate.rs — COCO annotation editor I/O =====
+// ===== File: ml_studio/coco_annotate.rs - COCO annotation editor I/O =====
 //
 // Czyta/zapisuje adnotacje COCO datasetu recognition (katalog coco_path z
 // podkatalogami split + `_annotations.coco.json`) na potrzeby edytora anotacji
 // w ML Studio: lista obrazów do galerii, pojedynczy obraz przeskalowany do
 // wyświetlenia + jego bboxy, zapis edytowanych bboxów z powrotem do COCO.
 //
-// `image_id` jest SYNTETYCZNY: "split|coco_image_id" — jednoznacznie wskazuje
+// `image_id` jest SYNTETYCZNY: "split|coco_image_id" - jednoznacznie wskazuje
 // split (plik json) i obraz w nim (COCO image id jest unikalne tylko w splicie).
 
 use std::path::{Path, PathBuf};
@@ -126,7 +126,7 @@ pub fn get_image(dir: &Path, image_id: &str) -> anyhow::Result<(String, String, 
         image::GenericImageView::dimensions(&dyn_img).0,
         image::GenericImageView::dimensions(&dyn_img).1,
     );
-    // Downscale do MAX_DISPLAY_DIM (zachowując proporcje) — tylko gdy za duży.
+    // Downscale do MAX_DISPLAY_DIM (zachowując proporcje) - tylko gdy za duży.
     let scaled = if ow.max(oh) > MAX_DISPLAY_DIM {
         dyn_img.resize(
             MAX_DISPLAY_DIM,

@@ -1,10 +1,10 @@
 // =============================================================================
 // File: sdk-runtime/form-datetime-renderer.js
 // Description: Renderers for datetime pickers:
-//   - DatePicker      (0x0314) — uses <tf-datepicker> with value/min/max attrs
-//   - DateRangePicker (0x0315) — two <tf-datepicker> with range constraints
-//   - TimePicker      (0x0316) — <input type="time"> (no tf-timepicker exists)
-//   - DateTimePicker  (0x0317) — <input type="datetime-local"> (no tf-* exists)
+//   - DatePicker      (0x0314) - uses <tf-datepicker> with value/min/max attrs
+//   - DateRangePicker (0x0315) - two <tf-datepicker> with range constraints
+//   - TimePicker      (0x0316) - <input type="time"> (no tf-timepicker exists)
+//   - DateTimePicker  (0x0317) - <input type="datetime-local"> (no tf-* exists)
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/form/datetime.rs.
 // =============================================================================
 
@@ -250,7 +250,7 @@ function daysBetween(fromIso, toIso) {
 }
 
 // =============================================================================
-// DatePicker (0x0314) — uses <tf-datepicker>
+// DatePicker (0x0314) - uses <tf-datepicker>
 // =============================================================================
 
 export const DATE_PICKER_TAG = 0x0314;
@@ -360,7 +360,7 @@ function renderDatePicker(component, ctx) {
   }
 
   // Forward tf-datepicker change event. The raw component event (detail
-  // { value, date }) bubbles, so it is stopped here — the dispatcher on the
+  // { value, date }) bubbles, so it is stopped here - the dispatcher on the
   // wrapper must only ever see the SDK-shaped re-emit.
   const onChange = (e) => {
     e.stopImmediatePropagation();
@@ -385,7 +385,7 @@ function renderDatePicker(component, ctx) {
 }
 
 // =============================================================================
-// DateRangePicker (0x0315) — two <tf-datepicker> elements
+// DateRangePicker (0x0315) - two <tf-datepicker> elements
 // =============================================================================
 
 export const DATE_RANGE_PICKER_TAG = 0x0315;
@@ -596,7 +596,7 @@ function renderDateRangePicker(component, ctx) {
 }
 
 // =============================================================================
-// TimePicker (0x0316) — <input type="time"> (no tf-timepicker exists)
+// TimePicker (0x0316) - <input type="time"> (no tf-timepicker exists)
 // =============================================================================
 
 export const TIME_PICKER_TAG = 0x0316;

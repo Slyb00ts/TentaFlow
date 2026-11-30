@@ -1,11 +1,11 @@
-// ===== File: tokenizer.rs — Tokenizer wrapper over HF `tokenizers` with a stable FORGE-facing API =====
+// ===== File: tokenizer.rs - Tokenizer wrapper over HF `tokenizers` with a stable FORGE-facing API =====
 
 use std::path::Path;
 
 use forge_types::{ForgeError, Result};
 
 /// Thin wrapper over `tokenizers::Tokenizer` that carries the special-token
-/// ids the engine layer needs (bos/eos/pad) — tokenizer.json alone does not
+/// ids the engine layer needs (bos/eos/pad) - tokenizer.json alone does not
 /// declare them, so they are set separately from tokenizer_config / GGUF
 /// metadata.
 pub struct Tokenizer {
@@ -101,7 +101,7 @@ impl Tokenizer {
         self.inner.get_vocab_size(true)
     }
 
-    /// Raw vocabulary piece for a token id (undecoded — byte-level pieces keep
+    /// Raw vocabulary piece for a token id (undecoded - byte-level pieces keep
     /// their `Ġ`/`Ċ` alphabet, SPM pieces keep `▁`). Useful for logit-bias
     /// mapping and debugging.
     pub fn token_to_piece(&self, id: u32) -> Option<String> {
@@ -132,7 +132,7 @@ impl Tokenizer {
 
     /// Per-token raw output bytes for the whole vocabulary, indexed by token
     /// id. `None` marks special/added tokens (chat markers, EOS, control) that
-    /// contribute no grammar bytes — constrained decoding masks those out.
+    /// contribute no grammar bytes - constrained decoding masks those out.
     /// Used to drive the byte-level grammar engine (SPEC §8.1.2).
     pub fn token_byte_table(&self) -> Vec<Option<Vec<u8>>> {
         let mode = crate::rawbytes::detect_raw_byte_mode(self);

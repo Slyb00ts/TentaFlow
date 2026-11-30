@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/windows/pdh_sys.rs — Safe wrappers over Windows PDH FFI used
+// File: collectors/windows/pdh_sys.rs - Safe wrappers over Windows PDH FFI used
 // by the Windows PDH-backed collectors. Hides `unsafe` and UTF-16 marshalling
 // behind small typed helpers.
 // =============================================================================
@@ -113,7 +113,7 @@ pub struct PdhCounter(PDH_HCOUNTER);
 impl PdhCounter {
     /// Read the current formatted value as a double. Returns `None` when the
     /// PDH layer cannot format (e.g. divide-by-zero, calc-negative-denominator,
-    /// invalid data on first sample) — collectors should treat as a missing
+    /// invalid data on first sample) - collectors should treat as a missing
     /// reading and continue.
     pub fn value_double(&self) -> Option<f64> {
         let mut value: PDH_FMT_COUNTERVALUE = unsafe { std::mem::zeroed() };
@@ -147,7 +147,7 @@ impl PdhCounter {
     }
 
     /// Every instance of a wildcard counter as `(instance name, value)`, read as
-    /// i64 — byte counters such as `GPU Process Memory\Dedicated Usage`.
+    /// i64 - byte counters such as `GPU Process Memory\Dedicated Usage`.
     pub fn instances_large(&self) -> Vec<(String, i64)> {
         self.instances(PDH_FMT_LARGE, |v| {
             // SAFETY: PDH_FMT_LARGE fills the largeValue arm.

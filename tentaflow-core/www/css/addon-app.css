@@ -1,6 +1,6 @@
 /* =============================================================================
    File: addon-app.css
-   Opis: Style dla addon UI v2 — drzewo UiComponent renderowane przez
+   Opis: Style dla addon UI v2 - drzewo UiComponent renderowane przez
    modules/addon-app.js. tf-* komponenty maja wlasne style (shared-styles.js);
    tu definiujemy layout + semantyczne elementy (text/card/list/divider/code/
    progress/image) ktore nie sa primitive w sensie rule 8.
@@ -8,7 +8,7 @@
 
 .addon-app-shell {
   /* Mockup m01 (designs/tentavision-v1/m01-dashboard.html) wymaga full-bleed
-     layoutu — addon sam zarzadza wewnetrzna struktura (toolbar, nav_tabs, grid).
+     layoutu - addon sam zarzadza wewnetrzna struktura (toolbar, nav_tabs, grid).
      Stara wartosc max-width: 960px zwezala caly content do waskiej kolumny. */
   width: 100%;
   padding: 24px 28px 26px;
@@ -22,7 +22,7 @@
   container-name: addon;
 }
 
-/* Streaming text caret — the Text renderer toggles this class while a
+/* Streaming text caret - the Text renderer toggles this class while a
    `Text.streaming` bind is truthy and removes it when the stream completes.
    Generic (no per-addon scope); the caret sits inline after the text. */
 .sdk-text--streaming::after {
@@ -87,7 +87,7 @@
 }
 
 /* ---- Text ----
-   Addon-controlled style values are dropped — only whitelisted variants
+   Addon-controlled style values are dropped - only whitelisted variants
    below are accepted, mapped from c.style ∈ {muted, bold, italic, error,
    success, warning}. Bare strings ignored to prevent CSS exfiltration. */
 .addon-text {
@@ -288,7 +288,7 @@
 }
 
 /* =============================================================================
-   Chunk 4.4 — walidacja pol formularza (async Custom + built-in)
+   Chunk 4.4 - walidacja pol formularza (async Custom + built-in)
    ============================================================================= */
 
 .sdk-field-error {
@@ -319,12 +319,12 @@
 }
 
 /* =============================================================================
-   Chunk 4.4 — focus rings (a11y)
-   :focus-visible — ring tylko przy keyboard, nie przy mouse click
+   Chunk 4.4 - focus rings (a11y)
+   :focus-visible - ring tylko przy keyboard, nie przy mouse click
    ============================================================================= */
 
 /* tf-* components own their own focus appearance (border + glow). The shell
-   must not stack a second ring on their internal controls — that produced the
+   must not stack a second ring on their internal controls - that produced the
    "double border" on addon inputs that raw demo inputs never show. So this
    a11y ring applies only to focusables that are NOT inside a tf-* component. */
 :where(.addon-app-shell button,
@@ -349,7 +349,7 @@
 
 
 /* =============================================================================
-   tf-heatmap — m01 activity heatmap (row labels + col headers + legend + 5-level
+   tf-heatmap - m01 activity heatmap (row labels + col headers + legend + 5-level
    color scale). Pixel-perfect z mockup #39: niska wartosc = przezroczysta
    komorka pokazujaca tlo siatki, wysoka = czerwien.
    ============================================================================= */

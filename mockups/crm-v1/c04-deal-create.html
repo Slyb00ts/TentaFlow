@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>CRM — Deal create AI (C4)</title>
+<title>CRM - Deal create AI (C4)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -54,16 +54,16 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>CRM — Nowy deal (AI-assisted) (C4)</h1>
+  <h1>CRM - Nowy deal (AI-assisted) (C4)</h1>
   <p class="lead">
-    „Załóż deal dla mBank, 50k, koniec kwartału, decydent Magda Wiśniewska, ryzyko: konkurencja Comarch” — to wszystko co handlowiec wpisuje.
+    „Załóż deal dla mBank, 50k, koniec kwartału, decydent Magda Wiśniewska, ryzyko: konkurencja Comarch” - to wszystko co handlowiec wpisuje.
     AI rozparsowuje → znajduje firmę i osobę w Contacts → proponuje deal w confirm dialogu z diffem.
     Klik <strong>Zapisz</strong> → istnieje, audit log zapisany. Pełny formularz jest alternatywą („Klasycznie”), nie pierwszą opcją.
   </p>
 </div>
 
 <section class="screen">
-  <div class="screen-header"><span class="num">C4</span><h2>Tworzenie deala — natural language → confirm</h2><div class="desc">Modal nad CRM-em. Dwa tryby: szybki (AI) / klasyczny (formularz).</div></div>
+  <div class="screen-header"><span class="num">C4</span><h2>Tworzenie deala - natural language → confirm</h2><div class="desc">Modal nad CRM-em. Dwa tryby: szybki (AI) / klasyczny (formularz).</div></div>
 
 <div class="screen-frame">
   <div class="tf-shell">
@@ -155,7 +155,7 @@
 
             <!-- DIFF -->
             <div class="diff-card" style="background:var(--bg);border-left:3px solid var(--accent-1);">
-              <h4><svg class="icon"><use href="#i-shield"/></svg>Confirm — utworzenie deala</h4>
+              <h4><svg class="icon"><use href="#i-shield"/></svg>Confirm - utworzenie deala</h4>
               <div class="text-xs text-3" style="margin-bottom:10px;">Tool: <code>crm.create_deal</code> · risk: mutating · grants: <code>crm.deal.write</code> + <code>contacts.read_basic</code></div>
 
               <div class="diff-row"><span class="k">Nazwa</span><span class="v">mBank · CBA migracja</span></div>
@@ -174,7 +174,7 @@
             <div style="padding:12px;background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.25);border-radius:var(--radius);margin-top:14px;display:flex;align-items:flex-start;gap:10px;font-size:12px;">
               <svg class="icon" style="color:var(--warning);flex-shrink:0;margin-top:2px;"><use href="#i-warning"/></svg>
               <div>
-                <div class="fw-700" style="margin-bottom:3px;">Nie znalazłem terminu „koniec maja” dokładnie — przyjąłem ostatni dzień roboczy (29.05).</div>
+                <div class="fw-700" style="margin-bottom:3px;">Nie znalazłem terminu „koniec maja” dokładnie - przyjąłem ostatni dzień roboczy (29.05).</div>
                 <div class="text-2">Jeśli inny, kliknij wartość żeby zmienić przed zapisem. Nie zmieniam wartości <em>wartości</em>, <em>commit</em> ani <em>owner</em> bez Twojej akceptacji.</div>
               </div>
             </div>
@@ -183,7 +183,7 @@
               <svg class="icon" style="color:var(--accent-2);flex-shrink:0;margin-top:2px;"><use href="#i-info"/></svg>
               <div>
                 <div class="fw-700" style="margin-bottom:3px;">Po zapisie zaproponuję 2 dodatkowe akcje (osobny confirm dla każdej):</div>
-                <div class="text-2">1. utworzyć task „Zadzwoń do Magdy 26.05 — finalizacja terminu”. 2. zapiąć ostatni mail z Magdy do nowego deala.</div>
+                <div class="text-2">1. utworzyć task „Zadzwoń do Magdy 26.05 - finalizacja terminu”. 2. zapiąć ostatni mail z Magdy do nowego deala.</div>
               </div>
             </div>
           </div>

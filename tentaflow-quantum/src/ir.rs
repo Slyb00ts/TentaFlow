@@ -1,4 +1,4 @@
-// ===== File: ir.rs — circuit intermediate representation and canonical OpenQASM 3 emission =====
+// ===== File: ir.rs - circuit intermediate representation and canonical OpenQASM 3 emission =====
 
 use serde::{Deserialize, Serialize};
 

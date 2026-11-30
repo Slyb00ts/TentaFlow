@@ -1,4 +1,4 @@
-// ===== File: flow_engine/node_adapters/map_block.rs — MapNodeAdapter
+// ===== File: flow_engine/node_adapters/map_block.rs - MapNodeAdapter
 // (node_type "map", category logic). Dynamic parallelism ("50 tasks at once"):
 // evaluates `items` to an array, runs the body flow once per element via the
 // shared SubflowRunner with a concurrency cap (JoinSet + semaphore), and
@@ -39,7 +39,7 @@ const NODE_TYPE: &str = "map";
 /// Default concurrency when config omits it.
 const DEFAULT_CONCURRENCY: usize = 4;
 
-/// Hard cap on concurrency regardless of config — bounds resource use when a
+/// Hard cap on concurrency regardless of config - bounds resource use when a
 /// model-author sets an unreasonable value.
 const MAX_CONCURRENCY: usize = 16;
 
@@ -87,7 +87,7 @@ impl MapNodeAdapter {
     /// agent_context from the agent's subagent budget) overrides node config,
     /// which overrides the default; always clamped to `MAX_CONCURRENCY`.
     /// The agent budget wins because it is the operator's cap on how much one
-    /// agent may run at once — a flow author's number must not raise it.
+    /// agent may run at once - a flow author's number must not raise it.
     fn concurrency(node: &FlowNode, envelope: &FlowEnvelope) -> usize {
         let from_meta = envelope
             .meta
@@ -114,7 +114,7 @@ impl MapNodeAdapter {
         }
     }
 
-    /// Evaluates `items` to a JSON array. A non-array result is a node error —
+    /// Evaluates `items` to a JSON array. A non-array result is a node error -
     /// `map` over a scalar is a misconfiguration the author should see, not a
     /// silent single-element run.
     fn resolve_items(expr: &str, envelope: &FlowEnvelope) -> Result<Vec<Value>> {
@@ -141,7 +141,7 @@ impl MapNodeAdapter {
     /// A fan-out that first searches N queries in parallel arrives at the next
     /// stage holding N result LISTS, and what it wants to distribute is the
     /// flat list of individual results. CEL has no flatten macro, so without
-    /// this the flow would have to nest a second map inside the first — which
+    /// this the flow would have to nest a second map inside the first - which
     /// multiplies the concurrency caps instead of applying one. Opt-in per node
     /// (`flatten_items`), one level only: deeper nesting is a modelling
     /// mistake, not something to silently collapse.
@@ -176,7 +176,7 @@ struct ElementOutcome {
     /// variable two elements both write resolves deterministically (error by
     /// default) rather than by whichever task finished first.
     variables: BTreeMap<String, FlowValue>,
-    /// `Some` only under fail_fast when the element failed — propagated as the
+    /// `Some` only under fail_fast when the element failed - propagated as the
     /// node error after the JoinSet drains.
     error: Option<String>,
 }
@@ -258,7 +258,7 @@ impl NodeAdapter for MapNodeAdapter {
         }
         if ctx.subflow_visited.iter().any(|v| v == &body_flow_id) {
             return Err(anyhow!(
-                "map: cycle detected — body flow '{body_flow_id}' already on the call path"
+                "map: cycle detected - body flow '{body_flow_id}' already on the call path"
             ));
         }
 
@@ -285,7 +285,7 @@ impl NodeAdapter for MapNodeAdapter {
         let mut join_set: JoinSet<ElementOutcome> = JoinSet::new();
 
         for (index, item) in items.into_iter().enumerate() {
-            // Honour cancel / deadline before scheduling more elements — an
+            // Honour cancel / deadline before scheduling more elements - an
             // already-cancelled map must not keep spawning bodies. Uses
             // `effective_deadline` so a body that parked in `waiting_user`
             // (ask_user / permission grant) and extended the shared deadline Arc
@@ -334,7 +334,7 @@ impl NodeAdapter for MapNodeAdapter {
         let mut fail_fast_error: Option<String> = None;
 
         while let Some(joined) = join_set.join_next().await {
-            // Cancel / deadline aborts the rest in flight (effective deadline —
+            // Cancel / deadline aborts the rest in flight (effective deadline -
             // see the pre-spawn gate above).
             if ctx.cancel_token.is_cancelled()
                 || ctx
@@ -502,7 +502,7 @@ mod tests {
     }
 
     /// Body adapter that writes a single output variable `winner` set to the
-    /// element value as text — every element writes the SAME key with a
+    /// element value as text - every element writes the SAME key with a
     /// DIFFERENT value, so the map-level variable merge must apply the conflict
     /// policy (error by default, deterministic under last_wins).
     struct VarWriterBodyAdapter;
@@ -886,7 +886,7 @@ mod tests {
         let (_registry, slot) = var_registry_and_runner(pool.clone());
 
         // last_wins is keyed to ELEMENT order (not completion order), so the last
-        // element's value wins regardless of task scheduling — deterministic.
+        // element's value wins regardless of task scheduling - deterministic.
         let mut env = FlowEnvelope::empty();
         env.payload = FlowValue::Json(json!([10, 20, 30]));
         let out = MapNodeAdapter::new(slot)

@@ -3,7 +3,7 @@
 // Opis: Globalny tokio broadcast channel dla MeetingLiveEvent. Router po
 //       sukcesie `persist_meeting_event` publikuje event; ws_binary
 //       per-connection subskrybuje i pushuje jako unsolicited frame do
-//       klienta — dashboard GUI aktualizuje widok live meetingu bez
+//       klienta - dashboard GUI aktualizuje widok live meetingu bez
 //       pollowania. Filtr ownership (owner_user_id sesji) jest stosowany
 //       po stronie writer task zanim frame trafi na socket.
 // =============================================================================
@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use tentaflow_protocol::MeetingLiveEvent;
 use tokio::sync::broadcast;
 
-/// Pojemnosc bufora — gdy subscriber sie laguje, najstarsze eventy sa
+/// Pojemnosc bufora - gdy subscriber sie laguje, najstarsze eventy sa
 /// droppowane. 256 bo meeting sypie szybkimi eventami (transcript entry co
 /// ~sekunde per speaker + summary co 10-15s).
 const CHANNEL_CAPACITY: usize = 256;
@@ -26,13 +26,13 @@ fn channel() -> &'static broadcast::Sender<MeetingLiveEvent> {
     })
 }
 
-/// Publikuje event — kazdy aktywny subscriber go dostanie. No-op gdy brak
+/// Publikuje event - kazdy aktywny subscriber go dostanie. No-op gdy brak
 /// subscriberow (send zwraca Err, ignorujemy).
 pub fn publish(event: MeetingLiveEvent) {
     let _ = channel().send(event);
 }
 
-/// Tworzy nowy receiver — kazde WS connection wola raz. Writer task filtruje
+/// Tworzy nowy receiver - kazde WS connection wola raz. Writer task filtruje
 /// eventy po ownership przed wyslaniem do klienta.
 pub fn subscribe() -> broadcast::Receiver<MeetingLiveEvent> {
     channel().subscribe()
@@ -55,7 +55,7 @@ mod tests {
         }
     }
 
-    /// Filtruje eventy po unikalnym kluczu per-test — testy dziela globalny
+    /// Filtruje eventy po unikalnym kluczu per-test - testy dziela globalny
     /// SENDER (OnceLock), wiec w paralelnym runie `cargo test` subscriber
     /// dostaje eventy z innych testow. Lapiemy tylko wlasne po meeting_key.
     async fn recv_with_key(
@@ -73,7 +73,7 @@ mod tests {
 
     #[tokio::test]
     async fn publish_without_subscribers_is_noop() {
-        // Bez subscribera send zwraca Err w broadcast channel — my ignorujemy.
+        // Bez subscribera send zwraca Err w broadcast channel - my ignorujemy.
         // Test sprawdza ze publish nie panikuje i nie blokuje.
         publish(sample_event("noop-nobody-listens"));
     }

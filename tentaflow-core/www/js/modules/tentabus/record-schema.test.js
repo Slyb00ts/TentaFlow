@@ -1,6 +1,6 @@
 // =============================================================================
 // File: modules/tentabus/record-schema.test.js
-// Description: F4 B6 — the schema a record of a binary topic was encoded under
+// Description: F4 B6 - the schema a record of a binary topic was encoded under
 // (`schemaRefId`): the block under a record (the id, "Pokaż wzór", the note for
 // a withheld record), the schema text on demand with its title (a sub-schema of
 // the reader's rule or the pattern itself), a schema the server no longer
@@ -58,7 +58,7 @@ test('"Pokaż wzór" asks for the id of the block, titles a sub-schema and the p
   button().click();
   await settle();
   assert.deepEqual(asked, [4242]);
-  assert.equal(norm(root.querySelector('.tb-record-schema-title').textContent), 'Pod-schemat wzoru zamowienie (Avro, wersja 3) — tylko pola, które zasada pokazuje');
+  assert.equal(norm(root.querySelector('.tb-record-schema-title').textContent), 'Pod-schemat wzoru zamowienie (Avro, wersja 3) - tylko pola, które zasada pokazuje');
   assert.equal(root.querySelector('[data-role="record-schema-text"]').textContent, SUB.schemaText);
   assert.equal(button().textContent, 'Ukryj wzór');
   button().click();

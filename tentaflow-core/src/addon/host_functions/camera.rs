@@ -1,4 +1,4 @@
-// ============ File: camera.rs — Camera ingest host functions (M1.W6 F1a TentaVision) ============
+// ============ File: camera.rs - Camera ingest host functions (M1.W6 F1a TentaVision) ============
 //
 // Implements the 10 host functions that bridge addon-side WASM calls to the
 // `services::camera_ingest::CameraIngestSupervisor`. Each call:
@@ -9,7 +9,7 @@
 //   5. records an audit-log entry on every exit path (ok / denied / error),
 //   6. enforces output payload max before write_output_with_retry_semantics.
 //
-// F1a scope is `vendor='fake_file'` only — RTSP / ONVIF discovery, credential
+// F1a scope is `vendor='fake_file'` only - RTSP / ONVIF discovery, credential
 // rotation, and SnapshotRef indirection arrive in later milestones.
 //
 // Supervisor lifetime: a process-wide singleton initialized lazily on first
@@ -88,7 +88,7 @@ const ADDABLE_VENDORS: &[&str] = &[
 ];
 
 /// Vendors `camera_test_connection_v1` knows how to probe. ONVIF is included
-/// — we probe its device-service HTTP endpoint as a reachability check.
+/// - we probe its device-service HTTP endpoint as a reachability check.
 const TESTABLE_VENDORS: &[&str] = &[
     "fake_file",
     "rtsp",
@@ -187,7 +187,7 @@ static SUPERVISOR: OnceCell<Arc<CameraIngestSupervisor>> = OnceCell::const_new()
 
 /// Boot-time wrapper around the supervisor lazy-init. Triggers
 /// `hydrate_supervisor_from_db` so RTSP sessions for active cameras come up
-/// before any addon UI is opened — pipeline must run for analysis Flow even
+/// before any addon UI is opened - pipeline must run for analysis Flow even
 /// if no user is currently watching the dashboard.
 pub async fn ensure_supervisor_started() -> Result<(), anyhow::Error> {
     get_or_init_supervisor()
@@ -214,8 +214,8 @@ async fn get_or_init_supervisor() -> Result<Arc<CameraIngestSupervisor>, AbiErro
         .cloned()
 }
 
-/// Registers a `fake_file` camera — a looped local video decoded through the
-/// real GStreamer ingest session — into the running supervisor and starts
+/// Registers a `fake_file` camera - a looped local video decoded through the
+/// real GStreamer ingest session - into the running supervisor and starts
 /// always-on CV analysis for it. This is exactly the per-camera session-add +
 /// analysis-start the DB-hydrate boot path (`hydrate_supervisor_from_db`)
 /// performs, exposed so a runtime caller can add a camera to a live process
@@ -236,7 +236,7 @@ pub async fn add_fake_file_camera(
     sup.add_camera(cfg)
         .await
         .map_err(|e| anyhow::anyhow!("add_camera({camera_id}) failed: {e}"))?;
-    // Always-on analysis for this camera, independent of any dashboard viewer —
+    // Always-on analysis for this camera, independent of any dashboard viewer -
     // mirrors the hydrate path. Idempotent.
     #[cfg(feature = "inference-vision-gpu")]
     crate::services::camera_ingest::vision_analysis::ensure_analysis(camera_id);
@@ -259,7 +259,7 @@ pub async fn remove_camera_global(camera_id: &str) -> Result<(), anyhow::Error> 
 }
 
 /// Re-spawns one session per active camera in `cameras` table on supervisor
-/// init. Errors are logged at warn — a single bad camera must not block
+/// init. Errors are logged at warn - a single bad camera must not block
 /// the rest from coming online. Uses the global DB pool because the
 /// supervisor singleton has no caller context at first-init time.
 async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
@@ -269,7 +269,7 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
     let pool = match crate::db::global_pool() {
         Some(p) => p,
         None => {
-            warn!("camera_ingest: no global DB pool — skipping hydrate");
+            warn!("camera_ingest: no global DB pool - skipping hydrate");
             return;
         }
     };
@@ -286,7 +286,7 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
         count
     );
     for row in rows {
-        // Backed (WebRTC) cameras have no live track after a restart — the
+        // Backed (WebRTC) cameras have no live track after a restart - the
         // channel that fed them is gone. Hard-delete the stale row instead of
         // trying to bring up a dead session; the addon re-registers on reconnect.
         if row.vendor == "webrtc" {
@@ -298,7 +298,7 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
             continue;
         }
         // Vision-worker sharding: a camera claimed by the fleet is NOT started
-        // in-process — the owning worker receives AssignCamera when its link
+        // in-process - the owning worker receives AssignCamera when its link
         // comes up (fleet replay); a local session here would double-ingest
         // the stream and double-publish detections.
         if worker_fleet_claim_persisted(&pool, &row).is_some() {
@@ -322,7 +322,7 @@ async fn hydrate_supervisor_from_db(sup: &Arc<CameraIngestSupervisor>) {
         match sup.add_camera(cfg).await {
             Ok(_) => {
                 // Always-on analysis: start the cross-camera RF-DETR engine for
-                // this camera at boot, independent of any dashboard viewer — the
+                // this camera at boot, independent of any dashboard viewer - the
                 // analysis must run even when nobody is watching. Idempotent.
                 #[cfg(feature = "inference-vision-gpu")]
                 crate::services::camera_ingest::vision_analysis::ensure_analysis(&row.camera_id);
@@ -356,8 +356,11 @@ pub async fn shutdown_camera_supervisor_global() {
 /// return how many sessions took them. Used when an admin saves the addon
 /// settings: the running pipeline must change with the setting, or "blur on"
 /// would only mean "blur from the next reconnect". A camera that is not running
-/// needs nothing — it reads the options when it registers.
-pub async fn apply_privacy_to_addon_cameras(db: &crate::db::DbPool, addon_id: &str) -> anyhow::Result<u32> {
+/// needs nothing - it reads the options when it registers.
+pub async fn apply_privacy_to_addon_cameras(
+    db: &crate::db::DbPool,
+    addon_id: &str,
+) -> anyhow::Result<u32> {
     use crate::services::camera_ingest::privacy_options::PrivacyOptions;
     let options = PrivacyOptions::for_robot_addon(db, addon_id)?;
     let Some(sup) = SUPERVISOR.get() else {
@@ -380,7 +383,7 @@ pub async fn apply_privacy_to_addon_cameras(db: &crate::db::DbPool, addon_id: &s
     Ok(applied)
 }
 
-/// Tear down a backed (WebRTC) camera — called by the webrtc host module when a
+/// Tear down a backed (WebRTC) camera - called by the webrtc host module when a
 /// channel closes / its addon unloads, so the supervisor session + DB row do not
 /// leak. Best-effort: the supervisor removal is spawned (non-blocking) and the
 /// row is hard-deleted (ephemeral camera, no audit retention).
@@ -543,7 +546,7 @@ pub fn camera_register_backed_v1(
     // from its LiDAR cloud for calibration: cloud stored under `<addon>-depth`,
     // placed with the robot's own pose (`<addon>`), so the two clouds can be overlaid
     // and verified against the LiDAR ground truth. Camera intrinsics (H/V FOV) come from
-    // the ADDON, which knows its own lens — so they persist across re-registration
+    // the ADDON, which knows its own lens - so they persist across re-registration
     // instead of needing per-session live calibration. `None` ⇒ core's wide-angle
     // default (and square pixels). Non-fatal + idempotent.
     let depth_patch = CameraPatch {
@@ -554,7 +557,7 @@ pub fn camera_register_backed_v1(
         depth_camera_fov_v_deg: input.camera_fov_v_deg.map(|v| v as f64),
         depth_scale: input.camera_depth_scale.map(|v| v as f64),
         // A non-finite offset would bind as NULL into a NOT NULL column and fail the
-        // whole depth patch (FOV, scale, enable) — drop it instead.
+        // whole depth patch (FOV, scale, enable) - drop it instead.
         depth_camera_offset_m: input
             .camera_mount_offset_m
             .filter(|o| o.iter().all(|v| v.is_finite()))
@@ -595,7 +598,7 @@ pub fn camera_register_backed_v1(
 /// Register a PUSHED camera source (the phone's native encoder feeds H.264 over the
 /// mobile FFI, not a WebRTC peer). Creates the H.264 channel, registers it as a
 /// normal `webrtc`-vendor camera (so the GStreamer tee fans it out to the MSE tile +
-/// the decoded-frame mailbox that TentaVision + depth-AI read — one stream, three
+/// the decoded-frame mailbox that TentaVision + depth-AI read - one stream, three
 /// consumers), records the sender for the FFI push, and returns the new `camera_id`.
 ///
 /// String ABI (the phone addon does string I/O): `display_name` UTF-8 in, `camera_id`
@@ -725,7 +728,7 @@ pub fn camera_register_pushed_v1(
     }
     // A phone that pushes its camera IS a robot (addon_id == robot_id): bind the
     // stream to the shared SLAM map so its frames become a metric point cloud.
-    // Idempotent and non-fatal — the camera is already live if this fails.
+    // Idempotent and non-fatal - the camera is already live if this fails.
     // Phone has no LiDAR to compare against → merged: pose source == store id
     // (`depth_pose_robot_id` left default/NULL falls back to `depth_robot_id`).
     let depth_patch = CameraPatch {
@@ -768,7 +771,7 @@ pub fn camera_register_pushed_v1(
 /// yet. Used by the always-on vision analysis loop and the depth-mapping loop to
 /// pull frames without reaching into session internals.
 ///
-/// The 6th element is the optional detect frame `(data, w, h, format)` — the
+/// The 6th element is the optional detect frame `(data, w, h, format)` - the
 /// GPU-scaled RGB 560×560 frame or the raw NV12 frame (GPU-resident path) when
 /// the pipeline's detect branch is active, otherwise the crops frame (RGB, so
 /// the detector can CPU-resize it). `format` tells the detector whether to run
@@ -783,14 +786,14 @@ pub struct RgbFrame {
     pub height: u32,
     /// Capture time, Unix ms.
     pub captured_ms: u64,
-    /// Media-timeline PTS, when the source has one — what the overlay matches
+    /// Media-timeline PTS, when the source has one - what the overlay matches
     /// against the playing video.
     pub pts_ns: Option<u64>,
 }
 
 /// The freshest full-resolution frame of a camera as tightly packed RGB24, with
 /// its capture time. Downloads a device-resident frame and converts
-/// NV12 on demand — for low-rate consumers (depth, gestures) that analyze whole
+/// NV12 on demand - for low-rate consumers (depth, gestures) that analyze whole
 /// frames on the host. `None` until the camera has a frame, and `None` when the
 /// freshest frame is not newer than `newer_than_ms`: the download from the GPU is
 /// the expensive part, so a frame the caller already has is never fetched again.
@@ -806,10 +809,10 @@ pub async fn latest_rgb_frame_global(
         return None;
     }
     // The full-frame download and the NV12 → RGB conversion take milliseconds
-    // per frame at 1080p — off the async workers.
+    // per frame at 1080p - off the async workers.
     let rgb = tokio::task::spawn_blocking(move || {
         // Zero-copy crops: the bytes are empty (device-resident). The download
-        // carries its OWN layout — the device frame's format has zero strides.
+        // carries its OWN layout - the device frame's format has zero strides.
         let (bytes, format) = if crops.is_empty() {
             crops_device.as_ref()?.download_full_nv12()?
         } else {
@@ -914,12 +917,12 @@ fn map_ingest_error(e: &CameraIngestError) -> AbiError {
 // =============================================================================
 
 /// Hard upper bound on the SOAP-resolve timeout (10 s default, 30 s ceiling
-/// — same as `onvif_media::MAX_TIMEOUT_MS`). Cameras that take longer than
+/// - same as `onvif_media::MAX_TIMEOUT_MS`). Cameras that take longer than
 /// this on discovery are not usable in the wizard flow.
 const ONVIF_RESOLVE_TIMEOUT_MS: u32 = 10_000;
 
 // =============================================================================
-// Helpers — status mapping + audit + io
+// Helpers - status mapping + audit + io
 // =============================================================================
 
 fn status_to_str(s: crate::services::camera_ingest::CameraStatus) -> &'static str {
@@ -934,7 +937,7 @@ fn status_to_str(s: crate::services::camera_ingest::CameraStatus) -> &'static st
 }
 
 // =============================================================================
-// Helpers — vision-worker fleet bridge (Stage B, docs/VISION_WORKER_SHARDING.md)
+// Helpers - vision-worker fleet bridge (Stage B, docs/VISION_WORKER_SHARDING.md)
 // =============================================================================
 //
 // Cameras claimed by the vision-worker fleet are NOT started in this process:
@@ -958,7 +961,7 @@ fn worker_fleet_claim_persisted(pool: &crate::db::DbPool, row: &CameraRow) -> Op
     }
 }
 
-/// Plans a slot for a camera being created right now (nothing persisted —
+/// Plans a slot for a camera being created right now (nothing persisted -
 /// the row does not exist yet). `Some(slot)` = the add path must skip the
 /// local session and commit the assignment after its DB insert.
 fn worker_fleet_plan(camera_id: &str, vendor: &str) -> Option<u32> {
@@ -1043,7 +1046,7 @@ async fn build_camera_info(sup: &CameraIngestSupervisor, row: CameraRow) -> Came
     let mut fps_actual = row.fps_actual;
     let mut last_frame_at = row.last_frame_at;
     // Local ingest session first, then the vision-worker fleet's link-reported
-    // health — worker cameras have no local session, but the same live merge
+    // health - worker cameras have no local session, but the same live merge
     // must reach the dashboard.
     let health = match sup.get_health(&row.camera_id).await {
         Ok(h) => Some(h),
@@ -1229,7 +1232,7 @@ fn validate_userinfo_plaintext(plain: &str) -> Result<(), &'static str> {
 /// TCP), sends an OPTIONS request and reads up to 1 KiB of reply. Anything
 /// other than a `RTSP/1.0 2xx` / `RTSP/2.0 2xx` / `401 Unauthorized` status
 /// line is reported as failure. `401` is accepted as a positive signal that
-/// the server responded — `test_connection` is anonymous so an auth-required
+/// the server responded - `test_connection` is anonymous so an auth-required
 /// camera should not be flagged unreachable. All embedded credentials are
 /// stripped from error messages via `redact_rtsp_url` / `redact_url_in_text`.
 async fn rtsp_test_connection(url: &str, timeout_secs: u64) -> Result<(), String> {
@@ -1262,7 +1265,7 @@ async fn rtsp_test_connection(url: &str, timeout_secs: u64) -> Result<(), String
     // Plain RTSP probes the bare TCP socket; RTSPS must complete a TLS handshake
     // first (a plaintext OPTIONS to a TLS port makes the server hang up without
     // replying). Cameras almost always present self-signed certs, so this probe
-    // skips chain validation — it tests reachability, not transport trust.
+    // skips chain validation - it tests reachability, not transport trust.
     if tls {
         let connector = rtsps_tls_connector()?;
         let server_name = rustls::pki_types::ServerName::try_from(host.clone())
@@ -1278,7 +1281,7 @@ async fn rtsp_test_connection(url: &str, timeout_secs: u64) -> Result<(), String
 }
 
 /// Sonda osiągalności dla kamer MJPEG (HTTP multipart). Sprawdza samo
-/// połączenie TCP z hostem:portem URL-a (domyślnie 80/443) — bez żądania
+/// połączenie TCP z hostem:portem URL-a (domyślnie 80/443) - bez żądania
 /// HTTP, żeby anonimowa sonda nie ruszała strumienia ani nie wymagała
 /// uwierzytelnienia. Poświadczenia z URL-a nie trafiają do komunikatów
 /// (`redact_url_in_text`).
@@ -1303,7 +1306,7 @@ async fn mjpeg_test_connection(url: &str, timeout_secs: u64) -> Result<(), Strin
 }
 
 /// Builds a rustls `TlsConnector` that accepts any server certificate. Used only
-/// by the RTSPS reachability probe — never for data transfer. Explicit ring
+/// by the RTSPS reachability probe - never for data transfer. Explicit ring
 /// provider so the probe works even if no process-wide default is installed.
 fn rtsps_tls_connector() -> Result<tokio_rustls::TlsConnector, String> {
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -1361,7 +1364,7 @@ impl rustls::client::danger::ServerCertVerifier for AcceptAnyServerCert {
 }
 
 /// Sends an RTSP `OPTIONS` over an established stream (plain TCP or TLS) and
-/// treats ANY `RTSP/1.x`/`RTSP/2.x` status line as reachable — a 4xx (wrong
+/// treats ANY `RTSP/1.x`/`RTSP/2.x` status line as reachable - a 4xx (wrong
 /// path / unsupported method) still proves the server is alive and speaking
 /// RTSP, which is all a connection test verifies.
 async fn rtsp_options_exchange<S>(
@@ -1448,7 +1451,7 @@ struct OnvifResolveOk {
 }
 
 /// Reason tag for the audit log when an ONVIF resolve fails. Returned as a
-/// short stable string so operators can grep — never include user-supplied
+/// short stable string so operators can grep - never include user-supplied
 /// data here (host / credentials must not leak into audit rows).
 fn map_onvif_resolve_error(
     e: &crate::services::camera_ingest::onvif_media::OnvifError,
@@ -1467,7 +1470,7 @@ fn map_onvif_resolve_error(
 /// Resolve an ONVIF device-service URL into a streamable RTSP URI by
 /// running `GetProfiles` + `GetStreamUri`. Plaintext `user:pass` is taken
 /// from the already-decoded credentials blob (decrypted with the master
-/// key) so the SOAP digest can be built — the plaintext is dropped at the
+/// key) so the SOAP digest can be built - the plaintext is dropped at the
 /// end of this function and never returned to the caller / logged.
 fn resolve_onvif_one_click(
     device_service_url: &str,
@@ -1663,7 +1666,7 @@ pub fn camera_add_v1(
         }
     };
 
-    // For `vendor='onvif'` the supplied URL is the device-service endpoint —
+    // For `vendor='onvif'` the supplied URL is the device-service endpoint -
     // not a streamable URI. Resolve it via SOAP (GetProfiles + GetStreamUri)
     // to an `rtsp://` URI before the supervisor session starts. Credentials
     // are mandatory in this mode; the same encrypted blob feeds both the
@@ -1726,7 +1729,7 @@ pub fn camera_add_v1(
     let res_w = input.resolution_width.map(|v| v as i64);
     let res_h = input.resolution_height.map(|v| v as i64);
 
-    // Supervisor session first — if the pipeline fails we never write a row
+    // Supervisor session first - if the pipeline fails we never write a row
     // and so never need a compensating delete. If the host crashes between
     // supervisor start and DB insert the in-memory registry dies with the
     // process; reconciliation at lazy-init drives the steady-state.
@@ -1752,7 +1755,7 @@ pub fn camera_add_v1(
         decoder_override: None,
         privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
     };
-    // Vision-worker sharding: a planned slot routes this camera to a worker —
+    // Vision-worker sharding: a planned slot routes this camera to a worker -
     // no local session is started; the assignment is committed (and pushed
     // over the link) after the row insert succeeds.
     let worker_slot = worker_fleet_plan(&camera_id, session_vendor);
@@ -1805,7 +1808,7 @@ pub fn camera_add_v1(
     ) {
         warn!("camera.add insert_camera failed (compensating remove_camera): {e}");
         // Compensate the started session so the registry stays consistent
-        // (worker-planned cameras started nothing yet — nothing to undo).
+        // (worker-planned cameras started nothing yet - nothing to undo).
         if worker_slot.is_none() {
             if let Ok(sup) = run_async(get_or_init_supervisor()) {
                 let _ = run_async(sup.remove_camera(&camera_id));
@@ -1932,7 +1935,7 @@ pub fn camera_list_v1(
 // =============================================================================
 //
 // Cross-addon discovery: lists every active camera the calling addon may read in
-// its org — cameras it owns UNION cameras granted to it (or `'*'`). Each entry
+// its org - cameras it owns UNION cameras granted to it (or `'*'`). Each entry
 // carries `owner_addon_id` and `access_level` ("owner"|"granted") so a consumer
 // addon (e.g. TentaVision) can tell which cameras come from a grant.
 
@@ -1986,7 +1989,7 @@ pub fn camera_list_accessible_v1(
             let is_owner = owner == addon_id;
             info.owner_addon_id = Some(owner);
             info.access_level = Some(if is_owner { "owner" } else { "granted" }.to_string());
-            // The url can embed credentials (e.g. rtsp://user:pass@host) — never
+            // The url can embed credentials (e.g. rtsp://user:pass@host) - never
             // expose it to a non-owner grantee.
             if !is_owner {
                 info.url = String::new();
@@ -2035,7 +2038,7 @@ pub fn camera_list_accessible_v1(
 /// Authorizes a grant-management op (grant / revoke / list grants) on
 /// `camera_id`. Allowed when the caller is an explicit system call OR owns the
 /// active camera in its org. A non-owner non-system addon is denied even if it
-/// merely holds a read grant — only the owner (or the host) administers grants.
+/// merely holds a read grant - only the owner (or the host) administers grants.
 ///
 /// Returns `Ok(true)` when authorized, `Ok(false)` when denied (caller surfaces
 /// `NotFound` to avoid leaking existence), `Err` on DB failure.
@@ -2706,7 +2709,7 @@ pub fn camera_get_v1(
     };
     info.owner_addon_id = Some(owner);
     info.access_level = Some(if is_owner { "owner" } else { "granted" }.to_string());
-    // The url can embed credentials (e.g. rtsp://user:pass@host) — never expose
+    // The url can embed credentials (e.g. rtsp://user:pass@host) - never expose
     // it to a non-owner grantee.
     if !is_owner {
         info.url = String::new();
@@ -3069,7 +3072,7 @@ pub fn camera_analysis_flows_list_v1(
 
 /// Save/delete of camera CV pipelines is an org-admin operation: the rows are
 /// shared org-wide (and replicate mesh-wide), so beyond the `cameras.write`
-/// permission the calling USER must be in the "admins" group — the same list
+/// permission the calling USER must be in the "admins" group - the same list
 /// the RBAC checker's admin bypass consults. Calls without a user context
 /// pass only when explicitly marked as system calls (host authority), the
 /// same rule `check_permission` applies.
@@ -3082,7 +3085,7 @@ fn cv_pipeline_admin_authorized(state: &AddonState) -> bool {
 
 /// P1 alias-grant gate for pipeline save: every model alias the pipeline
 /// references must be GRANTED to the calling addon (`granted` /
-/// `auto_granted`) — existence alone is not enough, otherwise a pipeline
+/// `auto_granted`) - existence alone is not enough, otherwise a pipeline
 /// could route camera frames through an alias the admin never approved for
 /// this addon. Reuses the exact grant view `alias_list_available_v1` serves.
 /// Returns the readable refusal message naming the first ungranted alias.
@@ -3094,7 +3097,7 @@ fn cv_pipeline_alias_grants_ok(
     let parsed: crate::services::camera_ingest::cv_pipeline::CvPipeline =
         match serde_json::from_str(pipeline_json) {
             Ok(p) => p,
-            // Malformed JSON is a validation refusal, not a DB error — the
+            // Malformed JSON is a validation refusal, not a DB error - the
             // repository would reject it with the same message anyway.
             Err(e) => return Ok(Err(format!("invalid pipeline JSON: {e}"))),
         };
@@ -3385,7 +3388,7 @@ pub fn camera_cv_pipeline_save_v1(
         );
     }
 
-    // An explicit id is an edit — it must reference an existing row in the
+    // An explicit id is an edit - it must reference an existing row in the
     // caller org. Creation never takes a caller-supplied id, so an addon
     // cannot mint arbitrary pipeline ids (the host owns the uuid).
     let id = match input.id.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -3418,7 +3421,7 @@ pub fn camera_cv_pipeline_save_v1(
     };
 
     // Alias-grant gate (P1): a pipeline may only reference aliases GRANTED to
-    // the calling addon — before the repository even sees the payload.
+    // the calling addon - before the repository even sees the payload.
     match cv_pipeline_alias_grants_ok(&db, &addon_id, &input.pipeline_json) {
         Ok(Ok(())) => {}
         Ok(Err(reason)) => {
@@ -4137,7 +4140,7 @@ pub fn camera_remove_v1(
         }
     }
 
-    // DB soft-delete first — once committed the row is hidden from `list`,
+    // DB soft-delete first - once committed the row is hidden from `list`,
     // so even if the supervisor remove fails (timeout, NotFound) the camera
     // is effectively gone from the addon's perspective. A leftover in-memory
     // session is bounded by process lifetime and falls off at next restart
@@ -4328,7 +4331,7 @@ pub fn camera_snapshot_v1(
     };
 
     // Lazy NV12→RGB: on the GPU-resident path the crops frame is NV12; convert to
-    // RGB24 here (the snapshot is being taken now — not per frame). RGB frames are
+    // RGB24 here (the snapshot is being taken now - not per frame). RGB frames are
     // returned borrowed (zero copy).
     let rgb = snap.rgb_data();
     let data_b64 = base64::engine::general_purpose::STANDARD.encode(rgb.as_ref());
@@ -4519,7 +4522,7 @@ pub fn camera_health_v1(
 }
 
 // =============================================================================
-// Host function: camera_discover_v1 — WS-Discovery on the local LAN (Risk B)
+// Host function: camera_discover_v1 - WS-Discovery on the local LAN (Risk B)
 // =============================================================================
 
 pub fn camera_discover_v1(
@@ -4594,7 +4597,7 @@ pub fn camera_discover_v1(
 }
 
 // =============================================================================
-// Host function: camera_test_connection_v1 — active probe → Risk A
+// Host function: camera_test_connection_v1 - active probe → Risk A
 // =============================================================================
 
 pub fn camera_test_connection_v1(
@@ -4789,7 +4792,7 @@ pub fn camera_test_connection_v1(
 }
 
 // =============================================================================
-// Host function: camera_credentials_rotate_v1 — F1a no-op
+// Host function: camera_credentials_rotate_v1 - F1a no-op
 // =============================================================================
 
 pub fn camera_credentials_rotate_v1(
@@ -5024,7 +5027,7 @@ pub fn camera_credentials_rotate_v1(
     // Signal the live session to restart with the fresh credentials. The
     // session task otherwise keeps the previous plaintext in its in-memory
     // `CameraConfig` and would not pick up the rotation until its next
-    // independent disconnect — which on a healthy RTSP feed never happens.
+    // independent disconnect - which on a healthy RTSP feed never happens.
     // For ONVIF rows the supervisor still runs the session as `rtsp` against
     // the derived URI (matches camera_add_v1's session_vendor translation).
     let session_vendor = if row.vendor == "onvif" {
@@ -5061,7 +5064,7 @@ pub fn camera_credentials_rotate_v1(
         match restart_result {
             Ok(()) => "session_restart_signaled",
             // A missing session (e.g. process restarted before the rotation but
-            // host singleton not yet warmed) is non-fatal — the persisted blob
+            // host singleton not yet warmed) is non-fatal - the persisted blob
             // will be picked up when the supervisor reconciles. Surface it in
             // the audit reason so operators can correlate.
             Err(AbiError::NotFound) => "session_not_running",
@@ -5102,7 +5105,7 @@ pub fn camera_credentials_rotate_v1(
 }
 
 // =============================================================================
-// Test surface — drives the host functions through a stable, sync API for
+// Test surface - drives the host functions through a stable, sync API for
 // integration tests that do not spin up a wasmtime Store.
 // =============================================================================
 
@@ -5330,7 +5333,7 @@ pub(crate) fn camera_add_core(state: &AddonState, raw_input: &[u8]) -> i32 {
         decoder_override: None,
         privacy: crate::services::camera_ingest::privacy_options::PrivacyOptions::OFF,
     };
-    // Vision-worker sharding — same routing as `camera_add_v1`: a planned
+    // Vision-worker sharding - same routing as `camera_add_v1`: a planned
     // slot skips the local session; the assignment is committed after the
     // row insert.
     let worker_slot = worker_fleet_plan(&camera_id, session_vendor);

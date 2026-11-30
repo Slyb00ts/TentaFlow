@@ -34,7 +34,7 @@ const FILE_STREAM_CHUNK_BYTES: usize = 256 * 1024;
 /// Parses a single `Range: bytes=<start>-<end>` header against a known size and
 /// returns the INCLUSIVE byte range. `<video>` sends this to seek a multi-GB
 /// clip without downloading it whole. Multi-range, malformed and unsatisfiable
-/// specs return `None` — the caller then serves the full body (200), which is a
+/// specs return `None` - the caller then serves the full body (200), which is a
 /// valid HTTP response to any Range request.
 fn parse_byte_range(raw: Option<&str>, size: u64) -> Option<(u64, u64)> {
     let spec = raw?.strip_prefix("bytes=")?.trim();
@@ -164,13 +164,13 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia LicenseChecker — sprawdzanie tieru licencji (Free/Pro/Enterprise)
+    /// Ustawia LicenseChecker - sprawdzanie tieru licencji (Free/Pro/Enterprise)
     pub fn with_license_checker(mut self, license: Arc<dyn LicenseChecker>) -> Self {
         self.license = license;
         self
     }
 
-    /// Ustawia QUIC mesh manager i local node id — wymagane do forwardowania komend
+    /// Ustawia QUIC mesh manager i local node id - wymagane do forwardowania komend
     pub fn with_quic_mesh(
         mut self,
         quic_mesh: Option<Arc<crate::mesh::iroh_manager::IrohMeshManager>>,
@@ -181,7 +181,7 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia MeshSecurity — bezpieczenstwo mesh (klucze, parowanie, szyfrowanie)
+    /// Ustawia MeshSecurity - bezpieczenstwo mesh (klucze, parowanie, szyfrowanie)
     pub fn with_mesh_security(
         mut self,
         security: Option<Arc<crate::mesh::security::MeshSecurity>>,
@@ -190,7 +190,7 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia PermissionChecker — proaktywny cache uprawnien addonow
+    /// Ustawia PermissionChecker - proaktywny cache uprawnien addonow
     pub fn with_permission_checker(
         mut self,
         checker: Option<Arc<crate::addon::permissions::PermissionChecker>>,
@@ -199,7 +199,7 @@ impl DashboardServer {
         self
     }
 
-    /// Ustawia AddonManager — udostepnia ui_panels cache dla Apps menu.
+    /// Ustawia AddonManager - udostepnia ui_panels cache dla Apps menu.
     pub fn with_addon_manager(
         mut self,
         addon_manager: Option<Arc<crate::addon::AddonManager>>,
@@ -268,7 +268,7 @@ impl DashboardServer {
                     .await;
             }
             // Wire the global robot-dispatch context so the `robot_dispatch_v1`
-            // host function can route a controller action to the owning node — the
+            // host function can route a controller action to the owning node - the
             // sender-side counterpart of the `RobotControl` receiver above.
             crate::mesh::robot_dispatch::set_dispatch_context(
                 crate::mesh::robot_dispatch::RobotDispatchContext {
@@ -291,7 +291,7 @@ impl DashboardServer {
         // `build_app_state` and registered at boot by `unified_server`, which is
         // the server that actually runs; nothing registers it from here.
 
-        // §13 — the durability promise. Everything the previous process left
+        // §13 - the durability promise. Everything the previous process left
         // half-done is settled HERE, before the first connection is accepted:
         // orphan shells reaped, cached statuses re-derived from the timeline,
         // unfinished provisioning and live sessions moved to a resumable
@@ -480,11 +480,11 @@ fn make_static_response_with_origin(
     // A compressed representation is a different entity, so it gets its own validator.
     let etag = if gzipped { format!("{etag}-gzip") } else { etag };
     let etag = etag.as_str();
-    // Tylko sw.js + jego importScripts (sw-version.js) sa no-store — to one
+    // Tylko sw.js + jego importScripts (sw-version.js) sa no-store - to one
     // napedzaja wykrywanie update'u SW i musza byc zawsze swieze. Reszta (w tym
     // wasm glue /js/protocol/) idzie przez ETag+rewalidacje: gdy tresc niezmieniona
     // browser dostaje 304 (bez ponownego pobrania MB), a zmiana wasm daje nowy
-    // ETag i swieze bajty — schema-handshake i tak jest siatka bezpieczenstwa.
+    // ETag i swieze bajty - schema-handshake i tak jest siatka bezpieczenstwa.
     let no_store = path == "/sw.js" || path == "/js/generated/sw-version.js";
 
     // Warunkowy GET: dla zasobow z etagiem (poza no-store) ustawiamy ETag +
@@ -497,7 +497,7 @@ fn make_static_response_with_origin(
         if let Some(inm) = if_none_match {
             // RFC 7232 §3.2: `*` pasuje do kazdej reprezentacji; inaczej lista
             // etagow rozdzielona przecinkami, weak comparison (ignorujemy prefiks
-            // `W/` i cudzyslowy — nasze etagi sa silne, ale proxy moze oslabic).
+            // `W/` i cudzyslowy - nasze etagi sa silne, ale proxy moze oslabic).
             let matches = inm.trim() == "*"
                 || inm.split(',').map(|s| s.trim()).any(|s| {
                     let s = s.strip_prefix("W/").unwrap_or(s);
@@ -576,7 +576,7 @@ fn json_error_cors(status: u16, message: &str, origin: Option<&str>) -> Response
 }
 
 /// Konwertuje Result z handlera na krotke (status, body) z formatowaniem bledu.
-/// VULN-014: Nie ujawniaj szczegulow bledu w odpowiedzi — loguj wewnetrznie.
+/// VULN-014: Nie ujawniaj szczegulow bledu w odpowiedzi - loguj wewnetrznie.
 fn handle_result(result: anyhow::Result<(u16, String)>, error_status: u16) -> (u16, String) {
     match result {
         Ok(r) => r,
@@ -584,7 +584,7 @@ fn handle_result(result: anyhow::Result<(u16, String)>, error_status: u16) -> (u
             tracing::error!("Wewnetrzny blad serwera: {}", e);
             (
                 error_status,
-                r#"{"error":"Wewnetrzny blad serwera"}"#.to_string(),
+                r#"{"error":"Wewnętrzny błąd serwera"}"#.to_string(),
             )
         }
     }
@@ -592,7 +592,7 @@ fn handle_result(result: anyhow::Result<(u16, String)>, error_status: u16) -> (u
 
 /// Reject any GET that smuggles a body onto an unauthenticated signed-URL
 /// endpoint. Returns a pre-built 413 response when the request carries a
-/// non-empty `Content-Length` or any `Transfer-Encoding` — preventing
+/// non-empty `Content-Length` or any `Transfer-Encoding` - preventing
 /// pre-HMAC memory exhaustion. The body is *never* read here; the caller
 /// should drop the request after this check so the connection terminates
 /// without slurping bytes off the socket.
@@ -641,7 +641,7 @@ fn apply_signed_url_security_headers(
     builder
 }
 
-/// F1b P3.C-3 — map a `PickupOutcome` to the HTTP response. Shared by the
+/// F1b P3.C-3 - map a `PickupOutcome` to the HTTP response. Shared by the
 /// local fast path (`handle_pickup`) and the cross-node mesh-fallback path
 /// (`frame_proxy::fetch_from_peer`) so both routes apply the same security
 /// headers and emit the same body shape per status code.
@@ -906,7 +906,7 @@ fn models_bearer_token(headers: &hyper::HeaderMap) -> Option<String> {
 }
 
 /// Resolved `/models/*` credential: parsed signed query OR an active API-key
-/// uid (owned — the caller borrows it into `BundleAuth`).
+/// uid (owned - the caller borrows it into `BundleAuth`).
 enum ModelsAuth {
     Signed(crate::api::frames::FrameQuery),
     ApiKey(String),
@@ -995,7 +995,7 @@ fn extract_bearer_token(req: &Request<Incoming>) -> Option<&str> {
 ///
 /// Two callers need the same bundle for different lifetimes: a WebSocket
 /// connection builds one per socket, and the mesh receive path needs a
-/// server-lifetime one — a forwarded request arrives with no socket to assemble
+/// server-lifetime one - a forwarded request arrives with no socket to assemble
 /// it from, and a per-connection bundle would die with its socket. One
 /// constructor keeps the two from drifting into offering the handlers different
 /// resources.
@@ -1090,7 +1090,7 @@ pub async fn handle_request(
     // Use the raw socket peer for rate-limiting + audit. We deliberately do
     // not honour `X-Forwarded-For` here: F1b core is meant to terminate the
     // TLS connection itself, and a reverse-proxy deployment must explicitly
-    // opt in to XFF (not implemented in F1b — documented in the audit notes).
+    // opt in to XFF (not implemented in F1b - documented in the audit notes).
     let client_ip: String = remote_addr
         .rsplit_once(':')
         .map(|(host, _)| host.trim_matches(|c| c == '[' || c == ']').to_string())
@@ -1121,8 +1121,8 @@ pub async fn handle_request(
         ));
     }
 
-    // VULN-038: CSRF — sprawdz Origin/Referer na requestach mutujacych
-    // Wyklucz endpointy publiczne (SSO callback, frame pickup) — nie maja Auth header
+    // VULN-038: CSRF - sprawdz Origin/Referer na requestach mutujacych
+    // Wyklucz endpointy publiczne (SSO callback, frame pickup) - nie maja Auth header
     let csrf_exempt = path.contains("/oauth/callback")
         || path.contains("/sso/callback")
         || path == "/core/frame/pickup";
@@ -1132,7 +1132,7 @@ pub async fn handle_request(
         let has_referer = req.headers().get("referer").is_some();
         let has_auth = req.headers().get("authorization").is_some();
 
-        // Jesli jest Origin — waliduj go wzgledem Host (jak wczesniej)
+        // Jesli jest Origin - waliduj go wzgledem Host (jak wczesniej)
         if let Some(origin) = req.headers().get("origin").and_then(|v| v.to_str().ok()) {
             let host = req
                 .headers()
@@ -1150,19 +1150,19 @@ pub async fn handle_request(
             {
                 return Ok(json_error_cors(
                     403,
-                    "Niedozwolone zrodlo zadania (CSRF)",
+                    "Niedozwolone źródło żądania (CSRF)",
                     cors_origin.as_deref(),
                 ));
             }
         }
 
         // VULN-038: Requesty z przegladarki (bez explicit Authorization header) MUSZA miec Origin lub Referer.
-        // API clients (curl, SDK) wysylaja Authorization header ale nie Origin — nie blokuj ich.
+        // API clients (curl, SDK) wysylaja Authorization header ale nie Origin - nie blokuj ich.
         if !has_origin && !has_referer && !has_auth {
-            warn!("CSRF: mutujacy request bez Origin/Referer/Authorization — zablokowany");
+            warn!("CSRF: mutujacy request bez Origin/Referer/Authorization - zablokowany");
             return Ok(json_error_cors(
                 403,
-                "Brak Origin — wymagany dla requestow z przegladarki (CSRF)",
+                "Brak Origin - wymagany dla requestów z przeglądarki (CSRF)",
                 cors_origin.as_deref(),
             ));
         }
@@ -1210,11 +1210,11 @@ pub async fn handle_request(
         return Ok(response);
     }
 
-    // WebSocket upgrade /ws/api — binary CBOR protocol (bootstrap, Task #30).
+    // WebSocket upgrade /ws/api - binary CBOR protocol (bootstrap, Task #30).
     // Dispatch do `ws_binary::handle_ws_connection`. Auth jest re-checkowany
     // wewnatrz loopu per MessageBody variant po implementacji #26/#27.
     if method == Method::GET && path == "/ws/api" {
-        // Anonymous WS OK — login flow musi zlozyc WS bez JWT zeby zalogowac.
+        // Anonymous WS OK - login flow musi zlozyc WS bez JWT zeby zalogowac.
         let (_ws_key, accept, ws_subprotocol) = match validate_ws_upgrade_optional_auth(
             &req,
             &db,
@@ -1233,7 +1233,7 @@ pub async fn handle_request(
         };
 
         // Reuse jwt_secret jako HMAC key dla resume tokens (rotacja sekretu
-        // automatycznie unieważnia wszystkie outstanding tokens — pozadane).
+        // automatycznie unieważnia wszystkie outstanding tokens - pozadane).
         let resume_secret = std::sync::Arc::new(
             db::repository::get_setting_secure(&db, "jwt_secret", &settings_cipher)
                 .ok()
@@ -1242,7 +1242,7 @@ pub async fn handle_request(
                 .unwrap_or_default(),
         );
 
-        // AppState dla handlerow — wszystkie shared resources serwera w jednym Arc.
+        // AppState dla handlerow - wszystkie shared resources serwera w jednym Arc.
         let app_state = build_app_state(
             db.clone(),
             router.clone(),
@@ -1299,7 +1299,7 @@ pub async fn handle_request(
     }
 
     // Endpointy BEZ auth
-    // SSO login redirect (bez auth — uzytkownik jeszcze nie zalogowany)
+    // SSO login redirect (bez auth - uzytkownik jeszcze nie zalogowany)
     if method == Method::GET && path.starts_with("/api/sso/login/") {
         let provider_id_str = path.strip_prefix("/api/sso/login/").unwrap_or("");
         let provider_id: i64 = match provider_id_str.parse() {
@@ -1320,11 +1320,11 @@ pub async fn handle_request(
         return Ok(json_response_cors(status, body, cors_origin.as_deref()));
     }
 
-    // SSO callback (bez auth — redirect od providera OIDC)
+    // SSO callback (bez auth - redirect od providera OIDC)
     if method == Method::GET && path == "/api/sso/callback" {
         let _ = req.collect().await?;
 
-        // Obsluga bledow — jesli Microsoft zwrocil blad
+        // Obsluga bledow - jesli Microsoft zwrocil blad
         if let Some(error) = query_string.split('&').find_map(|p| {
             let mut kv = p.splitn(2, '=');
             if kv.next() == Some("error") {
@@ -1345,10 +1345,10 @@ pub async fn handle_request(
                     }
                 })
                 .unwrap_or_default();
-            warn!("SSO callback blad: {} — {}", error, error_desc);
+            warn!("SSO callback blad: {} - {}", error, error_desc);
             return Ok(json_error_cors(
                 400,
-                &format!("Blad SSO: {} — {}", error, error_desc),
+                &format!("Błąd SSO: {} - {}", error, error_desc),
                 cors_origin.as_deref(),
             ));
         }
@@ -1370,14 +1370,14 @@ pub async fn handle_request(
                 warn!("Blad SSO callback: {}", e);
                 return Ok(json_error_cors(
                     500,
-                    "Wewnetrzny blad serwera",
+                    "Wewnętrzny błąd serwera",
                     cors_origin.as_deref(),
                 ));
             }
         }
     }
 
-    // Nowy OAuth addon callback (binary protocol) — GET /oauth/addon/callback?code=...&state=...
+    // Nowy OAuth addon callback (binary protocol) - GET /oauth/addon/callback?code=...&state=...
     // Zwraca HTML z postMessage do window.opener (popup flow).
     if method == Method::GET && path == "/oauth/addon/callback" {
         let _ = req.collect().await?;
@@ -1400,7 +1400,7 @@ pub async fn handle_request(
         return Ok(response);
     }
 
-    // Addon OAuth callback (bez auth — redirect od providera OAuth, np. Microsoft Teams)
+    // Addon OAuth callback (bez auth - redirect od providera OAuth, np. Microsoft Teams)
     if method == Method::GET
         && path.starts_with("/api/addons/")
         && path.ends_with("/oauth/callback")
@@ -1410,7 +1410,7 @@ pub async fn handle_request(
             api_addon_system::handle_addon_oauth_callback(&db, &cipher, &path, &query_string).await,
             500,
         );
-        // Jesli callback zwrocil redirect_url — zrob HTTP redirect
+        // Jesli callback zwrocil redirect_url - zrob HTTP redirect
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&body) {
             if let Some(redirect_url) = parsed.get("redirect_url").and_then(|v| v.as_str()) {
                 let response = Response::builder()
@@ -1424,9 +1424,9 @@ pub async fn handle_request(
         return Ok(json_response_cors(status, body, cors_origin.as_deref()));
     }
 
-    // Addon OAuth login — wymaga auth; obsluzony w bloku z JWT ponizej.
+    // Addon OAuth login - wymaga auth; obsluzony w bloku z JWT ponizej.
 
-    // Service-to-Core frame pickup — services authenticate via X-Pickup-Token
+    // Service-to-Core frame pickup - services authenticate via X-Pickup-Token
     // (HMAC, scoped, one-shot) rather than JWT. Must be reachable WITHOUT the
     // dashboard's auth gate. See `api::frame_pickup`.
     if method == Method::POST && path == "/core/frame/pickup" {
@@ -1482,7 +1482,7 @@ pub async fn handle_request(
         let frame_ref = hdr(HDR_FRAME_REF);
         let service_id = hdr(HDR_SERVICE_ID);
         let request_id = hdr(HDR_REQUEST_ID);
-        // Unauth endpoint — reject oversized bodies before reading them.
+        // Unauth endpoint - reject oversized bodies before reading them.
         // Pickup handler ignores body entirely; 1 KiB is a safety margin.
         const PICKUP_BODY_LIMIT: u64 = 1024;
         let content_length: u64 = req
@@ -1520,7 +1520,7 @@ pub async fn handle_request(
         let issuer = crate::services::pickup_token_issuer();
         let storage = crate::services::frame_storage();
 
-        // F1b P3.C-3 — split verify from consume so a Peer-source token can
+        // F1b P3.C-3 - split verify from consume so a Peer-source token can
         // be routed through frame_proxy instead of touching the local LRU.
         let verified = match verify_pickup_headers(&pr, issuer, &db) {
             Ok(v) => v,
@@ -1614,7 +1614,7 @@ pub async fn handle_request(
         return Ok(pickup_outcome_to_response(outcome));
     }
 
-    // GET /frames/<ref>?token=&exp=&ref= — addon-facing multi-use signed URL
+    // GET /frames/<ref>?token=&exp=&ref= - addon-facing multi-use signed URL
     // for raw RGB24 frames out of `services::frame_storage`. Authenticated by
     // HMAC token only (no JWT, no cookies, no CSRF surface).
     if method == Method::GET && path.starts_with("/frames/") && path.len() > "/frames/".len() {
@@ -1661,7 +1661,7 @@ pub async fn handle_request(
                 pts,
             } => {
                 // Frame storage holds raw RGB24. For browser `<img src>` we
-                // must re-encode to JPEG — `application/octet-stream` would
+                // must re-encode to JPEG - `application/octet-stream` would
                 // fail to render and the dashboard would show a broken image.
                 // Quality 75 is a good MVP balance (~50-150 KB per 1080p
                 // frame). Later we will replace this snapshot polling with
@@ -1730,7 +1730,7 @@ pub async fn handle_request(
                     .unwrap());
             }
             FrameOutcome::NotFound => {
-                // Valid token pointing at an evicted/unknown frame — NOT a
+                // Valid token pointing at an evicted/unknown frame - NOT a
                 // verification failure, so it must not charge the strict bucket
                 // (a logged-in user hitting a stale thumbnail is legitimate).
                 return Ok(Response::builder()
@@ -1744,7 +1744,7 @@ pub async fn handle_request(
         }
     }
 
-    // GET /recordings/<ref>?token=&exp=&ref= — addon-facing signed URL for
+    // GET /recordings/<ref>?token=&exp=&ref= - addon-facing signed URL for
     // snapshot PNG / segment MP4. HMAC-only auth, exactly like /frames/.
     // Wired under `feature = "camera"` because the recording subsystem
     // (snapshot encoder + segment muxer + DB row helpers) is camera-gated.
@@ -1765,7 +1765,7 @@ pub async fn handle_request(
         {
             return Ok(resp);
         }
-        // Capture Range BEFORE `req` is released — the streamed response below
+        // Capture Range BEFORE `req` is released - the streamed response below
         // needs it, and `size` (required to resolve the range) is only known
         // after the file is opened.
         let range_header = req
@@ -1817,7 +1817,7 @@ pub async fn handle_request(
                 return match file_outcome {
                     RecordingFileOutcome::Ok { mut file, size } => {
                         // STREAMED, never slurped: a clip can be gigabytes. `<video>`
-                        // seeks via Range — without 206 + Content-Range the browser
+                        // seeks via Range - without 206 + Content-Range the browser
                         // abandons the source and reports a bare "Format error".
                         let (code, start, length) =
                             match parse_byte_range(range_header.as_deref(), size) {
@@ -1907,10 +1907,10 @@ pub async fn handle_request(
         }
     }
 
-    // GET /ml-studio/exports/<ref>?token=&exp=&ref= — signed URL for an ML
+    // GET /ml-studio/exports/<ref>?token=&exp=&ref= - signed URL for an ML
     // Studio project export archive (zip). HMAC-only auth, exactly like
-    // /recordings/. The ref IS the archive identity — there is no catalogue
-    // table — so existence + containment are decided on the filesystem.
+    // /recordings/. The ref IS the archive identity - there is no catalogue
+    // table - so existence + containment are decided on the filesystem.
     if method == Method::GET
         && path.starts_with("/ml-studio/exports/")
         && path.len() > "/ml-studio/exports/".len()
@@ -1930,7 +1930,7 @@ pub async fn handle_request(
         ) {
             return Ok(resp);
         }
-        // Capture Range BEFORE `req` is released — the streamed response below
+        // Capture Range BEFORE `req` is released - the streamed response below
         // needs it, and `size` (required to resolve the range) is only known
         // after the file is opened.
         let range_header = req
@@ -2047,10 +2047,10 @@ pub async fn handle_request(
         }
     }
 
-    // GET /project-studio/exports/<ref>?token=&exp=&ref= — signed URL for a
+    // GET /project-studio/exports/<ref>?token=&exp=&ref= - signed URL for a
     // Project Studio export archive (zip). HMAC-only auth, exactly like
-    // /ml-studio/exports/. The ref IS the archive identity — there is no
-    // catalogue table — so existence + containment are decided on the filesystem.
+    // /ml-studio/exports/. The ref IS the archive identity - there is no
+    // catalogue table - so existence + containment are decided on the filesystem.
     if method == Method::GET
         && path.starts_with("/project-studio/exports/")
         && path.len() > "/project-studio/exports/".len()
@@ -2070,7 +2070,7 @@ pub async fn handle_request(
         ) {
             return Ok(resp);
         }
-        // Capture Range BEFORE `req` is released — the streamed response below
+        // Capture Range BEFORE `req` is released - the streamed response below
         // needs it, and `size` (required to resolve the range) is only known
         // after the file is opened.
         let range_header = req
@@ -2187,7 +2187,7 @@ pub async fn handle_request(
         }
     }
 
-    // GET /tentaquant/artifacts/<ref>?token=&exp=&ref= — one run artifact out
+    // GET /tentaquant/artifacts/<ref>?token=&exp=&ref= - one run artifact out
     // of a laboratory's content store (counts, a state vector, a recorded
     // evolution). HMAC-only auth, exactly like /project-studio/exports/; the
     // ref carries org, instance and content hash, so the blob it names cannot
@@ -2289,7 +2289,7 @@ pub async fn handle_request(
         }
     }
 
-    // GET /models/manifest/<bundle_ref> — vision model-bundle manifest for
+    // GET /models/manifest/<bundle_ref> - vision model-bundle manifest for
     // instance-to-instance distribution. Auth: signed query (?token=&exp=&ref=,
     // same shape as /recordings) OR `Authorization: Bearer <api-key>` with an
     // explicit ('model_bundle', <bundle_ref>) allow scope. Per-file URLs inside
@@ -2369,7 +2369,7 @@ pub async fn handle_request(
         };
     }
 
-    // GET /models/file/<bundle_ref>/<name> — per-file download. Signed query
+    // GET /models/file/<bundle_ref>/<name> - per-file download. Signed query
     // derived from a manifest token OR the same Bearer API key that fetched
     // the manifest. Bodies stream in chunks (weights reach ~126 MB) through
     // the same StreamBody slot SSE uses.
@@ -2435,7 +2435,7 @@ pub async fn handle_request(
         return match outcome {
             FileOutcome::Ok { file, size } => {
                 // Handle was opened + fstat'ed during authorization (O_NOFOLLOW)
-                // — stream that same handle, never re-open by path.
+                // - stream that same handle, never re-open by path.
                 let stream: SseStream = Box::pin(file_stream(file));
                 Ok(apply_signed_url_security_headers(
                     Response::builder()
@@ -2468,7 +2468,7 @@ pub async fn handle_request(
         };
     }
 
-    // GET /ml-studio/share/<project_id>/manifest — cross-instance ML Studio
+    // GET /ml-studio/share/<project_id>/manifest - cross-instance ML Studio
     // project share manifest. Auth mirrors /models/manifest: signed query
     // (?token=&exp=&ref=) OR `Authorization: Bearer <api-key>` with an explicit
     // ('ml_studio_export', <project_id>) allow scope. The archive URL inside the
@@ -2556,7 +2556,7 @@ pub async fn handle_request(
         };
     }
 
-    // GET /ml-studio/share/<project_id>/archive — on-demand project export ZIP
+    // GET /ml-studio/share/<project_id>/archive - on-demand project export ZIP
     // (up to ~8 GB) for the same signed query OR Bearer API key that fetched the
     // manifest. Range is supported so a paused download resumes; the archive is
     // built/cached on demand behind a global build semaphore.
@@ -2577,7 +2577,7 @@ pub async fn handle_request(
         {
             return Ok(resp);
         }
-        // Capture Range BEFORE `req` is released — the streamed response needs
+        // Capture Range BEFORE `req` is released - the streamed response needs
         // it, and `size` (to resolve the range) is only known after the open.
         let range_header = req
             .headers()
@@ -2695,7 +2695,7 @@ pub async fn handle_request(
         };
     }
 
-    // GET /legal/<doc_id>?token=&exp=&org=&nonce= — HMAC-signed download of a
+    // GET /legal/<doc_id>?token=&exp=&org=&nonce= - HMAC-signed download of a
     // RODO/GDPR PDF artifact. HMAC-only auth, same shape as `/recordings`
     // plus `org` + `nonce` extra fields (the legal binding is per-tenant +
     // unguessable). F2 P8.c.
@@ -2833,7 +2833,7 @@ pub async fn handle_request(
             Err(_) => {
                 return Ok(json_error_cors(
                     401,
-                    "Niepoprawny lub wygasniety token",
+                    "Niepoprawny lub wygaśnięty token",
                     cors_origin.as_deref(),
                 ))
             }
@@ -2879,12 +2879,12 @@ pub async fn handle_request(
         }
     }
 
-    // Musimy skonsumowac body niezaleznie od metody — zaden route ponizej go
+    // Musimy skonsumowac body niezaleznie od metody - zaden route ponizej go
     // nie czyta (POST/PUT trafiajace tutaj koncza na 404), a nieodebrane body
     // przy odpowiedzi jest bledem protokolu HTTP.
     let _ = req.collect().await?;
 
-    // Addon OAuth login (wymaga auth — musimy znac user_id)
+    // Addon OAuth login (wymaga auth - musimy znac user_id)
     if method == Method::GET && path.starts_with("/api/addons/") && path.ends_with("/oauth/login") {
         let addon_id = path
             .strip_prefix("/api/addons/")
@@ -2895,7 +2895,7 @@ pub async fn handle_request(
                 api_addon_system::handle_addon_oauth_login(&db, &claims, addon_id).await,
                 500,
             );
-            // Jesli auth_url — redirect przegladarki
+            // Jesli auth_url - redirect przegladarki
             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&response_body) {
                 if let Some(auth_url) = parsed.get("auth_url").and_then(|v| v.as_str()) {
                     let response = Response::builder()
@@ -2929,7 +2929,7 @@ fn compute_ws_accept(key: &str) -> String {
 
 /// Waliduje WebSocket upgrade: sprawdza naglowek upgrade, JWT z naglowka
 /// Sec-WebSocket-Protocol (subprotocol auth: bearer.<token>), sec-websocket-key.
-/// VULN-007: Token TYLKO z Sec-WebSocket-Protocol — unikaj wycieku w logach/query string.
+/// VULN-007: Token TYLKO z Sec-WebSocket-Protocol - unikaj wycieku w logach/query string.
 /// Zwraca (ws_key, ws_accept, subprotocol) lub gotowy error response.
 /// subprotocol musi byc odzwierciedlony w odpowiedzi WebSocket (RFC 6455).
 fn validate_ws_upgrade(
@@ -3005,7 +3005,7 @@ fn validate_ws_upgrade(
     Ok((ws_key, accept, subprotocol))
 }
 
-/// Walidacja WS upgrade dla `/ws/api` — pozwala anonymous (login flow musi
+/// Walidacja WS upgrade dla `/ws/api` - pozwala anonymous (login flow musi
 /// zlozyc WS bez JWT zeby wyslac AuthLoginRequest). Auth-aware policy check
 /// dzieje sie potem per-handler.
 fn validate_ws_upgrade_optional_auth(
@@ -3039,7 +3039,7 @@ fn validate_ws_upgrade_optional_auth(
         .and_then(|v| v.split(',').find(|s| s.trim().starts_with("bearer.")))
         .map(|s| s.trim().to_string());
 
-    // Jesli token podany — zwaliduj. Brak tokena = anonymous OK.
+    // Jesli token podany - zwaliduj. Brak tokena = anonymous OK.
     if let Some(sub) = subprotocol.as_deref() {
         if let Some(token) = sub.strip_prefix("bearer.") {
             let jwt_secret =
@@ -3069,8 +3069,8 @@ fn validate_ws_upgrade_optional_auth(
 }
 
 /// Wyciaga (user_id, role) z JWT subprotokolu Sec-WebSocket-Protocol: bearer.<token>
-/// + DB lookup dla role (Zero Trust — JWT nie nosi role per VULN-004).
-/// Wolane PO `validate_ws_upgrade` (ktore juz zweryfikowalo token) — tu tylko
+/// + DB lookup dla role (Zero Trust - JWT nie nosi role per VULN-004).
+/// Wolane PO `validate_ws_upgrade` (ktore juz zweryfikowalo token) - tu tylko
 /// reparsujemy claims i wzbogacamy o role z DB.
 /// Zwraca None gdy nie udalo sie extract (degraduje do anonymous session).
 fn extract_ws_user_session(
@@ -3095,7 +3095,7 @@ fn extract_ws_user_session(
 
     // Zero Trust: role z DB lookup, nie z JWT (chroni przed token-replay z
     // odebranymi uprawnieniami). A still-valid JWT must NOT mint a session when
-    // the backing account was deleted or deactivated — resolve the account and
+    // the backing account was deleted or deactivated - resolve the account and
     // reject (no session) unless it exists AND is active.
     let account = db::repository::get_user_account_by_id(db, &claims.user_id)
         .ok()
@@ -3140,7 +3140,7 @@ pub struct CodeStudioRecovery {
     /// (§13.1).
     pub operations_completed: usize,
     /// Interrupted effects that are idempotent and whose precondition still
-    /// holds. They stay `pending` on purpose — the row is the coordinator's
+    /// holds. They stay `pending` on purpose - the row is the coordinator's
     /// instruction to re-issue them, and this pass never executes anything.
     pub operations_retryable: usize,
     /// Interrupted effects nothing could prove. They wait for a person, and a
@@ -3155,17 +3155,17 @@ pub struct CodeStudioRecovery {
 /// `error`.
 ///
 /// The order is the point:
-///   1. reap orphan terminals FIRST — a shell from the previous process still
+///   1. reap orphan terminals FIRST - a shell from the previous process still
 ///      holds the worktree and would keep writing into it while we reconcile;
 ///   2. close the sandboxes of the previous life, for the same reason and
 ///      because their rows keep a shared profile occupied for a session that is
 ///      about to be resumed;
 ///   3. verify the projection against the timeline, while the cached statuses
 ///      still say what the crashed process believed;
-///   4. settle the effect journal against the now-quiet worktree — every step
+///   4. settle the effect journal against the now-quiet worktree - every step
 ///      above exists so that what a probe reads is the state the crash left,
 ///      not something a survivor is still writing;
-///   5. only then sweep live sessions to `interrupted` — `verify_projection`
+///   5. only then sweep live sessions to `interrupted` - `verify_projection`
 ///      deliberately leaves `interrupted` alone, so doing this first would make
 ///      step 3 a no-op.
 ///
@@ -3207,7 +3207,7 @@ pub fn reconcile_code_studio(db: &DbPool, node_id: &str) -> CodeStudioRecovery {
             Ok(pool) => pool,
             Err(e) => {
                 // Expected for a workspace whose provisioning never created the
-                // directory — the registry row was just moved to `error` above.
+                // directory - the registry row was just moved to `error` above.
                 warn!(
                     "code studio: workspace '{}' has no runtime database: {e:#}",
                     workspace.id
@@ -3228,7 +3228,7 @@ pub fn reconcile_code_studio(db: &DbPool, node_id: &str) -> CodeStudioRecovery {
         };
 
         // Reconciliation only closes rows and drops the layers the temporary
-        // sweep already lost, so it needs no container configuration — nothing
+        // sweep already lost, so it needs no container configuration - nothing
         // here starts a runtime.
         let sandboxes = ExecMode::from_slug(&workspace.exec_mode)
             .ok_or_else(|| anyhow::anyhow!("unknown exec mode '{}'", workspace.exec_mode))
@@ -3337,14 +3337,14 @@ mod tests {
         headers
     }
 
-    /// §13 — the durability promise, exercised end to end.
+    /// §13 - the durability promise, exercised end to end.
     ///
     /// A crash leaves four kinds of debris, and this pass has to settle all of
     /// them in one go: a workspace stuck mid-provisioning, a session column
     /// that disagrees with its own timeline, a session the dead process still
     /// claims to be running, and a shell nobody owns. Before this pass was
     /// wired at boot, `reconcile_interrupted` and `verify_projection` had green
-    /// unit tests and NO caller — the promise held only in the test suite.
+    /// unit tests and NO caller - the promise held only in the test suite.
     #[test]
     fn code_studio_recovery_settles_everything_a_crash_left_behind() {
         use crate::code_studio::events::{self, EventPayload, SessionEvent};
@@ -3510,13 +3510,13 @@ mod tests {
         crate::paths::set_category_override(crate::paths::StorageCategory::Data, None);
     }
 
-    /// §13.1 — the effect journal and the sandboxes are settled BY THE BOOT
+    /// §13.1 - the effect journal and the sandboxes are settled BY THE BOOT
     /// PASS, not only by a function with a unit test.
     ///
     /// This is the same trap the test above records: `reconcile_interrupted`
     /// and `verify_projection` were green and uncalled until the pass was
     /// wired. `operations::reconcile` and `SandboxManager::reconcile_after_restart`
-    /// repeated it exactly — every effect a crash interrupted stayed `pending`
+    /// repeated it exactly - every effect a crash interrupted stayed `pending`
     /// for the life of the node, and no operation ever reached the `unknown`
     /// queue a person is supposed to work through. Asserting the OUTCOME here
     /// is what makes deleting the call a failing test rather than a silent

@@ -7,7 +7,7 @@
 //              assertions.
 //
 //              Why a proxy instead of pointing the provider straight at the
-//              model: the specs assert on `model.calls` — that the loop
+//              model: the specs assert on `model.calls` - that the loop
 //              iterated, that the tool catalogue reached the model, that tool
 //              results were fed back. Those assertions are the evidence the
 //              harness works. A proxy keeps them meaningful while EVERY
@@ -16,7 +16,7 @@
 //
 //              What is NOT faked here: nothing. The request is forwarded
 //              verbatim except for `model`, which is rewritten to the name the
-//              upstream actually serves — the provider is registered under a
+//              upstream actually serves - the provider is registered under a
 //              test-local repo name that the model server has never heard of.
 //
 // Example:
@@ -136,7 +136,7 @@ function startLiveModel() {
   const server = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
 
-    // Discovery — the external provider probes this before it will route.
+    // Discovery - the external provider probes this before it will route.
     // Answered locally under the name the provider was registered with, so the
     // probe does not depend on how the upstream labels its alias.
     if (req.method === 'GET' && (url === '/v1/models' || url === '/models')) {

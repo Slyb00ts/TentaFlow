@@ -1,4 +1,4 @@
-# TentaForge embeddings — the engine of llm/_services/tentaforge.toml serving
+# TentaForge embeddings - the engine of llm/_services/tentaforge.toml serving
 # Jina v5, Nemotron Embed and EmbeddingGemma 2. One process a deployed model, started by the same launcher
 # (llm/native/tentaforge/server); a preset's `repo` is an id of the engine's
 # catalogue, which it downloads and checks against a pinned SHA-256 itself.
@@ -62,19 +62,19 @@ bindings = [
 
 [[model_preset]]
 id = "tentaforge-jina-v5-small-retrieval-q8"
-display_name = "Jina v5 Small Retrieval — Q8_0 (~610 MB)"
+display_name = "Jina v5 Small Retrieval - Q8_0 (~610 MB)"
 repo = "jina-v5-small-retrieval-q8"
 recommended = true
 quantization = "Q8_0"
 
 [[model_preset]]
 id = "tentaforge-nemotron-embed-1b-q8"
-display_name = "Nemotron Embed 1B — Q8_0 (~1.2 GB)"
+display_name = "Nemotron Embed 1B - Q8_0 (~1.2 GB)"
 repo = "nemotron-embed-1b-q8"
 quantization = "Q8_0"
 
 [[model_preset]]
 id = "tentaforge-embeddinggemma2-q8"
-display_name = "EmbeddingGemma 2 — Q8_0 (~290 MB)"
+display_name = "EmbeddingGemma 2 - Q8_0 (~290 MB)"
 repo = "embeddinggemma2-q8"
 quantization = "Q8_0"

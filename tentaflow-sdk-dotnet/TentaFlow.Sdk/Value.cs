@@ -1,4 +1,4 @@
-// ===== File: Value.cs — generic CBOR Value model (mirror of spec protocol/value.rs) =====
+// ===== File: Value.cs - generic CBOR Value model (mirror of spec protocol/value.rs) =====
 // Typed representation of arbitrary CBOR data used everywhere the protocol
 // declares `Value` / `map<u8, Value>` / `map<tstr, Value>`. Encodes with
 // canonical (bytewise-sorted) map keys and rejects duplicate keys, matching

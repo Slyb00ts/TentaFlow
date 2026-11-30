@@ -1,4 +1,4 @@
-// ===== File: flow_engine/subflow_runner.rs — SubflowRunner: the foundation the
+// ===== File: flow_engine/subflow_runner.rs - SubflowRunner: the foundation the
 // subflow / loop / map / agent blocks reuse to run one flow as the body of
 // another (Harness §3.5.0, §3.5 block 8). Loads a flow by id, compiles it per
 // call, and runs `execute_blocking` on a CLONE of the parent ExecutionContext
@@ -95,7 +95,7 @@ fn guard_service_account_body(
 pub type SubflowRunnerSlot = Arc<parking_lot::RwLock<Option<Arc<SubflowRunner>>>>;
 
 /// Runs a flow as the body of another flow. Holds the DbPool plus a `Weak`
-/// reference to the AdapterRegistry — `Weak` breaks the ownership cycle
+/// reference to the AdapterRegistry - `Weak` breaks the ownership cycle
 /// `FlowDispatcher → AdapterRegistry → (adapter holding the slot) → SubflowRunner
 /// → AdapterRegistry`. The registry outlives every run (owned by the dispatcher),
 /// so upgrading the `Weak` only fails during shutdown, where a node error is the
@@ -132,7 +132,7 @@ impl SubflowRunner {
 
     /// Runs `flow_id` with `initial_envelope` as its trigger input on a clone of
     /// `parent_ctx`. `extra_depth` is added to the parent depth (1 for a single
-    /// nested run such as `subflow`/`agent`; `loop`/`map` bodies pass 1 too —
+    /// nested run such as `subflow`/`agent`; `loop`/`map` bodies pass 1 too -
     /// sequential repetition of the same body is legal, deeper nesting of the
     /// same flow is not, which the visited-set guard catches).
     ///
@@ -187,7 +187,7 @@ impl SubflowRunner {
     ///
     /// A child flow WITHOUT a streaming end-shape (no `from_port="stream"` edge)
     /// cannot be driven by `execute_streaming`; rather than fail, it runs
-    /// blocking and the single final payload is wrapped as one terminal delta —
+    /// blocking and the single final payload is wrapped as one terminal delta -
     /// callers always get a stream regardless of how the child was authored.
     /// The child's own finalizer (or the blocking persist) writes its
     /// `flow_executions` row; the returned outcome receiver lets the caller
@@ -282,12 +282,12 @@ impl SubflowRunner {
         // Clone the parent context, then rewrite exactly the fields that must be
         // distinct for the child:
         // - `parent_execution_id` is the parent's OWN execution id (when it has
-        //   one — light parents run with id 0), so a real child row links back to
+        //   one - light parents run with id 0), so a real child row links back to
         //   the parent; `execute_blocking` then assigns the child its own
         //   `execution_id`;
         // - `light` is propagated from the caller (loop iterations / map
         //   elements skip the audit row);
-        // - a fresh `UsageSink` — a shared sink would be drained by the nested
+        // - a fresh `UsageSink` - a shared sink would be drained by the nested
         //   run and steal the parent's per-node token attribution;
         // - `subflow_depth` + `extra_depth`;
         // - `subflow_visited` extended with the child flow id.
@@ -317,7 +317,7 @@ impl SubflowRunner {
 /// token an agent harness burned was counted into a sink nobody read: the run
 /// row settled at zero tokens and named no model, however much work it did.
 /// One aggregated entry keeps the attribution separation and makes the totals
-/// true. No double counting — per-model billing is rolled up at the LLM call,
+/// true. No double counting - per-model billing is rolled up at the LLM call,
 /// not from this sink.
 fn roll_up_child_usage(parent_ctx: &ExecutionContext, child_sink: &UsageSink, flow_id: &str) {
     let spent = child_sink.aggregate();
@@ -329,7 +329,7 @@ fn roll_up_child_usage(parent_ctx: &ExecutionContext, child_sink: &UsageSink, fl
     }
 }
 
-/// Output of `SubflowRunner::prepare` — the upgraded registry, the compiled
+/// Output of `SubflowRunner::prepare` - the upgraded registry, the compiled
 /// child flow, and the rewritten child execution context.
 pub(crate) struct Prepared {
     pub(crate) registry: Arc<AdapterRegistry>,
@@ -394,7 +394,7 @@ fn wrap_outcome_as_stream(
         }
     })
     .boxed();
-    // No producer ran here — the final envelope is the closest equivalent, it
+    // No producer ran here - the final envelope is the closest equivalent, it
     // carries the meta every node wrote on the way.
     let producer_input = Arc::new(outcome.final_envelope.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -533,7 +533,7 @@ mod tests {
         }
     }
 
-    /// §2.5 — a sub-flow (and every `loop` / `map` / `agent` body, which share
+    /// §2.5 - a sub-flow (and every `loop` / `map` / `agent` body, which share
     /// this runner) inherits the parent's provenance UNCHANGED, while the fields
     /// that must differ per child are rewritten.
     ///

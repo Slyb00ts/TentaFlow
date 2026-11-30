@@ -1,10 +1,10 @@
 # =============================================================================
 # Plik: depth-native.toml
-# Opis: Natywny (in-process) serwis szacowania GŁĘBI — Depth Anything V2 Metric
+# Opis: Natywny (in-process) serwis szacowania GŁĘBI - Depth Anything V2 Metric
 #       uruchamiany BEZPOŚREDNIO w Rust przez Burn (cubecl: CUDA/Metal/ROCm,
 #       wgpu/Vulkan fallback). Architektura wkompilowana w binarkę (build-time
 #       ONNX→Burn codegen), deploy embedded TYLKO rejestruje serwis + model w
-#       registry (żeby inne nody w mesh wiedziały) i pobiera wagi `.bpk` — nie
+#       registry (żeby inne nody w mesh wiedziały) i pobiera wagi `.bpk` - nie
 #       odpala osobnego procesu ani portu. To samo podejście co llama.cpp/whisper.
 #       Konsumowany wewnętrznie: kamera → metryczna głębia → chmura punktów →
 #       wspólna mapa (zero IPC, zero HTTP/JSON). Zastępuje serwis Python `depth`
@@ -15,8 +15,8 @@
 id = "depth-native"
 category = "vision"
 name = "Głębia natywna (Depth Anything V2, Burn)"
-description_pl = "Metryczna głębia z obrazu w czystym Rust (Burn, GPU) — bez Pythona, HTTP i JSON. ~27 ms/klatkę. Buduje chmurę punktów i mapę 3D z samej kamery, in-process."
-description_en = "Metric monocular depth fully in Rust (Burn, GPU) — no Python/HTTP/JSON, ~27 ms/frame. Builds a point cloud + 3D map from a single camera, in-process."
+description_pl = "Metryczna głębia z obrazu w czystym Rust (Burn, GPU) - bez Pythona, HTTP i JSON. ~27 ms/klatkę. Buduje chmurę punktów i mapę 3D z samej kamery, in-process."
+description_en = "Metric monocular depth fully in Rust (Burn, GPU) - no Python/HTTP/JSON, ~27 ms/frame. Builds a point cloud + 3D map from a single camera, in-process."
 homepage = "https://github.com/DepthAnything/Depth-Anything-V2"
 license = "apache-2.0"
 icon = "vision"

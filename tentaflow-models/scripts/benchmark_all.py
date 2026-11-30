@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # =============================================================================
 # Plik: benchmark_all.py
-# Opis: Unified benchmark — testuje WSZYSTKIE taski Qwen orchestratora.
+# Opis: Unified benchmark - testuje WSZYSTKIE taski Qwen orchestratora.
 # Uzycie:
-#   python3 scripts/benchmark_all.py                    — wszystkie taski
+#   python3 scripts/benchmark_all.py                    - wszystkie taski
 #   python3 scripts/benchmark_all.py --tasks intent guard
 #   python3 scripts/benchmark_all.py --gguf output/qwen-all-lora-Q5_K_M.gguf
 #   python3 scripts/benchmark_all.py --help
@@ -202,7 +202,7 @@ def predict_hf(task, input_text, lora_path=None):
 # ---------------------------------------------------------------------------
 
 def score_result(task, raw, record):
-    """Ocenia wynik — zwraca (exact_match, partial_match, details)."""
+    """Ocenia wynik - zwraca (exact_match, partial_match, details)."""
 
     if "expected" in record:
         expected = str(record["expected"])
@@ -402,7 +402,7 @@ Przyklady:
     # --base: tylko bazowy
     elif args.base:
         if args.gguf:
-            # Bazowy GGUF — szukaj lub każ wygenerowac
+            # Bazowy GGUF - szukaj lub każ wygenerowac
             base_gguf = args.gguf  # user moze podac sciezke do bazowego GGUF
             r = run_benchmark(lambda t, i: predict_gguf(base_gguf, t, i), tests, f"GGUF bazowy ({os.path.basename(base_gguf)})")
         else:

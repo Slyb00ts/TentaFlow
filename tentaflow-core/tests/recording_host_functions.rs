@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/recording_host_functions.rs — Recording + frame_url M1.W8 Chunk C
+// File: tests/recording_host_functions.rs - Recording + frame_url M1.W8 Chunk C
 // =============================================================================
 //
 // Drives the recording host-function surface through the `test_api::*` core
@@ -91,7 +91,7 @@ fn uniq(prefix: &str) -> String {
 
 fn temp_home_guard() -> tempfile::TempDir {
     // Sandbox the per-test HOME so recording_base_dir() points into a tempdir.
-    // We don't share a lock here — each test uses a unique camera_id under its
+    // We don't share a lock here - each test uses a unique camera_id under its
     // own HOME, and the snapshot/segment writers create the camera subdir on
     // demand, so parallel tests don't collide on filesystem paths.
     let d = tempfile::tempdir().unwrap();
@@ -244,7 +244,7 @@ async fn test_save_snapshot_cross_addon_frame_denied() {
     let camera_a = uniq("cam_cross_a");
     seed_camera(&db, &addon_a, &camera_a);
     // Note: we don't seed any camera for addon_b. addon_b tries to capture a
-    // frame whose owning camera belongs to addon_a — the ownership check on
+    // frame whose owning camera belongs to addon_a - the ownership check on
     // `cameras` for addon_b must surface NotFound.
     let state_b = make_state(&db, &addon_b, vec!["recording.write".into()]);
     let frame_ref = insert_frame(&camera_a, 8, 8, rgb_buf(8, 8));
@@ -280,7 +280,7 @@ fn test_save_segment_duration_out_of_range() {
     }
 }
 
-/// The segment source is always derived host-side from the owned camera row —
+/// The segment source is always derived host-side from the owned camera row -
 /// the input wire shape has no `source_url` field at all, so an addon cannot
 /// inject a path. We assert the only thing failing is the GStreamer pipeline
 /// against the (nonexistent) `/tmp/whatever.mp4` from the camera row, never a
@@ -300,7 +300,7 @@ async fn test_save_segment_uses_camera_url_not_input() {
     });
     let (rc, _) = rec::save_segment_with_raw_input(&state, &payload);
     // Either Operation (pipeline failure on the missing /tmp/whatever.mp4) or
-    // PayloadTooLarge — what must NOT happen is success (Ok=0), which would
+    // PayloadTooLarge - what must NOT happen is success (Ok=0), which would
     // mean the host honored an addon-supplied source instead of the camera row.
     assert_ne!(
         rc,
@@ -309,7 +309,7 @@ async fn test_save_segment_uses_camera_url_not_input() {
     );
 }
 
-/// Recording ref must follow the strict `(snap|clip)_<uuidv4>` regex —
+/// Recording ref must follow the strict `(snap|clip)_<uuidv4>` regex -
 /// path-traversal payloads must be rejected before any DB lookup.
 #[test]
 fn test_recording_ref_invalid_format_rejected() {
@@ -348,7 +348,7 @@ async fn test_save_segment_basic() {
     let sample =
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/test/sample_traffic.mp4");
     if !sample.exists() {
-        eprintln!("skipping — sample mp4 missing");
+        eprintln!("skipping - sample mp4 missing");
         return;
     }
     let payload = encode(&RecordingSaveSegmentInput {
@@ -482,7 +482,7 @@ async fn test_get_stream_basic() {
 /// Oversized get_stream must be rejected by the host-side pre-check (using the
 /// file_size_bytes from the DB row + base64 expansion estimate) BEFORE the
 /// host reads the file from disk. We seed a recording row pointing at a real
-/// (small) file but lie about its size in DB — the pre-check should still
+/// (small) file but lie about its size in DB - the pre-check should still
 /// fire on the lie alone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_get_stream_oversized_rejected_before_read() {
@@ -502,7 +502,7 @@ async fn test_get_stream_oversized_rejected_before_read() {
     let parsed: SaveRecordingOut = decode(&out);
     let recording_ref = parsed.recording_ref.clone();
 
-    // Forge the DB row's file_size_bytes to 7 MiB — base64 expands to >9 MiB
+    // Forge the DB row's file_size_bytes to 7 MiB - base64 expands to >9 MiB
     // which exceeds the ServiceCall 8 MiB cap.
     {
         let conn = db.write().unwrap();
@@ -528,7 +528,7 @@ async fn test_get_stream_oversized_rejected_before_read() {
 /// Purge must surface an error (and NOT soft-delete the DB row, NOT audit
 /// `ok`) when the underlying filesystem remove fails for any reason other
 /// than NotFound. We simulate that by pointing the catalog row at a path
-/// whose parent is a regular file — `unlink` then returns ENOTDIR.
+/// whose parent is a regular file - `unlink` then returns ENOTDIR.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_purge_io_error_returns_error_no_db_soft_delete() {
     let _home = temp_home_guard();
@@ -543,7 +543,7 @@ async fn test_purge_io_error_returns_error_no_db_soft_delete() {
     let parsed: SaveRecordingOut = decode(&out);
     let recording_ref = parsed.recording_ref.clone();
 
-    // Repoint the on-disk file at a bogus path whose parent is a file — any
+    // Repoint the on-disk file at a bogus path whose parent is a file - any
     // `unlink` against it surfaces a non-NotFound IO error.
     let bogus_parent =
         std::env::temp_dir().join(format!("tf_purge_io_{}.dat", uuid::Uuid::new_v4()));
@@ -569,7 +569,7 @@ async fn test_purge_io_error_returns_error_no_db_soft_delete() {
         AbiError::Operation.as_i32(),
         "fs-level purge failure must surface as Operation"
     );
-    // DB row must still be active (purged_at IS NULL) — host did NOT lie that
+    // DB row must still be active (purged_at IS NULL) - host did NOT lie that
     // the purge succeeded.
     let row = get_recording_for_addon(&db, &addon, &recording_ref, None).unwrap();
     assert!(
@@ -670,7 +670,7 @@ async fn test_frame_url_basic_and_validation() {
     assert!(v.url.starts_with("/frames/"));
     assert!(v.url.contains("token="));
 
-    // TTL too small — FrameUrl scope min is 5 s (dashboard live tile needs short
+    // TTL too small - FrameUrl scope min is 5 s (dashboard live tile needs short
     // TTLs so a leaked URL becomes useless quickly). 4 s falls below the floor.
     let payload = encode(&FrameUrlInput {
         frame_ref: frame_ref.clone(),

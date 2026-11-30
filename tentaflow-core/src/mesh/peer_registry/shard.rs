@@ -1,4 +1,4 @@
-// === File: peer_registry/shard.rs — sharded storage map keyed by NodeId ===
+// === File: peer_registry/shard.rs - sharded storage map keyed by NodeId ===
 
 use parking_lot::RwLock;
 use std::collections::HashMap;

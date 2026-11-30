@@ -1,9 +1,9 @@
-// ===== File: modules/tentabus/topic-state.js — a topic's Stan section: its traffic, what needs attention and who reads it =====
+// ===== File: modules/tentabus/topic-state.js - a topic's Stan section: its traffic, what needs attention and who reads it =====
 //
 // Read only. Four tiles from the live stats snapshot and the topic's own
 // partitions (the time of the oldest message kept), the alerts of this topic
-// with a button to the place where each is dealt with — the same rules as
-// the overview's alerts, so a topic flagged here is the one Przegląd names —
+// with a button to the place where each is dealt with - the same rules as
+// the overview's alerts, so a topic flagged here is the one Przegląd names -
 // and the consumers reading it, each leading to its page. Everything here is
 // painted in place on every poll: the skeleton never changes for a given set
 // of alerts and consumers.
@@ -24,7 +24,7 @@ const sprite = (id) => `<svg class="icon" aria-hidden="true"><use href="#i-${id}
 
 /**
  * The four tiles, from the topic's stats row (`null` before the snapshot
- * lists it — a topic created a moment ago has no traffic yet), the whole
+ * lists it - a topic created a moment ago has no traffic yet), the whole
  * snapshot and the topic's partitions.
  */
 export function stateKpis({ topicStats, stats, partitions, groups, nowMs }) {
@@ -250,7 +250,7 @@ export function paintStateSection(host, view) {
     const el = list.children[i];
     if (!el) return;
     setText(el.querySelector('[data-role="state"]'), T(c.keyGone ? 'detail.state.consumer_key_gone' : c.paused ? 'detail.state.consumer_paused' : 'detail.state.consumer_running'));
-    setText(el.querySelector('[data-role="waiting"]'), c.waiting == null ? '—' : T('detail.state.consumer_waiting', { count: fmtCount(c.waiting) }));
+    setText(el.querySelector('[data-role="waiting"]'), c.waiting == null ? '-' : T('detail.state.consumer_waiting', { count: fmtCount(c.waiting) }));
     const bar = el.querySelector('[data-role="bar"]');
     setAttr(bar, 'value', String(c.share));
     setAttr(bar, 'tone', isLagging(groups.find((g) => g.group === c.group), nowMs) || c.paused ? 'warning' : 'accent');

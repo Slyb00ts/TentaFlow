@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: rerank_probe.rs
-// Opis: Diagnostyka rerankera GGUF — ocenia pytanie względem fragmentów pliku
+// Opis: Diagnostyka rerankera GGUF - ocenia pytanie względem fragmentów pliku
 //       tekstowego (jeden fragment = akapit rozdzielony pustą linią) i drukuje
 //       wyniki od najlepszego.
 // Przykład: cargo run --example rerank_probe --features llama -- --model r.gguf --query "..." --docs docs.txt

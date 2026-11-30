@@ -1,4 +1,4 @@
-// === File: addon/ui/form.rs — form primitives (Input/Textarea/Select/MultiSelect/Checkbox/Radio/RadioGroup/RadioCardGroup/Toggle/Slider/SliderRow/DatePicker/DateRangePicker/TimePicker/FileUpload/Search/Form/FormField/FormGroup) ===
+// === File: addon/ui/form.rs - form primitives (Input/Textarea/Select/MultiSelect/Checkbox/Radio/RadioGroup/RadioCardGroup/Toggle/Slider/SliderRow/DatePicker/DateRangePicker/TimePicker/FileUpload/Search/Form/FormField/FormGroup) ===
 
 use serde::{Deserialize, Serialize};
 
@@ -7,7 +7,7 @@ use super::theme::{Color, IconName};
 use super::UiComponent;
 
 // =============================================================================
-// FormComponent — sub-enum for interactive form primitives
+// FormComponent - sub-enum for interactive form primitives
 // =============================================================================
 
 /// Form-input primitives. JSON tags collide with pre-2.1 `Legacy*` variants
@@ -16,7 +16,7 @@ use super::UiComponent;
 ///
 /// Embedding rules: variants holding `UiComponent` (`Form.children`,
 /// `FormField.child`, `FormGroup.children`) reject overlay-kind containers
-/// just like every other category — handled via
+/// just like every other category - handled via
 /// `super::reject_overlay_kind_in_root` + recursive validation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -372,7 +372,7 @@ fn default_radio_card_columns() -> u8 {
 // =============================================================================
 
 /// HTML-style input semantic. Drives the renderer's keyboard, autofill and
-/// validation hints. `Number` does not imply numeric coercion at this layer —
+/// validation hints. `Number` does not imply numeric coercion at this layer -
 /// the value stays a `String`; addons coerce inside their action handlers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -414,7 +414,7 @@ pub struct RadioOption {
     pub disabled: bool,
 }
 
-/// Wizard-style "card" radio option (M13/M15) — richer than `RadioOption`:
+/// Wizard-style "card" radio option (M13/M15) - richer than `RadioOption`:
 /// title + description + icon/image + optional badge.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RadioCardOption {
@@ -828,7 +828,7 @@ fn validate_radio_card_options_unique(
 
 /// ISO 8601 `YYYY-MM-DD` shape check: ASCII digits at positions 0..4, 5..7,
 /// 8..10 and dashes at 4 and 7. Does not validate calendar correctness
-/// (no leap-year math) — the renderer's date picker normalises that.
+/// (no leap-year math) - the renderer's date picker normalises that.
 fn validate_iso_date(s: &str) -> anyhow::Result<()> {
     let b = s.as_bytes();
     if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
@@ -846,7 +846,7 @@ fn validate_iso_date(s: &str) -> anyhow::Result<()> {
 }
 
 /// `HH:MM` 24-hour clock shape check. Does not enforce HH < 24 or MM < 60
-/// strictly — renderer's time picker clamps that. We only reject obviously
+/// strictly - renderer's time picker clamps that. We only reject obviously
 /// malformed strings (wrong length, wrong separator, non-digits).
 fn validate_iso_time(s: &str) -> anyhow::Result<()> {
     let b = s.as_bytes();

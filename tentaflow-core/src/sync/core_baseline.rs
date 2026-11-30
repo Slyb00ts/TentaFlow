@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sync/core_baseline.rs
-// Opis: Rdzen baseline-adopt pairingu — deterministyczna elekcja dawcy,
+// Opis: Rdzen baseline-adopt pairingu - deterministyczna elekcja dawcy,
 //       snapshot platformowych tabel core po stronie dawcy oraz atomowy import
 //       baseline'u po stronie joinera (jedna transakcja SQLite + adopt epoch).
 //       Transport iroh (streaming chunkow) podpinany jest w kroku 2.
@@ -23,7 +23,7 @@ use crate::db::{self, DbPool};
 use crate::sync::ledger::{LedgerResult, SyncLedgerError};
 
 /// Klucz w `settings` trzymajacy persystowany single-flight stan adopcji.
-/// Jeden wiersz na nod — adopcja jest globalna dla noda, nie per-peer, bo nod
+/// Jeden wiersz na nod - adopcja jest globalna dla noda, nie per-peer, bo nod
 /// moze byc w danym momencie albo dawca, albo joinerem, nigdy obojgiem.
 pub const BASELINE_ADOPT_STATE_KEY: &str = "baseline_adopt_state";
 
@@ -53,7 +53,7 @@ const BASELINE_ADOPT_ACTIVE_TTL_SECS: i64 = 60 * 60;
 // =============================================================================
 
 /// Rola lokalnego noda w trwajacej adopcji. Nod w roli `Donor` odmawia startu
-/// jako `Joiner` i odwrotnie, dopoki stan nie zostanie wyczyszczony — to chroni
+/// jako `Joiner` i odwrotnie, dopoki stan nie zostanie wyczyszczony - to chroni
 /// przed split-brain (A-joins-B && B-joins-A jednoczesnie).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BaselineRole {
@@ -63,7 +63,7 @@ pub enum BaselineRole {
 
 /// Faza maszyny stanow adopcji. Persystowana po kazdym przejsciu, dzieki czemu
 /// restart w trakcie transferu wie, gdzie wznowic, a powtorny import (re-pair)
-/// jest idempotentny — `Completed` blokuje drugi destrukcyjny przebieg.
+/// jest idempotentny - `Completed` blokuje drugi destrukcyjny przebieg.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BaselinePhase {
     /// Role uzgodnione, transfer jeszcze nie ruszyl.
@@ -75,9 +75,9 @@ pub enum BaselinePhase {
     /// Import (merge tabel) zacommitowany TRWALE, ale post-commit adopcja epocha
     /// + reseed jeszcze nie zakonczona. Krytyczne dla idempotencji: po awarii na
     /// kroku epoch-adopt baza jest juz scalona, wiec re-pair NIE moze importowac
-    /// drugi raz — musi tylko wznowic epoch-adopt+reseed do `Completed`.
+    /// drugi raz - musi tylko wznowic epoch-adopt+reseed do `Completed`.
     Imported,
-    /// Import zacommitowany, epoch zaadoptowany — adopcja zakonczona.
+    /// Import zacommitowany, epoch zaadoptowany - adopcja zakonczona.
     Completed,
 }
 
@@ -102,7 +102,7 @@ pub fn store_adopt_state(db: &DbPool, state: &BaselineAdoptState) -> LedgerResul
 /// Zapisuje stan adopcji single-flight W OBREBIE przekazanej transakcji. Uzywane
 /// przez import baseline'u, by faza `Imported` byla utrwalona ATOMOWO z merge'em
 /// tabel (ten sam `tx.commit()`). Bez tego istnialo okno: commit merge'a, potem
-/// osobny zapis fazy — crash pomiedzy zostawial DB scalony z faza `Importing`,
+/// osobny zapis fazy - crash pomiedzy zostawial DB scalony z faza `Importing`,
 /// wiec re-pair importowal drugi raz.
 fn store_adopt_state_tx(tx: &Transaction<'_>, state: &BaselineAdoptState) -> LedgerResult<()> {
     let json = serde_json::to_string(state)
@@ -204,12 +204,12 @@ pub fn load_adopt_report(db: &DbPool) -> LedgerResult<Option<BaselineImportRepor
 
 /// Czy istniejacy stan adopcji blokuje nowy start celujacy w
 /// `(desired, peer, epoch)`. Dowolna trwajaca adopcja (faza != Completed) blokuje
-/// KAZDY nowy start o innym celu — niezaleznie od roli/peera/epocha. To
+/// KAZDY nowy start o innym celu - niezaleznie od roli/peera/epocha. To
 /// szczelniejsza bramka single-flight niz "tylko przeciwna rola": dwa starty tej
 /// samej roli z roznymi peerami (albo ten sam peer/inny epoch) nie moga juz oba
 /// wygrac, bo pierwszy zajmuje slot, a drugi widzi konflikt. Identyczny cel
-/// (`role+peer+epoch`) NIE jest konfliktem — to wznowienie. `Completed` zwalnia
-/// slot (poprzednia adopcja skonczona). Czysta funkcja decyzyjna — bez I/O.
+/// (`role+peer+epoch`) NIE jest konfliktem - to wznowienie. `Completed` zwalnia
+/// slot (poprzednia adopcja skonczona). Czysta funkcja decyzyjna - bez I/O.
 fn conflicts_with(
     existing: &BaselineAdoptState,
     desired: BaselineRole,
@@ -230,7 +230,7 @@ fn conflicts_with(
     // (the peer turned out to be the empty one), and a node armed as DONOR may need
     // to become JOINER when it decides to pull. `Elected` means "armed, no transfer
     // started", so the flip is safe. This is narrow: only the `Elected` phase, only
-    // the same peer+epoch — an active transfer (Receiving/Importing/Imported) or a
+    // the same peer+epoch - an active transfer (Receiving/Importing/Imported) or a
     // different peer/epoch still conflicts, so split-brain protection is intact.
     if existing.peer == peer && &existing.epoch == epoch && existing.phase == BaselinePhase::Elected
     {
@@ -241,18 +241,18 @@ fn conflicts_with(
 
 /// Age of the persisted adopt state in seconds, derived from
 /// `settings.updated_at` (SQLite `datetime('now')` format, UTC). `None` when the
-/// timestamp is missing or unparseable — callers treat that as stale.
+/// timestamp is missing or unparseable - callers treat that as stale.
 fn adopt_state_age_secs(updated_at: Option<&str>) -> Option<i64> {
     let parsed = chrono::NaiveDateTime::parse_from_str(updated_at?, "%Y-%m-%d %H:%M:%S").ok()?;
     Some((chrono::Utc::now().naive_utc() - parsed).num_seconds())
 }
 
 /// Whether a CONFLICTING adopt state is stale and may be evicted. Pure decision
-/// function — the age is computed by the caller. An armed adopt whose
+/// function - the age is computed by the caller. An armed adopt whose
 /// counterpart vanished (e.g. the joiner never pulled the baseline) must not
 /// wedge the single-flight slot forever: mesh self-heal via epoch-reconcile
 /// depends on this slot freeing itself. A missing/unparseable timestamp
-/// (`None`) counts as stale — a corrupt timestamp must not wedge the slot.
+/// (`None`) counts as stale - a corrupt timestamp must not wedge the slot.
 fn is_stale_adopt_state(phase: BaselinePhase, age_secs: Option<i64>) -> bool {
     let Some(age) = age_secs else {
         return true;
@@ -273,7 +273,7 @@ fn is_stale_adopt_state(phase: BaselinePhase, age_secs: Option<i64>) -> bool {
 /// (A-joins-B && B-joins-A jednoczesnie).
 ///
 /// Idempotencja re-pair: gdy istniejacy stan dotyczy TEGO SAMEGO peera+epocha i
-/// jest juz w fazie `Imported`/`Completed`, NIE jest to konflikt — zwracamy
+/// jest juz w fazie `Imported`/`Completed`, NIE jest to konflikt - zwracamy
 /// `BeginOutcome::Resume(existing)`, by wywolujacy wznowil (nie restartowal)
 /// adopcje. Swiezy start zwraca `BeginOutcome::Started`.
 pub enum BeginOutcome {
@@ -380,10 +380,10 @@ pub fn begin_adopt_atomic(
 
 /// Deterministyczny wybor rol. Niezaleznie od tego, ktora strona zainicjowala,
 /// obie strony policza ten sam wynik z tych samych wejsc:
-///   - gdy `proposed_donor` jest jednym z node_id (admin wskazal dawce) — wygrywa
+///   - gdy `proposed_donor` jest jednym z node_id (admin wskazal dawce) - wygrywa
 ///     wskazany;
 ///   - w przeciwnym razie LEKSYKOGRAFICZNIE NIZSZY node_id zostaje dawca.
-/// Druga strona MUSI byc joinerem. Funkcja jest czysta — wlasnie ta wlasnosc
+/// Druga strona MUSI byc joinerem. Funkcja jest czysta - wlasnie ta wlasnosc
 /// daje zbieznosc dual-initiate do jednego dawcy (brak A-joins-B && B-joins-A).
 pub fn decide_roles(
     local_node_id: &str,
@@ -414,7 +414,7 @@ pub fn decide_roles(
 /// node_id, so the result is deterministic and identical on both sides given the
 /// same two `(node_id, op_count)` pairs. This is the rule the auto-pairing path
 /// needs: a freshly installed (near-empty) node must adopt FROM the established
-/// data-holder, never the reverse — donating an empty baseline over a populated
+/// data-holder, never the reverse - donating an empty baseline over a populated
 /// peer would wipe that peer's content. Returns `(donor, joiner)`.
 pub fn decide_roles_by_content(
     local_node_id: &str,
@@ -446,7 +446,7 @@ pub fn local_role(local_node_id: &str, donor: &str) -> BaselineRole {
 
 /// Sprawdza, ze ACK dawcy zgadza sie z tym, co joiner wynegocjowal lokalnie.
 /// Transfer wolno zaczac dopiero, gdy obie strony ACK ten sam `(donor, joiner,
-/// epoch)` — inaczej rolnik mialby niespojny obraz i mozliwy byłby split-brain.
+/// epoch)` - inaczej rolnik mialby niespojny obraz i mozliwy byłby split-brain.
 pub fn validate_ack_agreement(
     ack: &BaselineAck,
     expected_donor: &str,
@@ -666,7 +666,7 @@ pub fn capture_baseline_snapshot(
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
 
     let snapshot = capture_baseline_snapshot_tx(&tx, epoch)?;
-    // Read-only transakcja — commit zwalnia migawke bez zmian.
+    // Read-only transakcja - commit zwalnia migawke bez zmian.
     tx.commit()
         .map_err(|e| SyncLedgerError::Runtime(e.to_string()))?;
     Ok(snapshot)
@@ -995,7 +995,7 @@ fn capture_baseline_snapshot_tx(
 /// sends them: upgrade the fleet first, then add nodes.
 pub const BASELINE_SCHEMA_VERSION: u32 = 2;
 
-/// Liczba importowanych tabel — uzywane przez naglowek transferu (`tables`).
+/// Liczba importowanych tabel - uzywane przez naglowek transferu (`tables`).
 pub const BASELINE_TABLE_NAMES: &[&str] = &[
     "organizations",
     "roles",
@@ -1030,7 +1030,7 @@ pub fn deserialize_snapshot(bytes: &[u8]) -> LedgerResult<BaselineSnapshot> {
 }
 
 /// Dzieli surowy snapshot na chunki o staloj wielkosci, kazdy z hashem swojej
-/// zawartosci. Hash jest weryfikowany przy skladaniu — uszkodzony chunk jest
+/// zawartosci. Hash jest weryfikowany przy skladaniu - uszkodzony chunk jest
 /// wykrywany zanim snapshot trafi do importu.
 pub fn chunk_snapshot(bytes: &[u8]) -> Vec<BaselineChunk> {
     bytes
@@ -1045,7 +1045,7 @@ pub fn chunk_snapshot(bytes: &[u8]) -> Vec<BaselineChunk> {
 }
 
 /// Gorny limit calego snapshotu (bajty surowego CBOR). Joiner odrzuca transfer,
-/// ktorego zsumowane chunki przekraczaja ten limit — chroni przed snapshotem
+/// ktorego zsumowane chunki przekraczaja ten limit - chroni przed snapshotem
 /// rozdmuchanym przez zlosliwego/uszkodzonego dawce do OOM. 256 MiB to zapas
 /// rzedow wielkosci ponad realny baseline platformowy single-org noda.
 pub const BASELINE_MAX_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
@@ -1083,8 +1083,8 @@ pub fn build_baseline_header(snapshot: &BaselineSnapshot, raw: &[u8]) -> Baselin
 /// Sklada chunki z powrotem w surowy snapshot, egzekwujac naglowek transferu.
 /// Weryfikuje: (1) ciaglosc `seq` 0..n bez luk i duplikatow, (2) `content_hash`
 /// kazdego chunka (uszkodzenie w miejscu), (3) `header.max_bytes` (suma nie moze
-/// przekroczyc limitu — odrzuca OOM-bomb), (4) `header.total_bytes` (skladniki
-/// musza dokladnie odtworzyc deklarowany rozmiar — wykrywa ucinanie/dolepianie),
+/// przekroczyc limitu - odrzuca OOM-bomb), (4) `header.total_bytes` (skladniki
+/// musza dokladnie odtworzyc deklarowany rozmiar - wykrywa ucinanie/dolepianie),
 /// (5) hash CALOSCI z naglowka (wykrywa chunk z przepisanym `seq` lub
 /// przestawiony, ktorego per-chunk hash sam by nie zlapal). Joiner NIGDY nie
 /// importuje czesciowego/uszkodzonego/zmanipulowanego baseline'u.
@@ -1153,7 +1153,7 @@ pub fn reassemble_chunks(
 // Atomowy import (strona joinera)
 // =============================================================================
 
-/// Wynik importu — co dokladnie zostalo zmapowane/scalone. Uzywane przez UX
+/// Wynik importu - co dokladnie zostalo zmapowane/scalone. Uzywane przez UX
 /// kroku 3 do pokazania podsumowania adopcji.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BaselineImportReport {
@@ -1170,12 +1170,12 @@ pub struct BaselineImportReport {
 /// SQLite: bledny krok cofa transakcje i zostawia joinera nietknietego.
 ///
 /// Kolejnosc operacji:
-///   (a) upsert wierszy dawcy po UUID PK — deterministyczne seedy (role,
+///   (a) upsert wierszy dawcy po UUID PK - deterministyczne seedy (role,
 ///       org-default) zlewaja sie po tym samym id; user-created dawcy wstawiane;
 ///   (b) polityka kolizji UNIQUE: DAWCA wygrywa, kolidujacy rekord JOINERA
 ///       dostaje deterministyczny suffix (albo unpublish dla model name);
 ///   (c) remap lokalnych danych joinera do org dawcy: org_memberships,
-///       sync_user_org_profiles, sync_resource_acl, node_user_assignments —
+///       sync_user_org_profiles, sync_resource_acl, node_user_assignments -
 ///       match po dokladnym emailu mapuje na usera dawcy, inaczej user joinera
 ///       zostaje nowym czlonkiem org dawcy;
 ///   (d) po COMMIT (poza transakcja): reset partycji core + adopt epoch dawcy +
@@ -1192,7 +1192,7 @@ pub fn import_baseline(
     let donor_org_id = primary_donor_org(snapshot)?;
 
     // Atomowy single-flight: sprawdzenie+zapis w jednej transakcji. `Resume`
-    // oznacza, ze ta sama adopcja jest juz `Imported`/`Completed` — DB scalony,
+    // oznacza, ze ta sama adopcja jest juz `Imported`/`Completed` - DB scalony,
     // wiec NIE importujemy drugi raz; wznawiamy tylko post-commit kroki.
     match begin_adopt_atomic(
         db,
@@ -1227,7 +1227,7 @@ pub fn import_baseline(
             Ok(report) => report,
             Err(e) => {
                 // Rollback automatyczny przy drop(tx). Stan zostaje `Importing`
-                // (faza < Imported), co znaczy "DB jeszcze NIE scalony" — re-pair
+                // (faza < Imported), co znaczy "DB jeszcze NIE scalony" - re-pair
                 // wystartuje pelny import od nowa. Joiner nietkniety.
                 warn!(donor = %donor_node_id, "baseline import failed before commit, rolling back: {e}");
                 return Err(e);
@@ -1236,7 +1236,7 @@ pub fn import_baseline(
 
         // Faza `Imported` zapisana W TEJ SAMEJ TRANSAKCJI co merge tabel: commit
         // ATOMOWO scala DB i oznacza go jako zaimportowany. Brak okna miedzy
-        // commitem merge'a a zapisem fazy — crash po commicie widzi `Imported`
+        // commitem merge'a a zapisem fazy - crash po commicie widzi `Imported`
         // (re-pair wznawia tylko post-commit), crash przed commitem cofa wszystko
         // (faza < Imported -> pelny re-import).
         store_adopt_state_tx(
@@ -1276,7 +1276,7 @@ pub fn import_baseline(
 
 /// Wznawia adopcje, ktorej merge tabel JUZ sie zakonczyl (faza
 /// `Imported`/`Completed`). Idempotentne: dla `Completed` no-op; dla `Imported`
-/// dokancza tylko post-commit epoch-adopt+reseed. NIE dotyka tabel — baza jest
+/// dokancza tylko post-commit epoch-adopt+reseed. NIE dotyka tabel - baza jest
 /// juz scalona, ponowny import zdublowalby remapy i nadpisalby suffiksy.
 fn resume_post_commit(
     db: &DbPool,
@@ -1313,7 +1313,7 @@ fn resume_post_commit(
 
 /// Post-commit: adoptuj epoch dawcy + reseed, potem utrwal `Completed`. Wymaga
 /// aktywnego runtime sync (Fjall ledger). W testach in-process (gole DbPool bez
-/// runtime) `adopt_donor_baseline_epoch` jest no-opem — transakcja SQLite jest
+/// runtime) `adopt_donor_baseline_epoch` jest no-opem - transakcja SQLite jest
 /// juz zatwierdzona i w pelni testowalna. Repeatable: reseed czyta scalony stan
 /// SQLite, wiec ponowne wywolanie (re-pair) emituje ten sam SCALONY baseline.
 fn finish_post_commit(
@@ -1355,7 +1355,7 @@ fn primary_donor_org(snapshot: &BaselineSnapshot) -> LedgerResult<String> {
         )),
         many => Err(SyncLedgerError::Runtime(format!(
             "baseline snapshot carries {} active organizations; phase C requires a single-org \
-             donor — refusing import (multi-org adopt would drop the other orgs' rows)",
+             donor - refusing import (multi-org adopt would drop the other orgs' rows)",
             many.len()
         ))),
     }
@@ -1375,7 +1375,7 @@ fn import_baseline_tx(
 
     // Donor user_id-y, ktore sa UPRZYWILEJOWANE: `is_admin=1` albo zwiazane z
     // rola org-admina (membership w org dawcy z rola o uprawnieniu `org.admin`).
-    // Email-match NIE moze scalic usera joinera w takie konto — niewerifikowany
+    // Email-match NIE moze scalic usera joinera w takie konto - niewerifikowany
     // email == przejecie konta admina. Tacy userzy joinera zostaja osobni.
     let privileged_donor_ids = privileged_donor_user_ids(snapshot, donor_org_id);
 
@@ -1399,7 +1399,7 @@ fn import_baseline_tx(
         .map(|u| u.id.as_str())
         .collect();
 
-    // Lokalni (joinera) userzy PRZED importem — uzywane do remapu i kolizji.
+    // Lokalni (joinera) userzy PRZED importem - uzywane do remapu i kolizji.
     let local_users = read_local_users(tx)?;
 
     // (b) Kolizje UNIQUE: dawca wygrywa. Najpierw rozsuwamy kolidujace UNIQUE
@@ -1429,12 +1429,12 @@ fn import_baseline_tx(
         if let Some(donor_id) = mapped_donor_id {
             report.users_merged_by_email += 1;
             // User joinera jest TYM SAMYM czlowiekiem co (nie-uprzywilejowany)
-            // user dawcy — przepinamy dane joinera na id dawcy, lokalny wiersz
+            // user dawcy - przepinamy dane joinera na id dawcy, lokalny wiersz
             // joinera znika.
             remap_user_owned_rows(tx, &local.id, donor_id, donor_org_id, &map_err)?;
         } else {
             // Nowy czlowiek (rozny email, ALBO email rowny kontu uprzywilejowanemu
-            // dawcy — wtedy nie merguje, zostaje osobny; loguj WARN). Zostaje
+            // dawcy - wtedy nie merguje, zostaje osobny; loguj WARN). Zostaje
             // wlasnym userem, ale staje sie czlonkiem org dawcy z najmniej
             // uprzywilejowana rola.
             if let Some(email) = local_email {
@@ -1455,7 +1455,7 @@ fn import_baseline_tx(
     }
 
     // Po remapie usuwamy lokalne org_memberships/profile wskazujace na orgi inne
-    // niz dawcy (joiner nie ma juz wlasnej org — wchlonal org dawcy).
+    // niz dawcy (joiner nie ma juz wlasnej org - wchlonal org dawcy).
     drop_foreign_org_rows(tx, donor_org_id, &map_err)?;
 
     Ok(report)
@@ -1483,7 +1483,7 @@ fn privileged_donor_user_ids<'a>(
     }
     for m in &snapshot.org_memberships {
         if m.org_id == donor_org_id && admin_role_ids.contains(m.role_id.as_str()) {
-            // FK od memberships do user_accounts — bierzemy referencje na id usera.
+            // FK od memberships do user_accounts - bierzemy referencje na id usera.
             if let Some(u) = snapshot.user_accounts.iter().find(|u| u.id == m.user_id) {
                 out.insert(u.id.as_str());
             }
@@ -1493,7 +1493,7 @@ fn privileged_donor_user_ids<'a>(
 }
 
 /// Czy rola jest uprzywilejowana (admin). Decyduje uprawnienie `org.admin` w
-/// `permissions_json` — to klucz nadajacy pelna administracje organizacja.
+/// `permissions_json` - to klucz nadajacy pelna administracje organizacja.
 fn role_is_privileged(permissions_json: &str) -> bool {
     serde_json::from_str::<Vec<String>>(permissions_json)
         .map(|perms| perms.iter().any(|p| p == "org.admin"))
@@ -1532,7 +1532,7 @@ const COLLISION_VALUE_MAX_LEN: usize = 200;
 
 /// Gorna granica prob sondowania wolnej wartosci. Przy realnym imporcie kolizji
 /// jest garstka; setny kolejny suffix oznacza patologie (np. ktos celowo zalal
-/// przestrzen nazw) — wtedy lepiej zwrocic blad niz petlic.
+/// przestrzen nazw) - wtedy lepiej zwrocic blad niz petlic.
 const COLLISION_PROBE_LIMIT: u32 = 10_000;
 
 /// Sonduje wolna wartosc dla kolumny UNIQUE: probuje `<base>-<short_id>`, a gdy
@@ -1543,7 +1543,7 @@ const COLLISION_PROBE_LIMIT: u32 = 10_000;
 ///
 /// KLUCZOWE: kandydat budowany jest tak, by ZAWSZE zmiescil sie w limicie
 /// dlugosci ORAZ by licznik realnie zmienial wynik. Gdyby ucinac dopiero gotowy
-/// `<base>-<short>-<n>` przy max-dlugiej bazie, ucinany bylby zmienny licznik —
+/// `<base>-<short>-<n>` przy max-dlugiej bazie, ucinany bylby zmienny licznik -
 /// wszystkie kandydatury bylyby identyczne i petla bieglaby do limitu. Dlatego
 /// REZERWUJEMY miejsce na suffix: baze przycinamy do `max_len - suffix_len`,
 /// a dopiero potem doklejamy `-{short}` / `-{short}-{counter}`.
@@ -1699,7 +1699,7 @@ fn suffix_local_collisions(
         }
     }
 
-    // flows.published_model_name — unpublish lokalnego flowa (NULL), bo to klucz
+    // flows.published_model_name - unpublish lokalnego flowa (NULL), bo to klucz
     // routingowy; suffix zmienilby nazwe modelu widoczna przez API.
     for donor in &snapshot.flows {
         let Some(model) = donor.published_model_name.as_deref() else {
@@ -1782,7 +1782,7 @@ fn value_taken(
 }
 
 /// (a) Wstawia/aktualizuje wiersze dawcy po UUID PK. INSERT ... ON CONFLICT(PK)
-/// DO UPDATE — deterministyczne seedy (te same UUID) sa scalane, user-created
+/// DO UPDATE - deterministyczne seedy (te same UUID) sa scalane, user-created
 /// dawcy wstawiane. Kolejnosc respektuje FK: organizacje/role -> user_accounts
 /// -> grupy -> czlonkostwa -> flows -> bindings -> sync_*.
 fn upsert_donor_rows(
@@ -1995,7 +1995,7 @@ fn upsert_donor_rows(
     }
 
     // sync_nodes: importujemy wezly dawcy (joiner poznaje klaster), ale ZACHOWUJEMY
-    // wlasny wpis lokalnego node joinera — nie nadpisujemy go danymi dawcy i nie
+    // wlasny wpis lokalnego node joinera - nie nadpisujemy go danymi dawcy i nie
     // kasujemy. Dawca nie zna lokalnego noda joinera, wiec brak go w snapshocie;
     // upsert po node_id wstawia tylko wezly dawcy.
     for n in &snapshot.sync_nodes {
@@ -2031,7 +2031,7 @@ fn upsert_donor_rows(
     }
 
     // The operator floor (PLAN §6.1) holds on this write path too. A donor whose
-    // own list is empty — or whose rows demote everyone the joiner knew — would
+    // own list is empty - or whose rows demote everyone the joiner knew - would
     // otherwise leave the joiner with zero operators, and with an empty list no
     // registry operation can be authorized on any node again. Restoring the
     // joiner's own row is the same anchor a fresh install starts from
@@ -2057,7 +2057,7 @@ fn upsert_donor_rows(
     // user_identity_keys: zwiazane z userami dawcy (FK user_id -> user_accounts).
     // Userzy dawcy sa juz wstawieni; klucze lokalnego node joinera zostaja
     // nietkniete (nie ma ich w snapshocie dawcy). UNIQUE(user_id,key_type,
-    // public_key) — donor-wins: kasujemy kolidujacy klucz joinera o innym key_id.
+    // public_key) - donor-wins: kasujemy kolidujacy klucz joinera o innym key_id.
     for k in &snapshot.user_identity_keys {
         tx.execute(
             "DELETE FROM user_identity_keys \
@@ -2103,7 +2103,7 @@ fn upsert_donor_rows(
     // sync_explicit_shares: to ACL. Importujemy share'y dawcy z remapem subject/
     // granted_by do org dawcy. Subjekt typu 'user' i granted_by sa juz userami
     // dawcy (z user_accounts). PK obejmuje (org,addon,type,id,subject_type,
-    // subject_id,action) — ON CONFLICT realizuje donor-wins. org_id zawsze ==
+    // subject_id,action) - ON CONFLICT realizuje donor-wins. org_id zawsze ==
     // donor_org_id (jedna org w snapshocie po `primary_donor_org`).
     for s in &snapshot.sync_explicit_shares {
         tx.execute(
@@ -2220,7 +2220,7 @@ fn remap_user_owned_rows(
 
     // user_identity_keys: donor-wins. Klucze tozsamosci dawcy sa juz
     // zaimportowane i autorytatywne dla scalonej tozsamosci, wiec lokalne klucze
-    // joinera usuwamy (a nie remapujemy) — remap naruszylby UNIQUE(user_id,
+    // joinera usuwamy (a nie remapujemy) - remap naruszylby UNIQUE(user_id,
     // key_type, public_key) gdy dawca ma juz klucz tego samego typu/wartosci, a
     // poza tym joinerowy klucz prywatny nie nalezy do tozsamosci dawcy.
     tx.execute(
@@ -2275,11 +2275,11 @@ fn attach_local_user_to_donor_org(
 }
 
 /// Wybiera role dla nowego czlonka org dawcy. NIGDY nie nadaje roli
-/// uprzywilejowanej (z `org.admin`) — niewerifikowany joiner nie moze wpasc na
+/// uprzywilejowanej (z `org.admin`) - niewerifikowany joiner nie moze wpasc na
 /// konto admina przez przypadkowy fallback. Preferencja:
 ///   1. `role-user`/`user` jesli istnieje i jest nieuprzywilejowana;
 ///   2. inaczej rola NIEUPRZYWILEJOWANA o najmniejszej liczbie uprawnien;
-///   3. gdy zadna nieuprzywilejowana nie istnieje — twardy blad (odmowa
+///   3. gdy zadna nieuprzywilejowana nie istnieje - twardy blad (odmowa
 ///      czlonkostwa zamiast nadania admina).
 fn pick_member_role(snapshot: &BaselineSnapshot) -> LedgerResult<String> {
     let non_privileged: Vec<&RoleRow> = snapshot
@@ -2313,7 +2313,7 @@ fn pick_member_role(snapshot: &BaselineSnapshot) -> LedgerResult<String> {
 }
 
 /// Usuwa lokalne wiersze scope'owane org inna niz dawcy. Po wchlonieciu org
-/// dawcy joiner nie ma juz wlasnej organizacji — wszystko nalezy do org dawcy.
+/// dawcy joiner nie ma juz wlasnej organizacji - wszystko nalezy do org dawcy.
 fn drop_foreign_org_rows(
     tx: &Transaction<'_>,
     donor_org_id: &str,
@@ -2342,7 +2342,7 @@ fn drop_foreign_org_rows(
     Ok(())
 }
 
-/// Krotki, stabilny suffix z UUID lokalnego rekordu — czyni rozsuwajacy suffix
+/// Krotki, stabilny suffix z UUID lokalnego rekordu - czyni rozsuwajacy suffix
 /// kolizji deterministycznym (ten sam wejsciowy id daje ten sam suffix).
 fn short_id(id: &str) -> String {
     id.chars().take(8).collect()

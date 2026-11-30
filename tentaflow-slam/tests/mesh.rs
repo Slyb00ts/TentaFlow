@@ -29,7 +29,7 @@ fn build_node(node: u64) -> Scene {
     let mut sc = Scene::new(1);
     sc.insert_submap(SubmapBuilder::new(s0).seal());
     sc.insert_submap(SubmapBuilder::new(s1).seal());
-    // Arbitrary (different per node) initial poses — reinitialize must wash these out.
+    // Arbitrary (different per node) initial poses - reinitialize must wash these out.
     sc.graph.set_node(s0, tx(5.0, 5.0, 0.0), Matrix6::identity());
     sc.graph.set_node(s1, tx(9.0, -2.0, 0.0), Matrix6::identity());
     sc.graph.add_constraint(odom(ConstraintId::new(node, 0), s0, s1, tx(1.0, 0.0, 0.0)));

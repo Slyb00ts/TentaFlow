@@ -7,7 +7,7 @@
 #
 #       Każdy etap ma dwie wartości: ścieżkę MLX w typie checkpointu i prawdę
 #       w f64 liczoną z liczb całkowitych. Progiem dla kernela jest odległość
-#       od prawdy, nie od MLX — inaczej mierzy się stratę wyroczni.
+#       od prawdy, nie od MLX - inaczej mierzy się stratę wyroczni.
 # Użycie: ./mlxenv/bin/python gen_ffn.py <katalog-checkpointu> <plik-wyjściowy>
 # =============================================================================
 
@@ -24,7 +24,7 @@ SEED = 20260802
 
 
 def dequant_f64(weights, name, group_size, bits):
-    """Waga w f64 bez zaokrąglenia do typu skal — to jest prawda."""
+    """Waga w f64 bez zaokrąglenia do typu skal - to jest prawda."""
     w = weights[f"{name}.weight"]
     s = weights[f"{name}.scales"]
     b = weights[f"{name}.biases"]

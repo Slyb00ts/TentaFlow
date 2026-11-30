@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: bench_gemma_gemv.mojo
-# Opis: Mierzy pasmo GEMV Q4_0 na kształtach dekodowania Gemmy 4 12B — decode
+# Opis: Mierzy pasmo GEMV Q4_0 na kształtach dekodowania Gemmy 4 12B - decode
 #       jest ograniczony czytaniem wag, więc to jego jedyny licznik.
 # Przykład: pixi run mojo run -I . bench-amd/bench_gemma_gemv.mojo
 # =============================================================================

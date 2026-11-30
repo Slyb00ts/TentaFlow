@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: vision/hsemotion.rs
 // Opis: HSEmotion (EfficientNet-B0 + AffectNet 8 emocji).
-//       Model `enet_b0_8_best_afew.onnx` — input 224x224 RGB, ImageNet
+//       Model `enet_b0_8_best_afew.onnx` - input 224x224 RGB, ImageNet
 //       preprocessing (mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225],
 //       wszystko skalowane * 255 bo robimy z f32 [0..255]).
 //       Output: logits[8] dla emocji (anger/contempt/disgust/fear/happy/
-//       neutral/sad/surprise — kolejnosc AffectNet8 standardowa).
+//       neutral/sad/surprise - kolejnosc AffectNet8 standardowa).
 // =============================================================================
 
 use std::path::Path;
@@ -20,7 +20,7 @@ use super::{EmotionClassifier, EmotionResult};
 
 const INPUT_SIZE: u32 = 224;
 
-/// Kolejnosc klas — alfabetyczna AffectNet8 (zgodna z `enet_b0_8_best_afew`).
+/// Kolejnosc klas - alfabetyczna AffectNet8 (zgodna z `enet_b0_8_best_afew`).
 /// Patrz: HSE-asavchenko/face-emotion-recognition/src/affectnet_emotions.py.
 pub const EMOTION_LABELS: [&str; 8] = [
     "Anger",
@@ -65,7 +65,7 @@ impl EmotionClassifier for HsemotionEngine {
             .context("HSEmotion: output nie jest f32")?;
         if logits.len() < EMOTION_LABELS.len() {
             return Err(anyhow!(
-                "HSEmotion: output ma {} elementow, oczekiwano >= {}",
+                "HSEmotion: output ma {} elementów, oczekiwano >= {}",
                 logits.len(),
                 EMOTION_LABELS.len()
             ));

@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo apt-get update
           # The hosted image preinstalls LLVM's libunwind-14-dev, which Breaks
-          # Ubuntu's libunwind-dev — the exact package libgstreamer1.0-dev
+          # Ubuntu's libunwind-dev - the exact package libgstreamer1.0-dev
           # depends on, so the install dies with "held broken packages". LLVM's
           # unwinder is used by nothing we build; removing it is the way out.
           sudo apt-get remove -y libunwind-14-dev || true
@@ -73,7 +73,7 @@ jobs:
           cache: 'npm'
           cache-dependency-path: tests/e2e/package-lock.json
 
-      - name: Browser protocol codec — size budget and JS tests
+      - name: Browser protocol codec - size budget and JS tests
         run: |
           scripts/check-wasm-size.sh
           cd tentaflow-core/www

@@ -1,6 +1,6 @@
 // Sprawdza kontekst klastra na REALNYCH kartach: otwarcie, P2P, wymianę i
 // oczekiwanie na zdarzeniu. To jest fundament, na którym stoją wszystkie
-// techniki podziału — jeśli tu coś nie działa, nie ma sensu iść dalej.
+// techniki podziału - jeśli tu coś nie działa, nie ma sensu iść dalej.
 use forge_engine::cluster::Cluster;
 use forge_hal::{Pool, PoolSizes};
 use forge_types::MemKind;

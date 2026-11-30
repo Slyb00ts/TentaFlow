@@ -16,14 +16,14 @@ fn main() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("{}", e))?;
     println!("Model zaladowany OK\n");
 
-    // Test 1: cisza (wszystkie zera) — oczekujemy niskie prob
+    // Test 1: cisza (wszystkie zera) - oczekujemy niskie prob
     let silence = vec![0.0_f32; 512];
     let prob_silence = vad.predict(&silence).map_err(|e| anyhow::anyhow!("{}", e))?;
     println!("Cisza (zera):       prob = {:.6}", prob_silence);
 
     vad.reset();
 
-    // Test 2: bialy szum (losowe) — oczekujemy srednie
+    // Test 2: bialy szum (losowe) - oczekujemy srednie
     let noise: Vec<f32> = (0..512)
         .map(|i| (((i * 17) % 100) as f32 / 100.0 - 0.5) * 0.1)
         .collect();
@@ -32,7 +32,7 @@ fn main() -> anyhow::Result<()> {
 
     vad.reset();
 
-    // Test 3: sinusoida 440 Hz (ton glosu) — oczekujemy wysokie
+    // Test 3: sinusoida 440 Hz (ton glosu) - oczekujemy wysokie
     let sine: Vec<f32> = (0..512)
         .map(|i| {
             let t = i as f32 / 16000.0;

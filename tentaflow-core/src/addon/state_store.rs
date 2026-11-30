@@ -1,5 +1,5 @@
 // =============================================================================
-// File: addon/state_store.rs — host-side shared in-memory state for addons (A1)
+// File: addon/state_store.rs - host-side shared in-memory state for addons (A1)
 //
 // WHY: WASM instances are memory-isolated (no wasm-threads / shared linear
 // memory), so any state that must be shared across the service / pooled /
@@ -30,7 +30,7 @@ use dashmap::DashMap;
 use parking_lot::RwLock;
 
 // =============================================================================
-// Caps — generous defaults, documented. Bytes are counted as
+// Caps - generous defaults, documented. Bytes are counted as
 // key.len() + value.len() for every entry.
 // =============================================================================
 
@@ -54,7 +54,7 @@ pub const MAX_VALUE_BYTES: usize = 1024 * 1024;
 /// Per-entry CBOR framing overhead used by `list_bounded` to estimate the
 /// encoded size of one `StateEntryMeta`. Covers the map header, the three
 /// integer keys, the `size` u64 (worst case 9 bytes) and the `tier` byte, plus
-/// the `key` string header — an upper bound, so the real encoded output stays
+/// the `key` string header - an upper bound, so the real encoded output stays
 /// within the byte budget the host passes.
 pub const STATE_LIST_ENTRY_OVERHEAD: usize = 24;
 
@@ -64,12 +64,12 @@ pub const STATE_LIST_ENTRY_OVERHEAD: usize = 24;
 
 /// Persistence intent of an entry.
 ///
-/// * `Ephemeral` — RAM-only, never persisted. On per-addon cap overflow the
+/// * `Ephemeral` - RAM-only, never persisted. On per-addon cap overflow the
 ///   shard evicts the entries with the oldest `updated_at_ms` until back under
 ///   the cap (approximate-LRU: ordering is by last-write time, not last-read,
-///   so a frequently-read-but-never-rewritten key can still be evicted —
+///   so a frequently-read-but-never-rewritten key can still be evicted -
 ///   acceptable for live state where writes dominate).
-/// * `Durable` — RAM-served and marked `dirty` on write so the A2 flusher can
+/// * `Durable` - RAM-served and marked `dirty` on write so the A2 flusher can
 ///   persist it and clear the flag. On cap overflow a write that would add a
 ///   NEW key is REJECTED (durable data is never silently dropped); a write
 ///   that REPLACES an existing key is always allowed (it cannot grow the entry
@@ -89,7 +89,7 @@ pub enum StateStoreError {
     /// A write would push the addon over its entry or byte cap and the room
     /// could not be made (durable data is never silently dropped; an ephemeral
     /// write is rejected when eviction cannot free enough). Also covers the
-    /// internal counter-overflow guard — a counter overflow can only happen if
+    /// internal counter-overflow guard - a counter overflow can only happen if
     /// the in-RAM map already holds quota-violating data, so it is reported as
     /// a quota failure rather than a panic.
     AddonQuotaExceeded,
@@ -131,7 +131,7 @@ pub struct LoadOutcome {
     /// entry/byte cap (the shard is already full).
     pub skipped_quota: usize,
     /// Entries skipped because the key already exists live in RAM (newer-or-
-    /// equal live state is never clobbered by a persisted seed — see the merge
+    /// equal live state is never clobbered by a persisted seed - see the merge
     /// policy in `load_durable`).
     pub skipped_present: usize,
     /// True when the shard was already loaded since its last cold start, so this
@@ -151,7 +151,7 @@ pub struct DirtySet {
 }
 
 impl DirtySet {
-    /// True when there is nothing to persist — the flusher can skip the round.
+    /// True when there is nothing to persist - the flusher can skip the round.
     pub fn is_empty(&self) -> bool {
         self.upserts.is_empty() && self.deletes.is_empty()
     }
@@ -197,7 +197,7 @@ impl std::ops::Deref for TakenBatch {
 // =============================================================================
 
 /// A single stored value plus its bookkeeping. `updated_at_ms` is the wall
-/// clock (host-side `chrono::Utc`) of the last write — it drives both
+/// clock (host-side `chrono::Utc`) of the last write - it drives both
 /// approximate-LRU eviction (ephemeral) and is the natural last-write-wins
 /// marker A2 will reuse. `dirty` is only ever true for `Durable` entries.
 #[derive(Debug, Clone)]
@@ -226,11 +226,11 @@ fn projected_bytes(current: usize, old: usize, new: usize) -> Option<usize> {
 }
 
 // =============================================================================
-// Shard — one addon's state behind a single RwLock
+// Shard - one addon's state behind a single RwLock
 // =============================================================================
 
 /// All state for one addon. Reads take the `RwLock` read guard (concurrent);
-/// writes take the write guard (serialized per-addon only — different addons
+/// writes take the write guard (serialized per-addon only - different addons
 /// have different shards and never block each other). The atomic counters
 /// mirror the locked map so cap checks and `addon_stats` are O(1) and can be
 /// read without taking the map lock. The counters are always mutated under the
@@ -301,7 +301,7 @@ impl AddonStateShard {
 // Store
 // =============================================================================
 
-/// Process-global shared state store for all addons. Cheap to share — the
+/// Process-global shared state store for all addons. Cheap to share - the
 /// per-addon shards are `Arc`'d and the outer map is a `DashMap`. `Send+Sync`
 /// and safe under concurrent multi-thread access (that is the whole point).
 pub struct AddonStateStore {
@@ -425,7 +425,7 @@ impl AddonStateStore {
                     Tier::Durable => {
                         // A replace cannot grow the entry count; allow it as
                         // long as the byte projection fits. A new durable key
-                        // that does not fit is rejected — durable data is never
+                        // that does not fit is rejected - durable data is never
                         // silently dropped to make room.
                         if !is_replace || over_bytes {
                             return Err(StateStoreError::AddonQuotaExceeded);
@@ -520,11 +520,11 @@ impl AddonStateStore {
     /// Evict ephemeral entries with the oldest `updated_at_ms` until the shard
     /// has room for the incoming write. `incoming_entry_delta` is 0 on replace,
     /// 1 on insert. The byte projection accounts for BOTH the new value and the
-    /// old value being replaced — a shrinking replace (`new_size < old_size`)
+    /// old value being replaced - a shrinking replace (`new_size < old_size`)
     /// frees bytes and must not over-evict. Only `Ephemeral` entries are
     /// evicted; durable entries are never dropped here. Caller re-checks the
     /// projection after this returns and rejects if it still does not fit (this
-    /// is best-effort — it stops when candidates run out). Called under the
+    /// is best-effort - it stops when candidates run out). Called under the
     /// write lock.
     fn evict_until_fits(
         inner: &mut ShardInner,
@@ -566,7 +566,7 @@ impl AddonStateStore {
             if idx >= candidates.len() {
                 // Nothing left to evict (all remaining entries are durable or
                 // the protected key). Caller will reject if the write still
-                // does not fit — bounded memory must hold.
+                // does not fit - bounded memory must hold.
                 break;
             }
 
@@ -617,7 +617,7 @@ impl AddonStateStore {
     }
 
     /// List keys for an addon, optionally filtered by prefix. Returns
-    /// `(key, value_size_bytes, tier)`. Order is unspecified. UNBOUNDED — only
+    /// `(key, value_size_bytes, tier)`. Order is unspecified. UNBOUNDED - only
     /// for internal callers/tests that know the shard is small; the host ABI
     /// path uses `list_bounded` so a 50k-key shard can never materialise a
     /// multi-megabyte response.
@@ -645,7 +645,7 @@ impl AddonStateStore {
     /// host allocates only the bounded result set, not the full key space. The
     /// per-entry byte estimate is `key.len() + STATE_LIST_ENTRY_OVERHEAD` (a
     /// fixed allowance for the CBOR map keys, the `size` u64 and the `tier` byte),
-    /// which is an upper bound on the actual encoded `StateEntryMeta` size — so
+    /// which is an upper bound on the actual encoded `StateEntryMeta` size - so
     /// `max_bytes` is a safe budget that the real encoded output never exceeds.
     pub fn list_bounded(
         &self,
@@ -688,15 +688,15 @@ impl AddonStateStore {
     }
 
     /// Remove the whole shard for an addon (unload / uninstall). Any unflushed
-    /// durable state is dropped — callers that need persistence must flush
+    /// durable state is dropped - callers that need persistence must flush
     /// (A2) before dropping. A1 only provides the entry point; A4/B wires the
     /// call site.
     ///
     /// To avoid losing a write that races with the drop, we mark the shard
     /// `closed` UNDER its write lock first. A concurrent `set`/`delete` that
-    /// already cloned the `Arc` either (a) has not yet taken the write lock —
+    /// already cloned the `Arc` either (a) has not yet taken the write lock -
     /// it will see `closed == true` and re-resolve a live shard, or (b) already
-    /// holds the write lock — then this close blocks until it finishes, and its
+    /// holds the write lock - then this close blocks until it finishes, and its
     /// write landed before the shard was orphaned (but is then dropped with the
     /// shard, which is the intended unload semantics: a write strictly before
     /// the unload may or may not survive; a write that observes the close
@@ -761,7 +761,7 @@ impl AddonStateStore {
         }
         let deletes: Vec<String> = inner.dirty_deletes.drain().collect();
 
-        // Everything dirty has been drained into the batch — clear the cheap
+        // Everything dirty has been drained into the batch - clear the cheap
         // signal so a clean shard is skipped by the next `dirty_addons` scan.
         // Done under the write lock so a concurrent dirty `set`/`delete` either
         // ran before us (its change is in this batch) or runs after this guard
@@ -779,7 +779,7 @@ impl AddonStateStore {
 
     /// Addon ids whose shard currently has pending durable writes (upserts or
     /// tombstones). The flusher uses this to touch only addons with work to do
-    /// instead of scanning every shard's map. Lock-free per shard — reads the
+    /// instead of scanning every shard's map. Lock-free per shard - reads the
     /// `has_dirty` signal maintained under the write lock. A shard that just
     /// dropped to clean may still be returned (benign: `take_dirty` then yields
     /// an empty batch); a shard that just became dirty is always returned (the
@@ -795,7 +795,7 @@ impl AddonStateStore {
     /// Re-mark a previously taken `DirtySet` as dirty after the flusher failed
     /// to persist it, so the next flush retries (at-least-once semantics). Re-
     /// inserts each upsert's value as a dirty durable entry IF the live value
-    /// still matches what was taken — if the addon overwrote the key in the
+    /// still matches what was taken - if the addon overwrote the key in the
     /// meantime, the newer write already re-marked it dirty and wins, so we do
     /// not clobber it. Re-adds every tombstone (a delete that failed to persist
     /// must be retried; a key re-created after the delete cancels its own
@@ -805,7 +805,7 @@ impl AddonStateStore {
         if batch.set.is_empty() {
             return;
         }
-        // Re-arm onto the EXACT shard the batch was taken from — never resolve a
+        // Re-arm onto the EXACT shard the batch was taken from - never resolve a
         // fresh shard via the map. If the addon was uninstalled after the batch
         // was taken, the shard is purged/closed: refuse to re-arm so we never
         // recreate state for an uninstalled addon.
@@ -859,12 +859,12 @@ impl AddonStateStore {
     ///
     /// MERGE SEMANTICS: even on the first load a key that ALREADY exists live is
     /// NOT overwritten (live RAM is newer-or-equal) and a pending tombstone is
-    /// NOT cleared — persisted data only SEEDS absent keys. This makes the load
+    /// NOT cleared - persisted data only SEEDS absent keys. This makes the load
     /// idempotent and safe even if called redundantly.
     ///
     /// POLICY: the same per-value (`MAX_VALUE_BYTES`) and per-addon
     /// (`MAX_ENTRIES_PER_ADDON` / `MAX_BYTES_PER_ADDON`) caps that bound `set`
-    /// also bound loading — a large or corrupt backing store can never push RAM
+    /// also bound loading - a large or corrupt backing store can never push RAM
     /// past the documented bounds. An oversized value is skipped; once the
     /// shard is full, further entries are skipped. Loading does NOT evict
     /// (these are durable rows). All counter math is checked; an arithmetic
@@ -873,7 +873,7 @@ impl AddonStateStore {
     /// caller can log/alarm on a truncated load.
     ///
     /// `entries` is an iterator so the caller can stream rows out of the backing
-    /// store and stop reading once the per-addon cap is hit — the load never
+    /// store and stop reading once the per-addon cap is hit - the load never
     /// materialises an unbounded Vec of a huge/corrupt table.
     pub(crate) fn load_durable<I>(&self, addon_id: &str, entries: I) -> LoadOutcome
     where
@@ -896,7 +896,7 @@ impl AddonStateStore {
         let mut outcome = LoadOutcome::default();
 
         for (key, value) in entries {
-            // Merge: never clobber a live key nor clear a pending tombstone — a
+            // Merge: never clobber a live key nor clear a pending tombstone - a
             // persisted seed only fills keys absent from live RAM (live state is
             // newer-or-equal). A key already present, or one with a pending
             // tombstone (downgraded/deleted since the cold start), is skipped.
@@ -1040,7 +1040,7 @@ mod tests {
         // sequence and verifying that the newest entries survive.
         //
         // We can't lower the const, so we verify eviction *ordering* by going
-        // over the BYTE cap (cheaper) — see ephemeral_lru_eviction_on_byte_cap.
+        // over the BYTE cap (cheaper) - see ephemeral_lru_eviction_on_byte_cap.
         // This test instead verifies that replacing an existing ephemeral key
         // never grows the entry count (so it can't trigger eviction).
         let s = store();
@@ -1172,7 +1172,7 @@ mod tests {
         // Seeded entries are Durable.
         let listed = s.list("a", None);
         assert!(listed.iter().all(|(_, _, t)| *t == Tier::Durable));
-        // And clean — nothing to flush.
+        // And clean - nothing to flush.
         assert!(s.take_dirty("a").is_empty());
 
         let (entries, _) = s.addon_stats("a").unwrap();
@@ -1236,7 +1236,7 @@ mod tests {
 
     #[test]
     fn concurrency_smoke_same_addon() {
-        // Many threads hammering ONE shard — exercises the per-addon RwLock.
+        // Many threads hammering ONE shard - exercises the per-addon RwLock.
         let s = Arc::new(store());
         let threads = 8;
         let keys_per_thread = 300;
@@ -1342,7 +1342,7 @@ mod tests {
         // instead construct a value at the value cap and a key large enough that
         // key+value > MAX_BYTES_PER_ADDON is also impossible (cap is 32 MiB).
         // The realistic "too big for the addon cap" case is a value near the
-        // value cap repeated — but a SINGLE entry under both caps must succeed.
+        // value cap repeated - but a SINGLE entry under both caps must succeed.
         // To exercise the single-entry-too-big guard we rely on the fact that
         // key.len() has no cap: build a key larger than the byte cap.
         let huge_key = "x".repeat(MAX_BYTES_PER_ADDON + 1);
@@ -1392,7 +1392,7 @@ mod tests {
         assert!(outcome.skipped_quota > 0, "shortfall must be reported");
     }
 
-    // FIX 5: load is cap-bounded WHILE reading — once the cap is hit the lazy
+    // FIX 5: load is cap-bounded WHILE reading - once the cap is hit the lazy
     // input iterator is not drained further (no unbounded read of a huge table).
     #[test]
     fn load_durable_stops_reading_iterator_at_cap() {
@@ -1412,7 +1412,7 @@ mod tests {
         assert!(bytes <= MAX_BYTES_PER_ADDON);
         assert!(outcome.loaded > 0);
         // Stopped reading: pulled only the loaded rows + the one over-cap row
-        // that triggered the break — far below 10_000.
+        // that triggered the break - far below 10_000.
         assert!(
             pulled.get() <= outcome.loaded + 1,
             "iterator must stop at the cap, pulled {} for {} loaded",
@@ -1422,7 +1422,7 @@ mod tests {
         assert!(pulled.get() < 100, "must not drain the whole huge stream");
     }
 
-    // FIX 1a: load-once guard — a second load of an already-loaded shard is a
+    // FIX 1a: load-once guard - a second load of an already-loaded shard is a
     // no-op and never clobbers live/dirty state written since the first load.
     #[test]
     fn load_durable_load_once_guard() {
@@ -1457,7 +1457,7 @@ mod tests {
         assert_eq!(s.get("a", "k"), Some(b"persisted".to_vec()));
     }
 
-    // FIX 1b: merge semantics — even on the FIRST load, a key already live is not
+    // FIX 1b: merge semantics - even on the FIRST load, a key already live is not
     // overwritten and a pending tombstone is not cleared (seed fills only absent
     // keys).
     #[test]
@@ -1519,7 +1519,7 @@ mod tests {
         assert!(s.dirty_addons().is_empty());
     }
 
-    // FIX 4: a set that races with drop_addon is never silently lost — after a
+    // FIX 4: a set that races with drop_addon is never silently lost - after a
     // close, the writer re-resolves a fresh live shard and the write is visible.
     #[test]
     fn set_after_close_reresolves_and_is_visible() {

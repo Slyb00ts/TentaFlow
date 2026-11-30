@@ -4,7 +4,7 @@
 //   F07): what the reasons are and who may use which, how the server's answer
 //   becomes rows with a chosen taker, "hand everything to ...", the checks
 //   before "Przekaż zaznaczone", the request that goes to the server and the
-//   summary of its answer. No DOM and no transport — handover-tab.js draws it.
+//   summary of its answer. No DOM and no transport - handover-tab.js draws it.
 //
 //   The server decides what a person holds, who may take each item and who is
 //   proposed; this module only keeps the operator's choices. A choice the

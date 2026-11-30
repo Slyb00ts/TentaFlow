@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/text_io.rs — CodeEditor/Terminal (catalog §8)
+// File: protocol/ui/specialized/text_io.rs - CodeEditor/Terminal (catalog §8)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -26,7 +26,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0607 — CodeEditor
+// 0x0607 - CodeEditor
 // -----------------------------------------------------------------------------
 
 /// Code editor (catalog §8 0x0607).
@@ -131,7 +131,7 @@ impl CodeEditor {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0608 — Terminal
+// 0x0608 - Terminal
 // -----------------------------------------------------------------------------
 
 /// Read-only terminal (catalog §8 0x0608).

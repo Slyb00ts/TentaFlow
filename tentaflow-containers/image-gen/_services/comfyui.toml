@@ -1,10 +1,10 @@
-# Manifest serwisu ComfyUI — node-based image generation pipeline.
+# Manifest serwisu ComfyUI - node-based image generation pipeline.
 
 [engine]
 id = "comfyui"
 category = "image-gen"
 name = "ComfyUI"
-description_pl = "Silnik generowania obrazow oparty o graf wezlow. Stable Diffusion, Flux i inne."
+description_pl = "Silnik generowania obrazów oparty o graf węzłów. Stable Diffusion, Flux i inne."
 description_en = "Node-based image generation engine. Stable Diffusion, Flux and more."
 homepage = "https://github.com/comfyanonymous/ComfyUI"
 license = "GPL-3.0"

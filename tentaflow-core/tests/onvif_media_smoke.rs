@@ -265,7 +265,7 @@ async fn envelope_carries_password_digest_and_escapes_username() {
     );
     assert!(body.contains("<Nonce"), "missing Nonce: {body}");
     assert!(body.contains("<Created"), "missing Created: {body}");
-    // The injection must be entity-escaped — raw `<a>` must not appear
+    // The injection must be entity-escaped - raw `<a>` must not appear
     // outside the entity form.
     assert!(
         body.contains("&lt;a&gt;&amp;&quot;b&apos;"),

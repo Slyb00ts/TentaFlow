@@ -43,7 +43,7 @@ async function serverReachable() {
 let GLOBAL_NEXT_SEQUENCE = 1n;
 
 // Zbakowany w tym buildzie hash frontu (build.rs -> asset-manifest.js). Ladowany
-// leniwie i cache'owany — modul ESM i tak jest cache'owany przez przegladarke.
+// leniwie i cache'owany - modul ESM i tak jest cache'owany przez przegladarke.
 // Zwraca null gdy manifestu brak (np. front bez zbudowanego manifestu), co
 // bezpiecznie wylacza porownanie.
 let _localAssetHash;
@@ -60,14 +60,14 @@ async function loadLocalAssetHash() {
 
 export class BinaryWsClient {
   /**
-   * @param {string} url — WebSocket URL (`ws://` / `wss://`)
+   * @param {string} url - WebSocket URL (`ws://` / `wss://`)
    * @param {object} opts
    *   @param {number} [opts.heartbeatIntervalMs=15000]
    *   @param {number} [opts.requestTimeoutMs=30000]
    *   @param {function} [opts.onOpen]
    *   @param {function} [opts.onClose]
-   *   @param {function} [opts.onProtocolError] — error frame (server-initiated)
-   *   @param {function} [opts.onUnsolicited] — eventy serwer→klient bez request matchu
+   *   @param {function} [opts.onProtocolError] - error frame (server-initiated)
+   *   @param {function} [opts.onUnsolicited] - eventy serwer→klient bez request matchu
    */
   constructor(url, opts = {}) {
     this.url = url;
@@ -92,18 +92,18 @@ export class BinaryWsClient {
     this.onClose = opts.onClose ?? noop;
     this.onProtocolError = opts.onProtocolError ?? noop;
     // Nowe callbacki dla connection-overlay i pre-login UX:
-    // onReconnectScheduled({ attempt, delayMs, reason }) — nastepna proba za X ms.
-    // onReconnectAttempt({ attempt }) — faktycznie probujemy teraz.
-    // onDisconnected({ reason }) — transport upadl (moze byc aborted by user).
+    // onReconnectScheduled({ attempt, delayMs, reason }) - nastepna proba za X ms.
+    // onReconnectAttempt({ attempt }) - faktycznie probujemy teraz.
+    // onDisconnected({ reason }) - transport upadl (moze byc aborted by user).
     this.onReconnectScheduled = opts.onReconnectScheduled ?? noop;
     this.onReconnectAttempt = opts.onReconnectAttempt ?? noop;
     this.onDisconnected = opts.onDisconnected ?? noop;
-    // onUpdateAvailable({ required, current, server }) — handshake wykryl, ze
+    // onUpdateAvailable({ required, current, server }) - handshake wykryl, ze
     // front nie zgadza sie z backendem. required=true => twardy mismatch
     // protokolu (stary wasm) i trzeba reload; required=false => tylko zmiana
     // zasobow (JS/CSS/panel), reload opcjonalny.
     this.onUpdateAvailable = opts.onUpdateAvailable ?? noop;
-    // onAuthRejected({ reason }) — the stored token can no longer open a
+    // onAuthRejected({ reason }) - the stored token can no longer open a
     // socket (expired or refused); the client continues anonymously and the
     // app has to send the user back to the login screen.
     this.onAuthRejected = opts.onAuthRejected ?? noop;
@@ -147,7 +147,7 @@ export class BinaryWsClient {
    * per animation frame z najnowsza wartoscia.
    *
    * @param {(frame: {envelope: object, body: object}) => boolean} predicate
-   *        Filtr — zwroc true dla frame'ow ktore maja byc przekazane do `fn`.
+   *        Filtr - zwroc true dla frame'ow ktore maja byc przekazane do `fn`.
    *        Niefiltrowane frame'y zostaja przepuszczone do innych listenerow
    *        (predicate nie konsumuje).
    * @param {(latest: {envelope, body}) => void} fn
@@ -165,7 +165,7 @@ export class BinaryWsClient {
     };
     const wrapper = (frame) => {
       if (!predicate(frame)) return;
-      pending = frame; // zachowaj ostatni — UI nie czyta posrednich wartosci
+      pending = frame; // zachowaj ostatni - UI nie czyta posrednich wartosci
       if (!scheduled) {
         scheduled = true;
         requestAnimationFrame(flush);
@@ -228,7 +228,7 @@ export class BinaryWsClient {
         if (generation !== this._transportGeneration || this.transport !== transport) return;
         this._handleBytes(bytes);
       });
-      // Podpinaj onClose — kiedy transport padnie, natychmiast reconnect.
+      // Podpinaj onClose - kiedy transport padnie, natychmiast reconnect.
       if (transport.onClose) {
         this._transportCloseUnsub = transport.onClose((info) => this._onTransportClose(info, generation));
       }
@@ -276,7 +276,7 @@ export class BinaryWsClient {
   }
 
   /**
-   * Wywolywany gdy transport.onClose wypali — zaplanuj reconnect
+   * Wywolywany gdy transport.onClose wypali - zaplanuj reconnect
    * (chyba ze client zostal zamkniety rescznie przez close()).
    */
   _onTransportClose(info, generation) {
@@ -347,7 +347,7 @@ export class BinaryWsClient {
 
   /**
    * Force-close + natychmiastowy reconnect. Uzywane przez "Spróbuj teraz" button
-   * w connection-overlay — przerywa backoff i proboxuje od zera.
+   * w connection-overlay - przerywa backoff i proboxuje od zera.
    */
   reconnectNow() {
     if (this.closed) return;
@@ -380,8 +380,8 @@ export class BinaryWsClient {
 
   /**
    * Wysyla request i czeka na odpowiedz po correlation_id.
-   * @param {string} kind — klucz z `encode` (np. `'nodeListRequest'`)
-   * @param {...any} args — argumenty przekazywane do `encode[kind]` (po correlation_id, sequence)
+   * @param {string} kind - klucz z `encode` (np. `'nodeListRequest'`)
+   * @param {...any} args - argumenty przekazywane do `encode[kind]` (po correlation_id, sequence)
    * @returns {Promise<{envelope, body}>}
    */
   request(kind, ...args) {
@@ -398,7 +398,7 @@ export class BinaryWsClient {
     ) {
       const opts = args.pop();
       if (typeof opts.timeoutMs === 'number') timeoutMs = opts.timeoutMs;
-      // Routing::Forward — request wykonuje sie na wskazanym wezle floty;
+      // Routing::Forward - request wykonuje sie na wskazanym wezle floty;
       // forwarding czeka na mesh, wiec domyslny timeout musi to pomiescic.
       if (typeof opts.targetNodeId === 'string' && opts.targetNodeId) {
         targetNodeId = opts.targetNodeId;
@@ -493,7 +493,7 @@ export class BinaryWsClient {
     await this.transport.send(frame);
     const { body } = await resultPromise;
     if (body._variant !== 'MetaSchemaVersionAck' || !body.accepted) {
-      // Twardy mismatch protokolu — wasm/kodek jest nieaktualny wzgledem
+      // Twardy mismatch protokolu - wasm/kodek jest nieaktualny wzgledem
       // backendu. Front MUSI sie przeladowac; zglos to zanim rzucimy.
       try {
         this.onUpdateAvailable({
@@ -533,7 +533,7 @@ export class BinaryWsClient {
 
     if (envelope.isError) {
       // Blad subskrypcji streamu (serwer sle IS_ERROR|IS_STREAM_END, np.
-      // "stream subscribe failed") musi trafic do handlera subskrypcji —
+      // "stream subscribe failed") musi trafic do handlera subskrypcji -
       // wczesniej wpadal do onProtocolError, a subskrybent (wideo/detekcje)
       // nigdy nie dostawal zadnego callbacku i wisial martwy bez retry.
       const sub = this.subscribers.get(correlationKey);
@@ -605,7 +605,7 @@ export class BinaryWsClient {
 
   /**
    * Dostarcza wszystkim aktywnym subskrypcjom syntetyczny StreamEnd po padzie
-   * transportu. Serwer trzyma subskrypcje per-socket — po reconnect stare
+   * transportu. Serwer trzyma subskrypcje per-socket - po reconnect stare
    * correlation_id sa martwe, wiec bez tego handlery streamow (wideo/detekcje)
    * nigdy nie dostalyby konca strumienia i wisialyby zamrozone. Format frame'u
    * zgodny z prawdziwym terminalem: envelope.isStreamEnd=true + body z `reason`
@@ -649,7 +649,7 @@ export class BinaryWsClient {
       if (this.closed) return;
       this.onReconnectAttempt({ attempt });
       this.connect().catch((err) => {
-        // Reconnect nieudany — connect() samo zaplanuje kolejny.
+        // Reconnect nieudany - connect() samo zaplanuje kolejny.
         console.debug('[ws] reconnect attempt failed:', err?.message);
       });
     }, delay);

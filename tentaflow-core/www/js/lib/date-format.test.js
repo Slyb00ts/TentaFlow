@@ -13,7 +13,7 @@ import {
 } from './date-format.js';
 
 // Only the language code matters to the formatters; the catalogue of the switched-to language is not needed.
-// `init` (not `setLanguage`) so no backend sync — and no socket — is started.
+// `init` (not `setLanguage`) so no backend sync - and no socket - is started.
 async function inLanguage(code, run) {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (url, init) => (String(url).endsWith(`/i18n/${code}.json`)

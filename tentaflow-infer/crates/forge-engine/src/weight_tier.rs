@@ -1,4 +1,4 @@
-// ===== File: weight_tier.rs — rezydencja wag: VRAM, a nadmiar w pamięci hosta =====
+// ===== File: weight_tier.rs - rezydencja wag: VRAM, a nadmiar w pamięci hosta =====
 //
 // Model większy niż VRAM nie może się załadować w całości na kartę, ale nie musi:
 // pamięć przypięta hosta (`hipHostMalloc` / `cudaHostAlloc`) jest adresowalna
@@ -6,11 +6,11 @@
 // (PCIe 4.0 x16), warstwa 108 MB, GEMV Q4_0:
 //
 //   wagi w VRAM                      138 µs   (816 GB/s, część z Infinity Cache)
-//   kernel czyta wprost z hosta     4004 µs   ( 28 GB/s — pełne pasmo PCIe)
+//   kernel czyta wprost z hosta     4004 µs   ( 28 GB/s - pełne pasmo PCIe)
 //   kopia do VRAM + obliczenia      4420 µs   ( 25 GB/s)
 //
 // Odczyt wprost jest SZYBSZY od kopiowania warstwy do VRAM, bo transfer nakłada
-// się na obliczenia sam z siebie — nie trzeba slotów, podwójnego buforowania ani
+// się na obliczenia sam z siebie - nie trzeba slotów, podwójnego buforowania ani
 // prefetcha. Dlatego rezydencja sprowadza się do jednej decyzji przy alokacji.
 //
 // Polityka jest celowo samodostrajająca: próbujemy VRAM, a gdy pula wag się
@@ -18,11 +18,11 @@
 // rosnąco) decyduje więc, że w VRAM zostaje początek modelu, a ogon jest
 // strumieniowany.
 //
-// ZNANE OGRANICZENIE — prefill. Odczyt wprost jest optymalny dla dekodowania,
+// ZNANE OGRANICZENIE - prefill. Odczyt wprost jest optymalny dla dekodowania,
 // gdzie każda waga jest czytana RAZ na token. Prefill liczy GEMM kaflami tokenów
 // i czyta wagę raz na kafel, więc przez PCIe płaci tyle razy, ile jest kafli.
 // Zmierzone na ThinkingCap-27B (1,32 GiB w hoście): prefill 128 tokenów 5889 ms,
-// 512 tokenów 23727 ms — dokładnie 4x, przepustowość stoi na 21,7 tok/s zamiast
+// 512 tokenów 23727 ms - dokładnie 4x, przepustowość stoi na 21,7 tok/s zamiast
 // rosnąć z długością promptu. Lekarstwem jest zestagowanie warstwy do VRAM raz
 // na prefill i policzenie z niej wszystkich kafli; dla dekodowania staging jest
 // natomiast wolniejszy od odczytu wprost (zmierzone 4538 vs 4005 us).
@@ -36,7 +36,7 @@ use forge_hal::{
 };
 use forge_types::{DeviceCaps, MemKind, Result};
 
-/// Ile wag wylądowało gdzie — do raportu po załadowaniu modelu.
+/// Ile wag wylądowało gdzie - do raportu po załadowaniu modelu.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WeightResidency {
     pub vram_bytes: usize,
@@ -60,7 +60,7 @@ impl WeightResidency {
 // Sprawdzone i odrzucone pomiarem: proaktywne spychanie DUZYCH tensorow, zeby
 // zostawic w VRAM zapas na drobne (skale NVFP4, normy). Wersja z progiem 4 MiB i
 // zapasem 768 MiB zeszla z 3,0 do 2,6 tok/s, bo do hosta trafialo 2,05 GiB
-// zamiast 1,32 — koszt wiekszego strumieniowania przewyzszyl zysk. Osobny pomiar
+// zamiast 1,32 - koszt wiekszego strumieniowania przewyzszyl zysk. Osobny pomiar
 // potwierdzil, ze drobne dostepy nie sa tu problemem: GEMV NVFP4 czytajacy
 // wprost z hosta osiaga pelne 28 GB/s, tyle samo co Q4_0.
 
@@ -129,7 +129,7 @@ impl Device for TieredWeightDevice {
             return Some(inner);
         }
         // Dla puli wag pojemnością jest VRAM PLUS to, co zostało z budżetu
-        // pamięci hosta — to tam trafiają wagi, które nie zmieściły się w VRAM,
+        // pamięci hosta - to tam trafiają wagi, które nie zmieściły się w VRAM,
         // więc planowanie rezydencji musi widzieć obie warstwy naraz.
         let host_left = self
             .host_budget
@@ -157,7 +157,7 @@ impl Device for TieredWeightDevice {
     // Oba mają domyślną implementację w traicie, więc ich BRAK tutaj nie był
     // błędem kompilacji, tylko cichym zmyśleniem: opakowana karta zgłaszała
     // numer 0 i „ten backend nie obsługuje P2P". Klaster brał to za prawdę o
-    // sprzęcie i schodził na wolniejszą drogę wymiany — 51,3 us zamiast 6,6 us
+    // sprzęcie i schodził na wolniejszą drogę wymiany - 51,3 us zamiast 6,6 us
     // na kopię 8 KiB.
     fn ordinal(&self) -> usize {
         self.inner.ordinal()

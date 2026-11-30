@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ops/lstm.rs
-// Opis: LSTM cell forward pass — pure Rust + SIMD matvec.
+// Opis: LSTM cell forward pass - pure Rust + SIMD matvec.
 //       Format zgodny z PyTorch/ONNX: W_ih, W_hh, b_ih, b_hh per gate.
 //
 // LSTM equations (standard):
@@ -11,7 +11,7 @@
 //   c_t = f_t * c_{t-1} + i_t * g_t
 //   h_t = o_t * tanh(c_t)
 //
-// W_ih to [4*H, I], W_hh to [4*H, H] — wszystkie 4 gates w jednej macierzy.
+// W_ih to [4*H, I], W_hh to [4*H, H] - wszystkie 4 gates w jednej macierzy.
 // =============================================================================
 
 use super::activation::sigmoid_scalar;
@@ -42,12 +42,12 @@ impl LstmState {
     }
 }
 
-/// Pojedyncza komorka LSTM — trzyma wagi + bias, wykonuje jeden forward step.
+/// Pojedyncza komorka LSTM - trzyma wagi + bias, wykonuje jeden forward step.
 pub struct LstmCell {
     pub input_size: usize,
     pub hidden_size: usize,
 
-    /// weight_ih: [4 * hidden_size, input_size]  — 4 gates (i, f, g, o)
+    /// weight_ih: [4 * hidden_size, input_size]  - 4 gates (i, f, g, o)
     pub w_ih: Vec<f32>,
     /// weight_hh: [4 * hidden_size, hidden_size]
     pub w_hh: Vec<f32>,

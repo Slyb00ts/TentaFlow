@@ -1,9 +1,9 @@
-// ===== File: deltanet.rs — CPU golden reference for Gated-DeltaNet linear attention =====
+// ===== File: deltanet.rs - CPU golden reference for Gated-DeltaNet linear attention =====
 // Bit-for-bit intent-match of llama.cpp's Gated-DeltaNet math (models/
 // delta-net-base.cpp, autoregressive path) plus the depthwise causal conv and
 // the output gated-RMSNorm from models/qwen35moe.cpp. This is the numeric
 // oracle the Mojo `deltanet` kernel and the engine's DeltaNet layer are
-// validated against — the recurrent (per-token) scan, which is correct and
+// validated against - the recurrent (per-token) scan, which is correct and
 // simplest; the chunked-parallel prefill is a tracked perf follow-up.
 //
 // Per DeltaNet layer the mixed q|k|v stream is produced by an in-projection,
@@ -25,7 +25,7 @@
 /// Depthwise **causal** 1-D convolution with kernel width `k`, evaluated one
 /// step at a time. `window` holds the last `k-1` inputs for this channel
 /// (oldest first); `x_new` is the current input. `taps[0]` multiplies the
-/// oldest sample, `taps[k-1]` the newest (`x_new`) — matching ggml_ssm_conv.
+/// oldest sample, `taps[k-1]` the newest (`x_new`) - matching ggml_ssm_conv.
 /// Returns the conv output; the caller rotates `window` afterwards.
 pub fn causal_conv1d_step(window: &[f32], x_new: f32, taps: &[f32]) -> f32 {
     let k = taps.len();

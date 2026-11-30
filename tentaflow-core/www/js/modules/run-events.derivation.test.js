@@ -1,6 +1,6 @@
 // =============================================================================
 // File: modules/run-events.derivation.test.js
-// Description: Unit tests for `lib/run-events.js` — the ONE derivation that
+// Description: Unit tests for `lib/run-events.js` - the ONE derivation that
 //       turns stored run-event rows into <tf-run-timeline> records, shared by
 //       the Zdarzenia browser and the Code Studio session tab. Three promises
 //       are pinned because breaking any of them makes the widget state a
@@ -82,7 +82,7 @@ test('the model band is split at first_token into TTFT and decode', () => {
   const records = deriveTimeline(rows);
   assert.equal(records[0].ttft, 200);
   assert.equal(records[0].duration, 900);
-  // The closer states the DECODE leg, not the whole span — otherwise the
+  // The closer states the DECODE leg, not the whole span - otherwise the
   // ledger would print the request duration twice.
   assert.equal(rows[2].durationMs, 700);
 });

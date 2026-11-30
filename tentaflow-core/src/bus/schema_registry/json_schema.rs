@@ -1,32 +1,32 @@
 // =============================================================================
-// File: bus/schema_registry/json_schema.rs — JSON Schema subset (F3)
+// File: bus/schema_registry/json_schema.rs - JSON Schema subset (F3)
 // =============================================================================
 // SUM/tentabus/PLAN-F3.md, owner decision 2: a HAND-WRITTEN SUBSET validator,
 // zero new dependencies. Any keyword outside the supported subset is
-// REJECTED AT COMPILE (registration) TIME, never silently ignored — a
+// REJECTED AT COMPILE (registration) TIME, never silently ignored - a
 // partial validator that skips keywords would be worse than none for a
 // compliance-facing feature. This module has no shared IR with `payload_format`
-// — it owns its own compiled representation end to end.
+// - it owns its own compiled representation end to end.
 //
 // Supported subset (validated structurally, applied at `validate` time):
 //   `type` (string or non-empty array), `properties`, `required` (unique
 //   strings), `additionalProperties` (bool or schema), `minProperties`,
-//   `maxProperties`, `items` (single schema only — tuple `items` arrays are
+//   `maxProperties`, `items` (single schema only - tuple `items` arrays are
 //   rejected), `minItems`, `maxItems`, `uniqueItems`, `enum` (non-empty),
 //   `const`, `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum`
-//   (numeric only — the draft-04 boolean form is rejected), `multipleOf`
+//   (numeric only - the draft-04 boolean form is rejected), `multipleOf`
 //   (> 0), `minLength`/`maxLength` (Unicode scalar values, not bytes),
 //   `pattern` (compiled with `regex::RegexBuilder` + a ~1 MiB size limit at
 //   registration time, a DoS guard per PLAN-F3 R2), `allOf`/`anyOf`/`oneOf`
 //   (non-empty arrays), `not`, `dependentRequired`, `$defs`/`definitions`,
 //   and ONLY LOCAL `$ref` (`#/$defs/<name>` or `#/definitions/<name>`,
-//   resolved and cycle-checked at compile time — remote/relative/`$id`-based
+//   resolved and cycle-checked at compile time - remote/relative/`$id`-based
 //   refs are rejected, closing the SSRF surface named in PLAN-F3 R2).
 //
 // Annotation-only keywords are accepted, loosely type-checked, and otherwise
 // ignored at validation time: `$schema`, `$id`, `title`, `description`,
 // `$comment`, `examples`, `default`, `deprecated`, `readOnly`, `writeOnly`,
-// and `format` (accepted and ignored — this build does not implement any
+// and `format` (accepted and ignored - this build does not implement any
 // `format` semantics, documented per the owner's subset list).
 //
 // Explicitly REJECTED (fall through to the generic "unsupported keyword"
@@ -37,13 +37,13 @@
 // `minContains`/`maxContains`, tuple-form `items`.
 //
 // `$ref` is EXCLUSIVE: a schema object carrying `$ref` applies ONLY the
-// resolved target's semantics — no sibling keyword is merged into
+// resolved target's semantics - no sibling keyword is merged into
 // validation, matching draft-07's ref-is-exclusive behavior (a deliberate
 // simplification versus 2019-09+). Because a validating sibling next to
 // `$ref` would then be silently inert, the owner's "nothing is silently
 // ignored" rule is enforced here too: a `$ref` object may carry ONLY
 // annotation-only siblings (`title`, `description`, `$comment`, `examples`,
-// `default`, `deprecated`, `readOnly`, `writeOnly`) — any validating
+// `default`, `deprecated`, `readOnly`, `writeOnly`) - any validating
 // keyword (`type`, `properties`, `minLength`, ...) next to `$ref` is
 // rejected at compile time with `SchemaError::Invalid`, naming the keyword
 // and pointing at the referenced definition as the fix.
@@ -56,7 +56,7 @@
 // would let unsupported keywords hide in dead schema text).
 //
 // A root-level `$ref` may additionally carry `$defs`/`definitions` as
-// siblings (ONLY at the schema root) — everywhere else `REF_ALLOWED_SIBLINGS`
+// siblings (ONLY at the schema root) - everywhere else `REF_ALLOWED_SIBLINGS`
 // stays strict. `$defs`/`definitions` are pure lookup tables with no
 // validating semantics of their own, so this does not weaken `$ref`
 // exclusivity; without it a root-level `$ref` schema could never be
@@ -65,12 +65,12 @@
 // Compilation is bounded against combinatorial `$ref`/combinator explosion:
 // `$ref` targets are memoized per compiled schema, but `validate` still
 // re-walks a resolved target on every occurrence (matching JSON Schema's own
-// semantics — the same sub-schema can apply to different instance data at
+// semantics - the same sub-schema can apply to different instance data at
 // different points in `allOf`/`anyOf`/`oneOf`). A chain of `$defs` each
 // referencing the previous one twice via `allOf` doubles the number of
 // `validate_node` calls per level, so `compile` estimates that expansion
 // (structural node count through `$ref`/`allOf`/`anyOf`/`oneOf`/`not`/
-// `properties`/`items`, WITHOUT memoizing repeated subtrees — mirroring
+// `properties`/`items`, WITHOUT memoizing repeated subtrees - mirroring
 // `validate`'s own unmemoized walk) and rejects the schema at registration
 // time once the estimate exceeds `MAX_COMPILE_EXPANSION_ESTIMATE`. Because
 // `properties`/`items` cardinality at validation time is driven by the
@@ -89,23 +89,23 @@
 // error messages are only formatted once a violation is confirmed. Violation
 // messages are PATH + CONSTRAINT ONLY, never the offending payload value or
 // string contents (e.g. matched/unmatched string text, a regex `pattern`'s
-// text, a numeric magnitude) — these messages reach audit rows, warn-level
+// text, a numeric magnitude) - these messages reach audit rows, warn-level
 // logs, and DLQ headers, none of which are appropriate places for payload
 // content to land.
 //
 // `uniqueItems` runs in O(n): each array item is canonicalized (numbers
 // normalized to stay CONSISTENT with the `const`/`enum` numeric-equality
 // rule below within +/-2^53 (the range that rule's own `f64` fallback tier
-// is trustworthy over) — beyond that boundary the canonicalization also
+// is trustworthy over) - beyond that boundary the canonicalization also
 // routes through `f64`, same as that fallback tier does, trading exactness
 // for staying consistent with it rather than independently claiming exact
 // integer precision `number_eq` itself does not always preserve; object keys
-// EXPLICITLY sorted — this crate's `serde_json` has the `preserve_order`
+// EXPLICITLY sorted - this crate's `serde_json` has the `preserve_order`
 // feature enabled transitively, so `Map` is an insertion-ordered `IndexMap`,
 // not a `BTreeMap`, and relying on its iteration order would miss a
 // duplicate whose object keys arrived in a different source order) into a
 // `HashSet<String>` membership check, rather than the O(n^2) pairwise
-// deep-equality comparison a naive implementation would use — the latter
+// deep-equality comparison a naive implementation would use - the latter
 // turns a large array of repeated values into a publish-time hang.
 //
 // Numeric equality for `const`/`enum`/general deep-equality compares a pair
@@ -114,11 +114,11 @@
 // exactly with no precision loss even above 2^53; only when neither side has
 // an exact integer representation (a JSON float literal, or a magnitude
 // beyond `u64::MAX`) do both fall back to `f64`, which is only trustworthy
-// for integral values within +/-2^53 — an intrinsic property of that
+// for integral values within +/-2^53 - an intrinsic property of that
 // fallback tier, not a separately enforced bound. `uniqueItems`
 // canonicalization (`canonical_number`) cannot replicate that PAIRWISE
 // tiering on its own (it sees one value at a time, not the pair being
-// compared), so above +/-2^53 it always takes the `f64` tier — meaning two
+// compared), so above +/-2^53 it always takes the `f64` tier - meaning two
 // distinct huge integer literals that happen to round to the same `f64` are
 // treated as duplicates by `uniqueItems`, matching what `number_eq` would
 // conclude if either of them were instead a float literal.
@@ -135,15 +135,15 @@
 // difference in a shared property's subschema (deep JSON inequality after
 // stripping `type`) is `Incompatible`. Per owner decision 2 ("nothing
 // outside the supported subset may be silently ignored"), every OTHER root
-// keyword — `minProperties`/`maxProperties`, `allOf`/`anyOf`/`oneOf`/`not`,
+// keyword - `minProperties`/`maxProperties`, `allOf`/`anyOf`/`oneOf`/`not`,
 // `dependentRequired`, `enum`, `const`, and any future addition to
-// `SUPPORTED_KEYWORDS` — must be byte-for-byte deep-equal between old and
+// `SUPPORTED_KEYWORDS` - must be byte-for-byte deep-equal between old and
 // new, EXCEPT the annotation-only keywords (`$schema`, `$id`, `title`,
 // `description`, `$comment`, `examples`, `default`, `deprecated`,
 // `readOnly`, `writeOnly`), which never affect validation. `$defs`/
 // `definitions` are handled separately and more narrowly, by
 // `check_reachable_defs_are_unchanged`: only entries transitively reachable
-// (via `$ref`) from the OLD schema's `properties` must stay deep-equal —
+// (via `$ref`) from the OLD schema's `properties` must stay deep-equal -
 // closing the same `$ref`-mediated bypass (`properties.x = {"$ref":
 // "#/$defs/Id"}` looking unchanged while `$defs.Id` itself changed
 // underneath it) without also rejecting a purely additive change that
@@ -169,7 +169,7 @@ use super::{
 
 /// Combined structural-nesting / `$ref`-chain-depth cap. Bounds both
 /// pathologically deep schema trees and long (non-cyclic) `$ref` chains so
-/// compilation never blows the stack — an admin-supplied schema is a DoS
+/// compilation never blows the stack - an admin-supplied schema is a DoS
 /// surface (PLAN-F3 R2).
 const MAX_SCHEMA_DEPTH: u32 = 64;
 
@@ -178,7 +178,7 @@ const SIZE_LIMIT_BYTES: usize = 1 << 20; // ~1 MiB compiled-pattern bound.
 /// Compile-time cap on the estimated number of `validate_node` calls a
 /// single `validate` invocation against this schema could perform, computed
 /// WITHOUT memoizing repeated `$ref` targets (see `estimate_expansion_cost`
-/// and the module header) — catches a combinatorial `allOf`/`anyOf`/`oneOf`
+/// and the module header) - catches a combinatorial `allOf`/`anyOf`/`oneOf`
 /// chain of `$ref`s at registration time, before it ever reaches the publish
 /// hot path.
 const MAX_COMPILE_EXPANSION_ESTIMATE: u64 = 100_000;
@@ -193,7 +193,7 @@ const MAX_VALIDATION_STEPS: u32 = 200_000;
 
 /// Largest integer value a `f64` can represent exactly (2^53). Used as the
 /// trust boundary for the `as_f64` fallback tier of numeric-equality and
-/// `multipleOf` comparisons — see the module header.
+/// `multipleOf` comparisons - see the module header.
 const MAX_EXACT_INTEGER_F64: f64 = 9_007_199_254_740_992.0;
 
 /// Same value as `MAX_EXACT_INTEGER_F64`, kept as a `u64` so
@@ -249,11 +249,11 @@ const SUPPORTED_KEYWORDS: &[&str] = &[
 ];
 
 /// Keywords a `$ref` object may carry alongside `$ref` itself. `$ref` is
-/// exclusive (see module header) — any keyword NOT in this list would be
+/// exclusive (see module header) - any keyword NOT in this list would be
 /// silently inert next to `$ref`, which the owner's "nothing is silently
 /// ignored" rule forbids, so `compile_node` rejects it outright instead.
 /// `compile_node` additionally allows `$defs`/`definitions` here, but ONLY
-/// at the schema root (see the module header) — kept out of this shared
+/// at the schema root (see the module header) - kept out of this shared
 /// list since it is not a general `$ref`-sibling rule.
 const REF_ALLOWED_SIBLINGS: &[&str] = &[
     "$ref",
@@ -284,7 +284,7 @@ const SUPPORTED_DRAFTS: &[&str] = &[
 
 /// Compiled JSON Schema (subset). Opaque outside this module. This is the
 /// form held long-lived in the publish-path validator cache, so it carries
-/// ONLY the validation-oriented IR — no copy of the raw parsed document.
+/// ONLY the validation-oriented IR - no copy of the raw parsed document.
 /// `check_compatibility`/`derive_subschema` need the raw JSON shape too, but
 /// they always operate on caller-supplied schema text directly (never on a
 /// cached `Compiled` instance, see `registry::register`/`set_compatibility`)
@@ -319,7 +319,7 @@ struct ObjectSchema {
     exclusive_minimum: Option<f64>,
     exclusive_maximum: Option<f64>,
     /// Kept as the original `serde_json::Number` (not `f64`) so `validate`
-    /// can distinguish an exact integer divisor from a float one — see
+    /// can distinguish an exact integer divisor from a float one - see
     /// `multipleOf` handling in `validate_object_schema` and the module
     /// header.
     multiple_of: Option<Number>,
@@ -371,7 +371,7 @@ enum AdditionalProperties {
     Allowed,
     /// `false`.
     Denied,
-    /// A schema form — additional properties are validated against it.
+    /// A schema form - additional properties are validated against it.
     Schema(Box<SchemaNode>),
 }
 
@@ -464,11 +464,11 @@ struct Ctx<'a> {
     /// `"definitions/<name>"`, alongside each entry's HEIGHT: the maximum
     /// depth reached anywhere inside it (structurally, or transitively
     /// through its own `$ref`s) MINUS the depth its own root was compiled
-    /// at — i.e. how much additional depth budget the subtree consumes
+    /// at - i.e. how much additional depth budget the subtree consumes
     /// beyond wherever it is rooted. A cache hit skips re-walking the
     /// target, so `compile_node`'s own `depth > MAX_SCHEMA_DEPTH` check
     /// never runs for anything inside it a second time; `resolve_ref`
-    /// re-derives an equivalent bound from the stored height instead —
+    /// re-derives an equivalent bound from the stored height instead -
     /// without it, a `$ref` first resolved shallowly and reused much
     /// deeper elsewhere could push its own descendants past
     /// `MAX_SCHEMA_DEPTH` with no check ever catching it (finding 2).
@@ -546,7 +546,7 @@ fn parse_local_ref(r: &str) -> Option<(&'static str, String)> {
 /// anywhere within it via a dedicated LOCAL `max_depth` accumulator (seeded
 /// at `compiled_depth`, the depth its own root is compiled at), then caches
 /// the result alongside its HEIGHT (`max_depth` reached minus
-/// `compiled_depth`) — see `Ctx::cache`'s doc comment. Shared by
+/// `compiled_depth`) - see `Ctx::cache`'s doc comment. Shared by
 /// `resolve_ref` (cache miss path) and `compile_schema_text`'s coverage pass
 /// (unreferenced `$defs`/`definitions` entries), so both populate the cache
 /// with the same height accounting.
@@ -647,7 +647,7 @@ fn compile_node<'a>(
             if let Some(reference) = map.get("$ref") {
                 // `$ref` is exclusive (see module header): a validating
                 // sibling would be silently inert, so only annotation-only
-                // siblings are allowed here — anything else is rejected
+                // siblings are allowed here - anything else is rejected
                 // outright rather than ignored. `$defs`/`definitions` are
                 // additionally allowed AT THE ROOT ONLY: they carry no
                 // validating semantics of their own (they are a lookup
@@ -866,7 +866,7 @@ fn compile_object<'a>(
     }
     if let Some(v) = map.get("multipleOf") {
         // Kept as the original `Number` (not just its `f64` value) so
-        // `validate` can tell an exact-integer divisor from a float one —
+        // `validate` can tell an exact-integer divisor from a float one -
         // see `multiple_of`'s field doc and the module header.
         let Value::Number(num) = v else {
             return Err(inv(path, "'multipleOf' must be a number"));
@@ -947,10 +947,10 @@ fn compile_object<'a>(
 
     // `$defs`/`definitions`: root-level entries are pre-scanned into
     // `ctx.defs` (see `compile`) and validated either lazily via `$ref` or
-    // by the post-compile coverage pass — never eagerly recursed into here,
+    // by the post-compile coverage pass - never eagerly recursed into here,
     // to avoid compiling them out of dependency order. A NESTED occurrence
     // (unusual but structurally legal) is validated eagerly right here,
-    // since `$ref` can never address it — JSON Pointer targets always
+    // since `$ref` can never address it - JSON Pointer targets always
     // resolve against the document root, not the current schema position.
     for kw in ["$defs", "definitions"] {
         if let Some(v) = map.get(kw) {
@@ -979,7 +979,7 @@ fn compile_object<'a>(
 
 /// Loosely type-checks the annotation-only keywords (accepted, otherwise
 /// ignored at validation time). Shared by `compile_object`'s normal walk
-/// and by `compile_node`'s `$ref`-sibling check — the latter never sees
+/// and by `compile_node`'s `$ref`-sibling check - the latter never sees
 /// `$schema`/`$id`/`format` in practice since `REF_ALLOWED_SIBLINGS`
 /// excludes them, but the checks are harmless no-ops when absent.
 fn validate_annotation_keywords(map: &Map<String, Value>, path: &str) -> Result<(), SchemaError> {
@@ -1025,13 +1025,13 @@ fn violation(path: &str, msg: &str) -> SchemaError {
 /// Numeric equality for `json_deep_eq`/`const`/`enum`/`uniqueItems`: compares
 /// a pair of `serde_json::Number`s by `as_i64`, then `as_u64`, then `as_f64`,
 /// in that priority order (see the module header). Two integer-typed numbers
-/// — regardless of JSON literal syntax, and regardless of magnitude — compare
+/// - regardless of JSON literal syntax, and regardless of magnitude - compare
 /// exactly with no precision loss; `serde_json::Number::as_f64` on an integer
 /// beyond 2^53 would silently round to its nearest representable double,
 /// which is exactly the bug this ordering avoids (two DIFFERENT large
 /// integers can round to the SAME double). Only when neither side has an
 /// exact integer representation do both fall back to `f64`, which is then
-/// only trustworthy within +/-2^53 — an intrinsic property of that fallback
+/// only trustworthy within +/-2^53 - an intrinsic property of that fallback
 /// tier, not something this function separately re-checks.
 fn number_eq(x: &Number, y: &Number) -> bool {
     if let (Some(a), Some(b)) = (x.as_i64(), y.as_i64()) {
@@ -1043,7 +1043,7 @@ fn number_eq(x: &Number, y: &Number) -> bool {
     x.as_f64() == y.as_f64()
 }
 
-/// The exact integer value of `n`, if it has one — `Some` for any JSON
+/// The exact integer value of `n`, if it has one - `Some` for any JSON
 /// integer literal (`i64` or `u64` range, unified into `i128` so the two can
 /// be compared/reduced directly), `None` for a JSON float literal. Used by
 /// `multipleOf` to pick exact modulo arithmetic over `n`'s value and
@@ -1076,9 +1076,9 @@ fn json_deep_eq(a: &Value, b: &Value) -> bool {
 }
 
 /// Normalizes a number for `uniqueItems` canonicalization (see
-/// `canonicalize`): folds any integral value within +/-2^53 — regardless of
+/// `canonicalize`): folds any integral value within +/-2^53 - regardless of
 /// whether it arrived as an exact `i64`/`u64` or as an integral `f64` (e.g.
-/// JSON `5` vs `5.0`) — onto the SAME `serde_json::Number`, so two items
+/// JSON `5` vs `5.0`) - onto the SAME `serde_json::Number`, so two items
 /// that `json_deep_eq`/`number_eq` treat as equal always canonicalize to the
 /// same text.
 ///
@@ -1087,14 +1087,14 @@ fn json_deep_eq(a: &Value, b: &Value) -> bool {
 /// neither side has a matching exact-integer representation: `number_eq`
 /// compares an out-of-range integer literal against a float literal via
 /// `as_f64`, which silently rounds the integer to its nearest representable
-/// double — so keeping the integer's own exact text here (as an earlier
+/// double - so keeping the integer's own exact text here (as an earlier
 /// version of this function did) would let two values `number_eq` treats as
 /// equal (because they round to the same double) canonicalize to DIFFERENT
 /// keys, and `uniqueItems` would miss the duplicate (finding 6). Folding
 /// every number beyond that boundary through the same lossy `as_f64` step
 /// keeps `uniqueItems` consistent with `number_eq`'s own precision tier,
 /// at the cost of two distinct huge integers that happen to round to the
-/// same double now also canonicalizing identically — an intrinsic
+/// same double now also canonicalizing identically - an intrinsic
 /// consequence of `number_eq`'s fallback, not a separate bug here.
 fn canonical_number(n: &Number) -> Number {
     if let Some(i) = n.as_i64() {
@@ -1116,11 +1116,11 @@ fn canonical_number(n: &Number) -> Number {
 /// Writes a canonical, deep-equality-consistent text form of `value` into
 /// `out`: numbers normalized via `canonical_number`, object keys explicitly
 /// sorted. This crate's `serde_json` is built with the `preserve_order`
-/// feature ON (pulled in transitively — see `cargo tree -e features -i
+/// feature ON (pulled in transitively - see `cargo tree -e features -i
 /// serde_json`), so `serde_json::Map` is an insertion-ordered `IndexMap`,
 /// NOT a `BTreeMap`: two objects with the same key/value pairs in a
 /// different source order (`{"a":1,"b":2}` vs `{"b":2,"a":1}`, which JSON
-/// Schema — and `json_deep_eq` — treat as equal) would otherwise
+/// Schema - and `json_deep_eq` - treat as equal) would otherwise
 /// canonicalize to different text and `uniqueItems` would miss the
 /// duplicate. Building the canonical text directly (rather than rebuilding
 /// a `Value` and serializing that) avoids ever routing object keys back
@@ -1292,7 +1292,7 @@ fn validate_object_schema(
             }
             if schema.unique_items {
                 // O(n): canonicalize each item into a comparable text key
-                // instead of an O(n^2) pairwise deep-equality scan — the
+                // instead of an O(n^2) pairwise deep-equality scan - the
                 // latter turns a large array of repeated values into a
                 // publish-time hang (see the module header).
                 let mut seen: HashSet<String> = HashSet::with_capacity(arr.len());
@@ -1368,7 +1368,7 @@ fn validate_object_schema(
                     _ => {
                         let ratio = n / m.as_f64().unwrap_or(f64::NAN);
                         // Beyond +/-2^53 a `f64` has no fractional bits left
-                        // to compare — the check would be a silent no-op
+                        // to compare - the check would be a silent no-op
                         // rather than a real constraint, so treat it (and
                         // any non-finite ratio, e.g. from overflow) as an
                         // unverifiable violation instead of accepting it.
@@ -1483,7 +1483,7 @@ const COMPAT_STRUCTURALLY_HANDLED_ROOT_KEYS: &[&str] =
     &["properties", "required", "type", "additionalProperties"];
 
 /// Root keys that never affect validation and so are exempt from the
-/// "every other root key must be unchanged" rule below — same list as
+/// "every other root key must be unchanged" rule below - same list as
 /// `REF_ALLOWED_SIBLINGS` plus `format`, i.e. every annotation-only keyword
 /// this module accepts.
 const COMPAT_ANNOTATION_ONLY_ROOT_KEYS: &[&str] = &[
@@ -1507,7 +1507,7 @@ const COMPAT_ANNOTATION_ONLY_ROOT_KEYS: &[&str] = &[
 /// `check_reachable_defs_are_unchanged`, see its doc comment) must be
 /// byte-for-byte deep-equal between `old` and `new`, or the change is
 /// `Incompatible`. This is the fail-closed backstop for everything the
-/// structural comparison cannot see on its own — `minProperties`/
+/// structural comparison cannot see on its own - `minProperties`/
 /// `maxProperties`, `allOf`/`anyOf`/`oneOf`/`not`, `dependentRequired`,
 /// `enum`, `const`.
 fn check_other_root_keys_are_unchanged(old: &Value, new: &Value) -> Result<(), SchemaError> {
@@ -1573,8 +1573,8 @@ fn defs_reachable_from_properties(v: &Value) -> BTreeSet<String> {
 /// Finding 5 (F3 second-pass review): only `$defs`/`definitions` entries
 /// transitively reachable from the OLD schema's `properties` are required to
 /// stay byte-for-byte unchanged between `old` and `new`. A definition that
-/// is unreachable from any OLD property — including one added purely
-/// alongside a brand-new, purely-additive `new` property — has no effect on
+/// is unreachable from any OLD property - including one added purely
+/// alongside a brand-new, purely-additive `new` property - has no effect on
 /// `validate`'s behavior against data written under the OLD schema, so
 /// requiring it to match exactly would reject genuinely compatible changes
 /// (e.g. Backward-adding an optional property whose subschema happens to be
@@ -1608,7 +1608,7 @@ fn check_reachable_defs_are_unchanged(old: &Value, new: &Value) -> Result<(), Sc
 }
 
 /// Schema-form `additionalProperties` (an object, not a boolean) must be
-/// deep-equal on both sides — the boolean-only widening rule in
+/// deep-equal on both sides - the boolean-only widening rule in
 /// `check_direction` does not apply to it, since a schema constrains the
 /// SHAPE of additional properties, not just whether they are allowed.
 fn check_additional_properties_schema_form_is_unchanged(
@@ -1656,7 +1656,7 @@ fn root_type_includes_object(v: &Value) -> bool {
     }
 }
 
-/// `types_reader` must be able to accept everything `types_data` allows —
+/// `types_reader` must be able to accept everything `types_data` allows -
 /// equal types match, and `integer` in `types_data` is satisfied by
 /// `number` in `types_reader` (the one widening rule this subset supports).
 /// `None` means "no `type` restriction", i.e. every instance type: an
@@ -1763,13 +1763,13 @@ fn check_direction(reader: &Value, data: &Value) -> Result<(), SchemaError> {
 /// Everything `compile` produces, before it is trimmed down to the
 /// long-lived `Compiled` form. Shared by `compile` itself and by
 /// `compiled_root`/`compiled_defs` (`check_compatibility`/`derive_subschema`
-/// always recompile from caller-supplied text — see `Compiled`'s doc
-/// comment — so there is exactly one place that walks a schema document).
+/// always recompile from caller-supplied text - see `Compiled`'s doc
+/// comment - so there is exactly one place that walks a schema document).
 struct CompileOutput {
     schema: SchemaNode,
     root: Value,
     /// Every `$defs`/`definitions` entry, compiled, keyed `"$defs/<name>"` /
-    /// `"definitions/<name>"` — used by `compile`'s expansion-cost estimate
+    /// `"definitions/<name>"` - used by `compile`'s expansion-cost estimate
     /// (finding 1) to also catch a combinatorial chain that the root schema
     /// itself does not directly reference.
     defs: HashMap<String, SchemaNode>,
@@ -1802,11 +1802,11 @@ fn compile_schema_text(schema_text: &str) -> Result<CompileOutput, SchemaError> 
     let node = compile_node(&root, "", &mut ctx, 0, &mut root_max_depth)?;
 
     // Coverage pass: every `$defs`/`definitions` entry is validated even
-    // if never referenced by a `$ref` — the owner's hard requirement is
+    // if never referenced by a `$ref` - the owner's hard requirement is
     // that nothing in a registered schema is silently ignored. `ctx.defs`
     // is a `BTreeMap` (not a `HashMap`) specifically so this iteration order
-    // — and therefore which `$ref` cycle/depth errors fire first, and the
-    // resulting `CompileOutput.defs` — is deterministic across repeated
+    // - and therefore which `$ref` cycle/depth errors fire first, and the
+    // resulting `CompileOutput.defs` - is deterministic across repeated
     // compiles of the same text, instead of varying with the process's
     // random hash seed (finding 2).
     let remaining: Vec<String> = ctx
@@ -1821,7 +1821,7 @@ fn compile_schema_text(schema_text: &str) -> Result<CompileOutput, SchemaError> 
     }
 
     // Explicitly destructure `ctx` to drop `defs` (borrows into `root`) here,
-    // rather than at the end of scope — the latter would conflict with
+    // rather than at the end of scope - the latter would conflict with
     // moving `root` into the returned `CompileOutput` below, since a
     // borrow-holding field pending an implicit `Drop` must not outlive the
     // data it borrows.
@@ -1840,12 +1840,12 @@ fn compile_schema_text(schema_text: &str) -> Result<CompileOutput, SchemaError> 
 
 /// Estimates the worst-case number of `validate_node` calls a single
 /// `validate` invocation against `node` could perform, WITHOUT memoizing
-/// repeated `$ref` targets — mirroring `validate_node`'s own unmemoized walk,
+/// repeated `$ref` targets - mirroring `validate_node`'s own unmemoized walk,
 /// which is exactly what lets a chain of `$ref`s inside `allOf`/`anyOf`/
 /// `oneOf` multiply out combinatorially. Bails out with `Err` the moment the
 /// running `total` exceeds `MAX_COMPILE_EXPANSION_ESTIMATE`, so the estimator
 /// itself terminates in bounded time no matter how deep the (potentially
-/// exponential) tree it is walking is — it never needs to finish counting a
+/// exponential) tree it is walking is - it never needs to finish counting a
 /// schema it is about to reject anyway.
 fn estimate_expansion_cost(node: &SchemaNode, total: &mut u64) -> Result<(), ()> {
     *total += 1;
@@ -1879,7 +1879,7 @@ fn estimate_expansion_cost(node: &SchemaNode, total: &mut u64) -> Result<(), ()>
 }
 
 /// Collects every local `$ref` target (`"$defs/<name>"` / `"definitions/<name>"`)
-/// found anywhere in `value`'s subtree — used by `derive_subschema` to find
+/// found anywhere in `value`'s subtree - used by `derive_subschema` to find
 /// which `$defs`/`definitions` entries a projection's surviving properties
 /// still depend on.
 fn collect_ref_targets(value: &Value, out: &mut BTreeSet<String>) {
@@ -1944,7 +1944,7 @@ impl SchemaKindOps for JsonSchemaOps {
 
         // Reject at REGISTRATION time (never at publish time) a schema whose
         // structural `$ref`/combinator expansion is already too large for a
-        // single `validate` call to complete safely — see
+        // single `validate` call to complete safely - see
         // `estimate_expansion_cost` and the module header. Walking every
         // named `$defs`/`definitions` entry too (not just what the root
         // schema happens to reference) catches a pathological chain even
@@ -2018,14 +2018,14 @@ impl SchemaKindOps for JsonSchemaOps {
         }
 
         // Prune `$defs`/`definitions` to entries transitively reachable from
-        // the SURVIVING root schema — not just `properties` — so a def only
+        // the SURVIVING root schema - not just `properties` - so a def only
         // referenced by a dropped property (e.g. a pattern-carrying
         // `$defs/SSN`) does not leak into the projection, and does not
         // become unsatisfiable dead weight the reader has no way to reach.
         // Scanning every root key OTHER than `$defs`/`definitions`
         // themselves (rather than `properties` alone) is required because
         // other root keywords are copied into the projection verbatim, e.g.
-        // a root-level `items: {"$ref": "#/$defs/Item"}` — seeding roots
+        // a root-level `items: {"$ref": "#/$defs/Item"}` - seeding roots
         // from `properties` only would prune `$defs/Item` out from under
         // that still-present `$ref`, leaving a dangling reference that
         // fails to recompile (finding 3).
@@ -2059,7 +2059,7 @@ impl SchemaKindOps for JsonSchemaOps {
         }
 
         // `additionalProperties: false` already caps the projected object at
-        // the number of SURVIVING `properties` entries — not `allowed.len()`:
+        // the number of SURVIVING `properties` entries - not `allowed.len()`:
         // `allowed` may name fields the source schema never declared under
         // `properties` at all (e.g. a policy that allows a name the schema
         // doesn't happen to describe), which grant no room to satisfy
@@ -2106,7 +2106,7 @@ impl SchemaKindOps for JsonSchemaOps {
         }
 
         // The projection must describe EXACTLY the allowed fields, so
-        // `additionalProperties` is always forced to `false` — including
+        // `additionalProperties` is always forced to `false` - including
         // when the source schema had it absent, `true`, or a schema form.
         map.insert("additionalProperties".to_string(), Value::Bool(false));
 
@@ -2675,7 +2675,7 @@ mod tests {
     #[test]
     fn compatibility_rejects_a_ref_mediated_type_change_hidden_behind_an_unchanged_property() {
         // Both sides look identical at `properties.id = {"$ref": "#/$defs/Id"}`
-        // — only `$defs.Id` itself changed, string -> integer. Without
+        // - only `$defs.Id` itself changed, string -> integer. Without
         // comparing the `$defs` maps this would be silently accepted.
         let old = r##"{"type":"object","$defs":{"Id":{"type":"string"}},
             "properties":{"id":{"$ref":"#/$defs/Id"}}}"##;
@@ -2703,7 +2703,7 @@ mod tests {
         // Finding 5 (F3 second-pass review): `Extra` is not reachable from
         // ANY property on either side (there is no `properties` key at
         // all), so it has zero effect on `validate`'s behavior for data
-        // written under either schema — changing it must not be flagged.
+        // written under either schema - changing it must not be flagged.
         // (Before the fix, `check_other_root_keys_are_unchanged` required
         // the whole `$defs` map to be byte-for-byte equal regardless of
         // reachability, which rejected this genuinely no-op change too.)
@@ -2720,7 +2720,7 @@ mod tests {
         // factored out into a brand-new `$defs` entry ("B") instead of being
         // inlined. "B" is unreachable from `old`'s properties (`old` has no
         // `$ref` to it at all, since it didn't exist yet), so it must not be
-        // required to match anything on the `old` side — this is the exact
+        // required to match anything on the `old` side - this is the exact
         // "purely additive optional property... rejected... when it adds a
         // `$defs` entry" case the finding names; before the fix this was
         // rejected because `old` had no `$defs` key at all while `new` did.
@@ -2767,7 +2767,7 @@ mod tests {
 
     #[test]
     fn compile_rejects_a_ref_chain_whose_expansion_estimate_is_too_large() {
-        // 30 `$defs`, each `{"allOf": [{"$ref": prev}, {"$ref": prev}]}` —
+        // 30 `$defs`, each `{"allOf": [{"$ref": prev}, {"$ref": prev}]}` -
         // a naive unmemoized walk performs ~2^30 `validate_node` calls for a
         // schema text well under 4 KiB.
         let mut defs = String::from(r#""def0": {"type": "number"}"#);
@@ -2787,7 +2787,7 @@ mod tests {
 
     #[test]
     fn validate_enforces_a_runtime_step_budget_on_a_large_payload() {
-        // Compiles fine (tiny, non-explosive schema) — the array's runtime
+        // Compiles fine (tiny, non-explosive schema) - the array's runtime
         // cardinality, not anything visible at compile time, is what drives
         // the step count past the budget.
         let compiled = JSON_SCHEMA_OPS
@@ -2814,7 +2814,7 @@ mod tests {
         // `{"type":"object"}`) exhausts `MAX_VALIDATION_STEPS` before it can
         // finish, so `validate_node(not_schema, ...)` returns `Err`. Before
         // the fix, `not` read that `Err` as "did not match", i.e. `not`
-        // satisfied, and accepted the record outright — even though the
+        // satisfied, and accepted the record outright - even though the
         // payload plainly violates `not` (every item IS an object).
         let compiled = JSON_SCHEMA_OPS
             .compile(
@@ -2876,7 +2876,7 @@ mod tests {
         // "deep" then reaches the SAME "Leaf" through a 49-hop `$ref` chain
         // that ALSO never exceeds 64 on its own (its own deepest node sits
         // at absolute depth 50). Neither the shallow "Leaf" compile nor the
-        // "deep" chain alone violates MAX_SCHEMA_DEPTH — but reusing
+        // "deep" chain alone violates MAX_SCHEMA_DEPTH - but reusing
         // "Leaf"'s cached, 20-levels-deep subtree re-rooted at depth 50
         // would push its innermost node to depth ~70. Before the fix, a
         // `$ref` cache hit returned the cached node with no depth
@@ -2937,7 +2937,7 @@ mod tests {
     #[test]
     fn unique_items_detects_duplicates_whose_object_keys_are_in_different_order() {
         // This crate builds `serde_json` with `preserve_order` enabled
-        // (transitively), so `Map` is an insertion-ordered `IndexMap` — a
+        // (transitively), so `Map` is an insertion-ordered `IndexMap` - a
         // canonicalization that relied on that iteration order instead of
         // explicitly sorting keys would treat these two objects (equal per
         // JSON Schema / `json_deep_eq`) as distinct and miss the duplicate.
@@ -3012,7 +3012,7 @@ mod tests {
         // fallback for this pair (neither side has a matching exact-integer
         // representation) compares them via `as_f64`, which rounds the odd
         // `9007199254740993` down to the same double as
-        // `9007199254740992.0` — so `number_eq`/`const`/`enum` all treat
+        // `9007199254740992.0` - so `number_eq`/`const`/`enum` all treat
         // them as equal. Confirm that premise directly, then confirm
         // `uniqueItems` agrees: before the fix, canonicalization kept the
         // integer literal's own exact text, canonicalizing the two values
@@ -3167,11 +3167,11 @@ mod tests {
     #[test]
     fn derive_clamps_min_properties_to_the_surviving_property_count_not_the_allowed_set_size() {
         // `allowed` names "legacy_field", which the source schema never
-        // declares under `properties` at all — it grants no room to satisfy
+        // declares under `properties` at all - it grants no room to satisfy
         // `additionalProperties: false` (forced on by `derive_subschema`),
         // since it was never eligible to survive `properties.retain`. Only
         // "a" actually survives, so `minProperties` must clamp to 1, not to
-        // `allowed.len()` (2) — clamping to 2 would leave an unsatisfiable
+        // `allowed.len()` (2) - clamping to 2 would leave an unsatisfiable
         // projection (needs 2 properties, but only 1 can ever be present).
         let text = r#"{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"string"},
             "c":{"type":"string"}},"minProperties":3}"#;

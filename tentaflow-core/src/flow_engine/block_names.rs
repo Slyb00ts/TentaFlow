@@ -1,4 +1,4 @@
-// ===== File: block_names.rs — names a person can read for the blocks of a stored flow =====
+// ===== File: block_names.rs - names a person can read for the blocks of a stored flow =====
 
 use std::collections::HashMap;
 

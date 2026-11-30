@@ -1,9 +1,9 @@
-# EKS-A6 — uwaga blokowa na jednostkach macierzowych (Apple M4)
+# EKS-A6 - uwaga blokowa na jednostkach macierzowych (Apple M4)
 
 Punkt wyjścia: uwaga zajmowała 52 ms z 1226 ms prefillu przy 256 tokenach i
 431 ms z 5067 ms przy 1024. Liczyła 0,41 TFLOPS, bo każdy wątek szedł całym
 wierszem klucza skalarnie. Przy 1024 tokenach to było jedyne miejsce, w którym
-przegrywaliśmy z MLX — bez uwagi wychodziło 220,9 tok/s wobec 213,9 MLX.
+przegrywaliśmy z MLX - bez uwagi wychodziło 220,9 tok/s wobec 213,9 MLX.
 
 ## Co wzięliśmy z FlashAttention-4, a czego nie
 
@@ -13,7 +13,7 @@ przestał być „tym, co jest między dwoma mnożeniami", a stał się wąskim 
 wymagającym potokowania.
 
 **Na M4 ta asymetria nie istnieje.** EKS-A2 zmierzył `simdgroup_matrix` na
-3,94 TFLOPS wobec 3,07 dla zwykłego FMA — przewaga 1,28x, nie rząd wielkości.
+3,94 TFLOPS wobec 3,07 dla zwykłego FMA - przewaga 1,28x, nie rząd wielkości.
 Przepisanie harmonogramu FA4 jeden do jednego optymalizowałoby więc coś, czego
 tu nie ma.
 
@@ -27,7 +27,7 @@ tu nie ma.
 | TMEM, `tcgen05`, tryb 2-CTA, DSMEM | **nie** | nie istnieją |
 
 **Warunkowe przeskalowanie jest tu ważniejsze niż w oryginale.** Fragment
-`simdgroup_matrix` w Metalu jest NIEPRZEZROCZYSTY — nie da się go pomnożyć
+`simdgroup_matrix` w Metalu jest NIEPRZEZROCZYSTY - nie da się go pomnożyć
 przez skalar. Każde przeskalowanie akumulatora oznacza przepuszczenie go przez
 pamięć grupy roboczej: zapis, mnożenie, odczyt, dwanaście barier. Na Blackwellu
 akumulator siedzi w pamięci tensorowej i przeskalowanie jest tanie; tutaj próg,
@@ -55,7 +55,7 @@ Rozdzielenie na cztery wątki na wiersz dało +11 tok/s przy 1024.
 
 **Jeden przebieg z τ=8 był GORSZY od dwóch przebiegów** (197,8 wobec 206,2).
 Próg okazał się za niski: przy długim kontekście maksimum rośnie na tyle często,
-że przeskalowania — a każde to pełny obieg akumulatora przez pamięć — kosztowały
+że przeskalowania - a każde to pełny obieg akumulatora przez pamięć - kosztowały
 więcej niż oszczędzony drugi przebieg Q·Kᵀ. Dopiero τ=14 (współczynnik 16384,
 wciąż mieszczący się w half dla prawdopodobieństw) odwrócił bilans. To jest
 dokładnie ta liczba, której FA4 nie podaje, bo u nich zależy od innego sprzętu.
@@ -66,7 +66,7 @@ wektoryzacja odczytu kluczy w starej formie per-token (bez zmiany).
 
 ## Wynik wobec MLX
 
-Pomiar PRZEPLATANY — na maszynie po długiej sesji obie ścieżki zwalniają
+Pomiar PRZEPLATANY - na maszynie po długiej sesji obie ścieżki zwalniają
 termicznie (MLX przy 1024 spadł z 213,9 na 200,9 w ciągu godziny), więc dwa
 osobne przebiegi porównują temperaturę, a nie kod. Mediana z trzech rund,
 naprzemiennie:
@@ -77,14 +77,14 @@ naprzemiennie:
 | 1024 | 200,9 tok/s | 199,4 tok/s | **99,3%** |
 
 Czyli parytet w granicach kilku procent, a nie wyprzedzenie. Uczciwie: nie
-przebiliśmy MLX — dogoniliśmy go.
+przebiliśmy MLX - dogoniliśmy go.
 
 ## Zgodność
 
 Forma blokowa nie ma własnej wyroczni: jest przypięta do formy per-token, która
 jest przypięta do MLX. Największa różnica na token wychodzi 3,3e-4, czyli na
 poziomie zaokrąglenia wyjścia do half. Test zawiera też kontrolę samego
-porównania — wyniki muszą ZALEŻEĆ od pozycji, bo inaczej maska przyczynowa nie
+porównania - wyniki muszą ZALEŻEĆ od pozycji, bo inaczej maska przyczynowa nie
 działa, a obie formy myliłyby się tak samo.
 
 Pułapka złapana po drodze: bufor wyników Q·Kᵀ jest po pętli używany ponownie do

@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: 03-pytanie-migracja.html
-     Opis: Pytanie po wyborze nowego katalogu — czy przenieść istniejące dane.
+     Opis: Pytanie po wyborze nowego katalogu - czy przenieść istniejące dane.
            Diff ścieżek (stara → nowa), lista usług do wstrzymania, szacowany
            czas. Przeniesienie danych (move), nie kopiowanie; bez restartu.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Magazyn danych — pytanie o migrację</title>
+<title>Magazyn danych - pytanie o migrację</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -27,7 +27,7 @@
   <div class="screen-header">
     <span class="num">03</span>
     <h2>Pytanie o migrację danych</h2>
-    <div class="desc">Nowy katalog wybrany, w starym są dane. Trzy wyjścia: anuluj, przełącz bez przenoszenia, albo <strong>przenieś dane</strong> (move, nie kopia) — usługi zależne wstrzymane i wznowione bez restartu aplikacji.</div>
+    <div class="desc">Nowy katalog wybrany, w starym są dane. Trzy wyjścia: anuluj, przełącz bez przenoszenia, albo <strong>przenieś dane</strong> (move, nie kopia) - usługi zależne wstrzymane i wznowione bez restartu aplikacji.</div>
   </div>
   <div class="screen-frame">
     <div class="modal-backdrop" style="align-items:center; min-height:600px;">
@@ -41,7 +41,7 @@
 
           <div class="alert warn">
             <svg class="icon"><use href="#i-warn"/></svg>
-            <div><strong>W obecnej lokalizacji jest 186,2 GB danych.</strong> Możesz je przenieść do nowego katalogu — to fizyczne <strong>przeniesienie</strong> (stara lokalizacja zostanie opróżniona), nie kopiowanie.</div>
+            <div><strong>W obecnej lokalizacji jest 186,2 GB danych.</strong> Możesz je przenieść do nowego katalogu - to fizyczne <strong>przeniesienie</strong> (stara lokalizacja zostanie opróżniona), nie kopiowanie.</div>
           </div>
 
           <div class="path-diff">
@@ -56,8 +56,8 @@
             <table class="tbl">
               <thead><tr><th>Usługa</th><th>Typ</th><th>Stan po migracji</th></tr></thead>
               <tbody>
-                <tr><td class="strong">vLLM — Qwen3.6-27B</td><td>Docker · LLM</td><td><span class="status-pill warn">wstrzymana → wznowiona</span></td></tr>
-                <tr><td class="strong">llama.cpp — Bielik-11B</td><td>natywna · LLM</td><td><span class="status-pill warn">wstrzymana → wznowiona</span></td></tr>
+                <tr><td class="strong">vLLM - Qwen3.6-27B</td><td>Docker · LLM</td><td><span class="status-pill warn">wstrzymana → wznowiona</span></td></tr>
+                <tr><td class="strong">llama.cpp - Bielik-11B</td><td>natywna · LLM</td><td><span class="status-pill warn">wstrzymana → wznowiona</span></td></tr>
                 <tr><td class="strong">Whisper STT</td><td>wbudowana · STT</td><td><span class="status-pill warn">wstrzymana → wznowiona</span></td></tr>
                 <tr><td class="strong">jina-embed</td><td>Docker · embeddings</td><td><span class="status-pill warn">wstrzymana → wznowiona</span></td></tr>
               </tbody>
@@ -66,7 +66,7 @@
 
           <div class="alert info" style="margin-bottom:6px">
             <svg class="icon"><use href="#i-info"/></svg>
-            <div><strong>Bez restartu aplikacji.</strong> Szacowany czas: <strong>ok. 2 min</strong> (inny dysk, ~1,8 GB/s). Postęp zobaczysz na żywo — okno można ukryć, migracja dokończy się w tle.</div>
+            <div><strong>Bez restartu aplikacji.</strong> Szacowany czas: <strong>ok. 2 min</strong> (inny dysk, ~1,8 GB/s). Postęp zobaczysz na żywo - okno można ukryć, migracja dokończy się w tle.</div>
           </div>
         </div>
         <div class="tf-window-footer">

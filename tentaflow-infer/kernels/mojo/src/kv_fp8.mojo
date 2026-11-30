@@ -1,7 +1,7 @@
-# ===== File: kv_fp8.mojo — fast e4m3 widening for FP8 KV cache reads =====
+# ===== File: kv_fp8.mojo - fast e4m3 widening for FP8 KV cache reads =====
 # Mojo's generic float8 -> float cast lowers to 64-bit bit-math emulation
 # (hundreds of extra instructions in the attention inner loops). sm_89+ has a
-# hardware pair conversion — cvt.rn.f16x2.e4m3x2 — and e4m3 -> f16 widening
+# hardware pair conversion - cvt.rn.f16x2.e4m3x2 - and e4m3 -> f16 widening
 # is exact, so these helpers keep the fp8 read path bit-identical to "f16
 # kernel on a dequantized cache" while restoring the bandwidth win.
 

@@ -259,7 +259,7 @@ test('a project with no results offers the two starts the mockup names', () => {
   cleanup();
 });
 
-test('a filtered-out listing offers no start — the runs exist, the filter hides them', () => {
+test('a filtered-out listing offers no start - the runs exist, the filter hides them', () => {
   const screen = fakeScreen([run()]);
   screen.resultFilters = resultFilterState({ period: 'all', query: 'nothing matches' });
   const host = window.document.createElement('div');

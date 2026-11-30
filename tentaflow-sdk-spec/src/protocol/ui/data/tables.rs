@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/tables.rs — Table/List/Tree/EmptyCell (catalog §4)
+// File: protocol/ui/data/tables.rs - Table/List/Tree/EmptyCell (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -29,7 +29,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0211 — Table
+// 0x0211 - Table
 // -----------------------------------------------------------------------------
 
 /// Powerful data table (catalog §4 0x0211). Handlers: `"row_click"`,
@@ -50,9 +50,9 @@ pub struct Table {
     pub pagination: Option<TablePagination>,
     /// `ComponentRef<EmptyState>` (tag 0x0003).
     pub empty_state: Option<Component>,
-    /// `ComponentRef<Button>` entries — per-row action menu.
+    /// `ComponentRef<Button>` entries - per-row action menu.
     pub row_actions: Vec<Component>,
-    /// `ComponentRef<Button>` entries — shown when rows selected.
+    /// `ComponentRef<Button>` entries - shown when rows selected.
     pub bulk_actions: Vec<Component>,
     pub virtualize: bool,
     pub row_expandable: bool,
@@ -192,7 +192,7 @@ impl Table {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0212 — List
+// 0x0212 - List
 // -----------------------------------------------------------------------------
 
 /// Lightweight virtual/non-virtual list (catalog §4 0x0212). Handler: `"item_click"`.
@@ -272,7 +272,7 @@ impl List {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0213 — Tree
+// 0x0213 - Tree
 // -----------------------------------------------------------------------------
 
 /// Hierarchical data tree (catalog §4 0x0213). Handlers: `"expand"`, `"collapse"`, `"select"`.
@@ -329,7 +329,7 @@ impl Tree {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0214 — EmptyCell
+// 0x0214 - EmptyCell
 // -----------------------------------------------------------------------------
 
 /// Nullish-value placeholder for tables/lists (catalog §4 0x0214).

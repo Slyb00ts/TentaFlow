@@ -9,7 +9,7 @@
 //
 //       PCM dostarczany przez Rust to f32 mono 16 kHz znormalizowany do
 //       [-1, 1] (audio bridge w teams-bocie juz robi resampling). Caller
-//       wysyla od razu pelne okno 30s lub krotsze — pad/trim robimy my.
+//       wysyla od razu pelne okno 30s lub krotsze - pad/trim robimy my.
 // =============================================================================
 
 import Foundation
@@ -30,7 +30,7 @@ public enum MLXWhisperPrepare {
     }
 
     /// Sciagnij `https://huggingface.co/<repo>/resolve/main/<file>` do `dst`.
-    /// Idempotentne — jezeli plik juz istnieje, pomijamy. `optional=true`
+    /// Idempotentne - jezeli plik juz istnieje, pomijamy. `optional=true`
     /// powoduje ze 404 nie jest bledem (niektore tokenizer files moga nie istniec).
     private static func downloadFile(
         repo: String, file: String, dst: URL, optional: Bool
@@ -86,7 +86,7 @@ public enum MLXWhisperPrepare {
         let target = baseDir.appendingPathComponent(safeName, isDirectory: true)
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
 
-        // Sprawdzamy szybko: pelen zestaw plikow juz istnieje — short-circuit.
+        // Sprawdzamy szybko: pelen zestaw plikow juz istnieje - short-circuit.
         let already = mlxFiles.allSatisfy { fm.fileExists(atPath: target.appendingPathComponent($0).path) }
             && oaiFilesRequired.allSatisfy { fm.fileExists(atPath: target.appendingPathComponent($0).path) }
         if already { return target }
@@ -133,7 +133,7 @@ public final class MLXWhisperEngine: @unchecked Sendable {
                 self.tokenizer = tk
                 self.modelPath = path
                 success = true
-                print("[MLXWhisper] Model zaladowany — \(m.config.nVocab) tokenow, \(m.config.nAudioLayer)/\(m.config.nTextLayer) warstw enc/dec")
+                print("[MLXWhisper] Model zaladowany - \(m.config.nVocab) tokenow, \(m.config.nAudioLayer)/\(m.config.nTextLayer) warstw enc/dec")
             } catch {
                 print("[MLXWhisper] Blad ladowania: \(error)")
             }
@@ -157,7 +157,7 @@ public final class MLXWhisperEngine: @unchecked Sendable {
     ///   - Nie korzysta z tokenow timestampow do sklejania (czasem traci
     ///     ostatnie/pierwsze slowo na granicy 30s). Dla typowej rozmowy
     ///     bez przerw to nieuniknione bez timestamp-aware seek (TODO).
-    ///   - `eval` na koniec kazdego okna — pamiec GPU jest zwalniana
+    ///   - `eval` na koniec kazdego okna - pamiec GPU jest zwalniana
     ///     przed nastepnym chunkiem zeby dlugie nagrania (>>30 min) sie
     ///     nie blokowaly na limicie cache.
     public func transcribe(pcm: [Float], language: String) -> String? {
@@ -192,10 +192,10 @@ public final class MLXWhisperEngine: @unchecked Sendable {
             // Whisper standardowy filter ciszy: gdy `<|nospeech|>` dominuje
             // i avgLogprob jest niski, calkowicie ignorujemy okno (zamiast
             // emitowac halucynacje typu "Thank you for watching").
-            //   - noSpeech AND niska pewnosc — to OpenAI default (wymaga obu)
-            //   - compressionRatio > 2.4 — powtarzalny tekst (to klasyczna
+            //   - noSpeech AND niska pewnosc - to OpenAI default (wymaga obu)
+            //   - compressionRatio > 2.4 - powtarzalny tekst (to klasyczna
             //     petla halucynacji, np. "tak tak tak tak..."); Whisper default
-            //   - blacklista znanych outrow podcastowych (PL/EN) — Whisper byl
+            //   - blacklista znanych outrow podcastowych (PL/EN) - Whisper byl
             //     trenowany na YT/podcastach, na ciszy odpala wyuczone outro
             //     z dobrymi statystykami (low noSpeech, ok logprob), wiec
             //     filtry probabilistyczne ich nie lapia
@@ -225,7 +225,7 @@ public final class MLXWhisperEngine: @unchecked Sendable {
             if !text.isEmpty { pieces.append(text) }
             offset += min(advance, total - offset)
             chunkIdx += 1
-            // Cache GPU jest istotny dla dlugich nagran (godzinnych) — bez
+            // Cache GPU jest istotny dla dlugich nagran (godzinnych) - bez
             // tego unified memory rosnie liniowo z liczba chunkow.
             MLX.GPU.clearCache()
             // Bezpiecznik na nieskonczona petle: max 200 chunkow (≈100 min audio).
@@ -236,7 +236,7 @@ public final class MLXWhisperEngine: @unchecked Sendable {
 }
 
 // =============================================================================
-// C-ABI exports — sygnatury MUSZA pasowac do
+// C-ABI exports - sygnatury MUSZA pasowac do
 // tentaflow-core/src/inference/mlx_whisper_bridge.rs (utworzony w nastepnym kroku).
 // =============================================================================
 
@@ -258,7 +258,7 @@ public func MLXWhisper_loadModel(
 
 /// Pobiera oba HF repo i scala je w jednym katalogu, podobnie jak Rust
 /// `prepare_model`. Zwraca strdup'owany C-string z absolutna sciezka (caller
-/// zwalnia przez free()), albo NULL w razie bledu. Synchroniczne — uruchamia
+/// zwalnia przez free()), albo NULL w razie bledu. Synchroniczne - uruchamia
 /// async Task w semafor.
 @_cdecl("MLXWhisper_prepareModel")
 public func MLXWhisper_prepareModel(

@@ -1,4 +1,4 @@
-// ===== File: code_studio/events.rs — the session timeline, and the only source of truth =====
+// ===== File: code_studio/events.rs - the session timeline, and the only source of truth =====
 //
 // Every state a session has is a PROJECTION of this log (§13.3). `sessions.
 // status`, `session_runs.status` and the operation journal are caches that
@@ -21,7 +21,7 @@
 // **A security-relevant event and its audit copy are one transaction.** The
 // outbox row is written next to the event (§13.4), already redacted, so no
 // failure between the two databases can lose the audit trail. If the outbox
-// insert fails, the event does not exist either — which is the correct
+// insert fails, the event does not exist either - which is the correct
 // direction: an unaudited security event is worse than a retried one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -295,7 +295,7 @@ pub enum EventPayload {
     /// without laundering its provenance.
     ///
     /// `run_id` is the PROJECT's test run, deliberately distinct from the
-    /// session run carried in `SessionEvent.run_id` — the two id spaces are
+    /// session run carried in `SessionEvent.run_id` - the two id spaces are
     /// different and conflating them would attribute a runner's verdict to a
     /// turn of the agent.
     TestRun {
@@ -315,7 +315,7 @@ pub enum EventPayload {
     /// `TicketIssued` records the adapter path and cannot record the other one:
     /// an engine that authenticates itself is handed no ticket, so a delegation
     /// spending the operator's own provider login would otherwise leave no
-    /// security-relevant trace at all — an audit hole (§13.4) exactly where the
+    /// security-relevant trace at all - an audit hole (§13.4) exactly where the
     /// isolation story is weakest.
     ///
     /// `usage_source` is on the event on purpose. It is the difference between
@@ -495,8 +495,8 @@ impl EventPayload {
 /// Idempotency key of "this approval was put to somebody".
 ///
 /// The key is the identity of a WRITE, so the two writers of an approval's
-/// timeline entries — the dashboard handler that decides a card and the
-/// suspended call that raised it — have to spell it the same way or the same
+/// timeline entries - the dashboard handler that decides a card and the
+/// suspended call that raised it - have to spell it the same way or the same
 /// fact lands twice under two names. There is therefore one spelling, here.
 pub fn approval_requested_key(approval_id: &str) -> String {
     format!("approval:{approval_id}:requested")
@@ -548,7 +548,7 @@ impl SessionEvent {
 }
 
 /// Result of an append. `duplicate` tells a caller that its retry hit an
-/// already recorded event — not an error, and not a second entry.
+/// already recorded event - not an error, and not a second entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppendedEvent {
     pub event_id: String,
@@ -583,20 +583,20 @@ pub struct AuditEnvelope {
 }
 
 // =============================================================================
-// Announcements — how a reader learns that the log grew
+// Announcements - how a reader learns that the log grew
 // =============================================================================
 //
 // The timeline is read in two places: the browser's subscription on this node
 // and, for a workspace watched from another node, the producer that publishes
-// into the mesh stream hub (§12.2). Both read THIS log — there is one producer
-// of session events and it is the coordinator (§3) — and neither may poll it in
+// into the mesh stream hub (§12.2). Both read THIS log - there is one producer
+// of session events and it is the coordinator (§3) - and neither may poll it in
 // a loop, because a poll interval is a latency floor on every keystroke of the
 // agent's output and a query on an idle session that runs forever.
 //
 // So the writer announces. The announcement carries only a watermark: the log
 // itself stays the source of truth (§13.3), and a reader that is woken re-reads
 // from its own cursor. That ordering matters for `append_in_tx`, whose caller
-// commits later — the announcement can arrive before the row is visible, and a
+// commits later - the announcement can arrive before the row is visible, and a
 // reader that finds nothing re-reads once after a short grace instead of
 // waiting for its next wake-up.
 
@@ -628,7 +628,7 @@ impl EventSignal {
     ///
     /// `watch` and not `Notify`: it remembers that the value moved, so an
     /// append landing between the reader's drain and its next wait cannot be
-    /// missed — with a notification that only wakes parked waiters, exactly
+    /// missed - with a notification that only wakes parked waiters, exactly
     /// that race loses an event until the next timeout.
     pub async fn changed(&mut self) {
         // An error means every sender was dropped, which cannot happen while
@@ -671,8 +671,8 @@ fn announce(session_id: &str, seq: i64) {
 /// Appends one event in its own transaction.
 ///
 /// The announcement is made AFTER the commit, so a reader woken by it always
-/// finds the row. `append_in_tx` cannot offer that — its caller owns the
-/// commit — which is why readers tolerate a watermark they cannot see yet.
+/// finds the row. `append_in_tx` cannot offer that - its caller owns the
+/// commit - which is why readers tolerate a watermark they cannot see yet.
 pub fn append(pool: &DbPool, session_id: &str, event: SessionEvent) -> Result<AppendedEvent> {
     let mut conn = pool
         .write()
@@ -690,7 +690,7 @@ pub fn append(pool: &DbPool, session_id: &str, event: SessionEvent) -> Result<Ap
 /// primitive the operation journal uses: a state change and the event that
 /// records it must commit together or not at all (§13.3).
 ///
-/// The announcement leaves here BEFORE the caller commits — this function does
+/// The announcement leaves here BEFORE the caller commits - this function does
 /// not know when that happens. A reader woken by it may therefore not see the
 /// row yet and re-reads after `ANNOUNCE_SETTLE`; a transaction that rolls back
 /// costs that one wasted read and nothing else, because the log, not the
@@ -888,7 +888,7 @@ pub struct ProjectionCorrection {
 ///
 /// Only the live statuses are arbitrated: `idle`, `running` and `waiting_user`.
 /// A session marked `interrupted`, `closing` or `closed` is deliberately left
-/// alone — `interrupted` is precisely the statement "a run is open in the
+/// alone - `interrupted` is precisely the statement "a run is open in the
 /// timeline and nobody is executing it", so re-deriving `running` from those
 /// same events would resurrect a run that has no process behind it.
 pub fn verify_projection(pool: &DbPool, session_id: &str) -> Result<Vec<ProjectionCorrection>> {
@@ -1089,7 +1089,7 @@ mod tests {
     }
 
     /// The timeline reaches its readers because the WRITER says so. A reader
-    /// parked on the signal is released by the append itself — no interval, no
+    /// parked on the signal is released by the append itself - no interval, no
     /// query that runs while nothing is happening.
     #[tokio::test]
     async fn an_append_wakes_a_parked_reader_without_a_poll() {
@@ -1117,7 +1117,7 @@ mod tests {
     }
 
     /// An announcement that lands between a reader's drain and its next wait is
-    /// not lost — that race is exactly what a bare notification drops.
+    /// not lost - that race is exactly what a bare notification drops.
     #[tokio::test]
     async fn an_announcement_between_two_waits_is_not_lost() {
         let (_dir, pool) = workspace();
@@ -1206,7 +1206,7 @@ mod tests {
             assert_eq!(outbox, 1, "a security event left no audit copy");
         }
 
-        // Force the outbox write to fail. The event must fail with it —
+        // Force the outbox write to fail. The event must fail with it -
         // an unaudited security event is not an acceptable outcome.
         {
             let conn = pool.write().unwrap();
@@ -1504,7 +1504,7 @@ mod tests {
 
     /// The cycle of §20 ends in the timeline, so the verdict has to be a kind
     /// of its own: derived from the payload, carried whole through CBOR, and
-    /// NOT security-relevant — a runner's counts are not an audit fact, and
+    /// NOT security-relevant - a runner's counts are not an audit fact, and
     /// mirroring them would dilute the log §13.4 exists for.
     #[test]
     fn a_project_test_result_is_a_timeline_event_of_its_own() {

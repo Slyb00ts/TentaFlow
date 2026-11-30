@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: addon/permissions.rs
-// Opis: PermissionChecker — proaktywny cache uprawnien addonow.
-//       Cache jest ZAWSZE pelny — check() nigdy nie trafia do DB.
+// Opis: PermissionChecker - proaktywny cache uprawnien addonow.
+//       Cache jest ZAWSZE pelny - check() nigdy nie trafia do DB.
 //       Odswiezanie: co 5 minut w tle + natychmiast po zmianie z UI.
 //       Hierarchia (trzystanowy grant_mode allow/deny/inherit):
 //         admin bypass > user explicit > group explicit > default > deny.
@@ -31,11 +31,11 @@ pub const LLM_PERMISSION_ID: &str = "llm";
 /// Wynik sprawdzenia uprawnienia
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PermissionResult {
-    /// Przyznano — uzytkownik ma uprawnienie
+    /// Przyznano - uzytkownik ma uprawnienie
     Granted,
     /// Jawnie odmowiono (explicit deny)
     Denied,
-    /// Nie skonfigurowano — domyslnie odmowiono
+    /// Nie skonfigurowano - domyslnie odmowiono
     NotConfigured,
 }
 
@@ -67,11 +67,11 @@ struct CacheKey {
 const BACKGROUND_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 // =============================================================================
-// PermissionChecker — proaktywny cache
+// PermissionChecker - proaktywny cache
 // =============================================================================
 
 /// Checker uprawnien z proaktywnym cache w pamieci.
-/// Cache jest ZAWSZE pelny — check() NIGDY nie trafia do DB.
+/// Cache jest ZAWSZE pelny - check() NIGDY nie trafia do DB.
 /// Odswiezanie odbywa sie w tle co 5 minut oraz natychmiast po zmianie z UI.
 ///
 /// Hierarchia sprawdzania (trzystanowy grant_mode: allow/deny/inherit):
@@ -89,11 +89,11 @@ pub struct PermissionChecker {
     defaults_cache: ArcSwap<HashMap<DefaultKey, PermissionResult>>,
     /// Cache listy adminow (user_id)
     admin_cache: ArcSwap<Vec<String>>,
-    /// Licznik trafien cache — monitoring
+    /// Licznik trafien cache - monitoring
     cache_hits: AtomicU64,
-    /// Licznik odpytan — monitoring
+    /// Licznik odpytan - monitoring
     cache_lookups: AtomicU64,
-    /// Bumped on every `refresh_addon` — lets a long-lived caller (e.g. an
+    /// Bumped on every `refresh_addon` - lets a long-lived caller (e.g. an
     /// open bus consumer) detect "my addon's matrix changed" without polling
     /// `check` on a timer. Process-global, not per-addon: cheap and correct
     /// (a caller re-checks its own addon; a bump for a different addon is a
@@ -101,7 +101,7 @@ pub struct PermissionChecker {
     generation: AtomicU64,
 }
 
-/// Klucz cache defaults — poziom (addon, permission), bez user_id.
+/// Klucz cache defaults - poziom (addon, permission), bez user_id.
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct DefaultKey {
     addon_id: String,
@@ -109,7 +109,7 @@ struct DefaultKey {
 }
 
 /// Process-global handle to the ONE `PermissionChecker` `AddonManager::new`
-/// builds and warms (`refresh_all` + the background refresh loop) —
+/// builds and warms (`refresh_all` + the background refresh loop) -
 /// plan-app-platform §7 W6's `native_on_enable` needs a checker to build
 /// `InstanceBusAuthorizer`, but only ever receives a `NativeAppContext`
 /// (db/addon_id/org_id/data_dir), never an `AddonManager` reference:
@@ -117,14 +117,14 @@ struct DefaultKey {
 /// bus-specific concern into every other native app's hook contract. Same
 /// shape of problem, same fix as `bus::replication::router::MESH_MANAGER`
 /// (`Weak`, `RwLock`, set-on-every-call rather than `OnceLock::set`'s
-/// keep-the-first-value-forever semantics — a real requirement here too:
+/// keep-the-first-value-forever semantics - a real requirement here too:
 /// many tests build their own throwaway `AddonManager` over their own
 /// throwaway db in the SAME process, and a `OnceLock` would pin the very
 /// first one's checker as "the" global one for the rest of that process's
 /// tests). Every OTHER `PermissionChecker` built elsewhere in this codebase
 /// (test fixtures, the LLM/HTTP/storage/events host-function helpers that
 /// build their own throwaway instance) is deliberately NOT reachable
-/// through this cell — it exists exclusively so a lifecycle hook can reach
+/// through this cell - it exists exclusively so a lifecycle hook can reach
 /// the SAME warm, cached checker `AppState`/dispatch requests already
 /// authorize through, not a second, cold, empty-cache one.
 static GLOBAL_PERMISSION_CHECKER: std::sync::OnceLock<
@@ -137,14 +137,14 @@ fn global_permission_checker_cell(
 }
 
 /// Called once from `AddonManager::new`, right after its own checker is
-/// built (and, in production, warmed) — before any native app's boot pass
+/// built (and, in production, warmed) - before any native app's boot pass
 /// can possibly call `native_on_enable`.
 pub fn set_global_permission_checker(checker: &Arc<PermissionChecker>) {
     *global_permission_checker_cell().write() = Arc::downgrade(checker);
 }
 
 /// `None` means no `AddonManager` has been constructed yet in this process
-/// (or the one that was has since been dropped) — `native_on_enable`'s own
+/// (or the one that was has since been dropped) - `native_on_enable`'s own
 /// doc names the fallback for that case.
 pub fn global_permission_checker() -> Option<Arc<PermissionChecker>> {
     global_permission_checker_cell().read().upgrade()
@@ -164,7 +164,7 @@ impl PermissionChecker {
         }
     }
 
-    /// Current generation. Bumps on every `refresh_addon` call (any addon —
+    /// Current generation. Bumps on every `refresh_addon` call (any addon -
     /// see the field doc). A caller that cached this value earlier and sees
     /// it change knows its own permission state may be stale.
     pub fn generation(&self) -> u64 {
@@ -172,7 +172,7 @@ impl PermissionChecker {
     }
 
     /// Sprawdza uprawnienie addonu dla uzytkownika.
-    /// ZAWSZE z cache — nigdy nie trafia do DB.
+    /// ZAWSZE z cache - nigdy nie trafia do DB.
     pub fn check(
         &self,
         addon_id: &str,
@@ -182,7 +182,7 @@ impl PermissionChecker {
     ) -> PermissionResult {
         self.cache_lookups.fetch_add(1, Ordering::Relaxed);
 
-        // 1. Admin bypass — cache adminow (rola admin/is_admin lub grupa admins)
+        // 1. Admin bypass - cache adminow (rola admin/is_admin lub grupa admins)
         {
             let admins = self.admin_cache.load();
             if admins.iter().any(|a| a == user_id) {
@@ -208,7 +208,7 @@ impl PermissionChecker {
             }
         }
 
-        // Brak wpisu per-user/group — sprawdz default addona
+        // Brak wpisu per-user/group - sprawdz default addona
         let default_key = DefaultKey {
             addon_id: addon_id.to_string(),
             permission_id: permission_type.to_string(),
@@ -219,12 +219,12 @@ impl PermissionChecker {
             return *result;
         }
 
-        // Brak wpisu per-user, per-group i default — deny-by-default
+        // Brak wpisu per-user, per-group i default - deny-by-default
         PermissionResult::NotConfigured
     }
 
     /// True gdy `user_id` jest adminem (rola "admin"/is_admin lub grupa
-    /// "admins") — ta sama lista, ktorej `check` uzywa do admin bypass.
+    /// "admins") - ta sama lista, ktorej `check` uzywa do admin bypass.
     /// Pozwala host functions jawnie bramkowac
     /// operacje admin-only (np. edycje wspoldzielonych zasobow org), zamiast
     /// polegac wylacznie na per-user grantach uprawnienia.
@@ -258,7 +258,7 @@ impl PermissionChecker {
         self.defaults_cache.store(Arc::new(new_defaults));
 
         // `admin_cache` is only ever reloaded here, never in `refresh_addon`
-        // — an admin demotion/promotion changes every effective permission
+        // - an admin demotion/promotion changes every effective permission
         // (the admin bypass in `check`), so it must bump the same generation
         // counter a per-addon refresh does.
         self.generation.fetch_add(1, Ordering::Release);
@@ -279,7 +279,7 @@ impl PermissionChecker {
         let addon_entries = Self::load_addon_permissions(&conn, addon_id);
         let addon_defaults = Self::load_addon_defaults(&conn, addon_id);
 
-        // Zaktualizuj wpisy w cache dla tego addonu — COW: kopiuj, zmien, zamien
+        // Zaktualizuj wpisy w cache dla tego addonu - COW: kopiuj, zmien, zamien
         let mut new_cache = (**self.cache.load()).clone();
         new_cache.retain(|key, _| key.addon_id != addon_id);
         new_cache.extend(addon_entries);
@@ -295,7 +295,7 @@ impl PermissionChecker {
     }
 
     /// Uruchom background task odswiezajacy cache co 5 minut.
-    /// Nie blokuje — dziala w tle jako tokio task.
+    /// Nie blokuje - dziala w tle jako tokio task.
     pub fn start_background_refresh(self: &Arc<Self>) {
         let checker = Arc::clone(self);
         tokio::spawn(async move {
@@ -306,12 +306,12 @@ impl PermissionChecker {
         });
     }
 
-    /// Uniewaznij caly cache (kompatybilnosc wsteczna — wywoluje refresh_all)
+    /// Uniewaznij caly cache (kompatybilnosc wsteczna - wywoluje refresh_all)
     pub fn invalidate_cache(&self) {
         self.refresh_all();
     }
 
-    /// Uniewaznij cache dla konkretnego addonu (kompatybilnosc — wywoluje refresh_addon)
+    /// Uniewaznij cache dla konkretnego addonu (kompatybilnosc - wywoluje refresh_addon)
     pub fn invalidate_addon(&self, addon_id: &str) {
         self.refresh_addon(addon_id);
     }
@@ -325,14 +325,14 @@ impl PermissionChecker {
     }
 
     // =========================================================================
-    // Metody prywatne — ladowanie z DB
+    // Metody prywatne - ladowanie z DB
     // =========================================================================
 
     /// Laduje liste user_id adminow z admin-bypass do uprawnien addonow.
     /// Admin = kanoniczna definicja reszty core (`user_accounts.role='admin'`
     /// lub flaga `is_admin`, patrz `dispatch::SessionAuthKind::Admin` i
     /// `auth::acl::UserContext::is_admin`) LUB czlonkostwo w grupie `admins`.
-    /// UNION nie zaweza dotychczasowego dostepu grupowego — dodaje adminow po
+    /// UNION nie zaweza dotychczasowego dostepu grupowego - dodaje adminow po
     /// roli, ktorzy wczesniej nie dostawali bypassu, mimo ze reszta systemu
     /// traktowala ich jako adminow.
     fn load_admins(conn: &rusqlite::Connection) -> Vec<String> {
@@ -471,7 +471,7 @@ impl PermissionChecker {
             }
         }
 
-        // Uprawnienia per group — rozwin na user_id przez group_members
+        // Uprawnienia per group - rozwin na user_id przez group_members
         if let Ok(mut stmt) = conn.prepare(
             "SELECT ap.addon_id, gm.user_id, ap.permission_id, ap.grant_mode \
              FROM addon_permissions ap \
@@ -540,7 +540,7 @@ impl PermissionChecker {
 
     /// Rozwiazuje hierarchie uprawnien z surowych wpisow.
     /// Priorytet: user deny/allow > group deny > group allow > inherit (pomijamy w cache).
-    /// Wpisy 'inherit' NIE sa materializowane w cache — fallback do defaults robi check().
+    /// Wpisy 'inherit' NIE sa materializowane w cache - fallback do defaults robi check().
     fn resolve_permissions(raw: Vec<RawEntry>) -> HashMap<CacheKey, PermissionResult> {
         // Grupuj po kluczu
         let mut grouped: HashMap<CacheKey, Vec<&RawEntry>> = HashMap::new();
@@ -568,11 +568,11 @@ impl PermissionChecker {
                         result.insert(key, PermissionResult::Denied);
                         continue;
                     }
-                    _ => {} // inherit — spadek do grup
+                    _ => {} // inherit - spadek do grup
                 }
             }
 
-            // Faza 2: Group — dowolna deny wygrywa
+            // Faza 2: Group - dowolna deny wygrywa
             let group_entries: Vec<&&RawEntry> = entries
                 .iter()
                 .filter(|e| e.source == EntrySource::Group)
@@ -586,14 +586,14 @@ impl PermissionChecker {
                 continue;
             }
 
-            // Wszystko inherit — NIE dodawaj do cache, check() spadnie do defaults.
+            // Wszystko inherit - NIE dodawaj do cache, check() spadnie do defaults.
         }
 
         result
     }
 }
 
-/// Zrodlo wpisu uprawnienia — user-level lub group-level.
+/// Zrodlo wpisu uprawnienia - user-level lub group-level.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntrySource {
     User,
@@ -641,10 +641,10 @@ mod tests {
     }
 
     // =========================================================================
-    // Funkcje pomocnicze — tworzenie in-memory DB z pelnym schematem
+    // Funkcje pomocnicze - tworzenie in-memory DB z pelnym schematem
     // =========================================================================
 
-    /// Tworzy in-memory DB z migracjami i seedem — prawdziwa baza do testow
+    /// Tworzy in-memory DB z migracjami i seedem - prawdziwa baza do testow
     fn create_test_db() -> DbPool {
         crate::db::init(Path::new(":memory:")).expect("Nie udalo sie utworzyc test DB")
     }
@@ -687,7 +687,7 @@ mod tests {
         .expect("Nie udalo sie dodac uzytkownika do grupy");
     }
 
-    /// Ustawia uprawnienie addonu (per user lub per group) — zapisuje grant_mode.
+    /// Ustawia uprawnienie addonu (per user lub per group) - zapisuje grant_mode.
     /// `grant_mode`: "allow" | "deny" | "inherit". Pole `granted` trzymane spojne dla kompatybilnosci.
     fn set_permission_mode(
         db: &DbPool,
@@ -708,7 +708,7 @@ mod tests {
         ).expect("Nie udalo sie ustawic uprawnienia");
     }
 
-    /// Wrapper kompatybilnosciowy dla starych testow — bool granted mapuje na allow/deny.
+    /// Wrapper kompatybilnosciowy dla starych testow - bool granted mapuje na allow/deny.
     fn set_permission(
         db: &DbPool,
         addon_id: &str,
@@ -761,7 +761,7 @@ mod tests {
 
     #[test]
     fn permission_cache_invalidation() {
-        // Arrange — in-memory DB z uzytkownikiem i uprawnieniem
+        // Arrange - in-memory DB z uzytkownikiem i uprawnieniem
         let db = create_test_db();
         let user_id = insert_test_user(&db, "test_user_cache");
         let addon_id = "sdk-showcase";
@@ -773,41 +773,41 @@ mod tests {
         // Warm-up cache
         checker.refresh_all();
 
-        // Act 1 — sprawdzenie (z cache)
+        // Act 1 - sprawdzenie (z cache)
         let result1 = checker.check(addon_id, &user_id, "chat_read", None);
 
-        // Assert 1 — powinno zwrocic Granted
+        // Assert 1 - powinno zwrocic Granted
         assert_eq!(
             result1,
             PermissionResult::Granted,
             "Pierwsze sprawdzenie powinno zwrocic Granted"
         );
 
-        // Arrange — zmien uprawnienie na granted=false
+        // Arrange - zmien uprawnienie na granted=false
         set_permission(&db, addon_id, "user", &user_id, "chat_read", false);
 
-        // Act 2 — sprawdz BEZ invalidacji cache (powinno zwrocic stary wynik z cache)
+        // Act 2 - sprawdz BEZ invalidacji cache (powinno zwrocic stary wynik z cache)
         let result2 = checker.check(addon_id, &user_id, "chat_read", None);
 
-        // Assert 2 — cache nadal zwraca Granted (stary wynik)
+        // Assert 2 - cache nadal zwraca Granted (stary wynik)
         assert_eq!(
             result2,
             PermissionResult::Granted,
             "Cache powinien zwrocic stary wynik Granted"
         );
 
-        // Act 3 — invaliduj cache i sprawdz ponownie
+        // Act 3 - invaliduj cache i sprawdz ponownie
         checker.invalidate_cache();
         let result3 = checker.check(addon_id, &user_id, "chat_read", None);
 
-        // Assert 3 — teraz powinno zwrocic Denied (granted=false → explicit deny)
+        // Assert 3 - teraz powinno zwrocic Denied (granted=false → explicit deny)
         assert_eq!(
             result3,
             PermissionResult::Denied,
             "Po invalidacji cache powinno zwrocic Denied"
         );
 
-        // Assert — statystyki cache: 2 hity (oba sprawdzenia z cache), 3 odpytania
+        // Assert - statystyki cache: 2 hity (oba sprawdzenia z cache), 3 odpytania
         let (hits, lookups) = checker.cache_stats();
         assert!(
             hits >= 2,
@@ -827,7 +827,7 @@ mod tests {
 
     #[test]
     fn permission_group_union() {
-        // Arrange — DB z 2 grupami, user w obu
+        // Arrange - DB z 2 grupami, user w obu
         let db = create_test_db();
         let user_id = insert_test_user(&db, "test_user_groups");
 
@@ -847,7 +847,7 @@ mod tests {
         // Act
         let result = checker.check("teams", &user_id, "chat_read", None);
 
-        // Assert — user powinien miec Granted (suma grup, OR — jedna grupa przyznaje)
+        // Assert - user powinien miec Granted (suma grup, OR - jedna grupa przyznaje)
         assert_eq!(
             result,
             PermissionResult::Granted,
@@ -856,16 +856,16 @@ mod tests {
     }
 
     // =========================================================================
-    // Test 3: Admin bypass — admin ma dostep do wszystkiego
+    // Test 3: Admin bypass - admin ma dostep do wszystkiego
     // =========================================================================
 
     #[test]
     fn permission_admin_bypass() {
-        // Arrange — DB z userem w grupie "admins"
+        // Arrange - DB z userem w grupie "admins"
         let db = create_test_db();
         let user_id = insert_test_user(&db, "admin_user");
 
-        // Grupa "admins" jest tworzona przez seed — pobierz jej ID
+        // Grupa "admins" jest tworzona przez seed - pobierz jej ID
         let admins_group_id = {
             let conn = db.read().unwrap();
             conn.query_row(
@@ -882,10 +882,10 @@ mod tests {
         let checker = PermissionChecker::new(db.clone());
         checker.refresh_all();
 
-        // Act — sprawdz dowolne uprawnienie
+        // Act - sprawdz dowolne uprawnienie
         let result = checker.check("nieistniejacy-addon", &user_id, "cokolwiek", None);
 
-        // Assert — admin bypass powinien przyznac dostep
+        // Assert - admin bypass powinien przyznac dostep
         assert_eq!(
             result,
             PermissionResult::Granted,
@@ -899,7 +899,7 @@ mod tests {
 
     #[test]
     fn permission_not_configured() {
-        // Arrange — DB z userem NIE w zadnej grupie, bez uprawnien
+        // Arrange - DB z userem NIE w zadnej grupie, bez uprawnien
         let db = create_test_db();
         let user_id = insert_test_user(&db, "lonely_user");
 
@@ -910,7 +910,7 @@ mod tests {
         // Act
         let result = checker.check("sdk-showcase", &user_id, "chat_read", None);
 
-        // Assert — powinno zwrocic NotConfigured (default deny)
+        // Assert - powinno zwrocic NotConfigured (default deny)
         assert_eq!(
             result,
             PermissionResult::NotConfigured,
@@ -919,7 +919,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Test 5: Wydajnosc cache — 10000 sprawdzen
+    // Test 5: Wydajnosc cache - 10000 sprawdzen
     // =========================================================================
 
     #[test]
@@ -932,7 +932,7 @@ mod tests {
         let checker = PermissionChecker::new(db.clone());
         checker.refresh_all();
 
-        // Act — sprawdz 10000 razy
+        // Act - sprawdz 10000 razy
         let start = std::time::Instant::now();
         for _ in 0..10_000 {
             let result = checker.check("perf-addon", &user_id, "llm", None);
@@ -940,7 +940,7 @@ mod tests {
         }
         let elapsed = start.elapsed();
 
-        // Assert — cache powinien byc szybki (zero DB queries)
+        // Assert - cache powinien byc szybki (zero DB queries)
         let (hits, lookups) = checker.cache_stats();
         assert_eq!(lookups, 10000, "Powinno byc 10000 odpytan");
         assert_eq!(
@@ -955,16 +955,16 @@ mod tests {
     }
 
     // =========================================================================
-    // Test 6: Cykl zycia — instalacja i deinstalacja addonu
+    // Test 6: Cykl zycia - instalacja i deinstalacja addonu
     // =========================================================================
 
     #[test]
     fn lifecycle_install_uninstall() {
-        // Arrange — tymczasowy katalog z minimalnym addonem
+        // Arrange - tymczasowy katalog z minimalnym addonem
         let tmp_dir = std::env::temp_dir().join(format!("tentaflow_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&tmp_dir).expect("Nie udalo sie utworzyc katalogu tymczasowego");
 
-        // Manifest testowy — kanoniczny format
+        // Manifest testowy - kanoniczny format
         let manifest_content = r#"
 [addon]
 id = "test-lifecycle"
@@ -988,23 +988,23 @@ platforms = []
 
         let db = create_test_db();
 
-        // Act 1 — instalacja
+        // Act 1 - instalacja
         let manifest = crate::addon::lifecycle::install(&tmp_dir, &db)
             .expect("Instalacja addonu powinna sie udac");
 
-        // Assert — manifest sparsowany poprawnie
+        // Assert - manifest sparsowany poprawnie
         assert_eq!(manifest.addon_id, "test-lifecycle");
         assert_eq!(manifest.version, "1.0.0");
         assert_eq!(manifest.display_name, "Test Lifecycle");
 
-        // Assert — addon w DB
+        // Assert - addon w DB
         let addon = crate::db::repository::get_addon(&db, "test-lifecycle")
             .expect("Blad pobierania addonu")
             .expect("Addon powinien byc w DB po instalacji");
         assert_eq!(addon.addon_id, "test-lifecycle");
         assert_eq!(addon.version, "1.0.0");
 
-        // Arrange — dodaj dane powiazane (uprawnienia, config) zeby sprawdzic czyszczenie
+        // Arrange - dodaj dane powiazane (uprawnienia, config) zeby sprawdzic czyszczenie
         set_permission(&db, "test-lifecycle", "user", "1", "chat_read", true);
         {
             let conn = db.write().unwrap();
@@ -1014,11 +1014,11 @@ platforms = []
             ).ok();
         }
 
-        // Act 2 — deinstalacja
+        // Act 2 - deinstalacja
         crate::addon::lifecycle::uninstall("test-lifecycle", &db)
             .expect("Deinstalacja addonu powinna sie udac");
 
-        // Assert — addon usuniety z DB
+        // Assert - addon usuniety z DB
         let addon_after = crate::db::repository::get_addon(&db, "test-lifecycle")
             .expect("Blad pobierania addonu");
         assert!(
@@ -1026,7 +1026,7 @@ platforms = []
             "Addon powinien byc usuniety z DB po deinstalacji"
         );
 
-        // Assert — powiazane dane wyczyszczone
+        // Assert - powiazane dane wyczyszczone
         {
             let conn = db.read().unwrap();
             let perm_count: i64 = conn
@@ -1072,7 +1072,7 @@ platforms = []
         let checker = PermissionChecker::new(db.clone());
         checker.refresh_all();
 
-        // Act 1 — sprawdz uprawnienie (brak konfiguracji → NotConfigured)
+        // Act 1 - sprawdz uprawnienie (brak konfiguracji → NotConfigured)
         let result1 = checker.check(addon_id, &user_id, "chat_read", None);
         assert_eq!(
             result1,
@@ -1080,10 +1080,10 @@ platforms = []
             "Brak uprawnien → NotConfigured"
         );
 
-        // Arrange — ustaw uprawnienie granted=true
+        // Arrange - ustaw uprawnienie granted=true
         set_permission(&db, addon_id, "user", &user_id, "chat_read", true);
 
-        // Act 2 — sprawdz bez invalidacji (cache nie ma wpisu → nadal NotConfigured)
+        // Act 2 - sprawdz bez invalidacji (cache nie ma wpisu → nadal NotConfigured)
         let result2 = checker.check(addon_id, &user_id, "chat_read", None);
         assert_eq!(
             result2,
@@ -1091,7 +1091,7 @@ platforms = []
             "Cache powinien zwrocic stary wynik NotConfigured"
         );
 
-        // Act 3 — invaliduj cache dla tego addonu i sprawdz ponownie
+        // Act 3 - invaliduj cache dla tego addonu i sprawdz ponownie
         checker.invalidate_addon(addon_id);
         let result3 = checker.check(addon_id, &user_id, "chat_read", None);
         assert_eq!(
@@ -1100,7 +1100,7 @@ platforms = []
             "Po invalidacji powinno zwrocic Granted"
         );
 
-        // Assert — statystyki
+        // Assert - statystyki
         let (hits, lookups) = checker.cache_stats();
         assert!(
             hits >= 1,
@@ -1131,7 +1131,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_admin_bypass_allows() {
-        // Arrange — admin user bez zadnych jawnych uprawnien
+        // Arrange - admin user bez zadnych jawnych uprawnien
         let db = create_test_db();
         let user_id = insert_test_user(&db, "admin_bypass_user");
         add_user_to_group(&db, &admins_group_id(&db), &user_id);
@@ -1139,7 +1139,7 @@ platforms = []
         let checker = PermissionChecker::new(db.clone());
         checker.refresh_all();
 
-        // Act + Assert — admin dostaje Granted na wszystko
+        // Act + Assert - admin dostaje Granted na wszystko
         let result = checker.check("dowolny-addon", &user_id, "dowolne.uprawnienie", None);
         assert_eq!(
             result,
@@ -1151,7 +1151,7 @@ platforms = []
     #[test]
     fn test_permission_checker_admin_bypass_by_role() {
         // Admin po roli `user_accounts.role='admin'`, BEZ czlonkostwa w grupie
-        // 'admins' — dostaje bypass tak samo jak reszta core (SessionAuthKind).
+        // 'admins' - dostaje bypass tak samo jak reszta core (SessionAuthKind).
         let db = create_test_db();
         let user_id = insert_test_user(&db, "role_admin_user");
         {
@@ -1179,7 +1179,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_admin_bypass_by_is_admin_flag() {
-        // Flaga `is_admin=1` (rola moze zostac 'user') tez daje bypass — parytet
+        // Flaga `is_admin=1` (rola moze zostac 'user') tez daje bypass - parytet
         // z derywacja sesji w dashboard/server (`is_admin || role=='admin'`).
         let db = create_test_db();
         let user_id = insert_test_user(&db, "flag_admin_user");
@@ -1204,7 +1204,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_non_admin_no_bypass() {
-        // Zwykly user (role='user', is_admin=0, poza grupa) NIE dostaje bypassu —
+        // Zwykly user (role='user', is_admin=0, poza grupa) NIE dostaje bypassu -
         // fix nie moze rozszerzyc admina na wszystkich.
         let db = create_test_db();
         let user_id = insert_test_user(&db, "plain_user");
@@ -1222,7 +1222,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_user_allow_wins() {
-        // Arrange — user-level allow na konkretne uprawnienie
+        // Arrange - user-level allow na konkretne uprawnienie
         let db = create_test_db();
         let user_id = insert_test_user(&db, "user_allow_user");
         set_permission_mode(&db, "addon-x", "user", &user_id, "x.y", "allow");
@@ -1243,7 +1243,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_user_deny_overrides_group_allow() {
-        // Arrange — user deny wygrywa z group allow
+        // Arrange - user deny wygrywa z group allow
         let db = create_test_db();
         let user_id = insert_test_user(&db, "user_deny_over_group");
         let group_id = insert_test_group(&db, "grupa_pozwalajaca");
@@ -1268,7 +1268,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_group_deny_overrides_group_allow() {
-        // Arrange — user w dwoch grupach: jedna deny, druga allow
+        // Arrange - user w dwoch grupach: jedna deny, druga allow
         let db = create_test_db();
         let user_id = insert_test_user(&db, "two_groups_user");
         let g_allow = insert_test_group(&db, "grupa_allow");
@@ -1295,7 +1295,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_inherit_falls_through_to_default() {
-        // Arrange — user ma grant_mode='inherit', default='allow'
+        // Arrange - user ma grant_mode='inherit', default='allow'
         let db = create_test_db();
         let user_id = insert_test_user(&db, "inherit_user");
         set_permission_mode(&db, "addon-x", "user", &user_id, "x.y", "inherit");
@@ -1317,7 +1317,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_default_deny_fallback() {
-        // Arrange — nic nie skonfigurowane dla tego addona/uprawnienia
+        // Arrange - nic nie skonfigurowane dla tego addona/uprawnienia
         let db = create_test_db();
         let user_id = insert_test_user(&db, "no_config_user");
 
@@ -1327,7 +1327,7 @@ platforms = []
         // Act
         let result = checker.check("addon-nieskonfigurowany", &user_id, "x.y", None);
 
-        // Assert — deny-by-default (NotConfigured)
+        // Assert - deny-by-default (NotConfigured)
         assert_eq!(
             result,
             PermissionResult::NotConfigured,
@@ -1338,7 +1338,7 @@ platforms = []
 
     #[test]
     fn test_permission_checker_reads_grant_mode_not_granted() {
-        // Arrange — wiersz z niespojnymi wartosciami: granted=1 (stare), grant_mode='deny' (nowe).
+        // Arrange - wiersz z niespojnymi wartosciami: granted=1 (stare), grant_mode='deny' (nowe).
         // Nowy checker MUSI czytac z grant_mode.
         let db = create_test_db();
         let user_id = insert_test_user(&db, "mismatch_user");
@@ -1350,7 +1350,7 @@ platforms = []
         // Act
         let result = checker.check("addon-mismatch", &user_id, "x.y", None);
 
-        // Assert — czyta grant_mode='deny', ignoruje stare granted=1
+        // Assert - czyta grant_mode='deny', ignoruje stare granted=1
         assert_eq!(
             result,
             PermissionResult::Denied,

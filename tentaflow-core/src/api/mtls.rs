@@ -3,7 +3,7 @@
 // Opis: Konfiguracja mTLS pinning client cert dla Service-to-Core endpointu
 //       /core/frame/pickup. Trzyma allowlist hex SHA-256 fingerprintow oraz
 //       wlasnego rustls ClientCertVerifier, ktory akceptuje kazdy syntactycznie
-//       poprawny cert na poziomie handshake'u — wlasciwe pinning fingerprintu
+//       poprawny cert na poziomie handshake'u - wlasciwe pinning fingerprintu
 //       robi sie pozniej w aplikacji (warstwa HTTP w api/dashboard/server.rs).
 // =============================================================================
 
@@ -59,7 +59,7 @@ impl PickupMtlsConfig {
 }
 
 /// Newtype carried via `Request::extensions()` from the TLS accept loop to the
-/// HTTP handlers — holds the DER bytes of the client's leaf certificate.
+/// HTTP handlers - holds the DER bytes of the client's leaf certificate.
 #[derive(Debug, Clone)]
 pub struct ClientCertDer(pub Vec<u8>);
 
@@ -107,7 +107,7 @@ fn verify_cert_validity(der: &CertificateDer<'_>, now: UnixTime) -> Result<(), S
 /// application enforces fingerprint pinning afterwards via `PickupMtlsConfig`.
 /// Using this verifier in a TLS 1.3 config makes rustls *request* the client
 /// cert (`offer_client_auth = true`) but not reject the handshake when the
-/// chain is unknown — without this we would need a real CA bundle on the
+/// chain is unknown - without this we would need a real CA bundle on the
 /// server side, which we do not have (pickup client certs are self-signed).
 #[derive(Debug)]
 pub struct AnyClientCertVerifier {
@@ -190,7 +190,7 @@ use std::sync::OnceLock;
 static PICKUP_MTLS: OnceLock<Arc<PickupMtlsConfig>> = OnceLock::new();
 
 /// Initialise the process-wide pickup mTLS config. Subsequent calls are no-ops
-/// (configuration is immutable after boot — single-node F1a/F1b constraint).
+/// (configuration is immutable after boot - single-node F1a/F1b constraint).
 pub fn set_pickup_mtls_config(cfg: PickupMtlsConfig) {
     let _ = PICKUP_MTLS.set(Arc::new(cfg));
 }
@@ -209,13 +209,13 @@ pub fn pickup_mtls_config() -> Arc<PickupMtlsConfig> {
 // =============================================================================
 
 /// Production HSTS policy: 2 years, includeSubDomains. Applied to every
-/// response served from the dashboard / OpenAI surface — F1b runs HTTPS only,
+/// response served from the dashboard / OpenAI surface - F1b runs HTTPS only,
 /// so HSTS is safe to ship unconditionally.
 pub const HSTS_HEADER_VALUE: &str = "max-age=63072000; includeSubDomains";
 
 /// Mutates the response header map to add the always-on transport security
 /// headers. Called from every accept path so 200, 401, 403, 404, 429 alike
-/// carry HSTS — there is no "skip on error" exception.
+/// carry HSTS - there is no "skip on error" exception.
 pub fn apply_universal_security_headers(headers: &mut hyper::HeaderMap) {
     fn set_if_absent(headers: &mut hyper::HeaderMap, name: &'static str, value: &'static str) {
         if !headers.contains_key(name) {
@@ -261,7 +261,7 @@ mod tests {
     fn matches_normalises_colons_and_case() {
         let der = b"cert-bytes";
         let raw = fingerprint_hex(der);
-        // Insert colons every 2 chars and uppercase — should still match.
+        // Insert colons every 2 chars and uppercase - should still match.
         let mut colonised = String::new();
         for (i, c) in raw.chars().enumerate() {
             if i > 0 && i % 2 == 0 {

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: auth/mod.rs
-// Opis: Modul autentykacji i autoryzacji — ACL, SSO/OIDC, rate limiting.
+// Opis: Modul autentykacji i autoryzacji - ACL, SSO/OIDC, rate limiting.
 // =============================================================================
 
 pub mod acl;

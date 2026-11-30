@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tf-toggle.js
-// Opis: Komponent <tf-toggle> — switch on/off. Klik/space/enter przelacza.
+// Opis: Komponent <tf-toggle> - switch on/off. Klik/space/enter przelacza.
 //       Emituje "change" z detail.checked. Reflektuje atrybut "checked";
 //       `aria-label` z hosta trafia na element z rola switch.
 // Przyklad: <tf-toggle checked></tf-toggle>

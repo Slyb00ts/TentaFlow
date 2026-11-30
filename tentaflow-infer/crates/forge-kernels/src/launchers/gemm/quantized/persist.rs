@@ -1,4 +1,4 @@
-// ===== File: persist.rs — how wide a one-wave decode grid should be =====
+// ===== File: persist.rs - how wide a one-wave decode grid should be =====
 //
 // One decision, and it is about the CARD rather than about the model: how much
 // of a grid-striding GEMV the device runs at once. It lives apart because the
@@ -7,7 +7,7 @@
 
 /// Warps per multiprocessor the persistent decode GEMV asks for.
 ///
-/// Narrow matrices (`ssm_out`, `attn_output` — 640 tiles) end in a partial last
+/// Narrow matrices (`ssm_out`, `attn_output` - 640 tiles) end in a partial last
 /// wave of workgroups; a block that walks tiles by grid stride stands in ONE
 /// wave and quantizes the activation once instead of once per tile.
 ///
@@ -15,7 +15,7 @@
 /// not have the same block: the narrow-staging form runs four warps to a block
 /// and the wide-staging form eight. Measured on a 48-SM GB10 with Q4_K decode,
 /// sweeping each form's grid on its own, both peak at eight warps per
-/// multiprocessor (4,4 warps: 40,7 tok/s; 8: 42,2; 16: 42,0; 24: 41,8) — and
+/// multiprocessor (4,4 warps: 40,7 tok/s; 8: 42,2; 16: 42,0; 24: 41,8) - and
 /// the peak is flat enough on the upper side that the exact figure is not
 /// delicate. What matters is that a warp of this kernel reads a LONG
 /// consecutive run of one matrix, so adding warps past the point where the

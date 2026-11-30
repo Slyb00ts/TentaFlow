@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: protocol/api-binary-shim.js
 // Opis: Cienki shim dispatchu przez binary WS. Pojedynczy shared BinaryWsClient
-//       per-page. WS otwiera sie natychmiast po `init()` (nawet przed login) —
+//       per-page. WS otwiera sie natychmiast po `init()` (nawet przed login) -
 //       anonymous WS. Reconnect wbudowany w klienta; overlay dostaje notify
 //       przez callbacki (onDisconnected/onReconnectScheduled/onReconnectAttempt).
 // =============================================================================
@@ -12,7 +12,7 @@ import { BinaryWsClient } from './binary-ws-client.js';
 const JWT_STORAGE_KEY = 'tentaflow_jwt';
 // Deadline for a whole call through the shim, not just for its round trip. The
 // client's own timer starts AFTER the frame is encoded, so a transport that
-// stalls while connecting used to leave the caller's promise pending forever —
+// stalls while connecting used to leave the caller's promise pending forever -
 // a page waiting on a write that will never answer either way. One deadline per
 // call, applied here, is what makes "every request settles" true for all of
 // them instead of for the ones that got as far as the socket.
@@ -31,7 +31,7 @@ function withDeadline(promise, timeoutMs, what) {
 }
 
 /**
- * The caller's `{timeoutMs}` options object, read without consuming it —
+ * The caller's `{timeoutMs}` options object, read without consuming it -
  * `BinaryWsClient.request` pops the same argument for its own timer, and both
  * timers have to describe the same deadline.
  */
@@ -42,7 +42,7 @@ function requestedTimeout(args) {
       return last.timeoutMs;
     }
     // A forwarded request waits for the mesh round-trip (server side allows
-    // 45 s) — the shim deadline must not fire first.
+    // 45 s) - the shim deadline must not fire first.
     if (typeof last.targetNodeId === 'string' && last.targetNodeId) {
       return Math.max(CALL_DEADLINE_MS, 50000);
     }
@@ -88,7 +88,7 @@ function buildClient() {
 }
 
 /**
- * Otwiera WS natychmiast (przed logowaniem). Anonymous WS — serwer akceptuje
+ * Otwiera WS natychmiast (przed logowaniem). Anonymous WS - serwer akceptuje
  * bez JWT i pozwala tylko na authLoginRequest + schema + heartbeat. Po udanym
  * loginie `setJwt()` zamyka i ponownie otwiera z JWT.
  */
@@ -110,7 +110,7 @@ async function getClient() {
   if (_client && _client.connected) return _client;
   if (_connectingPromise) return _connectingPromise;
 
-  // Jesli backoff pending (client zyje, ma zaplanowany reconnect) — NIE wolno
+  // Jesli backoff pending (client zyje, ma zaplanowany reconnect) - NIE wolno
   // wolac connect() recznie, bo kazdy throw emituje onDisconnected i zasmieca
   // log. Poczekaj az timer odpali reconnect i state wroci do connected albo
   // rzuc wiedzialnym bledem zeby dispatch mogl skrocic timeout.
@@ -155,7 +155,7 @@ function dispatch(kind, ...args) {
 export const ApiBinary = {
   async list(kind, options = {}) {
     // `options.payload` forwards a request payload (e.g. TentaBus's
-    // `{ instanceId }` — every bus request needs one, `list()` used to send
+    // `{ instanceId }` - every bus request needs one, `list()` used to send
     // none at all) exactly like `.one`/`.action` do; omitted for every
     // caller that has no payload to send, unchanged from before.
     const body = options.payload !== undefined ? await dispatch(kind, options.payload) : await dispatch(kind);
@@ -213,7 +213,7 @@ export const ApiBinary = {
     // StreamCloseRequest on the SAME correlation id as this subscribe. The
     // server's stream-close handler cancels the subscription by the close
     // frame's correlation id (dispatch/stream.rs), so the close MUST reuse the
-    // original id — going through ApiBinary.action would mint a fresh id and the
+    // original id - going through ApiBinary.action would mint a fresh id and the
     // server would keep the subscription (slot + frame pump) alive until socket
     // EOF. Best-effort: a stream payload carries `streamId`, but the server keys
     // cancellation purely on correlation id, so an empty id here is fine.
@@ -296,7 +296,7 @@ export const ApiBinary = {
     return () => _lifecycleListeners.delete(cb);
   },
 
-  /** Synchronous check — czy aktualnie polaczony. */
+  /** Synchronous check - czy aktualnie polaczony. */
   isConnected() {
     return !!(_client && _client.connected);
   },

@@ -6,10 +6,10 @@
 // SidebarItem itd.). Faza 6 Krok 3.3b-2.
 //
 // IconRef ma 2 warianty:
-//   - Named { name: IconName, size?, tone? }     — ikona z named sprite
-//   - Asset { ref_, size_px?, alt? }              — addon-supplied URL
+//   - Named { name: IconName, size?, tone? }     - ikona z named sprite
+//   - Asset { ref_, size_px?, alt? }              - addon-supplied URL
 //
-// Named: renderowane jako <svg> z `<use href="#tf-icon-<name>">` —
+// Named: renderowane jako <svg> z `<use href="#tf-icon-<name>">` -
 // głównej dashboard SVG sprite (zarejestrowany w `index.html`). Sprite'a
 // nie ładuje ten moduł; addon korzysta z 142 zarezerwowanych nazw.
 // Asset: <img src="..."> z URL-scheme allowlist + `alt` jako wymaganym
@@ -17,7 +17,7 @@
 // =============================================================================
 
 // Whitelist 142 nazw z spec'u `protocol/ui/icon_name.rs`. Pełne odbicie
-// — addon nie może wymyślić nazwy (decoder spec'a też odrzuca).
+// - addon nie może wymyślić nazwy (decoder spec'a też odrzuca).
 export const ICON_NAMES = new Set([
   'add', 'alarms', 'alert', 'apps', 'arrow', 'arrow_down', 'arrow_left',
   'arrow_out', 'arrow_right', 'arrow_up', 'audit', 'ban', 'bar_chart',
@@ -52,10 +52,10 @@ const NAMED_KEYS = new Set(['kind', 'name', 'size', 'tone']);
 const ASSET_KEYS = new Set(['kind', 'ref', 'size_px', 'alt']);
 
 // URL scheme allowlist dla asset.ref:
-//   - relatywne ścieżki (np. `/addon/icons/foo.svg`) — bez scheme'u na wire
+//   - relatywne ścieżki (np. `/addon/icons/foo.svg`) - bez scheme'u na wire
 //   - `https:` (produkcja)
 //   - `http:` (dev environments; produkcyjny dispatcher może to zaostrzyć)
-//   - `data:image/{png,jpeg,webp,gif};base64,...` — raster only, patrz
+//   - `data:image/{png,jpeg,webp,gif};base64,...` - raster only, patrz
 //     `SAFE_ASSET_DATA_PREFIX`
 // Wszystko inne (`javascript:`, `file:`, `data:image/svg+xml`, ...) → reject.
 const SAFE_ASSET_SCHEMES = new Set(['https:', 'http:']);
@@ -74,7 +74,7 @@ function assertOnlyKnownObjectKeys(obj, allowedKeys, ctx) {
 
 /// Tworzy <svg> albo <img> Element dla `IconRef`. Element ma już
 /// ustawione semantic classy / aria-hidden / aria-label zgodnie ze
-/// spec'em. Nie attachuje listener'ów ani binding'ów — kaller (renderer
+/// spec'em. Nie attachuje listener'ów ani binding'ów - kaller (renderer
 /// Button-a itd.) decyduje gdzie wstawić zwrócony Element.
 export function renderIcon(iconRef, ctx) {
   if (!iconRef || typeof iconRef !== 'object') {

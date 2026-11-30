@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus/replication/assignment.rs — PartitionAssignment (PLAN-M2 §1c)
+// File: bus/replication/assignment.rs - PartitionAssignment (PLAN-M2 §1c)
 // =============================================================================
 //
 // Wave 0 (coordinator) froze `PartitionAssignment` itself (fields below are
-// NOT touched by wave 1 — every other agent building against this file
+// NOT touched by wave 1 - every other agent building against this file
 // compiled against this exact shape from day one).
 //
 // Wave 1 (agent L) adds:
@@ -12,17 +12,17 @@
 //     are plain reads through `db::repository`'s `bus_assignment_*`
 //     functions. `propose` is the ONLY write path (K-M2-4: capture ->
 //     ledger -> `core_materializer::apply_bus_partition_assignment`, never
-//     a direct SQL write) — it mints a `core.bus_partition_assignment`
+//     a direct SQL write) - it mints a `core.bus_partition_assignment`
 //     ledger op via the SAME immediate-publish path `sync::core_capture`
 //     itself uses (`sync::runtime::record_core_capture`, `core_capture.rs`
 //     :86's pattern), NOT the deferred/journal `record_core_capture_tx`
 //     helper in `db/repository.rs` (that one exists for writers holding an
-//     open SQLite transaction; `propose` has none — it IS the write, not a
+//     open SQLite transaction; `propose` has none - it IS the write, not a
 //     side effect of one).
 //   - `admitted_by`: majority-observability for the election path (PLAN-M2
 //     §1c: `OutboxEntry`/`list_outbox_for_operation` "already exists,
 //     nothing to build" at the ledger-store level, `sync/ledger/
-//     fjall_store.rs:414-466,765-785`) — reachable from here only through
+//     fjall_store.rs:414-466,765-785`) - reachable from here only through
 //     two small additive wrappers added to `sync/runtime.rs`
 //     (`get_operation`, `acknowledged_outbox_targets`), mirroring the
 //     already-existing `acknowledged_outbox_count` exactly. `sync/
@@ -40,7 +40,7 @@
 // forwarding impl once that trait lands.
 //
 // K-M2-4 (PLAN-M2 §0): `PartitionAssignment` is the LEDGER resource's domain
-// shape — the `bus_partition_assignments` SQLite table (migration v144) is
+// shape - the `bus_partition_assignments` SQLite table (migration v144) is
 // a MATERIALIZATION of it, not a second source of truth. Every field here
 // mirrors a `bus_partition_assignments` column 1:1 EXCEPT `environment`
 // (see `PartitionAssignment::to_db_row`'s doc for why that one is not
@@ -55,7 +55,7 @@
 // `list_for_node` now take `instance_id: &str` as their first argument (the
 // `AssignmentStore` trait in `manager.rs` mirrors this), forwarded straight
 // to the already instance-parameterized `db::repository::bus_assignment_*`
-// functions. `propose` needed no change — the `PartitionAssignment` it is
+// functions. `propose` needed no change - the `PartitionAssignment` it is
 // handed already carries the real `instance_id` field. `bus::instance::
 // LEGACY_SINGLE_INSTANCE` is gone from this file; every caller (`manager.rs`,
 // `election.rs`, `init.rs`) now threads a real id, ultimately sourced from
@@ -165,13 +165,13 @@ pub fn subscribe_any_row_applied() -> tokio::sync::watch::Receiver<u64> {
 /// ledger (PLAN-M2 §1c). `isr` is the only field NOT written to the ledger
 /// on every change (PLAN-M2 §2's note: it is a fast-changing snapshot,
 /// pushed to the ledger only alongside a leader or replica-set change,
-/// never on its own) — kept here anyway because the materialized SQLite
+/// never on its own) - kept here anyway because the materialized SQLite
 /// row (and the M06 UI it feeds) needs the last-known ISR regardless of
 /// which event produced the row.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartitionAssignment {
     /// plan-app-platform §1.4/W3, §7 W4: the TentaBus instance this
-    /// assignment belongs to — see `db::repository::DbBusPartitionAssignment::
+    /// assignment belongs to - see `db::repository::DbBusPartitionAssignment::
     /// instance_id`'s doc for the type-choice rationale. `SqliteLedgerAssignmentStore::
     /// get`/`list_for_topic`/`list_for_node` take a matching `instance_id: &str`
     /// argument (this module's header comment); `propose` needs none, since
@@ -181,7 +181,7 @@ pub struct PartitionAssignment {
     pub topic: String,
     pub partition: u32,
     pub leader_node_id: String,
-    /// The full replica set (RF nodes), stable order — NOT the ISR.
+    /// The full replica set (RF nodes), stable order - NOT the ISR.
     pub replicas: Vec<String>,
     pub isr: Vec<String>,
     pub leader_epoch: u32,
@@ -201,9 +201,9 @@ pub struct PartitionAssignment {
     /// Each node's epoch slot (`election::epoch_for`): the residue modulo
     /// `election::EPOCH_SLOTS` of every epoch that node may lead. A member
     /// keeps its slot for the life of the topic incarnation and a slot is
-    /// never handed to another node, so two rows of different replica sets —
+    /// never handed to another node, so two rows of different replica sets -
     /// a candidate still standing on the old one, a reassignment minted
-    /// against the new one — never mint the same epoch for different nodes.
+    /// against the new one - never mint the same epoch for different nodes.
     /// Entries of nodes that left the set stay, reserving their slot.
     /// Appended with a default: empty on rows written before it (or by a
     /// peer that predates it), read as `resolved_epoch_slots` derives it.
@@ -236,8 +236,8 @@ impl From<DbBusPartitionAssignment> for PartitionAssignment {
 
 impl PartitionAssignment {
     /// The slot map this row mints epochs with. A row that carries none
-    /// (written before slots existed) gets one derived from itself alone —
-    /// the sorted replica set plus its leader, numbered from 0 — so every
+    /// (written before slots existed) gets one derived from itself alone -
+    /// the sorted replica set plus its leader, numbered from 0 - so every
     /// node reading the same row derives the same map, and the first change
     /// minted from it stores it.
     pub fn resolved_epoch_slots(&self) -> BTreeMap<String, u32> {
@@ -263,7 +263,7 @@ impl PartitionAssignment {
 
     /// Stamps this row with `base` (the slot map of the row it was derived
     /// from) plus a fresh slot for every current replica or leader that
-    /// holds none — the lowest never used, so nobody inherits a slot a
+    /// holds none - the lowest never used, so nobody inherits a slot a
     /// former member may still be minting from on an older row.
     pub fn claim_epoch_slots(
         &mut self,
@@ -293,12 +293,12 @@ impl PartitionAssignment {
     /// this frozen ledger type: `environment` is derived transitively from
     /// the topic's own row at materialization time
     /// (`core_materializer::apply_bus_partition_assignment`), not carried
-    /// per-assignment — `create_topic` already fences which nodes may be
+    /// per-assignment - `create_topic` already fences which nodes may be
     /// assigned to a topic's own environment (PLAN-M2 §1b fencing point 1),
     /// so repeating it here would be a second copy of the same fact that
     /// could drift from the topic's own row. Callers building a
     /// `DbBusPartitionAssignment` directly (tests; any future direct-repair
-    /// tooling — never the materializer itself, which reads the topic's
+    /// tooling - never the materializer itself, which reads the topic's
     /// row instead) must supply it explicitly.
     pub fn to_db_row(&self, environment: impl Into<String>) -> DbBusPartitionAssignment {
         DbBusPartitionAssignment {
@@ -318,7 +318,7 @@ impl PartitionAssignment {
     }
 }
 
-/// Resource id for one partition assignment — `org_id`/`topic`/`partition`
+/// Resource id for one partition assignment - `org_id`/`topic`/`partition`
 /// length-prefixed (`sync::resource_id::composite_resource_id`), the same
 /// convention every other multi-column-keyed core resource uses. Shared by
 /// `propose` (mints the op under this id) and
@@ -407,7 +407,7 @@ impl SqliteLedgerAssignmentStore {
 
     /// Every materialized assignment where `node_id` is the leader OR a
     /// replica-set member (`db::repository::bus_assignment_list_for_node`'s
-    /// doc explains the decode-filter choice) — used at startup to rebuild
+    /// doc explains the decode-filter choice) - used at startup to rebuild
     /// which partitions this node must feed/follow.
     pub fn list_for_node(
         &self,
@@ -423,7 +423,7 @@ impl SqliteLedgerAssignmentStore {
     }
 
     /// Proposes a new assignment (leader/replica-set/epoch change) through
-    /// the ledger — NEVER a direct SQL write (K-M2-4). Mints a
+    /// the ledger - NEVER a direct SQL write (K-M2-4). Mints a
     /// `core.bus_partition_assignment` op via the immediate-publish path
     /// (`sync::runtime::record_core_capture`) and returns its `OperationId`,
     /// which the caller (election/reassignment logic, wave 1 agent EL) uses
@@ -431,7 +431,7 @@ impl SqliteLedgerAssignmentStore {
     /// treating the change as committed.
     ///
     /// Upsert semantics: always captured as `SqlWriteAction::Insert`
-    /// regardless of whether a row already exists locally —
+    /// regardless of whether a row already exists locally -
     /// `apply_bus_partition_assignment` treats `Insert`/`Update` identically
     /// (both are a full-row upsert gated by the same epoch check), so there
     /// is no local-existence check to make here; the ledger/materializer
@@ -457,7 +457,7 @@ impl SqliteLedgerAssignmentStore {
             crate::sync::core_registry::CoreSyncResourceKind::BusPartitionAssignment,
             assignment.org_id.clone(),
             resource_id,
-            // System/election-driven, not a row-level partial update — the
+            // System/election-driven, not a row-level partial update - the
             // whole point of the epoch gate in `apply_bus_partition_
             // assignment` is that `Insert`/`Update` are handled identically.
             crate::sync::runtime::SqlWriteAction::Insert,
@@ -478,26 +478,26 @@ impl SqliteLedgerAssignmentStore {
         // `sync::runtime::apply_core_operation_locally`'s doc for the
         // measured failure): this resource's ONLY writer is the
         // materializer (K-M2-4), and a minted op would otherwise reach
-        // every OTHER node's table before — or, when a peer relays it
-        // back, long after — this node's own. Until the author's own row
+        // every OTHER node's table before - or, when a peer relays it
+        // back, long after - this node's own. Until the author's own row
         // exists, a peer's SAME-EPOCH LOSER proposal is admitted against
         // the stale stored row and the assignment poll regresses this
         // node's freshly-won leadership ("follower of the loser") until
-        // the relay catches up — measured as ~40 s of a serving-capable
+        // the relay catches up - measured as ~40 s of a serving-capable
         // winner answering `not the leader (leader is <loser>)` in the
         // 3-process chaos run. Applying the author's own op through the
         // SAME admission gate here stamps the local HLC watermark first,
         // so the loser op is rejected deterministically on arrival and
         // the author's row is authoritative from this instant.
         // The ledger stays the source of truth and the materializer stays
-        // the only writer — this is the local half of the same round trip
+        // the only writer - this is the local half of the same round trip
         // every peer performs, not a second write path.
         if let Err(e) =
             crate::sync::runtime::apply_core_operation_locally(recorded.op_id, &self.pool)
         {
             // Non-fatal: the op is already minted and in the outbox, so
             // peers still converge and a repair pull can still land the
-            // local row. But it must be LOUD — a silent skip here is
+            // local row. But it must be LOUD - a silent skip here is
             // exactly the stale-registry window this call exists to close.
             tracing::warn!(
                 op_id = %recorded.op_id.to_hex(),
@@ -510,7 +510,7 @@ impl SqliteLedgerAssignmentStore {
     }
 
     /// Node ids that have ACKNOWLEDGED (not merely delivered) `op_id`,
-    /// including the local node when it appears in its own outbox — the
+    /// including the local node when it appears in its own outbox - the
     /// majority-observability primitive PLAN-M2 §1c points at
     /// (`OutboxEntry`/`list_outbox_for_operation`). The caller (election,
     /// wave 1 agent EL) compares `admitted_by(op_id).len()` against
@@ -561,8 +561,8 @@ mod tests {
         assert_eq!(db_row(&row), assignment);
     }
 
-    /// A row written before slots existed derives them from itself alone —
-    /// its sorted set plus its leader — and a change stamps them for good:
+    /// A row written before slots existed derives them from itself alone -
+    /// its sorted set plus its leader - and a change stamps them for good:
     /// members keep their slots, a joiner gets one nobody held, a leaver's
     /// stays reserved.
     #[test]
@@ -676,7 +676,7 @@ mod tests {
     }
 
     /// A fresh SQLite pool (NOT the ledger fixture's own `db`) with the
-    /// bus tables plus a parent `bus_topics` row —
+    /// bus tables plus a parent `bus_topics` row -
     /// `apply_bus_partition_assignment` derives `environment` from that row
     /// and defers otherwise.
     fn fresh_sql_pool_with_topic(org_id: &str, topic: &str, environment: &str) -> DbPool {
@@ -718,7 +718,7 @@ mod tests {
         pool
     }
 
-    /// A bus-tables-only pool with no rows in them — one side of the
+    /// A bus-tables-only pool with no rows in them - one side of the
     /// publish/materialize round trip below.
     fn fresh_bus_pool() -> DbPool {
         let pool = crate::db::init(std::path::Path::new(":memory:")).expect("test db");
@@ -778,7 +778,7 @@ mod tests {
     /// The other half of K-M2-4, which no earlier wave shipped: a local
     /// `bus_topics` write must MINT a `core.bus_topic` op, and a replica must
     /// materialize it. Before this, `core.bus_topic` had a descriptor, a
-    /// materializer and zero producers — so every replica's assignment op
+    /// materializer and zero producers - so every replica's assignment op
     /// deferred forever on a parent topic row that could never arrive, and
     /// `PartitionProvider` had no config to open a partition with. Asserts the
     /// whole chain on the REAL runtime/ledger/materializer, both directions:
@@ -817,7 +817,7 @@ mod tests {
             crate::sync::resource_id::composite_resource_id(&["tentabus-00000001", org, name])
         );
 
-        // 3. A replica that never saw the topic materializes it from that op —
+        // 3. A replica that never saw the topic materializes it from that op -
         //    with the policy columns intact, which is the point: the
         //    replication layer must not have to invent any of them.
         let rows = crate::sync::core_materializer::apply_core_operation(&receiver, &op)
@@ -863,14 +863,14 @@ mod tests {
     /// The end-to-end path PLAN-M2 §1c asks for: `propose` mints a real
     /// ledger op (through the SAME `SYNC_RUNTIME` production code uses) and
     /// the row materializes into `bus_partition_assignments` ON THE AUTHOR
-    /// immediately — `propose` itself now runs the local half of the
+    /// immediately - `propose` itself now runs the local half of the
     /// materializer round trip (`sync::runtime::
     /// apply_core_operation_locally`, P8 converge-locally), so the payload
     /// shape it emits is proven against the real
     /// `apply_bus_partition_assignment` and the author's own registry
     /// cannot lag its own election. Re-feeding the SAME op afterwards must
     /// be an idempotent no-op (the outer HLC-LWW gate sees an equal HLC and
-    /// rejects) — the property that makes a peer relaying the op back to
+    /// rejects) - the property that makes a peer relaying the op back to
     /// its author harmless.
     #[test]
     fn propose_then_materialize_round_trips_through_the_ledger() {
@@ -898,7 +898,7 @@ mod tests {
             .expect("operation must exist right after propose");
         assert_eq!(op.body.resource_type, "core.bus_partition_assignment");
 
-        // THE AUTHOR'S OWN ROW EXISTS RIGHT AFTER PROPOSE — no waiting for
+        // THE AUTHOR'S OWN ROW EXISTS RIGHT AFTER PROPOSE - no waiting for
         // a peer relay, no manual apply. This is the P8 converge-locally
         // guarantee the election's registry depends on.
         let fetched = store
@@ -957,7 +957,7 @@ mod tests {
         let store = SqliteLedgerAssignmentStore::new(pool);
 
         let op_id = store.propose(&assignment).expect("propose");
-        // A single node with no peers has nobody to acknowledge yet — the
+        // A single node with no peers has nobody to acknowledge yet - the
         // op is queued in nobody's outbox.
         assert!(store.admitted_by(op_id).expect("admitted_by").is_empty());
     }

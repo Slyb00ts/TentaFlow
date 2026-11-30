@@ -179,8 +179,8 @@ pub fn resync_now_secs() {
 
 /// Current wall-clock seconds. The service instance seeds a cached tick time at
 /// the top of every `on_tick` (zero-cost atomic read on the hot path). Any
-/// instance that has NOT been tick-seeded — notably a pooled tool-call worker,
-/// which never runs `on_tick` — reads the real wall clock directly on every
+/// instance that has NOT been tick-seeded - notably a pooled tool-call worker,
+/// which never runs `on_tick` - reads the real wall clock directly on every
 /// call. A one-shot cached read there would freeze at the worker's first call
 /// and drift arbitrarily from the service instance, making time-based watchdogs
 /// (connect / validation timeout) fire against a `last_update` stamped with a
@@ -214,7 +214,7 @@ pub struct Robot {
     pub last_telemetry: i64,
 }
 
-// Full single-row SELECT as one const literal — no per-call format! alloc.
+// Full single-row SELECT as one const literal - no per-call format! alloc.
 const ROBOT_SELECT: &str =
     "SELECT status, COALESCE(channel_id,''), COALESCE(camera_id,''), \
      COALESCE(battery_pct,-1), COALESCE(rtt_ms,-1), estop_active, \
@@ -302,7 +302,7 @@ pub fn record_lowstate(battery_pct: i64) -> Result<(), AbiError> {
     Ok(())
 }
 
-/// Persist the keepalive RTT snapshot (does NOT touch last_telemetry — RTT comes
+/// Persist the keepalive RTT snapshot (does NOT touch last_telemetry - RTT comes
 /// from the transport, not from the robot's telemetry stream).
 pub fn set_rtt(rtt_ms: i64) -> Result<(), AbiError> {
     exec(
@@ -335,7 +335,7 @@ pub fn set_offline(status: &str, msg: &str) -> Result<(), AbiError> {
     Ok(())
 }
 
-/// Increment the tick counter (UPDATE only — the caller already holds the prior
+/// Increment the tick counter (UPDATE only - the caller already holds the prior
 /// count from get_robot(), so no read-back SELECT).
 #[cfg(test)]
 mod test_backend {

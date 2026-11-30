@@ -2,7 +2,7 @@
 // Plik: modules/settings-environment.js
 // Opis: Zakladka "Środowisko" w ekranie Ustawienia (ROADMAP Z12). Środowisko
 //       węzła (Dev/Test/Prod) jest atrybutem tożsamości węzła w JEDNEJ sieci
-//       mesh — bezpośrednia synchronizacja działa TYLKO między węzłami tego
+//       mesh - bezpośrednia synchronizacja działa TYLKO między węzłami tego
 //       samego środowiska (fencing w warstwie sync/handshake, egzekwowany
 //       serwerowo niezależnie od tego ekranu). Zmiana środowiska ZAWSZE
 //       przechodzi przez modal potwierdzenia (D-Z12.9); dla celu PROD modal
@@ -89,7 +89,7 @@ export function renderEnvironmentTab() {
 }
 
 // -----------------------------------------------------------------------------
-// Confirm modal helper — mirrors `mesh.js::createPairWindow` (tf-window +
+// Confirm modal helper - mirrors `mesh.js::createPairWindow` (tf-window +
 // backdrop, footer buttons via `action` events).
 // -----------------------------------------------------------------------------
 
@@ -151,7 +151,7 @@ function createConfirmWindow({ title, bodyHtml, submitLabel, danger, onSubmit })
 }
 
 // Modal "Czy na pewno?" zmiany środowiska (D-Z12.9). Dla celu PROD wymagane
-// jest dokładne wpisanie słowa "PROD" — przycisk potwierdzenia jest disabled
+// jest dokładne wpisanie słowa "PROD" - przycisk potwierdzenia jest disabled
 // do czasu zgodności tekstu (walidacja SERWEROWA to jedyny realny gating,
 // to pole to tylko UX).
 function openSetKindConfirmModal(newKind, onDone) {
@@ -209,7 +209,7 @@ export function bindEnvironmentTab(host, onChanged) {
   host.querySelector('#env-kind-select')?.addEventListener('change', (e) => {
     const newKind = e.detail?.value;
     if (!newKind || newKind === state.kind) return;
-    // Rewinduj segmented do biezacej wartosci — realna zmiana nastapi
+    // Rewinduj segmented do biezacej wartosci - realna zmiana nastapi
     // dopiero po potwierdzeniu w modalu (nigdy przed nim, D-Z12.9).
     e.target.setAttribute('value', state.kind);
     openSetKindConfirmModal(newKind, () => onChanged?.());
@@ -273,7 +273,7 @@ async function renderBundleDiff(host, pullId) {
 
   const promoting = ENV_ORDER.indexOf(diff.toEnvironment) > ENV_ORDER.indexOf(diff.fromEnvironment);
   // File-transport import always requires confirmation when landing on Prod,
-  // even at same rank (N3, delta-review) — the server enforces this
+  // even at same rank (N3, delta-review) - the server enforces this
   // unconditionally for `from_file` bundles (`dispatch/environment.rs`
   // `requires_confirmation`, P2-4), because the archive's declared
   // `fromEnvironment` is a self-reported claim in an uploaded file, not a
@@ -301,7 +301,7 @@ async function renderBundleDiff(host, pullId) {
         <li>
           <tf-checkbox class="env-diff-row" data-value="${escapeAttr(`${r.table}:${r.resourceId}`)}"></tf-checkbox>
           <span class="env-diff-status env-diff-${escapeAttr(r.status)}">${escapeHtml(r.status)}</span>
-          <span>${escapeHtml(r.table)}</span> — <span>${escapeHtml(r.label)}</span>
+          <span>${escapeHtml(r.table)}</span> - <span>${escapeHtml(r.label)}</span>
         </li>
       `).join('') || `<li class="hint">${escapeHtml(t('diff_empty'))}</li>`}
     </ul>

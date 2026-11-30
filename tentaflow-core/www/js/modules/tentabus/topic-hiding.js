@@ -1,9 +1,9 @@
-// ===== File: modules/tentabus/topic-hiding.js — a topic's Ukrywanie danych section: which fields each person, group or addon sees or may write =====
+// ===== File: modules/tentabus/topic-hiding.js - a topic's Ukrywanie danych section: which fields each person, group or addon sees or may write =====
 //
 // The server stores a rule as the fields it ALLOWS (`BusFieldPolicyWire.fields`):
 // one rule per subject and direction, a field that is not allowed is hidden on
-// reading and refused on writing. The screen shows it the other way round —
-// what is hidden — because that is what an administrator decides:
+// reading and refused on writing. The screen shows it the other way round -
+// what is hidden - because that is what an administrator decides:
 //   - reading: "Ukryj" takes a field out of the allowed list; the table lists
 //     the known fields that are not allowed. "Zamaskuj" and "Zahaszuj" keep a
 //     field in the allowed list and name it again in `masked_fields` /
@@ -70,7 +70,7 @@ const listFormat = (items) => new Intl.ListFormat(I18n.getLanguage(), { type: 'c
 // The rules
 // ---------------------------------------------------------------------------
 
-/** `read` / `write` / `any` — how a rule is addressed in a row key and in a request. */
+/** `read` / `write` / `any` - how a rule is addressed in a row key and in a request. */
 export const policyKey = (p) => `${p.subjectType}:${p.subjectId}:${p.direction}`;
 
 /**
@@ -144,8 +144,8 @@ const clip = (text, max = 70) => (text.length > max ? `${text.slice(0, max - 1).
  * anyOf branches, if / then / else and every local `$ref` (`#/$defs/..`,
  * `#/definitions/..`), in the order the pattern writes them; the label is the
  * property's title, else the start of its description. `complex` is true when
- * the pattern names fields this walk cannot list — a remote or dangling
- * `$ref`, `patternProperties`, an `additionalProperties` schema — so the list
+ * the pattern names fields this walk cannot list - a remote or dangling
+ * `$ref`, `patternProperties`, an `additionalProperties` schema - so the list
  * would be incomplete (also: `dependentSchemas`, an `unevaluatedProperties`
  * schema, a `$ref` that does not lead to a schema object, nesting deeper than
  * `SCHEMA_DEPTH`); `closed` when the schema forbids any other property. No
@@ -246,10 +246,10 @@ function readXmlTree(text) {
  * server addresses an XML field by the local name of a DIRECT CHILD of the
  * root element, so these are the elements a root's content model lists
  * (sequence, choice and all, nested at will; an element named by `ref` counts
- * by its name). `complex` is true when that list cannot be written out — a
+ * by its name). `complex` is true when that list cannot be written out - a
  * `group`, `any`, an extension of another type, a type that is not in the
  * file, or elements in a namespace (their prefix in a message is anybody's
- * guess, and a field is the literal name) — and the caller then asks for the
+ * guess, and a field is the literal name) - and the caller then asks for the
  * fields by hand. A pattern with several top-level elements lists the
  * children of all of them.
  */
@@ -304,7 +304,7 @@ export function readXsdFields(text) {
  *     with `implicit` = the unnamed positions of the same segments, which a
  *     new WRITING rule allows without a row of their own (a reading rule hides
  *     them like any other field it does not list);
- *   - `manual`: no list — the fields to keep are typed in (`complex` = the
+ *   - `manual`: no list - the fields to keep are typed in (`complex` = the
  *     pattern is there but names fields the screen cannot list);
  *   - `binary`: the topic is checked with an Avro, Protobuf or Thrift pattern
  *     that is not withdrawn: a rule names its top-level fields (`binaryFormat`,
@@ -562,7 +562,7 @@ export function actionOptions(direction, fieldActions, binary = false) {
 
 /**
  * The action of each listed field by name. A field may be called anything a
- * JSON Schema allows — `__proto__` included — so the map has no prototype:
+ * JSON Schema allows - `__proto__` included - so the map has no prototype:
  * assigning `actions['__proto__']` on a plain object changes its prototype and
  * stores nothing.
  */
@@ -726,7 +726,7 @@ export function buildPolicyRequest({ instanceId, topic, subject, direction, form
  * every typed-in address the format refuses (each one named, so none is
  * found only after the one before it was fixed), a typed name that
  * contradicts the row of the same field, or no field set to anything. A rule
- * that hides nothing in a COMPLETE list does nothing — the way to switch one
+ * that hides nothing in a COMPLETE list does nothing - the way to switch one
  * off is to delete it; over an incomplete list it still hides (or refuses)
  * what the list does not name, which the sentence about it says.
  */
@@ -959,9 +959,9 @@ function stateHtml({ loading, error }) {
 export function legendHtml(fieldActions) {
   const items = readActionList(fieldActions)
     .filter((action) => action !== 'show')
-    .map((action) => `<span><b>${escapeHtml(T(`hiding.action.${action}`))}</b> — ${escapeHtml(T(`hiding.legend.${action}`, { example: T('hiding.legend.mask_example') }))}</span>`);
+    .map((action) => `<span><b>${escapeHtml(T(`hiding.action.${action}`))}</b> - ${escapeHtml(T(`hiding.legend.${action}`, { example: T('hiding.legend.mask_example') }))}</span>`);
   items.push(
-    `<span><b>${escapeHtml(T('hiding.legend.reject_name'))}</b> — ${escapeHtml(T('hiding.legend.reject'))}</span>`,
+    `<span><b>${escapeHtml(T('hiding.legend.reject_name'))}</b> - ${escapeHtml(T('hiding.legend.reject'))}</span>`,
     `<span>${escapeHtml(T('hiding.legend.precedence'))}</span>`,
   );
   return items.join('');

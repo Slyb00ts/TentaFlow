@@ -1,4 +1,4 @@
-// ===== File: dequant.rs — CPU reference dequantization (golden source for GPU kernels) =====
+// ===== File: dequant.rs - CPU reference dequantization (golden source for GPU kernels) =====
 //
 // Semantics match llama.cpp `dequantize_row_*` exactly (verified against the
 // pinned checkout used by TentaFlow native-libs). These functions are the

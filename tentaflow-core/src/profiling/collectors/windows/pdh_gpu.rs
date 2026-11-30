@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/windows/pdh_gpu.rs — Vendor-neutral Windows GPU collector at
+// File: collectors/windows/pdh_gpu.rs - Vendor-neutral Windows GPU collector at
 // 1 Hz on top of `crate::gpu_telemetry` (DXGI adapters + PDH usage counters),
 // the same source the node metrics and the VRAM hint use, so a profile and the
 // dashboard cannot disagree about one adapter.

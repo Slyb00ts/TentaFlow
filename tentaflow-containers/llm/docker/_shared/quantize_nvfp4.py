@@ -4,10 +4,10 @@
 # Opis: Kwantyzacja modelu HF (safetensors) do NVFP4 przez llm-compressor.
 #       Wynik to checkpoint NVFP4 ladowany bezposrednio przez vLLM. NVFP4 ma
 #       sprzetowa akceleracje tylko na Blackwell (sm_100/120/121), ale checkpoint
-#       laduje sie i na starszych GPU (emulacja) — mniej VRAM, lekko szybszy
+#       laduje sie i na starszych GPU (emulacja) - mniej VRAM, lekko szybszy
 #       decode (memory-bound). Dwa schematy:
-#         NVFP4    — W4A4 (wagi+aktywacje FP4, skale FP8), wymaga kalibracji.
-#         NVFP4A16 — wagi FP4, aktywacje 16-bit, data-free (bez datasetu).
+#         NVFP4    - W4A4 (wagi+aktywacje FP4, skale FP8), wymaga kalibracji.
+#         NVFP4A16 - wagi FP4, aktywacje 16-bit, data-free (bez datasetu).
 # Przyklad:
 #   quantize_nvfp4.py --src /data/src --out /data/nvfp4 --scheme NVFP4
 # =============================================================================
@@ -43,7 +43,7 @@ def main() -> int:
     model = AutoModelForCausalLM.from_pretrained(args.src, torch_dtype="auto")
     tokenizer = AutoTokenizer.from_pretrained(args.src)
 
-    # lm_head zostaje w wyzszej precyzji — kwantyzacja glowicy psuje jakosc
+    # lm_head zostaje w wyzszej precyzji - kwantyzacja glowicy psuje jakosc
     # bez realnego zysku pamieci.
     recipe = QuantizationModifier(targets="Linear", scheme=args.scheme, ignore=["lm_head"])
 

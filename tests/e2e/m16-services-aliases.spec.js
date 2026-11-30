@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/m16-services-aliases.spec.js
-// Description: UI e2e tests for M16 — Services screen "Aliases" tab.
+// Description: UI e2e tests for M16 - Services screen "Aliases" tab.
 //              Covers table layout, composable filter chips, inline edit panel,
 //              drag-reorder unsaved indicator, and manual create modal.
 // =============================================================================
@@ -21,7 +21,7 @@ let proc;
 
 test.beforeAll(async () => {
   if (!binaryExists()) {
-    test.skip(true, 'tentaflow release binary not built — run cargo build --release');
+    test.skip(true, 'tentaflow release binary not built - run cargo build --release');
   }
   proc = startBinary({ port: PORT, db: DB });
   await waitForServer(PORT);
@@ -32,7 +32,7 @@ test.afterAll(async () => {
   await new Promise((r) => setTimeout(r, 1500));
 });
 
-test.describe('M16 — Services > Aliases', () => {
+test.describe('M16 - Services > Aliases', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page, { port: PORT });
     await page.goto(`${baseUrl(PORT)}/#/services?tab=aliases`);
@@ -40,7 +40,7 @@ test.describe('M16 — Services > Aliases', () => {
   });
 
   test('renders aliases table headers', async ({ page }) => {
-    // The aliases tab renders a table or empty-state. Either is acceptable —
+    // The aliases tab renders a table or empty-state. Either is acceptable -
     // we just want to confirm the tab loaded and the screen identifier is
     // present. The exact column count depends on whether seed data exists.
     const tab = page.locator('tf-tab#aliases');
@@ -57,7 +57,7 @@ test.describe('M16 — Services > Aliases', () => {
     const chips = page.locator('[data-alias-filter]');
     const count = await chips.count();
     if (count === 0) {
-      test.skip(true, 'no seed aliases — filter chip toggle not exercisable');
+      test.skip(true, 'no seed aliases - filter chip toggle not exercisable');
     }
     const first = chips.first();
     await first.click();
@@ -69,7 +69,7 @@ test.describe('M16 — Services > Aliases', () => {
   test('"Wszystkie" chip clears filters', async ({ page }) => {
     const all = page.locator('[data-alias-filter="all"]');
     if ((await all.count()) === 0) {
-      test.skip(true, 'no "Wszystkie" chip — empty alias state');
+      test.skip(true, 'no "Wszystkie" chip - empty alias state');
     }
     await all.click();
     await expect(all).toBeVisible();
@@ -80,7 +80,7 @@ test.describe('M16 — Services > Aliases', () => {
     const editBtns = page.locator('tf-button[icon="edit"], [data-alias-edit]');
     const count = await editBtns.count();
     if (count === 0) {
-      test.skip(true, 'no aliases — inline edit not exercisable in F1a default state');
+      test.skip(true, 'no aliases - inline edit not exercisable in F1a default state');
     }
     await editBtns.first().click();
     const targetSel = page.locator('[id^="al-target-"]').first();

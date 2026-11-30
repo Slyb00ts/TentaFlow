@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lifecycle.rs
-// Opis: Zarzadzanie cyklem zycia aplikacji mobilnej — pause/resume/memory
+// Opis: Zarzadzanie cyklem zycia aplikacji mobilnej - pause/resume/memory
 //       warning. Integracja z iOS UIApplicationDelegate i Android Activity.
 // =============================================================================
 
@@ -47,12 +47,12 @@ impl MobileLifecycle {
     ///
     /// Automatycznie wyladowuje zaladowany model aby zwolnic pamiec.
     pub fn on_memory_warning(&self) {
-        warn!("Ostrzezenie o niskiej pamieci — wyladowywanie modeli (residency)");
+        warn!("Ostrzezenie o niskiej pamieci - wyladowywanie modeli (residency)");
         self.memory_warning.store(true, Ordering::SeqCst);
 
         // Memory guard przez ModelResidency: wyladowuje WSZYSTKIE unpinned
         // modele (LLM/STT/TTS), nie tylko LLM. Dziala z tego watku (iOS main)
-        // bo spawnuje na handlu runtime zapisanym przy starcie — wczesniej
+        // bo spawnuje na handlu runtime zapisanym przy starcie - wczesniej
         // `Handle::try_current()` tu failowal ("Brak tokio runtime").
         tentaflow_core::services::model_residency::trigger_memory_unload();
     }
@@ -108,7 +108,7 @@ pub extern "C" fn tentaflow_on_resume() {
     if let Some(lifecycle) = get_lifecycle() {
         lifecycle.on_resume();
     }
-    // Nadaje Resume globalnym subskrybentom — unified_server rebinduje TCP
+    // Nadaje Resume globalnym subskrybentom - unified_server rebinduje TCP
     // listener, mesh pipeline robi natychmiastowy redial peerow.
     tentaflow_core::lifecycle_signal::broadcast_resume();
 }

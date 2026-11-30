@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-diff.js
-// Description: <tf-diff> — unified / side-by-side diff viewer with per-hunk
+// Description: <tf-diff> - unified / side-by-side diff viewer with per-hunk
 //              review. Backs Code Studio's change review (§13.2): a patch set is
 //              accepted hunk by hunk, and a file whose content moved under the
 //              patch set renders a conflict block instead of a silent overwrite.
@@ -13,10 +13,10 @@
 //              Attributes: mode (unified|split), gutters (both|old|new),
 //                reviewable, wrap, aria-label.
 //              Properties: hunks, summary, conflict, mode, gutters, reviewable, wrap,
-//                labels (i18n dict — English fallbacks only).
-//              Methods : setHunkStatus(hunkId, status) — rewrites ONLY that hunk.
+//                labels (i18n dict - English fallbacks only).
+//              Methods : setHunkStatus(hunkId, status) - rewrites ONLY that hunk.
 //              Events  : "hunk-decide" (cancelable; detail {hunkId, decision})
-//                — decision is accept|reject|revert; calling preventDefault()
+//                - decision is accept|reject|revert; calling preventDefault()
 //                keeps the component fully controlled by the caller,
 //                "line-click" (detail {hunkId, oldLn, newLn}).
 //
@@ -62,7 +62,7 @@ const DEFAULT_LABELS = {
   side_result: 'Accepted result',
   conflict_title: 'The file changed after these edits were prepared',
   conflict_body: 'This patch set was built on content {base}; the file now holds {current}. '
-    + 'Nothing is overwritten silently — decide what happens with the agent changes.',
+    + 'Nothing is overwritten silently - decide what happens with the agent changes.',
 };
 
 function fmt(template, vars) {
@@ -441,8 +441,8 @@ class TfDiff extends HTMLElement {
     return body;
   }
 
-  // Split renders two independent blocks — the base content and the content the
-  // accepted hunks reconstruct — each with its own line-number column.
+  // Split renders two independent blocks - the base content and the content the
+  // accepted hunks reconstruct - each with its own line-number column.
   _buildSplit(hunk) {
     const split = document.createElement('div');
     split.className = 'tf-diff__split';

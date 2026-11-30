@@ -1,6 +1,6 @@
 // =============================================================================
 // File: dispatch/events_browser.rs
-// Purpose: Binary RPCs for Zarzadzanie -> Zdarzenia (§2.10) — the admin browser
+// Purpose: Binary RPCs for Zarzadzanie -> Zdarzenia (§2.10) - the admin browser
 //          over the run event log. Two questions, one `EventsBody` family: a
 //          page of events across runs (`events::browse`) and the timeline of
 //          one run (`events::read_run`).
@@ -23,7 +23,7 @@
 //
 // The narrowing is pushed into SQL (`EventFilter::restrict_to_actor_user_id`),
 // never applied to a result set that already came back. And a caller asking for
-// ONE run they do not own gets `not_found`, not `PolicyDenied` — same as
+// ONE run they do not own gets `not_found`, not `PolicyDenied` - same as
 // `agent_run_detail`: a denial would confirm that somebody else's run with that
 // id exists, which is the fact being withheld.
 //
@@ -49,8 +49,8 @@ const PERM_READ: &str = "events.read";
 /// Reading every run on the node.
 const PERM_READ_ALL: &str = "events.read_all";
 
-/// Page size for a request that names none. Not a clamp — the clamp is
-/// `MAX_READ_LIMIT` in the store — just the size the browser gets when the
+/// Page size for a request that names none. Not a clamp - the clamp is
+/// `MAX_READ_LIMIT` in the store - just the size the browser gets when the
 /// field is absent, which is what a peer predating it sends.
 const DEFAULT_PAGE: usize = 100;
 
@@ -296,7 +296,7 @@ impl<'a> Names<'a> {
 /// payload rather than passed through as a string: the decode already happened
 /// (it is how an unreadable row is refused), and re-encoding the typed value
 /// guarantees the browser never receives a payload this build could not parse.
-/// The content is unchanged — including an `assistant_message` whose body the
+/// The content is unchanged - including an `assistant_message` whose body the
 /// writer omitted, which stays an omission marker here.
 fn to_wire(event: StoredEvent, names: &mut Names) -> Result<EventRowWire, ProtocolError> {
     // A page of rows must not carry every step's prompt: the body of a
@@ -440,7 +440,7 @@ fn run_timeline(
             .map_err(|e| db_error("run_owner", e))?
             .ok_or_else(not_found)?;
         // A run naming no user (camera, scheduler, unbound service key) belongs
-        // to nobody, so it belongs to no caller either — `events.read_all` only.
+        // to nobody, so it belongs to no caller either - `events.read_all` only.
         if owner.as_deref() != Some(user_id.as_str()) {
             return Err(not_found());
         }
@@ -574,7 +574,7 @@ pub async fn events_browser_dispatch(
 }
 
 /// `dispatch::find` keys the registry by SUB-variant name, so each request
-/// variant needs its own inventory entry — without one the router answers
+/// variant needs its own inventory entry - without one the router answers
 /// `NotImplemented` even though the handler above exists.
 ///
 /// `UserSession` is the tier: the permission split (`events.read` vs
@@ -628,7 +628,7 @@ mod tests {
     }
 
     /// The event log is reached through a process-global pool, so the tests
-    /// share ONE temporary database — kept alive here for the length of the
+    /// share ONE temporary database - kept alive here for the length of the
     /// process. Every test therefore scopes its assertions to a session id of
     /// its own instead of assuming an empty table.
     static EVENTS_DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
@@ -788,7 +788,7 @@ mod tests {
     /// `events.read_all` is the strictly WIDER capability, so it stands on its
     /// own: an auditor granted only it must see the whole node. Every other
     /// `read_all` test here grants both permissions, which leaves the ordering
-    /// inside `resolve_scope` unpinned — checking `events.read` first would deny
+    /// inside `resolve_scope` unpinned - checking `events.read` first would deny
     /// exactly this caller everything, which is the failure the doc comment on
     /// `resolve_scope` warns about and the reason this test grants ONE
     /// permission and not two.
@@ -819,7 +819,7 @@ mod tests {
         );
 
         // The same grant reads any run's timeline, including one it does not own
-        // — the per-run ACL is skipped for `Scope::Node`, not merely widened.
+        // - the per-run ACL is skipped for `Scope::Node`, not merely widened.
         let run = run_timeline(
             &auditor_ctx,
             &EventsRunRequest {
@@ -1015,8 +1015,8 @@ mod tests {
     /// comes from the SESSION, and nothing in the request can widen it.
     ///
     /// The restriction and the request filters meet here on purpose. Elsewhere
-    /// they never do — the filter tests run unrestricted and the ACL tests send
-    /// no filters — so a change that let a named `actor_id` (or an org, session
+    /// they never do - the filter tests run unrestricted and the ACL tests send
+    /// no filters - so a change that let a named `actor_id` (or an org, session
     /// or free-text filter) escape the narrowing would be invisible. Each filter
     /// below names a value that belongs to ANOTHER principal, and each must come
     /// back empty rather than come back with her rows.
@@ -1033,7 +1033,7 @@ mod tests {
         seed_run(&marek_run, &session, &marek.uuid, 200);
 
         // The payload names anna as the actor. `actor_user_id` is derived from
-        // marek's session and the two are ANDed, so the page is empty — the
+        // marek's session and the two are ANDed, so the page is empty - the
         // request field selects WITHIN the caller's scope and never replaces it.
         let named = EventsBrowseRequest {
             session_id: Some(session.clone()),
@@ -1094,8 +1094,8 @@ mod tests {
 
     /// Invariant 3 at the layer that could actually undo it. The writer's
     /// omission is proven in `store`; what is proven HERE is that `to_wire`
-    /// cannot put the body back. It does not forward the stored string — it
-    /// re-serialises the decoded payload — so the omission has to survive a
+    /// cannot put the body back. It does not forward the stored string - it
+    /// re-serialises the decoded payload - so the omission has to survive a
     /// decode and an encode to reach `EventRowWire.payload_json`, and this
     /// asserts on that field rather than on the decoded value behind it.
     #[tokio::test]
@@ -1119,7 +1119,7 @@ mod tests {
                 },
             )
             .with_session(&session)
-            // A Bus run keeps no content — so the writer stores the omission
+            // A Bus run keeps no content - so the writer stores the omission
             // marker.
             .with_org("org-test"),
         )
@@ -1169,7 +1169,7 @@ mod tests {
     }
 
     /// A non-owner asking for a SPECIFIC run gets `not_found`, not
-    /// `PolicyDenied` — and the message is byte-identical to the one a run that
+    /// `PolicyDenied` - and the message is byte-identical to the one a run that
     /// does not exist produces, because the difference between the two is the
     /// fact being withheld.
     #[tokio::test]
@@ -1229,7 +1229,7 @@ mod tests {
     }
 
     /// An unattended run (camera, scheduler, unbound service key) names no
-    /// user, so it belongs to no `events.read` caller — `Some(None)` must not
+    /// user, so it belongs to no `events.read` caller - `Some(None)` must not
     /// read as "matches my None".
     #[tokio::test]
     async fn an_unowned_run_is_not_readable_without_read_all() {

@@ -1,4 +1,4 @@
-# KONTRAKT BUDOWY MOCKUPÓW — Projekty (Project Studio)
+# KONTRAKT BUDOWY MOCKUPÓW - Projekty (Project Studio)
 
 Każdy ekran to samodzielny plik HTML w `mockups/projekty-20260723/`. Wszystkie muszą wyglądać jak JEDEN spójny produkt. Ten plik jest wiążący.
 
@@ -9,7 +9,7 @@ Każdy ekran to samodzielny plik HTML w `mockups/projekty-20260723/`. Wszystkie 
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · <NAZWA EKRANU> (<ID>)</title>
+<title>TentaFlow - Projekty · <NAZWA EKRANU> (<ID>)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <link rel="stylesheet" href="shared/projekty.css">
@@ -17,12 +17,12 @@ Każdy ekran to samodzielny plik HTML w `mockups/projekty-20260723/`. Wszystkie 
 </head>
 ```
 2. **Struktura** identyczna dla ekranów pełnostronicowych: `<section class="screen">` → `.screen-header` (`.num` = ID, `<h2>` nazwa, `.desc` = 1 zdanie po co ten ekran) → `.screen-frame` → `.app` (grid) → `aside.sidebar` + `main.main`.
-3. **Sidebar** — WKLEJ DOKŁADNIE blok z sekcji „SIDEBAR" niżej (ta sama nawigacja wszędzie; aktywny element = „Projekty"). Wewnątrz modułu nawigacja idzie przez `.breadcrumb` + `.tabs-bar`, NIE przez sidebar.
-4. **Ikony** — wklej blok `<svg width="0" height="0">…</svg>` z sekcji „IKONY" na początku `<body>`. Używaj `<svg class="icon"><use href="#i-…"/></svg>`. Nie wymyślaj innych id.
-5. **Okna/modale** = PRAWDZIWE OKNA: `.window-backdrop` (przyciemnione tło) nad widocznym, lekko przygaszonym ekranem bazowym, w środku `.window` (użyj `.window.wizard` dla kreatorów). Okno NIGDY nie jest fragmentem strony — zawsze overlay z `animation: cardIn`. Kreatory mają `.stepper` u góry ciała okna. Dodaj `<style>.screen-frame .app{filter:blur(1px) saturate(.85);opacity:.6}</style>` NIE — zamiast tego przyciemnij przez sam backdrop; ekran bazowy zostaw ostry, backdrop robi robotę.
+3. **Sidebar** - WKLEJ DOKŁADNIE blok z sekcji „SIDEBAR" niżej (ta sama nawigacja wszędzie; aktywny element = „Projekty"). Wewnątrz modułu nawigacja idzie przez `.breadcrumb` + `.tabs-bar`, NIE przez sidebar.
+4. **Ikony** - wklej blok `<svg width="0" height="0">…</svg>` z sekcji „IKONY" na początku `<body>`. Używaj `<svg class="icon"><use href="#i-…"/></svg>`. Nie wymyślaj innych id.
+5. **Okna/modale** = PRAWDZIWE OKNA: `.window-backdrop` (przyciemnione tło) nad widocznym, lekko przygaszonym ekranem bazowym, w środku `.window` (użyj `.window.wizard` dla kreatorów). Okno NIGDY nie jest fragmentem strony - zawsze overlay z `animation: cardIn`. Kreatory mają `.stepper` u góry ciała okna. Dodaj `<style>.screen-frame .app{filter:blur(1px) saturate(.85);opacity:.6}</style>` NIE - zamiast tego przyciemnij przez sam backdrop; ekran bazowy zostaw ostry, backdrop robi robotę.
 6. **Kompletność (OBOWIĄZKOWA)**: każda lista/tabela ma widoczne akcje Dodaj (nagłówek) oraz per-wiersz Edytuj i Usuń (menu `⋯` lub przyciski). Każdy ekran, który może być pusty, pokaż w wariancie z danymi (stan pusty jako osobny ekran tylko gdy wskazano). Każdy przycisk „Nowy/Dodaj/Generuj/Uruchom" musi mieć wskazane, jakie okno otwiera (komentarz HTML `<!-- otwiera: <ID> -->`).
-7. **Odstępy**: sekcje `.section-card` (padding 18–20px), odstęp między blokami `margin-bottom:16px`, grid gap 12–14px, przyciski w rzędach gap 8px. NIE zostawiaj przyklejonych do krawędzi elementów, NIE rób podwójnych obramowań (kontener + element). Tabela w `.section-card` — bez dodatkowego paddingu wokół (tabela ma własny border).
-8. **Animacje**: używaj istniejących (`fadeUp` treści, `cardIn` okien, `spin`, `blink`). Elementy live (przebieg/generowanie) — pulsujące kropki/spinner.
+7. **Odstępy**: sekcje `.section-card` (padding 18–20px), odstęp między blokami `margin-bottom:16px`, grid gap 12–14px, przyciski w rzędach gap 8px. NIE zostawiaj przyklejonych do krawędzi elementów, NIE rób podwójnych obramowań (kontener + element). Tabela w `.section-card` - bez dodatkowego paddingu wokół (tabela ma własny border).
+8. **Animacje**: używaj istniejących (`fadeUp` treści, `cardIn` okien, `spin`, `blink`). Elementy live (przebieg/generowanie) - pulsujące kropki/spinner.
 9. **Język**: cały UI po polsku. Dane przykładowe realistyczne (projekt „Portal Klienta B2B", „System Rezerwacji", pliki, testerzy: Anna Kowalska, Marek Nowak; agenci: „Generator scenariuszy", „Krytyk wymagań").
 10. **Role**: pokazuj kontekstowo (np. chip „Twoja rola: Manager"); akcje niedostępne dla roli = przygaszone z tooltipem.
 11. Zero zewnętrznych zależności poza Google Fonts + shared CSS. JS tylko jeśli konieczny do pokazania interakcji (przełączniki stanu), inline, minimalny.
@@ -132,4 +132,4 @@ Dla ekranu „Agenci" aktywny jest `#i-bot` „Agenci” zamiast „Projekty”.
 ```
 
 ## LISTA EKRANÓW (ID → plik → treść)
-Patrz `SPEC_MOCKUPY.md` w tym katalogu — pełny opis każdego ekranu i jego zawartości.
+Patrz `SPEC_MOCKUPY.md` w tym katalogu - pełny opis każdego ekranu i jego zawartości.

@@ -1,4 +1,4 @@
-// ===== File: mxfp4.rs — eksperci MXFP4 DeepSeeka w układzie NVFP4 =====
+// ===== File: mxfp4.rs - eksperci MXFP4 DeepSeeka w układzie NVFP4 =====
 //
 // DeepSeek publikuje ten sam model w dwóch kwantyzacjach rodziny FP4 i obie
 // muszą działać. Różnią się wyłącznie skalą, nie wartościami:
@@ -6,7 +6,7 @@
 //   NVFP4  kody e2m1, skala UE4M3 co 16 wartości, plus skalar na tensor
 //   MXFP4  kody e2m1, skala  E8M0 co 32 wartości, bez skalara
 //
-// Kody są identyczne, więc MXFP4 nie potrzebuje własnych kerneli — wystarczy
+// Kody są identyczne, więc MXFP4 nie potrzebuje własnych kerneli - wystarczy
 // PRZELICZYĆ go na układ NVFP4, którego kernele już używają. Przeliczenie jest
 // DOKŁADNE, bo skala E8M0 to czysta potęga dwójki, a UE4M3 reprezentuje potęgi
 // dwójki bezbłędnie (mantysa zero). Jedno 32-elementowe pole skali MXFP4
@@ -15,7 +15,7 @@
 // Ograniczeniem jest OKNO: UE4M3 z mantysą zero sięga od 2^-6 do 2^7, czyli
 // trzyna≤cie wykładników, podczas gdy E8M0 ma cały zakres ośmiobitowy. Dlatego
 // wykładniki tensora są przesuwane wspólnym czynnikiem, a ten ląduje w skali
-// globalnej NVFP4 (`weight_scale_2`) — kernele i tak przez nią mnożą, więc
+// globalnej NVFP4 (`weight_scale_2`) - kernele i tak przez nią mnożą, więc
 // konwencja się zgadza. Rozrzut zmierzony na wagach DeepSeek-V4-Flash-DSpark to
 // 2..9 wykładników (200 tensorów), czyli mieści się z zapasem; gdyby jakiś
 // tensor wypadł poza okno, jest to BŁĄD, a nie ciche obcięcie.
@@ -29,7 +29,7 @@ fn fmt_err(message: String) -> ForgeError {
 }
 
 /// Nazwy tensorów eksperta MXFP4. DeepSeek nazywa skalę `.scale`, podczas gdy
-/// eksport NVFP4 używa `.weight_scale` i `.weight_scale_2` — po tym właśnie
+/// eksport NVFP4 używa `.weight_scale` i `.weight_scale_2` - po tym właśnie
 /// odróżniamy oba formaty przy ładowaniu.
 pub struct DeepseekMxFp4Names {
     pub packed: String,

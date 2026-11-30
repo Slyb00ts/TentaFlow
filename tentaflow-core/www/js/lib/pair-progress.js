@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: lib/pair-progress.js
-// Opis: Okno postepu parowania — zamiast modala "wpisz ID + PIN" od razu po
+// Opis: Okno postepu parowania - zamiast modala "wpisz ID + PIN" od razu po
 //       submit pokazujemy animowana timeline z 5 krokami: przygotowanie,
 //       nawiazywanie laczonosci, handshake, synchronizacja kluczy, polaczono.
 //       Kroki przewijaja sie wizualnie w trakcie RPC; finalny sukces/error
@@ -44,8 +44,8 @@ const SVG_BANNER_ERR = '<svg viewBox="0 0 24 24" stroke-linecap="round" stroke-l
  * Otwiera okno postepu parowania i wykonuje `submit()` w tle, animujac kroki.
  *
  * @param {Object}   opts
- * @param {Object}   opts.target           — { hostname, nodeId } peera
- * @param {Function} opts.submit           — async () => Promise<any> ktora robi
+ * @param {Object}   opts.target           - { hostname, nodeId } peera
+ * @param {Function} opts.submit           - async () => Promise<any> ktora robi
  *                                            faktyczny pairing RPC. Powinna
  *                                            zwrocic descryptor wyniku albo
  *                                            throw z errorem.
@@ -60,7 +60,7 @@ export function runPairProgress({ target, submit }) {
     win.setAttribute('initial-x', 'center');
     win.setAttribute('initial-y', 'center');
 
-    // Head icon — pod runtime zmieniamy na success/error/cancel.
+    // Head icon - pod runtime zmieniamy na success/error/cancel.
     const headIcoEl = document.createElement('div');
     headIcoEl.slot = 'head-icon';
     headIcoEl.className = 'pair-progress__head-ico';
@@ -120,16 +120,16 @@ export function runPairProgress({ target, submit }) {
     });
 
     // Etapy mapuja sie na FAZY backendu:
-    //   prepare    — synchronicznie przed RPC (PIN + podpis)
-    //   reach      — iroh.connect(ALPN_PAIRING), moze trwac do ~25s timeoutu
-    //   handshake  — bi-stream + PairingRequest/Response
-    //   keys       — TrustedKeysSync + NodeInfo (po confirm)
-    //   connected  — mesh session zestawiona
+    //   prepare    - synchronicznie przed RPC (PIN + podpis)
+    //   reach      - iroh.connect(ALPN_PAIRING), moze trwac do ~25s timeoutu
+    //   handshake  - bi-stream + PairingRequest/Response
+    //   keys       - TrustedKeysSync + NodeInfo (po confirm)
+    //   connected  - mesh session zestawiona
     //
     // Backend zwraca JEDEN wynik submit() na koniec. Zeby nie wyprzedzac
     // zdarzen: prepare oznaczamy done szybko (nie ma asynchronicznosci),
     // potem ZATRZYMUJEMY sie na 'handshake' jako active (bo to tam scenariusz
-    // failu laduje — connect: timed out / read response: connection lost).
+    // failu laduje - connect: timed out / read response: connection lost).
     // Sukces advance'uje dalej do done w callbacku. Failure attachuje error
     // do HANDSHAKE, nie losowo.
     let activeIdx = 0; // ktory krok jest 'active'
@@ -155,7 +155,7 @@ export function runPairProgress({ target, submit }) {
     setStep(STEP_IDS[0], 'active');
     activeIdx = 0;
     // Po 300ms: prepare done, reach active. Po 800ms: reach done, handshake
-    // active — i tutaj czekamy na RPC result. Ze strony UX to odzwierciedla
+    // active - i tutaj czekamy na RPC result. Ze strony UX to odzwierciedla
     // realne fazy: prepare = instant, reach = opening iroh connection (moze
     // trwac ale zwykle <1s przez relay), handshake = czekanie na peer.
     tickerTimer = setTimeout(() => {
@@ -181,7 +181,7 @@ export function runPairProgress({ target, submit }) {
         clearTimeout(tickerTimer);
         // Head icon + banner: success / pending (gdy response Pending od strony
         // receivera zwrocony przez backend, co czasem sie dzieje gdy invite
-        // PIN wygasl — traktujemy jak "wyslano, czeka").
+        // PIN wygasl - traktujemy jak "wyslano, czeka").
         const pending = res && res.outcome === 'pending';
         headIcoEl.className = `pair-progress__head-ico ${pending ? 'pair-progress__head-ico--info' : 'pair-progress__head-ico--success'}`;
         headIcoEl.innerHTML = pending ? SVG_HEAD_ICO : SVG_HEAD_OK;
@@ -237,7 +237,7 @@ export function runPairProgress({ target, submit }) {
 }
 
 // Tlumaczy surowy komunikat backendu na czytelna etykiete w dialogu. Nie
-// ukrywamy oryginalu — dodajemy tylko sugestie co zrobic.
+// ukrywamy oryginalu - dodajemy tylko sugestie co zrobic.
 function friendlyErrorMessage(raw) {
   const s = String(raw || '').toLowerCase();
   if (s.includes('connect: timed out') || s.includes('timed out')) {

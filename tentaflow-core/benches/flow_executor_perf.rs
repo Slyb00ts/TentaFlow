@@ -1,19 +1,19 @@
 // =============================================================================
-// File: benches/flow_executor_perf.rs — narzut orkiestracji flow engine.
+// File: benches/flow_executor_perf.rs - narzut orkiestracji flow engine.
 // =============================================================================
 //
 // Mierzy WYŁĄCZNIE koszt naszej części flow: dependency scheduler, build_inputs,
 // spawn per node (JoinSet), Arc wrapping, trace, usage attribution. Adapter
 // `noop` zwraca natychmiast (zero pracy LLM/STT/TTS), więc czas to czysty narzut
-// silnika per node. Cel: "blazing fast" — narzut na node ma być rzędu
+// silnika per node. Cel: "blazing fast" - narzut na node ma być rzędu
 // pojedynczych mikrosekund i ma SKALOWAĆ się liniowo z liczbą nodów (fan-out
 // dodaje współbieżność, nie kwadrat).
 //
 // Trzy profile:
-//   flow_executor/linear  — łańcuch N nodów (scheduler: 1 gotowy naraz).
-//   flow_executor/fanout  — trigger → N gałęzi → combine (równoległy spawn +
+//   flow_executor/linear  - łańcuch N nodów (scheduler: 1 gotowy naraz).
+//   flow_executor/fanout  - trigger → N gałęzi → combine (równoległy spawn +
 //                           bariera). Sprawdza że szeroki fan-out nie degraduje.
-//   flow_compile          — koszt CompiledFlow::from_json (toposort + walidacja +
+//   flow_compile          - koszt CompiledFlow::from_json (toposort + walidacja +
 //                           adjacency); cache-miss path, normalnie zcache'owany.
 //
 // Run: `cargo bench --features test-support --bench flow_executor_perf -- --quick`
@@ -39,7 +39,7 @@ use tentaflow_core::flow_engine::node_adapters::{
 };
 use tentaflow_core::flow_engine::types::{FlowDataType, FlowNode};
 
-/// Adapter bez pracy — zwraca Text(node.id) natychmiast. Izoluje narzut silnika
+/// Adapter bez pracy - zwraca Text(node.id) natychmiast. Izoluje narzut silnika
 /// od kosztu adaptera.
 struct NoopAdapter;
 #[async_trait]
@@ -131,7 +131,7 @@ fn fanout_json(n: usize) -> String {
 const SIZES: [usize; 3] = [10, 50, 200];
 
 fn bench(c: &mut Criterion) {
-    // No-op path nie używa timerów ani IO — wystarczy scheduler tasków (`rt`).
+    // No-op path nie używa timerów ani IO - wystarczy scheduler tasków (`rt`).
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .expect("rt");
@@ -199,7 +199,7 @@ fn bench(c: &mut Criterion) {
 criterion_group!(benches, bench);
 criterion_main!(benches);
 
-// Asm hot-path (synchroniczny rdzeń schedulera — to tam ma być ciasno):
+// Asm hot-path (synchroniczny rdzeń schedulera - to tam ma być ciasno):
 //   cargo install cargo-show-asm
 //   cargo asm --features test-support --bench flow_executor_perf \
 //     "tentaflow_core::flow_engine::executor::build_dependency_graph"

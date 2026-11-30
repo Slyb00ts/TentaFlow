@@ -1,4 +1,4 @@
-// ===== File: code_studio/sandbox.rs — materialising a mount × network profile into a workplace =====
+// ===== File: code_studio/sandbox.rs - materialising a mount × network profile into a workplace =====
 //
 // A sandbox is the pair (mount access, network access) the PEP handed out,
 // turned into something a process can actually be started in. The pair is the
@@ -16,7 +16,7 @@
 // command of the same session gets the same one, and it is destroyed when the
 // session closes, when the process reconciles after a restart, or when it has
 // had no holder for `SHARED_IDLE_TTL`. The key is what keeps this a lifetime
-// change and not an isolation change — a layer can never be reached from
+// change and not an isolation change - a layer can never be reached from
 // another session or another workspace, because neither can name the key.
 // `ephemeral: true` is unchanged and still means "destroy this with the run".
 //
@@ -25,7 +25,7 @@
 // worktree, so a snapshot taken at the session's first command turns every
 // later test run into a test of the code as it was before the edit, and reports
 // it green. Each acquisition therefore brings the layer back in line with the
-// worktree — changed files re-copied, removed files removed — while everything
+// worktree - changed files re-copied, removed files removed - while everything
 // the sandbox itself produced is left where it is. `Mirror` is what separates
 // the two, and `refresh_layer` is where it happens.
 //
@@ -34,7 +34,7 @@
 // **`repo/` is never part of a sandbox.** Git metadata stays with the broker
 // (§7.3): a worktree handed to an agent is a plain file tree, so `rm -rf .git`,
 // a swapped hook or an edited config have no target. The copy path below skips
-// the `.git` pointer for the same reason — a copied pointer would aim the copy
+// the `.git` pointer for the same reason - a copied pointer would aim the copy
 // at the reference repository.
 //
 // **`cow` fails closed.** When a cheap copy cannot be made, or it would exceed
@@ -43,7 +43,7 @@
 // degrade to `rw`: that would hand a caller that only ever had copy-on-write
 // access a writable working tree, which is a permission being violated rather
 // than a warning being emitted. This module therefore has exactly one answer to
-// an impossible copy — `CowUnavailable` — and no API that turns it into
+// an impossible copy - `CowUnavailable` - and no API that turns it into
 // anything else. Escalating to the real worktree would need a capability of its
 // own, and this build has none: `pep::Capability` carries no `profile_degrade_rw`
 // variant, so nothing anywhere can grant one. The refusal is the end of the
@@ -51,12 +51,12 @@
 //
 // Execution modes materialise the same profile with different OS boundaries:
 //
-// * `container` — the runtime enforces the profile. `ro` is a read-only bind,
+// * `container` - the runtime enforces the profile. `ro` is a read-only bind,
 //   `network = none` means no route exists, and the sandbox row carries the
 //   container name in `runtime_ref`.
-// * `process_sandbox` — the platform confines paths and networking; macOS
+// * `process_sandbox` - the platform confines paths and networking; macOS
 //   records its supervisor root in `runtime_ref` for verified restart cleanup.
-// * `trusted_native` — the OS enforces NOTHING. The process runs as the
+// * `trusted_native` - the OS enforces NOTHING. The process runs as the
 //   TentaFlow service user, with the service user's rights on the worktree and
 //   the host's network. `cow` is the one real boundary here, and only because
 //   the process is pointed at a different directory; `ro` is a promise the
@@ -167,7 +167,7 @@ impl SandboxError {
 /// the regenerable directories out of the way what the budget now measures is a
 /// SOURCE tree, where 8 GiB and 200 000 files are far above any real checkout.
 /// It stopped being a limit every large repository trips over and went back to
-/// being what it was meant to be — the detector of a pathological tree (a
+/// being what it was meant to be - the detector of a pathological tree (a
 /// vendored binary dump, a dataset committed by accident) that would stall the
 /// session for minutes if it were copied.
 #[derive(Debug, Clone, Copy)]
@@ -268,7 +268,7 @@ fn shared_registry() -> &'static Mutex<HashMap<SharedKey, SlotRef>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// A poisoned registry must not take the sandboxes of every session with it —
+/// A poisoned registry must not take the sandboxes of every session with it -
 /// the data behind the lock is a map of handles, and a panic in one acquisition
 /// leaves it perfectly readable.
 fn lock_registry() -> MutexGuard<'static, HashMap<SharedKey, SlotRef>> {
@@ -316,7 +316,7 @@ fn take_session_sandboxes(root: &Path, session_id: &str) -> Result<Vec<Arc<Share
 
 /// Destroys the shared sandboxes of one session and closes their rows.
 ///
-/// Called when a session ends — that, and not the end of a command, is what a
+/// Called when a session ends - that, and not the end of a command, is what a
 /// session-scoped layer waits for. Returns how many were destroyed.
 pub fn release_session_sandboxes(root: &Path, pool: &DbPool, session_id: &str) -> Result<usize> {
     {
@@ -381,7 +381,7 @@ pub struct ContainerConfig {
 }
 
 /// Where a process of this lease has to be started. The executor never derives
-/// this itself — a sandbox that decided "container" must not be bypassed by a
+/// this itself - a sandbox that decided "container" must not be bypassed by a
 /// caller that decides to run locally.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExecTarget {
@@ -545,7 +545,7 @@ const CONTAINER_TOOLCHAIN_OVERLAY: &str = "/toolchain/ov";
 /// what was done. `mounted` is set when the layer is a host overlayfs, which
 /// has to be unmounted before its directory tree can be removed; a reflink or
 /// full copy has nothing to unmount. `work_dir` is where the process actually
-/// works — the merged directory of an overlay, the copy otherwise — and it is
+/// works - the merged directory of an overlay, the copy otherwise - and it is
 /// what a refresh writes into.
 #[derive(Debug, Clone)]
 struct CowLayer {
@@ -566,7 +566,7 @@ enum Holding {
         runtime: Option<ContainerRuntime>,
     },
     /// One holder of the session's shared sandbox. Releasing it drops the
-    /// holder count and nothing else — the workplace outlives the command so
+    /// holder count and nothing else - the workplace outlives the command so
     /// the next one finds the build tree where this one left it.
     Shared {
         key: SharedKey,
@@ -589,7 +589,7 @@ pub struct Lease {
     ///
     /// In `trusted_native` with `mount = ro` the process keeps the OS rights of
     /// the service user: a write to the worktree SUCCEEDS. Nothing in this
-    /// module can stop it, so the flag is not a guarantee — it is an
+    /// module can stop it, so the flag is not a guarantee - it is an
     /// instruction to whoever assembles the tool list, and it is worth exactly
     /// as much as that caller's compliance with it.
     pub tools_read_only: bool,
@@ -598,7 +598,7 @@ pub struct Lease {
     pub tmp_dir: PathBuf,
     pub home_dir: PathBuf,
     /// Directory names the copy did NOT reproduce, in the order of
-    /// `SKIPPED_BUILD_DIRS`. Empty when nothing was skipped — an overlay mount
+    /// `SKIPPED_BUILD_DIRS`. Empty when nothing was skipped - an overlay mount
     /// copies nothing and therefore hides nothing.
     ///
     /// A command that cannot see `target/` and is not told so reports a cold
@@ -637,7 +637,7 @@ impl Drop for Lease {
                 session_id = %self.session_id,
                 "sandbox lease dropped without release: upper layer and container are leaked"
             ),
-            // Not a leaked layer — a leaked HOLDER. The session's sandbox never
+            // Not a leaked layer - a leaked HOLDER. The session's sandbox never
             // reaches zero holders, so the idle sweep never reclaims it and it
             // survives until the session closes.
             Some(Holding::Shared { .. }) => warn!(
@@ -652,7 +652,7 @@ impl Drop for Lease {
 
 /// Sandboxes of ONE workspace. Holds the workspace root explicitly so the same
 /// code serves production (root derived from the id) and tests (root in a
-/// temporary directory) — the derivation is the only difference.
+/// temporary directory) - the derivation is the only difference.
 pub struct SandboxManager {
     root: PathBuf,
     exec_mode: ExecMode,
@@ -771,7 +771,7 @@ impl SandboxManager {
 
     /// Per-session toolchain overlay. It outlives an ephemeral sandbox on
     /// purpose: a build cache that is thrown away with every run is not a cache.
-    /// A SHARED writable cache across sessions deliberately does not exist —
+    /// A SHARED writable cache across sessions deliberately does not exist -
     /// one session could poison every other session's toolchain.
     fn toolchain_overlay(&self, session_id: &str) -> Result<PathBuf> {
         paths::validate_session_id(session_id)?;
@@ -904,7 +904,7 @@ impl SandboxManager {
     /// Builds one workplace and the row that records it.
     ///
     /// The database row is inserted BEFORE the workplace is built, so the unique
-    /// index on shared sandboxes — not a check-then-act race in this function —
+    /// index on shared sandboxes - not a check-then-act race in this function -
     /// is what arbitrates a shared profile a row of a previous process still
     /// occupies. A failure to build removes the row again, because a sandbox
     /// that never existed must not keep a profile occupied.
@@ -934,7 +934,7 @@ impl SandboxManager {
         let built = match self.materialise(session_id, &sandbox_id, &workplace, profile, worktree) {
             Ok(built) => built,
             Err(e) => {
-                // Nothing was handed out, so nothing of it may stay on disk —
+                // Nothing was handed out, so nothing of it may stay on disk -
                 // including the half-built directories `materialise` created
                 // before it gave up.
                 remove_workplace(&workplace);
@@ -946,7 +946,7 @@ impl SandboxManager {
         // A sandbox that cannot be marked ready is a sandbox nobody holds, so
         // it has to come down with the row. Returning here without the teardown
         // would leave the container running, the full copy on disk and the row
-        // stuck at 'starting' — and the partial unique index counts 'starting',
+        // stuck at 'starting' - and the partial unique index counts 'starting',
         // so the shared profile would stay occupied for the rest of the session.
         if let Err(e) = self.mark_ready(pool, &sandbox_id, built.runtime_ref.as_deref()) {
             match tear_down(
@@ -958,7 +958,7 @@ impl SandboxManager {
                 Ok(()) => self.delete_row(pool, &sandbox_id),
                 // The workplace is still on this node; the row is the only
                 // record of it, so it stays behind as 'failed' instead of
-                // being deleted. It keeps the profile occupied on purpose —
+                // being deleted. It keeps the profile occupied on purpose -
                 // handing the same profile out again would put a second
                 // sandbox on top of one that was never removed.
                 Err(teardown) => {
@@ -993,7 +993,7 @@ impl SandboxManager {
     /// Releases a lease.
     ///
     /// An `ephemeral` one is destroyed here: it loses everything the run wrote,
-    /// which is the entire point — a second test run must not inherit the first
+    /// which is the entire point - a second test run must not inherit the first
     /// one's `target/`. A SHARED one only loses a holder; its workplace belongs
     /// to the session and is destroyed by `release_session_sandboxes`, by the
     /// restart reconciliation, or by the idle sweep.
@@ -1049,7 +1049,7 @@ impl SandboxManager {
     ///
     /// The registry lock is held throughout and every slot is taken with
     /// `try_lock`, so a slot in the middle of a build (its own lock held, its
-    /// sandbox not yet set) is skipped rather than waited for — and the lock
+    /// sandbox not yet set) is skipped rather than waited for - and the lock
     /// order stays registry-then-slot everywhere, which is what keeps this free
     /// of a deadlock against `acquire`.
     ///
@@ -1100,7 +1100,7 @@ impl SandboxManager {
     /// profile occupied for a session that is being resumed.
     pub fn reconcile_after_restart(&self, pool: &DbPool, session_id: &str) -> Result<usize> {
         // A shared sandbox this process still holds for the session being
-        // reconciled is torn down first — the directory sweep at the end of this
+        // reconciled is torn down first - the directory sweep at the end of this
         // function would otherwise delete the tree out from under a live
         // overlay mount. The rows are left to the bulk UPDATE below, which is
         // the one place restart reconciliation records the outcome.
@@ -1329,7 +1329,7 @@ impl SandboxManager {
     }
 
     /// `trusted_native`: the same conceptual model, enforced by nothing at the
-    /// OS level — except for `cow`, where the copy is a real boundary because
+    /// OS level - except for `cow`, where the copy is a real boundary because
     /// the process is pointed at a different directory.
     ///
     /// `profile.network` is deliberately not consulted: this mode has no way to
@@ -1521,8 +1521,8 @@ impl SandboxManager {
     ///
     /// Where overlayfs is not available (no privilege, a filesystem that
     /// refuses to be a lower dir, a path with a comma in it) the fallback is a
-    /// reflink copy, which keeps the SAME guarantee — the worktree is not
-    /// written — rather than degrading to it. When the copy is impossible too,
+    /// reflink copy, which keeps the SAME guarantee - the worktree is not
+    /// written - rather than degrading to it. When the copy is impossible too,
     /// the half-built layer is removed and the acquisition is refused.
     fn build_cow_layer(
         &self,
@@ -1601,7 +1601,7 @@ impl SandboxManager {
     /// the next command. Persistence without invalidation, however, is worse
     /// than no persistence: every `fs_write` after the first command lands in
     /// the worktree and nowhere else, so the agent reads one tree with its file
-    /// tools and compiles another one — and a green test run means nothing,
+    /// tools and compiles another one - and a green test run means nothing,
     /// because it ran on the code from before the edit.
     ///
     /// So the two kinds of content in a layer are separated instead of being
@@ -1617,7 +1617,7 @@ impl SandboxManager {
     /// match the worktree is the failure this whole mechanism exists to stop.
     ///
     /// It runs per ACQUISITION, so two commands of one session that hold the
-    /// shared layer at the same time can see it move under them — that is what
+    /// shared layer at the same time can see it move under them - that is what
     /// sharing one workplace means, and a run that must not have its tree
     /// change asks for an `ephemeral` sandbox, which is built for it alone.
     fn refresh_layer(
@@ -1632,7 +1632,7 @@ impl SandboxManager {
         };
         let mut mirror = sandbox.mirror.lock().unwrap_or_else(|e| e.into_inner());
         // Taken rather than borrowed: a refusal leaves the mirror empty, and an
-        // empty mirror is the safe state — the next pass re-takes the whole
+        // empty mirror is the safe state - the next pass re-takes the whole
         // worktree instead of trusting a record of a pass that did not finish.
         let previous = std::mem::take(&mut *mirror);
         let pass = LayerPass::Refresh
@@ -1686,7 +1686,7 @@ fn container_bind_mode(mount: MountAccess) -> &'static str {
 }
 
 /// Undoes what `materialise` built. Both ends of a sandbox's life go through
-/// it — the failure path of `acquire` and `release` — so a workplace is never
+/// it - the failure path of `acquire` and `release` - so a workplace is never
 /// removed one way in one place and a different way in another.
 fn tear_down(
     runtime: Option<ContainerRuntime>,
@@ -1899,7 +1899,7 @@ fn remove_container(runtime: ContainerRuntime, name: &str) -> Result<()> {
 /// produced by a tool from the sources next to it (so a build in the layer
 /// recreates whatever it needs), and its name is not also a normal source
 /// directory name in ordinary projects. The first property is why skipping them
-/// costs nothing but a cold first build — which a per-command layer imposed on
+/// costs nothing but a cold first build - which a per-command layer imposed on
 /// every build anyway. The second is why the list is shorter than it could be:
 /// `bin`, `obj`, `build`, `dist` and `out` are all conventionally generated AND
 /// all routinely hold committed content, and a copy that silently drops a
@@ -1973,7 +1973,7 @@ impl Stamp {
 /// holds: everything in here came from the worktree and follows it, everything
 /// else was produced inside the sandbox (`target/`, a compiled binary, a
 /// downloaded wheel) and belongs to the layer. Stat alone cannot draw that line
-/// — a copy does not preserve the source timestamp — so the record is kept.
+/// - a copy does not preserve the source timestamp - so the record is kept.
 #[derive(Debug, Default)]
 struct Mirror {
     files: HashMap<PathBuf, Stamp>,
@@ -2013,7 +2013,7 @@ impl LayerPass {
     /// from inside a sandbox that is supposed to have no git metadata at all
     /// (§7.3).
     ///
-    /// A symbolic link that leaves the tree is a REFUSAL, not a copy — see
+    /// A symbolic link that leaves the tree is a REFUSAL, not a copy - see
     /// `copy_symlink`.
     fn run(
         self,
@@ -2166,7 +2166,7 @@ impl Walker<'_> {
     /// Removes what the worktree no longer has.
     ///
     /// Only paths the mirror claims are removed, so a build output the sandbox
-    /// created is never a candidate — the difference between "this file left
+    /// created is never a candidate - the difference between "this file left
     /// the worktree" and "the sandbox made this" is the whole reason the mirror
     /// exists. Directories are left behind: an empty one costs nothing and
     /// removing it could take out a directory the sandbox is using.
@@ -2205,14 +2205,14 @@ fn remove_layer_path(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Reproduces one symbolic link inside the copy — but only when following it
+/// Reproduces one symbolic link inside the copy - but only when following it
 /// inside the copy keeps the process inside the copy.
 ///
 /// Reproducing a link verbatim is how a copy-on-write sandbox loses its entire
 /// point: `x -> ../../worktrees/s-1` (or any absolute path) copied as a link
 /// means a build writing through `<layer>/x/...` writes into the REAL worktree,
 /// with no refusal and nobody's consent. Materialising the outside content
-/// instead would be just as wrong in the other direction — it would import
+/// instead would be just as wrong in the other direction - it would import
 /// files the profile never granted, and silently turn a link into a divergent
 /// copy.
 ///
@@ -2239,7 +2239,7 @@ fn copy_symlink(root: &Path, from: &Path, to: &Path) -> Result<(), String> {
 ///
 /// Resolved LEXICALLY, and that is the correct resolution here: the copy
 /// reproduces the link text, so what decides where a write lands is where that
-/// text points once it is followed inside the copy — not what the original link
+/// text points once it is followed inside the copy - not what the original link
 /// happens to resolve to today.
 fn link_stays_inside(root: &Path, link: &Path, target: &Path) -> bool {
     if target.is_absolute() {
@@ -2296,7 +2296,7 @@ fn create_symlink(target: &Path, from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// One file, reflinked when the filesystem supports it. A failed clone is not
-/// an error — it is the normal answer on ext4, NTFS or across filesystems — so
+/// an error - it is the normal answer on ext4, NTFS or across filesystems - so
 /// it falls through to a byte copy.
 fn copy_file(from: &Path, to: &Path) -> Result<(), String> {
     if reflink(from, to) {
@@ -2350,7 +2350,7 @@ fn reflink(from: &Path, to: &Path) -> bool {
 
 /// Windows block cloning needs `FSCTL_DUPLICATE_EXTENTS_TO_FILE` on ReFS; until
 /// that is wired the copy is a full one, which is slower but has the identical
-/// guarantee — and the budget above is what keeps a slow copy from hanging a
+/// guarantee - and the budget above is what keeps a slow copy from hanging a
 /// session.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn reflink(_from: &Path, _to: &Path) -> bool {
@@ -2387,7 +2387,7 @@ mod tests {
     }
 
     /// A worktree that looks like a real one: sources, an executable script, a
-    /// `.git` pointer file and — because a checkout routinely has them — a
+    /// `.git` pointer file and - because a checkout routinely has them - a
     /// symbolic link INSIDE the tree.
     fn seed_worktree(manager: &SandboxManager) -> PathBuf {
         let worktree = manager.worktree_dir("s-1").unwrap();
@@ -2565,7 +2565,7 @@ mod tests {
 
     /// The escape A13 describes, from the outside: a link in the worktree that
     /// points back OUT of it. Copied verbatim, `<layer>/escape/<file>` is the
-    /// real worktree and the whole copy-on-write guarantee is gone — with no
+    /// real worktree and the whole copy-on-write guarantee is gone - with no
     /// refusal recorded anywhere. The acquisition must fail instead, and the
     /// half-built copy must not survive it.
     #[cfg(unix)]
@@ -2722,7 +2722,7 @@ mod tests {
 
     /// §24, the part the budget tests never reach: a copy can also be
     /// impossible because the source cannot be READ or the destination cannot
-    /// be created. Every one of those ends the same way — a refusal — and never
+    /// be created. Every one of those ends the same way - a refusal - and never
     /// with a lease pointing at the worktree.
     #[cfg(unix)]
     #[test]
@@ -2775,7 +2775,7 @@ mod tests {
 
     /// A sandbox whose row cannot be marked ready is a sandbox nobody holds.
     /// Before this was fixed the copy stayed on disk and the row stayed at
-    /// 'starting' — which the partial unique index counts, so the shared
+    /// 'starting' - which the partial unique index counts, so the shared
     /// profile was occupied until the session ended.
     #[test]
     fn a_start_that_cannot_be_recorded_takes_the_workplace_and_the_row_down_with_it() {
@@ -2784,7 +2784,7 @@ mod tests {
         let profile = SandboxProfile::new(MountAccess::CopyOnWrite, NetworkAccess::None, false);
 
         // A trigger that refuses exactly the 'ready' transition: the row is
-        // inserted, the copy is built, and only the last step fails — which is
+        // inserted, the copy is built, and only the last step fails - which is
         // the interleaving the defect was about.
         {
             let conn = pool.write().unwrap();
@@ -2802,7 +2802,7 @@ mod tests {
         assert!(matches!(error, SandboxError::Other(_)), "{error:?}");
 
         // The copy that was built for it is gone from the session's sandbox
-        // area — nothing is left running against the worktree, and nothing
+        // area - nothing is left running against the worktree, and nothing
         // occupies disk for a lease that was never returned.
         let sandbox_area = dir.path().join("tmp/s-1/sandbox");
         let leftovers: Vec<PathBuf> = std::fs::read_dir(&sandbox_area)
@@ -2982,7 +2982,7 @@ mod tests {
     /// sandbox, which was a snapshot: the suite passes on the code from before
     /// the refactor, `fs_list` shows a file `exec` cannot open, and the run
     /// reports green. So the second command must see the edit, the new file and
-    /// the deletion — while everything the first command BUILT is still there,
+    /// the deletion - while everything the first command BUILT is still there,
     /// because a layer that refreshes by being thrown away is no layer at all.
     #[test]
     fn a_shared_layer_follows_the_worktree_and_still_keeps_what_the_sandbox_built() {
@@ -3057,7 +3057,7 @@ mod tests {
     }
 
     /// The boundary the sharing must not cross. Two sessions of one workspace
-    /// are two workplaces, and so are two workspaces — the registry key covers
+    /// are two workplaces, and so are two workspaces - the registry key covers
     /// both, which is why it carries the root AND the session id.
     #[test]
     fn a_layer_of_one_session_is_never_visible_in_another() {
@@ -3108,7 +3108,7 @@ mod tests {
     }
 
     /// Two workspaces cannot meet in one layer even when their session ids are
-    /// identical — the registry key is rooted at the workspace directory.
+    /// identical - the registry key is rooted at the workspace directory.
     #[test]
     fn two_workspaces_with_the_same_session_id_get_different_layers() {
         let (_first_dir, first, first_pool) = workspace(ExecMode::TrustedNative);
@@ -3252,9 +3252,9 @@ mod tests {
     /// The overlay path of `build_cow_layer`, driven directly.
     ///
     /// Whether the mount succeeds depends on the privileges of whoever runs the
-    /// tests, so the test asserts the INVARIANT both outcomes must keep — the
+    /// tests, so the test asserts the INVARIANT both outcomes must keep - the
     /// process works somewhere that is not the worktree, and releasing the
-    /// layer leaves the worktree exactly as it was — instead of asserting a
+    /// layer leaves the worktree exactly as it was - instead of asserting a
     /// mechanism the machine may not have.
     #[test]
     fn asking_for_an_overlay_either_mounts_one_or_falls_back_to_a_copy_with_the_same_guarantee() {
@@ -3290,8 +3290,8 @@ mod tests {
         );
     }
 
-    /// The two container decisions that are pure policy — which network the
-    /// container joins and how the worktree is bound — checked in a build that
+    /// The two container decisions that are pure policy - which network the
+    /// container joins and how the worktree is bound - checked in a build that
     /// has no container runtime at all. Behind `#[cfg(feature = "docker")]`
     /// they would be untested in every default test run.
     #[test]
@@ -3410,7 +3410,7 @@ mod tests {
 
     /// The copy leaves out what a build regenerates, and says which names it
     /// left out. Without that, a checkout carrying its own `target/` blows the
-    /// budget and the sandbox is refused — which is the whole reason no build
+    /// budget and the sandbox is refused - which is the whole reason no build
     /// command worked on a large repository.
     #[test]
     fn the_copy_skips_regenerable_build_directories_and_reports_which() {
@@ -3475,7 +3475,7 @@ mod tests {
     }
 
     /// The same tree, with the exclusions taken away, is exactly what used to
-    /// be refused — so the test above is measuring the exclusions and not a
+    /// be refused - so the test above is measuring the exclusions and not a
     /// budget that was generous all along.
     #[test]
     fn the_same_tree_without_the_exclusions_would_not_have_fitted() {

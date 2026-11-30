@@ -1,4 +1,4 @@
-// ===== File: lib/actions/windows.js — assign, hand over, edit, move and confirm windows =====
+// ===== File: lib/actions/windows.js - assign, hand over, edit, move and confirm windows =====
 //
 // The five windows behind the "⋯" menu of every changeable item. They differ in
 // what they ask for; the modal, validation, busy state and error handling are
@@ -6,9 +6,9 @@
 // the caller; nothing here knows what an item is.
 //
 // Assign vs reassign vs hand over (PROJECT_STUDIO_WORKFLOW_PLAN.md §4.5):
-//   assign / reassign — fills or changes the person; the previous one is just
+//   assign / reassign - fills or changes the person; the previous one is just
 //     informed. No explanation is owed.
-//   hand over — the person changes AND a comment for the receiver is REQUIRED,
+//   hand over - the person changes AND a comment for the receiver is REQUIRED,
 //     because the receiver starts from what the previous person left. The
 //     window offers what happens to the giver (stay as watcher, move the running
 //     time tracking) and whether to notify.
@@ -82,7 +82,7 @@ function submitOnActivate(getWin) {
 /**
  * Assign or reassign a person (or agent) to a role of `subject`.
  * `people` / `agents` = tf-person-picker items; agents are offered only when
- * `allowAgents`. `extraFields` (same shape as the edit window) ask for more —
+ * `allowAgents`. `extraFields` (same shape as the edit window) ask for more -
  * an allocation's share and period. `notify` (true/false) adds a "notify"
  * checkbox with that default; leave it out when the caller decides.
  * `onSubmit({ personId, person, fields, notify? })`.
@@ -123,7 +123,7 @@ export function openAssignWindow({
  * Hand `subject` over to another person or agent. The comment is REQUIRED; an
  * empty one keeps the window open with an inline message. `options` chooses
  * which extra switches appear and their defaults: `{ stayWatcher, moveTimeTracking,
- * notify }` — a key left out hides its checkbox.
+ * notify }` - a key left out hides its checkbox.
  * `onSubmit({ personId, person, comment, options })`.
  */
 export function openHandoverWindow({
@@ -174,7 +174,7 @@ export function openHandoverWindow({
  * Edit the fields of `subject`. `fields` = [{ key, label, kind: text|area|select|
  * date|person|number, value, options, required, hint, placeholder, min, max,
  * step, maxLength }]; `people` feeds the `person` kind ([{ id, name }]).
- * `onSubmit(values, { changed })` — `values` maps every key to its value
+ * `onSubmit(values, { changed })` - `values` maps every key to its value
  * (empty = null for select, date, person and number), `changed` lists the keys
  * that differ from what the window opened with.
  */
@@ -273,7 +273,7 @@ export function openMoveWindow({
 
 /**
  * Confirm archiving or deleting `subject`. `consequence` says what will happen
- * (shown as the window's note — required, nobody confirms in the dark).
+ * (shown as the window's note - required, nobody confirms in the dark).
  * `requireReason` adds a required reason field; `confirmPhrase` keeps the
  * button locked until that exact text is typed (for irreversible deletes).
  * `onSubmit({ reason })`.

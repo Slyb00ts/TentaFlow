@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: test_diarization.rs
-// Opis: Test diarization — Silero VAD + WeSpeaker + online clustering.
+// Opis: Test diarization - Silero VAD + WeSpeaker + online clustering.
 //       Segmentuje audio, ekstrahuje embeddingi, przypisuje etykiety SPEAKER_XX
 //       na podstawie cosine similarity do istniejacych centroidow.
 // =============================================================================
@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
     let total_s = samples.len() as f32 / 16000.0;
     println!("Audio: {} probek, {:.2}s\n", samples.len(), total_s);
 
-    // 1. Silero VAD — hop 512 samples, zbieraj segmenty mowy z histereza
+    // 1. Silero VAD - hop 512 samples, zbieraj segmenty mowy z histereza
     let chunk = 512;
     let mut vad_probs: Vec<f32> = Vec::new();
     for start in (0..samples.len()).step_by(chunk) {
@@ -55,7 +55,7 @@ fn main() -> anyhow::Result<()> {
     let mut speakers: Vec<Speaker> = Vec::new();
     for (idx, seg) in segments.iter().enumerate() {
         if seg.end - seg.start < MIN_SEGMENT_SAMPLES {
-            println!("  [segment {} pominiety — za krotki {:.2}s]",
+            println!("  [segment {} pominiety - za krotki {:.2}s]",
                 idx,
                 (seg.end - seg.start) as f32 / 16000.0);
             continue;
@@ -124,7 +124,7 @@ fn main() -> anyhow::Result<()> {
     for (t, id_opt, sim, rms) in &sliding_labels {
         match id_opt {
             Some(id) => println!("  {:5.2}s: SPEAKER_{:02} (sim={:.3}, rms={:.3})", t, id, sim, rms),
-            None => println!("  {:5.2}s: [skip — silence/low-energy, rms={:.3}]", t, rms),
+            None => println!("  {:5.2}s: [skip - silence/low-energy, rms={:.3}]", t, rms),
         }
     }
 

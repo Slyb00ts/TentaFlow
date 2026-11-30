@@ -1,4 +1,4 @@
-// ============ File: services/deploy/embedded.rs — embedded (in-process) deploy strategy ============
+// ============ File: services/deploy/embedded.rs - embedded (in-process) deploy strategy ============
 //
 // `runtime = "embedded"` engines run inside the tentaflow binary (llama.cpp,
 // MLX, whisper, sherpa-onnx, vision/*). There is no external process and no
@@ -18,12 +18,12 @@ use crate::services::transport::Transport;
 use crate::services_repo::services::{self as services_repo, DeployMethod, ServiceStatus};
 
 /// Serializuje CIEZKIE ladowanie modeli embedded (LLM/STT/TTS) do pamieci.
-/// Boot reloaduje kilka silnikow [detached] RoWNOLEGLE — bez tej bramki ich
+/// Boot reloaduje kilka silnikow [detached] RoWNOLEGLE - bez tej bramki ich
 /// peaki pamieci podczas ladowania (MLX alokuje bufory grafu, ~2x wag) sumuja
 /// sie i przekraczaja limit aplikacji iOS -> OOM/jetsam kill, mimo ze
 /// steady-state wszystkich modeli by sie zmiescil. Bramka (1 permit) wpuszcza
 /// jeden load na raz: peak = jeden ladowany model + reszta w steady-state.
-/// Pobranie modelu (siec/dysk) jest POZA bramka — serializujemy tylko load.
+/// Pobranie modelu (siec/dysk) jest POZA bramka - serializujemy tylko load.
 static EMBEDDED_LOAD_GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 struct EmbeddedLlmSelection {
@@ -90,7 +90,7 @@ pub struct EmbeddedDeploy {
     registered_vision_keys: Vec<String>,
     /// Decrypted Bearer key for a custom camera-CV bundle pull (deploy config
     /// `vision_bundle_api_key` or the secure setting of the same name),
-    /// resolved by the deploy dispatcher — never read from `config_json` here.
+    /// resolved by the deploy dispatcher - never read from `config_json` here.
     vision_bundle_api_key: Option<String>,
 }
 
@@ -118,7 +118,7 @@ impl EmbeddedDeploy {
         let engine_id = self.manifest.engine.id.clone();
 
         // Generic dynamic-model engine (`onnx-cv`): there is nothing to fetch
-        // or load at deploy time — models live in the `vision_models` registry
+        // or load at deploy time - models live in the `vision_models` registry
         // and `vision::onnx_cv` builds ort sessions lazily on first use. The
         // service row itself is normally materialized by
         // `services::onnx_cv_service::reconcile`; this branch keeps a manual
@@ -161,7 +161,7 @@ impl EmbeddedDeploy {
         }
 
         // Apple Vision OCR (`apple-ocr`) nie jest tract `LoadedEngine` ani
-        // camera-CV bundlem — to systemowy silnik bez modelu na dysku. Deploy
+        // camera-CV bundlem - to systemowy silnik bez modelu na dysku. Deploy
         // rejestruje go jako globalny in-process OCR runner (set_ocr_runner),
         // analogicznie do apple-tts ladowanego do shared_tts_manager. Brak
         // libMLXBridge.dylib zglasza blad tutaj, zanim usluga bedzie RUNNING.
@@ -177,10 +177,10 @@ impl EmbeddedDeploy {
             return Ok(());
         }
 
-        // PaddleOCR-VL (MLX) — embedded parser dokumentow na Apple (tekst +
+        // PaddleOCR-VL (MLX) - embedded parser dokumentow na Apple (tekst +
         // struktura tabel + wzory). Pobiera katalog modelu HF (safetensors MLX)
         // i rejestruje silnik jako globalny in-process DocumentParser
-        // (set_document_parser). Bez feature flag — zawsze na macOS/iOS, jak
+        // (set_document_parser). Bez feature flag - zawsze na macOS/iOS, jak
         // apple-ocr. Po rejestracji `documents`/`vision_parse` przez embedded
         // backend ida przez ten silnik zamiast HTTP do serwisu.
         #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -230,7 +230,7 @@ impl EmbeddedDeploy {
             return Ok(());
         }
 
-        // PP-OCRv5 (`onnx-ocr`) — embedded OCR runner dla nie-Apple. Najpierw
+        // PP-OCRv5 (`onnx-ocr`) - embedded OCR runner dla nie-Apple. Najpierw
         // pobieramy bundle (det/rec/cls/dict) do vision_models_dir(), potem
         // rejestrujemy silnik tract jako globalny in-process OCR runner przez
         // set_ocr_runner (mirror apple-ocr). Niedostepne modele/slownik zglaszaja
@@ -318,7 +318,7 @@ impl EmbeddedDeploy {
         // Embedded STT: whisper.cpp (engine.id = "whisper", GGML file) or
         // mlx-whisper (engine.id = "mlx-whisper", MLX safetensors dir). The
         // model lands in `shared_stt_manager()`, the singleton behind
-        // `SttBackend::Embedded` — this deploy of a `services` row is the only
+        // `SttBackend::Embedded` - this deploy of a `services` row is the only
         // place an embedded STT model is ever loaded.
         let engine_id = self.manifest.engine.id.clone();
         let model_repo = self.selected_model_repo();
@@ -335,7 +335,7 @@ impl EmbeddedDeploy {
                 &format!("[stt] loading embedded {engine_id} ({model_repo})"),
             );
         }
-        // Serializuj load wzgledem innych embedded (peak pamieci) — patrz
+        // Serializuj load wzgledem innych embedded (peak pamieci) - patrz
         // EMBEDDED_LOAD_GATE. Permit trzymany do konca funkcji (przez load).
         let _load_gate = EMBEDDED_LOAD_GATE
             .acquire()
@@ -384,14 +384,14 @@ impl EmbeddedDeploy {
         }
 
         // Embedded TTS (sherpa-onnx VITS / kokoro / apple-tts). Silnik trafia
-        // do `shared_tts_manager()` pod kluczem `engine.id` — tym samym, ktory
+        // do `shared_tts_manager()` pod kluczem `engine.id` - tym samym, ktory
         // `execute_tts` przekazuje do `synthesize`. Bez tego kroku usluga jest
         // `running`, ale `synthesize` zwraca "TTS engine '...' nie
         // zarejestrowany".
         let engine_id = self.manifest.engine.id.clone();
         let model_repo = self.selected_model_repo();
         // Preset id (np. `vits-piper-pl_PL-jarvis_wg_glos-medium`) jako voice
-        // hint — wielogłosowe repo musi zaladowac wlasciwy voice.
+        // hint - wielogłosowe repo musi zaladowac wlasciwy voice.
         let voice_hint = self
             .user_config
             .get("model_preset_id")
@@ -404,7 +404,7 @@ impl EmbeddedDeploy {
                 &format!("[tts] loading embedded {engine_id} ({model_repo})"),
             );
         }
-        // Serializuj load wzgledem innych embedded (peak pamieci) — patrz
+        // Serializuj load wzgledem innych embedded (peak pamieci) - patrz
         // EMBEDDED_LOAD_GATE.
         let _load_gate = EMBEDDED_LOAD_GATE
             .acquire()
@@ -412,7 +412,7 @@ impl EmbeddedDeploy {
             .expect("EMBEDDED_LOAD_GATE never closed");
         crate::tts::ensure_embedded_engine_loaded(&engine_id, &model_repo, voice_hint)
             .await
-            // {e:#} — pelny lancuch przyczyn anyhow (np. "dlopen ... nieudane:
+            // {e:#} - pelny lancuch przyczyn anyhow (np. "dlopen ... nieudane:
             // Library not loaded @rpath/MLX.framework"), nie tylko zewnetrzny
             // context. Bez tego deploy-log pokazywal generyczne "load kokoro".
             .map_err(|e| DeployError::Other(format!("load embedded TTS '{engine_id}': {e:#}")))?;
@@ -447,7 +447,7 @@ impl EmbeddedDeploy {
             .unwrap_or_default()
     }
 
-    /// Embedded embeddings (MLX sentence-transformers) — laduje model do
+    /// Embedded embeddings (MLX sentence-transformers) - laduje model do
     /// slotu embeddera w MLXBridge. Wspolistnieje z LLM (osobny kontener po
     /// stronie Swift), wiec jina-embed-mlx i bielik-mlx zyja jednoczesnie.
     /// Tylko backend MLX (Apple); CUDA/CPU embeddingi ida przez gguf/vllm.
@@ -539,7 +539,7 @@ impl EmbeddedDeploy {
                 }
             });
             // Pelny katalog sentence-transformers (config.json, tokenizer,
-            // 1_Pooling, modules.json, *.safetensors) — embedder MLX potrzebuje
+            // 1_Pooling, modules.json, *.safetensors) - embedder MLX potrzebuje
             // calej struktury, nie pojedynczego pliku wag.
             let load_path = store
                 .download_model_selection(
@@ -567,7 +567,7 @@ impl EmbeddedDeploy {
                 .expect("EMBEDDED_LOAD_GATE never closed");
 
             // Wymuszamy sciezke EmbedderModelFactory (osobny slot embeddera w
-            // MLXBridge, wspolistnieje z LLM). NIE przez manager.load_model —
+            // MLXBridge, wspolistnieje z LLM). NIE przez manager.load_model -
             // tamta heurystyka (1_Pooling) wzielaby qwen3 za LLM.
             #[cfg(feature = "inference-mlx")]
             {
@@ -637,7 +637,7 @@ impl EmbeddedDeploy {
 
         // Test mode: cfg(test) returns a stub PathBuf without touching HF
         // download or the real backend load. Plumbing tests (DB writes,
-        // transport selection, log sink) do not need a loaded model —
+        // transport selection, log sink) do not need a loaded model -
         // load_model requires a real .gguf/.safetensors file which unit
         // tests do not provide.
         #[cfg(test)]
@@ -651,7 +651,7 @@ impl EmbeddedDeploy {
         {
             // Preflight PRZED pobraniem modelu. Backend embedded jest wkompilowany
             // za feature flagiem (`[deploy.native].feature_flag`), a domyslna
-            // binarka `tentaflow` swiadomie nie linkuje `inference-llamacpp` —
+            // binarka `tentaflow` swiadomie nie linkuje `inference-llamacpp` -
             // kolizja symboli ggml whisper.cpp <-> llama.cpp. Bez tej kontroli
             // deploy pobieral caly GGUF (16 GB przy 27B Q4) i dopiero potem
             // przewracal sie na `load_model` z "Backend nie jest dostepny".
@@ -666,10 +666,10 @@ impl EmbeddedDeploy {
                         .native
                         .as_ref()
                         .and_then(|n| n.feature_flag.as_deref())
-                        .map(|flag| format!(" — zbuduj binarke z feature '{}'", flag))
+                        .map(|flag| format!(" - zbuduj binarkę z feature '{}'", flag))
                         .unwrap_or_default();
                     return Err(DeployError::Other(format!(
-                        "backend '{}' nie jest wkompilowany w te binarke{} (dostepne: {})",
+                        "backend '{}' nie jest wkompilowany w tę binarkę{} (dostępne: {})",
                         preferred_backend,
                         hint,
                         if available.is_empty() {
@@ -683,7 +683,7 @@ impl EmbeddedDeploy {
 
             // Persisted `model_path` to absolutna sciezka zapisana po pierwszym
             // deployu. Na iOS katalog Data aplikacji ma UUID rotowany przy
-            // reinstalacji — stara absolutna sciezka wskazuje wtedy na nieistniejacy
+            // reinstalacji - stara absolutna sciezka wskazuje wtedy na nieistniejacy
             // kontener (objaw: "Sciezka nie istnieje" + load kod -1 przy boot-reload).
             // Gdy zapisana sciezka nie istnieje, ignorujemy ja i re-resolvujemy z
             // repo: ModelStore liczy katalog pod BIEZACYM kontenerem, a download jest
@@ -698,7 +698,7 @@ impl EmbeddedDeploy {
                 .map(PathBuf::from)
                 .filter(|p| p.exists());
             // Bypass downloadu dla LOKALNEGO GGUF (cykl FT: trenuj→eksportuj→
-            // DEPLOY). Model FT po eksporcie nie żyje w repo HF — jego `.gguf`
+            // DEPLOY). Model FT po eksporcie nie żyje w repo HF - jego `.gguf`
             // leży na dysku pod absolutną ścieżką (`gguf_path` z eksportu, np.
             // /mnt/.../exports/<id>/model-q8_0.gguf). `model_file` niesie tu tę
             // ścieżkę WPROST, więc gdy jest absolutna pomijamy ModelStore i
@@ -871,7 +871,7 @@ impl EmbeddedDeploy {
                 super::DeployTarget::NativeEmbedded,
             )
             .map_err(|e| DeployError::Manifest(format!("apply parameters: {}", e)))?;
-            // _req_time intentionally dropped here — `prepare()` re-runs
+            // _req_time intentionally dropped here - `prepare()` re-runs
             // apply_parameters_deploy gdy serializuje config_json zeby
             // request_time_parameters byly persystowane (snapshot_builder
             // potem czyta z config_json).
@@ -879,7 +879,7 @@ impl EmbeddedDeploy {
             // Wybór kart z kreatora (`gpu_select_mode`/`gpu_ids`) tlumaczymy na
             // `tensor_split`/`main_gpu`/`n_gpu_layers` w `app.llamacpp`. Embedded
             // llama.cpp dziala w jednym procesie core (CUDA init raz), wiec
-            // CUDA_VISIBLE_DEVICES ustawiane po starcie nie dziala — zawezenie do
+            // CUDA_VISIBLE_DEVICES ustawiane po starcie nie dziala - zawezenie do
             // wybranych kart idzie tylko tymi parametrami ladowania do FFI.
             apply_gpu_selection_llamacpp(&self.user_config, &mut app.llamacpp);
 
@@ -888,7 +888,7 @@ impl EmbeddedDeploy {
                 mlx: app.mlx.clone(),
             };
 
-            // Serializuj load wzgledem innych embedded (peak pamieci) — patrz
+            // Serializuj load wzgledem innych embedded (peak pamieci) - patrz
             // EMBEDDED_LOAD_GATE. Pobranie modelu juz za nami (poza bramka).
             let _load_gate = EMBEDDED_LOAD_GATE
                 .acquire()
@@ -961,7 +961,7 @@ impl EmbeddedDeploy {
         _deploy_params: &crate::inference::DeployParamsSnapshot,
     ) -> DeployResult<()> {
         Err(DeployError::Other(
-            "backend 'llamacpp' nie jest wkompilowany w te binarke".to_string(),
+            "backend 'llamacpp' nie jest wkompilowany w tę binarkę".to_string(),
         ))
     }
 }
@@ -1027,7 +1027,7 @@ impl DeployStrategy for EmbeddedDeploy {
         // If the manifest declares a Cargo feature_flag for this embedded engine,
         // it MUST have been compiled in. We can't introspect cfg() from outside
         // its module, but we can fall back to a name-based registry of features
-        // known to be optional. The conservative behaviour is: trust the build —
+        // known to be optional. The conservative behaviour is: trust the build -
         // if the manifest is in the registry, the engine is available. Anything
         // gated by `target_os` already passed `host_os_supported`.
         // Future work (Phase 5+): plumb a feature-availability map from build.rs.
@@ -1049,7 +1049,7 @@ impl DeployStrategy for EmbeddedDeploy {
         }
         // Re-aplikuj typed parametry zeby request_time trafilo do config_json.
         // Dla embedded vision (Category::Vision) `parameters` jest puste i
-        // RequestTimeParameters::default() — no-op. Embedded LLM/STT z
+        // RequestTimeParameters::default() - no-op. Embedded LLM/STT z
         // parametrami dorzucamy faktyczne wartosci.
         let request_time = super::apply_parameters_deploy(
             &self.manifest,
@@ -1271,7 +1271,7 @@ mod tests {
 
     #[tokio::test]
     async fn prepare_emits_models_for_embedded() {
-        // engine.id must be known to prepare_embedded_model — "llama-cpp" or "mlx".
+        // engine.id must be known to prepare_embedded_model - "llama-cpp" or "mlx".
         // Other ids return DeployError::Manifest("no local inference backend mapping").
         let m = manifest(
             "llama-cpp",

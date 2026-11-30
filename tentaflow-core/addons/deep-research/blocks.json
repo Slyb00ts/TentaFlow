@@ -3,7 +3,7 @@
     "type": "deep-research.search_web",
     "title": "Szukaj w internecie",
     "category": "Research",
-    "description": "Wyszukuje publiczne strony i zwraca liste wynikow.",
+    "description": "Wyszukuje publiczne strony i zwraca listę wyników.",
     "inputs": [
       { "name": "query", "type": "string", "required": true },
       { "name": "limit", "type": "number", "required": false },
@@ -15,7 +15,7 @@
   },
   {
     "type": "deep-research.fetch_url",
-    "title": "Pobierz strone",
+    "title": "Pobierz stronę",
     "category": "Research",
     "description": "Pobiera URL i ekstrahuje czytelny tekst.",
     "inputs": [
@@ -30,7 +30,7 @@
     "type": "deep-research.read_search_results",
     "title": "Czytaj wyniki wyszukiwania",
     "category": "Research",
-    "description": "Wyszukuje, czyta strony i zwraca tekst zrodel do dalszej analizy.",
+    "description": "Wyszukuje, czyta strony i zwraca tekst źródeł do dalszej analizy.",
     "inputs": [
       { "name": "query", "type": "string", "required": true },
       { "name": "read_limit", "type": "number", "required": false },

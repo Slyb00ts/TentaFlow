@@ -10,8 +10,8 @@
 // Append-only: new variants go at the END of `EventsPayload` and new struct
 // fields carry `#[serde(default)]`, so a peer that predates a field still
 // decodes the message instead of failing the frame. On an `Option<T>` field the
-// attribute is belt-and-braces — serde already lets an absent key decode as
-// `None` — but on a scalar (`limit`, `after_seq`) it is the whole mechanism,
+// attribute is belt-and-braces - serde already lets an absent key decode as
+// `None` - but on a scalar (`limit`, `after_seq`) it is the whole mechanism,
 // and it keeps the rule one rule instead of two.
 //
 // The row carries `payload_json` as a STRING rather than as a typed payload
@@ -43,7 +43,7 @@ use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 /// Position in the browse order, which is `at_ms DESC, run_id DESC, seq DESC`.
 ///
 /// All three parts are needed: `at_ms` is not unique (a burst of events shares
-/// a millisecond) and only `(run_id, seq)` — the table's primary key — makes
+/// a millisecond) and only `(run_id, seq)` - the table's primary key - makes
 /// the order total. A cursor missing the tiebreakers would drop or repeat the
 /// rows that share the boundary millisecond.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Eq)]
@@ -61,17 +61,17 @@ pub struct EventsCursor {
 /// wire field would be a request to widen it.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Default)]
 pub struct EventsBrowseRequest {
-    /// Origin slugs (`chat`, `code_studio`, …) — the primary filter, rendered
+    /// Origin slugs (`chat`, `code_studio`, …) - the primary filter, rendered
     /// as multi-select chips.
     ///
     /// `None` = no origin constraint. `Some([])` = the user turned every chip
-    /// off, which means NOTHING matches — the opposite of no constraint. The
+    /// off, which means NOTHING matches - the opposite of no constraint. The
     /// two states are kept apart precisely so that deselecting everything
     /// cannot show everything.
     #[serde(default)]
     pub origins: Option<Vec<String>>,
     /// Exact `actor_id`: a user's uuid, an API key uid, an addon instance id
-    /// or a system component id — whichever the actor picker selected.
+    /// or a system component id - whichever the actor picker selected.
     #[serde(default)]
     pub actor_id: Option<String>,
     #[serde(default)]
@@ -108,7 +108,7 @@ pub struct EventsBrowseRequest {
 pub struct EventRowWire {
     pub run_id: String,
     pub seq: i64,
-    /// Epoch milliseconds. The ONLY time this row carries — an entry that
+    /// Epoch milliseconds. The ONLY time this row carries - an entry that
     /// opened something still running has no end, and none is invented.
     pub at_ms: i64,
     /// Event kind slug, identical to the `kind` tag inside `payload_json`.
@@ -120,7 +120,7 @@ pub struct EventRowWire {
     #[serde(default)]
     pub actor_id: Option<String>,
     /// The user behind the actor: the user themselves, or the user an API key
-    /// is bound to. `None` on a service key with no binding — which the UI
+    /// is bound to. `None` on a service key with no binding - which the UI
     /// must show as unbound rather than as an empty field.
     #[serde(default)]
     pub actor_user_id: Option<String>,
@@ -142,7 +142,7 @@ pub struct EventRowWire {
     pub payload_json: String,
     /// Human name of the actor (a user's display name, an API key's name, an
     /// addon instance's name), resolved by the server at read time. `None` when
-    /// it could not be resolved — the browser then says so instead of printing
+    /// it could not be resolved - the browser then says so instead of printing
     /// an id.
     #[serde(default)]
     pub actor_name: Option<String>,
@@ -179,7 +179,7 @@ pub struct EventsBrowseResponse {
     pub scoped_to_self: bool,
 }
 
-/// Timeline of one run, oldest first — the inspector's cursor over
+/// Timeline of one run, oldest first - the inspector's cursor over
 /// `store::read_run`.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq, Default)]
 pub struct EventsRunRequest {
@@ -246,7 +246,7 @@ mod tests {
     use crate::message_body::MessageBody;
 
     /// Every field carries a value. A `None` left in a fixture is a field a
-    /// dropped-field mutation (`#[serde(skip)]`, a rename) cannot red — and
+    /// dropped-field mutation (`#[serde(skip)]`, a rename) cannot red - and
     /// `actor_user_id` is the field the whole Events ACL rests on, so leaving it
     /// unset made the roundtrip pass while the ACL's own column fell off the
     /// wire.
@@ -357,7 +357,7 @@ mod tests {
 
     /// Ciborium tags an externally-tagged enum by variant NAME, not by index:
     /// the encoding of a newtype variant is a one-entry map keyed by the name.
-    /// That is why appending a variant is safe and why renaming one is not —
+    /// That is why appending a variant is safe and why renaming one is not -
     /// and it contradicts the "256 variants by index" claim carried in several
     /// older protocol files. Pinned here rather than argued in a comment.
     #[test]

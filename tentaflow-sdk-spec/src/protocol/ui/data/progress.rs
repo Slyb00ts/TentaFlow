@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/progress.rs — ProgressBar/RatingDisplay/Diff (catalog §4)
+// File: protocol/ui/data/progress.rs - ProgressBar/RatingDisplay/Diff (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -29,7 +29,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x021D — ProgressBar
+// 0x021D - ProgressBar
 // -----------------------------------------------------------------------------
 
 /// Linear progress indicator (catalog §4 0x021D). `max` is `f64` for
@@ -109,7 +109,7 @@ impl ProgressBar {
 }
 
 // -----------------------------------------------------------------------------
-// 0x021E — RatingDisplay
+// 0x021E - RatingDisplay
 // -----------------------------------------------------------------------------
 
 /// Star/heart/numeric rating (catalog §4 0x021E).
@@ -165,7 +165,7 @@ impl RatingDisplay {
 }
 
 // -----------------------------------------------------------------------------
-// 0x021F — Diff
+// 0x021F - Diff
 // -----------------------------------------------------------------------------
 
 /// Text diff display (catalog §4 0x021F).

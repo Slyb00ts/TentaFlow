@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/mod.rs
-// Opis: Capability dispatcher traits — narrow surface area dla NodeAdapter,
+// Opis: Capability dispatcher traits - narrow surface area dla NodeAdapter,
 //       zastępuje god-object ServiceManager w nowym executor pipeline (plan v4.1).
 //       Stage 1: tylko traity + DTO, implementacje wrapperów dochodzą razem
 //       z adapter rewrite (gdy ExecutionContext zacznie istnieć).

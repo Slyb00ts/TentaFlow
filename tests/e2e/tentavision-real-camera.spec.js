@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/tentavision-real-camera.spec.js
-// Description: Drives an ALREADY-RUNNING instance (TF_PORT, default 8091) — does
+// Description: Drives an ALREADY-RUNNING instance (TF_PORT, default 8091) - does
 //              NOT spawn a binary. Logs in (admin/admin), installs TentaVision,
 //              adds the real UniFi RTSPS camera via the wizard, assigns the
 //              seeded Camera Analysis flow via the "Flow analizy" selector, then
@@ -75,7 +75,7 @@ async function fillField(page, fieldId, value) {
 }
 
 async function clickRowAction(page, label) {
-  const kebab = page.locator('.addon-app-shell tf-table tf-button[data-aria-label="Akcje wiersza"]').first();
+  const kebab = page.locator('.addon-app-shell tf-table tf-button[data-row-actions]').first();
   await expect(kebab).toBeVisible({ timeout: 15000 });
   await kebab.scrollIntoViewIfNeeded();
   await kebab.click();

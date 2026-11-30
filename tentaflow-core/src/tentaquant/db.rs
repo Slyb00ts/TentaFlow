@@ -1,16 +1,16 @@
-// ===== File: tentaquant/db.rs — schema and rows of one lab's tentaquant.db =====
+// ===== File: tentaquant/db.rs - schema and rows of one lab's tentaquant.db =====
 //
 // One INSTANCE of the package is one laboratory, and every laboratory keeps its
 // whole content in its own `<instance data dir>/tentaquant.db` (plan §9.2). The
-// main database holds only the platform layer — the `addons` row, the package
-// catalog and the permission matrix — so two labs on one node share nothing but
+// main database holds only the platform layer - the `addons` row, the package
+// catalog and the permission matrix - so two labs on one node share nothing but
 // the code, and uninstalling one wipes exactly one directory.
 //
 // There is deliberately NO member table: who belongs to a lab is the instance's
-// permission matrix INTERSECTED with that instance's Visibility (§10.1/§10.2) —
+// permission matrix INTERSECTED with that instance's Visibility (§10.1/§10.2) -
 // `quant.read` is `default = "allow"`, so the matrix alone admits the whole
 // organization and Visibility is what scopes the lab to its group.
-// `project_shares` is a different thing entirely — it is the ML-Studio
+// `project_shares` is a different thing entirely - it is the ML-Studio
 // ownership model INSIDE a lab (§18 decision 15), and a share row is dormant
 // until that same intersection also admits the person it names.
 //
@@ -34,7 +34,7 @@ pub const PACKAGE_ID: &str = "tentaquant";
 /// Step 1 creates exactly ten tables: `user_settings`, `projects`,
 /// `project_shares`, `files`, `notebooks`, `notebook_versions`, `cell_outputs`,
 /// `runs`, `kata_progress` and `settings`. All but one are written here:
-/// `runs` and `cell_outputs` carry the T1 execution tier — one row per run, one
+/// `runs` and `cell_outputs` carry the T1 execution tier - one row per run, one
 /// row per mime bundle it produced (plan §9.2, §4.3), and `kata_progress` holds
 /// the course. `user_settings` is created unwritten: it completes the per-user
 /// shape the written tables already belong to, so the phase that starts filling
@@ -49,7 +49,7 @@ pub const PACKAGE_ID: &str = "tentaquant";
 /// gallery tile as a small JSON summary the CLIENT draws, the program source
 /// the scientific package has to contain, and the removal of the server-drawn
 /// SVG thumbnail the tile replaces. `thumbnail_sha256` is DROPPED rather than
-/// left dead — it carries no index and no constraint, so SQLite rewrites the
+/// left dead - it carries no index and no constraint, so SQLite rewrites the
 /// column out without a table rebuild, and a column nothing writes is a
 /// column the next reader has to ask about.
 const STEPS: &[(i64, &str)] = &[
@@ -189,8 +189,8 @@ fn write_err(e: impl std::fmt::Display) -> anyhow::Error {
 
 /// Keys of the two settings documents. Two rows, not one, because the halves
 /// have different readers: everyone may read the operational document (the
-/// `device="auto"` rule needs the qubit ceilings), while the admin document —
-/// isolation, retention, the trusted-native acknowledgement — is `quant.admin`
+/// `device="auto"` rule needs the qubit ceilings), while the admin document -
+/// isolation, retention, the trusted-native acknowledgement - is `quant.admin`
 /// alone (§10.2). Each half is stored whole: the form edits a document, and a
 /// per-field layout would let a partial write leave a lab half-configured.
 const SETTINGS_KEY: &str = "lab";
@@ -252,7 +252,7 @@ pub fn set_admin_settings(
 // Projects
 // =============================================================================
 
-/// A project row as stored. Access is NOT part of it — it is derived per
+/// A project row as stored. Access is NOT part of it - it is derived per
 /// caller by [`access`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProjectRecord {
@@ -321,7 +321,7 @@ impl ProjectRole {
 }
 
 /// The caller's role on one project, or `None` when the project does not exist
-/// FOR THEM — the caller must not be able to tell those two apart.
+/// FOR THEM - the caller must not be able to tell those two apart.
 pub fn access(pool: &DbPool, project_id: &str, user_id: &str) -> Result<Option<ProjectRole>> {
     let conn = pool.read().map_err(read_err)?;
     let row: Option<(String, String)> = conn
@@ -353,7 +353,7 @@ pub fn access(pool: &DbPool, project_id: &str, user_id: &str) -> Result<Option<P
 
 /// THE ownership rule of a project (§18 decision 15), in one place: the owner
 /// outranks a share, a share outranks publication, and a project published to
-/// the lab is read-only for every member — which is what the plan's
+/// the lab is read-only for every member - which is what the plan's
 /// "supervisor's course material" is. Both [`access`] (one project, one share
 /// query) and [`role_of`] (a listing, one share query for all of them) apply
 /// exactly this, so a listing can never show a role a request would refuse.
@@ -390,7 +390,7 @@ pub fn role_of(
     )
 }
 
-/// One project by id, regardless of access — callers must have resolved
+/// One project by id, regardless of access - callers must have resolved
 /// [`access`] first.
 pub fn project(pool: &DbPool, project_id: &str) -> Result<Option<ProjectRecord>> {
     let conn = pool.read().map_err(read_err)?;
@@ -434,8 +434,8 @@ pub fn list_projects(
 
 /// Counts for the dashboard KPIs, in one pass over the caller's visible set:
 /// `(owned, shared with me, published to the lab)`. The three PARTITION that
-/// set — a project both shared with the caller and published to the lab counts
-/// once, as shared — so the KPI row adds up to what [`list_projects`] returns.
+/// set - a project both shared with the caller and published to the lab counts
+/// once, as shared - so the KPI row adds up to what [`list_projects`] returns.
 pub fn project_counts(pool: &DbPool, user_id: &str) -> Result<(u32, u32, u32)> {
     let conn = pool.read().map_err(read_err)?;
     let row = conn
@@ -489,7 +489,7 @@ pub fn run_counts_7d(pool: &DbPool, user_id: &str) -> Result<(u32, u32, u32, u32
     Ok(row)
 }
 
-/// Latest change to any project the caller can see — the "last activity" line
+/// Latest change to any project the caller can see - the "last activity" line
 /// of the lab tile.
 pub fn last_activity(pool: &DbPool, user_id: &str) -> Result<Option<String>> {
     let conn = pool.read().map_err(read_err)?;
@@ -515,7 +515,7 @@ pub struct ProjectStats {
     pub runs: u32,
 }
 
-/// Counters of ONE project — the answer to a create/update/get, where a single
+/// Counters of ONE project - the answer to a create/update/get, where a single
 /// row is all the caller asked for.
 pub fn project_stats(pool: &DbPool, project_id: &str) -> Result<ProjectStats> {
     let conn = pool.read().map_err(read_err)?;
@@ -581,7 +581,7 @@ pub fn project_stats_all(pool: &DbPool) -> Result<HashMap<String, ProjectStats>>
     Ok(out)
 }
 
-/// The caller's share roles across the whole lab, keyed by project id — the
+/// The caller's share roles across the whole lab, keyed by project id - the
 /// list view resolves a row's role from this map plus the owner and visibility
 /// it already holds, instead of re-reading the project per row.
 pub fn shared_roles(pool: &DbPool, user_id: &str) -> Result<HashMap<String, ProjectRole>> {
@@ -673,7 +673,7 @@ pub fn transfer_project(pool: &DbPool, project_id: &str, new_owner_user_id: &str
 /// Removes the project and everything hanging off it. The CAS blobs are NOT
 /// removed here: they are content-addressed and may be referenced by another
 /// project of the same lab. Their lifetime belongs to the retention sweep,
-/// which does not exist yet — see the note in `cas.rs`.
+/// which does not exist yet - see the note in `cas.rs`.
 ///
 /// `cell_outputs` is keyed by run and cell rather than by project, so no
 /// foreign key reaches it: without this delete its rows would outlive the runs
@@ -824,7 +824,7 @@ pub enum FileUpsert {
     Stored(FileRecord),
     /// That path is a notebook's backing row. Overwriting it would leave
     /// `notebooks.file_id` pointing at a kind, sha256 and size that describe
-    /// an unrelated blob — the same hole [`delete_file`] refuses, entered from
+    /// an unrelated blob - the same hole [`delete_file`] refuses, entered from
     /// the writing side. A notebook's content is changed by saving the
     /// notebook, never by uploading over its file.
     NotebookBacking,
@@ -885,7 +885,7 @@ pub enum FileDeletion {
     Missing,
     /// The row backs a notebook. `notebooks.file_id` cascades, so deleting it
     /// here would take the notebook AND its append-only version history with
-    /// it — silently, since the caller asked about a file. A notebook is
+    /// it - silently, since the caller asked about a file. A notebook is
     /// removed through a notebook-scoped request, never as a side effect.
     NotebookBacking,
 }
@@ -1030,7 +1030,7 @@ pub enum NotebookCreation {
 }
 
 /// Creates a notebook at version 1 together with the `files` row that carries
-/// it, in one transaction — a notebook without its file row would be invisible
+/// it, in one transaction - a notebook without its file row would be invisible
 /// to the file list and unreachable by the CAS.
 pub fn create_notebook(
     pool: &DbPool,
@@ -1094,7 +1094,7 @@ pub fn create_notebook(
 pub enum SaveOutcome {
     /// Saved; carries the resulting head version.
     Saved(u32),
-    /// `expected_version` was stale — the editor must reload before retrying.
+    /// `expected_version` was stale - the editor must reload before retrying.
     Conflict,
     NotFound,
 }
@@ -1163,7 +1163,7 @@ pub fn save_notebook(
     Ok(SaveOutcome::Saved(new_version))
 }
 
-/// Hex SHA-256 of a string — the notebook version fingerprint.
+/// Hex SHA-256 of a string - the notebook version fingerprint.
 fn sha256_hex(content: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
@@ -1249,7 +1249,7 @@ fn read_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<RunRecord> {
 }
 
 /// Terminal states: a run in one of these is finished and nothing will move it
-/// again — the orphan sweep and the stream both key off this predicate.
+/// again - the orphan sweep and the stream both key off this predicate.
 pub fn is_terminal_status(status: &str) -> bool {
     matches!(status, "succeeded" | "failed" | "cancelled")
 }
@@ -1294,7 +1294,7 @@ pub fn run_row(pool: &DbPool, run_id: &str) -> Result<Option<RunRecord>> {
 }
 
 /// The SQL predicate for "runs this caller may see" (plan §10.3): their own
-/// runs, and runs of a project they can open — owned, shared with them or
+/// runs, and runs of a project they can open - owned, shared with them or
 /// published to the laboratory. A supervisor (`quant.instruct`) sees the
 /// METADATA of every run, which is why the caller passes `supervisor` rather
 /// than this deciding it: the same rows, a wider filter, never wider content.
@@ -1309,7 +1309,7 @@ fn run_visibility_sql(supervisor: bool) -> &'static str {
     }
 }
 
-/// One run, or `None` when the caller may not see it — indistinguishable from
+/// One run, or `None` when the caller may not see it - indistinguishable from
 /// a run that does not exist, which is what the handler answers with.
 pub fn visible_run(
     pool: &DbPool,
@@ -1531,7 +1531,7 @@ pub fn kata_progress(pool: &DbPool, user_id: &str) -> Result<HashMap<String, Pro
 }
 
 /// Reads one person's row of one kata, lets `decide` turn it into the next one
-/// and stores the result — all under the writer, so two submissions of the same
+/// and stores the result - all under the writer, so two submissions of the same
 /// person cannot both see "not passed yet" and both be paid for the first pass.
 /// Returns what `decide` returned.
 pub fn update_kata_progress<T>(
@@ -1599,7 +1599,7 @@ pub fn kata_standings(pool: &DbPool) -> Result<Vec<Standing>> {
 mod tests {
     use super::*;
 
-    /// The record a creation returns, or a panic naming the collision — every
+    /// The record a creation returns, or a panic naming the collision - every
     /// test here creates notebooks at paths it chose itself.
     fn created(outcome: NotebookCreation) -> NotebookRecord {
         match outcome {
@@ -1690,7 +1690,7 @@ mod tests {
         assert_eq!(notebook_versions(&db, &nb.id).unwrap().len(), 2);
     }
 
-    /// Deleting a project takes its files, notebooks and versions with it —
+    /// Deleting a project takes its files, notebooks and versions with it -
     /// the cascade is what makes "delete" a complete act.
     #[test]
     fn deleting_a_project_cascades_to_its_content() {

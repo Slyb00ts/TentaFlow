@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: api/dashboard/handlers_my_accounts.rs
-// Opis: Handler #17 — MyOAuthAccountsListRequest. Zwraca wpisy widoku
+// Opis: Handler #17 - MyOAuthAccountsListRequest. Zwraca wpisy widoku
 //       "Moje polaczone konta": pary (addon, provider) w trybie `individual`
 //       widoczne dla biezacego uzytkownika wraz ze statusem polaczenia.
 // =============================================================================

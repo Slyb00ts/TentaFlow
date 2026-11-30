@@ -1,10 +1,10 @@
 // =============================================================================
-// File: addons/phone/src/lib.rs — mobile-device sensor-robot addon (WASM).
+// File: addons/phone/src/lib.rs - mobile-device sensor-robot addon (WASM).
 // Opis: cienki orkiestrator. Natywna warstwa telefonu (Swift/Kotlin) przechwytuje
 //       czujniki i buforuje kanoniczne próbki w kolejce hosta (MobileSensorQueue);
 //       ten addon co tick OPRÓŻNIA kolejkę przez host-fn `mobile_sensor_drain_v1`,
 //       która sprawdza uprawnienia per-czujnik (sensor.imu/gps/baro, lidar.publish)
-//       i podaje próbki do silnika fuzji (ESKF) oraz wspólnej mapy — kluczowane
+//       i podaje próbki do silnika fuzji (ESKF) oraz wspólnej mapy - kluczowane
 //       addon_id == robot_id (ten sam, którym addon ogłasza się jako [robot]).
 //       Cała logika czujników żyje w rdzeniu; addon to brama instalacji + tożsamość
 //       robota + uprawnienia.
@@ -119,7 +119,7 @@ pub extern "C" fn on_install() -> i32 {
 
 #[no_mangle]
 pub extern "C" fn on_start() -> i32 {
-    info("phone: addon started — draining native sensors into the fusion engine");
+    info("phone: addon started - draining native sensors into the fusion engine");
     register_camera();
     0
 }

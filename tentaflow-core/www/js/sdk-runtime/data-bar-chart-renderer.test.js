@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-bar-chart-renderer.test.js
-// Opis: Testy BarChart (0x0217) + StackedBar (0x021A) — chunk 3.3d-10.
+// Opis: Testy BarChart (0x0217) + StackedBar (0x021A) - chunk 3.3d-10.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -604,7 +604,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-server: OpenAI-compatible HTTP frontend over the FORGE engine =====
+// ===== File: lib.rs - forge-server: OpenAI-compatible HTTP frontend over the FORGE engine =====
 // PLAN chunk 7 / SPEC §8.1 subset: /v1/chat/completions, /v1/completions,
 // /v1/models with SSE streaming and usage accounting, plus /healthz. The
 // engine's blocking event receivers are bridged to tokio; admission-control

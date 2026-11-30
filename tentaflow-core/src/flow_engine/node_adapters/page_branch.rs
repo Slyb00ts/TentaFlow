@@ -5,7 +5,7 @@
 //       węzły `*_pages` (vision_parse_pages / page_detect_pages / ocr_pages)
 //       iterują po tej liście i emitują wzbogaconą listę
 //       `Json{pages:[{index,markdown|blocks}]}` zgodną z `document_merge`.
-//       Ten moduł parsuje wejściowe blob-refy stron — jeden kontrakt dla
+//       Ten moduł parsuje wejściowe blob-refy stron - jeden kontrakt dla
 //       wszystkich węzłów batch.
 // =============================================================================
 
@@ -24,7 +24,7 @@ pub(crate) struct PageBlob {
 
 /// Parsuje payload `Json{pages:[{index,blob_id,sha256,size_bytes,mime}]}`
 /// (kształt z `pdf_rasterize`) na listę `PageBlob`. Strony bez `blob_id` to
-/// błąd kształtu — nie da się ich pobrać. Mime domyślnie `image/png` (tak
+/// błąd kształtu - nie da się ich pobrać. Mime domyślnie `image/png` (tak
 /// renderuje rasteryzer); rozmiar/sha opcjonalne dla pobrania, ale wymagamy ich
 /// obecności tylko jeśli były (defensywnie ufamy producentowi z tego samego
 /// flow).

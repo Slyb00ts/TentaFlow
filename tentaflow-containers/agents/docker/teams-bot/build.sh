@@ -21,7 +21,7 @@ FULL_IMAGE="${REGISTRY}/${IMAGE_NAME}:${TAG}"
 echo "Obraz: ${FULL_IMAGE}"
 echo "Kontekst: ${PROJECT_ROOT}"
 
-# Budowanie — kontekstem jest root projektu (potrzebny dostep do crate'ow)
+# Budowanie - kontekstem jest root projektu (potrzebny dostep do crate'ow)
 docker build $BUILD_OPTS \
     -t "$FULL_IMAGE" \
     -f "$SCRIPT_DIR/Dockerfile" \

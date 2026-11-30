@@ -1,4 +1,4 @@
-// ===== File: events/test_support.rs — fixtures shared by the event-log tests =====
+// ===== File: events/test_support.rs - fixtures shared by the event-log tests =====
 //
 // One place for the two databases every test in this module needs, so a change
 // to how either is opened does not have to be repeated four times.
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::db::DbPool;
 
-/// A main database with the full core schema, including migration v129 — the
+/// A main database with the full core schema, including migration v129 - the
 /// one that seeds the `events` retention policy and adds
 /// `audit_log.correlation_id`.
 pub fn main_db() -> DbPool {
@@ -25,7 +25,7 @@ pub fn events_db() -> (tempfile::TempDir, DbPool) {
     (dir, pool)
 }
 
-/// A SECOND, independent connection to an event log that already exists — what
+/// A SECOND, independent connection to an event log that already exists - what
 /// a genuinely concurrent writer looks like. Going through the same `DbPool`
 /// would only prove that a `Mutex` serialises.
 pub fn open_events_db(dir: &Path) -> DbPool {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: update.rs — `tentaflow update`: fetch a newer release and swap it in
+// File: update.rs - `tentaflow update`: fetch a newer release and swap it in
 // =============================================================================
 //
 // The updater is ours rather than a generic one because the thing being updated
@@ -7,7 +7,7 @@
 // bundled native libraries, the unit template) behind a `current` symlink, and
 // only a whole-directory swap keeps those consistent. Replacing just the
 // executable leaves it next to the previous release's `libwhisper_tf.so`, which
-// fails at `dlopen` time — after the service was already stopped.
+// fails at `dlopen` time - after the service was already stopped.
 //
 // Everything here mirrors install.sh and install.ps1 on purpose: same asset
 // names, same layout, same swap of `current`. They must stay in step; when one
@@ -150,7 +150,7 @@ fn latest_tag(client: &reqwest::blocking::Client) -> Result<String> {
         || resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
     {
         bail!(
-            "GitHub refused the request ({}). The unauthenticated limit is 60 requests/h per IP — \
+            "GitHub refused the request ({}). The unauthenticated limit is 60 requests/h per IP - \
              set TENTAFLOW_GITHUB_TOKEN or try later.",
             resp.status()
         );
@@ -235,7 +235,7 @@ fn release_dir(into: &Path) -> Result<PathBuf> {
             return Ok(entry.path());
         }
     }
-    bail!("the archive has an unexpected structure — no tentaflow-* directory")
+    bail!("the archive has an unexpected structure - no tentaflow-* directory")
 }
 
 /// Points `<prefix>/current` at `target` without ever unlinking it: a reader
@@ -310,8 +310,8 @@ fn gstreamer_satisfies(installed: &str, wanted: &str) -> bool {
 }
 
 /// The uninstall entry of the GStreamer MSVC x86_64 installer (Inno Setup
-/// AppId). It records where the runtime really is — an upgrade keeps the
-/// directory of the installation it replaces, whatever /DIR asks for — and
+/// AppId). It records where the runtime really is - an upgrade keeps the
+/// directory of the installation it replaces, whatever /DIR asks for - and
 /// which version it is.
 #[cfg(windows)]
 const GSTREAMER_UNINSTALL_KEY: &str = r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\c20a66dc-b249-4e6d-a68a-d0f836b2b3cf_is1";
@@ -345,7 +345,7 @@ fn installed_gstreamer() -> Option<(PathBuf, String)> {
 /// service would then fail to load its DLLs after the swap. The runtime is
 /// installed the way install.ps1 installs it: verified against the archive's
 /// checksum, machine-wide into the directory it already has, so the PATH the
-/// installer gave the service still finds it. Runs with the service stopped —
+/// installer gave the service still finds it. Runs with the service stopped -
 /// the installer cannot replace DLLs a running server holds open.
 #[cfg(windows)]
 fn ensure_gstreamer(client: &reqwest::blocking::Client, release: &Path, work: &Path) -> Result<()> {
@@ -415,8 +415,8 @@ fn ensure_gstreamer(client: &reqwest::blocking::Client, release: &Path, work: &P
     }
 }
 
-/// Keeps the running version and the one before it — enough to roll back by
-/// hand — and removes the rest.
+/// Keeps the running version and the one before it - enough to roll back by
+/// hand - and removes the rest.
 fn prune_versions(prefix: &Path, keep: &[&str]) {
     let dir = prefix.join("versions");
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -448,7 +448,7 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
         println!(
             "{}",
             if newer {
-                "A newer version is available — run: tentaflow update"
+                "A newer version is available - run: tentaflow update"
             } else {
                 "You are on the newest version."
             }
@@ -465,7 +465,7 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
     // an asset with, and guessing either would install the wrong artifact.
     let receipt = InstallReceipt::load().ok_or_else(|| {
         anyhow!(
-            "No install-receipt.json — this binary did not come from the installer.\n   \
+            "No install-receipt.json - this binary did not come from the installer.\n   \
              Update with: {}",
             installer_command()
         )
@@ -481,7 +481,7 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
     }
     std::fs::create_dir_all(&work).with_context(|| {
         format!(
-            "no write access to {} — {ELEVATE_HINT}",
+            "no write access to {} - {ELEVATE_HINT}",
             receipt.prefix.display()
         )
     })?;
@@ -495,7 +495,7 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
     // every later update, silently.
     let sums = work.join(format!("{asset}.sha256"));
     download(&client, &format!("{base}.sha256"), &sums)
-        .context("the release has no .sha256 file — aborting")?;
+        .context("the release has no .sha256 file - aborting")?;
     let expected = std::fs::read_to_string(&sums)?
         .split_whitespace()
         .next()
@@ -515,7 +515,7 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
         // open, so `--force` on the installed version cannot replace it.
         std::fs::remove_dir_all(&version_dir).with_context(|| {
             format!(
-                "removing {} — to reinstall the version this binary runs from, run the installer: {}",
+                "removing {} - to reinstall the version this binary runs from, run the installer: {}",
                 version_dir.display(),
                 installer_command()
             )
@@ -563,11 +563,11 @@ pub fn run(check_only: bool, force: bool) -> Result<()> {
 
     println!("Updated: {current} -> {new_version}");
     println!(
-        "NOTE: mesh nodes must share a protocol version — an older and a newer binary \
+        "NOTE: mesh nodes must share a protocol version - an older and a newer binary \
          reject each other's handshake. Update every node."
     );
     if !was_running {
-        println!("The service was not running — start it with: tentaflow start");
+        println!("The service was not running - start it with: tentaflow start");
     }
     Ok(())
 }
@@ -763,7 +763,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("plik");
         fs::write(&file, b"tentaflow").unwrap();
-        // sha256("tentaflow") per coreutils sha256sum — the digest the release
+        // sha256("tentaflow") per coreutils sha256sum - the digest the release
         // .sha256 files are made with.
         assert_eq!(
             sha256_of(&file).unwrap(),

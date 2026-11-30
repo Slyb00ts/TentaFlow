@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Członkowie + zaproszenie (X03)</title>
+<title>TentaFlow - Projekty · Członkowie + zaproszenie (X03)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* X03 — drobiazgi ekranowe (reszta z shared / projekty.css) */
+  /* X03 - drobiazgi ekranowe (reszta z shared / projekty.css) */
   .screen-frame { position: relative; }
   @keyframes cardIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
   .window-backdrop .window { animation: cardIn .24s cubic-bezier(.34,1.56,.64,1); }
@@ -50,7 +50,7 @@
   .tf-menu .mi.disabled:hover { background: transparent; color: var(--text-2); }
   .tf-menu .mi-sep { height: 1px; background: var(--border); margin: 4px 2px; }
 
-  /* legenda ról (informacyjna — nie lista CRUD) */
+  /* legenda ról (informacyjna - nie lista CRUD) */
   .role-legend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
   .role-legend .rl-item { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 14px; }
   .role-legend .rl-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -143,13 +143,13 @@
 
 
 <!-- =========================================================================
-     X03a — Członkowie projektu (ekran bazowy pełnostronicowy)
+     X03a - Członkowie projektu (ekran bazowy pełnostronicowy)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">X03a</span>
     <h2>Członkowie</h2>
-    <div class="desc">Zespół projektu i role dostępu. Zmieniaj rolę inline, usuwaj członków, zapraszaj osoby z organizacji. Właściciel jest jeden — zmiana właściciela odbywa się przez „Przekaż własność".</div>
+    <div class="desc">Zespół projektu i role dostępu. Zmieniaj rolę inline, usuwaj członków, zapraszaj osoby z organizacji. Właściciel jest jeden - zmiana właściciela odbywa się przez „Przekaż własność".</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -193,7 +193,7 @@
           <div class="big-ico"><svg><use href="#i-folder"/></svg></div>
           <div class="d-meta">
             <div class="d-name">Portal Klienta B2B <span class="status-pill ok">aktywny</span></div>
-            <div class="d-sub">Zespół i uprawnienia — kto ma dostęp do wiedzy, testów, dokumentów i zadań projektu</div>
+            <div class="d-sub">Zespół i uprawnienia - kto ma dostęp do wiedzy, testów, dokumentów i zadań projektu</div>
             <div class="d-badges">
               <span class="chip info">Moduły: Testy + Dokumentacja</span>
               <span class="chip accent"><svg class="icon"><use href="#i-users"/></svg>6 członków</span>
@@ -223,7 +223,7 @@
         <!-- Info o rolach / właścicielu -->
         <div class="banner info">
           <svg class="icon"><use href="#i-shield"/></svg>
-          <div class="b-text">Rola decyduje, co dana osoba może robić w projekcie. <b>Właściciel jest tylko jeden</b> i ma pełną kontrolę — aby oddać własność innej osobie, użyj akcji <b>„Przekaż własność"</b> w menu wiersza właściciela.</div>
+          <div class="b-text">Rola decyduje, co dana osoba może robić w projekcie. <b>Właściciel jest tylko jeden</b> i ma pełną kontrolę - aby oddać własność innej osobie, użyj akcji <b>„Przekaż własność"</b> w menu wiersza właściciela.</div>
         </div>
 
         <!-- Pasek narzędzi: szukaj + filtr roli + Zaproś -->
@@ -261,7 +261,7 @@
             </thead>
             <tbody>
 
-              <!-- Właściciel — rola zablokowana, menu z „Przekaż własność" (otwarte) -->
+              <!-- Właściciel - rola zablokowana, menu z „Przekaż własność" (otwarte) -->
               <tr>
                 <td>
                   <div class="mbr">
@@ -276,11 +276,11 @@
                   <span class="chip accent"><svg class="icon"><use href="#i-key"/></svg>Właściciel</span>
                   <div class="text-3 text-xs" style="margin-top:4px;">roli właściciela nie zmienia się selectem</div>
                 </td>
-                <td class="text-2">— (założyciel)</td>
+                <td class="text-2">- (założyciel)</td>
                 <td class="text-2">12.05.2026</td>
                 <td class="c-act">
                   <div class="row-actions">
-                    <button class="btn btn-sm btn-ghost" disabled title="Nie można usunąć właściciela — najpierw przekaż własność"><svg class="icon"><use href="#i-trash"/></svg></button>
+                    <button class="btn btn-sm btn-ghost" disabled title="Nie można usunąć właściciela - najpierw przekaż własność"><svg class="icon"><use href="#i-trash"/></svg></button>
                     <button class="icon-btn" style="width:28px;height:28px;" title="Więcej akcji"><svg class="icon"><use href="#i-more"/></svg></button>
                     <!-- przykładowe otwarte menu wiersza właściciela -->
                     <div class="tf-menu">
@@ -292,7 +292,7 @@
                 </td>
               </tr>
 
-              <!-- Ty — Menedżer, self (usuń zablokowany) -->
+              <!-- Ty - Menedżer, self (usuń zablokowany) -->
               <tr>
                 <td>
                   <div class="mbr">
@@ -315,13 +315,13 @@
                 <td class="text-2">12.05.2026</td>
                 <td class="c-act">
                   <div class="row-actions">
-                    <button class="btn btn-sm btn-ghost" disabled title="Nie możesz usunąć samego siebie — użyj akcji Opuść projekt"><svg class="icon"><use href="#i-trash"/></svg></button>
+                    <button class="btn btn-sm btn-ghost" disabled title="Nie możesz usunąć samego siebie - użyj akcji Opuść projekt"><svg class="icon"><use href="#i-trash"/></svg></button>
                     <button class="icon-btn" style="width:28px;height:28px;" title="Więcej akcji"><svg class="icon"><use href="#i-more"/></svg></button>
                   </div>
                 </td>
               </tr>
 
-              <!-- Marek Nowak — Tester -->
+              <!-- Marek Nowak - Tester -->
               <tr>
                 <td>
                   <div class="mbr">
@@ -350,7 +350,7 @@
                 </td>
               </tr>
 
-              <!-- Katarzyna Wójcik — Redaktor -->
+              <!-- Katarzyna Wójcik - Redaktor -->
               <tr>
                 <td>
                   <div class="mbr">
@@ -379,7 +379,7 @@
                 </td>
               </tr>
 
-              <!-- Piotr Lewandowski — Tester -->
+              <!-- Piotr Lewandowski - Tester -->
               <tr>
                 <td>
                   <div class="mbr">
@@ -408,7 +408,7 @@
                 </td>
               </tr>
 
-              <!-- Magdalena Kaczmarek — Podgląd -->
+              <!-- Magdalena Kaczmarek - Podgląd -->
               <tr>
                 <td>
                   <div class="mbr">
@@ -487,12 +487,12 @@
 
 
 <!-- =========================================================================
-     X03b — OKNO „Zaproś członków" nad przyciemnioną listą (X03a)
+     X03b - OKNO „Zaproś członków" nad przyciemnioną listą (X03a)
      ========================================================================= -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">X03b</span>
-    <h2>Zaproś członków — okno</h2>
+    <h2>Zaproś członków - okno</h2>
     <div class="desc">Okno zaproszenia nad listą członków. Wybierasz osoby z organizacji (multi), nadajesz im wspólną rolę startową i wysyłasz zaproszenie. Dostęp przyznawany jest natychmiast wg roli.</div>
   </div>
   <div class="screen-frame">
@@ -536,7 +536,7 @@
           <div class="big-ico"><svg><use href="#i-folder"/></svg></div>
           <div class="d-meta">
             <div class="d-name">Portal Klienta B2B <span class="status-pill ok">aktywny</span></div>
-            <div class="d-sub">Zespół i uprawnienia — kto ma dostęp do wiedzy, testów, dokumentów i zadań projektu</div>
+            <div class="d-sub">Zespół i uprawnienia - kto ma dostęp do wiedzy, testów, dokumentów i zadań projektu</div>
             <div class="d-badges">
               <span class="chip info">Moduły: Testy + Dokumentacja</span>
               <span class="chip accent"><svg class="icon"><use href="#i-users"/></svg>6 członków</span>
@@ -597,7 +597,7 @@
               <tr>
                 <td><div class="mbr"><div class="mbr-av">TZ</div><div><div class="mbr-name">Tomasz Zieliński</div><div class="mbr-mail">tomasz.zielinski@euvic.pl</div></div></div></td>
                 <td><span class="chip accent"><svg class="icon"><use href="#i-key"/></svg>Właściciel</span></td>
-                <td class="text-2">— (założyciel)</td>
+                <td class="text-2">- (założyciel)</td>
                 <td class="text-2">12.05.2026</td>
                 <td class="c-act"><div class="row-actions"><button class="btn btn-sm btn-ghost" disabled title="Nie można usunąć właściciela"><svg class="icon"><use href="#i-trash"/></svg></button><button class="icon-btn" style="width:28px;height:28px;" title="Więcej akcji"><svg class="icon"><use href="#i-more"/></svg></button></div></td>
               </tr>
@@ -691,12 +691,12 @@
                 <option selected>Tester</option>
                 <option>Podgląd</option>
               </select>
-              <div class="hint">Wspólna rola startowa dla wszystkich zapraszanych — zmienisz ją później per osoba w tabeli.</div>
+              <div class="hint">Wspólna rola startowa dla wszystkich zapraszanych - zmienisz ją później per osoba w tabeli.</div>
             </div>
             <div class="field" style="margin-bottom:0;">
               <label>Rola „Właściciel"</label>
               <input class="input" value="niedostępna przy zapraszaniu" disabled>
-              <div class="hint"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--warning)"><use href="#i-key"/></svg> Właściciel jest jeden — zmiana przez „Przekaż własność".</div>
+              <div class="hint"><svg class="icon icon-sm" style="vertical-align:-2px;color:var(--warning)"><use href="#i-key"/></svg> Właściciel jest jeden - zmiana przez „Przekaż własność".</div>
             </div>
           </div>
 

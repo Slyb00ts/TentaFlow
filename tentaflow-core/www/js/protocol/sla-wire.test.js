@@ -1,4 +1,4 @@
-// ============ File: sla-wire.test.js — SLA policy requests encode into the wire's own SlaBody shape ============
+// ============ File: sla-wire.test.js - SLA policy requests encode into the wire's own SlaBody shape ============
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

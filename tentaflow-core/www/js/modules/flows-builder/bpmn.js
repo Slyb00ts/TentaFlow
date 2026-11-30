@@ -1,4 +1,4 @@
-// ============ File: flows-builder/bpmn.js — BPMN presentation and lossless canvas model mapping ============
+// ============ File: flows-builder/bpmn.js - BPMN presentation and lossless canvas model mapping ============
 
 import { I18n } from '/js/i18n.js';
 import { getNodeDisplayTitle } from './node-i18n.js';

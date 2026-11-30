@@ -10,7 +10,7 @@
 //   Every write ends in a toast whose "Undo" sends the inverse: an edit goes back
 //   with the old values from the same day, an end creates the assignment (or
 //   position) again from that day, and something created is ended on the day it
-//   starts — the structure then removes it instead of leaving an empty interval.
+//   starts - the structure then removes it instead of leaving an empty interval.
 //   The one write with no undo is an edit that also sets an end date: it is two
 //   steps of the structure and cannot be taken back as one.
 // =============================================================================
@@ -35,7 +35,7 @@ export function writeErrorText(error) {
   const code = String(error?.code ?? '');
   const key = `org_structure.list.errors.${code}`;
   const text = I18n.t(key, { format: dateFormatHint() });
-  return text && text !== key ? text : lt('error_unknown', { code: code || '—' });
+  return text && text !== key ? text : lt('error_unknown', { code: code || '-' });
 }
 
 function askBackdated(date) {
@@ -364,7 +364,7 @@ export function createListActions({ context, reload }) {
       const holders = rows.filter((r) => r.positionId === p.positionId && !r.vacant).map((r) => r.personName);
       const who = holders.length ? holders.join(', ') : ot('vacancy');
       const unit = units.find((u) => u.value === p.unitId)?.label ?? '';
-      return { value: p.positionId, label: `${p.name} — ${who} (${unit})` };
+      return { value: p.positionId, label: `${p.name} - ${who} (${unit})` };
     });
     openEditWindow({
       title: lt('add_title'),

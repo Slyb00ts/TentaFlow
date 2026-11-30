@@ -1,9 +1,9 @@
-// ===== File: modules/tentaquant/targets.js — where a run may be placed =====
+// ===== File: modules/tentaquant/targets.js - where a run may be placed =====
 //
 // `Target::List` answers every target the laboratory knows: the browser (T0)
 // and Core on each node of the fleet (T1). A target that cannot take a run
-// right now is NOT dropped from the list — it arrives with `available: false`
-// and the reason the server wrote — so the select shows it disabled with that
+// right now is NOT dropped from the list - it arrives with `available: false`
+// and the reason the server wrote - so the select shows it disabled with that
 // sentence instead of leaving the user to guess why the fleet shrank.
 //
 // The reason travels verbatim into the option label rather than into a title:
@@ -22,7 +22,7 @@ export const AUTO_TARGET = 'auto';
 export const BROWSER_TARGET = 'browser';
 
 /// Whether a chosen value runs in this browser (tier T0). `auto` is not a
-/// target: it is resolved first, and the resolution answers this question — an
+/// target: it is resolved first, and the resolution answers this question - an
 /// EMPTY value is the unresolved case and stays here, in the page that can
 /// always run T0.
 export function isBrowserTarget(target) {
@@ -33,8 +33,8 @@ export function targetByValue(targets, value) {
   return (targets || []).find((t) => t.target === value) || null;
 }
 
-/// One option's text: what the target is, how wide it goes, and — when it is
-/// refused — the server's own words for why.
+/// One option's text: what the target is, how wide it goes, and - when it is
+/// refused - the server's own words for why.
 export function targetLabel(target) {
   const q = Number(target.maxQubits) || 0;
   const node = target.nodeName || target.nodeId || '';
@@ -62,15 +62,15 @@ export function targetOptions(targets) {
 }
 
 /// The value the select may stand on. A wanted target that is gone or refused
-/// falls back to `auto` — never to a silently different node.
+/// falls back to `auto` - never to a silently different node.
 export function chooseTarget(targets, wanted) {
   const found = targetByValue(targets, wanted);
   return found && found.available ? found.target : AUTO_TARGET;
 }
 
 /// The node an `auto` resolution landed on, named the way the laboratory names
-/// it. `Target::Resolve` answers a node ID and nothing else — an iroh public
-/// key, 64 hex characters — while the NAME is a field of `TargetInfo`, in the
+/// it. `Target::Resolve` answers a node ID and nothing else - an iroh public
+/// key, 64 hex characters - while the NAME is a field of `TargetInfo`, in the
 /// very list this select was built from. So the id is looked up there; a node
 /// that is not in the list (a list older than the rule's answer) keeps the head
 /// of its id, because a wall of hex is not a name anybody reads.
@@ -109,7 +109,7 @@ export function startRefusal(targets, selected, resolution) {
 
 /// Whether the selection can start a run at all. `auto` that resolved to
 /// NOTHING is the one case where the button has to stay down; `auto` that has
-/// not been resolved YET is not that case — the browser tier is this page and
+/// not been resolved YET is not that case - the browser tier is this page and
 /// needs no server to confirm it, so an unanswered rule falls back to T0
 /// exactly as rule 1 of plan §5.3 would.
 export function canStart(targets, selected, resolution) {

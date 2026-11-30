@@ -1,4 +1,4 @@
-// ===== File: lib/dom-patch.js — in-place DOM patching shared by polling screens (TentaNas, TentaBus) =====
+// ===== File: lib/dom-patch.js - in-place DOM patching shared by polling screens (TentaNas, TentaBus) =====
 //
 // Every polling screen follows the rule the mockups state explicitly:
 // "nigdy pełne odświeżenie całości" (research/03-ui-wzorce-mockupy.md). An
@@ -25,14 +25,14 @@ export function setAttr(el, name, value) {
 }
 
 /// Hands a tf-table its `rows` only when they differ from what it was last
-/// given. `rows =` is a full table render — every cell, every row-action
-/// button and any hover on them is rebuilt — so a poll that read the same
+/// given. `rows =` is a full table render - every cell, every row-action
+/// button and any hover on them is rebuilt - so a poll that read the same
 /// thing must not assign at all. The rows are compared as JSON, which is why
 /// they must be plain data (an object kept for a row action, like pool-detail's
 /// `_prop`, is plain too).
 ///
 /// `volatile` names keys whose value changes on every read without the row
-/// changing — a receive timestamp stamped on each poll's objects. They are
+/// changing - a receive timestamp stamped on each poll's objects. They are
 /// left out of the comparison (at any depth), or every poll would count as a
 /// change and re-render the whole table.
 export function setRowsIfChanged(table, rows, volatile = null) {
@@ -54,7 +54,7 @@ export function setText(el, text) {
 
 /// Writes `html` into `host` only when it differs from what was last written
 /// there. Returns true when the DOM was actually replaced, so callers
-/// re-attach their listeners exactly then — and never on an unchanged poll,
+/// re-attach their listeners exactly then - and never on an unchanged poll,
 /// which now touches no node at all.
 ///
 /// The cache is only valid while EVERY write to `host` goes through here: a
@@ -71,18 +71,18 @@ export function patchHtml(host, html) {
 
 /// Patches a KEYED row of cards in place. Each item is compared against the
 /// markup last written for ITS OWN key, so one node's uptime ticking rebuilds
-/// that one card and leaves every sibling — and any selection or hover inside
-/// it — untouched. `patchHtml` cannot do this: it compares the JOINED string,
+/// that one card and leaves every sibling - and any selection or hover inside
+/// it - untouched. `patchHtml` cannot do this: it compares the JOINED string,
 /// so a single value crossing a rounding boundary rebuilds the whole grid.
 ///
 /// `items` is `[{ key, html }]`, and each `html` should have exactly ONE root
-/// element — that element is what gets kept; an item whose html yields none
+/// element - that element is what gets kept; an item whose html yields none
 /// contributes no node, and is remembered as such so it is not re-parsed on
 /// every poll. The children end up in `items` order; a key that disappears
 /// takes its element with it, and a key that comes back is built fresh rather
 /// than resurrected, so no stale card can linger and no node can end up with
 /// two. Anything in `host` the key set does not own is swept, INCLUDING a text
-/// node some other writer left there — the element-only ordering walk below
+/// node some other writer left there - the element-only ordering walk below
 /// can never reach one.
 ///
 /// Returns true when any element was created, moved or removed, so callers
@@ -114,12 +114,12 @@ export function patchKeyedList(host, items) {
     next.set(key, { el, html });
     if (el) changed = true;
   }
-  // Everything the new key set does not own goes FIRST — before the ordering
+  // Everything the new key set does not own goes FIRST - before the ordering
   // walk, not after it. Removing afterwards parked the cursor on an element
   // that was already doomed: nothing ever matched it, so every survivor behind
   // a changed card was re-inserted in front of it (six insertBefore calls on a
   // six-node fleet where one is needed). Sweeping childNodes rather than only
-  // elements also clears what the walk below cannot see — a text node left by
+  // elements also clears what the walk below cannot see - a text node left by
   // a `setText` or a raw `textContent =` on this same host, which no later
   // pass could ever reach. A host never written by key lands here too: it owns
   // nothing, so all of it goes.
@@ -131,7 +131,7 @@ export function patchKeyedList(host, items) {
     changed = true;
   }
   // Put survivors and newcomers in order, moving only what is actually out of
-  // place: the ordinary poll — same nodes, same order — matches `cursor` on
+  // place: the ordinary poll - same nodes, same order - matches `cursor` on
   // every step and touches no node at all. Only nodes the new key set owns are
   // left in `host` now, so the walk always ends with `cursor` at null and
   // there is nothing to clean up behind it.
@@ -174,7 +174,7 @@ export function paintStatCards(host, specs) {
 }
 
 // Writes a job log into its <pre> without disturbing the reader. A log only
-// grows while its job runs, so the new tail is APPENDED as a text node — the
+// grows while its job runs, so the new tail is APPENDED as a text node - the
 // text already on screen, and with it the scroll position of someone reading
 // an earlier line, is left alone. A reader parked at the bottom is kept at
 // the bottom so the tail stays in view. Anything but growth rewrites it.
@@ -193,8 +193,8 @@ export function paintJobLog(pre, lines) {
 // A one-element slot for what appears and disappears with the data (a state
 // chip, a media badge, a scan bar, a hint): the element stays the same node
 // for as long as it stays on, so its attributes can be patched in place.
-// `hidden` would not do — badge and component CSS set `display`, which wins
-// over the UA's `[hidden]` rule — and the wrapper is `display: contents` so it
+// `hidden` would not do - badge and component CSS set `display`, which wins
+// over the UA's `[hidden]` rule - and the wrapper is `display: contents` so it
 // adds no box to the flex rows it sits in. Put `SLOT` on the wrapper element.
 export const SLOT = 'style="display:contents"';
 export function slotEl(slot, on, key, html) {

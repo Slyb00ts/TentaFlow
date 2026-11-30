@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/iframe.rs — IFrame (catalog §8 0x060A)
+// File: protocol/ui/specialized/iframe.rs - IFrame (catalog §8 0x060A)
 // Sandboxed embed; full security gating (https-only URL, manifest allowlist,
 // sandbox token blacklist) is enforced by the host validator (Krok 4). The
 // typed SDK layer reflects the on-wire schema only.

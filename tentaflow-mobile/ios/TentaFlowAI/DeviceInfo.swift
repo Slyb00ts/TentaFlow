@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: DeviceInfo.swift
-// Opis: FFI helpers — informacje o urzadzeniu iOS (nazwa, RAM) dla Rust core
+// Opis: FFI helpers - informacje o urzadzeniu iOS (nazwa, RAM) dla Rust core
 // =============================================================================
 
 import UIKit
 
-/// Zwraca nazwe urzadzenia (np. "Piotrek's iPhone") — Rust zwalnia przez free()
+/// Zwraca nazwe urzadzenia (np. "Piotrek's iPhone") - Rust zwalnia przez free()
 @_cdecl("tentaflow_get_device_name")
 func tentaflowGetDeviceName() -> UnsafeMutablePointer<CChar>? {
     let name = UIDevice.current.name

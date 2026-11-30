@@ -1,4 +1,4 @@
-// ===== File: common/mod.rs — the mlx-lm oracle, shared by every executor =====
+// ===== File: common/mod.rs - the mlx-lm oracle, shared by every executor =====
 //
 // One recording of what mlx-lm produced for Bielik, and one way of asking "is
 // this the same". Shared because the point of the comparison is that it does
@@ -58,7 +58,7 @@ pub fn checkpoint() -> Option<PathBuf> {
 ///
 /// Nie `rel_l2`: przy pierwszym tokenie model nie ma kontekstu i logity są
 /// prawie płaskie, więc ich norma jest mała i KAŻDA różnica wygląda w niej
-/// wielko — miara mówiłaby wtedy o rozkładzie wyjścia, a nie o zgodności.
+/// wielko - miara mówiłaby wtedy o rozkładzie wyjścia, a nie o zgodności.
 /// Rozpiętość `max - min` jest tym, wobec czego różnica faktycznie się liczy,
 /// bo to ona decyduje o kolejności tokenów.
 pub fn spread_error(got: &[f32], want: &[f32]) -> f64 {
@@ -83,8 +83,8 @@ pub fn top_k(logits: &[f32], k: usize) -> Vec<usize> {
 /// every other disagreement in the leading few required to be a TIE rather than
 /// forgiven.
 ///
-/// The two sides round differently by construction — the reference keeps f32
-/// where the kernels quantize activations to int8 — so two logits within that
+/// The two sides round differently by construction - the reference keeps f32
+/// where the kernels quantize activations to int8 - so two logits within that
 /// rounding of each other may come out in either order. Demanding the exact
 /// order fails on arithmetic that is right; dropping the order entirely passes
 /// for arithmetic that is wrong. So a swap is allowed only when the REFERENCE
@@ -93,7 +93,7 @@ pub fn top_k(logits: &[f32], k: usize) -> Vec<usize> {
 ///
 /// One rule per RANK and none for the set, deliberately. A fixed window has an
 /// edge, and comparing membership across it fails for the pair that straddles
-/// it however close they are — which is an artefact of the window, not a
+/// it however close they are - which is an artefact of the window, not a
 /// finding. Holding each rank to the tie rule covers the same ground without
 /// it: a genuinely different token there is separated in the reference by far
 /// more than the error being measured, and says so.
@@ -116,7 +116,7 @@ pub fn agrees(what: &str, got: &[f32], want: &[f32], bound: f64) {
     // A swap is explained exactly when THIS RUN's error on THOSE TWO logits is
     // together enough to invert their order. Local on purpose: the earlier
     // version held the gap against the run's RMS over the whole vocabulary,
-    // which is the wrong statistic — the error at any single pair is routinely
+    // which is the wrong statistic - the error at any single pair is routinely
     // several times the mean, so a real tie could be reported as a divergence.
     // A genuinely different token cannot pass this: its separation is orders
     // above the error at either end of it.
@@ -129,7 +129,7 @@ pub fn agrees(what: &str, got: &[f32], want: &[f32], bound: f64) {
         assert!(
             separation <= slack,
             "{what}: miejsce {rank} zamienione, a wzorzec dzieli je o {separation:.4} \
-             przy błędzie {slack:.4} na tej parze — to nie jest remis"
+             przy błędzie {slack:.4} na tej parze - to nie jest remis"
         );
     }
     assert!(

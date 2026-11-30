@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/fragment.rs — UFP/2 fragmentation (§10)
+// File: protocol/frame/fragment.rs - UFP/2 fragmentation (§10)
 // Purpose: split logical envelopes whose body exceeds the transport MTU into
 // per-fragment envelopes (sender side) and reassemble incoming fragments
 // into a logical envelope (receiver side).
@@ -175,7 +175,7 @@ pub fn split_envelope_into_fragments(
             fragment_count: Some(fragment_count),
             forwarded_via: None,
         };
-        // Drop any inherited signature — sender will re-sign each fragment.
+        // Drop any inherited signature - sender will re-sign each fragment.
         fragment.auth.signature = None;
         if logical.flags.contains(Flags::IS_SIGNED) {
             let key = crypto.signing_key.ok_or_else(|| {
@@ -196,7 +196,7 @@ pub fn split_envelope_into_fragments(
 pub enum AcceptOutcome {
     /// More fragments needed; reassembly continues.
     Buffered,
-    /// Duplicate of an already-buffered fragment with byte-identical body —
+    /// Duplicate of an already-buffered fragment with byte-identical body -
     /// silently idempotent (e.g. transport retransmit).
     Duplicate,
     /// All fragments now present; reassembly completed. Caller MUST now run
@@ -285,12 +285,12 @@ impl ReassemblyManager {
     }
 
     /// Accept one incoming fragment. `now_ms` is the receiver's current
-    /// monotonic timestamp (used only for reassembly timeout — replay
+    /// monotonic timestamp (used only for reassembly timeout - replay
     /// protection lives in 4c1f and runs BEFORE this function).
     ///
     /// The fragment MUST already have passed signature verification at the
     /// transport layer (4c1d `receive_envelope_pipeline` is NOT suitable
-    /// because it rejects IS_FRAGMENT — use `sign::verify_envelope` directly
+    /// because it rejects IS_FRAGMENT - use `sign::verify_envelope` directly
     /// for each fragment before calling).
     pub fn accept_fragment(
         &self,
@@ -350,7 +350,7 @@ impl ReassemblyManager {
         // exists for this key, and (c) take the per-key inner lock. The inner
         // lock guard borrows from the outer HashMap, so we must hold the outer
         // lock while we acquire and use the inner lock. The function holds the
-        // outer lock for the whole accept call — concurrent fragments for
+        // outer lock for the whole accept call - concurrent fragments for
         // DIFFERENT keys serialise behind it briefly, which is acceptable for
         // the small critical sections involved.
         let mut outer = self
@@ -358,7 +358,7 @@ impl ReassemblyManager {
             .lock()
             .expect("reassembly outer mutex poisoned");
 
-        // Opportunistic timeout sweep — drop any buffer whose first fragment
+        // Opportunistic timeout sweep - drop any buffer whose first fragment
         // arrived more than `reassembly_timeout_ms` ago.
         let timeout = self.reassembly_timeout_ms;
         outer.retain(|_k, buf_mutex| {
@@ -391,7 +391,7 @@ impl ReassemblyManager {
             return Err(FrameError::new(
                 FrameErrorCode::FragmentAssemblyError,
                 format!(
-                    "accept_fragment: fragment_count {} differs from buffered {} (§10.1 — buffer evicted)",
+                    "accept_fragment: fragment_count {} differs from buffered {} (§10.1 - buffer evicted)",
                     count, buffered
                 ),
             ));
@@ -970,7 +970,7 @@ mod tests {
         .unwrap();
         let mgr = ReassemblyManager::default();
         let _ = mgr.accept_fragment(frags[0].clone(), 0).unwrap();
-        // Tamper fragment 0 to a different body — conflict.
+        // Tamper fragment 0 to a different body - conflict.
         frags[0].body = b"XXXXXXXX".to_vec();
         let r = mgr.accept_fragment(frags[0].clone(), 0);
         assert!(r.is_err());
@@ -1064,7 +1064,7 @@ mod tests {
         let mgr = ReassemblyManager::new(MAX_REASSEMBLY_BYTES, 10);
         let _ = mgr.accept_fragment(frags[0].clone(), 0).unwrap();
         assert_eq!(mgr.buffer_count(), 1);
-        // Submit another fragment far in the future — sweep evicts buffer first.
+        // Submit another fragment far in the future - sweep evicts buffer first.
         let _ = mgr.accept_fragment(frags[1].clone(), 1_000).unwrap();
         assert_eq!(mgr.buffer_count(), 1, "new buffer created after eviction");
     }

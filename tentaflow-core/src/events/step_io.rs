@@ -1,4 +1,4 @@
-// ===== File: events/step_io.rs — what a flow step received and produced, stored compressed =====
+// ===== File: events/step_io.rs - what a flow step received and produced, stored compressed =====
 //
 // A step row says WHEN a node ran; this says WHAT it was given and what it
 // returned (prompts sent to a model, the model's answer, the passages a
@@ -8,7 +8,7 @@
 //
 // Each side is capped so one oversized payload cannot dominate the file; the
 // stored body says how many bytes it dropped, so a cut is never mistaken for
-// the whole content. Redaction runs BEFORE compression — afterwards the text is
+// the whole content. Redaction runs BEFORE compression - afterwards the text is
 // opaque to the scrubber.
 
 use std::io::{Read, Write};

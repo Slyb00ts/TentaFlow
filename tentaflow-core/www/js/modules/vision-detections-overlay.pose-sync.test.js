@@ -2,7 +2,7 @@
 // File: modules/vision-detections-overlay.pose-sync.test.js
 // Purpose: unit tests of how vision-detections-overlay.js picks the gesture-engine
 //          (pose) frame for the picture on screen. The methods belong to a class
-//          that needs the DOM, so — like the OCR votes test — their source is cut
+//          that needs the DOM, so - like the OCR votes test - their source is cut
 //          out of the real file and evaluated on a stand-in `this`.
 // =============================================================================
 

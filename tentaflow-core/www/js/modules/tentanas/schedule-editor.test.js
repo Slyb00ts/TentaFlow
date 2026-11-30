@@ -156,7 +156,7 @@ test('the schedule editor refuses a COARSE retention shorter than the protection
   assert.match(err.textContent, /30 dni/);
 
   // 30 daily covers the window, and the complaint moves on to the next COARSE
-  // tier that is still too short — 4 weekly is 28 days.
+  // tier that is still too short - 4 weekly is 28 days.
   typeInto(win.querySelector('#nas-ss-keepDaily'), '30');
   confirmWindow(win);
   await flush();

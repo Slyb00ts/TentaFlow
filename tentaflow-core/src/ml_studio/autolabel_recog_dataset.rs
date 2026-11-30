@@ -1,15 +1,15 @@
-// ===== File: ml_studio/autolabel_recog_dataset.rs — RF-DETR batch auto-label =====
+// ===== File: ml_studio/autolabel_recog_dataset.rs - RF-DETR batch auto-label =====
 //
 // Runs the IN-CORE RF-DETR ADR detector over every image of a recognition COCO
 // dataset and writes the detections back into `_annotations.coco.json` as editable
-// COCO annotations — a "starting point" the user corrects in the existing editor.
+// COCO annotations - a "starting point" the user corrects in the existing editor.
 // No external service, no HTTP, no model deploy: the detector is the same always-on
 // camera-CV path (`vision::detector_rfdetr`), loaded ONCE per job.
 //
 // Decoding + per-image inference is MINUTES of work for a large dataset, so (like
 // `build_recog_dataset`) it runs as an async background job: the request returns a
 // job id immediately and the UI polls `AutolabelProgress`. One auto-label per
-// dataset at a time. `mode` is "only_empty" (default — never overwrite manual
+// dataset at a time. `mode` is "only_empty" (default - never overwrite manual
 // corrections) or "overwrite" (replace every image's annotations).
 //
 // The detector is feature-gated behind `inference-vision-gpu` (mirroring the camera
@@ -141,7 +141,7 @@ pub fn spawn_autolabel(
             mode,
         );
         anyhow::bail!(
-            "auto-etykietowanie wymaga wbudowanego detektora wizyjnego (feature inference-vision-gpu) — niedostępne w tej kompilacji"
+            "auto-etykietowanie wymaga wbudowanego detektora wizyjnego (feature inference-vision-gpu) - niedostępne w tej kompilacji"
         );
     }
 
@@ -154,7 +154,7 @@ pub fn spawn_autolabel(
         }
         if !try_claim_dataset(&dataset_id) {
             anyhow::bail!(
-                "auto-etykietowanie tego datasetu już trwa — poczekaj na jego zakończenie"
+                "auto-etykietowanie tego datasetu już trwa - poczekaj na jego zakończenie"
             );
         }
 
@@ -172,7 +172,7 @@ pub fn spawn_autolabel(
         tokio::spawn(async move {
             let jid = job_id_task.clone();
             let did = dataset_id.clone();
-            // Decode + GPU inference is blocking — keep it off the async worker.
+            // Decode + GPU inference is blocking - keep it off the async worker.
             let result = tokio::task::spawn_blocking(move || {
                 run_autolabel(&job_id_task, &train_dir, threshold as f32, &mode)
             })
@@ -233,7 +233,7 @@ fn run_autolabel(job_id: &str, train_dir: &Path, threshold: f32, mode: &str) -> 
         })
         .unwrap_or_default();
     if name_to_cat.is_empty() {
-        anyhow::bail!("COCO bez kategorii — uruchom najpierw budowę datasetu");
+        anyhow::bail!("COCO bez kategorii - uruchom najpierw budowę datasetu");
     }
 
     // Images keyed by COCO image id, plus the ordered list to iterate.
@@ -280,13 +280,13 @@ fn run_autolabel(job_id: &str, train_dir: &Path, threshold: f32, mode: &str) -> 
     let mut done: u64 = 0;
     for (image_id, file_name) in &images {
         done += 1;
-        // In only_empty mode skip images that already had annotations at job start —
+        // In only_empty mode skip images that already had annotations at job start -
         // running the detector on them would be wasted work (they are kept regardless
         // on the fresh re-read below).
         let skip = mode != "overwrite" && existing_counts.get(image_id).copied().unwrap_or(0) > 0;
         if !skip {
             let img_path = train_dir.join(file_name);
-            // A single unreadable/corrupt image must not abort the whole job — log and
+            // A single unreadable/corrupt image must not abort the whole job - log and
             // skip it (it stays without auto-labels, editable by hand).
             match decode_rgb(&img_path) {
                 Ok((rgb, w, h)) => match detector.detect(&rgb, w, h) {

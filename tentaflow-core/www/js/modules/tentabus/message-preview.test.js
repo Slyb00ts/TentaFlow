@@ -169,7 +169,7 @@ test('the correlation column shows the id shortened with the whole id in its tit
   const rows = win.querySelector('[data-role="table"]').rows;
   assert.match(rows[0].correlation, /0193c7e2…7a55/);
   assert.ok(rows[0].correlation.includes(`title="${CORR}"`));
-  assert.equal(rows[1].correlation, '—');
+  assert.equal(rows[1].correlation, '-');
 });
 
 test('the detail of a stamped message links to its chain in Events', async () => {

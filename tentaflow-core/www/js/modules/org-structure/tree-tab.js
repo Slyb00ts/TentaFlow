@@ -1,14 +1,14 @@
 // =============================================================================
 // File: modules/org-structure/tree-tab.js
 // Description: The Drzewo tab of the organization structure screen: the chart
-//   (tf-org-tree) with its toolbar — search with the path from the root,
-//   "Moja pozycja", persons / units, functional lines, export, presentation —
+//   (tf-org-tree) with its toolbar - search with the path from the root,
+//   "Moja pozycja", persons / units, functional lines, export, presentation -
 //   the path strip, the read-only detail panel and the legend. Presentation
 //   mode is a stage (chart + panel, nothing else) taken fullscreen, or pinned
 //   over the page when the browser refuses the Fullscreen API.
 //   Nothing here writes. Editing is the edit mode (edit-mode.js): it plugs in through
 //   `registerEditEntry`, which makes "Edytuj strukturę" appear for `org.admin`, and is handed
-//   the chart, the inspector slot and the model through a small `api` — the chart, the model
+//   the chart, the inspector slot and the model through a small `api` - the chart, the model
 //   and the selection stay this tab's. While it is open the structure it shows is its own
 //   (the effective day), so a refresh from the screen is ignored until it closes.
 // =============================================================================
@@ -151,7 +151,7 @@ function renderLegend() {
 }
 
 function chipLabel(node) {
-  return node.vacant ? `${node.role} — ${t('vacancy')}` : node.name;
+  return node.vacant ? `${node.role} - ${t('vacancy')}` : node.name;
 }
 
 function renderPath() {
@@ -215,7 +215,7 @@ function positionDetail(node) {
   ];
   return {
     avatar: node.vacant ? '' : `<tf-avatar size="lg" initials="${escapeAttr(initialsOf(node.name))}"></tf-avatar>`,
-    title: node.vacant ? `— ${t('vacancy')} —` : node.name,
+    title: node.vacant ? `- ${t('vacancy')} -` : node.name,
     subtitle: node.role,
     entries,
   };

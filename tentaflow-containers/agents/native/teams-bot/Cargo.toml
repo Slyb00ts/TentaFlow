@@ -2,7 +2,7 @@
 name = "tentaflow-teams-bot"
 version = "0.1.0"
 edition = "2021"
-description = "Sidecar do spotkan Teams — automatyzacja przegladarki + audio pipeline"
+description = "Sidecar do spotkan Teams - automatyzacja przegladarki + audio pipeline"
 
 [[bin]]
 name = "tentaflow-meeting"
@@ -21,15 +21,15 @@ tokio = { workspace = true, features = ["full"] }
 chromiumoxide = { workspace = true }
 futures = { workspace = true }
 
-# WebSocket serwer localhost — most audio miedzy Chromium (JS) a Rust
+# WebSocket serwer localhost - most audio miedzy Chromium (JS) a Rust
 tokio-tungstenite = { workspace = true }
 
-# Lock-free atomic snapshot — uzywany dla roster JSON cache (dom_observer ->
+# Lock-free atomic snapshot - uzywany dla roster JSON cache (dom_observer ->
 # STT hot path). Pozwala uniknac async RwLock + serde_json::to_string per
 # segment STT.
 arc-swap = { workspace = true }
 
-# Silero VAD — pure Rust implementation z tentaflow-voice
+# Silero VAD - pure Rust implementation z tentaflow-voice
 tentaflow-voice = { workspace = true }
 parking_lot = { workspace = true }
 
@@ -50,7 +50,7 @@ anyhow = { workspace = true }
 hex = { workspace = true, default-features = true }
 uuid = { workspace = true, features = ["v4"] }
 bytemuck = { workspace = true }
-# Dekodowanie base64 z DomEvent::VideoFrame — JS→Rust przez CDP binding nosi
+# Dekodowanie base64 z DomEvent::VideoFrame - JS→Rust przez CDP binding nosi
 # tylko JSON, więc binarne klatki idą jako base64; tu wracamy do bajtów
 # zanim payload trafi do CBOR.
 base64 = { workspace = true }

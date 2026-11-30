@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: roles/reverse_proxy.rs
-// Opis: Rola ReverseProxy — sidecar nasluchuje iroh od routera i forwarduje
+// Opis: Rola ReverseProxy - sidecar nasluchuje iroh od routera i forwarduje
 //       requesty do lokalnego HTTP API silnika (vLLM, llama.cpp-server, sglang,
 //       sherpa itp). Obsluguje OpenAI-compatible chat/embeddings + raw HTTP
 //       passthrough. SSE z upstreamu mapowane na ModelStreamChunk.
@@ -34,7 +34,7 @@ pub async fn run(config: SidecarConfig) -> Result<()> {
             timeout_ms,
             api,
         } => (upstream_url.clone(), *timeout_ms, api.clone()),
-        _ => anyhow::bail!("ReverseProxy::run wywolany z bledna rola"),
+        _ => anyhow::bail!("ReverseProxy::run wywołany z błędną rolą"),
     };
 
     let handler = Arc::new(ReverseProxyHandler::new(
@@ -69,7 +69,7 @@ pub async fn run(config: SidecarConfig) -> Result<()> {
     let sh_tx = shutdown_tx.clone();
     tokio::spawn(async move {
         let _ = tokio::signal::ctrl_c().await;
-        tracing::info!("Ctrl+C — wysylam shutdown");
+        tracing::info!("Ctrl+C - wysylam shutdown");
         let _ = sh_tx.send(true);
     });
 
@@ -115,7 +115,7 @@ impl ReverseProxyHandler {
             UpstreamApi::LlamaCpp => format!("{}/v1/chat/completions", self.upstream.trim_end_matches('/')),
             UpstreamApi::Sherpa => {
                 return Err(HandleError::UnsupportedRequest(
-                    "Sherpa API nie obsluguje chat".into(),
+                    "Sherpa API nie obsługuje chat".into(),
                 ))
             }
             UpstreamApi::RawHttp => format!("{}/chat/completions", self.upstream.trim_end_matches('/')),
@@ -151,7 +151,7 @@ impl ReverseProxyHandler {
         // zdeserializowac bajty ModelResponse jako ModelStreamChunk i konczy
         // sie "subtree pointer overran range" (discriminanty enumow ModelResult
         // i StreamChunkType collide-uja). Dlatego niezaleznie od request.stream
-        // zawsze zwracamy strumien — dla stream=false to pojedynczy
+        // zawsze zwracamy strumien - dla stream=false to pojedynczy
         // TextDelta + Done zbudowany z unary upstreamu.
         if request.stream {
             // body["stream"] juz jest true.
@@ -357,8 +357,8 @@ impl ReverseProxyHandler {
                         chunk: StreamChunkType::Error(ErrorInfo {
                             error_type: ErrorType::InternalError,
                             message: format!(
-                                "upstream zwrocil pusty stream (read {total_bytes}B, 0 chunks). \
-                                 Sprawdz czy backend obsluguje OpenAI streaming i czy nie zwrocil bledu."
+                                "upstream zwrócił pusty stream (read {total_bytes}B, 0 chunks). \
+                                 Sprawdź czy backend obsługuje OpenAI streaming i czy nie zwrócił błędu."
                             ),
                             details: None,
                         }),
@@ -489,7 +489,7 @@ impl ReverseProxyHandler {
                 }))
             }
             other => Err(HandleError::UnsupportedRequest(format!(
-                "AudioOperation {:?} nie obslugiwany przez ReverseProxy (na razie tylko TTS/STT)",
+                "AudioOperation {:?} nie obsługiwany przez ReverseProxy (na razie tylko TTS/STT)",
                 std::mem::discriminant(other)
             ))),
         }
@@ -581,7 +581,7 @@ impl ModelHandler for ReverseProxyHandler {
             ModelPayload::Audio(p) => self.handle_audio(&request, p).await,
             ModelPayload::PrefixCacheInit(p) => self.handle_prefix_cache_init(p).await,
             other => Err(HandleError::UnsupportedRequest(format!(
-                "payload {:?} nie obslugiwany przez ReverseProxy",
+                "payload {:?} nie obsługiwany przez ReverseProxy",
                 std::mem::discriminant(other)
             ))),
         }
@@ -593,7 +593,7 @@ impl ModelHandler for ReverseProxyHandler {
 /// `ModelStreamChunk`). Dla `Completion` wysylamy `TextDelta(text)` + `Done`,
 /// dla `Error` wysylamy `Error(...)` + `Done`. Inne warianty (Embeddings,
 /// Audio, ...) sa przenoszone w `Done.final_metrics=None` po wczesniejszym
-/// best-effort tekstowym opisie — w praktyce ten path jest uzywany tylko dla
+/// best-effort tekstowym opisie - w praktyce ten path jest uzywany tylko dla
 /// chat completion, ale fallback jest defensywny.
 fn wrap_unary_as_stream(outcome: ModelOutcome) -> ModelOutcome {
     let response = match outcome {

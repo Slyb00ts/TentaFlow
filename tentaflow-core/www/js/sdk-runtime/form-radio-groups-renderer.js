@@ -225,7 +225,7 @@ function bindGroupSelection(group, options, bindPath, ctx) {
 }
 
 // =============================================================================
-// RadioGroup (0x030D) — uses <tf-radio-group> + <tf-radio> children
+// RadioGroup (0x030D) - uses <tf-radio-group> + <tf-radio> children
 // =============================================================================
 
 export const RADIO_GROUP_TAG = 0x030D;
@@ -324,7 +324,7 @@ function renderRadioGroup(component, ctx) {
 }
 
 // =============================================================================
-// RadioCardGroup (0x030E) — card-styled radio group
+// RadioCardGroup (0x030E) - card-styled radio group
 // =============================================================================
 
 export const RADIO_CARD_GROUP_TAG = 0x030E;

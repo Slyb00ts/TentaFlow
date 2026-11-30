@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/security_audit_chain.rs — integration coverage for the F1b P4
+// File: tests/security_audit_chain.rs - integration coverage for the F1b P4
 // audit Merkle chain. Drives the public `audit::verify::verify_chain` API
 // against rows produced by the production audit writer (`log_audit` in
 // `db::repository`) and asserts the standard tamper scenarios from
@@ -141,7 +141,7 @@ fn raw_bypass_insert_after_chain_start_is_tamper() {
 
     {
         let conn = pool.write().unwrap();
-        // Direct raw INSERT bypassing `log_audit` — leaves prev_hash/hash NULL.
+        // Direct raw INSERT bypassing `log_audit` - leaves prev_hash/hash NULL.
         conn.execute(
             "INSERT INTO audit_log (action, risk_class) VALUES ('snuck_in', 'unclassified')",
             [],

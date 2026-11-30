@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/catalog/manifest-store.js
-// Opis: Store manifestu silnikow AI — ladowany asynchronicznie z
+// Opis: Store manifestu silnikow AI - ladowany asynchronicznie z
 //       /js/generated/services-manifest.js (ESM, produkt build.rs).
 //       Udostepnia filtrowanie per kategoria oraz kompatybilnosc z host OS.
 // =============================================================================
@@ -91,7 +91,7 @@ export function deploySections(service) {
 
 /// Tri-state DGX Spark gate. `engine.dgx_spark === true` = silnik dziala
 /// TYLKO na Sparku (vllm-spark); `false` = silnik NIE dziala na Sparku
-/// (PyPI vllm/torch wheels sm_120 max — crash na sm_121); brak/null = brak
+/// (PyPI vllm/torch wheels sm_120 max - crash na sm_121); brak/null = brak
 /// ograniczenia. `host.isDgxSpark` przychodzi z catalog.js jako derivative
 /// z gpuNames + os.
 function dgxSparkOk(service, host) {
@@ -107,13 +107,13 @@ export function isClusterCapable(service) {
   return service?.engine?.cluster_capable === true;
 }
 
-/// Runtime istniejacy wylacznie pod wlasne presety modeli — katalog chowa jego
+/// Runtime istniejacy wylacznie pod wlasne presety modeli - katalog chowa jego
 /// kafelek z sekcji silnikow, kafelki modeli zostaja.
 export function isPresetOnly(service) {
   return service?.engine?.preset_only === true;
 }
 
-/// `[engine] lifecycle = "on-demand"` — silnik nie trzyma dlugozyjacego procesu,
+/// `[engine] lifecycle = "on-demand"` - silnik nie trzyma dlugozyjacego procesu,
 /// instancje powstaja per zadanie. Dla takiego serwisu brak procesu to stan
 /// normalny, a nie awaria, wiec UI nie moze go pokazywac jako "zatrzymany".
 export function isOnDemand(service) {
@@ -121,7 +121,7 @@ export function isOnDemand(service) {
 }
 
 /// A managed-CLI coding agent (codex/claude-code/grok-build/muse-code) is never
-/// deployed as a `services` row — it runs through a provider account and an
+/// deployed as a `services` row - it runs through a provider account and an
 /// on-demand bridge instead. Catalog must open the "Konta agentów" screen for
 /// this tile, never the deploy wizard (server refuses the deploy anyway).
 export function isManagedCliAgent(service) {
@@ -141,7 +141,7 @@ export function presetFitsHost(preset, host) {
 
 export function isEngineCompatible(service, hostOs, host) {
   if (!service) return false;
-  // Cluster target ma os=null (heterogeniczne wezly) — nie filtrujemy po OS,
+  // Cluster target ma os=null (heterogeniczne wezly) - nie filtrujemy po OS,
   // pokazujemy wylacznie silniki cluster-capable (multi-node tensor-parallel).
   // Bramka Sparka obowiazuje TAK SAMO jak dla pojedynczego noda: klaster ze
   // Sparkow nie moze proponowac silnika oznaczonego `dgx_spark = false`
@@ -170,7 +170,7 @@ export function compatibleForHost(hostOs, host) {
   return services.filter((s) => isEngineCompatible(s, hostOs, host));
 }
 
-/// Lista kategorii z >=1 silnikiem — auto-hide pustych.
+/// Lista kategorii z >=1 silnikiem - auto-hide pustych.
 export function nonEmptyCategories() {
   const present = new Set();
   services.forEach((s) => {
@@ -179,7 +179,7 @@ export function nonEmptyCategories() {
   return CATEGORY_ORDER.filter((c) => present.has(c));
 }
 
-/// Lista presetow modeli dla engine — obsluguje oba warianty schematu.
+/// Lista presetow modeli dla engine - obsluguje oba warianty schematu.
 export function modelPresets(service) {
   if (!service) return [];
   if (Array.isArray(service.model_presets)) return service.model_presets;

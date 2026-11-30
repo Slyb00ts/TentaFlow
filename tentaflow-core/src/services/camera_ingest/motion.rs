@@ -1,10 +1,10 @@
-// ===== File: motion.rs — lighting-robust directional motion in a zone =====
+// ===== File: motion.rs - lighting-robust directional motion in a zone =====
 //
 // Algorithmic core of the zone-based, motion-triggered event recorder. The YOLO
 // vehicle detector routinely misses tankers that fill the frame (no context,
 // out-of-training-scale, nano model), so recording cannot rely on detections.
 // This estimator produces an independent motion signal that fires on any large
-// moving object AND stays robust to weather / lighting flicker — the exact
+// moving object AND stays robust to weather / lighting flicker - the exact
 // failure mode of naive background subtraction.
 //
 // Illumination-invariance method (chosen): per-block ZERO-MEAN NORMALISED
@@ -29,7 +29,7 @@ pub struct MotionSignal {
     pub dir_x: f32,
     /// Motion strength, 0.0..=1.0 (median coherent block displacement, normalised).
     pub magnitude: f32,
-    /// Normalised x-position (0.0..=1.0, full-frame coords) of the moving mass —
+    /// Normalised x-position (0.0..=1.0, full-frame coords) of the moving mass -
     /// used to tell "entered from the left" vs "exited on the right".
     pub centroid_x: f32,
     /// Fraction of evaluated blocks that agree on the dominant direction, 0.0..=1.0.
@@ -177,7 +177,7 @@ impl MotionEstimator {
                 let r0 = by * PH;
                 let (cur_var, cur_mu) = block_stats(&cur, c0, r0);
                 if cur_var < TEX_FLOOR {
-                    continue; // flat patch: matching is meaningless — not evaluated
+                    continue; // flat patch: matching is meaningless - not evaluated
                 }
                 evaluated += 1;
 
@@ -392,7 +392,7 @@ fn block_stats(img: &[f32], c0: usize, r0: usize) -> (f32, f32) {
 }
 
 /// Zero-mean normalised cross-correlation between the current block at
-/// (cc,cr) — whose mean `cur_mu` and variance `cur_var` are precomputed — and a
+/// (cc,cr) - whose mean `cur_mu` and variance `cur_var` are precomputed - and a
 /// previous-frame patch at (pc,pr). Result in [-1, 1]; 0 for a flat prev patch.
 fn zncc(
     cur: &[f32],
@@ -486,7 +486,7 @@ mod tests {
                 if in_band {
                     // Broadband, non-periodic object texture (three incommensurate
                     // horizontal frequencies) so its autocorrelation has a single
-                    // sharp peak inside the search window — no aliasing / false
+                    // sharp peak inside the search window - no aliasing / false
                     // block match. Tied to object-local x, so it translates rigidly.
                     let ox = sx as f32;
                     v = 60.0

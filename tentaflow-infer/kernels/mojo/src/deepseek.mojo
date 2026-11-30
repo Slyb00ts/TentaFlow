@@ -1,4 +1,4 @@
-# ===== File: deepseek.mojo — przekształcenia aktywacji DeepSeeka V4 =====
+# ===== File: deepseek.mojo - przekształcenia aktywacji DeepSeeka V4 =====
 #
 # Pięć operacji, których nie ma w pozostałych architekturach, a bez których
 # ścieżka tego modelu nie policzy się poprawnie. Każda ma referencję CPU
@@ -30,7 +30,7 @@ def rmsnorm_head_f16(
 ):
     """Normalizacja RMS osobno dla każdej głowicy, BEZ wagi.
 
-    Q dostaje ją już po projekcji `wq_b`, obok zwykłej normy na wejściu — to
+    Q dostaje ją już po projekcji `wq_b`, obok zwykłej normy na wejściu - to
     druga, oddzielna normalizacja, a nie ta sama zastosowana inaczej.
     Jeden blok na głowicę; redukcja w f32 niezależnie od formatu zapisu.
     """
@@ -81,7 +81,7 @@ def rope_interleaved_f16(
     Reszta FORGE używa układu NeoX (pary `(i, i + dim/2)`), który dla tych wag
     daje liczby tego samego rzędu i inny wynik. `offset` wskazuje początek
     wycinka obejmowanego przez rope, bo tutaj obraca się tylko ogon głowicy.
-    `inverse` sprzęga obrót — tak wygląda rope nakładane na WYJŚCIE uwagi.
+    `inverse` sprzęga obrót - tak wygląda rope nakładane na WYJŚCIE uwagi.
     """
     idx = Int(global_idx.x)
     pairs = rope_dim // 2
@@ -170,7 +170,7 @@ def act_quant_fp8_f16(
     potęgi dwójki (`ue8m0`), w miejscu.
 
     Model przeszedł z tym trening (QAT), więc pominięcie kroku zmienia wartości
-    trafiające do cache'u KV — to nie jest opcjonalna optymalizacja.
+    trafiające do cache'u KV - to nie jest opcjonalna optymalizacja.
     """
     idx = Int(global_idx.x)
     groups = span // block
@@ -204,7 +204,7 @@ def act_quant_fp4_f16(
     block: Int,
     n_rows: Int,
 ):
-    """Ta sama symulacja, ale do FP4 E2M1 — używana przez indekser."""
+    """Ta sama symulacja, ale do FP4 E2M1 - używana przez indekser."""
     idx = Int(global_idx.x)
     groups = span // block
     if idx >= n_rows * groups:
@@ -234,7 +234,7 @@ def act_quant_fp4_f16(
 
 
 def _pow2i(exponent: Int32) -> Float32:
-    """`2^exponent` przez złożenie wykładnika IEEE 754 — dokładne i bez log/exp,
+    """`2^exponent` przez złożenie wykładnika IEEE 754 - dokładne i bez log/exp,
     tak jak w kernelach autorów modelu."""
     return bitcast[DType.float32, 1]((exponent + 127).cast[DType.uint32]() << 23)[0]
 
@@ -337,7 +337,7 @@ def compressor_pool_f16(
     `slots[block * window + w]` wskazuje wiersz źródłowy w `kv`/`score` dla
     pozycji `w` okna bloku `block`; wartość ujemna oznacza pozycję pustą, która
     ma dostać wagę zero. To przez tę tablicę przechodzi cała logika okien Z
-    ZAKŁADKĄ (stopień 4) — kernel nie musi o niej nic wiedzieć, a wariant bez
+    ZAKŁADKĄ (stopień 4) - kernel nie musi o niej nic wiedzieć, a wariant bez
     zakładki jest tym samym kernelem z inną tablicą.
 
     Jeden blok na wymiar-blok; redukcja po oknie jest szeregowa, bo okno ma
@@ -386,7 +386,7 @@ def sparse_attn_f16(
     """Uwaga liczona WYŁĄCZNIE po zebranych indeksach, z kotwicą.
 
     Dwa szczegóły przesądzają o poprawności. Indeks `-1` oznacza pozycję
-    zamaskowaną: jej wynik to minus nieskończoność, a wektor wartości zero —
+    zamaskowaną: jej wynik to minus nieskończoność, a wektor wartości zero -
     potraktowanie go jak zwykłego indeksu czyta cudzy wiersz. Kotwica
     (`sink[head]`) wchodzi WYŁĄCZNIE do mianownika softmaxu, jako dodatkowy
     logit o zerowym wektorze wartości.
@@ -405,7 +405,7 @@ def sparse_attn_f16(
         1024, Float32, address_space = AddressSpace.SHARED
     ]()
 
-    # Maksimum wyników — potrzebne przed wykładnikami, żeby softmax był stabilny.
+    # Maksimum wyników - potrzebne przed wykładnikami, żeby softmax był stabilny.
     var local_max: Float32 = -3.0e38
     var k = tid
     while k < n_idx:
@@ -496,7 +496,7 @@ def hc_sinkhorn_f32(
     `iters - 1` pełnych par wiersz+kolumna. Rozpoczęcie od wierszy daje inną
     macierz.
 
-    Jeden wątek na token — `hc` wynosi 4, więc macierz ma 16 elementów i
+    Jeden wątek na token - `hc` wynosi 4, więc macierz ma 16 elementów i
     zrównoleglanie wewnątrz tokenu nic by nie dało.
     """
     token = Int(global_idx.x)
@@ -546,7 +546,7 @@ def hc_sinkhorn_f32(
             k += 1
         j += 1
 
-    # Najpierw kolumny — dopiero potem pary wiersz+kolumna.
+    # Najpierw kolumny - dopiero potem pary wiersz+kolumna.
     var k = 0
     while k < hc:
         var total: Float32 = 0.0
@@ -625,7 +625,7 @@ def hc_expand_f16(
     poprzedniego strumienia przez macierz `comb`.
 
     Uwaga na kierunek indeksowania `comb`: mnożnik kopii wejściowej `i` przy
-    kopii wyjściowej `o` to `comb[i * hc + o]`, a nie odwrotnie — transpozycja
+    kopii wyjściowej `o` to `comb[i * hc + o]`, a nie odwrotnie - transpozycja
     daje poprawny kształt i inny model.
     """
     idx = Int(global_idx.x)
@@ -658,7 +658,7 @@ def index_score_f16(
     """Punktowanie pozycji przez indekser: `relu(q·k)` ważone per głowica i
     zsumowane po głowicach.
 
-    Prostownik przed ważeniem jest istotny — bez niego ujemne dopasowania
+    Prostownik przed ważeniem jest istotny - bez niego ujemne dopasowania
     odejmowałyby się od wyniku i zmieniały ranking pozycji.
 
     Jeden wątek na parę (token, blok); pętla po głowicach jest szeregowa, bo
@@ -692,7 +692,7 @@ def compressor_add_ape_f32(
     src: UnsafePointer[Float32, MutAnyOrigin],
     n: Int,
 ):
-    """`acc += src` nad `n` elementami w f32 — kodowanie pozycji kompresora
+    """`acc += src` nad `n` elementami w f32 - kodowanie pozycji kompresora
     (zapisane w checkpoincie jako f32) wchodzi do wyników bramki liczonych w tej
     samej precyzji."""
     i = Int(global_idx.x)
@@ -716,7 +716,7 @@ def moe_gate_sqrtsoftplus_f16(
 
     Rozdzielenie biasu jest tu istotne: wchodzi wyłącznie do rankingu. Dodanie
     go również do wag nie zmienia wyboru ekspertów, więc model dalej generuje
-    tekst — tylko gorszy, i nic tego nie zgłasza.
+    tekst - tylko gorszy, i nic tego nie zgłasza.
 
     Jeden blok na token; wybór na jednym wątku, bo `n_expert` to 256, a
     równoległa redukcja zmieniłaby rozstrzyganie remisów.
@@ -784,7 +784,7 @@ def swiglu_limit_f16(
     n: Int,
     limit: Float32,
 ):
-    """`silu(clamp_max(gate)) * clamp(up)` — SwiGLU DeepSeeka V4.
+    """`silu(clamp_max(gate)) * clamp(up)` - SwiGLU DeepSeeka V4.
 
     Obcięcia są NIESYMETRYCZNE i to nie jest przeoczenie autorów: bramka jest
     ograniczana tylko od góry, a wejście obustronnie. Oba przed mnożeniem.
@@ -816,7 +816,7 @@ def rmsnorm_mix_f32(
     """`mixes = (mix_fn @ x) * rsqrt(mean(x^2) + eps)` dla hyper-connections.
 
     Normalizacja obejmuje ZŁĄCZONE kopie strumienia rezydualnego, a nie każdą
-    osobno — stąd jeden `rsqrt` na token dla całej szerokości `hc * hidden`.
+    osobno - stąd jeden `rsqrt` na token dla całej szerokości `hc * hidden`.
     Wynik jest w f32, bo wchodzi wprost do Sinkhorna.
 
     Jeden blok na token; wątki dzielą się wierszami `mix_fn`.
@@ -874,7 +874,7 @@ def hc_head_reduce_f16(
 
     Jest PROSTSZA niż w bloku: sama sigmoida na `hc` mieszankach, bez Sinkhorna
     i bez macierzy mieszającej. Skala jest przy tym POJEDYNCZA dla wszystkich
-    kopii, podczas gdy blok ma trzy osobne — indeksowanie jej per kopia wychodzi
+    kopii, podczas gdy blok ma trzy osobne - indeksowanie jej per kopia wychodzi
     poza tablicę.
 
     Jeden blok na token.

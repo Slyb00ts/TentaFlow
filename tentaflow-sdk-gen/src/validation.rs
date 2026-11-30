@@ -1,5 +1,5 @@
 // =============================================================================
-// File: validation.rs — standalone manifest invariant checker
+// File: validation.rs - standalone manifest invariant checker
 // Purpose: verify a decoded `ManifestEnvelope` is internally consistent
 // without any reference to the in-process `tentaflow-sdk-spec` registry.
 // This is the exact validation contract a downstream C# / Python SDK
@@ -8,7 +8,7 @@
 //
 // On success, returns a `ValidationReport` with structural counts. On any
 // failure, returns a `ValidationError` describing the first defect (errors
-// short-circuit — manifests are expected to be either fully valid or
+// short-circuit - manifests are expected to be either fully valid or
 // rejected outright).
 // =============================================================================
 

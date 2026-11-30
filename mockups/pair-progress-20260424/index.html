@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TentaFlow — Pair progress dialog (mockup)</title>
+<title>TentaFlow - Pair progress dialog (mockup)</title>
 <style>
 /* =============================================================================
-   Pair progress dialog — zastepuje okienko "wpisz node_id / zeskanuj QR" po
+   Pair progress dialog - zastepuje okienko "wpisz node_id / zeskanuj QR" po
    kliknieciu "Sparuj". Pokazuje animowana timeline statusu handshake-u pairingu
    i auto-zamyka sie po 1.5s gdy dojdziemy do "Connected".
    Kroki:
-     1) preparing          — generowanie PIN, przygotowanie requestu
-     2) reach              — szukamy peera (relay/direct)
-     3) handshake          — PairingRequest -> PairingResponse
-     4) exchanging_keys    — TrustedKeysSync, NodeInfo
-     5) connected          — zielony check, auto-close za 1.5s
+     1) preparing          - generowanie PIN, przygotowanie requestu
+     2) reach              - szukamy peera (relay/direct)
+     3) handshake          - PairingRequest -> PairingResponse
+     4) exchanging_keys    - TrustedKeysSync, NodeInfo
+     5) connected          - zielony check, auto-close za 1.5s
    Stany alternatywne:
-     * error               — dowolny krok moze spasc (pokazane na kolejnym kafelku)
+     * error               - dowolny krok moze spasc (pokazane na kolejnym kafelku)
    ============================================================================= */
 
 :root {
@@ -150,7 +150,7 @@ body {
 }
 .pair-step:last-child { padding-bottom: 2px; }
 
-/* Linia pionowa od kropki do nastepnej — kolor zalezy od stanu "done" */
+/* Linia pionowa od kropki do nastepnej - kolor zalezy od stanu "done" */
 .pair-step::before {
   content: "";
   position: absolute;
@@ -180,7 +180,7 @@ body {
 }
 .step-dot svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2.4; }
 
-/* pending — nic poza domyslnym */
+/* pending - nic poza domyslnym */
 .pair-step.pending .step-dot {
   color: var(--text-3);
 }
@@ -192,7 +192,7 @@ body {
   opacity: 0.5;
 }
 
-/* active — gradient + pulsujaca obwodka */
+/* active - gradient + pulsujaca obwodka */
 .pair-step.active .step-dot {
   background: var(--gradient-accent);
   color: white;
@@ -207,14 +207,14 @@ body {
 .pair-step.active .step-dot svg { animation: step-spin 1s linear infinite; }
 @keyframes step-spin { to { transform: rotate(360deg); } }
 
-/* done — zielony check */
+/* done - zielony check */
 .pair-step.done .step-dot {
   background: rgba(34, 197, 94, 0.18);
   border-color: rgba(34, 197, 94, 0.55);
   color: var(--success);
 }
 
-/* error — czerwony krzyzyk */
+/* error - czerwony krzyzyk */
 .pair-step.error .step-dot {
   background: rgba(239, 68, 68, 0.18);
   border-color: rgba(239, 68, 68, 0.55);
@@ -350,7 +350,7 @@ body {
     </div>
 
     <div class="pair-steps">
-      <!-- 1 — done -->
+      <!-- 1 - done -->
       <div class="pair-step done">
         <div class="step-dot">
           <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
@@ -361,18 +361,18 @@ body {
         </div>
       </div>
 
-      <!-- 2 — done -->
+      <!-- 2 - done -->
       <div class="pair-step done">
         <div class="step-dot">
           <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
         </div>
         <div class="step-body">
           <div class="step-label">Nawiązywanie łączności</div>
-          <div class="step-detail">Relay iroh — use.iroh.network · kanał ALPN tentaflow-pairing/v1</div>
+          <div class="step-detail">Relay iroh - use.iroh.network · kanał ALPN tentaflow-pairing/v1</div>
         </div>
       </div>
 
-      <!-- 3 — active -->
+      <!-- 3 - active -->
       <div class="pair-step active">
         <div class="step-dot">
           <svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.22-8.56"/></svg>
@@ -383,7 +383,7 @@ body {
         </div>
       </div>
 
-      <!-- 4 — pending -->
+      <!-- 4 - pending -->
       <div class="pair-step pending">
         <div class="step-dot"></div>
         <div class="step-body">
@@ -392,7 +392,7 @@ body {
         </div>
       </div>
 
-      <!-- 5 — pending -->
+      <!-- 5 - pending -->
       <div class="pair-step pending">
         <div class="step-dot"></div>
         <div class="step-body">
@@ -413,7 +413,7 @@ body {
 </div>
 
 <!-- ========== 2) SUCCESS ========== -->
-<div class="stage-label">2 / Sukces — auto-close za 1.5s</div>
+<div class="stage-label">2 / Sukces - auto-close za 1.5s</div>
 <div class="tf-window" role="dialog" aria-modal="true">
   <div class="tf-window-head">
     <div class="head-ico" style="background: rgba(34,197,94,0.14); border-color: rgba(34,197,94,0.35); color: var(--success);">
@@ -518,17 +518,17 @@ body {
         </div>
         <div class="step-body">
           <div class="step-label">Wymiana handshake</div>
-          <div class="step-detail">read response len: connection lost — odbiorca zamknął strumień</div>
+          <div class="step-detail">read response len: connection lost - odbiorca zamknął strumień</div>
         </div>
       </div>
 
       <div class="pair-step pending">
         <div class="step-dot"></div>
-        <div class="step-body"><div class="step-label">Synchronizacja kluczy zaufania</div><div class="step-detail">—</div></div>
+        <div class="step-body"><div class="step-label">Synchronizacja kluczy zaufania</div><div class="step-detail">-</div></div>
       </div>
       <div class="pair-step pending">
         <div class="step-dot"></div>
-        <div class="step-body"><div class="step-label">Połączono</div><div class="step-detail">—</div></div>
+        <div class="step-body"><div class="step-label">Połączono</div><div class="step-detail">-</div></div>
       </div>
     </div>
 

@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: 03-macierz-dostepu.html
-     Opis: Macierz dostępu do zasobów (model/flow/alias) — 1:1 ze stylem
+     Opis: Macierz dostępu do zasobów (model/flow/alias) - 1:1 ze stylem
            uprawnień funkcji addonów: subtabs Per grupa / Per user / Per klucz /
            Domyślne, kolumny = zasoby, komórki tri-state allow/deny/inherit.
      ============================================================================= -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>Dostęp i klucze API — Macierz dostępu</title>
+<title>Dostęp i klucze API - Macierz dostępu</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 </head>
@@ -35,7 +35,7 @@
   <div class="screen-header">
     <span class="num">03</span>
     <h2>Macierz dostępu (jak uprawnienia funkcji addonów)</h2>
-    <div class="desc">Wiersze = podmioty (grupy / userzy / klucze ogólne) + wiersz „Domyślne”. Kolumny = zasoby pogrupowane (Modele / Flow / Aliasy). Komórka tri-state: ✓ allow · ✗ deny · — dziedzicz.</div>
+    <div class="desc">Wiersze = podmioty (grupy / userzy / klucze ogólne) + wiersz „Domyślne”. Kolumny = zasoby pogrupowane (Modele / Flow / Aliasy). Komórka tri-state: ✓ allow · ✗ deny · - dziedzicz.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -113,33 +113,33 @@
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
                 </tr>
                 <tr>
                   <td><div class="group-name">demo-poc</div><div class="group-meta">4 członków</div></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
                   <td class="func"><button class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></button></td>
                   <td class="func"><button class="perm-btn allow"><svg class="icon"><use href="#i-check"/></svg></button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
                 </tr>
                 <tr>
                   <td><div class="group-name">goście</div><div class="group-meta">12 członków</div></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
                   <td class="func"><button class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
-                  <td class="func"><button class="perm-btn inherit">—</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
+                  <td class="func"><button class="perm-btn inherit">-</button></td>
                 </tr>
                 <tr class="row-default">
-                  <td><div class="group-name">Domyślne (/v1)</div><div class="group-meta">fallback gdy brak reguły — DENY</div></td>
+                  <td><div class="group-name">Domyślne (/v1)</div><div class="group-meta">fallback gdy brak reguły - DENY</div></td>
                   <td class="func"><button class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></button></td>
                   <td class="func"><button class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></button></td>
                   <td class="func"><button class="perm-btn deny"><svg class="icon"><use href="#i-x"/></svg></button></td>
@@ -153,9 +153,9 @@
           </div>
 
           <div class="legend">
-            <div class="li"><span class="dot allow"></span>allow — jawnie dozwolone</div>
-            <div class="li"><span class="dot deny"></span>deny — jawnie zablokowane (wygrywa nad allow grupy)</div>
-            <div class="li"><span class="dot inherit"></span>dziedzicz — spada do reguły grupy / Domyślnych</div>
+            <div class="li"><span class="dot allow"></span>allow - jawnie dozwolone</div>
+            <div class="li"><span class="dot deny"></span>deny - jawnie zablokowane (wygrywa nad allow grupy)</div>
+            <div class="li"><span class="dot inherit"></span>dziedzicz - spada do reguły grupy / Domyślnych</div>
             <div class="li" style="margin-left:auto;">Ostatnia zmiana: Piotr J. · dziś 14:21 · zsync. 3/3 węzły</div>
           </div>
         </div>

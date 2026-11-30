@@ -1,4 +1,4 @@
-// === File: addon/ui/layout.rs — layout primitives (Stack/Grid/Spacer/Divider/Split) ===
+// === File: addon/ui/layout.rs - layout primitives (Stack/Grid/Spacer/Divider/Split) ===
 
 use serde::{Deserialize, Serialize};
 
@@ -6,7 +6,7 @@ use super::theme::{Align, Direction, Justify, Size, SizeUnit, Spacing};
 use super::UiComponent;
 
 // =============================================================================
-// LayoutComponent — sub-enum dla prymitywów rozkładu
+// LayoutComponent - sub-enum dla prymitywów rozkładu
 // =============================================================================
 
 /// Kontenery rozkładu (flex/grid). Sub-enum włączany do `UiComponent::Layout`.
@@ -53,7 +53,7 @@ pub enum LayoutComponent {
         spacing: Spacing,
     },
 
-    /// 2-pane split — `primary_size` decyduje o udziale pierwszego panelu
+    /// 2-pane split - `primary_size` decyduje o udziale pierwszego panelu
     /// (np. `Percent(40)` = 40% / 60%). Brak resize na razie (Chunk 2.x).
     Split {
         direction: Direction,
@@ -73,7 +73,7 @@ fn default_spacing_none() -> Spacing {
 }
 
 // =============================================================================
-// GridTrack — definicja trackingów dla Grid
+// GridTrack - definicja trackingów dla Grid
 // =============================================================================
 
 /// Sposób definiowania trackingów (kolumn/wierszy) w `LayoutComponent::Grid`.
@@ -88,7 +88,7 @@ pub enum GridTrack {
 }
 
 // =============================================================================
-// GridItem — komórka grida z pozycjonowaniem
+// GridItem - komórka grida z pozycjonowaniem
 // =============================================================================
 
 /// Pojedyncza komórka grida. Można podać `area` (odniesienie do `areas`

@@ -1,4 +1,4 @@
-// ===== File: schema.rs — JSON Schema (common subset) → grammar AST =====
+// ===== File: schema.rs - JSON Schema (common subset) → grammar AST =====
 // Converts a JSON Schema into grammar rules whose language is exactly the set
 // of JSON documents conforming to the schema. Supported: object (properties,
 // required, nested), array (items), string (+ `pattern` via the regex

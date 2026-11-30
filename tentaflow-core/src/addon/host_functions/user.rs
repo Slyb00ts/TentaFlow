@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: addon/host_functions/user.rs
-// Opis: Host functions User API — informacje o aktualnym uzytkowniku
+// Opis: Host functions User API - informacje o aktualnym uzytkowniku
 //       i sprawdzanie uprawnien. Addon moze sprawdzic kim jest uzytkownik
 //       i czy ma konkretne uprawnienie.
 // Uprawnienia: "user_info" (get_current). user_check_permission jest sam
-//              meta-zapytaniem i nie wymaga osobnego uprawnienia — zwraca
+//              meta-zapytaniem i nie wymaga osobnego uprawnienia - zwraca
 //              wynik bez efektow ubocznych.
 // =============================================================================
 
@@ -14,7 +14,7 @@ use super::{
 };
 
 // =============================================================================
-// user_get_current — informacje o aktualnym uzytkowniku
+// user_get_current - informacje o aktualnym uzytkowniku
 // =============================================================================
 
 /// Host function: pobiera informacje o aktualnym uzytkowniku.
@@ -50,7 +50,7 @@ pub fn user_get_current(
     let user_id = match caller.data().user_id.clone() {
         Some(id) => id,
         None => {
-            // Brak uzytkownika — instancja systemowa
+            // Brak uzytkownika - instancja systemowa
             let system_json = serde_json::json!({
                 "id": null,
                 "username": "system",
@@ -126,7 +126,7 @@ pub fn user_get_current(
 }
 
 // =============================================================================
-// user_check_permission — sprawdzenie uprawnienia
+// user_check_permission - sprawdzenie uprawnienia
 // =============================================================================
 
 /// Host function: sprawdza czy aktualny uzytkownik ma dane uprawnienie.
@@ -170,11 +170,11 @@ pub fn user_check_permission(
         "ro".to_string()
     };
 
-    // access_level ignorowany — uprawnienia sa boolean (przyznane/nieprzyznane)
+    // access_level ignorowany - uprawnienia sa boolean (przyznane/nieprzyznane)
 
     let user_id = match caller.data().user_id.clone() {
         Some(id) => id,
-        None => return ABI_OK, // Systemowe wywolanie — zawsze przyznane
+        None => return ABI_OK, // Systemowe wywolanie - zawsze przyznane
     };
 
     let granted = caller

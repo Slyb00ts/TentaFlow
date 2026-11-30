@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/service_list_host_fn.rs
-// F2 P2.a — integration tests for the service_list_v1 and node_resources_get_v1
+// F2 P2.a - integration tests for the service_list_v1 and node_resources_get_v1
 // host functions. The wasmtime ABI shell is a thin pass-through to
 // `test_api::filter_services` / `test_api::local_node_resources`; this file
 // exercises filtering, permission gating (against a real PermissionChecker),
@@ -219,7 +219,7 @@ fn service_list_composite_id_uses_node_and_local_id() {
 }
 
 // -----------------------------------------------------------------------------
-// Permission gating — exercised against the real PermissionChecker
+// Permission gating - exercised against the real PermissionChecker
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -229,7 +229,7 @@ fn permission_checker_denies_without_service_read() {
     let db = tentaflow_core::db::init(Path::new(":memory:")).expect("test db");
     let checker = PermissionChecker::new(db);
     // An addon without `service.read` declared must NOT be granted, even
-    // in `is_system_call=true` mode — host fn deny path matches.
+    // in `is_system_call=true` mode - host fn deny path matches.
     assert!(
         !checker
             .check("addon-no-perm", "", "service.read", None)
@@ -240,7 +240,7 @@ fn permission_checker_denies_without_service_read() {
 }
 
 // -----------------------------------------------------------------------------
-// node_resources_get_v1 — local node materialisation
+// node_resources_get_v1 - local node materialisation
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -248,7 +248,7 @@ fn node_resources_get_returns_local_node_fields() {
     let res = test_api::local_node_resources("node-self");
     assert_eq!(res.node_id, "node-self");
     assert!(res.cpu_cores >= 1, "every host has at least one CPU core");
-    // cpu_load_pct can be 0.0 on a fresh sysinfo refresh — only sanity-check range.
+    // cpu_load_pct can be 0.0 on a fresh sysinfo refresh - only sanity-check range.
     assert!(
         (0.0..=100.0 * res.cpu_cores as f64).contains(&res.cpu_load_pct)
             || res.cpu_load_pct.is_nan()

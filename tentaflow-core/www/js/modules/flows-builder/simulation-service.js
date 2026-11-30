@@ -1,4 +1,4 @@
-// ============ File: simulation-service.js — Service steps of a private simulation: the steps, the answer form, the verdict ============
+// ============ File: simulation-service.js - Service steps of a private simulation: the steps, the answer form, the verdict ============
 
 import { processVerificationMode } from './bpmn.js';
 

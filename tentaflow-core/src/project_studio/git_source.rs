@@ -1,4 +1,4 @@
-// ===== File: project_studio/git_source.rs — git-backed knowledge sources (F3) =====
+// ===== File: project_studio/git_source.rs - git-backed knowledge sources (F3) =====
 //
 // Clones a repository with the SYSTEM `git` binary (same approach as
 // `deploy::python_venv`, no libgit2 in the tree) into
@@ -7,13 +7,13 @@
 //
 // SECRET HANDLING: the access token is stored encrypted in `sources.secret_enc`
 // and is only ever materialised inside the credential URL handed to the child
-// process. The command line is never logged — every log line prints the
-// redacted url — and `GIT_TERMINAL_PROMPT=0` plus an empty credential helper
+// process. The command line is never logged - every log line prints the
+// redacted url - and `GIT_TERMINAL_PROMPT=0` plus an empty credential helper
 // make a wrong token fail fast instead of hanging on a prompt.
 //
 // SSRF: a repository url is a server-side fetch of a caller-supplied address,
 // so `clone`/`refresh` refuse a host that reaches a private/LAN/loopback
-// address — the same classification the test environments use, but without the
+// address - the same classification the test environments use, but without the
 // admin-approval escape hatch (a code source has no approval queue).
 
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ use anyhow::{anyhow, bail, Result};
 use url::Url;
 
 /// Time budget of a single git invocation. A clone of a source that big is not
-/// a knowledge base — the cap keeps a hung transfer from pinning a worker.
+/// a knowledge base - the cap keeps a hung transfer from pinning a worker.
 const GIT_TIMEOUT_SECS: u64 = 600;
 
 /// Root of the working trees of one project's code sources.
@@ -114,7 +114,7 @@ pub fn parse_config(config_json: &str) -> Result<GitConfig> {
     })
 }
 
-/// Whether the repository host reaches a non-public address. Blocking (DNS) —
+/// Whether the repository host reaches a non-public address. Blocking (DNS) -
 /// call from `spawn_blocking`.
 pub fn repo_url_is_private(repo_url: &str) -> Result<bool> {
     let url = Url::parse(repo_url).map_err(|e| anyhow!("invalid repo_url: {e}"))?;
@@ -133,7 +133,7 @@ pub fn repo_url_is_private(repo_url: &str) -> Result<bool> {
 fn ensure_public_repo_url(repo_url: &str) -> Result<()> {
     if repo_url_is_private(repo_url)? {
         bail!(
-            "repo_url points at a private, LAN or loopback address — use a publicly \
+            "repo_url points at a private, LAN or loopback address - use a publicly \
              reachable repository or ask an administrator to mirror it"
         );
     }
@@ -142,7 +142,7 @@ fn ensure_public_repo_url(repo_url: &str) -> Result<()> {
 
 /// Splits an incoming git `config_json` into `(config without the token,
 /// token)`. A private repository is configured in one step, but the token is
-/// NEVER stored in `config_json` (which is read back by every source list) —
+/// NEVER stored in `config_json` (which is read back by every source list) -
 /// it moves into the encrypted `sources.secret_enc` column instead.
 pub fn split_token(config_json: &str) -> Result<(String, String)> {
     let mut value: serde_json::Value =
@@ -155,7 +155,7 @@ pub fn split_token(config_json: &str) -> Result<(String, String)> {
     Ok((value.to_string(), token))
 }
 
-/// Injects the access token into the clone url. Returned value is SECRET —
+/// Injects the access token into the clone url. Returned value is SECRET -
 /// never log it, never persist it.
 fn authenticated_url(repo_url: &str, token: &str) -> Result<String> {
     if token.is_empty() {
@@ -197,7 +197,7 @@ fn drain_pipe<R: std::io::Read + Send + 'static>(mut pipe: R) -> std::thread::Jo
 }
 
 /// Runs one git invocation, capturing stdout+stderr. `redacted` is what goes
-/// into the error message — the real argv may contain the token.
+/// into the error message - the real argv may contain the token.
 ///
 /// Both pipes are drained CONCURRENTLY with the wait loop: git writes its
 /// progress to stderr, and a full pipe buffer would block the child until the
@@ -320,7 +320,7 @@ fn head_commit(clone_dir: &Path) -> Result<String> {
 }
 
 /// Shallow-clones the repository into the source's working tree, replacing any
-/// previous content. Blocking — call from `spawn_blocking`.
+/// previous content. Blocking - call from `spawn_blocking`.
 pub fn clone(
     project_id: &str,
     source_id: &str,
@@ -357,7 +357,7 @@ pub fn clone(
 
 /// Fast-forwards an existing working tree. A diverged branch (force push,
 /// rebase) or a missing/corrupt tree cannot be fast-forwarded, so the source is
-/// re-cloned from scratch — the delta re-ingest then simply sees a large diff.
+/// re-cloned from scratch - the delta re-ingest then simply sees a large diff.
 pub fn refresh(
     project_id: &str,
     source_id: &str,
@@ -396,7 +396,7 @@ pub fn refresh(
     )
     .is_err()
     {
-        // Diverged history (force push / rebase) — a full re-clone is the only
+        // Diverged history (force push / rebase) - a full re-clone is the only
         // correct recovery for a depth-1 tree.
         return clone(project_id, source_id, config, token);
     }
@@ -467,7 +467,7 @@ mod unit_tests {
 
     /// CR-006: a clone is a server-side fetch of a caller-supplied address, so
     /// a repository on the LAN, on loopback or on the cloud metadata address is
-    /// refused BEFORE git is spawned — including on a refresh, where the config
+    /// refused BEFORE git is spawned - including on a refresh, where the config
     /// may have been edited after the source was created.
     #[test]
     fn private_repo_urls_are_refused() {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/rate_limit.rs — token-bucket rate limiter for HMAC-only endpoints
+// File: api/rate_limit.rs - token-bucket rate limiter for HMAC-only endpoints
 // =============================================================================
 //
 // Protects the unauthenticated signed-URL surfaces (`/frames/<ref>`,
@@ -13,27 +13,27 @@
 // `<video>` cannot carry the Bearer header that proves the request came from
 // an authenticated origin. The VALID HMAC token on the URL IS that proof:
 //
-//   * Stage 1 — generous ceiling (`rate_limiter()`, checked BEFORE HMAC
+//   * Stage 1 - generous ceiling (`rate_limiter()`, checked BEFORE HMAC
 //     verify): a coarse anti-flood budget that a real gallery + browsing
 //     never hits. Bounds raw request volume even for garbage tokens.
-//   * Stage 2 — strict invalid-token bucket (`invalid_signed_token_limiter()`,
+//   * Stage 2 - strict invalid-token bucket (`invalid_signed_token_limiter()`,
 //     charged AFTER verify, ONLY when the token is invalid): a tight per-IP
 //     budget so forged-token spam is blocked (and its `audit_log` INSERT cost
 //     capped) within a handful of misses, while valid requests from a
 //     logged-in user never touch it and so are never throttled beyond the
 //     generous ceiling.
 //
-// `/core/frame/pickup` keeps ONLY the pre-verify ceiling — it is a distinct
+// `/core/frame/pickup` keeps ONLY the pre-verify ceiling - it is a distinct
 // mTLS-pinned Service-to-Core endpoint and its strict budget stays as-is.
 //
 // Each bucket composes a per-IP and a global tier:
 //
-//   * per-IP — bucket keyed by client IP.
-//   * global — coarse DoS budget shared across all clients; protects the
+//   * per-IP - bucket keyed by client IP.
+//   * global - coarse DoS budget shared across all clients; protects the
 //     process even if the per-IP table grows.
 //
 // The per-IP map is bounded by an idle-eviction sweep: entries last touched
-// more than `IDLE_EVICT_AFTER` ago are removed on every `check` call (cheap —
+// more than `IDLE_EVICT_AFTER` ago are removed on every `check` call (cheap -
 // the map is sharded, eviction walks one shard at a time, capped at 64 keys
 // per call). This avoids unbounded memory under a flood of unique IPs.
 
@@ -44,7 +44,7 @@ use dashmap::DashMap;
 
 use crate::util::token_bucket::TokenBucket;
 
-/// Bucket parameters — capacity is the burst depth, `refill_per_sec` is the
+/// Bucket parameters - capacity is the burst depth, `refill_per_sec` is the
 /// sustained refill rate. Defaults sized for HMAC-only endpoints (cheap when
 /// the token is valid, but every miss pays a few microseconds of HMAC +
 /// optional `audit_log` INSERT, so the budget is intentionally small).
@@ -60,7 +60,7 @@ impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
             // Stage-1 GENEROUS CEILING for the signed-URL surfaces. This runs
-            // BEFORE HMAC verify, so it can only be a coarse anti-flood budget —
+            // BEFORE HMAC verify, so it can only be a coarse anti-flood budget -
             // the fine-grained defense against forged tokens is the strict
             // post-verify bucket below (charged only on an invalid token). A
             // logged-in dashboard admin loading a recordings thumbnail gallery
@@ -81,7 +81,7 @@ impl Default for RateLimitConfig {
 /// Strict per-IP + global budget charged ONLY when a signed-URL token FAILS
 /// verification (`/frames`, `/recordings`). Valid requests never touch it, so a
 /// logged-in gallery is bounded solely by the generous ceiling above. Forged /
-/// expired tokens are blocked — and their `audit_log` INSERT cost capped —
+/// expired tokens are blocked - and their `audit_log` INSERT cost capped -
 /// within a handful of misses per IP.
 fn invalid_signed_token_config() -> RateLimitConfig {
     RateLimitConfig {
@@ -99,7 +99,7 @@ fn invalid_signed_token_config() -> RateLimitConfig {
 }
 
 /// Result of `RateLimiter::check`. `retry_after_secs` is the time the caller
-/// must wait until ONE token is available — rounded up to whole seconds at
+/// must wait until ONE token is available - rounded up to whole seconds at
 /// the HTTP layer when serialising into `Retry-After`.
 #[derive(Debug, PartialEq)]
 pub enum RateLimitResult {
@@ -139,7 +139,7 @@ impl RateLimiter {
 
     /// Acquire one token charged against both the per-IP and the global
     /// bucket. Order: per-IP first, global second. An IP already over its
-    /// burst budget must NOT drain the global bucket — otherwise a hot
+    /// burst budget must NOT drain the global bucket - otherwise a hot
     /// attacker IP would starve unrelated clients of the global budget.
     ///
     /// Both buckets are validated with `refill_and_peek` BEFORE either is
@@ -171,7 +171,7 @@ impl RateLimiter {
         }
 
         let Ok(mut g) = self.global.lock() else {
-            // Poisoned mutex — fail-open is unacceptable; treat as global
+            // Poisoned mutex - fail-open is unacceptable; treat as global
             // denial with conservative 1 s retry. Process is in a bad state
             // and a poisoned global is a strong signal of broader breakage.
             return RateLimitResult::GlobalLimit {
@@ -197,7 +197,7 @@ impl RateLimiter {
     /// any whose `last_seen` is older than `IDLE_EVICT_AFTER`. If after the
     /// idle pass the map is still at or above the hard cap (e.g. a flood of
     /// 10 000+ actively-firing unique IPs), we evict the oldest 25 % by
-    /// `last_seen` — an approximate LRU that keeps memory bounded under any
+    /// `last_seen` - an approximate LRU that keeps memory bounded under any
     /// flood pattern, not just the idle one.
     fn sweep_if_needed(&self, now: Instant) {
         let over_cap = self.per_ip.len() >= MAX_PER_IP_ENTRIES;
@@ -226,7 +226,7 @@ impl RateLimiter {
         }
     }
 
-    /// Test/diagnostic helper — number of live per-IP buckets currently
+    /// Test/diagnostic helper - number of live per-IP buckets currently
     /// tracked. Exposed so integration tests can assert eviction behaviour.
     pub fn ip_entry_count(&self) -> usize {
         self.per_ip.len()
@@ -252,7 +252,7 @@ pub fn invalid_signed_token_limiter() -> &'static Arc<RateLimiter> {
 }
 
 // =============================================================================
-// Per-key rate limiter — keyed by API key uid (NOT IP)
+// Per-key rate limiter - keyed by API key uid (NOT IP)
 // =============================================================================
 //
 // The HMAC `RateLimiter` above guards the unauthenticated signed-URL surfaces by
@@ -266,7 +266,7 @@ pub fn invalid_signed_token_limiter() -> &'static Arc<RateLimiter> {
 /// Hard ceiling on the per-key map. Unlike the per-IP surface (forged tokens) the
 /// keys here are valid uids, but a deployment with very high key cardinality (or a
 /// key-enumeration probe against `rate_limit_rps>0` keys) would otherwise grow the
-/// map without bound — idle eviction never fires for keys that keep firing.
+/// map without bound - idle eviction never fires for keys that keep firing.
 const MAX_PER_KEY_ENTRIES: usize = 10_000;
 
 /// Global rate limit for unlimited keys (rate_limit_rps <= 0): 10 000 req/s
@@ -446,7 +446,7 @@ mod tests {
     fn per_ip_denial_does_not_drain_global() {
         // Hot IP exhausts its 3-burst budget, then keeps hammering. The
         // global bucket (capacity 100) must NOT be drained by the denied
-        // requests — otherwise unrelated clients would see 429.
+        // requests - otherwise unrelated clients would see 429.
         let rl = RateLimiter::new(cfg());
         for _ in 0..3 {
             assert_eq!(rl.check("hot"), RateLimitResult::Allow);
@@ -459,7 +459,7 @@ mod tests {
         // Global budget: started at 100, 3 successful requests above consumed
         // 3 tokens. Refill at 1 000/s means after the few-microsecond test
         // duration the bucket is back near 100. Fresh IPs must still be
-        // served — i.e. no GlobalLimit.
+        // served - i.e. no GlobalLimit.
         for n in 0..50 {
             let ip = format!("fresh-{n}");
             match rl.check(&ip) {
@@ -512,7 +512,7 @@ mod tests {
     fn per_key_eviction_at_hard_cap() {
         // Pump > MAX_PER_KEY_ENTRIES distinct, actively-firing keys. Idle eviction
         // never fires (all fresh), so only the hard-cap LRU pass keeps the map
-        // bounded — it must never exceed the cap.
+        // bounded - it must never exceed the cap.
         let rl = PerKeyRateLimiter::new();
         for n in 0..(MAX_PER_KEY_ENTRIES + 2_000) {
             let _ = rl.check(&format!("key-{n}"), 1);
@@ -568,7 +568,7 @@ mod tests {
         let strict = RateLimiter::new(invalid_signed_token_config());
         let verify_token = |n: usize| n % 2 == 0;
 
-        // 50 valid requests interleaved — none must ever touch the strict bucket.
+        // 50 valid requests interleaved - none must ever touch the strict bucket.
         for n in (0..100).step_by(2) {
             assert!(verify_token(n), "test setup: even is valid");
             // Handler serves the file directly; strict bucket untouched.

@@ -2,11 +2,11 @@
 // Plik: mesh/token_coordinator.rs
 // Opis: Deterministyczny wybor koordynatora dzierzaw tokenow przez rendezvous
 //       hashing (HRW). Kazdy wezel liczy ten sam wynik z tego samego zbioru
-//       kandydatow — bez wymiany komunikatow elekcji.
+//       kandydatow - bez wymiany komunikatow elekcji.
 // =============================================================================
 
 /// Deterministyczny wybor koordynatora metoda rendezvous-hash (HRW). Kazdy wezel
-/// niezaleznie liczy tego samego zwyciezce z tego samego zbioru kandydatow — brak
+/// niezaleznie liczy tego samego zwyciezce z tego samego zbioru kandydatow - brak
 /// komunikatow elekcji. Gdy zbior sie zmienia, zwyciezca deterministycznie
 /// "re-kolapsuje" do nowego.
 ///
@@ -22,7 +22,7 @@ pub fn elect_coordinator(role_key: &str, candidates: &[String]) -> Option<String
             None => true,
             Some((best_id, best_score)) => match score.cmp(&best_score) {
                 std::cmp::Ordering::Greater => true,
-                // Remis po hashu rozstrzygamy leksykalnie po node_id — total order.
+                // Remis po hashu rozstrzygamy leksykalnie po node_id - total order.
                 std::cmp::Ordering::Equal => candidate.as_str() > best_id,
                 std::cmp::Ordering::Less => false,
             },
@@ -80,7 +80,7 @@ mod tests {
 
     #[test]
     fn all_nodes_agree_on_winner() {
-        // Kazdy wezel liczy elekcje z pelnego zbioru — wszyscy musza wskazac
+        // Kazdy wezel liczy elekcje z pelnego zbioru - wszyscy musza wskazac
         // tego samego koordynatora niezaleznie od tego, ktory liczy.
         let role = "token-coord|org-42";
         let set = nodes(&["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]);
@@ -106,7 +106,7 @@ mod tests {
         );
 
         // Usuniecie dowolnego NIE-zwyciezcy (i nie nowego zwyciezcy) nie zmienia
-        // wyniku — HRW jest stabilny przy zmianach nie dotykajacych szczytu.
+        // wyniku - HRW jest stabilny przy zmianach nie dotykajacych szczytu.
         for victim in &full {
             if *victim == winner || *victim == new_winner {
                 continue;
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn distinct_role_keys_can_pick_distinct_winners() {
-        // Rozne org-id (rozny role_key) rozkladaja koordynacje na rozne wezly —
+        // Rozne org-id (rozny role_key) rozkladaja koordynacje na rozne wezly -
         // nie ma jednego globalnego punktu zapchania przy wielu organizacjach.
         let set = nodes(&["w1", "w2", "w3", "w4", "w5"]);
         let mut winners = std::collections::HashSet::new();

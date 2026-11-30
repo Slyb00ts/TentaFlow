@@ -1,18 +1,22 @@
 // =============================================================================
 // File: tf-calendar.js
-// Description: <tf-calendar> — full calendar with day/week/month/timeline views,
-//              time-slot drag selection, positioned event blocks, Polish locale.
+// Description: <tf-calendar> - full calendar with day/week/month/timeline views,
+//              time-slot drag selection, positioned event blocks, names of
+//              days and months in the dashboard language.
 //              Light DOM, no external dependencies.
 // Example:
 //   const cal = document.querySelector('tf-calendar');
 //   cal.events = [{id:'1', title:'Spotkanie', start:'2026-05-26T10:00', end:'2026-05-26T11:30', color:'blue'}];
 // =============================================================================
 
-const DAYS_SHORT = ['Pon', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob', 'Nd'];
-const MONTHS = [
-  'Styczeń','Luty','Marzec','Kwiecień','Maj','Czerwiec',
-  'Lipiec','Sierpień','Wrzesień','Październik','Listopad','Grudzień'
-];
+import { I18n } from '/js/i18n.js';
+
+const t = (key, vars) => I18n.t(`calendar.${key}`, vars);
+const VIEW_KEYS = { day: 'view_day', week: 'view_week', month: 'view_month', timeline: 'view_timeline' };
+// Date parts are formatted in the dashboard language at render time, so a language switch re-labels the grid.
+const fmt = (d, options) => new Intl.DateTimeFormat(I18n.getLanguage(), options).format(d);
+const weekdayShort = (d) => fmt(d, { weekday: 'short' });
+const monthYear = (d) => fmt(d, { month: 'long', year: 'numeric' });
 const HOUR_H = 60; // px per hour row
 const VISIBLE_START = 7;
 const VISIBLE_END = 20;
@@ -67,6 +71,7 @@ class TfCalendar extends HTMLElement {
     this._events = [];
     this._el = null;
     this._drag = null;
+    this._unsubscribe = null;
     this._bound = {
       click: this._onClick.bind(this),
       down: this._onDown.bind(this),
@@ -78,8 +83,11 @@ class TfCalendar extends HTMLElement {
   connectedCallback() {
     if (!this._el) this._build();
     this._render();
+    this._unsubscribe = I18n.subscribe(() => this._render());
   }
   disconnectedCallback() {
+    this._unsubscribe?.();
+    this._unsubscribe = null;
     document.removeEventListener('mousemove', this._bound.move);
     document.removeEventListener('mouseup', this._bound.up);
   }
@@ -128,9 +136,8 @@ class TfCalendar extends HTMLElement {
   // -- header with view switcher + nav + title --
   _headerHtml(title) {
     const v = this.view;
-    const views = [['day','Dzień'],['week','Tydzień'],['month','Miesiąc'],['timeline','Oś czasu']];
-    const pills = views.map(([k,l]) =>
-      `<button type="button" class="tf-cal-vpill${v===k?' active':''}" data-setview="${k}">${l}</button>`
+    const pills = Object.entries(VIEW_KEYS).map(([k, key]) =>
+      `<button type="button" class="tf-cal-vpill${v===k?' active':''}" data-setview="${k}">${esc(t(key))}</button>`
     ).join('');
     return `<div class="tf-cal-header">
       <div class="tf-cal-views">${pills}</div>
@@ -138,12 +145,12 @@ class TfCalendar extends HTMLElement {
         <button type="button" class="tf-btn tf-btn-ghost tf-btn-sm" data-nav="prev">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 3L5 8l5 5"/></svg>
         </button>
-        <button type="button" class="tf-btn tf-btn-ghost tf-btn-sm" data-nav="today">Dziś</button>
+        <button type="button" class="tf-btn tf-btn-ghost tf-btn-sm" data-nav="today">${esc(t('today'))}</button>
         <button type="button" class="tf-btn tf-btn-ghost tf-btn-sm" data-nav="next">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3l5 5-5 5"/></svg>
         </button>
       </div>
-      <span class="tf-cal-title">${title}</span>
+      <span class="tf-cal-title">${esc(title)}</span>
     </div>`;
   }
 
@@ -244,8 +251,8 @@ class TfCalendar extends HTMLElement {
     html += `<div class="tf-cal-colheads" style="display:grid;grid-template-columns:60px repeat(${days.length},1fr);position:sticky;top:0;z-index:2;background:var(--tf-bg-card);">`;
     html += `<div class="tf-cal-h"></div>`;
     for (const d of days) {
-      const t = sameDay(d, today);
-      html += `<div class="tf-cal-h${t?' today':''}">${DAYS_SHORT[(d.getDay()+6)%7]} ${d.getDate()}</div>`;
+      const isToday = sameDay(d, today);
+      html += `<div class="tf-cal-h${isToday?' today':''}">${esc(weekdayShort(d))} ${d.getDate()}</div>`;
     }
     html += `</div>`;
     // time grid body
@@ -304,8 +311,7 @@ class TfCalendar extends HTMLElement {
   // -- day view --
   _renderDay() {
     const d = this._focus();
-    const dayName = DAYS_SHORT[(d.getDay()+6)%7];
-    const title = `${dayName}, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+    const title = fmt(d, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
     this._el.innerHTML = this._headerHtml(title) + this._hourGrid([d]);
     this._placeEvents([d]);
   }
@@ -314,7 +320,7 @@ class TfCalendar extends HTMLElement {
   _renderWeek() {
     const f = this._focus(), mon = monday(f);
     const days = Array.from({length:7}, (_,i) => { const x = new Date(mon); x.setDate(mon.getDate()+i); return x; });
-    const title = `Tydzień ${weekNum(mon)}, ${MONTHS[mon.getMonth()]} ${mon.getFullYear()}`;
+    const title = t('week_title', { week: weekNum(mon), month: monthYear(mon) });
     this._el.innerHTML = this._headerHtml(title) + this._hourGrid(days);
     this._placeEvents(days);
   }
@@ -323,23 +329,27 @@ class TfCalendar extends HTMLElement {
   _renderMonth() {
     const f = this._focus(), year = f.getFullYear(), month = f.getMonth();
     const today = new Date();
-    let html = this._headerHtml(`${MONTHS[month]} ${year}`);
-    html += '<div class="tf-cal-grid tf-cal-grid-month">';
-    for (const wd of DAYS_SHORT) html += `<div class="tf-cal-h">${wd}</div>`;
     const first = new Date(year, month, 1);
+    let html = this._headerHtml(monthYear(first));
+    html += '<div class="tf-cal-grid tf-cal-grid-month">';
+    const weekStart = monday(first);
+    for (let i = 0; i < 7; i++) {
+      const wd = new Date(weekStart); wd.setDate(weekStart.getDate() + i);
+      html += `<div class="tf-cal-h">${esc(weekdayShort(wd))}</div>`;
+    }
     const pad = (first.getDay() + 6) % 7;
     const total = new Date(year, month+1, 0).getDate();
     const prev = new Date(year, month, 0).getDate();
     for (let i = pad-1; i >= 0; i--) html += `<div class="tf-cal-day other"><span>${prev-i}</span></div>`;
     for (let d = 1; d <= total; d++) {
       const date = new Date(year, month, d);
-      const t = sameDay(date, today);
+      const isToday = sameDay(date, today);
       const evts = this._events.filter(ev => sameDay(new Date(ev.start), date));
       const pills = evts.slice(0,3).map(ev =>
         `<span class="tf-cal-event-pill ev-${ev.color||'blue'}" data-id="${ev.id}">${esc(ev.title)}</span>`
       ).join('');
       const more = evts.length > 3 ? `<span class="tf-cal-more">+${evts.length-3}</span>` : '';
-      html += `<div class="tf-cal-day${t?' today':''}" data-date="${iso(date)}"><span>${d}</span>${pills}${more}</div>`;
+      html += `<div class="tf-cal-day${isToday?' today':''}" data-date="${iso(date)}"><span>${d}</span>${pills}${more}</div>`;
     }
     const rem = (7 - ((pad + total) % 7)) % 7;
     for (let i = 1; i <= rem; i++) html += `<div class="tf-cal-day other"><span>${i}</span></div>`;
@@ -351,15 +361,15 @@ class TfCalendar extends HTMLElement {
   _renderTimeline() {
     const f = this._focus(), mon = monday(f);
     const days = Array.from({length:7}, (_,i) => { const x = new Date(mon); x.setDate(mon.getDate()+i); return x; });
-    const title = `Tydzień ${weekNum(mon)}, ${MONTHS[mon.getMonth()]} ${mon.getFullYear()}`;
+    const title = t('week_title', { week: weekNum(mon), month: monthYear(mon) });
     let html = this._headerHtml(title);
     html += '<div class="tf-cal-timeline">';
     for (const d of days) {
       const evts = this._events.filter(ev => sameDay(new Date(ev.start), d)).sort((a,b) => new Date(a.start) - new Date(b.start));
-      const dayLabel = `${DAYS_SHORT[(d.getDay()+6)%7]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
-      html += `<div class="tf-cal-tl-day"><div class="tf-cal-tl-header">${dayLabel}</div>`;
+      const dayLabel = fmt(d, { weekday: 'short', day: 'numeric', month: 'long' });
+      html += `<div class="tf-cal-tl-day"><div class="tf-cal-tl-header">${esc(dayLabel)}</div>`;
       if (!evts.length) {
-        html += `<div class="tf-cal-tl-empty">Brak wydarzeń</div>`;
+        html += `<div class="tf-cal-tl-empty">${esc(t('no_events'))}</div>`;
       } else {
         for (const ev of evts) {
           const s = new Date(ev.start), e = new Date(ev.end);

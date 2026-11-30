@@ -2,7 +2,7 @@
 // Plik: tests/sql_host_functions.rs
 // Opis: Test integracyjny SQL host functions F1a M1.W4. Testuje pelny pipeline
 //       per-addon SQLite (fs_sandbox -> storage_sql -> migrations -> sql.rs)
-//       z pominieciem warstwy WASM caller — sprawdza:
+//       z pominieciem warstwy WASM caller - sprawdza:
 //       - apply_migrations + sql_exec + sql_query end-to-end
 //       - SQL injection protection (bind params)
 //       - DDL block via is_ddl helper
@@ -290,7 +290,7 @@ fn migration_hash_mismatch_blocks_install() {
     )
     .unwrap();
 
-    // Podmieniamy tresc migracji po zaaplikowaniu — runner ma to wykryc.
+    // Podmieniamy tresc migracji po zaaplikowaniu - runner ma to wykryc.
     std::fs::write(
         bundle.path().join("migrations").join("001_init.sql"),
         "CREATE TABLE x (id INTEGER, malicious INTEGER);",
@@ -337,7 +337,7 @@ fn transaction_rollback_on_constraint_fail() {
         )
         .unwrap();
     }
-    // Transakcja: pierwszy OK, drugi UNIQUE violation — calosc rolled back.
+    // Transakcja: pierwszy OK, drugi UNIQUE violation - calosc rolled back.
     {
         let mut conn = pool.get().unwrap();
         let tx = conn.transaction().unwrap();
@@ -396,7 +396,7 @@ fn statement_readonly_blocks_dml_in_query_path() {
     let stmt_insert = conn.prepare("INSERT INTO x VALUES (1)").unwrap();
     assert!(
         !stmt_insert.readonly(),
-        "INSERT MUSI byc non-readonly — sql_query odrzuci"
+        "INSERT MUSI byc non-readonly - sql_query odrzuci"
     );
 
     let stmt_cte_select = conn
@@ -413,7 +413,7 @@ fn statement_readonly_blocks_dml_in_query_path() {
 #[test]
 fn transaction_drop_without_commit_rolls_back() {
     // Issue #5: explicit DropBehavior::Rollback. Sprawdzamy ze drop transakcji
-    // bez commit nie zostawia partial state — to definicja rollback.
+    // bez commit nie zostawia partial state - to definicja rollback.
     let _h = TmpHome::new();
     let core = make_core_db();
     let bundle = tempfile::tempdir().unwrap();
@@ -441,7 +441,7 @@ fn transaction_drop_without_commit_rolls_back() {
             .unwrap();
         tx.execute("INSERT INTO items (n) VALUES (?)", rusqlite::params![2])
             .unwrap();
-        // Drop bez commit — wszystkie INSERTy rollback.
+        // Drop bez commit - wszystkie INSERTy rollback.
         drop(tx);
     }
     {
@@ -489,7 +489,7 @@ fn uninstall_clears_addon_migrations_applied() {
         assert!(count > 0);
     }
 
-    // Aby uninstall przeszedl, musi istniec wpis w `addons` — dorzucamy go
+    // Aby uninstall przeszedl, musi istniec wpis w `addons` - dorzucamy go
     // explicite (apply_migrations samo nie rejestruje addona).
     {
         let conn = core.write().unwrap();

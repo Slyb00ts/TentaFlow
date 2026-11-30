@@ -1,5 +1,5 @@
 // =============================================================================
-// Models — rejestr modeli + aliasy (jak web Models.js)
+// Models - rejestr modeli + aliasy (jak web Models.js)
 // =============================================================================
 
 use eframe::egui;
@@ -81,7 +81,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             widgets::section_header(ui, "Aliasy modeli");
 
             if s.model_aliases.is_empty() {
-                widgets::empty_table(ui, "Brak aliasow");
+                widgets::empty_table(ui, "Brak aliasów");
             } else {
                 egui_extras::TableBuilder::new(ui)
                     .striped(true)
@@ -112,7 +112,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                     let alias_id = alias.id;
                                     ui.horizontal(|ui| {
                                         let _ = ui.small_button("\u{270F}");
-                                        if ui.small_button("\u{2716}").on_hover_text("Usun").clicked() {
+                                        if ui.small_button("\u{2716}").on_hover_text("Usuń").clicked() {
                                             state.read().unwrap_or_else(|e| e.into_inner()).send_command(
                                                 UiCommand::DeleteModelAlias(alias_id),
                                             );
@@ -170,7 +170,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             widgets::section_header(ui, "Lokalne modele");
 
             if s.local_models.is_empty() {
-                widgets::empty_table(ui, "Brak lokalnych modeli — pobierz model z HuggingFace");
+                widgets::empty_table(ui, "Brak lokalnych modeli - pobierz model z HuggingFace");
             } else {
                 // Zbierz dane do uzycia po dropie locka
                 let models_snapshot: Vec<_> = s.local_models.clone();
@@ -191,7 +191,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                 if lm.format.is_empty() { "?" } else { &lm.format },
                                 lm.size_mb,
                                 if lm.loaded {
-                                    format!(" — {:.1} tok/s, {} MB VRAM", lm.tokens_per_second, lm.vram_used_mb)
+                                    format!(" - {:.1} tok/s, {} MB VRAM", lm.tokens_per_second, lm.vram_used_mb)
                                 } else {
                                     String::new()
                                 },
@@ -206,14 +206,14 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                                 );
                             }
                         } else {
-                            if ui.button("Zaladuj").clicked() {
+                            if ui.button("Załaduj").clicked() {
                                 state.read().unwrap_or_else(|e| e.into_inner()).send_command(
                                     UiCommand::LoadModel { path: lm.path.clone() },
                                 );
                             }
                         }
 
-                        if ui.small_button("\u{2716}").on_hover_text("Usun z dysku").clicked() {
+                        if ui.small_button("\u{2716}").on_hover_text("Usuń z dysku").clicked() {
                             state.read().unwrap_or_else(|e| e.into_inner()).send_command(
                                 UiCommand::DeleteLocalModel { path: lm.path.clone() },
                             );

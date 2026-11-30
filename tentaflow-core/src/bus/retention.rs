@@ -1,26 +1,26 @@
 // =============================================================================
-// File: bus/retention.rs — TentaBus M1: segment-level retention (PLAN §2.5)
+// File: bus/retention.rs - TentaBus M1: segment-level retention (PLAN §2.5)
 // =============================================================================
 //
 // Execution model: delete WHOLE closed segments (unlink = O(1) per segment,
 // independent of record count). Never touches the active segment (the
 // engine's `sealed_segments()`/`delete_sealed_segment()` already refuse
-// that categorically — see `tentaflow_bus::Partition`) and never needs a
+// that categorically - see `tentaflow_bus::Partition`) and never needs a
 // high-watermark check of its own: M1 has no replication, so
 // `high_watermark() == log_end_offset()` always, and a sealed segment's
 // offsets are by definition below the active segment's base, hence below
 // the watermark.
 //
 // Byte-budget accounting only considers SEALED segments (the deletable
-// set), not the active one — the active segment's size is bounded by its
-// own `RollPolicy::max_bytes` (default 256 MiB, M1-R2 decision 5 — was
+// set), not the active one - the active segment's size is bounded by its
+// own `RollPolicy::max_bytes` (default 256 MiB, M1-R2 decision 5 - was
 // 1 GiB with preallocation on; preallocation is now off by default too)
 // regardless, a small, bounded slack against a `retention_bytes` budget
 // that defaults to 10 GiB/partition (PLAN §7.1).
 //
 // Compliance hook: `min_retention_ms` is a plain `i64` parameter here, not
 // a lookup this module performs itself. PLAN §2.5's floor ("polityka
-// compliance zawsze wygrywa, gdy jest wyższa") is resolved by the caller —
+// compliance zawsze wygrywa, gdy jest wyższa") is resolved by the caller -
 // `BusService::run_retention_sweep` reads the sweeping org's
 // `RetentionScopeKind::BusTopic` policy once per org
 // (`compliance_retention_floor_ms`) and passes that term in here.
@@ -69,7 +69,7 @@ pub fn sweep_partition(
             // Segments are evaluated oldest-first with monotonically
             // non-increasing age and a monotonically shrinking remaining
             // byte total, so once one is within budget every newer segment
-            // is too — safe to stop scanning.
+            // is too - safe to stop scanning.
             break;
         }
         partition.delete_sealed_segment(seg.base_offset)?;
@@ -186,7 +186,7 @@ mod tests {
 
     /// The compliance floor (`min_retention_ms`) can only raise the
     /// effective retention window, never lower it below the topic's own
-    /// setting — a `retention_ms` of 0 with a nonzero floor still keeps
+    /// setting - a `retention_ms` of 0 with a nonzero floor still keeps
     /// everything younger than the floor.
     #[test]
     fn compliance_floor_raises_effective_retention() {

@@ -21,7 +21,7 @@ pub struct HfModelResult {
 }
 
 /// Odpowiedz z HF API (struktura JSON)
-/// HF zwraca zarowno `id` ("org/model") jak i `modelId` ("org/model") — oba pola moga wystepowac jednoczesnie.
+/// HF zwraca zarowno `id` ("org/model") jak i `modelId` ("org/model") - oba pola moga wystepowac jednoczesnie.
 #[derive(Debug, Deserialize)]
 struct HfApiModel {
     #[serde(default)]
@@ -111,7 +111,7 @@ pub async fn search_models(
 
 /// Wyszukuje modele Ollama (z wbudowanej biblioteki)
 pub async fn search_ollama_models(query: &str, _limit: u32) -> Result<Vec<HfModelResult>, String> {
-    // Ollama nie ma publicznego search API — zwracamy statyczna liste
+    // Ollama nie ma publicznego search API - zwracamy statyczna liste
     // filtrowana po zapytaniu
     let all = default_ollama_models();
     let q = query.to_lowercase();

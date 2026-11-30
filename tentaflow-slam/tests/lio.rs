@@ -10,7 +10,7 @@ use tentaflow_slam::{
 
 /// Deterministic pseudo-random jitter in [-amp, amp] from an integer seed (no rng
 /// dependency). Breaks the regular grid so point-to-point correspondences are
-/// unique at the solution — real lidar scans are never perfectly gridded.
+/// unique at the solution - real lidar scans are never perfectly gridded.
 fn jitter(seed: u64, amp: f64) -> f64 {
     // splitmix64-ish hash → [0,1) → [-amp, amp].
     let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -170,7 +170,7 @@ fn tracker_rejects_overlapless_scan_without_corrupting_map() {
     assert!(!r.ok, "overlapless scan must be rejected");
     assert_eq!(tracker.map().len(), map_len_after_seed, "map must NOT be corrupted");
 
-    // A subsequent GOOD scan still tracks — the map survived intact.
+    // A subsequent GOOD scan still tracks - the map survived intact.
     let p1 = pose_tz([0.2, 0.1, 0.0], 0.03);
     let r1 = tracker.process_scan(&scan_from(&p1, &world), None);
     assert!(r1.ok);

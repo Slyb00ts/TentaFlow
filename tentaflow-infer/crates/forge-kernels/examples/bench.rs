@@ -1,8 +1,8 @@
-// ===== File: bench.rs — what the ops-as-data path actually sustains =====
+// ===== File: bench.rs - what the ops-as-data path actually sustains =====
 //
 // The correctness tests print a throughput because it is free to print, but
 // what they measure is a COLD run: the first prompt through a freshly loaded
-// model pays for every one-time cost there is — module loads, scratch that is
+// model pays for every one-time cost there is - module loads, scratch that is
 // allocated on first demand, and the second weight form that `cuda_exec::fp8`
 // builds when a projection is first multiplied wide. Reading a steady-state
 // number off that is how a path gets called fast or slow for the wrong reason.
@@ -13,7 +13,7 @@
 // The two numbers are the two `llama-bench` reports, measured the way it
 // measures them: `pp<N>` is a prompt of N tokens divided by the time to ingest
 // it, `tg<N>` is N single-token steps AFTER a prompt divided by their time.
-// Deliberately the same definitions — comparing this path against another
+// Deliberately the same definitions - comparing this path against another
 // engine is the entire reason the numbers exist, and two different meanings of
 // "tokens per second" would make the comparison say nothing.
 
@@ -24,8 +24,8 @@ use forge_hal::{cuda::CudaDevice, PoolSizes};
 use forge_kernels::CudaExec;
 use forge_model::dense::{Dense, Feed};
 
-/// Prompt content does not change the arithmetic — every token walks the same
-/// projections — so the ids are synthetic and only the LENGTH is an input.
+/// Prompt content does not change the arithmetic - every token walks the same
+/// projections - so the ids are synthetic and only the LENGTH is an input.
 fn prompt_of(len: usize, vocab: u32) -> Vec<u32> {
     (0..len).map(|i| (i as u32 * 7919 % vocab).max(1)).collect()
 }

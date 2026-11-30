@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/gallery.rs — ImageGallery/Carousel/PdfViewer (catalog §8)
+// File: protocol/ui/specialized/gallery.rs - ImageGallery/Carousel/PdfViewer (catalog §8)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -27,7 +27,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x060B — ImageGallery
+// 0x060B - ImageGallery
 // -----------------------------------------------------------------------------
 
 /// Grid of images with optional lightbox (catalog §8 0x060B).
@@ -88,7 +88,7 @@ impl ImageGallery {
 }
 
 // -----------------------------------------------------------------------------
-// 0x060C — Carousel
+// 0x060C - Carousel
 // -----------------------------------------------------------------------------
 
 /// Slideshow (catalog §8 0x060C).
@@ -160,7 +160,7 @@ impl Carousel {
 }
 
 // -----------------------------------------------------------------------------
-// 0x060D — PdfViewer
+// 0x060D - PdfViewer
 // -----------------------------------------------------------------------------
 
 /// Inline PDF viewer (catalog §8 0x060D).

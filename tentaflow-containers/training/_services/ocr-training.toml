@@ -1,10 +1,10 @@
-# Manifest serwisu OCR Training — serwer treningowy czytnika tablic (CRNN + CTC).
+# Manifest serwisu OCR Training - serwer treningowy czytnika tablic (CRNN + CTC).
 # Trenuje na WIERSZACH wycinków z datasetu COCO: wartość atrybutu OCR adnotacji
 # (np. "kod" = "<kemler>/<UN>") daje etykietę górnego i dolnego wiersza tablicy.
 # Realne wiersze są mieszane z danymi syntetycznymi generowanymi w locie, bo
 # ręcznych odczytów jest z natury mało. Eksport (POST /export) daje adr_ocr.onnx
-# + adr_ocr_alphabet.txt — dokładnie to, czego szuka runtime czytnika w Core.
-# Atrybut, klasa źródłowa i dane są parametrem JOBA — requires_model = false.
+# + adr_ocr_alphabet.txt - dokładnie to, czego szuka runtime czytnika w Core.
+# Atrybut, klasa źródłowa i dane są parametrem JOBA - requires_model = false.
 
 [engine]
 id = "ocr-training"

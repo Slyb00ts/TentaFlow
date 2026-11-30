@@ -1,4 +1,4 @@
-// === File: peer_registry/tests.rs — pure state machine + registry unit tests ===
+// === File: peer_registry/tests.rs - pure state machine + registry unit tests ===
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::sync::Arc;
@@ -341,7 +341,7 @@ fn backoff_progression() {
     assert_eq!(backoff(2), Duration::from_millis(2000));
     assert_eq!(backoff(3), Duration::from_millis(4000));
     assert_eq!(backoff(4), Duration::from_millis(8000));
-    // Cap at 5min kicks in once 2^(attempt-1)*1s exceeds 300s — i.e. for attempt>=10.
+    // Cap at 5min kicks in once 2^(attempt-1)*1s exceeds 300s - i.e. for attempt>=10.
     assert_eq!(backoff(9), Duration::from_millis(256_000));
     assert_eq!(backoff(10), Duration::from_millis(300_000)); // cap
     assert_eq!(backoff(11), Duration::from_millis(300_000)); // cap
@@ -405,7 +405,7 @@ fn peer_registry_subscribe_receives_delta_after_mutation() {
     let mut rx = reg.subscribe();
     let id: NodeId = [3u8; 32];
     let _ = reg.upsert_discovered(id, TransportHints::default());
-    // Drain — at least one delta must be present.
+    // Drain - at least one delta must be present.
     let got = rx.try_recv().expect("delta received");
     match got {
         PeerDelta::Discovered { node_id } => assert_eq!(node_id, id),
@@ -448,7 +448,7 @@ async fn peer_registry_record_heartbeat_no_persist_within_30s_bucket() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     let baseline = collected.lock().unwrap().len();
 
-    // 5 heartbeats spaced 20ms apart — all in the same wall-clock 30s bucket.
+    // 5 heartbeats spaced 20ms apart - all in the same wall-clock 30s bucket.
     let now = Instant::now();
     for i in 0..5 {
         let _ = reg.record_heartbeat(&id, now + Duration::from_millis(i * 20));
@@ -614,7 +614,7 @@ async fn peer_registry_set_pubkey_persists_when_provided() {
     let id: NodeId = [42u8; 32];
 
     let _ = reg.upsert_discovered(id, TransportHints::default());
-    // No pubkey yet — no DB op should flow because peer_hints needs a
+    // No pubkey yet - no DB op should flow because peer_hints needs a
     // peer_persisted parent row.
     tokio::task::yield_now().await;
     tokio::time::sleep(Duration::from_millis(20)).await;

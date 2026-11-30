@@ -1,4 +1,4 @@
-// ===== File: dispatch/app_route.rs — platform node routing (plan §3.1) =====
+// ===== File: dispatch/app_route.rs - platform node routing (plan §3.1) =====
 //
 // An app-family dashboard request may be addressed to another fleet node
 // (`Routing::Forward` in the envelope): an admin manages ANY node from ANY
@@ -9,15 +9,15 @@
 // node answered.
 //
 // The executing node verifies the assertion (identity only, never authority),
-// rebuilds the actor's context from ITS OWN database — account row, role, org
-// membership, permission matrix — and runs the ordinary `dispatch()` pipeline,
+// rebuilds the actor's context from ITS OWN database - account row, role, org
+// membership, permission matrix - and runs the ordinary `dispatch()` pipeline,
 // so every gate (`#[policy]` tier, app gate, matrix check) applies exactly as
 // if the request had arrived locally. Blind trust in the forwarding node is
 // forbidden by design: a compromised peer must not gain more than its own
 // local authority.
 //
 // This module transports `MessageBody` values, one request/response pair per
-// call. Streaming subscriptions are NOT forwardable here — they need a relayed
+// call. Streaming subscriptions are NOT forwardable here - they need a relayed
 // stream (mesh stream hub), not a oneshot.
 
 use std::sync::Arc;
@@ -38,7 +38,7 @@ const OP_TIMEOUT_SECS: u64 = 45;
 /// The assertion's `workspace` field for app routing. Domain separation: an
 /// assertion minted for a Code Studio workspace must never authorize an
 /// `AppRouteOp` (and vice versa) even if its payload bytes happened to decode
-/// both ways — the executing side rejects any other value.
+/// both ways - the executing side rejects any other value.
 const APP_ROUTE_SCOPE: &str = "app-route";
 
 fn unreachable(node_id: &str, detail: impl std::fmt::Display) -> ProtocolError {
@@ -66,7 +66,7 @@ fn encode_body(body: &MessageBody) -> Result<Vec<u8>, ProtocolError> {
 /// THE PEER STORE NEVER HOLDS THIS NODE. `seed_discovered_peer` returns early
 /// on `node_id == local_node_id`, so asking it for the local hostname always
 /// answers `None` and the fallback used to publish the 64-hex node id as the
-/// node's NAME — on every install, in every fleet view. The machine's own
+/// node's NAME - on every install, in every fleet view. The machine's own
 /// hostname is what the rest of the core already shows for itself, so it is
 /// what this asks first for the local row.
 ///
@@ -113,7 +113,7 @@ pub(crate) fn registry_name_in(state: &super::state::AppState, node_id: &str) ->
 }
 
 // =============================================================================
-// Origin side — the proxy
+// Origin side - the proxy
 // =============================================================================
 
 /// The forwarded requests that only read, by their `variant_name_of` name. A
@@ -427,7 +427,7 @@ fn audit_forward(
 /// Forward one dashboard request (the envelope's raw `MessageBody` CBOR) to
 /// `node_id` and return the executing node's response body.
 ///
-/// `body_cbor` travels verbatim — the assertion's `args_digest` binds those
+/// `body_cbor` travels verbatim - the assertion's `args_digest` binds those
 /// exact bytes, and the executing node decodes them with the same decoder the
 /// local dispatcher would have used. The caller has already established that
 /// the target is not the local node.
@@ -437,7 +437,7 @@ pub async fn forward_to_node(
     body_cbor: Vec<u8>,
 ) -> Result<MessageBody, ProtocolError> {
     // Loop guard: a request already executing on behalf of another node must
-    // not fan out again — two nodes disagreeing about a target would bounce
+    // not fan out again - two nodes disagreeing about a target would bounce
     // the request until the deadline.
     if remote_proxy::current_remote_origin_id().is_some() {
         return Err(ProtocolError::new(
@@ -582,7 +582,7 @@ async fn execute_remote_side_inner(
         now_unix_ms: crate::services::mesh_keys::now_unix_ms(),
     };
     // An unknown key is the ordinary case right after the issuer restarted or
-    // rotated — pull its ring once from the SAME authenticated peer, then
+    // rotated - pull its ring once from the SAME authenticated peer, then
     // verify for real.
     if let Err(assertion::AssertionError::UnknownKey { .. }) =
         assertion::verify_claims(assertion_in, &verify_input)
@@ -612,7 +612,7 @@ async fn execute_remote_side_inner(
     let body = decode_body(payload_cbor)?;
     let variant_name = crate::dispatch::variant_name_of(&body);
 
-    // A streaming subscription has no oneshot response to relay — refuse it
+    // A streaming subscription has no oneshot response to relay - refuse it
     // clearly instead of letting `dispatch()` report a missing handler.
     if crate::dispatch::subscription::find_stream_handler(variant_name).is_some() {
         return Err(ProtocolError::new(
@@ -621,7 +621,7 @@ async fn execute_remote_side_inner(
         ));
     }
 
-    // Identity rebuilt from LOCAL data only (account row, role, org RBAC) —
+    // Identity rebuilt from LOCAL data only (account row, role, org RBAC) -
     // the wire supplied the user id and nothing that grants anything.
     let ctx = remote_proxy::handler_context(&state, &verified)?;
 

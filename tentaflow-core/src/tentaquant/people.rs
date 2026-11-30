@@ -1,11 +1,11 @@
-// ===== File: tentaquant/people.rs — a lab's people, read out of the matrix =====
+// ===== File: tentaquant/people.rs - a lab's people, read out of the matrix =====
 //
 // A laboratory has no member table (plan §10.1): the people in it are exactly
 // the org users who resolve `quant.read` on the instance AND whom the
 // instance's Visibility admits, and their "role" is the set of permissions that
-// resolve for them. Every membership answer the UI shows — the headcount on a
+// resolve for them. Every membership answer the UI shows - the headcount on a
 // lab tile, the supervisor's people view, the `in_lab` flag on a share
-// candidate — is this expansion, never a second state that could disagree with
+// candidate - is this expansion, never a second state that could disagree with
 // what an administrator edits in Addons.
 //
 // The share PICKER is the one list that is deliberately wider (`candidates`):
@@ -20,7 +20,7 @@
 // tab, and §10.2 says so explicitly: every group the Visibility tab shows the
 // tile to may enter and compute, and an instance created for one group gets
 // only that group there. Membership is therefore the INTERSECTION, and it is
-// applied at every entry point of the app, not only where a list is rendered —
+// applied at every entry point of the app, not only where a list is rendered -
 // a tile that is merely hidden is not a gate.
 //
 // The permission half asks the SAME `PermissionChecker` the app gate uses, so
@@ -46,7 +46,7 @@ pub const PERM_ADMIN: &str = "quant.admin";
 
 /// Who one instance's Visibility admits, resolved once. `None` inside means no
 /// visibility rule exists for the instance, which the platform reads as
-/// "everyone" — the same answer `repository::is_addon_visible_to_user` gives.
+/// "everyone" - the same answer `repository::is_addon_visible_to_user` gives.
 ///
 /// Resolving it once per lab is what keeps listing N labs at N small queries
 /// instead of N × (org roster) round trips.
@@ -76,7 +76,7 @@ impl LabVisibility {
 }
 
 /// Whether one user is in one lab: the instance matrix grants `quant.read` and
-/// its Visibility admits them. THE membership predicate — the gate, the lab
+/// its Visibility admits them. THE membership predicate - the gate, the lab
 /// list, the headcount and every "does this person have lab access" badge go
 /// through it, so none of them can disagree.
 pub fn is_member(
@@ -93,7 +93,7 @@ pub fn is_member(
     )
 }
 
-/// [`is_member`] against a visibility already resolved — for callers deciding
+/// [`is_member`] against a visibility already resolved - for callers deciding
 /// about several people of the SAME lab (a project's share list), which would
 /// otherwise re-read the instance's visibility rules per person.
 pub fn is_member_of(
@@ -124,7 +124,7 @@ pub fn granted_permissions(
 }
 
 /// The org's accounts, loaded once. [`list`] and [`count`] take the result
-/// instead of querying, so listing N labs stays ONE user-table scan — the
+/// instead of querying, so listing N labs stays ONE user-table scan - the
 /// matrix checks themselves are cache reads.
 pub fn accounts(main_db: &DbPool) -> Vec<UserAccount> {
     crate::db::repository::list_user_accounts(main_db).unwrap_or_default()
@@ -177,7 +177,7 @@ pub fn list(
         .collect()
 }
 
-/// How many people the lab admits — the number on the lab tile and the
+/// How many people the lab admits - the number on the lab tile and the
 /// dashboard KPI. Counting through [`list`] keeps the two from ever diverging.
 pub fn count(
     accounts: &[UserAccount],
@@ -197,7 +197,7 @@ pub fn count(
 /// stored dormant (`dispatch::tentaquant::share_set`), so hiding those rows
 /// would hide exactly the case the window has to explain. What the row carries
 /// instead is `in_lab`, resolved through [`is_member_of`] against the
-/// visibility this caller already resolved once — per row it would re-read the
+/// visibility this caller already resolved once - per row it would re-read the
 /// instance's rules for every candidate.
 ///
 /// Inactive accounts are skipped for the same reason [`list`] skips them: a
@@ -298,7 +298,7 @@ mod tests {
     /// The half that makes `default = "allow"` safe (plan §10.2): with the
     /// manifest defaults seeded the matrix admits the whole organization, and
     /// what scopes the lab to its group is the Visibility tab. A user outside
-    /// it is not a member — not in the list, not in the headcount, not admitted
+    /// it is not a member - not in the list, not in the headcount, not admitted
     /// by the predicate the gate uses.
     #[test]
     fn visibility_scopes_a_lab_whose_permissions_default_to_allow() {

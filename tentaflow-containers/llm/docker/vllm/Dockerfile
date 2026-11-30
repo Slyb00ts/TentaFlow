@@ -7,7 +7,7 @@
 # --- vLLM z PyPI ---
 # Build-args sterowane przez Core (deploy.docker.arch_variants per arch GPU).
 # Defaulty = Blackwell/cu130, zeby goly `docker build` dzialal. CUDA 13.0 + cudnn
-# DEVEL (nie runtime) — flashinfer JIT-kompiluje kernele przez nvcc przy starcie;
+# DEVEL (nie runtime) - flashinfer JIT-kompiluje kernele przez nvcc przy starcie;
 # runtime image nie ma nvcc -> crash. Devel daje nvcc -> CUDA graphs + flashinfer
 # (pelna wydajnosc) bez --enforce-eager. torch cu130 ma fat wheels (sm80..sm120),
 # wiec ten sam obraz dziala tez na Ampere/Ada/Hopper.
@@ -44,12 +44,12 @@ RUN pip install --no-cache-dir \
       torch==${TORCH_VERSION} torchvision==${TORCHVISION_VERSION} torchaudio==${TORCHAUDIO_VERSION} \
     && pip install --no-cache-dir vllm==${VLLM_VERSION}
 
-# Ray w TYM SAMYM venv co vllm — wymagany do multi-node tensor-parallel
+# Ray w TYM SAMYM venv co vllm - wymagany do multi-node tensor-parallel
 # (head+worker, --distributed-executor-backend ray). 2.60.0 ma kola aarch64 +
 # x86_64 i jest kompatybilny z vLLM 0.34 / torch 2.14.
 RUN pip install --no-cache-dir ray==2.60.0
 
-# llm-compressor — self-quantyzacja zrodel HF do NVFP4 (presety Bielik). hf CLI
+# llm-compressor - self-quantyzacja zrodel HF do NVFP4 (presety Bielik). hf CLI
 # do pobierania zrodel safetensors. hf_transfer = szybsze rownolegle pobieranie.
 RUN pip install --no-cache-dir llmcompressor "huggingface_hub[cli,hf_transfer]"
 ENV HF_HUB_ENABLE_HF_TRANSFER=1 \
@@ -58,7 +58,7 @@ ENV HF_HUB_ENABLE_HF_TRANSFER=1 \
 COPY tentaflow-containers/llm/docker/vllm/entrypoint.sh /app/entrypoint.sh
 COPY tentaflow-containers/llm/docker/_shared/quantize_nvfp4.py /app/quantize_nvfp4.py
 COPY tentaflow-containers/llm/docker/_shared/prepare-vllm-model.sh /app/prepare-vllm-model.sh
-# Zbundlowane chat templates (gemma-4 tool-calling itd.) — pip-owy vLLM nie niesie
+# Zbundlowane chat templates (gemma-4 tool-calling itd.) - pip-owy vLLM nie niesie
 # katalogu `examples/`, wiec Core wskazuje deploy na /app/chat_templates.
 COPY tentaflow-containers/llm/docker/_shared/chat_templates /app/chat_templates
 RUN chmod +x /app/entrypoint.sh /app/prepare-vllm-model.sh

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addons/contacts/src/lib.rs
-// Contacts addon — manages companies, persons, employments and relationship maps.
+// Contacts addon - manages companies, persons, employments and relationship maps.
 // Provides LLM tools, flow blocks, and CBOR UI panels via ui_render_cbor.
 // =============================================================================
 
@@ -118,7 +118,7 @@ pub extern "C" fn on_start() -> i32 {
 }
 
 /// Canonical render entry: the host invokes this on every panel open (cold and
-/// warm) with the session-assigned epoch. Rendering here — never in on_start —
+/// warm) with the session-assigned epoch. Rendering here - never in on_start -
 /// guarantees the PanelShell carries the epoch the host expects.
 #[no_mangle]
 pub extern "C" fn on_panel_open(panel_id_ptr: i32, panel_id_len: i32, epoch: i64) -> i32 {
@@ -188,7 +188,7 @@ pub extern "C" fn dealloc(ptr: i32, size: i32) {
 }
 
 // =============================================================================
-// UI — CBOR panel shell + slot content
+// UI - CBOR panel shell + slot content
 // =============================================================================
 
 fn send_ui(payload: &UiPayload) -> i32 {
@@ -341,7 +341,7 @@ fn build_tab_content(tab: &str) -> Component {
 }
 
 // =============================================================================
-// Tab builders — return Component trees
+// Tab builders - return Component trees
 // =============================================================================
 
 fn build_all_tab() -> Component {
@@ -375,20 +375,20 @@ fn build_persons_tab() -> Component {
 fn build_relationship_map_tab() -> Component {
     let company_id = match first_company_id() {
         Ok(Some(id)) => id,
-        _ => return empty_state_component("rel-empty", "Brak mapy relacji", "Mapa relacji powstanie po dodaniu firmy i osob przypietych do niej."),
+        _ => return empty_state_component("rel-empty", "Brak mapy relacji", "Mapa relacji powstanie po dodaniu firmy i osób przypiętych do niej."),
     };
 
     let graph = match relationship_map_for_company(&company_id) {
         Ok(g) => g,
-        Err(_) => return empty_state_component("rel-err", "Blad", "Nie mozna wczytac mapy relacji."),
+        Err(_) => return empty_state_component("rel-err", "Błąd", "Nie można wczytać mapy relacji."),
     };
 
     let nodes = graph.get("nodes").and_then(JsonValue::as_array).cloned().unwrap_or_default();
     if nodes.is_empty() {
-        return empty_state_component("rel-empty-nodes", "Brak osob w mapie", "Przypnij osoby do firmy przez attach_person_to_company.");
+        return empty_state_component("rel-empty-nodes", "Brak osób w mapie", "Przypnij osoby do firmy przez attach_person_to_company.");
     }
 
-    text_component("rel-map-info", &format!("Mapa relacji: {} osob w grafie", nodes.len()))
+    text_component("rel-map-info", &format!("Mapa relacji: {} osób w grafie", nodes.len()))
 }
 
 fn build_smart_lists_tab() -> Component {
@@ -402,7 +402,7 @@ fn build_smart_lists_tab() -> Component {
             let info = format!("{} smart lists", r.len());
             text_component("smart-lists-info", &info)
         }
-        _ => empty_state_component("smart-empty", "Brak smart lists", "Zapisane filtry pojawia sie tutaj po utworzeniu listy."),
+        _ => empty_state_component("smart-empty", "Brak smart lists", "Zapisane filtry pojawią się tutaj po utworzeniu listy."),
     }
 }
 
@@ -452,7 +452,7 @@ fn stack_component(id: &str, children: &[Component]) -> Component {
 
 fn empty_state_component(id: &str, title: &str, message: &str) -> Component {
     Text {
-        content: lit(&format!("{} — {}", title, message)),
+        content: lit(&format!("{} - {}", title, message)),
         style: TextStyle::Body,
         tone: Some(Tone::Muted),
         align: None,
@@ -501,7 +501,7 @@ fn build_contacts_table(kind: Option<&str>, limit: i64) -> Component {
     rows_text.truncate(limit as usize);
 
     if rows_text.is_empty() {
-        return empty_state_component("table-empty", "Brak kontaktow", "Dodaj firme albo osobe przez narzedzia Contacts.");
+        return empty_state_component("table-empty", "Brak kontaktów", "Dodaj firmę albo osobę przez narzędzia Contacts.");
     }
 
     let content = rows_text.join("\n");
@@ -511,7 +511,7 @@ fn build_contacts_table(kind: Option<&str>, limit: i64) -> Component {
 fn build_persons_table_component() -> Component {
     let persons = search_persons("", 100).unwrap_or_default();
     if persons.is_empty() {
-        return empty_state_component("persons-table-empty", "Brak osob", "Brak osob w bazie Contacts.");
+        return empty_state_component("persons-table-empty", "Brak osób", "Brak osób w bazie Contacts.");
     }
 
     let mut lines = Vec::new();
@@ -526,11 +526,11 @@ fn build_persons_table_component() -> Component {
 }
 
 fn build_company_form() -> Component {
-    text_component("company-form-hint", "Nowa firma: uzyj narzedzia create_company lub akcji UI create-company-ui")
+    text_component("company-form-hint", "Nowa firma: użyj narzędzia create_company lub akcji UI create-company-ui")
 }
 
 fn build_person_form() -> Component {
-    text_component("person-form-hint", "Nowa osoba: uzyj narzedzia create_person lub akcji UI create-person-ui")
+    text_component("person-form-hint", "Nowa osoba: użyj narzędzia create_person lub akcji UI create-person-ui")
 }
 
 // =============================================================================
@@ -566,15 +566,15 @@ fn state_path(key: &str) -> StatePath {
 
 fn register_contacts_tools() {
     register_tool_json("search_contacts", "Wyszukuje firmy i osoby po nazwie, NIP, REGON, emailu albo stanowisku.", r#"{"type":"object","properties":{"query":{"type":"string"},"kind":{"type":"string","enum":["company","person"]},"limit":{"type":"number","minimum":1,"maximum":100}}}"#);
-    register_tool_json("create_company", "Tworzy firme recznie albo po aktualnym lookup online z Wykazu VAT MF.", r#"{"type":"object","properties":{"name":{"type":"string"},"nip":{"type":"string"},"regon":{"type":"string"},"online_lookup":{"type":"boolean"}}}"#);
-    register_tool_json("create_person", "Tworzy osobe i opcjonalnie przypina ja do firmy.", r#"{"type":"object","properties":{"full_name":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"email":{"type":"string"},"company_id":{"type":"string"},"position_title":{"type":"string"}}}"#);
+    register_tool_json("create_company", "Tworzy firmę ręcznie albo po aktualnym lookup online z Wykazu VAT MF.", r#"{"type":"object","properties":{"name":{"type":"string"},"nip":{"type":"string"},"regon":{"type":"string"},"online_lookup":{"type":"boolean"}}}"#);
+    register_tool_json("create_person", "Tworzy osobę i opcjonalnie przypina ją do firmy.", r#"{"type":"object","properties":{"full_name":{"type":"string"},"first_name":{"type":"string"},"last_name":{"type":"string"},"email":{"type":"string"},"company_id":{"type":"string"},"position_title":{"type":"string"}}}"#);
     register_tool_json("lookup_company_online", "Pobiera aktualne dane firmy z oficjalnego Wykazu VAT MF bez cache.", r#"{"type":"object","properties":{"nip":{"type":"string"},"regon":{"type":"string"}}}"#);
-    register_tool_json("get_company", "Pobiera szczegoly firmy po ID.", r#"{"type":"object","properties":{"company_id":{"type":"string"}},"required":["company_id"]}"#);
-    register_tool_json("get_person", "Pobiera szczegoly osoby po ID.", r#"{"type":"object","properties":{"person_id":{"type":"string"}},"required":["person_id"]}"#);
-    register_tool_json("attach_person_to_company", "Przypina osobe do firmy z opcjonalnym stanowiskiem.", r#"{"type":"object","properties":{"person_id":{"type":"string"},"company_id":{"type":"string"},"position_title":{"type":"string"}},"required":["person_id","company_id"]}"#);
-    register_tool_json("list_persons_in_company", "Listuje osoby przypiety do firmy.", r#"{"type":"object","properties":{"company_id":{"type":"string"},"current_only":{"type":"boolean"}},"required":["company_id"]}"#);
+    register_tool_json("get_company", "Pobiera szczegóły firmy po ID.", r#"{"type":"object","properties":{"company_id":{"type":"string"}},"required":["company_id"]}"#);
+    register_tool_json("get_person", "Pobiera szczegóły osoby po ID.", r#"{"type":"object","properties":{"person_id":{"type":"string"}},"required":["person_id"]}"#);
+    register_tool_json("attach_person_to_company", "Przypina osobę do firmy z opcjonalnym stanowiskiem.", r#"{"type":"object","properties":{"person_id":{"type":"string"},"company_id":{"type":"string"},"position_title":{"type":"string"}},"required":["person_id","company_id"]}"#);
+    register_tool_json("list_persons_in_company", "Listuje osoby przypięte do firmy.", r#"{"type":"object","properties":{"company_id":{"type":"string"},"current_only":{"type":"boolean"}},"required":["company_id"]}"#);
     register_tool_json("get_relationship_map", "Pobiera graf relacji firmy albo osoby.", r#"{"type":"object","properties":{"company_id":{"type":"string"},"person_id":{"type":"string"}}}"#);
-    register_tool_json("extract_from_text", "Wyciaga firmy, osoby i relacje z tekstu przez LLM.", r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#);
+    register_tool_json("extract_from_text", "Wyciąga firmy, osoby i relacje z tekstu przez LLM.", r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#);
     register_tool_json("compute_person_insights", "Generuje wnioski handlowe dla osoby na podstawie relacji.", r#"{"type":"object","properties":{"person_id":{"type":"string"}},"required":["person_id"]}"#);
 }
 
@@ -610,7 +610,7 @@ fn handle_tool(tool_name: &str, params: &JsonValue) -> JsonValue {
         "lookup_company_online" => handle_lookup_company_online(params),
         "extract_from_text" => handle_extract_from_text(params),
         "compute_person_insights" => handle_compute_person_insights(params),
-        _ => json_error(format!("Nieznane narzedzie: {}", tool_name)),
+        _ => json_error(format!("Nieznane narzędzie: {}", tool_name)),
     }
 }
 
@@ -851,12 +851,12 @@ fn handle_extract_from_text(params: &JsonValue) -> JsonValue {
         Err(e) => return json_error(e),
     };
     let prompt = format!(
-        "Wyciagnij z tekstu firmy, osoby, stanowiska, relacje raportowania i role sprzedazowe. Zwroc wylacznie JSON z polami companies, persons, employments, relations, sales_roles. Nie zapisuj danych.\n\nTEKST:\n{}",
+        "Wyciągnij z tekstu firmy, osoby, stanowiska, relacje raportowania i role sprzedażowe. Zwróć wyłącznie JSON z polami companies, persons, employments, relations, sales_roles. Nie zapisuj danych.\n\nTEKST:\n{}",
         text
     );
     match generate(&prompt) {
         Ok(answer) => serde_json::json!({"ok": true, "mode": "draft", "raw": answer}),
-        Err(e) => json_error(format!("Blad LLM: {}", e)),
+        Err(e) => json_error(format!("Błąd LLM: {}", e)),
     }
 }
 
@@ -875,18 +875,18 @@ fn handle_compute_person_insights(params: &JsonValue) -> JsonValue {
         Err(e) => return json_error(e),
     };
     let prompt = format!(
-        "Na podstawie danych Contacts wygeneruj maksymalnie 3 konkretne wnioski dla handlowca. Nie wymyslaj danych CRM, kalendarza ani maili. Zwroc JSON array stringow.\n\nOSOBA:\n{}\n\nRELACJE:\n{}",
+        "Na podstawie danych Contacts wygeneruj maksymalnie 3 konkretne wnioski dla handlowca. Nie wymyślaj danych CRM, kalendarza ani maili. Zwróć JSON array stringów.\n\nOSOBA:\n{}\n\nRELACJE:\n{}",
         compact_json(&person),
         compact_json(&serde_json::json!(relations))
     );
     match generate(&prompt) {
         Ok(answer) => serde_json::json!({"ok": true, "mode": "suggest", "insights_raw": answer}),
-        Err(e) => json_error(format!("Blad LLM: {}", e)),
+        Err(e) => json_error(format!("Błąd LLM: {}", e)),
     }
 }
 
 // =============================================================================
-// Data persistence — save/find
+// Data persistence - save/find
 // =============================================================================
 
 fn save_company(input: &JsonValue) -> Result<JsonValue, String> {
@@ -953,7 +953,7 @@ fn save_company(input: &JsonValue) -> Result<JsonValue, String> {
             source = excluded.source",
         &params,
     )?;
-    get_company_by_id(&id)?.ok_or_else(|| "Nie mozna odczytac zapisanej firmy".to_string())
+    get_company_by_id(&id)?.ok_or_else(|| "Nie można odczytać zapisanej firmy".to_string())
 }
 
 fn save_person(input: &JsonValue) -> Result<JsonValue, String> {
@@ -1026,7 +1026,7 @@ fn save_person(input: &JsonValue) -> Result<JsonValue, String> {
             &ep,
         )?;
     }
-    get_person_by_id(&id)?.ok_or_else(|| "Nie mozna odczytac zapisanej osoby".to_string())
+    get_person_by_id(&id)?.ok_or_else(|| "Nie można odczytać zapisanej osoby".to_string())
 }
 
 fn attach_person_to_company(
@@ -1104,7 +1104,7 @@ fn find_person(params: &JsonValue) -> Result<Option<JsonValue>, String> {
 }
 
 // =============================================================================
-// Data access — SQL queries
+// Data access - SQL queries
 // =============================================================================
 
 fn search_companies(query: &str, limit: i64) -> Result<Vec<JsonValue>, String> {
@@ -1309,20 +1309,20 @@ fn count_table(table: &str) -> Result<i64, String> {
 }
 
 // =============================================================================
-// HTTP lookup — MF VAT API
+// HTTP lookup - MF VAT API
 // =============================================================================
 
 fn lookup_company_from_params(params: &JsonValue) -> Result<JsonValue, String> {
     let date = read_date(params);
     if let Some(nip) = optional_digits(params, "nip") {
         if nip.len() != 10 {
-            return Err("NIP musi miec 10 cyfr".to_string());
+            return Err("NIP musi mieć 10 cyfr".to_string());
         }
         return lookup_single("nip", &nip, &date);
     }
     if let Some(regon) = optional_digits(params, "regon") {
         if regon.len() != 9 && regon.len() != 14 {
-            return Err("REGON musi miec 9 albo 14 cyfr".to_string());
+            return Err("REGON musi mieć 9 albo 14 cyfr".to_string());
         }
         return lookup_single("regon", &regon, &date);
     }
@@ -1333,7 +1333,7 @@ fn lookup_single(kind: &str, identifier: &str, date: &str) -> Result<JsonValue, 
     let url = format!("{}/{}/{}?date={}", BASE_API, kind, identifier, date);
     let raw_body = http_get_request(&url)?;
     let raw: JsonValue = serde_json::from_str(&raw_body)
-        .map_err(|e| format!("Niepoprawna odpowiedz JSON MF: {}", e))?;
+        .map_err(|e| format!("Niepoprawna odpowiedź JSON MF: {}", e))?;
     let result = raw.get("result").cloned().unwrap_or_else(|| serde_json::json!({}));
     let subject = result.get("subject").cloned().unwrap_or(JsonValue::Null);
     if subject.is_null() {
@@ -1890,7 +1890,7 @@ fn read_guest_string(ptr: i32, len: i32) -> String {
 fn write_response(out_ptr: i32, out_cap: i32, out_len_ptr: i32, response: &JsonValue) -> i32 {
     let response_str = serde_json::to_string(response).unwrap_or_else(|e| {
         format!(
-            "{{\"ok\":false,\"error\":\"Blad serializacji odpowiedzi: {}\"}}",
+            "{{\"ok\":false,\"error\":\"Błąd serializacji odpowiedzi: {}\"}}",
             e
         )
     });

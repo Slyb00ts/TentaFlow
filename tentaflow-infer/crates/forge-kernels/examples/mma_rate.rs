@@ -1,9 +1,9 @@
-// ===== File: mma_rate.rs — how fast this card retires each mma kind =====
+// ===== File: mma_rate.rs - how fast this card retires each mma kind =====
 //
 // The question a four-bit tile has to answer before it is worth writing: does
 // the matrix unit retire `kind::mxf4nvf4` at twice the rate of the `e4m3` op
 // the FP8 path already uses, as the k64-versus-k32 shape suggests, or at the
-// same rate — in which case four bits buy bandwidth and nothing else, and the
+// same rate - in which case four bits buy bandwidth and nothing else, and the
 // existing FP8 second form already collects that.
 //
 // Operands live in registers for the whole loop, so no part of the memory

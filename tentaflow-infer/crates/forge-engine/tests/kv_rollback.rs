@@ -1,8 +1,8 @@
-// ===== File: kv_rollback.rs — paged KV rollback correctness (speculative reject) =====
+// ===== File: kv_rollback.rs - paged KV rollback correctness (speculative reject) =====
 // Proves `KvCache::rollback` (SPEC §6 speculative verification): after growing a
 // sequence and rolling it back to a shorter length, the length, page count and
 // free-page pool are exactly what a sequence grown straight to that length would
-// have — so discarding rejected draft positions leaves the cache in a clean,
+// have - so discarding rejected draft positions leaves the cache in a clean,
 // reusable state. Needs a CUDA device only to allocate the (unused-by-this-test)
 // per-layer slabs; skips cleanly without one.
 
@@ -75,7 +75,7 @@ fn rollback_frees_tail_pages_and_matches_fresh_growth() {
 
     // Exactly to a page boundary: still two pages (positions 0..3 => page 0,
     // 4..7 => page 1, but only 4 tokens means page 1 holds position 4..7's
-    // first slot — pages_for(5)=2). Then down to one full page.
+    // first slot - pages_for(5)=2). Then down to one full page.
     kv.rollback(&mut seq, 4);
     assert_eq!(seq.pages.len(), pages_for(4, page_size)); // 1 page
     assert_eq!(kv.free_page_count(), n_pages - 1);

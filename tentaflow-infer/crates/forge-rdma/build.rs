@@ -1,7 +1,7 @@
-// ===== File: build.rs — kompilacja warstwy C nad libibverbs =====
+// ===== File: build.rs - kompilacja warstwy C nad libibverbs =====
 //
 // Cala obsluga kolejek siedzi w C, bo `ibv_post_send`, `ibv_poll_cq` i reszta
-// goracej sciezki to funkcje INLINE w `verbs.h` — wolane sa przez tablice
+// goracej sciezki to funkcje INLINE w `verbs.h` - wolane sa przez tablice
 // `context->ops`. Zwiazanie ich z Rusta wymagaloby odtworzenia ukladu struktur
 // libibverbs co do bajtu i trzymania go w zgodzie z wersja biblioteki. Naglowek
 // jest jedynym zrodlem prawdy o tym ukladzie, wiec kod, ktory go potrzebuje,

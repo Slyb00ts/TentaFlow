@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: profiling/mod.rs
-// Opis: Modul multi-source profilowania — collectors registry, parser registry,
+// Opis: Modul multi-source profilowania - collectors registry, parser registry,
 //       orchestrator sesji (start/stop), storage z layout-em
 //       <HOME>/profiling/<node>/<session>/, capability detection nsys.
 // =============================================================================
@@ -31,16 +31,16 @@ pub use storage::{
 use std::sync::{Arc, LazyLock};
 
 /// Globalny storage profilowania, zakorzeniony w `tentaflow_home()`. Jedna
-/// instancja per proces — katalog jest dzielony miedzy nodami przez
+/// instancja per proces - katalog jest dzielony miedzy nodami przez
 /// per-node sub-katalogi.
 pub static PROFILE_STORAGE: LazyLock<Arc<ProfileStorage>> =
     LazyLock::new(|| Arc::new(ProfileStorage::new(crate::paths::tentaflow_home())));
 
-/// Global collector registry — discovered once. `discover()` is cheap (no probes).
+/// Global collector registry - discovered once. `discover()` is cheap (no probes).
 pub static COLLECTOR_REGISTRY: LazyLock<Arc<CollectorRegistry>> =
     LazyLock::new(|| Arc::new(CollectorRegistry::discover()));
 
-/// Global parser registry — pre-populated with parsers for every collector
+/// Global parser registry - pre-populated with parsers for every collector
 /// `CollectorRegistry::discover()` is aware of. Cheap; built once.
 pub static PROFILE_PARSERS: LazyLock<Arc<ParserRegistry>> =
     LazyLock::new(|| Arc::new(ParserRegistry::default_registry()));

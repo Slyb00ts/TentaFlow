@@ -266,8 +266,8 @@ function renderRows(container) {
       <div class="account-cell">
         <div class="account-avatar">${escapeHtml(initials)}</div>
         <div>
-          <div style="font-weight:600;">${escapeHtml(a.displayName || ('user #' + (a.userId ?? '—')))}</div>
-          <div style="color:var(--text-3);font-size:11px;">${a.userId != null ? 'user #' + a.userId : '—'}</div>
+          <div style="font-weight:600;">${escapeHtml(a.displayName || ('user #' + (a.userId ?? '-')))}</div>
+          <div style="color:var(--text-3);font-size:11px;">${a.userId != null ? 'user #' + a.userId : '-'}</div>
         </div>
       </div>
     `;
@@ -277,7 +277,7 @@ function renderRows(container) {
     `;
     const lastUsed = a.lastUsedAtEpoch
       ? `<div>${escapeHtml(fmtEpoch(a.lastUsedAtEpoch))}</div><div class="account-tenant">${escapeHtml(formatRelative(a.lastUsedAtEpoch))}</div>`
-      : '<span style="color:var(--text-3);">—</span>';
+      : '<span style="color:var(--text-3);">-</span>';
     const scopesChip = `<span class="tf-chip info">${a.scopesCount}</span>`;
     let actions;
     if (a.status === 'revoked') {
@@ -313,13 +313,13 @@ function makeInitials(name) {
 }
 
 function fmtEpoch(e) {
-  if (!e) return '—';
+  if (!e) return '-';
   try {
     const d = new Date(Number(e) * 1000);
     const pad = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   } catch {
-    return '—';
+    return '-';
   }
 }
 

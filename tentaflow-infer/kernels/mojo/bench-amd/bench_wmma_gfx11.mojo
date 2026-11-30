@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: bench_wmma_gfx11.mojo
 # Opis: Sprawdza poprawność i mierzy pułap jednostek macierzowych WMMA na RDNA3
-#       (gfx11) — int8 i f16. To jest odpowiednik roofline'u dot4/dot2 dla kart
+#       (gfx11) - int8 i f16. To jest odpowiednik roofline'u dot4/dot2 dla kart
 #       z jednostką macierzową i punkt odniesienia dla kafli GEMM.
 # Przykład: pixi run mojo run -I . bench-amd/bench_wmma_gfx11.mojo
 # =============================================================================
@@ -28,7 +28,7 @@ comptime ROUNDS = 128
 def wmma_i8_exact(dst: UnsafePointer[Int32, MutAnyOrigin]):
     """Wiersz szesnastu jedynek razy kolumna jedynek daje 16 w każdym polu.
 
-    Drugi przypadek ma bajty UJEMNE — na RDNA3 to jedyny sposób odróżnienia
+    Drugi przypadek ma bajty UJEMNE - na RDNA3 to jedyny sposób odróżnienia
     iloczynu ze znakiem od bez znaku, a różnica jest cicha (patrz `arch_dot`).
     """
     ones = SIMD[DType.int32, 4](0x01010101, 0x01010101, 0x01010101, 0x01010101)
@@ -73,7 +73,7 @@ def wmma_f16_throughput(sink: UnsafePointer[Float32, MutAnyOrigin], n: Int):
 
 def wmma_f16_chains[C: Int](sink: UnsafePointer[Float32, MutAnyOrigin], n: Int):
     """Ten sam pomiar co `wmma_f16_throughput`, ale z parametryzowana liczba
-    niezaleznych akumulatorow — kafel prefillowy ma ich 16, mikrobenchmark 8."""
+    niezaleznych akumulatorow - kafel prefillowy ma ich 16, mikrobenchmark 8."""
     var a = SIMD[DType.float16, 16](1.0)
     var b = SIMD[DType.float16, 16](0.5)
     var acc = InlineArray[SIMD[DType.float32, 8], C](fill=SIMD[DType.float32, 8](0.0))

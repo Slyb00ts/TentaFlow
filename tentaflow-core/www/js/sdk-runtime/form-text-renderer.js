@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: sdk-runtime/form-text-renderer.js
-// Opis: Rendererzy text-input form controls — Input (0x0301) i Textarea (0x0302)
+// Opis: Rendererzy text-input form controls - Input (0x0301) i Textarea (0x0302)
 // uzywajace tf-input i tf-textarea web components. Bind_path: StatePath
-// (read-only reactive) — write-back przez host dispatch (chunk 3.6).
+// (read-only reactive) - write-back przez host dispatch (chunk 3.6).
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/form/inputs.rs
 // =============================================================================
 
@@ -301,7 +301,7 @@ function renderInput(component, ctx) {
   // tf-input emits native input/change with detail.value (bubbles:true), and
   // the inner native control's own input/change bubble to the host too. The
   // engine's applyEventHandlers listens on the host for these. We intercept to
-  // add the SDK `kind` field and suppress disabled/readonly controls — but the
+  // add the SDK `kind` field and suppress disabled/readonly controls - but the
   // raw events carry no `{value, kind}` (a native InputEvent.detail is the
   // number 0), so if they reached the dispatcher they'd send an EMPTY value and
   // clobber the field. We therefore stopImmediatePropagation on every raw event
@@ -322,7 +322,7 @@ function renderInput(component, ctx) {
 
   // Both the component CustomEvent ({ value }) and the inner native control's
   // own bubbled event reach the host per action. Every raw event is blocked,
-  // but only the component one (string detail.value) re-emits — otherwise the
+  // but only the component one (string detail.value) re-emits - otherwise the
   // dispatcher would receive two SDK events per keystroke.
   const onInput = (e) => {
     if (e.__tfReemit) return;

@@ -1,4 +1,4 @@
-// ===== File: golden_encoder.rs — GPU vs CPU references for the encoder kernel set =====
+// ===== File: golden_encoder.rs - GPU vs CPU references for the encoder kernel set =====
 // Covers the kernels the Whisper engine depends on: layernorm (+fused
 // residual), gelu, conv1d_k3, gemv_f16_bias (incl. the `_at` offset variants),
 // attn_full (bidirectional and causal with q_offset) and gather_rows. Skips

@@ -169,7 +169,7 @@ const kinds = (kind) => calls.filter((c) => c.kind === kind);
 // builds the diff with `util.inspect` over a happy-dom element, which walks the
 // whole document graph: measured at ~96–107s, after which the runner reports the
 // FILE as failed with no test name at all and the remaining tests never run. It
-// is fast while passing, so the cost only appears when a test breaks — mutation
+// is fast while passing, so the cost only appears when a test breaks - mutation
 // testing and real regressions, exactly when the name is what you need. Compare
 // a primitive instead.
 const absent = (root, sel) => root.querySelector(sel) === null;
@@ -219,7 +219,7 @@ test('routing Elastic zachowuje nazwę po mount i wyklucza pool/dataset', async 
   assert.match(window.location.hash, /array=media/);
   assert.doesNotMatch(window.location.hash, /[?&]pool=|dataset=/);
   // The array pane names its place through the shell's breadcrumb
-  // (`screen.setCrumbTail`), like the pool detail — not a crumb of its own.
+  // (`screen.setCrumbTail`), like the pool detail - not a crumb of its own.
   click([...root.querySelectorAll('#nas-crumbs a.tf-breadcrumb-item')].find((a) => a.textContent.trim() === 'Pule'));
   await flush();
   assert.equal(Screen.array, null);
@@ -371,7 +371,7 @@ test('fleet alerts and resources aggregate every node and keep an unreachable no
   // sentence, never the n03 chip abbreviation; the node's English is the
   // cell's tooltip only.
   assert.match(alerts[0].alert, /<div class="l1">sda: 3 realokowane sektory<\/div><div class="l2"><\/div>/);
-  assert.match(alerts[0].alert, /title="Disk sda: warning — 3 reallocated sectors"/);
+  assert.match(alerts[0].alert, /title="Disk sda: warning - 3 reallocated sectors"/);
   assert.equal(alerts[0].alert.replace(/title="[^"]*"/g, '').includes('reallocated'), false, 'no English outside the tooltip');
   // n01 spells the level as an alert severity, never as the disk-health word.
   assert.match(alerts[0].level, /label="ostrzeżenie"/);
@@ -413,14 +413,14 @@ test('disks tab renders one row per disk and the filters narrow the set', async 
   assert.match(table.rows[1].device, /nvme/);
   assert.match(table.rows[1].health, /health-dot warn/);
 
-  // n03:254 — the health cell of a warning disk says "Uwaga", not "Ostrzeżenie".
+  // n03:254 - the health cell of a warning disk says "Uwaga", not "Ostrzeżenie".
   assert.match(table.rows[1].health, />Uwaga</);
 
   const chips = root.querySelector('#nas-disk-filters').filters.map((f) => f.label);
   assert.deepEqual(chips, ['Wszystkie 2', 'HDD 1', 'SSD · NVMe 1', 'Problemy 1', 'Wolne 2']);
   assert.ok(root.querySelector('#nas-disk-table').hasAttribute('selectable'), 'rows are selectable');
   assert.match(root.querySelector('.legend-strip').textContent, /brak symptomów we wszystkich źródłach/);
-  // n03:478-479 — the legend strip is OK / Uwaga / Awaria.
+  // n03:478-479 - the legend strip is OK / Uwaga / Awaria.
   assert.deepEqual([...root.querySelectorAll('.legend-strip tf-chip')].map((c) => c.getAttribute('label')), ['OK', 'Uwaga', 'Awaria']);
 
   Screen.diskFilter = 'problems';
@@ -464,8 +464,8 @@ test('the role chip names the pool first and then the vdev it serves (n03:210)',
 });
 
 test('an Elastic Array member is named by its array and the part it plays (n03:210)', async () => {
-  // An Elastic Array leaves nothing on its disks — the union is a mergerfs
-  // mount over one ordinary filesystem per branch — so without the array's own
+  // An Elastic Array leaves nothing on its disks - the union is a mergerfs
+  // mount over one ordinary filesystem per branch - so without the array's own
   // field every one of these rows read "Zajęty · xfs", 23 times on the node
   // this was measured on. `arrayRole` must NOT travel as `vdevRole`: 'data'
   // there means a ZFS top-level vdev and would be printed as a RAID layout.
@@ -568,7 +568,7 @@ test('environment tab lists features, the fleet nodes with their capabilities an
   assert.ok(rows.some((r) => /Audyt wywołań.*12841 wpisów.*Dziennik/.test(r)));
   assert.equal(root.querySelector('[data-act="remove"]').textContent, 'Przejdź na tryb B…');
 
-  // n16:185-197 — two headingless boxes; "Konsekwencje:" holds three losses.
+  // n16:185-197 - two headingless boxes; "Konsekwencje:" holds three losses.
   const boxes = [...root.querySelectorAll('.grid-2 .explain-box')];
   assert.equal(boxes.length, 2);
   assert.equal(absent(boxes[0], 'h4'), true, 'no invented heading');
@@ -635,7 +635,7 @@ test('withSudo skips the prompt on a provisioned helper and asks for a password 
 });
 
 // Critic wave 5 round 2, MINOR 4: a refusal the node forwards from zpool
-// names the leaf as the request did — its GUID for a missing disk. The toast
+// names the leaf as the request did - its GUID for a missing disk. The toast
 // names it as the cell does, and any id nobody maps stays hidden.
 test('a withSudo refusal names a leaf by the name the screen shows, never by its GUID', async () => {
   stubTransport(fixtures);
@@ -699,7 +699,7 @@ test('"Uzbrój kanał" stays on the arm-channel prompt and never labels a one-sh
   const arming = Screen.armNode({ nodeId: REMOTE, nodeName: 'vega', isLocal: false });
   await flush();
   const prompt = document.querySelector('tf-window.nas-modal');
-  assert.equal(windowTitle(prompt), 'Uzbrój kanał uprawnień — vega (tryb B)');
+  assert.equal(windowTitle(prompt), 'Uzbrój kanał uprawnień - vega (tryb B)');
   assert.equal(prompt.querySelector('[data-action="confirm"]').textContent, 'Uzbrój kanał');
   prompt.dispatchEvent(new window.CustomEvent('action', { detail: { action: 'cancel' } }));
   await arming;
@@ -710,11 +710,11 @@ test('"Uzbrój kanał" stays on the arm-channel prompt and never labels a one-sh
 
 // The tab used to carry NO count at all, and deliberately: `poolsTotal` is ZFS
 // pools alone, so a node whose only storage is an Elastic Array would have read
-// as having none — worse than silence. `arraysTotal` is on the wire now, so the
+// as having none - worse than silence. `arraysTotal` is on the wire now, so the
 // count can be what the Pools tab actually lists. The original intent is the
 // assertion that survives: the number must never be the ZFS count on its own.
 // On a REMOTE row the arrays are not counted at all (fleet.rs publishes 0 and
-// scopes only the local row), so there the count is "—", and the Shares count
+// scopes only the local row), so there the count is "-", and the Shares count
 // is the one the node's own share list answered, never the published 0/3.
 test('zakładka Pule liczy pule ZFS RAZEM z macierzami, pozostałe badge pozostają pomiarami noda', async () => {
   stubTransport({ ...fixtures, tentaNasNodesListRequest: { localNodeId: LOCAL,
@@ -724,7 +724,7 @@ test('zakładka Pule liczy pule ZFS RAZEM z macierzami, pozostałe badge pozosta
   const root = await mountScreen({ node: LOCAL, tab: 'disks' });
   try {
     assert.equal(root.querySelector('tf-tab#pools').getAttribute('count'), '2',
-      'no ZFS pool, two arrays — the node is not storage-less');
+      'no ZFS pool, two arrays - the node is not storage-less');
     assert.equal(root.querySelector('tf-tab#pools').hasAttribute('title'), false);
     assert.equal(root.querySelector('tf-tab#disks').getAttribute('count'), '2');
     assert.equal(root.querySelector('tf-tab#shares').getAttribute('count'), '1');
@@ -735,7 +735,7 @@ test('zakładka Pule liczy pule ZFS RAZEM z macierzami, pozostałe badge pozosta
     const pools = root.querySelector('tf-tab#pools');
     // The published row counts ZFS alone (7); the Pools tab asked the node
     // itself for both lists, and that answer is the badge (critic wave 5,
-    // MINOR 5) — never the published ZFS half.
+    // MINOR 5) - never the published ZFS half.
     assert.equal(pools.getAttribute('count'), '1', 'the pools and arrays the node itself answered');
     assert.equal(pools.hasAttribute('title'), false);
     assert.equal(root.querySelector('tf-tab#disks').getAttribute('count'), '9');
@@ -745,9 +745,9 @@ test('zakładka Pule liczy pule ZFS RAZEM z macierzami, pozostałe badge pozosta
   } finally { Screen.unmount(); }
 });
 
-// Backlog N1 minor: a remote node's own screen read "—" on its Pools tab even
+// Backlog N1 minor: a remote node's own screen read "-" on its Pools tab even
 // after the node had answered both lists for this organisation. Its overview
-// now sets the count from those answers — and only when both halves came
+// now sets the count from those answers - and only when both halves came
 // back, so a failed array list never passes the ZFS pools off as the whole.
 test('a remote node view counts its Pools tab from the lists the node itself answered', async () => {
   const remote = { localNodeId: LOCAL, nodes: [node({}), node({ nodeId: REMOTE, nodeName: 'vega', isLocal: false, poolsTotal: 5, arraysTotal: 0 })] };
@@ -766,13 +766,13 @@ test('a remote node view counts its Pools tab from the lists the node itself ans
   root = await mountScreen({ node: REMOTE });
   try {
     await flush();
-    assert.equal(root.querySelector('tf-tab#pools').getAttribute('count'), '—', 'half an answer is no count');
+    assert.equal(root.querySelector('tf-tab#pools').getAttribute('count'), '-', 'half an answer is no count');
   } finally { Screen.unmount(); }
 });
 
 // Critic wave 5, MINOR 5: opened on another tab, a remote node's Pools badge
-// is counted from its own lists at once — not only after a visit to the
-// Overview — and stays a dash when half the answer is missing.
+// is counted from its own lists at once - not only after a visit to the
+// Overview - and stays a dash when half the answer is missing.
 test('a remote node opened on another tab counts its Pools badge at once', async () => {
   const remote = { localNodeId: LOCAL, nodes: [node({}), node({ nodeId: REMOTE, nodeName: 'vega', isLocal: false, poolsTotal: 5, arraysTotal: 0 })] };
   stubTransport({ ...fixtures, tentaNasNodesListRequest: remote, tentaNasElasticArraysListRequest: { arrays: [elasticArray()] } });
@@ -788,11 +788,11 @@ test('a remote node opened on another tab counts its Pools badge at once', async
   try {
     await flush();
     await flush();
-    assert.equal(root.querySelector('tf-tab#pools').getAttribute('count'), '—', 'half an answer is no count');
+    assert.equal(root.querySelector('tf-tab#pools').getAttribute('count'), '-', 'half an answer is no count');
   } finally { Screen.unmount(); }
 });
 
-test('a remote node view whose share list fails shows "—" on the Shares tab, not the published figure', async () => {
+test('a remote node view whose share list fails shows "-" on the Shares tab, not the published figure', async () => {
   stubTransport({ ...fixtures,
     tentaNasNodesListRequest: { localNodeId: LOCAL, nodes: [node({}), node({ nodeId: REMOTE, nodeName: 'vega', isLocal: false, sharesTotal: 0 })] },
     tentaNasSharesListRequest: (payload, options) => {
@@ -803,7 +803,7 @@ test('a remote node view whose share list fails shows "—" on the Shares tab, n
   try {
     await flush();
     const tab = root.querySelector('tf-tab#shares');
-    assert.equal(tab.getAttribute('count'), '—');
+    assert.equal(tab.getAttribute('count'), '-');
     assert.match(tab.getAttribute('title'), /Tu nie liczone/);
   } finally { Screen.unmount(); }
 });
@@ -813,8 +813,8 @@ test('the node header carries the disk-warning and service chips plus the mockup
   const root = await mountScreen({ node: LOCAL });
   await flush();
   const chips = [...root.querySelectorAll('#nas-head-chips tf-chip')].map((c) => c.getAttribute('label'));
-  // The fixture node runs smbd (the shares list's service row), and that —
-  // not which packages the probe found — is what the chip reports.
+  // The fixture node runs smbd (the shares list's service row), and that -
+  // not which packages the probe found - is what the chip reports.
   assert.deepEqual(chips, ['Dyski OK', 'Usługi aktywne']);
   const badges = [...root.querySelectorAll('#nas-head-badges tf-chip')].map((c) => c.getAttribute('label'));
   assert.equal(badges[0], 'OpenZFS 2.2.4');
@@ -826,7 +826,7 @@ test('the node header carries the disk-warning and service chips plus the mockup
   Screen.unmount();
 });
 
-// The node view's header subline used to wrap EVERY node — named or not — in
+// The node view's header subline used to wrap EVERY node - named or not - in
 // "node.head_sub_node" ("węzeł {name}"). With a nameless node that doubled the
 // word: "node.unnamed" is itself "Węzeł bez nazwy" ("node without a name"),
 // so the sentence read "węzeł Węzeł bez nazwy". `nodeHeadSub` skips the
@@ -857,7 +857,7 @@ test('the overview KPI tiles follow n02 and drill down into pools and disks', as
   assert.equal(tiles[1].getAttribute('value'), '1');
   assert.equal(tiles[1].getAttribute('suffix'), 'ostrzeżenie');
   assert.equal(tiles[2].getAttribute('value'), '20');
-  // n02:181 — the IOPS tile compares now against the node's hourly mean.
+  // n02:181 - the IOPS tile compares now against the node's hourly mean.
   assert.equal(tiles[2].getAttribute('delta'), '+25% vs śr. godzinowa');
   assert.equal(tiles[2].getAttribute('delta-type'), 'up');
   // Asserted on the RENDERED delta, not on the attribute alone: tf-stat-card
@@ -899,7 +899,7 @@ test('the overview ARC card renders the donut and its "Zmień limit" button open
   assert.match(rows[0], /Użycie \/ limit/);
   assert.match(rows[1], /Podział MRU \/ MFU\s*40% \/ 60%/);
   assert.match(rows[3], /SLOG \(zapisy sync\)\s*brak/);
-  assert.match(rows[4], /L2ARC\s*brak — dodaj do tank/);
+  assert.match(rows[4], /L2ARC\s*brak - dodaj do tank/);
   click(card.querySelector('[data-act="arc-l2arc"]'));
   await flush();
   assert.equal(Screen.pool, 'tank', 'the L2ARC hint opens the pool that would get the cache vdev');
@@ -934,8 +934,8 @@ test('the overview pool mini-list opens a pool and the running jobs are listed n
 // --- n02: the node dashboard must show EVERY pool, not only the ZFS half ----
 // The Pools tab lists ZFS pools and Elastic Arrays side by side, but the
 // dashboard fetched only the ZFS list: on the live node `#nas-ov-pools` held
-// one row while the tab held two, so a whole pool — its capacity and its
-// protection state — was missing from the screen the admin lands on.
+// one row while the tab held two, so a whole pool - its capacity and its
+// protection state - was missing from the screen the admin lands on.
 const TIB = 1024 ** 4;
 const elasticArray = (overrides) => ({
   name: 'produkt', kind: 'elastic-array', filesystem: 'xfs', state: 'active', unionPath: '/mnt/produkt',
@@ -946,7 +946,7 @@ const elasticArray = (overrides) => ({
   ...overrides,
 });
 
-// n02:299 — an array with bytes waiting on its cache outside parity leads its
+// n02:299 - an array with bytes waiting on its cache outside parity leads its
 // mini row with that figure (the node's `cacheUnprotectedBytes`), in warning.
 test('the overview mini row of an Elastic Array with data waiting on its cache names the bytes', async () => {
   const waiting = elasticArray({
@@ -974,7 +974,7 @@ test('the overview mini-list carries the Elastic Array too, and its row opens th
   assert.equal(mini[0].dataset.pool, 'tank');
   assert.equal(mini[1].dataset.array, 'produkt');
   // `data-pool` on this row would send the click down the ZFS route, which has
-  // no such pool to open — the row would look live and do nothing.
+  // no such pool to open - the row would look live and do nothing.
   assert.equal(mini[1].hasAttribute('data-pool'), false, 'the array row is keyed data-array');
   assert.match(mini[1].querySelector('.pm-name').textContent, /produkt/);
   assert.deepEqual(
@@ -1022,7 +1022,7 @@ test('an Elastic Array with no capacity reading is named in the KPI, never summe
   // `pct` reads a missing capacity as 0, and a bar at 0% claims an empty array
   // where the node merely never measured one. "Nie zmierzono ≠ zero."
   assert.equal(absent(row, 'tf-progress-bar'), true, 'no fill bar for an unmeasured array');
-  assert.equal(row.querySelector('.kv-inline .v').textContent, '— / —');
+  assert.equal(row.querySelector('.kv-inline .v').textContent, '- / -');
   const tile = root.querySelector('#nas-ov-kpi [data-kpi="pools"]');
   assert.equal(tile.getAttribute('value'), '2.9 TiB', 'the unmeasured array adds no bytes');
   assert.equal(tile.getAttribute('delta'), 'zajęte 931 GiB (31%) · 2 pule · 1 bez pomiaru pojemności');
@@ -1042,7 +1042,7 @@ test('an Elastic Array list that fails costs the dashboard its array rows and no
 
 // The 5 s poll rule: `paintPoolsMini` writes ONE patched string for both kinds
 // of pool, so a poll that brings identical data compares equal and touches no
-// node at all. A per-row write, or a second host, would blink the array row —
+// node at all. A per-row write, or a second host, would blink the array row -
 // and a click landing mid-rebuild would land on a detached element.
 test('a dashboard poll that brings the same Elastic Array mutates no node of the pool mini-list', async () => {
   stubTransport({ ...fixtures, tentaNasElasticArraysListRequest: { arrays: [elasticArray()] } });
@@ -1078,11 +1078,11 @@ test('a dashboard poll that brings the same Elastic Array mutates no node of the
 
 // The owner's hard rule, end to end on n02: a poll that moves the ARC numbers,
 // a job's progress and an alert's age must not rebuild the ARC card, the job
-// row, its Cancel button, the alert row or its buttons — only the values
+// row, its Cancel button, the alert row or its buttons - only the values
 // painted inside them move (BLOCKER 2, n01-n10 critic 2026-09-21). Before the
 // fix, `paintArcCard` and `renderAlertList` each compared one joined string
 // for the WHOLE card, and the running-jobs card used `patchHtml` over the
-// whole list — any one of these three changing rebuilt everything alongside
+// whole list - any one of these three changing rebuilt everything alongside
 // it, including buttons the fixed-node assertions below catch as `!==`.
 test('n02: a poll with changed ARC numbers, job progress and a newer alert time keeps every card, row and button the same node', async () => {
   // A `pool_scrub` job: the one kind `jobCanCancel` (format.js) offers Cancel
@@ -1111,7 +1111,7 @@ test('n02: a poll with changed ARC numbers, job progress and a newer alert time 
     const dnVal1 = arcHost.querySelector('.dn-val');
     const jobRow1 = root.querySelector('#nas-ov-jobs .job-row');
     const cancelBtn1 = jobRow1.querySelector('[data-act="cancel"]');
-    assert.ok(cancelBtn1 !== null, 'the running scrub offers Cancel — the identity check below is not vacuous');
+    assert.ok(cancelBtn1 !== null, 'the running scrub offers Cancel - the identity check below is not vacuous');
     const bar1 = jobRow1.querySelector('tf-progress-bar');
     const alertRow1 = root.querySelector('#nas-ov-alerts .alert-row');
     const gotoBtn1 = alertRow1.querySelector('[data-goto]');
@@ -1124,7 +1124,7 @@ test('n02: a poll with changed ARC numbers, job progress and a newer alert time 
     await Screen.refreshOverview(body);
     await flush();
 
-    // ARC: the very same card AND the very same donut ring inside it — a full
+    // ARC: the very same card AND the very same donut ring inside it - a full
     // `host.innerHTML =` on every poll (the pre-fix behaviour) keeps the outer
     // container's identity but destroys everything inside it, which the two
     // checks below catch that a container-only check would miss.
@@ -1157,8 +1157,8 @@ test('n02: a poll with changed ARC numbers, job progress and a newer alert time 
 // `raise_coded_alert` refreshes the code, its parameters and the English on
 // the node, and a cache-stuck alert's wait time changes every minute below
 // 1 h and every hour above. Before the fix, title and detail were baked into
-// the row's markup, so `patchKeyedList` rebuilt the whole row — Ack and
-// "Szczegóły" buttons included — every time either one ticked.
+// the row's markup, so `patchKeyedList` rebuilt the whole row - Ack and
+// "Szczegóły" buttons included - every time either one ticked.
 test('n02: an alert whose title/detail change keeps its row and its Ack/"Szczegóły" buttons (MINOR 6)', async () => {
   const alertV1 = {
     alertId: 'a1', severity: 'warning', subjectKind: 'disk', subjectId: 'nvme0n1', title: 'Disk nvme0n1: warning', detail: '2 pending sectors',
@@ -1183,7 +1183,7 @@ test('n02: an alert whose title/detail change keeps its row and its Ack/"Szczeg�
     const gotoBtn1 = alertRow1.querySelector('[data-goto]');
     const ackBtn1 = alertRow1.querySelector('[data-ack]');
     assert.equal(alertRow1.querySelector('.a-title').textContent, 'nvme0n1: 2 sektory czekają na realokację');
-    assert.equal(alertRow1.querySelector('.a-title').getAttribute('title'), 'Disk nvme0n1: warning — 2 pending sectors');
+    assert.equal(alertRow1.querySelector('.a-title').getAttribute('title'), 'Disk nvme0n1: warning - 2 pending sectors');
 
     poll = 1;
     await Screen.refreshOverview(body);
@@ -1194,7 +1194,7 @@ test('n02: an alert whose title/detail change keeps its row and its Ack/"Szczeg�
     assert.ok(alertRow2.querySelector('[data-goto]') === gotoBtn1, 'its "Szczegóły" button is the SAME node');
     assert.ok(alertRow2.querySelector('[data-ack]') === ackBtn1, 'its "Potwierdź" button is the SAME node');
     assert.equal(alertRow2.querySelector('.a-title').textContent, 'Dysk ostatnio widziany jako nvme0n1: 5 sektorów czeka na realokację', 'the title actually updated');
-    assert.equal(alertRow2.querySelector('.a-title').getAttribute('title'), 'Disk last seen as nvme0n1: warning — 5 pending sectors', 'and its tooltip');
+    assert.equal(alertRow2.querySelector('.a-title').getAttribute('title'), 'Disk last seen as nvme0n1: warning - 5 pending sectors', 'and its tooltip');
   } finally {
     Screen.unmount();
   }
@@ -1239,7 +1239,7 @@ test('n02: the alert sub-line joins only the parts it has, in place across polls
 });
 
 // n02 names a disk alert's pool on its sub-line ("tank · raidz2", n02:316)
-// and n01 ends the alert with "— zaplanuj wymianę dysku" (n01:298) — each
+// and n01 ends the alert with "- zaplanuj wymianę dysku" (n01:298) - each
 // only from what the node put on the alert (disks.rs `HealthAlertPlace`):
 // no pool param, no pool; no advice param, no suffix.
 test('n01/n02: a disk alert carries its pool and the node\'s replacement advice only when the node sent them', async () => {
@@ -1277,7 +1277,7 @@ test('n01/n02: a disk alert carries its pool and the node\'s replacement advice 
   try {
     const cells = root.querySelector('#nas-fleet-alerts').rows.filter((r) => r._row.alert).map((r) => r.alert);
     const cell = (name) => cells.find((c) => c.includes(`>${name}:`));
-    assert.match(cell('sdd'), />sdd: [^<]* — zaplanuj wymianę dysku</, 'the node advised it');
+    assert.match(cell('sdd'), />sdd: [^<]* - zaplanuj wymianę dysku</, 'the node advised it');
     assert.doesNotMatch(cell('sdf'), /zaplanuj/, 'the node did not');
   } finally {
     Screen.unmount();
@@ -1285,7 +1285,7 @@ test('n01/n02: a disk alert carries its pool and the node\'s replacement advice 
 });
 
 // A conflict's quarantined copy is named after its operation's uuid, so the
-// row never shows where it is — and the admin had no way to find it. Each
+// row never shows where it is - and the admin had no way to find it. Each
 // file gets a deliberate "copy path" control: labelled by the file's own
 // path, it puts the node's path of the other version on the clipboard on a
 // click, and that path never enters the DOM, not even as a tooltip.
@@ -1320,7 +1320,7 @@ test('n02: a conflict row copies the other version\'s path on request and never 
     click(buttons[0]);
     await flush();
     assert.deepEqual(copied, [kept], 'the click copies the other version\'s path');
-    assert.match(rec.toasts.map((t) => t.text).join('\n'), /Skopiowano ścieżkę drugiej wersji pliku docs\/a\.odt — to ścieżka na węźle orion/, 'the node the path is on is named');
+    assert.match(rec.toasts.map((t) => t.text).join('\n'), /Skopiowano ścieżkę drugiej wersji pliku docs\/a\.odt - to ścieżka na węźle orion/, 'the node the path is on is named');
     assert.doesNotMatch(rec.toasts.map((t) => t.text).join('\n'), new RegExp(uuid));
 
     // Critic wave 5, MINOR 7: over plain HTTP there is no clipboard API; the
@@ -1358,7 +1358,7 @@ test('n02: a conflict row copies the other version\'s path on request and never 
 });
 
 // Critic wave 5, MINOR 7: past three files the copy controls fold behind one
-// line — none is dropped, and the row is not a wall of buttons.
+// line - none is dropped, and the row is not a wall of buttons.
 test('n02: a conflict row with many files folds the copy controls past the first three', async () => {
   const reasons = Array.from({ length: 5 }, (_, i) => ({ code: 'conflict_file', params: { path: `docs/f${i}.odt`, visible: `/mnt/media/docs/f${i}.odt`, kept_kind: 'quarantine', kept_disk: 'nvme2n1', kept_path: `/mnt/tentanas-branches/media/cache/nvme2n1/f${i}` } }));
   const alert = {
@@ -1385,7 +1385,7 @@ test('n02: a conflict row with many files folds the copy controls past the first
 });
 
 // Wave-4 round-2 critic minor 4: the "Treść węzła" section and the tooltip
-// are the node's own text, and ids in it are taken out — a node id the fleet
+// are the node's own text, and ids in it are taken out - a node id the fleet
 // knows becomes that node's name, anything else a neutral word. The same on
 // the n01 fleet cell.
 test('n01/n02: the node text section and the alert tooltips carry no id', async () => {
@@ -1460,16 +1460,16 @@ test('n02: an uncoded or unknown alert reads as a generic translated alert with 
     for (const [row, alert] of [[rows[0], old], [rows[1], future]]) {
       const title = row.querySelector('.a-title');
       assert.equal(title.textContent, 'Alert węzła');
-      assert.equal(title.getAttribute('title'), `${alert.title} — ${alert.detail}`);
+      assert.equal(title.getAttribute('title'), `${alert.title} - ${alert.detail}`);
       assert.match(row.querySelector('[data-role="detail"]').textContent, /w treści węzła/);
       // Wave-4 critic minor 13: a tooltip cannot be reached on a phone, so the
-      // same node text sits one tap away — collapsed, and never the row's
+      // same node text sits one tap away - collapsed, and never the row's
       // own title or detail line.
       const node = row.querySelector('[data-role="node"]');
       assert.equal(node.tagName, 'DETAILS');
       assert.equal(node.hidden, false, 'offered where the detail points at it');
       assert.equal(node.open, false, 'collapsed until tapped');
-      assert.equal(node.querySelector('[data-role="node-text"]').textContent, `${alert.title} — ${alert.detail}`);
+      assert.equal(node.querySelector('[data-role="node-text"]').textContent, `${alert.title} - ${alert.detail}`);
       const outside = row.cloneNode(true);
       outside.querySelector('[data-role="node"]').remove();
       assert.doesNotMatch(outside.textContent, /on fire|call someone|interwencji/, 'the node text is never the row text');
@@ -1481,7 +1481,7 @@ test('n02: an uncoded or unknown alert reads as a generic translated alert with 
 
 // MINOR 7, part 1 (critic-round2-wave1-2026-09-22.md): `paintArcCard` used to
 // add its delegated click listener on `host` inside the `!host.__tfArcBuilt`
-// branch, and ARC going unavailable reset that very flag — so each
+// branch, and ARC going unavailable reset that very flag - so each
 // unavailable→available cycle wired one MORE `click` listener onto the same
 // `host` node, and one l2arc click called `openPool` once per cycle it had
 // survived.
@@ -1529,7 +1529,7 @@ test('n02: ARC unavailable→available twice still fires the l2arc click exactly
 });
 
 // MINOR 7, part 2: the settings button's label used to be written with
-// `setText` on the `tf-button` host, which replaces its light-DOM content —
+// `setText` on the `tf-button` host, which replaces its light-DOM content -
 // exactly what `tf-button` treats as a caller overwriting its insides, so it
 // rebuilds its inner `<button>` from scratch (tf-button.js). `setAttr` on
 // `label` goes through the attribute the component re-renders from in place.
@@ -1645,7 +1645,7 @@ test('a disk alert drills down to that disk', async () => {
 test('an alert subline prints a subject name but never a machine id', async () => {
   // The node passes a NAME as `subjectId` for most kinds, and the row prints it
   // ("target vm-store"). A disk alert carries `wwn-<hex>` instead and an
-  // approval carries the request UUID — neither says anything the title has
+  // approval carries the request UUID - neither says anything the title has
   // not said, and the mockups show no identifier in an alert row at all. Not
   // as a tooltip either (owner's rule: no ids anywhere in the GUI; wave-4
   // round-2 critic minor 5).
@@ -1680,7 +1680,7 @@ test('an alert subline prints a subject name but never a machine id', async () =
     }
   }
 
-  // …and a real name still shows, next to the translated kind — the raw
+  // …and a real name still shows, next to the translated kind - the raw
   // `elastic-array` enum never reaches the Polish sentence.
   assert.match(rows[2].querySelector('.a-sub').textContent, /macierz Elastic produkt/);
   assert.doesNotMatch(rows[2].querySelector('.a-sub').textContent, /elastic-array/);
@@ -1688,7 +1688,7 @@ test('an alert subline prints a subject name but never a machine id', async () =
 });
 
 // A pool/target/array/dataset alert's `subjectId` is a NAME the node chose
-// (`spec.name`, `row.name`) — never a disk id, even when that name happens to
+// (`spec.name`, `row.name`) - never a disk id, even when that name happens to
 // take the same shape as one. Routing every kind through the disk rule (the
 // old single `isMachineId`) hid a pool named `usb-backup`, a target
 // `pci-store`, a share `dev-backups` or a dataset `2024`/`sn-archive`/
@@ -1711,7 +1711,7 @@ test('a pool/target name is never hidden as an id, even in a disk-id shape', asy
   Screen.unmount();
 });
 
-// The exact same `wwn-…` string is a disk id on a `disk` alert (hidden —
+// The exact same `wwn-…` string is a disk id on a `disk` alert (hidden -
 // already covered above) but a plain name on any other
 // subject kind, because only a disk alert's subject can BE a disk id.
 test('a wwn- shaped subject is hidden only for a disk alert, shown for other kinds', async () => {
@@ -1730,7 +1730,7 @@ test('a wwn- shaped subject is hidden only for a disk alert, shown for other kin
   Screen.unmount();
 });
 
-// An Elastic Array alert asks for something done on that array's own pane — a
+// An Elastic Array alert asks for something done on that array's own pane - a
 // restore, a repair, a settled mover. Without its own branch the button led to
 // the Overview the admin was already on.
 test('an Elastic Array alert opens that array, from the node and from the fleet', async () => {
@@ -1879,7 +1879,7 @@ test('overview feeds every poll into the live throughput and temperature charts'
 // A poll replaces DATA, never the elements that carry it. Node identity is the
 // assertion: a rebuilt <tf-alert> or stat card is a blink on screen.
 //
-// Identity is compared as a BOOLEAN for the reason `absent` above documents —
+// Identity is compared as a BOOLEAN for the reason `absent` above documents -
 // a failing `assert.strictEqual` over two happy-dom elements sends node's
 // util.inspect through the whole document graph (~2 min, after which the FILE
 // is reported failed with no test name).
@@ -1926,7 +1926,7 @@ test('the disks tab keeps its telemetry banner, and its action, across a poll', 
 // tf-table recycles its <tr> elements but rebuilt the ACTIONS cell on every
 // render: `_writeActionsCell` called the builder unconditionally and did
 // `td.replaceChildren(el)`. Every row here carries four tf-buttons, so a 5 s
-// poll that moved nothing but temperature destroyed and recreated all of them —
+// poll that moved nothing but temperature destroyed and recreated all of them -
 // measured on the live page at 464 structural mutations on this table in 21 s,
 // with 440 tf-buttons created. The user-visible half is a click target that
 // vanishes mid-gesture.
@@ -1944,7 +1944,7 @@ test('a disk poll that changes nothing does not rebuild the row action buttons',
   assert.equal(actions.querySelectorAll('tf-button').length, 4, 'four buttons on a free disk');
 
   // Counted where the defect lives. The `role` column is renderer="chip", and
-  // `_writeCell` rebuilds a chip span unconditionally — a separate, pre-existing
+  // `_writeCell` rebuilds a chip span unconditionally - a separate, pre-existing
   // churn that this test deliberately does not pin.
   // Records are COLLECTED IN THE CALLBACK, not read with takeRecords() at the
   // end: the awaits below let happy-dom deliver and drain the queue first, so a
@@ -1979,7 +1979,7 @@ test('a disk poll that changes nothing does not rebuild the row action buttons',
 
 // The correctness half of the same guard: when the signature DOES move, the
 // element is rebuilt and its handlers close over the disk the latest poll
-// described — never the one they were originally built with.
+// described - never the one they were originally built with.
 test('a disk action rebuilt by a poll acts on the disk as it is NOW', async () => {
   let role = 'free';
   stubTransport({
@@ -2011,7 +2011,7 @@ test('a disk action rebuilt by a poll acts on the disk as it is NOW', async () =
 // The clearing action, offered exactly where an admin meets the problem: a
 // disk whose role is the catch-all `used` carries a filesystem signature,
 // belongs to no pool and to no array this node records, and can therefore go
-// into neither — which is the state every disk of a dissolved Elastic Array
+// into neither - which is the state every disk of a dissolved Elastic Array
 // is left in.
 //
 // The handler reads the LIVE row for the same reason the locate handler does,
@@ -2113,7 +2113,7 @@ test('the fleet view is patched by its poll, never redrawn', async () => {
 });
 
 // Critic wave 8, MINOR 1: every poll stamps new node objects with
-// `receivedAt`, and the fleet tables' rows carry those objects — so the
+// `receivedAt`, and the fleet tables' rows carry those objects - so the
 // change check saw a change on every poll and both tables re-rendered every
 // 10 s. An unchanged poll must not assign `rows` at all; a changed one must.
 test('an unchanged fleet poll does not re-render the fleet tables', async () => {
@@ -2250,20 +2250,20 @@ function cardStat(card, key) {
   return [...card.querySelectorAll('.nc-stats .kv-inline')].find((kv) => kv.querySelector('.k').textContent === key) || null;
 }
 
-test('a remote node card shows "—" for what it does not count, says why, and is not called a client', async () => {
+test('a remote node card shows "-" for what it does not count, says why, and is not called a client', async () => {
   remoteFleet({}, new Error('peer unreachable'));
   const root = await mountScreen();
   try {
     await flush();
     const card = root.querySelector(`.node-card[data-node="${REMOTE}"]`);
     const shares = cardStat(card, 'Share');
-    assert.equal(shares.querySelector('.v').textContent, '—', 'not "0"');
+    assert.equal(shares.querySelector('.v').textContent, '-', 'not "0"');
     // The node did not give its share list: that is the reason, not the
     // per-organisation rule (backlog N1 minor).
     assert.match(shares.querySelector('[data-not-counted]').getAttribute('title'), /nie udało się odczytać listy udziałów/);
     const arrays = cardStat(card, 'Elastic Array');
     assert.ok(arrays, 'the arrays stat is shown to say it was not counted');
-    assert.equal(arrays.querySelector('.v').textContent, '—');
+    assert.equal(arrays.querySelector('.v').textContent, '-');
     assert.match(arrays.querySelector('[data-not-counted]').getAttribute('title'), /Macierze Elastic Array nie są tu liczone/);
     const capacity = cardStat(card, 'Pojemność łączna');
     assert.equal(capacity.querySelector('[data-pools-only]').textContent, 'tylko pule');
@@ -2298,17 +2298,17 @@ function localCountedFleet(perOrgCounted) {
     tentaNasSharesListRequest: () => { throw new Error('database is locked'); } });
 }
 
-test('the local node card shows "—" for figures its scoped read did not count', async () => {
+test('the local node card shows "-" for figures its scoped read did not count', async () => {
   localCountedFleet(false);
   const root = await mountScreen();
   try {
     await flush();
     const card = root.querySelector(`.node-card[data-node="${LOCAL}"]`);
     const shares = cardStat(card, 'Share');
-    assert.equal(shares.querySelector('.v').textContent, '—', 'a failed read is not "3" nor "0"');
+    assert.equal(shares.querySelector('.v').textContent, '-', 'a failed read is not "3" nor "0"');
     assert.match(shares.querySelector('[data-not-counted]').getAttribute('title'), /nie udało się odczytać listy udziałów/);
     const arrays = cardStat(card, 'Elastic Array');
-    assert.equal(arrays.querySelector('.v').textContent, '—');
+    assert.equal(arrays.querySelector('.v').textContent, '-');
     assert.ok(card.querySelector('[data-pools-only]'), 'the capacity is the pools\' alone');
   } finally { Screen.unmount(); }
 });
@@ -2399,7 +2399,7 @@ test('the node header chip calls a dead disk a failure, not a warning', async ()
 });
 
 // The grid used to be compared as ONE joined string, so any single node's
-// uptime or used-bytes ticking rebuilt every card on the fleet every 10 s —
+// uptime or used-bytes ticking rebuilt every card on the fleet every 10 s -
 // the largest blink surface left in TentaNas. Each card is now compared
 // against its own previous markup, keyed by node id.
 test('one node moving rebuilds only that node card, not the whole grid', async () => {
@@ -2543,7 +2543,7 @@ test('disk detail draws the history charts over the window the backend reports',
   const root = await mountScreen({ node: LOCAL, tab: 'disks', disk: 'sda' });
   await flush();
   await flush();
-  assert.match(root.querySelector('#nas-disk-temp-chart').previousElementSibling.textContent, /Temperatura — 30 dni/);
+  assert.match(root.querySelector('#nas-disk-temp-chart').previousElementSibling.textContent, /Temperatura - 30 dni/);
   assert.ok(root.querySelector('#nas-disk-temp-chart tf-line-chart'), 'temperature chart mounted');
   assert.equal(absent(root, '#nas-disk-io-chart'), true, 'the extra 24 h transfer chart is gone');
   assert.equal(root.querySelector('#nas-disk-temp-chart polyline.tf-chart__series-line').getAttribute('points').trim().split(' ').length, 3, 'three temperature samples plotted');
@@ -2568,7 +2568,7 @@ test('a pooled disk shows the vdev error counters and opens the replace wizard',
   await flush();
   await flush();
   assert.equal(kinds('tentaNasPoolGetRequest')[0].payload.name, 'tank');
-  // n04:175 — the identification chip carries the status AND its reason.
+  // n04:175 - the identification chip carries the status AND its reason.
   assert.equal(root.querySelector('.section-card-head tf-chip').getAttribute('label'), 'Uwaga: realok. 0 → 3');
   assert.match(root.textContent, /Dlaczego status „Uwaga”\?/);
   const roleField = [...root.querySelectorAll('.id-fields .f')].find((f) => f.querySelector('.k').textContent === 'Rola');
@@ -2605,7 +2605,7 @@ test('the disk-detail breadcrumb walks back to the disk list and to the fleet', 
     const root = await mountScreen({ node: LOCAL, tab: 'disks', disk: 'sda' });
     await flush();
     await flush();
-    // m26 / n04:125-134: ONE bar, "TentaNas › orion › Dyski › sda" — the
+    // m26 / n04:125-134: ONE bar, "TentaNas › orion › Dyski › sda" - the
     // shell's own, with the detail's tail in it, never a second bar under it.
     const crumbs = [...root.querySelectorAll('tf-breadcrumb')];
     assert.equal(crumbs.length, 1, 'a single breadcrumb on the screen');
@@ -2634,7 +2634,7 @@ test('the disk-detail breadcrumb walks back to the disk list and to the fleet', 
 // The disk detail is the screen the admin watches SMART and temperature on, so
 // it polls like every other live view: `drawDiskDetail` builds it once and
 // `refreshDiskDetail` patches the values in and re-arms itself. A redraw on a
-// timer would be the opposite of a fix — every node on the screen destroyed and
+// timer would be the opposite of a fix - every node on the screen destroyed and
 // rebuilt every five seconds, the charts restarted and the scroll thrown away.
 //
 // `sdd` is the subject of all four: it is IN a pool, so the pool's own error
@@ -2746,7 +2746,7 @@ test('a disk-detail poll that brings the same disk replaces no node of the scree
   // series must leave the chart element alone, or its line restarts its draw
   // animation on every tick.
   assert.equal(same(root.querySelector('#nas-disk-temp-chart tf-line-chart'), chart), true, 'the temperature chart keeps its element');
-  assert.equal(Screen.timers.size, 1, 'and the poll re-armed itself — without this the screen never refreshes again');
+  assert.equal(Screen.timers.size, 1, 'and the poll re-armed itself - without this the screen never refreshes again');
   Screen.unmount();
 });
 
@@ -2781,7 +2781,7 @@ test('a disk-detail poll moves the values that changed and leaves their surround
   assert.equal(why.textContent, 'realok. 3 → 8', 'the explanation box follows the reason, in the reader\'s language');
   assert.equal(why.getAttribute('title'), 'reallocated sectors growing (3 → 8 in 7 days)', 'the node\'s sentence is its tooltip');
   // The surroundings survive: same chip, same grid, same counter cell, same
-  // rows — only their contents differ.
+  // rows - only their contents differ.
   assert.equal(same(root.querySelector('#nas-dd-health'), chip), true, 'the chip was patched, not replaced');
   assert.equal(same(root.querySelector('.id-grid'), grid), true, 'the identification grid stands');
   assert.equal(same(root.querySelector('[data-f="reallocated"]'), reallocated), true, 'the counter cell stands');
@@ -2809,7 +2809,7 @@ test('a failed disk-detail poll keeps the last good screen and keeps asking', as
   assert.equal(Screen.timers.size, 1, 'and the screen keeps asking');
 
   // The pool read is the secondary one: a node that answers about the disk but
-  // not about its pool must not be read as "this disk is in no pool" — that
+  // not about its pool must not be read as "this disk is in no pool" - that
   // would announce a lost membership nothing has reported.
   detailState.diskFails = false;
   detailState.poolFails = true;
@@ -2830,7 +2830,7 @@ test('leaving the disk detail stops its poll', async () => {
   detached.innerHTML = body.innerHTML;
 
   // A body that is no longer in the document: nothing to patch, nothing to
-  // re-arm — and no request either, because the guard runs before the read.
+  // re-arm - and no request either, because the guard runs before the read.
   const beforeDetached = kinds('tentaNasDiskGetRequest').length;
   Screen.clearTimers();
   await Screen.refreshDiskDetail(detached);
@@ -2878,7 +2878,7 @@ test('the environment tab carries the ksmbd row with the kernel version and the 
 
 // n16 MAJOR 16: the ARC card read the node once and never again. It is
 // re-read on the overview cadence now, and a read writes only the values
-// into the nodes already on screen — and never moves a slider the admin has
+// into the nodes already on screen - and never moves a slider the admin has
 // moved but not applied.
 test('n16: the ARC card follows the node without rebuilding and keeps an unsaved slider', async () => {
   let current = arc;
@@ -2908,8 +2908,8 @@ test('n16: the ARC card follows the node without rebuilding and keeps an unsaved
     assert.equal(slider.getAttribute('value'), '50', 'an unsaved choice stays');
     assert.match(host.querySelector('#nas-arc-val').textContent, /30%/);
 
-    // Critic wave 5, MINOR 6: a read that FAILS keeps the card — and the
-    // unsaved choice — instead of replacing it with "unavailable".
+    // Critic wave 5, MINOR 6: a read that FAILS keeps the card - and the
+    // unsaved choice - instead of replacing it with "unavailable".
     let failing = true;
     stubTransport({ ...fixtures, tentaNasArcStatsRequest: () => { if (failing) throw new Error('mesh timeout'); return { arc: current }; } });
     await Screen.paintArcSettings(root.querySelector('#nas-tab-body'));
@@ -2923,7 +2923,7 @@ test('n16: the ARC card follows the node without rebuilding and keeps an unsaved
 });
 
 // Critic wave 5, MINOR 6: once "apply" succeeds, the applied cap is the one
-// the slider is judged against until the next read shows it — moving back
+// the slider is judged against until the next read shows it - moving back
 // to the old cap is a change to apply, not "nothing changed".
 test('n16: after apply, the slider is judged against the cap just applied', async () => {
   stubTransport({ ...fixtures, tentaNasArcStatsRequest: () => ({ arc }), tentaNasArcLimitSetRequest: {} });
@@ -2955,7 +2955,7 @@ test('a ksmbd row refused by the exposure guard reads as a warning, not as a mis
   const exposed = {
     id: 'ksmbd', status: 'exposed', version: '6.12.4-arch1-1', requiredVersion: null,
     binaries: ['ksmbd.mountd', 'ksmbd.control', 'ksmbd.adduser'], kernelModule: 'ksmbd', packages: ['ksmbd-tools'],
-    detail: 'enp3s0 192.168.1.20 also carries the default gateway — SMB Direct needs a dedicated storage network · EXPERIMENTAL (kernel docs)',
+    detail: 'enp3s0 192.168.1.20 also carries the default gateway - SMB Direct needs a dedicated storage network · EXPERIMENTAL (kernel docs)',
     optional: true,
   };
   stubTransport({
@@ -2974,7 +2974,7 @@ test('a ksmbd row refused by the exposure guard reads as a warning, not as a mis
   assert.match(row.version, /default gateway/);
 });
 
-// Critic wave 9a, MINOR 8: n16's AnyRAID row — a grey chip, never a green
+// Critic wave 9a, MINOR 8: n16's AnyRAID row - a grey chip, never a green
 // OK for a feature TentaNas cannot create, and the ZFS version said once.
 test('the AnyRAID row is a grey chip with the version said once', async () => {
   const anyraid = (status, detail) => ({
@@ -3023,7 +3023,7 @@ test('a stored user id is never shown as who provisioned the helper', async () =
 // The forced setup step (n16)
 //
 // WHY these exist: an instance installed through the catalog came up with
-// `elevation.mode: "unset"` — the spelling the wire uses — while every
+// `elevation.mode: "unset"` - the spelling the wire uses - while every
 // comparison in this screen tested `"unarmed"`. The panel therefore read a
 // node that could not run a single privileged command as a working one: it
 // painted a dashboard, the header badge said ok, and `withSudo` decided no
@@ -3064,7 +3064,7 @@ test('cancelling the channel wizard leaves the not-configured state and arms not
   click(root.querySelector('[data-act="setup-mode-b"]'));
   await flush();
   const win = document.querySelector('tf-window.nas-modal');
-  assert.ok(win, 'the existing channel wizard opened — no second password dialog');
+  assert.ok(win, 'the existing channel wizard opened - no second password dialog');
   click(win.querySelector('[data-wizard-cancel]'));
   await flush();
 
@@ -3104,7 +3104,7 @@ test('mode A is not offered when the helper binary is missing next to the core',
 
 test('completing the wizard retires the forced post-install step instead of leaving a stale alert', async () => {
   // `forceSetup` was cleared by nothing but the dismiss button, and the
-  // wizard's post-run redraw was conditional on the environment tab — while
+  // wizard's post-run redraw was conditional on the environment tab - while
   // the post-install route lands on `overview`. An admin who typed the sudo
   // password correctly was still shown "channel not configured", at exactly
   // the moment the feature is meant to prove it worked.
@@ -3132,7 +3132,7 @@ test('completing the wizard retires the forced post-install step instead of leav
     click(root.querySelector('[data-act="setup-mode-b"]'));
     await flush();
     const win = document.querySelector('tf-window.nas-modal');
-    assert.ok(win, 'the existing channel wizard opened — no second password dialog');
+    assert.ok(win, 'the existing channel wizard opened - no second password dialog');
 
     click(win.querySelector('[data-wizard-next]'));
     await flush();
@@ -3176,7 +3176,7 @@ test('the post-install route forces the setup step on this node even when the ch
     assert.equal(absent(root, '#nas-ov-kpi'), true, 'and not the dashboard');
     // The route named no node: the screen opened the one the admin is on.
     assert.equal(Screen.nodeId, LOCAL);
-    // Install is fleet-wide, the channel is per node — the step has to say so
+    // Install is fleet-wide, the channel is per node - the step has to say so
     // rather than let the admin believe the fleet is now armed.
     const scope = root.querySelector('#nas-setup-scope').textContent;
     assert.match(scope, /orion/, 'it names the node being configured');
@@ -3247,7 +3247,7 @@ test('a viewer is told what is wrong and who must act, not left on a spinner tha
 
 test('a failed environment probe shows the failure and a retry, never a tile-by-tile dashboard', async () => {
   // The catch only toasted: `environment` stayed undefined, `channelUnusable()`
-  // answered false, and the whole dashboard rendered anyway — every tile then
+  // answered false, and the whole dashboard rendered anyway - every tile then
   // failing separately against the same silent node.
   let attempt = 0;
   stubTransport({
@@ -3367,7 +3367,7 @@ test('a fleet poll runs one render pass per table, not two', async () => {
 });
 
 // `setAttribute` with an IDENTICAL value still runs attributeChangedCallback,
-// and tf-chip._update() does `span.textContent = ''` and rebuilds the insides —
+// and tf-chip._update() does `span.textContent = ''` and rebuilds the insides -
 // the chip's text node does not survive. Two raw setAttribute calls sat two
 // lines under already-converted code, so this counter was thrown away and
 // rebuilt every 5 s for a number that had not moved.
@@ -3432,7 +3432,7 @@ test('the jobs tab badge is not rewritten when the running count did not change'
 // paintSmartBulkButton runs on every disks poll (applyDiskRows) and used to
 // write both the label and `disabled` unconditionally. `textContent =` replaces
 // the text node, and an identical setAttribute still fires
-// attributeChangedCallback, so tf-button rebuilt its insides every 5 s —
+// attributeChangedCallback, so tf-button rebuilt its insides every 5 s -
 // measured live as the toolbar label under 6 node identities in 21 s.
 test('the bulk SMART button is not rewritten when the selection did not change', async () => {
   stubTransport(fixtures);
@@ -3449,7 +3449,7 @@ test('the bulk SMART button is not rewritten when the selection did not change',
     assert.equal(btn.querySelector('button') === inner, true, 'the same element survived the 5 s poll');
     assert.equal(btn.hasAttribute('disabled'), true, 'nothing selected, so still disabled');
 
-    // A selection that really changes still lands — without this half the test
+    // A selection that really changes still lands - without this half the test
     // would also pass if the button stopped updating altogether.
     Screen.diskSelection.add('any-disk-id');
     Screen.paintSmartBulkButton();
@@ -3464,7 +3464,7 @@ test('the bulk SMART button is not rewritten when the selection did not change',
 
 // The disks table and the fleet card both call a failing disk "Awaria", while
 // this tile folded critical into the warning count and announced it in warning
-// tone — so the screen the admin lands on understated a dying disk, and two
+// tone - so the screen the admin lands on understated a dying disk, and two
 // screens contradicted each other about the same device.
 test('a failing disk makes the health tile a failure, not a warning', async () => {
   stubTransport({
@@ -3581,7 +3581,7 @@ test('the tiering bar is omitted when only one side was measured', async () => {
 
 // The job-log window used to do `pre.textContent = (j.log || []).join('\n')`
 // on every 1.5 s poll (POLL_JOB_MODAL_MS) even though the log only ever
-// grows while a job runs — `dom-patch.js`'s append-only `paintJobLog` exists
+// grows while a job runs - `dom-patch.js`'s append-only `paintJobLog` exists
 // for exactly this. A full rewrite replaces the `<pre>`'s text node with a
 // brand new one on every tick; a reader partway through an earlier line has
 // their selection and scroll position quietly reset under them each time.
@@ -3618,11 +3618,11 @@ test('the job-log window appends the growing tail instead of rewriting the whole
     assert.equal(pre.textContent, 'line one\nline two', 'the tail grew');
     const preAfterTick2 = document.getElementById('nas-joblog');
     assert.ok(preAfterTick2 === preAfterTick1, 'the <pre> is the same node across ticks');
-    assert.ok(pre.firstChild === firstTextNodeAfterTick1, 'the first text node is untouched — only the tail was appended');
+    assert.ok(pre.firstChild === firstTextNodeAfterTick1, 'the first text node is untouched - only the tail was appended');
   } finally {
     // `Screen.unmount()` marks the screen disposed, so the job log's own
     // poll loop (`isCurrent()`) stops rescheduling itself the next time its
-    // pending timer fires — this MUST run even when an assertion above
+    // pending timer fires - this MUST run even when an assertion above
     // throws, or that timer keeps firing every 1.5 s forever and the test
     // process never exits.
     Screen.unmount();
@@ -3631,7 +3631,7 @@ test('the job-log window appends the growing tail instead of rewriting the whole
 
 // Owner decision 2026-09-26: a job log carries no ids. The node writes it
 // without them (tentanas/log_ids.rs); a row an older node wrote still has
-// them, so the window scrubs every line it paints — and the tail it appends.
+// them, so the window scrubs every line it paints - and the tail it appends.
 test('the job-log window never paints an id an older node left in the log', async () => {
   let calls = 0;
   const uuid = '5f1e2d3c-aaaa-bbbb-cccc-1234567890ab';
@@ -3754,7 +3754,7 @@ test('a failed locate LED is an error toast with the node\'s reason, never a gre
     Screen.unmount();
   }
   assert.equal(rec.toasts.filter((t) => t.kind === 'success').length, 0, 'no success toast');
-  assert.match(rec.toasts.filter((t) => t.kind === 'error').map((t) => t.text).join('\n'), /Dioda sda: polecenie nie powiodło się — ledctl: no enclosure/);
+  assert.match(rec.toasts.filter((t) => t.kind === 'error').map((t) => t.text).join('\n'), /Dioda sda: polecenie nie powiodło się - ledctl: no enclosure/);
   assert.equal(Boolean(Screen.locateState.sda), false, 'the LED is not recorded as blinking');
 });
 
@@ -3915,7 +3915,7 @@ test('n03 problem rows carry their tone class and a short reason chip', async ()
 
 // critic-round2-wave2 MAJOR 1, and backlog M1: every reason `score_health`
 // and `grade_disk_health` (tentanas/disks.rs) can put FIRST on a disk arrives
-// as a code, and its chip word is composed from that code — never parsed out
+// as a code, and its chip word is composed from that code - never parsed out
 // of the node's English, which stays whole in the tooltip.
 const SERVER_REASONS = [
   ['critical', 'SMART overall status FAILED', R('smart_failed'), 'SMART: awaria'],
@@ -4026,7 +4026,7 @@ test('the new reason words are translated in every locale, with the same placeho
   }
 });
 
-// The n04 "why" box listed the node's English sentences verbatim — the same
+// The n04 "why" box listed the node's English sentences verbatim - the same
 // defect as the chip (critic-round2-wave2 MAJOR 1). Every symptom now goes
 // through the chip's words; one this build cannot name is left out of the
 // text, the grade stands in when none is known, and the node's sentence is
@@ -4175,7 +4175,7 @@ test('every row class TentaNas puts on a table row is styled in the scoped cell 
 });
 
 // B2: an unreachable node's session count is unknown, not zero.
-test('an unreachable node shows "—" sessions in the fleet resources, not 0', async () => {
+test('an unreachable node shows "-" sessions in the fleet resources, not 0', async () => {
   stubTransport({
     ...fixtures,
     tentaNasSharesListRequest: (payload, options) => {
@@ -4189,14 +4189,14 @@ test('an unreachable node shows "—" sessions in the fleet resources, not 0', a
     await flush();
     const rows = root.querySelector('#nas-fleet-res-table').rows;
     assert.equal(rows[0].sessions, '14');
-    assert.equal(rows[1].sessions, '—');
+    assert.equal(rows[1].sessions, '-');
   } finally {
     Screen.unmount();
   }
 });
 
 // Critic wave 7, MINOR 10: a node that answers its shares but fails its
-// target list is up — its row says which read failed, never "offline".
+// target list is up - its row says which read failed, never "offline".
 test('a node whose target list fails is a read failure in the fleet, not "offline"', async () => {
   stubTransport({
     ...fixtures,
@@ -4214,15 +4214,15 @@ test('a node whose target list fails is a read failure in the fleet, not "offlin
     assert.match(row.protocol, /label="błąd odczytu"/);
     assert.doesNotMatch(row.protocol, /offline/);
     assert.equal(row.source, 'Node odpowiada, ale nie udało się odczytać listy targetów: database is locked');
-    assert.equal(row.sessions, '—');
+    assert.equal(row.sessions, '-');
   } finally {
     Screen.unmount();
   }
 });
 
 // Critic wave 7, MINOR 9 and R2-1: a block target's fleet row reads as n01
-// writes it — the source on one line, the NVMe-oF transports in brackets (an
-// iSCSI target keeps its auth method) — and an NVMe-oF session count says it
+// writes it - the source on one line, the NVMe-oF transports in brackets (an
+// iSCSI target keeps its auth method) - and an NVMe-oF session count says it
 // may be up to five minutes old, beside a live iSCSI one that says nothing.
 test('fleet target rows follow n01 and an NVMe-oF session count says how old it may be', async () => {
   const lun = (source, sizeBytes) => [{ lun: 0, source, sizeBytes, thin: false }];
@@ -4300,14 +4300,14 @@ test('the fleet services chip names each service that is down, and an unreachabl
   }
 });
 
-// B4: no pools and no arrays is "—", never the sum of raw disk sizes.
-test('the capacity tile of a node with no pools says "—", not the sum of its raw disks', async () => {
+// B4: no pools and no arrays is "-", never the sum of raw disk sizes.
+test('the capacity tile of a node with no pools says "-", not the sum of its raw disks', async () => {
   stubTransport({ ...fixtures, tentaNasPoolsListRequest: { pools: [], freeDisks: [] }, tentaNasElasticArraysListRequest: { arrays: [] } });
   try {
     const root = await mountScreen({ node: LOCAL });
     await flush();
     const tile = root.querySelector('#nas-ov-kpi [data-kpi="pools"]');
-    assert.equal(tile.getAttribute('value'), '—');
+    assert.equal(tile.getAttribute('value'), '-');
     assert.equal(tile.getAttribute('delta'), 'brak pul i macierzy');
   } finally {
     Screen.unmount();
@@ -4336,7 +4336,7 @@ test('the fleet header names each version and its nodes when the fleet runs more
 
 // m26: the pool detail's "Pule › tank" is the tail of the shell's one bar.
 // Wave-4 critic minor 6: the shell cleared the tail for an ARRAY detail
-// (only a ZFS pool was exempt), and the array detail wrote it back — the bar
+// (only a ZFS pool was exempt), and the array detail wrote it back - the bar
 // was rebuilt twice on every draw of the array.
 test('the Elastic Array detail writes its breadcrumb once, and a redraw rewrites nothing', async () => {
   const array = { name: 'media', kind: 'elastic-array', state: 'active', enabled: true, filesystem: 'xfs', unionPath: '/mnt/media', dataDisks: [], parityDisks: [], protection: { status: 'unprotected' }, snapraid: {} };
@@ -4365,7 +4365,7 @@ test('the Elastic Array detail writes its breadcrumb once, and a redraw rewrites
   }
 });
 
-// Wave-4 critic minor 7: n19 has no heading and no back button of its own —
+// Wave-4 critic minor 7: n19 has no heading and no back button of its own -
 // the shell's one breadcrumb names the target under "Udostępnianie".
 test('the block target detail names its tail in the shell breadcrumb, and "Udostępnianie" walks back', async () => {
   const target = {
@@ -4416,7 +4416,7 @@ test('the pool detail puts its tail into the one shell breadcrumb, and "Pule" wa
 });
 
 // Icons the TentaNas screens hand to components that read /img/icons.svg
-// (tf-stat-card, tf-empty-state) must exist there, or they render blank —
+// (tf-stat-card, tf-empty-state) must exist there, or they render blank -
 // `layers` and `grid-2x2` did.
 test('every icon TentaNas gives a stat card or an empty state exists in /img/icons.svg', () => {
   const root = new URL('../../', import.meta.url);
@@ -4440,7 +4440,7 @@ test('every icon TentaNas gives a stat card or an empty state exists in /img/ico
 });
 
 // critic-round2-wave2-iter2 MAJOR A, and backlog M1: the replacement advice
-// printed the node's `advice.reason` — English, with the disk's whole health
+// printed the node's `advice.reason` - English, with the disk's whole health
 // reason in it (`replacement_advice`, tentanas/disks.rs). The node now sends
 // the advice's reasons as codes (`advice.reasons`) and the text is worded
 // from them (`replacementAdviceText`, format.js); the node's sentence is only
@@ -4515,7 +4515,7 @@ test('n04 replacement advice reads in the reader\'s language, the node\'s senten
     await flush();
     await flush();
     const box = () => root.querySelector('#nas-dd-advice .wizard-warning');
-    assert.equal(box().textContent, 'Wymień ten dysk teraz: Awaria od 3 dni; ZFS wyłączył dysk jako uszkodzony (FAULTED); 3 realokowane sektory. brak spare w puli — przygotuj dysk zastępczy.');
+    assert.equal(box().textContent, 'Wymień ten dysk teraz: Awaria od 3 dni; ZFS wyłączył dysk jako uszkodzony (FAULTED); 3 realokowane sektory. brak spare w puli - przygotuj dysk zastępczy.');
     assert.doesNotMatch(box().textContent, /\.\./, 'no abbreviation runs into the full stop');
     assert.equal(box().getAttribute('title'), FAULTED_ADVICE.reason);
     assert.ok(box().classList.contains('danger'));
@@ -4530,7 +4530,7 @@ test('n04 replacement advice reads in the reader\'s language, the node\'s senten
     current = { disk: OTHER_DISK, advice: OTHER_ADVICE };
     await Screen.refreshDiskDetail(body);
     await flush();
-    assert.equal(box().textContent, 'Węzeł zaleca wymianę tego dysku. brak spare w puli — przygotuj dysk zastępczy.');
+    assert.equal(box().textContent, 'Węzeł zaleca wymianę tego dysku. brak spare w puli - przygotuj dysk zastępczy.');
     assert.equal(box().getAttribute('title'), OTHER_ADVICE.reason);
     assert.ok(!ENGLISH_ADVICE.test(root.querySelector('#nas-dd-advice').textContent));
   } finally {
@@ -4540,7 +4540,7 @@ test('n04 replacement advice reads in the reader\'s language, the node\'s senten
 
 // C3: an Elastic Array member gets `spareAvailable: false` from the node like
 // a pool disk with no spare, and was told "Wymień ten dysk teraz … brak spare
-// w puli — przygotuj dysk zastępczy" — but replacing an array disk does not
+// w puli - przygotuj dysk zastępczy" - but replacing an array disk does not
 // exist in this version. It is told what applies instead, on n03 and n04.
 const ARRAY_DISK = { diskId: 'sdq', name: 'sdq', health: 'critical', healthReason: '3 pending sectors', healthReasons: [R('pending_sectors', { count: '3' })], memberOf: 'media', role: 'array_member', arrayRole: 'data' };
 const ARRAY_ADVICE = {
@@ -4564,7 +4564,7 @@ test('C3: an Elastic Array disk is never told to be replaced or to get a spare (
     await flush();
     const card = () => root.querySelector('#nas-disk-advice');
     const spare = (id) => card().querySelector(`[data-advice="${id}"] [data-role="advice-spare"]`).textContent;
-    assert.equal(spare('sdq'), 'macierz Elastic — wymiana dysku niedostępna w tej wersji');
+    assert.equal(spare('sdq'), 'macierz Elastic - wymiana dysku niedostępna w tej wersji');
     assert.match(card().querySelector('.section-card-head .title').textContent, /Dyski macierzy Elastic wymagające uwagi/);
     assert.doesNotMatch(card().textContent, /spare|Zalecana wymiana|Wymień/, 'no replacement wording for an array disk');
     const arrayRow = card().querySelector('[data-advice="sdq"]');
@@ -4591,10 +4591,10 @@ test('C3: an Elastic Array disk is never told to be replaced or to get a spare (
     await Screen.refreshDisks(root.querySelector('#nas-tab-body'));
     await flush();
     assert.match(card().querySelector('.section-card-head .title').textContent, /Zalecana wymiana dysku/);
-    assert.equal(spare('sdq'), 'macierz Elastic — wymiana dysku niedostępna w tej wersji');
-    assert.equal(spare('sde'), 'brak spare w puli — przygotuj dysk zastępczy');
+    assert.equal(spare('sdq'), 'macierz Elastic - wymiana dysku niedostępna w tej wersji');
+    assert.equal(spare('sde'), 'brak spare w puli - przygotuj dysk zastępczy');
     // Wave-4 critic minor 14: a second disk joining the card patches the
-    // card — its title and one new row — and rebuilds nothing else.
+    // card - its title and one new row - and rebuilds nothing else.
     assert.ok(card().firstElementChild === before.card, 'the card is the same node');
     assert.ok(card().querySelector('[data-advice="sdq"]') === before.sdq, 'the unchanged row is the same node');
     card().querySelector('[data-advice="sde"] [data-act="advice-open"]').click();
@@ -4616,7 +4616,7 @@ test('C3: an Elastic Array disk is never told to be replaced or to get a spare (
 });
 
 // ---------------------------------------------------------------------------
-// Wave 7 — targets in the fleet figures (M7 / MAJOR 11), the services chip
+// Wave 7 - targets in the fleet figures (M7 / MAJOR 11), the services chip
 // over iSCSI / NVMe-oF, `armed_until` (MAJOR 17) and the n18c overlay
 // (MAJOR 23).
 // ---------------------------------------------------------------------------
@@ -4670,7 +4670,7 @@ test('M7: a remote node card and the fleet resources count its block targets wit
     // n01: an NVMe-oF row names its transports (critic wave 7, MINOR 9).
     assert.equal(scratch.mounts, '<span class="tf-table__cell-sub">1 host NQN (TCP)</span>');
     assert.equal(vm.sessions, '2');
-    assert.equal(scratch.sessions, '—', 'an unmeasured NVMe-oF session count is a dash, never 0');
+    assert.equal(scratch.sessions, '-', 'an unmeasured NVMe-oF session count is a dash, never 0');
     const kpi = root.querySelector('[data-kpi="resources"]');
     // Two SMB shares (local + remote), then the targets, one of each.
     assert.equal(kpi.getAttribute('value'), '4');
@@ -4688,7 +4688,7 @@ test('M7: a target list that did not come back makes the node\'s resources unkno
     await flush();
     const card = root.querySelector(`.node-card[data-node="${REMOTE}"]`);
     const shares = cardStat(card, 'Share');
-    assert.equal(shares.querySelector('.v').textContent, '—');
+    assert.equal(shares.querySelector('.v').textContent, '-');
     assert.match(shares.querySelector('[data-not-counted]').getAttribute('title'), /listy udziałów lub targetów/);
     const res = root.querySelector('#nas-fleet-res-table').rows;
     assert.equal(res.filter((r) => r._node?.nodeId === REMOTE && (r._share || r._target)).length, 0, 'no half of the node is listed');
@@ -4730,7 +4730,7 @@ test('the node header counts its targets on the Sharing tab and judges its block
   } finally { Screen.unmount(); }
 });
 
-test('MAJOR 17: a mode-B node whose password expired reads "tryb B — nieuzbrojony" and offers "Uzbrój…"; an armed one does not', async () => {
+test('MAJOR 17: a mode-B node whose password expired reads "tryb B - nieuzbrojony" and offers "Uzbrój…"; an armed one does not', async () => {
   const past = new Date(Date.now() - 60_000).toISOString();
   const future = new Date(Date.now() + 600_000).toISOString();
   stubTransport({ ...fixtures, tentaNasNodesListRequest: { localNodeId: LOCAL, nodes: [
@@ -4745,8 +4745,8 @@ test('MAJOR 17: a mode-B node whose password expired reads "tryb B — nieuzbroj
     const others = root.querySelector('#nas-others-table').rows;
     const vega = others.find((r) => r._node.nodeId === REMOTE);
     const atlas = others.find((r) => r._node.nodeId === MAC);
-    assert.deepEqual([vega.channel.status, vega.channel.label], ['warn', 'tryb B — nieuzbrojony']);
-    assert.deepEqual([atlas.channel.status, atlas.channel.label], ['ok', 'tryb B — hasło sudo']);
+    assert.deepEqual([vega.channel.status, vega.channel.label], ['warn', 'tryb B - nieuzbrojony']);
+    assert.deepEqual([atlas.channel.status, atlas.channel.label], ['ok', 'tryb B - hasło sudo']);
     const table = root.querySelector('#nas-others-table');
     const actions = (row) => table.rowActions(row, 0, () => row);
     assert.ok(actions(vega).querySelector('[data-act="arm-node"]'), 'the expired node offers "Uzbrój…"');
@@ -4916,7 +4916,7 @@ test('BLOCKER 1: losing a node puts its id nowhere on the page, and a disk detai
   };
   stubTransport(wrapped);
   // What a reader can see: text, and the attributes a component renders as
-  // text or a tooltip. (Routing values — an href, an option value — carry the
+  // text or a tooltip. (Routing values - an href, an option value - carry the
   // id by design and are never shown.)
   const noId = () => {
     assert.equal(document.body.textContent.includes(REMOTE), false, 'no id in any visible text');

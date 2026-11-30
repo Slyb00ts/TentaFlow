@@ -1,6 +1,6 @@
-# ===== File: quant_fp4.mojo — aktywacje f16 do bloków NVFP4 =====
+# ===== File: quant_fp4.mojo - aktywacje f16 do bloków NVFP4 =====
 # Blokowo-skalowane MMA żąda CZTERECH BITÓW PO OBU STRONACH, więc ścieżka FP4
-# stoi na kwantyzacji aktywacji — inaczej niż ścieżka FP8, gdzie przepakowaniu
+# stoi na kwantyzacji aktywacji - inaczej niż ścieżka FP8, gdzie przepakowaniu
 # podlegała tylko waga. To jest ta cena i widać ją w bramce dokładności.
 #
 # Skala jest dwupoziomowa, jak w każdej implementacji NVFP4: jeden mnożnik f32
@@ -40,7 +40,7 @@ def _to_e4m3(value: Float32) -> UInt32:
     """Jeden bajt E4M3 z zaokrągleniem do najbliższego, przez jednostkę konwersji.
 
     Ręczne składanie bitów dawałoby inne zaokrąglenie niż to, którym karta potem
-    ODCZYTUJE skalę w instrukcji — a rozjazd o jeden ULP skali to rozjazd o jeden
+    ODCZYTUJE skalę w instrukcji - a rozjazd o jeden ULP skali to rozjazd o jeden
     ULP na wszystkich szesnastu wartościach naraz.
     """
     var r = inlined_assembly[
@@ -108,7 +108,7 @@ def quantize_act_nvfp4(
     """Jeden blok na token: `x[t, :]` do bloków NVFP4 plus mnożnik `xs[t]`.
 
     `xs[t]` jest tak dobrane, żeby największa szesnastka tokena dostała skalę
-    równą maksimum E4M3 — czyli żeby cały zakres E4M3 pracował, zamiast siedzieć
+    równą maksimum E4M3 - czyli żeby cały zakres E4M3 pracował, zamiast siedzieć
     przy górnej granicy dla jednego bloku i wpadać w denormale dla reszty.
     """
     token = Int(block_idx.x)
@@ -141,7 +141,7 @@ def quantize_act_nvfp4(
         for j in range(GROUP):
             gmax = max(gmax, abs(Float32(row[base + j])))
         code = _to_e4m3(gmax / (E2M1_MAX * scale))
-        # Ta sama liczba, którą instrukcja zobaczy — nie ta, którą chcieliśmy.
+        # Ta sama liczba, którą instrukcja zobaczy - nie ta, którą chcieliśmy.
         step = _ue4m3_branchless(UInt8(code)) * scale
         inv = 1.0 / step if step > 0.0 else Float32(0.0)
 
@@ -184,7 +184,7 @@ def quantize_act_mxf4(
     """Aktywacje f16 do postaci MXFP4, w układzie bajtów `pack_mxfp4_mma`.
 
     Bajt `j` szesnastobajtowego ładunku niesie element `j` w młodszym półbajcie
-    i `j + 16` w starszym — konwencja GGML-owego MXFP4, nie ta z NVFP4. Liczy
+    i `j + 16` w starszym - konwencja GGML-owego MXFP4, nie ta z NVFP4. Liczy
     się tylko to, żeby OBA operandy przestawiały `k` jednakowo, a waga tu jest
     przepakowanym MXFP4.
 
@@ -214,7 +214,7 @@ def quantize_act_mxf4(
         av = abs(vv)
         amax = av.reduce_max()
         # Skala jest POTĘGĄ DWÓJKI, bo UE8M0 nie ma mantysy, więc zaokrąglenie
-        # w górę marnuje do jednego bitu z dwóch, które ma e2m1 — a zaokrąglenie
+        # w górę marnuje do jednego bitu z dwóch, które ma e2m1 - a zaokrąglenie
         # w dół przycina szczyt bloku do 6. Który z dwóch kandydatów jest lepszy,
         # zależy od ROZKŁADU w bloku, nie od jego maksimum, więc wybiera go błąd
         # kwadratowy policzony dla obu. Trzydzieści dwie wartości dwa razy to
@@ -230,7 +230,7 @@ def quantize_act_mxf4(
             lo_inv = 1.0 / lo_step
             # Na module, nie na wartości ze znakiem: rekonstrukcja niesie znak
             # wejścia, więc różnica jest co do bitu przeciwna, a jej kwadrat ten
-            # sam — a moduł oszczędza bit znaku w obu wywołaniach.
+            # sam - a moduł oszczędza bit znaku w obu wywołaniach.
             comptime for j in range(MXFP4_BLOCK):
                 a = av[j]
                 d_hi = a - _e2m1_mag_value(_to_e2m1_mag(a * hi_inv)) * hi_step

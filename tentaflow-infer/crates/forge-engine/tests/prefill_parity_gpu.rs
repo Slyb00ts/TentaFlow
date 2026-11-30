@@ -25,7 +25,7 @@ const CONTINUATION: usize = 16;
 /// Realny tekst, a nie losowe identyfikatory.
 ///
 /// Na losowych tokenach model wpada w pętlę powtórzeń, w której argmax stoi na
-/// remisach — wtedy dowolna różnica zaokrąglenia przestawia fazę pętli i test
+/// remisach - wtedy dowolna różnica zaokrąglenia przestawia fazę pętli i test
 /// mierzy tę pętlę zamiast matematyki warstwy.
 const PROMPT_TEXT: &str = "The quick brown fox jumps over the lazy dog. \
 Paged attention keeps one page per block of tokens, so a sequence grows without \
@@ -97,7 +97,7 @@ fn load(path: &Path) -> Option<Model> {
 /// Ten sam prompt policzony wsadowo i token po tokenie musi dać ten sam rozkład.
 ///
 /// Prefill i decode liczą TĘ SAMĄ funkcję, więc rozjazd większy niż szum
-/// zaokrągleń oznacza, że któraś ze ścieżek liczy inną matematykę — a nie da
+/// zaokrągleń oznacza, że któraś ze ścieżek liczy inną matematykę - a nie da
 /// się tego zobaczyć po samych wygenerowanych tokenach, bo argmax długo maskuje
 /// przesunięty rozkład.
 #[test]
@@ -139,7 +139,7 @@ fn prefill_zgadza_sie_z_krokiem_po_kroku() -> TestResult<()> {
 
     // Połowa bramki odporna na próg: chciwe wyjście z obu stanów musi iść tymi
     // samymi tokenami. Rozkład przesunięty na tyle, żeby to miało znaczenie,
-    // zmienia to, co model mówi — i widać to bez zgadywania granicy.
+    // zmienia to, co model mówi - i widać to bez zgadywania granicy.
     assert_eq!(
         batched_walk, serial_walk,
         "prefill wsadowy prowadzi do innego ciągu"
@@ -167,12 +167,12 @@ fn prefill_zgadza_sie_z_krokiem_po_kroku() -> TestResult<()> {
         top1(&serial_logits),
         "prefill i decode wskazują inny token"
     );
-    // A loose bound on purpose — the sharp half of this gate is the greedy walk
+    // A loose bound on purpose - the sharp half of this gate is the greedy walk
     // above. Two things widen it. The grouped path keeps the sum in f32 across
     // all top_k and rounds once, where the per-token route rounded after each
     // expert, and a tile reduces in a different order than a GEMV. And a
     // four-bit stack multiplies on the block-scaled unit, whose operands are
-    // e2m1 on BOTH sides, so its activation is four-bit as well — the same
+    // e2m1 on BOTH sides, so its activation is four-bit as well - the same
     // arithmetic llama.cpp runs for this format on this card. Measured over
     // this prompt: Qwen3-30B-A3B Q4_K 0,29; Qwen3.6-35B MXFP4 1,17.
     assert!(max_abs <= 1.5, "logity rozjeżdżają się o {max_abs}");

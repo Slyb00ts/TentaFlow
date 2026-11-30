@@ -1,4 +1,4 @@
-// ===== File: model/arch/hybrid/verify.rs — weryfikacja draftu na sciezce hybrydowej =====
+// ===== File: model/arch/hybrid/verify.rs - weryfikacja draftu na sciezce hybrydowej =====
 use super::super::super::*;
 
 impl Model {
@@ -497,7 +497,7 @@ impl Model {
         t: usize,
     ) -> Result<()> {
         let p = &self.weights.descriptor.params;
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();

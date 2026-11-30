@@ -1,4 +1,4 @@
-// ============ File: coding_agent.rs — On-disk account layout and the bridge HTTP client. ============
+// ============ File: coding_agent.rs - On-disk account layout and the bridge HTTP client. ============
 //
 // What survives the removal of the old "agent account = services row" path:
 // the account's directory layout under `keys/coding-agents/accounts/<id>/`
@@ -7,7 +7,7 @@
 // operation router that `code_studio::cli_bridge` and `services::agent_runtime`
 // share to talk to a bridge process. Authorization, session ownership and
 // model-discovery caching now live entirely in `provider_accounts::*` and
-// `services::agent_runtime` — this file no longer decides who may act.
+// `services::agent_runtime` - this file no longer decides who may act.
 
 use serde_json::Value;
 
@@ -30,7 +30,7 @@ pub fn account_root(account_id: &str) -> Result<std::path::PathBuf, String> {
 /// The account's ONE canonical provider credential, written by the bridge and
 /// by nothing else.
 ///
-/// It is named in NO session's sandbox policy — not writable, not read-only,
+/// It is named in NO session's sandbox policy - not writable, not read-only,
 /// not as a directory and not as a file (binding correction 7). A session gets a
 /// private COPY in its own profile, and the only way back is the bridge's
 /// publication gate. Core creates the directory here because it prepares the
@@ -43,7 +43,7 @@ pub fn account_credential_directory(root: &std::path::Path) -> std::path::PathBu
 /// with (`credentials::login_root` on the bridge side).
 ///
 /// It is not a sandbox target for any session, and it holds a plaintext copy of
-/// the SAME provider credential as the canonical directory — the CLI writes it
+/// the SAME provider credential as the canonical directory - the CLI writes it
 /// there before the bridge publishes it. That copy is why a purge has to reach
 /// this tree too: removing the canonical file alone leaves a working token one
 /// directory away, unread by the product but readable by anyone with the disk.
@@ -55,9 +55,9 @@ pub fn account_login_directory(root: &std::path::Path) -> std::path::PathBuf {
 /// answers nothing about what was there: a missing tree is not an error.
 ///
 /// Both trees go WHOLE, rather than the one engine's file a caller might name.
-/// The file inside them is `credentials.rs::relative`'s knowledge — `codex/
+/// The file inside them is `credentials.rs::relative`'s knowledge - `codex/
 /// auth.json`, `claude/setup-token.json`, `grok/auth.json`, `config/muse/
-/// auth.json` — and the account's engine is a row that can change while files
+/// auth.json` - and the account's engine is a row that can change while files
 /// from the previous one stay behind, so a purge that named a path would leave
 /// exactly the copies it was written to remove. Everything under these two
 /// directories is a credential by construction; the account's sessions live in
@@ -444,7 +444,7 @@ mod tests {
     /// that stopped at the first error left a working provider token on the disk
     /// with no row left to name the account it belonged to, so no reconcile and
     /// no later screen could ever ask for it again. The fixture is a read-only
-    /// engine directory inside `credentials/` — unlinking an entry needs write
+    /// engine directory inside `credentials/` - unlinking an entry needs write
     /// permission on its PARENT, so the walk still reads it and is refused at
     /// `unlink` (EACCES, measured on this machine), which is the shape the macOS
     /// `uchg` case has. A file held open by a running process is NOT that shape:
@@ -497,7 +497,7 @@ mod tests {
     /// `login/` first and returns before `credentials/` is looked at, because the
     /// tree it never reached is the one whose copy is asserted to be gone the
     /// other way round. A failure that names both trees can only come from a walk
-    /// that attempted both, whichever order it walks them in — and the paths are
+    /// that attempted both, whichever order it walks them in - and the paths are
     /// all an operator ever gets, because `AccountOpAck` has no field carrying
     /// them and Core's warning is the only other report.
     #[cfg(unix)]

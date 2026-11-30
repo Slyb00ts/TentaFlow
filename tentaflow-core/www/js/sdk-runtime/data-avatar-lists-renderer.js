@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: sdk-runtime/data-avatar-lists-renderer.js
-// Opis: Renderery §4 Data Display avatar + list — chunk 3.3d-3:
-//   - Avatar      (0x020D) — single avatar z size/shape/status presence dot
-//   - AvatarGroup (0x020E) — stack avatarów z max_visible overflow indicator
-//   - BulletList  (0x020F) — bullet/numbered/check/icon list z density
-//   - Timeline    (0x0210) — chronological items z action_id 'item_click'
+// Opis: Renderery §4 Data Display avatar + list - chunk 3.3d-3:
+//   - Avatar      (0x020D) - single avatar z size/shape/status presence dot
+//   - AvatarGroup (0x020E) - stack avatarów z max_visible overflow indicator
+//   - BulletList  (0x020F) - bullet/numbered/check/icon list z density
+//   - Timeline    (0x0210) - chronological items z action_id 'item_click'
 //
 // Avatar/AvatarGroup używają tej samej tagged-union AvatarRef shape co Chip
 // (chunk 3.3d-2), ale przez full Component z parsowaniem FieldMap. Timeline
@@ -122,7 +122,7 @@ function avatarAutoColorClass(text) {
 
 /// Parsuje + renderuje AvatarRef tagged union. Zwraca <span class=tf-avatar-source>.
 /// `autoColorInitials` (default true) tints an initials source with a
-/// deterministic palette bucket derived from the initials text — used when the
+/// deterministic palette bucket derived from the initials text - used when the
 /// Avatar declares no explicit tone (B2). Set false to keep the neutral fill.
 function renderAvatarSource(ref, ctx, sizeClass, autoColorInitials = false) {
   if (typeof ref !== 'object' || ref == null || Array.isArray(ref)) {
@@ -211,7 +211,7 @@ function renderAvatar(component, ctx) {
 }
 
 /// Pełna walidacja Component shape dla Avatar (lustro
-/// `ComponentRenderer.assertComponent`, ale lokalne — engine'owy validator
+/// `ComponentRenderer.assertComponent`, ale lokalne - engine'owy validator
 /// uruchamiamy dopiero przy renderChild dla widocznych entries, więc
 /// overflow entries musi sprawdzić sam parser). Wymóg: tag=0x020D, id
 /// string, fields Array<[u8, Value]>, handlers/bind/visibility null lub
@@ -229,7 +229,7 @@ function assertAvatarComponentShape(c, ctx) {
   if (!Array.isArray(c.fields)) {
     throw new TypeError(`${ctx}.fields must be Array<[u8, Value]>`);
   }
-  // Avatar wymaga pola 0 (source), 1 (size), 2 (shape) — szybki check
+  // Avatar wymaga pola 0 (source), 1 (size), 2 (shape) - szybki check
   // czy są obecne (full walidacja pól odbywa się przy render visible
   // slice'a; overflow entries muszą przynajmniej spełnić minimum spec'u).
   let hasSource = false, hasSize = false, hasShape = false;
@@ -335,7 +335,7 @@ function renderBulletList(component, ctx) {
       mark.textContent = '✓';
       li.appendChild(mark);
     } else if (variant === 'icon') {
-      // Icon variant: per-list jeden icon symbol (•) — addon nie ma per-item
+      // Icon variant: per-list jeden icon symbol (•) - addon nie ma per-item
       // icon w spec; renderujemy general placeholder.
       const mark = document.createElement('span');
       mark.classList.add('tf-bullet-list__icon-mark');

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-tree-empty-renderer.test.js
-// Opis: Testy Tree + EmptyCell — chunk 3.3d-4.
+// Opis: Testy Tree + EmptyCell - chunk 3.3d-4.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -374,11 +374,11 @@ test('EmptyCell variant=dash renderuje "–"', () => {
   assertEq(el.textContent, '–');
 });
 
-test('EmptyCell variant=em_dash renderuje "—"', () => {
+test('EmptyCell variant=em_dash renderuje "-"', () => {
   setup();
   const engine = makeEngine();
   const el = engine.render(comp(EMPTY_CELL_TAG, [[0, 'em_dash']]));
-  assertEq(el.textContent, '—');
+  assertEq(el.textContent, '-');
 });
 
 test('EmptyCell variant=n_a renderuje "N/A" z aria-label', () => {
@@ -426,7 +426,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

@@ -23,7 +23,7 @@ const MIN_PX_WIDTH = 1.0;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 // =============================================================================
-// CpuFlamegraph — public class.
+// CpuFlamegraph - public class.
 // =============================================================================
 export class CpuFlamegraph {
   /**
@@ -39,7 +39,7 @@ export class CpuFlamegraph {
       stacks: Array.isArray(data?.stacks) ? data.stacks : [],
       names: Array.isArray(data?.names) ? data.names : [],
       totalDurationNs: Number(data?.totalDurationNs) || 0,
-      source: data?.source || '—',
+      source: data?.source || '-',
       sampleHzApprox: Number(data?.sampleHzApprox) || 0,
     };
 
@@ -543,7 +543,7 @@ export class CpuFlamegraph {
     const totalPct = (node.totalCount / rootTotal) * 100;
     const selfPct = (node.selfCount / rootTotal) * 100;
 
-    const file = node.file ? `${escapeText(node.file)}${node.line ? ':' + node.line : ''}` : '—';
+    const file = node.file ? `${escapeText(node.file)}${node.line ? ':' + node.line : ''}` : '-';
 
     let diffRow = '';
     if (this.differentialMode) {
@@ -571,7 +571,7 @@ export class CpuFlamegraph {
           </div>`;
         }).join('');
 
-    // Mockup #06 ma przycisk "Open source (file:line)" — pokazujemy tylko gdy
+    // Mockup #06 ma przycisk "Open source (file:line)" - pokazujemy tylko gdy
     // mamy realną ścieżkę pliku, zeby nie zaśmiecać UI dla framów bez debug info.
     const openSrcPath = `${escapeText(node.file)}${node.line ? ':' + node.line : ''}`;
     const openSrcBtn = node.file
@@ -581,7 +581,7 @@ export class CpuFlamegraph {
     panel.innerHTML = `
       <div class="fp-head">${ti('profiling.flame.panel_head', null, 'Selected frame')}</div>
       <div class="fp-symbol">${escapeText(node.name)}</div>
-      <div class="fp-row"><span class="l">${ti('profiling.flame.panel_module', null, 'Module')}</span><span class="r">${escapeText(node.module || '—')}</span></div>
+      <div class="fp-row"><span class="l">${ti('profiling.flame.panel_module', null, 'Module')}</span><span class="r">${escapeText(node.module || '-')}</span></div>
       <div class="fp-row"><span class="l">${ti('profiling.flame.panel_file', null, 'File')}</span><span class="r">${file}</span></div>
       <div class="fp-row"><span class="l">${ti('profiling.flame.panel_self_pct', null, 'Self %')}</span><span class="r">${selfPct.toFixed(2)}%</span></div>
       <div class="fp-row"><span class="l">${ti('profiling.flame.panel_total_pct', null, 'Total %')}</span><span class="r">${totalPct.toFixed(2)}%</span></div>
@@ -717,7 +717,7 @@ export class CpuFlamegraph {
       label.setAttribute('y', (y + ROW_H / 2).toFixed(2));
       const pct = ((node.totalCount / (zoomTotal || 1)) * 100);
       const text = node.frameId === -1
-        ? ti('profiling.flame.all_label', { pct: pct.toFixed(0), samples: node.totalCount.toLocaleString('en-US') }, `[all] ${pct.toFixed(0)}% — ${node.totalCount.toLocaleString('en-US')} samples`)
+        ? ti('profiling.flame.all_label', { pct: pct.toFixed(0), samples: node.totalCount.toLocaleString('en-US') }, `[all] ${pct.toFixed(0)}% - ${node.totalCount.toLocaleString('en-US')} samples`)
         : this._truncateLabel(node.name, width, pct);
       label.textContent = text;
       svg.appendChild(label);
@@ -1010,11 +1010,11 @@ function escapeText(s) {
 }
 
 // =============================================================================
-// FlamegraphView — adapter for profile-report dispatcher.
+// FlamegraphView - adapter for profile-report dispatcher.
 // Dispatcher (renderLazyTab) wymaga `render(host, ctx)`. Tutaj montujemy
 // CpuFlamegraph w hostowym kontenerze i mapujemy ksztalt `ctx.report` (kompat
 // z TimelineView) na argumenty konstruktora. names moze byc obiektem (CBOR)
-// albo tablica (fixtures) — flatten do tablicy zeby data lookup dzialal.
+// albo tablica (fixtures) - flatten do tablicy zeby data lookup dzialal.
 // =============================================================================
 
 function namesToArray(names) {
@@ -1062,10 +1062,10 @@ export const FlamegraphView = {
     card.appendChild(mount);
 
     // Aktywny CPU source = pierwszy kolektor z `primary_category === 'CpuSample'`,
-    // jezeli zaden nie zostal uzyty pokazujemy "—" zamiast hardcodowanego linux.perf.
+    // jezeli zaden nie zostal uzyty pokazujemy "-" zamiast hardcodowanego linux.perf.
     const cpuCollector = (Array.isArray(report.collectors) ? report.collectors : [])
       .find((c) => c.primary_category === 'CpuSample');
-    const cpuSource = cpuCollector ? (cpuCollector.id || '—') : '—';
+    const cpuSource = cpuCollector ? (cpuCollector.id || '-') : '-';
 
     const fg = new CpuFlamegraph(mount, {
       events,

@@ -1,11 +1,11 @@
 // =============================================================================
-// File: geo.rs — WGS84 georeference: scene-local metres → real-world lat/lon/alt.
+// File: geo.rs - WGS84 georeference: scene-local metres → real-world lat/lon/alt.
 // Purpose: turn the metric, scene-local SLAM frame into TRUE global coordinates via
 // a MANUAL anchor (the operator pins the scene origin to a known lat/lon/alt +
 // heading). This is how an indoor robot with NO GNSS gets real-world position
 // (UNIVERSAL_POSITIONING_PLAN §5, UNIFIED_SLAM_ARCHITECTURE §6 Georef). Because all
 // robots anchored to the same scene then live in ONE world frame, their maps are
-// automatically shared — no separate cross-robot alignment for the common case.
+// automatically shared - no separate cross-robot alignment for the common case.
 //
 // Chain: scene (Z-up metres) --heading--> local ENU --anchor--> ECEF --> WGS84.
 // All angles in radians internally; the public `GeoAnchor` takes degrees (what a UI
@@ -115,7 +115,7 @@ pub fn enu_to_geodetic(
 /// Gravity-aligned rigid alignment between two metric frames from corresponding
 /// position pairs `(a, b)` where `b ≈ R(yaw)·a + t`. BOTH frames are Z-up (a device
 /// AR-world frame and the ENU nav frame are each gravity-aligned), so the rotation is
-/// yaw-only — solved in closed form (2-D Procrustes on the horizontal plane) and the
+/// yaw-only - solved in closed form (2-D Procrustes on the horizontal plane) and the
 /// Up offset as the mean Δz. Returns `(yaw_rad, t)` or `None` if the points are
 /// degenerate (too few, or no horizontal spread → yaw unobservable). The caller
 /// gates on enough motion before trusting it.
@@ -174,7 +174,7 @@ impl GeoAnchor {
         GeoAnchor { lat_deg, lon_deg, alt_m, heading_deg }
     }
 
-    /// True if every field is finite and the lat/lon are in range — a malformed anchor
+    /// True if every field is finite and the lat/lon are in range - a malformed anchor
     /// must be rejected, never applied (it would map every pose to nonsense).
     pub fn is_valid(&self) -> bool {
         self.lat_deg.is_finite()

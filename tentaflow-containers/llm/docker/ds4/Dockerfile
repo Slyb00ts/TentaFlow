@@ -1,11 +1,11 @@
 # =============================================================================
-# ds4 (antirez/ds4) — DeepSeek V4 Flash/Pro, CUDA build (Linux). Buduje
+# ds4 (antirez/ds4) - DeepSeek V4 Flash/Pro, CUDA build (Linux). Buduje
 # ds4-server ze źródeł w obrazie CUDA devel i serwuje OpenAI-compatible API.
 # transport=direct-http: Core gada HTTP wprost do host-mapped portu.
 #
 # UWAGA build-arch: `cuda-generic` ustawia CUDA_ARCH=native, co przy `docker
 # build` BEZ widocznego GPU może nie wykryć architektury. Na hoście bez GPU w
-# czasie builda podaj DS4_CUDA_ARCH (np. sm_100 dla Blackwell/B300) — wtedy
+# czasie builda podaj DS4_CUDA_ARCH (np. sm_100 dla Blackwell/B300) - wtedy
 # leci `make cuda CUDA_ARCH=$DS4_CUDA_ARCH`. DGX Spark/GB10 buduj jako native
 # (deploy.native, make cuda-spark), nie przez ten obraz.
 # =============================================================================

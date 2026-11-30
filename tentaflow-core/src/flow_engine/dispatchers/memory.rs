@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/memory.rs
-// Opis: MemoryStore — narrow trait nad memory engine (dziś wołane jako
+// Opis: MemoryStore - narrow trait nad memory engine (dziś wołane jako
 //       `find_quic_client_for_model("memory")` w adapters/memory.rs:34).
 //       Pokrywa oba tryby istniejącego adaptera: "query" → recall, "store"
 //       → store. Store decyduje czy to lokalny LLM-driven memory engine,
@@ -50,7 +50,7 @@ pub struct MemoryStoreReceipt {
 pub trait MemoryStore: Send + Sync {
     async fn recall(&self, query: MemoryQuery) -> Result<MemoryRecall>;
 
-    /// Zapis nowej obserwacji. Engine zwraca `record_id` jeśli dostarcza —
+    /// Zapis nowej obserwacji. Engine zwraca `record_id` jeśli dostarcza -
     /// niektóre LLM-driven engine'y zapisują asynchronicznie i odpowiadają
     /// `stored=true` bez ID.
     async fn store(&self, record: MemoryRecord) -> Result<MemoryStoreReceipt>;

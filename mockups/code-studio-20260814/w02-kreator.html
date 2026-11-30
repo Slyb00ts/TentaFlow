@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — Code Studio · Kreator workspace'a (W02)</title>
+<title>TentaFlow - Code Studio · Kreator workspace'a (W02)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=11">
 <link rel="stylesheet" href="shared/code-studio.css?v=11">
@@ -25,7 +25,7 @@
                border: 1px solid var(--border); }
   .step-note b { color: var(--text-2); }
   .opt-off { opacity: .4; }
-  .opt-off::after { content: ' — niedostępne w trybie native'; font-size: 10.5px; color: var(--cs-ask); }
+  .opt-off::after { content: ' - niedostępne w trybie native'; font-size: 10.5px; color: var(--cs-ask); }
   @media (max-width: 900px) { .mode-grid { grid-template-columns: 1fr; } .ws-page { padding: 12px; } }
 </style>
 </head>
@@ -82,7 +82,7 @@
 </defs></svg><section class="screen">
   <div class="screen-header">
     <div class="num">W02·1</div>
-    <h2>Kreator — krok 1: Podstawy</h2>
+    <h2>Kreator - krok 1: Podstawy</h2>
     <div class="desc">Nazwa i węzeł. Ścieżki katalogu się nie podaje.</div>
   </div>
   <div class="screen-frame">
@@ -150,16 +150,16 @@
           <div class="field">
             <label>Węzeł</label>
             <select class="select">
-              <option>dev-ryzen — Linux · Docker · 64 GB RAM</option>
-              <option>mac-studio — macOS · Docker Desktop</option>
-              <option>gpu-01 — Linux · Docker · RTX 4090</option>
-              <option>laptop-win — Windows · brak runtime'u kontenerów</option>
+              <option>dev-ryzen - Linux · Docker · 64 GB RAM</option>
+              <option>mac-studio - macOS · Docker Desktop</option>
+              <option>gpu-01 - Linux · Docker · RTX 4090</option>
+              <option>laptop-win - Windows · brak runtime'u kontenerów</option>
             </select>
             <div class="hint">Tam powstanie katalog roboczy i tam będą działać agenci.</div>
           </div>
           <div class="step-note">
             <b>Katalogu nie podajesz.</b> System założy go sam pod
-            <span class="mono">&lt;data&gt;/code-studio/&lt;id-workspace&gt;/</span> na wybranym węźle —
+            <span class="mono">&lt;data&gt;/code-studio/&lt;id-workspace&gt;/</span> na wybranym węźle -
             razem z drzewem roboczym, bazą sesji i miejscem na artefakty.
           </div>
         </div>
@@ -171,7 +171,7 @@
 <section class="screen">
   <div class="screen-header">
     <div class="num">W02·2</div>
-    <h2>Kreator — krok 2: Wykonanie</h2>
+    <h2>Kreator - krok 2: Wykonanie</h2>
     <div class="desc">Najważniejszy wybór: tryb decyduje, co system może obiecać.</div>
   </div>
   <div class="screen-frame">
@@ -241,7 +241,7 @@
                 <ul>
                   <li><svg class="icon" style="color:var(--success)"><use href="#i-check"/></svg>Startuje od razu, bez obrazu kontenera</li>
                   <li><svg class="icon" style="color:var(--success)"><use href="#i-check"/></svg>Pełny toolchain hosta, bez montowań</li>
-                  <li><svg class="icon" style="color:var(--cs-ask)"><use href="#i-alert"/></svg><b style="color:var(--cs-ask)">Kod ma dostęp do hosta</b> — brak izolacji</li>
+                  <li><svg class="icon" style="color:var(--cs-ask)"><use href="#i-alert"/></svg><b style="color:var(--cs-ask)">Kod ma dostęp do hosta</b> - brak izolacji</li>
                   <li><svg class="icon" style="color:var(--cs-ask)"><use href="#i-alert"/></svg>Rozdział ro/rw dotyczy narzędzi, nie komend</li>
                 </ul>
               </div>
@@ -256,16 +256,16 @@
                 </ul>
               </div>
             </div>
-            <div class="hint">Tryb jest niezmienny po założeniu — sesja nie może zacząć się pod jednymi gwarancjami, a skończyć pod innymi.</div>
+            <div class="hint">Tryb jest niezmienny po założeniu - sesja nie może zacząć się pod jednymi gwarancjami, a skończyć pod innymi.</div>
           </div>
 
           <div class="form-row">
             <div class="field">
               <label>Tryb autonomii</label>
               <select class="select">
-                <option>plan — tylko odczyt</option>
-                <option selected>normalny — pyta o zapis i komendy</option>
-                <option>auto-edycje — zapis bez pytania</option>
+                <option>plan - tylko odczyt</option>
+                <option selected>normalny - pyta o zapis i komendy</option>
+                <option>auto-edycje - zapis bez pytania</option>
               </select>
               <div class="hint opt-off">autonomiczny</div>
             </div>
@@ -293,7 +293,7 @@
 <section class="screen">
   <div class="screen-header">
     <div class="num">W02·3</div>
-    <h2>Kreator — krok 3: Kod</h2>
+    <h2>Kreator - krok 3: Kod</h2>
     <div class="desc">Repozytorium, poświadczenia, gałąź docelowa, indeks.</div>
   </div>
   <div class="screen-frame">
@@ -360,7 +360,7 @@
               <button class="active">Repozytorium git</button>
             </div>
             <input class="input mono" value="git@gitlab.euvic.local:platforma/tentaflow.git">
-            <div class="hint">Adres w sieci wewnętrznej jest dozwolony — wymaga roli właściciela i trafia do audytu.</div>
+            <div class="hint">Adres w sieci wewnętrznej jest dozwolony - wymaga roli właściciela i trafia do audytu.</div>
           </div>
 
           <div class="form-row">
@@ -379,7 +379,7 @@
             <label>Klucz prywatny</label>
             <textarea class="textarea mono" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
             <div class="hint"><svg class="icon icon-sm" style="vertical-align:-2px"><use href="#i-key"/></svg>
-              Szyfrowany kluczem tego węzła i nigdy nie opuszcza brokera — nie trafia do sandboxa ani do modelu.</div>
+              Szyfrowany kluczem tego węzła i nigdy nie opuszcza brokera - nie trafia do sandboxa ani do modelu.</div>
           </div>
 
           <div class="toggle-row">

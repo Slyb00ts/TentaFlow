@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/stream_publisher.rs — fMP4 publisher per camera
+// File: services/camera_ingest/stream_publisher.rs - fMP4 publisher per camera
 // =============================================================================
 //
 // Bridges the RTSP session pipeline (Branch B: rtph264depay → h264parse →
@@ -16,7 +16,7 @@
 // buffer (which mp4mux emits as the ftyp+moov "init" segment per its
 // `streamable=true` contract). A 3 s timeout protects against dormant
 // publishers (e.g. H.265 camera where attach refuses and the branch never
-// produces bytes) — `init_segment()` returns `None` so the hub surfaces a
+// produces bytes) - `init_segment()` returns `None` so the hub surfaces a
 // clean `FactoryFailed` instead of hanging the WS consumer indefinitely.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,7 +31,7 @@ use super::session::SessionCommand;
 use crate::services::stream_hub::{BinaryStreamSource, BROADCAST_CAPACITY};
 
 /// MIME type advertised to the browser MediaSource layer. AVC level/profile
-/// are intentionally not pinned here — the browser tolerates a generic
+/// are intentionally not pinned here - the browser tolerates a generic
 /// `video/mp4` MIME for fMP4 as long as the init segment carries the avcC
 /// box. Browser MSE will refuse if the actual codec inside the init segment
 /// is not H.264 (which is enforced upstream by `attach_mp4_branch_supported`).
@@ -68,10 +68,10 @@ pub struct Mp4StreamPublisher {
     /// Budzone, gdy gałąź B tego publishera REALNIE wpięła się do pipeline'u.
     /// Wpięcie może być odroczone (tee negocjuje caps dopiero po pierwszym
     /// buforze), a budżet na init segment ma mierzyć „mux wpięty i milczy", nie
-    /// „kamera jeszcze wstaje" — dlatego zegar w `init_segment()` startuje od
+    /// „kamera jeszcze wstaje" - dlatego zegar w `init_segment()` startuje od
     /// nowa na ten sygnał.
     branch_attached: Notify,
-    /// `None` once the publisher has terminally failed — `chunk_broadcaster`
+    /// `None` once the publisher has terminally failed - `chunk_broadcaster`
     /// reports that to the hub so the subscribe collapses to a clean failure
     /// (no init segment, no hung empty stream) instead of being cached as an
     /// active source. Mirrors `RemoteCameraStreamSource`.
@@ -89,13 +89,13 @@ pub struct Mp4StreamPublisher {
     first_chunk_seen: AtomicBool,
     /// PTS (media-timeline, ns) PIERWSZEGO buforu wchodzacego do mp4mux w Branch
     /// B. Bo Branch A i B dziela ten sam `tee` przed dekodem/muxem, jest to ta
-    /// sama oś czasu co PTS detekcji — klient dodaje ja do init-segmentu MSE, by
+    /// sama oś czasu co PTS detekcji - klient dodaje ja do init-segmentu MSE, by
     /// odjac offset osi mediów i zakotwiczyc overlay na wlasciwej klatce.
     base_pts_ns: Mutex<Option<u64>>,
     /// `true` = publisher wariantu PODGLĄDU (transkod 720p/~1,5 Mbit/s pod klucz
     /// hubu `camera:<id>#preview`), `false` = pełna jakość (passthrough). Sesja
     /// wybiera po tym budowniczego gałęzi B, a `Drop` kieruje detach do
-    /// właściwego slotu — full i preview to dwie niezależne gałęzie na tym
+    /// właściwego slotu - full i preview to dwie niezależne gałęzie na tym
     /// samym tee.
     preview: bool,
 }
@@ -152,7 +152,7 @@ impl Mp4StreamPublisher {
 
     /// Zapisuje bazowy PTS (media-timeline, ns) osi mediów Branch B. Wolane raz,
     /// z pad-probe na pierwszym buforze mux/h264parse. Kolejne wywolania sa
-    /// ignorowane — baza jest ustalana tylko przez pierwszy bufor.
+    /// ignorowane - baza jest ustalana tylko przez pierwszy bufor.
     pub fn set_base_pts_ns(&self, pts_ns: u64) {
         let mut guard = self.base_pts_ns.lock();
         if guard.is_none() {
@@ -170,16 +170,16 @@ impl Mp4StreamPublisher {
     }
 
     /// Push bytes from the `mp4mux` appsink. The muxer flushes raw fMP4
-    /// boxes in arbitrary chunks — a single `GstBuffer` may contain a partial
+    /// boxes in arbitrary chunks - a single `GstBuffer` may contain a partial
     /// box, a full box, or several boxes concatenated. Browser MSE needs the
     /// init segment (`ftyp` + `moov`) delivered as ONE blob, then each media
-    /// segment (`moof` + `mdat`) delivered as its own blob — splitting in the
+    /// segment (`moof` + `mdat`) delivered as its own blob - splitting in the
     /// wrong place crashes the `SourceBuffer` (`InvalidStateError` and
     /// `SourceBuffer has been removed`).
     ///
     /// We accumulate bytes in `parser_buf`, parse 8-byte box headers, and:
     ///   - while `init_segment` is None: keep appending boxes until we see the
-    ///     first `moof` — everything before it is the init segment;
+    ///     first `moof` - everything before it is the init segment;
     ///   - once init is sealed: each `moof+mdat` pair becomes one broadcast
     ///     chunk (browser appends them as one media segment).
     pub fn push_chunk(&self, bytes: Vec<u8>) {
@@ -199,7 +199,7 @@ impl Mp4StreamPublisher {
             }
             let size = u32::from_be_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
             let kind = [buf[4], buf[5], buf[6], buf[7]];
-            // `size == 0` would mean "to end of file" — mp4mux never emits
+            // `size == 0` would mean "to end of file" - mp4mux never emits
             // that for streamable output. `size == 1` would mean 64-bit
             // largesize follows; again not produced by mp4mux for our caps.
             // Treat either as a parser desync and refuse to advance.
@@ -214,7 +214,7 @@ impl Mp4StreamPublisher {
                 // Building the init segment: ftyp / moov / styp / sidx /
                 // anything BEFORE the first `moof` belongs here.
                 if &kind == b"moof" {
-                    // Init phase complete — seal what we have and start the
+                    // Init phase complete - seal what we have and start the
                     // first media segment with this `moof`.
                     let pending = std::mem::take(&mut *self.pending_init.lock());
                     if !pending.is_empty() {
@@ -226,7 +226,7 @@ impl Mp4StreamPublisher {
                         drop(init_guard);
                         self.init_ready.notify_waiters();
                     } else {
-                        // mp4mux emitted `moof` before any init box — shouldn't
+                        // mp4mux emitted `moof` before any init box - shouldn't
                         // happen with default dash-or-mss fragment mode. Treat
                         // the moof as start of media regardless; subscribers
                         // attaching later will time out waiting for init.
@@ -242,7 +242,7 @@ impl Mp4StreamPublisher {
             }
             drop(init_guard);
 
-            // Media phase — pair every `moof` with the following `mdat` and
+            // Media phase - pair every `moof` with the following `mdat` and
             // broadcast the pair as a single MSE media segment. Stray boxes
             // (`free`, `mfra`, …) are forwarded immediately so the receiver
             // SourceBuffer never sees a half-finished append.
@@ -271,7 +271,7 @@ impl Mp4StreamPublisher {
     /// Sesja zgłasza, że gałąź B tego publishera została wpięta do pipeline'u.
     /// Resetuje budżet oczekiwania na init segment: wpięcie bywa odroczone o
     /// sekundy (zimna kamera, tee bez caps), a bez tego resetu publisher bywał
-    /// uznawany za martwy CHWILĘ PO tym, jak gałąź wreszcie ruszyła — mux nie
+    /// uznawany za martwy CHWILĘ PO tym, jak gałąź wreszcie ruszyła - mux nie
     /// miał kiedy wypluć ftyp+moov.
     pub fn mark_branch_attached(&self) {
         self.branch_attached.notify_waiters();
@@ -323,7 +323,7 @@ impl BinaryStreamSource for Mp4StreamPublisher {
         // przebudowany pipeline), a stały budżet od subskrypcji wypalał się na
         // tym czekaniu: w logu produkcyjnym publisher był uznawany za martwy
         // 0,25 s PO `branch B attached`. Każde wpięcie restartuje budżet, więc
-        // 10 s mierzy to, co miało mierzyć — wpięty mux, który nic nie produkuje.
+        // 10 s mierzy to, co miało mierzyć - wpięty mux, który nic nie produkuje.
         let mut notified = notified;
         let mut deadline = tokio::time::Instant::now() + INIT_SEGMENT_TIMEOUT;
         loop {
@@ -464,7 +464,7 @@ mod tests {
     #[tokio::test]
     async fn subsequent_chunks_broadcast_to_subscribers() {
         let (pub_, _cmd_rx) = make_publisher();
-        // Seed the init segment first — only media segments pushed AFTER the init
+        // Seed the init segment first - only media segments pushed AFTER the init
         // segment travel through the broadcast channel.
         seed_init(&pub_);
         let _ = pub_.init_segment().await.expect("init seeded");
@@ -553,7 +553,7 @@ mod tests {
 
     /// Regresja z produkcji: gałąź B bywa wpinana z opóźnieniem (tee negocjuje
     /// caps dopiero po pierwszym buforze), a budżet liczony od SUBSKRYPCJI
-    /// wypalał się na tym czekaniu — w logu publisher był uznawany za martwy
+    /// wypalał się na tym czekaniu - w logu publisher był uznawany za martwy
     /// 0,25 s PO `branch B attached`, więc mux nie miał kiedy wypluć ftyp+moov.
     /// Wpięcie musi restartować zegar.
     #[tokio::test(start_paused = true)]
@@ -571,7 +571,7 @@ mod tests {
             "budżet nie powinien jeszcze wygasnąć"
         );
 
-        // Gałąź wreszcie się wpina — od tego momentu liczymy 10 s od nowa.
+        // Gałąź wreszcie się wpina - od tego momentu liczymy 10 s od nowa.
         pub_.mark_branch_attached();
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(

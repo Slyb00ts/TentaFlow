@@ -28,7 +28,7 @@ use std::sync::{Mutex, OnceLock};
 use crate::services::detection_bus::Detection;
 
 /// Prog IOU (wzgledem PRZEWIDZIANEGO boxa tracku) uznania pary za silne
-/// dopasowanie. Obnizony pod szybki ruch — przy duzej prędkości predykcja nie jest
+/// dopasowanie. Obnizony pod szybki ruch - przy duzej prędkości predykcja nie jest
 /// idealna i pokrycie bywa niepelne. Pary ponizej progu, ale z bliskim srodkiem,
 /// nadal sa kandydatami (kryterium odleglosci srodkow, patrz `MAX_CENTER_JUMP`).
 const IOU_THRESHOLD: f32 = 0.2;
@@ -46,7 +46,7 @@ const MAX_MISSES: u32 = 3;
 /// przed przeskokiem id przy krzyzowaniu sie obiektow tej samej klasy.
 const MAX_CENTER_JUMP: f32 = 0.35;
 
-/// Dolny prog dt (s) przy liczeniu prędkości. Ponizej — zdublowane lub bardzo
+/// Dolny prog dt (s) przy liczeniu prędkości. Ponizej - zdublowane lub bardzo
 /// bliskie PTS daja mikroskopijne dt i eksplozje vx/vy; w takim przypadku
 /// zostawiamy poprzednia prędkość tracku zamiast liczyc ja od nowa.
 const MIN_DT_S: f32 = 0.02;
@@ -65,25 +65,25 @@ struct Track {
     klasa: String,
     /// Ostatni box [x, y, w, h] znormalizowany.
     bbox: [f32; 4],
-    /// PTS ostatniej obserwacji (ns) — baza do liczenia dt.
+    /// PTS ostatniej obserwacji (ns) - baza do liczenia dt.
     last_pts_ns: Option<u64>,
-    /// Pozycja tracku (box) w chwili `last_pts_ns` — REFERENCJA do liczenia
+    /// Pozycja tracku (box) w chwili `last_pts_ns` - REFERENCJA do liczenia
     /// prędkości. Trzymana osobno od `bbox`, bo `bbox` aktualizujemy każdą klatką
     /// (także bez PTS lub z nierosnącym PTS), a prędkość musi liczyć się względem
-    /// pozycji o znanym, spójnym czasie — inaczej dt i przesunięcie pochodziłyby z
+    /// pozycji o znanym, spójnym czasie - inaczej dt i przesunięcie pochodziłyby z
     /// różnych klatek i psuly predykcje szybkich obiektow.
     vel_ref_bbox: [f32; 4],
     vx: f32,
     vy: f32,
     /// Czy prędkość byla juz choc raz zmierzona. Pierwszy pomiar ustawiamy wprost,
-    /// kolejne wygladzamy EMA — inaczej start od zera „zjadalby" pierwsza prędkość.
+    /// kolejne wygladzamy EMA - inaczej start od zera „zjadalby" pierwsza prędkość.
     has_vel: bool,
     /// Liczba kolejnych klatek bez dopasowania.
     misses: u32,
 }
 
 /// Stan trackera jednego klucza (kamera lub para kamera+etap). Identyfikatory
-/// trackow NIE sa alokowane tutaj — pochodza ze wspolnego licznika kamery
+/// trackow NIE sa alokowane tutaj - pochodza ze wspolnego licznika kamery
 /// (`camera_counters`), by dwa etapy `detect` tej samej kamery nigdy nie
 /// wydaly tego samego track_id (downstream konsumuje (camera_id, track_id)).
 struct CameraTracker {
@@ -104,7 +104,7 @@ fn tracker_state() -> &'static Mutex<HashMap<String, CameraTracker>> {
 }
 
 /// Wspolny licznik track_id per KAMERA, dzielony przez wszystkie jej trackery
-/// etapow — gwarantuje unikalnosc id w obrebie kamery niezaleznie od liczby
+/// etapow - gwarantuje unikalnosc id w obrebie kamery niezaleznie od liczby
 /// etapow `detect`. Startuje od 1 (0 = "brak przypisania" w `Detection`) i
 /// rosnie monotonicznie przez cala sesje kamery (patrz komentarz w `update`).
 fn camera_counters() -> &'static Mutex<HashMap<String, u32>> {
@@ -130,7 +130,7 @@ fn center(bbox: &[f32; 4]) -> (f32, f32) {
 /// Przewiduje box tracku po czasie `dt` (s), przesuwajac srodek o `vx*dt, vy*dt`
 /// i zachowujac rozmiar. Srodek jest miekko przyciety do [0, 1], by ekstrapolacja
 /// obiektu wyjezdzajacego z kadru nie „uciekala" w nieskonczonosc. Przy `dt == 0`
-/// (brak bazy czasu) zwraca box bez zmian — asocjacja dziala wtedy jak zwykle IOU.
+/// (brak bazy czasu) zwraca box bez zmian - asocjacja dziala wtedy jak zwykle IOU.
 #[inline]
 fn predict_bbox(bbox: &[f32; 4], vx: f32, vy: f32, dt: f32) -> [f32; 4] {
     let (cx, cy) = center(bbox);
@@ -175,7 +175,7 @@ fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
 /// dopasowania dostaja nowy identyfikator; tracki bez dopasowania rosna licznik
 /// `misses` i sa usuwane po `MAX_MISSES`.
 pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
-    // Klucz moze byc zlozony (`key(camera, stage)`) — track_id alokujemy ze
+    // Klucz moze byc zlozony (`key(camera, stage)`) - track_id alokujemy ze
     // wspolnego licznika WLASCICIELA (kamery), nie per klucz etapu.
     let owner = camera_id.split(KEY_SEP).next().unwrap_or(camera_id);
     let mut state = tracker_state().lock().unwrap_or_else(|e| e.into_inner());
@@ -193,7 +193,7 @@ pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
     let mut det_to_trk: Vec<Option<usize>> = vec![None; n_det];
 
     // Przewidziany box kazdego tracku na biezaca klatke (predykcja po prędkości).
-    // Asocjacja liczona wzgledem TYCH boxow, nie ostatnich znanych — szybki obiekt,
+    // Asocjacja liczona wzgledem TYCH boxow, nie ostatnich znanych - szybki obiekt,
     // ktory „uciekl", nadal pokrywa sie ze swoja predykcja.
     let pred_boxes: Vec<[f32; 4]> = cam
         .tracks
@@ -209,10 +209,10 @@ pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
 
     // Zbuduj kandydatow (det, trk, score) i sortuj malejaco po score. Pomijamy pary
     // o roznej klasie (bramka klasy) oraz pary, w ktorych srodek detekcji lezy dalej
-    // niz `MAX_CENTER_JUMP` od srodka PRZEWIDZIANEGO boxa (bramka ruchu) — chroni
+    // niz `MAX_CENTER_JUMP` od srodka PRZEWIDZIANEGO boxa (bramka ruchu) - chroni
     // przed przeskokiem id. Silne dopasowanie (IOU >= prog) dostaje score = IOU;
     // slabe IOU, ale bliski srodek, dostaje score proporcjonalny do bliskosci,
-    // zawsze ponizej progu IOU — dzieki temu realne pokrycia maja pierwszenstwo,
+    // zawsze ponizej progu IOU - dzieki temu realne pokrycia maja pierwszenstwo,
     // a asocjacja po samej odleglosci sluzy jako uzupelnienie przy szybkim ruchu.
     let mut pairs: Vec<(usize, usize, f32)> = Vec::with_capacity(n_det.max(n_trk));
     for (di, det) in dets.iter().enumerate() {
@@ -255,7 +255,7 @@ pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
                 let trk = &mut cam.tracks[ti];
                 let (cx, cy) = center(&det.bbox);
                 // Prędkość liczona względem pozycji o OSTATNIM znanym PTS
-                // (`vel_ref_bbox`), spójnej z `last_pts_ns` — nie względem `bbox`,
+                // (`vel_ref_bbox`), spójnej z `last_pts_ns` - nie względem `bbox`,
                 // który mógł zostać nadpisany klatką bez PTS lub z nierosnącym PTS.
                 let (pcx, pcy) = center(&trk.vel_ref_bbox);
                 // dt z PTS (ns → s). Brak bazy czasu lub nierosnace PTS => pomijamy
@@ -271,7 +271,7 @@ pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
                                 trk.vx = VEL_EMA_WEIGHT * vx_new + (1.0 - VEL_EMA_WEIGHT) * trk.vx;
                                 trk.vy = VEL_EMA_WEIGHT * vy_new + (1.0 - VEL_EMA_WEIGHT) * trk.vy;
                             } else {
-                                // Pierwszy pomiar — ustawiamy wprost (brak historii).
+                                // Pierwszy pomiar - ustawiamy wprost (brak historii).
                                 trk.vx = vx_new;
                                 trk.vy = vy_new;
                                 trk.has_vel = true;
@@ -280,7 +280,7 @@ pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
                     }
                 }
                 trk.klasa = det.klasa.clone();
-                // `bbox` (nowa pozycja z detekcji) aktualizujemy zawsze — sluzy do
+                // `bbox` (nowa pozycja z detekcji) aktualizujemy zawsze - sluzy do
                 // predykcji asocjacji nastepnej klatki.
                 trk.bbox = det.bbox;
                 // `last_pts_ns` i sprzezony z nim `vel_ref_bbox` przesuwamy TYLKO gdy
@@ -344,13 +344,13 @@ pub fn update(camera_id: &str, dets: &mut [Detection], pts_ns: Option<u64>) {
 const KEY_SEP: char = '\u{1}';
 
 /// Klucz trackera dla pary (kamera, etap detekcji pipeline'u). Kazdy etap
-/// `detect` sledzi obiekty niezaleznie — identyfikatory track_id sa stabilne
+/// `detect` sledzi obiekty niezaleznie - identyfikatory track_id sa stabilne
 /// w obrebie (kamera, etap), nie miedzy etapami.
 pub fn key(camera_id: &str, stage_id: &str) -> String {
     format!("{camera_id}{KEY_SEP}{stage_id}")
 }
 
-/// Usuwa stan trackera pojedynczej kamery — wszystkie jej etapy (klucze
+/// Usuwa stan trackera pojedynczej kamery - wszystkie jej etapy (klucze
 /// zlozone `key(camera, stage)`). Wolane przy usuwaniu kamery, by nie
 /// zostawiac martwego stanu (tracki, licznik id) w procesowym rejestrze.
 pub fn remove(camera_id: &str) {
@@ -415,7 +415,7 @@ mod tests {
         let id1 = f1[0].track_id;
         assert!(id1 > 0);
 
-        // Nieznaczny ruch — nadal wysokie IOU, ten sam id.
+        // Nieznaczny ruch - nadal wysokie IOU, ten sam id.
         let mut f2 = vec![det([0.11, 0.10, 0.20, 0.20])];
         update(cam, &mut f2, Some(1_000_000_000));
         assert_eq!(f2[0].track_id, id1);
@@ -428,7 +428,7 @@ mod tests {
         update(cam, &mut f1, Some(0));
         let id1 = f1[0].track_id;
 
-        // Zupelnie inne polozenie — brak dopasowania, nowy id.
+        // Zupelnie inne polozenie - brak dopasowania, nowy id.
         let mut f2 = vec![det([0.70, 0.70, 0.10, 0.10])];
         update(cam, &mut f2, Some(1_000_000_000));
         assert_ne!(f2[0].track_id, id1);
@@ -486,7 +486,7 @@ mod tests {
         );
 
         // Klatka 3 (+0.1 s): kolejny skok o +0.30. Teraz predykcja przesuwa box
-        // tracku o vx*dt ≈ 0.30 — srodek przewidziany pokrywa sie z detekcja, wiec
+        // tracku o vx*dt ≈ 0.30 - srodek przewidziany pokrywa sie z detekcja, wiec
         // mimo skoku ~0.30/klatke id musi zostac zachowany.
         let mut f3 = vec![det([0.60, 0.40, 0.10, 0.10])];
         update(cam, &mut f3, Some(200_000_000));
@@ -531,7 +531,7 @@ mod tests {
     #[test]
     fn track_id_unikalny_miedzy_etapami_jednej_kamery() {
         // Dwa etapy `detect` tej samej kamery (osobne trackery per klucz) MUSZĄ
-        // wydawac rozne track_id — downstream konsumuje (camera_id, track_id).
+        // wydawac rozne track_id - downstream konsumuje (camera_id, track_id).
         let cam = "trk-test-stages";
         let mut a = vec![det([0.10, 0.10, 0.20, 0.20]), det([0.50, 0.50, 0.20, 0.20])];
         let mut b = vec![det([0.10, 0.10, 0.20, 0.20])];

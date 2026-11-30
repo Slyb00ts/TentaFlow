@@ -1,4 +1,4 @@
-// ============ File: process-wire.test.js — BPMN B1 typed CBOR and dynamic-key preservation ============
+// ============ File: process-wire.test.js - BPMN B1 typed CBOR and dynamic-key preservation ============
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

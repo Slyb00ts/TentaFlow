@@ -18,20 +18,20 @@ BLUE='\033[0;34m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-# Flagi GPU. Domyslnie WSZYSTKIE wlaczone — srodowisko deweloperskie buduje
+# Flagi GPU. Domyslnie WSZYSTKIE wlaczone - srodowisko deweloperskie buduje
 # wariant 'multi' llama.cpp, ktory linkuje CUDA + Vulkan naraz, wiec
 # runtime'y wszystkich trzech musza byc obecne, inaczej link binarki pada na
 # "unable to find library -lvulkan/...". Na maszynach bez danego GPU instalacja
-# jest nieszkodliwa. Karty AMD i Intel jada na Vulkanie — nie budujemy ROCm/HIP.
+# jest nieszkodliwa. Karty AMD i Intel jada na Vulkanie - nie budujemy ROCm/HIP.
 # Wylacz pojedynczo: --no-cuda/--no-vulkan,
 # albo wszystkie: --minimal (build CPU-only / per-backend variant).
 INSTALL_CUDA=true
 INSTALL_VULKAN=true
-# TensorRT — akceleracja inferencji vision (RF-DETR przez crate `ort`, TensorRT EP).
+# TensorRT - akceleracja inferencji vision (RF-DETR przez crate `ort`, TensorRT EP).
 # Domyslnie wlaczone na NVIDIA; pomijane bez GPU NVIDIA i na macOS (tam CoreML).
 INSTALL_TENSORRT=true
 
-# OCR — Tesseract + langpack polski (pol) dla czytnika tablic ADR (2-liniowa
+# OCR - Tesseract + langpack polski (pol) dla czytnika tablic ADR (2-liniowa
 # pomaranczowa plansza kemler/UN). To narzedzie CPU, wiec instalujemy je zawsze
 # (niezaleznie od GPU); wylaczenie przez --no-ocr.
 INSTALL_OCR=true
@@ -42,7 +42,7 @@ DISTRO=""
 # Lista zainstalowanych komponentow (do podsumowania)
 INSTALLED=()
 
-# Stan buildu zvec (feature 'vector' jest obowiazkowy) — twarda weryfikacja na koncu
+# Stan buildu zvec (feature 'vector' jest obowiazkowy) - twarda weryfikacja na koncu
 ZVEC_OK=true
 
 # --- Funkcje pomocnicze ---
@@ -59,7 +59,7 @@ ${BOLD}TentaFlow - instalator zaleznosci${NC}
 
 Uzycie: $0 [OPCJE]
 
-GPU backends sa DOMYSLNIE instalowane (CUDA + Vulkan) — srodowisko
+GPU backends sa DOMYSLNIE instalowane (CUDA + Vulkan) - srodowisko
 deweloperskie buduje wariant 'multi' llama.cpp, ktory linkuje wszystkie trzy.
 
 Opcje:
@@ -68,7 +68,7 @@ Opcje:
   --no-tensorrt Pomin NVIDIA TensorRT (akceleracja vision przez ort TensorRT EP)
   --no-ocr      Pomin Tesseract + langpack pol (OCR tablic ADR; narzedzie CPU)
   --minimal     Pomin WSZYSTKIE GPU backends (build CPU-only / per-backend variant)
-  --cuda/--vulkan/--all-gpu  (zachowane dla zgodnosci — wlaczaja dany backend)
+  --cuda/--vulkan/--all-gpu  (zachowane dla zgodnosci - wlaczaja dany backend)
   -h, --help    Pokaz te pomoc
 
 Przyklady:
@@ -262,7 +262,7 @@ configure_macos_gstreamer_pkg_config() {
 # --- Detekcja dystrybucji ---
 
 detect_distro() {
-    # macOS (Darwin) — uzywa Homebrew
+    # macOS (Darwin) - uzywa Homebrew
     if [[ "$(uname -s)" == "Darwin" ]]; then
         DISTRO="macos"
         local mac_version
@@ -324,7 +324,7 @@ install_base() {
                 glib2
                 gstreamer
                 gst-plugins-base-libs
-                # Runtime plugins for camera ingest — build only needs base-devel,
+                # Runtime plugins for camera ingest - build only needs base-devel,
                 # but the binary resolves elements at runtime: good (souphttpsrc,
                 # multipartdemux, jpegdec, mp4mux, rtspsrc, rtph264depay),
                 # bad (jpegparse, h264parse, h264timestamper, nvcodec),
@@ -342,7 +342,7 @@ install_base() {
                 sqlite
                 # .NET requires ICU for globalization on Linux.
                 icu
-                # ALSA — sherpa-rs linkuje -lasound (audio/portaudio).
+                # ALSA - sherpa-rs linkuje -lasound (audio/portaudio).
                 alsa-lib
                 # Profiling: perf zbiera CPU samples + PMU counters + uncore IMC.
                 # which jest potrzebne dla collectors/permissions auto-discovery.
@@ -385,7 +385,7 @@ install_base() {
                 libglib2.0-dev
                 libgstreamer1.0-dev
                 libgstreamer-plugins-base1.0-dev
-                # Runtime plugins for camera ingest — dev packages above only
+                # Runtime plugins for camera ingest - dev packages above only
                 # cover the build; the binary resolves elements at runtime:
                 # good (souphttpsrc, multipartdemux, jpegdec, mp4mux, rtspsrc,
                 # rtph264depay), bad (jpegparse, h264parse, h264timestamper,
@@ -403,7 +403,7 @@ install_base() {
                 libicu-dev
                 libvulkan1
                 libsqlite3-dev
-                # ALSA — sherpa-rs (audio/portaudio) linkuje -lasound; bez tego
+                # ALSA - sherpa-rs (audio/portaudio) linkuje -lasound; bez tego
                 # link sherpa-rs pada na "cannot find -lasound".
                 libasound2-dev
                 protobuf-compiler
@@ -437,7 +437,7 @@ install_base() {
                 # System JDK, only needed to build the Android APK (Gradle). The
                 # repo-local gradlew bootstrap downloads its own Temurin 17 when
                 # the system Java is too new, so the exact version here doesn't
-                # matter — `java-latest-openjdk-devel` always exists across Fedora
+                # matter - `java-latest-openjdk-devel` always exists across Fedora
                 # releases (F44 already dropped java-17/21), and --skip-unavailable
                 # below keeps setup resilient anyway.
                 java-latest-openjdk-devel
@@ -455,7 +455,7 @@ install_base() {
                 # Runtime plugins for camera ingest: good (souphttpsrc,
                 # multipartdemux, jpegdec, mp4mux, rtspsrc, rtph264depay),
                 # bad (jpegparse, h264parse, h264timestamper, nvcodec).
-                # x264enc (ugly) and avdec_h264 (libav) live in RPM Fusion —
+                # x264enc (ugly) and avdec_h264 (libav) live in RPM Fusion -
                 # listed here and picked up when the repo is enabled;
                 # --skip-unavailable keeps setup green without it, but the
                 # camera preview transcode (x264enc) and RTSP H.264 decode
@@ -473,7 +473,7 @@ install_base() {
                 libicu
                 vulkan-loader
                 sqlite-devel
-                # ALSA — sherpa-rs linkuje -lasound (audio/portaudio).
+                # ALSA - sherpa-rs linkuje -lasound (audio/portaudio).
                 alsa-lib-devel
                 protobuf-compiler
                 # Profiling: perf jest w pakiecie 'perf' na Fedora 38+.
@@ -488,7 +488,7 @@ install_base() {
             fi
             log_info "Instalacja: ${pkgs[*]}"
             # --skip-unavailable: nie przerywaj calej transakcji gdy jeden pakiet
-            # zniknal w danej wersji Fedory (np. java-17 na F44) — reszta wchodzi.
+            # zniknal w danej wersji Fedory (np. java-17 na F44) - reszta wchodzi.
             run_privileged dnf install -y --skip-unavailable "${pkgs[@]}"
             INSTALLED+=("gcc/g++" "libstdc++-static" "glibc-static" "cmake" "clang" "lld" "git" "java-latest-openjdk-devel" "unzip" "glib2-devel" "gstreamer1-devel" "gstreamer1-plugins-base-devel" "gstreamer1-plugins-good" "gstreamer1-plugins-bad-free" "gstreamer1-plugins-ugly (RPM Fusion)" "gstreamer1-libav (RPM Fusion)" "ffmpeg (RPM Fusion)" "vulkan-loader" "sqlite-devel" "perf" "sysstat")
             ;;
@@ -514,7 +514,7 @@ install_base() {
                 # Homebrew's gstreamer formula is monolithic (since 2023 it
                 # bundles base/good/bad/ugly/libav in one keg), so all camera
                 # runtime elements (souphttpsrc, x264enc, avdec_h264, ...) come
-                # with it — no separate plugin formulas needed.
+                # with it - no separate plugin formulas needed.
                 gstreamer
                 gst-plugins-base
                 # ML Studio frame extraction shells out to ffmpeg to decode
@@ -538,7 +538,7 @@ install_base() {
 #
 # TentaFlow w runtime uruchamia kontenery z silnikami AI przez bollard
 # (services/deploy/docker.rs), wiec biezacy user MUSI miec dostep do socketu
-# dockera bez sudo — inaczej deploy silnikow pada na "permission denied
+# dockera bez sudo - inaczej deploy silnikow pada na "permission denied
 # /var/run/docker.sock". Build zvec (kontener gcc-11) tez tego potrzebuje.
 # Dlatego instalujemy Docker, startujemy daemon i dodajemy usera do grupy
 # 'docker' ZAWSZE (nie tylko gdy zvec idzie przez kontener).
@@ -549,7 +549,7 @@ ensure_docker() {
         if command -v docker &>/dev/null; then
             log_ok "Docker: $(docker --version 2>/dev/null)"
         else
-            log_warn "Docker nie znaleziony — zainstaluj Docker Desktop recznie: https://www.docker.com/products/docker-desktop"
+            log_warn "Docker nie znaleziony - zainstaluj Docker Desktop recznie: https://www.docker.com/products/docker-desktop"
         fi
         return
     fi
@@ -563,7 +563,7 @@ ensure_docker() {
         esac
     fi
     if ! command -v docker &>/dev/null; then
-        log_error "Nie udalo sie zainstalowac Dockera — zainstaluj recznie i uruchom setup ponownie."
+        log_error "Nie udalo sie zainstalowac Dockera - zainstaluj recznie i uruchom setup ponownie."
         return
     fi
     log_ok "Docker: $(docker --version 2>/dev/null)"
@@ -573,7 +573,7 @@ ensure_docker() {
         run_privileged systemctl enable --now docker 2>/dev/null || true
     fi
 
-    # Grupa 'docker' dla usera — bez tego ani build, ani TentaFlow w runtime nie
+    # Grupa 'docker' dla usera - bez tego ani build, ani TentaFlow w runtime nie
     # siegna socketu bez sudo. Przy `sudo ./setup.sh` realnym userem jest
     # $SUDO_USER, nie root.
     local docker_user="${SUDO_USER:-$(id -un)}"
@@ -584,7 +584,7 @@ ensure_docker() {
             run_privileged groupadd -f docker 2>/dev/null || true
             if run_privileged usermod -aG docker "$docker_user" 2>/dev/null; then
                 log_warn "Dodano '$docker_user' do grupy 'docker'."
-                log_warn "  WAZNE: wyloguj sie i zaloguj ponownie (lub 'newgrp docker') — inaczej ani"
+                log_warn "  WAZNE: wyloguj sie i zaloguj ponownie (lub 'newgrp docker') - inaczej ani"
                 log_warn "  build, ani TentaFlow runtime nie siegna socketu dockera bez sudo."
                 NEED_DOCKER_RELOGIN=true
                 INSTALLED+=("usermod -aG docker $docker_user")
@@ -596,13 +596,13 @@ ensure_docker() {
     if docker info &>/dev/null; then
         log_ok "Docker dostepny dla biezacej sesji (bez sudo)."
     elif run_privileged docker info &>/dev/null; then
-        log_warn "Docker dziala, ale ta sesja nie ma jeszcze dostepu — wymagany re-login/'newgrp docker'."
+        log_warn "Docker dziala, ale ta sesja nie ma jeszcze dostepu - wymagany re-login/'newgrp docker'."
     else
-        log_warn "Docker zainstalowany, ale daemon nie odpowiada — sprawdz: sudo systemctl status docker"
+        log_warn "Docker zainstalowany, ale daemon nie odpowiada - sprawdz: sudo systemctl status docker"
     fi
 }
 
-# --- zvec (wbudowana baza wektorowa — statyczny artefakt per platforma) ---
+# --- zvec (wbudowana baza wektorowa - statyczny artefakt per platforma) ---
 
 install_zvec() {
     log_section "zvec (wbudowana baza wektorowa)"
@@ -622,17 +622,17 @@ install_zvec() {
     [[ "$DISTRO" == "macos" ]] && artifact="libzvec_c_api.dylib"
     local lib="$(dirname "$0")/../tentaflow-zvec-sys/vendor/lib/$plat/$artifact"
     if [[ -f "$lib" ]]; then
-        log_ok "zvec juz zbudowany ($plat) — pomijam"
+        log_ok "zvec juz zbudowany ($plat) - pomijam"
         return
     fi
 
     # Linux: RocksDB 8.1 (zaleznosc zvec) nie kompiluje sie pod gcc>=13, wiec build
-    # leci w kontenerze Ubuntu 22.04/gcc-11 — wymaga Dockera. Docker musi byc
+    # leci w kontenerze Ubuntu 22.04/gcc-11 - wymaga Dockera. Docker musi byc
     # zainstalowany ORAZ dostepny dla biezacego usera (socket). Wczesniej setup
-    # sprawdzal tylko "czy docker jest w PATH" — gdy byl zainstalowany, ale user
+    # sprawdzal tylko "czy docker jest w PATH" - gdy byl zainstalowany, ale user
     # nie nalezal do grupy docker, leciał build bez sudo i po cichu padał.
     #
-    # Preferujemy NATYWNY build (gcc-11 + ninja + cmake<4) — bez Dockera, bez
+    # Preferujemy NATYWNY build (gcc-11 + ninja + cmake<4) - bez Dockera, bez
     # root-owned artefaktow. RocksDB 8.1 nie kompiluje sie pod gcc>=13, a host
     # ma zwykle nowszy gcc, wiec doinstalowujemy gcc-11 obok (apt: Debian/Ubuntu).
     # Docker zostaje fallbackiem gdy natywny toolchain nie wchodzi (Arch/Fedora,
@@ -650,9 +650,9 @@ install_zvec() {
         if command -v gcc-11 &>/dev/null && command -v g++-11 &>/dev/null \
            && command -v ninja &>/dev/null \
            && [[ -n "$cmake_major" && "$cmake_major" -lt 4 ]]; then
-            log_ok "Natywny gcc-11 gotowy — zvec zbuduje sie bez Dockera."
+            log_ok "Natywny gcc-11 gotowy - zvec zbuduje sie bez Dockera."
         else
-            log_info "Natywny gcc-11<13/ninja/cmake<4 niedostepny — uzyje Dockera (Ubuntu 22.04/gcc-11)."
+            log_info "Natywny gcc-11<13/ninja/cmake<4 niedostepny - uzyje Dockera (Ubuntu 22.04/gcc-11)."
             if ! command -v docker &>/dev/null; then
                 log_info "Instaluje Docker..."
                 case "$DISTRO" in
@@ -666,7 +666,7 @@ install_zvec() {
                 : # biezacy user ma dostep do socketu
             elif run_privileged docker info &>/dev/null; then
                 # Daemon dziala, ale biezacy user nie ma dostepu do socketu
-                # (nie nalezy do grupy 'docker') — stad "permission denied ...
+                # (nie nalezy do grupy 'docker') - stad "permission denied ...
                 # /var/run/docker.sock". Dodajemy go do grupy, zeby docker
                 # dzialal BEZ sudo przy kolejnych uruchomieniach (np. bezposrednie
                 # ./scripts/native-libs/build-all.sh). Czlonkostwo grupy wchodzi
@@ -677,7 +677,7 @@ install_zvec() {
                 if [[ -n "$docker_user" && "$docker_user" != "root" ]]; then
                     run_privileged groupadd -f docker 2>/dev/null || true
                     if run_privileged usermod -aG docker "$docker_user" 2>/dev/null; then
-                        log_warn "Dodano '$docker_user' do grupy 'docker' — zadziala po WYLOGOWANIU i ponownym zalogowaniu (albo od razu w tej sesji: 'newgrp docker')."
+                        log_warn "Dodano '$docker_user' do grupy 'docker' - zadziala po WYLOGOWANIU i ponownym zalogowaniu (albo od razu w tej sesji: 'newgrp docker')."
                         INSTALLED+=("usermod -aG docker $docker_user")
                     fi
                 fi
@@ -691,20 +691,20 @@ install_zvec() {
         fi
     fi
 
-    log_info "Buduje zvec ($plat) — dlugi build (RocksDB+Arrow), jednorazowo na maszyne..."
+    log_info "Buduje zvec ($plat) - dlugi build (RocksDB+Arrow), jednorazowo na maszyne..."
     local build_sh="$(dirname "$0")/build-zvec.sh"
     local built=false
-    # ZAWSZE jako biezacy user — NIE przez sudo na cały skrypt. Inaczej
+    # ZAWSZE jako biezacy user - NIE przez sudo na cały skrypt. Inaczej
     # mkdir/cp do tentaflow-zvec-sys/vendor/lib/ tworzylo pliki root-owned i
     # pozniejszy user-owy build (np. ./scripts/native-libs/build-all.sh) padal na
     # "cp: Permission denied". build-zvec.sh sam siega po 'sudo docker' tylko dla
-    # kontenera i chown-uje jego output — reszta (mkdir/cp/git) leci jako user.
+    # kontenera i chown-uje jego output - reszta (mkdir/cp/git) leci jako user.
     # (need_sudo zostaje wyliczone wyzej tylko do diagnostyki/komunikatu.)
     bash "$build_sh" "$plat" && built=true
     if [[ "$built" == true ]]; then
         INSTALLED+=("zvec ($plat)")
     else
-        log_error "Build zvec nieudany — sprobuj recznie: ./scripts/build-zvec.sh $plat"
+        log_error "Build zvec nieudany - sprobuj recznie: ./scripts/build-zvec.sh $plat"
         ZVEC_OK=false
     fi
 }
@@ -714,9 +714,9 @@ install_zvec() {
 # Binarka tentaflow-mobile linkuje dwa statyczne archiwa zvec (libzvec_c_api.a +
 # libzvec_deps.a), bo appka iOS nie moze wozic luznego .dylib. Vector jest
 # OBOWIAZKOWY (nie feature), wiec build.rs wymaga archiwum dla KAZDEGO targetu iOS,
-# ktory budujemy: device (ios-arm64) ORAZ symulator (ios-sim-arm64) — bez sim build
+# ktory budujemy: device (ios-arm64) ORAZ symulator (ios-sim-arm64) - bez sim build
 # tentaflow-mobile na symulator panikuje w build.rs. Cross-build leci na hoscie
-# macOS przez odpowiednie SDK (iphoneos / iphonesimulator) — patrz build-zvec.sh.
+# macOS przez odpowiednie SDK (iphoneos / iphonesimulator) - patrz build-zvec.sh.
 install_zvec_ios() {
     if [[ "$DISTRO" != "macos" ]]; then
         return
@@ -728,14 +728,14 @@ install_zvec_ios() {
     for plat in ios-arm64 ios-sim-arm64; do
         local lib_dir="$(dirname "$0")/../tentaflow-zvec-sys/vendor/lib/$plat"
         if [[ -f "$lib_dir/libzvec_c_api.a" && -f "$lib_dir/libzvec_deps.a" ]]; then
-            log_ok "zvec juz zbudowany ($plat) — pomijam"
+            log_ok "zvec juz zbudowany ($plat) - pomijam"
             continue
         fi
-        log_info "Buduje zvec ($plat) — cross-build na iOS SDK (RocksDB+Arrow+protoc), jednorazowo..."
+        log_info "Buduje zvec ($plat) - cross-build na iOS SDK (RocksDB+Arrow+protoc), jednorazowo..."
         if bash "$build_sh" "$plat"; then
             INSTALLED+=("zvec ($plat)")
         else
-            log_error "Build zvec ($plat) nieudany — sprobuj recznie: ./scripts/build-zvec.sh $plat"
+            log_error "Build zvec ($plat) nieudany - sprobuj recznie: ./scripts/build-zvec.sh $plat"
             ZVEC_OK=false
         fi
     done
@@ -763,7 +763,7 @@ install_rust() {
     rustup default stable
 
     # rustup shim MUSI byc na PATH przed ewentualnym systemowym cargo (apt/distro
-    # potrafi miec stare 1.75) — inaczej build uzyje starego cargo mimo rustupa.
+    # potrafi miec stare 1.75) - inaczej build uzyje starego cargo mimo rustupa.
     export PATH="$HOME/.cargo/bin:$PATH"
 
     # Wymus minimalna wersje: zaleznosci wymagaja feature `edition2024`, ktora
@@ -940,7 +940,7 @@ install_wasi_sdk() {
 install_wasm_target() {
     log_section "WASM targets (wasm32-wasip1 + wasm32-unknown-unknown)"
 
-    # wasm32-wasip1 — dla addonow (Wasmtime/wasmi sandbox)
+    # wasm32-wasip1 - dla addonow (Wasmtime/wasmi sandbox)
     if rustup target list --installed | grep -q "wasm32-wasip1"; then
         log_ok "wasm32-wasip1 juz zainstalowany"
     else
@@ -949,7 +949,7 @@ install_wasm_target() {
         INSTALLED+=("wasm32-wasip1")
     fi
 
-    # wasm32-unknown-unknown — dla tentaflow-protocol-wasm (browser glue)
+    # wasm32-unknown-unknown - dla tentaflow-protocol-wasm (browser glue)
     if rustup target list --installed | grep -q "wasm32-unknown-unknown"; then
         log_ok "wasm32-unknown-unknown juz zainstalowany"
     else
@@ -977,7 +977,7 @@ install_wasm_bindgen_cli() {
             log_ok "wasm-bindgen $current juz zainstalowany"
             return
         else
-            log_warn "wasm-bindgen $current != wymagana $WASM_BINDGEN_VERSION — reinstaluje"
+            log_warn "wasm-bindgen $current != wymagana $WASM_BINDGEN_VERSION - reinstaluje"
         fi
     fi
 
@@ -1012,7 +1012,7 @@ install_binaryen() {
         INSTALLED+=("binaryen")
         log_ok "wasm2js gotowy"
     else
-        log_warn "wasm2js niedostepny — dashboard nie dostanie wersji JS na urzadzenia bez WebAssembly (Lockdown Mode)"
+        log_warn "wasm2js niedostepny - dashboard nie dostanie wersji JS na urzadzenia bez WebAssembly (Lockdown Mode)"
     fi
 }
 
@@ -1249,7 +1249,7 @@ install_ios_targets() {
     log_section "iOS targety (aarch64-apple-ios + aarch64-apple-ios-sim)"
 
     if ! xcode-select -p &>/dev/null; then
-        log_warn "Xcode Command Line Tools niezainstalowane — pomijam iOS targety."
+        log_warn "Xcode Command Line Tools niezainstalowane - pomijam iOS targety."
         log_warn "Zainstaluj recznie: xcode-select --install"
         return
     fi
@@ -1283,7 +1283,7 @@ require_full_xcode() {
     log_section "Pelne Xcode (wymagane do budowy libMLXBridge.dylib)"
 
     if ! command -v xcodebuild &>/dev/null; then
-        log_warn "Brak xcodebuild — masz tylko Command Line Tools."
+        log_warn "Brak xcodebuild - masz tylko Command Line Tools."
         log_warn "Pobierz Xcode z App Store (free): https://apps.apple.com/pl/app/xcode/id497799835"
         log_warn "Po instalacji przelacz toolchain:"
         log_warn "  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
@@ -1300,7 +1300,7 @@ require_full_xcode() {
         return
     fi
 
-    # `|| true` chroni przed pipefail — gdy xcodebuild -version padnie
+    # `|| true` chroni przed pipefail - gdy xcodebuild -version padnie
     # (np. nieakceptowana licencja albo brak iOS SDK), `set -e` cicho wybijal
     # caly setup.sh w tym miejscu bez zadnego komunikatu dla uzytkownika.
     local xcv
@@ -1327,7 +1327,7 @@ install_metal_toolchain() {
     log_section "Xcode Metal Toolchain"
 
     if ! xcode-select -p &>/dev/null; then
-        log_warn "Xcode Command Line Tools niezainstalowane — pomijam Metal Toolchain."
+        log_warn "Xcode Command Line Tools niezainstalowane - pomijam Metal Toolchain."
         log_warn "Zainstaluj recznie: xcode-select --install  (lub Xcode z App Store)"
         return
     fi
@@ -1352,7 +1352,7 @@ install_metal_toolchain() {
         app_dev="$app_dev/Contents/Developer"
         log_info "Przelaczam Developer Dir na $app_dev"
         if ! sudo xcode-select -s "$app_dev"; then
-            log_warn "Nie udalo sie przelaczyc Developer Dir — uruchom: sudo xcode-select -s $app_dev"
+            log_warn "Nie udalo sie przelaczyc Developer Dir - uruchom: sudo xcode-select -s $app_dev"
             return
         fi
     fi
@@ -1386,7 +1386,7 @@ install_ios_platform() {
     log_section "Xcode iOS Platform (libclang_rt.ios.a + SDK)"
 
     if ! xcode-select -p &>/dev/null; then
-        log_warn "Xcode Command Line Tools niezainstalowane — pomijam iOS platform."
+        log_warn "Xcode Command Line Tools niezainstalowane - pomijam iOS platform."
         return
     fi
 
@@ -1401,7 +1401,7 @@ install_ios_platform() {
     fi
 
     # Sprawdzamy faktyczna obecnosc iOS runtime w aktywnym toolchain.
-    # libclang_rt.ios.a siedzi pod ../usr/lib/clang/<ver>/lib/darwin/ —
+    # libclang_rt.ios.a siedzi pod ../usr/lib/clang/<ver>/lib/darwin/ -
     # numer wersji clang sie zmienia, wiec find/glob.
     local rt_lib
     rt_lib=$(find "$xcode_dev/Toolchains/XcodeDefault.xctoolchain/usr/lib/clang" \
@@ -1432,7 +1432,7 @@ install_ios_platform() {
 # --- GStreamer iOS xcframework (macOS only) ---
 
 # Apka iOS linkuje sie z combined libGStreamer.a (camera feature w
-# tentaflow-core). Upstream dystrybuuje gotowy xcframework jako tar.xz —
+# tentaflow-core). Upstream dystrybuuje gotowy xcframework jako tar.xz -
 # pobieramy do repo-local Frameworks/ (gitignored) i generujemy syntetyczny
 # pkg-config zeby gstreamer-rs/cargo dla aarch64-apple-ios mogl linkowac.
 install_ios_gstreamer_xcframework() {
@@ -1472,7 +1472,7 @@ install_ios_gstreamer_xcframework() {
         fi
         rm -f "$tmp_archive"
         if [[ ! -f "$marker" ]]; then
-            log_error "Po wypakowaniu brakuje $marker — sprawdz strukture archiwum"
+            log_error "Po wypakowaniu brakuje $marker - sprawdz strukture archiwum"
             return 1
         fi
         log_ok "GStreamer iOS xcframework zainstalowany"
@@ -1480,7 +1480,7 @@ install_ios_gstreamer_xcframework() {
     fi
 
     # Syntetyczne pkg-config wskazujace na repo-local xcframework. Wszystkie
-    # moduly glib/gstreamer maja ten sam combined .a — kazdy .pc rozni sie
+    # moduly glib/gstreamer maja ten sam combined .a - kazdy .pc rozni sie
     # tylko nazwa i wersja. gstreamer-rs build script wola pkg-config dla
     # konkretnych modulow podczas linkowania aarch64-apple-ios.
     mkdir -p "$pkgconfig_dir"
@@ -1565,10 +1565,10 @@ install_android_gstreamer_sdk() {
 
     mkdir -p "$download_dir" "$target_dir"
     # Small checksum first; use it to decide whether the (possibly partial)
-    # archive is already complete and valid — skip the 939 MB download if so.
+    # archive is already complete and valid - skip the 939 MB download if so.
     curl -fL -o "$sha_path" "$sha_url"
     if [[ -f "$archive_path" ]] && ( cd "$download_dir" && sha256sum -c "$(basename "$sha_path")" >/dev/null 2>&1 ); then
-        log_ok "Archiwum GStreamer Android ${gst_version} juz pobrane (checksum OK) — pomijam download."
+        log_ok "Archiwum GStreamer Android ${gst_version} juz pobrane (checksum OK) - pomijam download."
     else
         log_info "Pobieranie GStreamer Android SDK ${gst_version} (~939 MB, wznawialne)..."
         # -C - wznawia przerwane pobieranie zamiast startowac od zera.
@@ -1597,7 +1597,7 @@ install_android_gradle_runner() {
     local repo_root
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null || true)
     if [[ -z "$repo_root" ]]; then
-        log_warn "Nie znaleziono repo git — pomijam bootstrap Gradle."
+        log_warn "Nie znaleziono repo git - pomijam bootstrap Gradle."
         return
     fi
 
@@ -1650,10 +1650,10 @@ install_cuda() {
     log_section "NVIDIA CUDA toolkit"
 
     # CUDA instalujemy DOMYSLNIE (INSTALL_CUDA=true) na wszystkich maszynach z
-    # GPU NVIDIA — tak, by wszedzie byc CUDA wspierajaca Blackwell (B300 sm_103,
+    # GPU NVIDIA - tak, by wszedzie byc CUDA wspierajaca Blackwell (B300 sm_103,
     # DGX Spark/GB10, B200 sm_100) bez recznych krokow. Na maszynie bez GPU
     # NVIDIA pomijamy, by nie ciagnac ~3 GB toolkitu bez powodu (wykrycie przez
-    # lspci/nvidia-smi; gdy nie da sie sprawdzic — kontynuujemy).
+    # lspci/nvidia-smi; gdy nie da sie sprawdzic - kontynuujemy).
     local has_nv_gpu=""
     if command -v lspci &>/dev/null && lspci 2>/dev/null | grep -qiE 'nvidia'; then
         has_nv_gpu=1
@@ -1662,7 +1662,7 @@ install_cuda() {
         has_nv_gpu=1
     fi
     if [[ -z "$has_nv_gpu" ]] && command -v lspci &>/dev/null; then
-        log_info "Nie wykryto GPU NVIDIA — pomijam instalacje CUDA."
+        log_info "Nie wykryto GPU NVIDIA - pomijam instalacje CUDA."
         return
     fi
 
@@ -1676,7 +1676,7 @@ install_cuda() {
     fi
 
     if local mm; mm=$(detect_nvcc_version); then
-        log_warn "Wykryto za stary CUDA toolkit (${mm// /.}) — nie zna sm_103 (B300). Aktualizuje do ${CUDA_TARGET_PKG}."
+        log_warn "Wykryto za stary CUDA toolkit (${mm// /.}) - nie zna sm_103 (B300). Aktualizuje do ${CUDA_TARGET_PKG}."
     fi
 
     case "$DISTRO" in
@@ -1687,7 +1687,7 @@ install_cuda() {
             INSTALLED+=("cuda")
             ;;
         debian)
-            # Dystrybucyjny nvidia-cuda-toolkit jest za stary na Blackwell —
+            # Dystrybucyjny nvidia-cuda-toolkit jest za stary na Blackwell -
             # bierzemy toolkit z repo NVIDIA (network repo) w wersji 13.x.
             if dpkg -l nvidia-cuda-toolkit 2>/dev/null | grep -q '^ii'; then
                 log_warn "Usuwam dystrybucyjny nvidia-cuda-toolkit (za stary, przyslania nowy nvcc w /usr/bin)"
@@ -1702,7 +1702,7 @@ install_cuda() {
             esac
             local repo_base="https://developer.download.nvidia.com/compute/cuda/repos/ubuntu${ubuntu_ver}/${cuda_arch}"
             local keyring="/tmp/cuda-keyring_1.1-1_all.deb"
-            # curl jest potrzebny do pobrania keyringa — na czystej maszynie moze go brakowac.
+            # curl jest potrzebny do pobrania keyringa - na czystej maszynie moze go brakowac.
             if ! command -v curl &>/dev/null; then
                 run_privileged apt-get install -y curl ca-certificates
             fi
@@ -1710,7 +1710,7 @@ install_cuda() {
             if curl -fsSL "${repo_base}/cuda-keyring_1.1-1_all.deb" -o "$keyring"; then
                 run_privileged dpkg -i "$keyring"
                 run_privileged apt-get update
-                # Najpierw celowana wersja z versions.env; jak brak dla tej wersji Ubuntu — najnowszy meta-pakiet.
+                # Najpierw celowana wersja z versions.env; jak brak dla tej wersji Ubuntu - najnowszy meta-pakiet.
                 if run_privileged apt-get install -y "${CUDA_TARGET_PKG}"; then
                     INSTALLED+=("${CUDA_TARGET_PKG}")
                 elif run_privileged apt-get install -y cuda-toolkit; then
@@ -1719,7 +1719,7 @@ install_cuda() {
                     log_warn "Nie udalo sie zainstalowac CUDA z repo NVIDIA. Zainstaluj recznie: https://developer.nvidia.com/cuda-downloads"
                 fi
                 export PATH="/usr/local/cuda/bin:$PATH"
-                # Trwały PATH dla przyszłych powłok — inaczej build nie znajdzie nvcc
+                # Trwały PATH dla przyszłych powłok - inaczej build nie znajdzie nvcc
                 # po usunięciu starego /usr/bin/nvcc (build-all.sh w nowej powłoce).
                 if [[ -x /usr/local/cuda/bin/nvcc ]]; then
                     echo 'export PATH=/usr/local/cuda/bin:$PATH' | run_privileged tee /etc/profile.d/zz-cuda.sh >/dev/null
@@ -1747,18 +1747,18 @@ install_cuda() {
 # Detektor RF-DETR (crate `ort`, load-dynamic) rejestruje TensorRT EP jako
 # najwyzszy priorytet, z graceful fallbackiem na CUDA gdy TRT niedostepny. Runtime
 # ONNX z providerem TensorRT pobiera build-all.sh do native-libs/ (paczka GPU), ale
-# sam provider potrzebuje BIBLIOTEK TensorRT (libnvinfer*) w systemie — instalujemy
+# sam provider potrzebuje BIBLIOTEK TensorRT (libnvinfer*) w systemie - instalujemy
 # je tutaj. Tylko NVIDIA (nie-macOS); brak pakietu nie przerywa setupu (fallback na
 # CUDA i tak zadziala).
 install_tensorrt() {
-    log_section "NVIDIA TensorRT (vision inference — ort TensorRT EP)"
+    log_section "NVIDIA TensorRT (vision inference - ort TensorRT EP)"
 
     if [[ "$DISTRO" == "macos" ]]; then
-        log_info "macOS — TensorRT nie dotyczy (vision idzie przez CoreML EP). Pomijam."
+        log_info "macOS - TensorRT nie dotyczy (vision idzie przez CoreML EP). Pomijam."
         return
     fi
 
-    # Detekcja GPU NVIDIA (jak w install_cuda) — bez NVIDIA nie ma sensu ciagnac TRT.
+    # Detekcja GPU NVIDIA (jak w install_cuda) - bez NVIDIA nie ma sensu ciagnac TRT.
     local has_nv_gpu=""
     if command -v lspci &>/dev/null && lspci 2>/dev/null | grep -qiE 'nvidia'; then
         has_nv_gpu=1
@@ -1767,7 +1767,7 @@ install_tensorrt() {
         has_nv_gpu=1
     fi
     if [[ -z "$has_nv_gpu" ]] && command -v lspci &>/dev/null; then
-        log_info "Nie wykryto GPU NVIDIA — pomijam instalacje TensorRT."
+        log_info "Nie wykryto GPU NVIDIA - pomijam instalacje TensorRT."
         return
     fi
 
@@ -1784,10 +1784,10 @@ install_tensorrt() {
             fi
             ;;
         debian)
-            # TensorRT z repo NVIDIA CUDA (to samo network-repo co install_cuda —
+            # TensorRT z repo NVIDIA CUDA (to samo network-repo co install_cuda -
             # cuda-keyring dodaje je raz). Meta-pakiet `tensorrt` ciagnie libnvinfer*
             # + cuDNN. Gdy repo nie dodano (np. --no-cuda), instalacja sie nie powiedzie
-            # — ostrzegamy zamiast failowac.
+            # - ostrzegamy zamiast failowac.
             if ! command -v curl &>/dev/null; then
                 run_privileged apt-get install -y curl ca-certificates || true
             fi
@@ -1807,7 +1807,7 @@ install_tensorrt() {
             ;;
         fedora)
             # Fedora/RHEL: TensorRT z repo NVIDIA CUDA (cuda-<ver>.repo). Bez recznie
-            # dodanego repo pakiet nie bedzie widoczny — probujemy i ostrzegamy.
+            # dodanego repo pakiet nie bedzie widoczny - probujemy i ostrzegamy.
             log_info "Probuje zainstalowac libnvinfer (TensorRT) z dnf..."
             if run_privileged dnf install -y libnvinfer libnvinfer-plugin 2>/dev/null; then
                 INSTALLED+=("libnvinfer")
@@ -1872,7 +1872,7 @@ install_vulkan() {
                 exit 1
             fi
             # Validation layers are debug-only and the package name churns across
-            # Ubuntu releases — 24.04 dropped `vulkan-validationlayers-dev` in
+            # Ubuntu releases - 24.04 dropped `vulkan-validationlayers-dev` in
             # favour of `vulkan-validationlayers` + `vulkan-utility-libraries-dev`.
             # apt has no --skip-unavailable, so install each best-effort (a missing
             # debug layer must never abort setup).
@@ -1921,7 +1921,7 @@ download_meeting_bot_assets() {
                 log_ok "Silero VAD pobrany ($(du -h "$model_file" | cut -f1))"
                 INSTALLED+=("silero_vad.onnx (teams-bot)")
             else
-                log_warn "Nie udalo sie pobrac Silero VAD — bot uzyje fallback RMS (gorsza jakosc VAD)"
+                log_warn "Nie udalo sie pobrac Silero VAD - bot uzyje fallback RMS (gorsza jakosc VAD)"
                 rm -f "$model_file"
             fi
         elif command -v wget &>/dev/null; then
@@ -1929,11 +1929,11 @@ download_meeting_bot_assets() {
                 log_ok "Silero VAD pobrany ($(du -h "$model_file" | cut -f1))"
                 INSTALLED+=("silero_vad.onnx (teams-bot)")
             else
-                log_warn "Nie udalo sie pobrac Silero VAD — bot uzyje fallback RMS"
+                log_warn "Nie udalo sie pobrac Silero VAD - bot uzyje fallback RMS"
                 rm -f "$model_file"
             fi
         else
-            log_warn "Brak curl ani wget — pomijam pobieranie Silero VAD"
+            log_warn "Brak curl ani wget - pomijam pobieranie Silero VAD"
         fi
     fi
 }
@@ -2028,7 +2028,7 @@ verify_installation() {
             fi
         done
 
-        # xcodebuild — wymagany przez tentaflow/build.rs do zbudowania
+        # xcodebuild - wymagany przez tentaflow/build.rs do zbudowania
         # libMLXBridge.dylib (Swift bridge mlx-swift). Bez tego MLX modele
         # uruchomione w runtime zwracaja "Failed to load default metallib".
         if command -v xcodebuild &>/dev/null; then
@@ -2042,11 +2042,11 @@ verify_installation() {
                 log_warn "  Przelacz: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
             fi
         else
-            log_warn "xcodebuild: BRAK (wymagany do mlx-swift bridge — Bielik / Qwen / inne MLX)"
+            log_warn "xcodebuild: BRAK (wymagany do mlx-swift bridge - Bielik / Qwen / inne MLX)"
             log_warn "  Pobierz Xcode z App Store"
         fi
 
-        # Metal Toolchain — wymagany przez xcodebuild do kompilacji shaderow
+        # Metal Toolchain - wymagany przez xcodebuild do kompilacji shaderow
         # mlx-swift przy budowie libMLXBridge.dylib.
         if xcrun metal --version &>/dev/null; then
             log_ok "Metal Toolchain: dostepny"
@@ -2055,7 +2055,7 @@ verify_installation() {
             log_warn "  Pobierz: xcodebuild -downloadComponent MetalToolchain"
         fi
 
-        # iOS Platform — wymagana do buildu tentaflow-mobile/ios.
+        # iOS Platform - wymagana do buildu tentaflow-mobile/ios.
         local xcode_dev
         xcode_dev=$(xcode-select -p 2>/dev/null || true)
         if [[ -n "$xcode_dev" ]] && \
@@ -2116,7 +2116,7 @@ verify_installation() {
         ok=false
     fi
 
-    # Chrome / Chromium — opcjonalne, wymagane tylko jesli user wdrozy
+    # Chrome / Chromium - opcjonalne, wymagane tylko jesli user wdrozy
     # teams-bota w trybie native (deploy.native). Docker tryb ma chromium
     # wbudowany w obraz. Brak nie blokuje setup, tylko warning.
     local found_browser=""
@@ -2142,7 +2142,7 @@ verify_installation() {
     if [[ -n "$found_browser" ]]; then
         log_ok "Chrome/Chromium: $found_browser (wymagane dla teams-bot native)"
     else
-        log_warn "Chrome/Chromium: BRAK — teams-bot w trybie native nie zadziala"
+        log_warn "Chrome/Chromium: BRAK - teams-bot w trybie native nie zadziala"
         log_warn "  Docker tryb dziala bez tego (chromium w obrazie)"
     fi
 
@@ -2164,7 +2164,7 @@ verify_installation() {
         fi
     fi
 
-    # zvec — feature 'vector' jest OBOWIAZKOWY dla binarki tentaflow, wiec
+    # zvec - feature 'vector' jest OBOWIAZKOWY dla binarki tentaflow, wiec
     # natywna biblioteka musi byc obecna w vendorze, inaczej projekt sie nie zbuduje.
     local zvec_plat
     if [[ "$DISTRO" == "macos" ]]; then
@@ -2180,12 +2180,12 @@ verify_installation() {
     if [[ -f "$zvec_lib" ]]; then
         log_ok "zvec: $zvec_lib"
     else
-        log_error "zvec: BRAK natywnej biblioteki — feature 'vector' jest obowiazkowy, projekt sie nie zbuduje"
+        log_error "zvec: BRAK natywnej biblioteki - feature 'vector' jest obowiazkowy, projekt sie nie zbuduje"
         log_error "  Zbuduj: ./scripts/build-zvec.sh $zvec_plat"
-        [[ "$DISTRO" != "macos" ]] && log_error "  (na Linux wymagany dzialajacy Docker — RocksDB buduje sie w kontenerze gcc-11)"
+        [[ "$DISTRO" != "macos" ]] && log_error "  (na Linux wymagany dzialajacy Docker - RocksDB buduje sie w kontenerze gcc-11)"
         ok=false
     fi
-    # zvec dla iOS — tentaflow-mobile linkuje statyczne archiwa; vector jest
+    # zvec dla iOS - tentaflow-mobile linkuje statyczne archiwa; vector jest
     # obowiazkowy, wiec build.rs wymaga ich dla device ORAZ symulatora.
     if [[ "$DISTRO" == "macos" ]]; then
         local iplat
@@ -2194,7 +2194,7 @@ verify_installation() {
             if [[ -f "$ios_dir/libzvec_c_api.a" && -f "$ios_dir/libzvec_deps.a" ]]; then
                 log_ok "zvec ($iplat): libzvec_c_api.a + libzvec_deps.a"
             else
-                log_error "zvec ($iplat): BRAK statycznych archiwow — build tentaflow-mobile ($iplat) nie zlinkuje"
+                log_error "zvec ($iplat): BRAK statycznych archiwow - build tentaflow-mobile ($iplat) nie zlinkuje"
                 log_error "  Zbuduj: ./scripts/build-zvec.sh $iplat"
                 ok=false
             fi
@@ -2231,11 +2231,11 @@ print_summary() {
     echo ""
     if [[ "${NEED_DOCKER_RELOGIN:-}" == true ]]; then
         log_warn "UWAGA: dodano Cie do grupy 'docker'. WYLOGUJ SIE I ZALOGUJ PONOWNIE"
-        log_warn "(albo uruchom 'newgrp docker') ZANIM zbudujesz/uruchomisz TentaFlow —"
+        log_warn "(albo uruchom 'newgrp docker') ZANIM zbudujesz/uruchomisz TentaFlow -"
         log_warn "inaczej build zvec i deploy silnikow AI pada na 'permission denied docker.sock'."
         echo ""
     fi
-    log_warn "REQUIRED STEP: build native libraries (no longer in the repo — each dev builds locally):"
+    log_warn "REQUIRED STEP: build native libraries (no longer in the repo - each dev builds locally):"
     echo -e "  ${BOLD}./scripts/native-libs/build-all.sh${NC}"
     log_info "  Detects the platform and builds zvec, llama.cpp, whisper.cpp, sherpa-onnx, onnxruntime"
     log_info "  into native-libs/<platform>/ (include + lib-static + lib-dynamic + manifest.toml)."
@@ -2249,19 +2249,19 @@ print_summary() {
 # --- vLLM deployment recipes (refresh vendored snapshot) ---
 
 # A snapshot is committed in tentaflow-core/vllm-recipes/recipes.json.gz and
-# embedded into the binary, so this is a best-effort freshness refresh — never
+# embedded into the binary, so this is a best-effort freshness refresh - never
 # fatal. Offline / no network just keeps the committed snapshot.
 update_vllm_recipes() {
     log_section "vLLM recipes"
     local script="$(dirname "$0")/update-vllm-recipes.sh"
     if [[ ! -f "$script" ]]; then
-        log_warn "update-vllm-recipes.sh nie znaleziony — pomijam (zostaje snapshot z repo)."
+        log_warn "update-vllm-recipes.sh nie znaleziony - pomijam (zostaje snapshot z repo)."
         return
     fi
     if bash "$script" >/dev/null 2>&1; then
         log_ok "Snapshot recipe vLLM odswiezony."
     else
-        log_warn "Nie udalo sie odswiezyc recipe (offline?) — zostaje wbudowany snapshot."
+        log_warn "Nie udalo sie odswiezyc recipe (offline?) - zostaje wbudowany snapshot."
     fi
 }
 
@@ -2278,14 +2278,14 @@ main() {
     echo -e "${BOLD}Instalator zaleznosci${NC}"
     echo ""
 
-    # detect_distro MUSI byc przed check_sudo — inaczej $DISTRO jest pusty
+    # detect_distro MUSI byc przed check_sudo - inaczej $DISTRO jest pusty
     # i check_sudo wchodzi w branch sudo nawet na macOS (gdzie uzywamy brew).
     detect_distro
     check_sudo
 
     # Silero VAD dla teams-bot (Docker COPY w Dockerfile + native build.sh
     # fallback download). Vision i audio (silero/wespeaker) modele aplikacji
-    # pobierane sa runtime — vision per deploy, audio przez bootstrap async
+    # pobierane sa runtime - vision per deploy, audio przez bootstrap async
     # przy starcie.
     download_meeting_bot_assets
 
@@ -2321,7 +2321,7 @@ main() {
         install_cuda
     fi
 
-    # TensorRT po CUDA — na Debian/Fedora korzysta z repo NVIDIA dodanego przez
+    # TensorRT po CUDA - na Debian/Fedora korzysta z repo NVIDIA dodanego przez
     # install_cuda. Domyslnie wlaczone (rozszerza sciezke CUDA o szybszy EP);
     # --no-tensorrt/--minimal pomija. Sam install_tensorrt i tak wymaga GPU NVIDIA.
     if [[ "$INSTALL_TENSORRT" == true ]]; then
@@ -2337,7 +2337,7 @@ main() {
 }
 
 # Auto-run main tylko gdy skrypt jest wywolany bezposrednio (./setup.sh).
-# Gdy source'owany z innego skryptu/sesji — udostepnia funkcje bez efektu ubocznego.
+# Gdy source'owany z innego skryptu/sesji - udostepnia funkcje bez efektu ubocznego.
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     main "$@"
 fi

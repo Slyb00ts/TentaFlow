@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: embeddings/python/jina-embed/bundle.toml
-# Opis: Jina Embeddings v5 jako natywny python-bundle — vLLM (PyPI pinned
+# Opis: Jina Embeddings v5 jako natywny python-bundle - vLLM (PyPI pinned
 #       0.34.0) serwowany w trybie embeddings (--runner pooling). CUDA (cu130) oraz
 #       ROCm (rocm7.0). Eksponuje OpenAI-compatible /v1/embeddings.
 # =============================================================================
@@ -9,7 +9,7 @@
 engine = "jina-embed"
 description = "Jina Embeddings v5 (text) via vLLM (PyPI, pinned 0.34.0, --runner pooling)"
 python_version = "3.12"
-# Pinned na 0.34.0 dla reproducibility — git main moze rozjechac sie z deps.
+# Pinned na 0.34.0 dla reproducibility - git main moze rozjechac sie z deps.
 source = "pypi"
 pypi_package = "vllm==0.34.0"
 
@@ -18,7 +18,7 @@ command = "python"
 # Bundle dostarcza identity flags (model + transport) i baseline defaults.
 # `--runner pooling` przelacza vLLM na sciezke embeddingow (/v1/embeddings) zamiast
 # generacji. --trust-remote-code bo repo Jina dostarcza wlasny kod architektury.
-# `--gpu-memory-utilization` celowo NIE jest tu — backend (`python_bundle.rs`)
+# `--gpu-memory-utilization` celowo NIE jest tu - backend (`python_bundle.rs`)
 # zarzadza ta flaga (auto-clamp wzgledem free VRAM / user explicit z wizarda).
 args = [
     "-m", "vllm.entrypoints.openai.api_server",
@@ -35,7 +35,7 @@ args = [
 internal_port = 8000
 
 [requires]
-# Modele Jina v5 to 0.6B (nano 0.24B) — duzo mniejsze niz Nemotron 1B.
+# Modele Jina v5 to 0.6B (nano 0.24B) - duzo mniejsze niz Nemotron 1B.
 gpu_memory_gb = 2
 disk_gb = 6
 platforms = ["linux-x86_64", "linux-aarch64", "windows-x86_64"]

@@ -4,8 +4,8 @@
 //       REAL glue (www/js/protocol/wasm_glue*), both directions:
 //       - the per-node disable table: `AddonDisablePreviewResponse.nodes`
 //         and `.privilege` reach the screen through `decodeMessageBody`
-//         (a decoder built before them drops both silently — every field is
-//         `#[serde(default)]` — and the dialog shows one node);
+//         (a decoder built before them drops both silently - every field is
+//         `#[serde(default)]` - and the dialog shows one node);
 //       - n18d "Wyłącz i zatrzymaj udostępnianie…": `codec.encode.
 //         tentaNasSharingStopRequest` → the wasm encoder → the envelope the
 //         node decodes as `TentaNasBody(SharingStopRequest {})`, and the
@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const artifact = new URL('./wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 const wasm = skip ? null : await import('./wasm_glue.js');
 let codec;
 if (!skip) {
@@ -117,7 +117,7 @@ test('the parked stop comes back with its coded detail for the approver', { skip
       ApprovalPendingResponse: {
         approval: {
           request_id: 'r-1', operation: 'sharing_stop', subject: 'helios',
-          detail: 'stops sharing on helios: shares media (1 SMB, 0 NFS), targets — (0 iSCSI, 0 NVMe-oF), then disables TentaNas on every node',
+          detail: 'stops sharing on helios: shares media (1 SMB, 0 NFS), targets - (0 iSCSI, 0 NVMe-oF), then disables TentaNas on every node',
           detail_reasons: [{ code: 'sharing_stop', params: { node: 'helios', shares: 'media', targets: '', other_shares: '0', other_targets: '0' } }],
           status: 'pending', requested_by: 'u-1', requested_at: '2026-09-26T10:00:00Z', expires_at: '2026-09-27T10:00:00Z',
           decided_by: null, decided_at: null, decision_note: '', decision_job_id: null, is_own_request: true,

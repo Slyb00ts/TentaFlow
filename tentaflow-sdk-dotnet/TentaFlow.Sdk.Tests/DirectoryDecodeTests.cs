@@ -1,8 +1,8 @@
-// ===== File: DirectoryDecodeTests.cs — Directory CBOR decode parity tests =====
+// ===== File: DirectoryDecodeTests.cs - Directory CBOR decode parity tests =====
 // Mirrors the wire shapes of tentaflow-sdk-spec::directory (DirectoryUsersOutput,
 // DirectoryGroupsOutput, DirectoryRolesOutput, DirectoryOrgOutput). The email
 // field is a CBOR Option: minicbor omits `None` map entries and a re-encoder
-// may emit an explicit null — the decoder must accept both.
+// may emit an explicit null - the decoder must accept both.
 
 using TentaFlow.Sdk;
 using TentaFlow.Sdk.Cbor;

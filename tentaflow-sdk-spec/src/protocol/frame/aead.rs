@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/aead.rs — ChaCha20-Poly1305 AEAD (UFP/2 §7.2)
+// File: protocol/frame/aead.rs - ChaCha20-Poly1305 AEAD (UFP/2 §7.2)
 // Purpose: encrypt and decrypt envelope bodies under a per-pair session key.
 // Wire layout when IS_ENCRYPTED is set: body = nonce(12) || ciphertext || tag(16).
 // AAD covers canonical CBOR of envelope fields 0–8 + 10–12 (no body, no auth,
@@ -66,7 +66,7 @@ impl core::fmt::Debug for AeadKey {
 /// Per-session monotonic nonce generator (§7.2). One instance per direction
 /// per session key. Senders advance the counter on each encrypt; receivers
 /// do NOT consult a counter (they read the nonce from the wire). Persistence
-/// is the caller's responsibility — see `next_nonce_with_persistence_hint`.
+/// is the caller's responsibility - see `next_nonce_with_persistence_hint`.
 #[derive(Debug, Clone)]
 pub struct NonceCounter {
     prefix: [u8; NONCE_PREFIX_LEN],
@@ -114,7 +114,7 @@ impl NonceCounter {
     }
 
     /// Yield the next 12-byte nonce. Errors if the counter would exceed
-    /// `COUNTER_ROTATION_THRESHOLD` — caller MUST rotate the key.
+    /// `COUNTER_ROTATION_THRESHOLD` - caller MUST rotate the key.
     pub fn next_nonce(&mut self) -> Result<[u8; AEAD_NONCE_LEN], FrameError> {
         if self.counter >= COUNTER_ROTATION_THRESHOLD {
             return Err(FrameError::new(
@@ -450,7 +450,7 @@ mod tests {
         let mut nc = NonceCounter::new([0u8; 4]);
         let mut env = sample_encrypted_envelope();
         encrypt_envelope_body(&mut env, &key, &mut nc).unwrap();
-        // Tamper destination — AAD changes — tag mismatches.
+        // Tamper destination - AAD changes - tag mismatches.
         env.destination = NodeAddress::node([0xEEu8; NODE_ID_LEN]);
         let r = decrypt_envelope_body(&mut env, &key);
         assert!(r.is_err());

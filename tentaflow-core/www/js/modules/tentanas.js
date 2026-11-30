@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/tentanas.js — the TentaNas screen (plan-02, mockups n01–n18).
+// File: modules/tentanas.js - the TentaNas screen (plan-02, mockups n01–n18).
 //       One screen, two views: the fleet grid (no node selected) and the node
 //       view with six tabs (overview, disks, pools, shares, tasks,
 //       environment). The pools tab (list, wizard, pool detail with
@@ -9,7 +9,7 @@
 //       overview, disks, environment and the privilege plumbing (sudo prompt,
 //       channel wizard, job log) the modules call back into. Every request
 //       goes through `nas()` which adds the envelope
-//       forward target when the selected node is not the local one — the
+//       forward target when the selected node is not the local one - the
 //       admin manages any node from any node, the core forwards over the mesh.
 // =============================================================================
 
@@ -69,12 +69,12 @@ import { drawElasticDetail, elasticState, elasticProtection, elasticCapacity, ca
 // -----------------------------------------------------------------------------
 
 // The in-place patching helpers (`setAttr`, `setText`, `patchHtml`,
-// `paintStatCards`) live in lib/dom-patch.js, imported above —
+// `paintStatCards`) live in lib/dom-patch.js, imported above -
 // the tab modules this file imports need them too, and a leaf module both
 // sides import avoids the cycle that exporting them from here would create.
 
 // The feature that backs SMART on a node. The telemetry banner may offer an
-// install only when the environment probe reports THIS absent — the banner
+// install only when the environment probe reports THIS absent - the banner
 // itself is never the evidence (a working smartctl can still fail on single
 // disks, and offering "Doinstaluj" then names a cause that does not exist).
 const SMART_FEATURE_ID = 'smartmontools';
@@ -91,7 +91,7 @@ function sparklineSvg(points, cls = '', w = 90, h = 22) {
 
 // "Services running" is a claim about EVERY service a node is expected to
 // serve, never about any one of them. The chip used to go green as soon as one
-// service on one node ran — a fleet with smbd up on one node and nfsd dead on
+// service on one node ran - a fleet with smbd up on one node and nfsd dead on
 // another read as healthy. A service is expected when the node reports it
 // installed, or when a share of that protocol exists there (a share whose
 // service is not even installed is the worst case, not an exemption).
@@ -105,7 +105,7 @@ function sparklineSvg(points, cls = '', w = 90, h = 22) {
 // nfsd: their "installed" is only whether the KERNEL could serve them
 // (`targets::services`) and "running" whether the configfs tree exists, which
 // it does only after the first target was applied. So they are expected only
-// where an ENABLED target of that protocol exists — a node that merely could
+// where an ENABLED target of that protocol exists - a node that merely could
 // serve iSCSI is not a node whose iSCSI is down.
 function servicesVerdict(entries, { named = true } = {}) {
   const down = [];
@@ -145,7 +145,7 @@ function servicesChipHtml(v) {
 // n02 ARC card: a stable skeleton (the donut ring plus the five stat rows)
 // painted with `setText`/`setAttr`/`patchHtml`-per-slot instead of one string
 // for the whole card. `arc.sizeBytes`, `hitRatio` and the MRU/MFU split move
-// on almost every 5 s poll — rebuilding the whole card for that destroyed the
+// on almost every 5 s poll - rebuilding the whole card for that destroyed the
 // donut and every row (BLOCKER 2, n01-n10 critic 2026-09-21).
 function arcSkeletonHtml() {
   return `
@@ -165,7 +165,7 @@ function arcSkeletonHtml() {
 
 // n02 pool-mini row (ZFS pool): a stable skeleton keyed by pool name, painted
 // per poll. `poolDescription(p)` can include a live scrub percentage/ETA, and
-// the used/usable pair and fill bar move on every poll — none of that may
+// the used/usable pair and fill bar move on every poll - none of that may
 // rebuild the row itself (its click handler, via delegation on the host, does
 // not care, but the node's identity across a poll does).
 function poolMiniSkeleton(p) {
@@ -191,17 +191,17 @@ function paintPoolMini(row, p) {
   setText(row.querySelector('[data-role="kv"]'), `${fmtBytes(p.usedBytes)} / ${fmtBytes(p.usableBytes)}`);
 }
 
-// One Elastic Array as a `.pool-mini` row of the node dashboard (n02:297) —
+// One Elastic Array as a `.pool-mini` row of the node dashboard (n02:297) -
 // the same shape a ZFS pool gets, so the dashboard shows every pool the Pools
 // tab lists instead of only the ZFS half. Two chips carry the two questions an
 // array raises: is it up, and is what it holds protected.
 //
 // The fill bar is rendered ONLY for a measured array: `pct` reads a missing
 // capacity as 0, and a bar drawn at 0% claims an empty array where the node
-// merely never measured one. The used/usable pair says "—" there instead. The
+// merely never measured one. The used/usable pair says "-" there instead. The
 // bar's PRESENCE can flip between polls (a probe starts measuring), so it
 // lives in its own small `patchHtml`-managed slot rather than in the outer
-// skeleton the keyed list compares — the skeleton itself never changes for a
+// skeleton the keyed list compares - the skeleton itself never changes for a
 // given array, so the row keeps its identity across a poll regardless.
 function arrayMiniSkeleton(a) {
   return `
@@ -222,7 +222,7 @@ function paintArrayMini(row, a) {
   const protection = elasticProtection(a);
   setAttr(row.querySelector('[data-role="state"]'), 'status', state.tone);
   setAttr(row.querySelector('[data-role="state"]'), 'label', state.label);
-  // n02:299 — the bytes waiting on the cache outside parity lead the row
+  // n02:299 - the bytes waiting on the cache outside parity lead the row
   // when there are any (the node's figure); otherwise the protection word.
   const waiting = cacheWaitingBytes(a);
   setAttr(row.querySelector('[data-role="protection"]'), 'status', waiting != null ? 'warn' : protection.tone);
@@ -242,13 +242,13 @@ function paintArrayMini(row, a) {
 
 // n02 overview alert row: a stable skeleton keyed by `alertId`. `severity`,
 // `subject` and whether the alert is acked decide the row's SHAPE (its class,
-// icon and which of Ack/acked-chip it offers) and stay fixed here — a change
+// icon and which of Ack/acked-chip it offers) and stay fixed here - a change
 // to any of those really is a different row. The title and detail are NOT
 // fixed: `raise_coded_alert` refreshes the code, its parameters and the
 // English on the node on every re-raise, and a cache-stuck alert's wait time
 // moves every minute below 1 h and every hour above (elastic.rs
 // `coarse_wait_secs`). So, like `fmtAgo(a.raisedAt)`, they are left as empty
-// slots here and written into place by `paintAlertRow` — baking them into
+// slots here and written into place by `paintAlertRow` - baking them into
 // this markup, as the old code did, rebuilt the whole row (Ack button
 // included) every time either one ticked, not just once a minute.
 //
@@ -295,7 +295,7 @@ function paintAlertRow(row, a, nameOf) {
   // 13). Patched in place, so an opened one stays open across polls.
   // A conflict's "copy path" controls: one per file, labelled by the file's
   // path in the array. The other version's own path never enters the
-  // markup — the click reads it from the alert (`copyConflictPath`).
+  // markup - the click reads it from the alert (`copyConflictPath`).
   // The first few are buttons on the row; the rest fold behind one line, so
   // a stuck mover that left fifty files does not bury the n02 card in
   // buttons (critic wave 5, MINOR 7). Nothing is dropped: every file keeps
@@ -320,7 +320,7 @@ const CONFLICT_COPIES_SHOWN = 3;
 
 // Writes `text` to the clipboard. `navigator.clipboard` exists only in a
 // secure context, and a node reached over plain HTTP on the LAN is the common
-// case here (critic wave 5, MINOR 7): there — or when the API refuses — the
+// case here (critic wave 5, MINOR 7): there - or when the API refuses - the
 // older copy command is used, through a textarea that exists for the length
 // of the call, off screen.
 async function writeClipboard(text) {
@@ -345,7 +345,7 @@ async function writeClipboard(text) {
   }
 }
 
-// Copies the other version of a conflicted file to the clipboard — the one
+// Copies the other version of a conflicted file to the clipboard - the one
 // deliberate way to find a quarantined copy, whose name carries its
 // operation's uuid and is never shown. The toast names the file by its path
 // in the array, never by the copied path, and the node the file is on: the
@@ -364,13 +364,13 @@ async function copyConflictPath(alert, index, node) {
 }
 
 // The n01 fleet table's alert cell, worded like the n02 row (`alertText`);
-// the node's English is the cell's tooltip, and — when the detail points at
-// it — also one tap away, for a reader with no hover. A disk the node
-// advises replacing reads as the mockup writes it (n01:298): "sdd: … —
-// zaplanuj wymianę dysku" — only when the node's alert says so.
+// the node's English is the cell's tooltip, and - when the detail points at
+// it - also one tap away, for a reader with no hover. A disk the node
+// advises replacing reads as the mockup writes it (n01:298): "sdd: … -
+// zaplanuj wymianę dysku" - only when the node's alert says so.
 function fleetAlertCellHtml(alert, nameOf) {
   const text = alertText(alert, { nameOf });
-  const title = text.advice ? `${text.title} — ${text.advice}` : text.title;
+  const title = text.advice ? `${text.title} - ${text.advice}` : text.title;
   const node = text.nodeText
     ? `<details class="l2"><summary>${escapeHtml(T('alerts.node_text'))}</summary>${escapeHtml(text.tooltip)}</details>`
     : '';
@@ -379,7 +379,7 @@ function fleetAlertCellHtml(alert, nameOf) {
 
 // One square per fleet node, in node order: the mount state of a share. The
 // tooltip names the node and the state in words (`mountStateLabel`), or the
-// node's own mount error with any id in it replaced — never a raw state code.
+// node's own mount error with any id in it replaced - never a raw state code.
 function mountDotsHtml(mounts, nodes) {
   return `<span class="mount-dots">${nodes.map((n) => {
     const m = (mounts || []).find((x) => x.nodeId === n.nodeId);
@@ -434,10 +434,10 @@ const TentaNasScreen = {
     this.fleetVersions = null;
     // The last environment probe's error, so the tab body can state a FAILED
     // probe instead of painting a dashboard over a node that cannot answer.
-    // An undefined `environment` means "not asked yet" — a different state
+    // An undefined `environment` means "not asked yet" - a different state
     // from "asked, and it failed".
     this.environmentError = null;
-    // `?setup=1` — the admin has just installed TentaNas and the shell sent
+    // `?setup=1` - the admin has just installed TentaNas and the shell sent
     // them straight here (addons.js). Install is fleet-wide; the privilege
     // channel is per node, so this forces the setup step for ONE node.
     this.forceSetup = params.setup === '1' || params.setup === true;
@@ -495,7 +495,7 @@ const TentaNasScreen = {
     return this.nasOn(this.currentNode(), kind, payload, opts);
   },
 
-  // Same envelope rule for a node that is not the selected one — the fleet
+  // Same envelope rule for a node that is not the selected one - the fleet
   // aggregation and the "arm another node" action address a node directly.
   nasOn(node, kind, payload = {}, opts = {}) {
     const forward = node && !node.isLocal ? { targetNodeId: node.nodeId } : {};
@@ -507,8 +507,8 @@ const TentaNasScreen = {
 
   // n18c: the node answers again (node-link.js). The polls that waited behind
   // the overlay resume by themselves and patch what they get; only a view
-  // that never had its first answer — the probe failed while the node was
-  // gone, so the body is the "probe failed" state and nothing polls — is
+  // that never had its first answer - the probe failed while the node was
+  // gone, so the body is the "probe failed" state and nothing polls - is
   // asked again, exactly as its own retry button would.
   async nodeRecovered(nodeId) {
     if (this.disposed || nodeId !== this.nodeId) return;
@@ -591,7 +591,7 @@ const TentaNasScreen = {
   },
 
   // Six tabs, identical on the fleet grid and the node view; on the fleet the
-  // strip carries no active tab because the tabs belong to a node — clicking
+  // strip carries no active tab because the tabs belong to a node - clicking
   // one opens that tab on the default node.
   tabsHtml(active, node) {
     const n = node || {};
@@ -642,7 +642,7 @@ const TentaNasScreen = {
     if (!tab) return;
     // Through setAttr, never a raw setAttribute: this runs on the 5 s overview
     // poll, `count` is in TfTab.observedAttributes, and an identical value
-    // still reaches attributeChangedCallback — which rebuilds the tab's button
+    // still reaches attributeChangedCallback - which rebuilds the tab's button
     // wholesale. The badge blinked twelve times a minute for a number that had
     // not moved.
     setAttr(tab, 'count', this.runningJobs || null);
@@ -655,7 +655,7 @@ const TentaNasScreen = {
 
   // The fleet has no aggregated request: every supported node answers its own
   // alerts and shares and the screen folds them together. A node that fails to
-  // answer keeps a row of its own — an unreachable node is a fleet fact, not
+  // answer keeps a row of its own - an unreachable node is a fleet fact, not
   // something to hide.
   async loadFleetData() {
     const supported = this.nodes.filter((n) => n.instanceStatus === 'ready');
@@ -689,14 +689,14 @@ const TentaNasScreen = {
 
   // The version line of the fleet header: one version when every supported
   // node answered with the same one, otherwise each version with the nodes
-  // that run it — and the nodes that did not say, as "—". Null when no node
+  // that run it - and the nodes that did not say, as "-". Null when no node
   // answered at all, so the header says nothing rather than something false.
   fleetVersionText() {
     const entries = this.fleetVersions || [];
     if (!entries.some((e) => e.version)) return null;
     const groups = new Map();
     for (const e of entries) {
-      const key = e.version || '—';
+      const key = e.version || '-';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(nodeLabel(e.node));
     }
@@ -741,7 +741,7 @@ const TentaNasScreen = {
   },
 
   // Builds the fleet screen ONCE. Every value that a poll can move lives in a
-  // host this leaves empty and `paintFleet` fills in — the screen is never
+  // host this leaves empty and `paintFleet` fills in - the screen is never
   // rebuilt from here on.
   drawFleet() {
     this.clearTimers();
@@ -857,7 +857,7 @@ const TentaNasScreen = {
   // The node GRID is not bearable that way and is patched PER CARD, keyed by
   // node id: on a live fleet some node's uptime or used-bytes ticks on nearly
   // every 10 s poll, and a joined-string compare rebuilt every card on the
-  // screen each time — the biggest blink surface this screen had.
+  // screen each time - the biggest blink surface this screen had.
   paintFleet() {
     const root = this.root;
     const grid = root.querySelector('#nas-node-grid');
@@ -874,7 +874,7 @@ const TentaNasScreen = {
     const cap = nodes.reduce((a, n) => a + n.capacityBytes, 0);
     const used = nodes.reduce((a, n) => a + n.usedBytes, 0);
     // An Elastic Array is storage the node serves, so it is counted beside the
-    // ZFS pools the capacity spans — and `arraysUnmeasured` says how many
+    // ZFS pools the capacity spans - and `arraysUnmeasured` says how many
     // arrays that capacity is MISSING, because a node leaves an array it
     // could not measure out of both figures rather than half of one.
     const pools = nodes.reduce((a, n) => a + n.poolsTotal, 0);
@@ -896,7 +896,7 @@ const TentaNasScreen = {
       .filter((p) => p.n > 0)
       .map((p) => T('fleet.badge_channel_part', { n: p.n, mode: T('elevation.short_' + p.mode) }))
       .join(' · ');
-    // n01: "2×SMB · 2×NFS · iSCSI · NVMe-oF" — shares first, then targets.
+    // n01: "2×SMB · 2×NFS · iSCSI · NVMe-oF" - shares first, then targets.
     const protoOf = (r) => (r.share ? r.share.protocol : r.target.protocol);
     const protoName = (r) => (r.share ? String(r.share.protocol || '').toUpperCase() : targetProtocolLabel(r.target.protocol));
     const protoCounts = [...new Set(shares.map((r) => `${r.share ? 's' : 't'}:${protoOf(r)}`))]
@@ -931,7 +931,7 @@ const TentaNasScreen = {
         T('fleet.badge_nas', { n: nasNodes.length, nodes: nasNodes.map(nodeLabel).join(' · ') }),
         arraysUncounted.length ? T('fleet.badge_nas_uncounted', { nodes: arraysUncounted.map(nodeLabel).join(', ') }) : null,
       ].filter(Boolean).join(' · '))}"${arraysUncounted.length ? ` title="${escapeAttr(T('fleet.arrays_not_counted_hint'))}"` : ''}></tf-chip>`,
-      `<tf-chip status="${unarmed.length ? 'warn' : 'ok'}" icon="shield" label="${escapeAttr(T('fleet.badge_channels', { parts: channelParts || '—' }))}"></tf-chip>`,
+      `<tf-chip status="${unarmed.length ? 'warn' : 'ok'}" icon="shield" label="${escapeAttr(T('fleet.badge_channels', { parts: channelParts || '-' }))}"></tf-chip>`,
       `<tf-chip label="${escapeAttr([
         T('fleet.badge_pools', { n: pools + arrays, capacity: fmtBytes(cap) }),
         poolsOnly.length ? T('kpi.capacity_pools_only', { n: poolsOnly.length }) : null,
@@ -966,7 +966,7 @@ const TentaNasScreen = {
         'delta-type': critDisks || warnDisks ? 'warn' : null,
       } },
       { key: 'resources', className: 'clickable', attrs: {
-        id: 'nas-fleet-res', label: T('kpi.fleet_resources'), value: loaded ? String(shares.length) : '—', icon: 'share',
+        id: 'nas-fleet-res', label: T('kpi.fleet_resources'), value: loaded ? String(shares.length) : '-', icon: 'share',
         delta: protoCounts || null,
       } },
       { key: 'nodes', attrs: {
@@ -976,7 +976,7 @@ const TentaNasScreen = {
       } },
     ]);
     if (built) {
-      // Wired once, so both read the fleet at CLICK time — a later poll must
+      // Wired once, so both read the fleet at CLICK time - a later poll must
       // not leave a tile pointing at a node that has since changed.
       kpi.querySelector('[data-kpi="health"]').addEventListener('click', () => {
         // The failed node first: the tile that shows a failure must open the
@@ -1043,7 +1043,7 @@ const TentaNasScreen = {
       : r.alerts.map((a) => ({ node: r.node, alert: a }))));
   },
 
-  // The level column names an ALERT severity, not a disk/pool health grade —
+  // The level column names an ALERT severity, not a disk/pool health grade -
   // `fleet.severity_*` keeps its own lowercase vocabulary (n01) so the disk
   // wording ("Uwaga"/"Awaria", n03/n04) can never leak into an info alert.
   paintFleetAlerts() {
@@ -1058,7 +1058,7 @@ const TentaNasScreen = {
       level: `<tf-chip size="sm" status="warn" dot label="${escapeAttr(T('fleet.node_offline'))}"></tf-chip>`,
       node: `<span class="mono">${escapeHtml(nodeLabel(r.node))}</span>`,
       alert: escapeHtml(T('fleet.node_unreachable', { error: scrubIds(r.error, T('alerts.id_hidden'), nameOf) })),
-      since: '—',
+      since: '-',
     } : {
       _row: r,
       level: `<tf-chip size="sm" status="${r.alert.severity === 'critical' ? 'err' : r.alert.severity === 'warning' ? 'warn' : 'info'}" dot label="${escapeAttr(T('fleet.severity_' + (['critical', 'warning'].includes(r.alert.severity) ? r.alert.severity : 'info')))}"></tf-chip>`,
@@ -1102,9 +1102,9 @@ const TentaNasScreen = {
         resource: `<span class="mono">${escapeHtml(nodeLabel(r.node))}</span>`,
         protocol: `<tf-chip size="sm" status="warn" dot label="${escapeAttr(T(r.failed ? 'fleet.node_read_failed' : 'fleet.node_offline'))}"></tf-chip>`,
         source: escapeHtml(T(r.failed ? `fleet.${r.failed}_unreadable` : 'fleet.node_unreachable', { error: scrubIds(r.error, T('alerts.id_hidden'), nameOf) })),
-        mounts: '—',
+        mounts: '-',
         // Unknown, not zero: the node did not answer, so nobody counted.
-        sessions: '—',
+        sessions: '-',
       })),
     ], NODE_VOLATILE_KEYS);
   },
@@ -1117,7 +1117,7 @@ const TentaNasScreen = {
     const cls = ['node-card', unsupported ? 'unsupported' : '', !n.online ? 'offline' : ''].filter(Boolean).join(' ');
     const usedPct = pct(n.usedBytes, n.capacityBytes);
     // Shares and arrays belong to organisations; a remote row does not carry
-    // them (see `perOrgCounted`), so they read "—" with the reason, and the
+    // them (see `perOrgCounted`), so they read "-" with the reason, and the
     // capacity says it is the pools' alone.
     const counted = perOrgCounted(n);
     const shares = nodeShares(n, this.fleet?.rows);
@@ -1127,11 +1127,11 @@ const TentaNasScreen = {
       : !n.online
         ? `<tf-chip status="info" label="${escapeAttr(T('offline'))}"></tf-chip>`
         : `<tf-chip status="${healthChip(health).status}" dot label="${escapeAttr(healthChip(health).label)}"></tf-chip>`;
-    // n01:197 — "CachyOS · OpenZFS 2.3.1 · 128 GB RAM · uptime 41 dni". RAM
+    // n01:197 - "CachyOS · OpenZFS 2.3.1 · 128 GB RAM · uptime 41 dni". RAM
     // and uptime come from the node's own summary row, so a node that has not
     // published one yet simply drops them instead of showing zeros.
     const sub = [
-      n.osName || '—',
+      n.osName || '-',
       n.zfsVersion ? T('node.badge_zfs', { v: n.zfsVersion }) : null,
       n.ramBytes ? T('node.badge_ram', { v: fmtBytes(n.ramBytes) }) : null,
       n.uptimeSecs ? T('uptime', { d: fmtDuration(n.uptimeSecs) }) : null,
@@ -1210,7 +1210,7 @@ const TentaNasScreen = {
     const sel = this.root.querySelector('#nas-node-select');
     sel.setOptions(this.nodes.map((n) => ({
       value: n.nodeId,
-      label: nodeLabel(n) + (n.isLocal ? ` (${T('this_node')})` : '') + (n.instanceStatus !== 'ready' ? ` — ${T('instance.' + n.instanceStatus)}` : ''),
+      label: nodeLabel(n) + (n.isLocal ? ` (${T('this_node')})` : '') + (n.instanceStatus !== 'ready' ? ` - ${T('instance.' + n.instanceStatus)}` : ''),
       disabled: n.instanceStatus !== 'ready',
     })), this.nodeId);
     sel.addEventListener('change', (e) => { if (e.detail.value !== this.nodeId) this.selectNode(e.detail.value); });
@@ -1228,9 +1228,9 @@ const TentaNasScreen = {
     if (this.disposed || !this.root.isConnected) return;
     this.refreshJobsBadge();
     // A node whose fleet row does not count its arrays (a remote one) gets
-    // its Pools badge from its own lists now, whichever tab opens first —
+    // its Pools badge from its own lists now, whichever tab opens first -
     // not only once the Overview has been visited (critic wave 5, MINOR 5).
-    if (nodeTabCounts(node, this.fleet?.rows).pools === '—' && this.tab !== 'overview' && this.tab !== 'pools') this.countPools();
+    if (nodeTabCounts(node, this.fleet?.rows).pools === '-' && this.tab !== 'overview' && this.tab !== 'pools') this.countPools();
     this.drawTab();
   },
 
@@ -1260,9 +1260,9 @@ const TentaNasScreen = {
   // The ONE breadcrumb of the node view (m26, n04:125-134). It used to say
   // "TentaNas › node" while the disk and pool details stacked a second bar of
   // their own under it ("Dyski › sdd", "Pule › tank"); the mockup has a single
-  // "TentaNas › helios › Pule › tank". A detail view passes its tail here —
+  // "TentaNas › helios › Pule › tank". A detail view passes its tail here -
   // `{ label, act, query }` for a level that links back, `{ label }` for the
-  // current one — and the node becomes a link as soon as there is a tail.
+  // current one - and the node becomes a link as soon as there is a tail.
   // Rewritten only when the items change, and only on navigation.
   setCrumbTail(tail = []) {
     const bar = this.root.querySelector('#nas-crumbs');
@@ -1354,7 +1354,7 @@ const TentaNasScreen = {
       if (this.disposed) return;
       // A FAILED probe is a fact the tab body has to state. This used to only
       // toast: `environment` stayed undefined, `channelUnusable()` answered
-      // false, and the full dashboard rendered anyway — every tile then
+      // false, and the full dashboard rendered anyway - every tile then
       // failing separately against the same node that had just gone silent.
       this.environmentError = errMessage(e);
       toast(T('env.failed', { error: this.environmentError }), 'error');
@@ -1404,7 +1404,7 @@ const TentaNasScreen = {
 
   // Whether the panel may show a dashboard at all. A channel that was never
   // configured, a helper that is not "ok", or a helper whose build the core's
-  // catalog does not match all refuse every privileged command — a dashboard
+  // catalog does not match all refuse every privileged command - a dashboard
   // over that is a grid of tiles reporting the same refusal.
   //
   // A node whose environment is not known YET is not unusable: that is its own
@@ -1449,7 +1449,7 @@ const TentaNasScreen = {
 
   // States what is missing, shows the commands mode A would run verbatim (n16
   // promises exactly that), and offers both modes through the existing wizard
-  // — there is no second password dialog. Cancelling returns here, never to a
+  // - there is no second password dialog. Cancelling returns here, never to a
   // half-rendered dashboard, because the channel is still not configured.
   async drawSetupStep(body) {
     const el = this.environment?.elevation || {};
@@ -1509,7 +1509,7 @@ const TentaNasScreen = {
       await this.refreshHeader(true);
       if (!this.disposed) this.drawTab();
     });
-    // Dismissing is allowed — mode B is a deliberate downgrade and nobody is
+    // Dismissing is allowed - mode B is a deliberate downgrade and nobody is
     // trapped here. It drops only the post-install forcing: a node with no
     // channel still fails `channelUnusable()` and is held on this step, so it
     // goes on reading as not configured exactly as before.
@@ -1525,7 +1525,7 @@ const TentaNasScreen = {
 
     // Mode A copies a helper binary that ships next to the core. Measured on a
     // real install: it was not there (`helperSourcePresent: false`), and
-    // provisioning would have died on its first command — so the step says
+    // provisioning would have died on its first command - so the step says
     // that instead of offering a button that cannot work.
     let plan = null;
     try {
@@ -1778,7 +1778,7 @@ const TentaNasScreen = {
       // A failed poll is a transient fact about ONE request, not a reason to
       // throw the dashboard away: replacing the body destroyed the charts and
       // their accumulated history, and returning without re-arming the timer
-      // stopped the overview refreshing for good — the tiles then sat on
+      // stopped the overview refreshing for good - the tiles then sat on
       // whatever the last good poll left until the user changed tabs. Say
       // what failed in a banner above the dashboard, keep the dashboard, and
       // keep asking.
@@ -1791,7 +1791,7 @@ const TentaNasScreen = {
     // The node answered, so retract the banner the last failure raised.
     patchHtml(body.querySelector('#nas-ov-error'), '');
     // The node's own lists, answered for this organisation, are the count its
-    // Pools tab has — also for a remote node, whose fleet row counts no
+    // Pools tab has - also for a remote node, whose fleet row counts no
     // arrays (`nodeTabCounts`). Only when both halves answered: a failed
     // array list would pass the ZFS half off as the whole.
     if (!arraysRes.failed) this.setPoolsCount((poolsRes.pools || []).length + (arraysRes.arrays || []).length);
@@ -1824,7 +1824,7 @@ const TentaNasScreen = {
     this.overviewArrays = arrays;
     this.overviewFreeDisks = poolsRes.freeDisks || [];
     // An array reports `usableBytes` / `usedBytes` in the same unit a pool
-    // does, so the two belong in the same total — but only once the node has
+    // does, so the two belong in the same total - but only once the node has
     // actually measured them. `elasticCapacity().measured` is the single test
     // for that, and an unmeasured array contributes no bytes and is named
     // separately in the delta line instead of being silently read as zero.
@@ -1833,7 +1833,7 @@ const TentaNasScreen = {
     // The total is what the pools and the MEASURED arrays offer, and nothing
     // else: the old fallback to the sum of raw disk sizes (system disk and
     // unused disks included) printed a capacity no storage on the node has.
-    // With nothing measured the tile says "—" and why.
+    // With nothing measured the tile says "-" and why.
     const capKnown = pools.length + measured.length > 0;
     const cap = pools.reduce((a, p) => a + (Number(p.usableBytes) || 0), 0)
       + measured.reduce((a, x) => a + Number(x.usableBytes), 0);
@@ -1848,7 +1848,7 @@ const TentaNasScreen = {
     this.overviewWarned = warned.length;
     const built = paintStatCards(kpi, [
       { key: 'pools', className: 'clickable', attrs: {
-        label: T('kpi.capacity_total'), value: capKnown ? fmtBytes(cap) : '—', icon: 'database',
+        label: T('kpi.capacity_total'), value: capKnown ? fmtBytes(cap) : '-', icon: 'database',
         delta: [
           capKnown ? T('kpi.capacity_delta', { used: fmtBytes(used), pct: pct(used, cap), n: pools.length + arrays.length }) : null,
           !capKnown && !arrays.length ? T('kpi.capacity_no_pools') : null,
@@ -1879,8 +1879,8 @@ const TentaNasScreen = {
           : null,
         // Same trap one field down, and it had caught us: `delta-type` has its
         // OWN allowlist (up | down | warn | neutral, tf-stat-card.js:11) and
-        // 'negative' is not in it, so the tile fell back to `neutral` — no ⚠,
-        // no warn colour — on three of the eight KPI tiles.
+        // 'negative' is not in it, so the tile fell back to `neutral` - no ⚠,
+        // no warn colour - on three of the eight KPI tiles.
         'delta-type': warned.length ? 'warn' : null,
       } },
       { key: 'iops', attrs: { label: T('kpi.iops'), value: String(iops), icon: 'trend', ...iopsBaseline(iops, disksRes.iopsHourAvg) } },
@@ -1912,7 +1912,7 @@ const TentaNasScreen = {
     // Keyed by jobId, exactly like the n15 Tasks tab's running-jobs list
     // (tasks.js), and painted with the very same `jobRowSkeleton`/
     // `paintJobRow`: a job whose progress or elapsed-time text moves keeps
-    // its own row — Cancel button included — instead of the whole card being
+    // its own row - Cancel button included - instead of the whole card being
     // rebuilt on every 5 s poll (BLOCKER 2, n01-n10 critic 2026-09-21).
     const jobsEl = body.querySelector('#nas-ov-jobs');
     patchKeyedList(jobsEl, running.map((j) => ({ key: j.jobId, html: jobRowSkeleton(j) })));
@@ -1923,7 +1923,7 @@ const TentaNasScreen = {
 
   // n02 ARC card: a stable skeleton (donut + five stat rows), built once and
   // painted per poll with `setText`/`setAttr`/`patchHtml`-per-slot. Every
-  // field here — `sizeBytes`, `hitRatio`, the MRU/MFU split — moves on almost
+  // field here - `sizeBytes`, `hitRatio`, the MRU/MFU split - moves on almost
   // every 5 s poll, and rebuilding the card for that used to tear down the
   // donut and every row (BLOCKER 2, n01-n10 critic 2026-09-21).
   paintArcCard(body, arc) {
@@ -1945,7 +1945,7 @@ const TentaNasScreen = {
     // Wired ONCE per host, on a flag of its own: `__tfArcBuilt` flips back to
     // false whenever ARC goes unavailable (above) so the skeleton is rebuilt
     // when it returns, but the delegated click listener lives on `host`
-    // itself, which is never replaced — adding it again on every rebuild
+    // itself, which is never replaced - adding it again on every rebuild
     // stacked one more `click` handler per off/on cycle, so one l2arc click
     // called `openPool` once per cycle it had survived.
     if (!host.__tfArcWired) {
@@ -1975,7 +1975,7 @@ const TentaNasScreen = {
     patchHtml(host.querySelector('[data-role="l2arc"]'), l2.length
       ? `<span class="mono">${escapeHtml(l2.join(', '))}</span>`
       : biggest
-        ? `<span class="text-3">${escapeHtml(T('arc.l2arc_none'))} — <a data-act="arc-l2arc">${escapeHtml(T('arc.l2arc_add', { pool: biggest.name }))}</a></span>`
+        ? `<span class="text-3">${escapeHtml(T('arc.l2arc_none'))} - <a data-act="arc-l2arc">${escapeHtml(T('arc.l2arc_add', { pool: biggest.name }))}</a></span>`
         : `<span class="text-3">${escapeHtml(T('arc.l2arc_none'))}</span>`);
     if (!actions.__tfArcBuilt) {
       actions.__tfHtml = null;
@@ -1987,7 +1987,7 @@ const TentaNasScreen = {
     // and watches its own children for a caller overwriting them so it can
     // rebuild that `<button>` from scratch (see tf-button.js). `setText` here
     // used to write straight into the host's light DOM, which that observer
-    // reads as exactly such an overwrite — so a ramPct% text change on every
+    // reads as exactly such an overwrite - so a ramPct% text change on every
     // ARC poll tore the button down and rebuilt it. `setAttr` on `label`
     // updates the same text through the attribute path the component
     // re-renders from in place, with no rebuild.
@@ -2005,7 +2005,7 @@ const TentaNasScreen = {
   //
   // What the mockup draws and this does NOT: a share spanning a fast ZFS
   // dataset and an archive pool, and a write-cache hit ratio. Neither exists
-  // in the product — cross-pool tiering is a storage model, not a panel, and
+  // in the product - cross-pool tiering is a storage model, not a panel, and
   // nothing measures the hit ratio. Inventing either here would put a number
   // on the dashboard that no code stands behind.
   paintTiering(body, arrays = []) {
@@ -2026,7 +2026,7 @@ const TentaNasScreen = {
 
   tierBlockHtml(a) {
     // `Number(null)` is 0, not NaN, so an `Number.isFinite` guard alone turns
-    // "not measured" into "zero used" — the one conflation this protocol has
+    // "not measured" into "zero used" - the one conflation this protocol has
     // its own test for. Absence is checked BEFORE the conversion.
     const num = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
     const cacheUsed = num(a.cacheUsedBytes);
@@ -2069,7 +2069,7 @@ const TentaNasScreen = {
   // by `pool:<name>`/`array:<name>` so a row keeps its identity (and its
   // click handler, wired ONCE via delegation below) across a poll even though
   // its description, fill bar and used/usable pair move on almost every one
-  // (a live scrub percentage/ETA in particular) — BLOCKER 2, n01-n10 critic
+  // (a live scrub percentage/ETA in particular) - BLOCKER 2, n01-n10 critic
   // 2026-09-21.
   paintPoolsMini(body, pools, arrays = []) {
     const host = body.querySelector('#nas-ov-pools');
@@ -2105,7 +2105,7 @@ const TentaNasScreen = {
     // :1104, :1142, :1145). This screen compared against 'live' and
     // 'stale_unarmed', which the server never emits, so the first test never
     // matched, the second was dead code, and every poll fell through to
-    // "SMART niedostępny" — on a machine whose SMART was entirely healthy.
+    // "SMART niedostępny" - on a machine whose SMART was entirely healthy.
     if (!t) return null;
     // `ok` = every disk was read. `pending` = the first probe has not run yet,
     // so there is nothing to report and saying so would itself blink.
@@ -2126,7 +2126,7 @@ const TentaNasScreen = {
       kind: missing ? `unavailable:install:${missing.id}` : 'unavailable',
       tone: 'info',
       // `partial` means SMART read the rest of the disks and failed only on the
-      // ones `detail` names — calling that "unavailable" overstates it, because
+      // ones `detail` names - calling that "unavailable" overstates it, because
       // the tab is not blind, it is blind to part of the fleet. Any other value
       // is genuinely unknown to this screen and keeps the blunt title.
       // `kind` deliberately stays as it is: it drives the element rebuild, and
@@ -2134,7 +2134,7 @@ const TentaNasScreen = {
       // which skips an unchanged value, so varying it costs no churn.
       title: T(t.smartState === 'partial' ? 'telemetry.partial_title' : 'telemetry.unavailable_title'),
       message: t.detail || '',
-      // "Jak brakuje pakietu, to powinna być możliwość doinstalowania" — the
+      // "Jak brakuje pakietu, to powinna być możliwość doinstalowania" - the
       // same route the Environment tab's per-feature button takes, so there is
       // one install path, not two.
       action: missing
@@ -2145,7 +2145,7 @@ const TentaNasScreen = {
 
   // The SMART package, but only when the node's own probe reports it absent
   // AND the node has a package manager to install it with (n16). Anything
-  // else — including SMART failing on part of the disks — is not a missing
+  // else - including SMART failing on part of the disks - is not a missing
   // package and gets no install button.
   missingSmartFeature() {
     if (!this.isAdmin || !this.environment?.packageManager) return null;
@@ -2193,8 +2193,8 @@ const TentaNasScreen = {
   // ("Szczegóły" → the disk, "Dyski", "Uzbrój" → the environment tab), with
   // "Potwierdź" staying the ghost action next to it (n02). Keyed by
   // `alertId`, with `fmtAgo(a.raisedAt)` written into its own element by
-  // `paintAlertRow`: baking it into the row's markup — as the old single
-  // `patchHtml` over the joined string did — rebuilt the whole list (Ack and
+  // `paintAlertRow`: baking it into the row's markup - as the old single
+  // `patchHtml` over the joined string did - rebuilt the whole list (Ack and
   // "Szczegóły" buttons included) about once a minute, for every alert still
   // inside its first minute (BLOCKER 2, n01-n10 critic 2026-09-21).
   renderAlertList(el, alerts, onChange) {
@@ -2288,7 +2288,7 @@ const TentaNasScreen = {
 
     const table = body.querySelector('#nas-disk-table');
     // The disk poll runs every 5 s and moves temperature, throughput and
-    // latency — none of which the action buttons render or their handlers read.
+    // latency - none of which the action buttons render or their handlers read.
     // This signature lists everything they DO depend on: `diskId` (the row's
     // identity, and what every handler sends to the core), `name` (the toasts),
     // `role` (which of the "use in pool" and "clear disk" buttons exists) and
@@ -2355,7 +2355,7 @@ const TentaNasScreen = {
     if (!disk?.diskId) return;
     try {
       // The Disks tab is repainted from a fresh list so the cleared disk
-      // reads as free without waiting out a poll — but only while the tab is
+      // reads as free without waiting out a poll - but only while the tab is
       // still on screen, because `refreshDisks` reads the surface it paints.
       await openDiskWipeDialog(this, disk, () => {
         const surface = this.root.querySelector('#nas-tab-body')?.firstElementChild;
@@ -2406,7 +2406,7 @@ const TentaNasScreen = {
     const res = await this.withSudo((sudoPassword) => this.nas(
       'tentaNasDiskSmartTestBatchRequest', { diskIds: targets.map((d) => d.diskId), kind: 'short', sudoPassword }, { timeoutMs: ADMIN_TIMEOUT_MS },
     ), T('disks.smart_selected_title', { n: targets.length }));
-    // `res` is null when the prompt was cancelled or the request refused —
+    // `res` is null when the prompt was cancelled or the request refused -
     // `withSudo`'s own catch already said why.
     if (!res?.job) return;
     toast(T('disks.smart_selected_done', { n: targets.length }), 'success');
@@ -2427,7 +2427,7 @@ const TentaNasScreen = {
       this.applyDiskRows();
     } catch (e) {
       if (this.disposed || !body.isConnected) return;
-      // A lost node is said once, by the n18c overlay — not by a toast per poll.
+      // A lost node is said once, by the n18c overlay - not by a toast per poll.
       if (errCode(e) !== 'NodeUnreachable') toast(T('disks.failed', { error: errMessage(e) }), 'error');
     }
     this.later(() => this.refreshDisks(body), POLL_DISKS_MS);
@@ -2435,7 +2435,7 @@ const TentaNasScreen = {
 
   /**
    * "Wymień, dopóki dysk jeszcze żyje" (§5.10, research R5). The node decides
-   * WHICH disks are here — it has the history — so this only renders them, and
+   * WHICH disks are here - it has the history - so this only renders them, and
    * renders nothing at all on a healthy node. `urgent` is a disk whose counters
    * are moving; `advice` is one that has simply been unhealthy long enough.
    */
@@ -2448,10 +2448,10 @@ const TentaNasScreen = {
     // An Elastic Array member is never told to be replaced (C3): the node
     // sends it `spareAvailable: false` like a pool disk with no spare, but
     // replacing an array disk does not exist in this version, so "brak spare
-    // w puli — przygotuj dysk zastępczy" was advice nobody could follow. Its
-    // row says so instead — its chip says "obserwuj", not "zaplanuj", and a
+    // w puli - przygotuj dysk zastępczy" was advice nobody could follow. Its
+    // row says so instead - its chip says "obserwuj", not "zaplanuj", and a
     // reason this build cannot word is "a problem", never "the node
-    // recommends replacing" (wave-4 critic minor 8) — and a card of array
+    // recommends replacing" (wave-4 critic minor 8) - and a card of array
     // disks only is not titled "replacement".
     //
     // Patched in place (owner's rule): the card is built once, its title,
@@ -2506,7 +2506,7 @@ const TentaNasScreen = {
   //
   // This runs on EVERY disk poll (5 s), not once per entry: `applyDiskRows`
   // calls it, and the counts in the chip labels are exactly what a poll moves.
-  // Neither half may rebuild its DOM on an unchanged poll — the pool selector
+  // Neither half may rebuild its DOM on an unchanged poll - the pool selector
   // is guarded by `diskPoolSig` below, and the chip bar by tf-filter-chips
   // itself, which skips a render identical to the one already on screen.
   paintDiskFilters() {
@@ -2568,13 +2568,13 @@ const TentaNasScreen = {
       _class: d.health === 'critical' ? 'row-danger' : d.health === 'warning' ? 'row-warn' : '',
       health: `<span class="health-cell"><span class="health-dot ${healthClass(d.health)}"></span>${escapeHtml(T('health.' + d.health))}</span>`,
       device: `<div class="cell-2"><div class="l1"><span class="mono">${escapeHtml(d.name)}</span><span class="disk-kind ${escapeAttr(d.kind)}">${escapeHtml(d.kind)}</span></div><div class="l2">${escapeHtml(d.transport || '')}${d.mountpoints && d.mountpoints.length ? ' · ' + escapeHtml(d.mountpoints.join(', ')) : ''}</div></div>`,
-      model: `<div class="cell-2"><div class="l1">${escapeHtml(d.model || '—')}</div><div class="l2 mono">${escapeHtml(d.serial || '')}</div></div>`,
+      model: `<div class="cell-2"><div class="l1">${escapeHtml(d.model || '-')}</div><div class="l2 mono">${escapeHtml(d.serial || '')}</div></div>`,
       size: fmtBytes(d.sizeBytes),
       role: { status: roleTone(d.role), label: roleChipLabel(d) },
-      temp: d.temperatureC == null ? '<span class="text-3">—</span>' : `<span class="${d.temperatureC >= 55 ? 'num-err' : d.temperatureC >= 45 ? 'num-warn' : ''}">${d.temperatureC}°C</span>`,
+      temp: d.temperatureC == null ? '<span class="text-3">-</span>' : `<span class="${d.temperatureC >= 55 ? 'num-err' : d.temperatureC >= 45 ? 'num-warn' : ''}">${d.temperatureC}°C</span>`,
       rw: `${fmtMBps(d.io?.readBps)} / ${fmtMBps(d.io?.writeBps)}`,
-      lat: d.io ? (Number(d.io.awaitMs) || 0).toFixed(1) : '—',
-      wear: d.wearPct == null ? '<span class="text-3">—</span>' : `<span class="${d.wearPct >= 90 ? 'num-err' : d.wearPct >= 70 ? 'num-warn' : ''}">${d.wearPct}%</span>`,
+      lat: d.io ? (Number(d.io.awaitMs) || 0).toFixed(1) : '-',
+      wear: d.wearPct == null ? '<span class="text-3">-</span>' : `<span class="${d.wearPct >= 90 ? 'num-err' : d.wearPct >= 70 ? 'num-warn' : ''}">${d.wearPct}%</span>`,
       trend: `<div class="trend">${sparklineSvg(hist)}</div>`,
     };
   },
@@ -2604,11 +2604,11 @@ const TentaNasScreen = {
       // `active:false` with the tool's own stderr in `detail`
       // (dispatch/tentanas.rs `disk_locate`). Reading `active` alone turned a
       // blink that never started into a green "LED off" toast. A success
-      // carries an empty `detail`, so a non-empty one is the failure — and the
+      // carries an empty `detail`, so a non-empty one is the failure - and the
       // LED state this session knows stays what it was, because nothing
       // changed on the enclosure.
       if (String(res.detail || '').trim() || (enable && !res.active)) {
-        toast(T('disks.locate_failed', { name: disk.name, error: String(res.detail || '').trim() || '—' }), 'error');
+        toast(T('disks.locate_failed', { name: disk.name, error: String(res.detail || '').trim() || '-' }), 'error');
         return;
       }
       this.locateState[disk.diskId] = Boolean(res.active);
@@ -2635,7 +2635,7 @@ const TentaNasScreen = {
   // Disk detail (n04)
   // ---------------------------------------------------------------------------
 
-  // Builds n04 ONCE — the split drawDisks/refreshDisks already use. This method
+  // Builds n04 ONCE - the split drawDisks/refreshDisks already use. This method
   // owns the markup and the listeners; every value a poll can move lives in a
   // host it leaves empty for the paint to write. It is the screen the admin
   // watches SMART and temperature on, so it polls like every other live view
@@ -2759,7 +2759,7 @@ const TentaNasScreen = {
         </div>
       </div>`;
 
-    // Wired once, and every handler reads the disk the LATEST poll described —
+    // Wired once, and every handler reads the disk the LATEST poll described -
     // never the one the button happened to be built with.
     const live = () => this.diskDetail?.res.disk || d;
     body.querySelector('[data-act="locate"]').addEventListener('click', () => { const cur = live(); this.locateDisk(cur, !this.locateState?.[cur.diskId]); });
@@ -2784,7 +2784,7 @@ const TentaNasScreen = {
     await this.refreshDiskDetail(body, res);
   },
 
-  // The poll of n04. It re-reads the disk and — when the disk is in a pool —
+  // The poll of n04. It re-reads the disk and - when the disk is in a pool -
   // the pool, because that is where its READ/WRITE/CKSUM counters live; the
   // SMART cadence read by the draw cannot move underneath it. Then it patches
   // and re-arms itself, at the cadence of the disks tab it belongs to.
@@ -2870,20 +2870,20 @@ const TentaNasScreen = {
     setAttr(chip, 'title', chipLabel.title);
 
     setField('device', d.name);
-    setField('serial', d.serial || '—');
-    setField('wwn', d.wwn || '—');
-    setField('model', `${d.model || '—'} · ${fmtBytes(d.sizeBytes)}`);
+    setField('serial', d.serial || '-');
+    setField('wwn', d.wwn || '-');
+    setField('model', `${d.model || '-'} · ${fmtBytes(d.sizeBytes)}`);
     setField('path', d.path);
-    setField('firmware', d.firmware || '—');
+    setField('firmware', d.firmware || '-');
     setField('transport', `${d.transport}${d.rotational ? ` · ${T('disk.rotational')}` : ''}${d.removable ? ` · ${T('disk.removable')}` : ''}`);
     setField('role', roleChipLabel(d));
-    setField('power_on', d.powerOnHours == null ? '—' : fmtDuration(d.powerOnHours * 3600));
-    setField('mountpoints', d.mountpoints && d.mountpoints.length ? d.mountpoints.join(', ') : '—');
-    setField('reallocated', d.reallocatedSectors == null ? '—' : String(d.reallocatedSectors));
-    setField('pending', d.pendingSectors == null ? '—' : String(d.pendingSectors));
-    setField('crc', d.crcErrors == null ? '—' : String(d.crcErrors));
-    setField('media_errors', d.mediaErrors == null ? '—' : String(d.mediaErrors));
-    setField('wear', d.wearPct == null ? '—' : `${d.wearPct}%`);
+    setField('power_on', d.powerOnHours == null ? '-' : fmtDuration(d.powerOnHours * 3600));
+    setField('mountpoints', d.mountpoints && d.mountpoints.length ? d.mountpoints.join(', ') : '-');
+    setField('reallocated', d.reallocatedSectors == null ? '-' : String(d.reallocatedSectors));
+    setField('pending', d.pendingSectors == null ? '-' : String(d.pendingSectors));
+    setField('crc', d.crcErrors == null ? '-' : String(d.crcErrors));
+    setField('media_errors', d.mediaErrors == null ? '-' : String(d.mediaErrors));
+    setField('wear', d.wearPct == null ? '-' : `${d.wearPct}%`);
 
     setText(body.querySelector('#nas-dd-why-title'), T('disk.why_title', { status: health.label }));
     // The whole list, reason by reason in the reader's language; the node's
@@ -2913,8 +2913,8 @@ const TentaNasScreen = {
     // button only ever ended in a toast about a vdev that does not exist.
     // The membership card below says what applies instead.
     //
-    // A SMART test already in flight — a job this node runs, or a self-test
-    // the drive itself reports as running — disables both starters: the
+    // A SMART test already in flight - a job this node runs, or a self-test
+    // the drive itself reports as running - disables both starters: the
     // drive runs one self-test at a time, and a second long test used to be
     // one click away. The row is patched as one string and re-wired exactly
     // when it was rebuilt.
@@ -2941,10 +2941,10 @@ const TentaNasScreen = {
     if (arrayMember) {
       setText(body.querySelector('#nas-dd-pool-title'), d.role === 'other_org_array'
         ? T('disk.other_org_array_title')
-        : T('disk.array_title', { array: d.memberOf || '—' }));
+        : T('disk.array_title', { array: d.memberOf || '-' }));
       this.paintDiskArrayMembership(body, d);
     } else {
-      setText(body.querySelector('#nas-dd-pool-title'), T('disk.pool_errors_title', { pool: d.memberOf || '—' }));
+      setText(body.querySelector('#nas-dd-pool-title'), T('disk.pool_errors_title', { pool: d.memberOf || '-' }));
       this.paintDiskPoolErrors(body, pool, vdev, leaf);
     }
 
@@ -2972,7 +2972,7 @@ const TentaNasScreen = {
       name: a.name,
       value: a.value,
       raw: a.rawText || String(a.raw),
-      trend: a.rawWeekAgo == null ? '<span class="text-3">—</span>' : trendHtml(a.raw, a.rawWeekAgo),
+      trend: a.rawWeekAgo == null ? '<span class="text-3">-</span>' : trendHtml(a.raw, a.rawWeekAgo),
       status: { status: a.status === 'ok' ? 'ok' : a.status === 'critical' ? 'err' : a.status === 'warning' ? 'warn' : 'info', label: T('health.' + (['ok', 'warning', 'critical'].includes(a.status) ? a.status : 'unknown')), dot: true },
     })));
 
@@ -2984,13 +2984,13 @@ const TentaNasScreen = {
       <tf-column key="hours" label="${escapeAttr(T('disk.st_col_hours'))}" renderer="text" nowrap width="150"></tf-column>
     </tf-table>` : `<div class="muted">${escapeHtml(T('disk.no_self_tests'))}</div>`);
     setRowsIfChanged(testsHost.querySelector('#nas-st-table'), tests.map((t) => ({
-      date: t.startedAt ? fmtDate(t.startedAt) : '—',
+      date: t.startedAt ? fmtDate(t.startedAt) : '-',
       kind: { status: t.kind.toLowerCase().includes('extended') || t.kind.toLowerCase().includes('long') ? 'accent' : 'neutral', label: t.kind },
       result: `<tf-chip size="sm" status="${t.status === 'passed' ? 'ok' : t.status === 'running' ? 'info' : t.status === 'failed' ? 'err' : 'warn'}" dot label="${escapeAttr(T('disk.st_status_' + (['passed', 'failed', 'running'].includes(t.status) ? t.status : 'unknown')))}"></tf-chip> <span class="text-3">${escapeHtml(t.detail || '')}</span>`,
       // The SMART self-test log carries the disk's power-on counter at the
-      // test, never the test's own duration — the column says so, and a log
+      // test, never the test's own duration - the column says so, and a log
       // row without the counter shows nothing instead of a bogus "0 h".
-      hours: t.lifetimeHours ? `${t.lifetimeHours} h` : '—',
+      hours: t.lifetimeHours ? `${t.lifetimeHours} h` : '-',
     })));
 
     const historyDays = Number(res.historyDays) || 0;
@@ -3022,7 +3022,7 @@ const TentaNasScreen = {
 
   // The membership card of an Elastic Array disk (n04). Such a disk is a
   // branch of a union mount, not a vdev leaf, so it has no READ/WRITE/CKSUM
-  // counters to show — the old card said "Błędy z warstwy puli" above "Dysk
+  // counters to show - the old card said "Błędy z warstwy puli" above "Dysk
   // nie należy do żadnej puli", contradicting itself. It names the array and
   // the part the disk plays, says that replacing an array disk is withdrawn
   // (the node refuses it: dispatch/tentanas.rs `elastic_replace_disk`), and
@@ -3045,15 +3045,15 @@ const TentaNasScreen = {
       host.querySelector('[data-act="open-array"]').addEventListener('click', () => this.openArray(this.diskDetail.res.disk.memberOf));
     }
     const part = ARRAY_PART_KEYS[d.arrayRole];
-    setText(host.querySelector('[data-c="array"]'), d.memberOf || '—');
-    setText(host.querySelector('[data-c="part"]'), part ? T(part) : '—');
-    setText(host.querySelector('[data-act="open-array"]'), T('disk.array_open', { array: d.memberOf || '—' }));
+    setText(host.querySelector('[data-c="array"]'), d.memberOf || '-');
+    setText(host.querySelector('[data-c="part"]'), part ? T(part) : '-');
+    setText(host.querySelector('[data-act="open-array"]'), T('disk.array_open', { array: d.memberOf || '-' }));
   },
 
   // The pool's own view of this disk (n04): its READ/WRITE/CKSUM counters, the
   // leaf state inside its vdev and the last scrub. The five rows are a shape
   // that depends only on whether the disk is in a pool at all, so the shape is
-  // written once and each counter then moves on its own — an error that
+  // written once and each counter then moves on its own - an error that
   // appears must not rebuild the scrub line next to it.
   paintDiskPoolErrors(body, pool, vdev, leaf) {
     const host = body.querySelector('#nas-dd-pool');
@@ -3121,7 +3121,7 @@ const TentaNasScreen = {
   //
   // These two are NOT live streams: the node samples the disk itself and
   // publishes days of history, so a poll that brings the same series has
-  // nothing to draw. It must then leave both charts alone — mounting a new
+  // nothing to draw. It must then leave both charts alone - mounting a new
   // <tf-line-chart> every five seconds restarts the line's draw animation and
   // drops whatever the pointer was hovering. The series the node appends to is
   // what moves them, so the signature is the sample count plus the ends of the
@@ -3181,7 +3181,7 @@ const TentaNasScreen = {
   },
 
   // ---------------------------------------------------------------------------
-  // Job rows shared by the overview card and the tasks tab (n02/n15) — the
+  // Job rows shared by the overview card and the tasks tab (n02/n15) - the
   // markup and painter (`jobRowSkeleton`/`paintJobRow`) live in
   // modules/tentanas/tasks.js and are imported above; this is only the
   // cancel action the overview's delegated click listener (drawOverview)
@@ -3229,23 +3229,23 @@ const TentaNasScreen = {
         : `<tf-chip status="warn" dot label="${escapeAttr(T('elevation.chip_unarmed'))}"></tf-chip>`;
 
     // A helper that is not "ok" says WHY there instead of claiming a version
-    // match — the state is the actionable fact.
+    // match - the state is the actionable fact.
     const helperCompat = el.helperState === 'ok'
       ? T(el.coreCompatible ? 'elevation.compat_ok' : 'elevation.compat_bad')
       : T('elevation.helper_' + el.helperState);
     const helperValue = el.mode === 'helper'
-      ? `${escapeHtml(T('elevation.helper_value', { v: el.helperVersion || '—', compat: helperCompat }))} <span class="mono text-3">${escapeHtml(el.helperPath)}</span>`
+      ? `${escapeHtml(T('elevation.helper_value', { v: el.helperVersion || '-', compat: helperCompat }))} <span class="mono text-3">${escapeHtml(el.helperPath)}</span>`
       : escapeHtml(T('elevation.helper_absent'));
     const channelRows = [
       [T('elevation.row_helper'), helperValue],
-      // n16:169 states the validation result, not the path — provisioning only
+      // n16:169 states the validation result, not the path - provisioning only
       // leaves the file in place when `visudo -c` accepted it, so a present
       // sudoers file IS the OK. The path lives in the <details> block below.
-      [T('elevation.row_sudoers'), el.mode === 'helper' && el.helperState !== 'sudoers_missing' ? escapeHtml(T('elevation.sudoers_value')) : '—'],
+      [T('elevation.row_sudoers'), el.mode === 'helper' && el.helperState !== 'sudoers_missing' ? escapeHtml(T('elevation.sudoers_value')) : '-'],
       // "Provisioned by" is a name; a node provisioned before wave 9a by an
-      // account with no display name stored its user id — never shown
+      // account with no display name stored its user id - never shown
       // (owner's rule), the neutral dash instead.
-      [T('elevation.row_provisioning'), el.provisionedAt ? escapeHtml(T('elevation.provisioning_value', { date: fmtDate(el.provisionedAt), user: el.provisionedBy && !isOpaqueId(el.provisionedBy) ? el.provisionedBy : '—' })) : escapeHtml(T('elevation.provisioning_none'))],
+      [T('elevation.row_provisioning'), el.provisionedAt ? escapeHtml(T('elevation.provisioning_value', { date: fmtDate(el.provisionedAt), user: el.provisionedBy && !isOpaqueId(el.provisionedBy) ? el.provisionedBy : '-' })) : escapeHtml(T('elevation.provisioning_none'))],
       [T('elevation.row_audit'), `${escapeHtml(T('elevation.audit_value', { n: Number(el.auditEntries) || 0 }))} · <a data-act="audit-log">${escapeHtml(T('elevation.audit_link'))}</a>`],
       ...(el.mode === 'helper' ? [] : [
         [T('elevation.row_user'), `<span class="mono">${escapeHtml(el.coreUser)}</span>`],
@@ -3357,7 +3357,7 @@ const TentaNasScreen = {
       _feature: f,
       name: `<div class="cell-2"><div class="l1">${escapeHtml(T('feature.' + f.id))}${f.optional ? ` <span class="text-3">(${escapeHtml(T('env.optional'))})</span>` : ''}</div><div class="l2 mono">${escapeHtml([...(f.binaries || []), f.kernelModule ? `mod:${f.kernelModule}` : ''].filter(Boolean).join(' '))}</div></div>`,
       // 'exposed' is a warning, not an absence: the node HAS the hardware and
-      // the tools, and its RDMA interface also routes the world — a network
+      // the tools, and its RDMA interface also routes the world - a network
       // the admin can fix, which installing a package never would (§5.4b).
       // A feature this OpenZFS lacks, or has but TentaNas does not offer yet
       // (AnyRAID), is neither a fault nor something to install: the grey
@@ -3368,7 +3368,7 @@ const TentaNasScreen = {
       version: ((detail) => `<span class="mono"${detail.title ? ` title="${escapeAttr(detail.title)}"` : ''}>${escapeHtml([
         f.version ? `${f.version}${f.requiredVersion ? ` (≥ ${f.requiredVersion})` : ''}` : f.requiredVersion ? `≥ ${f.requiredVersion}` : '',
         detail.text,
-      ].filter(Boolean).join(' · ') || '—')}</span>`)(featureDetail(f, env.featureReasons)),
+      ].filter(Boolean).join(' · ') || '-')}</span>`)(featureDetail(f, env.featureReasons)),
     }));
     ftable.rowActions = (row, idx, currentRow) => {
       const live = () => currentRow?.() ?? row;
@@ -3392,10 +3392,10 @@ const TentaNasScreen = {
     otable.rows = others.map((n) => ({
       _node: n,
       // The node id is NOT a name and the mockups never show one (n16 prints
-      // `atlas`, `orion`) — not as text and not as a tooltip (owner's rule:
+      // `atlas`, `orion`) - not as text and not as a tooltip (owner's rule:
       // no ids anywhere in the GUI).
       name: `<div class="cell-2"><div class="l1">${escapeHtml(nodeLabel(n))}${n.isLocal ? ` <span class="text-3">(${escapeHtml(T('this_node'))})</span>` : ''}${n.online ? '' : ` <tf-chip status="info" label="${escapeAttr(T('offline'))}"></tf-chip>`}</div></div>`,
-      platform: n.instanceStatus === 'ready' ? (n.osName || '—') : T('instance.' + n.instanceStatus),
+      platform: n.instanceStatus === 'ready' ? (n.osName || '-') : T('instance.' + n.instanceStatus),
       channel: { status: channelIsUnarmed(nodeChannelMode(n)) ? 'warn' : 'ok', label: T('elevation.mode_' + nodeChannelMode(n)), dot: true },
       features: (n.features || []).join(' · ') || (n.instanceStatus === 'ready' ? T('env.features_unknown') : T('instance.' + n.instanceStatus)),
     }));
@@ -3445,7 +3445,7 @@ const TentaNasScreen = {
     const host = body.querySelector('#nas-env-arc');
     if (!host) return;
     // A read that FAILED says nothing about the ARC: a card already on
-    // screen stays as it is — the admin's unsaved slider with it — until the
+    // screen stays as it is - the admin's unsaved slider with it - until the
     // next read (critic wave 5, MINOR 6). Only an answer that has no ARC to
     // show replaces it.
     let failed = false;
@@ -3504,7 +3504,7 @@ const TentaNasScreen = {
       if (!ok) return;
       toast(T('arc.applied'), 'success');
       // The node's cap is the admin's choice now: the next read shows it, and
-      // until then the slider is judged against it — moving back to the OLD
+      // until then the slider is judged against it - moving back to the OLD
       // cap is a change again, not "nothing to apply".
       state.current = p;
       state.dirty = false;
@@ -3613,7 +3613,7 @@ const TentaNasScreen = {
   // (the core keeps the secret in RAM for the node's TTL) and the action then
   // runs without a password. Returns the action's response or null.
   // `nameOf` (id -> the name the screen shows for it) lets a refusal that
-  // names a machine id — zpool's "cannot offline <leaf GUID>: …" — read as
+  // names a machine id - zpool's "cannot offline <leaf GUID>: …" - read as
   // that name in the toast; any other id stays hidden (`errMessage`).
   async withSudo(fn, title, isCurrent = () => true, nameOf = undefined) {
     const sourceNodeId = this.nodeId;
@@ -3907,7 +3907,7 @@ const TentaNasScreen = {
       // The post-install step has to retire itself. It is raised by `forceSetup`
       // and the wizard is the only thing that resolves it, so leaving it up
       // after a successful run tells an admin who just configured the node that
-      // nothing happened — at the exact moment the feature should show it
+      // nothing happened - at the exact moment the feature should show it
       // worked. Judge on the REFRESHED environment, not on the wizard's own
       // result: a wizard can report success while the channel still fails
       // `channelUnusable()`, and in that case the step must stay.
@@ -3985,7 +3985,7 @@ const TentaNasScreen = {
         const pre = win.querySelector('#nas-joblog');
         if (!head || !pre) return;
         patchHtml(head, `${escapeHtml(jobKindLabel(j.kind, j.subject))} <span${subject.words ? '' : ' class="mono"'}>${escapeHtml(subject.text)}</span> <tf-chip status="${jobTone(j.status)}" label="${escapeAttr(T('jobs.status_' + j.status))}"></tf-chip> · <span>${escapeHtml(T('jobs.started_by', { by: author.label, t: fmtAgo(j.startedAt) }))}</span>${jobErrorText(j) ? `<div class="num-err mt-sm">${escapeHtml(jobErrorText(j))}</div>` : ''}`);
-        // A multi-disk job's lines, each disk by name with its own state —
+        // A multi-disk job's lines, each disk by name with its own state -
         // patched line by line, like the running-job row.
         if (hasJobLines(j)) paintJobDisks(win.querySelector('#nas-joblog-disks'), j);
         paintJobLog(pre, jobLogLines(j.log, this.nodeNameOf()));
@@ -4007,7 +4007,7 @@ const TentaNasScreen = {
 // and the label, so "Uzbrój" never appears on a disk alert.
 /// The subject kind, in the reader's language. It reaches the UI as a raw
 /// enum string (`pool`, `disk`, `target`, …) and used to be printed that way
-/// in the alert subline — one English word in the middle of a Polish sentence.
+/// in the alert subline - one English word in the middle of a Polish sentence.
 /// An unknown kind falls back to itself: a new alert source is still readable,
 /// just untranslated, which is better than an empty subline.
 function subjectKindLabel(kind) {
@@ -4017,20 +4017,20 @@ function subjectKindLabel(kind) {
   return label === `tentanas.${key}` ? kind : label;
 }
 
-// An alert's `subjectId` is a NAME for most kinds — the node passes `spec.name`
-// for an array, `row.name` for a target — and printing it is the point: "target
+// An alert's `subjectId` is a NAME for most kinds - the node passes `spec.name`
+// for an array, `row.name` for a target - and printing it is the point: "target
 // vm-store" is what an admin recognises. For two kinds it is a machine id
 // instead: a disk raises on `wwn-5000cca27dc7a4c6` (disks.rs builds it as
 // `wwn-<hex>` / `sn-<serial>`) and an approval on the request UUID. Those say
 // nothing the title has not already said, so the subline drops them rather
-// than deciding per kind — a kind added later must not silently start
+// than deciding per kind - a kind added later must not silently start
 // printing a GUID.
 // `dev-<name>` is the third shape `disks.rs` gives a disk: a virtual disk with
 // neither a WWN nor a serial is keyed by its kernel name behind that prefix,
 // and the title already names it. Only a `disk` subject can take that shape;
 // every other kind's subject is a pool/target/array/dataset name that must
 // not be hidden just because it starts with the same prefix (a pool named
-// `usb-backup`, a target `pci-store`) or is all digits (a pool `2024`) — so
+// `usb-backup`, a target `pci-store`) or is all digits (a pool `2024`) - so
 // only `disk` uses the disk rule, everything else (including `approval`,
 // whose subject is a request UUID) uses the narrower opaque rule.
 // The shapes live in machine-id.js, shared with the job rows.
@@ -4050,7 +4050,7 @@ function alertTarget(alert) {
   }
   if (alert.subjectKind === 'pool') return { act: 'pool', tab: 'pools', extra: { pool: alert.subjectId } };
   // An Elastic Array raises on its NAME (`elastic.rs`, `scheduler.rs`), and
-  // what the alert asks for — a restore, a repair, a settled mover — is done
+  // what the alert asks for - a restore, a repair, a settled mover - is done
   // on that array's own pane. Without this branch the button led to the
   // Overview the admin was already on.
   if (alert.subjectKind === 'elastic-array' && alert.subjectId) {
@@ -4072,7 +4072,7 @@ function alertTarget(alert) {
   }
   // The node-wide reconcile alert (`targets:reconcile`): "this node cannot
   // reach the state it decided on". It is about the block targets as a whole,
-  // so it lands on the same tab as they do — and its button is named after
+  // so it lands on the same tab as they do - and its button is named after
   // that tab, not "Details", which is this app's word for a detail screen.
   // Without this branch it fell through to the Dashboard, which is where the
   // admin already was.
@@ -4084,7 +4084,7 @@ function alertTarget(alert) {
 
 // n02 IOPS tile: the value now against the node's own mean over the last
 // hour ("+12% vs śr. godzinowa"). A sampler that has not built a baseline
-// yet — or a node that was idle for the whole hour — has no percentage to
+// yet - or a node that was idle for the whole hour - has no percentage to
 // show, so the tile names the mean instead of dividing by zero.
 function iopsBaseline(now, hourAvg) {
   const avg = Number(hourAvg) || 0;
@@ -4111,7 +4111,7 @@ const ARRAY_PART_KEYS = {
   parity: 'role.array_parity',
 };
 
-// A disk the node counts as a branch of an Elastic Array — this
+// A disk the node counts as a branch of an Elastic Array - this
 // organisation's (`array_member`) or another's (`other_org_array`, name
 // blanked). Its `memberOf` is an ARRAY name, never a ZFS pool.
 function isArrayMember(disk) {
@@ -4139,7 +4139,7 @@ function roleChipLabel(disk) {
   // "used" is the catch-all `role_of` falls back to: not system, not in a pool
   // or array, not mounted, but carrying a filesystem signature. On a real
   // machine it covers 23 of 29 disks, and on its own ("Zajęty") it tells the
-  // reader nothing they can act on — so name what occupies the disk whenever
+  // reader nothing they can act on - so name what occupies the disk whenever
   // the inventory knows it.
   if (!disk.memberOf) {
     const base = T('role.' + disk.role);
@@ -4147,7 +4147,7 @@ function roleChipLabel(disk) {
   }
   // An Elastic Array is not a pool: it is a union mount over per-disk
   // filesystems, so it has no vdev and no RAID layout. `vdevRole`/`vdevKind`
-  // therefore may NOT carry its members — `vdevRole === 'data'` would send the
+  // therefore may NOT carry its members - `vdevRole === 'data'` would send the
   // label through `layoutLabel(vdevKind)` and print a RAID layout for a union
   // branch. The array carries its own field, and the second half names the
   // PART the disk plays, because that is what differs in what the admin does
@@ -4200,7 +4200,7 @@ function diskReasonChip(d) {
 
 // Writes a tf-table's rows, but only when the rendered rows really differ.
 // tf-table recycles its <tr> elements, yet `set rows` still re-renders every
-// cell — and `_writeCell` rebuilds a chip span unconditionally. The tables on
+// cell - and `_writeCell` rebuilds a chip span unconditionally. The tables on
 // a disk (SMART attributes, the self-test log) move only when the node
 // re-reads SMART, minutes apart, so an unchanged poll must not pay for a
 // full render pass over them.
@@ -4245,15 +4245,15 @@ function normalizeNode(n) {
 // NOT in the summary a node publishes: every tenant of every node reads that
 // row, so fleet.rs publishes them as 0 and fills them in only on the row of
 // the node that answered the list, with the asking organisation's own
-// figures — and says so with `perOrgCounted` (`scope_local_org_figures`),
+// figures - and says so with `perOrgCounted` (`scope_local_org_figures`),
 // which is false when either scoped read failed. `isLocal` alone could not
 // tell a real 0 from a read that gave up. Wherever it is not set, those
-// zeros mean "not counted", never "none" — the local row included.
+// zeros mean "not counted", never "none" - the local row included.
 function perOrgCounted(n) {
   return Boolean(n && n.isLocal && n.perOrgCounted === true);
 }
 
-// Whether a fleet row carries BOTH lists the Sharing tab is made of — the
+// Whether a fleet row carries BOTH lists the Sharing tab is made of - the
 // shares and the block targets. Either one missing makes the row's resources
 // unknown, not "the half that came back".
 function fleetRowAnswered(r) {
@@ -4263,7 +4263,7 @@ function fleetRowAnswered(r) {
 
 // Who may connect to a block target, for the fleet's "Montowania" column: the
 // allowlist size in the protocol's own noun, and in brackets what n01 puts
-// there — an iSCSI target's authentication method ("2 initiatory (CHAP)"),
+// there - an iSCSI target's authentication method ("2 initiatory (CHAP)"),
 // an NVMe-oF target's transports ("1 host NQN (TCP+RDMA)", critic wave 7,
 // MINOR 9). An empty allowlist is "anyone who reaches the portal", said as
 // such.
@@ -4279,8 +4279,8 @@ function targetClientsText(t) {
   return method === 'none' ? who : `${who} (${targetAuthLabel(method)})`;
 }
 
-// The organisation's shared resources on one node — SMB/NFS shares and block
-// targets together, as the Sharing tab lists them — as far as this screen
+// The organisation's shared resources on one node - SMB/NFS shares and block
+// targets together, as the Sharing tab lists them - as far as this screen
 // knows them: the local row's scoped figure (its errors are already in its
 // `health`), or, for a remote node, the two lists that node answered itself
 // for this organisation on the fleet poll. Null when nobody counted them.
@@ -4293,7 +4293,7 @@ function nodeShares(n, fleetRows) {
   return { total: items.length, errors: items.filter((s) => s.state === 'error').length };
 }
 
-// Why a node's share count is "—": the node did not answer the share or the
+// Why a node's share count is "-": the node did not answer the share or the
 // target list this screen asked it for (its row carries the error), or it
 // answered but the count is per organisation and not sent between nodes. Two
 // different facts; the old hint said the second for both.
@@ -4308,9 +4308,9 @@ function nodeCardHealth(n, shares) {
   return shares && shares.errors > 0 && n.health === 'ok' ? 'warning' : n.health;
 }
 
-// "—" for a figure nobody counted, with the reason as its tooltip.
+// "-" for a figure nobody counted, with the reason as its tooltip.
 function notCountedHtml(hint) {
-  return `<span class="text-3" data-not-counted title="${escapeAttr(hint)}">—</span>`;
+  return `<span class="text-3" data-not-counted title="${escapeAttr(hint)}">-</span>`;
 }
 
 // The Pools and Shares badges of the tab strip for one node. The Pools count
@@ -4320,9 +4320,9 @@ function nodeTabCounts(n, fleetRows) {
   const shares = nodeShares(n, fleetRows);
   const counted = perOrgCounted(n);
   return {
-    pools: counted ? String((Number(n.poolsTotal) || 0) + (Number(n.arraysTotal) || 0)) : '—',
+    pools: counted ? String((Number(n.poolsTotal) || 0) + (Number(n.arraysTotal) || 0)) : '-',
     poolsTitle: counted ? null : T('fleet.arrays_not_counted_hint'),
-    shares: shares ? String(shares.total) : '—',
+    shares: shares ? String(shares.total) : '-',
     sharesTitle: shares ? null : sharesNotCountedHint(n, fleetRows),
   };
 }

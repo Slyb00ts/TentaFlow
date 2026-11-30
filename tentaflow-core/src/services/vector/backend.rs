@@ -1,4 +1,4 @@
-// ============ File: services/vector/backend.rs — VectorBackend trait + Metric enum ============
+// ============ File: services/vector/backend.rs - VectorBackend trait + Metric enum ============
 //
 // Trait abstraction so that future fallbacks (`hnsw_rs` for mobile when
 // cross-compiling usearch's C++ core proves too painful, or `QdrantBackend`
@@ -65,7 +65,7 @@ pub struct UpsertItem<'a> {
 /// Per-namespace backend. Implementations must be cheap to clone (typically
 /// `Arc<Self>` wrapping an internal lock around the native handle). All
 /// operations are synchronous because usearch's native methods are not async
-/// and run in O(log N) time on a single thread — fast enough that we do not
+/// and run in O(log N) time on a single thread - fast enough that we do not
 /// need to ship them off to a blocking pool for F1c scale (<=1M vectors).
 pub trait VectorBackend: Send + Sync {
     /// Insert or replace the vector under `ref_id`, with optional typed metadata
@@ -119,7 +119,7 @@ pub trait VectorBackend: Send + Sync {
 
     /// Remove the vector under `ref_id`. Returns `true` if the key existed.
     /// Implementations MUST persist to disk before returning Ok so that a
-    /// successful return implies durability — callers rely on this to expose
+    /// successful return implies durability - callers rely on this to expose
     /// "delete succeeded" upstream without a separate save step.
     fn delete(&self, ref_id: u64) -> Result<bool>;
 
@@ -139,13 +139,13 @@ pub trait VectorBackend: Send + Sync {
     /// Make the live collection's metadata schema equal `desired` (schema
     /// reconciliation on addon update). `stored` is the schema currently
     /// recorded for the namespace. Implementations apply this however their
-    /// engine allows — embedded zvec rebuilds the collection (its online DDL is
+    /// engine allows - embedded zvec rebuilds the collection (its online DDL is
     /// numeric-only), external Milvus adds the new columns online (and errors on
     /// a field removal, which Milvus cannot do online). A no-op `Ok` when the
     /// schema already matches.
     fn reconcile_fields(&self, stored: &[FieldSpec], desired: &[FieldSpec]) -> Result<()>;
 
-    /// Geometry of this index — used by the namespace manager to validate
+    /// Geometry of this index - used by the namespace manager to validate
     /// that addon-supplied vectors match the declared dimension.
     fn dim(&self) -> u32;
     fn metric(&self) -> Metric;

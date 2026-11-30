@@ -1,4 +1,4 @@
-// ============ File: model.rs — Process graph validation and structured gateway joins ============
+// ============ File: model.rs - Process graph validation and structured gateway joins ============
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 

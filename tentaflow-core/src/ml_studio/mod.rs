@@ -1,4 +1,4 @@
-// ===== File: ml_studio/mod.rs — native ML Studio core module =====
+// ===== File: ml_studio/mod.rs - native ML Studio core module =====
 //
 // ML Studio is a native core module (not a WASM addon). It owns a SEPARATE
 // SQLite database (`ml_studio.db`) with its own pool and migrations; identity

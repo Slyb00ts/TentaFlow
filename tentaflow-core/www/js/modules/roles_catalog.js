@@ -1,4 +1,4 @@
-// ============ File: roles_catalog.js — Katalog ról biznesowych (admin) ============
+// ============ File: roles_catalog.js - Katalog ról biznesowych (admin) ============
 //
 // Administracyjny katalog rol opisujacych KIM ktos jest w organizacji
 // (handlowiec / PM techniczny / decydent klienta). Read-only dla zwyklych
@@ -16,115 +16,17 @@ import { I18n } from '/js/i18n.js';
 // Stale UI
 // =============================================================================
 
-const STRINGS = {
-  title: 'Katalog ról',
-  crumbManagement: 'Struktura organizacyjna',
-  crumbCatalog: 'Katalog ról',
-  subtitle: 'Definicje ról biznesowych — kto kim jest. Co rola może zrobić konfigurujesz w Uprawnieniach.',
-
-  actionNew: '+ Nowa rola',
-  actionSave: 'Zapisz',
-  actionCreate: 'Utwórz',
-  actionCancel: 'Anuluj',
-  actionDelete: 'Dezaktywuj rolę',
-  actionClose: 'Zamknij',
-
-  searchPh: 'Szukaj roli…',
-  readOnlyBanner: 'Widok tylko do odczytu — edycja zarezerwowana dla administratorów.',
-
-  kpiAll: 'Wszystkich ról',
-  kpiSales: 'Sales',
-  kpiTechnical: 'Technical',
-  kpiManagement: 'Management',
-  kpiExternal: 'External',
-
-  kpiDeltaAll: 'Wszystkie aktywne role',
-  kpiDeltaSales: 'Handlowiec L1/L2/Lead',
-  kpiDeltaTechnical: 'PM/Arch/Konsult.',
-  kpiDeltaManagement: 'Dyrektorzy/Prezes',
-  kpiDeltaExternal: 'Decydent/Sponsor/User',
-
-  filterAll: 'Wszystkie',
-  filterSales: 'sales',
-  filterTechnical: 'technical',
-  filterManagement: 'management',
-  filterExternal: 'external',
-  filterOther: 'other',
-
-  colName: 'Nazwa',
-  colKind: 'Kind',
-  colManager: 'is_manager',
-  colScope: 'Default visibility scope',
-  colActions: '',
-
-  managerYes: 'tak',
-  managerDash: '—',
-
-  emptyList: 'Brak ról w katalogu.',
-  emptyMatch: 'Brak ról pasujących do filtra.',
-  loading: 'Wczytywanie…',
-  loadFailed: 'Nie udało się załadować katalogu ról.',
-
-  modalCreateTitle: 'Nowa rola',
-  modalEditTitle: 'Edycja roli',
-  modalViewTitle: 'Podgląd roli',
-
-  sectionNamePerLocale: 'Nazwa (per język)',
-  sectionDescriptionPerLocale: 'Opis (per język)',
-  sectionPlatformTraits: 'Platformowe traity (strukturalne)',
-  labelName: 'Nazwa',
-  labelDescription: 'Opis',
-  labelSlug: 'Slug (stała, używana w kodzie)',
-  labelKind: 'Kind',
-  labelIcon: 'Ikona',
-  labelColor: 'Kolor (hex lub --css-var)',
-  labelIsManager: 'is_manager',
-  hintIsManager: 'Rola menedżerska. Używana w O1 do layoutu drzewa (manager nad podwładnymi).',
-  labelScope: 'Default visibility scope',
-  hintScope: 'Tylko sugestia dla addonów liczących permissions. Każdy addon i tak może override w P2.',
-  placeholderSlug: 'np. handlowiec_l1',
-  placeholderColor: '#a78bfa lub --accent-2',
-
-  scopeAssigned: 'assigned — widzi tylko zasoby do których jest przypisany',
-  scopeOwn: 'own — widzi tylko własne (gdzie jest owner)',
-  scopeSection: 'section — widzi swoją sekcję',
-  scopeDepartment: 'department — widzi swój dział (transitive)',
-  scopeAll: 'all — widzi wszystko',
-
-  iconNone: '(brak)',
-
-  errSlugRequired: 'Slug jest wymagany.',
-  errSlugFormat: 'Slug musi pasować do wzorca [a-z][a-z0-9_]*, max 50 znaków.',
-  errKindRequired: 'Kind jest wymagany.',
-  errNameRequired: 'Nazwa jest wymagana dla każdego aktywnego języka.',
-  errDescriptionPartial: 'Opis musi być uzupełniony dla wszystkich aktywnych języków albo żaden.',
-  errColorFormat: 'Kolor musi mieć format #rrggbb lub --nazwa-css-var.',
-  errIconUnknown: 'Nieznana ikona — wybierz z listy.',
-
-  saveOk: 'Zapisano.',
-  createOk: 'Rola utworzona.',
-  deactivateOk: 'Rola dezaktywowana.',
-  confirmDeactivate: 'Czy na pewno chcesz dezaktywować rolę „{name}"? Operacja jest miękkim usunięciem.',
-  loadDetailFailed: 'Nie udało się pobrać szczegółów roli.',
-
-  infoBannerTitle: 'Co rola może zrobić w danym addonie — konfigurujesz osobno',
-  infoBannerText: 'Akcje typu „edytuj deal", „zatwierdź budżet", „refakturuj koszt", „loguj czas" są regułami w P2 Permissions i referują role z tego katalogu. Tutaj rola to tylko kto to jest, w P2 co może.',
-  infoBannerCta: 'Otwórz P2 Permissions',
-
-  warnBannerTitle: 'Brakuje flag typu can_edit_deal / can_approve_budget?',
-  warnBannerText: 'Tutaj rola jest opisem kim ktoś jest. To co rola realnie może zrobić w konkretnym addonie konfigurujesz w P2 Permissions jako reguły (np. „role=pm_technical może edit deal gdy assigned_to_self"). Zapewnia to czystość: rola jest stała, reguły mogą się zmieniać per addon bez ruszania katalogu.',
-
-  footerNotice: 'Zmiany dotkną <strong>{n}</strong> osoby aktualnie pełniące tę rolę. Recalculation uprawnień ~5s.',
-  footerNoticeUnknown: 'Zmiany przeliczą uprawnienia dla wszystkich osób z tą rolą (~5s).',
-
-  kindLabels: {
-    sales: 'sales',
-    technical: 'technical',
-    management: 'management',
-    external: 'external',
-    other: 'other',
-  },
+const KIND_LABEL_KEYS = {
+  sales: 'roles_catalog.kind_sales',
+  technical: 'roles_catalog.kind_technical',
+  management: 'roles_catalog.kind_management',
+  external: 'roles_catalog.kind_external',
+  other: 'roles_catalog.kind_other',
 };
+
+function kindLabel(kind) {
+  return KIND_LABEL_KEYS[kind] ? I18n.t(KIND_LABEL_KEYS[kind]) : String(kind || '');
+}
 
 // Whitelist ikon zsynchronizowana z `services::role_catalog::ALLOWED_ICONS`.
 const ALLOWED_ICONS = [
@@ -167,7 +69,7 @@ let searchDebounceTimer = null;
 // =============================================================================
 
 const RolesCatalogScreen = {
-  title: STRINGS.title,
+  get title() { return I18n.t('nav.roles_catalog'); },
   render() {
     return `<div id="roles-catalog-root"></div>`;
   },
@@ -184,12 +86,12 @@ const RolesCatalogScreen = {
 
     const root = byId('roles-catalog-root');
     if (!root) return;
-    root.innerHTML = `<div class="rc-loading">${escapeHtml(STRINGS.loading)}</div>`;
+    root.innerHTML = `<div class="rc-loading">${escapeHtml(I18n.t('common.loading'))}</div>`;
 
     try {
       await Promise.all([loadRoles(), loadLocales()]);
     } catch (err) {
-      root.innerHTML = `<div class="rc-error">${escapeHtml(STRINGS.loadFailed)}: ${escapeHtml(err.message || '')}</div>`;
+      root.innerHTML = `<div class="rc-error">${escapeHtml(I18n.t('roles_catalog.load_failed'))}: ${escapeHtml(err.message || '')}</div>`;
       return;
     }
     state.currentEditorLocale = pickDefaultLocale();
@@ -216,7 +118,7 @@ const RolesCatalogScreen = {
 export default RolesCatalogScreen;
 
 // =============================================================================
-// Dane — binary protocol
+// Dane - binary protocol
 // =============================================================================
 
 async function loadRoles() {
@@ -247,7 +149,7 @@ function pickDefaultLocale() {
 }
 
 // =============================================================================
-// Render — glowny ekran
+// Render - glowny ekran
 // =============================================================================
 
 function renderScreen() {
@@ -256,12 +158,12 @@ function renderScreen() {
   const chev = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>';
 
   const newRoleBtn = state.isAdmin
-    ? `<tf-button variant="primary" id="rc-new">${escapeHtml(STRINGS.actionNew)}</tf-button>`
+    ? `<tf-button variant="primary" id="rc-new">${escapeHtml(I18n.t('roles_catalog.action_new'))}</tf-button>`
     : '';
 
   const readOnlyBanner = state.isAdmin
     ? ''
-    : `<div class="rc-readonly-banner">${escapeHtml(STRINGS.readOnlyBanner)}</div>`;
+    : `<div class="rc-readonly-banner">${escapeHtml(I18n.t('roles_catalog.read_only_banner'))}</div>`;
 
   // The strip is shared with the org-structure screen (same order and names as
   // its own); every tab but this one navigates there.
@@ -279,13 +181,13 @@ function renderScreen() {
     <div class="rc-screen">
       <div class="rc-topbar">
         <div class="rc-crumb">
-          <strong>${escapeHtml(STRINGS.crumbManagement)}</strong>
+          <strong>${escapeHtml(I18n.t('org_structure.title'))}</strong>
           <span class="sep">${chev}</span>
-          <span>${escapeHtml(STRINGS.crumbCatalog)}</span>
+          <span>${escapeHtml(I18n.t('nav.roles_catalog'))}</span>
         </div>
         ${orgTabs}
         <div class="rc-topbar-actions">
-          <tf-searchbox id="rc-search" placeholder="${escapeAttr(STRINGS.searchPh)}" debounce="200" value="${escapeAttr(state.searchQuery)}"></tf-searchbox>
+          <tf-searchbox id="rc-search" placeholder="${escapeAttr(I18n.t('roles_catalog.search_placeholder'))}" debounce="200" value="${escapeAttr(state.searchQuery)}"></tf-searchbox>
           ${newRoleBtn}
         </div>
       </div>
@@ -301,10 +203,10 @@ function renderScreen() {
       <div class="rc-info-banner">
         <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         <div class="rc-info-banner-body">
-          <div class="rc-info-banner-title">${escapeHtml(STRINGS.infoBannerTitle)}</div>
-          <div class="rc-info-banner-text">${escapeHtml(STRINGS.infoBannerText)}</div>
+          <div class="rc-info-banner-title">${escapeHtml(I18n.t('roles_catalog.info_banner_title'))}</div>
+          <div class="rc-info-banner-text">${escapeHtml(I18n.t('roles_catalog.info_banner_text'))}</div>
         </div>
-        <tf-button variant="ghost" size="sm" disabled>${escapeHtml(STRINGS.infoBannerCta)}</tf-button>
+        <tf-button variant="ghost" size="sm" disabled>${escapeHtml(I18n.t('roles_catalog.info_banner_cta'))}</tf-button>
       </div>
     </div>
   `;
@@ -325,11 +227,11 @@ function renderKpis() {
     </div>
   `;
   return [
-    tile('all', STRINGS.kpiAll, total, STRINGS.kpiDeltaAll),
-    tile('sales', STRINGS.kpiSales, byKind.sales || 0, STRINGS.kpiDeltaSales),
-    tile('technical', STRINGS.kpiTechnical, byKind.technical || 0, STRINGS.kpiDeltaTechnical),
-    tile('management', STRINGS.kpiManagement, byKind.management || 0, STRINGS.kpiDeltaManagement),
-    tile('external', STRINGS.kpiExternal, byKind.external || 0, STRINGS.kpiDeltaExternal),
+    tile('all', I18n.t('roles_catalog.kpi_all'), total, I18n.t('roles_catalog.kpi_hint_all')),
+    tile('sales', I18n.t('roles_catalog.kind_sales'), byKind.sales || 0, I18n.t('roles_catalog.kpi_hint_sales')),
+    tile('technical', I18n.t('roles_catalog.kind_technical'), byKind.technical || 0, I18n.t('roles_catalog.kpi_hint_technical')),
+    tile('management', I18n.t('roles_catalog.kind_management'), byKind.management || 0, I18n.t('roles_catalog.kpi_hint_management')),
+    tile('external', I18n.t('roles_catalog.kind_external'), byKind.external || 0, I18n.t('roles_catalog.kpi_hint_external')),
   ].join('');
 }
 
@@ -349,17 +251,17 @@ function renderFilterChips() {
     return `<tf-chip class="rc-filter-chip" clickable ${activeAttr} data-filter="${escapeAttr(filterId)}">${escapeHtml(label)}<span class="rc-chip-count">${escapeHtml(String(count))}</span></tf-chip>`;
   };
   return [
-    chip('all', STRINGS.filterAll, total),
-    chip('sales', STRINGS.filterSales, byKind.sales || 0),
-    chip('technical', STRINGS.filterTechnical, byKind.technical || 0),
-    chip('management', STRINGS.filterManagement, byKind.management || 0),
-    chip('external', STRINGS.filterExternal, byKind.external || 0),
-    chip('other', STRINGS.filterOther, byKind.other || 0),
+    chip('all', I18n.t('roles_catalog.filter_all'), total),
+    chip('sales', I18n.t('roles_catalog.kind_sales'), byKind.sales || 0),
+    chip('technical', I18n.t('roles_catalog.kind_technical'), byKind.technical || 0),
+    chip('management', I18n.t('roles_catalog.kind_management'), byKind.management || 0),
+    chip('external', I18n.t('roles_catalog.kind_external'), byKind.external || 0),
+    chip('other', I18n.t('roles_catalog.kind_other'), byKind.other || 0),
   ].join('');
 }
 
 // =============================================================================
-// Tabela — tf-table z renderem `html` per komorka.
+// Tabela - tf-table z renderem `html` per komorka.
 // =============================================================================
 
 function mountTable() {
@@ -368,7 +270,7 @@ function mountTable() {
   const visible = filteredRoles();
 
   if (visible.length === 0) {
-    const msg = state.roles.length === 0 ? STRINGS.emptyList : STRINGS.emptyMatch;
+    const msg = state.roles.length === 0 ? I18n.t('roles_catalog.empty_list') : I18n.t('roles_catalog.empty_match');
     host.innerHTML = `<div class="rc-empty">${escapeHtml(msg)}</div>`;
     return;
   }
@@ -380,10 +282,10 @@ function mountTable() {
   host.innerHTML = `
     <tf-table id="rc-table" sortable>
       <tf-column key="icon" label="" renderer="html"></tf-column>
-      <tf-column key="name" label="${escapeAttr(STRINGS.colName)}" renderer="html" sortable></tf-column>
-      <tf-column key="kind" label="${escapeAttr(STRINGS.colKind)}" renderer="chip"></tf-column>
-      <tf-column key="manager" label="${escapeAttr(STRINGS.colManager)}" renderer="html"></tf-column>
-      <tf-column key="scope" label="${escapeAttr(STRINGS.colScope)}" renderer="html"></tf-column>
+      <tf-column key="name" label="${escapeAttr(I18n.t('common.name'))}" renderer="html" sortable></tf-column>
+      <tf-column key="kind" label="${escapeAttr(I18n.t('roles_catalog.label_kind'))}" renderer="chip"></tf-column>
+      <tf-column key="manager" label="${escapeAttr(I18n.t('roles_catalog.label_is_manager'))}" renderer="html"></tf-column>
+      <tf-column key="scope" label="${escapeAttr(I18n.t('roles_catalog.label_scope'))}" renderer="html"></tf-column>
       ${editColHeader}
     </tf-table>
   `;
@@ -425,13 +327,13 @@ function roleToRow(role) {
       <div class="rc-slug">${escapeHtml(role.slug)}</div>
     </div>
   `;
-  const kindChip = { status: kindChipStatus(role.kind), label: role.kind };
+  const kindChip = { status: kindChipStatus(role.kind), label: kindLabel(role.kind) };
   const managerHtml = role.isManager
-    ? `<span class="tf-chip ok"><span class="tf-chip-dot"></span>${escapeHtml(STRINGS.managerYes)}</span>`
-    : `<span class="rc-muted">${escapeHtml(STRINGS.managerDash)}</span>`;
+    ? `<span class="tf-chip ok"><span class="tf-chip-dot"></span>${escapeHtml(I18n.t('common.yes'))}</span>`
+    : `<span class="rc-muted">-</span>`;
   const scopeHtml = role.defaultVisibilityScope
     ? `<span class="tf-chip info">${escapeHtml(role.defaultVisibilityScope)}</span>`
-    : `<span class="rc-muted">${escapeHtml(STRINGS.managerDash)}</span>`;
+    : `<span class="rc-muted">-</span>`;
   const actionsHtml = state.isAdmin
     ? `<tf-button variant="ghost" size="sm" icon="edit" data-action="edit" data-role-id="${escapeAttr(role.id)}"></tf-button>`
     : '';
@@ -497,7 +399,7 @@ function wireScreen(root) {
         rerenderKpisAndChips();
         mountTable();
       } catch (err) {
-        toast(err.message || STRINGS.loadFailed, 'error');
+        toast(err.message || I18n.t('roles_catalog.load_failed'), 'error');
       }
     });
   }
@@ -513,11 +415,11 @@ function wireScreen(root) {
       rerenderKpisAndChips();
       mountTable();
     } catch (err) {
-      toast(err.message || STRINGS.loadFailed, 'error');
+      toast(err.message || I18n.t('roles_catalog.load_failed'), 'error');
     }
   });
 
-  // Edit button bezposrednio w komorce akcji — interceptuje przed row-click.
+  // Edit button bezposrednio w komorce akcji - interceptuje przed row-click.
   root.querySelector('#rc-table-host')?.addEventListener('click', (e) => {
     const editBtn = e.target.closest('[data-action="edit"][data-role-id]');
     if (!editBtn) return;
@@ -531,12 +433,12 @@ async function openRoleDetail(id) {
   try {
     const detail = await fetchRoleDetail(id);
     if (!detail) {
-      toast(STRINGS.loadDetailFailed, 'error');
+      toast(I18n.t('roles_catalog.load_detail_failed'), 'error');
       return;
     }
     openEditor(state.isAdmin ? 'edit' : 'view', detail);
   } catch (err) {
-    toast(err.message || STRINGS.loadDetailFailed, 'error');
+    toast(err.message || I18n.t('roles_catalog.load_detail_failed'), 'error');
   }
 }
 
@@ -548,7 +450,7 @@ function rerenderKpisAndChips() {
 }
 
 // =============================================================================
-// Editor — modal tf-window z formularzem 2-kolumnowym
+// Editor - modal tf-window z formularzem 2-kolumnowym
 // =============================================================================
 
 function openEditor(mode, detail) {
@@ -560,8 +462,8 @@ function openEditor(mode, detail) {
 
   const win = document.createElement('tf-window');
   const title = mode === 'create'
-    ? STRINGS.modalCreateTitle
-    : (mode === 'view' ? STRINGS.modalViewTitle : STRINGS.modalEditTitle);
+    ? I18n.t('roles_catalog.modal_create_title')
+    : (mode === 'view' ? I18n.t('roles_catalog.modal_view_title') : I18n.t('roles_catalog.modal_edit_title'));
   win.setAttribute('title', title);
   win.setAttribute('icon', 'edit');
   win.setAttribute('buttons', 'close');
@@ -645,7 +547,7 @@ function renderEditorBody() {
   const nameValue = fd.nameByLocale[currentLoc] ?? '';
   const descValue = fd.descriptionByLocale[currentLoc] ?? '';
 
-  // Tabki jezykow — value = currentEditorLocale, kazda tabka ma marker
+  // Tabki jezykow - value = currentEditorLocale, kazda tabka ma marker
   // wypelnienia jako prefix w label.
   const localeNameTabs = state.locales.map((loc) => {
     const filled = (fd.nameByLocale[loc.code] || '').trim();
@@ -660,21 +562,21 @@ function renderEditorBody() {
   }).join('');
 
   const kindOptions = KIND_VALUES.map((k) =>
-    `<option value="${escapeAttr(k)}" ${fd.kind === k ? 'selected' : ''}>${escapeHtml(STRINGS.kindLabels[k])}</option>`,
+    `<option value="${escapeAttr(k)}" ${fd.kind === k ? 'selected' : ''}>${escapeHtml(kindLabel(k))}</option>`,
   ).join('');
 
   const scopeOptionLabels = {
-    assigned: STRINGS.scopeAssigned,
-    own: STRINGS.scopeOwn,
-    section: STRINGS.scopeSection,
-    department: STRINGS.scopeDepartment,
-    all: STRINGS.scopeAll,
+    assigned: I18n.t('roles_catalog.scope_assigned'),
+    own: I18n.t('roles_catalog.scope_own'),
+    section: I18n.t('roles_catalog.scope_section'),
+    department: I18n.t('roles_catalog.scope_department'),
+    all: I18n.t('roles_catalog.scope_all'),
   };
   const scopeOptions = SCOPE_VALUES.map((s) =>
     `<option value="${escapeAttr(s)}" ${fd.defaultVisibilityScope === s ? 'selected' : ''}>${escapeHtml(scopeOptionLabels[s])}</option>`,
   ).join('');
 
-  const iconOptions = [`<option value="">${escapeHtml(STRINGS.iconNone)}</option>`]
+  const iconOptions = [`<option value="">${escapeHtml(I18n.t('roles_catalog.icon_none'))}</option>`]
     .concat(ALLOWED_ICONS.map((ic) =>
       `<option value="${escapeAttr(ic)}" ${fd.icon === ic ? 'selected' : ''}>${escapeHtml(ic.replace(/^i-/, ''))}</option>`,
     )).join('');
@@ -692,7 +594,7 @@ function renderEditorBody() {
       <div class="rc-editor-col">
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.sectionNamePerLocale)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.section_name_per_locale'))}</label>
           <tf-tabs variant="underline" value="name-${escapeAttr(currentLoc)}" id="rc-name-tabs">
             ${localeNameTabs}
           </tf-tabs>
@@ -708,16 +610,16 @@ function renderEditorBody() {
 
         <div class="rc-field">
           <tf-input
-            label="${escapeAttr(STRINGS.labelSlug)}"
+            label="${escapeAttr(I18n.t('roles_catalog.label_slug'))}"
             value="${escapeAttr(fd.slug)}"
-            placeholder="${escapeAttr(STRINGS.placeholderSlug)}"
+            placeholder="${escapeAttr(I18n.t('roles_catalog.placeholder_slug'))}"
             ${slugDisabled ? 'disabled' : ''}
             data-field="slug"></tf-input>
           ${errBlock('slug')}
         </div>
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.labelKind)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.label_kind'))}</label>
           <tf-select value="${escapeAttr(fd.kind)}" ${disabledAttr} data-field="kind">
             ${kindOptions}
           </tf-select>
@@ -725,7 +627,7 @@ function renderEditorBody() {
         </div>
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.sectionDescriptionPerLocale)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.section_description_per_locale'))}</label>
           <tf-tabs variant="underline" value="desc-${escapeAttr(currentLoc)}" id="rc-desc-tabs">
             ${localeDescTabs}
           </tf-tabs>
@@ -740,7 +642,7 @@ function renderEditorBody() {
         </div>
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.labelIcon)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.label_icon'))}</label>
           <tf-select value="${escapeAttr(fd.icon)}" ${disabledAttr} data-field="icon">
             ${iconOptions}
           </tf-select>
@@ -748,13 +650,13 @@ function renderEditorBody() {
         </div>
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.labelColor)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.label_color'))}</label>
           <div class="rc-color-row">
             <div class="rc-color-swatch" id="rc-color-preview" style="${colorPreviewStyle}"></div>
             <tf-input
               label=""
               value="${escapeAttr(fd.colorHint)}"
-              placeholder="${escapeAttr(STRINGS.placeholderColor)}"
+              placeholder="${escapeAttr(I18n.t('roles_catalog.placeholder_color'))}"
               ${disabledAttr}
               data-field="colorHint"></tf-input>
           </div>
@@ -766,29 +668,29 @@ function renderEditorBody() {
       <div class="rc-editor-col">
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.sectionPlatformTraits)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.section_platform_traits'))}</label>
           <div class="rc-toggle-row">
             <tf-toggle data-field="isManager" ${fd.isManager ? 'checked' : ''} ${disabledAttr}></tf-toggle>
             <div class="rc-toggle-text">
-              <div class="rc-toggle-label">${escapeHtml(STRINGS.labelIsManager)}</div>
-              <div class="rc-toggle-hint">${escapeHtml(STRINGS.hintIsManager)}</div>
+              <div class="rc-toggle-label">${escapeHtml(I18n.t('roles_catalog.label_is_manager'))}</div>
+              <div class="rc-toggle-hint">${escapeHtml(I18n.t('roles_catalog.hint_is_manager'))}</div>
             </div>
           </div>
         </div>
 
         <div class="rc-field">
-          <label class="rc-section-label">${escapeHtml(STRINGS.labelScope)}</label>
+          <label class="rc-section-label">${escapeHtml(I18n.t('roles_catalog.label_scope'))}</label>
           <tf-select value="${escapeAttr(fd.defaultVisibilityScope)}" ${disabledAttr} data-field="defaultVisibilityScope">
             ${scopeOptions}
           </tf-select>
-          <div class="rc-toggle-hint">${escapeHtml(STRINGS.hintScope)}</div>
+          <div class="rc-toggle-hint">${escapeHtml(I18n.t('roles_catalog.hint_scope'))}</div>
         </div>
 
         <div class="rc-warn-banner">
           <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
           <div>
-            <div class="rc-warn-banner-title">${escapeHtml(STRINGS.warnBannerTitle)}</div>
-            <div class="rc-warn-banner-text">${escapeHtml(STRINGS.warnBannerText)}</div>
+            <div class="rc-warn-banner-title">${escapeHtml(I18n.t('roles_catalog.warn_banner_title'))}</div>
+            <div class="rc-warn-banner-text">${escapeHtml(I18n.t('roles_catalog.warn_banner_text'))}</div>
           </div>
         </div>
 
@@ -804,29 +706,29 @@ function renderEditorFooter() {
     return `
       <div class="rc-footer-left"></div>
       <div class="rc-footer-right">
-        <tf-button variant="ghost" data-action="cancel">${escapeHtml(STRINGS.actionClose)}</tf-button>
+        <tf-button variant="ghost" data-action="cancel">${escapeHtml(I18n.t('common.close'))}</tf-button>
       </div>
     `;
   }
   const noticeHtml = state.editorMode === 'edit'
-    ? `<div class="rc-footer-notice">${STRINGS.footerNoticeUnknown}</div>`
+    ? `<div class="rc-footer-notice">${escapeHtml(I18n.t('roles_catalog.footer_notice'))}</div>`
     : '';
   const deleteBtn = state.editorMode === 'edit'
-    ? `<tf-button variant="danger" icon="trash" data-action="deactivate">${escapeHtml(STRINGS.actionDelete)}</tf-button>`
+    ? `<tf-button variant="danger" icon="trash" data-action="deactivate">${escapeHtml(I18n.t('roles_catalog.action_deactivate'))}</tf-button>`
     : '';
-  const saveLabel = state.editorMode === 'create' ? STRINGS.actionCreate : STRINGS.actionSave;
+  const saveLabel = state.editorMode === 'create' ? I18n.t('common.create') : I18n.t('common.save');
   return `
     <div class="rc-footer-left">${noticeHtml}</div>
     <div class="rc-footer-right">
       ${deleteBtn}
-      <tf-button variant="ghost" data-action="cancel">${escapeHtml(STRINGS.actionCancel)}</tf-button>
+      <tf-button variant="ghost" data-action="cancel">${escapeHtml(I18n.t('common.cancel'))}</tf-button>
       <tf-button variant="primary" data-action="save">${escapeHtml(saveLabel)}</tf-button>
     </div>
   `;
 }
 
 function wireEditor(win, body, foot, cleanup) {
-  // Tabki jezyka — zmiana wartosci tf-tabs przelacza widoczna locale w inputach
+  // Tabki jezyka - zmiana wartosci tf-tabs przelacza widoczna locale w inputach
   // bez przerysowania calego body (nie tracimy focusu, animacja indykatora dziala).
   body.addEventListener('change', (e) => {
     const target = e.target;
@@ -925,10 +827,10 @@ function wireEditor(win, body, foot, cleanup) {
       syncCurrentInputsToState(body);
       const fd = state.formData;
       const name = pickTranslation(toPairs(fd.nameByLocale), state.currentLocale) || fd.slug;
-      if (!confirm(STRINGS.confirmDeactivate.replace('{name}', name))) return;
+      if (!confirm(I18n.t('roles_catalog.confirm_deactivate', { name }))) return;
       try {
         await ApiBinary.action('roleCatalogDeactivateRequest', { id: fd.id });
-        toast(STRINGS.deactivateOk, 'success');
+        toast(I18n.t('roles_catalog.toast_deactivated'), 'success');
         cleanup();
         await loadRoles();
         renderScreen();
@@ -948,10 +850,10 @@ function wireEditor(win, body, foot, cleanup) {
       try {
         if (state.editorMode === 'create') {
           await submitCreate();
-          toast(STRINGS.createOk, 'success');
+          toast(I18n.t('roles_catalog.toast_created'), 'success');
         } else {
           await submitUpdate();
-          toast(STRINGS.saveOk, 'success');
+          toast(I18n.t('common.saved'), 'success');
         }
         cleanup();
         await loadRoles();
@@ -1044,29 +946,29 @@ function validateForm() {
 
   if (state.editorMode === 'create') {
     if (!fd.slug || !fd.slug.trim()) {
-      errors.slug = STRINGS.errSlugRequired;
+      errors.slug = I18n.t('roles_catalog.err_slug_required');
     } else if (!SLUG_REGEX.test(fd.slug) || fd.slug.length > 50) {
-      errors.slug = STRINGS.errSlugFormat;
+      errors.slug = I18n.t('roles_catalog.err_slug_format');
     }
   }
 
   if (!fd.kind || !KIND_VALUES.includes(fd.kind)) {
-    errors.kind = STRINGS.errKindRequired;
+    errors.kind = I18n.t('roles_catalog.err_kind_required');
   }
 
   const missingName = state.locales.find((loc) => !(fd.nameByLocale[loc.code] || '').trim());
-  if (missingName) errors.name = STRINGS.errNameRequired;
+  if (missingName) errors.name = I18n.t('roles_catalog.err_name_required');
 
   const descFilled = state.locales.filter((loc) => (fd.descriptionByLocale[loc.code] || '').trim());
   if (descFilled.length > 0 && descFilled.length < state.locales.length) {
-    errors.description = STRINGS.errDescriptionPartial;
+    errors.description = I18n.t('roles_catalog.err_description_partial');
   }
 
   if (fd.colorHint && !COLOR_REGEX.test(fd.colorHint)) {
-    errors.colorHint = STRINGS.errColorFormat;
+    errors.colorHint = I18n.t('roles_catalog.err_color_format');
   }
   if (fd.icon && !ALLOWED_ICONS.includes(fd.icon)) {
-    errors.icon = STRINGS.errIconUnknown;
+    errors.icon = I18n.t('roles_catalog.err_icon_unknown');
   }
   return errors;
 }

@@ -1,4 +1,4 @@
-// ===== File: safetensors.rs — mmap safetensors loader (single-file + HF sharded index) =====
+// ===== File: safetensors.rs - mmap safetensors loader (single-file + HF sharded index) =====
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -29,7 +29,7 @@ fn dtype_from_st(s: &str) -> Result<DType> {
         "I16" => DType::I16,
         "U16" => DType::U16,
         "I32" => DType::I32,
-        // MLX pakuje kwantyzowane wagi w U32 — bez tego wpisu checkpoint MLX
+        // MLX pakuje kwantyzowane wagi w U32 - bez tego wpisu checkpoint MLX
         // nie daje się nawet otworzyć.
         "U32" => DType::U32,
         "I64" => DType::I64,

@@ -1,5 +1,5 @@
 # =============================================================================
-# File: tentaflow.service.in — systemd unit template
+# File: tentaflow.service.in - systemd unit template
 # =============================================================================
 # The installer substitutes @PREFIX@, @HOME@, @CONFIG@, @CONFIG_DIR@ and @USER@.
 # This template is the ONE source of truth for the unit: an installer that
@@ -18,7 +18,7 @@ Group=@USER@
 ExecStart=@PREFIX@/current/tentaflow --config @CONFIG@
 WorkingDirectory=@HOME@
 # Without TENTAFLOW_HOME the binary falls back to ~/.tentaflow and then to its
-# own directory — which is a versioned install dir, so every update would strip
+# own directory - which is a versioned install dir, so every update would strip
 # the node of its data.
 Environment=TENTAFLOW_HOME=@HOME@
 Environment=DOCKER_BUILDKIT=1

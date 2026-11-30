@@ -1,6 +1,6 @@
 // =============================================================================
 // File: modules/events.js
-// Description: Zdarzenia — the browser over the run event log (§2.10). Three
+// Description: Zdarzenia - the browser over the run event log (§2.10). Three
 //   bands: filters, <tf-run-timeline>, and the turn-grouped ledger next to the
 //   record inspector.
 //
@@ -12,7 +12,7 @@
 //   Filtering and paging are the SERVER's: every filter goes into the request
 //   and the next page is the keyset cursor from the previous response. Arriving
 //   with `?correlation=<id>` (the audit deep link) preselects that filter and
-//   shows it as a clearable chip — nothing else is narrowed. The same filter is
+//   shows it as a clearable chip - nothing else is narrowed. The same filter is
 //   typed into the visible "Korelacja" input of the filter bar, and the
 //   inspector of a run offers its correlation section (copy, the bus record
 //   that triggered it, "show everything with this correlation").
@@ -43,7 +43,7 @@ const PAGE_SIZE = 200;
 const LOAD_MORE_PX = 600;
 
 // Every FlowOrigin slug (flow_engine/dispatcher.rs). The list is closed on the
-// server — an unknown slug is a bad request — so it is spelled out here rather
+// server - an unknown slug is a bad request - so it is spelled out here rather
 // than collected from the rows: a chip must be offerable before any row of that
 // origin has been seen.
 const ORIGINS = [
@@ -214,11 +214,11 @@ function buildItems(allRows) {
 }
 
 function rowDuration(row) {
-  return row.durationMs === null ? '—' : fmtMs(row.durationMs, lang());
+  return row.durationMs === null ? '-' : fmtMs(row.durationMs, lang());
 }
 
 // -----------------------------------------------------------------------------
-// The API key ↔ user binding — the finding this screen exists to surface
+// The API key ↔ user binding - the finding this screen exists to surface
 // -----------------------------------------------------------------------------
 
 /** A bound key names its user; an unbound one is a service key and says so. */

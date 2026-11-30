@@ -293,7 +293,7 @@ pub fn ensure_org_defaults(conn: &Connection, org_id: &str) -> Result<()> {
             0,
             "delete",
         ),
-        // The event log is a diagnostic timeline, not an accountability record —
+        // The event log is a diagnostic timeline, not an accountability record -
         // it holds redacted operational detail that `compliance_ai_events` (>=183
         // days, no prompt bodies) deliberately does not. Hence its own, much
         // shorter term; the two scopes never share a policy.
@@ -415,7 +415,7 @@ pub fn resolve_retention_policy(
         && policy.retention_days < MINIMUM_AI_AUDIT_RETENTION_DAYS
     {
         return Err(anyhow!(
-            "retencja AI audit {} dni jest ponizej minimum {} dni",
+            "retencja AI audit {} dni jest poniżej minimum {} dni",
             policy.retention_days,
             MINIMUM_AI_AUDIT_RETENTION_DAYS
         ));
@@ -440,7 +440,7 @@ pub fn start_ai_event(conn: &Connection, event_id: &str, event: &NewAiEvent<'_>)
             })?;
         if legal_basis_org != event.org_id {
             return Err(anyhow!(
-                "podstawa prawna compliance {legal_basis_id} nalezy do innej organizacji"
+                "podstawa prawna compliance {legal_basis_id} należy do innej organizacji"
             ));
         }
     }
@@ -739,7 +739,7 @@ pub fn finish_ai_event(
     error_message: Option<&str>,
 ) -> Result<()> {
     if status == AiEventStatus::Running {
-        return Err(anyhow!("finish_ai_event nie moze ustawic statusu running"));
+        return Err(anyhow!("finish_ai_event nie może ustawić statusu running"));
     }
     let affected = conn.execute(
         "UPDATE compliance_ai_events \

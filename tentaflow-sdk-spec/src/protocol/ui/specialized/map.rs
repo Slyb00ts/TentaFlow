@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/map.rs — MapView (catalog §8 0x0606)
+// File: protocol/ui/specialized/map.rs - MapView (catalog §8 0x0606)
 // =============================================================================
 
 use super::super::super::value::Value;

@@ -8,7 +8,7 @@
 //              `power_user` (power1, ...bb). Verified end-to-end through the UI
 //              (toast + members list) and confirmed in the ml_studio.db project_members
 //              table scoped to the freshly created project. Also re-checks the §11.2
-//              Power User nav gate for a plain user. Standalone node script — does NOT
+//              Power User nav gate for a plain user. Standalone node script - does NOT
 //              spawn its own binary. Screenshots land in /tmp/mlstudio-shots4/.
 // =============================================================================
 
@@ -20,11 +20,11 @@ const { createProjectViaWizard } = require('./helpers/ml-studio');
 const BASE = 'https://localhost:8095';
 const SHOT = '/tmp/mlstudio-shots4';
 const ML_DB = process.env.TF_ML_DB || '/home/critix/repos/rust/TentaFlow-ml/.runtime/data/ml_studio.db';
-// Unique per run — backend enforces UNIQUE(org_id, name); a fixed name collides on re-run.
+// Unique per run - backend enforces UNIQUE(org_id, name); a fixed name collides on re-run.
 const PROJECT_NAME = `Walidacja zaproszen ${Date.now().toString(36).slice(-5)}`;
-// Plain `user` — must be REJECTED (the key negative test).
+// Plain `user` - must be REJECTED (the key negative test).
 const ZWYKLY_ID = '00000000-0000-4000-8000-0000000000aa';
-// `power_user` — must be ACCEPTED.
+// `power_user` - must be ACCEPTED.
 const POWER1_ID = '00000000-0000-4000-8000-0000000000bb';
 
 const results = [];
@@ -143,7 +143,7 @@ async function sendInvite(page, userId) {
       await page.locator('.sidebar .nav-item[data-view="ml-studio"]').click();
       await page.waitForSelector('#ml-studio-new', { timeout: 15000 });
       await page.waitForTimeout(400);
-      await createProjectViaWizard(page, { name: PROJECT_NAME, description: 'test walidacji zaproszen — tylko Power User', type: 'recognition' });
+      await createProjectViaWizard(page, { name: PROJECT_NAME, description: 'test walidacji zaproszen - tylko Power User', type: 'recognition' });
       await page.waitForTimeout(800);
 
       createdProjectId = await page.evaluate(() => {
@@ -172,7 +172,7 @@ async function sendInvite(page, userId) {
       throw e;
     }
 
-    // ---- Step 2: invite ZWYKLY (plain user) — MUST be REJECTED ----
+    // ---- Step 2: invite ZWYKLY (plain user) - MUST be REJECTED ----
     try {
       await sendInvite(page, ZWYKLY_ID);
       // Allow time for the server PolicyDenied/validation response + any toast/reload.
@@ -193,7 +193,7 @@ async function sendInvite(page, userId) {
       step('2. Zwykły user (...aa) ODRZUCONY', false, `Błąd: ${e.message}`);
     }
 
-    // ---- Step 3: invite POWER1 (power_user) — MUST be ACCEPTED ----
+    // ---- Step 3: invite POWER1 (power_user) - MUST be ACCEPTED ----
     try {
       await sendInvite(page, POWER1_ID);
       await page.waitForFunction((name) => {
@@ -244,7 +244,7 @@ async function sendInvite(page, userId) {
       step('4. Baza ml_studio.db', false, `Błąd zapytania SQL: ${e.message}`);
     }
 
-    // ---- Step 5: regression — admin still lists projects normally ----
+    // ---- Step 5: regression - admin still lists projects normally ----
     try {
       await page.locator('.sidebar .nav-item[data-view="ml-studio"]').click();
       await page.waitForSelector('#ml-studio-list', { timeout: 15000 });
@@ -285,7 +285,7 @@ async function sendInvite(page, userId) {
     });
     // ML Studio is an app behind the permission matrix: mlstudio.read defaults to
     // allow, so a plain user sees the entry; writing is what stays denied.
-    step('6. Matryca uprawnień — zwykły user widzi „ML Studio" w nav (mlstudio.read)', gate.hasMlStudio,
+    step('6. Matryca uprawnień - zwykły user widzi „ML Studio" w nav (mlstudio.read)', gate.hasMlStudio,
       `Rola w UI: "${gate.roleText}"; nav: [${gate.items.join(', ')}]`);
   } catch (e) {
     await shot(pageB, '06-zwykly-FAIL.png');
@@ -304,7 +304,7 @@ async function sendInvite(page, userId) {
   failedRequests.slice(0, 40).forEach((e) => console.log('  NET> ' + e));
 
   console.log('\n================ PODSUMOWANIE =================');
-  results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+  results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
   const allPass = results.length > 0 && results.every((r) => r.pass);
   console.log(`\nZrzuty: ${SHOT}/`);
   console.log(`WYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);

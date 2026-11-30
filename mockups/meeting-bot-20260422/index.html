@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Meeting Bot (final mockup)</title>
+<title>TentaFlow - Meeting Bot (final mockup)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -880,9 +880,9 @@ html, body {
 </svg>
 
 <div class="intro">
-  <h1>Meeting Bot — final mockup</h1>
+  <h1>Meeting Bot - final mockup</h1>
   <p class="lead">
-    Kompletny re-design aplikacji Meeting Bot jako user-app w nowym języku projektowym. Jednolity header (żadnego REC/Stop — bot dołącza wklejeniem linka), czytelna typografia, natywne web-components z systemu (tf-button, tf-chip, tf-input). Pokazane 7 ekranów pokrywających pełny flow: pusty stan → dołączanie → aktywne spotkanie → podgląd ekranu bota → historia sesji → błąd braku addona → ustawienia.
+    Kompletny re-design aplikacji Meeting Bot jako user-app w nowym języku projektowym. Jednolity header (żadnego REC/Stop - bot dołącza wklejeniem linka), czytelna typografia, natywne web-components z systemu (tf-button, tf-chip, tf-input). Pokazane 7 ekranów pokrywających pełny flow: pusty stan → dołączanie → aktywne spotkanie → podgląd ekranu bota → historia sesji → błąd braku addona → ustawienia.
   </p>
   <div class="rules">
     <span class="pill accent">User app · prawy dolny avatar</span>
@@ -896,12 +896,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 1 — EMPTY / JOIN
+     SCREEN 1 - EMPTY / JOIN
      ============================================================ -->
 <div class="screen-label">
   <span class="num">1</span>
   <div>
-    <h2>Pusty stan — wklej link spotkania</h2>
+    <h2>Pusty stan - wklej link spotkania</h2>
     <div class="desc">Domyślny widok gdy bot nie jest w spotkaniu. Centralny input URL, lista ostatnich sesji, status konfiguracji bota.</div>
   </div>
 </div>
@@ -957,7 +957,7 @@ html, body {
       <div class="join-card">
         <div class="hero-ico"><svg class="icon icon-xl"><use href="#i-link"/></svg></div>
         <h2>Wklej link spotkania</h2>
-        <p class="hero-sub">Bot dołączy pod podanym URL, włączy mikrofon "listen-only" i zacznie transkrybować. Zostaje w spotkaniu aż do opuszczenia lub końca sesji. Żadnego rec/stop — uczestnicy widzą go jak zwykłego gościa z etykietą "AI transcription".</p>
+        <p class="hero-sub">Bot dołączy pod podanym URL, włączy mikrofon "listen-only" i zacznie transkrybować. Zostaje w spotkaniu aż do opuszczenia lub końca sesji. Żadnego rec/stop - uczestnicy widzą go jak zwykłego gościa z etykietą "AI transcription".</p>
 
         <div class="join-input-wrap">
           <div class="tf-input-box">
@@ -1008,7 +1008,7 @@ html, body {
             <div class="recent-item">
               <div class="ri-ico"><svg class="icon"><use href="#i-meeting"/></svg></div>
               <div class="ri-body">
-                <div class="ri-title">Klient — demo TentaFlow</div>
+                <div class="ri-title">Klient - demo TentaFlow</div>
                 <div class="ri-meta">pt 10:30 · 41 min · 3 mówców</div>
               </div>
               <svg class="icon" style="color:var(--text-3);"><use href="#i-chevron-right"/></svg>
@@ -1022,12 +1022,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 2 — JOINING (progress)
+     SCREEN 2 - JOINING (progress)
      ============================================================ -->
 <div class="screen-label">
   <span class="num">2</span>
   <div>
-    <h2>Dołączanie — progress 3-etapowy</h2>
+    <h2>Dołączanie - progress 3-etapowy</h2>
     <div class="desc">Po kliknięciu "Dołącz": bot container startuje → uruchamia przeglądarkę Teams → wchodzi do spotkania i czeka na akceptację hosta.</div>
   </div>
 </div>
@@ -1110,12 +1110,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 3 — ACTIVE MEETING
+     SCREEN 3 - ACTIVE MEETING
      ============================================================ -->
 <div class="screen-label">
   <span class="num">3</span>
   <div>
-    <h2>Aktywne spotkanie — live transcript + AI summary</h2>
+    <h2>Aktywne spotkanie - live transcript + AI summary</h2>
     <div class="desc">Główny widok podczas spotkania. Lewa: streaming transkrypt z diaryzacją i inline AI wstawkami. Prawa: uczestnicy, action items, stan STT/LLM.</div>
   </div>
 </div>
@@ -1183,7 +1183,7 @@ html, body {
             <div class="t-avatar sp-2">TP</div>
             <div class="t-body">
               <div class="t-meta"><span class="name">Tomek P.</span><span class="time">14:22:14</span><span class="badge-enrolled">✓ known</span><span class="conf">96%</span></div>
-              <div class="t-text">Skończyłem migrację users-admin API. Testy przechodzą. Blocker: czekam na review od Krystiana — PR numer 142.</div>
+              <div class="t-text">Skończyłem migrację users-admin API. Testy przechodzą. Blocker: czekam na review od Krystiana - PR numer 142.</div>
             </div>
           </div>
 
@@ -1191,7 +1191,7 @@ html, body {
             <div class="t-avatar sp-3">AK</div>
             <div class="t-body">
               <div class="t-meta"><span class="name">Admin Krystian</span><span class="time">14:22:38</span><span class="badge-enrolled">✓ known</span><span class="conf">92%</span></div>
-              <div class="t-text">Review zrobię dziś po 16. Następne zadanie dla Tomka — Audit Log backend.</div>
+              <div class="t-text">Review zrobię dziś po 16. Następne zadanie dla Tomka - Audit Log backend.</div>
             </div>
           </div>
 
@@ -1211,7 +1211,7 @@ html, body {
             <div class="t-avatar sp-1">MK</div>
             <div class="t-body">
               <div class="t-meta"><span class="name">Maja K.</span><span class="time">14:23:02</span><span class="badge-enrolled">✓ known</span><span class="conf">91%</span></div>
-              <div class="t-text">Super. U mnie — przeniosłam Meeting Bot do user apps w mockupach. Feedback od Krystiana pozytywny. Muszę jeszcze dopracować VNC preview i error states...</div>
+              <div class="t-text">Super. U mnie - przeniosłam Meeting Bot do user apps w mockupach. Feedback od Krystiana pozytywny. Muszę jeszcze dopracować VNC preview i error states...</div>
             </div>
           </div>
 
@@ -1219,7 +1219,7 @@ html, body {
             <div class="t-avatar sp-4">?</div>
             <div class="t-body">
               <div class="t-meta"><span class="name" style="color:var(--text-3);">SPEAKER_04</span><span class="time">14:23:48</span><span class="badge-temp">tymczasowy</span><span class="conf">78%</span></div>
-              <div class="t-text">A jeszcze jedna rzecz — w Zoomie mamy problem z dołączaniem, bot wchodzi ale od razu dostaje booted. Sprawdzę konfig.</div>
+              <div class="t-text">A jeszcze jedna rzecz - w Zoomie mamy problem z dołączaniem, bot wchodzi ale od razu dostaje booted. Sprawdzę konfig.</div>
             </div>
           </div>
         </div>
@@ -1305,12 +1305,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 4 — VNC PREVIEW (inline)
+     SCREEN 4 - VNC PREVIEW (inline)
      ============================================================ -->
 <div class="screen-label">
   <span class="num">4</span>
   <div>
-    <h2>Podgląd ekranu bota — VNC inline</h2>
+    <h2>Podgląd ekranu bota - VNC inline</h2>
     <div class="desc">Zamiast popup window: iframe z noVNC osadzony w app. Widać na bieżąco co bot "widzi" w Teams (UI do debuggowania / certyfikacji że bot jest faktycznie w spotkaniu).</div>
   </div>
 </div>
@@ -1364,7 +1364,7 @@ html, body {
       <div class="vnc-screen">
         <div class="vnc-mock-ui">
           <div class="vnc-teams-head">
-            <div class="ico-pill"><span class="tpill"></span>Microsoft Teams — Stand-up 22.04</div>
+            <div class="ico-pill"><span class="tpill"></span>Microsoft Teams - Stand-up 22.04</div>
             <div style="font-size:11px; color:rgba(255,255,255,0.5);">14 min 32s · 4 uczestników</div>
           </div>
           <div class="vnc-participants-grid">
@@ -1378,7 +1378,7 @@ html, body {
         </div>
       </div>
       <div style="font-size:11px; color:var(--text-3); text-align:center;">
-        VNC stream idzie przez mesh QUIC — bez ekspozycji portu na zewnątrz. Klawiatura/mysz zablokowane (read-only view).
+        VNC stream idzie przez mesh QUIC - bez ekspozycji portu na zewnątrz. Klawiatura/mysz zablokowane (read-only view).
       </div>
     </div>
   </main>
@@ -1386,12 +1386,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 5 — HISTORY
+     SCREEN 5 - HISTORY
      ============================================================ -->
 <div class="screen-label">
   <span class="num">5</span>
   <div>
-    <h2>Historia sesji — archiwum z pełnym transkryptem</h2>
+    <h2>Historia sesji - archiwum z pełnym transkryptem</h2>
     <div class="desc">Lista wszystkich poprzednich spotkań. Kliknij → pełny transkrypt, AI summary, uczestnicy, download .txt/.json.</div>
   </div>
 </div>
@@ -1455,7 +1455,7 @@ html, body {
           <div class="hi-summary">Zaakceptowano propozycję mesh pairing przez PIN.</div>
         </div>
         <div class="history-item">
-          <div class="hi-title">Klient — demo TentaFlow</div>
+          <div class="hi-title">Klient - demo TentaFlow</div>
           <div class="hi-meta">pt 10:30 · <span class="sep"></span>41 min<span class="sep"></span>3 mówców</div>
           <div class="hi-summary">Pozytywny feedback, pytania o compliance i deployment.</div>
         </div>
@@ -1480,7 +1480,7 @@ html, body {
               <span>·</span>
               <span>4 mówców</span>
               <span>·</span>
-              <span class="chip live"><span class="dot"></span>Live — w toku</span>
+              <span class="chip live"><span class="dot"></span>Live - w toku</span>
             </div>
           </div>
           <div style="display:flex; gap:8px;">
@@ -1500,7 +1500,7 @@ html, body {
         <div class="panel" style="margin-bottom:16px;">
           <div class="panel-head"><svg class="icon icon-sm"><use href="#i-sparkles"/></svg> TL;DR · wygenerowane przez qwen-3.5-0.8b</div>
           <div class="panel-body" style="font-size:13px; line-height:1.75; color:var(--text-2);">
-            Zespół przegląda progres stand-upu. <strong style="color:var(--text);">Tomek</strong> zakończył migrację users-admin API, czeka na review PR #142 od Krystiana. <strong style="color:var(--text);">Krystian</strong> zobowiązał się zrobić review dziś po 16:00 i dał Tomkowi kolejne zadanie — Audit Log backend. <strong style="color:var(--text);">Maja</strong> przeniosła Meeting Bot do user apps, dopracowuje VNC preview i error states. Nieznany mówca (SPEAKER_04) zgłosił problem z dołączaniem bota do Zoom.
+            Zespół przegląda progres stand-upu. <strong style="color:var(--text);">Tomek</strong> zakończył migrację users-admin API, czeka na review PR #142 od Krystiana. <strong style="color:var(--text);">Krystian</strong> zobowiązał się zrobić review dziś po 16:00 i dał Tomkowi kolejne zadanie - Audit Log backend. <strong style="color:var(--text);">Maja</strong> przeniosła Meeting Bot do user apps, dopracowuje VNC preview i error states. Nieznany mówca (SPEAKER_04) zgłosił problem z dołączaniem bota do Zoom.
           </div>
         </div>
 
@@ -1510,7 +1510,7 @@ html, body {
             <div class="panel-body" style="font-size:13px; color:var(--text-2); line-height:1.7;">
               · PR #142 mergowany dziś wieczorem<br>
               · Audit Log backend jako następne zadanie dla Tomka<br>
-              · Meeting Bot refactor kontynuowany — VNC jako priorytet
+              · Meeting Bot refactor kontynuowany - VNC jako priorytet
             </div>
           </div>
           <div class="panel">
@@ -1530,12 +1530,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 6 — ERROR (addon not deployed)
+     SCREEN 6 - ERROR (addon not deployed)
      ============================================================ -->
 <div class="screen-label">
   <span class="num">6</span>
   <div>
-    <h2>Błąd — teams-bot addon nie jest wdrożony</h2>
+    <h2>Błąd - teams-bot addon nie jest wdrożony</h2>
     <div class="desc">Gdy user klika Meeting Bot a kontener nie działa lub addon nie jest zdeployowany. Jasna CTA jak to naprawić + fallback do admin.</div>
   </div>
 </div>
@@ -1587,7 +1587,7 @@ html, body {
         <div style="margin-top:24px; padding-top:20px; border-top:1px solid var(--border); font-size:12px; color:var(--text-3); line-height:1.7;">
           <strong style="color:var(--text-2);">Szczegóły techniczne:</strong><br>
           Brak engine'u <code style="font-family:'JetBrains Mono',monospace;">agents/teams-bot</code> w rejestrze zdeployowanych silników.<br>
-          Sprawdź: <code style="font-family:'JetBrains Mono',monospace;">GET /api/services/deployed</code> — odpowiedź pusta dla tego engine_id.
+          Sprawdź: <code style="font-family:'JetBrains Mono',monospace;">GET /api/services/deployed</code> - odpowiedź pusta dla tego engine_id.
         </div>
       </div>
     </div>
@@ -1596,12 +1596,12 @@ html, body {
 </div>
 
 <!-- ============================================================
-     SCREEN 7 — SETTINGS
+     SCREEN 7 - SETTINGS
      ============================================================ -->
 <div class="screen-label">
   <span class="num">7</span>
   <div>
-    <h2>Ustawienia bota — nazwa, STT/LLM, auto-join</h2>
+    <h2>Ustawienia bota - nazwa, STT/LLM, auto-join</h2>
     <div class="desc">Konfiguracja per-user: jak bot się nazywa w spotkaniu, który backend STT/LLM używa, czy auto-enrollment nowych głosów, lokalizacja logów.</div>
   </div>
 </div>
@@ -1685,7 +1685,7 @@ html, body {
         <div class="settings-field">
           <div>
             <div class="field-label">Diaryzacja</div>
-            <div class="field-hint">Rozpoznawanie kto mówi — przypisuje SPEAKER_XX do wypowiedzi</div>
+            <div class="field-hint">Rozpoznawanie kto mówi - przypisuje SPEAKER_XX do wypowiedzi</div>
           </div>
           <select>
             <option>pyannote-3.1 (rekomendowane)</option>
@@ -1697,7 +1697,7 @@ html, body {
         <div class="settings-field">
           <div>
             <div class="field-label">Auto-enrollment głosów</div>
-            <div class="field-hint">Gdy bot słyszy nowy głos — automatycznie poprosi o przypisanie osoby po spotkaniu</div>
+            <div class="field-hint">Gdy bot słyszy nowy głos - automatycznie poprosi o przypisanie osoby po spotkaniu</div>
           </div>
           <select>
             <option>Tylko enrolled użytkownicy firmy</option>
@@ -1714,7 +1714,7 @@ html, body {
         <div class="settings-field">
           <div>
             <div class="field-label">LLM backend</div>
-            <div class="field-hint">Mały lokalny model wystarczy — nie wysyła danych na zewnątrz</div>
+            <div class="field-hint">Mały lokalny model wystarczy - nie wysyła danych na zewnątrz</div>
           </div>
           <select>
             <option>qwen-3.5-0.8b (local, spark-002)</option>
@@ -1772,13 +1772,13 @@ html, body {
   <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:var(--radius-xl); padding:28px 32px;">
     <h3 style="font-size:16px; font-weight:800; margin-bottom:10px;">📐 Uwagi implementacyjne</h3>
     <ul style="color:var(--text-2); font-size:13px; line-height:1.9; padding-left:18px;">
-      <li><strong style="color:var(--text);">Header:</strong> ten sam wzorzec co Chat/Notes — <code style="font-family:'JetBrains Mono',monospace;color:var(--accent-2);">title-ico</code> + <code style="font-family:'JetBrains Mono',monospace;color:var(--accent-2);">h1</code> + <code style="font-family:'JetBrains Mono',monospace;color:var(--accent-2);">sub</code> po lewej, akcje po prawej. Zero custom REC/Stop.</li>
+      <li><strong style="color:var(--text);">Header:</strong> ten sam wzorzec co Chat/Notes - <code style="font-family:'JetBrains Mono',monospace;color:var(--accent-2);">title-ico</code> + <code style="font-family:'JetBrains Mono',monospace;color:var(--accent-2);">h1</code> + <code style="font-family:'JetBrains Mono',monospace;color:var(--accent-2);">sub</code> po lewej, akcje po prawej. Zero custom REC/Stop.</li>
       <li><strong style="color:var(--text);">Komponenty:</strong> przyciski = <code>tf-button</code> (variants: primary/ghost/danger + size sm/lg), chipy = <code>tf-chip</code> (status: success/warn/danger/accent/live), URL input = <code>tf-input</code> z <code>icon="link"</code>, selecty w ustawieniach = <code>tf-select</code>, tabs = <code>tf-tabs</code>.</li>
       <li><strong style="color:var(--text);">Backend (bez zmian):</strong> używa istniejących endpointów <code>POST /api/addons/teams-bot/tools/join_meeting</code>, <code>GET /api/meeting-bot/transcripts</code>, <code>GET /api/meeting-bot/sessions/:id/download</code>. Nowe do dodania: <code>GET /api/meeting-bot/sessions</code> (lista dla historii) + <code>GET /api/meeting-bot/sessions/:id/summary</code> (TL;DR z LLM).</li>
-      <li><strong style="color:var(--text);">VNC inline:</strong> <code>&lt;iframe src="wss://..."&gt;</code> w ekranie 4 zamiast <code>window.open()</code> — bez problemu mixed-content bo cały trafik przez mesh QUIC.</li>
+      <li><strong style="color:var(--text);">VNC inline:</strong> <code>&lt;iframe src="wss://..."&gt;</code> w ekranie 4 zamiast <code>window.open()</code> - bez problemu mixed-content bo cały trafik przez mesh QUIC.</li>
       <li><strong style="color:var(--text);">Scroll-preserve:</strong> logika z obecnego <code>MeetingBot.js</code> (<code>wasAtTop</code> + <code>prevScrollHeight</code> delta) zostaje. Działa dobrze, nie trzeba ruszać.</li>
       <li><strong style="color:var(--text);">Speaker diarization:</strong> kolor = hash(nazwa) → HSL (już działa). Avatar 36×36 z gradientem per-speaker. Badge <code>enrolled</code>/<code>temp</code> przy meta.</li>
-      <li><strong style="color:var(--text);">AI insights row:</strong> inline w transcript feed (nie osobny panel) — wizualnie wyróżniony dashed border + gradient tło, żeby było jasne że to AI a nie człowiek.</li>
+      <li><strong style="color:var(--text);">AI insights row:</strong> inline w transcript feed (nie osobny panel) - wizualnie wyróżniony dashed border + gradient tło, żeby było jasne że to AI a nie człowiek.</li>
       <li><strong style="color:var(--text);">Error state (screen 6):</strong> pokazuje się gdy <code>/api/services/deployed</code> nie zawiera <code>agents/teams-bot</code>. CTA do Services kieruje do deploy wizard.</li>
       <li><strong style="color:var(--text);">Mobile/responsive:</strong> @ &lt;1200px side panel przechodzi pod transcript (stack), historia zostaje single-column z list → detail toggle.</li>
       <li><strong style="color:var(--text);">Brak REC/Stop:</strong> dołączenie = wklejenie linka + Enter. Opuszczenie = przycisk "Opuść" w headerze lub user wychodzi z aplikacji (bot i tak zostaje w meetingu aż do timeoutu sesji lub eksplicit leave).</li>

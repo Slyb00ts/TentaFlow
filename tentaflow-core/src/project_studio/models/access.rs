@@ -1,4 +1,4 @@
-// ============ File: project_studio/models/access.rs — canonical function matrix and access evaluation ============
+// ============ File: project_studio/models/access.rs - canonical function matrix and access evaluation ============
 
 use std::collections::HashSet;
 

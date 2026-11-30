@@ -1,11 +1,11 @@
-// ===== File: benches/meta_perf.rs — fjall offset-commit / layer-1 dedup (PLAN §5.4 item 4) =====
+// ===== File: benches/meta_perf.rs - fjall offset-commit / layer-1 dedup (PLAN §5.4 item 4) =====
 //
 // PLAN §2.1/§10 R2: data never lives in fjall, only metadata (committed
 // offsets, producer-idempotency dedup).
 //
 // The 300k ops/s target applies to **layer 2** (optional per-record dedup
 // by `idempotency_key`, PLAN §3.1), not layer 1 (per-batch producer
-// idempotency, which is ~hundreds of ops/s at realistic batch sizes) — a
+// idempotency, which is ~hundreds of ops/s at realistic batch sizes) - a
 // single combined `target=300000 ops/s` number would silently measure the
 // wrong layer.
 //
@@ -13,22 +13,22 @@
 //   - `bench_layer1_producer_idempotency_commit`: **informational only, no
 //     gate.** One dedup-seq lookup + one offset upsert per *batch*. At
 //     PLAN's batch cadence (~hundreds/s at 1 MiB batches) this will always
-//     clear any plausible target by orders of magnitude — reported for
+//     clear any plausible target by orders of magnitude - reported for
 //     visibility, not compared against 300k. Layer 1 genuinely stays on
-//     fjall (`bus/producer.rs`) — that workload is one lookup per batch, not
+//     fjall (`bus/producer.rs`) - that workload is one lookup per batch, not
 //     per record, so it comfortably fits fjall's throughput.
 //
 // Layer 2's own two benches (`bench_layer2_dedup_lookup_beyond_memtable`,
 // `bench_layer2_combined_ack`) were REMOVED (TentaBus 1C,
 // SUM/tentabus/OTWARTE-POZYCJE.md `dedup-300k-gate-unbenchmarked`, decided
-// 2026-09-22): fjall was abandoned for per-record dedup — an LSM-backed
+// 2026-09-22): fjall was abandoned for per-record dedup - an LSM-backed
 // store measured well under the 300k target for this workload, see
-// `bus/dedup.rs`'s own module doc — in favor of `bus::dedup::MmapDedupStore`,
+// `bus/dedup.rs`'s own module doc - in favor of `bus::dedup::MmapDedupStore`,
 // a dedicated mmapped fixed-size sharded key store. That gate now lives in
 // `tentaflow-core/benches/bus_dedup_perf.rs`, against the store that
 // actually ships. `tentaflow-bus` cannot depend on `tentaflow-core` (wrong
 // dependency direction, would pull in GStreamer etc. for a bench), so the
-// 300k gate could not simply move a function here — it lives with the store
+// 300k gate could not simply move a function here - it lives with the store
 // it measures instead.
 
 use std::time::Instant;
@@ -47,7 +47,7 @@ fn open_db(label: &str) -> Database {
 }
 
 /// 24-byte dedup key stand-in for `blake3-128(idempotency_key)` (PLAN
-/// §3.1) — this bench measures LSM key traffic shape/rate, not the actual
+/// §3.1) - this bench measures LSM key traffic shape/rate, not the actual
 /// hash function, so any fixed-size, well-distributed key works.
 fn dedup_key(i: u64) -> [u8; 24] {
     let mut k = [0u8; 24];
@@ -81,10 +81,10 @@ fn print_report(prefix: &str, r: &LatencyReport) {
     );
 }
 
-/// Layer 1 — producer idempotency, per *batch* (PLAN §3.1): one dedup-seq
+/// Layer 1 - producer idempotency, per *batch* (PLAN §3.1): one dedup-seq
 /// lookup + one offset upsert per batch, at whatever batch cadence the
 /// engine actually sustains (hundreds/s at 1 MiB batches, PLAN §5.2 P1).
-/// No 300k target applies here — that number belongs to layer 2 (decision
+/// No 300k target applies here - that number belongs to layer 2 (decision
 /// #4). Reported purely so the two layers are never conflated again.
 fn bench_layer1_producer_idempotency_commit(_c: &mut criterion::Criterion) {
     let db = open_db("layer1-producer-seq");

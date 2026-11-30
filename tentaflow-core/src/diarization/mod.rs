@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: diarization/mod.rs
-// Opis: Speaker diarization — ekstrakcja embeddingow glosowych (WeSpeaker
+// Opis: Speaker diarization - ekstrakcja embeddingow glosowych (WeSpeaker
 //       ECAPA-TDNN, ONNX) + incremental clustering. Dostepne pod feature
 //       `inference-diarization` (wymaga ort + mel_spec). Port ze Solutio.AI.STT.
 // =============================================================================

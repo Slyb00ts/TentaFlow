@@ -1,4 +1,4 @@
-// ===== File: real_models.rs — integration tests against real on-disk models =====
+// ===== File: real_models.rs - integration tests against real on-disk models =====
 //
 // These tests exercise the loaders on actual model files from the TentaFlow
 // runtime. They skip cleanly (with a note) when the files are absent so CI

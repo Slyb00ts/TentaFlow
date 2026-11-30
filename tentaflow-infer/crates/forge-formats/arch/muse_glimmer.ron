@@ -1,4 +1,4 @@
-// ===== File: muse_glimmer.ron — Muse Glimmer dense gated-attention map =====
+// ===== File: muse_glimmer.ron - Muse Glimmer dense gated-attention map =====
 (
     name: "muse_glimmer",
     gguf_arch: "muse-glimmer",

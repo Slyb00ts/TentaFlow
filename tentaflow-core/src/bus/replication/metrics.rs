@@ -1,14 +1,14 @@
 // =============================================================================
-// File: bus/replication/metrics.rs — M2 leader-side replication gauges
+// File: bus/replication/metrics.rs - M2 leader-side replication gauges
 // (PLAN-M2 §1b item 5)
 // =============================================================================
 //
-// Plain atomics, instance-owned (not a global `static`) — matching this
+// Plain atomics, instance-owned (not a global `static`) - matching this
 // crate's existing metrics shape (`bus/dedup.rs`'s cache counters) rather
 // than introducing a process-wide singleton. `manager.rs` (agent EL) is
 // expected to own one `Arc<LeaderMetrics>` per node and hand a clone to
 // every `PartitionLeader` it constructs, so every partition this node
-// leads reports into the same set of gauges — that is also why every
+// leads reports into the same set of gauges - that is also why every
 // counter here is node-wide ("the worst/most recent value across every
 // partition this node leads"), not per-partition: a per-partition split
 // belongs to `ReplicationSnapshot`/`PartitionReplicaInfo`
@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// Number of recent `await_acks` latencies kept for the `ack_wait_p99_us`
-/// estimate — a small fixed-size ring buffer ("HDR-lite": PLAN-M2 §1b),
+/// estimate - a small fixed-size ring buffer ("HDR-lite": PLAN-M2 §1b),
 /// not a real HDR histogram, since a few hundred recent samples are
 /// already a stable-enough p99 estimate for a UI gauge and pulling in the
 /// `hdrhistogram` crate for this one metric would be scope creep.
@@ -47,7 +47,7 @@ pub struct LeaderMetricsSnapshot {
 
 /// A small fixed-capacity ring buffer of recent latency samples
 /// (microseconds), guarded by the same lock `LeaderMetrics::record_ack_wait`
-/// and `snapshot` both take — contention is a non-issue here (one push per
+/// and `snapshot` both take - contention is a non-issue here (one push per
 /// `await_acks` return, one read per UI/Zabbix poll, both far off any hot
 /// path).
 struct AckWaitReservoir {
@@ -108,7 +108,7 @@ impl Default for LeaderMetrics {
 impl LeaderMetrics {
     pub fn new() -> Self {
         Self {
-            // `u32::MAX` sentinel for "nothing recorded yet" — `snapshot`
+            // `u32::MAX` sentinel for "nothing recorded yet" - `snapshot`
             // maps it back to `0` rather than exposing the sentinel, so a
             // UI/Zabbix consumer never has to special-case it.
             isr_size_min: AtomicU32::new(u32::MAX),

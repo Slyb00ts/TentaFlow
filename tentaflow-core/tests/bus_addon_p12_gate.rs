@@ -1,13 +1,13 @@
 //! M3b gate (SUM/tentabus/PLAN.md §9, "Bramka" line for M3b): "P12 · addon
 //! `bus_publish_v1`, batch 1000x1KiB (min >= 50 000 msg/s, target
 //! >= 150 000 msg/s)". Drives `bus_publish_v1` through the REAL WASM guest
-//! (`addons/sdk-showcase`'s "run_bus_publish_batch" tool) — every
+//! (`addons/sdk-showcase`'s "run_bus_publish_batch" tool) - every
 //! `on_request` boundary crossing carries a full batch of 1000 records x
 //! 1 KiB payload each, never a single message ("nigdy per komunikat", PLAN
 //! §6.4).
 //!
 //! Topic is pre-created with `DurabilityPolicy::FsyncBatch` (Prod default),
-//! matching `bus_flow_chain_p11_gate.rs`'s own choice — a throughput number
+//! matching `bus_flow_chain_p11_gate.rs`'s own choice - a throughput number
 //! measured against a weaker durability tier would not mean what P12's table
 //! entry means.
 //!
@@ -79,7 +79,7 @@ impl bus::BusAuthorizer for AllowAllAuthorizer {
 
 /// The bus host functions resolve their `BusService` through the platform's
 /// app gate (`app_gate::sole_enabled_instance`), which reads the `addons`
-/// table — so a fixture that only starts a `BusService` is refused with
+/// table - so a fixture that only starts a `BusService` is refused with
 /// `AbiError::Operation`. Registering the instance is what the real install
 /// does; without it these tests exercise nothing but the refusal.
 fn register_bus_instance(db: &db::DbPool, instance_id: &str) {
@@ -128,7 +128,7 @@ fn create_test_store(engine: &wasmtime::Engine, state: AddonState) -> wasmtime::
     let mut store = wasmtime::Store::new(engine, state);
     // One store lives across every cycle of the gate loop (hundreds of
     // on_request calls), unlike the single-shot camera/bus e2e tests this
-    // harness was copied from — give it generous headroom accordingly.
+    // harness was copied from - give it generous headroom accordingly.
     store.set_fuel(100_000_000_000).expect("set_fuel");
     store.epoch_deadline_trap();
     // See bus_addon_integration_e2e.rs's create_test_store: the global 10ms
@@ -217,7 +217,7 @@ fn call_on_request(
 async fn run_gate(cycles: u64) {
     let Some(wasm) = load_wasm() else {
         panic!(
-            "sdk-showcase WASM missing — build with: \
+            "sdk-showcase WASM missing - build with: \
              cd addons/sdk-showcase && cargo build --target wasm32-wasip1 --release"
         );
     };
@@ -318,11 +318,11 @@ async fn run_gate(cycles: u64) {
     );
 }
 
-/// The actual PLAN §9 gate. `#[ignore]`d — run explicitly, in `--release`,
+/// The actual PLAN §9 gate. `#[ignore]`d - run explicitly, in `--release`,
 /// per this file's header doc; a debug build's throughput number does not
 /// mean what P12's table entry means.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "throughput gate — release build only, run explicitly (see file header)"]
+#[ignore = "throughput gate - release build only, run explicitly (see file header)"]
 async fn p12_gate_batch_1000x1kib_via_addon_bus_publish_v1() {
     run_gate(300).await; // 300 * 1000 = 300 000 messages
 }

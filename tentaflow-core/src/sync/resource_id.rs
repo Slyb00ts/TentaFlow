@@ -8,7 +8,7 @@
 /// Separator skladnikow kompozytowego resource_id. Unit Separator (US, 0x1F)
 /// oddziela dlugosc segmentu od jego tresci. Sam separator moze legalnie
 /// wystapic w danych domenowych, dlatego kazdy segment poprzedzamy jego
-/// dlugoscia w bajtach — kodowanie jest wtedy injektywne niezaleznie od tego,
+/// dlugoscia w bajtach - kodowanie jest wtedy injektywne niezaleznie od tego,
 /// jakie znaki (lacznie z US) zawieraja segmenty.
 pub const RESOURCE_ID_SEP: char = '\u{1f}';
 
@@ -66,7 +66,7 @@ pub fn scoped_explicit_share_resource_id(
 /// segment back out of its `resource_id` without needing a second copy of
 /// that id threaded through `CoreWriteCapture`. `None` on anything that is
 /// not a well-formed composite id (empty input, a length prefix that is not
-/// a decimal number, or fewer bytes left than the declared length) — a
+/// a decimal number, or fewer bytes left than the declared length) - a
 /// caller that gets `None` must fail the same way as "field genuinely
 /// absent", never fall back to a zero-length or truncated segment.
 pub fn decode_first_segment(id: &str) -> Option<&str> {
@@ -80,7 +80,7 @@ pub fn decode_first_segment(id: &str) -> Option<&str> {
 
 /// Decodes EVERY segment `composite_resource_id` wrote, requiring the whole
 /// input to be consumed. `None` on any malformed prefix, a declared length
-/// running past the end, or trailing bytes that are not a complete segment —
+/// running past the end, or trailing bytes that are not a complete segment -
 /// a scope id that does not round-trip must never be read as a shorter or
 /// longer one.
 pub fn decode_segments(id: &str) -> Option<Vec<&str>> {

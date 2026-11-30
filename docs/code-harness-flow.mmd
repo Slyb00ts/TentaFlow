@@ -10,13 +10,13 @@ flowchart TD
     TRIG["trigger"]:::io
     CH["conversation_history"]:::exist
     WC["workspace_context (NOWY)"]:::new
-    AC["agent_context — agent sesji + JEGO model"]:::exist
+    AC["agent_context - agent sesji + JEGO model"]:::exist
     TRIG --> CH --> WC --> AC --> CC
 
-    subgraph REGION["LOOP REGION 'code_turn' — agent wola NARZEDZIE albo AGENTA"]
+    subgraph REGION["LOOP REGION 'code_turn' - agent wola NARZEDZIE albo AGENTA"]
         direction TB
         CC["compact_context"]:::exist
-        LLM["llm(tools) — model z definicji agenta"]:::exist
+        LLM["llm(tools) - model z definicji agenta"]:::exist
         TE["tool_exec"]:::change
         CC --> LLM --> TE
         TE -. "loop_back" .-> CC
@@ -25,17 +25,17 @@ flowchart TD
     subgraph TOOLS["Narzedzia (core.*)"]
         direction TB
         T1["fs_read / fs_edit / fs_grep"]:::exist
-        T2["exec — cargo test, build"]:::exist
+        T2["exec - cargo test, build"]:::exist
         T3["git_commit / git_push / git_merge"]:::exist
-        T4["ask_user — pytanie do operatora"]:::exist
+        T4["ask_user - pytanie do operatora"]:::exist
     end
 
     subgraph AGENTS["Agenci (core.agent_spawn)"]
         direction TB
-        A1["code-reviewer — wlasny model, tylko odczyt"]:::agent
-        A2["code-tester — profil cow"]:::agent
-        A3["code-committer — specjalista od gita"]:::agent
-        A4["claude-code / codex — agent typu CLI"]:::agent
+        A1["code-reviewer - wlasny model, tylko odczyt"]:::agent
+        A2["code-tester - profil cow"]:::agent
+        A3["code-committer - specjalista od gita"]:::agent
+        A4["claude-code / codex - agent typu CLI"]:::agent
     end
 
     TE --> TOOLS
@@ -55,7 +55,7 @@ flowchart TD
     TE -. "gdy chcesz GWARANCJI zamiast decyzji modelu" .-> FORCE
     FORCE -. .-> PT
 
-    PEP{{"PEP — bramki sa polityka, nie topologia<br/>git_commit: wymaga ZAAKCEPTOWANEGO patch setu<br/>git_push / git_merge: pytaja ZAWSZE<br/>fs_write / exec: wg trybu autonomii"}}:::store
+    PEP{{"PEP - bramki sa polityka, nie topologia<br/>git_commit: wymaga ZAAKCEPTOWANEGO patch setu<br/>git_push / git_merge: pytaja ZAWSZE<br/>fs_write / exec: wg trybu autonomii"}}:::store
     T3 -. "kazde wywolanie" .-> PEP
     T2 -. .-> PEP
 

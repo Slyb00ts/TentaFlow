@@ -1,4 +1,4 @@
-// ===== File: benchmark/prompt.rs — per-request unique synthetic prompt generator sized in tokens =====
+// ===== File: benchmark/prompt.rs - per-request unique synthetic prompt generator sized in tokens =====
 
 /// Short, common English words: with typical BPE vocabularies each word plus
 /// its leading space encodes as roughly one token, so N words ≈ N tokens.
@@ -16,7 +16,7 @@ const WORDS: &[&str] = &[
 /// prefill_tps would measure a cached prefill instead of the real one. Injecting
 /// a salt-dependent marker right after the fixed header, and picking every body
 /// word from `(i, salt)`, makes the token sequence diverge from the second token
-/// on — the server's prefix-cache cannot reuse a common prefix and we measure the
+/// on - the server's prefix-cache cannot reuse a common prefix and we measure the
 /// real prefill.
 pub fn synthetic_prompt(target_tokens: u32, salt: u64) -> String {
     let header = "Continue the following text with a long, detailed story. Do not stop early.\n";

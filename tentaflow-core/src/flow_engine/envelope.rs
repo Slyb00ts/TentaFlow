@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/envelope.rs
 // Opis: typed FlowEnvelope + FlowValue payload, conversation context, trace,
-//       outcome, streaming delta. Plan v4.1 — replacement for FlowContext.
+//       outcome, streaming delta. Plan v4.1 - replacement for FlowContext.
 //       Stage 1: standalone module, coexists with legacy FlowContext until
 //       executor rewrite migrates all call sites.
 // =============================================================================
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use super::blob_store::BlobRef;
 
-/// Typed payload niesiony przez envelope. Brak FlowFrame/Many — cardinality 1:1
+/// Typed payload niesiony przez envelope. Brak FlowFrame/Many - cardinality 1:1
 /// w Etapie 1 (plan hard rule 5).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
@@ -39,7 +39,7 @@ pub enum FlowValue {
     /// Generyczny plik / dokument (PDF, DOCX, XLSX, ZIP itp.). `mime` opisuje
     /// faktyczny typ; `filename` opcjonalna oryginalna nazwa pliku gdy klient
     /// ja przeslal (uzytecznosc dla logow / display, NIE source-of-truth dla
-    /// typu — type bierzemy z mime).
+    /// typu - type bierzemy z mime).
     Other {
         blob_ref: BlobRef,
         mime: String,
@@ -59,7 +59,7 @@ impl FlowValue {
         }
     }
 
-    /// Krótki tag wariantu używany w komunikatach błędu adapterów —
+    /// Krótki tag wariantu używany w komunikatach błędu adapterów -
     /// "Audio", "Text", "Empty" itd. Pozwala adapterowi powiedzieć
     /// dokładnie co dostał gdy spodziewał się innego wariantu.
     pub fn kind(&self) -> &'static str {
@@ -83,7 +83,7 @@ pub struct ArtifactProvenance {
     pub timestamp_ms: u64,
 }
 
-/// Mutable conversation state. System prompts trzymane jako lista — flatten do
+/// Mutable conversation state. System prompts trzymane jako lista - flatten do
 /// jednego/wielu System messages dopiero w `LlmAdapter::prepare_request`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct ConversationContext {
@@ -104,13 +104,13 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     /// Tool invocations requested by an assistant message. `None` for every
-    /// other role and for assistant turns without tool calls — the tool loop
+    /// other role and for assistant turns without tool calls - the tool loop
     /// resends these verbatim so the backend sees a valid call/result pair.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<LlmToolCall>>,
 }
 
-/// Etap 3b: content multimodal. Pre-3b każdy adapter trzymał `String` —
+/// Etap 3b: content multimodal. Pre-3b każdy adapter trzymał `String` -
 /// `Text(s)` jest back-compat path. `Parts(...)` używane przez vision
 /// adapter / OpenAI request z image_url.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -132,7 +132,7 @@ pub enum MessagePart {
     Text {
         text: String,
     },
-    /// Image przez `BlobRef` — `LlmDispatcherImpl::chat_msg_to_openai`
+    /// Image przez `BlobRef` - `LlmDispatcherImpl::chat_msg_to_openai`
     /// rozwiązuje BlobRef → bytes → base64 data URL przed wysłaniem do
     /// backendu. `detail` zgodne z OpenAI vision spec ("auto"/"low"/"high").
     Image {
@@ -140,7 +140,7 @@ pub enum MessagePart {
         #[serde(default = "default_image_detail")]
         detail: String,
     },
-    /// Audio przez `BlobRef` — mapowane na OpenAI `input_audio` (base64 + krótki
+    /// Audio przez `BlobRef` - mapowane na OpenAI `input_audio` (base64 + krótki
     /// kod formatu: "wav" / "mp3"). Format wyliczamy z MIME blobu, bo OpenAI nie
     /// przyjmuje pełnego typu MIME, tylko nazwę kontenera.
     Audio {
@@ -149,7 +149,7 @@ pub enum MessagePart {
     },
 }
 
-/// OpenAI `input_audio.format` z typu MIME blobu. Nieznany typ zostaje "wav" —
+/// OpenAI `input_audio.format` z typu MIME blobu. Nieznany typ zostaje "wav" -
 /// to jedyny format, który przyjmuje każdy backend audio, więc zły strzał daje
 /// czytelny błąd dekodowania zamiast odrzucenia całego żądania.
 pub fn audio_format_from_mime(mime: &str) -> String {
@@ -223,7 +223,7 @@ impl ChatMessage {
         }
     }
 
-    /// Helper Etap 3b: zwraca text — dla Text(s) bezpośrednio, dla
+    /// Helper Etap 3b: zwraca text - dla Text(s) bezpośrednio, dla
     /// Parts'ów konkatenuje wszystkie text parts (image parts pomijane).
     /// Używane przez adaptery legacy które potrzebują String reprezentacji.
     pub fn text_or_default(&self) -> String {
@@ -347,7 +347,7 @@ pub struct FlowEnvelope {
     pub context: ConversationContext,
     /// Fourth data channel (§3.12): user-facing flow variables written by
     /// `output_mapping` and read by CEL expressions / `input_mapping`. Travels
-    /// with the envelope (copy-on-write per fan-out branch — the envelope is
+    /// with the envelope (copy-on-write per fan-out branch - the envelope is
     /// cloned per branch already), so there is no shared mutable map and no
     /// races. `meta` is from now on engine plumbing only; user data lives here.
     /// `BTreeMap` for deterministic serialization/diffing. Additive + defaulted,
@@ -407,7 +407,7 @@ impl FlowEnvelope {
     }
 
     /// Add-only invariant: duplicate key is an error. Mutation w stylu "node
-    /// nadpisuje cudzy artefakt" jest świadomie zakazana — gdyby było
+    /// nadpisuje cudzy artefakt" jest świadomie zakazana - gdyby było
     /// potrzebne, należy użyć osobnej, jawnej operacji `replace_artifact`
     /// (nie ma dziś bo żaden adapter Etapu 1 nie ma takiej semantyki).
     pub fn put_artifact(
@@ -430,7 +430,7 @@ impl FlowEnvelope {
 #[error("duplicate artifact key: {0}")]
 pub struct DuplicateArtifactKey(pub String);
 
-/// Wejście do node'a — plan hard rule 1: max 1 input edge w Etapie 1.
+/// Wejście do node'a - plan hard rule 1: max 1 input edge w Etapie 1.
 /// `Arc<FlowEnvelope>` żeby fan-out w przyszłości nie kopiował.
 #[derive(Debug, Clone)]
 pub struct NodeInput {
@@ -459,11 +459,11 @@ pub struct FlowExecutionOutcome {
 /// Pojedynczy chunk LLM streaming. Mapowany z dispatchera (`StreamChunkType`
 /// w `services/runtime/executor.rs:398`). `tool_calls` i `error` pokrywają
 /// szerszy protokół `ToolCallDelta`/`Error` z `tentaflow-protocol/src/types.rs`
-/// — pole jest puste/None dla większości chunków.
+/// - pole jest puste/None dla większości chunków.
 #[derive(Debug, Clone, Default)]
 pub struct LlmStreamChunk {
     /// Stage 3d Krok 1: identyfikator choice w response (OpenAI compat z
-    /// `n>1`). Default 0 — większość backendów obsługuje tylko n=1, ale
+    /// `n>1`). Default 0 - większość backendów obsługuje tylko n=1, ale
     /// schemat jest gotowy na multi-choice. Dispatcher impl (LlmDispatcherImpl)
     /// propaguje wartość z OpenAI streaming response; bridge w
     /// `routing/streaming.rs` propaguje do ChatCompletionChunk.choice_index.
@@ -480,12 +480,12 @@ pub struct LlmStreamChunk {
     /// that was an alias; the event log keeps both.
     pub model: Option<String>,
     /// Engine-level error embedded w streamie (np. backend rate limit). Adapter
-    /// może zdecydować — przerwać flow albo skonsumować i kontynuować.
+    /// może zdecydować - przerwać flow albo skonsumować i kontynuować.
     pub error: Option<String>,
 }
 
 /// Completed tool invocation requested by the model. `arguments` is a
-/// JSON-encoded string (OpenAI wire compatibility) — consumers parse it
+/// JSON-encoded string (OpenAI wire compatibility) - consumers parse it
 /// against the tool parameter schema before dispatch.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LlmToolCall {
@@ -505,7 +505,7 @@ pub struct ToolCallDelta {
     pub arguments_delta: Option<String>,
 }
 
-/// Streamingowy delta — multi-variant po Etap 3c. Terminal state dla LLM
+/// Streamingowy delta - multi-variant po Etap 3c. Terminal state dla LLM
 /// wraca przez `outcome_receiver`; dla audio terminal jest niesiony w
 /// `AudioStreamChunk.finish_reason` na ostatnim chunk'u.
 #[derive(Debug, Clone)]
@@ -520,7 +520,7 @@ pub enum EnvelopeDelta {
     Audio(AudioStreamChunk),
 }
 
-/// Stage 3d Krok 1: kind enum dla EnvelopeDelta — używane przez
+/// Stage 3d Krok 1: kind enum dla EnvelopeDelta - używane przez
 /// `StreamingNodeAdapter::stream_input_kind` / `stream_output_kind`
 /// (Krok 2) do walidacji R8 chain compatibility (text→audio transitions
 /// w `tts_stream_bridge` itp.).
@@ -542,7 +542,7 @@ impl EnvelopeDelta {
 #[derive(Debug, Clone)]
 pub struct AudioStreamChunk {
     /// Stage 3d Krok 2b fix: identyfikator choice (parytet z
-    /// `LlmStreamChunk.choice_index`) — pozwala downstream rozróżnić
+    /// `LlmStreamChunk.choice_index`) - pozwala downstream rozróżnić
     /// które zdanie należy do którego LLM choice w n>1 streamach.
     /// Default 0 (większość backendów n=1).
     pub choice_index: u32,
@@ -653,7 +653,7 @@ mod tests {
             !s.contains("variables"),
             "empty variables must be skipped, got: {s}"
         );
-        // schema_version stays 1 — variables is additive + defaulted.
+        // schema_version stays 1 - variables is additive + defaulted.
         assert_eq!(env.schema_version, 1);
     }
 

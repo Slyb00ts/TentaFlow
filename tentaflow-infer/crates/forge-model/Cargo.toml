@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-model: a dense decoder as an order of operations =====
+# ===== File: Cargo.toml - forge-model: a dense decoder as an order of operations =====
 [package]
 name = "forge-model"
 version.workspace = true
@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Kernele Metal dla TESTÓW. Sam model ich nie potrzebuje — nie zna wykonawcy,
+# Kernele Metal dla TESTÓW. Sam model ich nie potrzebuje - nie zna wykonawcy,
 # więc buduje się wszędzie i tak samo.
 metal = ["forge-hal/metal", "forge-kernels/metal"]
 # Ramię ANE dla TESTÓW podziału trzech jednostek.

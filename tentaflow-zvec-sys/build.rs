@@ -48,7 +48,7 @@ fn main() {
 
     // Linking model differs by platform:
     //   * Desktop (Linux/macOS): link the self-contained shared lib that zvec's
-    //     CMake produces — it bundles RocksDB/Arrow/protobuf and a static libstdc++,
+    //     CMake produces - it bundles RocksDB/Arrow/protobuf and a static libstdc++,
     //     exporting only the C API. Correct and simple; the registrations are baked
     //     in at .so/.dylib link time.
     //   * iOS/Android: link the static archives (a mobile app cannot ship a loose

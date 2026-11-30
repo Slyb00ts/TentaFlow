@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: AppleTtsEngine.swift
-// Opis: Wrapper na `AVSpeechSynthesizer` — natywny TTS Apple, dziala na
+// Opis: Wrapper na `AVSpeechSynthesizer` - natywny TTS Apple, dziala na
 //       macOS/iOS bez zaleznosci. Glos `Zosia` (pl-PL) i wszystkie inne
 //       glosy ktore sa zainstalowane w systemie.
 //
@@ -36,7 +36,7 @@ public enum AppleTTSEngine {
     }
 
     /// Synchroniczna wersja syntezy uzywana przez cdecl FFI. Nie spawnuje
-    /// Taska — wewnetrzny `synth.write` callback jest wywolywany na biezacym
+    /// Taska - wewnetrzny `synth.write` callback jest wywolywany na biezacym
     /// thread (Rust spawn_blocking → tu). Wczesniej uzylismy Task + semaphore,
     /// ale to dawalo deadlock gdy caller blokowal main thread.
     public static func synthesizeSync(
@@ -47,10 +47,10 @@ public enum AppleTTSEngine {
     ) -> AppleTTSResult? {
         // AVSpeechSynthesizer.write wywoluje callback przez CFRunLoop.main
         // (lub current). Gdy caller jest Rust thread bez RunLoop, callback
-        // nigdy nie sie nie odpala — pusty bufor. Rozwiazanie: dispatch
+        // nigdy nie sie nie odpala - pusty bufor. Rozwiazanie: dispatch
         // synchronicznie na main queue przez `DispatchQueue.main.sync`,
         // ktore CFRunLoop main przeprocesuje. Caller (Rust spawn_blocking)
-        // musi NIE byc na main queue — w naszym setupie spawn_blocking idzie
+        // musi NIE byc na main queue - w naszym setupie spawn_blocking idzie
         // na thread pool, wiec OK.
         let utterance = AVSpeechUtterance(string: text)
         if let voiceId, let v = AVSpeechSynthesisVoice(identifier: voiceId) {
@@ -103,7 +103,7 @@ public enum AppleTTSEngine {
         }
     }
 
-    /// Async wersja syntezy — uzywana z poziomu Swift bez cdecl. Zachowana dla
+    /// Async wersja syntezy - uzywana z poziomu Swift bez cdecl. Zachowana dla
     /// CLI testow i przyszlej integracji iOS gdzie continuation jest naturalne.
     public static func synthesize(
         text: String,
@@ -124,7 +124,7 @@ public enum AppleTTSEngine {
         // przez caly czas trwania callbackow. Trzymamy referencje w klasie
         // `Box` zeby ARC nie zwolnil obiektu zaraz po wyjsciu z funkcji.
         // Sygnal koncowy: callback z `frameLength == 0` (Apple docs).
-        // Delegate methods (didFinish) NIE sa wolane przez `write(...)` —
+        // Delegate methods (didFinish) NIE sa wolane przez `write(...)` -
         // dziala tylko przez `speak(...)`. Stad detekcja konca tylko przez
         // pusty bufor.
         let box = SynthBox()
@@ -167,7 +167,7 @@ private final class SynthBox {
 }
 
 // =============================================================================
-// C-ABI exports — niezalezne od MLX bridge.
+// C-ABI exports - niezalezne od MLX bridge.
 // =============================================================================
 
 /// Listuje dostepne glosy systemowe jako JSON tablice.
@@ -196,7 +196,7 @@ public func MLXAppleTTS_synthesize(
     let voiceIdStr = voiceId.flatMap { String(cString: $0) }
     let languageStr = language.flatMap { String(cString: $0) } ?? "en-US"
 
-    // Uzywamy synchronicznego wariantu — Task + semaphore.wait dawal deadlock
+    // Uzywamy synchronicznego wariantu - Task + semaphore.wait dawal deadlock
     // gdy caller (Rust dlsym) wywolywal nas z main thread.
     let result = AppleTTSEngine.synthesizeSync(
         text: text,

@@ -12,7 +12,7 @@
 //              instance writes it right here on disk) and re-reads the same
 //              object through the binary protocol after a FULL page reload. A
 //              screen that congratulates the operator on a write the node never
-//              made — the class of defect that shipped in `key-clear` — fails
+//              made - the class of defect that shipped in `key-clear` - fails
 //              here even though every pixel looks right.
 // =============================================================================
 
@@ -30,18 +30,18 @@ const DB = path.join(WORK_DIR, 'accounts.db');
 const HOME = path.join(WORK_DIR, 'home');
 const WWW_DIR = path.join(__dirname, '../../tentaflow-core/www');
 
-const ACCOUNT_NAME = 'Claude Code — firma E2E';
+const ACCOUNT_NAME = 'Claude Code - firma E2E';
 const RENAMED = `${ACCOUNT_NAME} v2`;
-const SPARE_NAME = 'Codex — do usunięcia';
+const SPARE_NAME = 'Codex - do usunięcia';
 const MEMBER_USERNAME = 'anna-e2e';
 const MEMBER_DISPLAY = 'Anna Kowalska';
 const MEMBER_INITIAL_PASSWORD = 'anna12345';
 const MEMBER_PASSWORD = 'anna-e2e-2026';
-const MEMBER_ACCOUNT_NAME = 'Codex — Anna';
-// A shared account that authenticates through the provider's own sign-in — the
-// only kind A02 applies to — and a personal one of the same kind for U01.
-const LOGIN_NAME = 'Claude Code — logowanie E2E';
-const MEMBER_LOGIN_ACCOUNT = 'Claude Code — Anna';
+const MEMBER_ACCOUNT_NAME = 'Codex - Anna';
+// A shared account that authenticates through the provider's own sign-in - the
+// only kind A02 applies to - and a personal one of the same kind for U01.
+const LOGIN_NAME = 'Claude Code - logowanie E2E';
+const MEMBER_LOGIN_ACCOUNT = 'Claude Code - Anna';
 const SESSION_ID = 'sess-e2e-0001';
 const GROUP_NAME = 'QA E2E';
 const AGENT_NAME = 'Generator scenariuszy';
@@ -75,7 +75,7 @@ test.afterAll(async () => {
 });
 
 // =============================================================================
-// The node's own state — read from the database the instance is writing
+// The node's own state - read from the database the instance is writing
 // =============================================================================
 
 // A reader alongside the running instance: SQLite in WAL mode admits readers
@@ -233,7 +233,7 @@ async function loginAsAdmin(page) {
   if (await signIn(page, 'admin', adminPassword, ADMIN_PASSWORD)) adminPassword = ADMIN_PASSWORD;
 }
 
-// The same binary protocol the screens use — for seeding a directory entry and
+// The same binary protocol the screens use - for seeding a directory entry and
 // for re-reading an object the way the next page load would.
 async function api(page, action, payload) {
   return page.evaluate(async ([a, p]) => {
@@ -385,13 +385,13 @@ function tableRows(page, selector) {
 
 test.describe.configure({ mode: 'serial' });
 
-test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
+test.describe('Konta agentów - administrator (A01, A03, A04)', () => {
   test('creating an account writes the account and its key, and both come back after a reload', async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
     await openAccountsTab(page);
     // The node's own decision about holding agent accounts comes first, and the
-    // row starts absent — which reads as NO, because a missing decision must not
+    // row starts absent - which reads as NO, because a missing decision must not
     // be a way past the gate. A pasted key is stored on THIS node, so the paste
     // passes the same gate the sign-in does; the refusal names exactly this
     // remedy. The operator's step is taken here through the same call the
@@ -456,8 +456,8 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
   });
 
   // A pasted key exists only where it was pasted, so the node it was pasted on
-  // IS the account's home. Nothing else can move such an account — there is no
-  // sign-in to run — so this gesture has to take the role with it, or the fleet
+  // IS the account's home. Nothing else can move such an account - there is no
+  // sign-in to run - so this gesture has to take the role with it, or the fleet
   // switch would refuse with a remedy the account cannot perform and the node
   // could never leave the fleet.
   test('pasting a key places the home here, both for a new key and for the one already stored', async ({ page }) => {
@@ -469,7 +469,7 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
     const away = () => seed(`UPDATE provider_accounts SET home_node_id = 'other-node'
                                WHERE account_id = ${quote(accountId)}`);
 
-    // The identical key again — the operator re-pasting what they already have
+    // The identical key again - the operator re-pasting what they already have
     // is the ordinary way to say "this credential belongs on this node", and it
     // is a replay of a decision, so the revision must NOT move.
     await away();
@@ -491,7 +491,7 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
 
   // The same refusal for the other kind of home. An account that authenticates
   // with a pasted key has no sign-in to run, so the remedy the node names has to
-  // be the paste — the one gesture this kind has. Covered separately from the
+  // be the paste - the one gesture this kind has. Covered separately from the
   // provider-login case, because a node sent to a sign-in that cannot exist is
   // exactly the dead end the remedy text exists to prevent.
   test('a node homing a pasted-key account is refused with the remedy that kind has', async ({ page }) => {
@@ -519,7 +519,7 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
     await flip();
 
     // The refusal reaches the operator in their language, naming both remedies
-    // (sign in elsewhere, or paste the key there) — never the node's English
+    // (sign in elsewhere, or paste the key there) - never the node's English
     // sentence with its 64-hex node id.
     const refusal = page.locator('.toast.toast-error').last();
     await expect(refusal).toContainText('Na tym nodzie zalogowano konta agentów');
@@ -542,7 +542,7 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
     // back with it: a node outside the fleet refuses a pasted key (the paste is
     // the other road to a home), and the toolbar test below pastes one. Turning
     // the switch OFF was only ever possible here because the home was cleared
-    // first — the store refuses to take a home node out of the fleet (the test
+    // first - the store refuses to take a home node out of the fleet (the test
     // above that), so this fixture pair is not a state the API can produce.
     seed(`UPDATE provider_accounts SET home_node_id = ${quote(node.nodeId)}
           WHERE account_id = ${quote(accountId)}`);
@@ -716,7 +716,7 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
     await loginAsAdmin(page);
     const accountId = dbAccountByName(RENAMED).account_id;
     const node = await localRuntimeNode(page);
-    // The administrator who granted access — a user id this node can resolve.
+    // The administrator who granted access - a user id this node can resolve.
     const owner = sql(
       `SELECT granted_by FROM provider_account_grants WHERE account_id = ${quote(accountId)} LIMIT 1`,
     )[0]?.granted_by;
@@ -786,7 +786,7 @@ test.describe('Konta agentów — administrator (A01, A03, A04)', () => {
 });
 
 // =============================================================================
-// A02 — the provider sign-in
+// A02 - the provider sign-in
 //
 // The flow runs a vendor CLI ON THE NODE, so what can be proved here is
 // everything up to the moment that process would talk to a provider: the two
@@ -810,7 +810,7 @@ test.describe('Logowanie u dostawcy (A02)', () => {
     // A node that is some account's home may not leave the fleet (the copy it
     // holds is the one the others are fanned out from), and the earlier tests
     // homed their key accounts here. This scenario needs a fleet that receives
-    // nothing, so the binding is released the way an operator releases it — by
+    // nothing, so the binding is released the way an operator releases it - by
     // signing the account in elsewhere, which for a fixture is the column.
     seed('UPDATE provider_accounts SET home_node_id = NULL');
     await setReceivesAccounts(page, node.nodeId, false);
@@ -851,7 +851,7 @@ test.describe('Logowanie u dostawcy (A02)', () => {
     await win.locator('tf-button[data-act="start"]').click();
 
     // Whatever this machine lacks (a runtime that was never installed, a CLI
-    // that cannot reach the provider), the reason travels to the operator —
+    // that cannot reach the provider), the reason travels to the operator -
     // and never as the transport's own `protocol error <Code>:` prefix, nor as
     // the browser's own deadline for a node that was still working.
     await expect(win.locator('[data-error]')).toBeVisible({ timeout: 120000 });
@@ -866,7 +866,7 @@ test.describe('Logowanie u dostawcy (A02)', () => {
     expect(await win.locator('[data-link]').evaluate((el) => el.hidden)).toBe(true);
     // Step 4 states the outcome instead of leaving "waiting" behind, but it no
     // longer repeats the refusal: the reason is stated once, in the band above.
-    // Assert the outcome with a retrying matcher — the line renders a frame
+    // Assert the outcome with a retrying matcher - the line renders a frame
     // after the band, and a single read here fails on that frame rather than on
     // a defect.
     const result = win.locator('[data-result]');
@@ -973,8 +973,8 @@ test.describe('Aplikacje na nodach (N01)', () => {
     expect(row()?.receives_accounts, 'a refused flip changes nothing').toBe(1);
     expect(dbAccountByName(LOGIN_NAME).home_node_id).toBe(node.nodeId);
 
-    // Releasing the binding — the effect of signing the account in on another
-    // node — is the whole of what stood in the way, and the gesture now lands.
+    // Releasing the binding - the effect of signing the account in on another
+    // node - is the whole of what stood in the way, and the gesture now lands.
     // A node that ends up receiving nothing and holds no engine keeps no row at
     // all, so an absent row is the flag being off, not a missing measurement.
     seed(`UPDATE provider_accounts SET home_node_id = NULL
@@ -990,7 +990,7 @@ test.describe('Aplikacje na nodach (N01)', () => {
     await loginAsAdmin(page);
     const node = await localRuntimeNode(page);
     // `os` is measured by the node itself; nothing replicates it, so the local
-    // row is the one that can carry it — and the screen spells it out.
+    // row is the one that can carry it - and the screen spells it out.
     expect(node.os, 'the local node reports its own system').toBeTruthy();
     const spelled = { linux: 'Linux', macos: 'macOS', windows: 'Windows' }[node.os] ?? node.os;
     await openRuntimeSegment(page);
@@ -1067,7 +1067,7 @@ test.describe('Aplikacje na nodach (N01)', () => {
     if (row.install_state === 'installed') {
       // The node asked the vendor's channel and downloaded what it named. A
       // recorded version that is not today's release means the install followed
-      // something other than the channel — the whole point of removing the pin.
+      // something other than the channel - the whole point of removing the pin.
       const current = await vendorLatestVersion();
       expect(row.version, `the node installed ${row.version}, the vendor offers ${current}`).toBe(current);
     } else {
@@ -1075,8 +1075,8 @@ test.describe('Aplikacje na nodach (N01)', () => {
       // ever written by `agent_runtime::install_engine` AFTER the release was
       // resolved and the download or the bridge build failed, and it records
       // both the release and the sentence the failure carried. An `error` cell
-      // with neither is indistinguishable from an install that never ran — the
-      // silent breakage this test exists to catch — so it fails here instead of
+      // with neither is indistinguishable from an install that never ran - the
+      // silent breakage this test exists to catch - so it fails here instead of
       // being read as "the node said no".
       expect(row.version, `the failed install names the release it failed on: ${JSON.stringify(row)}`)
         .toBeTruthy();
@@ -1108,8 +1108,8 @@ test.describe('Aplikacje na nodach (N01)', () => {
 // as "sign-in works". The wizard has two outcomes and this machine always takes
 // the SAME one: with no route to the vendor's sign-in and no vendor account to
 // sign into, the CLI answers with an error, so `outcome.error` is what fills in
-// and the SUCCESS branch — the "Otwórz link logowania" band, its copy/open
-// buttons, the verification-code field and step 4 — never renders in a browser
+// and the SUCCESS branch - the "Otwórz link logowania" band, its copy/open
+// buttons, the verification-code field and step 4 - never renders in a browser
 // against a real node. The assertions below cover the start that outlives the
 // old 30 s deadline, the live "Anuluj", and that closing the wizard leaves no
 // vendor CLI behind; they say nothing about whether a COMPLETED sign-in adopts
@@ -1119,7 +1119,7 @@ test.describe('Aplikacje na nodach (N01)', () => {
 // (`tentaflow-core/www/js/modules/agent-accounts-login.test.js`: the address, the
 // instruction, the code submitted once, polling following the node to the
 // outcome), but it drives a fake transport against the module, not the running
-// app — a broken wire contract between them would keep it green. Closing the gap
+// app - a broken wire contract between them would keep it green. Closing the gap
 // in e2e needs a real vendor sign-in on the node, which cannot be stubbed or
 // automated away: a stub would prove the stub.
 // =============================================================================
@@ -1143,7 +1143,7 @@ function signInProcesses() {
 test.describe('Logowanie u dostawcy na żywo (A02)', () => {
   // Named for what it actually exercises: on this machine the CLI answers with
   // an error, so the wizard's success branch (link band, copy/open, code field)
-  // is NOT covered here — see the block comment above.
+  // is NOT covered here - see the block comment above.
   test('a start outlives the old 30 s deadline, and cancelling one closes the terminal (offline: the CLI refuses, a COMPLETED sign-in is not covered)', async ({ page }) => {
     test.setTimeout(600_000);
     await loginAsAdmin(page);
@@ -1170,7 +1170,7 @@ test.describe('Logowanie u dostawcy na żywo (A02)', () => {
     await win.locator('tf-button[data-act="start"]').click();
 
     // While the node opens the terminal the wizard says so, and "Anuluj" is
-    // live — that window is precisely when a person changes their mind.
+    // live - that window is precisely when a person changes their mind.
     await expect(win.locator('[data-result]')).toContainText('Node uruchamia terminal', { timeout: 10000 });
     expect(await win.locator('tf-button[data-act="cancel"]').getAttribute('disabled')).toBeNull();
 
@@ -1180,7 +1180,7 @@ test.describe('Logowanie u dostawcy na żywo (A02)', () => {
     expect(errorAt35s, 'the browser gave up before the node did').not.toContain('timed out after 30000ms');
 
     // The node's own outcome: either the CLI printed an address, or it reported
-    // why it could not — never the transport giving up under it.
+    // why it could not - never the transport giving up under it.
     const read = () => win.evaluate((w) => ({
       link: !w.querySelector('[data-link]').hidden,
       error: w.querySelector('[data-error]').hidden ? '' : w.querySelector('[data-error-text]').textContent.trim(),
@@ -1195,7 +1195,7 @@ test.describe('Logowanie u dostawcy na żywo (A02)', () => {
     // vendor's sign-in the branch taken is always the error one, so it is not
     // an assertion that a sign-in succeeds: it asserts only that the node
     // answered the start itself instead of the transport dying under it. The
-    // `link` half is what a machine WITH a working sign-in would exercise —
+    // `link` half is what a machine WITH a working sign-in would exercise -
     // see the block comment above for what that leaves uncovered.
     expect(outcome.link || outcome.error, 'the node answered the start one way or the other').toBeTruthy();
     if (outcome.error) {
@@ -1230,13 +1230,13 @@ test.describe('Logowanie u dostawcy na żywo (A02)', () => {
   });
 });
 
-test.describe('Moje konta — użytkownik (U01)', () => {
+test.describe('Moje konta - użytkownik (U01)', () => {
   test('a non-admin sees their own and granted accounts and no administration tab', async ({ page }) => {
     test.setTimeout(120_000);
     await signIn(page, MEMBER_USERNAME, MEMBER_INITIAL_PASSWORD, MEMBER_PASSWORD);
 
     // Serwisy is not in a plain user's sidebar at all, so the route is typed by
-    // hand — which is exactly the case the tab removal in services.js covers.
+    // hand - which is exactly the case the tab removal in services.js covers.
     await expect(page.locator('.sidebar .nav-item[data-view="services"]')).toHaveCount(0);
     await page.goto(`https://127.0.0.1:${PORT}/#/services`);
     await page.waitForTimeout(3000);
@@ -1260,7 +1260,7 @@ test.describe('Moje konta — użytkownik (U01)', () => {
     await win.locator('[data-field="key"] input').fill('sk-e2e-anna');
     await win.locator('tf-button[data-act="create"]').click();
 
-    // Hers, owned by her, with her key — read from the node, not from the card.
+    // Hers, owned by her, with her key - read from the node, not from the card.
     await expect.poll(() => dbAccountByName(MEMBER_ACCOUNT_NAME)?.scope).toBe('user');
     const own = dbAccountByName(MEMBER_ACCOUNT_NAME);
     expect(own.owner_user_id).toBeTruthy();
@@ -1317,7 +1317,7 @@ test.describe('Moje konta — użytkownik (U01)', () => {
     await form.locator('[data-field="kind"] .tf-seg-opt[data-value="provider_login"]').click();
     await form.locator('tf-button[data-act="create"]').click();
 
-    // Her account, hers to sign in — and the wizard opens on the spot instead
+    // Her account, hers to sign in - and the wizard opens on the spot instead
     // of leaving an account nobody told her to finish.
     await expect.poll(() => dbAccountByName(MEMBER_LOGIN_ACCOUNT)?.scope).toBe('user');
     const own = dbAccountByName(MEMBER_LOGIN_ACCOUNT);
@@ -1361,7 +1361,7 @@ test.describe('Odmowa serwera (A03)', () => {
     const rename = win.locator('tf-button[data-act="rename"]');
     await rename.click();
 
-    // The refusal has to be visible AND the button usable again — a stuck
+    // The refusal has to be visible AND the button usable again - a stuck
     // disabled button is how a failed write looks like a hung screen.
     await expect(win.locator('[data-error]')).toBeVisible();
     await expect(page.locator('.toast.toast-error').last()).toBeVisible();
@@ -1388,7 +1388,7 @@ test.describe('Odmowa serwera (A03)', () => {
     expect(rowActions.buttons).toBe(0);
     expect(rowActions.text).toContain('tylko właściciel');
 
-    // A03 opened by hand offers no sign-in either — the footer has none.
+    // A03 opened by hand offers no sign-in either - the footer has none.
     await page.evaluate(async (accountId) => {
       const [{ openAccountWindow }, { AgentAccounts }] = await Promise.all([
         import('/js/modules/agent-accounts-window.js'),
@@ -1419,8 +1419,8 @@ test.describe('Odmowa serwera (A03)', () => {
 
 // The card variant of tf-radio changed shape for the account picker (a <label>
 // could not host the select that belongs to the option). ML Studio's project
-// wizard is the OTHER screen built on those cards, so it is driven here — on a
-// real instance, by pointer and by keyboard — rather than trusted to the unit
+// wizard is the OTHER screen built on those cards, so it is driven here - on a
+// real instance, by pointer and by keyboard - rather than trusted to the unit
 // test alone. Its own suites treat the type cards as optional and assert
 // nothing about the selection.
 test.describe('Karty tf-radio na drugim ekranie (kreator ML Studio)', () => {
@@ -1490,7 +1490,7 @@ test.describe('Agent na aplikacji CLI (G01)', () => {
     test.setTimeout(180_000);
     await loginAsAdmin(page);
     // A fresh node has no agents, so the subject of this test is seeded through
-    // the same upsert the wizard uses — its runtime is the default LLM one,
+    // the same upsert the wizard uses - its runtime is the default LLM one,
     // which is exactly the starting point the screen has to convert.
     await api(page, 'agentsUpsertRequest', {
       agentJson: JSON.stringify({
@@ -1580,7 +1580,7 @@ test.describe('Agent na aplikacji CLI (G01)', () => {
     await expect(page.locator('#ag-detail-body [data-account-mode]')).toHaveAttribute('value', 'user');
 
     // ---------------------------------------------------------------------
-    // `cli_model` — the model select of the CLI pane.
+    // `cli_model` - the model select of the CLI pane.
     //
     // Only the half a node with no vendor sign-in can have is covered here. The
     // option list is built from `modelListRequest` rows named
@@ -1588,7 +1588,7 @@ test.describe('Agent na aplikacji CLI (G01)', () => {
     // `services::coding_agent::sync_models`; the supervisor reaches it only
     // after the bridge has answered `auth.status` with `authenticated = true`
     // (supervisor.rs, the `if !authenticated { continue; }` guard). Nothing
-    // signs in here, so the catalogue offers nothing for the engine — and the
+    // signs in here, so the catalogue offers nothing for the engine - and the
     // ONE option the select must still carry is the model the agent was STORED
     // with, because opening the pane must not silently erase what it runs on.
     // The model is written by the same upsert the agent builder uses, so what

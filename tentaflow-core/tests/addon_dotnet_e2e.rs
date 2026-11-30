@@ -28,7 +28,7 @@ use tentaflow_core::db;
 const DOTNET_ADDON_WASM: &str =
     "addons/hello-dotnet/bin/Release/net10.0/wasi-wasm/publish/HelloDotnet.wasm";
 
-/// Sciezka do WASM addonu Tłumacz (.NET) — buduje go ta sama sciezka build.rs.
+/// Sciezka do WASM addonu Tłumacz (.NET) - buduje go ta sama sciezka build.rs.
 const TRANSLATOR_ADDON_WASM: &str =
     "addons/translator/bin/Release/net10.0/wasi-wasm/publish/Translator.wasm";
 
@@ -322,7 +322,7 @@ fn boot_named_instance(
     (store, instance)
 }
 
-/// Wywoluje tentaflow_on_panel_open(panel_id, epoch) — ABI: (ptr, len, i64) -> i32.
+/// Wywoluje tentaflow_on_panel_open(panel_id, epoch) - ABI: (ptr, len, i64) -> i32.
 fn call_on_panel_open(
     store: &mut wasmtime::Store<AddonState>,
     instance: &wasmtime::Instance,
@@ -385,7 +385,7 @@ fn translator_addon_panel_open_renders() {
     );
 
     // on_panel_open renderuje PanelShell + SlotContent + StatePatch przez
-    // ui_render_cbor — musi przejsc bez trapa/bledu (kanoniczny CBOR).
+    // ui_render_cbor - musi przejsc bez trapa/bledu (kanoniczny CBOR).
     let rc = call_on_panel_open(&mut store, &instance, "main", 7);
     assert_eq!(rc, 0, "tentaflow_on_panel_open powinno zwrocic 0");
 }
@@ -428,7 +428,7 @@ fn count_ui_cbor(store: &wasmtime::Store<AddonState>) -> usize {
 /// Przechwytuje realne payloady UI (PanelShell + SlotContent + StatePatch) z
 /// addonu Tłumacz dla wszystkich czterech trybow i zrzuca je do JSON-a wskaza-
 /// nego przez env `TRANSLATOR_CAPTURE_DIR`. Sluzy jako zrodlo dla wizualnego
-/// harnessa (renderuje realny sdk-runtime). Bez env — test jest no-op pass.
+/// harnessa (renderuje realny sdk-runtime). Bez env - test jest no-op pass.
 #[test]
 fn translator_capture_payloads() {
     let Ok(out_dir) = std::env::var("TRANSLATOR_CAPTURE_DIR") else {
@@ -493,7 +493,7 @@ fn translator_capture_payloads() {
 /// `poll_oneoff`, `sched_yield`) and every .NET addon failed to instantiate.
 ///
 /// `register_host_functions` is wasmtime-typed, so the `tentaflow` host imports
-/// are stubbed directly on the wasmi linker — the shim under test is WASI, not
+/// are stubbed directly on the wasmi linker - the shim under test is WASI, not
 /// the host ABI (which the wasmtime e2e tests above already exercise).
 #[cfg(feature = "wasmi-runtime-test")]
 #[test]

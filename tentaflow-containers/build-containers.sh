@@ -74,7 +74,7 @@ resolve_engine_name() {
             return
         fi
     done < <(discover_containers)
-    # Nie znaleziono — zwroc puste
+    # Nie znaleziono - zwroc puste
     echo ""
 }
 
@@ -115,7 +115,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Bez argumentow buduje wszystkie kontenery."
             echo "Kontener mozna podac jako 'kategoria/engine' (np. llm/vllm) albo"
-            echo "samym 'engine' (np. teams-bot) — skrypt rozwiaze kategorie."
+            echo "samym 'engine' (np. teams-bot) - skrypt rozwiaze kategorie."
             exit 0
             ;;
         *)

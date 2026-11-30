@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/payload-view.js — a record's body as the screen shows it: text, or a labelled hex view when it is binary =====
+// ===== File: modules/tentabus/payload-view.js - a record's body as the screen shows it: text, or a labelled hex view when it is binary =====
 //
 // Shared by the message preview and the "Pokaż" window of an unprocessed
 // message, so a Thrift, Protobuf or Avro body is never printed as broken

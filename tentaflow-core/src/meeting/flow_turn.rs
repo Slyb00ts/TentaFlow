@@ -1,10 +1,10 @@
-// ===== File: meeting/flow_turn.rs — one Meeting Bot turn through the flow engine =====
+// ===== File: meeting/flow_turn.rs - one Meeting Bot turn through the flow engine =====
 //
 // The bot sends a speech segment (`ModelPayload::FlowInvoke`) over its reverse
 // QUIC stream; Core builds the envelope (audio payload + meeting context as
 // `input_0`), runs the session's flow (stt → combine → llm → tts) and streams
 // `Transcript` / `TextDelta` / `AudioChunk` / `Done` back. The bot never picks
-// models or flows — everything is resolved from the session row.
+// models or flows - everything is resolved from the session row.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -45,7 +45,7 @@ const NO_RESPONSE_MARKER: &str = "<NO_RESPONSE>";
 /// the marker is 13 bytes, tokenizers may split it, 32 covers every split.
 const EARLY_GUARD_MAX: usize = 32;
 /// Ceiling on TTS bytes held back while the guard window is undecided. At
-/// 16 kHz 16-bit mono this is ~16 s of speech — far more audio than the first
+/// 16 kHz 16-bit mono this is ~16 s of speech - far more audio than the first
 /// EARLY_GUARD_MAX characters of text can justify, so crossing it means the
 /// flow is misbehaving and the turn is aborted instead of buffering forever.
 const HELD_AUDIO_MAX_BYTES: usize = 512 * 1024;
@@ -123,7 +123,7 @@ pub async fn run_flow_turn(
         return;
     };
     // Platform contract: an entry point that bypasses dispatch checks the
-    // instance itself. Meeting Bot drains on disable — a turn of a RUNNING
+    // instance itself. Meeting Bot drains on disable - a turn of a RUNNING
     // session must keep working after the toggle (only SessionStart refuses),
     // so this refuses solely the uninstalled case.
     if !crate::dispatch::app_gate::package_instance_installed(&db, "meeting-bot") {
@@ -167,7 +167,7 @@ pub async fn run_flow_turn(
         }
     };
     // Explicit parse: a typo ("yes", "1") must not silently mean "answer in
-    // the meeting" — the bot always sends the canonical spelling.
+    // the meeting" - the bot always sends the canonical spelling.
     let respond = match meta_get("respond").as_deref() {
         None | Some("true") => true,
         Some("false") => false,
@@ -255,7 +255,7 @@ pub async fn run_flow_turn(
         respond,
     );
 
-    // §2.5 — a person invited the bot to this meeting, and the session row
+    // §2.5 - a person invited the bot to this meeting, and the session row
     // records who. The bot cannot claim it: `lookup_owned_session` already tied
     // this turn to the row whose container name matches the registered service,
     // so the owner is resolved server-side and never taken from the payload. A
@@ -403,7 +403,7 @@ impl SessionPipeline {
 /// The single ownership gate for every sidecar-initiated request that names a
 /// meeting (flow turns, STT audio, meeting events): the session must exist, be
 /// live, and its container name recorded at spawn must equal the service name
-/// the reverse listener was registered under — so a bot cannot drive another
+/// the reverse listener was registered under - so a bot cannot drive another
 /// meeting. The SQLite error text never leaves the process: a caller that can
 /// probe storage failures learns about our schema, so it only sees "session
 /// lookup failed" while the detail goes to the log.
@@ -438,7 +438,7 @@ pub(crate) fn lookup_owned_session(
 }
 
 /// Audio payload (raw PCM is wrapped into WAV so every STT backend can decode
-/// it) plus the meeting context as `input_0` — the trigger's text port, read
+/// it) plus the meeting context as `input_0` - the trigger's text port, read
 /// by `combine` together with the STT output.
 pub(crate) async fn build_turn_envelope(
     blobs: Arc<dyn crate::flow_engine::blob_store::BlobStore>,
@@ -517,7 +517,7 @@ pub(crate) fn apply_pipeline_meta(
 }
 
 /// Human-readable meeting state for the LLM: who is speaking, who is present,
-/// the last utterances. Kept as plain labelled lines — the flow's own system
+/// the last utterances. Kept as plain labelled lines - the flow's own system
 /// prompt decides how to use them.
 pub(crate) fn build_context_text(context: &TurnContext, meeting_id: &str) -> String {
     let mut lines: Vec<String> = vec!["Meeting context:".to_string()];
@@ -547,7 +547,7 @@ pub(crate) fn build_context_text(context: &TurnContext, meeting_id: &str) -> Str
 }
 
 /// Names from the bot's roster snapshot (`RosterEntry` JSON array). Anything
-/// unparsable yields no participants rather than an error — the roster is
+/// unparsable yields no participants rather than an error - the roster is
 /// context, not input.
 fn roster_names(roster_json: Option<&str>) -> Vec<String> {
     let Some(raw) = roster_json else {
@@ -1246,7 +1246,7 @@ mod tests {
     }
 
     /// Same seeded Meeting Bot flow, but the LLM and the execution's cancel
-    /// token are supplied by the caller — used by the cancellation test.
+    /// token are supplied by the caller - used by the cancellation test.
     async fn run_seeded_flow_with_llm(
         stt_text: &str,
         stt_unavailable: bool,

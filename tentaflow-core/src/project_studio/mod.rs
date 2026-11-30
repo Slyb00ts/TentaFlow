@@ -1,10 +1,10 @@
-// ===== File: project_studio/mod.rs — native Project Studio ("Projekty") core module =====
+// ===== File: project_studio/mod.rs - native Project Studio ("Projekty") core module =====
 //
 // Project Studio is a native core module (not a WASM addon). The registry
 // (projects, members, grants, chats) lives in its own `<data>/projects.db`;
 // per-project content (sources, files, jobs, activity, settings, tags) lives
 // in `<dir_path>/project.db` behind a bounded pool cache. Identity is always
-// referenced at the application level from the request `HandlerContext` —
+// referenced at the application level from the request `HandlerContext` -
 // never via SQL foreign keys into `tentaflow.db`.
 
 pub mod activity;
@@ -43,7 +43,7 @@ use anyhow::Result;
 use crate::db::DbPool;
 
 /// Project templates and content modules accepted anywhere a registry row is
-/// written — the wire (`project_create`) and an import manifest alike.
+/// written - the wire (`project_create`) and an import manifest alike.
 pub const VALID_TEMPLATES: &[&str] = &[
     "tests",
     "docs",
@@ -76,7 +76,7 @@ pub fn init(core_db: &DbPool) -> Result<DbPool> {
 /// Repairs `projects.dir_path` after a Data-category storage migration. The
 /// data directory moves at boot (`paths::apply_pending_boot_migrations`,
 /// BEFORE this module initialises) and takes `projects/<id>/` along, but the
-/// registry rows still hold absolute paths under the old root — a row is
+/// registry rows still hold absolute paths under the old root - a row is
 /// rewritten only when its stored directory is gone AND the canonical
 /// location exists, so intentionally custom paths are never clobbered.
 /// Per-project pools are frozen for the duration (same contract as the addon
@@ -119,7 +119,7 @@ fn heal_project_dir_paths(pool: &DbPool) {
 
 /// Directory holding all of a project's data:
 /// `<data>/projects/<project_id>/{project.db,files/,vectors/}`. Computed only
-/// at CREATE time — afterwards the persisted `projects.dir_path` is the
+/// at CREATE time - afterwards the persisted `projects.dir_path` is the
 /// single source of truth.
 pub fn project_dir(project_id: &str) -> std::path::PathBuf {
     crate::paths::data_dir().join("projects").join(project_id)

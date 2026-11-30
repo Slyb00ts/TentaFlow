@@ -1,4 +1,4 @@
-// ===== File: benchmark/types.rs — Benchmark Studio data types: config, targets, samples, DB records =====
+// ===== File: benchmark/types.rs - Benchmark Studio data types: config, targets, samples, DB records =====
 
 use std::net::{IpAddr, Ipv6Addr};
 
@@ -104,8 +104,8 @@ pub enum ApiType {
     Anthropic,
     /// In-process: the request goes through `ModelRuntimeExecutor::stream_chat`
     /// instead of a socket. This is the only way to measure a backend that has
-    /// no dialable chat endpoint — embedded llama.cpp / MLX, a QUIC sidecar, a
-    /// coding-agent bridge — and it also reaches models owned by another mesh
+    /// no dialable chat endpoint - embedded llama.cpp / MLX, a QUIC sidecar, a
+    /// coding-agent bridge - and it also reaches models owned by another mesh
     /// node through the normal forward path.
     Local,
 }
@@ -157,15 +157,15 @@ impl TargetSpec {
     }
 
     /// Pre-flight check for one target. An in-process target carries no
-    /// endpoint at all — the model name IS the address, resolved through the
-    /// catalog — so only that is required. For HTTP targets we reject
+    /// endpoint at all - the model name IS the address, resolved through the
+    /// catalog - so only that is required. For HTTP targets we reject
     /// cloud-metadata / link-local destinations. Private, loopback and LAN
     /// targets are intentionally allowed: benchmarking a local inference
     /// service hits loopback/LAN by design, exactly like an addon exact-host
     /// network rule. The admin-permission gate for who may run a benchmark lives
     /// in the Chunk 2 handler; here we only stop a target from being pointed at
     /// the instance metadata endpoint (which could leak cloud IAM credentials).
-    /// Only literal IPs are checked — DNS names are not an SSRF vector here
+    /// Only literal IPs are checked - DNS names are not an SSRF vector here
     /// because the destination is admin-configured, not attacker-supplied per
     /// request.
     pub fn validate(&self) -> anyhow::Result<()> {

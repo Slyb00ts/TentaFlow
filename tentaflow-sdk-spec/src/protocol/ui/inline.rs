@@ -1,10 +1,10 @@
 // =============================================================================
-// File: protocol/ui/inline.rs — cross-referenced inline struct types (§1.5)
+// File: protocol/ui/inline.rs - cross-referenced inline struct types (§1.5)
 // Purpose: IconRef, AvatarRef, Badge (inline form), Trend, Footnote,
 // SelectValue, BreadcrumbItem, NavTab, TabItem, MenuItem, SidebarItem,
 // SelectOption + SelectGroup. Used as fields inside Component-tag schemas
-// (e.g. Header.meta_chips, SidePanel.items). Pure inline structs — NO
-// tag/id/handlers — interactive variants of Chip/Badge ship as Component
+// (e.g. Header.meta_chips, SidePanel.items). Pure inline structs - NO
+// tag/id/handlers - interactive variants of Chip/Badge ship as Component
 // instances instead.
 // =============================================================================
 
@@ -22,7 +22,7 @@ use crate::protocol::ui::typed_field::assert_no_dup_tstr;
 // IconRef
 // -----------------------------------------------------------------------------
 
-/// Reference to an icon — either a named SVG sprite or an addon-supplied asset.
+/// Reference to an icon - either a named SVG sprite or an addon-supplied asset.
 #[derive(Debug, Clone, PartialEq)]
 pub enum IconRef {
     Named {
@@ -191,7 +191,7 @@ impl<'b, C> Decode<'b, C> for IconRef {
 // AvatarRef
 // -----------------------------------------------------------------------------
 
-/// Avatar source — image asset, initials, or an icon fallback.
+/// Avatar source - image asset, initials, or an icon fallback.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AvatarRef {
     Image { ref_: String },
@@ -315,7 +315,7 @@ impl<'b, C> Decode<'b, C> for AvatarRef {
 // -----------------------------------------------------------------------------
 
 /// Inline Badge structure used as a field in inline struct types
-/// (e.g. `MenuItem.badge`). Pure data — NO tag/id/handlers. For interactive
+/// (e.g. `MenuItem.badge`). Pure data - NO tag/id/handlers. For interactive
 /// badges with a click handler use the Component-form (tag `0x020A`).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -344,7 +344,7 @@ string_enum! {
 }
 
 /// Numeric trend indicator shown alongside `StatCard` / `Stat`. `percent`
-/// is `f64` (catalog Trend) — straight numeric fields use f64 to survive the
+/// is `f64` (catalog Trend) - straight numeric fields use f64 to survive the
 /// `Value`-roundtrip pathway typed components use when populating `FieldMap`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -475,7 +475,7 @@ impl<'b, C> Decode<'b, C> for SelectValue {
 // -----------------------------------------------------------------------------
 
 /// One breadcrumb entry. `action_id` and `local_action` are mutually
-/// exclusive (§1.5) — decode rejects payloads carrying both.
+/// exclusive (§1.5) - decode rejects payloads carrying both.
 #[derive(Debug, Clone, PartialEq, Encode)]
 #[cbor(map)]
 pub struct BreadcrumbItem {
@@ -597,7 +597,7 @@ pub struct MenuItem {
 }
 
 /// Item in a `Sidebar`. `action_id` and `local_action` are mutually exclusive
-/// (§1.5) — decode rejects payloads carrying both. Supports one level of
+/// (§1.5) - decode rejects payloads carrying both. Supports one level of
 /// nested children; the 1-level depth constraint is enforced by the host
 /// validator (Krok 4).
 #[derive(Debug, Clone, PartialEq, Encode)]
@@ -611,7 +611,7 @@ pub struct SidebarItem {
     pub label: BindRef,
     #[n(3)]
     pub badge: Option<InlineBadge>,
-    /// Path bound to a bool — when true the item renders in active state.
+    /// Path bound to a bool - when true the item renders in active state.
     #[n(4)]
     pub active_path: Option<StatePath>,
     #[n(5)]
@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn select_value_kind_type_mismatch_rejected() {
-        // kind="u32" but value is a string — must reject.
+        // kind="u32" but value is a string - must reject.
         let mut buf = Vec::new();
         let mut enc = minicbor::Encoder::new(&mut buf);
         enc.map(2)
@@ -914,7 +914,7 @@ mod tests {
 
     #[test]
     fn breadcrumb_item_action_id_and_local_action_rejected() {
-        // Carry both action_id (key 2) and local_action (key 3) — decode MUST fail.
+        // Carry both action_id (key 2) and local_action (key 3) - decode MUST fail.
         // Entries: label(0), action_id(2), local_action(3), is_current(4).
         let mut buf = Vec::new();
         let mut enc = minicbor::Encoder::new(&mut buf);
@@ -1033,10 +1033,10 @@ pub struct SliderMark {
 }
 
 // -----------------------------------------------------------------------------
-// Layout: GridChild (uses Component — handled inline)
+// Layout: GridChild (uses Component - handled inline)
 // -----------------------------------------------------------------------------
 
-/// Cell in a `Grid` layout — wraps a child Component with span/positioning.
+/// Cell in a `Grid` layout - wraps a child Component with span/positioning.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct GridChild {
@@ -1354,7 +1354,7 @@ pub struct HeatmapBucket {
     pub label: Option<BindRef>,
 }
 
-/// Threshold tick on a `Gauge`. `value` is f64 (catalog Gauge) — naked
+/// Threshold tick on a `Gauge`. `value` is f64 (catalog Gauge) - naked
 /// numeric fields use f64 to survive the `Value`-roundtrip pathway.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -1443,7 +1443,7 @@ pub struct RangePreset {
 }
 
 // -----------------------------------------------------------------------------
-// Chart family — leaf structs (sub-enums already declared in tokens.rs)
+// Chart family - leaf structs (sub-enums already declared in tokens.rs)
 // -----------------------------------------------------------------------------
 
 /// One data series in a chart.
@@ -1504,7 +1504,7 @@ pub struct ChartTooltip {
 }
 
 // -----------------------------------------------------------------------------
-// Table family — TablePagination, TableSort, TableColumn
+// Table family - TablePagination, TableSort, TableColumn
 // -----------------------------------------------------------------------------
 
 /// Pagination config for a Table.
@@ -1558,11 +1558,11 @@ pub struct TableColumn {
 }
 
 // -----------------------------------------------------------------------------
-// DimensionToken — discriminated union, always CBOR map z `kind`.
+// DimensionToken - discriminated union, always CBOR map z `kind`.
 // -----------------------------------------------------------------------------
 
 /// CSS dimension token (catalog §1.5). Always wire-encoded as a CBOR map with
-/// `kind` key — even for unit variants (`{kind:"auto"}`, etc.).
+/// `kind` key - even for unit variants (`{kind:"auto"}`, etc.).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DimensionToken {
     Auto,
@@ -1753,7 +1753,7 @@ impl<'b, C> Decode<'b, C> for DimensionToken {
 }
 
 // -----------------------------------------------------------------------------
-// AspectRatio — discriminated union, always CBOR map z `kind`.
+// AspectRatio - discriminated union, always CBOR map z `kind`.
 // -----------------------------------------------------------------------------
 
 /// Aspect-ratio token (catalog §1.5). Always wire-encoded as `{kind: "1:1"|"16:9"|...}`
@@ -1889,7 +1889,7 @@ impl<'b, C> Decode<'b, C> for AspectRatio {
 }
 
 // -----------------------------------------------------------------------------
-// TableColumnWidth — discriminated union.
+// TableColumnWidth - discriminated union.
 // -----------------------------------------------------------------------------
 
 /// Width spec for a TableColumn (catalog §1.5).
@@ -2016,7 +2016,7 @@ impl<'b, C> Decode<'b, C> for TableColumnWidth {
 }
 
 // -----------------------------------------------------------------------------
-// HeatmapScale — discriminated union.
+// HeatmapScale - discriminated union.
 // -----------------------------------------------------------------------------
 
 /// Color-mapping scale for a `Heatmap`.
@@ -2767,11 +2767,11 @@ mod tests_accordion_nontrivial {
 }
 
 // -----------------------------------------------------------------------------
-// InlineChip — non-interactive Chip form used in fields like Header.meta_chips
+// InlineChip - non-interactive Chip form used in fields like Header.meta_chips
 // -----------------------------------------------------------------------------
 
 /// Inline Chip structure used as a field in other inline struct types
-/// (e.g. `Header.meta_chips`). Pure data — NO tag/id/handlers. For an
+/// (e.g. `Header.meta_chips`). Pure data - NO tag/id/handlers. For an
 /// interactive Chip with click/remove handlers use the Component-form
 /// (tag `0x020B`).
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
@@ -2794,7 +2794,7 @@ pub struct InlineChip {
 }
 
 // -----------------------------------------------------------------------------
-// BorderToken — discriminated union (catalog §1.5).
+// BorderToken - discriminated union (catalog §1.5).
 // -----------------------------------------------------------------------------
 
 /// Border style token (catalog §1.5).
@@ -2918,7 +2918,7 @@ impl<'b, C> Decode<'b, C> for BorderToken {
 }
 
 // -----------------------------------------------------------------------------
-// SplitSize — discriminated union (catalog §3 0x0105 Split).
+// SplitSize - discriminated union (catalog §3 0x0105 Split).
 // -----------------------------------------------------------------------------
 
 /// Primary-pane size for `Split` layout (catalog §3 0x0105).
@@ -3042,7 +3042,7 @@ impl<'b, C> Decode<'b, C> for SplitSize {
                     minicbor::decode::Error::message("SplitSize.percent missing value")
                 })?;
                 // Strict: percent value MUST be CBOR float (RFC 8949 major
-                // type 7 float). Integer encodings are rejected — the SDK
+                // type 7 float). Integer encodings are rejected - the SDK
                 // contract is `Percent { value: f64 }` and accepting integers
                 // would silently widen on encode/decode round-trip.
                 let f: f64 = match v {
@@ -3064,7 +3064,7 @@ impl<'b, C> Decode<'b, C> for SplitSize {
 }
 
 // -----------------------------------------------------------------------------
-// GridCol — discriminated union (catalog §3 0x0102 Grid).
+// GridCol - discriminated union (catalog §3 0x0102 Grid).
 // -----------------------------------------------------------------------------
 
 /// Single-column track sizing (catalog §3 0x0102 Grid GridCol).
@@ -3203,7 +3203,7 @@ impl<'b, C> Decode<'b, C> for GridCol {
 }
 
 // -----------------------------------------------------------------------------
-// GridTrack — discriminated union (catalog §3 0x0102 Grid).
+// GridTrack - discriminated union (catalog §3 0x0102 Grid).
 // -----------------------------------------------------------------------------
 
 /// Column-track spec for `Grid` (catalog §3 0x0102).
@@ -3332,11 +3332,11 @@ impl<'b, C> Decode<'b, C> for GridTrack {
 }
 
 // -----------------------------------------------------------------------------
-// LogEvent — inline struct for VirtualizedLog (catalog §8 0x0611).
+// LogEvent - inline struct for VirtualizedLog (catalog §8 0x0611).
 // -----------------------------------------------------------------------------
 
 // -----------------------------------------------------------------------------
-// SpaceValue / RadiusValue — discriminated unions (catalog §1.5 BoxStyle).
+// SpaceValue / RadiusValue - discriminated unions (catalog §1.5 BoxStyle).
 // -----------------------------------------------------------------------------
 
 /// Spacing value for `BoxStyle` margins/paddings: semantic `Spacing` token or
@@ -3612,7 +3612,7 @@ impl From<u16> for ContainerWidth {
 }
 
 // -----------------------------------------------------------------------------
-// BoxStyle — generic container styling (catalog §1.5).
+// BoxStyle - generic container styling (catalog §1.5).
 // -----------------------------------------------------------------------------
 
 /// One border edge: width in px + semantic color token + line style.
@@ -3639,7 +3639,7 @@ impl BorderSide {
 
 /// Per-edge spacing values (margin / padding). Absent edge = renderer leaves
 /// the container default untouched. `all`/`x`/`y` shorthands are resolved by
-/// SDK builders into explicit edges — the wire carries edges only.
+/// SDK builders into explicit edges - the wire carries edges only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Encode, Decode)]
 #[cbor(map)]
 pub struct EdgeValues {
@@ -3735,7 +3735,7 @@ impl CornerValues {
 }
 
 /// Shared container styling (catalog §1.5): margins, paddings, borders,
-/// background, radii, dimensions and overflow — HTML-like box control without
+/// background, radii, dimensions and overflow - HTML-like box control without
 /// raw CSS. Every field optional; `None` keeps the container's own defaults.
 /// Attached to layout containers via their `style` field; renderer applies it
 /// on top of the container's token-level fields.
@@ -4013,7 +4013,7 @@ mod tests_box_style {
 
     #[test]
     fn space_value_kind_type_mismatch_rejected() {
-        // kind="px" but value is a string — must reject.
+        // kind="px" but value is a string - must reject.
         let mut buf = Vec::new();
         let mut enc = minicbor::Encoder::new(&mut buf);
         enc.map(2)

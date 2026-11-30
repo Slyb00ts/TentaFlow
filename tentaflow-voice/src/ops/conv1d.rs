@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ops/conv1d.rs
-// Opis: 1D convolution forward pass — parametryzowany stride/padding/dilation.
+// Opis: 1D convolution forward pass - parametryzowany stride/padding/dilation.
 //       Dispatches do GEMM dla k=1 (dominujacy case w WeSpeaker) albo petla
 //       GEMM-accumulate po kernel positions dla k>1.
 //
@@ -19,7 +19,7 @@
 
 use super::gemm::{gemm, gemm_accumulate, gemm_accumulate_strided};
 
-/// Pre-permutowana reprezentacja wag Conv1D — jedna matryca [OC, IC] na kazda
+/// Pre-permutowana reprezentacja wag Conv1D - jedna matryca [OC, IC] na kazda
 /// pozycje kernela. Dzieki temu forward pass nie wymaga zadnej alokacji ani
 /// kopiowania: dla kazdego k wywolujemy GEMM bezposrednio z slice'em input'u.
 ///
@@ -58,7 +58,7 @@ impl PackedConv1dWeight {
     }
 }
 
-/// Zero-allocation Conv1D — uzywa pre-permutowanych wag i strided GEMM.
+/// Zero-allocation Conv1D - uzywa pre-permutowanych wag i strided GEMM.
 /// Dla kazdej pozycji kernela czyta input bezposrednio (bez kopiowania) przez
 /// gemm_accumulate_strided.
 pub fn conv1d_prepacked(
@@ -88,7 +88,7 @@ pub fn conv1d_prepacked(
         return;
     }
 
-    // Initialize output z bias'em lub zerami — single pass
+    // Initialize output z bias'em lub zerami - single pass
     match bias {
         Some(b) => {
             for oc in 0..m {
@@ -187,7 +187,7 @@ impl Conv1dParams {
     }
 }
 
-/// Conv1D naiwny — dla referencji i prawidlowosci (testy, fallback).
+/// Conv1D naiwny - dla referencji i prawidlowosci (testy, fallback).
 pub fn conv1d_naive(
     input: &[f32],
     weight: &[f32],
@@ -230,7 +230,7 @@ pub fn conv1d_naive(
     }
 }
 
-/// Conv1D wysokowydajne — dispatch do GEMM.
+/// Conv1D wysokowydajne - dispatch do GEMM.
 ///
 /// Dla k=1 stride=1 padding=0: bezposredni GEMM (A=weight [OC,IC], B=input
 /// [IC,T], C=output [OC,T]). To najlepszy mozliwy pattern dostepu do pamieci.
@@ -251,7 +251,7 @@ pub fn conv1d_simd(
         return;
     }
 
-    // Fast path: k=1, stride=1, padding=0 — pure GEMM
+    // Fast path: k=1, stride=1, padding=0 - pure GEMM
     if params.kernel_size == 1 && params.stride == 1 && params.padding == 0 {
         // A = weight [OC, IC*1] = [OC, IC]
         // B = input [IC, in_length]
@@ -298,7 +298,7 @@ pub fn conv1d_simd(
     // Extract weight slice W[:, :, k] dla kazdego k → [OC, IC] matrix
     // W jest [OC, IC, K] row-major → W[oc, ic, k] = weight[oc*IC*K + ic*K + k]
     // Dla stalego k chcemy slice [OC, IC] gdzie element [oc, ic] = W[oc*IC*K + ic*K + k]
-    // To nie jest contiguous — musimy przepakowac.
+    // To nie jest contiguous - musimy przepakowac.
     let mut w_k: Vec<f32> = vec![0.0; m * k_ic];
 
     for k in 0..ks {
@@ -326,13 +326,13 @@ pub fn conv1d_simd(
 
         // Zbuduj shifted input slice [IC, valid_n] gdzie kolumna j to
         // input[:, t_out_min*stride + j*stride + shift]
-        // Dla stride=1 to po prostu continuous slice w czasie — mozemy go
+        // Dla stride=1 to po prostu continuous slice w czasie - mozemy go
         // uniknac i podac input bezposrednio jako B z odpowiednim offsetem.
         if params.stride == 1 {
-            // B = input[:, t_start..t_start + valid_n] — row i ma stride in_length
+            // B = input[:, t_start..t_start + valid_n] - row i ma stride in_length
             // Ale GEMM oczekuje B jako [K, N] contiguous. Input jest [IC, in_length]
             // a my chcemy tylko kolumny [t_start..t_start+valid_n]. To NIE jest
-            // continuous w pamieci pomiedzy wierszami — musimy zbudowac temp.
+            // continuous w pamieci pomiedzy wierszami - musimy zbudowac temp.
             let t_start = (t_out_min as i64 + shift) as usize;
             let mut b_tmp = vec![0.0_f32; k_ic * valid_n];
             for ic in 0..k_ic {
@@ -355,7 +355,7 @@ pub fn conv1d_simd(
                     .copy_from_slice(&c_tmp[oc * valid_n..(oc + 1) * valid_n]);
             }
         } else {
-            // Stride != 1 — fallback na scalar accumulate. Rzadkie w WeSpeaker/Silero.
+            // Stride != 1 - fallback na scalar accumulate. Rzadkie w WeSpeaker/Silero.
             for t_out in t_out_min..t_out_max {
                 let t_in = (t_out * params.stride) as i64 + shift;
                 if t_in < 0 || t_in >= in_length as i64 {

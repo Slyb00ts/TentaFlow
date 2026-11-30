@@ -4,7 +4,7 @@
 //       ale niewymagajace sudo API: IOReport (libIOReport.dylib) +
 //       IOHIDEventSystemClient (IOKit). Symbole rozwiazujemy w runtime przez
 //       dlsym, dzieki czemu binarka linkuje sie bez prywatnego frameworka,
-//       a brak ktoregokolwiek symbolu nie jest fatalny — funkcja po prostu
+//       a brak ktoregokolwiek symbolu nie jest fatalny - funkcja po prostu
 //       nic nie ustawia.
 // =============================================================================
 
@@ -25,7 +25,7 @@ use core_foundation::string::{CFString, CFStringRef};
 use crate::mesh::peer_store::PeerGpuInfo;
 
 // ---------------------------------------------------------------------------
-// dlopen / dlsym — minimalny binding (libc nie eksponuje tego natywnie tu)
+// dlopen / dlsym - minimalny binding (libc nie eksponuje tego natywnie tu)
 // ---------------------------------------------------------------------------
 
 const RTLD_NOW: i32 = 0x2;
@@ -56,7 +56,7 @@ unsafe fn load_sym(handle: *mut c_void, name: &str) -> Option<*mut c_void> {
 }
 
 // ---------------------------------------------------------------------------
-// IOReport — sygnatury i tabela symboli
+// IOReport - sygnatury i tabela symboli
 // ---------------------------------------------------------------------------
 
 type FnIOReportCopyChannelsInGroup = unsafe extern "C" fn(
@@ -140,7 +140,7 @@ fn ioreport_syms() -> Option<&'static IOReportSyms> {
 }
 
 // ---------------------------------------------------------------------------
-// IOHIDEventSystemClient (z IOKit) — sygnatury i tabela symboli
+// IOHIDEventSystemClient (z IOKit) - sygnatury i tabela symboli
 // ---------------------------------------------------------------------------
 
 type IOHIDEventSystemClientRef = CFTypeRef;
@@ -206,13 +206,13 @@ fn hid_syms() -> Option<&'static HidSyms> {
     .as_ref()
 }
 
-// Stale HID — z IOHIDEventTypes.h.
+// Stale HID - z IOHIDEventTypes.h.
 const kIOHIDEventTypeTemperature: i64 = 15;
 // kIOHIDEventFieldTemperatureLevel = (kIOHIDEventTypeTemperature << 16)
 const kIOHIDEventFieldTemperatureLevel: i64 = 15 << 16;
 
 // ---------------------------------------------------------------------------
-// RAII handle dla CFType — zwalnia refcount przy Drop.
+// RAII handle dla CFType - zwalnia refcount przy Drop.
 // ---------------------------------------------------------------------------
 
 struct CFHandle {
@@ -264,7 +264,7 @@ fn energy_state() -> &'static Mutex<Option<EnergyState>> {
 }
 
 struct ThermalState {
-    /// Trzymany dla refcountu — uslugi HID zaleza od zycia tego klienta.
+    /// Trzymany dla refcountu - uslugi HID zaleza od zycia tego klienta.
     #[allow(dead_code)]
     client: CFHandle,
     gpu_services: Vec<CFHandle>,
@@ -318,7 +318,7 @@ pub fn enrich_macos_thermal_power(gpus: &mut [PeerGpuInfo]) {
 }
 
 // ---------------------------------------------------------------------------
-// Temperatura — IOHIDEventSystemClient
+// Temperatura - IOHIDEventSystemClient
 // ---------------------------------------------------------------------------
 
 fn read_gpu_temperature_c() -> Option<u32> {
@@ -329,7 +329,7 @@ fn read_gpu_temperature_c() -> Option<u32> {
         match init_thermal_state(syms) {
             Some(s) => *guard = Some(s),
             None => {
-                debug_once("IOHIDEventSystemClient init failed — brak temperatur GPU");
+                debug_once("IOHIDEventSystemClient init failed - brak temperatur GPU");
                 return None;
             }
         }
@@ -434,7 +434,7 @@ fn init_thermal_state(syms: &HidSyms) -> Option<ThermalState> {
 }
 
 // ---------------------------------------------------------------------------
-// Pobor mocy — IOReport (Energy Model -> GPU Energy)
+// Pobor mocy - IOReport (Energy Model -> GPU Energy)
 // ---------------------------------------------------------------------------
 
 fn read_gpu_power_w() -> Option<f32> {
@@ -445,7 +445,7 @@ fn read_gpu_power_w() -> Option<f32> {
         match init_energy_state(syms) {
             Some(s) => *guard = Some(s),
             None => {
-                debug_once("IOReport init failed — brak power GPU");
+                debug_once("IOReport init failed - brak power GPU");
                 return None;
             }
         }
@@ -468,7 +468,7 @@ fn read_gpu_power_w() -> Option<f32> {
         return None;
     };
 
-    // Pierwsza probka — nie ma jeszcze delty.
+    // Pierwsza probka - nie ma jeszcze delty.
     let Some(prev) = state.prev_samples.take() else {
         state.prev_samples = Some(samples);
         state.prev_instant = Some(now);
@@ -525,7 +525,7 @@ fn init_energy_state(syms: &IOReportSyms) -> Option<EnergyState> {
         let channels = CFHandle::from_create(channels_ref as CFTypeRef)?;
 
         // Sprawdzenie czy w channels jest jakikolwiek GPU* Energy. Na Intel Macach
-        // nie ma — wtedy stan zostaje, ale flaga blokuje czytanie.
+        // nie ma - wtedy stan zostaje, ale flaga blokuje czytanie.
         let has_gpu_channel = channels_have_gpu_energy(syms, channels.as_ref() as CFDictionaryRef);
 
         let mut subscribed: CFMutableDictionaryRef = std::ptr::null_mut();
@@ -653,7 +653,7 @@ unsafe fn cf_string_to_rust(s: CFStringRef) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Smoke test — empty slice nie panikuje. Realny odczyt wymaga sprzetu i nie
+// Smoke test - empty slice nie panikuje. Realny odczyt wymaga sprzetu i nie
 // nadaje sie na unit-test (FFI do prywatnego API).
 // ---------------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-// ===== File: project_studio/zip_source.rs — ZIP-archive knowledge sources (F3) =====
+// ===== File: project_studio/zip_source.rs - ZIP-archive knowledge sources (F3) =====
 //
 // Extracts an uploaded archive into the source's working tree
 // (`<cache>/project-studio/<project_id>/sources/<source_id>/`) so the same
@@ -22,11 +22,11 @@ pub const MAX_ZIP_ENTRIES: usize = 50_000;
 pub const MAX_ZIP_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// Per-entry uncompressed cap.
 pub const MAX_ZIP_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
-/// Copy buffer — constant RAM regardless of entry size.
+/// Copy buffer - constant RAM regardless of entry size.
 const COPY_BUF: usize = 256 * 1024;
 
 /// Extracts `archive_path` into the source's working tree, replacing any
-/// previous content. Returns the tree root. Blocking — call from
+/// previous content. Returns the tree root. Blocking - call from
 /// `spawn_blocking`.
 pub fn extract(project_id: &str, source_id: &str, archive_path: &Path) -> Result<PathBuf> {
     let dir = super::git_source::source_dir(project_id, source_id)?;
@@ -41,7 +41,7 @@ pub fn extract(project_id: &str, source_id: &str, archive_path: &Path) -> Result
         .map_err(|e| anyhow!("uploaded file is not a valid ZIP archive: {e}"))?;
     if archive.len() > MAX_ZIP_ENTRIES {
         bail!(
-            "archive has {} entries — the limit is {MAX_ZIP_ENTRIES}",
+            "archive has {} entries - the limit is {MAX_ZIP_ENTRIES}",
             archive.len()
         );
     }

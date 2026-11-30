@@ -1,4 +1,4 @@
-// ===== File: gpu_telemetry/mod.rs — vendor-neutral GPU telemetry from the OS =====
+// ===== File: gpu_telemetry/mod.rs - vendor-neutral GPU telemetry from the OS =====
 //
 // Windows keeps the only per-process GPU accounting that works for every vendor
 // and under WDDM: nvidia-smi and NVML report per-process memory as N/A there,
@@ -16,7 +16,7 @@ mod windows;
 /// One physical GPU as the OS sees it.
 #[derive(Debug, Clone)]
 pub struct AdapterUsage {
-    /// Adapter LUID — stable for the boot, links processes to adapters.
+    /// Adapter LUID - stable for the boot, links processes to adapters.
     pub luid: u64,
     pub name: String,
     pub vendor_id: u32,

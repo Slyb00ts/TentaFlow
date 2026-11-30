@@ -8,7 +8,7 @@
 #
 # DLACZEGO K=16 JEST TU NATURALNE: blok GGUF NVFP4 ma 64 wartości i CZTERY skale
 # UE4M3, po jednej na 16 kolejnych kolumn. Kafel WMMA ma dokładnie K=16, więc
-# jedno wywołanie pokrywa równo jeden podblok skali — skalę wolno wtedy wmnożyć
+# jedno wywołanie pokrywa równo jeden podblok skali - skalę wolno wtedy wmnożyć
 # w rozpakowane wagi PRZED mnożeniem macierzowym, zamiast rozbijać akumulację.
 # Iloczyn kodu e2m1 (najwyżej 6, jeden bit mantysy) i skali UE4M3 (trzy bity
 # mantysy) mieści się w f16 dokładnie, a akumulacja i tak idzie w f32.
@@ -30,7 +30,7 @@ comptime TILE = 16
 comptime BLOCK_VALUES = 64  # wartości opisane jednym blokiem GGUF
 comptime BLOCK_BYTES = 36  # 4 bajty skal + 32 bajty kodów
 comptime SUBBLOCKS = 4  # podbloki po 16 kolumn, każdy z własną skalą
-# Rozsuniecie wierszy kafla wag w LDS, dobrane pomiarem — patrz `ROW` nizej.
+# Rozsuniecie wierszy kafla wag w LDS, dobrane pomiarem - patrz `ROW` nizej.
 comptime LDS_PAD = 16
 
 
@@ -41,7 +41,7 @@ def _weight_frag(
     """Szesnaście wag jednego wiersza dla podbloku, już przeskalowanych.
 
     Bajt `i` niesie kolumnę `i` w młodszym półbajcie i kolumnę `i + 8` w
-    starszym — stąd fragment składa się z dwóch połówek, a nie z przeplotu.
+    starszym - stąd fragment składa się z dwóch połówek, a nie z przeplotu.
     """
     codes = (weights + base + 4 + subblock * 8).load[width=8, alignment=1]()
     scale = _ue4m3_branchless(weights[base + subblock])
@@ -78,7 +78,7 @@ def gemm_nvfp4_gguf_wmma_impl[
 
     var blocks_per_row = n_cols // BLOCK_VALUES
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -98,12 +98,12 @@ def gemm_nvfp4_gguf_wmma_impl[
     )
 
     # Wagi rozpakowujemy RAZ NA BLOK do LDS. Bez tego kazda z WAVES_M fal wzdluz
-    # tokenow dekwantyzowala DOKLADNIE TE SAME kolumny — a pomiar z podmieniona
+    # tokenow dekwantyzowala DOKLADNIE TE SAME kolumny - a pomiar z podmieniona
     # na stala waga pokazal, ze sama dekwantyzacja to polowa czasu kernela
     # (25 wobec 48 TFLOPS). Kafel BN x 64 wartosci to 8 KiB dla BN=64.
     # `PAD` rozsuwa wiersze kafla wag w LDS. Bez niego szesnaście linii czyta
     # fragment `b` z adresów odległych o `BLOCK_VALUES * 2 = 128 B`, czyli o
-    # wielokrotność 32 banków — wszystkie trafiają w ten sam bank. Zmierzone na
+    # wielokrotność 32 banków - wszystkie trafiają w ten sam bank. Zmierzone na
     # R9700 (`bench-amd/bench_nvfp4_wmma_pad.mojo`, TFLOPS, T=1024):
     #
     #   rows=17408 cols=5120  : pad0 65 | pad8 65 | pad16 65 | pad24 66
@@ -189,7 +189,7 @@ def gemm_nvfp4_gguf_wmma_out_f32_impl[
 ):
     """GEMM NVFP4 na WMMA z wyjściem f32: Y[t, r] = dot(w[r], x[t]) * output_scale.
 
-    Ta sama matematyka i ten sam przepływ co `gemm_nvfp4_gguf_wmma_impl` —
+    Ta sama matematyka i ten sam przepływ co `gemm_nvfp4_gguf_wmma_impl` -
     różni się WYŁĄCZNIE tym, że nie zawęża wyniku do f16.
 
     Tego wymaga macierz wierszowo równoległa w podziale tensor-parallel: jej
@@ -206,7 +206,7 @@ def gemm_nvfp4_gguf_wmma_out_f32_impl[
 
     var blocks_per_row = n_cols // BLOCK_VALUES
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -226,12 +226,12 @@ def gemm_nvfp4_gguf_wmma_out_f32_impl[
     )
 
     # Wagi rozpakowujemy RAZ NA BLOK do LDS. Bez tego kazda z WAVES_M fal wzdluz
-    # tokenow dekwantyzowala DOKLADNIE TE SAME kolumny — a pomiar z podmieniona
+    # tokenow dekwantyzowala DOKLADNIE TE SAME kolumny - a pomiar z podmieniona
     # na stala waga pokazal, ze sama dekwantyzacja to polowa czasu kernela
     # (25 wobec 48 TFLOPS). Kafel BN x 64 wartosci to 8 KiB dla BN=64.
     # `PAD` rozsuwa wiersze kafla wag w LDS. Bez niego szesnaście linii czyta
     # fragment `b` z adresów odległych o `BLOCK_VALUES * 2 = 128 B`, czyli o
-    # wielokrotność 32 banków — wszystkie trafiają w ten sam bank. Zmierzone na
+    # wielokrotność 32 banków - wszystkie trafiają w ten sam bank. Zmierzone na
     # R9700 (`bench-amd/bench_nvfp4_wmma_pad.mojo`, TFLOPS, T=1024):
     #
     #   rows=17408 cols=5120  : pad0 65 | pad8 65 | pad16 65 | pad24 66

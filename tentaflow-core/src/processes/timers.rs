@@ -1,4 +1,4 @@
-// ============ File: timers.rs — durable process timer slot arithmetic and transition planning ============
+// ============ File: timers.rs - durable process timer slot arithmetic and transition planning ============
 
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Days, Duration, LocalResult, NaiveDate, Offset, TimeZone, Utc};

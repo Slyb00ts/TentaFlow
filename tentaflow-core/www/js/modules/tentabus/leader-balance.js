@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/leader-balance.js — who leads how much (TB-04): the numbers of "Rozkład prowadzenia" and the switch of the automatic return =====
+// ===== File: modules/tentabus/leader-balance.js - who leads how much (TB-04): the numbers of "Rozkład prowadzenia" and the switch of the automatic return =====
 //
 // Pure functions over the replica lists the shell already polls. A topic is
 // led as a whole by one node (K5), so the unit here is a topic: the node that

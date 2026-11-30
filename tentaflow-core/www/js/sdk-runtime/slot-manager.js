@@ -79,8 +79,8 @@ function parseSlotDecl(raw) {
 
 export class SlotManager {
   /// @param {object} opts
-  /// @param {StateStore} opts.store — reactive state store for conditional visibility
-  /// @param {ComponentRenderer} opts.componentRenderer — renders fragment Components to DOM
+  /// @param {StateStore} opts.store - reactive state store for conditional visibility
+  /// @param {ComponentRenderer} opts.componentRenderer - renders fragment Components to DOM
   constructor({ store, componentRenderer } = {}) {
     if (!store || typeof store.subscribe !== 'function') {
       throw new TypeError('SlotManager: store must be a StateStore');
@@ -156,7 +156,7 @@ export class SlotManager {
     this._assertAlive();
     const entry = this._slots.get(slot_id);
     if (!entry) {
-      // Container not registered yet — buffer the latest content and replay it
+      // Container not registered yet - buffer the latest content and replay it
       // when the slot is registered (dynamic overlay containers register
       // asynchronously via MutationObserver). Last write wins.
       this._pendingContent.set(slot_id, { fragment, state_overlay });
@@ -174,7 +174,7 @@ export class SlotManager {
     }
 
     if (fragment == null) {
-      // Explicit empty fragment — tear the slot down (mirrors clear).
+      // Explicit empty fragment - tear the slot down (mirrors clear).
       this._clearContainerContent(entry);
       entry.currentFragment = null;
       return;
@@ -217,7 +217,7 @@ export class SlotManager {
   /// reusing DOM nodes wherever it is provably safe so focus, scroll and
   /// in-progress input values survive an addon re-pushing the same SlotContent.
   ///
-  /// Strategy (intentionally conservative — see component-renderer for why a
+  /// Strategy (intentionally conservative - see component-renderer for why a
   /// generic per-element attribute re-apply is not possible with tag handlers
   /// that own their internal DOM and closures):
   ///   1. tag changed             → render new + replace + destroy old.
@@ -238,7 +238,7 @@ export class SlotManager {
     const isContainer = childKey !== undefined;
 
     // For a transparent container we can only reuse the wrapper when its own
-    // shell (classes/padding/handlers/bind/a11y) is unchanged — those are set
+    // shell (classes/padding/handlers/bind/a11y) is unchanged - those are set
     // by the tag handler from non-child fields and cannot be re-applied to an
     // existing element without re-running the renderer.
     if (isContainer && shellEqualsExceptChildKey(oldComp, newComp, childKey)) {
@@ -248,7 +248,7 @@ export class SlotManager {
 
     // Leaf node (or container whose shell changed): if nothing changed at all,
     // keep the node and its live store subscriptions exactly as-is. This is the
-    // common case for inputs that merely re-arrive in an unchanged fragment —
+    // common case for inputs that merely re-arrive in an unchanged fragment -
     // zero DOM churn, focus and value preserved by definition.
     if (componentDeepEqual(oldComp, newComp)) return;
 
@@ -261,7 +261,7 @@ export class SlotManager {
     const oldChildren = readContainerChildren(oldComp);
     const newChildren = readContainerChildren(newComp);
     // If either side is not a clean Array<Component> the 1:1 assumption breaks
-    // — fall back to replacing the whole container subtree.
+    // - fall back to replacing the whole container subtree.
     if (oldChildren == null || newChildren == null) {
       this._replaceNode(parentEl, newComp);
       return;
@@ -270,12 +270,12 @@ export class SlotManager {
     const domChildren = parentEl.childNodes;
     const common = Math.min(oldChildren.length, newChildren.length);
 
-    // Common prefix — recurse pairwise on the DOM child elements.
+    // Common prefix - recurse pairwise on the DOM child elements.
     for (let i = 0; i < common; i++) {
       const childDom = domChildren[i];
       if (!(childDom instanceof globalThis.Element)) {
         // DOM/child-array desync (should not happen for transparent
-        // containers) — bail out to a safe full replace of the container.
+        // containers) - bail out to a safe full replace of the container.
         this._replaceNode(parentEl, newComp);
         return;
       }
@@ -381,7 +381,7 @@ export class SlotManager {
       // mutation record with removedNodes=[old] AND addedNodes=[new] for the same
       // slot_id. If we registered the new node first, the guard `!_slots.has(id)`
       // would skip it because the stale entry still exists, and the subsequent
-      // removal would then unregister the slot entirely — leaving the visible new
+      // removal would then unregister the slot entirely - leaving the visible new
       // div unregistered. Unregistering first frees the id so the new div
       // registers cleanly and replays its buffered/current content.
       for (const mutation of mutations) {
@@ -414,7 +414,7 @@ export class SlotManager {
     }
     for (const entry of this._slots.values()) {
       // Free both the slot-level subscriptions and the rendered fragment's
-      // store subscriptions — otherwise a panel rebuild leaks the old tree.
+      // store subscriptions - otherwise a panel rebuild leaks the old tree.
       this._clearContainerContent(entry);
       this._runCleanups(entry);
     }
@@ -457,7 +457,7 @@ export class SlotManager {
       const el = this._renderer.render(ds.fragment);
       entry.element.appendChild(el);
     }
-    // 'empty' — leave container empty (no action needed)
+    // 'empty' - leave container empty (no action needed)
   }
 
   _applyVisibility(entry) {
@@ -483,7 +483,7 @@ export class SlotManager {
       const unsub = this._store.subscribe(vis.path, applyVis);
       entry.cleanups.push(unsub);
     }
-    // 'always' — no action needed (default visible)
+    // 'always' - no action needed (default visible)
   }
 
   _runCleanups(entry) {

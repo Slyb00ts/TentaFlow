@@ -1,8 +1,8 @@
-// ===== File: mlx_checkpoint.rs — every tensor of a real MLX checkpoint resolves =====
+// ===== File: mlx_checkpoint.rs - every tensor of a real MLX checkpoint resolves =====
 //
 // The gate from PLAN_NAPRAWY §6.2: a model is added by an entry in the registry,
 // and the entry is correct only when it resolves the file WITHOUT REMAINDER in
-// both directions — no tensor the descriptor fails to claim, no role the file
+// both directions - no tensor the descriptor fails to claim, no role the file
 // fails to provide. A partially resolved map does not fail loudly; it produces a
 // model that loads and computes something else.
 //
@@ -146,7 +146,7 @@ fn whisper_mlx_checkpoint_has_the_expected_shape() {
     let cfg: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
     let quant = MlxQuantConfig::from_config(&cfg).unwrap().unwrap();
-    // Ten checkpoint NIE deklaruje pola `mode` — wartość domyślna musi być affine,
+    // Ten checkpoint NIE deklaruje pola `mode` - wartość domyślna musi być affine,
     // bo tak zapisywały wszystkie konwertery sprzed wprowadzenia tego pola.
     assert!(cfg["quantization"].get("mode").is_none());
     assert_eq!(quant.mode, MlxMode::Affine);
@@ -178,7 +178,7 @@ fn whisper_mlx_checkpoint_has_the_expected_shape() {
         [true, true, true]
     );
 
-    // Sploty wejściowe zostają nieskwantyzowane — kwantyzacja MLX obejmuje
+    // Sploty wejściowe zostają nieskwantyzowane - kwantyzacja MLX obejmuje
     // wyłącznie warstwy liniowe.
     for conv in ["encoder.conv1.weight", "encoder.conv2.weight"] {
         assert_eq!(components[conv], [true, false, false], "{conv}");
@@ -197,7 +197,7 @@ fn whisper_mlx_checkpoint_has_the_expected_shape() {
 #[test]
 fn qwen3_vl_moe_is_recognised_as_mlx_but_not_yet_mappable() {
     // Test graniczny: zapisuje, dokąd sięga dziś pokrycie i dlaczego dalej nie.
-    // Warstwa formatu MLX radzi sobie z tym checkpointem — zatrzymuje się rejestr
+    // Warstwa formatu MLX radzi sobie z tym checkpointem - zatrzymuje się rejestr
     // architektur, bo modele wielomodalne trzymają konfigurację wieży tekstowej
     // w zagnieżdżonym `text_config`. Gdy ktoś to doda, ten test zacznie failować
     // i wtedy należy go zastąpić pełnym sprawdzeniem rozwiązywania ról.
@@ -225,7 +225,7 @@ fn qwen3_vl_moe_is_recognised_as_mlx_but_not_yet_mappable() {
     assert!(cfg["text_config"]["hidden_size"].is_number());
     assert!(
         serde_json::from_str::<HfConfig>(&raw).is_err(),
-        "HfConfig zaczął parsować konfigurację zagnieżdżoną — zastąp ten test \
+        "HfConfig zaczął parsować konfigurację zagnieżdżoną - zastąp ten test \
          pełnym sprawdzeniem rozwiązywania ról"
     );
 }

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: rag01-korpus.html — Korpus dokumentów RAG: źródła (upload/konektory) + parsing do czystego tekstu, lista dokumentów z pochodzeniem stron. ===== -->
+<!-- ===== Plik: rag01-korpus.html - Korpus dokumentów RAG: źródła (upload/konektory) + parsing do czystego tekstu, lista dokumentów z pochodzeniem stron. ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Korpus dokumentów (RAG)</title>
+<title>TentaFlow - ML Studio · Korpus dokumentów (RAG)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -71,10 +71,10 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Korpus dokumentów (RAG)</h1>
+  <h1>ML Studio - Korpus dokumentów (RAG)</h1>
   <p class="lead">
     Wgrywasz dokumenty wiedzy ADR, a system je <strong>parsuje do czystego tekstu</strong> (readability / PDF extract).
-    Liczba dokumentów i stron, którą tu zobaczysz, jest policzona z realnie sparsowanej treści — to ona zasili
+    Liczba dokumentów i stron, którą tu zobaczysz, jest policzona z realnie sparsowanej treści - to ona zasili
     następny krok (chunking). Żaden licznik nie jest predefiniowany: <strong>640 stron</strong> to suma stron
     Twoich plików, nie wartość systemowa.
   </p>
@@ -89,7 +89,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-info"/></svg>Pochodzenie liczb</h3>
-      <p>Fragmenty NIE powstają tu — powstaną w kroku „Chunking” z tej właśnie treści.</p>
+      <p>Fragmenty NIE powstają tu - powstaną w kroku „Chunking” z tej właśnie treści.</p>
     </div>
   </div>
 </div>
@@ -97,7 +97,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">RAG1</span>
-    <h2>Korpus dokumentów — źródła + parsing (zakładka „Korpus”)</h2>
+    <h2>Korpus dokumentów - źródła + parsing (zakładka „Korpus”)</h2>
     <div class="desc">Stepper Źródła → Parsing · dropzone + konektory · tabela dokumentów.</div>
   </div>
 
@@ -219,7 +219,7 @@
             <div class="oc-text">
               Każdy wiersz tabeli poniżej to jeden dokument, który system odczytał i sparsował. Liczba stron jest
               policzona z pliku (PDF: realne strony; DOCX/MD/HTML: strony szacowane z długości tekstu). Suma
-              <span class="mono">640 stron</span> z 12 dokumentów to bezpośredni materiał wejściowy do chunkowania —
+              <span class="mono">640 stron</span> z 12 dokumentów to bezpośredni materiał wejściowy do chunkowania -
               dopiero strategia chunkowania zamieni te strony na fragmenty.
             </div>
           </div>
@@ -228,7 +228,7 @@
         <!-- Sekcja 2: Lista sparsowanych dokumentów -->
         <section class="section-card ml-enter ml-enter-3">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-file"/></svg>Wgrane dokumenty — sparsowane do tekstu</div>
+            <div class="title"><svg class="icon"><use href="#i-file"/></svg>Wgrane dokumenty - sparsowane do tekstu</div>
             <span class="hint">12 dokumentów · 640 stron łącznie</span>
           </div>
           <table class="tf-table">
@@ -245,7 +245,7 @@
                 <td><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>sparsowano</span></td>
               </tr>
               <tr>
-                <td><span class="mono fw-700">Umowa_ADR_2024.pdf</span><div class="text-xs text-3">Umowa europejska ADR — tekst główny</div></td>
+                <td><span class="mono fw-700">Umowa_ADR_2024.pdf</span><div class="text-xs text-3">Umowa europejska ADR - tekst główny</div></td>
                 <td><span class="chip">PDF</span></td>
                 <td class="mono">42</td>
                 <td><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>sparsowano</span></td>
@@ -269,7 +269,7 @@
                 <td><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>sparsowano</span></td>
               </tr>
               <tr>
-                <td><span class="mono fw-700">Karty_charakterystyki.pdf</span><div class="text-xs text-3">SDS dla paliw — sekcje 1–16</div></td>
+                <td><span class="mono fw-700">Karty_charakterystyki.pdf</span><div class="text-xs text-3">SDS dla paliw - sekcje 1–16</div></td>
                 <td><span class="chip">PDF</span></td>
                 <td class="mono">64</td>
                 <td><span class="chip success"><svg class="icon"><use href="#i-check"/></svg>sparsowano</span></td>
@@ -315,7 +315,7 @@
           <div class="text-xs text-3 mt-md" style="line-height:1.6">
             Razem: <strong class="text-2">12 dokumentów · 640 stron</strong> (suma kolumny „Strony”). Dokumenty PDF
             parsowane przez ekstraktor warstwy tekstowej; DOCX/MD/HTML przez readability. Status „parsing 70%”
-            oznacza, że ostatni plik jest jeszcze przetwarzany — jego strony są już doliczone, fragmenty powstaną
+            oznacza, że ostatni plik jest jeszcze przetwarzany - jego strony są już doliczone, fragmenty powstaną
             po zakończeniu.
           </div>
         </section>

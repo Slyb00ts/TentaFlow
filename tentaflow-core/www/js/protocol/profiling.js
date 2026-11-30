@@ -23,12 +23,12 @@ import { ApiBinary } from './api-binary-shim.js';
  * Start nowej sesji multi-source profilingu.
  *
  * @param {object} args
- * @param {string} args.nodeId — endpoint id nodu, na ktorym ma sie uruchomic
+ * @param {string} args.nodeId - endpoint id nodu, na ktorym ma sie uruchomic
  *                               sesja (dla local node mozna podac wlasny id).
- * @param {object} args.scope — patrz naglowek pliku (ProfileScope).
- * @param {string} args.label — przyjazna etykieta sesji (max 128 chars,
+ * @param {object} args.scope - patrz naglowek pliku (ProfileScope).
+ * @param {string} args.label - przyjazna etykieta sesji (max 128 chars,
  *                              bez control chars; walidowane po stronie backend).
- * @param {string|null=} args.elevationPassword — sudo/admin password gdy
+ * @param {string|null=} args.elevationPassword - sudo/admin password gdy
  *                              ktorykolwiek collector wymaga elevation; `null`
  *                              jesli nie podano.
  * @returns {Promise<{

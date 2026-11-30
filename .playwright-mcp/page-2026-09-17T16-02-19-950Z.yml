@@ -44,10 +44,10 @@
               - heading "Konto globalne" [level=4] [ref=f1e39]:
                 - generic [ref=f1e40] [cursor=pointer]
                 - text: Konto globalne
-              - paragraph [ref=f1e41]: Zawsze to samo, wskazane konto organizacji — niezależnie od tego, kto prowadzi sesję.
+              - paragraph [ref=f1e41]: Zawsze to samo, wskazane konto organizacji - niezależnie od tego, kto prowadzi sesję.
               - combobox [disabled] [ref=f1e42]:
-                - option "Claude Code — firma (zespol@euvic.pl)" [selected]
-                - option "Claude Code — klucz API (CI)"
+                - option "Claude Code - firma (zespol@euvic.pl)" [selected]
+                - option "Claude Code - klucz API (CI)"
             - generic [ref=f1e43]:
               - heading "Konto użytkownika" [level=4] [ref=f1e44]:
                 - generic [ref=f1e45] [cursor=pointer]

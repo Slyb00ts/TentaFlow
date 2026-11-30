@@ -36,12 +36,12 @@ pub struct Router {
     /// Baza danych (do resolve aliasow modeli)
     pub(crate) db: Option<DbPool>,
 
-    /// Mesh manager — do forwardowania requestow do zdalnych nodow
+    /// Mesh manager - do forwardowania requestow do zdalnych nodow
     pub(crate) mesh_manager:
         Arc<parking_lot::RwLock<Option<Arc<crate::mesh::iroh_manager::IrohMeshManager>>>>,
 
     /// Cache aliasow modeli z DB (alias -> CachedAlias). Wartosci maja
-    /// pre-parsed `fallback_targets` (CLAUDE.md §9 — JSON), zeby parser
+    /// pre-parsed `fallback_targets` (CLAUDE.md §9 - JSON), zeby parser
     /// odpalal sie raz przy reload zamiast per dispatch w hot path.
     pub(crate) alias_cache: Arc<
         parking_lot::RwLock<
@@ -60,7 +60,7 @@ pub struct Router {
         >,
     >,
 
-    /// Unified catalog of advertised models — one source of truth for
+    /// Unified catalog of advertised models - one source of truth for
     /// `/v1/models`, mesh `catalog.list`, and the GUI. Rebuilt by
     /// `rebuild_catalog()` whenever services, aliases, or flow publish
     /// state changes; readers take a lock-free snapshot.
@@ -69,7 +69,7 @@ pub struct Router {
     /// R1.5e: unified runtime executor. Owns alias resolver + strategy
     /// state; konsumowany przez nowe ścieżki (LlmAdapter cutover w R2a,
     /// chat handler cutover w R3a). Arc<RwLock<...>> bo Router derives
-    /// Clone, a RwLock samo przez się nie jest Clone — Arc dzieli ten sam
+    /// Clone, a RwLock samo przez się nie jest Clone - Arc dzieli ten sam
     /// slot miedzy klonami zeby executor wspolny dla wszystkich call sites.
     pub(crate) executor: Arc<
         parking_lot::RwLock<Option<Arc<crate::services::runtime::executor::ModelRuntimeExecutor>>>,
@@ -85,7 +85,7 @@ pub struct Router {
         Arc<parking_lot::RwLock<Option<Arc<crate::services::model_residency::ModelResidency>>>>,
 }
 
-/// Globalny slot aktywnego routera procesu (Weak — nie przedluza zywotnosci
+/// Globalny slot aktywnego routera procesu (Weak - nie przedluza zywotnosci
 /// routera po shutdown). Sciezki bez `HandlerContext` (np. materializer Sync
 /// Ledgera po zastosowaniu aliasu) musza odswiezyc alias cache i katalog
 /// wlasnie na tym routerze. Ustawiany w `Router::start`.
@@ -235,13 +235,13 @@ impl Router {
                 Option<Arc<crate::services::runtime::executor::ModelRuntimeExecutor>>,
             >,
         > = Arc::new(parking_lot::RwLock::new(None));
-        // Codex M1 round 2: SttRuntime slot — wspolny dla `Router.stt_runtime`
+        // Codex M1 round 2: SttRuntime slot - wspolny dla `Router.stt_runtime`
         // i `SttNodeAdapter`, zeby flow STT node szedl ta sama sciezka co
         // handler `/v1/audio/transcriptions` (D.3 single owner).
         let stt_runtime_slot: Arc<
             parking_lot::RwLock<Option<Arc<crate::services::stt::SttRuntime>>>,
         > = Arc::new(parking_lot::RwLock::new(None));
-        // Lazy-load + memory guard slot — planted przez `plant_model_residency`
+        // Lazy-load + memory guard slot - planted przez `plant_model_residency`
         // w runtime startup (potrzebuje db + port_allocator). None = brak
         // residency (testy / nody bez supervisora) → ensure_resident to no-op.
         let model_residency_slot: Arc<
@@ -249,7 +249,7 @@ impl Router {
         > = Arc::new(parking_lot::RwLock::new(None));
         let db_clone = db.clone();
         // Etap 2: BlobStore default = FileBlobStore z korzeniem sterowanym
-        // Ustawieniami (`paths::blobs_dir()`, liczony per-operacja — zmiana
+        // Ustawieniami (`paths::blobs_dir()`, liczony per-operacja - zmiana
         // `blobs_dir` dziala na zywo). Override `TENTAFLOW_BLOB_STORE=memory`
         // dla testów / lokalnych dev sesji bez persystencji audio.
         let blobs: Arc<dyn crate::flow_engine::blob_store::BlobStore> =
@@ -280,7 +280,7 @@ impl Router {
             d
         });
 
-        // Embedded inference handle — owned by `ModelRuntimeExecutor`,
+        // Embedded inference handle - owned by `ModelRuntimeExecutor`,
         // not the router. Router only constructs and hands off.
         let local_inference = Arc::new(crate::inference::local::LocalInferenceHandler::new(
             crate::inference::shared_inference_manager(),
@@ -306,13 +306,13 @@ impl Router {
         // R1.5e: zbuduj ModelRuntimeExecutor i wpiec do routera. Wymaga
         // catalog_provider (juz utworzonego), local_inference, opcjonalnie
         // flow_dispatcher. Resolver (`AliasResolver`) konsumuje
-        // `LiveHandlesCache` z service_manager — to jest ten sam cache co
+        // `LiveHandlesCache` z service_manager - to jest ten sam cache co
         // dispatcher uzywa do hydratacji `Local` candidates.
         {
             use crate::services::runtime::executor::ModelRuntimeExecutor;
             use crate::services::runtime::resolver::AliasResolver;
             // Codex H2: zamiast capture'owac local_node_id w `Router::new`
-            // (registry jeszcze None) — przekazujemy provider closure ktora
+            // (registry jeszcze None) - przekazujemy provider closure ktora
             // dynamicznie czyta `local().node_id` z ServiceManager.
             // mesh_services_registry przy kazdym resolve. Inaczej kazdy
             // lokalny ModelInstance trafia w MeshForward → fallback.
@@ -384,7 +384,7 @@ impl Router {
     }
 
     pub fn start(self: &Arc<Self>) {
-        // Rejestracja w globalnym slocie — materializer Sync Ledgera odswieza
+        // Rejestracja w globalnym slocie - materializer Sync Ledgera odswieza
         // przez niego alias cache + katalog po zastosowaniu aliasu.
         *ACTIVE_ROUTER
             .get_or_init(|| parking_lot::RwLock::new(std::sync::Weak::new()))
@@ -397,15 +397,15 @@ impl Router {
         // dispatcher's `MeshForward` path.
         self.service_manager.set_reverse_router((**self).clone());
 
-        // Codex M1: wpięcie SttRuntime — trzyma `Weak<Router>` (anty-cykl).
+        // Codex M1: wpięcie SttRuntime - trzyma `Weak<Router>` (anty-cykl).
         // Handler `/v1/audio/transcriptions` woła przez `router.stt_runtime()`
         // zamiast bezposrednio Router::route_audio_transcription, zeby
         // SttRuntime byl single owner STT path (D.3).
         // Codex R5f Blocker fix: SttRuntime ma teraz owned dispatch
         // (bezposrednio przez SttManager). Pre-R5f trzymal Weak<Router>
         // i loopowal przez `Router.route_audio_transcription` ktore po
-        // R3b.6 cutover stalo sie stub'em — STT byl wylaczony.
-        // Singleton (shared_stt_runtime) — supervisor reconcile uzywa tego
+        // R3b.6 cutover stalo sie stub'em - STT byl wylaczony.
+        // Singleton (shared_stt_runtime) - supervisor reconcile uzywa tego
         // samego Arc do `register_backend(SttBackend::Http)` dla python-bundle
         // STT services (qwen-asr/parakeet/kyutai-tts).
         *self.stt_runtime.write() = Some(crate::services::stt::shared_stt_runtime());
@@ -429,7 +429,7 @@ impl Router {
             })));
         }
 
-        // Eager catalog build — `set_mesh_services_registry` runs before
+        // Eager catalog build - `set_mesh_services_registry` runs before
         // `start()` so the registry is already wired here. Without this the
         // first `/v1/models` call returns empty until the first deploy /
         // alias mutation triggers a rebuild.
@@ -482,7 +482,7 @@ impl Router {
 
     /// Wires the supervisor's services snapshot into the router. Called once
     /// from `main.rs` after `Supervisor::new` returns. The router consults the
-    /// snapshot as a fallback when legacy resolution misses a model — Phase 8
+    /// snapshot as a fallback when legacy resolution misses a model - Phase 8
     /// cleanup will make it the only resolution path.
     pub fn set_services_snapshot_rx(
         &self,
@@ -555,7 +555,7 @@ impl Router {
 
     /// Shared handle to the catalog provider. The supervisor takes this
     /// during boot so its `reconcile_handles` tick can call `rebuild()`
-    /// directly — keeps the catalog consistent with deploy / peer state
+    /// directly - keeps the catalog consistent with deploy / peer state
     /// without forcing every mutation point to remember to refresh.
     pub fn catalog_provider(&self) -> &Arc<crate::services::catalog::CatalogProvider> {
         &self.catalog_provider
@@ -570,7 +570,7 @@ impl Router {
         *self.model_residency.write() = Some(residency);
     }
 
-    /// Slot residency — dla memory guard (lifecycle) zeby wyladowac wszystko.
+    /// Slot residency - dla memory guard (lifecycle) zeby wyladowac wszystko.
     pub fn model_residency(&self) -> Option<Arc<crate::services::model_residency::ModelResidency>> {
         self.model_residency.read().clone()
     }
@@ -597,7 +597,7 @@ impl Router {
     /// Distinct model ids advertised on `/v1/models`. Filters out blocking
     /// catalog diagnostics (RemoteShadowed / LocalOverride) so a hidden
     /// remote does not show up as a queryable model. Non-blocking
-    /// diagnostics (IncompatibleAliasTargets) keep their entry — the alias
+    /// diagnostics (IncompatibleAliasTargets) keep their entry - the alias
     /// may still resolve fine for requests that match its primary.
     pub fn list_available_models(&self) -> Vec<String> {
         let snap = self.catalog_snapshot();

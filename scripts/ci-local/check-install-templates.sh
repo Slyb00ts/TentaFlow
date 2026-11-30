@@ -4,7 +4,7 @@
 # Purpose: The unit and plist templates are filled in by install.sh with a list
 #          of sed expressions. Adding a placeholder to a template without adding
 #          its expression leaves a literal @PLACEHOLDER@ in a systemd unit or a
-#          launchd plist — which fails at service start, on a user's machine,
+#          launchd plist - which fails at service start, on a user's machine,
 #          long after CI was green. This checks the two lists agree.
 # =============================================================================
 set -euo pipefail
@@ -21,7 +21,7 @@ for template in "$ROOT"/scripts/install/*.in; do
     if grep -q -- "s|$ph|" "$INSTALLER"; then
       echo "ok   $name $ph"
     else
-      echo "BRAK $name $ph — install.sh nie podstawia tego placeholdera" >&2
+      echo "BRAK $name $ph - install.sh nie podstawia tego placeholdera" >&2
       rc=1
     fi
   done

@@ -49,8 +49,8 @@ test('fmtCompact de/fr/es yields non-empty output with the digits', () => {
 });
 
 test('fmtCompact non-finite input', () => {
-  assert.equal(fmtCompact(NaN, 'pl'), '—');
-  assert.equal(fmtCompact(undefined, 'pl'), '—');
+  assert.equal(fmtCompact(NaN, 'pl'), '-');
+  assert.equal(fmtCompact(undefined, 'pl'), '-');
 });
 
 test('fmtExact', () => {

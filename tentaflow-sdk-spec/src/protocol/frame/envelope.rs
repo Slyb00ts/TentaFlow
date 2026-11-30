@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/envelope.rs — UFP/2 Envelope (§3.2)
+// File: protocol/frame/envelope.rs - UFP/2 Envelope (§3.2)
 // Purpose: top-level wire envelope. Canonical CBOR map with integer keys.
 // Fields 0–13 are immutable end-to-end; 14–15 present iff IS_FRAGMENT;
 // 16 is mutable hop trail (unauthenticated diagnostic metadata per §5.5).
@@ -12,7 +12,7 @@ use super::auth::Auth;
 use super::channel::{Channel, Kind};
 use super::flags::Flags;
 
-/// UFP/2 protocol version byte. MUST be 2 per §11.1 — no negotiated downgrade.
+/// UFP/2 protocol version byte. MUST be 2 per §11.1 - no negotiated downgrade.
 pub const FRAME_PROTOCOL_VERSION: u8 = 2;
 
 /// Length of `message_id`, `correlation_id`, `trace_id`, `session_id` bstrs.
@@ -360,7 +360,7 @@ mod tests {
 
     #[test]
     fn message_id_rejects_wrong_length_bytes() {
-        // bstr of 8 bytes — not 16.
+        // bstr of 8 bytes - not 16.
         let mut buf = Vec::new();
         let mut e = minicbor::Encoder::new(&mut buf);
         e.bytes(&[0u8; 8]).unwrap();
@@ -377,7 +377,7 @@ mod tests {
     fn explicit_null_for_optional_field_documented_behaviour() {
         let mut buf = Vec::new();
         let mut e = minicbor::Encoder::new(&mut buf);
-        e.bytes(&[0u8; MESSAGE_ID_LEN]).unwrap(); // valid 16-byte bstr — baseline
+        e.bytes(&[0u8; MESSAGE_ID_LEN]).unwrap(); // valid 16-byte bstr - baseline
         let ok: Result<MessageId, _> = minicbor::decode(&buf);
         assert!(ok.is_ok());
 

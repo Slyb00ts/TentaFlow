@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/webrtc.rs — generic webrtc.* host-function ABI payloads
+// File: protocol/webrtc.rs - generic webrtc.* host-function ABI payloads
 // Vendor-agnostic WebRTC channel the host exposes to addons. The addon drives
 // signaling (offer out / answer in) and the data channel (send / drain); the
 // host owns the native peer. Binary payloads ride as base64 strings (same
@@ -167,7 +167,7 @@ pub struct WebRtcCloseInput {
     pub channel_id: String,
 }
 
-/// Input for `webrtc_register_camera_v1` — bind a channel's video track to a
+/// Input for `webrtc_register_camera_v1` - bind a channel's video track to a
 /// camera consumable by the normal camera/streaming stack.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]

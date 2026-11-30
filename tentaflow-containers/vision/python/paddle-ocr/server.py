@@ -127,7 +127,7 @@ def _run_ocr(image: Image.Image) -> str:
 
 def _full_page_detection(tekst: str) -> dict[str, Any]:
     """Buduje pojedyncza detekcje NIM obejmujaca caly kadr (wielokat 0..1).
-    PaddleOCR-VL nie zwraca ramek per-region — transkrybuje cala strone."""
+    PaddleOCR-VL nie zwraca ramek per-region - transkrybuje cala strone."""
     return {
         "text_prediction": {"text": tekst, "confidence": 1.0},
         "bounding_box": {

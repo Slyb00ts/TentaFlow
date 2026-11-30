@@ -1,10 +1,10 @@
 // =============================================================================
 // Plik: addon/host_functions/storage.rs
-// Opis: Host functions Storage API — sandboxowany key-value store per addon.
+// Opis: Host functions Storage API - sandboxowany key-value store per addon.
 //       Kazdy addon widzi tylko swoje dane, izolacja przez addon_id + klucz
 //       zakresu (org lub org+user, patrz AddonState::storage_scope_key) trzymany
 //       w kolumnie `instance_id`. Klucz jest niezalezny od instancji WASM.
-// Uprawnienia: "storage" (get/set/delete/list). Fail-closed — brak uprawnienia
+// Uprawnienia: "storage" (get/set/delete/list). Fail-closed - brak uprawnienia
 //              blokuje dostep do storage zanim dotknie DB. Scoping per addon_id
 //              jest wymuszony przez zapytania SQL.
 // =============================================================================
@@ -26,7 +26,7 @@ const MAX_VALUE_SIZE: usize = 1_048_576;
 const MAX_KEYS_PER_ADDON: i64 = 10_000;
 
 // =============================================================================
-// storage_get — pobranie wartosci po kluczu
+// storage_get - pobranie wartosci po kluczu
 // =============================================================================
 
 /// Host function: pobiera wartosc z sandboxowanego storage addonu.
@@ -62,7 +62,7 @@ pub fn storage_get(
             Some("storage"),
             Some(&key[..64]),
             "error",
-            Some("klucz za dlugi (max 1024B)"),
+            Some("klucz za długi (max 1024B)"),
         );
         return ABI_ERR_OPERATION;
     }
@@ -81,7 +81,7 @@ pub fn storage_get(
     }
 
     let addon_id = caller.data().addon_id.clone();
-    // Storage scope key (org- or user-scoped, per manifest) — NOT the WASM
+    // Storage scope key (org- or user-scoped, per manifest) - NOT the WASM
     // instance id. Carried through the `instance_id`-named DB column / proxy
     // field so multiple pooled instances of the same scope share storage.
     let instance_id = caller.data().storage_scope_key();
@@ -133,7 +133,7 @@ pub fn storage_get(
     let value: Option<Vec<u8>> = {
         match caller.data().db.read() {
             Ok(conn) => {
-                // Strict scope isolation — exact (addon_id, scope_key) match, bez fallbacku
+                // Strict scope isolation - exact (addon_id, scope_key) match, bez fallbacku
                 conn.query_row(
                     "SELECT storage_value FROM addon_storage \
                      WHERE addon_id = ?1 AND instance_id = ?2 AND storage_key = ?3",
@@ -173,7 +173,7 @@ pub fn storage_get(
 }
 
 // =============================================================================
-// storage_set — zapisanie wartosci pod kluczem
+// storage_set - zapisanie wartosci pod kluczem
 // =============================================================================
 
 /// Host function: zapisuje wartosc w sandboxowanym storage addonu.
@@ -207,7 +207,7 @@ pub fn storage_set(
             Some("storage"),
             Some(&key[..64]),
             "error",
-            Some("klucz za dlugi (max 1024B)"),
+            Some("klucz za długi (max 1024B)"),
         );
         return ABI_ERR_OPERATION;
     }
@@ -225,7 +225,7 @@ pub fn storage_set(
             Some("storage"),
             Some(&key),
             "error",
-            Some("wartosc za duza (max 1MB)"),
+            Some("wartość za duża (max 1MB)"),
         );
         return ABI_ERR_OPERATION;
     }
@@ -244,7 +244,7 @@ pub fn storage_set(
     }
 
     let addon_id = caller.data().addon_id.clone();
-    // Storage scope key (org- or user-scoped, per manifest) — NOT the WASM
+    // Storage scope key (org- or user-scoped, per manifest) - NOT the WASM
     // instance id. Carried through the `instance_id`-named DB column / proxy
     // field so multiple pooled instances of the same scope share storage.
     let instance_id = caller.data().storage_scope_key();
@@ -442,7 +442,7 @@ pub fn storage_set(
 }
 
 // =============================================================================
-// storage_delete — usuwanie klucza
+// storage_delete - usuwanie klucza
 // =============================================================================
 
 /// Host function: usuwa klucz z sandboxowanego storage addonu.
@@ -461,7 +461,7 @@ pub fn storage_delete(mut caller: WasmCaller<'_, AddonState>, key_ptr: i32, key_
         None => return ABI_ERR_OPERATION,
     };
 
-    // Sprawdz uprawnienie storage (rwd — delete wymaga 'd')
+    // Sprawdz uprawnienie storage (rwd - delete wymaga 'd')
     if !check_permission(caller.data(), "storage", None) {
         audit_log(
             caller.data(),
@@ -475,7 +475,7 @@ pub fn storage_delete(mut caller: WasmCaller<'_, AddonState>, key_ptr: i32, key_
     }
 
     let addon_id = caller.data().addon_id.clone();
-    // Storage scope key (org- or user-scoped, per manifest) — NOT the WASM
+    // Storage scope key (org- or user-scoped, per manifest) - NOT the WASM
     // instance id. Carried through the `instance_id`-named DB column / proxy
     // field so multiple pooled instances of the same scope share storage.
     let instance_id = caller.data().storage_scope_key();
@@ -612,7 +612,7 @@ fn storage_delete_error<E: std::fmt::Display>(data: &AddonState, key: &str, erro
 }
 
 // =============================================================================
-// storage_list — lista kluczy z opcjonalnym prefixem
+// storage_list - lista kluczy z opcjonalnym prefixem
 // =============================================================================
 
 /// Host function: listuje klucze w storage addonu z opcjonalnym prefixem.
@@ -655,7 +655,7 @@ pub fn storage_list(
     }
 
     let addon_id = caller.data().addon_id.clone();
-    // Storage scope key (org- or user-scoped, per manifest) — NOT the WASM
+    // Storage scope key (org- or user-scoped, per manifest) - NOT the WASM
     // instance id. Carried through the `instance_id`-named DB column / proxy
     // field so multiple pooled instances of the same scope share storage.
     let instance_id = caller.data().storage_scope_key();
@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn storage_read_denied_without_permission() {
-        // Addon bez uprawnienia "storage" — get/set/delete/list odrzucone.
+        // Addon bez uprawnienia "storage" - get/set/delete/list odrzucone.
         let state = make_state(vec!["llm".to_string()]);
         assert!(
             !check_permission(&state, "storage", None),

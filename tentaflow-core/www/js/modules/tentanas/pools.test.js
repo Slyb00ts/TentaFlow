@@ -499,7 +499,7 @@ test('"Sync teraz" is disabled with the reason as its tooltip where the node wou
 
 // Backlog M1: the n05 card printed `pools::score_health`'s English ("pool is
 // degraded", "93% full"). The line is worded from the codes, follows the poll
-// on the SAME element, and never shows the node's sentence as text — not for
+// on the SAME element, and never shows the node's sentence as text - not for
 // an unknown code, and not from an older node that sends no codes at all.
 test('the pool card reason is worded from codes and follows the poll in place', async () => {
   let current = { health: 'critical', healthReason: 'pool is faulted; 93% full', healthReasons: [{ code: 'pool_state', params: { state: 'faulted' } }, { code: 'capacity', params: { pct: '93' } }] };
@@ -552,7 +552,7 @@ test('the pool card reason is worded from codes and follows the poll in place', 
 
 // Critic wave 5 round 2, MJ2: a hot spare whose disk was pulled is a leaf
 // zpool names by its GUID or by-id link. The shelf names it like every other
-// leaf — the name the node remembers, else "brak dysku" — never by that id.
+// leaf - the name the node remembers, else "brak dysku" - never by that id.
 test('a pulled hot spare is named on the shelf, never by its GUID or by-id link', async () => {
   const byId = 'wwn-0x5000c500a1b2c3d4';
   const guid = '3847561029384756102';

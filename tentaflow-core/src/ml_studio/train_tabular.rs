@@ -1,7 +1,7 @@
-// ===== File: ml_studio/train_tabular.rs — Rust-native multi-model tabular trainer =====
+// ===== File: ml_studio/train_tabular.rs - Rust-native multi-model tabular trainer =====
 //
 // Real, on-device supervised learning for ML Studio's tabular leaderboard. No
-// Python, no C, no GPU — only pure-Rust crates, so it builds and runs identically
+// Python, no C, no GPU - only pure-Rust crates, so it builds and runs identically
 // on Android as on the desktop. Given a parsed table (headers + string rows) and a
 // target column, it encodes features (numeric standardization + one-hot
 // categoricals + mean/most-frequent imputation), splits a deterministic
@@ -14,7 +14,7 @@
 //     scored by RMSE + R^2.
 // The smartcore models use an explicit seed so the leaderboard is reproducible.
 // Everything is bounded (rows/features) and every failure on the data path is a
-// `Result` or a skipped model — never a panic.
+// `Result` or a skipped model - never a panic.
 
 use anyhow::{bail, Result};
 use smartcore::ensemble::random_forest_classifier::{
@@ -58,7 +58,7 @@ const ID_CARDINALITY_RATIO: f64 = 0.95;
 /// evidence of an identifier column, so the guard stays off.
 const MIN_ROWS_FOR_ID_TARGET_GUARD: usize = 8;
 
-/// Train/holdout split — fraction of rows used for training.
+/// Train/holdout split - fraction of rows used for training.
 const TRAIN_FRACTION: f64 = 0.70;
 
 /// Deterministic split seed so repeated runs on the same data are reproducible.
@@ -70,7 +70,7 @@ const GD_ITERS: usize = 400;
 /// Learning rate for gradient descent on standardized features.
 const LEARNING_RATE: f64 = 0.2;
 
-/// L2 regularization strength (weight decay) — keeps weights bounded on
+/// L2 regularization strength (weight decay) - keeps weights bounded on
 /// separable or collinear data without distorting the fit.
 const L2_LAMBDA: f64 = 1e-4;
 
@@ -82,7 +82,7 @@ const SMARTCORE_FRAMEWORK: &str = "smartcore (Rust)";
 const SMARTCORE_SEED: u64 = 0x5EED;
 
 /// Number of trees in the random forest. Kept small because the trainer is a
-/// CPU-only on-device learner on bounded data — 50 trees is enough signal for a
+/// CPU-only on-device learner on bounded data - 50 trees is enough signal for a
 /// leaderboard entry without making training slow.
 const RF_N_TREES: u16 = 50;
 
@@ -161,7 +161,7 @@ pub fn train_tabular(
         .position(|h| h == target_col)
         .ok_or_else(|| anyhow::anyhow!("target column '{}' not found", target_col))?;
 
-    // Drop rows whose target is missing — there is nothing to learn/score there.
+    // Drop rows whose target is missing - there is nothing to learn/score there.
     let kept: Vec<&Vec<String>> = rows
         .iter()
         .filter(|r| {
@@ -248,7 +248,7 @@ fn split_indices(n: usize) -> Split {
 
 /// Selects which raw columns become features: every column except the target,
 /// dropping columns that are entirely empty, constant, or ID-like (very high
-/// cardinality relative to row count — primary keys, UUIDs, free text).
+/// cardinality relative to row count - primary keys, UUIDs, free text).
 fn select_feature_columns(
     headers: &[String],
     rows: &[&Vec<String>],
@@ -270,7 +270,7 @@ fn select_feature_columns(
                 }
             }
             if non_empty == 0 || seen.len() < 2 {
-                return false; // empty or constant — no signal
+                return false; // empty or constant - no signal
             }
             let near_unique = (seen.len() as f64) / n >= ID_CARDINALITY_RATIO;
             if !near_unique {
@@ -353,7 +353,7 @@ fn plan_encoding(
             }
             cats.sort();
             if cats.len() > ONE_HOT_MAX_CARDINALITY {
-                // Skip — would explode the matrix; treated as unusable here.
+                // Skip - would explode the matrix; treated as unusable here.
                 continue;
             }
             let most_frequent = most_frequent_value(rows, c);
@@ -464,10 +464,10 @@ fn train_classification(
     }
     labels.sort();
     if labels.len() < 2 {
-        bail!("target has fewer than 2 classes — nothing to classify");
+        bail!("target has fewer than 2 classes - nothing to classify");
     }
     // Reject identifier-like targets: a column with (near-)unique values per row
-    // (e.g. a primary key) is not a class label — training "classifies" each row
+    // (e.g. a primary key) is not a class label - training "classifies" each row
     // into its own class and scores ~0 accuracy. Mirror the ID exclusion used for
     // features (`ID_CARDINALITY_RATIO`), but only on non-tiny tables so small test
     // fixtures (few rows, naturally high distinct ratio) are not blocked.
@@ -476,14 +476,14 @@ fn train_classification(
         && (labels.len() as f64) / (n_rows as f64) >= ID_CARDINALITY_RATIO
     {
         bail!(
-            "target column looks like an identifier ({} unique values across {} rows), not a class label — pick a categorical column",
+            "target column looks like an identifier ({} unique values across {} rows), not a class label - pick a categorical column",
             labels.len(),
             n_rows
         );
     }
     if labels.len() > MAX_TARGET_CLASSES {
         bail!(
-            "too many target classes ({}, max {}) — this column looks like an identifier or free text, not a label",
+            "too many target classes ({}, max {}) - this column looks like an identifier or free text, not a label",
             labels.len(),
             MAX_TARGET_CLASSES
         );
@@ -579,7 +579,7 @@ fn train_classification(
         },
     ];
 
-    // smartcore — drzewo decyzyjne i las losowy na TYM SAMYM splicie. Te modele
+    // smartcore - drzewo decyzyjne i las losowy na TYM SAMYM splicie. Te modele
     // moga zawiesc na zdegenerowanych danych (np. pojedyncza cecha bez wariancji);
     // wtedy logujemy ostrzezenie i pomijamy wpis, nie przerywajac calego treningu.
     if let Some(x_train) = dense_from_indices(enc, &split.train) {
@@ -805,7 +805,7 @@ fn train_regression(
         },
     ];
 
-    // smartcore — drzewo i las regresyjny na tym samym splicie; bledy fit pomijamy.
+    // smartcore - drzewo i las regresyjny na tym samym splicie; bledy fit pomijamy.
     if let Some(x_train) = dense_from_indices(enc, &split.train) {
         let y_train: Vec<f64> = split.train.iter().map(|&i| y[i]).collect();
         let truth = &holdout_truth;
@@ -878,7 +878,7 @@ fn regression_metrics(truth: &[f64], pred: &[f64]) -> (f64, f64) {
 
 /// Builds a smartcore `DenseMatrix<f64>` from the rows of `enc.matrix` selected by
 /// `idx` (a train or holdout index list). Returns `None` when the selection or the
-/// feature width is empty — `DenseMatrix::from_2d_vec` rejects empty input, so the
+/// feature width is empty - `DenseMatrix::from_2d_vec` rejects empty input, so the
 /// caller skips the smartcore models instead of erroring the whole run.
 fn dense_from_indices(enc: &Encoded, idx: &[usize]) -> Option<DenseMatrix<f64>> {
     if idx.is_empty() || enc.feature_names.is_empty() {
@@ -1056,7 +1056,7 @@ mod tests {
 
     #[test]
     fn logreg_learns_linearly_separable_data() {
-        // Two numeric features; label is 1 when x1 + x2 > 0 — perfectly
+        // Two numeric features; label is 1 when x1 + x2 > 0 - perfectly
         // separable. A real gradient learner must beat the majority baseline
         // and reach high holdout accuracy. A stub/random model could not.
         let headers = h(&["x1", "x2", "label"]);
@@ -1186,7 +1186,7 @@ mod tests {
         );
 
         // A genuine categorical target (a handful of classes, each repeated many
-        // times) must still train fine — the guard only fires on near-unique
+        // times) must still train fine - the guard only fires on near-unique
         // targets.
         let headers = h(&["score", "tier"]);
         let mut rows = Vec::new();
@@ -1205,7 +1205,7 @@ mod tests {
 
     #[test]
     fn smartcore_classification_models_on_leaderboard() {
-        // Te same separowalne dane co logreg — sprawdzamy ze smartcore drzewo i
+        // Te same separowalne dane co logreg - sprawdzamy ze smartcore drzewo i
         // las trafiaja na leaderboard z poprawnym frameworkiem i sensownymi
         // metrykami (accuracy/F1 w [0,1], drzewa ucza sie wzorca > baseline).
         let headers = h(&["x1", "x2", "label"]);
@@ -1254,7 +1254,7 @@ mod tests {
 
     #[test]
     fn smartcore_regression_models_on_leaderboard() {
-        // y = 3*x + 2 — drzewo i las regresyjny trafiaja na leaderboard z
+        // y = 3*x + 2 - drzewo i las regresyjny trafiaja na leaderboard z
         // metrykami RMSE/R^2 i frameworkiem smartcore.
         let headers = h(&["x", "city", "y"]);
         let mut rows = Vec::new();

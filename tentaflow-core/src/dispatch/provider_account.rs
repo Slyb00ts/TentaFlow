@@ -1,5 +1,5 @@
 // =============================================================================
-// File: dispatch/provider_account.rs — the agent provider-account family
+// File: dispatch/provider_account.rs - the agent provider-account family
 //       (docs/agent-accounts-technical-design.md §B.1, WP2).
 //
 //       Two audiences share one family, and the difference between them is the
@@ -11,7 +11,7 @@
 //           anybody;
 //         * a USER manages their OWN accounts (U01) and may see the global
 //           accounts they were granted. An account they were neither given nor
-//           own does not exist as far as this family is concerned — the refusal
+//           own does not exist as far as this family is concerned - the refusal
 //           is the same `NotFound` a missing id gets, so the wire never reveals
 //           that somebody else's account exists.
 //
@@ -22,7 +22,7 @@
 //       The login exchange, credential replication and CLI installation are
 //       later packages. Their variants exist on the wire already (the family is
 //       append-only, so they cannot be added later without a rename risk) and
-//       are refused in ONE place with `NotAvailable` — never with an empty
+//       are refused in ONE place with `NotAvailable` - never with an empty
 //       result that would read as success.
 // =============================================================================
 
@@ -63,7 +63,7 @@ fn not_found() -> ProtocolError {
 /// Who is asking, and whether they administer the organisation.
 ///
 /// `is_admin` is the same session check the Services screen uses
-/// (`handlers::session_is_admin`) — one definition of "administrator" for the
+/// (`handlers::session_is_admin`) - one definition of "administrator" for the
 /// whole dashboard, not a second one that could drift from it.
 struct Caller {
     user_id: String,
@@ -97,7 +97,7 @@ impl Caller {
     }
 
     /// Administering ONE account: an administrator, or the person whose account
-    /// it is. A grant is not enough — being allowed to use a subscription is
+    /// it is. A grant is not enough - being allowed to use a subscription is
     /// not being allowed to rename or delete it.
     fn require_owner_or_admin(&self, account: &AccountRecord) -> Result<(), ProtocolError> {
         if self.is_admin || account.is_owned_by(&self.user_id) {
@@ -109,7 +109,7 @@ impl Caller {
         ))
     }
 
-    /// Holding the account's IDENTITY — its credential and the name it is
+    /// Holding the account's IDENTITY - its credential and the name it is
     /// listed under. On a PERSONAL account that is the owner and nobody else:
     /// plan §2.2 gives an administrator the power to take a personal account
     /// out of service (disable, delete), not the power to put a credential of
@@ -184,7 +184,7 @@ fn engine_catalog() -> Vec<EngineSummary> {
 ///
 /// An agent binds either to ONE named account (`mode = "global"`) or to "the
 /// account of whoever runs me" (`mode = "user"`), and the second form names no
-/// account at all — it applies to every personal account of that engine. Both
+/// account at all - it applies to every personal account of that engine. Both
 /// are counted, because both make the account load-bearing: deleting it breaks
 /// the agent either way.
 #[derive(Default)]
@@ -277,8 +277,8 @@ struct Decorations {
 
 impl Decorations {
     /// The nodes one account is materialized on, named. A node whose name this
-    /// installation does not know is still listed — it holds the credential
-    /// whether or not its row reached us — under its id.
+    /// installation does not know is still listed - it holds the credential
+    /// whether or not its row reached us - under its id.
     fn used_on(&self, account_id: &str) -> Vec<AccountUsageNode> {
         self.used_on
             .get(account_id)
@@ -436,7 +436,7 @@ fn account_list(
             .map_err(|e| internal("account list", e))?
     } else {
         // A non-administrator asking the admin list gets exactly what they may
-        // see, filtered by the same criteria — not a refusal, and not somebody
+        // see, filtered by the same criteria - not a refusal, and not somebody
         // else's account.
         store::list_accounts_for_user(
             &ctx.state.db,
@@ -488,7 +488,7 @@ fn account_get(ctx: &HandlerContext, account_id: &str) -> Result<MessageBody, Pr
     let account = visible_account(ctx, &caller, account_id)?;
     // The detail window is the administration view: who else has access, which
     // sessions are open, which nodes hold the credential. A grantee may use the
-    // account but is not entitled to that, and saying so is safe — they already
+    // account but is not entitled to that, and saying so is safe - they already
     // know the account exists.
     caller.require_owner_or_admin(&account)?;
 
@@ -569,7 +569,7 @@ fn account_update(
         caller.require_account_keeper(&account, "renaming")?;
     }
     // Disabling an account takes it away from everyone it was granted to, so it
-    // is an administrator's decision even on a personal account — the owner can
+    // is an administrator's decision even on a personal account - the owner can
     // still delete their own.
     if status.is_some() {
         caller.require_admin("changing an account's status")?;
@@ -613,7 +613,7 @@ async fn account_delete(
     // account this organisation no longer has. The credential goes with it, with
     // or without a bridge: `drop_account_credential` tells a running bridge to
     // drop what it holds, and removes the files from the account root itself when
-    // no bridge is up — a file left there would be a retired token on this disk
+    // no bridge is up - a file left there would be a retired token on this disk
     // with no row left to say whose it was.
     login::forget_account(account_id);
     // The row is gone, so a failure here is one the operator can never be asked
@@ -661,7 +661,7 @@ fn ack(account_id: &str, message_key: Option<&str>, ok: bool) -> MessageBody {
 }
 
 // =============================================================================
-// Credential (API keys only — a provider login is the WP3 exchange)
+// Credential (API keys only - a provider login is the WP3 exchange)
 // =============================================================================
 
 fn credential_set(
@@ -680,7 +680,7 @@ fn credential_set(
     // A paste is the `api_key` twin of a sign-in: both put the account's
     // credential on THIS disk, so both pass the same node gate. `mint_credential`
     // claims the home, and a node may not become the home of a credential it is
-    // forbidden to hold — `set_receives_accounts` refuses to take a home node out
+    // forbidden to hold - `set_receives_accounts` refuses to take a home node out
     // of the fleet, and without this check the paste path went around that
     // protection in the other order: it homed the account here and the fleet
     // purged the only copy on the next reconcile, leaving a home with no
@@ -743,7 +743,7 @@ async fn credential_clear(
     if cleared {
         // This node's own copy goes now; the other nodes learn from the
         // revocation mark the account row carries and purge on their own
-        // reconcile. There is nothing to "push" for a removal — the material
+        // reconcile. There is nothing to "push" for a removal - the material
         // never travels, so its absence carries nothing.
         let purge = crate::services::agent_runtime::drop_account_credential(account_id).await;
         purge_failed = purge.is_err();
@@ -759,7 +759,7 @@ async fn credential_clear(
         account_id,
         if purge_failed {
             // The revocation is real and the row is gone, so the file is what
-            // the operator still has to deal with — saying only "cleared" would
+            // the operator still has to deal with - saying only "cleared" would
             // report a token this node can no longer name as gone.
             Some(PURGE_INCOMPLETE)
         } else {
@@ -792,7 +792,7 @@ fn grant_entries(
             .map(|g| g.subject_id.clone()),
     );
     // Who granted each row is a user id like any other, so it is resolved in
-    // the SAME lookup as the subjects — one query, and a grantor who is also a
+    // the SAME lookup as the subjects - one query, and a grantor who is also a
     // subject is not looked up twice.
     let named_ids = unique(
         user_ids
@@ -805,7 +805,7 @@ fn grant_entries(
     let groups = repository::lookup_group_info(&ctx.state.db, &group_ids)
         .map_err(|e| internal("grant group names", e))?;
     // How many people a group grant actually reaches, which is its members
-    // INSIDE this account's organisation — the effective-grant SQL admits
+    // INSIDE this account's organisation - the effective-grant SQL admits
     // nobody else, and a group's own size would promise access it never gives.
     let members = store::group_member_counts_in_org(&ctx.state.db, &account.org_id, &group_ids)
         .map_err(|e| internal("grant group members", e))?;
@@ -1040,7 +1040,7 @@ fn my_account_list(
 
 /// Every node the matrix knows about, in display order, with what is known
 /// about each. Shared with the flag handler so that screen and that decision
-/// answer to ONE definition of "a node of this installation" — a flag set on a
+/// answer to ONE definition of "a node of this installation" - a flag set on a
 /// node the matrix does not list is a decision nobody can see or undo.
 struct NodeCatalog {
     local_id: String,
@@ -1116,7 +1116,7 @@ fn runtime_list(ctx: &HandlerContext) -> Result<MessageBody, ProtocolError> {
                     .or_else(|| hostnames.get(node_id).cloned())
                     .unwrap_or_else(|| node_id.clone()),
                 // Only a node can probe its own process isolation, so a remote
-                // one stays unknown until it reports — the same rule the Code
+                // one stays unknown until it reports - the same rule the Code
                 // Studio node picker already applies.
                 sandbox_capable: (node_id == &local_id).then(|| local_sandbox.is_ok()),
                 sandbox_cause: (node_id == &local_id)
@@ -1171,7 +1171,7 @@ fn runtime_set_receives_accounts(
     }
     // A refusal here is the store telling the administrator what to do first
     // (move the home of the accounts living on that node), so its text is the
-    // answer — not an internal error that hides it.
+    // answer - not an internal error that hides it.
     store::set_receives_accounts(&ctx.state.db, node_id, enabled, Some(&caller.user_id))
         .map_err(|e| ProtocolError::bad_request(e.to_string()))?;
     Ok(pa(P::AccountOpAck {
@@ -1191,7 +1191,7 @@ fn runtime_set_receives_accounts(
 /// for the person acting, `args_digest` binds these exact bytes, and the
 /// executing node rebuilds the actor from ITS OWN database and runs the same
 /// dispatcher this function belongs to. Nothing is decided from what the wire
-/// said about the caller — which is the whole difference from the unsigned
+/// said about the caller - which is the whole difference from the unsigned
 /// `AgentRpc.user_id` these operations used to travel on, where a peer's claim
 /// about who was asking was taken at face value.
 async fn on_node(
@@ -1219,7 +1219,7 @@ fn elsewhere(ctx: &HandlerContext, node_id: &str) -> Option<String> {
 ///
 /// A grant is deliberately not enough. Signing in decides WHICH provider
 /// identity every grantee's runs are attributed to and whose subscription pays
-/// for them, and that is the account keeper's decision — the same rule
+/// for them, and that is the account keeper's decision - the same rule
 /// `CredentialSetRequest` applies to an API key, because a login and a pasted
 /// key put the same thing in the same place.
 fn require_login_authority(caller: &Caller, account: &AccountRecord) -> Result<(), ProtocolError> {
@@ -1307,8 +1307,8 @@ async fn login_start(
 }
 
 /// A sign-in that could not be started is an environment problem the operator
-/// has to read — a missing runtime, a node without isolation, a CLI that never
-/// printed an address — so the text travels instead of being flattened into
+/// has to read - a missing runtime, a node without isolation, a CLI that never
+/// printed an address - so the text travels instead of being flattened into
 /// "internal error".
 fn login_failed(error: anyhow::Error) -> ProtocolError {
     ProtocolError::new(ProtocolErrorCode::NotAvailable, format!("{error:#}"))
@@ -1387,8 +1387,8 @@ async fn login_cancel(ctx: &HandlerContext, login_id: &str) -> Result<MessageBod
 
 /// Where a sign-in the caller is polling actually runs. `None` is "here".
 ///
-/// The destination comes from what THIS node knows — its own running flows, and
-/// the ones it started on a peer for this person — never from the node name
+/// The destination comes from what THIS node knows - its own running flows, and
+/// the ones it started on a peer for this person - never from the node name
 /// inside the login id. Taking it from the id made every id a way to address
 /// any trusted peer: a caller could walk the ids, and each guess produced a
 /// signed operation and an audit row on the far side before any ownership was
@@ -1489,7 +1489,7 @@ async fn runtime_install(
     use crate::services::agent_runtime as runtime;
     // The administrator is named in the matrix row's audit entry. On a forwarded
     // request that is the actor the far node re-derived from its own database,
-    // never the one the wire claimed — `on_node` is what guarantees it.
+    // never the one the wire claimed - `on_node` is what guarantees it.
     if install {
         runtime::install_engine(&ctx.state.db, engine_id, &caller.user_id)
             .await
@@ -1611,7 +1611,7 @@ fn variant_of(payload: &P) -> String {
 // =============================================================================
 
 /// `#[handler]` registers the dispatcher under the family name, which no frame
-/// ever carries — `variant_name_of` reports the concrete variant. Each request
+/// ever carries - `variant_name_of` reports the concrete variant. Each request
 /// variant therefore needs its own registry entry pointing at the same
 /// dispatch wrapper, or `dispatch::find` answers NotImplemented.
 macro_rules! register_provider_account_variant {
@@ -1774,7 +1774,7 @@ mod tests {
         seed_user_in_org(ctx, id, display, ORG);
     }
 
-    /// A user plus the org membership every session implies — a grant may only
+    /// A user plus the org membership every session implies - a grant may only
     /// name somebody the organisation has, so a fixture without the membership
     /// is not a fixture production could produce.
     fn seed_user_in_org(ctx: &HandlerContext, id: &str, display: &str, org_id: &str) {
@@ -1839,7 +1839,7 @@ mod tests {
         .unwrap()
     }
 
-    /// Rows this run wrote under one action — the dispatch layer's own record of
+    /// Rows this run wrote under one action - the dispatch layer's own record of
     /// what it decided, which is the only place a "nothing happened" claim can
     /// be falsified without trusting the handler's return value.
     fn audit_rows(ctx: &HandlerContext, action: &str) -> i64 {
@@ -2106,8 +2106,8 @@ mod tests {
     }
 
     /// The matrix marks the answering node's own row and nothing else. A window
-    /// has no other way to name this machine — `RuntimeNodeInfo` carries no id
-    /// the dashboard could compare against — so a marker that reached a peer row
+    /// has no other way to name this machine - `RuntimeNodeInfo` carries no id
+    /// the dashboard could compare against - so a marker that reached a peer row
     /// would make A03 label the wrong node as "this one", and a marker missing
     /// from the local row would leave it unlabelled.
     #[tokio::test]
@@ -2147,7 +2147,7 @@ mod tests {
     }
 
     /// Signing in decides which provider identity the runs are billed to, so a
-    /// personal account admits only its owner — an administrator who can delete
+    /// personal account admits only its owner - an administrator who can delete
     /// the account still may not put an identity inside it.
     #[tokio::test]
     async fn a_personal_sign_in_is_the_owners_alone() {
@@ -2388,8 +2388,8 @@ mod tests {
     }
 
     /// A03 lists what is OPEN. Revoking a session on this node removes the row
-    /// before the CLI is asked to go away — a session left in the list after its
-    /// process is gone is an invitation to close it twice — and a session that
+    /// before the CLI is asked to go away - a session left in the list after its
+    /// process is gone is an invitation to close it twice - and a session that
     /// was never there is the same refusal as a missing account.
     #[tokio::test]
     async fn revoking_a_session_takes_it_off_the_list() {
@@ -2445,7 +2445,7 @@ mod tests {
 
     /// An operation about another node NEVER falls back to running here. It is
     /// signed and forwarded, and on a node whose mesh transport is down that is
-    /// where it stops — installing the runtime locally instead would put the
+    /// where it stops - installing the runtime locally instead would put the
     /// engine on the wrong machine and report success.
     #[tokio::test]
     async fn an_operation_about_another_node_is_forwarded_and_never_run_here() {
@@ -2502,7 +2502,7 @@ mod tests {
 
     /// A poll is answered from what THIS node knows about the sign-in: its own
     /// running flows, or one it started on a peer for this person. An id it has
-    /// no record of is `NotFound` — the same answer as somebody else's id and as
+    /// no record of is `NotFound` - the same answer as somebody else's id and as
     /// one that never existed, because an id that named a node was otherwise a
     /// way to have this node address any trusted peer, one guess at a time.
     #[tokio::test]
@@ -2568,7 +2568,7 @@ mod tests {
     /// The paste path is the `api_key` twin of a sign-in: both write the
     /// credential onto THIS disk and both claim the home, so both pass the same
     /// node gate. The paste used to reach `mint_credential` without it, which
-    /// homed the account on a node the fleet refuses to let hold it — the next
+    /// homed the account on a node the fleet refuses to let hold it - the next
     /// reconcile purged the only copy and left a home with no credential on it.
     /// What the refusal must leave behind is the state BEFORE the paste: no
     /// material, no home, and no audit row claiming a move that never happened.
@@ -2591,7 +2591,7 @@ mod tests {
         .unwrap();
         // `claim_home_tx` reads this node's id from `settings`, not from the
         // state, so without the row the home assertions below would hold
-        // vacuously — nothing would be homed whether the paste was refused or
+        // vacuously - nothing would be homed whether the paste was refused or
         // not, and the test would prove nothing.
         admin
             .state
@@ -2820,7 +2820,7 @@ mod tests {
         assert!(mine.last_used_at.is_none());
     }
 
-    /// Somebody else's PERSONAL account does not exist for a plain user — not
+    /// Somebody else's PERSONAL account does not exist for a plain user - not
     /// for reading it, not for deleting it, and not for putting a key in it.
     #[tokio::test]
     async fn another_users_personal_account_is_invisible_to_a_plain_user() {
@@ -3108,7 +3108,7 @@ mod tests {
             .is_none());
     }
 
-    /// The flag may only be set on a node the matrix lists — a decision about
+    /// The flag may only be set on a node the matrix lists - a decision about
     /// anything else is invisible and undoable by nobody.
     #[tokio::test]
     async fn the_receives_accounts_flag_refuses_a_node_the_matrix_does_not_know() {

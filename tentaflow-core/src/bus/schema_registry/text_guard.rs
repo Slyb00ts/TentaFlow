@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/text_guard.rs — hidden-character screen for schema text
+// File: bus/schema_registry/text_guard.rs - hidden-character screen for schema text
 // =============================================================================
 // "Trojan Source" (owner decision 2026-10-12): a pattern's text is read by
 // people in the dashboard and by tools in review, so a character that is

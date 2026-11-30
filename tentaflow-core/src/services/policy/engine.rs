@@ -1,4 +1,4 @@
-// ============ File: services/policy/engine.rs — Claim verification engine ============
+// ============ File: services/policy/engine.rs - Claim verification engine ============
 //
 // Verifies that a `claim_id` issued via `policy issue` satisfies the
 // requirements declared on an addon manifest `[[gate]]` block before a
@@ -28,12 +28,12 @@ pub struct ClaimContext {
     pub org_id: Option<String>,
     /// Identifier of the manifest `[[gate]]` block this verification is for.
     /// Same claim referenced by two different gates can require different
-    /// signer roles — the cache key must distinguish them.
+    /// signer roles - the cache key must distinguish them.
     pub gate_id: String,
-    /// Expected claim type — must match `policy_claims.claim_type`.
+    /// Expected claim type - must match `policy_claims.claim_type`.
     /// Allowed values are mirrored from `manifest::CLAIM_TYPES`
     /// ("approval" | "grant" | "deployment_profile" | "consent" | "dpia" | "fria"
-    /// | "legal_grant"). The engine does not enforce the enum — admins can
+    /// | "legal_grant"). The engine does not enforce the enum - admins can
     /// issue future claim types as long as the manifest agrees.
     pub claim_type_required: String,
     /// Optional resource identity (namespace / alias id). When the claim
@@ -42,12 +42,12 @@ pub struct ClaimContext {
     /// Required signer roles. Engine asserts that every role here appears
     /// at least once in `policy_claim_signatures` for the claim.
     pub required_signer_roles: Vec<String>,
-    /// "Now" timestamp as an RFC 3339 string (any offset accepted — `Z`,
+    /// "Now" timestamp as an RFC 3339 string (any offset accepted - `Z`,
     /// `+00:00`, `+02:00`...). Caller-supplied so unit tests can pin time
     /// deterministically; host fn callers use `chrono::Utc::now().to_rfc3339()`.
     /// The engine parses every timestamp into `DateTime<Utc>` before
     /// comparing, so mixing zone offsets across `now_utc`, `valid_from` and
-    /// `valid_until` is safe — they are normalized to UTC instants.
+    /// `valid_until` is safe - they are normalized to UTC instants.
     pub now_utc: String,
 }
 
@@ -65,7 +65,7 @@ fn parse_rfc3339_utc(s: &str, field: &str) -> Result<chrono::DateTime<chrono::Ut
 }
 
 /// Signer entry returned in the verified payload (role + user identity).
-/// The signature blob itself stays in the DB — addons get the attribution
+/// The signature blob itself stays in the DB - addons get the attribution
 /// chain (audit trail) but never the raw signature bytes.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SignerEntry {
@@ -83,7 +83,7 @@ pub struct ClaimVerified {
 
 /// Resolves a claim id against the policy store and returns `ClaimVerified`
 /// if every check passes. A single failing check returns the matching
-/// `PolicyError` variant — the host function callers map this to either an
+/// `PolicyError` variant - the host function callers map this to either an
 /// `AbiError::GateNotSatisfied` (addon-visible) or a CLI "invalid: reason"
 /// line. The engine never returns `Ok` for a revoked or expired claim.
 pub fn verify_claim(pool: &DbPool, claim_id: &str, ctx: &ClaimContext) -> Result<ClaimVerified> {
@@ -121,7 +121,7 @@ pub fn verify_claim(pool: &DbPool, claim_id: &str, ctx: &ClaimContext) -> Result
     }
 
     // Validity window. Parse every timestamp through `DateTime<Utc>` so we
-    // compare instants, not strings — mixing `Z` and `+00:00` (or any other
+    // compare instants, not strings - mixing `Z` and `+00:00` (or any other
     // offset) across `now_utc`, `valid_from` and `valid_until` would break
     // lexicographic ordering and could let an expired claim through.
     let now_dt = parse_rfc3339_utc(&ctx.now_utc, "now_utc")?;
@@ -177,7 +177,7 @@ pub fn verify_claim(pool: &DbPool, claim_id: &str, ctx: &ClaimContext) -> Result
 
     // Signature check. Every required role must have at least one signer
     // present in policy_claim_signatures. The `signature_b64` blob is NOT
-    // re-verified here — manual admin acknowledgment is the contract in
+    // re-verified here - manual admin acknowledgment is the contract in
     // F1c-P4; a future hardening can re-run Ed25519 verify on the blob.
     let sigs = repo::list_signatures(pool, claim_id)?;
     for role in &ctx.required_signer_roles {
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn test_verify_cache_cross_org_isolation() {
-        // Same claim_id, same addon_id, different org_id — the cached allow
+        // Same claim_id, same addon_id, different org_id - the cached allow
         // for org-a must NOT satisfy a request from org-b. Achieved by
         // including org_id in the ctx_hash.
         let (_d, pool) = open_pool();
@@ -539,7 +539,7 @@ mod tests {
         }
         // org-a still served from cache.
         verify_claim(&pool, "c1", &ctx_a).unwrap();
-        // org-b had no entry — DB roundtrip surfaces the revocation.
+        // org-b had no entry - DB roundtrip surfaces the revocation.
         let err = verify_claim(&pool, "c1", &ctx_b).unwrap_err();
         assert!(matches!(err, PolicyError::ClaimRevoked { .. }), "{err:?}");
     }

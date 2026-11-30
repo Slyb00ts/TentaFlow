@@ -1,9 +1,9 @@
-// ============ File: linux_sandbox_net.rs — the sandbox's only route out of its network namespace ============
+// ============ File: linux_sandbox_net.rs - the sandbox's only route out of its network namespace ============
 //
 // The Linux sandbox keeps its network namespace unshared: it has no route to
 // the host, no resolver, and no way to reach another service on this machine.
 // The egress proxy still has to answer at exactly the endpoint the CLI is
-// configured with — `http://tf:<token>@127.0.0.1:<port>` — because that
+// configured with - `http://tf:<token>@127.0.0.1:<port>` - because that
 // credentialed URL is one contract shared with macOS, not a per-platform
 // detail.
 //
@@ -55,7 +55,7 @@ const REFUSAL_REPORT_INTERVAL: Duration = Duration::from_secs(10);
 /// Most of what crosses here is a `CONNECT` tunnel the egress proxy relays
 /// verbatim, so a connection is NOT one request: an HTTP client keeps its TLS
 /// tunnel pooled between calls, and the tunnel outlives any single exchange.
-/// That is why the bound is on idleness and not on age — bytes in either
+/// That is why the bound is on idleness and not on age - bytes in either
 /// direction reset the clock, so a long download, a streamed answer or a busy
 /// pooled tunnel is never idle, while a tunnel nobody is using stops costing a
 /// relay slot, two threads and a gateway connection. Closing an idle pooled
@@ -406,7 +406,7 @@ fn accept_on_host(relaying: Relaying) {
 
 fn serve_on_host(mut client: UnixStream, address: SocketAddr, timeouts: RelayTimeouts) {
     // The gateway is dialled only once the sandbox has something to say, so the
-    // readiness probe's connect is not screened — and logged — as a request
+    // readiness probe's connect is not screened - and logged - as a request
     // that never arrived. Bounded, because until those bytes arrive this is a
     // thread and two descriptors spent on a connection that may never speak.
     if client.set_read_timeout(Some(timeouts.opening)).is_err() {

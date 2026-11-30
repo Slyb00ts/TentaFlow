@@ -1,4 +1,4 @@
-// ============ File: tf-combobox.test.js — Semantic query and selection events preserve stable IDs across input blur ============
+// ============ File: tf-combobox.test.js - Semantic query and selection events preserve stable IDs across input blur ============
 
 import test, { afterEach, after } from 'node:test';
 import assert from 'node:assert/strict';

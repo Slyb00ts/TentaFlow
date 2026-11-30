@@ -1,12 +1,12 @@
 // =============================================================================
 // File: lib/dom-patch.test.js
 // Description: The shared in-place DOM patchers, tested as the primitive they
-// are — the number of DOM operations a poll performs, not just the shape it
+// are - the number of DOM operations a poll performs, not just the shape it
 // leaves behind. Every caller on this screen polls, so a pass that lands the
 // right markup by moving six nodes where one would do is still a bug: the
 // screen blinks and anything the pointer was over is re-inserted underneath it.
 // dom-patch.js imports nothing, so this file takes the bare happy-dom harness
-// rather than a screen bootstrap — a primitive's test owes nothing to the
+// rather than a screen bootstrap - a primitive's test owes nothing to the
 // locale files.
 // =============================================================================
 
@@ -33,7 +33,7 @@ function countInserts(host, run) {
   return inserts;
 }
 
-// Six nodes is a realistic fleet. `ticking` is the index whose card changed —
+// Six nodes is a realistic fleet. `ticking` is the index whose card changed -
 // one node's uptime or used-bytes crossing a rounding boundary, which the
 // module's own comment says happens on nearly every 10 s poll.
 const FLEET = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5'];
@@ -45,8 +45,8 @@ const fleet = (ticking) => FLEET.map((key, i) => ({
 // Departing keys used to be removed AFTER the ordering walk, so the cursor
 // parked on an element that was already doomed: nothing ever matched it and
 // every survivor behind the changed card was re-inserted in front of it. The
-// DOM was correct at the end and every surviving element kept its identity —
-// which is all an identity assertion can see — while the browser had moved the
+// DOM was correct at the end and every surviving element kept its identity -
+// which is all an identity assertion can see - while the browser had moved the
 // whole row. Measured before the fix: 6 / 4 / 1 insertBefore for a card
 // ticking at index 0 / 2 / 5.
 test('one ticking card moves one node, not every card behind it', () => {
@@ -103,7 +103,7 @@ test('a card another writer destroyed is rebuilt, not resurrected', () => {
 });
 
 // The ordering walk follows firstElementChild/nextElementSibling, so a text
-// node is invisible to it — a `setText` (or a raw `textContent =`) on a host
+// node is invisible to it - a `setText` (or a raw `textContent =`) on a host
 // that later takes a keyed pass left a text node NO later pass could reach,
 // and the screen read "ładowanie…12" forever.
 test('a keyed pass clears what a text writer left on the same host', () => {
@@ -118,7 +118,7 @@ test('a keyed pass clears what a text writer left on the same host', () => {
 });
 
 // An item whose html yields no root element has nothing to keep, so it used to
-// fall out of the cache entirely — and a caller that keeps producing it paid a
+// fall out of the cache entirely - and a caller that keeps producing it paid a
 // createElement and an innerHTML parse for it on every poll, forever, with
 // nothing on screen to show for it. Remembering the dead key costs one map
 // entry and ends the leak.
@@ -139,7 +139,7 @@ test('an item whose html has no root element is parsed once, not on every poll',
   assert.equal(host.children.length, 1, 'and the real card is still there');
 });
 
-// The one "hand a tf-table its rows only when they changed" helper — targets,
+// The one "hand a tf-table its rows only when they changed" helper - targets,
 // the pool properties, the disk detail tables and the n01 alert table used
 // three copies of it with two expando names.
 test('setRowsIfChanged assigns rows only when they differ', () => {

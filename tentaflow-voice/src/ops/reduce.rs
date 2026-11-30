@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ops/reduce.rs
-// Opis: Reduce operacje (mean, sum, std) — uzywane w pooling i attentive stats.
+// Opis: Reduce operacje (mean, sum, std) - uzywane w pooling i attentive stats.
 // =============================================================================
 
 /// Mean axis=2 dla tensora 3D [C, T] -> [C]
@@ -41,7 +41,7 @@ pub fn weighted_mean(data: &[f32], weights: &[f32], num_channels: usize, length:
     out
 }
 
-/// Zero-alloc wariant — SIMD + rayon po kanalach (duzo kanalow w WeSpeaker 1536).
+/// Zero-alloc wariant - SIMD + rayon po kanalach (duzo kanalow w WeSpeaker 1536).
 pub fn weighted_mean_into(
     data: &[f32],
     weights: &[f32],
@@ -99,7 +99,7 @@ pub fn weighted_mean_into(
     });
 }
 
-/// Weighted std axis=last — zgodnie z WeSpeaker ONNX: clip(var, min=eps) → sqrt
+/// Weighted std axis=last - zgodnie z WeSpeaker ONNX: clip(var, min=eps) → sqrt
 /// out[c] = sqrt(max(sum_t (data[c, t]^2 * w[c, t]) - mean[c]^2, eps))
 pub fn weighted_std(
     data: &[f32],
@@ -114,7 +114,7 @@ pub fn weighted_std(
     out
 }
 
-/// Zero-alloc wariant — SIMD + rayon po kanalach.
+/// Zero-alloc wariant - SIMD + rayon po kanalach.
 pub fn weighted_std_into(
     data: &[f32],
     weights: &[f32],

@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: gen_rope_argmax.py
 # Opis: Wektory wzorcowe dla RoPE i wyboru argmax. Oba liczy MLX: RoPE przez
-#       `mx.fast.rope`, argmax przez `mx.argmax` — łącznie z regułą remisu,
+#       `mx.fast.rope`, argmax przez `mx.argmax` - łącznie z regułą remisu,
 #       której nie da się wyczytać z dokumentacji, a która decyduje o tokenie.
 # Użycie: ./mlxenv/bin/python gen_rope_argmax.py <katalog-checkpointu> <plik>
 # =============================================================================
@@ -29,7 +29,7 @@ def main() -> int:
     head_dim = cfg["head_dim"]
     theta = float(cfg["rope_theta"])
     # Brak `rope_traditional` w konfiguracji znaczy wariant domyślny MLX, czyli
-    # obrót par oddalonych o połowę wymiaru — nie par sąsiadujących.
+    # obrót par oddalonych o połowę wymiaru - nie par sąsiadujących.
     traditional = bool(cfg.get("rope_traditional", False))
     assert not traditional, "ten generator opisuje wariant half-split"
 
@@ -73,7 +73,7 @@ def main() -> int:
     argmax = int(mx.argmax(logits).item())
     mx.eval(logits)
     print(f"  argmax: {argmax} (remis na {idx_a} i {idx_b}, MLX bierze pierwszy)")
-    assert argmax == idx_a, "MLX zmienił regułę remisu — sprawdź, zanim ruszysz kernel"
+    assert argmax == idx_a, "MLX zmienił regułę remisu - sprawdź, zanim ruszysz kernel"
 
     blobs = [
         ("q", bytes(memoryview(q.astype(mx.float16)))),

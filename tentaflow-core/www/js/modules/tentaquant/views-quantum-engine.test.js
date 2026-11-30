@@ -2,7 +2,7 @@
 // File: modules/tentaquant/views-quantum-engine.test.js
 // Description: The two quantum screens driven against the REAL browser
 // simulator. `views-quantum.test.js` covers the markup contract with no engine
-// behind it — the state every other view test needs — so the cases that only
+// behind it - the state every other view test needs - so the cases that only
 // mean something once a circuit really runs live here, in their own process:
 // the refusal of a circuit that cannot be sampled, the state a notebook cell
 // answers with instead, the panel following a text edit, and the Qiskit export.
@@ -30,7 +30,7 @@ const options = skip ? { skip } : {};
 // `_test-setup.js` answers every fetch that is not a locale with an empty body,
 // which is exactly the state `available()` reports as "this build has no
 // simulator". These screens are watched against the engine itself, so the
-// quantum glue's own `file:` URL is served from disk here — and only that one,
+// quantum glue's own `file:` URL is served from disk here - and only that one,
 // so every other module keeps the load path the rest of the view tests use.
 if (!skip) {
   const served = globalThis.fetch;
@@ -109,8 +109,8 @@ function fakeScreen(over = {}) {
 
 const cleanup = () => { window.document.body.innerHTML = ''; };
 
-/// Records what `lib/download.js::downloadText` hands the browser — the blob it built
-/// and the name on the anchor it clicked — and answers the restore function.
+/// Records what `lib/download.js::downloadText` hands the browser - the blob it built
+/// and the name on the anchor it clicked - and answers the restore function.
 function captureDownloads(into) {
   const anchors = window.HTMLAnchorElement.prototype;
   const realClick = anchors.click;
@@ -144,7 +144,7 @@ function mountStudio(over = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Q07 — a circuit that cannot be sampled
+// Q07 - a circuit that cannot be sampled
 // ---------------------------------------------------------------------------
 
 test('the Studio refuses a run it cannot sample and keeps the state panel', options, async () => {
@@ -201,7 +201,7 @@ test('the Studio exports the circuit as a Qiskit program', options, async () => 
 });
 
 // ---------------------------------------------------------------------------
-// Q06 — the cell and the panel
+// Q06 - the cell and the panel
 // ---------------------------------------------------------------------------
 
 async function mountNotebook() {

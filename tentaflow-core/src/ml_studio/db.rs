@@ -1,4 +1,4 @@
-// ===== File: ml_studio/db.rs — dedicated SQLite pool + migrations for ML Studio =====
+// ===== File: ml_studio/db.rs - dedicated SQLite pool + migrations for ML Studio =====
 //
 // ML Studio keeps its state in a SEPARATE database file
 // (`<TENTAFLOW_HOME>/data/ml_studio.db`), not in `tentaflow.db`. Because it is
@@ -113,7 +113,7 @@ fn run_migrations(conn: &Connection) -> Result<()> {
 }
 
 /// Ordered ML Studio schema migrations. `owner_user_id`/`org_id` are TEXT
-/// references to core identity (app-level, no SQL FK — different DB file).
+/// references to core identity (app-level, no SQL FK - different DB file).
 const MIGRATIONS: &[(i64, &str)] = &[
     (1, INITIAL_SCHEMA),
     (2, PROJECT_MEMBERS),
@@ -240,7 +240,7 @@ ALTER TABLE datasets ADD COLUMN profile_json TEXT NOT NULL DEFAULT '{}';
 // node resource (gpu/cpu/ram) to a subject (user/group/project). These are
 // GRANT records, not live usage: `quota` is free-form text (GPU count, hours,
 // or empty). `node_id`/`subject_id`/`granted_by` are app-level identifiers
-// (no SQL FK — pool of nodes comes from the mesh registry, not this DB).
+// (no SQL FK - pool of nodes comes from the mesh registry, not this DB).
 const RESOURCE_GRANTS: &str = "
 CREATE TABLE resource_grants (
     grant_id      TEXT PRIMARY KEY,
@@ -264,7 +264,7 @@ const DATASET_RAW_DATA: &str = "
 ALTER TABLE datasets ADD COLUMN raw_data BLOB;
 ";
 
-// Z9 (ML 66) — full model lineage: links a training run to the dataset it
+// Z9 (ML 66) - full model lineage: links a training run to the dataset it
 // trained on, and a model back to both its dataset and the run that produced
 // it. `training_runs.model_id` already points a run at its model; `models
 // .training_run_id` is the reverse edge, kept so a model can be found from
@@ -284,7 +284,7 @@ mod tests {
     use super::*;
 
     /// Highest migration version this binary knows. A guard test below fails
-    /// loudly if `MIGRATIONS` moves without this constant following — the same
+    /// loudly if `MIGRATIONS` moves without this constant following - the same
     /// role `LATEST_SCHEMA_VERSION` plays in `code_studio/workspace_db.rs`.
     const LATEST_SCHEMA_VERSION: i64 = 6;
 
@@ -292,7 +292,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let conn = Connection::open(tmp.path().join("ml_studio_test.db")).expect("open db");
         run_migrations(&conn).expect("run migrations");
-        // Keep the tempdir alive for the connection's lifetime by leaking it —
+        // Keep the tempdir alive for the connection's lifetime by leaking it -
         // these are short-lived test processes, not a long-running leak.
         std::mem::forget(tmp);
         conn
@@ -301,7 +301,7 @@ mod tests {
     /// Head-of-ladder guard: a fresh database lands exactly on
     /// `LATEST_SCHEMA_VERSION`, and re-running the whole ladder is a no-op
     /// (no duplicate-column error from the v6 `ALTER TABLE`s, no re-recorded
-    /// version rows). Catches the exact mistake Z9's pitfall #1 warns about —
+    /// version rows). Catches the exact mistake Z9's pitfall #1 warns about -
     /// landing a migration in the wrong ladder never even reaches this test,
     /// but a version bump forgotten here would.
     #[test]
@@ -337,7 +337,7 @@ mod tests {
     /// v6 adds nullable lineage columns to `training_runs`/`models`. Historic
     /// rows (inserted before this migration, simulated here by inserting
     /// without the new columns) must read them back as NULL rather than error
-    /// — the future lineage view has to render "no dataset recorded" instead
+    /// - the future lineage view has to render "no dataset recorded" instead
     /// of crashing on old data (Z9 pitfall #2). A fresh write into the new
     /// columns must round-trip.
     #[test]

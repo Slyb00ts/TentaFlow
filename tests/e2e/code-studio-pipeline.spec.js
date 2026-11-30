@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/code-studio-pipeline.spec.js
-// Description: Proof that the ENFORCED pipeline is enforced — that the promise
+// Description: Proof that the ENFORCED pipeline is enforced - that the promise
 //              lives in the running system and not only in the seeded graph.
 //
 //              A new session is pinned to harness variant C, whose graph says:
@@ -13,7 +13,7 @@
 //              answered: the scripted endpoint records every prompt it served,
 //              and a pipeline that really ran must have consulted the planner,
 //              the critic, the implementer and the tester. It also asserts the
-//              cheap path — a turn that only answers a question must NOT drag
+//              cheap path - a turn that only answers a question must NOT drag
 //              five sub-agents behind it.
 // =============================================================================
 
@@ -29,7 +29,7 @@ const {
 
 // An orchestrator turn that DOES work and then answers. Deliberately not
 // `helloWorldScript`: that one ends by asking for a commit, which parks the run
-// on the review gate — and a parked run never leaves the tool loop, so the
+// on the review gate - and a parked run never leaves the tool loop, so the
 // pipeline behind it would never get its turn. Here the point is what happens
 // AFTER a completed turn.
 function workThenAnswer() {
@@ -127,7 +127,7 @@ async function answerFor(page, ms) {
   }
 }
 
-test.describe('Code Studio — wymuszony potok', () => {
+test.describe('Code Studio - wymuszony potok', () => {
   test('zaklada workspace', async ({ page }) => {
     test.setTimeout(240_000);
     await loginAsAdmin(page, { port: PORT });
@@ -179,7 +179,7 @@ test.describe('Code Studio — wymuszony potok', () => {
       await box.press('Enter');
 
       // The agent asks before it touches anything, and the pipeline only runs
-      // once the turn completes — so keep answering while watching the roles
+      // once the turn completes - so keep answering while watching the roles
       // appear. Answering in a separate loop would race with the poll.
       const answering = answerFor(page, 240_000);
       await expect.poll(() => [...rolesConsulted()].sort().join(','), {
@@ -200,7 +200,7 @@ test.describe('Code Studio — wymuszony potok', () => {
         .toBeGreaterThan(1);
 
       // The plan is what the build loop's gate checks, so the operator has to be
-      // able to SEE it — otherwise a loop that keeps turning looks arbitrary.
+      // able to SEE it - otherwise a loop that keeps turning looks arbitrary.
       const plan = await api(page, 'codeStudioSessionTasksRequest', { workspaceId, sessionId })
         .catch((e) => ({ err: String(e) }));
       expect(plan?.err, 'planu nie da sie odczytac przez protokol').toBeFalsy();
@@ -226,7 +226,7 @@ test.describe('Code Studio — wymuszony potok', () => {
     // condition block in the graph must then skip the whole review pipeline.
     // Read the port BEFORE closing: the getter reads it off a live server, and
     // a restart on a different port would leave the registered provider aimed
-    // at nothing — which looks exactly like "the graph did not delegate".
+    // at nothing - which looks exactly like "the graph did not delegate".
     const port = model.port;
     model.stop();
     await new Promise((r) => setTimeout(r, 300));

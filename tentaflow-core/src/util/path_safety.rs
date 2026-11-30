@@ -1,5 +1,5 @@
 // =============================================================================
-// File: util/path_safety.rs — sandbox a relative path inside a base directory
+// File: util/path_safety.rs - sandbox a relative path inside a base directory
 // =============================================================================
 //
 // Single source of truth for "resolve a manifest-supplied relative path against
@@ -12,7 +12,7 @@
 // - absolute paths
 // - any component that is `..` (syntactic check, before any IO)
 // - paths whose canonicalized form lies outside the canonicalized base
-// - the resolved entry being a symlink (defense in depth — canonicalize would
+// - the resolved entry being a symlink (defense in depth - canonicalize would
 //   already follow it, but we want a typed error rather than silently
 //   accepting a link that happens to point inside)
 
@@ -66,7 +66,7 @@ pub fn safe_resolve(base: &Path, rel: &str) -> Result<PathBuf, PathSafetyError> 
         });
     }
 
-    // Defense in depth — canonicalize already followed links, but we want a
+    // Defense in depth - canonicalize already followed links, but we want a
     // typed rejection rather than implicit acceptance of symlinked entries.
     let metadata = std::fs::symlink_metadata(base.join(rel_path))
         .map_err(|e| PathSafetyError::SymlinkMetadata(e.to_string()))?;

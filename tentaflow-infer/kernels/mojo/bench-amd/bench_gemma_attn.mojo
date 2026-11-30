@@ -1,7 +1,7 @@
 # =============================================================================
 # Plik: bench_gemma_attn.mojo
 # Opis: Mierzy uwage prefillu na kształtach Gemmy 4 (hd256 okienna, hd512
-#       globalna) — to 14% czasu prefillu na RDNA2.
+#       globalna) - to 14% czasu prefillu na RDNA2.
 # Przykład: pixi run mojo run -I . bench-amd/bench_gemma_attn.mojo
 # =============================================================================
 from std.gpu.host import DeviceContext

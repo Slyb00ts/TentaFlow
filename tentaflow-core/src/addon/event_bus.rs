@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/event_bus.rs
-// Opis: EventBus — system pub/sub eventow dla addonow. Obsluguje subskrypcje
+// Opis: EventBus - system pub/sub eventow dla addonow. Obsluguje subskrypcje
 //       per typ eventu, dostarczanie do zasubskrybowanych addonow z kontrola
 //       uprawnien, ring buffer 4096 eventow w pamieci.
 // =============================================================================
@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tracing::{debug, warn};
 
 // =============================================================================
-// Event — typ eventu w systemie
+// Event - typ eventu w systemie
 // =============================================================================
 
 /// Event systemowy lub addonowy
@@ -35,10 +35,10 @@ pub struct Event {
 }
 
 // =============================================================================
-// EventSubscriber — subskrybent eventu
+// EventSubscriber - subskrybent eventu
 // =============================================================================
 
-/// Subskrybent eventu — addon + instancja + callback
+/// Subskrybent eventu - addon + instancja + callback
 #[derive(Debug, Clone)]
 pub struct EventSubscriber {
     /// ID addonu subskrybujacego
@@ -50,15 +50,15 @@ pub struct EventSubscriber {
 }
 
 // =============================================================================
-// EventBus — centralny bus eventow
+// EventBus - centralny bus eventow
 // =============================================================================
 
 /// Rozmiar ring buffer eventow w pamieci
 const EVENT_RING_BUFFER_SIZE: usize = 4096;
 
-/// EventBus — publish/subscribe in-process z ring buffer
+/// EventBus - publish/subscribe in-process z ring buffer
 pub struct EventBus {
-    /// Mapa: event_type -> lista subskrybentow. ArcSwap — readers lock-free,
+    /// Mapa: event_type -> lista subskrybentow. ArcSwap - readers lock-free,
     /// subscribe/unsubscribe kopiuja mape (COW) i atomowo podmieniaja.
     subscribers: ArcSwap<HashMap<String, Vec<EventSubscriber>>>,
     /// Ring buffer ostatnich eventow (do debugowania i replay)
@@ -69,10 +69,10 @@ pub struct EventBus {
     published_count: AtomicU64,
     /// Licznik dostarczonych eventow
     delivered_count: AtomicU64,
-    /// Sender kanalu dispatchera — kazdy `publish()` wpada na ten kanal,
+    /// Sender kanalu dispatchera - kazdy `publish()` wpada na ten kanal,
     /// `AddonManager` drenuje go w dedykowanym blocking watku i woluje
     /// `handle_event`. RwLock<Option> (nie OnceLock!) bo shutdown musi
-    /// mochic dropowac sender — inaczej blocking_recv wisi wiecznie i
+    /// mochic dropowac sender - inaczej blocking_recv wisi wiecznie i
     /// proces nie konczy sie po SIGINT (cykl referencyjny przez
     /// Arc<AddonManager> trzymany w spawn_blocking task).
     dispatch_tx: RwLock<Option<UnboundedSender<Event>>>,
@@ -91,7 +91,7 @@ impl EventBus {
         }
     }
 
-    /// Podpina sender kanalu dispatchera — moze byc wywolany tylko raz przez
+    /// Podpina sender kanalu dispatchera - moze byc wywolany tylko raz przez
     /// `AddonManager` przy inicjalizacji. Kolejne wywolania sa ignorowane.
     pub fn set_dispatch_sender(&self, tx: UnboundedSender<Event>) {
         let mut slot = self.dispatch_tx.write();
@@ -102,7 +102,7 @@ impl EventBus {
         *slot = Some(tx);
     }
 
-    /// Zamyka kanal dispatchera — dropuje sender, dispatcher loop dostaje
+    /// Zamyka kanal dispatchera - dropuje sender, dispatcher loop dostaje
     /// `None` z `blocking_recv` i wychodzi. Wolane z `AddonManager::shutdown`
     /// zeby graceful shutdown faktycznie sie zakonczyl (bez tego blocking
     /// thread wisi wiecznie przez cykl referencyjny Arc<AddonManager>).
@@ -134,7 +134,7 @@ impl EventBus {
         subscription_id
     }
 
-    /// Publikuje event — dodaje do ring buffer i wysyla na kanal dispatchera.
+    /// Publikuje event - dodaje do ring buffer i wysyla na kanal dispatchera.
     /// Dispatcher (w `AddonManager::start_event_dispatcher`) drenuje kanal i
     /// dostarcza event do subskrybentow przez `handle_event`. Jesli dispatcher
     /// nie jest jeszcze podpiety (np. testy event_bus w izolacji), event ladu-
@@ -149,7 +149,7 @@ impl EventBus {
 
         // Wyslij na kanal dispatchera (jesli skonfigurowany).
         // Klon eventu zostaje pozniej dolozony do ring buffera dla historii.
-        // Drop guard `tx` szybko — nie trzymamy locka podczas send.
+        // Drop guard `tx` szybko - nie trzymamy locka podczas send.
         let tx = self.dispatch_tx.read().clone();
         if let Some(tx) = tx {
             if let Err(e) = tx.send(event.clone()) {
@@ -282,10 +282,10 @@ pub struct EventBusStats {
 }
 
 // =============================================================================
-// RingBuffer — cykliczny bufor eventow
+// RingBuffer - cykliczny bufor eventow
 // =============================================================================
 
-/// Cykliczny bufor o stalym rozmiarze — starsze elementy wypadaja
+/// Cykliczny bufor o stalym rozmiarze - starsze elementy wypadaja
 struct RingBuffer<T> {
     buffer: Vec<Option<T>>,
     head: usize,
@@ -438,7 +438,7 @@ mod tests {
 
         bus.subscribe("meeting.transcript", sub);
 
-        // Act — publikacja eventu transkrypcji
+        // Act - publikacja eventu transkrypcji
         let now = chrono::Utc::now();
         bus.publish(Event {
             event_type: "meeting.transcript".to_string(),
@@ -452,13 +452,13 @@ mod tests {
             timestamp: now,
         });
 
-        // Assert — subskrybent jest na liscie
+        // Assert - subskrybent jest na liscie
         let subs = bus.get_subscribers("meeting.transcript");
         assert_eq!(subs.len(), 1);
         assert_eq!(subs[0].addon_id, "meeting-recorder");
         assert_eq!(subs[0].callback_name, "on_transcript");
 
-        // Assert — event w historii z poprawnymi danymi
+        // Assert - event w historii z poprawnymi danymi
         let events = bus.recent_events(1);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "meeting.transcript");
@@ -466,7 +466,7 @@ mod tests {
         assert_eq!(events[0].payload["text"], "Dzien dobry wszystkim");
         assert_eq!(events[0].payload["timestamp_ms"], 1_710_000_000_000u64);
 
-        // Assert — statystyki
+        // Assert - statystyki
         let stats = bus.stats();
         assert_eq!(stats.total_subscribers, 1);
         assert_eq!(stats.published_count, 1);
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn test_event_bus_meeting_transcript_multiple_speakers() {
-        // Wielu mowcow — kazdy event trafia do historii w kolejnosci
+        // Wielu mowcow - kazdy event trafia do historii w kolejnosci
 
         // Arrange
         let bus = EventBus::new();
@@ -488,7 +488,7 @@ mod tests {
 
         bus.subscribe("meeting.transcript", sub);
 
-        // Act — 3 rozne wypowiedzi
+        // Act - 3 rozne wypowiedzi
         let speakers = [
             ("Jan", "Zaczynamy spotkanie"),
             ("Anna", "Mam aktualizacje projektu"),
@@ -509,7 +509,7 @@ mod tests {
             });
         }
 
-        // Assert — 3 eventy w historii, najnowszy pierwszy
+        // Assert - 3 eventy w historii, najnowszy pierwszy
         let events = bus.recent_events(3);
         assert_eq!(events.len(), 3);
         assert_eq!(events[0].payload["speaker"], "Piotr");
@@ -548,7 +548,7 @@ mod tests {
 
     #[tokio::test]
     async fn publish_pushes_event_to_dispatcher_channel() {
-        // Po `set_dispatch_sender` kazdy publish musi pojawic sie na kanale —
+        // Po `set_dispatch_sender` kazdy publish musi pojawic sie na kanale -
         // to gwarancja ze AddonManager dispatcher faktycznie dostaje eventy.
         let bus = EventBus::new();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -575,7 +575,7 @@ mod tests {
 
     #[test]
     fn publish_without_dispatcher_only_lands_in_ring_buffer() {
-        // Brak podpiętego sendera nie moze wywalic publish — event powinien
+        // Brak podpiętego sendera nie moze wywalic publish - event powinien
         // wyladowac w ring bufferze, a licznik published byc zwiekszony.
         let bus = EventBus::new();
         bus.publish(Event {
@@ -606,7 +606,7 @@ mod tests {
             timestamp: chrono::Utc::now(),
         });
 
-        // Drugi sender pozostal odpiety — recv musi zwrocic Empty,
+        // Drugi sender pozostal odpiety - recv musi zwrocic Empty,
         // bo event poszedl do pierwszego (porzuconego) kanalu.
         assert!(rx2.try_recv().is_err());
     }

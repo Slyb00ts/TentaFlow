@@ -1,4 +1,4 @@
-# ===== File: test_kernels3.mojo — numeric sanity for the extended quant GEMV set =====
+# ===== File: test_kernels3.mojo - numeric sanity for the extended quant GEMV set =====
 # Q5_K / Q3_K / Q2_K superblock kernels and the legacy 32-element formats
 # (Q4_0 / Q4_1 / Q5_0 / Q5_1) against scalar CPU math implementing
 # forge-formats dequant.rs semantics. The authoritative golden tests live in

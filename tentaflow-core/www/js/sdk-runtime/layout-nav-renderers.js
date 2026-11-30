@@ -69,7 +69,7 @@ function assertOnlyKnownFields(fields, allowedKeys, componentName) {
 }
 
 // =============================================================================
-// NavTabs (0x010C) — uses <tf-tabs> + <tf-tab> web components
+// NavTabs (0x010C) - uses <tf-tabs> + <tf-tab> web components
 // =============================================================================
 
 export const NAV_TABS_TAG = 0x010C;
@@ -151,7 +151,7 @@ function renderNavTabs(component, ctx) {
       tfTab.setAttribute('data-nav-panel-id', panelId);
     }
 
-    // Reactive label — tf-tab uses textContent (innerHTML) as label source
+    // Reactive label - tf-tab uses textContent (innerHTML) as label source
     const applyLabel = () => {
       const v = resolveBindRef(labelBind, ctx.store);
       const text = v == null ? '' : String(v);
@@ -171,7 +171,7 @@ function renderNavTabs(component, ctx) {
     tabIds.push(itemId);
   }
 
-  // Reactive active tab — set tf-tabs `value` property
+  // Reactive active tab - set tf-tabs `value` property
   const applyActive = () => {
     const activeId = resolveBindRef(activeIdBind, ctx.store);
     if (activeId != null) {
@@ -182,7 +182,7 @@ function renderNavTabs(component, ctx) {
   const off = subscribeBindRef(activeIdBind, ctx.store, applyActive);
   ctx.registerCleanup(off);
 
-  // tf-tabs emits `change` event with detail.value — translate to SDK `select`
+  // tf-tabs emits `change` event with detail.value - translate to SDK `select`
   const onChange = (e) => {
     const selectedId = e.detail?.value;
     if (!selectedId) return;

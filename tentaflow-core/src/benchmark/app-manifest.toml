@@ -1,5 +1,5 @@
 # =============================================================================
-# File: benchmark/app-manifest.toml — native app package for Benchmark Studio.
+# File: benchmark/app-manifest.toml - native app package for Benchmark Studio.
 # Registered into the addon_packages catalog at boot (source = "native");
 # the module itself is compiled into core, there is no wasm bundle.
 # =============================================================================

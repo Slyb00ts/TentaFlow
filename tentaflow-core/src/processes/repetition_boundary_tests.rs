@@ -1,4 +1,4 @@
-// ============ File: repetition_boundary_tests.rs — File-backed outer repetition boundary proofs ============
+// ============ File: repetition_boundary_tests.rs - File-backed outer repetition boundary proofs ============
 
 use super::messages::test_support::start_version;
 use super::repository::{self, ProcessPlanInput};

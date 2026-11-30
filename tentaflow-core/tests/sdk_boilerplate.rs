@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tests/sdk_boilerplate.rs
-// Opis: Testy integracyjne SDK boilerplate F1a (M0.W2) — AbiError, sdk_version
+// Opis: Testy integracyjne SDK boilerplate F1a (M0.W2) - AbiError, sdk_version
 //       compatibility, payload limits, audit_log risk_class w DB.
 // =============================================================================
 
@@ -11,7 +11,7 @@ use tentaflow_core::addon::sdk_version::{check_compatibility, SdkVersionError, C
 use tentaflow_core::audit::RiskClass;
 
 // =============================================================================
-// AbiError — 24 kody
+// AbiError - 24 kody
 // =============================================================================
 
 #[test]
@@ -124,7 +124,7 @@ fn enforce_payload_size_ok_and_err() {
 }
 
 // =============================================================================
-// out_cap retry pattern — test z wasmtime Memory
+// out_cap retry pattern - test z wasmtime Memory
 // =============================================================================
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
@@ -137,7 +137,7 @@ fn out_cap_retry_pattern() {
     let mut store: Store<()> = Store::new(&engine, ());
     let mem = Memory::new(&mut store, MemoryType::new(1, None)).expect("memory");
 
-    // Bufor wystarczy — wpisz 5 bajtow, out_cap=10, out_ptr=0, out_len_ptr=100.
+    // Bufor wystarczy - wpisz 5 bajtow, out_cap=10, out_ptr=0, out_len_ptr=100.
     let data_small = b"hello";
     let rc = write_output_with_retry_semantics(&mem, &mut store, data_small, 0, 10, 100);
     assert_eq!(rc, AbiError::Ok.as_i32());
@@ -148,7 +148,7 @@ fn out_cap_retry_pattern() {
     mem.read(&store, 100, &mut len_buf).unwrap();
     assert_eq!(u32::from_le_bytes(len_buf), 5);
 
-    // Bufor za maly — out_cap=3, dane=10 bajtow. Powinien zwrocic
+    // Bufor za maly - out_cap=3, dane=10 bajtow. Powinien zwrocic
     // OutputBufferTooSmall i zapisac wymagany rozmiar.
     let data_big = b"0123456789";
     let rc2 = write_output_with_retry_semantics(&mem, &mut store, data_big, 200, 3, 300);
@@ -175,7 +175,7 @@ fn test_write_overflow_returns_err() {
     let mem = Memory::new(&mut store, MemoryType::new(1, None)).expect("memory");
 
     let data = vec![0xAAu8; 100];
-    // out_ptr = i32::MAX, out_cap = 100 (≥ data.len()) — wchodzi w gałąź
+    // out_ptr = i32::MAX, out_cap = 100 (≥ data.len()) - wchodzi w gałąź
     // write i tam checked_add musi zlapac overflow / out-of-bounds.
     let rc = write_output_with_retry_semantics(&mem, &mut store, &data, i32::MAX, 100, 0);
     assert_eq!(rc, AbiError::Operation.as_i32());
@@ -214,7 +214,7 @@ fn test_sdk_version_invalid_semver_returns_invalid_semver_variant() {
 }
 
 // =============================================================================
-// audit_log + risk_class — bezposredni SQL test (in-memory SQLite z pelnym
+// audit_log + risk_class - bezposredni SQL test (in-memory SQLite z pelnym
 // schematem audit_log po migracji v7)
 // =============================================================================
 
@@ -297,7 +297,7 @@ fn audit_log_backward_compat_unclassified_default() {
     let conn = Connection::open_in_memory().unwrap();
     audit_log_test_schema(&conn);
 
-    // Stary INSERT bez risk_class — kolumna ma DEFAULT 'unclassified'.
+    // Stary INSERT bez risk_class - kolumna ma DEFAULT 'unclassified'.
     conn.execute(
         "INSERT INTO audit_log (addon_id, action, result) VALUES (?1, ?2, ?3)",
         rusqlite::params!["teams-bot", "tool.call", "ok"],

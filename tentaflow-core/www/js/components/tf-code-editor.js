@@ -1,6 +1,6 @@
 // =============================================================================
-// File: tf-code-editor.js — dependency-free virtualized code editor
-// Description: <tf-code-editor> — the dashboard's own code editor (no external
+// File: tf-code-editor.js - dependency-free virtualized code editor
+// Description: <tf-code-editor> - the dashboard's own code editor (no external
 //   libraries, CSP-safe: no eval, user text rendered via textContent only).
 //   Line-buffer document + windowed rendering (only visible rows hit the DOM,
 //   smooth on 10k+ line files), per-language tokenizer with cached line-entry
@@ -16,7 +16,8 @@
 //     gherkin|rust|csharp|html|css|shell|toml|plain), readonly, wrap, tab-size,
 //     aria-label.
 //   Properties: value, language, readOnly, wrap, tabSize, dirty (read-only),
-//     labels (i18n dict — the component ships English fallbacks only).
+//     labels (dict of host wordings; a key it leaves out is read from
+//     the `code_editor` i18n namespace).
 //   Methods : getSelection() -> {from:{line,ch}, to:{line,ch}, text},
 //     setSelection(from, to), replaceSelection(text), gotoLine(line /*1-based*/),
 //     openSearch(withReplace), markClean(), foldAll(), unfoldAll(), focus().
@@ -30,6 +31,7 @@
 //   ed.addEventListener('change', (e) => save(e.detail.value));
 // =============================================================================
 
+import { I18n } from '/js/i18n.js';
 import { adoptControlsInto } from './shared-styles.js';
 import './tf-button.js';
 import './tf-input.js';
@@ -44,23 +46,6 @@ const OVERSCAN = 10;            // extra rows rendered above/below the viewport
 const MAX_MATCHES = 20000;      // search result cap
 const BRACKET_SCAN_LIMIT = 20000; // chars scanned when matching a bracket
 const FONT = `500 12px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
-
-const DEFAULT_LABELS = {
-  editor: 'Code editor',
-  find: 'Find',
-  replace: 'Replace',
-  match_case: 'Match case',
-  regex: 'Regular expression',
-  prev: 'Previous match',
-  next: 'Next match',
-  replace_one: 'Replace',
-  replace_all: 'All',
-  close: 'Close',
-  matches: '{i}/{n}',
-  no_matches: 'No results',
-  bad_regex: 'Invalid regex',
-  folded_lines: '{n} lines',
-};
 
 // Indent unit per language (spaces). tab-size attribute overrides.
 const INDENT_UNITS = {
@@ -275,7 +260,7 @@ function tokJsLike(text, state, toks) {
 
 // Template-literal body scanner. Emits str tokens; ${…} interpolations render
 // plain with op braces. Interpolations are treated as single-line (an unclosed
-// one keeps the template state — an accepted approximation).
+// one keeps the template state - an accepted approximation).
 function scanTemplate(text, i, toks) {
   let runStart = i, j = i;
   while (j < text.length) {
@@ -347,7 +332,7 @@ function tokYaml(text, state, toks) {
     toks.push(i, i + 1, 'op');
     i += 2;
   }
-  // key: — up to an unquoted colon followed by space/EOL
+  // key: - up to an unquoted colon followed by space/EOL
   const keyM = /^([^:#'"\n]+?):(\s|$)/.exec(text.slice(i));
   if (keyM) {
     toks.push(i, i + keyM[1].length, 'prop');
@@ -572,7 +557,7 @@ function tokRust(text, state, toks) {
       i = end; prevWord = ''; continue;
     }
     if (ch === "'") {
-      // A lifetime is an identifier NOT closed by a second quote — that tells it
+      // A lifetime is an identifier NOT closed by a second quote - that tells it
       // apart from a char literal without look-behind guesswork.
       const life = /^'[A-Za-z_][A-Za-z0-9_]*/.exec(text.slice(i));
       if (life && text[i + life[0].length] !== "'") {
@@ -1085,7 +1070,7 @@ function tokToml(text, state, toks) {
     const indent = text.length - trimmed.length;
     if (trimmed.startsWith('#')) { toks.push(indent, text.length, 'com'); return ''; }
     if (trimmed.startsWith('[')) {
-      // Table header or array-of-tables header — the whole bracketed run.
+      // Table header or array-of-tables header - the whole bracketed run.
       const close = text.lastIndexOf(']');
       const end = close === -1 ? text.length : close + 1;
       toks.push(indent, end, 'kw');
@@ -1410,7 +1395,8 @@ export class TfCodeEditor extends HTMLElement {
     this._searchTimer = null;
 
     // --- misc ---
-    this._labels = { ...DEFAULT_LABELS };
+    this._labels = {};
+    this._unsubLang = null;
     this._composing = false;
     this._changeTimer = null;
     this._selEventScheduled = false;
@@ -1437,12 +1423,15 @@ export class TfCodeEditor extends HTMLElement {
     }
     this._ro = new ResizeObserver(() => { this._onResize(); });
     this._ro.observe(this._scroller);
+    this._unsubLang = I18n.subscribe(() => this._refreshLabels());
     this._scheduleRender();
   }
 
   disconnectedCallback() {
     this._ro?.disconnect();
     this._ro = null;
+    this._unsubLang?.();
+    this._unsubLang = null;
     clearTimeout(this._changeTimer);
     clearTimeout(this._searchTimer);
     window.removeEventListener('mousemove', this._onWinMouseMove);
@@ -1467,7 +1456,7 @@ export class TfCodeEditor extends HTMLElement {
     } else if (name === 'readonly') {
       this._syncReadonlyUi();
     } else if (name === 'aria-label') {
-      this._input.setAttribute('aria-label', newVal || this._labels.editor);
+      this._input.setAttribute('aria-label', newVal || this._label('editor'));
     }
   }
 
@@ -1513,7 +1502,7 @@ export class TfCodeEditor extends HTMLElement {
 
     const input = document.createElement('textarea');
     input.className = 'hidden-input';
-    input.setAttribute('aria-label', this.getAttribute('aria-label') || this._labels.editor);
+    input.setAttribute('aria-label', this.getAttribute('aria-label') || this._label('editor'));
     input.setAttribute('aria-multiline', 'true');
     input.setAttribute('autocapitalize', 'off');
     input.setAttribute('autocorrect', 'off');
@@ -1607,9 +1596,24 @@ export class TfCodeEditor extends HTMLElement {
 
   get labels() { return this._labels; }
   set labels(dict) {
-    this._labels = { ...DEFAULT_LABELS, ...(dict || {}) };
-    this._input?.setAttribute('aria-label', this.getAttribute('aria-label') || this._labels.editor);
-    if (this._findbar) this._applyFindbarLabels();
+    this._labels = { ...(dict || {}) };
+    this._refreshLabels();
+  }
+
+  // A host wording wins; every other text comes from i18n at the moment it is shown.
+  _label(key, vars) {
+    const own = this._labels[key];
+    if (typeof own === 'string') return vars ? fmt(own, vars) : own;
+    return I18n.t(key === 'close' ? 'common.close' : `code_editor.${key}`, vars);
+  }
+
+  _refreshLabels() {
+    this._input?.setAttribute('aria-label', this.getAttribute('aria-label') || this._label('editor'));
+    if (this._findbar) {
+      this._applyFindbarLabels();
+      this._updateSearchCount();
+    }
+    if (this._built) this._scheduleRender();
   }
 
   getSelection() {
@@ -2079,7 +2083,7 @@ export class TfCodeEditor extends HTMLElement {
       if (fold) {
         const pill = document.createElement('span');
         pill.className = 'fold-pill';
-        pill.textContent = `⋯ ${fmt(this._labels.folded_lines, { n: fold.end - fold.start })}`;
+        pill.textContent = `⋯ ${this._label('folded_lines', { n: fold.end - fold.start })}`;
         pill.addEventListener('mousedown', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -2694,7 +2698,7 @@ export class TfCodeEditor extends HTMLElement {
     const pos = this._posFromRowX(line, seg, this._goalX);
     const gx = this._goalX;
     this._moveHead(pos, extend);
-    this._goalX = gx; // _moveHead clears goal via _afterSelChange? no — keep explicit
+    this._goalX = gx; // _moveHead clears goal via _afterSelChange? no - keep explicit
     this._revealPos(this._head);
   }
 
@@ -2971,24 +2975,24 @@ export class TfCodeEditor extends HTMLElement {
   }
 
   _applyFindbarLabels() {
-    const l = this._labels;
-    this._fbFind.setAttribute('placeholder', l.find);
-    this._fbFind.setAttribute('aria-label', l.find);
-    this._fbReplace.setAttribute('placeholder', l.replace);
-    this._fbReplace.setAttribute('aria-label', l.replace);
-    this._fbCase.setAttribute('aria-label', l.match_case);
-    this._fbCase.setAttribute('title', l.match_case);
-    this._fbRegex.setAttribute('aria-label', l.regex);
-    this._fbRegex.setAttribute('title', l.regex);
-    this._fbRepl.textContent = l.replace_one;
-    this._fbReplAll.textContent = l.replace_all;
+    const l = (key) => this._label(key);
+    this._fbFind.setAttribute('placeholder', l('find'));
+    this._fbFind.setAttribute('aria-label', l('find'));
+    this._fbReplace.setAttribute('placeholder', l('replace'));
+    this._fbReplace.setAttribute('aria-label', l('replace'));
+    this._fbCase.setAttribute('aria-label', l('match_case'));
+    this._fbCase.setAttribute('title', l('match_case'));
+    this._fbRegex.setAttribute('aria-label', l('regex'));
+    this._fbRegex.setAttribute('title', l('regex'));
+    this._fbRepl.textContent = l('replace_one');
+    this._fbReplAll.textContent = l('replace_all');
     const btns = this._findbar.querySelectorAll('tf-button');
-    btns[2].setAttribute('aria-label', l.prev);
-    btns[2].setAttribute('title', l.prev);
-    btns[3].setAttribute('aria-label', l.next);
-    btns[3].setAttribute('title', l.next);
-    btns[6].setAttribute('aria-label', l.close);
-    btns[6].setAttribute('title', l.close);
+    btns[2].setAttribute('aria-label', l('prev'));
+    btns[2].setAttribute('title', l('prev'));
+    btns[3].setAttribute('aria-label', l('next'));
+    btns[3].setAttribute('title', l('next'));
+    btns[6].setAttribute('aria-label', l('close'));
+    btns[6].setAttribute('title', l('close'));
   }
 
   _syncToggleButtons() {
@@ -3066,12 +3070,11 @@ export class TfCodeEditor extends HTMLElement {
 
   _updateSearchCount() {
     if (!this._fbCount) return;
-    const l = this._labels;
     this._fbCount.classList.toggle('err', this._searchError);
-    if (this._searchError) this._fbCount.textContent = l.bad_regex;
+    if (this._searchError) this._fbCount.textContent = this._label('bad_regex');
     else if (!this._search.query) this._fbCount.textContent = '';
-    else if (!this._matches.length) this._fbCount.textContent = l.no_matches;
-    else this._fbCount.textContent = fmt(l.matches, { i: this._activeMatch + 1, n: this._matches.length });
+    else if (!this._matches.length) this._fbCount.textContent = this._label('no_matches');
+    else this._fbCount.textContent = this._label('matches', { i: this._activeMatch + 1, n: this._matches.length });
   }
 
   _navMatch(dir) {

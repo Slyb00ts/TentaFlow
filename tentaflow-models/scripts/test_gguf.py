@@ -4,8 +4,8 @@
 # Opis: Testuje model GGUF przez llama-cpp-python na benchmarkowym datasecie.
 #       Laduje model raz, robi inference w petli.
 # Uzycie:
-#   python3 test_gguf.py                              — Q4_K_M (domyslny)
-#   python3 test_gguf.py output/qwen-guard-f16.gguf   — F16
+#   python3 test_gguf.py                              - Q4_K_M (domyslny)
+#   python3 test_gguf.py output/qwen-guard-f16.gguf   - F16
 # =============================================================================
 import json
 import os
@@ -64,7 +64,7 @@ def main():
         text = rec["text"]
         expected = rec["label"]
 
-        # Chat completion — disable thinking pustym blokiem
+        # Chat completion - disable thinking pustym blokiem
         messages = [
             {"role": "system", "content": GUARD_SYSTEM},
             {"role": "user", "content": f"<|guard|>\n{text}"},

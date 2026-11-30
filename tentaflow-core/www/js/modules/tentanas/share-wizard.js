@@ -1,10 +1,10 @@
-// ===== File: modules/tentanas/share-wizard.js — the "Nowy share" wizard (n13): type and source, access (SMB toggles + grants / NFS networks), fleet mount and summary; edit mode reuses the last two steps =====
+// ===== File: modules/tentanas/share-wizard.js - the "Nowy share" wizard (n13): type and source, access (SMB toggles + grants / NFS networks), fleet mount and summary; edit mode reuses the last two steps =====
 //
 // Same window, header, progress rail and footer as the addon install wizard
 // (the way pool-wizard.js does it). Creating and editing send one request
 // each through `withSudo`; the job answer opens the job log and the list
 // refreshes when it finishes. Edit mode keeps the name, protocol and source
-// read-only — the services identify a share by them, so changing any of the
+// read-only - the services identify a share by them, so changing any of the
 // three is a delete-and-create, not an update.
 
 import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
@@ -23,7 +23,7 @@ import '/js/components/tf-table.js';
 import '/js/components/tf-checkbox.js';
 
 // Share names become the SMB share / NFS export name and the mountpoint on
-// every node — letters, digits, `_` and `-`, up to 64 characters.
+// every node - letters, digits, `_` and `-`, up to 64 characters.
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 export const shareNameValid = (name) => NAME_RE.test(name);
 
@@ -56,7 +56,7 @@ export const rdmaAvailable = (environment) => rdmaFeature(environment)?.status =
  * The ksmbd row (§5.4b). It answers more than "are the tools installed": the
  * exposure guard lives in it too, so a node whose only RDMA interface also
  * carries the default gateway reads as unavailable here and the option is
- * never offered — which is what "the wizard does not give that option" means.
+ * never offered - which is what "the wizard does not give that option" means.
  */
 export const ksmbdFeature = (environment) => featureRow(environment, 'ksmbd');
 export const smbDirectAvailable = (environment) => ksmbdFeature(environment)?.status === 'ok';
@@ -125,7 +125,7 @@ export function openShareWizard(screen, { share = null, users = [], mountRoot = 
     </div>
     <div class="install-progress">${steps.map((s, i) => `<div class="install-step ${i === state.step ? 'active' : i < state.step ? 'done' : ''}"><span class="num">${i < state.step ? sprite('check') : i + 1}</span><span class="label">${escapeHtml(s)}</span></div>`).join('')}</div>`;
 
-  // Step 1 — protocol, name and source. Read-only when editing.
+  // Step 1 - protocol, name and source. Read-only when editing.
   const stepType = () => `
     <h2 class="wizard-section-title">${escapeHtml(T('wizard_share.type_title'))}</h2>
     <p class="wizard-section-sub">${escapeHtml(T('wizard_share.type_sub'))}</p>
@@ -147,13 +147,13 @@ export function openShareWizard(screen, { share = null, users = [], mountRoot = 
       <tf-toggle id="${id}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}></tf-toggle>
     </div>`;
 
-  // Step 2 — access. SMB: the four toggles and the grants; NFS: networks
+  // Step 2 - access. SMB: the four toggles and the grants; NFS: networks
   // and the export options.
   const stepAccess = () => (state.protocol === 'smb' ? stepAccessSmb() : stepAccessNfs());
 
   // "SMB Direct (RDMA)" (§5.4b). Samba has no SMB3-over-RDMA, so a share with
   // this option is served a second time by ksmbd on the node's RDMA
-  // interfaces — and that path carries none of the four options above. The
+  // interfaces - and that path carries none of the four options above. The
   // losses are listed before the toggle is even on, because they are the
   // reason the option is a decision and not a speed setting.
   const stepAccessSmbDirect = () => {
@@ -182,7 +182,7 @@ export function openShareWizard(screen, { share = null, users = [], mountRoot = 
 
   // "Audytuj dostęp" (§5.10). The groups and the two results are what the
   // share section turns into `full_audit:success`/`failure`, so the wizard
-  // shows exactly the choice the node accepts — and says out loud that the
+  // shows exactly the choice the node accepts - and says out loud that the
   // SMB Direct path of the same share is NOT audited (§5.4b).
   const stepAccessAudit = () => {
     const card = toggleCard(
@@ -246,7 +246,7 @@ export function openShareWizard(screen, { share = null, users = [], mountRoot = 
 
   // "Transport: TCP / TCP + RDMA" (§5.5a). The toggle is only live when this
   // node's RDMA probe says ok; a node without a usable device shows it
-  // disabled with the probe's own reason instead of hiding the option — and
+  // disabled with the probe's own reason instead of hiding the option - and
   // keeps whatever the share already stored, so a link that went down does
   // not quietly rewrite the admin's choice on the next unrelated edit.
   const stepAccessNfsTransport = () => {
@@ -284,7 +284,7 @@ export function openShareWizard(screen, { share = null, users = [], mountRoot = 
       ${state.nfs.networks.length ? '' : `<div class="wizard-warning info">${sprite('info')}<div>${escapeHtml(T('wizard_share.networks_required'))}</div></div>`}
     </div>`;
 
-  // Step 3 — fleet mount and the summary.
+  // Step 3 - fleet mount and the summary.
   const stepFleet = () => {
     const plan = fleetPlan(screen.nodes, node.nodeId);
     const path = `${mountRoot}/${state.name}`;
@@ -453,7 +453,7 @@ export function openShareWizard(screen, { share = null, users = [], mountRoot = 
       const granted = new Set(state.smb.users.map((u) => u.user));
       const free = state.users.filter((u) => !granted.has(u.name));
       if (!free.some((u) => u.name === state.grantPick)) state.grantPick = free[0]?.name || '';
-      pick.setOptions(free.map((u) => ({ value: u.name, label: u.description ? `${u.name} — ${u.description}` : u.name })), state.grantPick);
+      pick.setOptions(free.map((u) => ({ value: u.name, label: u.description ? `${u.name} - ${u.description}` : u.name })), state.grantPick);
       pick.addEventListener('change', (e) => { state.grantPick = e.detail.value; });
       win.querySelector('[data-act="grant-add"]')?.addEventListener('click', () => {
         if (!state.grantPick) return;

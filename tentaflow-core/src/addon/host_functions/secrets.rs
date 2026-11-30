@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: addon/host_functions/secrets.rs
-// Opis: Host functions Secrets API — szyfrowane sekrety per addon per user.
+// Opis: Host functions Secrets API - szyfrowane sekrety per addon per user.
 //       Sekrety sa przechowywane w DB zaszyfrowane AES-256-GCM.
-// Uprawnienia: "secrets" (get/set). Fail-closed — brak uprawnienia blokuje
+// Uprawnienia: "secrets" (get/set). Fail-closed - brak uprawnienia blokuje
 //              dostep zanim klucz szyfrujacy zostanie derivowany. Scoping do
 //              (addon_id, user_id) wymuszany przez zapytania DB.
 // =============================================================================
@@ -19,12 +19,12 @@ use super::{
 };
 use crate::db;
 
-/// Staly klucz derivacji — w produkcji powinien byc z konfiguracji/HSM
+/// Staly klucz derivacji - w produkcji powinien byc z konfiguracji/HSM
 /// Uzywa HKDF do generowania klucza per addon
 const SECRET_KEY_SALT: &[u8] = b"tentaflow-addon-secrets-v1";
 
 // =============================================================================
-// secret_get — pobranie sekretu
+// secret_get - pobranie sekretu
 // =============================================================================
 
 /// Host function: pobiera odszyfrowany sekret.
@@ -101,7 +101,7 @@ pub fn secret_get(
         }
     };
 
-    // Odszyfruj wartosc — VULN-022: brak master key = blad
+    // Odszyfruj wartosc - VULN-022: brak master key = blad
     let decryption_key = match derive_key(&addon_id, caller.data()) {
         Some(k) => k,
         None => {
@@ -122,7 +122,7 @@ pub fn secret_get(
     let decrypted = match cipher.decrypt(nonce, encrypted_value.as_ref()) {
         Ok(d) => d,
         Err(e) => {
-            let msg = format!("Blad deszyfrowania: {}", e);
+            let msg = format!("Błąd deszyfrowania: {}", e);
             warn!("secret_get: {}", msg);
             audit_log(
                 caller.data(),
@@ -156,7 +156,7 @@ pub fn secret_get(
 }
 
 // =============================================================================
-// secret_set — zapisanie sekretu
+// secret_set - zapisanie sekretu
 // =============================================================================
 
 /// Host function: zapisuje zaszyfrowany sekret.
@@ -203,7 +203,7 @@ pub fn secret_set(
     let addon_id = caller.data().addon_id.clone();
     let user_id = caller.data().user_id.clone();
 
-    // Zaszyfruj wartosc — VULN-022: brak master key = blad
+    // Zaszyfruj wartosc - VULN-022: brak master key = blad
     let encryption_key = match derive_key(&addon_id, caller.data()) {
         Some(k) => k,
         None => {
@@ -227,7 +227,7 @@ pub fn secret_set(
     let encrypted = match cipher.encrypt(nonce, value.as_ref()) {
         Ok(e) => e,
         Err(e) => {
-            let msg = format!("Blad szyfrowania: {}", e);
+            let msg = format!("Błąd szyfrowania: {}", e);
             warn!("secret_set: {}", msg);
             audit_log(
                 caller.data(),
@@ -288,12 +288,12 @@ pub fn secret_set(
 
 /// Derywuje klucz AES-256 z master key i addon_id za pomoca HKDF-SHA256.
 /// Master key pochodzi z ustawien DB (encryption_master_key).
-/// addon_id jest uzywany jako info w fazie expand — kazdy addon ma unikalny klucz.
+/// addon_id jest uzywany jako info w fazie expand - kazdy addon ma unikalny klucz.
 /// Zwraca None jesli brak encryption_master_key w konfiguracji.
 fn derive_key(addon_id: &str, state: &AddonState) -> Option<[u8; 32]> {
     use hkdf::Hkdf;
 
-    // VULN-022: Brak fallbacku — jesli nie ma master key, zwracamy None
+    // VULN-022: Brak fallbacku - jesli nie ma master key, zwracamy None
     let master_key = match db::repository::get_setting_secure(
         &state.db,
         "encryption_master_key",
@@ -302,7 +302,7 @@ fn derive_key(addon_id: &str, state: &AddonState) -> Option<[u8; 32]> {
         Ok(Some(key)) if !key.is_empty() => key,
         _ => {
             tracing::error!(
-                "Brak encryption_master_key w ustawieniach — operacje na sekretach zablokowane"
+                "Brak encryption_master_key w ustawieniach - operacje na sekretach zablokowane"
             );
             return None;
         }

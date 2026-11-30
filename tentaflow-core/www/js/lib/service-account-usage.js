@@ -1,4 +1,4 @@
-// ===== File: lib/service-account-usage.js — the warning shown before an API key that flows read under goes away =====
+// ===== File: lib/service-account-usage.js - the warning shown before an API key that flows read under goes away =====
 //
 // A general API key can be the service account of `bus_consume` flows: they
 // read the bus as that key. Revoking, disabling or deleting it silently stops
@@ -29,7 +29,7 @@ export function usageWarning(flows, t) {
 /**
  * The text of the revoke confirmation. `loadUsage(keyUid)` resolves to the
  * flows reading under the key. When it fails the question is still asked, with
- * a line saying the check did not happen — silence would read as "no flow uses
+ * a line saying the check did not happen - silence would read as "no flow uses
  * this key".
  */
 export async function revokeConfirmMessage(keyUid, { baseMessage, loadUsage, t }) {

@@ -8,7 +8,7 @@
 //       /tmp/rfdetr-base-roundtrip.bpk .runtime/models/vision/rfdetr-base.bpk
 // =============================================================================
 //
-// Backend: NdArray (CPU) — konwersja i weryfikacja wag nie wymagają GPU.
+// Backend: NdArray (CPU) - konwersja i weryfikacja wag nie wymagają GPU.
 // Architektura pochodzi z zatwierdzonego pliku generated/rfdetr.rs (przez
 // include!), dokładnie tak jak robi to runtime `detector_rfdetr.rs`.
 
@@ -57,7 +57,7 @@ fn main() -> std::process::ExitCode {
     let (out0_new, out1_new) = model_new.forward(input.clone());
     let d0 = out0_new.dims();
     let d1 = out1_new.dims();
-    println!("[roundtrip] forward OK — wyjścia: {:?} oraz {:?}", d0, d1);
+    println!("[roundtrip] forward OK - wyjścia: {:?} oraz {:?}", d0, d1);
 
     let new0: Vec<f32> = out0_new.to_data().to_vec().expect("out0 to_vec");
     let new1: Vec<f32> = out1_new.to_data().to_vec().expect("out1 to_vec");
@@ -95,13 +95,13 @@ fn main() -> std::process::ExitCode {
 
         let tol = 1e-4_f32;
         if diff0 <= tol && diff1 <= tol {
-            println!("[roundtrip] WYNIK: OK — round-trip zgodny (tolerancja {tol:.0e})");
+            println!("[roundtrip] WYNIK: OK - round-trip zgodny (tolerancja {tol:.0e})");
         } else {
             eprintln!("[roundtrip] WYNIK: RÓŻNICA przekracza tolerancję {tol:.0e}");
             return std::process::ExitCode::FAILURE;
         }
     } else {
-        println!("[roundtrip] WYNIK: OK — ładowanie i forward skonwertowanego .bpk powiodły się");
+        println!("[roundtrip] WYNIK: OK - ładowanie i forward skonwertowanego .bpk powiodły się");
     }
 
     std::process::ExitCode::SUCCESS

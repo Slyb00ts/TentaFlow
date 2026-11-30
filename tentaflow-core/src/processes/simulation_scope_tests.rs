@@ -1,4 +1,4 @@
-// ============ File: simulation_scope_tests.rs — embedded sub-processes in a private simulation ============
+// ============ File: simulation_scope_tests.rs - embedded sub-processes in a private simulation ============
 
 use std::collections::BTreeMap;
 

@@ -2,7 +2,7 @@
 # Plik: gen_embed.py
 # Opis: Wektory wzorcowe dla pobrania wiersza skwantyzowanego embeddingu.
 #       Tabela embeddingu jest w MLX kwantyzowana tak samo jak projekcje, więc
-#       „pobranie" to w istocie dekwantyzacja JEDNEGO wiersza — i to jest
+#       „pobranie" to w istocie dekwantyzacja JEDNEGO wiersza - i to jest
 #       jedyne miejsce w kroku, gdzie czyta się po indeksie tokena, a nie po
 #       kolei. Zły offset daje poprawny kształt i cudze słowo.
 # Użycie: ./mlxenv/bin/python gen_embed.py <katalog-checkpointu> <plik>
@@ -17,7 +17,7 @@ import mlx.core as mx
 import numpy as np
 
 # Tokeny z różnych miejsc tabeli: początek, środek, koniec. Muszą być NIEZEROWE
-# — w tym słowniku 140 z 32128 wierszy jest wyzerowanych (m.in. 63, 64, 100),
+# - w tym słowniku 140 z 32128 wierszy jest wyzerowanych (m.in. 63, 64, 100),
 # a na zerach błędny offset też daje zera i test przechodzi nic nie sprawdzając.
 # Asercja niżej pilnuje, żeby nikt nie wpisał tu takiego wiersza przez przypadek.
 TOKENS = [0, 1, 131, 12345, 16133, 32127]
@@ -55,7 +55,7 @@ def main() -> int:
         truth = q64 * np.repeat(s64, group_size) + np.repeat(b64, group_size)
         peak = float(np.abs(truth).max())
         assert peak > 1e-4, (
-            f"token {token} ma wyzerowany embedding — na zerach test nie odróżnia "
+            f"token {token} ma wyzerowany embedding - na zerach test nie odróżnia "
             f"poprawnego odczytu od błędnego offsetu"
         )
         rows.append((token, truth))

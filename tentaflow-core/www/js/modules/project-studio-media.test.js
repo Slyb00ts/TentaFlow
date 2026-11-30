@@ -1,4 +1,4 @@
-// ============ File: project-studio-media.test.js — Bounded hashing, durable offsets and explicitly scoped attachment reads ============
+// ============ File: project-studio-media.test.js - Bounded hashing, durable offsets and explicitly scoped attachment reads ============
 
 import test, { beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';

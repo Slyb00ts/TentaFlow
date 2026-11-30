@@ -1,5 +1,5 @@
 //! Planned reorganizations at the service layer: the state machine, the
-//! two-person rule and — the point of `mark_applied_in` — that the state change
+//! two-person rule and - the point of `mark_applied_in` - that the state change
 //! commits or rolls back together with the operations of the batch it rides on.
 //! Running the operations from their wire form belongs to the dispatch layer
 //! and is tested there.

@@ -2,7 +2,7 @@
 # Plik: gemm_prepacked_i8wmma.mojo
 # Opis: Prefillowy GEMM na WMMA int8 czytający wagi PRZEPAKOWANE przy ładowaniu:
 #       kody int8 i tablice skal osobno. W pętli nie ma już wyciągania półbajtów
-#       ani rozpakowywania sześciobitowych skal — to jedyna różnica wobec
+#       ani rozpakowywania sześciobitowych skal - to jedyna różnica wobec
 #       `gemm_q4_k_i8wmma`, która liczy to samo w locie.
 # Przykład: pomiar wobec kafla f16 rozstrzyga, czy przepakowanie się opłaca.
 # =============================================================================

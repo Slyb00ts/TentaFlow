@@ -1,7 +1,7 @@
 // =============================================================================
 // File: tf-disclosure.js
 // Opis: Collapsible section: a `label` that opens and closes its content. The
-//       content is whatever is placed inside the element — also what is
+//       content is whatever is placed inside the element - also what is
 //       appended after the first render. `open` is reflected on the host and a
 //       `toggle` event carries the new state in `detail.open`, whether the user
 //       or code changed it. Opening by the user scrolls the content into view.

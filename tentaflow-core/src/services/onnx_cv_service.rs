@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/onnx_cv_service.rs — materializes the `onnx-cv` service row
+// File: services/onnx_cv_service.rs - materializes the `onnx-cv` service row
 // =============================================================================
 //
 // The generic dynamic-model engine (`onnx-cv`, `vision::onnx_cv`) is not
@@ -8,7 +8,7 @@
 // every registered model whose ONNX file is PRESENT on this node surfaces in
 // the catalog as a `camera_cv` model (per-model surfaces come from the
 // `onnx-cv` engine manifest). Rows replicated from other nodes without the
-// local file are skipped — those models resolve through the mesh forward to
+// local file are skipped - those models resolve through the mesh forward to
 // the owning node instead. Runs at supervisor boot and after every registry
 // mutation (publish / delete / sync apply is picked up by the next tick).
 
@@ -56,7 +56,7 @@ pub fn reconcile(db: &DbPool) -> Result<bool> {
             models::delete_for_service(&tx, svc.id)?;
             services::delete(&tx, svc.id)?;
             tx.commit()?;
-            info!("[onnx-cv] no servable registry models — service row removed");
+            info!("[onnx-cv] no servable registry models - service row removed");
             return Ok(true);
         }
         return Ok(false);

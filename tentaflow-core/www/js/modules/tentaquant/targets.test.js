@@ -2,8 +2,8 @@
 // File: modules/tentaquant/targets.test.js
 // Description: The "Uruchom na…" model. Two things must be true of it and are
 // easy to get wrong: a target the server refuses stays VISIBLE with the
-// server's own reason (plan §4.1 — a tier that vanishes silently is what this
-// list exists to prevent), and `auto` is never decided here — it is resolved by
+// server's own reason (plan §4.1 - a tier that vanishes silently is what this
+// list exists to prevent), and `auto` is never decided here - it is resolved by
 // `Target::Resolve` and only reported.
 // =============================================================================
 
@@ -17,7 +17,7 @@ const {
 } = await import('./targets.js');
 
 /// What `Target::Resolve` actually answers (`TargetResolveResponse`): a target,
-/// a tier, a node ID — an iroh public key — and NO name. Every test below
+/// a tier, a node ID - an iroh public key - and NO name. Every test below
 /// resolves with this shape, because a hint tested against an invented
 /// `nodeName` proves nothing about the wire.
 const NODE_A_ID = '7f'.repeat(32);
@@ -90,7 +90,7 @@ test('`auto` runs where the rule said, a named target runs where it says', () =>
   assert.equal(effectiveTarget(AUTO_TARGET, null), '', 'unresolved names no target');
 });
 
-test('an unresolved `auto` still starts — this page IS the browser tier', () => {
+test('an unresolved `auto` still starts - this page IS the browser tier', () => {
   assert.equal(canStart(TARGETS, AUTO_TARGET, null), true);
   assert.equal(isBrowserTarget(effectiveTarget(AUTO_TARGET, null)), true);
 });

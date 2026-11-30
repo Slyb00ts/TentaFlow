@@ -1,15 +1,15 @@
 // =============================================================================
 // Plik: addons/sharepoint-rag/src/lib.rs
-// Opis: Addon SharePoint RAG dla TentaFlow — indeksowanie i przeszukiwanie
+// Opis: Addon SharePoint RAG dla TentaFlow - indeksowanie i przeszukiwanie
 //       plikow z wybranych witryn SharePoint przez Microsoft Graph API.
-//       Uzywa Application permissions (client_credentials flow) — nie wymaga
+//       Uzywa Application permissions (client_credentials flow) - nie wymaga
 //       logowania uzytkownika. Kompilowany do WASM (cdylib).
 // =============================================================================
 
 use tentaflow_addon_sdk::prelude::*;
 
 // =============================================================================
-// Stale — endpointy Microsoft Graph API i klucze konfiguracji
+// Stale - endpointy Microsoft Graph API i klucze konfiguracji
 // =============================================================================
 
 /// Bazowy URL Microsoft Graph API v1.0
@@ -61,7 +61,7 @@ const DEFAULT_FILE_EXTENSIONS: &str = "pdf,docx,xlsx,pptx,txt,md,csv";
 const DEFAULT_MAX_FILE_SIZE: u64 = 50 * 1024 * 1024;
 
 // =============================================================================
-// Lifecycle hooks — eksporty WASM
+// Lifecycle hooks - eksporty WASM
 // =============================================================================
 
 /// Wywolywane przy instalacji addonu.
@@ -101,7 +101,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "sharepoint_rag.list_sites",
-        "Lista witryn SharePoint dostepnych dla TentaFlow.",
+        "Lista witryn SharePoint dostępnych dla TentaFlow.",
         json!({
             "type": "object",
             "properties": {}
@@ -110,7 +110,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "sharepoint_rag.list_files",
-        "Lista plikow w witrynie lub folderze SharePoint.",
+        "Lista plików w witrynie lub folderze SharePoint.",
         json!({
             "type": "object",
             "properties": {
@@ -120,11 +120,11 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "path": {
                     "type": "string",
-                    "description": "Sciezka do folderu (domyslnie root)"
+                    "description": "Ścieżka do folderu (domyślnie root)"
                 },
                 "recursive": {
                     "type": "boolean",
-                    "description": "Czy listowac rekurencyjnie (domyslnie false)"
+                    "description": "Czy listować rekurencyjnie (domyślnie false)"
                 }
             }
         }),
@@ -132,7 +132,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "sharepoint_rag.search_files",
-        "Wyszukuje pliki w SharePoint po nazwie lub zawartosci.",
+        "Wyszukuje pliki w SharePoint po nazwie lub zawartości.",
         json!({
             "type": "object",
             "required": ["query"],
@@ -155,7 +155,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "sharepoint_rag.get_file_content",
-        "Pobiera zawartosc pliku z SharePoint (tekst lub metadane).",
+        "Pobiera zawartość pliku z SharePoint (tekst lub metadane).",
         json!({
             "type": "object",
             "required": ["file_id"],
@@ -166,7 +166,7 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "format": {
                     "type": "string",
-                    "description": "Format wyjscia: text, metadata, raw (domyslnie text)"
+                    "description": "Format wyjścia: text, metadata, raw (domyślnie text)"
                 }
             }
         }),
@@ -189,7 +189,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "sharepoint_rag.list_recent_changes",
-        "Lista ostatnio zmienionych plikow w SharePoint.",
+        "Lista ostatnio zmienionych plików w SharePoint.",
         json!({
             "type": "object",
             "properties": {
@@ -199,7 +199,7 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "days": {
                     "type": "number",
-                    "description": "Ile dni wstecz (domyslnie 7)"
+                    "description": "Ile dni wstecz (domyślnie 7)"
                 }
             }
         }),
@@ -207,7 +207,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "sharepoint_rag.sync_index",
-        "Uruchamia synchronizacje indeksu plikow SharePoint.",
+        "Uruchamia synchronizację indeksu plików SharePoint.",
         json!({
             "type": "object",
             "properties": {
@@ -217,14 +217,14 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "force": {
                     "type": "boolean",
-                    "description": "Wymus pelna reindeksacje (domyslnie false — tylko zmiany)"
+                    "description": "Wymuś pełną reindeksację (domyślnie false - tylko zmiany)"
                 }
             }
         }),
     );
 
     // -------------------------------------------------------------------------
-    // Panel UI — status addonu
+    // Panel UI - status addonu
     // -------------------------------------------------------------------------
 
     let panel = json!({
@@ -275,7 +275,7 @@ pub extern "C" fn on_stop() -> i32 {
 // Obsluga requestow (tool calls)
 // =============================================================================
 
-/// Glowny handler requestow z hosta — dispatchuje tool calls.
+/// Glowny handler requestow z hosta - dispatchuje tool calls.
 #[no_mangle]
 pub extern "C" fn on_request(
     input_ptr: i32,
@@ -289,7 +289,7 @@ pub extern "C" fn on_request(
     let request: Value = match serde_json::from_str(&input_json) {
         Ok(v) => v,
         Err(e) => {
-            let error = make_error(&format!("Blad parsowania requestu: {}", e));
+            let error = make_error(&format!("Błąd parsowania requestu: {}", e));
             return write_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
@@ -309,13 +309,13 @@ pub extern "C" fn on_request(
         "sharepoint_rag.get_file_info" => tool_get_file_info(&params),
         "sharepoint_rag.list_recent_changes" => tool_list_recent_changes(&params),
         "sharepoint_rag.sync_index" => tool_sync_index(&params),
-        _ => make_error(&format!("Nieznane narzedzie: {}", tool_name)),
+        _ => make_error(&format!("Nieznane narzędzie: {}", tool_name)),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
-/// Handler eventow — addon SharePoint RAG nie subskrybuje eventow,
+/// Handler eventow - addon SharePoint RAG nie subskrybuje eventow,
 /// ale interfejs jest wymagany przez runtime.
 #[no_mangle]
 pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 {
@@ -323,7 +323,7 @@ pub extern "C" fn on_event(_event_ptr: i32, _event_len: i32) -> i32 {
 }
 
 // =============================================================================
-// Helpery — format odpowiedzi
+// Helpery - format odpowiedzi
 // =============================================================================
 
 /// Tworzy odpowiedz sukcesu w formacie { "ok": true, "data": ... }.
@@ -337,14 +337,14 @@ fn make_error(message: &str) -> Value {
 }
 
 // =============================================================================
-// Helpery — OAuth (client_credentials flow)
+// Helpery - OAuth (client_credentials flow)
 // =============================================================================
 
 /// Pobiera app token przez client_credentials flow.
-/// Uzywa cache w storage — zwraca zapisany token jesli dostepny,
+/// Uzywa cache w storage - zwraca zapisany token jesli dostepny,
 /// w przeciwnym razie pobiera nowy z Azure AD.
 fn get_app_token() -> Result<String, Value> {
-    // Sprawdz cache — token moze byc jeszcze wazny
+    // Sprawdz cache - token moze byc jeszcze wazny
     if let Ok(Some(cached)) = store_get(STORAGE_APP_TOKEN) {
         if !cached.is_empty() {
             return Ok(cached);
@@ -360,7 +360,7 @@ fn get_app_token() -> Result<String, Value> {
             ));
         }
         Err(e) => {
-            return Err(make_error(&format!("Blad odczytu client_id: {}", e)));
+            return Err(make_error(&format!("Błąd odczytu client_id: {}", e)));
         }
     };
 
@@ -372,7 +372,7 @@ fn get_app_token() -> Result<String, Value> {
             ));
         }
         Err(e) => {
-            return Err(make_error(&format!("Blad odczytu client_secret: {}", e)));
+            return Err(make_error(&format!("Błąd odczytu client_secret: {}", e)));
         }
     };
 
@@ -412,7 +412,7 @@ fn get_app_token() -> Result<String, Value> {
         Ok(r) => r,
         Err(e) => {
             return Err(make_error(&format!(
-                "Blad HTTP przy pobieraniu tokenu: {}",
+                "Błąd HTTP przy pobieraniu tokenu: {}",
                 e
             )));
         }
@@ -424,7 +424,7 @@ fn get_app_token() -> Result<String, Value> {
             response.status, response.body
         ));
         return Err(make_error(&format!(
-            "Blad autoryzacji Azure AD (status {}). Sprawdz client_id, client_secret i tenant_id.",
+            "Błąd autoryzacji Azure AD (status {}). Sprawdź client_id, client_secret i tenant_id.",
             response.status
         )));
     }
@@ -434,7 +434,7 @@ fn get_app_token() -> Result<String, Value> {
         Ok(v) => v,
         Err(e) => {
             return Err(make_error(&format!(
-                "Blad parsowania odpowiedzi tokenowej: {}",
+                "Błąd parsowania odpowiedzi tokenowej: {}",
                 e
             )));
         }
@@ -448,7 +448,7 @@ fn get_app_token() -> Result<String, Value> {
 
     if access_token.is_empty() {
         return Err(make_error(
-            "Odpowiedz tokenowa nie zawiera access_token. Sprawdz konfiguracje Azure AD.",
+            "Odpowiedź tokenowa nie zawiera access_token. Sprawdź konfigurację Azure AD.",
         ));
     }
 
@@ -479,7 +479,7 @@ fn url_encode(input: &str) -> String {
 }
 
 // =============================================================================
-// Helpery — Microsoft Graph API
+// Helpery - Microsoft Graph API
 // =============================================================================
 
 /// Wykonuje request do Microsoft Graph API z autoryzacja app token.
@@ -488,7 +488,7 @@ fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Val
     let token = get_app_token()?;
     let result = graph_request_with_token(method, endpoint, body, &token);
 
-    // Jesli 401 — wyczysc cache tokenu i pobierz nowy
+    // Jesli 401 - wyczysc cache tokenu i pobierz nowy
     if let Err(ref err) = result {
         if let Some(code) = err.get("code").and_then(|v| v.as_str()) {
             if code == "UNAUTHORIZED" {
@@ -532,7 +532,7 @@ fn graph_request_with_token(
         Err(e) => {
             return Err(json!({
                 "ok": false,
-                "error": format!("Blad HTTP: {}", e),
+                "error": format!("Błąd HTTP: {}", e),
                 "code": "HTTP_ERROR"
             }));
         }
@@ -548,7 +548,7 @@ fn graph_request_with_token(
                 Ok(v) => Ok(v),
                 Err(e) => Err(json!({
                     "ok": false,
-                    "error": format!("Blad parsowania odpowiedzi Graph API: {}", e),
+                    "error": format!("Błąd parsowania odpowiedzi Graph API: {}", e),
                     "code": "PARSE_ERROR",
                     "raw_body": response.body
                 })),
@@ -556,27 +556,27 @@ fn graph_request_with_token(
         }
         401 => Err(json!({
             "ok": false,
-            "error": "Brak autoryzacji (401). Token mogl wygasnac lub aplikacja nie ma uprawnien.",
+            "error": "Brak autoryzacji (401). Token mógł wygasnąć lub aplikacja nie ma uprawnień.",
             "code": "UNAUTHORIZED"
         })),
         403 => Err(json!({
             "ok": false,
-            "error": "Brak uprawnien (403). Sprawdz uprawnienia Sites.Selected w Azure AD i czy admin nadalnadal je per witryna.",
+            "error": "Brak uprawnień (403). Sprawdź uprawnienia Sites.Selected w Azure AD i czy admin nadał je per witryna.",
             "code": "FORBIDDEN"
         })),
         404 => Err(json!({
             "ok": false,
-            "error": "Zasob nie znaleziony (404). Sprawdz URL witryny lub ID pliku.",
+            "error": "Zasób nie znaleziony (404). Sprawdź URL witryny lub ID pliku.",
             "code": "NOT_FOUND"
         })),
         429 => Err(json!({
             "ok": false,
-            "error": "Zbyt wiele requestow (429). Sprobuj ponownie za chwile.",
+            "error": "Zbyt wiele requestów (429). Spróbuj ponownie za chwilę.",
             "code": "RATE_LIMITED"
         })),
         _ => Err(json!({
             "ok": false,
-            "error": format!("Blad Graph API, status: {}", response.status),
+            "error": format!("Błąd Graph API, status: {}", response.status),
             "code": "API_ERROR",
             "status": response.status,
             "body": response.body
@@ -606,7 +606,7 @@ fn graph_download(endpoint: &str) -> Result<String, Value> {
     let response = match http_send(&request) {
         Ok(r) => r,
         Err(e) => {
-            return Err(make_error(&format!("Blad HTTP przy pobieraniu pliku: {}", e)));
+            return Err(make_error(&format!("Błąd HTTP przy pobieraniu pliku: {}", e)));
         }
     };
 
@@ -614,14 +614,14 @@ fn graph_download(endpoint: &str) -> Result<String, Value> {
         Ok(response.body)
     } else {
         Err(make_error(&format!(
-            "Blad pobierania pliku, status: {}",
+            "Błąd pobierania pliku, status: {}",
             response.status
         )))
     }
 }
 
 // =============================================================================
-// Helpery — witryny SharePoint
+// Helpery - witryny SharePoint
 // =============================================================================
 
 /// Parsuje skonfigurowane URL-e witryn SharePoint ze storage.
@@ -694,7 +694,7 @@ fn resolve_site_id(site_url: &str) -> Result<String, Value> {
         Some(v) => v,
         None => {
             return Err(make_error(&format!(
-                "Nieprawidlowy URL witryny SharePoint: {}",
+                "Nieprawidłowy URL witryny SharePoint: {}",
                 site_url
             )));
         }
@@ -718,7 +718,7 @@ fn resolve_site_id(site_url: &str) -> Result<String, Value> {
 
     if site_id.is_empty() {
         return Err(make_error(&format!(
-            "Nie udalo sie pobrac ID witryny dla: {}. Sprawdz czy aplikacja ma uprawnienia Sites.Selected do tej witryny.",
+            "Nie udało się pobrać ID witryny dla: {}. Sprawdź czy aplikacja ma uprawnienia Sites.Selected do tej witryny.",
             site_url
         )));
     }
@@ -781,11 +781,11 @@ fn tool_list_sites() -> Value {
         let site_id = match resolve_site_id(url) {
             Ok(id) => id,
             Err(e) => {
-                // Dodaj witryne z bledem — nie przerywaj calego listowania
+                // Dodaj witryne z bledem - nie przerywaj calego listowania
                 sites.push(json!({
                     "url": url,
                     "status": "error",
-                    "error": e.get("error").and_then(|v| v.as_str()).unwrap_or("Nieznany blad")
+                    "error": e.get("error").and_then(|v| v.as_str()).unwrap_or("Nieznany błąd")
                 }));
                 continue;
             }
@@ -811,7 +811,7 @@ fn tool_list_sites() -> Value {
                     "url": url,
                     "site_id": site_id,
                     "status": "error",
-                    "error": e.get("error").and_then(|v| v.as_str()).unwrap_or("Nieznany blad")
+                    "error": e.get("error").and_then(|v| v.as_str()).unwrap_or("Nieznany błąd")
                 }));
             }
         }
@@ -857,7 +857,7 @@ fn tool_list_files(params: &Value) -> Value {
         Err(e) => return e,
     };
 
-    // Zbuduj endpoint — root lub podsciezka
+    // Zbuduj endpoint - root lub podsciezka
     let endpoint = if path.is_empty() || path == "/" {
         format!(
             "/sites/{}/drive/root/children?$select=id,name,size,lastModifiedDateTime,file,folder,webUrl,parentReference&$top=200",
@@ -877,7 +877,7 @@ fn tool_list_files(params: &Value) -> Value {
         Err(e) => return e,
     };
 
-    // Jesli rekurencyjnie — pobierz tez pliki z podfolderow
+    // Jesli rekurencyjnie - pobierz tez pliki z podfolderow
     let all_items = if recursive {
         let mut result = Vec::new();
         collect_items_recursive(&site_id, &items, &mut result);
@@ -945,7 +945,7 @@ fn collect_items_recursive(site_id: &str, items: &[Value], result: &mut Vec<Valu
     for item in items {
         result.push(item.clone());
 
-        // Jesli to folder — pobierz jego zawartosc
+        // Jesli to folder - pobierz jego zawartosc
         if item.get("type").and_then(|v| v.as_str()) == Some("folder") {
             let file_id = item
                 .get("file_id")
@@ -1011,7 +1011,7 @@ fn tool_search_files(params: &Value) -> Value {
         }]
     });
 
-    // Jesli podano site_url — ogranicz wyszukiwanie do konkretnej witryny
+    // Jesli podano site_url - ogranicz wyszukiwanie do konkretnej witryny
     if let Some(url) = site_url {
         match resolve_site_id(url) {
             Ok(site_id) => {
@@ -1131,7 +1131,7 @@ fn tool_get_file_content(params: &Value) -> Value {
         Some(v) => v,
         None => {
             return make_error(
-                "Nieprawidlowy format file_id. Oczekiwany format: drive_id:item_id",
+                "Nieprawidłowy format file_id. Oczekiwany format: drive_id:item_id",
             )
         }
     };
@@ -1154,8 +1154,8 @@ fn split_file_id(file_id: &str) -> Option<(String, String)> {
 }
 
 /// Pobiera zawartosc pliku jako tekst.
-/// Dla plikow tekstowych (txt, md, csv) — bezposrednie pobranie.
-/// Dla plikow Office — uzywa konwersji Graph API do formatu tekstowego.
+/// Dla plikow tekstowych (txt, md, csv) - bezposrednie pobranie.
+/// Dla plikow Office - uzywa konwersji Graph API do formatu tekstowego.
 fn get_file_text_content(drive_id: &str, item_id: &str) -> Value {
     // Najpierw pobierz metadane pliku zeby znac typ
     let meta_endpoint = format!(
@@ -1185,7 +1185,7 @@ fn get_file_text_content(drive_id: &str, item_id: &str) -> Value {
     let max_size = get_max_file_size();
     if file_size > max_size {
         return make_error(&format!(
-            "Plik '{}' ({} MB) przekracza limit {} MB. Zmien konfiguracje maks. rozmiaru pliku.",
+            "Plik '{}' ({} MB) przekracza limit {} MB. Zmień konfigurację maks. rozmiaru pliku.",
             filename,
             file_size / (1024 * 1024),
             max_size / (1024 * 1024)
@@ -1215,7 +1215,7 @@ fn get_file_text_content(drive_id: &str, item_id: &str) -> Value {
         .to_lowercase();
 
     let content = match ext.as_str() {
-        // Pliki tekstowe — bezposrednie pobranie
+        // Pliki tekstowe - bezposrednie pobranie
         "txt" | "md" | "csv" | "json" | "xml" | "html" | "htm" | "log" | "yaml" | "yml"
         | "toml" | "ini" | "cfg" | "conf" | "properties" | "env" | "sh" | "bat" | "ps1"
         | "py" | "rs" | "js" | "ts" | "cs" | "java" | "go" | "rb" | "php" | "sql" => {
@@ -1226,7 +1226,7 @@ fn get_file_text_content(drive_id: &str, item_id: &str) -> Value {
             }
         }
 
-        // Pliki Office — konwersja do PDF/HTML przez Graph API, potem ekstrakcja tekstu
+        // Pliki Office - konwersja do PDF/HTML przez Graph API, potem ekstrakcja tekstu
         "docx" | "doc" | "pptx" | "ppt" | "xlsx" | "xls" | "odt" | "ods" | "odp" => {
             // Graph API obsluguje konwersje do roznych formatow przez ?format=
             // Uzyj konwersji do HTML dla najlepszej ekstrakcji tekstu
@@ -1237,37 +1237,37 @@ fn get_file_text_content(drive_id: &str, item_id: &str) -> Value {
             match graph_download(&endpoint) {
                 Ok(html) => strip_html_tags(&html),
                 Err(_) => {
-                    // Fallback — pobierz surowa zawartosc
+                    // Fallback - pobierz surowa zawartosc
                     let endpoint = format!("/drives/{}/items/{}/content", drive_id, item_id);
                     match graph_download(&endpoint) {
-                        Ok(raw) => format!("[Zawartosc binarna pliku '{}' — {} bajtow]", filename, raw.len()),
+                        Ok(raw) => format!("[Zawartość binarna pliku '{}' - {} bajtów]", filename, raw.len()),
                         Err(e) => return e,
                     }
                 }
             }
         }
 
-        // PDF — pobierz i oznacz jako binarny (ekstrakcja tekstu z PDF wymaga osobnej biblioteki)
+        // PDF - pobierz i oznacz jako binarny (ekstrakcja tekstu z PDF wymaga osobnej biblioteki)
         "pdf" => {
             let endpoint = format!("/drives/{}/items/{}/content", drive_id, item_id);
             match graph_download(&endpoint) {
                 Ok(raw) => {
                     // W srodowisku WASM nie mamy biblioteki do ekstrakcji tekstu z PDF.
-                    // Zwracamy surowe dane — host (runtime TentaFlow) moze je przetworzyc.
-                    format!("[PDF: {} — {} bajtow. Uzyj format=raw zeby pobrac surowe dane.]", filename, raw.len())
+                    // Zwracamy surowe dane - host (runtime TentaFlow) moze je przetworzyc.
+                    format!("[PDF: {} - {} bajtów. Użyj format=raw żeby pobrać surowe dane.]", filename, raw.len())
                 }
                 Err(e) => return e,
             }
         }
 
-        // Inne typy — informacja o braku wsparcia dla ekstrakcji tekstu
+        // Inne typy - informacja o braku wsparcia dla ekstrakcji tekstu
         _ => {
             return make_ok(json!({
                 "file_id": format!("{}:{}", drive_id, item_id),
                 "name": filename,
                 "mime_type": mime_type,
                 "size": file_size,
-                "content": format!("[Typ pliku '{}' nie jest obslugiwany do ekstrakcji tekstu. Uzyj format=raw lub format=metadata.]", ext),
+                "content": format!("[Typ pliku '{}' nie jest obsługiwany do ekstrakcji tekstu. Użyj format=raw lub format=metadata.]", ext),
                 "source": "unsupported_type"
             }));
         }
@@ -1332,7 +1332,7 @@ fn get_file_metadata_response(drive_id: &str, item_id: &str) -> Value {
     }
 }
 
-/// Prosta ekstrakcja tekstu z HTML — usuwa tagi HTML, zachowuje tekst.
+/// Prosta ekstrakcja tekstu z HTML - usuwa tagi HTML, zachowuje tekst.
 fn strip_html_tags(html: &str) -> String {
     let mut result = String::with_capacity(html.len());
     let mut in_tag = false;
@@ -1359,7 +1359,7 @@ fn strip_html_tags(html: &str) -> String {
                 in_style = false;
             }
 
-            // Tagi blokowe — dodaj nowa linie
+            // Tagi blokowe - dodaj nowa linie
             let block_tags = ["<br", "<p", "</p", "<div", "</div", "<h1", "<h2", "<h3",
                 "<h4", "<h5", "<h6", "</h", "<li", "</li", "<tr", "</tr", "<td", "</td"];
             for tag in &block_tags {
@@ -1413,7 +1413,7 @@ fn strip_html_tags(html: &str) -> String {
                     last_was_space = true;
                     continue;
                 } else if entity.starts_with("&#") {
-                    // Numeryczna encja HTML — pomijamy dla uproszczenia
+                    // Numeryczna encja HTML - pomijamy dla uproszczenia
                     if let Some(semi_pos) = entity.find(';') {
                         i += semi_pos + 1;
                         continue;
@@ -1471,7 +1471,7 @@ fn tool_get_file_info(params: &Value) -> Value {
         Some(v) => v,
         None => {
             return make_error(
-                "Nieprawidlowy format file_id. Oczekiwany format: drive_id:item_id",
+                "Nieprawidłowy format file_id. Oczekiwany format: drive_id:item_id",
             )
         }
     };
@@ -1529,7 +1529,7 @@ fn tool_list_recent_changes(params: &Value) -> Value {
                 )
             }
             None => {
-                // Brak delta tokenu — pobierz wszystkie elementy z filtrem daty
+                // Brak delta tokenu - pobierz wszystkie elementy z filtrem daty
                 // Graph API delta bez tokenu zwraca pelen stan
                 format!(
                     "/sites/{}/drive/root/delta",
@@ -1563,7 +1563,7 @@ fn tool_list_recent_changes(params: &Value) -> Value {
                     .unwrap_or_default();
 
                 for item in &items {
-                    // Pomijaj foldery — interesuja nas tylko pliki
+                    // Pomijaj foldery - interesuja nas tylko pliki
                     if item.get("folder").is_some() {
                         continue;
                     }
@@ -1595,7 +1595,7 @@ fn tool_list_recent_changes(params: &Value) -> Value {
                     }));
                 }
 
-                // Obsluz paginacje — jesli jest @odata.nextLink, pobierz kolejne strony
+                // Obsluz paginacje - jesli jest @odata.nextLink, pobierz kolejne strony
                 let mut next_link = response
                     .get("@odata.nextLink")
                     .and_then(|v| v.as_str())
@@ -1694,8 +1694,8 @@ fn tool_list_recent_changes(params: &Value) -> Value {
 /// Przechodzi po wszystkich skonfigurowanych witrynach (lub wybranej),
 /// pobiera liste plikow i zapisuje indeks z metadanymi.
 ///
-/// Jesli force=true — pelna reindeksacja (wszystkie pliki).
-/// Jesli force=false — inkrementalna synchronizacja (tylko zmiany od ostatniej sync).
+/// Jesli force=true - pelna reindeksacja (wszystkie pliki).
+/// Jesli force=false - inkrementalna synchronizacja (tylko zmiany od ostatniej sync).
 fn tool_sync_index(params: &Value) -> Value {
     let site_url = params.get("site_url").and_then(|v| v.as_str());
     let force = params
@@ -1734,7 +1734,7 @@ fn tool_sync_index(params: &Value) -> Value {
                 site_results.push(json!({
                     "site_url": url,
                     "status": "error",
-                    "error": e.get("error").and_then(|v| v.as_str()).unwrap_or("Nieznany blad")
+                    "error": e.get("error").and_then(|v| v.as_str()).unwrap_or("Nieznany błąd")
                 }));
                 continue;
             }
@@ -1744,7 +1744,7 @@ fn tool_sync_index(params: &Value) -> Value {
         let mut site_skipped = 0u64;
 
         if force {
-            // Pelna reindeksacja — wyczysc istniejacy indeks dla tej witryny
+            // Pelna reindeksacja - wyczysc istniejacy indeks dla tej witryny
             let index_key = format!("{}{}", STORAGE_INDEX_PREFIX, site_id);
             let _ = store_set(&index_key, "");
 
@@ -1798,7 +1798,7 @@ fn tool_sync_index(params: &Value) -> Value {
             if size > max_file_size {
                 site_skipped += 1;
                 log::info(&format!(
-                    "Pominieto plik '{}' — rozmiar {} przekracza limit",
+                    "Pominieto plik '{}' - rozmiar {} przekracza limit",
                     name, size
                 ));
                 continue;
@@ -1877,7 +1877,7 @@ fn tool_sync_index(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Helpery — zapis odpowiedzi WASM
+// Helpery - zapis odpowiedzi WASM
 // =============================================================================
 
 /// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.

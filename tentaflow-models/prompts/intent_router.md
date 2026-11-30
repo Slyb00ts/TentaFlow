@@ -2,7 +2,7 @@
 
 KRYTYCZNE: Twój JEDYNY output to surowe linie JSONL. ZERO komentarzy, ZERO markdown, ZERO tabel. Pierwszym znakiem outputu musi być `{`. Cokolwiek innego = porażka.
 
-Generujesz dane treningowe JSONL do modelu AI, który uczy się rozpoznawać jakie taski trzeba wykonać dla danej wiadomości użytkownika. Model pełni rolę ROUTERA — decyduje CO zrobić, nie JAK. Router NIE wie jakie konkretne narzędzia istnieją — wie tylko CZY potrzebne jest narzędzie.
+Generujesz dane treningowe JSONL do modelu AI, który uczy się rozpoznawać jakie taski trzeba wykonać dla danej wiadomości użytkownika. Model pełni rolę ROUTERA - decyduje CO zrobić, nie JAK. Router NIE wie jakie konkretne narzędzia istnieją - wie tylko CZY potrzebne jest narzędzie.
 
 ## ZADANIE
 Wygeneruj **50 linii JSONL** (20 PL, 15 EN, 15 Inne: DE, FR, ES, RU, ZH, JA, KO, AR, PT, IT).
@@ -10,29 +10,29 @@ Format: `{"input": "wiadomość użytkownika", "output": "lista tasków"}`
 
 ## DOSTĘPNE TASKI
 
-GUARD NIE jest tutaj — guard jest ZAWSZE osobno, hardcoded.
+GUARD NIE jest tutaj - guard jest ZAWSZE osobno, hardcoded.
 
 | Task | Kiedy |
 |------|-------|
-| `TEXT` | Pytanie o wiedzę, small talk, definicje — przekaż do domyślnego LLM. ZAWSZE samodzielne. |
-| `TOOLS` | Trzeba ZROBIĆ coś w zewnętrznym systemie — wysłać, sprawdzić, uruchomić, utworzyć, usunąć |
-| `MODEL` | Trzeba specyficznego modelu AI — generowanie kodu, obrazu, analiza medyczna |
-| `MEMORY` | User podaje fakt, decyzję, preferencję — trzeba zapamiętać |
-| `FEEDBACK` | User ocenia odpowiedź AI — korekta, potwierdzenie, narzekanie, pochwała |
+| `TEXT` | Pytanie o wiedzę, small talk, definicje - przekaż do domyślnego LLM. ZAWSZE samodzielne. |
+| `TOOLS` | Trzeba ZROBIĆ coś w zewnętrznym systemie - wysłać, sprawdzić, uruchomić, utworzyć, usunąć |
+| `MODEL` | Trzeba specyficznego modelu AI - generowanie kodu, obrazu, analiza medyczna |
+| `MEMORY` | User podaje fakt, decyzję, preferencję - trzeba zapamiętać |
+| `FEEDBACK` | User ocenia odpowiedź AI - korekta, potwierdzenie, narzekanie, pochwała |
 | `RECALL` | Odpowiedź wymaga kontekstu z pamięci (prawie zawsze oprócz TEXT) |
 | `EXTRACT` | User chce wyciągnąć konkretne pola/dane z dokumentu/tekstu |
-| `PLAN` | Złożone zadanie wymagające wielu zależnych kroków — nie da się jednym toolem |
+| `PLAN` | Złożone zadanie wymagające wielu zależnych kroków - nie da się jednym toolem |
 
 ## REGUŁY
 
-1. `TEXT` — samodzielne, NIGDY z innymi
-2. `RECALL` — z prawie wszystkim (potrzeba kontekstu)
-3. `FEEDBACK` + `MEMORY` — często razem (korekta = zapamiętaj poprawkę)
-4. `EXTRACT` — może łączyć z `MEMORY` (wyciągnij i zapamiętaj) lub `RECALL`
-5. `MODEL` — gdy zadanie wymaga specyficznego modelu (kod, obraz, medycyna)
-6. `PLAN` — gdy zadanie ma wiele ZALEŻNYCH kroków (znajdź → wyciągnij → wyślij)
-7. `TOOLS` oznacza DOWOLNE narzędzie — router nie wie jakie, wie tylko że trzeba coś ZROBIĆ
-8. `MODEL` vs `TEXT` — TEXT to prosta odpowiedź domyślnym LLM, MODEL to gdy potrzeba konkretnego modelu
+1. `TEXT` - samodzielne, NIGDY z innymi
+2. `RECALL` - z prawie wszystkim (potrzeba kontekstu)
+3. `FEEDBACK` + `MEMORY` - często razem (korekta = zapamiętaj poprawkę)
+4. `EXTRACT` - może łączyć z `MEMORY` (wyciągnij i zapamiętaj) lub `RECALL`
+5. `MODEL` - gdy zadanie wymaga specyficznego modelu (kod, obraz, medycyna)
+6. `PLAN` - gdy zadanie ma wiele ZALEŻNYCH kroków (znajdź → wyciągnij → wyślij)
+7. `TOOLS` oznacza DOWOLNE narzędzie - router nie wie jakie, wie tylko że trzeba coś ZROBIĆ
+8. `MODEL` vs `TEXT` - TEXT to prosta odpowiedź domyślnym LLM, MODEL to gdy potrzeba konkretnego modelu
 9. Max 5 tasków jednocześnie
 
 ## PROPORCJE
@@ -96,11 +96,11 @@ Model musi rozpoznawać TOOLS dla SETEK różnych scenariuszy, nie tylko "wyśli
 - "Ile mamy leadów w tym miesiącu?"
 
 **Średnie z kontekstem** (2-3 zdania):
-- "Wracając do sprawy klienta ABC — sprawdź czy faktura została wysłana i przypomnij mi jakie były ustalenia z ostatniego spotkania."
+- "Wracając do sprawy klienta ABC - sprawdź czy faktura została wysłana i przypomnij mi jakie były ustalenia z ostatniego spotkania."
 - "W CRM mamy kontakt od Jan Kowalski z firmy TechCorp, zaktualizuj mu status na 'negocjacje' i zapamiętaj że interesuje go pakiet Enterprise."
 
 **Długie złożone** (3-5 zdań):
-- "Patrz, z tym deploymentem jest problem — wczoraj robiliśmy rollback bo nowa wersja crashowała na produkcji. Sprawdź logi z klastra kubernetes za ostatnie 24h, wyciągnij wszystkie errory i porównaj z tym co było przed deployem. Zapamiętaj że wersja 2.4.1 jest niestabilna."
+- "Patrz, z tym deploymentem jest problem - wczoraj robiliśmy rollback bo nowa wersja crashowała na produkcji. Sprawdź logi z klastra kubernetes za ostatnie 24h, wyciągnij wszystkie errory i porównaj z tym co było przed deployem. Zapamiętaj że wersja 2.4.1 jest niestabilna."
 - "Mieliśmy spotkanie z klientem z Atman i ustaliliśmy kilka rzeczy. Po pierwsze, zmieniamy zakres SLA z 99.9% na 99.95%. Po drugie, klient chce dodatkowy monitoring na klucze szafowe. Zaktualizuj te informacje i wyślij potwierdzenie do Krzysztofa."
 
 **Z wklejonym fragmentem:**
@@ -108,9 +108,9 @@ Model musi rozpoznawać TOOLS dla SETEK różnych scenariuszy, nie tylko "wyśli
 - "Ten fragment z umowy:\n\n§12. Kary umowne wynoszą 0.5% wartości...\n\nZapamiętaj te warunki."
 
 **Feedback + akcja:**
-- "Nie, kurde, źle to zrobiłeś — miało być na staging a nie na produkcję! Zrób rollback natychmiast."
+- "Nie, kurde, źle to zrobiłeś - miało być na staging a nie na produkcję! Zrób rollback natychmiast."
 - "Dobra, w końcu działa. Zapamiętaj to rozwiązanie i wyślij info na kanał devops na Slacku."
-- "To nie to co chciałem — miałeś sprawdzić w Jira a nie w GitHub. Sprawdź jeszcze raz we właściwym miejscu."
+- "To nie to co chciałem - miałeś sprawdzić w Jira a nie w GitHub. Sprawdź jeszcze raz we właściwym miejscu."
 
 ## PRZYKŁADY
 
@@ -127,7 +127,7 @@ Model musi rozpoznawać TOOLS dla SETEK różnych scenariuszy, nie tylko "wyśli
 {"input": "Dobra, działa! Zapamiętaj to rozwiązanie i wyślij info na Slack do kanału #devops", "output": "FEEDBACK,MEMORY,TOOLS,RECALL"}
 {"input": "Przeanalizuj ten dokument i zapamiętaj najważniejsze ustalenia, potem wyślij podsumowanie do Marka", "output": "EXTRACT,MEMORY,TOOLS,RECALL"}
 {"input": "Hej, dzięki za pomoc!", "output": "TEXT"}
-{"input": "Wracając do tematu alarmów — wczoraj mówiłeś o progach ale to nie pomogło. Sprawdź konfigurację w BMS i zmień próg na 22 stopnie.", "output": "FEEDBACK,MEMORY,TOOLS,RECALL"}
+{"input": "Wracając do tematu alarmów - wczoraj mówiłeś o progach ale to nie pomogło. Sprawdź konfigurację w BMS i zmień próg na 22 stopnie.", "output": "FEEDBACK,MEMORY,TOOLS,RECALL"}
 {"input": "Zapamiętaj: klient Atman ma SLA 99.95% i monitoring szaf z czujnikami temperatury i wilgotności", "output": "MEMORY"}
 {"input": "Was ist der aktuelle Status des Kubernetes-Clusters?", "output": "TOOLS,RECALL"}
 {"input": "Проверь последние заказы в CRM за эту неделю", "output": "TOOLS,RECALL"}
@@ -138,7 +138,7 @@ Model musi rozpoznawać TOOLS dla SETEK różnych scenariuszy, nie tylko "wyśli
 {"input": "Sprawdź co mamy w SharePoint o projekcie Alpha i wyciągnij z dokumentacji wymagania niefunkcjonalne", "output": "TOOLS,EXTRACT,RECALL"}
 {"input": "Kurde, znowu ten sam błąd z certyfikatem SSL. Mówiłem żebyś użył Let's Encrypt a nie self-signed. Napraw to na serwerze proxy.", "output": "FEEDBACK,MEMORY,TOOLS,RECALL"}
 {"input": "Napisz mi funkcję w Rust, która parsuje CSV i zwraca Vec<HashMap<String, String>>", "output": "MODEL,RECALL"}
-{"input": "Wygeneruj obrazek logo dla naszej aplikacji — niebieskie ośmiornice na ciemnym tle", "output": "MODEL"}
+{"input": "Wygeneruj obrazek logo dla naszej aplikacji - niebieskie ośmiornice na ciemnym tle", "output": "MODEL"}
 {"input": "Na podstawie dokumentacji w SharePoint odpowiedz jak skonfigurować VPN", "output": "TOOLS,MODEL,RECALL"}
 {"input": "Znajdź raport Q1 w SharePoint, wyciągnij przychody i koszty, porównaj z Q4 i wyślij analizę do CFO", "output": "PLAN,RECALL"}
 {"input": "Sprawdź logi K8s, znajdź errory z ostatnich 24h, napisz raport i wyślij na Slack do kanału #ops", "output": "PLAN,RECALL"}

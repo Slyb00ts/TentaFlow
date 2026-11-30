@@ -2,7 +2,7 @@
 id = "tentavision"
 name = "TentaVision"
 version = "0.0.1"
-description = "Analiza obrazu z kamer — podstawowy podgląd i zarządzanie kamerami (MVP bez AI)"
+description = "Analiza obrazu z kamer - podstawowy podgląd i zarządzanie kamerami (MVP bez AI)"
 category = "surveillance"
 keywords = ["video", "camera", "cctv", "surveillance"]
 author = "TentaFlow"
@@ -99,7 +99,7 @@ risk = "low"
 
 # AI aliases owned by TentaVision. Each is registered in the global model alias
 # registry at install with its capability methods; the operator picks the
-# concrete backing model per slot in the Bindings tab. Visibility=private — only
+# concrete backing model per slot in the Bindings tab. Visibility=private - only
 # TentaVision consumes them (it is both owner and consumer below).
 [[alias]]
 id = "tentavision-yolo"
@@ -145,7 +145,7 @@ suggested_default = ""
 gate = "d4-historical"
 visibility = "private"
 
-# Consumer-side declarations — TentaVision uses the aliases it owns. Because the
+# Consumer-side declarations - TentaVision uses the aliases it owns. Because the
 # addon owns these aliases, install reconciles each row to `auto_granted` (the
 # owner-match short-circuit in compute_uses_alias_status_within_tx), so the
 # Bindings discovery list is populated immediately without admin action.
@@ -183,7 +183,7 @@ reason = "Re-identyfikacja osób między kamerami (gated d4-historical)."
 admin_only = false
 show_in_catalog = true
 
-# Per-addon SQL storage with migrations — the source of truth for all
+# Per-addon SQL storage with migrations - the source of truth for all
 # TentaVision domain data (cameras, profiles, alarms, zones, models, audit,
 # settings, evidence). Schema lives in migrations/ and is applied per-instance.
 [storage]
@@ -206,7 +206,7 @@ data_class = "C"
 [resources]
 memory_mb = 128
 fuel_limit = 200000000
-# storage limit MUST be explicit > 0 — lifecycle.rs writes
+# storage limit MUST be explicit > 0 - lifecycle.rs writes
 # storage_total_mb.unwrap_or(0) to the DB and the storage host function
 # rejects every store_set when the limit is 0 (no unlimited semantics).
 storage_total_mb = 50

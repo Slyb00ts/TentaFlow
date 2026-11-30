@@ -16,7 +16,7 @@ fn dump_constants(graph: &onnx::GraphProto) {
                         let dtype = t.data_type;
                         // Pokaz tylko int64 (7) i f32 (1)
                         let val_str = if dtype == 7 {
-                            // int64 — w raw_data albo int64_data
+                            // int64 - w raw_data albo int64_data
                             if !t.int64_data.is_empty() {
                                 format!("{:?}", t.int64_data)
                             } else if !t.raw_data.is_empty() {

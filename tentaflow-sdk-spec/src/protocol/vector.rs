@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/vector.rs — vector storage host-function ABI payloads
+// File: protocol/vector.rs - vector storage host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // three `vector_*_v1` host functions. Shared verbatim by the core host (decode
 // input / encode output) and the addon SDK (encode input / decode output) so
@@ -38,7 +38,7 @@ pub struct VectorUpsertInput {
     pub sparse: Option<SparseVector>,
 }
 
-/// Input for `vector_hybrid_search_v1` — combined dense + sparse retrieval fused
+/// Input for `vector_hybrid_search_v1` - combined dense + sparse retrieval fused
 /// into one ranking. The namespace must declare `sparse = true`. `dense_b64` is
 /// base64 of LE f32 bytes (same as `vector_search_v1`); `sparse` is the sparse
 /// query vector. `fusion` selects how the two result lists are merged.
@@ -128,7 +128,7 @@ pub struct VectorSearchHit {
     pub fields: Option<Vec<Field>>,
 }
 
-/// Output of `vector_search_v1` — top-k, closest first.
+/// Output of `vector_search_v1` - top-k, closest first.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct VectorSearchOutput {

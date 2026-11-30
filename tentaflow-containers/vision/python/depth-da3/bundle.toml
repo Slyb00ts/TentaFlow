@@ -2,13 +2,13 @@
 # Plik: bundle.toml
 # Opis: Native Python bundle dla Depth Anything 3 (DA3). Wymaga własnego pakietu
 #       `depth_anything_3` (git, ByteDance-Seed) + xformers + torch>=2. Instalujemy
-#       go z --no-build-isolation (widzi już zainstalowany torch). Tylko CUDA —
+#       go z --no-build-isolation (widzi już zainstalowany torch). Tylko CUDA -
 #       DA3 realnie wymaga GPU. server.py wystawia POST /v1/depth + GET /health.
 # =============================================================================
 
 [bundle]
 engine = "depth-da3"
-description = "Depth Anything 3 (DA3) server — custom depth_anything_3 package (CUDA)"
+description = "Depth Anything 3 (DA3) server - custom depth_anything_3 package (CUDA)"
 python_version = "3.12"
 source = "pypi"
 pypi_package = "huggingface_hub"
@@ -27,7 +27,7 @@ platforms = ["linux-x86_64"]
 # Tylko CUDA. Domyślne wheel'e torch na Linux/Windows zawierają CUDA, więc bez
 # osobnego extra_index. DA3 to pakiet hatchling (czysto-pythonowy, NIE buduje
 # rozszerzeń CUDA i NIE importuje torch przy buildzie), więc instalujemy go z
-# NORMALNĄ izolacją builda — pip sam dociąga hatchling/hatch-vcs do środowiska
+# NORMALNĄ izolacją builda - pip sam dociąga hatchling/hatch-vcs do środowiska
 # builda (z `--no-build-isolation` venv nie miał hatchling → build padał z exit 1).
 # `numpy<2` bo DA3 tego wymaga; `hf_transfer` jako osobny pakiet (nowy
 # huggingface_hub nie ma extra `[hf_transfer]`, a env HF_HUB_ENABLE_HF_TRANSFER=1

@@ -1,14 +1,14 @@
-// ===== File: norm.rs — launchery normalizacji: RMSNorm, LayerNorm, L2 =====
+// ===== File: norm.rs - launchery normalizacji: RMSNorm, LayerNorm, L2 =====
 use super::*;
 
 /// Szerokość bloku normy wiersza. Krok dekodowania normalizuje JEDEN wiersz, więc
-/// siatka ma jeden blok roboczy — cała norma liczy się na jednym CU z 64 i stoi
+/// siatka ma jeden blok roboczy - cała norma liczy się na jednym CU z 64 i stoi
 /// na paśmie tego CU, nie karty. Szerszy blok jest jedynym sposobem dołożenia
 /// równoległości bez rozbijania redukcji na dwa uruchomienia.
 fn norm_block(rows: usize, cols: usize) -> u32 {
     // Wyłącznie dekodowanie JEDNEGO wiersza. Szerszy blok zmienia kształt
     // redukcji, więc każdy inny `rows` (weryfikacja MTP T>1, prefill, batch)
-    // musi zostać na dotychczasowym bloku — inaczej ta sama sekwencja liczy
+    // musi zostać na dotychczasowym bloku - inaczej ta sama sekwencja liczy
     // ostatnie bity inaczej niż ścieżka jednotokenowa.
     if rows != 1 {
         return BLOCK;
@@ -113,7 +113,7 @@ impl Kernels {
     /// Norma delty + rezyduum + skala warstwy + norma wyjściowa w jednym
     /// uruchomieniu (rodzina Gemma). Rozbite na trzy kernele kosztowały 144
     /// uruchomienia na token przy 48 warstwach, a każdy z nich czyta zaledwie
-    /// kilka kB — to sam narzut wywołania. `layer_scale` równe 1.0 wyłącza
+    /// kilka kB - to sam narzut wywołania. `layer_scale` równe 1.0 wyłącza
     /// skalowanie.
     #[allow(clippy::too_many_arguments)]
     /// Normy Q, K i V jednym uruchomieniem (rodzina Gemma normalizuje wszystkie
@@ -230,7 +230,7 @@ impl Kernels {
     ///
     /// Mikser DeltaNet ciął wyjście splotu na wycinki q/k/v trzema kopiami D2D na
     /// warstwę, tylko po to, żeby konsument dostał bufor od zera. Kernel bierze
-    /// wskaźnik, więc wystarczy go przesunąć — kopie były 144 uruchomieniami na
+    /// wskaźnik, więc wystarczy go przesunąć - kopie były 144 uruchomieniami na
     /// token przy 48 warstwach.
     #[allow(clippy::too_many_arguments)]
     pub fn l2norm_heads_f16_at(
@@ -266,7 +266,7 @@ impl Kernels {
         self.device.launch(k, &cfg, &args, stream)
     }
 
-    /// Normalizacja RMS osobno dla każdej głowicy, BEZ wagi — druga norma Q
+    /// Normalizacja RMS osobno dla każdej głowicy, BEZ wagi - druga norma Q
     /// rodziny DeepSeek V4, nakładana już po projekcji `wq_b`.
     pub fn rmsnorm_head_f16(
         &self,
@@ -293,7 +293,7 @@ impl Kernels {
         self.device.launch(k, &cfg, &args, stream)
     }
 
-    /// `mixes = (mix_fn @ x) * rsqrt(mean(x^2))` — wejście Sinkhorna
+    /// `mixes = (mix_fn @ x) * rsqrt(mean(x^2))` - wejście Sinkhorna
     /// hyper-connections. Normalizacja obejmuje złączone kopie strumienia.
     #[allow(clippy::too_many_arguments)]
     pub fn rmsnorm_mix_f32(

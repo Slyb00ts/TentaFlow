@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/format.js — TentaBus wording and number formatting shared by the screen shell and its tabs =====
+// ===== File: modules/tentabus/format.js - TentaBus wording and number formatting shared by the screen shell and its tabs =====
 //
 // Pure functions only (no DOM, no transport), so every formatter is unit
 // tested against the real locale files. Counts are exact with grouping
@@ -11,9 +11,9 @@ import { fmtExact } from '/js/utils.js';
 
 export const T = (key, params) => I18n.t(`tentabus.${key}`, params);
 
-/** Exact count with the locale's grouping; `—` for a missing value. */
+/** Exact count with the locale's grouping; `-` for a missing value. */
 export function fmtCount(n) {
-  if (n == null) return '—';
+  if (n == null) return '-';
   return fmtExact(n, I18n.getLanguage());
 }
 
@@ -22,7 +22,7 @@ const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 /** Binary byte size in the reader's locale: "331 MB", "125,5 GB", "0 B". */
 export function fmtBytes(bytes) {
   const value = Number(bytes);
-  if (!Number.isFinite(value) || value < 0) return '—';
+  if (!Number.isFinite(value) || value < 0) return '-';
   let v = value;
   let i = 0;
   while (v >= 1024 && i < BYTE_UNITS.length - 1) {
@@ -45,7 +45,7 @@ export function fmtBytes(bytes) {
  */
 export function fmtLagSize(bytes) {
   const value = Number(bytes);
-  if (!Number.isFinite(value) || value < 0) return '—';
+  if (!Number.isFinite(value) || value < 0) return '-';
   let v = value;
   let i = 0;
   while (v >= 1024 && i < BYTE_UNITS.length - 1) {
@@ -73,7 +73,7 @@ export function fmtElapsed(ms) {
 
 /**
  * How long something has been going on, for "rośnie od 25 min": minutes up
- * to an hour, then hours and minutes. Never below one minute — the history
+ * to an hour, then hours and minutes. Never below one minute - the history
  * behind it is sampled once a minute.
  */
 export function fmtSince(sinceMs, nowMs) {
@@ -87,11 +87,11 @@ export function fmtSince(sinceMs, nowMs) {
 
 /**
  * How long a topic keeps its messages: whole days as "30 dni", anything
- * shorter or uneven in hours. `—` for no value.
+ * shorter or uneven in hours. `-` for no value.
  */
 export function fmtRetention(ms) {
   const value = Number(ms);
-  if (!Number.isFinite(value) || value <= 0) return '—';
+  if (!Number.isFinite(value) || value <= 0) return '-';
   const day = 86_400_000;
   if (value % day === 0) {
     const days = value / day;
@@ -116,7 +116,7 @@ export function fmtDuration(ms) {
 
 /**
  * How a consumer is named: a key's group (`k:<key id>[.<name>]`) after its
- * key — "Klucz Portal", "Portal · raporty" — the group of a key that no
+ * key - "Klucz Portal", "Portal · raporty" - the group of a key that no
  * longer exists as such, any other group by its own name.
  */
 export function consumerLabel(g) {
@@ -132,10 +132,10 @@ export function consumerLabel(g) {
 /** Whether a consumer is a key's group (its raw name is then not a name to show). */
 export const isKeyGroup = (g) => Boolean(g?.keyName || g?.keyGone);
 
-/** A calendar date in the reader's locale: "24.08.2026". `—` for no value. */
+/** A calendar date in the reader's locale: "24.08.2026". `-` for no value. */
 export function fmtDate(ms) {
   const at = new Date(Number(ms));
-  if (ms == null || !Number.isFinite(at.getTime())) return '—';
+  if (ms == null || !Number.isFinite(at.getTime())) return '-';
   return new Intl.DateTimeFormat(I18n.getLanguage(), { day: '2-digit', month: '2-digit', year: 'numeric' }).format(at);
 }
 
@@ -145,7 +145,7 @@ export function fmtDate(ms) {
  */
 export function fmtWhen(ms, nowMs = Date.now()) {
   const at = new Date(Number(ms));
-  if (!Number.isFinite(at.getTime())) return '—';
+  if (!Number.isFinite(at.getTime())) return '-';
   const lang = I18n.getLanguage();
   const time = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(at);
   const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -158,11 +158,11 @@ export function fmtWhen(ms, nowMs = Date.now()) {
 
 /**
  * When something last changed, as a list cell says it: "dziś 13:55",
- * "wczoraj 09:12", otherwise the date alone. `—` for no value.
+ * "wczoraj 09:12", otherwise the date alone. `-` for no value.
  */
 export function fmtDayTime(ms, nowMs = Date.now()) {
   const at = new Date(Number(ms));
-  if (ms == null || !Number.isFinite(at.getTime())) return '—';
+  if (ms == null || !Number.isFinite(at.getTime())) return '-';
   const lang = I18n.getLanguage();
   const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOf(new Date(nowMs)) - startOf(at)) / 86_400_000);
@@ -224,7 +224,7 @@ export function contentKind(contentType) {
 /**
  * Classifies a failed load for the T12 states: `denied` (the matrix or the
  * org role refused), `unavailable` (the instance is not running on this
- * node), `timeout` (no answer in time), `lost` (anything else — the
+ * node), `timeout` (no answer in time), `lost` (anything else - the
  * connection itself). Classified on the protocol code first, never on
  * translated text.
  */

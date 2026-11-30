@@ -1,4 +1,4 @@
-// ===== File: Cbor/CborReader.cs — minimal CBOR reader for host-function outputs =====
+// ===== File: Cbor/CborReader.cs - minimal CBOR reader for host-function outputs =====
 // Reads definite-length items only (the host encodes canonically); rejects
 // indefinite lengths and semantic tags, mirroring the deterministic profile.
 
@@ -29,7 +29,7 @@ public sealed class CborReader
     public int Position => _pos;
     public bool AtEnd => _pos >= _data.Length;
 
-    /// <summary>Bytes left to read — an upper bound on remaining CBOR items
+    /// <summary>Bytes left to read - an upper bound on remaining CBOR items
     /// (each item is at least one byte), used to cap speculative allocations.</summary>
     public int RemainingBytes => _data.Length - _pos;
 

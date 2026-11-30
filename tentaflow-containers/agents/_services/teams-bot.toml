@@ -1,10 +1,10 @@
-# Manifest agenta teams-bot — bot Microsoft Teams (transkrypcja + TTS).
+# Manifest agenta teams-bot - bot Microsoft Teams (transkrypcja + TTS).
 
 [engine]
 id = "teams-bot"
 category = "agents"
 name = "Teams Bot"
-description_pl = "Bot Microsoft Teams - laczy sie z meeting, transkrybuje, odpowiada przez TTS."
+description_pl = "Bot Microsoft Teams - łączy się z meeting, transkrybuje, odpowiada przez TTS."
 description_en = "Microsoft Teams bot - joins meetings, transcribes, responds via TTS."
 homepage = "https://learn.microsoft.com/en-us/microsoftteams/platform/bots/what-are-bots"
 license = "MIT"
@@ -14,11 +14,11 @@ version = "0.1.0"
 # Bot nie jest dlugozyjacym serwisem: instancja powstaje per spotkanie
 # (`MeetingManager::start_session` -> kontener `meeting-bot-<id>` / subprocess
 # `tentaflow-meeting`). Deploy z katalogu ma wiec TYLKO przygotowac artefakt
-# (obraz dockera / bundle native) i zarejestrowac silnik — bez startu instancji
+# (obraz dockera / bundle native) i zarejestrowac silnik - bez startu instancji
 # i bez sondy gotowosci.
 lifecycle = "on-demand"
 # Bot otwiera strumienie zwrotne do Core (tury flow, eventy spotkania) na
-# polaczeniu, ktore Core nawiazal — Core akceptuje accept_bi tylko z ta flaga.
+# polaczeniu, ktore Core nawiazal - Core akceptuje accept_bi tylko z ta flaga.
 reverse_requests = true
 
 # `transport` opisuje jak Core rozmawia z DLUGOZYJACA instancja serwisu i dla
@@ -30,7 +30,7 @@ context_path = "agents/docker/teams-bot"
 platforms = ["linux"]
 transport = "direct-http"
 
-# Native bundle — binarka `tentaflow-meeting` budowana razem z `tentaflow`
+# Native bundle - binarka `tentaflow-meeting` budowana razem z `tentaflow`
 # (patrz tentaflow/build.rs). Deploy.native runtime=binary rejestruje serwis
 # w DB; sam proces bota startuje per-spotkanie z `MeetingManager::start_session`.
 [deploy.native]
@@ -39,7 +39,7 @@ runtime = "binary"
 binary_path = "agents/native/teams-bot"
 
 # Silero VAD ONNX. Nie wchodzi do obrazu ani do binarki (build.rs wyklucza
-# `*.onnx`) — deploy pobiera go raz do `<models>/engine-assets/teams-bot/`,
+# `*.onnx`) - deploy pobiera go raz do `<models>/engine-assets/teams-bot/`,
 # docker montuje read-only pod `mount_path`, native dostaje sciezke hosta w
 # `VAD_MODEL_PATH`.
 [[required_asset]]

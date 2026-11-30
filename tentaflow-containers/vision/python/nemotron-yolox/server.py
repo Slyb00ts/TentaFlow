@@ -6,7 +6,7 @@
 #       MODEL_REPO, buduje siec YOLOX (liczba klas odczytana z checkpointu),
 #       laduje state_dict na GPU i wystawia POST /v1/infer zwracajacy ramki
 #       znormalizowane do [0,1] pogrupowane po NAZWIE klasy. Silnik WYMAGA GPU
-#       (CUDA/ROCm) — bez dostepnego GPU start jest przerywany, BEZ fallbacku CPU.
+#       (CUDA/ROCm) - bez dostepnego GPU start jest przerywany, BEZ fallbacku CPU.
 #       onnxruntime nie jest uzywany (nowe GPU nie maja kerneli onnxruntime-gpu).
 # Przyklad: curl -X POST http://127.0.0.1:8086/v1/infer \
 #           -d '{"input":[{"type":"image_url","url":"data:image/png;base64,..."}]}'
@@ -222,19 +222,19 @@ def _postprocess(wyjscie: np.ndarray, skala: float) -> list[dict]:
 def _wybierz_etykiety(repo: str, liczba_klas: int) -> list[str]:
     """Dobiera liste nazw klas dla repo. Gdy liczba klas checkpointu nie zgadza
     sie z lista referencyjna (lub repo jest nieznane), padamy na 'class_<id>' i
-    logujemy ostrzezenie — nigdy nie wywracamy serwera."""
+    logujemy ostrzezenie - nigdy nie wywracamy serwera."""
     etykiety = CLASS_LABELS_BY_REPO.get(repo)
     if etykiety is not None and len(etykiety) == liczba_klas:
         return etykiety
     if etykiety is not None:
         logger.warning(
             "Liczba klas checkpointu (%d) dla %s nie pasuje do listy referencyjnej "
-            "(%d) — uzywam nazw class_<id>.",
+            "(%d) - uzywam nazw class_<id>.",
             liczba_klas, repo, len(etykiety),
         )
     else:
         logger.warning(
-            "Nieznane MODEL_REPO '%s' — brak listy nazw klas, uzywam class_<id>.", repo
+            "Nieznane MODEL_REPO '%s' - brak listy nazw klas, uzywam class_<id>.", repo
         )
     return [f"class_{i}" for i in range(liczba_klas)]
 
@@ -262,22 +262,22 @@ def _bounding_boxes_nim(
 
 
 # Docker mapuje MODEL->MODEL_REPO w entrypoincie; native (python-bundle) nie ma
-# entrypointu i Core wstrzykuje tylko MODEL — czytamy MODEL_REPO z fallbackiem.
+# entrypointu i Core wstrzykuje tylko MODEL - czytamy MODEL_REPO z fallbackiem.
 MODEL_REPO = os.environ.get("MODEL_REPO") or os.environ.get("MODEL")
 if not MODEL_REPO:
-    raise RuntimeError("Brak env MODEL_REPO/MODEL — nie wiadomo ktore repo modelu zaladowac.")
+    raise RuntimeError("Brak env MODEL_REPO/MODEL - nie wiadomo ktore repo modelu zaladowac.")
 
 # Model ladowany leniwie w watku tla: budowa sieci + pobranie wag .pth z HF +
 # pierwsza inicjalizacja CUDA (na nowych GPU jak B300/sm_103 pierwszy `.to(cuda)`
 # kompiluje kernele JIT i potrafi trwac dziesiatki sekund). Synchroniczne
-# ladowanie na top-levelu blokowalo start uvicorna — serwer NIGDY nie zaczynal
+# ladowanie na top-levelu blokowalo start uvicorna - serwer NIGDY nie zaczynal
 # nasluchu, /health nie odpowiadal, deploy w Core wisil i przy restarcie zostawal
 # osierocony proces. W tle /health odpowiada od razu, /v1/infer zwraca 503 do
 # czasu gotowosci. Wzorzec spojny z nemotron-ocr/server.py.
 _state: dict = {"model": None, "device": None, "labels": None, "error": None}
 _LOAD_LOCK = threading.Lock()
 # Serializes GPU inference across FastAPI's threadpool for the sync `/v1/infer`
-# handler — one shared model, so concurrent forward passes would race the CUDA stream.
+# handler - one shared model, so concurrent forward passes would race the CUDA stream.
 _INFER_LOCK = threading.Lock()
 
 
@@ -297,7 +297,7 @@ def _ensure_model() -> None:
 def _background_load() -> None:
     try:
         _ensure_model()
-    except Exception as exc:  # noqa: BLE001 — zapamietujemy blad dla /health i /v1/infer
+    except Exception as exc:  # noqa: BLE001 - zapamietujemy blad dla /health i /v1/infer
         _state["error"] = str(exc)
         logger.exception("Ladowanie modelu %s nie powiodlo sie", MODEL_REPO)
 
@@ -336,7 +336,7 @@ def _decode_data_url(url: str) -> np.ndarray:
 
 @app.get("/health")
 def health() -> dict:
-    """Zawsze 200 — health probe Core ma odpowiedz od razu, niezaleznie od
+    """Zawsze 200 - health probe Core ma odpowiedz od razu, niezaleznie od
     postepu ladowania modelu. `ready` rozroznia model gotowy / w trakcie / blad."""
     ready = _state["model"] is not None
     return {
@@ -365,7 +365,7 @@ def infer(req: InferRequest) -> dict:
     if model is None:
         if _state["error"] is not None:
             raise HTTPException(status_code=503, detail=f"Model nie zaladowal sie: {_state['error']}")
-        raise HTTPException(status_code=503, detail="Model jeszcze sie laduje — sprobuj ponownie.")
+        raise HTTPException(status_code=503, detail="Model jeszcze sie laduje - sprobuj ponownie.")
     device = _state["device"]
     etykiety = _state["labels"]
 

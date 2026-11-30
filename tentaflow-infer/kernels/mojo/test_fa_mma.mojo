@@ -1,4 +1,4 @@
-# ===== File: test_fa_mma.mojo — GPU-vs-CPU golden for the tensor-core FA prefill =====
+# ===== File: test_fa_mma.mojo - GPU-vs-CPU golden for the tensor-core FA prefill =====
 # Validates attn_prefill_fa_mma (f16 mma QK^T + online softmax + f16 mma P·V)
 # against an f32 CPU reference over the paged cache, exercising GQA, causal
 # masking, tile tails (BK=32) and the BQ=64 query-block boundary. Also compares

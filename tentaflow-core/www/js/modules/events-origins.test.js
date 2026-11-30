@@ -1,4 +1,4 @@
-// ===== File: events-origins.test.js — the events screen offers exactly the origins the server knows =====
+// ===== File: events-origins.test.js - the events screen offers exactly the origins the server knows =====
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

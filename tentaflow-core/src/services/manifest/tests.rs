@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tests.rs
-// Opis: Testy jednostkowe modulu service manifest — parsowanie TOML,
+// Opis: Testy jednostkowe modulu service manifest - parsowanie TOML,
 //       walidacja semantyczna 4 regul, ManifestRegistry oraz integracja
 //       z embedowanym manifestem (15 silnikow).
 // =============================================================================
@@ -12,7 +12,7 @@ use super::validate::{validate_engine, validate_engine_id, ValidationError};
 use tempfile::TempDir;
 
 // =============================================================================
-// Helpery — fabryki obiektow testowych
+// Helpery - fabryki obiektow testowych
 // =============================================================================
 
 /// Buduje minimalny prawidlowy [Engine] dla testow.
@@ -307,10 +307,10 @@ fn parse_empty_toml_returns_error() {
 }
 
 // =============================================================================
-// GRUPA B: Walidacja semantyczna — 4 reguly
+// GRUPA B: Walidacja semantyczna - 4 reguly
 // =============================================================================
 
-/// B1.+: Reguła 1 — poprawny engine.id przechodzi.
+/// B1.+: Reguła 1 - poprawny engine.id przechodzi.
 #[test]
 fn validate_valid_engine_id_passes() {
     let manifest = make_manifest(
@@ -324,7 +324,7 @@ fn validate_valid_engine_id_passes() {
     assert!(validate_engine(&manifest, None).is_ok());
 }
 
-/// B1.-: Reguła 1 — niepoprawny engine.id daje InvalidEngineId.
+/// B1.-: Reguła 1 - niepoprawny engine.id daje InvalidEngineId.
 #[test]
 fn validate_invalid_engine_id_fails() {
     let manifest = make_manifest(
@@ -341,7 +341,7 @@ fn validate_invalid_engine_id_fails() {
         .any(|e| matches!(e, ValidationError::InvalidEngineId { .. })));
 }
 
-/// B2.+: Reguła 2 — manifest z jedna sekcja deploy przechodzi.
+/// B2.+: Reguła 2 - manifest z jedna sekcja deploy przechodzi.
 #[test]
 fn validate_with_at_least_one_deploy_passes() {
     let manifest = make_manifest(
@@ -421,7 +421,7 @@ fn validate_docker_with_context_and_compose_fails() {
         .any(|e| matches!(e, ValidationError::DockerRequiresSingleSource { .. })));
 }
 
-/// Phase 6: Reguła 5 — [deploy.docker] bez `transport` musi byc odrzucony,
+/// Phase 6: Reguła 5 - [deploy.docker] bez `transport` musi byc odrzucony,
 /// nawet gdy reszta sekcji jest poprawna.
 #[test]
 fn validate_docker_without_transport_fails() {
@@ -448,7 +448,7 @@ fn validate_docker_without_transport_fails() {
         .any(|e| matches!(e, ValidationError::DockerRequiresTransport { .. })));
 }
 
-/// B2.-: Reguła 2 — brak wszystkich sekcji deploy daje NoDeploySection.
+/// B2.-: Reguła 2 - brak wszystkich sekcji deploy daje NoDeploySection.
 #[test]
 fn validate_no_deploy_section_fails() {
     let manifest = make_manifest(make_engine("e", Category::Llm), empty_deploy());
@@ -458,7 +458,7 @@ fn validate_no_deploy_section_fails() {
         .any(|e| matches!(e, ValidationError::NoDeploySection { .. })));
 }
 
-/// B3-embedded.+: Reguła 3 — runtime=embedded z feature_flag i bez innych pol przechodzi.
+/// B3-embedded.+: Reguła 3 - runtime=embedded z feature_flag i bez innych pol przechodzi.
 #[test]
 fn validate_native_embedded_consistent_passes() {
     let manifest = make_manifest(
@@ -472,7 +472,7 @@ fn validate_native_embedded_consistent_passes() {
     assert!(validate_engine(&manifest, None).is_ok());
 }
 
-/// B3-embedded.+: Reguła 3 (po cleanupie) — runtime=embedded bez feature_flag
+/// B3-embedded.+: Reguła 3 (po cleanupie) - runtime=embedded bez feature_flag
 /// jest dozwolony: silniki gated tylko przez target_os (apple-tts, vision/*)
 /// nie mają Cargo feature. Walidacja musi przejsc.
 #[test]
@@ -581,7 +581,7 @@ fn validate_native_python_bundle_without_path_fails() {
         .any(|e| matches!(e, ValidationError::PythonBundleRequiresBundlePath { .. })));
 }
 
-/// B4.+: Reguła 4 — istniejaca sciezka przechodzi.
+/// B4.+: Reguła 4 - istniejaca sciezka przechodzi.
 #[test]
 fn validate_path_exists_passes() {
     let tmp = TempDir::new().expect("tempdir");
@@ -623,7 +623,7 @@ fn validate_compose_file_exists_passes() {
     assert!(validate_engine(&manifest, Some(tmp.path())).is_ok());
 }
 
-/// B4.-: Reguła 4 — nieistniejaca sciezka daje PathMissing.
+/// B4.-: Reguła 4 - nieistniejaca sciezka daje PathMissing.
 #[test]
 fn validate_path_missing_fails() {
     let tmp = TempDir::new().expect("tempdir");
@@ -670,7 +670,7 @@ fn validate_engine_id_invalid_fails() {
 }
 
 // =============================================================================
-// GRUPA D: ManifestRegistry — uzyte na probie sztucznych silnikow
+// GRUPA D: ManifestRegistry - uzyte na probie sztucznych silnikow
 // =============================================================================
 
 /// Buduje 5 sztucznych silnikow pokrywajacych rozne OS i kategorie.
@@ -830,7 +830,7 @@ fn registry_compatible_for_linux() {
     assert!(!ids.contains(&"test-stt"));
 }
 
-/// D5: compatible_for(macos) — tylko silniki z macos.
+/// D5: compatible_for(macos) - tylko silniki z macos.
 #[test]
 fn registry_compatible_for_macos() {
     let reg = TestRegistry {
@@ -843,7 +843,7 @@ fn registry_compatible_for_macos() {
     assert!(!ids.contains(&"test-llm"));
 }
 
-/// D6: compatible_for(windows) — silnik LLM (docker) i ext.
+/// D6: compatible_for(windows) - silnik LLM (docker) i ext.
 #[test]
 fn registry_compatible_for_windows() {
     let reg = TestRegistry {
@@ -855,7 +855,7 @@ fn registry_compatible_for_windows() {
     assert!(ids.contains(&"test-ext"));
 }
 
-/// D7: compatible_for(ios) — tylko stt (embedded whisper).
+/// D7: compatible_for(ios) - tylko stt (embedded whisper).
 #[test]
 fn registry_compatible_for_ios() {
     let reg = TestRegistry {
@@ -866,7 +866,7 @@ fn registry_compatible_for_ios() {
     assert_eq!(ids, vec!["test-stt"]);
 }
 
-/// D8: compatible_for(android) — pusta lista (zaden sample manifest nie wspiera androida).
+/// D8: compatible_for(android) - pusta lista (zaden sample manifest nie wspiera androida).
 #[test]
 fn registry_compatible_for_android_empty() {
     let reg = TestRegistry {
@@ -898,7 +898,7 @@ fn registry_non_empty_categories_only_used() {
 // =============================================================================
 
 /// E1: Globalny REGISTRY ma niepustą listę silnikow i kazdy ma unikalne id.
-/// Sztywna liczba (np. 15) szybko driftuje, gdy dodajemy nowe manifesty —
+/// Sztywna liczba (np. 15) szybko driftuje, gdy dodajemy nowe manifesty -
 /// asercja sprawdza tylko nietrywialny rozmiar i obecnosc kluczowych silnikow
 /// (test E4 weryfikuje dokladniejsza liste LLM).
 #[test]
@@ -907,12 +907,12 @@ fn loaded_manifest_has_engines() {
     let count = reg.engines().len();
     assert!(
         count > 0,
-        "REGISTRY pusty — build.rs nie wygenerowal manifestow?"
+        "REGISTRY pusty - build.rs nie wygenerowal manifestow?"
     );
 }
 
 /// E2: Wszystkie zaladowane manifesty przechodza walidacje semantyczna
-/// (bez sprawdzania sciezek na dysku — runtime nie ma dostepu do FS).
+/// (bez sprawdzania sciezek na dysku - runtime nie ma dostepu do FS).
 #[test]
 fn all_loaded_manifests_pass_validation() {
     let reg = super::registry::registry();
@@ -986,7 +986,7 @@ fn managed_cli_engines_declare_only_platforms_with_a_sandbox() {
 }
 
 /// E4: REGISTRY zawiera kluczowe silniki LLM. `tensorrt-llm` swiadomie nie ma na
-/// tej liscie — jego manifest zostal usuniety przy reorganizacji bundle'i
+/// tej liscie - jego manifest zostal usuniety przy reorganizacji bundle'i
 /// kontenerow, a asercja przetrwala i failowala od tamtej pory.
 #[test]
 fn loaded_manifest_contains_known_llm_engines() {
@@ -1032,7 +1032,7 @@ mod capability_axes {
     use super::super::validate::{validate_engine, ValidationError};
     use super::make_engine;
 
-    /// External deploy is the simplest valid deploy section — every
+    /// External deploy is the simplest valid deploy section - every
     /// capability test cares about the engine/preset fields, not the
     /// deploy plumbing, so we factor a minimal external deploy out
     /// here to keep the cases focused.
@@ -1078,7 +1078,7 @@ mod capability_axes {
     }
 
     /// Poziomy rozumowania: preset przesłania silnik, a brak deklaracji NIE spada
-    /// na domyslna wartosc kategorii — model, ktory nic nie mowi, po prostu nie
+    /// na domyslna wartosc kategorii - model, ktory nic nie mowi, po prostu nie
     /// wspiera sterowania rozumowaniem, wiec UI nie ma czego zaoferowac.
     #[test]
     fn reasoning_levels_fall_from_preset_to_engine_to_nothing() {
@@ -1149,7 +1149,7 @@ mod capability_axes {
         assert!(found, "expected UnknownEnumValue, got: {errors:?}");
     }
 
-    /// `Some([])` — an explicit empty list — is rejected so a reader
+    /// `Some([])` - an explicit empty list - is rejected so a reader
     /// cannot confuse it with the `None` fallback path.
     #[test]
     fn empty_modality_list_rejected() {
@@ -1201,7 +1201,7 @@ mod capability_axes {
     }
 
     /// With no preset and no engine override, the category supplies
-    /// the default — the contract that build.rs and the catalog rely
+    /// the default - the contract that build.rs and the catalog rely
     /// on for unannotated manifests.
     #[test]
     fn category_default_used_when_engine_and_preset_silent() {
@@ -1226,7 +1226,7 @@ mod capability_axes {
     /// `as_wire_str()` into the corresponding `VALID_*` slice.
     /// Adding a `ServiceSurface::Search` variant without extending
     /// `VALID_SERVICE_SURFACES` would silently start rejecting any
-    /// manifest that declares the new value — this test catches the
+    /// manifest that declares the new value - this test catches the
     /// drift at compile-test time.
     #[test]
     fn valid_slices_cover_every_catalog_enum_variant() {
@@ -1289,7 +1289,7 @@ mod parameter_schema_tests {
     use super::*;
 
     /// F1: Manifest bez sekcji [[parameter]] parsuje się z pustą listą.
-    /// To no-op invariant — wszystkie 28 obecnych manifestów musi działać.
+    /// To no-op invariant - wszystkie 28 obecnych manifestów musi działać.
     #[test]
     fn parse_manifest_without_parameters_section() {
         let toml_src = r#"
@@ -1551,10 +1551,10 @@ name = "KV_CACHE_DTYPE"
     }
 
     /// Sanity check: lista wymaganych pol w runtime EngineParameter
-    /// musi byc spelniona — gdy ktos doda pole (np. `description_pl`),
+    /// musi byc spelniona - gdy ktos doda pole (np. `description_pl`),
     /// ten test przypomina by dorzucic je tez do build.rs mirror'a.
     /// `build.rs` rejestruje wlasna kopie typow w `services_manifest_build`
-    /// (linia ~641) — sync jest manualny, zgodnie z komentarzem tam.
+    /// (linia ~641) - sync jest manualny, zgodnie z komentarzem tam.
     #[test]
     fn engine_parameter_required_fields_present() {
         let toml_src = r#"
@@ -1589,7 +1589,7 @@ name = "K"
         let parsed: ServiceManifest = toml::from_str(toml_src).expect("runtime parser");
         assert_eq!(parsed.parameters.len(), 1);
         let p = &parsed.parameters[0];
-        // Wymagane pola — kazdy musi byc obecny w obu typach (runtime + build.rs).
+        // Wymagane pola - kazdy musi byc obecny w obu typach (runtime + build.rs).
         assert_eq!(p.key, "k");
         assert_eq!(p.label_pl, "K");
         assert_eq!(p.label_en, "K");

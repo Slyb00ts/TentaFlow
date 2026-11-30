@@ -1,4 +1,4 @@
-// ===== File: sim/wgpu/kernels.wgsl — state-vector kernels, one entry point per gate class =====
+// ===== File: sim/wgpu/kernels.wgsl - state-vector kernels, one entry point per gate class =====
 //
 // The state is `vec2<f32>` amplitudes (plan 18.11: complex64 only on wgpu) held
 // in one to four storage buffers. A gate either keeps both members of a pair in

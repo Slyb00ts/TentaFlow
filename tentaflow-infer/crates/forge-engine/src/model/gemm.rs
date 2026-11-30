@@ -1,4 +1,4 @@
-// ===== File: model/gemm.rs — projekcje i mnozenia na poziomie modelu =====
+// ===== File: model/gemm.rs - projekcje i mnozenia na poziomie modelu =====
 use super::*;
 use forge_kernels::{GroupedAct, GroupedTiles};
 
@@ -111,7 +111,7 @@ impl Model {
         )
     }
 
-    /// Grupa projekcji o RÓŻNYCH formatach — jedno uruchomienie.
+    /// Grupa projekcji o RÓŻNYCH formatach - jedno uruchomienie.
     ///
     /// `Q4_K_M` dobiera format per tensor, więc jednorodne grupowanie omijało
     /// najliczniejsze trójki i czwórki: `q`/`k` w Q4_K obok `v` w Q6_K, oraz
@@ -263,7 +263,7 @@ impl Model {
             self.kernels.scale_f32(y_f32, y_off, n, scale, stream)?;
         }
         // Ograniczenie logitów (Gemma): cap * tanh(x / cap). Nakładane tutaj, bo
-        // to jedyne wyjście głowy — sampling i logprob widzą już wartości po capie.
+        // to jedyne wyjście głowy - sampling i logprob widzą już wartości po capie.
         let cap = self.weights.descriptor.params.final_logit_softcap;
         if cap > 0.0 {
             self.kernels.softcap_f32(y_f32, y_off, n, cap, stream)?;
@@ -546,7 +546,7 @@ impl Model {
     }
 
     /// fp8mod projection over the shared per-token e4m3 activation the preceding
-    /// fused rmsnorm→fp8 emitted (q/k/v share one, gate/up share one) — no
+    /// fused rmsnorm→fp8 emitted (q/k/v share one, gate/up share one) - no
     /// per-projection activation requant. `FORGE_GEMM=fp8mod` only.
     pub(crate) fn gemm_fp8_prequant(
         &self,
@@ -562,7 +562,7 @@ impl Model {
     /// Single-token GEMV over a row window of `w` (`y = W[row_off..+n_rows]·x`).
     /// The routed-MoE expert path uses this instead of the batched `gemm_rows`:
     /// a decode step feeds one token, and the GEMM tile (BM=64) then launches
-    /// only `n_rows/64` blocks — far too few to saturate the SMs, so the GPU
+    /// only `n_rows/64` blocks - far too few to saturate the SMs, so the GPU
     /// stays at idle clocks. The per-row GEMV kernels launch `n_rows/8` blocks
     /// (8 experts queued back-to-back per layer keep the device busy enough to
     /// boost). Formats without an offset GEMV variant fall back to the tile.
@@ -602,7 +602,7 @@ impl Model {
 
     /// One projection of EVERY expert over the block of grouped rows that chose
     /// it, in one grid. `tiles` says per block which expert it reads and which
-    /// rows are its own, so the tile itself is the ungrouped tile — grouping
+    /// rows are its own, so the tile itself is the ungrouped tile - grouping
     /// picks the block's placement rather than the launch's.
     #[allow(clippy::too_many_arguments)]
     /// Format wspólny dla trzech projekcji warstwy, żeby aktywację przygotować
@@ -650,7 +650,7 @@ impl Model {
     /// resolved from the stack's device-resident pointer table inside the
     /// kernel, so nothing is read back to the host. The selection is a grid
     /// dimension rather than a launch of its own. `share` is how many
-    /// selections read the same row of `x` — `top_k` while the activation is
+    /// selections read the same row of `x` - `top_k` while the activation is
     /// still per token, one once every selection owns its row.
     /// Only the quants `expert_stack_gidx` accepts reach here.
     #[allow(clippy::too_many_arguments)]

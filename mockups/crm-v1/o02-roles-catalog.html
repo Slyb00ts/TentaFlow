@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="pl">
-<head><meta charset="UTF-8"><title>TentaFlow — Katalog ról (O2)</title>
+<head><meta charset="UTF-8"><title>TentaFlow - Katalog ról (O2)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css"></head>
 <body>
@@ -39,21 +39,21 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>TentaFlow — Katalog ról (O2)</h1>
+  <h1>TentaFlow - Katalog ról (O2)</h1>
   <p class="lead">
     <strong>Addon-agnostyczny katalog ról.</strong> Rola opisuje <em>kto to jest</em> (Handlowiec L2 / PM techniczny / Decydent klienta), <strong>nie co może robić</strong>.
     Co rola realnie może robić w danym addonie konfigurujesz w <a href="p02-permissions.html">P2 Permissions</a> jako reguły referujące tę rolę (np. „role=handlowiec_l2 może read+write deal gdy owner_is_self").
     Tutaj jest tylko: nazwa, kind, opis, ikona, kolor, default visibility scope (orientacyjny dla addonów), platformowa flaga <code>is_manager</code> (potrzebna do layoutu drzewa w O1).
   </p>
   <div class="rules">
-    <div class="rule"><h3>Tylko strukturalne atrybuty</h3><p>Brak flag typu <code>can_close_deal</code>, <code>can_approve_budget</code>, <code>can_refacture_cost</code> — to akcje per addon. Tu tylko rzeczy które addon-agnostycznie opisują pozycję (kind, scope, is_manager).</p></div>
+    <div class="rule"><h3>Tylko strukturalne atrybuty</h3><p>Brak flag typu <code>can_close_deal</code>, <code>can_approve_budget</code>, <code>can_refacture_cost</code> - to akcje per addon. Tu tylko rzeczy które addon-agnostycznie opisują pozycję (kind, scope, is_manager).</p></div>
     <div class="rule"><h3>Per-addon capabilities</h3><p>CRM ma własne settings „capabilities" gdzie admin łączy role z akcjami CRMowymi. Billing tak samo. Każdy addon decyduje sam.</p></div>
-    <div class="rule"><h3>Migracja z IntrApp</h3><p>Seedujemy 14 ról ze starego <code>JobType</code> jako wstępny katalog — admin potem edytuje. Wszystkie addon-specific flagi IntrAppa lądują jako reguły w P2, nie tutaj.</p></div>
+    <div class="rule"><h3>Migracja z IntrApp</h3><p>Seedujemy 14 ról ze starego <code>JobType</code> jako wstępny katalog - admin potem edytuje. Wszystkie addon-specific flagi IntrAppa lądują jako reguły w P2, nie tutaj.</p></div>
   </div>
 </div>
 
 <section class="screen">
-<div class="screen-header"><span class="num">O2</span><h2>Katalog ról — CRUD</h2><div class="desc">14 ról aktywnych · 9 zaimportowane z IntrApp · 5 dodane ręcznie.</div></div>
+<div class="screen-header"><span class="num">O2</span><h2>Katalog ról - CRUD</h2><div class="desc">14 ról aktywnych · 9 zaimportowane z IntrApp · 5 dodane ręcznie.</div></div>
 
 <div class="screen-frame">
 <div class="tf-shell">
@@ -121,7 +121,7 @@
   <div class="filter-chip">external<span class="count">3</span></div>
 </div>
 
-<!-- TABELA ról — bez addon-specific flag, tylko strukturalne -->
+<!-- TABELA ról - bez addon-specific flag, tylko strukturalne -->
 <table class="tf-table">
 <thead><tr><th></th><th>Nazwa</th><th>Kind</th><th>is_manager</th><th>Default visibility scope</th><th>Użycie</th><th></th></tr></thead>
 <tbody>
@@ -131,7 +131,7 @@
   <td><div class="av sm indigo"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>Handlowiec L1</strong><div class="text-xs text-3">Junior · podstawowa rola sprzedażowa</div></td>
   <td><span class="chip accent">sales</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">assigned (default)</span></td>
   <td><span class="chip" style="font-size:9px">12 osób</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -140,7 +140,7 @@
   <td><div class="av sm indigo"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>Handlowiec L2</strong><div class="text-xs text-3">Senior · samodzielny</div></td>
   <td><span class="chip accent">sales</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">own + section</span></td>
   <td><span class="chip" style="font-size:9px">8 osób</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -160,7 +160,7 @@
   <td><div class="av sm amber"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>PM techniczny</strong><div class="text-xs text-3">Kierownik wdrożenia · prowadzi realizację</div></td>
   <td><span class="chip warning">technical</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">assigned</span></td>
   <td><span class="chip" style="font-size:9px">3 osoby</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -169,7 +169,7 @@
   <td><div class="av sm amber"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>Senior Architekt</strong><div class="text-xs text-3">Wsparcie techniczne · presales</div></td>
   <td><span class="chip warning">technical</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">assigned</span></td>
   <td><span class="chip" style="font-size:9px">2 osoby</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -178,7 +178,7 @@
   <td><div class="av sm amber"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>Konsultant techniczny</strong><div class="text-xs text-3">Doradca w fazie oferty/realizacji</div></td>
   <td><span class="chip warning">technical</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">assigned</span></td>
   <td><span class="chip" style="font-size:9px">5 osób · 1 wakat</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -187,7 +187,7 @@
   <td><div class="av sm amber"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>Programista</strong><div class="text-xs text-3">Realizacja · developer</div></td>
   <td><span class="chip warning">technical</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">assigned</span></td>
   <td><span class="chip" style="font-size:9px">12 osób</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -196,7 +196,7 @@
   <td><div class="av sm amber"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-briefcase"/></svg></div></td>
   <td><strong>Tester / QA</strong><div class="text-xs text-3">Realizacja · weryfikacja</div></td>
   <td><span class="chip warning">technical</span></td>
-  <td>—</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">assigned</span></td>
   <td><span class="chip" style="font-size:9px">4 osoby</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
@@ -236,8 +236,8 @@
   <td><div class="av sm teal"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-user"/></svg></div></td>
   <td><strong>Decydent</strong><div class="text-xs text-3">Osoba decyzyjna po stronie klienta</div></td>
   <td><span class="chip info">external</span></td>
-  <td>—</td>
-  <td>—</td>
+  <td>-</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">142 kontakty</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
 </tr>
@@ -245,8 +245,8 @@
   <td><div class="av sm teal"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-user"/></svg></div></td>
   <td><strong>Influencer</strong><div class="text-xs text-3">Wpływowa osoba w kupującej organizacji</div></td>
   <td><span class="chip info">external</span></td>
-  <td>—</td>
-  <td>—</td>
+  <td>-</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">218 kontaktów</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
 </tr>
@@ -254,8 +254,8 @@
   <td><div class="av sm teal"><svg class="icon" style="width:13px;height:13px;color:white"><use href="#i-user"/></svg></div></td>
   <td><strong>Power user / Sponsor</strong><div class="text-xs text-3">User docelowy lub sponsor biznesowy</div></td>
   <td><span class="chip info">external</span></td>
-  <td>—</td>
-  <td>—</td>
+  <td>-</td>
+  <td>-</td>
   <td><span class="chip" style="font-size:9px">98 kontaktów</span></td>
   <td><button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-edit"/></svg></button></td>
 </tr>
@@ -263,15 +263,15 @@
 </tbody>
 </table>
 
-<!-- Banner — gdzie są akcje per addon -->
+<!-- Banner - gdzie są akcje per addon -->
 <div class="section-card mt-md" style="background:rgba(99,102,241,0.05);border-color:rgba(99,102,241,0.25);">
   <div class="flex align-center gap-md">
     <svg class="icon" style="color:var(--accent-2);width:20px;height:20px;flex-shrink:0;"><use href="#i-info"/></svg>
     <div style="flex:1;">
-      <div class="fw-700 text-sm" style="margin-bottom:4px;">Co rola może zrobić w danym addonie — konfigurujesz osobno</div>
+      <div class="fw-700 text-sm" style="margin-bottom:4px;">Co rola może zrobić w danym addonie - konfigurujesz osobno</div>
       <div class="text-2 text-xs" style="line-height:1.6;">
         Akcje typu „edytuj deal", „zatwierdź budżet", „refakturuj koszt", „loguj czas" są <strong>regułami w <a href="p02-permissions.html">P2 Permissions</a></strong> i referują role z tego katalogu.
-        Przykład: reguła „role=handlowiec_l2 może <code>read+write</code> deal gdy <code>owner_is_self</code>" — utworzysz ją w P2, nie tutaj.
+        Przykład: reguła „role=handlowiec_l2 może <code>read+write</code> deal gdy <code>owner_is_self</code>" - utworzysz ją w P2, nie tutaj.
         Tutaj rola to tylko <em>kto to jest</em>, w P2 <em>co może</em>.
       </div>
     </div>
@@ -279,7 +279,7 @@
   </div>
 </div>
 
-<!-- Role detail editor — addon-agnostic -->
+<!-- Role detail editor - addon-agnostic -->
 <div class="section-card mt-md" style="border-left:3px solid var(--accent-2);">
   <div class="section-card-head"><div class="title"><svg class="icon"><use href="#i-edit"/></svg>Edycja roli: PM techniczny</div><button class="btn btn-ghost btn-sm">Zamknij</button></div>
 
@@ -303,11 +303,11 @@
       <div class="field" style="margin-top:14px;">
         <label>Default visibility scope</label>
         <select class="select">
-          <option>assigned — widzi tylko zasoby do których jest przypisany</option>
-          <option>own — widzi tylko własne (gdzie jest owner)</option>
-          <option>section — widzi swoją sekcję</option>
-          <option>department — widzi swój dział (transitive)</option>
-          <option>all — widzi wszystko</option>
+          <option>assigned - widzi tylko zasoby do których jest przypisany</option>
+          <option>own - widzi tylko własne (gdzie jest owner)</option>
+          <option>section - widzi swoją sekcję</option>
+          <option>department - widzi swój dział (transitive)</option>
+          <option>all - widzi wszystko</option>
         </select>
         <div class="hint">Tylko sugestia dla addonów liczących permissions. Każdy addon i tak może override w P2.</div>
       </div>
@@ -332,7 +332,7 @@
   <!-- Reguły referujące tę rolę (read-only widok z P2) -->
   <div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border);">
     <div class="flex justify-between align-center mb-md">
-      <div class="text-xs text-3 fw-700" style="text-transform:uppercase;letter-spacing:0.08em">Reguły uprawnień używające tej roli (read-only — edycja w P2)</div>
+      <div class="text-xs text-3 fw-700" style="text-transform:uppercase;letter-spacing:0.08em">Reguły uprawnień używające tej roli (read-only - edycja w P2)</div>
       <a href="p02-permissions.html?filter=role:pm_technical" class="btn btn-ghost btn-sm">Otwórz w P2 →</a>
     </div>
     <table class="tf-table" style="font-size:12px;">

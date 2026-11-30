@@ -46,7 +46,7 @@ export const PermissionsTab = {
         const sid = body.subjectId ?? '';
         const pid = body.permissionId ?? '';
         const key = `${st}:${sid}:${pid}`;
-        // Skip the echo of our own mutation — we already patched the cell optimistically.
+        // Skip the echo of our own mutation - we already patched the cell optimistically.
         if (echoGuard.isOwnEcho(key)) return;
         refreshMatrixFromRemote().catch(() => {});
       });
@@ -433,7 +433,7 @@ function renderCellBtn(mode, opts) {
     ? `<svg class="icon"><use href="#i-check"/></svg>`
     : m === 'deny'
       ? `<svg class="icon"><use href="#i-x"/></svg>`
-      : '—';
+      : '-';
   const dataAttrs = [];
   if (opts.subjectType) {
     dataAttrs.push(`data-subject-type="${escapeAttr(opts.subjectType)}"`);
@@ -452,8 +452,8 @@ function renderCellBtn(mode, opts) {
 function renderLegend() {
   const when = lastChangeAtEpoch > 0
     ? new Date(lastChangeAtEpoch * 1000).toLocaleString()
-    : '—';
-  const who = lastChangeBy || '—';
+    : '-';
+  const who = lastChangeBy || '-';
   const lastText = I18n.t('addon_permissions.last_change')
     .replace('{user}', who)
     .replace('{when}', when);
@@ -584,7 +584,7 @@ function bumpLastChange() {
   lastChangeAtEpoch = Math.floor(Date.now() / 1000);
   if (!currentContainer) return;
   const when = new Date(lastChangeAtEpoch * 1000).toLocaleString();
-  const who = lastChangeBy || '—';
+  const who = lastChangeBy || '-';
   const text = I18n.t('addon_permissions.last_change')
     .replace('{user}', who)
     .replace('{when}', when);
@@ -601,5 +601,5 @@ function updateBtn(btn, mode) {
     ? '<svg class="icon"><use href="#i-check"/></svg>'
     : mode === 'deny'
       ? '<svg class="icon"><use href="#i-x"/></svg>'
-      : '—';
+      : '-';
 }

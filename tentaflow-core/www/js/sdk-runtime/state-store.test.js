@@ -258,7 +258,7 @@ test('patch with stale baseRevision rejected, state unchanged', () => {
 });
 
 test('patch with stale panel_epoch is dropped silently (no PatchRejected emitted)', () => {
-  // Spec §6.4 nie definiuje EpochMismatch jako reason — filtrowanie po
+  // Spec §6.4 nie definiuje EpochMismatch jako reason - filtrowanie po
   // epoch jest odpowiedzialnością dispatcher'a transport-level. Store
   // dropuje stale message bez emisji wire'owego eventu.
   const s = newStore(1n);
@@ -281,7 +281,7 @@ test('patch with stale panel_epoch is dropped silently (no PatchRejected emitted
 test('PatchOp.set creates intermediates with right container kind (sequential push)', () => {
   // Write sequencyjny: rows[0] tworzy array+intermediate map, rows[1]
   // pushuje kolejny. Bezpośrednie set na rows[2] przy pustej tablicy
-  // odrzucamy (ArrayBounds) — sender musi użyć append_array lub
+  // odrzucamy (ArrayBounds) - sender musi użyć append_array lub
   // pisać sekwencyjnie po indexach ≤ length.
   const s = newStore();
   s.applySnapshot({ entries: [], state_revision: 0, truncated: false });
@@ -370,7 +370,7 @@ test('PatchOp.insert_array out-of-bounds rolls back atomically', () => {
     ],
   });
   assertEq(ok, false);
-  // rollback — pierwsza operacja też nie powinna przejść
+  // rollback - pierwsza operacja też nie powinna przejść
   assertEq(s.read(PATH('xs')), [10, 20]);
   assertEq(s.revision(), 0n);
   assertEq(rejections.length, 1);
@@ -419,7 +419,7 @@ test('PatchOp.increment with unsafe Number delta rejects with TypeMismatch', () 
   const ok = s.applyPatch({
     base_revision: 0,
     new_revision: 1,
-    // delta = 2^53 + 1 is beyond Number.MAX_SAFE_INTEGER — sender powinien
+    // delta = 2^53 + 1 is beyond Number.MAX_SAFE_INTEGER - sender powinien
     // użyć BigInt; Number-em rejecting.
     ops: [{ path: PATH('n'), op: { kind: 'increment', delta: 9007199254740993 } }],
   });
@@ -429,7 +429,7 @@ test('PatchOp.increment with unsafe Number delta rejects with TypeMismatch', () 
 
 test('PatchOp.increment with unsafe Number current rejects with TypeMismatch', () => {
   const s = newStore();
-  // Wstrzykujemy unsafe Number do state przez snapshot — bypassujemy
+  // Wstrzykujemy unsafe Number do state przez snapshot - bypassujemy
   // walidację, którą dispatcher robi przy CBOR-decode.
   s.applySnapshot({
     entries: [{ path: PATH('n'), value: 1e20 }],
@@ -602,7 +602,7 @@ test('PatchOp.merge_map with __proto__ key rejects with TypeMismatch', () => {
   const rejections = [];
   s.onPatchRejected((e) => rejections.push(e));
   // `{__proto__: ...}` w literalu ustawia prototype zamiast tworzyć
-  // własność — żeby przetestować attack vector przez JSON-decode,
+  // własność - żeby przetestować attack vector przez JSON-decode,
   // konstruujemy obiekt z faktyczną własnością `__proto__` przez
   // JSON.parse (parser traktuje to jako zwykłą string-key).
   const overlay = JSON.parse('{"__proto__": {"polluted": true}}');
@@ -678,7 +678,7 @@ test('applyPatch rollback preserves null-prototype on rolled-back root', () => {
     new_revision: 1,
     ops: [
       { path: PATH('cfg'), op: { kind: 'merge_map', value: { b: 2 } } },
-      // Drugi op intencjonalnie zły — wymusza rollback.
+      // Drugi op intencjonalnie zły - wymusza rollback.
       { path: PATH('cfg'), op: { kind: 'merge_map', value: 'not-a-map' } },
     ],
   });
@@ -1044,7 +1044,7 @@ function reportResults(target) {
     }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   const text = lines.join('\n');
   if (target) {
     target.textContent = text;

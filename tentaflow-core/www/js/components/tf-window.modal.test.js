@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-window.modal.test.js
-// Description: tf-window `modal` — the dimmed backdrop behind a window opened
+// Description: tf-window `modal` - the dimmed backdrop behind a window opened
 // over a screen (the TentaBus topic creator, preview and delete windows): it
 // appears with the window, sits right before it, and leaves with it however
 // the window goes away. A window without the attribute adds none.

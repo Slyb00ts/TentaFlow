@@ -175,7 +175,7 @@ test('a field called __proto__ is a field like any other: its action is kept, ro
   assert.equal(Object.getPrototypeOf(blank.actions), null);
   const rule = { subjectType: 'group', subjectId: 'g', direction: 'read', fields: ['a', 'constructor'], requiredFields: [] };
   const form = formFromRule(rule, schema);
-  assert.equal(form.actions.__proto__, 'hide', 'not allowed by the stored rule, so hidden — not silently dropped');
+  assert.equal(form.actions.__proto__, 'hide', 'not allowed by the stored rule, so hidden - not silently dropped');
   assert.equal(form.actions.constructor, 'show');
   const back = parseForm(serializeForm(form, schema), schema);
   assert.equal(back.actions.__proto__, 'hide');
@@ -357,7 +357,7 @@ test('a typed "required" name that is also a listed field makes that row require
   assert.equal(formProblem({ direction: 'read', form: { ...hiddenClash, actions: { ...hiddenClash.actions, termin: 'show', powod: 'hide' } }, source: json, format: 'json' }), null);
 });
 
-test('HL7: the dictionary\'s default form allows an ordinary message — every position the server lists, MSH-11 and PID-4 included', () => {
+test('HL7: the dictionary\'s default form allows an ordinary message - every position the server lists, MSH-11 and PID-4 included', () => {
   const where = { instanceId: INSTANCE, topic: 'adt', subject: { subjectType: 'any', subjectId: '*' } };
   const message = [
     'MSH|^~\\&|REJ|PRZYCHODNIA|LAB|SZPITAL|20260930120000||ADT^A01|MSG0001|P|2.5.1',
@@ -375,7 +375,7 @@ test('HL7: the dictionary\'s default form allows an ordinary message — every p
   assert.deepEqual(refused(buildPolicyRequest({ ...where, direction: 'write', form, source: hl7 })), ['PID-19'], 'forbidding PID-19 refuses a message that carries it, and nothing else');
 });
 
-test('HL7: a READING rule hides every position it does not list — the unnamed ones too — exactly as its window says', () => {
+test('HL7: a READING rule hides every position it does not list - the unnamed ones too - exactly as its window says', () => {
   const where = { instanceId: INSTANCE, topic: 'adt', subject: { subjectType: 'group', subjectId: 'g-rej' } };
   const readForm = { ...blankForm('read', hl7), actions: { ...blankForm('read', hl7).actions, 'PID-5': 'hide' } };
   const request = buildPolicyRequest({ ...where, direction: 'read', form: readForm, source: hl7 });
@@ -618,7 +618,7 @@ test('"Co się stanie" names what is masked and what is hashed, and moves betwee
   assert.deepEqual(ruleImpact({ who: 'Księgowość', direction: 'read', form, current: null, source: json }), [
     'Dla „Księgowość” znikną z wiadomości pola: termin.',
     'Dla „Księgowość” pole dane pacjenta (pacjent) będzie widoczne tylko jako gwiazdki z 3 ostatnimi znakami.',
-    'Dla „Księgowość” zamiast wartości pola Lekarz prowadzący wizytę (lekarz) pojawi się hasz — stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.',
+    'Dla „Księgowość” zamiast wartości pola Lekarz prowadzący wizytę (lekarz) pojawi się hasz - stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.',
     'Pozostałe pola z listy bez zmian.',
     'Pola spoza listy też znikną, chyba że je dopiszesz.',
   ]);
@@ -626,7 +626,7 @@ test('"Co się stanie" names what is masked and what is hashed, and moves betwee
   const next = { ...current, actions: { ...current.actions, pacjent: 'hash', lekarz: 'show', powod: 'mask' } };
   assert.deepEqual(ruleImpact({ who: 'Księgowość', direction: 'read', form: next, current, source: closedJson }), [
     'Dla „Księgowość” pole powód wizyty (powod) będzie widoczne tylko jako gwiazdki z 3 ostatnimi znakami.',
-    'Dla „Księgowość” zamiast wartości pola dane pacjenta (pacjent) pojawi się hasz — stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.',
+    'Dla „Księgowość” zamiast wartości pola dane pacjenta (pacjent) pojawi się hasz - stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.',
     'Dla „Księgowość” pojawią się w wiadomościach pola: Lekarz prowadzący wizytę (lekarz).',
     'Pozostałe pola z listy bez zmian.',
   ]);
@@ -636,7 +636,7 @@ test('"Co się stanie" names what is masked and what is hashed, and moves betwee
   assert.deepEqual(ruleImpact({ who: 'Wszyscy', everyone: true, direction: 'read', form: typedForm, current: null, source: typed }), [
     'Dla wszystkich widoczne będą tylko pola: id, nazwisko, pesel. Wszystkie inne zostaną ukryte.',
     'Dla wszystkich pole pesel będzie widoczne tylko jako gwiazdki z 3 ostatnimi znakami.',
-    'Dla wszystkich zamiast wartości pola nazwisko pojawi się hasz — stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.',
+    'Dla wszystkich zamiast wartości pola nazwisko pojawi się hasz - stały ciąg znaków, taki sam dla tej samej wartości w całej organizacji.',
   ]);
 });
 
@@ -655,14 +655,14 @@ test('reading offers "Pokaż" and "Ukryj", and "Zamaskuj" / "Zahaszuj" only wher
 
 test('the legend explains "ukryj", "odrzuć wiadomość" and which rule wins; "zamaskuj" and "zahaszuj" join it only where the server offers them', () => {
   const hideOnly = words(legendHtml());
-  assert.match(hideOnly, /Ukryj — Pole znika z wiadomości\./);
-  assert.match(hideOnly, /Odrzuć wiadomość — Przy zapisie: wiadomość z niedozwolonym polem albo bez wymaganego nie trafi do topiku\./);
+  assert.match(hideOnly, /Ukryj - Pole znika z wiadomości\./);
+  assert.match(hideOnly, /Odrzuć wiadomość - Przy zapisie: wiadomość z niedozwolonym polem albo bez wymaganego nie trafi do topiku\./);
   assert.match(hideOnly, /Zasada osoby wygrywa z zasadą jej grupy/);
   assert.doesNotMatch(hideOnly, /Zamaskuj|Zahaszuj/);
   const all = words(legendHtml(['hide', 'mask', 'hash']));
-  assert.match(all, /Zamaskuj — Widać 3 ostatnie znaki, reszta to gwiazdki \(wartość krótsza niż 5 znaków jest zamaskowana w całości\), np\. \*{8}359\./);
-  assert.match(all, /Zahaszuj — Zamiast wartości widać stały ciąg znaków: ta sama wartość daje zawsze ten sam hasz w całej organizacji/);
-  assert.ok(all.indexOf('Ukryj —') < all.indexOf('Zamaskuj —') && all.indexOf('Zamaskuj —') < all.indexOf('Zahaszuj —') && all.indexOf('Zahaszuj —') < all.indexOf('Odrzuć wiadomość —'));
+  assert.match(all, /Zamaskuj - Widać 3 ostatnie znaki, reszta to gwiazdki \(wartość krótsza niż 5 znaków jest zamaskowana w całości\), np\. \*{8}359\./);
+  assert.match(all, /Zahaszuj - Zamiast wartości widać stały ciąg znaków: ta sama wartość daje zawsze ten sam hasz w całej organizacji/);
+  assert.ok(all.indexOf('Ukryj -') < all.indexOf('Zamaskuj -') && all.indexOf('Zamaskuj -') < all.indexOf('Zahaszuj -') && all.indexOf('Zahaszuj -') < all.indexOf('Odrzuć wiadomość -'));
 });
 
 test('a direction with rules for chosen subjects and none for everyone is closed to API keys', () => {
@@ -784,7 +784,7 @@ test('the filled section: count, columns, one row per rule with Zmień and Usuń
   actions.querySelector('[data-act="remove"]').click();
   assert.deepEqual(moves.at(-1), { kind: 'hiding-remove', rule: 'group:g-rej:read' });
   assert.equal(host.querySelector('[data-role="legend"]').hidden, false);
-  assert.match(norm(host.querySelector('[data-role="legend"]').textContent), /^Ukryj — Pole znika z wiadomości\.Odrzuć wiadomość/);
+  assert.match(norm(host.querySelector('[data-role="legend"]').textContent), /^Ukryj - Pole znika z wiadomości\.Odrzuć wiadomość/);
   assert.match(norm(host.querySelector('[data-role="keys-note"]').textContent), /Systemy zewnętrzne z kluczem API mają zamknięty ten topik w zakresie odczytu: są w nim zasady tylko dla wybranych osób, grup lub addonów, a nie ma zasady dla wszystkich\./);
   assert.equal(host.querySelector('[data-role="state"]').textContent.trim(), '');
 });
@@ -794,7 +794,7 @@ test('the legend follows the server: masking and hashing appear with the capabil
   const legend = (capabilities) => norm(paint({ hidingData: data, capabilities }).host.querySelector('[data-role="legend"]').textContent);
   assert.doesNotMatch(legend(undefined), /Zamaskuj|Zahaszuj/);
   assert.doesNotMatch(legend({ fieldActions: ['hide'] }), /Zamaskuj|Zahaszuj/);
-  assert.match(legend({ fieldActions: ['hide', 'mask', 'hash'] }), /^Ukryj — Pole znika z wiadomości\.Zamaskuj — Widać 3 ostatnie znaki.*Zahaszuj — Zamiast wartości widać stały ciąg znaków.*Odrzuć wiadomość/);
+  assert.match(legend({ fieldActions: ['hide', 'mask', 'hash'] }), /^Ukryj - Pole znika z wiadomości\.Zamaskuj - Widać 3 ostatnie znaki.*Zahaszuj - Zamiast wartości widać stały ciąg znaków.*Odrzuć wiadomość/);
 });
 
 test('Klucz haszowania: the explanation for everybody, the date and the button only for the instance administrator, the button waits for a key', () => {
@@ -817,7 +817,7 @@ test('Klucz haszowania: the explanation for everybody, the date and the button o
 
   // No key yet: nothing to change, and the reason is on the button.
   const none = key(paint({ hidingData: data({ info: { exists: false, keyVersion: 0, createdAtMs: 0, rotatedAtMs: 0, hashingRules: 0, hashingTopics: 0, hashingInstances: 0 }, error: null }), capabilities: { canAdmin: true } }).host);
-  assert.match(none.text, /Klucz powstanie przy pierwszej zasadzie „Zahaszuj” w organizacji — dopóki żadnej nie ma, nie ma czego zmieniać\.$/);
+  assert.match(none.text, /Klucz powstanie przy pierwszej zasadzie „Zahaszuj” w organizacji - dopóki żadnej nie ma, nie ma czego zmieniać\.$/);
   assert.match(none.text, /wspólny dla całej organizacji\.Klucz powstanie/, 'without a name the sentence has no organization to quote');
   assert.ok(none.button.hasAttribute('disabled'));
   assert.equal(none.button.getAttribute('title'), 'Klucz powstanie dopiero przy pierwszej zasadzie „Zahaszuj”.');
@@ -860,7 +860,7 @@ test('previewing is closed with its reason to an administrator who may not read 
 test('a topic whose binary pattern is withdrawn keeps its rules, says they cannot be changed and leaves only "Usuń"; the preview still works', () => {
   const { host } = paint({ contentType: 'application/octet-stream', capabilities: BINARY_CAPS, hidingData: { policies: POLICIES, policiesError: null, schema: { ...ORDER, withdrawn: true }, schemaSettled: true } });
   const note = host.querySelector('[data-role="blocked-note"] tf-alert');
-  assert.match(note.getAttribute('message'), /^Wzór zamowienie jest wycofany: zasady, które już są, działają dalej, ale nie można dodać nowej ani zmienić tej — można ją tylko usunąć\./);
+  assert.match(note.getAttribute('message'), /^Wzór zamowienie jest wycofany: zasady, które już są, działają dalej, ale nie można dodać nowej ani zmienić tej - można ją tylko usunąć\./);
   assert.equal(host.querySelector('[data-role="preview"]').hasAttribute('disabled'), false, 'a withdrawn pattern still reads and projects');
   assert.equal(host.querySelector('[data-role="rules"]').hidden, false, 'the rules are listed');
   const table = host.querySelector('[data-role="rules"]');
@@ -949,15 +949,15 @@ test('the key card tells the three states apart: no rules, rules without the key
   const base = { exists: false, keyVersion: 0, createdAtMs: 0, rotatedAtMs: 0, hashingRules: 0, hashingTopics: 0, hashingInstances: 0 };
   const last = (info, extra = {}) => keyNote({ canAdmin: true, orgName: null, key: { info: { ...base, ...info }, error: null }, ...extra }).slice(1);
 
-  assert.deepEqual(last({}), ['Klucz powstanie przy pierwszej zasadzie „Zahaszuj” w organizacji — dopóki żadnej nie ma, nie ma czego zmieniać.']);
+  assert.deepEqual(last({}), ['Klucz powstanie przy pierwszej zasadzie „Zahaszuj” w organizacji - dopóki żadnej nie ma, nie ma czego zmieniać.']);
   // Rules that hash and no key: the key is on its way, and the hashed fields are hidden meanwhile.
-  assert.deepEqual(last({ hashingRules: 2 }), ['Ten node ma zasady „Zahaszuj”, ale klucz organizacji jeszcze na niego nie dotarł — pola haszowane są tymczasowo ukryte. Klucz przychodzi z node\'a operatora; jeśli tak się nie dzieje, sprawdź połączenie z nim.']);
+  assert.deepEqual(last({ hashingRules: 2 }), ['Ten node ma zasady „Zahaszuj”, ale klucz organizacji jeszcze na niego nie dotarł - pola haszowane są tymczasowo ukryte. Klucz przychodzi z node\'a operatora; jeśli tak się nie dzieje, sprawdź połączenie z nim.']);
   assert.equal(keyAwaited({ ...base, hashingRules: 2 }), true);
   assert.equal(keyAwaited({ ...base }), false);
   assert.equal(keyAwaited({ ...base, exists: true, hashingRules: 2 }), false);
   // A key, on a node that may not change it.
   const held = { exists: true, keyVersion: 2, rotatedAtMs: new Date(2026, 7, 12).getTime(), hashingRules: 2 };
-  assert.deepEqual(last({ ...held, canRotateHere: false }), ['Obecny klucz ustawiono 12.08.2026 (wersja 2).', 'Ten node nie jest operatorem organizacji, więc klucza tu nie zmienisz — zrób to na node\'zie operatora.']);
+  assert.deepEqual(last({ ...held, canRotateHere: false }), ['Obecny klucz ustawiono 12.08.2026 (wersja 2).', 'Ten node nie jest operatorem organizacji, więc klucza tu nie zmienisz - zrób to na node\'zie operatora.']);
   assert.deepEqual(last({ ...held }), ['Obecny klucz ustawiono 12.08.2026 (wersja 2).'], 'a server that does not say is taken to allow it');
   assert.deepEqual(last({ ...held, canRotateHere: true }), ['Obecny klucz ustawiono 12.08.2026 (wersja 2).']);
 
@@ -1092,6 +1092,6 @@ test('the sentences of a binary rule say the reader gets a sub-schema, and name 
 
 test('the legend of a binary topic lists "Ukryj" only', () => {
   const text = norm(paint({ contentType: 'application/octet-stream', capabilities: BINARY_CAPS, hidingData: { policies: [rule('read', ['numer'])], policiesError: null, schema: ORDER, schemaSettled: true } }).host.querySelector('[data-role="legend"]').textContent);
-  assert.match(text, /Ukryj — /);
+  assert.match(text, /Ukryj - /);
   assert.doesNotMatch(text, /Zamaskuj|Zahaszuj/);
 });

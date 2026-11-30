@@ -3,7 +3,7 @@
 // Opis: Per-handler metryki dla WSS dispatch. Liczy wywolania, bledy, lacznie
 //       czas trwania w mikrosekundach. Eksponowane przez snapshot() do
 //       wewnetrznej telemetrii runtime.
-//       Wywolywane przez dispatch::dispatch() automatycznie — handlery nie
+//       Wywolywane przez dispatch::dispatch() automatycznie - handlery nie
 //       musza nic robic. #[observed] proc-macro tylko ustanawia marker; logika
 //       liczenia zyje tutaj.
 // =============================================================================
@@ -152,7 +152,7 @@ impl Timer {
 
 impl Drop for Timer {
     fn drop(&mut self) {
-        // Bezpiecznik na wczesny return / panic — record bedzie z is_error=true.
+        // Bezpiecznik na wczesny return / panic - record bedzie z is_error=true.
         if !self.finished {
             self.is_error = true;
             self.flush();
@@ -207,7 +207,7 @@ mod tests {
         let variant = "TestTimerDropAsError";
         {
             let _timer = Timer::start(variant);
-            // bez finish() — drop jest zaliczony jako error (panic-safe).
+            // bez finish() - drop jest zaliczony jako error (panic-safe).
         }
         let s = snapshot_variant(variant).unwrap();
         assert_eq!(s.calls_total, 1);

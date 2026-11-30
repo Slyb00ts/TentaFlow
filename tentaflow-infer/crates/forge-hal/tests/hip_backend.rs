@@ -1,4 +1,4 @@
-// ===== File: hip_backend.rs — HIP backend: caps, memory, module load, launch =====
+// ===== File: hip_backend.rs - HIP backend: caps, memory, module load, launch =====
 // Gated on the feature it tests: without it the crate has no `hip` module and
 // the whole test target failed to compile, which took the rest of the suite
 // down with it on every machine that is not building for ROCm.
@@ -54,7 +54,7 @@ fn hip_reports_device_caps() {
     );
     assert!(caps.sm_count > 0 && caps.total_memory > (1 << 30));
     assert!(caps.max_threads_per_block >= 256);
-    // RDNA nie ma potoku FP8/FP4, a grafy nie są jeszcze wpięte — bramki wyżej
+    // RDNA nie ma potoku FP8/FP4, a grafy nie są jeszcze wpięte - bramki wyżej
     // opierają się na tych polach, więc muszą mówić prawdę.
     assert!(!caps.fp8_native && !caps.fp4_native);
     assert!(caps.supports_graph_capture, "grafy HIP są wpięte");
@@ -322,7 +322,7 @@ extern "C" __global__ void scale_add(float* out, const float* in, float k, int n
 /// Rozróżnienie nie jest akademickie: te dwa code objecty mają inne metadane
 /// argumentów (Mojo nie emituje ukrytych argumentów HIP), a `hipModuleLaunchKernel`
 /// pakuje kernarg właśnie po metadanych. Ten test jest kontraktem między
-/// generatorem artefaktów a backendem — jeśli pęknie, silnik przestaje ruszać na
+/// generatorem artefaktów a backendem - jeśli pęknie, silnik przestaje ruszać na
 /// AMD, choć test z `hipcc` przechodzi.
 #[test]
 fn mojo_artifact_launches() {
@@ -336,7 +336,7 @@ fn mojo_artifact_launches() {
         eprintln!("pominięto: brak katalogu kerneli dla {arch}");
         return;
     }
-    // `gather_rows_f16(out, table, ids, n_rows, n_cols)` — pierwszy kernel, jaki
+    // `gather_rows_f16(out, table, ids, n_rows, n_cols)` - pierwszy kernel, jaki
     // uruchamia silnik, i zarazem najprostszy do sprawdzenia bez matematyki.
     let manifest: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
@@ -346,7 +346,7 @@ fn mojo_artifact_launches() {
         return;
     }
     let image = std::fs::read(dir.join(entry["file"].as_str().unwrap())).unwrap();
-    // Uchwyt MUSI przeżyć porzucenie `Module` — dokładnie tak robi rejestr
+    // Uchwyt MUSI przeżyć porzucenie `Module` - dokładnie tak robi rejestr
     // kerneli, który trzyma tylko uchwyty.
     let kernel = {
         let module = dev.load_module(&image).unwrap();
@@ -385,7 +385,7 @@ fn mojo_artifact_launches() {
         .scalar(rows as i64)
         .scalar(cols as i64);
     // Silnik uruchamia kernele z wątku roboczego, a wybór urządzenia w HIP jest
-    // stanem wątku — dlatego launch idzie tu z osobnego wątku, nie z głównego.
+    // stanem wątku - dlatego launch idzie tu z osobnego wątku, nie z głównego.
     std::thread::scope(|scope| {
         scope.spawn(|| {
             dev.launch(&kernel, &cfg, &args, &stream).unwrap();
@@ -404,7 +404,7 @@ fn mojo_artifact_launches() {
     }
 }
 
-/// Ładuje CAŁY katalog kerneli i zwalnia go — silnik robi dokładnie to przy
+/// Ładuje CAŁY katalog kerneli i zwalnia go - silnik robi dokładnie to przy
 /// starcie i rozbiórce modelu. Test istnieje, bo `hipModuleUnload` powtórzone
 /// kilkaset razy potrafi rozjechać stertę hosta, a objaw pojawia się dopiero
 /// przy wychodzeniu z procesu i wygląda wtedy na błąd zupełnie innej warstwy.

@@ -3,14 +3,14 @@
 // Purpose: Admin-side binary protocol for RODO/GDPR legal document management
 //          (F2 P8.c). All RPCs are packed into a single `LegalAdminPayload`
 //          inner enum so the whole legal surface occupies one `MessageBody`
-//          variant — same pattern as `CameraAdminPayload` and
+//          variant - same pattern as `CameraAdminPayload` and
 //          `ProfilingPayload`. (There is no 256-variant cap: tags are NAMES.)
 // =============================================================================
 
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 
 /// One row in `legal_documents` projected onto the wire. Mirrors the columns
-/// the dashboard list view needs without exposing the on-disk PDF path —
+/// the dashboard list view needs without exposing the on-disk PDF path -
 /// downloads always go through the signed-URL endpoint, never the listing.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub struct LegalDocumentSummary {
@@ -22,7 +22,7 @@ pub struct LegalDocumentSummary {
     pub generated_at: i64,
     /// Membership id of the user that generated the PDF (TEXT, not legacy i64).
     pub generated_by_user_id: String,
-    /// Blake3 hex of the on-disk PDF — 64 lowercase hex chars.
+    /// Blake3 hex of the on-disk PDF - 64 lowercase hex chars.
     pub content_hash: String,
     /// `revoked_at` unix-ms if the row has been soft-deleted, otherwise 0.
     /// `0` is the sentinel for "active" so the wire shape stays fixed.
@@ -53,7 +53,7 @@ pub struct LegalDocumentGenerateResponse {
     pub doc_id: String,
     /// 64 lowercase hex chars (blake3 hex of the on-disk PDF).
     pub content_hash: String,
-    /// Fully-formed signed download URL — relative to the server root,
+    /// Fully-formed signed download URL - relative to the server root,
     /// `/legal/<doc_id>?token=...&exp=...&org=...&nonce=...`. Multi-use within
     /// the 1 h TTL. Clients render this as a download link.
     pub signed_url: String,
@@ -70,7 +70,7 @@ pub struct LegalDocumentRevokeResponse {
     pub revoked_at_ms: i64,
 }
 
-/// Inner-enum pack — keeps every admin legal RPC in a single
+/// Inner-enum pack - keeps every admin legal RPC in a single
 /// `MessageBody::LegalAdminBody` slot. Same shape as `CameraAdminPayload`.
 #[derive(SerdeSerialize, SerdeDeserialize, Debug, Clone, PartialEq)]
 pub enum LegalAdminPayload {

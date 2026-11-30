@@ -1,18 +1,20 @@
 // =============================================================================
 // File: tf-contrib-tag.js
-// Description: <tf-contrib-tag addon="crm"> — cross-addon attribution tag
+// Description: <tf-contrib-tag addon="crm"> - cross-addon attribution tag
 //              with color-coded label per addon domain. Light DOM.
 // Example: <tf-contrib-tag addon="calendar"></tf-contrib-tag>
 // =============================================================================
 
-const ADDON_LABELS = {
-  crm: 'CRM',
-  calendar: 'Calendar',
-  contacts: 'Contacts',
-  billing: 'Billing',
-  activity: 'Activity',
-  ai: 'AI',
-  documents: 'Documents',
+// CRM and AI are names, not words; the rest is worded per language at render time.
+import { I18n } from '/js/i18n.js';
+
+const ADDON_NAMES = { crm: 'CRM', ai: 'AI' };
+const ADDON_LABEL_KEYS = {
+  calendar: 'components.contrib_calendar',
+  contacts: 'components.contrib_contacts',
+  billing: 'components.contrib_billing',
+  activity: 'components.contrib_activity',
+  documents: 'components.contrib_documents',
 };
 
 class TfContribTag extends HTMLElement {
@@ -45,7 +47,8 @@ class TfContribTag extends HTMLElement {
   _update() {
     const addon = (this.getAttribute('addon') || '').toLowerCase();
     this._el.className = `tf-contrib-tag ${addon}`;
-    this._el.textContent = ADDON_LABELS[addon] || addon;
+    this._el.textContent = ADDON_NAMES[addon]
+      || (ADDON_LABEL_KEYS[addon] ? I18n.t(ADDON_LABEL_KEYS[addon]) : addon);
   }
 }
 

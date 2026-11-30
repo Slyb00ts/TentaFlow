@@ -18,6 +18,6 @@ base64 = { workspace = true }
 lz4_flex = { workspace = true, features = ["safe-decode"] }
 
 # Tests build a synthetic compressed voxel frame, so the encode side is needed
-# only for `cargo test` — never in the wasm artifact (decode-only at runtime).
+# only for `cargo test` - never in the wasm artifact (decode-only at runtime).
 [dev-dependencies]
 lz4_flex = { workspace = true, features = ["safe-decode", "safe-encode"] }

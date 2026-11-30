@@ -1,4 +1,4 @@
-# ===== File: prefill.mojo — batched KV append + causal prefill attention (paged) =====
+# ===== File: prefill.mojo - batched KV append + causal prefill attention (paged) =====
 
 from std.gpu import block_dim, block_idx, thread_idx
 from std.gpu.sync import barrier
@@ -9,7 +9,7 @@ from std.memory import stack_allocation
 from std.math import exp
 
 # Prog warunkowego przeskalowania softmaxu. exp(8) ~ 2981, czyli daleko od
-# zakresu f32, a im wyzszy prog tym rzadsze przeskalowania — FA4 raportuje
+# zakresu f32, a im wyzszy prog tym rzadsze przeskalowania - FA4 raportuje
 # okolo dziesieciokrotnie mniej tych operacji.
 comptime SOFTMAX_RESCALE_T: Float32 = 8.0
 from std.gpu.compute.mma import mma, ld_matrix
@@ -34,7 +34,7 @@ def kv_append_batch[kv_dtype: DType](
 ):
     """Scatter T tokens' K/V ([T, n_kv_heads, head_dim]) at positions
     base_pos..base_pos+T. Grid: (T, n_kv_heads). kv_dtype = float16 stores
-    the f16 rows verbatim; float8_e4m3fn casts per value (RN, satfinite) —
+    the f16 rows verbatim; float8_e4m3fn casts per value (RN, satfinite) -
     the scale-free e4m3 range (±448, min denormal 2^-9) covers post-norm
     K/V magnitudes."""
     tok = Int(block_idx.x)
@@ -203,7 +203,7 @@ def attn_prefill[head_dim: Int, kv_dtype: DType, PT: Int](
 
     # Stage the block's Q tile once; rows are read chunk-broadcast (all lanes
     # of a warp hit the same address), so no swizzle is needed. Out-of-range
-    # token rows duplicate the last row — their queries are masked off below.
+    # token rows duplicate the last row - their queries are masked off below.
     comptime for it in range((q_chunks + block_threads - 1) // block_threads):
         c = tid + it * block_threads
         if c < q_chunks:
@@ -266,7 +266,7 @@ def attn_prefill[head_dim: Int, kv_dtype: DType, PT: Int](
             # może mieć h > 0, a mimo to być CAŁY poza oknem. Taki kafel trzeba
             # pominąć, bo inaczej wszystkie lane'y mają score = NEG_INF, maksimum
             # nie rośnie ponad startowe NEG_INF i `exp(score - m)` daje 1.0
-            # zamiast 0 — czyli softmax dostaje masę z pozycji, których nie ma.
+            # zamiast 0 - czyli softmax dostaje masę z pozycji, których nie ma.
             var lo = 0
             if window > 0:
                 aq = base_pos + tq
@@ -278,7 +278,7 @@ def attn_prefill[head_dim: Int, kv_dtype: DType, PT: Int](
             if h > 0:
                 # Lane `lane` scores position pos0+lane against query i. Przy
                 # PT < WARP_SIZE kafel ma mniej wierszy niż fala ma lane'ów, więc
-                # odczyt musi być pod warunkiem — inaczej nadmiarowe lane'y
+                # odczyt musi być pod warunkiem - inaczej nadmiarowe lane'y
                 # czytają LDS poza `ks` (maskowanie samego score jest za późno).
                 var score = NEG_INF
                 if lane < h and pos0 + lane >= lo:
@@ -307,7 +307,7 @@ def attn_prefill[head_dim: Int, kv_dtype: DType, PT: Int](
                     score = dotv.reduce_add() * scale
                 mtile = warp.max(score)
                 # Warunkowe przeskalowanie (FlashAttention-4). Maksimum biezacego
-                # kafla przesuwa `m` DOPIERO gdy urosnie o wiecej niz prog —
+                # kafla przesuwa `m` DOPIERO gdy urosnie o wiecej niz prog -
                 # inaczej zostawiamy stare `m` i pomijamy przeskalowanie `l` i
                 # `acc`. Niezmiennik: po tym warunku zawsze `score <= m[i] + T`,
                 # wiec `p = exp(score - m[i]) <= exp(T)` i akumulacja f32 zostaje
@@ -449,7 +449,7 @@ def attn_prefill_segmented_f16[head_dim: Int, PT: Int](
                 # Iloczyn Q·K przez `v_dot2_f32_f16` zamiast mnozen f32: dwa
                 # MAC-i f16 na takt na linie, czyli polowa instrukcji na te sama
                 # matematyke. Akumulacja zostaje w f32, wiec wynik nie traci
-                # precyzji wzgledem poprzedniej wersji — zmienia sie tylko
+                # precyzji wzgledem poprzedniej wersji - zmienia sie tylko
                 # kolejnosc dodawania (osiem czastkowych sum zamiast jednej
                 # redukcji SIMD na koncu).
                 var dot = Float32(0.0)
@@ -559,7 +559,7 @@ def attn_prefill_fa_mma[head_dim: Int](
     """Tensor-core causal flash-attention prefill over the paged KV cache.
 
     Drop-in for the scalar `attn_prefill` (same f16 I/O contract) but QK^T and
-    P·V run as f16 `m16n8k16` mma with an online softmax kept in registers —
+    P·V run as f16 `m16n8k16` mma with an online softmax kept in registers -
     the Mojo mirror of kernels/cuda/fattn_prefill.cu. Grid: (ceil(T/64), heads),
     block 128 (4 warps). Each warp owns a 16-query m-tile; K/V stream through
     smem tiles of BK positions (V stored transposed [head_dim][key] so the P·V

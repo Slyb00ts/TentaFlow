@@ -35,7 +35,7 @@ pub type OpenAIBody = StreamBody<
     Pin<Box<dyn Stream<Item = std::result::Result<Frame<Bytes>, std::io::Error>> + Send>>,
 >;
 
-/// §2.5 — the `/v1` actor, minted by the unified server while it verified the
+/// §2.5 - the `/v1` actor, minted by the unified server while it verified the
 /// API key (the only place the key → user binding is known) and injected into
 /// the request extensions. A request that reached a handler without one is not
 /// an authenticated external caller (a public path, or an internal call that
@@ -179,7 +179,7 @@ fn core_error_to_response(e: &anyhow::Error) -> Response<OpenAIBody> {
 
 /// resource_type string used in `resource_permissions` for a catalog entry,
 /// derived from its kind. Canonical resource_id is always `entry.id` (model id,
-/// catalog flow id, alias id) — never a published alias/name.
+/// catalog flow id, alias id) - never a published alias/name.
 fn resource_type_for_kind(kind: &CatalogEntryKind) -> &'static str {
     match kind {
         CatalogEntryKind::ServiceModel { .. } => "model",
@@ -189,7 +189,7 @@ fn resource_type_for_kind(kind: &CatalogEntryKind) -> &'static str {
 }
 
 /// Outcome of an authorization check. `ModelNotInCatalog` and `Denied` both
-/// surface as 404 `model_not_found` to callers — we never reveal whether a
+/// surface as 404 `model_not_found` to callers - we never reveal whether a
 /// resource exists.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AuthDecision {
@@ -226,10 +226,10 @@ pub fn authorize_model(
     }
 
     // For aliases the principal must also be allowed on every target it could
-    // actually resolve to — otherwise an alias would let a caller reach a
+    // actually resolve to - otherwise an alias would let a caller reach a
     // model/flow whose own ACL denies them. A target that is NOT advertised
     // (its owning node is offline) is unreachable right now, so the resolver
-    // cannot pick it and there is nothing to authorize — we skip it instead of
+    // cannot pick it and there is nothing to authorize - we skip it instead of
     // denying the whole alias. Denying here defeated the entire point of a
     // fallback chain: the primary going offline (exactly when the fallback
     // matters) would 404 the alias.
@@ -255,7 +255,7 @@ pub fn authorize_model(
 
 /// Whether `principal` may reach this catalog entry. For a published flow we
 /// accept a grant on EITHER its published model name (`entry.id`, what the
-/// catalog/`/v1` advertises) OR its underlying flow id — the dashboard's
+/// catalog/`/v1` advertises) OR its underlying flow id - the dashboard's
 /// access-key wizard grants by flow id, so a grant made in the GUI must
 /// authorize the same flow when called by its published name.
 fn entry_access_allowed(db: &DbPool, entry: &CatalogEntry, principal: &Principal) -> bool {
@@ -276,8 +276,8 @@ fn entry_access_allowed(db: &DbPool, entry: &CatalogEntry, principal: &Principal
 
 /// Central /v1 gate. Called at the top of every handler that accepts a `model`
 /// field. Returns `Err(Response)` (404 `model_not_found`) on any denial, or 401
-/// when no Principal was injected (should not happen — the unified server gate
-/// builds one for every accepted key — but fail-CLOSED here too).
+/// when no Principal was injected (should not happen - the unified server gate
+/// builds one for every accepted key - but fail-CLOSED here too).
 fn v1_authorize(
     router: &Router,
     principal: Option<&Principal>,
@@ -289,7 +289,7 @@ fn v1_authorize(
             return Err(error_response(
                 StatusCode::UNAUTHORIZED,
                 "authentication_error",
-                "Brak Principal dla zadania /v1".to_string(),
+                "Brak Principal dla żądania /v1".to_string(),
             ));
         }
     };
@@ -317,7 +317,7 @@ fn v1_authorize(
 }
 
 /// Publiczny wrapper bramy `/v1` dla modulow obok serwera (np. Anthropic
-/// Messages API). Reuzywa te sama logike ACL co handlery OpenAI — ten sam
+/// Messages API). Reuzywa te sama logike ACL co handlery OpenAI - ten sam
 /// 404 `model_not_found` przy braku/odmowie modelu.
 pub fn v1_authorize_public(
     router: &Router,
@@ -347,7 +347,7 @@ impl OpenAIServer {
     pub fn new(config: ProtocolConfig, router: Arc<Router>) -> Result<Self> {
         if !config.enabled {
             return Err(CoreError::ConfigError {
-                message: "OpenAI API protocol jest wylaczony".to_string(),
+                message: "OpenAI API protocol jest wyłączony".to_string(),
                 source: anyhow::anyhow!("enabled = false"),
             }
             .into());
@@ -368,7 +368,7 @@ impl OpenAIServer {
         let listener = TcpListener::bind(&addr)
             .await
             .map_err(|e| CoreError::NetworkError {
-                message: format!("Nie mozna zbindowac na adresie {}", addr),
+                message: format!("Nie można zbindować na adresie {}", addr),
                 source: e.into(),
             })?;
 
@@ -448,7 +448,7 @@ pub async fn handle_request(
             crate::api::openai::anthropic::handle_messages(req, router).await
         }
 
-        // Anthropic count_tokens — estymacja tokenow wejsciowych.
+        // Anthropic count_tokens - estymacja tokenow wejsciowych.
         ("POST", "/v1/messages/count_tokens") => {
             crate::api::openai::anthropic::handle_count_tokens(req, router).await
         }
@@ -462,7 +462,7 @@ pub async fn handle_request(
         // Audio TTS streaming (TentaFlow-specific, NIE OpenAI-compatible)
         ("POST", "/v1/audio/speech/stream") => handle_audio_tts_stream(req, router).await,
 
-        // Audio flow streaming (Krok 5 — request leci przez flow_engine
+        // Audio flow streaming (Krok 5 - request leci przez flow_engine
         // streaming, audio chunki z `EnvelopeDelta::Audio`. Dla flow z
         // `tts_stream_bridge` audio leci per zdanie; dla blocking flow
         // wychodzi single chunk z całością bytes z BlobStore).
@@ -476,7 +476,7 @@ pub async fn handle_request(
         // Embeddings
         ("POST", "/v1/embeddings") => handle_embeddings(req, router).await,
 
-        // NVIDIA NIM Object-Detection / OCR — reverse-proxy do serwisu wizyjnego
+        // NVIDIA NIM Object-Detection / OCR - reverse-proxy do serwisu wizyjnego
         // (nemotron-ocr, paddle-ocr, detektory YOLOX). Body forwardowane verbatim.
         ("POST", "/v1/infer") => {
             handle_passthrough(
@@ -489,7 +489,7 @@ pub async fn handle_request(
             .await
         }
 
-        // Depth — monocular depth estimation (Depth Anything V3 / MiDaS). Body
+        // Depth - monocular depth estimation (Depth Anything V3 / MiDaS). Body
         // (image in) forwarded verbatim to the depth service; returns a depth map.
         ("POST", "/v1/depth") => {
             handle_passthrough(
@@ -502,7 +502,7 @@ pub async fn handle_request(
             .await
         }
 
-        // Rerank — reverse-proxy do serwisów vLLM `--task score`
+        // Rerank - reverse-proxy do serwisów vLLM `--task score`
         // (nemotron-rerank, nemotron-rerank-vl). Body forwardowane verbatim.
         ("POST", "/v1/rerank") => {
             handle_passthrough(
@@ -515,7 +515,7 @@ pub async fn handle_request(
             .await
         }
 
-        // NVIDIA NeMo Retriever reranking — kontrakt NVIDIA (query/passages →
+        // NVIDIA NeMo Retriever reranking - kontrakt NVIDIA (query/passages →
         // rankings). Zdeployowane kontenery to czysty vLLM i wystawiają tylko
         // Cohere-style `/v1/rerank`, dlatego Core TŁUMACZY request i response,
         // a nie forwarduje verbatim (inaczej kontener zwróciłby 404 na
@@ -531,13 +531,13 @@ pub async fn handle_request(
         // Readiness check - zwraca 200 jesli >=1 backend zdrowy
         ("GET", "/ready") | ("GET", "/v1/ready") => handle_readiness_check(router).await,
 
-        // Lista dostepnych modeli — filtrowana per-Principal (fail-CLOSED).
+        // Lista dostepnych modeli - filtrowana per-Principal (fail-CLOSED).
         ("GET", "/v1/models") => {
             let principal = req.extensions().get::<Principal>().cloned();
             handle_models_list(router, principal.as_ref()).await
         }
 
-        // Publiczna dokumentacja REST API — spec OpenAPI 3.1 (bez auth).
+        // Publiczna dokumentacja REST API - spec OpenAPI 3.1 (bez auth).
         ("GET", "/openapi.json") => {
             let spec = crate::api::openai::openapi::build_spec();
             let body = serde_json::to_vec(&spec).unwrap_or_default();
@@ -550,14 +550,14 @@ pub async fn handle_request(
             crate::api::openai::openapi::docs_html().into_bytes(),
         )),
 
-        // Zbundlowany Scalar JS — samowystarczalne /docs (offline, bez CDN).
+        // Zbundlowany Scalar JS - samowystarczalne /docs (offline, bez CDN).
         ("GET", "/docs/scalar.js") => Ok(asset_response(
             StatusCode::OK,
             "application/javascript; charset=utf-8",
             crate::api::openai::openapi::scalar_js().as_bytes().to_vec(),
         )),
 
-        // TentaBus REST endpoint (plan-app-platform §3.2) — the only `/v1/*`
+        // TentaBus REST endpoint (plan-app-platform §3.2) - the only `/v1/*`
         // shape with dynamic path segments, so it can't be an exact-match
         // arm above. `parse_bus_records_path` handles both the primary
         // `/v1/bus/instances/{instance_id}/topics/{topic}/records` form and
@@ -583,7 +583,7 @@ pub async fn handle_request(
                 .await
         }
 
-        // TentaBus schema registry REST (F3-REST) — same dynamic-segment
+        // TentaBus schema registry REST (F3-REST) - same dynamic-segment
         // reason as the records routes above; the method is part of the route
         // (`GET`/`POST` on `.../versions` are list vs register).
         (m, p) if crate::api::bus_schema_rest::parse_bus_schema_route(m, p).is_some() => {
@@ -773,12 +773,12 @@ async fn handle_chat_completions(
     }
 }
 
-/// Handler dla `/v1/images/generations` (OpenAI-compatible) — generuje obrazy
+/// Handler dla `/v1/images/generations` (OpenAI-compatible) - generuje obrazy
 /// przez zdeployowany serwis ComfyUI. Resolve modelu idzie ta sama sciezka
 /// ACL/resolver co reszta `/v1` (`v1_authorize` + `ServiceSurface::ImageGen`,
 /// input `[Text]`, output `[Image]`). Workflow text2img SD1.5 budowany jest
 /// programowo; ComfyUI kolejkuje go, a Core czeka na PNG-i i zwraca je jako
-/// `b64_json` (domyslnie) — `response_format="url"` nie jest tu wspierany
+/// `b64_json` (domyslnie) - `response_format="url"` nie jest tu wspierany
 /// (brak trwalego storage na te bajty), wiec degradujemy do `b64_json`.
 async fn handle_image_generation(
     req: Request<Incoming>,
@@ -819,7 +819,7 @@ async fn handle_image_generation(
         return Ok(error_response(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
-            "Pole 'prompt' nie moze byc puste".to_string(),
+            "Pole 'prompt' nie może być puste".to_string(),
         ));
     }
 
@@ -828,7 +828,7 @@ async fn handle_image_generation(
     }
 
     // Resolve do lokalnego serwisu (target niesie handle + service_id). Surface
-    // ImageGen, wejscie Text, wyjscie Image — zgodnie z manifestem comfyui.
+    // ImageGen, wejscie Text, wyjscie Image - zgodnie z manifestem comfyui.
     let context_label = "image-gen /v1/images/generations";
     let target = match resolve_local_v1_target(
         &router,
@@ -844,7 +844,7 @@ async fn handle_image_generation(
 
     // Tylko serwisy ComfyUI (engine_id == "comfyui") sa obslugiwane. Inne
     // backendy image-gen (np. stable-diffusion-cpp) maja inne API i sa poza
-    // zakresem tego endpointu — zwracamy jasny blad zamiast zgadywac protokol.
+    // zakresem tego endpointu - zwracamy jasny blad zamiast zgadywac protokol.
     let service_id = match &target {
         crate::services::runtime::target::ResolvedExecutionTarget::Local { service_id, .. } => {
             *service_id
@@ -892,7 +892,7 @@ async fn handle_image_generation(
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
             format!(
-                "model '{}' jest obslugiwany przez backend '{}', a /v1/images/generations wspiera tylko ComfyUI",
+                "model '{}' jest obsługiwany przez backend '{}', a /v1/images/generations wspiera tylko ComfyUI",
                 request.model, engine_id
             ),
         ));
@@ -946,7 +946,7 @@ async fn handle_image_generation(
 
     let wants_url = request.response_format.as_deref() == Some("url");
     if wants_url {
-        warn!("Image-gen: response_format=url nie jest wspierany dla ComfyUI — zwracam b64_json");
+        warn!("Image-gen: response_format=url nie jest wspierany dla ComfyUI - zwracam b64_json");
     }
 
     let client = match ComfyClient::new(base) {
@@ -1114,7 +1114,7 @@ async fn handle_audio_tts(
             return Ok(error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_request_error",
-                format!("Nie mozna odczytac body: {}", e),
+                format!("Nie można odczytać body: {}", e),
             ));
         }
     };
@@ -1135,7 +1135,7 @@ async fn handle_audio_tts(
     }
 
     // Rozwiazanie pola `language`: body klienta -> preferencja uzytkownika -> "en".
-    // Pozwala wymusic jezyk per-request, a jesli brak — backend dostaje jawna
+    // Pozwala wymusic jezyk per-request, a jesli brak - backend dostaje jawna
     // wartosc zamiast polegac na ukrytym domyslnym ustawieniu silnika TTS.
     if tts_request.language.is_none() {
         if let (Some(ref ctx), Some(ref db)) = (user_ctx.as_ref(), router.db.as_ref()) {
@@ -1229,9 +1229,9 @@ async fn handle_audio_tts(
 /// (`TTSRequest` JSON), dostaje `text/event-stream` z audio chunks:
 /// `data: { audio_chunk: "<base64>", mime, sample_rate, finish_reason }\n\n`.
 /// Stream kończy `data: [DONE]\n\n`. Cancel propaguje przez
-/// `CancelOnDropStream` — klient disconnect zatrzymuje emisję
+/// `CancelOnDropStream` - klient disconnect zatrzymuje emisję
 /// kolejnych chunków (limit: backend blocking syntezę i tak skończy
-/// przed cancel — full backend abort wraca z native streaming).
+/// przed cancel - full backend abort wraca z native streaming).
 async fn handle_audio_tts_stream(
     req: Request<Incoming>,
     router: Arc<Router>,
@@ -1250,7 +1250,7 @@ async fn handle_audio_tts_stream(
         .get::<crate::auth::acl::UserContext>()
         .cloned();
     let principal = req.extensions().get::<Principal>().cloned();
-    // Read before the body is consumed — `into_body` moves the request.
+    // Read before the body is consumed - `into_body` moves the request.
     let actor = v1_actor(&req);
 
     let body_bytes = match req.into_body().collect().await {
@@ -1259,7 +1259,7 @@ async fn handle_audio_tts_stream(
             return Ok(error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
-                format!("Nie udalo sie odczytac body: {}", e),
+                format!("Nie udało się odczytać body: {}", e),
             ));
         }
     };
@@ -1275,7 +1275,7 @@ async fn handle_audio_tts_stream(
             }
         };
 
-    // Autorytatywna brama /v1 — egzekwuje default-DENY dla user/group/general
+    // Autorytatywna brama /v1 - egzekwuje default-DENY dla user/group/general
     // (zastepuje dawny check_access_safe widoczny tylko dla UserContext).
     if let Err(resp) = v1_authorize(&router, principal.as_ref(), &api_request.model) {
         return Ok(resp);
@@ -1301,7 +1301,7 @@ async fn handle_audio_tts_stream(
     }
 
     let cancel = tokio_util::sync::CancellationToken::new();
-    // §2.5 — external `/v1` integration; the actor was minted while the API key
+    // §2.5 - external `/v1` integration; the actor was minted while the API key
     // was verified (`v1_actor`), so a service key stays a service key here.
     let provenance = crate::flow_engine::dispatcher::CallProvenance::new(
         crate::flow_engine::dispatcher::FlowOrigin::Api,
@@ -1409,7 +1409,7 @@ async fn handle_audio_tts_stream(
 /// - Direct TTS (gdy admin nie skonfigurował jawnego flow) → blocking path →
 ///   single chunk.
 ///
-/// Cancel propaguje przez `CancelOnDropStream` — hyper drop body → token
+/// Cancel propaguje przez `CancelOnDropStream` - hyper drop body → token
 /// cancel → executor finalizer EOF.
 async fn handle_audio_speech_flow_stream(
     req: Request<Incoming>,
@@ -1437,7 +1437,7 @@ async fn handle_audio_speech_flow_stream(
             return Ok(error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
-                format!("Nie udalo sie odczytac body: {}", e),
+                format!("Nie udało się odczytać body: {}", e),
             ));
         }
     };
@@ -1633,7 +1633,7 @@ async fn handle_audio_transcriptions(
                     return Ok(error_response(
                         StatusCode::BAD_REQUEST,
                         "invalid_request_error",
-                        "Pole 'model' musi poprzedzac 'file' w multipart".to_string(),
+                        "Pole 'model' musi poprzedzać 'file' w multipart".to_string(),
                     ));
                 }
                 filename = field.file_name().map(|s| s.to_string());
@@ -1758,7 +1758,7 @@ async fn handle_audio_transcriptions(
         compression_ratio_threshold,
         // R2d (D.3): pierwszorzedne opcje. Multipart `/v1/audio/transcriptions`
         // jeszcze nie eksponuje `speaker_identification`/`diarization` na wire,
-        // wiec startujemy z domyslnymi (oba false) — kompatybilne z OpenAI API.
+        // wiec startujemy z domyslnymi (oba false) - kompatybilne z OpenAI API.
         options: crate::api::openai::types::SttRequestOptions::default(),
     };
 
@@ -1776,7 +1776,7 @@ async fn handle_audio_transcriptions(
                     return Ok(error_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         "internal_error",
-                        format!("Nie mozna serializowac odpowiedzi: {}", e),
+                        format!("Nie można serializować odpowiedzi: {}", e),
                     ));
                 }
             };
@@ -1941,7 +1941,7 @@ async fn handle_embeddings(
 /// OpenAI (`/v1/infer` NVIDIA NIM, `/v1/rerank` vLLM score). Rozwiązuje model
 /// przez ten sam resolver/ACL co reszta `/v1`, a body przekazuje verbatim do
 /// `endpoint_url` rozwiązanego serwisu pod tą samą ścieżką. Odpowiedź (status +
-/// body) jest kopiowana bez reserializacji — to przezroczysty passthrough.
+/// body) jest kopiowana bez reserializacji - to przezroczysty passthrough.
 async fn handle_passthrough(
     req: Request<Incoming>,
     router: Arc<Router>,
@@ -1961,7 +1961,7 @@ async fn handle_passthrough(
         .get::<crate::auth::acl::UserContext>()
         .cloned();
     let principal = req.extensions().get::<Principal>().cloned();
-    // Read before the body is consumed — `collect` moves the request.
+    // Read before the body is consumed - `collect` moves the request.
     let actor = v1_actor(&req);
 
     let body_bytes = req.collect().await?.to_bytes();
@@ -2007,7 +2007,7 @@ async fn handle_passthrough(
     };
 
     // Embedded vision (`/v1/infer`): silniki wkompilowane w binarkę (detekcja
-    // twarzy/pozy/emocji + OCR) nie wystawiają HTTP — uruchamiamy je in-process
+    // twarzy/pozy/emocji + OCR) nie wystawiają HTTP - uruchamiamy je in-process
     // przez `crate::vision`, zamiast forwardować po sieci. Reszta (`/v1/rerank`,
     // kontenery HTTP) idzie niezmienioną ścieżką passthrough poniżej.
     if let Some(response) = serve_embedded_infer(
@@ -2038,7 +2038,7 @@ async fn handle_passthrough(
             StatusCode::SERVICE_UNAVAILABLE,
             "service_unavailable",
             format!(
-                "model '{}' jest serwisem embedded — {} obsługuje tylko serwisy HTTP",
+                "model '{}' jest serwisem embedded - {} obsługuje tylko serwisy HTTP",
                 model, context_label
             ),
         ));
@@ -2049,7 +2049,7 @@ async fn handle_passthrough(
         Err(resp) => return Ok(resp),
     };
 
-    // `endpoint_url` zwykle kończy się na `/v1` — sklejamy z gołą ścieżką
+    // `endpoint_url` zwykle kończy się na `/v1` - sklejamy z gołą ścieżką
     // (`/infer`, `/rerank`), żeby nie zdublować segmentu `/v1`.
     let base = base.as_str();
     let suffix = forward_path.strip_prefix("/v1").unwrap_or(forward_path);
@@ -2114,7 +2114,7 @@ async fn handle_passthrough(
 /// Rozwiązuje `ResolvedExecutionTarget` przez ten sam resolver/ACL co reszta
 /// `/v1` (autoryzacja MUSI być sprawdzona wcześniej przez `v1_authorize`).
 /// Współdzielone przez passthrough, który dla `/v1/infer` musi rozróżnić
-/// serwis HTTP od silnika embedded — `resolve_local_v1_base_url` tej różnicy
+/// serwis HTTP od silnika embedded - `resolve_local_v1_base_url` tej różnicy
 /// nie zachowuje (zwraca tylko URL albo błąd).
 fn resolve_local_v1_target(
     router: &Router,
@@ -2138,7 +2138,7 @@ fn resolve_local_v1_target(
         }
     };
 
-    // §2.5 — /v1 target resolution only. This context resolves a backend and
+    // §2.5 - /v1 target resolution only. This context resolves a backend and
     // never dispatches a flow, so no event carries its actor; the authenticated
     // /v1 actor is minted in `api::unified_server` and travels the dispatch path.
     let mut ctx = crate::services::runtime::context::ExecutionContext::new(
@@ -2330,7 +2330,7 @@ fn resolve_http_base_from_target(
             StatusCode::SERVICE_UNAVAILABLE,
             "service_unavailable",
             format!(
-                "model '{}' żyje tylko na zdalnym nodzie '{}' — {} obsługuje wyłącznie lokalne serwisy",
+                "model '{}' żyje tylko na zdalnym nodzie '{}' - {} obsługuje wyłącznie lokalne serwisy",
                 model, node_id, context_label
             ),
         )),
@@ -2352,7 +2352,7 @@ async fn infer_embedded_vision(
     model_name: &str,
     engine_id: &str,
     runtime_slot: crate::flow_engine::dispatchers_impl::ModelRuntimeSlot,
-    // §2.5 — the authenticated `/v1` caller, minted while the API key was verified.
+    // §2.5 - the authenticated `/v1` caller, minted while the API key was verified.
     actor: FlowActor,
 ) -> Response<OpenAIBody> {
     let url = match parsed
@@ -2385,7 +2385,7 @@ async fn infer_embedded_vision(
     let images_size_mb = bytes.len() as f64 / (1024.0 * 1024.0);
 
     // Dekodujemy do RGB8 tym samym wzorcem co `dispatch/handlers.rs` (ścieżka
-    // Encoded) — `image` rozpoznaje format z nagłówka pliku.
+    // Encoded) - `image` rozpoznaje format z nagłówka pliku.
     let (rgb, width, height) = match image::load_from_memory(&bytes) {
         Ok(img) => {
             use image::GenericImageView;
@@ -2402,7 +2402,7 @@ async fn infer_embedded_vision(
     };
 
     // OCR embedded (onnx-ocr/apple-ocr/plate-ocr) nie ma odpowiednika w
-    // `VisionEngineKind` — rozpoznajemy go po engine_id i obsługujemy przez
+    // `VisionEngineKind` - rozpoznajemy go po engine_id i obsługujemy przez
     // `VisionDispatcher` (in-process runner / Burn PlateOcr), zwracając kontrakt
     // OCR NVIDIA z pojedynczą detekcją obejmującą cały kadr (jak paddle-ocr).
     if is_embedded_ocr_engine(engine_id) {
@@ -2414,7 +2414,7 @@ async fn infer_embedded_vision(
             height,
             alias: model_name.to_string(),
             caller_addon_id: None,
-            // §2.5 — external `/v1` integration, with the key's own actor.
+            // §2.5 - external `/v1` integration, with the key's own actor.
             provenance: crate::flow_engine::dispatcher::CallProvenance::new(
                 crate::flow_engine::dispatcher::FlowOrigin::Api,
                 actor,
@@ -2457,7 +2457,7 @@ async fn infer_embedded_vision(
 }
 
 /// Buduje kontrakt OCR NVIDIA NIM z pojedynczą detekcją obejmującą cały kadr
-/// (PaddleOCR/Apple Vision transkrybują całą stronę, bez ramek per-region) —
+/// (PaddleOCR/Apple Vision transkrybują całą stronę, bez ramek per-region) -
 /// identyczny kształt jak kontener `paddle-ocr`.
 fn ocr_response_json(text: String, images_size_mb: f64) -> Vec<u8> {
     let body = serde_json::json!({
@@ -2499,7 +2499,7 @@ fn vision_infer_to_json(out: crate::vision::InferOutput, w: f32, h: f32) -> serd
                         "y_max": norm_y(y2),
                         "confidence": f.score,
                     });
-                    // Keypointy to rozszerzenie poza NIM — dołączamy je gdy
+                    // Keypointy to rozszerzenie poza NIM - dołączamy je gdy
                     // detektor ma głowę keypointów (np. yolov8-face/scrfd).
                     if let Some(kps) = f.keypoints {
                         obj["keypoints"] = serde_json::Value::Array(
@@ -2518,7 +2518,7 @@ fn vision_infer_to_json(out: crate::vision::InferOutput, w: f32, h: f32) -> serd
             })
         }
         InferOutput::Poses(poses) => {
-            // NIM nie ma kontraktu pozy — emitujemy jawny, rozszerzony kształt.
+            // NIM nie ma kontraktu pozy - emitujemy jawny, rozszerzony kształt.
             let arr: Vec<serde_json::Value> = poses
                 .iter()
                 .map(|p| {
@@ -2563,11 +2563,11 @@ fn vision_infer_to_json(out: crate::vision::InferOutput, w: f32, h: f32) -> serd
     }
 }
 
-/// Rdzeń rozwiązywania lokalnego `<base>/v1` — bez warstwy HTTP. Zwraca czysty
+/// Rdzeń rozwiązywania lokalnego `<base>/v1` - bez warstwy HTTP. Zwraca czysty
 /// `Err(String)` z gotowym komunikatem, żeby mógł go użyć zarówno `rerank_forward`
 /// (propaguje `String` dalej do wywołującego handlera protokołu binarnego jako
 /// `ProtocolError`) jak i inni callerzy, którzy sami decydują jak opakować błąd.
-/// Współdzielona, jedyna implementacja resolve dla obu tierów — bez duplikacji
+/// Współdzielona, jedyna implementacja resolve dla obu tierów - bez duplikacji
 /// logiki katalogu/ACL.
 ///
 /// Alongside the base URL it returns the service's in-flight slot; the caller
@@ -2585,7 +2585,7 @@ pub async fn resolve_local_v1_base_url(
         None => return Err("Executor niedostępny".to_string().into()),
     };
 
-    // §2.5 — /v1 target resolution only. This context resolves a backend and
+    // §2.5 - /v1 target resolution only. This context resolves a backend and
     // never dispatches a flow, so no event carries its actor; the authenticated
     // /v1 actor is minted in `api::unified_server` and travels the dispatch path.
     let mut ctx = crate::services::runtime::context::ExecutionContext::new(
@@ -2650,7 +2650,7 @@ pub async fn resolve_local_v1_base_url(
     }
 }
 
-/// Embedded reranker (llama.cpp GGUF or MLX) — scores IN-PROCESS through the
+/// Embedded reranker (llama.cpp GGUF or MLX) - scores IN-PROCESS through the
 /// same `embedded_rerank` the executor uses instead of an HTTP forward. `None`
 /// when the rerank service is not embedded (the caller takes the HTTP path).
 async fn try_embedded_rerank(
@@ -2664,7 +2664,7 @@ async fn try_embedded_rerank(
     context_label: &str,
 ) -> Option<std::result::Result<tentaflow_protocol::RerankResult, V1Failure>> {
     let executor = router.executor()?;
-    // §2.5 — /v1 target resolution only. This context resolves a backend and
+    // §2.5 - /v1 target resolution only. This context resolves a backend and
     // never dispatches a flow, so no event carries its actor; the authenticated
     // /v1 actor is minted in `api::unified_server` and travels the dispatch path.
     let mut ctx = crate::services::runtime::context::ExecutionContext::new(
@@ -2730,7 +2730,7 @@ async fn try_embedded_rerank(
 
 /// Współdzielona ścieżka forwardu rerankingu (resolve serwisu Rerank + POST na
 /// Cohere-style `<base>/v1/rerank` + parsowanie odpowiedzi vLLM). Używana przez
-/// HTTP `/v1/ranking` (Tier 2) ORAZ natywny handler `RerankRequest` (Tier 1) —
+/// HTTP `/v1/ranking` (Tier 2) ORAZ natywny handler `RerankRequest` (Tier 1) -
 /// jedna implementacja forwardu, zero duplikacji logiki HTTP.
 ///
 /// Autoryzacja modelu (`v1_authorize` / `#[policy]`) MUSI być sprawdzona przez
@@ -2879,7 +2879,7 @@ pub async fn rerank_forward(
 /// musi TŁUMACZYĆ, a nie forwardować:
 /// - request NVIDIA `{query:{text}|"q", passages:[{text}], truncate}` →
 ///   vLLM `{model, query:"q", documents:[...]}` (`truncate` nie jest
-///   forwardowane — vLLM je ignoruje),
+///   forwardowane - vLLM je ignoruje),
 /// - response vLLM `{results:[{index, relevance_score, ...}]}` →
 ///   NVIDIA `{rankings:[{index, logit}]}` z zachowaniem oryginalnego `index`
 ///   i sortowania malejąco po score.
@@ -2988,7 +2988,7 @@ async fn handle_ranking(
     }
 
     // Resolve serwisu + forward na Cohere-style `/v1/rerank` współdzielony z
-    // natywnym handlerem `RerankRequest` — Tier 2 dokleja tylko tłumaczenie
+    // natywnym handlerem `RerankRequest` - Tier 2 dokleja tylko tłumaczenie
     // kontraktu NVIDIA (request `passages` → `documents`, response `results`
     // → `rankings` z `logit`).
     let rerank = match rerank_forward(
@@ -3147,7 +3147,7 @@ async fn handle_models_list(
 /// Capability flag for `/v1/models`: whether `response_format` (json_object /
 /// json_schema) reaches the engine intact. True only when the chat surface is
 /// served by a LOCAL service over plain HTTP (vLLM, SGLang, llama-server,
-/// ollama, OpenAI-compatible upstreams) — `BackendClient` serializes the full
+/// ollama, OpenAI-compatible upstreams) - `BackendClient` serializes the full
 /// `ChatCompletionRequest`. Embedded engines (llama.cpp in-process, MLX),
 /// QUIC sidecars, mesh-forwarded instances and published flows all rebuild the
 /// request without `response_format`, so they report false. An alias inherits
@@ -3212,7 +3212,7 @@ fn is_debug_route_openai(headers: &hyper::header::HeaderMap, uri: &hyper::Uri) -
 }
 
 /// Etap 2: czy klient prosi o trailery (`X-Want-Trailers: true`)? Streaming
-/// SSE ignoruje to dziś (HTTP/2 trailers wraca w stage 3) — używane tylko
+/// SSE ignoruje to dziś (HTTP/2 trailers wraca w stage 3) - używane tylko
 /// dla blocking response (chat / embeddings non-stream).
 fn wants_trailers(headers: &hyper::header::HeaderMap) -> bool {
     headers

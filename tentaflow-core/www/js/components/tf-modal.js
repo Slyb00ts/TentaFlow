@@ -1,15 +1,16 @@
 // =============================================================================
 // File: tf-modal.js
-// Description: <tf-modal> — modal/drawer overlay component.
+// Description: <tf-modal> - modal/drawer overlay component.
 //   Attributes: open (boolean), title, subtitle, variant (modal|drawer-right|
 //   drawer-left|drawer-bottom|drawer-top), size (xs|sm|md|lg|xl|xxl|fullscreen),
-//   no-dismiss (boolean — ESC/backdrop do not close), no-close (boolean —
+//   no-dismiss (boolean - ESC/backdrop do not close), no-close (boolean -
 //   hides the header close button).
 //   Events: close.
 //   Static: TfModal.open({title, body, actions}) → Promise.
 // =============================================================================
 
 // Footer action buttons in the static .open() API are tf-button elements.
+import { I18n } from '/js/i18n.js';
 import './tf-button.js';
 
 const MODAL_SIZE_CLASSES = [
@@ -89,7 +90,7 @@ class TfModal extends HTMLElement {
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'tf-modal-close';
-    closeBtn.setAttribute('aria-label', 'Close');
+    closeBtn.setAttribute('aria-label', I18n.t('common.close'));
     closeBtn.textContent = '×';
     closeBtn.addEventListener('click', () => this._dismiss());
     header.appendChild(closeBtn);

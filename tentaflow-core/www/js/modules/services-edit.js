@@ -1,14 +1,14 @@
 // =============================================================================
-// File: modules/services-edit.js — Edit Service modal (CBOR binary)
+// File: modules/services-edit.js - Edit Service modal (CBOR binary)
 // Otwierany przyciskiem ✏️ w wierszu Services. Zmiany wysyłane przez
 // ApiBinary.action('serviceUpdateRequest', ...). VRAM hint pollowany co 2s
-// (ApiBinary.action('serviceVramHintRequest', {gpu_index: 0})) — pasek
+// (ApiBinary.action('serviceVramHintRequest', {gpu_index: 0})) - pasek
 // pokazuje co już zajmuje GPU + podpowiada gpu_memory_utilization
 // uwzględniając desktop reserve.
 //
 // Layout zgodny z designem: services-edit-modal-20260508/index.html
 // (Stan B). Reużywa stylów z deploy-wizard (.modal-shell, .opt-card,
-// .preset-card, .adv-section, .adv-vram-bar etc.) — frontend musi mieć
+// .preset-card, .adv-section, .adv-vram-bar etc.) - frontend musi mieć
 // te style w services.css albo deploy-wizard.css załadowane.
 // =============================================================================
 
@@ -18,7 +18,7 @@ import * as ManifestStore from '/js/modules/catalog/manifest-store.js';
 import { limitRefusal, limitsDelta, initialValues, limitsEditable, limitsAfterSave, limitsFromService, readLimits, renderLimitsSection, savePlan, showLimitProblems, validateLimits } from '/js/modules/services-limits.js';
 
 // True when the engine is served by CUDA vLLM (manifest backend="vllm", not the
-// Metal variant) — single source of truth shared with the deploy wizard and the
+// Metal variant) - single source of truth shared with the deploy wizard and the
 // Rust `Engine::is_cuda_vllm`, replacing the old `engineId === 'vllm'` literal so
 // every vLLM-backed engine (embed / rerank / VL) also gets the VRAM calculator.
 function engineUsesCudaVllm(engineId) {
@@ -50,7 +50,7 @@ function showModal(overlay) {
 
 export async function openEditModal(svc, opts = {}) {
   closeModal();
-  // External cloud providers don't expose a model/VRAM config — editing them
+  // External cloud providers don't expose a model/VRAM config - editing them
   // means picking which of the provider's live models become available.
   if ((svc.deployMethod || '') === 'external') {
     return openExternalModelPicker(svc, opts);
@@ -106,7 +106,7 @@ export async function openEditModal(svc, opts = {}) {
     });
   });
 
-  // GPU memory slider — debounced VRAM recommendation refresh.
+  // GPU memory slider - debounced VRAM recommendation refresh.
   const slider = overlay.querySelector('[data-mu-slider]');
   const sliderVal = overlay.querySelector('[data-mu-value]');
   if (slider) {
@@ -116,7 +116,7 @@ export async function openEditModal(svc, opts = {}) {
     });
   }
   // Inputy max_model_len / max_num_seqs / KV dtype / preset zmieniają model
-  // lub config — recompute estimate.
+  // lub config - recompute estimate.
   ['data-max-model-len', 'data-max-num-seqs', 'data-max-batched', 'data-kv-dtype'].forEach((sel) => {
     const el = overlay.querySelector(`[${sel}]`);
     if (el) el.addEventListener('change', () => scheduleRecommendRefresh(overlay, svc, engineId));
@@ -125,7 +125,7 @@ export async function openEditModal(svc, opts = {}) {
     card.addEventListener('click', () => scheduleRecommendRefresh(overlay, svc, engineId));
   });
 
-  // HuggingFace search w Custom mode (publiczne API HF, nie nasz CBOR —
+  // HuggingFace search w Custom mode (publiczne API HF, nie nasz CBOR -
   // to bezpośredni katalog modeli HF, nie wewnętrzny stan tentaflow).
   const customInput = overlay.querySelector('[data-custom-repo-input]');
   if (customInput) {
@@ -148,8 +148,8 @@ export async function openEditModal(svc, opts = {}) {
   overlay.querySelectorAll('[data-limit]').forEach((input) => input.addEventListener('input', () => showLimitProblems(overlay, {})));
 
   // Save handler
-  const saveLabel = I18n.t('services_edit.save') || 'Zapisz i restartuj';
-  const savingLabel = I18n.t('services_edit.saving') || 'Zapisuję…';
+  const saveLabel = I18n.t('services_edit.save');
+  const savingLabel = I18n.t('services_edit.saving');
   overlay.querySelector('[data-save]').addEventListener('click', async () => {
     const saveBtn = overlay.querySelector('[data-save]');
     const editable = limitsEditable(svc);
@@ -191,7 +191,7 @@ export async function openEditModal(svc, opts = {}) {
     }
   });
 
-  // VRAM hint live poll (2s) — pasek "co używa GPU teraz"
+  // VRAM hint live poll (2s) - pasek "co używa GPU teraz"
   startVramPoll(overlay, svc.id);
   // Pierwszy estimate VRAM (HF config.json + estimate_vllm_vram).
   if (isVllm) scheduleRecommendRefresh(overlay, svc, engineId);
@@ -209,8 +209,8 @@ async function openExternalModelPicker(svc, opts = {}) {
   overlay.innerHTML = `
     <div class="modal-shell">
       <div class="modal-head">
-        <h2>${escapeHtml(svc.displayName || svc.engineId)} — ${escapeHtml(I18n.t('external.select_models'))}</h2>
-        <button class="modal-x" data-close aria-label="close">×</button>
+        <h2>${escapeHtml(svc.displayName || svc.engineId)} - ${escapeHtml(I18n.t('external.select_models'))}</h2>
+        <button class="modal-x" data-close aria-label="${escapeAttr(I18n.t('services_edit.close'))}">×</button>
       </div>
       <div class="modal-body">
         <p class="form-hint">${escapeHtml(I18n.t('external.select_models_hint'))}</p>
@@ -379,7 +379,7 @@ function closeModal() {
 // Debounced refresh kalkulatora VRAM. Po zmianie modelu / ctx / utilization
 // czekamy 250ms zeby uniknąć spam HF API i auto-fit calls. Backend
 // `DeployVllmRecommendRequest` fetchuje config.json modelu z HF (cache po
-// stronie reqwest) i odpala `estimate_vllm_vram` — to ten SAM kalkulator
+// stronie reqwest) i odpala `estimate_vllm_vram` - to ten SAM kalkulator
 // którego używa wizard krok Advanced. KPI grid + segmentowy pasek w VRAM
 // card są renderowane z `vram_estimate` (model_weights_gb/kv_cache_gb/
 // activations_gb/per_gpu_gb/fits_per_gpu/warnings).
@@ -404,7 +404,7 @@ async function fetchRecommendation(overlay, _svc) {
   if (sel) modelRepo = sel.dataset.presetRepo;
   if (!modelRepo && customInput && customInput.value.trim()) modelRepo = customInput.value.trim();
   if (!modelRepo) {
-    card.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.no_model') || 'Wybierz model żeby policzyć VRAM.')}</div>`;
+    card.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.no_model'))}</div>`;
     return;
   }
 
@@ -413,7 +413,7 @@ async function fetchRecommendation(overlay, _svc) {
   const maxNumSeqs = overlay.querySelector('[data-max-num-seqs]');
   const kvDtype = overlay.querySelector('[data-kv-dtype]');
 
-  // Pobierz aktualne GPU specs (z VRAM hint snapshot — zostaje cached).
+  // Pobierz aktualne GPU specs (z VRAM hint snapshot - zostaje cached).
   let gpus = [];
   try {
     const res = await ApiBinary.action('serviceVramHintRequest', { gpuIndex: 0 });
@@ -426,11 +426,11 @@ async function fetchRecommendation(overlay, _svc) {
     }
   } catch (_e) {}
   if (gpus.length === 0) {
-    card.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.no_gpu') || 'GPU nie wykryte (nvidia-smi).')}</div>`;
+    card.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.no_gpu'))}</div>`;
     return;
   }
 
-  card.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.loading') || 'Liczenie VRAM z config.json modelu HF…')}</div>`;
+  card.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.loading'))}</div>`;
 
   const reqPayload = {
     model: modelRepo,
@@ -466,12 +466,12 @@ function renderRecommendation(card, r) {
     : v.totalGb || 0;
   const fitsPct = totalGb > 0 ? Math.min(200, Math.round((v.totalGb / totalGb) * 100)) : 0;
   const fits = v.fitsPerGpu !== false;
-  const tk = (k) => I18n.t(`services_edit.vram.${k}`) || k;
+  const tk = (k) => I18n.t(`services_edit.vram.${k}`);
 
   const pillCls = fits ? 'ok' : 'danger';
   const pillTxt = fits
-    ? (I18n.t('services_edit.vram.pill_fits') || 'Mieści się')
-    : (I18n.t('services_edit.vram.pill_oom') || 'Nie mieści się');
+    ? (I18n.t('services_edit.vram.pill_fits'))
+    : (I18n.t('services_edit.vram.pill_oom'));
 
   const weightsGb = (v.modelWeightsGb || 0).toFixed(1);
   const kvGb = (v.kvCacheGb || 0).toFixed(1);
@@ -506,14 +506,14 @@ function renderRecommendation(card, r) {
 async function doHfSearch(overlay, query, svc, engineId) {
   const box = overlay.querySelector('[data-hf-results]');
   if (!box) return;
-  box.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('common.loading') || '…')}</div>`;
+  box.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('common.loading'))}</div>`;
   try {
     const url = `https://huggingface.co/api/models?search=${encodeURIComponent(query)}&limit=15&sort=downloads&direction=-1`;
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`HF API ${resp.status}`);
     const data = await resp.json();
     if (!Array.isArray(data) || data.length === 0) {
-      box.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.hf_no_results') || 'No matches.')}</div>`;
+      box.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.hf_no_results'))}</div>`;
       return;
     }
     box.innerHTML = data.map((m) => {
@@ -529,7 +529,7 @@ async function doHfSearch(overlay, query, svc, engineId) {
           ${info ? `<div style="font-size:10.5px;color:var(--text-3);margin-top:2px;">${escapeHtml(info)}</div>` : ''}
         </div>`;
     }).join('');
-    // Click handler — set input value + trigger VRAM recompute.
+    // Click handler - set input value + trigger VRAM recompute.
     box.querySelectorAll('[data-hf-pick]').forEach((it) => {
       it.addEventListener('click', () => {
         const repo = it.dataset.hfPick;
@@ -568,7 +568,7 @@ function startVramPoll(overlay, serviceId) {
       });
       renderVramSnapshot(overlay, res);
     } catch (_e) {
-      // silent — overlay zostawia ostatni snapshot
+      // silent - overlay zostawia ostatni snapshot
     }
   };
   tick();
@@ -578,7 +578,7 @@ function startVramPoll(overlay, serviceId) {
 function renderVramSnapshot(overlay, res) {
   if (!res || !Array.isArray(res.gpus) || res.gpus.length === 0) {
     const wrap = overlay.querySelector('[data-vram-bar]');
-    if (wrap) wrap.innerHTML = '<div style="font-size:11px;color:var(--text-3);">GPU nie wykryte (brak nvidia-smi).</div>';
+    if (wrap) wrap.innerHTML = `<div style="font-size:11px;color:var(--text-3);">${escapeHtml(I18n.t('services_edit.vram.no_gpu'))}</div>`;
     return;
   }
   const gpu = res.gpus[0];
@@ -604,14 +604,14 @@ function renderVramSnapshot(overlay, res) {
   const free = (gpu.freeMib || 0).toLocaleString();
   const recommended = res.recommendedUtilization;
   const recommendHtml = recommended != null
-    ? `<span style="color:var(--text-2);">Rekomendowane: <b style="color:var(--success);font-family:'JetBrains Mono',monospace;">${recommended.toFixed(2)}</b></span>`
+    ? `<span style="color:var(--text-2);">${escapeHtml(I18n.t('services_edit.vram_recommended'))} <b style="color:var(--success);font-family:'JetBrains Mono',monospace;">${recommended.toFixed(2)}</b></span>`
     : '';
 
   const bar = overlay.querySelector('[data-vram-bar]');
   if (bar) {
     bar.innerHTML = `
       <div class="adv-extern-head">
-        <span>Co już używa GPU 0 (${escapeHtml(gpu.gpuName || '?')}, ${(totalMib/1024).toFixed(1)} GB)</span>
+        <span>${escapeHtml(I18n.t('services_edit.vram_external_used', { gpu: gpu.gpuName || '?', size: (totalMib / 1024).toFixed(1) }))}</span>
         <span class="extern-total">${externalMib.toLocaleString()} MiB · ${externalPct.toFixed(1)}%</span>
       </div>
       <div class="adv-extern-bar">
@@ -621,8 +621,8 @@ function renderVramSnapshot(overlay, res) {
       </div>
       <div class="adv-extern-procs">${procsHtml}</div>
       <div class="extern-foot">
-        <span>Refresh co 2s · nvidia-smi</span>
-        <span style="color:var(--text-2);">Wolne: <b style="color:var(--success);font-family:'JetBrains Mono',monospace;">${free} MiB</b> · ${recommendHtml}</span>
+        <span>${escapeHtml(I18n.t('services_edit.vram_refresh_note'))}</span>
+        <span style="color:var(--text-2);">${escapeHtml(I18n.t('services_edit.vram_free'))} <b style="color:var(--success);font-family:'JetBrains Mono',monospace;">${free} MiB</b> · ${recommendHtml}</span>
       </div>`;
   }
   updateVramFitBanner(overlay);
@@ -631,7 +631,7 @@ function renderVramSnapshot(overlay, res) {
 function updateVramFitBanner(overlay) {
   // Prosty banner: gdy slider value × total > free + external (wgl. fit
   // estymacji), ostrzegamy. Dokładny KV cache estimate wymaga manifest
-  // schema — MVP pokazuje tylko czy raw cap mieści się w free.
+  // schema - MVP pokazuje tylko czy raw cap mieści się w free.
   // TODO Krok 9: integracja z catalog VRAM calculator (recommend API).
 }
 
@@ -705,7 +705,7 @@ function renderShell(svc, engineId, cfg, isVllm, initialPresetId, initialModelRe
   const dotCls = status === 'running' ? 'ok' : (status === 'failed' ? '' : 'warn');
   const headMeta = `#${svc.id} · ${svc.endpointUrl ? svc.endpointUrl.replace(/^https?:\/\/[^/]*/, '') : ''} · ${svc.status}`;
   const restartWarn = isStarting || status === 'running' || status === 'degraded';
-  const tk = (k) => I18n.t(`services_edit.${k}`) || k;
+  const tk = (k) => I18n.t(`services_edit.${k}`);
 
   return `
     <div class="modal-shell" style="margin-top:5vh;">
@@ -853,7 +853,7 @@ function renderVramSection(tk) {
       <div class="body-section-title">${escapeHtml(tk('vram_title'))}</div>
       <div class="adv-section">
         <div data-vram-card>
-          <div style="font-size:11px;color:var(--text-3);">${escapeHtml(tk('vram.loading') || 'Liczenie…')}</div>
+          <div style="font-size:11px;color:var(--text-3);">${escapeHtml(tk('vram.loading'))}</div>
         </div>
         <div class="adv-extern" data-vram-bar style="margin-top:14px;">
           <div style="font-size:11px;color:var(--text-3);">${escapeHtml(tk('vram_external_loading'))}</div>

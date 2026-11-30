@@ -1,19 +1,19 @@
-// ===== File: flow_engine/node_adapters/bus_publish.rs —
+// ===== File: flow_engine/node_adapters/bus_publish.rs -
 // BusPublishNodeAdapter (node_type "bus_publish", category "output"). A
-// sink-ish side-effect node — publishes the inbound envelope's payload as one
+// sink-ish side-effect node - publishes the inbound envelope's payload as one
 // TentaBus record and passes the envelope through unchanged (same shape as
 // `persist_turn`/`store`: `in` (Any) -> `full` (Any)), so a flow can keep
 // processing after the publish (e.g. `bus_publish -> output`).
 //
-// Config (PLAN §6.3): `instance_id` (plain string, required — the target
+// Config (PLAN §6.3): `instance_id` (plain string, required - the target
 // TentaBus instance, plan-app-platform §3.3; read exactly like `topic`, no
 // fallback), `topic` (plain string, required), `key` (CEL, optional
-// — partition key), `headers` (object of `{header_name: CEL}`, optional —
+// - partition key), `headers` (object of `{header_name: CEL}`, optional -
 // evaluated per-key, NOT the generic executor-level `io_mapping.rs`, which
 // only reads the reserved `input_mapping`/`output_mapping` keys),
-// `content_type` (optional — folded into a `content-type` header rather than
+// `content_type` (optional - folded into a `content-type` header rather than
 // a dedicated `PublishRecord` field, since the wire record has none),
-// `create_if_missing` (bool, default false — on `TopicNotFound`, calls
+// `create_if_missing` (bool, default false - on `TopicNotFound`, calls
 // `autocreate_topic` with default options and retries once; that call is
 // itself subject to the org's `bus.autocreate` ceiling, PLAN §7.2, so this
 // flag opts in rather than decides).
@@ -21,7 +21,7 @@
 // Payload: `expr::flow_value_to_json` on the inbound payload gives a uniform
 // JSON projection for EVERY `FlowValue` variant (Text -> string, Json ->
 // passthrough, a blob variant -> a small `{kind, mime, size_bytes}`
-// descriptor — never bytes, matching PLAN §2.4's "topic carries a manifest,
+// descriptor - never bytes, matching PLAN §2.4's "topic carries a manifest,
 // not the blob"). A `String` result publishes as raw UTF-8 (no JSON quoting,
 // so a Text payload lands as plain text); anything else publishes as its
 // JSON-serialized bytes. =====
@@ -57,7 +57,7 @@ impl Default for BusPublishNodeAdapter {
 }
 
 /// Builds the `BusCallContext` this node publishes under, from the flow run's
-/// own provenance — never a fabricated identity (§2.5 discipline: the
+/// own provenance - never a fabricated identity (§2.5 discipline: the
 /// executing flow's actor/origin/correlation carry straight through, the same
 /// way `bus::mod`'s own doc says `BusCallContext` mirrors `ExecutionContext`).
 fn call_context(ctx: &ExecutionContext, svc: &bus::BusService) -> BusCallContext {
@@ -77,7 +77,7 @@ fn call_context(ctx: &ExecutionContext, svc: &bus::BusService) -> BusCallContext
 }
 
 /// The run's own actor, with its own kind. A run without an actor id acts for
-/// the user it resolves to, so that user's rules apply — never the kind the
+/// the user it resolves to, so that user's rules apply - never the kind the
 /// run's origin (e.g. an addon that started it) would suggest: the topic ACL
 /// and the data-hiding rules match the actor only against rows of its kind.
 fn call_actor(ctx: &ExecutionContext) -> (Option<String>, ActorKind) {
@@ -91,7 +91,7 @@ fn call_actor(ctx: &ExecutionContext) -> (Option<String>, ActorKind) {
 /// Evaluates each `headers` config entry (`{name: CEL}`) against the inbound
 /// envelope's scope. A `String` result becomes its raw UTF-8 bytes; any other
 /// JSON value is serialized. `content_type`, when set, adds/overrides the
-/// `content-type` header — evaluated headers win only if a flow author
+/// `content-type` header - evaluated headers win only if a flow author
 /// explicitly names `content-type` in `headers` too, since that is a more
 /// specific per-call statement than the node's blanket default.
 fn build_headers(
@@ -147,7 +147,7 @@ fn build_key(node: &FlowNode, scope: &ExprScope) -> Result<Option<Bytes>> {
 
 /// Reads and validates the required `instance_id` config key, exactly like
 /// `topic` (plan-app-platform §3.3): trimmed, non-empty, `BusInstanceId::
-/// parse`. No fallback — an instance has no sensible default (see
+/// parse`. No fallback - an instance has no sensible default (see
 /// `ConsumeConfig::instance_id`'s doc for the same rationale).
 fn parse_instance_id(node: &FlowNode) -> Result<BusInstanceId> {
     let raw = node
@@ -241,11 +241,11 @@ impl NodeAdapter for BusPublishNodeAdapter {
         };
         // `BusService::publish` (and `create_topic`) block internally
         // (`Partition::append_batch` uses `blocking_recv` on its own
-        // channel) — `bus::mod`'s own doc requires every async caller to go
+        // channel) - `bus::mod`'s own doc requires every async caller to go
         // through `spawn_blocking`. `execute()` runs on the Tokio runtime via
         // `execute_blocking`'s node scheduler, so calling either directly
         // here panics ("cannot block the current thread from within a
-        // runtime") the moment this node actually runs — caught by the P11
+        // runtime") the moment this node actually runs - caught by the P11
         // gate test (`tests/bus_flow_chain_p11_gate.rs`), never exercised
         // live before it.
         let topic_for_task = topic.clone();
@@ -310,9 +310,9 @@ fn publish_failure_reason(error: &bus::BusServiceError, target: &str) -> String 
 /// records (always exactly 1 here, a single-record batch) were diverted to
 /// `__dlq.<topic>` for failing schema validation under `validation = dlq`.
 /// `bus_publish_schema_dropped`: how many failed validation AND could not be
-/// quarantined — lost, neither appended nor in the DLQ. Both are always
+/// quarantined - lost, neither appended nor in the DLQ. Both are always
 /// present, unlike `bus_publish_partition`/`_offset`, which exist only when
-/// the record actually landed in a partition — so a downstream node can
+/// the record actually landed in a partition - so a downstream node can
 /// branch on appended / quarantined / lost.
 fn record_publish_outcome(out: &mut FlowEnvelope, result: &bus::PublishResult) {
     out.meta.insert(
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(failure.reason(), "no write permission on topic B");
     }
 
-    /// A run that an addon started for a user publishes as that user — its
+    /// A run that an addon started for a user publishes as that user - its
     /// actor kind, not its origin, decides which access rows apply, so the
     /// user's deny rows cannot be sidestepped by the origin label.
     #[test]
@@ -549,7 +549,7 @@ mod tests {
     }
 
     /// A record that failed validation and could not be quarantined is
-    /// reported as lost — not as appended (no partition/offset) and not as
+    /// reported as lost - not as appended (no partition/offset) and not as
     /// quarantined.
     #[test]
     fn a_dropped_record_is_reported_as_lost_not_appended() {

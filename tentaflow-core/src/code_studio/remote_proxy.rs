@@ -1,4 +1,4 @@
-// ===== File: code_studio/remote_proxy.rs — a workspace runs on its owner node, and only there =====
+// ===== File: code_studio/remote_proxy.rs - a workspace runs on its owner node, and only there =====
 //
 // §3 of the plan is blunt about the split: the node showing the dashboard has a
 // proxy and NO decision logic. It serializes the request, mints a
@@ -7,8 +7,8 @@
 // does not open a workspace database, it does not decide anything.
 //
 // The owner node does the opposite: it verifies the assertion (identity only),
-// then authorizes FROM SCRATCH — permission matrix, org membership, workspace
-// role, PEP, containment — and executes through the SAME handler a local caller
+// then authorizes FROM SCRATCH - permission matrix, org membership, workspace
+// role, PEP, containment - and executes through the SAME handler a local caller
 // would reach. There is exactly one implementation of Code Studio behaviour;
 // this module is transport.
 //
@@ -101,8 +101,8 @@ async fn announce_assertion_keys(state: &Arc<AppState>) {
 ///
 /// `install_owner_context` is the only writer, so this is `None` until the
 /// server has booted (and in a unit test that never boots one). Callers outside
-/// the mesh receive path use it for what only the process as a whole can own —
-/// the model router behind the semantic index, for instance — and must treat
+/// the mesh receive path use it for what only the process as a whole can own -
+/// the model router behind the semantic index, for instance - and must treat
 /// `None` as "this capability is not wired on this node", never as an error.
 pub fn node_state() -> Option<&'static Arc<AppState>> {
     OWNER_STATE.get()
@@ -115,7 +115,7 @@ pub fn node_state() -> Option<&'static Arc<AppState>> {
 /// Identity of one forwarded call, computed identically on both nodes.
 ///
 /// It is `operations::op_id` with the UI origin and the payload digest as the
-/// origin id, so the same request re-sent after a timeout yields the same id —
+/// origin id, so the same request re-sent after a timeout yields the same id -
 /// which is precisely what makes a replay harmless: the operation journal
 /// deduplicates by `op_id` (§13.1). The owner node recomputes it from the bytes
 /// it received and refuses an assertion that claims a different one.
@@ -129,7 +129,7 @@ pub fn remote_op_id(session_id: &str, payload_cbor: &[u8]) -> String {
 }
 
 /// Logical step every forwarded call journals under. One mesh request is one
-/// operation, so the step names the transport rather than the verb — that is
+/// operation, so the step names the transport rather than the verb - that is
 /// what lets the owner node derive the SAME id the assertion was bound to.
 pub const MESH_LOGICAL_STEP: &str = "mesh_op";
 
@@ -160,7 +160,7 @@ where
 
 /// The capability of an operation whose effect cannot be taken back, or `None`.
 ///
-/// Only the four `Capability::is_mandatory_interactive` operations are listed —
+/// Only the four `Capability::is_mandatory_interactive` operations are listed -
 /// that method is the single definition of the set, and this match is its
 /// wire-level projection. Every other request is authorized entirely by the
 /// owner-side handler; nothing here decides anything about them.
@@ -204,7 +204,7 @@ pub(crate) fn assertion_denied(error: &AssertionError) -> ProtocolError {
 }
 
 // =============================================================================
-// Dashboard side — the proxy
+// Dashboard side - the proxy
 // =============================================================================
 
 /// Forward one Code Studio request to the node that owns the workspace.
@@ -225,7 +225,7 @@ pub async fn proxy_to_owner(
 /// `verify_claims` requires the field to be present, and at this moment there
 /// is nothing to name: the id is minted by the node that does the work. The
 /// sentinel says so explicitly rather than smuggling an empty string past a
-/// check that exists to catch exactly that. It grants nothing — the owner node
+/// check that exists to catch exactly that. It grants nothing - the owner node
 /// re-resolves the caller's org membership and creation grant locally, and a
 /// role lookup for this id finds no membership by construction.
 pub const WORKSPACE_PENDING: &str = "pending-create";
@@ -233,9 +233,9 @@ pub const WORKSPACE_PENDING: &str = "pending-create";
 /// Forward one call to a node addressed DIRECTLY, for the request that has no
 /// workspace row to be addressed by: creating one.
 ///
-/// Provisioning runs where the workspace will live — the directory, the git
+/// Provisioning runs where the workspace will live - the directory, the git
 /// repository, the runtime database and the authoritative `egress_enforcement`
-/// are all facts of that node (§7.6) — so the wizard's request travels and the
+/// are all facts of that node (§7.6) - so the wizard's request travels and the
 /// secret material lands in the target node's vault, encrypted with ITS key
 /// (§5.2), instead of resting on the node somebody happened to click on.
 pub async fn proxy_to_node(
@@ -319,7 +319,7 @@ async fn forward(
 }
 
 // =============================================================================
-// Streams (§12.2) — minting on the consumer side, authorizing on the owner side
+// Streams (§12.2) - minting on the consumer side, authorizing on the owner side
 // =============================================================================
 
 /// Uniform refusal for every stream call an actor may not make.
@@ -341,7 +341,7 @@ fn stream_not_found() -> ProtocolError {
 /// mints per call rather than once: that is what makes the owner node's
 /// authorization current instead of a snapshot taken when the browser
 /// subscribed. `op_id` is empty because reading a stream journals no operation
-/// — `args_digest` is what binds the call to its parameters here.
+/// - `args_digest` is what binds the call to its parameters here.
 pub fn mint_stream_assertion(
     db: &crate::db::DbPool,
     local_node_id: &str,
@@ -452,7 +452,7 @@ pub async fn open_owner_stream(
 /// is NOT repeated per read is the session-ownership lookup in the runtime
 /// database: a session's owner is immutable, it was checked when the stream
 /// opened, and the producer re-checks the whole gate every
-/// `CS_REVALIDATE_EVERY` — paying a second database for it twenty times a
+/// `CS_REVALIDATE_EVERY` - paying a second database for it twenty times a
 /// second would buy nothing.
 ///
 /// A stream whose actor lost access is closed here with a stated reason and the
@@ -495,8 +495,8 @@ pub async fn pull_owner_stream(
 
     if let Err(reason) = allowed {
         const DETAIL: &str = "the actor's access to this workspace ended";
-        // This actor's stream is closed with the reason — only theirs, because
-        // a refusal must not reach anybody else's session — and the close
+        // This actor's stream is closed with the reason - only theirs, because
+        // a refusal must not reach anybody else's session - and the close
         // record is handed back on this very read. A stream ends by SAYING it
         // ended (§12.2); answering with a transport failure instead would make
         // a revoked role look like a lost node.
@@ -550,13 +550,13 @@ fn stream_refusal(reason: &str) -> ProtocolError {
 }
 
 // =============================================================================
-// Owner side — verification, freshness, execution
+// Owner side - verification, freshness, execution
 // =============================================================================
 
 /// Run a forwarded request on the node that owns the workspace.
 ///
 /// Returns the encoded response payload, or the protocol error the local
-/// handler produced — the code survives the trip, so the calling node shows the
+/// handler produced - the code survives the trip, so the calling node shows the
 /// same answer a local caller would have seen.
 pub async fn execute_owner_side(
     from_node_id: &str,
@@ -592,7 +592,7 @@ async fn execute_owner_side_inner(
 
     // A key we have never seen is the ordinary case right after a peer restarts
     // or rotates, so pull the issuer's ring once before giving up. The pull goes
-    // to the SAME authenticated peer the assertion arrived from — a node can
+    // to the SAME authenticated peer the assertion arrived from - a node can
     // still only ever speak for itself.
     if let Err(AssertionError::UnknownKey { .. }) =
         assertion::verify_claims(assertion_in, &verify_input)
@@ -616,7 +616,7 @@ async fn execute_owner_side_inner(
 
     let payload = decode(payload_cbor)?;
 
-    // §12.1 — an irreversible operation does not get to ride out the assertion
+    // §12.1 - an irreversible operation does not get to ride out the assertion
     // lifetime. Ask the issuer to re-resolve the permission right now; anything
     // other than a clear "still permitted" stops the operation here.
     if let Some(capability) = irreversible_capability(&payload) {
@@ -625,10 +625,10 @@ async fn execute_owner_side_inner(
 
     // The ONE local implementation, reached with a context built from local
     // state. `code_studio_dispatch` is `#[policy(UserSession)]`, and the context
-    // built above is a `UserSession` by construction — the tier the frame
+    // built above is a `UserSession` by construction - the tier the frame
     // dispatcher would have enforced is satisfied here by the assertion having
-    // verified, not skipped. Everything the handler does next — read
-    // permission, membership, workspace role, PEP, containment — happens
+    // verified, not skipped. Everything the handler does next - read
+    // permission, membership, workspace role, PEP, containment - happens
     // exactly as it does for a caller connected to this node.
     let ctx = handler_context(&state, &verified)?;
     let response = with_remote_origin(
@@ -832,7 +832,7 @@ pub fn answer_permission_probe(
 // =============================================================================
 
 /// Pull the issuer's current assertion keys after meeting an unknown `kid`.
-/// Failure is not fatal here — verification simply reports `UnknownKey` and the
+/// Failure is not fatal here - verification simply reports `UnknownKey` and the
 /// operation is refused.
 pub(crate) async fn fetch_peer_assertion_keys(peer_id: &str, iroh: &Arc<IrohMeshManager>) {
     let response = iroh
@@ -990,7 +990,7 @@ mod tests {
             !permitted(&after),
             "the probe must see the demotion that happened a moment ago"
         );
-        // An editor keeps the capabilities an editor has — the probe is a
+        // An editor keeps the capabilities an editor has - the probe is a
         // per-capability answer, not a blanket denial.
         assert!(permitted(&answer_permission_probe(
             &pool, &user_id, ORG, "ws-1", "fs_write"

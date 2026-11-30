@@ -1,8 +1,8 @@
-// ===== File: cuda_exec.rs — the dense vocabulary, executed on CUDA =====
+// ===== File: cuda_exec.rs - the dense vocabulary, executed on CUDA =====
 //
 // The third implementer of the same contract, after Metal and the host
 // reference. It shares no line with either of them except `Op`, `Act` and
-// `WeightId` — which is the whole point: if the model description were secretly
+// `WeightId` - which is the whole point: if the model description were secretly
 // written for one card, a second card could not run it unchanged.
 //
 // Two things are deliberately different from the Metal executor, and both are
@@ -14,7 +14,7 @@
 //     the executor's exactly so that both can be right.
 //   * The KV cache is PAGED, and the model does not know it. `KvAppend` and
 //     `Attention` name a layer and a lane; where that lane's context physically
-//     sits is answered by `forge-state` — the SAME paged cache the engine uses,
+//     sits is answered by `forge-state` - the SAME paged cache the engine uses,
 //     not a second one written for this side. That is the question step 2 of
 //     docs/ZADANIE_CUDA_EXECUTOR.md asks, and the answer is yes: paging needs
 //     nothing from the vocabulary, and it needs only one implementation.
@@ -43,7 +43,7 @@ mod fp8;
 mod graph;
 mod moe;
 
-/// Activation rows carried through the layers in one pass — lanes times tokens.
+/// Activation rows carried through the layers in one pass - lanes times tokens.
 ///
 /// Bounded by the scratch it forces: at 4096 hidden and 11264 intermediate,
 /// every extra row costs about 100 KB across the eleven slots.
@@ -73,10 +73,10 @@ const DECODE_SPLITS: u32 = 8;
 struct Quantized {
     blocks: DevBuffer,
     /// Skalar całego tensora, gdy kernele formatu go biorą. Jedynka dla
-    /// pozostałych — trzymany osobno, bo to on dzieli tabelę na dwie sekcje.
+    /// pozostałych - trzymany osobno, bo to on dzieli tabelę na dwie sekcje.
     output_scale: f32,
-    /// Q4_K or Q6_K. Q4_K_M carries BOTH in one model — six bits on `attn_v`,
-    /// `ffn_down` and the head, four on everything else — so this is a property
+    /// Q4_K or Q6_K. Q4_K_M carries BOTH in one model - six bits on `attn_v`,
+    /// `ffn_down` and the head, four on everything else - so this is a property
     /// of the weight and never of the model.
     quant: QuantKind,
     rows: usize,
@@ -101,7 +101,7 @@ struct Scratch {
     v: DevBuffer,
     attn: DevBuffer,
     /// The attention output gate. As wide as `attn`, and paid for by every
-    /// model — including the ones that never gate. Sized here rather than
+    /// model - including the ones that never gate. Sized here rather than
     /// lazily because it is the TARGET of an ordinary projection, so it has to
     /// exist before the operation that fills it names it.
     attn_gate: DevBuffer,
@@ -138,13 +138,13 @@ struct MoeScratch {
     ids: DevBuffer,
     /// Routing weight of each choice, same shape.
     weights: DevBuffer,
-    /// How often each expert was picked — the router writes it; nothing here
+    /// How often each expert was picked - the router writes it; nothing here
     /// reads it yet, and residency is what will.
     counts: DevBuffer,
     /// The shared expert's output for every row of the step, before its gate
     /// scales it into the accumulator.
     tmp: DevBuffer,
-    /// The shared expert's gate logit per row, and the same after the sigmoid —
+    /// The shared expert's gate logit per row, and the same after the sigmoid -
     /// f16 and f32. The second is read by the combine kernel in the very place
     /// it reads a routing weight, so the gate never crosses the bus.
     shared_logit: DevBuffer,
@@ -188,7 +188,7 @@ pub struct CudaExec {
     kernels: Kernels,
     stream: Stream,
     weights: Vec<Weight>,
-    /// Key and value per layer, `[strona][głowica KV][pozycja][wymiar]` f16 —
+    /// Key and value per layer, `[strona][głowica KV][pozycja][wymiar]` f16 -
     /// the layout every paged kernel in the catalogue reads.
     /// Scratch a mixture-of-experts layer needs, made on first demand so a
     /// dense model never allocates it.
@@ -200,7 +200,7 @@ pub struct CudaExec {
     /// once per weight and not once per step.
     fp8: RefCell<HashMap<u32, Option<fp8::Fp8Pack>>>,
     /// Scratch a recurrent layer needs, made on first demand and shared by all
-    /// of them — nothing in it survives the operation.
+    /// of them - nothing in it survives the operation.
     delta: RefCell<Option<delta::DeltaScratch>>,
     /// The convolution windows and state matrices of every recurrent layer,
     /// held by the same crate that holds the pages.
@@ -212,7 +212,7 @@ pub struct CudaExec {
     seqs: RefCell<Vec<SeqKv>>,
     scratch: Scratch,
     /// Kopie tego, co stoi w buforach sterujących na urządzeniu. Patrz
-    /// `stage_i32` — bez nich każdy zapis byłby wyścigiem z tym, co już stoi w
+    /// `stage_i32` - bez nich każdy zapis byłby wyścigiem z tym, co już stoi w
     /// kolejce, a tablica stron jest ta sama dla wszystkich czterdziestu warstw
     /// kroku.
     staged: [RefCell<Vec<i32>>; 5],
@@ -230,14 +230,14 @@ pub struct CudaExec {
     warmed: RefCell<HashSet<u32>>,
     shape: DenseShape,
     /// Dtype the source keeps its normalization weights in. GGUF says f32 and
-    /// the kernels read f16, so the conversion happens on upload — and a source
+    /// the kernels read f16, so the conversion happens on upload - and a source
     /// that says something else is refused rather than reinterpreted.
     norm_weights: DType,
 }
 
 impl CudaExec {
     /// Loads the kernel catalogue and allocates everything a step writes into.
-    /// No weights yet — those arrive through `WeightStore`.
+    /// No weights yet - those arrive through `WeightStore`.
     pub fn new(device: Arc<dyn Device>, spec: ExecSpec) -> Result<Self> {
         let shape = spec.shape;
         if shape.vocab as usize > crate::launchers::SAMPLE_MAX_VOCAB {
@@ -272,7 +272,7 @@ impl CudaExec {
             up: f16b(n * shape.inter)?,
             act: f16b(n * shape.inter)?,
             // Logity liczymy tylko dla ostatniego tokenu każdego lane'a, więc
-            // wiersz na lane — słownik razy kafel to megabajty, z których
+            // wiersz na lane - słownik razy kafel to megabajty, z których
             // czytamy 1/n.
             logits: i32b(MAX_LANES * shape.vocab)?,
             ids: i32b(n)?,
@@ -303,7 +303,7 @@ impl CudaExec {
         // Only the layers that ATTEND get a slab. A page costs its bytes in
         // every allocated layer at once, so a hybrid stack sized by
         // `shape.layers` would need four times the pool to reach the same
-        // context — measured on Qwen3.6: 1.28 GiB against 320 MiB.
+        // context - measured on Qwen3.6: 1.28 GiB against 320 MiB.
         if spec.attends.len() != shape.layers as usize {
             return Err(ForgeError::Unsupported(format!(
                 "maska uwagi ma {} warstw, a kształt mówi {}",
@@ -314,7 +314,7 @@ impl CudaExec {
         let kv_layers = spec.attends.iter().filter(|a| **a).count();
         if kv_layers == 0 {
             return Err(ForgeError::Unsupported(
-                "żadna warstwa nie ma uwagi — ten wykonawca nie ma czego stronicować".into(),
+                "żadna warstwa nie ma uwagi - ten wykonawca nie ma czego stronicować".into(),
             ));
         }
         let page_bytes = (shape.kv_heads * PAGE * shape.head_dim) as usize * 2;
@@ -327,7 +327,7 @@ impl CudaExec {
             max_pages_per_seq: per_lane,
             // Pełna wierność. Kwantyzacja KV jest w tym cache'u od dawna i to
             // jest właśnie powód, dla którego ten wykonawca go bierze zamiast
-            // hodować własny — ale włączenie jej to osobny pomiar jakości.
+            // hodować własny - ale włączenie jej to osobny pomiar jakości.
             quant: KvQuant::F16,
         };
         let kv = KvCache::new_mapped(
@@ -337,7 +337,7 @@ impl CudaExec {
         )?;
         let seqs = (0..MAX_LANES).map(|_| kv.new_seq()).collect();
         // Sized even for a model with no recurrent layer, because the config is
-        // the only thing allocated here — the slabs arrive layer by layer, as
+        // the only thing allocated here - the slabs arrive layer by layer, as
         // the operations that need them do.
         let recurrent = RecurrentState::new(RecurrentConfig {
             slots: MAX_LANES as usize,
@@ -377,7 +377,7 @@ impl CudaExec {
 /// use.
 ///
 /// Asked of the pool rather than assumed, because the answer decides whether a
-/// long sequence runs or is refused — and reserving `lanes * seq_cap` up front
+/// long sequence runs or is refused - and reserving `lanes * seq_cap` up front
 /// would be the very thing paging exists to avoid.
 fn page_budget(
     device: &dyn Device,
@@ -387,7 +387,7 @@ fn page_budget(
 ) -> Result<usize> {
     let want = per_lane * MAX_LANES as usize;
     // Jedna strona kosztuje tyle we WSZYSTKICH warstwach naraz i po obu
-    // stronach cache'u — inaczej budżet mówiłby o czymś, czego się nie
+    // stronach cache'u - inaczej budżet mówiłby o czymś, czego się nie
     // alokuje.
     let each = page_bytes
         .checked_mul(layers * 2)
@@ -434,7 +434,7 @@ impl WeightStore for CudaExec {
                 w.quant, w.layout
             )));
         }
-        // Waga niekwantyzowana JEST formatem — jej dtype jest jej formatem.
+        // Waga niekwantyzowana JEST formatem - jej dtype jest jej formatem.
         // Kernele czytają f16, więc bf16 zwęża się tutaj, raz.
         let codes = if w.quant == QuantKind::None {
             to_f16_bytes(&w.planes.codes, w.dtype)?
@@ -443,7 +443,7 @@ impl WeightStore for CudaExec {
         };
         // Sekcja skalowana ŻĄDA skalara, pozostałe go nie przyjmują. Kernel,
         // który dostałby jedynkę zamiast prawdziwej skali, policzyłby wagi
-        // mniejsze o stały czynnik — czyli model, który mówi, tylko nie to.
+        // mniejsze o stały czynnik - czyli model, który mówi, tylko nie to.
         let output_scale = if Self::scaled(w.quant) {
             w.global()?
         } else if w.planes.global.is_some() {
@@ -465,7 +465,7 @@ impl WeightStore for CudaExec {
             )));
         }
         // Każdy wiersz DZISIEJSZEJ tabeli czyta skale z wnętrza bloku. Waga,
-        // która niesie je osobno, zatrzymuje się tutaj — zamiast trafić na
+        // która niesie je osobno, zatrzymuje się tutaj - zamiast trafić na
         // kernel, który tej płaszczyzny nie dostanie i policzy bez niej.
         if w.planes.scales.is_some() {
             return Err(ForgeError::Unsupported(format!(
@@ -485,7 +485,7 @@ impl WeightStore for CudaExec {
 
     /// Normalization weights, narrowed to the f16 `rmsnorm_f16` reads.
     ///
-    /// GGUF keeps these in f32 and the quantization scales in f16 — two
+    /// GGUF keeps these in f32 and the quantization scales in f16 - two
     /// different dtypes in one file, which is why `ExecSpec` carries them
     /// separately and why this reads the one meant for norms.
     fn put_plain(&mut self, bytes: Vec<u8>) -> Result<WeightId> {
@@ -802,7 +802,7 @@ impl CudaExec {
 
     fn op_embed(&self, table: WeightId, tokens: &[u32]) -> Result<()> {
         let w = self.quant(table)?;
-        // Zbieranie wierszy ma kernel NA FORMAT, a nie jeden na wszystkie —
+        // Zbieranie wierszy ma kernel NA FORMAT, a nie jeden na wszystkie -
         // tablica osadzeń w formacie bez takiego kernela zatrzyma się tutaj, bo
         // jej wiersza nie ma czym przeczytać. NVFP4 z compressed-tensors nie
         // kwantyzuje osadzeń, więc przychodzą jako f16 i idą drugą gałęzią.
@@ -853,7 +853,7 @@ impl CudaExec {
 
     /// RMS normalization with HEADS AS ROWS, in place.
     ///
-    /// The same kernel as the ordinary norm — the only difference is how many
+    /// The same kernel as the ordinary norm - the only difference is how many
     /// rows it splits the buffer into. Input and output are one buffer, since
     /// every block reads and writes only its own row.
     ///
@@ -996,7 +996,7 @@ impl CudaExec {
         let tokens = step.tokens() as usize;
         // Wsad dekodowania ma ostatnie tokeny wszystkich lane'ów OBOK SIEBIE,
         // więc głowa może przemiatać swoje 0,9 GiB raz dla całego wsadu zamiast
-        // raz na lane. Ten wariant istnieje tylko dla Q6_K — a głowa Q4_K_M
+        // raz na lane. Ten wariant istnieje tylko dla Q6_K - a głowa Q4_K_M
         // jest właśnie Q6_K.
         if tokens == 1
             && weight.quant == QuantKind::Q6K
@@ -1115,7 +1115,7 @@ impl CudaExec {
     /// The condition is ONE ACTIVATION ROW, and it is deliberately not "one
     /// token": every fused form here is a GEMV, so it computes a single row no
     /// matter how many the step carries. Four lanes of one token each is one
-    /// token per lane and four rows — asking a vector kernel for it computes
+    /// token per lane and four rows - asking a vector kernel for it computes
     /// lane zero and leaves the other three holding the previous step, which
     /// reads as one sequence answering another's prompt rather than as a
     /// failure. That is the exact confusion `Step` exists to prevent, so the
@@ -1303,11 +1303,11 @@ impl CudaExec {
     /// Three forms, and the split is between DECODING and a PROMPT rather than
     /// between one row and many:
     ///
-    ///   * one row — the vector form, weight-stationary, activations quantized
+    ///   * one row - the vector form, weight-stationary, activations quantized
     ///     to int8;
-    ///   * a handful of rows — a decode BATCH: one sweep of the weights serves
+    ///   * a handful of rows - a decode BATCH: one sweep of the weights serves
     ///     every lane, same int8 activations;
-    ///   * many rows — a prompt tile, activations in f16.
+    ///   * many rows - a prompt tile, activations in f16.
     ///
     /// The first two share an arithmetic on purpose. The tile quantizes
     /// differently, so a lane decoded alone and the same lane decoded in a
@@ -1330,7 +1330,7 @@ impl CudaExec {
         let (r, c) = (w.rows, w.cols);
         // Aktywacja idzie do int8 w blokach po 32, a kernel adresuje te bloki
         // typem, który kończy się na tej szerokości. Szersza projekcja zostaje
-        // przy f16 — wolniej, ale to jedyna z tych trzech form, która nie ma
+        // przy f16 - wolniej, ale to jedyna z tych trzech form, która nie ma
         // granicy kolumn.
         let int8_fits = c <= Kernels::DP4A_MAX_COLS;
         // Q4_K, Q6_K and Q8_0 have dedicated int8 activation kernels for

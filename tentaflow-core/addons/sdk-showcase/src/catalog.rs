@@ -35,11 +35,11 @@ use tentaflow_sdk_spec::protocol::ui::a11y::{Accessibility, EventKind};
 use tentaflow_sdk_spec::protocol::ui::component::HandlerMap;
 use tentaflow_sdk_spec::protocol::ui::handler::{FailurePolicy, Handler};
 
-/// Nested component sampling depth cap — below this the generator emits a
+/// Nested component sampling depth cap - below this the generator emits a
 /// plain Text leaf instead of recursing further.
 const MAX_DEPTH: u32 = 4;
 
-/// Component tags the JS sdk-runtime has NO renderer for yet — rendering any
+/// Component tags the JS sdk-runtime has NO renderer for yet - rendering any
 /// of them throws "no renderer registered" and kills the whole slot, so the
 /// catalog skips them and shows a per-tab info line instead.
 /// MUST stay in sync with KNOWN_MISSING in
@@ -123,7 +123,7 @@ pub fn section_stack(tab: &str, section_header: &str) -> Component {
     if hidden > 0 {
         let note = Text {
             content: BindRef::Literal(Value::Text(format!(
-                "{} component{} hidden — missing JS renderer or page-level overlay",
+                "{} component{} hidden - missing JS renderer or page-level overlay",
                 hidden,
                 if hidden == 1 { "" } else { "s" }
             ))),
@@ -190,7 +190,7 @@ fn sample_component(meta: &ComponentMeta, depth: u32, ctr: &mut u64) -> Componen
         handlers: None,
         bind: None,
         // Interactive components without a visible label (Toggle, IconButton,
-        // ...) require an accessible name — give every sample one.
+        // ...) require an accessible name - give every sample one.
         a11y: Some(Accessibility {
             label: Some(BindRef::Literal(Value::Text(format!(
                 "Sample {}",
@@ -221,7 +221,7 @@ fn text_leaf(content: &str, ctr: &mut u64) -> Component {
 }
 
 // =============================================================================
-// Chart / data-viz samples — multi-point so the catalog actually plots
+// Chart / data-viz samples - multi-point so the catalog actually plots
 // =============================================================================
 
 /// Root key for every seeded chart data path. The `data` tab SlotContent
@@ -630,7 +630,7 @@ fn sample_value(wire: &str, field: &str, depth: u32, ctr: &mut u64) -> Value {
             .map(|m| sample_component(m, depth + 1, ctr))
             .unwrap_or_else(|| text_leaf(first, ctr));
         // Buttons embedded by reference (Table.row_actions, card actions...)
-        // must carry a backend handler — renderers reject inert buttons.
+        // must carry a backend handler - renderers reject inert buttons.
         if first == "Button" {
             comp.handlers = Some(HandlerMap(vec![(
                 EventKind::Click,
@@ -672,7 +672,7 @@ fn sample_value(wire: &str, field: &str, depth: u32, ctr: &mut u64) -> Value {
         }
         "Value" => Value::Text("demo".into()),
         "CborMap" => Value::Map(Vec::new()),
-        // Unknown type-string — keep the payload decodable.
+        // Unknown type-string - keep the payload decodable.
         _ => Value::Null,
     }
 }
@@ -681,7 +681,7 @@ fn strip_generic<'a>(wire: &'a str, prefix: &str) -> Option<&'a str> {
     wire.strip_prefix(prefix)?.strip_suffix('>')
 }
 
-/// Literal payload for BindRef sample — numeric for fields whose name implies
+/// Literal payload for BindRef sample - numeric for fields whose name implies
 /// a number, text otherwise.
 fn bind_literal(field: &str) -> Value {
     const NUMERIC_HINTS: &[&str] = &[
@@ -710,7 +710,7 @@ fn text_sample(field: &str) -> String {
         // CalendarMonth.month is validated as YYYY-MM by its renderer.
         "month" => "2026-06".into(),
         // Image sources must actually load in the browser (a dead https URL
-        // produces ERR_NAME_NOT_RESOLVED console noise) — use an inline 1x1
+        // produces ERR_NAME_NOT_RESOLVED console noise) - use an inline 1x1
         // PNG, which the asset-src validators accept.
         "src" | "ref_" => concat!(
             "data:image/png;base64,",
@@ -758,7 +758,7 @@ fn enum_sample(name: &str, field: &str) -> Value {
         return Value::Text("polite".into());
     }
     // FabPosition's first variant is "bottom_right", which pins the FAB to a
-    // fixed screen corner — in the inline catalog that escapes the sample slot
+    // fixed screen corner - in the inline catalog that escapes the sample slot
     // and floats over the page. Render it in-flow instead.
     if name == "FabPosition" && field == "position" {
         return Value::Text("inline".into());

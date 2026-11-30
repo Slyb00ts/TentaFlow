@@ -1,7 +1,7 @@
-// ===== File: modules/tentaquant/runs.js — Q08, the Runy tab (laboratory and project) =====
+// ===== File: modules/tentaquant/runs.js - Q08, the Runy tab (laboratory and project) =====
 //
-// One table over `Run::List`: every run the caller may see — their own, and
-// everybody's for a supervisor — with the filters of the mockup (tier, status,
+// One table over `Run::List`: every run the caller may see - their own, and
+// everybody's for a supervisor - with the filters of the mockup (tier, status,
 // person) and a footer that says how much of the laboratory is on screen. The
 // same view serves the project's own "Runy projektu" tab: a project run is the
 // same row, the request just carries `project_id`, so there is one renderer
@@ -9,7 +9,7 @@
 //
 // What the mockup shows and this does NOT build: "porównaj zaznaczone" and the
 // results gallery. `Run::Compare` and `runs.tile_json` are not on the wire yet,
-// and a control that answers nothing is worse than no control — the comparison
+// and a control that answers nothing is worse than no control - the comparison
 // arrives with its backend.
 //
 // A row opens the run detail UNDER the table, which is where Q08 puts it.
@@ -37,8 +37,8 @@ export function runFilterState(patch = {}) {
 /// of the screen draws: a cell lands INSIDE the tf-table shadow root, which
 /// adopts controls.css and nothing else, so a class from tentaquant.css would
 /// arrive unstyled. The outline tones carry the same two colours the mockup
-/// fixes for the tiers — `info` is `--tf-info` (`--tq-browser`), `accent` is
-/// `--tf-accent-3` (`--tq-core`) — and an unknown target keeps its identity
+/// fixes for the tiers - `info` is `--tf-info` (`--tq-browser`), `accent` is
+/// `--tf-accent-3` (`--tq-core`) - and an unknown target keeps its identity
 /// without a colour, exactly like `.tier.off`.
 const TIER_TONE = { T0: 'info', T1: 'accent' };
 
@@ -64,9 +64,9 @@ export function runTableRow(run, { projectName = '', nodes = [], now } = {}) {
       + ` label="${escapeAttr(tier ? T(`runs.tier_${tier.toLowerCase()}`) : run.target)}"></tf-chip>`
       + `<span class="tf-table__cell-sub">${escapeHtml(runNodeName(run, nodes))}</span>`
       + '</div>',
-    size: qubits ? T('runs.size_value', { q: qubits, g: gates }) : '—',
-    shots: shots ? String(shots) : '—',
-    time: duration === null ? '—' : fmtMs(duration),
+    size: qubits ? T('runs.size_value', { q: qubits, g: gates }) : '-',
+    shots: shots ? String(shots) : '-',
+    time: duration === null ? '-' : fmtMs(duration),
     status: `<tf-chip status="${runStatusTone(run.status)}" label="${escapeAttr(runStatusLabel(run))}"></tf-chip>`
       + (run.pinnedAt ? `<tf-chip status="accent" label="${escapeAttr(T('runs.pinned'))}"></tf-chip>` : ''),
   };
@@ -96,8 +96,8 @@ function tableHtml() {
     </div>`;
 }
 
-/// Draws the Runy tab. `projectId` limits it to one project — the project's own
-/// tab — and is what the reload request carries too, so the narrowing is the
+/// Draws the Runy tab. `projectId` limits it to one project - the project's own
+/// tab - and is what the reload request carries too, so the narrowing is the
 /// server's and not a slice of somebody else's list.
 export function drawRuns(screen, host, { projectId = null } = {}) {
   const filters = screen.runFilters;
@@ -107,7 +107,7 @@ export function drawRuns(screen, host, { projectId = null } = {}) {
   const all = screen.runs;
   const rows = filterRuns(all, filters, projectNames);
 
-  // The panel below is about to be replaced, and with it the open detail — a
+  // The panel below is about to be replaced, and with it the open detail - a
   // live run's detail owns a subscription, and a filter change that hides its
   // row would otherwise leave that stream running against a detached node.
   screen.disposeRunView();
@@ -180,7 +180,7 @@ export function drawRuns(screen, host, { projectId = null } = {}) {
   host.querySelector('[data-act="reload"]').addEventListener('click', () => screen.reloadRuns({ projectId }));
 
   // A run named by the route (or just opened from the Studio) stays open across
-  // a redraw — a filter change must not close what the user is reading.
+  // a redraw - a filter change must not close what the user is reading.
   if (screen.runId && rows.some((r) => r.runId === screen.runId)) {
     drawRunDetail(screen, host.querySelector('#tq-run-detail'), screen.runId, { projectId });
   }
@@ -188,7 +188,7 @@ export function drawRuns(screen, host, { projectId = null } = {}) {
 
 /// The two acts a row carries. They go through `tf-table.rowActions` because
 /// the cell lives in the component's shadow root, where a listener on the host
-/// would only ever see the table element — and for the same reason the wrapper
+/// would only ever see the table element - and for the same reason the wrapper
 /// carries the controls.css class rather than one of this screen's own.
 function rowActions(screen, host, run, projectId, liveRun) {
   if (!run || !canControlRun(run, screen.userId)) return null;

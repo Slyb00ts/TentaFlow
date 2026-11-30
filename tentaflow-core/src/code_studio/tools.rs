@@ -1,4 +1,4 @@
-// ===== File: code_studio/tools.rs — the agent's tool surface (§10).
+// ===== File: code_studio/tools.rs - the agent's tool surface (§10).
 //
 // The complete verb set of a coding agent, executed in Core: filesystem,
 // command execution, git through the broker, and workspace facts. Three
@@ -155,15 +155,15 @@ pub struct Approval {
 
 /// One parked account ask put to the operator (C01, §D.5).
 ///
-/// Not an `Approval`. There is no capability to grant and no scope to store —
+/// Not an `Approval`. There is no capability to grant and no scope to store -
 /// the run is refused because an account is missing, and the only thing that
-/// fixes it is a sign-in — so the answer is "the account works now" and it
+/// fixes it is a sign-in - so the answer is "the account works now" and it
 /// arrives from the sign-in window, not from a decision button. Sharing the
 /// permission card's fields would mean inventing a `Capability` for something
 /// nobody may be granted.
 #[derive(Debug, Clone)]
 pub struct AccountApproval {
-    /// Why the run stopped and what would fix it — already redacted prose.
+    /// Why the run stopped and what would fix it - already redacted prose.
     pub prompt: String,
     pub engine_id: String,
     /// The provider's own product name (`provider_accounts::AGENT_ENGINES`).
@@ -177,7 +177,7 @@ pub struct AccountApproval {
     /// principal has no account for this engine at all.
     pub account_id: Option<String>,
     pub account_name: Option<String>,
-    /// Principal the asking run acts for — the second half of the wake-up key,
+    /// Principal the asking run acts for - the second half of the wake-up key,
     /// so a colleague's sign-in never settles this run.
     pub user_id: String,
 }
@@ -188,7 +188,7 @@ pub struct ReviewPrompt {
     pub patch_set_id: String,
     /// Human-readable file/hunk listing with the diff, already redacted.
     pub detail: String,
-    /// `file` or `hunk` — how finely the answer may decide.
+    /// `file` or `hunk` - how finely the answer may decide.
     pub granularity: String,
     pub timeout: Duration,
 }
@@ -207,7 +207,7 @@ pub trait ApprovalGate: Send + Sync {
     /// A separate method rather than a fifth approval scope, because the two
     /// questions have different answers: a scope is a permission the PEP stores
     /// and reads back, while this one is settled by a sign-in happening in
-    /// another window — the run wakes holding no grant at all, which is exactly
+    /// another window - the run wakes holding no grant at all, which is exactly
     /// what it needs, since the account itself is the permission.
     ///
     /// `interaction_id` is the key the sign-in will be matched against, minted
@@ -234,7 +234,7 @@ pub trait ApprovalGate: Send + Sync {
 pub struct ScriptedGate {
     answer: ApprovalDecision,
     asked: std::sync::Mutex<Vec<Capability>>,
-    /// Engines an account was asked about, in order — the same assertion as
+    /// Engines an account was asked about, in order - the same assertion as
     /// `asked`, for the card that carries no capability.
     accounts_asked: std::sync::Mutex<Vec<String>>,
 }
@@ -288,14 +288,14 @@ impl ApprovalGate for ScriptedGate {
 
 /// Everything one tool call needs beyond its arguments.
 pub struct ToolCallCtx<'a> {
-    /// Main (registry) database — workspaces, members, allowlist.
+    /// Main (registry) database - workspaces, members, allowlist.
     pub main_db: &'a DbPool,
     /// Principal the run acts for. A run without a user identity cannot touch
     /// a workspace: membership is what authorizes the call.
     pub user_id: &'a str,
     /// Agent run id, used as the operation's run scope and the event's run.
     pub run_id: Option<&'a str>,
-    /// The model's tool_call id — the operation's `origin_id`, which makes the
+    /// The model's tool_call id - the operation's `origin_id`, which makes the
     /// journal entry stable across a retry of the same call.
     pub tool_call_id: &'a str,
     pub binding: &'a SessionBinding,
@@ -318,8 +318,8 @@ impl<'a> ToolCallCtx<'a> {
 /// Where a suspended call's question is recorded and how it reaches a person.
 ///
 /// A `Bound` carries a git broker and a whole workspace record; writing one
-/// `approvals` row needs none of that, and a vendor CLI's question — which has
-/// no tool call behind it — could not supply it anyway. Naming the five things
+/// `approvals` row needs none of that, and a vendor CLI's question - which has
+/// no tool call behind it - could not supply it anyway. Naming the five things
 /// the suspension actually depends on is what lets the CLI path and the agent
 /// path share `suspend_for_operator` instead of growing a second one.
 pub struct OperatorAsk<'a> {
@@ -338,9 +338,9 @@ pub struct OperatorAsk<'a> {
 /// Public because the Code Studio flow blocks (`exec_command`, `delegate_cli`)
 /// authorize against the SAME resolved session as a model-issued tool call. A
 /// second resolution path would be a second reading of membership, autonomy and
-/// the workspace ceiling — the two would drift, and the drift would be a
+/// the workspace ceiling - the two would drift, and the drift would be a
 /// permission bug nobody could see in either file.
-/// Ceiling on a plan. Not a storage limit — a list longer than this is a
+/// Ceiling on a plan. Not a storage limit - a list longer than this is a
 /// plan nobody supervises, and the point of the rows is supervision.
 const MAX_PLAN_TASKS: usize = 60;
 
@@ -387,7 +387,7 @@ pub fn capability_of(tool: CoreToolName) -> Option<Capability> {
 }
 
 /// Operation kind journaled for the effectful verbs. A read leaves no effect
-/// and therefore no operation row — the tool_call/tool_result events already
+/// and therefore no operation row - the tool_call/tool_result events already
 /// record that it happened.
 fn op_kind_of(tool: CoreToolName) -> Option<OpKind> {
     Some(match tool {
@@ -414,14 +414,14 @@ fn op_kind_of(tool: CoreToolName) -> Option<OpKind> {
 /// Executes one Code Studio builtin and returns the JSON handed to the model.
 ///
 /// An `Err` here is a recoverable `[TOOL_ERROR]`, never an aborted run: a denial,
-/// a refused path and a failed command all read the same way to the model — a
+/// a refused path and a failed command all read the same way to the model - a
 /// message it can act on.
 pub async fn execute(ctx: &ToolCallCtx<'_>, tool: CoreToolName, args: &Value) -> Result<Value> {
     let bound = bind(ctx).await?;
     let capability = capability_of(tool)
         .ok_or_else(|| anyhow!("'{}' is not a Code Studio tool", tool.public_name()))?;
     // The call goes on the timeline BEFORE the PEP runs: a refusal is a thing
-    // the agent tried, and a result row alone carries no tool name — three
+    // the agent tried, and a result row alone carries no tool name - three
     // anonymous "tool result" lines tell nobody what the session did. It is
     // emitted only past the point where every exit below also emits a RESULT,
     // so no row is left waiting for an outcome that never arrives.
@@ -433,7 +433,7 @@ pub async fn execute(ctx: &ToolCallCtx<'_>, tool: CoreToolName, args: &Value) ->
     let target_label = target_label(tool, args);
     let target = match pep_target(&bound, tool, args).await {
         Ok(target) => target,
-        // A target that cannot be resolved is a refusal, not a crash — a git
+        // A target that cannot be resolved is a refusal, not a crash - a git
         // remote the address policy will not dial is the case that matters
         // (§11.4), and it belongs on the session timeline rather than only in
         // the model's transcript.
@@ -453,7 +453,7 @@ pub async fn execute(ctx: &ToolCallCtx<'_>, tool: CoreToolName, args: &Value) ->
             return Err(anyhow!("[TOOL_ERROR] {reason}"));
         }
         // Gate 5a: a commit without an accepted set is not a violation, it is a
-        // missing human decision — so the review opens HERE, through the very
+        // missing human decision - so the review opens HERE, through the very
         // implementation the `patch_review` block uses, and the call resumes.
         Decision::AskUser {
             kind: AskKind::PatchReview,
@@ -651,7 +651,7 @@ fn bind_blocking(main_db: &DbPool, user_id: &str, binding: &SessionBinding) -> R
             workspace.autonomy_ceiling
         )
     })?;
-    // §9.5 — the session mode never exceeds the workspace ceiling, and the
+    // §9.5 - the session mode never exceeds the workspace ceiling, and the
     // ceiling is read at every call rather than at session open: lowering it is
     // how an owner stops work that is already running.
     let autonomy = session_autonomy.min(ceiling);
@@ -704,10 +704,10 @@ fn target_label(tool: CoreToolName, args: &Value) -> Option<String> {
 }
 
 /// Builds the PEP target. The containment question is answered by `RelPath`
-/// parsing, which is the same guard the filesystem layer applies — a path that
+/// parsing, which is the same guard the filesystem layer applies - a path that
 /// cannot be parsed relative to the worktree is outside it by construction.
 async fn pep_target(bound: &Bound, tool: CoreToolName, args: &Value) -> Result<pep::Target> {
-    // §11.4 — a remote is judged by its ADDRESS, and the address the model
+    // §11.4 - a remote is judged by its ADDRESS, and the address the model
     // named is the one the broker will really dial, so it is resolved here the
     // same way `push_branch` resolves it. Without this the PEP saw a branch,
     // rule 5b never fired on the agent path, and a standing `git_network:*`
@@ -756,7 +756,7 @@ async fn pep_target(bound: &Bound, tool: CoreToolName, args: &Value) -> Result<p
                 .unwrap_or(true),
         },
         // The program is the target of an `exec`, and it is the same string
-        // every allowlist entry and grant pattern is written against — handing
+        // every allowlist entry and grant pattern is written against - handing
         // the PEP `None` here would leave the argv unbounded by anything.
         CoreToolName::Exec => pep::Target::Program {
             name: target_label(CoreToolName::Exec, args).unwrap_or_default(),
@@ -769,7 +769,7 @@ async fn pep_target(bound: &Bound, tool: CoreToolName, args: &Value) -> Result<p
 /// before the PEP is asked about it.
 ///
 /// The model may name a remote NAME or a whole url, so both go through
-/// `Broker::resolve_remote` — the same call `push_branch` and `fetch_branch`
+/// `Broker::resolve_remote` - the same call `push_branch` and `fetch_branch`
 /// make, and therefore the same rules rather than a second copy of them. A
 /// forbidden address fails here, before any grant is consulted, and a private
 /// one comes back flagged so rule 5b can raise the threshold.
@@ -894,7 +894,7 @@ pub async fn suspend_for_operator(
         })
         .await;
 
-    // The dashboard handler may have closed the row already — that is exactly
+    // The dashboard handler may have closed the row already - that is exactly
     // how an answer given on the card reaches this awaiting call. `settle`
     // therefore records the transition, not the observation, and only the
     // caller that actually closed the row writes the timeline entry.
@@ -911,7 +911,7 @@ pub async fn suspend_for_operator(
 /// Suspends a run on a MISSING ACCOUNT: writes the `approvals` row, puts the
 /// question to the operator, records the outcome on the same row.
 ///
-/// Same ordering rule as `suspend_for_operator` and for the same reason — the
+/// Same ordering rule as `suspend_for_operator` and for the same reason - the
 /// row exists before anybody is asked, so the console can find the question
 /// while it is open and the timeline can show it afterwards. What differs is
 /// who answers: nobody grants an account, so this parks until the sign-in
@@ -977,7 +977,7 @@ pub async fn suspend_for_account(
 }
 
 /// Writes the pending question. The TARGET is stored twice on purpose: as the
-/// pattern a grant would be written from (§9.1 — the object of a permission is
+/// pattern a grant would be written from (§9.1 - the object of a permission is
 /// capability + target) and as the digest that recognizes the same question
 /// again. The digest comes from the PEP, so both writers of this table produce
 /// the same value for the same question.
@@ -1020,8 +1020,8 @@ fn record_approval_request(
 
 /// Closes one open `approvals` row and writes the timeline entry that says so.
 ///
-/// Every writer of a decision goes through here — the dashboard handler that
-/// answers the card, and the suspended call that wakes up holding the answer —
+/// Every writer of a decision goes through here - the dashboard handler that
+/// answers the card, and the suspended call that wakes up holding the answer -
 /// because `approval_decided` belongs to the row TRANSITION and not to whoever
 /// noticed it. Two writers each appending their own entry is how one decision
 /// became two events on the timeline. The row and its event commit together
@@ -1142,7 +1142,7 @@ async fn run_tool(
 // -----------------------------------------------------------------------------
 
 /// Reads the session's plan. Shared by the tool, by the gate that decides
-/// whether the build loop may finish, and by the dashboard — one query, so the
+/// whether the build loop may finish, and by the dashboard - one query, so the
 /// three can never disagree about what "still open" means.
 pub fn session_tasks(pool: &DbPool, session_id: &str) -> Result<Vec<Value>> {
     let conn = pool.read().map_err(|_| anyhow!("workspace db poisoned"))?;
@@ -1185,12 +1185,12 @@ fn task_plan(bound: &Bound, args: &Value) -> Result<Value> {
         .ok_or_else(|| anyhow!("core.task_plan: 'tasks' must be an array"))?;
     if tasks.is_empty() {
         return Err(anyhow!(
-            "core.task_plan: a plan with no tasks is not a plan — list what has to be done"
+            "core.task_plan: a plan with no tasks is not a plan - list what has to be done"
         ));
     }
     if tasks.len() > MAX_PLAN_TASKS {
         return Err(anyhow!(
-            "core.task_plan: {} tasks is beyond the {MAX_PLAN_TASKS} a plan may hold — \
+            "core.task_plan: {} tasks is beyond the {MAX_PLAN_TASKS} a plan may hold - \
              group them or split the work",
             tasks.len()
         ));
@@ -1203,7 +1203,7 @@ fn task_plan(bound: &Bound, args: &Value) -> Result<Value> {
     let tx = conn.unchecked_transaction()?;
     // Replacing rather than appending: this is THE plan, and a second call is a
     // revised plan, not a longer one. Statuses of a previous revision are not
-    // carried over — a task the planner rewrote is not a task somebody finished.
+    // carried over - a task the planner rewrote is not a task somebody finished.
     tx.execute(
         "DELETE FROM session_tasks WHERE session_id = ?1",
         rusqlite::params![bound.session.id],
@@ -1248,7 +1248,7 @@ fn task_update(bound: &Bound, args: &Value) -> Result<Value> {
         .ok_or_else(|| anyhow!("core.task_update: 'status' is required"))?;
     if !matches!(status, "pending" | "in_progress" | "done" | "blocked") {
         return Err(anyhow!(
-            "core.task_update: '{status}' is not a state — use pending, in_progress, done or blocked"
+            "core.task_update: '{status}' is not a state - use pending, in_progress, done or blocked"
         ));
     }
     let note = args.get("note").and_then(|v| v.as_str()).unwrap_or("");
@@ -1266,7 +1266,7 @@ fn task_update(bound: &Bound, args: &Value) -> Result<Value> {
     };
     if changed == 0 {
         return Err(anyhow!(
-            "core.task_update: this session's plan has no task {ordinal} — \
+            "core.task_update: this session's plan has no task {ordinal} - \
              call core.task_list to see it"
         ));
     }
@@ -1321,7 +1321,7 @@ const MAX_CODE_SEARCH_LIMIT: usize = 50;
 
 /// What a degraded answer obliges the model to do. §14 keeps grep
 /// authoritative, so an index that does not describe the current head produces
-/// leads, never conclusions — and no hits at all proves nothing whatsoever.
+/// leads, never conclusions - and no hits at all proves nothing whatsoever.
 const CODE_SEARCH_FALLBACK: &str =
     "the semantic index does not describe this repository as it is now; treat these hits as \
      leads and repeat the search with core.fs_grep, which reads the files";
@@ -1331,7 +1331,7 @@ async fn code_search_call(ctx: &ToolCallCtx<'_>, bound: &Bound, args: &Value) ->
     let limit = clamp_limit(args, DEFAULT_CODE_SEARCH_LIMIT, MAX_CODE_SEARCH_LIMIT);
     let prefix = optional_str(args, "prefix").unwrap_or_default();
     // The embedder behind the index is the process-wide model router, which
-    // only a booted server owns. Without one there is no index to consult —
+    // only a booted server owns. Without one there is no index to consult -
     // which is a degraded answer, not a failure: the model still has grep.
     let Some(state) = super::remote_proxy::node_state() else {
         return Ok(code_search_result(&index_unwired_outcome()));
@@ -1680,7 +1680,7 @@ struct RecordedEdit {
 /// The state a path is in right now, in the form the review journal compares
 /// against.
 ///
-/// `None` means there is nothing for a review to record about this path — a
+/// `None` means there is nothing for a review to record about this path - a
 /// directory is not a git object. A file the filesystem layer will not hash,
 /// on the other hand, is an ERROR rather than a guess: recording it as absent
 /// would turn an ordinary edit into a conflict, and recording nothing would
@@ -1781,7 +1781,7 @@ struct ExecEffect {
 /// trail, so a token in an argv must never reach the blob.
 ///
 /// One implementation for the agent and for the dashboard. It is also what
-/// makes an `ExitCodeRecorded` operation closable at all — the journal refuses
+/// makes an `ExitCodeRecorded` operation closable at all - the journal refuses
 /// to call a command "completed" when nothing holds its outcome.
 pub fn store_exec_transcript(
     pool: &DbPool,
@@ -2099,7 +2099,7 @@ async fn git_read_call(bound: &Bound, args: &Value) -> Result<Value> {
                     None => broker.head_commit(&handle)?,
                 };
                 // Without an explicit head the comparison is against the working
-                // tree, snapshotted into a temporary index — the same material a
+                // tree, snapshotted into a temporary index - the same material a
                 // patch set is built from, so diff and review never disagree.
                 let head = if staged {
                     base.clone()
@@ -2220,7 +2220,7 @@ async fn git_sync_call(ctx: &ToolCallCtx<'_>, bound: &Bound, args: &Value) -> Re
     outcome
 }
 
-/// `core.git_stage` — prepares the change set the next commit acts on.
+/// `core.git_stage` - prepares the change set the next commit acts on.
 ///
 /// Staging in Code Studio is not a git index: the commit is built from the blobs
 /// the operator ACCEPTED (§11.5), so what the agent can do is close the current
@@ -2696,8 +2696,8 @@ fn commit_identity(bound: &Bound, user_id: &str) -> CommitIdentity {
 // =============================================================================
 
 /// The session's open patch set OF THIS SCOPE, created lazily at the first
-/// effect. A work review and a merge review live side by side — the agent keeps
-/// editing its worktree while a merge result waits for a decision — so the
+/// effect. A work review and a merge review live side by side - the agent keeps
+/// editing its worktree while a merge result waits for a decision - so the
 /// selector follows the scope of the row and never answers with the other one.
 pub fn current_patch_set(
     bound_pool: &DbPool,
@@ -2722,7 +2722,7 @@ pub fn current_patch_set(
 /// written into the object database first: a review decides on BLOBS and §11.5
 /// commits those blobs, so an edit whose content only exists on disk is an edit
 /// the reviewer never sees and the commit never carries. Recording is therefore
-/// not best-effort — a change that cannot be journalled is reported to its
+/// not best-effort - a change that cannot be journalled is reported to its
 /// caller, because the alternative is work that silently disappears.
 pub fn record_work_edit(
     pool: &DbPool,
@@ -2749,7 +2749,7 @@ pub fn record_work_edit(
 ///
 /// ONE implementation for the dashboard and for the flow block, because a
 /// decision that reaches the disk from one caller and evaporates in the other
-/// is not the same review twice — it is a change the reviewer turned down that
+/// is not the same review twice - it is a change the reviewer turned down that
 /// comes back in the next patch set, since the worktree is exactly what that
 /// set is measured against (§11.5 step 5).
 ///
@@ -2799,7 +2799,7 @@ pub fn apply_review_rewrites(
 }
 
 // =============================================================================
-// Review — ONE implementation, two callers
+// Review - ONE implementation, two callers
 // =============================================================================
 //
 // The `patch_review` block and PEP gate 5a on `core.git_commit` are the same
@@ -2815,7 +2815,7 @@ pub struct ReviewReport {
     pub status: String,
     pub accepted: Vec<String>,
     pub rejected: Vec<String>,
-    /// Files whose accepted hunks no longer compose onto the base — the CAS
+    /// Files whose accepted hunks no longer compose onto the base - the CAS
     /// conflict of §13.2. They are neither accepted nor silently dropped.
     pub conflicted: Vec<String>,
     pub timed_out: bool,
@@ -2841,7 +2841,7 @@ impl ReviewReport {
 /// What to do when nobody answers in time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewTimeout {
-    /// Reject the whole set — the safe default: silence is not consent.
+    /// Reject the whole set - the safe default: silence is not consent.
     Reject,
     /// Leave the set open and report the timeout; the run continues without an
     /// accepted set, so a later commit re-opens the same question.
@@ -2860,7 +2860,7 @@ impl ReviewTimeout {
 /// Runs one review to a decision. Opens (or reuses) the session's patch set,
 /// renders the diff, asks, records the verdicts through `patch::decide`.
 /// The interaction a change set's review waits on. Keyed by the set, so a
-/// decision made anywhere else — the Changes pane — can answer the waiting
+/// decision made anywhere else - the Changes pane - can answer the waiting
 /// review instead of leaving the run parked until its timeout.
 pub fn review_interaction_id(patch_set_id: &str) -> String {
     format!("review:{patch_set_id}")
@@ -3154,7 +3154,7 @@ fn begin_operation(
 
 /// Closes the journal entry of one effect.
 ///
-/// `result_ref` is the artifact that HOLDS the outcome — a command's redacted
+/// `result_ref` is the artifact that HOLDS the outcome - a command's redacted
 /// transcript, for instance. An operation whose postcondition is
 /// `ExitCodeRecorded` cannot be completed without one, because "the exit code
 /// was recorded" is a claim about something a person can read afterwards.
@@ -3445,8 +3445,8 @@ pub fn activate_flow_version(
 /// Factory restore: writes the seeded graph as a NEW version and activates it.
 ///
 /// A restore is deliberately additive. Overwriting the current graph would
-/// destroy whatever the operator had — including the edit they are trying to
-/// undo, which they may still want to read — so the pristine graph enters the
+/// destroy whatever the operator had - including the edit they are trying to
+/// undo, which they may still want to read - so the pristine graph enters the
 /// history like any other version and the old one stays listed.
 pub fn restore_factory_version(
     db: &DbPool,
@@ -3486,7 +3486,7 @@ pub fn restore_factory_version(
 /// `flow_versions` is written by every edit with the graph as it was BEFORE the
 /// edit, so its newest row is the previous graph, never the current one.
 /// Pinning that row opened every session on the harness from before the last
-/// save — a block the operator had just deleted kept failing their turns. The
+/// save - a block the operator had just deleted kept failing their turns. The
 /// newest row is reused when it already holds the live graph; otherwise the live
 /// graph enters the history as a new version, in the same transaction that read
 /// it.
@@ -3760,7 +3760,7 @@ mod tests {
 
         // §14: an index that does not describe the current head answers with
         // leads, and an empty degraded answer says nothing about the code at
-        // all — so the result must carry the fallback, not just a flag.
+        // all - so the result must carry the fallback, not just a flag.
         let degraded = code_search_result(&index_unwired_outcome());
         assert_eq!(degraded["degraded"], true);
         assert_eq!(degraded["hits"].as_array().expect("hits array").len(), 0);
@@ -3791,7 +3791,7 @@ mod tests {
         assert_eq!(stale["hits"][0]["start_line"], 10);
 
         // A healthy answer still names the authoritative tool, but carries no
-        // instruction to search again — there is nothing to correct for.
+        // instruction to search again - there is nothing to correct for.
         let healthy = code_search_result(&CodeSearchOutcome {
             hits: Vec::new(),
             degraded: false,
@@ -3821,7 +3821,7 @@ mod tests {
         );
     }
 
-    /// §9.1: one saved consent, one meaning — whoever is asking.
+    /// §9.1: one saved consent, one meaning - whoever is asking.
     ///
     /// `dispatch::code_studio` reads standing permissions through these very
     /// functions, so the row an operator's answer produced is read back the
@@ -3867,7 +3867,7 @@ mod tests {
         )
         .expect("create workspace");
 
-        // A question with no concrete target is stored as `*` — never as the
+        // A question with no concrete target is stored as `*` - never as the
         // empty string, which no reader gives a meaning to.
         let blanket = pep::grant_pattern(None);
         assert_eq!(blanket, "*");
@@ -4046,8 +4046,8 @@ mod tests {
         // becomes a `[TOOL_ERROR]`.
         //
         // It used to re-run `pep::authorize`, and step 5 of §9.3 answers
-        // `AskUser` for a mandatory-interactive capability whatever is stored —
-        // by design — so `git_push`, `git_merge` and `git_merge_finalize` were
+        // `AskUser` for a mandatory-interactive capability whatever is stored -
+        // by design - so `git_push`, `git_merge` and `git_merge_finalize` were
         // refused even after the human said yes, and the §11 push/merge path was
         // unreachable from a tool call. The dashboard path did it right through
         // a SECOND, divergent copy of the rule (`granted_profile`).

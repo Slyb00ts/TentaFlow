@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/stream_hub/subscription.rs — per-peer subscription handle
+// File: services/stream_hub/subscription.rs - per-peer subscription handle
 // =============================================================================
 //
 // `SubscriptionHandle` is the RAII contract returned by `StreamHub::subscribe`.
@@ -26,7 +26,7 @@ pub struct SubscriptionHandle {
     pub stream_id: String,
     pub mime_type: String,
     pub init_segment: Option<Bytes>,
-    /// Bazowy PTS osi mediów (ns) zrodla fMP4 — przekazywany klientowi razem z
+    /// Bazowy PTS osi mediów (ns) zrodla fMP4 - przekazywany klientowi razem z
     /// init-segmentem, by odjac offset osi mediów od PTS detekcji. `None` dla
     /// zrodel bez wspolnej osi czasu z detekcjami.
     pub base_pts_ns: Option<u64>,

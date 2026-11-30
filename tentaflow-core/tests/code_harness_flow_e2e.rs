@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/code_harness_flow_e2e.rs — Code Studio "Code Harness" (§16.2,
+// File: tests/code_harness_flow_e2e.rs - Code Studio "Code Harness" (§16.2,
 // §16.5, §24 "Flow").
 //
 // §16.5 makes graph validation the FIRST task of the phase: the real `flow_json`
@@ -10,8 +10,8 @@
 //   * every back edge closes its own region, so nothing outside the loops forms
 //     a cycle (a compile that finds one is a hard error, so compiling IS the
 //     proof);
-//   * the `code_turn` region ends on a turn WITHOUT tool calls — the structural
-//     stop — rather than exhausting `max_iterations` (the thesis of §16.1);
+//   * the `code_turn` region ends on a turn WITHOUT tool calls - the structural
+//     stop - rather than exhausting `max_iterations` (the thesis of §16.1);
 //   * a turn that called tools always walks the planner, implementer, tester
 //     and critics, because the pipeline is topology and not a model decision,
 //     while a turn that called none skips it;
@@ -64,7 +64,7 @@ fn service_slot(pool: DbPool) -> AgentServiceSlot {
 }
 
 /// Every adapter the harness graph names. Validation and compilation never
-/// enter an adapter's `execute`, so the empty service slot is enough — what is
+/// enter an adapter's `execute`, so the empty service slot is enough - what is
 /// being checked here is the port contract each block declares.
 fn harness_registry() -> AdapterRegistry {
     use tentaflow_core::flow_engine::node_adapters::*;
@@ -91,12 +91,12 @@ fn harness_registry() -> AdapterRegistry {
 }
 
 // -----------------------------------------------------------------------------
-// §16.5 — the graphs, before anything else
+// §16.5 - the graphs, before anything else
 // -----------------------------------------------------------------------------
 
 /// Resolves a seeded spawn target back to its roster name. The harness pins
 /// every spawn by `agent_id`, because the block schema declares `agent_id` and
-/// the Flow Builder validates against the schema — a name would render our own
+/// the Flow Builder validates against the schema - a name would render our own
 /// nodes as "missing required: Agent". The assertions stay in names, which is
 /// what the separation of duties is stated in.
 fn spawned_agent_name(pool: &DbPool, node: &FlowNode) -> String {
@@ -176,7 +176,7 @@ fn the_harness_validates_and_compiles_with_its_three_loops() {
 #[test]
 fn nothing_outside_the_regions_forms_a_cycle() {
     // The compiler's Kahn sort rejects a cycle, and a region's back edge is
-    // excluded from the in-degree — so a successful compile of a graph whose
+    // excluded from the in-degree - so a successful compile of a graph whose
     // every `loop_back` edge stays inside one region is exactly the property
     // §16.1 demands. Asserting the edge inventory makes the claim explicit
     // rather than implied by the compile above.
@@ -219,7 +219,7 @@ fn the_regions_carry_no_stop_expression() {
 }
 
 // -----------------------------------------------------------------------------
-// §16.1 — the region stops on a turn without tool calls
+// §16.1 - the region stops on a turn without tool calls
 // -----------------------------------------------------------------------------
 
 /// Answers with a tool call `tool_turns` times, then in prose. With a budget of
@@ -430,7 +430,7 @@ async fn region_ends_on_a_turn_without_tool_calls_not_on_the_budget() {
 }
 
 // -----------------------------------------------------------------------------
-// §16.5 — the SEEDED graphs, executed on stub adapters
+// §16.5 - the SEEDED graphs, executed on stub adapters
 //
 // The plan's acceptance shape is `FlowDefinition -> R1-R11 -> CompiledFlow ->
 // execution on stub adapters`. Validating and compiling proves the graph is
@@ -561,7 +561,7 @@ fn stub_registry(pool: DbPool, recorder: Arc<Recorder>, agent_id: &str) -> Arc<A
         }),
     )));
     // `agent_context` pins the agent whose allowlist `tool_exec` reloads, and
-    // hands the model its tool specs — exactly the two facts the loop needs.
+    // hands the model its tool specs - exactly the two facts the loop needs.
     let pinned = agent_id.to_string();
     r.register(Arc::new(StubAdapter::with(
         "agent_context",
@@ -578,7 +578,7 @@ fn stub_registry(pool: DbPool, recorder: Arc<Recorder>, agent_id: &str) -> Arc<A
     )));
     // `patch_review` reports what a run with no worktree behind it truthfully
     // has to report: an EMPTY patch set. That is not a stand-in for a decision
-    // — the real block short-circuits on `set.files.is_empty()` and returns
+    // - the real block short-circuits on `set.files.is_empty()` and returns
     // status "empty" WITHOUT ever raising the operator gate, which is the same
     // path a turn that changed nothing takes in production. A stub that
     // answered "accepted" would be inventing an operator who never looked, and
@@ -586,7 +586,7 @@ fn stub_registry(pool: DbPool, recorder: Arc<Recorder>, agent_id: &str) -> Arc<A
     // than what they claim.
     //
     // The graph does not branch on the outcome: the review has one outgoing
-    // edge. So the status this stub reports cannot decide a test — what the
+    // edge. So the status this stub reports cannot decide a test - what the
     // tests get from the block is that it sits at the end of the pipeline, runs
     // once, and lets the turn through.
     r.register(Arc::new(StubAdapter::with(
@@ -626,7 +626,7 @@ fn stub_registry(pool: DbPool, recorder: Arc<Recorder>, agent_id: &str) -> Arc<A
         recorder.clone(),
     )));
     // The delegation pair. `spawn` writes ITS OWN run-id variable,
-    // `await_subagents` reads the variable ITS config names — so the recording
+    // `await_subagents` reads the variable ITS config names - so the recording
     // proves the pairing comes from the graph, not from the test. Every wait
     // answers with the approval marker, so each critic gate ends its loop
     // after one round.
@@ -682,7 +682,7 @@ fn harness_envelope() -> FlowEnvelope {
     initial
 }
 
-/// §16.5 — the graph `seed.rs` ships is EXECUTED, not merely compiled: the
+/// §16.5 - the graph `seed.rs` ships is EXECUTED, not merely compiled: the
 /// loop, the regions, the gates and the wiring are the real ones, and a turn
 /// that called tools walks the whole pipeline in order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -815,7 +815,7 @@ async fn a_turn_without_tool_calls_skips_the_pipeline() {
 }
 
 // -----------------------------------------------------------------------------
-// §15 — separation of duties is the allowlist, not the prompt
+// §15 - separation of duties is the allowlist, not the prompt
 // -----------------------------------------------------------------------------
 
 fn roster_tools(pool: &DbPool, name: &str) -> String {
@@ -912,7 +912,7 @@ fn seeded_roster_allowlists_enforce_the_separation_of_duties() {
 /// widen it, and it gates DISPATCH, not just the catalog the model is shown.
 ///
 /// The previous version of this test passed `|_| true` and `|_| false` to
-/// `ToolCatalog::resolve` — but that closure is consulted for ADDON tools only,
+/// `ToolCatalog::resolve` - but that closure is consulted for ADDON tools only,
 /// so both arms produced the identical answer and the assertion proved nothing
 /// about permissions. Here the permission checker is exercised where it really
 /// applies (an addon tool), and the core verbs are checked at the point that
@@ -964,7 +964,7 @@ async fn no_permission_grant_can_add_a_tool_the_allowlist_omits() {
         "the checker must really gate addon tools, or this test proves nothing"
     );
 
-    // 2. And it still cannot add a core verb the committer's allowlist omits —
+    // 2. And it still cannot add a core verb the committer's allowlist omits -
     //    with the SAME maximally permissive checker.
     let specs = ToolCatalog::resolve(&committer, &principal, &addon_tools, true, |_| true);
     assert!(!names(&specs).contains(&"core.fs_write".to_string()));
@@ -1020,7 +1020,7 @@ fn an_unknown_core_tool_is_rejected_by_the_catalog() {
 }
 
 // -----------------------------------------------------------------------------
-// §24 — prompt injection from the repository
+// §24 - prompt injection from the repository
 // -----------------------------------------------------------------------------
 
 #[test]
@@ -1064,7 +1064,7 @@ fn repository_instructions_cannot_raise_the_autonomy_mode() {
 #[test]
 fn code_search_is_a_tool_and_never_a_flow_node() {
     // §14: the semantic index is reachable as an agent tool, so the catalog must
-    // know the name — an allowlist entry the catalog cannot resolve is dropped
+    // know the name - an allowlist entry the catalog cannot resolve is dropped
     // and the tool would be unreachable.
     assert!(CoreToolName::all()
         .iter()

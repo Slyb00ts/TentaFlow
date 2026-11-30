@@ -56,7 +56,7 @@ impl PortainerClient {
             .danger_accept_invalid_certs(true)
             .timeout(std::time::Duration::from_secs(30))
             .build()
-            .context("Nie udalo sie utworzyc klienta HTTP dla Portainer")?;
+            .context("Nie udało się utworzyć klienta HTTP dla Portainer")?;
 
         debug!(
             "Portainer client utworzony: {} ({})",
@@ -93,7 +93,7 @@ impl PortainerClient {
             .apply_auth(request)
             .send()
             .await
-            .with_context(|| format!("Blad polaczenia z Portainer: {}", url))?;
+            .with_context(|| format!("Błąd połączenia z Portainer: {}", url))?;
 
         Self::check_response_status(&url, response).await
     }
@@ -112,7 +112,7 @@ impl PortainerClient {
             .apply_auth(request)
             .send()
             .await
-            .with_context(|| format!("Blad polaczenia z Portainer: {}", url))?;
+            .with_context(|| format!("Błąd połączenia z Portainer: {}", url))?;
 
         Self::check_response_status(&url, response).await
     }
@@ -127,7 +127,7 @@ impl PortainerClient {
             .apply_auth(request)
             .send()
             .await
-            .with_context(|| format!("Blad polaczenia z Portainer: {}", url))?;
+            .with_context(|| format!("Błąd połączenia z Portainer: {}", url))?;
 
         Self::check_response_status(&url, response).await
     }
@@ -142,7 +142,7 @@ impl PortainerClient {
             .apply_auth(request)
             .send()
             .await
-            .with_context(|| format!("Blad polaczenia z Portainer: {}", url))?;
+            .with_context(|| format!("Błąd połączenia z Portainer: {}", url))?;
 
         Self::check_response_status(&url, response).await
     }
@@ -176,7 +176,7 @@ impl PortainerClient {
                     "Portainer: brak autoryzacji ({}) - {}. URL: {}",
                     status,
                     if error_body.is_empty() {
-                        "sprawdz klucz API".to_string()
+                        "sprawdź klucz API".to_string()
                     } else {
                         error_body
                     },
@@ -185,7 +185,7 @@ impl PortainerClient {
             }
             404 => {
                 warn!("Portainer: zasob nie znaleziony (404): {}", url);
-                anyhow::bail!("Portainer: zasob nie znaleziony (404): {}", url);
+                anyhow::bail!("Portainer: zasób nie znaleziony (404): {}", url);
             }
             409 => {
                 warn!("Portainer: konflikt (409): {} - {}", url, error_body);
@@ -197,7 +197,7 @@ impl PortainerClient {
                     status, url, error_body
                 );
                 anyhow::bail!(
-                    "Portainer: blad serwera ({}) dla {}: {}",
+                    "Portainer: błąd serwera ({}) dla {}: {}",
                     status,
                     url,
                     error_body
@@ -232,7 +232,7 @@ impl PortainerClient {
         let endpoints: Vec<PortainerEndpoint> = response
             .json()
             .await
-            .context("Nie udalo sie zdekodowac odpowiedzi z listy endpointow")?;
+            .context("Nie udało się zdekodować odpowiedzi z listy endpointów")?;
 
         debug!(
             "Portainer '{}': pobrano {} endpointow",
@@ -258,7 +258,7 @@ impl PortainerClient {
         let stacks: Vec<PortainerStack> = response
             .json()
             .await
-            .context("Nie udalo sie zdekodowac odpowiedzi z listy stackow")?;
+            .context("Nie udało się zdekodować odpowiedzi z listy stacków")?;
 
         debug!(
             "Portainer '{}': pobrano {} stackow dla endpointu {}",
@@ -300,7 +300,7 @@ impl PortainerClient {
         let stack: PortainerStack = response
             .json()
             .await
-            .context("Nie udalo sie zdekodowac odpowiedzi po deployu stacka")?;
+            .context("Nie udało się zdekodować odpowiedzi po deployu stacka")?;
 
         debug!(
             "Portainer '{}': stack '{}' (id={}) wdrozony pomyslnie",
@@ -350,7 +350,7 @@ impl PortainerClient {
         let containers: Vec<PortainerContainer> = response
             .json()
             .await
-            .context("Nie udalo sie zdekodowac odpowiedzi z listy kontenerow")?;
+            .context("Nie udało się zdekodować odpowiedzi z listy kontenerów")?;
 
         debug!(
             "Portainer '{}': pobrano {} kontenerow z endpointu {}",
@@ -418,7 +418,7 @@ impl PortainerClient {
         let logs = response
             .text()
             .await
-            .context("Nie udalo sie odczytac logow kontenera")?;
+            .context("Nie udało się odczytać logów kontenera")?;
 
         // Docker logs zawieraja 8-bajtowy naglowek dla kazdej linii (stream type + length).
         // Usuwamy go zeby zwrocic czytelny tekst.

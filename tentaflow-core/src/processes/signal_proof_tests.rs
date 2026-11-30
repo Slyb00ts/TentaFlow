@@ -1,4 +1,4 @@
-// ============ File: signal_proof_tests.rs — Durable signal source and receipt provenance controls ============
+// ============ File: signal_proof_tests.rs - Durable signal source and receipt provenance controls ============
 
 use super::call_tests::transition_rows;
 use super::messages::test_support::start_version;

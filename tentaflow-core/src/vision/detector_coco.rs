@@ -1,13 +1,13 @@
 // =============================================================================
-// File: vision/detector_coco.rs — YOLOX-tiny COCO detector: vehicles + persons (ort+CUDA)
+// File: vision/detector_coco.rs - YOLOX-tiny COCO detector: vehicles + persons (ort+CUDA)
 // =============================================================================
 //
 // One YOLOX-tiny COCO graph and ONE ort session pool serve two consumers:
-//   * vehicles — a SECOND, parallel detector next to RF-DETR (ADR/plate/sticker)
+//   * vehicles - a SECOND, parallel detector next to RF-DETR (ADR/plate/sticker)
 //     on the SAME frame, so each placard / plate / sticker can be associated to
 //     the vehicle it sits on (the per-truck separation). Its own pool (independent
 //     CUDA streams) makes a `tokio::join!` of both forwards cost ~max(DETR, YOLOX);
-//   * persons — the camera privacy probe (`detect_device_input`), fed a
+//   * persons - the camera privacy probe (`detect_device_input`), fed a
 //     preprocessed tensor that already lives in CUDA memory.
 //
 // Model: the official Megvii YOLOX-tiny release (Apache-2.0), file
@@ -24,7 +24,7 @@
 // The decode keeps a caller-chosen class set (`VEHICLE_CLASSES` = {2 car,
 // 5 bus, 7 truck} → "vehicle", `PERSON_CLASSES` = {0} → "person"), runs NMS per
 // output label and maps the box back to 0..1 of the frame by dividing by the
-// letterbox content size — the exact `Detection` shape the rest of the
+// letterbox content size - the exact `Detection` shape the rest of the
 // pipeline consumes.
 
 #![cfg(all(feature = "inference-vision-gpu", feature = "vision-ort"))]
@@ -91,14 +91,14 @@ pub const VEHICLE_CLASS: &str = "vehicle";
 pub const PERSON_CLASS: &str = "person";
 
 /// COCO class ids we treat as a vehicle: 2 = car, 5 = bus, 7 = truck. All map to
-/// a single `klasa = "vehicle"` — the association layer only needs the box.
+/// a single `klasa = "vehicle"` - the association layer only needs the box.
 pub const VEHICLE_CLASSES: &[(usize, &str)] =
     &[(2, VEHICLE_CLASS), (5, VEHICLE_CLASS), (7, VEHICLE_CLASS)];
 
 /// COCO class 0 = person.
 pub const PERSON_CLASSES: &[(usize, &str)] = &[(0, PERSON_CLASS)];
 
-/// Small session pool — the model is tiny (~20 MB per session), so 2 sessions
+/// Small session pool - the model is tiny (~20 MB per session), so 2 sessions
 /// give parallel forwards at negligible VRAM. The privacy probe shares this
 /// pool and needs `min(privacy_cameras, 2)` concurrent forwards, which the
 /// default already covers. Configurable via `[vision] vehicle_sessions`.
@@ -137,7 +137,7 @@ impl CocoDetector {
             // Static [1,3,416,416] graph: no dynamic-batch profile to pin.
             None,
             n,
-            // FP16 ok — vehicle and person boxes are coarse and robust to it
+            // FP16 ok - vehicle and person boxes are coarse and robust to it
             // (head regions for the privacy blur carry a generous margin).
             true,
             crate::vision::ort_common::EpChain::CudaOnly,
@@ -228,12 +228,12 @@ impl CocoDetector {
         ))
     }
 
-    /// Single-frame detect on a model input that ALREADY lives in CUDA memory —
+    /// Single-frame detect on a model input that ALREADY lives in CUDA memory -
     /// the privacy probe's entry point. `input` is a `[1, 3, 416, 416]` f32 NCHW
     /// tensor on CUDA device 0 prepared per [`INPUT_FIT`] / [`INPUT_ORDER`] /
     /// [`INPUT_MEAN`] / [`INPUT_STD`] (e.g. by `preprocess_nv12_device_into`),
     /// owned and reused by the caller. `content` is the `(dw, dh)` size the frame
-    /// was resized to inside the input — the value that preprocess returns — and
+    /// was resized to inside the input - the value that preprocess returns - and
     /// maps boxes back to the frame. Returns the boxes of `keep` (COCO id →
     /// label) above `score_threshold`, NMS'd per label, normalized to 0..1.
     ///
@@ -375,7 +375,7 @@ fn decode_all(
 /// WINNING class is in `keep` (taking the max over the kept classes alone would
 /// let a person anchor with a weak truck score sneak in as a vehicle). Boxes
 /// are decoded on the stride grids, NMS'd per output label and normalized by
-/// the letterbox content `(dw, dh)` — the part of the input the frame covers.
+/// the letterbox content `(dw, dh)` - the part of the input the frame covers.
 /// `pub(crate)` so the unit tests can drive it with a synthetic tensor.
 pub(crate) fn decode_yolox(
     out: &[f32],
@@ -402,7 +402,7 @@ pub(crate) fn decode_yolox(
                 anchor += 1;
                 let obj = a[4];
                 // Class scores are ≤ 1, so an objectness under the floor can
-                // never produce a kept box — skips ~all anchors of a frame.
+                // never produce a kept box - skips ~all anchors of a frame.
                 if obj < score_threshold {
                     continue;
                 }
@@ -722,7 +722,7 @@ mod tests {
     /// half-pixel-bilinear resized to 1280×720 (`resize_rgb`, the fixture),
     /// then letterboxed into 416 with the same non-antialiased bilinear the
     /// host fill and the CUDA kernel use. With an antialiased (PIL) resize
-    /// instead the scores are 0.883 / 0.864 / 0.831 / 0.429 — the gap is the
+    /// instead the scores are 0.883 / 0.864 / 0.831 / 0.429 - the gap is the
     /// resize, not the decode.
     const REFERENCE_PERSONS: [(f32, [f32; 4]); 4] = [
         (0.884, [87.0, 253.0, 369.0, 604.0]),

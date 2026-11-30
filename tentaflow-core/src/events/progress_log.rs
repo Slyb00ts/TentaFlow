@@ -1,4 +1,4 @@
-// ===== File: events/progress_log.rs — the flow engine's progress stream, written to the log =====
+// ===== File: events/progress_log.rs - the flow engine's progress stream, written to the log =====
 //
 // §2.6. The engine already announces everything the timeline needs; nothing in
 // this file measures anything. It subscribes to the `ProgressBroker` and turns
@@ -7,7 +7,7 @@
 // and no new emission point is added anywhere for it.
 //
 // **Provenance comes from the run, not from the event.** A `ProgressEvent`
-// carries a node id and a status and nothing else — it is minted deep inside the
+// carries a node id and a status and nothing else - it is minted deep inside the
 // executor where the only values in reach are ones a node can write. The
 // dispatcher therefore binds the run's server-stamped `FlowRequestMeta` to the
 // broadcast scope (`progress_broker::begin_run`) and this subscriber COPIES that
@@ -20,14 +20,14 @@
 // falls behind makes the executor drop timeline events, not stall. A `Lagged`
 // receiver logs the gap and continues: missing rows are a hole in a diagnostic
 // tool, and inventing them would be worse than not having them (invariant 6).
-// The audit copy does not travel this path at all — it is written inside the
+// The audit copy does not travel this path at all - it is written inside the
 // same transaction as its event by `store::append` and delivered by
 // `audit_outbox`, which is at-least-once (§2.8).
 //
 // **`at_ms` is an EMISSION time and never a receipt time.** The stamp arrives
 // with the event: `ProgressBroker::publish` takes it inside the emitter's own
 // call and the ring carries it as `StampedProgressEvent`. Nothing on this side
-// reads a clock, which is what makes the batching below free — a batch may be
+// reads a clock, which is what makes the batching below free - a batch may be
 // written a wakeup, or a whole blocking write, after the events in it happened,
 // and the rows still say when they happened. Stamping at the broker rather than
 // at each emit site keeps the emitters (executor, harness) clock-free, which is
@@ -58,7 +58,7 @@ use crate::flow_engine::progress_broker::{
 const IDLE_TIMEOUT: Duration = Duration::from_secs(900);
 
 /// Events written per transaction. After one event arrives, whatever else is
-/// already queued behind it is drained and written together — a burst of node
+/// already queued behind it is drained and written together - a burst of node
 /// starts costs one transaction instead of one per node, which is what keeps
 /// the reader from lagging in the first place.
 const BATCH_MAX: usize = 128;
@@ -246,7 +246,7 @@ fn translate_batch(
 }
 
 /// Writes a batch in ONE immediate transaction. `store::append_in_tx` still
-/// allocates each `seq` inside it, so the batch does not weaken invariant 2 —
+/// allocates each `seq` inside it, so the batch does not weaken invariant 2 -
 /// it only saves the per-event commit.
 fn write_batch(pool: &DbPool, rows: Vec<RunEvent>) -> anyhow::Result<()> {
     let mut conn = pool
@@ -274,7 +274,7 @@ struct ScopeState {
     run_id: Option<String>,
     /// Whether this run's `request_started` row has been written. The engine
     /// announces no "run began" event, so the opening of a run is read off the
-    /// first node it starts — see [`ScopeState::translate`].
+    /// first node it starts - see [`ScopeState::translate`].
     request_opened: bool,
     /// Emission instant of this run's `request_started` row; the far end of the
     /// duration `request_finished` reports. `None` when the run closed without
@@ -344,7 +344,7 @@ fn answer_text(output: &str) -> String {
 }
 
 /// Builds one timeline row from the run's provenance. The provenance is COPIED
-/// wholesale — nothing here derives an origin, an actor or a tenant from the
+/// wholesale - nothing here derives an origin, an actor or a tenant from the
 /// event, which is what keeps a model that writes `origin` into its own
 /// envelope unable to move a row (invariant 1).
 fn row(
@@ -453,13 +453,13 @@ impl ScopeState {
     /// dispatcher in the same call that bound the provenance: this is the "which
     /// model" half of the question the audit mirror exists to answer, and the
     /// stream carries none of it. A descriptor field the dispatcher left empty
-    /// stays empty here — a run reached by flow id was resolved from no model
-    /// key, and a direct capability call ran no flow — because a borrowed value
+    /// stays empty here - a run reached by flow id was resolved from no model
+    /// key, and a direct capability call ran no flow - because a borrowed value
     /// in an audit row is worse than an absent one (invariant 6).
     ///
     /// **`assistant_message` is a streaming node finishing.** A node that
     /// produced a `FirstToken` was generating the answer, so its `NodeFinished`
-    /// is the instant that answer completed — which is exactly the far end of
+    /// is the instant that answer completed - which is exactly the far end of
     /// §2.7's decode time. The BODY is not in the stream and is stored as
     /// `BodyOmission::NotCarried` rather than as an empty string; a node that
     /// failed closes as `error` and gets no message row at all, because a
@@ -472,7 +472,7 @@ impl ScopeState {
     ///
     /// The variants deliberately dropped are `MapElement`, `Compaction`,
     /// `ChildSpawned`, `ChildFinished`, `RouterDecision`, `UserQuestion`,
-    /// `PermissionRequest` and `InteractionResolved` — recording them would mean
+    /// `PermissionRequest` and `InteractionResolved` - recording them would mean
     /// inventing a kind, and folding them into `step_*` would make step counts
     /// and step durations mean two different things at once.
     fn translate(
@@ -517,7 +517,7 @@ impl ScopeState {
                 let streamed = self.streaming_nodes.remove(&node_id);
                 // A failed node closes as `error`, not as `step_end`: §2.3 has a
                 // kind for a failure and nothing else in the engine emits it. The
-                // consequence is deliberate — the step stays UNCLOSED, so a
+                // consequence is deliberate - the step stays UNCLOSED, so a
                 // duration that was never completed produces no number at all
                 // rather than one measured to a failure.
                 if status == "error" {
@@ -780,7 +780,7 @@ mod tests {
         provenance_with(run_id, descriptor())
     }
 
-    /// The same principal running something else — the shape a second dispatch
+    /// The same principal running something else - the shape a second dispatch
     /// under one session scope produces.
     fn provenance_with(run_id: &str, descriptor: RunDescriptor) -> RunProvenance {
         let mut meta = FlowRequestMeta::new(
@@ -794,7 +794,7 @@ mod tests {
         RunProvenance::from_meta(&meta, descriptor)
     }
 
-    /// A DIFFERENT principal naming the SAME run — the one shape that could put
+    /// A DIFFERENT principal naming the SAME run - the one shape that could put
     /// two owners on one run's rows.
     fn foreign_provenance(run_id: &str) -> RunProvenance {
         let mut meta = FlowRequestMeta::new(
@@ -808,7 +808,7 @@ mod tests {
     }
 
     /// Wires a broker, a sink and a log over a fresh events database and starts
-    /// watching one scope — the same order `begin_run` uses in production.
+    /// watching one scope - the same order `begin_run` uses in production.
     struct Harness {
         _dir: tempfile::TempDir,
         pool: DbPool,
@@ -978,7 +978,7 @@ mod tests {
         assert_eq!(queued, 1, "any other origin is still mirrored");
     }
 
-    /// A scope with no bound run stores nothing at all — provenance is a
+    /// A scope with no bound run stores nothing at all - provenance is a
     /// precondition of a row, never something the subscriber fills in.
     #[tokio::test]
     async fn events_without_bound_provenance_are_not_stored() {
@@ -1006,7 +1006,7 @@ mod tests {
         drop(dir);
     }
 
-    /// §2.5 / invariant 1 — every stored row carries the provenance the SERVER
+    /// §2.5 / invariant 1 - every stored row carries the provenance the SERVER
     /// minted for the run. The forged strings travelling inside the event
     /// payload land in the payload and nowhere else.
     #[tokio::test]
@@ -1082,7 +1082,7 @@ mod tests {
     }
 
     /// A failed node closes the step as `error`, which leaves the step without
-    /// a `step_end` on purpose — see the note in `translate`.
+    /// a `step_end` on purpose - see the note in `translate`.
     #[tokio::test]
     async fn a_failed_node_is_stored_as_an_error_not_as_a_step_end() {
         let h = Harness::start("run-err");
@@ -1452,7 +1452,7 @@ mod tests {
         }
     }
 
-    /// §2.3 — the two kinds no engine event names outright. A run OPENS with
+    /// §2.3 - the two kinds no engine event names outright. A run OPENS with
     /// `request_started` (its first node starting: `begin_run` binds and
     /// attaches before the engine touches the flow, so nothing precedes it) and
     /// a node that streamed tokens CLOSES with `assistant_message` before its
@@ -1484,7 +1484,7 @@ mod tests {
             ],
             "the timeline shape §2.7 measures over: {rows:?}"
         );
-        // The opening row carries the accountability stamp — both halves of it,
+        // The opening row carries the accountability stamp - both halves of it,
         // the actor and what the actor ran. `the_opening_row_names_what_the_
         // dispatcher_resolved` below pins the descriptor half on its own.
         match &rows[0].payload {
@@ -1508,7 +1508,7 @@ mod tests {
         }
         assert_eq!(rows[3].at_ms, rows[4].at_ms, "one event, two facts");
 
-        // §2.8 — `request_started` is the security-relevant kind, so the mirror
+        // §2.8 - `request_started` is the security-relevant kind, so the mirror
         // the delivery loop drains is no longer permanently empty.
         let queued: i64 = h
             .pool
@@ -1523,7 +1523,7 @@ mod tests {
         assert_eq!(queued, 1, "the opening of a run is mirrored for audit");
     }
 
-    /// §2.8 — the accountability row answers "which actor, from which origin,
+    /// §2.8 - the accountability row answers "which actor, from which origin,
     /// AGAINST WHICH MODEL". The last third of that question is the run's
     /// `RunDescriptor`, minted by the dispatcher next to the provenance, and it
     /// has to survive the whole way to disk: the first cut of this translator
@@ -1531,8 +1531,8 @@ mod tests {
     /// payload by hand, so the empty audit rows the live path produced were
     /// invisible.
     ///
-    /// The assertion is therefore driven END TO END — bind, emit through the
-    /// real `ProgressSink`, read the row back — and compares against the bound
+    /// The assertion is therefore driven END TO END - bind, emit through the
+    /// real `ProgressSink`, read the row back - and compares against the bound
     /// descriptor rather than against literals of its own, so a translator that
     /// drops any single field fails here.
     #[tokio::test]
@@ -1601,7 +1601,7 @@ mod tests {
 
     /// The other half of the same rule: what the dispatcher did not know stays
     /// empty. A run reached by flow id was resolved from no model routing key,
-    /// so the row names the flow and says nothing about a model — the log
+    /// so the row names the flow and says nothing about a model - the log
     /// COPIES the descriptor and never fills a gap in it (invariant 6).
     #[tokio::test]
     async fn a_run_reached_by_flow_id_names_only_the_flow() {
@@ -1639,7 +1639,7 @@ mod tests {
     /// Defect of the first cut, pinned: `at_ms` is the instant of EMISSION.
     ///
     /// The runtime is single-threaded and the wait is a BLOCKING sleep, so the
-    /// watcher task cannot run between the two emissions — both events sit in
+    /// watcher task cannot run between the two emissions - both events sit in
     /// the ring and are drained into ONE batch. A stamp taken when the batch is
     /// read would put the rows within a millisecond of each other and every
     /// duration in the log would be a difference of receipt times.
@@ -1673,7 +1673,7 @@ mod tests {
 
     /// A second run under the SAME session scope is stored under its own run id,
     /// and does not inherit the first run's remembered node types. This is the
-    /// LEGITIMATE rebinding — one principal's session carrying one run after
+    /// LEGITIMATE rebinding - one principal's session carrying one run after
     /// another. A rebinding by a different principal is refused by the broker
     /// (`a_foreign_principal_cannot_repoint_a_live_scope`).
     #[tokio::test]
@@ -1708,7 +1708,7 @@ mod tests {
     /// two decisions are not the same shape: `browse` restricts per ROW
     /// (`actor_user_id = ?`), while the per-run read decides per RUN from the
     /// lowest-`seq` row (`store::run_actor_user_id`). They agree only while a
-    /// run cannot carry two different `actor_user_id` values — if one could, the
+    /// run cannot carry two different `actor_user_id` values - if one could, the
     /// first row's owner would read the whole timeline INCLUDING another
     /// principal's rows, which `browse` would have hidden.
     ///
@@ -1718,7 +1718,7 @@ mod tests {
     /// up, by `ProgressBroker::bind_run_provenance`: a scope already running
     /// under one principal cannot be rebound to another. It goes
     /// `ScopeProvenance::Contested`, `run_provenance` answers `None`, and this
-    /// subscriber stores NOTHING further — a hole in a diagnostic log rather
+    /// subscriber stores NOTHING further - a hole in a diagnostic log rather
     /// than a row filed under the wrong actor.
     ///
     /// The rebinding here keeps the run id deliberately: `rebinding_a_scope_

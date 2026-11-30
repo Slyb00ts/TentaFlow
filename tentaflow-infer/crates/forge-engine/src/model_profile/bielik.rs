@@ -1,4 +1,4 @@
-// ===== File: model_profile/bielik.rs — Bielik (SpeakLeash) =====
+// ===== File: model_profile/bielik.rs - Bielik (SpeakLeash) =====
 //
 // Bielik dzieli `gguf_arch = "llama"` z Mistralem, ale ma własny szablon czatu
 // (ChatML) i deklaruje `add_bos_token = false`. Pomiar z 2026-07-28 pokazał, że

@@ -58,7 +58,7 @@ fn refresh_checker(ctx: &HandlerContext, addon_id: &str) {
     }
 }
 
-/// Krotki helper do emitowania wpisow audytowych — severity decyduje kto widzi alert.
+/// Krotki helper do emitowania wpisow audytowych - severity decyduje kto widzi alert.
 fn audit(
     ctx: &HandlerContext,
     action: &str,
@@ -90,7 +90,7 @@ fn audit(
 }
 
 // =============================================================================
-// 1. AddonDetailRequest — UserSession (kazdy zalogowany moze prosic o detail)
+// 1. AddonDetailRequest - UserSession (kazdy zalogowany moze prosic o detail)
 // =============================================================================
 
 #[handler(variant = "AddonDetailRequest", since = (1, 0))]
@@ -105,7 +105,7 @@ pub fn addon_detail(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
             ))
         }
     };
-    // Visibility enforcement: non-admin bez widocznosci dostaje NotFound (nie Forbidden —
+    // Visibility enforcement: non-admin bez widocznosci dostaje NotFound (nie Forbidden -
     // nie zdradzamy ze addon istnieje).
     if !is_admin(ctx) {
         let uid = current_user_id(ctx).ok_or_else(|| {
@@ -225,7 +225,7 @@ pub fn addon_detail(req: &MessageBody, ctx: &HandlerContext) -> Result<MessageBo
 }
 
 // =============================================================================
-// 2. AddonVisibilityListRequest — Admin
+// 2. AddonVisibilityListRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonVisibilityListRequest", since = (1, 0))]
@@ -267,7 +267,7 @@ pub fn addon_visibility_list(
 }
 
 // =============================================================================
-// 3. AddonVisibilitySetRequest — Admin
+// 3. AddonVisibilitySetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonVisibilitySetRequest", since = (1, 0))]
@@ -285,7 +285,7 @@ pub fn addon_visibility_set(
             ))
         }
     };
-    // Snapshot starych wartosci przed upsert — potrzebne do audytu.
+    // Snapshot starych wartosci przed upsert - potrzebne do audytu.
     let visible_old =
         repository::get_addon_visibility(&ctx.state.db, &payload.addon_id, &payload.group_id)
             .map_err(db_err)?;
@@ -330,7 +330,7 @@ pub fn addon_visibility_set(
 }
 
 // =============================================================================
-// 4. AddonAdminOnlySetRequest — Admin
+// 4. AddonAdminOnlySetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonAdminOnlySetRequest", since = (1, 0))]
@@ -378,7 +378,7 @@ pub fn addon_admin_only_set(
 }
 
 // =============================================================================
-// 5. AddonPermissionCatalogRequest — Admin
+// 5. AddonPermissionCatalogRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonPermissionCatalogRequest", since = (1, 0))]
@@ -416,7 +416,7 @@ pub fn addon_permission_catalog(
 }
 
 // =============================================================================
-// 6. AddonPermissionMatrixRequest — Admin
+// 6. AddonPermissionMatrixRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonPermissionMatrixRequest", since = (1, 0))]
@@ -475,7 +475,7 @@ pub fn addon_permission_matrix(
 }
 
 // =============================================================================
-// 7. AddonPermissionSetRequest — Admin
+// 7. AddonPermissionSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonPermissionSetRequest", since = (1, 0))]
@@ -495,12 +495,12 @@ pub fn addon_permission_set(
     };
     if !matches!(payload.subject_type.as_str(), "user" | "group") {
         return Err(ProtocolError::bad_request(
-            "subject_type musi byc 'user' lub 'group'",
+            "subject_type musi być 'user' lub 'group'",
         ));
     }
     if !matches!(payload.grant_mode.as_str(), "allow" | "deny" | "inherit") {
         return Err(ProtocolError::bad_request(
-            "grant_mode musi byc allow|deny|inherit",
+            "grant_mode musi być allow|deny|inherit",
         ));
     }
     let grant_mode_old = repository::get_permission_grant_mode(
@@ -579,7 +579,7 @@ pub fn addon_permission_set(
 }
 
 // =============================================================================
-// 8. AddonPermissionDefaultSetRequest — Admin
+// 8. AddonPermissionDefaultSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonPermissionDefaultSetRequest", since = (1, 0))]
@@ -598,7 +598,7 @@ pub fn addon_permission_default_set(
         }
     };
     if !matches!(payload.grant_mode.as_str(), "allow" | "deny") {
-        return Err(ProtocolError::bad_request("grant_mode musi byc allow|deny"));
+        return Err(ProtocolError::bad_request("grant_mode musi być allow|deny"));
     }
     let grant_mode_old = repository::get_permission_default_grant_mode(
         &ctx.state.db,
@@ -644,7 +644,7 @@ pub fn addon_permission_default_set(
 }
 
 // =============================================================================
-// 9. AddonPermissionCheckRequest — UserSession
+// 9. AddonPermissionCheckRequest - UserSession
 // =============================================================================
 // Kazdy moze pytac o WLASNE uprawnienia; nie-admin z innym user_id → odrzucenie.
 
@@ -670,7 +670,7 @@ pub fn addon_permission_check(
     if target_id != my_id && !is_admin(ctx) {
         return Err(ProtocolError::new(
             ProtocolErrorCode::PolicyDenied,
-            "mozna sprawdzac tylko wlasne uprawnienia",
+            "można sprawdzać tylko własne uprawnienia",
         ));
     }
     // Visibility enforcement: non-admin pytajacy o ukryty addon dostaje NotFound.
@@ -698,7 +698,7 @@ pub fn addon_permission_check(
 }
 
 // =============================================================================
-// 10. AddonShowInCatalogSetRequest — Admin
+// 10. AddonShowInCatalogSetRequest - Admin
 // =============================================================================
 
 #[handler(variant = "AddonShowInCatalogSetRequest", since = (1, 0))]

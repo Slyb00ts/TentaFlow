@@ -55,7 +55,7 @@
 .ak-pick-meta { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
 .ak-pick-count { font-size: 12px; color: var(--text-3); }
 
-/* "Wzory wiadomości" — schema registry grants in the create wizard */
+/* "Wzory wiadomości" - schema registry grants in the create wizard */
 .ak-bus-section { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .ak-section-title { margin: 0 0 4px; font-size: 13px; font-weight: 700; color: var(--text); }
 .ak-bus-section .ak-deny-note { margin: 8px 0 12px; }

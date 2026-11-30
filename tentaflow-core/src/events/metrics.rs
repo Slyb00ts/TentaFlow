@@ -1,8 +1,8 @@
-// ===== File: events/metrics.rs — §2.7 timings, read back out of the log =====
+// ===== File: events/metrics.rs - §2.7 timings, read back out of the log =====
 //
 // Every number here is a DIFFERENCE BETWEEN TWO STORED EVENTS. Nothing measures
 // anything at run time and no adapter carries a stopwatch (invariant 5), so a
-// timing can only ever be as good as the pair of rows it comes from — and when
+// timing can only ever be as good as the pair of rows it comes from - and when
 // one of the pair is missing there is no number, not a zero.
 //
 // Two rules do the work.
@@ -28,7 +28,7 @@ pub struct StepLatency {
     /// when that start was never seen.
     pub step: String,
     /// `request_started` → `first_token`. `None` when the run has no
-    /// `request_started` row — a run whose opening was dropped by a lagging
+    /// `request_started` row - a run whose opening was dropped by a lagging
     /// subscriber has no start to measure from, and the nearest step start is a
     /// different number wearing this one's name.
     pub ttft_ms: Option<i64>,
@@ -52,7 +52,7 @@ pub struct ToolDuration {
 /// One row per `first_token`, and every `first_token` gets one: the step label
 /// and both durations are correlated subqueries rather than joins, so a token
 /// whose step start, whose run opening or whose message is missing still
-/// appears — with a hole where the missing half would have been, which is the
+/// appears - with a hole where the missing half would have been, which is the
 /// difference between "we do not know" and "it was zero".
 pub fn step_latencies(pool: &DbPool, run_id: &str) -> Result<Vec<StepLatency>> {
     let conn = pool.read().map_err(|e| anyhow!("events db read: {e}"))?;
@@ -89,7 +89,7 @@ pub fn step_latencies(pool: &DbPool, run_id: &str) -> Result<Vec<StepLatency>> {
 /// Duration of every tool call of one run that closed before its turn did.
 ///
 /// One row per `tool_call`, closed by the FIRST `tool_result` that carries the
-/// same `call_id` after it — the same "first match wins" rule `step_latencies`
+/// same `call_id` after it - the same "first match wins" rule `step_latencies`
 /// uses, and for the same reason. A joined form pairs a call with EVERY later
 /// result of that id, so one `call_id` reused within a run (a retried call
 /// replaying a model-supplied id) came back as duplicate rows plus a
@@ -333,7 +333,7 @@ mod tests {
         );
     }
 
-    /// §2.11 stage 3 — TTFT is COMPUTED from the stored rows and checked against
+    /// §2.11 stage 3 - TTFT is COMPUTED from the stored rows and checked against
     /// the wait the run actually contained. 220 ms of silence before the first
     /// delta has to come back out of the database as ~220 ms.
     ///
@@ -371,7 +371,7 @@ mod tests {
         drop(dir);
     }
 
-    /// §2.11 stage 3 — decode time, likewise computed from the log: the
+    /// §2.11 stage 3 - decode time, likewise computed from the log: the
     /// distance between the `first_token` row and the `assistant_message` row
     /// the streaming node's finish produced. The stream stayed open 260 ms after
     /// its first token, and that is what the two rows have to say. Same
@@ -530,12 +530,12 @@ mod tests {
         }
     }
 
-    /// §2.7 — "within the same step" means WITHIN THE SAME NODE. Two nodes
+    /// §2.7 - "within the same step" means WITHIN THE SAME NODE. Two nodes
     /// stream side by side and `tts-1` opens its step BETWEEN `llm-1`'s step
     /// start and `llm-1`'s first token, which is the only arrangement that can
     /// separate the two readings: with the node binding gone the label is
     /// merely "the most recent step start in the run", so `llm-1`'s token comes
-    /// back labelled `tts` — another node's step wearing this one's name.
+    /// back labelled `tts` - another node's step wearing this one's name.
     ///
     /// The messages are interleaved the same way, `tts-1` finishing first, so
     /// the decode half is bound to its own node too: unbound, `llm-1`'s token
@@ -597,11 +597,11 @@ mod tests {
         assert_eq!(steps[1].decode_ms, Some(300), "{steps:?}");
     }
 
-    /// §2.7 — a run whose `request_started` never reached the log has NO TTFT.
+    /// §2.7 - a run whose `request_started` never reached the log has NO TTFT.
     /// `None`, never `Some(0)`: a zero reads as "the first token arrived the
     /// instant the request did", which is a measurement, and there is nothing
     /// here to measure from. The decode half of the same row is a real number
-    /// on purpose — it proves the row reached the query, so the `None` is the
+    /// on purpose - it proves the row reached the query, so the `None` is the
     /// missing start and not an empty fixture.
     #[test]
     fn a_run_with_no_request_started_has_no_ttft_rather_than_zero() {
@@ -646,7 +646,7 @@ mod tests {
         );
     }
 
-    /// §2.7 — a message that never completed has NO decode time. The node
+    /// §2.7 - a message that never completed has NO decode time. The node
     /// failed mid-stream, so there is no `assistant_message` to measure to;
     /// `Some(0)` would claim the answer finished the instant it started and
     /// would sit in that step's average forever. The TTFT half is a real
@@ -745,9 +745,9 @@ mod tests {
         }
     }
 
-    /// §2.7 — two calls of the SAME tool overlap and finish in the opposite
+    /// §2.7 - two calls of the SAME tool overlap and finish in the opposite
     /// order to the one they started in. Paired by `call_id` the durations are
-    /// ~240 ms and ~30 ms; paired by name they would be ~60 ms and ~210 ms —
+    /// ~240 ms and ~30 ms; paired by name they would be ~60 ms and ~210 ms -
     /// two numbers neither call ever had. The assertions exclude the name-paired
     /// values on purpose.
     #[tokio::test]
@@ -801,20 +801,20 @@ mod tests {
             .expect("the fast call");
         assert!(
             (200..500).contains(&slow.ms),
-            "the slow call ran ~240 ms, not {} ms — name pairing would say ~60",
+            "the slow call ran ~240 ms, not {} ms - name pairing would say ~60",
             slow.ms
         );
         assert!(
             (10..120).contains(&fast.ms),
-            "the fast call ran ~30 ms, not {} ms — name pairing would say ~210",
+            "the fast call ran ~30 ms, not {} ms - name pairing would say ~210",
             fast.ms
         );
     }
 
-    /// §2.7 — one `call_id` used twice in a run, the way a retried tool call
+    /// §2.7 - one `call_id` used twice in a run, the way a retried tool call
     /// replaying a model-supplied id does. Each call has to be closed by ITS OWN
     /// result: a join over every later row of that id would return three
-    /// durations for two calls, one of them ~330 ms — the first call's start
+    /// durations for two calls, one of them ~330 ms - the first call's start
     /// against the second call's end, a number neither call ever had.
     #[tokio::test]
     async fn a_call_id_reused_in_one_run_pairs_with_its_own_result() {
@@ -856,7 +856,7 @@ mod tests {
         assert_eq!(
             durations.len(),
             2,
-            "two calls, two durations — not one per (call, later result) pair: {durations:?}"
+            "two calls, two durations - not one per (call, later result) pair: {durations:?}"
         );
         assert!(
             durations.iter().all(|d| d.call_id == "call-same"),
@@ -869,12 +869,12 @@ mod tests {
         );
         assert!(
             (179..300).contains(&durations[1].ms),
-            "the retry ran ~180 ms, not {} ms — a cross-paired row would say ~340",
+            "the retry ran ~180 ms, not {} ms - a cross-paired row would say ~340",
             durations[1].ms
         );
     }
 
-    /// §2.7 — a call that never came back is EXCLUDED when the turn closes. Not
+    /// §2.7 - a call that never came back is EXCLUDED when the turn closes. Not
     /// zero, not "still running": one failure that counted as either would sit
     /// in that tool's statistics forever.
     #[tokio::test]

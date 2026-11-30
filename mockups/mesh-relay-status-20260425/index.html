@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Mesh page with relay status (mockup)</title>
+<title>TentaFlow - Mesh page with relay status (mockup)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 /* Skopiowane z tentaflow-core/www/css/style.css. Naglowek w stylu Uzytkownikow
@@ -56,7 +56,7 @@ html, body {
 .tf-breadcrumb .sep { opacity: 0.5; display: inline-flex; align-items: center; }
 .tf-breadcrumb .sep svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
 
-/* tf-detail-header (jak w users.js — bg-2, big-ico gradient, d-meta, d-actions) */
+/* tf-detail-header (jak w users.js - bg-2, big-ico gradient, d-meta, d-actions) */
 .tf-detail-header {
   background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius);
   padding: 18px 20px; display: flex; align-items: center; gap: 18px;
@@ -206,7 +206,7 @@ html, body {
 .status-pill.pending { background: rgba(245, 158, 11, 0.14); color: var(--warning); }
 .status-pill.pending .dot { background: var(--warning); }
 
-/* gauges grid (jak w mesh.js — 4 ringi: CPU/RAM/VRAM/GPU) */
+/* gauges grid (jak w mesh.js - 4 ringi: CPU/RAM/VRAM/GPU) */
 .gauges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .stat-cell {
   background: var(--bg-3); border: 1px solid var(--border);
@@ -225,7 +225,7 @@ html, body {
 .stat-cell .stat-label { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--text-3); margin-top: 4px; letter-spacing: 0.06em; }
 .stat-cell .stat-detail { font-size: 11px; color: var(--text-3); margin-top: 2px; }
 
-/* connectivity panel inside THIS NODE — pod gauges */
+/* connectivity panel inside THIS NODE - pod gauges */
 .local-connectivity {
   display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
   margin-top: 12px;
@@ -408,7 +408,7 @@ html, body {
     <div class="mesh-section-title">Paired nodes <span class="section-count">4</span></div>
     <div class="mesh-grid">
 
-      <!-- spark-002 — paired ONLINE z pełnymi gauges (CPU/RAM/VRAM/GPU) -->
+      <!-- spark-002 - paired ONLINE z pełnymi gauges (CPU/RAM/VRAM/GPU) -->
       <div class="mesh-card">
         <div class="mesh-card-head">
           <div class="mesh-card-ico">
@@ -444,7 +444,7 @@ html, body {
         </div>
       </div>
 
-      <!-- iPhone — paired ONLINE via relay (z gauges) -->
+      <!-- iPhone - paired ONLINE via relay (z gauges) -->
       <div class="mesh-card">
         <div class="mesh-card-head">
           <div class="mesh-card-ico">
@@ -461,7 +461,7 @@ html, body {
         <div class="gauges">
           <div class="stat-cell"><div class="ring-gauge" style="--pct: 8;"><span class="ring-val">8<small>%</small></span></div><div class="stat-label">CPU</div><div class="stat-detail">6 cores</div></div>
           <div class="stat-cell"><div class="ring-gauge" style="--pct: 52;"><span class="ring-val">3.1<small> GB</small></span></div><div class="stat-label">RAM</div><div class="stat-detail">3.1 GB / 6.0 GB</div></div>
-          <div class="stat-cell"><div class="ring-gauge" style="--pct: 0;"><span class="ring-val" style="color: var(--text-3);">—</span></div><div class="stat-label">VRAM</div><div class="stat-detail">unified mem</div></div>
+          <div class="stat-cell"><div class="ring-gauge" style="--pct: 0;"><span class="ring-val" style="color: var(--text-3);">-</span></div><div class="stat-label">VRAM</div><div class="stat-detail">unified mem</div></div>
           <div class="stat-cell"><div class="ring-gauge" style="--pct: 12;"><span class="ring-val">12<small>%</small></span></div><div class="stat-label">GPU</div><div class="stat-detail">A17 Pro</div></div>
         </div>
         <div class="net-conn-row">
@@ -474,13 +474,13 @@ html, body {
           <span class="rtt">RTT 38 ms</span>
         </div>
         <div class="paired-info-row">
-          <span><b>Models:</b> —</span>
+          <span><b>Models:</b> -</span>
           <span><b>Active:</b> 0 req</span>
           <span><b>Last heartbeat:</b> 1.1 s ago</span>
         </div>
       </div>
 
-      <!-- spark-001 — offline, bez gauges -->
+      <!-- spark-001 - offline, bez gauges -->
       <div class="mesh-card offline">
         <div class="mesh-card-head">
           <div class="mesh-card-ico">
@@ -505,7 +505,7 @@ html, body {
         </div>
       </div>
 
-      <!-- 1ccc5d8e5ae3 — offline, no path -->
+      <!-- 1ccc5d8e5ae3 - offline, no path -->
       <div class="mesh-card offline">
         <div class="mesh-card-head">
           <div class="mesh-card-ico">
@@ -513,7 +513,7 @@ html, body {
           </div>
           <div class="mesh-card-meta">
             <div class="mesh-card-name">1ccc5d8e5ae3 <span class="status-pill offline"><span class="dot"></span>Offline</span></div>
-            <div class="mesh-card-sub">— · last seen never</div>
+            <div class="mesh-card-sub">- · last seen never</div>
           </div>
           <div class="mesh-card-actions">
             <button class="icon-btn danger" title="Revoke trust"><svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6"/></svg></button>

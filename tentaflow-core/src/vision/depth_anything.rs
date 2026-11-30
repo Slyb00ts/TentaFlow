@@ -1,11 +1,11 @@
 // =============================================================================
-// File: vision/depth_anything.rs — Depth-Anything-V2 Metric (Burn, native)
+// File: vision/depth_anything.rs - Depth-Anything-V2 Metric (Burn, native)
 // =============================================================================
 //
 // In-process metric depth estimation. Replaces the out-of-process Python `depth`
 // service (HTTP + JSON/base64) on the camera→map path: an RGB frame goes straight
 // to the vendored Burn model (`burn_depth_anything`, build-time ONNX→Burn codegen)
-// and back as a metric depth map — zero IPC, zero serialization.
+// and back as a metric depth map - zero IPC, zero serialization.
 //
 // The architecture is `Depth-Anything-V2-Metric-Indoor-Small` exported at a FIXED
 // 518×518 (DINOv2 patch-14 grid, 37×37); weights load at runtime from
@@ -28,7 +28,7 @@ use crate::paths;
 use crate::vision::burn_backend::{self, VisionBackend, VisionDevice};
 use crate::vision::burn_depth_anything::Model;
 
-/// Fixed square input the exported DA-V2 graph expects (37×14 — the DINOv2 patch
+/// Fixed square input the exported DA-V2 graph expects (37×14 - the DINOv2 patch
 /// grid the model was traced at; the vendored codegen's reshape is patched to 37²).
 pub const RESOLUTION: u32 = 518;
 

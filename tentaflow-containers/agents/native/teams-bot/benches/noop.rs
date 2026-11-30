@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: benches/noop.rs
-// Opis: Placeholder benchmark — sprawdza ze infrastruktura Criterion dziala.
+// Opis: Placeholder benchmark - sprawdza ze infrastruktura Criterion dziala.
 //       Realne benchmarki dorzucane przez kolejne PR-y optymalizacyjne.
 // =============================================================================
 

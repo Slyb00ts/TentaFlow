@@ -20,7 +20,7 @@ use super::errors::AbiError;
 
 /// Regex sciezki bezpiecznej dla addon_id: tylko male litery, cyfry, myslnik;
 /// pierwszy znak alfanumeryczny; dlugosc 1-64. Strict subset addon.id z
-/// manifestu (manifest dopuszcza takze '.' i '_' — tutaj zacieskamy, bo nazwa
+/// manifestu (manifest dopuszcza takze '.' i '_' - tutaj zacieskamy, bo nazwa
 /// trafia bezposrednio do sciezki na dysku).
 fn addon_id_regex() -> &'static Regex {
     static RX: OnceLock<Regex> = OnceLock::new();
@@ -59,14 +59,14 @@ pub fn validate_addon_id(addon_id: &str) -> Result<(), AbiError> {
 // Lokalizacja katalogu danych
 // =============================================================================
 
-/// F2 P1.b — root for per-org addon sandboxes: `<orgs_dir>/<org_id>/addons/`.
+/// F2 P1.b - root for per-org addon sandboxes: `<orgs_dir>/<org_id>/addons/`.
 ///
 /// `org_id` is validated with the same path-safety regex as `addon_id`. Pre-F2
 /// installs live at the legacy `~/.tentaflow/addons/<addon_id>/` location; the
 /// boot-time migration `lifecycle::migrate_addon_dirs_to_org_default` moves
 /// those trees to the new layout, so by the time runtime sees `addon_data_dir`
 /// every existing addon has been re-homed under `org-default`. Root idzie
-/// przez `paths::orgs_dir()` — respektuje `addons_data_dir` z Ustawien i
+/// przez `paths::orgs_dir()` - respektuje `addons_data_dir` z Ustawien i
 /// wspolny `tentaflow_home()` (koniec rozjazdu `~/.tentaflow` vs `.runtime`).
 fn addons_root(org_id: &str) -> Result<PathBuf, AbiError> {
     validate_addon_id(org_id)?;
@@ -90,7 +90,7 @@ pub fn addon_data_dir(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError>
     let path = addon_data_dir_path(org_id, addon_id)?;
     std::fs::create_dir_all(&path).map_err(|_| AbiError::Operation)?;
 
-    // Restrict dostepu do katalogu addonu — chroni dane przed innymi
+    // Restrict dostepu do katalogu addonu - chroni dane przed innymi
     // uzytkownikami systemu (multi-user host). Best-effort: gdy chmod
     // sie nie powiedzie (FAT/exFAT, Windows), kontynuujemy bez bledu.
     #[cfg(unix)]
@@ -108,7 +108,7 @@ pub fn addon_data_dir(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError>
 
 /// Same path `addon_data_dir` computes, without creating it or touching its
 /// permissions. For callers that must not resurrect a directory an uninstall
-/// (or a not-yet-finished install) may have removed — e.g. a disable
+/// (or a not-yet-finished install) may have removed - e.g. a disable
 /// notification, which only needs to know where a hook's `data_dir` argument
 /// would point, not to guarantee the directory exists.
 pub fn addon_data_dir_no_create(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError> {
@@ -116,7 +116,7 @@ pub fn addon_data_dir_no_create(org_id: &str, addon_id: &str) -> Result<PathBuf,
     Ok(addons_root(org_id)?.join(addon_id))
 }
 
-/// Sciezka per-addon SQLite (data.db) — uzywana przez storage_sql i migrations.
+/// Sciezka per-addon SQLite (data.db) - uzywana przez storage_sql i migrations.
 pub fn addon_db_path(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError> {
     Ok(addon_data_dir(org_id, addon_id)?.join("data.db"))
 }
@@ -127,7 +127,7 @@ pub fn addon_db_path(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError> 
 
 /// Globalny mutex serializujacy testy ktore modyfikuja `HOME`. Cargo
 /// uruchamia testy z jednego modulu sekwencyjnie, ale roznych modulow
-/// rownolegle — bez tej blokady `fs_sandbox`, `storage_sql` i `migrations`
+/// rownolegle - bez tej blokady `fs_sandbox`, `storage_sql` i `migrations`
 /// walcza o globalna zmienna srodowiskowa. Eksportowany pod cfg(test).
 #[cfg(test)]
 pub(crate) fn test_home_lock() -> &'static std::sync::Mutex<()> {
@@ -138,7 +138,7 @@ pub(crate) fn test_home_lock() -> &'static std::sync::Mutex<()> {
 /// Per-test unique addon id for `open_addon_db`-based fixtures.
 ///
 /// `tentaflow_home()` caches its resolved path in a process-wide `OnceLock`
-/// on FIRST call — a `with_tmp_home`-style env override only takes effect if
+/// on FIRST call - a `with_tmp_home`-style env override only takes effect if
 /// this test's thread happens to be the very first caller in the whole test
 /// binary; any earlier caller elsewhere (a near-certainty under `cargo test`'s
 /// default parallelism) permanently pins every later `open_addon_db` call,
@@ -147,7 +147,7 @@ pub(crate) fn test_home_lock() -> &'static std::sync::Mutex<()> {
 /// static addon id (`"sync-capture-test"`, ...) then collides with leftover
 /// tables from a previous run or a concurrently running test using the same
 /// id. Suffixing with a fresh UUID makes every test invocation land on a
-/// brand-new addon directory regardless of caching or leftovers — safer under
+/// brand-new addon directory regardless of caching or leftovers - safer under
 /// parallel threads than cleaning up a shared path on entry.
 #[cfg(test)]
 pub(crate) fn unique_test_addon_id(prefix: &str) -> String {

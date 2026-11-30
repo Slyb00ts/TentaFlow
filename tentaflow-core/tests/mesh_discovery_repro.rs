@@ -27,7 +27,7 @@ use tentaflow_core::net::iroh::{IrohConfig, IrohEndpoint};
 
 /// Sprawdza czy iroh sam z siebie emituje DiscoveryEvent::Discovered miedzy
 /// dwoma endpointami bind'ed localnie z MdnsAddressLookup. To jest sanity test
-/// warstwy transportu — jesli tu zawodzi, problem jest w srodowisku (mDNS
+/// warstwy transportu - jesli tu zawodzi, problem jest w srodowisku (mDNS
 /// zablokowany, brak multicast na loopbacku itp.).
 #[tokio::test]
 async fn raw_iroh_mdns_should_discover_peer_on_lan() {
@@ -77,11 +77,11 @@ async fn raw_iroh_mdns_should_discover_peer_on_lan() {
 
     match discovered {
         Ok(true) => {
-            eprintln!("RAW IROH: A wykryl B przez mDNS — transport dziala");
+            eprintln!("RAW IROH: A wykryl B przez mDNS - transport dziala");
         }
         Ok(false) => panic!("stream zamkniety bez wykrycia B"),
         Err(_) => panic!(
-            "TIMEOUT 10s — RAW IROH nie wykrywa B przez mDNS. \
+            "TIMEOUT 10s - RAW IROH nie wykrywa B przez mDNS. \
              Mozliwe przyczyny: mDNS zablokowany przez firewall, brak multicast \
              na interfejsie, docker bridge bez mDNS, WSL2 bez multicast."
         ),
@@ -90,7 +90,7 @@ async fn raw_iroh_mdns_should_discover_peer_on_lan() {
 
 /// Sprawdza fix: dwa `IrohEndpoint` (wrapper tentaflow) powinny przez nowe
 /// API `mdns_discovery_events()` zobaczyc siebie nawzajem. Test pokrywa
-/// wlasnie to, co wczesniej bylo luka — wrapper tentaflow zachowuje
+/// wlasnie to, co wczesniej bylo luka - wrapper tentaflow zachowuje
 /// `MdnsAddressLookup` jako pole i eksponuje stream subskrybcji.
 #[tokio::test]
 async fn iroh_endpoint_exposes_discovery_events_for_mesh() {
@@ -144,6 +144,6 @@ async fn iroh_endpoint_exposes_discovery_events_for_mesh() {
     match found {
         Ok(true) => eprintln!("FIX OK: IrohEndpoint::mdns_discovery_events() propaguje discovery"),
         Ok(false) => panic!("stream zamkniety bez wykrycia B"),
-        Err(_) => panic!("TIMEOUT — IrohEndpoint nie udostepnia DiscoveryEvent-ow"),
+        Err(_) => panic!("TIMEOUT - IrohEndpoint nie udostepnia DiscoveryEvent-ow"),
     }
 }

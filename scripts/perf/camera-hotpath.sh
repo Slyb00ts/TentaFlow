@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # =============================================================================
-# File: scripts/perf/camera-hotpath.sh — per-frame ingest profiling driver
+# File: scripts/perf/camera-hotpath.sh - per-frame ingest profiling driver
 # =============================================================================
 #
 # Isolated load/profiling harness for the camera per-frame hot path. It does NOT
-# touch GStreamer, RTSP, the network, or the production server binary — it builds
+# touch GStreamer, RTSP, the network, or the production server binary - it builds
 # and profiles the camera-free benches in tentaflow-core (camera_frame_*), which
 # replicate the appsink callback body (to_vec + Arc + LRU insert + bus
 # broadcast). This is the unit replicated `cameras * 25` times per second.
@@ -26,7 +26,7 @@ CORE_DIR="${REPO_ROOT}/tentaflow-core"
 OUT_DIR="${REPO_ROOT}/scripts/perf/out"
 mkdir -p "${OUT_DIR}"
 
-# sccache is broken repo-wide — force it off for every cargo call here.
+# sccache is broken repo-wide - force it off for every cargo call here.
 export RUSTC_WRAPPER=
 # Camera benches need the camera feature for the video pipeline types.
 FEATURES="camera"
@@ -47,7 +47,7 @@ bench_allocs() {
 flame() {
   echo ">> flamegraph over camera_frame_hotpath_perf -> ${OUT_DIR}/camera-hotpath.svg"
   command -v cargo-flamegraph >/dev/null 2>&1 || {
-    echo "!! cargo-flamegraph missing — install: cargo install flamegraph" >&2
+    echo "!! cargo-flamegraph missing - install: cargo install flamegraph" >&2
     exit 2
   }
   ( cd "${CORE_DIR}" && cargo flamegraph --features "${FEATURES}" --bench camera_frame_hotpath_perf \
@@ -59,7 +59,7 @@ flame() {
 perf_record() {
   echo ">> perf record -g over camera_frame_hotpath_perf -> ${OUT_DIR}/perf.data"
   command -v perf >/dev/null 2>&1 || {
-    echo "!! perf missing — install linux-perf / linux-tools" >&2
+    echo "!! perf missing - install linux-perf / linux-tools" >&2
     exit 2
   }
   local bin

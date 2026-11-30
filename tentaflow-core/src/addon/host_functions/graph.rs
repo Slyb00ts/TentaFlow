@@ -1,14 +1,14 @@
-// ============ File: addon/host_functions/graph.rs — Graph storage host functions (RAG 0.2) ============
+// ============ File: addon/host_functions/graph.rs - Graph storage host functions (RAG 0.2) ============
 //
 // Six host functions exposing the embedded CozoDB graph engine (services/graph)
-// to addons — ONLY host-shaped, capped primitives (NO raw Datalog surface):
+// to addons - ONLY host-shaped, capped primitives (NO raw Datalog surface):
 //
-//   * graph_upsert_node_v1(collection, node)            — insert/replace a node    (graph.write)
-//   * graph_upsert_edge_v1(collection, src,rel,dst,...) — insert/replace an edge   (graph.write)
-//   * graph_neighbors_v1(collection, node, dir, rel)    — adjacency traversal      (graph.read)
-//   * graph_pagerank_v1(collection, top_n, ...)         — global PageRank (Rust CSR) (graph.read)
-//   * graph_ppr_v1(collection, seeds, top_n, ...)       — Personalized PageRank    (graph.read)
-//   * graph_delete_v1(collection, target)               — node/edge/tombstone      (graph.write)
+//   * graph_upsert_node_v1(collection, node)            - insert/replace a node    (graph.write)
+//   * graph_upsert_edge_v1(collection, src,rel,dst,...) - insert/replace an edge   (graph.write)
+//   * graph_neighbors_v1(collection, node, dir, rel)    - adjacency traversal      (graph.read)
+//   * graph_pagerank_v1(collection, top_n, ...)         - global PageRank (Rust CSR) (graph.read)
+//   * graph_ppr_v1(collection, seeds, top_n, ...)       - Personalized PageRank    (graph.read)
+//   * graph_delete_v1(collection, target)               - node/edge/tombstone      (graph.write)
 //
 // Every call follows the vector.rs order: get_memory -> check_permission (BEFORE
 // decoding) -> read_input_cbor -> validate -> dispatch through `graph_manager(db)`
@@ -16,16 +16,16 @@
 //
 // org_id from caller.data().org_id (fallback DEFAULT_ORG_ID); addon_id is the
 // caller's instance_id. Every collection MUST be declared in the addon manifest
-// under `[[graph_collection]]` — ad-hoc collections are rejected.
+// under `[[graph_collection]]` - ad-hoc collections are rejected.
 //
 // DECYZJA (finalny rework B1+B2): surowy `graph_query_v1` (Datalog od addona)
 // został USUNIĘTY. Niezaufany Datalog przecieka za każdym razem (compute DoS,
 // obejście gramatyki regułami-pomocniczymi, błędny filtr tombstone, alive-leak).
-// Addon NIE kształtuje zapytań — dostaje tylko host-budowane prymitywy poniżej.
+// Addon NIE kształtuje zapytań - dostaje tylko host-budowane prymitywy poniżej.
 //
-// BUDŻET OBLICZENIOWY ciężkich prymitywów (neighbors/pagerank/ppr — trzymają lock
+// BUDŻET OBLICZENIOWY ciężkich prymitywów (neighbors/pagerank/ppr - trzymają lock
 // i liczą): parametry są CLAMPOWANE do twardych capów hosta (głębokość/iteracje/
-// seedy — addon nie kontroluje rozmiaru pracy), a współbieżność jest ograniczona
+// seedy - addon nie kontroluje rozmiaru pracy), a współbieżność jest ograniczona
 // globalnym + per-addon licznikiem in-flight (`GraphComputeGuard`): saturacja →
 // fail-closed `GraphError::ComputeBusy` (audyt jako odrzucenie), więc addon nie
 // odpali N ciężkich obliczeń równolegle i nie wysyci CPU.
@@ -60,12 +60,12 @@ const PERM_GRAPH_WRITE: &str = "graph.write";
 // =============================================================================
 
 /// Twardy cap liczby zwracanych wierszy ciężkiego prymitywu (neighbors/pagerank/
-/// ppr `top_n`/`limit`) — addon nie wyciągnie nieograniczonego zbioru jednym
+/// ppr `top_n`/`limit`) - addon nie wyciągnie nieograniczonego zbioru jednym
 /// wywołaniem.
 pub const MAX_RESULT_ROWS: u32 = 2_000;
 
 /// Twardy cap iteracji PageRank/PPR. Addon podaje wartość, host ją clampuje do
-/// `1..=MAX_RANK_ITERATIONS` — bez tego addon zażądałby np. 1e9 iteracji i wysycił
+/// `1..=MAX_RANK_ITERATIONS` - bez tego addon zażądałby np. 1e9 iteracji i wysycił
 /// CPU mimo capa współbieżności.
 pub const MAX_RANK_ITERATIONS: u32 = 100;
 
@@ -75,7 +75,7 @@ pub const MAX_RANK_ITERATIONS: u32 = 100;
 pub const MAX_PPR_SEEDS: usize = 64;
 
 // Cap współbieżności ciężkich obliczeń grafowych (neighbors/pagerank/ppr) żyje w
-// `services::graph::compute_guard` — JEDEN mechanizm współdzielony z węzłem flow
+// `services::graph::compute_guard` - JEDEN mechanizm współdzielony z węzłem flow
 // `graph_search`, żeby addon nie obchodził kontroli DoS, wołając przez flow.
 // `GraphComputeGuard` jest importowany na górze; caps (`MAX_*_GRAPH_COMPUTE`)
 // re-eksportuje `test_api` wprost z `services::graph`.
@@ -117,7 +117,7 @@ fn org_of(caller: &WasmCaller<'_, AddonState>) -> String {
 }
 
 /// Looks up the `[[graph_collection]]` spec by name. Addons MUST declare every
-/// collection they touch — this blocks ad-hoc collections at runtime.
+/// collection they touch - this blocks ad-hoc collections at runtime.
 fn lookup_collection_spec<'a>(
     state: &'a AddonState,
     collection: &str,
@@ -134,7 +134,7 @@ fn lookup_collection_spec<'a>(
 /// vector gate engine's job; graph reuses the structural check here and the
 /// query/mutation only proceeds when the gate is satisfied. graph_* host
 /// functions take no claim id in their wire shape yet, so a gated collection is
-/// hard-denied until the claim plumbing lands — fail-closed by design.
+/// hard-denied until the claim plumbing lands - fail-closed by design.
 pub fn check_gate(spec: &GraphCollectionSpec) -> Result<(), &'static str> {
     if spec.gate.as_deref().map(|g| !g.is_empty()).unwrap_or(false) {
         return Err("gate_not_satisfied");
@@ -514,7 +514,7 @@ pub fn graph_neighbors_v1(
     let org_id = org_of(&caller);
     let mgr = manager(caller.data()).clone();
 
-    // Cap współbieżności: neighbors trzyma read-lock kolekcji i liczy trawers —
+    // Cap współbieżności: neighbors trzyma read-lock kolekcji i liczy trawers -
     // zajmij slot PRZED pracą, fail-closed przy saturacji (guard zwalnia w Drop).
     let _compute = match GraphComputeGuard::acquire(&addon_id) {
         Ok(g) => g,
@@ -607,7 +607,7 @@ pub fn graph_pagerank_v1(
     let org_id = org_of(&caller);
     let mgr = manager(caller.data()).clone();
 
-    // Cap współbieżności: PageRank trzyma read-lock i liczy iteracyjnie — zajmij
+    // Cap współbieżności: PageRank trzyma read-lock i liczy iteracyjnie - zajmij
     // slot PRZED pracą (fail-closed przy saturacji, Drop zwalnia).
     let _compute = match GraphComputeGuard::acquire(&addon_id) {
         Ok(g) => g,
@@ -708,7 +708,7 @@ pub fn graph_ppr_v1(
     let org_id = org_of(&caller);
     let mgr = manager(caller.data()).clone();
 
-    // Cap współbieżności: PPR eksportuje CSR pod read-lockiem i liczy iteracyjnie —
+    // Cap współbieżności: PPR eksportuje CSR pod read-lockiem i liczy iteracyjnie -
     // zajmij slot PRZED pracą (fail-closed przy saturacji, Drop zwalnia).
     let _compute = match GraphComputeGuard::acquire(&addon_id) {
         Ok(g) => g,
@@ -863,7 +863,7 @@ pub fn graph_delete_v1(
 }
 
 // =============================================================================
-// Public test surface — invoked from `tests/graph_host_functions.rs`
+// Public test surface - invoked from `tests/graph_host_functions.rs`
 // =============================================================================
 
 /// Re-exports helpers + caps so integration tests can exercise the host-fn logic
@@ -879,7 +879,7 @@ pub mod test_api {
     };
     pub use crate::services::graph::{MAX_GLOBAL_GRAPH_COMPUTE, MAX_PER_ADDON_GRAPH_COMPUTE};
 
-    /// Nieprzezroczysty uchwyt slotu obliczeń — trzymanie go zajmuje slot, a
+    /// Nieprzezroczysty uchwyt slotu obliczeń - trzymanie go zajmuje slot, a
     /// `drop` go zwalnia (jak w prawdziwej ścieżce host-fn). Test trzyma N
     /// uchwytów, by zasymulować N równoległych ciężkich wywołań. Pole jest
     /// load-bearing wyłącznie przez `Drop` (zwolnienie slotu), nie odczytywane.

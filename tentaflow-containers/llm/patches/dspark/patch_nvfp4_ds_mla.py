@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# ===== File: llm/patches/dspark/patch_nvfp4_ds_mla.py — nvfp4_ds_mla for vLLM 0.28 =====
+# ===== File: llm/patches/dspark/patch_nvfp4_ds_mla.py - nvfp4_ds_mla for vLLM 0.28 =====
 # Adds the `nvfp4_ds_mla` KV-cache dtype, the one piece of the DSpark runtime
 # upstream still does not carry. Everything else the old recipe overlay provided
-# — the DSpark speculator, the DeepSeek V4 draft model, the B12X MoE backend —
+# - the DSpark speculator, the DeepSeek V4 draft model, the B12X MoE backend -
 # is in vLLM 0.28 already, so this replaces ~24k lines of copied files.
 #
 # 0.28 generalized the page geometry: `kv_cache_interface.py` no longer
@@ -19,7 +19,7 @@ from pathlib import Path
 
 
 def _vllm_root() -> Path:
-    """Katalog pakietu `vllm`. Rozpoznajemy go po ZAWARTOSCI, nie po nazwie —
+    """Katalog pakietu `vllm`. Rozpoznajemy go po ZAWARTOSCI, nie po nazwie -
     kopia robocza czy checkout moga nazywac sie dowolnie, a nazwa `vllm` bywa
     tez katalogiem nadrzednym repo."""
     if len(sys.argv) > 1:
@@ -31,7 +31,7 @@ def _vllm_root() -> Path:
     try:
         import vllm  # noqa: PLC0415
     except Exception as exc:  # noqa: BLE001
-        raise SystemExit(f"nie znajduje pakietu vllm ({exc}) — podaj sciezke argumentem")
+        raise SystemExit(f"nie znajduje pakietu vllm ({exc}) - podaj sciezke argumentem")
     return Path(vllm.__file__).resolve().parent
 
 
@@ -48,7 +48,7 @@ def replace(path: str, old: str, new: str, label: str, count: int = 1) -> None:
     if text.count(old) < count:
         raise SystemExit(
             f"missing patch anchor in {p} [{label}]\n"
-            f"upstream przesunal ten kod — przenies latke i zaktualizuj VLLM_REF"
+            f"upstream przesunal ten kod - przenies latke i zaktualizuj VLLM_REF"
         )
     p.write_text(text.replace(old, new, count))
     applied.append(label)
@@ -117,4 +117,4 @@ for a in applied:
 for s in skipped:
     print(f"  = {s} (juz nalozone)")
 if not applied and not skipped:
-    raise SystemExit("nic nie zrobiono — zestaw jest pusty?")
+    raise SystemExit("nic nie zrobiono - zestaw jest pusty?")

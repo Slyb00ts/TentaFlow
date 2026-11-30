@@ -2,7 +2,7 @@
 // File: components/tf-tabs.scroll-align.test.js
 // Description: tf-tabs scroll-align="center": the strip centres the active tab
 // on the first placement without animating, glides only on a real switch, and
-// re-centres when a counter changes a tab's width. Geometry is stubbed — the
+// re-centres when a counter changes a tab's width. Geometry is stubbed - the
 // DOM harness has no layout.
 // =============================================================================
 

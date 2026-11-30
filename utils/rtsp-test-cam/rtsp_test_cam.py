@@ -41,7 +41,7 @@ def ensure_mediamtx() -> Path:
     if binary.exists():
         return binary
     TOOLS_DIR.mkdir(parents=True, exist_ok=True)
-    log("mediamtx not found locally — fetching latest release…")
+    log("mediamtx not found locally - fetching latest release…")
     api = "https://api.github.com/repos/bluenviron/mediamtx/releases/latest"
     with urllib.request.urlopen(api, timeout=20) as r:
         rel = json.load(r)
@@ -187,7 +187,7 @@ def main():
         procs.append(ff)
         ff.wait()
         if mtx.poll() is not None:
-            log("mediamtx exited — stopping.")
+            log("mediamtx exited - stopping.")
             shutdown()
         log("ffmpeg stopped; restarting in 2s…")
         time.sleep(2)

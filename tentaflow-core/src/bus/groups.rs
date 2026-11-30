@@ -1,12 +1,12 @@
 // =============================================================================
-// File: bus/groups.rs — TentaBus M1: consumer group offsets (fjall)
+// File: bus/groups.rs - TentaBus M1: consumer group offsets (fjall)
 // =============================================================================
 //
 // PLAN.md §3.2: offset per (group_id, topic, partition) in a fjall keyspace
-// (`offsets`, under `<bus_dir>/_meta` — the same `fjall::Database` producer
+// (`offsets`, under `<bus_dir>/_meta` - the same `fjall::Database` producer
 // idempotency uses, see `bus/producer.rs`). Delivery-attempt bookkeeping
-// (PLAN §3.3) lives here too, keyed per (group, topic, partition, OFFSET) —
-// not just per partition — because PLAN §3.3 counts attempts "per (grupa,
+// (PLAN §3.3) lives here too, keyed per (group, topic, partition, OFFSET) -
+// not just per partition - because PLAN §3.3 counts attempts "per (grupa,
 // offset)": a batch fetch (up to 1000 records, PLAN K4) can fail on one
 // record while others succeed, and a single shared counter would send the
 // FIRST failing record to the DLQ using a count already inflated by
@@ -14,13 +14,13 @@
 //
 // DURABILITY: `commit`/`force_commit` call `Database::persist`
 // with an EXPLICIT `PersistMode` rather than relying on `Keyspace::insert`'s
-// default (buffered, not fsynced) behavior — an offset commit is the one
+// default (buffered, not fsynced) behavior - an offset commit is the one
 // write in this file whose loss actually matters (a lost commit means
 // re-delivery, which is only safe because TentaBus is at-least-once, never
 // silent loss). This does NOT give the atomicity PLAN §3.2 originally
-// described ("zapis w jednej `Batch` fjall razem z aktualizacją dedup —
+// described ("zapis w jednej `Batch` fjall razem z aktualizacją dedup -
 // atomowość ACK-a i deduplikacji"): dedup lives in its own mmap store
-// (`dedup.rs`, plan B — a dedicated fixed-size key store rather than a
+// (`dedup.rs`, plan B - a dedicated fixed-size key store rather than a
 // second fjall keyspace, chosen for its per-record throughput), so the
 // commit (fjall) and the dedup key (mmap) live in two different files with
 // no shared transaction, so a crash between "record processed" and
@@ -28,7 +28,7 @@
 // a record whose dedup key is already marked seen (if the redelivery
 // resends the exact same wire bytes/key) or genuinely reprocess it (if the
 // caller's dedup key covers something other than raw bytes). Either way the
-// system stays at-least-once, never exactly-once — this is a known,
+// system stays at-least-once, never exactly-once - this is a known,
 // accepted consequence of plan B, not a regression to fix later.
 
 use fjall::{Database, Keyspace, KeyspaceCreateOptions, PersistMode};
@@ -47,7 +47,7 @@ pub enum CommitMode {
     AutoAfterSuccess,
     /// Caller calls `commit()` explicitly (addons, external integrations).
     Explicit,
-    /// Commits before delivery — may lose records on crash between commit
+    /// Commits before delivery - may lose records on crash between commit
     /// and processing; opt-in only (PLAN §3.2).
     AtMostOnce,
 }
@@ -115,7 +115,7 @@ impl GroupOffsetStore {
         k
     }
 
-    /// One entry per (group, topic, partition, OFFSET) — a strict extension
+    /// One entry per (group, topic, partition, OFFSET) - a strict extension
     /// of `key` (same prefix plus a separator and the big-endian offset), so
     /// a byte-range scan of `attempt_key(from)..attempt_key(to)` visits
     /// exactly the attempt entries for offsets in `[from, to)` without ever
@@ -128,7 +128,7 @@ impl GroupOffsetStore {
     }
 
     /// Prefix shared by every attempt key for (group, topic, partition),
-    /// regardless of offset — used to wipe attempt history wholesale on an
+    /// regardless of offset - used to wipe attempt history wholesale on an
     /// admin offset reset (`force_commit`), where there is no well-defined
     /// "already consumed" range to bound a precise delete.
     fn attempt_prefix(org_id: &str, group: &str, topic: &str, partition: u32) -> Vec<u8> {
@@ -177,11 +177,11 @@ impl GroupOffsetStore {
         Ok(high_watermark.saturating_sub(committed))
     }
 
-    /// Deletes every attempt entry for offsets in `[from, to)` — the range
+    /// Deletes every attempt entry for offsets in `[from, to)` - the range
     /// that just moved behind the group's committed offset and can never be
     /// redelivered again, so its failure bookkeeping is dead weight.
     /// A best-effort cleanup: offsets in the range with no attempt entry
-    /// (the common case — most records never fail) simply are not found by
+    /// (the common case - most records never fail) simply are not found by
     /// the range scan and cost nothing extra.
     fn clear_attempts_in_range(
         &self,
@@ -232,7 +232,7 @@ impl GroupOffsetStore {
     /// Advances the committed offset for (group, topic, partition) and
     /// sweeps the attempt entries the advance just left behind.
     ///
-    /// Rejects `offset < committed` (defense in depth — the primary
+    /// Rejects `offset < committed` (defense in depth - the primary
     /// guard is `ConsumerHandle::commit`'s own check against its
     /// subscription set, which runs before this is ever called): a
     /// downward move here would silently redeliver already-acknowledged
@@ -265,7 +265,7 @@ impl GroupOffsetStore {
         };
         self.keyspace.insert(&key, encode(&record)?)?;
         // Explicit persist mode: fsync the offset commit rather than
-        // trusting `insert`'s default buffered write — see the module doc
+        // trusting `insert`'s default buffered write - see the module doc
         // for why this still is not full ACK/dedup atomicity.
         self.db.persist(PersistMode::SyncData)?;
         self.clear_attempts_in_range(org_id, group, topic, partition, previous, offset)?;
@@ -273,7 +273,7 @@ impl GroupOffsetStore {
     }
 
     /// Unconditionally sets the committed offset, bypassing `commit`'s
-    /// monotonicity guard — the only legitimate caller is
+    /// monotonicity guard - the only legitimate caller is
     /// `BusService::reset_offset` (`bus.admin` + `bus.offset.reset` audit,
     /// PLAN §3.2). A reset invalidates ALL prior delivery-attempt history
     /// for this (group, topic, partition), forward or backward, so every
@@ -309,7 +309,7 @@ impl GroupOffsetStore {
     /// ISR, is eventually promoted, and a group opened here starts at a cursor
     /// beyond the records the intervening leader wrote. `fetch` returns an
     /// empty batch, `lag` reports 0, and the skip is silent. Replication cannot
-    /// repair it either — `apply_offsets` swallows `OffsetRegression`, by
+    /// repair it either - `apply_offsets` swallows `OffsetRegression`, by
     /// design, so a correct lower value from the new leader is dropped.
     ///
     /// Bypasses `commit`'s monotonicity guard for the same reason
@@ -378,7 +378,7 @@ impl GroupOffsetStore {
     /// Records one more failed delivery attempt for the record at
     /// `offset` specifically (PLAN §3.3: "odliczanie jest per (grupa,
     /// offset)") and returns the running count plus the first/last failure
-    /// timestamps for the DLQ envelope. Does NOT move `committed_offset` —
+    /// timestamps for the DLQ envelope. Does NOT move `committed_offset` -
     /// that only happens via `commit`/`force_commit`.
     pub fn record_delivery_attempt(
         &self,
@@ -411,17 +411,17 @@ impl GroupOffsetStore {
     /// M2 (PLAN-M2 §1e/K-M2-5): absolute set of a delivery-attempt counter,
     /// as opposed to `record_delivery_attempt`'s increment-by-one. The
     /// follower side of `ReplOffsets` applies a leader-computed `attempts`
-    /// value directly — it must never go through `record_delivery_attempt`'s
+    /// value directly - it must never go through `record_delivery_attempt`'s
     /// "load current, add one" path, because that would double-count: the
     /// leader has ALREADY incremented and is shipping the resulting total,
     /// not a delta. `first_failed_at_ms` is `None` when the leader has no
     /// failure yet to report (an offset just committed to `attempts == 0`
-    /// has never failed) — `Some(ts)` overwrites the local timestamp
+    /// has never failed) - `Some(ts)` overwrites the local timestamp
     /// unconditionally rather than only-if-unset, again because the leader
     /// is the source of truth this follower must converge to, not merely a
     /// hint. `last_failed_at_ms` is set to the same `first_failed_at_ms`
     /// timestamp when provided (the wire frame carries no separate "last"
-    /// field, PLAN-M2 §1b `ReplOffsets`) — a caller that ever needs the true
+    /// field, PLAN-M2 §1b `ReplOffsets`) - a caller that ever needs the true
     /// last-failure time on a follower should read it straight from the
     /// leader's own `DeliveryAttemptInfo` instead of trusting this replica.
     #[allow(clippy::too_many_arguments)]
@@ -437,7 +437,7 @@ impl GroupOffsetStore {
     ) -> Result<(), BusServiceError> {
         let key = Self::attempt_key(org_id, group, topic, partition, offset);
         if attempts == 0 {
-            // Nothing to record — and if a stale entry exists from before a
+            // Nothing to record - and if a stale entry exists from before a
             // truncate/re-election, an incoming `attempts == 0` means the
             // leader considers this offset's failure history gone, so drop
             // it rather than leave a stale non-zero count behind.
@@ -502,13 +502,13 @@ impl GroupOffsetStore {
     }
 
     /// Deletes every commit and attempt key for `(org_id, topic)` across
-    /// EVERY group — called by `BusService::delete_topic` so a later
+    /// EVERY group - called by `BusService::delete_topic` so a later
     /// `create_topic` of the SAME name does not inherit a stale committed
     /// offset (or attempt count) from a group that consumed the deleted
     /// topic's previous incarnation. Unlike `purge_org` (whose key layout
     /// puts `org_id` first, letting a single prefix scan cover everything),
     /// `topic` is the THIRD component of `key` (`org SEP group SEP topic
-    /// SEP partition[SEP offset]`) — a group name could coincidentally
+    /// SEP partition[SEP offset]`) - a group name could coincidentally
     /// share a prefix with a topic name, so this scans every key under the
     /// org and inspects its actual `topic` component via `splitn` rather
     /// than attempting a direct byte-range/prefix scan. Group and topic
@@ -542,7 +542,7 @@ impl GroupOffsetStore {
         Ok(n)
     }
 
-    /// Deletes every key belonging to `org_id` — both commit records
+    /// Deletes every key belonging to `org_id` - both commit records
     /// (`key`) and delivery-attempt counters (`attempt_key`) alike, since
     /// `attempt_key` is a strict extension of `key`'s own prefix and both
     /// start with `org_id` followed by `SEP` (GDPR/RODO org purge,
@@ -616,7 +616,7 @@ mod tests {
         store
             .commit("org-1", "ahead", "billing", 0, 8, 1_000)
             .unwrap();
-        // Another org entirely — the scan starts from the org prefix.
+        // Another org entirely - the scan starts from the org prefix.
         store
             .commit("org-2", "ahead", "orders", 0, 8, 1_000)
             .unwrap();
@@ -665,7 +665,7 @@ mod tests {
 
     /// Delivery-attempt counters are per (group, offset) against records this
     /// node no longer holds, so a retraction clears them for the groups it
-    /// moves — the same rule `force_commit` follows for an admin reset.
+    /// moves - the same rule `force_commit` follows for an admin reset.
     #[test]
     fn retract_to_clears_delivery_attempts_for_the_groups_it_moves() {
         let (_dir, db) = temp_db();
@@ -678,7 +678,7 @@ mod tests {
         store.retract_to("org-1", "orders", 0, 5, 2_000).unwrap();
 
         // No public reader for the counter; recording one more failure shows
-        // what it started from — 1 means the history was cleared, 5 means it
+        // what it started from - 1 means the history was cleared, 5 means it
         // survived the retraction.
         let after = store
             .record_delivery_attempt("org-1", "g1", "orders", 0, 7, 3_000)
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(a2.last_failed_at_ms, 1_500);
 
         // A DIFFERENT offset on the same partition has its own independent
-        // counter — this is the point: attempts must not sum across
+        // counter - this is the point: attempts must not sum across
         // unrelated records in the same batch.
         let other = store
             .record_delivery_attempt("org-1", "g1", "orders", 0, 6, 1_600)
@@ -919,7 +919,7 @@ mod tests {
             .record_delivery_attempt("org-1", "g1", "orders", 0, 3, 2_000)
             .unwrap();
         assert_eq!(a.attempts, 1, "orders' attempt history is gone");
-        // The attempt entry just recorded above is itself under "orders" —
+        // The attempt entry just recorded above is itself under "orders" -
         // purge it again so the no-op assertion below reflects a genuinely
         // empty topic, not leftover state this test itself just created.
         store.purge_topic("org-1", "orders").unwrap();

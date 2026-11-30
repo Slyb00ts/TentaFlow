@@ -1,4 +1,4 @@
-// ===== File: rotkv.rs — rotational low-bit KV kernels vs CPU reference attention =====
+// ===== File: rotkv.rs - rotational low-bit KV kernels vs CPU reference attention =====
 // Drives the rot4/rot3 launchers (kv_pack_rot_from_cache + attn_decode_rot)
 // through the real Rust launch path: packs a paged f16 K/V region into the
 // rotational store and runs decode attention over it, comparing the output to

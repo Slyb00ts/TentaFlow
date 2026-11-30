@@ -2,8 +2,8 @@
 // File: tests/e2e/helpers/scripted-model.js
 // Description: Zero-dep OpenAI-compatible endpoint that plays a FIXED script of
 //              tool calls, so an agent turn is deterministic in CI. It exists to
-//              exercise the Code Studio harness end to end — flow engine →
-//              llm block → tool_exec → core.* tools → PEP → patch set → git —
+//              exercise the Code Studio harness end to end - flow engine →
+//              llm block → tool_exec → core.* tools → PEP → patch set → git -
 //              without depending on a real model being reachable or on a real
 //              model deciding to do the same thing twice.
 //
@@ -59,12 +59,12 @@ function helloWorldScript({ path = 'hello.py', message = 'Witaj z Code Studio' }
     // Asking for a commit is what MATERIALISES the patch set: `core.git_commit`
     // without an accepted review opens the review and parks (that contract is
     // spelled out in the orchestrator's own system prompt). Writing a file does
-    // not create one on its own — the agent decides when the work is reviewable.
+    // not create one on its own - the agent decides when the work is reviewable.
     tool('core.git_commit', {
       message: 'feat: add hello.py\n\nWritten by the Code Studio agent in an e2e run.',
     }),
     say(
-      `Napisałem \`${path}\` i uruchomiłem go — wypisuje „${message}". ` +
+      `Napisałem \`${path}\` i uruchomiłem go - wypisuje „${message}". ` +
         'Zmiana czeka na Twój przegląd.',
     ),
   ];
@@ -72,7 +72,7 @@ function helloWorldScript({ path = 'hello.py', message = 'Witaj z Code Studio' }
 
 // Pulls run ids out of the tool results already in the conversation. The spawn
 // result is a `tool` message; rather than depend on its exact shape, take every
-// UUID it mentions — in this scenario the only ones present are the children's.
+// UUID it mentions - in this scenario the only ones present are the children's.
 function runIdsFromConversation(request) {
   const ids = [];
   const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
@@ -85,7 +85,7 @@ function runIdsFromConversation(request) {
 }
 
 // Delegation scenario. The orchestrator hands the work to a specialist, checks
-// on it, waits for it, then answers — which is the whole "does it run and
+// on it, waits for it, then answers - which is the whole "does it run and
 // control subagents" question. Keyed by role because the parent and the child
 // are two different agents hitting the same endpoint.
 function delegationScripts({ path = 'from_subagent.py', message = 'Napisane przez subagenta' } = {}) {
@@ -157,7 +157,7 @@ function delegationScripts({ path = 'from_subagent.py', message = 'Napisane prze
 
 // Routes for the ENFORCED pipeline (harness variant C). After the orchestrator's
 // turn the graph delegates to a planner, a critic, an implementer, a tester and
-// a critic again — five agents hitting this same endpoint. Without a route each
+// a critic again - five agents hitting this same endpoint. Without a route each
 // they would share one cursor and read each other's lines.
 //
 // The critics approve immediately, so each review loop turns once: the loop
@@ -167,7 +167,7 @@ function enforcedPipelineScripts() {
   return [
     {
       // The planner's system prompt opens with this sentence. It writes the plan
-      // as ROWS — prose would not be checkable, and the build loop's task gate
+      // as ROWS - prose would not be checkable, and the build loop's task gate
       // reads the rows rather than the conversation.
       match: 'Jesteś planistą zmian w kodzie',
       steps: [
@@ -187,7 +187,7 @@ function enforcedPipelineScripts() {
       // Both critics are the same agent and a review loop asks every round, so
       // this answer has to be available more than once.
       repeat: true,
-      steps: [say('Sprawdziłem względem pierwotnych wytycznych — BEZ UWAG.')],
+      steps: [say('Sprawdziłem względem pierwotnych wytycznych - BEZ UWAG.')],
     },
     {
       // The implementer works the plan and closes it. Leaving a task open is
@@ -197,12 +197,12 @@ function enforcedPipelineScripts() {
       steps: [
         tool('core.task_list', {}),
         tool('core.task_update', { ordinal: 1, status: 'done' }),
-        say('Zadanie z planu było już wykonane w turze orkiestratora — odhaczyłem je.'),
+        say('Zadanie z planu było już wykonane w turze orkiestratora - odhaczyłem je.'),
       ],
     },
     {
       match: 'Uruchamiasz testy i buildy',
-      steps: [say('Uruchomiłem hello.py — wypisuje oczekiwany tekst. Nic nie jest czerwone.')],
+      steps: [say('Uruchomiłem hello.py - wypisuje oczekiwany tekst. Nic nie jest czerwone.')],
     },
   ];
 }
@@ -223,7 +223,7 @@ function chunkOf(id, model, delta, finishReason) {
 
 function bodyFor(step, id, model, request) {
   if (step.kind === 'tool') {
-    // `args` may be a function so a step can depend on what came back earlier —
+    // `args` may be a function so a step can depend on what came back earlier -
     // core.agent_wait needs the run ids that core.agent_spawn just minted.
     const args = typeof step.args === 'function' ? step.args(request) : step.args;
     return {
@@ -280,7 +280,7 @@ function startScriptedModel({
   const server = http.createServer((req, res) => {
     const url = req.url.split('?')[0];
 
-    // Health / discovery — the external provider probes this.
+    // Health / discovery - the external provider probes this.
     if (req.method === 'GET' && (url === '/v1/models' || url === '/models')) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ object: 'list', data: [{ id: modelId, object: 'model' }] }));
@@ -322,7 +322,7 @@ function startScriptedModel({
           : (route.repeat ? steps[steps.length - 1] : say('Skrypt testowy się skończył.'));
         // A `cycle` route wraps instead of stopping, so a SECOND turn on the same
         // node replays the same script. Without it a route is exhausted by the
-        // first turn and every later one gets the "script over" line — which for
+        // first turn and every later one gets the "script over" line - which for
         // an agent whose prompt makes it act only on a tool call means the turn
         // does nothing at all. The cursor is what wraps, not the fallback above,
         // so `at` stays inside the script and the two options do not interact.

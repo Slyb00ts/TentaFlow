@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Notatki · Graf zależności (N2)</title>
+<title>TentaFlow - Notatki · Graf zależności (N2)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -358,12 +358,12 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>Notatki — Graf zależności (N2)</h1>
-  <p class="lead">Widok grafu addonu Notatki: notatki i wydobyte z nich encje (osoby, projekty, firmy, tematy) jako force-directed graf powiązań. Krawędzie ciągłe to wspólne encje, kreskowane — podobieństwo semantyczne z embeddingów. Wybrany node podświetla swoje sąsiedztwo, a panel po prawej pokazuje szczegóły, listę połączeń i sugestię scalenia zduplikowanych encji.</p>
+  <h1>Notatki - Graf zależności (N2)</h1>
+  <p class="lead">Widok grafu addonu Notatki: notatki i wydobyte z nich encje (osoby, projekty, firmy, tematy) jako force-directed graf powiązań. Krawędzie ciągłe to wspólne encje, kreskowane - podobieństwo semantyczne z embeddingów. Wybrany node podświetla swoje sąsiedztwo, a panel po prawej pokazuje szczegóły, listę połączeń i sugestię scalenia zduplikowanych encji.</p>
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon"><use href="#i-sparkle"/></svg>Graf tworzy się sam</h3>
-      <p>Po każdym zapisie notatki lokalny LLM ekstrahuje encje (osoby, projekty, firmy, tematy), a embedding treści dokleja krawędzie podobieństwa semantycznego. Użytkownik niczego nie taguje ręcznie — graf rośnie z pisania.</p>
+      <p>Po każdym zapisie notatki lokalny LLM ekstrahuje encje (osoby, projekty, firmy, tematy), a embedding treści dokleja krawędzie podobieństwa semantycznego. Użytkownik niczego nie taguje ręcznie - graf rośnie z pisania.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon"><use href="#i-shield"/></svg>Uprawnienia = granice grafu</h3>
@@ -371,7 +371,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon"><use href="#i-merge"/></svg>Scalanie encji</h3>
-      <p>Duplikaty encji („Firma" vs „Firma Sp. z o.o.") wykrywane są przez embedding nazw i kontekst użycia. Sugestia scalenia czeka na decyzję użytkownika, a scalenie jest odwracalne — historia zostaje w logu operacji.</p>
+      <p>Duplikaty encji („Firma" vs „Firma Sp. z o.o.") wykrywane są przez embedding nazw i kontekst użycia. Sugestia scalenia czeka na decyzję użytkownika, a scalenie jest odwracalne - historia zostaje w logu operacji.</p>
     </div>
   </div>
 </div>
@@ -416,10 +416,10 @@
             <label class="toggle-row"><span class="toggle on"></span>Moje notatki<span class="cnt">126</span></label>
             <label class="toggle-row"><span class="toggle on"></span>Udostępnione mi<span class="cnt">31</span></label>
             <label class="toggle-row"><span class="toggle on"></span>Grupa: Zespół R&amp;D<span class="cnt">57</span></label>
-            <label class="toggle-row"><span class="toggle"></span>Organizacja<span class="cnt">—</span></label>
+            <label class="toggle-row"><span class="toggle"></span>Organizacja<span class="cnt">-</span></label>
             <div class="acl-callout">
               <svg class="icon"><use href="#i-shield"/></svg>
-              <span>Graf zawiera wyłącznie notatki, do których masz dostęp — powiązania z cudzymi prywatnymi notatkami nie istnieją w Twoim widoku.</span>
+              <span>Graf zawiera wyłącznie notatki, do których masz dostęp - powiązania z cudzymi prywatnymi notatkami nie istnieją w Twoim widoku.</span>
             </div>
           </div>
 
@@ -582,7 +582,7 @@
             </div>
           </div>
 
-          <div class="dp-preview"><span>Omówiliśmy harmonogram wdrożenia dla Firma Sp. z o.o. we współpracy z Nexatech. Anna Kowalska przejmuje sekcję SLA i przygotuje draft umowy serwisowej do piątku. Kolejne demo zaplanowane na 15 lipca — do tego czasu…</span></div>
+          <div class="dp-preview"><span>Omówiliśmy harmonogram wdrożenia dla Firma Sp. z o.o. we współpracy z Nexatech. Anna Kowalska przejmuje sekcję SLA i przygotuje draft umowy serwisowej do piątku. Kolejne demo zaplanowane na 15 lipca - do tego czasu…</span></div>
 
           <button class="btn-open"><svg class="icon"><use href="#i-open"/></svg>Otwórz notatkę</button>
 
@@ -632,7 +632,7 @@
             <div class="merge-card">
               <div class="mc-head">
                 <span class="mc-ico"><svg class="icon"><use href="#i-merge"/></svg></span>
-                <span class="mc-text"><b>„Firma"</b> i <b>„Firma Sp. z o.o."</b> wyglądają na tę samą encję — zbieżność nazw 94%, wspólny kontekst w 6 notatkach.</span>
+                <span class="mc-text"><b>„Firma"</b> i <b>„Firma Sp. z o.o."</b> wyglądają na tę samą encję - zbieżność nazw 94%, wspólny kontekst w 6 notatkach.</span>
               </div>
               <div class="mc-actions">
                 <button class="btn btn-primary btn-sm"><svg class="icon"><use href="#i-merge"/></svg>Scal</button>

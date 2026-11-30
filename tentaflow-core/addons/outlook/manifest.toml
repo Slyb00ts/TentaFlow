@@ -2,7 +2,7 @@
 id = "outlook"
 name = "Microsoft Outlook"
 version = "0.1.0"
-description = "Microsoft Outlook integration — read, search and send emails via Graph API."
+description = "Microsoft Outlook integration - read, search and send emails via Graph API."
 category = "communication"
 keywords = ["mail", "email", "inbox", "message", "send", "reply", "attachment", "folder", "compose", "forward"]
 author = "TentaFlow"

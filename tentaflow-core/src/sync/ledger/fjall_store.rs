@@ -47,7 +47,7 @@ const META_SCHEMA_KEY: &[u8] = b"schema_version";
 // the marker and repeats the (idempotent) reseed. The runtime clears it only
 // AFTER a successful bump+reseed. Without it the on-disk v2 stamp would suppress
 // the wipe on the retry boot, skipping the reseed and letting the local mint
-// restart node_seq=1 under genesis epoch=0 — self-equivocation against peers.
+// restart node_seq=1 under genesis epoch=0 - self-equivocation against peers.
 const META_NEEDS_BASELINE_RESET_KEY: &[u8] = b"needs_baseline_reset";
 const SEP: u8 = 0;
 
@@ -82,7 +82,7 @@ pub struct FjallSyncLedgerStore {
     // Mirror of the durable `META_NEEDS_BASELINE_RESET_KEY` marker read at `open`.
     // The runtime reads it to force a baseline reset (bump epoch + reseed from
     // SQLite) so the freshly restarted node_seq chain is fenced from the
-    // pre-upgrade chain peers remember. The on-disk marker — not this flag — is
+    // pre-upgrade chain peers remember. The on-disk marker - not this flag - is
     // the source of truth: it survives a crash before the reseed completes, so a
     // retry boot re-runs the (idempotent) reseed. `clear_baseline_reset_marker`
     // erases it only after a successful bump+reseed.
@@ -90,7 +90,7 @@ pub struct FjallSyncLedgerStore {
     // In-memory mirror of `META_ENVIRONMENT_KEY` (ROADMAP Z12), read once at
     // `open_at` and kept current by `set_environment`. `current_environment()`
     // is on the hot path (per outbox entry per repair tick, per inbox
-    // admission, per resolver request) — without this cache it hit Fjall +
+    // admission, per resolver request) - without this cache it hit Fjall +
     // CBOR decode on every one of those calls.
     environment_cache: parking_lot::RwLock<NodeEnvironment>,
     // Group commit: one thread fsyncs everything written since the last tick, so
@@ -610,7 +610,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
             let op_id = operation_id_from_bytes(value.as_ref())?;
             // Prefer the full op; fall back to the redacted placeholder. A node_log
             // entry whose content row was compacted away AND has no redacted record
-            // is simply skipped — the caller's compaction-floor escalation handles
+            // is simply skipped - the caller's compaction-floor escalation handles
             // a requester sitting below the floor.
             if let Some(op_value) = self.operations.get(op_id.as_bytes())? {
                 entries.push(NodeChainEntry::Full(decode(op_value.as_ref())?));
@@ -649,7 +649,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // exists AND was minted under the live epoch is the earliest position we
         // can relay. An op kept under an abandoned epoch is not servable: every
         // peer's admission fences on the current epoch, so relaying it can never
-        // advance a requester's frontier — treating it as live would also anchor
+        // advance a requester's frontier - treating it as live would also anchor
         // the serving floor below the first admissible position and make the
         // served slice gap across the epoch boundary.
         let current_epoch = self.current_epoch()?;
@@ -751,7 +751,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // `spawn_epoch_reconcile_adopts` -> a full baseline pull from the
         // sender. Checking environment first turns that case into a plain
         // `EnvironmentMismatch` (dropped, never repaired) instead of a
-        // cross-environment baseline adopt. Independent from `epoch` — never
+        // cross-environment baseline adopt. Independent from `epoch` - never
         // conflated with it (pitfall #4: a schema migration inside one
         // environment still bumps only `epoch`).
         let local_environment = self.current_environment()?;
@@ -771,7 +771,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // A re-delivery of an op already present: if it previously failed (data
         // conflict) or was deferred for ordering, reset it to a fresh retryable
         // state. A repair pull that finally brings the prerequisite INSERT relies
-        // on this — otherwise the stuck UPDATE would never be retried again.
+        // on this - otherwise the stuck UPDATE would never be retried again.
         let mut pending = self.pending.lock();
         if let Some(existing) = self.inbox.get(inbox_key(&source, operation.op_id))? {
             let mut entry: InboxEntry = decode(existing.as_ref())?;
@@ -812,7 +812,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         verifier: &dyn SyncOperationVerifier,
     ) -> LedgerResult<()> {
         verifier.verify_operation_signature(&operation)?;
-        // Environment fence FIRST — see `put_verified_in_inbox` above (P1-4):
+        // Environment fence FIRST - see `put_verified_in_inbox` above (P1-4):
         // must run before the epoch check so a cross-environment op never
         // reaches `EpochMismatch`/the baseline-adopt path.
         let local_environment = self.current_environment()?;
@@ -938,11 +938,11 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
     ) -> LedgerResult<()> {
         verifier.verify_redacted_signature(&record)?;
         // No environment/epoch fence here, unlike `put_verified_in_inbox`/
-        // `admit_verified_operation` (ROADMAP Z12, P3 — deliberate, low
+        // `admit_verified_operation` (ROADMAP Z12, P3 - deliberate, low
         // impact): `RedactedRecord` carries no `environment`/`epoch` fields
-        // to fence against (it is content-blind by design — op_id/hash/
+        // to fence against (it is content-blind by design - op_id/hash/
         // actor/seq/prev_hash/signature only), and admitting one from a
-        // cross-environment peer never leaks or materializes any content —
+        // cross-environment peer never leaks or materializes any content -
         // it only advances THAT peer's per-node chain-continuity bookkeeping
         // (equivocation guard + frontier), never `inbox`/`operations`. A
         // future fence would need to add `environment` to `RedactedRecord`
@@ -1286,7 +1286,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // `keep_after_sequence` is a 1-based materialization watermark over the
         // partition's HLC-ordered operations: drop the first `keep_after_sequence
         // - 1` of them (those a snapshot already covers). Node-log entries and the
-        // node heads are left intact — only the per-partition materialization
+        // node heads are left intact - only the per-partition materialization
         // index and the content row are reaped, mirroring the old behaviour.
         let keep_after = keep_after_sequence.saturating_sub(1) as usize;
         if keep_after == 0 {
@@ -1342,7 +1342,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
 
     fn current_environment(&self) -> LedgerResult<NodeEnvironment> {
         // In-memory cache (populated at `open_at`, kept current by
-        // `set_environment`) — this is a hot path (per-op admission, per
+        // `set_environment`) - this is a hot path (per-op admission, per
         // outbox entry, per resolver request), never a Fjall read.
         Ok(*self.environment_cache.read())
     }
@@ -1391,7 +1391,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
         // node_log (node_id||seq -> op_id), node_heads and node_frontier are the
         // per-NODE chain axis, not the per-partition materialization axis: a single
         // node writes ops across many partitions on ONE dense, monotonic node_seq
-        // chain. A per-partition reset MUST leave that axis fully intact — punching
+        // chain. A per-partition reset MUST leave that axis fully intact - punching
         // holes in node_log would break chain density and make the local node mint
         // duplicate node_seq positions (self-equivocation). The content rows are
         // gone, so `get_node_operations` simply skips the now-dangling op_ids
@@ -1450,7 +1450,7 @@ impl SyncLedgerStore for FjallSyncLedgerStore {
 
 /// True only for a freshly-created ledger (no chain state, no journal). Used to
 /// tell a brand-new directory (just stamp the schema version) apart from a
-/// populated but unversioned one (pre-fence layout — must wipe and reseed).
+/// populated but unversioned one (pre-fence layout - must wipe and reseed).
 fn store_is_empty(store: &FjallSyncLedgerStore) -> LedgerResult<bool> {
     let any = store.node_heads.iter().next().is_some()
         || store.operations.iter().next().is_some()
@@ -1711,7 +1711,7 @@ mod tests {
     fn admit_redacted_records_node_log_and_advances_frontier() {
         // A redacted placeholder advances the per-node chain axis (node_log +
         // node_frontier) and is content-addressable by op_id, but never lands in
-        // the inbox or the partition view — there is nothing to materialize.
+        // the inbox or the partition view - there is nothing to materialize.
         let dir = tempfile::tempdir().unwrap();
         let store = FjallSyncLedgerStore::open(dir.path()).unwrap();
         let signer = signer();
@@ -1803,7 +1803,7 @@ mod tests {
         // The schema fence stamps schema v2 AND a durable reseed marker in one
         // persist. If the boot crashes after that stamp but before the runtime
         // bumps the epoch + reseeds, the next boot must STILL see the marker and
-        // repeat the reseed — otherwise the v2 stamp suppresses the wipe and the
+        // repeat the reseed - otherwise the v2 stamp suppresses the wipe and the
         // local mint restarts node_seq=1 under genesis epoch (self-equivocation).
         let dir = tempfile::tempdir().unwrap();
 
@@ -2569,7 +2569,7 @@ mod tests {
             .get_outbox_entry(SyncTarget::new("node_b").unwrap(), core_live.op_id)
             .is_err());
         // (ii) Orphaned outbox entries survive the reset, whether their now-gone
-        // operation was core OR addon — reset never deletes orphans.
+        // operation was core OR addon - reset never deletes orphans.
         assert!(store
             .get_outbox_entry(SyncTarget::new("node_b").unwrap(), core_orphan.op_id)
             .is_ok());
@@ -2642,7 +2642,7 @@ mod tests {
 
     /// ROADMAP Z12 hard guarantee: an operation from a peer declaring a
     /// DIFFERENT environment is rejected at admission, independently of
-    /// epoch — same epoch, different environment must still be fenced.
+    /// epoch - same epoch, different environment must still be fenced.
     #[test]
     fn inbox_rejects_operation_from_other_environment() {
         let dir = tempfile::tempdir().unwrap();
@@ -2669,7 +2669,7 @@ mod tests {
 
     /// ROADMAP Z12, N6(d) delta-review regression: a cross-environment
     /// operation carrying a HIGHER epoch than local must still be rejected as
-    /// `EnvironmentMismatch`, never `EpochMismatch` — the environment check
+    /// `EnvironmentMismatch`, never `EpochMismatch` - the environment check
     /// runs FIRST (P1-4), so this never reaches `note_epoch_mismatch` /
     /// `spawn_epoch_reconcile_adopts`, which would otherwise pull a full
     /// cross-environment baseline from the sender to "reconcile" the epoch.
@@ -2708,7 +2708,7 @@ mod tests {
         }
     }
 
-    /// Same-environment sync must go through unimpeded — the fence rejects
+    /// Same-environment sync must go through unimpeded - the fence rejects
     /// only a MISMATCH, not every foreign operation.
     #[test]
     fn inbox_accepts_operation_from_same_environment() {
@@ -2733,7 +2733,7 @@ mod tests {
 
     /// ROADMAP Z12, P1-2 coordination decision: upgrading an EXISTING
     /// all-Prod mesh must not break sync. Neither side here ever calls
-    /// `set_environment` — both the local store and the peer's operation
+    /// `set_environment` - both the local store and the peer's operation
     /// decode to `NodeEnvironment::default()` (Prod), exactly what a
     /// pre-Z12 node and a pre-Z12-minted operation look like after a binary
     /// upgrade with no admin action taken yet. Admission must succeed.
@@ -2744,7 +2744,7 @@ mod tests {
         assert_eq!(store.current_environment().unwrap(), NodeEnvironment::Prod);
         let signer = signer();
 
-        // No explicit `environment` assignment — relies on `sample_operation`'s
+        // No explicit `environment` assignment - relies on `sample_operation`'s
         // own `NodeEnvironment::default()`, the same value a pre-Z12 wire
         // operation decodes to via `SyncOperationBody`'s `#[serde(default)]`.
         let op = sample_operation(&signer, "person_1");

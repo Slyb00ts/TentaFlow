@@ -27,7 +27,7 @@ pub fn terminate(pid: u32) -> Result<bool> {
         }
     }
 
-    // Nadal zyje — twardy kill.
+    // Nadal zyje - twardy kill.
     force_kill(pid)?;
     Ok(true)
 }
@@ -36,15 +36,15 @@ pub fn terminate(pid: u32) -> Result<bool> {
 ///
 /// `terminate` pilnuje wylacznie PID-a rodzica: gdy ten zginie po SIGTERM w
 /// 100 ms, funkcja wraca `Ok` i NIKT juz nie eskaluje do potomkow. Dla vLLM to
-/// za malo — `EngineCore`/`WorkerProc` schodza wlasnym cyklem SIGTERM→grace→
+/// za malo - `EngineCore`/`WorkerProc` schodza wlasnym cyklem SIGTERM→grace→
 /// SIGKILL trwajacym kilka sekund (w produkcyjnym logu 12:52:42 → 12:52:46), a
 /// gdy zawisna na NCCL, nie schodza wcale. Zostawaly wtedy OSIEROCONE, trzymajac
 /// VRAM: kolejny deploy widzial mniej wolnej pamieci i padal na
 /// „Free memory ... less than desired", zostawiajac kolejne sieroty. Petla
 /// sama sie napedzala.
 ///
-/// Tu po zabiciu lidera sprawdzamy `kill(-pgid, 0)` — dopoki zwraca 0, ktos z
-/// grupy zyje — i po `GROUP_GRACE` wysylamy grupowy SIGKILL. `setsid()` przed
+/// Tu po zabiciu lidera sprawdzamy `kill(-pgid, 0)` - dopoki zwraca 0, ktos z
+/// grupy zyje - i po `GROUP_GRACE` wysylamy grupowy SIGKILL. `setsid()` przed
 /// exec (patrz `python_venv`) czyni proces liderem grupy, wiec `pgid == pid`.
 #[cfg(unix)]
 pub fn terminate_group(pid: u32) -> Result<bool> {
@@ -140,11 +140,11 @@ fn terminate_impl(pid: u32) -> Result<()> {
     // Best-effort group-wide kill FIRST (negative PID): when the engine IS a
     // process-group leader it also reaps children (e.g. vLLM EngineCore workers
     // holding GPU memory). But binary/python spawns do NOT setsid, so the engine
-    // is usually a NON-leader and `kill(-pid)` returns ESRCH ("no such GROUP") —
+    // is usually a NON-leader and `kill(-pid)` returns ESRCH ("no such GROUP") -
     // which does NOT mean the process is dead. So on any group-kill failure we
     // MUST fall through to a direct per-PID kill; only ESRCH from the per-PID
     // kill means already-dead. (Previously the group ESRCH returned Ok early and
-    // the real process was never signalled — engines survived shutdown.)
+    // the real process was never signalled - engines survived shutdown.)
     unsafe {
         if libc::kill(-(pid as libc::pid_t), libc::SIGTERM) == 0 {
             return Ok(());
@@ -211,7 +211,7 @@ fn is_alive_impl(pid: u32) -> bool {
 
 #[cfg(windows)]
 fn terminate_impl(pid: u32) -> Result<()> {
-    // Windows nie ma SIGTERM — wysylamy od razu TerminateProcess jako
+    // Windows nie ma SIGTERM - wysylamy od razu TerminateProcess jako
     // pierwszy strzal (tak samo w force_kill). Grace period i tak nic nie da.
     force_kill(pid)
 }
@@ -223,7 +223,7 @@ fn force_kill(pid: u32) -> Result<()> {
     unsafe {
         let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
         if handle.is_null() {
-            anyhow::bail!("OpenProcess pid={} zwrocil null", pid);
+            anyhow::bail!("OpenProcess pid={} zwrócił null", pid);
         }
         let rc = TerminateProcess(handle, 1);
         CloseHandle(handle);

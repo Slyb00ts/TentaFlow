@@ -1,4 +1,4 @@
-// ===== File: prefix.rs — radix-tree prefix cache (SPEC §5.2) =====
+// ===== File: prefix.rs - radix-tree prefix cache (SPEC §5.2) =====
 // A page-granular radix tree keyed by the token-id sequence. Each node owns
 // one physical KV page (page_size tokens) plus the tokens it stores; a chain
 // of nodes root→…→n represents a cached prefix. A new request walks the
@@ -10,7 +10,7 @@
 //
 // Correctness invariant: KV bytes are a deterministic function of the token
 // prefix AND the kernel path that wrote them. A sequence donates every complete
-// page it holds, prefilled AND decoded — the answer a conversation just heard is
+// page it holds, prefilled AND decoded - the answer a conversation just heard is
 // the prefix of the question it is about to ask, and refusing to cache it makes
 // every turn recompute what the model itself said a moment ago. Decode writes
 // K/V through a GEMV where prefill writes it through a tiled GEMM, so a borrowed
@@ -24,8 +24,8 @@
 // said is folded into one state matrix that the next token overwrites. Pages
 // alone therefore describe only PART of a hybrid model's prefix, and reusing
 // them without the matching state would resume mid-thought. So a node may also
-// carry a STATE CHECKPOINT — an opaque slot id whose bytes the owner (the
-// engine's state pool) holds — and a hybrid borrow is only ever taken at a node
+// carry a STATE CHECKPOINT - an opaque slot id whose bytes the owner (the
+// engine's state pool) holds - and a hybrid borrow is only ever taken at a node
 // that has one. The checkpoint is what makes the pages beneath it meaningful,
 // which is why the two are evicted with that dependency in mind: a leaf that
 // lost its checkpoint has pages nothing can use, so it is the first page
@@ -58,7 +58,7 @@ pub struct Borrow {
 /// and checkpoints whose node already had one.
 pub struct Donation {
     pub dup_pages: Vec<i32>,
-    /// Leading pages the tree now owns or freed — the caller drains them from
+    /// Leading pages the tree now owns or freed - the caller drains them from
     /// the sequence instead of freeing them itself.
     pub consumed: usize,
     pub dup_states: Vec<StateSlot>,
@@ -166,7 +166,7 @@ impl PrefixCache {
     /// Walk the tree matching `tokens` page-by-page (whole pages only), bounded
     /// by `max_shared_tokens`. Returns the deepest matched node and the number
     /// of pages matched. With `require_state`, the answer backs off to the
-    /// deepest matched node that carries a checkpoint — pages past it describe
+    /// deepest matched node that carries a checkpoint - pages past it describe
     /// tokens whose recurrent contribution nothing has recorded.
     fn walk(
         &self,
@@ -212,7 +212,7 @@ impl PrefixCache {
     }
 
     /// Borrow the longest cached prefix of `tokens` (≤ `max_shared_tokens`).
-    /// The deepest node is refcounted so it — and its ancestors — cannot be
+    /// The deepest node is refcounted so it - and its ancestors - cannot be
     /// evicted while the borrow is live, which is also what keeps its
     /// checkpoint alive until the borrower has copied it.
     pub fn acquire(
@@ -271,7 +271,7 @@ impl PrefixCache {
     /// slot)`, each landing on the node that ends at that position. More than
     /// one matters: a checkpoint is the only place a hybrid borrow can begin, so
     /// a single one at the end of the prompt would serve a repeat of that whole
-    /// prompt and nothing else — not the far more common request that shares its
+    /// prompt and nothing else - not the far more common request that shares its
     /// system prompt and asks a different question.
     pub fn donate(
         &mut self,
@@ -290,7 +290,7 @@ impl PrefixCache {
             let chunk = &tokens[p * ps..(p + 1) * ps];
             let page = pages[p];
             if let Some(&child) = self.node(cur).children.get(chunk) {
-                // The tree already stores this page — ours is a duplicate.
+                // The tree already stores this page - ours is a duplicate.
                 dup_pages.push(page);
                 self.touch(child);
                 cur = child;
@@ -373,7 +373,7 @@ impl PrefixCache {
 
     /// Evict refcount-0 leaves in LRU order until `count` pages are reclaimed or
     /// nothing more is evictable. A leaf without a checkpoint goes first: for a
-    /// hybrid model its pages are unreachable — no borrow can ever end there —
+    /// hybrid model its pages are unreachable - no borrow can ever end there -
     /// so keeping them would trade live capacity for nothing.
     pub fn evict(&mut self, count: usize) -> Reclaimed {
         let mut out = Reclaimed::default();
@@ -394,7 +394,7 @@ impl PrefixCache {
         out
     }
 
-    /// Drop up to `count` checkpoints, coldest first, from any unborrowed node —
+    /// Drop up to `count` checkpoints, coldest first, from any unborrowed node -
     /// a checkpoint sits in the middle of a chain as often as at its end, so
     /// unlike pages it has no leaf-to-root order to respect. The nodes and their
     /// pages stay; only the recurrent state is given back.
@@ -498,7 +498,7 @@ mod tests {
         let t: Vec<u32> = (0..8).collect();
         pc.donate(ROOT, 0, 2, &t, &[10, 11], &[]);
         // A second sequence prefilled the same prefix into different physical
-        // pages 30,31 (cache miss race) and donates — both are duplicates.
+        // pages 30,31 (cache miss race) and donates - both are duplicates.
         let d = pc.donate(ROOT, 0, 2, &t, &[30, 31], &[]);
         assert_eq!(d.dup_pages, vec![30, 31]);
         assert_eq!(d.consumed, 2);

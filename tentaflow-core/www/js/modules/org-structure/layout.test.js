@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/org-structure/layout.test.js
-// Description: The tidy-tree layout: what has to hold for any chart — no two
-//   boxes overlap, a parent sits centred over its children — and the shapes
+// Description: The tidy-tree layout: what has to hold for any chart - no two
+//   boxes overlap, a parent sits centred over its children - and the shapes
 //   the org chart adds (staff to the side, leaf teams stacked, stacks wrapped
 //   into columns, folded nodes never stacked).
 // =============================================================================

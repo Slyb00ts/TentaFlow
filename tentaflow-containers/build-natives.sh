@@ -32,15 +32,15 @@ for entry in "${ENGINES[@]}"; do
   echo "============================================"
 
   if [ ! -f "$build_script" ]; then
-    echo "[build-natives] brak $build_script — pomijam" >&2
+    echo "[build-natives] brak $build_script - pomijam" >&2
     continue
   fi
 
   bash "$build_script" "$OS" "$ARCH" "$BACKEND" || {
-    echo "[build-natives] $entry nieudany — kontynuuje" >&2
+    echo "[build-natives] $entry nieudany - kontynuuje" >&2
   }
 done
 
 echo ""
-echo "Gotowe — artefakty w $SCRIPT_DIR/output/"
+echo "Gotowe - artefakty w $SCRIPT_DIR/output/"
 ls -lh "$SCRIPT_DIR/output/" 2>/dev/null || true

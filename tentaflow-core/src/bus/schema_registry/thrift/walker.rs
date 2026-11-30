@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/thrift/walker.rs — iterative TBinary/TCompact payload walk
+// File: bus/schema_registry/thrift/walker.rs - iterative TBinary/TCompact payload walk
 // =============================================================================
 // One serialized root struct in, a verdict out. Both wire protocols run
 // through the same loop: the protocol only decides how a header, a length and

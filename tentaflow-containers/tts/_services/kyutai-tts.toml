@@ -1,4 +1,4 @@
-# Manifest serwisu Kyutai Pocket TTS — UWAGA: maly model 100M params (~200 MB).
+# Manifest serwisu Kyutai Pocket TTS - UWAGA: maly model 100M params (~200 MB).
 # Dziala na CPU bez GPU, 6x realtime na MacBook Air M4. Strumieniowy.
 # 200 ms latencji do pierwszego chunka, English only (wiecej jezykow w planie).
 # python-bundle dla wszystkich platform desktop + Docker dla Linux/Windows.
@@ -8,7 +8,7 @@ id = "kyutai-tts"
 category = "tts"
 resource_kind = "ai"
 name = "Kyutai Pocket TTS"
-description_pl = "Maly TTS 100M parametrow (~200 MB). Streaming, CPU-only, ~6x realtime na M-series. EN."
+description_pl = "Mały TTS 100M parametrów (~200 MB). Streaming, CPU-only, ~6x realtime na M-series. EN."
 description_en = "Tiny 100M-param TTS (~200 MB). Streaming, CPU-only, ~6x realtime on M-series. EN."
 homepage = "https://kyutai.org/pocket-tts"
 license = "CC-BY 4.0"

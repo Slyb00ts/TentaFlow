@@ -1,4 +1,4 @@
-// ===== File: deltanet.rs — launchery DeltaNet: splot, skan, checkpointy =====
+// ===== File: deltanet.rs - launchery DeltaNet: splot, skan, checkpointy =====
 use super::*;
 
 impl Kernels {
@@ -94,7 +94,7 @@ impl Kernels {
     ///
     /// Podział bloków wymaga, żeby każda głowica V mapowała się na głowicę K
     /// przez modulo `n_k`, czyli `n_v` musi być wielokrotnością `n_k`, a blok
-    /// ma `d_state` wątków — powyżej 1024 nie zmieściłby się w bloku.
+    /// ma `d_state` wątków - powyżej 1024 nie zmieściłby się w bloku.
     pub fn deltanet_step_prepare_capable(
         &self,
         d_state: usize,
@@ -312,7 +312,7 @@ impl Kernels {
         stream: &Stream,
     ) -> Result<()> {
         // Wariant `tokens` dzieli tokeny na drugą oś siatki. Wariant dynamiczny
-        // ma JEDEN BLOK NA GŁOWĘ i przechodzi wszystkie tokeny w pętli — dla 27B
+        // ma JEDEN BLOK NA GŁOWĘ i przechodzi wszystkie tokeny w pętli - dla 27B
         // to 64 bloki na karcie o 64 CU, czyli dwie fale na SIMD przy 1024
         // iteracjach szeregowo. Jedyna zależność między tokenami to przyczynowy
         // splot o oknie `d_conv - 1`, którego wejście już leży w pamięci, więc

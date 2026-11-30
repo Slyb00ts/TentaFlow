@@ -991,7 +991,7 @@ impl<'a> Session<'a> {
 
         // A batch writes ONE entry: the operations are listed by action and
         // target inside the last (summary) entry instead of costing a hash-chain
-        // row each — thousands of rows would hold the write connection.
+        // row each - thousands of rows would hold the write connection.
         let audits = if source.is_some() && audits.len() > 1 {
             let mut audits = audits;
             let mut summary = audits.pop().expect("more than one entry");
@@ -1679,7 +1679,7 @@ pub(super) fn move_unit_in(
 }
 
 /// Liquidates the unit from `from`: its last version closes there. Refused
-/// while child units or positions outlive that date — they have to be moved or
+/// while child units or positions outlive that date - they have to be moved or
 /// ended first, otherwise they would silently hang under a dead unit.
 pub fn end_unit(
     pool: &DbPool,

@@ -1,4 +1,4 @@
-// ===== File: rules.rs — the mechanical gates, one function per rule =====
+// ===== File: rules.rs - the mechanical gates, one function per rule =====
 //
 // Every rule here exists because the repository already paid for its absence.
 // The `why` field carries that price so nobody has to guess whether a gate is
@@ -28,13 +28,13 @@ pub struct Rule {
 }
 
 /// The single module allowed to read the environment once the configuration
-/// contract lands. It does not exist yet, so today every read is a violation —
+/// contract lands. It does not exist yet, so today every read is a violation -
 /// that is the intended starting position, not a mistake.
 const CONFIG_MODULE: &str = "crates/forge-types/src/config/load.rs";
 
 /// Crates that PLAN_NAPRAWY 5.1 lets touch the hardware. Everything above this
 /// line describes a model, a format or a schedule, and must not know whether a
-/// GPU is underneath — that is the whole point of the layering, and the reason
+/// GPU is underneath - that is the whole point of the layering, and the reason
 /// one checkpoint reads the same on every machine.
 const HAL_IS_ALLOWED_IN: &[&str] = &[
     "crates/forge-kernels/",
@@ -504,7 +504,7 @@ mod tests {
 
 /// Counts imports of the hardware layer from crates PLAN_NAPRAWY 5.1 forbids it in.
 fn eval_hal_boundary(file: &SourceFile) -> Measure {
-    // Regula opisuje graf crate'ow, a `xtask` w nim nie lezy — bez tego lapie
+    // Regula opisuje graf crate'ow, a `xtask` w nim nie lezy - bez tego lapie
     // wlasny kod wykrywajacy.
     if !file.rel.starts_with("crates/") || HAL_IS_ALLOWED_IN.iter().any(|c| file.rel.starts_with(c))
     {

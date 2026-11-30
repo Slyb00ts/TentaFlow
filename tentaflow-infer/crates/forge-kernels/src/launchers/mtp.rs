@@ -1,4 +1,4 @@
-// ===== File: mtp.rs — launchery MTP/NextN: propozycja, weryfikacja, catch-up =====
+// ===== File: mtp.rs - launchery MTP/NextN: propozycja, weryfikacja, catch-up =====
 use super::*;
 
 impl Kernels {

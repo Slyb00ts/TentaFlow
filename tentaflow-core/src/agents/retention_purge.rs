@@ -1,4 +1,4 @@
-// ===== File: agents/retention_purge.rs — periodic retention purge for agent
+// ===== File: agents/retention_purge.rs - periodic retention purge for agent
 // runtime state (Harness §3.3/§3.6). Redacts the PII columns of terminal
 // `agent_runs` (prompt/result/run_log) and deletes the `agent_mailbox` entries
 // of those runs once they pass the org's `agent_runs` retention term, leaving
@@ -48,7 +48,7 @@ pub fn purge_expired_agent_runtime(pool: &DbPool) -> anyhow::Result<(usize, usiz
             }
         };
         // A non-positive term would purge everything immediately, including live
-        // history — clamp to at least one day as a guard (the policy CHECK keeps
+        // history - clamp to at least one day as a guard (the policy CHECK keeps
         // retention_days >= minimum_days, but minimum_days may be 0).
         let days = retention_days.max(1);
         // SQLite resolves the cutoff so the comparison matches the stored

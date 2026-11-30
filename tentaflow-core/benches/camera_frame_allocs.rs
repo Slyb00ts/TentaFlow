@@ -1,8 +1,8 @@
 // =============================================================================
-// File: benches/camera_frame_allocs.rs — per-frame allocation counter (dhat)
+// File: benches/camera_frame_allocs.rs - per-frame allocation counter (dhat)
 // =============================================================================
 //
-// Not a criterion bench — a `harness=false` binary that runs the per-frame
+// Not a criterion bench - a `harness=false` binary that runs the per-frame
 // ingest hot path under the dhat heap profiler and prints EXACT allocation
 // counts and bytes per frame. This answers "how many allocations does each
 // decoded frame cost, times N cameras * 25 fps" with measured numbers instead
@@ -10,8 +10,8 @@
 //
 // It models the same callback body as `camera_frame_hotpath_perf.rs` but counts
 // allocations rather than timing them. Two scenarios per resolution:
-//   * current   — single Arc::from(slice) copy + storage insert + broadcast
-//   * zero_copy — single Arc<[u8]> (no payload copy) + insert + broadcast
+//   * current   - single Arc::from(slice) copy + storage insert + broadcast
+//   * zero_copy - single Arc<[u8]> (no payload copy) + insert + broadcast
 //
 // Run: `cargo bench --bench camera_frame_allocs`
 // (Criterion's --bench flag still routes here because it is a plain main()).

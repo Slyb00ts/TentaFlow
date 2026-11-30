@@ -1,5 +1,5 @@
 // =============================================================================
-// File: flow_runtime/types.rs — DAG schema, compiled form, and compile errors
+// File: flow_runtime/types.rs - DAG schema, compiled form, and compile errors
 // =============================================================================
 //
 // Wire types deserialized from `*.flow.json` (`FlowDefinition`, `OperatorDef`,
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// Hard cap on operators per flow. Enforced at compile time so the scheduler
 /// can size per-edge buffers and per-operator task vectors without unbounded
-/// growth. 64 is a deliberately small ceiling — flows above this size point
+/// growth. 64 is a deliberately small ceiling - flows above this size point
 /// at modeling issues, not legitimate complexity.
 pub const MAX_OPERATORS_PER_FLOW: usize = 64;
 
@@ -23,10 +23,10 @@ pub const MAX_OPERATORS_PER_FLOW: usize = 64;
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
 /// Allowed port labels on edges leaving a `Branch` operator. Any other value
-/// — or any port on a non-branch edge — is rejected by `parser::compile`.
+/// - or any port on a non-branch edge - is rejected by `parser::compile`.
 pub const BRANCH_PORTS: &[&str] = &["true", "false", "error"];
 
-/// Operator kind. Closed enum — additions require an explicit code change in
+/// Operator kind. Closed enum - additions require an explicit code change in
 /// both `flow_runtime` and the scheduler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum OperatorType {
@@ -39,7 +39,7 @@ pub enum OperatorType {
 }
 
 /// One node in the DAG as declared by an addon. `params` is opaque to the
-/// runtime at compile time — each operator implementation interprets its own
+/// runtime at compile time - each operator implementation interprets its own
 /// shape in chunk C.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OperatorDef {
@@ -76,7 +76,7 @@ pub struct FlowDefinition {
     pub is_long_running: bool,
     /// 0 means "no per-invocation wall clock limit" (only meaningful when
     /// `is_long_running` is true). The scheduler in chunk B enforces the
-    /// budget — at compile time it is carried verbatim.
+    /// budget - at compile time it is carried verbatim.
     #[serde(default)]
     pub max_runtime_ms: u32,
 }

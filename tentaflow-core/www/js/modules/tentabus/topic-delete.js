@@ -1,9 +1,9 @@
-// ===== File: modules/tentabus/topic-delete.js — "Usuń topik" (T02): what goes with the topic, confirmed by retyping its name =====
+// ===== File: modules/tentabus/topic-delete.js - "Usuń topik" (T02): what goes with the topic, confirmed by retyping its name =====
 //
 // The danger window every screen shares (lib/retype-dialog.js): it lists
-// what disappears with the topic — its messages, its unprocessed messages,
+// what disappears with the topic - its messages, its unprocessed messages,
 // the access entries and data-hiding rules set on it, the consumers that
-// stop receiving — and what stays (the message pattern and the API keys,
+// stop receiving - and what stays (the message pattern and the API keys,
 // which belong to the instance). A count that could not be read is not
 // guessed as zero: the rules say they could not be counted; the delete button
 // unlocks only on the exact name.

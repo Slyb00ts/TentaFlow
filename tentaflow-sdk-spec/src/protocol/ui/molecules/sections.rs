@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/molecules/sections.rs — Toolbar / StatGroup / Inspector (catalog §2)
+// File: protocol/ui/molecules/sections.rs - Toolbar / StatGroup / Inspector (catalog §2)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -129,7 +129,7 @@ pub struct StatGroup {
     /// `ComponentRef<StatCard>` entries (tag 0x0208). Min 2, max 6 enforced
     /// by host validator.
     pub stats: Vec<Component>,
-    /// 2 | 3 | 4 | 6 — default = stats.len() (host validator default-fills).
+    /// 2 | 3 | 4 | 6 - default = stats.len() (host validator default-fills).
     pub columns: u8,
     pub density: Density,
 }

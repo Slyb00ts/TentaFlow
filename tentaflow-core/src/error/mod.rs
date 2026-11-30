@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: error/mod.rs
-// Opis: Hierarchia bledow dla TentaFlow.Core — wspolna dla Router, Desktop
+// Opis: Hierarchia bledow dla TentaFlow.Core - wspolna dla Router, Desktop
 //       i Mobile. Obejmuje bledy routera, sieci, gossip protocol, peer
 //       discovery oraz lokalnej inferencji.
 // =============================================================================
@@ -13,7 +13,7 @@
 #[derive(thiserror::Error, Debug)]
 pub enum CoreError {
     /// Blad parsowania lub walidacji konfiguracji (config.toml)
-    #[error("Blad konfiguracji: {message}")]
+    #[error("Błąd konfiguracji: {message}")]
     ConfigError {
         message: String,
         #[source]
@@ -21,7 +21,7 @@ pub enum CoreError {
     },
 
     /// Blad polaczenia sieciowego (timeout, connection refused, DNS)
-    #[error("Blad sieciowy: {message}")]
+    #[error("Błąd sieciowy: {message}")]
     NetworkError {
         message: String,
         #[source]
@@ -29,7 +29,7 @@ pub enum CoreError {
     },
 
     /// Blad komunikacji z backendem LLM (HTTP 5xx, niepoprawna odpowiedz)
-    #[error("Blad backendu '{backend_url}': {message}")]
+    #[error("Błąd backendu '{backend_url}': {message}")]
     BackendError {
         backend_url: String,
         message: String,
@@ -46,23 +46,23 @@ pub enum CoreError {
     },
 
     /// Model nie zostal znaleziony w konfiguracji (brak model pool dla danej nazwy)
-    #[error("Model '{model_name}' nie zostal znaleziony w konfiguracji")]
+    #[error("Model '{model_name}' nie został znaleziony w konfiguracji")]
     ModelNotFound { model_name: String },
 
     /// Wszystkie backendy dla danego modelu sa niedostepne (circuit breaker OPEN lub health check failed)
-    #[error("Wszystkie backendy dla modelu '{model_name}' sa niedostepne")]
+    #[error("Wszystkie backendy dla modelu '{model_name}' są niedostępne")]
     AllBackendsUnavailable { model_name: String },
 
     /// No running STT service row (embedded or HTTP) is registered on this node.
-    #[error("No STT service is running — deploy and start an STT engine in Services")]
+    #[error("No STT service is running - deploy and start an STT engine in Services")]
     SttServiceUnavailable,
 
     /// Przekroczono limit requestow (rate limiting)
-    #[error("Przekroczono limit requestow: {message}")]
+    #[error("Przekroczono limit requestów: {message}")]
     RateLimitExceeded { message: String },
 
     /// Kolejka requestow jest pelna (backpressure)
-    #[error("Kolejka requestow jest pelna dla modelu '{model_name}'")]
+    #[error("Kolejka requestów jest pełna dla modelu '{model_name}'")]
     QueueFull { model_name: String },
 
     /// An SLA policy refused the call: the service is at its concurrency or
@@ -97,8 +97,8 @@ pub enum CoreError {
     #[error("Request zablokowany przez middleware: {reason}")]
     MiddlewareBlocked { reason: String },
 
-    /// Blad wewnetrzny (bug — nie powinien sie zdarzyc w normalnej operacji)
-    #[error("Wewnetrzny blad: {message}")]
+    /// Blad wewnetrzny (bug - nie powinien sie zdarzyc w normalnej operacji)
+    #[error("Wewnętrzny błąd: {message}")]
     InternalError {
         message: String,
         #[source]
@@ -106,7 +106,7 @@ pub enum CoreError {
     },
 
     /// Blad zwiazany z TLS/SSL (certyfikat niepoprawny, problem z handshake)
-    #[error("Blad TLS: {message}")]
+    #[error("Błąd TLS: {message}")]
     TlsError {
         message: String,
         #[source]
@@ -117,7 +117,7 @@ pub enum CoreError {
     // Bledy gossip protocol
     // =========================================================================
     /// Blad propagacji wiadomosci gossip (serializacja, dostarczenie, duplikat)
-    #[error("Blad gossip protocol: {message}")]
+    #[error("Błąd gossip protocol: {message}")]
     GossipError {
         message: String,
         #[source]
@@ -128,7 +128,7 @@ pub enum CoreError {
     // Bledy peer discovery/connection
     // =========================================================================
     /// Blad odkrywania lub polaczenia z peerem (mDNS, QUIC handshake, autoryzacja)
-    #[error("Blad peer '{peer_id}': {message}")]
+    #[error("Błąd peer '{peer_id}': {message}")]
     PeerError {
         peer_id: String,
         message: String,
@@ -140,7 +140,7 @@ pub enum CoreError {
     // Bledy lokalnej inferencji
     // =========================================================================
     /// Blad lokalnej inferencji (ladowanie modelu, generowanie, brak pamieci GPU)
-    #[error("Blad inferencji '{model_path}': {message}")]
+    #[error("Błąd inferencji '{model_path}': {message}")]
     InferenceError {
         model_path: String,
         message: String,
@@ -155,16 +155,16 @@ impl CoreError {
     /// Uzywane przez HTTP server do zwracania odpowiednich kodow bledow klientom.
     pub fn status_code(&self) -> u16 {
         match self {
-            // 400 Bad Request — blad po stronie klienta
+            // 400 Bad Request - blad po stronie klienta
             CoreError::InvalidRequest { .. } => 400,
 
-            // 404 Not Found — model nie istnieje
+            // 404 Not Found - model nie istnieje
             CoreError::ModelNotFound { .. } => 404,
 
-            // 429 Too Many Requests — rate limiting
+            // 429 Too Many Requests - rate limiting
             CoreError::RateLimitExceeded { .. } | CoreError::Overloaded { .. } => 429,
 
-            // 503 Service Unavailable — backendy niedostepne lub kolejka pelna
+            // 503 Service Unavailable - backendy niedostepne lub kolejka pelna
             CoreError::AllBackendsUnavailable { .. } => 503,
             CoreError::SttServiceUnavailable => 503,
             CoreError::QueueFull { .. } | CoreError::BackendBusy { .. } => 503,
@@ -172,7 +172,7 @@ impl CoreError {
             // 504 Gateway Timeout
             CoreError::Timeout { .. } => 504,
 
-            // 500 Internal Server Error — wszystkie inne bledy
+            // 500 Internal Server Error - wszystkie inne bledy
             _ => 500,
         }
     }
@@ -215,7 +215,7 @@ impl CoreError {
 
     /// Sprawdza czy blad jest mozliwy do retry (transient error).
     ///
-    /// Uzywane przez retry logic w load balancerze — jesli blad jest transient,
+    /// Uzywane przez retry logic w load balancerze - jesli blad jest transient,
     /// warto sprobowac ponownie na innym backendzie.
     pub fn is_retriable(&self) -> bool {
         matches!(

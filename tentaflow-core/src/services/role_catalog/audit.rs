@@ -1,8 +1,8 @@
-// ============ File: services/role_catalog/audit.rs — emittery audit_log dla katalogu rol ============
+// ============ File: services/role_catalog/audit.rs - emittery audit_log dla katalogu rol ============
 //
 // Kazda mutacja `role_catalog` produkuje wpis w `audit_log` z risk_class='B'
 // i pelnym uczestnictwem w Merkle hash chain (F1b P4). `user_id` w audit_log
-// jest INTEGER NULL — tutaj uzywamy NULL i przekazujemy `actor_user_id` w
+// jest INTEGER NULL - tutaj uzywamy NULL i przekazujemy `actor_user_id` w
 // `details.user_id`, analogicznie do `services/legal/rodo_generator.rs`.
 
 use rusqlite::params;

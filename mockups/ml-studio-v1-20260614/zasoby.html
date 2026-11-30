@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- =============================================================================
      Plik: zasoby.html
-     Opis: Biblioteka zasobów — globalna (cross-project) zakładka ML Studio.
+     Opis: Biblioteka zasobów - globalna (cross-project) zakładka ML Studio.
            Modele usług (capability matrix), słowniki lookup, źródła danych
            i dostępy zewnętrzne. ŹRÓDŁO list w kreatorach całego modułu.
      ============================================================================= -->
@@ -9,7 +9,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Biblioteka zasobów</title>
+<title>TentaFlow - ML Studio · Biblioteka zasobów</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -71,11 +71,11 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Biblioteka zasobów (globalna)</h1>
+  <h1>ML Studio - Biblioteka zasobów (globalna)</h1>
   <p class="lead">
     <strong>Jedno źródło prawdy współdzielone przez wszystkie projekty.</strong> Tu mieszka to, co kreatory tylko
     wybierają z listy: modele usług (z capability matrix), słowniki lookup, źródła danych i dostępy zewnętrzne.
-    Dzięki temu <strong>żadna lista w module nie jest „magiczna"</strong> — pole „Model OCR" w schemacie albo „Źródło danych"
+    Dzięki temu <strong>żadna lista w module nie jest „magiczna"</strong> - pole „Model OCR" w schemacie albo „Źródło danych"
     w kreatorze treningu czyta wprost stąd. To zakładka globalna, nie wnętrze pojedynczego projektu.
   </p>
   <div class="rules">
@@ -97,7 +97,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">Z</span>
-    <h2>Biblioteka zasobów — modele usług, słowniki, źródła danych, dostępy</h2>
+    <h2>Biblioteka zasobów - modele usług, słowniki, źródła danych, dostępy</h2>
     <div class="desc">Globalna zakładka · źródło list w kreatorach całego modułu.</div>
   </div>
 
@@ -162,7 +162,7 @@
         <!-- ===== Sekcja 1: Modele usług (capability matrix) ===== -->
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-cpu"/></svg>Modele usług — capability matrix</div>
+            <div class="title"><svg class="icon"><use href="#i-cpu"/></svg>Modele usług - capability matrix</div>
             <span class="hint">Modele dostępne przez <code>service_request</code> / <code>llm_generate</code></span>
           </div>
           <table class="tf-table">
@@ -215,9 +215,9 @@
           <div class="callout mt-md">
             <svg class="icon icon-lg"><use href="#i-info"/></svg>
             <p>Z tej listy kreatory (<strong>Schemat OCR</strong>, <strong>Pre-label</strong>, <strong>Model bazowy</strong>,
-              <strong>Embedding</strong>) filtrują modele po wymaganej zdolności — to <strong>ŹRÓDŁO list w całym module</strong>.
+              <strong>Embedding</strong>) filtrują modele po wymaganej zdolności - to <strong>ŹRÓDŁO list w całym module</strong>.
               Pole „Model OCR" w <code>r01</code> pokazuje tylko wiersze ze zdolnością <span class="cap ocr">OCR</span>,
-              pole „Pre-oznacz modelem" w <code>r02</code> — tylko <span class="cap detekcja">detekcja</span>.</p>
+              pole „Pre-oznacz modelem" w <code>r02</code> - tylko <span class="cap detekcja">detekcja</span>.</p>
           </div>
         </div>
 

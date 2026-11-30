@@ -4,7 +4,7 @@
 //       tract-onnx. Model `det_500m.onnx` z buffalo_s.
 //
 //       Architektura SCRFD: 3 FPN strides (8 / 16 / 32), 2 anchory per pozycja,
-//       3 heady (score / bbox / kps) — razem 9 output tensorow (eksport buffalo_s
+//       3 heady (score / bbox / kps) - razem 9 output tensorow (eksport buffalo_s
 //       daje je jako 2D `(anchors, C)` bez wymiaru batcha).
 //       Dla input 640x640 liczba anchorow per stride:
 //         stride 8  → 80*80*2 = 12800
@@ -73,7 +73,7 @@ impl ScrfdEngine {
 /// (`Resize_108: expected 1,16,40,40, got 1,16,20,20`), bo nie aplikuje skali 2x.
 /// Sciezka FPN SCRFD zawsze podwaja rozdzielczosc (stride 32->16->8 przy stalym
 /// wejsciu 640), wiec podmieniamy `sizes` na puste i ustawiamy `scales=[1,1,2,2]`
-/// — wynik jest identyczny, a graf jest deterministyczny niezaleznie od profilu.
+/// - wynik jest identyczny, a graf jest deterministyczny niezaleznie od profilu.
 fn patch_resize_to_static_scales(model_path: &Path) -> Result<tract_onnx::pb::ModelProto> {
     use tract_onnx::pb::{tensor_proto::DataType, TensorProto};
 
@@ -139,8 +139,8 @@ impl FaceDetector for ScrfdEngine {
 
         // Sortujemy 9 wyjsc po heurystyce: ostatnia oska to glowa (1=score, 4=bbox,
         // 10=kps), przedostatnia to liczba anchorow (12800/3200/800 dla 640x640).
-        // buffalo_s `det_500m.onnx` eksportuje wyjscia jako 2D (N, C) — bez wymiaru
-        // batcha — wiec obslugujemy zarowno (N, C) jak i (1, N, C).
+        // buffalo_s `det_500m.onnx` eksportuje wyjscia jako 2D (N, C) - bez wymiaru
+        // batcha - wiec obslugujemy zarowno (N, C) jak i (1, N, C).
         let mut buckets: Vec<TensorBucket> = Vec::with_capacity(9);
         for t in outputs.iter() {
             let shape = t.shape();
@@ -162,7 +162,7 @@ impl FaceDetector for ScrfdEngine {
             });
         }
 
-        // Per stride zbieramy trzy gleby (score, bbox, kps) — match po anchors count.
+        // Per stride zbieramy trzy gleby (score, bbox, kps) - match po anchors count.
         let mut detections: Vec<FaceDetection> = Vec::new();
         for &stride in &STRIDES {
             let feat = (SCRFD_INPUT_SIZE / stride) as usize;
@@ -236,7 +236,7 @@ fn find_bucket(buckets: &[TensorBucket], head: Head, anchors: usize) -> Option<&
 
 /// Decode jednego stride'a. `scores` (anchors,1), `bboxes` (anchors,4),
 /// `kps` (anchors,10) opcjonalne. Anchor center dla pozycji (sy, sx, a):
-/// `(sx * stride, sy * stride)` — top-left grid (NIE pixel center) zgodnie
+/// `(sx * stride, sy * stride)` - top-left grid (NIE pixel center) zgodnie
 /// z `insightface/python/scrfd.py::generate_anchors_centers`.
 fn decode_stride(
     stride: u32,

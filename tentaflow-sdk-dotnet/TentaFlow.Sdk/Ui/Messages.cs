@@ -1,4 +1,4 @@
-// ===== File: Ui/Messages.cs — UI-channel wire messages sent by addons =====
+// ===== File: Ui/Messages.cs - UI-channel wire messages sent by addons =====
 // Mirrors spec protocol/ui/{panel,slot,slot_msg,state,ui_payload}.rs for the
 // addon→host direction of `ui_render_cbor`: PanelShell, SlotContent/Clear/
 // Show/Hide, StateSnapshot/StatePatch/StateReset. Wire form of a payload is
@@ -255,7 +255,7 @@ public sealed class StateEntry
 // Panel / slot / state messages (addon → host)
 // -----------------------------------------------------------------------------
 
-/// <summary>`PanelShell` (0x0102) — layout + slot declarations for a panel.</summary>
+/// <summary>`PanelShell` (0x0102) - layout + slot declarations for a panel.</summary>
 public sealed class PanelShell : IUiPayload
 {
     public string AddonId { get; set; } = "";
@@ -285,7 +285,7 @@ public sealed class PanelShell : IUiPayload
     });
 }
 
-/// <summary>`SlotContent` (0x0110) — replaces a slot's fragment.</summary>
+/// <summary>`SlotContent` (0x0110) - replaces a slot's fragment.</summary>
 public sealed class SlotContent : IUiPayload
 {
     public string AddonId { get; set; } = "";
@@ -350,7 +350,7 @@ public sealed class SlotHide : SlotRef
     public override UiTag Tag => UiTag.SlotHide;
 }
 
-/// <summary>`StateSnapshot` (0x0120) — full state for a panel.</summary>
+/// <summary>`StateSnapshot` (0x0120) - full state for a panel.</summary>
 public sealed class StateSnapshot : IUiPayload
 {
     public string AddonId { get; set; } = "";
@@ -376,7 +376,7 @@ public sealed class StateSnapshot : IUiPayload
     });
 }
 
-/// <summary>`StatePatch` (0x0121) — incremental state mutations.</summary>
+/// <summary>`StatePatch` (0x0121) - incremental state mutations.</summary>
 public sealed class StatePatch : IUiPayload
 {
     public string AddonId { get; set; } = "";
@@ -399,7 +399,7 @@ public sealed class StatePatch : IUiPayload
     });
 }
 
-/// <summary>`StateReset` (0x0122) — drop all state, restart at new_revision.</summary>
+/// <summary>`StateReset` (0x0122) - drop all state, restart at new_revision.</summary>
 public sealed class StateReset : IUiPayload
 {
     public string AddonId { get; set; } = "";

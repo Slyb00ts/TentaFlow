@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/camera_security.rs — Camera M1.W6 Chunk D security suite
+// File: tests/camera_security.rs - Camera M1.W6 Chunk D security suite
 // =============================================================================
 //
 // Direct-against-host security tests. Complements `camera_host_functions.rs`
@@ -51,7 +51,7 @@ fn uniq(prefix: &str) -> String {
 }
 
 // =============================================================================
-// 1. camera_id format — defence against SQL injection / path injection
+// 1. camera_id format - defence against SQL injection / path injection
 // =============================================================================
 
 #[test]
@@ -101,7 +101,7 @@ fn oversized_display_name_rejected() {
 fn shell_metacharacters_in_display_name_rejected() {
     // Display name lands in audit log + UI rendering; metacharacters that
     // could be confused with shell or HTML context are filtered at the
-    // validator layer. (Whitespace including \n and \t is allowed — the
+    // validator layer. (Whitespace including \n and \t is allowed - the
     // validator's whitelist accepts is_whitespace; what is rejected are
     // explicit shell/HTML metacharacters that are not in the allow list.)
     assert!(!display_name_valid_for_test("cam`whoami`"));
@@ -116,7 +116,7 @@ fn shell_metacharacters_in_display_name_rejected() {
 fn profile_charset_locked_to_lowercase_alnum_dash_underscore() {
     assert!(profile_valid_for_test("default"));
     assert!(profile_valid_for_test("high_fps-2"));
-    // Uppercase rejected — keeps profile names canonical.
+    // Uppercase rejected - keeps profile names canonical.
     assert!(!profile_valid_for_test("Default"));
     assert!(!profile_valid_for_test("HAS-CAPS"));
     // Whitespace / shell metacharacters rejected.
@@ -127,7 +127,7 @@ fn profile_charset_locked_to_lowercase_alnum_dash_underscore() {
 }
 
 // =============================================================================
-// 3. resolve_file_url — symlink + traversal guards
+// 3. resolve_file_url - symlink + traversal guards
 // =============================================================================
 
 #[cfg(unix)]
@@ -148,7 +148,7 @@ fn resolve_file_url_rejects_symlinked_parent_dir() {
     // Issue #6 fix walks every component. Build:
     //   /tmp/<tmp>/realdir/file.mp4
     //   /tmp/<tmp>/linkdir -> realdir
-    // And resolve `linkdir/file.mp4` — must be rejected because linkdir is
+    // And resolve `linkdir/file.mp4` - must be rejected because linkdir is
     // a symlink even though file.mp4 itself is not.
     let dir = tempfile::tempdir().unwrap();
     let real = dir.path().join("realdir");
@@ -177,7 +177,7 @@ fn resolve_file_url_rejects_traversal_into_nonexistent_target() {
 
 #[test]
 fn resolve_file_url_rejects_directory_target() {
-    // A directory is not a regular file — pipeline cannot be built on top of
+    // A directory is not a regular file - pipeline cannot be built on top of
     // it and the validator must reject it before gstreamer init.
     let dir = tempfile::tempdir().unwrap();
     let err = fakefile::resolve_file_url(dir.path().to_str().unwrap()).unwrap_err();
@@ -359,7 +359,7 @@ fn resolve_file_url_rejects_special_files() {
 }
 
 // =============================================================================
-// 6. Raw-input host calls — malformed CBOR + payload-too-large
+// 6. Raw-input host calls - malformed CBOR + payload-too-large
 // =============================================================================
 
 fn make_state(db: &DbPool, addon_id: &str, permissions: Vec<String>) -> AddonState {
@@ -437,7 +437,7 @@ fn oversized_input_returns_payload_too_large_and_audits() {
     let db = make_db();
     let addon_id = format!("payload_big_{}", uuid::Uuid::new_v4());
     let state = make_state(&db, &addon_id, vec!["cameras.write".into()]);
-    // 9 MiB — over the 8 MiB PayloadKind::ServiceCall ceiling.
+    // 9 MiB - over the 8 MiB PayloadKind::ServiceCall ceiling.
     let big = vec![b'a'; 9 * 1024 * 1024];
     let rc = camera_add_with_raw_input(&state, &big);
     assert_eq!(
@@ -456,7 +456,7 @@ fn oversized_input_returns_payload_too_large_and_audits() {
 }
 
 // =============================================================================
-// 7. DoS quota — per-addon and global caps
+// 7. DoS quota - per-addon and global caps
 // =============================================================================
 
 /// Cross-test serialisation: every quota test shares the singleton supervisor
@@ -477,7 +477,7 @@ async fn dos_quota_per_addon_blocks_after_cap() {
         .expect("supervisor init");
     // We register configs against a non-existent path so spawn_session fails
     // at resolve_file_url AFTER the quota check passes. The quota path itself
-    // doesn't depend on a real GStreamer pipeline — it counts registry
+    // doesn't depend on a real GStreamer pipeline - it counts registry
     // entries before spawning. To actually fill the registry we need real
     // sessions; the supervisor singleton uses MAX_CAMERAS_PER_ADDON=32 which
     // is too expensive for a unit test. We instead drive the *check_caps*
@@ -512,7 +512,7 @@ async fn dos_quota_per_addon_blocks_after_cap() {
         match sup.add_camera(cfg).await {
             Ok(()) => added += 1,
             Err(e) => {
-                // GStreamer plugin missing on CI — skip the test gracefully
+                // GStreamer plugin missing on CI - skip the test gracefully
                 // since we cannot validate the cap without a real pipeline.
                 eprintln!("skipping dos_quota_per_addon (pipeline init failed: {e})");
                 reset_supervisor_for_test().await;

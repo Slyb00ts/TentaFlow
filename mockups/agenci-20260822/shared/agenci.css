@@ -1,5 +1,5 @@
 /* =============================================================================
-   TentaFlow — Agenci (przeprojektowanie 2026-08) — style wspólne ekranów modułu.
+   TentaFlow - Agenci (przeprojektowanie 2026-08) - style wspólne ekranów modułu.
    Bazuje na shared/styles.css (tokeny + shell). Tutaj tylko rzeczy specyficzne
    dla modułu Agenci: karty, drzewo narzędzi, edytor promptu, oś przebiegu.
    ============================================================================= */
@@ -166,6 +166,47 @@
 .kv .v { color: var(--text); }
 .kv .v.mono { font-family: ui-monospace, 'JetBrains Mono', monospace; font-size: 11px; }
 
+/* ----- Delegowanie: wybór agentów, którym ten agent może zlecać (A02 / A10) ----- */
+.dg-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 4px; }
+.dg-head .dg-mode-hint { font-size: 11.5px; color: var(--text-3); line-height: 1.5; flex: 1; min-width: 260px; }
+.dg-summary { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-2); margin: 14px 0 10px; flex-wrap: wrap; }
+.dg-summary .icon { width: 14px; height: 14px; color: var(--accent-2); }
+.dg-summary b { color: var(--text); font-weight: 700; }
+.dg-summary .chip .x { margin-left: 2px; opacity: 0.6; cursor: pointer; }
+.dg-summary .chip .x:hover { opacity: 1; }
+.dg-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.dg-toolbar .search-box { flex: 1; min-width: 240px; }
+.dg-toolbar .dg-spacer { flex: 1; }
+.dg-list { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); max-height: 336px; overflow-y: auto; }
+.dg-row { display: flex; align-items: center; gap: 12px; padding: 9px 14px; border-bottom: 1px solid var(--border); border-left: 2px solid transparent; cursor: pointer; transition: background 0.12s; }
+.dg-row:last-child { border-bottom: 0; }
+.dg-row:hover { background: var(--bg-card); }
+.dg-row.checked { background: var(--accent-glow); border-left-color: var(--accent-1); }
+.dg-row .cb { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--border-hover); background: var(--bg); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.dg-row.checked .cb { background: var(--accent-1); border-color: var(--accent-1); }
+.dg-row.checked .cb::after { content: '✓'; color: white; font-size: 11px; font-weight: 800; line-height: 1; }
+.dg-row .dg-av { width: 30px; height: 30px; border-radius: var(--radius-sm); background: var(--bg-3); color: var(--accent-2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.dg-row.checked .dg-av { background: var(--gradient-accent); color: white; }
+.dg-row .dg-av svg { width: 15px; height: 15px; }
+.dg-row .dg-who { width: 230px; flex-shrink: 0; min-width: 0; }
+.dg-row .dg-name { font-size: 12.5px; font-weight: 700; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-row .dg-id { font-size: 10.5px; color: var(--text-3); font-family: ui-monospace, 'JetBrains Mono', monospace; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-row .dg-desc { flex: 1; min-width: 0; font-size: 11.5px; color: var(--text-3); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.dg-row .dg-tags { display: flex; gap: 6px; flex-shrink: 0; }
+.dg-row.unavailable { cursor: default; }
+.dg-row.unavailable .dg-name, .dg-row.unavailable .dg-desc, .dg-row.unavailable .dg-av { opacity: 0.55; }
+.dg-foot { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); margin-top: 8px; }
+.dg-note { display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card); font-size: 12px; color: var(--text-2); line-height: 1.55; margin-top: 12px; }
+.dg-note .icon { width: 15px; height: 15px; color: var(--info); flex-shrink: 0; margin-top: 1px; }
+.dg-note.warn { border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.08); }
+.dg-note.warn .icon { color: var(--warning); }
+.dg-note b { color: var(--text); }
+.dg-blocked > *:not(.dg-note) { opacity: 0.45; pointer-events: none; }
+.dg-empty { padding: 26px 14px; text-align: center; font-size: 12px; color: var(--text-3); }
+.dg-state-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent-2); margin: 22px 0 8px; display: flex; align-items: center; gap: 8px; }
+.dg-state-label .n { background: var(--accent-glow); border-radius: 10px; padding: 1px 8px; }
+.dg-state-label span.d { color: var(--text-3); font-weight: 500; text-transform: none; letter-spacing: 0; }
+
 /* animacje wspólne */
 @keyframes cardIn { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -174,6 +215,8 @@
 @media (max-width: 1100px) {
   .ag-grid { grid-template-columns: repeat(2, 1fr); }
   .tools-layout, .pg-cols, .runs-detail-grid { grid-template-columns: 1fr; }
+  .dg-row .dg-who { width: 170px; }
+  .dg-row .dg-tags { display: none; }
 }
 @media (max-width: 700px) {
   .ag-grid { grid-template-columns: 1fr; }

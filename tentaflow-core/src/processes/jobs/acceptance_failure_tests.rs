@@ -1,4 +1,4 @@
-// ============ File: acceptance_failure_tests.rs — what an observed result does when its acceptance fails ============
+// ============ File: acceptance_failure_tests.rs - what an observed result does when its acceptance fails ============
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

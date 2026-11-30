@@ -79,7 +79,7 @@ pub use state::AppState;
 mod bench;
 
 // =============================================================================
-// Kontekst handlera — przekazywany do dispatch_fn
+// Kontekst handlera - przekazywany do dispatch_fn
 // =============================================================================
 
 /// Where the request being handled entered this node.
@@ -87,12 +87,12 @@ mod bench;
 /// The distinction is an authorization input, not telemetry: a change that has
 /// no cryptographic proof of its author (the organization's first operator node
 /// is the case that forced this) may be accepted from a session held on THIS
-/// node and from nowhere else. `SessionAuth` alone cannot answer that — the same
+/// node and from nowhere else. `SessionAuth` alone cannot answer that - the same
 /// user session travels to another node inside a forwarded request, where it
 /// means "someone else's dashboard asked us to", not "an admin is sitting here".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequestOrigin {
-    /// A session on this node — the binary WS entrypoint, or a call this node
+    /// A session on this node - the binary WS entrypoint, or a call this node
     /// started itself. The JWT is minted per node, so "a session on this node"
     /// is exactly what the dashboard socket proves.
     Local,
@@ -125,13 +125,13 @@ pub struct HandlerContext {
     pub resume_secret: Option<std::sync::Arc<Vec<u8>>>,
     /// Shared resources serwera (DB, Router, MeshPeerStore, ...).
     pub state: std::sync::Arc<state::AppState>,
-    /// F2 P1.b — per-request org snapshot. `None` for paths without a user
+    /// F2 P1.b - per-request org snapshot. `None` for paths without a user
     /// session (mesh handlers, anonymous endpoints, system-initiated calls);
     /// handlers that need org scoping must check this is `Some` and reject
     /// otherwise. Threaded in by the WS binary entrypoint after session
     /// resolve; mesh / test handlers leave it `None`.
     pub org_context: Option<crate::services::rbac::OrgContext>,
-    /// How this request reached the node — see `RequestOrigin`.
+    /// How this request reached the node - see `RequestOrigin`.
     pub origin: RequestOrigin,
 }
 
@@ -140,7 +140,7 @@ pub struct HandlerContext {
 // =============================================================================
 
 /// Minimum wymaganej autoryzacji sesji dla wywolania handlera.
-/// Porownujemy ORDINAL — wyzszy tier implikuje nizszy (UserSession akceptuje Anonymous fallback? NIE;
+/// Porownujemy ORDINAL - wyzszy tier implikuje nizszy (UserSession akceptuje Anonymous fallback? NIE;
 /// sprawdzamy DOKLADNA zgodnosc lub wyzszy tier wg tabeli matches()).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionAuthKind {
@@ -188,7 +188,7 @@ impl SessionAuthKind {
 }
 
 // =============================================================================
-// HandlerMeta — jeden wpis per handler
+// HandlerMeta - jeden wpis per handler
 // =============================================================================
 
 /// Metadata pojedynczego handlera, rejestrowane przez `#[handler]` macro przez
@@ -203,7 +203,7 @@ pub struct HandlerMeta {
     pub required_auth: SessionAuthKind,
     /// Nazwa metryki dla tego handlera.
     pub metric_name: &'static str,
-    /// Wskaznik do funkcji handlera. Zunifikowana async signatura — sync
+    /// Wskaznik do funkcji handlera. Zunifikowana async signatura - sync
     /// handlery sa owijane przez makro w `Box::pin(async move { ... })`.
     pub dispatch_fn: HandlerDispatchFn,
 }
@@ -211,7 +211,7 @@ pub struct HandlerMeta {
 inventory::collect!(HandlerMeta);
 
 // =============================================================================
-// Registry — cache variant_name → HandlerMeta
+// Registry - cache variant_name → HandlerMeta
 // =============================================================================
 
 static REGISTRY: OnceLock<HashMap<&'static str, &'static HandlerMeta>> = OnceLock::new();
@@ -241,7 +241,7 @@ pub fn all_handlers() -> impl Iterator<Item = &'static HandlerMeta> {
 }
 
 // =============================================================================
-// Dispatch helper — glowny entry point dla ws_binary
+// Dispatch helper - glowny entry point dla ws_binary
 // =============================================================================
 
 pub fn check_password_rotation(
@@ -293,7 +293,7 @@ pub fn check_password_rotation(
 ///
 /// `dispatch()` runs `check_password_rotation` before any policy gate, so a
 /// fixture session whose `user_id` has no `user_accounts` row is refused with
-/// `AuthRequired: account unavailable` — every per-handler assertion behind it
+/// `AuthRequired: account unavailable` - every per-handler assertion behind it
 /// (policy denial, NotFound, the handler's own answer) would then never be
 /// reached. Fixtures call this once the session is final.
 #[cfg(test)]
@@ -332,7 +332,7 @@ pub fn run_sync_handler<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// Wybiera handler po wariancie MessageBody, sprawdza policy, wola dispatch_fn.
-/// Zwraca (response_body, is_error_flag_needed). Signatura jest async —
+/// Zwraca (response_body, is_error_flag_needed). Signatura jest async -
 /// sync handlery sa owijane w `async move` przez makro `#[handler]`.
 pub async fn dispatch(body: &MessageBody, ctx: &HandlerContext) -> (MessageBody, bool) {
     if let Err(error) = check_password_rotation(body, ctx) { return (MessageBody::Error(error), true); }
@@ -2451,7 +2451,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
             use tentaflow_protocol::BusPayload as Bp;
             // plan-app-platform §3.1/§7 W7: `BusBody` now carries a
             // `BusEnvelope { instance_id, payload }`, not a bare
-            // `BusPayload` — the variant NAME table below is keyed off the
+            // `BusPayload` - the variant NAME table below is keyed off the
             // payload alone, same as before the envelope existed.
             match &env.payload {
                 Bp::TopicListRequest => "BusTopicListRequest",
@@ -2828,7 +2828,7 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
                 Tq::ExampleForkResponse { .. } => "TentaQuantExampleForkResponse",
             }
         }
-        // Family prefix + the variant's own name, verbatim — the browser
+        // Family prefix + the variant's own name, verbatim - the browser
         // decoder builds the same string by concatenation
         // (`decode_provider_account_payload`), so a variant has ONE name on
         // both sides even where that repeats the word "Account".
@@ -3108,8 +3108,8 @@ pub fn variant_name_of(body: &MessageBody) -> &'static str {
 /// A `HandlerContext` for a test that does not care what one is made of.
 ///
 /// It exists because the shape of `HandlerContext` is not a contract other
-/// workstreams should have to track. A field added here — `origin` was the
-/// last one — breaks every test in the crate that builds the struct by
+/// workstreams should have to track. A field added here - `origin` was the
+/// last one - breaks every test in the crate that builds the struct by
 /// literal, including tests in files owned by another session, and it breaks
 /// them in a way that cannot be fixed on their side: with the new field their
 /// test does not compile against `HEAD`, without it against the working tree.
@@ -3146,11 +3146,11 @@ mod wire_name_guard {
     //! name a frame carries, and `dispatch()` looks a handler up by exactly
     //! that name. Everything between those two facts is unguarded by the
     //! compiler: a name nothing registers, a name shaped so that no registry
-    //! is ever asked, two arms answering to one name — all three compile
+    //! is ever asked, two arms answering to one name - all three compile
     //! silently and all three end as `NotImplemented` for a real caller.
     //!
     //! This lives beside `variant_name_of` rather than in an application's
-    //! file because it covers the WHOLE fleet — 663 request names across every
+    //! file because it covers the WHOLE fleet - 663 request names across every
     //! family. It used to live in `dispatch/tentanas.rs`; the sessions that
     //! own the two applications agreed to move it here, where the function it
     //! reads also lives.
@@ -3168,7 +3168,7 @@ mod wire_name_guard {
     ///
     /// The two assertions below are the ones that matter, and they are here
     /// rather than in each test on purpose: a body that came out wrong makes
-    /// every consumer green — "found no problems" and "checked nothing" are
+    /// every consumer green - "found no problems" and "checked nothing" are
     /// indistinguishable from a caller's side. One check at the source covers
     /// all three.
     fn variant_name_of_body() -> &'static str {
@@ -3183,7 +3183,7 @@ mod wire_name_guard {
         let body = &SRC[start..end];
         assert!(
             body.contains("MessageBody::TentaNasBody") && body.contains("MessageBody::TentaVmBody"),
-            "the extracted body is not `variant_name_of` — it is {} bytes and misses \
+            "the extracted body is not `variant_name_of` - it is {} bytes and misses \
              families that certainly live in it",
             body.len()
         );
@@ -3209,8 +3209,8 @@ mod wire_name_guard {
     }
 
     /// Names declared on the wire that no handler anywhere implements. Each one
-    /// is a wire shape somebody added and nobody built — checked by grep, not
-    /// assumed — and NOT a registration anybody forgot.
+    /// is a wire shape somebody added and nobody built - checked by grep, not
+    /// assumed - and NOT a registration anybody forgot.
     const UNIMPLEMENTED_ON_THE_WIRE: &[&str] =
         &["MeetingWakeWordRequest", "ContainerLogStreamRequest"];
 
@@ -3228,7 +3228,7 @@ mod wire_name_guard {
             .collect();
         assert!(
             names.len() > 600,
-            "the scan found {} request names, which cannot be right — if \
+            "the scan found {} request names, which cannot be right - if \
              `variant_name_of` was reshaped, reshape this with it",
             names.len()
         );
@@ -3256,7 +3256,7 @@ mod wire_name_guard {
     /// one arm from `"TentaNasAlertAckRequest"` to `"TentaNasAlertAck"`: the
     /// name stops ending in `Request`, so the filter above drops it before
     /// anything is checked, every test stays green, and the frame arrives under
-    /// a name nothing registers. The reverse direction is NOT asserted — 155
+    /// a name nothing registers. The reverse direction is NOT asserted - 155
     /// arms legitimately map `XxxRequestBody` to `XxxRequest`.
     #[test]
     fn a_request_variant_is_named_like_one() {
@@ -3303,14 +3303,14 @@ mod wire_name_guard {
     /// Two arms may not answer to one name.
     ///
     /// They compile without a word and one silently shadows the other in the
-    /// registry lookup — the same class as the test above, and with 663 names
+    /// registry lookup - the same class as the test above, and with 663 names
     /// a hand-made collision is a matter of time.
     #[test]
     fn no_two_arms_emit_the_same_name() {
         let names = emitted_names();
         assert!(
             names.len() > 600,
-            "the scan found {} names, which cannot be right — zero duplicates among zero \
+            "the scan found {} names, which cannot be right - zero duplicates among zero \
              names is not a result",
             names.len()
         );
@@ -3339,12 +3339,12 @@ mod tests {
 
     /// A helper nothing calls is a mechanism nothing calls: it compiles, it
     /// looks like coverage, and the first caller finds out whether it works.
-    /// This is that caller — and it is also why `test_handler_context` does
+    /// This is that caller - and it is also why `test_handler_context` does
     /// not need `#[allow(dead_code)]`, which would silence the very signal
     /// that says nobody uses it.
     ///
     /// RESTORED 2026-09-06 from commit 4decd2e6d. The phase-0 commit ceb35ca6e
-    /// dropped it while KEEPING `test_handler_context` itself — the worse half
+    /// dropped it while KEEPING `test_handler_context` itself - the worse half
     /// of the two, because a helper without its guard still compiles and still
     /// looks like coverage. Nothing reported the loss: it surfaced only from
     /// comparing the test COUNT of `dispatch::tests` before and after (125 vs
@@ -3487,7 +3487,7 @@ mod tests {
 
     /// The 16 bytes these sync tests carry as their session. `dispatch()` turns
     /// them into a `user_accounts` id, so the row has to be derived from the
-    /// same constant rather than typed out beside it — two literals that must
+    /// same constant rather than typed out beside it - two literals that must
     /// agree drift the moment one of them changes.
     const SYNC_SESSION_USER: [u8; 16] = [1u8; 16];
 
@@ -3720,7 +3720,7 @@ mod tests {
                     .expect("mesh security"),
             );
             // Retry with backoff on a transient `Fjall(Locked)` instead of
-            // failing outright — another test in the binary can be holding
+            // failing outright - another test in the binary can be holding
             // the ledger under the shared HOME at the exact instant this
             // test races to open it first (mirrors the retry in
             // `dispatch/environment.rs`'s and `resolver.rs`'s init fixtures).
@@ -3864,7 +3864,7 @@ mod tests {
     }
 
     // Bug guard: wszystkie 8 meeting handlers (api/dashboard/handlers_meeting.rs)
-    // musi byc widocznych w dispatch registry — inaczej GUI dostaje HandlerNotFound
+    // musi byc widocznych w dispatch registry - inaczej GUI dostaje HandlerNotFound
     // na WSS i ekran meetingow nie dziala. Ten test lapie regresje gdyby ktos
     // przypadkiem wylaczyl feature/module.
     #[test]
@@ -3903,7 +3903,7 @@ mod tests {
         assert!(find("ApiKeyListRequest").is_some());
         assert!(find("AuthLoginRequest").is_some());
         // ChatStreamRequest is registered as STREAMING handler (stream_handlers.rs),
-        // not in sync registry — verify via streaming registry instead.
+        // not in sync registry - verify via streaming registry instead.
         assert!(subscription::find_stream_handler("ChatStreamRequest").is_some());
         assert!(find("ClusterUpdateRequest").is_some());
     }
@@ -4027,7 +4027,7 @@ mod tests {
             org_context: None,
         };
 
-        // R-LIST — admin-only now; empty test DB → empty Vec, valid response.
+        // R-LIST - admin-only now; empty test DB → empty Vec, valid response.
         let ctx_admin = HandlerContext {
             session: SessionAuth::UserSession {
                 user_id: user_bytes,
@@ -4101,7 +4101,7 @@ mod tests {
     }
 
     /// A managed-CLI coding agent (codex/claude-code/grok-build/muse-code) is
-    /// never a `services` row any more — it runs through a provider account
+    /// never a `services` row any more - it runs through a provider account
     /// and an on-demand bridge instead. `service_manifest_deploy` must refuse
     /// it BEFORE resolving a `DeployMethod`, with a message pointing at the
     /// "Konta agentów" screen, so the wizard can never create a services row
@@ -4235,13 +4235,13 @@ mod tests {
         {
             let conn = state.db.write().unwrap();
             // `dispatch()` resolves the session's user to a `user_accounts` row
-            // and refuses with `AuthRequired` when there is none — before the
+            // and refuses with `AuthRequired` when there is none - before the
             // handler that these tests are about. Callers pass ids that are NOT
             // the seeded admin on purpose (`[99u8; 16]` is "somebody else"), and
             // such a caller must be a real, unprivileged user rather than an
             // unknown one: the question these tests ask is whether a stranger
             // SEES another principal's row, and `AuthRequired` would answer a
-            // different question — one about authentication, passing for the
+            // different question - one about authentication, passing for the
             // wrong reason and covering nothing.
             conn.execute(
                 "INSERT OR IGNORE INTO user_accounts (id, username, password_hash) \
@@ -4369,7 +4369,7 @@ mod tests {
     /// The tool allowlist is the security boundary between roster agents, so
     /// "fetch the detail row, change one field, send it back" must not touch it.
     /// Before `AgentDetail` this test failed on the first assert: detail emitted
-    /// `tools_json`, upsert read `tools`, and the unknown field was dropped —
+    /// `tools_json`, upsert read `tools`, and the unknown field was dropped -
     /// every allowlist silently collapsed to `[]`.
     #[tokio::test]
     async fn agents_detail_round_trips_through_upsert_without_losing_the_allowlist() {
@@ -4758,7 +4758,7 @@ mod tests {
             user_id: None,
         });
 
-        // A stranger may not answer it — NotFound (no existence leak).
+        // A stranger may not answer it - NotFound (no existence leak).
         let stranger = agents_ctx("user", [7u8; 16], state.clone());
         let strange_req =
             MessageBody::AgentsBody(AgentsPayload::RunReplyRequest(AgentRunReplyRequest {
@@ -4921,7 +4921,7 @@ mod tests {
         use tentaflow_protocol::{SkillsHubImportRequest, SkillsPayload};
         let state = state::AppState::for_test();
         let admin = agents_ctx("admin", seeded_admin_bytes(), state.clone());
-        // A loopback target never leaves the box — the public-URL guard denies it
+        // A loopback target never leaves the box - the public-URL guard denies it
         // before any socket is opened.
         let req =
             MessageBody::SkillsBody(SkillsPayload::HubImportRequest(SkillsHubImportRequest {
@@ -5105,7 +5105,7 @@ mod visibility_enforcement_tests {
         repository::register_addon(&state.db, "grp-addon", "Grp", "1.0.0", "{}", "linux").unwrap();
         let user_id =
             repository::create_user_account(&state.db, "anna", "h", "anna", "a@x.pl").unwrap();
-        // Grupa B — user tam NIE nalezy; addon widoczny tylko dla grupy B.
+        // Grupa B - user tam NIE nalezy; addon widoczny tylko dla grupy B.
         let gb = repository::create_group(&state.db, "groupB", "").unwrap();
         repository::set_addon_visibility(&state.db, "grp-addon", &gb, true, None).unwrap();
 

@@ -1,9 +1,9 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: Obraz kontenera meeting sidecar — Chromium + PulseAudio + Xvfb
+# Opis: Obraz kontenera meeting sidecar - Chromium + PulseAudio + Xvfb
 #       do automatycznego dolaczania do spotkan Teams/Meet/Zoom.
 #
-# Buduje sie na klasycznym builderze Dockera (bez BuildKit) — deploy w runtime
+# Buduje sie na klasycznym builderze Dockera (bez BuildKit) - deploy w runtime
 # TentaFlow idzie przez bollard `/build`, ktory BuildKita nie uzywa.
 # =============================================================================
 
@@ -66,7 +66,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         websockify \
     && rm -rf /var/lib/apt/lists/*
 
-# Silero VAD uruchamiany przez pure Rust (tentaflow-voice) — brak onnxruntime.so
+# Silero VAD uruchamiany przez pure Rust (tentaflow-voice) - brak onnxruntime.so
 
 # Uzytkownik bez uprawnien root
 RUN useradd -m -s /bin/bash sidecar
@@ -74,7 +74,7 @@ RUN useradd -m -s /bin/bash sidecar
 # Konfiguracja PulseAudio
 COPY tentaflow-containers/agents/docker/teams-bot/pulseaudio.conf /etc/pulse/default.pa
 
-# Model Silero VAD montowany read-only z hosta (manifest [[required_asset]]) —
+# Model Silero VAD montowany read-only z hosta (manifest [[required_asset]]) -
 # obraz go nie zawiera, diarization jest w routerze, nie w bocie.
 RUN mkdir -p /opt/models
 
@@ -92,12 +92,12 @@ EXPOSE 6080
 WORKDIR /home/sidecar
 USER sidecar
 
-# DISPLAY dla Xvfb — Chromium uzywa tego do renderowania na wirtualnym ekranie
+# DISPLAY dla Xvfb - Chromium uzywa tego do renderowania na wirtualnym ekranie
 ENV DISPLAY=:99
-# XDG_RUNTIME_DIR — PulseAudio i Chromium szukaja socketow tutaj
+# XDG_RUNTIME_DIR - PulseAudio i Chromium szukaja socketow tutaj
 ENV XDG_RUNTIME_DIR=/tmp/runtime
 
-# Skrypt startowy — PulseAudio (minimal) + Xvfb + VNC + sidecar
+# Skrypt startowy - PulseAudio (minimal) + Xvfb + VNC + sidecar
 # Audio przechwytywane w Chromium przez JS (browser_inject.js), nie przez PulseAudio.
 ENTRYPOINT ["/bin/bash", "-c", "\
     rm -f /tmp/.X99-lock /tmp/.X11-unix/X99 2>/dev/null; \

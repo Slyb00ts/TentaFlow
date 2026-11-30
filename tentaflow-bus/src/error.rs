@@ -1,4 +1,4 @@
-// ===== File: error.rs — error taxonomy for the log engine =====
+// ===== File: error.rs - error taxonomy for the log engine =====
 //
 // One enum for the whole crate (batch codec, segment I/O, index, partition
 // writer) instead of per-module errors, because callers on the hot path
@@ -7,12 +7,12 @@
 //
 // Every variant here is actually constructed somewhere in the crate: `pub`
 // hides genuinely dead error variants from clippy's dead_code lint, so this
-// is enforced by discipline, not tooling — do not add a variant nothing
+// is enforced by discipline, not tooling - do not add a variant nothing
 // ever returns. `NotReplicaWritable` is the one deliberate exception: it
 // was constructed by wave 0's `truncate_to_offset` stub and is kept,
 // unconstructed, only because `bus::replication::follower` (a different
 // wave-1 module in `tentaflow-core`) already matches on it against that
-// frozen error surface — see its own doc.
+// frozen error surface - see its own doc.
 
 use std::path::PathBuf;
 
@@ -48,7 +48,7 @@ pub enum BusError {
     /// A record's declared field lengths (`key_len`/`header key_len`/
     /// `header val_len`/`payload_len`) run past the record's own `rec_len`
     /// boundary. Distinct from `TruncatedBatch` (which means the *buffer*
-    /// ran out) — here the buffer may have plenty of bytes left, they just
+    /// ran out) - here the buffer may have plenty of bytes left, they just
     /// belong to the next record or are past EOF; slicing them in would
     /// silently hand a caller bytes that were never part of this record.
     #[error("record field `{field}` at byte {pos} claims length {len}, which runs past the record boundary at {record_end}")]
@@ -75,7 +75,7 @@ pub enum BusError {
     Throttled {
         retry_after_ms: u32,
         /// The batch handed to `append_batch`, returned unconsumed so the
-        /// caller can retry without paying a clone — losing this buffer
+        /// caller can retry without paying a clone - losing this buffer
         /// forced every retrying caller to copy their batch.
         batch: Bytes,
     },
@@ -101,13 +101,13 @@ pub enum BusError {
 
     /// A file position or offset delta that the wire format encodes as
     /// `u32` overflowed during conversion from its `u64`/`usize` source.
-    /// Reachable only if `RollPolicyInvalid` was somehow bypassed — kept as
+    /// Reachable only if `RollPolicyInvalid` was somehow bypassed - kept as
     /// a hard error instead of a silent `as u32` truncation.
     #[error("segment position {pos} exceeds the u32 wire limit for field `{field}`")]
     PositionOverflow { field: &'static str, pos: u64 },
 
     /// `log_end_offset` is smaller than the active segment's own
-    /// `base_offset` — an invariant that must always hold and would
+    /// `base_offset` - an invariant that must always hold and would
     /// otherwise underflow the `u32` offset-delta computation. Turned into
     /// a hard error instead of a panicking subtraction or a silently
     /// wrapped result.
@@ -120,8 +120,8 @@ pub enum BusError {
     /// A complete, checksummed batch sits at an offset its segment cannot
     /// hold: the first batch of a segment does not start at the segment's
     /// name, a later one breaks the offset chain, or two neighbouring
-    /// segments leave a gap or overlap. Not a torn write — torn tails are
-    /// truncated silently, since they were never acknowledged — so the log
+    /// segments leave a gap or overlap. Not a torn write - torn tails are
+    /// truncated silently, since they were never acknowledged - so the log
     /// is refused rather than cut back: truncating here would drop
     /// acknowledged records and later reuse their offsets. Segments named
     /// before the mid-group roll fix (`partition.rs`, `roll`) fail this way.
@@ -168,7 +168,7 @@ pub enum BusError {
     /// deleted) and this handle's segment list has been cleared. Distinct
     /// from `WriterClosed`/`WriterPoisoned`: the process/thread is still
     /// alive and other `Partition`/`PartitionReader` handles to *other*
-    /// partitions keep working — only this one directory has been
+    /// partitions keep working - only this one directory has been
     /// permanently retired. Returned instead of a raw ENOENT so a caller
     /// racing a delete gets an unambiguous, permanent answer rather than a
     /// transient-looking I/O error it might be tempted to retry.
@@ -179,7 +179,7 @@ pub enum BusError {
     /// new segment: the batches that landed on the segment rolled earlier
     /// in the same group are durable (`roll()` fsyncs the outgoing segment
     /// before any of this happens), but publishing their offsets was
-    /// skipped to avoid the alternative — reusing those offsets for a
+    /// skipped to avoid the alternative - reusing those offsets for a
     /// different batch on the next append, which would leave two batches
     /// sharing one `base_offset` after a restart. Set once and permanent
     /// for this `Partition` handle's lifetime; the only way out is to
@@ -193,7 +193,7 @@ pub enum BusError {
     /// base_offset the leader assigned this batch. The leader and follower
     /// have diverged (a dropped/reordered frame, or the follower missed a
     /// `Truncate`) and must not silently accept a batch at the wrong
-    /// position — that would either overwrite unrelated bytes or leave a
+    /// position - that would either overwrite unrelated bytes or leave a
     /// gap the offset index does not know about.
     #[error("replicated append offset mismatch: expected base_offset {expected}, got {got}")]
     OffsetMismatch { expected: u64, got: u64 },
@@ -207,7 +207,7 @@ pub enum BusError {
     LeaderEpochStale { have: u32, got: u32 },
 
     /// `Partition::truncate_to_offset` was asked to truncate to an offset
-    /// below the partition's high watermark — that would discard records a
+    /// below the partition's high watermark - that would discard records a
     /// consumer may already have read. Refused unconditionally; only the
     /// tail beyond `hw` (unacknowledged by the former leader after it
     /// returns following a failover) is ever a legal truncate target.
@@ -255,7 +255,7 @@ pub enum BusError {
 }
 
 impl BusError {
-    /// Attaches the path a raw `std::io::Error` occurred on — every I/O call
+    /// Attaches the path a raw `std::io::Error` occurred on - every I/O call
     /// site in this crate touches a specific file, and the bare `io::Error`
     /// Display never includes it.
     pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {

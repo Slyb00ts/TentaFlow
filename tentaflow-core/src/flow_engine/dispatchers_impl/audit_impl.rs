@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/audit_impl.rs
-// Opis: AuditSinkImpl — wrapper nad `repository::log_audit`. Mapuje
+// Opis: AuditSinkImpl - wrapper nad `repository::log_audit`. Mapuje
 //       `AuditEvent { action, actor, target, metadata }` na pola tabeli
 //       `audit_log`: actor → `details.actor`, target → resource, metadata
 //       → details JSON.
@@ -27,7 +27,7 @@ impl AuditSink for AuditSinkImpl {
     async fn record(&self, event: AuditEvent) -> Result<()> {
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || {
-            // Wstrzykujemy actor do details.actor jeżeli był podany — pole `user_id`
+            // Wstrzykujemy actor do details.actor jeżeli był podany - pole `user_id`
             // w tabeli przyjmuje tylko i64, więc string actor (np. session_id) idzie
             // w JSON details.
             let mut details = if event.metadata.is_object() {

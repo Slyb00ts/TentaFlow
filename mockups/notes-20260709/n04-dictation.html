@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — Notatki · Dyktowanie notatki (N4)</title>
+<title>TentaFlow - Notatki · Dyktowanie notatki (N4)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -303,20 +303,20 @@
 </defs></svg>
 
 <div class="intro">
-  <h1>Notatki — dyktowanie notatki (N4)</h1>
-  <p class="lead">Edytor notatki w trybie aktywnego dyktowania: mowa trafia do lokalnego Whispera large-v3, hipoteza (partial) pojawia się natychmiast pod caretem, a po zakończeniu frazy stabilizuje się w finalny tekst. Pływający dock na dole trzyma mikrofon, waveform, timer i komendy głosowe — a panel „Encje na żywo" pokazuje, jak graf zależności buduje się już podczas mówienia.</p>
+  <h1>Notatki - dyktowanie notatki (N4)</h1>
+  <p class="lead">Edytor notatki w trybie aktywnego dyktowania: mowa trafia do lokalnego Whispera large-v3, hipoteza (partial) pojawia się natychmiast pod caretem, a po zakończeniu frazy stabilizuje się w finalny tekst. Pływający dock na dole trzyma mikrofon, waveform, timer i komendy głosowe - a panel „Encje na żywo" pokazuje, jak graf zależności buduje się już podczas mówienia.</p>
   <div class="rules">
     <div class="rule">
       <h3><svg class="icon"><use href="#i-shield"/></svg>STT lokalnie, zero chmury</h3>
-      <p>Audio nie opuszcza instancji TentaFlow — transkrypcja idzie przez Whisper large-v3 na lokalnym serwisie z mesh. Zielony pulsujący dot na model-pillu potwierdza, że silnik jest gotowy.</p>
+      <p>Audio nie opuszcza instancji TentaFlow - transkrypcja idzie przez Whisper large-v3 na lokalnym serwisie z mesh. Zielony pulsujący dot na model-pillu potwierdza, że silnik jest gotowy.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon"><use href="#i-zap"/></svg>Partial → final</h3>
-      <p>Hipoteza STT pojawia się natychmiast jako wygaszona linia italic pod tekstem. Po zakończeniu frazy stabilizuje się, wskakuje do treści z shimmerem i caretem — jak streaming tokenów w Tłumaczu.</p>
+      <p>Hipoteza STT pojawia się natychmiast jako wygaszona linia italic pod tekstem. Po zakończeniu frazy stabilizuje się, wskakuje do treści z shimmerem i caretem - jak streaming tokenów w Tłumaczu.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon"><use href="#i-graph"/></svg>Encje w locie</h3>
-      <p>Graf zależności nie czeka na zapis — encje (projekty, osoby, pojęcia) są wykrywane podczas mówienia i wskakują z animacją pop-in do panelu „Encje na żywo" z chipem „nowe".</p>
+      <p>Graf zależności nie czeka na zapis - encje (projekty, osoby, pojęcia) są wykrywane podczas mówienia i wskakują z animacją pop-in do panelu „Encje na żywo" z chipem „nowe".</p>
     </div>
   </div>
 </div>
@@ -357,7 +357,7 @@
           </div>
         </div>
 
-        <h2 class="note-title">Pomysły — automatyczne grafy zależności</h2>
+        <h2 class="note-title">Pomysły - automatyczne grafy zależności</h2>
         <div class="note-meta">
           <span class="author"><span class="avatar">PJ</span>Piotr Jarocki</span>
           <span class="m-sep"></span>
@@ -367,9 +367,9 @@
         </div>
 
         <div class="note-body">
-          <p>Zamiast ręcznego linkowania notatek chcemy, żeby graf zależności budował się sam: każda zapisana notatka przechodzi przez lokalny model, który wyciąga encje — osoby, projekty, pojęcia — i łączy je krawędziami z wagami. Marta zaproponowała, żeby wagi krawędzi rosły przy każdym kolejnym współwystąpieniu, dzięki czemu najczęstsze powiązania same wypłyną na wierzch grafu.</p>
-          <p>Drugi wątek to udostępnianie: notatka powinna mieć zasięg per użytkownik, per grupa albo per cała organizacja, a graf ma respektować te same uprawnienia — widzę tylko te węzły, do których mam dostęp. To eliminuje osobny system ACL dla grafu i trzyma jedno źródło prawdy w notatkach.</p>
-          <p><span class="streamed">Trzecia rzecz do sprawdzenia to embeddingi — jeśli policzymy wektor dla każdego akapitu, to szukanie hybrydowe połączy dopasowanie słów kluczowych z podobieństwem</span><span class="caret"></span></p>
+          <p>Zamiast ręcznego linkowania notatek chcemy, żeby graf zależności budował się sam: każda zapisana notatka przechodzi przez lokalny model, który wyciąga encje - osoby, projekty, pojęcia - i łączy je krawędziami z wagami. Marta zaproponowała, żeby wagi krawędzi rosły przy każdym kolejnym współwystąpieniu, dzięki czemu najczęstsze powiązania same wypłyną na wierzch grafu.</p>
+          <p>Drugi wątek to udostępnianie: notatka powinna mieć zasięg per użytkownik, per grupa albo per cała organizacja, a graf ma respektować te same uprawnienia - widzę tylko te węzły, do których mam dostęp. To eliminuje osobny system ACL dla grafu i trzyma jedno źródło prawdy w notatkach.</p>
+          <p><span class="streamed">Trzecia rzecz do sprawdzenia to embeddingi - jeśli policzymy wektor dla każdego akapitu, to szukanie hybrydowe połączy dopasowanie słów kluczowych z podobieństwem</span><span class="caret"></span></p>
           <div class="partial-line">
             <span class="p-tag">partial</span>
             semantycznym i wtedy graf podpowie powiązania których nikt nie zlinkował…

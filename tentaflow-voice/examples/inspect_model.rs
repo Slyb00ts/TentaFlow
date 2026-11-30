@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: examples/inspect_model.rs
-// Opis: Narzedzie CLI do inspekcji pliku .onnx — wypisuje liste tensorow
+// Opis: Narzedzie CLI do inspekcji pliku .onnx - wypisuje liste tensorow
 //       z ich nazwami i shape'ami. Uzywa do rekonstrukcji architektury modelu.
 //
 // Uzycie: cargo run --release --example inspect_model -- <path_to_onnx>

@@ -34,7 +34,7 @@ const ORDERS_TOPIC = 'orders.created';
 
 let server = null;
 // Set when the seeder's migration ladder turns out to be ahead of the spawned
-// binary's — see `migrationHead`'s doc below. Every test then skips with that
+// binary's - see `migrationHead`'s doc below. Every test then skips with that
 // exact reason instead of failing as an unexplained boot timeout.
 let staleBinaryReason = null;
 
@@ -42,7 +42,7 @@ let staleBinaryReason = null;
 // tree while `startBinary` runs whatever binary was built last, so the two can
 // disagree about how far the ladder goes. When the seeder migrates past the
 // binary's head, `db::init` REFUSES the database on the next boot ("newer than
-// this build's own migration ladder") and the server simply never answers —
+// this build's own migration ladder") and the server simply never answers -
 // which surfaces as a bare 60 s timeout unless the mismatch is named. Reading
 // the head before and after the seeder turns that into an exact diagnosis.
 function migrationHead(dbPath) {
@@ -84,7 +84,7 @@ test.beforeAll(async () => {
   fs.mkdirSync(WORK_DIR, { recursive: true });
 
   // Phase 1: boot once to create + migrate the main db and native package
-  // catalog, then stop — the seeder must run against a STOPPED app (flock).
+  // catalog, then stop - the seeder must run against a STOPPED app (flock).
   const first = startBinary({ port: PORT, db: DB, home: HOME, env: { TENTAFLOW_WWW_DIR: WWW_DIR } });
   await waitForServer(PORT, 60000);
   await stopAndWait(first);
@@ -108,7 +108,7 @@ test.beforeAll(async () => {
   await waitForServer(PORT, 60000);
 });
 
-// A stale binary is a build-freshness problem, not a product defect — the suite
+// A stale binary is a build-freshness problem, not a product defect - the suite
 // says so and skips, the same way it already skips when no binary exists at all.
 test.beforeEach(() => {
   test.skip(staleBinaryReason !== null, staleBinaryReason ?? '');
@@ -169,7 +169,7 @@ for (const name of INSTANCE_NAMES) {
     // metrics) are not topics of the reader's: the seeded pair is two rows.
     await expect(table.locator('tbody tr')).toHaveCount(2, { timeout: 15000 });
     // tf-table renders its rows in a shadow root, so the host's own innerText
-    // is empty — the text has to come from the row locators themselves.
+    // is empty - the text has to come from the row locators themselves.
     const rowText = (await table.locator('tbody tr').allTextContents()).join('\n');
     expect(rowText).toContain(LAB_TOPIC);
     expect(rowText).toContain(ORDERS_TOPIC);

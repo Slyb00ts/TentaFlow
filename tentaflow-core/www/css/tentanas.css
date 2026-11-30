@@ -1,5 +1,5 @@
 /* =============================================================================
- * TentaNas screen — everything is scoped under `.nas-root` so the shared
+ * TentaNas screen - everything is scoped under `.nas-root` so the shared
  * component styles (tf-*) stay untouched. Class names mirror the approved
  * mockups (mockups/tentanas/shared/tentanas.css) so the screen reads 1:1.
  *
@@ -61,7 +61,7 @@
 .nas-root .stat-rows .v, .nas-modal .stat-rows .v { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .nas-root .stat-rows .nas-auth-user { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 
-/* Health dots — table cells and node cards. */
+/* Health dots - table cells and node cards. */
 .nas-root .health-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--text-3); flex: 0 0 auto; }
 .nas-root .health-dot.ok { background: var(--success); }
 .nas-root .health-dot.warn { background: var(--warning); }
@@ -174,7 +174,7 @@
 .nas-root .alert-row .a-copy-more { font-size: 12px; color: var(--text-3); }
 .nas-root .alert-row .a-copy-more summary { cursor: pointer; }
 
-/* Disk detail (n04): the physical-identification card — badge, fields, actions. */
+/* Disk detail (n04): the physical-identification card - badge, fields, actions. */
 .nas-root .id-grid { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
 .nas-root .id-badge { width: 64px; height: 64px; border-radius: var(--radius); background: var(--bg-3); border: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; color: var(--accent-2); flex: 0 0 auto; }
 .nas-root .id-badge .icon { width: 24px; height: 24px; }
@@ -225,7 +225,7 @@
    on the right, the chart itself, and the "live · window" caption. */
 /* flex-wrap so the head can drop `.ch-val` onto its own line: that value is
    `white-space: nowrap` (below) and measured 229px, which together with the
-   title cannot fit a 360px phone — it was the last element left running off
+   title cannot fit a 360px phone - it was the last element left running off
    the screen once .grid-2 stopped forcing min-content width. Wrapping costs
    nothing on wide screens, where the row never runs out of room. */
 .nas-root .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
@@ -242,7 +242,7 @@
 @media (prefers-reduced-motion: reduce) { .nas-root .live-label .live-dot { animation: none; } }
 
 /* =============================================================================
- * Phase N2 — pools, datasets, snapshots, tasks (mockups n05–n18).
+ * Phase N2 - pools, datasets, snapshots, tasks (mockups n05–n18).
  * ========================================================================== */
 
 /* `hidden` must win over the flex/grid display rules above. */
@@ -343,7 +343,7 @@
 .nas-root .mover-hist { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; font-size: 11px; color: var(--text-2); }
 .nas-root .mover-hist span { padding: 2px 8px; border-radius: 999px; background: var(--bg-3); white-space: nowrap; }
 /* Foldery (n11): the union's top level, one row per folder, the Cache cell
-   being the control. A grid and not a tf-table on purpose — this pane is
+   being the control. A grid and not a tf-table on purpose - this pane is
    written as ONE patched string (dom-patch.js), and a tf-table takes its rows
    through a property the string cannot carry. */
 .nas-root .nas-folder-rows { display: flex; flex-direction: column; margin-top: 8px; }
@@ -375,7 +375,7 @@
   .nas-root .nas-elastic-detail .disk-cells { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Schedule pill — a cadence shown inline ("weekly · Sun 02:00"). */
+/* Schedule pill - a cadence shown inline ("weekly · Sun 02:00"). */
 .nas-root .sched-pill, .nas-modal .sched-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: var(--bg-3); color: var(--text-2); font-size: 11px; white-space: nowrap; }
 .nas-root .sched-pill .icon { width: 12px; height: 12px; }
 
@@ -405,7 +405,7 @@
 .nas-root .disk-cell.empty:hover { border-color: var(--accent-1); }
 .nas-root .disk-cell.empty .icon { color: var(--accent-1); }
 .nas-root .disk-cell.faulted { border-color: color-mix(in srgb, var(--danger) 60%, var(--border)); background: color-mix(in srgb, var(--danger) 8%, var(--bg-card)); }
-/* n06:226 — a disk whose SMART health warns (sdd, "realokacje") keeps its
+/* n06:226 - a disk whose SMART health warns (sdd, "realokacje") keeps its
    ONLINE leaf but gets the amber edge; pool-detail.js `diskCondition` sets it. */
 .nas-root .disk-cell.warn { border-color: color-mix(in srgb, var(--warning) 50%, var(--border)); }
 .nas-root .disk-cell.resilver { border-color: color-mix(in srgb, var(--accent-1) 60%, var(--border)); }
@@ -548,7 +548,7 @@
   .nas-target-detail .stat-rows .v { justify-content: flex-start; text-align: left; }
 }
 
-/* n18c — the selected node stopped answering (tentanas/node-link.js). The card
+/* n18c - the selected node stopped answering (tentanas/node-link.js). The card
    is the shared connection overlay; this is only its TentaNas variant. The
    whole app behind it blurs (the mockup's `.app-blurred` on `#app-root`), and
    the platform overlay (9999) stays above it: losing the daemon outranks
@@ -561,7 +561,7 @@
 }
 /* Above every dialog (tf-modal backdrop 9990, card 9991; tf-window stacks
    from 1000) so a confirm left open when the node went away cannot be
-   clicked under the card — node-link.js also makes those dialogs inert —
+   clicked under the card - node-link.js also makes those dialogs inert -
    and below the platform overlay (9999). */
 .conn-overlay.nas-conn { z-index: 9995; }
 .nas-conn-keep {

@@ -1,14 +1,14 @@
-// ===== File: tensor_parallel.rs — podział macierzy wag między karty =====
+// ===== File: tensor_parallel.rs - podział macierzy wag między karty =====
 //
 // Rdzeń tensor parallel: macierz [rows, cols] dzielona PO WIERSZACH, każda karta
 // dostaje swój zakres i liczy odpowiadający mu fragment wyniku. Wiersze są
 // niezależne w każdym formacie blokowym (bloki idą wzdłuż kolumn), więc podział
-// nie wymaga dekwantyzacji ani przepakowania — to ta sama własność, dzięki której
+// nie wymaga dekwantyzacji ani przepakowania - to ta sama własność, dzięki której
 // działa permutacja RoPE.
 //
 // Podział wierszy NIE jest po równo: bierze go `multi_gpu::plan_split` ze
 // ZMIERZONEJ mocy kart, bo w tej maszynie jedna jest ponad dwa razy szybsza od
-// drugiej. Równy podział znaczyłby tempo najwolniejszej karty — czyli dokładnie
+// drugiej. Równy podział znaczyłby tempo najwolniejszej karty - czyli dokładnie
 // to, czego ten projekt ma uniknąć.
 
 use crate::cluster::Cluster;
@@ -61,7 +61,7 @@ pub struct DeltaMatrix {
 /// Rozkłada macierz wierszami wg PODANEGO planu.
 ///
 /// Istnieje obok `upload_row_split`, bo plan bywa wspólny dla kilku macierzy i
-/// kilkudziesięciu warstw — liczony osobno przy każdej z nich uznawałby tę samą
+/// kilkudziesięciu warstw - liczony osobno przy każdej z nich uznawałby tę samą
 /// pulę pamięci za wolną tyle razy, ile jest wywołań.
 pub fn upload_row_split_with(
     cluster: &Cluster,
@@ -165,7 +165,7 @@ pub fn upload_row_split(
 /// Liczy `y = W·x` z macierzą rozłożoną na karty i zbiera wynik na karcie
 /// `gather_on`.
 ///
-/// `x_copies` musi zawierać TEN SAM wektor wejściowy na każdej karcie — przy
+/// `x_copies` musi zawierać TEN SAM wektor wejściowy na każdej karcie - przy
 /// podziale wierszowym każda karta potrzebuje pełnego wejścia, a dzieli się
 /// wyjście. `y_parts` to bufory wyników per karta, `y_full` to bufor zbiorczy na
 /// karcie `gather_on`.
@@ -184,7 +184,7 @@ pub fn gemv_q8_0_row_split(
             "wejścia i wyjścia muszą być podane dla każdej karty".into(),
         ));
     }
-    // Każda karta liczy swój zakres wierszy na WŁASNYM strumieniu — to jest
+    // Każda karta liczy swój zakres wierszy na WŁASNYM strumieniu - to jest
     // moment, w którym obie pracują naraz.
     for index in 0..cluster.len() {
         let rows = shards.rows_on(index);
@@ -283,7 +283,7 @@ mod tests {
 ///
 /// Tak dzieli się projekcja `down` w FFN. Podział wierszowy `gate`/`up` daje
 /// każdej karcie własny kawałek wymiaru pośredniego, a `down` po kolumnach
-/// zjada dokładnie ten kawałek — dzięki temu na całą warstwę FFN przypada
+/// zjada dokładnie ten kawałek - dzięki temu na całą warstwę FFN przypada
 /// JEDNA wymiana (redukcja sum cząstkowych), a nie dwie.
 pub struct ColShards {
     shards: Vec<DevBuffer>,
@@ -320,7 +320,7 @@ impl ColShards {
 
 /// Blok formatu kwantyzacji: ile wartości niesie i ile zajmuje bajtów.
 ///
-/// Granica podziału kolumn MUSI paść na całe bloki — fragment zaczynający się w
+/// Granica podziału kolumn MUSI paść na całe bloki - fragment zaczynający się w
 /// środku bloku nie ma jak zostać odczytany przez żaden kernel. Stąd podział
 /// liczony jest w blokach, a nie w kolumnach.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -331,7 +331,7 @@ pub struct BlockFormat {
     /// Mnożnik całego tensora. GGUF NVFP4 trzyma go obok bloków i kernel GEMV
     /// przyjmuje go argumentem; pozostałe formaty mają go wtopiony w bloki i
     /// przekazują 1.0. Jest własnością KONKRETNEJ macierzy, nie formatu, więc
-    /// `gate` i `up` mogą mieć ten sam `quant` i różne skale — dlatego porównanie
+    /// `gate` i `up` mogą mieć ten sam `quant` i różne skale - dlatego porównanie
     /// formatów idzie po `quant`, a nie po całej strukturze.
     pub output_scale: f32,
 }
@@ -415,7 +415,7 @@ pub fn upload_column_split_with(
             data.len()
         )));
     }
-    // Dzielimy BLOKI, nie pojedyncze kolumny — stąd podział liczony w blokach
+    // Dzielimy BLOKI, nie pojedyncze kolumny - stąd podział liczony w blokach
     // i przemnożony z powrotem przez 32.
     let blocks = cols / format.values;
     let plan = match forced {
@@ -478,7 +478,7 @@ pub fn upload_column_split_with(
 /// karcie `gather_on`.
 ///
 /// `x_parts[i]` musi zawierać wycinek wejścia `[offset(i), offset(i)+cols(i))`
-/// — nie całe wejście, bo to jest właśnie ten wymiar, który jest podzielony.
+/// - nie całe wejście, bo to jest właśnie ten wymiar, który jest podzielony.
 #[allow(clippy::too_many_arguments)]
 pub fn gemv_column_split(
     cluster: &Cluster,
@@ -508,12 +508,12 @@ pub fn gemv_column_split(
             &entry.stream
         };
         let cols = shards.cols_on(index);
-        // Ten sam wybór co wyżej — z wyjściem w f32, bo to są sumy CZĄSTKOWE i
+        // Ten sam wybór co wyżej - z wyjściem w f32, bo to są sumy CZĄSTKOWE i
         // dodawanie ich w f16 gubiłoby bity przy każdej karcie.
         //
         // Próg dp4a liczony z PEŁNEJ szerokości, nie z kawałka karty. Macierz
         // szersza od progu idzie bez dp4a na jednej karcie, ale jej połowy już
-        // się w progu mieszczą — wybór po kawałku znaczyłby, że podział zmienia
+        // się w progu mieszczą - wybór po kawałku znaczyłby, że podział zmienia
         // matematykę modelu, a ma zmieniać wyłącznie to, która karta go liczy.
         let dp4a = shards.total_cols() <= forge_kernels::Kernels::DP4A_MAX_COLS;
         match (shards.format.quant, dp4a) {
@@ -580,7 +580,7 @@ pub fn gemv_column_split(
         }
     }
     // Redukcja: karta zbierająca dodaje do siebie sumy cząstkowe pozostałych.
-    // Każda z nich to pełny wektor `rows`, więc tu nie ma przesunięć — jest
+    // Każda z nich to pełny wektor `rows`, więc tu nie ma przesunięć - jest
     // dodawanie.
     let parts: Vec<Option<&DevBuffer>> = (0..cluster.len())
         .map(|index| (shards.cols_on(index) > 0).then_some(&y_parts[index]))
@@ -597,7 +597,7 @@ pub fn gemv_column_split(
 }
 
 /// Cały blok FFN rozłożony na karty: `gate`/`up` po wierszach, `down` po
-/// kolumnach — granice pokrywają się co do wiersza, więc kolumny, które karta
+/// kolumnach - granice pokrywają się co do wiersza, więc kolumny, które karta
 /// dostaje w `down`, to dokładnie ten kawałek wymiaru pośredniego, który ta
 /// sama karta policzyła.
 pub struct FfnShards {
@@ -625,7 +625,7 @@ impl FfnShards {
 ///
 /// Plan musi powstać raz dla całego modelu, a nie osobno przy każdej warstwie.
 /// Wolny VRAM w profilach kart jest odczytem sprzed ładowania, więc plan liczony
-/// per warstwa uznawał całą pulę za dostępną 65 razy z rzędu — karta modelu, na
+/// per warstwa uznawał całą pulę za dostępną 65 razy z rzędu - karta modelu, na
 /// której leży już cały model, dostawała udział mieszczący się raz i kończyła
 /// brakiem pamięci w połowie ładowania zamiast wziąć mniej.
 pub fn plan_ffn_split(
@@ -648,7 +648,7 @@ pub fn plan_ffn_split(
     }
     // Blok podziału to `down_format.values` kolumn wymiaru pośredniego. Kosztuje
     // tyle bajtów `down`, ile ma wierszy ukrytych, plus tyle wierszy `gate` i
-    // `up`, ile obejmuje — te dwie macierze idą tym samym planem, więc muszą
+    // `up`, ile obejmuje - te dwie macierze idą tym samym planem, więc muszą
     // wejść do wyceny, inaczej jest ona trzykrotnie za niska.
     let per_block = (down_format.bytes * hidden
         + 2 * down_format.values * gate_format.row_bytes(hidden))
@@ -689,7 +689,7 @@ pub fn upload_ffn_split(
     }
     // Plan liczony JEDEN RAZ dla całej trójki i dopiero potem narzucony podziałowi
     // kolumnowemu. Sam `upload_column_split_with` wycenia wyłącznie `down`, a
-    // karta rezerwuje jeszcze swój kawałek `gate` i `up` — czyli około trzy razy
+    // karta rezerwuje jeszcze swój kawałek `gate` i `up` - czyli około trzy razy
     // więcej. Przy takiej wycenie karta modelu, której pula wag jest już zajęta
     // przez cały model, dostawała udział, jakiego nie miała gdzie umieścić, i
     // podział kończył się brakiem pamięci zamiast mniejszym udziałem.
@@ -720,7 +720,7 @@ pub fn upload_ffn_split(
     })
 }
 
-/// Rozkłada macierz po wierszach wg PODANEGO planu — używane tam, gdzie granice
+/// Rozkłada macierz po wierszach wg PODANEGO planu - używane tam, gdzie granice
 /// muszą się zgadzać z innym podziałem, a nie wynikać z własnego pomiaru.
 fn upload_rows_by_plan(
     cluster: &Cluster,
@@ -761,7 +761,7 @@ fn upload_rows_by_plan(
 
 /// Bufory robocze bloku FFN, jeden komplet na kartę.
 pub struct FfnWorkspace {
-    /// Wejście per karta. Karta zbierająca ma `None` — czyta wprost z bufora
+    /// Wejście per karta. Karta zbierająca ma `None` - czyta wprost z bufora
     /// wołającego, więc kopiowanie go do własnego bufora roboczego byłoby
     /// uruchomieniem na warstwę bez żadnego skutku.
     pub x: Vec<Option<DevBuffer>>,
@@ -773,7 +773,7 @@ pub struct FfnWorkspace {
 
 /// Liczy `y = down · act(gate·x, up·x)` na wszystkich kartach naraz.
 ///
-/// Wejście karty zbierającej to `x_primary`, pozostałych — `ws.x[i]`, i każde z
+/// Wejście karty zbierającej to `x_primary`, pozostałych - `ws.x[i]`, i każde z
 /// nich musi zawierać PEŁNE wejście (wymiar ukryty nie jest dzielony). Reszta
 /// buforów jest per karta o rozmiarze jej kawałka. `out_f16` domyka redukcję
 /// zawężeniem do f16; `None` zostawia sumę w `y_full`.
@@ -812,7 +812,7 @@ pub fn ffn_forward_split(
         };
         // Dobór kernela musi być TEN SAM co w `Model::gemv`: dla Q8_0 w zasięgu
         // dp4a silnik kwantyzuje aktywację do int8. Liczenie tu dokładniej
-        // brzmi niewinnie, ale znaczy, że podział zmienia wynik modelu — a ma
+        // brzmi niewinnie, ale znaczy, że podział zmienia wynik modelu - a ma
         // zmieniać wyłącznie to, która karta go liczy.
         let dp4a = hidden <= forge_kernels::Kernels::DP4A_MAX_COLS;
         let gemv_f16 = |y: &DevBuffer, w: &DevBuffer, format: BlockFormat| -> Result<()> {
@@ -861,7 +861,7 @@ pub fn ffn_forward_split(
             }
         };
         // GGUF NVFP4 ma grupowy wariant, który kwantyzuje aktywację do Q8_1 RAZ
-        // dla obu projekcji i liczy je przez dp4a — to jest ten sam kernel,
+        // dla obu projekcji i liczy je przez dp4a - to jest ten sam kernel,
         // którym `gate`/`up` idą bez podziału. Wołanie tu wariantu f16 byłoby
         // liczeniem połowy pracy wolniejszą matematyką, czyli oddaniem części
         // zysku z drugiej karty zanim się pojawi.
@@ -912,7 +912,7 @@ pub fn ffn_forward_split(
     )
 }
 
-/// Cały FFN modelu rozłożony na karty — to, co silnik trzyma i woła raz na
+/// Cały FFN modelu rozłożony na karty - to, co silnik trzyma i woła raz na
 /// warstwę zamiast trzech własnych GEMV.
 ///
 /// Karta 0 klastra jest kartą modelu (patrz `Cluster::attach`), więc wejście i
@@ -922,7 +922,7 @@ pub struct TpDecode {
     cluster: Cluster,
     layers: Vec<FfnShards>,
     ws: FfnWorkspace,
-    /// Suma w f32 — dodawanie w f16 gubiłoby bity przy każdej karcie.
+    /// Suma w f32 - dodawanie w f16 gubiłoby bity przy każdej karcie.
     acc: DevBuffer,
     staging: DevBuffer,
     hidden: usize,
@@ -955,7 +955,7 @@ struct BatchWorkspace {
 /// Dwie duże projekcje wejściowe jednej warstwy DeltaNet, podzielone po
 /// WIERSZACH tym samym udziałem.
 ///
-/// Obie czytają ten sam `x` i na karcie idą JEDNYM uruchomieniem grupowym — a
+/// Obie czytają ten sam `x` i na karcie idą JEDNYM uruchomieniem grupowym - a
 /// wąska projekcja mierzy 425 GB/s wobec 960 GB/s szerokiej, więc rozdzielenie
 /// ich między karty (każda cała gdzie indziej) kosztuje więcej, niż daje podział
 /// odczytu. Zmierzone: 37,8 -> 36,0 tok/s. Podział po wierszach zostawia każdej
@@ -995,7 +995,7 @@ impl TpDecode {
             mid: Vec::new(),
             partial: Vec::new(),
         };
-        // Bufory robocze muszą pomieścić NAJSZERSZY przydział spośród warstw —
+        // Bufory robocze muszą pomieścić NAJSZERSZY przydział spośród warstw -
         // plan jest ten sam dla każdej z nich, ale liczony osobno, więc równości
         // nie zakładamy.
         for index in 0..cluster.len() {
@@ -1048,7 +1048,7 @@ impl TpDecode {
     /// Dokłada głowę logitów rozłożoną po wierszach słownika.
     ///
     /// `data` to surowe bajty macierzy `[vocab, hidden]` w formacie `quant`.
-    /// Głowa jest czytana raz na token i na tym modelu to 8% całego odczytu —
+    /// Głowa jest czytana raz na token i na tym modelu to 8% całego odczytu -
     /// więcej niż wszystkie projekcje uwagi razem. Wiersze słownika są
     /// niezależne, więc podział jest bitowo zgodny z jednokartowym.
     pub fn attach_lm_head(
@@ -1144,8 +1144,8 @@ impl TpDecode {
 
     /// `y = down · act(gate·x, up·x)` dla `tokens` tokenów naraz.
     ///
-    /// Ta sama geometria co przy jednym tokenie — `gate`/`up` po wierszach,
-    /// `down` po kolumnach — tylko kernelami macierzowymi. `false` znaczy „ten
+    /// Ta sama geometria co przy jednym tokenie - `gate`/`up` po wierszach,
+    /// `down` po kolumnach - tylko kernelami macierzowymi. `false` znaczy „ten
     /// kształt nie ma obsługi, licz sam".
     #[allow(clippy::too_many_arguments)]
     pub fn forward_batch(
@@ -1373,7 +1373,7 @@ impl TpDecode {
     ///
     /// `sources[l]` to `(in_proj, gate_proj)` warstwy `l` albo `None`, gdy ta
     /// warstwa nie jest DeltaNetem. Obie macierze mają ten sam wymiar wejściowy i
-    /// ten sam format, więc dzieli je JEDEN udział — inaczej karta grupowałaby
+    /// ten sam format, więc dzieli je JEDEN udział - inaczej karta grupowałaby
     /// projekcje o niedopasowanych zakresach.
     pub fn attach_delta_projections(
         &mut self,
@@ -1400,7 +1400,7 @@ impl TpDecode {
         let cols = first_in.cols;
         let in_row_bytes = in_format.row_bytes(cols);
         let gate_row_bytes = gate_format.row_bytes(cols);
-        // Formaty MOGĄ się różnić — na tym modelu `in_proj` jest w NVFP4, a
+        // Formaty MOGĄ się różnić - na tym modelu `in_proj` jest w NVFP4, a
         // bramka w Q8_0, i to jest normalne: to dwie osobne macierze, które łączy
         // wyłącznie wspólne wejście. Wspólny jest UDZIAŁ, nie format.
         //
@@ -1465,7 +1465,7 @@ impl TpDecode {
         self.delta_proj.iter().filter(|g| g.is_some()).count()
     }
 
-    /// Udział wierszy obu projekcji DeltaNet — do raportu przy starcie.
+    /// Udział wierszy obu projekcji DeltaNet - do raportu przy starcie.
     pub fn delta_proj_split(&self) -> Option<(Vec<usize>, Vec<usize>)> {
         let shards = self.delta_proj.iter().flatten().next()?;
         Some((
@@ -1538,7 +1538,7 @@ impl TpDecode {
                 shards.parts_gate[index].as_ref().expect("bufor cząstkowy")
             };
             // Każda macierz swoim kernelem: formaty się różnią, więc jednego
-            // uruchomienia grupowego dla obu i tak nie ma — dokładnie tak samo
+            // uruchomienia grupowego dla obu i tak nie ma - dokładnie tak samo
             // liczy je ścieżka jednokartowa.
             let dp4a = shards.cols <= forge_kernels::Kernels::DP4A_MAX_COLS;
             for (out, shard, rows, format) in [
@@ -1654,7 +1654,7 @@ impl TpDecode {
         self.cluster.peer_access()
     }
 
-    /// Podział wierszy wymiaru pośredniego warstwy — do raportu przy starcie.
+    /// Podział wierszy wymiaru pośredniego warstwy - do raportu przy starcie.
     pub fn split_of(&self, layer: usize) -> Vec<usize> {
         (0..self.cluster.len())
             .map(|i| self.layers[layer].rows_on(i))
@@ -1679,7 +1679,7 @@ impl TpDecode {
             .ok_or_else(|| ForgeError::Scheduler(format!("brak warstwy {layer} w podziale")))?;
         // Karta modelu pracuje strumieniem SILNIKA, nie własnym strumieniem
         // klastra. Dzięki temu wejście i wyjście bloku są uporządkowane z resztą
-        // kroku za darmo, zamiast przez parę zdarzeń na każdej granicy —
+        // kroku za darmo, zamiast przez parę zdarzeń na każdej granicy -
         // zmierzone 15 us za parę, dwie pary na warstwę. Sama karta modelu liczy
         // wprost z `x`, więc rozgłoszenie dotyczy tylko kart wspierających.
         for index in 1..self.cluster.len() {

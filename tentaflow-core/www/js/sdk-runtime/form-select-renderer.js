@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: sdk-runtime/form-select-renderer.js
 // Opis: Renderer Select (0x0303) uzywajacy tf-select web component z natywnymi
-// <option> children. Wartosc pisemna CZYTANA ze store (read-only) — wybor opcji
+// <option> children. Wartosc pisemna CZYTANA ze store (read-only) - wybor opcji
 // dispatchuje `change` z `{ value, kind }` SelectValue dla write-back (chunk 3.6).
 // Spec ref: tentaflow-sdk-spec/src/protocol/ui/form/selectors.rs Select.
 // =============================================================================
@@ -350,7 +350,7 @@ function renderSelect(component, ctx) {
 
   // tf-select emits change with detail.value = the serialized option string
   // (e.g. "tstr:Unclassified"). We must convert it back to the SDK SelectValue
-  // {value, kind} before it reaches the dispatcher — and block the raw event so
+  // {value, kind} before it reaches the dispatcher - and block the raw event so
   // the dispatcher never sees the serialized string (which would be stored
   // verbatim and fail backend validation). Mirror the tf-input fix: the raw
   // event is stopImmediatePropagation'd and a single synthetic event tagged

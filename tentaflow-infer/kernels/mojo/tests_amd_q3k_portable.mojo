@@ -20,7 +20,7 @@ def scale_min(s: UnsafePointer[UInt8, MutUntrackedOrigin], j: Int) -> Tuple[Floa
 
 
 def reference(w: UnsafePointer[UInt8, MutUntrackedOrigin], row: Int, col: Int, n_cols: Int) -> Float32:
-    # Skale 6-bitowe rozpakowuje ten sam pomocnik co sciezka NVIDIA — testowana
+    # Skale 6-bitowe rozpakowuje ten sam pomocnik co sciezka NVIDIA - testowana
     # jest indeksacja kafla, nie on.
     sb = row * (n_cols // SUPERBLOCK) * SB_BYTES + (col // SUPERBLOCK) * SB_BYTES
     r = col % SUPERBLOCK

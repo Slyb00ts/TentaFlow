@@ -1,4 +1,4 @@
-// ===== File: processes/expression_translate_tests.rs — golden, differential, refusal and hostile-input tests for the JUEL/FEEL to CEL translator =====
+// ===== File: processes/expression_translate_tests.rs - golden, differential, refusal and hostile-input tests for the JUEL/FEEL to CEL translator =====
 
 use super::expression_translate::*;
 use crate::flow_engine::envelope::FlowValue;

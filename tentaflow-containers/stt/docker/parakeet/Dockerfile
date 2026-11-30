@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 # torch cu130 instalowany jawnie PRZED NeMo, bo NeMo ciagnie torch posrednio
-# (NGC <=25.03 z torch cu128 crashuje na B300/sm_103 — wymuszamy cu130)
+# (NGC <=25.03 z torch cu128 crashuje na B300/sm_103 - wymuszamy cu130)
 RUN pip install --no-cache-dir --upgrade pip wheel \
  && pip install --no-cache-dir \
       torch>=2.11 torchaudio \

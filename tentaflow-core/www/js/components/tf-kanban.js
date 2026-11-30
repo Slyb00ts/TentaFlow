@@ -1,23 +1,23 @@
 // =============================================================================
-// File: tf-kanban.js — drag & drop task board
-// Description: <tf-kanban> — column board with draggable cards (Projects →
+// File: tf-kanban.js - drag & drop task board
+// Description: <tf-kanban> - column board with draggable cards (Projects →
 //   Tasks "Board" view). Dragging is built on pointer events + setPointerCapture
 //   (the same mechanism as tf-window): HTML5 drag-and-drop is unusable here
 //   because it never fires on touch and its drag image cannot be styled.
 //   A press becomes a drag only after a 6 px threshold, so a click still opens
 //   the card. While dragging only two nodes move: a fixed-position ghost clone
-//   and a placeholder marking the insertion point — the board itself is never
+//   and a placeholder marking the insertion point - the board itself is never
 //   re-rendered, which keeps 200+ cards smooth.
 //   Keyboard is a first-class path: Space grabs/drops, arrows move the card
 //   between columns and positions, Escape cancels; column counts and grab state
 //   are announced through an aria-live region.
-//   The component is i18n-agnostic — every user-visible string comes from the
+//   The component is i18n-agnostic - every user-visible string comes from the
 //   host through `labels` (English fallbacks only).
 //
 //   Attributes: empty-text, card-min-width, dense, readonly.
 //   Properties: columns (optional authoritative count), cards, readOnly, labels.
 //   Methods   : setCards(cards), patchCard(id, partial), revertMove(cardId).
-//   Events    : "card-move"   {cardId, from, to, index} — emitted BEFORE the
+//   Events    : "card-move"   {cardId, from, to, index} - emitted BEFORE the
 //                 host persists anything; the board already shows the new
 //                 position, the host calls revertMove(cardId) when the server
 //                 rejects the change.
@@ -1039,7 +1039,7 @@ export class TfKanban extends HTMLElement {
     const fromIndex = d.fromIndex;
     this._endPointerSession();
 
-    // A drop on the original slot is not a move — stay silent.
+    // A drop on the original slot is not a move - stay silent.
     if (columnId === from && index === fromIndex) {
       this._updateColumnStates();
       return;
@@ -1123,7 +1123,7 @@ export class TfKanban extends HTMLElement {
 
   _toggleCardMenu(cardId, btn) {
     // The document-level outside-click handler of tf-menu closes the popup on
-    // pointerdown, i.e. before this click — without the guard the same click
+    // pointerdown, i.e. before this click - without the guard the same click
     // would immediately reopen it.
     if (this._menuClosedFor === cardId && performance.now() - this._menuClosedAt < MENU_REOPEN_GUARD_MS) {
       this._menuClosedFor = null;
@@ -1158,7 +1158,7 @@ export class TfKanban extends HTMLElement {
     menu.addEventListener('action', (ev) => {
       ev.stopPropagation();
       // tf-menu closes itself before dispatching "action", so the guard armed by
-      // that close has to be dropped — a selection is not an outside click.
+      // that close has to be dropped - a selection is not an outside click.
       this._menuClosedFor = null;
       this._emit('card-menu', { cardId, actionId: ev.detail?.action });
       this._closeMenu();

@@ -1,9 +1,9 @@
-// ===== File: modules/tentaquant/notebook.js — Q06, the project notebook =====
+// ===== File: modules/tentaquant/notebook.js - Q06, the project notebook =====
 //
 // A column of cells and the live state panel beside it. Two cell kinds exist
 // because two backends exist: markdown (rendered by the dashboard's own
 // renderer) and circuit (OpenQASM 3, run on the tier the toolbar's "Uruchom
-// na…" names). Python cells are NOT offered — the kernel is a service that is
+// na…" names). Python cells are NOT offered - the kernel is a service that is
 // not built yet, and a disabled cell type would promise one.
 //
 // A circuit cell runs on T0 (this browser, nothing stored) or on T1 (Core on a
@@ -16,8 +16,8 @@
 // makes this save a Conflict, which is reported and reloaded rather than
 // overwritten.
 //
-// This view object is the ONLY copy of an edit until that save lands — the
-// screen drops it on every tab switch and every way out of the project — so
+// This view object is the ONLY copy of an edit until that save lands - the
+// screen drops it on every tab switch and every way out of the project - so
 // `confirmLeave` is what the screen asks before dropping it, and the same
 // question guards the notebook picker and the trip to the Studio.
 
@@ -61,7 +61,7 @@ import '/js/components/tf-slider.js';
 const DEFAULT_SHOTS = 1024;
 
 /// Lets go of one cell's T1 run: the session stops talking and whoever is
-/// waiting for that run to end stops waiting. Both halves belong together —
+/// waiting for that run to end stops waiting. Both halves belong together -
 /// a stream stopped without settling the wait keeps the caller (and the view
 /// it closed over) alive forever, and settling twice is a no-op by design, so
 /// every exit of a run goes through here.
@@ -258,7 +258,7 @@ class NotebookView {
     this.paintTabDirty(dirty);
     this.renderCells();
     // The panel follows the cells, so every redraw of the column refreshes it
-    // — a circuit cell that was just added has a state to show too.
+    // - a circuit cell that was just added has a state to show too.
     this.refreshPanel();
   }
 
@@ -356,7 +356,7 @@ class NotebookView {
       import('/js/lib/md-lite.js').then(({ renderMarkdown }) => {
         if (markdown.isConnected) markdown.innerHTML = renderMarkdown(cell.source);
       }).catch(() => {
-        // The source is already in the holder as text — a renderer that fails
+        // The source is already in the holder as text - a renderer that fails
         // to load must not blank the cell.
       });
     }
@@ -416,7 +416,7 @@ class NotebookView {
       const grid = event.target.closest('[data-circuit]');
       if (grid && event.detail && event.detail.circuit) {
         // The grid edits the IR, so the cell's OpenQASM is regenerated from it
-        // — the text tab and the grid are one artefact, as in the Studio.
+        // - the text tab and the grid are one artefact, as in the Studio.
         this.adoptCircuit(event.target.closest('.cell').dataset.cell, event.detail.circuit);
         return;
       }
@@ -465,7 +465,7 @@ class NotebookView {
   }
 
   /// Puts the caret in a cell that was just created or moved. A cell with no
-  /// editor open (a circuit, a markdown preview) is scrolled to instead — the
+  /// editor open (a circuit, a markdown preview) is scrolled to instead - the
   /// point is that the user sees what the click produced.
   focusCell(id) {
     const root = this.cellEl(id);
@@ -505,7 +505,7 @@ class NotebookView {
   }
 
   /// A text (OpenQASM 3) edit of a circuit cell. The panel follows the LAST
-  /// circuit cell, so editing that one has to move the panel too — otherwise the
+  /// circuit cell, so editing that one has to move the panel too - otherwise the
   /// spheres keep answering the program the user has just replaced. It runs on
   /// the parse's own beat: `tf-code-editor` debounces its `change` by 250 ms.
   async editedCircuitSource(id) {
@@ -535,7 +535,7 @@ class NotebookView {
   }
 
   /// Lets go of a cell's run. Its frames describe the program that WAS in the
-  /// cell, so an edit is what ends them — the same rule the Studio applies when
+  /// cell, so an edit is what ends them - the same rule the Studio applies when
   /// the grid changes under a recorded evolution.
   dropRun(id) {
     const entry = this.runs.get(id);
@@ -579,7 +579,7 @@ class NotebookView {
     this.refreshResolution();
   }
 
-  /// Evaluates the `auto` rule for the circuit the panel follows — the widest
+  /// Evaluates the `auto` rule for the circuit the panel follows - the widest
   /// question the notebook can ask before a run, since every cell is run with
   /// the same selection.
   async refreshResolution() {
@@ -664,7 +664,7 @@ class NotebookView {
     // The wait belongs to the ENTRY, not to the stream: `dispose` and `dropRun`
     // stop a session without it ever reporting an end, so leaving the notebook
     // (or editing the cell) mid-run would otherwise hold this promise for good
-    // — stalling "Uruchom wszystko" halfway and keeping the closed view, its
+    // - stalling "Uruchom wszystko" halfway and keeping the closed view, its
     // DOM and the screen alive behind it.
     await new Promise((resolve) => {
       entry.settle = resolve;
@@ -713,7 +713,7 @@ class NotebookView {
     const numQubits = Number(circuit.numQubits) || 0;
     const wide = numQubits > MAX_LIVE_STATE_QUBITS;
     // Shots need a classical register to land in: without one the engine
-    // refuses the run outright, so the cell is run for its STATE instead — the
+    // refuses the run outright, so the cell is run for its STATE instead - the
     // one answer such a circuit has.
     const shots = canSample(circuit) ? DEFAULT_SHOTS : 0;
     try {
@@ -755,7 +755,7 @@ class NotebookView {
   }
 
   /// The tier pill of one output. It names the tier that PRODUCED what is
-  /// under it, which is not always the one selected in the toolbar — the
+  /// under it, which is not always the one selected in the toolbar - the
   /// selection may have changed since the run.
   tierPill(output) {
     return output && output.tier === 'T1'
@@ -780,7 +780,7 @@ class NotebookView {
     }
     if (output.tier === 'T1') { this.renderRunOutput(id, box); return; }
     // A run without a classical register drew no shots, so its head names the
-    // backend and the time only — a "0 shots" line would read as a failed run.
+    // backend and the time only - a "0 shots" line would read as a failed run.
     const head = output.counts
       ? T('notebook.output_head', { shots: totalShots(output.counts), method: output.method, ms: output.elapsedMs })
       : T('notebook.output_head_state', { method: output.method, ms: output.elapsedMs });
@@ -810,7 +810,7 @@ class NotebookView {
   }
 
   /// The output of a laboratory run under its cell: what the stream delivered
-  /// so far, the run's own row to open, and — while it is going — the fact that
+  /// so far, the run's own row to open, and - while it is going - the fact that
   /// it is still going. Outputs too large to travel inline are not drawn here;
   /// the run detail is where they are downloaded.
   renderRunOutput(id, box) {
@@ -902,7 +902,7 @@ class NotebookView {
 
   /// One received frame, drawn where the browser's own state usually is. The
   /// frames are discrete, so the slider steps between them and the label says
-  /// they are a recording — never a continuous playhead over a state this
+  /// they are a recording - never a continuous playhead over a state this
   /// browser holds.
   paintKeyframePanel(entry) {
     const frames = entry.state.keyframes;
@@ -935,7 +935,7 @@ class NotebookView {
     }
     this.host.querySelector('#tq-nb-amps').bundle = keyframeStateBundle(frame, bloch.length / 3);
     // The distribution the node recorded AT this step, next to the state it
-    // belongs to — the cell's own output below carries the measured counts.
+    // belongs to - the cell's own output below carries the measured counts.
     const probs = keyframeProbsBundle(frame);
     const box = this.host.querySelector('#tq-nb-kf-probs');
     if (box) {
@@ -947,7 +947,7 @@ class NotebookView {
   /// The panel follows the LAST circuit cell of the notebook (Q06). A cell that
   /// ran on a node shows the frames that node recorded; otherwise the circuit
   /// is run here without shots, so a program that ends in a measurement has no
-  /// single state — the panel says so and points at the Studio.
+  /// single state - the panel says so and points at the Studio.
   async refreshPanel() {
     this.renderPanel();
     // The `auto` rule follows the circuit the panel follows, so the widest
@@ -1055,8 +1055,8 @@ class NotebookView {
     }
   }
 
-  /// Whether the screen may drop this view. Every way out of the notebook — a
-  /// project tab, the breadcrumb, the notebook picker, the trip to the Studio —
+  /// Whether the screen may drop this view. Every way out of the notebook - a
+  /// project tab, the breadcrumb, the notebook picker, the trip to the Studio -
   /// ends in `dispose()`, and the cells live nowhere but in this object until a
   /// save lands, so a silent drop is a silent data loss.
   async confirmLeave() {
@@ -1218,7 +1218,7 @@ export async function openNotebookPicker(screen) {
 
 /// The three ways out of a notebook with unsaved cells. Not `TfWindow.confirm`:
 /// that asks a two-way question, and throwing the work away must not share a
-/// button with saving it. Answers 'save', 'discard' or 'stay' — and a dialog
+/// button with saving it. Answers 'save', 'discard' or 'stay' - and a dialog
 /// dismissed with Escape means 'stay', which is why the answer comes from the
 /// window closing rather than from a button being pressed.
 async function askLeave() {

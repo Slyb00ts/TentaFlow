@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/cluster-detail.js
-// Opis: Drill-down widok pojedynczego klastra — topbar, per-node gauges,
+// Opis: Drill-down widok pojedynczego klastra - topbar, per-node gauges,
 //       diagram SVG polaczen, matryca testow (live SSE probe), sekcja
 //       load balancing / failover, shared models. Auto-refresh 5s z guard.
 // =============================================================================
@@ -170,7 +170,7 @@ function renderDetail() {
   const status = clusterStatus(members);
   const statusChip = renderStatusChip(status);
 
-  // Wykrywamy REALNA strukture (#cd-body), nie sam wrapper .cluster-detail —
+  // Wykrywamy REALNA strukture (#cd-body), nie sam wrapper .cluster-detail -
   // skeleton tez ma .cluster-detail, wiec porownanie po klasie pomijaloby budowe
   // wlasciwego layoutu i strona zostawala pusta.
   const hasDetail = content.querySelector('#cd-body');
@@ -194,7 +194,7 @@ function renderDetail() {
   }
 
   const nameEl = byId('cd-name');
-  if (nameEl) nameEl.textContent = c.name || c.id || '—';
+  if (nameEl) nameEl.textContent = c.name || c.id || '-';
   const statusEl = byId('cd-status');
   if (statusEl) statusEl.innerHTML = statusChip;
 
@@ -340,7 +340,7 @@ function renderNodeMini(member) {
   const vramPct = vramTotal > 0 ? Math.round((vramUsed / vramTotal) * 100) : null;
 
   const asg = findAssignment(member.node_id);
-  // Po probe znamy wybrany interfejs — pokazujemy go zamiast surowych metadanych.
+  // Po probe znamy wybrany interfejs - pokazujemy go zamiast surowych metadanych.
   const linkType = asg ? asg.interface_type : member.interface_type;
   const linkSpeed = asg ? asg.interface_speed_mbps : member.interface_speed_mbps;
   const linkClass = connectionClass(linkType, linkSpeed);
@@ -378,14 +378,14 @@ function renderRdmaSummary(member) {
   return `
     <div class="cdn-rdma">
       <code>${escapeHtml(member.rdma_devices)}</code>
-      <span>${escapeHtml(member.rdma_ip || '—')}</span>
-      <span>GID ${gid == null ? '—' : escapeHtml(String(gid))}</span>
+      <span>${escapeHtml(member.rdma_ip || '-')}</span>
+      <span>GID ${gid == null ? '-' : escapeHtml(String(gid))}</span>
     </div>
   `;
 }
 
 /// Interfejsy noda nadajace sie na interconnect klastra: link UP i z adresem
-/// IPv4. Karty RDMA na gorze — to one daja RoCE, reszta to fallback ethernet.
+/// IPv4. Karty RDMA na gorze - to one daja RoCE, reszta to fallback ethernet.
 function interconnectCandidates(nodeId) {
   const node = nodesById.get(nodeId);
   const ifaces = (node && node.networkInterfaces) || [];
@@ -401,7 +401,7 @@ function interconnectCandidates(nodeId) {
 }
 
 /// Reczny wybor karty interconnectu. Test polaczen wybiera ja automatycznie, ale
-/// admin musi moc go nadpisac — bez tego jedyna droga do zmiany karty byloby
+/// admin musi moc go nadpisac - bez tego jedyna droga do zmiany karty byloby
 /// przestawianie adresow w systemie.
 function renderNicPicker(member) {
   const cands = interconnectCandidates(member.node_id);
@@ -450,7 +450,7 @@ function renderMiniBar(label, pct) {
     <div class="cdn-bar-row">
       <span class="cdn-bar-lbl">${label}</span>
       <div class="cdn-bar"><div class="cdn-bar-fill ${cls}" style="width:${p}%"></div></div>
-      <span class="cdn-bar-val">${pct == null ? '—' : `${pct}%`}</span>
+      <span class="cdn-bar-val">${pct == null ? '-' : `${pct}%`}</span>
     </div>
   `;
 }
@@ -554,8 +554,8 @@ function renderSummaryColumn(cluster, members) {
   const rows = [
     [I18n.t('cluster_detail.total_nodes'), `${onlineCnt} / ${n}`],
     [I18n.t('cluster_detail.total_cpu'), `${totalCpu} ${I18n.t('clusters.cores_short')}`],
-    [I18n.t('cluster_detail.total_ram'), totalRam > 0 ? formatMb(totalRam) : '—'],
-    [I18n.t('cluster_detail.total_vram'), totalVram > 0 ? formatMb(totalVram) : '—'],
+    [I18n.t('cluster_detail.total_ram'), totalRam > 0 ? formatMb(totalRam) : '-'],
+    [I18n.t('cluster_detail.total_vram'), totalVram > 0 ? formatMb(totalVram) : '-'],
     [I18n.t('cluster_detail.strategy'), translateStrategy(cluster.strategy)],
   ];
 
@@ -583,10 +583,10 @@ function renderConnectionMatrix(members) {
 
   const rows = members.map((rowM, i) => {
     const cells = members.map((colM, j) => {
-      if (i === j) return '<td class="cell-self">—</td>';
+      if (i === j) return '<td class="cell-self">-</td>';
       const res = findProbeBetween(rowM.node_id, colM.node_id);
       if (!res) {
-        return `<td class="cell-pending">${probeInProgress ? escapeHtml(I18n.t('clusters.probing')) : '—'}</td>`;
+        return `<td class="cell-pending">${probeInProgress ? escapeHtml(I18n.t('clusters.probing')) : '-'}</td>`;
       }
       if (!res.reachable) {
         return `<td class="cell-fail"><tf-chip status="error">✗</tf-chip></td>`;
@@ -614,7 +614,7 @@ function renderConnectionMatrix(members) {
   `;
 }
 
-// Sekcja "wybrane interfejsy" — pokazuje ktory NIC wygral per node + bottleneck
+// Sekcja "wybrane interfejsy" - pokazuje ktory NIC wygral per node + bottleneck
 // klastra. Renderuje sie dopiero po otrzymaniu danych End z probe.
 function renderProbeAssignments(members) {
   if (probeAssignments.length === 0 && probeBottleneckMbps == null) return '';
@@ -623,10 +623,10 @@ function renderProbeAssignments(members) {
   const rows = members.map(m => {
     const a = byNode.get(m.node_id);
     if (!a) {
-      return `<div class="cluster-summary-row"><span class="k">${escapeHtml(m.hostname)}</span><span class="v">—</span></div>`;
+      return `<div class="cluster-summary-row"><span class="k">${escapeHtml(m.hostname)}</span><span class="v">-</span></div>`;
     }
     const cls = connectionClass(a.interface_type, a.interface_speed_mbps);
-    const lbl = connectionLabel(a.interface_type, a.interface_speed_mbps) || a.interface_type || '—';
+    const lbl = connectionLabel(a.interface_type, a.interface_speed_mbps) || a.interface_type || '-';
     const detail = `${a.interface_name || ''}${a.interface_ip ? ` (${a.interface_ip})` : ''}`.trim();
     return `
       <div class="cluster-summary-row">
@@ -692,7 +692,7 @@ async function startClusterProbe() {
         onEnd: (end) => {
           probeInProgress = false;
           probeUnsub = null;
-          // Pola End sa NOWE — starsze serwery (lub niezaktualizowany dekoder)
+          // Pola End sa NOWE - starsze serwery (lub niezaktualizowany dekoder)
           // ich nie wysylaja, wiec czytamy defensywnie i pomijamy gdy brak.
           if (end && typeof end === 'object') {
             const bn = end.bottleneckMbps;
@@ -731,7 +731,7 @@ async function startClusterProbe() {
 // command) and triggers cluster RDMA auto-config: detect each member's RoCE
 // "twins", bring up the unconfigured one (IP on a dedicated subnet + MTU 9000),
 // and persist the RoCE device list for distributed deploy. Everything runs in
-// the program — no manual ip/netplan.
+// the program - no manual ip/netplan.
 async function configureClusterRdma() {
   if (!clusterData) return;
   const members = resolveMembers(clusterData);
@@ -830,7 +830,7 @@ function renderRdmaConfig(members) {
           <tf-chip status="${status}">${escapeHtml(i.role)}</tf-chip>
           <code>${escapeHtml(i.netdev)}</code>
           <span class="rdma-roce">${escapeHtml(i.roceDevice)}</span>
-          <span class="rdma-ip">${escapeHtml(i.ipv4 || '—')}</span>
+          <span class="rdma-ip">${escapeHtml(i.ipv4 || '-')}</span>
           <span class="rdma-mtu">MTU ${escapeHtml(String(i.mtu || ''))}</span>
           <span class="rdma-action">${escapeHtml(i.action)}</span>
         </div>`;
@@ -841,9 +841,9 @@ function renderRdmaConfig(members) {
     rows = fromMembers.map(m => `
       <tr>
         <th>${escapeHtml(m.hostname)}</th>
-        <td><code>${escapeHtml(m.rdmaSocketIfname || '—')}</code></td>
-        <td><span class="rdma-ip">${escapeHtml(m.rdmaIp || '—')}</span></td>
-        <td><span class="rdma-roce">${escapeHtml(m.rdmaDevices || '—')}</span></td>
+        <td><code>${escapeHtml(m.rdmaSocketIfname || '-')}</code></td>
+        <td><span class="rdma-ip">${escapeHtml(m.rdmaIp || '-')}</span></td>
+        <td><span class="rdma-roce">${escapeHtml(m.rdmaDevices || '-')}</span></td>
       </tr>
     `).join('');
   }
@@ -941,7 +941,7 @@ function renderDeployMemberRow(m) {
   </tr>`;
 }
 
-// Opens the service catalog prescoped to this cluster — identical flow to
+// Opens the service catalog prescoped to this cluster - identical flow to
 // "Dodaj serwis → cluster": the catalog shows only cluster-capable engines and,
 // on engine pick, launches the deploy wizard in cluster mode. Both entry points
 // share one engine-selection UI, so nothing is hardcoded to a single engine.
@@ -953,7 +953,7 @@ async function openDeployModal() {
     return;
   }
   // Capture before cleanup() nulls currentClusterId. cluster-detail is opened via
-  // .show() (not Router), so its 5s interval won't be torn down by navigate() —
+  // .show() (not Router), so its 5s interval won't be torn down by navigate() -
   // clean it up explicitly here.
   const clusterId = currentClusterId;
   const label = clusterData.name || clusterId;
@@ -1085,7 +1085,7 @@ function renderSharedModels(members) {
   }
   const rows = list.map(m => `
     <div class="model-row">
-      <span class="model-kind">${escapeHtml(m.kind || '—')}</span>
+      <span class="model-kind">${escapeHtml(m.kind || '-')}</span>
       <span class="model-alias"><code>${escapeHtml(m.alias)}</code></span>
       <tf-chip status="online">${escapeHtml(`${m.count}× ${I18n.t('cluster_detail.instance_short')}`)}</tf-chip>
     </div>
@@ -1146,7 +1146,7 @@ function findAssignment(nodeId) {
 }
 
 function formatBandwidth(mbps) {
-  if (mbps == null) return '—';
+  if (mbps == null) return '-';
   return mbps >= 1000 ? `${(mbps / 1000).toFixed(1)} Gbps` : `${mbps} Mbps`;
 }
 

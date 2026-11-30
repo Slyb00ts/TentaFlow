@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/rate_limiter.rs
-// Opis: Rate limiter per addon — kontroluje zuzycie zasobow (CPU, pamiec,
+// Opis: Rate limiter per addon - kontroluje zuzycie zasobow (CPU, pamiec,
 //       storage, HTTP, LLM tokeny) z oknem minutowym i automatycznym resetem.
 // Przyklad: limiter.check("my-addon", ResourceType::HttpRequests)?;
 // =============================================================================
@@ -21,7 +21,7 @@ use tracing::{debug, info, warn};
 #[derive(Error, Debug)]
 pub enum RateLimitError {
     #[error(
-        "Addon '{addon_id}' przekroczyl limit {resource_type}: {current}/{max} w oknie minutowym"
+        "Addon '{addon_id}' przekroczył limit {resource_type}: {current}/{max} w oknie minutowym"
     )]
     Exceeded {
         addon_id: String,
@@ -30,12 +30,12 @@ pub enum RateLimitError {
         max: u64,
     },
 
-    #[error("Addon '{addon_id}' nie ma skonfigurowanych limitow")]
+    #[error("Addon '{addon_id}' nie ma skonfigurowanych limitów")]
     NoLimits { addon_id: String },
 }
 
 // =============================================================================
-// ResourceType — typ zasobu do limitowania
+// ResourceType - typ zasobu do limitowania
 // =============================================================================
 
 /// Typ zasobu podlegajacy limitowaniu
@@ -66,7 +66,7 @@ impl std::fmt::Display for ResourceType {
 }
 
 // =============================================================================
-// ResourceLimits — limity zasobow per addon
+// ResourceLimits - limity zasobow per addon
 // =============================================================================
 
 /// Limity zasobow dla pojedynczego addonu
@@ -97,7 +97,7 @@ impl Default for ResourceLimits {
 }
 
 // =============================================================================
-// ResourceUsage — biezace zuzycie zasobow per addon
+// ResourceUsage - biezace zuzycie zasobow per addon
 // =============================================================================
 
 /// Biezace zuzycie zasobow dla pojedynczego addonu w oknie minutowym
@@ -132,10 +132,10 @@ impl Default for ResourceUsage {
 }
 
 // =============================================================================
-// AddonRateLimiter — centralny rate limiter
+// AddonRateLimiter - centralny rate limiter
 // =============================================================================
 
-/// Centralny rate limiter dla addonow — sprawdza i rejestruje zuzycie zasobow
+/// Centralny rate limiter dla addonow - sprawdza i rejestruje zuzycie zasobow
 pub struct AddonRateLimiter {
     /// Skonfigurowane limity per addon_id
     limits: Mutex<HashMap<String, ResourceLimits>>,
@@ -169,7 +169,7 @@ impl AddonRateLimiter {
         let mut usage = self.usage.lock();
         let usage_entry = usage.entry(addon_id.to_string()).or_default();
 
-        // Sprawdz czy okno wygaslo — jesli tak, resetuj
+        // Sprawdz czy okno wygaslo - jesli tak, resetuj
         if usage_entry.window_start.elapsed() >= self.window_duration {
             self.reset_usage_entry(usage_entry);
         }
@@ -229,7 +229,7 @@ impl AddonRateLimiter {
         }
 
         debug!(
-            "Addon '{}' — zuzycie {}: +{} (okno od {:?})",
+            "Addon '{}' - zuzycie {}: +{} (okno od {:?})",
             addon_id,
             resource_type,
             amount,
@@ -312,7 +312,7 @@ impl AddonRateLimiter {
         entry.http_requests_count = 0;
         entry.llm_tokens_used = 0;
         entry.window_start = Instant::now();
-        // Pamiec i storage nie sa resetowane — to aktualne zuzycie, nie per-minute
+        // Pamiec i storage nie sa resetowane - to aktualne zuzycie, nie per-minute
     }
 }
 

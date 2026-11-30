@@ -26,7 +26,7 @@ if [ ! -f "${MODEL_FILE}" ]; then
     elif command -v wget >/dev/null 2>&1; then
         wget -O "${MODEL_FILE}" "${SILERO_URL}"
     else
-        echo "BRAK curl ani wget — pobierz silero_vad.onnx recznie do ${MODEL_FILE}"
+        echo "BRAK curl ani wget - pobierz silero_vad.onnx recznie do ${MODEL_FILE}"
         exit 1
     fi
 fi

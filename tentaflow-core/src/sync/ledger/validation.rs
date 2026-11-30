@@ -147,10 +147,10 @@ impl SyncOperationVerifier for HexNodeIdOperationVerifier {
 /// belong to multiple authoring nodes (a partition is written by many nodes);
 /// each `actor_node_id` is validated independently as its own dense, monotonic
 /// chain ordered by `node_seq`. The FIRST op seen for each node anchors that
-/// node's chain — its `prev_node_hash` is not checked, because the predecessor
+/// node's chain - its `prev_node_hash` is not checked, because the predecessor
 /// may live in a compacted snapshot prefix; only subsequent links within the
-/// batch are verified. Equivocation — two distinct operations sharing
-/// `(actor_node_id, node_seq)` — is a Byzantine fault and rejected outright.
+/// batch are verified. Equivocation - two distinct operations sharing
+/// `(actor_node_id, node_seq)` - is a Byzantine fault and rejected outright.
 pub fn validate_hash_chain(operations: &[SyncOperation]) -> LedgerResult<()> {
     validate_per_node_chain(operations, &BTreeMap::new())
 }
@@ -172,7 +172,7 @@ pub fn validate_hash_chain_from(
 
 /// Anchors a multi-writer tail onto an attested per-node frontier. For every
 /// authoring node already present in `frontier`, that node's FIRST op in the tail
-/// MUST chain onto `frontier[node].hash` (the attested chain tip) — this rejects a
+/// MUST chain onto `frontier[node].hash` (the attested chain tip) - this rejects a
 /// relay that splices an authentically signed but stale/forked segment whose
 /// `prev_node_hash` does not continue the donor's chain (CR-W1). A writer absent
 /// from the frontier is new to the receiver: its first op anchors at genesis (the
@@ -287,7 +287,7 @@ pub fn build_merkle_summary(operations: &[SyncOperation]) -> LedgerResult<SyncMe
 /// Per-node coverage frontier over an operation set: for every authoring node
 /// present, the highest `node_seq` and that operation's `operation_hash`. The
 /// caller validates the per-node chains first (`validate_hash_chain`), so the
-/// highest `node_seq` per node is the dense tip of a contiguous chain — exactly
+/// highest `node_seq` per node is the dense tip of a contiguous chain - exactly
 /// the frontier a snapshot attests and a receiver advances to. Deterministic:
 /// it depends only on the (node, seq) maxima, never on insertion order.
 pub fn node_frontier_for_operations(
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn hash_chain_anchors_first_op_without_seed() {
-        // The first op of a node anchors its chain — its prev_node_hash is not
+        // The first op of a node anchors its chain - its prev_node_hash is not
         // checked, because the predecessor may live in a compacted prefix.
         let signer = signer();
         let tail = operation(&signer, 5, Some([7; 32]));
@@ -523,7 +523,7 @@ mod tests {
     #[test]
     fn verifier_rejects_redacted_with_mismatched_op_id() {
         // A redacted record whose op_id does not equal its carried operation_hash
-        // is rejected before any signature check — the receiver keys its chain by
+        // is rejected before any signature check - the receiver keys its chain by
         // op_id, so this binding must hold.
         let signer = signer();
         let verifier = HexNodeIdOperationVerifier;

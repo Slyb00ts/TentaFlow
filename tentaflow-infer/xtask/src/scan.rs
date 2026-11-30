@@ -1,4 +1,4 @@
-// ===== File: scan.rs — repository walking and source file loading =====
+// ===== File: scan.rs - repository walking and source file loading =====
 
 use std::fs;
 use std::path::{Path, PathBuf};

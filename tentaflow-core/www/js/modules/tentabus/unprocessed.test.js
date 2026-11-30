@@ -83,7 +83,7 @@ test('a message rejected at write has no consumer and never reached the topic', 
   assert.equal(rec.reason, 'schema_violation');
   assert.equal(rec.arrivalMs, NOW - MIN);
   assert.equal(sourceText(rec), 'odrzucona przy zapisie');
-  assert.equal(attemptsText(rec, 5), '—');
+  assert.equal(attemptsText(rec, 5), '-');
 });
 
 test('an unknown reason is said as such, never as the raw code', () => {
@@ -121,7 +121,7 @@ test('who may retry, and who a republished message reaches', () => {
   assert.equal(whoCanRetry(['Anna Kowalska']), 'Ponawiać i odrzucać wiadomości może administrator topiku (Anna Kowalska).');
   assert.equal(whoCanRetry([]), 'Ponawiać i odrzucać wiadomości może administrator instancji.');
   assert.equal(receiversText(['aplikacja-lekarza']), 'Dostanie ją odbiorca aplikacja-lekarza.');
-  assert.match(receiversText(['aplikacja-lekarza', 'raporty-laboratorium']), /wszyscy odbiorcy tego topiku \(aplikacja-lekarza i raporty-laboratorium\) — także ci, którzy już ją przetworzyli/);
+  assert.match(receiversText(['aplikacja-lekarza', 'raporty-laboratorium']), /wszyscy odbiorcy tego topiku \(aplikacja-lekarza i raporty-laboratorium\) - także ci, którzy już ją przetworzyli/);
   assert.equal(receiversText([]), 'Teraz tego topiku nie czyta żaden odbiorca.');
 });
 
@@ -174,7 +174,7 @@ test('the tab: a tile per topic with its count, reason and last arrival; one lis
   assert.deepEqual(table.rows.map((r) => r._topic), ['wyniki-badan', 'wizyty', 'wyniki-badan', 'wizyty', 'wyniki-badan']);
   assert.match(table.rows[1].source, /odrzucona przy zapisie/);
   assert.doesNotMatch(table.rows[1].reason, /przy zapisie/, 'the Skąd column says it, the reason does not repeat it');
-  assert.equal(table.rows[1].consumer, '—');
+  assert.equal(table.rows[1].consumer, '-');
   assert.match(norm(body.querySelector('[data-role="footer"]').textContent), /Pokazano 5 z 5/);
   assert.equal(body.querySelector('[data-role="list-count"] tf-chip').getAttribute('label'), '5', 'the list says the instance total');
   assert.equal(tiles[0].querySelector('[data-role="count"]').querySelectorAll('tf-chip').length, 0, 'a tile\'s chip carries only its topic\'s count');
@@ -274,7 +274,7 @@ test('"Pokaż": the failure, the times and the body as the reader may see it; th
   const rec = unprocessedRecord('wyniki-badan', consumerFailure({ offset: 7, atMs: NOW - 5 * MIN, payload: 'MSH|^~\\&|LIS\rPID|1||80010112345||' }));
   const led = [];
   const win = openUnprocessedView({ rec, maxAttempts: 5, nowMs: NOW, onRetry: () => led.push('retry'), onDiscard: () => led.push('discard') });
-  assert.equal(norm(win._titleEl.textContent), 'Nieprzetworzona wiadomość — partycja 2, numer 72 373 099');
+  assert.equal(norm(win._titleEl.textContent), 'Nieprzetworzona wiadomość - partycja 2, numer 72 373 099');
   const text = norm(win.textContent);
   assert.match(text, /Opis błędubrak odpowiedzi w ciągu 30 s/);
   assert.match(text, /Próby5 z 5/);
@@ -342,9 +342,9 @@ test('"Pokaż" of a text cut inside a character is text; of a cut binary message
 test('the list says "odrzucona przy zapisie" and no attempts for a message refused on write, in both lists', () => {
   const rec = unprocessedRecord('wizyty', writeRejection({ offset: 3, atMs: NOW - MIN }));
   assert.equal(sectionRow(rec, 5, NOW).source, 'odrzucona przy zapisie');
-  assert.equal(sectionRow(rec, 5, NOW).attempts, '—');
+  assert.equal(sectionRow(rec, 5, NOW).attempts, '-');
   assert.match(instanceRow(rec, 5, NOW).source, /odrzucona przy zapisie/);
-  assert.equal(instanceRow(rec, 5, NOW).attempts, '—');
+  assert.equal(instanceRow(rec, 5, NOW).attempts, '-');
   const consumer = unprocessedRecord('wyniki-badan', consumerFailure({ offset: 7, atMs: NOW - 5 * MIN }));
   assert.equal(sectionRow(consumer, 5, NOW).attempts, '5 z 5');
 });
@@ -378,8 +378,8 @@ test('a refusal with a compile error behind it gets a technical fold, only when 
 test('a JSON Schema violation is told in Polish, with a readable path', () => {
   for (const [server, expected] of [
     ["<root>: missing required property 'pacjent'", 'Brakuje wymaganego pola „pacjent”.'],
-    ["/pacjent/pesel: expected string", 'pacjent › pesel: wartość ma zły typ — powinna być: tekst.'],
-    ['/wiek: expected integer or null', 'wiek: wartość ma zły typ — powinna być: liczba całkowita / null.'],
+    ["/pacjent/pesel: expected string", 'pacjent › pesel: wartość ma zły typ - powinna być: tekst.'],
+    ['/wiek: expected integer or null', 'wiek: wartość ma zły typ - powinna być: liczba całkowita / null.'],
     ['/wiek: below minimum 0', 'wiek: liczba jest mniejsza niż dozwolone minimum (0).'],
     ["/badania/[]: additional property is not allowed", 'badania › każdy element: pole spoza wzoru nie jest dozwolone.'],
     ["/a: property 'x' requires property 'y' to also be present", 'a: pole „x” wymaga też pola „y”.'],
@@ -394,7 +394,7 @@ test('"Pokaż" of a message refused on write has one state row, no partition, nu
   const rec = unprocessedRecord('wizyty', writeRejection({ offset: 3, atMs: NOW - MIN }));
   const win = openUnprocessedView({ rec, maxAttempts: 5, nowMs: NOW });
   const text = norm(win.textContent);
-  assert.match(text, /StanWiadomość odrzucona przy zapisie — nie trafiła do topiku/);
+  assert.match(text, /StanWiadomość odrzucona przy zapisie - nie trafiła do topiku/);
   assert.doesNotMatch(text, /Partycja i numer/);
   assert.doesNotMatch(text, /Próby/);
   assert.doesNotMatch(text, /nie trafiła do topiku.*nie trafiła do topiku/);
@@ -418,7 +418,7 @@ test('"Pokaż" of a reader has no buttons that change anything', () => {
   const win = openUnprocessedView({ rec, maxAttempts: 5, nowMs: NOW });
   assert.equal(win.querySelector('[data-act="retry"]'), null);
   assert.equal(win.querySelector('[data-act="discard"]'), null);
-  assert.match(norm(win.textContent), /Odbiorcażaden — wiadomość sprawdzono przy zapisie/);
+  assert.match(norm(win.textContent), /Odbiorcażaden - wiadomość sprawdzono przy zapisie/);
   assert.match(norm(win.textContent), /Szczegół techniczny\/pacjent: required/, 'the validator\'s text is labelled as technical');
   win.close(true);
 });
@@ -439,7 +439,7 @@ test('"Ponów" sends once, closes and reports; a refusal stays in the window', a
   const win = openRetryOne({
     rec, topic: 'wyniki-badan', consumers: ['aplikacja-lekarza'], maxAttempts: 5, nowMs: NOW,
     retry: async () => { calls += 1; if (calls === 1) throw new Error('bus.dlq_record_handled'); return 1; },
-    describeError: () => 'Tę wiadomość już ponowiono albo odrzucono — odśwież listę.',
+    describeError: () => 'Tę wiadomość już ponowiono albo odrzucono - odśwież listę.',
     onDone: (accepted) => done.push(accepted),
   });
   assert.match(norm(win.querySelector('[data-role="impact"]').textContent), /Co się stanie po ponowieniu:/);
@@ -458,7 +458,7 @@ test('"Odrzuć" says it cannot be undone and that its consumer will not get it',
   const rec = unprocessedRecord('wyniki-badan', consumerFailure({ offset: 7, atMs: NOW }));
   const win = openDiscardOne({ rec, topic: 'wyniki-badan', discard: async () => {}, describeError: String });
   const text = norm(win.textContent);
-  assert.match(text, /nie da się przywrócić ani ponowić — odbiorca aplikacja-lekarza jej już nie dostanie/);
+  assert.match(text, /nie da się przywrócić ani ponowić - odbiorca aplikacja-lekarza jej już nie dostanie/);
   assert.match(text, /liczba zmaleje o 1/);
   assert.equal(win.querySelector('[data-act="go"]').getAttribute('variant'), 'danger');
   win.close(true);
@@ -469,7 +469,7 @@ test('"Ponów wszystkie" counts what goes back, what stays and the limit of one 
   const win = openRetryAll({ topic: 'wizyty', plan, consumers: ['rejestracja-online'], maxAttempts: 5, retryAll: async () => ({ retried: 5, failed: 0 }), describeError: String });
   const text = norm(win.textContent);
   assert.match(text, /Nieprzetworzone wiadomości z topiku wizyty, których odbiorca nie przetworzył \(5\)/);
-  assert.match(text, /Zostanie 1 wiadomość, która nie pasowała do wzoru przy zapisie — ponowienie znów by ją odrzuciło\./);
+  assert.match(text, /Zostanie 1 wiadomość, która nie pasowała do wzoru przy zapisie - ponowienie znów by ją odrzuciło\./);
   assert.match(text, /Na liście zostanie 1 wiadomość\./);
   assert.match(text, /najwyżej 500 wiadomości/);
   assert.equal(norm(win.querySelector('[data-act="go"]').textContent), 'Ponów 5 wiadomości');
@@ -512,7 +512,7 @@ test('a message the check gave up on has its own reason, not "does not match the
     headers: headers({ 'dlq.source_topic': 'faktury', 'dlq.reason': 'schema_check_too_complex', 'dlq.error_message': '/faktura: document exceeds the validation work budget', 'dlq.rejected_at_ms': NOW - MIN }),
   });
   assert.equal(rec.reason, 'schema_check_too_complex');
-  assert.equal(reasonLabel(rec.reason), 'Wiadomości nie udało się sprawdzić wzorem — jest zbyt złożona');
+  assert.equal(reasonLabel(rec.reason), 'Wiadomości nie udało się sprawdzić wzorem - jest zbyt złożona');
   assert.notEqual(reasonLabel(rec.reason), reasonLabel('schema_violation'));
 });
 
@@ -522,7 +522,7 @@ test('every HL7 and XSD sentence a message can be refused with is told in Polish
   const hl7 = [
     ['hl7: message does not start with an MSH segment', 'Wiadomość nie zaczyna się od segmentu MSH, więc to nie jest wiadomość HL7 v2.'],
     ['hl7: MSH segment has no field separator', 'Segment MSH nie zawiera znaku podziału pól.'],
-    ['hl7: segment id is not valid', 'Nazwa jednego z segmentów jest niepoprawna — powinna mieć trzy znaki: litery lub cyfry.'],
+    ['hl7: segment id is not valid', 'Nazwa jednego z segmentów jest niepoprawna - powinna mieć trzy znaki: litery lub cyfry.'],
     ['hl7: a segment is missing the field separator after its id', 'W jednym z segmentów po nazwie brakuje znaku podziału pól.'],
     ['hl7: empty message', 'Wiadomość jest pusta.'],
     ['hl7: not valid utf-8: invalid utf-8 sequence of 1 bytes from index 3', 'Wiadomość nie jest poprawnym tekstem UTF-8.'],

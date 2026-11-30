@@ -1,12 +1,12 @@
 // =============================================================================
-// File: flow_runtime/parser.rs — load + validate + topo-sort *.flow.json
+// File: flow_runtime/parser.rs - load + validate + topo-sort *.flow.json
 // =============================================================================
 //
 // Three entry points:
-//   * `parse_flow_definition` — JSON -> `FlowDefinition` (serde only).
-//   * `compile`               — `FlowDefinition` -> `CompiledFlow` after
+//   * `parse_flow_definition` - JSON -> `FlowDefinition` (serde only).
+//   * `compile`               - `FlowDefinition` -> `CompiledFlow` after
 //                               schema, edge, port, and cycle checks.
-//   * `load_from_addon_dir`   — read a file from an addon bundle via
+//   * `load_from_addon_dir`   - read a file from an addon bundle via
 //                               `util::path_safety::safe_resolve`, then
 //                               parse+compile in one call.
 //
@@ -30,7 +30,7 @@ pub fn parse_flow_definition(json: &str) -> Result<FlowDefinition, FlowCompileEr
 }
 
 /// Validates the document and produces a `CompiledFlow`. Fails fast on the
-/// first structural problem — the install path bubbles the error up.
+/// first structural problem - the install path bubbles the error up.
 pub fn compile(def: FlowDefinition) -> Result<CompiledFlow, FlowCompileError> {
     if def.schema_version != SUPPORTED_SCHEMA_VERSION {
         return Err(FlowCompileError::UnsupportedSchemaVersion {
@@ -90,7 +90,7 @@ fn validate_edges(
 ) -> Result<(), FlowCompileError> {
     // Reject duplicate edges keyed by (from, to, port). The scheduler builds a
     // HashMap with the same key shape and would silently coalesce duplicates
-    // — surface the model error here instead.
+    // - surface the model error here instead.
     let mut seen: HashSet<(String, String, Option<String>)> = HashSet::with_capacity(edges.len());
     for (idx, edge) in edges.iter().enumerate() {
         let key = (edge.from.clone(), edge.to.clone(), edge.port.clone());
@@ -271,7 +271,7 @@ fn topo_sort(adj: &HashMap<String, Vec<String>>) -> Result<Vec<String>, FlowComp
     }
 
     if out.len() != adj.len() {
-        // Should not happen — cycle detection precedes topo. Defensive.
+        // Should not happen - cycle detection precedes topo. Defensive.
         return Err(FlowCompileError::Cycle {
             involved: adj.keys().filter(|k| !out.contains(k)).cloned().collect(),
         });

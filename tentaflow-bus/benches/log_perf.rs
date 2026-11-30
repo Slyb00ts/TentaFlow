@@ -1,10 +1,10 @@
-// ===== File: benches/log_perf.rs — append throughput matrix (PLAN §5.4 item 1) =====
+// ===== File: benches/log_perf.rs - append throughput matrix (PLAN §5.4 item 1) =====
 //
 // Matrix: {record 256B/1KiB/64KiB/1MiB} x {batch 64KiB/1MiB} x
 // {durability os/fsync_batch/fsync_batch_full/fsync_interval(100ms)} ->
 // msg/s, MiB/s, p50/p95/p99 append latency. Only `Partition::append_batch`
-// — channel send, group-commit draining, offset patch, pwrite, index
-// append, fsync-per-policy — is timed; `build_batch`'s own cost (including
+// - channel send, group-commit draining, offset patch, pwrite, index
+// append, fsync-per-policy - is timed; `build_batch`'s own cost (including
 // lz4 when it fires) is measured completely separately and reported on its
 // own, see `bench_build_batch_cost`, rather than being built before the
 // clock started and left out of every number in this file.
@@ -18,7 +18,7 @@
 // Vec.
 //
 // Run only once the machine is otherwise idle (criterion numbers under
-// contention are meaningless per repo policy) — except `bench_multi_producer`,
+// contention are meaningless per repo policy) - except `bench_multi_producer`,
 // which is contention *by design*: it is the one number in this file group
 // commit is supposed to move.
 
@@ -40,7 +40,7 @@ const MEASURE_ITERS: usize = 200;
 /// Builds a batch of `n_records`, each with its own freshly-generated
 /// `record_size`-byte payload (seeded off both `seed` and the record
 /// index). A single fixed payload reused across every record in the batch
-/// — what an earlier version of this function did — makes each batch
+/// - what an earlier version of this function did - makes each batch
 /// accidentally highly compressible (the same bytes repeated `n_records`
 /// times), which silently shrinks the on-wire size reported for MiB/s and
 /// makes the P1/P2 "% of device ceiling" comparison unfair: the ceiling
@@ -67,9 +67,9 @@ fn report(label: &str, r: &LatencyReport, on_wire_bytes_per_batch: u64, records_
     let batches_s = r.ops_per_sec();
     let msg_s = batches_s * records_per_batch as f64;
     // Binary MiB/s (bytes / 2^20) of the actual on-wire bytes written per
-    // batch (header + stored, possibly-compressed body) — matching
+    // batch (header + stored, possibly-compressed body) - matching
     // `device_ceiling.rs`'s definition of "bytes written" exactly, so the
-    // "% of device ceiling" ratio compares like with like — payload bytes
+    // "% of device ceiling" ratio compares like with like - payload bytes
     // alone would compare against *written* bytes in device_ceiling,
     // silently including header/compression overhead in the engine number
     // only.
@@ -113,7 +113,7 @@ fn bench_append_matrix(c: &mut Criterion) {
                 let partition = Partition::open(&dir, RollPolicy::default(), durability, 64)
                     .expect("open partition");
 
-                // The exact on-wire size of one built batch — used both to
+                // The exact on-wire size of one built batch - used both to
                 // drive our custom measurement loop and to report bytes
                 // consistently with device_ceiling.rs.
                 let probe = build_batch(records_per_batch, record_size, 1, None);
@@ -138,7 +138,7 @@ fn bench_append_matrix(c: &mut Criterion) {
                 );
 
                 // Criterion's own HTML-report timing, independent of the
-                // custom percentiles above — its internal warm-up/sample
+                // custom percentiles above - its internal warm-up/sample
                 // mixing only affects this report, never the percentiles
                 // `support::measure_latencies` computed and printed just
                 // above.
@@ -169,7 +169,7 @@ fn bench_append_matrix(c: &mut Criterion) {
     group.finish();
 }
 
-/// A single-threaded harness cannot show group commit's effect at all — one
+/// A single-threaded harness cannot show group commit's effect at all - one
 /// producer never has anything to share a group/fsync with. This spins up
 /// `N` producer threads hammering the *same* partition concurrently and
 /// reports aggregate msg/s/MiB/s *and* per-append p50/p99 (measured per
@@ -180,7 +180,7 @@ fn bench_append_matrix(c: &mut Criterion) {
 /// (`bench_append_matrix`) falls short of it.
 ///
 /// No Criterion `bench_with_input`/`iter_custom` registration here (unlike
-/// `bench_append_matrix`) — this function's own explicit measurement *is*
+/// `bench_append_matrix`) - this function's own explicit measurement *is*
 /// the reported number, and registering the same multi-thread workload a
 /// second time with Criterion added several minutes of wall time for a
 /// number this report never used.
@@ -284,8 +284,8 @@ fn bench_multi_producer(_c: &mut Criterion) {
     }
 }
 
-/// `BatchBuilder::build()`'s own cost — including lz4 `safe-encode` when
-/// it fires — reported on its own, separate from append latency. Building
+/// `BatchBuilder::build()`'s own cost - including lz4 `safe-encode` when
+/// it fires - reported on its own, separate from append latency. Building
 /// the batch *before* starting the clock on `append_batch` (as the other
 /// benches in this file do) would hide this cost, even though, at ~1 MiB,
 /// it is comparable to a single fsync.
@@ -299,14 +299,14 @@ fn bench_build_batch_cost(c: &mut Criterion) {
     for (label, codec, seed_kind) in [
         ("codec=none/payload=random", Some(Codec::None), 0u64),
         ("codec=lz4/payload=random", Some(Codec::Lz4), 0u64),
-        // A constant-byte payload is maximally compressible — the opposite
+        // A constant-byte payload is maximally compressible - the opposite
         // extreme from the random payload above, showing the cost range
         // lz4 can land in depending on data shape.
         ("codec=lz4/payload=repetitive", Some(Codec::Lz4), u64::MAX),
     ] {
         let mut seed = seed_kind;
         // Each record gets its *own* payload (fresh random bytes, or the
-        // same repeated byte for the intentionally-repetitive variant) —
+        // same repeated byte for the intentionally-repetitive variant) -
         // reusing one buffer across every record in the batch would make
         // even the "random" case accidentally compressible, the same
         // byte-accounting-fidelity concern `build_batch` above guards

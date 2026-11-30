@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus/codec.rs — shared CBOR encode/decode for fjall-backed bus metadata
+// File: bus/codec.rs - shared CBOR encode/decode for fjall-backed bus metadata
 // =============================================================================
 //
 // Small helper shared by `groups.rs` (consumer offsets) and `producer.rs`
-// (producer sequence idempotency, PLAN §3.1 layer 1) — both store small
+// (producer sequence idempotency, PLAN §3.1 layer 1) - both store small
 // CBOR-encoded structs in fjall keyspaces under `<bus_dir>/_meta`, mirroring
 // `sync/ledger/types.rs`'s own private `encode`/`decode` pair. Not shared
 // with that module directly (its helpers are `pub(crate)` to `sync::ledger`,

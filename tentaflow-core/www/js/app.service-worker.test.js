@@ -1,4 +1,4 @@
-// ============ File: app.service-worker.test.js — Authenticated entry points share one Service Worker registration ============
+// ============ File: app.service-worker.test.js - Authenticated entry points share one Service Worker registration ============
 
 import test from 'node:test';
 import assert from 'node:assert/strict';

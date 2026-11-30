@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/error.rs — FrameError + FrameErrorCode (UFP/2 §11)
+// File: protocol/frame/error.rs - FrameError + FrameErrorCode (UFP/2 §11)
 // Purpose: enumerate the 17 standard error codes returned by receivers in
 // Control / ProtocolError envelopes. Codes 0x0001..=0x0011 are normative
 // per §11; future codes append in the 0x0012..=0xFFFF reserved range.

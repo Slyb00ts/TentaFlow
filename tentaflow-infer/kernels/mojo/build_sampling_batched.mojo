@@ -1,4 +1,4 @@
-# ===== File: build_sampling_batched.mojo — isolated AOT build of the batched sampling kernels =====
+# ===== File: build_sampling_batched.mojo - isolated AOT build of the batched sampling kernels =====
 # Usage: cd kernels/mojo && pixi run mojo build_sampling_batched.mojo
 
 import std.os as os

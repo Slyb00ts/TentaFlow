@@ -1,14 +1,14 @@
-# Token Usage Metrics + Quotas + Lease Coordinator — implementation spec
+# Token Usage Metrics + Quotas + Lease Coordinator - implementation spec
 
 Single source of truth for the token-metrics feature. Per-model / per-user / per-group token
 accounting, aggregated mesh-wide, with hard quota enforcement and a dynamically-elected
 (HRW "collapse") lease coordinator. Tables live in the main `tentaflow.db` and ride the existing
-Sync Ledger (NOT a separate SQLite file — reuse `core_registry` capture/materialize). All ids are
-TEXT UUID / deterministic synthetic keys (never autoincrement INTEGER — those collide across nodes).
+Sync Ledger (NOT a separate SQLite file - reuse `core_registry` capture/materialize). All ids are
+TEXT UUID / deterministic synthetic keys (never autoincrement INTEGER - those collide across nodes).
 
 ## Data model (3 new synced tables, migration #86)
 
-### `token_usage_daily` — per-node daily counters (summed mesh-wide = global usage)
+### `token_usage_daily` - per-node daily counters (summed mesh-wide = global usage)
 Single-writer-per-row (only the owning node mutates its rows; remote nodes only materialize).
 ```
 id              TEXT PRIMARY KEY      -- deterministic: "usage:{node_id}:{org_id}:{user_id}:{model_id}:{usage_day}"
@@ -26,7 +26,7 @@ updated_at      TEXT NOT NULL DEFAULT (datetime('now'))   -- node-local watermar
 Indexes: `(org_id, user_id, usage_day)`, `(org_id, model_id, usage_day)`, `(updated_at)` (flusher).
 Synced fields: everything except `updated_at`. LWW-tracked (later HLC op = larger cumulative value → monotonic).
 
-### `token_quota` — quota limits (admin-edited, LWW-tracked, org-scoped)
+### `token_quota` - quota limits (admin-edited, LWW-tracked, org-scoped)
 ```
 id              TEXT PRIMARY KEY      -- uuid v4
 org_id          TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE CASCADE
@@ -41,7 +41,7 @@ UNIQUE(org_id, scope_type, subject_id, model_id, period)
 ```
 Synced fields: all except created_at. LWW-tracked.
 
-### `token_lease` — per-(quota,node,period) lease slices (coordinator-written, LWW-tracked)
+### `token_lease` - per-(quota,node,period) lease slices (coordinator-written, LWW-tracked)
 ```
 id              TEXT PRIMARY KEY      -- deterministic: "lease:{quota_id}:{node_id}:{period_key}"
 org_id          TEXT NOT NULL REFERENCES organizations(org_id) ON DELETE CASCADE
@@ -66,12 +66,12 @@ Synced fields: all except created_at. LWW-tracked.
 - repository.rs: `*_changed_fields` builders + capture calls (see below).
 
 ## Write paths (repository.rs)
-- `bump_token_usage(pool, node_id, org_id, user_id, model_id, day, prompt, completion)` — local UPSERT
+- `bump_token_usage(pool, node_id, org_id, user_id, model_id, day, prompt, completion)` - local UPSERT
   (`total += prompt+completion`, `request_count += 1`, `updated_at = now`). **NO capture here** (hot path).
-- `flush_token_usage_captures(pool, since_watermark) -> new_watermark` — selects rows with `updated_at > since`,
+- `flush_token_usage_captures(pool, since_watermark) -> new_watermark` - selects rows with `updated_at > since`,
   emits `record_core_capture_for_org_tx(TokenUsageDaily, …, Update, fields)` per row. Called by the flusher (~60s).
-- `token_quota` CRUD (create/update/delete) — capture on each.
-- `token_lease` upsert — capture on each (coordinator only).
+- `token_quota` CRUD (create/update/delete) - capture on each.
+- `token_lease` upsert - capture on each (coordinator only).
 - Read helpers:
   - `global_usage_for_quota(pool, quota) -> i64` (SUM total_tokens across ALL node rows matching subject+period).
   - `node_usage_for_quota(pool, node_id, quota) -> i64` (this node's own rows only).
@@ -91,8 +91,8 @@ Synced fields: all except created_at. LWW-tracked.
   org/user/model and the real `Usage { prompt_tokens, completion_tokens }` before `insert_ai_audit_row`.
 
 ## Background tasks (mesh/pipeline.rs, mirror spawn_trust_expiry_prune style)
-- **spawn_token_usage_flusher** — every `token_flush_secs` (default 60): `flush_token_usage_captures`.
-- **spawn_token_lease_coordinator** — every `token_lease_secs` (default 30):
+- **spawn_token_usage_flusher** - every `token_flush_secs` (default 60): `flush_token_usage_captures`.
+- **spawn_token_lease_coordinator** - every `token_lease_secs` (default 30):
   1. candidate set = self + trusted reachable nodes (sync_nodes ∩ peers connected/recently-seen).
   2. `elect_coordinator(org_id, candidates)` = HRW: `argmax over n of blake3("token-coord|{org}|{n}")`.
      (no epoch → stable while membership stable; set change → deterministic re-collapse).
@@ -108,7 +108,7 @@ Synced fields: all except created_at. LWW-tracked.
 New `[token_metrics]` (all optional, defaults baked):
 `flush_secs=60`, `lease_secs=30`, `lease_ttl_secs=120`, `min_lease=1000`, `enabled=true`.
 
-## Protocol (tentaflow-protocol + dispatch) — admin, binary CBOR (NOT REST)
+## Protocol (tentaflow-protocol + dispatch) - admin, binary CBOR (NOT REST)
 New `MessageBody::TokenUsageBody(TokenUsagePayload)` (tentaflow-protocol/src/token_usage.rs).
 Request/Response pairs:
 - `UsageSummaryRequest { period, group_by (user|model|group|day), from, to }` / `…Response { rows }`.

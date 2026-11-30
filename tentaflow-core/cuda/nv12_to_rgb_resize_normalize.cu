@@ -1,5 +1,5 @@
 // =============================================================================
-// File: cuda/nv12_to_rgb_resize_normalize.cu — fused NV12->RGB + resize + normalize
+// File: cuda/nv12_to_rgb_resize_normalize.cu - fused NV12->RGB + resize + normalize
 // =============================================================================
 //
 // One fused CUDA kernel that turns a batch of NV12 (4:2:0) frames into a single
@@ -32,7 +32,7 @@
 // BT.709 limited-range, the usual decode for H.264.
 //
 // Chroma is upsampled by nearest 2x2 replication (chroma sample (sx>>1, sy>>1)
-// shared by its luma 2x2 block) — the standard simple NV12->RGB siting. Proper
+// shared by its luma 2x2 block) - the standard simple NV12->RGB siting. Proper
 // cited-chroma interpolation is deliberately deferred to Stage 1 (documented as a
 // parity risk in the Rust test).
 
@@ -171,7 +171,7 @@ __device__ __forceinline__ void nv12_rgb_resize_normalize_pixel(
 // out[frame*3*S*S + c*S*S + y*S + x].
 // Per-frame content sizes (`content_ws`/`content_hs`) carry the fit: a stretch
 // passes `s` for both, a letterbox the frame's own top-left box, outside which
-// every plane pixel gets the constant `pad` — the same layout as the
+// every plane pixel gets the constant `pad` - the same layout as the
 // single-frame kernel below.
 extern "C" __global__ void nv12_to_rgb_resize_normalize_kernel(
     const unsigned char* const* y_ptrs,
@@ -224,12 +224,12 @@ extern "C" __global__ void nv12_to_rgb_resize_normalize_kernel(
 
 // Single-frame variant with every descriptor passed BY VALUE. Kernel parameters
 // are captured at launch time, so the caller uploads nothing and needs no host
-// buffer that must outlive an async copy — that is what lets the zero-copy path
+// buffer that must outlive an async copy - that is what lets the zero-copy path
 // enqueue on a caller stream and return without any synchronization.
 //
 // Letterbox: the frame is resized into the top-left `dw`×`dh` box and every
 // plane pixel outside it gets the constant `pad` (u8, normalized like any other
-// pixel) — the layout detectors trained with aspect-preserving padding expect.
+// pixel) - the layout detectors trained with aspect-preserving padding expect.
 // A stretch passes dw = dh = s and never reaches the pad branch.
 extern "C" __global__ void nv12_frame_to_rgb_resize_normalize_kernel(
     const unsigned char* yp, int y_stride,

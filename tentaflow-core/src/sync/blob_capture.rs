@@ -107,7 +107,7 @@ pub fn ledger_blob_capture_now(pool: &crate::db::DbPool, capture: &BlobWriteCapt
         Ok(Some(record)) => {
             let mut conn = pool
                 .write()
-                .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
             mark_blob_capture_status(
                 &mut conn,
                 &capture.capture_id,
@@ -120,7 +120,7 @@ pub fn ledger_blob_capture_now(pool: &crate::db::DbPool, capture: &BlobWriteCapt
         Err(e) => {
             let mut conn = pool
                 .write()
-                .map_err(|lock| anyhow::anyhow!("Blad blokady bazy: {}", lock))?;
+                .map_err(|lock| anyhow::anyhow!("Błąd blokady bazy: {}", lock))?;
             mark_blob_capture_status(
                 &mut conn,
                 &capture.capture_id,
@@ -137,7 +137,7 @@ pub fn drain_pending_blob_captures(pool: &crate::db::DbPool, limit: usize) -> Re
     let captures = {
         let conn = pool
             .read()
-            .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+            .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
         load_pending_blob_captures(&conn, limit)?
     };
     let mut drained = 0usize;
@@ -146,7 +146,7 @@ pub fn drain_pending_blob_captures(pool: &crate::db::DbPool, limit: usize) -> Re
             Ok(Some(record)) => {
                 let mut conn = pool
                     .write()
-                    .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
                 mark_blob_capture_status(
                     &mut conn,
                     &capture.capture_id,
@@ -160,7 +160,7 @@ pub fn drain_pending_blob_captures(pool: &crate::db::DbPool, limit: usize) -> Re
             Err(e) => {
                 let mut conn = pool
                     .write()
-                    .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))?;
+                    .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))?;
                 mark_blob_capture_status(
                     &mut conn,
                     &capture.capture_id,

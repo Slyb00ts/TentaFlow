@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/datasets.js — the Datasets inner tab of a pool (n09): dataset tree, per-dataset properties, create/destroy, key and mount actions =====
+// ===== File: modules/tentanas/datasets.js - the Datasets inner tab of a pool (n09): dataset tree, per-dataset properties, create/destroy, key and mount actions =====
 //
 // A pool's datasets form a tree by name (`tank/media/movies`); the table
 // shows it as a collapsible tree in one flat list so sorting and searching
@@ -41,8 +41,8 @@ export async function drawDatasets(screen, host, { pool, onChange = null }) {
   // ONE HOST, ONE WRITER: `host` is `#nas-pool-tab-body`, and this direct
   // write is legal only because `drawInner` (pool-detail.js) nulls its
   // `__tfHtml` on every tab switch and this is the first synchronous
-  // statement here, before any await. Reached from anywhere else — a poll, a
-  // refresh — it would leave that cache describing markup that is gone, and
+  // statement here, before any await. Reached from anywhere else - a poll, a
+  // refresh - it would leave that cache describing markup that is gone, and
   // the next `patchHtml` with the same string would be skipped as a no-op.
   host.innerHTML = `
     <div class="stack">
@@ -152,7 +152,7 @@ export async function drawDatasets(screen, host, { pool, onChange = null }) {
   await reload();
 }
 
-// New datasets go under the pool root, or under the selected filesystem —
+// New datasets go under the pool root, or under the selected filesystem -
 // the way the mockup prefixes the name with "tank/".
 const parentOf = (state) => {
   const sel = state.datasets.find((d) => d.name === state.selected);
@@ -206,16 +206,16 @@ function datasetRow(d, state) {
         ${encrypted ? `<tf-chip size="sm" status="${d.keyStatus === 'available' ? 'ok' : 'warn'}" icon="${d.keyStatus === 'available' ? 'unlock' : 'lock'}" label="${escapeAttr(d.keyStatus === 'available' ? T('datasets.key_loaded') : T('datasets.key_locked'))}"></tf-chip>` : ''}
       </div>`,
     compression: `<span class="tf-table__cell--mono">${escapeHtml(d.compression || 'off')}</span>${Number(d.compressRatio) > 1 ? ` <span class="tf-table__cell-sub">(${escapeHtml(fmtRatio(d.compressRatio))})</span>` : ''}`,
-    quota: root ? '<span class="tf-table__cell-sub">—</span>'
+    quota: root ? '<span class="tf-table__cell-sub">-</span>'
       : d.kind === 'volume' ? `<span class="tf-table__cell--mono">${escapeHtml(fmtBytes(d.volsizeBytes))}</span>${d.thin ? ` <span class="tf-table__cell-sub">(${escapeHtml(T('datasets.thin_short'))})</span>` : ''}`
         : d.quotaBytes ? `<span class="tf-table__cell--mono">${escapeHtml(fmtBytes(d.quotaBytes))}</span>` : `<span class="tf-table__cell-sub">${escapeHtml(T('datasets.no_quota'))}</span>`,
     usage: `<div class="tf-table__cell-row"><span class="tf-table__cell--mono">${escapeHtml(fmtBytes(d.usedBytes))}</span><tf-progress-bar value="${usedPct}" size="sm" tone="${tone}" style="flex:1"></tf-progress-bar></div>`,
     snapshots: root || (!count && !d.snapshotSchedule)
-      ? '<span class="tf-table__cell-sub">—</span>'
+      ? '<span class="tf-table__cell-sub">-</span>'
       : `<tf-chip size="sm" status="${d.snapshotSchedule ? 'accent' : 'neutral'}" label="${escapeAttr(d.snapshotSchedule ? T('datasets.snapshots_chip', { schedule: fmtSchedule(d.snapshotSchedule.schedule), n: count }) : String(count))}" data-nav="snapshots" data-dataset="${escapeAttr(d.name)}" role="link"></tf-chip>`,
     shares: shares.length
       ? `<div class="tf-table__cell-row">${shares.map((s) => `<tf-chip size="sm" status="info" label="${escapeAttr(T('datasets.share_chip', { protocol: String(s.protocol || '').toUpperCase(), name: s.name }))}" data-nav="shares" role="link"></tf-chip>`).join('')}</div>`
-      : '<span class="tf-table__cell-sub">—</span>',
+      : '<span class="tf-table__cell-sub">-</span>',
   };
 }
 
@@ -253,11 +253,11 @@ async function drawDatasetDetail(screen, el, name, onChange) {
     [T('datasets.col_usage'), `${fmtBytes(d.usedBytes)} · ${T('datasets.referenced', { v: fmtBytes(d.referencedBytes) })}`],
     [T('datasets.available'), fmtBytes(d.availableBytes)],
     [T('datasets.col_snapshots'), `${Number(d.snapshotCount) || 0} · ${fmtBytes(d.snapshotUsedBytes)}`],
-    [T('datasets.created'), d.createdAt ? fmtAgo(d.createdAt) : '—'],
+    [T('datasets.created'), d.createdAt ? fmtAgo(d.createdAt) : '-'],
   ];
   const mountHtml = d.kind === 'volume'
     ? `<span class="mono">/dev/zvol/${escapeHtml(d.name)}</span>`
-    : `<tf-chip size="sm" status="${d.mounted ? 'ok' : 'warn'}" dot label="${escapeAttr(d.mounted ? T('datasets.mounted') : T('datasets.unmounted'))}"></tf-chip> <span class="mono">${escapeHtml(d.mountpoint || '—')}</span>`;
+    : `<tf-chip size="sm" status="${d.mounted ? 'ok' : 'warn'}" dot label="${escapeAttr(d.mounted ? T('datasets.mounted') : T('datasets.unmounted'))}"></tf-chip> <span class="mono">${escapeHtml(d.mountpoint || '-')}</span>`;
   el.innerHTML = `
     <div class="section-card">
       <div class="section-card-head">
@@ -272,7 +272,7 @@ async function drawDatasetDetail(screen, el, name, onChange) {
         <div class="stat-rows">${summary.map(([k, v]) => `<div class="sr"><span class="k">${escapeHtml(k)}</span><span class="v">${escapeHtml(v)}</span></div>`).join('')}</div>
         <div class="stat-rows">
           <div class="sr"><span class="k">${escapeHtml(T('datasets.col_mount'))}</span><span class="v">${mountHtml}</span></div>
-          <div class="sr"><span class="k">${escapeHtml(T('datasets.block_size'))}</span><span class="v mono">${escapeHtml(d.blockSize || '—')}</span></div>
+          <div class="sr"><span class="k">${escapeHtml(T('datasets.block_size'))}</span><span class="v mono">${escapeHtml(d.blockSize || '-')}</span></div>
           <div class="sr"><span class="k">${escapeHtml(T('datasets.col_quota'))}</span><span class="v mono">${escapeHtml(d.kind === 'volume' ? fmtBytes(d.volsizeBytes) : (d.quotaBytes ? fmtBytes(d.quotaBytes) : T('datasets.no_quota')))}</span></div>
           <div class="sr"><span class="k">${escapeHtml(T('datasets.snapshot_schedule'))}</span><span class="v">${d.snapshotSchedule ? `<span class="sched-pill">${sprite('clock')} ${escapeHtml(fmtSchedule(d.snapshotSchedule.schedule))}</span>` : escapeHtml(T('schedule.none'))}</span></div>
         </div>
@@ -297,7 +297,7 @@ async function drawDatasetDetail(screen, el, name, onChange) {
   table.rows = props.map((pr) => ({
     _prop: pr,
     name: `<span class="tf-table__cell--mono">${escapeHtml(pr.name)}</span>`,
-    value: `<span class="tf-table__cell--mono">${escapeHtml(pr.value ?? '—')}</span>`,
+    value: `<span class="tf-table__cell--mono">${escapeHtml(pr.value ?? '-')}</span>`,
     source: `${sourceChipHtml(pr.source)}${pr.inheritedFrom ? ` <span class="tf-table__cell-sub">· ${escapeHtml(pr.inheritedFrom)}</span>` : ''}`,
   }));
 

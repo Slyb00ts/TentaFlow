@@ -1,4 +1,4 @@
-// ===== File: gpu_sampling.rs — on-GPU sampling vs the CPU path on a real model =====
+// ===== File: gpu_sampling.rs - on-GPU sampling vs the CPU path on a real model =====
 // Loads the qwen3 test GGUF and checks that the GPU sampling path is
 // greedy-bit-identical to the CPU logits path and deterministic per seed on
 // the stochastic path. Skips cleanly without a CUDA device or the model.

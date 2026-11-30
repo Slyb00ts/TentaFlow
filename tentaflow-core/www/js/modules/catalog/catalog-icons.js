@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/catalog/catalog-icons.js
-// Opis: Ikony SVG inline dla kafelkow katalogu — per-silnik albo per-kategoria
+// Opis: Ikony SVG inline dla kafelkow katalogu - per-silnik albo per-kategoria
 //       z fallbackiem na `cpu`. Wszystkie w stylu Feather (stroke, 24×24).
 // =============================================================================
 
@@ -64,7 +64,7 @@ export function render(iconKey, size = 24) {
   return ICONS.cpu(size);
 }
 
-/// Specyficzne ikony trybow deploymentu — uzywane w wizardzie.
+/// Specyficzne ikony trybow deploymentu - uzywane w wizardzie.
 export function deployIcon(method, size = 24) {
   return ICONS[method]?.(size) || ICONS.pkg(size);
 }

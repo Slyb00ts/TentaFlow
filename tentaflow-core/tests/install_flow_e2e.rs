@@ -1,8 +1,8 @@
 // =============================================================================
-// File: tests/install_flow_e2e.rs — F1a M2.W11 install + resolver integration
+// File: tests/install_flow_e2e.rs - F1a M2.W11 install + resolver integration
 // =============================================================================
 //
-// Scope (precise — earlier revisions over-claimed):
+// Scope (precise - earlier revisions over-claimed):
 //   * Covers `install_manifest_aliases()` end-to-end: the manifest-driven
 //     transactional path that writes model_aliases / model_alias_owners /
 //     model_alias_visibility / model_alias_consumers / addon_uses_alias /
@@ -17,7 +17,7 @@
 //     AliasPermissionDenied + `alias_calls` row with
 //     `result='permission_denied'`).
 //
-// Out of scope (deliberately not claimed): full `install_addon(path)` —
+// Out of scope (deliberately not claimed): full `install_addon(path)` -
 // that requires a WASM artifact on disk plus wasmtime instantiation, which
 // is exercised by the camera/recording WASM e2e suites instead.
 
@@ -260,7 +260,7 @@ async fn materialize_creates_alias_and_preserves_admin_target() {
     )
     .expect("admin rebind");
 
-    // Reinstall (upgrade / mesh reconcile) — idempotentne: alias zostaje,
+    // Reinstall (upgrade / mesh reconcile) - idempotentne: alias zostaje,
     // target admina NIE jest nadpisywany przez suggested_default.
     mgr.install_manifest_aliases(&manifest)
         .expect("reinstall ok");
@@ -328,7 +328,7 @@ async fn required_uses_alias_unknown_target_rejects_install() {
 async fn public_alias_consumer_reconciles_to_auto_granted() {
     let (mgr, db) = make_manager();
 
-    // Step 1: consumer installs first — alias does not exist yet so the
+    // Step 1: consumer installs first - alias does not exist yet so the
     // row lands as 'pending'.
     let consumer_manifest = manifest_with(
         "consumer-public",
@@ -344,7 +344,7 @@ async fn public_alias_consumer_reconciles_to_auto_granted() {
         "before provider installs, status must be pending"
     );
 
-    // Step 2: provider installs its public alias — the reconcile step in
+    // Step 2: provider installs its public alias - the reconcile step in
     // install_manifest_aliases flips every consumer pointing at this alias.
     let provider_manifest = manifest_with(
         "provider-public",
@@ -616,7 +616,7 @@ async fn reconciliation_writes_audit_row() {
 }
 
 // =============================================================================
-// 10. TOML round-trip — owner manifest parses, then installs cleanly.
+// 10. TOML round-trip - owner manifest parses, then installs cleanly.
 // =============================================================================
 //
 // Proves the TOML format documented in addon-author-facing docs lines up with
@@ -671,7 +671,7 @@ allowed_consumers = ["whitelisted-toml"]
 }
 
 // =============================================================================
-// 11. TOML round-trip — consumer manifest with uses_alias.
+// 11. TOML round-trip - consumer manifest with uses_alias.
 // =============================================================================
 
 #[tokio::test(flavor = "current_thread")]
@@ -706,7 +706,7 @@ reason = "needs upstream alias"
 }
 
 // =============================================================================
-// 12. Resolver gate — after install + reconcile, granted consumer resolves.
+// 12. Resolver gate - after install + reconcile, granted consumer resolves.
 // =============================================================================
 //
 // Closes the loop: install owner + consumer through install_manifest_aliases,
@@ -763,7 +763,7 @@ async fn full_flow_resolver_grants_access_after_install_and_reconcile() {
 }
 
 // =============================================================================
-// 13. Resolver gate — undeclared consumer is denied and logged.
+// 13. Resolver gate - undeclared consumer is denied and logged.
 // =============================================================================
 
 #[tokio::test(flavor = "current_thread")]
@@ -784,7 +784,7 @@ async fn full_flow_resolver_denies_access_without_uses_alias_declaration() {
     ))
     .expect("owner install");
 
-    // Addon-c never declares uses_alias for shared-stt2 — gate must reject.
+    // Addon-c never declares uses_alias for shared-stt2 - gate must reject.
     let err = resolve_model_alias_for_addon(
         &db,
         "shared-stt2",

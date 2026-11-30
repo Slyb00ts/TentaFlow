@@ -4,7 +4,7 @@
 //       kanalow: mesh (node-to-node), pairing (handshake nowego peera), api
 //       (browser i zewnetrzne klienty). Rdzen oparty o `iroh::Endpoint`
 //       z discovery LAN (mDNS), DHT (pkarr-mainline) oraz relayami z presetu
-//       N0 (`*.relay.n0.iroh-canary.iroh.link`) — custom relay mozna wstrzyknac
+//       N0 (`*.relay.n0.iroh-canary.iroh.link`) - custom relay mozna wstrzyknac
 //       przez config.toml lub DB settings.
 // =============================================================================
 
@@ -33,14 +33,14 @@ pub const ALPN_PAIRING: &[u8] = b"tentaflow-pairing/v2";
 pub const ALPN_BASELINE: &[u8] = b"tentaflow-baseline/v1";
 
 /// ALPN dla bulk-transferu artefaktów modeli (ZIP) między węzłami. Osobny ALPN
-/// bo to jeden duży strumień bajtów (open_bi), nie request/response komend mesh —
+/// bo to jeden duży strumień bajtów (open_bi), nie request/response komend mesh -
 /// unika tysięcy round-tripów przy przenoszeniu modelu (np. MLX z B na C).
 pub const ALPN_ARTIFACT: &[u8] = b"tentaflow-artifact/v1";
 
 /// ALPN dla replikacji TentaBus (M2, PLAN-M2 §1d). Osobny ALPN, nie
 /// `ALPN_MESH`: jeden bidi stream per (org, topik, partycja, follower) niosący
 /// ramki `bus::replication::frames::ReplFrame` (Hello/Batch/Ack/Heartbeat/…,
-/// len-prefixed CBOR — PLAN-M2 §1b), żyjący tak długo jak sama replikacja, nie
+/// len-prefixed CBOR - PLAN-M2 §1b), żyjący tak długo jak sama replikacja, nie
 /// jak pojedynczy request/response komend mesh. Ten sam wzorzec co
 /// `ALPN_ARTIFACT` (bulk stream), inny cel: `ALPN_ARTIFACT` to jeden transfer
 /// i koniec, tu strumień trwa cały czas trwania roli leader/follower danej

@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: reranker/_services/jina-rerank-mlx.toml
-# Opis: Reranker jina-reranker-v3 (MLX) na Apple Silicon — EMBEDDED (in-process
+# Opis: Reranker jina-reranker-v3 (MLX) na Apple Silicon - EMBEDDED (in-process
 #       przez MLXBridge/mlx-swift, bez portu/pythona). Backbone Qwen3 ladowany
 #       przez load_embedder_model do osobnego rerankerContainer, projector.safetensors
 #       (linear1/linear2) ladowany osobno; score = cosine query<->docs. Serwuje

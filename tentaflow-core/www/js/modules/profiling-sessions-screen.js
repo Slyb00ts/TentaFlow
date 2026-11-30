@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/profiling-sessions-screen.js
-// Opis: Globalny ekran "Profiling" w sidebar — agreguje listy multi-source
+// Opis: Globalny ekran "Profiling" w sidebar - agreguje listy multi-source
 //       sesji ze wszystkich znanych nodow mesh. Per nod montuje pojedyncza
 //       instancje ProfilingSessionsView. Bez parametru `nodeId` (params)
 //       traktowany jako "all nodes"; gdy params.nodeId obecny, pokazuje
@@ -10,6 +10,7 @@
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 import { ProfilingSessionsView } from '/js/modules/profiling-sessions.js';
 import { Router } from '/js/router.js';
+import { I18n } from '/js/i18n.js';
 
 function escapeHtml(s) {
   return String(s ?? '')
@@ -40,7 +41,7 @@ function disposeViews() {
 }
 
 const ProfilingSessionsScreen = {
-  title: 'Profiling sessions',
+  get title() { return I18n.t('profiling.sessions.title'); },
 
   async show(params = {}) {
     const main = document.getElementById('main');
@@ -50,7 +51,7 @@ const ProfilingSessionsScreen = {
     main.innerHTML = `
       <div class="ps-screen-shell" style="padding: 16px 20px;">
         <div class="ps-screen-head" style="display:flex;align-items:center;gap:12px;margin-bottom:12px;">
-          <h2 style="margin:0;">Profiling sessions</h2>
+          <h2 style="margin:0;">${escapeHtml(I18n.t('profiling.sessions.title'))}</h2>
           <span style="color:var(--tf-text-2,#a0a8c8);font-size:13px;" id="ps-screen-sub"></span>
         </div>
         <div id="ps-screen-content"></div>
@@ -74,8 +75,8 @@ const ProfilingSessionsScreen = {
     if (nodes.length === 0) {
       content.innerHTML = `
         <div class="empty-state" style="padding:48px;text-align:center;color:var(--tf-text-2,#a0a8c8);">
-          <div style="font-size:15px;margin-bottom:6px;">No nodes available</div>
-          <div style="font-size:13px;">Profiling sessions are tracked per mesh node. Add or pair a node first.</div>
+          <div style="font-size:15px;margin-bottom:6px;">${escapeHtml(I18n.t('profiling.sessions.screen_no_nodes_title'))}</div>
+          <div style="font-size:13px;">${escapeHtml(I18n.t('profiling.sessions.screen_no_nodes_sub'))}</div>
         </div>
       `;
       return;
@@ -83,8 +84,8 @@ const ProfilingSessionsScreen = {
 
     if (sub) {
       sub.textContent = filterNodeId
-        ? `node: ${nodes[0].hostname || filterNodeId}`
-        : `${nodes.length} node${nodes.length === 1 ? '' : 's'}`;
+        ? I18n.t('profiling.sessions.screen_node', { name: nodes[0].hostname || filterNodeId })
+        : I18n.t('profiling.sessions.screen_node_count', { count: nodes.length });
     }
 
     // Renderuje per-node section gdy >1 nod, w przeciwnym razie pojedyncza
@@ -95,7 +96,7 @@ const ProfilingSessionsScreen = {
       if (nodes.length > 1) {
         const header = document.createElement('div');
         header.style.cssText = 'margin: 18px 0 8px; padding: 8px 0; border-top: 1px solid var(--tf-border, #1f2548); font-size:13px; color: var(--tf-text-2, #a0a8c8);';
-        header.textContent = `Node: ${nodeName}`;
+        header.textContent = I18n.t('profiling.sessions.screen_node', { name: nodeName });
         content.appendChild(header);
       }
       const host = document.createElement('div');
@@ -113,7 +114,7 @@ const ProfilingSessionsScreen = {
         await view.mount(host);
       } catch (err) {
         console.error('[profiling-sessions-screen] mount failed for', nodeId, err);
-        host.innerHTML = `<div style="color:var(--tf-danger,#ef4444);padding:8px 0;">Failed to load sessions for ${escapeHtml(nodeName)}: ${escapeHtml(err.message || String(err))}</div>`;
+        host.innerHTML = `<div style="color:var(--tf-danger,#ef4444);padding:8px 0;">${escapeHtml(I18n.t('profiling.sessions.screen_load_failed', { name: nodeName, error: err.message || String(err) }))}</div>`;
       }
     }
   },

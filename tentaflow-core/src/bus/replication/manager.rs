@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/replication/manager.rs — ReplicationManager (PLAN-M2 §1b)
+// File: bus/replication/manager.rs - ReplicationManager (PLAN-M2 §1b)
 // =============================================================================
 //
 // `ReplicationManager` is the `bus::ReplicationCoordinator` implementor
@@ -7,7 +7,7 @@
 // lifecycle, and the glue that drives `election::PromotionState` from real
 // (or, in tests, faked) I/O. Everything this file needs from `leader.rs`
 // (agent RL), `follower.rs` (agent RF), and the ledger/assignment stack
-// (agent L) is behind a narrow trait defined HERE, not a concrete type —
+// (agent L) is behind a narrow trait defined HERE, not a concrete type -
 // none of those files exist yet in this build. Real implementations plug
 // in later without this file changing:
 //
@@ -16,7 +16,7 @@
 //   `AssignmentStore`                          -> agent L (ledger capture,
 //                                                  `db/repository.rs` bus_*)
 //   `LedgerAdmission`                          -> `FjallLedgerAdmission`
-//                                                  below IS the real impl —
+//                                                  below IS the real impl -
 //                                                  `SyncLedgerStore::
 //                                                  list_outbox_for_operation`
 //                                                  (PLAN-M2 §1c) was already
@@ -26,14 +26,14 @@
 // Dial direction (resolved here, since it is not literally spelled out
 // anywhere frozen): the LEADER's manager dials every OTHER replica
 // (`Transport::open_stream`, matching `IrohMeshManager::connect_bus`'s doc
-// — "calls this once per (org, topic, partition, follower) stream it needs
-// to establish"); the FOLLOWER side never dials, it only accepts — the
+// - "calls this once per (org, topic, partition, follower) stream it needs
+// to establish"); the FOLLOWER side never dials, it only accepts - the
 // accept path (`accept_stream`) reads the first frame (`ReplHello`) and
 // routes it to that partition's `FollowerRunner`. This is the only
 // self-consistent reading of "accept handler ... routes to the right
 // partition's follower runner": if the follower dialed instead, an
 // accepted connection would belong to the LEADER side, not a follower
-// runner. `LeoQuery`/`LeoReply` during an election are the one exception —
+// runner. `LeoQuery`/`LeoReply` during an election are the one exception -
 // the CANDIDATE dials every other replica directly for those, regardless
 // of normal leader/follower roles (K-M2-3).
 //
@@ -75,44 +75,44 @@ use crate::bus::{
 use crate::mesh::iroh_manager::{IrohMeshEvent, IrohMeshManager};
 use crate::sync::ledger::{OperationId, SyncLedgerStore};
 
-/// `(org_id, topic, partition)` — the registry's key everywhere in this
+/// `(org_id, topic, partition)` - the registry's key everywhere in this
 /// file.
 ///
 /// plan-app-platform §1.6 asks for a 4-tuple with `BusInstanceId` leading.
 /// Checked against the actual W4 shape instead of widening on the plan's
 /// word alone: `ReplicationManager::registry` (below) is a field of ONE
 /// `ReplicationManager`, and W4 gives every running TentaBus instance its
-/// own manager with its own `registry` — `ReplicationManagerConfig::
+/// own manager with its own `registry` - `ReplicationManagerConfig::
 /// instance_id`'s doc, `bus/replication/init.rs::init` (one manager per
 /// `PartitionProvider::instance_id()`). No structure keyed by
-/// `PartitionKey` is ever process-global or shared across two managers —
+/// `PartitionKey` is ever process-global or shared across two managers -
 /// `AssignmentStore`/`LedgerAdmission` are shared (one ledger backs every
 /// instance), but every one of their methods already takes `instance_id`
 /// as an explicit argument (`AssignmentStore::get`'s own doc), never folds
 /// it into a `PartitionKey`. So a 3-tuple is sufficient PROVIDED the one
-/// thing that used to route by `PartitionKey` alone — the mesh's single
+/// thing that used to route by `PartitionKey` alone - the mesh's single
 /// `ALPN_BUS` accept handler, formerly `ReplicationManager::
-/// install_accept_handler` — now demuxes by instance FIRST, before any
+/// install_accept_handler` - now demuxes by instance FIRST, before any
 /// `PartitionKey` lookup: `replication::router` reads the first frame's
 /// `instance_id`, resolves the target manager, and only THEN hands the
 /// frame to that manager's own `accept_hello`/`answer_leo_query`, which
 /// look the rest up by this 3-tuple inside a registry only that one
 /// instance's manager owns. `accept_hello`/`answer_leo_query` also recheck
 /// the frame's `instance_id` against `self.instance_id` on their own
-/// (belt-and-suspenders — the same "nothing may ever mix" reasoning as
+/// (belt-and-suspenders - the same "nothing may ever mix" reasoning as
 /// `BusCallContext`/`check_instance`, §1.7), so a frame that somehow
 /// reached the wrong manager without going through the router is still
 /// refused, not silently answered from the wrong registry.
 ///
 /// This type would need widening to a 4-tuple the day any of the above
-/// stops being true — e.g. a single `ReplicationManager` ever serves more
+/// stops being true - e.g. a single `ReplicationManager` ever serves more
 /// than one instance's partitions in one `registry`, or a caller starts
 /// looking a partition up in this registry WITHOUT having first resolved
 /// the instance (bypassing `replication::router`).
 pub type PartitionKey = (String, String, u32);
 
 /// One side of a replication stream, already split so callers never touch
-/// `iroh::endpoint::{SendStream,RecvStream}` directly — real streams
+/// `iroh::endpoint::{SendStream,RecvStream}` directly - real streams
 /// (`IrohTransport`) and test duplexes (`tokio::io::split`) both produce
 /// this shape.
 pub type BusRecv = Box<dyn AsyncRead + Unpin + Send>;
@@ -180,7 +180,7 @@ const TRANSFER_CHECK_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// How long `accept_stream` holds a `ReplHello` for a partition this node's
 /// registry does not know yet, waiting for the ledger-materialized
-/// assignment row to appear — see `ReplicationManager::await_local_assignment`.
+/// assignment row to appear - see `ReplicationManager::await_local_assignment`.
 /// Two full `init::ASSIGNMENT_POLL_INTERVAL` ticks plus margin: long enough
 /// that a leader's dial never races this node's own materialization poll,
 /// short enough that a Hello for a partition nobody ever assigns here still
@@ -190,7 +190,7 @@ pub const ASSIGNMENT_AWAIT: Duration = Duration::from_millis(2_000);
 
 /// `await_local_assignment`'s own re-read tick, for the case where nothing
 /// local bumps `assignments_changed` (the row was materialized by the
-/// ledger's own apply path between two poll ticks — exactly the race this
+/// ledger's own apply path between two poll ticks - exactly the race this
 /// exists for).
 const ASSIGNMENT_AWAIT_RETRY: Duration = Duration::from_millis(100);
 
@@ -213,7 +213,7 @@ struct AckWait {
 /// this long, instead of timing out a write every remaining replica has.
 const ACKS_ALL_ISR_RECHECK: Duration = Duration::from_millis(50);
 
-/// The replica count `acks` asks for under `assignment` — recomputed for
+/// The replica count `acks` asks for under `assignment` - recomputed for
 /// every handle a wait moves onto, since a rebuild may have changed the
 /// replica set.
 /// `acks=all` counts the in-sync replicas the handle serves now
@@ -246,7 +246,7 @@ fn now_ms() -> i64 {
 
 /// Opens one bidi replication stream to `node_id`. The real implementor
 /// (`IrohTransport`, below) wraps `IrohMeshManager::connect_bus` + one
-/// `open_bi()`; tests use an in-memory duplex fake — this trait is the
+/// `open_bi()`; tests use an in-memory duplex fake - this trait is the
 /// only thing standing between the two, so nothing else in this file
 /// depends on `iroh` types.
 #[async_trait::async_trait]
@@ -272,14 +272,14 @@ pub trait Transport: Send + Sync {
 /// PLAN-M2 §1c's majority-admission proof, abstracted: "liczba wpisów
 /// `acknowledged == true` dla targetów z `replicas`". `admitted_by`
 /// returns the node ids the ledger's outbox reports as acknowledged for
-/// `op_id` — never including the local node itself (the op is local by
+/// `op_id` - never including the local node itself (the op is local by
 /// definition; `election::admitted_by_quorum` adds self back in).
 pub trait LedgerAdmission: Send + Sync {
     fn admitted_by(&self, op_id: OperationId) -> Vec<String>;
 }
 
 /// Partition assignment read/propose, abstracted over the ledger round
-/// trip (K-M2-4: capture -> ledger -> materializer, never a direct write —
+/// trip (K-M2-4: capture -> ledger -> materializer, never a direct write -
 /// there is deliberately no local-only write method on this trait). The
 /// materialized row reaches this node's registry through READS of this
 /// trait, never a callback from `sync/`: `init.rs`'s materialization poll
@@ -293,7 +293,7 @@ pub trait LedgerAdmission: Send + Sync {
 /// AssignmentStore for SqliteLedgerAssignmentStore` below is a trivial
 /// forwarding impl rather than a translation layer.
 pub trait AssignmentStore: Send + Sync {
-    /// plan-app-platform §7 W4: `instance_id` scopes the lookup — two
+    /// plan-app-platform §7 W4: `instance_id` scopes the lookup - two
     /// TentaBus instances never share a `PartitionKey`, but `manager.rs`'s
     /// own registry key (`(org, topic, partition)`) does not carry it, so
     /// every cold lookup against the store needs it passed in explicitly.
@@ -332,7 +332,7 @@ pub trait AssignmentStore: Send + Sync {
     }
     /// Submits `assignment` as a new ledger operation, returning its id for
     /// `LedgerAdmission::admitted_by` polling. Needs no separate instance
-    /// parameter — `assignment.instance_id` already carries it.
+    /// parameter - `assignment.instance_id` already carries it.
     fn propose(&self, assignment: PartitionAssignment) -> Result<OperationId, ReplError>;
 }
 
@@ -348,11 +348,11 @@ pub struct ReplicaProgress {
 /// This node's leader-role state for one partition (RL's `leader.rs`,
 /// wave 2). `spawn` (on `LeaderHandleFactory`) is expected to have already
 /// opened the local `Partition`, stamped `leader_epoch`, and started
-/// feeding `replica_streams` before returning — the promotion state
+/// feeding `replica_streams` before returning - the promotion state
 /// machine's `SetLeaderEpoch`/`StartFeeders` actions both collapse into
 /// this one call (see module header).
 pub trait LeaderHandle: Send + Sync {
-    /// Live ISR membership (this node included) — PLAN-M2 §1e/K-M2-2:
+    /// Live ISR membership (this node included) - PLAN-M2 §1e/K-M2-2:
     /// `preflight`'s `min_isr` gate and `snapshot()` both read THIS, not
     /// the static `PartitionAssignment.isr` the ledger last materialized,
     /// so a follower dropping out of (or rejoining) the ISR is visible
@@ -394,7 +394,7 @@ pub trait LeaderHandle: Send + Sync {
     /// with a human-readable reason (K-M2-2/PLAN-M2 §1f's
     /// `BusReplicaLagWire` UI surface). `Vec::new()` (the default here) is
     /// the right answer for any `LeaderHandle` with nothing more specific
-    /// to report — only the real `GlueLeaderHandle` (backed by
+    /// to report - only the real `GlueLeaderHandle` (backed by
     /// `PartitionLeader`'s own per-follower lag/ack-staleness bookkeeping)
     /// overrides this.
     fn lagging(&self) -> Vec<ReplicaLagInfo> {
@@ -418,11 +418,11 @@ pub trait LeaderHandle: Send + Sync {
     /// open replica stream sends the rows again.
     fn note_groups_changed(&self) {}
     /// K-M2-1: truncates `node`'s tail down to `to_offset` (a replica ahead
-    /// of the new leader's own `leo` — see `election.rs`'s header).
+    /// of the new leader's own `leo` - see `election.rs`'s header).
     fn send_truncate(&self, node: &str, to_offset: u64);
     /// The highest `leader_epoch` a peer has PROVED to be newer than this
     /// leader's own claim, by refusing its outbound `Hello` with
-    /// `ReplReject::StaleEpoch { have }` — the mirror of `FollowerRunner::
+    /// `ReplReject::StaleEpoch { have }` - the mirror of `FollowerRunner::
     /// last_hello_reject` for the leader side, and the signal
     /// `ReplicationManager::check_stale_leadership` steps down on. `None`
     /// (the default) means "no peer ever said so", which is the right
@@ -467,13 +467,13 @@ pub trait LeaderHandle: Send + Sync {
     /// Whether a majority of the replica set (this leader counted) has
     /// acknowledged recently enough for this leader to still be the live
     /// one. What `answer_leo_query` reports as `leading`: a leader that
-    /// stopped hearing its quorum — hung feeders, a partition — must stop
+    /// stopped hearing its quorum - hung feeders, a partition - must stop
     /// holding candidates off, or it could never be replaced.
     fn holds_quorum_lease(&self) -> bool;
     /// This handle became the one serving its partition: publishes admitted
     /// through it may now land (`Partition::open_leader_writes`). Called
     /// under the registry guard that installs it, and only for that one
-    /// handle — a spare spawned for the same term never opens them, so
+    /// handle - a spare spawned for the same term never opens them, so
     /// stopping the serving handle closes them however many spares linger.
     /// `stop()` closes what this opened.
     fn open_writes(&self);
@@ -492,11 +492,11 @@ pub trait LeaderHandle: Send + Sync {
 }
 
 /// This node's follower-role state for one partition (RF's `follower.rs`,
-/// wave 2) — one instance per accepted leader stream.
+/// wave 2) - one instance per accepted leader stream.
 pub trait FollowerRunner: Send + Sync {
     fn leo(&self) -> u64;
     fn hw(&self) -> u64;
-    /// `leader_lease_ms = 3000` watchdog (PLAN §4.3) — `manager.rs` polls
+    /// `leader_lease_ms = 3000` watchdog (PLAN §4.3) - `manager.rs` polls
     /// this rather than tracking heartbeat timestamps itself, so the
     /// watchdog stays entirely RF's concern. Also `true` once the stream
     /// itself has died on a transport error: a leader that closed the
@@ -505,12 +505,12 @@ pub trait FollowerRunner: Send + Sync {
     /// spawn`'s exit match says why).
     fn lease_expired(&self) -> bool;
     /// The leader epoch the local log was last written under
-    /// (`Partition::log_epoch`, `election::LogPosition::epoch`) — not the
+    /// (`Partition::log_epoch`, `election::LogPosition::epoch`) - not the
     /// epoch the accepted `Hello` stamped.
     fn log_epoch(&self) -> u32;
     /// `Partition::committed_offset` of the followed partition.
     fn committed(&self) -> u64;
-    /// `IrohMeshEvent::PeerDisconnected` accelerator (PLAN-M2 §1b) — a
+    /// `IrohMeshEvent::PeerDisconnected` accelerator (PLAN-M2 §1b) - a
     /// hint, not a verdict: the real lease timer is still authoritative,
     /// this just lets a runner treat the lease as expired sooner than
     /// 3000 ms when the transport already knows the leader is gone.
@@ -528,12 +528,12 @@ pub trait FollowerRunner: Send + Sync {
         None
     }
     /// The `ReplReject` reason of the most recent refused `Hello` on this
-    /// partition's follower side, if any — the accept path's own record of
+    /// partition's follower side, if any - the accept path's own record of
     /// WHY the last leader dial-in was turned away (P8 diagnosis aid: the
     /// epoch a NEWER leader advertised in that Hello is the epoch this node
     /// must adopt/fence to, and the reason distinguishes a genuine fencing
     /// from a stale probe). `None` (the default) means "nothing was ever
-    /// refused on this entry" — the right answer for any runner that never
+    /// refused on this entry" - the right answer for any runner that never
     /// rejects.
     fn last_hello_reject(&self) -> Option<ReplReject> {
         None
@@ -549,7 +549,7 @@ pub trait LeaderHandleFactory: Send + Sync {
     ) -> Result<Box<dyn LeaderHandle>, ReplError>;
     /// Same contract as `spawn`, but the factory MAY defer stamping the
     /// local `leader_epoch` (an engine writer-thread round trip that
-    /// persists meta) until after this call returns — the promotion path
+    /// persists meta) until after this call returns - the promotion path
     /// uses it because it runs on the manager's async task while peers are
     /// already waiting out an election, and blocking that task on the
     /// partition's writer mutex can hold an inbound stream's accept or the
@@ -588,15 +588,15 @@ pub trait FollowerRunnerFactory: Send + Sync {
     /// `check_leases` treats its lease as expired, counted from when the
     /// entry was left without a runner. Without it a node whose leader died
     /// before dialing it would have no lease to expire and would never
-    /// stand for election. It must outlast a LIVE leader's redial — the
+    /// stand for election. It must outlast a LIVE leader's redial - the
     /// runner lease plus the leader's longest reconnect backoff and a
-    /// connect attempt — or every restart of a follower would elect over
+    /// connect attempt - or every restart of a follower would elect over
     /// a healthy leader.
     fn undialed_lease(&self) -> Duration;
     /// How long after this process started a candidate that has not heard from
     /// the partition's leader since, and that no other replica answered, keeps
     /// from standing. A restarted follower's link to a live leader may be slow
-    /// to come up — a `LeoQuery` that outlasts its budget looks exactly like a
+    /// to come up - a `LeoQuery` that outlasts its budget looks exactly like a
     /// dead leader, and at RF <= 2 one replica acts alone
     /// (`election::availability_quorum`), so the candidate would depose a
     /// leader that is alive. Until it has heard the leader once, or the grace
@@ -628,8 +628,8 @@ pub trait FollowerRunnerFactory: Send + Sync {
     /// Whether, since this process started, this node's copy of the partition
     /// has reached the high watermark a leader reported to it, or this node
     /// has led it. A node that has not may be missing records the leader
-    /// acknowledged while it was away — the persisted in-sync set still
-    /// names it, because only the leader knows the live one — so it must not
+    /// acknowledged while it was away - the persisted in-sync set still
+    /// names it, because only the leader knows the live one - so it must not
     /// stand: its win would replace the log that holds them. The default
     /// (`true`) is for factories that track nothing.
     fn caught_up_since_start(&self, assignment: &PartitionAssignment) -> bool {
@@ -668,7 +668,7 @@ pub trait FollowerRunnerFactory: Send + Sync {
     /// pool.
     fn cut_to_committed(&self, assignment: &PartitionAssignment) -> Result<LogPosition, ReplError>;
     /// Raises the local partition's recognized leader epoch to `epoch`
-    /// (never lowers it) and returns the epoch it recognizes afterwards —
+    /// (never lowers it) and returns the epoch it recognizes afterwards -
     /// higher than `epoch` when a newer term was already recognized. A write
     /// this node admitted as leader of an older term is refused from then
     /// on (`Partition::append_batch_as_leader`), and so is every `Hello` and
@@ -681,7 +681,7 @@ pub trait FollowerRunnerFactory: Send + Sync {
         assignment: &PartitionAssignment,
         epoch: u32,
     ) -> Result<u32, ReplError>;
-    /// The widest random delay before this node stands for a partition —
+    /// The widest random delay before this node stands for a partition -
     /// drawn afresh when its lease expires and after it loses to a newer
     /// promise (`PartitionEntry::stand_after`). Small against the lease: it
     /// only has to break ties between replicas whose leases ran out
@@ -711,12 +711,12 @@ enum Promise {
 pub trait ReplAudit: Send + Sync {
     /// `reason` is the `bus.leader.failover` audit contract's trailing
     /// `reason=<token>` field (`dispatch/bus.rs`'s `BUS_FAILOVER_AUDIT_
-    /// ACTION` doc, agent P) — added here (M2 wave 2, agent G) rather than
+    /// ACTION` doc, agent P) - added here (M2 wave 2, agent G) rather than
     /// hardcoded by the implementor, since this file is the only caller
     /// that knows WHY a promotion happened; today that is always
     /// `"lease_expired"` (`execute_promotion_actions`'s only trigger is
     /// `run_election`, itself only ever driven by `PromotionEvent::
-    /// LeaseExpired` — no other promotion trigger exists in this build).
+    /// LeaseExpired` - no other promotion trigger exists in this build).
     #[allow(clippy::too_many_arguments)]
     fn failover(
         &self,
@@ -773,7 +773,7 @@ struct PartitionEntry {
     /// stale (`check_stale_leadership`): its log may end in a tail no
     /// majority ever held, written under a term that is over. Cleared once
     /// that tail is dealt with: cut back to the committed offset
-    /// (`cut_stepped_down_log`, retried every lease tick) — or, when a newer
+    /// (`cut_stepped_down_log`, retried every lease tick) - or, when a newer
     /// leader's `Hello` got here first, left to that leader, whose
     /// handshake reconciles by the epochs the records were written in
     /// (`Partition::log_epoch`), dropped stream or not. Cutting under a live
@@ -802,7 +802,7 @@ struct PartitionEntry {
     quorum_lost_since: Option<Instant>,
     /// This node gave up leading this partition at this epoch
     /// (`check_quorum_leases`). A ledger row naming this node leader at that
-    /// epoch or earlier makes it a follower, not a leader again — otherwise
+    /// epoch or earlier makes it a follower, not a leader again - otherwise
     /// the next poll would restore exactly the leadership it just left.
     abdicated_epoch: Option<u32>,
     /// The newest term this node's partition was promised to: its own
@@ -811,7 +811,7 @@ struct PartitionEntry {
     /// (`AbandonReason::NewerTerm`). A `Hello` of an earlier term is refused
     /// before it can displace anything here, a promotion below it yields,
     /// and this node's next candidacy stands above it unless it is its own
-    /// (`election::candidacy_epoch`). In memory only — the durable promise
+    /// (`election::candidacy_epoch`). In memory only - the durable promise
     /// is the partition's recognized epoch, which the follower stream checks
     /// on every `Hello` and every append; after a restart a candidacy below
     /// it learns it from its own refused self-fence.
@@ -852,8 +852,8 @@ fn incarnation_matches(hello: &ReplHello, held: &PartitionAssignment) -> bool {
 /// The ledger materializer's admission order for leadership claims
 /// (`core_materializer::apply_bus_partition_assignment`): a higher epoch
 /// wins, and at an equal epoch the lexicographically lower leader node id
-/// wins. An empty `current` leader — a node that stepped down without
-/// learning its successor (`check_stale_leadership`) — is outranked by every
+/// wins. An empty `current` leader - a node that stepped down without
+/// learning its successor (`check_stale_leadership`) - is outranked by every
 /// named leader of the same epoch.
 fn claim_outranks(epoch: u32, leader: &str, current: &PartitionAssignment) -> bool {
     epoch > current.leader_epoch
@@ -862,14 +862,14 @@ fn claim_outranks(epoch: u32, leader: &str, current: &PartitionAssignment) -> bo
 }
 
 /// `claim_outranks`' complement for a claim that is neither newer nor the
-/// same one — the one kind `apply_assignment` and `accept_hello` refuse.
+/// same one - the one kind `apply_assignment` and `accept_hello` refuse.
 fn claim_superseded(epoch: u32, leader: &str, current: &PartitionAssignment) -> bool {
     let same = epoch == current.leader_epoch && leader == current.leader_node_id;
     !same && !claim_outranks(epoch, leader, current)
 }
 
 /// `claim_superseded` for a whole ledger row: the topic incarnation decides
-/// first (`PartitionAssignment::topic_generation` — a re-created topic
+/// first (`PartitionAssignment::topic_generation` - a re-created topic
 /// restarts at epoch 1), the claim order only within one incarnation.
 fn assignment_superseded(incoming: &PartitionAssignment, current: &PartitionAssignment) -> bool {
     match incoming.topic_generation.cmp(&current.topic_generation) {
@@ -919,7 +919,7 @@ const MAX_HELLO_TERM_LEAD: u32 = 2;
 ///   simply has not reached this node yet, and electing over it would only
 ///   produce a claim the ledger refuses.
 /// - A peer that answers as the leader at this node's epoch (or later) is
-///   the leader alive — silence on this node's follower stream means its
+///   the leader alive - silence on this node's follower stream means its
 ///   dial has not landed yet (a restart, a reconnect backoff), not that it
 ///   is gone. On a caught-up partition the tie-break would otherwise hand
 ///   leadership to whichever lower-id follower restarted.
@@ -988,10 +988,10 @@ fn restart_grace_open(since_start: Duration, grace: Duration, leader_alive: bool
 
 pub struct ReplicationManagerConfig {
     /// plan-app-platform §1.6/§7 W4/W5: which TentaBus instance this
-    /// manager serves (from `PartitionProvider::instance_id()`) — ONE
+    /// manager serves (from `PartitionProvider::instance_id()`) - ONE
     /// manager per running instance (`init::init` builds exactly one),
     /// never shared. Two roles: (1) `PartitionKey`'s own doc explains why
-    /// this manager's `registry` needs no instance component of its own —
+    /// this manager's `registry` needs no instance component of its own -
     /// this field IS that component, held once per manager instead of once
     /// per entry; (2) the manager's own source of truth for every
     /// `AssignmentStore` call it makes without an existing
@@ -1050,7 +1050,7 @@ pub struct ReplicationManager {
     /// M2 wave 2 (agent G, `init.rs`): every background task `replication::
     /// init` spawns against this manager (lease-check loop, mesh-event
     /// forwarding, ledger-materialization poll) watches this token rather
-    /// than owning its own — `shutdown()` cancels it once, and every task
+    /// than owning its own - `shutdown()` cancels it once, and every task
     /// (regardless of which one spawned it or in what order) observes the
     /// cancellation on its next `select!` iteration. Also cheaply cloned
     /// out via `shutdown_token()` for a caller (`init.rs`) that wants to
@@ -1064,7 +1064,7 @@ pub struct ReplicationManager {
     /// `ASSIGNMENT_AWAIT_RETRY` later.
     assignments_changed: watch::Sender<()>,
     /// M2 (PLAN §8.4): running total of times a partition's ISR membership
-    /// shrank, across every partition this manager touches — feeds
+    /// shrank, across every partition this manager touches - feeds
     /// `tentaflow_bus_isr_shrink_total`. Bumped from `evict_node_from_
     /// replica_sets` (a node dropped entirely) and `reassign` (an admin
     /// replica-set change that narrows the ISR): those are the only two
@@ -1073,7 +1073,7 @@ pub struct ReplicationManager {
     /// which this registry does not own and has no single choke point to
     /// observe from here). A follower dropping out of the LIVE ISR without
     /// ever being evicted or reassigned out (e.g. falling behind on lag) is
-    /// therefore not counted — an honest undercount rather than a
+    /// therefore not counted - an honest undercount rather than a
     /// fabricated precise one.
     isr_shrink_total: AtomicU64,
     /// Source of `PartitionEntry::leadership` values; monotonic, so a
@@ -1430,7 +1430,7 @@ impl ReplicationManager {
         &self.local_node_id
     }
 
-    /// Which TentaBus instance this manager serves — `replication::router`'s
+    /// Which TentaBus instance this manager serves - `replication::router`'s
     /// `MANAGERS` key and `replication::stop`'s `router::unregister` both
     /// need it back out of an `Arc<ReplicationManager>` alone.
     pub fn instance_id(&self) -> &str {
@@ -1439,7 +1439,7 @@ impl ReplicationManager {
 
     /// Cloneable cancellation signal for `init.rs`'s background tasks
     /// (lease-check loop, mesh-event forwarding, ledger-materialization
-    /// poll) — see `shutdown`'s own field doc.
+    /// poll) - see `shutdown`'s own field doc.
     pub fn shutdown_token(&self) -> CancellationToken {
         self.shutdown.clone()
     }
@@ -1447,7 +1447,7 @@ impl ReplicationManager {
     /// `replication::stop`'s implementation: cancels every background task
     /// watching `shutdown_token()` and stops every partition this node
     /// currently leads or follows (each `LeaderHandle`/`FollowerRunner`'s
-    /// own `stop()` — the glue's concrete impls, agent G — both abort
+    /// own `stop()` - the glue's concrete impls, agent G - both abort
     /// their tasks and best-effort flush the partition's persisted meta).
     /// Idempotent: cancelling an already-cancelled `CancellationToken` and
     /// stopping an already-empty registry are both no-ops.
@@ -1466,25 +1466,25 @@ impl ReplicationManager {
     /// Reads the first frame of a newly accepted bi-stream and routes it:
     /// a `ReplHello` goes to the matching partition's `FollowerRunner`
     /// (rejecting with the specific `ReplReject` reason otherwise), and a
-    /// `LeoQuery` — the K-M2-3 exception to the Hello-first rule, the
-    /// CANDIDATE dialing this node directly for its pre-vote — is answered
+    /// `LeoQuery` - the K-M2-3 exception to the Hello-first rule, the
+    /// CANDIDATE dialing this node directly for its pre-vote - is answered
     /// from this node's own replication state. Anything else is dropped
     /// silently.
     ///
     /// plan-app-platform §1.6/W5: this is no longer how a REAL accepted
-    /// mesh connection reaches a manager — the mesh's single `ALPN_BUS`
+    /// mesh connection reaches a manager - the mesh's single `ALPN_BUS`
     /// accept slot is installed once by `replication::router::register`,
     /// which reads the first frame itself (to learn WHICH instance's
     /// manager to hand the rest of the stream to, since N instances now
     /// share that one slot) and calls `accept_hello`/`answer_leo_query`
     /// directly. `accept_stream` stays exactly as it was for the
-    /// single-manager in-memory-duplex tests that call it — a manager that
+    /// single-manager in-memory-duplex tests that call it - a manager that
     /// already knows which instance it is needs no demux step of its own.
     ///
     /// The LeoQuery arm is the fix for the P8 election tie (M2-WYNIKI,
     /// "remis dwóch samoelekcji"): before it existed, a candidate's
     /// `LeoQuery` arrived on a fresh stream whose FIRST frame is not a
-    /// `Hello`, hit the old `_ => return` arm, and was never answered — so
+    /// `Hello`, hit the old `_ => return` arm, and was never answered - so
     /// every candidate saw an empty reply set, `choose_candidate` fell
     /// back to self on BOTH survivors of a crashed leader, and both
     /// proposed the same next epoch. The node-id tie-break in
@@ -1526,7 +1526,7 @@ impl ReplicationManager {
     /// partitions handing over a publish. Refused unless the request names
     /// this instance and environment and its sender replicates every
     /// partition it targets (a node outside the replica set has no business
-    /// writing to it); everything else — authorization, policies, quotas —
+    /// writing to it); everything else - authorization, policies, quotas -
     /// is the publish pipeline's own, run on a blocking thread because
     /// `publish` is synchronous. One request, one reply, then the stream is
     /// finished.
@@ -1669,13 +1669,13 @@ impl ReplicationManager {
     /// (it is by definition caught up with itself) and, while its handle
     /// serves and still hears its quorum (`LeaderHandle::
     /// holds_quorum_lease`), `leading: true`; a
-    /// `Follower` reports its runner's state — or, with no runner attached,
+    /// `Follower` reports its runner's state - or, with no runner attached,
     /// its local log's (`local_log_position`), never zeros: a zero would
     /// hide a replica that is ahead from the candidate's truncation.
     /// `log_epoch` is the epoch that log was last written under, which the
     /// candidate ranks logs by (`election::LogPosition::rank`). `in_isr` is
-    /// this node's last-known ISR membership per the assignment — the
-    /// same advisory self-report `ReplLeoReply.in_isr` documents — never
+    /// this node's last-known ISR membership per the assignment - the
+    /// same advisory self-report `ReplLeoReply.in_isr` documents - never
     /// consulted by `choose_candidate` (K-M2-3: candidacy safety comes
     /// from the candidate's own ISR view). An unknown partition answers
     /// zeros so the candidate's deadline resolves instead of hanging. The
@@ -1683,8 +1683,8 @@ impl ReplicationManager {
     /// follow-up.
     ///
     /// A query naming a candidacy (`ReplLeoQuery::candidate_epoch`) that this
-    /// node would not defer to a live leader is promised first — the local
-    /// partition refuses every leader of an earlier term from then on — and
+    /// node would not defer to a live leader is promised first - the local
+    /// partition refuses every leader of an earlier term from then on - and
     /// only then is the log read, so the answer describes a log no earlier
     /// term can still append to. Asked for a promise it cannot make durable,
     /// this node does not answer at all: counted among the candidate's
@@ -1694,12 +1694,12 @@ impl ReplicationManager {
     /// environment field, and the mesh's pre-ALPN trust/env gate
     /// (`IrohMeshManager`'s accept arm, PLAN-M2 §1d) has already fenced
     /// cross-environment connections before a stream ever reaches this
-    /// function — the same trust level every other frame on this ALPN
+    /// function - the same trust level every other frame on this ALPN
     /// assumes.
     ///
     /// `pub(crate)`: `replication::router` calls this directly for a
     /// `LeoQuery` it has already matched to this manager's own
-    /// `instance_id` (§1.6's demux) — see this method's own instance check
+    /// `instance_id` (§1.6's demux) - see this method's own instance check
     /// below for why that match is re-verified here too, not just trusted.
     pub(crate) async fn answer_leo_query(
         &self,
@@ -1710,7 +1710,7 @@ impl ReplicationManager {
         // plan-app-platform §1.6 belt-and-suspenders: `replication::router`
         // already matched `query.instance_id` to route the frame here, but
         // `accept_stream`'s own single-manager tests call this without
-        // going through the router at all — and either way, `ReplLeoReply`
+        // going through the router at all - and either way, `ReplLeoReply`
         // has no `reject` field to name a mismatch on, so a wrong instance
         // is folded into the SAME "unknown partition" zero-reply an absent
         // registry entry already produces, never evaluated against THIS
@@ -1720,7 +1720,7 @@ impl ReplicationManager {
         // Promised only when the answer will not make the candidate defer
         // (`election_deferral`): a candidate that defers never proposes, and
         // a promise made to it would only fence out the leader it defers to
-        // — a live one, or the newer term its stale view has not reached.
+        // - a live one, or the newer term its stale view has not reached.
         // Judged here and again when the reply is built; a leader that turns
         // up in between only finds its next append refused, which is the
         // promise doing its job.
@@ -1795,8 +1795,8 @@ impl ReplicationManager {
         // the partition, which may touch the disk.
         let mut read_local = None;
         // A manager that has shut down serves nothing: it answers the way the
-        // router answers for an instance no longer registered, so its log —
-        // no longer fed, no longer leading — is not weighed as a candidate's.
+        // router answers for an instance no longer registered, so its log -
+        // no longer fed, no longer leading - is not weighed as a candidate's.
         let mut reply = if !serving {
             zeros
         } else {
@@ -1875,7 +1875,7 @@ impl ReplicationManager {
             }
         }
         // Asked for a promise, the answer carries exactly what was promised
-        // now — or, when nothing was, only a promise newer than the one
+        // now - or, when nothing was, only a promise newer than the one
         // asked for, which stops the candidacy. Never an earlier promise of
         // the very epoch asked for: without having been made again now it
         // may belong to another candidate, and a vote would count it
@@ -1932,7 +1932,7 @@ impl ReplicationManager {
             self.alone.remove(key);
             tracing::info!(
                 org_id = %key.0, topic = %key.1, partition = key.2, peer = %sender, epoch,
-                "replication: committing alone — the follower is stopping"
+                "replication: committing alone - the follower is stopping"
             );
         }
         granted
@@ -2058,7 +2058,7 @@ impl ReplicationManager {
     /// This node's own log of `assignment`'s partition, read from the local
     /// partition on the blocking pool: opening a partition that is not open
     /// yet reads (and for a dropped incarnation removes) files, which must
-    /// not stall a runtime worker — least of all inside the candidate's
+    /// not stall a runtime worker - least of all inside the candidate's
     /// `LeoQuery` budget.
     async fn local_log_position(
         &self,
@@ -2082,14 +2082,14 @@ impl ReplicationManager {
     /// `pub(crate)`: `replication::router` calls this directly for a
     /// `Hello` it has already matched to this manager's own `instance_id`
     /// (§1.6's demux). The instance check just below is re-verified here
-    /// anyway — the same "nothing may ever mix" defense in depth
+    /// anyway - the same "nothing may ever mix" defense in depth
     /// `BusCallContext`/`check_instance` applies at the engine layer (§1.7)
-    /// — so a `Hello` that reaches this manager WITHOUT having gone through
+    /// - so a `Hello` that reaches this manager WITHOUT having gone through
     /// the router (a direct test call, or a future bug) is still refused
     /// rather than answered from a registry that is not its own.
     ///
     /// `remote_node_id` is the dialing peer's authenticated mesh identity
-    /// (the iroh endpoint id, which IS the node id in this mesh — see
+    /// (the iroh endpoint id, which IS the node id in this mesh - see
     /// `IrohMeshManager::node_id`). A leader always dials its followers
     /// itself, so a `Hello` naming any other leader is refused before it can
     /// fence, adopt or be followed.
@@ -2106,7 +2106,7 @@ impl ReplicationManager {
             // route the frame HERE (so this branch means the router itself
             // has a bug) or when a caller drives `accept_hello` directly
             // without going through the router at all (a direct test call,
-            // or a future bug) — either way it is the one mechanism
+            // or a future bug) - either way it is the one mechanism
             // enforcing "two instances must never see each other's data"
             // firing on its own manager, and previously left no trace.
             tracing::warn!(
@@ -2115,7 +2115,7 @@ impl ReplicationManager {
                 leader_node_id = %hello.leader_node_id,
                 org_id = %hello.org_id, topic = %hello.topic, partition = hello.partition,
                 "replication: accept_hello refused a Hello naming a different instance \
-                 than this manager's own — replying UnknownInstance"
+                 than this manager's own - replying UnknownInstance"
             );
             let ack = reject_ack(self.local_env, ReplReject::UnknownInstance);
             let _ = frames::write_frame(&mut send, &ReplFrame::HelloAck(ack)).await;
@@ -2220,25 +2220,25 @@ impl ReplicationManager {
             }
         }
 
-        // P8 exclusive promotion, half 1 — fencing ON the Hello. A node
+        // P8 exclusive promotion, half 1 - fencing ON the Hello. A node
         // that currently serves this partition as LEADER but is staring at
         // another node's leader Hello is by definition in a two-leader
         // state (the peer would not dial unless it also believes it leads,
-        // e.g. two simultaneous self-elections at the same epoch — the
+        // e.g. two simultaneous self-elections at the same epoch - the
         // exact signature the 3-process chaos run measured). Resolve it
         // deterministically with the SAME rule the ledger's materializer
         // gate applies (`core_materializer::apply_bus_partition_assignment`):
         // the strictly higher epoch wins, and at an equal epoch the
         // lexicographically lower leader node id wins. The LOSER fences
-        // itself — stops its own leader handle, adopts the peer's view as
-        // its assignment, and continues into the normal follower accept —
+        // itself - stops its own leader handle, adopts the peer's view as
+        // its assignment, and continues into the normal follower accept -
         // instead of answering `NotAReplica` forever, which is what turned
         // the transient dual-election into a ~48 s mutual-refusal livelock
         // where neither side ever re-formed an ISR.
         //
         // This is deliberately NOT a widening of Hello acceptance: the
         // incoming leader must still prove it claims THIS node's
-        // membership (`self` in `hello.replicas` — checked here and again
+        // membership (`self` in `hello.replicas` - checked here and again
         // by the follower stream's own four checks), and a peer that does
         // NOT beat this node by the deterministic rule still gets the
         // plain `NotAReplica`/`StaleEpoch` rejection it always got.
@@ -2253,7 +2253,7 @@ impl ReplicationManager {
                 && !promise_refuses(&entry, &hello)
                 && claim_outranks(hello.leader_epoch, &hello.leader_node_id, &entry.assignment)
             {
-                // Stop serving first (`stop` aborts the feeder tasks — no
+                // Stop serving first (`stop` aborts the feeder tasks - no
                 // further bytes leave this node under the old claim), then
                 // adopt the peer's view so the accept below sees a
                 // `Follower` entry at the peer's epoch.
@@ -2298,8 +2298,8 @@ impl ReplicationManager {
         }
 
         // Judged and adopted under ONE write guard. They used to be two
-        // guards — a read for the verdict, then a write to adopt the Hello's
-        // term — and a promotion of this node landing in between flipped the
+        // guards - a read for the verdict, then a write to adopt the Hello's
+        // term - and a promotion of this node landing in between flipped the
         // entry to `Leader` at the same epoch: the second guard saw a claim
         // that outranks it, adopted the peer's assignment, attached the
         // follower runner and left `role = Leader` with this node's own
@@ -2359,7 +2359,7 @@ impl ReplicationManager {
             }
             Some(mut entry) => {
                 // An accepted Hello from a term this entry does not know yet
-                // — the ledger row for it has not reached this node — is the
+                // - the ledger row for it has not reached this node - is the
                 // term this node now actually follows, so the registry
                 // adopts it the way the leader-side fence above does. Left at
                 // the older row, `role()` named a leader this node no longer
@@ -2442,7 +2442,7 @@ impl ReplicationManager {
     /// ledger-materialized row instead of against this node's own startup
     /// lag.
     ///
-    /// WHY. A follower never dials (module header) — `apply_assignment`'s
+    /// WHY. A follower never dials (module header) - `apply_assignment`'s
     /// `LocalRole::Follower` arm registers the entry and waits for the
     /// leader to arrive. So a leader that dials BEFORE this node's
     /// materialization poll has run used to be bounced with a flat
@@ -2454,12 +2454,12 @@ impl ReplicationManager {
     /// reported its role: the roles had converged locally, the leader's
     /// live ISR had not, because its only dial was already spent.
     ///
-    /// HOW, cheapest first — and it never sleeps blindly:
+    /// HOW, cheapest first - and it never sleeps blindly:
     ///  1. registry already has `key` -> return (every stream that is not
-    ///     racing startup, which is all of them in steady state) — re-checked
+    ///     racing startup, which is all of them in steady state) - re-checked
     ///     on every wake, so a poll apply ends the wait immediately;
-    ///  2. `AssignmentStore::get` — the same `bus_partition_assignments`
-    ///     table the poll reads, one indexed row here — already has a row
+    ///  2. `AssignmentStore::get` - the same `bus_partition_assignments`
+    ///     table the poll reads, one indexed row here - already has a row
     ///     listing this node -> `apply_assignment` it NOW, zero waiting;
     ///  3. no row yet -> re-check (2) on every `assignments_changed` bump
     ///     (any local apply, including the poll loop's) or every
@@ -2467,7 +2467,7 @@ impl ReplicationManager {
     ///
     /// A row that exists but does not list this node returns immediately:
     /// "not a replica of this" is an answer, not a race to wait out. So
-    /// does the timeout — the caller's verdict still rejects with
+    /// does the timeout - the caller's verdict still rejects with
     /// `TopicUnknown`, just only after the ledger had a chance to say
     /// otherwise. Every exit here is bounded and none of them acks a
     /// partition this node does not have.
@@ -2482,8 +2482,8 @@ impl ReplicationManager {
         loop {
             // The registry is what the caller actually reads, so re-check it
             // (not just the store) on every wake: whoever applied the
-            // assignment — `init.rs`'s poll, a local `create_topic`, a
-            // racing Hello — is what ends this wait, and ending it on the
+            // assignment - `init.rs`'s poll, a local `create_topic`, a
+            // racing Hello - is what ends this wait, and ending it on the
             // bump rather than at the next tick is the whole point of
             // watching `assignments_changed` at all.
             if self.registry.contains_key(key) {
@@ -2522,10 +2522,10 @@ impl ReplicationManager {
     }
 
     /// Applies a `PartitionAssignment` (from ledger materialization or a
-    /// local `create_topic`) — decides this node's role and reconciles the
+    /// local `create_topic`) - decides this node's role and reconciles the
     /// registry entry to match. Tears down and rebuilds whenever anything
     /// about the assignment or the resulting role actually changed (no
-    /// incremental reconciliation in this wave — assignment changes are
+    /// incremental reconciliation in this wave - assignment changes are
     /// rare, not a hot path).
     ///
     /// NON-NEGOTIABLE: the registry entry is removed and re-inserted with
@@ -2534,7 +2534,7 @@ impl ReplicationManager {
     /// 3-process chaos run (`/tmp/g3_chaos_final.log`): the previous
     /// version dialed every replica synchronously between the remove and
     /// the insert, and the dial to the KILLED leader ran out iroh's ~40 s
-    /// QUIC connect timeout — leaving the partition's registry entry GONE
+    /// QUIC connect timeout - leaving the partition's registry entry GONE
     /// (every publish refused `leader_node_id=None, leader_epoch=0`,
     /// 249 of them from node b) for exactly as long as the dead peer's
     /// connect took to fail, and gating the winner's own serving
@@ -2545,7 +2545,7 @@ impl ReplicationManager {
     /// serving path.
     ///
     /// W5 review finding D2: `assignment.instance_id` is checked against
-    /// `self.instance_id` before anything else below — this is the ONLY
+    /// `self.instance_id` before anything else below - this is the ONLY
     /// function that inserts into `registry`, keyed purely on
     /// `(org_id, topic, partition)` with no instance component of its own
     /// (`PartitionKey`'s own doc, above). A caller that hands this manager
@@ -2554,7 +2554,7 @@ impl ReplicationManager {
     /// symmetric to amendment 9e) would otherwise spawn a `LeaderHandle`
     /// for ANOTHER instance's partition, start feeding it, and then reject
     /// that other instance's real leader's `Hello` with `UnknownInstance`
-    /// forever — silent wrong-instance leadership plus a permanently
+    /// forever - silent wrong-instance leadership plus a permanently
     /// fenced real one. `PartitionKey`'s doc promises this manager's
     /// registry never crosses instances; this is where that promise is
     /// actually enforced for the assignment-write path (the frame-receive
@@ -2566,7 +2566,7 @@ impl ReplicationManager {
                 manager_instance_id = %self.instance_id,
                 org_id = %assignment.org_id, topic = %assignment.topic, partition = assignment.partition,
                 "replication: apply_assignment refused a row for a different instance \
-                 (caller bug — every assignment reaching this manager must already be \
+                 (caller bug - every assignment reaching this manager must already be \
                  filtered by instance_id)"
             );
             return;
@@ -2580,8 +2580,8 @@ impl ReplicationManager {
         // ledger row this call carries: a winning peer's `Hello` fences this
         // node straight to the peer's term (`accept_hello`) and a refused
         // `Hello` raises it on step-down, both before the ledger delivers
-        // that term's row. Applying the older row afterwards — typically
-        // this node's own create-time placement — re-promoted a follower to
+        // that term's row. Applying the older row afterwards - typically
+        // this node's own create-time placement - re-promoted a follower to
         // a superseded term and tore down the live leader's stream mid-write
         // until its own stale `Hello` was refused again. Checked here for the
         // log line and again under each write guard below, since an adoption
@@ -2591,8 +2591,8 @@ impl ReplicationManager {
             .get(&key)
             .map(|e| e.assignment.topic_generation);
         if current_generation.is_some_and(|g| assignment.topic_generation > g) {
-            // A new incarnation of the topic: everything this entry holds —
-            // handles, epochs, the leadership stint — belongs to the deleted
+            // A new incarnation of the topic: everything this entry holds -
+            // handles, epochs, the leadership stint - belongs to the deleted
             // one. Dropped outright, so the new incarnation starts clean even
             // when its delete and re-create both landed between two polls.
             self.forget_partition(&key);
@@ -2641,7 +2641,7 @@ impl ReplicationManager {
         // Three-way, because "the row changed" and "this node's replication
         // topology changed" are not the same question. `PartitionAssignment`
         // derives `PartialEq` over `updated_at_ms` and `isr`, so ANY row
-        // rewrite compared unequal here and tore the leader down — aborting
+        // rewrite compared unequal here and tore the leader down - aborting
         // every replica supervisor, which each follower then saw as a dead
         // stream and therefore an expired lease, manufacturing election
         // candidates out of a leader that never went anywhere.
@@ -2711,8 +2711,8 @@ impl ReplicationManager {
         // `answer_leo_query` reads this same map, and an absent entry is
         // indistinguishable there from "not a replica of this partition": it
         // answers `(leo 0, hw 0, epoch 0, in_isr false)`. Removing the entry
-        // therefore opened a window — the old handle's `stop()` alone flushes
-        // partition meta, measured at 124-302 ms — in which this node denied
+        // therefore opened a window - the old handle's `stop()` alone flushes
+        // partition meta, measured at 124-302 ms - in which this node denied
         // its own leadership to any candidate mid-election. The candidate saw
         // the incumbent at leo 0 and epoch 0, could not tell a stale
         // assignment view from a dead leader, and promoted itself over a
@@ -2740,7 +2740,7 @@ impl ReplicationManager {
         }
         // Outside the `if let`: `stop()` blocks on the engine's writer thread,
         // and holding a `DashMap` write guard across it would stall every
-        // other shard user — `answer_leo_query` above included, which is
+        // other shard user - `answer_leo_query` above included, which is
         // exactly the reader this rewrite exists to keep answering.
         if let Some(leader) = old_leader {
             leader.stop();
@@ -2778,8 +2778,8 @@ impl ReplicationManager {
                         Ok(serving) if gated => self.spawn_write_gate(key.clone(), serving),
                         Ok(serving) => serving.claim_term(),
                         // Either a handle another task attached while this
-                        // one was blocked, or — when the entry has since
-                        // moved on — the handle just spawned here. Stopping
+                        // one was blocked, or - when the entry has since
+                        // moved on - the handle just spawned here. Stopping
                         // it is not optional: neither `GlueLeaderHandle` nor
                         // `GlueFollowerRunner` implements `Drop`, so a
                         // handle that is merely dropped leaves its feeder
@@ -2788,7 +2788,7 @@ impl ReplicationManager {
                     },
                     Err(e) => {
                         // The re-stamp above may have left this key holding a
-                        // Leader entry with no handle. Drop it — but only if it
+                        // Leader entry with no handle. Drop it - but only if it
                         // is still the entry this call stamped: `preflight`
                         // refuses every publish through a handle-less leader
                         // anyway, and leaving it would make the next assignment
@@ -2812,7 +2812,7 @@ impl ReplicationManager {
                 }
             }
         }
-        // Reached only when something actually changed — the `unchanged`
+        // Reached only when something actually changed - the `unchanged`
         // path above returns first. Wakes anything parked in
         // `await_local_assignment` without waiting for its own re-read tick.
         self.notify_assignments_changed();
@@ -2887,7 +2887,7 @@ impl ReplicationManager {
 
     /// The handle that replaced `wait.handle` as this node's leader for
     /// `key` once `apply_assignment` has attached it, with the `required`
-    /// count recomputed from the successor's assignment — or `None` when no
+    /// count recomputed from the successor's assignment - or `None` when no
     /// successor may finish a publish begun under the stopped handle, or
     /// `deadline` passes first.
     ///
@@ -2900,13 +2900,13 @@ impl ReplicationManager {
     /// premise:
     /// - `leadership` unchanged: the role never left `Leader`. A fence or
     ///   step-down in between hands the log to another node's authority,
-    ///   whose handshake may truncate this node below the waited offset —
+    ///   whose handshake may truncate this node below the waited offset -
     ///   even if this node leads again later, possibly at the very epoch it
     ///   was fenced to.
     /// - no truncation of the local log since the wait began, and the
     ///   successor's log still reaches `next_offset`: the offset names the
     ///   same record.
-    /// - at most one term later — the next epoch this node itself would mint
+    /// - at most one term later - the next epoch this node itself would mint
     ///   (`election::epoch_for`): a larger jump means terms passed that this
     ///   node did not lead.
     fn successor_leader(
@@ -2956,8 +2956,8 @@ impl ReplicationManager {
         }
     }
 
-    /// Drops this node's replication state for `key` — stops the leader
-    /// handle and follower runner and removes the entry — once the ledger no
+    /// Drops this node's replication state for `key` - stops the leader
+    /// handle and follower runner and removes the entry - once the ledger no
     /// longer lists this node as a replica of it: the topic was deleted
     /// (`reassign(.., &[])`, then the rows themselves), or this node was
     /// moved off the replica set. Without it the entry outlived the topic,
@@ -3014,7 +3014,7 @@ impl ReplicationManager {
     /// the meantime. Overwriting the entry with values captured before that
     /// window would drop those handles without stopping them: nothing in
     /// `bus::replication` implements `Drop`, so both `GlueLeaderHandle` and
-    /// `GlueFollowerRunner` abort their tasks ONLY inside `stop()` — a dropped
+    /// `GlueFollowerRunner` abort their tasks ONLY inside `stop()` - a dropped
     /// runner keeps consuming its stream and appending to the same partition,
     /// invisible to a registry that believes it is gone.
     ///
@@ -3029,7 +3029,7 @@ impl ReplicationManager {
     /// the one spawned here is thrown away instead (a promotion and the
     /// assignment poll both install the promotion's own row). Swapping would
     /// stop a leader whose replica streams are already up, and each follower
-    /// would see its stream end and hand-shake again — an ISR dip right after
+    /// would see its stream end and hand-shake again - an ISR dip right after
     /// a failover for no reason.
     fn attach_leader(
         &self,
@@ -3224,7 +3224,7 @@ impl ReplicationManager {
     }
 
     /// `IrohMeshEvent::PeerDisconnected` handling (PLAN-M2 §1b): an
-    /// accelerator, not the only signal — marks every follower runner
+    /// accelerator, not the only signal - marks every follower runner
     /// whose leader is `node_id` so its own lease watchdog can treat the
     /// lease as expired sooner than the full 3000 ms.
     ///
@@ -3386,7 +3386,7 @@ impl ReplicationManager {
     /// the heartbeat vouches, the peer counts as out of reach only on positive
     /// proof that it does not serve the partition: it answered every probe
     /// "not served here" (no such instance, no log of the partition, a manager
-    /// that shut down), or — asked as a leader (`leading_epoch`) — that it does
+    /// that shut down), or - asked as a leader (`leading_epoch`) - that it does
     /// not lead it at that epoch, and no replication frame from it is arriving.
     /// `refusal` names the partition asked about and whether the peer leads it.
     /// The count runs from the first answer of an unbroken run of refusals
@@ -3507,19 +3507,19 @@ impl ReplicationManager {
     /// from disk, believes it still leads, and its ledger copy is exactly
     /// what is behind. Nothing local will ever tell it otherwise. The one
     /// authoritative fact it does receive is the refusal its own outbound
-    /// `Hello` collects — `StaleEpoch { have }` from a peer already
+    /// `Hello` collects - `StaleEpoch { have }` from a peer already
     /// following a newer epoch. Epochs are minted through the ledger and
     /// only grow, so a strictly higher one is proof, not a hint.
     ///
     /// Until this ran, that proof was thrown away: the supervisor logged it
     /// at `debug`, slept on backoff and dialed again, while the node kept
-    /// serving `publish` as leader — writes accepted at an epoch no replica
+    /// serving `publish` as leader - writes accepted at an epoch no replica
     /// will ever replicate. Measured in the three-process chaos scenario's
     /// phase 5: the restarted node answered `ROLE Leader { epoch: 2 }` for
     /// the entire 30 s rejoin window while both peers refused it.
     ///
     /// The step-down prefers the ledger's row when it already names the new
-    /// leader (the clean path — role, handles and epoch all come from one
+    /// leader (the clean path - role, handles and epoch all come from one
     /// place). When it does not, this node still stops leading: it keeps
     /// the replica set, adopts the proven epoch and becomes a `Follower`
     /// with no leader named yet, which is exactly the state `accept_hello`
@@ -3597,7 +3597,7 @@ impl ReplicationManager {
                     tracing::warn!(
                         org_id = %key.0, topic = %key.1, partition = key.2,
                         peer_epoch = have, new_leader = %stored.leader_node_id,
-                        "replication: stepping down — a peer refused this leader's Hello \
+                        "replication: stepping down - a peer refused this leader's Hello \
                          with a newer epoch and the ledger already names the new leader"
                     );
                     self.apply_assignment(stored).await;
@@ -3614,7 +3614,7 @@ impl ReplicationManager {
             tracing::warn!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
                 own_epoch = entry.assignment.leader_epoch, peer_epoch = have,
-                "replication: stepping down — a peer refused this leader's Hello with a \
+                "replication: stepping down - a peer refused this leader's Hello with a \
                  newer epoch; this node's own ledger copy does not name the new leader yet"
             );
             // Stopped below, outside the guard: `stop()` makes blocking
@@ -3723,7 +3723,7 @@ impl ReplicationManager {
     /// Steps down any partition this node leads whose handle has not held
     /// its quorum lease (`LeaderHandle::holds_quorum_lease`) for longer than
     /// the leader lease. Such a leader no longer holds candidates off
-    /// (`leading: false`), but as a leader it never stands either — and when
+    /// (`leading: false`), but as a leader it never stands either - and when
     /// its log is the best one, no follower may win over it
     /// (`AbandonReason::Outranked`). Stepping down makes it an ordinary,
     /// eligible follower: it stands at once and, if its log is still the
@@ -3762,7 +3762,7 @@ impl ReplicationManager {
             tracing::warn!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
                 epoch = entry.assignment.leader_epoch,
-                "replication: stepping down — no quorum of replicas has acknowledged \
+                "replication: stepping down - no quorum of replicas has acknowledged \
                  within the leader lease"
             );
             let handle = entry.leader.take();
@@ -3842,7 +3842,7 @@ impl ReplicationManager {
                 tracing::warn!(
                     org_id = %item.key.0, topic = %item.key.1, partition = item.key.2,
                     peer = %item.peer, epoch = item.epoch,
-                    "replication: committing alone — the follower has been out of reach of the \
+                    "replication: committing alone - the follower has been out of reach of the \
                      whole mesh for the alone interval"
                 );
                 item.handle.set_alone_cleared(true);
@@ -3885,7 +3885,7 @@ impl ReplicationManager {
                     org_id = %item.key.0, topic = %item.key.1, partition = item.key.2,
                     peer = %item.peer, refused_for_s = refused_for.as_secs(),
                     "replication: this leader cannot commit alone and its follower is still \
-                     reachable on the mesh but not replicating — writes with acks=all are \
+                     reachable on the mesh but not replicating - writes with acks=all are \
                      refused until the stream returns"
                 );
                 self.audit.alone_refused(
@@ -3932,7 +3932,7 @@ impl ReplicationManager {
                         tracing::warn!(
                             org_id = %item.key.0, topic = %item.key.1, partition = item.key.2,
                             peer = %item.peer, epoch = item.epoch,
-                            "replication: committing alone — the follower acknowledged the \
+                            "replication: committing alone - the follower acknowledged the \
                              in-sync shrink and stands on no claim of this epoch"
                         );
                         manager.alone.remove(&item.key);
@@ -4033,7 +4033,7 @@ impl ReplicationManager {
     /// Records what a probe answer shows about `peer` and the partition `key`.
     /// An answer that carries a real log of the partition is a sign of life (it
     /// restarts the unreachable clock) and ends any run of refusals. One that
-    /// does not — the instance is not hosted, the manager shut down — shows
+    /// does not - the instance is not hosted, the manager shut down - shows
     /// the node is up and does not serve the partition: it extends the run of
     /// refusals the mesh heartbeat stops vouching on (`peer_unreachable_for`).
     /// Asked about a partition the peer leads (`leader_epoch`), an answer must
@@ -4228,7 +4228,7 @@ impl ReplicationManager {
                 let lease_expired = match entry.follower.as_ref() {
                     Some(follower) => follower.lease_expired(),
                     // No leader has dialed this entry since it last lost its
-                    // runner — typically the row of a winner that died before
+                    // runner - typically the row of a winner that died before
                     // its first dial. Waiting for a stream that never comes
                     // would leave the partition leaderless for good.
                     None => {
@@ -4306,11 +4306,11 @@ impl ReplicationManager {
     }
 
     /// Forces an election attempt for one partition regardless of lease
-    /// state — used by `check_leases` and directly by tests.
+    /// state - used by `check_leases` and directly by tests.
     ///
     /// Two rounds of `LeoQuery`, Raft's pre-vote and vote. The first asks
     /// for no promise: a candidacy that would defer or lose ends there, and
-    /// has fenced nobody out — a promise made to a candidate that then
+    /// has fenced nobody out - a promise made to a candidate that then
     /// defers would only cut off the leader it defers to. Only a candidacy
     /// that would propose asks again, this time for promises
     /// (`ReplLeoQuery::candidate_epoch`), and it proposes on what that second
@@ -4425,15 +4425,15 @@ impl ReplicationManager {
             stored_leader = %stored.leader_node_id,
             stored_epoch = stored.leader_epoch,
             proposed_epoch = proposed.leader_epoch,
-            "replication: not proposing — the ledger already holds a claim at or above \
+            "replication: not proposing - the ledger already holds a claim at or above \
              this candidacy's epoch"
         );
         self.apply_assignment(stored).await;
         true
     }
 
-    /// One `LeoQuery` round of `run_election`, `vote` asking every replier —
-    /// and this node's own partition first — to promise the candidacy's
+    /// One `LeoQuery` round of `run_election`, `vote` asking every replier -
+    /// and this node's own partition first - to promise the candidacy's
     /// epoch. Returns the proposal a candidacy that would propose makes;
     /// every other outcome is recorded on the entry's promotion state.
     async fn canvass(
@@ -4453,7 +4453,7 @@ impl ReplicationManager {
             // row, can name this node without a slot; the row brings one.
             tracing::debug!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
-                "replication: not standing — this node holds no epoch slot in its placement yet"
+                "replication: not standing - this node holds no epoch slot in its placement yet"
             );
             return None;
         };
@@ -4461,7 +4461,7 @@ impl ReplicationManager {
             tracing::debug!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
                 leader = %assignment.leader_node_id,
-                "replication: not standing — the leader has not been out of reach of the \
+                "replication: not standing - the leader has not been out of reach of the \
                  mesh for the alone interval; only its replication stream may be down"
             );
             self.set_promotion(key, PromotionState::Idle);
@@ -4482,7 +4482,7 @@ impl ReplicationManager {
         // never stands (`AbandonReason::NotInIsr`) and promises nothing.
         //
         // It comes before hearing the repliers, so a replier reporting a live
-        // leader — which then makes this candidacy defer — finds this node
+        // leader - which then makes this candidacy defer - finds this node
         // already refusing that leader's `Hello`s below `epoch`; the leader
         // steps down on the refusal. Raft pays the same for a candidate that
         // raises its term. The pre-vote makes it rare: this round only runs
@@ -4494,7 +4494,7 @@ impl ReplicationManager {
                     tracing::debug!(
                         org_id = %key.0, topic = %key.1, partition = key.2,
                         epoch, recognized,
-                        "replication: not standing — this node already promised a newer term"
+                        "replication: not standing - this node already promised a newer term"
                     );
                     self.set_promotion(
                         key,
@@ -4539,13 +4539,13 @@ impl ReplicationManager {
                     if first {
                         tracing::warn!(
                             org_id = %key.0, topic = %key.1, partition = key.2, error = %e,
-                            "replication: not standing for election — the local log of this \
+                            "replication: not standing for election - the local log of this \
                              partition could not be read"
                         );
                     } else {
                         tracing::debug!(
                             org_id = %key.0, topic = %key.1, partition = key.2, error = %e,
-                            "replication: still not standing for election — local log unreadable"
+                            "replication: still not standing for election - local log unreadable"
                         );
                     }
                     return None;
@@ -4555,7 +4555,7 @@ impl ReplicationManager {
 
         // Computed BEFORE stepping so the event's own `leo_query_deadline`
         // and this function's wait loop agree on exactly the same instant
-        // — `election.rs` never invents a deadline of its own from a
+        // - `election.rs` never invents a deadline of its own from a
         // hardcoded constant (see `PromotionEvent::LeaseExpired`'s doc).
         let leo_deadline = Instant::now() + self.leo_query_timeout;
         let event = PromotionEvent::LeaseExpired {
@@ -4575,13 +4575,13 @@ impl ReplicationManager {
         let (mut state, actions) = PromotionState::Idle.step(event);
         self.set_promotion(key, state.clone());
         let Some(PromotionAction::SendLeoQuery { to, epoch }) = actions.into_iter().next() else {
-            return None; // Abandoned{NotInIsr} — nothing to query.
+            return None; // Abandoned{NotInIsr} - nothing to query.
         };
         let candidacy = vote.then_some(epoch);
 
         // Every peer is asked at once, each within the same `leo_deadline`.
-        // Asked one after another, a dead peer's dial — which has no timeout
-        // of its own — burned the whole budget before the live ones were
+        // Asked one after another, a dead peer's dial - which has no timeout
+        // of its own - burned the whole budget before the live ones were
         // asked; with a majority of logs now required
         // (`AbandonReason::TooFewReplies`), that turned a crashed leader
         // sitting first in `replicas` into an election nobody could win.
@@ -4592,9 +4592,9 @@ impl ReplicationManager {
         // a poor path, far more than `leo_query_timeout`. The pre-vote
         // therefore gives the peer `patience` more before silence counts as
         // death, asking again when an attempt fails at once. A crashed peer
-        // never answers either, so that wait is added to its failover — in
+        // never answers either, so that wait is added to its failover - in
         // parallel for every partition asking, whose queries share one dial
-        // per peer (`Transport::open_query_stream`) — and only in the
+        // per peer (`Transport::open_query_stream`) - and only in the
         // pre-vote: a vote round has promised its term already.
         let patience = self.follower_factory.lone_candidate_probe();
         let patience = if !vote && assignment.replicas.len() <= 2 {
@@ -4652,7 +4652,7 @@ impl ReplicationManager {
             if first {
                 tracing::warn!(
                     org_id = %key.0, topic = %key.1, partition = key.2,
-                    "replication: not standing — this node has not caught up with a leader \
+                    "replication: not standing - this node has not caught up with a leader \
                      since it started and a replica did not answer, so a live leader may \
                      hold records this log lacks; the partition waits for a caught-up replica"
                 );
@@ -4720,7 +4720,7 @@ impl ReplicationManager {
             tracing::debug!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
                 epoch, newer,
-                "replication: not standing this round — a replica promised a newer term"
+                "replication: not standing this round - a replica promised a newer term"
             );
             self.set_promotion(key, state);
             return None;
@@ -4780,7 +4780,7 @@ impl ReplicationManager {
         {
             tracing::debug!(
                 org_id = %key.0, topic = %key.1, partition = key.2,
-                "replication: not standing — no replica answered and this node has not \
+                "replication: not standing - no replica answered and this node has not \
                  heard the leader since it started"
             );
             self.set_promotion(key, PromotionState::Idle);
@@ -4803,7 +4803,7 @@ impl ReplicationManager {
         };
         // The pure state machine proposes this node's term; the slot map
         // the term was dealt from goes with it, so the row that lands keeps
-        // every slot — this node's own included — where it was.
+        // every slot - this node's own included - where it was.
         let proposed = PartitionAssignment {
             epoch_slots: assignment.resolved_epoch_slots(),
             ..proposed
@@ -4814,12 +4814,12 @@ impl ReplicationManager {
     /// Whether this node can show that its copy of `entry`'s partition holds
     /// what the leader acknowledged: it caught up with a leader since the
     /// process started (or led itself), and the last in-sync set that leader
-    /// reported — when there was one — still named it. The persisted
+    /// reported - when there was one - still named it. The persisted
     /// placement cannot show it: a leader's ISR shrink is local, so the row
     /// keeps naming a replica that was down for minutes. Without it a node
     /// that restarted behind its leader would stand over a live one, win at
     /// RF <= 2 without anyone's consent, and replace the log with its shorter
-    /// one — losing writes that were answered 200.
+    /// one - losing writes that were answered 200.
     fn in_sync_since_start(&self, entry: &PartitionEntry) -> bool {
         self.follower_factory
             .caught_up_since_start(&entry.assignment)
@@ -4918,7 +4918,7 @@ impl ReplicationManager {
 
     /// Whether the restart grace still holds this node back from standing
     /// against `leader`: `restart_stand_grace` from the process start, and up
-    /// to twice that while there is evidence the leader is alive — the mesh
+    /// to twice that while there is evidence the leader is alive - the mesh
     /// reports it connected or heartbeating, or it answered a `LeoQuery` as
     /// the leader a moment ago.
     fn within_restart_grace(&self, leader: &str) -> bool {
@@ -5098,7 +5098,7 @@ impl ReplicationManager {
 
     /// The epoch a placement of `assignment` led by `leader` is proposed at:
     /// the first of `leader`'s own (`election::epoch_for`) after both the
-    /// term `assignment` names and the newest term this node promised —
+    /// term `assignment` names and the newest term this node promised -
     /// never a number another leader could mint from the same term.
     fn next_term(
         &self,
@@ -5124,7 +5124,7 @@ impl ReplicationManager {
     }
 
     /// The newest row of `key` this node knows: the ledger's materialized
-    /// row — which a proposal made here reaches at once — unless the
+    /// row - which a proposal made here reaches at once - unless the
     /// registry already follows a newer claim (a `Hello` adopted ahead of
     /// its row).
     fn current_row(&self, key: &PartitionKey) -> Option<PartitionAssignment> {
@@ -5140,7 +5140,7 @@ impl ReplicationManager {
         }
     }
 
-    /// A random delay in `[0, election_stagger)` — plus one whole stagger
+    /// A random delay in `[0, election_stagger)` - plus one whole stagger
     /// after an outbid candidacy, so the winner's dial usually lands first.
     fn election_delay(&self, outbid: bool) -> Duration {
         let stagger = self.follower_factory.election_stagger();
@@ -5164,15 +5164,15 @@ impl ReplicationManager {
     }
 
     /// Executes `Promoted`'s actions: re-reads the ledger's materialized
-    /// row one last time (exclusive promotion — see below), opens feeders
+    /// row one last time (exclusive promotion - see below), opens feeders
     /// to every other replica and spawns the `LeaderHandle` via
     /// `spawn_deferred` (which performs `SetLeaderEpoch`+"open partition",
     /// see module header), then sends any pending `Truncate`s and applies
     /// the new assignment locally.
     ///
     /// EXCLUSIVE PROMOTION (P8, M2-WYNIKI "promocja nie jest wyłączna").
-    /// Majority admission — `admitted_by_quorum` over the candidate's
-    /// OWN op's outbox acks — does not by itself settle WHO leads: two
+    /// Majority admission - `admitted_by_quorum` over the candidate's
+    /// OWN op's outbox acks - does not by itself settle WHO leads: two
     /// simultaneous self-elections at the same next epoch both mint ops,
     /// and a peer's outbox ack acknowledges DELIVERY, not "the
     /// materializer admitted MY row" (a same-epoch row that loses the
@@ -5180,11 +5180,11 @@ impl ReplicationManager {
     /// unguarded, both candidates promote and the partition gets two
     /// serving leaders. The deterministic settle is the ledger's
     /// materialized row: it converged (and keeps converging, wherever the
-    /// ops race) to the same single winner via the materializer gate —
+    /// ops race) to the same single winner via the materializer gate -
     /// strictly higher epoch, equal epoch picks the lower node id. So
     /// before inserting the Leader registry entry, the row is consulted:
     /// if it already names a DIFFERENT leader at an epoch that beats this
-    /// proposal, this node yields — no leader handle is spawned, and the
+    /// proposal, this node yields - no leader handle is spawned, and the
     /// entry stays (or becomes) a follower of the stored leader, which the
     /// assignment poll will keep in step with the ledger.
     ///
@@ -5198,8 +5198,8 @@ impl ReplicationManager {
         actions: Vec<PromotionAction>,
     ) {
         self.promote(key, proposed, actions).await;
-        // Whatever `promote` concluded — leader, yielded, abandoned, spawn
-        // failed — this attempt is over. An entry left in `Promoted` never
+        // Whatever `promote` concluded - leader, yielded, abandoned, spawn
+        // failed - this attempt is over. An entry left in `Promoted` never
         // elects again (`check_leases` starts only from `Idle` or
         // `Abandoned`), so a node
         // that yielded to a leader which then died would leave the
@@ -5235,7 +5235,7 @@ impl ReplicationManager {
 
         // The settle check (see the EXCLUSIVE PROMOTION doc above). Read
         // through the SAME store the materializer writes, so what this
-        // sees is exactly what the admission gate decided — no second
+        // sees is exactly what the admission gate decided - no second
         // source of truth, no extra wire round trip.
         //
         // `propose` materializes the op locally before returning, so the
@@ -5243,7 +5243,7 @@ impl ReplicationManager {
         // No row, or a row of another topic incarnation, means the
         // materializer refused it: the topic was deleted (and perhaps
         // re-created) while the lease ran out. Promoting anyway would leave
-        // a leader serving a partition the ledger no longer has — measured
+        // a leader serving a partition the ledger no longer has - measured
         // in the three-process re-creation test as a node sitting at
         // `Leader { epoch: 4 }` of a deleted topic and refusing the new
         // incarnation's epoch-1 placement.
@@ -5255,7 +5255,7 @@ impl ReplicationManager {
                 tracing::info!(
                     org_id = %key.0, topic = %key.1, partition = key.2,
                     proposed_epoch = assignment.leader_epoch,
-                    "replication: abandoning promotion — the ledger no longer places \
+                    "replication: abandoning promotion - the ledger no longer places \
                      this partition (topic deleted)"
                 );
                 self.forget_partition(key);
@@ -5266,7 +5266,7 @@ impl ReplicationManager {
                     org_id = %key.0, topic = %key.1, partition = key.2,
                     stored_generation = stored.topic_generation,
                     proposed_generation = assignment.topic_generation,
-                    "replication: abandoning promotion — the ledger places another \
+                    "replication: abandoning promotion - the ledger places another \
                      incarnation of this topic"
                 );
                 self.apply_assignment(stored).await;
@@ -5288,7 +5288,7 @@ impl ReplicationManager {
                 tracing::info!(
                     org_id = %key.0, topic = %key.1, partition = key.2,
                     epoch = stored.leader_epoch,
-                    "replication: yielding promotion — another op already settled this \
+                    "replication: yielding promotion - another op already settled this \
                      term on this node"
                 );
                 self.apply_assignment(stored.clone()).await;
@@ -5306,7 +5306,7 @@ impl ReplicationManager {
                     stored_leader = %stored.leader_node_id,
                     stored_epoch = stored.leader_epoch,
                     proposed_epoch = assignment.leader_epoch,
-                    "replication: yielding promotion — the ledger already settled \
+                    "replication: yielding promotion - the ledger already settled \
                      this partition on another leader (equal epochs resolve to \
                      the lower node id)"
                 );
@@ -5344,7 +5344,7 @@ impl ReplicationManager {
 
         // No dials here either (mirrors `apply_assignment`'s NON-NEGOTIABLE
         // note): the promotion's registry insert must not wait on ANY
-        // dial — a dead peer's connect timeout must never delay the new
+        // dial - a dead peer's connect timeout must never delay the new
         // leader's own serving capability or leave its registry entry
         // removed. Every replica stream is the glue supervisor's job.
         match self.leader_factory.spawn_deferred(&assignment, Vec::new()) {
@@ -5371,8 +5371,8 @@ impl ReplicationManager {
                             && e.assignment.replicas == assignment.replicas
                             && e.assignment.leader_epoch == assignment.leader_epoch;
                         // This node already follows a claim that outranks the
-                        // promotion — a peer's Hello was accepted while the
-                        // election ran and its row has not landed yet — or
+                        // promotion - a peer's Hello was accepted while the
+                        // election ran and its row has not landed yet - or
                         // promised a newer candidacy meanwhile, whose voters
                         // refuse this term. The settle check above read the
                         // ledger only.
@@ -5389,7 +5389,7 @@ impl ReplicationManager {
                                 tracing::warn!(
                                     org_id = %key.0, topic = %key.1, partition = key.2,
                                     proposed_epoch = assignment.leader_epoch,
-                                    "replication: yielding promotion — this node already \
+                                    "replication: yielding promotion - this node already \
                                      follows a claim that outranks it"
                                 );
                                 handle.stop();
@@ -5529,7 +5529,7 @@ impl ReplicationCoordinator for ReplicationManager {
         }
         // K-M2-2: the gate is against the LIVE ISR (`LeaderHandle::isr`,
         // backed by `PartitionLeader`'s own ack/lag bookkeeping), not the
-        // static `PartitionAssignment.isr` the ledger last materialized —
+        // static `PartitionAssignment.isr` the ledger last materialized -
         // a follower shrinking out of (or rejoining) the ISR must be
         // visible to this check immediately, not only after the next
         // ledger round trip.
@@ -5538,8 +5538,8 @@ impl ReplicationCoordinator for ReplicationManager {
         // `apply_assignment` re-stamps the entry in place and only THEN
         // stops the old handle and spawns the new one, so that a candidate's
         // `LeoQuery` never sees this node deny its own leadership mid-
-        // rebuild. Nothing can be published through that window — there is
-        // no feeder to replicate it and no ack bookkeeping to wait on — so
+        // rebuild. Nothing can be published through that window - there is
+        // no feeder to replicate it and no ack bookkeeping to wait on - so
         // it answers the same `NoAssignment` the removed entry used to.
         let Some(live_isr) = entry.leader.as_ref().map(|l| l.isr()) else {
             return Err(ReplError::NoAssignment {
@@ -5548,7 +5548,7 @@ impl ReplicationCoordinator for ReplicationManager {
             });
         };
         // `acks=quorum` promises a majority of the replica set at every RF;
-        // the other levels need `availability_quorum` — the same majority at
+        // the other levels need `availability_quorum` - the same majority at
         // RF ≥ 3, one surviving in-sync replica at RF ≤ 2.
         let rf = entry.assignment.replicas.len();
         let required = match acks {
@@ -5600,8 +5600,8 @@ impl ReplicationCoordinator for ReplicationManager {
         let key: PartitionKey = (org.to_string(), topic.to_string(), partition);
         // The quorum wait can last `timeout` (30 s by default); holding the
         // shard's read guard that long would block every `get_mut` on the
-        // same shard — Hello fencing, stale-leadership step-down, role
-        // changes — on whichever thread reaches it, a tokio worker
+        // same shard - Hello fencing, stale-leadership step-down, role
+        // changes - on whichever thread reaches it, a tokio worker
         // included. Resolve everything under the guard, then drop it.
         let deadline = Instant::now() + timeout;
         let mut wait = {
@@ -5747,7 +5747,7 @@ impl ReplicationCoordinator for ReplicationManager {
             // T1's finding (2)): the materializer's own admission gate
             // (`core_materializer::apply_bus_partition_assignment`) admits
             // only a strictly higher epoch (or the same epoch with a
-            // lower `leader_node_id`) — proposing this eviction at the
+            // lower `leader_node_id`) - proposing this eviction at the
             // SAME epoch it was read at is silently dropped (`Ok(0)`, no
             // error) every time the local leader is unchanged, which is
             // the common case for an eviction. Bumping here also gives
@@ -5860,7 +5860,7 @@ impl ReplicationCoordinator for ReplicationManager {
             // out, one change at a time (`reconfiguring`): two nodes adding
             // members to one row at once would each give the same next slot
             // to a different node, and those two would mint the same epochs.
-            // Removing members takes no slot, so any node may do it — a
+            // Removing members takes no slot, so any node may do it - a
             // topic delete (`replicas` empty) runs everywhere.
             let joins = replicas.iter().any(|r| !assignment.replicas.contains(r));
             if joins && assignment.leader_node_id != self.local_node_id {
@@ -5955,7 +5955,7 @@ impl ReplicationCoordinator for ReplicationManager {
             }
             // K-M2-2/T1's finding (4): only THIS node's own `LeaderHandle`
             // ever knows the LIVE ISR (`PartitionLeader`'s own ack/lag
-            // bookkeeping) — a follower-role entry has no such handle and
+            // bookkeeping) - a follower-role entry has no such handle and
             // falls back to the last ledger-materialized `assignment.isr`,
             // which is the best this node can know about a partition it
             // does not lead. Same reasoning `preflight` above uses.
@@ -6041,7 +6041,7 @@ impl ReplicationCoordinator for ReplicationManager {
             nodes,
             partitions,
             // `audit_log`-sourced (PLAN-M2 §1f, `bus.leader.failover` rows)
-            // — belongs to whichever layer owns `repository::log_audit`
+            // - belongs to whichever layer owns `repository::log_audit`
             // reads, not this in-memory registry.
             failovers: Vec::new(),
         }
@@ -7282,7 +7282,7 @@ impl ReplicationManager {
 // ===== Real production implementations ======================================
 
 /// Real `Transport`: one fresh `iroh` connection (no reuse across calls in
-/// this wave — replication streams are long-lived, so the extra dial cost
+/// this wave - replication streams are long-lived, so the extra dial cost
 /// on the rare leader-change/partition-open path is not worth the added
 /// connection-cache bookkeeping yet) plus one `open_bi()` per call.
 ///
@@ -7308,7 +7308,7 @@ enum DialOutcome<C> {
 }
 
 /// Lets the callers that dial one peer at the same time share one dial: the
-/// first runs it, the rest wait for its outcome — a failure included, which
+/// first runs it, the rest wait for its outcome - a failure included, which
 /// they take as their own instead of each sitting out a dead peer's dial. A
 /// caller that arrives after the dial ended dials again, so nothing outlives
 /// the attempt it was made for.
@@ -7500,7 +7500,7 @@ impl<C: PoolConnection> ConnectionPool<C> {
         InFlight(state)
     }
 
-    /// Drops the pooled connection `id` to `node_id` — only that one: a
+    /// Drops the pooled connection `id` to `node_id` - only that one: a
     /// newer connection another caller pooled meanwhile stays.
     fn discard(&self, node_id: &str, id: usize) {
         self.entries
@@ -7655,7 +7655,7 @@ impl Transport for IrohTransport {
 }
 
 /// Real `LedgerAdmission`: PLAN-M2 §1c's majority-admission proof already
-/// exists as `SyncLedgerStore::list_outbox_for_operation` — this is a thin,
+/// exists as `SyncLedgerStore::list_outbox_for_operation` - this is a thin,
 /// straightforward wrapper, not a stub.
 pub struct FjallLedgerAdmission {
     store: Arc<dyn SyncLedgerStore>,
@@ -7691,7 +7691,7 @@ impl LedgerAdmission for FjallLedgerAdmission {
 /// (above) rather than replacing it: `SqliteLedgerAssignmentStore::
 /// admitted_by` depends on two `sync/runtime.rs` additions its own doc
 /// comment flags as "outside this task's exclusive file list... flagged
-/// for coordinator review" — if those do not land as written,
+/// for coordinator review" - if those do not land as written,
 /// `FjallLedgerAdmission` (which needs no `sync/runtime.rs` change at all)
 /// is the fallback wiring for wave 2.
 ///
@@ -7814,7 +7814,7 @@ mod tests {
         /// Connects only after this long, then answers exactly this reply: a
         /// live peer behind a link that is slow to come up.
         Slow(Duration, ReplLeoReply),
-        /// A dial that never completes — a dead peer whose connect attempt
+        /// A dial that never completes - a dead peer whose connect attempt
         /// has no timeout of its own.
         Hang,
     }
@@ -7822,7 +7822,7 @@ mod tests {
     /// In-memory `Transport`: `open_stream(peer)` spawns a task that reads
     /// whatever we write and, if it is a `LeoQuery`, answers per the
     /// peer's registered script. Anything else written (e.g. a leader
-    /// feeder's own protocol) is simply never read back — harmless for the
+    /// feeder's own protocol) is simply never read back - harmless for the
     /// tests in this module, which never assert on feeder-side traffic.
     /// How a peer answers a forwarded publish stream.
     #[derive(Clone)]
@@ -8116,7 +8116,7 @@ mod tests {
     }
 
     /// Mirrors the materializer's extra admission gate documented in
-    /// PLAN-M2 §1c (`core_materializer.rs`, agent L, not frozen — this is
+    /// PLAN-M2 §1c (`core_materializer.rs`, agent L, not frozen - this is
     /// a reasonable stand-in, not an assertion about L's real behavior):
     /// `incoming.leader_epoch > stored.leader_epoch`, or (`==` and
     /// `incoming.leader_node_id < stored.leader_node_id`), plus the topic
@@ -8125,7 +8125,7 @@ mod tests {
     struct FakeAssignmentStore {
         rows: Mutex<std::collections::HashMap<PartitionKey, PartitionAssignment>>,
         deleted_generations: Mutex<std::collections::HashMap<(String, String), u64>>,
-        /// Runs once inside the next `propose`, after it has decided — a
+        /// Runs once inside the next `propose`, after it has decided - a
         /// hook for something else happening while an election is running.
         on_propose: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         next_op: Mutex<u8>,
@@ -8294,7 +8294,7 @@ mod tests {
         // (4)) needs to mutate this AFTER `spawn` already handed the
         // `Box<dyn LeaderHandle>` to `ReplicationManager`, simulating a
         // follower dropping out of (and rejoining) the ISR without a new
-        // `apply_assignment` round trip — exactly what `preflight`/
+        // `apply_assignment` round trip - exactly what `preflight`/
         // `snapshot` must observe live now that they read `LeaderHandle::
         // isr()` instead of the static `PartitionAssignment.isr`.
         isr: Mutex<Vec<String>>,
@@ -8305,11 +8305,11 @@ mod tests {
         discarded: Mutex<Vec<u64>>,
         stopped: AtomicBool,
         stale_epoch: AtomicU32,
-        /// How long `await_acks` blocks before answering — stands in for a
+        /// How long `await_acks` blocks before answering - stands in for a
         /// quorum that takes its time.
         ack_hold: Mutex<Duration>,
         /// How long `await_acks` still takes to return once the handle is
-        /// stopped — a waiter thread descheduled right after its wait ended,
+        /// stopped - a waiter thread descheduled right after its wait ended,
         /// which is when the registry can move on underneath it.
         stop_grace: Mutex<Duration>,
         truncations: AtomicU64,
@@ -8317,11 +8317,11 @@ mod tests {
         log_epoch: AtomicU32,
         committed: AtomicU64,
         /// When set, the replicas `await_acks` reports as acked instead of
-        /// the whole ISR — a follower in the ISR that never acks.
+        /// the whole ISR - a follower in the ISR that never acks.
         acked_override: Mutex<Option<u32>>,
         /// `open_writes` ran: this handle was installed as the serving one.
         writes_opened: AtomicBool,
-        /// Runs inside `stop()` — a hook to observe what `stop()` runs under.
+        /// Runs inside `stop()` - a hook to observe what `stop()` runs under.
         on_stop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         /// `claim_term` ran.
         claimed: AtomicBool,
@@ -8398,7 +8398,7 @@ mod tests {
         }
 
         /// Stands in for a peer refusing this leader's outbound `Hello`
-        /// with `ReplReject::StaleEpoch { have }` — what `glue.rs`'s
+        /// with `ReplReject::StaleEpoch { have }` - what `glue.rs`'s
         /// follower supervisor records on the real handle.
         fn note_stale_epoch(&self, have: u32) {
             self.stale_epoch.store(have, Ordering::SeqCst);
@@ -8473,7 +8473,7 @@ mod tests {
             self.leo.load(Ordering::SeqCst)
         }
         /// Holds for `ack_hold` (capped at `timeout`) like a quorum that
-        /// takes its time, but — like the real handle's closed waiters —
+        /// takes its time, but - like the real handle's closed waiters -
         /// returns as soon as the handle is stopped, with only the leader's
         /// own ack.
         fn await_acks(&self, _next_offset: u64, required: u32, timeout: Duration) -> AckOutcome {
@@ -8546,7 +8546,7 @@ mod tests {
         // handle (`set_isr`) after the manager already owns it.
         handles: Mutex<Vec<Arc<FakeLeaderHandle>>>,
         /// `log_end_offset` / `truncation_count` of every handle spawned
-        /// from now on — the local log a rebuilt leader handle would see.
+        /// from now on - the local log a rebuilt leader handle would see.
         spawn_leo: AtomicU64,
         spawn_truncations: AtomicU64,
     }
@@ -8816,7 +8816,7 @@ mod tests {
                 bus_features: 0,
             };
             // `spawn` is sync and the frame write is not, so the ack goes out
-            // on its own task — the same shape the real factory has (it hands
+            // on its own task - the same shape the real factory has (it hands
             // both halves to a spawned stream driver). Unlike the real one this
             // fake does not keep driving the stream after acking, so the read
             // half is dropped: nothing here asserts on stream liveness, only on
@@ -9113,7 +9113,7 @@ mod tests {
     }
 
     // W5 review finding D2: `apply_assignment` must refuse a row whose
-    // `instance_id` does not match this manager's own — the registry key
+    // `instance_id` does not match this manager's own - the registry key
     // carries no instance component (`PartitionKey`'s own doc), so without
     // this check a caller that forgot to filter by instance would spawn a
     // `LeaderHandle` for another instance's partition here and then reject
@@ -9141,7 +9141,7 @@ mod tests {
         // The manager never dials on the apply path (NON-NEGOTIABLE note on
         // `apply_assignment`): a dead peer's connect timeout must never delay
         // the registry insert or the leader's own serving capability. The
-        // dialing is the glue supervisor's job — one stream-less supervisor
+        // dialing is the glue supervisor's job - one stream-less supervisor
         // per other replica (glue's `spawn_with_epoch_mode`), covered by the
         // glue unit tests and the three-node handshake suite.
         assert_eq!(fx.transport.dials("f1"), 0);
@@ -9168,7 +9168,7 @@ mod tests {
 
         // f2 answers the LeoQuery at the SAME leo as f1's own (no
         // `FollowerRunner` is attached in this fixture, so f1's own_leo
-        // falls back to 0 — see `FollowerRunner::leo`'s doc) — a tie,
+        // falls back to 0 - see `FollowerRunner::leo`'s doc) - a tie,
         // which f1 wins on the lowest-node_id rule (K-M2-3). "l" (crashed)
         // never answers at all.
         fx.transport.set_script(
@@ -9193,7 +9193,7 @@ mod tests {
         // wasteful; instead poll via the manager's own retry path: since
         // `majority_await_timeout` is 150 ms and nobody acked yet, the
         // attempt should currently be `AwaitingMajority` or already
-        // `Abandoned{NoMajority}` — supply the ack out from under it by
+        // `Abandoned{NoMajority}` - supply the ack out from under it by
         // scripting the ledger for ALL plausible ids, then retry once.
         for raw in 1u8..=4 {
             fx.ledger
@@ -9230,7 +9230,7 @@ mod tests {
     /// *what* offset; this is the only place that decision is carried onto
     /// the `LeaderHandle` a follower stream can actually observe, and
     /// nothing else in this module ever reads `FakeLeaderHandle::truncated`
-    /// — without this test the action could be dropped on the floor there
+    /// - without this test the action could be dropped on the floor there
     /// and every other check would still pass.
     #[tokio::test]
     async fn promotion_dispatches_the_truncate_target_onto_the_new_leader_handle() {
@@ -9293,8 +9293,8 @@ mod tests {
     }
 
     /// A DLQ record retried or discarded reaches the leader handle of its
-    /// OWN DLQ partition — the stream whose followers hold copies of the
-    /// record — not the source topic's partition of the same number, whose
+    /// OWN DLQ partition - the stream whose followers hold copies of the
+    /// record - not the source topic's partition of the same number, whose
     /// replicas may be other nodes entirely.
     #[tokio::test]
     async fn a_handled_dlq_record_reaches_the_leader_handle_of_its_dlq_partition() {
@@ -9330,7 +9330,7 @@ mod tests {
         );
         fx.assignments.seed(a.clone());
         fx.manager.apply_assignment(a).await;
-        // Tie at leo 0 (no `FollowerRunner` attached — f1's own_leo
+        // Tie at leo 0 (no `FollowerRunner` attached - f1's own_leo
         // defaults to 0), which f1 wins on the lowest-node_id rule.
         fx.transport.set_script(
             "f2",
@@ -9404,7 +9404,7 @@ mod tests {
             "b"
         );
 
-        // "a" proposes the SAME epoch (a genuine split-vote race) — since
+        // "a" proposes the SAME epoch (a genuine split-vote race) - since
         // "a" < "b" lexicographically, this must win over the already
         // stored "b" entry despite arriving second.
         let mut from_a = base.clone();
@@ -9501,7 +9501,7 @@ mod tests {
     /// `set_isr`, exactly as `PartitionLeader::reconcile_follower`
     /// mutates the real one on an ack timeout/reconnect) rather than the
     /// static `PartitionAssignment.isr` last seen at `apply_assignment`
-    /// time — "stop one follower" (simulated: shrink the live ISR without
+    /// time - "stop one follower" (simulated: shrink the live ISR without
     /// touching the registered assignment at all) must make BOTH observe
     /// the shrink immediately, refuse a write once below `min_isr`, then
     /// recover once the follower "restarts" (the live ISR expands again).
@@ -9509,7 +9509,7 @@ mod tests {
     async fn preflight_and_snapshot_track_the_live_isr_not_the_static_assignment() {
         let fx = build("l");
         // RF=3 -> min_isr=2. The registered assignment's OWN isr field
-        // stays `[l, f1, f2]` for the whole test — only the live
+        // stays `[l, f1, f2]` for the whole test - only the live
         // `FakeLeaderHandle` is mutated, proving neither read path falls
         // back to the stale static field.
         let a = assignment(
@@ -9532,7 +9532,7 @@ mod tests {
         let snap = fx.manager.snapshot("org", Some("orders"));
         assert_eq!(snap.partitions[0].isr.len(), 3);
 
-        // "Stop one follower": the live ISR shrinks to `[l, f1]` — still
+        // "Stop one follower": the live ISR shrinks to `[l, f1]` - still
         // >= min_isr=2, so preflight must still succeed.
         let handle = fx.leader_factory.handles.lock()[0].clone();
         handle.set_isr(vec!["l".to_string(), "f1".to_string()]);
@@ -9550,7 +9550,7 @@ mod tests {
         );
 
         // "Stop the second follower": live ISR shrinks to `[l]` alone,
-        // below min_isr=2 — preflight must now refuse.
+        // below min_isr=2 - preflight must now refuse.
         handle.set_isr(vec!["l".to_string()]);
         let err = fx
             .manager
@@ -9567,7 +9567,7 @@ mod tests {
         let snap = fx.manager.snapshot("org", Some("orders"));
         assert_eq!(snap.partitions[0].isr, vec!["l".to_string()]);
 
-        // "Restart": the follower rejoins the live ISR — preflight must
+        // "Restart": the follower rejoins the live ISR - preflight must
         // succeed again without any new `apply_assignment` call.
         handle.set_isr(vec!["l".to_string(), "f1".to_string(), "f2".to_string()]);
         assert_eq!(
@@ -10574,7 +10574,7 @@ mod tests {
         })
     }
 
-    /// Asserts the wait ended promptly WITHOUT the quorum — the publish
+    /// Asserts the wait ended promptly WITHOUT the quorum - the publish
     /// fails, it is not confirmed through a handle that may not own its
     /// record.
     fn assert_not_carried_over(
@@ -10591,7 +10591,7 @@ mod tests {
 
     /// Review finding 1: L leads at N with a publish pending; X's Hello at
     /// N+1 fences L (and X's handshake may truncate L's log below the
-    /// offset); then L's own ledger row names L at N+1 — L ranks below X, so
+    /// offset); then L's own ledger row names L at N+1 - L ranks below X, so
     /// it outranks X's claim and L leads again at the very epoch it was
     /// fenced to. The epoch alone looks like "one term later, same node",
     /// yet another node's authority held the log in between: the wait must
@@ -10605,7 +10605,7 @@ mod tests {
             .await;
         fx.leader_factory.spawn_leo.store(1, Ordering::SeqCst);
         // The waiter only looks for a successor after the fence AND the
-        // re-promotion below have both landed — the interleaving where the
+        // re-promotion below have both landed - the interleaving where the
         // epoch, the role and the handle all look like a same-node rebuild.
         *fx.leader_factory.handles.lock()[0].stop_grace.lock() = Duration::from_millis(1500);
         let waiter = pending_ack_wait(&fx);
@@ -10672,7 +10672,7 @@ mod tests {
     }
 
     /// Review finding 2: `delete_topic` signals `reassign(.., None, &[])`.
-    /// The local entry must go with it — handles stopped — so the same
+    /// The local entry must go with it - handles stopped - so the same
     /// topic recreated later places at epoch 1 and is applied, instead of
     /// being refused as older than the dead incarnation's last term.
     #[tokio::test]
@@ -10737,8 +10737,8 @@ mod tests {
 
     /// The registry can be ahead of the ledger: a winning peer's Hello
     /// fences this node to the peer's term before the ledger row for that
-    /// term arrives. The older row — here this node's own create-time
-    /// placement — must not then roll the partition back to an earlier
+    /// term arrives. The older row - here this node's own create-time
+    /// placement - must not then roll the partition back to an earlier
     /// term. Measured in the chaos test: a follower at epoch 2 re-promoted
     /// itself to leader at epoch 1 in the middle of the steady-state phase,
     /// tearing down the real leader's stream.
@@ -10795,8 +10795,8 @@ mod tests {
     /// A publish's quorum wait can last the whole ack timeout (30 s by
     /// default). It must not keep the registry shard's read guard for that
     /// long: Hello fencing, stale-leadership step-down and role changes all
-    /// take the same entry with `get_mut`, and would stall — on a Tokio
-    /// worker — until the unrelated publish gave up.
+    /// take the same entry with `get_mut`, and would stall - on a Tokio
+    /// worker - until the unrelated publish gave up.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_pending_ack_wait_does_not_hold_the_registry_entry() {
         let fx = build("l");
@@ -11422,7 +11422,7 @@ mod tests {
     /// gate's own doc comment): a proposal at the SAME epoch as what is
     /// already stored is only admitted if its `leader_node_id` is LOWER
     /// than the stored one. A same-leader `reassign` therefore needs a
-    /// strictly higher epoch to ever materialize — this test fails at
+    /// strictly higher epoch to ever materialize - this test fails at
     /// `stored.leader_epoch, 4` if `reassign` stops bumping the epoch
     /// again.
     #[tokio::test]
@@ -11469,7 +11469,7 @@ mod tests {
         // Fala 4 finding: `reassign` narrowing the ISR (f2 was in the
         // seeded isr, is not in the new replica set, so `isr.retain` drops
         // it) must bump `isr_shrink_total` the same way `evict_node_from_
-        // replica_sets` does — this is the second (and only other) place
+        // replica_sets` does - this is the second (and only other) place
         // this manager itself removes a member from an assignment's `isr`.
         assert_eq!(
             fx.manager.isr_shrink_total(),
@@ -11629,7 +11629,7 @@ mod tests {
     // The three-process chaos scenario's phase 5, reproduced at manager
     // level: a node that crashed while leading comes back, reads its OWN
     // stale row from disk and believes it still leads. Its ledger copy is
-    // the thing that is behind, so nothing local will ever correct it —
+    // the thing that is behind, so nothing local will ever correct it -
     // the only authoritative fact it receives is the `StaleEpoch` refusal
     // its outbound `Hello` collects. Before `check_stale_leadership` that
     // refusal was logged and dropped, and the node answered
@@ -11654,7 +11654,7 @@ mod tests {
             PartitionRole::Leader { epoch: 2 }
         );
 
-        // The ledger already settled the partition on `b` at epoch 3 — the
+        // The ledger already settled the partition on `b` at epoch 3 - the
         // clean path: role, handles and epoch all come from that one row.
         fx.assignments.seed(assignment(
             "org",
@@ -11683,7 +11683,7 @@ mod tests {
             fx.manager
                 .preflight("org", "orders", 0, Acks::Quorum)
                 .is_err(),
-            "a stepped-down node must refuse publishes — the whole point is that writes \
+            "a stepped-down node must refuse publishes - the whole point is that writes \
              accepted here would never be replicated"
         );
     }
@@ -11746,7 +11746,7 @@ mod tests {
         );
         assert!(
             handle.stopped.load(Ordering::SeqCst),
-            "the leader handle must be stopped, not just relabelled — it is what feeds replicas"
+            "the leader handle must be stopped, not just relabelled - it is what feeds replicas"
         );
         assert!(fx
             .manager
@@ -11794,7 +11794,7 @@ mod tests {
     // nodes already reported their role): a leader dialing a replica whose
     // own registry is behind the ledger.
 
-    /// The `ReplHello` a leader authorizes itself with for `a` — the same
+    /// The `ReplHello` a leader authorizes itself with for `a` - the same
     /// fields `leader::run_follower_stream` puts on the wire.
     fn hello_from(a: &PartitionAssignment) -> ReplHello {
         ReplHello {
@@ -11925,7 +11925,7 @@ mod tests {
         // this store serves from the same rows) while a Hello is parked. The
         // row never becomes readable through `get` here, so the ONLY thing
         // that can admit this Hello in time is the `assignments_changed`
-        // wake — which is what makes the wait event-driven rather than a
+        // wake - which is what makes the wait event-driven rather than a
         // blind re-read loop.
         let apply = {
             let manager = Arc::clone(&fx.manager);
@@ -12039,7 +12039,7 @@ mod tests {
 
     // W5 review finding T2 (plan-app-platform §7 W5's own test line): a
     // frame encoded without `instance_id` decodes to an empty string
-    // (`frames.rs`'s own unit test covers that decode half) — this covers
+    // (`frames.rs`'s own unit test covers that decode half) - this covers
     // the other half the plan asks for, that an EMPTY `instance_id` is then
     // REJECTED by `accept_hello`, not merely decoded and left unverified.
     // `route_stream`'s own `BusInstanceId::parse("").ok()` already fails
@@ -12047,7 +12047,7 @@ mod tests {
     // manager (covered separately in `router.rs`'s own tests), so an empty
     // instance_id landing HERE is exactly the "direct test call, or a
     // future bug bypassing the router" case `accept_hello`'s own doc
-    // names — driven here over the real `accept_stream` entry point, not a
+    // names - driven here over the real `accept_stream` entry point, not a
     // hand-rolled shortcut.
     #[tokio::test]
     async fn a_hello_with_an_empty_instance_id_is_rejected_before_any_registry_wait() {
@@ -12099,7 +12099,7 @@ mod tests {
             }
         );
         // Idempotent: applying the same "not a replica" state again must
-        // not panic, hang, or re-dial anyone (no retry loop) — the dial
+        // not panic, hang, or re-dial anyone (no retry loop) - the dial
         // count is whatever it already was (1, from the original leader
         // setup above) and must not grow.
         let dials_after_delete = fx.transport.dials("f1");
@@ -12121,7 +12121,7 @@ mod tests {
     // `accept_stream`, that stream was dropped silently, every candidate's
     // reply set stayed empty, `choose_candidate` fell back to self on BOTH
     // survivors of a crashed leader, and both proposed the same next epoch
-    // — the P8 tie the node-id tie-break could never resolve because the
+    // - the P8 tie the node-id tie-break could never resolve because the
     // leo exchange never happened. These tests drive `accept_stream`
     // directly with a `LeoQuery`-first duplex.
 
@@ -12269,9 +12269,9 @@ mod tests {
     // leader refused the other's Hello forever, so neither re-formed an ISR.
     // The deterministic rule (the materializer gate's own: higher epoch
     // wins; equal epoch, lower node id wins) now fences the LOSER on the
-    // Hello itself — it stops serving and becomes the winner's follower.
+    // Hello itself - it stops serving and becomes the winner's follower.
 
-    /// C holds a same-epoch leadership claim; B (lower node id — the
+    /// C holds a same-epoch leadership claim; B (lower node id - the
     /// deterministic winner) dials in. C must step down on the Hello and
     /// accept the stream as B's follower, not answer `NotAReplica`.
     #[tokio::test]
@@ -12285,7 +12285,7 @@ mod tests {
         ));
         let leader_handle = fx.leader_factory.handles.lock()[0].clone();
 
-        // B's Hello at the SAME epoch — the tie-break (lower node id) is
+        // B's Hello at the SAME epoch - the tie-break (lower node id) is
         // what makes B the winner, not a higher epoch.
         let ack = hello_roundtrip(
             Arc::clone(&fx.manager),
@@ -12306,7 +12306,7 @@ mod tests {
             ack.reject
         );
         assert!(leader_handle.stopped.load(Ordering::SeqCst),
-            "fencing must stop this node's own leader handle — no further bytes under the old claim");
+            "fencing must stop this node's own leader handle - no further bytes under the old claim");
         assert_eq!(
             fx.manager.role("org", "orders", 0),
             PartitionRole::Follower {
@@ -12317,7 +12317,7 @@ mod tests {
         );
     }
 
-    /// Same shape but the winner is at a strictly HIGHER epoch — a leader
+    /// Same shape but the winner is at a strictly HIGHER epoch - a leader
     /// rejoining (or still serving) against a partition that moved on must
     /// step down the same way.
     #[tokio::test]
@@ -12382,7 +12382,7 @@ mod tests {
 
     /// Review finding 3: a Hello must come from the leader it names. One
     /// relayed or spoofed by another peer can neither fence this node nor be
-    /// followed — refused before it touches the registry.
+    /// followed - refused before it touches the registry.
     #[tokio::test]
     async fn a_hello_naming_a_leader_other_than_its_sender_is_refused() {
         let fx = build("C");
@@ -12424,7 +12424,7 @@ mod tests {
     }
 
     /// Review finding 3: a claim far past this node's ledger row is refused
-    /// — neither fenced to nor adopted — so a bogus huge epoch cannot pin
+    /// - neither fenced to nor adopted - so a bogus huge epoch cannot pin
     /// the entry above every real assignment. Within the lead it is taken.
     #[tokio::test]
     async fn a_hello_too_far_ahead_of_the_ledger_is_refused() {
@@ -12508,7 +12508,7 @@ mod tests {
 
     /// The inverse direction must stay a rejection: the node that WINS the
     /// deterministic rule (lower id at an equal epoch) does NOT step down
-    /// for the loser's Hello — that is what makes the resolution converge
+    /// for the loser's Hello - that is what makes the resolution converge
     /// instead of flip-flopping.
     #[tokio::test]
     async fn the_deterministic_winner_still_rejects_an_equal_epoch_losers_hello() {
@@ -12542,7 +12542,7 @@ mod tests {
     }
 
     /// A Hello whose replica set does not include this node never fences
-    /// anything, even from a "winning" peer — the peer's claim is not
+    /// anything, even from a "winning" peer - the peer's claim is not
     /// about this partition's membership and must not tear down leadership.
     #[tokio::test]
     async fn a_winning_hello_that_excludes_this_node_does_not_fence_it() {
@@ -12574,23 +12574,23 @@ mod tests {
 
     // ---- Exclusive promotion: settle against the ledger (P8, half 2) -------
     //
-    // Majority admission counts OUTBOX acks for the candidate's OWN op —
+    // Majority admission counts OUTBOX acks for the candidate's OWN op -
     // but a peer acks a same-epoch assignment that LOSES the node-id
     // tie-break too (the materializer applies it as a no-op and the inbox
     // still acknowledges delivery). Without a final check against the
     // materialized row, both candidates promote. The settle check makes
-    // the ledger row — the one thing that converged deterministically —
+    // the ledger row - the one thing that converged deterministically -
     // the last word.
 
     /// The store already settled on `b` at the epoch `f1` is proposing
     /// (`f1 > b` lexicographically, so `f1`'s own proposal lost the
-    /// tie-break): the promotion must YIELD — no leader handle spawned,
+    /// tie-break): the promotion must YIELD - no leader handle spawned,
     /// the node follows the stored leader instead.
     #[tokio::test]
     async fn promotion_yields_when_the_ledger_already_settled_on_a_lower_id_leader() {
         let fx = build("f1");
         // Last assignment: leader "l" at epoch 5, so f1's election proposes
-        // epoch 64. The ledger row ALREADY holds (leader "b", epoch 64) — a
+        // epoch 64. The ledger row ALREADY holds (leader "b", epoch 64) - a
         // same-epoch claim only a peer minting without slots (an older build)
         // can make, which won the materializer tie-break.
         let base = assignment(
@@ -12651,7 +12651,7 @@ mod tests {
     }
 
     /// The mirror case: the ledger row names THIS node (or is still behind
-    /// — the author's own op has not materialized locally yet), so the
+    /// - the author's own op has not materialized locally yet), so the
     /// promotion proceeds exactly as before the settle check existed.
     #[tokio::test]
     async fn promotion_proceeds_when_the_ledger_agrees_or_has_not_caught_up() {
@@ -12694,7 +12694,7 @@ mod tests {
     /// The topic was deleted while this follower's lease ran out: its own
     /// proposal is refused by the incarnation gate, so the ledger has no row
     /// for the partition. The election must not leave a leader of a topic
-    /// that no longer exists — the partition is dropped instead.
+    /// that no longer exists - the partition is dropped instead.
     #[tokio::test]
     async fn promotion_is_abandoned_when_the_topic_was_deleted_meanwhile() {
         let fx = build("f1");
@@ -12806,8 +12806,8 @@ mod tests {
 
     /// The assignment poll can apply a promotion's own row before the
     /// promotion installs its handle. The promotion must then keep the handle
-    /// the poll attached for the same term — its replica streams may already
-    /// be up — stop its own, and still deliver the election's truncate target.
+    /// the poll attached for the same term - its replica streams may already
+    /// be up - stop its own, and still deliver the election's truncate target.
     #[tokio::test]
     async fn a_promotion_keeps_the_leader_handle_the_poll_already_installed_for_its_term() {
         let fx = build("f1");
@@ -12887,7 +12887,7 @@ mod tests {
     /// while this node's election ran, and the peer's row has not reached the
     /// ledger here yet, so the settle check still reads this node's own
     /// proposal. The promotion must yield to the claim the node already
-    /// follows instead of turning that entry into a second leader — and the
+    /// follows instead of turning that entry into a second leader - and the
     /// entry must be able to elect again afterwards: left in `Promoted`,
     /// `check_leases` would never start another election for it.
     #[tokio::test]
@@ -12917,7 +12917,7 @@ mod tests {
                 .set_acked(OperationId::from_hash([raw; 32]), vec!["g".to_string()]);
         }
         // What `accept_hello` does for an epoch-64 Hello from `e` (a lower
-        // id than this node, so it wins the equal-epoch tie — a claim only a
+        // id than this node, so it wins the equal-epoch tie - a claim only a
         // peer minting without slots can make), landing while this node's
         // own epoch-64 proposal is out. `g` answers the LeoQuery
         // and loses the election's own tie-break to this node.
@@ -13030,7 +13030,7 @@ mod tests {
 
     /// An election that ends without a majority must not end this node's
     /// candidacy: once the lease check fires again, it stands again. Left
-    /// `Abandoned`, `check_leases` — which starts only from an idle entry —
+    /// `Abandoned`, `check_leases` - which starts only from an idle entry -
     /// never picked the partition up again, and a partition whose every
     /// candidate lost one round stayed leaderless.
     #[tokio::test]
@@ -13086,7 +13086,7 @@ mod tests {
     const PAST_THE_LEASE: Duration = Duration::from_millis(300);
 
     /// The second half of a lost candidacy: the winner's row has landed, so
-    /// this node follows the winner — but a follower stream, and with it a
+    /// this node follows the winner - but a follower stream, and with it a
     /// lease that can expire, exists only once the winner dials in. The
     /// winner dies before that dial; the old leader `l` is back and acks.
     /// The loser must stand again and lead, not stay a follower of nobody.
@@ -13238,7 +13238,7 @@ mod tests {
     }
 
     /// A candidate no leader has dialed stands with its local log's
-    /// position. Read as zero, a longer local log lost to a shorter peer —
+    /// position. Read as zero, a longer local log lost to a shorter peer -
     /// and a winning candidate would truncate every replica ahead of zero.
     #[tokio::test]
     async fn a_runnerless_candidate_stands_with_its_local_log_position() {
@@ -13429,7 +13429,7 @@ mod tests {
 
     /// A lower-id follower restarts under a healthy leader. Its entry has no
     /// runner until the leader redials it; a live leader answering as leader
-    /// of the current epoch must hold its election off — on a caught-up
+    /// of the current epoch must hold its election off - on a caught-up
     /// partition the tie-break would otherwise hand it the leadership.
     #[tokio::test]
     async fn a_restarted_follower_does_not_elect_over_a_live_leader() {
@@ -13521,7 +13521,7 @@ mod tests {
     }
 
     /// B2 at the manager: `l` lost its quorum lease, so it neither leads
-    /// nor stands, but its log is the best — committed past the candidate's
+    /// nor stands, but its log is the best - committed past the candidate's
     /// `leo`. The candidate must not win (its ledger ack alone is a
     /// majority) and cut `l`'s committed records; it abandons instead.
     #[tokio::test]
@@ -13577,7 +13577,7 @@ mod tests {
     }
 
     /// A leader no quorum has acknowledged for a whole leader lease steps
-    /// down — and stays down when the poll re-applies the row naming it —
+    /// down - and stays down when the poll re-applies the row naming it -
     /// so it can stand as an ordinary follower. With the best log it is
     /// elected again at a newer epoch; without this, a hung-but-responsive
     /// leader holding the best log stalled every candidate for good.
@@ -13644,8 +13644,8 @@ mod tests {
         );
     }
 
-    /// B1, scenario B: `x` accepted `y`'s epoch-2 Hello — a runner is
-    /// attached — but its log still ends in an epoch-1 tail (leo 120,
+    /// B1, scenario B: `x` accepted `y`'s epoch-2 Hello - a runner is
+    /// attached - but its log still ends in an epoch-1 tail (leo 120,
     /// committed 90); `y` dies before reconciling it. Standing with the
     /// stamped epoch, `x` ranked (2, 120) and beat `z`'s epoch-2 records at
     /// 100; with the epoch its records were written under it loses.
@@ -13690,7 +13690,7 @@ mod tests {
     }
 
     /// M1: a follower whose stream from the live leader is within its lease
-    /// says so, and a candidate that hears it defers — the leader is alive,
+    /// says so, and a candidate that hears it defers - the leader is alive,
     /// only not reaching the candidate (RF=2 after a restart, an isolated
     /// follower).
     #[tokio::test]
@@ -13773,8 +13773,8 @@ mod tests {
     }
 
     /// X4: a stepped-down leader whose cut has not happened yet accepts the
-    /// new leader's Hello. That leader reconciles the log from here — by
-    /// the epochs its records were written in — so the step-down cut must
+    /// new leader's Hello. That leader reconciles the log from here - by
+    /// the epochs its records were written in - so the step-down cut must
     /// never run under the stream: it would drop records the leader may
     /// already count as acknowledged here.
     #[tokio::test]
@@ -14000,8 +14000,8 @@ mod tests {
 
     /// RF=2, owner decision (availability): the follower is gone and the
     /// live ISR is the leader alone. `acks=leader` and `acks=all` writes are
-    /// still accepted and complete; `acks=quorum` keeps its contract — a
-    /// majority of two is two — and is refused.
+    /// still accepted and complete; `acks=quorum` keeps its contract - a
+    /// majority of two is two - and is refused.
     #[tokio::test]
     async fn an_rf2_leader_keeps_accepting_writes_after_losing_its_follower() {
         let fx = build("l");
@@ -14553,8 +14553,8 @@ mod tests {
         }
     }
 
-    /// A node that cannot stand on the partition at all — it holds no entry for
-    /// it, or its manager no longer serves — acknowledges the notice: there is
+    /// A node that cannot stand on the partition at all - it holds no entry for
+    /// it, or its manager no longer serves - acknowledges the notice: there is
     /// no claim to drop, and without the answer the leader would wait on a peer
     /// that never can.
     #[tokio::test]
@@ -15340,7 +15340,7 @@ mod tests {
         }
     }
 
-    /// A peer that refuses at first — it is restarting — and answers a moment
+    /// A peer that refuses at first - it is restarting - and answers a moment
     /// later is waited for: a refusal that comes at once is not silence.
     #[tokio::test]
     async fn a_peer_that_refuses_at_first_and_then_answers_is_not_deposed() {
@@ -15821,7 +15821,7 @@ mod tests {
         assert!(elapsed < Duration::from_secs(4), "{elapsed:?}");
     }
 
-    /// L2: a step-down stops the leader handle outside the registry guard —
+    /// L2: a step-down stops the leader handle outside the registry guard -
     /// `stop()` makes blocking round trips to the partition's writer, and
     /// holding a shard's write guard across them stalls every other user of
     /// that shard (`answer_leo_query`, accepts, the lease tick).
@@ -15976,7 +15976,7 @@ mod tests {
         );
     }
 
-    /// (a): two `apply_assignment` calls for one key with no entry yet — one
+    /// (a): two `apply_assignment` calls for one key with no entry yet - one
     /// installing this node as leader, one as a follower of a newer term.
     /// Whichever inserts second must not overwrite the other's entry and
     /// drop a leader handle without stopping it.
@@ -16048,7 +16048,7 @@ mod tests {
     }
 
     /// The traced two-leader wedge started here: `f1` told a candidate what
-    /// its log held, then followed — and let commit through it — a leader of
+    /// its log held, then followed - and let commit through it - a leader of
     /// an earlier term the candidate never saw. Promised, the partition and
     /// the registry both refuse that leader; the candidacy's own term, and
     /// any later one, is followed as before.
@@ -16140,7 +16140,7 @@ mod tests {
 
     /// A candidate hearing that a replica already promised a newer term
     /// stands down without proposing, refuses leaders below that term, and
-    /// next stands above it — in its own slot (`election::epoch_for`).
+    /// next stands above it - in its own slot (`election::epoch_for`).
     #[tokio::test]
     async fn a_candidate_hearing_a_newer_promise_stands_down_and_next_stands_above_it() {
         let fx = build("a");
@@ -16197,7 +16197,7 @@ mod tests {
         assert_eq!(
             fx.follower_factory.events.lock().clone(),
             vec!["fence:128".to_string()],
-            "heard 65 in the pre-vote, promised nothing for 64, stands for 128 — the \
+            "heard 65 in the pre-vote, promised nothing for 64, stands for 128 - the \
              next epoch in its own slot"
         );
     }
@@ -16555,8 +16555,8 @@ mod tests {
 
     /// Review round 6, finding 2: epoch 6 on {A,B,C}, A crashed. B evicts C
     /// while C, still on the old row, stands. Dealt by the size of each
-    /// row's set, both minted epoch 8 — the eviction for A, the candidacy
-    /// for C — and A's later leadership of 8 took C's records of 8 for its
+    /// row's set, both minted epoch 8 - the eviction for A, the candidacy
+    /// for C - and A's later leadership of 8 took C's records of 8 for its
     /// own. With fixed slots that never change hands they never meet, and
     /// the evicted node keeps its slot reserved.
     #[tokio::test]
@@ -16616,7 +16616,7 @@ mod tests {
         );
         assert_eq!(stood.epoch_slots, evicted.epoch_slots);
 
-        // A node joining later gets a slot nobody held — from the leader,
+        // A node joining later gets a slot nobody held - from the leader,
         // the only node that hands slots out.
         let a = build("A");
         a.assignments.seed(evicted.clone());
@@ -16692,7 +16692,7 @@ mod tests {
     }
 
     /// Review round 6, F1: only the leader hands out epoch slots, one change
-    /// at a time and each from the row the previous one proposed — two
+    /// at a time and each from the row the previous one proposed - two
     /// changes that each added a node to one row gave both the same slot.
     #[tokio::test]
     async fn only_the_leader_adds_nodes_and_each_change_starts_from_the_last() {
@@ -16762,7 +16762,7 @@ mod tests {
     }
 
     /// Review round 6, F2: a delay drawn for one lease expiry does not
-    /// outlive it — following a leader again, or a lease that has not run
+    /// outlive it - following a leader again, or a lease that has not run
     /// out, clears it, so the next expiry draws its own.
     #[tokio::test]
     async fn a_stale_stand_delay_is_dropped_once_a_leader_is_followed() {

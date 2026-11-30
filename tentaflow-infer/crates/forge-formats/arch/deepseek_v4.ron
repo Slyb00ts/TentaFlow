@@ -1,17 +1,17 @@
-// ===== File: deepseek_v4.ron — DeepSeek V4 Flash tensor-role map =====
+// ===== File: deepseek_v4.ron - DeepSeek V4 Flash tensor-role map =====
 //
 // Model wyłącznie safetensors (brak wariantu GGUF), więc role nie mają nazw
-// GGUF. Nazwy HF nie mają prefiksu `model.` — korzeń to `layers.N.`, `embed`,
+// GGUF. Nazwy HF nie mają prefiksu `model.` - korzeń to `layers.N.`, `embed`,
 // `norm`, `head`.
 //
 // Struktura odbiega od wszystkiego, co FORGE obsługiwał do tej pory:
 //
-//   * uwaga latentna z projekcjami LoRA — Q przez wq_a -> q_norm -> wq_b,
+//   * uwaga latentna z projekcjami LoRA - Q przez wq_a -> q_norm -> wq_b,
 //     wyjście przez grupowane wo_a -> wo_b; KV to POJEDYNCZA głowica (wkv),
 //   * strumień KV ma obok okna przesuwnego drugi, skompresowany strumień
 //     budowany przez `compressor` (uczony pooling bramkowany); warstwy 0, 1 i
 //     ostatnia mają `compress_ratios` = 0 i kompresora nie mają,
-//   * warstwy o stopniu kompresji 4 mają dodatkowo `indexer` — własny kompresor
+//   * warstwy o stopniu kompresji 4 mają dodatkowo `indexer` - własny kompresor
 //     z rotacją Hadamarda, który wybiera top-k pozycji do rzadkiej uwagi,
 //   * eksperci są zapisani POJEDYNCZO (`ffn.experts.{expert}.w1`), nie jako
 //     jeden sklejony tensor; w1/w3 to bramka i wejście SwiGLU, w2 to wyjście,

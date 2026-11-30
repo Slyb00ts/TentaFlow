@@ -1,4 +1,4 @@
-// ===== File: lib.rs — forge-kernels: kernel artifact registry and typed launchers =====
+// ===== File: lib.rs - forge-kernels: kernel artifact registry and typed launchers =====
 // Kernels are authored in Mojo and shipped as AOT PTX + manifest.json
 // (ADR-0001). This crate loads those artifacts onto a HAL device and exposes
 // typed launch wrappers so the engine never touches raw entry symbols.
@@ -18,7 +18,7 @@ mod cuda_exec;
 pub use cuda_exec::CudaExec;
 #[cfg(any(feature = "metal", feature = "metal-check"))]
 pub use dense_exec::MetalExec;
-// Ramię ANE: z cechą `ane` (prawdziwy CoreML, tylko Apple — build.rs
+// Ramię ANE: z cechą `ane` (prawdziwy CoreML, tylko Apple - build.rs
 // forge-hal odmawia gdzie indziej) albo `ane-check` (zaślepka, wszędzie).
 #[cfg(forge_ane)]
 pub mod ane_matmul;

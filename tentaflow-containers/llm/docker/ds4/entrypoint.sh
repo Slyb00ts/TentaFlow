@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# Plik: entrypoint.sh — ds4-server (DeepSeek V4) w kontenerze, direct-http.
+# Plik: entrypoint.sh - ds4-server (DeepSeek V4) w kontenerze, direct-http.
 # Opis: pobiera wagi GGUF (download_model.sh wg MODEL), mapuje env DS4_* na
 #       flagi ds4-server, bind 0.0.0.0:$PORT jako PID1.
 #       Env od Core: PORT, MODEL (target download_model.sh), DS4_BACKEND,
@@ -11,7 +11,7 @@
 set -uo pipefail
 log() { echo "[entrypoint] $*"; }
 
-# Override z wizarda — odpal verbatim.
+# Override z wizarda - odpal verbatim.
 if [ -n "${ENGINE_LAUNCH_CMD:-}" ]; then
   log "ENGINE_LAUNCH_CMD override"
   exec sh -c "$ENGINE_LAUNCH_CMD"
@@ -58,7 +58,7 @@ if [ "${DS4_MTP:-off}" = "on" ]; then
   if [ -n "$MTP_FILE" ]; then
     ARGS+=(--mtp "$MTP_FILE" --mtp-draft "${DS4_MTP_DRAFT:-2}")
   else
-    log "WARN: DS4_MTP=on ale brak pliku MTP — pomijam"
+    log "WARN: DS4_MTP=on ale brak pliku MTP - pomijam"
   fi
 fi
 

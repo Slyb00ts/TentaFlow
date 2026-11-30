@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<!-- ===== Plik: c-metoda.html — FT vision/audio/obraz, Krok 3: Metoda (dwie osie, audio) ===== -->
+<!-- ===== Plik: c-metoda.html - FT vision/audio/obraz, Krok 3: Metoda (dwie osie, audio) ===== -->
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Whisper PL · Metoda</title>
+<title>TentaFlow - ML Studio · Whisper PL · Metoda</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -60,19 +60,19 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Whisper PL · Krok 3: Metoda (dwie osie)</h1>
+  <h1>ML Studio - Whisper PL · Krok 3: Metoda (dwie osie)</h1>
   <p class="lead">
     Metoda to <strong>dwie niezależne osie, które się mnożą</strong>: <strong>algorytm (cel)</strong> × <strong>parametryzacja</strong>.
-    Dla audio/ASR celem jest <strong>SFT</strong> (fine-tune Whispera na parach audio/transkrypt) — <strong>DPO nie ma sensu</strong>
+    Dla audio/ASR celem jest <strong>SFT</strong> (fine-tune Whispera na parach audio/transkrypt) - <strong>DPO nie ma sensu</strong>
     dla ASR, jest pokazane jako niedostępne. Parametryzacja: <strong>LoRA</strong> (wybrana dla Whispera) / Full / QLoRA / DoRA.
   </p>
   <div class="rules">
     <div class="rule">
-      <h3><svg class="icon icon-sm"><use href="#i-tune"/></svg>Oś 1 — cel (SFT)</h3>
+      <h3><svg class="icon icon-sm"><use href="#i-tune"/></svg>Oś 1 - cel (SFT)</h3>
       <p>Dla Whispera SFT na parach audio/transkrypt. DPO głównie dla diffusers/LLM (preferencje), nie dla ASR.</p>
     </div>
     <div class="rule">
-      <h3><svg class="icon icon-sm"><use href="#i-layers"/></svg>Oś 2 — parametryzacja</h3>
+      <h3><svg class="icon icon-sm"><use href="#i-layers"/></svg>Oś 2 - parametryzacja</h3>
       <p>Full / LoRA / QLoRA / DoRA z estymatą VRAM. LoRA = dobry kompromis dla 1.5B Whispera.</p>
     </div>
     <div class="rule">
@@ -85,7 +85,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">CM</span>
-    <h2>FT modalność — Krok 3: Metoda (SFT × LoRA dla Whispera, aktywny)</h2>
+    <h2>FT modalność - Krok 3: Metoda (SFT × LoRA dla Whispera, aktywny)</h2>
     <div class="desc">Oś cel (SFT, DPO wyszarzony) · oś parametryzacja z VRAM · hiperparametry audio · CLI.</div>
   </div>
 
@@ -142,7 +142,7 @@
             <div class="s-line done"></div>
             <div class="step done"><div class="num"><svg class="icon icon-sm" style="stroke-width:3"><use href="#i-check"/></svg></div><div class="s-meta"><div class="s-label">Dane</div><div class="s-desc">Krok 2</div></div></div>
             <div class="s-line done"></div>
-            <div class="step active"><div class="num">3</div><div class="s-meta"><div class="s-label">Metoda</div><div class="s-desc">Krok 3 — aktywny</div></div></div>
+            <div class="step active"><div class="num">3</div><div class="s-meta"><div class="s-label">Metoda</div><div class="s-desc">Krok 3 - aktywny</div></div></div>
             <div class="s-line"></div>
             <div class="step"><div class="num">4</div><div class="s-meta"><div class="s-label">Trening</div><div class="s-desc">Krok 4</div></div></div>
             <div class="s-line"></div>
@@ -163,37 +163,37 @@
             </div>
           </div>
 
-          <h3><svg class="icon"><use href="#i-tune"/></svg>Krok 3 — Metoda treningu</h3>
+          <h3><svg class="icon"><use href="#i-tune"/></svg>Krok 3 - Metoda treningu</h3>
           <p class="section-sub">
             Dwie prostopadłe osie: <strong>algorytm/cel</strong> (CO optymalizujemy) × <strong>parametryzacja</strong> (ILE wag ruszamy).
             VRAM zależy od obu.
           </p>
 
-          <!-- Oś 1 — Algorytm/cel -->
+          <!-- Oś 1 - Algorytm/cel -->
           <div class="axis-sub">
             <div class="axis-label"><span class="axis-n">Oś 1</span>Algorytm treningu (cel)</div>
             <div class="objective-grid">
               <div class="radio-card selected">
                 <span class="rc-badge">naturalny dla ASR</span>
                 <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">SFT</span></div>
-                <div class="rc-desc">Supervised fine-tuning — Whisper uczy się par <strong>audio→transkrypt</strong>. Minimalizuje błąd transkrypcji (WER).</div>
+                <div class="rc-desc">Supervised fine-tuning - Whisper uczy się par <strong>audio→transkrypt</strong>. Minimalizuje błąd transkrypcji (WER).</div>
               </div>
               <div class="radio-card disabled">
                 <span class="rc-badge"><svg class="icon icon-sm" style="vertical-align:-2px"><use href="#i-lock"/></svg> niedostępne</span>
                 <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">DPO</span></div>
-                <div class="rc-desc">Preferencje (chosen/rejected) — <strong>głównie dla diffusers/LLM</strong>. Dla ASR nie ma sensu: transkrypt jest jedną poprawną odpowiedzią, nie kwestią preferencji.</div>
+                <div class="rc-desc">Preferencje (chosen/rejected) - <strong>głównie dla diffusers/LLM</strong>. Dla ASR nie ma sensu: transkrypt jest jedną poprawną odpowiedzią, nie kwestią preferencji.</div>
               </div>
             </div>
           </div>
 
-          <!-- Oś 2 — Parametryzacja -->
+          <!-- Oś 2 - Parametryzacja -->
           <div class="axis-sub">
-            <div class="axis-label"><span class="axis-n">Oś 2</span>Parametryzacja <span class="text-3" style="text-transform:none;letter-spacing:0;font-weight:400;">— auto-estymata VRAM dla Whisper-large-v3 (1.5B), batch=16, 30 s audio</span></div>
+            <div class="axis-label"><span class="axis-n">Oś 2</span>Parametryzacja <span class="text-3" style="text-transform:none;letter-spacing:0;font-weight:400;">- auto-estymata VRAM dla Whisper-large-v3 (1.5B), batch=16, 30 s audio</span></div>
             <div class="radio-card-grid" style="grid-template-columns:repeat(4,1fr);">
               <div class="radio-card selected">
                 <span class="rc-badge">domyślna</span>
                 <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">LoRA</span></div>
-                <div class="rc-desc">Adaptery na warstwach uwagi enkodera/dekodera. Dobra jakość, niska VRAM — wybór dla Whispera.</div>
+                <div class="rc-desc">Adaptery na warstwach uwagi enkodera/dekodera. Dobra jakość, niska VRAM - wybór dla Whispera.</div>
                 <span class="vram-badge mid" style="display:inline-block;margin-top:8px;">~14 GB VRAM</span>
               </div>
               <div class="radio-card">
@@ -217,7 +217,7 @@
           <!-- Iloczyn obu osi -->
           <div class="combo-box">
             <span class="combo-eq">SFT <span class="op">×</span> LoRA</span>
-            <span class="text-xs text-3">cel × parametryzacja — kombinacja realizowalna dla ASR. DPO byłby dostępny tylko dla modalności Obraz/diffusers.</span>
+            <span class="text-xs text-3">cel × parametryzacja - kombinacja realizowalna dla ASR. DPO byłby dostępny tylko dla modalności Obraz/diffusers.</span>
             <div class="combo-vram">
               <div class="cv-val">~14 GB VRAM</div>
               <div class="cv-note">mieści się na 1× RTX 4090 (24 GB)</div>
@@ -226,7 +226,7 @@
 
           <!-- Hiperparametry specyficzne audio -->
           <div class="section-card mt-md" style="background:var(--bg-input);margin-bottom:0;">
-            <h3><svg class="icon"><use href="#i-tune"/></svg>Hiperparametry (audio/ASR) <span class="text-3">— mapują się na flagi CLI train.py</span></h3>
+            <h3><svg class="icon"><use href="#i-tune"/></svg>Hiperparametry (audio/ASR) <span class="text-3">- mapują się na flagi CLI train.py</span></h3>
             <div class="grid-2" style="gap:24px;">
               <div>
                 <div class="slider-row"><span class="s-label">learning rate</span>
@@ -245,14 +245,14 @@
               <div>
                 <div class="field" style="margin-bottom:14px;">
                   <label>Język docelowy</label>
-                  <select class="select"><option>pl — polski</option><option>auto-detect</option><option>en — angielski</option></select>
-                  <span class="hint">flaga <code>--language pl</code> — wymusza dekodowanie w PL.</span>
+                  <select class="select"><option>pl - polski</option><option>auto-detect</option><option>en - angielski</option></select>
+                  <span class="hint">flaga <code>--language pl</code> - wymusza dekodowanie w PL.</span>
                 </div>
                 <div class="toggle-row" style="margin-bottom:14px;">
                   <span class="toggle on"></span>
                   <div>
                     <div class="text-sm fw-700">Freeze encoder</div>
-                    <div class="text-xs text-3">Mrozi enkoder audio, trenuje tylko dekoder + adaptery — szybciej i stabilniej dla małego zbioru (<code>--freeze-encoder</code>).</div>
+                    <div class="text-xs text-3">Mrozi enkoder audio, trenuje tylko dekoder + adaptery - szybciej i stabilniej dla małego zbioru (<code>--freeze-encoder</code>).</div>
                   </div>
                 </div>
                 <div class="slider-row"><span class="s-label">max audio (s)</span>

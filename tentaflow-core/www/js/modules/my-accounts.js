@@ -5,7 +5,7 @@
 //       (MyOAuthAccountsListRequest) oraz aplikacje agentowe per silnik CLI
 //       (U01, ProviderAccountBody: MyAccountList + AccountList po katalog
 //       silnikow). Karty dodatkow maja stany active / expired / not_connected,
-//       karty aplikacji — wlasne konto uzytkownika i konta firmowe mu nadane.
+//       karty aplikacji - wlasne konto uzytkownika i konta firmowe mu nadane.
 // =============================================================================
 
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
@@ -30,7 +30,7 @@ import { openCreateAccountWindow } from '/js/modules/agent-accounts-window.js';
 import { openLoginWizard } from '/js/modules/agent-accounts-login.js';
 
 let entries = [];
-// U01 — the caller's agent applications: the engine catalog and the accounts
+// U01 - the caller's agent applications: the engine catalog and the accounts
 // they may use, one card per engine.
 let agentEngines = [];
 let agentAccounts = [];
@@ -383,7 +383,7 @@ async function onDisconnect(entry) {
 
 // Re-authorize dla wszystkich wygasajacych/wygasnietych jednym klikiem.
 // Serwer nie udostepnia standalone refresh-now, wiec otwieramy kolejne popupy
-// tylko dla kont expired — dla active pozostawiamy bez zmian.
+// tylko dla kont expired - dla active pozostawiamy bez zmian.
 async function onRefreshAll() {
   const toReauth = entries.filter((e) => e.status === 'expired' && e.accountId);
   if (toReauth.length === 0) {
@@ -396,7 +396,7 @@ async function onRefreshAll() {
       await runOAuthPopup({ accountIdForReauth: e.accountId });
       done += 1;
     } catch {
-      // Pomijamy — user moze anulowac popup; kontynuujemy petle.
+      // Pomijamy - user moze anulowac popup; kontynuujemy petle.
     }
   }
   await loadAll();
@@ -404,7 +404,7 @@ async function onRefreshAll() {
 }
 
 // =============================================================================
-// U01 — Aplikacje agentowe
+// U01 - Aplikacje agentowe
 // =============================================================================
 
 // The engine catalog comes from the admin list request, which answers any

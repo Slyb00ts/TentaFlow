@@ -1,8 +1,8 @@
-// ===== File: deepseek_v4_experts.rs — eksperci NVFP4 DeepSeeka na prawdziwych wagach =====
+// ===== File: deepseek_v4_experts.rs - eksperci NVFP4 DeepSeeka na prawdziwych wagach =====
 //
 // Rezydencja ekspertów wymaga wagi o JEDNYM buforze bajtów, a DeepSeek trzyma
 // pakiet i skale osobno. Test sprawdza, że przepakowanie do jednobuforowego
-// układu GGUF zachowuje wartości CO DO BITU — na prawdziwym tensorze, nie na
+// układu GGUF zachowuje wartości CO DO BITU - na prawdziwym tensorze, nie na
 // syntetyku, bo to na prawdziwych danych wychodzą konwencje.
 //
 // Sprawdza też rzecz, która przy podstawieniu złej konwencji nie wywala się, a
@@ -89,7 +89,7 @@ fn expert_repack_is_bit_exact_on_real_weights() {
         eprintln!("pomijam: brak checkpointu DeepSeek V4 (FORGE_DEEPSEEK_V4_DIR)");
         return;
     };
-    // Bramka, wejście i wyjście SwiGLU mają różne kształty — w2 jest szersze w
+    // Bramka, wejście i wyjście SwiGLU mają różne kształty - w2 jest szersze w
     // wierszach i węższe w kolumnach, więc łapie błędy w przeliczaniu bloków.
     for name in [
         "layers.2.ffn.experts.0.w1.weight",
@@ -117,7 +117,7 @@ fn rejects_degenerate_global_scale() {
 
 /// Wagi nieekspertowe przechodzą z kafelkowej skali E8M0 na skalę na wiersz,
 /// bo FORGE ma kernel FP8 tylko w tym drugim wariancie. Test mierzy, ile ta
-/// zmiana kosztuje na wyjściu projekcji — czyli na tym, co widzi model.
+/// zmiana kosztuje na wyjściu projekcji - czyli na tym, co widzi model.
 ///
 /// Mierzona jest też odrzucona alternatywa: przekwantyzowanie na Q8_0 mieściło
 /// się w tym samym bajcie na wagę, ale kosztowało 5,4e-3, bo int8 z jedną skalą

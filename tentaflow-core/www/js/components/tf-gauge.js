@@ -30,7 +30,7 @@ function describeArc(cx, cy, r, startAngle, endAngle) {
     const y = cy + r * Math.sin(startAngle);
     return `M ${x} ${y}`;
   }
-  // A full circle cannot be expressed as a single SVG arc — split in two.
+  // A full circle cannot be expressed as a single SVG arc - split in two.
   if (Math.abs(sweepAngle) >= Math.PI * 2 - 1e-6) {
     const midAngle = startAngle + Math.PI;
     const x0 = cx + r * Math.cos(startAngle);
@@ -183,8 +183,8 @@ class TfGauge extends HTMLElement {
       valueArc.setAttribute('d', describeArc(cx, cy, radius, start, start));
       const tone = invalid ? 'critical' : 'muted';
       valueArc.setAttribute('class', `tf-gauge__value-arc tf-gauge__value-arc--tone-${tone}`);
-      valueText.textContent = '—';
-      svg.setAttribute('aria-label', `— (${min}-${max})`);
+      valueText.textContent = '-';
+      svg.setAttribute('aria-label', `- (${min}-${max})`);
       if (invalid) svg.setAttribute('aria-invalid', 'true');
       return;
     }

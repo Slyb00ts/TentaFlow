@@ -1,9 +1,9 @@
 // =============================================================================
-// File: tentanas/jobs.rs — long-running work of one node (tab "Zadania").
+// File: tentanas/jobs.rs - long-running work of one node (tab "Zadania").
 //       A job is a row in tentanas.db plus a tokio task; the row is the
 //       contract (status, progress, log) and survives the task, the task
 //       may be cancelled through the registry below. Every job that needs
-//       root receives a one-shot token or goes through the node's channel —
+//       root receives a one-shot token or goes through the node's channel -
 //       the password never outlives the task that used it.
 // =============================================================================
 
@@ -46,10 +46,14 @@ pub enum ElasticJobIntent {
     /// One more data disk on a live array. `disk` travels WITH the intent
     /// because nothing else records it: the array's persisted spec is still
     /// the array WITHOUT the disk until the operation closes, so the request
-    /// row is the only place the slot's identity — including the filesystem
-    /// UUID its mkfs is given — is written down before anything is formatted.
-    AddDisk { owner: ElasticOwner, array_id: String, operation_id: String,
-        disk: tentanas_helper::elastic::ElasticDiskSpec },
+    /// row is the only place the slot's identity - including the filesystem
+    /// UUID its mkfs is given - is written down before anything is formatted.
+    AddDisk {
+        owner: ElasticOwner,
+        array_id: String,
+        operation_id: String,
+        disk: tentanas_helper::elastic::ElasticDiskSpec,
+    },
     /// DORMANT: disk replacement is withdrawn (round 4). `db::insert_job`
     /// refuses this intent outright, so no `replace_disk` operation can be
     /// opened by any caller; the variant and its command builder stay for the
@@ -57,8 +61,8 @@ pub enum ElasticJobIntent {
     ///
     /// The disk of ONE data slot replaced by a new one, and the array rebuilt
     /// onto it. `branch` names the slot (`d1`, `d2`, …) and `disk` the
-    /// replacement: as with an add, nothing else records the new identity —
-    /// including the filesystem UUID its mkfs will stamp — until the operation
+    /// replacement: as with an add, nothing else records the new identity -
+    /// including the filesystem UUID its mkfs will stamp - until the operation
     /// closes, so the request row is where it is written down first.
     /// `rebuild_operation_id` and `sync_operation_id` reserve the two SnapRAID
     /// runs the flow records; `accept_stale_parity` is the admin's explicit
@@ -104,7 +108,7 @@ impl JobHandle {
     /// A handle over an in-memory database, for tests that need to drive a job
     /// BODY rather than the job machinery around it.
     ///
-    /// It exists because `config_io::apply` — the import — could not be
+    /// It exists because `config_io::apply` - the import - could not be
     /// reached by any test at all, so the collision report it ends with was
     /// written, reviewed and shipped without once being executed. The row it
     /// needs in `jobs` is inserted here so `log` has somewhere to write.
@@ -206,7 +210,7 @@ impl JobHandle {
 }
 
 /// Runs one catalog command inside a job and logs the exact argv it executed.
-/// The argv is what the helper resolved, so the log shows the real command —
+/// The argv is what the helper resolved, so the log shows the real command -
 /// and never a secret: passwords travel through the elevation token and
 /// encryption keys through stdin, neither of which is an argv word.
 pub async fn run_step(
@@ -228,7 +232,7 @@ pub async fn run_step(
     Ok(out)
 }
 
-/// The same, with raw key material on stdin — `zfs create -o encryption=…`,
+/// The same, with raw key material on stdin - `zfs create -o encryption=…`,
 /// `zpool create -O encryption=…` and `zfs load-key`.
 pub async fn run_step_with_key(
     h: &JobHandle,
@@ -254,8 +258,8 @@ pub async fn run_step_with_key(
 /// The helper's refusal on its first stderr line, when it wrote one
 /// (helper 0.17.4): `tentanas-helper: <label>: refusal:<code>…`. The wire is
 /// the job's whole error, so the screen words its code (`format.js`
-/// `errMessage`); anything else — an older helper's sentence, a tool's own
-/// stderr — keeps the historic `<tool> exited with <code>: <line>` form.
+/// `errMessage`); anything else - an older helper's sentence, a tool's own
+/// stderr - keeps the historic `<tool> exited with <code>: <line>` form.
 pub(crate) fn helper_refusal(stderr: &str) -> Option<&str> {
     let line = stderr.trim().lines().next()?.trim();
     let text = line
@@ -409,8 +413,8 @@ where
 
 /// `spawn` with an explicit OWNER written by the very INSERT that creates the
 /// row (`store::insert_job_owned`): a non-Elastic job that will name one
-/// organisation's array — a disk wipe releasing that array's journal logs it
-/// by name — is never node-wide, not even between two writes. A variant
+/// organisation's array - a disk wipe releasing that array's journal logs it
+/// by name - is never node-wide, not even between two writes. A variant
 /// rather than a new parameter on `spawn` because every other caller (the
 /// scheduler, the pools, the snapshots, the Elastic paths) has no owner to
 /// give, and none of them should have to spell `None`.
@@ -480,14 +484,14 @@ where
     };
     // `intent.is_none()` alone made the one IRREVERSIBLE job of this family the
     // only cancellable one: a disk wipe carries no elastic intent, so it got a
-    // Cancel button. Cancelling drops the future, never the helper process —
+    // Cancel button. Cancelling drops the future, never the helper process -
     // which by then has released the array journal and is inside
     // `wipefs --all`. The row would be written `cancelled` with no error while
     // the disk was being erased, which is the worst possible thing for a job
     // log to say. A job is cancellable only if cancelling it can still stop
     // the work.
     let cancellable = intent.is_none() && kind != "disk_wipe";
-    // These close their own operation row — maintenance and the mover inside
+    // These close their own operation row - maintenance and the mover inside
     // `finish_job`, from the result the body recorded; the add inside its own
     // body, because the member row and the operation have to land together.
     // The blanket `fail_elastic_job` below would put the ARRAY into
@@ -685,8 +689,8 @@ mod tests {
         }).await.unwrap()
     }
 
-    /// Owner decision 2026-09-26: whatever a job body writes — its own
-    /// sentence, a tool's output, the error it ends with — reaches the log
+    /// Owner decision 2026-09-26: whatever a job body writes - its own
+    /// sentence, a tool's output, the error it ends with - reaches the log
     /// with its ids named or hidden. Through a real `spawn`, so a writer that
     /// bypassed `JobHandle::log` (or an error stored unscrubbed) fails here.
     #[tokio::test]
@@ -925,8 +929,8 @@ mod tests {
 
     /// A job spawned WITH an owner (the journal-releasing disk wipe) is that
     /// organisation's from its INSERT: the returned row already reads as
-    /// org A's and never as org B's, the body — the first code that could log
-    /// the array's name — finds it owned when it starts, and it stays owned
+    /// org A's and never as org B's, the body - the first code that could log
+    /// the array's name - finds it owned when it starts, and it stays owned
     /// once finished. A plain `spawn` of the same kind stays node-wide.
     #[tokio::test]
     async fn a_job_spawned_with_an_owner_is_owned_from_the_moment_it_exists() {
@@ -1026,7 +1030,7 @@ mod tests {
     const SMART_SAS: &str = include_str!("../../tests/fixtures/smart-sas-sdb.json");
 
     /// The captured document with its self-test log replaced by `entries`,
-    /// newest first — everything else stays as the disk emitted it.
+    /// newest first - everything else stays as the disk emitted it.
     fn sas_doc(entries: &[Value]) -> Value {
         let mut doc: Value = serde_json::from_str(SMART_SAS).expect("captured SAS document");
         let map = doc.as_object_mut().expect("the capture is an object");
@@ -1126,7 +1130,7 @@ mod tests {
         );
 
         // The block without a remaining percentage means the disk says it is
-        // over — even though the log has not moved against the baseline.
+        // over - even though the log has not moved against the baseline.
         let done = serde_json::json!({
             "ata_smart_data": {"self_test": {"status": {"passed": true}}},
             "ata_smart_self_test_log": {"standard": {"table": [
@@ -1263,8 +1267,8 @@ mod tests {
     /// on the 6 h floor. What made that harmful was that a running NVMe test
     /// looked like a stall: the log gains its entry only once the test is
     /// over, so every poll in between read as "nothing belongs to this run".
-    /// NVMe does report progress — in the self-test log header, not in any
-    /// status block — and reading it keeps the stall bound pushed back for as
+    /// NVMe does report progress - in the self-test log header, not in any
+    /// status block - and reading it keeps the stall bound pushed back for as
     /// long as the test really runs.
     #[test]
     fn a_running_nvme_self_test_reports_progress_instead_of_stalling() {
@@ -1298,8 +1302,8 @@ mod tests {
 
     /// The loop's own decision, not just the bound it consults: a `Running`
     /// poll must NOT be the one classification that escapes the bound. It was
-    /// exactly that — the only arm that pushed the deadline back without ever
-    /// testing it — so a disk holding a stale in-progress entry answered
+    /// exactly that - the only arm that pushed the deadline back without ever
+    /// testing it - so a disk holding a stale in-progress entry answered
     /// `Running` forever and the job polled a dead test with no way out.
     #[test]
     fn a_running_poll_does_not_let_the_loop_escape_its_bound() {
@@ -1364,7 +1368,7 @@ mod tests {
         );
     }
 
-    /// A job row answers one question — did THIS run complete, and pass? — and
+    /// A job row answers one question - did THIS run complete, and pass? - and
     /// the disk's health answers another. Reusing one status string for both
     /// showed the admin a green "succeeded" job for a run that never finished:
     /// an abort at hour 20 of a 24.5-hour test, or SPC 3, whose own smartctl
@@ -1386,7 +1390,7 @@ mod tests {
         );
 
         // An abort stopped the run; it says nothing about the disk. SPC 1 is
-        // the user's own command, SPC 2 a device reset — the raw string is what
+        // the user's own command, SPC 2 a device reset - the raw string is what
         // tells the two apart, so it is carried through verbatim.
         assert_eq!(
             outcome(1, "Aborted (by user command)").unwrap_err(),
@@ -1398,7 +1402,7 @@ mod tests {
         );
 
         // SPC 3 and the reserved 8–14 both read as "unknown", so one message
-        // serves both — and it reports what the disk actually said instead of
+        // serves both - and it reports what the disk actually said instead of
         // claiming a pass or a failure it cannot support.
         assert_eq!(
             outcome(3, "Unknown error, incomplete").unwrap_err(),
@@ -1435,7 +1439,7 @@ mod tests {
     }
 
     /// An in-progress entry read as a verdict means the disk still calls the
-    /// run unfinished — which is the opposite of a success.
+    /// run unfinished - which is the opposite of a success.
     #[test]
     fn an_in_progress_entry_is_never_a_successful_job() {
         let log = log_of(&sas_doc(&[scsi_entry(15, "Self test in progress ...", 32392)]));
@@ -1451,7 +1455,7 @@ mod tests {
     /// A log whose two newest entries were ALREADY identical before the start
     /// has not moved just because it still looks that way. Comparing only the
     /// top two entries called it moved on the very first poll, which reported a
-    /// 24-hour test complete 20 seconds in — the original bug in a new shape.
+    /// 24-hour test complete 20 seconds in - the original bug in a new shape.
     #[test]
     fn two_identical_newest_entries_are_not_a_result_until_the_log_moves() {
         let before = sas_doc(&[
@@ -1463,7 +1467,7 @@ mod tests {
         assert_eq!(classify_self_test_poll(&before, &baseline), SelfTestPoll::Stalled);
 
         // The run's own entry, identical for a third time, still makes the log
-        // grow — and that growth is the signal.
+        // grow - and that growth is the signal.
         let done = sas_doc(&[
             scsi_entry(0, "Completed", 32392),
             scsi_entry(0, "Completed", 32392),
@@ -1477,14 +1481,14 @@ mod tests {
     }
 
     /// An unreadable pre-start read leaves no baseline, and then NOTHING in the
-    /// log can be attributed to this run. The old fallback — take the newest
-    /// entry anyway — is wrong in both directions, so both are pinned here.
+    /// log can be attributed to this run. The old fallback - take the newest
+    /// entry anyway - is wrong in both directions, so both are pinned here.
     #[test]
     fn an_empty_baseline_attributes_nothing_to_this_run() {
         // The direction that matters most: a failure left by an EARLIER test
         // must not fail a fresh run 20 seconds after it started. This is the
         // same bug `a_stale_scsi_failure_does_not_fail_a_fresh_run` pins for a
-        // readable baseline — losing the baseline must not reopen it.
+        // readable baseline - losing the baseline must not reopen it.
         let stale_failure = sas_doc(&[scsi_entry(5, "Failed in first segment", 30000)]);
         assert!(!self_test_log_advanced(&log_of(&stale_failure), &[]));
         assert_eq!(classify_self_test_poll(&stale_failure, &[]), SelfTestPoll::Stalled);
@@ -1525,8 +1529,8 @@ mod tests {
     /// entries are all identical. An append pushes the oldest off and leaves a
     /// document byte-for-byte the same, so nothing observable distinguishes
     /// "this run finished" from "this run has not started writing yet". The
-    /// choice pinned here is to stall — the job then ends at the window with an
-    /// error — rather than guess a result the disk never showed. This is a real
+    /// choice pinned here is to stall - the job then ends at the window with an
+    /// error - rather than guess a result the disk never showed. This is a real
     /// limitation, not an oversight.
     #[test]
     fn a_full_log_of_identical_entries_cannot_show_that_it_moved() {
@@ -1622,9 +1626,9 @@ mod tests {
     // deleted with the whole suite still green: the clauses were mutually
     // redundant, so the helper that decides "is this result ours?" was in
     // practice unpinned. Each test below is the sole killer of exactly one
-    // clause — deleting that clause alone must turn that test red.
+    // clause - deleting that clause alone must turn that test red.
 
-    /// Clause 1 — no baseline means no attribution. Deleting the
+    /// Clause 1 - no baseline means no attribution. Deleting the
     /// `before.is_empty()` guard makes this read the newest entry as a result.
     #[test]
     fn clause_no_baseline_refuses_to_attribute_anything() {
@@ -1632,7 +1636,7 @@ mod tests {
         assert!(!self_test_log_advanced(&one, &[]));
     }
 
-    /// Clause 2 — a log that reads SHORTER than the baseline is a truncated
+    /// Clause 2 - a log that reads SHORTER than the baseline is a truncated
     /// read, not movement. Deleting the length guard makes the shrunken log
     /// differ from the baseline and so count as this run's result.
     #[test]
@@ -1646,7 +1650,7 @@ mod tests {
         assert!(!self_test_log_advanced(&truncated, &before));
     }
 
-    /// Clause 3 — an unchanged log has not moved. Replacing the final
+    /// Clause 3 - an unchanged log has not moved. Replacing the final
     /// comparison with `true` makes every poll a finished run.
     #[test]
     fn clause_an_unchanged_log_has_not_moved() {
@@ -1669,7 +1673,7 @@ mod tests {
     /// Wave 9b: one SMART job over several disks, through a real `spawn`
     /// and the real broker. The node has no privilege channel configured, so
     /// the first disk that reaches the broker meets the real
-    /// `BrokerError::Unarmed` — and the job stops THERE: that disk's line
+    /// `BrokerError::Unarmed` - and the job stops THERE: that disk's line
     /// says so, the disk after it is never started ('skipped'), and the job
     /// fails with that one error. A per-disk refusal BEFORE it (a disk that
     /// left the inventory) is its own line, and the job went on past it.
@@ -1680,7 +1684,7 @@ mod tests {
         if let Err(tentanas_helper::CatalogError::ToolMissing(_)) =
             (HelperCommand::SmartctlInfo { device: "/dev/sda".into() }).plan()
         {
-            eprintln!("smartctl is not installed on this host — skipped");
+            eprintln!("smartctl is not installed on this host - skipped");
             return;
         }
         let db = database();
@@ -1769,7 +1773,7 @@ pub async fn provision_helper(
     let plan = super::elevation::plan(&staging_dir).await;
     if !plan.helper_source_present {
         return Err(anyhow!(
-            "helper binary not found at {} — the core package must ship tentanas-helper next to the core binary",
+            "helper binary not found at {} - the core package must ship tentanas-helper next to the core binary",
             plan.helper_source
         ));
     }
@@ -1891,8 +1895,8 @@ enum SelfTestPoll {
 
 /// Whether the self-test log has taken on an entry since `before`.
 ///
-/// A SCSI log carries nothing that identifies a run — no serial, no start time,
-/// just numbered keys, newest first — so the only honest way to tell this job's
+/// A SCSI log carries nothing that identifies a run - no serial, no start time,
+/// just numbered keys, newest first - so the only honest way to tell this job's
 /// result from one an earlier test left behind is that the log MOVED.
 ///
 /// Three independent reasons to say it did not, each of which stands alone:
@@ -1900,7 +1904,7 @@ fn self_test_log_advanced(now: &[NasSmartSelfTest], before: &[NasSmartSelfTest])
     // 1. No baseline: the pre-start read failed, so there is nothing to compare
     //    against and NOTHING can be attributed to this run. Reading the newest
     //    entry anyway (the old fallback) let a failure left by a previous test
-    //    fail a fresh run on its first poll — and, just as bad, let a stale
+    //    fail a fresh run on its first poll - and, just as bad, let a stale
     //    pass report a green job for a test that had barely started. Both
     //    directions are refused; the run stalls to the window instead, and the
     //    disk's real verdict still reaches the detail view through the periodic
@@ -1914,7 +1918,7 @@ fn self_test_log_advanced(now: &[NasSmartSelfTest], before: &[NasSmartSelfTest])
         return false;
     }
     // 3. The log is byte-for-byte what it was. An append pushes everything one
-    //    place down, so a real new entry always changes this comparison — the
+    //    place down, so a real new entry always changes this comparison - the
     //    log either grew or, when it is full at 20, dropped its oldest entry.
     //    Comparing only the top two entries (the old check) called a log whose
     //    two newest entries were ALREADY identical "moved" on every poll, which
@@ -1941,7 +1945,7 @@ fn self_test_log_advanced(now: &[NasSmartSelfTest], before: &[NasSmartSelfTest])
 /// guarantees termination; the doubling still matters here because it has to
 /// cover a whole run in one go for a disk that stays silent throughout.
 ///
-/// FAILED PRE-READ — when the SMART read before the start fails, this is
+/// FAILED PRE-READ - when the SMART read before the start fails, this is
 /// handed a `Value::Null` and there is no advertised duration in it, so the
 /// result is the FLOOR (6 h for a long test), not the disk's real duration.
 /// The comment here used to imply the disk's own figure still applied. It does
@@ -1949,17 +1953,17 @@ fn self_test_log_advanced(now: &[NasSmartSelfTest], before: &[NasSmartSelfTest])
 /// `rederived_self_test_window` recovers it from a later successful poll where
 /// doing so can still help.
 ///
-/// LIMITATION — NVMe advertises NO self-test duration in smartctl's JSON at
+/// LIMITATION - NVMe advertises NO self-test duration in smartctl's JSON at
 /// all, so an NVMe test falls to the floor. This is not a matter of reading a
 /// different key: smartctl parses the NVMe Identify Controller EDSTT field
 /// (Extended Device Self-test Time, minutes) into `nvme_id_ctrl::edstt` in
-/// `nvmecmds.h` and then never prints it — `edstt` appears nowhere in
+/// `nvmecmds.h` and then never prints it - `edstt` appears nowhere in
 /// `nvmeprint.cpp`, in no version through current master, and the string
 /// `edstt` is absent from the smartctl 7.5 (r5714) binary's own string table,
 /// which is the complete inventory of keys it can emit. The only
 /// `*_extended_self_test_seconds` key smartctl has is the SCSI one, read
-/// above. So no key is guessed at here. What made the floor harmful — an NVMe
-/// test being errored as STALLED while it ran — is fixed instead by reading
+/// above. So no key is guessed at here. What made the floor harmful - an NVMe
+/// test being errored as STALLED while it ran - is fixed instead by reading
 /// the progress NVMe does report (`summarize_smart`, the self-test log header),
 /// which keeps the stall bound pushed back for as long as the test really runs.
 fn self_test_window(doc: &Value, kind: SelfTestKind) -> Duration {
@@ -1989,7 +1993,7 @@ fn self_test_window(doc: &Value, kind: SelfTestKind) -> Duration {
 ///
 /// The advertised duration is static device metadata (ATA IDENTIFY, the SCSI
 /// mode page), not run state, so a poll is exactly as trustworthy a source for
-/// it as the pre-read — and when the pre-read failed it is the ONLY source.
+/// it as the pre-read - and when the pre-read failed it is the ONLY source.
 /// Without this, a failed pre-read silently bounded a long test by the 6 h
 /// floor while the disk went on testing for 18 h and the job had already
 /// errored. Returns `None` when there is nothing to gain; the caller takes the
@@ -2005,7 +2009,7 @@ fn rederived_self_test_window(
     // block is authoritative on its own, while every other transport needs the
     // log to have MOVED against a baseline this run does not have. Stretching
     // the window of a run whose result can never be attributed does not save
-    // it — it only makes the same unavoidable error arrive hours later, with
+    // it - it only makes the same unavoidable error arrive hours later, with
     // the job row sitting on "running" the whole time.
     if baseline.is_empty() && doc.pointer("/ata_smart_data/self_test/status").is_none() {
         return None;
@@ -2047,7 +2051,7 @@ impl SelfTestTimeout {
 /// `since_sign` is the time since the last poll that showed any sign of the
 /// run, and the rolling stall bound is what catches a start that did nothing.
 /// It cannot be the only bound, because a disk with a stale "in progress"
-/// entry — an interrupted test, a power loss — reports `Running` on every
+/// entry - an interrupted test, a power loss - reports `Running` on every
 /// single poll, resets it every time, and the loop then never terminates at
 /// all. So `elapsed` since the start is bounded absolutely, independent of any
 /// reset.
@@ -2057,7 +2061,7 @@ impl SelfTestTimeout {
 /// at background priority; a run that has been going for two of them is not
 /// merely slow. Doubling is also the smallest multiple that leaves the stall
 /// bound strictly INSIDE the cap, so adding the cap cannot cut short any run
-/// that the stall bound would have let finish within its first window — the
+/// that the stall bound would have let finish within its first window - the
 /// cap only fires for runs that previously never terminated.
 fn self_test_timeout(
     window: Duration,
@@ -2079,7 +2083,7 @@ fn self_test_timeout(
 /// A failed read is NO SIGN of the run, so it is classified as a stall rather
 /// than waved through. The loop used to `continue` past a failed read, which
 /// skipped the bounds entirely: a device that had gone away, or a credential
-/// that stopped working, failed every read and the job then polled forever —
+/// that stopped working, failed every read and the job then polled forever -
 /// the same unbounded loop as a stale in-progress entry, by a different route.
 fn classify_self_test_read(doc: Option<&Value>, baseline: &[NasSmartSelfTest]) -> SelfTestPoll {
     match doc {
@@ -2140,7 +2144,7 @@ fn self_test_step(
 ///
 /// A self-test answers TWO questions, and they must not be merged into one
 /// status string: *is the disk faulty?* and *did this run complete?* The job
-/// row answers only the second — did this run finish, and pass. Treating
+/// row answers only the second - did this run finish, and pass. Treating
 /// "not failed" as "succeeded" gave the admin a green "succeeded" job for a
 /// 24.5-hour test that was aborted at hour 20 (SPC 1, the user's own command,
 /// or SPC 2, a device reset), for SPC 3, whose own smartctl text reads
@@ -2174,7 +2178,7 @@ fn self_test_outcome(latest: Option<&NasSmartSelfTest>) -> Result<String> {
         )),
         // SPC 3, the reserved 8–14, and an entry with no result code at all.
         // Nothing here supports either answer, so the raw string the disk gave
-        // is the whole report — never a green tick.
+        // is the whole report - never a green tick.
         _ => Err(anyhow!(
             "self-test gave no usable result: the disk reported {}, which is neither a pass nor a disk failure",
             if t.detail.is_empty() {
@@ -2192,7 +2196,7 @@ fn classify_self_test_poll(doc: &Value, baseline: &[NasSmartSelfTest]) -> SelfTe
     // ATA is the only family that reports its own progress, and its status
     // block is authoritative in BOTH directions: a remaining percentage means
     // the run is going, and the block without one means it is over. That
-    // reading is unchanged — everything below exists for the families that
+    // reading is unchanged - everything below exists for the families that
     // have no such signal.
     if let Some(pct) = super::disks::summarize_smart(doc).self_test_running_pct {
         return SelfTestPoll::Running(Some(pct));
@@ -2317,7 +2321,7 @@ enum Followed {
 ///
 /// Polling uses the node's channel: the one-shot password was consumed by the
 /// start. An interactive node whose TTL expires mid-test leaves the job
-/// "running" until the next arm — the disk keeps testing.
+/// "running" until the next arm - the disk keeps testing.
 async fn follow_self_test(
     h: &JobHandle,
     device: &str,
@@ -2411,7 +2415,7 @@ pub async fn smart_self_test(
 
 /// A finished line of a multi-disk job: its state and the code that says
 /// why, from the entry the run produced. The same two questions as
-/// `self_test_outcome` — did the disk fail the test, did the run complete —
+/// `self_test_outcome` - did the disk fail the test, did the run complete -
 /// kept apart: 'failed' is the disk's verdict, 'incomplete' is a run that
 /// says nothing about the disk.
 fn line_verdict(latest: Option<&NasSmartSelfTest>) -> (&'static str, Vec<NasHealthReason>) {
@@ -2444,11 +2448,11 @@ fn expired_reason(timeout: SelfTestTimeout, bound: Duration) -> NasHealthReason 
 /// The disks are STARTED one after another with the one credential the
 /// request carried, and the first privilege/credential error stops the
 /// starting there: that disk's line says why, every disk after it is
-/// 'skipped', and the job fails with that one error — the password is never
+/// 'skipped', and the job fails with that one error - the password is never
 /// replayed against sudo once per disk. Any other refusal (a disk that left,
 /// a disk that rejects the command) is recorded on its own line and the job
-/// goes on. The started tests then run side by side — each drive tests in its
-/// own firmware — and are followed together; the job succeeds only when
+/// goes on. The started tests then run side by side - each drive tests in its
+/// own firmware - and are followed together; the job succeeds only when
 /// every line passed.
 pub async fn smart_self_test_batch(
     h: JobHandle,
@@ -2498,8 +2502,16 @@ pub async fn smart_self_test_batch(
                 started.push((line.clone(), device, run));
             }
             Err(StartError::Privilege(e)) => {
-                h.log(format!("{}: {e} — the remaining disks are not started", line.name));
-                set(line, "refused", None, &[super::disks::coded_reason("privilege", &[])]);
+                h.log(format!(
+                    "{}: {e} - the remaining disks are not started",
+                    line.name
+                ));
+                set(
+                    line,
+                    "refused",
+                    None,
+                    &[super::disks::coded_reason("privilege", &[])],
+                );
                 halted = Some(e);
             }
             Err(StartError::Other(e)) => {

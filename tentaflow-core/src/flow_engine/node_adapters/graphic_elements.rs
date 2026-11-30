@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/graphic_elements.rs
-// Opis: GraphicElementsNodeAdapter — detekcja elementów graficznych strony
+// Opis: GraphicElementsNodeAdapter - detekcja elementów graficznych strony
 //       (figure/chart/diagram/logo…) przez typed surface Documents (`/v1/infer`,
 //       task=graphic_elements). Reużywa ctx.documents.infer (PARTIA 0) i wspólne
 //       helpery z page_detect. Input: image(Image) → output: regions(Json).

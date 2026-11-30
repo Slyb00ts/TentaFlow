@@ -1,9 +1,9 @@
-// ===== File: gguf_loads.rs — ten sam model, drugi format =====
+// ===== File: gguf_loads.rs - ten sam model, drugi format =====
 //
 // Bielik istnieje w dwóch postaciach: eksport MLX (affine 4-bit, grupa 64,
 // skale bf16) i GGUF Q4_K_M (Q4_K na większości wag, Q6_K na attn_v, ffn_down
 // i głowie). To ten sam model, więc jedyne, co ten test sprawdza, to czy droga
-// wejścia jest naprawdę wspólna — czy model wczyta jedno i drugie bez ani
+// wejścia jest naprawdę wspólna - czy model wczyta jedno i drugie bez ani
 // jednej gałęzi po swojej stronie.
 #![cfg(all(feature = "metal", any(target_os = "macos", target_os = "ios")))]
 
@@ -16,7 +16,7 @@ use forge_model::dense::{Dense, Feed};
 /// Slot cache'u tych testów. Jedna sekwencja, więc zawsze ten sam.
 const SLOT: usize = 0;
 
-/// Model plus wykonawca. To jedyne miejsce w teście, które wie, co liczy —
+/// Model plus wykonawca. To jedyne miejsce w teście, które wie, co liczy -
 /// `Dense` dostaje wykonawcę jako wytwórnię i nigdy nie pyta, czym on jest.
 fn open(device: std::sync::Arc<MetalDevice>, path: &std::path::Path) -> Dense<MetalExec> {
     Dense::load(path, |spec| MetalExec::new(device, spec)).expect("wczytanie modelu")
@@ -66,7 +66,7 @@ fn the_gguf_build_of_the_same_model_loads_and_generates() {
         "token poza słownikiem: {out:?}"
     );
     // Model zwracający w kółko ten sam token przeszedł ścieżkę, ale nie
-    // policzył — a to wygląda identycznie w statystykach.
+    // policzył - a to wygląda identycznie w statystykach.
     assert!(
         out.iter().collect::<std::collections::HashSet<_>>().len() > 1,
         "wszystkie tokeny identyczne, model nie liczy: {out:?}"
@@ -219,7 +219,7 @@ fn the_two_formats_of_the_same_model_side_by_side() {
         return;
     };
 
-    // Tokenizer bierzemy Z PLIKU GGUF — to ten sam, który niesie model, więc
+    // Tokenizer bierzemy Z PLIKU GGUF - to ten sam, który niesie model, więc
     // porównanie nie zależy od tego, czy obok leży `tokenizer.json`.
     let gg = forge_formats::gguf::Gguf::open(&gguf_path).expect("gguf");
     let vocab = forge_tokenize::gguf_vocab(&gg).expect("słownik z gguf");
@@ -229,11 +229,11 @@ fn the_two_formats_of_the_same_model_side_by_side() {
     // liczbą tokenów w kaflu: na siedmiu tokenach mierzy się narzut stały, a
     // wynik w tok/s mówi wtedy o starcie, nie o ścieżce. Domyślnie tyle, ile
     // wynosi kafel prefillu, żeby pomiar objął formę macierzową i podział
-    // pracy z CPU — czyli to, co w prefillu naprawdę liczy.
+    // pracy z CPU - czyli to, co w prefillu naprawdę liczy.
     //
     // Tekst CIĄGŁY, a nie jedno zdanie powtórzone sto razy. Kilkaset powtórzeń
     // tych samych siedmiu tokenów to wejście, na które KAŻDY model odpowiada
-    // zapętleniem — i wtedy bramka „to ma być język" mierzy zdegenerowany
+    // zapętleniem - i wtedy bramka „to ma być język" mierzy zdegenerowany
     // prompt, a nie ścieżkę liczenia.
     const TEKST: &str = "Wisła jest najdłuższą rzeką Polski i płynie z południa \
         na północ, od Baraniej Góry aż po Zatokę Gdańską. Po drodze mija Kraków, \
@@ -263,7 +263,7 @@ fn the_two_formats_of_the_same_model_side_by_side() {
             .map(|value| value != "0")
             .unwrap_or(true);
         m.exec_mut().set_cpu_share(cpu_share);
-        // Rozgrzewka, potem mediana z trzech — jak w pozostałych pomiarach.
+        // Rozgrzewka, potem mediana z trzech - jak w pozostałych pomiarach.
         let mut prefills = Vec::new();
         let mut first = 0;
         for r in 0..4 {
@@ -308,11 +308,11 @@ fn the_two_formats_of_the_same_model_side_by_side() {
     let gguf_out = row("GGUF", &gguf_path);
 
     // Dwie NIEZALEŻNE kwantyzacje tego samego modelu różnią się na wadze o
-    // około 11% — zmierzone — więc po czterdziestu warstwach mają pełne prawo
+    // około 11% - zmierzone - więc po czterdziestu warstwach mają pełne prawo
     // pisać co innego. Zgodność tokenów NIE jest tu kontraktem.
     //
     // Kontraktem jest to, że oba piszą JĘZYKIEM. Bez permutacji wierszy Q i K
-    // ścieżka GGUF dawała „mušić,|\n\n\n\n /******/" — płynne śmieci, które
+    // ścieżka GGUF dawała „mušić,|\n\n\n\n /******/" - płynne śmieci, które
     // przechodzą każdy test na „tokeny są różne i w słowniku".
     for (label, out) in [("MLX", &mlx), ("GGUF", &gguf_out)] {
         let text = tokenizer.decode(out, true).expect("detokenizacja");
@@ -322,7 +322,7 @@ fn the_two_formats_of_the_same_model_side_by_side() {
             .count();
         assert!(
             letters * 10 >= text.chars().count() * 6,
-            "{label}: {letters} liter na {} znaków — to nie jest tekst: {text:?}",
+            "{label}: {letters} liter na {} znaków - to nie jest tekst: {text:?}",
             text.chars().count()
         );
     }

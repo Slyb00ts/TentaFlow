@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Agenci · Konfiguracja agenta (A02)</title>
+<title>TentaFlow - Agenci · Konfiguracja agenta (A02)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/agenci.css?v=1">
@@ -56,13 +56,19 @@
 <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></symbol>
 <symbol id="i-message" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
 <symbol id="i-git" viewBox="0 0 24 24"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></symbol>
 </defs></svg>
 
 <section class="screen">
   <div class="screen-header">
     <span class="num">A02</span>
     <h2>Szczegóły agenta · Konfiguracja</h2>
-    <div class="desc">Wejście w agenta pokazuje KONFIGURACJĘ (opis, prompt, narzędzia, model) do edycji na miejscu — jak szczegóły addonu. Playground i przebiegi są osobnymi zakładkami.</div>
+    <div class="desc">Wejście w agenta pokazuje KONFIGURACJĘ (opis, prompt, narzędzia, model) do edycji na miejscu - jak szczegóły addonu. Playground i przebiegi są osobnymi zakładkami.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -93,7 +99,7 @@
       </aside>
 
       <main class="main">
-        <!-- breadcrumb — ten sam wzorzec co szczegóły addonu -->
+        <!-- breadcrumb - ten sam wzorzec co szczegóły addonu -->
         <div class="breadcrumb">
           <!-- wraca na A01 -->
           <span class="crumb" onclick="location.href='a01-lista.html'">Agenci</span>
@@ -101,7 +107,7 @@
           <span class="crumb current">Generator scenariuszy</span>
         </div>
 
-        <!-- detail-header — kanoniczny nagłówek aplikacji -->
+        <!-- detail-header - kanoniczny nagłówek aplikacji -->
         <div class="detail-header">
           <div class="big-ico bot"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="12" rx="2"/><path d="M12 8V4M8 4h8"/><circle cx="9" cy="14" r="1"/><circle cx="15" cy="14" r="1"/></svg></div>
           <div class="d-meta">
@@ -164,9 +170,9 @@
 
 Zasady:
 1. Analizuj przekazane wymagania sekcja po sekcji; dla każdej ścieżki biznesowej zaproponuj przypadki pozytywne, negatywne i brzegowe.
-2. Zanim napiszesz scenariusze, sprawdź wiedzę projektu (project_search) — istniejące przypadki pomijaj, duplikaty oznaczaj.
+2. Zanim napiszesz scenariusze, sprawdź wiedzę projektu (project_search) - istniejące przypadki pomijaj, duplikaty oznaczaj.
 3. Gdy wymaganie jest niejednoznaczne, zadaj pytanie użytkownikowi (ask_user) zamiast zgadywać.
-4. Każdy przypadek zapisuj przez project_case_save — jeden przypadek = jedno wywołanie.
+4. Każdy przypadek zapisuj przez project_case_save - jeden przypadek = jedno wywołanie.
 5. Język przypadków: {{jezyk}}. Format: kroki akcja/oczekiwany rezultat.</textarea>
             <div class="pe-foot">
               <span class="pe-count">682 znaki · ok. 170 tokenów</span>
@@ -251,6 +257,108 @@ Zasady:
             </div>
           </div>
         </div>
+
+        <!-- DELEGOWANIE:START -->
+        <!-- Wybór sub-agentów: własna sekcja zamiast listy checkboxów wklejonej między suwaki a timeout.
+             Pozostałe stany (każdy agent / brak wyboru / wyszukiwanie / delegacja zablokowana): A10. -->
+        <div class="section-card">
+          <h3><svg class="icon"><use href="#i-git"/></svg>Delegowanie zadań</h3>
+          <div class="section-sub">Komu ten agent może zlecać zadania (<code>core.agent_spawn</code>). Liczbę równoległych zleceń i głębokość ustawiasz wyżej, w „Pętla pracy i limity".</div>
+          <div class="dg-head">
+            <!-- tf-segmented (jak „Silnik agenta"): dwa stany zamiast przełącznika „wyłącz, aby wskazać" -->
+            <div class="segmented">
+              <button><svg class="icon"><use href="#i-users"/></svg>Każdy agent</button>
+              <button class="active"><svg class="icon"><use href="#i-check"/></svg>Tylko wybrani</button>
+            </div>
+            <div class="dg-mode-hint">Zleci zadanie tylko zaznaczonym agentom. Nowy agent nie trafia tu sam - trzeba go zaznaczyć.</div>
+          </div>
+          <!-- podsumowanie wyboru - ten sam wzorzec co „Wybrano: N narzędzi" w zakładce Narzędzia (A03) -->
+          <div class="dg-summary">
+            <svg class="icon"><use href="#i-git"/></svg>
+            <span>Wybrano <b>4 z 9</b> agentów</span>
+            <span class="chip accent">Krytyk wymagań <span class="x">×</span></span>
+            <span class="chip accent">Researcher rynkowy <span class="x">×</span></span>
+            <span class="chip accent">Dokumentalista <span class="x">×</span></span>
+            <span class="chip warning">Audyt zgodności <span class="x">×</span></span>
+          </div>
+          <div class="dg-toolbar">
+            <div class="search-box"><svg class="icon"><use href="#i-search"/></svg><input placeholder="Szukaj agenta po nazwie lub opisie…"></div>
+            <div class="segmented">
+              <button class="active">Wszyscy <span class="chip">9</span></button>
+              <button>Wybrani <span class="chip">4</span></button>
+            </div>
+            <button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-check"/></svg>Zaznacz widocznych</button>
+            <button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-x"/></svg>Wyczyść wybór</button>
+          </div>
+          <div class="dg-list">
+            <div class="dg-row checked">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-eye"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Krytyk wymagań</div><div class="dg-id">krytyk-wymagan</div></div>
+              <div class="dg-desc">Recenzuje scenariusze i wymagania: wykrywa luki, sprzeczności i niedomknięte ścieżki.</div>
+              <div class="dg-tags"><span class="chip">3 narzędzia</span><span class="chip accent">Claude Opus</span></div>
+            </div>
+            <div class="dg-row checked">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-globe"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Researcher rynkowy</div><div class="dg-id">researcher-rynkowy</div></div>
+              <div class="dg-desc">Monitoruje konkurencję i trendy; czyta publiczne źródła przez Deep Research i zwraca ustalenia z linkami.</div>
+              <div class="dg-tags"><span class="chip">5 narzędzi</span><span class="chip accent">GPT-5.2</span></div>
+            </div>
+            <div class="dg-row checked">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-file"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Dokumentalista</div><div class="dg-id">dokumentalista</div></div>
+              <div class="dg-desc">Prowadzi dokumentację projektu: opisy modułów, changelog, notatki ze spotkań.</div>
+              <div class="dg-tags"><span class="chip">notes.*</span><span class="chip accent">z routingu</span></div>
+            </div>
+            <!-- wybrany wcześniej, dziś wyłączony: zostaje na liście (nie znika po cichu), ale nie przyjmie zlecenia -->
+            <div class="dg-row checked unavailable">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-shield"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Audyt zgodności</div><div class="dg-id">audyt-zgodnosci</div></div>
+              <div class="dg-desc">Sprawdza artefakty projektu pod kątem RODO i polityk organizacji.</div>
+              <div class="dg-tags"><span class="chip warning"><svg class="icon"><use href="#i-alert"/></svg>wyłączony - nie przyjmie zlecenia</span></div>
+            </div>
+            <div class="dg-row">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-code"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Refaktoryzer</div><div class="dg-id">refaktoryzer</div></div>
+              <div class="dg-desc">Drobne refaktoringi w Code Studio: plan zadań, edycja plików, commit na gałęzi sesji.</div>
+              <div class="dg-tags"><span class="chip">18 narzędzi</span><span class="chip accent">Claude Sonnet</span></div>
+            </div>
+            <div class="dg-row">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-zap"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Agent kodu - planista</div><div class="dg-id">code-planner</div></div>
+              <div class="dg-desc">Code Studio: rozkłada zadanie na kroki i nazywa ryzyka. Wyłącznie odczyt.</div>
+              <div class="dg-tags"><span class="chip">9 narzędzi</span><span class="chip accent">z routingu</span></div>
+            </div>
+            <div class="dg-row">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-shield"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Agent kodu - przegląd</div><div class="dg-id">code-reviewer</div></div>
+              <div class="dg-desc">Code Studio: przegląda zmiany. Odczyt plików i odczyt gita, bez zapisu.</div>
+              <div class="dg-tags"><span class="chip">9 narzędzi</span><span class="chip accent">z routingu</span></div>
+            </div>
+            <div class="dg-row">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-code"/></svg></div>
+              <div class="dg-who"><div class="dg-name">Generator testów API</div><div class="dg-id">generator-api</div></div>
+              <div class="dg-desc">Pisze testy API (pytest + httpx) z opisów endpointów zaimportowanej specyfikacji.</div>
+              <div class="dg-tags"><span class="chip">3 narzędzia</span><span class="chip accent">z routingu</span></div>
+            </div>
+            <div class="dg-row">
+              <span class="cb"></span>
+              <div class="dg-av"><svg class="icon"><use href="#i-search"/></svg></div>
+              <div class="dg-who"><div class="dg-name">RAG Badacz</div><div class="dg-id">rag-badacz</div></div>
+              <div class="dg-desc">Zbiera fragmenty do odpowiedzi: sam układa zapytania i sięga po streszczenia plików.</div>
+              <div class="dg-tags"><span class="chip">4 narzędzia</span><span class="chip accent">z routingu</span></div>
+            </div>
+          </div>
+          <div class="dg-foot">Pokazano 9 z 9 agentów · wybrani są na górze listy · ten agent nie może zlecać samemu sobie</div>
+        </div>
+        <!-- DELEGOWANIE:END -->
 
         <div class="section-card">
           <h3><svg class="icon"><use href="#i-settings"/></svg>Zachowanie i dostęp</h3>

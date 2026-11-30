@@ -2,7 +2,7 @@
 // File: modules/tentaquant/explain.test.js
 // Description: The "Wyjaśnij" sentences are generated from the state and from
 // nothing else, so the tests pin the CHOICE of sentence for a state worked out
-// by hand — |0⟩, |+⟩, a Bell pair, a measurement — and the fact that the
+// by hand - |0⟩, |+⟩, a Bell pair, a measurement - and the fact that the
 // descriptors are locale-free until something translates them.
 // =============================================================================
 

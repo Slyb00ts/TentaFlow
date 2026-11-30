@@ -1,4 +1,4 @@
-// ===== File: project_studio/schedules.rs — run schedules + the firing loop (F4, T13) =====
+// ===== File: project_studio/schedules.rs - run schedules + the firing loop (F4, T13) =====
 //
 // A schedule is a stored run definition plus a firing rule ('once' RFC3339,
 // 'interval' like `30m`, or a daily `minute hour * * *` cron evaluated in an
@@ -6,12 +6,12 @@
 // per-project database speculatively: the central registry keeps a
 // `project_schedule_hints` row per project, so one query decides which
 // projects are due. That matters because the per-project pool cache holds at
-// most 16 databases — a loop opening every project each tick would thrash the
+// most 16 databases - a loop opening every project each tick would thrash the
 // LRU and starve the rest of the module.
 //
 // Cron is evaluated with real tz rules (chrono-tz), NOT a fixed offset: a
 // nightly 02:30 job must stay at 02:30 local across a DST switch. The two
-// pathological cases are resolved explicitly — an ambiguous local time (clocks
+// pathological cases are resolved explicitly - an ambiguous local time (clocks
 // go back, 02:30 happens twice) fires at the EARLIER instant, and a
 // nonexistent one (clocks go forward, 02:30 never happens) fires an hour later.
 
@@ -29,7 +29,7 @@ use super::models::{ProjectF4Kpis, ProjectRecord, ScheduleRecord, ScheduleRunRec
 use crate::crypto::SettingsCipher;
 use crate::db::DbPool;
 
-/// Upper bound of schedules per project — the list screen is a flat table and
+/// Upper bound of schedules per project - the list screen is a flat table and
 /// every enabled row costs a due-check on each tick.
 pub const MAX_SCHEDULES_PER_PROJECT: u32 = 20;
 /// Consecutive failing triggers after which the schedule stops itself. Resume
@@ -310,7 +310,7 @@ pub struct ScheduleInput<'a> {
     pub enabled: bool,
 }
 
-/// Inserts a schedule. `next_run_at` is `None` for a disabled one — it must not
+/// Inserts a schedule. `next_run_at` is `None` for a disabled one - it must not
 /// be selectable by the due query until it is switched on.
 pub fn insert(
     pool: &DbPool,
@@ -431,7 +431,7 @@ fn due_schedules(pool: &DbPool, now: &str, limit: usize) -> Result<Vec<ScheduleR
 
 /// Atomically claims a due schedule by advancing `next_run_at` BEFORE the
 /// trigger runs. The guard on the old value means two ticks (or a tick racing a
-/// restart) can never fire the same slot twice — the loser updates 0 rows.
+/// restart) can never fire the same slot twice - the loser updates 0 rows.
 /// A finished one-shot is switched off in the same statement.
 fn claim(pool: &DbPool, schedule: &ScheduleRecord, now: DateTime<Utc>) -> Result<bool> {
     let next = compute_next_run(
@@ -491,7 +491,7 @@ fn record_attempt(
         ],
     )?;
     // 'blocked' means a precondition (an unapproved environment) refused the
-    // run — a configuration state, not a failure, so it never trips the breaker.
+    // run - a configuration state, not a failure, so it never trips the breaker.
     let failures: i64 = match outcome {
         "started" => 0,
         "error" => tx
@@ -514,7 +514,7 @@ fn record_attempt(
     let tripped = failures >= BREAKER_THRESHOLD as i64;
     // An outcome that did NOT start a run keeps the pointer to the run that
     // did: blanking it would reopen gate 1 (`previous_run_open`) on the next
-    // tick — a second run against a still-running one — and would detach
+    // tick - a second run against a still-running one - and would detach
     // `settle` from the schedule, so the terminal status of the open run would
     // never reach `last_status` or the breaker.
     tx.execute(
@@ -617,7 +617,7 @@ fn announce_breaker(pool: &DbPool, schedule_id: &str) {
         Some(project) => notify_breaker(&project, &schedule),
         None => tracing::warn!(
             schedule_id,
-            "schedule stopped itself but its project could not be resolved — no notification sent"
+            "schedule stopped itself but its project could not be resolved - no notification sent"
         ),
     }
 }
@@ -733,7 +733,7 @@ pub fn project_f4_kpis(pool: &DbPool) -> Result<ProjectF4Kpis> {
 
 /// Recomputes the project's due-hint in the CENTRAL registry from its own
 /// schedules. Called after every save/delete/toggle and after every tick that
-/// touched the project — the hint is derived state, so a stale row self-heals
+/// touched the project - the hint is derived state, so a stale row self-heals
 /// on the next pass instead of needing a distributed transaction.
 pub fn refresh_hint(project_id: &str, org_id: &str) -> Result<()> {
     let pool = super::project_db::open(project_id)?;
@@ -780,7 +780,7 @@ pub fn delete_hint(project_id: &str) {
     };
 }
 
-/// One due project as seen by the loop — ONE registry query per tick.
+/// One due project as seen by the loop - ONE registry query per tick.
 struct DueProject {
     project_id: String,
     org_id: String,
@@ -924,7 +924,7 @@ fn notify_blocked(project: &DueProject, schedule: &ScheduleRecord, reason: &str)
 
 /// Schedules with a trigger in flight on this node. The loop claims its slot by
 /// advancing `next_run_at` (a CAS), but "run now" deliberately leaves the slot
-/// alone — so two manual triggers, or a manual one racing a tick, would both
+/// alone - so two manual triggers, or a manual one racing a tick, would both
 /// pass gate 1 before either had created its run.
 fn triggers_in_flight() -> &'static std::sync::Mutex<HashSet<String>> {
     static IN_FLIGHT: std::sync::OnceLock<std::sync::Mutex<HashSet<String>>> =
@@ -957,7 +957,7 @@ impl Drop for TriggerGuard {
 }
 
 /// Runs one trigger attempt through the full gate chain and records it. Used by
-/// the loop AND by "run now" — a manual trigger must not be able to bypass a
+/// the loop AND by "run now" - a manual trigger must not be able to bypass a
 /// single gate. `actor` is empty for the loop.
 pub async fn trigger_once(
     ctx: &TriggerCtx,
@@ -970,7 +970,7 @@ pub async fn trigger_once(
     // Nothing is recorded for this refusal: the trigger that holds the guard is
     // the one being recorded, and a second `last_status` write would clobber it.
     let Some(_guard) = TriggerGuard::acquire(&project.project_id, &schedule.schedule_id) else {
-        return TriggerOutcome::refused("skipped", "trigger tego harmonogramu juz trwa");
+        return TriggerOutcome::refused("skipped", "trigger tego harmonogramu już trwa");
     };
     let due = DueProject {
         project_id: project.project_id.clone(),
@@ -1046,14 +1046,14 @@ async fn fire(
         }
         let environment = match super::environments::get(pool, &schedule.environment_id) {
             Ok(Some(env)) => env,
-            Ok(None) => return TriggerOutcome::refused("blocked", "srodowisko nie istnieje"),
-            Err(e) => return TriggerOutcome::refused("error", format!("odczyt srodowiska: {e}")),
+            Ok(None) => return TriggerOutcome::refused("blocked", "środowisko nie istnieje"),
+            Err(e) => return TriggerOutcome::refused("error", format!("odczyt środowiska: {e}")),
         };
         if environment.approval_status != "approved" {
             return TriggerOutcome::refused(
                 "blocked",
                 format!(
-                    "srodowisko „{}” nie jest zatwierdzone (status '{}')",
+                    "środowisko „{}” nie jest zatwierdzone (status '{}')",
                     environment.name, environment.approval_status
                 ),
             );
@@ -1078,7 +1078,7 @@ async fn fire(
         Err(e) => return TriggerOutcome::refused("skipped", e.to_string()),
     };
     if cases.is_empty() {
-        return TriggerOutcome::refused("skipped", "brak wykonywalnych przypadkow");
+        return TriggerOutcome::refused("skipped", "brak wykonywalnych przypadków");
     }
 
     let Some(environment) = environment else {
@@ -1090,15 +1090,15 @@ async fn fire(
         .find(|c| super::generation::is_code_kind(&c.kind))
         .map(|c| c.language.clone());
     let Some(runnable_language) = runnable_language else {
-        return TriggerOutcome::refused("skipped", "wybor nie zawiera przypadkow automatycznych");
+        return TriggerOutcome::refused("skipped", "wybór nie zawiera przypadków automatycznych");
     };
 
     if active_auto_runs(pool) >= MAX_ACTIVE_AUTO_RUNS {
-        return TriggerOutcome::refused("skipped", "projekt ma juz 3 trwajace przebiegi");
+        return TriggerOutcome::refused("skipped", "projekt ma już 3 trwające przebiegi");
     }
 
     // 5. No runner (or one this node may not use) is a transient environment
-    //    problem, NOT a schedule failure — the schedule stays enabled.
+    //    problem, NOT a schedule failure - the schedule stays enabled.
     let core_db = ctx.core_db.clone();
     let discovered =
         match tokio::task::spawn_blocking(move || super::auto_runs::list_runners(&core_db)).await {
@@ -1138,7 +1138,7 @@ async fn fire(
             return TriggerOutcome::refused(
                 "blocked",
                 format!(
-                    "srodowisko „{}” wskazuje teraz adres prywatny",
+                    "środowisko „{}” wskazuje teraz adres prywatny",
                     environment.name
                 ),
             );
@@ -1148,7 +1148,7 @@ async fn fire(
         Err(_) => return TriggerOutcome::refused("error", "address classification task panicked"),
     }
 
-    // 7. Everything checks out — create the run and hand it to the runner.
+    // 7. Everything checks out - create the run and hand it to the runner.
     let prepared = match super::auto_runs::create_and_prepare_run(
         pool,
         &schedule.name,
@@ -1170,7 +1170,7 @@ async fn fire(
             "completed",
             "nothing to execute on this runner",
         );
-        return TriggerOutcome::refused("skipped", "runner nie obsluguje zadnego przypadku");
+        return TriggerOutcome::refused("skipped", "runner nie obsługuje żadnego przypadku");
     }
 
     let secret = if environment.auth_type == "none" {
@@ -1185,7 +1185,7 @@ async fn fire(
                     "error",
                     "environment secret unavailable",
                 );
-                return TriggerOutcome::refused("error", format!("sekret srodowiska: {e}"));
+                return TriggerOutcome::refused("error", format!("sekret środowiska: {e}"));
             }
         }
     };
@@ -1216,7 +1216,7 @@ async fn fire(
     .await
     {
         let _ = super::auto_runs::finish_run(pool, &prepared.run_id, "error", &e.to_string());
-        return TriggerOutcome::refused("error", format!("runner odrzucil przebieg: {e}"));
+        return TriggerOutcome::refused("error", format!("runner odrzucił przebieg: {e}"));
     }
 
     super::activity::record(
@@ -1245,7 +1245,7 @@ async fn fire(
 }
 
 /// Manual schedules create a normal execution sheet: no environment, no runner
-/// and no address re-check — a human executes it.
+/// and no address re-check - a human executes it.
 fn fire_manual(
     project: &ProjectRecord,
     pool: &DbPool,
@@ -1320,7 +1320,7 @@ fn fire_manual(
             "run_item_assigned",
             "Przydzielono Ci testy",
             &format!(
-                "{count} przypadkow w przebiegu #{run_no} „{}”",
+                "{count} przypadków w przebiegu #{run_no} „{}”",
                 schedule.name
             ),
             &serde_json::json!({ "project_id": project.project_id, "run_id": run_id }).to_string(),
@@ -1363,7 +1363,7 @@ fn notify_breaker(project: &DueProject, schedule: &ScheduleRecord) {
             "schedule_auto_disabled",
             "Harmonogram zatrzymany",
             &format!(
-                "„{}” w projekcie „{}” zatrzymal sie po {BREAKER_THRESHOLD} nieudanych probach",
+                "„{}” w projekcie „{}” zatrzymał się po {BREAKER_THRESHOLD} nieudanych próbach",
                 schedule.name, project.name
             ),
             &link,
@@ -1377,7 +1377,7 @@ fn notify_breaker(project: &DueProject, schedule: &ScheduleRecord) {
 
 static LOOP_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
-/// Starts the schedule loop. Idempotent — a second call is a no-op, so tests
+/// Starts the schedule loop. Idempotent - a second call is a no-op, so tests
 /// and a restarted server never run two loops over the same registry.
 pub fn start(core_db: DbPool, settings_cipher: Arc<SettingsCipher>, node_id: Arc<str>) {
     if LOOP_STARTED.set(()).is_err() {
@@ -1425,8 +1425,8 @@ async fn fire_project(ctx: &TriggerCtx, project: &DueProject, now: DateTime<Utc>
     let pool = super::project_db::open(&project.project_id)?;
     // A run left 'running' by a restart has no watcher any more: gate 1 would
     // skip this schedule forever, without a breaker and without a notification.
-    // The dashboard reconciles lazily, but a node with nobody looking at it —
-    // the very case schedules exist for — would never get there.
+    // The dashboard reconciles lazily, but a node with nobody looking at it -
+    // the very case schedules exist for - would never get there.
     super::auto_runs::reconcile_running(&pool);
     let due = due_schedules(&pool, &now.to_rfc3339(), MAX_DUE_SCHEDULES)?;
     for schedule in due {
@@ -1931,7 +1931,7 @@ mod unit_tests {
         assert!(!row.auto_disabled);
         assert!(row.next_run_at.is_some(), "the schedule stays scheduled");
 
-        // A missing environment is blocked too — same class of problem.
+        // A missing environment is blocked too - same class of problem.
         {
             let conn = pool.write().expect("write");
             conn.execute("DELETE FROM environments WHERE environment_id = 'e1'", [])
@@ -1942,7 +1942,7 @@ mod unit_tests {
         assert_eq!(outcome.outcome, "blocked");
     }
 
-    /// No runner answers: the trigger is SKIPPED, not errored — the schedule
+    /// No runner answers: the trigger is SKIPPED, not errored - the schedule
     /// itself is fine, the environment around it is not. It must survive with
     /// its next fire instant intact.
     #[tokio::test]

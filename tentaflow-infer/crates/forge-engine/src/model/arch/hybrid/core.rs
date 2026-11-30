@@ -1,4 +1,4 @@
-// ===== File: model/arch/hybrid/core.rs — wspolna czesc sciezki hybrydowej =====
+// ===== File: model/arch/hybrid/core.rs - wspolna czesc sciezki hybrydowej =====
 use super::super::super::*;
 
 fn hybrid_layer_major_prefill_requested() -> bool {
@@ -37,7 +37,7 @@ impl Model {
         // Stan DeltaNet jest per ranga (ranga liczy własne głowice), ale slot i
         // generacja muszą być te same, bo lease jest jeden na sekwencję. Pule
         // rang są identyczne i dostają te same wołania, więc `acquire` wybiera
-        // ten sam slot — sprawdzane, bo rozjazd dałby rangę liczącą na cudzym
+        // ten sam slot - sprawdzane, bo rozjazd dałby rangę liczącą na cudzym
         // stanie bez żadnego błędu.
         for index in 0..self.tp_rank_count() {
             let rank = &mut self.tp.as_mut().expect("podział sprawdzony").ranks[index];
@@ -57,7 +57,7 @@ impl Model {
         // zeroing of a reused slot would otherwise wipe the checkpoint.
         self.restore_hybrid_checkpoint(seq)?;
         // Ten sam punkt obsługuje drugi kierunek: stan stoi teraz dokładnie na
-        // `seq.len`, więc jeśli to granica strony, jest co utrwalić — niezależnie
+        // `seq.len`, więc jeśli to granica strony, jest co utrwalić - niezależnie
         // od tego, która ścieżka (decode, batch, verify) po niego przyszła.
         self.roll_hybrid_checkpoint(seq)
     }
@@ -103,7 +103,7 @@ impl Model {
     /// istnieje wyłącznie na NVIDII. Bez tego zejścia cała ścieżka layer-major
     /// przewracała się na `kernel not loaded` dopiero przy pierwszym żądaniu.
     /// Jawne `FORGE_HYBRID_LAYER_MAJOR_ATTN=fa` nadal jest błędem, jeśli
-    /// artefaktu nie ma — prośba o konkretny wariant ma nie schodzić po cichu.
+    /// artefaktu nie ma - prośba o konkretny wariant ma nie schodzić po cichu.
     pub(crate) fn hybrid_layer_major_attention_backend(&self) -> Result<HybridLayerMajorAttention> {
         let requested = hybrid_layer_major_attention()?;
         if requested == HybridLayerMajorAttention::Flash
@@ -346,7 +346,7 @@ impl Model {
     /// tokena, więc nie trzeba blokującej synchronizacji.
     ///
     /// WYDZIELONE Z `hybrid_forward_token`, bo to JEDYNY krok kroku dekodowania
-    /// zależny od `token_id` po stronie hosta — reszta czyta pozycję i długość
+    /// zależny od `token_id` po stronie hosta - reszta czyta pozycję i długość
     /// sekwencji z buforów urządzenia. Dzięki temu reszta daje się przechwycić
     /// w graf i odtwarzać bez kosztu uruchamiania kerneli po kolei.
     pub(crate) fn stage_hybrid_embedding(&self, token_id: u32) -> Result<()> {
@@ -381,7 +381,7 @@ impl Model {
         self.device
             .record_event(&self.staging_events[slot], &self.stream)?;
         // Strumień rezydualny jest replikowany, więc embedding musi wylądować na
-        // KAŻDEJ randze — inaczej rangi liczyłyby swoje fragmenty z różnych wejść.
+        // KAŻDEJ randze - inaczej rangi liczyłyby swoje fragmenty z różnych wejść.
         for rank in self.tp_ranks() {
             rank.stage_hybrid_embedding(token_id)?;
         }
@@ -525,7 +525,7 @@ impl Model {
         let b = &self.bufs;
         let hb = self.hybrid_bufs.as_ref().expect("hybrid bufs allocated");
         // Rozplecenie bramki, obie normy głowic i oba częściowe RoPE mieszczą
-        // się w jednym uruchomieniu, gdy obie normy istnieją — same kernele
+        // się w jednym uruchomieniu, gdy obie normy istnieją - same kernele
         // czytają po kilkadziesiąt kB, więc ich koszt to niemal wyłącznie
         // przestój, który karta płaci za każdą dyspozycję.
         match (&a.q_norm, &a.k_norm) {
@@ -649,7 +649,7 @@ impl Model {
                 hb.projection_rows
             )));
         }
-        // Dwie duże projekcje mogą być rozłożone na karty — każda karta liczy
+        // Dwie duże projekcje mogą być rozłożone na karty - każda karta liczy
         // swój zakres wierszy OBU naraz, więc grupowanie zostaje po obu stronach.
         let split_big = match (&self.tp_ffn, n_rows) {
             (Some(tp), 1) => tp.forward_delta_projections(
@@ -671,7 +671,7 @@ impl Model {
         }
         // Cztery projekcje czytają TEN SAM znormalizowany `x`, ale NIE MAJĄ tego
         // samego formatu: `in_proj` jest NVFP4, a bramka, alfa i beta Q8_0.
-        // Dlatego grupujemy PER FORMAT — jednorodna próba na całej czwórce
+        // Dlatego grupujemy PER FORMAT - jednorodna próba na całej czwórce
         // odpadała i wszystkie cztery szły osobno. Osobno każda ma za małą
         // siatkę, żeby wypełnić kartę.
         if n_rows == 1 {
@@ -688,7 +688,7 @@ impl Model {
                     }
                 }
             }
-            // Jedna grupa na wszystkie cztery — najpierw jednorodna, a gdy
+            // Jedna grupa na wszystkie cztery - najpierw jednorodna, a gdy
             // formaty się różnią, wariant mieszany.
             if nvfp4.is_empty()
                 && (self.gemv_q4_k_group(&projections, x, &self.stream)?
@@ -767,8 +767,8 @@ impl Model {
         let qkv_off = lane * conv_dim * 2;
         let head_off = lane * n_v * 2;
 
-        // Wstęp kroku — splot+SiLU, wycięcie v, normalizacje L2, powielenie GQA,
-        // log-decay i beta — mieści się w jednym uruchomieniu, gdy geometria
+        // Wstęp kroku - splot+SiLU, wycięcie v, normalizacje L2, powielenie GQA,
+        // log-decay i beta - mieści się w jednym uruchomieniu, gdy geometria
         // pozwala podzielić pracę po głowicach K bez zależności między blokami.
         // Łańcuch poniżej robi ~9 us pracy na warstwę w siedmiu uruchomieniach,
         // a każde uruchomienie kosztuje jeszcze ~3,5 us przestoju.
@@ -811,7 +811,7 @@ impl Model {
             stream,
         )?;
         // Wyjście splotu niesie q, k i v jeden za drugim. Normalizacja czyta swój
-        // wycinek przez przesunięcie bajtowe, a nie z osobnego bufora — dawne
+        // wycinek przez przesunięcie bajtowe, a nie z osobnego bufora - dawne
         // trzy kopie D2D na warstwę były tylko po to, żeby zaczynać od zera.
         self.device.copy(
             &hb.conv_out,
@@ -865,7 +865,7 @@ impl Model {
     }
 
     /// Rekurencja gated-delta, bramkowany RMSNorm wyjścia i projekcja wyjściowa
-    /// — część kroku wspólna dla ścieżki scalonego wstępu i łańcucha kerneli.
+    /// - część kroku wspólna dla ścieżki scalonego wstępu i łańcucha kerneli.
     fn hybrid_delta_mixer_tail(
         &self,
         d: &DeltaNetWeights,

@@ -1,9 +1,9 @@
-// ===== File: lib.rs — safe RAII wrapper over the zvec C API =====
+// ===== File: lib.rs - safe RAII wrapper over the zvec C API =====
 //
 // Exposes a single-vector-field collection keyed by a u64 ref_id (stored as the
 // zvec primary key), which is exactly what `VectorBackend` in tentaflow-core needs.
 // Each namespace maps to one zvec collection directory on disk. Richer features
-// (metadata fields, filters, hybrid/FTS) are layered on top in later work — the
+// (metadata fields, filters, hybrid/FTS) are layered on top in later work - the
 // underlying C API already supports them.
 
 use std::ffi::{c_void, CStr, CString};
@@ -250,7 +250,7 @@ pub struct Hit {
 
 /// An open zvec collection backing one vector namespace.
 ///
-/// Not `Sync` — zvec allows single-writer access; callers that share it across
+/// Not `Sync` - zvec allows single-writer access; callers that share it across
 /// threads must serialize writes (tentaflow-core wraps it in a `Mutex`).
 pub struct Collection {
     handle: *mut sys::zvec_collection_t,
@@ -261,7 +261,7 @@ pub struct Collection {
     // Declared metadata fields (name -> type), needed to read output fields back
     // with the correct getter.
     field_defs: Vec<FieldDef>,
-    // Collection directory on disk — kept so a schema rebuild can swap it.
+    // Collection directory on disk - kept so a schema rebuild can swap it.
     path: PathBuf,
     // Whether this collection carries a sparse vector field (hybrid search).
     has_sparse: bool,
@@ -315,7 +315,7 @@ impl Collection {
         let name_c = CString::new(name)
             .map_err(|_| ZvecError::InvalidArgument("name contains NUL".into()))?;
 
-        // If the directory already holds a collection, open it (don't recreate —
+        // If the directory already holds a collection, open it (don't recreate -
         // create_and_open would start a fresh, empty one).
         unsafe {
             let options = sys::zvec_collection_options_create();
@@ -338,7 +338,7 @@ impl Collection {
                     has_sparse: sparse,
                 });
             }
-            // Not openable (does not exist yet) — fall through to create it.
+            // Not openable (does not exist yet) - fall through to create it.
             sys::zvec_clear_error();
         }
 
@@ -361,7 +361,7 @@ impl Collection {
                 sys::zvec_collection_schema_destroy(schema);
                 return Err(e);
             }
-            // M=32, ef_construction=200 — same defaults as zvec's own examples.
+            // M=32, ef_construction=200 - same defaults as zvec's own examples.
             let _ = sys::zvec_index_params_set_hnsw_params(index, 32, 200);
 
             let vec_field = sys::zvec_field_schema_create(
@@ -654,7 +654,7 @@ impl Collection {
     ///
     /// Every element is validated BEFORE any doc is built or inserted; a bad
     /// element returns Err and nothing is written. Already-built docs are
-    /// destroyed on every exit path (success or error) — no leak.
+    /// destroyed on every exit path (success or error) - no leak.
     pub fn upsert_batch(&self, items: &[UpsertDoc<'_>]) -> Result<()> {
         if items.is_empty() {
             return Ok(());
@@ -992,7 +992,7 @@ impl Collection {
     /// Read every stored document back out (ref_id + raw vector + all currently
     /// declared metadata values). Used by [`rebuild`](Self::rebuild). zvec has
     /// no scalar-only scan, so this is a vector query with `topk = count` and a
-    /// high `ef` over a zero query vector — exhaustive for the namespace sizes a
+    /// high `ef` over a zero query vector - exhaustive for the namespace sizes a
     /// schema migration realistically runs against.
     #[allow(clippy::type_complexity)]
     fn scan_all(&self) -> Result<Vec<(u64, Vec<f32>, Vec<Field>, Option<(Vec<u32>, Vec<f32>)>)>> {
@@ -1230,7 +1230,7 @@ mod tests {
         coll.upsert(30, &[0.0, 0.0, 1.0, 0.0], &[], None).unwrap();
         assert_eq!(coll.count().unwrap(), 3);
 
-        // Query closest to the first axis — id 10 must come back first.
+        // Query closest to the first axis - id 10 must come back first.
         let hits = coll.search(&[0.9, 0.1, 0.0, 0.0], 2, None, &[]).unwrap();
         assert!(!hits.is_empty(), "expected at least one hit");
         assert_eq!(hits[0].ref_id, 10, "nearest neighbour should be id 10");
@@ -1249,7 +1249,7 @@ mod tests {
             coll.upsert(1, &[1.0, 2.0, 3.0], &[], None).unwrap();
             assert_eq!(coll.count().unwrap(), 1);
         }
-        // Reopen the same directory — the vector must still be there.
+        // Reopen the same directory - the vector must still be there.
         let coll = Collection::create_or_open(&path, 3, Metric::Euclidean, &[], false).unwrap();
         assert_eq!(coll.count().unwrap(), 1);
         let hits = coll.search(&[1.0, 2.0, 3.0], 1, None, &[]).unwrap();
@@ -1401,7 +1401,7 @@ mod tests {
 
         // Drop the STRING column "source", add a numeric "score". zvec online DDL
         // cannot do this on a string column, so rebuild() recreates the
-        // collection — the vectors must survive the swap.
+        // collection - the vectors must survive the swap.
         coll.rebuild(&[FieldDef { name: "score".into(), field_type: FieldType::Int }])
             .unwrap();
         assert!(coll.field_defs().iter().any(|f| f.name == "score"));

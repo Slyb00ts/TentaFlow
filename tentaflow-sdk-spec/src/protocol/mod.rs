@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/mod.rs — typed protocol primitives
+// File: protocol/mod.rs - typed protocol primitives
 // Purpose: envelopes, channels, IDs, generic CBOR Value, and channel-specific
 // payload modules: control (§5), ui (§6), stream (§7). host_fn (§host_fn doc)
 // and mesh (existing MESH_PROTOCOL_v1.md) land in later chunks. See

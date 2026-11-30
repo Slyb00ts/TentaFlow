@@ -2,14 +2,14 @@
 // File: services/runtime/context.rs
 // Per-request bookkeeping shared across the runtime layer. Carries identity
 // (user → ACL), recursion guards (mesh hop count, alias chain depth, flow
-// nesting), and a metadata bag for telemetry. Cheap to clone — adapters and
+// nesting), and a metadata bag for telemetry. Cheap to clone - adapters and
 // strategies pass it by value into nested dispatches.
 // =============================================================================
 
 use crate::auth::acl::UserContext;
 use crate::flow_engine::dispatcher::{FlowActor, FlowOrigin};
 
-/// Hard ceilings — anything deeper trips the guard rather than risk an
+/// Hard ceilings - anything deeper trips the guard rather than risk an
 /// infinite chain. `MAX_HOP_COUNT` mirrors the legacy `MAX_HOPS` in
 /// `routing/middleware.rs` so a request bouncing through both old and
 /// new dispatch layers cannot exceed a single shared budget.
@@ -19,12 +19,12 @@ pub const MAX_FLOW_DEPTH: usize = 3;
 
 /// Metadata key used to carry the forward-side hop count across mesh
 /// boundaries. Reverse handlers read this and refuse to dispatch when
-/// the value is already at or above `MAX_HOP_COUNT` — that cuts off
+/// the value is already at or above `MAX_HOP_COUNT` - that cuts off
 /// A→B→A cycles that would otherwise reset hop tracking on each node
 /// (Codex R3b.7 H2).
 pub const MESH_HOP_HEADER: &str = "x-tentaflow-mesh-hop";
 
-/// Tracing breadcrumbs captured during dispatch — surfaced on the
+/// Tracing breadcrumbs captured during dispatch - surfaced on the
 /// response metadata so the GUI can show "served by node X via alias Y".
 /// A near-twin lives in `routing/middleware::RouteMetadata` for the
 /// legacy dispatch path; the two will collapse into one once handlers
@@ -37,11 +37,11 @@ pub struct RouteMetadata {
     /// REAL model name of the winning `ResolvedExecutionTarget` (the model
     /// that actually served the request), NOT the requested alias. Filled
     /// from `ResolvedExecutionTarget::requested_model()` of the candidate the
-    /// failover loop landed on — for MeshForward the wire response echoes the
+    /// failover loop landed on - for MeshForward the wire response echoes the
     /// alias as `model`, so audit telemetry (alias_calls.target_used) must
     /// read this field instead of the response body.
     pub served_model: Option<String>,
-    /// `embedded` / `http` / `quic` / `mesh_forward` / `flow_engine` —
+    /// `embedded` / `http` / `quic` / `mesh_forward` / `flow_engine` -
     /// matches existing `routing::RouteMetadata` strings so the OpenAI
     /// response shape stays stable.
     pub backend_type: Option<String>,
@@ -65,22 +65,22 @@ pub struct ExecutionContext {
     /// callers (addons, reverse mesh, translate) that bypass user-level
     /// ACL by design.
     pub user: Option<UserContext>,
-    /// RAG E1.0 — tożsamość addona-callera (== instance_id) zasiana z
+    /// RAG E1.0 - tożsamość addona-callera (== instance_id) zasiana z
     /// `CallerContext.addon_id` w `service_call.rs`. Przeprowadzana do
     /// `FlowRequestMeta.addon_id` w gałęziach `ResolvedExecutionTarget::Flow`
     /// (chat/embeddings/rerank/tts), żeby węzeł retrievalu w query-flow wiedział
     /// w którą przestrzeń instancji uderzać. `None` dla wywołań nie-addonowych
     /// (routing /v1 user, kamera, agent).
     pub addon_id: Option<String>,
-    /// RAG E1.0 — organizacja-właściciel (`CallerContext.org_id`). `None` =>
+    /// RAG E1.0 - organizacja-właściciel (`CallerContext.org_id`). `None` =>
     /// domyślny tenant. Przeprowadzana razem z `addon_id`.
     pub org_id: Option<String>,
-    /// §2.5 — where the request entered the system, stamped by the entry point
+    /// §2.5 - where the request entered the system, stamped by the entry point
     /// and copied into `FlowRequestMeta` when the runtime resolves onto a flow
     /// target. A mandatory constructor argument, so an entry point that forgets
     /// to say where a request came from fails to compile.
     pub origin: FlowOrigin,
-    /// §2.5 — the authenticated caller, resolved at authorization time. Kept as
+    /// §2.5 - the authenticated caller, resolved at authorization time. Kept as
     /// one value (not three loose strings) so no layer can pair the wrong id
     /// with the wrong kind.
     pub actor: FlowActor,
@@ -94,7 +94,7 @@ pub struct ExecutionContext {
     /// Stack of alias names currently being resolved. Each `enter_alias`
     /// pushes; cycle detection compares against existing entries.
     pub alias_stack: Vec<String>,
-    /// Telemetry bag — populated as dispatch proceeds, returned on the
+    /// Telemetry bag - populated as dispatch proceeds, returned on the
     /// final response.
     pub route_metadata: RouteMetadata,
     /// The call comes from a node of a flow run that is executing now (see
@@ -104,7 +104,7 @@ pub struct ExecutionContext {
 }
 
 /// Reasons an `enter_*` call refused to descend further. Always actionable
-/// — the caller maps to a user-facing error (loop detected, too deep).
+/// - the caller maps to a user-facing error (loop detected, too deep).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ContextLimitError {
     #[error("alias chain exceeded depth {limit} at '{name}'")]
@@ -118,7 +118,7 @@ pub enum ContextLimitError {
 }
 
 impl ExecutionContext {
-    /// Top-level entry — used by HTTP / binary RPC / WebSocket handlers.
+    /// Top-level entry - used by HTTP / binary RPC / WebSocket handlers.
     ///
     /// §2.5: `origin` and `actor` are mandatory positional arguments. There is
     /// no defaulted variant and no optional `with_provenance` step, so a caller
@@ -141,9 +141,9 @@ impl ExecutionContext {
         }
     }
 
-    /// RAG E1.0 — zasiewa tożsamość addona-callera (instance_id) i org. Wołane w
+    /// RAG E1.0 - zasiewa tożsamość addona-callera (instance_id) i org. Wołane w
     /// `service_call.rs` z `req.caller`, żeby executor mógł ją przepisać do
-    /// `FlowRequestMeta` dla flow-targetu. Builder (zwraca `self`) — zwięzłe
+    /// `FlowRequestMeta` dla flow-targetu. Builder (zwraca `self`) - zwięzłe
     /// wpięcie tuż po `ExecutionContext::new`.
     pub fn with_addon_identity(mut self, addon_id: Option<String>, org_id: Option<String>) -> Self {
         self.addon_id = addon_id;
@@ -165,7 +165,7 @@ impl ExecutionContext {
         actor: FlowActor,
     ) -> Self {
         let mut ctx = Self::new(user, origin, actor);
-        // Cap przy zasiewie — głębokość ponad limit i tak natychmiast trafi
+        // Cap przy zasiewie - głębokość ponad limit i tak natychmiast trafi
         // w guard przy pierwszym `enter_flow`, nie potrzeba dłuższego wektora.
         let seed = (depth as usize).min(MAX_FLOW_DEPTH);
         ctx.flow_stack = (0..seed).map(|i| format!("__inherited_{i}")).collect();
@@ -191,7 +191,7 @@ impl ExecutionContext {
         Ok(())
     }
 
-    /// Pop the most recent alias off the stack — call this on the way out
+    /// Pop the most recent alias off the stack - call this on the way out
     /// of a resolution branch so a parallel branch can reuse the slot.
     pub fn leave_alias(&mut self) {
         self.alias_stack.pop();
@@ -267,7 +267,7 @@ mod tests {
     /// głębokością NIE startuje od zera. Gdy węzeł flow (`subflow_depth`)
     /// dispatchuje reranker/embeddings, świeży runtime-context dziedziczy tę
     /// głębokość, więc kolejne `enter_flow` narasta od niej zamiast resetować
-    /// do 0 — self-referencyjny rerank-flow trafia w `MAX_FLOW_DEPTH`.
+    /// do 0 - self-referencyjny rerank-flow trafia w `MAX_FLOW_DEPTH`.
     #[test]
     fn seeded_flow_depth_does_not_reset_the_guard() {
         // Re-wejście na głębokości 1: jeden `enter_flow` jeszcze przejdzie
@@ -345,7 +345,7 @@ mod tests {
     }
 
     /// Wywołanie nie-addonowe (routing /v1 user, kamera, agent) nie zasiewa
-    /// tożsamości — `ExecutionContext::new` zostawia `addon_id`/`org_id` None,
+    /// tożsamości - `ExecutionContext::new` zostawia `addon_id`/`org_id` None,
     /// więc węzeł vector odmawia zapisu zamiast trafić w cudzą przestrzeń.
     #[test]
     fn new_without_identity_leaves_addon_and_org_none() {

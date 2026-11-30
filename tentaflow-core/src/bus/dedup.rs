@@ -1,9 +1,9 @@
 // =============================================================================
-// File: bus/dedup.rs — TentaBus M1: per-record idempotency-key dedup store
+// File: bus/dedup.rs - TentaBus M1: per-record idempotency-key dedup store
 // =============================================================================
 //
 // PLAN.md §3.1 layer 2 (`idempotency_key`, a CEL expression evaluated per
-// record — the CEL evaluation itself belongs to `flow_engine/expr.rs`
+// record - the CEL evaluation itself belongs to `flow_engine/expr.rs`
 // integration, out of this file's scope; this module only stores/checks
 // already-resolved key bytes) targets >=300k ops/s. An LSM-backed store
 // measured well under that target for this per-record workload in earlier
@@ -16,7 +16,7 @@
 // Design: one preallocated file of `capacity` fixed 32-byte slots, open
 // addressing with linear probing, oldest-slot eviction when a probe run
 // finds neither an empty slot nor a live duplicate. No key bytes are stored
-// — only a 128-bit BLAKE3 hash — so the file size is O(capacity) regardless
+// - only a 128-bit BLAKE3 hash - so the file size is O(capacity) regardless
 // of key length; a 128-bit hash makes an in-window collision astronomically
 // unlikely at any capacity this store will realistically run at (birthday
 // bound), which is the standard trade-off this kind of cache makes to stay
@@ -24,11 +24,11 @@
 //
 // Concurrency: the slot space is statically partitioned into `shards` equal,
 // non-overlapping ranges (capacity is rounded up in `open` so it divides
-// evenly by `shards` — see `open`'s doc comment), each guarded by its own
+// evenly by `shards` - see `open`'s doc comment), each guarded by its own
 // `parking_lot::Mutex`. Probing for a given key never leaves its shard (the
 // shard is chosen from the hash BEFORE probing starts, and linear probing
 // wraps modulo the shard's own length), so a slot's shard is a pure
-// function of its index — every access to a given slot always goes through
+// function of its index - every access to a given slot always goes through
 // exactly one mutex, for the whole life of the store. That is what makes
 // the raw pointer access below sound under concurrent callers without
 // per-slot atomics: it is the same discipline a `Mutex<[Slot]>` would give,
@@ -38,8 +38,8 @@
 //
 // Cross-process safety: `open` takes an exclusive OS advisory lock
 // (`File::try_lock`) on the backing file and holds it for the store's
-// entire lifetime, so a second `open` on the same path — same or a
-// different process — fails fast instead of memory-mapping the same bytes
+// entire lifetime, so a second `open` on the same path - same or a
+// different process - fails fast instead of memory-mapping the same bytes
 // RW from two uncoordinated writers.
 
 use std::fs::OpenOptions;
@@ -64,7 +64,7 @@ const MAGIC: u64 = 0x5442_5f44_4544_5031; // b"TB_DEDP1" as little-endian u64
 const MIN_DERIVED_CAPACITY: u64 = 1 << 16; // 65,536 slots = 2 MiB
 /// Ceiling on a derived capacity: 16 Mi slots * 32 B/slot = 512 MiB file, a
 /// per-topic memory cost `open` accepts as a node-wide default (this is a
-/// `BusInitConfig`-level setting, not per-topic — see
+/// `BusInitConfig`-level setting, not per-topic - see
 /// `DedupConfig::expected_rate_per_sec`'s doc). An operator whose real
 /// window*rate would need more than this must set `capacity` explicitly and
 /// accept that memory cost themselves; `open` logs a `warn!` whenever this
@@ -92,7 +92,7 @@ pub struct DedupConfig {
     pub capacity: Option<usize>,
     /// PLAN §7.1 `dedup_window_ms` (default 24h, configurable 1h-30d per
     /// topic). A slot older than this is treated as absent even if its hash
-    /// still matches — a caller does not have to explicitly clear it. Also
+    /// still matches - a caller does not have to explicitly clear it. Also
     /// feeds the `capacity` derivation below when `capacity` is `None`.
     pub ttl_ms: i64,
     /// Independent lock stripes. Concurrency ceiling: two keys landing in
@@ -101,16 +101,16 @@ pub struct DedupConfig {
     pub shards: usize,
     /// Expected sustained publish rate, used only when `capacity` is
     /// `None`. This is a NODE-level setting (`BusInitConfig.
-    /// dedup_expected_rate_per_sec`), not a per-topic one — M1 has no
+    /// dedup_expected_rate_per_sec`), not a per-topic one - M1 has no
     /// per-topic plumbing for it yet (deferred to M5's schema/advanced
-    /// config registry) — every dedup store on a node derives its capacity
+    /// config registry) - every dedup store on a node derives its capacity
     /// from the same rate. Memory cost is `derived_capacity * 32 bytes`,
     /// where `derived_capacity = (ttl_ms / 1000) * expected_rate_per_sec`
     /// clamped to `[MIN_DERIVED_CAPACITY, MAX_DERIVED_CAPACITY]` and then
     /// rounded up to a multiple of `shards`. E.g. the default (10,000
     /// msg/s, 24h ttl) asks for 864,000,000 slots (~27.7 GiB) and gets
     /// clamped down to the 16 Mi (512 MiB) hard cap, which at 10,000 msg/s
-    /// only actually covers ~28 minutes, not 24h — `open` logs a `warn!`
+    /// only actually covers ~28 minutes, not 24h - `open` logs a `warn!`
     /// stating both numbers whenever this happens, and `effective_capacity_window_ms`
     /// reports the shorter, real number. An operator who truly needs a
     /// wider window at a given rate must size `capacity` explicitly.
@@ -134,9 +134,9 @@ impl Default for DedupConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DedupOutcome {
-    /// Not seen (or seen but past its TTL window) — now recorded.
+    /// Not seen (or seen but past its TTL window) - now recorded.
     Fresh,
-    /// Seen within the TTL window — the caller must treat this record as a
+    /// Seen within the TTL window - the caller must treat this record as a
     /// duplicate and skip it.
     Duplicate,
 }
@@ -145,7 +145,7 @@ pub enum DedupOutcome {
 /// publish rate (see `DedupConfig::expected_rate_per_sec`), clamped to a
 /// sane floor/ceiling. A negative or zero `ttl_ms` derives the floor.
 /// Returns `(capacity, ceiling_hit)`: `ceiling_hit` is `true` exactly when
-/// the raw (unclamped) demand exceeds `MAX_DERIVED_CAPACITY` — the case
+/// the raw (unclamped) demand exceeds `MAX_DERIVED_CAPACITY` - the case
 /// `open` warns about, because it means the effective window is shorter
 /// than `ttl_ms` actually asked for.
 fn derive_capacity(ttl_ms: i64, expected_rate_per_sec: u64) -> (usize, bool) {
@@ -160,7 +160,7 @@ fn derive_capacity(ttl_ms: i64, expected_rate_per_sec: u64) -> (usize, bool) {
 /// every shard use the exact same length and makes every slot index
 /// provably `< capacity` (see `open`'s doc comment). `None` when the
 /// rounded-up result would overflow `usize` (e.g. a caller-supplied
-/// `capacity: Some(usize::MAX)`) — `open` turns that into an `Err` instead
+/// `capacity: Some(usize::MAX)`) - `open` turns that into an `Err` instead
 /// of panicking (debug) or silently wrapping to a too-small value that
 /// would then divide by zero in `shard_and_start` (release).
 fn round_up_to_multiple(value: usize, multiple: usize) -> Option<usize> {
@@ -186,7 +186,7 @@ pub struct MmapDedupStore {
     /// The window this store actually honors, which can be shorter than
     /// `ttl_ms` when `capacity` was derived (not set explicitly) and the
     /// `MAX_DERIVED_CAPACITY` ceiling reduced it below what `ttl_ms` would
-    /// need at `expected_rate_per_sec` — see `open`'s doc comment and the
+    /// need at `expected_rate_per_sec` - see `open`'s doc comment and the
     /// `warn!` it logs when that happens. Equal to `ttl_ms` in every other
     /// case (explicit `capacity`, or a derived one that comfortably covers
     /// the requested window).
@@ -211,13 +211,13 @@ pub struct MmapDedupStore {
 // together on this struct, so the pointer is valid for exactly the struct's
 // lifetime. Every byte range reachable through `data` is only ever read or
 // written while the corresponding shard's `Mutex` is held (see
-// `check_and_insert`'s SAFETY comment) — the same discipline a
+// `check_and_insert`'s SAFETY comment) - the same discipline a
 // `Mutex<[Slot]>` per shard would give, just without materializing a Rust
 // reference across the whole mapping up front. That per-shard mutual
 // exclusion is what makes concurrent access from multiple threads *within
 // this process* sound. Across processes, exclusivity instead comes from the
 // advisory file lock held in `_lock` (acquired in `open`, released on
-// `Drop`) — like any advisory lock, it only protects against other code
+// `Drop`) - like any advisory lock, it only protects against other code
 // that also calls `try_lock`, not against a process that maps the file
 // directly without going through `MmapDedupStore::open`.
 unsafe impl Send for MmapDedupStore {}
@@ -227,10 +227,10 @@ impl MmapDedupStore {
     /// Opens (creating if absent) the fixed-size backing file at `path`,
     /// takes an exclusive advisory lock on it, and mmaps it.
     ///
-    /// `capacity` (from `cfg.capacity` or derived — see
+    /// `capacity` (from `cfg.capacity` or derived - see
     /// `DedupConfig::expected_rate_per_sec`) is rounded up to the nearest
-    /// multiple of `cfg.shards` and that rounded value — not the requested
-    /// one — is what gets stored in the file header and used for every
+    /// multiple of `cfg.shards` and that rounded value - not the requested
+    /// one - is what gets stored in the file header and used for every
     /// slot-index computation. This is what guarantees `capacity % shards
     /// == 0`, which in turn guarantees every shard has exactly the same
     /// length (`capacity / shards`) and every valid slot index is
@@ -239,18 +239,18 @@ impl MmapDedupStore {
     /// index.
     ///
     /// This store treats its backing file as a *cache*, not a durable
-    /// source of truth: a file that fails to open cleanly as one — wrong
+    /// source of truth: a file that fails to open cleanly as one - wrong
     /// length for its capacity, a foreign header, or a capacity mismatch
-    /// against `cfg` — is recreated as an empty table (with a `warn!` log)
+    /// against `cfg` - is recreated as an empty table (with a `warn!` log)
     /// instead of returned as an error. The only way this cache being wrong
     /// can misbehave is a false negative (a duplicate slips through once),
-    /// never a false positive (a unique record wrongly dropped) — the safe
+    /// never a false positive (a unique record wrongly dropped) - the safe
     /// direction for a de-duplication layer sitting in front of
     /// at-least-once delivery. A genuinely unrecoverable I/O error (e.g.
     /// permission denied, disk full) still surfaces as `Err`.
     ///
-    /// Also surfaces `Err(InvalidInput)` — rather than panicking (debug) or
-    /// silently wrapping (release) — when `cfg.capacity` is explicit and so
+    /// Also surfaces `Err(InvalidInput)` - rather than panicking (debug) or
+    /// silently wrapping (release) - when `cfg.capacity` is explicit and so
     /// large that rounding it up to a multiple of `cfg.shards`, or computing
     /// the resulting file length, would overflow (e.g. `capacity:
     /// Some(usize::MAX)`).
@@ -290,7 +290,7 @@ impl MmapDedupStore {
         // guesses. `ceiling_hit` means the raw demand (ttl_ms *
         // expected_rate_per_sec) exceeded `MAX_DERIVED_CAPACITY`, so the
         // window this store will actually honor under sustained load at
-        // `expected_rate_per_sec` is shorter than `ttl_ms` asks for — make
+        // `expected_rate_per_sec` is shorter than `ttl_ms` asks for - make
         // that shortfall loud instead of a silent "24h" that is really
         // minutes.
         let effective_capacity_window_ms = if ceiling_hit {
@@ -303,7 +303,7 @@ impl MmapDedupStore {
                 capacity,
                 effective_capacity_window_ms = effective_ms,
                 "dedup capacity hit the MAX_DERIVED_CAPACITY ceiling: the configured dedup \
-                 window is not actually honored at this expected rate — dedup window \
+                 window is not actually honored at this expected rate - dedup window \
                  effectively {} minutes, not the requested {} hours",
                 effective_ms / 60_000,
                 cfg.ttl_ms / 3_600_000,
@@ -315,7 +315,7 @@ impl MmapDedupStore {
 
         // `truncate(false)` explicit (clippy::suspicious_open_options): a
         // reopen of an EXISTING, still-valid dedup file must keep its
-        // contents — the whole point of
+        // contents - the whole point of
         // `reopen_with_same_capacity_preserves_entries` is that a restart
         // does not silently wipe recently-deduped keys. Files that turn out
         // NOT to be valid are truncated further down, deliberately and
@@ -328,8 +328,8 @@ impl MmapDedupStore {
             .open(path)?;
 
         // Exclusive advisory lock, held for the store's entire lifetime via
-        // `_lock` below: a second `open` on the same path — same or a
-        // different process — must fail fast instead of mapping the same
+        // `_lock` below: a second `open` on the same path - same or a
+        // different process - must fail fast instead of mapping the same
         // bytes RW from two uncoordinated writers.
         file.try_lock().map_err(|e| match e {
             std::fs::TryLockError::WouldBlock => io::Error::new(
@@ -374,7 +374,7 @@ impl MmapDedupStore {
                 }
                 // magic == 0 with the right length: header was never
                 // written (e.g. pre-sized by an external tool). Not a
-                // broken cache, just first use — the post-mmap "write a
+                // broken cache, just first use - the post-mmap "write a
                 // fresh header" step below handles it without a reset.
             }
         }
@@ -391,7 +391,7 @@ impl MmapDedupStore {
         if existing_len == 0 || reset_reason.is_some() {
             // `set_len(0)` first so a recreate of an oversized/undersized
             // file always ends up zero-filled from byte 0, the same as a
-            // brand-new file — never a mix of stale bytes and new length.
+            // brand-new file - never a mix of stale bytes and new length.
             file.set_len(0)?;
             file.set_len(total_len)?;
         }
@@ -433,11 +433,11 @@ impl MmapDedupStore {
         (shard, start)
     }
 
-    /// Reads slot `idx` without locking — caller must already hold that
+    /// Reads slot `idx` without locking - caller must already hold that
     /// slot's shard lock (see the struct-level SAFETY comment).
     ///
     /// SAFETY: `idx < self.capacity` is asserted below and holds by
-    /// construction — every caller derives `idx` as `shard * shard_size +
+    /// construction - every caller derives `idx` as `shard * shard_size +
     /// local` with `local < shard_size` and `shard < shards.len()`, and
     /// `open` enforces `capacity == shards.len() * shard_size` exactly (no
     /// remainder), so `idx < capacity` always. That in turn means
@@ -462,7 +462,7 @@ impl MmapDedupStore {
         (hash, ts, occupied)
     }
 
-    /// Writes slot `idx` without locking — same preconditions and safety
+    /// Writes slot `idx` without locking - same preconditions and safety
     /// argument as `read_slot_unlocked`.
     unsafe fn write_slot_unlocked(&self, idx: usize, hash: [u8; 16], ts_ms: i64) {
         debug_assert!(
@@ -485,7 +485,7 @@ impl MmapDedupStore {
     }
 
     /// Checks whether `key` was already recorded within the TTL window and,
-    /// if not, records it — one probe sequence per call (the hot path this
+    /// if not, records it - one probe sequence per call (the hot path this
     /// module's throughput target is about).
     pub fn check_and_insert(&self, key: &[u8], now_ms: i64) -> DedupOutcome {
         let hash = Self::hash_key(key);
@@ -495,7 +495,7 @@ impl MmapDedupStore {
         // SAFETY: every slot touched inside this block has index
         // `shard * self.shard_size + (offset within shard)`, i.e. it belongs
         // to `shard` by construction, and `self.shards[shard]`'s lock is
-        // held for the block's entire duration — no other thread can reach
+        // held for the block's entire duration - no other thread can reach
         // any of these slots concurrently (see struct/module SAFETY notes).
         let _guard = self.shards[shard].lock();
         let mut oldest_idx = shard * self.shard_size + start;
@@ -551,7 +551,7 @@ impl MmapDedupStore {
                 ratio,
                 capacity = self.capacity,
                 "dedup store eviction ratio is high: the configured dedup window is not \
-                 actually being honored under current traffic — entries are being evicted \
+                 actually being honored under current traffic - entries are being evicted \
                  well before ttl_ms elapses (safe direction: duplicates may slip through \
                  earlier than configured, not the other way around)"
             );
@@ -560,7 +560,7 @@ impl MmapDedupStore {
 
     /// Read-only probe: `true` when `key` is recorded within the TTL window.
     /// Never mutates the table, so a caller can decide before a durable
-    /// write and only `insert` after that write succeeded — a rejected or
+    /// write and only `insert` after that write succeeded - a rejected or
     /// throttled append must never leave the key behind as a false positive.
     pub fn contains(&self, key: &[u8], now_ms: i64) -> bool {
         let hash = Self::hash_key(key);
@@ -603,14 +603,14 @@ impl MmapDedupStore {
     /// The dedup window this store actually honors, in milliseconds. Equal
     /// to `DedupConfig::ttl_ms` unless `capacity` was derived (not set
     /// explicitly) and hit `MAX_DERIVED_CAPACITY`, in which case this is the
-    /// shorter, real window (`capacity / expected_rate_per_sec` seconds) —
+    /// shorter, real window (`capacity / expected_rate_per_sec` seconds) -
     /// see `open`'s doc comment and the `warn!` it logs when that happens.
     pub fn effective_capacity_window_ms(&self) -> i64 {
         self.effective_capacity_window_ms
     }
 
     /// Forces the mapping to disk. Not on the hot path (a crash simply loses
-    /// the most recent, still-in-page-cache dedup entries — those records
+    /// the most recent, still-in-page-cache dedup entries - those records
     /// would be re-admitted as "fresh" on retry, which is a safe direction
     /// to fail for a de-duplication cache backed by at-least-once delivery).
     pub fn flush(&self) -> io::Result<()> {
@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(store.check_and_insert(b"e", 500), DedupOutcome::Fresh);
         assert_eq!(store.evictions(), 1);
         // "b"/"c"/"d"/"e" all survived that single eviction. Checked BEFORE
-        // re-touching "a" below — the table stays completely full after
+        // re-touching "a" below - the table stays completely full after
         // every insert here (capacity 4, 5 distinct keys seen), so a
         // further insert of "a" would itself evict one of these, and
         // asserting both directions at once would just be testing which
@@ -718,7 +718,7 @@ mod tests {
     /// computed with `div_ceil` (without rounding `capacity` up to match),
     /// so the last shard's range could extend past `capacity`, and
     /// `shard_len`'s `.max(1)` masked the resulting empty range instead of
-    /// surfacing it — together producing `idx >= capacity` and an
+    /// surfacing it - together producing `idx >= capacity` and an
     /// out-of-bounds raw pointer write. Exercises three capacity/shard
     /// pairs that do not divide evenly, touching the LAST slot of every
     /// shard directly (the exact spot that used to escape `capacity`).
@@ -751,8 +751,8 @@ mod tests {
                 "rounding must only ever grow capacity"
             );
 
-            // Touch the last slot of every shard directly — the index that
-            // used to be computed past `capacity` before this fix — and
+            // Touch the last slot of every shard directly - the index that
+            // used to be computed past `capacity` before this fix - and
             // confirm it round-trips.
             for shard in 0..store.shards.len() {
                 let last_local = store.shard_size - 1;
@@ -884,7 +884,7 @@ mod tests {
     /// An explicit, maximal `capacity` must not panic
     /// (debug: `checked_mul` inside `round_up_to_multiple`/`total_len`
     /// overflowing) or silently wrap to a too-small value that would then
-    /// divide by zero in `shard_and_start` (release) — `open` must instead
+    /// divide by zero in `shard_and_start` (release) - `open` must instead
     /// report a clean `Err(InvalidInput)`.
     #[test]
     fn explicit_usize_max_capacity_is_a_clean_error_not_a_panic_or_divide_by_zero() {
@@ -905,7 +905,7 @@ mod tests {
     /// A dedup window that, at the configured expected
     /// rate, would need more slots than `MAX_DERIVED_CAPACITY` allows must
     /// report a shorter `effective_capacity_window_ms` than the `ttl_ms` it was
-    /// asked for — the whole point being that this shortfall is visible to
+    /// asked for - the whole point being that this shortfall is visible to
     /// an operator instead of silently assumed to be honored.
     #[test]
     fn clamped_capacity_reports_a_shorter_effective_window_than_requested() {
@@ -924,14 +924,14 @@ mod tests {
             store.effective_capacity_window_ms() < cfg.ttl_ms,
             "24h at 10k/s must not fit in the {MAX_DERIVED_CAPACITY}-slot ceiling"
         );
-        // At 10,000/s, 16 Mi slots cover ~1677 seconds (~28 minutes) —
+        // At 10,000/s, 16 Mi slots cover ~1677 seconds (~28 minutes) -
         // nowhere near the requested 24h.
         assert!(store.effective_capacity_window_ms() < 30 * 60_000);
     }
 
     /// A `capacity` derived from a window/rate that comfortably fits under
     /// the ceiling must report the FULL requested window, not a clamped
-    /// one — the shortfall above is specific to hitting the ceiling, not a
+    /// one - the shortfall above is specific to hitting the ceiling, not a
     /// general property of derived capacities.
     #[test]
     fn unclamped_derived_capacity_reports_the_full_requested_window() {
@@ -984,7 +984,7 @@ mod tests {
         // Capacity/shards sized for a low load factor (40k keys into 1M
         // slots / 1024 shards => ~39 keys per 1024-slot shard, ~4%): with
         // `probe_limit = 8` and a well-mixed hash, a churn eviction inside
-        // any single shard is not expected at this load — unlike a small,
+        // any single shard is not expected at this load - unlike a small,
         // near-full table, where a bounded probe run can legitimately fail
         // to find an empty slot even though the shard is not literally full
         // (see `eviction_replaces_oldest_slot_when_shard_is_full`, which
@@ -1023,8 +1023,8 @@ mod tests {
     /// Smoke sanity check for `check_and_insert` throughput: single-thread
     /// and multi-thread ops/s are printed (run with `--nocapture` to see
     /// them). This is not the authoritative benchmark for the PLAN §5.4
-    /// >=300k ops/s target — it runs on shared, possibly loaded hardware,
-    /// with warmup included in the measurement — so the assertions below
+    /// >=300k ops/s target - it runs on shared, possibly loaded hardware,
+    /// with warmup included in the measurement - so the assertions below
     /// are set well under that target, purely as a regression floor: the
     /// real number belongs in a dedicated report, not a CI assertion.
     #[test]

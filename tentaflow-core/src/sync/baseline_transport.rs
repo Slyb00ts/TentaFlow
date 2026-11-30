@@ -4,7 +4,7 @@
 //       (BaselineElect/Ack/Header/Chunk/ChunkAck) przez strumien i wola GOTOWA,
 //       przetestowana logike z `sync::core_baseline`. Maszyna stanow faz po obu
 //       stronach (donor/joiner) plus crash-recovery wznawiane przy starcie.
-//       Sama logika importu/snapshotu NIE jest tu duplikowana — to czysty
+//       Sama logika importu/snapshotu NIE jest tu duplikowana - to czysty
 //       transport + sekwencjonowanie.
 // =============================================================================
 //
@@ -27,7 +27,7 @@
 //
 // Bezpieczenstwo: joiner weryfikuje ze remote node_id streamu == wybrany donor;
 // donor weryfikuje ze remote == nadawca BaselineElect ORAZ ze peer jest trusted.
-// Snapshot niesie odszyfrowane sekrety — NIGDY nie logowane.
+// Snapshot niesie odszyfrowane sekrety - NIGDY nie logowane.
 
 use std::time::Duration;
 
@@ -126,7 +126,7 @@ pub async fn run_joiner_session<S: FrameStream>(
 ) -> LedgerResult<BaselineImportReport> {
     // The caller mandates the donor (pairing confirm already elected it;
     // epoch-reconcile picked the winning-epoch carrier; admin ops name it
-    // explicitly), so the joiner proposes it — the lowest-id election is only a
+    // explicitly), so the joiner proposes it - the lowest-id election is only a
     // FALLBACK for proposal-less elects. Proposing keeps both sides converging on
     // the same (donor, joiner) pair regardless of node_id ordering; the guard
     // below is defense-in-depth and only fires if decide_roles rejects the
@@ -148,7 +148,7 @@ pub async fn run_joiner_session<S: FrameStream>(
         epoch_seen,
         // Advertise our content so the donor can settle the role data-aware: if we
         // (the dialer) actually hold MORE content than the peer we proposed as
-        // donor, the donor refuses and our pull fails — the peer adopts from us
+        // donor, the donor refuses and our pull fails - the peer adopts from us
         // instead. This is what stops an empty node from donating over a populated
         // peer when both sides dial after auto-pairing.
         sender_op_count: crate::sync::runtime::local_op_count() as u64,
@@ -189,7 +189,7 @@ pub async fn run_joiner_session<S: FrameStream>(
     let mut received_bytes: u64 = 0;
     while received_bytes < header.total_bytes {
         let chunk: BaselineChunk = read_frame(stream, "chunk").await?;
-        // Egzekwuj limit ZANIM odeslemy ACK — uszkodzony/zlosliwy donor nie moze
+        // Egzekwuj limit ZANIM odeslemy ACK - uszkodzony/zlosliwy donor nie moze
         // przekroczyc zadeklarowanego rozmiaru ANI lokalnego twardego capa. Cap
         // jest sprawdzany per-chunk, by pamiec nie urosla powyzej limitu nawet gdy
         // header sklamal o total_bytes wzgledem faktycznego strumienia.
@@ -229,15 +229,15 @@ pub async fn run_joiner_session<S: FrameStream>(
     }
 
     // Sklada + weryfikuje (rozmiar, seq, per-chunk hash, hash calosci). Uszkodzony
-    // lub zgubiony chunk jest tu wykrywany — joiner NIGDY nie importuje czesciowego.
+    // lub zgubiony chunk jest tu wykrywany - joiner NIGDY nie importuje czesciowego.
     let raw = reassemble_chunks(&chunks, &header)?;
 
-    // Deserializuj raz, by poznac PELNY epoch dawcy (counter + origin_node) — ack
+    // Deserializuj raz, by poznac PELNY epoch dawcy (counter + origin_node) - ack
     // niesie tylko counter, a `import_baseline` keyuje single-flight na pelnym
     // `snapshot.epoch`. Przesuwamy stan do `Receiving` z TYM epochem, by faza
     // `Elected` (armed przy confirm z jeszcze-nieznanym epochem dawcy) nie
     // kolidowala z importem jako inny single-flight target. Po tym `import_baseline`
-    // sam przesuwa faze do Importing/Imported/Completed atomowo — NIE duplikujemy.
+    // sam przesuwa faze do Importing/Imported/Completed atomowo - NIE duplikujemy.
     let snapshot = deserialize_snapshot(&raw)?;
     store_adopt_state(
         db,
@@ -300,7 +300,7 @@ pub async fn run_donor_session<S: FrameStream>(
             ),
         ));
     }
-    // Tylko trusted peer (po confirm pairingu) moze pobrac baseline — snapshot
+    // Tylko trusted peer (po confirm pairingu) moze pobrac baseline - snapshot
     // niesie odszyfrowane sekrety i pelny stan org.
     if !security.is_trusted(remote_node_id) {
         let nack = BaselineAck {
@@ -319,7 +319,7 @@ pub async fn run_donor_session<S: FrameStream>(
     // Donor-side environment fence (N4, ROADMAP Z12 delta-review). The joiner
     // already refuses to PULL from a cross-environment donor
     // (`IrohMeshManager::pull_baseline_from_donor`, P1-4), but that guard
-    // lives entirely on the joiner's side of the wire — a peer that dials
+    // lives entirely on the joiner's side of the wire - a peer that dials
     // ALPN_BASELINE directly (bug or otherwise) would still be served here.
     // Unlike pairing (`net::iroh::pairing`), where a cross-env peer is only
     // WARNED unless `strict` is on, a baseline carries a full org snapshot
@@ -372,7 +372,7 @@ pub async fn run_donor_session<S: FrameStream>(
     // (where it is the donor) is the one that must serve. On EQUAL content the
     // joiner's explicit mandate (`proposed_donor` from pairing confirm,
     // epoch-reconcile or an admin op) settles the tie instead of the blind
-    // node_id comparison — a mandated donor with the higher node_id must still
+    // node_id comparison - a mandated donor with the higher node_id must still
     // serve, otherwise the joiner (which validates its mandate pre-flight)
     // aborts on every attempt and the mesh never converges. Content still
     // outranks the mandate when the counts differ, so an emptier node never
@@ -412,7 +412,7 @@ pub async fn run_donor_session<S: FrameStream>(
     let epoch = crate::sync::runtime::core_epoch();
 
     // Single-flight: zajmij slot jako Donor. `Resume` (ten sam peer+epoch) tez
-    // jest OK — donor moze ponawiac wysylke; capture jest idempotentne (read-only).
+    // jest OK - donor moze ponawiac wysylke; capture jest idempotentne (read-only).
     // On refusal send an explicit nack first: bare `?` would just drop the stream
     // and the joiner would only see "connection lost" instead of "donor refused".
     match begin_adopt_atomic(
@@ -464,7 +464,7 @@ pub async fn run_donor_session<S: FrameStream>(
         }
     }
 
-    // Donor zakonczyl wysylke — utrwal `Completed`. Donor NIE importuje (jego baza
+    // Donor zakonczyl wysylke - utrwal `Completed`. Donor NIE importuje (jego baza
     // jest zrodlem prawdy). Idempotentne przy ponownej wysylce.
     store_adopt_state(
         &security.db,
@@ -569,7 +569,7 @@ impl FrameStream for IrohFrameStream {
 /// begin_adopt_atomic a commitem, ktory od razu zapisuje Imported); `Imported`/
 /// `Completed` -> nie (post-commit jest wznawiany przez `run_baseline_adopt`/
 /// `import_baseline` przez `BeginOutcome::Resume`, bez sieci). Donor nigdy nie
-/// wznawia z wlasnej inicjatywy — czeka na ponowny Elect od joinera.
+/// wznawia z wlasnej inicjatywy - czeka na ponowny Elect od joinera.
 pub fn joiner_should_resume(state: &BaselineAdoptState) -> bool {
     state.role == BaselineRole::Joiner
         && matches!(
@@ -597,7 +597,7 @@ pub fn pending_joiner_resume(db: &DbPool) -> LedgerResult<Option<(String, u64)>>
     warn!(
         donor = %state.peer,
         phase = ?state.phase,
-        "baseline transport: durable joiner state found at startup — resuming baseline pull"
+        "baseline transport: durable joiner state found at startup - resuming baseline pull"
     );
     Ok(Some((state.peer, state.epoch.counter)))
 }

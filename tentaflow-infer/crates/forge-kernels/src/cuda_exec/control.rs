@@ -1,7 +1,7 @@
-// ===== File: control.rs — the small i32 data a step steers itself with =====
+// ===== File: control.rs - the small i32 data a step steers itself with =====
 //
 // Ids, positions, KV bases, the page table and the context lengths. Tiny next
-// to any activation, and none of it is arithmetic — but all of it has to reach
+// to any activation, and none of it is arithmetic - but all of it has to reach
 // the device BEFORE the kernels that read it and WITHOUT stopping the ones
 // already queued, which is the whole reason it lives in one place.
 
@@ -44,7 +44,7 @@ pub(super) const STAGE_LENGTHS: usize = 4;
 impl CudaExec {
     /// Puts this step's control values in their pinned mirrors.
     ///
-    /// HOST SIDE ONLY — nothing is sent here. The split matters: a replayed
+    /// HOST SIDE ONLY - nothing is sent here. The split matters: a replayed
     /// step does not run a single one of its operations, so whatever computes
     /// these values has to sit outside the recording, while the copies that
     /// carry them have to sit inside it.
@@ -83,7 +83,7 @@ impl CudaExec {
     /// issued now can overwrite bytes a queued kernel has not read yet. Draining
     /// the stream first made that safe and cost a full pipeline refill four
     /// times per decode step. A copy FROM PINNED MEMORY ON THIS STREAM is
-    /// ordered against those kernels by construction, so nothing has to drain —
+    /// ordered against those kernels by construction, so nothing has to drain -
     /// and it is a graph node rather than a host call, which is what lets a step
     /// be recorded at all.
     pub(super) fn copy_control(&self) -> Result<()> {
@@ -119,7 +119,7 @@ impl CudaExec {
         Ok(())
     }
 
-    /// One mirror's worth, written only when it actually moved — the page table
+    /// One mirror's worth, written only when it actually moved - the page table
     /// alone is read by eighty kernels a step and moves for none of them.
     fn put(&self, mirror: usize, values: Vec<i32>) -> Result<()> {
         let stage = &self.stage_host[mirror];
@@ -155,7 +155,7 @@ impl CudaExec {
         for lane in step.lanes() {
             let seq = &mut seqs[lane.slot as usize];
             let target = (lane.pos + step.tokens()) as usize;
-            // IDEMPOTENTNIE, bo to woła się raz na warstwę — czterdzieści razy
+            // IDEMPOTENTNIE, bo to woła się raz na warstwę - czterdzieści razy
             // na krok. `KvCache::grow` liczy tokeny przyrostowo, więc pętla po
             // `tokens` rosłaby czterdziestokrotnie i sekwencja odjechałaby od
             // pozycji, którą model jej przypisał.
@@ -191,7 +191,7 @@ impl CudaExec {
         self.put(STAGE_PAGES, table)
     }
 
-    /// Pages one lane holds, as a table of its own — that is what the
+    /// Pages one lane holds, as a table of its own - that is what the
     /// single-sequence prefill kernel takes.
     pub(super) fn lane_pages(&self, lane: usize) -> Result<DevBuffer> {
         let per_lane = self.kv.borrow().cfg.max_pages_per_seq;

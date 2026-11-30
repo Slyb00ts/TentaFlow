@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================================
-REM scripts\setup.bat — wrapper dla setup.ps1, zeby dzialalo z cmd.exe.
+REM scripts\setup.bat - wrapper dla setup.ps1, zeby dzialalo z cmd.exe.
 REM
 REM Uzycie:
 REM   scripts\setup                # baza + CUDA (gdy jest GPU NVIDIA) + Vulkan SDK

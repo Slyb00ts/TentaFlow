@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/policy_host_function.rs
-// Purpose: F1c P4 — exercise the policy/claims engine surface used by the
+// Purpose: F1c P4 - exercise the policy/claims engine surface used by the
 //          `gate_check_v1` host function (gate lookup, ctx builder, claim
 //          verification, error→reason mapping). Wasmtime ABI wiring is
 //          covered by the unit tests in `gate.rs` + the integration via

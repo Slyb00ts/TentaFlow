@@ -1,8 +1,8 @@
-// ===== File: modules/tentaquant/run-model.js — one `runs` row, as the browser reads it =====
+// ===== File: modules/tentaquant/run-model.js - one `runs` row, as the browser reads it =====
 //
-// Everything the run table (Q08) and the run detail derive from a `RunInfo` —
+// Everything the run table (Q08) and the run detail derive from a `RunInfo` -
 // its tier, the node that ran it, where it came from, how long it took, what a
-// person may do to it — lives here as one function each, so both views say the
+// person may do to it - lives here as one function each, so both views say the
 // same thing about the same row and the rules are checkable without a DOM.
 //
 // The two acts a person may perform on a run (pin, cancel) sit here as well,
@@ -79,7 +79,7 @@ export function runStatusLabel(run) {
 
 /// How long the run took. A finished run measured it (`metrics.durationMs`); a
 /// live one is measured against the clock, which is why `now` is a parameter
-/// and not a call — a table has to render the same way in a test twice.
+/// and not a call - a table has to render the same way in a test twice.
 export function runDurationMs(run, now = Date.now()) {
   const metrics = run && run.metrics;
   const measured = Number(metrics && metrics.durationMs);
@@ -103,7 +103,7 @@ export function canControlRun(run, userId) {
 }
 
 /// The event line of Q08, built from what a run row actually knows. Only two
-/// moments carry a timestamp — the run was accepted, and it ended — so only
+/// moments carry a timestamp - the run was accepted, and it ended - so only
 /// those two print one; the stages between are marked reached or pending and
 /// say nothing they cannot prove.
 export function runTimeline(run) {
@@ -142,8 +142,8 @@ export function matchesRun(run, query, projectName) {
     .includes(q);
 }
 
-/// The rows a filter set leaves. `user` is either 'all' or a user id — the
-/// supervisor's filter of plan §13.1 item 6 — and 'all' is what everybody else
+/// The rows a filter set leaves. `user` is either 'all' or a user id - the
+/// supervisor's filter of plan §13.1 item 6 - and 'all' is what everybody else
 /// has, because everybody else only ever sees their own runs.
 export function filterRuns(runs, filters = {}, projectNames = new Map()) {
   const tier = filters.tier || 'all';

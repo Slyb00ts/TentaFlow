@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: nemotron-ocr.toml
-# Opis: Manifest serwisu Nemotron-OCR (NVIDIA nvidia/nemotron-ocr-v1) —
+# Opis: Manifest serwisu Nemotron-OCR (NVIDIA nvidia/nemotron-ocr-v1) -
 #       silnik OCR dokumentow oparty o RegNetY + transformer, dziala wylacznie
 #       na CUDA. Deploy native jako python-bundle (tylko wariant cuda) oraz
 #       docker z sidecarem QUIC. Surface "documents", wejscie obraz, wyjscie
@@ -11,7 +11,7 @@
 id = "nemotron-ocr"
 category = "vision"
 name = "Nemotron OCR"
-description_pl = "OCR dokumentow NVIDIA Nemotron-OCR (RegNetY + transformer). Tylko CUDA. Zwraca tekst z ukladem strony."
+description_pl = "OCR dokumentów NVIDIA Nemotron-OCR (RegNetY + transformer). Tylko CUDA. Zwraca tekst z układem strony."
 description_en = "NVIDIA Nemotron-OCR document OCR (RegNetY + transformer). CUDA only. Returns text with page layout."
 homepage = "https://huggingface.co/nvidia/nemotron-ocr-v1"
 license = "nvidia-open-model-license"

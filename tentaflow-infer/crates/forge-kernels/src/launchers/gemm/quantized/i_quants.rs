@@ -1,4 +1,4 @@
-// ===== File: i_quants.rs — GGUF i-kwantyzacje: IQ1..IQ4 =====
+// ===== File: i_quants.rs - GGUF i-kwantyzacje: IQ1..IQ4 =====
 use super::*;
 
 impl Kernels {

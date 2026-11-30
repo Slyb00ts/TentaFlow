@@ -1,16 +1,16 @@
 // =============================================================================
-// File: dispatch/sla.rs — service SLA policies over the binary protocol (TB-03)
+// File: dispatch/sla.rs - service SLA policies over the binary protocol (TB-03)
 // =============================================================================
 //
 // `MessageBody::SlaBody` carries the whole family: policy CRUD, assignment of a
 // policy to a flow, the live status of governed flows and the breach history.
 // The wire tier is `UserSession`; the real gates are inside:
-//   * reads (list, get, status, breaches) — any session with a resolved
+//   * reads (list, get, status, breaches) - any session with a resolved
 //     organization. The flow list itself is open to every session and no
 //     per-flow read permission exists, so "may view flows" is exactly this;
-//   * writes (upsert, delete) — `sla.manage` (migration 213, held by
+//   * writes (upsert, delete) - `sla.manage` (migration 213, held by
 //     `org_admin`), otherwise `PolicyDenied`;
-//   * assign / unassign — `sla.manage` AND the right to edit flows, which is
+//   * assign / unassign - `sla.manage` AND the right to edit flows, which is
 //     what `flow_update` asks for: a `PowerUser` session (role `power_user` or
 //     `admin`). The first alone would let an organization administrator
 //     re-govern a flow they may not edit.

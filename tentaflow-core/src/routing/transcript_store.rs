@@ -2,7 +2,7 @@
 // Plik: routing/transcript_store.rs
 // Opis: Live ring buffer (do widoku w GUI) + trwala persystencja w SQLite
 //       (tabele meeting_sessions / meeting_transcripts). Zapis do bazy
-//       jest synchroniczny i nieblokujacy ring-buffera — wszystkie wpisy
+//       jest synchroniczny i nieblokujacy ring-buffera - wszystkie wpisy
 //       trafiaja do DB nawet po restarcie procesu.
 // =============================================================================
 
@@ -102,7 +102,7 @@ fn store() -> &'static RwLock<VecDeque<TranscriptEntry>> {
     STORE.get_or_init(|| RwLock::new(VecDeque::with_capacity(MAX_LIVE_TRANSCRIPTS)))
 }
 
-/// Aktywna sesja — meeting_key + DB session_id. Gdy meeting_key sie zmieni,
+/// Aktywna sesja - meeting_key + DB session_id. Gdy meeting_key sie zmieni,
 /// otwierana jest nowa sesja w bazie (lub odzyskiwana po istniejacym kluczu).
 struct ActiveSession {
     meeting_key: String,
@@ -115,7 +115,7 @@ fn active_session() -> &'static parking_lot::Mutex<Option<ActiveSession>> {
     ACTIVE_SESSION.get_or_init(|| parking_lot::Mutex::new(None))
 }
 
-/// Klucz sesji do tabeli meeting_sessions — preferujemy meeting_id z bota,
+/// Klucz sesji do tabeli meeting_sessions - preferujemy meeting_id z bota,
 /// w przypadku braku uzywamy "standalone".
 fn session_key_for(entry: &TranscriptEntry) -> String {
     entry
@@ -163,7 +163,7 @@ fn persist_to_db(entry: &TranscriptEntry) {
     }
 }
 
-/// Dodaje wpis — ring buffer (live) + trwale do DB.
+/// Dodaje wpis - ring buffer (live) + trwale do DB.
 pub fn push_entry(entry: TranscriptEntry) {
     {
         let mut guard = store().write();
@@ -180,7 +180,7 @@ pub fn push(builder: TranscriptBuilder) {
 }
 
 /// Ostatnie `limit` wpisow danego spotkania z ring-buffera (chronologicznie).
-/// Zasila kontekst tury Meeting Bota — live bufor wystarcza, bo chodzi o
+/// Zasila kontekst tury Meeting Bota - live bufor wystarcza, bo chodzi o
 /// kilka ostatnich wypowiedzi, nie o pelna historie z DB.
 pub fn recent_for_meeting(meeting_id: &str, limit: usize) -> Vec<TranscriptEntry> {
     let guard = store().read();
@@ -214,7 +214,7 @@ mod tests {
         g
     }
 
-    /// Lokalny helper testowy — snapshot ring-buffera (od najnowszej).
+    /// Lokalny helper testowy - snapshot ring-buffera (od najnowszej).
     fn snapshot() -> Vec<TranscriptEntry> {
         store().read().iter().rev().cloned().collect()
     }

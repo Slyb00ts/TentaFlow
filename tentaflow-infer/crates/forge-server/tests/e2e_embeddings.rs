@@ -1,4 +1,4 @@
-// ===== File: e2e_embeddings.rs — GPU embedding sanity for an embedding GGUF =====
+// ===== File: e2e_embeddings.rs - GPU embedding sanity for an embedding GGUF =====
 // Loads an embedding model (default: the jina-embeddings-v5 qwen3 GGUF),
 // embeds a few texts, and asserts the vectors are finite, unit-norm, and
 // semantically ordered (a topically similar pair scores higher by cosine than
@@ -43,7 +43,7 @@ fn embedding_sanity_cosine_ordering() {
 
     // These qwen3 embedding models are decoder-causal with last-token pooling,
     // so pooling operates on the final token's hidden state after it has
-    // attended to the whole (causal) sequence — no bidirectional attention.
+    // attended to the whole (causal) sequence - no bidirectional attention.
     let dev: Arc<dyn Device> = gpu::open_default_pools(0).expect("cuda device");
 
     let _desc = read_descriptor(&path).expect("descriptor");

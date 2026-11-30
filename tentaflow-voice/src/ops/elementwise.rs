@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: ops/elementwise.rs
-// Opis: Element-wise operacje (Add/Sub/Mul/Div/Pow/Sqrt) — wszystkie z SIMD.
+// Opis: Element-wise operacje (Add/Sub/Mul/Div/Pow/Sqrt) - wszystkie z SIMD.
 // =============================================================================
 
 use wide::f32x8;
 
-/// out[i] = a[i] + b[i] — z SIMD
+/// out[i] = a[i] + b[i] - z SIMD
 pub fn add(a: &[f32], b: &[f32], out: &mut [f32]) {
     debug_assert_eq!(a.len(), b.len());
     debug_assert_eq!(a.len(), out.len());
@@ -40,7 +40,7 @@ pub fn add_inplace(a: &mut [f32], b: &[f32]) {
     }
 }
 
-/// out[i] = a[i] * b[i] — z SIMD
+/// out[i] = a[i] * b[i] - z SIMD
 pub fn mul(a: &[f32], b: &[f32], out: &mut [f32]) {
     debug_assert_eq!(a.len(), b.len());
     debug_assert_eq!(a.len(), out.len());
@@ -91,7 +91,7 @@ pub fn mul_scalar_inplace(a: &mut [f32], scalar: f32) {
     }
 }
 
-/// out[i] = sqrt(a[i] + eps) — element-wise
+/// out[i] = sqrt(a[i] + eps) - element-wise
 pub fn sqrt_with_eps(a: &mut [f32], eps: f32) {
     for v in a.iter_mut() {
         *v = (*v + eps).sqrt();

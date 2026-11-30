@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/ort_common.rs — shared ONNX Runtime session plumbing (ort)
+// File: vision/ort_common.rs - shared ONNX Runtime session plumbing (ort)
 // =============================================================================
 //
 // Wspolna warstwa `ort` dla wszystkich silnikow CV opartych o ONNX Runtime
@@ -21,11 +21,11 @@ use tracing::{info, warn};
 /// w drzewie `native-libs/` nic nie znajdzie (Linux/macOS).
 const DEFAULT_ORT_DYLIB: &str = "/usr/lib/libonnxruntime.so.1.24.4";
 
-/// Ustawia `ORT_DYLIB_PATH` na wykrytą ścieżkę — `ort` z `load-dynamic` dlopuje
+/// Ustawia `ORT_DYLIB_PATH` na wykrytą ścieżkę - `ort` z `load-dynamic` dlopuje
 /// onnxruntime spod tej zmiennej przy pierwszym użyciu (to kontrakt crate'a
 /// `ort`, nie operatorska zmienna środowiskowa; operator niczego nie ustawia).
 /// Preferujemy runtime z drzewa `native-libs/` (zawiera providery TensorRT i
-/// CUDA), a dopiero gdy go brak — [`default_ort_dylib`]. Idempotentne przez
+/// CUDA), a dopiero gdy go brak - [`default_ort_dylib`]. Idempotentne przez
 /// `OnceLock`; edycja 2021: `set_var` jest bezpieczne.
 pub fn ensure_ort_dylib() {
     static DONE: OnceLock<()> = OnceLock::new();
@@ -51,7 +51,7 @@ const CUDNN_SONAME: &str = "libcudnn.so.9";
 /// `RUNPATH` (`$ORIGIN`, where `tentaflow/build.rs` copies cuDNN) does not apply
 /// to them, and the prebuilt CUDA provider's own `RUNPATH` is
 /// `/usr/local/cuda/lib64`, where cuDNN is not installed. The provider then
-/// fails to load and ORT registers the CPU EP instead — silently for most
+/// fails to load and ORT registers the CPU EP instead - silently for most
 /// models (slow), and fatally for one whose input is bound as a CUDA device
 /// tensor: the CPU kernel reads the device pointer and segfaults the process.
 ///
@@ -102,7 +102,7 @@ fn preload_cuda_provider_deps(ort_path: &std::path::Path) {
 }
 
 /// Windows: `onnxruntime.dll` obok binarki (tentaflow/build.rs kopiuje go tam),
-/// zawsze jako ścieżka bezwzględna — sama nazwa pozwoliłaby LoadLibrary sięgnąć
+/// zawsze jako ścieżka bezwzględna - sama nazwa pozwoliłaby LoadLibrary sięgnąć
 /// po starszą kopię z System32 (Windows ML) z niezgodnym C API.
 fn default_ort_dylib() -> std::path::PathBuf {
     if cfg!(target_os = "windows") {
@@ -140,7 +140,7 @@ fn locate_ort_dylib() -> Option<std::path::PathBuf> {
                 "linux-x86_64"
             },
             // Prebuilty rozpakowują wersjonowany soname (np. .so.1.26.0) obok
-            // dowiązania .so — bierzemy oba warianty, wersjonowany jako pierwszy.
+            // dowiązania .so - bierzemy oba warianty, wersjonowany jako pierwszy.
             &["libonnxruntime.so", "libonnxruntime.so.*"],
         )
     } else if cfg!(target_os = "windows") {
@@ -211,16 +211,16 @@ fn pick_ort_dylib(lib_dir: &std::path::Path, lib_glob: &[&str]) -> Option<std::p
 
 /// Explicit TensorRT optimization profile for one dynamic-batch NCHW image
 /// input. Without it the TRT EP compiles a new engine for EVERY batch size it
-/// has not seen yet (a long stall on the first inference of each size — the
+/// has not seen yet (a long stall on the first inference of each size - the
 /// B300 killer for variable-batch detectors); with an explicit min/opt/max
 /// range TRT builds ONE engine covering the whole batch span up front.
 ///
 /// Changing any field invalidates previously cached engine plans in
-/// `trt_cache_dir` — TensorRT detects the profile mismatch and rebuilds once
+/// `trt_cache_dir` - TensorRT detects the profile mismatch and rebuilds once
 /// (slow first forward), then serves the new plan from cache again.
 #[derive(Debug, Clone)]
 pub struct TrtShapeProfile {
-    /// Name of the image input tensor in the ONNX graph (never hardcode it —
+    /// Name of the image input tensor in the ONNX graph (never hardcode it -
     /// registry models name inputs arbitrarily; see [`onnx_first_input_name`]).
     pub input_name: String,
     pub min_batch: usize,
@@ -262,7 +262,7 @@ pub const MAX_VISION_GPUS: usize = 64;
 /// Per-session TensorRT workspace cap in MiB. TensorRT 10.x defaults
 /// `trt_max_workspace_size` to 0 = "use ALL available device memory": each
 /// unbounded TRT session then reserves as much free VRAM as it can, so two
-/// pooled sessions already eat ~18 GB and a third won't fit on a 24 GB card —
+/// pooled sessions already eat ~18 GB and a third won't fit on a 24 GB card -
 /// the session pool is unusable at N>1 without a cap. Overridable via
 /// `[vision] trt_workspace_mib`.
 pub const DEFAULT_TRT_WORKSPACE_MB: usize = 1024;
@@ -287,9 +287,9 @@ fn clamp_trt_workspace_mb(mib: usize) -> usize {
 
 /// Parsed CUDA device-id set that vision session pools spread across, resolved
 /// ONCE for the process lifetime from `[vision] gpus` (unless a programmatic
-/// pin via [`init_vision_gpu_set`] ran first — the vision-worker path).
+/// pin via [`init_vision_gpu_set`] ran first - the vision-worker path).
 ///
-/// Grammar (single-GPU device 0 is always the safe default — never panics):
+/// Grammar (single-GPU device 0 is always the safe default - never panics):
 ///   * unset / empty / whitespace → `[0]` (today's single-GPU behavior).
 ///   * a bare count `N` (e.g. `"2"`) → devices `[0, 1, … N-1]`.
 ///   * an explicit comma list (e.g. `"0,2,3"`) → exactly those device ids,
@@ -310,7 +310,7 @@ pub fn vision_gpu_set() -> &'static [i32] {
 /// [`init_vision_gpu_set`] can seed it programmatically before the first read.
 static VISION_GPU_SET: OnceLock<Vec<i32>> = OnceLock::new();
 
-/// Programmatic pin of the vision GPU set — for processes that receive their
+/// Programmatic pin of the vision GPU set - for processes that receive their
 /// device assignment explicitly instead of via the environment (the
 /// `vision-worker` subprocess gets `--gpu <id>` from the spawning supervisor).
 /// Must run before ANY vision singleton resolves [`vision_gpu_set`]; once the
@@ -328,7 +328,7 @@ pub fn init_vision_gpu_set(ids: &[i32]) -> anyhow::Result<()> {
     }
     VISION_GPU_SET.set(set).map_err(|_| {
         anyhow::anyhow!(
-            "vision GPU set already resolved to {:?} — init_vision_gpu_set must run before any \
+            "vision GPU set already resolved to {:?} - init_vision_gpu_set must run before any \
              vision singleton loads",
             VISION_GPU_SET.get().map(Vec::as_slice).unwrap_or(&[])
         )
@@ -372,7 +372,7 @@ fn parse_gpu_set(raw: Option<&str>) -> Vec<i32> {
 
 /// Per-(device, session) TRT engine-cache subdir name. TRT engine plans are
 /// GPU-specific, so a session on device `d` must never reuse a plan compiled for
-/// another device. Device 0 keeps the historical `s<i>` name — single-GPU is the
+/// another device. Device 0 keeps the historical `s<i>` name - single-GPU is the
 /// default, so every existing on-disk cache stays valid (no forced rebuild for
 /// current deployments, including the live instance). Non-zero devices get a
 /// `d<device>_s<i>` name so multi-GPU plans never collide in one `trt-cache` root.
@@ -420,7 +420,7 @@ type Job<S> = Box<dyn FnOnce(&mut S) -> bool + Send + 'static>;
 type Rebuilder<S> = Arc<dyn Fn(usize) -> Result<S> + Send + Sync>;
 
 /// One pooled session bound to its OWN dedicated OS thread. The session is MOVED
-/// into that thread and never shared — every `Session::run` for this slot
+/// into that thread and never shared - every `Session::run` for this slot
 /// executes on this one thread, so ORT's CUDA execution provider caches its
 /// per-OS-thread device resources (streams/handles) for exactly N threads total
 /// instead of accumulating a fresh set on every `spawn_blocking` worker that ever
@@ -429,8 +429,8 @@ struct Worker<S> {
     /// MPMC job queue drained by the dedicated thread. `crossbeam` so the Sender
     /// is `Sync` (round-robin can route two concurrent callers to one slot).
     tx: crossbeam_channel::Sender<Job<S>>,
-    /// Joined on pool drop (see `WorkerPool::drop`) so the thread — and the
-    /// `ort::Session` it owns — is fully gone before any replacement pool builds.
+    /// Joined on pool drop (see `WorkerPool::drop`) so the thread - and the
+    /// `ort::Session` it owns - is fully gone before any replacement pool builds.
     handle: std::thread::JoinHandle<()>,
 }
 
@@ -441,7 +441,7 @@ struct Worker<S> {
 struct WorkerPool<S> {
     workers: Vec<Worker<S>>,
     cursor: RoundRobin,
-    /// Latched only for rebuilder-less pools (`onnx-cv`) — see [`SessionPool`].
+    /// Latched only for rebuilder-less pools (`onnx-cv`) - see [`SessionPool`].
     poisoned: Arc<AtomicBool>,
 }
 
@@ -482,7 +482,7 @@ impl<S: Send + 'static> WorkerPool<S> {
         R: Send + 'static,
     {
         if self.is_poisoned() {
-            bail!("ort session pool poisoned by a prior panicked forward — reload required");
+            bail!("ort session pool poisoned by a prior panicked forward - reload required");
         }
         let idx = self.cursor.pick();
         let (resp_tx, resp_rx) = std::sync::mpsc::channel::<Result<R>>();
@@ -498,7 +498,7 @@ impl<S: Send + 'static> WorkerPool<S> {
             .tx
             .send(job)
             .map_err(|_| anyhow!("ort session worker slot {idx} is gone (pool shutting down)"))?;
-        // Blocking `recv` on this (possibly `spawn_blocking`) thread is fine — the
+        // Blocking `recv` on this (possibly `spawn_blocking`) thread is fine - the
         // Session::run cost is paid on the worker thread, not here.
         resp_rx
             .recv()
@@ -531,7 +531,7 @@ fn spawn_worker<S: Send + 'static>(
 /// reload could start building fresh sessions while the old worker threads still
 /// hold their `ort::Session`s → transient double-VRAM residency → OOM. Senders are
 /// closed FIRST (so every `recv()` disconnects and each loop exits), only THEN do
-/// we join — joining before closing would deadlock on a still-listening worker.
+/// we join - joining before closing would deadlock on a still-listening worker.
 impl<S> Drop for WorkerPool<S> {
     fn drop(&mut self) {
         let workers = std::mem::take(&mut self.workers);
@@ -570,7 +570,7 @@ fn worker_loop<S>(
                     }
                     Err(e) => {
                         // Drop the job (caller's recv errors) and retry the
-                        // rebuild on the next submission — never a dead slot.
+                        // rebuild on the next submission - never a dead slot.
                         warn!("[ort] session slot {idx} rebuild failed ({e:#}); retrying on next forward");
                         continue;
                     }
@@ -582,7 +582,7 @@ fn worker_loop<S>(
         }
         let sess = session.as_mut().expect("session present after rebuild");
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(sess))) {
-            // Forward succeeded — keep the session.
+            // Forward succeeded - keep the session.
             Ok(false) => {}
             // Forward returned Err. A rebuilder-backed engine rebuilds the session
             // (its provider state may be inconsistent); a rebuilder-less pool
@@ -603,10 +603,10 @@ fn worker_loop<S>(
                 session = None;
                 if rebuilder.is_some() {
                     warn!(
-                        "[ort] session slot {idx} forward panicked — rebuilding session in place"
+                        "[ort] session slot {idx} forward panicked - rebuilding session in place"
                     );
                 } else {
-                    warn!("[ort] session slot {idx} forward panicked — pool poisoned (reload required)");
+                    warn!("[ort] session slot {idx} forward panicked - pool poisoned (reload required)");
                     poisoned.store(true, Ordering::Release);
                 }
             }
@@ -619,7 +619,7 @@ fn worker_loop<S>(
 /// needs `&mut self` and ORT caches CUDA resources PER OS THREAD, so instead of
 /// sharing a session across arbitrary `spawn_blocking` threads (which leaks
 /// resource sets ~O(threads × sessions) until OOM) each session lives on and runs
-/// on exactly one thread. N threads = N concurrent forwards — the parallelism
+/// on exactly one thread. N threads = N concurrent forwards - the parallelism
 /// goal is preserved, the per-thread resource sets are bounded to N.
 ///
 /// Shared by the dynamic `onnx-cv` registry runner and the fixed camera-CV
@@ -630,7 +630,7 @@ fn worker_loop<S>(
 /// its `ort::Session` in inconsistent FFI/provider state:
 ///   * With a `rebuilder` (fixed engines, always the SAME model) the owning
 ///     thread rebuilds JUST its session in place from the same ONNX before the
-///     next job, so one panic never permanently disables the slot — the
+///     next job, so one panic never permanently disables the slot - the
 ///     process-lifetime `OnceCell<Arc<_>>` singleton self-heals without a restart.
 ///   * Without a rebuilder (`onnx-cv` registry) a panicked forward latches
 ///     `poisoned` and `run` errors "reload required"; `onnx-cv`'s cache evicts +
@@ -664,7 +664,7 @@ impl SessionPool {
     /// Runs `f` on the dedicated thread owning the next round-robin session.
     ///
     /// `f` receives `&mut Session`, runs the forward and extracts everything it
-    /// needs into an OWNED, `Send` value — that value (not the borrowed session
+    /// needs into an OWNED, `Send` value - that value (not the borrowed session
     /// outputs) is what crosses back to the caller. The forward therefore
     /// executes ONLY on the session's dedicated thread; the calling thread merely
     /// submits the job and blocks on the response, so no per-thread CUDA
@@ -695,7 +695,7 @@ impl SessionPool {
 ///
 /// The pool carries a rebuilder (same model path + per-(device,slot) cache +
 /// profile) so a session poisoned by a panicked forward is rebuilt in place on
-/// next use, on the SAME device — the fixed runner always loads the identical
+/// next use, on the SAME device - the fixed runner always loads the identical
 /// model, so this is safe.
 pub fn build_session_pool_from_file(
     model_path: &std::path::Path,
@@ -743,7 +743,7 @@ pub fn build_session_pool_from_file(
         }
     };
     // Degrade, never disable: a TRT engine build can fail transiently on a busy
-    // GPU (flaky builder under memory pressure). If slot 0 fails nothing can run —
+    // GPU (flaky builder under memory pressure). If slot 0 fails nothing can run -
     // hard error. But a failure PAST slot 0 must not take the whole model (and with
     // it camera analysis) down: keep the sessions that DID build and warn loudly.
     // This exact failure (slot 2/4 on a crowded device) once disabled production
@@ -755,7 +755,7 @@ pub fn build_session_pool_from_file(
             Err(e) if i == 0 => return Err(e),
             Err(e) => {
                 tracing::warn!(
-                    "[ort] session slot {i}/{n} build failed — continuing with {} session(s): {e:#}",
+                    "[ort] session slot {i}/{n} build failed - continuing with {} session(s): {e:#}",
                     sessions.len()
                 );
                 break;
@@ -783,7 +783,7 @@ pub enum EpChain {
     /// CUDA → CPU only. For graphs whose input is bound as a CUDA device tensor:
     /// with TensorRT registered, ORT partitions YOLOX's leading `Slice` (Focus)
     /// nodes onto the CPU EP, and the CPU kernel then reads the device pointer
-    /// directly — a segfault in `SliceImpl` on GB10, observed on a live robot
+    /// directly - a segfault in `SliceImpl` on GB10, observed on a live robot
     /// feed. A 416×416 detector also gains little from an engine build.
     CudaOnly,
 }
@@ -793,11 +793,11 @@ pub enum EpChain {
 /// EP jest niedostępny w załadowanym runtime, `ort` loguje ostrzeżenie i przechodzi
 /// do następnego (patrz `ort::ep::apply_execution_providers`). ONNX Runtime sam
 /// przydziela węzły grafu do najwyżej-priorytetowego zarejestrowanego EP, więc gdy
-/// TensorRT jest obecny — użyje go, a inaczej płynnie zejdzie na CUDA (lub CPU).
+/// TensorRT jest obecny - użyje go, a inaczej płynnie zejdzie na CUDA (lub CPU).
 ///
 /// `trt_cache_dir` to per-model katalog engine-cache TensorRT (zserializowane
 /// plany silników; pierwszy forward po zmianie modelu/GPU buduje je od nowa).
-/// `trt_profile` (opcjonalny) pinuje zakres batcha jednym silnikiem TRT —
+/// `trt_profile` (opcjonalny) pinuje zakres batcha jednym silnikiem TRT -
 /// patrz [`TrtShapeProfile`]; `None` zachowuje leniwe per-shape buildy.
 /// `device_id` pins BOTH the TensorRT and CUDA EPs to the same CUDA device
 /// (default `0` = today's single-GPU path).
@@ -818,12 +818,12 @@ pub fn build_ort_session(
     retry_without_tensorrt(build, &model_path.display().to_string())
 }
 
-/// Buduje sesję z TensorRT, a gdy TRT nie potrafi skompilować grafu — POWTARZA
+/// Buduje sesję z TensorRT, a gdy TRT nie potrafi skompilować grafu - POWTARZA
 /// bez niego (CUDA→CPU).
 ///
 /// TensorRT przejmuje węzły ZANIM zbuduje dla nich silnik. Gdy build padnie
 /// (`Error Code 10: Could not find any implementation for node ...`), ORT nie
-/// oddaje tych węzłów CUDA-zie — cały `commit` zwraca błąd i sesja nie powstaje.
+/// oddaje tych węzłów CUDA-zie - cały `commit` zwraca błąd i sesja nie powstaje.
 /// Bez tego ponowienia jeden model z nietypowym wzorcem grafu kładł CAŁĄ ścieżkę
 /// detekcji na głucho: każdy dispatch padał, a pętla analizy w kółko eksmitowała
 /// zawieszone joby (`forward stalled`, `analysed=0`). Model działający wolniej na
@@ -836,7 +836,7 @@ where
         Ok(session) => Ok(session),
         Err(trt_err) => {
             warn!(
-                "[ort] TensorRT nie zbudował silnika dla {model_label} ({trt_err}) — \
+                "[ort] TensorRT nie zbudował silnika dla {model_label} ({trt_err}) - \
                  ponawiam bez TensorRT (CUDA→CPU); ten model będzie wolniejszy"
             );
             build(false).map_err(|cuda_err| {
@@ -865,14 +865,14 @@ pub fn build_ort_session_from_memory(
 }
 
 /// Whether the small OCR / classifier CRNN heads run in TensorRT FP16. Default
-/// FALSE (fp32) — fp16 rounding corrupts character reads. `[vision] ocr_fp16 =
+/// FALSE (fp32) - fp16 rounding corrupts character reads. `[vision] ocr_fp16 =
 /// true` forces fp16 back on for A/B comparison of accuracy vs speed on a live
 /// feed.
 pub fn ocr_fp16() -> bool {
     crate::vision::settings::get().ocr_fp16
 }
 
-/// `with_tensorrt=false` pomija EP TensorRT — używane przy ponowieniu po
+/// `with_tensorrt=false` pomija EP TensorRT - używane przy ponowieniu po
 /// nieudanym buildzie silnika (patrz [`retry_without_tensorrt`]).
 fn session_builder_with_eps(
     trt_cache_dir: &std::path::Path,
@@ -889,7 +889,7 @@ fn session_builder_with_eps(
 
     #[cfg(not(target_os = "macos"))]
     if with_tensorrt {
-        // TensorRT — najwyższy priorytet. Engine-cache trzyma zserializowane plany
+        // TensorRT - najwyższy priorytet. Engine-cache trzyma zserializowane plany
         // silników na dysku (pierwszy forward po zmianie modelu/GPU buduje je od
         // nowa i jest wolny; kolejne wczytują z cache). FP16 dla przepustowości.
         if let Err(e) = std::fs::create_dir_all(trt_cache_dir) {
@@ -911,12 +911,12 @@ fn session_builder_with_eps(
             // FP16 boosts detector throughput and it tolerates the precision loss
             // (localization is robust). Small CRNN OCR heads do NOT: fp16 rounding
             // flips argmax on ambiguous glyphs (3↔2, 8↔0), silently corrupting reads
-            // — so OCR/classifier sessions pass `fp16=false`. See `ocr_fp16`.
+            // - so OCR/classifier sessions pass `fp16=false`. See `ocr_fp16`.
             .with_fp16(fp16);
         // Explicit min/opt/max shape profile (trt_profile_{min,opt,max}_shapes):
         // one engine covers the whole batch range instead of a per-batch-size
         // rebuild stall. An input outside the range makes ORT's TRT EP update
-        // the shape ranges and rebuild — same cost as today's lazy path, never
+        // the shape ranges and rebuild - same cost as today's lazy path, never
         // a hard error.
         if let Some(profile) = trt_profile {
             trt = trt
@@ -928,7 +928,7 @@ fn session_builder_with_eps(
         // collapsing hundreds of per-forward kernel launches into one graph launch.
         // Targets the measured launch-bound detect plateau (~1300 forwards*batch/s
         // regardless of session count). Opt-in because graph capture requires
-        // stable shapes per session — mixed batch sizes re-capture and can regress;
+        // stable shapes per session - mixed batch sizes re-capture and can regress;
         // enable when the batcher feeds mostly-full fixed batches.
         if crate::vision::settings::get().trt_cuda_graph {
             trt = trt.with_cuda_graph(true);
@@ -937,10 +937,10 @@ fn session_builder_with_eps(
     }
     #[cfg(not(target_os = "macos"))]
     {
-        // CUDA — dotychczasowa, działająca ścieżka; MIĘKKO (bez error_on_failure),
+        // CUDA - dotychczasowa, działająca ścieżka; MIĘKKO (bez error_on_failure),
         // bo poprzedza ją TensorRT. Ten sam `device_id` co TRT, żeby zejście
         // TRT→CUDA zostało na tej samej karcie. Rejestrowana ZAWSZE, także przy
-        // ponowieniu bez TensorRT — wtedy jest pierwszym wyborem.
+        // ponowieniu bez TensorRT - wtedy jest pierwszym wyborem.
         let cuda = ort::ep::CUDA::default().with_device_id(device_id).build();
         // A session whose input is bound as a CUDA device tensor has no other
         // place to run: if CUDA silently failed to register, ORT would run it on
@@ -951,11 +951,17 @@ fn session_builder_with_eps(
     }
     #[cfg(target_os = "macos")]
     {
-        let _ = (trt_cache_dir, trt_profile, device_id, with_tensorrt, cuda_required);
-        // CoreML (Metal/ANE) — akceleracja na Apple Silicon.
+        let _ = (
+            trt_cache_dir,
+            trt_profile,
+            device_id,
+            with_tensorrt,
+            cuda_required,
+        );
+        // CoreML (Metal/ANE) - akceleracja na Apple Silicon.
         eps.push(ort::ep::CoreML::default().build());
     }
-    // CPU — zawsze ostatni fallback.
+    // CPU - zawsze ostatni fallback.
     eps.push(ort::ep::CPU::default().build());
 
     // Introspekcja: logujemy które akceleratory widzi załadowany runtime (ort nie
@@ -965,16 +971,16 @@ fn session_builder_with_eps(
     {
         let trt = ort::ep::TensorRT::default().is_available().unwrap_or(false);
         let cuda = ort::ep::CUDA::default().is_available().unwrap_or(false);
-        info!("[ort] dostępne EP w runtime — TensorRT={trt}, CUDA={cuda} (priorytet: TensorRT>CUDA>CPU)");
+        info!("[ort] dostępne EP w runtime - TensorRT={trt}, CUDA={cuda} (priorytet: TensorRT>CUDA>CPU)");
     }
     #[cfg(target_os = "macos")]
     {
         let coreml = ort::ep::CoreML::default().is_available().unwrap_or(false);
-        info!("[ort] dostępne EP w runtime — CoreML={coreml} (priorytet: CoreML>CPU)");
+        info!("[ort] dostępne EP w runtime - CoreML={coreml} (priorytet: CoreML>CPU)");
     }
 
     // Anti-spin: each pooled session lives on its OWN dedicated OS thread and runs
-    // one forward at a time, and cross-session parallelism comes from N sessions —
+    // one forward at a time, and cross-session parallelism comes from N sessions -
     // NOT from ORT's per-session thread pools. By default those pools BUSY-SPIN
     // waiting for work/GPU sync; with 30 sessions that pins every core spinning
     // (perf: 82 % of CPU in one libonnxruntime spin loop) while the GPU sits at 0 %.
@@ -997,7 +1003,7 @@ fn session_builder_with_eps(
 /// Extracts the name of the first REAL graph input from raw ONNX model bytes.
 ///
 /// The TRT shape profile has to name the input tensor at session-BUILD time,
-/// but `ort` only exposes input names after the session exists — so we read the
+/// but `ort` only exposes input names after the session exists - so we read the
 /// name straight from the model protobuf with a minimal wire-format scan
 /// (`ModelProto.graph`=7, `GraphProto.input`=11 / `initializer`=5,
 /// `ValueInfoProto.name`=1, `TensorProto.name`=8). Legacy exports list weights
@@ -1005,7 +1011,7 @@ fn session_builder_with_eps(
 /// skipped. Skipping over length-delimited fields is O(1) per field, so the
 /// scan stays cheap even for multi-hundred-MB models.
 ///
-/// Returns `None` on any malformed/unexpected encoding — callers treat that as
+/// Returns `None` on any malformed/unexpected encoding - callers treat that as
 /// "no TRT shape profile" (lazy per-shape engines), never as a load error.
 pub fn onnx_first_input_name(model_bytes: &[u8]) -> Option<String> {
     let mut pos = 0usize;
@@ -1055,7 +1061,7 @@ pub fn onnx_first_input_name(model_bytes: &[u8]) -> Option<String> {
 /// `TensorProto.external_data`=13 (StringStringEntryProto: key=1, value=2); the
 /// entry with key `"location"` names the file the runtime opens next to the
 /// `.onnx`. De-duplicated, order preserved. Empty for a self-contained model
-/// (inline weights) or any malformed encoding — the scan never errors.
+/// (inline weights) or any malformed encoding - the scan never errors.
 pub fn onnx_external_data_locations(model_bytes: &[u8]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut pos = 0usize;
@@ -1225,7 +1231,7 @@ fn read_len_delimited<'a>(buf: &'a [u8], pos: &mut usize) -> Option<&'a [u8]> {
     Some(out)
 }
 
-/// Skips one field of the given wire type. Groups (wire 3/4) are rejected —
+/// Skips one field of the given wire type. Groups (wire 3/4) are rejected -
 /// ONNX never uses them, and rejecting aborts the scan safely.
 fn skip_field(buf: &[u8], pos: &mut usize, wire: u8) -> Option<()> {
     let advance = match wire {
@@ -1273,7 +1279,7 @@ mod tests {
     use std::sync::Arc;
 
     /// Round-robin cursor: len 1 always yields index 0; len 3 cycles
-    /// 0,1,2,0,... — the pool's load-spread contract at any size.
+    /// 0,1,2,0,... - the pool's load-spread contract at any size.
     #[test]
     fn round_robin_wraps_over_len() {
         let rr = RoundRobin::new(1);
@@ -1333,7 +1339,7 @@ mod tests {
     }
 
     /// ModelProto{ graph: Graph{ initializer: Tensor{name:"weight"},
-    /// input: [VI{name:"weight"}, VI{name:"pixel_values"}] } } — the first
+    /// input: [VI{name:"weight"}, VI{name:"pixel_values"}] } } - the first
     /// REAL input skips the initializer-shadowed one.
     #[test]
     fn first_input_skips_initializers() {
@@ -1349,7 +1355,7 @@ mod tests {
     }
 
     /// ModelProto{ graph: Graph{ initializer: Tensor{ external_data:
-    /// [Entry{key:"location", value:"model.onnx.data"}] } } } — the parser
+    /// [Entry{key:"location", value:"model.onnx.data"}] } } } - the parser
     /// surfaces the referenced sidecar name (which may differ from the model's
     /// own filename). A model with no external_data yields an empty list.
     #[test]
@@ -1566,7 +1572,7 @@ mod tests {
     }
 
     /// Self-heal: a forced forward error (and a panic) on a rebuilder-backed pool
-    /// must NOT permanently disable the slot — the owning thread rebuilds its
+    /// must NOT permanently disable the slot - the owning thread rebuilds its
     /// session in place from the same source and keeps serving. Observed via the
     /// generation counter (each rebuild yields a higher generation).
     #[test]
@@ -1662,7 +1668,7 @@ mod tests {
     }
 
     /// After a panic a rebuilder-less pool must NEVER run a later job on the torn
-    /// session — the worker drops the session on panic, so any subsequent forward
+    /// session - the worker drops the session on panic, so any subsequent forward
     /// errors out WITHOUT its closure ever touching a (possibly corrupt) session.
     #[test]
     fn rebuilderless_pool_never_reuses_torn_session_after_panic() {
@@ -1699,7 +1705,7 @@ mod tests {
     }
 
     /// A dropped pool JOINS its worker threads, so every owned session is fully
-    /// released before the drop returns — the guarantee that stops a replacement
+    /// released before the drop returns - the guarantee that stops a replacement
     /// pool from building fresh sessions while the old ones still reside on the GPU
     /// (transient double-VRAM). Observed via a session whose Drop bumps a counter.
     #[test]

@@ -1,4 +1,4 @@
-// ===== File: code_studio/git_broker.rs — every git process of a workspace runs here =====
+// ===== File: code_studio/git_broker.rs - every git process of a workspace runs here =====
 //
 // The broker runs on the owner node, OUTSIDE any sandbox. A session never has
 // git metadata, never has a route for ssh and never sees secret material: it
@@ -8,7 +8,7 @@
 //
 // **The broker never trusts the worktree.** A worktree's `.git` file is a
 // pointer living in a tree the agent may write, so a swapped pointer could aim
-// a privileged `git` process at another repository — including one outside the
+// a privileged `git` process at another repository - including one outside the
 // workspace. Every invocation therefore passes explicit `--git-dir` and
 // `--work-tree` derived from the broker's own map, and nothing is ever read out
 // of the working tree to locate a repository. This holds in BOTH execution
@@ -87,7 +87,7 @@ pub enum CommitChange {
 pub struct CommitFile {
     pub path: String,
     /// Set only for a rename. The old path is REMOVED from the index in the
-    /// same step the new one is added — `--cacheinfo` alone would leave the
+    /// same step the new one is added - `--cacheinfo` alone would leave the
     /// file under both names.
     pub old_path: Option<String>,
     pub mode: String,
@@ -106,7 +106,7 @@ pub struct CommitSpec {
     /// Branch the new commit is published on, without `refs/heads/`.
     pub branch: String,
     /// Value the branch must still have. `None` means the branch must not
-    /// exist yet — never "whatever is there now".
+    /// exist yet - never "whatever is there now".
     pub expected_old: Option<String>,
     pub message: String,
     pub author: CommitIdentity,
@@ -193,7 +193,7 @@ pub struct TreeEntry {
 
 /// Git operations of ONE workspace. Holds the workspace root explicitly so the
 /// same code serves production (root derived from the workspace id) and tests
-/// (root in a temporary directory) — the derivation is the only difference.
+/// (root in a temporary directory) - the derivation is the only difference.
 pub struct Broker {
     root: PathBuf,
     direct: Option<PathBuf>,
@@ -291,7 +291,7 @@ impl Broker {
         )?;
         ok_or_stderr(out, "git init")?;
 
-        // The author identity is set by the server per invocation — never taken
+        // The author identity is set by the server per invocation - never taken
         // from a config file the workspace could carry.
         let out = self.run(
             Some(&handle),
@@ -396,7 +396,7 @@ impl Broker {
         Ok(worktree)
     }
 
-    /// Removes a session worktree and forgets it. The branch survives — it
+    /// Removes a session worktree and forgets it. The branch survives - it
     /// carries the session's work and is subject to retention, not to this call.
     pub fn remove_session_worktree(&self, session_id: &str) -> Result<()> {
         if self.direct.is_some() {
@@ -412,7 +412,7 @@ impl Broker {
     /// inside the worktree, and that file belongs to the agent. One line
     /// written there ("gitdir: /elsewhere") makes git refuse with "does not
     /// point back to", which would leave the session unclosable and its disk
-    /// quota held forever — and, after a finalised merge, would report a merge
+    /// quota held forever - and, after a finalised merge, would report a merge
     /// that DID happen as a failure. The removal therefore uses the broker's
     /// own map: delete the directory we placed, then `git worktree prune`,
     /// which drops every administrative entry whose directory is gone.
@@ -452,7 +452,7 @@ impl Broker {
     /// History of the handle's current branch, newest first.
     ///
     /// The fields are separated by US (0x1f) and the records by NUL, because a
-    /// commit subject may contain anything a person can type — including the
+    /// commit subject may contain anything a person can type - including the
     /// newline and the pipe a "readable" separator would rely on. `-z` with a
     /// `format:` pretty string is git's own way of saying that.
     pub fn log(&self, handle: &RepoHandle, path: &str, limit: u32) -> Result<Vec<LogEntry>> {
@@ -552,7 +552,7 @@ impl Broker {
     }
 
     /// Resolves a revision to its object id. `Ok(None)` means git does not know
-    /// the name — for the operation journal that is evidence, not a failure:
+    /// the name - for the operation journal that is evidence, not a failure:
     /// "the ref this operation was going to create does not exist".
     pub fn rev_parse(&self, handle: &RepoHandle, revision: &str) -> Result<Option<String>> {
         validate_start_point(revision)?;
@@ -615,7 +615,7 @@ impl Broker {
         Ok(Some(meta))
     }
 
-    /// Whether an object is present in the repository — the `result_oids` probe
+    /// Whether an object is present in the repository - the `result_oids` probe
     /// of an interrupted commit or merge.
     pub fn object_exists(&self, handle: &RepoHandle, oid: &str) -> Result<bool> {
         validate_start_point(oid)?;
@@ -852,7 +852,7 @@ impl Broker {
     /// git's own three-way merge on a TEMPORARY index. Nothing is written to
     /// the worktree, so a partial acceptance cannot race the agent's editor.
     ///
-    /// `Ok(None)` is the unclean composition of §13.2 — overlapping contexts.
+    /// `Ok(None)` is the unclean composition of §13.2 - overlapping contexts.
     /// It is reported, never resolved by guessing.
     pub fn apply_hunks(
         &self,
@@ -933,7 +933,7 @@ impl Broker {
     /// The tree a commit built from this spec WOULD have, without publishing
     /// anything.
     ///
-    /// A commit's outcome — its tree and its parent — is determined by the
+    /// A commit's outcome - its tree and its parent - is determined by the
     /// accepted blobs and the base commit before git is asked to do anything,
     /// so the journal can state it up front and a crash between "operation
     /// opened" and "commit published" is resolvable by looking for that exact
@@ -984,7 +984,7 @@ impl Broker {
         // TWO PHASES, and the order is load-bearing. A rename is BOTH
         // operations: dropping the old path and adding the new one. Applied per
         // file in list order, a patch set that renames `a` to `b` AND creates a
-        // new `a` loses the new `a` — the rename entry, coming second, removes
+        // new `a` loses the new `a` - the rename entry, coming second, removes
         // the path the earlier entry had just added. Every removal therefore
         // happens before any addition, so a path that the accepted patch set
         // recreates survives (§11.5: what is committed is what the human saw).
@@ -1032,7 +1032,7 @@ impl Broker {
     }
 
     /// Builds a commit from CONTENT and publishes it with an atomic
-    /// compare-and-swap on the branch — the four steps of §11.5.
+    /// compare-and-swap on the branch - the four steps of §11.5.
     ///
     /// The worktree is not read and not synchronised afterwards. Whatever the
     /// agent changed on disk during the review is simply the material of the
@@ -1041,7 +1041,7 @@ impl Broker {
         validate_branch(&spec.branch)?;
         // Parents are OIDs, never revision expressions. `validate_start_point`
         // accepts `main@{5}` and `HEAD^{}`, which resolve differently depending
-        // on when git happens to look — a commit built against a moving target
+        // on when git happens to look - a commit built against a moving target
         // is not the commit that was reviewed (§11.5).
         validate_oid(&spec.base_commit)?;
         if let Some(parent) = &spec.extra_parent {
@@ -1057,7 +1057,7 @@ impl Broker {
         // it over a branch that has moved since would keep the tree of the
         // review and drop the history in between: the compare-and-swap would
         // still report success while every commit made after `base_commit`
-        // became unreachable. A merge is the deliberate exception — its first
+        // became unreachable. A merge is the deliberate exception - its first
         // parent is the target tip and its second the branch being merged.
         if spec.extra_parent.is_none() {
             if let Some(old) = &spec.expected_old {
@@ -1140,7 +1140,7 @@ impl Broker {
         ok_or_stderr(out, "git read-tree")?;
         // `update-index --refresh` only repopulates the stat cache so later
         // status calls stay cheap. It exits non-zero for every path that really
-        // does differ from the index — that is its answer, not a failure.
+        // does differ from the index - that is its answer, not a failure.
         self.run(
             Some(&handle),
             &["update-index", "--refresh", "-q"],
@@ -1188,7 +1188,7 @@ impl Broker {
     ///
     /// Never `git worktree add <path> <target_branch>`: that form checks the
     /// target branch out into the worktree, so `git merge` would move the
-    /// target reference immediately — before the tests and before anyone
+    /// target reference immediately - before the tests and before anyone
     /// accepted the result. Detached, `merge` moves only the worktree's HEAD.
     ///
     /// The private ref is written here, at the base, rather than only after a
@@ -1270,8 +1270,8 @@ impl Broker {
         )?;
         if out.status.success() {
             let merge_head = self.head_commit(&handle)?;
-            // Fast-forward is a property of THE MERGE — "the base was already an
-            // ancestor of the source" — not of the source commit. Asking whether
+            // Fast-forward is a property of THE MERGE - "the base was already an
+            // ancestor of the source" - not of the source commit. Asking whether
             // HEAD has a second parent answered a different question: a session
             // branch whose own tip is a merge commit reported every genuine
             // fast-forward as a non-fast-forward, and §11.6 turns that into a
@@ -1305,7 +1305,7 @@ impl Broker {
             .map(str::to_string)
             .collect();
         if paths.is_empty() {
-            // No conflicted path means the merge failed for another reason —
+            // No conflicted path means the merge failed for another reason -
             // a dirty worktree, an unreadable ref. That IS an error.
             return Err(anyhow!("git merge failed: {}", stderr_text(&out.stderr)));
         }
@@ -1342,7 +1342,7 @@ impl Broker {
     /// Publishes a merge from the ACCEPTED blobs, exactly the way an ordinary
     /// commit is built (§11.6 step 5). Building it from the integration
     /// worktree instead would ship whatever the agent left there while
-    /// resolving the conflict — bypassing the review, against §2.2 pkt 5.
+    /// resolving the conflict - bypassing the review, against §2.2 pkt 5.
     ///
     /// The spec must carry two parents and an `expected_old`: a merge that
     /// cannot say which target tip it was verified against has nothing to
@@ -1363,7 +1363,7 @@ impl Broker {
 
     /// Removes the integration worktree and its private ref. Call this ONLY
     /// after a committed `update-ref`, after the user explicitly abandoned the
-    /// merge, or when the session closes — removing it on a conflict or a
+    /// merge, or when the session closes - removing it on a conflict or a
     /// rejection would take away the state the next run is supposed to fix.
     pub fn remove_integration_worktree(&self, session_id: &str, op_id: &str) -> Result<()> {
         paths::validate_session_id(session_id)?;
@@ -1397,7 +1397,7 @@ impl Broker {
     }
 
     /// Fetches one branch and returns the commit it points at. Nothing local
-    /// moves — the caller decides what to do with it.
+    /// moves - the caller decides what to do with it.
     pub fn fetch_branch(
         &self,
         handle: &RepoHandle,
@@ -1444,7 +1444,7 @@ impl Broker {
     ///
     /// A URL is checked and used. A NAME (`origin`, which is what the agent
     /// tool surface passes by default) is looked up in the repository's own
-    /// configuration first — the broker keeps no remotes of its own, so
+    /// configuration first - the broker keeps no remotes of its own, so
     /// refusing a name outright made `core.git_push` and `core.git_sync`
     /// impossible to call with their own defaults. The URL that comes back is
     /// then put through the identical policy: config is data the repository
@@ -1597,7 +1597,7 @@ impl Broker {
         // Three concurrent pipes, three concurrent movers. Writing the whole
         // patch to stdin before reading anything deadlocks the moment git
         // answers with more than a pipe buffer (64 KiB) while we are still
-        // writing — `git apply --3way` on a large conflicting patch does
+        // writing - `git apply --3way` on a large conflicting patch does
         // exactly that, and it would hang a request thread forever.
         let writer = stdin.map(|input| {
             let mut pipe = child.stdin.take();
@@ -1652,13 +1652,13 @@ impl Broker {
     ///
     /// The token never reaches argv, the URL or the process environment: it is
     /// written to a 0600 file that a 0700 `GIT_ASKPASS` helper prints, and both
-    /// are deleted when the invocation is dropped — whatever the outcome. This
+    /// are deleted when the invocation is dropped - whatever the outcome. This
     /// is the transitional variant named in §11.3; the durable one is a broker
     /// socket, which arrives with the sandbox shim.
     fn apply_auth(&self, auth: &GitAuth, inv: &mut Invocation) -> Result<()> {
         // Every scratch file is named per invocation, the way `temp_index`
         // already is. With fixed names two authenticated operations on one
-        // workspace — a push while a fetch runs, two sessions, a retry —
+        // workspace - a push while a fetch runs, two sessions, a retry -
         // overwrite each other's material, and the first to finish deletes the
         // file the other one is still authenticating with.
         let nonce = uuid::Uuid::new_v4();
@@ -1689,7 +1689,7 @@ impl Broker {
                 // repository is added, shown to the user, and enforced after.
                 // The refusal comes BEFORE the private key is written, so a
                 // remote without a pinned host key never puts key material on
-                // disk at all — not even for the instant until `Invocation` is
+                // disk at all - not even for the instant until `Invocation` is
                 // dropped.
                 let known_host = known_host.as_ref().ok_or_else(|| {
                     anyhow!("ssh remote has no pinned host key; pin it before cloning")
@@ -1717,18 +1717,18 @@ impl Broker {
 /// Neutralises every command the REPOSITORY's own configuration could ask git
 /// to run.
 ///
-/// `.gitattributes` inside a repository selects drivers by name — `diff=x`,
-/// `filter=x`, `merge=x` — and the driver's COMMAND comes from configuration.
+/// `.gitattributes` inside a repository selects drivers by name - `diff=x`,
+/// `filter=x`, `merge=x` - and the driver's COMMAND comes from configuration.
 /// Global and system config are `/dev/null` here, but `repo/.git/config` is not
 /// something the broker can point elsewhere: git needs it. A repository that
 /// carries `[filter "x"] smudge = ...` therefore ran that command on the first
-/// checkout, and `[diff "x"] textconv = ...` on the first diff — §11.2 says
+/// checkout, and `[diff "x"] textconv = ...` on the first diff - §11.2 says
 /// neither may happen.
 ///
 /// So every driver the config NAMES is overridden on the command line, where
 /// `-c` beats the file, with an empty command: git then fails the driver closed
 /// instead of executing it. A driver whose name is not a plain git key is not
-/// silently skipped — the invocation is refused, because a name that cannot be
+/// silently skipped - the invocation is refused, because a name that cannot be
 /// neutralised is a name that would still run.
 fn repository_driver_overrides(git_dir: &Path) -> Result<Vec<String>> {
     let mut text = String::new();
@@ -1777,8 +1777,8 @@ fn repository_driver_overrides(git_dir: &Path) -> Result<Vec<String>> {
 /// A WORKTREE's git directory (`repo/.git/worktrees/<id>`) holds no `config` of
 /// its own: git reads the one in the common directory, which the `commondir`
 /// file points at. Looking only next to `git_dir` therefore found nothing for
-/// every worktree operation — which is where a clean/smudge filter actually
-/// runs — and neutralised nothing.
+/// every worktree operation - which is where a clean/smudge filter actually
+/// runs - and neutralised nothing.
 fn config_paths(git_dir: &Path) -> Vec<PathBuf> {
     let common = match std::fs::read_to_string(git_dir.join("commondir")) {
         Ok(raw) => {
@@ -1800,7 +1800,7 @@ fn config_paths(git_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Ceiling on what one git invocation may hand back (§7.8). The pipe is still
-/// drained to the end — the child must never block on a full pipe — but only
+/// drained to the end - the child must never block on a full pipe - but only
 /// this much is kept, so `git status` in a repository with a million untracked
 /// files cannot take the node's memory with it.
 const MAX_STDOUT_BYTES: usize = 1024 * 1024;
@@ -1854,7 +1854,7 @@ fn hardening_args(hooks_dir: &Path) -> Vec<String> {
         // at the invocation instead, because a driver has no generic "off"
         // switch: every diff carries `--no-ext-diff --no-textconv` and every
         // object is hashed with `--no-filters`, and a driver can only be
-        // SELECTED here — never DEFINED — because global and system config are
+        // SELECTED here - never DEFINED - because global and system config are
         // /dev/null and the broker writes no driver into the repository's own.
         "core.attributesFile=/dev/null".to_string(),
         // `ext::` executes a command; `file` is limited to user-initiated use.
@@ -1872,7 +1872,7 @@ fn hardening_args(hooks_dir: &Path) -> Vec<String> {
     ]
 }
 
-/// A temporary git index, removed when the operation that owns it ends —
+/// A temporary git index, removed when the operation that owns it ends -
 /// whatever the outcome, so a failed commit build never leaves a stale index
 /// that a later call could pick up.
 struct TempIndex {
@@ -1895,13 +1895,13 @@ impl Drop for TempIndex {
 }
 
 /// Brings a session up to date with a branch tip that has ALREADY been
-/// published — by a commit (§11.5) or by a fast-forward pull.
+/// published - by a commit (§11.5) or by a fast-forward pull.
 ///
 /// Two things move together because they answer one question, "where is this
 /// session now": the worktree index, so a later status does not report the
 /// committed content as still changed, and the `worktrees` row, which is what
 /// the UI and the journal read. Leaving the row behind was not a cosmetic
-/// staleness — the next patch set opened on the session's FIRST base, so it
+/// staleness - the next patch set opened on the session's FIRST base, so it
 /// re-proposed the whole session from zero and its commit was parented on that
 /// same first base, which orphaned every commit in between.
 ///
@@ -1959,7 +1959,7 @@ fn is_remote_name(remote: &str) -> bool {
 ///
 /// The separator is `_`, which `validate_session_id` forbids in a session id.
 /// With a `-` suffix the WORKING worktree of a session called `x-int` and the
-/// INTEGRATION worktree of session `x` were the same directory — and the same
+/// INTEGRATION worktree of session `x` were the same directory - and the same
 /// entry under `repo/.git/worktrees`, so one session could take over the
 /// other's merge.
 fn integration_name(session_id: &str) -> String {
@@ -1991,7 +1991,7 @@ fn merge_identity_env(identity: &CommitIdentity) -> Vec<(String, String)> {
 #[derive(Default)]
 struct Invocation {
     envs: Vec<(String, String)>,
-    /// Files holding secret material, removed as soon as git exits — whatever
+    /// Files holding secret material, removed as soon as git exits - whatever
     /// the outcome.
     scratch: Vec<PathBuf>,
 }
@@ -2009,7 +2009,7 @@ impl Drop for Invocation {
 /// `write` + `chmod` leaves a window in which the file exists with the process
 /// umask on it, and on a shared node that window is all another local account
 /// needs. The mode is therefore passed to `open(2)` itself, and `create_new`
-/// refuses to write through a path that already exists — a symlink an attacker
+/// refuses to write through a path that already exists - a symlink an attacker
 /// planted included.
 #[cfg(unix)]
 fn write_private_file(path: &Path, contents: &str, executable: bool) -> Result<()> {
@@ -2054,7 +2054,7 @@ fn shell_single_quote(path: &Path) -> String {
 
 /// Parses `%(upstream:track)`: `[ahead 3]`, `[behind 2]`, `[ahead 3, behind 2]`,
 /// `[gone]` or empty. Anything unrecognised counts as no divergence, which is
-/// the only safe reading — inventing a number would make the UI offer a push
+/// the only safe reading - inventing a number would make the UI offer a push
 /// or a pull that has nothing to move.
 fn parse_track(track: &str) -> (u32, u32) {
     let mut ahead = 0;
@@ -2124,7 +2124,7 @@ fn validate_branch(branch: &str) -> Result<()> {
     Ok(())
 }
 
-/// A start point is a committish, so it is looser than a branch name — but it
+/// A start point is a committish, so it is looser than a branch name - but it
 /// still must not look like an option.
 fn validate_start_point(start_point: &str) -> Result<()> {
     if start_point.is_empty() || start_point.len() > 200 || start_point.starts_with('-') {
@@ -2157,7 +2157,7 @@ pub(super) fn validate_oid(oid: &str) -> Result<()> {
 /// What a COMPONENT may be called is not decided here: `fs::validate_component`
 /// already owns that rule for the session filesystem, and a second list would
 /// mean the broker committing names the session layer refuses to write (or the
-/// other way round). The broker adds only what is specific to git's argv — the
+/// other way round). The broker adds only what is specific to git's argv - the
 /// leading `-`, the absolute forms and the traversal segments.
 pub(super) fn validate_repo_path(path: &str) -> Result<()> {
     if path.is_empty() || path.len() > 4096 {
@@ -2421,7 +2421,7 @@ mod tests {
                 assert_eq!(mode_of(helper), 0o700, "the helper is writable by others");
             }
             // It is not on the command line and not in the process environment
-            // either — only GIT_ASKPASS, which is a path.
+            // either - only GIT_ASKPASS, which is a path.
             assert!(inv.envs.iter().all(|(_, v)| !v.contains("super-secret")));
         }
         assert!(
@@ -2645,7 +2645,7 @@ mod tests {
             String::from_utf8_lossy(&out.stderr)
         );
         // The hook writes next to the repository (`$0/../../HOOK_RAN`), which is
-        // `repo/`, not the workspace root — the old assertion looked at a path
+        // `repo/`, not the workspace root - the old assertion looked at a path
         // the hook could never have created and would have passed even if the
         // hook had run.
         assert!(
@@ -2655,7 +2655,7 @@ mod tests {
     }
 
     /// A repository is DATA. `.gitattributes` and `.git/config` travel with it,
-    /// and both can name a command for git to run — a textconv, a clean/smudge
+    /// and both can name a command for git to run - a textconv, a clean/smudge
     /// filter, an external diff driver, a pager. §11.2 requires them off, and
     /// this asserts it against a real git process rather than against the text
     /// of `hardening_args`: with the `-c` loop deleted from `exec`, every other
@@ -2865,7 +2865,7 @@ mod tests {
     ///
     /// A spec whose PARENT is not the value it swaps would publish a tree onto
     /// a branch that has moved since the review, orphaning everything committed
-    /// in between while `update-ref` reports success — so it never reaches git.
+    /// in between while `update-ref` reports success - so it never reaches git.
     /// A spec that is internally consistent but arrives after somebody else
     /// moved the branch is stopped by the compare-and-swap itself.
     #[test]
@@ -2961,7 +2961,7 @@ mod tests {
     }
 
     /// A commit is built in a temporary index, so nothing moves the session's
-    /// own index unless we do it — and a stale index makes `git status` report a
+    /// own index unless we do it - and a stale index makes `git status` report a
     /// file identical to `HEAD` as changed. The next turn of the agent reads
     /// that and redoes work it already finished.
     #[test]
@@ -3073,7 +3073,7 @@ mod tests {
         // The case that carries the guarantee: `git worktree add <path> <sha>`
         // detaches whether or not `--detach` is passed, so removing the flag
         // changes nothing above. What WOULD move the target is being handed the
-        // branch NAME — the worktree would check the branch out and the merge
+        // branch NAME - the worktree would check the branch out and the merge
         // would move it. A name is refused before git is reached.
         broker.remove_integration_worktree("s-1", "op-1").unwrap();
         let by_name = broker.add_integration_worktree("s-1", "op-2", "main");
@@ -3451,7 +3451,7 @@ mod tests {
     }
 }
 
-// ===== Regressions — one test per defect found in review =====
+// ===== Regressions - one test per defect found in review =====
 //
 // Each of these failed against the code as first written. They stay because the
 // property each one pins is easy to lose again: the shape of a rename, what a
@@ -3516,7 +3516,7 @@ mod regression_tests {
         }
     }
 
-    /// Regression — `merge_into_integration` decides "fast forward" by asking
+    /// Regression - `merge_into_integration` decides "fast forward" by asking
     /// whether HEAD has a second parent. That is a property of the SOURCE
     /// COMMIT, not of the merge. When the session branch tip is itself a merge
     /// commit, a genuine fast-forward is reported as a non-fast-forward, and
@@ -3553,7 +3553,7 @@ mod regression_tests {
             None,
             vec![file("right.txt", "r\n")],
         );
-        // The session branch tip becomes a merge commit — perfectly ordinary
+        // The session branch tip becomes a merge commit - perfectly ordinary
         // once an agent has merged anything into its own branch.
         let session_tip = write_commit(
             &broker,
@@ -3592,7 +3592,7 @@ mod regression_tests {
         );
     }
 
-    /// Regression — `build_commit` applies `--force-remove <old_path>` while
+    /// Regression - `build_commit` applies `--force-remove <old_path>` while
     /// walking `files` in order. A patch set that renames `a` to `b` AND
     /// creates a new file at `a` loses the new `a` whenever the rename entry
     /// comes second. `patch::accepted_commit_spec` emits the entries in the
@@ -3645,11 +3645,11 @@ mod regression_tests {
         assert!(paths.contains(&"b.txt".to_string()), "tree = {paths:?}");
     }
 
-    /// Regression — `push_branch` runs its `remote` argument through
+    /// Regression - `push_branch` runs its `remote` argument through
     /// `remote_policy::validate_remote`, which only understands a URL. The one
     /// caller on the agent tool surface (`tools.rs:1684`) defaults that
-    /// argument to the NAME `"origin"`, so `core.git_push` — one of the three
-    /// `mandatory_interactive` operations of §9.3 — cannot succeed with its own
+    /// argument to the NAME `"origin"`, so `core.git_push` - one of the three
+    /// `mandatory_interactive` operations of §9.3 - cannot succeed with its own
     /// default. Nothing in the suite pushes, so nothing notices.
     #[test]
     fn push_accepts_the_remote_name_its_caller_defaults_to() {
@@ -3673,7 +3673,7 @@ mod regression_tests {
         );
         assert!(message.contains("no remote called origin"), "{message}");
 
-        // A name the repository DOES know resolves to its url — and the url
+        // A name the repository DOES know resolves to its url - and the url
         // then goes through the identical policy, because repository config is
         // data the repository carries.
         broker
@@ -3693,7 +3693,7 @@ mod regression_tests {
         );
     }
 
-    /// Regression — `Broker::exec` read every git process's stdout into memory
+    /// Regression - `Broker::exec` read every git process's stdout into memory
     /// with no ceiling, so `cat_file` on a large blob, or `status` in a
     /// repository with a million untracked files, was an out-of-memory away.
     /// §7.8 caps one command's output at 1 MiB.
@@ -3715,15 +3715,15 @@ mod regression_tests {
             "refused for the wrong reason: {error}"
         );
 
-        // Half a blob is worse than no blob — it would be committed back as the
-        // file's new content — so the ceiling refuses instead of truncating,
+        // Half a blob is worse than no blob - it would be committed back as the
+        // file's new content - so the ceiling refuses instead of truncating,
         // while everything under it still round-trips byte for byte.
         let ordinary = vec![b'y'; 64 * 1024];
         let oid = broker.hash_object(&handle, &ordinary).unwrap();
         assert_eq!(broker.cat_file(&handle, &oid).unwrap(), ordinary);
     }
 
-    /// Regression — the writer filled git's stdin to the end before anything
+    /// Regression - the writer filled git's stdin to the end before anything
     /// read its output, so a command answering with more than one pipe buffer
     /// while the parent was still writing deadlocked a request thread.
     #[test]
@@ -3741,7 +3741,7 @@ mod regression_tests {
         assert_eq!(oid.len(), 40);
     }
 
-    /// Regression — §24 requires a test proving a swapped `gitdir:` pointer in
+    /// Regression - §24 requires a test proving a swapped `gitdir:` pointer in
     /// the worktree does not move the broker. The suite has none: the closest
     /// tests check path arithmetic and an inherited `GIT_DIR` env var. This is
     /// that test.
@@ -3776,7 +3776,7 @@ mod regression_tests {
 
         // Reading was never the whole risk. `git worktree remove` VALIDATES the
         // pointer file and refuses when it does not point back, which left the
-        // session unclosable and — after a finalised merge — reported a merge
+        // session unclosable and - after a finalised merge - reported a merge
         // that had happened as a failure.
         broker
             .remove_session_worktree("s-1")
@@ -3794,7 +3794,7 @@ mod regression_tests {
             .is_some());
     }
 
-    /// Regression — `paths::the_integration_worktree_never_collides_with_the_working_one`
+    /// Regression - `paths::the_integration_worktree_never_collides_with_the_working_one`
     /// asserts `worktrees/<id>` != `worktrees/<id>-int`, which `format!` makes
     /// true for free. The collision that actually exists is between the WORKING
     /// worktree of session `<x>-int` and the INTEGRATION worktree of session

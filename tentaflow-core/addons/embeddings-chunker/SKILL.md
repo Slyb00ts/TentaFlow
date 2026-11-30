@@ -18,9 +18,9 @@ TOON examples:
 - `@embeddings_chunker.embed_text|text=Work regulations|mode=document|task=retrieval`
 
 Parameters:
-- **text*** — text to generate embedding for
-- **mode** — "query" (prefix Query:) or "document" (prefix Document:, default)
-- **task** — LoRA adapter: retrieval, text-matching, clustering, classification (default from settings)
+- **text*** - text to generate embedding for
+- **mode** - "query" (prefix Query:) or "document" (prefix Document:, default)
+- **task** - LoRA adapter: retrieval, text-matching, clustering, classification (default from settings)
 
 ### embeddings_chunker.embed_chunks
 Split text into chunks and generate embeddings for each. Returns an array of {chunk_text, vector, chunk_index}.
@@ -35,10 +35,10 @@ TOON examples:
 - `@embeddings_chunker.embed_chunks|text=<text>|mode=document`
 
 Parameters:
-- **text*** — text to split and generate embeddings for
-- **mode** — "query" or "document" (default)
-- **chunk_size** — override chunk size (optional)
-- **chunk_overlap** — override overlap (optional)
+- **text*** - text to split and generate embeddings for
+- **mode** - "query" or "document" (default)
+- **chunk_size** - override chunk size (optional)
+- **chunk_overlap** - override overlap (optional)
 
 ### embeddings_chunker.embed_batch
 Generate embeddings for an array of texts (no chunking). Each text = one vector.
@@ -53,8 +53,8 @@ TOON examples:
 - `@embeddings_chunker.embed_batch|texts=["query1","query2"]|mode=query`
 
 Parameters:
-- **texts*** — array of texts to generate embeddings for
-- **mode** — "query" or "document" (default)
+- **texts*** - array of texts to generate embeddings for
+- **mode** - "query" or "document" (default)
 
 ## Scenarios
 
@@ -74,8 +74,8 @@ Parameters:
 ```
 
 ## Notes
-- Mode "query" adds prefix "Query:" — use for search queries
-- Mode "document" adds prefix "Document:" — use for indexed content
+- Mode "query" adds prefix "Query:" - use for search queries
+- Mode "document" adds prefix "Document:" - use for indexed content
 - Default model: jina-embeddings-v5-text-small (1024 dimensions)
 - LoRA adapter affects embedding quality for specific tasks
 - Chunk size and overlap are configurable globally in addon settings

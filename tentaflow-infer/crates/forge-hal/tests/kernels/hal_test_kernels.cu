@@ -1,4 +1,4 @@
-// ===== File: hal_test_kernels.cu — minimal kernels exercising the HAL launch/graph paths in tests =====
+// ===== File: hal_test_kernels.cu - minimal kernels exercising the HAL launch/graph paths in tests =====
 // Precompiled to hal_test_kernels.ptx (nvcc --ptx -arch=sm_89); the PTX is the
 // committed fixture so tests never depend on a local nvcc.
 

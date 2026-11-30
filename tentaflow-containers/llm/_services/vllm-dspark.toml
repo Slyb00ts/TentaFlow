@@ -1,17 +1,17 @@
-# Manifest serwisu vLLM-DSpark — dedykowany runtime DeepSeek V4 Flash na
+# Manifest serwisu vLLM-DSpark - dedykowany runtime DeepSeek V4 Flash na
 # klaster 2x DGX Spark (GB10, sm_121a). Osobny silnik od `vllm-spark.toml`, bo
 # bazuje na prebuiltowym obrazie vLLM 0.24 (unholy-fusion) + overlay/patche
 # nvfp4_ds_mla z przepisu tonyd2wild (zweryfikowany deploy 2026-07-04,
 # 50-60 tok/s code na 2 Sparkach po RoCE). Cluster-only: 284B MoE nie miesci
 # sie na jednym Sparku; deploy uzywa natywnego multi-node vLLM
-# (`--nnodes/--node-rank/--headless`, worker-first), NIE Raya — patrz
+# (`--nnodes/--node-rank/--headless`, worker-first), NIE Raya - patrz
 # `cluster_launch = "vllm-mp"` i `services/deploy/distributed.rs`.
 # Ten profil pozostaje legacy, bo zewnetrzny obraz i overlay nie sa zgodne z vLLM
 # 0.28.0. Aktualizowana sciezka zrodlowa znajduje sie w `vllm-dspark-src`.
 
 [engine]
 id = "vllm-dspark"
-backend = "vllm"  # served by vLLM — drives gpu_memory_utilization + VRAM calculator
+backend = "vllm"  # served by vLLM - drives gpu_memory_utilization + VRAM calculator
 category = "llm"
 name = "DeepSeek V4 Flash DSpark (2-8x Spark)"
 description_pl = "DeepSeek V4 Flash 284B MoE z DSpark spec-decode i NVFP4 KV-cache na klaster 2x DGX Spark (RoCE). 50-60 tok/s."
@@ -22,7 +22,7 @@ icon = "vllm"
 default_port = 8000
 api = "openai-compatible"
 version = "0.24.0"
-# Silnik widoczny TYLKO na Sparku — manifest-store filtruje po polu engine.dgx_spark.
+# Silnik widoczny TYLKO na Sparku - manifest-store filtruje po polu engine.dgx_spark.
 dgx_spark = true
 # Cluster-ONLY: single-node deploy nie ma sensu (model nie miesci sie na 119GB).
 cluster_capable = true
@@ -56,7 +56,7 @@ quantization = "nvfp4"
 # szybsza od stockowego MTP przy tej samej jakosci (spekulacja jest bezstratna).
 speculator_method = "dspark"
 # k MUSI rownac sie `dspark_block_size` checkpointu. UWAGA: karta modelu 0731
-# podaje 7, ale jego wlasny config.json deklaruje 5 — sprawdzone na pobranych
+# podaje 7, ale jego wlasny config.json deklaruje 5 - sprawdzone na pobranych
 # plikach. Bierzemy wartosc z checkpointu, nie z dokumentacji.
 speculator_num_tokens = 5
 recommended = true

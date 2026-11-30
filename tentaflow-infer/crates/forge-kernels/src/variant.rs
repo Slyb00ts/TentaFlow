@@ -1,28 +1,28 @@
-// ===== File: variant.rs — which form of an operation serves which problem =====
+// ===== File: variant.rs - which form of an operation serves which problem =====
 //
 // An operation usually has more than one good kernel, and which one is good
 // depends on the problem: a matrix product with one token wants a different
 // shape of work than one with five hundred. Today that choice lives in `if`
 // chains at the call site, with the measurement that justified each threshold
-// in a comment beside it. That is how a cliff gets in — some size falls into a
+// in a comment beside it. That is how a cliff gets in - some size falls into a
 // branch nobody measured, and nothing says so.
 //
 // A registry makes three things checkable that the `if` chain does not:
 //
-//   * TOTALITY — every problem is served by something. The last entry must
+//   * TOTALITY - every problem is served by something. The last entry must
 //     apply to everything, so a shape nobody anticipated degrades instead of
 //     failing.
-//   * ORDER IS PREFERENCE — the first entry that applies wins, so the list is
+//   * ORDER IS PREFERENCE - the first entry that applies wins, so the list is
 //     read top to bottom as "fastest first", and each entry carries the
 //     measurement that put it where it is.
-//   * NO CLIFF — a size served by a later entry may be slower, but not by a
+//   * NO CLIFF - a size served by a later entry may be slower, but not by a
 //     step. That is a measured gate, not a structural one, and it lives with
 //     the model because only there does a number mean anything.
 //
 // This is PLAN_NAPRAWY §6.4 point 1, applied to the forms that exist today.
 
 /// What a kernel is being asked to compute. Enough to choose a form, not enough
-/// to run one — the caller still owns the buffers.
+/// to run one - the caller still owns the buffers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Problem {
     /// Rows of activation carried together. One means decode.
@@ -41,8 +41,8 @@ pub struct Problem {
     /// Wiersze OGONA macierzy, które liczy Neural Engine: `[rows - ane_rows, rows)`.
     ///
     /// Zero oznacza „brak ramienia ANE" i tak konstruuje problem każdy, kto
-    /// nie ma dla tej wagi skompilowanego modelu CoreML. Liczba jest STAŁA —
-    /// zaszyta w kształcie modelu CoreML przy jego budowie — więc nie jest
+    /// nie ma dla tej wagi skompilowanego modelu CoreML. Liczba jest STAŁA -
+    /// zaszyta w kształcie modelu CoreML przy jego budowie - więc nie jest
     /// polityką jak udział CPU, tylko faktem o wadze. `split_rows` wymaga
     /// wielokrotności bloku `QMG_BN` i wartości mniejszej niż `rows`, a
     /// poniżej progu wsadu zeruje ją: dekodowanie nigdy nie idzie na ANE.
@@ -94,7 +94,7 @@ impl<K: Copy + 'static> Registry<K> {
         self.variants.iter().find(|v| (v.applies)(problem))
     }
 
-    /// Whether the last entry serves this problem — i.e. whether the fallback
+    /// Whether the last entry serves this problem - i.e. whether the fallback
     /// really is one.
     pub fn fallback_covers(&self, problem: &Problem) -> bool {
         self.variants.last().is_some_and(|v| (v.applies)(problem))
@@ -108,7 +108,7 @@ fn always(_: &Problem) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// CUDA — te same reguly, inne formy. Rejestr jest wspolny, bo wybor kernela to
+// CUDA - te same reguly, inne formy. Rejestr jest wspolny, bo wybor kernela to
 // pytanie o KSZTALT PROBLEMU, a nie o platforme; platforma decyduje tylko,
 // ktore formy w ogole istnieja.
 // ---------------------------------------------------------------------------
@@ -133,8 +133,8 @@ pub static NVFP4_MATMUL: Registry<Nvfp4MatmulForm> = Registry {
             name: "fp8_repacked",
             form: Nvfp4MatmulForm::Fp8Repacked,
             // Prefill wielotokenowy: 4 899 wobec 2 064 tok/s na Bieliku 7B.
-            // Roznica nie bierze sie z pamieci ani zajetosci — kernel wprost ma
-            // 80 rejestrow i 56,4% przepustowosci SM wobec 224 i 43,5% — tylko
+            // Roznica nie bierze sie z pamieci ani zajetosci - kernel wprost ma
+            // 80 rejestrow i 56,4% przepustowosci SM wobec 224 i 43,5% - tylko
             // z tego, ze polowa jego pracy to rozpakowywanie FP4 (jednostka
             // tensorowa 25,1%). Gdy to sie poprawi, kolejnosc tu sie odwroci.
             applies: |p| p.tokens > 1,
@@ -153,7 +153,7 @@ pub static NVFP4_MATMUL: Registry<Nvfp4MatmulForm> = Registry {
 };
 
 // The Metal forms live in a module so their tests sit beside them, but the
-// registry is a public interface — `dense_exec` picks its kernel through it.
+// registry is a public interface - `dense_exec` picks its kernel through it.
 #[cfg(any(feature = "metal", feature = "metal-check"))]
 pub use metal_forms::*;
 
@@ -190,18 +190,18 @@ mod metal_forms {
     /// kończy się ostatni blok, który mógłby napisać ktokolwiek inny.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct RowSplit {
-        /// Rows `[0, gpu_rows)` — the matrix-unit kernel.
+        /// Rows `[0, gpu_rows)` - the matrix-unit kernel.
         pub gpu_rows: u32,
-        /// Rows `[gpu_rows, gpu_rows + cpu_rows)` — Accelerate on the CPU.
+        /// Rows `[gpu_rows, gpu_rows + cpu_rows)` - Accelerate on the CPU.
         /// Zero, gdy CPU się nie kwalifikuje, a ANE i tak bierze ogon.
         pub cpu_rows: u32,
-        /// Rows `[rows - ane_rows, rows)` — the Neural Engine. Zero without it.
+        /// Rows `[rows - ane_rows, rows)` - the Neural Engine. Zero without it.
         pub ane_rows: u32,
     }
 
     /// Fraction of rows left to the GPU, as a function of the batch.
     ///
-    /// NOT a constant, and not derived — swept at both ends, and the optimum
+    /// NOT a constant, and not derived - swept at both ends, and the optimum
     /// moves: 256 tokens peaks at 0,74 (0,72 -> 247,4 tok/s, **0,74 -> 256,5**,
     /// 0,76 -> 240,8) while 512 peaks at 0,70 (0,68 -> 257,0, **0,70 -> 261,9**,
     /// 0,72 -> 258,5).
@@ -235,7 +235,7 @@ mod metal_forms {
     ///
     /// The CPU has to unpack its rows before it can multiply them, and that
     /// unpacking costs the same whether it then multiplies by 128 tokens or by
-    /// 512 — it is proportional to rows x cols, the product to rows x cols x
+    /// 512 - it is proportional to rows x cols, the product to rows x cols x
     /// tokens. So the CPU's share gets worse as the batch shrinks: 27% overhead
     /// at 256 tokens, about twice that at 128. Measured, that is the difference
     /// between +10,9% at 256 and -17% at 128, which is where this cut sits.
@@ -249,9 +249,9 @@ mod metal_forms {
     /// CPU liczą się na tym, co zostaje: to reszta jest dzielona między GPU i
     /// CPU, a nie cała macierz. Gdy CPU się nie kwalifikuje, a ogon ANE jest,
     /// GPU bierze całą resztę i podział wciąż istnieje. Poniżej progu wsadu
-    /// ogon jest zerowany bez względu na wejście — dekodowanie jest
+    /// ogon jest zerowany bez względu na wejście - dekodowanie jest
     /// ograniczone pasmem i żadna trzecia jednostka mu nie pomoże (EKS-A9,
-    /// przy małym T ANE czyta wagi na każde wywołanie) — więc wtedy GPU
+    /// przy małym T ANE czyta wagi na każde wywołanie) - więc wtedy GPU
     /// liczy wszystko, jak bez ANE.
     ///
     /// Ogon niewyrównany do bloku albo nie mniejszy niż `rows` to odmowa
@@ -267,7 +267,7 @@ mod metal_forms {
         }
         let remaining = p.rows - p.ane_rows;
         // Granica GPU/CPU pada na blok, a ogon ANE też jest blokowy, więc
-        // reszta musi się składać z całych bloków — inaczej ostatni blok GPU
+        // reszta musi się składać z całych bloków - inaczej ostatni blok GPU
         // wjechałby w wiersze ANE. Bez ogona kształt sprawdza `qmg_fits`.
         if p.ane_rows > 0 && !remaining.is_multiple_of(block) {
             return None;
@@ -313,8 +313,8 @@ mod metal_forms {
 
     /// Smallest batch the matrix form takes.
     ///
-    /// NOT the block height. The kernel already tolerates a partial block — it
-    /// clamps its reads and guards its writes — and a partial block costs
+    /// NOT the block height. The kernel already tolerates a partial block - it
+    /// clamps its reads and guards its writes - and a partial block costs
     /// exactly what a full one costs, because the work is the block. So the
     /// question is not "does the batch fill a block" but "is a whole block
     /// cheaper than the blocked form would be for this many tokens", and past
@@ -460,17 +460,17 @@ mod metal_forms {
                     .unwrap()
                     .form
             };
-            // gate/up i q/o przy pełnym kaflu — dość pracy, żeby granica
+            // gate/up i q/o przy pełnym kaflu - dość pracy, żeby granica
             // kosztowała kilka procent.
             assert_eq!(at(256, 11264, 4096), MatmulForm::MatrixUnitsSharedWithCpu);
             assert_eq!(at(256, 4096, 4096), MatmulForm::MatrixUnitsSharedWithCpu);
             // k/v są za małe: granica zjadłaby jedną piątą czasu GPU.
             assert_eq!(at(256, 1024, 4096), MatmulForm::MatrixUnits);
             // Przy 128 tokenach rozpakowanie kosztuje tyle samo, a jest czym
-            // dzielić o połowę mniej — zmierzone -17%, więc podziału nie ma
+            // dzielić o połowę mniej - zmierzone -17%, więc podziału nie ma
             // NAWET dla największego kształtu.
             assert_eq!(at(128, 11264, 4096), MatmulForm::MatrixUnits);
-            // Dekodowanie nie ma prawa się dzielić NIEZALEŻNIE od kształtu —
+            // Dekodowanie nie ma prawa się dzielić NIEZALEŻNIE od kształtu -
             // jest ograniczone pasmem, a pomiar pokazał tam 20,9 -> 17,9 tok/s.
             assert_eq!(at(1, 11264, 4096), MatmulForm::Vector);
             assert!(split_rows(&Problem::new(1, 11264, 4096)).is_none());
@@ -581,7 +581,7 @@ mod metal_forms {
 
         #[test]
         fn the_cpu_drops_out_when_what_is_left_after_the_ane_tail_is_too_small() {
-            // k/v: 1024 wierszy z ogonem 512 zostawia 512 x 4096 x 256 — o rząd
+            // k/v: 1024 wierszy z ogonem 512 zostawia 512 x 4096 x 256 - o rząd
             // za mało pracy na granicę bufora poleceń. ANE zostaje, CPU nie.
             let p = Problem::new(256, 1024, 4096).with_ane_rows(512);
             let s = split_rows(&p).expect("ogon ANE bez CPU to nadal podział");
@@ -611,7 +611,7 @@ mod metal_forms {
                     ane_rows: 3072
                 }
             );
-            // Bez ogona ten sam brak pracy oznacza brak podziału — jak dotąd.
+            // Bez ogona ten sam brak pracy oznacza brak podziału - jak dotąd.
             assert!(split_rows(&Problem::new(256, 1024, 4096)).is_none());
         }
 
@@ -637,7 +637,7 @@ mod metal_forms {
             assert_eq!(
                 MATMUL_FORMS.variants[0].form,
                 MatmulForm::MatrixUnitsSharedWithCpuAndAne,
-                "forma z trzema jednostkami ma być pierwsza — jest najszybsza"
+                "forma z trzema jednostkami ma być pierwsza - jest najszybsza"
             );
             let with = Problem::new(512, 11264, 4096).with_ane_rows(3072);
             assert_eq!(
@@ -663,7 +663,7 @@ mod metal_forms {
         #[test]
         fn a_shape_the_matrix_form_cannot_take_falls_back_instead_of_failing() {
             // 300 kolumn nie dzieli się na bloki po 32, więc forma macierzowa nie
-            // ma prawa jej dotknąć — i właśnie dlatego rejestr ma ostatni wpis.
+            // ma prawa jej dotknąć - i właśnie dlatego rejestr ma ostatni wpis.
             let p = Problem::new(256, 100, 300);
             assert_eq!(
                 MATMUL_FORMS.pick(&p).unwrap().form,
@@ -699,7 +699,7 @@ mod cuda_registry_tests {
     }
 
     /// Totalnosc: kazdy ksztalt dostaje jakas forme. To wlasnie ta wlasnosc
-    /// odrozia rejestr od lancucha `if` — tam ksztalt, ktorego nikt nie
+    /// odrozia rejestr od lancucha `if` - tam ksztalt, ktorego nikt nie
     /// przewidzial, po prostu wypada.
     #[test]
     fn every_shape_gets_a_form() {
@@ -727,7 +727,7 @@ mod cuda_registry_tests {
         assert_eq!(f.form, Nvfp4MatmulForm::DirectUnpack);
     }
 
-    /// Prefill dzis wybiera przepakowanie — dopoki kernel wprost nie przestanie
+    /// Prefill dzis wybiera przepakowanie - dopoki kernel wprost nie przestanie
     /// tracic polowy pracy na rozpakowywanie.
     #[test]
     fn prefill_prefers_the_faster_kernel_today() {

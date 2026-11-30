@@ -1,4 +1,4 @@
-// ===== File: code_studio/cli_adapter.rs — the provider credential never enters the sandbox =====
+// ===== File: code_studio/cli_adapter.rs - the provider credential never enters the sandbox =====
 //
 // A vendor CLI (Codex, Claude Code) must talk to its provider, and the
 // organization's credential is what pays for that. The obvious designs both
@@ -6,7 +6,7 @@
 //
 //   * Handing the CLI the credential (file, env var, config) puts organization
 //     key material inside a process we treat as untrusted (§2.1). Anything it
-//     runs — a test, a build script, a repository's own tooling — can read it.
+//     runs - a test, a build script, a repository's own tooling - can read it.
 //   * Swapping a header in the egress gateway is IMPOSSIBLE, not merely
 //     awkward: a `CONNECT` proxy sees the host and the SNI, never the inside of
 //     the TLS session. Revision 1.2 of the plan proposed exactly that and it was
@@ -26,13 +26,13 @@
 // **The ticket is not a credential.** It is bound to one session, one run, one
 // CLI instance, one model, a method and path allowlist and a budget. A stolen
 // ticket buys exactly what that run was already allowed to do, and expires with
-// it. Issuing one needs `cli_delegate` through the PEP — holding `net_egress`
+// it. Issuing one needs `cli_delegate` through the PEP - holding `net_egress`
 // is not enough (§7.5).
 //
 // **Usage is measured HERE.** The meter sits on the wire the answer travels
 // through, so the budget does not depend on the CLI or the provider reporting
 // honestly (§17.3). A response that carries no usage still spends the request
-// and byte budget, and traffic STOPS when a budget is crossed — mid-stream if
+// and byte budget, and traffic STOPS when a budget is crossed - mid-stream if
 // that is when it happens. A budget that only logs is not a budget.
 //
 // **The adapter's certificate is trusted in one sandbox only.** It is issued by
@@ -52,20 +52,20 @@
 // namespace that captured every TCP connection the CLI opened and logged its
 // SNI. What it found is why this file looks the way it does:
 //
-//   * `claude 2.1.233` meets points 6 and 7 — but only with
+//   * `claude 2.1.233` meets points 6 and 7 - but only with
 //     `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and a session-private
 //     `CLAUDE_CONFIG_DIR`. Both are part of `EngineWiring`, because without them
 //     the process also reached api.anthropic.com, github.com and a Datadog
 //     intake, and could have used a claude.ai login of its own. It meets point 3
 //     through `--permission-prompt-tool stdio`, which routes its permission
-//     questions onto the bridge's own stream instead of an MCP server — with one
+//     questions onto the bridge's own stream instead of an MCP server - with one
 //     honest bound recorded in `cli_bridge`: the CLI asks only about what its
 //     own rules escalate, so a tool it allows by default is never offered to the
 //     policy engine.
 //   * `codex 0.147.0` does NOT meet point 6. `OPENAI_BASE_URL` is ignored
 //     outright; a provider passed as `-c model_providers.*` moves the model
 //     traffic, and connections to chatgpt.com and api.github.com remain. It runs
-//     only where a gateway sees that residual traffic — see
+//     only where a gateway sees that residual traffic - see
 //     `ensure_residual_traffic_is_contained`.
 //
 // Measuring is not deciding: `ensure_engine_verified` still refuses every engine
@@ -147,7 +147,7 @@ impl std::error::Error for GateRefusal {}
 /// The organization's decision (the flag plus the note) is necessary for every
 /// engine. It is not SUFFICIENT for an engine measured to keep traffic outside
 /// the adapter: `codex` does, so its refusal also names the containment the
-/// workspace has to provide — see `ensure_residual_traffic_is_contained`.
+/// workspace has to provide - see `ensure_residual_traffic_is_contained`.
 pub fn ensure_engine_verified(
     core_db: &DbPool,
     engine_id: &str,
@@ -165,7 +165,7 @@ pub fn ensure_engine_verified(
         .is_some_and(|value| value == "true" || value == "1");
     if !verified {
         return Err(refusal(format!(
-            "Phase 0B go/no-go (§17.1 points 6 and 7 — base URL override captures all traffic, \
+            "Phase 0B go/no-go (§17.1 points 6 and 7 - base URL override captures all traffic, \
              and the CLI has no credential refresh channel of its own) has not been recorded for \
              this engine. An administrator sets '{flag_key}' to true after verifying it against \
              the pinned CLI version; until then delegation to this engine is disabled"
@@ -178,7 +178,7 @@ pub fn ensure_engine_verified(
     if note.trim().is_empty() {
         return Err(refusal(format!(
             "'{flag_key}' is set but '{note_key}' is empty. The gate requires the go/no-go note \
-             (CLI version, what was verified, who decided) — a flag nobody can audit is not a \
+             (CLI version, what was verified, who decided) - a flag nobody can audit is not a \
              verification"
         )));
     }
@@ -210,7 +210,7 @@ fn ensure_residual_traffic_is_contained(
          api.github.com even when its model provider is redirected to the adapter, so the \
          override does not capture all of its traffic (§17.1 point 6). That residual traffic is \
          only filtered and audited where the workspace enforces egress through the gateway, and \
-         this workspace runs 'unrestricted' — where §7.6 promises neither. Run the workspace in \
+         this workspace runs 'unrestricted' - where §7.6 promises neither. Run the workspace in \
          a container (egress_enforcement 'namespace') or on a node with the firewall rule \
          ('firewall'), or delegate to an engine whose traffic the adapter does capture. The \
          organization's OpenAI credential is still safe here: the CLI is started with a \
@@ -225,14 +225,14 @@ fn ensure_residual_traffic_is_contained(
 
 /// How one delegation authenticates to the provider.
 ///
-/// Two mechanisms, one checkable condition, no flag — a deployment does not
+/// Two mechanisms, one checkable condition, no flag - a deployment does not
 /// choose between them, its own state decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DelegationAuth {
     /// §7.5 in full. The organization's credential is in this node's vault, the
     /// adapter holds it in memory, the CLI is pointed at the adapter and gets a
     /// ticket instead of a key, and every request it makes crosses a socket we
-    /// own — which is what makes the ticket's budget enforceable (§17.3).
+    /// own - which is what makes the ticket's budget enforceable (§17.3).
     OrgCredential,
     /// A selected account authenticates through a credential-only private
     /// profile. The bridge holds its exclusive account lease; the native
@@ -260,7 +260,7 @@ impl DelegationAuth {
         }
     }
 
-    /// Who counts what a run of this mode spends — the honest answer, recorded
+    /// Who counts what a run of this mode spends - the honest answer, recorded
     /// next to the numbers so nobody reads a provider's word as a measurement.
     pub fn usage_source(self) -> &'static str {
         match self {
@@ -335,10 +335,10 @@ impl Usage {
 /// catalog `services::coding_agent` offers is the ALIAS list, so the alias is
 /// what an operator picks and the dated id is what has to be authorized.
 ///
-/// `Ok(None)` — the configured string is a wire id already, matched verbatim.
-/// `Ok(Some(family))` — it is a vendor alias for one model family; the ticket
+/// `Ok(None)` - the configured string is a wire id already, matched verbatim.
+/// `Ok(Some(family))` - it is a vendor alias for one model family; the ticket
 /// binds that family, and every other family is still refused.
-/// `Err(reason)` — it is an alias that resolves to MORE THAN ONE model, which
+/// `Err(reason)` - it is an alias that resolves to MORE THAN ONE model, which
 /// no single-model ticket can express.
 pub fn ticket_model_binding(
     engine_id: &str,
@@ -371,7 +371,7 @@ pub fn ticket_model_binding(
 /// The vendor spells its ids `claude-<family>-<version…>-<snapshot>`, and older
 /// releases `claude-<version…>-<family>-<snapshot>`: exactly one family token
 /// among otherwise numeric components. Requiring every other component to be
-/// numeric is what keeps the match narrow — `sonnet` cannot reach
+/// numeric is what keeps the match narrow - `sonnet` cannot reach
 /// `claude-opus-4-5-…`, and a spelling this rule does not recognize is refused
 /// loudly with `model_not_allowed` instead of being waved through.
 fn claude_id_is_family(model_lower: &str, family: &str) -> bool {
@@ -419,7 +419,7 @@ pub struct TicketClaims {
 }
 
 /// A freshly minted ticket. `presentation` is what goes into the sandbox as the
-/// CLI's "API key" — it is a capability for this run and nothing else, which is
+/// CLI's "API key" - it is a capability for this run and nothing else, which is
 /// precisely why it may live there while the real credential may not.
 #[derive(Clone)]
 pub struct IssuedTicket {
@@ -580,7 +580,7 @@ impl TicketRegistry {
         })
     }
 
-    /// Invalidates every ticket of a run. Called when the run settles — a ticket
+    /// Invalidates every ticket of a run. Called when the run settles - a ticket
     /// that outlives its run is exactly the thing §7.5 promises cannot happen.
     ///
     /// The entries are marked rather than dropped, so a CLI that keeps using a
@@ -705,7 +705,7 @@ impl TicketRegistry {
         Ok(state.claims.clone())
     }
 
-    /// Books what a response cost. Returns the budget that was crossed, if any —
+    /// Books what a response cost. Returns the budget that was crossed, if any -
     /// the caller stops relaying on the spot, which is what makes the budget a
     /// limit rather than a log line.
     ///
@@ -803,7 +803,7 @@ pub struct TicketRequest {
     pub budget: Budget,
     pub ttl: Duration,
     /// The provider host resolved for this engine, already matched against the
-    /// workspace allowlist by the caller — the PEP never resolves targets
+    /// workspace allowlist by the caller - the PEP never resolves targets
     /// itself.
     pub host_allowlisted: bool,
 }
@@ -984,7 +984,7 @@ impl SessionTrust {
         // ticket.
         // The provider is named rather than taken from the process-wide default.
         // `tentaflow-core` links rustls through several dependencies, so the
-        // default is whatever installed itself first — or, when two backends are
+        // default is whatever installed itself first - or, when two backends are
         // compiled in, nothing at all, and the builder PANICS. An adapter that
         // holds an organisation's provider credential must not depend on link
         // order for whether it starts.
@@ -1047,12 +1047,12 @@ pub struct EngineWiring {
     /// changed nothing and 100% of its traffic still went to the vendor, so
     /// declaring the variable would describe a mechanism that does not exist.
     pub base_url_var: Option<String>,
-    /// Environment variable the CLI reads its API key from — it gets the ticket.
+    /// Environment variable the CLI reads its API key from - it gets the ticket.
     pub api_key_var: String,
     /// Variable pointing the CLI at a session-private configuration directory.
     /// It is containment, not tidiness: whatever account an operator logged this
     /// CLI into on this host lives in the default directory, and a CLI that
-    /// finds a credential of its own there uses it INSTEAD of the ticket —
+    /// finds a credential of its own there uses it INSTEAD of the ticket -
     /// which is exactly the credential-refresh channel §17.1 point 7 forbids.
     pub config_dir_var: String,
     /// Variables that switch off everything the CLI does besides talking to its
@@ -1105,7 +1105,7 @@ impl EngineWiring {
                 base_url_var: None,
                 // Named by the provider configuration below, so the CLI reads
                 // the ticket out of a variable that means nothing to the vendor
-                // — there is no chance of it being mistaken for a real key.
+                // - there is no chance of it being mistaken for a real key.
                 api_key_var: CODEX_TICKET_VAR.to_string(),
                 config_dir_var: "CODEX_HOME".to_string(),
                 isolation_env: Vec::new(),
@@ -1196,7 +1196,7 @@ impl ProviderAdapter {
     /// `addr` is the caller's decision, exactly as for the egress gateway:
     /// loopback in native mode, the container bridge address when the sandbox
     /// lives in its own namespace. It is a TCP socket rather than a unix socket
-    /// because a base URL override can only name one — which is why the ticket
+    /// because a base URL override can only name one - which is why the ticket
     /// is mandatory: on the loopback of a shared host, the ticket IS the peer
     /// check (§7.6).
     pub async fn bind(
@@ -1228,8 +1228,8 @@ impl ProviderAdapter {
         let client = reqwest::Client::builder()
             // The adapter's own route to the provider is the node's, not the
             // sandbox's; the sandbox has no route at all. `no_proxy` keeps the
-            // node's `HTTP(S)_PROXY` — which in a Code Studio deployment points
-            // at the egress gateway meant for sandboxes — from swallowing the
+            // node's `HTTP(S)_PROXY` - which in a Code Studio deployment points
+            // at the egress gateway meant for sandboxes - from swallowing the
             // one connection that already carries organization credentials.
             .timeout(UPSTREAM_TIMEOUT)
             .no_proxy()
@@ -1293,7 +1293,7 @@ pub struct AdapterConfig {
     /// inject it; `AgentCredential` takes ownership of this exact allocation and
     /// wipes it on drop, so there is never a second copy to leak.
     pub material: String,
-    /// Where the session CA is written for the sandbox to read — inside the
+    /// Where the session CA is written for the sandbox to read - inside the
     /// session's tmp directory (`paths::session_tmp_dir`).
     pub ca_path: PathBuf,
     /// Configuration directory handed to the CLI, per session and per engine.
@@ -1332,14 +1332,14 @@ impl AdapterHandle {
         &self.tickets
     }
 
-    /// The engine wiring this adapter was started with — the ticket's method
+    /// The engine wiring this adapter was started with - the ticket's method
     /// and path allowlist come from here, so the issuer and the validator read
     /// one table.
     pub fn wiring(&self) -> &EngineWiring {
         &self.wiring
     }
 
-    /// The base URL the CLI is pointed at — the adapter's own listening socket.
+    /// The base URL the CLI is pointed at - the adapter's own listening socket.
     pub fn base_url(&self) -> String {
         format!("https://{}", self.local_addr)
     }
@@ -1355,7 +1355,7 @@ impl AdapterHandle {
     /// isolation switches the vendor honours, and the session CA as the only
     /// extra trust anchor.
     ///
-    /// The organization's credential appears in NONE of these — that is the
+    /// The organization's credential appears in NONE of these - that is the
     /// property §24 tests by scanning the CLI process's mounts, environment and
     /// argv. Nothing else may be added here; a second variable carrying real key
     /// material would silently undo the whole design.
@@ -1404,9 +1404,9 @@ impl AdapterHandle {
 
 /// Starts the adapter for one engine of one session.
 ///
-/// Only `DelegationAuth::OrgCredential` reaches this function — the mode is
+/// Only `DelegationAuth::OrgCredential` reaches this function - the mode is
 /// decided from the resolved account's credential kind before anything is
-/// started — so a run that got here is one whose account holds an API key.
+/// started - so a run that got here is one whose account holds an API key.
 ///
 /// The order of the two steps is the contract:
 ///   1. the Phase 0B gate (an unverified engine never gets this far),
@@ -1498,7 +1498,7 @@ async fn serve_connection(
     // The connectivity probe is answered here, before the ticket is consulted:
     // it carries no authentication (so every ticket rule would reject it) and it
     // asks about the adapter, not about the provider. Nothing is forwarded, no
-    // budget is spent, and no denial is recorded — a session must not open with
+    // budget is spent, and no denial is recorded - a session must not open with
     // a refusal event for a request that was never going upstream.
     if inner
         .wiring
@@ -1718,7 +1718,7 @@ async fn forward(
 ///
 /// Both provider shapes report cumulative counters, in a JSON body or in SSE
 /// `data:` lines, so the running maximum is the honest reading. A response that
-/// reports nothing spends the request and byte budget and no tokens — an
+/// reports nothing spends the request and byte budget and no tokens - an
 /// invented estimate would be a number that looks measured and is not.
 #[derive(Default)]
 struct TokenMeter {
@@ -1808,7 +1808,7 @@ impl TokenMeter {
 }
 
 /// The model named in a request body, when there is one. A body without a model
-/// is not rejected here — the ticket's method and path allowlist still applies —
+/// is not rejected here - the ticket's method and path allowlist still applies -
 /// because not every provider call names a model (`/models`, `/health`).
 fn model_of(body: &[u8]) -> Option<String> {
     serde_json::from_slice::<serde_json::Value>(body)
@@ -2019,7 +2019,7 @@ mod tests {
         // An API key is the organization's, so it goes through the adapter and
         // the ticket is what meters it. A provider login IS the vendor session
         // in the CLI's own config directory, so pointing the CLI at an adapter
-        // would take that login away — the turn authenticates itself and the
+        // would take that login away - the turn authenticates itself and the
         // vendor reports what it spent.
         assert_eq!(
             DelegationAuth::for_credential(CredentialKind::ApiKey),
@@ -2143,7 +2143,7 @@ mod tests {
 
     /// The catalog offers `sonnet`; the CLI sends `claude-sonnet-4-5-<date>`.
     /// A ticket that only compared the two vocabularies literally refused every
-    /// request an operator could ever have configured — so the alias binds the
+    /// request an operator could ever have configured - so the alias binds the
     /// FAMILY, and nothing wider.
     #[test]
     fn a_ticket_for_a_vendor_alias_accepts_the_dated_id_the_cli_really_sends() {
@@ -2561,7 +2561,7 @@ mod tests {
             refusal.reason
         );
 
-        // The flag alone is not enough — the note is the audit trail.
+        // The flag alone is not enough - the note is the audit trail.
         crate::db::repository::set_setting(
             &db,
             &format!("{BASE_URL_OVERRIDE_VERIFIED_PREFIX}claude-code"),
@@ -2592,7 +2592,7 @@ mod tests {
     /// The organization's decision does not make codex's residual traffic go
     /// away. Phase 0B measured connections to chatgpt.com and api.github.com
     /// surviving the provider redirect, so the engine only runs where the
-    /// gateway sees them — and the refusal says exactly that, rather than
+    /// gateway sees them - and the refusal says exactly that, rather than
     /// "engine not available".
     #[test]
     fn codex_is_refused_where_nothing_watches_the_traffic_the_adapter_misses() {
@@ -2929,7 +2929,7 @@ mod tests {
         assert_eq!(first.status(), 200);
         let _ = first.text().await;
 
-        // The second call is refused BEFORE the provider is asked — the budget
+        // The second call is refused BEFORE the provider is asked - the budget
         // stops traffic rather than describing it afterwards.
         let second = client
             .post(&url)
@@ -2952,7 +2952,7 @@ mod tests {
     }
 
     /// A ticket belongs to ONE run. Two delegations of the same session hold
-    /// two tickets, and neither buys anything in the other's run — which is the
+    /// two tickets, and neither buys anything in the other's run - which is the
     /// property that makes a stolen ticket worth "what that run could already
     /// do" and nothing more (§7.5).
     #[test]

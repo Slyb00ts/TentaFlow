@@ -1,7 +1,7 @@
-# Manifest serwisu Apple TTS — natywny `AVSpeechSynthesizer` macOS/iOS.
+# Manifest serwisu Apple TTS - natywny `AVSpeechSynthesizer` macOS/iOS.
 # Glosy zainstalowane w systemie: Zosia (pl-PL), Daniel (en-GB),
 # Samantha (en-US), Karen (en-AU) i ~70 innych. Bez sieci, bez modelu na
-# dysku — caly silnik jest w systemie operacyjnym.
+# dysku - caly silnik jest w systemie operacyjnym.
 #
 # Implementacja: `tentaflow-desktop/macos/swift/MLXBridge/Sources/MLXBridge/Tts/AppleTtsEngine.swift`
 # (Swift dylib) + `tentaflow-core/src/tts/apple_tts.rs` (Rust TtsEngine).
@@ -11,7 +11,7 @@ id = "apple-tts"
 category = "tts"
 resource_kind = "ai"
 name = "Apple TTS"
-description_pl = "Natywny synteza mowy macOS/iOS przez AVSpeechSynthesizer. Polski glos Zosia bez instalacji."
+description_pl = "Natywna synteza mowy macOS/iOS przez AVSpeechSynthesizer. Polski głos Zosia bez instalacji."
 description_en = "Native macOS/iOS speech synthesis via AVSpeechSynthesizer. Polish Zosia voice built-in."
 homepage = "https://developer.apple.com/documentation/avfoundation/avspeechsynthesizer"
 license = "Proprietary (Apple system)"
@@ -23,7 +23,7 @@ version = "1.0.0"
 [deploy.native]
 platforms = ["macos", "ios"]
 runtime = "embedded"
-# Brak feature_flag — apple-tts (AVSpeechSynthesizer) jest ZAWSZE
+# Brak feature_flag - apple-tts (AVSpeechSynthesizer) jest ZAWSZE
 # wkompilowany na macOS/iOS, gated tylko przez target_os, nie przez Cargo
 # feature. Uzytkownik nie ma jak go wylaczyc i nie powinien.
 

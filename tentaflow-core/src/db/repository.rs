@@ -12,14 +12,14 @@ use std::collections::{BTreeMap, HashMap};
 /// Pozyskuje polaczenie z puli (writer pod pelne read+write).
 fn acquire(pool: &DbPool) -> Result<parking_lot::MutexGuard<'_, rusqlite::Connection>> {
     pool.write()
-        .map_err(|e| anyhow::anyhow!("Blad blokady bazy: {}", e))
+        .map_err(|e| anyhow::anyhow!("Błąd blokady bazy: {}", e))
 }
 
 /// Pooled read-only connection. Plain SELECT helpers use it so a list or lookup
 /// never queues behind the one process-wide writer mutex held by a slow write.
 fn acquire_read(pool: &DbPool) -> Result<crate::db::ReadGuard<'_>> {
     pool.read()
-        .map_err(|e| anyhow::anyhow!("Blad polaczenia odczytu: {}", e))
+        .map_err(|e| anyhow::anyhow!("Błąd połączenia odczytu: {}", e))
 }
 
 /// Public connection handle for the baseline-adopt path, which drives its whole
@@ -617,7 +617,7 @@ pub fn get_or_create_api_key_pepper(
     }
     // Genesis path is serialized in-process so two concurrent callers cannot each
     // generate and persist a different pepper (the loser's keys would stop
-    // verifying). Re-check under the lock — another thread may have just created
+    // verifying). Re-check under the lock - another thread may have just created
     // it. Cross-node divergence is a separate, documented case resolved by the
     // shared-secret LWW.
     static PEPPER_GENESIS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -741,7 +741,7 @@ pub fn create_api_key(
 
 /// Atomically creates an API key and (for `general` keys) seeds its explicit
 /// `resource_permissions` allowlist in ONE transaction. Either the key and all of
-/// its scopes commit together, or nothing does — a scope failure rolls back the
+/// its scopes commit together, or nothing does - a scope failure rolls back the
 /// key, so callers can never observe a half-created key with a partial allowlist.
 ///
 /// `scopes` are `(resource_type, resource_id, action)` triples, each written as an
@@ -837,7 +837,7 @@ pub fn create_api_key_with_scopes(
 /// 24-bit `key_prefix` is display-only and can collide across keys.
 /// Deletes the key and, in the same transaction, every right it held
 /// (`resource_permissions` rows with `subject_type = 'api_key'` of any
-/// resource type), each replicated as its own tombstone — a revoked key must
+/// resource type), each replicated as its own tombstone - a revoked key must
 /// not leave rights behind that a later key could never be told apart from.
 /// Returns the deleted key rows (0 or 1) and the `(resource_type,
 /// resource_id, action)` of each right removed.
@@ -1013,7 +1013,7 @@ pub fn set_setting(pool: &DbPool, key: &str, value: &str) -> Result<()> {
 
 /// Transaction-scoped core of `set_setting`, for a caller that already holds
 /// an open write transaction on `pool` (e.g. `config_bundle::apply_bundle`)
-/// and must not re-acquire the pool's connection — `DbPool::write()` is a
+/// and must not re-acquire the pool's connection - `DbPool::write()` is a
 /// plain, non-reentrant `Mutex`, so calling `set_setting(pool, ..)` mid-
 /// transaction on the same thread would self-deadlock.
 pub fn set_setting_tx(tx: &rusqlite::Transaction<'_>, key: &str, value: &str) -> Result<()> {
@@ -1077,7 +1077,7 @@ fn read_sync_permission_epoch_with_conn(conn: &rusqlite::Connection, org_id: &st
         .unwrap_or_else(|| "0".to_string());
     value
         .parse::<u64>()
-        .map_err(|e| anyhow::anyhow!("Nieprawidlowa epoka permissions sync: {}", e))
+        .map_err(|e| anyhow::anyhow!("Nieprawidłowa epoka permissions sync: {}", e))
 }
 
 pub fn bump_sync_permission_epoch(pool: &DbPool, org_id: &str) -> Result<u64> {
@@ -1139,8 +1139,8 @@ pub fn is_shared_secret_setting_key(key: &str) -> bool {
 /// Allowlist of NON-secret `settings` keys that replicate fleet-wide (stored
 /// plaintext, no re-encrypt). Deny-by-default: only genuinely shareable
 /// admin/fleet config is here. Node-local keys (node_*_key, jwt_secret,
-/// encryption_master_key, mesh.bind_* / advertise_excluded_interfaces — physical
-/// interface specific, mesh.bind_mode — coupled to bind_ipv4) and internal sync
+/// encryption_master_key, mesh.bind_* / advertise_excluded_interfaces - physical
+/// interface specific, mesh.bind_mode - coupled to bind_ipv4) and internal sync
 /// state (baseline_*, sync.permission_epoch:*) are deliberately EXCLUDED and
 /// must never be added here. Replicated through the same SharedSettingSecret
 /// resource kind (the apply path branches secret vs non-secret by key).
@@ -1500,7 +1500,7 @@ pub fn set_user_preferred_language(pool: &DbPool, user_id: &str, lang: Option<&s
     if let Some(code) = lang {
         if !SUPPORTED_USER_LANGUAGES.contains(&code) {
             return Err(anyhow::anyhow!(
-                "Nieobslugiwany kod jezyka: '{}' (dozwolone: {:?})",
+                "Nieobsługiwany kod języka: '{}' (dozwolone: {:?})",
                 code,
                 SUPPORTED_USER_LANGUAGES
             ));
@@ -1605,7 +1605,7 @@ pub fn delete_prompt(pool: &DbPool, id: i64) -> Result<()> {
 // --- Model Registry ---
 
 /// Usuwa wszystkie wpisy model_registry powiazane z danym serwisem.
-/// Wolane przy service_delete — bez tego stare modele MLX/llama.cpp zostaja
+/// Wolane przy service_delete - bez tego stare modele MLX/llama.cpp zostaja
 /// w GUI jako "Załadowane" mimo ze ich serwis juz nie istnieje.
 pub fn delete_model_entries_by_service(pool: &DbPool, service_id: i64) -> Result<usize> {
     let conn = acquire(pool)?;
@@ -1734,7 +1734,7 @@ pub fn resolve_model_alias_for_addon(
     // All reads + the (optional) denial write run in one transaction so
     // visibility / consumer / uses_alias state cannot mutate between the
     // permission check and the audit row. The transaction is read-only on
-    // the success path (no writes performed) — SQLite still allows it.
+    // the success path (no writes performed) - SQLite still allows it.
     let tx = conn.transaction()?;
 
     let alias_row: Option<DbModelAlias> = {
@@ -1750,7 +1750,7 @@ pub fn resolve_model_alias_for_addon(
         return Ok(None);
     };
 
-    // System bypass — legacy core routing paths.
+    // System bypass - legacy core routing paths.
     let Some(caller_id) = caller_addon_id else {
         tx.commit()?;
         return Ok(Some(alias_row));
@@ -1783,7 +1783,7 @@ pub fn resolve_model_alias_for_addon(
         .unwrap_or_else(|| "private".to_string());
 
     // Non-owner caller always needs an `addon_uses_alias` row with status
-    // granted/auto_granted — this is the per-addon declaration gate. The
+    // granted/auto_granted - this is the per-addon declaration gate. The
     // visibility tier on top adds an extra constraint for `restricted`
     // (must also be on the consumer whitelist) and short-circuits to deny
     // for `private`.
@@ -1869,7 +1869,7 @@ fn record_alias_resolve_denied_within_tx(
     // we can only emit a row when the alias exists. For the rare case
     // where the alias is missing (e.g. consumer racing against an
     // uninstall) we skip the alias_calls insert and rely on audit_log
-    // alone — both are written in the same tx so they stay consistent.
+    // alone - both are written in the same tx so they stay consistent.
     if let Some(alias_id) = alias_id {
         tx.execute(
             "INSERT INTO alias_calls \
@@ -1969,11 +1969,11 @@ impl std::fmt::Display for AliasPermissionDenied {
 impl std::error::Error for AliasPermissionDenied {}
 
 // =============================================================================
-// F1a §6.6 v0.6.0 Chunk C — visibility / consumers / uses_alias / uses_model
+// F1a §6.6 v0.6.0 Chunk C - visibility / consumers / uses_alias / uses_model
 // =============================================================================
 
 /// Sets per-alias visibility row (upsert). `visibility` must be one of
-/// `private`/`restricted`/`public` — caller (manifest parser) already
+/// `private`/`restricted`/`public` - caller (manifest parser) already
 /// validates the value, so an invalid input here is treated as a bug and
 /// surfaces as a SQLite CHECK error.
 pub fn set_alias_visibility_within_tx(
@@ -2028,7 +2028,7 @@ pub fn add_alias_consumer_within_tx(
 /// by an admin (`granted_by_user_id IS NULL`). Returns the list of revoked
 /// consumer ids so callers can emit audit entries. Admin-granted rows
 /// (`granted_by_user_id IS NOT NULL`) are preserved across manifest changes
-/// — only the operator can revoke them via M16. The DELETE is hard (not
+/// - only the operator can revoke them via M16. The DELETE is hard (not
 /// `revoked_at = now()`) because the row was synthesized from the manifest
 /// in the first place and is regenerated on every install pass; keeping it
 /// as a revoked tombstone would silently re-grant on the next install once
@@ -2065,7 +2065,7 @@ pub fn revoke_obsolete_manifest_consumers_within_tx(
 /// Looks up the alias name → (alias_id, visibility) tuple inside an active
 /// transaction. Returns `Ok(None)` when the alias is absent (consumer
 /// declared `[[uses_alias]]` for an alias whose owner addon is not yet
-/// installed — row stays `pending` until reconciliation runs).
+/// installed - row stays `pending` until reconciliation runs).
 pub fn lookup_alias_visibility_within_tx(
     tx: &rusqlite::Transaction<'_>,
     alias: &str,
@@ -2299,7 +2299,7 @@ pub fn reconcile_uses_alias_for_alias_within_tx(
 /// Writes one risk-class-A audit row for a reconciliation transition. The
 /// row carries the addon_id (consumer), the affected alias, and a JSON
 /// details blob with `before`/`after` statuses. This is the audit trail
-/// for §6.2.Y compliance — any pending→granted/denied transition driven
+/// for §6.2.Y compliance - any pending→granted/denied transition driven
 /// by an owner install must be traceable to the install event.
 pub fn audit_reconcile_uses_alias_within_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -2411,7 +2411,7 @@ pub fn audit_consumer_revoked_by_manifest_within_tx(
 }
 
 // =============================================================================
-// F1a §6.6 — direct model access control (visibility / consumers / uses_model).
+// F1a §6.6 - direct model access control (visibility / consumers / uses_model).
 // Mirrors the alias subtree above for the free-form `model_id` key. Models are
 // 2-state only (`restricted` default / `public`); there is no `private` level
 // because there is no per-model owner addon to scope it to.
@@ -2461,7 +2461,7 @@ pub fn add_model_consumer_within_tx(
     Ok(())
 }
 
-/// Revokes a consumer grant by stamping `revoked_at` (soft delete — the
+/// Revokes a consumer grant by stamping `revoked_at` (soft delete - the
 /// timeline must survive so the admin Access panel can show "granted then
 /// revoked"). No-op when the grant does not exist. Returns true when a row
 /// transitioned from active to revoked. Mirrors the alias consumer timeline.
@@ -2480,7 +2480,7 @@ pub fn revoke_model_consumer_within_tx(
 }
 
 /// Reads the current visibility for a model. Absence of a row defaults to
-/// `restricted` (closed by default — same policy the SQL DEFAULT enforces).
+/// `restricted` (closed by default - same policy the SQL DEFAULT enforces).
 pub fn lookup_model_visibility_within_tx(
     tx: &rusqlite::Transaction<'_>,
     model_id: &str,
@@ -2799,7 +2799,7 @@ pub fn list_addon_uses_alias(pool: &DbPool, addon_id: &str) -> Result<Vec<DbAddo
 
 /// Discovery view for the addon-facing `alias_list_available_v1` host function:
 /// every `[[uses_alias]]` declaration of `addon_id` joined LEFT with the
-/// resolved `model_aliases` row and its visibility. A LEFT join is deliberate —
+/// resolved `model_aliases` row and its visibility. A LEFT join is deliberate -
 /// a declaration whose owner addon is not installed yet stays `pending` with no
 /// alias row, and the addon should still see it (honest pending state) rather
 /// than have it silently vanish. `methods` is decoded from the JSON-array column
@@ -3066,7 +3066,7 @@ pub fn revoke_alias_consumer_audited(
     Ok(transitions)
 }
 
-/// Raw insert into `model_aliases` — bypasses chain check, JSON validation,
+/// Raw insert into `model_aliases` - bypasses chain check, JSON validation,
 /// alias-name collision. Available **only** in test builds so product code
 /// physically cannot reach it. Tests use it to seed known-CSV / known-empty
 /// rows that drive the migration / chain-guard tests.
@@ -3162,7 +3162,7 @@ fn alias_is_active_within_tx(
 /// and asks whether `name` already appears as their `target_model` or
 /// inside their `fallback_targets`. Catches the case where someone
 /// registers `child → real-model` first and then makes `real-model`
-/// itself an active alias — without this scan the second insert passes
+/// itself an active alias - without this scan the second insert passes
 /// the outbound check (its target/fallbacks are real models) but the
 /// runtime sees an active two-step chain.
 fn alias_is_inbound_target_within_tx(
@@ -3296,7 +3296,7 @@ fn capture_model_alias_delete_tx(tx: &rusqlite::Transaction<'_>, alias: &str) ->
 }
 
 /// Aliases the ledger is told about when it is seeded from the table: no
-/// addon-owned rows, and no platform alias still at its seed value — a node
+/// addon-owned rows, and no platform alias still at its seed value - a node
 /// restating its untouched defaults would otherwise win last-writer-wins over a
 /// binding an admin set elsewhere.
 fn replicable_model_aliases(conn: &rusqlite::Connection) -> Result<Vec<DbModelAlias>> {
@@ -3359,7 +3359,7 @@ pub fn backfill_model_alias_captures(pool: &DbPool) -> Result<usize> {
     Ok(rows.len())
 }
 
-/// Atomic create — chain check + insert under a single transaction so two
+/// Atomic create - chain check + insert under a single transaction so two
 /// concurrent admin writes cannot pass the validation independently and
 /// then jointly create an alias chain.
 pub fn create_model_alias_with_chain_check(
@@ -3382,7 +3382,7 @@ pub fn create_model_alias_with_chain_check(
     Ok(id)
 }
 
-/// Tx-level body of [`create_model_alias_with_chain_check`] — shared with
+/// Tx-level body of [`create_model_alias_with_chain_check`] - shared with
 /// writers that must mutate an alias atomically WITH another row (vision
 /// model publish registers the model and its alias in one transaction).
 pub(crate) fn create_model_alias_with_chain_check_tx(
@@ -3423,7 +3423,7 @@ pub(crate) fn create_model_alias_with_chain_check_tx(
     Ok(id)
 }
 
-/// Atomic update — same rationale as the create variant.
+/// Atomic update - same rationale as the create variant.
 pub fn update_model_alias_with_chain_check(
     pool: &DbPool,
     id: i64,
@@ -3448,7 +3448,7 @@ pub fn update_model_alias_with_chain_check(
     Ok(())
 }
 
-/// Tx-level body of [`update_model_alias_with_chain_check`] — see the create
+/// Tx-level body of [`update_model_alias_with_chain_check`] - see the create
 /// variant for why writers may need to compose this into a larger transaction.
 pub(crate) fn update_model_alias_with_chain_check_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -3576,7 +3576,7 @@ pub fn validate_alias_id(alias: &str) -> Result<()> {
 ///   another addon returns an error (cross-addon ownership conflict).
 /// - `manual` ignores `owner_id` (NULL is stored).
 ///
-/// Reactivation re-runs the chain check — a parked row may target a name
+/// Reactivation re-runs the chain check - a parked row may target a name
 /// that became an alias in the meantime; flipping `is_active = 1` without
 /// the check would create a forbidden alias-of-alias chain.
 ///
@@ -3607,7 +3607,7 @@ pub fn create_or_reactivate_model_alias(
 /// requested `is_active` state inside a single transaction. Used by the
 /// addon install path for gated aliases: the router must never observe an
 /// in-between window where a `gate=...` alias is active. Both the create
-/// and the deactivate audit rows are written in one tx — on failure the
+/// and the deactivate audit rows are written in one tx - on failure the
 /// alias does not appear at all.
 pub fn create_or_reactivate_model_alias_with_active(
     pool: &DbPool,
@@ -3644,7 +3644,7 @@ pub fn create_or_reactivate_model_alias_with_active(
 
 /// Same logic as `create_or_reactivate_model_alias`, but the caller owns
 /// the transaction. Used by batch installers (addon manifest registration)
-/// that need every alias write — including the audit row — to roll back
+/// that need every alias write - including the audit row - to roll back
 /// together on partial failure. `model_alias_changes` has no foreign key
 /// to `model_aliases` (audit trail is preserved across deletes), so the
 /// only reliable rollback is "tx never commits".
@@ -3698,7 +3698,7 @@ pub fn create_or_reactivate_model_alias_within_tx(
         );
     }
 
-    // Ownership guard — block silent take-over across owner_type boundaries.
+    // Ownership guard - block silent take-over across owner_type boundaries.
     // Cross-addon (addon→addon with different addon id) and manual↔addon
     // transitions all require explicit admin action (M16 reassign), never
     // a side effect of an install/reinstall.
@@ -3823,7 +3823,7 @@ pub fn set_alias_methods_within_tx(
 /// Sets the `is_active` flag on an alias selected by name.
 ///
 /// Reactivation (`is_active = true`) re-runs the same chain check as
-/// create/update — the row's target may have become an alias itself while
+/// create/update - the row's target may have become an alias itself while
 /// the flag was off, so a naive flag flip could resurrect a chain.
 /// Deactivation is always safe; an inactive row does not route.
 pub fn set_model_alias_active(pool: &DbPool, alias: &str, is_active: bool) -> Result<()> {
@@ -3892,7 +3892,7 @@ pub fn set_model_alias_active_audited_within_tx(
         rusqlite::params![is_active, alias],
     )?;
 
-    // Audit only when the row actually exists and the flag transitions —
+    // Audit only when the row actually exists and the flag transitions -
     // double-deactivate stays idempotent without churn in the changes log.
     if let Some((id, target, _, prev_active)) = existing {
         if prev_active != is_active {
@@ -4002,7 +4002,7 @@ pub fn update_cluster_member_rdma(
 
 /// Captures a cluster as it now stands (row present → Insert, gone → Delete).
 /// The WHOLE row travels, so a receiver upserts it wholesale instead of merging
-/// fields — the same shape `sync/core_materializer::apply_cluster` expects, and
+/// fields - the same shape `sync/core_materializer::apply_cluster` expects, and
 /// the one implementation both the live writes and the baseline reseed use.
 fn capture_cluster_tx(tx: &rusqlite::Transaction<'_>, cluster_id: &str) -> Result<()> {
     let row = tx
@@ -4097,7 +4097,7 @@ fn capture_cluster_tx(tx: &rusqlite::Transaction<'_>, cluster_id: &str) -> Resul
 
 /// Captures one membership as it now stands (present → Insert, gone → Delete).
 /// The resource_id is the (cluster_id, node_id) composite, not the table's
-/// rowid — two nodes hand the same rowid to different memberships.
+/// rowid - two nodes hand the same rowid to different memberships.
 fn capture_cluster_member_tx(
     tx: &rusqlite::Transaction<'_>,
     cluster_id: &str,
@@ -4239,7 +4239,7 @@ pub fn delete_cluster(pool: &DbPool, cluster_id: &str) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
     // The members go with the cluster through ON DELETE CASCADE, which mints no
-    // ledger operation of its own — read them BEFORE the delete so each one
+    // ledger operation of its own - read them BEFORE the delete so each one
     // still gets its own tombstone.
     let members: Vec<String> = {
         let mut stmt = tx.prepare("SELECT node_id FROM cluster_members WHERE cluster_id = ?1")?;
@@ -4273,7 +4273,7 @@ pub fn add_cluster_member(
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
     // UPSERT, nie INSERT OR REPLACE: REPLACE kasuje wiersz i wstawia nowy, wiec
-    // gubil kolumny spoza tej listy — konfiguracje RDMA (`rdma_*`) i `joined_at`.
+    // gubil kolumny spoza tej listy - konfiguracje RDMA (`rdma_*`) i `joined_at`.
     // Ponowne dodanie noda po cichu rozbrajalo klaster do deployu.
     //
     // NULLIF/COALESCE: puste pole znaczy "nie podano", nie "wyczysc". Dodanie
@@ -4296,7 +4296,7 @@ pub fn add_cluster_member(
 }
 
 /// Aktualizuje TYLKO kolumny interfejsu wybranego czlonka (po tescie polaczen).
-/// Nie rusza `role`/`joined_at` — w przeciwienstwie do `add_cluster_member`
+/// Nie rusza `role`/`joined_at` - w przeciwienstwie do `add_cluster_member`
 /// (INSERT OR REPLACE), ktory zresetowalby date dolaczenia.
 pub fn update_cluster_member_interface(
     pool: &DbPool,
@@ -4353,7 +4353,7 @@ pub fn remove_cluster_member(pool: &DbPool, cluster_id: &str, node_id: &str) -> 
     Ok(())
 }
 
-/// Lista klastrow z agregatem liczby czlonkow. Liczba online nie jest w DB —
+/// Lista klastrow z agregatem liczby czlonkow. Liczba online nie jest w DB -
 /// wylicza ja handler z peer_store.
 pub fn list_clusters_with_counts(
     pool: &DbPool,
@@ -4508,7 +4508,7 @@ pub fn upsert_cluster_deployment(
 /// Dedup input dla `service_list`: dla WSZYSTKICH zywych (deploying/running)
 /// distributed-deploymentow zwraca (a) zbior `deployment_cluster_id` (klucz
 /// canonicznego placeholder-a koordynatora, ktory `active_deploy_id` na nim
-/// nosi) oraz (b) zbior trojek `(node_id, engine_id, serve_port)` czlonkow —
+/// nosi) oraz (b) zbior trojek `(node_id, engine_id, serve_port)` czlonkow -
 /// per-node wpisy serwisow czlonkow (head + workery) sa po tym kluczu UKRYWANE
 /// z listy, zeby user widzial jeden spojny wpis klastra zamiast N kontenerow.
 /// Port pochodzi z `cluster_deployments.port` (serve_port headu), pod ktorym
@@ -4516,7 +4516,7 @@ pub fn upsert_cluster_deployment(
 /// wiec runtime_port kazdego wpisu-czlonka == serve_port. Dolaczenie portu do
 /// klucza sprawia, ze standalone-serwis tego samego enginu na wezle-czlonku
 /// (inny, unikalny port) NIE jest bledna ukrywany. Uzywa wspoldzielonego `conn`
-/// (service_list trzyma read-guard — brak osobnego `acquire`, brak ryzyka
+/// (service_list trzyma read-guard - brak osobnego `acquire`, brak ryzyka
 /// zaklinowania puli).
 #[allow(clippy::type_complexity)]
 pub fn cluster_service_dedup_keys(
@@ -4612,7 +4612,7 @@ pub fn delete_cluster_deployment(pool: &DbPool, deployment_cluster_id: &str) -> 
 }
 
 /// First LIVE distributed deployment of a cluster (`deploying`/`running`). Used
-/// to reject a second deploy on the same cluster — a node has one GPU set, so two
+/// to reject a second deploy on the same cluster - a node has one GPU set, so two
 /// TP deployments would collide on GPU + host ports. A `failed` deployment is NOT
 /// live (it gets auto-cleared on redeploy), so it does not block.
 pub fn active_cluster_deployment(
@@ -4632,7 +4632,7 @@ pub fn active_cluster_deployment(
 
 /// Wszystkie deploymenty klastra o podanych statusach, niezaleznie od klastra.
 /// Uzywane przy starcie procesu (rekoncyliacja osieroconych) i przez petle
-/// zdrowia — te sciezki nie znaja `cluster_id` z gory.
+/// zdrowia - te sciezki nie znaja `cluster_id` z gory.
 pub fn cluster_deployments_by_status(
     pool: &DbPool,
     statuses: &[&str],
@@ -4659,7 +4659,7 @@ pub fn cluster_deployments_by_status(
     Ok(rows)
 }
 
-/// All `failed` distributed deployments of a cluster — cleared (best-effort
+/// All `failed` distributed deployments of a cluster - cleared (best-effort
 /// teardown + delete) before a fresh deploy so a stale failed record never blocks
 /// a redeploy.
 pub fn failed_cluster_deployments(
@@ -4677,7 +4677,7 @@ pub fn failed_cluster_deployments(
     Ok(rows)
 }
 
-/// Czlonkowie wszystkich klastrow — uzywane przez executor mesh do ustalenia,
+/// Czlonkowie wszystkich klastrow - uzywane przez executor mesh do ustalenia,
 /// ktore nody naleza do klastra objetego komenda.
 pub fn list_all_cluster_members(pool: &DbPool) -> Result<Vec<DbClusterMember>> {
     let conn = acquire(pool)?;
@@ -4768,7 +4768,7 @@ pub fn get_default_flow_for_service_type(
 
 pub fn get_flow_for_model(pool: &DbPool, model_name: &str) -> Result<Option<DbFlow>> {
     let conn = acquire(pool)?;
-    // Bug 5 (LIKE wildcard) — `model_pattern` to glob z `*` jako jedynym
+    // Bug 5 (LIKE wildcard) - `model_pattern` to glob z `*` jako jedynym
     // wildcardem. Bez ochrony znaki LIKE `_`/`%`/`\` we wzorcu (a engine-flow
     // published-name to `{addon_id}:{id}`, gdzie `_` jest legalne) działałyby
     // jako wildcardy LIKE: `col_a` zmatchowałby `colXa`. Escapujemy je tu w SQL:
@@ -4789,7 +4789,7 @@ pub fn get_flow_for_model(pool: &DbPool, model_name: &str) -> Result<Option<DbFl
 
 /// Zwraca id flow o podanej `published_model_name` (UNIQUE w `flows`) albo
 /// `None`. Używane przy idempotentnej (re)rejestracji engine-flow addona oraz
-/// przy cleanupie przy uninstall — pozwala znaleźć dokładnie ten flow, który
+/// przy cleanupie przy uninstall - pozwala znaleźć dokładnie ten flow, który
 /// instancja opublikowała pod swoją unikalną nazwą.
 pub fn get_flow_id_by_published_model_name(
     pool: &DbPool,
@@ -4849,7 +4849,7 @@ fn field_optional_i64(value: Option<i64>) -> crate::sync::ledger::FieldValue {
         .unwrap_or(crate::sync::ledger::FieldValue::Null)
 }
 
-/// Encode a real (f64) as `FieldValue::Decimal` — an exact decimal string — so the
+/// Encode a real (f64) as `FieldValue::Decimal` - an exact decimal string - so the
 /// wire carries the full precision instead of a lossy integer cast.
 fn field_f64(value: f64) -> crate::sync::ledger::FieldValue {
     crate::sync::ledger::FieldValue::Decimal(value.to_string())
@@ -5410,7 +5410,7 @@ fn compliance_processor_fields(
 /// capture, one per live row, through the canonical capture path
 /// (`record_core_capture_for_org_tx`). Each capture mints a fresh monotonic HLC
 /// and inherits the live baseline epoch, so the baseline reset replicates the
-/// present snapshot — not the historical write journal — with strictly
+/// present snapshot - not the historical write journal - with strictly
 /// increasing, distinct timestamps. The reset wipes the ledger first, so this is
 /// idempotent: a re-run after a crash simply re-emits the same snapshot into an
 /// empty outbox. Returns the number of captures written.
@@ -5430,7 +5430,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
     let tx = conn.transaction()?;
     let mut emitted = 0usize;
     // Bus rows are read here (harmless SELECTs inside the tx already held)
-    // but published AFTER this function drops its `acquire(pool)` guard —
+    // but published AFTER this function drops its `acquire(pool)` guard -
     // see the note below the loop. Collected here so the loop below stays
     // one flat match over `CORE_SYNC_DESCRIPTORS` like every other arm.
     let mut bus_topics_to_publish: Vec<DbBusTopic> = Vec::new();
@@ -7264,7 +7264,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             // for these two resources are the IMMEDIATE-PUBLISH path
             // (`publish_bus_topic_capture` / `SqliteLedgerAssignmentStore::
             // propose`), never the `__tentaflow_core_sync_captures` journal
-            // every other arm above uses — `bus_topics` deliberately has NO
+            // every other arm above uses - `bus_topics` deliberately has NO
             // FK to `organizations` (see `bus_topic_write_capture`'s doc:
             // test topics live under orgs like "org-1" that never exist in
             // `organizations`), so routing these through
@@ -7272,7 +7272,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
             // FK error for exactly the rows this table is allowed to hold.
             // Rows are only READ here (harmless inside this tx); the actual
             // publish happens after the loop, once `conn`'s guard on the
-            // one process-wide writer mutex is dropped — `publish_bus_topic_
+            // one process-wide writer mutex is dropped - `publish_bus_topic_
             // capture`/`propose` each re-`acquire(pool)` internally, and
             // `parking_lot::Mutex` is not reentrant (`acquire`'s own doc:
             // a held guard + any other `repository` call on the same pool
@@ -7442,18 +7442,18 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
 
     tx.commit()?;
     // Release the writer-mutex guard before the immediate-publish calls
-    // below re-acquire it (see the K::BusTopic doc above) — `conn` must not
+    // below re-acquire it (see the K::BusTopic doc above) - `conn` must not
     // merely go out of scope at function end, it must be gone BEFORE the
     // next line runs.
     drop(conn);
 
     for row in &bus_topics_to_publish {
-        // `Insert` regardless of the row's own history — same upsert
+        // `Insert` regardless of the row's own history - same upsert
         // convention `SqliteLedgerAssignmentStore::propose` documents for
         // its own resource, and every non-bus arm above uses too.
         // Uninitialized sync runtime (baseline-adopt run before mesh sync
         // starts) is a silent no-op here (`Ok(None)`), matching every other
-        // best-effort skip in this function — never fails the whole reseed.
+        // best-effort skip in this function - never fails the whole reseed.
         if crate::db::repository::publish_bus_topic_capture(
             pool,
             row,
@@ -7470,7 +7470,7 @@ pub fn reseed_core_state_from_current_rows(pool: &DbPool) -> Result<usize> {
         for row in bus_assignments_to_publish {
             let assignment = crate::bus::replication::assignment::PartitionAssignment::from(row);
             // `propose` errors when the sync runtime is not initialized
-            // (`ok_or_else` on a `None` capture) — unlike `publish_bus_topic_
+            // (`ok_or_else` on a `None` capture) - unlike `publish_bus_topic_
             // capture`'s graceful `Ok(None)`, so that case is treated the
             // same way here explicitly rather than bailing the whole reseed
             // out via `?` on one skipped resource.
@@ -7705,7 +7705,7 @@ pub(crate) fn record_core_capture_for_org_tx(
     let resource_id = resource_id.into();
     // Mint the HLC inside this write transaction so the capture row, the ledger
     // operation drained from it, and the local resource-version index all share
-    // one timestamp — the originating instant of this write.
+    // one timestamp - the originating instant of this write.
     let hlc = crate::sync::runtime::core_hlc_now();
     let epoch = crate::sync::runtime::core_epoch();
     let descriptor = crate::sync::core_registry::descriptor_for_kind(kind);
@@ -7793,7 +7793,7 @@ fn group_member_resource_id(group_id: &str, user_id: &str) -> String {
 }
 
 /// Replicated field set for an `api_keys` row. `last_used_at` is deliberately
-/// omitted — it is node-local usage state (mirrors skills' use_count/last_used_at)
+/// omitted - it is node-local usage state (mirrors skills' use_count/last_used_at)
 /// and the materializer preserves the local value on UPSERT.
 fn api_key_changed_fields(
     key_verifier: &str,
@@ -7829,7 +7829,7 @@ fn api_key_changed_fields(
 /// (resource_type, resource_id, subject_type, subject_id) map to one length-
 /// prefixed key so distinct rules never collide and each gets its own LWW slot.
 ///
-/// UNCHANGED by migration 168 — every EXISTING caller (models/flows/addons/
+/// UNCHANGED by migration 168 - every EXISTING caller (models/flows/addons/
 /// API-key scopes via `set`/`clear`, and a `'*'`-action bus topic row) still
 /// resolves to this exact 4-segment shape, so an already-replicated op's
 /// sync/LWW key never moves. `resource_permission_resource_id_for_action`
@@ -7852,12 +7852,12 @@ fn resource_permission_resource_id(
 /// migration 168, `topic-acl-actions`: the sync/LWW key for an action-scoped
 /// grant. `action = "*"` (every pre-168 row, and every non-bus resource type,
 /// which never calls the action-aware repository functions) resolves to the
-/// EXACT SAME 4-segment id `resource_permission_resource_id` always has —
+/// EXACT SAME 4-segment id `resource_permission_resource_id` always has -
 /// full backward compatibility for anything that never asked for an action
 /// dimension. A genuinely action-scoped row (`"read"`/`"write"`/`"admin"`)
 /// gets its OWN 5-segment id instead, so independent read/write/admin grants
 /// for the SAME (resource, subject) pair land in DIFFERENT ledger LWW slots
-/// — without this, a `write` deny and a later `read` allow for the same
+/// - without this, a `write` deny and a later `read` allow for the same
 /// subject would contend for one slot and the newer HLC could silently drop
 /// the other action's row on a replica.
 fn resource_permission_resource_id_for_action(
@@ -8258,7 +8258,7 @@ pub fn update_flow_with_snapshot(
             None,
         )?;
 
-        // Prune — zostawiamy tylko FLOW_VERSIONS_KEEP najnowszych. Pruned rows are
+        // Prune - zostawiamy tylko FLOW_VERSIONS_KEEP najnowszych. Pruned rows are
         // emitted as Delete captures so peers drop the same trimmed snapshots.
         let pruned: Vec<String> = {
             let mut stmt = tx.prepare(
@@ -8391,12 +8391,12 @@ pub fn create_flow_model_binding(
     Ok(id)
 }
 
-/// RAG E2.0 (bug 3 — rejestracja atomowa) — (re)rejestruje engine-flow jako
+/// RAG E2.0 (bug 3 - rejestracja atomowa) - (re)rejestruje engine-flow jako
 /// published model + wiązanie W JEDNEJ TRANSAKCJI. Gdy flow o tej
 /// `published_model_name` już istnieje, AKTUALIZUJE go W MIEJSCU (zachowuje
 /// `flows.id`) i upsertuje jego wiązanie; w przeciwnym razie wstawia nowy komplet.
 /// Brak okna „flow bez wiązania" / „model niedostępny": albo widoczny jest stary
-/// komplet, albo nowy komplet — nigdy stan pośredni. Zwraca id flow.
+/// komplet, albo nowy komplet - nigdy stan pośredni. Zwraca id flow.
 ///
 /// `published_model_name` jest UNIQUE w `flows`, więc dopasowanie wskazuje
 /// dokładnie poprzednią rejestrację tej instancji (idempotencja
@@ -8406,7 +8406,7 @@ pub fn create_flow_model_binding(
 /// wiersze historii) naruszałoby FK przy upgrade używanej instancji. Zachowanie
 /// `id` utrzymuje historię wykonań spójną i pozwala bezpiecznie re-rejestrować
 /// Published-name'y wszystkich flow addona `addon_id` (prefiks `<addon_id>:`).
-/// Filtr po prefiksie liczony w Rust, nie przez `LIKE` — `_` jest w `LIKE`
+/// Filtr po prefiksie liczony w Rust, nie przez `LIKE` - `_` jest w `LIKE`
 /// wieloznacznikiem, wiec id addona z podkresleniem dopasowywaloby cudze wiersze.
 pub fn list_engine_flow_published_names(pool: &DbPool, addon_id: &str) -> Result<Vec<String>> {
     let conn = acquire(pool)?;
@@ -8440,7 +8440,7 @@ pub fn register_engine_flow_atomic(
         .optional()?;
 
     let flow_id = if let Some(existing_id) = existing_flow_id {
-        // (1a) Aktualizacja w miejscu — zachowujemy id, więc FK z flow_executions
+        // (1a) Aktualizacja w miejscu - zachowujemy id, więc FK z flow_executions
         // (bez CASCADE) pozostaje spełniony, a historia wykonań nie znika.
         tx.execute(
             "UPDATE flows SET name = ?2, description = ?3, is_default = ?4, service_type = ?5, \
@@ -8494,7 +8494,7 @@ pub fn register_engine_flow_atomic(
     };
 
     // (2) Upsert wiązania modelu na published-name. Wiązanie jest identyfikowane
-    // przez (unikalny) `model_pattern == published_model_name` — re-rejestracja
+    // przez (unikalny) `model_pattern == published_model_name` - re-rejestracja
     // utrzymuje pojedynczy wiersz wiązania i tylko podmienia `flow_id`/priorytet,
     // bez delete+insert (spójny binding, brak osieroconych wierszy).
     let existing_binding_id: Option<String> = tx
@@ -8566,7 +8566,7 @@ pub fn update_flow_model_binding(
 }
 
 /// Kasuje wiązania modelu po dokładnym `model_pattern` (nie glob). Używane przy
-/// uninstall engine-flow addona — `published_model_name` jest unikalny per
+/// uninstall engine-flow addona - `published_model_name` jest unikalny per
 /// instancja, więc kasuje wyłącznie wiązanie tej instancji. Zwraca liczbę
 /// skasowanych wierszy.
 pub fn delete_flow_model_binding_for_pattern(pool: &DbPool, model_pattern: &str) -> Result<usize> {
@@ -8820,7 +8820,7 @@ pub fn get_skill(pool: &DbPool, id: &str) -> Result<Option<DbSkill>> {
     Ok(result)
 }
 
-/// Names are soft-unique (no UNIQUE constraint — sync); pick the oldest row
+/// Names are soft-unique (no UNIQUE constraint - sync); pick the oldest row
 /// deterministically when concurrent nodes minted the same name.
 pub fn get_skill_by_name(pool: &DbPool, name: &str) -> Result<Option<DbSkill>> {
     let conn = acquire(pool)?;
@@ -8836,7 +8836,7 @@ pub fn get_skill_by_name(pool: &DbPool, name: &str) -> Result<Option<DbSkill>> {
 /// Records one use of a skill: bumps `use_count` and stamps `last_used_at`.
 /// Called when `core.skill_view` loads a skill into an agent turn. `use_count`
 /// and `last_used_at` are local-only columns (the upsert path preserves them on
-/// conflict), so this write is intentionally NOT a sync capture — a skill's
+/// conflict), so this write is intentionally NOT a sync capture - a skill's
 /// usage statistics are per-node and never replicated. Returns true when a row
 /// was updated.
 pub fn bump_skill_use(pool: &DbPool, id: &str) -> Result<bool> {
@@ -8893,7 +8893,7 @@ pub fn upsert_skill(pool: &DbPool, params: &SkillParams<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Deletes a skill (reference files go via FK cascade — locally and on every
+/// Deletes a skill (reference files go via FK cascade - locally and on every
 /// receiver, so no per-file tombstones are emitted). Returns true when a row
 /// was removed.
 pub fn delete_skill(pool: &DbPool, id: &str) -> Result<bool> {
@@ -9034,12 +9034,12 @@ pub fn replace_skill_files(
     Ok(())
 }
 
-// --- Skills curator snapshots (Harness §3.2 — reversible apply) ---
+// --- Skills curator snapshots (Harness §3.2 - reversible apply) ---
 
 /// Persists one pre-apply snapshot for a curator proposal. The header row carries
 /// the approved proposal JSON; each `rows` entry is the verbatim pre-apply state of
 /// a skill the apply step will touch (`existed=false` for an umbrella target the
-/// apply will create). Snapshot rows are node-local runtime state — not captured for
+/// apply will create). Snapshot rows are node-local runtime state - not captured for
 /// sync. Returns nothing; the caller already holds the snapshot id.
 pub fn create_curator_snapshot(
     pool: &DbPool,
@@ -9792,7 +9792,7 @@ pub fn get_agent_on(conn: &rusqlite::Connection, id: &str) -> Result<Option<DbAg
     Ok(result)
 }
 
-/// Names are soft-unique (no UNIQUE constraint — sync); pick the oldest row
+/// Names are soft-unique (no UNIQUE constraint - sync); pick the oldest row
 /// deterministically when concurrent nodes minted the same name.
 pub fn get_agent_by_name(pool: &DbPool, name: &str) -> Result<Option<DbAgent>> {
     let conn = acquire(pool)?;
@@ -9997,7 +9997,7 @@ pub fn cancel_active_agent_run(pool: &DbPool, id: &str) -> Result<bool> {
     Ok(rows > 0)
 }
 
-/// Bumps `last_heartbeat_at` without touching status — the liveness ping a
+/// Bumps `last_heartbeat_at` without touching status - the liveness ping a
 /// long-running task sends while it works (and while parked in `waiting_user`).
 pub fn touch_agent_run_heartbeat(pool: &DbPool, id: &str) -> Result<bool> {
     let conn = acquire(pool)?;
@@ -10056,7 +10056,7 @@ pub fn list_agent_runs(pool: &DbPool, filter: &AgentRunListFilter<'_>) -> Result
     Ok(rows)
 }
 
-/// Active runs are everything not in a terminal state — the set the
+/// Active runs are everything not in a terminal state - the set the
 /// `AgentRunManager` rehydrates and the dashboard shows as "in flight".
 pub fn list_active_agent_runs(pool: &DbPool) -> Result<Vec<DbAgentRun>> {
     let conn = acquire_read(pool)?;
@@ -10072,7 +10072,7 @@ pub fn list_active_agent_runs(pool: &DbPool) -> Result<Vec<DbAgentRun>> {
     Ok(rows)
 }
 
-/// Children of a run, oldest first — the spawn tree a parent walks in
+/// Children of a run, oldest first - the spawn tree a parent walks in
 /// `agent_wait` and the dashboard renders under its parent.
 pub fn list_agent_runs_by_parent(pool: &DbPool, parent_run_id: &str) -> Result<Vec<DbAgentRun>> {
     list_agent_runs(
@@ -10084,7 +10084,7 @@ pub fn list_agent_runs_by_parent(pool: &DbPool, parent_run_id: &str) -> Result<V
     )
 }
 
-// --- Agent mailbox (runtime, not synced — Harness §3.6 level 2) ---
+// --- Agent mailbox (runtime, not synced - Harness §3.6 level 2) ---
 
 const AGENT_MAILBOX_COLS: &str =
     "id, run_id, target_session_id, target_agent_id, payload, created_at, delivered_at";
@@ -10102,7 +10102,7 @@ fn row_to_agent_mailbox(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbAgentMail
 }
 
 /// Enqueues a mailbox entry for a finished child run. The caller owns `id` (a
-/// fresh UUID). At least one target should be set or the row is unreachable —
+/// fresh UUID). At least one target should be set or the row is unreachable -
 /// the manager only enqueues when a target exists.
 pub fn enqueue_mailbox(pool: &DbPool, entry: &NewAgentMailboxEntry<'_>) -> Result<()> {
     let conn = acquire(pool)?;
@@ -10121,7 +10121,7 @@ pub fn enqueue_mailbox(pool: &DbPool, entry: &NewAgentMailboxEntry<'_>) -> Resul
     Ok(())
 }
 
-/// Undelivered entries addressed to a chat session, oldest first — drained by
+/// Undelivered entries addressed to a chat session, oldest first - drained by
 /// `agent_context` when it primes a run for that session.
 pub fn list_undelivered_mailbox_for_session(
     pool: &DbPool,
@@ -10139,7 +10139,7 @@ pub fn list_undelivered_mailbox_for_session(
     Ok(rows)
 }
 
-/// Undelivered entries addressed to an agent, oldest first — drained by
+/// Undelivered entries addressed to an agent, oldest first - drained by
 /// `agent_context` when it primes a run for that agent.
 pub fn list_undelivered_mailbox_for_agent(
     pool: &DbPool,
@@ -10201,7 +10201,7 @@ pub fn purge_agent_runtime_before(
     let tx = conn.transaction()?;
     // Org match: exact org_id, plus NULL org_id for the default org (legacy /
     // unattended runs that never carried an org are governed by the default
-    // policy). Only terminal runs are redacted — a live run keeps its
+    // policy). Only terminal runs are redacted - a live run keeps its
     // prompt/log; an already-redacted run is skipped so the count reflects
     // newly-redacted rows.
     let org_match = "(org_id = ?1 OR (?2 AND org_id IS NULL))";
@@ -11080,7 +11080,7 @@ pub(crate) fn token_usage_id(
 
 /// Deterministyczne id limitu z krotki scope. Dzieki temu te same logicznie
 /// kwoty (np. dwie utworzone na tym samym/roznych wezlach) kolapsuja do jednego
-/// wiersza (lokalnie i cross-node przez LWW), zamiast duplikowac sie — SQLite
+/// wiersza (lokalnie i cross-node przez LWW), zamiast duplikowac sie - SQLite
 /// `UNIQUE` traktuje NULL jako rozne, wiec sam constraint by ich nie zlapal.
 /// `*` to sentinel braku podmiotu/modelu (org-scope, brak ograniczenia modelu).
 fn token_quota_id(
@@ -11141,7 +11141,7 @@ pub fn token_usage_changed_fields(
     fields
 }
 
-/// Delta zuzycia dla jednego wiersza `token_usage_daily` — wszystkie pola sa
+/// Delta zuzycia dla jednego wiersza `token_usage_daily` - wszystkie pola sa
 /// PRZYROSTAMI do doliczenia, nie stanami absolutnymi. Jedna struktura obsluguje
 /// kazda modalnosc (chat/embedding/STT), bo wiersz dzienny moze mieszac pola.
 pub(crate) struct TokenUsageDelta<'a> {
@@ -11159,7 +11159,7 @@ pub(crate) struct TokenUsageDelta<'a> {
 
 /// JEDNA implementacja UPSERT-a licznika zuzycia (INSERT .. ON CONFLICT dodaje
 /// kazde pole). Tokeny embeddingow i audio NIE wliczaja sie do `total_tokens`
-/// (`total = prompt + completion`) — to inne modalnosci niz chat LLM.
+/// (`total = prompt + completion`) - to inne modalnosci niz chat LLM.
 pub(crate) fn bump_token_usage_delta_on_tx(
     tx: &rusqlite::Transaction<'_>,
     delta: &TokenUsageDelta<'_>,
@@ -11261,7 +11261,7 @@ pub fn primary_org_for_user(pool: &DbPool, user_id: Option<&str>) -> String {
     .unwrap_or(default)
 }
 
-/// Lokalny UPSERT zuzycia generacji obrazow — kumuluje liczbe wygenerowanych
+/// Lokalny UPSERT zuzycia generacji obrazow - kumuluje liczbe wygenerowanych
 /// obrazow. Sciezka goraca, BEZ capture (flusher emituje capture batchem).
 pub fn bump_image_usage(
     pool: &DbPool,
@@ -11556,7 +11556,7 @@ pub fn list_token_quotas(pool: &DbPool, org_id: &str) -> Result<Vec<TokenQuota>>
     Ok(rows)
 }
 
-/// Wszystkie aktywne limity wszystkich organizacji — koordynator dzierzaw musi
+/// Wszystkie aktywne limity wszystkich organizacji - koordynator dzierzaw musi
 /// widziec limity miedzy organizacjami, zeby przydzielic pule tokenow per org.
 pub fn list_all_active_token_quotas(pool: &DbPool) -> Result<Vec<TokenQuota>> {
     let conn = acquire_read(pool)?;
@@ -11740,7 +11740,7 @@ pub fn global_usage_for_quota(pool: &DbPool, quota: &TokenQuota, period_key: &st
     };
 
     // Dla scope='model' subject_clause juz wiaze model_id (= subject_id), wiec
-    // dodatkowe ograniczenie model_id byloby sprzeczne (zawsze 0) — pomijamy je.
+    // dodatkowe ograniczenie model_id byloby sprzeczne (zawsze 0) - pomijamy je.
     let has_model = quota.model_id.is_some() && quota.scope_type != "model";
     let model_clause = if has_model {
         if bind_subject {
@@ -11852,7 +11852,7 @@ pub fn usage_summary(
     } else {
         "usage_day = ?2"
     };
-    // group="group" odlozone na pozniej — domyslnie grupujemy po uzytkowniku.
+    // group="group" odlozone na pozniej - domyslnie grupujemy po uzytkowniku.
     let group_col = match group_by {
         "model" => "model_id",
         "day" => "usage_day",
@@ -12256,7 +12256,7 @@ pub fn bump_model_metrics_rollup(
     Ok(())
 }
 
-/// Jak `bump_model_metrics_rollup`, ale na CUDZEJ transakcji — flush batchowy
+/// Jak `bump_model_metrics_rollup`, ale na CUDZEJ transakcji - flush batchowy
 /// metrics-workera wpisuje wiele kubelkow w jednym COMMIT-cie.
 pub(crate) fn bump_model_metrics_rollup_on_tx(
     tx: &rusqlite::Transaction<'_>,
@@ -12294,7 +12294,7 @@ pub(crate) fn bump_model_metrics_rollup_on_tx(
 }
 
 /// Otwiera jedna transakcje IMMEDIATE na pisarzu i przekazuje ja callbackowi.
-/// Wszystko co callback zapisze, laduje albo w calosci, albo w nic — tak flush
+/// Wszystko co callback zapisze, laduje albo w calosci, albo w nic - tak flush
 /// metrics-workera atomizuje cala partie inkrementacji.
 pub(crate) fn with_writer_tx<T>(
     pool: &DbPool,
@@ -12472,7 +12472,7 @@ pub fn upsert_model_pricing(
 /// Upsert pricing while MERGING with any existing row: a `None` field keeps the
 /// current stored value (or `0.0` when no row exists yet), so a partial edit that
 /// sets only e.g. `prompt_per_1k` never zeroes the other prices. Returns `false`
-/// without touching the DB when every field is `None` (nothing to persist — avoids
+/// without touching the DB when every field is `None` (nothing to persist - avoids
 /// creating an all-zero row that would hide `missing_pricing` in metrics).
 ///
 /// Read-modify-write: for admin-edited pricing the tiny race between the read and
@@ -12802,11 +12802,11 @@ pub fn create_flow_execution(pool: &DbPool, exec: &NewFlowExecution<'_>) -> Resu
 }
 
 /// Closes a run's audit row. `model` is the model the run's last LLM call
-/// resolved to — only known now, not at insert — and is `None` for a flow that
+/// resolved to - only known now, not at insert - and is `None` for a flow that
 /// called no model (spec invariant 6: a gap, not a guess). `result_metadata`
 /// is the domain-specific JSON blob (migration v139, `flow_executions.result_metadata_json`)
-/// the run produced — also only known at finalization, e.g. exam type or
-/// patient pseudonym for CMC SILESIA — and `None` when the run's flow wrote
+/// the run produced - also only known at finalization, e.g. exam type or
+/// patient pseudonym for CMC SILESIA - and `None` when the run's flow wrote
 /// none.
 pub fn update_flow_execution(
     pool: &DbPool,
@@ -13031,7 +13031,7 @@ pub fn delete_registry(pool: &DbPool, id: i64) -> Result<usize> {
 }
 
 // =============================================================================
-// User Accounts (tabela user_accounts — migracja 14)
+// User Accounts (tabela user_accounts - migracja 14)
 // =============================================================================
 
 /// Mapowanie wiersza na UserAccount
@@ -13065,7 +13065,7 @@ const USER_ACCOUNT_COLS: &str =
 pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
     let role = match role {
         "user" | "power_user" | "admin" => role,
-        _ => anyhow::bail!("Nieprawidlowa rola: {}", role),
+        _ => anyhow::bail!("Nieprawidłowa rola: {}", role),
     };
     let is_admin = role == "admin";
     let mut conn = acquire(pool)?;
@@ -13096,7 +13096,7 @@ pub fn set_user_role(pool: &DbPool, user_id: &str, role: &str) -> Result<()> {
 }
 
 /// Zwraca `(role, is_admin)` uzytkownika z `user_accounts` lub `None` gdy nie istnieje.
-/// Zrodlo prawdy o rolach userow to baza CORE — ML Studio nie trzyma wlasnej kopii rol.
+/// Zrodlo prawdy o rolach userow to baza CORE - ML Studio nie trzyma wlasnej kopii rol.
 pub fn get_user_role(pool: &DbPool, user_id: &str) -> Result<Option<(String, bool)>> {
     let conn = acquire_read(pool)?;
     let result = conn
@@ -13241,7 +13241,7 @@ pub fn update_user_account(
 ///
 /// `actor` is who ordered it. It reaches the provider-account cascade, whose
 /// audit rows are the only record that somebody's personal accounts and their
-/// credentials were destroyed — an actor-less entry there says a deletion
+/// credentials were destroyed - an actor-less entry there says a deletion
 /// happened and leaves nobody to ask about it.
 pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Result<()> {
     let mut conn = acquire(pool)?;
@@ -13254,7 +13254,7 @@ pub fn delete_user_account(pool: &DbPool, id: &str, actor: Option<&str>) -> Resu
         // Provider accounts carry no FK to this table (migration 156 keeps
         // own-feature FKs only, so a replicated row may name a user this node
         // has not materialized), so the cascade a FK would have performed is
-        // run explicitly — inside THIS transaction, or an interrupted commit
+        // run explicitly - inside THIS transaction, or an interrupted commit
         // would leave a personal account, and its credential, owned by nobody.
         crate::provider_accounts::repository::forget_user_tx(&tx, id, actor)?;
         // Same reasoning for org positions: the person no longer holds any.
@@ -13302,7 +13302,7 @@ pub fn verify_user_account_password(
 }
 
 // =============================================================================
-// User Groups (tabela user_groups, group_members — migracja 14)
+// User Groups (tabela user_groups, group_members - migracja 14)
 // =============================================================================
 
 /// Tworzy nowa grupe uzytkownikow. Zwraca ID.
@@ -13440,7 +13440,7 @@ pub fn list_group_memberships(pool: &DbPool) -> Result<Vec<(String, String)>> {
     Ok(rows)
 }
 
-/// Chunk size for `IN (...)` lookups — stays well below SQLite's default
+/// Chunk size for `IN (...)` lookups - stays well below SQLite's default
 /// 32766-variable limit while keeping the number of round trips small.
 const NAME_LOOKUP_CHUNK: usize = 500;
 
@@ -13570,7 +13570,7 @@ pub struct OrgGroupRow {
 }
 
 /// Groups visible to `org_id`, ordered by name. `user_groups` has no org
-/// column — groups are platform-global — so org scoping is membership-based:
+/// column - groups are platform-global - so org scoping is membership-based:
 /// a group is returned ONLY when at least one active member of the org
 /// belongs to it (otherwise a tenant would see other tenants' group names
 /// with a zero count), and `member_count` counts only those members.
@@ -13631,8 +13631,8 @@ pub fn is_active_org_member(pool: &DbPool, org_id: &str, user_id: &str) -> Resul
 }
 
 /// Enabled, non-native addons that declare a TentaBus host permission
-/// (`bus.publish` or `bus.subscribe`) — the only addons that can ever act on
-/// a topic — as `(addon_id, label)`, the label being `display_name`, else
+/// (`bus.publish` or `bus.subscribe`) - the only addons that can ever act on
+/// a topic - as `(addon_id, label)`, the label being `display_name`, else
 /// `name`, else the id.
 pub fn list_bus_addon_candidates(pool: &DbPool) -> Result<Vec<(String, String)>> {
     let conn = acquire(pool)?;
@@ -13664,7 +13664,7 @@ pub fn list_bus_addon_candidates(pool: &DbPool) -> Result<Vec<(String, String)>>
         .collect())
 }
 
-/// Whether `id` names an installed, non-native addon and no user account —
+/// Whether `id` names an installed, non-native addon and no user account -
 /// a topic rule written for it as a `'user'` would never admit anything.
 pub fn names_an_addon_not_a_user(pool: &DbPool, id: &str) -> Result<bool> {
     let conn = acquire_read(pool)?;
@@ -13704,7 +13704,7 @@ pub fn lookup_addon_names(pool: &DbPool, ids: &[String]) -> Result<HashMap<Strin
 }
 
 /// Batched `node_id -> (display_name, last_seen_at)`. The name comes from
-/// `sync_nodes` (may be empty — caller falls back); liveness is the LATER of
+/// `sync_nodes` (may be empty - caller falls back); liveness is the LATER of
 /// `sync_nodes.last_seen_at` and `peer_persisted.last_seen_ms` (the mesh
 /// heartbeat signal), rendered as RFC3339 UTC. Ids unknown to both tables are
 /// absent.
@@ -13796,7 +13796,7 @@ pub fn lookup_model_display_names(
 }
 
 /// Sum of `total_tokens` in `model_metrics_rollup` for a quota's scope within an
-/// inclusive `hour_bucket` window — the dashboard's source of truth for "used".
+/// inclusive `hour_bucket` window - the dashboard's source of truth for "used".
 /// Scope rules mirror `global_usage_for_quota`: user → `user_id`, model →
 /// `model_id`, group → members of the group, org → everything; an extra
 /// `quota.model_id` restriction applies unless the scope itself is a model.
@@ -13936,7 +13936,7 @@ pub fn delete_group(pool: &DbPool, id: &str) -> Result<()> {
 }
 
 // =============================================================================
-// Addon Permissions (tabela addon_permissions — migracja 14)
+// Addon Permissions (tabela addon_permissions - migracja 14)
 // =============================================================================
 
 /// Ustawia (INSERT OR REPLACE) uprawnienie addonu (boolean: przyznane/nieprzyznane).
@@ -13983,7 +13983,7 @@ pub fn get_addon_permissions(pool: &DbPool, addon_id: &str) -> Result<Vec<AddonP
 }
 
 /// Sprawdza czy uzytkownik (bezposrednio lub przez grupe) ma przyznane uprawnienie addonu.
-/// Uprawnienia sa boolean — granted=1 oznacza przyznane.
+/// Uprawnienia sa boolean - granted=1 oznacza przyznane.
 pub fn check_permission(
     pool: &DbPool,
     addon_id: &str,
@@ -14044,7 +14044,7 @@ pub fn get_user_permissions(pool: &DbPool, user_id: &str) -> Result<Vec<AddonPer
 }
 
 // =============================================================================
-// Audit Log (tabela audit_log — migracja 14)
+// Audit Log (tabela audit_log - migracja 14)
 // =============================================================================
 
 /// Zapisuje wpis logu audytowego.
@@ -14064,7 +14064,7 @@ pub fn log_audit(
     )
 }
 
-/// Transactional audit write — same hash-chained INSERT as `log_audit`, joined to
+/// Transactional audit write - same hash-chained INSERT as `log_audit`, joined to
 /// a caller's transaction so the audit entry commits atomically with the mutation
 /// it records (a rolled-back mutation leaves no orphan audit row, and vice versa).
 #[allow(clippy::too_many_arguments)]
@@ -14197,7 +14197,7 @@ pub fn list_audit_logs(
 }
 
 /// Zlicza wpisy logu audytowego spelniajace filtry (bez paginacji). Uzywane
-/// przy paginacji w GUI — pozwala wyswietlic "Strona X z Y".
+/// przy paginacji w GUI - pozwala wyswietlic "Strona X z Y".
 pub fn count_audit_logs(pool: &DbPool, filters: &AuditLogFilters) -> Result<u64> {
     let conn = acquire(pool)?;
 
@@ -14308,7 +14308,7 @@ pub fn cleanup_audit_logs(pool: &DbPool, days_to_keep: i64) -> Result<u64> {
 }
 
 // =============================================================================
-// Addons (tabela addons — migracja 14)
+// Addons (tabela addons - migracja 14)
 // =============================================================================
 
 /// Rejestruje nowy addon. Zwraca ID.
@@ -14369,7 +14369,7 @@ pub fn list_addons(pool: &DbPool) -> Result<Vec<Addon>> {
 }
 
 /// What an agent's system prompt says about one addon: the name a human gave
-/// it, the manifest description and — when the addon shipped a SKILL.md — the
+/// it, the manifest description and - when the addon shipped a SKILL.md - the
 /// name of the skill holding its detailed instructions. Read as one row instead
 /// of `get_addon` because the prompt needs three short fields, not the addon's
 /// whole `manifest_json`.
@@ -14478,7 +14478,7 @@ pub fn get_package_bundle_hash(
     Ok(row)
 }
 
-/// `installed_bundle_hash` instancji — hash katalogowy, z ktorego instancja byla
+/// `installed_bundle_hash` instancji - hash katalogowy, z ktorego instancja byla
 /// materializowana. Pusty string gdy instancja powstala przed migracja 77 (czyta
 /// sie jako "starsza niz dowolny skatalogowany hash").
 pub fn get_instance_installed_bundle_hash(pool: &DbPool, addon_id: &str) -> Result<String> {
@@ -14493,7 +14493,7 @@ pub fn get_instance_installed_bundle_hash(pool: &DbPool, addon_id: &str) -> Resu
 }
 
 /// Upsert wersji pakietu do katalogu `addon_packages`. Idempotentne po
-/// (package_id, version) — reconciler wbudowanych addonow woła to przy kazdym
+/// (package_id, version) - reconciler wbudowanych addonow woła to przy kazdym
 /// starcie; ponowne wrzucenie tej samej wersji odswieza manifest/hash.
 pub fn upsert_addon_package(
     pool: &DbPool,
@@ -14555,7 +14555,7 @@ pub fn addon_kv_stats(pool: &DbPool, addon_id: &str) -> Result<(i64, i64, i64)> 
 
 /// Lista namespace'ow wektorowych addona z cachowana liczba wektorow:
 /// (namespace, dim, metric, count). Czyta tabele `addon_vector_namespaces`
-/// (zawsze obecna — warstwa wektorowa/zvec jest mandatory).
+/// (zawsze obecna - warstwa wektorowa/zvec jest mandatory).
 pub fn addon_vector_namespace_stats(
     pool: &DbPool,
     addon_id: &str,
@@ -14578,7 +14578,7 @@ pub fn addon_vector_namespace_stats(
 /// (relevant for multi-instance packages; singletons have at most one row).
 ///
 /// Singleton apps only. A `singleton = false` package must use
-/// `list_package_instances` / `get_instance_of_package` — this returns an
+/// `list_package_instances` / `get_instance_of_package` - this returns an
 /// arbitrary enabled instance.
 pub fn get_package_instance(pool: &DbPool, package_id: &str) -> Result<Option<(String, bool)>> {
     let conn = acquire_read(pool)?;
@@ -14747,7 +14747,7 @@ pub fn delete_addon(pool: &DbPool, addon_id: &str) -> Result<()> {
 }
 
 // =============================================================================
-// Addon Secrets (tabela addon_secrets — migracja 14)
+// Addon Secrets (tabela addon_secrets - migracja 14)
 // =============================================================================
 
 /// Ustawia (INSERT OR REPLACE) zaszyfrowany sekret addonu.
@@ -14804,7 +14804,7 @@ pub fn delete_addon_secret(
 }
 
 // =============================================================================
-// SSO Providers (tabela sso_providers — migracja 14)
+// SSO Providers (tabela sso_providers - migracja 14)
 // =============================================================================
 
 /// Tworzy nowego SSO providera. Zwraca ID.
@@ -14930,7 +14930,7 @@ pub fn delete_sso_provider(pool: &DbPool, id: i64) -> Result<()> {
 }
 
 // =============================================================================
-// SSO Users — tworzenie i wyszukiwanie uzytkownikow SSO
+// SSO Users - tworzenie i wyszukiwanie uzytkownikow SSO
 // =============================================================================
 
 /// Tworzy uzytkownika z logowaniem SSO (bez hasla).
@@ -15028,7 +15028,7 @@ pub fn get_addon_config_values(
 }
 
 // =============================================================================
-// Trusted Nodes — zaufane nody mesh
+// Trusted Nodes - zaufane nody mesh
 // =============================================================================
 
 /// Dodaje zaufany node do bazy
@@ -15090,7 +15090,7 @@ pub fn list_trusted_nodes(pool: &DbPool) -> Result<Vec<TrustedNode>> {
 
 /// Persists the environment (Dev/Test/Prod, ROADMAP Z12) a peer declared at
 /// pairing handshake time. A no-op (not an error) when the peer is not yet
-/// (or no longer) a trusted node — the handshake writes `trusted_nodes` via
+/// (or no longer) a trusted node - the handshake writes `trusted_nodes` via
 /// `add_trusted_node` first, so the row exists by the time this is called on
 /// the happy path; a stale/rejected handshake simply has nothing to stamp.
 pub fn set_trusted_node_environment(
@@ -15108,16 +15108,16 @@ pub fn set_trusted_node_environment(
 
 /// Environment declared by `node_id` at pairing time. `None` ("unknown") when
 /// the node is not a currently-active trusted node OR was trust-paired before
-/// this column existed (a NULL row) — callers MUST treat `None` as
+/// this column existed (a NULL row) - callers MUST treat `None` as
 /// fail-closed (never a same-environment match), never silently default it to
 /// `Prod`. The only place that still applies a `Prod` default for a missing
 /// value is per-OPERATION admission (`SyncOperationBody::environment`'s
-/// `#[serde(default)]`, ROADMAP Z12 P1-2) — that keeps an existing Prod-Prod
+/// `#[serde(default)]`, ROADMAP Z12 P1-2) - that keeps an existing Prod-Prod
 /// mesh syncing across the v25->v26 upgrade without a migration step. This
 /// function is the trust-table lookup used by the outbox environment filter
 /// (`sync::runtime::outbox_target_still_allowed`), the catalog builder
 /// (`services::catalog::provider::build_service_model_entries`) and the
-/// config-bundle donor list — all of which must fail closed on `None`.
+/// config-bundle donor list - all of which must fail closed on `None`.
 pub fn get_trusted_node_environment(
     pool: &DbPool,
     node_id: &str,
@@ -15133,7 +15133,7 @@ pub fn get_trusted_node_environment(
     Ok(raw.and_then(|s| tentaflow_protocol::environment::NodeEnvironment::parse(&s)))
 }
 
-/// Environment per active trusted node id — batch form of
+/// Environment per active trusted node id - batch form of
 /// `get_trusted_node_environment`, used when building the catalog snapshot
 /// (one query instead of one per mesh service entry). A node absent from the
 /// returned map (or mapped to `None`) is "unknown" and MUST be treated
@@ -15185,7 +15185,7 @@ pub fn remove_trusted_node(pool: &DbPool, node_id: &str) -> Result<()> {
 /// epoka UNIX w ms) dla peera identyfikowanego heksowym node_id. `None` gdy node_id
 /// nie jest poprawnym 32-bajtowym kluczem albo nie ma jeszcze wiersza w `peer_persisted`
 /// (np. peer sparowany, ale nigdy nie polaczony). Uzywane przez prune wygaslego
-/// zaufania — to trwaly sygnal "ostatniego sukcesu", wiec przetrwa restart.
+/// zaufania - to trwaly sygnal "ostatniego sukcesu", wiec przetrwa restart.
 pub fn get_peer_last_seen_ms(pool: &DbPool, node_id_hex: &str) -> Result<Option<i64>> {
     let mut id_bytes = [0u8; 32];
     if hex::decode_to_slice(node_id_hex, &mut id_bytes).is_err() {
@@ -15205,7 +15205,7 @@ pub fn get_peer_last_seen_ms(pool: &DbPool, node_id_hex: &str) -> Result<Option<
 /// Usuwa wiersz tozsamosci sync dla noda, zdejmujac go z zbioru celow synchronizacji
 /// (`list_permission_filtered_sync_targets_*` filtruje po `trust_status='trusted'`).
 /// Wolane przy prune wygaslego zaufania, zeby martwa tozsamosc nie zostawala celem
-/// replikacji. Idempotentne — brak wiersza nie jest bledem.
+/// replikacji. Idempotentne - brak wiersza nie jest bledem.
 pub fn delete_sync_node(pool: &DbPool, node_id: &str) -> Result<()> {
     let mut conn = acquire(pool)?;
     let tx = conn.transaction()?;
@@ -15218,7 +15218,7 @@ pub fn delete_sync_node(pool: &DbPool, node_id: &str) -> Result<()> {
     // that, and the next prune pass removes it once another operator exists.
     // Both halves of the guard below propagate a query failure. The half that
     // used to swallow it into `false` turned any error here into "not an
-    // operator", i.e. into skipping the floor — fail-open on a guard, and the
+    // operator", i.e. into skipping the floor - fail-open on a guard, and the
     // one asymmetry left in it after step 5.
     let row_is_operator: bool = tx.query_row(
         "SELECT COALESCE((SELECT operator FROM sync_nodes WHERE node_id = ?1), 0)",
@@ -15327,7 +15327,7 @@ pub fn ensure_trusted_nodes_in_sync_identity(pool: &DbPool) -> Result<usize> {
     // permission epoch makes the periodic authority-side backfill
     // (`backfill_outbox_for_permission_grants`) re-evaluate every op against the now-
     // expanded target set and replay the full content backlog to the new node
-    // promptly — the same machinery that already backfills permission grants. Only
+    // promptly - the same machinery that already backfills permission grants. Only
     // bump when a row actually changed, so a steady-state restart is a no-op.
     if changed > 0 {
         let org_ids: Vec<String> = {
@@ -15364,7 +15364,7 @@ pub fn node_is_operator(pool: &DbPool, node_id: &str) -> Result<bool> {
 /// Rejestruje lokalny node we własnym rejestrze tożsamości sync. Bez tego wpisu
 /// `ensure_local_target_allowed` odrzuca każdy przychodzący push (lokalny node nie
 /// jest widziany jako dozwolony target własnych zasobów). Wpis jest czysto lokalny
-/// i nie generuje operacji sync — peery weryfikują operacje po node_id (hex klucza
+/// i nie generuje operacji sync - peery weryfikują operacje po node_id (hex klucza
 /// ed25519), nie po zsynchronizowanym wierszu sync_nodes. Domyślnie `authority`,
 /// bo lokalny node przechowuje wszystko, co jest do niego replikowane. Czysto
 /// addytywne: istniejący wiersz (np. skonfigurowany profil) nie jest nadpisywany.
@@ -15409,7 +15409,7 @@ pub fn ensure_local_node_in_sync_identity(
     // `operator = 1` on the row a node creates for ITSELF is the bootstrap of the
     // organization's operator list: a fresh install has exactly one node, and its
     // admin has to be able to act somewhere. It grants nothing on any other node
-    // — a peer only counts as an operator in a registry that already says so, and
+    // - a peer only counts as an operator in a registry that already says so, and
     // `INSERT OR IGNORE` means a later demotion by the admin sticks.
     conn.execute(
         "INSERT OR IGNORE INTO sync_nodes \
@@ -15424,7 +15424,7 @@ pub fn ensure_local_node_in_sync_identity(
 
 /// The device kind a node gets when nobody has chosen one: a mobile OS is a
 /// phone, everything else is a server. An administrator's choice on the Mesh
-/// screen always wins — see `fill_default_node_kind`.
+/// screen always wins - see `fill_default_node_kind`.
 pub fn default_node_kind_for_platform(platform: &str) -> &'static str {
     match platform {
         "ios" | "android" => "phone",
@@ -15437,7 +15437,7 @@ pub fn default_node_kind_for_platform(platform: &str) -> &'static str {
 /// `detect_platform()` for the local row), so every node derives the same
 /// answer without an operation crossing the mesh.
 ///
-/// Only `unknown` counts as "nobody chose" — plus `server` on a mobile
+/// Only `unknown` counts as "nobody chose" - plus `server` on a mobile
 /// platform, because every local row used to be created as `server` and no
 /// administrator files a phone under that kind on purpose.
 pub fn fill_default_node_kind(pool: &DbPool, node_id: &str, platform: &str) -> Result<bool> {
@@ -15455,7 +15455,7 @@ pub fn fill_default_node_kind(pool: &DbPool, node_id: &str, platform: &str) -> R
 }
 
 // =============================================================================
-// Sync Identity Registry — node/device, user keys i przypisania
+// Sync Identity Registry - node/device, user keys i przypisania
 // =============================================================================
 
 fn row_to_sync_node_identity(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncNodeIdentity> {
@@ -15595,8 +15595,8 @@ pub struct SyncNodeProfileUpdate<'a> {
     pub operator: Option<bool>,
 }
 
-/// Writes the administrator's view of a node — its device kind and whether it is
-/// on the organization's operator list — and captures the change for sync.
+/// Writes the administrator's view of a node - its device kind and whether it is
+/// on the organization's operator list - and captures the change for sync.
 ///
 /// Returns the fields that actually moved. A request that names only values the
 /// row already holds writes nothing and captures nothing: an operation minted
@@ -15605,7 +15605,7 @@ pub struct SyncNodeProfileUpdate<'a> {
 ///
 /// The capture is an UPDATE carrying exactly the moved fields. That shape is
 /// what lets the receiving materializer tell "an admin changed this node's kind"
-/// from "a node is claiming a whole registry row" — see
+/// from "a node is claiming a whole registry row" - see
 /// `authorize_sync_node_origin`.
 pub fn update_sync_node_profile(
     pool: &DbPool,
@@ -15672,7 +15672,7 @@ pub fn update_sync_node_profile(
     if carries_operator {
         // `sync_nodes` is not last-writer-wins as a row; the operator flag is
         // ordered on its own slot inside the materializer. This is the local end
-        // of that same order — without the stamp, an administrator's decision
+        // of that same order - without the stamp, an administrator's decision
         // here has no position in it and an operation from the wire dated 1970
         // undoes it.
         crate::sync::core_materializer::upsert_resource_version(
@@ -15934,7 +15934,7 @@ pub fn list_sync_nodes_for_user(pool: &DbPool, user_id: &str) -> Result<Vec<Sync
 }
 
 // =============================================================================
-// Sync Permission Engine — decyzje dostepu dla zasobow synchronizowanych
+// Sync Permission Engine - decyzje dostepu dla zasobow synchronizowanych
 // =============================================================================
 
 fn row_to_sync_resource_acl(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncResourceAcl> {
@@ -16665,7 +16665,7 @@ fn deny(reason: &str) -> SyncAccessDecision {
 }
 
 // =============================================================================
-// Sync Policy — tryb synchronizacji i selekcja odbiorcow
+// Sync Policy - tryb synchronizacji i selekcja odbiorcow
 // =============================================================================
 
 /// Zapisuje polityke synchronizacji. Brak typu zasobu oznacza caly addon,
@@ -16876,7 +16876,7 @@ fn list_permission_filtered_sync_targets_with_conn(
 }
 
 // =============================================================================
-// Pending Pairings — oczekujace parowania
+// Pending Pairings - oczekujace parowania
 // =============================================================================
 
 /// Tworzy nowe oczekujace parowanie
@@ -16965,7 +16965,7 @@ pub fn cleanup_expired_pairings(pool: &DbPool) -> Result<u64> {
 }
 
 // =============================================================================
-// Addon Resource Limits — limity zasobow addonow (migracja 16)
+// Addon Resource Limits - limity zasobow addonow (migracja 16)
 // =============================================================================
 
 /// Struktura limitow zasobow addonu. 0 = bez limitu (unlimited).
@@ -17014,7 +17014,7 @@ pub fn get_addon_resource_limits(pool: &DbPool, addon_id: &str) -> Result<AddonR
         )
         .optional()?;
 
-    // Jesli brak wpisu — zwroc domyslne (0 = bez limitu)
+    // Jesli brak wpisu - zwroc domyslne (0 = bez limitu)
     Ok(result.unwrap_or(AddonResourceLimits {
         addon_id: addon_id.to_string(),
         max_instances: 0,
@@ -17068,7 +17068,7 @@ pub fn set_addon_resource_limits(pool: &DbPool, limits: &AddonResourceLimits) ->
     Ok(())
 }
 
-/// Tworzy domyslne limity zasobow addonu (INSERT OR IGNORE — nie nadpisuje istniejacych).
+/// Tworzy domyslne limity zasobow addonu (INSERT OR IGNORE - nie nadpisuje istniejacych).
 pub fn create_default_addon_resource_limits(pool: &DbPool, addon_id: &str) -> Result<()> {
     let conn = acquire(pool)?;
     conn.execute(
@@ -17082,7 +17082,7 @@ pub fn create_default_addon_resource_limits(pool: &DbPool, addon_id: &str) -> Re
 }
 
 // =============================================================================
-// Revoked nodes — cofniete zaufanie z persistencja
+// Revoked nodes - cofniete zaufanie z persistencja
 // =============================================================================
 
 /// Dodaje node do listy revoked. `revoked_at` is the fleet-wide revocation
@@ -17138,7 +17138,7 @@ pub fn list_revoked_nodes(pool: &DbPool) -> Result<Vec<(String, String)>> {
     Ok(rows)
 }
 
-/// `approved_at` of an active trusted node — the timestamp a revocation is
+/// `approved_at` of an active trusted node - the timestamp a revocation is
 /// ordered against.
 pub fn get_trusted_node_approved_at(pool: &DbPool, node_id: &str) -> Result<Option<String>> {
     let conn = acquire_read(pool)?;
@@ -17152,7 +17152,7 @@ pub fn get_trusted_node_approved_at(pool: &DbPool, node_id: &str) -> Result<Opti
 }
 
 // =============================================================================
-// Voice profiles — CRUD dla speaker recognition (bulletproof identification)
+// Voice profiles - CRUD dla speaker recognition (bulletproof identification)
 // =============================================================================
 
 /// Tworzy nowy profil glosowy. Zwraca id utworzonego profilu.
@@ -17337,7 +17337,7 @@ pub fn add_voice_profile_sample(pool: &DbPool, params: &NewVoiceProfileSample<'_
     Ok(conn.last_insert_rowid())
 }
 
-/// Lista samples dla profilu — wszystkie, do multi-sample matchingu
+/// Lista samples dla profilu - wszystkie, do multi-sample matchingu
 pub fn list_voice_profile_samples(
     pool: &DbPool,
     profile_id: i64,
@@ -17491,7 +17491,7 @@ pub fn cleanup_old_voice_temp_speakers(pool: &DbPool, older_than_days: i64) -> R
 
 /// Repository dla transkrypcji spotkan. Sesja = jedna rozmowa identyfikowana
 /// przez `meeting_key` (np. UUID z bota lub hash URL spotkania). Wpisy sa
-/// trwale zachowane w SQLite — przezywaja restart procesu.
+/// trwale zachowane w SQLite - przezywaja restart procesu.
 pub mod transcripts {
     use super::DbPool;
     use anyhow::Result;
@@ -17653,14 +17653,14 @@ pub mod transcripts {
     }
 
     /// Zwraca owner_user_id sesji po meeting_key. Wynik to:
-    /// - `Ok(Some(Some(uid)))` — sesja istnieje i ma przypisanego ownera,
-    /// - `Ok(Some(None))` — sesja istnieje ale bez ownera (starsze wpisy),
-    /// - `Ok(None)` — sesja nie istnieje.
+    /// - `Ok(Some(Some(uid)))` - sesja istnieje i ma przypisanego ownera,
+    /// - `Ok(Some(None))` - sesja istnieje ale bez ownera (starsze wpisy),
+    /// - `Ok(None)` - sesja nie istnieje.
     /// Uzywane przez live-broadcast writer task do filtrowania eventow
-    /// po ownership — bez dostepu uzytkownik nie dostaje frame'u.
+    /// po ownership - bez dostepu uzytkownik nie dostaje frame'u.
     /// Read-only lookup session_id po meeting_key. `Ok(None)` gdy brak sesji.
     /// Uzywane przez handlery (summaries/action-items/export), ktore nie moga
-    /// tworzyc sesji — w odroznieniu od `get_or_create_session`.
+    /// tworzyc sesji - w odroznieniu od `get_or_create_session`.
     pub fn session_id_by_meeting_key(pool: &DbPool, meeting_key: &str) -> Result<Option<i64>> {
         let conn = pool.read().unwrap();
         let id: rusqlite::Result<i64> = conn.query_row(
@@ -17776,7 +17776,7 @@ pub mod transcripts {
         Ok(row)
     }
 
-    /// Full session row by `meeting_key` — the key a bot puts in every
+    /// Full session row by `meeting_key` - the key a bot puts in every
     /// reverse request, so the FlowInvoke path can verify ownership and read
     /// the session pipeline in one query.
     pub fn get_session_by_meeting_key(
@@ -17820,7 +17820,7 @@ pub mod transcripts {
 
     /// Pełne wypełnienie sesji po udanym spawnie kontenera.
     #[allow(clippy::too_many_arguments)]
-    /// Wariant `update_session_spawned` dla bota natywnego (subprocess) — bez
+    /// Wariant `update_session_spawned` dla bota natywnego (subprocess) - bez
     /// portow VNC/noVNC bo nie ma zdalnego desktopu. `container_id` jest pusty
     /// (nie ma kontenera), `container_name` zachowuje konwencje
     /// `meeting-bot-<session_id>` zeby GUI mialo to samo do wyswietlenia.
@@ -17908,11 +17908,11 @@ pub mod transcripts {
         Ok(())
     }
 
-    /// Zapisuje aktualny etap lifecycle bota — wolany zarówno z host managera
+    /// Zapisuje aktualny etap lifecycle bota - wolany zarówno z host managera
     /// (po udanym docker spawn), jak i z routera po otrzymaniu
     /// `MeetingEventPayload::LifecycleUpdate` od bota. `meeting_key` zamiast
     /// `session_id` bo bot nie zna wewnętrznego id, operuje na swoim kluczu.
-    /// No-op gdy sesji o tym meeting_key nie ma — bot nie powinien emitować
+    /// No-op gdy sesji o tym meeting_key nie ma - bot nie powinien emitować
     /// lifecycle events dla nieznanej sesji, ale nie chcemy twardego błędu
     /// który zabija cały reverse request flow.
     pub fn update_session_lifecycle(
@@ -17938,7 +17938,7 @@ pub mod transcripts {
     /// Persists the backend model identifiers reported by the bot via
     /// `MeetingEventPayload::BackendUpdate`. The live view replays these on
     /// mount so the BACKEND panel survives broadcasts that fired before the
-    /// dashboard was open. No-op when the meeting_key is unknown — the bot
+    /// dashboard was open. No-op when the meeting_key is unknown - the bot
     /// occasionally races the host on session creation and we don't want a
     /// stray event to fail the reverse request flow.
     pub fn update_session_backend(
@@ -18080,7 +18080,7 @@ pub mod transcripts {
     }
 
     // =========================================================================
-    // Summaries & action items (migracja 53 — nowy schemat pod Etap 2.2)
+    // Summaries & action items (migracja 53 - nowy schemat pod Etap 2.2)
     // =========================================================================
 
     use crate::db::models::{DbMeetingActionItem, DbMeetingSummary};
@@ -18288,7 +18288,7 @@ pub struct DbAddonOAuthProviderDecl {
     pub pkce: bool,
 }
 
-/// Konfiguracja OAuth (admin). `client_secret_encrypted` jest BLOB — plaintext nie wychodzi poza core.
+/// Konfiguracja OAuth (admin). `client_secret_encrypted` jest BLOB - plaintext nie wychodzi poza core.
 pub struct DbAddonOAuthConfig {
     pub addon_id: String,
     pub provider_id: String,
@@ -18301,12 +18301,12 @@ pub struct DbAddonOAuthConfig {
     pub oauth_mode: String,
 }
 
-/// Waliduje wartosc `oauth_mode` — akceptuje tylko "global"/"individual"/"none".
+/// Waliduje wartosc `oauth_mode` - akceptuje tylko "global"/"individual"/"none".
 pub fn validate_oauth_mode(mode: &str) -> Result<()> {
     match mode {
         "global" | "individual" | "none" => Ok(()),
         _ => Err(anyhow::anyhow!(
-            "oauth_mode musi byc global|individual|none, otrzymano: {}",
+            "oauth_mode musi być global|individual|none, otrzymano: {}",
             mode
         )),
     }
@@ -18557,7 +18557,7 @@ pub fn get_addon_license(pool: &DbPool, addon_id: &str) -> Result<String> {
     Ok(v.unwrap_or_default())
 }
 
-/// Zwraca rozmiar WASM w bajtach (`wasm_size_bytes`) — 0 jesli brak wpisu.
+/// Zwraca rozmiar WASM w bajtach (`wasm_size_bytes`) - 0 jesli brak wpisu.
 pub fn get_addon_wasm_size(pool: &DbPool, addon_id: &str) -> Result<i64> {
     let conn = acquire_read(pool)?;
     let v: Option<i64> = conn
@@ -18622,7 +18622,7 @@ pub fn count_visibility_groups(pool: &DbPool, addon_id: &str) -> Result<(i64, i6
 /// Zwraca liczbe deklarowanych tools addona (tabela `addon_tools` jesli istnieje).
 pub fn count_addon_tools(pool: &DbPool, addon_id: &str) -> Result<i64> {
     let conn = acquire_read(pool)?;
-    // Sprawdz czy tabela addon_tools istnieje — niektore konfiguracje bez features moga ja pomijac.
+    // Sprawdz czy tabela addon_tools istnieje - niektore konfiguracje bez features moga ja pomijac.
     let has_table: i64 = conn.query_row(
         "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='addon_tools'",
         [],
@@ -18656,7 +18656,7 @@ pub fn compute_addon_oauth_mode(pool: &DbPool, addon_id: &str) -> Result<Option<
 }
 
 /// Czy addon jest widoczny dla uzytkownika: `admin_only=1` ⇒ tylko admini; inaczej
-/// wystarczy dowolna grupa usera z `visible=1`. Gdy nikt nie skonfigurowal widocznosci —
+/// wystarczy dowolna grupa usera z `visible=1`. Gdy nikt nie skonfigurowal widocznosci -
 /// default = widoczny dla wszystkich.
 pub fn is_addon_visible_to_user(pool: &DbPool, addon_id: &str, user_id: &str) -> Result<bool> {
     let conn = acquire_read(pool)?;
@@ -18702,7 +18702,7 @@ pub fn is_addon_visible_to_user(pool: &DbPool, addon_id: &str, user_id: &str) ->
     Ok(matched > 0)
 }
 
-/// Every user id the addon's Visibility admits, resolved in ONE query — the
+/// Every user id the addon's Visibility admits, resolved in ONE query - the
 /// set form of [`is_addon_visible_to_user`], for callers that have to decide
 /// for a whole roster (who is in a laboratory) instead of for one session.
 /// `None` means "nobody configured visibility", i.e. everyone, exactly as the
@@ -18751,7 +18751,7 @@ pub fn addon_visible_user_ids(
     Ok(Some(ids))
 }
 
-/// Badge counts liczone na podstawie tabel pomocniczych addona — uzywane w liscie
+/// Badge counts liczone na podstawie tabel pomocniczych addona - uzywane w liscie
 /// addonow w GUI (nav menu). Jednym zapytaniem DB unikamy N+1 na poziomie handlera.
 #[derive(Debug, Clone)]
 pub struct AddonBadges {
@@ -19068,7 +19068,7 @@ pub fn upsert_permission_default(
 }
 
 /// Manifest-driven seed of a `default = "allow"` permission default. `DO NOTHING`
-/// and deliberately NO sync capture — same reasoning as [`seed_addon_visibility`]:
+/// and deliberately NO sync capture - same reasoning as [`seed_addon_visibility`]:
 /// a captured seed from a late-joining node would LWW-overwrite an admin's
 /// earlier synced deny. Per-row `DO NOTHING` also means an admin edit to ONE
 /// permission never blocks seeding the others.
@@ -19304,7 +19304,7 @@ pub fn resolve_permission(
             return Ok((false, "user".to_string()));
         }
     }
-    // 3. group explicit — dowolna deny => deny; w przeciwnym razie jesli ktoras allow => allow.
+    // 3. group explicit - dowolna deny => deny; w przeciwnym razie jesli ktoras allow => allow.
     let mut stmt = conn.prepare_cached(
         "SELECT p.grant_mode FROM addon_permissions p \
          JOIN group_members ugm ON ugm.group_id = p.subject_id \
@@ -19606,10 +19606,10 @@ pub fn insert_oauth_state(
     redirect_after: &str,
     ttl_seconds: i64,
 ) -> Result<()> {
-    // Walidacja: TTL musi byc dodatnie — ujemne/zerowe prowadzi do natychmiastowo wygaslego
+    // Walidacja: TTL musi byc dodatnie - ujemne/zerowe prowadzi do natychmiastowo wygaslego
     // stanu, co jest bledem programistycznym i potencjalnym wektorem DoS (wypelnianie tabeli).
     if ttl_seconds <= 0 {
-        anyhow::bail!("TTL musi byc dodatni, otrzymano {}", ttl_seconds);
+        anyhow::bail!("TTL musi być dodatni, otrzymano {}", ttl_seconds);
     }
     let conn = acquire(pool)?;
     // Dynamiczny modyfikator dla datetime() zamiast format-stringa z potencjalnym znakiem '-'.
@@ -19691,7 +19691,7 @@ pub fn upsert_user_oauth_account(
     //   uq_user_oauth_individual: UNIQUE(user_id, addon_id, provider_id) WHERE user_id IS NOT NULL
     //   uq_user_oauth_global:     UNIQUE(addon_id, provider_id)          WHERE user_id IS NULL
     // SQLite UPSERT requires the ON CONFLICT target to match exactly one partial
-    // index, including its WHERE predicate — otherwise the conflict is not caught.
+    // index, including its WHERE predicate - otherwise the conflict is not caught.
     // See: https://www.sqlite.org/lang_UPSERT.html
     if user_id.is_some() {
         conn.execute(
@@ -20063,7 +20063,7 @@ pub fn list_my_oauth_entries(pool: &DbPool, user_id: &str) -> Result<Vec<MyOAuth
 }
 
 // =============================================================================
-// Addon lifecycle — toggle, config, logs, network rules (migracja 40)
+// Addon lifecycle - toggle, config, logs, network rules (migracja 40)
 // =============================================================================
 
 /// Zwraca biezaca flage is_enabled dla addona.
@@ -20087,7 +20087,7 @@ pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result
         "UPDATE addons SET is_enabled = ?2, updated_at = datetime('now') WHERE addon_id = ?1",
         rusqlite::params![addon_id, enabled as i64],
     )?;
-    // Replicate the enable/disable to the mesh — bundled instances only.
+    // Replicate the enable/disable to the mesh - bundled instances only.
     if rows > 0 && addon_is_syncable_tx(&tx, addon_id)? {
         let mut fields = BTreeMap::new();
         fields.insert(
@@ -20107,7 +20107,7 @@ pub fn set_addon_enabled(pool: &DbPool, addon_id: &str, enabled: bool) -> Result
     Ok(rows > 0)
 }
 
-/// Column list (aliased `a.`) for an addon-instance sync snapshot — single
+/// Column list (aliased `a.`) for an addon-instance sync snapshot - single
 /// source of truth for the reseed + insert-capture SELECTs.
 const ADDON_INSTANCE_SYNC_COLS: &str =
     "a.addon_id, a.name, a.display_name, a.version, a.package_id, a.package_version, \
@@ -20126,7 +20126,7 @@ fn addon_is_syncable_tx(tx: &rusqlite::Transaction<'_>, addon_id: &str) -> Resul
     Ok(n > 0)
 }
 
-/// True when the installed addon has a package row (bundled or uploaded) — i.e.
+/// True when the installed addon has a package row (bundled or uploaded) - i.e.
 /// it is eligible for mesh sync. Bundled packages live in every binary; uploaded
 /// ones replicate as blobs (Phase 4), so both can load on a receiver.
 pub fn addon_is_syncable(pool: &DbPool, addon_id: &str) -> Result<bool> {
@@ -20144,7 +20144,7 @@ pub fn addon_is_syncable(pool: &DbPool, addon_id: &str) -> Result<bool> {
 /// Emit an addon-instance Insert capture for a freshly installed instance with a
 /// package row (no-op otherwise). Called on the ORIGIN node after a user install;
 /// the receiver rebuilds the row + loads the wasm on reconcile (the package is in
-/// its store — bundled in the binary, or arrived as a synced blob).
+/// its store - bundled in the binary, or arrived as a synced blob).
 pub fn capture_addon_instance_insert(pool: &DbPool, addon_id: &str) -> Result<()> {
     let conn = acquire(pool)?;
     let tx = conn.unchecked_transaction()?;
@@ -20200,7 +20200,7 @@ pub struct AddonConfigRow {
     pub is_secret: bool,
 }
 
-/// Lista wartosci konfiguracji z tabeli `addon_config` (plaintext — callee decyduje czy zwrocic).
+/// Lista wartosci konfiguracji z tabeli `addon_config` (plaintext - callee decyduje czy zwrocic).
 pub fn list_addon_config_rows(pool: &DbPool, addon_id: &str) -> Result<Vec<AddonConfigRow>> {
     let conn = acquire_read(pool)?;
     let mut stmt =
@@ -20295,7 +20295,7 @@ pub fn delete_addon_config_value(pool: &DbPool, addon_id: &str, key: &str) -> Re
     Ok(removed > 0)
 }
 
-/// Non-secret `addon_config` rows whose key starts with `prefix` —
+/// Non-secret `addon_config` rows whose key starts with `prefix` -
 /// (key-without-prefix, value, updated_at). Used for the `__node_status/`
 /// per-node registry of native apps.
 pub fn list_addon_config_prefixed(
@@ -20343,7 +20343,7 @@ pub fn installed_addon_ids_for_package(
 /// targets of every installed instance backed by this package. An `addon-package`
 /// blob carries no per-resource ACL of its own (its resource id is a content
 /// hash), so it must replicate to exactly the nodes that receive the
-/// `core.addon_instance` rows referencing it — otherwise a receiver sees the
+/// `core.addon_instance` rows referencing it - otherwise a receiver sees the
 /// instance row but never the wasm it names.
 pub fn list_sync_target_nodes_for_addon_package(
     pool: &DbPool,
@@ -20402,7 +20402,7 @@ fn addon_config_changed_fields(
     f
 }
 
-/// Pojedynczy wpis audytu dla widoku logs addona (po stronie repo — kolumny DB 1:1).
+/// Pojedynczy wpis audytu dla widoku logs addona (po stronie repo - kolumny DB 1:1).
 #[derive(Debug, Clone)]
 pub struct AddonAuditRow {
     pub id: i64,
@@ -20719,13 +20719,13 @@ mod alias_resolve_tests {
         // Act
         let result = resolve_model_alias(&db, "stary-alias", None).expect("Blad zapytania");
 
-        // Assert — nieaktywny alias nie powinien byc zwracany
+        // Assert - nieaktywny alias nie powinien byc zwracany
         assert!(result.is_none());
     }
 
     #[test]
     fn resolve_alias_default_strategy() {
-        // Arrange — bez podania strategii, powinna byc domyslna
+        // Arrange - bez podania strategii, powinna byc domyslna
         let db = create_test_db();
         create_model_alias_unchecked(&db, "test-alias", "target-model", None, None)
             .expect("Nie udalo sie utworzyc aliasu");
@@ -20763,7 +20763,7 @@ mod alias_resolve_tests {
         // Arrange
         let db = create_test_db();
 
-        // Act 1 — tworzenie aliasow (symulacja instalacji teams-bot)
+        // Act 1 - tworzenie aliasow (symulacja instalacji teams-bot)
         create_or_reactivate_model_alias(
             &db,
             "teams-stt",
@@ -20792,7 +20792,7 @@ mod alias_resolve_tests {
         )
         .expect("Utworzenie aliasu teams-summary powinno sie udac (pusty target)");
 
-        // Assert 1 — aliasy istnieja i sa aktywne
+        // Assert 1 - aliasy istnieja i sa aktywne
         let stt = resolve_model_alias(&db, "teams-stt", None).unwrap();
         assert!(stt.is_some(), "Alias teams-stt powinien istniec");
         let stt = stt.unwrap();
@@ -20820,17 +20820,17 @@ mod alias_resolve_tests {
             .expect("Alias teams-summary powinien byc zarejestrowany (zaparkowany)");
         assert_eq!(
             summary.target_model, "",
-            "teams-summary ma pusty target — admin uzupelnia recznie"
+            "teams-summary ma pusty target - admin uzupelnia recznie"
         );
         assert!(!summary.is_active, "pusty target => alias zaparkowany");
 
-        // Act 2 — dezaktywacja (symulacja zatrzymania addonu)
+        // Act 2 - dezaktywacja (symulacja zatrzymania addonu)
         set_model_alias_active(&db, "teams-stt", false)
             .expect("Dezaktywacja teams-stt powinna sie udac");
         set_model_alias_active(&db, "teams-tts", false)
             .expect("Dezaktywacja teams-tts powinna sie udac");
 
-        // Assert 2 — resolve nie znajduje nieaktywnych aliasow
+        // Assert 2 - resolve nie znajduje nieaktywnych aliasow
         assert!(
             resolve_model_alias(&db, "teams-stt", None)
                 .unwrap()
@@ -20844,7 +20844,7 @@ mod alias_resolve_tests {
             "Nieaktywny alias teams-tts nie powinien byc rozwiazywany"
         );
 
-        // Act 3 — reaktywacja (symulacja ponownego uruchomienia)
+        // Act 3 - reaktywacja (symulacja ponownego uruchomienia)
         create_or_reactivate_model_alias(
             &db,
             "teams-stt",
@@ -20864,7 +20864,7 @@ mod alias_resolve_tests {
         )
         .expect("Reaktywacja teams-tts powinna sie udac");
 
-        // Assert 3 — aliasy ponownie aktywne
+        // Assert 3 - aliasy ponownie aktywne
         let stt = resolve_model_alias(&db, "teams-stt", None)
             .unwrap()
             .expect("Alias teams-stt powinien byc reaktywowany");
@@ -20913,7 +20913,7 @@ mod alias_resolve_tests {
         // Dezaktywacja
         set_model_alias_active(&db, "teams-stt", false).unwrap();
 
-        // Act — reaktywacja z domyslnym target_model
+        // Act - reaktywacja z domyslnym target_model
         create_or_reactivate_model_alias(
             &db,
             "teams-stt",
@@ -20924,7 +20924,7 @@ mod alias_resolve_tests {
         )
         .expect("Reaktywacja powinna sie udac");
 
-        // Assert — target_model ustawiony przez uzytkownika jest zachowany
+        // Assert - target_model ustawiony przez uzytkownika jest zachowany
         let alias = resolve_model_alias(&db, "teams-stt", None)
             .unwrap()
             .expect("Alias powinien byc aktywny");
@@ -20952,10 +20952,10 @@ mod alias_resolve_tests {
         .unwrap();
         set_model_alias_active(&db, "teams-stt", false).unwrap();
 
-        // Act — ponowna dezaktywacja
+        // Act - ponowna dezaktywacja
         let result = set_model_alias_active(&db, "teams-stt", false);
 
-        // Assert — brak bledu
+        // Assert - brak bledu
         assert!(result.is_ok());
     }
 
@@ -21420,7 +21420,7 @@ mod alias_resolve_tests {
             "alias row from the partial batch must roll back"
         );
 
-        // Audit must not have any addon-b rows — the create event for
+        // Audit must not have any addon-b rows - the create event for
         // alias-1 was rolled back too. This is the critical invariant
         // the external-tx fix protects.
         let audit_after: i64 = {
@@ -21555,10 +21555,10 @@ mod permission_and_oauth_tests {
         let group_id = create_group(&db, "marketing", "").unwrap();
         set_addon_visibility(&db, "grp-addon", &group_id, true, None).unwrap();
 
-        // Przed dodaniem do grupy — user nie widzi (skoro sa reguly i zadna mu nie pasuje)
+        // Przed dodaniem do grupy - user nie widzi (skoro sa reguly i zadna mu nie pasuje)
         assert!(!is_addon_visible_to_user(&db, "grp-addon", &user_id).unwrap());
 
-        // Act — dodanie do grupy z visibility=1
+        // Act - dodanie do grupy z visibility=1
         add_user_to_group(&db, &group_id, &user_id).unwrap();
 
         // Assert
@@ -21631,14 +21631,14 @@ mod permission_and_oauth_tests {
             sort_order: order,
         };
 
-        // Act — wstaw 3 wpisy
+        // Act - wstaw 3 wpisy
         upsert_permission_catalog(&db, &mk("perm.read", 0)).unwrap();
         upsert_permission_catalog(&db, &mk("perm.write", 1)).unwrap();
         upsert_permission_catalog(&db, &mk("perm.delete", 2)).unwrap();
         let before = list_permission_catalog(&db, "addon-cat").unwrap();
         assert_eq!(before.len(), 3);
 
-        // Usun brakujace — zachowaj tylko read i write
+        // Usun brakujace - zachowaj tylko read i write
         delete_permission_catalog_missing(
             &db,
             "addon-cat",
@@ -21784,7 +21784,7 @@ mod permission_and_oauth_tests {
         assert_eq!(cfg.oauth_mode, "individual");
         let stored = cfg.client_secret_encrypted.expect("secret powinien byc");
         assert_eq!(stored, fake_encrypted, "blob powinien byc zapisany 1:1");
-        // Nie jest plaintextem "secret123" — zaden zrozumialy ciag nie pojawia sie w blobie
+        // Nie jest plaintextem "secret123" - zaden zrozumialy ciag nie pojawia sie w blobie
         assert_ne!(stored, b"secret123".to_vec());
     }
 
@@ -21853,7 +21853,7 @@ mod permission_and_oauth_tests {
         )
         .unwrap();
 
-        // Act + Assert — pierwsze consume zwraca wpis
+        // Act + Assert - pierwsze consume zwraca wpis
         let first = consume_oauth_state(&db, "state-token-1").unwrap();
         let s = first.expect("pierwsze consume powinno zwrocic stan");
         assert_eq!(s.state, "state-token-1");
@@ -21868,7 +21868,7 @@ mod permission_and_oauth_tests {
 
     #[test]
     fn test_oauth_state_expired_not_consumable() {
-        // Arrange — wstaw normalnie, potem wymus expires_at w przeszlosci
+        // Arrange - wstaw normalnie, potem wymus expires_at w przeszlosci
         let db = setup_db();
         register_test_addon(&db, "a-exp");
         insert_oauth_state(
@@ -21939,7 +21939,7 @@ mod permission_and_oauth_tests {
         // Act
         let n = purge_expired_oauth_states(&db).unwrap();
 
-        // Assert — usuniete dokladnie 2 stare, fresh ciagle konsumowalny
+        // Assert - usuniete dokladnie 2 stare, fresh ciagle konsumowalny
         assert_eq!(n, 2, "powinny zostac usuniete dokladnie 2 wygasle stany");
         let fresh = consume_oauth_state(&db, "fresh").unwrap();
         assert!(fresh.is_some(), "fresh state nie powinien byc purgowany");
@@ -21954,7 +21954,7 @@ mod permission_and_oauth_tests {
         register_test_addon(&db, "a-acc");
         let user_id = create_user(&db, "upsertu");
 
-        // Act — pierwszy insert
+        // Act - pierwszy insert
         let id1 = upsert_user_oauth_account(
             &db,
             Some(user_id.as_str()),
@@ -21970,7 +21970,7 @@ mod permission_and_oauth_tests {
         )
         .unwrap();
 
-        // Drugi upsert ta sama trojka (user, addon, provider) — powinno zaktualizowac
+        // Drugi upsert ta sama trojka (user, addon, provider) - powinno zaktualizowac
         let id2 = upsert_user_oauth_account(
             &db,
             Some(user_id.as_str()),
@@ -21986,7 +21986,7 @@ mod permission_and_oauth_tests {
         )
         .unwrap();
 
-        // Assert — ten sam id, duplikatu brak
+        // Assert - ten sam id, duplikatu brak
         assert_eq!(id1, id2, "upsert musi aktualizowac ten sam rekord");
         let accs = list_user_oauth_accounts_for_user(&db, &user_id).unwrap();
         assert_eq!(accs.len(), 1, "nie moze byc duplikatu");
@@ -22141,7 +22141,7 @@ mod permission_and_oauth_tests {
     }
 
     /// Second upsert with user_id=None for the same (addon, provider) must update.
-    /// Guards partial index uq_user_oauth_global — this is the bug fixed by migration 42.
+    /// Guards partial index uq_user_oauth_global - this is the bug fixed by migration 42.
     #[test]
     fn test_upsert_global_token_unique_per_addon_provider() {
         let db = setup_db();
@@ -22187,7 +22187,7 @@ mod permission_and_oauth_tests {
     }
 
     /// Global token (user_id=NULL) and individual token (user_id=Some) for the same
-    /// (addon, provider) must coexist — partial indexes are disjoint by predicate.
+    /// (addon, provider) must coexist - partial indexes are disjoint by predicate.
     #[test]
     fn test_global_and_individual_coexist() {
         let db = setup_db();
@@ -22628,7 +22628,7 @@ mod declared_network_rules_tests {
 }
 
 // =============================================================================
-// Deployments (migration 48) — deploy lifecycle tracking with streaming log tail
+// Deployments (migration 48) - deploy lifecycle tracking with streaming log tail
 // =============================================================================
 
 pub mod deployments {
@@ -22690,7 +22690,7 @@ pub mod deployments {
     /// Tworzy wiersz `deployments` (status `deploying`) dla deployu, ktory nie
     /// przechodzi przez `services_repo` (np. cluster deploy). Dzieki temu
     /// `deploymentStatusRequest` + log_bus (`append_log_line`/`set_status`/
-    /// `mark_finished`) maja na czym pracowac. `target_service_id` zostaje NULL —
+    /// `mark_finished`) maja na czym pracowac. `target_service_id` zostaje NULL -
     /// cluster deploy nie ma pojedynczego wiersza `services`.
     pub fn create(
         pool: &DbPool,
@@ -22711,7 +22711,7 @@ pub mod deployments {
 
     /// Kasuje wiersz `deployments` po `deploy_id`. Uzywane przy transakcyjnym
     /// abordzie deployu klastra, gdy krok po `create` (np. insert placeholdera
-    /// `services`) zawiedzie — wiersz `deployments` nie moze osierociec.
+    /// `services`) zawiedzie - wiersz `deployments` nie moze osierociec.
     pub fn delete(pool: &DbPool, deploy_id: &str) -> Result<()> {
         let conn = pool.write().unwrap();
         conn.execute(
@@ -22875,7 +22875,7 @@ pub mod deployments {
 
 pub mod resource_permissions {
     // =========================================================================
-    // resource_permissions — generyczna ACL dla modeli/flowow/addonow.
+    // resource_permissions - generyczna ACL dla modeli/flowow/addonow.
     // Priorytet: user_deny > user_allow > group_deny > group_allow > default_allow.
     // =========================================================================
 
@@ -22893,15 +22893,15 @@ pub mod resource_permissions {
         pub subject_id: String,
         pub access_level: String, // "allow" | "deny"
         /// "read" | "write" | "admin" | "*" (migration 168). `'*'` matches
-        /// every action a caller asks about — the meaning every row had
+        /// every action a caller asks about - the meaning every row had
         /// before this column existed, and still the only value any
         /// resource_type other than `topic` and `bus_schema_registry` ever
         /// writes.
         pub action: String,
     }
 
-    /// Upsert permission — INSERT albo UPDATE gdy (type,id,subj,sid,action) istnieje.
-    /// Always writes `action = '*'` (applies to every action) — the shape every
+    /// Upsert permission - INSERT albo UPDATE gdy (type,id,subj,sid,action) istnieje.
+    /// Always writes `action = '*'` (applies to every action) - the shape every
     /// OTHER resource type (model/flow/addon/model_bundle/api_key scopes) still
     /// wants. `topic` ACL rows that need a specific read/write/admin grant go
     /// through `set_with_action` instead.
@@ -22924,7 +22924,7 @@ pub mod resource_permissions {
         )
     }
 
-    /// Action-aware upsert (migration 168) — one row per (resource, subject,
+    /// Action-aware upsert (migration 168) - one row per (resource, subject,
     /// action). `action` must be `'read'`, `'write'`, `'admin'` or `'*'`
     /// (matches every action). Used by the bus topic ACL and by the
     /// `bus_schema_registry` API-key scopes, the resource types that need
@@ -22961,7 +22961,7 @@ pub mod resource_permissions {
     /// written only while that topic exists, checked in the same writer
     /// transaction a topic delete takes. A rule written ahead of its topic
     /// would be removed when the topic is created (`bus_topic_create`) and on
-    /// every node that receives it, silently — so it is refused instead.
+    /// every node that receives it, silently - so it is refused instead.
     /// `Ok(false)` when the id names no existing topic (nothing written).
     pub fn set_topic_rule(
         pool: &DbPool,
@@ -22993,7 +22993,7 @@ pub mod resource_permissions {
     }
 
     /// Whether a topic rule's `resource_id` (`(instance_id, org_id, topic)`
-    /// composite) names a topic that exists — read inside the transaction that
+    /// composite) names a topic that exists - read inside the transaction that
     /// writes the rule. An id of any other shape names no topic.
     pub(crate) fn topic_rule_target_exists(
         conn: &rusqlite::Connection,
@@ -23078,7 +23078,7 @@ pub mod resource_permissions {
     /// dzieki czemu starszy `allow` z innego wezla nie wskrzesi skasowanej reguly
     /// (LWW po HLC: nowszy clear wygrywa nad starszym allow).
     ///
-    /// Removes every action row for this (resource, subject) pair — correct for
+    /// Removes every action row for this (resource, subject) pair - correct for
     /// every resource type that only ever has the single `action = '*'` row `set`
     /// writes. A `topic` ACL that wants to clear ONE action without touching a
     /// subject's other action rows must use `clear_with_action` instead.
@@ -23098,7 +23098,7 @@ pub mod resource_permissions {
         Ok(())
     }
 
-    /// Transactional clear — same delete + tombstone capture as `clear`, joined to
+    /// Transactional clear - same delete + tombstone capture as `clear`, joined to
     /// a caller's transaction.
     pub(crate) fn clear_tx(
         tx: &rusqlite::Transaction<'_>,
@@ -23139,7 +23139,7 @@ pub mod resource_permissions {
         Ok(())
     }
 
-    /// Removes exactly one action's row for this (resource, subject) pair —
+    /// Removes exactly one action's row for this (resource, subject) pair -
     /// the topic ACL's own clear, so revoking `write` never touches a
     /// subject's separately-granted `read`/`admin` rows. Same tombstone
     /// semantics as `clear_tx`.
@@ -23188,7 +23188,7 @@ pub mod resource_permissions {
     }
 
     /// Removes every row of one resource inside the caller's transaction, each
-    /// replicated as its own Delete tombstone — used when the resource itself
+    /// replicated as its own Delete tombstone - used when the resource itself
     /// is deleted, so a later resource under the same id starts with no rules.
     /// Returns how many rows were removed.
     pub(crate) fn delete_resource_tx(
@@ -23236,7 +23236,7 @@ pub mod resource_permissions {
     }
 
     /// Removes every row of one subject, of every resource type, inside the
-    /// caller's transaction, each replicated as its own Delete tombstone —
+    /// caller's transaction, each replicated as its own Delete tombstone -
     /// used when the subject itself is deleted (a revoked API key). Returns
     /// the `(resource_type, resource_id, action)` of each removed row.
     pub(crate) fn delete_subject_tx(
@@ -23283,7 +23283,7 @@ pub mod resource_permissions {
         Ok(removed)
     }
 
-    /// Lista wszystkich wpisow dla konkretnego zasobu — dla UI
+    /// Lista wszystkich wpisow dla konkretnego zasobu - dla UI
     /// "kto ma jaki dostep do gpt-4o".
     pub fn list_for_resource(
         pool: &DbPool,
@@ -23313,7 +23313,7 @@ pub mod resource_permissions {
         Ok(rows)
     }
 
-    /// Count of permission rows scoped to a subject — used by the key list UI to
+    /// Count of permission rows scoped to a subject - used by the key list UI to
     /// show how many resources a general key explicitly allows/denies.
     pub fn count_for_subject(pool: &DbPool, subject_type: &str, subject_id: &str) -> Result<u32> {
         let conn = pool
@@ -23327,7 +23327,7 @@ pub mod resource_permissions {
         Ok(count as u32)
     }
 
-    /// Lista wszystkich wpisow dla user/group — dla UI "co user X ma zabronione".
+    /// Lista wszystkich wpisow dla user/group - dla UI "co user X ma zabronione".
     pub fn list_for_subject(
         pool: &DbPool,
         subject_type: &str,
@@ -23359,7 +23359,7 @@ pub mod resource_permissions {
     /// Escapes SQL `LIKE` metacharacters (`%`, `_`, and the escape character
     /// itself) in a literal prefix, for use with `LIKE ?1 ESCAPE '\'`.
     /// `resource_id` prefixes built from `sync::resource_id::
-    /// composite_resource_id` are `<decimal length><US separator><text>` —
+    /// composite_resource_id` are `<decimal length><US separator><text>` -
     /// none of that SHOULD ever contain a literal `%`/`_` given the
     /// TentaBus instance id's fixed shape (`tentabus-<8 hex>`), but a
     /// string built into a `LIKE` pattern must never rely on that holding
@@ -23371,7 +23371,7 @@ pub mod resource_permissions {
     }
 
     /// Count of `resource_type = 'topic'` rows whose `resource_id` starts
-    /// with `resource_id_prefix` — plan-app-platform §7 W6's
+    /// with `resource_id_prefix` - plan-app-platform §7 W6's
     /// `native_teardown_plan`, a pure count for the uninstall dialog (no
     /// row touched). `resource_id_prefix` is the caller's own
     /// `sync::resource_id::composite_resource_id(&[instance_id])` (amendment
@@ -23399,7 +23399,7 @@ pub mod resource_permissions {
     }
 
     /// Deletes every `resource_type = 'topic'` row whose `resource_id`
-    /// starts with `resource_id_prefix` — plan-app-platform §7 W6's
+    /// starts with `resource_id_prefix` - plan-app-platform §7 W6's
     /// `native_teardown`, step 4. Each row goes through `clear` individually
     /// so a proper sync Delete tombstone is published per row (the same
     /// "a mesh-synced table needs a real op per removed row" reasoning as
@@ -23470,7 +23470,7 @@ pub mod resource_permissions {
         // None; any real DB error must propagate to the caller instead of
         // falling through to the group/default path. `action = '*'` restricts this to the
         // action-blind row shape every caller of this function (model/flow/
-        // alias/model_bundle/ml_studio_export ACLs, never `topic`) writes —
+        // alias/model_bundle/ml_studio_export ACLs, never `topic`) writes -
         // an action-scoped `topic` row would otherwise make `query_row`
         // panic-free but wrong (it expects at most one row back).
         let user_level: Option<String> = conn
@@ -23486,7 +23486,7 @@ pub mod resource_permissions {
             return Ok(level == "allow");
         }
 
-        // 4. + 5. Group-level check — any deny wygrywa nad allow.
+        // 4. + 5. Group-level check - any deny wygrywa nad allow.
         let mut stmt = conn.prepare_cached(
             "SELECT access_level FROM resource_permissions rp
              JOIN group_members gm ON rp.subject_id = gm.group_id
@@ -23510,7 +23510,7 @@ pub mod resource_permissions {
         Ok(default_allow)
     }
 
-    /// Sprawdza dostep uzytkownika — wariant Tier1 z default ALLOW
+    /// Sprawdza dostep uzytkownika - wariant Tier1 z default ALLOW
     /// (public by default) i admin-bypass.
     pub fn check_default_allow(
         conn: &rusqlite::Connection,
@@ -23522,7 +23522,7 @@ pub mod resource_permissions {
         check_inner(conn, resource_type, resource_id, user_id, user_role, true)
     }
 
-    /// Sprawdza dostep podmiotu — wariant /v1 (Tier 2) z default DENY.
+    /// Sprawdza dostep podmiotu - wariant /v1 (Tier 2) z default DENY.
     ///
     /// - `User`: admin→allow; potem user_deny/user_allow; group_deny/group_allow
     ///   (z grup usera); else DENY.
@@ -23535,7 +23535,7 @@ pub mod resource_permissions {
     /// that action plus the action-blind `'*'` rows. Every resource type whose
     /// scopes carry no action (model/flow/alias/model_bundle/ml_studio_export)
     /// asks with `"*"`, which matches only the `'*'` rows those types ever
-    /// write — the same set this check read before it took an action.
+    /// write - the same set this check read before it took an action.
     /// `bus_schema_registry` asks with `"read"`/`"write"` and stores only
     /// those, so a write grant never answers a read question.
     pub fn check_subject_default_deny(
@@ -23608,7 +23608,7 @@ pub mod resource_permissions {
     /// Action-aware variant of `check_inner`'s priority chain (migration 168):
     /// `own_deny > own_allow > group_deny > group_allow > default_allow`,
     /// where every level sums the rows that match `action` EXACTLY plus the
-    /// rows recorded as `'*'` (matches every action — what every pre-168 row
+    /// rows recorded as `'*'` (matches every action - what every pre-168 row
     /// means, per the migration's own mapping note).
     ///
     /// `subject_kind` says what `subject_id` names: its own level is the rows
@@ -23616,7 +23616,7 @@ pub mod resource_permissions {
     /// groups. An `Addon` (migration 177) is allowed only by an `'addon'` row
     /// but denied ALSO by a `'user'` deny row carrying its id: before
     /// migration 177 the only way to restrict an addon was such a stand-in
-    /// row, and it keeps denying wherever it exists — replayed from the sync
+    /// row, and it keeps denying wherever it exists - replayed from the sync
     /// ledger, on a node that installs the addon later, or naming an id that
     /// is both a user and an addon. Failing closed on those rows is what lets
     /// the migration leave them untouched instead of rewriting them on each
@@ -23707,7 +23707,7 @@ pub mod resource_permissions {
 
 pub mod mesh_topology {
     // =========================================================================
-    // mesh_topology repo — persystencja TopologyAnnounce dla bootstrapu peer_store
+    // mesh_topology repo - persystencja TopologyAnnounce dla bootstrapu peer_store
     // po restarcie. Cleanup wpisow starszych niz 7 dni przy starcie.
     // =========================================================================
 
@@ -23727,7 +23727,7 @@ pub mod mesh_topology {
         pub last_seen_ms: i64,
     }
 
-    /// Jeden wpis w batch upserta — wszystko, co trzeba zapisac dla jednego noda.
+    /// Jeden wpis w batch upserta - wszystko, co trzeba zapisac dla jednego noda.
     pub struct UpsertEntry<'a> {
         pub node_id: &'a str,
         pub hostname: &'a str,
@@ -23742,7 +23742,7 @@ pub mod mesh_topology {
         pub now_ms: i64,
     }
 
-    /// Batch upsert — jedna transakcja dla calej listy. Pod gossip burstem z 1000
+    /// Batch upsert - jedna transakcja dla calej listy. Pod gossip burstem z 1000
     /// peerow oszczedza N-1 commitow (kazdy commit = fsync w WAL). Prepared stmt
     /// jest reuzywany dla wszystkich wierszy.
     pub fn upsert_batch(pool: &DbPool, entries: &[UpsertEntry<'_>]) -> Result<()> {
@@ -23774,7 +23774,7 @@ pub mod mesh_topology {
                 let ct = serde_json::to_string(e.connected_to).unwrap_or_else(|_| "[]".to_string());
                 let addrs =
                     serde_json::to_string(e.direct_addrs).unwrap_or_else(|_| "[]".to_string());
-                // Per-row error log zamiast propagacji — jeden zly wiersz nie wali
+                // Per-row error log zamiast propagacji - jeden zly wiersz nie wali
                 // calej gossip-batch transakcji. Poprawne wiersze commituja sie.
                 if let Err(err) = stmt.execute(rusqlite::params![
                     e.node_id,
@@ -23837,7 +23837,7 @@ pub mod mesh_topology {
 }
 
 // =============================================================================
-// peer_persisted + peer_hints — single source of truth for PeerRegistry state.
+// peer_persisted + peer_hints - single source of truth for PeerRegistry state.
 // Writes go through PersistenceWriter (mesh::peer_registry::persistence). Reads
 // happen once at startup via PeerRegistry::hydrate_from_db.
 // =============================================================================
@@ -24358,7 +24358,7 @@ mod meeting_summary_action_items_tests {
     fn owner_of_meeting_key_returns_owner_when_set() {
         let db = setup_db();
         let sid = mk_session(&db, "owned");
-        // Ustawiamy owner_user_id bezposrednio — testujemy tylko reader.
+        // Ustawiamy owner_user_id bezposrednio - testujemy tylko reader.
         {
             let conn = db.write().unwrap();
             conn.execute(
@@ -24378,7 +24378,7 @@ mod meeting_summary_action_items_tests {
         let id1 =
             upsert_meeting_action_item(&db, sid, "Alice", "prepare report", Some("2026-05-01"))
                 .unwrap();
-        // Ten sam owner+task — dedup przez content_hash, to samo id.
+        // Ten sam owner+task - dedup przez content_hash, to samo id.
         let id2 =
             upsert_meeting_action_item(&db, sid, "  alice ", "Prepare Report", Some("2026-05-02"))
                 .unwrap();
@@ -24443,7 +24443,7 @@ mod meeting_summary_action_items_tests {
         upsert_meeting_action_item(&db, sid, "G", "t", None).unwrap();
         {
             let conn = db.write().unwrap();
-            // SQLite wymaga wlaczonego PRAGMA foreign_keys per-connection — init
+            // SQLite wymaga wlaczonego PRAGMA foreign_keys per-connection - init
             // to robi globalnie przez set_pragmas, ale sprawdzamy tu eksplicytnie.
             conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
             conn.execute(
@@ -24592,7 +24592,7 @@ mod settings_to_peer_hints_migration_tests {
 }
 
 // =============================================================================
-// Camera ingest registry — F1a M1.W6 (TentaVision)
+// Camera ingest registry - F1a M1.W6 (TentaVision)
 // =============================================================================
 //
 // Per-addon view over the `cameras` table (migration v21). Ownership guard
@@ -24601,7 +24601,7 @@ mod settings_to_peer_hints_migration_tests {
 
 /// Row materialized from `cameras` for the camera host functions. Mirrors
 /// the columns persisted by the supervisor sync. `credentials_encrypted`
-/// is populated for RTSP cameras whose connect string carries auth — the
+/// is populated for RTSP cameras whose connect string carries auth - the
 /// RTSP connector decrypts it on each pipeline build and overlays the
 /// resulting `user:pass` onto `url`.
 #[cfg(feature = "camera")]
@@ -24630,7 +24630,7 @@ pub struct CameraRow {
     pub credentials_encrypted: Option<Vec<u8>>,
     pub onvif_url: Option<String>,
     pub onvif_profile_token: Option<String>,
-    /// F2 P6.a — true iff the ONVIF discovery step found a non-empty
+    /// F2 P6.a - true iff the ONVIF discovery step found a non-empty
     /// metadata configuration on the device. False (the column default) for
     /// any non-ONVIF camera and for ONVIF cameras whose
     /// `GetMetadataConfigurations` returned an empty list.
@@ -24648,7 +24648,7 @@ pub struct CameraRow {
 }
 
 /// Patch payload for `update_camera`. `None` means "do not touch this column".
-/// `vendor` and `url` are deliberately absent — F1a forbids in-place rebinding
+/// `vendor` and `url` are deliberately absent - F1a forbids in-place rebinding
 /// of the source (caller must remove + re-add to switch URL or vendor).
 #[cfg(feature = "camera")]
 #[derive(Debug, Default, Clone)]
@@ -24768,7 +24768,7 @@ pub fn insert_camera(
 }
 
 /// Persists the vision-worker sharding slot for one camera (Stage B of
-/// docs/VISION_WORKER_SHARDING.md). Core-internal assignment authority — no
+/// docs/VISION_WORKER_SHARDING.md). Core-internal assignment authority - no
 /// addon/org scoping, because the fleet shards EVERY active camera on this
 /// node regardless of owner. `None` returns the camera to in-process ingest.
 #[cfg(feature = "camera")]
@@ -24807,7 +24807,7 @@ pub fn set_camera_credentials_encrypted(
 
 /// Updates the URL (RTSP) and onvif_profile_token of a camera owned by
 /// `addon_id`. Used by the ONVIF credential rotation path which re-derives
-/// the stream URI from GetStreamUri whenever the password changes — the
+/// the stream URI from GetStreamUri whenever the password changes - the
 /// device-service URL itself is preserved (it sits in `onvif_url` and is
 /// not touched here). Returns true when a row was updated.
 #[cfg(feature = "camera")]
@@ -24837,7 +24837,7 @@ pub fn set_camera_onvif_resolved(
     Ok(n > 0)
 }
 
-/// F2 P6.a — flip the `metadata_supported` flag on a camera row. Returns
+/// F2 P6.a - flip the `metadata_supported` flag on a camera row. Returns
 /// `Ok(true)` if a row was updated, `Ok(false)` if no matching row existed
 /// (foreign owner / soft-deleted / wrong org). Used by the ONVIF discovery
 /// step (and tests) to mark cameras whose `GetMetadataConfigurations` call
@@ -24928,7 +24928,7 @@ pub fn delete_camera_hard(pool: &DbPool, owner_addon_id: &str, camera_id: &str) 
 /// Boot-time hydration helper: every active camera across all addons and
 /// orgs. Used by `CameraIngestSupervisor` on first `get_or_init_supervisor`
 /// to re-spawn sessions for cameras that survived the previous process
-/// lifecycle. There is no tenant filter — the supervisor is process-wide
+/// lifecycle. There is no tenant filter - the supervisor is process-wide
 /// and the org boundary is enforced at the host-fn dispatch layer, not at
 /// the pipeline layer.
 #[cfg(feature = "camera")]
@@ -24947,7 +24947,7 @@ pub fn list_all_active_cameras(pool: &DbPool) -> Result<Vec<CameraRow>> {
 
 /// Returns every active camera (`removed_at IS NULL`) owned by `addon_id`,
 /// ordered by `camera_id` for stable output. When `org_id` is `Some`, the
-/// query further narrows to rows that belong to the calling tenant — the
+/// query further narrows to rows that belong to the calling tenant - the
 /// F2 P1.c multi-tenant isolation guarantee for the camera surface. A None
 /// org_id is treated as "unknown context" (system / boot starts) and falls
 /// back to the seed `org-default` row so backfilled cameras stay reachable.
@@ -24974,7 +24974,7 @@ pub fn list_cameras_for_addon(
 /// Org-scoped existence check used by the user-session frame_url dispatch
 /// (`camera_frame_url_v1`). Returns `Ok(true)` when an active (not removed)
 /// camera row matches BOTH `camera_id` AND `org_id`. A cross-org camera is
-/// reported as missing — the dispatch handler maps `Ok(false)` to
+/// reported as missing - the dispatch handler maps `Ok(false)` to
 /// `NotFound` so existence in another tenant is not leaked through error
 /// codes.
 #[cfg(feature = "camera")]
@@ -24991,7 +24991,7 @@ pub fn camera_exists_in_org(pool: &DbPool, camera_id: &str, org_id: &str) -> Res
 
 /// Returns the active row identified by `camera_id` if owned by `addon_id`
 /// in the supplied org. Cross-org or cross-addon lookups return `Ok(None)`
-/// so the caller surfaces `NotFound` rather than `PermissionDenied` —
+/// so the caller surfaces `NotFound` rather than `PermissionDenied` -
 /// avoiding a side-channel leak of camera ids that exist in another tenant.
 #[cfg(feature = "camera")]
 pub fn get_camera_for_addon(
@@ -25046,7 +25046,7 @@ pub fn get_camera_in_org(
 /// may read/view `camera_id` in `org_id`: either it OWNS the active camera, or a
 /// `camera_grants` row grants it (or `'*'`) `level='read'` on that active camera.
 /// This is the ONE predicate every camera read path (get / discovery / stream
-/// subscribe / frame read) must consult — knowing a `camera_id` is never enough.
+/// subscribe / frame read) must consult - knowing a `camera_id` is never enough.
 #[cfg(feature = "camera")]
 pub fn can_read_camera(
     pool: &DbPool,
@@ -25305,7 +25305,7 @@ mod camera_grant_tests {
 
 /// Returns the configured AI analysis frame rate for one camera (`0` =
 /// unlimited / native cadence). Falls back to the default of `10` when the
-/// camera row is missing — the always-on analysis loop uses this to pace
+/// camera row is missing - the always-on analysis loop uses this to pace
 /// itself without a session context. Process-wide lookup (no org/addon
 /// filter): the loop runs per `camera_id` regardless of tenant.
 #[cfg(feature = "camera")]
@@ -25323,7 +25323,7 @@ pub fn camera_analysis_fps(pool: &DbPool, camera_id: &str) -> Result<u32> {
 
 /// Detection zones drawn on one camera, as stored JSON: an array of polygons,
 /// each polygon an array of `[x, y]` points in NORMALIZED frame coordinates
-/// (0.0-1.0). `[]` (or a missing camera row) means "no zones" — the caller then
+/// (0.0-1.0). `[]` (or a missing camera row) means "no zones" - the caller then
 /// treats the whole frame as live. Process-wide lookup like
 /// [`camera_analysis_fps`]: the analysis loop is keyed by `camera_id`.
 #[cfg(feature = "camera")]
@@ -25340,7 +25340,7 @@ pub fn camera_zones_json(pool: &DbPool, camera_id: &str) -> Result<String> {
 }
 
 /// Replaces the detection zones of one camera. `zones_json` must already be a
-/// JSON array of polygons in normalized coordinates — validation lives at the
+/// JSON array of polygons in normalized coordinates - validation lives at the
 /// API boundary so a malformed blob never reaches the analysis loop.
 #[cfg(feature = "camera")]
 pub fn set_camera_zones_json(pool: &DbPool, camera_id: &str, zones_json: &str) -> Result<usize> {
@@ -25358,7 +25358,7 @@ pub fn set_camera_zones_json(pool: &DbPool, camera_id: &str, zones_json: &str) -
 /// Identity columns the per-vehicle event recorder stamps onto its catalog
 /// rows: `(owner_addon_id, org_id, retention_class)` of the active LOCAL
 /// camera, or `None` when no such camera exists on this node. Process-wide
-/// lookup (no org/addon filter) like [`camera_analysis_fps`] — the recorder is
+/// lookup (no org/addon filter) like [`camera_analysis_fps`] - the recorder is
 /// a node authority keyed by `camera_id`; remote-node cameras (mesh relay) are
 /// never in the node-local `cameras` table, so `None` doubles as the "do not
 /// record cameras whose video lives elsewhere" gate.
@@ -25398,7 +25398,7 @@ pub struct DepthMappingConfig {
     /// from the camera's wide 16:9 stream, so the true vertical FOV is far narrower).
     pub fov_v_deg: f32,
     pub fps: u32,
-    /// Camera mount pitch (deg) vs body forward — corrects a down-angled camera.
+    /// Camera mount pitch (deg) vs body forward - corrects a down-angled camera.
     pub pitch_deg: f32,
     /// Metric scale correction for the (approximate) monocular depth.
     pub scale: f32,
@@ -25420,7 +25420,7 @@ fn clamp_fov_v(v: f64) -> f32 {
 
 /// Reads the depth-mapping config for one camera, or `None` when mapping is off,
 /// the row is missing, or no `depth_robot_id` is set (a robot binding is
-/// mandatory — the cloud is keyed by robot). `fov_deg` clamps to a sane optics
+/// mandatory - the cloud is keyed by robot). `fov_deg` clamps to a sane optics
 /// range; `fps` clamps to `1..=10` (depth inference is far heavier than RF-DETR).
 #[cfg(feature = "camera")]
 pub fn camera_depth_mapping_config(
@@ -25573,7 +25573,7 @@ pub fn list_camera_cv_pipelines(
 }
 
 /// Returns one pipeline of the caller org as `(name, pipeline_json)`, or
-/// `None` when missing (or owned by another org — indistinguishable by
+/// `None` when missing (or owned by another org - indistinguishable by
 /// design, so cross-org ids do not leak existence).
 pub fn get_camera_cv_pipeline(
     pool: &DbPool,
@@ -25596,13 +25596,13 @@ pub fn get_camera_cv_pipeline(
 /// Upserts a pipeline in the caller org after structural validation
 /// (`cv_pipeline::validate`) and alias-existence validation against
 /// `model_aliases` (alias GRANT semantics are enforced by the host-fn layer).
-/// `is_default` is deliberately NOT writable here — the default flag is
+/// `is_default` is deliberately NOT writable here - the default flag is
 /// seed-owned, so an upsert preserves the existing flag (new rows get 0).
 /// The upsert is org-guarded: an id collision with another org's row changes
 /// nothing and is refused. Captures the write for mesh sync like flow saves.
 ///
 /// The pipeline schema lives in `camera_ingest`, so this writer only exists in a
-/// build that has camera ingest — without it there is nothing that could run the
+/// build that has camera ingest - without it there is nothing that could run the
 /// stored pipeline.
 #[cfg(feature = "camera")]
 pub fn save_camera_cv_pipeline(
@@ -25728,7 +25728,7 @@ pub fn delete_camera_cv_pipeline(
 
 /// One `vision_models` row: a dynamic ONNX model (trained in ML Studio or
 /// imported) served by the generic `onnx-cv` embedded engine. Bundled fixed
-/// engines never appear here — they resolve through their fixed engine ids.
+/// engines never appear here - they resolve through their fixed engine ids.
 #[derive(Debug, Clone)]
 pub struct VisionModelRow {
     pub model_name: String,
@@ -25742,7 +25742,7 @@ pub struct VisionModelRow {
     pub default_threshold: Option<f64>,
     pub org_id: String,
     /// Provenance: ML Studio project the model was published from. `None` for
-    /// imported/synced rows — delete then falls back to admin-only.
+    /// imported/synced rows - delete then falls back to admin-only.
     pub project_id: Option<String>,
     /// Provenance: ML Studio `models.model_id` the ONNX was exported from.
     pub source_model_id: Option<String>,
@@ -25774,7 +25774,7 @@ const VISION_MODEL_COLS: &str = "model_name, op, file_name, sha256, classes_json
      project_id, source_model_id, created_at, updated_at";
 
 /// Registry model-name rule shared by the repository validator AND the ML
-/// Studio publish handler — the handler must validate BEFORE any filesystem
+/// Studio publish handler - the handler must validate BEFORE any filesystem
 /// work because the name becomes the on-disk file name.
 pub(crate) fn validate_vision_model_name(model_name: &str) -> std::result::Result<(), String> {
     if model_name.is_empty() || model_name.len() > 128 {
@@ -25847,7 +25847,7 @@ pub(crate) fn validate_vision_model_fields(
         return Err("sha256 must be 64 hex characters".into());
     }
     // Size caps: these blobs replicate mesh-wide and are parsed on every
-    // session load — bound them so a hostile peer cannot bloat the table.
+    // session load - bound them so a hostile peer cannot bloat the table.
     if classes_json.len() > 64 * 1024 {
         return Err("classes_json exceeds 64 KiB".into());
     }
@@ -25942,7 +25942,7 @@ fn vision_model_changed_fields(
     fields
 }
 
-/// Lists every vision model regardless of org — used by the `onnx-cv`
+/// Lists every vision model regardless of org - used by the `onnx-cv`
 /// service reconciler, which advertises catalog entries for all servable
 /// models on this node (catalog model names are org-agnostic).
 pub fn list_vision_models_all(pool: &DbPool) -> Result<Vec<VisionModelRow>> {
@@ -25987,11 +25987,11 @@ pub fn get_vision_model(pool: &DbPool, model_name: &str) -> Result<Option<Vision
 
 /// Upserts a vision model row after structural validation. Org-guarded like
 /// `save_camera_cv_pipeline`: a name collision with another org's row changes
-/// nothing and is refused. Captures the write for mesh sync (metadata only —
+/// nothing and is refused. Captures the write for mesh sync (metadata only -
 /// the ONNX file itself never syncs).
 ///
 /// `alias` (optional) is created/retargeted at the new model IN THE SAME
-/// transaction — a concurrent `delete_vision_model` therefore either sees
+/// transaction - a concurrent `delete_vision_model` therefore either sees
 /// both the row and the alias (delete refused) or neither, never an alias
 /// pointing at a deleted model. An existing alias keeps its strategy and
 /// fallback list; only the primary target moves.
@@ -26162,7 +26162,7 @@ pub fn delete_vision_model(
     )?;
     let mut fields = BTreeMap::new();
     fields.insert("model_name".to_string(), field_string(model_name));
-    // The materializer scopes the replicated delete by org — carry it.
+    // The materializer scopes the replicated delete by org - carry it.
     fields.insert("org_id".to_string(), field_string(resolved_org));
     record_core_capture_for_org_tx(
         &tx,
@@ -26228,7 +26228,7 @@ pub fn resolve_camera_cv_pipeline(
 }
 
 /// Applies a partial update. Returns `Ok(false)` if no row matched
-/// `(addon_id, camera_id, removed_at IS NULL)` — the caller maps that to
+/// `(addon_id, camera_id, removed_at IS NULL)` - the caller maps that to
 /// `AbiError::NotFound`. `Ok(true)` covers both real diffs and idempotent
 /// re-writes (updated_at always bumped).
 #[cfg(feature = "camera")]
@@ -26242,7 +26242,7 @@ pub fn update_camera(
     let conn = acquire(pool)?;
     let now = chrono::Utc::now().timestamp();
     let resolved_org = org_id.unwrap_or(crate::services::org::DEFAULT_ORG_ID);
-    // Build SET clause dynamically. Avoid string concat of values — every
+    // Build SET clause dynamically. Avoid string concat of values - every
     // user-supplied piece flows through bind parameters.
     let mut sets: Vec<&'static str> = Vec::new();
     let mut params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -26280,7 +26280,7 @@ pub fn update_camera(
         params.push(Box::new(v.clone()));
     }
     if let Some(v) = patch.cv_pipeline_id.as_ref() {
-        // Tri-state like analysis_flow_id — applied in the same UPDATE so a
+        // Tri-state like analysis_flow_id - applied in the same UPDATE so a
         // camera patch is atomic (no half-applied assignment on failure).
         sets.push("cv_pipeline_id = ?");
         params.push(Box::new(v.clone()));
@@ -26369,12 +26369,12 @@ pub fn soft_delete_camera(
 }
 
 // =============================================================================
-// Recording registry — F1a M1.W8 (TentaVision)
+// Recording registry - F1a M1.W8 (TentaVision)
 // =============================================================================
 //
 // Per-addon view over the `recordings` table (migration v22). Ownership guard
 // (`owner_addon_id = ?`) is enforced in every query. Soft delete is driven by
-// `purged_at` — once stamped, the row hides from active selects but stays
+// `purged_at` - once stamped, the row hides from active selects but stays
 // present for audit lookups.
 
 #[cfg(feature = "camera")]
@@ -26664,7 +26664,7 @@ pub fn list_recordings(
 /// Look up an active recording row by `ref` alone, without scoping to an
 /// addon. Used by the HTTP handler that serves signed URLs: the HMAC token
 /// has already authenticated the caller, and the ref itself is the
-/// capability — there is no addon identity at the wire level. Cross-addon
+/// capability - there is no addon identity at the wire level. Cross-addon
 /// scoping is enforced at issuance time by `get_recording_for_addon`.
 #[cfg(feature = "camera")]
 pub fn get_recording_by_ref(pool: &DbPool, recording_ref: &str) -> Result<Option<RecordingRow>> {
@@ -26776,7 +26776,7 @@ pub struct TrustedPublisher {
 
 /// Inserts a publisher key into the trust store. Returns the row count
 /// (1 = new entry, 0 = duplicate ignored). Caller should validate the key
-/// format (44-char base64 → 32 raw bytes) before calling — repository does
+/// format (44-char base64 → 32 raw bytes) before calling - repository does
 /// not re-validate to keep DB layer free of crypto concerns.
 pub fn insert_trusted_publisher(
     pool: &DbPool,
@@ -26818,7 +26818,7 @@ pub fn list_trusted_publishers(pool: &DbPool) -> Result<Vec<TrustedPublisher>> {
 
 /// Removes a publisher key from the trust store. Returns `true` if a row
 /// was deleted. Removing an already-trusted key does NOT retroactively
-/// uninstall addons signed by it — it only blocks future installs.
+/// uninstall addons signed by it - it only blocks future installs.
 pub fn remove_trusted_publisher(pool: &DbPool, key_b64: &str) -> Result<bool> {
     let conn = acquire(pool)?;
     let n = conn.execute(
@@ -26938,7 +26938,7 @@ pub fn recent_conversation_messages(
 }
 
 /// Appends ONE project-chat (ps-chat) message to a session and returns its row
-/// id — the wire `message_id` of `ChatHistoryResponse`/`ChatStreamEnd`.
+/// id - the wire `message_id` of `ChatHistoryResponse`/`ChatStreamEnd`.
 /// Separate from `insert_conversation_messages` because ps-chat needs the id
 /// back and persists `citations_json` (assistant replies), which the generic
 /// turn-batch writer has no business carrying.
@@ -27010,7 +27010,7 @@ mod shared_setting_allowlist_tests {
         assert!(!is_shared_setting_key(
             "bus.leader_spread:tentabus-00000001"
         ));
-        // Disjoint keyspaces — no key is both a shared secret and a shared plain.
+        // Disjoint keyspaces - no key is both a shared secret and a shared plain.
         for &k in SHARED_SETTING_KEYS {
             assert!(!is_shared_secret_setting_key(k), "key '{k}' in both lists");
         }
@@ -27102,7 +27102,7 @@ mod chunk_c_visibility_consumer_tests {
 
     #[test]
     fn resolver_public_alias_without_uses_alias_is_denied() {
-        // Issue #1: public visibility alone is not enough — non-owner needs
+        // Issue #1: public visibility alone is not enough - non-owner needs
         // an explicit addon_uses_alias declaration with granted/auto_granted.
         let db = make_db();
         seed_owned_alias(&db, "public-feed", "addon-owner", "public", &[]);
@@ -27125,7 +27125,7 @@ mod chunk_c_visibility_consumer_tests {
 
     #[test]
     fn resolver_restricted_alias_with_consumers_but_no_uses_alias_is_denied() {
-        // Issue #1: consumer whitelist alone is not enough — restricted
+        // Issue #1: consumer whitelist alone is not enough - restricted
         // still needs addon_uses_alias granted.
         let db = make_db();
         seed_owned_alias(
@@ -27143,7 +27143,7 @@ mod chunk_c_visibility_consumer_tests {
 
     #[test]
     fn resolver_restricted_alias_with_uses_alias_but_no_consumer_is_denied() {
-        // Issue #1: addon_uses_alias granted alone is not enough — restricted
+        // Issue #1: addon_uses_alias granted alone is not enough - restricted
         // still needs the consumer whitelist.
         let db = make_db();
         seed_owned_alias(
@@ -27236,7 +27236,7 @@ mod chunk_c_visibility_consumer_tests {
         let db = make_db();
         let alias_id = seed_owned_alias(&db, "shared", "addon-owner", "restricted", &["b", "c"]);
         {
-            // Admin grant for "d" — must survive.
+            // Admin grant for "d" - must survive.
             let conn = db.write().expect("lock");
             conn.execute(
                 "INSERT INTO model_alias_consumers \
@@ -27532,7 +27532,7 @@ mod chunk_c_visibility_consumer_tests {
     fn manifest_reinstall_does_not_revive_admin_revoked() {
         // Admin grants then revokes consumer B (granted_by_user_id=42,
         // revoked_at NOT NULL). A manifest reinstall that re-asserts B in
-        // allowed_consumers must NOT clear revoked_at — admin revoke is final.
+        // allowed_consumers must NOT clear revoked_at - admin revoke is final.
         let db = make_db();
         let alias_id = seed_owned_alias(&db, "shared", "addon-owner", "restricted", &[]);
         let original_revoked_at: i64 = {
@@ -27671,7 +27671,7 @@ mod chunk_c_visibility_consumer_tests {
         let mut stmt = conn
             .prepare(
                 // `created_at_ms` is a millisecond, and two consecutive edits
-                // land inside one — the tie made this test's "newest first"
+                // land inside one - the tie made this test's "newest first"
                 // random. The rowid breaks it by insertion order, which IS the
                 // order the edits happened in.
                 "SELECT capture_id, action FROM __tentaflow_core_sync_captures \
@@ -27698,7 +27698,7 @@ mod chunk_c_visibility_consumer_tests {
     }
 
     /// The admin's edit writes the row AND mints exactly one operation carrying
-    /// exactly the fields that moved — never a whole-row claim, and never
+    /// exactly the fields that moved - never a whole-row claim, and never
     /// anything at all for a request that asks for the values already there.
     ///
     /// Both halves matter to the receiving side: a whole-row Insert from this
@@ -27786,7 +27786,7 @@ mod chunk_c_visibility_consumer_tests {
     /// order the materializer uses for the operator flag.
     ///
     /// PLAN §4.2 makes this path the bootstrap of the operator list, so it is
-    /// the main decision path of the whole step — and it wrote its timestamp
+    /// the main decision path of the whole step - and it wrote its timestamp
     /// only into the row-wide slot, which nothing reads any more. An operation
     /// from the wire dated 1970 then undid a decision made today.
     #[test]
@@ -27919,14 +27919,14 @@ mod chunk_c_visibility_consumer_tests {
     /// A guard that cannot read its input must refuse, not wave the write
     /// through. Both halves of the operator floor in `delete_sync_node` now
     /// propagate their query failure; the first one used to turn it into
-    /// "not an operator", which is the same as skipping the floor — fail-open,
+    /// "not an operator", which is the same as skipping the floor - fail-open,
     /// on the one path that removes registry rows in production (trust-expiry
     /// prune).
     ///
     /// Provoking it needs a value the column cannot legally hold, so the test
     /// puts one there with `ignore_check_constraints` and reads it back through
     /// the same `bool` conversion the guard uses. That is a corruption scenario,
-    /// not a likely one — the point being measured is the DIRECTION a guard
+    /// not a likely one - the point being measured is the DIRECTION a guard
     /// fails in, and the direction is what a corrupted database exposes.
     #[test]
     fn a_floor_guard_that_cannot_read_the_flag_refuses_the_delete() {
@@ -28027,7 +28027,7 @@ mod chunk_c_visibility_consumer_tests {
     /// `reseed_core_state_from_current_rows` restates the whole registry as sync
     /// operations after a baseline reset. If the operator flag falls out of that
     /// restatement, every peer relearns the registry with an empty operator list
-    /// and stops accepting registry writes — the same regression as a baseline
+    /// and stops accepting registry writes - the same regression as a baseline
     /// without the flag, on a path nothing else covers.
     #[test]
     fn the_reseed_restates_the_operator_flag() {
@@ -28647,8 +28647,8 @@ mod chunk_c_visibility_consumer_tests {
 
     /// A policy is only half of it. The outbox asks
     /// `list_sync_targets_for_resource` who may receive a row, and the answer
-    /// comes from the DESCRIPTOR — `is_default_core_sync_resource` reads its
-    /// scope and its retention — not from a list of resource types somebody
+    /// comes from the DESCRIPTOR - `is_default_core_sync_resource` reads its
+    /// scope and its retention - not from a list of resource types somebody
     /// maintains. A registry row that resolved to zero targets would be
     /// captured, minted, signed and never sent: the "mechanism nobody calls"
     /// failure that steps 3 and 8 already paid for, one layer further out.
@@ -28692,7 +28692,7 @@ mod chunk_c_visibility_consumer_tests {
     }
 
     /// The reseed restates the registry after a baseline reset, and it has to
-    /// key each row the way the ledger identifies it — a single-column key as
+    /// key each row the way the ledger identifies it - a single-column key as
     /// its own value, a composite key through the length-prefixed codec. Getting
     /// that wrong would not fail loudly: the rows would replicate under ids
     /// nothing else uses and quietly never converge.
@@ -28733,7 +28733,7 @@ mod chunk_c_visibility_consumer_tests {
             resource_id("core.vm_tag"),
             crate::sync::resource_id::composite_resource_id(&["env-1", "prod"])
         );
-        // An empty table restates nothing — the reseed walks rows, not tables.
+        // An empty table restates nothing - the reseed walks rows, not tables.
         let empty: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM __tentaflow_core_sync_captures \
@@ -28815,7 +28815,7 @@ mod model_access_tests {
 
         revoke_model_consumer_audited(&db, "m1", "addon-a", None).unwrap();
         let after = list_model_consumers(&db, "m1").unwrap();
-        // Soft delete — the row stays as a revoked tombstone.
+        // Soft delete - the row stays as a revoked tombstone.
         assert_eq!(after.len(), 1);
         assert!(after[0].revoked_at.is_some());
 
@@ -29046,7 +29046,7 @@ mod api_key_access_v2_tests {
         assert_eq!(rows[0].access_level, "allow");
     }
 
-    /// Migration 177: an addon subject is accepted on a topic only — the one
+    /// Migration 177: an addon subject is accepted on a topic only - the one
     /// resource whose check (`check_action` with `ActorKind::Addon`) ever
     /// asks about an addon.
     #[test]
@@ -29065,7 +29065,7 @@ mod api_key_access_v2_tests {
 
     /// `check_action` keeps the two subject kinds apart: the addon's own
     /// rows decide for the addon (no group step), the user's own and group
-    /// rows for the user, whatever the ids — except that a `'user'` DENY row
+    /// rows for the user, whatever the ids - except that a `'user'` DENY row
     /// naming a shared id denies the addon too (fail closed), while a
     /// `'user'` allow row never admits it past an addon deny.
     #[test]
@@ -29900,8 +29900,8 @@ mod api_key_access_v2_tests {
         assert_eq!(delete_api_key_by_uid(&db, "no-such-uid").unwrap().0, 0);
     }
 
-    /// Revoking a key takes every right it held with it — a topic right,
-    /// a pattern right and a model scope alike — each as a replicated
+    /// Revoking a key takes every right it held with it - a topic right,
+    /// a pattern right and a model scope alike - each as a replicated
     /// tombstone, and leaves another key's rights alone.
     #[test]
     fn revoking_a_key_removes_all_its_rights_and_replicates_the_removal() {
@@ -30060,7 +30060,7 @@ mod api_key_access_v2_tests {
         // A second create reusing the SAME key_verifier fails the api_keys INSERT
         // (UNIQUE) inside the transaction. The whole call must roll back: no second
         // key, and not a single scope from the failed call may leak into
-        // resource_permissions — proving the key + scope seeding are atomic.
+        // resource_permissions - proving the key + scope seeding are atomic.
         let db = fresh_db();
         let (_, first_uid) = create_api_key_with_scopes(
             &db,
@@ -30195,7 +30195,7 @@ mod api_key_access_v2_tests {
         }
     }
 
-    /// Registering a descriptor is only half of it — without an enabled policy
+    /// Registering a descriptor is only half of it - without an enabled policy
     /// the row never leaves the outbox, so the Code Studio registry has to be
     /// covered by the startup seeding just like Flow Builder and RBAC.
     #[test]
@@ -30257,7 +30257,7 @@ mod engine_flow_binding_tests {
         }
     }
 
-    /// Bug 3 — atomowa rejestracja jest idempotentna: re-rejestracja tej samej
+    /// Bug 3 - atomowa rejestracja jest idempotentna: re-rejestracja tej samej
     /// `published_model_name` AKTUALIZUJE flow W MIEJSCU (ten sam `flows.id`,
     /// zachowany dla FK `flow_executions.flow_id` bez CASCADE) i podmienia treść
     /// `flow_json`, utrzymując pojedyncze wiązanie (brak duplikatów).
@@ -30287,7 +30287,7 @@ mod engine_flow_binding_tests {
     }
 
     /// FK-safety: re-rejestracja engine-flow który MA wiersze historii w
-    /// `flow_executions` (FK bez CASCADE) NIE może naruszyć FK — odtwarza objaw
+    /// `flow_executions` (FK bez CASCADE) NIE może naruszyć FK - odtwarza objaw
     /// upgrade'u używanej instancji RAG.
     #[test]
     fn register_engine_flow_atomic_survives_existing_executions() {
@@ -30308,7 +30308,7 @@ mod engine_flow_binding_tests {
         assert_eq!(get_flow_for_model(&db, name).unwrap().unwrap().name, "v2");
     }
 
-    /// Bug 5 — `_` we wzorcu jest LITERALNY (nie wildcard LIKE). Wzorzec
+    /// Bug 5 - `_` we wzorcu jest LITERALNY (nie wildcard LIKE). Wzorzec
     /// `rag-aaaa:que_ry` nie może zmatchować `rag-aaaa:queXry`. Glob `*` dalej
     /// działa jako wildcard.
     #[test]
@@ -31011,7 +31011,7 @@ mod token_metrics_tests {
 }
 
 // =============================================================================
-// Shared map — sites, scenes and device placement (migration 169).
+// Shared map - sites, scenes and device placement (migration 169).
 //
 // The rows here are the map's METADATA; its geometry lives under
 // `paths::maps_dir()` and is indexed by `map_chunks`. Every function is
@@ -31184,7 +31184,7 @@ pub fn map_site_get(pool: &DbPool, org_id: &str, site_id: &str) -> Result<Option
 }
 
 /// Creates the site when `site.site_id` is empty and returns the stored row.
-/// An update touches only the fields a site owns — counters are derived.
+/// An update touches only the fields a site owns - counters are derived.
 /// One site, read inside an open write transaction so a capture describes the
 /// row the same statement just wrote.
 fn map_site_read_tx(
@@ -31497,7 +31497,7 @@ pub fn map_scene_upsert(
     Ok(stored)
 }
 
-/// True when the scene still holds indexed geometry — the caller refuses a
+/// True when the scene still holds indexed geometry - the caller refuses a
 /// delete without `force` so nobody drops a mapped building by a mis-click.
 pub fn map_scene_has_geometry(pool: &DbPool, scene_id: &str) -> Result<bool> {
     let conn = pool.read()?;
@@ -31696,7 +31696,7 @@ pub fn map_device_list(
 }
 
 /// Gives a device the right to write into a scene. The first device of an empty
-/// scene gauges it, so its placement is the identity — there is nothing yet to
+/// scene gauges it, so its placement is the identity - there is nothing yet to
 /// align against, and every later device is placed relative to what it built.
 pub fn map_device_assign(
     pool: &DbPool,
@@ -31908,7 +31908,7 @@ mod vision_model_tests {
         assert!(validate(&row).is_err());
     }
 
-    /// file_name is joined onto vision_models_dir() — path traversal and
+    /// file_name is joined onto vision_models_dir() - path traversal and
     /// separators must be refused before anything touches the filesystem.
     #[test]
     fn validation_rejects_traversing_file_names() {
@@ -32004,7 +32004,7 @@ mod vision_model_tests {
     }
 
     /// P1-3: the publish alias is written in the SAME transaction as the
-    /// registry row — after register-with-alias the alias exists, targets the
+    /// registry row - after register-with-alias the alias exists, targets the
     /// model and blocks its deletion; retarget preserves strategy/fallbacks.
     #[test]
     fn register_with_alias_is_atomic_and_blocks_delete() {
@@ -32072,16 +32072,16 @@ mod vision_model_tests {
 }
 
 // =============================================================================
-// TentaBus M1 (PLAN.md tentabus/PLAN.md §7.1, §9 M1) — `bus_topics` /
+// TentaBus M1 (PLAN.md tentabus/PLAN.md §7.1, §9 M1) - `bus_topics` /
 // `bus_groups` repository functions.
 //
 // COORDINATION: these two tables are created by migration v141 (owned by
-// the parallel DB/RBAC agent, tor D per PLAN.md §9.1 — this task does not
+// the parallel DB/RBAC agent, tor D per PLAN.md §9.1 - this task does not
 // touch `db/migrations.rs`). The functions below assume the exact schema
 // spelled out in the `CREATE TABLE` statements inside
 // `bus_test_support::create_bus_tables` (used only under `#[cfg(test)]` so
 // `bus/mod.rs`'s own tests can exercise this repository layer before v141
-// merges) — when v141 lands, verify its DDL matches this fixture 1:1
+// merges) - when v141 lands, verify its DDL matches this fixture 1:1
 // (column names/types/PK) rather than editing call sites here.
 // =============================================================================
 
@@ -32091,8 +32091,8 @@ mod vision_model_tests {
 ///
 /// `Serialize`/`Deserialize` (M2, PLAN-M2 §1c): `core_materializer::
 /// apply_bus_topic` (wave 1, agent L) ships the WHOLE row as one JSON field
-/// (`changed_fields["row_json"]`) rather than one `FieldValue` per column —
-/// see that function's doc for why — so this type must round-trip through
+/// (`changed_fields["row_json"]`) rather than one `FieldValue` per column -
+/// see that function's doc for why - so this type must round-trip through
 /// `serde_json` exactly. The producer of that field is
 /// `publish_bus_topic_capture` below, called by every `bus_topic_*` writer.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -32101,7 +32101,7 @@ pub struct DbBusTopic {
     /// to (`tentabus-<8hex>`). Leads the PK alongside `org_id`/`name` so the
     /// same topic name can exist independently in two instances of the same
     /// org. Kept as a plain `String` here, matching every other id in this
-    /// repository module (`org_id`, `name`, ...) — `BusInstanceId::parse` is
+    /// repository module (`org_id`, `name`, ...) - `BusInstanceId::parse` is
     /// the trust boundary at the call sites that accept it from outside the
     /// process (WS/REST/SDK), not this row mirror.
     pub instance_id: String,
@@ -32130,7 +32130,7 @@ pub struct DbBusTopic {
     /// `Some(class)` when `durability` was derived from that durability
     /// class, `None` when it is an explicit admin override. Last in the
     /// column list because it was folded into the `bus_topics` DDL after the
-    /// other columns had their parameter positions — see the `BUS_TOPICS`
+    /// other columns had their parameter positions - see the `BUS_TOPICS`
     /// comment in `db/migrations.rs` for why the column exists at all.
     pub durability_class: Option<String>,
     /// The incarnation of this topic name (migration v172): the packed HLC
@@ -32193,8 +32193,8 @@ const BUS_TOPIC_COLUMNS: &str = "instance_id, org_id, name, partitions, retentio
 
 /// Builds the `core.bus_topic` capture for one `bus_topics` row: the composite
 /// resource id and the one-field `row_json` payload. Split out of
-/// `publish_bus_topic_capture` because the resource's other half —
-/// `sync/core_materializer.rs::apply_bus_topic` — has to agree with this
+/// `publish_bus_topic_capture` because the resource's other half -
+/// `sync/core_materializer.rs::apply_bus_topic` - has to agree with this
 /// shape byte for byte, and its tests now construct their op from HERE rather
 /// than re-deriving the payload and drifting.
 pub(crate) fn bus_topic_write_capture(
@@ -32234,14 +32234,14 @@ pub(crate) fn bus_topic_write_capture(
 /// journal the other core resources use (`record_core_capture_for_org_tx`):
 /// the journal's `org_id` column carries
 /// `REFERENCES organizations(org_id) ON DELETE CASCADE`, while `bus_topics`
-/// deliberately has NO such FK — see `db/migrations.rs`'s
+/// deliberately has NO such FK - see `db/migrations.rs`'s
 /// `BUS_TOPICS` comment ("`bus/mod.rs` tests exercise topics under
 /// `org_id = \"org-1\"`, which never exists in `organizations`"). Recording a
 /// journal row inside the write transaction would therefore turn
 /// `create_topic` into an FK error for exactly the rows this table is allowed
-/// to hold. `core.bus_partition_assignment` — the sibling resource on the same
+/// to hold. `core.bus_partition_assignment` - the sibling resource on the same
 /// ledger partition, and the one this resource's ordering contract exists to
-/// serve — already publishes through
+/// serve - already publishes through
 /// `SqliteLedgerAssignmentStore::propose` for the same reason, so both bus
 /// resources mint their ops the same way.
 ///
@@ -32254,7 +32254,7 @@ pub(crate) fn bus_topic_write_capture(
 /// locally while the local op's HLC wins everywhere else, and the two nodes
 /// would converge to DIFFERENT rows. Returns `Ok(None)` without publishing when
 /// this process has no sync runtime (sync disabled, or a unit test that only
-/// opened a DB) — a single-node broker is a supported configuration, so a
+/// opened a DB) - a single-node broker is a supported configuration, so a
 /// missing ledger is not a failed write.
 pub(crate) fn publish_bus_topic_capture(
     pool: &DbPool,
@@ -32297,7 +32297,7 @@ pub(crate) fn publish_bus_topic_capture(
 /// creation stamp (`DbBusTopic::generation`) and to place the delete that
 /// ended an incarnation on the same scale
 /// (`core_materializer::apply_bus_partition_assignment`). A logical counter
-/// past 16 bits saturates — two such instants for one name inside the same
+/// past 16 bits saturates - two such instants for one name inside the same
 /// millisecond at that depth are not a real case.
 pub fn bus_topic_generation_at(hlc: &crate::sync::ledger::HybridLogicalTimestamp) -> u64 {
     ((hlc.wall_time_ms.max(0) as u64) << 16) | u64::from(hlc.logical.min(0xFFFF))
@@ -32307,7 +32307,7 @@ pub fn bus_topic_generation_at(hlc: &crate::sync::ledger::HybridLogicalTimestamp
 /// data-hiding rules: rows still keyed by its name (left from a build that let
 /// them be written ahead of the topic, or from an incarnation whose delete
 /// never removed them here) are removed in the same transaction, each
-/// replicated as its own Delete — the same cleanup `bus_topic_delete` does,
+/// replicated as its own Delete - the same cleanup `bus_topic_delete` does,
 /// so the node that creates the topic and the nodes that receive it
 /// (`core_materializer::apply_bus_topic`) start from the same empty rules.
 /// Returns what was removed, for the caller's audit row.
@@ -32317,7 +32317,7 @@ pub fn bus_topic_create(pool: &DbPool, row: &DbBusTopic) -> Result<RemovedTopicR
 
 /// `bus_topic_create` for a dead-letter topic: the row is written only while
 /// its `source` topic exists, checked in the same writer transaction a topic
-/// delete takes — a delivery that read its source's config before the delete
+/// delete takes - a delivery that read its source's config before the delete
 /// cannot re-create the DLQ of a topic that is gone. `Ok(false)` when the
 /// source is missing (nothing written).
 pub fn bus_dlq_topic_create(pool: &DbPool, row: &DbBusTopic, source: &str) -> Result<bool> {
@@ -32503,7 +32503,7 @@ pub fn bus_topic_update_checked(
             // `created_at_ms` is deliberately not bound here: this
             // statement never sets it (a row's creation time is immutable),
             // so binding it as an unreferenced parameter was misleading
-            // busywork (review P3-10) — every bound parameter here is
+            // busywork (review P3-10) - every bound parameter here is
             // referenced by the SQL above.
             row.updated_at_ms,
             row.durability_class,
@@ -32550,13 +32550,13 @@ pub fn bus_topic_get(
 
 /// Deletes one topic row and publishes the matching `core.bus_topic` Delete
 /// op. The row is read first because `apply_bus_topic` decodes `row_json`
-/// before it dispatches on the action — the payload it needs in order to
+/// before it dispatches on the action - the payload it needs in order to
 /// re-derive the composite key it deletes by. A row that is already gone
 /// (the caller checked, then lost the race) deletes zero rows and publishes
 /// nothing: there is nothing left for a peer to agree with us about.
 ///
 /// The local `DELETE` commits unconditionally before the capture is
-/// attempted, and a capture failure is logged rather than propagated —
+/// attempted, and a capture failure is logged rather than propagated -
 /// same house style as the bulk `bus_partition_assignments_delete_by_
 /// instance` below ("already deleted locally"). Once the local row is
 /// gone there is no state left to roll the delete back from, so returning
@@ -32574,7 +32574,7 @@ pub fn bus_topic_get(
 /// with a later HLC than every cleanup op.
 ///
 /// Returns what went with the topic (nothing when the row was already gone),
-/// for the caller's audit row — the replicated removals carry no actor.
+/// for the caller's audit row - the replicated removals carry no actor.
 pub fn bus_topic_delete(
     pool: &DbPool,
     instance_id: &str,
@@ -32630,7 +32630,7 @@ pub fn bus_topic_delete(
     Ok(rules)
 }
 
-/// Backs `bus::topics::list_topics`, which nothing calls yet — kept for the
+/// Backs `bus::topics::list_topics`, which nothing calls yet - kept for the
 /// topic-listing admin UI/dispatch layer (PLAN.md tentabus/PLAN.md tor U/P)
 /// that will call it once that layer is wired up.
 pub fn bus_topic_list(pool: &DbPool, instance_id: &str, org_id: &str) -> Result<Vec<DbBusTopic>> {
@@ -32645,7 +32645,7 @@ pub fn bus_topic_list(pool: &DbPool, instance_id: &str, org_id: &str) -> Result<
     Ok(rows)
 }
 
-/// Mirrors one row of `bus_groups` — group-level bookkeeping (default
+/// Mirrors one row of `bus_groups` - group-level bookkeeping (default
 /// commit mode, pause state) surfaced to the admin UI/dispatch layer.
 /// Offsets themselves live in fjall (`bus::groups::GroupOffsetStore`), not
 /// here (PLAN §3.2: SQLite is the administrative plane only).
@@ -32751,7 +32751,7 @@ pub fn bus_group_get(
     .map_err(Into::into)
 }
 
-/// Not yet called from anywhere — the topic-listing admin UI/dispatch layer
+/// Not yet called from anywhere - the topic-listing admin UI/dispatch layer
 /// (PLAN.md tentabus/PLAN.md tor U/P) that needs "every group in an org"
 /// will call this once wired up. `bus::mod::pause_group`/`resume_group` set
 /// pause state through `bus_group_upsert`, so there is deliberately no
@@ -32767,7 +32767,7 @@ pub fn bus_group_list(pool: &DbPool, org_id: &str) -> Result<Vec<DbBusGroup>> {
     Ok(rows)
 }
 
-/// Every org that owns at least one topic of `instance_id` — the system-side
+/// Every org that owns at least one topic of `instance_id` - the system-side
 /// enumeration for work that has no request org (metrics exporter, lag
 /// history sampler).
 pub fn bus_topic_org_ids(pool: &DbPool, instance_id: &str) -> Result<Vec<String>> {
@@ -32782,7 +32782,7 @@ pub fn bus_topic_org_ids(pool: &DbPool, instance_id: &str) -> Result<Vec<String>
     Ok(rows)
 }
 
-/// Every `bus_groups` row of the instance database, all orgs — the
+/// Every `bus_groups` row of the instance database, all orgs - the
 /// system-side enumeration the metrics exporter and the lag-history sampler
 /// walk (no request context, so no org to scope to).
 pub fn bus_group_list_all(pool: &DbPool) -> Result<Vec<DbBusGroup>> {
@@ -32799,7 +32799,7 @@ pub fn bus_group_list_all(pool: &DbPool) -> Result<Vec<DbBusGroup>> {
 /// Deletes every `bus_topics` row for `(instance_id, org_id)`, returning how
 /// many rows were removed. Part of the RODO/GDPR org-deletion path (review
 /// M1 coordinator decision #9): does not touch anything on disk under
-/// `bus_dir/<org_id>/` — the caller (the org-deletion flow, wired up in a
+/// `bus_dir/<org_id>/` - the caller (the org-deletion flow, wired up in a
 /// later change) is responsible for `remove_dir_all` on that directory
 /// alongside calling this. `instance_id`-scoped (plan-app-platform §1.4/W3):
 /// each `BusService` purges its own instance's rows only, never a sibling
@@ -32808,7 +32808,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
     // K-M2-4 close-out (open item nr 1, M2-WYNIKI.md): this is the ONLY
     // writer of `bus_topics` that does not go through `core.bus_topic`
     // capture (`bus_topic_create`/`bus_topic_update`/`bus_topic_delete` all
-    // call `publish_bus_topic_capture` — see their own bodies) — an org
+    // call `publish_bus_topic_capture` - see their own bodies) - an org
     // purged here without a capture stays present on every peer's own
     // `bus_topics` (config rows AND the `bus_dir/<org_id>/` data those
     // peers never learn to remove), the opposite of what an org purge
@@ -32838,7 +32838,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
         // Best-effort, same convention as every other capture call in this
         // purge path (`bus::purge_org`'s `reassign` calls, `bus_assignment_
         // delete_by_org`'s caller): a capture failure must never block the
-        // LOCAL purge — the row is already deleted either way, and an
+        // LOCAL purge - the row is already deleted either way, and an
         // RODO deadline does not wait on mesh sync being up.
         if let Err(e) =
             publish_bus_topic_capture(pool, row, crate::sync::runtime::SqlWriteAction::Delete)
@@ -32853,7 +32853,7 @@ pub fn bus_topics_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) 
 }
 
 /// Deletes EVERY `bus_topics` row for `instance_id`, across every org the
-/// instance ever touched — plan-app-platform §7 W6 instance teardown,
+/// instance ever touched - plan-app-platform §7 W6 instance teardown,
 /// same DELETE-RETURNING-then-capture shape as `bus_topics_delete_by_org`
 /// (single guard acquisition, no SELECT-then-DELETE TOCTOU), just without
 /// the org filter: a TentaBus instance's own topic scoping is INTERNAL
@@ -32886,7 +32886,7 @@ pub fn bus_topics_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result
 
 /// Deletes every `bus_groups` row for `org_id`, returning how many rows
 /// were removed. Same RODO/GDPR org-deletion path as
-/// `bus_topics_delete_by_org` — offsets themselves live in fjall under
+/// `bus_topics_delete_by_org` - offsets themselves live in fjall under
 /// `bus_dir/<org_id>/`, not here, so this alone does not purge consumer
 /// progress; the caller must still remove that directory.
 pub fn bus_groups_delete_by_org(pool: &DbPool, org_id: &str) -> Result<usize> {
@@ -32903,7 +32903,7 @@ pub fn bus_groups_delete_by_org(pool: &DbPool, org_id: &str) -> Result<usize> {
 /// rows ARE per-topic (unlike the fjall offset/attempt/producer-seq keys,
 /// which need their own topic-scoped prefix scans, see `groups::
 /// GroupOffsetStore::purge_topic`/`producer::ProducerSeqStore::purge_topic`),
-/// so a direct `DELETE ... WHERE topic = ?` is enough — a later
+/// so a direct `DELETE ... WHERE topic = ?` is enough - a later
 /// `create_topic` of the same name must not resurrect a stale group row
 /// whose `paused` flag or committed-offset expectations belong to the
 /// deleted topic's previous incarnation.
@@ -32917,7 +32917,7 @@ pub fn bus_groups_delete_by_topic(pool: &DbPool, org_id: &str, topic: &str) -> R
 }
 
 /// Deletes every `bus_groups` row with this exact `group_id`, across EVERY
-/// org — used by `BusService::new` at startup to purge a leftover row for a
+/// org - used by `BusService::new` at startup to purge a leftover row for a
 /// retired ephemeral/internal group name (e.g. `tf-system-probe`,
 /// `bus::LEGACY_PROBE_GROUP_ID`; M1-R2 review N-1/N-7, coordinator decision
 /// 3). Deliberately not org-scoped: an internal probe's group row was never
@@ -32935,19 +32935,19 @@ pub fn bus_groups_delete_by_group_id(pool: &DbPool, group_id: &str) -> Result<us
 }
 
 // =============================================================================
-// TentaBus M2 (SUM/tentabus/PLAN-M2.md §1c/§2, K-M2-4) — `bus_partition_
+// TentaBus M2 (SUM/tentabus/PLAN-M2.md §1c/§2, K-M2-4) - `bus_partition_
 // assignments` repository functions. This table (migration v144) is a
 // MATERIALIZATION of the sync ledger's `CoreSyncResourceKind::
 // BusPartitionAssignment` resource, not a second source of truth: every
 // steady-state row here is written by `core_materializer::
 // apply_bus_partition_assignment` (wave 1, agent L) inside the SAME
 // transaction `apply_core_operation` opens, via raw SQL against that
-// transaction — NOT through `bus_assignment_upsert` below, which acquires
+// transaction - NOT through `bus_assignment_upsert` below, which acquires
 // its own pool lock and would deadlock/reenter if called from inside that
 // transaction. `bus_assignment_upsert`/`_delete_by_topic`/`_delete_by_org`
 // exist for: (a) this module's own round-trip tests, and (b) the same
 // direct-SQL GDPR/org-purge exception `bus_topics_delete_by_org` already
-// documents — an irreversible erasure must be immediate and local, not
+// documents - an irreversible erasure must be immediate and local, not
 // eventually-consistent through the ledger.
 // =============================================================================
 
@@ -32958,7 +32958,7 @@ pub fn bus_groups_delete_by_group_id(pool: &DbPool, group_id: &str) -> Result<us
 /// shape for this resource) never touches the JSON encoding either.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DbBusPartitionAssignment {
-    /// plan-app-platform §1.4/W3 — see `DbBusTopic::instance_id`'s doc for
+    /// plan-app-platform §1.4/W3 - see `DbBusTopic::instance_id`'s doc for
     /// the type-choice rationale (`String` here, `BusInstanceId` only at the
     /// trust boundary).
     pub instance_id: String,
@@ -33061,7 +33061,7 @@ pub fn bus_assignment_list_for_topic(
 }
 
 /// Every assignment where `node_id` is either the leader OR a member of the
-/// replica set, WITHIN one instance — used at startup
+/// replica set, WITHIN one instance - used at startup
 /// (`SqliteLedgerAssignmentStore`, wave 1 agent L) to rebuild which
 /// partitions this node must feed/follow. `instance_id`-scoped
 /// (plan-app-platform §1.4/W3): one instance starting up must not rebuild
@@ -33070,7 +33070,7 @@ pub fn bus_assignment_list_for_topic(
 /// Decode-filter (fetch every row, decode `replicas`/`isr`, filter in Rust)
 /// rather than `WHERE replicas LIKE '%"node_id"%'`: the table is expected to
 /// stay small (one row per partition, across every topic in every org this
-/// node has ever seen — low thousands of rows at most), so a full scan plus
+/// node has ever seen - low thousands of rows at most), so a full scan plus
 /// JSON-decode is cheap, and unlike `LIKE` it is immune to both wildcard
 /// characters inside a node id and substring false positives (a stored
 /// `"node-10"` must never match a query for `"node-1"`, which a naive
@@ -33140,7 +33140,7 @@ pub fn bus_assignment_preferred_leader_counts(
     Ok(counts)
 }
 
-/// Every assignment in the database, across every instance/org/topic — used
+/// Every assignment in the database, across every instance/org/topic - used
 /// once at startup (`ReplicationManager`, wave 1 agent EL) to rebuild the
 /// in-memory replication state from what was last materialized. Stays
 /// cross-instance deliberately: nothing calls this yet, and the one caller
@@ -33160,7 +33160,7 @@ pub fn bus_assignment_list_all(pool: &DbPool) -> Result<Vec<DbBusPartitionAssign
 }
 
 /// Full-row upsert keyed on `(instance_id, org_id, topic, partition)`. NOT
-/// called by the materializer (see this section's header comment) — for
+/// called by the materializer (see this section's header comment) - for
 /// tests and any future direct-repair tooling.
 pub fn bus_assignment_upsert(pool: &DbPool, row: &DbBusPartitionAssignment) -> Result<()> {
     let conn = acquire(pool)?;
@@ -33195,7 +33195,7 @@ pub fn bus_assignment_upsert(pool: &DbPool, row: &DbBusPartitionAssignment) -> R
     Ok(())
 }
 
-/// Direct-SQL cleanup, bypassing the ledger — see this section's header
+/// Direct-SQL cleanup, bypassing the ledger - see this section's header
 /// comment (same exception `bus_topics_delete_by_org` documents). Returns
 /// how many rows were removed.
 pub fn bus_assignment_delete_by_topic(
@@ -33213,7 +33213,7 @@ pub fn bus_assignment_delete_by_topic(
     Ok(count)
 }
 
-/// Direct-SQL cleanup, bypassing the ledger — RODO/GDPR org-deletion path,
+/// Direct-SQL cleanup, bypassing the ledger - RODO/GDPR org-deletion path,
 /// same exception as `bus_topics_delete_by_org`/`bus_groups_delete_by_org`.
 /// `instance_id`-scoped, same reasoning as `bus_topics_delete_by_org`.
 /// Returns how many rows were removed.
@@ -33230,13 +33230,13 @@ pub fn bus_assignment_delete_by_org(
     Ok(count)
 }
 
-/// Mints the `core.bus_partition_assignment` DELETE op for one row — the
+/// Mints the `core.bus_partition_assignment` DELETE op for one row - the
 /// counterpart of `SqliteLedgerAssignmentStore::propose`, which only ever
 /// mints `Insert` (its own doc: "Always captured as `SqlWriteAction::Insert`
 /// regardless"). Needed by `bus_partition_assignments_delete_by_instance`
 /// (plan-app-platform §7 W6 instance teardown): removing an instance's
 /// assignment rows locally without a matching Delete op would leave them
-/// materialized forever on every peer that already has them — the same
+/// materialized forever on every peer that already has them - the same
 /// "no separate version-delete op is ever minted for a cascaded row" trap
 /// `apply_bus_schema_subject`'s doc warns about, avoided here by minting a
 /// real op instead of relying on any cascade. `apply_bus_partition_
@@ -33302,11 +33302,11 @@ fn publish_bus_assignment_delete_capture(
 }
 
 /// Deletes EVERY `bus_partition_assignments` row for `instance_id`, across
-/// every org — plan-app-platform §7 W6 instance teardown. Same RETURNING-
+/// every org - plan-app-platform §7 W6 instance teardown. Same RETURNING-
 /// then-capture shape as `bus_topics_delete_by_instance`, publishing a real
 /// `core.bus_partition_assignment` Delete op per row (`bus_assignment_
 /// delete_capture`'s doc) instead of the silent local-only delete
-/// `bus_assignment_delete_by_org`/`_by_topic` use for the org-purge path —
+/// `bus_assignment_delete_by_org`/`_by_topic` use for the org-purge path -
 /// an uninstalled instance's assignment rows must actually leave every
 /// peer, not just this node. Returns how many assignments were removed.
 pub fn bus_partition_assignments_delete_by_instance(
@@ -33339,11 +33339,11 @@ pub fn bus_partition_assignments_delete_by_instance(
 
 // =============================================================================
 // SUM/tentabus/POLITYKI-POL.md (field-level bus access policies, decided
-// 01.09.2026) — `bus_field_policies` repository functions (migration v145).
+// 01.09.2026) - `bus_field_policies` repository functions (migration v145).
 // Same shape as `bus_topics`: a MATERIALIZATION of the sync ledger's
 // `CoreSyncResourceKind::BusFieldPolicy` resource, whole-row-JSON payload
 // (`bus_field_policy_write_capture`), so a policy created on one node
-// eventually applies on every node in a mesh — a policy that only enforced
+// eventually applies on every node in a mesh - a policy that only enforced
 // locally would be silently bypassable by routing through a node that never
 // received it. See `bus::field_policies` for the matching/enforcement logic
 // that reads through these functions.
@@ -33356,7 +33356,7 @@ pub fn bus_partition_assignments_delete_by_instance(
 /// mirror, same division of labor as `DbBusTopic`).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DbBusFieldPolicy {
-    /// plan-app-platform §1.4/W3 — see `DbBusTopic::instance_id`'s doc for
+    /// plan-app-platform §1.4/W3 - see `DbBusTopic::instance_id`'s doc for
     /// the type-choice rationale.
     pub instance_id: String,
     pub org_id: String,
@@ -33401,7 +33401,7 @@ fn map_bus_field_policy_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusFi
     })
 }
 
-/// Mints the `core.bus_field_policy` ledger operation for one local write —
+/// Mints the `core.bus_field_policy` ledger operation for one local write -
 /// same whole-row-JSON shape as `bus_topic_write_capture` (this row is small
 /// and always replaces wholesale, so per-field `FieldValue`s would be pure
 /// busywork here too).
@@ -33436,10 +33436,10 @@ pub(crate) fn bus_field_policy_write_capture(
 }
 
 /// Same immediate-publish reasoning as `publish_bus_topic_capture` (this
-/// table has no FK to `organizations` either — a policy row can outlive or
+/// table has no FK to `organizations` either - a policy row can outlive or
 /// predate its topic's own org bookkeeping in tests, same as `bus_topics`).
 /// `Ok(None)` on a single-node install (no sync runtime) is a supported,
-/// non-error outcome — the local row is still the source of truth there.
+/// non-error outcome - the local row is still the source of truth there.
 pub(crate) fn publish_bus_field_policy_capture(
     pool: &DbPool,
     row: &DbBusFieldPolicy,
@@ -33502,7 +33502,7 @@ pub enum BusFieldPolicyWrite {
     PatternChanged,
 }
 
-/// Upsert — one row per `(instance_id, org_id, topic, subject_type,
+/// Upsert - one row per `(instance_id, org_id, topic, subject_type,
 /// subject_id, direction)`. Always captured as `SqlWriteAction::Update`:
 /// like `resource_permissions::set`, the materializer's own `INSERT ... ON
 /// CONFLICT DO UPDATE` treats Insert and Update identically, so the
@@ -33793,7 +33793,7 @@ fn bus_field_policies_delete_for_topic_tx(
 
 /// Deletes every `bus_field_policies` row for `(instance_id, org_id)`,
 /// returning how many were removed. Review finding #9: `BusService::
-/// purge_org` never called this (no such function existed) — a purged org's
+/// purge_org` never called this (no such function existed) - a purged org's
 /// field-policy rows (admin `created_by` attribution, the policy shape
 /// itself) survived a purge same as the schema-registry gap
 /// `bus_schema_subject_delete_by_org` closes; fixed here in the same style,
@@ -33834,7 +33834,7 @@ pub fn bus_field_policy_delete_by_org(
 }
 
 /// Deletes EVERY `bus_field_policies` row for `instance_id`, across every
-/// org — plan-app-platform §7 W6 instance teardown. Same shape as
+/// org - plan-app-platform §7 W6 instance teardown. Same shape as
 /// `bus_field_policy_delete_by_org`, without the org filter (see
 /// `bus_topics_delete_by_instance`'s doc for why an instance's own rows are
 /// not confined to one org). Returns how many policies were removed.
@@ -33867,7 +33867,7 @@ pub fn bus_field_policies_delete_by_instance(pool: &DbPool, instance_id: &str) -
 }
 
 // =============================================================================
-// TentaBus F4 B7 — `bus_field_hash_keys` (migration v206): the key of the
+// TentaBus F4 B7 - `bus_field_hash_keys` (migration v206): the key of the
 // hashed fields of an organization's read rules, one row per organization.
 // NOT a sync-ledger materialization: a ledger operation body is stored and
 // relayed in plaintext, so the key replicates sealed per recipient over
@@ -33921,7 +33921,7 @@ pub fn bus_field_hash_key_list(pool: &DbPool) -> Result<Vec<DbBusFieldHashKey>> 
 }
 
 /// Writes the row `decide` returns for `org_id`, in one writer transaction
-/// with the read of the stored row `decide` is shown — so two writers (a
+/// with the read of the stored row `decide` is shown - so two writers (a
 /// rotation, an adoption from a peer, a lazy creation on a read) cannot both
 /// decide against the same stored key. `decide` returns `None` to leave the
 /// row alone. Reports the row that was written.
@@ -33995,7 +33995,7 @@ pub fn bus_field_hash_usage(pool: &DbPool, org_id: &str) -> Result<BusFieldHashU
 }
 
 // =============================================================================
-// PLAN §7.1 per-org quotas — `bus_org_quotas` repository functions
+// PLAN §7.1 per-org quotas - `bus_org_quotas` repository functions
 // (migration v154). Unlike every other bus table in this module, these rows
 // are NOT a sync-ledger materialization and publish no capture: a quota is a
 // ceiling on what one node's engine admits, and the mesh has no
@@ -34008,7 +34008,7 @@ pub fn bus_field_hash_usage(pool: &DbPool, org_id: &str) -> Result<BusFieldHashU
 // =============================================================================
 
 /// Mirrors one row of `bus_org_quotas`. Byte-valued quotas are `i64` here
-/// because SQLite has no unsigned 64-bit integer — `bus::quota::
+/// because SQLite has no unsigned 64-bit integer - `bus::quota::
 /// quota_bytes_to_i64` clamps on the way in, `quota_bytes_from_i64` widens
 /// on the way out.
 #[derive(Debug, Clone)]
@@ -34041,7 +34041,7 @@ fn map_bus_quota_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBusQuota> {
     })
 }
 
-/// Upsert — one row per `(instance_id, org_id)`. `QuotaSet` is a full
+/// Upsert - one row per `(instance_id, org_id)`. `QuotaSet` is a full
 /// replace at the `QuotaManager` level, so it is a full replace here too:
 /// every column except the PK is overwritten.
 pub fn bus_quota_set(pool: &DbPool, row: &DbBusQuota) -> Result<()> {
@@ -34074,7 +34074,7 @@ pub fn bus_quota_set(pool: &DbPool, row: &DbBusQuota) -> Result<()> {
     Ok(())
 }
 
-/// Every persisted quota belonging to `instance_id`, across every org —
+/// Every persisted quota belonging to `instance_id`, across every org -
 /// read once at engine startup (`bus::quota::load_persisted_quotas`) to
 /// repopulate the in-memory `QuotaManager`.
 pub fn bus_quota_list_for_instance(pool: &DbPool, instance_id: &str) -> Result<Vec<DbBusQuota>> {
@@ -34089,7 +34089,7 @@ pub fn bus_quota_list_for_instance(pool: &DbPool, instance_id: &str) -> Result<V
 }
 
 /// Drops `(instance_id, org_id)`'s persisted quota, returning how many rows
-/// were removed — called by `BusService::purge_org` next to
+/// were removed - called by `BusService::purge_org` next to
 /// `QuotaManager::remove_org`, so a purged org's ceiling does not come back
 /// from this table on the next restart.
 pub fn bus_quota_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) -> Result<usize> {
@@ -34101,7 +34101,7 @@ pub fn bus_quota_delete_by_org(pool: &DbPool, instance_id: &str, org_id: &str) -
     Ok(count)
 }
 
-/// Drops EVERY persisted quota for `instance_id`, across every org —
+/// Drops EVERY persisted quota for `instance_id`, across every org -
 /// plan-app-platform §7 W6 instance teardown, alongside
 /// `bus_topics_delete_by_instance` and its siblings.
 pub fn bus_quotas_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result<usize> {
@@ -34114,7 +34114,7 @@ pub fn bus_quotas_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result
 }
 
 // =============================================================================
-// SUM/tentabus/PLAN-F3.md §2 (schema registry, decided 02.09.2026) —
+// SUM/tentabus/PLAN-F3.md §2 (schema registry, decided 02.09.2026) -
 // `bus_schema_subjects`/`bus_schema_versions` repository functions
 // (migration v146). Same MATERIALIZATION shape as `bus_field_policies`
 // above: `CoreSyncResourceKind::BusSchemaSubject`/`BusSchemaVersion`,
@@ -34125,7 +34125,7 @@ pub fn bus_quotas_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result
 //
 // Subjects are LWW-upserted, exactly like field policies. Versions are
 // immutable: once a `(org_id, subject, version)` row lands, it never
-// changes — a second registration with different content gets the next
+// changes - a second registration with different content gets the next
 // version number (computed by the caller, `bus::schema_registry`, track
 // B), and re-registering identical content returns the existing version
 // via `bus_schema_version_by_content_hash`. `bus_schema_version_insert`
@@ -34133,7 +34133,7 @@ pub fn bus_quotas_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result
 // `BusSchemaVersionInsertError` instead of a bare `anyhow::Error`, because
 // a `schema_ref_id` collision needs a distinct caller-visible outcome
 // (PLAN-F3 §2.1 R4, `SchemaRefIdCollision`) that a generic error string
-// cannot carry without every call site re-parsing SQLite's message —
+// cannot carry without every call site re-parsing SQLite's message -
 // mirrors `services::org::repo::create_organization`'s `OrgError::
 // SlugConflict` precedent for matching `rusqlite::Error::SqliteFailure` /
 // `ErrorCode::ConstraintViolation` directly instead of inventing a new
@@ -34146,7 +34146,7 @@ pub fn bus_quotas_delete_by_instance(pool: &DbPool, instance_id: &str) -> Result
 /// PLAN-F3 §9.3).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DbBusSchemaSubject {
-    /// plan-app-platform §1.4/W3 — see `DbBusTopic::instance_id`'s doc for
+    /// plan-app-platform §1.4/W3 - see `DbBusTopic::instance_id`'s doc for
     /// the type-choice rationale.
     pub instance_id: String,
     pub org_id: String,
@@ -34169,7 +34169,7 @@ pub struct DbBusSchemaSubject {
     /// the packed HLC of its creation (`bus_topic_generation_at`), stamped
     /// once and replicated with the row. A subject deleted and registered
     /// again is a new incarnation, and nothing an op says about an older one
-    /// — its deprecations above all — may reach it
+    /// - its deprecations above all - may reach it
     /// (`core_materializer::bus_schema_subject_op_wins`). `0` is every
     /// subject created before v176, and what a peer on an older build sends.
     #[serde(default)]
@@ -34196,7 +34196,7 @@ fn map_bus_schema_subject_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbBus
     })
 }
 
-/// Mints the `core.bus_schema_subject` ledger operation for one local write —
+/// Mints the `core.bus_schema_subject` ledger operation for one local write -
 /// same whole-row-JSON shape as `bus_field_policy_write_capture`.
 pub(crate) fn bus_schema_subject_write_capture(
     row: &DbBusSchemaSubject,
@@ -34256,7 +34256,7 @@ pub(crate) fn publish_bus_schema_subject_capture(
 }
 
 /// Inserts a new subject row; `Ok(false)` (nothing written, nothing
-/// published) when the subject already exists — a concurrent registration
+/// published) when the subject already exists - a concurrent registration
 /// created it, and its row, deprecations included, must not be overwritten.
 pub fn bus_schema_subject_insert(pool: &DbPool, row: &DbBusSchemaSubject) -> Result<bool> {
     let conn = acquire(pool)?;
@@ -34301,7 +34301,7 @@ pub fn bus_schema_subject_insert(pool: &DbPool, row: &DbBusSchemaSubject) -> Res
 /// Changes one subject row as a single read-modify-write inside an
 /// IMMEDIATE transaction, so two local writers (a deprecation racing a
 /// compatibility change) never write back each other's stale copy. `edit`
-/// gets the transaction — to read what the change depends on inside it —
+/// gets the transaction - to read what the change depends on inside it -
 /// and the current row, and returns whether it changed the row; only a
 /// changed row is written and published. `Ok(None)` when the subject does
 /// not exist. The incarnation (`generation`) is never changed here.
@@ -34398,11 +34398,11 @@ pub fn bus_schema_subject_list(
 
 /// Deletes a subject. `ON DELETE CASCADE` on `bus_schema_versions.
 /// (instance_id, org_id, subject)` removes its versions locally; the same
-/// FK — enabled on every production connection, `db::init` — does the same
+/// FK - enabled on every production connection, `db::init` - does the same
 /// when this delete op materializes on a replica, so versions never need
 /// their own delete capture.
 /// Records that the incarnation `generation` of a subject was deleted, so an
-/// op about it arriving later — from a node that had not seen the delete —
+/// op about it arriving later - from a node that had not seen the delete -
 /// cannot bring it back (`core_materializer::bus_schema_subject_op_wins`).
 /// Never lowered: an older delete arriving late keeps the newer one.
 pub(crate) fn record_bus_schema_subject_tombstone(
@@ -34499,7 +34499,7 @@ pub fn bus_schema_subject_delete(
 ///
 /// Review finding #9: `BusService::purge_org` used to clear only the
 /// in-memory validator cache for a purged org, leaving these rows (admin
-/// schema text, `created_by` attribution) behind — same GDPR/RODO gap
+/// schema text, `created_by` attribution) behind - same GDPR/RODO gap
 /// `bus_field_policy_delete_by_org` closes for field policies, fixed here in
 /// the same DELETE-RETURNING-then-capture style as `bus_topics_delete_by_org`
 /// (single guard acquisition, no SELECT-then-DELETE TOCTOU).
@@ -34544,7 +34544,7 @@ pub fn bus_schema_subject_delete_by_org(
 }
 
 /// Deletes EVERY `bus_schema_subjects` row for `instance_id`, across every
-/// org — plan-app-platform §7 W6 instance teardown. `ON DELETE CASCADE`
+/// org - plan-app-platform §7 W6 instance teardown. `ON DELETE CASCADE`
 /// still removes each subject's versions locally the same way
 /// `bus_schema_subject_delete`'s doc describes; W6's own teardown sequence
 /// deletes versions explicitly FIRST anyway (`bus_schema_versions_delete_
@@ -34584,11 +34584,11 @@ pub fn bus_schema_subjects_delete_by_instance(pool: &DbPool, instance_id: &str) 
     Ok(rows.len())
 }
 
-/// Mirrors one row of `bus_schema_versions`. Immutable after insert — there
+/// Mirrors one row of `bus_schema_versions`. Immutable after insert - there
 /// is deliberately no `bus_schema_version_update`.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct DbBusSchemaVersion {
-    /// plan-app-platform §1.4/W3 — see `DbBusTopic::instance_id`'s doc for
+    /// plan-app-platform §1.4/W3 - see `DbBusTopic::instance_id`'s doc for
     /// the type-choice rationale.
     pub instance_id: String,
     pub org_id: String,
@@ -34696,13 +34696,13 @@ pub enum BusSchemaVersionInsertError {
     )]
     SchemaRefIdCollision { schema_ref_id: u32 },
     /// Review finding #2: the `(instance_id, org_id, subject, version)`
-    /// PRIMARY KEY itself was violated — a concurrent registration already
+    /// PRIMARY KEY itself was violated - a concurrent registration already
     /// claimed this exact version slot for `subject` between the caller's own
     /// `bus_schema_version_latest` read and this insert. Previously
     /// mismapped to `Other`, which `bus::schema_registry::registry::
     /// register` treated as unconditionally fatal-and-roll-back, even
     /// though this is the ONE outcome a caller can recover from by simply
-    /// re-reading the latest version and retrying — the row that beat it is
+    /// re-reading the latest version and retrying - the row that beat it is
     /// real data, not a corruption.
     #[error("version {version} for subject '{subject}' was inserted concurrently")]
     VersionSlotTaken { subject: String, version: u32 },
@@ -34710,7 +34710,7 @@ pub enum BusSchemaVersionInsertError {
     Other(#[from] anyhow::Error),
 }
 
-/// Inserts one immutable version row. Never an upsert — the caller
+/// Inserts one immutable version row. Never an upsert - the caller
 /// (`bus::schema_registry`) is responsible for computing the next version
 /// number and for checking `bus_schema_version_by_content_hash` first to
 /// return an existing version instead of inserting a duplicate; the two
@@ -34833,7 +34833,7 @@ pub fn bus_schema_version_get(
     bus_schema_version_get_on(&conn, instance_id, org_id, subject, version)
 }
 
-/// `bus_schema_version_get` on a connection the caller holds — inside the
+/// `bus_schema_version_get` on a connection the caller holds - inside the
 /// transaction of `bus_schema_subject_modify`, say.
 pub fn bus_schema_version_get_on(
     conn: &rusqlite::Connection,
@@ -34854,7 +34854,7 @@ pub fn bus_schema_version_get_on(
     .map_err(Into::into)
 }
 
-/// Highest version for a subject — content_type/effective-version resolution
+/// Highest version for a subject - content_type/effective-version resolution
 /// for `bus_topics.schema_id` binding (PLAN-F3 §3) reads through this.
 pub fn bus_schema_version_latest(
     pool: &DbPool,
@@ -34887,7 +34887,7 @@ pub struct BusSchemaVersionText<'a> {
 }
 
 /// Every stored version, once, in table order, handed to `visit` without
-/// copying its text — the startup scan for hidden characters
+/// copying its text - the startup scan for hidden characters
 /// (`schema_registry::registry::warn_about_stored_hidden_characters`).
 pub fn bus_schema_versions_for_each_text(
     pool: &DbPool,
@@ -34936,7 +34936,7 @@ pub fn bus_schema_version_by_content_hash(
     .map_err(Into::into)
 }
 
-/// The version of `subject` that carries `schema_ref_id` — the id stamped
+/// The version of `subject` that carries `schema_ref_id` - the id stamped
 /// into a record when it was validated (`bus::schema_registry::schema_ref_id_for`).
 /// `None` when the subject has no such version (never, or deleted since).
 pub fn bus_schema_version_by_ref_id(
@@ -34959,12 +34959,12 @@ pub fn bus_schema_version_by_ref_id(
     .map_err(Into::into)
 }
 
-/// Deletes exactly one immutable version row — the one lifecycle op that
+/// Deletes exactly one immutable version row - the one lifecycle op that
 /// touches an already-inserted version row at all (`bus::schema_registry::
 /// registry::delete`'s single-version admin path, PLAN-F3 §6.1
 /// `SchemaDeleteRequest { version: Some(_), .. }`). Never a mutation of the
 /// row in place; only a removal. A whole-subject delete does NOT go through
-/// this — `bus_schema_subject_delete`'s `ON DELETE CASCADE` removes every
+/// this - `bus_schema_subject_delete`'s `ON DELETE CASCADE` removes every
 /// version in one FK-driven sweep instead, so THAT path never needs a
 /// per-version delete capture at all. `Ok(())` on an already-missing
 /// version, same not-found-is-a-no-op convention as
@@ -35003,10 +35003,10 @@ pub fn bus_schema_version_delete(
 }
 
 /// Deletes EVERY `bus_schema_versions` row for `instance_id`, across every
-/// org/subject — plan-app-platform §7 W6 instance teardown, "children
+/// org/subject - plan-app-platform §7 W6 instance teardown, "children
 /// first": called BEFORE `bus_schema_subjects_delete_by_instance` so each
 /// version gets its OWN Delete op (`apply_bus_schema_version`'s `Delete` arm
-/// is a normal, standalone code path — `bus_schema_version_delete`'s own
+/// is a normal, standalone code path - `bus_schema_version_delete`'s own
 /// single-row counterpart already uses it, see `core_materializer.rs`'s
 /// note on that arm) rather than relying solely on the subject's `ON DELETE
 /// CASCADE`, which removes a peer's local rows but never mints a version-
@@ -35047,12 +35047,12 @@ pub fn bus_schema_versions_delete_by_instance(pool: &DbPool, instance_id: &str) 
 /// them opens its pool through `crate::db::init`, which already runs the
 /// real migration ladder (`db::migrations::run`) and creates these tables
 /// for real (with `instance_id`, plan-app-platform §1.4/W3) before this
-/// function ever runs — `IF NOT EXISTS` makes this a no-op for those six.
+/// function ever runs - `IF NOT EXISTS` makes this a no-op for those six.
 ///
 /// `bus_groups` is DIFFERENT (plan-app-platform §7 W4): its production home
 /// is the per-instance `tentabus.db` (`bus::db::migrate`), never this main
 /// pool, so the `CREATE TABLE` below is NOT inert the way the other six
-/// are — this fixture is the only thing that creates it here. That is
+/// are - this fixture is the only thing that creates it here. That is
 /// intentional and scoped: `bus_repository_tests` below exercises
 /// `bus_group_*` as plain pool-agnostic SQL round-trip functions (no
 /// `BusService`/instance-registry concern in play), so testing them against
@@ -35306,7 +35306,7 @@ mod bus_repository_tests {
     }
 
     /// The expectation is judged in the write's own transaction, and a
-    /// replacing write never repeats the stamp a compare-and-set reads —
+    /// replacing write never repeats the stamp a compare-and-set reads -
     /// two writes in one millisecond would otherwise look like no write.
     #[test]
     fn field_policy_set_checks_what_it_expects_and_moves_the_stamp() {
@@ -35677,7 +35677,7 @@ mod bus_repository_tests {
         )
         .unwrap();
 
-        // Same schema_ref_id, different subject and content_hash — only the
+        // Same schema_ref_id, different subject and content_hash - only the
         // ref id collides.
         let collision = bus_schema_version_insert(
             &db,
@@ -35692,7 +35692,7 @@ mod bus_repository_tests {
     }
 
     /// plan-app-platform §1.4/W3 R5: two different TentaBus instances CAN
-    /// mint the same `schema_ref_id` for different content in the same org —
+    /// mint the same `schema_ref_id` for different content in the same org -
     /// `schema_ref_id` only disambiguates within one instance's own org.
     #[test]
     fn two_instances_can_reuse_the_same_schema_ref_id_in_the_same_org() {
@@ -35713,8 +35713,8 @@ mod bus_repository_tests {
     }
 
     /// Review finding #2: a `(instance_id, org_id, subject, version)`
-    /// PRIMARY KEY collision — the shape a concurrent `register()` call
-    /// racing for the same next version slot hits — must map to its own
+    /// PRIMARY KEY collision - the shape a concurrent `register()` call
+    /// racing for the same next version slot hits - must map to its own
     /// distinguishable `VersionSlotTaken`, not fall through to the generic
     /// `Other` bucket (which `register` used to treat as unconditionally
     /// fatal-and-roll-back, even though this specific outcome is recoverable
@@ -35730,7 +35730,7 @@ mod bus_repository_tests {
         .unwrap();
 
         // Same (instance_id, org_id, subject, version) slot as the row
-        // above, different content_hash/schema_ref_id — only the version PK
+        // above, different content_hash/schema_ref_id - only the version PK
         // collides.
         let collision = bus_schema_version_insert(
             &db,
@@ -35884,7 +35884,7 @@ mod bus_repository_tests {
     }
 
     /// plan-app-platform §1.4/W3: the SAME topic name in the SAME org must
-    /// exist independently under two different instances — proves the
+    /// exist independently under two different instances - proves the
     /// repository layer (not just the raw migration DDL, `db::migrations`'
     /// own test) never lets one instance's write clobber another's.
     #[test]
@@ -35981,7 +35981,7 @@ mod bus_repository_tests {
     /// one process-global `SYNC_RUNTIME`/Fjall ledger for the whole test
     /// binary. `sync::runtime::init` is itself idempotent (a second call
     /// from any test module just returns the existing `Arc`, never
-    /// re-opens the exclusively-locked Fjall store — see its own doc), so
+    /// re-opens the exclusively-locked Fjall store - see its own doc), so
     /// this fixture races safely against that other module's copy: whichever
     /// runs first in this binary wins, and every caller's own `pool`
     /// argument (never the runtime's) is what actually receives the
@@ -36023,13 +36023,13 @@ mod bus_repository_tests {
 
     /// K-M2-4 close-out, open item nr 1 (M2-WYNIKI.md): an RODO/GDPR org
     /// purge must not leave peers holding the purged org's topics forever.
-    /// Proves the fix on the REAL runtime/ledger — not just that a capture
+    /// Proves the fix on the REAL runtime/ledger - not just that a capture
     /// object was built (`bus_topic_write_capture_matches_the_materializer_
     /// payload_contract` above already covers that in isolation), but that
     /// `bus_topics_delete_by_org` actually mints one AND, just as
     /// importantly, that it returns instead of deadlocking on its own
     /// writer-mutex guard (the bug this fix's lock-ordering note exists to
-    /// prevent — the watermark table's own guard, `acquire_for_baseline`,
+    /// prevent - the watermark table's own guard, `acquire_for_baseline`,
     /// would hang right here if it did). `publish_bus_topic_capture` ->
     /// `apply_core_operation` -> a replica seeing the delete is the SAME
     /// round trip `a_topic_write_publishes_a_core_bus_topic_op_a_replica_
@@ -36043,7 +36043,7 @@ mod bus_repository_tests {
         let org = "org-purge";
         let name = "orders.deleted-source";
         // `bus_topic_create` (unlike `bus_topics_delete_by_org` before this
-        // fix) already mints its own capture on the way in — so the
+        // fix) already mints its own capture on the way in - so the
         // baseline here is "a watermark from the CREATE", and the purge
         // must leave a STRICTLY NEWER one behind, not the create's leftover
         // value (which is what "no capture emitted" would look like).
@@ -36069,7 +36069,7 @@ mod bus_repository_tests {
     /// `bus_partition_assignments` too, not just skip them silently as it
     /// did before. Two different baselines, since the two tables' own
     /// writers differ (`bus_topic_create` mints its own capture on the way
-    /// in; `bus_assignment_upsert` is pure SQL, no capture at all — see
+    /// in; `bus_assignment_upsert` is pure SQL, no capture at all - see
     /// each function's body): the topic's watermark must move STRICTLY
     /// PAST what the create already left behind, and the assignment's must
     /// go from absent to present. Neither call may hang on its own
@@ -36137,7 +36137,7 @@ mod bus_repository_tests {
 
     /// The `core_resource_versions` HLC watermark for one resource, if a
     /// capture through the immediate-publish path (`publish_bus_topic_
-    /// capture`/`SqliteLedgerAssignmentStore::propose` — the ONLY writers
+    /// capture`/`SqliteLedgerAssignmentStore::propose` - the ONLY writers
     /// that touch this table for `core.bus_topic`/`core.bus_partition_
     /// assignment`, see their own docs) has ever bumped it. `None` here is
     /// itself a meaningful assertion: these two resources' raw SQL writers
@@ -36239,7 +36239,7 @@ mod bus_repository_tests {
 
     /// Review finding #9: `bus_field_policies`/`bus_schema_subjects` (and
     /// its cascaded `bus_schema_versions`) need the exact same org-purge
-    /// treatment as `bus_topics`/`bus_groups` above — an org purge must not
+    /// treatment as `bus_topics`/`bus_groups` above - an org purge must not
     /// leave admin schema text or a field-policy shape behind.
     #[test]
     fn field_policy_and_schema_delete_by_org_removes_only_the_target_orgs_rows() {
@@ -36428,7 +36428,7 @@ mod bus_repository_tests {
         let db = fresh_db();
         // node-a: leader here.
         bus_assignment_upsert(&db, &assignment_row(T1, "org-1", "orders.created", 0)).unwrap();
-        // node-c: neither leader nor replica — must not match.
+        // node-c: neither leader nor replica - must not match.
         let mut unrelated = assignment_row(T1, "org-1", "orders.created", 1);
         unrelated.leader_node_id = "node-x".to_string();
         unrelated.replicas = vec!["node-x".to_string(), "node-y".to_string()];

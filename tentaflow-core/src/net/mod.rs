@@ -9,6 +9,6 @@
 pub mod iroh;
 pub mod iroh_client;
 
-/// Alias zachowany dla istniejacych callerow — odwoluje sie do tych samych typow
+/// Alias zachowany dla istniejacych callerow - odwoluje sie do tych samych typow
 /// co `iroh_client`.
 pub use iroh_client as quic;

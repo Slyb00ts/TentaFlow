@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/mod.rs — Public API for ProfileCollector trait and plumbing.
+// File: collectors/mod.rs - Public API for ProfileCollector trait and plumbing.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -47,7 +47,7 @@ pub trait ProfileCollector: Send + Sync {
 
     fn capability(&self) -> &CollectorCapability;
 
-    /// Cheap, side-effect-free probe — checks for binaries, kernel features,
+    /// Cheap, side-effect-free probe - checks for binaries, kernel features,
     /// device files, etc. Used at registry build time and by GUI to gray out
     /// unavailable sources.
     fn probe(&self) -> ProbeResult;

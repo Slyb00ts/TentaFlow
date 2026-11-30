@@ -1,4 +1,4 @@
-// ===== File: msl_attn_vs_mlx.rs — decode attention against MLX =====
+// ===== File: msl_attn_vs_mlx.rs - decode attention against MLX =====
 //
 // One query against a 512-entry KV cache with grouped query heads, on this
 // machine's GPU. GQA is the point: four query heads share one KV stream, and a
@@ -171,7 +171,7 @@ fn decode_attention_matches_mlx_with_grouped_heads() {
 #[test]
 fn a_wrong_query_to_kv_mapping_is_visible() {
     // Kontrola samego porównania. Mapa 4:1 to jedyne miejsce, w którym błąd nie
-    // zmienia ani kształtu, ani rzędu wielkości wyniku — jeśli test tego nie
+    // zmienia ani kształtu, ani rzędu wielkości wyniku - jeśli test tego nie
     // odróżnia, jego zieleń nie znaczy nic.
     let f = load();
     let truth = f64s(&f.blobs["out_true"]);
@@ -213,7 +213,7 @@ fn a_wrong_query_to_kv_mapping_is_visible() {
     let err = rel_l2(&wrong, &truth);
     assert!(
         err > 1.0e-1,
-        "zła mapa głowic dała {err:.3e} — porównanie jej nie odróżnia; \
+        "zła mapa głowic dała {err:.3e} - porównanie jej nie odróżnia; \
          przy 4:1 pierwsze cztery głowice trafiają w to samo KV, więc kontrola \
          musi patrzeć na pozostałe"
     );
@@ -221,7 +221,7 @@ fn a_wrong_query_to_kv_mapping_is_visible() {
 
 #[test]
 fn a_length_past_the_cache_capacity_is_refused() {
-    // Softmax przyrostowy zniósł limit wpisany w rozmiar tablicy wyników — na
+    // Softmax przyrostowy zniósł limit wpisany w rozmiar tablicy wyników - na
     // długość kontekstu kernel nie ma już własnego sufitu. Co ZOSTAJE: nie
     // wolno czytać dalej, niż sięga cache. Ta granica jest realna, bo pamięć
     // za nią należy do kogoś innego.
@@ -311,7 +311,7 @@ fn blocked_attention_agrees_with_the_per_token_form() {
     let scale = 1.0f32 / (DIM as f32).sqrt();
 
     // Dane pseudolosowe, deterministyczne: liczby mają być różne i skończone,
-    // a nie realistyczne — maskę i układ sprawdza porównanie, nie rozkład.
+    // a nie realistyczne - maskę i układ sprawdza porównanie, nie rozkład.
     let mut state = 0x2026_0803u32;
     let mut next = || {
         state = state.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -415,8 +415,8 @@ fn blocked_attention_agrees_with_the_per_token_form() {
     let a = read(&out_a);
     let b = read(&out_b);
 
-    // Per token, nie na całości: błąd w jednym zapytaniu — na przykład w tym,
-    // które jako jedyne widzi cały kontekst — ginie w normie po wszystkich.
+    // Per token, nie na całości: błąd w jednym zapytaniu - na przykład w tym,
+    // które jako jedyne widzi cały kontekst - ginie w normie po wszystkich.
     let mut worst = 0f64;
     for t in 0..TOKENS as usize {
         let lo = t * (HEADS * DIM) as usize;
@@ -437,7 +437,7 @@ fn blocked_attention_agrees_with_the_per_token_form() {
     eprintln!("największa różnica na token: {worst:.3e}");
 
     // Kontrola samego porównania: bez maski przyczynowej ostatni token nic by
-    // nie zmienił, a pierwszy — wszystko. Sprawdzamy, że wyniki NIE są stałe.
+    // nie zmienił, a pierwszy - wszystko. Sprawdzamy, że wyniki NIE są stałe.
     let first = &a[0..(HEADS * DIM) as usize];
     let last = &a[(TOKENS as usize - 1) * (HEADS * DIM) as usize..];
     let diff: f64 = first
@@ -447,6 +447,6 @@ fn blocked_attention_agrees_with_the_per_token_form() {
         .sum();
     assert!(
         diff > 1.0,
-        "wyniki nie zależą od pozycji — maska nie działa"
+        "wyniki nie zależą od pozycji - maska nie działa"
     );
 }

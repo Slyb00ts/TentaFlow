@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addons/outlook/src/lib.rs
-// Opis: Addon Microsoft Outlook dla TentaFlow — pelna integracja z Microsoft
+// Opis: Addon Microsoft Outlook dla TentaFlow - pelna integracja z Microsoft
 //       Graph API: odczyt, wyszukiwanie, wysylanie maili, foldery, zalaczniki.
 //       Kompilowany do WASM (cdylib). Delegated OAuth per uzytkownik.
 // =============================================================================
@@ -8,7 +8,7 @@
 use tentaflow_addon_sdk::prelude::*;
 
 // =============================================================================
-// Stale — endpointy Microsoft Graph API i klucze konfiguracji
+// Stale - endpointy Microsoft Graph API i klucze konfiguracji
 // =============================================================================
 
 /// Bazowy URL Microsoft Graph API v1.0
@@ -45,7 +45,7 @@ const DEFAULT_MAX_RESULTS: u64 = 20;
 const PREVIEW_LENGTH: usize = 200;
 
 // =============================================================================
-// Lifecycle hooks — eksporty WASM
+// Lifecycle hooks - eksporty WASM
 // =============================================================================
 
 /// Wywolywane przy instalacji addonu.
@@ -84,21 +84,21 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.list_emails",
-        "Lista maili z folderu poczty (domyslnie Inbox). Zwraca uproszczone obiekty z tematem, nadawca, data, podgladem.",
+        "Lista maili z folderu poczty (domyślnie Inbox). Zwraca uproszczone obiekty z tematem, nadawcą, datą, podglądem.",
         json!({
             "type": "object",
             "properties": {
                 "folder": {
                     "type": "string",
-                    "description": "Nazwa folderu (domyslnie inbox)"
+                    "description": "Nazwa folderu (domyślnie inbox)"
                 },
                 "limit": {
                     "type": "number",
-                    "description": "Ile maili pobrac (domyslnie 20)"
+                    "description": "Ile maili pobrać (domyślnie 20)"
                 },
                 "skip": {
                     "type": "number",
-                    "description": "Ile maili pominac (paginacja)"
+                    "description": "Ile maili pominąć (paginacja)"
                 },
                 "filter": {
                     "type": "string",
@@ -110,14 +110,14 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.read_email",
-        "Odczyt konkretnego maila z pelna trescia, zalacznikami i metadanymi. Wymaga ID wiadomosci.",
+        "Odczyt konkretnego maila z pełną treścią, załącznikami i metadanymi. Wymaga ID wiadomości.",
         json!({
             "type": "object",
             "required": ["message_id"],
             "properties": {
                 "message_id": {
                     "type": "string",
-                    "description": "ID wiadomosci email"
+                    "description": "ID wiadomości email"
                 }
             }
         }),
@@ -125,7 +125,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.search_emails",
-        "Wyszukiwanie maili po tresci, temacie, nadawcy. Mozna filtrowac po dacie i zalacznikach.",
+        "Wyszukiwanie maili po treści, temacie, nadawcy. Można filtrować po dacie i załącznikach.",
         json!({
             "type": "object",
             "required": ["query"],
@@ -136,15 +136,15 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "folder": {
                     "type": "string",
-                    "description": "Folder do przeszukania (domyslnie wszystkie)"
+                    "description": "Folder do przeszukania (domyślnie wszystkie)"
                 },
                 "from_date": {
                     "type": "string",
-                    "description": "Data poczatkowa w formacie ISO 8601 (np. 2026-03-01)"
+                    "description": "Data początkowa w formacie ISO 8601 (np. 2026-03-01)"
                 },
                 "has_attachment": {
                     "type": "boolean",
-                    "description": "Filtruj tylko maile z zalacznikami"
+                    "description": "Filtruj tylko maile z załącznikami"
                 }
             }
         }),
@@ -152,7 +152,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.send_email",
-        "Wysylanie wiadomosci email. Wymaga odbiorcy, tematu i tresci. Opcjonalnie CC i format HTML.",
+        "Wysyłanie wiadomości email. Wymaga odbiorcy, tematu i treści. Opcjonalnie CC i format HTML.",
         json!({
             "type": "object",
             "required": ["to", "subject", "body"],
@@ -163,11 +163,11 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "subject": {
                     "type": "string",
-                    "description": "Temat wiadomosci"
+                    "description": "Temat wiadomości"
                 },
                 "body": {
                     "type": "string",
-                    "description": "Tresc wiadomosci"
+                    "description": "Treść wiadomości"
                 },
                 "cc": {
                     "type": "string",
@@ -175,7 +175,7 @@ pub extern "C" fn on_start() -> i32 {
                 },
                 "is_html": {
                     "type": "boolean",
-                    "description": "Czy tresc jest w formacie HTML (domyslnie false)"
+                    "description": "Czy treść jest w formacie HTML (domyślnie false)"
                 }
             }
         }),
@@ -183,18 +183,18 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.reply_email",
-        "Odpowiedz na wiadomosc email. Wymaga ID wiadomosci i tresci odpowiedzi.",
+        "Odpowiedź na wiadomość email. Wymaga ID wiadomości i treści odpowiedzi.",
         json!({
             "type": "object",
             "required": ["message_id", "body"],
             "properties": {
                 "message_id": {
                     "type": "string",
-                    "description": "ID wiadomosci na ktora odpowiadamy"
+                    "description": "ID wiadomości na którą odpowiadamy"
                 },
                 "body": {
                     "type": "string",
-                    "description": "Tresc odpowiedzi"
+                    "description": "Treść odpowiedzi"
                 }
             }
         }),
@@ -202,7 +202,7 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.list_folders",
-        "Lista folderow poczty uzytkownika (Inbox, Sent, Drafts, itp.).",
+        "Lista folderów poczty użytkownika (Inbox, Sent, Drafts, itp.).",
         json!({
             "type": "object",
             "properties": {}
@@ -211,18 +211,18 @@ pub extern "C" fn on_start() -> i32 {
 
     register_tool(
         "outlook.get_attachment",
-        "Pobieranie zalacznika z wiadomosci email. Wymaga ID wiadomosci i ID zalacznika.",
+        "Pobieranie załącznika z wiadomości email. Wymaga ID wiadomości i ID załącznika.",
         json!({
             "type": "object",
             "required": ["message_id", "attachment_id"],
             "properties": {
                 "message_id": {
                     "type": "string",
-                    "description": "ID wiadomosci email"
+                    "description": "ID wiadomości email"
                 },
                 "attachment_id": {
                     "type": "string",
-                    "description": "ID zalacznika"
+                    "description": "ID załącznika"
                 }
             }
         }),
@@ -244,7 +244,7 @@ pub extern "C" fn on_start() -> i32 {
     }
 
     // -------------------------------------------------------------------------
-    // Panel UI — status addonu
+    // Panel UI - status addonu
     // -------------------------------------------------------------------------
 
     let panel = json!({
@@ -341,7 +341,7 @@ pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
 // Obsluga requestow (tool calls)
 // =============================================================================
 
-/// Glowny handler requestow z hosta — dispatchuje tool calls.
+/// Glowny handler requestow z hosta - dispatchuje tool calls.
 #[no_mangle]
 pub extern "C" fn on_request(
     input_ptr: i32,
@@ -355,7 +355,7 @@ pub extern "C" fn on_request(
     let request: Value = match serde_json::from_str(&input_json) {
         Ok(v) => v,
         Err(e) => {
-            let error = json!({"ok": false, "error": format!("Blad parsowania requestu: {}", e)});
+            let error = json!({"ok": false, "error": format!("Błąd parsowania requestu: {}", e)});
             return write_response(out_ptr, out_cap, out_len_ptr, &error);
         }
     };
@@ -375,18 +375,18 @@ pub extern "C" fn on_request(
         "outlook.reply_email" => handle_reply_email(&params),
         "outlook.list_folders" => handle_list_folders(&params),
         "outlook.get_attachment" => handle_get_attachment(&params),
-        _ => json!({"ok": false, "error": format!("Nieznane narzedzie: {}", tool_name)}),
+        _ => json!({"ok": false, "error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
 }
 
 // =============================================================================
-// Helpery — OAuth i Graph API
+// Helpery - OAuth i Graph API
 // =============================================================================
 
 /// Pobiera aktywny OAuth token z sekretow.
-/// Jesli token wygasl — probuje odswiezyc przez refresh token.
+/// Jesli token wygasl - probuje odswiezyc przez refresh token.
 /// Zwraca token lub komunikat bledu z instrukcja reautoryzacji.
 fn get_oauth_token() -> Result<String, Value> {
     // Pobierz aktualny token
@@ -395,14 +395,14 @@ fn get_oauth_token() -> Result<String, Value> {
         Ok(_) => {
             return Err(json!({
                 "ok": false,
-                "error": "Brak tokenu OAuth. Zaloguj sie przez ustawienia addonu Outlook (przycisk 'Zaloguj do Microsoft').",
+                "error": "Brak tokenu OAuth. Zaloguj się przez ustawienia addonu Outlook (przycisk 'Zaloguj do Microsoft').",
                 "code": "AUTH_REQUIRED"
             }));
         }
         Err(e) => {
             return Err(json!({
                 "ok": false,
-                "error": format!("Blad odczytu tokenu: {}", e),
+                "error": format!("Błąd odczytu tokenu: {}", e),
                 "code": "SECRET_ERROR"
             }));
         }
@@ -479,7 +479,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
         Err(e) => {
             return Err(json!({
                 "ok": false,
-                "error": format!("Blad HTTP przy odswiezaniu tokenu: {}", e),
+                "error": format!("Błąd HTTP przy odświeżaniu tokenu: {}", e),
                 "code": "HTTP_ERROR"
             }));
         }
@@ -492,7 +492,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
         ));
         return Err(json!({
             "ok": false,
-            "error": "Nie udalo sie odswiezyc tokenu. Wymagana ponowna autoryzacja.",
+            "error": "Nie udało się odświeżyć tokenu. Wymagana ponowna autoryzacja.",
             "code": "AUTH_REQUIRED"
         }));
     }
@@ -503,7 +503,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
         Err(e) => {
             return Err(json!({
                 "ok": false,
-                "error": format!("Blad parsowania odpowiedzi tokenowej: {}", e),
+                "error": format!("Błąd parsowania odpowiedzi tokenowej: {}", e),
                 "code": "PARSE_ERROR"
             }));
         }
@@ -518,7 +518,7 @@ fn refresh_oauth_token() -> Result<String, Value> {
     if new_access_token.is_empty() {
         return Err(json!({
             "ok": false,
-            "error": "Odpowiedz tokenowa nie zawiera access_token",
+            "error": "Odpowiedź tokenowa nie zawiera access_token",
             "code": "AUTH_ERROR"
         }));
     }
@@ -544,7 +544,7 @@ fn graph_request(method: &str, endpoint: &str, body: Option<&str>) -> Result<Val
     let token = get_oauth_token()?;
     let result = graph_request_with_token(method, endpoint, body, &token);
 
-    // Jesli 401 — probuj odswiezyc token i powtorz request
+    // Jesli 401 - probuj odswiezyc token i powtorz request
     if let Err(ref err) = result {
         if let Some(code) = err.get("code").and_then(|v| v.as_str()) {
             if code == "UNAUTHORIZED" {
@@ -586,7 +586,7 @@ fn graph_request_with_token(
         Err(e) => {
             return Err(json!({
                 "ok": false,
-                "error": format!("Blad HTTP: {}", e),
+                "error": format!("Błąd HTTP: {}", e),
                 "code": "HTTP_ERROR"
             }));
         }
@@ -594,7 +594,7 @@ fn graph_request_with_token(
 
     match response.status {
         200 | 201 | 202 | 204 => {
-            // 204 No Content — zwroc pusty obiekt
+            // 204 No Content - zwroc pusty obiekt
             if response.body.is_empty() {
                 return Ok(json!({"status": "ok"}));
             }
@@ -603,7 +603,7 @@ fn graph_request_with_token(
                 Ok(v) => Ok(v),
                 Err(e) => Err(json!({
                     "ok": false,
-                    "error": format!("Blad parsowania odpowiedzi Graph API: {}", e),
+                    "error": format!("Błąd parsowania odpowiedzi Graph API: {}", e),
                     "code": "PARSE_ERROR",
                     "raw_body": response.body
                 })),
@@ -611,27 +611,27 @@ fn graph_request_with_token(
         }
         401 => Err(json!({
             "ok": false,
-            "error": "Brak autoryzacji (401). Token mogl wygasnac.",
+            "error": "Brak autoryzacji (401). Token mógł wygasnąć.",
             "code": "UNAUTHORIZED"
         })),
         403 => Err(json!({
             "ok": false,
-            "error": "Brak uprawnien (403). Sprawdz uprawnienia Mail.Read / Mail.Send w Azure AD.",
+            "error": "Brak uprawnień (403). Sprawdź uprawnienia Mail.Read / Mail.Send w Azure AD.",
             "code": "FORBIDDEN"
         })),
         404 => Err(json!({
             "ok": false,
-            "error": "Zasob nie znaleziony (404). Sprawdz ID wiadomosci lub folderu.",
+            "error": "Zasób nie znaleziony (404). Sprawdź ID wiadomości lub folderu.",
             "code": "NOT_FOUND"
         })),
         429 => Err(json!({
             "ok": false,
-            "error": "Zbyt wiele requestow (429). Sprobuj ponownie za chwile.",
+            "error": "Zbyt wiele requestów (429). Spróbuj ponownie za chwilę.",
             "code": "RATE_LIMITED"
         })),
         _ => Err(json!({
             "ok": false,
-            "error": format!("Blad Graph API, status: {}", response.status),
+            "error": format!("Błąd Graph API, status: {}", response.status),
             "code": "API_ERROR",
             "status": response.status,
             "body": response.body
@@ -640,7 +640,7 @@ fn graph_request_with_token(
 }
 
 // =============================================================================
-// Helpery — pobieranie konfiguracji
+// Helpery - pobieranie konfiguracji
 // =============================================================================
 
 /// Pobiera domyslna liczbe wynikow z konfiguracji lub zwraca wartosc domyslna.
@@ -661,7 +661,7 @@ fn resolve_folder_id(folder: &str) -> String {
         "deleted" | "deleteditems" | "trash" | "kosz" => "deleteditems".to_string(),
         "junk" | "spam" | "junkemail" => "junkemail".to_string(),
         "archive" | "archiwum" => "archive".to_string(),
-        // Jesli nie pasuje do znanych nazw — traktuj jako ID folderu
+        // Jesli nie pasuje do znanych nazw - traktuj jako ID folderu
         other => other.to_string(),
     }
 }
@@ -697,7 +697,7 @@ fn parse_recipients(addresses: &str) -> Vec<Value> {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Lista maili
+// Implementacje narzedzi - Lista maili
 // =============================================================================
 
 /// Lista maili z podanego folderu. Zwraca uproszczone obiekty z najwazniejszymi polami.
@@ -798,11 +798,11 @@ fn handle_list_emails(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Odczyt maila
+// Implementacje narzedzi - Odczyt maila
 // =============================================================================
 
 /// Odczyt konkretnego maila z pelna trescia i metadanymi.
-/// Pobiera rowniez liste zalacznikow (bez zawartosci — do pobrania osobno).
+/// Pobiera rowniez liste zalacznikow (bez zawartosci - do pobrania osobno).
 ///
 /// Parametry:
 /// - message_id: ID wiadomosci (wymagany)
@@ -866,7 +866,7 @@ fn handle_read_email(params: &Value) -> Value {
                 })
                 .collect();
 
-            // Tresc wiadomosci — Graph zwraca body.content i body.contentType
+            // Tresc wiadomosci - Graph zwraca body.content i body.contentType
             let body_content = msg
                 .pointer("/body/content")
                 .and_then(|v| v.as_str())
@@ -883,7 +883,7 @@ fn handle_read_email(params: &Value) -> Value {
                 (body_content, "")
             };
 
-            // Zalaczniki — lista metadanych (bez zawartosci binarnej)
+            // Zalaczniki - lista metadanych (bez zawartosci binarnej)
             let attachments: Vec<Value> = msg
                 .get("attachments")
                 .and_then(|v| v.as_array())
@@ -935,7 +935,7 @@ fn handle_read_email(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Wyszukiwanie maili
+// Implementacje narzedzi - Wyszukiwanie maili
 // =============================================================================
 
 /// Wyszukiwanie maili po tresci, temacie, nadawcy.
@@ -987,16 +987,16 @@ fn handle_search_emails(params: &Value) -> Value {
         filter_parts.push("hasAttachments eq true".to_string());
     }
 
-    // Zbuduj pelny endpoint — $search nie jest kompatybilny z $filter,
+    // Zbuduj pelny endpoint - $search nie jest kompatybilny z $filter,
     // wiec jesli mamy dodatkowe filtry, uzywamy $filter z contains
     let endpoint = if filter_parts.is_empty() {
-        // Proste wyszukiwanie — uzyj $search
+        // Proste wyszukiwanie - uzyj $search
         format!(
             "{}?$search=\"{}\"&$top={}&$select={}&$orderby=receivedDateTime desc",
             base_path, query, default_limit, select
         )
     } else {
-        // Wyszukiwanie z filtrami — dodaj query jako czesc filtra
+        // Wyszukiwanie z filtrami - dodaj query jako czesc filtra
         filter_parts.insert(
             0,
             format!(
@@ -1069,32 +1069,32 @@ fn handle_search_emails(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Wysylanie maila
+// Implementacje narzedzi - Wysylanie maila
 // =============================================================================
 
 /// Wysylanie wiadomosci email przez Microsoft Graph API.
 /// Uzywa POST /me/sendMail z obiektem message.
 ///
 /// Parametry:
-/// - to: adres email odbiorcy (lub lista oddzielona przecinkami) — wymagany
-/// - subject: temat wiadomosci — wymagany
-/// - body: tresc wiadomosci — wymagany
+/// - to: adres email odbiorcy (lub lista oddzielona przecinkami) - wymagany
+/// - subject: temat wiadomosci - wymagany
+/// - body: tresc wiadomosci - wymagany
 /// - cc: adresy CC (opcjonalny)
 /// - is_html: czy tresc jest HTML (opcjonalny, domyslnie false)
 fn handle_send_email(params: &Value) -> Value {
     let to = match params.get("to").and_then(|v| v.as_str()) {
         Some(v) if !v.is_empty() => v,
-        _ => return json!({"ok": false, "error": "Brak parametru 'to' (adresat wiadomosci)"}),
+        _ => return json!({"ok": false, "error": "Brak parametru 'to' (adresat wiadomości)"}),
     };
 
     let subject = match params.get("subject").and_then(|v| v.as_str()) {
         Some(v) => v,
-        None => return json!({"ok": false, "error": "Brak parametru 'subject' (temat wiadomosci)"}),
+        None => return json!({"ok": false, "error": "Brak parametru 'subject' (temat wiadomości)"}),
     };
 
     let body = match params.get("body").and_then(|v| v.as_str()) {
         Some(v) => v,
-        None => return json!({"ok": false, "error": "Brak parametru 'body' (tresc wiadomosci)"}),
+        None => return json!({"ok": false, "error": "Brak parametru 'body' (treść wiadomości)"}),
     };
 
     let cc = params
@@ -1113,7 +1113,7 @@ fn handle_send_email(params: &Value) -> Value {
     let to_recipients = parse_recipients(to);
 
     if to_recipients.is_empty() {
-        return json!({"ok": false, "error": "Lista odbiorcow jest pusta"});
+        return json!({"ok": false, "error": "Lista odbiorców jest pusta"});
     }
 
     let mut message = json!({
@@ -1161,14 +1161,14 @@ fn handle_send_email(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Odpowiedz na maila
+// Implementacje narzedzi - Odpowiedz na maila
 // =============================================================================
 
 /// Odpowiedz na wiadomosc email. Uzywa POST /me/messages/{id}/reply.
 ///
 /// Parametry:
-/// - message_id: ID wiadomosci na ktora odpowiadamy — wymagany
-/// - body: tresc odpowiedzi — wymagany
+/// - message_id: ID wiadomosci na ktora odpowiadamy - wymagany
+/// - body: tresc odpowiedzi - wymagany
 fn handle_reply_email(params: &Value) -> Value {
     let message_id = match params.get("message_id").and_then(|v| v.as_str()) {
         Some(v) => v,
@@ -1177,7 +1177,7 @@ fn handle_reply_email(params: &Value) -> Value {
 
     let body = match params.get("body").and_then(|v| v.as_str()) {
         Some(v) => v,
-        None => return json!({"ok": false, "error": "Brak parametru 'body' (tresc odpowiedzi)"}),
+        None => return json!({"ok": false, "error": "Brak parametru 'body' (treść odpowiedzi)"}),
     };
 
     let endpoint = format!("/me/messages/{}/reply", message_id);
@@ -1208,7 +1208,7 @@ fn handle_reply_email(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Lista folderow
+// Implementacje narzedzi - Lista folderow
 // =============================================================================
 
 /// Lista folderow poczty uzytkownika. Zwraca foldery z liczba wiadomosci.
@@ -1257,15 +1257,15 @@ fn handle_list_folders(_params: &Value) -> Value {
 }
 
 // =============================================================================
-// Implementacje narzedzi — Zalaczniki
+// Implementacje narzedzi - Zalaczniki
 // =============================================================================
 
 /// Pobieranie zalacznika z wiadomosci email.
 /// Zwraca metadane zalacznika i zawartosc zakodowana w base64.
 ///
 /// Parametry:
-/// - message_id: ID wiadomosci — wymagany
-/// - attachment_id: ID zalacznika — wymagany
+/// - message_id: ID wiadomosci - wymagany
+/// - attachment_id: ID zalacznika - wymagany
 fn handle_get_attachment(params: &Value) -> Value {
     let message_id = match params.get("message_id").and_then(|v| v.as_str()) {
         Some(v) => v,
@@ -1310,11 +1310,11 @@ fn handle_get_attachment(params: &Value) -> Value {
 }
 
 // =============================================================================
-// Obsluga eventow — powiadomienia o mailach
+// Obsluga eventow - powiadomienia o mailach
 // =============================================================================
 
 /// Obsluguje event nowej wiadomosci email.
-/// Jesli wlaczone powiadomienia — wysyla notyfikacje do uzytkownika.
+/// Jesli wlaczone powiadomienia - wysyla notyfikacje do uzytkownika.
 fn handle_mail_received(payload: &Value) -> i32 {
     let subject = payload
         .get("subject")
@@ -1355,7 +1355,7 @@ fn handle_mail_received(payload: &Value) -> i32 {
 }
 
 // =============================================================================
-// Helpery — zapis odpowiedzi
+// Helpery - zapis odpowiedzi
 // =============================================================================
 
 /// Zapisuje odpowiedz JSON do bufora wyjsciowego i ustawia dlugosc.

@@ -14,7 +14,7 @@ import { escapeHtml, escapeAttr, toast } from '/js/utils.js';
 import { I18n } from '/js/i18n.js';
 import { ApiBinary } from '/js/protocol/api-binary-shim.js';
 
-// Stan modulu — odswiezany przy kazdym wejsciu w zakladke.
+// Stan modulu - odswiezany przy kazdym wejsciu w zakladke.
 let interfaces = [];
 let config = defaultConfig();
 let filterKind = 'all';      // 'all' | 'lan' | 'vpn' | 'virtual' | 'down'
@@ -61,7 +61,7 @@ function roleLabel(role) {
 }
 
 function kindIcon(kind) {
-  // Uzywamy istniejacych ikon z global sprite — svg `<use href="#i-...">`.
+  // Uzywamy istniejacych ikon z global sprite - svg `<use href="#i-...">`.
   switch (kind) {
     case 'wifi': return 'network-svg';
     case 'tunnel': return 'shield';
@@ -92,7 +92,7 @@ export async function renderMeshTab() {
  * Lokalny `rerender` re-renderuje HTML z biezacego `config`/`interfaces` w
  * pamieci (BEZ refetchu z DB) i ponownie podpina handlery. Drugi argument
  * `_outerRerender` zostal zachowany dla zgodnosci z settings.js, ale go
- * ignorujemy — uzycie `renderTab()` z settings.js wywolywaloby `loadAll()`
+ * ignorujemy - uzycie `renderTab()` z settings.js wywolywaloby `loadAll()`
  * ktore nadpisywaloby lokalne zmiany konfiguracji wartosciami z DB.
  */
 export function bindMeshTab(host, _outerRerender) {
@@ -102,7 +102,7 @@ export function bindMeshTab(host, _outerRerender) {
     bindMeshTab(host, _outerRerender);
   };
 
-  // Tryb bind — karty radio.
+  // Tryb bind - karty radio.
   host.querySelectorAll('[data-bind-mode]').forEach((card) => {
     card.addEventListener('click', () => {
       const mode = card.dataset.bindMode;
@@ -113,7 +113,7 @@ export function bindMeshTab(host, _outerRerender) {
     });
   });
 
-  // Search — filtr lokalny (debounce z komponentu).
+  // Search - filtr lokalny (debounce z komponentu).
   host.querySelector('#mesh-search')?.addEventListener('search', (e) => {
     searchQuery = (e.detail?.value || '').toLowerCase();
     rerender();
@@ -150,7 +150,7 @@ export function bindMeshTab(host, _outerRerender) {
     });
   });
 
-  // Per-karta advertise toggle — odznaczenie dodaje nazwe karty do
+  // Per-karta advertise toggle - odznaczenie dodaje nazwe karty do
   // `excludedInterfaces` (utrwalane przez Save razem z reszta configu).
   host.querySelectorAll('[data-iface-advertise]').forEach((tgl) => {
     tgl.addEventListener('change', (e) => {
@@ -407,7 +407,7 @@ function renderInterfaceRow(iface) {
 
   const ipCell = primary
     ? `<div class="ip-mono">${escapeHtml(primary)}</div>${rest.map((a) => `<div class="ip-mono-sub">${escapeHtml(a)}</div>`).join('')}`
-    : `<div class="ip-mono-sub">—</div>`;
+    : `<div class="ip-mono-sub">-</div>`;
 
   const statusPill = iface.isUp
     ? `<span class="status-pill ok">UP</span>`
@@ -444,7 +444,7 @@ function renderInterfaceRow(iface) {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><use href="#i-${kindIcon(iface.kind)}"/></svg>
           </div>
           <div>
-            <div class="tf-account-name">${escapeHtml(iface.name || '—')}${selected ? ` <span class="group-tag">${escapeHtml(I18n.t('settings.mesh.bind_target'))}</span>` : ''}</div>
+            <div class="tf-account-name">${escapeHtml(iface.name || '-')}${selected ? ` <span class="group-tag">${escapeHtml(I18n.t('settings.mesh.bind_target'))}</span>` : ''}</div>
             <div class="tf-account-sub">${escapeHtml(iface.description || '')} · MTU ${Number(iface.mtu) || 0}</div>
           </div>
         </div>
@@ -467,7 +467,7 @@ function renderInterfaceRow(iface) {
 function isIpv4LinkLocal(ip) { return ip.startsWith('169.254.'); }
 function isIpv4Loopback(ip) { return ip.startsWith('127.'); }
 function isIpv4Cgnat(ip) {
-  // 100.64.0.0/10 — druga oktet 64..127.
+  // 100.64.0.0/10 - druga oktet 64..127.
   if (!ip.startsWith('100.')) return false;
   const second = parseInt(ip.split('.')[1] || '0', 10);
   return second >= 64 && second <= 127;
@@ -511,7 +511,7 @@ function renderAdvertisePreviewSection() {
   const rows = computeAdvertise();
   const active = rows.filter((r) => r.included).length;
   const list = rows.length === 0
-    ? `<div class="adv-row filtered"><span class="label">—</span><span class="addr">${escapeHtml(I18n.t('settings.mesh.advertise_empty'))}</span></div>`
+    ? `<div class="adv-row filtered"><span class="label">-</span><span class="addr">${escapeHtml(I18n.t('settings.mesh.advertise_empty'))}</span></div>`
     : rows.map((r) => `
       <div class="adv-row ${r.included ? 'included' : 'filtered'}">
         <span class="label">${escapeHtml(r.iface || '')} · ${escapeHtml(r.roleLabel)}</span>
@@ -539,7 +539,7 @@ function renderAdvertisePreviewSection() {
 
 function renderFiltersSection() {
   const filters = [
-    { key: 'hideDocker', tKey: 'filter_docker', sub: '172.17.0.0/16 — 172.31.0.0/16' },
+    { key: 'hideDocker', tKey: 'filter_docker', sub: '172.17.0.0/16 - 172.31.0.0/16' },
     { key: 'hideLinkLocal', tKey: 'filter_link_local', sub: 'fe80::/10, 169.254.0.0/16' },
     { key: 'hideLoopback', tKey: 'filter_loopback', sub: '127.0.0.0/8, ::1' },
     { key: 'hideCgnat', tKey: 'filter_cgnat', sub: '100.64.0.0/10' },

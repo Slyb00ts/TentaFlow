@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- =============================================================================
-     Plik: a-trening.html — Trening modelu (vision) dla projektu Rozpoznawanie:
+     Plik: a-trening.html - Trening modelu (vision) dla projektu Rozpoznawanie:
            wybór modelu bazowego (RF-DETR/OWLv2/Qwen3-VL), pochodzenie głów ze
            schematu, hiperparametry, estymaty zasobów i podgląd treningu na żywo.
      ============================================================================= -->
@@ -8,7 +8,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>TentaFlow — ML Studio · Trening (vision)</title>
+<title>TentaFlow - ML Studio · Trening (vision)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css">
 <style>
@@ -51,11 +51,11 @@
 </svg>
 
 <div class="intro">
-  <h1>ML Studio — Trening modelu (vision) dla rozpoznawania ADR</h1>
+  <h1>ML Studio - Trening modelu (vision) dla rozpoznawania ADR</h1>
   <p class="lead">
     Wybór <strong>modelu bazowego</strong> z Biblioteki zasobów (tylko modele o zdolności <em>detekcja</em>),
     <strong>hiperparametry</strong> z podpowiedziami i <strong>estymaty zasobów</strong> (VRAM, czas) liczone z konfiguracji.
-    Głowy modelu (klasy) <strong>pochodzą wprost ze schematu</strong> — nie wymyślamy ich tutaj. Dane treningowe
+    Głowy modelu (klasy) <strong>pochodzą wprost ze schematu</strong> - nie wymyślamy ich tutaj. Dane treningowe
     (174 zdjęcia) pochodzą z kroku Dane.
   </p>
   <div class="rules">
@@ -65,7 +65,7 @@
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-box"/></svg>Głowy ze schematu</h3>
-      <p>5 klas + atrybuty modelu wynikają ze schematu — link prowadzi do ich źródła.</p>
+      <p>5 klas + atrybuty modelu wynikają ze schematu - link prowadzi do ich źródła.</p>
     </div>
     <div class="rule">
       <h3><svg class="icon icon-sm"><use href="#i-cpu"/></svg>Estymaty, nie fakty</h3>
@@ -77,7 +77,7 @@
 <section class="screen">
   <div class="screen-header">
     <span class="num">A2</span>
-    <h2>Trening (vision) — RF-DETR, 5 klas ze schematu, estymata 14 GB / 38 min</h2>
+    <h2>Trening (vision) - RF-DETR, 5 klas ze schematu, estymata 14 GB / 38 min</h2>
     <div class="desc">Model bazowy · pochodzenie głów · hiperparametry · estymaty · start.</div>
   </div>
 
@@ -141,7 +141,7 @@
 
         <!-- Model bazowy -->
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-brain"/></svg>Model bazowy <span class="text-3">— z Biblioteki zasobów, zdolność: detekcja</span></h3>
+          <h3><svg class="icon"><use href="#i-brain"/></svg>Model bazowy <span class="text-3">- z Biblioteki zasobów, zdolność: detekcja</span></h3>
           <p class="section-sub">Lista zawiera tylko modele dostępne w serwisie z capability „detekcja". Wybór determinuje czas i jakość.</p>
           <div class="radio-card-grid">
             <div class="radio-card selected">
@@ -152,12 +152,12 @@
             <div class="radio-card">
               <span class="rc-badge">dostępny w serwisie</span>
               <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">OWLv2</span></div>
-              <div class="rc-desc">Zero-shot / bootstrap po opisie tekstowym — szybki start bez pełnej anotacji.</div>
+              <div class="rc-desc">Zero-shot / bootstrap po opisie tekstowym - szybki start bez pełnej anotacji.</div>
             </div>
             <div class="radio-card">
               <span class="rc-badge">dostępny w serwisie</span>
               <div class="rc-head"><span class="rc-dot"></span><span class="rc-name">Qwen3-VL</span></div>
-              <div class="rc-desc">Multimodal — ramki + atrybuty (OCR) jednym modelem; cięższy, wolniejszy.</div>
+              <div class="rc-desc">Multimodal - ramki + atrybuty (OCR) jednym modelem; cięższy, wolniejszy.</div>
             </div>
           </div>
         </div>
@@ -205,7 +205,7 @@
         <!-- Wykonanie: wybór node / trening rozproszony -->
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Wykonanie <span class="text-3">— node wykonawczy z zasobów przydzielonych projektowi</span></div>
+            <div class="title"><svg class="icon"><use href="#i-mesh"/></svg>Wykonanie <span class="text-3">- node wykonawczy z zasobów przydzielonych projektowi</span></div>
             <a class="btn btn-ghost btn-sm" href="przeglad-projektu.html">Zasoby projektu<svg class="icon"><use href="#i-chevron"/></svg></a>
           </div>
           <div class="flex gap-sm wrap" style="margin-bottom:12px;">
@@ -222,18 +222,18 @@
           </div>
           <div class="toggle-row" style="margin-top:6px;">
             <span class="toggle"></span>
-            <span>Trening rozproszony na N nodów <span class="text-3">— część pipeline'u na node-A, część na node-B (dane przez mesh)</span></span>
+            <span>Trening rozproszony na N nodów <span class="text-3">- część pipeline'u na node-A, część na node-B (dane przez mesh)</span></span>
           </div>
           <div class="callout mt-md" style="display:flex;gap:12px;align-items:flex-start;padding:13px 16px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);border-radius:var(--radius);">
             <svg class="icon icon-lg" style="color:var(--warning);flex-shrink:0;"><use href="#i-info"/></svg>
             <p style="font-size:12px;color:var(--text-2);line-height:1.6;">Gdyby projekt nie miał przydzielonych zasobów, to pole byłoby puste, a start treningu zablokowany:
-              <strong>„Brak przydzielonych zasobów — trening niemożliwy, poproś administratora"</strong>
+              <strong>„Brak przydzielonych zasobów - trening niemożliwy, poproś administratora"</strong>
               (<a href="admin-zasoby.html" style="color:var(--accent-2);">Zasoby</a>).</p>
           </div>
         </div>
 
         <div class="section-card">
-          <h3><svg class="icon"><use href="#i-cpu"/></svg>Estymaty zasobów <span class="text-3">— funkcja(model, rozdzielczość, batch, liczba zdjęć)</span></h3>
+          <h3><svg class="icon"><use href="#i-cpu"/></svg>Estymaty zasobów <span class="text-3">- funkcja(model, rozdzielczość, batch, liczba zdjęć)</span></h3>
           <div class="kpi-grid" style="grid-template-columns:repeat(4,1fr);margin-bottom:0;">
             <div class="stat-card"><div class="sc-lbl">Szacowany VRAM</div><div class="sc-val">~14 GB</div><div class="sc-foot">RF-DETR · 560 px · batch 8</div></div>
             <div class="stat-card"><div class="sc-lbl">Szacowany czas</div><div class="sc-val">~38 min</div><div class="sc-foot">50 epok · RTX 4090</div></div>

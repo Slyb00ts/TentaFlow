@@ -12,7 +12,7 @@ flowchart TD
     CH["conversation_history (read-mode)<br/>laduje TRWALA historie do messages<br/>zapamietuje meta.history_base_len"]:::change
     AC["agent_context<br/>system_prompt + skills + MAILBOX-DRAIN<br/>+ harness_tools + budzet (prompty edytowalne)"]:::change
 
-    subgraph REGION["LOOP REGION 'agent turn'  —  inline, jeden envelope, stop: ostatni assistant bez tool_calls"]
+    subgraph REGION["LOOP REGION 'agent turn'  -  inline, jeden envelope, stop: ostatni assistant bez tool_calls"]
         direction TB
         CC["compact_context (gdy ctx > prog)"]:::change
         LLM["llm(tools)<br/>czyta ALL messages; doN. assistant+tool_calls"]:::exist

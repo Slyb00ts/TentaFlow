@@ -1,4 +1,4 @@
-// ===== File: tentaflow-protocol-wasm/src/body.rs — generic CBOR body → JS object, no typed Deserialize =====
+// ===== File: tentaflow-protocol-wasm/src/body.rs - generic CBOR body → JS object, no typed Deserialize =====
 //
 // The shape contract (tag path in `_variant`, camelCase struct fields, untouched
 // user-data keys, Number/BigInt policy) lives in `tentaflow-codec-core`; this file

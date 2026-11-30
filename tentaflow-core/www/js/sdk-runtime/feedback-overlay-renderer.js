@@ -2,7 +2,7 @@
 // File: sdk-runtime/feedback-overlay-renderer.js
 // Description: Renderers for overlay/gate feedback components: Modal (0x0509),
 // Drawer (0x050A), Popover (0x050B), Sheet (0x050C), GateScreen (0x050D),
-// ConfirmationDialog (0x050E) — chunk 3.3e-3.
+// ConfirmationDialog (0x050E) - chunk 3.3e-3.
 //
 // Modal/Drawer/Sheet/ConfirmationDialog render through the <tf-modal> web
 // component (variant/size attributes); ESC, backdrop click and the close
@@ -60,7 +60,7 @@ function makeSlotContainer(slotName, slotId) {
 }
 
 // =============================================================================
-// Modal (0x0509) — <tf-modal variant="modal">
+// Modal (0x0509) - <tf-modal variant="modal">
 // =============================================================================
 
 export const MODAL_TAG = 0x0509;
@@ -109,14 +109,14 @@ function renderModal(component, ctx) {
   if (footerSlot != null) el.appendChild(makeSlotContainer('footer', footerSlot));
 
   bridgeCloseToDismiss(el, ctx);
-  // SDK overlays exist only while addon state shows them — open immediately.
+  // SDK overlays exist only while addon state shows them - open immediately.
   el.setAttribute('open', '');
 
   return el;
 }
 
 // =============================================================================
-// Drawer (0x050A) — <tf-modal variant="drawer-{side}">
+// Drawer (0x050A) - <tf-modal variant="drawer-{side}">
 // =============================================================================
 
 export const DRAWER_TAG = 0x050A;
@@ -141,7 +141,7 @@ function renderDrawer(component, ctx) {
   const el = document.createElement('tf-modal');
   el.setAttribute('variant', `drawer-${side}`);
   el.setAttribute('size', size);
-  // Drawer spec has no closable flag — no header close button.
+  // Drawer spec has no closable flag - no header close button.
   el.setAttribute('no-close', '');
   if (!dismissible) el.setAttribute('no-dismiss', '');
 
@@ -217,7 +217,7 @@ function renderPopover(component, ctx) {
 }
 
 // =============================================================================
-// Sheet (0x050C) — <tf-modal variant="drawer-bottom"> with detent classes
+// Sheet (0x050C) - <tf-modal variant="drawer-bottom"> with detent classes
 // =============================================================================
 
 export const SHEET_TAG = 0x050C;
@@ -352,7 +352,7 @@ function renderGateScreen(component, ctx) {
 }
 
 // =============================================================================
-// ConfirmationDialog (0x050E) — <tf-modal> with tf-button/tf-input content
+// ConfirmationDialog (0x050E) - <tf-modal> with tf-button/tf-input content
 // =============================================================================
 
 export const CONFIRMATION_DIALOG_TAG = 0x050E;

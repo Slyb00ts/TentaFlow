@@ -159,7 +159,7 @@ test('a fleet-wide disable lists every node by name, with its mode and its own c
   assert.doesNotMatch(rowText(win, PEER), /SMB/, 'the local node\'s shares are not the peer\'s');
   assert.equal(rowOf(win, PEER).querySelector('[data-role="mode-chip"]').getAttribute('label'), 'tryb B');
   // Offline and failed rows, worded; a node without a name is named in words.
-  assert.match(rowText(win, GONE), /węzeł nie odpowiada — jego skutki nie są znane/);
+  assert.match(rowText(win, GONE), /węzeł nie odpowiada - jego skutki nie są znane/);
   assert.equal(rowOf(win, GONE).querySelector('[data-role="node-chip"]').getAttribute('label'), 'offline');
   assert.ok(!rowOf(win, GONE).querySelector('[data-act="retry"]').hasAttribute('hidden'), 'an offline row offers a retry');
   assert.match(rowText(win, BROKEN), /Węzeł bez nazwy/);
@@ -231,7 +231,7 @@ test('"Wyłącz i zatrzymaj udostępnianie…" parks one request for THIS node a
   assert.equal(sent[0].target, null, 'for this node: not forwarded anywhere');
   const result = win.querySelector('[data-role="stop-result"]').textContent;
   assert.match(result, /Wysłano do zatwierdzenia/);
-  assert.match(result, /na węźle helios — udziały: media, projekty, 1 udział innych organizacji; targety: vm-store/);
+  assert.match(result, /na węźle helios - udziały: media, projekty, 1 udział innych organizacji; targety: vm-store/);
   assert.ok(win.querySelector('[data-action="stop-send"]').hasAttribute('hidden'), 'sent once');
   assert.ok(!calls.some((c) => c.kind === 'addonToggleRequest'), 'nothing is disabled before the approval');
   act(win, 'cancel');

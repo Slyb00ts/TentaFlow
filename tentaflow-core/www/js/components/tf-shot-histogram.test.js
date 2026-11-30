@@ -1,7 +1,7 @@
 // =============================================================================
 // File: components/tf-shot-histogram.test.js
 // Description: A histogram is a picture of a distribution, so what is tested is
-// the distribution maths behind it — the Wilson interval that draws the
+// the distribution maths behind it - the Wilson interval that draws the
 // whiskers, the shared axis two series are aligned on, the log scale, and the
 // two agreement numbers (TVD, Hellinger fidelity) the run view prints.
 // =============================================================================

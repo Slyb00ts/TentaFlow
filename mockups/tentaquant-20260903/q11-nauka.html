@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>TentaFlow — TentaQuant · Kurs (Q11)</title>
+<title>TentaFlow - TentaQuant · Kurs (Q11)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=1">
 <link rel="stylesheet" href="shared/tentaquant.css?v=1">
@@ -127,7 +127,7 @@
   <div class="screen-header">
     <span class="num">Q11</span>
     <h2>Laboratorium · Kurs</h2>
-    <div class="desc">Kurs: 24 katy (krótkie zadania z automatycznym sprawdzeniem) w stałej kolejności od najłatwiejszej do najtrudniejszej — ta sama ścieżka dla firmy, uczelni i hobbysty, bez terminów i ocen. Użytkownik rozwiązuje w przeglądarce (T0) albo w Core (T1); katy 22–24 ocenia symulator z modelem szumu z kalibracji IBM, prawdziwy QPU jest opcjonalnym „Sprawdź naprawdę” z własnego konta IBM.</div>
+    <div class="desc">Kurs: 24 katy (krótkie zadania z automatycznym sprawdzeniem) w stałej kolejności od najłatwiejszej do najtrudniejszej - ta sama ścieżka dla firmy, uczelni i hobbysty, bez terminów i ocen. Użytkownik rozwiązuje w przeglądarce (T0) albo w Core (T1); katy 22–24 ocenia symulator z modelem szumu z kalibracji IBM, prawdziwy QPU jest opcjonalnym „Sprawdź naprawdę” z własnego konta IBM.</div>
   </div>
   <div class="screen-frame">
     <div class="app">
@@ -169,7 +169,7 @@
           <span class="crumb current">Kwanty R&amp;D</span>
         </div>
 
-        <!-- detail-header — kanoniczny nagłówek aplikacji (jak addon / agent / TentaNas) -->
+        <!-- detail-header - kanoniczny nagłówek aplikacji (jak addon / agent / TentaNas) -->
         <div class="detail-header">
           <div class="big-ico quant"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.6"/><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/></svg></div>
           <div class="d-meta">
@@ -250,7 +250,7 @@
               <div class="kata-row locked"><span class="ks lock"><svg class="icon"><use href="#i-lock"/></svg></span><div><div class="kn">22 · Bell z szumem ibm_torino</div><div class="kd">symulator z szumem ibm_torino (T1/T2 z kalibracji) · porównaj z ideałem</div></div><span class="tier t1">T1</span><span class="pts">240</span></div>
               <div class="kata-row locked"><span class="ks lock"><svg class="icon"><use href="#i-lock"/></svg></span><div><div class="kn">23 · Mitigacja błędu odczytu</div><div class="kd">symulator z szumem ibm_torino · macierz kalibracyjna</div></div><span class="tier t1">T1</span><span class="pts">240</span></div>
               <div class="kata-row locked"><span class="ks lock"><svg class="icon"><use href="#i-lock"/></svg></span><div><div class="kn">24 · Zero-noise extrapolation</div><div class="kd">symulator z szumem ibm_torino · skalowanie ×1, ×3, ×5</div></div><span class="tier t1">T1</span><span class="pts">240</span></div>
-              <div class="hint" style="padding:8px 10px 2px">Katy 22–24 ocenia symulator z modelem szumu z kalibracji IBM (T1: kanały Krausa, T2: Aer). Przycisk <b>„Sprawdź naprawdę”</b> wysyła ten sam obwód na ibm_torino z Twojego konta IBM — opcjonalnie, poza oceną.</div>
+              <div class="hint" style="padding:8px 10px 2px">Katy 22–24 ocenia symulator z modelem szumu z kalibracji IBM (T1: kanały Krausa, T2: Aer). Przycisk <b>„Sprawdź naprawdę”</b> wysyła ten sam obwód na ibm_torino z Twojego konta IBM - opcjonalnie, poza oceną.</div>
             </div>
           </div>
 
@@ -265,7 +265,7 @@
                 <h3>Zadanie</h3>
                 <p>Zbuduj obwód na dwóch kubitach, który wytwarza stan Bella <code>|Φ⁺⟩ = (|00⟩ + |11⟩)/√2</code>, i zmierz oba kubity. Sprawdzenie uruchamia obwód 1 024 razy w przeglądarce i liczy odległość wariacyjną (TVD) od rozkładu idealnego <code>{00: 0,5, 11: 0,5}</code>. Zaliczenie: TVD &lt; 0,05 i zero zliczeń dla 01 oraz 10.</p>
                 <h3>Wskazówka z poprzedniej katy</h3>
-                <p>CNOT sam w sobie nie splątuje stanów bazowych — potrzebuje superpozycji na kubicie kontrolnym. Od której bramki zaczniesz?</p>
+                <p>CNOT sam w sobie nie splątuje stanów bazowych - potrzebuje superpozycji na kubicie kontrolnym. Od której bramki zaczniesz?</p>
               </div>
               <div class="code-tabs" style="margin-top:12px"><button class="active"><svg class="icon"><use href="#i-code"/></svg>Twoja próba</button><button><svg class="icon"><use href="#i-grid"/></svg>Obwód</button></div>
               <div class="code"><span class="ln">1</span><span class="k">from</span> qiskit <span class="k">import</span> QuantumCircuit
@@ -279,7 +279,7 @@
                 <button class="btn btn-ghost"><svg class="icon"><use href="#i-bulb"/></svg>Podpowiedź <span class="chip">1 / 2 użyta</span></button>
                 <button class="btn btn-ghost"><!-- otwiera: Q07 --><svg class="icon"><use href="#i-grid"/></svg>Uruchom w studio</button>
                 <span class="spacer"></span>
-                <span class="hint">obwód sprawdza przeglądarka (T0), katy w Pythonie ocenia Core (T1), katy 22–24 symulator z szumem — bez zapisu runu</span>
+                <span class="hint">obwód sprawdza przeglądarka (T0), katy w Pythonie ocenia Core (T1), katy 22–24 symulator z szumem - bez zapisu runu</span>
               </div>
             </div>
 

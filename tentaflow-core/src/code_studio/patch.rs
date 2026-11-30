@@ -1,4 +1,4 @@
-// ===== File: code_studio/patch.rs — patch sets, compare-and-swap, and the accepted-blob commit =====
+// ===== File: code_studio/patch.rs - patch sets, compare-and-swap, and the accepted-blob commit =====
 //
 // This module is the integrity boundary of §2.2 pkt 5: what gets committed is
 // what a human accepted, and nothing else. Three ideas carry that promise.
@@ -9,7 +9,7 @@
 // observation ("the file is no longer what your operation expected"), not a
 // timestamp comparison. The compare-and-swap table of §13.2 falls out of that
 // split, including the correction it makes to revision 1.2: only the FIRST edit
-// of a file expects the base — every later one expects the current value, so a
+// of a file expects the base - every later one expects the current value, so a
 // second edit of the same file cannot report a phantom conflict.
 //
 // **Content lives in the git object database.** A patch set needs a durable,
@@ -21,8 +21,8 @@
 // the commit carries exactly the reviewed bytes.
 //
 // **A decision names the tree it was made about.** `patch_sets.scope` records
-// which worktree a set describes — the session's own (§11.5) or the integration
-// worktree of ONE merge operation (§11.6 step 4), whose op id the row carries —
+// which worktree a set describes - the session's own (§11.5) or the integration
+// worktree of ONE merge operation (§11.6 step 4), whose op id the row carries -
 // and every selector here filters on it. Without that column "the accepted set
 // of this session" had a single answer, so a finalize published the work review
 // onto the target branch and the merge result nobody had reviewed came with it.
@@ -31,7 +31,7 @@
 // file, and committing reads none. An agent editing during a review neither
 // blocks the commit nor enters it: the divergence simply becomes the material
 // of the next patch set (§11.5 step 5). Where a decision does imply a file
-// change — a partial acceptance drops the rejected hunks from disk — this
+// change - a partial acceptance drops the rejected hunks from disk - this
 // module RETURNS the intent as a `Rewrite` carrying its own precondition,
 // instead of reaching into a worktree it does not own.
 
@@ -158,7 +158,7 @@ pub struct PatchSet {
     pub run_id: Option<String>,
     pub base_commit: String,
     pub status: String,
-    /// The worktree this set describes, read back from the row — a set never
+    /// The worktree this set describes, read back from the row - a set never
     /// answers "which change did the human accept?" without it.
     pub scope: PatchScope,
     pub files: Vec<PatchFile>,
@@ -339,16 +339,16 @@ fn scan_worktree(
 ///
 /// `record_edit` journals the effects that go THROUGH our tools. A vendor CLI
 /// driven by `delegate_cli` writes to the worktree with its own file calls, so
-/// nothing journals them and the set opened before the turn stays empty — the
+/// nothing journals them and the set opened before the turn stays empty - the
 /// delegated work would reach a review with nothing in it. Rescanning is how
 /// that work becomes reviewable, and it has to keep the base: the base was
 /// frozen before the delegation started precisely so the set describes what the
 /// delegation changed rather than whatever the branch has drifted to since.
 ///
 /// Only `pending` rows are recomputed. A file a person already accepted or
-/// rejected keeps that verdict and its `accepted_blob_sha` — §11.5 step 5 says
+/// rejected keeps that verdict and its `accepted_blob_sha` - §11.5 step 5 says
 /// a later divergence is the material of the NEXT set, not a reason to rewrite
-/// a decision — and a `conflicted` row is an unresolved review question, not an
+/// a decision - and a `conflicted` row is an unresolved review question, not an
 /// observation to refresh away. A pending row whose path no longer differs from
 /// the base is dropped: the change was undone before anyone looked at it.
 pub fn rescan_patch_set(pool: &DbPool, broker: &Broker, patch_set_id: &str) -> Result<PatchSet> {
@@ -420,14 +420,14 @@ pub fn rescan_patch_set(pool: &DbPool, broker: &Broker, patch_set_id: &str) -> R
 /// The worktree is frozen into a tree object first (`snapshot_worktree`), so
 /// the review compares two immutable trees; an agent that keeps editing changes
 /// the next snapshot, never this one. Any still-open set of the SAME SCOPE is
-/// superseded — two live sets would both claim to describe the same directory —
+/// superseded - two live sets would both claim to describe the same directory -
 /// while a set of the other scope is left alone, because a merge under review
 /// and the session's own work are two different trees waiting for two different
 /// decisions. An ACCEPTED set is left alone too: it is waiting for its commit,
 /// and that commit no longer depends on the worktree at all.
 ///
 /// A set over a CLEAN tree is persisted like any other. The id is handed to
-/// callers that have to find the row again later — `delegate_cli` opens the set
+/// callers that have to find the row again later - `delegate_cli` opens the set
 /// before the vendor CLI starts, precisely so the base is the pre-delegation
 /// HEAD, and calls `rescan_patch_set` on that id when the turn ends; the merge
 /// path puts the id on the wire for the reviewer to fetch. An id that resolves
@@ -577,8 +577,8 @@ pub fn load_patch_set(pool: &DbPool, patch_set_id: &str) -> Result<PatchSet> {
 /// session or to another scope.
 ///
 /// The dashboard and the mesh both carry a patch set id on the wire, and an id
-/// is not an authorisation: a work review of this session — or any review of
-/// another one — must not be actionable where a merge review is required.
+/// is not an authorisation: a work review of this session - or any review of
+/// another one - must not be actionable where a merge review is required.
 pub fn load_patch_set_for(
     pool: &DbPool,
     session_id: &str,
@@ -597,8 +597,8 @@ pub fn load_patch_set_for(
 
 /// The still-open set of ONE scope, or `None` when that scope has none.
 ///
-/// A session can hold a work set and a merge set at the same time — the agent
-/// keeps editing its worktree while a merge result waits for review — so "the
+/// A session can hold a work set and a merge set at the same time - the agent
+/// keeps editing its worktree while a merge result waits for review - so "the
 /// open set of this session" is not a question with one answer, and answering
 /// it unscoped is what let a merge finalize act on a work review.
 pub fn open_patch_set_for_scope(
@@ -660,7 +660,7 @@ pub fn accepted_patch_set_for_scope(
 /// The expectation is DERIVED, not trusted: it is the state the path is in
 /// according to the patch set, falling back to the frozen base for a file the
 /// set has not touched yet. `expect` is what the caller believed, and the two
-/// disagreeing is exactly the concurrent-edit case — the file becomes
+/// disagreeing is exactly the concurrent-edit case - the file becomes
 /// `conflicted` and the decision moves to the whole-file level.
 ///
 /// The broker is needed because `Absent` has to mean absent from the BASE TREE
@@ -817,7 +817,7 @@ pub fn record_edit(
 /// A whole-file acceptance takes `current_blob_sha` as-is. A partial one
 /// composes the accepted hunks THREE-WAY onto the frozen `patch_base_blob_sha`,
 /// in a temporary index, and stores the result as `accepted_blob_sha`. An
-/// unclean composition — overlapping contexts — is reported as `conflicted` and
+/// unclean composition - overlapping contexts - is reported as `conflicted` and
 /// pushed back to a whole-file decision, never guessed at (§13.2).
 pub fn decide(
     pool: &DbPool,
@@ -937,7 +937,7 @@ pub fn decide(
                 // A rejected whole file leaves the disk for the same reason a
                 // rejected hunk does. The worktree is what the NEXT patch set
                 // is measured against (§11.5 step 5), so a rejected change left
-                // lying there is re-proposed after every commit — the reviewer
+                // lying there is re-proposed after every commit - the reviewer
                 // says no once and the same change comes back for as long as
                 // the session lasts.
                 outcome.rewrites.extend(undo_rewrites(&item.file));
@@ -947,7 +947,7 @@ pub fn decide(
                 outcome.accepted.push(item.file.path.clone());
                 // A partial acceptance keeps the file and drops the hunks
                 // nobody took, so the tree has to end up holding the composed
-                // content. The intent is returned, not executed — this module
+                // content. The intent is returned, not executed - this module
                 // does not own the worktree.
                 outcome.rewrites.push(Rewrite {
                     path: item.file.path.clone(),
@@ -1030,8 +1030,8 @@ pub fn accepted_commit_spec(
 /// Gate 5a of §9.3: does this session hold a decision the commit of THIS scope
 /// may act on?
 ///
-/// Scoped to the session on purpose — an acceptance given in another session is
-/// another person's decision about another branch — and to the scope, because
+/// Scoped to the session on purpose - an acceptance given in another session is
+/// another person's decision about another branch - and to the scope, because
 /// unlocking a merge finalize with a work acceptance publishes a tree nobody
 /// reviewed onto the target branch.
 pub fn has_accepted_patch_set(pool: &DbPool, session_id: &str, scope: &PatchScope) -> Result<bool> {
@@ -1115,7 +1115,7 @@ pub fn revert(
 /// content frozen when the set opened, or disappears when the base had none.
 ///
 /// Shared by an explicit revert and by a rejection, because they ask the
-/// filesystem for exactly the same thing — the difference between them is who
+/// filesystem for exactly the same thing - the difference between them is who
 /// decided and what the journal records, not what the tree ends up holding.
 fn undo_rewrites(file: &PatchFile) -> Vec<Rewrite> {
     let mut rewrites = vec![Rewrite {
@@ -1338,7 +1338,7 @@ mod tests {
 
     /// Everything below drives the REAL git binary through the broker. A
     /// missing git is a broken test environment, not a passing test, so it
-    /// fails loudly instead of returning early and reporting green — a build
+    /// fails loudly instead of returning early and reporting green - a build
     /// agent without git would otherwise run this whole module as a no-op.
     fn require_git() {
         let available = std::process::Command::new("git")
@@ -2082,7 +2082,7 @@ mod tests {
         assert_eq!(outcome.status, "partially_accepted");
 
         // Only the second hunk survives, and the result is exactly the content
-        // that describes — the composition is deterministic, not approximate.
+        // that describes - the composition is deterministic, not approximate.
         let expected: String = (1..=20)
             .map(|n| {
                 if n == 19 {
@@ -2391,7 +2391,7 @@ mod tests {
             "nothing has been written yet, so the set starts empty"
         );
 
-        // The delegation writes. Nothing journals it — this is the vendor's own
+        // The delegation writes. Nothing journals it - this is the vendor's own
         // file call, not `fs_write`.
         let edited: String = (1..=20)
             .map(|n| match n {

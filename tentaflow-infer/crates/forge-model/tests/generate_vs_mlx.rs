@@ -1,8 +1,8 @@
-// ===== File: generate_vs_mlx.rs — the whole path, text in and text out =====
+// ===== File: generate_vs_mlx.rs - the whole path, text in and text out =====
 //
 // Tokenizer, prefill, decode loop and greedy choice, compared against mlx-lm
 // token for token. The per-step logit test above checks the arithmetic; this
-// one checks that the pieces are wired to each other — a tokenizer that drops
+// one checks that the pieces are wired to each other - a tokenizer that drops
 // the leading BOS, or a position that advances twice, produces perfectly valid
 // text that simply is not the model's.
 //
@@ -18,7 +18,7 @@ use forge_model::dense::{Dense, Feed};
 /// Slot cache'u tych testów. Jedna sekwencja, więc zawsze ten sam.
 const SLOT: usize = 0;
 
-/// Model plus wykonawca. To jedyne miejsce w teście, które wie, co liczy —
+/// Model plus wykonawca. To jedyne miejsce w teście, które wie, co liczy -
 /// `Dense` dostaje wykonawcę jako wytwórnię i nigdy nie pyta, czym on jest.
 fn open(device: std::sync::Arc<MetalDevice>, path: &std::path::Path) -> Dense<MetalExec> {
     Dense::load(path, |spec| MetalExec::new(device, spec)).expect("wczytanie modelu")
@@ -118,7 +118,7 @@ fn greedy_generation_matches_mlx_lm_token_for_token() {
     // Kontekst WYMUSZONY: na każdym kroku model dostaje prompt plus tokeny,
     // które wybrał MLX, i porównujemy sam wybór. Bez tego pierwszy rozjazd
     // rozgałęzia generację i wszystkie kolejne porównania zestawiają dwie różne
-    // kontynuacje — token 1 „nie zgadza się przy marginesie 20%" nie znaczy
+    // kontynuacje - token 1 „nie zgadza się przy marginesie 20%" nie znaczy
     // wtedy nic poza tym, że token 0 był inny.
     let mut forced = oracle.prompt_ids.clone();
     forced.extend_from_slice(&oracle.generated[..oracle.generated.len() - 1]);
@@ -142,7 +142,7 @@ fn greedy_generation_matches_mlx_lm_token_for_token() {
     // się od MLX o 0,4-2,6% rozpiętości, a w tej generacji SIEDEM z dwunastu
     // kroków ma odstęp dwóch najlepszych kandydatów mniejszy niż 5% rozpiętości.
     // Przy takim remisie dwie poprawne implementacje różniące się kolejnością
-    // sumowania mają prawo wybrać inaczej — i to nie jest usterka do zamaskowania,
+    // sumowania mają prawo wybrać inaczej - i to nie jest usterka do zamaskowania,
     // tylko własność zachłannego wyboru na wąskim marginesie.
     //
     // Kontrakt jest więc dwuczłonowy i jawny:
@@ -231,7 +231,7 @@ fn a_prompt_longer_than_one_chunk_lands_where_stepping_lands() {
     // Prompt dłuższy niż kafel przechodzi przez WIĘCEJ NIŻ JEDNO wywołanie, a
     // drugie z nich musi zacząć tam, gdzie skończyło pierwsze. Pomyłka o jeden
     // w tym miejscu daje wynik poprawnego kształtu, policzony dla kontekstu
-    // przesuniętego o token — czyli dokładnie taki, jakiego żadna asercja
+    // przesuniętego o token - czyli dokładnie taki, jakiego żadna asercja
     // rozmiaru nie zobaczy.
     let oracle = load();
     let Some(dir) = checkpoint() else {
@@ -300,7 +300,7 @@ fn how_fast_a_prompt_goes_through() {
     prompt.truncate(want);
 
     // Rozgrzewka i mediana, jak po stronie MLX. Pojedynczy zimny przebieg
-    // mierzy rezydencję wag i kompilację kerneli, a nie kernel — i porównanie
+    // mierzy rezydencję wag i kompilację kerneli, a nie kernel - i porównanie
     // takiej liczby z rozgrzaną medianą konkurenta jest porównaniem dwóch
     // różnych rzeczy.
     let mut batched_times = Vec::new();
@@ -324,13 +324,13 @@ fn how_fast_a_prompt_goes_through() {
     }
     let stepped = t0.elapsed().as_secs_f64();
 
-    // Kaflowo i token po tokenie to DWIE różne arytmetyki — jednostki
+    // Kaflowo i token po tokenie to DWIE różne arytmetyki - jednostki
     // macierzowe wobec formy wektorowej, a przy dość długim prompcie także
     // wiersze policzone na CPU. Wymaganie tego samego argmaxu wymagałoby więc
     // zgodności co do bitu, której żadna z tych par nie ma. Warunek, który
     // faktycznie pilnuje, że czasy dotyczą tej samej pracy, jest na logitach.
     if a != b {
-        eprintln!("uwaga: kaflowo {a}, token po tokenie {b} — remis rozstrzygnięty inaczej");
+        eprintln!("uwaga: kaflowo {a}, token po tokenie {b} - remis rozstrzygnięty inaczej");
     }
     eprintln!(
         "prompt {} tokenów: kaflowo {:.3} s ({:.1} tok/s), token po tokenie {:.3} s \
@@ -342,7 +342,7 @@ fn how_fast_a_prompt_goes_through() {
         prompt.len() as f64 / stepped,
         stepped / batched
     );
-    // Samo dekodowanie mierzy `how_fast_decode_runs` — osobno, bo to inna ściana.
+    // Samo dekodowanie mierzy `how_fast_decode_runs` - osobno, bo to inna ściana.
 }
 
 /// Pomiar dekodowania, uruchamiany jawnie. Bezpośrednio porównywalny z
@@ -350,7 +350,7 @@ fn how_fast_a_prompt_goes_through() {
 /// zakres pozycji.
 ///
 /// Osobno od pomiaru prefillu, bo dekodowanie ogranicza PAMIĘĆ, a nie
-/// obliczenia — jeden token to jedno przejście przez wszystkie wagi — i jedna
+/// obliczenia - jeden token to jedno przejście przez wszystkie wagi - i jedna
 /// liczba na oba nie mówi, którą ścianę się właśnie dotyka.
 #[test]
 #[ignore]
@@ -400,7 +400,7 @@ fn how_fast_decode_runs() {
 /// Bramka „bez klifu": rejestr wariantów ma dobierać formę tak, żeby koszt na
 /// token NIE ROSŁ skokowo przy przejściu z jednej formy na drugą.
 ///
-/// Uruchamiana jawnie, bo mierzy czas. Nie sprawdza, że jest szybko — sprawdza,
+/// Uruchamiana jawnie, bo mierzy czas. Nie sprawdza, że jest szybko - sprawdza,
 /// że nie ma rozmiaru wsadu, na którym silnik nagle zwalnia, bo to jest ten
 /// rodzaj usterki, którego nie widać w żadnym pomiarze pojedynczej długości.
 #[test]
@@ -440,7 +440,7 @@ fn no_batch_size_falls_off_a_cliff() {
     }
 
     // Koszt na token ma maleć albo stać. Wzrost oznacza, że większy wsad trafił
-    // w formę gorszą od tej, która obsłużyła mniejszy — czyli że próg w
+    // w formę gorszą od tej, która obsłużyła mniejszy - czyli że próg w
     // rejestrze jest po złej stronie pomiaru.
     for pair in per_token.windows(2) {
         let (n0, t0) = pair[0];
@@ -454,7 +454,7 @@ fn no_batch_size_falls_off_a_cliff() {
     // Wsad tuż poniżej pełnego bloku MUSI kosztować podobnie co pełny. Forma
     // macierzowa liczy blok niezależnie od tego, ile w nim tokenów, więc
     // odesłanie 63 tokenów do formy blokowej kosztowało 11 848 us/token wobec
-    // 5 186 dla 64 — ten sam blok pracy, dwa razy drożej. To jest asercja na
+    // 5 186 dla 64 - ten sam blok pracy, dwa razy drożej. To jest asercja na
     // decyzję, nie na kernel: pilnuje, żeby próg formy macierzowej nie wrócił
     // do wysokości bloku.
     let at = |n: usize| {
@@ -466,7 +466,7 @@ fn no_batch_size_falls_off_a_cliff() {
     };
     assert!(
         at(63) <= at(64) * 1.5,
-        "wsad 63 kosztuje {:.1} us/token przy {:.1} dla pełnego bloku — forma \
+        "wsad 63 kosztuje {:.1} us/token przy {:.1} dla pełnego bloku - forma \
          macierzowa nie obsługuje niepełnego bloku",
         at(63),
         at(64)
@@ -475,7 +475,7 @@ fn no_batch_size_falls_off_a_cliff() {
 
 /// Czy oddanie części wierszy CPU zmienia WYNIK, a nie tylko czas.
 ///
-/// Podział jest legalny tylko wtedy, gdy liczy to samo. Nie co do bitu — CPU
+/// Podział jest legalny tylko wtedy, gdy liczy to samo. Nie co do bitu - CPU
 /// akumuluje w f32 tam, gdzie jednostka macierzowa zaokrągla mnożenie do half,
 /// więc różnica rzędu zaokrąglenia jest oczekiwana. Czego oczekiwać NIE wolno,
 /// to różnicy, która przesuwa rozkład: stąd porównanie całego wektora logitów,
@@ -540,7 +540,7 @@ fn the_cpu_share_computes_the_same_thing_as_the_gpu_alone() {
 
     // To jest właściwy kontrakt: różnicy wolno istnieć, ale nie wolno jej
     // zmieniać WYBORU tam, gdzie wybór jest wyraźny. Ten sam podział na remisy
-    // co w porównaniu z MLX — poniżej 5% rozpiętości dwie poprawne
+    // co w porównaniu z MLX - poniżej 5% rozpiętości dwie poprawne
     // implementacje mają prawo wskazać co innego.
     let best = |v: &[f32]| {
         let mut idx: Vec<usize> = (0..v.len()).collect();
@@ -558,6 +558,6 @@ fn the_cpu_share_computes_the_same_thing_as_the_gpu_alone() {
             margin * 100.0
         );
     } else {
-        eprintln!("remis — wybór może się różnić i to nie jest usterka");
+        eprintln!("remis - wybór może się różnić i to nie jest usterka");
     }
 }

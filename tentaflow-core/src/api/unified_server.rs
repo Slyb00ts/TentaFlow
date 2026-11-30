@@ -36,7 +36,7 @@ use crate::services::runtime::quic_handle::ServiceManager;
 /// decides both authorization (`Principal`) and what the event log reports as
 /// the actor (§2.5). A `user` key whose account is gone or inactive must NOT
 /// slip through with no principal, and a `group` / `general` key has no user
-/// behind it — reporting one would name a person for a service call.
+/// behind it - reporting one would name a person for a service call.
 pub(crate) struct ApiKeyIdentity {
     /// Kept so Tier-1 `*_for_user` paths still work. `None` for keys with no
     /// user behind them.
@@ -49,7 +49,7 @@ pub(crate) struct ApiKeyIdentity {
 }
 
 /// Maps a VERIFIED api_keys row onto the identities above. `Err` is the JSON
-/// body returned as 401 — every unmapped shape (unknown `key_type`, missing
+/// body returned as 401 - every unmapped shape (unknown `key_type`, missing
 /// subject, deleted or deactivated user, unknown group) is a rejection, never a
 /// degraded principal.
 pub(crate) fn identity_for_api_key(
@@ -85,7 +85,7 @@ pub(crate) fn identity_for_api_key(
         }
         "group" => {
             // A 'group' key MUST resolve to an existing group; no UserContext,
-            // no admin-bypass — only group rules apply, and no user is behind it.
+            // no admin-bypass - only group rules apply, and no user is behind it.
             match api_key_row.subject_id.as_deref().and_then(|gid| {
                 crate::db::repository::get_group_by_id(db, gid)
                     .ok()
@@ -120,7 +120,7 @@ const INVALID_API_KEY_BODY: &str = r#"{"error":{"type":"authentication_error","m
 
 /// Sprawdza czy request powinien byc obsluzony przez OpenAI API handler.
 /// Obejmuje takze publiczna dokumentacje REST (/openapi.json, /docs i jej asety),
-/// ktora jest serwowana przez ten sam handler i — jak /health/ready — bez auth.
+/// ktora jest serwowana przez ten sam handler i - jak /health/ready - bez auth.
 pub fn is_openai_path(path: &str) -> bool {
     path.starts_with("/v1/")
         || path == "/health"
@@ -136,7 +136,7 @@ fn is_public_openai_path(path: &str) -> bool {
     path == "/health"
         || path == "/ready"
         // `/v1/*` aliases are handled as public probes in the OpenAI server and
-        // documented as auth-free — they must be exempted here too, otherwise
+        // documented as auth-free - they must be exempted here too, otherwise
         // the API-key gate answers a monitoring probe with 401.
         || path == "/v1/health"
         || path == "/v1/ready"
@@ -149,13 +149,13 @@ fn is_public_openai_path(path: &str) -> bool {
 /// na jednym porcie. Serwer dziala w tle jako tokio task.
 ///
 /// Parametry:
-/// - `config` — konfiguracja node'a (bind address, wlaczenie API)
-/// - `db` — pula polaczen SQLite
-/// - `metrics` — wspoldzielone metryki routera
-/// - `router` — router z logiką routingu
-/// - `mesh_peer_store` — store peerow mesh
-/// - `quic_mesh` — opcjonalny menedzer QUIC mesh
-/// - `local_node_id` — identyfikator lokalnego node'a
+/// - `config` - konfiguracja node'a (bind address, wlaczenie API)
+/// - `db` - pula polaczen SQLite
+/// - `metrics` - wspoldzielone metryki routera
+/// - `router` - router z logiką routingu
+/// - `mesh_peer_store` - store peerow mesh
+/// - `quic_mesh` - opcjonalny menedzer QUIC mesh
+/// - `local_node_id` - identyfikator lokalnego node'a
 pub fn start_unified_server(
     config: &NodeConfig,
     db: &db::DbPool,
@@ -225,7 +225,7 @@ pub fn start_unified_server_with_permissions(
         _ => {}
     }
 
-    // SecretsCipher (dla addonow) — encryption_master_key z bazy odszyfrowany przez SettingsCipher
+    // SecretsCipher (dla addonow) - encryption_master_key z bazy odszyfrowany przez SettingsCipher
     let master_key =
         db::repository::get_setting_secure(db, "encryption_master_key", &settings_cipher)
             .ok()
@@ -262,14 +262,14 @@ pub fn start_unified_server_with_permissions(
 
     // Code Studio owner side. A forwarded mesh request is executed on THIS node
     // through the ordinary dispatch handlers, so the receive path needs the same
-    // bundle of shared resources a WebSocket connection assembles — but it has no
+    // bundle of shared resources a WebSocket connection assembles - but it has no
     // connection to assemble them from, and a per-connection bundle would die
     // with its socket. Register a server-lifetime one instead; without it the
     // owner refuses every forwarded call with "mesh execution context is not
     // initialized on this node". Registered here, with the server itself, because
     // this is the server that actually runs (the legacy `DashboardServer` is not
     // constructed anywhere), and unconditionally on the runtime because the call
-    // also starts assertion-key rotation — a node that never paired needs that.
+    // also starts assertion-key rotation - a node that never paired needs that.
     let owner_license: Arc<dyn crate::license::LicenseChecker> =
         Arc::new(crate::license::StaticLicenseChecker::free());
     let owner_state=crate::api::dashboard::server::build_app_state(
@@ -341,7 +341,7 @@ pub fn start_unified_server_with_permissions(
         };
         let (certs, key) = (identity.certs, identity.key);
 
-        // TLS 1.3 only — F1b is HTTPS-native, no legacy clients to support.
+        // TLS 1.3 only - F1b is HTTPS-native, no legacy clients to support.
         // Pinning the version here also pins AEAD-only cipher suites and
         // forward-secret key exchange (X25519 / P-256), eliminating the need
         // for an explicit cipher allowlist.
@@ -385,7 +385,7 @@ pub fn start_unified_server_with_permissions(
 
     info!("Inicjalizacja unified HTTPS server na {}...", bind_addr);
 
-    // Subskrybuj shutdown signal z ServiceManager — przy shutdown zamykamy
+    // Subskrybuj shutdown signal z ServiceManager - przy shutdown zamykamy
     // accept loop, dropping TcpListener i zwalniajac port TCP natychmiast
     // (bez TIME_WAIT zombie).
     let mut shutdown_rx = service_manager.shutdown_rx.clone();
@@ -396,13 +396,13 @@ pub fn start_unified_server_with_permissions(
     let mut lifecycle_rx = crate::lifecycle_signal::subscribe();
 
     tokio::spawn(async move {
-        // Outer rebind loop — listener jest tworzony od nowa gdy wymusi to
+        // Outer rebind loop - listener jest tworzony od nowa gdy wymusi to
         // lifecycle signal LUB nastapi seria bledow accept (iOS po suspendzie).
         'rebind: loop {
             let listener = match TcpListener::bind(&bind_addr).await {
                 Ok(l) => l,
                 Err(e) => {
-                    error!("Nie mozna zbindowac na {}: {} — retry za 1s", bind_addr, e);
+                    error!("Nie mozna zbindowac na {}: {} - retry za 1s", bind_addr, e);
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                     continue 'rebind;
                 }
@@ -413,7 +413,7 @@ pub fn start_unified_server_with_permissions(
                 bind_addr
             );
 
-            // Licznik kolejnych bledow accept — po 5 w ciagu 10s uznajemy
+            // Licznik kolejnych bledow accept - po 5 w ciagu 10s uznajemy
             // listener za zdychlego i robimy rebind (kernel mogl zresetowac socket).
             let mut consecutive_errors: u32 = 0;
             let mut first_error_at: Option<std::time::Instant> = None;
@@ -423,7 +423,7 @@ pub fn start_unified_server_with_permissions(
                     biased;
                     _ = shutdown_rx.changed() => {
                         if *shutdown_rx.borrow() {
-                            info!("Unified server: shutdown — zamykam listener");
+                            info!("Unified server: shutdown - zamykam listener");
                             if let Some(runtime) = process_runtime.as_ref() {
                                 if let Err(error) = runtime.shutdown().await { error!(error = %error, "process worker shutdown failed"); }
                             }
@@ -434,13 +434,13 @@ pub fn start_unified_server_with_permissions(
                     lc = lifecycle_rx.recv() => {
                         match lc {
                             Ok(crate::lifecycle_signal::LifecycleEvent::Resume) => {
-                                warn!("Unified server: Resume — forsuje rebind listenera na {}", bind_addr);
+                                warn!("Unified server: Resume - forsuje rebind listenera na {}", bind_addr);
                                 continue 'rebind;
                             }
                             Ok(_) => continue,
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                // Kanal zamkniety — nie powinno sie zdarzyc dla static OnceLock.
+                                // Kanal zamkniety - nie powinno sie zdarzyc dla static OnceLock.
                                 continue;
                             }
                         }
@@ -453,13 +453,13 @@ pub fn start_unified_server_with_permissions(
                         first_error_at = None;
                         // TCP_NODELAY = wylacz Nagle algorithm. Dla streaming
                         // WS (chat tokens, metrics, deploy logs) każdy chunk
-                        // jest mały (50-300 B) — Nagle czeka aż buffer się
+                        // jest mały (50-300 B) - Nagle czeka aż buffer się
                         // zapelni albo 200ms timeout, co blokuje LLM streaming
                         // do widocznych "tokenow co 30s". Loopback też dotyczy.
                         // A failure here means the peer already closed the
                         // connection it had queued (macOS reports EINVAL for
                         // setsockopt on such a socket), so there is nothing to
-                        // serve — and a client opening and dropping connections
+                        // serve - and a client opening and dropping connections
                         // in a loop must not turn into one warning per attempt.
                         if let Err(e) = conn.0.set_nodelay(true) {
                             tracing::debug!("dropping connection from {} closed before accept: {}", conn.1, e);
@@ -476,7 +476,7 @@ pub fn start_unified_server_with_permissions(
                             && now.duration_since(*first) < std::time::Duration::from_secs(10)
                         {
                             warn!(
-                                "Unified server: {} bledow accept w {}ms — rebind listenera",
+                                "Unified server: {} bledow accept w {}ms - rebind listenera",
                                 consecutive_errors,
                                 now.duration_since(*first).as_millis()
                             );
@@ -532,7 +532,7 @@ pub fn start_unified_server_with_permissions(
                     let remote_addr_str = remote_addr.to_string();
                     let client_cert_der = client_cert_der.clone();
                     let service = service_fn(move |mut req: Request<Incoming>| {
-                        // Wstrzykuj peer cert DER do extensions — handlery
+                        // Wstrzykuj peer cert DER do extensions - handlery
                         // (np. /core/frame/pickup) wyciagaja go przez
                         // `req.extensions().get::<ClientCertDer>()`.
                         if let Some(der) = client_cert_der.clone() {
@@ -564,7 +564,7 @@ pub fn start_unified_server_with_permissions(
                             // matches that prefix, but auth here is a
                             // constant-time bearer-token compare against
                             // `monitoring_zabbix_token` (Z5), NOT the `/v1`
-                            // api_keys gate below — a Zabbix agent has no
+                            // api_keys gate below - a Zabbix agent has no
                             // session and no api_keys row. GET-only (P3.1):
                             // any other method on these exact paths falls
                             // through to the routing below unchanged.
@@ -578,7 +578,7 @@ pub fn start_unified_server_with_permissions(
                                     .and_then(|v| v.to_str().ok())
                                     .and_then(|v| v.strip_prefix("Bearer "))
                                     .map(str::to_string);
-                                // Raw socket peer, port stripped — same
+                                // Raw socket peer, port stripped - same
                                 // derivation `dashboard::server::handle_request`
                                 // uses for `client_ip` (no XFF trust here either).
                                 let client_ip = ra
@@ -595,7 +595,7 @@ pub fn start_unified_server_with_permissions(
                                 let lni2 = lni.clone();
                                 // `handle_request` does blocking I/O throughout
                                 // (rusqlite, decrypt, sysinfo, a filesystem
-                                // stat) — must not run inline on the async
+                                // stat) - must not run inline on the async
                                 // task (P2.2).
                                 let zr = tokio::task::spawn_blocking(move || {
                                     crate::services::metrics_export::handle_request(
@@ -649,7 +649,7 @@ pub fn start_unified_server_with_permissions(
                                 let mut owner_user_ctx: Option<crate::auth::acl::UserContext> =
                                     None;
                                 let mut principal: Option<crate::auth::acl::Principal> = None;
-                                // §2.5 — the /v1 actor. Minted HERE because this
+                                // §2.5 - the /v1 actor. Minted HERE because this
                                 // is the only place the API key → user binding is
                                 // known: the call itself never carries it, and a
                                 // service key legitimately has none.
@@ -682,7 +682,7 @@ pub fn start_unified_server_with_permissions(
                                             // forged row), so a pepper error rejects the request.
                                             match crate::db::repository::get_or_create_api_key_pepper(&db, &sc) {
                                                 Err(_) => Some(
-                                                    r#"{"error":{"type":"authentication_error","message":"Blad weryfikacji API key","code":"api_key_verification_unavailable"}}"#,
+                                                    r#"{"error":{"type":"authentication_error","message":"Błąd weryfikacji API key","code":"api_key_verification_unavailable"}}"#,
                                                 ),
                                                 Ok(pepper) => {
                                             match crate::api::dashboard::auth::verify_api_key_any_pepper(
@@ -696,7 +696,7 @@ pub fn start_unified_server_with_permissions(
                                                         api_key_row.uid.clone(),
                                                         api_key_row.rate_limit_rps,
                                                     ));
-                                                    // §2.5 — the actor is
+                                                    // §2.5 - the actor is
                                                     // minted HERE with the
                                                     // principal, because this is
                                                     // the only place the API key
@@ -722,7 +722,7 @@ pub fn start_unified_server_with_permissions(
                                             }
                                         }
                                         None => Some(
-                                            r#"{"error":{"type":"authentication_error","message":"Brak API key. Uzyj naglowka Authorization: Bearer <key> lub x-api-key","code":"missing_api_key"}}"#,
+                                            r#"{"error":{"type":"authentication_error","message":"Brak API key. Użyj nagłówka Authorization: Bearer <key> lub x-api-key","code":"missing_api_key"}}"#,
                                         ),
                                     };
 
@@ -739,7 +739,7 @@ pub fn start_unified_server_with_permissions(
                                                 },
                                             )))
                                             .unwrap();
-                                        // Early auth failure bypasses the handler path — apply the
+                                        // Early auth failure bypasses the handler path - apply the
                                         // same unconditional security headers (HSTS etc.).
                                         crate::api::mtls::apply_universal_security_headers(
                                             resp.headers_mut(),
@@ -755,7 +755,7 @@ pub fn start_unified_server_with_permissions(
                                                 .check(uid, rps)
                                         {
                                             let retry_secs = retry.ceil().max(1.0) as u64;
-                                            let body = r#"{"error":{"type":"rate_limit_error","message":"Przekroczono limit zadan dla tego klucza API","code":"rate_limit_exceeded"}}"#;
+                                            let body = r#"{"error":{"type":"rate_limit_error","message":"Przekroczono limit żądań dla tego klucza API","code":"rate_limit_exceeded"}}"#;
                                             let full = http_body_util::Full::new(
                                                 hyper::body::Bytes::from(body),
                                             );
@@ -781,7 +781,7 @@ pub fn start_unified_server_with_permissions(
                                 }
 
                                 // Wstrzykuje UserContext (Tier1 `*_for_user`) oraz Principal
-                                // (autorytatywna brama /v1 — dziala dla user/group/general)
+                                // (autorytatywna brama /v1 - dziala dla user/group/general)
                                 // do request extensions.
                                 if let Some(uc) = owner_user_ctx {
                                     req.extensions_mut().insert(uc);
@@ -792,7 +792,7 @@ pub fn start_unified_server_with_permissions(
                                 if let Some(a) = flow_actor {
                                     req.extensions_mut().insert(a);
                                 }
-                                // Raw socket peer, port stripped — the same
+                                // Raw socket peer, port stripped - the same
                                 // derivation as the Zabbix branch above (no XFF
                                 // trust). Handlers that audit an external caller
                                 // record it.
@@ -885,7 +885,7 @@ mod tests {
 
     /// A `user` key backed by an ACTIVE account resolves to that user on all
     /// three axes: the Tier-1 `UserContext`, the `/v1` gate `Principal`, and the
-    /// §2.5 actor — which stays an `api_key` naming the KEY, with the user it is
+    /// §2.5 actor - which stays an `api_key` naming the KEY, with the user it is
     /// bound to. Reporting `ActorKind::User` here would hide that a key was used.
     #[test]
     fn user_key_with_active_account_binds_the_actor_to_that_user() {

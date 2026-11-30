@@ -1,4 +1,4 @@
-// ===== File: deepseek_v4_answer.rs — od promptu do przewidzianego tokenu =====
+// ===== File: deepseek_v4_answer.rs - od promptu do przewidzianego tokenu =====
 //
 // Domyka łańcuch: tekst → identyfikatory → przebieg modelu na GPU → logity →
 // argmax → z powrotem tekst. To pierwszy punkt, w którym widać coś, co da się

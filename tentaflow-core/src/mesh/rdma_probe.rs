@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/rdma_probe.rs
-// Opis: RDMA bandwidth probe — pomiar przepustowosci przez RDMA.
+// Opis: RDMA bandwidth probe - pomiar przepustowosci przez RDMA.
 //       Linux: libibverbs (rdma-sys), feature-gated "rdma-probe".
 //       macOS: Swift NWConnection bridge (Network.framework / Thunderbolt 5).
 //       Wzorowany na ibv_rc_pingpong z rdma-core (Linux) oraz
@@ -20,7 +20,7 @@ pub struct RdmaProbeResult {
 }
 
 // =============================================================================
-// Cross-platform API — dispatchuje do platformowych implementacji
+// Cross-platform API - dispatchuje do platformowych implementacji
 // =============================================================================
 
 /// Sprawdz czy RDMA jest dostepne na tym urzadzeniu
@@ -97,7 +97,7 @@ pub fn find_rdma_device_for_interface(interface_name: &str) -> Option<String> {
     }
 }
 
-/// RDMA probe server — nasluchuje i mierzy przepustowosc.
+/// RDMA probe server - nasluchuje i mierzy przepustowosc.
 /// Na Linuxie wymaga rdma_device, na macOS uzywa Thunderbolt/NWConnection.
 pub async fn start_rdma_probe_server(
     bind_ip: &str,
@@ -117,11 +117,11 @@ pub async fn start_rdma_probe_server(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (bind_ip, rdma_device, nonce, duration_ms);
-        Err(anyhow!("RDMA nie jest obslugiwane na tej platformie"))
+        Err(anyhow!("RDMA nie jest obsługiwane na tej platformie"))
     }
 }
 
-/// RDMA probe client — laczy sie z serwerem i mierzy przepustowosc
+/// RDMA probe client - laczy sie z serwerem i mierzy przepustowosc
 pub async fn start_rdma_probe_client(
     target_addr: &str,
     target_port: u16,
@@ -149,7 +149,7 @@ pub async fn start_rdma_probe_client(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (target_addr, target_port, rdma_device, nonce, duration_ms);
-        Err(anyhow!("RDMA nie jest obslugiwane na tej platformie"))
+        Err(anyhow!("RDMA nie jest obsługiwane na tej platformie"))
     }
 }
 
@@ -166,10 +166,10 @@ mod macos_rdma {
     use anyhow::{anyhow, Result};
 
     // =========================================================================
-    // Typy callbackow FFI — musza pasowac do Swift Bridging Header
+    // Typy callbackow FFI - musza pasowac do Swift Bridging Header
     // =========================================================================
 
-    /// Callback wynikowy — Swift wywoluje po zakonczeniu probing
+    /// Callback wynikowy - Swift wywoluje po zakonczeniu probing
     type RdmaResultCallbackFn = extern "C" fn(
         bytes_transferred: u64,
         duration_ms: u64,
@@ -201,7 +201,7 @@ mod macos_rdma {
     /// Sprawdz dostepnosc RDMA (Thunderbolt 5 + Network.framework)
     type RdmaAvailableFn = extern "C" fn() -> bool;
 
-    /// Lista urzadzen RDMA — zwraca JSON array jako C string (caller zwalnia)
+    /// Lista urzadzen RDMA - zwraca JSON array jako C string (caller zwalnia)
     type RdmaListDevicesFn = extern "C" fn() -> *mut c_char;
 
     // =========================================================================
@@ -214,7 +214,7 @@ mod macos_rdma {
     static RDMA_LIST_DEVICES: OnceLock<RdmaListDevicesFn> = OnceLock::new();
 
     // =========================================================================
-    // Rejestracja FFI — wywolywane z Swift przy inicjalizacji
+    // Rejestracja FFI - wywolywane z Swift przy inicjalizacji
     // =========================================================================
 
     /// Rejestruje callback serwera RDMA probe
@@ -280,7 +280,7 @@ mod macos_rdma {
             return None;
         }
 
-        // Thunderbolt interfejsy — zwroc pierwszy pasujacy
+        // Thunderbolt interfejsy - zwroc pierwszy pasujacy
         if interface_name.starts_with("en") || interface_name.starts_with("bridge") {
             devices.into_iter().next()
         } else {
@@ -295,7 +295,7 @@ mod macos_rdma {
     ) -> Result<(u16, tokio::task::JoinHandle<Result<super::RdmaProbeResult>>)> {
         let server_fn = *RDMA_PROBE_SERVER
             .get()
-            .ok_or_else(|| anyhow!("Swift RDMA bridge nie zarejestrowany — brak probe server"))?;
+            .ok_or_else(|| anyhow!("Swift RDMA bridge nie zarejestrowany - brak probe server"))?;
 
         let ip = CString::new(bind_ip).map_err(|_| anyhow!("Niepoprawny bind_ip: zawiera NUL"))?;
         let nonce_copy = *nonce;
@@ -316,7 +316,7 @@ mod macos_rdma {
             );
 
             if port < 0 {
-                return Err(anyhow!("RDMA server probe nie powiodl sie: kod {}", port));
+                return Err(anyhow!("RDMA server probe nie powiódł się: kod {}", port));
             }
 
             // Czekaj na wynik z callbacka
@@ -327,7 +327,7 @@ mod macos_rdma {
             Ok((port as u16, result))
         })
         .await
-        .map_err(|e| anyhow!("Blad watku RDMA server: {}", e))??;
+        .map_err(|e| anyhow!("Błąd wątku RDMA server: {}", e))??;
 
         let (bound_port, result) = port;
         let handle = tokio::spawn(async move { Ok(result) });
@@ -343,7 +343,7 @@ mod macos_rdma {
     ) -> Result<super::RdmaProbeResult> {
         let client_fn = *RDMA_PROBE_CLIENT
             .get()
-            .ok_or_else(|| anyhow!("Swift RDMA bridge nie zarejestrowany — brak probe client"))?;
+            .ok_or_else(|| anyhow!("Swift RDMA bridge nie zarejestrowany - brak probe client"))?;
 
         let ip =
             CString::new(target_ip).map_err(|_| anyhow!("Niepoprawny target_ip: zawiera NUL"))?;
@@ -366,25 +366,25 @@ mod macos_rdma {
             );
 
             if ret < 0 {
-                return Err(anyhow!("RDMA client probe nie powiodl sie: kod {}", ret));
+                return Err(anyhow!("RDMA client probe nie powiódł się: kod {}", ret));
             }
 
             rx.recv_timeout(std::time::Duration::from_millis(dur as u64 + 5000))
                 .map_err(|_| anyhow!("Timeout oczekiwania na RDMA client callback"))
         })
         .await
-        .map_err(|e| anyhow!("Blad watku RDMA client: {}", e))??;
+        .map_err(|e| anyhow!("Błąd wątku RDMA client: {}", e))??;
 
         Ok(result)
     }
 
     // =========================================================================
-    // Callback extern "C" — wolany przez Swift po zakonczeniu probing
+    // Callback extern "C" - wolany przez Swift po zakonczeniu probing
     // =========================================================================
 
     /// Callback dla synchronicznego kanalu (std::sync::mpsc).
-    /// Uzywany w spawn_blocking — nie wymaga tokio runtime.
-    /// Kontrakt: callback wolany dokladnie raz przez Swift — Box::from_raw zwalnia pamiec.
+    /// Uzywany w spawn_blocking - nie wymaga tokio runtime.
+    /// Kontrakt: callback wolany dokladnie raz przez Swift - Box::from_raw zwalnia pamiec.
     /// Zabezpieczenie: AtomicBool zapobiega podwojnemu wywolaniu (double-free).
     extern "C" fn rdma_result_callback_sync(
         bytes_transferred: u64,
@@ -399,7 +399,7 @@ mod macos_rdma {
             return;
         }
 
-        // Atomicznie ustaw flage — jesli juz byla true, ktos nas ubiegl
+        // Atomicznie ustaw flage - jesli juz byla true, ktos nas ubiegl
         if CALLBACK_FIRED.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -433,7 +433,7 @@ mod macos_rdma {
 }
 
 // =============================================================================
-// Linux: libibverbs (reczne FFI) — pelna implementacja RDMA probe
+// Linux: libibverbs (reczne FFI) - pelna implementacja RDMA probe
 // Feature-gated: kompilowany tylko z cfg(feature = "rdma-probe")
 // =============================================================================
 
@@ -487,7 +487,7 @@ mod linux_rdma {
         gid: [u8; 16],
     }
 
-    /// Kontekst RDMA — opakowuje urzadzenie, PD, CQ, QP, MR.
+    /// Kontekst RDMA - opakowuje urzadzenie, PD, CQ, QP, MR.
     /// Zarzadza cyklem zycia zasobow libibverbs.
     struct RdmaContext {
         device_name: String,
@@ -507,7 +507,7 @@ mod linux_rdma {
     // (jeden watek na raz), a zasoby sa zwalniane w Drop.
     unsafe impl Send for RdmaContext {}
 
-    /// 64 MB bufor RDMA — duzy bufor minimalizuje overhead na operacje
+    /// 64 MB bufor RDMA - duzy bufor minimalizuje overhead na operacje
     const RDMA_BUF_SIZE: usize = 64 * 1024 * 1024;
 
     pub async fn start_rdma_probe_server_linux(
@@ -584,7 +584,7 @@ mod linux_rdma {
         stream.read_exact(&mut len_buf).await?;
         let remote_len = u32::from_le_bytes(len_buf) as usize;
         if remote_len > 4096 {
-            return Err(anyhow!("QP info zbyt duze: {} bajtow", remote_len));
+            return Err(anyhow!("QP info zbyt duże: {} bajtów", remote_len));
         }
         let mut remote_buf = vec![0u8; remote_len];
         stream.read_exact(&mut remote_buf).await?;
@@ -629,7 +629,7 @@ mod linux_rdma {
         stream.read_exact(&mut len_buf).await?;
         let remote_len = u32::from_le_bytes(len_buf) as usize;
         if remote_len > 4096 {
-            return Err(anyhow!("QP info zbyt duze: {} bajtow", remote_len));
+            return Err(anyhow!("QP info zbyt duże: {} bajtów", remote_len));
         }
         let mut remote_buf = vec![0u8; remote_len];
         stream.read_exact(&mut remote_buf).await?;
@@ -652,11 +652,11 @@ mod linux_rdma {
 
     impl RdmaContext {
         fn new(device_name: &str) -> Result<Self> {
-            // Walidacja rozmiaru ibv_send_wr na runtime — jesli jest zly, RDMA probe nie zadziala poprawnie
+            // Walidacja rozmiaru ibv_send_wr na runtime - jesli jest zly, RDMA probe nie zadziala poprawnie
             let wr_size = std::mem::size_of::<ibv_send_wr>();
             if wr_size < 100 || wr_size > 300 {
                 tracing::warn!(
-                    "ibv_send_wr size = {} — moze byc niepoprawny dla tej wersji libibverbs",
+                    "ibv_send_wr size = {} - moze byc niepoprawny dla tej wersji libibverbs",
                     wr_size
                 );
             }
@@ -666,7 +666,7 @@ mod linux_rdma {
                 let mut num_devices: i32 = 0;
                 let device_list = ibv_get_device_list(&mut num_devices);
                 if device_list.is_null() || num_devices == 0 {
-                    return Err(anyhow!("Brak urzadzen RDMA"));
+                    return Err(anyhow!("Brak urządzeń RDMA"));
                 }
 
                 // Znajdz urzadzenie po nazwie
@@ -685,7 +685,7 @@ mod linux_rdma {
 
                 if target_dev.is_null() {
                     ibv_free_device_list(device_list);
-                    return Err(anyhow!("Nie znaleziono urzadzenia RDMA: {}", device_name));
+                    return Err(anyhow!("Nie znaleziono urządzenia RDMA: {}", device_name));
                 }
 
                 // Otworz kontekst urzadzenia
@@ -724,7 +724,7 @@ mod linux_rdma {
                     return Err(anyhow!("ibv_reg_mr failed"));
                 }
 
-                // Stworz Queue Pair (RC — Reliable Connection)
+                // Stworz Queue Pair (RC - Reliable Connection)
                 let mut qp_init_attr: ibv_qp_init_attr = std::mem::zeroed();
                 qp_init_attr.send_cq = cq;
                 qp_init_attr.recv_cq = cq;
@@ -804,7 +804,7 @@ mod linux_rdma {
                     return Err(anyhow!("ibv_query_port failed: {}", ret));
                 }
 
-                // Pobierz GID (potrzebne dla RoCE) — uzywamy wykrytego indeksu
+                // Pobierz GID (potrzebne dla RoCE) - uzywamy wykrytego indeksu
                 let mut gid: ibv_gid = std::mem::zeroed();
                 ibv_query_gid(self.ctx, 1, self.gid_index as i32, &mut gid);
 
@@ -888,7 +888,7 @@ mod linux_rdma {
             const PING_SIZE: u32 = 2;
 
             unsafe {
-                // Warmup — rozgrzej QP, cache, TLB
+                // Warmup - rozgrzej QP, cache, TLB
                 for _ in 0..WARMUP {
                     let mut sge: ibv_sge = std::mem::zeroed();
                     sge.addr = self.buf.as_ptr() as u64;
@@ -918,7 +918,7 @@ mod linux_rdma {
                     }
                 }
 
-                // Pomiar — zbierz RTT z ITERS iteracji
+                // Pomiar - zbierz RTT z ITERS iteracji
                 let mut samples = Vec::with_capacity(ITERS);
                 for _ in 0..ITERS {
                     let mut sge: ibv_sge = std::mem::zeroed();

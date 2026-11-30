@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: addon/host_functions/stt.rs
-// Opis: Host function STT — transkrypcja audio przez te sama sciezke co node
+// Opis: Host function STT - transkrypcja audio przez te sama sciezke co node
 //       stt flow engine (Router::route_audio_transcription_for_user →
 //       FlowDispatcher → SttDispatcher → executor.execute_stt).
 // Uprawnienia: "stt" (fail-closed, audit log per outcome). Audio inline z
@@ -20,7 +20,7 @@ use crate::api::openai::types::{SttRequestOptions, TranscriptionRequest};
 
 const PERM_STT: &str = "stt";
 
-/// Rozszerzenie nazwy pliku z MIME — backend STT rozpoznaje format po nazwie
+/// Rozszerzenie nazwy pliku z MIME - backend STT rozpoznaje format po nazwie
 /// pliku (gateway multipart robi to samo).
 fn filename_for_mime(mime: &str) -> &'static str {
     match mime {
@@ -108,7 +108,7 @@ pub fn stt_transcribe_v1(
 
     let addon_id = caller.data().addon_id.clone();
 
-    // Rate limit — audio przybliżamy do tokenow LLM po rozmiarze wejscia
+    // Rate limit - audio przybliżamy do tokenow LLM po rozmiarze wejscia
     // (wspolny budzet inferencji addonu).
     if let Some(ref rate_limiter) = caller.data().rate_limiter {
         if rate_limiter
@@ -170,11 +170,11 @@ pub fn stt_transcribe_v1(
         options: SttRequestOptions::default(),
     };
 
-    // §2.5 — the per-call stamp on the worker, NOT a hardcoded `Addon`: the
+    // §2.5 - the per-call stamp on the worker, NOT a hardcoded `Addon`: the
     // Admin Scheduler lends the same worker with a `Scheduler` provenance.
     let call_provenance = caller.data().call_provenance.clone();
 
-    // Most async→sync jak w llm_generate — TA SAMA sciezka co node stt
+    // Most async→sync jak w llm_generate - TA SAMA sciezka co node stt
     // (FlowDispatcher: jawny flow albo direct STT execution).
     let result = tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(router.route_audio_transcription_for_user(

@@ -51,7 +51,7 @@ cmake --build "$SRC_DIR/build" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu || ec
 STAGE="$BUILD_DIR/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE"
-# sd.cpp nie ma dedykowanego serwera — uzywamy CLI sd wraperowanego przez
+# sd.cpp nie ma dedykowanego serwera - uzywamy CLI sd wraperowanego przez
 # sidecara ktory wystawi HTTP. Na razie embedujemy samo sd + (opcjonalnie) server.
 cp "$SRC_DIR/build/bin/sd"* "$STAGE/" 2>/dev/null || true
 find "$SRC_DIR/build" -maxdepth 3 -type f \( -name "*.so*" -o -name "*.dylib" -o -name "*.dll" \) \

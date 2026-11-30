@@ -1,20 +1,20 @@
 // =============================================================================
-// File: examples/cam_scale.rs — Stage 0: real concurrent multi-camera capacity
+// File: examples/cam_scale.rs - Stage 0: real concurrent multi-camera capacity
 // =============================================================================
 //
-// Answers "how many cameras can ONE GPU sustain, RIGHT NOW" — not the serial
+// Answers "how many cameras can ONE GPU sustain, RIGHT NOW" - not the serial
 // latency-divided guess. Spawns N OS threads (one per simulated camera), each
 // driving the FULL per-frame pipeline (detect + 3×state + 1×plate + 1×adr) at a
 // target fps, ramps N, and reports whether the fleet keeps up (per-frame p99 <
 // frame budget) plus achieved throughput and GPU utilization. The models'
 // session pools (`--sessions <n>`, mirroring `[vision] *_sessions`) bound real
-// concurrency — run at pool=1 and pool=8 to see headroom.
+// concurrency - run at pool=1 and pool=8 to see headroom.
 //
 //   cargo run --release \
 //     --features inference-vision-gpu,inference-supertonic --example cam_scale -- \
 //     --gpus 7 --levels 1,5,10,20,40,80,160 --secs 5 --fps 25
 //   add --detect-only to measure detect-alone capacity (enrichment is event-driven).
-//   All knobs are CLI flags — this bench sets the process-wide vision settings
+//   All knobs are CLI flags - this bench sets the process-wide vision settings
 //   itself (vision::settings::init); there are no environment variables.
 #![cfg(feature = "inference-vision-gpu")]
 
@@ -41,7 +41,7 @@ struct Args {
     detect_only: bool,
     dets: usize,
     /// Route state/plate crops through the cross-camera dynamic batcher instead
-    /// of calling `classify_batch`/`read_batch` per camera — measures whether
+    /// of calling `classify_batch`/`read_batch` per camera - measures whether
     /// aggregation lifts GPU util and breaks the per-camera batch-1 plateau.
     batched: bool,
     /// `[vision] gpus` spec (same grammar: count or comma list). Empty = device 0.
@@ -102,7 +102,7 @@ fn parse_args() -> Args {
     a
 }
 
-/// First GPU index from the `--gpus` spec (default 0) — the card we sample with
+/// First GPU index from the `--gpus` spec (default 0) - the card we sample with
 /// `nvidia-smi`.
 fn gpu_index(gpus: &str) -> String {
     gpus.split([',', ' '])
@@ -163,7 +163,7 @@ fn main() -> anyhow::Result<()> {
     let ocr = Arc::new(PlateOcr::load()?);
     let adr = adr_ocr::get();
 
-    // Cross-camera dynamic batchers over the SAME loaded models — in `--batched`
+    // Cross-camera dynamic batchers over the SAME loaded models - in `--batched`
     // mode every simulated camera submits its crops here (from its own thread),
     // so crops from all cameras coalesce into one big forward per model.
     #[cfg(feature = "inference-supertonic")]
@@ -173,7 +173,7 @@ fn main() -> anyhow::Result<()> {
         {
             let c = classifier.clone();
             // GPU-resident state preprocess (crop+resize+normalize on GPU, device-tensor
-            // input, no H2D) — measures whether removing the CPU preprocess for the
+            // input, no H2D) - measures whether removing the CPU preprocess for the
             // hottest stage lifts end-to-end throughput + GPU util past the CPU-bound plateau.
             Arc::new(move |crops: &[(Arc<[u8]>, u32, u32)]| {
                 let refs: Vec<(&[u8], u32, u32)> = crops
@@ -196,11 +196,11 @@ fn main() -> anyhow::Result<()> {
     // Detect batcher: aggregates FRAMES from many cameras into one detect_batch
     // forward. Without it every camera thread calls detect_batch(1) directly and 60
     // threads contend on the detector session pool (perf: 31% CPU in futex/kernel) +
-    // fire tiny per-camera launches — this coalesces them into big cross-camera batches.
+    // fire tiny per-camera launches - this coalesces them into big cross-camera batches.
     // Sweep knobs for the detect batcher: `--detect-workers` pipelines N batched
     // forwards across the detector session pool (needs `--sessions` >= N);
     // `--detect-batch` caps the aggregation batch (RF-DETR batch 8 was measured
-    // optimal; 16 saturates) — used to find the p99-optimal config.
+    // optimal; 16 saturates) - used to find the p99-optimal config.
     #[cfg(feature = "inference-supertonic")]
     let detect_workers = args.detect_workers;
     #[cfg(feature = "inference-supertonic")]
@@ -221,7 +221,7 @@ fn main() -> anyhow::Result<()> {
             })
         },
     ));
-    // ADR batcher: a REAL cross-placard forward — `read_adr_batch` packs the
+    // ADR batcher: a REAL cross-placard forward - `read_adr_batch` packs the
     // rows of every submitted placard into ONE tensor. (An earlier attempt that
     // looped `read_adr` per crop on the batcher worker only serialized the
     // placards and measured slower; the shared forward is the win, not routing.)
@@ -356,7 +356,7 @@ fn main() -> anyhow::Result<()> {
                 while !stop.load(Ordering::Relaxed) {
                     // Throttle to target fps: a real camera delivers one frame per
                     // period; if the work overruns, `next` falls behind and we stop
-                    // sleeping — that surfaces as p99 > budget (can't keep up).
+                    // sleeping - that surfaces as p99 > budget (can't keep up).
                     let now = Instant::now();
                     if now < next {
                         std::thread::sleep(next - now);

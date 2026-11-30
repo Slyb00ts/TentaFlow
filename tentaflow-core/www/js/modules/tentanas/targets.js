@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/targets.js — the block targets of the Sharing tab (n12): the targets table, the target detail with the initiator allowlist and the configfs preview, pause / resume and delete =====
+// ===== File: modules/tentanas/targets.js - the block targets of the Sharing tab (n12): the targets table, the target detail with the initiator allowlist and the configfs preview, pause / resume and delete =====
 //
 // One list request feeds the section: the targets of this node plus what this
 // node can actually serve (LIO, nvmet, iSER, NVMe-oF over RDMA,
@@ -57,7 +57,7 @@ export const transportLabel = (transport) => T(TRANSPORT_LABEL[transport] || 'ta
 
 /**
  * The "Portal / transport" cell: the address the kernel actually binds, and
- * underneath it the interface the admin picked — or the fact that no interface
+ * underneath it the interface the admin picked - or the fact that no interface
  * was picked at all, which is the case the wizard makes you confirm.
  *
  * n12 prints only ONE of the two on its second line (the iSCSI row shows
@@ -68,7 +68,7 @@ export const transportLabel = (transport) => T(TRANSPORT_LABEL[transport] || 'ta
  */
 export function portalCellHtml(target) {
   const portals = target.portals || [];
-  if (!portals.length) return '—';
+  if (!portals.length) return '-';
   const address = `${portals[0].address}:${portals[0].port}`;
   const iface = portals[0].interface
     ? T('targets.iface', { name: portals[0].interface })
@@ -79,7 +79,7 @@ export function portalCellHtml(target) {
 
 export function sourceCellHtml(target) {
   const lun = (target.luns || [])[0];
-  if (!lun) return '—';
+  if (!lun) return '-';
   const size = [fmtBytes(lun.sizeBytes), lun.thin ? T('datasets.thin_short') : ''].filter(Boolean).join(' · ');
   return `<span class="tf-table__cell--mono">zvol ${escapeHtml(lun.source)}</span><div class="tf-table__cell-sub">${escapeHtml(size)}</div>`;
 }
@@ -90,12 +90,12 @@ export function sourceCellHtml(target) {
  */
 export function fleetSourceHtml(target) {
   const lun = (target.luns || [])[0];
-  if (!lun) return '—';
+  if (!lun) return '-';
   const line = [`zvol ${lun.source}`, fmtBytes(lun.sizeBytes), lun.thin ? T('datasets.thin_short') : ''].filter(Boolean).join(' · ');
   return `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(line)}</span></span>`;
 }
 
-/** The transports of a target's portals as n01 writes them: "TCP+RDMA" —
+/** The transports of a target's portals as n01 writes them: "TCP+RDMA" -
  *  the bare acronyms, where the detail's `transportLabel` adds "(RoCE)". */
 export const transportsText = (target) => [...new Set((target.portals || []).map((p) => String(p.transport || 'tcp').toUpperCase()))].join('+');
 
@@ -119,21 +119,21 @@ export function fleetSessionsHtml(target) {
  * `sessionsKnown` is the whole reason these are functions: for NVMe-oF the
  * node may be unable to measure at all (nvmet publishes its controllers in
  * debugfs, not configfs), and a confident "0" would be a lie in exactly the
- * place — the delete dialog's blast radius — where it costs a client its disk
+ * place - the delete dialog's blast radius - where it costs a client its disk
  * mid-write. Unknown reads as a dash with the reason, never as zero.
  */
 // `!== true`, not `=== false`: the safe default is "unknown". The node's own
-// field is `#[serde(default)]`, so a response built before this field existed —
-// or one that lost it in transit — arrives with nothing there, and printing a
+// field is `#[serde(default)]`, so a response built before this field existed -
+// or one that lost it in transit - arrives with nothing there, and printing a
 // confident "0" for it is exactly the measured zero the whole path exists to
 // avoid. A dash asks the admin to look; a zero tells them not to.
-export const sessionsCountLabel = (t) => (t.sessionsKnown !== true ? '—' : String((t.sessions ?? 0)));
+export const sessionsCountLabel = (t) => (t.sessionsKnown !== true ? '-' : String((t.sessions ?? 0)));
 export const sessionsEmptyText = (t) => T(t.sessionsKnown !== true ? 'targets.sessions_unknown' : 'targets.sessions_none');
 
 // A target's state detail in the reader's language (wave 6, MAJOR 25): the
 // node sends it as codes (`targets::target_state`, `NasTarget::state_reasons`)
 // beside its own English sentence, which becomes the tooltip. A row stored
-// before the codes — and an older node — has only the sentence, shown as it
+// before the codes - and an older node - has only the sentence, shown as it
 // came until the node judges the row again.
 const TARGET_STATE_WORDS = new Map([
   ['target_kernel_missing', (p) => (p.protocol ? T('targets.state_reason.kernel_missing', { proto: protocolLabel(p.protocol) }) : null)],
@@ -157,7 +157,7 @@ const TARGET_STATE_WORDS = new Map([
     const since = p.since && parseServerTs(p.since) ? fmtDate(p.since) : '';
     const sinceKey = since ? '_since' : '';
     if (!p.elsewhere) return `${head} ${T('targets.state_reason.portal_moved_nowhere')} ${T('targets.state_reason.portal_moved_tail')}`;
-    // N19b's case — nothing listens there — ends as the mockup does: the
+    // N19b's case - nothing listens there - ends as the mockup does: the
     // export "will not be moved there automatically".
     if (p.in_kernel !== 'true') return `${head} ${T('targets.state_reason.portal_moved_silent' + sinceKey, { elsewhere: p.elsewhere, since })}`;
     return `${head} ${T('targets.state_reason.portal_moved_reachable' + sinceKey, { elsewhere: p.elsewhere, since })} ${T('targets.state_reason.portal_moved_tail')}`;
@@ -193,7 +193,7 @@ export function targetStateTitle(t) {
  * Shared by the table and the detail window, which used to render the same row
  * two different ways one click apart: an unauthenticated `active` target was a
  * yellow "warning" in the table and a green "active" in the window. `''` means
- * "nothing worth a chip" — a clean active row in the table draws none, and the
+ * "nothing worth a chip" - a clean active row in the table draws none, and the
  * detail window, which always wants one, supplies the green one itself.
  */
 function stateChip(t) {
@@ -205,12 +205,12 @@ function stateChip(t) {
     return `<tf-chip size="sm" status="neutral" label="${escapeAttr(T('targets.state_disabled'))}"></tf-chip>`;
   }
   // Stopped with the node's sharing (n18d, wave 10): out of the kernel until
-  // TentaNas is enabled again — not an error, and not active either.
+  // TentaNas is enabled again - not an error, and not active either.
   if (t.state === 'suspended') {
     return `<span title="${escapeAttr(shown)}"><tf-chip size="sm" status="warn" label="${escapeAttr(T('targets.state_suspended'))}"></tf-chip></span>`;
   }
   // The node has decided this target should be exported and is not exporting
-  // it yet — saved seconds ago, a pool still importing, a reconcile that has
+  // it yet - saved seconds ago, a pool still importing, a reconcile that has
   // not come round. Nothing is wrong, so it is not an error; but it is not
   // ACTIVE either, and a green chip over an empty kernel is exactly how a
   // target lost to a transient used to sit "active" forever with nothing
@@ -219,7 +219,7 @@ function stateChip(t) {
     return `<span title="${escapeAttr(shown)}"><tf-chip size="sm" status="info" dot label="${escapeAttr(T('targets.state_pending'))}"></tf-chip></span>`;
   }
   // An ACTIVE target with a detail is the node saying the export works and is
-  // not authenticated — never silent, never the same chip as a clean one.
+  // not authenticated - never silent, never the same chip as a clean one.
   if (shown) {
     return `<span title="${escapeAttr(shown)}"><tf-chip size="sm" status="warn" dot label="${escapeAttr(T('targets.state_warning'))}"></tf-chip></span>`;
   }
@@ -378,7 +378,7 @@ export function mountTargetsSection(screen, host, { onChange = null } = {}) {
 
 /**
  * "Zatrzymaj target": the target keeps everything it has, only `enabled`
- * flips — and the node takes it back out of the kernel, because a paused
+ * flips - and the node takes it back out of the kernel, because a paused
  * target that still exports a disk would be a lie.
  */
 export async function setTargetEnabled(screen, target, enabled, onDone, isCurrent) {
@@ -388,7 +388,7 @@ export async function setTargetEnabled(screen, target, enabled, onDone, isCurren
     // NO portals, and no `repickPortal`. Pausing a target is not a request to
     // move its portal, and sending one used to be exactly that: the node
     // re-derived the address from the interface on every save, so one click on
-    // "Wznów" could rebind a drifted export onto a network nobody picked — and
+    // "Wznów" could rebind a drifted export onto a network nobody picked - and
     // on an interface with two addresses it moved a LIVE portal, cutting off
     // every initiator logged in on the old one (owner decision 2026-09-04).
     portals: [],
@@ -417,13 +417,13 @@ const GROUP_STATE_LABEL = {
 /// A state this build does not know is shown AS IT IS. Falling back to
 /// "Active/Optimized" would report the most optimistic possible reading of a
 /// path whose real state we could not name.
-export const groupStateLabel = (state) => (GROUP_STATE_LABEL[state] ? T(GROUP_STATE_LABEL[state]) : String(state || '—'));
+export const groupStateLabel = (state) => (GROUP_STATE_LABEL[state] ? T(GROUP_STATE_LABEL[state]) : String(state || '-'));
 
 /**
  * One line of "Zalogowane initiatory": both halves of a session, the way the
  * share detail shows them in its two columns.
  *
- * `client` is WHERE the session came from — an address — and `user` is the
+ * `client` is WHERE the session came from - an address - and `user` is the
  * identity it declared (an initiator IQN, a host NQN). For NVMe-oF they
  * differ, because nvmet publishes `host_traddr` next to `hostnqn`, and the
  * difference is the point §5.5 keeps making: the NQN is a string the client
@@ -432,7 +432,7 @@ export const groupStateLabel = (state) => (GROUP_STATE_LABEL[state] ? T(GROUP_ST
  */
 export const sessionLine = (s) => (s.client && s.user && s.user !== s.client
   ? `${escapeHtml(s.client)} · ${hostIdentityHtml(s.user)}`
-  : hostIdentityHtml(s.client || s.user || '—'));
+  : hostIdentityHtml(s.client || s.user || '-'));
 
 // A host NQN built from a UUID (`nqn.2014-08.org.nvmexpress:uuid:<uuid>`,
 // what `nvme gen-hostnqn` writes) is one opaque string of 36 characters
@@ -445,21 +445,21 @@ const UUID_HOST_NQN = /^(.*:uuid:)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export function hostIdentityHtml(identity) {
   const text = String(identity || '');
   const m = UUID_HOST_NQN.exec(text);
-  if (!m) return escapeHtml(text || '—');
+  if (!m) return escapeHtml(text || '-');
   return `<span title="${escapeAttr(text)}">${escapeHtml(`${m[1]}${m[2].slice(0, 4)}…${m[2].slice(-4)}`)}</span>`;
 }
 
 /**
  * The allowlist's "Stan" cell (n19, MAJOR 27 front slice): whether this
  * IQN/NQN has a session right now, read from the session list the node
- * already returns — the identity each session logged in with.
+ * already returns - the identity each session logged in with.
  * Where the node could not measure sessions (`sessionsKnown` is not true:
  * NVMe-oF without the channel or debugfs) the cell is a dash with the reason
  * the sessions card gives, never a confident "niepołączony".
  */
 export function hostConnectionHtml(t, sessions, identity) {
   if (t?.sessionsKnown !== true) {
-    return `<span class="text-3" title="${escapeAttr(sessionsEmptyText(t))}">—</span>`;
+    return `<span class="text-3" title="${escapeAttr(sessionsEmptyText(t))}">-</span>`;
   }
   const id = String(identity || '').toLowerCase();
   // `user` is the identity (NVMe-oF: `client` is the address); an iSCSI
@@ -474,13 +474,13 @@ export function hostConnectionHtml(t, sessions, identity) {
  * The allowlist's "Ostatnie połączenie" cell (n19, MAJOR 27): "teraz" while
  * the initiator has a session, otherwise the last time the node's sampler saw
  * one (`initiatorsSeen`). The kernel keeps no such date, so a row the sampler
- * never saw reads "brak zapisu" — never "nigdy" — with the start of the
+ * never saw reads "brak zapisu" - never "nigdy" - with the start of the
  * recording in the tooltip. Where the node cannot measure sessions at all the
  * cell is a dash with the sessions card's reason.
  */
 export function lastSeenHtml(t, sessions, seen, seenSince, identity) {
   if (t?.sessionsKnown !== true) {
-    return `<span class="text-3" title="${escapeAttr(sessionsEmptyText(t))}">—</span>`;
+    return `<span class="text-3" title="${escapeAttr(sessionsEmptyText(t))}">-</span>`;
   }
   const id = String(identity || '').toLowerCase();
   if ((sessions || []).some((s) => String(s.user || '').toLowerCase() === id)) return escapeHtml(T('targets.last_now'));
@@ -488,7 +488,7 @@ export function lastSeenHtml(t, sessions, seen, seenSince, identity) {
   // The node refreshes a live session's `last_seen_at` at most once a minute
   // (`db::SEEN_REFRESH_SECS`), so the tooltip says the date is to the minute.
   if (row?.lastSeenAt) return `<span title="${escapeAttr(T('targets.last_seen_hint', { ago: fmtAgo(row.lastSeenAt) }))}">${escapeHtml(fmtDate(row.lastSeenAt))}</span>`;
-  const since = seenSince ? fmtDate(seenSince) : '—';
+  const since = seenSince ? fmtDate(seenSince) : '-';
   return `<span class="text-3" title="${escapeAttr(T('targets.last_none_hint', { date: since }))}">${escapeHtml(T('targets.last_none'))}</span>`;
 }
 
@@ -510,15 +510,15 @@ const LISTEN_KEYS = {
 const TRANSPORT_WORD = { tcp: 'targets.transport_word_tcp', iser: 'targets.transport_word_iser', rdma: 'targets.transport_word_rdma' };
 export const transportWord = (transport) => (TRANSPORT_WORD[transport] ? T(TRANSPORT_WORD[transport]) : '');
 
-/** An RDMA listener — its own row in "Portal i transport". */
+/** An RDMA listener - its own row in "Portal i transport". */
 export const isRdmaListen = (l) => l?.transport === 'iser' || l?.transport === 'rdma';
 
 /**
  * "Nasłuch targetu" (MAJOR 27 §L.7): the node's per-listener reading of
- * configfs, `/proc/net/tcp` and — for RDMA — the kernel's RDMA CM table.
+ * configfs, `/proc/net/tcp` and - for RDMA - the kernel's RDMA CM table.
  * One listener reads as its state; several name their portal first. The
  * RDMA devices a listener is bound on follow its state by kernel name. A
- * state this build does not know — or none at all (an older node) — is
+ * state this build does not know - or none at all (an older node) - is
  * "Nie zmierzono", never a guess.
  */
 export function listenText(listen) {
@@ -530,27 +530,27 @@ export function listenText(listen) {
   };
   if (!list.length) return T('targets.listen_unknown');
   if (list.length === 1) return word(list[0]);
-  return list.map((l) => `${l.address}:${l.port} (${transportWord(l.transport) || transportLabel(l.transport)}) — ${word(l)}`).join('; ');
+  return list.map((l) => `${l.address}:${l.port} (${transportWord(l.transport) || transportLabel(l.transport)}) - ${word(l)}`).join('; ');
 }
 
 /**
  * A session's "Czas trwania": from the sampler's first sighting of THIS
- * session (`connectedAt`), so it is an "at least" — the tooltip says so.
+ * session (`connectedAt`), so it is an "at least" - the tooltip says so.
  */
 export function sessionDurationHtml(connectedAt, now = Date.now()) {
   const since = parseServerTs(connectedAt);
-  if (!since) return '<span class="text-3">—</span>';
+  if (!since) return '<span class="text-3">-</span>';
   const text = fmtDuration(Math.max(0, (now - since.getTime()) / 1000));
   return `<span title="${escapeAttr(T('targets.duration_hint', { since: fmtDate(connectedAt) }))}">${escapeHtml(text)}</span>`;
 }
 
 /**
  * A session's "Adres" with what it runs over after it ("10.10.0.21 iSER
- * (RDMA)") — only where the node read the transport from the kernel, and
+ * (RDMA)") - only where the node read the transport from the kernel, and
  * only when it is not plain TCP: n19 shows a TCP session as its address.
  */
 export function sessionAddressHtml(s) {
-  if (!s?.address) return '<span class="text-3">—</span>';
+  if (!s?.address) return '<span class="text-3">-</span>';
   const word = s.transport === 'tcp' ? '' : transportWord(s.transport);
   return `<span class="mono">${escapeHtml(s.address)}</span>${word ? ` <span class="text-xs text-3" data-testid="session-transport">${escapeHtml(word)}</span>` : ''}`;
 }
@@ -558,7 +558,7 @@ export function sessionAddressHtml(s) {
 /** A session's "Stan" as the kernel names it (`LOGGED_IN`, nvmet `ready`). */
 export function sessionStateHtml(state) {
   const text = String(state || '');
-  if (!text) return '<span class="text-3">—</span>';
+  if (!text) return '<span class="text-3">-</span>';
   const ok = text === 'LOGGED_IN' || text === 'ready' || text === 'live';
   return `<tf-chip size="sm" status="${ok ? 'ok' : 'warn'}" label="${escapeAttr(text)}"></tf-chip>`;
 }
@@ -566,7 +566,7 @@ export function sessionStateHtml(state) {
 /**
  * Why "Rozłącz" is not offered on this target, or '' when it is (owner
  * defaults D2/D4): no per-session reset without an allowlist, and none for
- * NVMe-oF — where the kernel publishes no controllers, and where it does, the
+ * NVMe-oF - where the kernel publishes no controllers, and where it does, the
  * per-host mechanism is not measured yet.
  */
 export function resetUnavailableText(t) {
@@ -578,7 +578,7 @@ export function resetUnavailableText(t) {
 
 /**
  * Whether the target is allowlisted (wave 14, migration 30): the node's flag,
- * or — from an older node that does not send it — a non-empty list. An
+ * or - from an older node that does not send it - a non-empty list. An
  * allowlisted target with an EMPTY list is closed to everybody.
  */
 export const targetAllowlisted = (t) => Boolean(t?.allowlistMode) || (t?.initiators || []).length > 0;
@@ -587,7 +587,7 @@ export const targetAllowlisted = (t) => Boolean(t?.allowlistMode) || (t?.initiat
  * One IQN/NQN per line; blanks and duplicates fall away.
  *
  * Delegates to the wizard's parser rather than repeating it: the two used to
- * differ — the wizard lower-cased, this did not — so the same paste produced
+ * differ - the wizard lower-cased, this did not - so the same paste produced
  * two different allowlists depending on which window the admin happened to
  * open. Neither lower-cases now (an NQN is matched with `strcmp`), and there
  * is one rule instead of two.
@@ -598,7 +598,7 @@ export const parseInitiators = (text) => parseHostNqns(text);
  * `siblings` is the node's other targets. The detail window needs them for the
  * same reason the wizard does: an nvmet host NQN is a NODE-WIDE object that
  * carries the DH-HMAC-CHAP key, so adding one here can collide with another
- * target — and the node refuses such a save. Without the list this window
+ * target - and the node refuses such a save. Without the list this window
  * showed no warning at all, and it is the surface an admin edits an allowlist
  * from.
  */
@@ -610,13 +610,13 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
   win.className = 'nas-target-detail';
   // Built once for the visit. Everything that comes from the node is written
   // into addressed places by `paint`, so neither a poll nor a manual reload
-  // replaces a node whose value did not change — the open "edit hosts" field
+  // replaces a node whose value did not change - the open "edit hosts" field
   // keeps its caret, and a failed reload leaves the last good read on screen
   // under an error line instead of blanking the pane.
   //
   // No heading or back button of its own (n19): the shell's one breadcrumb
   // reads "TentaNas › helios › Udostępnianie › vm-store", and its
-  // "Udostępnianie" level is the way back — also once the target is gone.
+  // "Udostępnianie" level is the way back - also once the target is gone.
   const setCrumbs = (name) => screen.setCrumbTail?.([
     { label: T('tabs.shares'), act: 'shares', query: `node=${sourceNodeId}&tab=shares` },
     ...(name ? [{ label: name }] : []),
@@ -635,7 +635,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     // The sampler's "Ostatnie połączenie" and the per-portal "Nasłuch".
     seen: [], seenSince: '', listen: [], rdmaPeers: [], rdmaPeersState: '',
     // Wave 14: open on record, but the kernel holds an allowlist the row
-    // does not — every apply is refused until a deliberate open.
+    // does not - every apply is refused until a deliberate open.
     openBlocked: false,
   };
   let loadSeq = 0;
@@ -644,7 +644,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
 
   // `withList` asks for the node's target list too. It is what the shared-
   // host warning and the portal card read, and for an NVMe-oF target it
-  // costs the node a privileged session read of its own — the same one
+  // costs the node a privileged session read of its own - the same one
   // TargetGet already makes. So a poll sends TargetGet alone, and the list
   // rides along on the first read, on an admin's refresh or edit, and once
   // every LIST_EVERY_POLLS reads (wave-4 critic minor 9).
@@ -705,7 +705,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
   };
 
   // The same node-wide-host warning the wizard shows, on the other surface an
-  // allowlist is edited from — and with the SAME sentence-picking rule.
+  // allowlist is edited from - and with the SAME sentence-picking rule.
   // Hard-coding `dhchap_hosts_shared` here advised "set the same key here" in
   // a window that has no key field, on targets that have no key: this passes
   // the target's own method to the one function that chooses.
@@ -728,13 +728,13 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
       : '';
     // The shape check the wizard has, on the surface that did not: this window
     // can save an allowlist too, and an NQN the node refuses came back as a
-    // raw catalog string after the sudo prompt. nvmet only — an iSCSI ACL is
+    // raw catalog string after the sudo prompt. nvmet only - an iSCSI ACL is
     // an IQN and has its own alphabet.
     const invalid = t.protocol === 'nvmet' ? invalidHostNqns(state.initiatorsText) : [];
     const invalidHtml = invalid.length
       ? `<div class="wizard-warning danger">${sprite('alert')}<div>${escapeHtml(T('wizard_target.host_nqn_invalid', { nqns: invalid.join(', ') }))}</div></div>`
       : '';
-    // Owner decision 2026-09-29: an emptied allowlist CLOSES the target —
+    // Owner decision 2026-09-29: an emptied allowlist CLOSES the target -
     // nobody logs in, and the removed clients' sessions are dropped. Said
     // here while the admin edits, and confirmed again on save.
     const emptied = targetAllowlisted(t) && (t.initiators || []).length > 0 && parseInitiators(state.initiatorsText).length === 0;
@@ -751,11 +751,11 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     setRowsIfChanged(hostsTable, parseInitiators(state.initiatorsText).map((identity) => ({
       identity,
       shown: hostIdentityHtml(identity),
-      description: state.descriptions[identity] ? escapeHtml(state.descriptions[identity]) : '<span class="text-3">—</span>',
+      description: state.descriptions[identity] ? escapeHtml(state.descriptions[identity]) : '<span class="text-3">-</span>',
       connected: hostConnectionHtml(t, state.sessions, identity),
       last: lastSeenHtml(t, state.sessions, state.seen, state.seenSince, identity),
       auth: authChipHtml(t.auth),
-      shared: state.capabilities ? state.siblings.filter((other) => other.targetId !== t.targetId && other.protocol === t.protocol && (other.initiators || []).includes(identity)).map((other) => other.name).join(', ') || '—' : T('targets.portal_unknown'),
+      shared: state.capabilities ? state.siblings.filter((other) => other.targetId !== t.targetId && other.protocol === t.protocol && (other.initiators || []).includes(identity)).map((other) => other.name).join(', ') || '-' : T('targets.portal_unknown'),
     })));
     patchHtml(win.querySelector('#nas-td-shared'), sharedWarningHtml(t));
   };
@@ -846,18 +846,18 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     setAttr(stateDetail, 'title', stateTitle);
     const lun = (t.luns || [])[0];
     setText(field('wwn'), t.wwn);
-    setText(field('lun'), lun ? `${lun.source} · ${fmtBytes(lun.sizeBytes)}${lun.thin ? ' · thin' : ''}` : '—');
+    setText(field('lun'), lun ? `${lun.source} · ${fmtBytes(lun.sizeBytes)}${lun.thin ? ' · thin' : ''}` : '-');
     setText(field('sessions-count'), sessionsCountLabel(t));
-    setText(field('created'), t.createdAt ? fmtAgo(t.createdAt) : '—');
+    setText(field('created'), t.createdAt ? fmtAgo(t.createdAt) : '-');
 
     // Portal: the rows are keyed by what they name, and only their values move.
     const portalRows = portal ? [
       ['targets.portal_configured', `${portal.address}:${portal.port}`],
       ['targets.portal_expected', portal.interface || T('targets.all_interfaces')],
-      ['targets.portal_current_addresses', Array.isArray(interfaces) ? bindableAddresses(state.capabilities, portal.interface).join(', ') || '—' : T('targets.portal_unknown')],
+      ['targets.portal_current_addresses', Array.isArray(interfaces) ? bindableAddresses(state.capabilities, portal.interface).join(', ') || '-' : T('targets.portal_unknown')],
       ['targets.portal_actual', !portal.interface ? T('targets.all_interfaces') : owners ? owners.join(', ') || T('targets.portal_no_owner') : T('targets.portal_unknown')],
       ['targets.portal_transport', [...new Set(t.portals.map((p) => transportLabel(p.transport)))].join(' + ')],
-      // The TCP socket(s) and — as their own row, RDMA listeners 2026-09-27 —
+      // The TCP socket(s) and - as their own row, RDMA listeners 2026-09-27 -
       // the RDMA listener(s): an iSER portal has one of each.
       ['targets.portal_exposure', listenText((state.listen || []).filter((l) => !isRdmaListen(l)))],
       ...((state.listen || []).some(isRdmaListen) ? [['targets.portal_exposure_rdma', listenText(state.listen.filter(isRdmaListen))]] : []),
@@ -956,7 +956,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     // The allowlist field follows the node only while the admin has no draft
     // of their own in it (`load` keeps `initiatorsText` in that case).
     setAttr(win.querySelector('#nas-td-initiators'), 'value', state.initiatorsText);
-    // An empty list means OPEN — or, on an allowlisted target (wave 14),
+    // An empty list means OPEN - or, on an allowlisted target (wave 14),
     // CLOSED to everybody. The empty table says which.
     const allowlisted = targetAllowlisted(t);
     setAttr(win.querySelector('#nas-td-hosts'), 'empty-message', T(allowlisted ? 'targets.no_initiators_closed' : 'targets.no_initiators'));
@@ -964,7 +964,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     // "Otwórz dla wszystkich": the one road from an allowlist to an open
     // target, and the way out of one the kernel keeps closed.
     // Not on an NVMe-oF subsystem with DH-HMAC-CHAP: its keys live on the
-    // allowed hosts, so the node refuses to open it — the button is off and
+    // allowed hosts, so the node refuses to open it - the button is off and
     // its reason is shown under the list instead of after a retype and sudo.
     const openable = admin && (allowlisted || state.openBlocked);
     const openRefused = openable && t.protocol === 'nvmet' && (t.auth?.method || 'none') !== 'none';
@@ -981,16 +981,16 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     // user name, so a method without one ends the line.
     const authUser = slotEl(win.querySelector('[data-part="auth-user"]'), Boolean(t.auth?.username), 'user', '<span class="nas-auth-user"><span class="text-3">·</span><span class="mono"></span></span>');
     setText(authUser?.querySelector('.mono'), t.auth?.username || '');
-    const secret = (set) => (set ? '••••••••••••' : '—');
+    const secret = (set) => (set ? '••••••••••••' : '-');
     const authRows = t.auth?.method && t.auth.method !== 'none' ? (t.protocol === 'nvmet' ? [
-      ['targets.auth_hash', t.auth.dhchapHash || '—'],
-      ['targets.auth_dhgroup', t.auth.dhchapDhgroup || '—'],
+      ['targets.auth_hash', t.auth.dhchapHash || '-'],
+      ['targets.auth_dhgroup', t.auth.dhchapDhgroup || '-'],
       ['wizard_target.dhchap_key', secret(t.auth.secretSet)],
       ['wizard_target.dhchap_ctrl_key', secret(t.auth.mutualSecretSet)],
     ] : [
-      ['wizard_target.auth_user', t.auth.username || '—'],
+      ['wizard_target.auth_user', t.auth.username || '-'],
       ['wizard_target.auth_secret', secret(t.auth.secretSet)],
-      ['wizard_target.auth_mutual_user', t.auth.mutualUsername || '—'],
+      ['wizard_target.auth_mutual_user', t.auth.mutualUsername || '-'],
       ['wizard_target.auth_mutual_secret', secret(t.auth.mutualSecretSet)],
     ]).map(([key, value]) => ({ key, label: T(key), value, mono: true })) : [];
     paintValueRows(win.querySelector('[data-part="auth-a"]'), authRows.slice(0, 2));
@@ -998,7 +998,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
 
     setText(win.querySelector('#nas-td-preview'), state.preview);
     setText(field('delete-title'), T('targets.delete_title', { name: t.name }));
-    setText(field('delete-keep'), T('targets.delete_keep_volume', { source: lun?.source || '—' }));
+    setText(field('delete-keep'), T('targets.delete_keep_volume', { source: lun?.source || '-' }));
     const pause = win.querySelector('[data-act="pause"]');
     setAttr(pause, 'icon', t.enabled ? 'pause' : 'play');
     setAttr(pause, 'label', t.enabled ? T('targets.pause') : T('targets.resume'));
@@ -1018,7 +1018,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
       case 'save': saveAllowlist(); return;
       // The node's real target list, not `[t]`: `sharedHostTargets` excludes
       // the target being edited, so a one-element list always filtered to
-      // empty and this path — the ordinary way to edit an existing target —
+      // empty and this path - the ordinary way to edit an existing target -
       // showed no shared-host warning at all.
       case 'edit': openTargetWizard(screen, { target: t, capabilities: state.capabilities, targets: state.siblings, onDone: () => { onChange?.(); load({ withList: true }); }, isCurrent }); return;
       case 'repick-portal': openPortalSelection(); return;
@@ -1035,7 +1035,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     const t = state.target;
     if (!t.auth) {
       // NEVER send `null` here. `target_auth_columns` reads a missing `auth`
-      // as "the admin chose no authentication" and wipes every stored secret —
+      // as "the admin chose no authentication" and wipes every stored secret -
       // so an allowlist edit would silently turn an authenticated target into
       // an open one. `to_protocol` always fills this in, so this is a guard
       // against a future response shape, not a case seen today; it fails loudly
@@ -1046,7 +1046,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     // The same gate the wizard puts on its Next button. The amber block below
     // the field NAMES a malformed NQN, but naming it and then sending it
     // anyway leaves the admin with a raw catalog string after the sudo prompt
-    // — one list, two surfaces, two rules, which is the shape that keeps
+    // - one list, two surfaces, two rules, which is the shape that keeps
     // coming back on this pair of windows.
     const badNqns = t.protocol === 'nvmet' ? invalidHostNqns(state.initiatorsText) : [];
     if (badNqns.length) {
@@ -1065,7 +1065,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     const res = await screen.withSudo((sudoPassword) => screen.nas('tentaNasTargetUpdateRequest', {
       targetId,
       // Saving the allowlist changes the allowlist. The portal stays where the
-      // admin put it — see `setTargetEnabled` for what sending it used to do.
+      // admin put it - see `setTargetEnabled` for what sending it used to do.
       portals: [],
       auth: t.auth,
       initiators,
@@ -1083,7 +1083,7 @@ export function openTargetDetail(screen, targetId, { body, capabilities = null, 
     if (win.isConnected) load();
   };
 
-  // n19: "Odczyt z jądra przy każdym odświeżeniu" — the node reads the kernel
+  // n19: "Odczyt z jądra przy każdym odświeżeniu" - the node reads the kernel
   // on every TargetGet, so a modest poll keeps the sessions, the state and
   // the portal owner current while the detail is open. It stops by itself
   // once the pane is gone (another target, another tab, another node), and
@@ -1102,7 +1102,7 @@ const LIST_EVERY_POLLS = 6;
 
 // How often the open target detail reads the target again. The node answers
 // TargetGet from the kernel, so this is what keeps the sessions and the state
-// honest while the admin looks at them — modest, because nothing here moves
+// honest while the admin looks at them - modest, because nothing here moves
 // by the second.
 const POLL_TARGET_DETAIL_MS = 10_000;
 
@@ -1305,7 +1305,7 @@ function openSmallDialog({ title, icon, bodyHtml, confirmLabel, confirmIcon, dan
  * The words of a closing, per protocol (critic wave 14 R2-FIX-1): on iSCSI
  * the removed clients' ACLs go and their sessions drop with them (measured);
  * on NVMe-oF only the host link goes and a CONNECTED host keeps full access
- * until it reconnects — the `_nvmet` sentence says so and names the way to
+ * until it reconnects - the `_nvmet` sentence says so and names the way to
  * cut it off now (stop the target).
  */
 const CLOSING_KEYS = {
@@ -1316,7 +1316,7 @@ export const closingKey = (kind, target) => CLOSING_KEYS[kind][target?.protocol 
 
 /**
  * The confirmation of an allowlist emptied in the editor (owner decision
- * 2026-09-29): the target stays allowlisted and CLOSES — nobody logs in, and
+ * 2026-09-29): the target stays allowlisted and CLOSES - nobody logs in, and
  * the removed clients' sessions are dropped. Resolves `true` to go on.
  */
 export function confirmClosing(target) {
@@ -1364,8 +1364,8 @@ export function openDescriptionDialog(identity, current, onSave) {
 
 /**
  * n19 "Rozłącz" for one allowlisted iSCSI initiator (MAJOR 27 §L.7): a
- * session RESET — the client logs back in within about 2 s and keeps its
- * access — or, with "i usuń z listy dozwolonych", a revoke that keeps it out.
+ * session RESET - the client logs back in within about 2 s and keeps its
+ * access - or, with "i usuń z listy dozwolonych", a revoke that keeps it out.
  * The texts are the measured behaviour. Revoking the only entry CLOSES the
  * target to everybody (owner decision 2026-09-29), and the window says so
  * when the box is checked. The window names the
@@ -1416,14 +1416,14 @@ export function openDisconnectDialog(screen, target, identity, onDone, isCurrent
 /**
  * The one deliberate road from an allowlisted target to an OPEN one, retyped
  * like the delete (N19c's pattern: warning, what goes, what does not). Every
- * client that reaches the portal may log in afterwards — with the target's
+ * client that reaches the portal may log in afterwards - with the target's
  * CHAP when it has one, with nothing at all when it has none, which is the
  * loudest line of the window.
  */
 export function openTargetOpenDialog(screen, target, onDone, isCurrent) {
   const listed = (target.initiators || []).length;
   // Every portal the target answers on, not only the first.
-  const where = [...new Set((target.portals || []).map((p) => `${p.address}:${p.port}`))].join(', ') || '—';
+  const where = [...new Set((target.portals || []).map((p) => `${p.address}:${p.port}`))].join(', ') || '-';
   const unauthenticated = (target.auth?.method || 'none') === 'none';
   const bodyHtml = `
     ${warningHtml('danger', T(unauthenticated ? 'targets.open_all_warning_no_auth' : 'targets.open_all_warning', { portal: where }))}
@@ -1460,7 +1460,7 @@ export function openTargetOpenDialog(screen, target, onDone, isCurrent) {
 
 /**
  * Deleting a target takes the export out of the kernel; the zvol and its data
- * stay. Retype-gated, and the node may still park it for a second admin — the
+ * stay. Retype-gated, and the node may still park it for a second admin - the
  * blast radius is a client losing a disk mid-write.
  */
 export function openTargetDeleteDialog(screen, target, onDone, isCurrent) {
@@ -1474,9 +1474,9 @@ export function openTargetDeleteDialog(screen, target, onDone, isCurrent) {
       <li class="ll bad">${sprite('x')}<span>${escapeHtml(T('targets.delete_loss_auth'))}</span></li>
       ${target.sessions ? `<li class="ll bad">${sprite('x')}<span>${escapeHtml(T('targets.delete_loss_sessions', { n: target.sessions }))}</span></li>` : ''}
       ${target.sessionsKnown !== true ? `<li class="ll bad">${sprite('alert')}<span>${escapeHtml(T('targets.delete_loss_sessions_unknown'))}</span></li>` : ''}
-      <li class="ll good">${sprite('check')}<span>${escapeHtml(T('targets.delete_keep_volume', { source: lun ? lun.source : '—' }))}</span></li>
+      <li class="ll good">${sprite('check')}<span>${escapeHtml(T('targets.delete_keep_volume', { source: lun ? lun.source : '-' }))}</span></li>
     </ul>
-    <div class="explain-box mt-md"><b>${escapeHtml(T('targets.delete_keep_volume', { source: lun ? lun.source : '—' }))}</b> ${escapeHtml(T('targets.delete_keep_snapshots'))}</div>`;
+    <div class="explain-box mt-md"><b>${escapeHtml(T('targets.delete_keep_volume', { source: lun ? lun.source : '-' }))}</b> ${escapeHtml(T('targets.delete_keep_snapshots'))}</div>`;
   const win = openRetypeDialog({
     ...NAS_DIALOG,
     title: T('targets.delete_title', { name: target.name }),

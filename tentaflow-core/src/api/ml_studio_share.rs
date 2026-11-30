@@ -1,5 +1,5 @@
 // =============================================================================
-// File: api/ml_studio_share.rs — GET /ml-studio/share/<project_id>/manifest +
+// File: api/ml_studio_share.rs - GET /ml-studio/share/<project_id>/manifest +
 //       GET /ml-studio/share/<project_id>/archive cross-instance sharing
 // =============================================================================
 //
@@ -61,14 +61,14 @@ const SHARE_EXPORT_OPTIONS: ExportOptions = ExportOptions {
 
 /// Staleness ceiling for a cached archive. Annotations are stored as COCO JSON
 /// ON DISK (not in the DB), so an editor save does NOT bump `projects.updated_at`
-/// — this TTL bounds how long such an out-of-band edit can be missed. Within the
+/// - this TTL bounds how long such an out-of-band edit can be missed. Within the
 /// TTL a cached archive is reused as long as `projects.updated_at` has not moved
 /// past its build time; both conditions must hold for a cache hit.
 const SHARE_CACHE_MAX_AGE_SECS: u64 = 300;
 
 /// Global bound on concurrent archive builds. Each build can be a multi-gigabyte
 /// zip, so an unbounded fan-out of share requests would be a disk + CPU DoS
-/// lever — two at a time mirrors the model-bundle hash semaphore.
+/// lever - two at a time mirrors the model-bundle hash semaphore.
 static BUILD_CONCURRENCY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// Per-project singleflight: concurrent first requests for the SAME project wait
@@ -78,7 +78,7 @@ static BUILD_SINGLEFLIGHT: OnceLock<
     parking_lot::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 > = OnceLock::new();
 
-/// SHA-256 cache keyed by project id — a hit requires the on-disk (mtime, size)
+/// SHA-256 cache keyed by project id - a hit requires the on-disk (mtime, size)
 /// pair to match, so a rebuilt archive is re-hashed exactly once.
 static HASH_CACHE: OnceLock<parking_lot::Mutex<HashMap<String, (u64, u64, String)>>> =
     OnceLock::new();
@@ -164,7 +164,7 @@ fn api_key_project_allowed(pool: &DbPool, project_id: &str, key_uid: &str) -> bo
     )
 }
 
-/// Caller identity collected for the audit row — HMAC-only callers have no
+/// Caller identity collected for the audit row - HMAC-only callers have no
 /// authenticated principal.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RequestContext<'a> {
@@ -241,7 +241,7 @@ fn mtime_unix_secs(meta: &std::fs::Metadata) -> u64 {
 }
 
 /// `projects.updated_at` (SQLite `datetime('now')`, UTC "YYYY-MM-DD HH:MM:SS")
-/// as a unix timestamp. `None` if the project does not exist — the handlers
+/// as a unix timestamp. `None` if the project does not exist - the handlers
 /// treat that as a 404.
 fn project_updated_at_unix(project_id: &str) -> Option<i64> {
     let pool = crate::ml_studio::db::pool().ok()?;
@@ -438,7 +438,7 @@ pub enum ShareArchiveOutcome {
     Denied(SignedUrlError),
     Forbidden(&'static str),
     NotFound,
-    /// Symlink or canonical path escaping the share cache dir — tampering.
+    /// Symlink or canonical path escaping the share cache dir - tampering.
     PathTraversal,
     IoError,
 }
@@ -490,7 +490,7 @@ impl ShareArchiveOutcome {
 // -----------------------------------------------------------------------------
 
 /// Extract (token, exp) after enforcing that the `ref` query param matches the
-/// expected resource — same contract as `/models/*` and `/recordings`.
+/// expected resource - same contract as `/models/*` and `/recordings`.
 fn checked_query<'q>(
     query: &'q FrameQuery,
     expected_ref: &str,
@@ -507,7 +507,7 @@ fn checked_query<'q>(
     }
 }
 
-/// GET /ml-studio/share/<project_id>/manifest — authenticate (signed token OR
+/// GET /ml-studio/share/<project_id>/manifest - authenticate (signed token OR
 /// API-key scope), build/cache the export archive on demand, and emit the
 /// project inventory plus a single archive URL. Signed callers get a per-ref
 /// signed archive URL bound to the manifest token's expiry; API-key callers get
@@ -574,7 +574,7 @@ async fn handle_share_manifest_inner(
         }
     };
 
-    // Cheap project inventory read straight from the DB — NO archive build. This is
+    // Cheap project inventory read straight from the DB - NO archive build. This is
     // what keeps the manifest well under the 30 s request-response limit even for
     // multi-gigabyte projects; the archive is built lazily at download time.
     let pid = project_id.to_string();
@@ -603,7 +603,7 @@ async fn handle_share_manifest_inner(
 
     // Archive size + digest: if a FRESH archive is already cached, advertise its real
     // size and cached sha256; otherwise size is an on-disk ESTIMATE (no zip) and the
-    // sha256 is omitted (empty) — the authoritative digest is the archive endpoint's
+    // sha256 is omitted (empty) - the authoritative digest is the archive endpoint's
     // `X-Archive-Sha256` header, which the puller verifies against.
     let (archive_size, archive_sha256) =
         match cached_if_fresh(&share_cache_path(project_id), project_id).await {
@@ -657,10 +657,10 @@ async fn handle_share_manifest_inner(
     }
 }
 
-/// GET /ml-studio/share/<project_id>/archive — verify the per-archive token (or
+/// GET /ml-studio/share/<project_id>/archive - verify the per-archive token (or
 /// the API key's project scope), (re)build/cache the archive, contain the path,
 /// and hand back the open handle + size for the HTTP layer to stream (with Range
-/// support — archives reach ~8 GB). The audit row is written here for every
+/// support - archives reach ~8 GB). The audit row is written here for every
 /// outcome.
 pub async fn handle_share_archive(
     project_id: &str,
@@ -711,7 +711,7 @@ async fn handle_share_archive_inner(
             }
         }
         ShareAuth::ApiKey { key_uid } => {
-            // Same scope gate as the manifest — a key without the project's
+            // Same scope gate as the manifest - a key without the project's
             // allow rule cannot fetch the archive even with a leaked manifest.
             if !api_key_project_allowed(pool, project_id, key_uid) {
                 return ShareArchiveOutcome::Forbidden("api_key_scope_denied");
@@ -730,7 +730,7 @@ async fn handle_share_archive_inner(
     };
 
     // Authoritative full-archive digest, reused from the hash cache populated by
-    // `ensure_archive` (it just hashed a freshly built archive) — never re-hashed
+    // `ensure_archive` (it just hashed a freshly built archive) - never re-hashed
     // here. Emitted as `X-Archive-Sha256` so the puller can verify integrity even
     // though the manifest no longer builds the archive to carry it.
     let sha256 = match cached_archive_sha256(project_id, &cached).await {
@@ -740,7 +740,7 @@ async fn handle_share_archive_inner(
 
     // The cache path is built from a UUID-validated id, so it is contained in
     // the share cache dir by construction. The file is opened here with
-    // O_NOFOLLOW and fstat'ed through the handle — validation and serving use
+    // O_NOFOLLOW and fstat'ed through the handle - validation and serving use
     // the same inode, closing the TOCTOU window a check-then-reopen would leave.
     let path = cached.path;
     #[cfg(not(unix))]

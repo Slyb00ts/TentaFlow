@@ -1,4 +1,4 @@
-// ===== File: elementwise.rs — launchery elementowe i aktywacje =====
+// ===== File: elementwise.rs - launchery elementowe i aktywacje =====
 use super::*;
 
 impl Kernels {
@@ -74,7 +74,7 @@ impl Kernels {
         self.device.launch(k, &cfg, &args, stream)
     }
 
-    /// `h += delta` nad n elementami f16 — strumień rezydualny bez fuzji.
+    /// `h += delta` nad n elementami f16 - strumień rezydualny bez fuzji.
     ///
     /// Silnik nigdy tego nie potrzebował, bo każde dodanie do strumienia
     /// wchodzi u niego w kernel, który tego strumienia dotyka jako następny
@@ -134,7 +134,7 @@ impl Kernels {
         self.device.launch(k, &cfg, &args, stream)
     }
 
-    /// `out = f16(a + b)` — ogon redukcji podziału kolumnowego na dwie karty.
+    /// `out = f16(a + b)` - ogon redukcji podziału kolumnowego na dwie karty.
     pub fn add_f32_out_f16(
         &self,
         out: &DevBuffer,
@@ -159,13 +159,13 @@ impl Kernels {
         self.device.launch(k, &cfg, &args, stream)
     }
 
-    /// `out = f16(sum of the `n_src` sources listed in `sources`)` — the whole
+    /// `out = f16(sum of the `n_src` sources listed in `sources`)` - the whole
     /// reduction of one tensor-parallel point in ONE launch, for any number of
     /// ranks.
     ///
     /// `sources` is a device-side POINTER TABLE: the reduction reads every
     /// rank's f32 partial straight through P2P, and the table is what lets one
-    /// compiled kernel address N of them — the argument list is the same at one
+    /// compiled kernel address N of them - the argument list is the same at one
     /// rank and at eight. The table's entries are fixed for the model's life
     /// (the partials are allocated once), so it is written once at load and
     /// never touched per reduction.
@@ -200,7 +200,7 @@ impl Kernels {
     }
 
     /// logits = cap * tanh(logits / cap) w miejscu (ograniczenie logitów Gemmy).
-    /// `offset` liczony w elementach f32 — głowa batcha zapisuje kolejne lane'y
+    /// `offset` liczony w elementach f32 - głowa batcha zapisuje kolejne lane'y
     /// do jednego bufora.
     pub fn softcap_f32(
         &self,

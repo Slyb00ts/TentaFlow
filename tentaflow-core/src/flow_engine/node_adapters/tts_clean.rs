@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/tts_clean.rs
-// Opis: TtsCleanNodeAdapter — czyści tekst przed TTS (emoji, skróty, fonetyka).
-//       Plan v4.2 D3 — DbPool wycięty z adaptera, regex+cache+TTL siedzą w
+// Opis: TtsCleanNodeAdapter - czyści tekst przed TTS (emoji, skróty, fonetyka).
+//       Plan v4.2 D3 - DbPool wycięty z adaptera, regex+cache+TTL siedzą w
 //       impl `TtsCleaningStore`. Adapter widzi tylko clean(text) -> text.
 // =============================================================================
 
@@ -61,7 +61,7 @@ impl NodeAdapter for TtsCleanNodeAdapter {
         let mut out = (*input.envelope).clone();
         let text = match &out.payload {
             FlowValue::Text(t) => t.clone(),
-            // Non-text payload — passthrough bez transformacji.
+            // Non-text payload - passthrough bez transformacji.
             _ => return Ok(out),
         };
 
@@ -71,7 +71,7 @@ impl NodeAdapter for TtsCleanNodeAdapter {
     }
 }
 
-/// Streaming wariant — czyści każdą deltę tekstu (zazwyczaj całe zdanie, gdy
+/// Streaming wariant - czyści każdą deltę tekstu (zazwyczaj całe zdanie, gdy
 /// node siedzi za `sentence_buffer`) przez `ctx.tts_cleaning.clean()` zanim
 /// trafi do TTS. Llm→Llm: nie zmienia kindu, tylko transformuje text_delta.
 /// Cancel sprawdzany przed każdym blocking clean.
@@ -146,7 +146,7 @@ mod tests {
     #[async_trait]
     impl TtsCleaningStore for FakeCleaning {
         async fn clean(&self, text: &str) -> AnyResult<String> {
-            // Symuluje strip emoji + lowercase trim — adaptery testują
+            // Symuluje strip emoji + lowercase trim - adaptery testują
             // integrację, nie logikę cleaning'u (ta jest w impl).
             Ok(text.replace("🎉", "").trim().to_lowercase())
         }
@@ -247,7 +247,7 @@ mod tests {
                 got.push((c.text_delta, c.finish_reason));
             }
         }
-        // FakeCleaning strip emoji + lowercase + trim — per delta.
+        // FakeCleaning strip emoji + lowercase + trim - per delta.
         assert_eq!(got[0].0, "first  sentence.");
         assert_eq!(got[1].0, "second  one.");
         assert_eq!(

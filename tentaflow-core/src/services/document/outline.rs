@@ -1,10 +1,10 @@
-// ===== File: outline.rs — where in its document a fragment stands =====
+// ===== File: outline.rs - where in its document a fragment stands =====
 //
 // A fragment cut out of a long document loses what the reader of the whole
 // knew: which document it is, which article it belongs to, what that article
 // amends. "ust. 1 otrzymuje brzmienie: … 12% minus kwota zmniejszająca podatek
 // 3600 zł" is found by a search and still answers nothing, because neither the
-// search nor the model can tell which act and which article it rewrites — and
+// search nor the model can tell which act and which article it rewrites - and
 // two amending acts rewrite the same article.
 //
 // The outline is read from the text itself: the title before the first heading,
@@ -58,7 +58,7 @@ impl Outline {
                 // and items are content. A closing quote the extraction lost (a
                 // table inside the quote is enough) would hide the rest of the
                 // document, so a line that continues the document's own
-                // numbering — the next article, item or letter — always counts.
+                // numbering - the next article, item or letter - always counts.
                 let continues = match kind {
                     Kind::Article(number) => last_article.map_or(true, |last| number == last + 1),
                     Kind::Numbered(number) => last_number.is_some_and(|last| number == last + 1),
@@ -142,7 +142,7 @@ impl Outline {
 /// or an item that opens a sub-list ("14) w art. 27 ust. 1 otrzymuje
 /// brzmienie:"); the plain items and lettered sub-items below it stay with it
 /// while they fit. Two provisions sharing a fragment hid the second one from
-/// both search and reranker — the fragment is named and embedded for what it
+/// both search and reranker - the fragment is named and embedded for what it
 /// starts with, and the tax scale stood behind an unrelated amendment. A
 /// heading that only introduces its list goes with the first provision of that
 /// list. A provision longer than `size` is cut by sentences with `overlap`,

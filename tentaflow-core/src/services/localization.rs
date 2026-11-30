@@ -1,6 +1,6 @@
 // =============================================================================
 // File: services/localization.rs
-// Purpose: LocalizationEngine — the per-device fusion service. Each device (a phone
+// Purpose: LocalizationEngine - the per-device fusion service. Each device (a phone
 //          addon, keyed by addon_id == robot_id) gets an ESKF that fuses its IMU +
 //          GNSS + barometer (UNIVERSAL_POSITIONING_PLAN §7 lightweight profile) into a
 //          GlobalPose. The estimated pose is pushed to the shared SLAM scene
@@ -101,7 +101,7 @@ impl LocalizationEngine {
             .entry(device_id.to_string())
             .or_insert_with(|| Mutex::new(DeviceLoc::new()));
         let mut d = entry.lock();
-        // Only publish a pose if the predict actually advanced the state — a dropped /
+        // Only publish a pose if the predict actually advanced the state - a dropped /
         // seed-only sample must not push the default/stale pose into the scene. When
         // the device streams its own AR pose, that drives the marker instead.
         if d.engine.ingest_imu(s)
@@ -227,7 +227,7 @@ impl LocalizationEngine {
         }
     }
 
-    /// The device's current global pose (ESKF) as a `GlobalPose` frame — WGS84 once
+    /// The device's current global pose (ESKF) as a `GlobalPose` frame - WGS84 once
     /// GNSS-anchored, scene-local ENU otherwise. The authoritative "where is this
     /// phone in the world" answer, independent of the depth-map frame.
     pub fn global_pose(

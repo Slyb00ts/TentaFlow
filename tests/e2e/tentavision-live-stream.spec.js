@@ -1,19 +1,19 @@
 // =============================================================================
 // File: tests/e2e/tentavision-live-stream.spec.js
-// Description: E2E for Stages 3+4 — the live detection overlay over a camera
+// Description: E2E for Stages 3+4 - the live detection overlay over a camera
 //   video tile, end-to-end over the BINARY protocol (zero REST). Proves:
 //     * the TentaVision Live view renders a real `<tf-video-stream>` tile for an
 //       online camera (SDK VideoStream → MSE over `streamSubscribeRequest`),
-//     * the tile opens its BINARY stream subscription — there is ZERO traffic to
+//     * the tile opens its BINARY stream subscription - there is ZERO traffic to
 //       any `/v1/camera/*` REST route and ZERO 401s (the whole point of the
 //       rewrite: detections + video never travel over REST),
-//     * the detection-overlay `<canvas>` actually DRAWS boxes — non-transparent
+//     * the detection-overlay `<canvas>` actually DRAWS boxes - non-transparent
 //       pixels appear after the binary `cameraDetectionsSubscribeRequest` stream
 //       starts delivering frames from the dev detection stub
 //       (TENTAFLOW_DETECTION_STUB=1, real Detection data over the real protocol).
 //
 //   Video decode: this codebase produces fMP4 ONLY from a live RTSP H.264 source
-//   (the fakefile source explicitly marks the mux branch unsupported — see
+//   (the fakefile source explicitly marks the mux branch unsupported - see
 //   camera_ingest/session.rs AttachMp4Branch). No RTSP server is available in
 //   the sandbox, so the `<video>` element will NOT reach readyState>0 here. We
 //   therefore degrade HONESTLY: we assert the binary VIDEO subscription was
@@ -37,13 +37,13 @@ let PORT;
 let DB;
 
 // `streams.subscribe` (video tile) + `cameras.read` (camera ACL gate on the
-// detection stream). No `cameras.snapshot` — the still-frame path is gone.
+// detection stream). No `cameras.snapshot` - the still-frame path is gone.
 const PERMISSIONS = ['ui', 'cameras.read', 'cameras.write', 'streams.subscribe', 'sql.read', 'sql.write'];
 
 const SHOT_DIR = '/tmp/tv';
 const ORG = 'org-default';
 
-// One ONLINE camera with a canonical `cam_<uuid v4>` id — the detection stream
+// One ONLINE camera with a canonical `cam_<uuid v4>` id - the detection stream
 // handler strictly validates this format AND requires the row to exist in the
 // CORE cameras table (org isolation). A second OFFLINE camera proves the honest
 // placeholder (no stream) path is untouched.
@@ -61,7 +61,7 @@ test.beforeAll(async ({ browser }, testInfo) => {
   PORT = BASE_PORT + testInfo.workerIndex * 2;
   DB = `/tmp/e2e-tv-livestream-${PORT}.db`;
   // The detection stub publishes real Detection frames over the real binary bus
-  // when this env is set — the only thing the e2e needs to drive the overlay
+  // when this env is set - the only thing the e2e needs to drive the overlay
   // without deployed models. spawn inherits process.env.
   process.env.TENTAFLOW_DETECTION_STUB = '1';
   proc = startBinary({ port: PORT, db: DB, rustLog: 'tentaflow_core=info' });
@@ -140,7 +140,7 @@ async function openTab(page, tabId) {
   await expect(page.locator('.addon-app-shell [data-component-id]').first()).toBeVisible({ timeout: 10000 });
 }
 
-test.describe('TentaVision Live — binary video tile + detection overlay (no REST)', () => {
+test.describe('TentaVision Live - binary video tile + detection overlay (no REST)', () => {
   test('video tile opens binary stream; overlay canvas draws; zero /v1/camera, zero 401', async ({ page }) => {
     test.setTimeout(180000);
     const errors = collectConsoleErrors(page);

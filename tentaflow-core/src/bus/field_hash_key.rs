@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/field_hash_key.rs — the per-organization key of hashed fields
+// File: bus/field_hash_key.rs - the per-organization key of hashed fields
 // =============================================================================
 // SUM/tentabus/DECYZJE-2026-09-22.md (23.09): a read rule can show a field as
 // `blake3::keyed_hash(org_key, value)`, 256 bit in hex. The key belongs to the
@@ -19,7 +19,7 @@
 //     wins: the higher `key_version` (a rotation raises it, so the version
 //     never goes back), at an equal version the EARLIER `rotated_at_ms` (the
 //     key that was there first; a creation is "first wins"), at an equal time
-//     the smaller key — so two nodes that meet always keep the same one. A
+//     the smaller key - so two nodes that meet always keep the same one. A
 //     stamp is trusted only inside a window around the local clock (`rank_time`);
 //     outside it the key counts as having arrived just now, so a clock that is
 //     far ahead or was never set can neither displace the fleet's key nor, with
@@ -224,7 +224,7 @@ impl FieldHashKeys {
     }
 
     /// The key a READ hashes with: `None` when the node holds none yet or
-    /// cannot open the stored one — the reader then hides the hashed fields
+    /// cannot open the stored one - the reader then hides the hashed fields
     /// (fail closed) and the node goes on. Either is logged, rate-limited per
     /// organization: a field that vanishes from a read must leave a trace.
     /// Only called for a rule that hashes (`FieldPolicy::hash_key`).
@@ -443,7 +443,7 @@ impl FieldHashKeys {
                         now_ms,
                     ),
                     // A key this node cannot open (its master key changed) is
-                    // replaced by one from the mesh — that is the way back —
+                    // replaced by one from the mesh - that is the way back -
                     // but never by an OLDER version: the version stays in
                     // the plain columns, and it never goes back.
                     Err(_) if incoming.key_version >= held.key_version => true,
@@ -477,7 +477,7 @@ impl FieldHashKeys {
 /// The time a key is ranked by. A stamp is believed only when it lies between
 /// `CLOCK_FLOOR_MS` and a little ahead of the local clock; anything else is a
 /// clock that is wrong (or was never set), and the key then counts as having
-/// arrived now — so it loses an equal-version tie against any key with a
+/// arrived now - so it loses an equal-version tie against any key with a
 /// believable stamp, and no skew of the sender's clock decides which key the
 /// organization keeps. Both sides of a comparison go through it, so two nodes
 /// that meet agree.
@@ -491,7 +491,7 @@ fn rank_time(stamp: i64, now_ms: i64) -> i64 {
 
 /// Whether a key `(key_version, rotated_at_ms, key_hex)` replaces the held
 /// one. The higher version always wins (a rotation raises it, so the version
-/// never goes back and a rotation beats the key it replaced — whatever the
+/// never goes back and a rotation beats the key it replaced - whatever the
 /// clock of the node that rotated says). At an equal version the earlier
 /// ranked time (`rank_time`) wins: a key a node made lazily and a moment later
 /// than the fleet's must never displace the fleet's, because the organization
@@ -721,7 +721,7 @@ mod tests {
         let fleet = version_of("org-1", 1, T0, "aa");
         assert!(keys.adopt_at(&fleet, now).unwrap());
         // Equal version: a stamp from the far future or from 1970 counts as "just
-        // now", so the fleet's earlier key stays — in both directions.
+        // now", so the fleet's earlier key stays - in both directions.
         for stamp in [now + 10 * CLOCK_LEAD_MS, 5_000, 0, -1] {
             let odd = version_of("org-1", 1, stamp, "00");
             assert!(!keys.adopt_at(&odd, now).unwrap(), "stamp {stamp}");

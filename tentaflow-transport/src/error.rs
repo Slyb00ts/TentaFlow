@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tentaflow-transport/src/error.rs
-// Opis: `TransportError` — jedyny typ bledu wystawiany przez transport.
+// Opis: `TransportError` - jedyny typ bledu wystawiany przez transport.
 //       Wszystkie operacje (endpoint bind, connect, bidi open, frame IO) mapuja
 //       sie na ten typ. Konsumenci owijaja go wlasnym typem bledu przez `From`.
 // =============================================================================

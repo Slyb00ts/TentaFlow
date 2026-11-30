@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/specialized/media.rs — VideoStream/LiveCameraTile/Audio (catalog §8)
+// File: protocol/ui/specialized/media.rs - VideoStream/LiveCameraTile/Audio (catalog §8)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -29,7 +29,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x0604 — VideoStream
+// 0x0604 - VideoStream
 // -----------------------------------------------------------------------------
 
 /// MSE-based fMP4 video player (catalog §8 0x0604).
@@ -104,7 +104,7 @@ impl VideoStream {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0605 — LiveCameraTile
+// 0x0605 - LiveCameraTile
 // -----------------------------------------------------------------------------
 
 /// Specialised live camera tile (catalog §8 0x0605).
@@ -175,7 +175,7 @@ impl LiveCameraTile {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0609 — Audio
+// 0x0609 - Audio
 // -----------------------------------------------------------------------------
 
 /// Audio player (catalog §8 0x0609).
@@ -230,7 +230,7 @@ impl Audio {
 }
 
 // -----------------------------------------------------------------------------
-// 0x0612 — AudioCapture
+// 0x0612 - AudioCapture
 // -----------------------------------------------------------------------------
 
 /// Microphone capture control (catalog §8 0x0612). Records the user's voice in

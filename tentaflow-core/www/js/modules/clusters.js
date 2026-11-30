@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: modules/clusters.js
-// Opis: Widok Clusters — lista kafli klastrow z ring-gauges (CPU/RAM/VRAM/GPU),
+// Opis: Widok Clusters - lista kafli klastrow z ring-gauges (CPU/RAM/VRAM/GPU),
 //       node chips, connection-type chips, footer metryki i akcje icon-only.
 //       Auto-refresh 5s przez patchInner. Klik kafla -> ClusterDetailScreen.
 //       Nowy cluster / edycja przez ClusterWizard.
@@ -154,10 +154,10 @@ function renderClusterCard(cluster) {
 
   const ringsHtml = `
     <div class="cluster-gauges">
-      ${renderRing('CPU', agg.cpuPct != null ? `${agg.cpuPct}` : '—', agg.cpuPct != null ? '%' : '', agg.cpuSub || '', agg.cpuPct)}
-      ${renderRing('RAM', agg.ramUsedLabel || '—', '', agg.ramSub || '', agg.ramPct)}
-      ${renderRing('VRAM', agg.vramUsedLabel || '—', '', agg.vramSub || '', agg.vramPct)}
-      ${renderRing(escapeHtml(I18n.t('clusters.gauge_gpu')), agg.gpuPct != null ? `${agg.gpuPct}` : '—', agg.gpuPct != null ? '%' : '', agg.gpuSub || '', agg.gpuPct)}
+      ${renderRing('CPU', agg.cpuPct != null ? `${agg.cpuPct}` : '-', agg.cpuPct != null ? '%' : '', agg.cpuSub || '', agg.cpuPct)}
+      ${renderRing('RAM', agg.ramUsedLabel || '-', '', agg.ramSub || '', agg.ramPct)}
+      ${renderRing('VRAM', agg.vramUsedLabel || '-', '', agg.vramSub || '', agg.vramPct)}
+      ${renderRing(escapeHtml(I18n.t('clusters.gauge_gpu')), agg.gpuPct != null ? `${agg.gpuPct}` : '-', agg.gpuPct != null ? '%' : '', agg.gpuSub || '', agg.gpuPct)}
     </div>
   `;
 
@@ -181,7 +181,7 @@ function renderClusterCard(cluster) {
           </svg>
         </div>
         <div class="cluster-card-titlebox">
-          <div class="cluster-card-title">${escapeHtml(cluster.name || clusterId || '—')} ${statusChip}</div>
+          <div class="cluster-card-title">${escapeHtml(cluster.name || clusterId || '-')} ${statusChip}</div>
           <div class="cluster-card-desc">${escapeHtml(cluster.description || '')}</div>
         </div>
         <div class="cluster-card-actions">
@@ -227,7 +227,7 @@ function memberCountOf(cluster) {
 function clusterStatus(cluster) {
   const members = resolveMembers(cluster);
   if (members.length === 0) {
-    // Brak members[] (np. dekoder nie wysyla listy) — degraduj na podstawie licznikow.
+    // Brak members[] (np. dekoder nie wysyla listy) - degraduj na podstawie licznikow.
     const total = cluster.membersCount ?? 0;
     const online = cluster.membersOnline ?? 0;
     if (total === 0 || online === 0) return 'offline';
@@ -272,7 +272,7 @@ function aggregateMetrics(members) {
   }
   const cpuPct = cpuCnt > 0 ? Math.round(cpuSum / cpuCnt) : null;
 
-  // RAM — suma used / suma total
+  // RAM - suma used / suma total
   let ramUsed = 0, ramTotal = 0;
   for (const x of live) {
     if (x.ramUsedMb) ramUsed += x.ramUsedMb;
@@ -280,7 +280,7 @@ function aggregateMetrics(members) {
   }
   const ramPct = ramTotal > 0 ? Math.round((ramUsed / ramTotal) * 100) : null;
 
-  // VRAM — suma po wszystkich GPU na wszystkich nodach
+  // VRAM - suma po wszystkich GPU na wszystkich nodach
   let vramUsed = 0, vramTotal = 0, gpuCount = 0, gpuUsageSum = 0, gpuUsageCnt = 0;
   for (const x of live) {
     const gpus = Array.isArray(x.gpus) ? x.gpus : [];

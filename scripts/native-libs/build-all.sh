@@ -3,7 +3,7 @@
 # Plik: scripts/native-libs/build-all.sh
 # Opis: Buduje natywne biblioteki dla wykrytej platformy. Na macOS bez jawnego
 #       --platform buduje też artefakty iOS (device), bo deweloperka iOS odbywa
-#       się z Maca — inaczej build wersji iOS pada na brak native-libs/ios-arm64/.
+#       się z Maca - inaczej build wersji iOS pada na brak native-libs/ios-arm64/.
 # =============================================================================
 
 set -euo pipefail
@@ -60,7 +60,7 @@ HOST_PLATFORM="$(detect_platform)"
 
 # Lista platform do zbudowania. Jawny --platform wygrywa i ogranicza do jednej.
 # Na macOS bez --platform budujemy host (macos-arm64) ORAZ iOS device, bo to jest
-# maszyna deweloperska iOS — bez native-libs/ios-arm64/ build wersji iOS pada na
+# maszyna deweloperska iOS - bez native-libs/ios-arm64/ build wersji iOS pada na
 # llama-cpp-sys-2, sherpa-rs-sys i tentaflow-zvec-sys.
 PLATFORMS=()
 if [ -n "$EXPLICIT_PLATFORM" ]; then
@@ -98,7 +98,7 @@ run_step() {
 }
 
 # Kroki per platforma. iOS NIE linkuje whisper.cpp i NIE buduje onnxruntime ze
-# źródeł — build-sherpa-onnx.sh sam pobiera prebuilt ONNX Runtime xcframework.
+# źródeł - build-sherpa-onnx.sh sam pobiera prebuilt ONNX Runtime xcframework.
 build_platform() {
   local platform="$1"
   prepare_layout "$platform"
@@ -114,7 +114,7 @@ build_platform() {
   echo "=========================================="
 
   run_step zvec "$SCRIPT_DIR/build-zvec.sh" "$platform"
-  # pdfium (rasteryzacja PDF w RAG) — prebuilt dla każdej platformy (linux/macos/
+  # pdfium (rasteryzacja PDF w RAG) - prebuilt dla każdej platformy (linux/macos/
   # windows/android/ios). PDF musi działać na każdym urządzeniu i w każdej
   # edycji, więc krok bezwarunkowy.
   run_step pdfium "$SCRIPT_DIR/build-pdfium.sh" "$platform"

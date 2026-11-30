@@ -1,4 +1,4 @@
-// ===== File: modules/sla/exec-state.js — the "Stan SLA" card above a flow's execution history =====
+// ===== File: modules/sla/exec-state.js - the "Stan SLA" card above a flow's execution history =====
 //
 // One row per node, because the limits are counted on every node on its own
 // (a flow that reads a topic has one row: the node that leads the reading, and
@@ -88,7 +88,7 @@ function breachRowHtml(breach, { nodeName, cells }) {
   return `<td>${escapeHtml(cells.kind)}</td><td>${escapeHtml(nodeName)}</td><td>${escapeHtml(cells.threshold)}</td>`
     + `<td><code>${escapeHtml(cells.peak)}</code></td>`
     + `<td><tf-chip status="${open ? 'err' : 'ok'}" label="${escapeAttr(T(open ? 'breach_open' : 'breach_closed'))}"></tf-chip></td>`
-    + `<td>${escapeHtml(dayAndClock(breach.raisedAtMs))}</td><td>${open ? '<span style="color:var(--text-3)">—</span>' : escapeHtml(dayAndClock(breach.resolvedAtMs))}</td>`;
+    + `<td>${escapeHtml(dayAndClock(breach.raisedAtMs))}</td><td>${open ? '<span style="color:var(--text-3)">-</span>' : escapeHtml(dayAndClock(breach.resolvedAtMs))}</td>`;
 }
 
 /**

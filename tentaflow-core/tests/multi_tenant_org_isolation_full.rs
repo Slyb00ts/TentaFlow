@@ -1,4 +1,4 @@
-// ============ tests/multi_tenant_org_isolation_full.rs — F2 P1.c host-fn sweep ============
+// ============ tests/multi_tenant_org_isolation_full.rs - F2 P1.c host-fn sweep ============
 //
 // Validates the host-fn org filters added in P1.c. P1.b proved per-org install
 // paths + audit row stamping; this file proves the SQL WHERE clauses landed
@@ -9,13 +9,13 @@
 //      collision is impossible via the normal install path, but the SQL
 //      filter is defense-in-depth and must hold regardless).
 //   2. `get_camera_for_addon` for `(addon_id, camera_id)` returns None when
-//      the row belongs to a different org — the addon caller sees NotFound
+//      the row belongs to a different org - the addon caller sees NotFound
 //      rather than a leaked camera row.
 //   3. `NamespaceManager::get` keyed by `(org, addon, namespace)` returns
 //      NamespaceNotFound when the namespace was created in another org
 //      under the same `(addon_id, namespace)` pair.
 //   4. `insert_camera` stamps the row with the supplied `org_id` (Some) or
-//      falls back to `org-default` (None) — production stays compatible
+//      falls back to `org-default` (None) - production stays compatible
 //      with backfilled rows that pre-date P1.b.
 
 use tentaflow_core::db::repository as repo;
@@ -84,7 +84,7 @@ fn camera_get_returns_none_for_cross_org_lookup() {
     insert_camera_in_org(&pool, "vision-adr", "cam-1", "org-a");
 
     // Caller in org B asking for the same (addon_id, camera_id) must get
-    // None — the host fn maps None to AbiError::NotFound, NEVER to a leaked
+    // None - the host fn maps None to AbiError::NotFound, NEVER to a leaked
     // CameraRow.
     let row_b =
         repo::get_camera_for_addon(&pool, "vision-adr", "cam-1", Some("org-b")).expect("get ok");
@@ -135,7 +135,7 @@ fn vector_namespace_get_returns_not_found_for_cross_org_lookup() {
 
     mgr.get_or_create("org-a", "addon-rag", "docs", 8, Metric::Cosine, &[], false)
         .expect("create");
-    // Org B asking for the same (addon, namespace) tuple must NOT see it —
+    // Org B asking for the same (addon, namespace) tuple must NOT see it -
     // the SQL filter on `addon_vector_namespaces.org_id` blocks the read.
     let res = mgr.get("org-b", "addon-rag", "docs");
     let is_not_found = matches!(
@@ -188,7 +188,7 @@ fn recording_get_returns_none_for_cross_org_lookup() {
     insert_recording_in_org(&pool, "vision-adr", "snap_a", "cam-1", "org-a");
     insert_recording_in_org(&pool, "vision-adr", "snap_b", "cam-1", "org-b");
 
-    // Caller in org B asking for the org-A ref must get None — not the row.
+    // Caller in org B asking for the org-A ref must get None - not the row.
     let row_b = repo::get_recording_for_addon(&pool, "vision-adr", "snap_a", Some("org-b"))
         .expect("get ok");
     assert!(row_b.is_none(), "cross-org get leaked the org-A recording");
@@ -207,7 +207,7 @@ fn recording_purge_does_not_affect_other_org() {
     insert_recording_in_org(&pool, "vision-adr", "snap_b", "cam-1", "org-b");
 
     // Org-B tries to soft-delete a ref that only exists in org-A. Must be a
-    // no-op (0 rows touched) — the WHERE clause filters on org_id.
+    // no-op (0 rows touched) - the WHERE clause filters on org_id.
     let touched = repo::soft_delete_recording(&pool, "vision-adr", "snap_a", Some("org-b"))
         .expect("delete ok");
     assert!(!touched, "cross-org purge must not touch the org-A row");
@@ -246,7 +246,7 @@ fn recording_stats_for_addon_are_org_scoped() {
 fn camera_update_under_wrong_org_is_no_op() {
     let (_d, pool) = open_pool();
     // Row owned by org-A. An org-B caller addressing the same (addon, camera_id)
-    // must NOT match — defends against any TOCTOU between a host-fn pre-check
+    // must NOT match - defends against any TOCTOU between a host-fn pre-check
     // and the UPDATE. (The active `camera_id` unique index prevents inserting
     // a parallel org-B row, so we assert the no-op shape on a single row.)
     insert_camera_in_org(&pool, "vision-adr", "cam-only-a", "org-a");
@@ -294,7 +294,7 @@ fn camera_soft_delete_under_wrong_org_is_no_op() {
 fn audit_log_for_addon_in_org_a_carries_org_id_a() {
     // Already covered by tests/multi_tenant_isolation.rs in P1.b. We
     // re-assert the simpler shape here so a regression in the audit insert
-    // is caught alongside the camera / vector regressions — a P1.c sweep
+    // is caught alongside the camera / vector regressions - a P1.c sweep
     // failure should not require running two test binaries to triage.
     use parking_lot::Mutex as PlMutex;
     use std::sync::Arc;

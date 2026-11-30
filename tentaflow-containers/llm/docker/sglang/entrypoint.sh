@@ -18,7 +18,7 @@ MODEL="${MODEL:?MODEL env required, np. 'Qwen/Qwen2.5-0.5B-Instruct'}"
 SGLANG_PORT="${PORT:-${SGLANG_PORT:-30000}}"
 
 # Argi silnika jako "$@" (bollard Cmd array z Rust). Core buduje je juz w
-# natywnym dialekcie sglang (launch_dialect.rs), wiec NIE tlumaczymy tu nic —
+# natywnym dialekcie sglang (launch_dialect.rs), wiec NIE tlumaczymy tu nic -
 # leca 1:1. JSON-owe argi (speculative) zostaja nietkniete. Gdy Rust nie podal
 # nic, uzywamy bezpiecznego baseline single-GPU.
 ENGINE_ARGS=("$@")

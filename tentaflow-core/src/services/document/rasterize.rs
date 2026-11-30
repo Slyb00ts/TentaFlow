@@ -3,7 +3,7 @@
 // Opis: Rasteryzacja PDF → obrazy stron (RAG E1.4) przez pdfium-render +
 //       dynamicznie ładowany libpdfium (native-libs). Generation-only: bierze
 //       bajty PDF, renderuje STRUMIENIOWO stronę po stronie i emituje gotowy
-//       PNG przez callback (szczyt pamięci O(1 strona), nie O(N stron) — patrz
+//       PNG przez callback (szczyt pamięci O(1 strona), nie O(N stron) - patrz
 //       `rasterize_pdf_streaming`). Cap-y anti-DoS: liczba stron, rozmiar
 //       wejścia, piksele/stronę.
 // Przykład:
@@ -32,7 +32,7 @@ use super::{MAX_PAGE_PIXELS, MAX_PDF_INPUT_BYTES, PDF_POINTS_PER_INCH};
 /// libc++. Wywołanie destroy przy teardownie procesu (atexit) ściga się z
 /// niszczeniem innych globali C++ → „double free / corruption". Pdfium ma żyć
 /// przez cały czas trwania procesu (długowieczny serwer), więc świadomie
-/// rezygnujemy z destroy — to poprawne zachowanie produkcyjne, nie obejście.
+/// rezygnujemy z destroy - to poprawne zachowanie produkcyjne, nie obejście.
 static PDFIUM: OnceLock<Result<&'static Pdfium, String>> = OnceLock::new();
 
 /// Procesowy mutex serializujący pracę pdfium (patrz `rasterize_pdf_streaming`).
@@ -57,7 +57,7 @@ fn pdfium() -> Result<&'static Pdfium, RasterizeError> {
 
 /// Czy pdfium da się w ogóle załadować na tej maszynie.
 ///
-/// `native-libs/` nie jest commitowane (patrz CLAUDE.md — każdy buduje lokalnie),
+/// `native-libs/` nie jest commitowane (patrz CLAUDE.md - każdy buduje lokalnie),
 /// więc świeży checkout tej biblioteki nie ma. Test, który z tego powodu PADA,
 /// uczy ignorowania czerwonego; test, który się pomija z podanym powodem, nadal
 /// biegnie wszędzie tam, gdzie biblioteka jest.
@@ -66,7 +66,7 @@ pub fn pdfium_available() -> bool {
 }
 
 /// Lokalizuje `libpdfium.{so,dylib,dll}` w runtime. Kolejność:
-///   1. `TENTAFLOW_PDFIUM_LIB` (jawny override pliku — używany w testach/CI).
+///   1. `TENTAFLOW_PDFIUM_LIB` (jawny override pliku - używany w testach/CI).
 ///   2. Katalog binarki (`tentaflow/build.rs` kopiuje lib-dynamic obok exe).
 ///   3. `<repo_root>/native-libs/<platform>/lib-dynamic/` (drzewo źródeł).
 /// Zwraca pierwszą istniejącą ścieżkę albo `None`.
@@ -107,7 +107,7 @@ fn locate_pdfium_library() -> Option<PathBuf> {
 
 /// Ścieżki-kandydaci na korzeń repozytorium (zawiera `tentaflow-core/Cargo.toml`
 /// + `native-libs/`). Probujemy CARGO_MANIFEST_DIR (build-time), cwd i katalog
-/// binarki — wspinając się w górę aż znajdziemy `native-libs/`.
+/// binarki - wspinając się w górę aż znajdziemy `native-libs/`.
 fn repo_root_candidates() -> Vec<PathBuf> {
     let mut starts: Vec<PathBuf> = Vec::new();
     if let Some(manifest) = option_env!("CARGO_MANIFEST_DIR") {
@@ -194,7 +194,7 @@ pub struct PageRender {
 }
 
 /// Sygnał, że konsument zamknął odbiornik (kanał `Closed`). Producent przerywa
-/// pętlę renderu i porzuca pdfium-lock — nie ma sensu renderować dalej, skoro
+/// pętlę renderu i porzuca pdfium-lock - nie ma sensu renderować dalej, skoro
 /// nikt nie odbiera. To NIE jest błąd rasteryzacji, tylko żądanie zatrzymania.
 #[derive(Debug)]
 pub struct SinkClosed;
@@ -202,7 +202,7 @@ pub struct SinkClosed;
 /// Strumieniowa rasteryzacja PDF: ładuje dokument RAZ, renderuje strony po
 /// kolei i dla każdej od razu emituje gotowy PNG przez `sink`. Surowy RGB
 /// strony jest kodowany do PNG i porzucany w tej samej iteracji, więc szczyt
-/// pamięci to JEDNA strona (RGB + PNG), niezależnie od liczby stron w PDF —
+/// pamięci to JEDNA strona (RGB + PNG), niezależnie od liczby stron w PDF -
 /// w przeciwieństwie do materializacji wszystkich stron w `Vec` przed parse.
 ///
 /// `dpi` to docelowa rozdzielczość renderu (PDF 72 pt = 1 cal); `max_pages`
@@ -211,14 +211,14 @@ pub struct SinkClosed;
 /// przekroczeniu strona jest skalowana w dół do [`super::MAX_PAGE_PIXELS`]).
 ///
 /// `sink` zwraca `Err(SinkClosed)`, gdy odbiornik (bounded channel) został
-/// zamknięty — wtedy pętla kończy się wcześnie bez błędu. Funkcja jest blokująca
+/// zamknięty - wtedy pętla kończy się wcześnie bez błędu. Funkcja jest blokująca
 /// (FFI pdfium + kodowanie PNG): wołaj ją z `spawn_blocking`, a `sink` niech
 /// robi `tx.blocking_send(...)`, by backpressure kanału ograniczał liczbę stron
 /// trzymanych jednocześnie w pamięci.
 ///
 /// Zwraca liczbę wyemitowanych stron (`page_count`). Cały load+render trzymany
 /// jest pod procesowym mutexem (serializacja pdfium), ale konsument parsuje
-/// strony POZA tym lockiem — backpressure dzieje się na `blocking_send`.
+/// strony POZA tym lockiem - backpressure dzieje się na `blocking_send`.
 pub fn rasterize_pdf_streaming(
     bytes: &[u8],
     dpi: f32,
@@ -235,7 +235,7 @@ pub fn rasterize_pdf_streaming(
     // Bug 2: lock PRZED `pdfium()?`, żeby init biblioteki, load dokumentu,
     // render i drop działy się pod jednym mutexem (inwariant „cała praca pdfium
     // serializowana"). `OnceLock` i tak serializuje init, ale kod ma spełniać
-    // claim — nie polegać na implementacji `OnceLock`.
+    // claim - nie polegać na implementacji `OnceLock`.
     //
     // Serializujemy CAŁĄ pracę pdfium jednym procesowym mutexem: feature
     // `thread_safe` chroni pojedyncze wywołania FFI, ale równoległy `load`+
@@ -276,19 +276,19 @@ pub fn rasterize_pdf_streaming(
         let bitmap = page.render_with_config(&config)?;
         let rgb_image = bitmap.as_image()?.to_rgb8();
         let (w, h) = (rgb_image.width(), rgb_image.height());
-        // Koduj do PNG i porzuć RGB w tej samej iteracji — surowy bufor strony
+        // Koduj do PNG i porzuć RGB w tej samej iteracji - surowy bufor strony
         // (potencjalnie dziesiątki MPix×3) nie przeżywa iteracji.
         let png = encode_rgb_png(&rgb_image.into_raw(), w, h)
             .map_err(|e| RasterizeError::Pdfium(format!("PNG encode: {e}")))?;
         // `blocking_send` w sink'u wprowadza backpressure: jeśli kanał pełny,
-        // producent czeka aż konsument odbierze — nie renderuje stron na zapas.
+        // producent czeka aż konsument odbierze - nie renderuje stron na zapas.
         if sink(PageRender {
             index: index as u32,
             png,
         })
         .is_err()
         {
-            // Konsument odszedł (Closed) — zatrzymaj render, zwolnij lock.
+            // Konsument odszedł (Closed) - zatrzymaj render, zwolnij lock.
             break;
         }
         emitted += 1;
@@ -312,18 +312,18 @@ pub struct PdfTextResult {
 }
 
 /// Separator wstawiany między tekstem kolejnych stron w `PdfTextResult.markdown`.
-/// Pusta linia (jak akapit w markdown) — chunker dalej dzieli po treści.
+/// Pusta linia (jak akapit w markdown) - chunker dalej dzieli po treści.
 const PDF_TEXT_PAGE_SEPARATOR: &str = "\n\n";
 
 /// Szybka ścieżka ingestu PDF: wyciąga GOTOWĄ warstwę tekstową (FPDFText) bez
 /// rasteryzacji i bez modelu vision. Dla PDF z osadzonym tekstem (np. oficjalne
 /// publikacje `*_TXT.pdf`) zwraca treść w sekundy, podczas gdy render+vision
-/// strona-po-stronie zajmuje minuty. Skany/obrazy nie mają warstwy tekstowej —
+/// strona-po-stronie zajmuje minuty. Skany/obrazy nie mają warstwy tekstowej -
 /// zwrócą `total_chars` ≈ 0, co woła decyzję o przejściu na ścieżkę vision
 /// (patrz `MIN_TEXT_LAYER_CHARS_PER_PAGE`).
 ///
 /// Reużywa współdzielonego uchwytu `pdfium()` i tego samego procesowego mutexu
-/// co rasteryzacja (cała praca pdfium serializowana — inwariant z
+/// co rasteryzacja (cała praca pdfium serializowana - inwariant z
 /// `rasterize_pdf_streaming`). Respektuje te same cap-y co render: rozmiar
 /// wejścia (`MAX_PDF_INPUT_BYTES`) i `max_pages`.
 pub fn extract_pdf_text(bytes: &[u8], max_pages: usize) -> Result<PdfTextResult, RasterizeError> {
@@ -396,7 +396,7 @@ const MIN_TABLE_COLUMNS: usize = 3;
 ///
 /// The plain text layer drops empty cells, so a row "| | 120 000 | 12% … |"
 /// and a row "| 120 000 | | 10 800 zł … |" both start with "120 000" and the
-/// column each number stood in — the whole meaning of the table — is gone.
+/// column each number stood in - the whole meaning of the table - is gone.
 /// Character positions give it back. Text outside tables is returned exactly
 /// as the text layer has it.
 fn page_text_with_tables(text: &PdfPageText) -> String {
@@ -573,7 +573,7 @@ fn strip_running_lines(pages: &mut [String]) {
 
 /// Koduje surowy bufor RGB8 (`w*h*3` bajtów) do PNG. Współdzielone przez
 /// streaming-producer; trzymane tu, bo to część ścieżki rasteryzacji (RGB nie
-/// opuszcza tej warstwy — executor dostaje od razu PNG).
+/// opuszcza tej warstwy - executor dostaje od razu PNG).
 fn encode_rgb_png(rgb: &[u8], width: u32, height: u32) -> Result<Vec<u8>, image::ImageError> {
     use image::ImageEncoder;
     let mut out = Vec::new();
@@ -605,7 +605,7 @@ fn target_dimensions(width_pt: f32, height_pt: f32, dpi: f32) -> (i32, i32) {
 }
 
 /// Generuje minimalny, poprawny PDF (`pages` stron A4) z krótkim tekstem
-/// "Strona {i}" — za mało znaków, by przejść próg warstwy tekstowej, więc testy
+/// "Strona {i}" - za mało znaków, by przejść próg warstwy tekstowej, więc testy
 /// rasteryzacji/vision dostają „skanopodobny" PDF (ścieżka render). Wzór ze
 /// spike'a `_scratch/pdf-spike`. `pub(crate)` + test-only.
 #[cfg(test)]
@@ -613,7 +613,7 @@ pub(crate) fn minimal_pdf(pages: usize) -> Vec<u8> {
     build_pdf(pages, |i| format!("Strona {i}"))
 }
 
-/// Generuje PDF z BOGATĄ warstwą tekstową (wiele linii na stronę) — powyżej
+/// Generuje PDF z BOGATĄ warstwą tekstową (wiele linii na stronę) - powyżej
 /// progu `MIN_TEXT_LAYER_CHARS_PER_PAGE`, więc `extract_pdf_text` rozpozna go
 /// jako PDF z gotowym tekstem (szybka ścieżka, pomija vision). Test-only.
 #[cfg(test)]
@@ -650,7 +650,7 @@ fn build_pdf(pages: usize, page_text: impl Fn(usize) -> String) -> Vec<u8> {
         ));
         // Tekst łamiemy na linie (~60 znaków) i każdą emitujemy osobnym `Tj`
         // z przesunięciem `Td` w dół. Inaczej jedna długa linia wybiega poza
-        // MediaBox i pdfium ekstrahuje tylko widoczne glify — testowy PDF z
+        // MediaBox i pdfium ekstrahuje tylko widoczne glify - testowy PDF z
         // bogatą warstwą tekstową musi faktycznie zmieścić tekst na stronie.
         let full = page_text(i);
         let chars: Vec<char> = full.chars().collect();
@@ -692,7 +692,7 @@ fn build_pdf(pages: usize, page_text: impl Fn(usize) -> String) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    /// Helper testowy: zbiera wszystkie wyemitowane strony do `Vec` (eager —
+    /// Helper testowy: zbiera wszystkie wyemitowane strony do `Vec` (eager -
     /// tylko do asercji w testach; ścieżka produkcyjna streamuje przez kanał).
     fn collect_pages(
         bytes: &[u8],
@@ -744,9 +744,9 @@ mod tests {
         assert_eq!(count, 2, "cap stron egzekwowany");
     }
 
-    /// Bug 1 — dowód O(1) pamięci: streaming-producer NIE materializuje wszystkich
+    /// Bug 1 - dowód O(1) pamięci: streaming-producer NIE materializuje wszystkich
     /// stron naraz. Sink natychmiast porzuca PNG i liczy, ile stron żyło
-    /// JEDNOCZEŚNIE — przy konsumencie, który od razu zwalnia bufor, w pamięci
+    /// JEDNOCZEŚNIE - przy konsumencie, który od razu zwalnia bufor, w pamięci
     /// jest co najwyżej jedna strona, mimo 6 stron w PDF.
     #[test]
     fn streaming_does_not_materialize_all_pages_at_once() {
@@ -777,7 +777,7 @@ mod tests {
     }
 
     /// Sink zwracający `SinkClosed` (konsument odszedł) zatrzymuje render wcześnie
-    /// bez błędu — dowód, że backpressure/Closed przerywa pętlę.
+    /// bez błędu - dowód, że backpressure/Closed przerywa pętlę.
     #[test]
     fn streaming_stops_early_when_sink_closes() {
         // `native-libs/` is built locally and never committed, so a fresh
@@ -912,7 +912,7 @@ mod tests {
 
     #[test]
     fn input_too_large_is_rejected_before_pdfium() {
-        // Bufor większy od limitu, ale to byle-co — odrzucamy zanim pdfium go
+        // Bufor większy od limitu, ale to byle-co - odrzucamy zanim pdfium go
         // dotknie (nie potrzeba biblioteki, by ten cap zadziałał).
         let big = vec![0u8; MAX_PDF_INPUT_BYTES + 1];
         let err = rasterize_pdf_streaming(&big, 150.0, 10, |_| Ok(()))

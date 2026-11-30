@@ -1,5 +1,5 @@
 // =============================================================================
-// File: collectors/windows/mod.rs — Windows no-Admin profile collectors backed
+// File: collectors/windows/mod.rs - Windows no-Admin profile collectors backed
 // by PDH (Performance Data Helper). Each submodule pairs a `ProfileCollector`
 // with a `CollectorParser`. Structs compile on every host so the registry can
 // list them; PDH calls are gated to `target_os = "windows"`. Probes on other

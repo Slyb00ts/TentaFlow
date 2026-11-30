@@ -1,4 +1,4 @@
-// ===== File: ml_studio/models.rs — ML Studio domain types (projects, types) =====
+// ===== File: ml_studio/models.rs - ML Studio domain types (projects, types) =====
 
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,7 @@ impl ProjectType {
     pub fn description_pl(self) -> &'static str {
         match self {
             ProjectType::Recognition => {
-                "Detekcja i klasyfikacja obiektow na zdjeciach z anotacja i ewaluacja mAP."
+                "Detekcja i klasyfikacja obiektów na zdjęciach z anotacją i ewaluacją mAP."
             }
             ProjectType::FtLlm => {
                 "Trening LLM metodami SFT/LoRA/QLoRA/DoRA oraz DPO z eksportem GGUF."
@@ -116,7 +116,7 @@ impl ProjectRole {
 }
 
 /// Membership lifecycle state. Inviting a user creates an immediately `active`
-/// member (there is no acceptance step — only Power Users are invited and they
+/// member (there is no acceptance step - only Power Users are invited and they
 /// gain access at once), so `active` is the only state a membership row carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemberStatus {

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/directory.rs — directory host-function ABI payloads
+// File: protocol/directory.rs - directory host-function ABI payloads
 // Purpose: single source of truth for the CBOR response structs of the
 // read-only directory host functions (`directory_users_v1`,
 // `directory_groups_v1`, `directory_roles_v1`, `directory_org_v1`). Shared
@@ -100,7 +100,7 @@ pub struct DirectoryRolesOutput {
 // directory_org_v1
 // -----------------------------------------------------------------------------
 
-/// Output of `directory_org_v1` — the calling instance's organization.
+/// Output of `directory_org_v1` - the calling instance's organization.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct DirectoryOrgOutput {

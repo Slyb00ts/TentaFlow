@@ -1,10 +1,10 @@
-# Manifest serwisu Whisper — wbudowany engine STT (whisper-rs) na wszystkie platformy.
+# Manifest serwisu Whisper - wbudowany engine STT (whisper-rs) na wszystkie platformy.
 
 [engine]
 id = "whisper"
 category = "stt"
 name = "Whisper"
-description_pl = "Silnik STT od OpenAI. Multijezykowa transkrypcja audio → tekst."
+description_pl = "Silnik STT od OpenAI. Multijęzykowa transkrypcja audio → tekst."
 description_en = "OpenAI's STT engine. Multilingual audio-to-text transcription."
 homepage = "https://github.com/openai/whisper"
 license = "MIT"
@@ -20,7 +20,7 @@ transport = "direct-http"
 ggml_model_mount = true
 
 [deploy.native]
-# Apple (macOS/iOS) pominiete — tam STT idzie WYLACZNIE przez mlx-whisper
+# Apple (macOS/iOS) pominiete - tam STT idzie WYLACZNIE przez mlx-whisper
 # (GPU). whisper-rs (whisper.cpp na CPU) jest kompilowany tylko na
 # Linux/Windows/Android. Na macOS uzyj serwisu `mlx-whisper`.
 platforms = ["linux", "windows", "android"]

@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Utracono połączenie (connection-lost overlay)</title>
+<title>TentaFlow - Utracono połączenie (connection-lost overlay)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 :root {
@@ -42,7 +42,7 @@ html, body {
   overflow: hidden;
 }
 
-/* Fake app UI behind — blurred when disconnected */
+/* Fake app UI behind - blurred when disconnected */
 .app-shell {
   position: fixed; inset: 0;
   display: grid;
@@ -316,7 +316,7 @@ html, body {
 <body>
 
 <div class="intro">
-  <strong>Mockup:</strong> connection-lost overlay (GUI ↔ daemon) — strona wyblurowana, centralny modal, live retry countdown, status log.
+  <strong>Mockup:</strong> connection-lost overlay (GUI ↔ daemon) - strona wyblurowana, centralny modal, live retry countdown, status log.
 </div>
 
 <!-- Fake app UI behind -->
@@ -360,7 +360,7 @@ html, body {
       <div class="conn-title">Daemon nie odpowiada</div>
       <div class="conn-desc">
         Serwer TentaFlow przestał odpowiadać.<br>
-        Próbujemy ponownie nawiązać połączenie — nie zamykaj karty.
+        Próbujemy ponownie nawiązać połączenie - nie zamykaj karty.
       </div>
 
       <div class="retry-block">
@@ -379,10 +379,10 @@ html, body {
 
       <div class="status-log" id="statusLog">
         <div class="log-entry err"><span class="ts">17:48:12</span><span class="msg">WebSocket closed (code 1006, abnormal)</span></div>
-        <div class="log-entry warn"><span class="ts">17:48:13</span><span class="msg">Reconnect #1 — błąd: ECONNREFUSED</span></div>
-        <div class="log-entry warn"><span class="ts">17:48:15</span><span class="msg">Reconnect #2 — błąd: ECONNREFUSED</span></div>
-        <div class="log-entry warn"><span class="ts">17:48:19</span><span class="msg">Reconnect #3 — timeout po 3s</span></div>
-        <div class="log-entry"><span class="ts">17:48:25</span><span class="msg">Reconnect #4 — oczekiwanie 3s...</span></div>
+        <div class="log-entry warn"><span class="ts">17:48:13</span><span class="msg">Reconnect #1 - błąd: ECONNREFUSED</span></div>
+        <div class="log-entry warn"><span class="ts">17:48:15</span><span class="msg">Reconnect #2 - błąd: ECONNREFUSED</span></div>
+        <div class="log-entry warn"><span class="ts">17:48:19</span><span class="msg">Reconnect #3 - timeout po 3s</span></div>
+        <div class="log-entry"><span class="ts">17:48:25</span><span class="msg">Reconnect #4 - oczekiwanie 3s...</span></div>
       </div>
     </div>
     <div class="conn-foot">
@@ -405,7 +405,7 @@ html, body {
 </div>
 
 <script>
-// Demo live countdown — nic nie robi produkcyjnie, tylko pokazuje zachowanie.
+// Demo live countdown - nic nie robi produkcyjnie, tylko pokazuje zachowanie.
 let attempt = 4;
 let countdown = 3;
 const fill = document.getElementById('retryFill');
@@ -433,7 +433,7 @@ setInterval(() => {
     const ts = new Date().toTimeString().slice(0, 8);
     const entry = document.createElement('div');
     entry.className = 'log-entry warn';
-    entry.innerHTML = `<span class="ts">${ts}</span><span class="msg">Reconnect #${attempt} — błąd: timeout</span>`;
+    entry.innerHTML = `<span class="ts">${ts}</span><span class="msg">Reconnect #${attempt} - błąd: timeout</span>`;
     log.appendChild(entry);
     log.scrollTop = log.scrollHeight;
   }

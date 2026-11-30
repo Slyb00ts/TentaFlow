@@ -1,4 +1,4 @@
-// ============ File: repository.rs — transactional BPMN definitions and runtime state ============
+// ============ File: repository.rs - transactional BPMN definitions and runtime state ============
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -11375,78 +11375,107 @@ fn trace_termination_source_step_on(
                 let source_id = member.approval_event_id.as_ref()
                     .or(member.accepted_source_event_id.as_ref())
                     .context("termination completed repetition lost its accepted ordinal source")?;
-                let source_indices = plan.event_ids.iter().filter(|(_, event_id)|
-                    *event_id == source_id).map(|(index, _)| *index).collect::<Vec<_>>();
-                ensure!(source_indices.len() == 1 && source_indices[0] < completion_index
-                    && plan.events.get(source_indices[0]).is_some_and(|event|
-                        if member.approval_event_id.is_some() {
-                            event.kind == "verification_approved"
-                                && event.scope_id == member.scope_id
-                                && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                && event.data["user_task_id"].as_str()
-                                    == member.verification_user_task_id.as_deref()
-                        } else {
-                            match &node.kind {
-                                ProcessNodeKind::UserTask { .. } =>
-                                    event.kind == "user_task_completed"
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                        && event.data["user_task_id"].as_str()
-                                            == member.user_task_id.as_deref(),
-                                ProcessNodeKind::ManualTask { .. } =>
-                                    event.kind == "manual_task_acknowledged"
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                        && event.data["user_task_id"].as_str()
-                                            == member.user_task_id.as_deref(),
-                                ProcessNodeKind::ServiceTask { .. } =>
-                                    event.kind == "service_result" && member.job_id.is_some()
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str()),
-                                ProcessNodeKind::ScriptTask { .. } =>
-                                    event.kind == "script_completed"
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                        && plan.event_sources.get(&source_indices[0])
-                                            == Some(&member.token_id),
-                                ProcessNodeKind::ReceiveTask { .. } =>
-                                    event.kind == "message_delivered"
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                        && event.data["attached_token_id"].as_str()
-                                            == Some(member.token_id.as_str())
-                                        && event.data["subscription_id"].as_str().is_some_and(|id|
-                                            plan.subscription_updates.iter().any(|update|
-                                                update.subscription_id == id
-                                                    && update.status == ProcessSubscriptionStatus::Consumed)),
-                                ProcessNodeKind::SendTask { .. } =>
-                                    event.kind == "send_task_admitted"
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                        && event.data["source_activation_id"].as_str()
-                                            == Some(member.token_id.as_str()),
-                                ProcessNodeKind::SubProcess { .. } =>
-                                    (event.kind == "scope_completed"
-                                        && event.data["parent_scope_id"].as_str()
-                                            == Some(group.scope_id.as_str())
-                                        && event.data["parent_token_id"].as_str()
-                                            == Some(member.token_id.as_str())
-                                        && event.data["subprocess_node_id"].as_str()
-                                            == Some(group.node_id.as_str()))
-                                    || (event.kind == "terminate_end_reached"
-                                        && scopes.iter().any(|scope|
-                                            scope.scope_id == event.scope_id
-                                                && scope.parent_scope_id.as_deref()
-                                                    == Some(group.scope_id.as_str())
-                                                && scope.parent_token_id.as_deref()
-                                                    == Some(member.token_id.as_str()))),
-                                ProcessNodeKind::CallActivity(_) =>
-                                    event.kind == "call_returned"
-                                        && event.scope_id == member.scope_id
-                                        && event.node_id.as_deref() == Some(group.node_id.as_str())
-                                        && event.data["parent_token_id"].as_str()
-                                            == Some(member.token_id.as_str()),
-                                _ => false,
+                let source_indices = plan
+                    .event_ids
+                    .iter()
+                    .filter(|(_, event_id)| *event_id == source_id)
+                    .map(|(index, _)| *index)
+                    .collect::<Vec<_>>();
+                ensure!(
+                    source_indices.len() == 1
+                        && source_indices[0] < completion_index
+                        && plan.events.get(source_indices[0]).is_some_and(|event| {
+                            if member.approval_event_id.is_some() {
+                                event.kind == "verification_approved"
+                                    && event.scope_id == member.scope_id
+                                    && event.node_id.as_deref() == Some(group.node_id.as_str())
+                                    && event.data["user_task_id"].as_str()
+                                        == member.verification_user_task_id.as_deref()
+                            } else {
+                                match &node.kind {
+                                    ProcessNodeKind::UserTask { .. } => {
+                                        event.kind == "user_task_completed"
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                            && event.data["user_task_id"].as_str()
+                                                == member.user_task_id.as_deref()
+                                    }
+                                    ProcessNodeKind::ManualTask { .. } => {
+                                        event.kind == "manual_task_acknowledged"
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                            && event.data["user_task_id"].as_str()
+                                                == member.user_task_id.as_deref()
+                                    }
+                                    ProcessNodeKind::ServiceTask { .. } => {
+                                        event.kind == "service_result"
+                                            && member.job_id.is_some()
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                    }
+                                    ProcessNodeKind::ScriptTask { .. } => {
+                                        event.kind == "script_completed"
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                            && plan.event_sources.get(&source_indices[0])
+                                                == Some(&member.token_id)
+                                    }
+                                    ProcessNodeKind::ReceiveTask { .. } => {
+                                        event.kind == "message_delivered"
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                            && event.data["attached_token_id"].as_str()
+                                                == Some(member.token_id.as_str())
+                                            && event.data["subscription_id"].as_str().is_some_and(
+                                                |id| {
+                                                    plan.subscription_updates.iter().any(|update| {
+                                                        update.subscription_id == id
+                                                        && update.status
+                                                            == ProcessSubscriptionStatus::Consumed
+                                                    })
+                                                },
+                                            )
+                                    }
+                                    ProcessNodeKind::SendTask { .. } => {
+                                        event.kind == "send_task_admitted"
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                            && event.data["source_activation_id"].as_str()
+                                                == Some(member.token_id.as_str())
+                                    }
+                                    ProcessNodeKind::SubProcess { .. } => {
+                                        (event.kind == "scope_completed"
+                                            && event.data["parent_scope_id"].as_str()
+                                                == Some(group.scope_id.as_str())
+                                            && event.data["parent_token_id"].as_str()
+                                                == Some(member.token_id.as_str())
+                                            && event.data["subprocess_node_id"].as_str()
+                                                == Some(group.node_id.as_str()))
+                                            || (event.kind == "terminate_end_reached"
+                                                && scopes.iter().any(|scope| {
+                                                    scope.scope_id == event.scope_id
+                                                        && scope.parent_scope_id.as_deref()
+                                                            == Some(group.scope_id.as_str())
+                                                        && scope.parent_token_id.as_deref()
+                                                            == Some(member.token_id.as_str())
+                                                }))
+                                    }
+                                    ProcessNodeKind::CallActivity(_) => {
+                                        event.kind == "call_returned"
+                                            && event.scope_id == member.scope_id
+                                            && event.node_id.as_deref()
+                                                == Some(group.node_id.as_str())
+                                            && event.data["parent_token_id"].as_str()
+                                                == Some(member.token_id.as_str())
+                                    }
+                                    _ => false,
+                                }
                             }
                         }),
                     "termination completed repetition differs from its final accepted source");
@@ -36454,14 +36483,14 @@ mod tests {
 
     #[test]
     fn long_unicode_incident_preview_points_to_full_history() {
-        let full = "Łódź—".repeat(300);
+        let full = "Łódź-".repeat(300);
         let preview = incident_message(&full);
         assert!(preview.len() <= 512);
         assert!(preview.is_char_boundary(preview.len()));
         assert!(preview.ends_with("… (see process history)"));
         assert!(full.starts_with(preview.trim_end_matches("… (see process history)")));
         assert_eq!(incident_message("brief failure"), "brief failure");
-        let oversized = "Łódź—".repeat(10_000);
+        let oversized = "Łódź-".repeat(10_000);
         let bounded = bounded_failure_message(&oversized);
         assert!(bounded.len() < 9 * 1024);
         assert!(bounded.contains("failure reason exceeded 32 KiB"));

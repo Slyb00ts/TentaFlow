@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_relay/source.rs — observer side (B) relay source
+// File: services/camera_relay/source.rs - observer side (B) relay source
 // =============================================================================
 //
 // A `BinaryStreamSource` that republishes fMP4 frames relayed from the owner
@@ -25,7 +25,7 @@ use tokio::sync::{broadcast, Notify};
 use crate::mesh::iroh_manager::IrohMeshManager;
 use crate::services::stream_hub::{BinaryStreamSource, BROADCAST_CAPACITY};
 
-/// Same generic fMP4/H.264 MIME the local publisher advertises — the relayed
+/// Same generic fMP4/H.264 MIME the local publisher advertises - the relayed
 /// init segment carries the real `avcC` box, so the browser validates the codec
 /// from the bytes, not this string. Shared with the vision-worker relay source,
 /// which republishes the same fMP4 stream shape.
@@ -50,7 +50,7 @@ const INIT_SEGMENT_TIMEOUT: Duration = Duration::from_secs(5);
 ///      aborts the relay task, which closes the bi-stream. The owner detects the
 ///      close and drops ITS StreamHub handle (detaching the mux branch if it
 ///      was the last subscriber there too). Even without the abort, the task's
-///      next `Weak::upgrade` fails and it exits — there is no self-retaining
+///      next `Weak::upgrade` fails and it exits - there is no self-retaining
 ///      cycle keeping the source resident forever.
 ///   4. On terminal failure (relay open refused, owner closed before init, init
 ///      timed out) the task marks the source terminal and drops the broadcast
@@ -60,7 +60,7 @@ pub struct RemoteCameraStreamSource {
     stream_id: String,
     init_segment: Mutex<Option<Bytes>>,
     init_ready: Notify,
-    /// `None` once the source has terminally failed — `chunk_broadcaster`
+    /// `None` once the source has terminally failed - `chunk_broadcaster`
     /// reports that to the hub so the subscribe collapses to a clean failure.
     chunks_tx: Mutex<Option<broadcast::Sender<Bytes>>>,
     /// Set true on any terminal relay outcome; gates duplicate teardown.
@@ -100,7 +100,7 @@ impl RemoteCameraStreamSource {
             terminal: AtomicBool::new(false),
             relay_task: Mutex::new(None),
         });
-        // The task holds a Weak — not an Arc — so the source's refcount is owned
+        // The task holds a Weak - not an Arc - so the source's refcount is owned
         // solely by the hub. When the hub drops it, the task can no longer
         // upgrade and exits (and Drop aborts it immediately regardless).
         let weak = Arc::downgrade(&source);
@@ -131,7 +131,7 @@ impl RemoteCameraStreamSource {
 }
 
 /// Relay task body. Holds only a `Weak<RemoteCameraStreamSource>` plus the
-/// cloned ids and iroh handle — never an `Arc<Self>`, so the task does not keep
+/// cloned ids and iroh handle - never an `Arc<Self>`, so the task does not keep
 /// the source alive. Opens the bi-stream, seals the init segment from the first
 /// `is_init` frame, and broadcasts every subsequent media frame. On any stream
 /// end/error or open failure it marks the source terminal (drops the broadcast
@@ -250,7 +250,7 @@ impl Drop for RemoteCameraStreamSource {
         // recv half and closes the QUIC stream. The owner observes the close and
         // tears down its own StreamHub subscription (detaching the mux branch if
         // it was the last subscriber). The task held only a Weak<Self>, so this
-        // Drop is reached as soon as the hub releases its Arc — no cycle.
+        // Drop is reached as soon as the hub releases its Arc - no cycle.
         if let Some(task) = self.relay_task.lock().take() {
             task.abort();
         }

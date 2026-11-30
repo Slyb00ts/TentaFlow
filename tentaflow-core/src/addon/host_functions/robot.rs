@@ -1,6 +1,6 @@
 // =============================================================================
 // File: addon/host_functions/robot.rs
-// Purpose: robot_dispatch.* host ABI — lets an addon that does NOT own a robot
+// Purpose: robot_dispatch.* host ABI - lets an addon that does NOT own a robot
 //          locally route a typed, allowlisted control action to the node that
 //          physically owns it. A thin wrapper over the existing
 //          `mesh::robot_dispatch::dispatch_robot_action` router: Core stays a
@@ -21,7 +21,7 @@ use crate::audit::RiskClass;
 use crate::mesh::robot_control::{RejectReason, RobotAction, RobotControlResponse};
 
 /// Addon capability to route robot actions across the mesh to the owning node.
-/// Distinct from `webrtc.connect` (local-channel control only) — cross-node
+/// Distinct from `webrtc.connect` (local-channel control only) - cross-node
 /// dispatch is a separate high-risk surface the admin approves explicitly.
 const PERM_ROBOT_CONTROL: &str = "robot.control";
 
@@ -105,7 +105,7 @@ pub fn robot_dispatch_v1(
     };
 
     // Non-e-stop actions require the addon's high-risk `robot.control` capability.
-    // E-stop-class actions bypass this sender-side gate by design — the owner node
+    // E-stop-class actions bypass this sender-side gate by design - the owner node
     // re-authorizes them against the acting user's `robot.estop` permission, which
     // is the authoritative check; the addon gate must not be able to block a stop.
     if !action.is_estop_class() && !check_permission(caller.data(), PERM_ROBOT_CONTROL, None) {
@@ -118,7 +118,7 @@ pub fn robot_dispatch_v1(
         return AbiError::Permission.as_i32();
     }
 
-    // Identity must be a REAL acting user + org — never fabricated. The receiver's
+    // Identity must be a REAL acting user + org - never fabricated. The receiver's
     // RBAC (`PermissionMatrix::has_permission`) keys on these, so a fabricated
     // addon-id/default-org identity could wrongly deny a valid command or, worse,
     // authorize a system call. Panel/flow actions always carry the user (call_tool
@@ -151,7 +151,7 @@ pub fn robot_dispatch_v1(
 
     // The dispatch router itself runs the wasmtime local-execute on a blocking
     // task, so this host call must not be holding the wasmtime store across an
-    // await — `run_async` drives the future to completion on the current thread.
+    // await - `run_async` drives the future to completion on the current thread.
     let resp = run_async(async {
         crate::mesh::robot_dispatch::dispatch_robot_action_global(
             action,
@@ -165,7 +165,7 @@ pub fn robot_dispatch_v1(
     let resp = match resp {
         Some(r) => r,
         None => {
-            // Context not wired (mesh not started) — there is no node to route to.
+            // Context not wired (mesh not started) - there is no node to route to.
             audit(
                 caller.data(),
                 Some(&input.robot_id),

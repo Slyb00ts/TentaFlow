@@ -1,5 +1,5 @@
 // =============================================================================
-// File: benches/service_call_perf.rs — M3.W13 service_call overhead bench
+// File: benches/service_call_perf.rs - M3.W13 service_call overhead bench
 // =============================================================================
 //
 // Target from `notes/tentavision-plan.md` §17.8:
@@ -9,21 +9,21 @@
 // already covered by `streaming_pickup_perf::pickup_handler_direct` /
 // `pickup_http_roundtrip`):
 //
-//   1. `resolve_model_alias_for_addon` — read transaction across
+//   1. `resolve_model_alias_for_addon` - read transaction across
 //      `model_aliases`, `model_alias_owners`, `model_alias_visibility`,
 //      `addon_uses_alias`, `model_alias_consumers` (F1a §6.6 alias gate).
-//   2. `alias_id` lookup in `model_aliases` — `log_alias_call` re-queries
+//   2. `alias_id` lookup in `model_aliases` - `log_alias_call` re-queries
 //      the id on every dispatch (no caching across calls).
-//   3. `alias_calls` insert — durable per-call audit row (FK to
+//   3. `alias_calls` insert - durable per-call audit row (FK to
 //      `model_aliases`, indexed on `alias_id` + `ts`).
-//   4. `audit_log` insert with risk class — the same A-class compliance row
+//   4. `audit_log` insert with risk class - the same A-class compliance row
 //      every host fn writes; `action_hash` computed via the production
 //      FNV-1a (i64) routine used by `audit_log_with_risk`.
 //
 // We bench (1)+(2)+(3) on an in-memory SQLite that has the full production
 // schema applied via `db::migrations::run`. The remaining cost of the host
-// fn — wasmtime memory read/write, hyper/QUIC client dispatch, rate limiter
-// hit — is either negligible (<5 us memcpy) or out of scope for a unit
+// fn - wasmtime memory read/write, hyper/QUIC client dispatch, rate limiter
+// hit - is either negligible (<5 us memcpy) or out of scope for a unit
 // micro-bench (QUIC dispatch lives in tentaflow-transport benches).
 //
 // Run: `cargo bench --bench service_call_perf -- --quick --noplot`
@@ -140,7 +140,7 @@ fn bench_alias_resolve(c: &mut Criterion) {
     let pool = make_pool();
     let mut group = c.benchmark_group("service_call");
 
-    // Just the gate evaluation — read-only transaction with 4 row probes.
+    // Just the gate evaluation - read-only transaction with 4 row probes.
     group.bench_function("alias_resolve_public_path", |b| {
         b.iter(|| {
             let row = resolve_model_alias_for_addon(
@@ -173,7 +173,7 @@ fn bench_alias_resolve(c: &mut Criterion) {
             .expect("resolve");
             let conn = pool.lock().unwrap();
             // Per-call alias_id lookup mirrors `log_alias_call` in
-            // `service.rs` — production pays this query on every dispatch
+            // `service.rs` - production pays this query on every dispatch
             // because the host fn does not cache the id across calls.
             let alias_id: i64 = conn
                 .query_row(

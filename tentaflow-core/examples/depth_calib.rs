@@ -1,5 +1,5 @@
 // =============================================================================
-// File: examples/depth_calib.rs — offline depth↔lidar extrinsic calibration
+// File: examples/depth_calib.rs - offline depth↔lidar extrinsic calibration
 // =============================================================================
 //
 // Loads a one-shot capture written by `depth_mapping::maybe_dump_calibration`
@@ -25,7 +25,7 @@ struct Capture {
     cap_fov: f32,
     cap_pitch: f32,
     cap_scale: f32,
-    /// Camera optical centre vs the body origin (m, body FLU) — production applies it
+    /// Camera optical centre vs the body origin (m, body FLU) - production applies it
     /// after the mount rotation, so the fit must too or the scale absorbs the offset.
     offset: [f32; 3],
     pose: Pose,
@@ -237,8 +237,8 @@ fn trimmed_nn(src: &[[f32; 3]], dst: &Grid, frac: f32, miss_dist: f32) -> f64 {
 }
 
 /// Bidirectional (chamfer) alignment cost.
-/// * forward  — depth→lidar, keep best 70% (rejects the far monocular-depth spray).
-/// * reverse  — lidar→depth, keep best 50%: this anchors against the degenerate
+/// * forward  - depth→lidar, keep best 70% (rejects the far monocular-depth spray).
+/// * reverse  - lidar→depth, keep best 50%: this anchors against the degenerate
 ///   "shrink the cloud into one lidar cell" solution, and the 50% trim discards the
 ///   ~half of the 360° lidar that sits behind the robot where the camera can't see.
 /// * a soft prior keeps the monocular scale near 1.0.
@@ -278,7 +278,7 @@ fn extents(pts: &[[f32; 3]]) -> ([f32; 3], [f32; 3], [f32; 3]) {
 
 /// Top-down (x-y plane) overlay: lidar green, depth magenta. A quick visual check
 /// of whether the back-projected depth lands on the lidar geometry.
-/// Project onto axes (`ah` horizontal, `av` vertical) — `(0,1)`=top-down x-y,
+/// Project onto axes (`ah` horizontal, `av` vertical) - `(0,1)`=top-down x-y,
 /// `(0,2)`=side x-z (reveals vertical/height misalignment the top-down hides).
 fn render_view(lidar: &[[f32; 3]], depth: &[[f32; 3]], path: &str, ah: usize, av: usize) {
     let all: Vec<[f32; 3]> = lidar.iter().chain(depth.iter()).copied().collect();
@@ -321,7 +321,7 @@ fn main() {
 
     let (lc, lmn, lmx) = extents(&cap.lidar);
     // Hardware truth (Go2 streaming FOV): horizontal 100°, vertical 56° (native 720p
-    // 16:9, stretched to the model's 518² square). These are FIXED — fitting them from
+    // 16:9, stretched to the model's 518² square). These are FIXED - fitting them from
     // a floor-dominated scene is under-constrained, so only scale + mount rotation move.
     let init = Params {
         fov: 100.0,
@@ -331,7 +331,7 @@ fn main() {
         yaw: 0.0,
         roll: 0.0,
     };
-    // Depth value distribution — a quick check of the monocular metric scale.
+    // Depth value distribution - a quick check of the monocular metric scale.
     let mut dv: Vec<f32> = cap
         .depth
         .iter()

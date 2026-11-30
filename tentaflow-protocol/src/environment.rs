@@ -7,7 +7,7 @@
 //          one mesh, but direct sync only ever happens between nodes that
 //          declare the SAME environment (fenced in the sync envelope, the
 //          ledger admission gate, the pairing handshake and the alias
-//          resolver — see `sync::ledger`, `net::iroh::pairing`,
+//          resolver - see `sync::ledger`, `net::iroh::pairing`,
 //          `services::runtime::resolver` in tentaflow-core). Moving
 //          configuration ACROSS environments (e.g. Test -> Prod) is always a
 //          deliberate, admin-initiated pull of a whitelisted config bundle,
@@ -24,7 +24,7 @@
 
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 
-/// A node's declared environment identity. Ordered `Dev < Test < Prod` — the
+/// A node's declared environment identity. Ordered `Dev < Test < Prod` - the
 /// derived `Ord` follows declaration order, which `ImportApply`'s "promotion
 /// upward" gate (D-Z12.8) and `SetKind`'s Prod confirmation (D-Z12.9) both
 /// rely on to decide whether a change moves toward Prod.
@@ -48,7 +48,7 @@ impl NodeEnvironment {
     }
 
     /// Case-insensitive parse of the wire/settings string form. Anything
-    /// unrecognized returns `None` — callers fail closed rather than
+    /// unrecognized returns `None` - callers fail closed rather than
     /// guessing a default (the DEFAULT for a MISSING value, as opposed to an
     /// invalid one, is `NodeEnvironment::default()` = `Prod`).
     pub fn parse(value: &str) -> Option<Self> {
@@ -63,7 +63,7 @@ impl NodeEnvironment {
 
 // A node that has never declared an environment (pre-Z12 install, or a peer
 // trust-paired before the `trusted_nodes.environment` column existed) is
-// conservatively treated as `Prod` — the tightest, safest default: it can
+// conservatively treated as `Prod` - the tightest, safest default: it can
 // never accidentally gain automatic sync access to a Dev/Test node's data,
 // and a genuinely-Prod node upgrading in place keeps behaving as Prod without
 // any migration step. Mirrors the `settings.node_environment` default
@@ -81,7 +81,7 @@ impl std::fmt::Display for NodeEnvironment {
 }
 
 // -----------------------------------------------------------------------------
-// GetKind / SetKind — the local node's own environment identity.
+// GetKind / SetKind - the local node's own environment identity.
 // -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -110,7 +110,7 @@ pub struct EnvironmentSetKindResponse {
     pub kind: NodeEnvironment,
     /// Number of core operations re-seeded into the outbox under the freshly
     /// bumped epoch (same wipe+reseed the sync runtime performs for a core
-    /// baseline reset) — surfaced so the UI can show it happened, not just
+    /// baseline reset) - surfaced so the UI can show it happened, not just
     /// that the setting flipped.
     pub reseeded_operations: u64,
 }
@@ -126,7 +126,7 @@ pub struct EnvironmentSetStrictIsolationResponse {
 }
 
 // -----------------------------------------------------------------------------
-// Config bundle — whitelist-only, never secrets, never clinical data.
+// Config bundle - whitelist-only, never secrets, never clinical data.
 // -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -138,7 +138,7 @@ pub struct EnvironmentBundleTableCount {
 /// File-transport export of the LOCAL node's own current config bundle
 /// (`services::config_bundle::export_bundle`). The same bytes are also what a
 /// donor returns over the QUIC pull path (`MeshCommandType::ConfigBundleExport`)
-/// — one archive format, two transports (D-Z12.4).
+/// - one archive format, two transports (D-Z12.4).
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentExportBundleRequest {}
 
@@ -152,7 +152,7 @@ pub struct EnvironmentExportBundleResponse {
 }
 
 /// A previously-exported bundle handed back to the SAME node for a file-based
-/// import preview/apply — the requester never uploads raw table rows blindly,
+/// import preview/apply - the requester never uploads raw table rows blindly,
 /// it goes through the same preview/apply pair as the QUIC pull.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentImportFromFileRequest {
@@ -160,7 +160,7 @@ pub struct EnvironmentImportFromFileRequest {
 }
 
 // -----------------------------------------------------------------------------
-// QUIC pull — donor select -> start -> poll, mirrors `mesh-baseline-adopt.js`
+// QUIC pull - donor select -> start -> poll, mirrors `mesh-baseline-adopt.js`
 // (`PHASE_ORDER`: Elected -> Receiving -> Importing -> Imported -> Completed).
 // -----------------------------------------------------------------------------
 
@@ -182,8 +182,8 @@ pub struct EnvironmentPullDonorListResponse {
 /// Fetches the donor's current bundle over QUIC (`MeshCommandType::
 /// ConfigBundleExport`) and stores it as the pending pull, ready for
 /// `ImportPreviewDiff`/`ImportApply`. Synchronous from the caller's point of
-/// view (the bundle is small — flows/aliases/settings, not a whole baseline
-/// snapshot) — `pull_id` is returned for `ImportPreviewDiff`/`ImportApply`
+/// view (the bundle is small - flows/aliases/settings, not a whole baseline
+/// snapshot) - `pull_id` is returned for `ImportPreviewDiff`/`ImportApply`
 /// to reference the fetched bundle without re-fetching it.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentPullStartRequest {
@@ -193,7 +193,7 @@ pub struct EnvironmentPullStartRequest {
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentPullStartResponse {
     pub pull_id: String,
-    /// "receiving" | "imported" | "failed" — a successful fetch always lands
+    /// "receiving" | "imported" | "failed" - a successful fetch always lands
     /// on "imported" immediately (nothing is APPLIED to the DB yet; "imported"
     /// here means "the bundle bytes are held locally", matching the
     /// `mesh-baseline-adopt.js` phase vocabulary this wizard is modeled on).
@@ -216,7 +216,7 @@ pub struct EnvironmentPullStatusResponse {
 }
 
 // -----------------------------------------------------------------------------
-// Diff + apply — the only two operations that actually touch the local DB.
+// Diff + apply - the only two operations that actually touch the local DB.
 // -----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -232,7 +232,7 @@ pub struct EnvironmentImportPreviewDiffRequest {
 }
 
 /// Counts here are what the M05 warning modal's "N flows, M settings..." copy
-/// is built from (D-Z12.8) — the UI must never compute its own count from a
+/// is built from (D-Z12.8) - the UI must never compute its own count from a
 /// different source than what `ImportApply` will actually act on.
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 pub struct EnvironmentImportPreviewDiffResponse {
@@ -249,7 +249,7 @@ pub struct EnvironmentImportPreviewDiffResponse {
 
 /// Applies a previously-fetched pull. `confirm_environment_name` is REQUIRED
 /// and validated SERVER-SIDE (fail-closed, pitfall #6) whenever
-/// `to_environment` outranks `from_environment` (`Dev < Test < Prod`) — an
+/// `to_environment` outranks `from_environment` (`Dev < Test < Prod`) - an
 /// upward promotion, in particular anything landing on Prod. The UI shows the
 /// warning modal with the numeric diff BEFORE this field (D-Z12.8), but that
 /// is UX only; the server never trusts that the modal was shown.
@@ -260,7 +260,7 @@ pub struct EnvironmentImportApplyRequest {
     pub confirm_environment_name: Option<String>,
     /// `(table, resource_id)` pairs selected in the diff UI, encoded as
     /// `"table:resource_id"`. Unselected entries are skipped, never applied
-    /// implicitly — there is no "select all by default" on the wire.
+    /// implicitly - there is no "select all by default" on the wire.
     #[serde(default)]
     pub selected_resource_keys: Vec<String>,
 }
@@ -352,7 +352,7 @@ mod tests {
         assert!(decoded.selected_resource_keys.is_empty());
     }
 
-    /// Ciborium tags an externally-tagged enum by variant NAME, not by index —
+    /// Ciborium tags an externally-tagged enum by variant NAME, not by index -
     /// appending a variant is safe, renaming one is not.
     #[test]
     fn message_body_is_tagged_by_variant_name() {

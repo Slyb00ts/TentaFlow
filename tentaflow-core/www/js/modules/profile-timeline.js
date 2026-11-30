@@ -1,6 +1,6 @@
 // =============================================================================
 // File: profile-timeline.js
-// Purpose: UnifiedTimeline — Canvas-based multi-source profiling timeline that
+// Purpose: UnifiedTimeline - Canvas-based multi-source profiling timeline that
 //          renders auto-discovered lanes (CPU per-core heatmap, CPU power, RAM,
 //          disk, GPU per-device SM/Mem/Power/Kernels, NVTX ranges, network) on
 //          a single Canvas2D with SVG/HTML overlays for crosshair, range
@@ -241,7 +241,7 @@ function buildLanes(events, names) {
     });
   }
 
-  // GPU per device — multiple sub-lanes per device.
+  // GPU per device - multiple sub-lanes per device.
   const devKeys = Array.from(gpuByDev.keys()).sort((a, b) => a - b);
   devKeys.forEach((dev) => {
     const grp = gpuByDev.get(dev);
@@ -650,7 +650,7 @@ export class UnifiedTimeline {
         }
         this._dragSel = null;
       } else {
-        // Click — hit test for event.
+        // Click - hit test for event.
         const rect = this.canvas.getBoundingClientRect();
         const evIdx = this._hitTest(e.clientX - rect.left, e.clientY - rect.top);
         if (evIdx !== null) {
@@ -1191,7 +1191,7 @@ export class UnifiedTimeline {
   // ---- selection panel (stats from current range) ----
   _renderSelectionPanel() {
     if (this._rangeStartNs === null || this._rangeEndNs === null) {
-      this.panel.innerHTML = `<div class="sp-empty">${ti('profiling.timeline.selection_empty', null, 'Drag with <b>Shift</b> to select a range — cross-source stats will appear here.')}</div>`;
+      this.panel.innerHTML = `<div class="sp-empty">${ti('profiling.timeline.selection_empty', null, 'Drag with <b>Shift</b> to select a range - cross-source stats will appear here.')}</div>`;
       return;
     }
     const s = this._rangeStartNs;
@@ -1310,7 +1310,7 @@ export class UnifiedTimeline {
 }
 
 // =============================================================================
-// TimelineView — adapter wiring UnifiedTimeline into profile-report.
+// TimelineView - adapter wiring UnifiedTimeline into profile-report.
 // Profile report dispatcher (renderLazyTab) wymaga `render(host, ctx)`. Tu
 // hostujemy class UnifiedTimeline w kontenerze i przepinamy event
 // `openFlamegraph` na <tf-tabs> rodzica zeby panel "Open in flamegraph" dzialal.
@@ -1332,7 +1332,7 @@ export const TimelineView = {
       return;
     }
 
-    // Tear down previous instance jesli host byl juz uzywany — chroni przed
+    // Tear down previous instance jesli host byl juz uzywany - chroni przed
     // wyciekiem ResizeObserver gdy uzytkownik przelacza taby tam i z powrotem.
     if (host._timelineInstance && typeof host._timelineInstance.destroy === 'function') {
       try { host._timelineInstance.destroy(); } catch (_) { /* noop */ }

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/molecules/shell.rs — AppShell / LoginShell / WizardShell (catalog §2)
+// File: protocol/ui/molecules/shell.rs - AppShell / LoginShell / WizardShell (catalog §2)
 // =============================================================================
 
 use super::super::super::value::Value;

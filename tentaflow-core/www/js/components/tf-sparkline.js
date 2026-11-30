@@ -26,7 +26,7 @@ class TfSparkline extends HTMLElement {
       this._canvas = document.createElement('canvas');
       this._canvas.style.display = 'block';
       this.appendChild(this._canvas);
-      // Delikatny fade-in przy pierwszym pojawieniu sie — canvas-line draw
+      // Delikatny fade-in przy pierwszym pojawieniu sie - canvas-line draw
       // animation wymagalaby wlasnej petli rAF, ktora bije sie z update'ami.
       this.classList.add('sdk-animate-fade-in');
     }
@@ -63,7 +63,7 @@ class TfSparkline extends HTMLElement {
     if (!cv) return;
     const w = Math.max(60, this.clientWidth || 120);
     const h = this._height;
-    // Backing store at device resolution — a 1x canvas blurs on retina phones.
+    // Backing store at device resolution - a 1x canvas blurs on retina phones.
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     cv.width = Math.round(w * dpr);
     cv.height = Math.round(h * dpr);

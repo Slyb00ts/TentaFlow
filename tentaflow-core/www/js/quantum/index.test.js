@@ -1,9 +1,9 @@
 // =============================================================================
-// File: index.test.js — the JS facade over the TentaQuant wasm simulator
+// File: index.test.js - the JS facade over the TentaQuant wasm simulator
 // Description: Exercises www/js/quantum/index.js against the REAL glue that
 // tentaflow-core/build.rs emits (quantum_glue.js + quantum_glue_bg.wasm). Those
 // artefacts are generated, not committed, so when they are absent every test
-// here reports skip with that reason — a facade test that passes without a
+// here reports skip with that reason - a facade test that passes without a
 // simulator behind it would be worse than no test at all.
 //
 // The browser initialises the glue by fetching its .wasm from the dashboard

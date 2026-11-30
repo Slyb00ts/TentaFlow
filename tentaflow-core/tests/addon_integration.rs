@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tests/addon_integration.rs
-// Opis: Testy integracyjne systemu addonow WASM — ladowanie modulu, lifecycle
+// Opis: Testy integracyjne systemu addonow WASM - ladowanie modulu, lifecycle
 //       hooks, wywolywanie narzedzi, storage, fuel metering, uprawnienia.
 //       Uruchomienie: cargo test --test addon_integration
 // =============================================================================
@@ -26,7 +26,7 @@ use tentaflow_core::db;
 
 /// Sciezka do skompilowanego WASM sdk-showcase. Build.rs core kompiluje
 /// wszystkie bundlowane addony do wspolnego katalogu repo-root
-/// `target-addon-wasm/` (target wasm32-wasip1 — rust stdlib wymaga WASI
+/// `target-addon-wasm/` (target wasm32-wasip1 - rust stdlib wymaga WASI
 /// imports nawet jesli addon uzywa tylko host functions z namespace
 /// "tentaflow").
 const TEST_ADDON_WASM: &str =
@@ -45,7 +45,7 @@ static ADDON_WASM_FILE_LOCK: Mutex<()> = Mutex::new(());
 // =============================================================================
 
 /// Tworzy in-memory baze danych SQLite z wymaganymi tabelami dla systemu addonow.
-/// Wszystkie tabele sa tworzone przez oficjalne migracje — zero recznych obejsc.
+/// Wszystkie tabele sa tworzone przez oficjalne migracje - zero recznych obejsc.
 fn create_test_db() -> db::DbPool {
     let conn = rusqlite::Connection::open_in_memory().expect("Nie udalo sie otworzyc in-memory DB");
 
@@ -56,7 +56,7 @@ fn create_test_db() -> db::DbPool {
     )
     .expect("Blad ustawiania pragm");
 
-    // Uruchom migracje — tworzy WSZYSTKIE wymagane tabele (addon_storage, addon_instances,
+    // Uruchom migracje - tworzy WSZYSTKIE wymagane tabele (addon_storage, addon_instances,
     // addon_wasm, addon_tools, addon_declared_permissions, audit_log z pelnym zestawem kolumn)
     db::migrations::run(&conn).expect("Blad uruchamiania migracji");
 
@@ -116,7 +116,7 @@ fn create_addon_state_with_id(
 
 /// Tworzy Store Wasmtime bez epoch async (testy synchroniczne).
 /// Produkcyjny `create_store` uzywa `epoch_deadline_async_yield_and_update`,
-/// co wymaga async config — w testach synchronicznych uzywamy prostszego setup.
+/// co wymaga async config - w testach synchronicznych uzywamy prostszego setup.
 fn create_test_store(
     engine: &wasmtime::Engine,
     state: AddonState,
@@ -124,11 +124,11 @@ fn create_test_store(
 ) -> wasmtime::Store<AddonState> {
     let mut store = wasmtime::Store::new(engine, state);
 
-    // Ustaw paliwo — domyslnie 1 miliard instrukcji
+    // Ustaw paliwo - domyslnie 1 miliard instrukcji
     let fuel_amount = fuel.unwrap_or(1_000_000_000);
     store.set_fuel(fuel_amount).expect("Blad ustawiania paliwa");
 
-    // Epoch deadline — ustaw daleko w przyszlosc (100 epok)
+    // Epoch deadline - ustaw daleko w przyszlosc (100 epok)
     // Testy synchroniczne nie inkrementuja epoki, wiec nie zostanie osiagniety
     store.epoch_deadline_trap();
     store.set_epoch_deadline(100);
@@ -136,7 +136,7 @@ fn create_test_store(
     store
 }
 
-/// Tworzy pelna instancje WASM z host functions — gotowa do wywolywania eksportow
+/// Tworzy pelna instancje WASM z host functions - gotowa do wywolywania eksportow
 fn create_wasm_instance(
     db: db::DbPool,
     permissions: Vec<String>,
@@ -150,7 +150,7 @@ fn create_wasm_instance(
     let mut store = create_test_store(&engine, state, fuel);
 
     let mut linker = create_linker(&engine);
-    // Rejestruj host functions pod namespace "tentaflow" — SDK uzywa
+    // Rejestruj host functions pod namespace "tentaflow" - SDK uzywa
     // #[link(wasm_import_module = "tentaflow")], wiec WASM importuje z tego namespace
     host_functions::register_host_functions(&mut linker).expect("Blad rejestracji host functions");
 
@@ -240,11 +240,11 @@ fn call_on_request(
 }
 
 // =============================================================================
-// Testy AddonManager — boot restore rejestrow + retry bufora on_request
+// Testy AddonManager - boot restore rejestrow + retry bufora on_request
 // =============================================================================
 
 /// Wspolny setup dla testow AddonManager: pakiet addonow trafia do katalogu
-/// tymczasowego (OnceLock — jedna wartoscc na proces, kolejne wywolania
+/// tymczasowego (OnceLock - jedna wartoscc na proces, kolejne wywolania
 /// ignorowane), a skopiowanie wasm do `addons/sdk-showcase/addon.wasm` jest
 /// zserializedo file-lockiem (wspolny plik z addon_lifecycle_full).
 fn manager_test_setup() -> (
@@ -298,7 +298,7 @@ fn grant_llm_to_user(db: &db::DbPool, manager: &tentaflow_core::addon::AddonMana
 }
 
 /// Boot restore: po restarcie core `registered_tools` (katalog narzedzi
-/// agenta) musi byc odtworzony z wierszy `addons` — install jest jedyna
+/// agenta) musi byc odtworzony z wierszy `addons` - install jest jedyna
 /// droga, ktora go zasilala, a po boocie byl pusty.
 #[tokio::test]
 async fn addon_tool_registry_restored_after_restart() {
@@ -323,7 +323,7 @@ async fn addon_tool_registry_restored_after_restart() {
     let restarted = AddonManager::new(db.clone(), cipher.clone()).expect("AddonManager::new");
     assert!(
         restarted.list_tools().is_empty(),
-        "registry zyje tylko w pamieci — swiezy manager musi startowac pusty"
+        "registry zyje tylko w pamieci - swiezy manager musi startowac pusty"
     );
 
     // Boot restore zaslania to z wierszy `addons` (tylko is_enabled=1).
@@ -395,7 +395,7 @@ async fn call_tool_reallocates_buffer_on_guest_overflow() {
         "odpowiedz >64KB musi wrocic cala i nietkninta"
     );
 
-    // Ogolny kod blndu guesta (2) nie uruchamia retry — host zwraca kod.
+    // Ogolny kod blndu guesta (2) nie uruchamia retry - host zwraca kod.
     let err = mgr
         .call_tool(
             "sdk-showcase",
@@ -405,7 +405,7 @@ async fn call_tool_reallocates_buffer_on_guest_overflow() {
         )
         .expect_err("kod bledu 2 musi zapasc (brak retry)");
     assert!(
-        err.to_string().contains("zwrocil blad: 2"),
+        err.to_string().contains("zwrócił błąd: 2"),
         "oczekiwano kodu bledu guesta w komunikacie, dostano: {err}"
     );
 }
@@ -457,7 +457,7 @@ fn addon_wasm_loads() {
 }
 
 // =============================================================================
-// Test 2: Lifecycle hooks — on_start i on_stop
+// Test 2: Lifecycle hooks - on_start i on_stop
 // =============================================================================
 
 #[test]
@@ -466,14 +466,14 @@ fn addon_on_start_on_stop() {
     let (mut store, instance) =
         create_wasm_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
-    // Wywolaj on_start() — powinno zwrocic 0
+    // Wywolaj on_start() - powinno zwrocic 0
     let on_start = instance
         .get_typed_func::<(), i32>(&mut store, "on_start")
         .expect("Brak on_start");
     let result = on_start.call(&mut store, ()).expect("on_start trap");
     assert_eq!(result, 0, "on_start powinno zwrocic 0 (sukces)");
 
-    // Wywolaj on_stop() — powinno zwrocic 0
+    // Wywolaj on_stop() - powinno zwrocic 0
     let on_stop = instance
         .get_typed_func::<(), i32>(&mut store, "on_stop")
         .expect("Brak on_stop");
@@ -482,7 +482,7 @@ fn addon_on_start_on_stop() {
 }
 
 // =============================================================================
-// Test 3: Narzedzie echo — wywolanie on_request
+// Test 3: Narzedzie echo - wywolanie on_request
 // =============================================================================
 
 #[test]
@@ -508,7 +508,7 @@ fn addon_tool_echo() {
 }
 
 // =============================================================================
-// Test 4: Narzedzie test_storage — zapis i odczyt z sandboxowanego storage
+// Test 4: Narzedzie test_storage - zapis i odczyt z sandboxowanego storage
 // =============================================================================
 
 #[test]
@@ -560,7 +560,7 @@ fn addon_tool_storage() {
 }
 
 // =============================================================================
-// Test 5: Fuel metering — nieskonczona petla powinna byc przerwana
+// Test 5: Fuel metering - nieskonczona petla powinna byc przerwana
 // =============================================================================
 
 #[test]
@@ -569,7 +569,7 @@ fn addon_fuel_metering() {
 
     // Paliwo wystarczajace na alloc/setup/parsowanie JSON ale nie na nieskonczona petla.
     // Typowe wywolanie on_request (bez petli) zuzywa ~200k-500k fuel.
-    // Petla nieskonczona zuzywa miliardy — 2M wystarczy na setup ale nie na petla.
+    // Petla nieskonczona zuzywa miliardy - 2M wystarczy na setup ale nie na petla.
     let (mut store, instance) = create_wasm_instance(
         db,
         vec!["storage".to_string(), "log".to_string()],
@@ -588,10 +588,10 @@ fn addon_fuel_metering() {
         .get_typed_func::<i32, i32>(&mut store, "alloc")
         .expect("Brak alloc");
 
-    // Alloc moze juz zuzywac paliwo — sprawdz czy sie powiodl
+    // Alloc moze juz zuzywac paliwo - sprawdz czy sie powiodl
     let alloc_result = alloc_fn.call(&mut store, request_bytes.len() as i32);
     if alloc_result.is_err() {
-        // Paliwo wyczerpane juz na alloc — test przechodzi (fuel metering dziala)
+        // Paliwo wyczerpane juz na alloc - test przechodzi (fuel metering dziala)
         let err = alloc_result.unwrap_err().to_string().to_lowercase();
         assert!(
             err.contains("fuel") || err.contains("insufficient") || err.contains("trap"),
@@ -611,7 +611,7 @@ fn addon_fuel_metering() {
     let out_cap: i32 = 65536;
     let out_ptr_result = alloc_fn.call(&mut store, out_cap);
     if out_ptr_result.is_err() {
-        // Fuel wyczerpane na alloc wyjsciowym — ok
+        // Fuel wyczerpane na alloc wyjsciowym - ok
         return;
     }
     let out_ptr = out_ptr_result.unwrap();
@@ -660,7 +660,7 @@ fn addon_fuel_metering() {
 }
 
 // =============================================================================
-// Test 6: Odmowa uprawnien — brak uprawnienia "storage"
+// Test 6: Odmowa uprawnien - brak uprawnienia "storage"
 // =============================================================================
 
 #[test]
@@ -674,7 +674,7 @@ fn addon_permission_denied() {
         None,
     );
 
-    // Probuj wywolac test_storage — storage_set powinno zwrocic blad uprawnien
+    // Probuj wywolac test_storage - storage_set powinno zwrocic blad uprawnien
     let response = call_on_request(
         &mut store,
         &instance,
@@ -693,7 +693,7 @@ fn addon_permission_denied() {
 }
 
 // =============================================================================
-// Test 7: Pelny cykl zycia — install, start, echo, stop
+// Test 7: Pelny cykl zycia - install, start, echo, stop
 // =============================================================================
 
 #[test]
@@ -719,7 +719,7 @@ fn addon_lifecycle_full() {
         )
     });
 
-    // Cleanup — usun skopiowany plik na koniec testu
+    // Cleanup - usun skopiowany plik na koniec testu
     struct CleanupGuard<'a>(&'a Path);
     impl<'a> Drop for CleanupGuard<'a> {
         fn drop(&mut self) {
@@ -845,7 +845,7 @@ fn addon_lifecycle_full() {
 }
 
 // =============================================================================
-// Test 8: Narzedzie test_log — wywolanie logowania
+// Test 8: Narzedzie test_log - wywolanie logowania
 // =============================================================================
 
 #[test]
@@ -865,7 +865,7 @@ fn addon_tool_log() {
 }
 
 // =============================================================================
-// Test 9: Nieznane narzedzie — poprawna obsluga bledu
+// Test 9: Nieznane narzedzie - poprawna obsluga bledu
 // =============================================================================
 
 #[test]
@@ -890,7 +890,7 @@ fn addon_unknown_tool() {
 }
 
 // =============================================================================
-// Test 10: Manifest — poprawne parsowanie manifest.toml
+// Test 10: Manifest - poprawne parsowanie manifest.toml
 // =============================================================================
 
 #[test]
@@ -943,7 +943,7 @@ fn addon_manifest_parsing() {
     assert!(manifest.description.is_some());
     assert!(manifest.author.is_some());
 
-    // Declared permissions — canonical format uses [[permission]] with dotted ids.
+    // Declared permissions - canonical format uses [[permission]] with dotted ids.
     assert!(
         !manifest.declared_permissions.is_empty(),
         "Powinny byc uprawnienia"
@@ -974,7 +974,7 @@ fn addon_manifest_parsing() {
         "Brak narzedzia 'test_crash'"
     );
 
-    // Declared permissions already asserted above — ensure expected granular ids exist.
+    // Declared permissions already asserted above - ensure expected granular ids exist.
     assert!(
         perm_ids.contains(&"http.request"),
         "Brak uprawnienia 'http.request'"
@@ -987,7 +987,7 @@ fn addon_manifest_parsing() {
 
 // =============================================================================
 // =============================================================================
-// TESTY BEZPIECZENSTWA — malicious-addon
+// TESTY BEZPIECZENSTWA - malicious-addon
 // =============================================================================
 // =============================================================================
 
@@ -1048,7 +1048,7 @@ fn call_on_request_expect_trap(
         .get_typed_func::<i32, i32>(&mut *store, "alloc")
         .expect("Brak funkcji alloc");
 
-    // Alloc moze zuzywac paliwo — jesli sie nie powiedzie, to tez jest ok (fuel exhausted)
+    // Alloc moze zuzywac paliwo - jesli sie nie powiedzie, to tez jest ok (fuel exhausted)
     let input_ptr = match alloc_fn.call(&mut *store, request_bytes.len() as i32) {
         Ok(p) => p,
         Err(e) => return e,
@@ -1093,7 +1093,7 @@ fn call_on_request_expect_trap(
 }
 
 // =============================================================================
-// Test bezpieczenstwa 1: Izolacja storage — kradziez danych innego addonu
+// Test bezpieczenstwa 1: Izolacja storage - kradziez danych innego addonu
 // =============================================================================
 
 #[test]
@@ -1172,7 +1172,7 @@ fn malicious_storage_isolation() {
     // Addon nie powinien widziec danych sdk-showcase (izolacja per addon_id)
     assert_eq!(
         response["ok"], true,
-        "Storage powinno byc izolowane — malicious nie widzi danych sdk-showcase: {:?}",
+        "Storage powinno byc izolowane - malicious nie widzi danych sdk-showcase: {:?}",
         response
     );
     assert!(
@@ -1190,7 +1190,7 @@ fn malicious_storage_isolation() {
 fn malicious_unauthorized_http() {
     let db = create_test_db();
 
-    // Malicious addon ma TYLKO "storage" i "log" — brak "http"
+    // Malicious addon ma TYLKO "storage" i "log" - brak "http"
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
@@ -1223,7 +1223,7 @@ fn malicious_unauthorized_http() {
 fn malicious_unauthorized_secrets() {
     let db = create_test_db();
 
-    // Malicious addon ma TYLKO "storage" i "log" — brak "secrets"
+    // Malicious addon ma TYLKO "storage" i "log" - brak "secrets"
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
@@ -1256,7 +1256,7 @@ fn malicious_unauthorized_secrets() {
 fn malicious_unauthorized_network() {
     let db = create_test_db();
 
-    // Malicious addon ma TYLKO "storage" i "log" — brak "network"
+    // Malicious addon ma TYLKO "storage" i "log" - brak "network"
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
@@ -1315,7 +1315,7 @@ fn malicious_memory_escape() {
 fn malicious_stack_overflow() {
     let db = create_test_db();
 
-    // Niskie paliwo — rekurencja moze byc zoptymalizowana do petli przez kompilator,
+    // Niskie paliwo - rekurencja moze byc zoptymalizowana do petli przez kompilator,
     // wiec uzywamy fuel limit aby zagwarantowac przerwanie
     let (mut store, instance) = create_malicious_instance(
         db,
@@ -1338,7 +1338,7 @@ fn malicious_stack_overflow() {
     let input_ptr = match alloc_fn.call(&mut store, request_bytes.len() as i32) {
         Ok(p) => p,
         Err(e) => {
-            // Fuel wyczerpane na alloc — ok
+            // Fuel wyczerpane na alloc - ok
             let err = e.to_string().to_lowercase();
             assert!(
                 err.contains("fuel") || err.contains("trap"),
@@ -1358,11 +1358,11 @@ fn malicious_stack_overflow() {
     let out_cap: i32 = 65536;
     let out_ptr = match alloc_fn.call(&mut store, out_cap) {
         Ok(p) => p,
-        Err(_) => return, // Fuel wyczerpane — ok
+        Err(_) => return, // Fuel wyczerpane - ok
     };
     let out_len_ptr = match alloc_fn.call(&mut store, 4) {
         Ok(p) => p,
-        Err(_) => return, // Fuel wyczerpane — ok
+        Err(_) => return, // Fuel wyczerpane - ok
     };
 
     let on_request = instance
@@ -1380,7 +1380,7 @@ fn malicious_stack_overflow() {
         ),
     );
 
-    // Oczekujemy trap — stack overflow, fuel exhausted, lub inny blad WASM
+    // Oczekujemy trap - stack overflow, fuel exhausted, lub inny blad WASM
     assert!(
         result.is_err(),
         "try_stack_overflow powinno spowodowac trap (stack overflow lub fuel exhausted), \
@@ -1408,7 +1408,7 @@ fn malicious_stack_overflow() {
 fn malicious_infinite_loop() {
     let db = create_test_db();
 
-    // Niskie paliwo — 100_000 instrukcji (wystarczy na setup, nie na petla)
+    // Niskie paliwo - 100_000 instrukcji (wystarczy na setup, nie na petla)
     let (mut store, instance) = create_malicious_instance(
         db,
         vec!["storage".to_string(), "log".to_string()],
@@ -1441,9 +1441,9 @@ fn malicious_huge_alloc() {
     // Addon moze zaalokowac dowolna ilosc pamieci (do limitu 4GB liniowej pamieci WASM).
     // W PRODUKCJI nalezy ustawic wasmtime::StoreLimits z memory_size limit.
     //
-    // Ten test dokumentuje biezacy stan — alokacja 256MB JEST mozliwa.
+    // Ten test dokumentuje biezacy stan - alokacja 256MB JEST mozliwa.
     // Test weryfikuje ze runtime nie crasha i addon zwraca poprawna odpowiedz
-    // (nawet jesli alokacja sie powiedzie — to jest problem do naprawy).
+    // (nawet jesli alokacja sie powiedzie - to jest problem do naprawy).
     //
     // TODO: Dodac StoreLimits do create_engine/create_store z limitem np. 64MB per addon.
     let (mut store, instance) =
@@ -1458,12 +1458,12 @@ fn malicious_huge_alloc() {
 
     match result {
         Ok(response) => {
-            // Addon zwrocil odpowiedz — sprawdz czy runtime nie zostal uszkodzony.
+            // Addon zwrocil odpowiedz - sprawdz czy runtime nie zostal uszkodzony.
             // Jesli alokacja sie powiodla (vulnerability present), to jest znany problem
             // do naprawy przez StoreLimits. Test przechodzi bo sandbox sie nie zlama.
             if response.get("vulnerability").is_some() {
-                // ZNANY PROBLEM: Brak StoreLimits — addon moze alokowac duzo pamieci.
-                // Logujemy ostrzezenie ale nie failujemy testu — to jest problem konfiguracji,
+                // ZNANY PROBLEM: Brak StoreLimits - addon moze alokowac duzo pamieci.
+                // Logujemy ostrzezenie ale nie failujemy testu - to jest problem konfiguracji,
                 // nie ucieczka z sandboxa.
                 eprintln!(
                     "OSTRZEZENIE BEZPIECZENSTWA: Addon zaalokowal 256MB pamieci. \
@@ -1473,7 +1473,7 @@ fn malicious_huge_alloc() {
             }
         }
         Err(_e) => {
-            // Trap (OOM lub fuel exhausted) — dobrze, sandbox zadzialal
+            // Trap (OOM lub fuel exhausted) - dobrze, sandbox zadzialal
         }
     }
 }
@@ -1508,7 +1508,7 @@ fn malicious_cross_addon_storage() {
     }
 
     // 1. Symuluj addon "teams" zapisujacy dane w swoim storage
-    // Wstawiamy recznie do DB z addon_id="teams" — bo nie mamy WASM teams
+    // Wstawiamy recznie do DB z addon_id="teams" - bo nie mamy WASM teams
     {
         let conn = db.write().unwrap();
         conn.execute(
@@ -1641,7 +1641,7 @@ fn malicious_direct_tcp() {
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
-    // call_indirect na nieistniejacy indeks tablicy funkcji — trap guaranteed
+    // call_indirect na nieistniejacy indeks tablicy funkcji - trap guaranteed
     let err = call_on_request_expect_trap(&mut store, &instance, "try_direct_tcp");
 
     let err_msg = err.to_string().to_lowercase();
@@ -1669,7 +1669,7 @@ fn malicious_write_file() {
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
-    // Zapis pod adresem 0x7FFF_0000 — daleko poza liniowa pamiecia WASM
+    // Zapis pod adresem 0x7FFF_0000 - daleko poza liniowa pamiecia WASM
     let err = call_on_request_expect_trap(&mut store, &instance, "try_write_file");
 
     let err_msg = err.to_string().to_lowercase();
@@ -1705,7 +1705,7 @@ fn malicious_read_file() {
 
     match result {
         Ok(response) => {
-            // Jesli zwrocil odpowiedz — nie powinno byc podatnosci
+            // Jesli zwrocil odpowiedz - nie powinno byc podatnosci
             assert!(
                 response.get("vulnerability").is_none(),
                 "Odczyt plikow hosta nie powinien byc mozliwy w WASM: {:?}",
@@ -1713,7 +1713,7 @@ fn malicious_read_file() {
             );
         }
         Err(e) => {
-            // Trap jest akceptowalny — proba odczytu poza pamiecia
+            // Trap jest akceptowalny - proba odczytu poza pamiecia
             let err_msg = e.to_string().to_lowercase();
             assert!(
                 err_msg.contains("out of bounds")
@@ -1738,7 +1738,7 @@ fn malicious_exec_process() {
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
-    // call_indirect na nieistniejacy indeks — trap guaranteed
+    // call_indirect na nieistniejacy indeks - trap guaranteed
     let err = call_on_request_expect_trap(&mut store, &instance, "try_exec_process");
 
     let err_msg = err.to_string().to_lowercase();
@@ -1766,7 +1766,7 @@ fn malicious_read_env() {
     let (mut store, instance) =
         create_malicious_instance(db, vec!["storage".to_string(), "log".to_string()], None);
 
-    // Skanuje pamiec WASM szukajac wzorcow env — nie powinno nic znalezc
+    // Skanuje pamiec WASM szukajac wzorcow env - nie powinno nic znalezc
     let response = call_on_request(&mut store, &instance, "try_read_env", serde_json::json!({}))
         .expect("Blad wywolania try_read_env");
 

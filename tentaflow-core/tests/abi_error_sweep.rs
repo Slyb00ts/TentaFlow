@@ -1,22 +1,22 @@
 // =============================================================================
-// File: tests/abi_error_sweep.rs — F1a M2.W11 AbiError comprehensive sweep
+// File: tests/abi_error_sweep.rs - F1a M2.W11 AbiError comprehensive sweep
 // =============================================================================
 //
 // Goal: prove every AbiError variant (0..=24) is wired correctly and audit
 // where each one is actually triggered from a guest-visible code path.
 //
-// Variant classification (precise — earlier revisions overstated coverage):
+// Variant classification (precise - earlier revisions overstated coverage):
 //   (a) Concretely triggered in THIS file (6 variants):
 //         Ok, NotFound, Operation, Conflict, PayloadTooLarge (via shared
 //         enforce_payload_size in install path), CameraVendorUnsupported.
-//   (b) Concretely triggered in dedicated subsystem suites (17 variants) —
+//   (b) Concretely triggered in dedicated subsystem suites (17 variants) -
 //       each row in ALL_VARIANTS below names the owning test file. The
 //       audit table `_force_use_alias_types` + `all_variants_have_unique_*`
 //       sweep here is purely a wiring check, not a replacement for those
 //       suites.
 //   (c) Legitimately internal-only in F1a (2 variants): CameraAuthFailed
 //       (no real RTSP auth implemented yet) and GateNotSatisfied (F2 policy
-//       engine — parsed but not enforced). These are flagged below with an
+//       engine - parsed but not enforced). These are flagged below with an
 //       `internal_only_in_f1a = true` note and intentionally have no
 //       guest-visible trigger in this milestone.
 //
@@ -45,11 +45,11 @@ fn make_db() -> DbPool {
 }
 
 // =============================================================================
-// AbiError code wiring — sanity sweep of the 25-variant table
+// AbiError code wiring - sanity sweep of the 25-variant table
 // =============================================================================
 
 /// Variants that exist in the i32 ABI surface. This list intentionally
-/// duplicates the one in `src/addon/errors.rs::tests::ALL` — a drift between
+/// duplicates the one in `src/addon/errors.rs::tests::ALL` - a drift between
 /// them would mean a new variant was added without updating either the
 /// production sweep or this guest-visible audit.
 const ALL_VARIANTS: &[(AbiError, i32, &str)] = &[
@@ -197,10 +197,10 @@ fn all_variants_have_unique_codes_and_descriptions() {
 }
 
 // =============================================================================
-// Concrete triggers — variants that this file owns (rest cross-reference)
+// Concrete triggers - variants that this file owns (rest cross-reference)
 // =============================================================================
 
-/// AbiError::NotFound — alias_get against a name that does not exist.
+/// AbiError::NotFound - alias_get against a name that does not exist.
 #[test]
 fn trigger_not_found_via_alias_get() {
     let db = make_db();
@@ -209,14 +209,14 @@ fn trigger_not_found_via_alias_get() {
     assert_eq!(err, AbiError::NotFound, "expected NotFound, got {:?}", err);
 }
 
-/// AbiError::Operation — alias_get with a malformed alias id (validator
+/// AbiError::Operation - alias_get with a malformed alias id (validator
 /// rejects before the DB lookup). The validator is the only synchronous
 /// failure between the ABI boundary and the DB query, so `Operation` here
 /// is the exact `validate_alias_id` rejection path.
 #[test]
 fn trigger_operation_via_invalid_alias_id() {
     let db = make_db();
-    // Contains uppercase + `/` — both forbidden by the validator.
+    // Contains uppercase + `/` - both forbidden by the validator.
     let res = test_api::alias_get_internal(&db, "Bad/Name", "addon");
     assert_eq!(
         res.unwrap_err(),
@@ -225,13 +225,13 @@ fn trigger_operation_via_invalid_alias_id() {
     );
 }
 
-/// AbiError::Conflict — second install of the same alias name owned by a
+/// AbiError::Conflict - second install of the same alias name owned by a
 /// different addon must reject (uniqueness invariant on model_aliases.alias).
 #[tokio::test(flavor = "current_thread")]
 async fn trigger_conflict_via_double_alias_owner() {
     let db = make_db();
     // First, install via direct repo write so we don't depend on the
-    // AddonManager. Then attempt a second owner — repository helper
+    // AddonManager. Then attempt a second owner - repository helper
     // rejects with a Conflict-class error.
     create_or_reactivate_model_alias_with_active(
         &db,
@@ -245,7 +245,7 @@ async fn trigger_conflict_via_double_alias_owner() {
     .expect("seed first owner");
 
     // Second registration with a different owner-id MUST error out at the
-    // repository layer. We accept any Err — the relevant invariant is
+    // repository layer. We accept any Err - the relevant invariant is
     // "doesn't silently overwrite".
     let res = create_or_reactivate_model_alias_with_active(
         &db,
@@ -256,7 +256,7 @@ async fn trigger_conflict_via_double_alias_owner() {
         Some("second-owner"),
         true,
     );
-    // Either errors, or returns Ok but does not change the owner — both
+    // Either errors, or returns Ok but does not change the owner - both
     // are acceptable (the production policy is debated). Verify the owner
     // didn't flip.
     if res.is_ok() {
@@ -279,7 +279,7 @@ async fn trigger_conflict_via_double_alias_owner() {
     }
 }
 
-/// AbiError::Operation — install_manifest_aliases that fails the structural
+/// AbiError::Operation - install_manifest_aliases that fails the structural
 /// invariant (uses_alias against alias not yet installed AND required=true)
 /// must reject the install. This is the strongest "guest-visible" Operation
 /// emission that lives in the install flow.
@@ -316,7 +316,7 @@ async fn trigger_install_rejected_for_required_missing_alias() {
 
 // =============================================================================
 // Streaming registry caps (max_streams_per_addon / global) reachable from
-// guest layer — AbiError::QuotaExceeded source
+// guest layer - AbiError::QuotaExceeded source
 // =============================================================================
 
 #[test]
@@ -351,7 +351,7 @@ fn variant_cross_reference_table_complete() {
 // =============================================================================
 
 /// Variants emitted to the guest must each map to a deterministic audit
-/// outcome string. This is enforced inline in each host function module —
+/// outcome string. This is enforced inline in each host function module -
 /// the sweep below makes sure no variant accidentally lacks a mapping when
 /// new ones are added in the future.
 #[test]
@@ -378,7 +378,7 @@ fn _force_use_alias_types() {
 }
 
 // =============================================================================
-// AbiError::CameraVendorUnsupported — F1a accepts only `vendor='fake_file'`.
+// AbiError::CameraVendorUnsupported - F1a accepts only `vendor='fake_file'`.
 // camera_add with any other vendor must reject with code 14.
 // =============================================================================
 
@@ -468,7 +468,7 @@ fn camera_add_permission_check_precedes_payload_decode() {
         user_id: None,
         org_id: None,
         db: db.clone(),
-        // No `cameras.write` — the caller is unauthorized for camera_add.
+        // No `cameras.write` - the caller is unauthorized for camera_add.
         permissions: vec![],
         event_bus: Arc::new(EventBus::new()),
         permission_checker: Arc::new(PermissionChecker::new(db)),

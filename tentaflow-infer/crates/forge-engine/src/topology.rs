@@ -1,4 +1,4 @@
-// ===== File: topology.rs — karty w jednym nodzie i w wielu nodach =====
+// ===== File: topology.rs - karty w jednym nodzie i w wielu nodach =====
 //
 // `multi_gpu.rs` odpowiada na pytanie ILE pracy dostaje każda karta. Ten moduł
 // odpowiada na pytanie wcześniejsze i ważniejsze: KTÓRE karty wolno w ogóle
@@ -7,12 +7,12 @@
 // DLACZEGO TO JEST OSOBNA DECYZJA. Tensor parallel wymienia aktywacje DWA RAZY
 // na warstwę. Przy 65 warstwach to 130 wymian na token. Zmierzone na tej
 // maszynie: 6,45 us przez P2P między kartami w jednym nodzie, czyli 0,84 ms na
-// token — 5% czasu dekodowania, akceptowalne. Przez zwykłą sieć 10 GbE ta sama
-// wymiana to ~120 us, czyli 15,6 ms na token — WIĘCEJ niż całe liczenie.
+// token - 5% czasu dekodowania, akceptowalne. Przez zwykłą sieć 10 GbE ta sama
+// wymiana to ~120 us, czyli 15,6 ms na token - WIĘCEJ niż całe liczenie.
 //
 // Wniosek nie jest kwestią gustu, tylko arytmetyki: TP działa tam, gdzie łącze
 // jest szybkie (wewnątrz noda, RDMA), a między nodami po wolnym łączu jedyną
-// techniką, która się broni, jest pipeline — bo płaci JEDNĄ wymianę na granicę
+// techniką, która się broni, jest pipeline - bo płaci JEDNĄ wymianę na granicę
 // etapu zamiast dwóch na warstwę.
 //
 // Ten moduł NIE zawiera protokołu sieciowego. Zawiera model kosztu i decyzję,
@@ -21,12 +21,12 @@
 use crate::multi_gpu::{plan_split, DeviceCapability, SplitPlan, WorkKind, MIN_USEFUL_ROWS};
 use forge_types::{ForgeError, Result};
 
-/// Node w sensie maszyny. Karty w jednym nodzie łączy szyna, karty w różnych —
+/// Node w sensie maszyny. Karty w jednym nodzie łączy szyna, karty w różnych -
 /// sieć.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NodeId(pub u32);
 
-/// Adres jednej karty w całym klastrze. Karta jest zawsze w jakimś nodzie —
+/// Adres jednej karty w całym klastrze. Karta jest zawsze w jakimś nodzie -
 /// maszyna jednonodowa to po prostu klaster z jednym `NodeId`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkerId {
@@ -36,12 +36,12 @@ pub struct WorkerId {
 }
 
 /// Rodzaj łącza. Służy WYŁĄCZNIE do diagnostyki i do sensownej wartości
-/// startowej — decyzje zapadają na zmierzonych `bytes_per_s` i `latency_s`,
+/// startowej - decyzje zapadają na zmierzonych `bytes_per_s` i `latency_s`,
 /// nigdy na tym enumie. Inaczej powtórzylibyśmy błąd wnioskowania z nazwy
 /// sprzętu zamiast z pomiaru.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkClass {
-    /// Ta sama karta — wymiany nie ma.
+    /// Ta sama karta - wymiany nie ma.
     SameDevice,
     /// Dwie karty w jednym nodzie (P2P przez szynę albo przez host).
     IntraNode,
@@ -92,7 +92,7 @@ pub struct Worker {
 /// Karty klastra i zmierzone łącza między nimi.
 pub struct Topology {
     workers: Vec<Worker>,
-    /// Macierz `n x n`, wiersz-major. Symetryczna nie jest wymuszana — łącze
+    /// Macierz `n x n`, wiersz-major. Symetryczna nie jest wymuszana - łącze
     /// bywa niesymetryczne i lepiej to zachować niż uśrednić.
     links: Vec<Link>,
 }
@@ -115,7 +115,7 @@ impl Topology {
 
     /// Topologia jednonodowa: wszystkie karty w `NodeId(0)`, jedno wspólne
     /// łącze między każdą parą. To jest dzisiejszy przypadek dwóch kart w
-    /// jednej maszynie — ta sama struktura, nie osobna ścieżka.
+    /// jednej maszynie - ta sama struktura, nie osobna ścieżka.
     pub fn single_node(caps: &[DeviceCapability], intra: Link) -> Result<Self> {
         let workers = caps
             .iter()
@@ -166,7 +166,7 @@ pub struct LayerProfile {
     pub exchange_bytes: usize,
     /// Ile trwa warstwa na jednej karcie, bez podziału.
     pub layer_seconds: f64,
-    /// Liczba warstw modelu — potrzebna do kosztu pipeline'u.
+    /// Liczba warstw modelu - potrzebna do kosztu pipeline'u.
     pub layers: usize,
 }
 
@@ -180,7 +180,7 @@ const TP_OVERHEAD_BUDGET: f64 = 0.25;
 /// Czy warto dołożyć tę parę kart do wspólnego tensor parallel.
 ///
 /// Idealny podział między dwie równe karty skraca warstwę o połowę. Wymiana
-/// musi się zmieścić w ustalonym ułamku TEGO ZYSKU, nie całego czasu warstwy —
+/// musi się zmieścić w ustalonym ułamku TEGO ZYSKU, nie całego czasu warstwy -
 /// inaczej dokładalibyśmy kartę, która oddaje w komunikacji więcej, niż wnosi.
 pub fn tensor_parallel_viable(link: Link, profile: LayerProfile) -> bool {
     if link.class == LinkClass::SameDevice {
@@ -193,7 +193,7 @@ pub fn tensor_parallel_viable(link: Link, profile: LayerProfile) -> bool {
 
 /// Sposób, w jaki grupa kart dzieli między siebie pracę.
 ///
-/// Te warianty NIE są alternatywami tego samego — każdy trafia w inny reżim
+/// Te warianty NIE są alternatywami tego samego - każdy trafia w inny reżim
 /// łącza, a wybór wynika z pomiaru, nie z upodobania:
 ///
 /// | technika | wymian na warstwę | czego wymaga od łącza |
@@ -217,11 +217,11 @@ pub enum Technique {
     /// Model draftujący na słabszej karcie, weryfikujący na mocniejszej.
     /// Przez łącze idą SAME identyfikatory tokenów, więc pasmo i opóźnienie są
     /// bez znaczenia. Przyspiesza pojedynczy strumień przez spekulację, a nie
-    /// przez podział macierzy — i naturalnie pasuje do kart o różnej mocy.
+    /// przez podział macierzy - i naturalnie pasuje do kart o różnej mocy.
     SpeculativeSplit,
     /// Prefill dzielony po TOKENACH: każda karta liczy inny fragment promptu.
     /// Wymaga wymiany KV fragmentu (megabajty na warstwę), ale ta wymiana jest
-    /// ograniczona pasmem i daje się nałożyć na liczenie — opóźnienie łącza
+    /// ograniczona pasmem i daje się nałożyć na liczenie - opóźnienie łącza
     /// prawie nie gra roli. Dotyczy wyłącznie prefillu.
     SequenceParallel,
     /// Warstwy rozdzielone między etapy. Nie przyspiesza pojedynczego strumienia,
@@ -263,7 +263,7 @@ impl ExecutionPlan {
 }
 
 /// Ile FLOP-ów warstwy przypada na FFN. Dla architektur, które tu obsługujemy
-/// (SwiGLU, GQA), blok FFN to około dwóch trzecich mnożeń warstwy — więc TP
+/// (SwiGLU, GQA), blok FFN to około dwóch trzecich mnożeń warstwy - więc TP
 /// ograniczony do FFN oddaje jedną trzecią potencjalnego zysku, płacąc połową
 /// komunikacji.
 const FFN_SHARE_OF_LAYER: f64 = 2.0 / 3.0;
@@ -273,7 +273,7 @@ const FFN_SHARE_OF_LAYER: f64 = 2.0 / 3.0;
 ///
 /// Kolejność prób idzie od najbardziej dochodowej do najbardziej odpornej na
 /// słabe łącze. `SpeculativeSplit` jest tu ostatnią deską ratunku dla
-/// DEKODOWANIA, bo nie wymaga od łącza niczego — ale wymaga modelu
+/// DEKODOWANIA, bo nie wymaga od łącza niczego - ale wymaga modelu
 /// draftującego, więc wołający musi wiedzieć, czy nim dysponuje.
 pub fn choose_technique(
     link: Link,
@@ -312,7 +312,7 @@ pub fn parallel_share(technique: Technique) -> f64 {
     match technique {
         Technique::TensorParallel | Technique::SequenceParallel => 1.0,
         Technique::FfnTensorParallel => FFN_SHARE_OF_LAYER,
-        // Spekulacja nie dzieli warstwy — jej zysk bierze się z akceptacji
+        // Spekulacja nie dzieli warstwy - jej zysk bierze się z akceptacji
         // draftu i nie da się go wyrazić udziałem w mnożeniach.
         Technique::SpeculativeSplit => 0.0,
         Technique::Pipeline => 0.0,
@@ -324,7 +324,7 @@ pub fn parallel_share(technique: Technique) -> f64 {
 ///
 /// Karty trafiają do jednej grupy TP, jeśli łączy je łącze wystarczająco
 /// szybkie w OBIE strony. Grupowanie jest przechodnie (spójne składowe grafu
-/// szybkich łączy) — przy topologiach mieszanych, gdzie A-B i B-C są szybkie, a
+/// szybkich łączy) - przy topologiach mieszanych, gdzie A-B i B-C są szybkie, a
 /// A-C nie, daje to grupę zbyt optymistyczną. Nie zgaduję tu nic w drugą stronę:
 /// taka topologia wymaga pomiaru wszystkich par i świadomej decyzji, więc
 /// zwracam błąd zamiast cicho zbudować plan, który się nie spina.
@@ -395,7 +395,7 @@ pub fn plan_execution(
     }
 
     // Warstwy między etapami dzielimy tą samą proporcją mocy co wiersze wewnątrz
-    // etapu — grupa dwa razy mocniejsza bierze dwa razy więcej warstw, więc
+    // etapu - grupa dwa razy mocniejsza bierze dwa razy więcej warstw, więc
     // etapy trwają tyle samo i pipeline nie ma wąskiego gardła.
     let stage_caps: Vec<DeviceCapability> = groups
         .iter()
@@ -428,7 +428,7 @@ pub fn plan_execution(
 }
 
 /// Moc grupy jako całości: przepustowości się sumują, pamięć też. To jest
-/// przybliżenie od góry — zakłada, że TP wewnątrz grupy skaluje się liniowo.
+/// przybliżenie od góry - zakłada, że TP wewnątrz grupy skaluje się liniowo.
 /// Pętla korekty z `update_capability` i tak sprowadzi to do rzeczywistości.
 fn aggregate(topology: &Topology, members: &[usize], _kind: WorkKind) -> DeviceCapability {
     let mut stream = 0.0;
@@ -447,7 +447,7 @@ fn aggregate(topology: &Topology, members: &[usize], _kind: WorkKind) -> DeviceC
     }
 }
 
-/// Podział wierszy WEWNĄTRZ jednego etapu — to już zwykły `plan_split` na
+/// Podział wierszy WEWNĄTRZ jednego etapu - to już zwykły `plan_split` na
 /// kartach tego etapu.
 pub fn plan_stage_rows(
     topology: &Topology,
@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn ethernet_nie_uniesie_tensor_parallel() {
-        // 2 * 129 us wobec zysku 0,115 ms — narzut przekracza cały zysk.
+        // 2 * 129 us wobec zysku 0,115 ms - narzut przekracza cały zysk.
         assert!(!tensor_parallel_viable(ethernet(), profile()));
     }
 

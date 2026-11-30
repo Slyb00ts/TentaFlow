@@ -1,5 +1,5 @@
 // =============================================================================
-// File: lidar/voxel.rs — voxel downsampling + a voxel-hash local map for NN.
+// File: lidar/voxel.rs - voxel downsampling + a voxel-hash local map for NN.
 // Purpose: KISS-ICP uses a sparse voxel HASH (not a kd-tree) both to downsample a
 // scan to ~one point per voxel and as the local-map nearest-neighbour structure.
 // That keeps it allocation-light and dependency-free (no kd-tree crate). Geometry

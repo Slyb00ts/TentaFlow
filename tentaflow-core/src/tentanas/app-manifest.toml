@@ -1,5 +1,5 @@
 # =============================================================================
-# File: tentanas/app-manifest.toml — native app package for TentaNas (storage).
+# File: tentanas/app-manifest.toml - native app package for TentaNas (storage).
 # Registered into the addon_packages catalog at boot (source = "native");
 # the module itself is compiled into core, there is no wasm bundle.
 # One global instance: every supported node initializes its own tentanas.db
@@ -34,7 +34,7 @@ singleton = true
 routes = ["tentanas"]
 db_file = "tentanas.db"
 i18n_namespace = "tentanas"
-# Shares, targets and schedules keep serving while the app is disabled —
+# Shares, targets and schedules keep serving while the app is disabled -
 # disabling a dashboard app must never cut production storage.
 background_on_disable = true
 

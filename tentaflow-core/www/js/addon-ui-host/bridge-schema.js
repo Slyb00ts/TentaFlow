@@ -90,7 +90,7 @@ export const ACTION_REGISTRY = Object.freeze({
     },
   },
 
-  // Camera list — backend host fn not yet exposed via binary protocol.
+  // Camera list - backend host fn not yet exposed via binary protocol.
   // P1 returns EUNIMPL until a camera admin endpoint lands.
   'camera.list': {
     backend: 'unimpl',
@@ -111,7 +111,7 @@ export const ACTION_REGISTRY = Object.freeze({
     },
   },
 
-  // Vector search — backend lands in F1c-P3; P1 ships the schema so addon
+  // Vector search - backend lands in F1c-P3; P1 ships the schema so addon
   // authors can code against the final action contract.
   'vector.search': {
     backend: 'unimpl',

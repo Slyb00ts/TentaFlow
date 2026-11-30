@@ -15,13 +15,13 @@ pub use crate::meeting::flow_turn::ReverseCaller;
 
 /// Cache `meeting_key -> session_id` współdzielony przez wszystkie wywołania
 /// `persist_meeting_event`. Każdy MeetingEvent (TranscriptEntry, RosterSnapshot,
-/// BackendUpdate, …) trafia do reverse handlera setki razy w trakcie spotkania —
+/// BackendUpdate, …) trafia do reverse handlera setki razy w trakcie spotkania -
 /// `get_or_create_session` to synchroniczny rusqlite call (~5–30 ms). Cache redukuje
 /// to do ~50 ns DashMap hit po pierwszym uderzeniu w danej sesji.
 ///
 /// Wpisy są ważne do końca procesu (sesje nie są usuwane w trakcie życia routera).
 /// Gdy admin usunie meeting w GUI, wywołanie `invalidate_meeting_session` musi
-/// wyczyścić wpis — inaczej kolejny event z tym kluczem trafiłby na zerwany
+/// wyczyścić wpis - inaczej kolejny event z tym kluczem trafiłby na zerwany
 /// foreign-key. Obecnie żadna ścieżka produkcyjna nie kasuje sesji, więc helper
 /// czeka na podpięcie przy delete-meeting endpoint.
 fn meeting_session_cache() -> &'static DashMap<String, i64> {
@@ -30,7 +30,7 @@ fn meeting_session_cache() -> &'static DashMap<String, i64> {
 }
 
 /// Czyści wpis cache `meeting_key -> session_id`. Wołane przy usunięciu sesji
-/// z DB (delete meeting endpoint). Jeśli nic nie ma w cache — no-op.
+/// z DB (delete meeting endpoint). Jeśli nic nie ma w cache - no-op.
 pub fn invalidate_meeting_session(meeting_key: &str) {
     meeting_session_cache().remove(meeting_key);
 }
@@ -42,7 +42,7 @@ pub fn invalidate_meeting_session(meeting_key: &str) {
 /// the meeting it was spawned for, so every payload that names a meeting goes
 /// through `lookup_owned_session`, and every payload that would turn Core into
 /// an anonymous inference proxy (embeddings, vision, rerank, camera-cv, …) is
-/// refused outright — the bot has no use for them and they would run without a
+/// refused outright - the bot has no use for them and they would run without a
 /// user context, model ACL or quota.
 ///
 /// `Completion` and `PromptFetch` stay reachable because the meeting
@@ -140,7 +140,7 @@ pub async fn dispatch_reverse_request(
 
     // Codex R3b.7 H2: anti-loop. Forwarding peer carries hop count in
     // metadata (key `x-tentaflow-mesh-hop`). Refuse when we are at or
-    // past `MAX_HOP_COUNT` — A→B→A cycles would otherwise reset hop
+    // past `MAX_HOP_COUNT` - A→B→A cycles would otherwise reset hop
     // tracking on each node and run forever.
     if let Some(meta) = request.metadata.as_ref() {
         for (k, v) in meta {
@@ -158,7 +158,7 @@ pub async fn dispatch_reverse_request(
                             result: ModelResult::Error(ErrorInfo {
                                 error_type: ErrorType::InvalidRequest,
                                 message: format!(
-                                    "mesh hop limit {} reached — refusing re-forward",
+                                    "mesh hop limit {} reached - refusing re-forward",
                                     crate::services::runtime::context::MAX_HOP_COUNT
                                 ),
                                 details: None,
@@ -174,7 +174,7 @@ pub async fn dispatch_reverse_request(
 
     match request.payload {
         ModelPayload::Audio(audio_payload) => {
-            // Meeting context — bot dopisuje "meeting_id" do ModelRequest.metadata
+            // Meeting context - bot dopisuje "meeting_id" do ModelRequest.metadata
             // przy kazdym STT requescie. Router uzywa go jako klucza do
             // voice_temp_speakers i transcript_store.
             let meeting_id: Option<String> = request.metadata.as_ref().and_then(|kv| {
@@ -219,7 +219,7 @@ pub async fn dispatch_reverse_request(
                                         audio_result.model.clone(),
                                     ),
                                 );
-                                // Metrics only — a transcript is participant
+                                // Metrics only - a transcript is participant
                                 // speech and must not land in the log.
                                 info!(
                                     model = %audio_result.model,
@@ -231,7 +231,7 @@ pub async fn dispatch_reverse_request(
                     }
                     response
                 }
-                Err(e) => make_error_response(request_id, &format!("Blad routingu audio: {}", e)),
+                Err(e) => make_error_response(request_id, &format!("Błąd routingu audio: {}", e)),
             }
         }
 
@@ -250,7 +250,7 @@ pub async fn dispatch_reverse_request(
                             "router executor not wired for mesh-reverse chat",
                         );
                     };
-                    // §2.5 — the originating user stays on the initiator's
+                    // §2.5 - the originating user stays on the initiator's
                     // node; the acting identity here is the mesh peer.
                     let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
                         None,
@@ -258,7 +258,7 @@ pub async fn dispatch_reverse_request(
                         crate::flow_engine::dispatcher::FlowActor::system_component("mesh_peer"),
                     );
                     exec_ctx.hop_count = crate::services::runtime::context::MAX_HOP_COUNT;
-                    // EXEMPT-MESH-INBOUND (stage 3d v1.5): mesh reverse chat —
+                    // EXEMPT-MESH-INBOUND (stage 3d v1.5): mesh reverse chat -
                     // peer forwarduje request, my wykonujemy direct executor
                     // żeby zachować ultra-low latency LAN budżet. Flow żyje
                     // po stronie inicjatora (Node A), peer = remote backend
@@ -272,7 +272,7 @@ pub async fn dispatch_reverse_request(
                             Err(e) => {
                                 return make_error_response(
                                     request_id,
-                                    &format!("Blad chat completion: {}", e),
+                                    &format!("Błąd chat completion: {}", e),
                                 );
                             }
                         };
@@ -335,12 +335,12 @@ pub async fn dispatch_reverse_request(
                 .await
             {
                 Ok(response) => response,
-                Err(e) => make_error_response(request_id, &format!("Blad embeddings: {}", e)),
+                Err(e) => make_error_response(request_id, &format!("Błąd embeddings: {}", e)),
             }
         }
 
         ModelPayload::PromptFetch(req) => {
-            // Kontener (np. meeting-bot) pobiera treść promptu z DB routera —
+            // Kontener (np. meeting-bot) pobiera treść promptu z DB routera -
             // jedno źródło prawdy zamiast kopiowania seed-a po stronie obrazu.
             let Some(ref pool) = router.db else {
                 return make_error_response(request_id, "PromptFetch: router bez DB");
@@ -359,14 +359,14 @@ pub async fn dispatch_reverse_request(
             // Zachowujemy kopie do live broadcastu przed move do persist.
             // Persist moze nie zapisywac danego wariantu do DB (TranscriptEntry,
             // RosterSnapshot, BackendUpdate tylko logują), ale broadcastujemy
-            // WSZYSTKIE — GUI potrzebuje pełnego stream'u do live view.
+            // WSZYSTKIE - GUI potrzebuje pełnego stream'u do live view.
             let live_event = tentaflow_protocol::MeetingLiveEvent {
                 meeting_key: event.meeting_key.clone(),
                 timestamp_ms: event.timestamp_ms,
                 payload: event.payload.clone(),
             };
             // VideoFrame wyzwala vision pipeline (face → emotion + age/gender)
-            // — wynik leci jako osobny event `ParticipantAttributes` na ten
+            // - wynik leci jako osobny event `ParticipantAttributes` na ten
             // sam broadcast bus. Pipeline ma własny throttle 1 inf/2s per
             // uczestnik, więc bezpiecznie wołamy go na każdy frame.
             if let tentaflow_protocol::MeetingEventPayload::VideoFrame {
@@ -413,36 +413,36 @@ pub async fn dispatch_reverse_request(
         ModelPayload::Rerank(ref rerank_payload) => {
             match router.route_rerank_via_quic(rerank_payload).await {
                 Ok(response) => response,
-                Err(e) => make_error_response(request_id, &format!("Blad rerank: {}", e)),
+                Err(e) => make_error_response(request_id, &format!("Błąd rerank: {}", e)),
             }
         }
 
-        // Documents (typed surface `/v1/infer`, detektory struktury) — peer bez
+        // Documents (typed surface `/v1/infer`, detektory struktury) - peer bez
         // lokalnego serwisu Documents forwarduje obraz strony w DocumentInferPayload.
         // Mesh hop binarny (image_bytes serde_bytes); route_documents_via_protocol
         // gada z lokalnym serwisem przez REST `/v1/infer`. Fundament flow-ingestu RAG.
         ModelPayload::Documents(ref documents_payload) => {
             match router.route_documents_via_protocol(documents_payload).await {
                 Ok(response) => response,
-                Err(e) => make_error_response(request_id, &format!("Blad documents: {}", e)),
+                Err(e) => make_error_response(request_id, &format!("Błąd documents: {}", e)),
             }
         }
 
-        // Vision-chat (VLM przez /v1/chat/completions, np. nemotron-parse) — peer
+        // Vision-chat (VLM przez /v1/chat/completions, np. nemotron-parse) - peer
         // forwarduje obraz strony w VisionPayload. Bez tego ramienia parse PDF z
         // węzła bez lokalnego modelu vision padał (catch-all). Mesh hop binarny;
         // route_vision_via_protocol gada z lokalnym serwisem przez REST.
         ModelPayload::Vision(ref vision_payload) => {
             match router.route_vision_via_protocol(vision_payload).await {
                 Ok(response) => response,
-                Err(e) => make_error_response(request_id, &format!("Blad vision: {}", e)),
+                Err(e) => make_error_response(request_id, &format!("Błąd vision: {}", e)),
             }
         }
 
-        // CameraCv (typed surface, operacje CV na klatkach z kamer) — peer bez
+        // CameraCv (typed surface, operacje CV na klatkach z kamer) - peer bez
         // lokalnego modelu CV forwarduje klatki w CameraCvPayload (serde_bytes,
         // mesh hop binarny). Wykonujemy przez executor z hop_count na limicie
-        // (jak ramię Completion) — resolver trafi Local(Embedded) na tym węźle,
+        // (jak ramię Completion) - resolver trafi Local(Embedded) na tym węźle,
         // a ewentualna próba re-forwardu pada na hop-limit zamiast krążyć A→B→A.
         ModelPayload::CameraCv(ref cv_payload) => {
             let Some(executor) = router.executor() else {
@@ -453,7 +453,7 @@ pub async fn dispatch_reverse_request(
             };
             match build_camera_cv_request(cv_payload) {
                 Ok(cv_request) => {
-                    // §2.5 — the originating user stays on the initiator's
+                    // §2.5 - the originating user stays on the initiator's
                     // node; the acting identity here is the mesh peer.
                     let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
                         None,
@@ -468,7 +468,7 @@ pub async fn dispatch_reverse_request(
                             metrics: None,
                         },
                         Err(e) => {
-                            make_error_response(request_id, &format!("Blad camera-cv: {}", e))
+                            make_error_response(request_id, &format!("Błąd camera-cv: {}", e))
                         }
                     }
                 }
@@ -479,7 +479,7 @@ pub async fn dispatch_reverse_request(
         _ => make_error_response(
             request_id,
             &format!(
-                "Nieobslugiwany typ payload w reverse request: {:?}",
+                "Nieobsługiwany typ payload w reverse request: {:?}",
                 std::mem::discriminant(&request.payload)
             ),
         ),
@@ -547,7 +547,7 @@ fn build_chat_request(
 
 /// Buduje lokalny `CameraCvRequest` z mesh-owego `CameraCvPayload`.
 /// Klatki Rgb24 przechodzą wprost do `Arc<[u8]>` (jedna kopia z bufora CBOR);
-/// Jpeg jest dekodowany do RGB24 crate'em `image` — wymiary bierzemy z
+/// Jpeg jest dekodowany do RGB24 crate'em `image` - wymiary bierzemy z
 /// dekodera, nie z pól payloadu.
 fn build_camera_cv_request(
     payload: &tentaflow_protocol::CameraCvPayload,
@@ -580,10 +580,10 @@ fn build_camera_cv_request(
 
 /// Twardy limit rozmiaru pojedynczej zdekodowanej klatki RGB przychodzącej
 /// z mesh: 1080p RGB to ~6.2 MB, więc 32 MiB to bezpieczny sufit dla
-/// pojedynczej ramki — większe wymiary to błędny lub złośliwy payload.
+/// pojedynczej ramki - większe wymiary to błędny lub złośliwy payload.
 const MAX_CV_RGB_BYTES: usize = 32 * 1024 * 1024;
 
-/// Liczy rozmiar bufora RGB24 (`width * height * 3`) dla klatki z mesh —
+/// Liczy rozmiar bufora RGB24 (`width * height * 3`) dla klatki z mesh -
 /// to granica zdalnego inputu, więc odrzuca wymiary zerowe, przepełnienie
 /// mnożenia (`checked_mul`) i przekroczenie `MAX_CV_RGB_BYTES`.
 fn checked_cv_rgb_bytes(width: u32, height: u32) -> std::result::Result<usize, String> {
@@ -598,13 +598,13 @@ fn checked_cv_rgb_bytes(width: u32, height: u32) -> std::result::Result<usize, S
         .and_then(|px| px.checked_mul(3))
         .ok_or_else(|| {
             format!(
-                "camera-cv: wymiary klatki {}x{} przepelniaja usize",
+                "camera-cv: wymiary klatki {}x{} przepełniają usize",
                 width, height
             )
         })?;
     if bytes > MAX_CV_RGB_BYTES {
         return Err(format!(
-            "camera-cv: klatka {}x{} ({} bajtow RGB) przekracza limit {} bajtow",
+            "camera-cv: klatka {}x{} ({} bajtów RGB) przekracza limit {} bajtów",
             width, height, bytes, MAX_CV_RGB_BYTES
         ));
     }
@@ -627,7 +627,7 @@ fn decode_cv_frame(
             let expected = checked_cv_rgb_bytes(frame.width, frame.height)?;
             if frame.data.len() != expected {
                 return Err(format!(
-                    "camera-cv: klatka Rgb24 {}x{} wymaga {} bajtow, otrzymano {}",
+                    "camera-cv: klatka Rgb24 {}x{} wymaga {} bajtów, otrzymano {}",
                     frame.width,
                     frame.height,
                     expected,
@@ -641,13 +641,13 @@ fn decode_cv_frame(
             })
         }
         CvFrameEncoding::Jpeg => {
-            // Wymiary z samego nagłówka JPEG, bez dekodowania pikseli —
+            // Wymiary z samego nagłówka JPEG, bez dekodowania pikseli -
             // limit rozmiaru musi zadziałać ZANIM zaalokujemy bufor RGB.
             let (header_w, header_h) = image::ImageReader::new(std::io::Cursor::new(&frame.data))
                 .with_guessed_format()
-                .map_err(|e| format!("camera-cv: odczyt naglowka JPEG nieudany: {}", e))?
+                .map_err(|e| format!("camera-cv: odczyt nagłówka JPEG nieudany: {}", e))?
                 .into_dimensions()
-                .map_err(|e| format!("camera-cv: wymiary z naglowka JPEG nieudane: {}", e))?;
+                .map_err(|e| format!("camera-cv: wymiary z nagłówka JPEG nieudane: {}", e))?;
             checked_cv_rgb_bytes(header_w, header_h)?;
             let img = image::load_from_memory_with_format(&frame.data, image::ImageFormat::Jpeg)
                 .map_err(|e| format!("camera-cv: dekodowanie JPEG nieudane: {}", e))?
@@ -664,7 +664,7 @@ fn decode_cv_frame(
 
 /// Streaming reverse dispatch. `caller` identifies the sidecar that opened the
 /// stream (set by the per-service reverse listener); mesh forward handlers
-/// pass `None`, which keeps `FlowInvoke` — a meeting-bot-only payload —
+/// pass `None`, which keeps `FlowInvoke` - a meeting-bot-only payload -
 /// unreachable from a peer node.
 pub async fn dispatch_reverse_stream_request(
     router: &Router,
@@ -731,7 +731,7 @@ pub async fn dispatch_reverse_stream_request(
     };
 
     // Diagnostic anchor: every mesh-forwarded chat stream logs which model it
-    // asked for and how it ended on THIS node — without it, errors travel back
+    // asked for and how it ended on THIS node - without it, errors travel back
     // to the initiator as opaque strings and the serving node leaves no trace.
     tracing::info!(
         target: "mesh::reverse",
@@ -760,11 +760,11 @@ pub async fn dispatch_reverse_stream_request(
 
     // Mesh reverse stream = the INITIATOR's flow already ran; its llm node
     // forwarded a model call here. A RAW model MUST stream straight from the
-    // backend on this node — no flow re-entry, no is_default "Default Chat"
+    // backend on this node - no flow re-entry, no is_default "Default Chat"
     // fallback, no hidden PII redaction (all of which live only inside the
     // flow-engine path of route_chat_completion_stream). The forwarding node
     // owns the flow; this node provides raw model compute only. Only a model
-    // that IS an explicit published flow on this node runs as a flow — the
+    // that IS an explicit published flow on this node runs as a flow - the
     // forwarded name resolves to that flow's definition, which is what the model
     // means. `model_resolves_to_flow` is true ONLY for an explicit Flow catalog
     // entry, never for the is_default fallback, so it is the exact raw-vs-flow
@@ -826,7 +826,7 @@ pub async fn dispatch_reverse_stream_request(
             );
             return;
         };
-        // §2.5 — the originating user stays on the initiator's node; the
+        // §2.5 - the originating user stays on the initiator's node; the
         // acting identity here is the mesh peer.
         let mut exec_ctx = crate::services::runtime::context::ExecutionContext::new(
             None,
@@ -869,7 +869,7 @@ pub async fn dispatch_reverse_stream_request(
                         request_id: request_id.clone(),
                         chunk: StreamChunkType::Error(ErrorInfo {
                             error_type: ErrorType::InternalError,
-                            message: format!("Completion stream blad: {}", e),
+                            message: format!("Completion stream błąd: {}", e),
                             details: None,
                         }),
                     },
@@ -893,7 +893,7 @@ pub async fn dispatch_reverse_stream_request(
 }
 
 /// Map one local OpenAI backend chunk onto 0..n wire chunks. Thinking must ride
-/// its own `ReasoningDelta` variant — the requester maps it back onto
+/// its own `ReasoningDelta` variant - the requester maps it back onto
 /// `delta.reasoning_content` (routing::stream_helpers), so folding it into
 /// `TextDelta` would corrupt both channels. Split out of the reverse-stream
 /// loop so the mapping stays unit-testable without a Router.
@@ -980,13 +980,13 @@ fn handle_prompt_fetch(
                 req.prompt_id, req.language
             ),
         ),
-        Err(e) => make_error_response(request_id, &format!("PromptFetch: blad DB: {}", e)),
+        Err(e) => make_error_response(request_id, &format!("PromptFetch: błąd DB: {}", e)),
     }
 }
 
 /// Resolvuje `meeting_key` do `session_id` przez cache; przy miss woła
 /// `get_or_create_session` (synchroniczne rusqlite) i zapisuje wynik.
-/// Wołane wyłącznie z wariantów które faktycznie zapisują do DB —
+/// Wołane wyłącznie z wariantów które faktycznie zapisują do DB -
 /// pure-broadcast warianty (TranscriptEntry/RosterSnapshot) pomijają to
 /// całkiem i nie obciążają SQLite.
 fn resolve_session_id_cached(
@@ -1012,7 +1012,7 @@ fn resolve_session_id_cached(
 /// logike bez budowania calego Routera (Router + QUIC + mesh to ciezkie setup).
 ///
 /// Każdy wariant decyduje sam, czy potrzebuje `session_id`. Warianty które
-/// tylko logują (TranscriptEntry, RosterSnapshot) nie odpytują DB w ogóle —
+/// tylko logują (TranscriptEntry, RosterSnapshot) nie odpytują DB w ogóle -
 /// SQLite hit dla setek per-meeting eventów byłby pasożytniczy. Warianty
 /// zapisujące (Summary, ActionItems, Backend, Lifecycle) idą przez
 /// `resolve_session_id_cached`, więc po pierwszym evencie sesja siedzi
@@ -1067,7 +1067,7 @@ fn persist_meeting_event(
         // TranscriptEntry nie jest persistowany tym handlerem: chunki transkryptu
         // trafiają do DB osobną ścieżką (STT ModelRequest z metadata meeting_id →
         // transcript_store). Ten wariant istnieje wyłącznie po to, żeby dashboard
-        // dostał live broadcast — broadcast woła caller z `meeting_key`, więc
+        // dostał live broadcast - broadcast woła caller z `meeting_key`, więc
         // `session_id` nie jest tu potrzebny i pomijamy SQLite hit całkowicie.
         MeetingEventPayload::TranscriptEntry {
             speaker_id,
@@ -1087,7 +1087,7 @@ fn persist_meeting_event(
         }
         // RosterSnapshot: brak tabeli participants per-session. Roster to stan
         // runtime'owy trzymany w pamięci bota i broadcastowany live. Zapis do
-        // DB nie jest potrzebny — rekonstrukcja możliwa z transcript_entries
+        // DB nie jest potrzebny - rekonstrukcja możliwa z transcript_entries
         // (DISTINCT speaker_name). Pomijamy session resolve.
         MeetingEventPayload::RosterSnapshot { entries } => {
             info!(
@@ -1095,7 +1095,7 @@ fn persist_meeting_event(
                 event.meeting_key,
                 entries.len()
             );
-            // Per-entry trace — debug-level zeby zweryfikowac ze speaker_id
+            // Per-entry trace - debug-level zeby zweryfikowac ze speaker_id
             // i nazwa rzeczywiscie sa w payload (frontend filtrowal entries
             // bez speakerId i nigdy nie pokazywal listy uczestnikow).
             for e in entries.iter() {
@@ -1171,12 +1171,12 @@ fn persist_meeting_event(
                 session_id, stt_model, tts_model, summarization_model, diarization_model
             );
         }
-        // Lifecycle stage z bota — persistuje do meeting_sessions.lifecycle_stage
+        // Lifecycle stage z bota - persistuje do meeting_sessions.lifecycle_stage
         // żeby reload GUI w trakcie joiningu zobaczył aktualny etap bez zależności
         // od tego, czy WSS broadcast już trafił. Broadcast i tak idzie równolegle
         // przez publish() w callerze.
         // VideoFrame: per-uczestnik klatka wideo do live broadcastu. Nie
-        // persistujemy do DB — frames lecą wyłącznie do dashboard subscribers
+        // persistujemy do DB - frames lecą wyłącznie do dashboard subscribers
         // przez ten sam kanał co pozostałe MeetingEventPayload (publish() w
         // callerze). Trzymanie histori klatek w SQLite zalałoby bazę
         // (1 fps × 320x180 JPEG q=0.6 ≈ 15 KB → 54 MB / godzinę / uczestnika).
@@ -1186,7 +1186,7 @@ fn persist_meeting_event(
             ts_ms,
             jpeg,
         } => {
-            // VideoFrame leci 1 fps per uczestnik — info-level spamowal logi.
+            // VideoFrame leci 1 fps per uczestnik - info-level spamowal logi.
             // Debug zostawiony zeby diagnozowac pipeline gdy potrzeba.
             tracing::debug!(
                 "MeetingEvent VideoFrame: meeting_key={} participant={} name={:?} ts_ms={} bytes={}",
@@ -1200,7 +1200,7 @@ fn persist_meeting_event(
         // ParticipantAttributes: w obecnym pipeline emitowany WYŁĄCZNIE przez
         // `routing::video_pipeline` po inferencji vision modeli, czyli nigdy
         // nie wpada tutaj jako reverse request od bota. Branch zachowany
-        // wyłącznie dla wyczerpania match'a — bot nie pcha takich eventów,
+        // wyłącznie dla wyczerpania match'a - bot nie pcha takich eventów,
         // a debug log byłby logiem-fantomem.
         MeetingEventPayload::ParticipantAttributes { participant_id, .. } => {
             debug!(
@@ -1574,7 +1574,7 @@ mod tests {
     #[test]
     fn decode_cv_frame_jpeg_ponad_limit_odrzucony_z_naglowka() {
         // JPEG o wymiarach przekraczajacych MAX_CV_RGB_BYTES musi zostac
-        // odrzucony na podstawie naglowka — przed pelnym dekodowaniem
+        // odrzucony na podstawie naglowka - przed pelnym dekodowaniem
         let mut jpeg_buf = Vec::new();
         {
             use image::ImageEncoder;
@@ -1613,7 +1613,7 @@ mod tests {
 
     #[test]
     fn build_chat_request_single_message() {
-        // Jedna wiadomosc — minimalna poprawna konfiguracja
+        // Jedna wiadomosc - minimalna poprawna konfiguracja
         let payload = CompletionPayload {
             model: "meeting-bot".to_string(),
             prompt: None,
@@ -1755,7 +1755,7 @@ mod tests {
     }
 
     // A sidecar pushing an event onto somebody else's meeting is an injection
-    // attempt: the meeting exists (or not) — either way it is not this bot's.
+    // attempt: the meeting exists (or not) - either way it is not this bot's.
     #[tokio::test]
     async fn sidecar_meeting_event_for_foreign_meeting_is_refused() {
         let (router, db) = policy_router();
@@ -1781,7 +1781,7 @@ mod tests {
         );
     }
 
-    // Its own meeting still works — the gate is ownership, not a blanket ban.
+    // Its own meeting still works - the gate is ownership, not a blanket ban.
     #[tokio::test]
     async fn sidecar_meeting_event_for_own_meeting_is_accepted() {
         let (router, db) = policy_router();
@@ -1900,7 +1900,7 @@ mod tests {
     #[test]
     fn persist_handler_summary_insert_row() {
         let db = setup_test_db();
-        // Sesja musi istniec zanim wstawimy summary — get_or_create utworzy.
+        // Sesja musi istniec zanim wstawimy summary - get_or_create utworzy.
         let event = MeetingEventData {
             meeting_key: "m-summary-1".to_string(),
             timestamp_ms: 1_700_000_000_000,
@@ -1931,7 +1931,7 @@ mod tests {
     #[test]
     fn persist_handler_action_items_upsert_dedup() {
         let db = setup_test_db();
-        // Dwa razy ten sam owner+task — powinno byc dedup po content_hash.
+        // Dwa razy ten sam owner+task - powinno byc dedup po content_hash.
         let event1 = MeetingEventData {
             meeting_key: "m-actions-1".to_string(),
             timestamp_ms: 1,
@@ -1952,7 +1952,7 @@ mod tests {
         };
         persist_meeting_event(&db, event1).expect("persist 1");
 
-        // Ponowny push tych samych owner+task — nie tworzy duplikatow.
+        // Ponowny push tych samych owner+task - nie tworzy duplikatow.
         let event2 = MeetingEventData {
             meeting_key: "m-actions-1".to_string(),
             timestamp_ms: 2,
@@ -2019,7 +2019,7 @@ mod tests {
     #[test]
     fn prompt_fetch_handler_falls_back_to_pl_when_language_missing() {
         let db = setup_test_db();
-        // `it` nie jest seedowany — `find_prompt` ma zwrocic wariant `pl`.
+        // `it` nie jest seedowany - `find_prompt` ma zwrocic wariant `pl`.
         let resp = handle_prompt_fetch(
             &db,
             "rid-2".to_string(),
@@ -2063,7 +2063,7 @@ mod tests {
     #[test]
     fn persist_handler_unknown_meeting_key_creates_session() {
         let db = setup_test_db();
-        // Klucz ktorego nie ma w DB — handler ma utworzyc nowa sesje idle.
+        // Klucz ktorego nie ma w DB - handler ma utworzyc nowa sesje idle.
         let event = MeetingEventData {
             meeting_key: "m-new-key".to_string(),
             timestamp_ms: 42,
@@ -2088,7 +2088,7 @@ mod tests {
     }
 
     // Handler musi akceptować TranscriptEntry bez błędu i nie wpisywać niczego do
-    // DB — persist chunków leci przez transcript_store, a sam wariant istnieje
+    // DB - persist chunków leci przez transcript_store, a sam wariant istnieje
     // wyłącznie dla live broadcastu. Po optymalizacji R-3/R-4 handler nawet nie
     // resolvuje session_id (skip SQLite hit dla setek per-meeting eventów).
     #[test]
@@ -2111,7 +2111,7 @@ mod tests {
         };
         persist_meeting_event(&db, event).expect("persist transcript entry");
 
-        // TranscriptEntry NIE tworzy session row — meeting_sessions zostaje puste
+        // TranscriptEntry NIE tworzy session row - meeting_sessions zostaje puste
         // dopóki nie przyjdzie wariant zapisujący (Summary, ActionItems, …) albo
         // STT chunk (transcript_store).
         let sid_opt =
@@ -2122,10 +2122,10 @@ mod tests {
         );
     }
 
-    // RosterSnapshot: handler nie persistuje nigdzie — sprawdzamy że nie
+    // RosterSnapshot: handler nie persistuje nigdzie - sprawdzamy że nie
     // zwraca błędu i nie dotyka SQLite (po optymalizacji R-3/R-4 pomijamy
     // session resolve całkowicie). Snapshot z N entries traktujemy tak samo
-    // jak pojedynczy event — koszt persist O(0) niezależnie od N.
+    // jak pojedynczy event - koszt persist O(0) niezależnie od N.
     #[test]
     fn persist_handler_roster_snapshot_is_noop_and_skips_session_resolve() {
         let db = setup_test_db();
@@ -2199,7 +2199,7 @@ mod tests {
         let real_sid = cached.unwrap();
 
         // Kasujemy sesję bezpośrednio z DB (cascade FK usunie summary). Cache
-        // nadal trzyma stary id — gdyby handler szedł do DB, get_or_create_session
+        // nadal trzyma stary id - gdyby handler szedł do DB, get_or_create_session
         // utworzyłby nowe id. Jeśli używa cache, drugi insert poleci na stare id
         // i FK error potwierdzi cache hit.
         {
@@ -2232,7 +2232,7 @@ mod tests {
     }
 
     // Po `invalidate_meeting_session` kolejny event musi ponownie odpytać DB
-    // i utworzyć/znaleźć sesję — czyli faktycznie zapisać do meeting_sessions.
+    // i utworzyć/znaleźć sesję - czyli faktycznie zapisać do meeting_sessions.
     #[test]
     fn meeting_session_cache_invalidate_forces_db_resolve() {
         let db = setup_test_db();
@@ -2251,7 +2251,7 @@ mod tests {
         persist_meeting_event(&db, event1).expect("first persist");
         let sid_first = meeting_session_cache().get(key).map(|v| *v).unwrap();
 
-        // Kasujemy sesję i invalidujemy cache — kolejny event musi utworzyć nowy
+        // Kasujemy sesję i invalidujemy cache - kolejny event musi utworzyć nowy
         // wpis w meeting_sessions z nowym id i odświeżyć cache.
         {
             let conn = db.write().unwrap();

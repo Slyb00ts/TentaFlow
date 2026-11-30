@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/privacy.rs — GPU privacy probe
+// File: services/camera_ingest/privacy.rs - GPU privacy probe
 // =============================================================================
 //
 // Anonymizes a camera's frames on the GPU before ANY consumer sees them: the
@@ -10,8 +10,8 @@
 // Per frame, synchronously on the streaming thread (a few ms on GB10 against a
 // 40 ms frame budget at 25 fps):
 //   1. map the NVDEC surface in place (device NV12, no download),
-//   2. run BOTH detectors on THIS frame — YOLOX-tiny for persons and YuNet for
-//      faces — so a person entering the picture is covered in the very frame
+//   2. run BOTH detectors on THIS frame - YOLOX-tiny for persons and YuNet for
+//      faces - so a person entering the picture is covered in the very frame
 //      they appear (no prediction, no delay),
 //   3. pixelate every face, every person's head region (top of the box +
 //      margin: covers heads seen from behind or too small for the face model)
@@ -22,7 +22,7 @@
 //
 // Fail-closed: when a frame cannot be analysed by both detectors (a model not
 // installed yet, a forward error) the WHOLE frame is pixelated; when it cannot
-// even be mapped it is dropped. A frame never leaves unprocessed. The GPU path is the only one — a
+// even be mapped it is dropped. A frame never leaves unprocessed. The GPU path is the only one - a
 // host without it refuses the camera (`webrtc_source::link_privacy_branch`).
 //
 // Head boxes and person boxes are personal data: nothing here logs them, only
@@ -53,7 +53,7 @@ use crate::vision::{detector_coco, face_yunet};
 const HEAD_OF_BODY: f32 = 0.16;
 /// Head height as a fraction of the box WIDTH, used when the box is cut off by
 /// the bottom of the frame (a person close to a low robot camera): the visible
-/// height then says nothing about the head, but the shoulders still do — a
+/// height then says nothing about the head, but the shoulders still do - a
 /// head is about half the shoulder width tall.
 const HEAD_OF_SHOULDERS: f32 = 0.55;
 /// A box whose bottom edge is this close to the frame's bottom is cut off.
@@ -69,7 +69,7 @@ const REGION_MIN_PX: f32 = 24.0;
 /// are found by YuNet on their own, so a person box only matters for a head the
 /// face detector cannot see (turned away, profile, far): 0.35 keeps those while
 /// dropping the chair legs, jackets and shadows a low robot camera turns into
-/// "people" at 0.2 — and a false positive now costs one head-sized square.
+/// "people" at 0.2 - and a false positive now costs one head-sized square.
 const PRIVACY_PERSON_SCORE: f32 = 0.35;
 /// Person score for what is SHOWN as a detection. The overlay is a statement to
 /// the operator ("there is a person"), not a safety margin, so it only carries
@@ -427,7 +427,7 @@ pub(super) fn head_region(bbox: [f32; 4], width: u32, height: u32) -> BlurRect {
 }
 
 /// What gets pixelated in one frame. A detected face is pixelated as the face
-/// itself — its person's head estimate is then redundant and much larger, which
+/// itself - its person's head estimate is then redundant and much larger, which
 /// is what made the blur cover shoulders and chest. A person WITHOUT a detected
 /// face (turned away, in profile, too small for the face detector) still gets
 /// its head estimate: the face detector missing a face must never leak one.
@@ -466,7 +466,7 @@ fn face_region(bbox: [f32; 4], width: u32, height: u32) -> BlurRect {
 }
 
 /// `bbox` (normalized `[x, y, w, h]`) in luma pixels, widened by `REGION_MARGIN`
-/// on every side and never smaller than `REGION_MIN_PX`. Sizes round up — a
+/// on every side and never smaller than `REGION_MIN_PX`. Sizes round up - a
 /// region may only err towards covering more. The mosaic clamps to the frame.
 fn expanded_region(bbox: [f32; 4], width: u32, height: u32) -> BlurRect {
     let (fw, fh) = (width as f32, height as f32);
@@ -516,7 +516,7 @@ mod tests {
     }
 
     /// A standing person: the head estimate is a head-sized square at the top
-    /// centre — not the whole top of the silhouette, which covered shoulders
+    /// centre - not the whole top of the silhouette, which covered shoulders
     /// and chest.
     #[test]
     fn a_standing_persons_head_region_is_head_sized() {

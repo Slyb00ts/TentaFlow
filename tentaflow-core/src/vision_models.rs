@@ -73,7 +73,7 @@ const HSEMOTION: (&str, &str) = (
 );
 
 /// Buduje progress callback emitujący do `LogSink::progress` w fazie
-/// `downloading-vision`. `LogSink: Clone` — closure capture przez move.
+/// `downloading-vision`. `LogSink: Clone` - closure capture przez move.
 fn progress_for_sink(sink: LogSink, label: String) -> ProgressFn {
     Box::new(move |downloaded: u64, total: u64, _label: &str| {
         let pct: u8 = if total > 0 {
@@ -198,7 +198,7 @@ async fn ensure_scrfd_async(log_sink: Option<&LogSink>) -> Option<PathBuf> {
         }
     }
 
-    // Ekstrakcja synchroniczna — zip jest mały (≈30 MB) i szybko się rozpakuje.
+    // Ekstrakcja synchroniczna - zip jest mały (≈30 MB) i szybko się rozpakuje.
     let zip_bytes = std::fs::read(&zip_path).ok()?;
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).ok()?;
     for i in 0..archive.len() {

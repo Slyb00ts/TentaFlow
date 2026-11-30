@@ -1,6 +1,6 @@
-// === File: mesh-helpers.js — connection state helpers (PeerRegistry shape) ===
+// === File: mesh-helpers.js - connection state helpers (PeerRegistry shape) ===
 //
-// PR3 — backend MeshNodeInfo no longer carries a flat `status: string`. The
+// PR3 - backend MeshNodeInfo no longer carries a flat `status: string`. The
 // authoritative connection info lives in `node.connection`:
 //   { state: 'Connected'|'Connecting'|..., sinceMs, lastAppHeartbeatMs,
 //     transport, address, relayUrl, paths: [...] }
@@ -45,7 +45,7 @@ export const NODE_KINDS = [
 ];
 
 /// What the device kind SUGGESTS about the operator flag, or `null` where it
-/// suggests nothing (`unknown`, `laptop`, `shared` — a laptop is as plausibly a
+/// suggests nothing (`unknown`, `laptop`, `shared` - a laptop is as plausibly a
 /// workstation as a carry-around).
 ///
 /// A suggestion only. Changing the kind never moves the flag by itself: the kind

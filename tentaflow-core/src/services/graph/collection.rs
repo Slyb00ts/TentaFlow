@@ -1,4 +1,4 @@
-// ===== File: services/graph/collection.rs — graph collection registry per (org, addon) =====
+// ===== File: services/graph/collection.rs - graph collection registry per (org, addon) =====
 //
 // The graph mirror of `vector::namespace::NamespaceManager`. Keeps a process-wide
 // cache `(org_id, addon_id, collection) -> Arc<GraphEntry>` (DashMap, lock-free
@@ -9,7 +9,7 @@
 // to `ensure_collection_at`.
 //
 // FILE LOCATION: for a collection that already exists, the
-// `addon_graph_collections.file_path` column is the SOURCE OF TRUTH — open,
+// `addon_graph_collections.file_path` column is the SOURCE OF TRUTH - open,
 // delete and the `collection_file_path` accessor read it from the row, and the
 // path is derived from the key (`file_path_for`) ONLY when creating a collection
 // with no directory given. Mirrors `vector::namespace` (`get_or_create_at`):
@@ -30,9 +30,9 @@
 // `RwLock<Option<CozoBackend>>` (`Option`, because eviction/delete takes the
 // backend out and drops it under the write lock). All graph operations
 // (upsert/query/neighbors/count/export) run INSIDE the manager while holding the
-// per-collection lock — the caller gets a RESULT, not a handle. That at once:
+// per-collection lock - the caller gets a RESULT, not a handle. That at once:
 //   - makes quota check+mutate ATOMIC (the write lock spans the count and the
-//     Cozo mutation — two parallel writers can NOT exceed the limit, bug #4),
+//     Cozo mutation - two parallel writers can NOT exceed the limit, bug #4),
 //   - makes delete/eviction safe: write lock -> `take()` the backend -> drop it
 //     under the lock (sled flush+close) -> remove from the map -> delete the
 //     files. No operation in flight, no deletion under a live handle (bug #5),
@@ -43,7 +43,7 @@
 // (the real number of nodes/edges), while the `node_count`/`edge_count` columns
 // in `addon_graph_collections` are an ATOMIC QUOTA RESERVATION LEDGER per
 // (org, addon). The global per-addon quota sums ACROSS collections, so it cannot
-// be enforced by the per-collection lock alone — two writers to DIFFERENT
+// be enforced by the per-collection lock alone - two writers to DIFFERENT
 // collections of the same addon must compete for one global counter. A
 // `BEGIN IMMEDIATE` transaction (the single SQLite writer) does that:
 // `SELECT SUM(node_count) WHERE org,addon` -> if `+delta > limit` reject ->
@@ -51,7 +51,7 @@
 // then comes the Cozo mutation; when Cozo fails we compensate with
 // `node_count -= delta` (releasing the reservation). Drift between the ledger and
 // Cozo (e.g. after a crash between the reservation and the mutation) is corrected
-// by `reconcile_counts` when the collection is opened — it sets the counter to the
+// by `reconcile_counts` when the collection is opened - it sets the counter to the
 // real count from Cozo. The ledger may briefly overestimate (a reservation without
 // a mutation) but never underestimates under live traffic, so the quota is safe
 // (fail-safe towards rejection).
@@ -82,7 +82,7 @@ use crate::services::vector::namespace::{
 };
 
 /// Hard limit on graph collections per (org, addon). Every open collection is a
-/// separate Cozo file + handle — kept in line with vector (10 namespaces).
+/// separate Cozo file + handle - kept in line with vector (10 namespaces).
 pub const MAX_COLLECTIONS_PER_ADDON: u32 = 10;
 
 /// Hard limit on nodes per (org, addon) (summed across collections). The default
@@ -94,7 +94,7 @@ pub const MAX_NODES_PER_ADDON: u64 = 1_000_000;
 pub const MAX_EDGES_PER_ADDON: u64 = 5_000_000;
 
 /// Maximum number of `CozoBackend` backends open SIMULTANEOUSLY in the cache.
-/// Above the threshold the manager closes the least recently used one (LRU) —
+/// Above the threshold the manager closes the least recently used one (LRU) -
 /// every open sled is real memory overhead (1 GiB default cache, not tunable
 /// through Cozo). On a phone (Android/iOS) the threshold is lower: device memory
 /// is much smaller and a few open sled databases at ~1 GiB cache each would
@@ -120,13 +120,13 @@ struct GraphKey {
 
 /// Backend open state within a single entry. The transitions are protected by the
 /// entry write lock, so an open can NOT be duplicated (two parallel openers of the
-/// same collection serialize on the write lock — sled takes an exclusive file lock
+/// same collection serialize on the write lock - sled takes an exclusive file lock
 /// and two parallel `sled::open` calls on the same directory would end in
 /// `WouldBlock`).
 ///
 /// `Removed` is the entry's TERMINAL STATE (round 3 codex bug G/H): the entry was
 /// evicted (eviction) or deleted (delete). Once in `Removed` the backend is closed
-/// and the entry can no longer open the database — no stale `Arc<GraphEntry>` held
+/// and the entry can no longer open the database - no stale `Arc<GraphEntry>` held
 /// by another thread can resurrect a deleted/evicted database. A thread that sees
 /// `Removed` re-fetches the canonical entry from the map (`entry_get*`) and
 /// retries. Eviction and delete differ only in whether the DB row stays: eviction
@@ -150,13 +150,13 @@ enum OpenOutcome {
 /// Cache entry: a lazily opened backend behind an `RwLock` + the data needed to
 /// (re)open it + the LRU marker. The backend is opened only in `with_read`/
 /// `with_write` under the write lock (open dedup). `engine`/`file_path` are
-/// immutable once the entry exists — they allow the backend to be restored after
+/// immutable once the entry exists - they allow the backend to be restored after
 /// eviction.
 struct GraphEntry {
     slot: RwLock<BackendSlot>,
     engine: GraphEngine,
     file_path: PathBuf,
-    /// Monotonic marker of the last access (from `GraphManager::clock`) — the
+    /// Monotonic marker of the last access (from `GraphManager::clock`) - the
     /// smallest one is the least recently used, the eviction candidate.
     last_used: AtomicU64,
 }
@@ -164,14 +164,14 @@ struct GraphEntry {
 pub struct GraphManager {
     pool: DbPool,
     collections: DashMap<GraphKey, Arc<GraphEntry>>,
-    /// Logical LRU clock — incremented on every access to an entry.
+    /// Logical LRU clock - incremented on every access to an entry.
     clock: AtomicU64,
     /// Number of CURRENTLY OPEN sled backends (slot `Open`). Incremented on
     /// `Closed->Open`, decremented on `Open->{Closed,Removed}`. A hard account of
-    /// open databases — no path opens a backend without incrementing it, so a
+    /// open databases - no path opens a backend without incrementing it, so a
     /// stale `Arc` cannot open a database beside the counter (bug G).
     open_backends: AtomicU64,
-    /// On-disk directory override — production uses `dirs::home_dir()`, tests
+    /// On-disk directory override - production uses `dirs::home_dir()`, tests
     /// inject a tempdir (see `tests::tempdir`) so they do not litter `~`.
     root_override: Option<PathBuf>,
 }
@@ -271,7 +271,7 @@ impl GraphManager {
     }
 
     /// `<root>/<org>/<addon>/graph/<collection>.cozo` (test override) or
-    /// `<orgs_dir>/<org>/addons/<addon>/graph/<collection>.cozo` — the root comes
+    /// `<orgs_dir>/<org>/addons/<addon>/graph/<collection>.cozo` - the root comes
     /// from `paths::orgs_dir()` (which respects `addons_data_dir` from Settings).
     fn file_path_for(&self, org_id: &str, addon_id: &str, collection: &str) -> Result<PathBuf> {
         if let Some(root) = &self.root_override {
@@ -348,7 +348,7 @@ impl GraphManager {
 
     /// Switches the entry slot to the terminal `Removed` state under the write
     /// lock, dropping a live backend (sled flush+close) and decrementing the open
-    /// counter. Called by eviction and delete — afterwards the entry never opens
+    /// counter. Called by eviction and delete - afterwards the entry never opens
     /// the database again. Idempotent.
     fn mark_removed(&self, entry: &Arc<GraphEntry>) {
         if let Ok(mut guard) = entry.slot.write() {
@@ -417,9 +417,9 @@ impl GraphManager {
     /// Interns (or fetches) the CANONICAL cache entry for the key WITHOUT touching
     /// the DB.
     /// Takes the engine and the file path from the registry row when one exists;
-    /// for a NEW collection the path is `create_dir/<collection>.cozo`, or — when
-    /// no directory was given — the path derived from the key (`file_path_for`).
-    /// The backend is NOT opened here and the DB row is NOT created here — that
+    /// for a NEW collection the path is `create_dir/<collection>.cozo`, or - when
+    /// no directory was given - the path derived from the key (`file_path_for`).
+    /// The backend is NOT opened here and the DB row is NOT created here - that
     /// happens UNDER the slot write lock in `with_write` (`ensure_row` +
     /// `open_backend`).
     ///
@@ -430,7 +430,7 @@ impl GraphManager {
     /// Key to the cold-key create-vs-delete bug: the per-key serialization point
     /// (the slot lock of the canonical entry) is established BEFORE any DB/file
     /// side effect. Delete takes the slot lock of THE SAME canonical entry
-    /// (`canonical_entry_for`), so cold-create and delete are mutually exclusive —
+    /// (`canonical_entry_for`), so cold-create and delete are mutually exclusive -
     /// live files/backend without an `addon_graph_collections` row can never come
     /// into existence.
     fn entry_get_or_create(
@@ -459,7 +459,7 @@ impl GraphManager {
             return Ok(entry.value().clone());
         }
 
-        // Pure row read — does NOT create the row.
+        // Pure row read - does NOT create the row.
         let (engine, file_path) = match self.load_row(org_id, addon_id, collection)? {
             Some((engine, file_path)) => (Self::parse_engine(&engine)?, file_path),
             None => (
@@ -474,7 +474,7 @@ impl GraphManager {
     }
 
     /// Inserts the `addon_graph_collections` row when it is missing
-    /// (insert-if-missing), under the slot write lock of the canonical entry — all
+    /// (insert-if-missing), under the slot write lock of the canonical entry - all
     /// DB side effects for a given key happen here, mutually exclusive with delete
     /// (the same slot lock). Idempotent: an existing row -> no-op (it preserves the
     /// ledger counters). The collection quota is enforced atomically in
@@ -520,7 +520,7 @@ impl GraphManager {
             entry.last_used.store(self.tick(), Ordering::Relaxed);
             return Ok(entry.value().clone());
         }
-        // Path from the row — the row is the source of truth about where the
+        // Path from the row - the row is the source of truth about where the
         // data lives, so a collection created in an owner directory (Projects)
         // reopens from there and not from the addon tree.
         let Some((engine, file_path)) = self.load_row(org_id, addon_id, collection)? else {
@@ -536,7 +536,7 @@ impl GraphManager {
     /// Runs `f` under the READ lock of the collection backend (the
     /// query/neighbors/count/export paths). Re-fetch loop (bug G): we take the
     /// canonical entry from the map and try to open/use it; if the entry is
-    /// `Removed` (evicted or deleted by a parallel thread) we do NOT open it — we
+    /// `Removed` (evicted or deleted by a parallel thread) we do NOT open it - we
     /// re-fetch a fresh entry from the map and retry. Without creation (the read
     /// path): the re-fetch will not find a row -> `CollectionNotFound`.
     fn with_read<T>(
@@ -574,7 +574,7 @@ impl GraphManager {
                     }
                 }
             }
-            // `Removed` observed — refresh the entry and try again. A small
+            // `Removed` observed - refresh the entry and try again. A small
             // backoff against livelock under eviction pressure (bug 3).
             self.collections
                 .remove_if(&self.key_of(org_id, addon_id, collection), |_, v| {
@@ -582,7 +582,7 @@ impl GraphManager {
                 });
             self.refetch_backoff(attempt);
         }
-        // Attempts exhausted — force the canonical entry open WITHOUT eviction
+        // Attempts exhausted - force the canonical entry open WITHOUT eviction
         // (a deliberate, temporary over-cap: progress instead of starvation).
         let entry = self.entry_get(org_id, addon_id, collection)?;
         let guard = self.force_open(&entry, org_id, addon_id, collection, false)?;
@@ -645,7 +645,7 @@ impl GraphManager {
                 });
             self.refetch_backoff(attempt);
         }
-        // Attempts exhausted — force the canonical entry open WITHOUT eviction
+        // Attempts exhausted - force the canonical entry open WITHOUT eviction
         // (a deliberate, temporary over-cap: progress instead of starvation).
         let entry = self.entry_get_or_create(org_id, addon_id, collection, create_dir)?;
         let guard = self.force_open(&entry, org_id, addon_id, collection, true)?;
@@ -668,14 +668,14 @@ impl GraphManager {
 
     /// Forces the backend of the canonical entry open under the write lock WITHOUT
     /// eviction and returns the held write guard with the slot `Open` (unless the
-    /// entry is `Removed` — then the guard carries `Removed` and the caller returns
+    /// entry is `Removed` - then the guard carries `Removed` and the caller returns
     /// a transient error). The progress guarantee once the re-fetch loop is
     /// exhausted: we accept a TEMPORARY over-cap instead of a livelock. A
-    /// deliberate transient over-cap — the next `intern_entry`/eviction pulls the
+    /// deliberate transient over-cap - the next `intern_entry`/eviction pulls the
     /// number of open backends back to the cap.
     ///
     /// `create_row=true` (the write path) forces `ensure_row` UNDER the slot lock
-    /// before the open — the same cold-key vs delete serialization as in the main
+    /// before the open - the same cold-key vs delete serialization as in the main
     /// `with_write` loop. Read passes `false` (it does NOT create a row). The key
     /// is always needed to reconcile the counters in `open_backend`.
     fn force_open<'a>(
@@ -761,25 +761,25 @@ impl GraphManager {
 
     /// Creates the collection (when it does not exist) and opens its backend. The
     /// public equivalent of the former `get_or_create`, but it does NOT return a
-    /// handle — it only confirms existence. Used by paths that want creation
+    /// handle - it only confirms existence. Used by paths that want creation
     /// guaranteed before a series of operations.
     pub fn ensure_collection(&self, org_id: &str, addon_id: &str, collection: &str) -> Result<()> {
         // The DB row (`ensure_row`) and the backend open happen UNDER the slot
-        // write lock inside `with_write` — the same cold-key vs delete
+        // write lock inside `with_write` - the same cold-key vs delete
         // serialization as for upserts. The collection quota is checked atomically
         // in `insert_row` (BEGIN IMMEDIATE).
         self.with_write(org_id, addon_id, collection, None, |_| Ok(()))
     }
 
     /// Like [`Self::ensure_collection`], but a collection created by this call
-    /// lands in `dir/<collection>.cozo` instead of the addon graph tree — for a
+    /// lands in `dir/<collection>.cozo` instead of the addon graph tree - for a
     /// caller that keeps its graph next to the rest of its data. The directory is
     /// caller-supplied and the caller owns its uniqueness (`org_id` does not take
     /// part in it); validation and the per (org, addon) quotas are identical to
     /// `ensure_collection`.
     ///
     /// When the collection ALREADY exists (a registry row is present), `dir` is
-    /// ignored and the stored `file_path` wins — the row is the only source of
+    /// ignored and the stored `file_path` wins - the row is the only source of
     /// truth about where the data lives, so honouring a different directory on
     /// reopen would fork the collection and show the existing graph as empty.
     /// Mirrors `NamespaceManager::get_or_create_at`.
@@ -965,7 +965,7 @@ impl GraphManager {
     }
 
     /// Facts in use that share a source with at least one other fact pointing
-    /// elsewhere — the only place two facts can contradict each other. What
+    /// elsewhere - the only place two facts can contradict each other. What
     /// else they must share is the caller's choice: the relation name, or
     /// (`by_target_type`) only the type of the target, which also brings
     /// together one claim worded as two relations. Read lock.
@@ -1017,7 +1017,7 @@ impl GraphManager {
         })
     }
 
-    /// Whether `src —rel→ dst` is a fact in use. Read lock.
+    /// Whether `src -rel→ dst` is a fact in use. Read lock.
     pub fn fact_in_use(
         &self,
         org_id: &str,
@@ -1171,11 +1171,11 @@ impl GraphManager {
     /// SEED SEMANTICS (retrieval with EXPLICIT anchors): this path is always called
     /// with an explicitly given seed list (host-fn `graph_ppr_v1`, `graph_search`
     /// op=ppr, GraphRAG). We therefore distinguish two cases:
-    ///   * `seeds` EMPTY — the caller gave no anchors -> global PageRank (uniform
+    ///   * `seeds` EMPTY - the caller gave no anchors -> global PageRank (uniform
     ///     teleportation in `personalized_pagerank`); a legal input.
     ///   * `seeds` NON-EMPTY, but NONE of them exists in the graph (all dropped by
     ///     the `id_index` filter) -> an EMPTY result. Personalized PageRank with no
-    ///     anchors means no result, NOT a global ranking — otherwise a query about
+    ///     anchors means no result, NOT a global ranking - otherwise a query about
     ///     entities outside the KG would get the top global entities (noise, and it
     ///     breaks the "no entities -> vector only" degradation).
     #[allow(clippy::too_many_arguments)]
@@ -1216,12 +1216,12 @@ impl GraphManager {
     /// different snapshots, and an anchor capped before reweighting would never be
     /// considered).
     ///
-    /// `seeds` are the BASE weights (`base × relevance`, NOT capped yet) — the
+    /// `seeds` are the BASE weights (`base × relevance`, NOT capped yet) - the
     /// caller (the RAG adapter) adds the relevance boost, because it depends on the
     /// vector passages. Here we close P_init over that same CSR:
     ///   1. KNOWN FILTER: map the candidates onto CSR indices and REJECT the unknown
     ///      ones BEFORE anything is capped. A high-weight seed outside the graph
-    ///      must not push a known anchor out of the cap — otherwise PPR would get an
+    ///      must not push a known anchor out of the cap - otherwise PPR would get an
     ///      empty/impoverished vector despite known anchors being present.
     ///   2. LOG-DEGREE PENALTY: `w /= 1 + ln(1 + degree)` on the KNOWN anchors from
     ///      this CSR (a hub node is a weak, poorly selective anchor).
@@ -1249,7 +1249,7 @@ impl GraphManager {
         let degrees = csr.total_degrees();
 
         // Step 1: map onto indices of THIS CSR and FILTER OUT the unknown ones
-        // BEFORE the cap — an unknown, high-weight anchor must not push a known one
+        // BEFORE the cap - an unknown, high-weight anchor must not push a known one
         // out of max_seeds.
         let mut weighted: Vec<(usize, f64)> = seeds
             .iter()
@@ -1265,7 +1265,7 @@ impl GraphManager {
             *w /= 1.0 + (1.0 + degrees[*idx] as f64).ln();
         }
 
-        // Step 3: cap AFTER reweighting — sort by final weight, truncate to
+        // Step 3: cap AFTER reweighting - sort by final weight, truncate to
         // max_seeds. The cap covers ONLY known anchors, so unknown ones take no slots.
         weighted.sort_by(|a, b| b.1.total_cmp(&a.1));
         weighted.truncate(max_seeds);
@@ -1279,7 +1279,7 @@ impl GraphManager {
 
     /// Soft-delete (tombstone) of node `id` + exclusion of its edges from
     /// retrieval. The node row STAYS (an O(1) `:put` of the marker), so the node
-    /// count and the quota ledger do NOT change — a physical purge is a later
+    /// count and the quota ledger do NOT change - a physical purge is a later
     /// compaction. Incident edges are skipped by retrieval (a join with
     /// non-tombstone nodes), not physically deleted. Write lock. Returns
     /// `(removed, node_count, edge_count)`.
@@ -1326,7 +1326,7 @@ impl GraphManager {
     /// The whole sweep runs under ONE write lock, so a concurrent ingest of the
     /// same document cannot interleave a half-deleted state with fresh writes.
     /// Provenance is scanned in Rust rather than matched in Datalog because the
-    /// column holds an opaque JSON document, not a typed field — a substring
+    /// column holds an opaque JSON document, not a typed field - a substring
     /// match would also hit a `source_id` or a `path` that happens to contain the
     /// same text, and delete another document's rows.
     pub fn delete_document_in(
@@ -1336,7 +1336,7 @@ impl GraphManager {
         collection: &str,
         doc_id: &str,
     ) -> Result<(u64, u64)> {
-        // A collection that was never created contributed nothing — and going
+        // A collection that was never created contributed nothing - and going
         // through `with_write` would CREATE it, in the default addon tree.
         if !self.collection_exists(org_id, addon_id, collection)? {
             return Ok((0, 0));
@@ -1390,7 +1390,7 @@ impl GraphManager {
         })
     }
 
-    /// Node soft-delete alias for the `GraphDeleteTarget::Tombstone` variant — the
+    /// Node soft-delete alias for the `GraphDeleteTarget::Tombstone` variant - the
     /// same semantics as `delete_node_in` (a node delete in Stage 0 = a tombstone).
     pub fn tombstone_node_in(
         &self,
@@ -1410,7 +1410,7 @@ impl GraphManager {
     /// the atomic SQLite ledger (`reserve_node_quota`: `BEGIN IMMEDIATE` ->
     /// `SELECT SUM(node_count) WHERE org,addon` -> if `+1 > limit` reject ->
     /// `UPDATE node_count+=1 WHERE collection` -> COMMIT). The global SQLite writer
-    /// serializes this across ALL collections of the addon — two writers to
+    /// serializes this across ALL collections of the addon - two writers to
     /// different collections compete for the same SUM, so together they cannot
     /// exceed the limit. Then comes the Cozo mutation; when it fails -> the
     /// `node_count-=1` compensation (releasing the reservation) and the error is
@@ -1542,7 +1542,7 @@ impl GraphManager {
     }
 
     /// Releases the reservation of 1 node (compensation when the Cozo mutation
-    /// failed). Best effort — `reconcile_counts` on open corrects the drift from
+    /// failed). Best effort - `reconcile_counts` on open corrects the drift from
     /// Cozo anyway.
     fn release_node_quota(&self, org_id: &str, addon_id: &str, collection: &str) {
         if let Ok(conn) = self.pool.write() {
@@ -1714,9 +1714,9 @@ impl GraphManager {
         Ok(())
     }
 
-    /// Deletes a single collection. Protocol (bug H — per-key serialization even on
+    /// Deletes a single collection. Protocol (bug H - per-key serialization even on
     /// a cache miss): EVERYTHING happens under the slot write lock of the CANONICAL
-    /// entry (we intern it when it is missing — see `seal_key_for_delete`). Under
+    /// entry (we intern it when it is missing - see `seal_key_for_delete`). Under
     /// that lock, in order (files-before-row): close the backend and mark the slot
     /// `Removed`, then delete the `.cozo` FILES, and only at the end
     /// `DELETE FROM addon_graph_collections` plus taking the entry off the map. The
@@ -1743,7 +1743,7 @@ impl GraphManager {
 
     /// The canonical entry for `key` WITHOUT opening the backend and WITHOUT
     /// eviction (the delete is about to remove it). Interns the entry when it is
-    /// missing — that guarantees the delete and a parallel `get_or_create` share
+    /// missing - that guarantees the delete and a parallel `get_or_create` share
     /// THE SAME `Arc<GraphEntry>` and serialize on its write lock (bug H on a cache
     /// miss).
     fn canonical_entry_for(
@@ -1772,7 +1772,7 @@ impl GraphManager {
     /// so the deleter and a creator racing it always agree on one file: the
     /// registry row when it exists (it knows whether the collection lives in the
     /// addon tree or in a caller directory given to `ensure_collection_at`),
-    /// otherwise the path interned in the shared canonical entry — the same path
+    /// otherwise the path interned in the shared canonical entry - the same path
     /// a creator waiting on this lock will create. A path read before the lock
     /// could name a different file than the one that exists by the time the lock
     /// is held, which is exactly how orphan files without a row appeared.
@@ -1780,25 +1780,25 @@ impl GraphManager {
     /// ORDER (crash consistency): close the handle -> delete the FILES -> and only
     /// then delete the registry ROW -> take the entry off the map. The row
     /// disappears ONLY after the files are removed successfully, so an I/O error
-    /// while deleting ABORTS before the `DELETE` — the row stays, the operation is
+    /// while deleting ABORTS before the `DELETE` - the row stays, the operation is
     /// retry-able and orphan files without a row can NEVER appear. We set the slot
     /// to `Removed` under the lock, so a parallel `get_or_create` waiting on that
     /// lock re-fetches: after a success (no row) it creates a fresh empty
     /// collection, after a failure (row + files still present) it reopens the same
-    /// database — the retry state stays consistent.
+    /// database - the retry state stays consistent.
     fn seal_key_for_delete(&self, key: &GraphKey) -> Result<()> {
         let seed = self.delete_entry_seed(key)?;
         self.seal_key_with_seed(key, seed)
     }
 
     /// Seed `(engine, file_path)` used to INTERN the canonical entry when the key
-    /// is cold — read BEFORE the slot lock, therefore possibly stale. It never
+    /// is cold - read BEFORE the slot lock, therefore possibly stale. It never
     /// decides which file is deleted (see `seal_key_with_seed`); it only gives a
     /// fresh entry a starting path, and only when no other thread interned one
     /// first.
     fn delete_entry_seed(&self, key: &GraphKey) -> Result<(GraphEngine, PathBuf)> {
         match self.load_row(&key.org_id, &key.addon_id, &key.collection)? {
-            // An unreadable `engine` column must NOT block the delete — the
+            // An unreadable `engine` column must NOT block the delete - the
             // delete is the repair for such a row, and the entry ends up
             // `Removed` and never opens the database anyway.
             Some((engine, path)) => Ok((
@@ -1824,7 +1824,7 @@ impl GraphManager {
             .write()
             .map_err(|_| GraphError::Backend("graph entry lock poisoned".into()))?;
 
-        // 0) File path resolved HERE, under the slot lock — never from the read
+        // 0) File path resolved HERE, under the slot lock - never from the read
         //    that preceded the lock. A creator racing this delete interns the
         //    canonical entry with ITS directory (`ensure_collection_at`) and
         //    inserts the row under this very lock, so a path resolved before the
@@ -1838,7 +1838,7 @@ impl GraphManager {
         };
 
         // 1) Close the backend (decrementing the counter when it was open) and mark
-        //    the slot `Removed` — under the lock no other thread touches this database.
+        //    the slot `Removed` - under the lock no other thread touches this database.
         if matches!(&*guard, BackendSlot::Open(_)) {
             self.open_backends.fetch_sub(1, Ordering::AcqRel);
         }
@@ -1877,7 +1877,7 @@ impl GraphManager {
     }
 
     /// Deletes ALL graph collections of an addon WITHIN A GIVEN ORGANIZATION: keyed
-    /// by `(org_id, addon_id)`, NEVER by `addon_id` alone — another tenant with the
+    /// by `(org_id, addon_id)`, NEVER by `addon_id` alone - another tenant with the
     /// same `addon_id` stays untouched. Close the backends -> DB rows -> files.
     /// Wired into `uninstall` in slice B2.
     pub fn delete_all_for_addon(&self, org_id: &str, addon_id: &str) -> Result<()> {
@@ -1914,7 +1914,7 @@ impl GraphManager {
         };
 
         // Every collection is deleted with the same per-key serialized protocol as
-        // `delete_collection` (bug H) — the DB row + files under the slot write lock.
+        // `delete_collection` (bug H) - the DB row + files under the slot write lock.
         let mut first_err: Option<GraphError> = None;
         for collection in &collections {
             let key = GraphKey {
@@ -1936,7 +1936,7 @@ impl GraphManager {
     }
 
     /// Drops all open backends of an addon from the cache (across ALL orgs) WITHOUT
-    /// deleting on-disk data — the next access rebuilds the backend from a fresh
+    /// deleting on-disk data - the next access rebuilds the backend from a fresh
     /// entry. The slot moves to `Removed` (terminal) under the write lock, so no
     /// stale `Arc` reopens the same database beside the fresh entry (bug G); the
     /// on-disk data stays, so a re-fetch reopens the same file. Wired into
@@ -1959,10 +1959,10 @@ impl GraphManager {
         }
     }
 
-    /// Closes ALL open backends (the addon data-directory migration — sled keeps
+    /// Closes ALL open backends (the addon data-directory migration - sled keeps
     /// files open that must be released before the directory is moved). The same
     /// `mark_removed` -> `remove_if` order as in `invalidate_addon`. On-disk data
-    /// survives, but the next access reads the path from the registry row — a
+    /// survives, but the next access reads the path from the registry row - a
     /// data-directory migration MUST rewrite `file_path` in
     /// `addon_graph_collections` (`storage_admin::run_live_migration` does it).
     pub fn invalidate_all(&self) {
@@ -1978,7 +1978,7 @@ impl GraphManager {
         }
     }
 
-    /// Test accessor for the shared pool — lets tests assert on
+    /// Test accessor for the shared pool - lets tests assert on
     /// `addon_graph_collections` rows through the same (in-memory) connection.
     #[cfg(test)]
     pub(crate) fn pool(&self) -> &DbPool {
@@ -1987,7 +1987,7 @@ impl GraphManager {
 
     /// Test seam: the half of `delete_collection` that runs BEFORE the slot lock.
     /// Captured on its own, it lets a test replay the create-vs-delete
-    /// interleaving deterministically — the seed is taken while the collection
+    /// interleaving deterministically - the seed is taken while the collection
     /// does not exist, a creator then interns the key with its own directory and
     /// inserts the row, and only afterwards does the deleter run its locked half.
     #[cfg(test)]
@@ -2083,7 +2083,7 @@ impl GraphManager {
     /// `BEGIN IMMEDIATE` takes the SQLite write lock for the duration (collection
     /// count + INSERT), so two parallel `get_or_create` calls at the
     /// `MAX_COLLECTIONS_PER_ADDON` threshold cannot insert both. A PK conflict (a
-    /// race for the same collection) is ruled out too — the second INSERT fails,
+    /// race for the same collection) is ruled out too - the second INSERT fails,
     /// the transaction is rolled back, and `entry_get_or_create` loads the existing
     /// row (bug #6).
     fn insert_row(
@@ -2210,7 +2210,7 @@ fn remove_cozo_files(path: &Path) -> Result<()> {
             }
         }
         if let Some(e) = last_err {
-            // The file may have disappeared between the loops (another thread) —
+            // The file may have disappeared between the loops (another thread) -
             // that is fine.
             if p.exists() {
                 return Err(GraphError::Io {

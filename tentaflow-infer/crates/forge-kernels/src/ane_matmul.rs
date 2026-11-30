@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: ane_matmul.rs
-// Opis: Trzecie ramię podziału wierszy w prefillu — ogon wierszy projekcji
+// Opis: Trzecie ramię podziału wierszy w prefillu - ogon wierszy projekcji
 //       liczony przez Neural Engine z modeli CoreML wyeksportowanych przez
 //       tools/ane-export. Ładuje katalog z manifest.json, wiąże części grup
 //       z wagami wykonawcy, trzyma jeden wątek roboczy, który woła predict,
@@ -101,7 +101,7 @@ const MIN_ANE_TOKENS: u32 = 256;
 const LOAD_THREADS: usize = 4;
 
 /// Zmienna środowiskowa zawężająca zestaw kształtów T ładowanych z
-/// manifestu, np. `256` albo `256,1024`. Bez niej — wszystkie. Mniejszy T
+/// manifestu, np. `256` albo `256,1024`. Bez niej - wszystkie. Mniejszy T
 /// to mniejsze bufory we/wy programu ANE (wired), kosztem kilku predict na
 /// jeden kafel prefillu.
 const SHAPES_ENV: &str = "FORGE_ANE_SHAPES";
@@ -137,7 +137,7 @@ impl AneProjKind {
 }
 
 /// Jedno wiązanie: waga wykonawcy, jej rola i kształt. Kształt jest tu po
-/// to, żeby część manifestu ODMÓWIŁA, gdy nie pasuje do wagi — zły kształt
+/// to, żeby część manifestu ODMÓWIŁA, gdy nie pasuje do wagi - zły kształt
 /// nie objawiłby się błędem, tylko innym modelem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AneBindingLite {
@@ -179,7 +179,7 @@ pub struct AnePart {
 /// Jedna funkcja modelu (jeden kształt T): skąd ją wziąć i czy jest w pamięci.
 ///
 /// Uchwyt jest `Arc`, bo wątek roboczy trzyma go przez czas predict, a
-/// wypieranie z budżetu może zdjąć go z listy w tym samym czasie — model
+/// wypieranie z budżetu może zdjąć go z listy w tym samym czasie - model
 /// znika dopiero, gdy puści go ostatni.
 struct FnSlot {
     tokens: u32,
@@ -200,7 +200,7 @@ pub struct AneGroup {
     pub in_cols: u32,
     pub out_width: u32,
     pub parts: Vec<AnePart>,
-    /// Kształty posortowane po T rosnąco (bez modeli — te są w `Residency`).
+    /// Kształty posortowane po T rosnąco (bez modeli - te są w `Residency`).
     shapes: Vec<u32>,
 }
 
@@ -217,7 +217,7 @@ struct AnePlan {
 
 impl AneGroup {
     /// Najmniejsza funkcja o T' >= tokens jednym predict; gdy takiej nie
-    /// ma — największa T_s < tokens i ceil(tokens / T_s) predict po kolei,
+    /// ma - największa T_s < tokens i ceil(tokens / T_s) predict po kolei,
     /// każdy o T_s wierszy dalej. Ostatni kawałek czyta wiersze ponad
     /// `tokens` tak samo, jak pojedynczy predict z T' > tokens.
     fn plan_for(&self, tokens: u32) -> Option<AnePlan> {
@@ -255,12 +255,12 @@ struct Residency {
 /// ale trzymana przez wątek roboczy) i na cudzy model w tym samym procesie.
 const MAX_RESIDENT: usize = 120;
 
-/// Co ładowanie przyniosło — do raportu w teście i logu.
+/// Co ładowanie przyniosło - do raportu w teście i logu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AneLoadReport {
     /// Modeli (`.mlmodelc`) w użyciu.
     pub models: usize,
-    /// Funkcji (model x T) załadowanych przy starcie — komplet NAJMNIEJSZEGO
+    /// Funkcji (model x T) załadowanych przy starcie - komplet NAJMNIEJSZEGO
     /// dozwolonego T (najmniej wired); pozostałe ładują się przy pierwszym
     /// użyciu, w ramach budżetu `MAX_RESIDENT`.
     pub functions: usize,
@@ -276,14 +276,14 @@ pub struct AneLoadReport {
     pub load_ms: f64,
 }
 
-/// Liczniki od ostatniego `reset_stats` — do profilowania ramienia bez
+/// Liczniki od ostatniego `reset_stats` - do profilowania ramienia bez
 /// subskrybenta `tracing`: ile predict, ile czasu w nich, ile czekania w
 /// `join`, ile doładowań funkcji.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct AneStats {
     /// Zleceń (par start/join).
     pub predicts: u64,
-    /// Wywołań `prediction` CoreML — więcej niż `predicts`, gdy kafel jest
+    /// Wywołań `prediction` CoreML - więcej niż `predicts`, gdy kafel jest
     /// liczony kilkoma predict mniejszego T.
     pub sub_predicts: u64,
     pub predict_ms: f64,
@@ -416,7 +416,7 @@ impl AneMatmul {
     /// dla której wołający dał wiązania, i sprawdza kształty.
     ///
     /// Grupa, której którejkolwiek części brakuje w `bindings`, jest
-    /// POMIJANA (liczona w raporcie) — tak działa filtr warstw przy
+    /// POMIJANA (liczona w raporcie) - tak działa filtr warstw przy
     /// bisekcji. Grupa związana, ale o innym kształcie niż waga, to ODMOWA.
     ///
     /// `max_tokens` to liczba wierszy slotu aktywacji wołającego: każdy
@@ -486,12 +486,12 @@ impl AneMatmul {
                 })?;
                 if ane_end != p.rows || p.ane_rows == 0 {
                     return Err(ForgeError::Format(format!(
-                        "ANE: L{} {}: część {:?} ma ogon [{}, {ane_end}) w {} wierszach — to nie ogon",
+                        "ANE: L{} {}: część {:?} ma ogon [{}, {ane_end}) w {} wierszach - to nie ogon",
                         g.layer, g.group, proj, p.ane0, p.rows
                     )));
                 }
                 // Ogon i reszta muszą składać się z całych bloków kernela
-                // GPU (`QMG_BN`), a ogon nie może być całą macierzą —
+                // GPU (`QMG_BN`), a ogon nie może być całą macierzą -
                 // inaczej `split_rows` odmówi po cichu i ramię nigdy nie
                 // policzy ani wiersza. Lepiej odmówić TU, z nazwą części.
                 let block = crate::msl::QMG_BN;
@@ -572,7 +572,7 @@ impl AneMatmul {
             for (t, _, _) in &shapes {
                 if *t == 0 || !max_tokens.is_multiple_of(*t) {
                     return Err(ForgeError::Unsupported(format!(
-                        "ANE: L{} {}: kształt T{t} nie dzieli slotu {max_tokens} wierszy — \
+                        "ANE: L{} {}: kształt T{t} nie dzieli slotu {max_tokens} wierszy - \
                          ostatni kawałek wyszedłby poza slot",
                         g.layer, g.group
                     )));
@@ -591,7 +591,7 @@ impl AneMatmul {
             });
         }
 
-        // Przy starcie ładujemy równolegle KOMPLET NAJMNIEJSZEGO T — to
+        // Przy starcie ładujemy równolegle KOMPLET NAJMNIEJSZEGO T - to
         // najmniej pamięci wired (bufory we/wy programu ANE rosną z T), a
         // większy kafel i tak da się policzyć kilkoma predict. Resztę
         // leniwie: wszystkich funkcji jest więcej, niż proces może trzymać
@@ -701,7 +701,7 @@ impl AneMatmul {
         let out = device.alloc(out_bytes, MemKind::Device, Pool::Activations)?;
         if out.host_ptr().is_none() {
             return Err(ForgeError::Other(
-                "ANE: bufor wyjściowy bez adresu hosta — to nie jest pamięć wspólna".into(),
+                "ANE: bufor wyjściowy bez adresu hosta - to nie jest pamięć wspólna".into(),
             ));
         }
 
@@ -733,7 +733,7 @@ impl AneMatmul {
                         if in_place.is_err() {
                             break;
                         }
-                        // SAFETY: kontrakt `start` — x ma predicts*T*cols f16
+                        // SAFETY: kontrakt `start` - x ma predicts*T*cols f16
                         // ważnych i niezmienianych (slot ma `max_tokens`
                         // wierszy, a T dzieli `max_tokens`), out to nasz bufor
                         // o `max_tokens` wierszach, nikt go nie czyta do
@@ -883,7 +883,7 @@ impl AneMatmul {
     /// Doładowuje funkcję, którą `start(w, tokens)` zaraz wybierze, żeby
     /// wołający mógł ODMÓWIĆ ogona (policzyć wszystko na GPU+CPU) zanim
     /// ustali podział, gdy ładowanie zawiedzie. Nic nie robi dla wagi bez
-    /// grupy albo wsadu bez planu — `ane_rows` jest wtedy i tak zerem.
+    /// grupy albo wsadu bez planu - `ane_rows` jest wtedy i tak zerem.
     pub fn ensure_loaded(&self, w: WeightId, tokens: u32) -> Result<()> {
         let Some(&(gi, _)) = self.by_weight.get(&w.0) else {
             return Ok(());
@@ -902,11 +902,11 @@ impl AneMatmul {
     /// # Safety
     /// * `x` od `x_offset` ma co najmniej `max_tokens * cols` elementów f16 (slot
     ///   aktywacji ma zawsze `PREFILL_CHUNK` wierszy; wiersze ponad `tokens`
-    ///   są śmieciami, ale pamięcią ważną — czyta je ostatni predict, czy to
+    ///   są śmieciami, ale pamięcią ważną - czyta je ostatni predict, czy to
     ///   jeden z T' > tokens, czy ostatni kawałek T_s < tokens); nikt nie
     ///   pisze `x` do `join`;
     /// * bufor wyjściowy (`out_buf`) nie jest czytany ani pisany przez nikogo
-    ///   innego do `join` — w szczególności kernel scatter z poprzedniego
+    ///   innego do `join` - w szczególności kernel scatter z poprzedniego
     ///   predict musi już być WYKONANY (wołający synchronizuje strumień
     ///   przed startem);
     /// * `x` jest zmaterializowane: wszystko, co je produkuje, zakończone.
@@ -1140,7 +1140,7 @@ fn load_checked(
 }
 
 /// Ścieżka modelu z manifestu: DOKŁADNIE jedna zwykła składowa z sufiksem
-/// `.mlmodelc`. Manifest to plik danych, a nie polecenie — `../x.mlmodelc`
+/// `.mlmodelc`. Manifest to plik danych, a nie polecenie - `../x.mlmodelc`
 /// albo ścieżka bezwzględna nie ma prawa wyprowadzić poza katalog.
 fn model_path(dir: &Path, name: &str, layer: u32, group: &str) -> Result<PathBuf> {
     use std::path::Component;

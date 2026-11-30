@@ -9,7 +9,7 @@
 //
 //       PCM dostarczany przez Rust to f32 mono 16 kHz znormalizowany do
 //       [-1, 1] (audio bridge w teams-bocie juz robi resampling). Caller
-//       wysyla od razu pelne okno 30s lub krotsze — pad/trim robimy my.
+//       wysyla od razu pelne okno 30s lub krotsze - pad/trim robimy my.
 // =============================================================================
 
 import Foundation
@@ -30,7 +30,7 @@ public enum MLXWhisperPrepare {
     }
 
     /// Sciagnij `https://huggingface.co/<repo>/resolve/main/<file>` do `dst`.
-    /// Idempotentne — jezeli plik juz istnieje, pomijamy. `optional=true`
+    /// Idempotentne - jezeli plik juz istnieje, pomijamy. `optional=true`
     /// powoduje ze 404 nie jest bledem (niektore tokenizer files moga nie istniec).
     private static func downloadFile(
         repo: String, file: String, dst: URL, optional: Bool
@@ -86,7 +86,7 @@ public enum MLXWhisperPrepare {
         let target = baseDir.appendingPathComponent(safeName, isDirectory: true)
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
 
-        // Sprawdzamy szybko: pelen zestaw plikow juz istnieje — short-circuit.
+        // Sprawdzamy szybko: pelen zestaw plikow juz istnieje - short-circuit.
         let already = mlxFiles.allSatisfy { fm.fileExists(atPath: target.appendingPathComponent($0).path) }
             && oaiFilesRequired.allSatisfy { fm.fileExists(atPath: target.appendingPathComponent($0).path) }
         if already { return target }
@@ -119,7 +119,7 @@ public final class MLXWhisperEngine {
     public func loadModel(path: String) -> Bool {
         // Idempotencja: ten sam model juz zaladowany -> nie przeladowuj. Re-load
         // (np. boot pinned-load + reczny redeploy) trzymalby chwilowo 2 kopie wag
-        // w unified memory i robil race na self.model z innego watku — co konczy
+        // w unified memory i robil race na self.model z innego watku - co konczy
         // sie crashem/kill aplikacji.
         if model != nil, modelPath == path {
             print("[MLXWhisper] Model juz zaladowany: \(path)")
@@ -130,7 +130,7 @@ public final class MLXWhisperEngine {
             print("[MLXWhisper] Sciezka nie istnieje: \(path)")
             return false
         }
-        // Zwolnij poprzedni model PRZED zaladowaniem nowego — inaczej szczyt
+        // Zwolnij poprzedni model PRZED zaladowaniem nowego - inaczej szczyt
         // pamieci to 2x wagi (stary trzymany do przypisania self.model = m).
         if model != nil {
             unloadModel()
@@ -139,7 +139,7 @@ public final class MLXWhisperEngine {
 
         print("[MLXWhisper] Ladowanie modelu z \(path)")
         // KRYTYCZNE: `WhisperLoader.load` jest SYNCHRONICZNY i ciezki (safetensors
-        // + budowa grafu MLX). NIE wolno go odpalac w `Task` — przy boocie 3
+        // + budowa grafu MLX). NIE wolno go odpalac w `Task` - przy boocie 3
         // silniki embedded laduja sie rownolegle i ciezka praca sync w Tasku
         // glodzi pule kooperacyjnych watkow Swift concurrency (gdy nie ma awaitu
         // downloadu zwalniajacego watek, np. model z cache) -> forward-progress
@@ -155,7 +155,7 @@ public final class MLXWhisperEngine {
             return false
         }
         // Tokenizer jest async (AutoTokenizer.from). Tylko ten lekki fragment
-        // (czyta lokalne pliki tokenizera) idzie przez semafor+Task — nie glodzi
+        // (czyta lokalne pliki tokenizera) idzie przez semafor+Task - nie glodzi
         // puli, bo `await` zwalnia watek.
         let semaphore = DispatchSemaphore(value: 0)
         var loadedTokenizer: WhisperTokenizer?
@@ -171,7 +171,7 @@ public final class MLXWhisperEngine {
         self.model = m
         self.tokenizer = tk
         self.modelPath = path
-        print("[MLXWhisper] Model zaladowany — \(m.config.nVocab) tokenow, \(m.config.nAudioLayer)/\(m.config.nTextLayer) warstw enc/dec")
+        print("[MLXWhisper] Model zaladowany - \(m.config.nVocab) tokenow, \(m.config.nAudioLayer)/\(m.config.nTextLayer) warstw enc/dec")
         return true
     }
 
@@ -191,7 +191,7 @@ public final class MLXWhisperEngine {
     ///   - Nie korzysta z tokenow timestampow do sklejania (czasem traci
     ///     ostatnie/pierwsze slowo na granicy 30s). Dla typowej rozmowy
     ///     bez przerw to nieuniknione bez timestamp-aware seek (TODO).
-    ///   - `eval` na koniec kazdego okna — pamiec GPU jest zwalniana
+    ///   - `eval` na koniec kazdego okna - pamiec GPU jest zwalniana
     ///     przed nastepnym chunkiem zeby dlugie nagrania (>>30 min) sie
     ///     nie blokowaly na limicie cache.
     public func transcribe(pcm: [Float], language: String) -> String? {
@@ -244,7 +244,7 @@ public final class MLXWhisperEngine {
             if !text.isEmpty { pieces.append(text) }
             offset += min(advance, total - offset)
             chunkIdx += 1
-            // Cache GPU jest istotny dla dlugich nagran (godzinnych) — bez
+            // Cache GPU jest istotny dla dlugich nagran (godzinnych) - bez
             // tego unified memory rosnie liniowo z liczba chunkow.
             MLX.GPU.clearCache()
             // Bezpiecznik na nieskonczona petle: max 200 chunkow (≈100 min audio).
@@ -255,7 +255,7 @@ public final class MLXWhisperEngine {
 }
 
 // =============================================================================
-// C-ABI exports — sygnatury MUSZA pasowac do
+// C-ABI exports - sygnatury MUSZA pasowac do
 // tentaflow-core/src/inference/mlx_whisper_bridge.rs (utworzony w nastepnym kroku).
 // =============================================================================
 
@@ -277,7 +277,7 @@ public func MLXWhisper_loadModel(
 
 /// Pobiera oba HF repo i scala je w jednym katalogu, podobnie jak Rust
 /// `prepare_model`. Zwraca strdup'owany C-string z absolutna sciezka (caller
-/// zwalnia przez free()), albo NULL w razie bledu. Synchroniczne — uruchamia
+/// zwalnia przez free()), albo NULL w razie bledu. Synchroniczne - uruchamia
 /// async Task w semafor.
 @_cdecl("MLXWhisper_prepareModel")
 public func MLXWhisper_prepareModel(

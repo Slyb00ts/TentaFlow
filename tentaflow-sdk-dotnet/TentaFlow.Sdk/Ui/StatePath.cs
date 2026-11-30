@@ -1,4 +1,4 @@
-// ===== File: Ui/StatePath.cs — typed state path + BindRef helpers =====
+// ===== File: Ui/StatePath.cs - typed state path + BindRef helpers =====
 // StatePath is a CBOR array of PathSegment maps (spec protocol/ui/bind.rs).
 // PathSegment / BindRef themselves are generated tagged unions in
 // Components.g.cs; this file adds the array wrapper and ergonomics.

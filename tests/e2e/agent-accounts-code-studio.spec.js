@@ -4,7 +4,7 @@
 //              below the browser.
 //
 //              What this exercises: a session is pinned to the harness flow
-//              (`resolve_harness_flow`), so the turn runs the graph for real —
+//              (`resolve_harness_flow`), so the turn runs the graph for real -
 //              the orchestrator, the plan loop, then the build loop, whose
 //              implementer is `code-implementer` bound to a `mode="user"`
 //              Claude Code account. That delegation cannot resolve an account
@@ -12,14 +12,14 @@
 //              account card instead of failing. The card is read from the DOM
 //              the console really paints, the server's refusal of a permission
 //              grant for it is read from the wire, and the deny is clicked in
-//              the browser — after which the parked run settles as `failed`
+//              the browser - after which the parked run settles as `failed`
 //              with the C01 refusal as its note, which is read back from both
 //              the workspace database and the run list.
 //
 //              WHY C01 IS REACHABLE OFFLINE: the ask needs NO account to
 //              exist. `mode="user"` with no personal account of that engine is
 //              `AccountRefusal::NoAccountForUser`, raised before any node,
-//              engine or bridge is consulted — so the whole card, the refusal
+//              engine or bridge is consulted - so the whole card, the refusal
 //              of a grant and the settle-on-deny run end to end on a machine
 //              that never signs in to a vendor.
 //
@@ -29,8 +29,8 @@
 //              installation check reads (`<cache>/coding-agents/codex/<version>/
 //              {installation-complete,bin/codex}`) and records the runtime-node
 //              rows the node matrix keeps. The node reaches it the way it
-//              reaches the vendor's binary — through the PATH Core hands the
-//              bridge — so the sign-in, the credential adoption, the wake-up of
+//              reaches the vendor's binary - through the PATH Core hands the
+//              bridge - so the sign-in, the credential adoption, the wake-up of
 //              the parked run and the CLI turn that follows all run the
 //              product's own code. Nothing in the product has a test branch.
 //
@@ -41,8 +41,8 @@
 //              in both delegation modes (step 5 of its own order), and with no
 //              standing grant for the engine the PEP's answer is `AskUser`
 //              (`pep.rs` rule 10). So the sign-in ends the account question and
-//              the resumed run then asks its own — a credential is not a
-//              permission — and the CLI instance is opened only once a person
+//              the resumed run then asks its own - a credential is not a
+//              permission - and the CLI instance is opened only once a person
 //              answers that one. The resume is asserted BEFORE that answer, on
 //              the run row's existence, so the two questions are never confused
 //              for one another.
@@ -51,7 +51,7 @@
 //              account is signed in again, and then thrown away through the
 //              screen a person owns ("Moje konta" → "Odłącz"), after which the
 //              filesystem is asked about BOTH files the bridge ever held for it
-//              — the canonical credential and the private login home — and the
+//              - the canonical credential and the private login home - and the
 //              next turn is asked to run. It refuses.
 //
 //              WHAT THIS FILE DOES NOT COVER, stated here so a green run is
@@ -70,11 +70,11 @@
 //                  `coding_agent::sync_models`, reached through the supervisor
 //                  once the bridge reports `auth.status.authenticated = true`.
 //                  The stand-in DOES answer `model/list`, so the path is
-//                  reachable here — but this file does not assert the resulting
+//                  reachable here - but this file does not assert the resulting
 //                  catalogue, because what a real Codex reports is not what the
-//                  stand-in reports. The half that IS asserted elsewhere — the
+//                  stand-in reports. The half that IS asserted elsewhere - the
 //                  select keeping the stored model while the catalogue is empty
-//                  — is covered in the G01 test of
+//                  - is covered in the G01 test of
 //                  tests/e2e/agent-accounts.spec.js, which also carries the
 //                  note; the same note is in
 //                  docs/agent-accounts-technical-design.md, "E2E coverage of
@@ -107,7 +107,7 @@ const TURN_TIMEOUT = 120_000;
 
 /// The Polish dictionary the console itself reads (`prepare()` below pins the
 /// UI to `pl`), loaded once so the shared-account describe can assert on the
-/// FILLED strings the product ships rather than a copy typed into this file —
+/// FILLED strings the product ships rather than a copy typed into this file -
 /// a copy would still pass if the real key drifted.
 const PL_I18N = JSON.parse(fs.readFileSync(path.join(WWW_DIR, 'i18n', 'pl.json'), 'utf8'));
 
@@ -138,19 +138,19 @@ const SUPERVISOR_ROOT = /^\/private\/tmp\/tfp-[0-9a-f]{24}$/;
 
 /// The third half of C01, in the third describe below: the same missing-
 /// credential refusal, but the agent's binding is `mode="global"` rather than
-/// `mode="user"` — an administrator can fix it in place, a plain member
+/// `mode="user"` - an administrator can fix it in place, a plain member
 /// cannot, and the two must see DIFFERENT cards for the very same account.
 /// `services/agent_account.rs::global_account` needs an organisation on the
 /// principal before it will even look the grant up; until today's fix
 /// `agents/run_manager.rs` passed `org_id: None` into every delegated run, so
 /// that lookup refused EVERY global account as `NotGranted` before the
-/// credential was ever read — the run failed at once with
+/// credential was ever read - the run failed at once with
 /// `account_grant_denied` and no card ever appeared. The two turn tests below
 /// are what would catch a regression of that fix: `connect`/`cancel` never
 /// becoming visible (the whole card is gone), and the settled run's own note
 /// carrying `account_grant_denied` instead of the C01 refusal.
 const WORKSPACE_GLOBAL = `c01-global-${Date.now().toString(36)}`;
-const SHARED_ACCOUNT_NAME = 'Claude Code — wspólne E2E';
+const SHARED_ACCOUNT_NAME = 'Claude Code - wspólne E2E';
 const GLOBAL_MEMBER_USERNAME = 'globalny-e2e';
 const GLOBAL_MEMBER_DISPLAY = 'Grzegorz Globalny';
 const GLOBAL_MEMBER_INITIAL_PASSWORD = 'grzegorz12345';
@@ -162,7 +162,7 @@ let workspaceId = '';
 let sessionId = '';
 let implementerAgentId = '';
 /// The stand-in CLI installed in the second describe's setup. Module scope
-/// because three tests share it — the tests run serially on one node.
+/// because three tests share it - the tests run serially on one node.
 let stand = null;
 let cliWorkspaceId = '';
 let cliSessionId = '';
@@ -178,21 +178,21 @@ test.describe.configure({ mode: 'serial' });
 
 /// The orchestrator's script. There is deliberately NO route for the CLI child:
 /// `code-implementer` is bound to a CLI runtime, so its turn goes to
-/// `delegate_cli` and never reaches a language model at all — the refusal that
+/// `delegate_cli` and never reaches a language model at all - the refusal that
 /// is the subject of this suite happens before any engine is called.
 ///
 /// A session is pinned to the harness flow (`resolve_harness_flow`), so the turn
 /// does not merely run the orchestrator: the graph spawns a planner and a critic
 /// in the plan loop, then the implementer and the tester in the build loop. The
 /// CLI agent that parks on the account card is the graph's own implementer
-/// node — this script never calls `core.agent_spawn` itself.
+/// node - this script never calls `core.agent_spawn` itself.
 ///
 /// Every route is keyed on prose only that agent's system prompt contains. The
 /// tool catalogue is embedded in every prompt, so a marker that is also a tool
 /// name would route the wrong agent's request here.
 ///
-/// Every route CYCLES, because this file drives two turns on one node — one per
-/// describe, each in its own workspace — and a cursor that ran out would leave
+/// Every route CYCLES, because this file drives two turns on one node - one per
+/// describe, each in its own workspace - and a cursor that ran out would leave
 /// the second turn with a plain answer. That matters most for the orchestrator:
 /// the seeded flow gates the whole pipeline on `vars.tool_calls_total > 0`
 /// (`db/seed.rs`, node `d1`), so an orchestrator that only talks never reaches
@@ -214,7 +214,7 @@ function c01Scripts() {
       // Deliberately NO `core.task_plan`: `task_gate` vetoes the loop's exit only
       // while `session_tasks` holds something not `done`, so a turn that wrote no
       // plan runs the build loop exactly ONCE. With a plan the implementer could
-      // never close — it is the run that parks on the card — the loop would turn
+      // never close - it is the run that parks on the card - the loop would turn
       // its full ten rounds and raise ten cards, and a suite about C01 would
       // really be a suite about the loop budget.
       match: 'Jesteś planistą zmian w kodzie',
@@ -227,12 +227,12 @@ function c01Scripts() {
       // The marker is the loop's exit condition (`CRITIC_APPROVED_MARKER`).
       match: 'Jestes krytykiem',
       repeat: true,
-      steps: [say('Sprawdziłem względem pierwotnych wytycznych — BEZ UWAG.')],
+      steps: [say('Sprawdziłem względem pierwotnych wytycznych - BEZ UWAG.')],
     },
     {
       match: 'Uruchamiasz testy i buildy',
       cycle: true,
-      steps: [say('Nie ma czego uruchamiać — wykonawca nie zaczął pracy.')],
+      steps: [say('Nie ma czego uruchamiać - wykonawca nie zaczął pracy.')],
     },
   ];
 }
@@ -278,7 +278,7 @@ function quote(value) {
 ///
 /// The node starts one per account on demand (`agent_runtime::start_bridge`)
 /// from the executable it stages under `<cache>/coding-agents/bridge/<engine>/
-/// <source-hash>/server`, and invokes it by that FULL path — so the marker is
+/// <source-hash>/server`, and invokes it by that FULL path - so the marker is
 /// the directory, not a program name two other things could share.
 function bridgeProcesses() {
   const out = execFileSync('/bin/ps', ['-axo', 'pid=,command='], { encoding: 'utf8' });
@@ -310,7 +310,7 @@ function dbApprovals(workspace = workspaceId) {
   );
 }
 
-/// The CLI instances of a workspace — the durable record of which account a
+/// The CLI instances of a workspace - the durable record of which account a
 /// CLI turn ran on (C02). Nothing in the product deletes one, so a row that
 /// survived the turn is what the chip was built from.
 function dbCliInstances(workspace = workspaceId) {
@@ -342,7 +342,7 @@ const scope = (workspace = workspaceId, session = sessionId) => ({
 ///
 /// The page's own storage still holds the JWT the sign-in above was given, and
 /// the node kept the key that signed it, so the ordinary outcome of a reload is
-/// the shell straight away — `loginAsAdmin` would sit out its timeout waiting
+/// the shell straight away - `loginAsAdmin` would sit out its timeout waiting
 /// for a card that never mounts. The card is still handled when it does appear,
 /// because a token surviving a restart is the product's behaviour and not
 /// something this test gets to assume.
@@ -412,7 +412,7 @@ function pendingAccounts(page, workspace = workspaceId, session = sessionId) {
 ///
 /// A native APP behind the app gate: boot reconciles its PACKAGE into the
 /// catalog but never installs an instance, so on a fresh node every one of its
-/// request families answers `AppUnavailable` until somebody installs it — the
+/// request families answers `AppUnavailable` until somebody installs it - the
 /// same install the Addons screen performs.
 async function installCodeStudio(page) {
   const existing = await page.evaluate(async () => {
@@ -438,7 +438,7 @@ async function installCodeStudio(page) {
 }
 
 /// Deploys the scripted model if this node has none, then returns the catalogue
-/// name the agents are bound to. A provider for the ORCHESTRATOR only — the CLI
+/// name the agents are bound to. A provider for the ORCHESTRATOR only - the CLI
 /// child never asks a language model.
 async function provisionModel(page) {
   const listed = await api(page, 'serviceListRequest');
@@ -481,7 +481,7 @@ async function provisionModel(page) {
 /// as a full read-modify-upsert over the roster the node shipped.
 ///
 /// Returns the agent id, which is how a run of that agent is picked out of the
-/// session's run list — the graph spawns a planner and a critic too, so "the
+/// session's run list - the graph spawns a planner and a critic too, so "the
 /// implementer's run" is a filter by agent and not "the first child".
 async function bindAgents(page, { modelName, runtime, name = 'code-implementer' }) {
   const listResp = await api(page, 'agentsListRequest', {});
@@ -500,7 +500,7 @@ async function bindAgents(page, { modelName, runtime, name = 'code-implementer' 
     await api(page, 'agentsUpsertRequest', { agentJson: JSON.stringify(agent) });
   }
   expect(agentId, `no ${name} in the seeded roster`).toBeTruthy();
-  // The node really stored it — a screen that showed a CLI runtime over a plain
+  // The node really stored it - a screen that showed a CLI runtime over a plain
   // LLM agent would fail at the first turn for an unrelated reason.
   expect(JSON.parse(dbAgentRuntime(name))).toEqual(runtime);
   return agentId;
@@ -571,7 +571,7 @@ async function currentSession(page, workspace) {
 /// The supervisor root of the first process record of `kind`, waited for.
 ///
 /// A record is DELETED when its child ends, so this reads the watcher's log and
-/// not the directory as it stands — a sign-in ends in well under a second, and
+/// not the directory as it stands - a sign-in ends in well under a second, and
 /// a caller that only started looking afterwards would see nothing at all.
 async function wrappedRoot(probe, kind, timeout = 120_000) {
   let root = '';
@@ -587,7 +587,7 @@ async function wrappedRoot(probe, kind, timeout = 120_000) {
 
 // =============================================================================
 
-test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
+test.describe('C01 w Code Studio - brak konta zatrzymuje delegację', () => {
   test('przygotowanie: model, agent CLI na koncie użytkownika, workspace i sesja', async ({ page }) => {
     test.setTimeout(240_000);
     await prepare(page);
@@ -626,7 +626,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
     // ---------------------------------------------------------------------
     // 1. The card. It is built from the approvals poll alone, so waiting for
     //    it in the DOM also proves the row the server wrote is readable by the
-    //    console — not merely that a request was made.
+    //    console - not merely that a request was made.
     // ---------------------------------------------------------------------
     const card = page.locator('#cs-session-view [data-answer]:not([hidden])');
     const connect = card.locator('[data-action="answer-login"]');
@@ -672,7 +672,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
     expect(row.account.engineName).toBe('Claude Code');
     expect(row.account.mode).toBe('user');
     expect(row.account.agentName).toBe('code-implementer');
-    // No personal account exists, so there is no id and no name to offer —
+    // No personal account exists, so there is no id and no name to offer -
     // that absence IS the difference between "connect one" and "sign in again".
     expect(row.account.accountId ?? null).toBeNull();
     expect(row.account.accountName ?? null).toBeNull();
@@ -680,7 +680,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
     // ---------------------------------------------------------------------
     // 3. A grant is not an answer. `account_login` is answered by connecting
     //    the account, so every standing scope is refused at the write rather
-    //    than silently ignored — and the refusal names the remedy.
+    //    than silently ignored - and the refusal names the remedy.
     // ---------------------------------------------------------------------
     for (const decision of ['allow_once', 'allow_for_run', 'allow_for_session', 'always']) {
       const refused = await api(page, 'codeStudioApprovalDecideRequest', {
@@ -697,7 +697,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
     }
 
     // ---------------------------------------------------------------------
-    // 4. The person stops the turn — the click a real operator makes.
+    // 4. The person stops the turn - the click a real operator makes.
     //    `answer-login` (row 1) starts a vendor sign-in on the node and is
     //    deliberately NOT clicked: this suite must not reach a provider, and
     //    that branch's browser flow is exactly what A02 covers elsewhere.
@@ -737,7 +737,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
       .toBeFalsy();
 
     // ---------------------------------------------------------------------
-    // 6. The same facts in the node's own database — the run row, the refusal
+    // 6. The same facts in the node's own database - the run row, the refusal
     //    that ended it, and the approval row the click settled.
     // ---------------------------------------------------------------------
     await expect.poll(() => dbSessionRuns().length).toBeGreaterThan(1);
@@ -752,7 +752,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
     expect(spawned[0].trigger).toBe('agent_spawn');
     expect(spawned[0].status).toBe('failed');
     // The root run is the operator's own turn, and the CLI run `delegate_cli`
-    // opens (kind='cli') was never created — that row is written only after the
+    // opens (kind='cli') was never created - that row is written only after the
     // account resolves, which is the whole point of the card.
     expect(runs.filter((r) => r.kind === 'cli')).toHaveLength(0);
     expect(runs.filter((r) => r.kind === 'root')).toHaveLength(1);
@@ -785,7 +785,7 @@ test.describe('C01 w Code Studio — brak konta zatrzymuje delegację', () => {
 // Same node, same database, same serial file. What changes is the agent's
 // engine: `code-implementer` is bound to `codex`, and the stand-in CLI occupies
 // the path the node's own managed-CLI check reads. Nothing below stubs the
-// product — the sign-in, the credential adoption and the CLI turn all run the
+// product - the sign-in, the credential adoption and the CLI turn all run the
 // node's own code, on a program the node reaches exactly the way it reaches the
 // vendor's (`services/agent_runtime.rs::start_bridge` puts the engine's `bin/`
 // FIRST on the PATH the bridge runs with).
@@ -801,9 +801,9 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
 
     // The stand-in, on the SAME home the node runs on and recorded in the SAME
     // database it reads. `installStandInCli` fills two contracts the product
-    // itself defines — the cache tree `<cache>/coding-agents/<engine>/<version>/
+    // itself defines - the cache tree `<cache>/coding-agents/<engine>/<version>/
     // {installation-complete,bin/<exe>}` and the `agent_runtime_nodes` /
-    // `agent_runtime_engines` rows — and adds nothing else.
+    // `agent_runtime_engines` rows - and adds nothing else.
     stand = installStandInCli({ db: DB, home: HOME });
 
     cliImplementerId = await bindAgents(page, {
@@ -874,7 +874,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
       'a CLI run exists while the account card is still open').toHaveLength(0);
 
     // ---------------------------------------------------------------------
-    // 2. The operator connects the account — the click a real person makes.
+    // 2. The operator connects the account - the click a real person makes.
     //    It opens A01 (create, scope=user, the card's engine only) and then
     //    A02 on top of it.
     // ---------------------------------------------------------------------
@@ -919,7 +919,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
 
     // PROOF THIS IS NOT A BYPASS. Two independent facts: the sign-in really ran
     // as a child of the bridge (the record exists and names the account), and it
-    // really ran inside the platform sandbox — `supervisor_root` is the
+    // really ran inside the platform sandbox - `supervisor_root` is the
     // temporary root the macOS supervisor holds for the child's lifetime, and
     // the bridge refuses a root that is not `/private/tmp/tfp-<24 hex>`.
     const loginRoot = await wrappedRoot(probe, 'cli-login');
@@ -930,7 +930,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     await login.locator('[data-act="submit"]').first().click();
     // The identity branch, not its prefix: `login.result_ok` and
     // `login.result_ok_as` both begin "Konto zostało zalogowane", so a prefix
-    // assertion cannot tell a person which account was connected — the exact
+    // assertion cannot tell a person which account was connected - the exact
     // text can. `account:stand-in-account` is the subject the CLI's own
     // credential names, and this fixture states no plan: the panel composes
     // subject and plan with `filter(Boolean)`, so an absent plan leaves no
@@ -940,14 +940,14 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     );
 
     // Done with the window: closing it is what the person would do, and the
-    // run must resume anyway — the wake-up is the node's, not the console's.
+    // run must resume anyway - the wake-up is the node's, not the console's.
     await page.keyboard.press('Escape');
     await expect(login).toHaveCount(0, { timeout: 30_000 });
 
     // ---------------------------------------------------------------------
     // 3. The parked run RESUMES, with NO click on the account card. Nothing
     //    below touches that card: the wake-up is the sign-in's, and the
-    //    observable is the run `delegate_cli` opens — a row written only after
+    //    observable is the run `delegate_cli` opens - a row written only after
     //    the account resolved, so its appearance is the resume itself and not
     //    another question.
     // ---------------------------------------------------------------------
@@ -966,7 +966,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     //     the node's own order): with no standing grant for this engine the
     //     answer is `AskUser`, so the operator is asked whether this run may
     //     delegate a turn at all. The sign-in settled the account and nothing
-    //     else — a credential is not a permission — so the run waits here, and
+    //     else - a credential is not a permission - so the run waits here, and
     //     the CLI instance below exists only once a person answers.
     // ---------------------------------------------------------------------
     const delegationCard = page.locator('#cs-session-view [data-answer]:not([hidden])');
@@ -1002,9 +1002,9 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     //
     //     The bar's content is fed by `loadRuns` in `code-studio-session.js`,
     //     not by the event that starts a run, so the label lands on the
-    //     session's own refresh cadence — every `SIDE_POLL_TICKS`-th
+    //     session's own refresh cadence - every `SIDE_POLL_TICKS`-th
     //     `TIMELINE_POLL_MS` tick (`code-studio-session.js:134-135`, about ten
-    //     seconds) — and the widget clears and hides the bar in its own
+    //     seconds) - and the widget clears and hides the bar in its own
     //     `_render` (`tf-agent-activity.js:507-514`) as soon as no run is live.
     //     The `.cs-nowbar` container is never hidden by JS and its `hidden`
     //     attribute in the template is inert: `code-studio.css:710-717` gives
@@ -1078,7 +1078,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     expect(decisions[0].decided_by, 'the decision is attributed to a person').toBeTruthy();
     // The row was written BEFORE the account existed and is not rewritten, so
     // it still describes the question that was asked: "no personal codex
-    // account" — not the account the sign-in then produced.
+    // account" - not the account the sign-in then produced.
     expect(JSON.parse(decisions[0].account_json)).toEqual({
       engine_id: CLI_ENGINE,
       engine_name: 'Codex',
@@ -1104,7 +1104,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     expect(['ended', 'reaped']).toContain(instances[0].status);
 
     // The credential the sign-in adopted is the one the CLI wrote, byte for
-    // byte — the two files are one fact, and the JS and C copies of it are
+    // byte - the two files are one fact, and the JS and C copies of it are
     // compared rather than trusted to stay in step.
     expect(credentialMatchesCli(
       path.join(stand.accountRoot(accountId), 'credentials', CLI_ENGINE, 'auth.json'),
@@ -1188,7 +1188,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     //    authenticates nobody. The empty object is what a CLI leaves behind
     //    when it wrote a file and nothing else, and the product refuses that
     //    shape in BOTH of its own credential writers, so "{}" is exactly "no
-    //    credential that works here" — the state of a revoked, an expired or a
+    //    credential that works here" - the state of a revoked, an expired or a
     //    never-signed-in account on this node. The CLI is asked about it the
     //    way the product asks: `codex login status`, which says "Not logged in"
     //    and exits non-zero for anything that is not a non-empty JSON object.
@@ -1202,8 +1202,8 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
 
     // ---------------------------------------------------------------------
     // 2. A turn is asked for and the delegation is APPROVED. The account
-    //    resolves — Core's store still holds this account's credential, and
-    //    this test breaks the node's copy, not the store — so the question the
+    //    resolves - Core's store still holds this account's credential, and
+    //    this test breaks the node's copy, not the store - so the question the
     //    person answers is the delegation one, and the refusal below is the
     //    account's own node refusing, not a resolution that never got started.
     // ---------------------------------------------------------------------
@@ -1223,7 +1223,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     await allowOnce.click();
 
     // The product's outcome for a credential its CLI rejects: the run FAILS,
-    // and the reason it carries is the bridge's own — `session_expired` is what
+    // and the reason it carries is the bridge's own - `session_expired` is what
     // an engine whose authentication probe exits non-zero is reported as, and
     // Core keeps that word rather than inventing a reason of its own.
     let cli = null;
@@ -1297,7 +1297,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     // The third state of the same account, after "no working credential"
     // (the test above writes `{}`) and after a working one: GONE. The purge has
     // two halves in two places the node owns, the store row and the files the
-    // bridge holds, and this walks the one a person drives — "Odłącz" on their
+    // bridge holds, and this walks the one a person drives - "Odłącz" on their
     // own card in "Moje konta" (U01), confirmed in the dialog the screen raises.
     // It is the same `providerAccountDeleteRequest` the administrator's account
     // window sends, and the same `account_delete` on the node.
@@ -1413,7 +1413,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     // a copy that came back would be the defect this whole file is about.
     expect(fs.existsSync(canonical), 'the purged credential came back').toBe(false);
 
-    // The person stops the turn, so the file leaves no run parked behind it —
+    // The person stops the turn, so the file leaves no run parked behind it -
     // the same click the C01 test ends on.
     await parkedCard.locator('[data-action="answer-deny"]').click();
     await expect.poll(async () => (await pendingAccounts(page, cliWorkspaceId, cliSessionId)).length, {
@@ -1433,7 +1433,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     // 1. A working credential, produced the way the product produces one. The
     //    test above left this person with no account at all, so this is a fresh
     //    one: the parked run's card opens A01, the create window chains into A02
-    //    and the person signs in — the same path the sign-in test walks.
+    //    and the person signs in - the same path the sign-in test walks.
     // ---------------------------------------------------------------------
     const composer = page.locator('#cs-session-view textarea').first();
     await composer.fill(TASK);
@@ -1551,7 +1551,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     expect(fs.existsSync(loginCopy),
       'the login home kept its copy of the purged credential').toBe(false);
     // Core removes the two trees whole, so no engine's file is left behind in
-    // either of them — the account's sessions are not in these trees.
+    // either of them - the account's sessions are not in these trees.
     expect(fs.existsSync(path.join(accountRoot, 'credentials'))).toBe(false);
     expect(fs.existsSync(path.join(accountRoot, 'login'))).toBe(false);
     // The store half, read from the node's database rather than from the toast:
@@ -1646,7 +1646,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     //    RUNNING for this account, so the node's `drop_account_credential`
     //    takes the bridge arm (`DELETE /account/credential`) rather than
     //    removing the files itself. The test would fail loudly rather than
-    //    quietly test the other arm — with no bridge up, Core removes both
+    //    quietly test the other arm - with no bridge up, Core removes both
     //    trees and the assertions four paragraphs down cannot hold.
     // ---------------------------------------------------------------------
     expect(bridgeProcesses().length, 'no bridge was running to refuse the purge').toBeGreaterThan(0);
@@ -1654,7 +1654,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     // The fixture: write permission removed from ONE engine directory inside
     // the canonical tree. Unlinking an entry needs write on its PARENT, so the
     // bridge's walk still READS the directory and is refused at `unlink`
-    // (EACCES) — the shape of the macOS `uchg` and the held-open-file cases,
+    // (EACCES) - the shape of the macOS `uchg` and the held-open-file cases,
     // which are harder to build. Nothing is planted in the login home, so the
     // bridge reaches its second tree and empties it: that asymmetry is what the
     // assertions below read.
@@ -1678,11 +1678,11 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     // WHAT THE OPERATOR SEES, and the whole point of the acknowledgement: the
     // account was deleted, but a plaintext credential is still on this node, so
     // the screen must NOT print its success message over it. The mode is
-    // restored as soon as the purge has run — it is a lock for the fixture, not
+    // restored as soon as the purge has run - it is a lock for the fixture, not
     // a state any assertion below needs, and a failure here must not leave a
     // directory the suite's own cleanup cannot empty.
     try {
-      // `agent_accounts.purge_incomplete` — read from pl.json rather than
+      // `agent_accounts.purge_incomplete` - read from pl.json rather than
       // pinned here a second time, so a deliberate copy change (as already
       // happened once: this used to be a shorter sentence) cannot drift the
       // two apart again.
@@ -1695,7 +1695,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
 
     // The half that DID complete, read from the node's database rather than
     // from the screen: the row and the cascade under it are gone, which is
-    // exactly why nothing can come back for the file below — no reconcile
+    // exactly why nothing can come back for the file below - no reconcile
     // reaches an account whose rows no longer name it, and no screen can ask.
     await expect.poll(() => stand.accountIdForUser(), {
       timeout: 60_000, message: 'the account row survived the purge',
@@ -1750,7 +1750,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
   /// close hook cancels an unfinished sign-in, so the disconnect control is only
   /// reachable once the page has been replaced. The node's side of the sign-in is
   /// detached from the page by design (`provider_accounts/login.rs::drive`), so a
-  /// reload leaves it running — which is asserted here rather than assumed.
+  /// reload leaves it running - which is asserted here rather than assumed.
   test('odłączenie konta w trakcie logowania usuwa oba pliki poświadczenia', async ({ page }) => {
     test.setTimeout(TURN_TIMEOUT + 480_000);
     await prepare(page);
@@ -1805,7 +1805,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
     // ---------------------------------------------------------------------
     // 2. A SECOND sign-in, left in flight. The first one is finished and its
     //    process record is gone, so the record watched for below can only be
-    //    this one's — a stale record would pin the wrong pid.
+    //    this one's - a stale record would pin the wrong pid.
     // ---------------------------------------------------------------------
     expect(
       stand.processRecords(accountId).filter((record) => record.kind === 'cli-login'),
@@ -1909,13 +1909,13 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
 });
 
 // =============================================================================
-// The SHARED (global) account variant of C01 — a card an administrator can
+// The SHARED (global) account variant of C01 - a card an administrator can
 // resolve, and the same card with the sign-in row withheld from anyone else.
 //
 // Same node, same database, same serial file. `code-implementer` is rebound a
 // third time, to a `mode="global"` account: one that exists, is granted to the
 // whole organisation, and deliberately carries NO credential, so
-// `resolve_run_account` reaches `AccountRefusal::CredentialMissing` — the SAME
+// `resolve_run_account` reaches `AccountRefusal::CredentialMissing` - the SAME
 // refusal `describe`s above reach through `mode="user"`, but reached here only
 // past the grant check `global_account()` performs first. That grant check is
 // exactly what needed the principal's `org_id`, and is what a regression of
@@ -1923,7 +1923,7 @@ test.describe('C01 resumowane przez logowanie i chip konta C02', () => {
 // delegated run) would break again.
 // =============================================================================
 
-test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły użytkownik widzą różne karty', () => {
+test.describe('C01 (konto wspólne) w Code Studio - administrator i zwykły użytkownik widzą różne karty', () => {
   test('przygotowanie: konto wspólne bez poświadczenia, agent, workspace, uprawniony użytkownik', async ({ page }) => {
     test.setTimeout(240_000);
     await prepare(page);
@@ -1960,10 +1960,10 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
 
     // A GLOBAL account for Claude Code, granted to the WHOLE organisation (an
     // org-wide grant covers both the admin and the member below), and
-    // deliberately left with no credential ever set — a sign-in is exactly
+    // deliberately left with no credential ever set - a sign-in is exactly
     // the one thing this test never does. `resolve_run_account` reaches
     // `CredentialMissing` only once the grant check has passed, so a card at
-    // all — for either person — is already proof the grant resolved.
+    // all - for either person - is already proof the grant resolved.
     const created = await api(page, 'providerAccountCreateRequest', {
       engineId: 'claude-code',
       displayName: SHARED_ACCOUNT_NAME,
@@ -1994,7 +1994,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     adminGlobalSessionId = await currentSession(page, globalWorkspaceId);
 
     // The member needs WORKSPACE membership too: app-level read only shows
-    // the studio, and a session lives inside one workspace — `session_open_v1`
+    // the studio, and a session lives inside one workspace - `session_open_v1`
     // needs at least Editor there to open one of their own.
     await api(page, 'codeStudioWorkspaceMemberSetRequest', {
       workspaceId: globalWorkspaceId, userId: globalMemberUserId, role: 'editor',
@@ -2015,7 +2015,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     // ---------------------------------------------------------------------
     // 1. The card. If today's fix regressed, `global_account()` would refuse
     //    with `NotGranted` before the credential was ever read, the run would
-    //    fail AT ONCE, and neither `connect` nor `cancel` would ever appear —
+    //    fail AT ONCE, and neither `connect` nor `cancel` would ever appear -
     //    this `waitFor` is the first half of that regression guard.
     // ---------------------------------------------------------------------
     const card = page.locator('#cs-session-view [data-answer]:not([hidden])');
@@ -2046,11 +2046,11 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     // ---------------------------------------------------------------------
     // 2. The stream anchor line: the Polish anchor, and NOT the server's own
     //    English prompt (`prompt_for_account` in `delegate_cli.rs`, carried
-    //    on the approval row as `summary`) — the console never echoes that
+    //    on the approval row as `summary`) - the console never echoes that
     //    redacted-prose field on this line, and a leaked "uses your ...
     //    account" would mean it had started doing exactly that.
     //
-    //    KNOWN PRODUCT RACE (not asserted around here — see the note below):
+    //    KNOWN PRODUCT RACE (not asserted around here - see the note below):
     //    `askMarkNode` builds the agent/engine part of this exact line
     //    (`code-implementer · Claude Code · konto globalne`) SYNCHRONOUSLY,
     //    by looking `ev.p.approval_id` up in `state.approvals`
@@ -2063,14 +2063,14 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     //    mid-run): even re-entering the session, which drives the ORDERED
     //    mount path (`loadApprovals()` awaited before `loadTimeline()`
     //    replays the backlog), only renders the agent/engine part MOST of the
-    //    time — the line came back empty except for the two static labels in
+    //    time - the line came back empty except for the two static labels in
     //    roughly one run in three across repeated full-project runs, on both
     //    the admin and the member test. So the "who" part of this line is
     //    genuinely non-deterministic in the shipped code today, and an
     //    assertion pinned to it would make this suite flaky for a reason the
     //    product owns, not the test. The reliable "who" is the ANSWER CARD
     //    a few lines above (`.cs-answer-head .who`, driven by `state.ask`,
-    //    which `loadApprovals()` sets directly with no separate lookup) —
+    //    which `loadApprovals()` sets directly with no separate lookup) -
     //    already asserted to contain the agent, the engine and the mode.
     // ---------------------------------------------------------------------
     const askMark = page.locator('#cs-session-view .ev-askmark').last();
@@ -2080,7 +2080,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
 
     // ---------------------------------------------------------------------
     // 3. What the SERVER wrote: a real account is named (unlike a `NotGranted`
-    //    refusal, which names none at all — see `describe_agent_account`).
+    //    refusal, which names none at all - see `describe_agent_account`).
     // ---------------------------------------------------------------------
     const open = await pendingAccounts(page, globalWorkspaceId, adminGlobalSessionId);
     expect(open, 'expected exactly one open account card').toHaveLength(1);
@@ -2144,7 +2144,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
 
     // ---------------------------------------------------------------------
     // 1. The card, with the sign-in row withheld: `askOptions` returns only
-    //    the cancel row for `mode==='global' && !ctx.isAdmin` — a member
+    //    the cancel row for `mode==='global' && !ctx.isAdmin` - a member
     //    cannot sign a shared account in, so offering that button would
     //    promise an action the server refuses too.
     // ---------------------------------------------------------------------
@@ -2161,7 +2161,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     await expect(card.locator('.cs-answer-head .who')).toContainText('Claude Code');
 
     // The exact FILLED body for a non-administrator: no self-service remedy,
-    // only "ask an administrator" — a different sentence from the admin's own
+    // only "ask an administrator" - a different sentence from the admin's own
     // card above, not a shorter render of the same one.
     const expectedQuestion = i18n('code_studio.ask.account.body_global', {
       engine: 'Claude Code', account: SHARED_ACCOUNT_NAME,
@@ -2171,7 +2171,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     // The stream anchor line: the static Polish label, and NOT the server's
     // English prompt. The agent/engine part of this same line is a known,
     // non-deterministic product race (see the admin test's comment above) and
-    // is deliberately not asserted here for the same reason — the reliable
+    // is deliberately not asserted here for the same reason - the reliable
     // "who" is the answer card just asserted above.
     const askMark = page.locator('#cs-session-view .ev-askmark').last();
     await askMark.waitFor({ state: 'visible', timeout: 30_000 });
@@ -2179,7 +2179,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     expect(await askMark.textContent()).not.toMatch(/uses your/i);
 
     // ---------------------------------------------------------------------
-    // 2. What the SERVER wrote for this principal — same account, same
+    // 2. What the SERVER wrote for this principal - same account, same
     //    engine, the member's own approval row.
     // ---------------------------------------------------------------------
     const open = await pendingAccounts(page, globalWorkspaceId, memberGlobalSessionId);
@@ -2193,7 +2193,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     expect(row.account.accountName).toBe(SHARED_ACCOUNT_NAME);
 
     // ---------------------------------------------------------------------
-    // 3. The member stops the turn — the only action their card offers.
+    // 3. The member stops the turn - the only action their card offers.
     // ---------------------------------------------------------------------
     await cancel.click();
     await expect.poll(async () => (
@@ -2215,7 +2215,7 @@ test.describe('C01 (konto wspólne) w Code Studio — administrator i zwykły u�
     // no self-service path around `account_grant_denied` at all (they cannot
     // sign a shared account in), so a regression here would strand every
     // member behind a silent, unfixable refusal instead of the C01 card
-    // asserted above — the card is the proof the refusal never happened.
+    // asserted above - the card is the proof the refusal never happened.
     expect(memberChild.note).not.toContain('account_grant_denied');
     expect(memberChild.note).toContain('could not be delegated (C01)');
     expect(String(memberChild.note)).toContain('Claude Code');

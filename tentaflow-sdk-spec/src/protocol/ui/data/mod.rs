@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/mod.rs — §4 Data Display (0x0200-0x02FF), part 1
+// File: protocol/ui/data/mod.rs - §4 Data Display (0x0200-0x02FF), part 1
 // Purpose: typed structs for 16 data-display components split per-group:
 //   - text.rs:   Text, Heading, Paragraph, RichText, MonoBlock, CodeBlock
 //   - stat.rs:   KeyValue, StatCard, Stat
@@ -868,7 +868,7 @@ mod tests {
     }
 
     /// The zone editor carries what the operator drew straight to the DB shape,
-    /// so its encode/decode must be lossless — a silent field drop here would
+    /// so its encode/decode must be lossless - a silent field drop here would
     /// mean saved zones that filter nothing (or filter everything).
     #[test]
     fn zone_editor_roundtrip() {

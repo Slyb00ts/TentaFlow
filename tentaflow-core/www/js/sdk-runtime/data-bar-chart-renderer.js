@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/data-bar-chart-renderer.js
-// Opis: Renderery BarChart (0x0217) + StackedBar (0x021A) — mappery na
+// Opis: Renderery BarChart (0x0217) + StackedBar (0x021A) - mappery na
 // komponent <tf-bar-chart>. BarChart = mode='chart' (orientacje vertical/
 // horizontal, stacking none/stacked/percent); StackedBar = mode='single'
 // (jeden poziomy pasek z segmentami do total). Walidacja CBOR i resolve
@@ -34,7 +34,7 @@ const CHART_ORIENTATIONS = new Set(['vertical', 'horizontal']);
 const BAR_STACKING_MODES = new Set(['none', 'stacked', 'percent']);
 
 // =============================================================================
-// BarChart (0x0217) — uses <tf-bar-chart mode='chart'>
+// BarChart (0x0217) - uses <tf-bar-chart mode='chart'>
 // =============================================================================
 
 function renderBarChart(component, ctx) {
@@ -82,7 +82,7 @@ function renderBarChart(component, ctx) {
 }
 
 // =============================================================================
-// StackedBar (0x021A) — uses <tf-bar-chart mode='single'>
+// StackedBar (0x021A) - uses <tf-bar-chart mode='single'>
 // =============================================================================
 
 function parseStackSegment(raw, ctx) {

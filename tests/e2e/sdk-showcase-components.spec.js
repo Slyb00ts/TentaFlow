@@ -34,7 +34,7 @@ const {
   diagnostics,
 } = require('./helpers/addon-setup');
 
-// Base port/db — offset per Playwright worker so --repeat-each (which may
+// Base port/db - offset per Playwright worker so --repeat-each (which may
 // schedule repeats on parallel workers) never collides on port or SQLite.
 const BASE_PORT = 18141;
 let PORT;
@@ -84,7 +84,7 @@ function recordResult(key, fields) {
 
 // All tests share one addon instance whose backend keeps mutable static state
 // (counter, state revision, demo result) and one per-addon SQLite DB. Running
-// them in parallel against that single instance races those — so the whole file
+// them in parallel against that single instance races those - so the whole file
 // runs serially, and each Playwright worker gets its OWN binary instance
 // (worker-indexed port/db) so a `--repeat-each` parallel schedule never shares
 // a backend across workers.
@@ -169,7 +169,7 @@ function failureClassErrors(errors) {
 
 /**
  * Reads the catalog section for one tab from the live DOM: returns an ordered
- * list of { name, id, tag, rendered, empty } — one entry per emitted header.
+ * list of { name, id, tag, rendered, empty } - one entry per emitted header.
  * The catalog interleaves a caption header (cat-<tab>-hdr-N, text
  * "Name (0xTTTT)") with the component sample that immediately follows it. The
  * sample id is "demo-<name-lower>-<ctr>". A sample is "rendered" when a custom
@@ -185,7 +185,7 @@ async function readCatalogSection(page, tab) {
       section.querySelectorAll(`[data-component-id^="cat-${tab}-hdr-"]`)
     );
 
-    // True once the custom-element constructor has run (upgraded) — for tf-*
+    // True once the custom-element constructor has run (upgraded) - for tf-*
     // that means it has a shadowRoot or rendered light children.
     const isUpgraded = (el) => {
       const tag = el.tagName.toLowerCase();
@@ -289,7 +289,7 @@ async function interactSample(page, item) {
     return true;
   } catch {
     // A timeout (e.g. the element is not actionable) is NOT a component failure
-    // here — only a thrown console error counts. Return false so the report
+    // here - only a thrown console error counts. Return false so the report
     // notes "interaction not actionable".
     return false;
   }
@@ -305,10 +305,10 @@ const INTERACTIVE_TAGS = new Set([
 ]);
 
 // =============================================================================
-// Catalog tabs — render every sample, exercise interactive ones
+// Catalog tabs - render every sample, exercise interactive ones
 // =============================================================================
 
-test.describe('sdk-showcase — every catalog component renders', () => {
+test.describe('sdk-showcase - every catalog component renders', () => {
   test('each catalog tab renders all samples (upgraded, non-empty) with zero console errors', async ({ page }) => {
     test.setTimeout(240000);
     const errors = collectConsoleErrors(page);
@@ -436,10 +436,10 @@ test.describe('sdk-showcase — every catalog component renders', () => {
 });
 
 // =============================================================================
-// Wired event paths — Live counter, NavTabs, embedded Refresh, SQL/KV/Vector
+// Wired event paths - Live counter, NavTabs, embedded Refresh, SQL/KV/Vector
 // =============================================================================
 
-test.describe('sdk-showcase — wired interactive event paths round-trip', () => {
+test.describe('sdk-showcase - wired interactive event paths round-trip', () => {
   test('Live tab: increment N times -> counter equals exactly N', async ({ page }) => {
     const N = 7;
     const errors = collectConsoleErrors(page);
@@ -503,7 +503,7 @@ test.describe('sdk-showcase — wired interactive event paths round-trip', () =>
     // The catalog wires embedded Buttons (ComponentRef<Button>) to the backend
     // "refresh" action. Find one on the data tab (Table row actions) and click
     // it; the panel must re-render the tab and stay interactive (no permanent
-    // overlay — the earlier Modal-backdrop bug).
+    // overlay - the earlier Modal-backdrop bug).
     await clickTab(page, 'data');
     await expect(page.locator('[data-component-id="catalog-data"]')).toBeVisible({ timeout: 15000 });
 

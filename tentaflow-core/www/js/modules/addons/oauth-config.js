@@ -15,7 +15,7 @@ import { runOAuthPopup } from '/js/modules/addons/oauth-popup.js';
 let currentAddonId = null;
 let providers = [];
 let configs = new Map();
-// Lokalny stan trybu OAuth per provider — zapisywany dopiero po kliknieciu "Save".
+// Lokalny stan trybu OAuth per provider - zapisywany dopiero po kliknieciu "Save".
 let pendingModes = new Map();
 
 export const OAuthConfigTab = {
@@ -299,7 +299,7 @@ function attachProviderHandlers(container, p) {
 
   const setMode = (mode) => {
     pendingModes.set(p.providerId, mode);
-    // Re-render tylko tego bloku — stan lokalny (pendingModes) juz uaktualniony.
+    // Re-render tylko tego bloku - stan lokalny (pendingModes) juz uaktualniony.
     block.outerHTML = renderProviderBlock(p);
     const newBlock = container.querySelector(`.oauth-provider-block[data-provider="${CSS.escape(p.providerId)}"]`);
     if (newBlock) attachProviderHandlers(container, p);
@@ -321,7 +321,7 @@ function attachProviderHandlers(container, p) {
     setMode(checked ? 'none' : 'individual');
   });
 
-  // Eye toggle na password input — ukryj/pokaz secret plaintext.
+  // Eye toggle na password input - ukryj/pokaz secret plaintext.
   block.querySelector('[data-role="toggle-secret"]')?.addEventListener('click', () => {
     const input = block.querySelector('[data-role="client-secret"]');
     if (!input) return;
@@ -329,7 +329,7 @@ function attachProviderHandlers(container, p) {
     input.setAttribute('type', cur === 'password' ? 'text' : 'password');
   });
 
-  // Change secret — wyczysc pole (user wpisze nowy; backend wykryje ze jest non-empty).
+  // Change secret - wyczysc pole (user wpisze nowy; backend wykryje ze jest non-empty).
   block.querySelector('[data-role="change-secret"]')?.addEventListener('click', () => {
     const input = block.querySelector('[data-role="client-secret"]');
     if (input) {

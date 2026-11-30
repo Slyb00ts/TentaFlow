@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Component Demo (live)</title>
+<title>TentaFlow - Component Demo (live)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/controls.css">
 <link rel="stylesheet" href="/css/style.css">
@@ -66,7 +66,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== BUTTONS ========== -->
 <div class="section">
-  <div class="section-label">Buttons — tf-button</div>
+  <div class="section-label">Buttons - tf-button</div>
   <div class="row">
     <tf-button variant="primary" icon="plus">Primary</tf-button>
     <tf-button variant="secondary" icon="refresh">Secondary</tf-button>
@@ -90,7 +90,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== CHIPS ========== -->
 <div class="section">
-  <div class="section-label">Chips — tf-chip</div>
+  <div class="section-label">Chips - tf-chip</div>
   <div class="row">
     <tf-chip status="ok" dot>Online</tf-chip>
     <tf-chip status="warn" dot>Warning</tf-chip>
@@ -186,7 +186,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== TABS ========== -->
 <div class="section">
-  <div class="section-label">Tabs — tf-tabs (3 variants)</div>
+  <div class="section-label">Tabs - tf-tabs (3 variants)</div>
   <div class="label">Solid</div>
   <tf-tabs variant="solid" value="dashboard">
     <tf-tab id="dashboard" icon="dashboard">Dashboard</tf-tab>
@@ -214,7 +214,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== SEGMENTED ========== -->
 <div class="section">
-  <div class="section-label">Segmented — tf-segmented</div>
+  <div class="section-label">Segmented - tf-segmented</div>
   <div class="row">
     <tf-segmented value="24h">
       <option value="1h">1h</option>
@@ -232,7 +232,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== STAT CARDS ========== -->
 <div class="section">
-  <div class="section-label">Stat Cards — tf-stat-card</div>
+  <div class="section-label">Stat Cards - tf-stat-card</div>
   <div class="grid-4">
     <tf-stat-card label="Active cameras" value="22" suffix="/ 24" delta="2 offline (C-12, C-19)" delta-type="warn" icon="cameras"></tf-stat-card>
     <tf-stat-card label="Active detectors" value="8" delta="D1 · D2 · D3 · D5 · D6" icon="brain"></tf-stat-card>
@@ -267,7 +267,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== TABLE ========== -->
 <div class="section">
-  <div class="section-label">Table — tf-table</div>
+  <div class="section-label">Table - tf-table</div>
   <tf-table sortable id="demo-table">
     <tf-column key="camera" label="Camera"></tf-column>
     <tf-column key="location" label="Location"></tf-column>
@@ -279,7 +279,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== LIST ========== -->
 <div class="section">
-  <div class="section-label">List — tf-list</div>
+  <div class="section-label">List - tf-list</div>
   <div class="grid-2">
     <div>
       <div class="label">Standard list</div>
@@ -294,7 +294,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== TIMELINE ========== -->
 <div class="section">
-  <div class="section-label">Timeline — tf-timeline</div>
+  <div class="section-label">Timeline - tf-timeline</div>
   <div class="w500">
     <tf-timeline id="demo-timeline"></tf-timeline>
   </div>
@@ -302,7 +302,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== DETAIL HEADER ========== -->
 <div class="section">
-  <div class="section-label">Detail Header — tf-detail-header</div>
+  <div class="section-label">Detail Header - tf-detail-header</div>
   <tf-detail-header title="TentaVision" subtitle="Image analysis · deployment depo-warszawa-pn" icon="video" version="v0.4.2">
     <span slot="title-actions"><tf-button variant="ghost" size="sm" icon="chevron-down">Change project</tf-button></span>
     <span slot="badges">
@@ -320,12 +320,12 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== BREADCRUMB ========== -->
 <div class="section">
-  <div class="section-label">Tree — tf-tree controlled movement and row actions</div>
+  <div class="section-label">Tree - tf-tree controlled movement and row actions</div>
   <div class="box"><tf-tree id="demo-move-tree"></tf-tree></div>
   <p id="demo-tree-intent">Drag Child onto Destination. The component emits intent; the caller owns persistence.</p>
 </div>
 <div class="section">
-  <div class="section-label">Breadcrumb — tf-breadcrumb</div>
+  <div class="section-label">Breadcrumb - tf-breadcrumb</div>
   <tf-breadcrumb>
     <tf-breadcrumb-item href="#">Addons</tf-breadcrumb-item>
     <tf-breadcrumb-item href="#">TentaVision</tf-breadcrumb-item>
@@ -335,11 +335,11 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== ALERTS ========== -->
 <div class="section">
-  <div class="section-label">Alerts — tf-alert</div>
+  <div class="section-label">Alerts - tf-alert</div>
   <div class="row col w500" style="gap:10px">
     <tf-alert tone="info" title="Sync in progress" message="Ledger is synchronizing with 3 peers."></tf-alert>
     <tf-alert tone="success" title="Camera added" message="C-22 wjazd-2 is now streaming at 30 fps." dismissable></tf-alert>
-    <tf-alert tone="warning" title="VRAM usage high" message="8.2 / 12 GB — consider unloading unused models."></tf-alert>
+    <tf-alert tone="warning" title="VRAM usage high" message="8.2 / 12 GB - consider unloading unused models."></tf-alert>
     <tf-alert tone="danger" title="Connection lost" message="Camera C-12 is offline since 11:42."></tf-alert>
   </div>
 </div>
@@ -422,7 +422,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== DIVIDER ========== -->
 <div class="section">
-  <div class="section-label">Divider — tf-divider</div>
+  <div class="section-label">Divider - tf-divider</div>
   <div class="w400">
     <div style="color:var(--text-2);font-size:12px">Section A</div>
     <tf-divider></tf-divider>
@@ -436,7 +436,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== EMPTY STATE ========== -->
 <div class="section">
-  <div class="section-label">Empty State — tf-empty-state</div>
+  <div class="section-label">Empty State - tf-empty-state</div>
   <div class="box">
     <tf-empty-state icon="inbox" title="No alarms yet" message="Alarms will appear here once detectors are running and cameras are streaming.">
       <tf-button variant="primary" size="sm" icon="plus">Add camera</tf-button>
@@ -446,7 +446,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== MENU ========== -->
 <div class="section">
-  <div class="section-label">Menu — tf-menu</div>
+  <div class="section-label">Menu - tf-menu</div>
   <div style="position:relative;display:inline-block">
     <tf-button variant="secondary" icon="settings" id="menu-trigger">Options</tf-button>
     <tf-menu id="demo-menu" placement="bottom-start">
@@ -461,14 +461,14 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== WINDOW ========== -->
 <div class="section">
-  <div class="section-label">Window — tf-window</div>
+  <div class="section-label">Window - tf-window</div>
   <tf-button variant="primary" id="open-window">Open Window</tf-button>
   <tf-button variant="danger" id="open-confirm">Open Confirm Dialog</tf-button>
 </div>
 
 <!-- ========== TOAST ========== -->
 <div class="section">
-  <div class="section-label">Toast — tf-toast</div>
+  <div class="section-label">Toast - tf-toast</div>
   <div class="row">
     <tf-button variant="success" id="toast-success">Success Toast</tf-button>
     <tf-button variant="danger" id="toast-error">Error Toast</tf-button>
@@ -478,7 +478,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== ALARM CARDS ========== -->
 <div class="section">
-  <div class="section-label">Alarm Cards — tf-alarm-card</div>
+  <div class="section-label">Alarm Cards - tf-alarm-card</div>
   <div class="row col w500" style="gap:8px">
     <tf-alarm-card severity="critical" title="D2 · suspected aggression" camera="C-04 wjazd" time="12:43:21">
       <tf-chip status="err" dot>critical</tf-chip>
@@ -496,13 +496,13 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== HEATMAP ========== -->
 <div class="section">
-  <div class="section-label">Heatmap — tf-heatmap</div>
+  <div class="section-label">Heatmap - tf-heatmap</div>
   <div class="box" id="heatmap-box" style="max-width:700px"></div>
 </div>
 
 <!-- ========== SPARKLINE ========== -->
 <div class="section">
-  <div class="section-label">Sparkline — tf-sparkline</div>
+  <div class="section-label">Sparkline - tf-sparkline</div>
   <div class="row">
     <div class="box" style="width:160px">
       <div class="label">Primary</div>
@@ -521,7 +521,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== CANVAS ========== -->
 <div class="section">
-  <div class="section-label">Canvas — tf-canvas</div>
+  <div class="section-label">Canvas - tf-canvas</div>
   <div class="box" style="max-width:400px">
     <tf-canvas id="demo-canvas" style="display:block;height:200px"></tf-canvas>
   </div>
@@ -529,7 +529,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== PIN INPUT ========== -->
 <div class="section">
-  <div class="section-label">PIN Input — tf-pin-input</div>
+  <div class="section-label">PIN Input - tf-pin-input</div>
   <div class="row">
     <tf-pin-input length="6" group-size="3"></tf-pin-input>
   </div>
@@ -537,7 +537,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== SCREEN ========== -->
 <div class="section">
-  <div class="section-label">Screen — tf-screen</div>
+  <div class="section-label">Screen - tf-screen</div>
   <div class="box" style="height:200px;position:relative;overflow:hidden">
     <tf-screen style="height:100%">
       <span slot="breadcrumb">
@@ -563,7 +563,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== TOOLTIP ========== -->
 <div class="section">
-  <div class="section-label">Tooltip — tf-tooltip</div>
+  <div class="section-label">Tooltip - tf-tooltip</div>
   <div class="row" style="gap:24px">
     <tf-tooltip text="Camera C-04 · 30 fps · 2 detectors" side="top">
       <tf-button variant="secondary">Hover me (top)</tf-button>
@@ -579,17 +579,17 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== CALENDAR ========== -->
 <div class="section">
-  <div class="section-label">Calendar — tf-calendar</div>
+  <div class="section-label">Calendar - tf-calendar</div>
   <div id="calendar-box" style="border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--bg-card)"></div>
 </div>
 
 <!-- ========== DATEPICKER ========== -->
 <div class="section">
-  <div class="section-label">Date Picker — tf-datepicker</div>
+  <div class="section-label">Date Picker - tf-datepicker</div>
   <div class="row">
     <tf-datepicker id="demo-datepicker"></tf-datepicker>
   </div>
-  <div class="section-label">Date field — tf-date-field (UI-language format, ISO value)</div>
+  <div class="section-label">Date field - tf-date-field (UI-language format, ISO value)</div>
   <div class="row">
     <tf-date-field label="Since" value="2026-09-30" hint="Typed as in the UI language, picked from the calendar"></tf-date-field>
   </div>
@@ -597,13 +597,13 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== COMMAND PALETTE ========== -->
 <div class="section">
-  <div class="section-label">Command Palette — tf-command-palette</div>
+  <div class="section-label">Command Palette - tf-command-palette</div>
   <tf-button variant="secondary" id="open-palette">Open Command Palette (⌘K)</tf-button>
 </div>
 
 <!-- ========== FACE ========== -->
 <div class="section">
-  <div class="section-label">Face — tf-face (multi-instance, each with own canvas + glow)</div>
+  <div class="section-label">Face - tf-face (multi-instance, each with own canvas + glow)</div>
   <div class="row" style="gap:32px;align-items:end">
     <div style="text-align:center">
       <tf-face size="140" mode="idle"></tf-face>
@@ -648,7 +648,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== CHAT BUBBLES ========== -->
 <div class="section">
-  <div class="section-label">Chat Bubble — tf-chat-bubble</div>
+  <div class="section-label">Chat Bubble - tf-chat-bubble</div>
   <div class="box" style="max-width:700px">
     <tf-chat-bubble role="user" sender="Piotr Jarocki" time="14:32">
       Show me pipeline deals above 500k from the last 30 days.
@@ -656,12 +656,12 @@ fetch('/index.html').then(r => r.text()).then(html => {
     <div style="height:12px"></div>
     <tf-chat-bubble role="assistant" sender="AI" time="14:32" model="GPT-4o" streaming>
       Found <strong>4 deals</strong> above 500k in the pipeline:<br><br>
-      1. Santander — Q3 implementation · 520k · Offer<br>
-      2. VW Poznań — integration · 680k · Commit<br>
-      3. Tauron — expansion · 510k · Execution
+      1. Santander - Q3 implementation · 520k · Offer<br>
+      2. VW Poznań - integration · 680k · Commit<br>
+      3. Tauron - expansion · 510k · Execution
     </tf-chat-bubble>
     <div style="height:12px"></div>
-    <div class="label">Thinking block (collapsible — from chat.js markdown renderer)</div>
+    <div class="label">Thinking block (collapsible - from chat.js markdown renderer)</div>
     <tf-chat-bubble role="assistant" sender="AI" time="14:33" model="GPT-4o">
       <details class="thinking" open>
         <summary class="thinking-head">
@@ -679,7 +679,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== CHAT COMPOSER ========== -->
 <div class="section">
-  <div class="section-label">Chat Composer — tf-chat-composer</div>
+  <div class="section-label">Chat Composer - tf-chat-composer</div>
   <div style="max-width:700px">
     <tf-chat-composer placeholder="Ask anything..."></tf-chat-composer>
   </div>
@@ -687,13 +687,13 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== CHAT PANEL ========== -->
 <div class="section">
-  <div class="section-label">Chat Panel — tf-chat-panel (embeddable side panel)</div>
+  <div class="section-label">Chat Panel - tf-chat-panel (embeddable side panel)</div>
   <tf-chat-panel title="AI Assistant" open id="demo-chat-panel" style="height:420px"></tf-chat-panel>
 </div>
 
 <!-- ========== COMBOBOX ========== -->
 <div class="section">
-  <div class="section-label">Combobox — tf-combobox</div>
+  <div class="section-label">Combobox - tf-combobox</div>
   <div class="box w400">
     <tf-combobox placeholder="Search contacts..." id="demo-combobox"></tf-combobox>
   </div>
@@ -701,7 +701,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== MULTISELECT ========== -->
 <div class="section">
-  <div class="section-label">Multiselect — tf-multiselect</div>
+  <div class="section-label">Multiselect - tf-multiselect</div>
   <div class="box w400">
     <tf-multiselect placeholder="Select detectors..." id="demo-multiselect"></tf-multiselect>
   </div>
@@ -709,7 +709,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== PERSON PICKER ========== -->
 <div class="section">
-  <div class="section-label">Person picker — tf-person-picker</div>
+  <div class="section-label">Person picker - tf-person-picker</div>
   <div class="box w400">
     <tf-person-picker id="demo-person-picker"></tf-person-picker>
   </div>
@@ -732,7 +732,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== MODAL ========== -->
 <div class="section">
-  <div class="section-label">Modal / Drawer — tf-modal</div>
+  <div class="section-label">Modal / Drawer - tf-modal</div>
   <div class="row">
     <tf-button variant="primary" id="open-modal">Open Modal</tf-button>
     <tf-button variant="secondary" id="open-drawer">Open Drawer (right)</tf-button>
@@ -741,7 +741,7 @@ fetch('/index.html').then(r => r.text()).then(html => {
 
 <!-- ========== SKELETON ========== -->
 <div class="section">
-  <div class="section-label">Skeleton — tf-skeleton</div>
+  <div class="section-label">Skeleton - tf-skeleton</div>
   <div class="row" style="gap:24px">
     <div class="box" style="width:300px">
       <div class="label">Text skeleton</div>
@@ -761,11 +761,11 @@ fetch('/index.html').then(r => r.text()).then(html => {
 <div class="section">
   <div class="section-label">Specialized (runtime-only)</div>
   <div style="font-size:12px;color:var(--tf-text-3);display:flex;flex-direction:column;gap:6px">
-    <div><strong style="color:var(--tf-text-2)">tf-video-stream</strong> — live fMP4 playback with <code>stream-id</code>, or recorded native playback with <code>src</code> and <code>controls</code>. Recorded sources support native seek; <code>mediaElement</code> exposes playback state. Set one source mode at a time.</div>
-    <div><strong style="color:var(--tf-text-2)">tf-live-camera-tile</strong> — signed frame URL refresh cycle (requires running cameras)</div>
-    <div><strong style="color:var(--tf-text-2)">tf-fps-counter</strong> — binary protocol stream subscription (requires active stream)</div>
-    <div><strong style="color:var(--tf-text-2)">tf-alarm-feed</strong> — binary protocol alarm subscription (requires active detectors)</div>
-    <div><strong style="color:var(--tf-text-2)">tf-addon-ui-frame</strong> — sandboxed iframe for addon HTML (requires addon runtime)</div>
+    <div><strong style="color:var(--tf-text-2)">tf-video-stream</strong> - live fMP4 playback with <code>stream-id</code>, or recorded native playback with <code>src</code> and <code>controls</code>. Recorded sources support native seek; <code>mediaElement</code> exposes playback state. Set one source mode at a time.</div>
+    <div><strong style="color:var(--tf-text-2)">tf-live-camera-tile</strong> - signed frame URL refresh cycle (requires running cameras)</div>
+    <div><strong style="color:var(--tf-text-2)">tf-fps-counter</strong> - binary protocol stream subscription (requires active stream)</div>
+    <div><strong style="color:var(--tf-text-2)">tf-alarm-feed</strong> - binary protocol alarm subscription (requires active detectors)</div>
+    <div><strong style="color:var(--tf-text-2)">tf-addon-ui-frame</strong> - sandboxed iframe for addon HTML (requires addon runtime)</div>
   </div>
 </div>
 
@@ -803,7 +803,7 @@ const table = document.getElementById('demo-table');
 if (table) table.rows = [
   { camera: 'C-01', location: 'Brama główna', status: { status: 'ok', label: 'Online', dot: true }, fps: 30, detectors: 'D1, D2' },
   { camera: 'C-04', location: 'Wjazd północny', status: { status: 'ok', label: 'Online', dot: true }, fps: 25, detectors: 'D1, D3, D5' },
-  { camera: 'C-12', location: 'Magazyn', status: { status: 'err', label: 'Offline', dot: true }, fps: 0, detectors: '—' },
+  { camera: 'C-12', location: 'Magazyn', status: { status: 'err', label: 'Offline', dot: true }, fps: 0, detectors: '-' },
   { camera: 'C-15', location: 'Parking', status: { status: 'ok', label: 'Online', dot: true }, fps: 30, detectors: 'D6' },
 ];
 
@@ -818,15 +818,15 @@ if (list) list.items = [
 const inbox = document.getElementById('demo-inbox');
 if (inbox) inbox.items = [
   { id: '1', title: 'Deal commit without activity 9 days', sub: 'VW Poznań · 380k', severity: 'danger', icon: 'alert' },
-  { id: '2', title: 'Meeting in 30 min — no briefing', sub: 'Santander · 520k', severity: 'warning', icon: 'clock' },
+  { id: '2', title: 'Meeting in 30 min - no briefing', sub: 'Santander · 520k', severity: 'warning', icon: 'clock' },
   { id: '3', title: 'Client replied to offer', sub: 'Castorama · P. Lewandowski', severity: 'success', icon: 'check' },
 ];
 
 const timeline = document.getElementById('demo-timeline');
 if (timeline) timeline.entries = [
-  { title: 'Email sent', description: 'Proposal to Santander — "Q3 2026 Implementation"', time: '14:32', dotColor: '#60a5fa', tag: 'crm', tagTone: 'accent' },
-  { title: 'Meeting ended', description: 'Demo with VW Poznań — 45 min, 3 participants', time: '11:30', dotColor: '#22c55e', tag: 'calendar', tagTone: 'info' },
-  { title: 'AI insight', description: 'Deal VW Poznań — commit without activity 9 days, churn risk', time: '09:15', dotColor: '#a78bfa', tag: 'ai', tagTone: 'warn' },
+  { title: 'Email sent', description: 'Proposal to Santander - "Q3 2026 Implementation"', time: '14:32', dotColor: '#60a5fa', tag: 'crm', tagTone: 'accent' },
+  { title: 'Meeting ended', description: 'Demo with VW Poznań - 45 min, 3 participants', time: '11:30', dotColor: '#22c55e', tag: 'calendar', tagTone: 'info' },
+  { title: 'AI insight', description: 'Deal VW Poznań - commit without activity 9 days, churn risk', time: '09:15', dotColor: '#a78bfa', tag: 'ai', tagTone: 'warn' },
   { title: 'Note added', description: 'Internal note about client budget', time: 'yesterday 16:40', dotColor: '#6a7196', tag: 'notes', tagTone: 'accent' },
 ];
 
@@ -871,7 +871,7 @@ if (s2) { s2.points = sparkData(20); s2.color = 'success'; s2.fill = true; }
 const s3 = document.getElementById('spark-3');
 if (s3) { s3.points = sparkData(20); s3.color = 'danger'; }
 
-// Canvas — must set properties after component is connected and has <canvas>
+// Canvas - must set properties after component is connected and has <canvas>
 requestAnimationFrame(() => {
   const cv = document.getElementById('demo-canvas');
   if (cv) {
@@ -887,7 +887,7 @@ requestAnimationFrame(() => {
   }
 });
 
-// Calendar — spread events across current week
+// Calendar - spread events across current week
 const calBox = document.getElementById('calendar-box');
 if (calBox) {
   const cal = document.createElement('tf-calendar');
@@ -915,9 +915,9 @@ import { TfCommandPalette } from '/js/components/tf-command-palette.js';
 const cmdPalette = document.querySelector('tf-command-palette') || document.createElement('tf-command-palette');
 if (!cmdPalette.parentNode) document.body.appendChild(cmdPalette);
 cmdPalette.items = [
-  { id:'d1', group:'Deals', title:'Santander — implementation Q3', subtitle:'520k · Offer · Anna Kowalska', icon:'activity' },
-  { id:'d2', group:'Deals', title:'VW Poznań — integration', subtitle:'680k · Commit · Magda W.', icon:'activity' },
-  { id:'d3', group:'Deals', title:'Tauron — expansion', subtitle:'510k · Execution', icon:'activity' },
+  { id:'d1', group:'Deals', title:'Santander - implementation Q3', subtitle:'520k · Offer · Anna Kowalska', icon:'activity' },
+  { id:'d2', group:'Deals', title:'VW Poznań - integration', subtitle:'680k · Commit · Magda W.', icon:'activity' },
+  { id:'d3', group:'Deals', title:'Tauron - expansion', subtitle:'510k · Execution', icon:'activity' },
   { id:'c1', group:'Contacts', title:'Jakub Wojtczak', subtitle:'CIO · Santander Polska', icon:'users' },
   { id:'c2', group:'Contacts', title:'Magda Wiśniewska', subtitle:'VP Sales · VW Poznań', icon:'users' },
   { id:'a1', group:'Actions', title:'New deal', subtitle:'Create a new deal', icon:'plus', shortcut:'N' },
@@ -952,11 +952,11 @@ if (picker) picker.items = [
 const ms = document.getElementById('demo-multiselect');
 if (ms) {
   ms.options = [
-    { value: 'd1', label: 'D1 — ADR plates' },
-    { value: 'd2', label: 'D2 — Aggression' },
-    { value: 'd3', label: 'D3 — Abandoned luggage' },
-    { value: 'd5', label: 'D5 — Vehicle tracking' },
-    { value: 'd6', label: 'D6 — Zone violation' },
+    { value: 'd1', label: 'D1 - ADR plates' },
+    { value: 'd2', label: 'D2 - Aggression' },
+    { value: 'd3', label: 'D3 - Abandoned luggage' },
+    { value: 'd5', label: 'D5 - Vehicle tracking' },
+    { value: 'd6', label: 'D6 - Zone violation' },
   ];
   ms.value = ['d1', 'd2'];
 }
@@ -995,7 +995,7 @@ if (chatPanel) {
   chatPanel.messages = [
     { role: 'assistant', text: 'Hi! How can I help you?', sender: 'AI', time: '14:30', model: 'GPT-4o' },
     { role: 'user', text: 'Show Santander deals', sender: 'You', time: '14:31' },
-    { role: 'assistant', text: 'Found 2 active Santander deals:<br>• Implementation Q3 — 520k<br>• Maintenance — 120k', sender: 'AI', time: '14:31', model: 'GPT-4o' },
+    { role: 'assistant', text: 'Found 2 active Santander deals:<br>• Implementation Q3 - 520k<br>• Maintenance - 120k', sender: 'AI', time: '14:31', model: 'GPT-4o' },
   ];
 }
 

@@ -1,13 +1,13 @@
 // =============================================================================
 // Plik: lib.rs
-// Opis: Szablon addonu TentaFlow — demonstracja SDK, lifecycle hooks,
+// Opis: Szablon addonu TentaFlow - demonstracja SDK, lifecycle hooks,
 //       tool calling i obslugi eventow. Kompilowany do WASM (cdylib).
 // =============================================================================
 
 use tentaflow_addon_sdk::prelude::*;
 
 // =============================================================================
-// Lifecycle hooks — wymagane eksporty WASM
+// Lifecycle hooks - wymagane eksporty WASM
 // =============================================================================
 
 /// Wywolywane przy instalacji addonu.
@@ -34,20 +34,20 @@ pub extern "C" fn on_start() -> i32 {
     // Zarejestruj narzedzie "hello" dla LLM tool calling
     register_tool(
         "hello",
-        "Zwraca przykladowe powitanie. Uzyj gdy uzytkownik prosi o demonstracje addonu.",
+        "Zwraca przykładowe powitanie. Użyj gdy użytkownik prosi o demonstrację addonu.",
         json!({
             "type": "object",
             "properties": {
                 "name": {
                     "type": "string",
-                    "description": "Imie osoby do powitania (opcjonalne)"
+                    "description": "Imię osoby do powitania (opcjonalne)"
                 }
             }
         }),
     );
 
     // Render the addon UI panel using typed primitives. `render_panel_typed`
-    // serializes the `PanelTree` straight to JSON — no intermediate
+    // serializes the `PanelTree` straight to JSON - no intermediate
     // `serde_json::Value` allocation versus the legacy `json!({...})` macro
     // path (see `notes/addon-ui-perf-plan.md`).
     use ui::legacy::LegacyComponent;
@@ -63,7 +63,7 @@ pub extern "C" fn on_start() -> i32 {
                 }),
                 UiComponent::Legacy(LegacyComponent::Button {
                     id: "greet_button".to_string(),
-                    label: "Wyslij powitanie".to_string(),
+                    label: "Wyślij powitanie".to_string(),
                     action: "greet".to_string(),
                     style: None,
                 }),
@@ -94,19 +94,19 @@ pub extern "C" fn on_stop() -> i32 {
 
 /// Wywolywane periodycznie przez AddonManager gdy manifest deklaruje sekcje
 /// `[service]` z `tick_interval_ms`. Persistent state addonu (statyki Rust,
-/// guest memory) przezywa miedzy tickami — tu jest miejsce na pull/polling
+/// guest memory) przezywa miedzy tickami - tu jest miejsce na pull/polling
 /// long-running pracy (np. odczyt kolejnej klatki z kamery i jej analiza).
 ///
 /// `timestamp_ms` to UTC unix ms z momentu wywolania.
 /// Zwroc 0 dla success, niezero = blad (host loguje + emit'uje event
 /// "addon.tick_error", petla kontynuuje).
 ///
-/// Brak eksportu tej funkcji jest OK — host wykryje przez `get_typed_func`
+/// Brak eksportu tej funkcji jest OK - host wykryje przez `get_typed_func`
 /// i pominie tick (addon dziala wtedy tylko event-driven, ale ma persistent
 /// state).
 #[no_mangle]
 pub extern "C" fn on_tick(_timestamp_ms: i64) -> i32 {
-    // Template nie ma service mode — placeholder. Removeable.
+    // Template nie ma service mode - placeholder. Removeable.
     0
 }
 
@@ -138,7 +138,7 @@ pub extern "C" fn on_event(event_ptr: i32, event_len: i32) -> i32 {
 // Obsluga requestow (tool calls, UI actions)
 // =============================================================================
 
-/// Glowny handler requestow z hosta — obsluguje tool calls i akcje UI.
+/// Glowny handler requestow z hosta - obsluguje tool calls i akcje UI.
 /// Parametry:
 /// - input_ptr/input_len: JSON requestu (tool, params, user_id)
 /// - out_ptr/out_cap: bufor na odpowiedz
@@ -157,7 +157,7 @@ pub extern "C" fn on_request(
     let request: Value = match serde_json::from_str(&input_json) {
         Ok(v) => v,
         Err(e) => {
-            let error_response = json!({"error": format!("Blad parsowania requestu: {}", e)});
+            let error_response = json!({"error": format!("Błąd parsowania requestu: {}", e)});
             return write_response(out_ptr, out_cap, out_len_ptr, &error_response);
         }
     };
@@ -172,7 +172,7 @@ pub extern "C" fn on_request(
     // Dispatchuj po nazwie narzedzia
     let result = match tool_name {
         "hello" => handle_hello(&params),
-        _ => json!({"error": format!("Nieznane narzedzie: {}", tool_name)}),
+        _ => json!({"error": format!("Nieznane narzędzie: {}", tool_name)}),
     };
 
     write_response(out_ptr, out_cap, out_len_ptr, &result)
@@ -182,16 +182,16 @@ pub extern "C" fn on_request(
 // Implementacje narzedzi
 // =============================================================================
 
-/// Narzedzie "hello" — zwraca przykladowe powitanie
+/// Narzedzie "hello" - zwraca przykladowe powitanie
 fn handle_hello(params: &Value) -> Value {
     let name = params.get("name")
         .and_then(|v| v.as_str())
-        .unwrap_or("Swiecie");
+        .unwrap_or("Świecie");
 
     log::info(&format!("Wywolano hello z parametrem name='{}'", name));
 
     json!({
-        "message": format!("Czesc, {}! Pozdrowienia z Template Addon!", name),
+        "message": format!("Cześć, {}! Pozdrowienia z Template Addon!", name),
         "status": "ok"
     })
 }

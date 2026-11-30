@@ -1,4 +1,4 @@
-// ===== File: gpu.rs — forge-hal: GPU backend selection (which compiled backend owns this host) =====
+// ===== File: gpu.rs - forge-hal: GPU backend selection (which compiled backend owns this host) =====
 //
 // Warstwy wyżej trzymają `Arc<dyn Device>` i nie wiedzą, czy pod spodem jest
 // CUDA czy HIP. Ten moduł jest jedynym miejscem, które o tym decyduje: pyta
@@ -46,13 +46,13 @@ fn pinned() -> Result<Option<Backend>> {
         "hip" | "rocm" | "amd" => Backend::Hip,
         other => {
             return Err(ForgeError::Device(format!(
-                "FORGE_DEVICE={other} — dozwolone: cuda, hip"
+                "FORGE_DEVICE={other} - dozwolone: cuda, hip"
             )))
         }
     };
     if !PROBE_ORDER.contains(&requested) {
         return Err(ForgeError::Device(format!(
-            "FORGE_DEVICE={} — ten backend nie jest wkompilowany (dostępne: {})",
+            "FORGE_DEVICE={} - ten backend nie jest wkompilowany (dostępne: {})",
             requested.as_str(),
             compiled_backends()
         )));
@@ -97,7 +97,7 @@ pub fn backend(ordinal: usize) -> Result<Backend> {
 fn free_vram_on(backend: Backend, ordinal: usize) -> Result<usize> {
     // Sonda opakowana w `catch_unwind`, bo brak biblioteki sterownika nie jest
     // bledem programu, tylko wlasnoscia maszyny. Ladowanie sterownika w cudarc
-    // panikuje, gdy biblioteki nie ma — a to zdarza sie na kazdym hoscie bez
+    // panikuje, gdy biblioteki nie ma - a to zdarza sie na kazdym hoscie bez
     // danego producenta i musi konczyc sie komunikatem, nie przerwaniem procesu.
     match std::panic::catch_unwind(|| free_vram_probe(backend, ordinal)) {
         Ok(result) => result,
@@ -122,14 +122,14 @@ fn free_vram_probe(backend: Backend, ordinal: usize) -> Result<usize> {
     }
 }
 
-/// Wolny VRAM na urządzeniu `ordinal` — do wymiarowania pul przed ich zajęciem.
+/// Wolny VRAM na urządzeniu `ordinal` - do wymiarowania pul przed ich zajęciem.
 pub fn free_vram(ordinal: usize) -> Result<usize> {
     free_vram_on(backend(ordinal)?, ordinal)
 }
 
 /// Adres karty w systemie: backend PLUS numer w obrębie tego backendu.
 ///
-/// Sam numer nie wystarcza, gdy w maszynie są karty RÓŻNYCH producentów —
+/// Sam numer nie wystarcza, gdy w maszynie są karty RÓŻNYCH producentów -
 /// „urządzenie 0" istnieje wtedy osobno w CUDA i osobno w HIP, a praca
 /// wielokartowa musi móc zaadresować oba naraz (np. RTX 4090 razem z RX 7900 XT).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,7 +147,7 @@ impl std::fmt::Display for DeviceId {
 /// Wszystkie widoczne karty ze WSZYSTKICH wkompilowanych backendów.
 ///
 /// Kolejność jest ustalona (backendy w `PROBE_ORDER`, w każdym rosnąco po
-/// numerze), więc ten sam host zawsze daje tę samą listę — indeks z tej listy
+/// numerze), więc ten sam host zawsze daje tę samą listę - indeks z tej listy
 /// nadaje się na stabilny identyfikator w konfiguracji.
 pub fn enumerate() -> Vec<DeviceId> {
     let mut found = Vec::new();

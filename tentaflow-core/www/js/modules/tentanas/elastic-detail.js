@@ -24,9 +24,9 @@ const row = (label, value) => `<div class="sr"><span class="k">${escapeHtml(labe
 const triState = (value) => value === true ? T('elastic.yes') : value === false ? T('elastic.no') : T('elastic.unknown');
 
 // A member's part in the array, in words: "dysk danych 2", "dysk cache",
-// "dysk parity 1". The wire's `name` is the SLOT (`d2`, `c1`, `parity1`) —
+// "dysk parity 1". The wire's `name` is the SLOT (`d2`, `c1`, `parity1`) -
 // what the branch directory is called and what a request names the member
-// by — which makes it a key, not something to print. A parity entry carries
+// by - which makes it a key, not something to print. A parity entry carries
 // its 1-based `index`; a data slot carries its ordinal as the trailing digits.
 function memberPart(disk) {
   if (disk.index != null) return T('elastic.member_parity', { n: disk.index });
@@ -35,7 +35,7 @@ function memberPart(disk) {
   return T('elastic.member_data', { n });
 }
 
-// What every sentence calls a member: its LIVE kernel name (`sdg` — the
+// What every sentence calls a member: its LIVE kernel name (`sdg` - the
 // node's inventory, or the helper's own observation of the member's device in
 // the same read), or its part in the array when nothing names the device now.
 // The name it was last seen under (`diskLastName`) is never used here: a
@@ -57,7 +57,7 @@ const ACTION_APPROVAL = { restore: 'elastic.approval', sync: 'elastic.maintenanc
 //
 // It mirrors `tentanas::elastic::repair_blocker`. A repair writes back the
 // blocks a scrub marked bad, and it needs every data disk present and mounted
-// to do it — which makes a dead data disk, the very situation a repair is
+// to do it - which makes a dead data disk, the very situation a repair is
 // reached for, the one situation in which it cannot run. Disk replacement is
 // withdrawn (round 4), so the screen says what has to happen first instead of
 // offering a button whose only possible outcome is the helper's own
@@ -90,19 +90,19 @@ function repairHeld(array) {
 // same object: the node runs that rule on the very `NasElasticArray` this
 // reads. A repair writes the named disk back from the parity checkpoint,
 // so a button on an array that reports nothing wrong would only overwrite
-// healthy data — and a button the node then refuses is worse still, because
+// healthy data - and a button the node then refuses is worse still, because
 // the admin reads the refusal as a fault.
 //
 // The evidence is about PARITY, and `unresolvedOperation` is deliberately not
 // read: it is equally true for a mover that stopped part-way and for an
 // add-disk that failed, neither of which parity can repair. So the history is
-// walked instead — newest first, so a successful repair seen BEFORE an
+// walked instead - newest first, so a successful repair seen BEFORE an
 // unsuccessful run is one that came after it and settled it, which is the rule
 // the node applies in SQL over the same rows.
 function repairEvidence(array) {
   // What ENDS the fault is its cure (M2 of the release review): a
   // successful repair, a clean full scrub, or for file errors alone the Sync
-  // that drops them — `tentanas::elastic::unresolved_parity_fault`.
+  // that drops them - `tentanas::elastic::unresolved_parity_fault`.
   let syncedSince = false;
   for (const run of array?.snapraid?.history || []) {
     if (['fix', 'scrub'].includes(run.kind) && run.outcome === 'ok') break;
@@ -121,7 +121,7 @@ function repairEvidence(array) {
   return '';
 }
 
-// A Repair that failed and that no later Repair or full Scrub settled —
+// A Repair that failed and that no later Repair or full Scrub settled -
 // newest first, the rule `tentanas::elastic::sync_acknowledgement_needed`
 // applies over the same rows.
 function unresolvedFixFault(array) {
@@ -136,7 +136,7 @@ function unresolvedFixFault(array) {
 // (`syncNeedsAcknowledgement`, which carries the helper's own recorded cause),
 // or the history shows an unrepaired Scrub or Repair fault. Measured on rig11
 // (M3, design repository reviews/artifacts/elastic-measurements-2026-09-24):
-// a Sync over such a fault drops no UNCHANGED file from the content file —
+// a Sync over such a fault drops no UNCHANGED file from the content file -
 // unchanged files stay repairable, marked blocks and unreadable (EIO) ones
 // alike. It does drop the files deleted since the last Sync, as every Sync
 // does, and records the changed ones in their new state, damaged ones
@@ -156,7 +156,7 @@ function attentionText(array) {
 
 // The members a state sentence names, per role (`elastic::members_params`):
 // comma-separated kernel names, or "#<n>" for a member the node knows only by
-// its number — never its internal slot.
+// its number - never its internal slot.
 const STATE_MEMBER_ROLES = ['data', 'cache', 'parity'];
 function stateMembers(p) {
   const out = [];
@@ -209,10 +209,10 @@ const STATE_WORDS = new Map([
 
 // The sentence that explains the array's state: the helper's recorded cause
 // when there is one, otherwise the node's detail in the reader's language
-// (its codes, wave 6), otherwise the node's own sentence as it came — a
+// (its codes, wave 6), otherwise the node's own sentence as it came - a
 // sentence the node stored without codes (a config import's reason) or a
 // node too old to send them. The cause replaces the helper's raw text rather
-// than sitting beside it — that text is the helper's, in one language, and
+// than sitting beside it - that text is the helper's, in one language, and
 // may name what a screen must not show.
 //
 // An uncoded sentence (a row stored before migration 23 that no rule
@@ -220,7 +220,7 @@ const STATE_WORDS = new Map([
 // error may name a by-id path or a WWN.
 // A sentence the node STORED without codes (an error no operation row holds,
 // a row older than migration 23) is one language and may name a path: it is
-// said generically, and the sentence — ids taken out — is the tooltip, the
+// said generically, and the sentence - ids taken out - is the tooltip, the
 // way `helper_failed` is (wave-6 critic MINOR 4, left open in wave 6).
 export function elasticStateDetail(array) {
   const worded = attentionText(array) || wordReasons(array?.stateReasons, STATE_WORDS);
@@ -228,7 +228,7 @@ export function elasticStateDetail(array) {
   return nodeTextTitle(array?.stateDetail) ? T('elastic.state_reason.uncoded') : '';
 }
 
-// The node's own sentence, as the tooltip of the worded one — '' when the
+// The node's own sentence, as the tooltip of the worded one - '' when the
 // screen already shows that sentence itself.
 export function elasticStateTitle(array) {
   const shown = elasticStateDetail(array);
@@ -237,7 +237,7 @@ export function elasticStateTitle(array) {
 }
 
 // The unfinished add, if the array has one: the disk's live name, or "nowy
-// dysk" — never its id, and never the name it was last seen under presented
+// dysk" - never its id, and never the name it was last seen under presented
 // as the device now.
 const pendingAdd = (array) => array?.pendingAddDisk || null;
 // A name it was LAST seen under is said as such, beside "nowy dysk", never
@@ -256,7 +256,7 @@ const pendingStepText = (pending) => T(`elastic.add_disk_step_${ADD_STEPS.includ
 // and the n05 card's "Sync teraz", so the two buttons can never disagree.
 //
 // A SYNC AND A FULL SCRUB ARE WHAT SETTLE a parity run that ended without
-// success, so they are offered on the array such a run left behind —
+// success, so they are offered on the array such a run left behind -
 // `parityRunAvailable` is the node's own admission rule, and reading `state`
 // plus `unresolvedOperation` here instead disabled the one action that
 // resolves that state (W5/W6 of the fourth review).
@@ -310,9 +310,9 @@ export function elasticCapacity(array) {
 
 // Stable per-array skeleton (n05, Pools tab): the icon, the name, the
 // "Elastic Array" chip and the "Szczegóły" button never move on their own.
-// Everything that DOES — the state chip, the topology line, the capacity
+// Everything that DOES - the state chip, the topology line, the capacity
 // split, the legend figures, the mountpoint/last-sync/protection rows and the
-// state-detail reason — is left as an empty slot here and written into this
+// state-detail reason - is left as an empty slot here and written into this
 // SAME markup afterwards by `paintElasticCard`, the same split
 // `poolCardSkeletonHtml`/`paintPoolCard` use for a ZFS pool card (pools.js).
 // Before this, `elasticCardHtml` baked used bytes, the last sync and the
@@ -353,7 +353,7 @@ export function elasticCardSkeletonHtml(array) {
 }
 
 // Writes everything that DOES move into a skeleton `patchKeyedList` just kept
-// or just built, on the SAME element for as long as that array exists — an
+// or just built, on the SAME element for as long as that array exists - an
 // open `tf-menu` has no place on this card, but the "Szczegóły" button does,
 // and it survives every one of these calls exactly like a ZFS card's does
 // (`paintPoolCard`).
@@ -379,7 +379,7 @@ export function paintElasticCard(card, array, { admin = false, syncBusy = false 
 
   // Fixed 3 spans (data/free/parity) throughout, so the "measured" and
   // "unmeasured" states differ only by a class and by whether each span
-  // carries a width — never by which nodes exist, which is what a keyed
+  // carries a width - never by which nodes exist, which is what a keyed
   // patch needs to leave the card's own identity alone.
   const bar = field(card, 'bar');
   setClass(bar, 'nas-unmeasured', !widths);
@@ -396,11 +396,11 @@ export function paintElasticCard(card, array, { admin = false, syncBusy = false 
   slotEl(card.querySelector('[data-slot="unmeasured"]'), !widths, 'unmeasured', `<div class="hint">${escapeHtml(T('elastic.unmeasured'))}</div>`);
 
   setText(field(card, 'disks'), elasticDisksText(array));
-  setText(field(card, 'mountpoint'), array.unionPath || '—');
+  setText(field(card, 'mountpoint'), array.unionPath || '-');
   setText(field(card, 'last-sync'), fmtDate(array.protection?.protectedAsOf));
   // n05 M9: the mover as n11 states it (moving is automatic; a schedule is
   // only a window), and the bytes waiting on the cache outside parity as the
-  // head's warning chip — the node's own figure, shown only when non-zero.
+  // head's warning chip - the node's own figure, shown only when non-zero.
   setText(field(card, 'mover'), moverScheduleValue(array.mover || {}));
   setText(field(card, 'protection'), protectionLabel(array));
   const waiting = cacheWaitingBytes(array);
@@ -454,8 +454,8 @@ function uniqueKeys(items, keyOf) {
 // Disk cells
 // ---------------------------------------------------------------------------
 
-// A cell is keyed by the member's SLOT and disk id — what the node's rows key
-// the member by — and its markup is fixed per key. Everything that describes
+// A cell is keyed by the member's SLOT and disk id - what the node's rows key
+// the member by - and its markup is fixed per key. Everything that describes
 // the disk's current condition (its name, the usage figure, the tri-states,
 // the kind badge, the repair button) is written into that one cell, so a poll
 // that moves a figure or a history row leaves the cell and its buttons as the
@@ -487,7 +487,7 @@ function diskSkeletonHtml(disk) {
 //
 // The naming rule (`disks::ShownDiskName` on the node): a LIVE name when
 // there is one; otherwise the member's part in the array, with the name it
-// was LAST seen under on its own line, marked as such — never in the name's
+// was LAST seen under on its own line, marked as such - never in the name's
 // place. "brak dysku" is said ONLY when the helper says the device is absent
 // (`devicePresent === false`): a member it found is not missing just because
 // no name reached this cell, and the cell must not contradict its own
@@ -542,7 +542,7 @@ function paintDiskCells(host, disks, filesystemOf, repairOf = () => '') {
 /// The loss line names the disk by that same kernel name, never by its
 /// branch mountpoint (`…/data/d1` ends in the internal slot name).
 ///
-/// The admin retypes the name they SEE on the cell, the kernel name — which
+/// The admin retypes the name they SEE on the cell, the kernel name - which
 /// is why the repair is offered only on a member that has one. The request
 /// still addresses the member by its slot (`disk`, echoed in `confirmDisk`,
 /// which the node compares with it): the slot is what the node's rows key the
@@ -579,7 +579,7 @@ function openElasticFixDialog(screen, array, disk, evidence, onDone) {
 // DISK REPLACEMENT IS WITHDRAWN (round 4, owner's decision). There is no
 // affordance for it here on purpose: the node refuses the request before it
 // writes anything, and a button whose only possible answer is a refusal is
-// worse than no button — the previous one wedged an array's whole maintenance
+// worse than no button - the previous one wedged an array's whole maintenance
 // surface with a single click. What an admin can do about a data disk that is
 // gone travels with the refusal in
 // `dispatch::tentanas::elastic_replace_disk`.
@@ -605,7 +605,7 @@ async function openAddDataDiskDialog(screen, array, onDone) {
   // of being silently dropped from the list.
   // `knownBytes`, not `Number(...) || 0`: a parity disk this node has not
   // measured reports `null`, and reading that as zero made EVERY candidate
-  // "większy niż parity (0 B)" — one unmeasured parity disk disabled the whole
+  // "większy niż parity (0 B)" - one unmeasured parity disk disabled the whole
   // list. An unmeasured parity gives no floor at all, so the node's own check
   // is the one that decides.
   const parityBytes = (array.parityDisks || []).filter((p) => knownBytes(p.sizeBytes));
@@ -625,7 +625,7 @@ async function openAddDataDiskDialog(screen, array, onDone) {
     const reason = reasonFor(disk);
     return `<div class="disk-cell ${reason ? 'disabled' : ''}" data-disk="${escapeAttr(disk.diskId)}" title="${escapeAttr(reason)}">
       <div class="dc-main"><div class="dc-name mono">${escapeHtml(disk.name)}</div>
-      <div class="dc-sub">${escapeHtml(fmtOptionalBytes(disk.sizeBytes))} · ${escapeHtml(disk.serial || '—')}${reason ? ` · ${escapeHtml(reason)}` : ''}</div></div></div>`;
+      <div class="dc-sub">${escapeHtml(fmtOptionalBytes(disk.sizeBytes))} · ${escapeHtml(disk.serial || '-')}${reason ? ` · ${escapeHtml(reason)}` : ''}</div></div></div>`;
   }).join('');
   const bodyHtml = `
     ${warningHtml('danger', T('elastic.add_disk_warning', { name: array.name }))}
@@ -646,7 +646,7 @@ async function openAddDataDiskDialog(screen, array, onDone) {
       win.querySelectorAll('#nas-add-disk .disk-cell').forEach((cell) => cell.addEventListener('click', () => {
         if (cell.classList.contains('disabled')) return;
         picked = cell.dataset.disk;
-        // Only the two cells whose selection actually changed are touched —
+        // Only the two cells whose selection actually changed are touched -
         // the list is not rebuilt, so nothing the admin is reading moves.
         win.querySelectorAll('#nas-add-disk .disk-cell.checked').forEach((other) => other.classList.remove('checked'));
         cell.classList.add('checked');
@@ -726,7 +726,7 @@ function openUndoAddDiskDialog(screen, array, onDone) {
 }
 
 // The mergerfs create policy the node mounts the union with (`mfs`, …), in
-// the reader's words — the code is mergerfs' own shorthand. A policy this
+// the reader's words - the code is mergerfs' own shorthand. A policy this
 // build has no words for is shown as the node sent it: truthful, if terse.
 export function createPolicyLabel(policy) {
   const code = String(policy || '');
@@ -752,7 +752,7 @@ export function openSyncOverFaultDialog(screen, array, onDone) {
   const open = [...document.querySelectorAll('tf-window[data-sync-fault]')].find((w) => w.dataset.syncFault === array.name);
   if (open) return open;
   // The fault the admin is confirming, by the id of the run that recorded
-  // it — an internal key, never shown. A newer fault by the time the request
+  // it - an internal key, never shown. A newer fault by the time the request
   // runs is refused by the node, not silently acknowledged.
   const fault = String(array.syncFaultId || '');
   const bodyHtml = `
@@ -792,7 +792,7 @@ function openElasticDestroyDialog(screen, array, onDone) {
     ${warningHtml('danger', T('elastic.dissolve_warning', { name: array.name }))}
     <ul class="loss-list">
       <li class="ll bad">${sprite('trash')}<span>${escapeHtml(T('elastic.dissolve_loses', { path: array.unionPath }))}</span></li>
-      <li class="ll">${sprite('shield')}<span>${escapeHtml(T('elastic.dissolve_keeps', { n: disks.length, disks: disks.map(memberName).join(', ') || '—' }))}</span></li>
+      <li class="ll">${sprite('shield')}<span>${escapeHtml(T('elastic.dissolve_keeps', { n: disks.length, disks: disks.map(memberName).join(', ') || '-' }))}</span></li>
       <li class="ll">${sprite('info')}<span>${escapeHtml(T('elastic.dissolve_reimport'))}</span></li>
     </ul>
     <div class="explain-box">${escapeHtml(T('elastic.dissolve_explain'))}</div>`;
@@ -826,8 +826,8 @@ const runKey = (run) => JSON.stringify([run.operationId, run.jobId, run.startedA
 
 // A run's row is keyed by its identity (operation, job, start, kind), so its
 // markup is fixed per key: the kind label and the job link never change for
-// the same run. What a running run changes as it ends — the outcome chip, the
-// finish time, the counters — is written into the row, which keeps its
+// the same run. What a running run changes as it ends - the outcome chip, the
+// finish time, the counters - is written into the row, which keeps its
 // <details> (and whether the admin opened it) across polls.
 function runSkeletonHtml(run, key) {
   const label = run.kind === 'sync' ? 'Sync' : run.kind === 'scrub' ? 'Scrub' : run.kind === 'fix' ? T('elastic.run_fix') : run.kind;
@@ -843,9 +843,9 @@ function paintRun(li, run) {
   setText(field(li, 'run-when'), fmtDate(run.finishedAt || run.startedAt));
   setText(field(li, 'run-started'), fmtDate(run.startedAt));
   setText(field(li, 'run-finished'), fmtDate(run.finishedAt));
-  setText(field(li, 'run-blocks'), `${run.checkedBlocks ?? '—'} / ${run.totalBlocks ?? '—'}`);
-  setText(field(li, 'run-errors'), `${run.errorsFile ?? '—'} / ${run.errorsIo ?? '—'} / ${run.errorsData ?? '—'}`);
-  setText(field(li, 'run-exit'), run.exitCode ?? '—');
+  setText(field(li, 'run-blocks'), `${run.checkedBlocks ?? '-'} / ${run.totalBlocks ?? '-'}`);
+  setText(field(li, 'run-errors'), `${run.errorsFile ?? '-'} / ${run.errorsIo ?? '-'} / ${run.errorsData ?? '-'}`);
+  setText(field(li, 'run-exit'), run.exitCode ?? '-');
   // A failed run's detail can be its job's coded error (wave 15): it reads
   // as the words and the node's sentence, never as the raw wire.
   const detail = run.outcome === 'refused' && RUN_REFUSALS[run.detail] ? T(`elastic.${RUN_REFUSALS[run.detail]}`)
@@ -854,8 +854,8 @@ function paintRun(li, run) {
   if (hint) setText(hint, detail);
 }
 
-// `expanded` carries the open runs across a row that IS rebuilt — the pane
-// coming back after a failed read — so a fresh row opens the way the admin
+// `expanded` carries the open runs across a row that IS rebuilt - the pane
+// coming back after a failed read - so a fresh row opens the way the admin
 // left it. A row that survives a poll keeps its own <details> state.
 function paintHistory(section, history, expanded) {
   const list = slotEl(section.querySelector('[data-slot="history-list"]'), history.length > 0, 'list', '<ol></ol>');
@@ -874,12 +874,12 @@ function paintHistory(section, history, expanded) {
   });
 }
 
-const moverMoved = (run) => !run ? '—' : `${fmtOptionalBytes(run.movedBytes)} · ${Number(run.movedFiles) || 0}`;
+const moverMoved = (run) => !run ? '-' : `${fmtOptionalBytes(run.movedBytes)} · ${Number(run.movedFiles) || 0}`;
 
 // `countsKnown: false` means the walk never finished: such a run knows what it
 // MOVED and NOT what it left behind. A `0` here would say "nothing was skipped",
-// which is the one thing that run cannot say — so it reads "nie zmierzono".
-const moverSkipped = (run) => !run ? '—'
+// which is the one thing that run cannot say - so it reads "nie zmierzono".
+const moverSkipped = (run) => !run ? '-'
   : run.countsKnown ? `${fmtOptionalBytes(run.skippedBytes)} · ${Number(run.skippedFiles) || 0}`
     : T('elastic.mover_counts_unmeasured');
 
@@ -889,11 +889,11 @@ const moverSync = (run) => !run.coupledSync ? T('elastic.mover_sync_none')
   : run.coupledSync.outcome === 'ok' ? T('elastic.mover_sync_ok')
     : run.coupledSync.outcome === 'partial' ? T('elastic.mover_sync_partial') : T('elastic.mover_sync_failed');
 
-const moverLastRun = (run) => !run ? '—'
+const moverLastRun = (run) => !run ? '-'
   : `${fmtDate(run.finishedAt || run.startedAt)} · ${fmtOptionalBytes(run.movedBytes)} → ${moverSync(run)}`;
 
 // The age rule is a duration and the cache rule a FILL level, while the setting
-// is the minimum FREE percentage — so the sentence n11 shows is its complement.
+// is the minimum FREE percentage - so the sentence n11 shows is its complement.
 // `null` means one of the two halves is missing, and nothing invents it: both
 // the rules row and the explanation above it drop the numbers together.
 const moverRuleParams = (m) => {
@@ -903,25 +903,25 @@ const moverRuleParams = (m) => {
   return { age: fmtDuration(age), pct: 100 - free };
 };
 
-// Absent settings render as `—`.
+// Absent settings render as `-`.
 // With nothing configured these numbers are the built-in defaults a run falls
-// back on — real, but nobody's decision. They are shown (a manual run WILL
+// back on - real, but nobody's decision. They are shown (a manual run WILL
 // apply them) and labelled as defaults, rather than presented as settings.
 const moverRulesValue = (m) => {
   const params = moverRuleParams(m);
-  if (!params) return '—';
+  if (!params) return '-';
   return m.configured ? T('elastic.mover_rules_value', params) : T('elastic.mover_rules_default', params);
 };
 
 // "Mover" is a name, not a description, so the panel says what the process
-// does before it says anything about its state — with THIS array's own
+// does before it says anything about its state - with THIS array's own
 // thresholds, so the sentence and the rules row below can never disagree.
 const moverExplain = (m) => {
   const params = moverRuleParams(m);
   return params ? T('elastic.mover_explain', params) : T('elastic.mover_explain_no_rules');
 };
 
-// The schedule is not a cadence the mover needs — moving is automatic — but an
+// The schedule is not a cadence the mover needs - moving is automatic - but an
 // optional WINDOW that restricts it. Saved-but-off restricts nothing, and says
 // so, because reading like a live window would promise the disks rest.
 const moverScheduleValue = (m) => (!m.schedule ? T('elastic.mover_window_none')
@@ -979,7 +979,7 @@ function paintMover(section, array, disabled, reason) {
 }
 
 // The one line the main view says about moving: how much data sits on the cache
-// outside parity. A figure, never a fault — a non-zero value is the normal state
+// outside parity. A figure, never a fault - a non-zero value is the normal state
 // of an array with a cache, and the stuck alert is what reports a problem. The
 // number itself is written by the paint, so a changing byte count changes one
 // text node.
@@ -1076,7 +1076,7 @@ export function openFolderCacheDialog(screen, array, folder, onDone) {
 // `foldersKnown === false` is UNKNOWN and never "this array has no folders":
 // §3.4 forbids fstab, so before the branches are mounted `/mnt/<array>` is an
 // ordinary empty directory and the node's `read_dir` of it says nothing. The
-// table therefore has THREE states, not two — a read list, an unread one, and
+// table therefore has THREE states, not two - a read list, an unread one, and
 // an unread one that still carries the folders somebody pinned.
 function foldersSkeletonHtml(admin) {
   return `<div class="section-card nas-folders"><div class="section-card-head"><div class="title">${sprite('folder')} ${escapeHtml(T('elastic.folders'))}</div><span class="hint">${escapeHtml(T('elastic.folders_hint'))}</span></div>
@@ -1089,8 +1089,8 @@ function foldersSkeletonHtml(admin) {
   </div>`;
 }
 
-// A row is keyed by the folder's name; what the node may change about it —
-// its path, its share, its policy — is written into the row, so a policy
+// A row is keyed by the folder's name; what the node may change about it -
+// its path, its share, its policy - is written into the row, so a policy
 // saved in the dialog updates the pill's text instead of replacing the row.
 function folderSkeletonHtml(folder, admin) {
   const cell = admin
@@ -1118,7 +1118,7 @@ const FOLDER_USAGE_WORDS = new Map([
 
 /**
  * One folder's "Użycie" cell: the measured bytes with their age as the
- * tooltip, or "—" with the reason. A folder with no figure and no reason
+ * tooltip, or "-" with the reason. A folder with no figure and no reason
  * (an older node) says only that it was not measured.
  */
 export function folderUsageCell(folder) {
@@ -1130,7 +1130,7 @@ export function folderUsageCell(folder) {
     };
   }
   return {
-    text: '—',
+    text: '-',
     title: wordReasons(folder?.usedReasons, FOLDER_USAGE_WORDS) || T('elastic.folder_usage.unknown'),
   };
 }
@@ -1165,7 +1165,7 @@ function paintFolders(card, array, admin) {
 }
 
 // The mockup's four choices (n15). 0 is "no age limit" and is a real setting,
-// not an absent one — it means every file is old enough to move.
+// not an absent one - it means every file is old enough to move.
 const MOVER_AGE_OPTIONS = [0, 1800, 7200, 86400];
 const MOVER_FREE_OPTIONS = [10, 20, 30];
 // The window may be as fine as a quarter of an hour: an admin who restricts
@@ -1274,7 +1274,7 @@ const ELASTIC_CADENCE_DEFAULT = {
  * reuse the shared editor the scrub and TRIM of a pool use.
  *
  * Takes the cadence and its switch rather than a whole array, because n15 has
- * only the schedule row and n11 has only `snapraid` — neither has the other's
+ * only the schedule row and n11 has only `snapraid` - neither has the other's
  * shape.
  */
 export function openElasticScheduleEditor(screen, { name, kind, schedule, enabled }, onDone) {
@@ -1358,7 +1358,7 @@ export async function drawElasticDetail(screen, body) {
   view.className = 'stack nas-elastic-detail';
   // The heading is the same for the whole visit and is written once. The
   // pane below it is `[data-part="main"]`, a keyed host that holds the error,
-  // the loading line or the pane skeleton — so a failed read swaps the pane
+  // the loading line or the pane skeleton - so a failed read swaps the pane
   // out and a good one puts it back, and nothing else ever replaces it.
   // The shell owns the one breadcrumb of the node view ("TentaNas › helios ›
   // Pule › media", n11); this view only names its tail, exactly as the ZFS
@@ -1379,28 +1379,28 @@ export async function drawElasticDetail(screen, body) {
   let submittedJobId = null;
   let moverOpen = false;
   const expanded = new Set();
-  // A cause the helper records as one only a Restore addresses ('other' — a
+  // A cause the helper records as one only a Restore addresses ('other' - a
   // journal an older helper left wedged included, which the helper settles
   // on this very Restore) offers it whatever the history holds.
   const canRestore = () => array && array.enabled && !['active', 'creating'].includes(array.state)
     && (array.attention === 'other'
       || !(array.snapraid?.history || []).some((run) => ['sync', 'scrub'].includes(run.kind) && ['running', 'failed', 'needs_attention'].includes(run.outcome)));
   const maintenanceReason = () => elasticMaintenanceBlocker(array, screen.isAdmin);
-  // The mover needs no parity — the helper skips the coupled sync on an array
-  // without one — but it does need something to move, so a cacheless array is
+  // The mover needs no parity - the helper skips the coupled sync on an array
+  // without one - but it does need something to move, so a cacheless array is
   // refused outright rather than offered a run that would walk nothing.
   // `unresolvedOperation` is its own fact and NOT derivable from the SnapRAID
   // history: the blocking row may be a mover's, and it outlives the array
   // returning to 'active' after a Restore. Without it the button would be
   // offered for a request the node can only refuse.
-  // A repair may start on an array that NEEDS ATTENTION — that is the state it
-  // exists to resolve — so it deliberately does not share `maintenanceReason`,
+  // A repair may start on an array that NEEDS ATTENTION - that is the state it
+  // exists to resolve - so it deliberately does not share `maintenanceReason`,
   // which requires an active one.
   const repairReason = () => !screen.isAdmin ? T('elevation.admin_only')
     : !(array?.parityDisks || []).length ? T('elastic.no_parity')
       : !array?.enabled || !['active', 'needs_attention'].includes(array.state) ? T('elastic.repair_not_ready')
         : (array.snapraid?.history || []).some((run) => run.outcome === 'running') ? T('elastic.run_running')
-          // CAN it run, before WHETHER it should — and in that order, so a
+          // CAN it run, before WHETHER it should - and in that order, so a
           // missing disk is named as the thing to fix first rather than
           // reported as "nothing to repair".
           : repairBlocker(array) || repairHeld(array) || (!repairEvidence(array) ? T('elastic.repair_none') : '');
@@ -1410,7 +1410,7 @@ export async function drawElasticDetail(screen, body) {
   // could not run on gets none either, with `repairReason` saying why.
   const repairFor = () => (array && !repairReason() ? repairEvidence(array) : '');
   // An add that stopped part-way is FINISHED from here, on an array that
-  // needs attention too — that add is what it needs attention for — and no
+  // needs attention too - that add is what it needs attention for - and no
   // other disk is offered while it stands (F3).
   const addDiskReason = () => !screen.isAdmin ? T('elevation.admin_only')
     : !array?.enabled || !(pendingAdd(array) ? ['active', 'needs_attention'].includes(array.state) : array.state === 'active') ? T('elastic.maintenance_not_ready')
@@ -1430,7 +1430,7 @@ export async function drawElasticDetail(screen, body) {
   // THE OWNER'S RULE: a poll patches what changed and never rebuilds a
   // subtree. `main` holds at most an error and the pane; the pane's skeleton
   // is a pure function of the visit, so an ordinary poll matches its key and
-  // markup and keeps every node — the KPI tiles, the disk cells, an open
+  // markup and keeps every node - the KPI tiles, the disk cells, an open
   // <details>, a button under the cursor. Only a failed read (the pane goes)
   // or an admin flag that flipped (a different skeleton) builds it anew.
   const draw = (error = '') => {
@@ -1481,7 +1481,7 @@ export async function drawElasticDetail(screen, body) {
       { key: 'protection', attrs: cacheWaiting != null
         ? { icon: 'shield', 'data-fig': 'protection', label: T('elastic.protection'), value: fmtOptionalBytes(cacheWaiting), delta: T('elastic.cache_pending'), 'delta-type': 'warn', accent: 'warning' }
         : { icon: 'shield', 'data-fig': 'protection', label: T('elastic.protection'), value: protectionLabel(array), delta: `${T('elastic.last_sync')}: ${fmtDate(array.protection?.protectedAsOf)}`, 'delta-type': null, accent: null } },
-      { key: 'parity', attrs: { icon: 'database', label: T('elastic.parity'), value: String((array.parityDisks || []).length), delta: T('elastic.tolerance', { n: array.protection?.faultTolerance ?? '—' }) } },
+      { key: 'parity', attrs: { icon: 'database', label: T('elastic.parity'), value: String((array.parityDisks || []).length), delta: T('elastic.tolerance', { n: array.protection?.faultTolerance ?? '-' }) } },
       { key: 'cache', attrs: { icon: 'database', 'data-fig': 'cache', label: T('elastic.cache'), value: fmtOptionalBytes(array.cacheUsedBytes), suffix: '/ ' + fmtOptionalBytes(array.cacheSizeBytes) } },
     ]);
 
@@ -1491,7 +1491,7 @@ export async function drawElasticDetail(screen, body) {
     setText(field(pane, 'union-path'), array.unionPath || '');
     setText(field(pane, 'create-policy'), createPolicyLabel(array.createPolicy));
     // ONE button slot: "Dodaj dysk" on a whole array, "Dokończ dodawanie
-    // dysku <name>" while an add stands unfinished — keyed, so a poll keeps
+    // dysku <name>" while an add stands unfinished - keyed, so a poll keeps
     // whichever is there and only the add starting or ending swaps it.
     const pending = pendingAdd(array);
     const addHost = pane.querySelector('[data-slot="add-disk"]');
@@ -1540,7 +1540,7 @@ export async function drawElasticDetail(screen, body) {
     setText(field(pane, 'state-detail'), elasticStateDetail(array) || status.label);
     setAttr(field(pane, 'state-detail'), 'title', elasticStateTitle(array));
     // F2: on a parity fault a Sync would pay for, what to do next and in
-    // which order — the repair while a scrub's marks wait for it, then a
+    // which order - the repair while a scrub's marks wait for it, then a
     // scrub that re-measures, and the Sync last, behind its confirm.
     const needsConfirm = syncNeedsAcknowledgement(array) && (array.parityDisks || []).length > 0;
     const steps = slotEl(pane.querySelector('[data-slot="next-steps"]'), needsConfirm, 'steps',
@@ -1594,8 +1594,8 @@ export async function drawElasticDetail(screen, body) {
       setClass(cacheRow, 'num-warn', cacheWaiting != null);
     }
     setText(field(rows, 'sr-parity-errors-label'), parityErrorsLabel(snapraid));
-    setText(field(rows, 'sr-parity-errors'), snapraid.parityErrors ?? '—');
-    setText(field(rows, 'sr-config'), snapraid.configPath || '—');
+    setText(field(rows, 'sr-parity-errors'), snapraid.parityErrors ?? '-');
+    setText(field(rows, 'sr-config'), snapraid.configPath || '-');
     paintHistory(pane.querySelector('.nas-snapraid-history'), snapraid.history || [], expanded);
 
     paintMover(pane.querySelector('details[data-section="mover"]'), array, lock || Boolean(moverBlocked), moverBlocked);

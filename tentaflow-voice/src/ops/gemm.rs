@@ -1,17 +1,17 @@
 // =============================================================================
 // Plik: ops/gemm.rs
-// Opis: Wysokowydajne GEMM (general matrix multiply) dla f32 — fundament
+// Opis: Wysokowydajne GEMM (general matrix multiply) dla f32 - fundament
 //       WeSpeaker/Silero forward pass. Konwencja row-major:
 //           C[M, N] += A[M, K] * B[K, N]   (alpha=1, beta=1)
 //
 // Strategie wydajnosciowe:
-//  1. Contiguous SIMD loads — `<[f32; 8]>::try_from(&slice[..8])` kompiluje
+//  1. Contiguous SIMD loads - `<[f32; 8]>::try_from(&slice[..8])` kompiluje
 //     sie do pojedynczej 256-bitowej instrukcji vmovups (AVX) lub 2x ldp
 //     (NEON). ZADNYCH scalar gather'ow.
-//  2. FMA — f32x8::mul_add() mapuje sie na vfmaddps (x86) / fmla (ARM).
-//  3. Register blocking — microkernel 1x32 trzyma 4 ymm accumulatory w
+//  2. FMA - f32x8::mul_add() mapuje sie na vfmaddps (x86) / fmla (ARM).
+//  3. Register blocking - microkernel 1x32 trzyma 4 ymm accumulatory w
 //     rejestrach przez cala petle K, arithmetic intensity ~1 FMA per 1 B load.
-//  4. Rayon parallelism po wierszach M — embarrassingly parallel, kazdy watek
+//  4. Rayon parallelism po wierszach M - embarrassingly parallel, kazdy watek
 //     pisze do disjoint slice C.
 //  5. target-cpu=native (w .cargo/config.toml) wlacza AVX2+FMA/AVX-512/NEON.
 //     Bez tego wide::f32x8 lecialoby jako 2x SSE2 = 4x wolniej.
@@ -20,7 +20,7 @@
 use rayon::prelude::*;
 use wide::f32x8;
 
-/// Runtime CPU feature detection — sprawdzane raz, wynik cache'owany.
+/// Runtime CPU feature detection - sprawdzane raz, wynik cache'owany.
 /// Pozwala na jeden binarny artefakt ktory na CPU z AVX-512 leci 16-wide,
 /// a na starszych (np. AVX2 only) spada na 8-wide f32x8.
 #[cfg(target_arch = "x86_64")]
@@ -43,7 +43,7 @@ fn has_avx512f() -> bool {
     false
 }
 
-/// Ladowanie 8 kolejnych f32 do f32x8 — jedna vmovups/ldp instrukcja.
+/// Ladowanie 8 kolejnych f32 do f32x8 - jedna vmovups/ldp instrukcja.
 /// Bounds check jest eliminowany przez kompilator jesli caller zapewnia
 /// `src.len() >= 8`.
 #[inline(always)]
@@ -52,7 +52,7 @@ fn load8(src: &[f32]) -> f32x8 {
     f32x8::from(arr)
 }
 
-/// Zapis f32x8 do 8 kolejnych f32 — jedna vmovups/stp.
+/// Zapis f32x8 do 8 kolejnych f32 - jedna vmovups/stp.
 #[inline(always)]
 fn store8(dst: &mut [f32], v: f32x8) {
     let arr = v.to_array();
@@ -60,7 +60,7 @@ fn store8(dst: &mut [f32], v: f32x8) {
 }
 
 // =============================================================================
-// AVX-512 microkernel — 16-wide f32, 2x wider than AVX2.
+// AVX-512 microkernel - 16-wide f32, 2x wider than AVX2.
 // Kompilowane zawsze na x86_64 (funkcje maja #[target_feature(enable=...)]
 // wiec LLVM emituje AVX-512 niezaleznie od global target features). Runtime
 // dispatch ponizej wybiera AVX-512 tylko jesli CPU go ma.
@@ -107,7 +107,7 @@ mod avx512 {
                 let b2 = _mm512_loadu_ps(b.as_ptr().add(b_base + 32));
                 let b3 = _mm512_loadu_ps(b.as_ptr().add(b_base + 48));
 
-                // 4x vfmadd231ps — 64 FMAs = 128 FLOPs per K iteration
+                // 4x vfmadd231ps - 64 FMAs = 128 FLOPs per K iteration
                 acc0 = _mm512_fmadd_ps(a_s, b0, acc0);
                 acc1 = _mm512_fmadd_ps(a_s, b1, acc1);
                 acc2 = _mm512_fmadd_ps(a_s, b2, acc2);
@@ -206,7 +206,7 @@ mod avx512 {
         }
     }
 
-    /// 4-row strided accumulate AVX-512 — jak gemm_4row_tile_accumulate ale z
+    /// 4-row strided accumulate AVX-512 - jak gemm_4row_tile_accumulate ale z
     /// b_row_stride != n. Uzywane w Conv1D k>1 (layer1 k=5, Res2 k=3).
     #[target_feature(enable = "avx512f")]
     pub unsafe fn gemm_4row_tile_accumulate_strided_avx512(
@@ -340,7 +340,7 @@ mod avx512 {
         }
     }
 
-    /// Strided accumulate AVX-512 — czyta B z row stride != n (dla conv1d k>1)
+    /// Strided accumulate AVX-512 - czyta B z row stride != n (dla conv1d k>1)
     #[target_feature(enable = "avx512f")]
     pub unsafe fn gemm_one_row_accumulate_strided_avx512(
         a_row: &[f32],
@@ -406,7 +406,7 @@ mod avx512 {
     /// Microkernel 4-row × 64-col AVX-512. Oblicza 4 wiersze C (kazdy 64 kolumny)
     /// rownoczesnie, trzymajac 16 zmm akumulatorow w rejestrach przez cala petle K.
     /// Kazdy krok K wykonuje 4 loady B + 4 broadcast'y A + 16 FMA = 256 FLOPs.
-    /// Arithmetic intensity 4 FMAs per 1 B load — 4x lepsze niz microkernel 1xN,
+    /// Arithmetic intensity 4 FMAs per 1 B load - 4x lepsze niz microkernel 1xN,
     /// eliminuje wielokrotne re-czytanie B z L3.
     ///
     /// # Safety
@@ -672,7 +672,7 @@ mod avx512 {
         }
     }
 
-    /// Dot product 4-way unrolled AVX-512 — hiding FMA latency z 4 niezaleznymi
+    /// Dot product 4-way unrolled AVX-512 - hiding FMA latency z 4 niezaleznymi
     /// akumulatorami. Zwraca sum(row[i] * x[i] for i in 0..k).
     #[target_feature(enable = "avx512f")]
     pub unsafe fn dot_product_avx512(row: &[f32], x: &[f32], k: usize) -> f32 {
@@ -726,7 +726,7 @@ mod avx512 {
 ///   A: [M, K] row-major
 ///   B: [K, N] row-major
 ///   C: [M, N] row-major (output, overwritten)
-///   bias: opcjonalnie [M] — dodawane do kazdej kolumny wiersza i
+///   bias: opcjonalnie [M] - dodawane do kazdej kolumny wiersza i
 ///
 /// Rownoleglizowane po wierszach M. Dla malych M (< RAYON_THRESHOLD) uzywa
 /// single-thread zeby uniknac overhead'u.
@@ -746,7 +746,7 @@ pub fn gemm(
         debug_assert_eq!(b_.len(), m, "gemm: bias shape mismatch");
     }
 
-    // Prog poniżej ktorego nie uzywamy rayona — overhead spawn > computation
+    // Prog poniżej ktorego nie uzywamy rayona - overhead spawn > computation
     const RAYON_THRESHOLD: usize = 32;
     // Rozmiar bloku wierszy dla register blocking 4xN (AVX-512)
     // Dead on non-x86_64 (AVX-512 path is cfg-gated to `false` upstream).
@@ -760,7 +760,7 @@ pub fn gemm(
         let m_blocks = m / MR;
         let m_tail = m % MR;
 
-        // Rownolegle po blokach 4-wierszowych — par_chunks_mut(MR*n) daje
+        // Rownolegle po blokach 4-wierszowych - par_chunks_mut(MR*n) daje
         // disjoint slice'y po (MR wierszy × n kolumn) dla kazdego watka.
         let blocks_area = m_blocks * MR * n;
         c[..blocks_area]
@@ -787,7 +787,7 @@ pub fn gemm(
                 }
             });
 
-        // Tail rows (m % 4) — single-row microkernel
+        // Tail rows (m % 4) - single-row microkernel
         if m_tail > 0 {
             let tail_start = m_blocks * MR;
             for i in 0..m_tail {
@@ -836,7 +836,7 @@ fn gemm_one_row(a_row: &[f32], b: &[f32], c_row: &mut [f32], n: usize, k: usize,
 }
 
 /// Portable AVX2/NEON microkernel (wide::f32x8 8-wide). Dziala wszedzie gdzie
-/// LLVM dostarcza 256-bit SIMD — aarch64 NEON (2x 128-bit), x86_64 AVX/AVX2,
+/// LLVM dostarcza 256-bit SIMD - aarch64 NEON (2x 128-bit), x86_64 AVX/AVX2,
 /// wasm32 SIMD128 (2x 128-bit).
 #[inline]
 fn gemm_one_row_f32x8(a_row: &[f32], b: &[f32], c_row: &mut [f32], n: usize, k: usize, bias_val: f32) {
@@ -863,7 +863,7 @@ fn gemm_one_row_f32x8(a_row: &[f32], b: &[f32], c_row: &mut [f32], n: usize, k: 
             let b2 = load8(&b[b_base + 16..b_base + 24]);
             let b3 = load8(&b[b_base + 24..b_base + 32]);
 
-            // 4 FMAs — vfmaddps (x86) / fmla (ARM)
+            // 4 FMAs - vfmaddps (x86) / fmla (ARM)
             acc0 = a_s.mul_add(b0, acc0);
             acc1 = a_s.mul_add(b1, acc1);
             acc2 = a_s.mul_add(b2, acc2);
@@ -1036,7 +1036,7 @@ fn gemm_one_row_accumulate_f32x8(a_row: &[f32], b: &[f32], c_row: &mut [f32], n:
     }
 }
 
-/// GEMM accumulate z stride'ami — C[:, :n] += A * B[:, :n], gdzie B ma row
+/// GEMM accumulate z stride'ami - C[:, :n] += A * B[:, :n], gdzie B ma row
 /// stride `b_row_stride` (zwykle >= n) a C ma row stride `c_row_stride`.
 ///
 /// Kluczowe zastosowanie: Conv1D k>1 bez alokacji. Zamiast pakowac input

@@ -1,4 +1,4 @@
-// ===== File: code_studio/operations.rs — journal of EFFECTS, and how a crash is classified =====
+// ===== File: code_studio/operations.rs - journal of EFFECTS, and how a crash is classified =====
 //
 // An event's `idempotency_key` protects against writing the same EVENT twice.
 // It says nothing about performing the same EFFECT twice, which is the failure
@@ -7,7 +7,7 @@
 // before it happens and closes it afterwards (§13.1).
 //
 // **Identity comes from where the effect was requested, not from the tool.**
-// `op_id = H(session_id, origin_kind, origin_id, logical_step)` — a pure
+// `op_id = H(session_id, origin_kind, origin_id, logical_step)` - a pure
 // function, so the same request re-issued after a reconnect, a retried flow
 // block or a replayed terminal command resolves to the SAME row. Operations
 // arrive from six origins (tool call, terminal, UI, shim, flow block,
@@ -133,7 +133,7 @@ impl OpKind {
 
     /// Whether repeating the effect after an unconfirmed attempt is safe.
     ///
-    /// `Exec` can send a request, charge a card or delete a remote resource —
+    /// `Exec` can send a request, charge a card or delete a remote resource -
     /// none of which a local postcondition can see. The merge family stays
     /// non-idempotent for the same reason: a merge also moves a private ref and
     /// an integration worktree, and re-running one after a partial failure is a
@@ -178,14 +178,14 @@ impl OperationStatus {
 }
 
 /// What must hold before the effect may be repeated. Checked only for
-/// idempotent operations — for the rest it says nothing useful (§13.1).
+/// idempotent operations - for the rest it says nothing useful (§13.1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Precondition {
     None,
     /// The file still holds exactly the content the operation was planned on.
     ///
     /// The digest is a GIT BLOB id (`code_studio::fs::blob_sha`), not a hash of
-    /// the raw bytes — the same value the CAS, the patch sets and the commit
+    /// the raw bytes - the same value the CAS, the patch sets and the commit
     /// builder compare, which is why `WorktreeProbe::blob_is` computes it with
     /// that function. The field is spelled `sha256` because it is also the CBOR
     /// key of every `precondition_cbor` / `postcondition_cbor` row already
@@ -211,7 +211,7 @@ pub enum Postcondition {
     /// `completed`; it becomes `unknown` and waits for a person.
     None,
     /// The file holds the content the operation was going to leave behind,
-    /// named by its GIT BLOB id — see `Precondition::FileBlobIs`.
+    /// named by its GIT BLOB id - see `Precondition::FileBlobIs`.
     FileBlobIs {
         path: String,
         sha256: String,
@@ -233,7 +233,7 @@ pub enum Postcondition {
         tree: String,
         parent: Option<String>,
     },
-    /// The exit code of a command was recorded — that is, the operation was
+    /// The exit code of a command was recorded - that is, the operation was
     /// closed with the artifact holding the command's outcome. A `pending` exec
     /// by definition has none, which is exactly why an interrupted exec ends up
     /// `unknown`.
@@ -248,8 +248,8 @@ impl Postcondition {
     /// while `CommitExists { tree: String::new(), .. }` compares every candidate
     /// commit's tree against the empty string, can never match, and reports
     /// "nobody knows" about work that was fully verifiable. The check lives at
-    /// `begin`, so the mistake is a refused journal entry — visible while the
-    /// code that made it is running — instead of a silent `unknown` discovered
+    /// `begin`, so the mistake is a refused journal entry - visible while the
+    /// code that made it is running - instead of a silent `unknown` discovered
     /// after the next crash.
     fn validate(&self, op_kind: OpKind) -> Result<()> {
         match self {
@@ -260,16 +260,16 @@ impl Postcondition {
             // cannot.
             Postcondition::None if op_kind == OpKind::GitCommit => Err(anyhow!(
                 "git_commit has a verifiable outcome and must be journalled with \
-                 CommitExists {{ tree, parent }} — the tree of the accepted blobs on top of the \
-                 base commit, and the base commit as the parent — plus record_oids of the commit \
+                 CommitExists {{ tree, parent }} - the tree of the accepted blobs on top of the \
+                 base commit, and the base commit as the parent - plus record_oids of the commit \
                  id as soon as git returns it"
             )),
             Postcondition::None | Postcondition::ExitCodeRecorded => Ok(()),
             Postcondition::FileBlobIs { path, sha256 } => {
                 require_named("path", path)?;
                 // The value compared at verification time is what the
-                // filesystem layer computes — `git hash-object`, i.e. a 40-hex
-                // sha1 in a sha1 repository — so refusing that length would
+                // filesystem layer computes - `git hash-object`, i.e. a 40-hex
+                // sha1 in a sha1 repository - so refusing that length would
                 // refuse every real write. 64 stays for a sha256 repository.
                 require_digest("sha256", sha256, &[40, 64])
             }
@@ -320,7 +320,7 @@ pub enum OperationInput {
         timeout_secs: u64,
     },
     /// Target content of a write, named by the digest of the blob that already
-    /// lives in the CAS — the same bytes are not stored twice.
+    /// lives in the CAS - the same bytes are not stored twice.
     FileContent {
         path: String,
         content_sha256: String,
@@ -381,7 +381,7 @@ pub struct OperationRequest {
     pub origin_kind: OriginKind,
     /// `tool_call_id | pty_handle+seq | request_id | shim_call_id | node+iteration | saga_step`.
     pub origin_id: String,
-    /// Which step of that origin — one tool call may perform several effects.
+    /// Which step of that origin - one tool call may perform several effects.
     pub logical_step: String,
     pub op_kind: OpKind,
     pub capability: Capability,
@@ -389,8 +389,8 @@ pub struct OperationRequest {
     pub precondition: Precondition,
     pub postcondition: Postcondition,
     /// Sandbox profile the PEP resolved this effect to run in, or `None` for an
-    /// effect that never enters a sandbox. It is known at `begin` — the caller
-    /// had to be told which profile it got before it could run — so the journal
+    /// effect that never enters a sandbox. It is known at `begin` - the caller
+    /// had to be told which profile it got before it could run - so the journal
     /// records it with the operation instead of leaving the operations list to
     /// re-derive it from the timeline (§19).
     pub profile: Option<SandboxProfile>,
@@ -440,7 +440,7 @@ pub trait PostconditionProbe {
     fn precondition(&self, condition: &Precondition) -> Result<Verdict>;
 
     /// `result_oids` carries the object ids the executor journalled before the
-    /// crash — the only way to identify a commit whose id was not known when
+    /// crash - the only way to identify a commit whose id was not known when
     /// the operation opened.
     fn postcondition(&self, condition: &Postcondition, result_oids: &[String]) -> Result<Verdict>;
 }
@@ -456,7 +456,7 @@ impl WorktreeProbe {
     }
 
     /// Journal paths are worktree-relative. Anything absolute or climbing out
-    /// of the root is refused rather than resolved — a probe must not be the
+    /// of the root is refused rather than resolved - a probe must not be the
     /// place where a traversal succeeds.
     fn resolve(&self, path: &str) -> Result<PathBuf> {
         let candidate = Path::new(path);
@@ -474,7 +474,7 @@ impl WorktreeProbe {
 
     /// The digest a `FileBlobIs` condition names is the GIT BLOB id of the
     /// content, so the verifier computes it with the SAME function the producer
-    /// used — `code_studio::fs::blob_sha`, one definition. That is the value the
+    /// used - `code_studio::fs::blob_sha`, one definition. That is the value the
     /// rest of the module already compares: the CAS a caller supplies as
     /// `expected_blob_sha`, the patch set's `patch_base_blob_sha` /
     /// `current_blob_sha`, and the blobs a commit is assembled from (§13.2).
@@ -525,7 +525,7 @@ impl PostconditionProbe for WorktreeProbe {
 }
 
 /// Git half of a session probe. Every query runs through the broker, so it
-/// inherits the hardened invocation — a probe must not be the one place that
+/// inherits the hardened invocation - a probe must not be the one place that
 /// runs `git` with a weaker config.
 pub struct GitProbe {
     broker: Broker,
@@ -550,7 +550,7 @@ impl GitProbe {
     /// The second half is not a formality. `build_commit` writes the object
     /// with `commit-tree` and only THEN moves the branch with `update-ref`, so
     /// a crash between the two leaves a perfectly well-formed commit that no
-    /// reference names — work nobody will ever see. Checking the object alone
+    /// reference names - work nobody will ever see. Checking the object alone
     /// would report exactly that state as "completed".
     fn commit_exists(
         &self,
@@ -578,7 +578,7 @@ impl GitProbe {
     }
 
     /// Whether a branch of the repository currently HAS this object id as its
-    /// value — the "value of the reference" half of a commit's evidence.
+    /// value - the "value of the reference" half of a commit's evidence.
     ///
     /// Branch heads, not every ref and not reachability: a session's commit
     /// lands on a branch, and "an ancestor of something" is not the question
@@ -795,8 +795,8 @@ pub fn complete(
     )
 }
 
-/// Closes an operation that failed. A failure is a KNOWN outcome — the effect
-/// did not happen — and is not the same as `unknown`.
+/// Closes an operation that failed. A failure is a KNOWN outcome - the effect
+/// did not happen - and is not the same as `unknown`.
 pub fn fail(pool: &DbPool, op_id: &str, error: &str) -> Result<Operation> {
     finish(pool, op_id, OperationStatus::Failed, &[], None, Some(error))
 }
@@ -832,8 +832,8 @@ fn finish(
 
     // `ExitCodeRecorded` is satisfied by the RESULT ARTIFACT and by nothing
     // else. Closing such an operation without one produces a row whose own
-    // postcondition is false — reconciliation would call it `unknown` while the
-    // journal calls it `completed` — and no artifact of the command's outcome
+    // postcondition is false - reconciliation would call it `unknown` while the
+    // journal calls it `completed` - and no artifact of the command's outcome
     // ever exists. The caller has to store the outcome and pass its digest.
     if status == OperationStatus::Completed
         && operation.postcondition == Postcondition::ExitCodeRecorded
@@ -895,7 +895,7 @@ pub enum ReconcileOutcome {
     Completed,
     /// The effect did not land, the operation is idempotent and its
     /// precondition still holds. The row stays `pending` and the coordinator
-    /// may re-issue it — reconciliation does not execute anything itself.
+    /// may re-issue it - reconciliation does not execute anything itself.
     Retryable,
     /// Nothing could be proven. The row is `unknown` and waits for a person.
     Unknown,
@@ -991,7 +991,7 @@ fn classify(
     // exist locally, so call it completed", and that is not evidence of
     // anything: git writes objects before it moves references, so a commit
     // interrupted between `commit-tree` and `update-ref` leaves exactly that
-    // picture — the object on disk, the branch untouched, the work invisible.
+    // picture - the object on disk, the branch untouched, the work invisible.
     // A push is worse still: its objects are local by definition and say
     // nothing about the remote. Everything an unattended pass may conclude is
     // stated in the postcondition, where the reference is part of the claim.
@@ -1050,7 +1050,7 @@ fn settle(
 /// How a person closed an `unknown` operation.
 #[derive(Debug, Clone)]
 pub enum UnknownDecision {
-    /// "It happened" — with the object ids the user confirmed, if any.
+    /// "It happened" - with the object ids the user confirmed, if any.
     Completed { result_oids: Vec<String> },
     /// "It did not happen."
     Failed { error: String },
@@ -1116,7 +1116,7 @@ pub fn get(pool: &DbPool, op_id: &str) -> Result<Option<Operation>> {
     read_operation(&conn, op_id)
 }
 
-/// Operations of a session in one status — `unknown` feeds the UI list of
+/// Operations of a session in one status - `unknown` feeds the UI list of
 /// decisions a person still owes.
 pub fn list_by_status(
     pool: &DbPool,
@@ -1305,7 +1305,7 @@ mod tests {
         crate::paths::set_category_override(crate::paths::StorageCategory::Data, None);
     }
 
-    /// Digest of the CAS artifact holding the content — a plain sha256 of the
+    /// Digest of the CAS artifact holding the content - a plain sha256 of the
     /// bytes, which is what `artifacts::put` returns.
     fn sha256_hex(bytes: &[u8]) -> String {
         let mut hasher = Sha256::new();
@@ -1471,7 +1471,7 @@ mod tests {
         assert_eq!(report.entries[0].outcome, ReconcileOutcome::Retryable);
         assert_eq!(report.retryable(), 1);
 
-        // Retryable means "the coordinator may re-issue it" — the row stays
+        // Retryable means "the coordinator may re-issue it" - the row stays
         // open, and reconciliation itself changed nothing on disk.
         let stored = get(&fx.pool, &opened.op_id).unwrap().unwrap();
         assert_eq!(stored.status, OperationStatus::Pending);
@@ -1522,7 +1522,7 @@ mod tests {
                     cwd: ".".into(),
                     timeout_secs: 300,
                 },
-                // The precondition holds throughout — it must not matter.
+                // The precondition holds throughout - it must not matter.
                 precondition: Precondition::FileBlobIs {
                     path: "Cargo.toml".into(),
                     sha256: blob_sha(b"[package]\n"),
@@ -1922,8 +1922,8 @@ mod tests {
         );
 
         // The other half of §13.1, demonstrated on the same repository: move
-        // the branch on, and the very same object — still present, still with
-        // the right tree and parent — stops being evidence that anything
+        // the branch on, and the very same object - still present, still with
+        // the right tree and parent - stops being evidence that anything
         // landed. `git commit-tree` writes the object and `git update-ref`
         // moves the branch, so a crash between the two leaves precisely this
         // picture, and reading it as "completed" reports work nobody can see.

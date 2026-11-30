@@ -1,7 +1,7 @@
-// ===== File: services/runtime/reverse_listener.rs — accept_bi loop for service-initiated requests =====
+// ===== File: services/runtime/reverse_listener.rs - accept_bi loop for service-initiated requests =====
 //
 // Core is the iroh CLIENT of a sidecar (it dials the container), but some
-// sidecars — the meeting bot — need to call Core back (STT/TTS/flow turns,
+// sidecars - the meeting bot - need to call Core back (STT/TTS/flow turns,
 // meeting events). They do that by `open_bi` on the connection Core opened.
 // Nothing accepts those streams by default: this listener is attached only to
 // handles whose engine manifest declares `reverse_requests = true`.
@@ -96,7 +96,7 @@ async fn listener_loop(
                         });
                     }
                     Err(e) => {
-                        // Connection gone — the next iteration re-dials through
+                        // Connection gone - the next iteration re-dials through
                         // `iroh_connection`; a short pause avoids a hot loop
                         // while the peer is down.
                         debug!(service = %service, "reverse listener: accept_bi: {e}");
@@ -178,7 +178,7 @@ async fn serve_stream(
             if let Err(e) = write_raw_frame(&mut send, &bytes).await {
                 debug!(request_id = %request_id, "reverse stream: peer stopped reading: {e}");
                 // Abort drops the producer future, which drops the flow turn's
-                // cancellation guard — the flow stops instead of running to its
+                // cancellation guard - the flow stops instead of running to its
                 // deadline for a consumer that is already gone.
                 producer.abort();
                 break;
@@ -256,8 +256,8 @@ mod tests {
 
     // In-process iroh pair: a "bot" endpoint accepts Core's connection, then
     // opens two streams back (one streaming FlowInvoke, one unary request).
-    // Core must answer both on the connection IT dialled — the exact path a
-    // meeting bot uses — and reject the FlowInvoke because the meeting is
+    // Core must answer both on the connection IT dialled - the exact path a
+    // meeting bot uses - and reject the FlowInvoke because the meeting is
     // unknown, which proves the request reached the flow-turn validator.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn listener_serves_bot_initiated_streams_over_iroh() {
@@ -301,7 +301,7 @@ mod tests {
         std::mem::forget(tmp);
         let db = crate::db::init(&path).expect("db");
         // `run_flow_turn` gates on the Meeting Bot app being INSTALLED before
-        // it looks at the meeting, so the fixture needs that instance row —
+        // it looks at the meeting, so the fixture needs that instance row -
         // otherwise the request stops at the app gate and never reaches the
         // flow-turn validator this test is about.
         db.write()

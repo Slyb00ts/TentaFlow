@@ -1,4 +1,4 @@
-// ===== File: dispatch/ml_studio_remote_import.rs — cross-instance project import (client) =====
+// ===== File: dispatch/ml_studio_remote_import.rs - cross-instance project import (client) =====
 //
 // Pulls an ML Studio project's export archive from a REMOTE, UNPAIRED instance over
 // HTTPS (a "share" URL + API key) and imports it as a NEW local project owned by the
@@ -88,7 +88,7 @@ fn resolve_archive_url(
     rel_url: &str,
 ) -> std::result::Result<reqwest::Url, String> {
     if !rel_url.starts_with("/ml-studio/share/") {
-        return Err("archive url nie jest ścieżką /ml-studio/share/ — odrzucony".to_string());
+        return Err("archive url nie jest ścieżką /ml-studio/share/ - odrzucony".to_string());
     }
     let archive_url = base
         .join(rel_url)
@@ -97,7 +97,7 @@ fn resolve_archive_url(
         || archive_url.host_str() != base.host_str()
         || archive_url.port_or_known_default() != base.port_or_known_default()
     {
-        return Err("archive url wychodzi poza origin manifestu — odrzucony".to_string());
+        return Err("archive url wychodzi poza origin manifestu - odrzucony".to_string());
     }
     Ok(archive_url)
 }
@@ -140,7 +140,7 @@ async fn fetch_remote_manifest(
         .map_err(|e| anyhow!("GET manifestu: {}", redact_query_strings(&e.to_string())))?;
     if response.status().is_redirection() {
         return Err(anyhow!(
-            "manifest odpowiedział przekierowaniem ({}) — przekierowania nie są śledzone",
+            "manifest odpowiedział przekierowaniem ({}) - przekierowania nie są śledzone",
             response.status()
         ));
     }
@@ -272,7 +272,7 @@ fn parse_content_range_total(headers: &reqwest::header::HeaderMap) -> Option<u64
 /// Integrity precedence, fail-closed: the expected digest is the MANIFEST sha256 if
 /// present, else the archive endpoint's `X-Archive-Sha256` response header (the source
 /// emits it on 206 too). Resolved ONCE and pinned; a later header that disagrees is
-/// fatal. If NEITHER is available the download is rejected — unverified bytes are never
+/// fatal. If NEITHER is available the download is rejected - unverified bytes are never
 /// imported.
 async fn download_archive(
     client: &reqwest::Client,
@@ -287,7 +287,7 @@ async fn download_archive(
     // No-progress (stall) timeout, NOT a total-time cap: a slow-but-steady 10 GB pull
     // must never be killed for being slow (the shared client's 600 s total timeout did
     // exactly that, dying at ~5 GB). The clock resets on every chunk and only fires
-    // when the peer sends NOTHING for this long — a genuinely stalled connection. A
+    // when the peer sends NOTHING for this long - a genuinely stalled connection. A
     // stall is transient here: it breaks the attempt but keeps the partial for a resume.
     const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
     const PROGRESS_INTERVAL_BYTES: u64 = 4 * 1024 * 1024;
@@ -337,10 +337,10 @@ async fn download_archive(
         };
 
         if response.status().is_redirection() {
-            // A 3xx is never followed — a hostile source must not steer the pull.
+            // A 3xx is never followed - a hostile source must not steer the pull.
             let _ = std::fs::remove_file(&partial);
             return Err(anyhow!(
-                "pobieranie archiwum: przekierowanie ({}) — nie jest śledzone",
+                "pobieranie archiwum: przekierowanie ({}) - nie jest śledzone",
                 response.status()
             ));
         }
@@ -373,7 +373,7 @@ async fn download_archive(
             (Some(m), Some(h)) if m != h => {
                 let _ = std::fs::remove_file(&partial);
                 return Err(anyhow!(
-                    "niezgodna suma sha256 archiwum: oczekiwano ({m}) vs nagłówek ({h}) — odrzucono"
+                    "niezgodna suma sha256 archiwum: oczekiwano ({m}) vs nagłówek ({h}) - odrzucono"
                 ));
             }
             (None, Some(h)) => expected_sha256 = Some(h.to_string()),
@@ -383,7 +383,7 @@ async fn download_archive(
         if expected_sha256.is_none() {
             let _ = std::fs::remove_file(&partial);
             return Err(anyhow!(
-                "brak sumy sha256 archiwum (ani w manifeście, ani w nagłówku X-Archive-Sha256) — nie importuję niezweryfikowanych danych"
+                "brak sumy sha256 archiwum (ani w manifeście, ani w nagłówku X-Archive-Sha256) - nie importuję niezweryfikowanych danych"
             ));
         }
 
@@ -459,7 +459,7 @@ async fn download_archive(
                 drop(file);
                 let _ = std::fs::remove_file(&partial);
                 return Err(anyhow!(
-                    "archiwum przekroczyło limit {MAX_REMOTE_ARCHIVE_BYTES} B w trakcie pobierania — usunięto"
+                    "archiwum przekroczyło limit {MAX_REMOTE_ARCHIVE_BYTES} B w trakcie pobierania - usunięto"
                 ));
             }
             if let Err(e) = file.write_all(&chunk) {
@@ -495,7 +495,7 @@ async fn download_archive(
         // (and sha-failing) archive.
         if total > 0 && downloaded != total {
             last_err = Some(anyhow!(
-                "pobieranie niekompletne: {downloaded} z {total} B — wznowię"
+                "pobieranie niekompletne: {downloaded} z {total} B - wznowię"
             ));
             continue;
         }
@@ -514,7 +514,7 @@ async fn download_archive(
         if actual != expected {
             let _ = std::fs::remove_file(dest);
             return Err(anyhow!(
-                "niezgodna suma sha256 archiwum (oczekiwano {expected}, otrzymano {actual}) — usunięto"
+                "niezgodna suma sha256 archiwum (oczekiwano {expected}, otrzymano {actual}) - usunięto"
             ));
         }
         return Ok(downloaded);
@@ -531,7 +531,7 @@ async fn download_archive(
 /// Live progress of a remote-import job, polled by the UI. `status` is
 /// "running" | "succeeded" | "failed"; `phase` is "downloading" then the inner
 /// import phases ("extracting" | "registering"). `owner_user_id` authorizes the
-/// status caller — a bare job id must not expose progress to an unrelated user.
+/// status caller - a bare job id must not expose progress to an unrelated user.
 #[derive(Clone, Debug, Default)]
 struct RemoteImportProgress {
     status: String,
@@ -652,7 +652,7 @@ pub async fn ml_studio_remote_import_start(
 
     // Job id is returned NOW and every slow step (manifest fetch, the remote's own
     // first-download archive build, the download, the import) runs inside the polled
-    // background job — nothing network-bound happens in this request-response path,
+    // background job - nothing network-bound happens in this request-response path,
     // so the handler always returns in well under a second regardless of remote speed.
     let job_id = uuid::Uuid::new_v4().to_string();
     init_progress(

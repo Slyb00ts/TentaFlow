@@ -1,4 +1,4 @@
-# Features to Preserve — from current GUI to new UI
+# Features to Preserve - from current GUI to new UI
 
 **Source of truth:** mockupy v3.1 w `index.html` ustalają kolorystykę, układy, nawigację, komponenty. **Ten dokument to checklist details** których w mockupach nie zdążyłem wyrysować, a które MUSZĄ znaleźć się w nowym UI po refaktorze.
 
@@ -72,12 +72,12 @@ Mockup #6 (Mesh Admin) pokazuje listę nodów. Kliknięcie na node otwiera **Nod
 
 ---
 
-## 2. Addons (WASM) detail panel — 4 tabs
+## 2. Addons (WASM) detail panel - 4 tabs
 
 Mockup #21 (Addons) pokazuje **grid kart**. Kliknięcie na kartę otwiera **detail panel** z 4 zakładkami:
 
 ### 2.1 Tab: Settings
-- **Config schema-driven form** — addon manifest definiuje JSON Schema dla settings
+- **Config schema-driven form** - addon manifest definiuje JSON Schema dla settings
 - Form fields dynamic (text / number / select / toggle / textarea / secret)
 - Preview prompt templates (if addon uses prompts)
 - Save button + reset to defaults
@@ -94,16 +94,16 @@ Mockup #21 (Addons) pokazuje **grid kart**. Kliknięcie na kartę otwiera **deta
 ### 2.3 Tab: Permissions (CRITICAL - rozbudowana)
 **Granularne uprawnienia per addon.** Obecnie w kodzie:
 - **Kategorie uprawnień:**
-  - `network.http` — który whitelist domains
-  - `network.tcp` — host:port whitelist
-  - `file.read` — path patterns
-  - `file.write` — path patterns
-  - `db.query` — tabele/queries
-  - `event.publish` — event types allowed to emit
-  - `event.subscribe` — event types to listen
-  - `host.*` — calls do host functions
-  - `llm.call` — dostęp do LLM routing
-  - `mesh.query` — dostęp do mesh topology
+  - `network.http` - który whitelist domains
+  - `network.tcp` - host:port whitelist
+  - `file.read` - path patterns
+  - `file.write` - path patterns
+  - `db.query` - tabele/queries
+  - `event.publish` - event types allowed to emit
+  - `event.subscribe` - event types to listen
+  - `host.*` - calls do host functions
+  - `llm.call` - dostęp do LLM routing
+  - `mesh.query` - dostęp do mesh topology
 - **Per-permission:**
   - Toggle allow/deny
   - Per-user override (user X zezwala, user Y nie)
@@ -112,9 +112,9 @@ Mockup #21 (Addons) pokazuje **grid kart**. Kliknięcie na kartę otwiera **deta
   - Audit: kiedy ostatnio użyta, ile razy w 24h
 - **UI:** hierarchical tree (category → sub-permission → scope), expand/collapse, search box, bulk allow/deny per category
 - **Audit trail:** ostatnie 50 permission-check events (who, when, granted/denied, reason)
-- **Dry-run mode:** włącz permissions ale loguj tylko (nie enforce) — dla debug
+- **Dry-run mode:** włącz permissions ale loguj tylko (nie enforce) - dla debug
 
-**Current code:** `tentaflow-core/src/addon/permissions.rs` + `wwwroot/js/modules/addons/Addons.js` (~1304 linii — dużo)
+**Current code:** `tentaflow-core/src/addon/permissions.rs` + `wwwroot/js/modules/addons/Addons.js` (~1304 linii - dużo)
 
 ### 2.4 Tab: Tools
 - **Exposed tool list** (function calls które addon udostępnia)
@@ -132,7 +132,7 @@ Mockup #21 (Addons) pokazuje **grid kart**. Kliknięcie na kartę otwiera **deta
 
 ---
 
-## 3. Flow Builder — node config panel + run history
+## 3. Flow Builder - node config panel + run history
 
 Mockup #17 pokazuje canvas + palette. Brakuje:
 
@@ -166,7 +166,7 @@ Mockup #17 pokazuje canvas + palette. Brakuje:
 
 ---
 
-## 4. Cluster Wizard — 3 kroki
+## 4. Cluster Wizard - 3 kroki
 
 Mockup #14 (Clusters) pokazuje karty + "Nowy cluster" button. **Button otwiera 3-step wizard:**
 
@@ -198,7 +198,7 @@ Mockup #14 (Clusters) pokazuje karty + "Nowy cluster" button. **Button otwiera 3
 
 ---
 
-## 5. Models — edit form + HuggingFace Hub search
+## 5. Models - edit form + HuggingFace Hub search
 
 Mockup #15 pokazuje grid kart. Brakuje:
 
@@ -229,7 +229,7 @@ Mockup #15 pokazuje grid kart. Brakuje:
 
 ---
 
-## 6. Prompts — editor z variables + test
+## 6. Prompts - editor z variables + test
 
 Mockup #16 pokazuje cards. Brakuje **edit screen**:
 
@@ -249,7 +249,7 @@ Mockup #16 pokazuje cards. Brakuje **edit screen**:
 
 ---
 
-## 7. Rules — 3 tabs deep
+## 7. Rules - 3 tabs deep
 
 Mockup #18 pokazuje tabelę PII. **Pozostałe 2 tabs mają swoje specyfiki:**
 
@@ -280,15 +280,15 @@ Mockup #18 pokazuje tabelę PII. **Pozostałe 2 tabs mają swoje specyfiki:**
 
 ---
 
-## 8. Service Catalog — Engine Deploy Wizard
+## 8. Service Catalog - Engine Deploy Wizard
 
 Mockup #20 pokazuje katalog. **"Deploy" button otwiera 3-step wizard:**
 
 ### 8.1 Step 1: Deploy method selection
 - Options (zależnie od manifest):
   - **Docker** (jeśli manifest ma `[deploy.docker]`)
-  - **Native** (jeśli manifest ma `[deploy.native]` — embedded/binary/python-bundle)
-  - **External** (jeśli manifest ma `[deploy.external]` — detect daemon w PATH)
+  - **Native** (jeśli manifest ma `[deploy.native]` - embedded/binary/python-bundle)
+  - **External** (jeśli manifest ma `[deploy.external]` - detect daemon w PATH)
 - Per-option: jedno-zdaniowy opis, platform compatibility badge (Linux/macOS/Win/iOS/Android)
 
 ### 8.2 Step 2: Model selection
@@ -319,7 +319,7 @@ Mockup #20 pokazuje katalog. **"Deploy" button otwiera 3-step wizard:**
 
 ---
 
-## 9. Meeting Bot app — extras (user-facing)
+## 9. Meeting Bot app - extras (user-facing)
 
 Mockup #25 pokazuje podstawy. Brakuje:
 
@@ -358,7 +358,7 @@ Mockup #25 pokazuje podstawy. Brakuje:
 
 ---
 
-## 10. Dashboard — metryki + sparklines
+## 10. Dashboard - metryki + sparklines
 
 Mockup #1 (Admin Home) pokazuje hero + 3 cards. Obecny Dashboard.js (361 linii) ma więcej:
 
@@ -374,7 +374,7 @@ Mockup #1 (Admin Home) pokazuje hero + 3 cards. Obecny Dashboard.js (361 linii) 
 - Inline mini-charts w stat cards
 - Czas: last 1h / 6h / 24h / 7d selector
 - Hover: tooltip z exact value + timestamp
-- **Current code:** `SparklineChart.js` (mesh module) — reuse dla dashboard
+- **Current code:** `SparklineChart.js` (mesh module) - reuse dla dashboard
 
 ### 10.3 Service status grid
 - Lista wszystkich services z live status dot
@@ -393,7 +393,7 @@ Mockup #1 (Admin Home) pokazuje hero + 3 cards. Obecny Dashboard.js (361 linii) 
 
 ---
 
-## 11. Settings — Speaker Profile config
+## 11. Settings - Speaker Profile config
 
 Mockup #24 pokazuje 6 tabs. **Tab "Speaker Profile" szczegóły:**
 
@@ -406,7 +406,7 @@ Mockup #24 pokazuje 6 tabs. **Tab "Speaker Profile" szczegóły:**
 
 ---
 
-## 12. API Keys — extras
+## 12. API Keys - extras
 
 Mockup #8 pokazuje tabelę. Brakuje:
 
@@ -414,8 +414,8 @@ Mockup #8 pokazuje tabelę. Brakuje:
 - Nazwa (editable)
 - Scopes (checkbox list z 6 scopes)
 - Rate limit per key (override default)
-- IP allowlist (optional — restrict do konkretnych CIDR)
-- Expiration date (optional — auto-revoke)
+- IP allowlist (optional - restrict do konkretnych CIDR)
+- Expiration date (optional - auto-revoke)
 - Description (metadata)
 - Owner: admin który stworzył klucz
 - Last IP + user-agent (dla audit)
@@ -434,7 +434,7 @@ Mockup #8 pokazuje tabelę. Brakuje:
 
 ---
 
-## 13. Users — groups management
+## 13. Users - groups management
 
 Mockup #9 (Users) pokazuje tabelę. Brakuje **Groups sub-view:**
 
@@ -465,7 +465,7 @@ Mockup #9 (Users) pokazuje tabelę. Brakuje **Groups sub-view:**
 
 ---
 
-## 14. Audit Log — extras
+## 14. Audit Log - extras
 
 Mockup #23 pokazuje tabelę. Brakuje:
 
@@ -494,7 +494,7 @@ Mockup #23 pokazuje tabelę. Brakuje:
 
 ---
 
-## 15. Chat — playground extras (admin view)
+## 15. Chat - playground extras (admin view)
 
 Mockup #3 (Chat) pokazuje user-facing chat. **Admin ma dodatkowy "Playground" access:**
 
@@ -517,12 +517,12 @@ Mockup #3 (Chat) pokazuje user-facing chat. **Admin ma dodatkowy "Playground" ac
 
 ---
 
-## 16. Tailscale — status detail
+## 16. Tailscale - status detail
 
 Mockup #10 pokazuje toggle + status. Brakuje:
 
 ### 16.1 Tailnet connected peers list
-- Pełna lista peerów w tailnet (nie tylko TentaFlow nodes — wszystkie)
+- Pełna lista peerów w tailnet (nie tylko TentaFlow nodes - wszystkie)
 - Per-peer: hostname, tailscale IP, OS, version, online status, RTT
 - Z którymi TentaFlow mesh paired, z którymi nie
 - Action: "Paruj z tym peerem" (dla niezalinkowanych)
@@ -541,7 +541,7 @@ Mockup #10 pokazuje toggle + status. Brakuje:
 
 ---
 
-## 17. Services — global settings (trzecia zakładka "Load Balancing")
+## 17. Services - global settings (trzecia zakładka "Load Balancing")
 
 Mockup #13 ma 3 taby, trzeci jest pusty w mockupie. Zawartość:
 
@@ -583,8 +583,8 @@ Mockup #13 ma 3 taby, trzeci jest pusty w mockupie. Zawartość:
 - Zgodnie ze screenshotem #4
 
 ### 18.3 User/role indicator (top-right)
-- `admin` badge dla admin (warning color — pomarańczowy)
-- `user` badge dla zwykłego (info color — niebieski)
+- `admin` badge dla admin (warning color - pomarańczowy)
+- `user` badge dla zwykłego (info color - niebieski)
 - Click → profile menu (Settings / Logout)
 - Zgodnie ze screenshotem #4
 
@@ -592,7 +592,7 @@ Mockup #13 ma 3 taby, trzeci jest pusty w mockupie. Zawartość:
 - Success / warning / error toast (top-right, auto-dismiss 4s)
 - Pozycja stacked gdy multiple
 - Click toast → expand details
-- Undo action for destructive (revoke user, delete key) — 10s window
+- Undo action for destructive (revoke user, delete key) - 10s window
 
 ### 18.5 Loading states
 - Skeleton screens dla lists/tables (nie spinner)
@@ -601,11 +601,11 @@ Mockup #13 ma 3 taby, trzeci jest pusty w mockupie. Zawartość:
 - Empty states z warmth + primary CTA
 
 ### 18.6 Keyboard shortcuts
-- Global: `/` — focus search (gdzie dostępny)
-- Admin: `G D` — Dashboard, `G M` — Mesh, `G S` — Settings (vim-style gg)
-- Forms: `Ctrl/Cmd + Enter` — submit
-- Modals: `Esc` — close
-- Toasts: `z` — undo last
+- Global: `/` - focus search (gdzie dostępny)
+- Admin: `G D` - Dashboard, `G M` - Mesh, `G S` - Settings (vim-style gg)
+- Forms: `Ctrl/Cmd + Enter` - submit
+- Modals: `Esc` - close
+- Toasts: `z` - undo last
 
 ### 18.7 Dark theme first, light theme planned
 - Wszystkie mockupy są dark-first
@@ -629,7 +629,7 @@ Mockup #13 ma 3 taby, trzeci jest pusty w mockupie. Zawartość:
 
 ### 18.10 Permission-aware UI rendering
 - Items do których user nie ma dostępu są HIDDEN (nie tylko disabled)
-- Admin-only sections (Rules, Registries, Addons) — user nie widzi w nav
+- Admin-only sections (Rules, Registries, Addons) - user nie widzi w nav
 - Applications matrix (#22) decyduje które user apps pokazywać per user group
 - Fallback screen dla attempted access: "Brak uprawnień · skontaktuj się z adminem"
 
@@ -652,7 +652,7 @@ Mockup #13 ma 3 taby, trzeci jest pusty w mockupie. Zawartość:
 
 ---
 
-## 20. Migration path — existing features to new UI
+## 20. Migration path - existing features to new UI
 
 Per obecny view w `app.js` (16 registered views) → new placement:
 
@@ -676,12 +676,12 @@ Per obecny view w `app.js` (16 registered views) → new placement:
 | `audit` | Mockup #23 + filters §14 |
 
 **Plus new, nie-istniejące w obecnym:**
-- Applications admin (#22) — NEW feature, matrix per group
-- Tailscale (#10) — NEW feature, mesh transport option
-- Error screen (#11) — NEW, WASM load failure
-- Devtools Trace (#12) — NEW, killer feature
-- User Apps Home (#2) — NEW landing dla user role
-- Image Gen app (#4), Notes app (#5) — NEW user-facing apps
+- Applications admin (#22) - NEW feature, matrix per group
+- Tailscale (#10) - NEW feature, mesh transport option
+- Error screen (#11) - NEW, WASM load failure
+- Devtools Trace (#12) - NEW, killer feature
+- User Apps Home (#2) - NEW landing dla user role
+- Image Gen app (#4), Notes app (#5) - NEW user-facing apps
 
 ---
 

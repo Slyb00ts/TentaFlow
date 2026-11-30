@@ -4,7 +4,7 @@
 //       n19) through the REAL glue (www/js/protocol/wasm_glue*):
 //       - `TargetGetResponse` brings each session's address and state, the
 //         allowlist's "Opis", the sampler's "Ostatnie połączenie" dates and
-//         "Nasłuch" per portal — every field `#[serde(default)]`, so a
+//         "Nasłuch" per portal - every field `#[serde(default)]`, so a
 //         decoder built before them would drop them without a sound;
 //       - "Rozłącz": `codec.encode.tentaNasTargetSessionResetRequest` → the
 //         wasm encoder → `TentaNasBody(TargetSessionResetRequest)`, the
@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const artifact = new URL('./wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(artifact) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 const wasm = skip ? null : await import('./wasm_glue.js');
 let codec;
 if (!skip) {

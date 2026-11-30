@@ -1,8 +1,8 @@
-// ===== File: modules/tentabus/topic-access.js — a topic's Dostęp section: who may read, write and administer it, and the keys of outside systems =====
+// ===== File: modules/tentabus/topic-access.js - a topic's Dostęp section: who may read, write and administer it, and the keys of outside systems =====
 //
 // The section (T09) has two cards. "Osoby, grupy i addony" lists the topic's
 // own entries (`AclList`, one row per subject) as Czytanie / Zapis /
-// Administracja: "pozwolono", "zabroniono" or "—" (not set here: the role in
+// Administracja: "pozwolono", "zabroniono" or "-" (not set here: the role in
 // the organisation decides). "Systemy zewnętrzne (klucze API)" lists the
 // general keys with a right to this topic's messages (the topic's `api_key`
 // entries) or to the instance's message patterns (`bus_schema_registry`
@@ -73,7 +73,7 @@ const listFormat = (items) => new Intl.ListFormat(I18n.getLanguage(), { type: 'c
 // ---------------------------------------------------------------------------
 
 /**
- * One row per subject of the topic's entries (keys excluded — they have their
+ * One row per subject of the topic's entries (keys excluded - they have their
  * own card): `{ subjectType, subjectId, label, memberCount, rights: { read,
  * write, admin }, wildcard }` where a right is 'allow' | 'deny' | null and
  * `wildcard` is the level of an old every-right entry, if any. Groups first,
@@ -101,7 +101,7 @@ export function subjectRows(entries) {
 
 /**
  * What one right of a row amounts to: a "zabroniono" anywhere wins, then a
- * "pozwolono" — the server sums an old every-right entry with the right's own.
+ * "pozwolono" - the server sums an old every-right entry with the right's own.
  */
 export function rightOf(row, action) {
   const own = row.rights[action];
@@ -133,7 +133,7 @@ export function subjectSub(row) {
 function rightCellHtml(value) {
   if (value === 'allow') return `<span class="tf-chip tf-chip--outline ok">${escapeHtml(T('access.allowed'))}</span>`;
   if (value === 'deny') return `<span class="tf-chip tf-chip--outline err">${escapeHtml(T('access.denied'))}</span>`;
-  return `<span title="${escapeAttr(T('access.not_set_title'))}">—</span>`;
+  return `<span title="${escapeAttr(T('access.not_set_title'))}">-</span>`;
 }
 
 /** A table row of the subjects' card. */
@@ -252,7 +252,7 @@ export function removeFacts(row) {
  * The keys card's rows. `aclEntries` = the topic's entries (a key's message
  * rights are its `api_key` rows there); `keys` = the general keys with their
  * scopes (`{ keyId, name, lastUsedAtEpoch, scopes }`), or `null` for a reader
- * who is not the server administrator — then only the message rights are
+ * who is not the server administrator - then only the message rights are
  * known and nothing about the last use. A key is listed when it has a right
  * here. An entry naming a key that no longer exists (the server names every
  * existing key, so it has no label) makes a `gone` row: its rights do
@@ -331,7 +331,7 @@ export function keyTableRow(row, nowMs = Date.now()) {
       ? `<span class="tf-table__cell-title">${escapeHtml(T('access.keys.gone'))}</span><div class="tf-table__cell-sub">${escapeHtml(T('access.keys.gone_sub'))}</div>`
       : `<span class="tf-table__cell-title">${escapeHtml(row.name)}</span><div class="tf-table__cell-sub">${escapeHtml(T('access.keys.kind'))}</div>`,
     rights: names.map((n) => `<span class="tf-chip tf-chip--outline ${tone}">${escapeHtml(n)}</span>`).join(' '),
-    used: escapeHtml(row.known ? lastUsedText(row.lastUsedMs, nowMs) : '—'),
+    used: escapeHtml(row.known ? lastUsedText(row.lastUsedMs, nowMs) : '-'),
     _key: row.keyId,
   };
 }

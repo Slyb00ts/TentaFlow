@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/rate_limit_tests.rs — token-bucket rate limiter integration tests
+// File: tests/rate_limit_tests.rs - token-bucket rate limiter integration tests
 // =============================================================================
 //
 // Exercises `api::rate_limit::RateLimiter` directly: burst budget, per-IP
@@ -74,7 +74,7 @@ fn global_ceiling_kicks_in_first() {
     assert_eq!(rl.check("a"), RateLimitResult::Allow);
     assert_eq!(rl.check("b"), RateLimitResult::Allow);
     assert_eq!(rl.check("c"), RateLimitResult::Allow);
-    // Fourth request from yet another IP — per-IP bucket is huge, but the
+    // Fourth request from yet another IP - per-IP bucket is huge, but the
     // global ceiling is exhausted.
     match rl.check("d") {
         RateLimitResult::GlobalLimit { retry_after_secs } => {
@@ -91,7 +91,7 @@ fn many_unique_ips_do_not_panic_or_unbound() {
         let ip = format!("192.0.2.{}", i % 256);
         let _ = rl.check(&ip);
     }
-    // We don't assert exact map size — eviction is opportunistic — but it
+    // We don't assert exact map size - eviction is opportunistic - but it
     // must not be wildly over the hard cap.
     assert!(rl.ip_entry_count() <= 10_000);
 }

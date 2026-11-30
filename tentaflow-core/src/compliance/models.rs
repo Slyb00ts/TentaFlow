@@ -50,7 +50,7 @@ pub enum RetentionScopeKind {
     /// `retention_ms` may not undercut. NOTE:
     /// `compliance_retention_policies.scope_kind`'s CHECK still lists only
     /// the nine scopes that predate this one, so no row can carry
-    /// `bus_topic` until the migration widening that list lands — the
+    /// `bus_topic` until the migration widening that list lands - the
     /// sweep resolves no policy and falls back to "no floor" until then.
     BusTopic,
 }
@@ -303,6 +303,6 @@ pub struct NewAiToolCall<'a> {
     pub status: ToolCallStatus,
     pub error_message: Option<&'a str>,
     /// Real execution start (UTC, `%Y-%m-%dT%H:%M:%SZ`). `None` falls back
-    /// to the insert timestamp — correct for request-only rows.
+    /// to the insert timestamp - correct for request-only rows.
     pub started_at: Option<&'a str>,
 }

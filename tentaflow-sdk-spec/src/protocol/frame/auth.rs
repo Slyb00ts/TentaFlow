@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/auth.rs — Auth envelope sub-field (UFP/2 §6)
+// File: protocol/frame/auth.rs - Auth envelope sub-field (UFP/2 §6)
 // Purpose: identity + epoch + Ed25519 signature carrier. Field 0 (kind) is
 // mandatory; remaining sub-fields are conditionally present per §11.3,
 // driven by `kind` + the envelope-level `IS_SIGNED` flag. This file declares
@@ -87,7 +87,7 @@ pub struct Auth {
 }
 
 impl Auth {
-    /// Minimal Anonymous auth — only `kind` populated. Use for Control / Hello.
+    /// Minimal Anonymous auth - only `kind` populated. Use for Control / Hello.
     pub fn anonymous() -> Self {
         Self {
             kind: AuthKind::Anonymous,

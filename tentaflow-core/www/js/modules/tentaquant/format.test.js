@@ -1,7 +1,7 @@
 // =============================================================================
 // File: modules/tentaquant/format.test.js
 // Description: The decisions the TentaQuant screen makes before it draws
-// anything — which role the instance matrix resolves the caller to, which node
+// anything - which role the instance matrix resolves the caller to, which node
 // state a laboratory is in, which of the three project sections a row belongs
 // to, and whether the route opens the list or one laboratory (plan §19.8).
 // =============================================================================
@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 // The screen modules resolve `/js/...` through the loader hook `_test-setup.js`
-// registers, which only exists once that module has been EVALUATED — so they
+// registers, which only exists once that module has been EVALUATED - so they
 // are pulled in dynamically, after it.
 const {
   chooseEntryLab, initials, isSolo, labIsReady, nodeState, nodeStateLabel,
@@ -39,7 +39,7 @@ const project = (over = {}) => ({
 });
 
 // ---------------------------------------------------------------------------
-// Role resolution — the strongest granted permission names the role
+// Role resolution - the strongest granted permission names the role
 // ---------------------------------------------------------------------------
 
 test('the role is the strongest permission the matrix grants', () => {
@@ -118,7 +118,7 @@ test('an explicit instance in the route wins, and an unknown one falls back to t
   const b = lab({ instanceId: 'tentaquant-bbbbbbbb' });
   assert.equal(chooseEntryLab([a, b], 'tentaquant-bbbbbbbb'), 'tentaquant-bbbbbbbb');
   assert.equal(chooseEntryLab([a, b], 'tentaquant-cccccccc'), null);
-  // A named instance is honoured even when it is the only one and disabled —
+  // A named instance is honoured even when it is the only one and disabled -
   // the laboratory view says why it is inert, the list would just hide it.
   assert.equal(chooseEntryLab([lab({ enabled: false })], 'tentaquant-0a1b2c3d'), 'tentaquant-0a1b2c3d');
 });
@@ -181,7 +181,7 @@ test('an id is shortened to the head every table prints', () => {
   assert.equal(shortId(null), '');
 });
 
-test('a naive Core timestamp is read as UTC — the one reading everything shares', () => {
+test('a naive Core timestamp is read as UTC - the one reading everything shares', () => {
   // `fmtDate`, `fmtAgo` and a run's measured duration all go through this, so a
   // second copy of the rule anywhere would drift from what the screen prints.
   assert.equal(parseServerTs('2026-09-03 14:02:00').getTime(), Date.parse('2026-09-03T14:02:00Z'));

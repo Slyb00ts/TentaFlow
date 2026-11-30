@@ -1,22 +1,22 @@
-// ===== File: code-studio-connection.js — owner node reachability (G01) =====
+// ===== File: code-studio-connection.js - owner node reachability (G01) =====
 //
 // The plan is explicit (§3.5, §19): an unreachable owner node is a PROJECTION
 // OF CONNECTIVITY IN THE UI, never a status in the database. The session keeps
-// running where it lives — agents, processes and the event log are on the owner
-// node, not in this browser tab — so this module writes nothing anywhere. It
+// running where it lives - agents, processes and the event log are on the owner
+// node, not in this browser tab - so this module writes nothing anywhere. It
 // watches one session's stream, and when the node stops answering it draws the
 // overlay, retries with a growing backoff, and on recovery pulls the timeline
 // FROM THE `seq` CURSOR instead of starting over (§13.3, §12.2).
 //
 // The card is the platform overlay's card: `createConnectionOverlay()` from
 // connection-overlay.js builds it, this module only fills a variant. Both
-// overlays never show at once — `isPlatformDown()` outranks us, because "the
+// overlays never show at once - `isPlatformDown()` outranks us, because "the
 // daemon is gone" is a bigger sentence than "one node is gone".
 //
 // Two losses, two owners:
-//   * browser ↔ platform  — the socket died; ApiBinary lifecycle reports it and
+//   * browser ↔ platform  - the socket died; ApiBinary lifecycle reports it and
 //     the platform overlay covers the whole app. We stand down.
-//   * owner node          — the socket is fine, but every session-scoped call
+//   * owner node          - the socket is fine, but every session-scoped call
 //     returns NotAvailable naming the node (dispatch `require_local`) and the
 //     session stream ends with `workspace_not_local`. That is this overlay.
 
@@ -36,7 +36,7 @@ const RETRY_MAX_MS = 60000;
 // round trip small enough to show progress that means something.
 const CATCHUP_PAGE = 200;
 const CATCHUP_MAX_PAGES = 40;
-// Events handed to the console per frame — the DOM work, not the network, is
+// Events handed to the console per frame - the DOM work, not the network, is
 // what makes a long catch-up feel slow.
 const CATCHUP_CHUNK = 25;
 
@@ -93,7 +93,7 @@ function ensureOverlay() {
     iconSvg: OFFLINE_ICON,
     iconTone: 'warn',
     withExtra: true,
-    // Only the Code Studio shell dims — the sidebar stays legible, because
+    // Only the Code Studio shell dims - the sidebar stays legible, because
     // "go somewhere else in TentaFlow" is one of the two offered answers.
     dim: { resolve: () => document.querySelector('.cs-session-view .cs-shell'), className: 'go-dimmed' },
     actions: [
@@ -174,7 +174,7 @@ function hideOverlay(immediate = false) {
 }
 
 // ---------------------------------------------------------------------------
-// Session stream — the live path AND the detector
+// Session stream - the live path AND the detector
 // ---------------------------------------------------------------------------
 
 function closeStream() {
@@ -205,7 +205,7 @@ function openStream() {
     onEnd: (body) => {
       if (token !== streamToken) return;
       const reason = String(body?.reason ?? '');
-      // Drops the local listener too — the server is done with this stream, the
+      // Drops the local listener too - the server is done with this stream, the
       // browser must not keep a handler for a correlation id nobody feeds.
       closeStream();
       if (FINAL_END.has(reason)) {
@@ -251,7 +251,7 @@ function clearRetryTimer() {
 
 /**
  * Puts the card on screen in its unreachable form. Returns false when the
- * platform socket is the real casualty — that overlay owns the screen, ours
+ * platform socket is the real casualty - that overlay owns the screen, ours
  * would stack a second modal on it and say the wrong thing.
  */
 function surfaceUnreachable() {
@@ -280,8 +280,8 @@ function retryDelay() {
 
 /**
  * `attempt` is the ONE number the card knows: it is raised here, at the moment
- * an attempt is announced, and every line that mentions a try — the header, the
- * scheduling entry, the failure entry — reads that same variable. The header can
+ * an attempt is announced, and every line that mentions a try - the header, the
+ * scheduling entry, the failure entry - reads that same variable. The header can
  * therefore never run ahead of the log.
  */
 function scheduleRetry() {
@@ -471,7 +471,7 @@ function onLifecycle(ev) {
 /**
  * Starts watching one session.
  * `context`: { workspaceId, sessionId, nodeId, nodeLabel, applyEvent, onLeave }
- * `applyEvent` is the console's own ingest — this module never renders a
+ * `applyEvent` is the console's own ingest - this module never renders a
  * timeline itself, it only makes sure the console gets every event exactly once.
  */
 export function attachSession(context) {
@@ -493,7 +493,7 @@ export function attachSession(context) {
   if (phase === 'live') openStream();
 }
 
-/** Stops watching. Nothing about the session changes — only this tab stops looking. */
+/** Stops watching. Nothing about the session changes - only this tab stops looking. */
 export function detachSession() {
   clearRetryTimer();
   closeStream();

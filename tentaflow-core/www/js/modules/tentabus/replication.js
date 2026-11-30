@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/replication.js — the Kopie i nody tab (T10): nodes, partitions needing attention, partitions per topic, leadership changes =====
+// ===== File: modules/tentabus/replication.js - the Kopie i nody tab (T10): nodes, partitions needing attention, partitions per topic, leadership changes =====
 //
 // Everything comes from the replica lists the shell already polls every 10 s
 // (one for the whole instance: nodes and leadership changes; one per topic:
@@ -37,7 +37,7 @@ export function lastSignal(node) {
   if (node.isLocal) return T('replication.signal_local');
   if (node.reachable === false) return T('replication.signal_down');
   const ms = Number(node.lastHeartbeatMsAgo);
-  if (!Number.isFinite(ms)) return '—';
+  if (!Number.isFinite(ms)) return '-';
   const secs = ms / 1000;
   const text = new Intl.NumberFormat(I18n.getLanguage(), { maximumFractionDigits: secs < 10 ? 1 : 0 }).format(secs);
   return T('replication.signal_ago', { secs: text });
@@ -124,7 +124,7 @@ export function failoverReason(f) {
     case 'split_gather': return T('replication.reason_split_gather');
     case 'rebalance': return f.actorLabel ? T('replication.reason_rebalance_by', { name: f.actorLabel }) : T('replication.reason_rebalance');
     case 'rollback': return T('replication.reason_rollback');
-    case 'lease_expired': return T('replication.reason_lease_expired', { node: f.fromNode || '—' });
+    case 'lease_expired': return T('replication.reason_lease_expired', { node: f.fromNode || '-' });
     default: return T('replication.reason_other');
   }
 }
@@ -317,7 +317,7 @@ function balanceAlert(model, view, availability, name) {
     ? T('replication.balance_away_auto_one', { node: where })
     : T('replication.balance_away_auto_many', { count: fmtCount(away.length), n: away.length, node: where });
   if (upFor != null && upFor < RETURN_AFTER_MS) {
-    sentence += ` — ${T('replication.balance_away_eta', { min: Math.max(1, Math.ceil((RETURN_AFTER_MS - upFor) / 60_000)) })}`;
+    sentence += ` - ${T('replication.balance_away_eta', { min: Math.max(1, Math.ceil((RETURN_AFTER_MS - upFor) / 60_000)) })}`;
   }
   const behind = away.filter((u) => (view.replicaTopics || []).find((t) => t.topic === u.name)?.partitions
     ?.some((p) => (p.lagging || []).some((l) => l.nodeId === u.preferredId))).map((u) => u.name);
@@ -445,7 +445,7 @@ function paint(body, view, ctx) {
     const justMoved = moved.has(a.key);
     return {
       where: `<span class="tf-table__cell--mono"><span class="tf-table__cell-title">${escapeHtml(a.topic)}</span></span><div class="tf-table__cell-sub">${escapeHtml(T('partitions.name_lower', { n: fmtCount(a.partition) }))}${justMoved ? ` · ${escapeHtml(T('partitions.just_changed'))}` : ''}</div>`,
-      leader: a.leader ? nodeNameHtml(a.leader, a.leaderTitle) : '—',
+      leader: a.leader ? nodeNameHtml(a.leader, a.leaderTitle) : '-',
       copies: a.copies.map(copyChipHtml).join(' '),
       behind: a.unavailable
         ? `<span class="tf-chip tf-chip--outline err">${escapeHtml(unavailableText(a.unavailable))}</span>`
@@ -519,7 +519,7 @@ function paint(body, view, ctx) {
     setText(row.querySelector('[data-role="name"]'), T('replication.change_name', {
       topic: f.topic,
       partition: fmtCount(f.partition),
-      from: name(f.fromNode) || '—',
+      from: name(f.fromNode) || '-',
       to: name(f.toNode),
     }));
     // A node shown by its short id: the full ids of the two nodes of the move.

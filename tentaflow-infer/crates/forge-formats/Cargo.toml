@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-formats: model file loaders (GGUF, safetensors) + arch registry =====
+# ===== File: Cargo.toml - forge-formats: model file loaders (GGUF, safetensors) + arch registry =====
 [package]
 name = "forge-formats"
 version.workspace = true

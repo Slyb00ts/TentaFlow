@@ -8,7 +8,7 @@
 
 #include <stdbool.h>
 
-// Rust FFI entry points — cykl zycia aplikacji
+// Rust FFI entry points - cykl zycia aplikacji
 void tentaflow_mobile_start(void);
 void tentaflow_on_pause(void);
 void tentaflow_on_resume(void);
@@ -17,7 +17,7 @@ void tentaflow_on_memory_warning(void);
 void tentaflow_on_terminate(void);
 
 // =============================================================================
-// LAN discovery — Swift NWBrowser -> Rust iroh mesh
+// LAN discovery - Swift NWBrowser -> Rust iroh mesh
 // =============================================================================
 
 // Przekazuje peera znalezionego przez systemowy Bonjour (NWBrowser) do iroh.
@@ -32,7 +32,7 @@ _Bool tentaflow_mobile_add_discovered_peer(const char* endpoint_id,
                                            unsigned short port);
 
 // =============================================================================
-// Czujniki pozycjonowania — Swift CoreMotion/CoreLocation/ARKit -> Rust fuzja
+// Czujniki pozycjonowania - Swift CoreMotion/CoreLocation/ARKit -> Rust fuzja
 // =============================================================================
 
 // Wpycha jedną KANONICZNĄ próbkę czujnika (little-endian, layout z
@@ -48,7 +48,7 @@ void tentaflow_mobile_clear_sensors(void);
 _Bool tentaflow_mobile_push_camera_h264(const unsigned char* ptr, int len);
 
 // =============================================================================
-// Swift MLX bridge — typy callbackow i rejestracja
+// Swift MLX bridge - typy callbackow i rejestracja
 // =============================================================================
 
 // Callback wolany przez Swift dla kazdego wygenerowanego tokena. Sygnatura musi
@@ -87,7 +87,7 @@ typedef int (*tentaflow_generate_fn_t)(
 // Callback: pobierz info o modelu jako JSON C string (caller musi zwolnic przez free())
 typedef char* (*tentaflow_model_info_fn_t)(const char* model_path, void* context);
 
-// Rejestracja callbackow MLX — wywolywane z Swift przy starcie aplikacji
+// Rejestracja callbackow MLX - wywolywane z Swift przy starcie aplikacji
 void tentaflow_register_mlx_swift(
     tentaflow_load_model_fn_t load_fn,
     tentaflow_unload_model_fn_t unload_fn,
@@ -97,7 +97,7 @@ void tentaflow_register_mlx_swift(
 );
 
 // =============================================================================
-// Apple TTS bridge — AVSpeechSynthesizer (AppleTTSEngine.swift). Na iOS nie ma
+// Apple TTS bridge - AVSpeechSynthesizer (AppleTTSEngine.swift). Na iOS nie ma
 // libMLXBridge.dylib, wiec Rust dostaje wskazniki przez rejestracje.
 // =============================================================================
 
@@ -118,7 +118,7 @@ typedef float* (*apple_tts_synthesize_fn_t)(
 // Zwalnia bufor zwrocony przez apple_tts_synthesize_fn_t.
 typedef void (*apple_tts_free_buffer_fn_t)(float* ptr);
 
-// Rejestracja callbackow Apple TTS — wywolywane z Swift przy starcie aplikacji.
+// Rejestracja callbackow Apple TTS - wywolywane z Swift przy starcie aplikacji.
 void tentaflow_register_apple_tts(
     apple_tts_list_voices_fn_t list_voices,
     apple_tts_synthesize_fn_t synthesize,
@@ -126,7 +126,7 @@ void tentaflow_register_apple_tts(
 );
 
 // =============================================================================
-// Kokoro MLX bridge — KokoroSwiftLocal (mlalma) przez KokoroBridge package.
+// Kokoro MLX bridge - KokoroSwiftLocal (mlalma) przez KokoroBridge package.
 // Na iOS brak libKokoroBridge.dylib; Swift rejestruje wskazniki + context.
 // =============================================================================
 
@@ -150,7 +150,7 @@ typedef float* (*kokoro_synthesize_fn_t)(
 // Zwalnia bufor zwrocony przez kokoro_synthesize_fn_t.
 typedef void (*kokoro_free_buffer_fn_t)(float* ptr);
 
-// Rejestracja callbackow Kokoro MLX — wywolywane z Swift przy starcie aplikacji.
+// Rejestracja callbackow Kokoro MLX - wywolywane z Swift przy starcie aplikacji.
 void tentaflow_register_kokoro(
     kokoro_load_model_fn_t load_fn,
     kokoro_unload_model_fn_t unload_fn,
@@ -160,7 +160,7 @@ void tentaflow_register_kokoro(
 );
 
 // =============================================================================
-// MLX Whisper bridge — WhisperEngine.swift (MLX). Na iOS brak libMLXBridge.dylib;
+// MLX Whisper bridge - WhisperEngine.swift (MLX). Na iOS brak libMLXBridge.dylib;
 // Swift rejestruje wskazniki + context (MLXWhisperEngine.shared) przy starcie.
 // =============================================================================
 
@@ -179,7 +179,7 @@ typedef char* (*mlx_whisper_transcribe_fn_t)(
     void* context
 );
 
-// Rejestracja callbackow MLX Whisper — wywolywane z Swift przy starcie aplikacji.
+// Rejestracja callbackow MLX Whisper - wywolywane z Swift przy starcie aplikacji.
 void tentaflow_register_whisper(
     mlx_whisper_load_model_fn_t load_fn,
     mlx_whisper_unload_model_fn_t unload_fn,

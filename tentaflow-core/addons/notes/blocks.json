@@ -3,7 +3,7 @@
     "type": "notes.search",
     "title": "Szukaj w notatkach",
     "category": "Notes",
-    "description": "Hybrydowe wyszukiwanie w notatkach (wektory + graf powiazan) z ACL uzytkownika flow.",
+    "description": "Hybrydowe wyszukiwanie w notatkach (wektory + graf powiązań) z ACL użytkownika flow.",
     "inputs": [
       { "name": "query", "type": "text", "required": true }
     ],
@@ -13,9 +13,9 @@
   },
   {
     "type": "notes.create",
-    "title": "Utworz notatke",
+    "title": "Utwórz notatkę",
     "category": "Notes",
-    "description": "Tworzy notatke uzytkownika flow (tytul, tresc, opcjonalne tagi) i kolejkuje analize auto-grafu.",
+    "description": "Tworzy notatkę użytkownika flow (tytuł, treść, opcjonalne tagi) i kolejkuje analizę auto-grafu.",
     "inputs": [
       { "name": "note", "type": "json", "required": true }
     ],
@@ -27,7 +27,7 @@
     "type": "notes.append",
     "title": "Dopisz do notatki",
     "category": "Notes",
-    "description": "Dopisuje tresc na koncu istniejacej notatki (wymaga uprawnienia do edycji).",
+    "description": "Dopisuje treść na końcu istniejącej notatki (wymaga uprawnienia do edycji).",
     "inputs": [
       { "name": "input", "type": "json", "required": true }
     ],
@@ -37,9 +37,9 @@
   },
   {
     "type": "notes.get_related",
-    "title": "Powiazane notatki",
+    "title": "Powiązane notatki",
     "category": "Notes",
-    "description": "Zwraca notatki powiazane z podana (graf powiazan, glebokosc 1-2) oraz jej encje — tylko dostepne dla uzytkownika flow.",
+    "description": "Zwraca notatki powiązane z podaną (graf powiązań, głębokość 1-2) oraz jej encje - tylko dostępne dla użytkownika flow.",
     "inputs": [
       { "name": "input", "type": "json", "required": true }
     ],

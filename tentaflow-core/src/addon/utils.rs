@@ -4,7 +4,7 @@
 //       D5: Przeniesiony tu zduplikowany fnv1a_hash z mod.rs i host_functions/mod.rs.
 // =============================================================================
 
-/// Hash FNV-1a — szybki hash do indeksowania audit logow i wyszukiwania.
+/// Hash FNV-1a - szybki hash do indeksowania audit logow i wyszukiwania.
 /// Uzywa stalych FNV-1a: offset basis 0xcbf29ce484222325, prime 0x100000001b3.
 pub fn fnv1a_hash(s: &str) -> i64 {
     let mut hash: u64 = 0xcbf29ce484222325;

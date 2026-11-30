@@ -1,9 +1,9 @@
-// ===== File: services/agent_runtime.rs — the CLI runtime a node offers, and the bridge it starts on demand =====
+// ===== File: services/agent_runtime.rs - the CLI runtime a node offers, and the bridge it starts on demand =====
 //
 // Two things used to be one `services` row, and separating them is the whole
 // point of this module (design §D.1/§D.2):
 //
-//   * a RUNTIME is "engine E can run on node N" — the vendor CLI in the shared
+//   * a RUNTIME is "engine E can run on node N" - the vendor CLI in the shared
 //     version cache plus this repository's bridge executable. It carries no
 //     identity, an administrator installs it from the node matrix (N01), and
 //     `agent_runtime_engines` records it. Installing one creates no account;
@@ -16,7 +16,7 @@
 // `TENTAFLOW_CODING_AGENT_DATA_DIR`, keeps the canonical credential, the login
 // home and every session profile under it, and reads `TENTAFLOW_ENGINE_ID`
 // once at startup. A bridge serving several accounts would have to multiplex
-// all of that behind an account parameter on every route — and the one
+// all of that behind an account parameter on every route - and the one
 // guarantee this feature rests on is that a session can never name a path
 // belonging to another account. Per account, that guarantee is a directory
 // boundary; per engine it would be an argument check in every handler.
@@ -123,7 +123,7 @@ struct Running {
     /// proxy the sandboxed CLI reaches the network through.
     _proxy: crate::services::coding_agent_proxy::AgentProxy,
     /// The write end of the bridge's stdin. Nothing is ever written to it: the
-    /// bridge exits when it reads EOF, so this handle IS the liveness signal —
+    /// bridge exits when it reads EOF, so this handle IS the liveness signal -
     /// it closes when this process exits, however it exits, including a SIGKILL
     /// that runs no shutdown code at all, and `stop` closes it deliberately to
     /// make a bridge that is still running leave.
@@ -142,7 +142,7 @@ fn bridges() -> &'static Bridges {
 ///
 /// Starting a bridge installs a CLI and then polls `/health` for up to
 /// `START_TIMEOUT`; doing that under the registry lock froze every other reader
-/// of it — including the credential-event pump, which calls `running_bridge` on
+/// of it - including the credential-event pump, which calls `running_bridge` on
 /// every poll of every OTHER account. The registry lock is now held only for
 /// lookups and inserts, and two starts of the SAME account are serialized by
 /// this slot instead.
@@ -171,7 +171,7 @@ fn start_slot(account_id: &str) -> Arc<Mutex<()>> {
 ///
 /// The engine's CLI version is deliberately absent. It comes from the vendor at
 /// install time (`services::deploy::managed_cli_release`), and no manifest pins
-/// it — a pin is only ever a version somebody forgot to bump.
+/// it - a pin is only ever a version somebody forgot to bump.
 fn engine_source_hash(engine_id: &str) -> Result<String> {
     let manifest = crate::services::manifest::registry()
         .by_id(engine_id)
@@ -205,7 +205,7 @@ pub fn host_platform() -> &'static str {
 ///
 /// No account is created, named or needed: the artifacts are shared by every
 /// account that will ever run on this engine. A node that cannot isolate a
-/// process is refused before anything is downloaded — installing a CLI there
+/// process is refused before anything is downloaded - installing a CLI there
 /// would produce a runtime that refuses every turn.
 pub async fn install_engine(db: &DbPool, engine_id: &str, actor: &str) -> Result<String> {
     if crate::provider_accounts::engine(engine_id).is_none() {
@@ -264,7 +264,7 @@ pub async fn install_engine(db: &DbPool, engine_id: &str, actor: &str) -> Result
 /// deleting it would turn "this node no longer offers Codex" into "re-download
 /// 200 MB the next time somebody installs it". The same goes for the bridge
 /// executable built from this repository's sources. What the uninstall DOES
-/// guarantee is that no account keeps running on the engine afterwards — it
+/// guarantee is that no account keeps running on the engine afterwards - it
 /// reclaims no disk, and `docs/agent-accounts-operations.md` says so.
 pub async fn uninstall_engine(db: &DbPool, engine_id: &str, actor: &str) -> Result<()> {
     if crate::provider_accounts::engine(engine_id).is_none() {
@@ -294,7 +294,7 @@ pub async fn uninstall_engine(db: &DbPool, engine_id: &str, actor: &str) -> Resu
 ///
 /// A bridge IS the credential: it holds the account's canonical file for as
 /// long as it runs. So "this node does not receive accounts" has to be checked
-/// before a process is started, not only before a row is replicated — the
+/// before a process is started, not only before a row is replicated - the
 /// matrix toggle is otherwise a label rather than a decision.
 pub const NOT_RECEIVING_ACCOUNTS: &str = "this node is not configured to receive agent accounts";
 pub const NOT_RECEIVING_ACCOUNTS_KEY: &str = "agent_accounts.login.node_not_receiving";
@@ -310,7 +310,7 @@ fn require_receiving_accounts(db: &DbPool, node_id: &str) -> Result<()> {
 /// Starts, or reuses, the bridge of one account on this node.
 ///
 /// Two refusals come before any process: a node that may not receive accounts,
-/// and an engine that is not installed here — a bridge started against a CLI
+/// and an engine that is not installed here - a bridge started against a CLI
 /// that is not on this node comes up, answers `/health`, and then fails the
 /// first turn with a message about a missing binary, which is a worse answer
 /// than saying so now.
@@ -479,8 +479,8 @@ async fn start_bridge(account_id: &str, engine_id: &str, version: &str) -> Resul
     // independent mechanisms say so, because one of them is not enough:
     //   * `kill_on_drop` and the shutdown path cover an orderly exit, and
     //   * this pipe covers the rest. Core writes nothing to it; the bridge
-    //     reads EOF the moment this process's last descriptor closes — after a
-    //     SIGKILL too, which runs no code here at all — and exits. Without it a
+    //     reads EOF the moment this process's last descriptor closes - after a
+    //     SIGKILL too, which runs no code here at all - and exits. Without it a
     //     killed Core left a bridge holding `account.lock` and the canonical
     //     credential directory, and the next Core could never start one.
     command.env("TENTAFLOW_BRIDGE_PARENT_PIPE", "1");
@@ -531,7 +531,7 @@ async fn start_bridge(account_id: &str, engine_id: &str, version: &str) -> Resul
     })
 }
 
-/// A loopback port nothing is listening on. Bound and released immediately —
+/// A loopback port nothing is listening on. Bound and released immediately -
 /// the bridge binds it for real a moment later, and a race there surfaces as a
 /// failed start rather than as a bridge answering on somebody else's port,
 /// because the bearer token is per account.
@@ -588,7 +588,7 @@ async fn stop(account_id: &str) {
         Err(_) => {
             let _ = running.child.start_kill();
             // A kill is a signal, not a state. Without this wait `stop` returns
-            // while the process it was asked to end may still be running — and a
+            // while the process it was asked to end may still be running - and a
             // purge that removed the files next would be racing a live writer.
             match tokio::time::timeout(SHUTDOWN_EXIT_TIMEOUT, running.child.wait()).await {
                 Ok(Ok(_)) => false,
@@ -739,7 +739,7 @@ pub async fn ensure_account_materialized(
 /// WHICH half does the files depends on whether the bridge is up. A running
 /// bridge is the only writer of the canonical file, so it is told to drop what
 /// it holds and then stopped. With no bridge there is nothing to tell and the
-/// files are removed from here instead — the bridge's own route cannot run in a
+/// files are removed from here instead - the bridge's own route cannot run in a
 /// process that is not there, and `IDLE_GRACE` releases a bridge long before an
 /// operator normally purges, so "no bridge" is the ordinary case and not an
 /// edge one.
@@ -748,7 +748,7 @@ pub async fn ensure_account_materialized(
 /// `login_in_progress`, the same guard `PUT /account/credential` carries): the
 /// sign-in would write the file back the moment it finished, so the bridge will
 /// not promise a removal it cannot keep. That refusal is not an answer about this
-/// node's disk — it is the bridge saying it did nothing — and the account row is
+/// node's disk - it is the bridge saying it did nothing - and the account row is
 /// already gone by the time Core gets here, so a purge that stopped at it left a
 /// plaintext credential on the disk with nothing left in the store to name it.
 /// The files are therefore removed HERE once the bridge is out of the way, which
@@ -760,7 +760,7 @@ pub async fn ensure_account_materialized(
 /// assumed: the removal below is only as final as the stop that precedes it. The
 /// node closes the bridge's parent pipe and waits for its process, and the bridge
 /// reaps the CLI children it tracked and refuses `/runtime/shutdown` while one of
-/// them is still running — so the ordinary case leaves no writer behind. What
+/// them is still running - so the ordinary case leaves no writer behind. What
 /// Core cannot see is a bridge that reports a shutdown it could not confirm (a
 /// session that will not close): the stop logs that, and the orphan it left is
 /// reaped at the bridge's next start, not here. The alternative on the table was
@@ -792,7 +792,7 @@ pub async fn drop_account_credential(account_id: &str) -> Result<()> {
 /// Core is the trust root of the pair: the bridge holds the file, Core holds
 /// the encrypted record every other node will be given, and there is no other
 /// way for a sign-in that happened inside the bridge to reach the store. The
-/// material is returned and never logged — the caller seals it immediately.
+/// material is returned and never logged - the caller seals it immediately.
 pub async fn read_bridge_credential(
     bridge: &BridgeHandle,
 ) -> Result<Option<(String, String, Option<String>)>> {
@@ -826,9 +826,9 @@ pub async fn read_bridge_credential(
 ///
 /// The conversations Core has with a bridge are HTTP over loopback with a
 /// bearer token, and every one of them is worth exercising without installing a
-/// vendor CLI — the alternative is that the credential-adoption paths are only
+/// vendor CLI - the alternative is that the credential-adoption paths are only
 /// ever run by hand. Registering a handle here makes `current_bridge` answer
-/// with it for that account — so `ensure_runtime` and `running_bridge` both see
+/// with it for that account - so `ensure_runtime` and `running_bridge` both see
 /// the same bridge, exactly as they would for a started one; nothing else in
 /// this module changes behaviour under `cfg(test)`.
 #[cfg(test)]
@@ -861,7 +861,7 @@ pub(crate) mod testing {
     }
 
     /// Serves fixed JSON bodies by path prefix on loopback, closing every
-    /// connection — which is all the client this crate uses needs.
+    /// connection - which is all the client this crate uses needs.
     ///
     /// The status is per answer rather than fixed at 200 because a bridge says
     /// no in the same currency it says yes: a route that is up and refuses (a
@@ -936,7 +936,7 @@ mod tests {
     }
 
     /// The node matrix toggle is a decision about credentials, so it is checked
-    /// where a credential would reach a process — before the engine is even
+    /// where a credential would reach a process - before the engine is even
     /// looked at, because "not installed" would tell the caller to install one.
     #[tokio::test]
     async fn a_node_that_may_not_receive_accounts_starts_no_bridge() {
@@ -1014,7 +1014,7 @@ mod tests {
         assert_eq!(state.applied_revision, 0);
     }
 
-    /// A node already holding the stored revision does nothing — no bridge is
+    /// A node already holding the stored revision does nothing - no bridge is
     /// started, which is what makes an ordinary turn on a materialized account
     /// free. A rotation moves the stored revision past the applied one and the
     /// same call then has to reach the bridge, so on a node without a runtime
@@ -1103,7 +1103,7 @@ mod tests {
     }
 
     /// The material and the identity come back exactly as the bridge holds
-    /// them, and a bridge with no credential answers that rather than failing —
+    /// them, and a bridge with no credential answers that rather than failing -
     /// which is what a first sign-in starts from.
     #[tokio::test]
     async fn the_bridge_credential_is_read_verbatim() {
@@ -1186,7 +1186,7 @@ mod tests {
     }
 
     /// A purge removes the FILES, not just the row, and it does so with no bridge
-    /// running — which is the ordinary case rather than an edge one: `IDLE_GRACE`
+    /// running - which is the ordinary case rather than an edge one: `IDLE_GRACE`
     /// releases a bridge fifteen minutes after its last turn, and a node restart
     /// leaves none at all, so every purge an operator performs later than that has
     /// no bridge to tell. Answering `ok` while the plaintext provider credential
@@ -1280,8 +1280,8 @@ mod tests {
         testing::forget(account);
     }
 
-    /// A bridge refuses this call while a sign-in is in flight — it would write
-    /// the file back the moment the sign-in finished — and that refusal is not an
+    /// A bridge refuses this call while a sign-in is in flight - it would write
+    /// the file back the moment the sign-in finished - and that refusal is not an
     /// answer about this node's disk.
     ///
     /// It is Core that owns the account root, and the account row is already gone

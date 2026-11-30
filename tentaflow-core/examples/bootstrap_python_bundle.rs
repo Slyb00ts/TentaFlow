@@ -1,7 +1,7 @@
 // =============================================================================
 // Plik: examples/bootstrap_python_bundle.rs
-// Opis: Uruchamia `deploy::python_venv::bootstrap(engine)` — pobiera Pythona,
-//       tworzy venv, instaluje wheels. Silnik NIE jest spawnowany —
+// Opis: Uruchamia `deploy::python_venv::bootstrap(engine)` - pobiera Pythona,
+//       tworzy venv, instaluje wheels. Silnik NIE jest spawnowany -
 //       sprawdzamy sam bootstrap.
 // Uzycie: cargo run --release --example bootstrap_python_bundle \
 //           --features inference-diarization,docker -- voxcpm

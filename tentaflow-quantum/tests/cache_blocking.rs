@@ -1,4 +1,4 @@
-// ===== File: tests/cache_blocking.rs — a batched run equals the same gates applied one by one =====
+// ===== File: tests/cache_blocking.rs - a batched run equals the same gates applied one by one =====
 //
 // The CPU backend reorders gates inside a batch (disjoint qubits commute) and
 // applies the cache-local ones chunk by chunk. That only starts above the chunk

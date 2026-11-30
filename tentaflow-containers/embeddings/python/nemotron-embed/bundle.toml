@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: embeddings/python/nemotron-embed/bundle.toml
-# Opis: NVIDIA Llama-Nemotron Embed jako natywny python-bundle — vLLM (PyPI
+# Opis: NVIDIA Llama-Nemotron Embed jako natywny python-bundle - vLLM (PyPI
 #       pinned 0.34.0) serwowany w trybie embeddings (--runner pooling). CUDA (cu130)
 #       oraz ROCm (rocm7.0). Eksponuje OpenAI-compatible /v1/embeddings.
 # =============================================================================
@@ -9,7 +9,7 @@
 engine = "nemotron-embed"
 description = "NVIDIA Llama-Nemotron Embed via vLLM (PyPI, pinned 0.34.0, --runner pooling)"
 python_version = "3.12"
-# Pinned na 0.34.0 dla reproducibility — git main moze rozjechac sie z deps.
+# Pinned na 0.34.0 dla reproducibility - git main moze rozjechac sie z deps.
 source = "pypi"
 pypi_package = "vllm==0.34.0"
 
@@ -17,7 +17,7 @@ pypi_package = "vllm==0.34.0"
 command = "python"
 # Bundle dostarcza identity flags (model + transport) i baseline defaults.
 # `--runner pooling` przelacza vLLM na sciezke embeddingow (/v1/embeddings) zamiast
-# generacji. `--gpu-memory-utilization` celowo NIE jest tu — backend
+# generacji. `--gpu-memory-utilization` celowo NIE jest tu - backend
 # (`python_bundle.rs::prepare`) zarzadza ta flaga (auto-clamp wzgledem free
 # VRAM / user explicit z wizarda).
 args = [

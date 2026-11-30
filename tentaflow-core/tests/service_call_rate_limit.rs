@@ -1,11 +1,11 @@
 // =============================================================================
-// File: tests/service_call_rate_limit.rs — F1b P5 per-addon limiter integration
+// File: tests/service_call_rate_limit.rs - F1b P5 per-addon limiter integration
 // =============================================================================
 //
 // Black-box validation of the per-addon rate limiter consumed by
 // `addon::host_functions::service::service_request` (a.k.a. `service_call_v1`).
 // End-to-end driving of the host function requires a QUIC router + service
-// manager stack — instead this exercises the public limiter API plus the
+// manager stack - instead this exercises the public limiter API plus the
 // collapsed audit decision the host wrapper makes on denial.
 
 use std::time::Duration;
@@ -44,7 +44,7 @@ fn burst_of_100_allowed_then_101_denied() {
 }
 
 /// Two addons hitting the limiter concurrently must not steal each other's
-/// budget — addon-a exhausts then addon-b still gets its full burst.
+/// budget - addon-a exhausts then addon-b still gets its full burst.
 #[test]
 fn addon_isolation() {
     let rl = ServiceCallRateLimiter::new(ServiceCallRateLimitConfig {

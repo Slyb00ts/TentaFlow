@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/component.rs — Component envelope (catalog §1.6)
+// File: protocol/ui/component.rs - Component envelope (catalog §1.6)
 // Purpose: every UI tree node is a Component { tag, id, fields, handlers,
 // bind, a11y, visibility, test_id }. `fields` stays opaque (typed per-tag
 // schemas land in later chunks). `handlers` is an ordered list rendered as a
@@ -17,7 +17,7 @@ use super::handler::Handler;
 /// Maximum length of `Component.test_id` (catalog §1.6).
 pub const TEST_ID_MAX_LEN: usize = 64;
 
-/// Opaque per-component field bag. CBOR-wire form: `map<u8, Value>` — u8 key
+/// Opaque per-component field bag. CBOR-wire form: `map<u8, Value>` - u8 key
 /// canonical sort matches numeric u8 ordering, so we just keep entries sorted
 /// in Rust.
 #[derive(Debug, Clone, PartialEq, Default)]

@@ -1,10 +1,10 @@
-// ===== File: model/quant_dispatch.rs — jedna tabela formatów dla ścieżek, w których format wybiera tylko kernel =====
+// ===== File: model/quant_dispatch.rs - jedna tabela formatów dla ścieżek, w których format wybiera tylko kernel =====
 //
 // Cztery rodziny GEMV (`gemv`, `gemv_residual`, `gemv_norm`, `gemv_norm_silu`)
 // miały po ~21 ramion dla formatów blokowych, a wyciąg z kodu pokazał, że w
 // obrębie rodziny WSZYSTKIE dzielą jedną listę argumentów: format wpływał
 // wyłącznie na nazwę kernela. Były więc czterema kopiami tej samej tabeli,
-// rozjeżdżającymi się przy każdej nowej kwantyzacji — i dokładnie tak powstała
+// rozjeżdżającymi się przy każdej nowej kwantyzacji - i dokładnie tak powstała
 // luka, przez którą Q4_K trafiło na kernel DP4A w jednej ścieżce, a w drugiej
 // nie.
 //
@@ -13,8 +13,8 @@
 //
 // Dwie sekcje, bo formaty dzielą się na dwie klasy, a nie dlatego, że tak
 // wyszło:
-//   * `plain` — jeden kernel na rodzinę;
-//   * `dp4a`  — Q8_0, Q4_K i Q6_K kwantyzują aktywację blokowo i mają próg
+//   * `plain` - jeden kernel na rodzinę;
+//   * `dp4a`  - Q8_0, Q4_K i Q6_K kwantyzują aktywację blokowo i mają próg
 //     `DP4A_MAX_COLS` z realnym wariantem zapasowym na szersze kolumny. Sam
 //     próg jest jednorodny, więc w tabeli stoi para nazw, a nie osobne ramię.
 //
@@ -272,7 +272,7 @@ macro_rules! block_quant_gemv_families {
                             stream,
                         ),
                     )+
-                    // Scalona norma ma tylko wariant DP4A — bez progu, bo kernel
+                    // Scalona norma ma tylko wariant DP4A - bez progu, bo kernel
                     // zapasowy dla tej ścieżki nie istnieje.
                     $(
                         DevWeight::$dv { buf, rows, cols } => self.kernels.$dnorm(
@@ -441,7 +441,7 @@ macro_rules! block_quant_gemv_families {
             }
         /// Batched GEMM over a row window of `w`: y = W[row_off..row_off+n_rows]·x.
         /// Row offsets translate to per-format byte offsets into the weight (and,
-        /// for NVFP4, scale) streams — this is how prefill reads the q/k/v and
+        /// for NVFP4, scale) streams - this is how prefill reads the q/k/v and
         /// gate/up sections out of a fused matrix without storing them twice.
         #[allow(clippy::too_many_arguments)]
         pub(crate) fn gemm_rows(
@@ -622,7 +622,7 @@ macro_rules! block_quant_gemv_families {
         /// (która dokłada cap i maskę) oraz macierz WIERSZOWO równoległa podziału na
         /// rangi, której wynik jest sumą CZĄSTKOWĄ. Kontrakt liczbowy podziału
         /// wymaga, żeby ranga akumulowała w f32 i żeby zawężenie do f16 nastąpiło
-        /// dopiero PO sumie — czyli dokładnie tego, co daje ta rodzina kerneli.
+        /// dopiero PO sumie - czyli dokładnie tego, co daje ta rodzina kerneli.
         pub(crate) fn gemv_out_f32(
             &self,
             y_f32: &DevBuffer,

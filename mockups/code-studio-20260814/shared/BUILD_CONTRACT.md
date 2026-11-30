@@ -1,4 +1,4 @@
-# KONTRAKT BUDOWY MOCKUPÓW — Code Studio
+# KONTRAKT BUDOWY MOCKUPÓW - Code Studio
 
 Obowiązuje `mockups/projekty-20260723/shared/BUILD_CONTRACT.md` (head, sidebar, sprite ikon, okna
 jako overlaye, kompletność CRUD, odstępy, język polski). Poniżej **tylko różnice** tego zestawu.
@@ -8,7 +8,7 @@ Wzorzec jakości i źródło prawdy dla układu: `k01-konsola.html`.
 
 1. **Head**: dodatkowo `<meta name="viewport" content="width=device-width, initial-scale=1,
    viewport-fit=cover">` i wersjonowane arkusze (`shared/styles.css?v=N`,
-   `shared/code-studio.css?v=N`). Wersję podbijamy przy każdej zmianie CSS — bez tego przeglądarka
+   `shared/code-studio.css?v=N`). Wersję podbijamy przy każdej zmianie CSS - bez tego przeglądarka
    podaje stary arkusz i maskuje poprawkę.
 2. **Sidebar**: aktywny jest `#i-terminal` „Code Studio"; pozycja stoi przed „Projekty".
 3. **Jeden plik = oba układy.** Ekran ma być responsywny naprawdę: poniżej 900 px przechodzi w układ
@@ -18,9 +18,9 @@ Wzorzec jakości i źródło prawdy dla układu: `k01-konsola.html`.
    wyłącznie: strumień rozmowy, ciało doku i treść w scenie. Poniżej 900 px `.screen-header` znika.
 5. **JS jest dozwolony i wymagany** do przełączania widoków (inline, na końcu `<body>`, bez
    zależności). Stan trzymają trzy atrybuty na `.cs-shell`:
-   - `data-stage` — co jest w scenie (`konsola|plik|zmiany|terminal|subagent|commit`),
-   - `data-dock` — która kategoria w doku (`agenci|pliki|zmiany|git|terminal`),
-   - `data-view` — co widać na telefonie (te same nazwy co dolny pasek).
+   - `data-stage` - co jest w scenie (`konsola|plik|zmiany|terminal|subagent|commit`),
+   - `data-dock` - która kategoria w doku (`agenci|pliki|zmiany|git|terminal`),
+   - `data-view` - co widać na telefonie (te same nazwy co dolny pasek).
    `data-stage` **musi** mieć wartość startową w HTML, inaczej żaden panel sceny nie pasuje.
 
 ## Pułapki, które już nas kosztowały

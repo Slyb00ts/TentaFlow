@@ -2625,7 +2625,7 @@ class PowerCut(unittest.TestCase):
         # Truncation keeps the inode, so the image, baseline and log pins all still match.
         info = self.log.stat()
         self.assertEqual([info.st_dev, info.st_ino], armed["log_inode"])
-        # Two checks stand in the way — the entry's own length rule and the live-log pin — and which
+        # Two checks stand in the way - the entry's own length rule and the live-log pin - and which
         # one speaks first depends on the path; both name the boundary.
         for switch in ("off", "discard"):
             with self.subTest(switch=switch), \

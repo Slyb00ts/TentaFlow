@@ -6,7 +6,7 @@
 #         1. Coverage (cargo-tarpaulin)
 #         2. Fuzz smoke (cargo-fuzz, 5 min harness na Envelope/MessageBody)
 #         3. WASM bundle size (wasm_glue_bg.wasm <= 4 MB raw / 800 KB gzipped)
-#         4. Observability check (kazdy #[handler] ma #[observed] — compile-gate)
+#         4. Observability check (kazdy #[handler] ma #[observed] - compile-gate)
 #         5. Hardcoded-value gates (no emoji, no hex colors w CSS, no outline:none)
 #       Uruchamiaj: ./scripts/ci-gates.sh
 # =============================================================================
@@ -36,7 +36,7 @@ else
       fail "tentaflow-protocol coverage = ${COV}% (<80%)"
     fi
   else
-    fail "tarpaulin crashed — sprawdz logi"
+    fail "tarpaulin crashed - sprawdz logi"
   fi
   cd "$ROOT"
 fi
@@ -50,7 +50,7 @@ if ! command -v cargo-fuzz >/dev/null 2>&1; then
 else
   cd "$ROOT/tentaflow-protocol"
   if [[ ! -d fuzz ]]; then
-    log "  brak katalogu fuzz/ — uruchom 'cargo fuzz init' raz"
+    log "  brak katalogu fuzz/ - uruchom 'cargo fuzz init' raz"
     fail "fuzz harness nie zdefiniowany"
   else
     for target in envelope_decode message_body_decode; do
@@ -75,7 +75,7 @@ else
 fi
 
 # =============================================================================
-# Gate 4: Observability — KAZDY #[handler] ma #[observed]
+# Gate 4: Observability - KAZDY #[handler] ma #[observed]
 # =============================================================================
 # Compile-gate juz to enforce'uje (brak #[observed] = E0425). Tu tylko
 # sanity check: grep wszystkich #[handler] musi miec #[observed] ABOVE lub BELOW.
@@ -87,9 +87,9 @@ MISSING=$(grep -r -B1 -A1 "^#\[handler(" "$ROOT/tentaflow-core/src/dispatch/hand
 HANDLER_COUNT=$(grep -c "^#\[handler(" "$ROOT/tentaflow-core/src/dispatch/handlers.rs" || echo 0)
 OBSERVED_COUNT=$(grep -c "^#\[observed\]" "$ROOT/tentaflow-core/src/dispatch/handlers.rs" || echo 0)
 if [[ $HANDLER_COUNT -eq $OBSERVED_COUNT ]]; then
-  pass "handlers=${HANDLER_COUNT}, observed=${OBSERVED_COUNT} — equal"
+  pass "handlers=${HANDLER_COUNT}, observed=${OBSERVED_COUNT} - equal"
 else
-  fail "handlers=${HANDLER_COUNT} != observed=${OBSERVED_COUNT} — brak #[observed]"
+  fail "handlers=${HANDLER_COUNT} != observed=${OBSERVED_COUNT} - brak #[observed]"
 fi
 
 # =============================================================================
@@ -130,7 +130,7 @@ OUTLINE_NONE=$(grep -rn 'outline:\s*none' "$ROOT/tentaflow-core/wwwroot/css/" 2>
 if [[ -z "$OUTLINE_NONE" ]]; then
   pass "brak 'outline: none' (focus indicators preserved)"
 else
-  fail "'outline: none' znalezione — zlamanie a11y:"
+  fail "'outline: none' znalezione - zlamanie a11y:"
   echo "$OUTLINE_NONE" | sed 's/^/    /'
 fi
 
@@ -142,6 +142,6 @@ if [[ $FAIL -eq 0 ]]; then
   echo "[ci-gates] WSZYSTKIE BRAMKI PASSED ✓"
   exit 0
 else
-  echo "[ci-gates] BRAMKI FAILED — patrz wyzej"
+  echo "[ci-gates] BRAMKI FAILED - patrz wyzej"
   exit 1
 fi

@@ -1,6 +1,6 @@
-# ===== File: gemm_q4k_i8_multistage.mojo — universal Mojo int8 Q4_K prefill GEMM (AOT) =====
+# ===== File: gemm_q4k_i8_multistage.mojo - universal Mojo int8 Q4_K prefill GEMM (AOT) =====
 # Portable per-32-block NATIVE-LAYOUT Q4_K int8 multistage tensor-core GEMM (int8
-# m16n8k32 mma, sm_80+), the universal DEFAULT Q4_K prefill GEMM on ALL arches —
+# m16n8k32 mma, sm_80+), the universal DEFAULT Q4_K prefill GEMM on ALL arches -
 # the CUDA-free replacement for the vendored llama.cpp MMQ cubin
 # (docs/CODEGEN_PROOF.md Finding P). The multistage pipeline lives in
 # `modular_i8/multistage_i8_q4k_native.mojo` (forked from Modular's Apache-2.0
@@ -8,7 +8,7 @@
 # kernels FORGE launches through its cudarc/PTX path.
 #
 # TRUE 1× VRAM: the kernel reads the RAW GGUF `block_q4_K` superblock bytes
-# in-kernel — the SAME `DevWeight::Q4K.buf` bytes the decode dp4a GEMV consumes.
+# in-kernel - the SAME `DevWeight::Q4K.buf` bytes the decode dp4a GEMV consumes.
 # There is NO separate weight copy and NO pre-repacked scale tensor: the 144-byte
 # native blocks are read directly from HBM (32 qs bytes per row per BK=64 k-tile,
 # de-interleaved in-kernel into the int8 tile the s8 mma consumes), and the
@@ -20,7 +20,7 @@
 # int8-MMQ path (`quantize_act_q8_1`, f32 da/sa). One GEMM PTX per (N,K,MPAD): the
 # same PTX serves any token count T (M read at runtime), zero-padded to the
 # compile-time ceiling MPAD (a 128-multiple) because the int8 masked cp.async path
-# fails to compile — the launcher picks the smallest bucket ≥ T and guards real
+# fails to compile - the launcher picks the smallest bucket ≥ T and guards real
 # rows in the epilogue.
 
 from layout import TileTensor, Idx, Coord, row_major
@@ -53,9 +53,9 @@ def gemm_q4k_i8_native[N: Int, K: Int, MPAD: Int](
     f16 out. `a` is the int8 activation padded to the static token ceiling MPAD
     (`quantize_act_q8_1`, rows T..MPAD zeroed), `da`/`sa` its per-32-block f32
     scales [K/32, MPAD]; `w` the RAW `DevWeight::Q4K.buf` (144 bytes / 256 weights,
-    NO repack — same bytes decode reads); `m_real` the real token count T (rows
+    NO repack - same bytes decode reads); `m_real` the real token count T (rows
     T..MPAD are computed but never stored). MPAD is a compile-time ceiling (a
-    128-multiple) because the int8 masked cp.async path fails to compile — one PTX
+    128-multiple) because the int8 masked cp.async path fails to compile - one PTX
     per (N,K,MPAD) bucket; the launcher picks the smallest bucket ≥ T. Grid
     (ceil(N/128), MPAD/128); launcher passes dynamic smem + the >48 KB opt-in."""
     var c_dummy = y.bitcast[Float32]()

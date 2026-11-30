@@ -8,8 +8,8 @@
 set -uo pipefail
 
 # Edytowalna komenda z wizarda (Override): gdy Core ustawi ENGINE_LAUNCH_CMD,
-# odpalamy ja verbatim — placeholdery $MODEL/$PORT/$SERVED_MODEL_NAME rozwija
-# powloka z env kontenera — zamiast budowanej nizej komendy.
+# odpalamy ja verbatim - placeholdery $MODEL/$PORT/$SERVED_MODEL_NAME rozwija
+# powloka z env kontenera - zamiast budowanej nizej komendy.
 if [ -n "${ENGINE_LAUNCH_CMD:-}" ]; then
   echo "[entrypoint] ENGINE_LAUNCH_CMD override"
   exec sh -c "$ENGINE_LAUNCH_CMD"
@@ -20,7 +20,7 @@ VLLM_PORT="${PORT:-${VLLM_PORT:-8000}}"
 
 # Argumenty silnika przychodza jako "$@" (bollard Cmd array zbudowany przez
 # Rust docker.rs). JSON `--speculative-config {...}` jest pojedynczym argv-em i
-# zostaje nietkniety — zadnej re-tokenizacji (xargs zdejmowal wewnetrzne
+# zostaje nietkniety - zadnej re-tokenizacji (xargs zdejmowal wewnetrzne
 # cudzyslowy -> zepsuty JSON). Defaulty (--dtype, --max-model-len, gpu-memory)
 # pochodza teraz z Rust/bundle, nie z tego skryptu.
 ENGINE_ARGS=("$@")
@@ -37,7 +37,7 @@ done
 if [[ "$HAS_PARALLEL" -eq 0 ]]; then
   GPU_COUNT=$(nvidia-smi -L 2>/dev/null | wc -l || echo 1)
   [[ "$GPU_COUNT" -lt 1 ]] && GPU_COUNT=1
-  echo "[entrypoint] wykryto $GPU_COUNT GPU — auto TP/PP"
+  echo "[entrypoint] wykryto $GPU_COUNT GPU - auto TP/PP"
   # TP musi dzielic num_attention_heads, PP musi dzielic num_hidden_layers.
   # Dla 3/6 GPU lepiej TP=2 x PP=3 niz TP=3.
   case "$GPU_COUNT" in

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/vector.rs
-// Opis: VectorNodeAdapter (NODE_TYPE="vector") — węzeł flow upsert/search/hybrid
+// Opis: VectorNodeAdapter (NODE_TYPE="vector") - węzeł flow upsert/search/hybrid
 //       nad `NamespaceManager` z `ctx.vectors`, scoped do (org, addon_instance,
 //       namespace). Tożsamość instancji bierze z `ctx.addon_id` (RAG E1.0); org z
 //       `ctx.org_id` (fallback DEFAULT_ORG_ID tylko gdy None). Bez `addon_id` →
@@ -20,14 +20,14 @@ use tentaflow_sdk_spec::{FieldType, FieldValue, Filter};
 
 const NODE_TYPE: &str = "vector";
 
-/// Twardy cap na `top_k` — lustro `MAX_SEARCH_K` z host-fn wektorowych. `top_k`
+/// Twardy cap na `top_k` - lustro `MAX_SEARCH_K` z host-fn wektorowych. `top_k`
 /// ponad to jest odrzucane (a nie cicho capowane), żeby flow nie maskował błędu
 /// konfiguracji.
 const MAX_TOP_K: u32 = 1000;
 
 /// Bezpieczna konwersja JSON-owego ref_id na `u64`. JSON number > i64::MAX nie
 /// panikuje (bug 1 z review codex: `is_u64()` + `as_i64().unwrap()`), zwraca
-/// błąd z kontekstem. `ref_id == 0` odrzucamy TU, w fazie 1 walidacji — backend
+/// błąd z kontekstem. `ref_id == 0` odrzucamy TU, w fazie 1 walidacji - backend
 /// zvec też je odrzuca, ale dopiero przy zapisie (faza 2), więc bez tego sprawdzenia
 /// zły `ref_id=0` w środku batcha pozwoliłby zapisać wcześniejsze itemy zanim padnie
 /// (częściowy zapis łamie inwariant „waliduj wszystko przed jakimkolwiek zapisem").
@@ -67,7 +67,7 @@ impl VectorNodeAdapter {
     }
 
     /// Org-scope: `ctx.org_id` gdy `Some`, w p.p. `DEFAULT_ORG_ID`. NIE
-    /// hardkodujemy DEFAULT_ORG_ID — to fallback tylko dla wywołań bez org.
+    /// hardkodujemy DEFAULT_ORG_ID - to fallback tylko dla wywołań bez org.
     fn org_scope(ctx: &ExecutionContext) -> String {
         ctx.org_id
             .clone()
@@ -80,7 +80,7 @@ impl VectorNodeAdapter {
     fn addon_scope(ctx: &ExecutionContext) -> Result<&str> {
         ctx.addon_id.as_deref().ok_or_else(|| {
             anyhow!(
-                "vector adapter: brak tożsamości addona (ctx.addon_id=None) — węzeł \
+                "vector adapter: brak tożsamości addona (ctx.addon_id=None) - węzeł \
                  vector wymaga wywołania flow JAKO MODEL przez addon (RAG E1.0)"
             )
         })
@@ -192,11 +192,11 @@ impl VectorNodeAdapter {
     }
 
     /// `top_k` z node.config (priorytet), fallback do `envelope.meta["top_k"]`
-    /// (RAG E2.0 — addon przeprowadza top_k przez options llm_generate), na
+    /// (RAG E2.0 - addon przeprowadza top_k przez options llm_generate), na
     /// końcu domyślne 10. Walidacja zakresu (1..=MAX_TOP_K) PRZED rzutowaniem na
     /// u32 (bug 3: 4294967297 zawijał do 1). Wartość z meta JEST capowana do
     /// MAX_TOP_K (a nie odrzucana), bo to podpowiedź addona, nie ręczna
-    /// konfiguracja operatora — addon nie powinien wywrócić retrievalu zbyt
+    /// konfiguracja operatora - addon nie powinien wywrócić retrievalu zbyt
     /// dużym top_k; node.config nadal odrzuca poza-zakresową wartość operatora.
     fn parse_top_k(node: &FlowNode, envelope: &FlowEnvelope) -> Result<usize> {
         if let Some(raw) = node.config.get("top_k").and_then(|v| v.as_u64()) {
@@ -217,7 +217,7 @@ impl VectorNodeAdapter {
 
     /// Filtr po kolekcji z `envelope.meta["collection_id"]` (RAG E2.0). Gdy
     /// obecny, retrieval jest twardo ograniczony do tej kolekcji w przestrzeni
-    /// instancji — bez tego pasaże innych kolekcji tej samej instancji
+    /// instancji - bez tego pasaże innych kolekcji tej samej instancji
     /// wyciekałyby do odpowiedzi (izolacja per-kolekcja). Łączymy go z filtrem
     /// z node.config przez `And` (oba muszą być spełnione). Brak collection_id w
     /// meta => zwraca filtr z node.config bez zmian (search po całej instancji).
@@ -331,7 +331,7 @@ impl VectorNodeAdapter {
             return Err(anyhow!("vector adapter: upsert: pusta lista 'items'"));
         }
 
-        // Faza 1 — pełna walidacja WSZYSTKICH itemów (zero zapisów).
+        // Faza 1 - pełna walidacja WSZYSTKICH itemów (zero zapisów).
         struct PreparedItem {
             ref_id: u64,
             vector: Vec<f32>,
@@ -379,7 +379,7 @@ impl VectorNodeAdapter {
         let dim = dim.expect("items niepuste → dim ustawione");
         let sparse_ns = prepared.iter().any(|p| p.sparse.is_some());
 
-        // Faza 2 — zapis. Walidacja przeszła, więc backend dostaje tylko
+        // Faza 2 - zapis. Walidacja przeszła, więc backend dostaje tylko
         // poprawne itemy. Pierwszy item wytwarza/otwiera namespace ze schematem.
         let mut written = 0u64;
         for p in &prepared {
@@ -450,7 +450,7 @@ impl VectorNodeAdapter {
                 == Some(true);
 
         // Wezel flow, ktory pyta o nieistniejaca przestrzen, to blad w grafie, a nie
-        // pusty wynik — stad `missing_is_empty = false` (odwrotnie niz w Projektach).
+        // pusty wynik - stad `missing_is_empty = false` (odwrotnie niz w Projektach).
         let hits = crate::services::vector::doc_vectors::search_namespace(
             &ctx.vectors,
             &org,
@@ -492,7 +492,7 @@ impl VectorNodeAdapter {
             }
         }
 
-        // RAG E2.0 — realne cytaty z faktycznych hitów retrievalu wędrują w
+        // RAG E2.0 - realne cytaty z faktycznych hitów retrievalu wędrują w
         // envelope.meta["rag_citations"] (NIE zmyślony SELECT po stronie addona).
         // Każdy hit niesie doc_id/chunk_index/score/text z pól wektora. Meta
         // propaguje się przez combine→llm→output (każdy klonuje envelope bazowy),
@@ -533,7 +533,7 @@ impl VectorNodeAdapter {
                 }
             }
         }
-        // (depth below the place, order in the document) — the fragment that
+        // (depth below the place, order in the document) - the fragment that
         // IS the place comes before the ones inside it.
         let mut found: Vec<((usize, i64), crate::services::vector::backend::SearchHit)> = Vec::new();
         for doc in documents {
@@ -809,7 +809,7 @@ fn parse_filter_list(v: &serde_json::Value) -> Result<Vec<Filter>> {
 }
 
 /// Serializuje hity do `Json{op, namespace, hits:[{ref_id, score, fields}]}`,
-/// posortowane rosnąco po score (najbliższe pierwsze — backend gwarantuje, ale
+/// posortowane rosnąco po score (najbliższe pierwsze - backend gwarantuje, ale
 /// utrwalamy kontrakt w wyjściu).
 fn hits_to_json(
     namespace: &str,
@@ -838,10 +838,10 @@ fn hits_to_json(
     })
 }
 
-/// RAG E2.0 — buduje listę cytatów z REALNYCH hitów retrievalu. Każdy cytat to
+/// RAG E2.0 - buduje listę cytatów z REALNYCH hitów retrievalu. Każdy cytat to
 /// `{doc_id, chunk_index, text, score}` (+ `path`/`location`, gdy namespace je ma) wyciągnięte z pól wektora (output_fields
 /// muszą zawierać `doc_id`/`chunk_index`/`text`, jak w query.flow.json). `score`
-/// to faktyczny dystans z backendu. To jedyne źródło prawdy o cytatach — addon
+/// to faktyczny dystans z backendu. To jedyne źródło prawdy o cytatach - addon
 /// NIE buduje ich osobnym SELECT-em.
 fn citations_from_hits<'a>(
     hits: impl Iterator<Item = &'a crate::services::vector::backend::SearchHit>,
@@ -920,7 +920,7 @@ mod tests {
         }
     }
 
-    /// Kontekst addona — `addon_id`/`org_id` Some, wspólny `vectors` żeby
+    /// Kontekst addona - `addon_id`/`org_id` Some, wspólny `vectors` żeby
     /// upsert i search trafiały w tę samą przestrzeń.
     fn addon_ctx(
         addon: &str,
@@ -939,7 +939,7 @@ mod tests {
     }
 
     /// Search input z payloadem Embedding + ustawionym `meta` (collection_id,
-    /// top_k) — lustro tego, co seeduje routing z opcji addona (RAG E2.0).
+    /// top_k) - lustro tego, co seeduje routing z opcji addona (RAG E2.0).
     fn search_input_with_meta(query: Vec<f32>, meta: serde_json::Value) -> NodeInput {
         let mut env = FlowEnvelope::empty();
         env.payload = FlowValue::Embedding(query);
@@ -957,11 +957,11 @@ mod tests {
 
     #[tokio::test]
     async fn collection_filter_from_meta_isolates_collections() {
-        // RAG E2.0 bug 1 — dwie kolekcje w TEJ SAMEJ instancji/namespace.
+        // RAG E2.0 bug 1 - dwie kolekcje w TEJ SAMEJ instancji/namespace.
         // Search z meta.collection_id=A musi zwrócić wyłącznie pasaże A.
         let v = stub_vectors();
         let ctx = addon_ctx("inst-a", "org-1", v);
-        // Wektor kolekcji A (ref 1) i kolekcji B (ref 2) — niemal identyczne, więc
+        // Wektor kolekcji A (ref 1) i kolekcji B (ref 2) - niemal identyczne, więc
         // bez filtra B też by się znalazł w top-k dla zapytania ~A.
         VectorNodeAdapter::new()
             .execute(
@@ -1023,7 +1023,7 @@ mod tests {
 
     #[tokio::test]
     async fn citations_in_meta_are_real_hits() {
-        // RAG E2.0 bug 2 — meta.rag_citations niesie REALNE hity (doc_id,
+        // RAG E2.0 bug 2 - meta.rag_citations niesie REALNE hity (doc_id,
         // chunk_index, text, score), nie zmyślony SELECT.
         let v = stub_vectors();
         let ctx = addon_ctx("inst-a", "org-1", v);
@@ -1078,7 +1078,7 @@ mod tests {
     #[tokio::test]
     async fn top_k_from_meta_is_clamped_not_rejected() {
         // top_k z meta (podpowiedź addona) ponad MAX jest CAPOWANE do MAX (nie
-        // odrzucane jak ręczna konfiguracja operatora) — search nie pada.
+        // odrzucane jak ręczna konfiguracja operatora) - search nie pada.
         let v = stub_vectors();
         let ctx = addon_ctx("inst-a", "org-1", v);
         VectorNodeAdapter::new()
@@ -1266,7 +1266,7 @@ mod tests {
 
     #[tokio::test]
     async fn ref_id_above_i64_max_does_not_panic() {
-        // bug 1: u64 > i64::MAX nie panikuje — przechodzi (legalny u64 ref_id).
+        // bug 1: u64 > i64::MAX nie panikuje - przechodzi (legalny u64 ref_id).
         let v = stub_vectors();
         let ctx = addon_ctx("inst-a", "org-1", v);
         let big = u64::MAX; // > i64::MAX
@@ -1307,7 +1307,7 @@ mod tests {
 
     #[tokio::test]
     async fn top_k_above_u32_is_rejected_not_wrapped() {
-        // bug 3: 4294967297 (= u32::MAX+2) NIE zawija do 1 — odrzucone.
+        // bug 3: 4294967297 (= u32::MAX+2) NIE zawija do 1 - odrzucone.
         let v = stub_vectors();
         let ctx = addon_ctx("inst-a", "org-1", v);
         VectorNodeAdapter::new()
@@ -1361,7 +1361,7 @@ mod tests {
 
     #[tokio::test]
     async fn bad_ref_id_in_batch_writes_nothing() {
-        // bug 4: walidacja-przed-zapisem — drugi item ma ujemny ref_id, więc
+        // bug 4: walidacja-przed-zapisem - drugi item ma ujemny ref_id, więc
         // CAŁY batch jest odrzucony zanim cokolwiek trafi do backendu.
         let v = stub_vectors();
         let ctx = addon_ctx("inst-a", "org-1", v);
@@ -1378,7 +1378,7 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("ref_id"), "był: {err}");
 
-        // Namespace nie powstał / nie ma żadnego wektora — search musi paść
+        // Namespace nie powstał / nie ma żadnego wektora - search musi paść
         // NamespaceNotFound (pierwszy item TEŻ nie został zapisany).
         let search_err = VectorNodeAdapter::new()
             .execute(
@@ -1416,7 +1416,7 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("ref_id"), "był: {err}");
 
-        // Pierwszy item NIE został zapisany — namespace nie istnieje, search pada.
+        // Pierwszy item NIE został zapisany - namespace nie istnieje, search pada.
         let search_err = VectorNodeAdapter::new()
             .execute(
                 &node(json!({"op": "search", "namespace": "p", "top_k": 5})),

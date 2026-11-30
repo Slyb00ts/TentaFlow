@@ -1,7 +1,7 @@
-# ===== File: moe.mojo — Mixture-of-Experts routing + accumulation kernels =====
+# ===== File: moe.mojo - Mixture-of-Experts routing + accumulation kernels =====
 # The router computes per-token expert logits (x · gate_inp), softmaxes over
 # ALL experts, then selects the top-k and (optionally) renormalizes their
-# weights — matching the HF reference (softmax-then-topk). The engine reads the
+# weights - matching the HF reference (softmax-then-topk). The engine reads the
 # selected expert ids back to the host to launch the per-expert quant GEMVs
 # (existing gemm-row kernels, indexed by expert byte offset), then folds each
 # expert's output back into the token with moe_scale_add_f16.
@@ -245,14 +245,14 @@ def moe_topk_f32(
     """Softmax i wybor top-k z GOTOWYCH logitow routera. grid=(tokeny), block=32.
 
     `moe_router_f16` liczyl iloczyny ekspertow i wybor w jednym bloku na token.
-    Przy generacji token jest JEDEN, wiec cala projekcja routera — dla 256
-    ekspertow i 2048 kanalow milion bajtow wagi — szla przez jeden
+    Przy generacji token jest JEDEN, wiec cala projekcja routera - dla 256
+    ekspertow i 2048 kanalow milion bajtow wagi - szla przez jeden
     multiprocesor. Iloczyny sa zwyklym GEMV, wiec liczy je GEMV; tutaj zostaje
     wylacznie to, co naprawde jest jednym blokiem na token.
 
     Caly wybor miesci sie w JEDNEJ FALI, i to jest tu jedyna decyzja. Osiem rund
     po dwiescie piecdziesiat szesc ekspertow na jednym watku to kilka tysiecy
-    iteracji szeregowych — zmierzone 45,7 us na warstwe. Drzewiasta redukcja
+    iteracji szeregowych - zmierzone 45,7 us na warstwe. Drzewiasta redukcja
     przez blok 256 watkow zrobila z tego 14,3 us, ale zostawila SZESCDZIESIAT
     CZTERY bariery na token, ktore przy jednym bloku na calej karcie nie maja
     czym sie ukryc. Fala trzyma po osiem ekspertow na linie w rejestrach i

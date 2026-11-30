@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================================
-# File: scripts/soak/analyze.py — soak metrics CSV -> human summary + acceptance check
+# File: scripts/soak/analyze.py - soak metrics CSV -> human summary + acceptance check
 # ============================================================================
 #
 # Usage:
@@ -74,7 +74,7 @@ def main(argv: list[str]) -> int:
             except (KeyError, ValueError):
                 continue
     if len(samples) < 3:
-        print(f"ERROR: too few samples ({len(samples)}) — need at least 3", file=sys.stderr)
+        print(f"ERROR: too few samples ({len(samples)}) - need at least 3", file=sys.stderr)
         return 2
 
     post_warmup = samples[WARMUP_SAMPLES:] if len(samples) > WARMUP_SAMPLES else samples
@@ -86,7 +86,7 @@ def main(argv: list[str]) -> int:
     duration_h = duration_sec / 3600.0
 
     print("=" * 70)
-    print(f"TentaFlow soak summary  —  {csv_path}")
+    print(f"TentaFlow soak summary  -  {csv_path}")
     print("=" * 70)
     print(f"Samples         : {len(samples)} (warm-up dropped: {WARMUP_SAMPLES})")
     print(f"Duration        : {duration_sec}s ({duration_h:.2f}h)")
@@ -125,7 +125,7 @@ def main(argv: list[str]) -> int:
         print(f"FD first/last   : {fd_first:.0f} -> {fd_last:.0f}  (delta {fd_delta:+.0f})")
         print(f"FD min/max      : {fd_min:.0f} / {fd_max:.0f}     (slack {FD_GROWTH_LIMIT})")
         if (fd_max - fd_min) > FD_GROWTH_LIMIT and fd_delta > FD_GROWTH_LIMIT:
-            failures.append(f"FD count grew by {fd_delta:.0f} (slack {FD_GROWTH_LIMIT}) — possible leak")
+            failures.append(f"FD count grew by {fd_delta:.0f} (slack {FD_GROWTH_LIMIT}) - possible leak")
     else:
         print("FD              : no samples")
         failures.append("FD: no samples")
@@ -136,7 +136,7 @@ def main(argv: list[str]) -> int:
         for f in failures:
             print(f"  - {f}")
         return 1
-    print("RESULT: PASS — all acceptance checks met")
+    print("RESULT: PASS - all acceptance checks met")
     return 0
 
 

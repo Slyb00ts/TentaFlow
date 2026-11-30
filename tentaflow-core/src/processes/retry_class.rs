@@ -1,4 +1,4 @@
-// ============ File: retry_class.rs — BPMN B4.4 retry class of every incident code the engine raises ============
+// ============ File: retry_class.rs - BPMN B4.4 retry class of every incident code the engine raises ============
 
 use tentaflow_protocol::processes::ProcessRetryDenied;
 

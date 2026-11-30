@@ -2,12 +2,12 @@
 <html lang="pl">
 <head>
 <meta charset="UTF-8">
-<title>TentaFlow — Projekty · Przebieg auto/perf live (T10)</title>
+<title>TentaFlow - Projekty · Przebieg auto/perf live (T10)</title>
 <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="shared/styles.css?v=3">
 <link rel="stylesheet" href="shared/projekty.css?v=3">
 <style>
-  /* Drobiazgi ekranowe T10 — reszta z shared CSS */
+  /* Drobiazgi ekranowe T10 - reszta z shared CSS */
   .run-ico { width: 52px; height: 52px; border-radius: var(--radius); background: var(--gradient-accent);
     display: flex; align-items: center; justify-content: center; color: #fff; flex-shrink: 0; }
   .run-ico .icon { width: 24px; height: 24px; }
@@ -111,12 +111,12 @@
 </defs></svg>
 
 <!-- =====================================================================
-     T10a — Przebieg AUTOMATYCZNY na żywo
+     T10a - Przebieg AUTOMATYCZNY na żywo
      ===================================================================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T10a</span>
-    <h2>Przebieg automatyczny — na żywo</h2>
+    <h2>Przebieg automatyczny - na żywo</h2>
     <div class="desc">Monitor wykonania przebiegu auto: postęp, lista przypadków ze statusami inkrementalnymi, log na żywo i watchdog runnera.</div>
   </div>
   <div class="screen-frame">
@@ -227,7 +227,7 @@
         <!-- Watchdog -->
         <div class="banner warn">
           <svg class="icon icon-lg"><use href="#i-alert"/></svg>
-          <div class="b-text"><b>Runner nie odpowiada od 6 s</b> — sprawdzam połączenie z rig24. Jeśli heartbeat nie wróci w ciągu 30 s, przebieg zostanie oznaczony jako <b>error</b>, a niedokończone przypadki wrócą do kolejki.</div>
+          <div class="b-text"><b>Runner nie odpowiada od 6 s</b> - sprawdzam połączenie z rig24. Jeśli heartbeat nie wróci w ciągu 30 s, przebieg zostanie oznaczony jako <b>error</b>, a niedokończone przypadki wrócą do kolejki.</div>
           <button class="btn btn-sm"><svg class="icon"><use href="#i-refresh"/></svg>Sprawdź teraz</button>
         </div>
 
@@ -248,9 +248,9 @@
               </thead>
               <tbody>
                 <tr>
-                  <td class="rowhead">Checkout — płatność kartą<span class="sub">ui · Playwright</span></td>
+                  <td class="rowhead">Checkout - płatność kartą<span class="sub">ui · Playwright</span></td>
                   <td><span class="status-pill running">w toku</span></td>
-                  <td class="num-r mono">—</td>
+                  <td class="num-r mono">-</td>
                   <td class="act">
                     <div class="row-menu">
                       <button class="icon-btn-sm" aria-label="Akcje przypadku"><svg class="icon"><use href="#i-more"/></svg></button>
@@ -258,9 +258,9 @@
                   </td>
                 </tr>
                 <tr>
-                  <td class="rowhead">Checkout — płatność BLIK<span class="sub">ui · Playwright</span></td>
+                  <td class="rowhead">Checkout - płatność BLIK<span class="sub">ui · Playwright</span></td>
                   <td><span class="status-pill running">w toku</span></td>
-                  <td class="num-r mono">—</td>
+                  <td class="num-r mono">-</td>
                   <td class="act">
                     <div class="row-menu">
                       <button class="icon-btn-sm" aria-label="Akcje przypadku"><svg class="icon"><use href="#i-more"/></svg></button>
@@ -278,7 +278,7 @@
                   </td>
                 </tr>
                 <tr>
-                  <td class="rowhead">Koszyk — przeliczanie rabatu<span class="sub">ui · Playwright</span></td>
+                  <td class="rowhead">Koszyk - przeliczanie rabatu<span class="sub">ui · Playwright</span></td>
                   <td><span class="status-pill err">nieudany</span></td>
                   <td class="num-r mono">0,72 s</td>
                   <td class="act">
@@ -295,7 +295,7 @@
                 <tr>
                   <td class="rowhead">Rejestracja konta<span class="sub">ui · Playwright</span></td>
                   <td><span class="status-pill">oczekuje</span></td>
-                  <td class="num-r mono">—</td>
+                  <td class="num-r mono">-</td>
                   <td class="act">
                     <div class="row-menu">
                       <button class="icon-btn-sm" aria-label="Akcje przypadku"><svg class="icon"><use href="#i-more"/></svg></button>
@@ -305,7 +305,7 @@
                 <tr>
                   <td class="rowhead">Wylogowanie<span class="sub">ui · Playwright</span></td>
                   <td><span class="status-pill">oczekuje</span></td>
-                  <td class="num-r mono">—</td>
+                  <td class="num-r mono">-</td>
                   <td class="act">
                     <div class="row-menu">
                       <button class="icon-btn-sm" aria-label="Akcje przypadku"><svg class="icon"><use href="#i-more"/></svg></button>
@@ -337,11 +337,11 @@
 <span class="ts">12:47:04</span> <span class="run">RUN </span> logowanie_sso …
 <span class="ts">12:47:08</span> <span class="ok">PASS</span> logowanie_sso 2.22s
 <span class="ts">12:47:11</span> <span class="run">RUN </span> koszyk_rabat …
-<span class="ts">12:47:19</span> <span class="warn">FAIL</span> koszyk_rabat 0.72s — AssertionError: oczekiwano 90.00 zł, otrzymano 100.00 zł
+<span class="ts">12:47:19</span> <span class="warn">FAIL</span> koszyk_rabat 0.72s - AssertionError: oczekiwano 90.00 zł, otrzymano 100.00 zł
 <span class="ts">12:47:19</span>        └─ zrzut: run-242/koszyk_rabat.png · trace zapisany
 <span class="ts">12:47:21</span> <span class="run">RUN </span> checkout_card_payment …
 <span class="ts">12:47:22</span> <span class="run">RUN </span> checkout_blik …
-<span class="ts">12:47:24</span> <span class="warn">WARN</span> heartbeat runnera rig24 opóźniony (6s) — ponawiam nasłuch
+<span class="ts">12:47:24</span> <span class="warn">WARN</span> heartbeat runnera rig24 opóźniony (6s) - ponawiam nasłuch
 <span class="cursor"></span>
           </div>
         </div>
@@ -352,12 +352,12 @@
 </section>
 
 <!-- =====================================================================
-     T10b — Przebieg WYDAJNOŚCIOWY na żywo (metryki)
+     T10b - Przebieg WYDAJNOŚCIOWY na żywo (metryki)
      ===================================================================== -->
 <section class="screen">
   <div class="screen-header">
     <span class="num">T10b</span>
-    <h2>Przebieg wydajnościowy — na żywo (metryki)</h2>
+    <h2>Przebieg wydajnościowy - na żywo (metryki)</h2>
     <div class="desc">Monitor przebiegu perf: live metryki (RPS, p90, p99, błędy) z iskierkami, mini-wykres przepustowości, tabela endpointów i log obciążenia.</div>
   </div>
   <div class="screen-frame">
@@ -465,7 +465,7 @@
         <!-- Faza rampy -->
         <div class="banner info">
           <svg class="icon icon-lg"><use href="#i-trend"/></svg>
-          <div class="b-text"><b>Faza: rampa do 200 VU</b> (03:20 / 10:00). Metryki stabilizują się po fazie rozgrzewki — pierwsze 60 s (rozgrzewka) liczone jest osobno.</div>
+          <div class="b-text"><b>Faza: rampa do 200 VU</b> (03:20 / 10:00). Metryki stabilizują się po fazie rozgrzewki - pierwsze 60 s (rozgrzewka) liczone jest osobno.</div>
           <span class="chip"><span class="dot" style="color:var(--warning)"></span>rozgrzewka zakończona</span>
         </div>
 
@@ -504,7 +504,7 @@
         <!-- Mini-wykres przepustowości -->
         <div class="section-card">
           <div class="section-card-head">
-            <div class="title"><svg class="icon"><use href="#i-trend"/></svg>Przepustowość i błędy — ostatnie 60 s</div>
+            <div class="title"><svg class="icon"><use href="#i-trend"/></svg>Przepustowość i błędy - ostatnie 60 s</div>
             <div class="chart-legend">
               <span class="lg"><span class="sw" style="background:var(--success)"></span>RPS</span>
               <span class="lg"><span class="sw" style="background:var(--danger)"></span>błędy %</span>
@@ -595,7 +595,7 @@
                   <td class="center">
                     <div class="row-menu">
                       <button class="icon-btn-sm" aria-label="Akcje endpointu"><svg class="icon"><use href="#i-more"/></svg></button>
-                      <!-- Przebieg perf w toku jest niemutowalny — endpointy wynikają ze skryptu Locust -->
+                      <!-- Przebieg perf w toku jest niemutowalny - endpointy wynikają ze skryptu Locust -->
                       <div class="tf-menu">
                         <button><svg class="icon"><use href="#i-chart"/></svg>Szczegóły metryk</button>
                         <button><!-- otwiera: Z02 --><svg class="icon"><use href="#i-bug"/></svg>Zgłoś usterkę wydajności</button>
@@ -639,7 +639,7 @@
 <span class="ts">03:20:01</span> <span class="run">POST</span> /api/cart 200 (240ms) · 220 rps
 <span class="ts">03:20:02</span> <span class="warn">WARN</span> /api/checkout p99=910ms · wzrost latencji
 <span class="ts">03:20:03</span> <span class="warn">ERR </span> POST /api/checkout 500 (timeout płatności) · udział błędów 2.4%
-<span class="ts">03:20:03</span>        └─ 24 żądania odrzucone w oknie 5s — kandydat na usterkę wydajności
+<span class="ts">03:20:03</span>        └─ 24 żądania odrzucone w oknie 5s - kandydat na usterkę wydajności
 <span class="ts">03:20:04</span> <span class="run">POST</span> /api/auth/login 200 (190ms) · 175 rps
 <span class="cursor"></span>
           </div>

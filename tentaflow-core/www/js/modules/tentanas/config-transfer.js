@@ -1,4 +1,4 @@
-// ===== File: modules/tentanas/config-transfer.js — the TentaNas configuration window (N18b): export preview + download, import plan → apply job; the picker is shared with the first-run wizard =====
+// ===== File: modules/tentanas/config-transfer.js - the TentaNas configuration window (N18b): export preview + download, import plan → apply job; the picker is shared with the first-run wizard =====
 //
 // §5.8: the export is the desired state without secrets; the import first
 // asks the node for a plan (what would be imported, created, updated,
@@ -28,7 +28,7 @@ const KIND_LABEL = {
 };
 // A plain `function`, not an arrow: tf-table.test.js scans these modules for the
 // classes their table cells emit, and its scanner does not find where an arrow
-// assigned to a `const` ends — it read on to the end of the file and counted
+// assigned to a `const` ends - it read on to the end of the file and counted
 // dialog markup as cell classes.
 function kindLabel(kind) {
   return KIND_LABEL[kind] ? T(KIND_LABEL[kind]) : String(kind || '');
@@ -245,7 +245,7 @@ export async function applyImport(screen, json, onDone) {
   }
   // An import that overwrites something goes to a second admin first (§5.10):
   // the answer is a parked request, not a job, and saying so is the whole
-  // point — otherwise the wizard would look like it silently did nothing.
+  // point - otherwise the wizard would look like it silently did nothing.
   if (res && res.approval && res.approval.requestId) {
     reportParked(res.approval);
     if (onDone) onDone();

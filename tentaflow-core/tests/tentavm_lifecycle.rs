@@ -4,7 +4,7 @@
 //          lifecycle test"): two environments install side by side, each gets its
 //          own `tentavm.db`, and the host row is one per node, shared by both.
 //          This file runs in its own test process because it initializes the
-//          global sync runtime — that is what gives the node an identity, and
+//          global sync runtime - that is what gives the node an identity, and
 //          without one `native_init` deliberately publishes no host.
 //          Run: cargo test --test tentavm_lifecycle
 // =============================================================================
@@ -30,7 +30,7 @@ fn test_home() -> &'static tempfile::TempDir {
     })
 }
 
-/// The database, the mesh identity and the sync runtime, in that order — the
+/// The database, the mesh identity and the sync runtime, in that order - the
 /// same order `tentaflow/src/main.rs` boots them in. The runtime is what makes
 /// `sync::runtime::local_node_id()` answer, so the node id below is a real
 /// Ed25519 key, not a placeholder.
@@ -100,7 +100,7 @@ fn host_rows(db: &db::DbPool) -> Vec<(String, String, String, String)> {
 /// last: `(status, resource_id, operation_id)`.
 ///
 /// The journal is the FIRST half of "the row leaves this node". The second half
-/// is the drain, which mints the ledger operation and puts it in the outbox —
+/// is the drain, which mints the ledger operation and puts it in the outbox -
 /// see `drain_host_captures`.
 fn host_captures(db: &db::DbPool) -> Vec<(String, String, Option<String>)> {
     let conn = db.read().unwrap();
@@ -119,7 +119,7 @@ fn host_captures(db: &db::DbPool) -> Vec<(String, String, Option<String>)> {
 /// Drains the pending core captures the way the sync scheduler tick does, and
 /// reports how many outbox targets each minted operation reached.
 ///
-/// `drain_pending_core_captures_with` IS the production drain — the online
+/// `drain_pending_core_captures_with` IS the production drain - the online
 /// wrapper `sync::runtime::drain_pending_core_captures_online` is one line over
 /// it, and both record through `sync::runtime::record_core_capture`. It is used
 /// here in the explicit form only because the wrapper throws away the number of
@@ -142,7 +142,7 @@ fn drain_host_captures(db: &db::DbPool) -> Vec<usize> {
 
 /// The whole point of `singleton = false`: two environments coexist. Each gets
 /// its own instance row, its own data dir and its own `tentavm.db` (the init
-/// hook creates and migrates it), while the host row is org-scoped and shared —
+/// hook creates and migrates it), while the host row is org-scoped and shared -
 /// plan §2, "Hosty są wspólne dla organizacji".
 #[test]
 fn two_environments_install_side_by_side_with_separate_databases() {
@@ -151,8 +151,9 @@ fn two_environments_install_side_by_side_with_separate_databases() {
 
     let first = lifecycle::install_instance(&db, PACKAGE, VERSION, "Domyślne", &BTreeMap::new())
         .expect("first environment");
-    let second = lifecycle::install_instance(&db, PACKAGE, VERSION, "Laboratorium", &BTreeMap::new())
-        .expect("second environment — singleton = false");
+    let second =
+        lifecycle::install_instance(&db, PACKAGE, VERSION, "Laboratorium", &BTreeMap::new())
+            .expect("second environment - singleton = false");
     assert_ne!(first, second);
     assert!(first.starts_with("tentavm-") && second.starts_with("tentavm-"));
 
@@ -172,7 +173,7 @@ fn two_environments_install_side_by_side_with_separate_databases() {
     }
     assert_ne!(instance_db_path(&first), instance_db_path(&second));
 
-    // One node, one host row, carrying the REAL mesh identity — no placeholder
+    // One node, one host row, carrying the REAL mesh identity - no placeholder
     // id ever reaches the replicated registry.
     let hosts = host_rows(&db);
     assert_eq!(hosts.len(), 1, "hosts are shared by every environment");
@@ -186,7 +187,7 @@ fn two_environments_install_side_by_side_with_separate_databases() {
     // what `init` owes the fleet. This is the other half, and it goes the whole
     // production way: a real `install_instance` ran the real `native_init`,
     // which ran the real `ensure_local_host`, and what is checked here is what
-    // that write left behind — the capture journal, then the drain that mints
+    // that write left behind - the capture journal, then the drain that mints
     // the signed operation and puts it in the outbox of a real peer.
     //
     // Calling the capture function directly would have proved nothing. That is
@@ -198,7 +199,7 @@ fn two_environments_install_side_by_side_with_separate_databases() {
         assert_eq!(
             captures.len(),
             1,
-            "one host row written by init, one capture — and the second \
+            "one host row written by init, one capture - and the second \
              environment's init changed nothing, so it added none: {captures:?}"
         );
         assert_eq!(captures[0].0, "pending");
@@ -279,7 +280,7 @@ fn two_environments_install_side_by_side_with_separate_databases() {
 
         // Positive control: the sentinel has to be able to detect a write, or
         // the assertion above would hold for a guard that was never there. A
-        // boot that DOES change something — the display name the card shows —
+        // boot that DOES change something - the display name the card shows -
         // must overwrite it.
         {
             let conn = db.write().unwrap();
@@ -351,7 +352,7 @@ fn two_environments_install_side_by_side_with_separate_databases() {
     // …and the PLATFORM wrote it, not the hook. Counting rows cannot show that:
     // `record_node_status` upserts one key, so a hook writing it too leaves
     // exactly one row with the same value the platform then overwrites. Run the
-    // hook alone, with no platform call around it, on a cleared key — anything
+    // hook alone, with no platform call around it, on a cleared key - anything
     // that appears was written by the hook. On a node with no mesh identity that
     // write is worse than redundant: `record_node_status` falls back to the
     // literal `local` and publishes `__node_status/local = ready` for an
@@ -430,7 +431,7 @@ fn two_environments_install_side_by_side_with_separate_databases() {
     };
     assert_eq!(
         left_behind, 1,
-        "registry rows survive the uninstall — exactly what the plan promised"
+        "registry rows survive the uninstall - exactly what the plan promised"
     );
 
     // The second environment is untouched by the first one's uninstall.

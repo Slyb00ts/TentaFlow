@@ -1,4 +1,4 @@
-// ===== File: batch.rs — wire format: batch header, record layout, codec =====
+// ===== File: batch.rs - wire format: batch header, record layout, codec =====
 //
 // PLAN.md §2.3: the batch is the unit of write/fsync/replication/fetch, so a
 // record is never serialized on its own on the hot path. `BatchBuilder`
@@ -9,7 +9,7 @@
 //
 // Compressed body format: when `flags` selects `Codec::Lz4`, the stored body
 // is `lz4_flex::block::compress_prepend_size` output, i.e. a 4-byte
-// little-endian *uncompressed* length prefix followed by the raw lz4 block —
+// little-endian *uncompressed* length prefix followed by the raw lz4 block -
 // not documented in PLAN §2.3's on-wire diagram, written down here so a
 // second implementation reading `body_len` bytes after the header knows it
 // must also strip/interpret those first 4 body bytes before calling an lz4
@@ -17,7 +17,7 @@
 //
 // CRC: `crc32c` is true Castagnoli CRC-32C (the `crc32c` crate,
 // hardware-accelerated where available), computed over the *stored*
-// (post-compression) body — matching both the field name and PLAN §2.3's
+// (post-compression) body - matching both the field name and PLAN §2.3's
 // "crc32c nad body".
 
 use bytes::Bytes;
@@ -43,14 +43,14 @@ const FLAG_CODEC_MASK: u16 = 0b0000_0000_0000_0011;
 // code just because the wire format sets bits aside for later.
 
 /// Record-level flag: payload is a `BlobRef`, not inline bytes (PLAN §2.4).
-/// M0 never sets this — large-payload handling is M1 scope — but the bit is
+/// M0 never sets this - large-payload handling is M1 scope - but the bit is
 /// defined now so the wire format does not need to change later.
 pub const RECORD_FLAG_EXTERNAL: u16 = 1 << 0;
 
 /// Batches whose *uncompressed* body exceeds this size get lz4-compressed
 /// by default (PLAN §5.3.9: "compression on by default for batches > 32
 /// KiB"). Below the threshold lz4 framing overhead is not worth the CPU.
-/// Only applies to `BatchBuilder`'s default (`Codec`-unset) mode — a
+/// Only applies to `BatchBuilder`'s default (`Codec`-unset) mode - a
 /// producer that pins a codec via `with_codec` bypasses this heuristic
 /// entirely (PLAN §7.1 `compression = lz4 | none` per topic).
 pub const LZ4_COMPRESS_THRESHOLD: usize = 32 * 1024;
@@ -92,7 +92,7 @@ impl BatchHeader {
         Codec::from_flags(self.flags)
     }
 
-    /// Next absolute offset after this batch — the value a partition's
+    /// Next absolute offset after this batch - the value a partition's
     /// `log_end_offset` advances to once the batch is durable.
     pub fn next_offset(&self) -> u64 {
         self.base_offset + self.record_count as u64
@@ -112,7 +112,7 @@ impl BatchHeader {
 
     /// Decodes the first `BATCH_HEADER_LEN` bytes of `buf`. `buf` may be
     /// longer than the header (the body follows) or, safely, shorter than
-    /// it — the length check happens *before* any indexing, so a caller
+    /// it - the length check happens *before* any indexing, so a caller
     /// never needs to pre-slice `buf` to exactly 40 bytes itself:
     /// `&batch[..BATCH_HEADER_LEN]` at a call site would panic on a short
     /// buffer before this function's own bounds check ever ran.
@@ -141,7 +141,7 @@ impl BatchHeader {
     }
 }
 
-/// One (key, value) header pair, both raw bytes on the wire — string
+/// One (key, value) header pair, both raw bytes on the wire - string
 /// decoding is the caller's job, this crate never touches header content.
 pub type HeaderPair = (Bytes, Bytes);
 
@@ -246,7 +246,7 @@ impl BatchBuilder {
         self.record_count
     }
 
-    /// Raw (pre-compression) body size accumulated so far — what a producer
+    /// Raw (pre-compression) body size accumulated so far - what a producer
     /// compares against `batch_max_bytes` while deciding whether to flush.
     /// Excludes the reserved 40-byte header slot.
     pub fn raw_body_len(&self) -> usize {
@@ -409,7 +409,7 @@ pub struct BatchView {
 
 impl BatchView {
     /// Parses one batch (header + stored body) out of `raw`. `raw` may carry
-    /// trailing bytes belonging to the next batch — only `body_len` bytes
+    /// trailing bytes belonging to the next batch - only `body_len` bytes
     /// after the header are consumed and CRC-checked.
     pub fn parse(raw: Bytes) -> Result<Self> {
         if raw.len() < BATCH_HEADER_LEN {
@@ -600,8 +600,8 @@ impl<'a> RecordIter<'a> {
         p += 4;
 
         // Every variable-length field below is validated to land within
-        // `record_end` — the record's *own* declared boundary, not merely
-        // the whole buffer — before it is ever sliced. `Bytes::slice`
+        // `record_end` - the record's *own* declared boundary, not merely
+        // the whole buffer - before it is ever sliced. `Bytes::slice`
         // panics on an out-of-range index; a batch with a maliciously (or
         // corruption-induced) large `key_len`/`payload_len` that would
         // otherwise still fall inside the buffer but past this record's
@@ -778,7 +778,7 @@ mod tests {
 
     #[test]
     fn codec_lz4_forces_compression_below_threshold() {
-        // Small, but highly repetitive payload — auto mode would skip
+        // Small, but highly repetitive payload - auto mode would skip
         // compression (below LZ4_COMPRESS_THRESHOLD); forcing Lz4 must
         // still compress it.
         let mut b = BatchBuilder::new(0, 1).with_codec(Codec::Lz4);
@@ -847,7 +847,7 @@ mod tests {
         corrupted[payload_len_pos..payload_len_pos + 4]
             .copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
 
-        // CRC no longer matches the mutated body, so recompute it — this
+        // CRC no longer matches the mutated body, so recompute it - this
         // test targets the *field-bounds* check inside record decoding,
         // not CRC validation, and must reach that code path.
         let stored_body = &corrupted[BATCH_HEADER_LEN..];

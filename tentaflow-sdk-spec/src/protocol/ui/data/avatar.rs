@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/data/avatar.rs — Avatar/AvatarGroup (catalog §4)
+// File: protocol/ui/data/avatar.rs - Avatar/AvatarGroup (catalog §4)
 // =============================================================================
 
 use super::super::super::value::Value;

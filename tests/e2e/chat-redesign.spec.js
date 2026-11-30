@@ -334,8 +334,8 @@ test.describe('Chat redesign', () => {
     // A full answer: metrics come from the real stream.
     await sendAndWaitDone(page, 'Jeszcze raz, krótko.');
     await expect(page.locator('.chat-msg.ai').last()).toContainText('na jednej karcie');
-    await expect(page.locator('#m-cur')).not.toHaveText('—');
-    await expect(page.locator('#m-ttft')).not.toHaveText('—');
+    await expect(page.locator('#m-cur')).not.toHaveText('-');
+    await expect(page.locator('#m-ttft')).not.toHaveText('-');
     await page.locator('#chat-decode').hover();
     await expect(page.locator('#m-tip')).toContainText(/rozmow/i);
 
@@ -576,7 +576,7 @@ test.describe('Chat redesign', () => {
     await context.setOffline(true);
     await page.evaluate(() => window.__sockets.forEach((s) => { try { s.close(); } catch { /* already closed */ } }));
     await expect(page.locator('.chat-msg.ai').last().locator('.chat-msg__error')).toBeVisible({ timeout: 20_000 });
-    await expect(page.locator('#m-cur')).toHaveText('—');
+    await expect(page.locator('#m-cur')).toHaveText('-');
     await context.setOffline(false);
   });
 
@@ -797,7 +797,7 @@ test.describe('Chat redesign', () => {
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await openChat(page);
     await page.locator('#chat-new').click();
-    await expect(page.locator('#m-ttft')).toHaveText('—');
+    await expect(page.locator('#m-ttft')).toHaveText('-');
     await expect(page.locator('#m-ttft-unit')).toBeHidden();
     await expect(page.locator('#chat-decode .chat-metric__info')).toBeHidden();
     await sendAndWaitDone(page, 'Odpowiedz powoli.');

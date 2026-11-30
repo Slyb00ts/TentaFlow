@@ -6,8 +6,8 @@
 //! batch every operation has its own savepoint: one the repository refuses is
 //! reported and undone on its own, the next one still runs, and the batch is
 //! kept only when the caller says so (no operation failed, not a dry run).
-//! The finishing work — sync captures, ONE projection recompute, ONE audit entry
-//! that lists the operations — runs for a dry run too, inside the transaction
+//! The finishing work - sync captures, ONE projection recompute, ONE audit entry
+//! that lists the operations - runs for a dry run too, inside the transaction
 //! that is then dropped, so a dry run fails where the save would.
 
 use chrono::NaiveDate;

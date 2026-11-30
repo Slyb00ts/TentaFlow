@@ -1,4 +1,4 @@
-// ===== File: model.rs — single-sequence forward pass (batched prefill + graphed decode) =====
+// ===== File: model.rs - single-sequence forward pass (batched prefill + graphed decode) =====
 // Decode runs one token per step through a captured CUDA graph; prefill runs
 // whole prompt chunks through batched GEMM/attention kernels (same math, T
 // tokens at once). The residual stream is carried through fused
@@ -65,7 +65,7 @@ pub const MAX_PREFILL_CHUNK: usize = 1024;
 /// wysyla na urzadzenie dane z PRZYSZLOSCI. Objawialo sie to `seq_len`
 /// wyprzedzajacym tablice stron: kernel czytal wpis `-1` i siegal poza pule KV
 /// (blad pamieci GPU w prefillu hybrydowym, tylko przy prompcie dluzszym niz
-/// jedna strona — dekodowanie synchronizuje sie co token po logity, wiec tam
+/// jedna strona - dekodowanie synchronizuje sie co token po logity, wiec tam
 /// wyscig nie wystepowal).
 const STAGING_SLOTS: usize = 64;
 
@@ -81,7 +81,7 @@ const HYBRID_PREFILL_LEGACY_CHUNK: usize = 32;
 
 const HYBRID_PREFILL_AUTO_CHUNK: usize = 128;
 
-/// Kolejnosc prob dla chunka bez NVFP4 — od najwiekszego, bo wiekszy wygrywa
+/// Kolejnosc prob dla chunka bez NVFP4 - od najwiekszego, bo wiekszy wygrywa
 /// az do nasycenia (patrz pomiar w `resolve_hybrid_prefill_chunk_size`).
 const HYBRID_PREFILL_LADDER: [usize; 5] = [1024, 512, 256, 128, 32];
 
@@ -92,7 +92,7 @@ const HYBRID_ACTIVATION_RING_ALIGN: usize = 256;
 
 /// Bufory jednego wywołania gęstego bloku FFN.
 ///
-/// `act` wolno wskazywać ten sam bufor co `gate` — ścieżka layer-major prefillu
+/// `act` wolno wskazywać ten sam bufor co `gate` - ścieżka layer-major prefillu
 /// liczy bramkowanie w miejscu. `gate_up` jest potrzebne wyłącznie przy scalonej
 /// macierzy `gate_up` i jednym tokenie.
 pub(crate) struct FfnBlockBufs<'a> {
@@ -284,7 +284,7 @@ fn resolve_hybrid_prefill_chunk_size(
     }
     if !contains_nvfp4 {
         // Kwantyzacja aktywacji dla T>=32 wchodzi na kafle i8mma, których poza
-        // NVIDIĄ nie ma — bez tego warunku Auto wybierało chunk, który zaraz
+        // NVIDIĄ nie ma - bez tego warunku Auto wybierało chunk, który zaraz
         // wywracał prefill na nieobsługiwanym kernelu.
         if !prepared_q8_tiled_capable {
             return Ok(HYBRID_PREFILL_PORTABLE_CHUNK);
@@ -320,7 +320,7 @@ fn resolve_hybrid_prefill_chunk_size(
 
 /// Czy backend uciągnie rozszerzone chunki hybrydowego prefillu (T32/T128).
 ///
-/// Warunkiem jest JEDNOSTKA MACIERZOWA i wave/warp 32 — ścieżka layer-major
+/// Warunkiem jest JEDNOSTKA MACIERZOWA i wave/warp 32 - ścieżka layer-major
 /// stoi na kaflach 16x16x16, które na NVIDII daje `mma`, a na RDNA3+ WMMA.
 /// Wcześniej stał tu warunek `vendor == Nvidia`, przez co każdy model qwen35 na
 /// Radeonie liczył prefill chunkami po 16 tokenów, czyli czytał komplet wag
@@ -944,7 +944,7 @@ fn rollback_mtp_pair_inner(
 }
 
 /// Fixed built-in calibration passage for W4A8 SmoothQuant. A few hundred
-/// tokens of representative English prose plus a code snippet — enough to
+/// tokens of representative English prose plus a code snippet - enough to
 /// exercise every linear's input-channel dynamic range so the migration scales
 /// reflect real activation outliers. Embedded in-tree so calibration needs no
 /// download and no original fp16 weights (SmoothQuant needs statistics only).
@@ -986,7 +986,7 @@ pub const MAX_SPEC_DRAFT: usize = 16;
 
 /// Context splits for decode attention. Splitting shortens each warp's
 /// sequential online-softmax chain by this factor (decode runs one block per
-/// head — heavily latency-bound; 8 splits cut the attention kernel from
+/// head - heavily latency-bound; 8 splits cut the attention kernel from
 /// ~24 us to ~7 us per layer on RTX 4090), at the cost of a regrouped
 /// softmax whose rounding differs slightly from the single-block order.
 /// Measured drift vs splits=1 over 16 greedy steps: logit max-abs-diff
@@ -1005,7 +1005,7 @@ const ATTN_DECODE_GQA_SPLITS: usize = 32;
 
 /// Coarse per-phase wall-clock attribution for `prefill_chunk`, enabled by
 /// FORGE_PREFILL_TRACE=1. Every probe synchronizes the device, so absolute
-/// numbers are pessimistic (no inter-kernel overlap) — use the ratios.
+/// numbers are pessimistic (no inter-kernel overlap) - use the ratios.
 struct PrefillTrace {
     enabled: bool,
     names: Vec<&'static str>,
@@ -1090,7 +1090,7 @@ pub struct ModelConfig {
     pub kv_tier: KvTierConfig,
     /// Radix-tree prefix caching (SPEC §5.2): dedup shared KV prefixes across
     /// sequences so a request sharing a prefix skips re-prefilling it. `true`
-    /// (default) engages only when it is a strict optimization — F16/Fp8 KV,
+    /// (default) engages only when it is a strict optimization - F16/Fp8 KV,
     /// no tiering, non-hybrid arch; otherwise silently inactive.
     pub prefix_cache: bool,
     /// Ładuje i uruchamia opcjonalną głowę MTP/NextN modelu.
@@ -1155,7 +1155,7 @@ pub fn l2_normalize(v: &mut [f32]) {
 /// Czego sekwencyjny prefill pod podziałem ma dostarczyć na końcu chunka.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SplitPrefillLogits {
-    /// Chunk pośredni — głowa logitów w ogóle się nie liczy.
+    /// Chunk pośredni - głowa logitów w ogóle się nie liczy.
     None,
     /// Logity zostają w `bufs.logits` dla samplingu GPU.
     Device,
@@ -1181,7 +1181,7 @@ struct TpSpmd {
 
 pub struct Model {
     /// Pierwsza warstwa TEGO etapu w numeracji całego modelu. Zero oznacza etap
-    /// pierwszy, który liczy embedding; wyższa wartość — etap dostający stan
+    /// pierwszy, który liczy embedding; wyższa wartość - etap dostający stan
     /// ukryty z poprzedniej karty.
     pub stage_first_layer: usize,
     pub device: Arc<dyn Device>,
@@ -1229,7 +1229,7 @@ pub struct Model {
     /// Obecność tego bufora JEST przełącznikiem: macierz wierszowo równoległa
     /// (`attn_output`, `ssm_out`, `ffn_down`) pisze do niego w f32 zamiast do
     /// swojego bufora f16, bo jej wynik to dopiero połowa sumy. Zawężenie do f16
-    /// robi redukcja, po zsumowaniu — jedno zaokrąglenie, tak jak na jednej
+    /// robi redukcja, po zsumowaniu - jedno zaokrąglenie, tak jak na jednej
     /// karcie.
     tp_partial: Option<DevBuffer>,
     /// Captured decode step; replayed per token (inputs are device-resident).
@@ -1241,7 +1241,7 @@ pub struct Model {
     /// bufory slotu aktywnego w tamtej chwili, a slot należy do sekwencji.
     decode_hybrid_graph: HashMap<usize, ExecGraph>,
     /// Captured non-hybrid MoE decode step (fully device-side grouped expert
-    /// dispatch — no host readback), replayed per token like `decode_graph`.
+    /// dispatch - no host readback), replayed per token like `decode_graph`.
     decode_moe_graph: Option<ExecGraph>,
     /// Captured rotational (rot4/rot3) decode step; replayed per token. The
     /// pack kernel reads the token position from `bufs.pos`, so the whole
@@ -1367,7 +1367,7 @@ impl CalibAccum {
 struct HybridBufs {
     /// Liczba wierszy, na jaką starczy `batched_*`. Rośnie razem z batch cap.
     projection_rows: usize,
-    /// Projekcje miksera policzone RAZ dla wszystkich lane'ów — są bezstanowe,
+    /// Projekcje miksera policzone RAZ dla wszystkich lane'ów - są bezstanowe,
     /// więc wiersze mogą pochodzić z różnych sekwencji, a jeden przebieg po
     /// wagach zastępuje jeden na lane (gate_proj to ~21 MB na warstwę).
     batched_qkv_mixed: DevBuffer,
@@ -1875,7 +1875,7 @@ pub(crate) fn hybrid_prefill_b2_backend_capable(vendor: Vendor, warp_size: u32) 
 /// Domyka blok: normuje deltę „sandwich", dodaje ją do rezyduum, skaluje
 /// strumień skalarem warstwy i liczy normę wejściową następnego bloku. Gdy model
 /// nie ma norm sandwich, schodzi na samą fuzję rezyduum + norma, a skalę (jeśli
-/// jest) nakłada osobno — tak działają architektury bez tych tensorów.
+/// jest) nakłada osobno - tak działają architektury bez tych tensorów.
 #[allow(clippy::too_many_arguments)]
 fn close_block(
     kernels: &Kernels,
@@ -1935,7 +1935,7 @@ fn close_block(
 }
 
 /// Skalar mnożący wyjście CAŁEJ warstwy. Kolejna norma RMS jest niewrażliwa na
-/// skalę, więc wystarczy przeskalować sam strumień rezydualny — po fuzji
+/// skalę, więc wystarczy przeskalować sam strumień rezydualny - po fuzji
 /// `rmsnorm_residual`, nie przed nią.
 fn layer_output_scale(
     kernels: &Kernels,
@@ -1953,9 +1953,9 @@ fn layer_output_scale(
 /// Jedna projekcja: CO pomnożyć i CZYM, rozstrzygnięte raz zamiast przy każdym
 /// wywołaniu.
 ///
-/// Wcześniej każde miejsce wywołania rozpisywało iloczyn dwóch wymiarów —
+/// Wcześniej każde miejsce wywołania rozpisywało iloczyn dwóch wymiarów -
 /// formatu wag (W4A8 / pełny FP8 / hybryda FP8 / natywny) i układu QKV
-/// (`Fused` / `FusedQk` / `Split`) — czyli dwanaście kombinacji, w kilku
+/// (`Fused` / `FusedQk` / `Split`) - czyli dwanaście kombinacji, w kilku
 /// miejscach naraz. Stąd dwie usterki z jednego dnia: podział szerokiego N
 /// trafił w jeden z dwóch punktów wejścia GEMM, a przeniesienie K/V na FP8
 /// wymagało zmian w trzech miejscach z czterech potrzebnych.
@@ -2041,7 +2041,7 @@ impl Model {
         // prompt 4672 + odpowiedź 512: 13,36 -> 13,18 s przy akceptacji 2,13 ->
         // 2,15/krok. Kosztuje kopię headu w puli wag, więc gdy jej nie ma albo
         // head źródłowy nie jest Q8_0, zostaje Q8_0. Jawne `nvfp4` nie schodzi
-        // po cichu — prośba o konkretny wariant ma być błędem, jeśli się nie da.
+        // po cichu - prośba o konkretny wariant ma być błędem, jeśli się nie da.
         let draft_head_mode =
             std::env::var("FORGE_MTP_DRAFT_HEAD").unwrap_or_else(|_| "auto".into());
         let strict_nvfp4 = draft_head_mode == "nvfp4";
@@ -2167,11 +2167,11 @@ impl Model {
         };
         let hidden = p.hidden_size;
         // Przy naprzemiennej geometrii (Gemma 4) warstwy różnią się szerokością
-        // projekcji — bufory muszą pomieścić najszerszą z nich.
+        // projekcji - bufory muszą pomieścić najszerszą z nich.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
         // Krok partiala to `head_dim + 4` (wektor, maksimum, mianownik i wyrównanie),
-        // a nie `+ 2` — przy 32 partycjach ta różnica wychodzi poza bufor.
+        // a nie `+ 2` - przy 32 partycjach ta różnica wychodzi poza bufor.
         let attn_parts_bytes = p
             .n_heads
             .checked_mul(ATTN_DECODE_GQA_SPLITS)
@@ -2254,7 +2254,7 @@ impl Model {
         };
 
         // Rezydencja ma sens tylko wtedy, gdy jakikolwiek ekspert wylądował
-        // poza VRAM — inaczej nie ma czego przenosić i każda runda byłaby
+        // poza VRAM - inaczej nie ma czego przenosić i każda runda byłaby
         // czystym kosztem.
         let moe_residency = {
             let views: Vec<MoeLayerView<'_>> = weights
@@ -2287,7 +2287,7 @@ impl Model {
             )
         });
         // Prefix caching is a strict optimization: engage only where a borrowed
-        // prefix page is byte-identical to a fresh prefill and never mutated —
+        // prefix page is byte-identical to a fresh prefill and never mutated -
         // the verbatim F16/Fp8 paged cache, no tiering (it rewrites pages), no
         // rotational store (indexed by position, not by page). A hybrid arch
         // also folds state into no page at all, so it checkpoints into
@@ -2591,8 +2591,8 @@ impl Model {
     /// Encode `tokens` into a single sentence embedding. Runs the causal
     /// forward pass over the whole sequence (chunked at MAX_PREFILL_CHUNK,
     /// appending to a private KV sequence so later chunks attend to earlier
-    /// ones), pools the final-norm hidden states with `pooling`, and — when
-    /// `normalize` — L2-normalizes the result.
+    /// ones), pools the final-norm hidden states with `pooling`, and - when
+    /// `normalize` - L2-normalizes the result.
     ///
     /// The v0 arches (qwen3/llama/mistral) are decoder transformers, so the
     /// pass is causal: `Last` pooling reads the final token (which has
@@ -2764,7 +2764,7 @@ impl Model {
         let matrix_cap = nvfp4_ct_plan.map_or(cap, |plan| plan.matrix_cap);
         let p = &self.weights.descriptor.params;
         let hidden = p.hidden_size;
-        // Bufory muszą pomieścić najszerszą warstwę modelu — przy
+        // Bufory muszą pomieścić najszerszą warstwę modelu - przy
         // naprzemiennej geometrii warstwy różnią się szerokością projekcji.
         let q_dim = p.max_q_dim();
         let kv_dim = p.max_kv_dim();
@@ -3418,7 +3418,7 @@ mod verify_rollback_tests {
         assert!(hybrid_prefill_t128_backend_capable(Vendor::Nvidia, 32));
         assert!(!hybrid_prefill_t128_backend_capable(Vendor::Nvidia, 64));
         // RDNA3 ma WMMA, więc AMD z falą 32 jest tu zdolne tak samo jak NVIDIA;
-        // fala 64 (CDNA, stare GCN) nie — kafel zakłada 32 linie.
+        // fala 64 (CDNA, stare GCN) nie - kafel zakłada 32 linie.
         assert!(hybrid_prefill_t128_backend_capable(Vendor::Amd, 32));
         assert!(!hybrid_prefill_t128_backend_capable(Vendor::Amd, 64));
         assert!(!hybrid_prefill_t128_backend_capable(Vendor::Apple, 32));
@@ -3429,7 +3429,7 @@ mod verify_rollback_tests {
         );
         assert_eq!(hybrid_prefill_nvfp4_chunk_limit(Vendor::Nvidia, 32, 256), 8);
         assert_eq!(hybrid_prefill_nvfp4_chunk_limit(Vendor::Amd, 64, 1024), 16);
-        // AMD z falą 32 dostaje tę samą politykę co NVIDIA — o realnej
+        // AMD z falą 32 dostaje tę samą politykę co NVIDIA - o realnej
         // dostępności kafli rozstrzyga limit artefaktów, nie producent.
         assert_eq!(
             hybrid_prefill_nvfp4_chunk_limit(Vendor::Amd, 32, 1024),
@@ -3442,7 +3442,7 @@ mod verify_rollback_tests {
 
     /// Hybryda BEZ NVFP4 dostawała chunk 32 niezależnie od backendu, a
     /// kwantyzacja aktywacji dla T>=32 wchodzi na kafle i8mma, których poza
-    /// NVIDIĄ nie ma — prefill wywracał się dopiero przy pierwszym żądaniu.
+    /// NVIDIĄ nie ma - prefill wywracał się dopiero przy pierwszym żądaniu.
     #[test]
     fn auto_prefill_bez_nvfp4_schodzi_do_t16_gdy_backend_nie_ma_kafli_q8() {
         assert_eq!(

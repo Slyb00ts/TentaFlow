@@ -1,10 +1,12 @@
 // =============================================================================
 // File: tf-spinner.js
-// Description: <tf-spinner size="md" variant="default" tone="primary"> — loading
+// Description: <tf-spinner size="md" variant="default" tone="primary"> - loading
 //              spinner. Renders a light-DOM container with the variant subtree
 //              (circle / dots / bars) styled by controls.css .tf-spinner--*.
 // Example: <tf-spinner size="lg" variant="dots" tone="success"></tf-spinner>
 // =============================================================================
+
+import { I18n } from '/js/i18n.js';
 
 const VALID_VARIANTS = new Set(['default', 'ring', 'dots', 'bars']);
 const VALID_TONES = new Set([
@@ -35,7 +37,7 @@ class TfSpinner extends HTMLElement {
     this.innerHTML = '';
     const el = document.createElement('div');
     el.setAttribute('role', 'status');
-    el.setAttribute('aria-label', this.getAttribute('aria-label') || 'Loading');
+    el.setAttribute('aria-label', this.getAttribute('aria-label') || I18n.t('common.loading'));
     this.appendChild(el);
     this._el = el;
   }

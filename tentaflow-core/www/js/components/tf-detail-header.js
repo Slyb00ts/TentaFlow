@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-detail-header.js
-// Description: <tf-detail-header> — addon/entity detail header with large icon,
+// Description: <tf-detail-header> - addon/entity detail header with large icon,
 //              title, subtitle, version chip, title-actions, badges and actions slots.
 // Example:
 //   <tf-detail-header title="Eureka" subtitle="MF Public Data" icon="database" version="1.0.0">
@@ -46,7 +46,7 @@ class TfDetailHeader extends HTMLElement {
     const root = document.createElement('div');
     root.className = 'tf-detail-header';
 
-    // Icon circle — a slotted icon (slot="icon") replaces the sprite <svg>
+    // Icon circle - a slotted icon (slot="icon") replaces the sprite <svg>
     const iconWrap = document.createElement('div');
     iconWrap.className = 'tf-detail-icon';
     const iconSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

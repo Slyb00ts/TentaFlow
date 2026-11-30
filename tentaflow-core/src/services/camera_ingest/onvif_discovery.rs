@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/onvif_discovery.rs — WS-Discovery client for
+// File: services/camera_ingest/onvif_discovery.rs - WS-Discovery client for
 // ONVIF cameras (F1b P1.D)
 // =============================================================================
 //
@@ -11,7 +11,7 @@
 // location as `onvif://www.onvif.org/<category>/<value>` URIs and we extract
 // the well-known ones (manufacturer + model) on a best-effort basis.
 //
-// We do not pull in a full XML stack — ONVIF probe responses are a stable
+// We do not pull in a full XML stack - ONVIF probe responses are a stable
 // shape and a focused tag extractor is enough. Anything that does not match
 // the expected tag set degrades to an empty field, which the caller treats
 // as "unknown".
@@ -116,7 +116,7 @@ pub async fn discover(opts: DiscoveryOptions) -> Result<Vec<DiscoveredCamera>, D
                 }
             }
             Ok(Err(e)) => return Err(DiscoveryError::Io(e)),
-            // Window elapsed — return whatever we collected.
+            // Window elapsed - return whatever we collected.
             Err(_) => break,
         }
     }
@@ -199,7 +199,7 @@ fn parse_probe_match(body: &[u8], source_ip: &str) -> Result<DiscoveredCamera, D
 /// Tag extractor that tolerates an optional XML namespace prefix (e.g.
 /// `<d:XAddrs>`, `<wsdd:XAddrs>` or `<XAddrs>` all match `tag="XAddrs"`).
 /// Returns the **first** match. Comments / attributes inside the open tag
-/// are skipped. The returned text is XML-trimmed (no entity decoding — ONVIF
+/// are skipped. The returned text is XML-trimmed (no entity decoding - ONVIF
 /// payloads use plain ASCII for URIs / types / scopes).
 fn extract_xml_text(xml: &str, tag: &str) -> Option<String> {
     let mut cursor = 0usize;
@@ -222,7 +222,7 @@ fn extract_xml_text(xml: &str, tag: &str) -> Option<String> {
         let qname = &open_body[..name_end];
         let local = qname.rsplit(':').next().unwrap_or(qname);
         if local == tag && !open_body.ends_with('/') {
-            // Locate matching close tag — allow any namespace prefix.
+            // Locate matching close tag - allow any namespace prefix.
             let content_start = cursor + lt + 1 + open_end + 1;
             let after_open = &xml[content_start..];
             let close_idx = find_close_tag(after_open, tag)?;
@@ -253,7 +253,7 @@ fn find_close_tag(haystack: &str, tag: &str) -> Option<usize> {
 /// Extract a single scope value, e.g. `parse_scope_value(scopes,
 /// "manufacturer")` on a scope `onvif://www.onvif.org/manufacturer/Hikvision`
 /// returns `Some("Hikvision")`. Returns the first match; trailing slashes
-/// are stripped. URL-decoding is intentionally **not** applied — manufacturer
+/// are stripped. URL-decoding is intentionally **not** applied - manufacturer
 /// values in real cameras are plain ASCII; if a vendor ever encodes one we
 /// keep the raw form so the operator can still recognise it.
 pub fn parse_scope_value(scopes: &[String], category: &str) -> Option<String> {

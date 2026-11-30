@@ -32,7 +32,7 @@ fn parse_query_param(query: &str, name: &str) -> Option<String> {
     None
 }
 
-/// Glowny handler callbacku. Deterministyczny — zero panik, zawsze zwraca `CallbackResult`.
+/// Glowny handler callbacku. Deterministyczny - zero panik, zawsze zwraca `CallbackResult`.
 pub async fn handle_callback(db: &DbPool, query: &str) -> CallbackResult {
     match handle_callback_inner(db, query).await {
         Ok(r) => r,
@@ -48,7 +48,7 @@ pub async fn handle_callback(db: &DbPool, query: &str) -> CallbackResult {
 async fn handle_callback_inner(db: &DbPool, query: &str) -> Result<CallbackResult> {
     if let Some(err) = parse_query_param(query, "error") {
         let desc = parse_query_param(query, "error_description").unwrap_or_default();
-        anyhow::bail!("provider error: {} — {}", err, desc);
+        anyhow::bail!("provider error: {} - {}", err, desc);
     }
     let code =
         parse_query_param(query, "code").ok_or_else(|| anyhow::anyhow!("brak parametru 'code'"))?;
@@ -56,7 +56,7 @@ async fn handle_callback_inner(db: &DbPool, query: &str) -> Result<CallbackResul
         .ok_or_else(|| anyhow::anyhow!("brak parametru 'state'"))?;
 
     let pending = repository::consume_oauth_state(db, &state)?
-        .ok_or_else(|| anyhow::anyhow!("state nieznany lub wygasniety"))?;
+        .ok_or_else(|| anyhow::anyhow!("state nieznany lub wygaśnięty"))?;
 
     let cfg = repository::get_oauth_config(db, &pending.addon_id, &pending.provider_id)?
         .ok_or_else(|| anyhow::anyhow!("brak konfiguracji OAuth"))?;
@@ -117,8 +117,8 @@ async fn handle_callback_inner(db: &DbPool, query: &str) -> Result<CallbackResul
     })
 }
 
-/// Generuje HTML zwracane klientowi — postMessage do window.opener + close.
-/// Payload budowany przez `serde_json::to_string` — odporny na XSS (escape JSON),
+/// Generuje HTML zwracane klientowi - postMessage do window.opener + close.
+/// Payload budowany przez `serde_json::to_string` - odporny na XSS (escape JSON),
 /// dodatkowo zamieniamy `</` na `<\/` zeby `</script>` w danych nie zamknal bloku.
 pub fn render_html(result: &CallbackResult) -> String {
     let payload = serde_json::json!({

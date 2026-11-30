@@ -1,9 +1,9 @@
-// ===== File: deepseek_v4_roles.rs — mapa ról DeepSeek V4 wobec prawdziwego checkpointu =====
+// ===== File: deepseek_v4_roles.rs - mapa ról DeepSeek V4 wobec prawdziwego checkpointu =====
 //
 // Test sprawdza jedno, ale za to bezlitośnie: czy opis architektury pokrywa
 // KAŻDY tensor checkpointu i czy każda nazwa, po którą sięgnie loader, w tym
 // checkpoincie istnieje. Literówka w szablonie albo przeoczona rola to w tej
-// architekturze najłatwiejszy możliwy błąd — 135 tysięcy tensorów i
+// architekturze najłatwiejszy możliwy błąd - 135 tysięcy tensorów i
 // dwadzieścia kilka nowych ról nie da się sprawdzić wzrokiem.
 //
 // Wymaga rozpakowanego checkpointu; bez niego test jest pomijany z komunikatem,
@@ -23,7 +23,7 @@ fn checkpoint_dir() -> Option<PathBuf> {
         .then_some(dir)
 }
 
-/// Nazwy tensorów z indeksu safetensors, bez sufiksów skal — te są własnością
+/// Nazwy tensorów z indeksu safetensors, bez sufiksów skal - te są własnością
 /// warstwy kwantyzacji, nie mapy ról.
 fn checkpoint_tensors(dir: &PathBuf) -> HashSet<String> {
     let text = std::fs::read_to_string(dir.join("model.safetensors.index.json")).unwrap();
@@ -115,7 +115,7 @@ fn every_checkpoint_tensor_has_a_role() {
     let expected = expected_names(&desc, moe.n_experts);
     let present = checkpoint_tensors(&dir);
 
-    // Głowa MTP jest osobnym blokiem spekulacyjnym i nie należy do pnia — jej
+    // Głowa MTP jest osobnym blokiem spekulacyjnym i nie należy do pnia - jej
     // tensory zostaną zmapowane razem z obsługą MTP, nie tutaj.
     let unclaimed: Vec<&String> = present
         .iter()
@@ -131,7 +131,7 @@ fn every_checkpoint_tensor_has_a_role() {
     );
 }
 
-/// Parametry architektury muszą trafić do opisu tak, jak stoją w konfiguracji —
+/// Parametry architektury muszą trafić do opisu tak, jak stoją w konfiguracji -
 /// to z nich wynika geometria uwagi, kompresji i routingu.
 #[test]
 fn architecture_params_match_the_config() {
@@ -181,7 +181,7 @@ fn architecture_params_match_the_config() {
 }
 
 /// Kompresor i indekser są opcjonalne i ich rozkład po warstwach wynika z
-/// `compress_ratios` — ten test pilnuje, że opis zgadza się z konfiguracją, a
+/// `compress_ratios` - ten test pilnuje, że opis zgadza się z konfiguracją, a
 /// nie tylko z tym, co akurat leży na dysku.
 #[test]
 fn compressor_and_indexer_follow_compress_ratios() {

@@ -2,7 +2,7 @@
 id = "teams"
 name = "Microsoft Teams"
 version = "0.1.0"
-description = "Microsoft Teams integration — messages, files, calendar, meetings via Graph API."
+description = "Microsoft Teams integration - messages, files, calendar, meetings via Graph API."
 category = "communication"
 keywords = ["teams", "chat", "message", "channel", "meeting", "calendar", "conversation", "video", "call"]
 author = "TentaFlow"

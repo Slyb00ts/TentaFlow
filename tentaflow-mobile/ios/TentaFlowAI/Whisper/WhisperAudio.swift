@@ -26,7 +26,7 @@ public enum WhisperAudio {
     public static let nFrames: Int = 3000
 
     /// Pad lub przytnij PCM do dokladnie 30s. Whisper wymaga staloskierowanego
-    /// okna — krotsze audio dopelniamy zerami, dluzsze trzeba tnac na okna
+    /// okna - krotsze audio dopelniamy zerami, dluzsze trzeba tnac na okna
     /// po stronie wywolujacego (`transcribe` w step 3).
     public static func padOrTrim(_ samples: MLXArray) -> MLXArray {
         let length = samples.dim(0)
@@ -46,7 +46,7 @@ public enum WhisperAudio {
     /// daje batch wymiar po stronie wywolujacego).
     public static func logMelSpectrogram(samples: MLXArray, nMels: Int) -> MLXArray {
         // Pad: reflekcja na lewo i prawo o `n_fft // 2` zeby pierwsza/ostatnia
-        // ramka byla wycentrowana wokol probki 0 i N-1 — taki sam padding
+        // ramka byla wycentrowana wokol probki 0 i N-1 - taki sam padding
         // robi `librosa.stft(center=True)` i Pythonowy whisper.
         let halfFFT = nFFT / 2
         let leftPad = samples[1 ... halfFFT][.stride(by: -1)]
@@ -54,12 +54,12 @@ public enum WhisperAudio {
         let rightPad = samples[(rightLen - halfFFT - 1) ..< (rightLen - 1)][.stride(by: -1)]
         let padded = MLX.concatenated([leftPad, samples, rightPad], axis: 0)
 
-        // Hann window — analityczna formula, identyczna z `np.hanning(nFFT)`
+        // Hann window - analityczna formula, identyczna z `np.hanning(nFFT)`
         // ale Whisper uzywa wariantu otwartego: 0.5 * (1 - cos(2π i / (nFFT-1))).
         let hann = hannWindow(length: nFFT)
 
         // Frame sygnal w okna `n_fft` z hopem. Wykorzystujemy `as_strided`-like
-        // przez `MLXArray.indexed` z manualna petla — mlx-swift nie ma jeszcze
+        // przez `MLXArray.indexed` z manualna petla - mlx-swift nie ma jeszcze
         // `as_strided`, wiec stack po przesuniecia. To jest jednorazowa
         // operacja na CPU/GPU dla 30s audio (3000 ramek), wiec narzut z petli
         // jest pomijalny w stosunku do FFT.
@@ -84,11 +84,11 @@ public enum WhisperAudio {
         }
 
         // Mel filterbank: (n_mels, n_fft//2+1). Mnozenie z transpozycja
-        // magnitudes daje (n_mels, T) — co dokladnie chce encoder po `transposed`.
+        // magnitudes daje (n_mels, T) - co dokladnie chce encoder po `transposed`.
         let mel = melFilterbank(nMels: nMels, nFFT: nFFT, sampleRate: sampleRate)
         let melSpec = mel.matmul(magnitudes.transposed(1, 0))  // (n_mels, T)
 
-        // Log10 z floorem 1e-10 (zamiast log naturalnego — Whisper standard).
+        // Log10 z floorem 1e-10 (zamiast log naturalnego - Whisper standard).
         let logSpec = MLX.log10(MLX.maximum(melSpec, MLXArray(Float(1e-10))))
         // Normalizacja zgodna z whisper.py: clamp od dolu na (max - 8) i
         // przeskalowanie do okolic [-1, 1].
@@ -98,7 +98,7 @@ public enum WhisperAudio {
     }
 
     /// Hann window o danej dlugosci. Identyczne z `np.hanning(N)` (czyli z
-    /// zerami na koncach) — `whisper.py` uzywa `torch.hann_window(N, periodic=True)`
+    /// zerami na koncach) - `whisper.py` uzywa `torch.hann_window(N, periodic=True)`
     /// czyli `0.5 - 0.5*cos(2π i / N)`. Implementujemy ten wariant.
     private static func hannWindow(length: Int) -> MLXArray {
         let n = MLXArray(0 ..< length).asType(.float32)
@@ -108,7 +108,7 @@ public enum WhisperAudio {
 
     /// Slaney mel filterbank: szereg trojkatnych filtrow o powierzchni 1.
     /// Wzor: identyczny z `librosa.filters.mel(sr, n_fft, n_mels, htk=False)`.
-    /// HF tokenizer Whispera wymaga DOKLADNIE tej skali — htk=True dawaloby
+    /// HF tokenizer Whispera wymaga DOKLADNIE tej skali - htk=True dawaloby
     /// inne wartosci i model halucynowal.
     private static func melFilterbank(nMels: Int, nFFT: Int, sampleRate: Int) -> MLXArray {
         let nFreqs = nFFT / 2 + 1
@@ -157,7 +157,7 @@ public enum WhisperAudio {
             let lower = hzPoints[m]
             let center = hzPoints[m + 1]
             let upper = hzPoints[m + 2]
-            // Slaney enorm: 2 / (upper - lower) — dzieki temu kazdy filter ma
+            // Slaney enorm: 2 / (upper - lower) - dzieki temu kazdy filter ma
             // powierzchnie 1, niezaleznie od szerokosci pasma.
             let enorm = 2.0 / (upper - lower)
             for k in 0 ..< nFreqs {
@@ -176,11 +176,11 @@ public enum WhisperAudio {
     }
 
     /// Wczytuje plik WAV/PCM z dysku do MLXArray f32 znormalizowanego do [-1, 1].
-    /// Obsluguje WAV PCM 16-bit mono 16 kHz — caller musi zapewnic ten format
+    /// Obsluguje WAV PCM 16-bit mono 16 kHz - caller musi zapewnic ten format
     /// (resampling robi router/audio bridge zanim PCM trafia do nas).
     public static func loadPCM16(url: URL) throws -> MLXArray {
         let data = try Data(contentsOf: url)
-        // Skip 44-byte WAV header (uproszczenie — zaklada PCM 16-bit mono 16k).
+        // Skip 44-byte WAV header (uproszczenie - zaklada PCM 16-bit mono 16k).
         // Pelny parser RIFF nie jest potrzebny bo bot wysyla zawsze ten format.
         let headerSize = 44
         guard data.count > headerSize else {

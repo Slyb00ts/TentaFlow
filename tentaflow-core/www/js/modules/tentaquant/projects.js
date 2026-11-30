@@ -1,12 +1,12 @@
-// ===== File: modules/tentaquant/projects.js — Q03, the Projekty tab of one laboratory =====
+// ===== File: modules/tentaquant/projects.js - Q03, the Projekty tab of one laboratory =====
 //
 // Three sections over ONE list: what the caller owns, what somebody shared with
 // them by name, and what is published to the whole laboratory. The wire resolves
 // the role, so the section is a pure function of (my_role, visibility) and never
-// a second guess at access — see `sectionOf` in format.js.
+// a second guess at access - see `sectionOf` in format.js.
 //
 // A card opens the project (its notebook, Q06); the actions that act ON the
-// project — share, archive, delete — sit on the card and stop the click from
+// project - share, archive, delete - sit on the card and stop the click from
 // reaching it.
 
 import { escapeHtml, escapeAttr } from '/js/utils.js';
@@ -18,7 +18,7 @@ const SECTIONS = ['mine', 'shared', 'lab'];
 const SECTION_ICON = { mine: 'crown', shared: 'share', lab: 'file-text' };
 const CARD_ICON = { mine: 'folder', shared: 'share', lab: 'file-text' };
 // tf-empty-state draws from /img/icons.svg, which is a different set from the
-// inline `#i-` sprite the section heads use — `crown` exists only in the latter.
+// inline `#i-` sprite the section heads use - `crown` exists only in the latter.
 const EMPTY_ICON = { mine: 'folder', shared: 'share', lab: 'file-text' };
 const ROLE_TONE = { owner: 'accent', editor: 'ok', viewer: 'info' };
 
@@ -37,7 +37,7 @@ export function sortProjects(projects, sort) {
 }
 
 // The ownership line of a card, which is the whole point of the ML-Studio model:
-// who owns it, and — for the owner — who else can reach it.
+// who owns it, and - for the owner - who else can reach it.
 function ownerLineHtml(project) {
   if (project.myRole === 'owner') {
     const shares = Number(project.shareCount) || 0;

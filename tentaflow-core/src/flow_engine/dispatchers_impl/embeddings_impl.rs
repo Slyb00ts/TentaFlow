@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers_impl/embeddings_impl.rs
-// Opis: EmbeddingsDispatcherImpl — wrapper nad
+// Opis: EmbeddingsDispatcherImpl - wrapper nad
 //       `services::runtime::executor::ModelRuntimeExecutor::execute_embeddings`.
 //       Adapter widzi tylko narrow trait. Mutable runtime `ExecutionContext`
 //       (resolver/strategy/route_metadata) tworzymy świeży per call,
@@ -116,7 +116,7 @@ impl EmbeddingsDispatcher for EmbeddingsDispatcherImpl {
             extra: req.extra,
         };
 
-        // §2.5 — the calling node's stamp travels with the request; a fresh
+        // §2.5 - the calling node's stamp travels with the request; a fresh
         // runtime context here would report the inner dispatch as `system`.
         let mut rctx = RuntimeContext::new_with_flow_depth(
             user,
@@ -160,7 +160,7 @@ impl EmbeddingsDispatcher for EmbeddingsDispatcherImpl {
             let _ = event.finish_embeddings_success(&summary, i64::from(tokens));
         }
 
-        // Cardinality 1:1 z input — sortujemy po `index` żeby kolejność była
+        // Cardinality 1:1 z input - sortujemy po `index` żeby kolejność była
         // deterministyczna nawet jeśli backend zwrócił out-of-order.
         let mut data = response.data;
         data.sort_by_key(|d| d.index);

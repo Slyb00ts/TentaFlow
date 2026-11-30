@@ -1,4 +1,4 @@
-// ===== File: gpu_telemetry/windows.rs — DXGI + PDH GPU sampler for Windows =====
+// ===== File: gpu_telemetry/windows.rs - DXGI + PDH GPU sampler for Windows =====
 //
 // DXGI lists the adapters (name, PCI vendor/device, dedicated VRAM, LUID); PDH
 // supplies usage through three wildcard counters, registered by their English

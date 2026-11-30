@@ -1,19 +1,19 @@
-// ===== File: lib.rs — forge-graph: operacje jako dane =====
+// ===== File: lib.rs - forge-graph: operacje jako dane =====
 //
 // Model to KOLEJNOŚĆ OPERACJI. Ten crate jest tą kolejnością zapisaną jako typ,
 // a nie jako ciąg wywołań na jakimś urządzeniu.
 //
 // Różnica nie jest kosmetyczna. Gdy operacje są wywołaniami traitu, model musi
 // znać wykonawcę, więc zależy od warstwy sprzętowej, więc jest modelem DLA tego
-// sprzętu — i następny sprzęt dostaje własny model. Tak w tym repo powstały
+// sprzętu - i następny sprzęt dostaje własny model. Tak w tym repo powstały
 // dwa pliki opisujące tę samą kolejność warstw: 2822 linie `forge-engine`
 // dla CUDA i 1096 linii `forge-model` dla Metalu (docs/PRZEGLAD_UKLADU.md).
 // Drugi z nich jest już wykonawcą i modelem osobno; pierwszy czeka.
 //
 // Gdy operacje są DANYMI, model nie ma czym nazwać bufora. Granica sprzętowa
 // przestaje być regułą, której trzeba pilnować, a staje się faktem wynikającym
-// z typów. I ciąg operacji da się przepisać przed wykonaniem — złączyć, zmienić
-// kolejność, dobrać wariant — bez dotykania modeli, co jest długiem D1 planu
+// z typów. I ciąg operacji da się przepisać przed wykonaniem - złączyć, zmienić
+// kolejność, dobrać wariant - bez dotykania modeli, co jest długiem D1 planu
 // naprawy.
 //
 // Ten crate NIE WIE o HAL i nie ma prawa się dowiedzieć.
@@ -28,7 +28,7 @@ use forge_types::{DType, DenseShape, ForgeError, QuantKind, Result};
 /// Waga, którą wykonawca wgrał i trzyma.
 ///
 /// Nieprzezroczysta celowo: model wie, która waga pełni którą rolę, a nie z
-/// czego jest zrobiona. Ile ma bitów, jaką grupę i w czym trzyma skale — to
+/// czego jest zrobiona. Ile ma bitów, jaką grupę i w czym trzyma skale - to
 /// pytania do tego, kto ją mnoży. Model, który nie może ich zadać, nie może
 /// przypadkiem zostać napisany pod jeden backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub struct WeightId(pub u32);
 ///
 /// Typ zapisu NIE jest tu wymieniony celowo: wynika ze slotu, a nie z decyzji
 /// modelu. Aktywacje idące dalej w mnożenia są półprecyzyjne, a te wracające do
-/// strumienia rezydualnego albo do wyboru tokenu — pojedynczej. Model, który
+/// strumienia rezydualnego albo do wyboru tokenu - pojedynczej. Model, który
 /// mógłby to ustawić, mógłby to ustawić źle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -54,8 +54,8 @@ pub enum Act {
     /// The output gate of attention, when the architecture has one.
     ///
     /// A slot of its own rather than `Gate`, which is the feed-forward's and is
-    /// as wide as `inter`. These two widths have no reason to agree — in
-    /// Qwen3.6 the attention gate is 4096 and `inter` is 512 — so sharing the
+    /// as wide as `inter`. These two widths have no reason to agree - in
+    /// Qwen3.6 the attention gate is 4096 and `inter` is 512 - so sharing the
     /// slot would silently write past the shorter of them.
     AttnGate,
     /// Wynik projekcji, dodawany z powrotem do strumienia.
@@ -72,7 +72,7 @@ pub enum Act {
 /// pozycji go dokłada.
 ///
 /// `slot` jest tożsamością sekwencji dla wykonawcy, a nie adresem: jak ten slot
-/// wygląda w pamięci — jedna ciągła połać czy lista stron — jest sprawą tego,
+/// wygląda w pamięci - jedna ciągła połać czy lista stron - jest sprawą tego,
 /// kto trzyma cache. Model wie tylko, że dwie sekwencje o różnych slotach się
 /// nie mieszają.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub struct Lane {
 ///
 /// JEDNA lista dla wszystkich operacji kroku, a nie liczba wierszy w jednych i
 /// pozycje w drugich. Rozjazd między „ile wierszy mnoży projekcja" a „ile
-/// lane'ów czyta uwaga" nie jest błędem kompilacji — jest cudzym kontekstem w
+/// lane'ów czyta uwaga" nie jest błędem kompilacji - jest cudzym kontekstem w
 /// wyniku, czyli płynnym, złym tekstem.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
@@ -96,7 +96,7 @@ pub struct Step {
 
 impl Step {
     /// Tyle samo tokenów w każdym lane. Krok mieszający prefill jednej
-    /// sekwencji z dekodowaniem innych to osobna rzecz i osobne słownictwo —
+    /// sekwencji z dekodowaniem innych to osobna rzecz i osobne słownictwo -
     /// dopisanie go tutaj przez „długość na lane" pozwoliłoby modelowi opisać
     /// kształt, którego żaden kernel nie liczy.
     pub fn new(lanes: impl Into<Arc<[Lane]>>, tokens: u32) -> Result<Self> {
@@ -120,7 +120,7 @@ impl Step {
         Ok(Self { lanes, tokens })
     }
 
-    /// Jedna sekwencja — prefill i każdy przebieg, który nie jest wsadem.
+    /// Jedna sekwencja - prefill i każdy przebieg, który nie jest wsadem.
     pub fn single(slot: u32, pos: u32, tokens: u32) -> Result<Self> {
         Self::new(vec![Lane { slot, pos }], tokens)
     }
@@ -147,7 +147,7 @@ impl Step {
 /// options would let a model describe half of one.
 ///
 /// It is NOT a fifth routed expert. Its output is added on top of the routed
-/// sum, and its own gate is per token rather than per selection — so a mixture
+/// sum, and its own gate is per token rather than per selection - so a mixture
 /// computed without it is a different model, one that still speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Shared {
@@ -158,7 +158,7 @@ pub struct Shared {
     /// output for THIS token.
     ///
     /// Required rather than optional, and that is a decision. An architecture
-    /// whose shared expert has no gate means weight 1.0 — which is not the
+    /// whose shared expert has no gate means weight 1.0 - which is not the
     /// same statement as having no shared expert, and the two would be one
     /// `None` here. Such a checkpoint is refused at load instead, until there
     /// is one to measure.
@@ -177,7 +177,7 @@ pub struct SsmShape {
     pub d_conv: u32,
     /// Head width, and both dimensions of the state matrix.
     pub d_state: u32,
-    /// Key/query heads. FEWER than value heads — the recurrence indexes by
+    /// Key/query heads. FEWER than value heads - the recurrence indexes by
     /// value head, so keys are repeated to cover them.
     pub k_heads: u32,
     pub v_heads: u32,
@@ -192,7 +192,7 @@ impl SsmShape {
         self.v_heads * self.d_state
     }
 
-    /// Query, key and value laid end to end — what the in-projection produces
+    /// Query, key and value laid end to end - what the in-projection produces
     /// and the convolution runs over.
     pub fn mixed_width(&self) -> u32 {
         2 * self.key_width() + self.value_width()
@@ -258,7 +258,7 @@ pub enum Op {
     /// a decision rather than a convenience. `RmsNorm` normalizes the residual
     /// stream and takes its width from the shape, so the model cannot state it
     /// wrongly. Were it to accept an arbitrary width, the model could describe
-    /// a row split no kernel computes — which is the class of mistake this
+    /// a row split no kernel computes - which is the class of mistake this
     /// vocabulary exists to keep unrepresentable.
     ///
     /// `heads` is carried because Q and K DIFFER: the Qwen3 family normalizes
@@ -292,7 +292,7 @@ pub enum Op {
     /// The output gate of the Qwen3.5/3.6 attention block, which stores its
     /// query projection at twice the width and uses the second half of every
     /// head to gate what attention returns. Applied AFTER attention and before
-    /// the output projection — a gate folded in earlier would scale the query
+    /// the output projection - a gate folded in earlier would scale the query
     /// instead of the answer, which is fluent and wrong.
     ///
     /// The width comes from the shape, like `SiluMul`'s does, so the model
@@ -308,7 +308,7 @@ pub enum Op {
     ///
     /// ONE operation rather than five, and the decision is the same one paging
     /// settled for `Attention`. Which expert computes is DATA produced on the
-    /// device — a model that named those ids would have to read them back,
+    /// device - a model that named those ids would have to read them back,
     /// buying back exactly the host round-trip the `_gidx` kernels exist to
     /// avoid. Expert residency is the same problem as cache pages, memory that
     /// does not hold everything, so it belongs to whoever holds it.
@@ -351,8 +351,8 @@ pub enum Op {
     /// projection.
     ///
     /// ONE operation for the same reason `Attention` is one, and then some.
-    /// Everything between the two projections is STATE — a convolution window
-    /// and a matrix that has absorbed the whole sequence — so the operation
+    /// Everything between the two projections is STATE - a convolution window
+    /// and a matrix that has absorbed the whole sequence - so the operation
     /// boundary is put where the state boundary is: one operation is one
     /// advance of that state, which is the unit speculation will have to undo.
     /// Split into pieces it would need four activation slots that exist for one
@@ -378,7 +378,7 @@ pub enum Op {
         src: Act,
         step: Step,
     },
-    /// Głowa wyjściowa, wyłącznie dla OSTATNIEGO tokenu KAŻDEGO lane'a —
+    /// Głowa wyjściowa, wyłącznie dla OSTATNIEGO tokenu KAŻDEGO lane'a -
     /// pozostałe wiersze służą tylko zapełnieniu cache'u, a ta macierz jest
     /// największa w modelu. Wynik to `[lane'y, słownik]`.
     LogitsOfLast {
@@ -391,7 +391,7 @@ pub enum Op {
 /// Maszyna, która potrafi wykonać te operacje.
 ///
 /// Odczyty i synchronizacja są osobno, a nie jako `Op`, bo nie są częścią
-/// obliczenia — są jego przerwaniem. Pass przestawiający operacje musi wiedzieć,
+/// obliczenia - są jego przerwaniem. Pass przestawiający operacje musi wiedzieć,
 /// że w tym miejscu nic nie wolno przestawić.
 pub trait Executor {
     fn run(&self, op: &Op) -> Result<()>;
@@ -447,7 +447,7 @@ pub struct Tile {
     /// granicę odbija się przy uruchomieniu, z podaną liczbą wierszy.
     pub max_lanes: u32,
     /// Wielokrotność, do której warto wyrównać podział promptu. Prompt o jeden
-    /// token dłuższy od niej każe policzyć następny kafel prawie pusty —
+    /// token dłuższy od niej każe policzyć następny kafel prawie pusty -
     /// zmierzone 5227 us/token przy 64 tokenach i 9318 przy 65.
     pub align: u32,
 }
@@ -456,7 +456,7 @@ pub struct Tile {
 ///
 /// Dwa typy, a nie jeden, bo to dwie różne rzeczy: parametry kwantyzacji i wagi
 /// normalizacji. W MLX oba są bf16, więc zlanie ich w jeden wyglądało na
-/// uproszczenie — i dawało poprawnie wyglądający, zły tekst dla każdego źródła,
+/// uproszczenie - i dawało poprawnie wyglądający, zły tekst dla każdego źródła,
 /// które trzyma normy inaczej niż skale.
 #[derive(Debug, Clone)]
 pub struct ExecSpec {
@@ -464,7 +464,7 @@ pub struct ExecSpec {
     /// True for every layer that keeps a key/value cache.
     ///
     /// The executor allocates that cache before it sees an operation, and a
-    /// hybrid stack attends in a QUARTER of its layers — so sizing it by
+    /// hybrid stack attends in a QUARTER of its layers - so sizing it by
     /// `shape.layers` reserves four slabs for every one written, and a page
     /// costs its bytes in all of them at once.
     ///
@@ -485,14 +485,14 @@ pub struct ExecSpec {
 ///
 /// Model ładuje checkpoint, ale go nie TRZYMA: oddaje każdą wagę tutaj i
 /// dostaje w zamian identyfikator. Dzięki temu model nie ma w sobie ani jednego
-/// bufora urządzenia — a to jest jedyny powód, dla którego ten sam model liczy
+/// bufora urządzenia - a to jest jedyny powód, dla którego ten sam model liczy
 /// się na dwóch kartach bez drugiej kopii.
 /// Oba przyjmują wagę NA WŁASNOŚĆ, bo dla części wykonawców to jest ich
-/// docelowe miejsce — a przekazanie przez referencję kazałoby im skopiować
+/// docelowe miejsce - a przekazanie przez referencję kazałoby im skopiować
 /// każdą wagę modelu, czyli drugi raz zająć tyle pamięci, ile checkpoint waży.
 pub trait WeightStore {
     /// Waga kwantyzowana, w postaci ŹRÓDŁOWEJ. Wykonawca SPRAWDZA, czy pasuje do
-    /// tego, w czym skompilował kernele — zamiast ufać, że wołający pamiętał.
+    /// tego, w czym skompilował kernele - zamiast ufać, że wołający pamiętał.
     fn put_quant(&mut self, w: QuantWeight) -> Result<WeightId>;
 
     /// Waga niekwantyzowana, w bajtach źródła.
@@ -501,10 +501,10 @@ pub trait WeightStore {
 
 /// Płaszczyzny bajtów, z których składa się waga.
 ///
-/// Formaty blokowe GGUF-a mają JEDNĄ — skale siedzą wewnątrz bloku. NVFP4 ma
+/// Formaty blokowe GGUF-a mają JEDNĄ - skale siedzą wewnątrz bloku. NVFP4 ma
 /// kody, osobny bufor skal i skalar na cały tensor; FP8 ze skalą wierszową ma
 /// bajty i wektor skal. Dopóki typ mówił „waga to jedna bryła bajtów", te trzy
-/// nie mogły wejść do wspólnej tabeli i musiały mieć własne gałęzie — czyli
+/// nie mogły wejść do wspólnej tabeli i musiały mieć własne gałęzie - czyli
 /// dokładnie te odnogi, których ten układ ma nie mieć.
 ///
 /// Jedna płaszczyzna jest tu przypadkiem ZDEGENEROWANYM, a nie regułą.
@@ -520,8 +520,8 @@ pub struct Planes {
 
 /// Gdzie leżą bajty jednej kwantyzacji.
 ///
-/// NVFP4 przychodzi w dwóch układach — blokach GGUF-a i trzech tensorach
-/// compressed-tensors — a one kodują TE SAME LICZBY co do bitu (pilnuje tego
+/// NVFP4 przychodzi w dwóch układach - blokach GGUF-a i trzech tensorach
+/// compressed-tensors - a one kodują TE SAME LICZBY co do bitu (pilnuje tego
 /// `the_gguf_repack_decodes_to_the_same_numbers` w `forge-formats`). Nazwanie
 /// ich dwiema kwantyzacjami mówiłoby nieprawdę i pociągnęło dwie tabele
 /// formatów; różni się miejsce bajtów, a nie format.
@@ -531,11 +531,11 @@ pub struct Planes {
 /// to pomiar, a nie kształt typu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Layout {
-    /// Bloki formatu, wiersz po wierszu — tak leży GGUF i każda kwantyzacja,
+    /// Bloki formatu, wiersz po wierszu - tak leży GGUF i każda kwantyzacja,
     /// która trzyma skale wewnątrz bloku.
     #[default]
     Blocks,
-    /// Kody i skale w osobnych tensorach — układ compressed-tensors.
+    /// Kody i skale w osobnych tensorach - układ compressed-tensors.
     Split,
 }
 
@@ -562,7 +562,7 @@ pub struct PackedWeight {
 }
 
 impl PackedWeight {
-    /// Skale jako osobna płaszczyzna — dla formatów, które ich tam szukają.
+    /// Skale jako osobna płaszczyzna - dla formatów, które ich tam szukają.
     ///
     /// Wiersz tabeli DEKLARUJE, czego potrzebuje, więc waga bez tej płaszczyzny
     /// odbija się przy wgraniu, a nie przy mnożeniu. Odwrotna kolejność znaczy
@@ -576,7 +576,7 @@ impl PackedWeight {
         })
     }
 
-    /// Skalar całego tensora — tak samo deklarowany, tak samo sprawdzany.
+    /// Skalar całego tensora - tak samo deklarowany, tak samo sprawdzany.
     pub fn global(&self) -> Result<f32> {
         self.planes.global.ok_or_else(|| {
             ForgeError::Format(format!(
@@ -590,14 +590,14 @@ impl PackedWeight {
 pub enum QuantWeight {
     /// Kody i, gdy format ich potrzebuje, osobne skale.
     Packed(PackedWeight),
-    /// Źródło trzyma postać afiniczną NATYWNIE i nie ma innej — tak wygląda
+    /// Źródło trzyma postać afiniczną NATYWNIE i nie ma innej - tak wygląda
     /// eksport MLX, którego skale są w bf16. Przepuszczanie go przez format
     /// pośredni po to, żeby wszystko wyglądało jednakowo, zwężało je do f16.
     Affine(AffineTriple),
 }
 
 impl QuantWeight {
-    /// Kształt, niezależnie od postaci — do sprawdzenia wobec tego, czego
+    /// Kształt, niezależnie od postaci - do sprawdzenia wobec tego, czego
     /// oczekuje architektura.
     pub fn shape(&self) -> (usize, usize) {
         match self {
@@ -614,7 +614,7 @@ mod tests {
     /// Krok, w którym ten sam slot występuje dwa razy, musi być błędem.
     ///
     /// Oba lane'y dopisałyby do jednego cache'u w jednym kroku, więc wynik
-    /// zależałby od kolejności bloków w kernelu — a to jest niepowtarzalna
+    /// zależałby od kolejności bloków w kernelu - a to jest niepowtarzalna
     /// odpowiedź, nie awaria.
     #[test]
     fn one_slot_cannot_be_two_lanes_of_one_step() {
@@ -627,7 +627,7 @@ mod tests {
     }
 
     /// Waga bez płaszczyzny, której format żąda, ma się zatrzymać przy pytaniu
-    /// o nią — a nie policzyć bez niej.
+    /// o nią - a nie policzyć bez niej.
     ///
     /// To jest cały mechanizm, przez który NVFP4 i FP8 mieszczą się w tej samej
     /// tabeli co Q4_K: wiersz DEKLARUJE, czego potrzebuje, zamiast każdy

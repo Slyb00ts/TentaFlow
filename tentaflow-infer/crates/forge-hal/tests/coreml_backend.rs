@@ -23,7 +23,7 @@ use forge_hal::metal_device::MetalDevice;
 use forge_hal::{Device, Pool};
 use forge_types::MemKind;
 
-/// Prosty generator xorshift — test nie potrzebuje zależności `rand`, a
+/// Prosty generator xorshift - test nie potrzebuje zależności `rand`, a
 /// powtarzalność ziarna ułatwia porównywanie przebiegów.
 struct XorShift(u64);
 
@@ -136,7 +136,7 @@ fn probe_predict_in_place_on_metal_buffers() {
     eprintln!("pierwszy predict: in-place = {in_place}");
     assert!(
         in_place,
-        "CoreML nie uszanował outputBackings — wynik został skopiowany"
+        "CoreML nie uszanował outputBackings - wynik został skopiowany"
     );
 
     // Wynik ma być skończony i nie może pozostać wypełnieniem 0xFFFF (NaN).

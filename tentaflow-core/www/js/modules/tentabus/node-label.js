@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/node-label.js — how a node is named on every TentaBus screen =====
+// ===== File: modules/tentabus/node-label.js - how a node is named on every TentaBus screen =====
 //
 // A node is named by the label the server sends (the display name the app
 // knows it by). A node without one has only its id, a 64-character hex string

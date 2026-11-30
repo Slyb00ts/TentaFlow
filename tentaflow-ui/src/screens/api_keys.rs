@@ -1,5 +1,5 @@
 // =============================================================================
-// API Keys — zarzadzanie kluczami API (jak web ApiKeys.js)
+// API Keys - zarzadzanie kluczami API (jak web ApiKeys.js)
 // =============================================================================
 
 use eframe::egui;
@@ -21,7 +21,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
             let s = state.read().unwrap_or_else(|e| e.into_inner());
 
             if s.api_keys.is_empty() {
-                widgets::empty_table(ui, "Brak kluczy API. Kliknij '+ Generuj nowy klucz' aby utworzyc.");
+                widgets::empty_table(ui, "Brak kluczy API. Kliknij '+ Generuj nowy klucz' aby utworzyć.");
             } else {
                 egui_extras::TableBuilder::new(ui)
                     .striped(true)
@@ -38,7 +38,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                         header.col(|ui| { ui.strong("Limit RPS"); });
                         header.col(|ui| { ui.strong("Status"); });
                         header.col(|ui| { ui.strong("Utworzono"); });
-                        header.col(|ui| { ui.strong("Ostatnio uzyte"); });
+                        header.col(|ui| { ui.strong("Ostatnio użyte"); });
                         header.col(|ui| { ui.strong("Akcje"); });
                     })
                     .body(|mut body| {
@@ -91,7 +91,7 @@ pub fn ui(root_ui: &mut egui::Ui, state: &SharedAppState) {
                     ui.text_edit_singleline(&mut name);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("ak_name"), name));
 
-                    ui.label("Limit zapytan na sekunde (RPS):");
+                    ui.label("Limit zapytań na sekundę (RPS):");
                     ui.text_edit_singleline(&mut rps);
                     ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("ak_rps"), rps));
 

@@ -1,4 +1,4 @@
-# ===== File: test_deltanet.mojo — on-GPU numeric check of the DeltaNet kernels =====
+# ===== File: test_deltanet.mojo - on-GPU numeric check of the DeltaNet kernels =====
 # Runs each kernel on deterministic data and compares against a scalar CPU
 # oracle recomputing the exact forge-formats/src/deltanet.rs math. Fast local
 # feedback; the authoritative golden tests live in Rust (forge-kernels).

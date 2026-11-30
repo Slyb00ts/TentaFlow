@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/frame/replay.rs — UFP/2 replay protection (§9)
+// File: protocol/frame/replay.rs - UFP/2 replay protection (§9)
 // Purpose: detect and reject replayed envelopes. Two independent gates:
 //   1. Time skew window: reject if |now - created_at| > 30 s (per-channel
 //      override allowed; see §9).
@@ -33,7 +33,7 @@ pub const DEFAULT_CLOCK_SKEW_MS: u64 = 30_000;
 /// Sentinel `fragment_index` value used in the dedup key when the envelope
 /// is NOT a fragment. Safe because legitimate fragment indices satisfy
 /// `fragment_index < fragment_count <= u16::MAX`, so the maximum valid
-/// index is `65534` — `0xFFFF` cannot collide.
+/// index is `65534` - `0xFFFF` cannot collide.
 pub const NON_FRAGMENT_INDEX_SENTINEL: u16 = 0xFFFF;
 
 /// Default capacity of the per-source dedup cache (§9).
@@ -74,7 +74,7 @@ struct GuardState {
 struct SourceCache {
     /// Already-committed dedup keys for this source.
     committed: HashMap<DedupKey, ()>,
-    /// Insertion order over `committed` — used for capacity eviction.
+    /// Insertion order over `committed` - used for capacity eviction.
     order: VecDeque<DedupKey>,
     /// Keys currently being processed (reserved but not yet committed).
     /// A second concurrent arrival with a matching key sees the reservation
@@ -132,7 +132,7 @@ impl ReplayGuard {
 
     /// Step 6 of the §9 receive pipeline (low-level). Returns
     /// `ReplayDetected` if the envelope's dedup key is already in the
-    /// committed LRU OR currently in-flight. Does NOT insert — the caller
+    /// committed LRU OR currently in-flight. Does NOT insert - the caller
     /// MUST call `commit` only after processing succeeds (§9 step 8).
     ///
     /// For concurrent processing of the same dedup key, prefer

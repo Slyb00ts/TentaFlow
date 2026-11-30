@@ -1,10 +1,10 @@
 // =============================================================================
-// File: services/pickup_tokens/mod.rs — public PickupTokenIssuer API + singleton
+// File: services/pickup_tokens/mod.rs - public PickupTokenIssuer API + singleton
 // =============================================================================
 //
 // One issuer per process. The HMAC signing key lives on disk at
 // `<tentaflow_home>/keys/pickup_token.key` (32 raw bytes, mode 0600 on Unix)
-// since F1b P3.A — restart no longer invalidates outstanding tokens. Rotation
+// since F1b P3.A - restart no longer invalidates outstanding tokens. Rotation
 // is operator-driven through `tentaflow-cli keys rotate pickup_token`:
 // the previous key is kept in memory as a verify-only key for the full token
 // TTL window so any token minted right before the rotate still pickups
@@ -24,7 +24,7 @@ pub use token::{PickupToken, PickupVerifyError, TokenPayload};
 use self::store::{sweep, InflightMap, IssuedToken};
 use self::token::{parse_and_verify_multi, sign_payload};
 
-/// F1b P3.C-2 — verifier provenance. `Local` means the token's HMAC matched
+/// F1b P3.C-2 - verifier provenance. `Local` means the token's HMAC matched
 /// the local issuer's current or previous-window key (the issuing node is
 /// us). `Peer(node_id)` means we matched a peer-synced key from the mesh
 /// key pool, i.e. the token was minted on that peer; the pickup is a
@@ -36,7 +36,7 @@ pub enum VerifySource {
     Peer(String),
 }
 
-/// F1b P3.C-2 — B-side replay protection retention. Mesh-fallback consumes
+/// F1b P3.C-2 - B-side replay protection retention. Mesh-fallback consumes
 /// are tracked in a separate inflight map keyed by the full wire token; we
 /// keep the entry around for `2 × token TTL` so a delayed retry that
 /// arrives just past expiry still collides with the original consume row
@@ -50,7 +50,7 @@ use crate::services::key_storage::PersistentKey;
 /// `/core/frame/pickup`.
 pub const DEFAULT_TTL: Duration = Duration::from_secs(30);
 
-/// How long we keep consumed/expired entries before sweeping them out —
+/// How long we keep consumed/expired entries before sweeping them out -
 /// `2 × TTL` so a request that started near the deadline still finds the
 /// token in the map for a clean "AlreadyConsumed" / "Expired" verdict.
 pub const SWEEP_RETAIN: Duration = Duration::from_secs(60);
@@ -84,7 +84,7 @@ impl KeyState {
 pub struct PickupTokenIssuer {
     keys: Arc<RwLock<KeyState>>,
     inflight: InflightMap,
-    /// F1b P3.C-2 — B-side replay protection. Wire token → consume timestamp.
+    /// F1b P3.C-2 - B-side replay protection. Wire token → consume timestamp.
     /// Entry written on the first successful mesh-fallback consume; further
     /// consumes for the same wire return `AlreadyConsumed`. Lazy eviction:
     /// stale entries (>= MESH_CONSUMED_RETAIN old) are pruned on every
@@ -94,7 +94,7 @@ pub struct PickupTokenIssuer {
 }
 
 impl PickupTokenIssuer {
-    /// Production constructor — reads (or generates on first run) the
+    /// Production constructor - reads (or generates on first run) the
     /// persistent HMAC key from `<tentaflow_home>/keys/pickup_token.key`,
     /// uses the default TTL, and spawns the background sweeper on the
     /// current tokio runtime.
@@ -144,7 +144,7 @@ impl PickupTokenIssuer {
         state.current = new_key;
     }
 
-    /// Background cleanup. Detached — if the runtime is single-threaded the
+    /// Background cleanup. Detached - if the runtime is single-threaded the
     /// task still runs on driver wake-ups; if the runtime shuts down the
     /// `Arc<DashMap>` simply drops with the rest of the issuer state.
     fn spawn_sweeper(&self) {
@@ -153,7 +153,7 @@ impl PickupTokenIssuer {
         // under the main tokio runtime (`run_async` path), so the panic is a
         // configuration bug not a runtime hazard. Wrap in `try_spawn`-style
         // guard: check via `Handle::try_current` and only spawn if a runtime
-        // is available — keeps non-tokio tests from blowing up.
+        // is available - keeps non-tokio tests from blowing up.
         if tokio::runtime::Handle::try_current().is_ok() {
             tokio::spawn(async move {
                 loop {
@@ -192,7 +192,7 @@ impl PickupTokenIssuer {
     /// Snapshot the signing key state for mesh advertise (F1b P3.B). Returns
     /// the current key and, if the rotation grace window is still open, the
     /// previous key plus its absolute unix-ms expiry. Used only to push our
-    /// own keys to trust-paired peers — never used for verify.
+    /// own keys to trust-paired peers - never used for verify.
     pub fn snapshot_for_mesh(&self) -> ([u8; 32], Option<[u8; 32]>, u64) {
         let state = self.keys.read();
         let now = Instant::now();
@@ -226,7 +226,7 @@ impl PickupTokenIssuer {
     /// not burn a still-good token (which would let an attacker DoS the real
     /// recipient by forging the headers with a stolen wire string).
     pub fn verify_only(&self, wire: &str) -> Result<TokenPayload, PickupVerifyError> {
-        // Try LOCAL keys first — a hit there must satisfy the full inflight +
+        // Try LOCAL keys first - a hit there must satisfy the full inflight +
         // one-shot contract (the local issuer owns the token's lifecycle).
         let local = self.active_verify_keys();
         let local_result = parse_and_verify_multi(local.iter().map(|k| k.as_slice()), wire);
@@ -244,7 +244,7 @@ impl PickupTokenIssuer {
             debug_assert_eq!(payload, entry.payload);
             return Ok(entry.payload.clone());
         }
-        // F1b P3.B fallback — token was minted on a peer node whose HMAC key
+        // F1b P3.B fallback - token was minted on a peer node whose HMAC key
         // we mirror through the mesh key pool. Verifier-only path: we never
         // consume the one-shot bit (the issuing node owns that), but we DO
         // run expiry + signature checks so an expired or forged token still
@@ -265,8 +265,8 @@ impl PickupTokenIssuer {
     /// against a local key (current/previous window) or a peer-synced key
     /// from the mesh key pool. Caller logs the source into
     /// `frame_pickup_log.source_node_id`. To preserve constant-time HMAC
-    /// behaviour we always evaluate every candidate key — both local and
-    /// peer — before deciding which path matched.
+    /// behaviour we always evaluate every candidate key - both local and
+    /// peer - before deciding which path matched.
     pub fn verify_only_with_source(
         &self,
         wire: &str,
@@ -280,7 +280,7 @@ impl PickupTokenIssuer {
         let peer_match = parse_and_verify_multi(peer_keys.iter().map(|k| k.as_slice()), wire);
 
         if let Ok((payload, key)) = local_match {
-            // Local match wins — it owns the inflight + one-shot lifecycle.
+            // Local match wins - it owns the inflight + one-shot lifecycle.
             let entry = self
                 .inflight
                 .get(&key)
@@ -301,7 +301,7 @@ impl PickupTokenIssuer {
                     return Err(PickupVerifyError::Expired);
                 }
                 // Identify which peer's key matched. We recompute HMAC per
-                // candidate key — same constant-time helper used inside
+                // candidate key - same constant-time helper used inside
                 // `parse_and_verify_multi`. This costs ~N small HMAC
                 // computations on an already-rare path (mesh fallback only).
                 let node_id = identify_matching_peer(&peer_entries, wire)
@@ -312,14 +312,14 @@ impl PickupTokenIssuer {
         }
     }
 
-    /// F1b P3.C-2 — B-side replay protection for mesh-fallback consumes.
+    /// F1b P3.C-2 - B-side replay protection for mesh-fallback consumes.
     /// First call for a given wire token records the consume timestamp and
     /// returns `Ok(())`; every subsequent call returns
     /// `AlreadyConsumed`. Stale entries (older than `MESH_CONSUMED_RETAIN`)
     /// are pruned lazily on each call so a long-running process does not
     /// leak memory at high QPS.
     pub fn mesh_inflight_consume(&self, wire: &str) -> Result<(), PickupVerifyError> {
-        // Lazy eviction first — bounded work, only scans entries already
+        // Lazy eviction first - bounded work, only scans entries already
         // past retention so it is cheap on a healthy map.
         let cutoff = Instant::now() - MESH_CONSUMED_RETAIN;
         self.mesh_consumed.retain(|_, ts| *ts > cutoff);
@@ -333,13 +333,13 @@ impl PickupTokenIssuer {
         }
     }
 
-    /// Test/diagnostic peek — number of entries in the mesh-consumed map.
+    /// Test/diagnostic peek - number of entries in the mesh-consumed map.
     #[doc(hidden)]
     pub fn mesh_consumed_len(&self) -> usize {
         self.mesh_consumed.len()
     }
 
-    /// Test helper — force-expire mesh-consumed entries older than `age`.
+    /// Test helper - force-expire mesh-consumed entries older than `age`.
     #[doc(hidden)]
     pub fn mesh_consumed_sweep_for_tests(&self, age: Duration) {
         let cutoff = Instant::now() - age;
@@ -365,7 +365,7 @@ impl PickupTokenIssuer {
             }
             return Ok(entry.payload.clone());
         }
-        // F1b P3.B mesh fallback — see `verify_only` doc. We accept the token
+        // F1b P3.B mesh fallback - see `verify_only` doc. We accept the token
         // exactly once per local pickup call, but we do not (cannot) enforce
         // the one-shot bit globally: the issuing node owns the inflight map.
         let peer_keys = crate::services::mesh_keys::mesh_key_pool()
@@ -387,13 +387,13 @@ impl PickupTokenIssuer {
         self.inflight.remove(wire);
     }
 
-    /// Test/diagnostic peek — not used in production.
+    /// Test/diagnostic peek - not used in production.
     #[doc(hidden)]
     pub fn inflight_len(&self) -> usize {
         self.inflight.len()
     }
 
-    /// Test helper — runs one sweep synchronously.
+    /// Test helper - runs one sweep synchronously.
     #[doc(hidden)]
     pub fn sweep_now(&self, retain_for: Duration) {
         sweep(&self.inflight, retain_for);
@@ -406,7 +406,7 @@ impl Default for PickupTokenIssuer {
     }
 }
 
-/// Find which peer's HMAC key signs `wire`'s payload — used to attach a
+/// Find which peer's HMAC key signs `wire`'s payload - used to attach a
 /// `Peer(node_id)` provenance tag to a successful mesh-fallback verify. The
 /// HMAC has already been validated by `parse_and_verify_multi`; this pass
 /// runs constant-time comparisons against every candidate key to avoid a
@@ -431,7 +431,7 @@ fn identify_matching_peer(peer_entries: &[(String, [u8; 32])], wire: &str) -> Op
 }
 
 /// Current Unix timestamp in milliseconds. We use `SystemTime` so expiry
-/// comparisons survive process restarts within the same wall clock window —
+/// comparisons survive process restarts within the same wall clock window -
 /// `Instant` would be monotonic-only.
 fn now_unix_ms() -> u64 {
     SystemTime::now()
@@ -490,7 +490,7 @@ mod tests {
 
     #[test]
     fn unknown_but_valid_signature_rejected() {
-        // Sign with the same key but never insert into the inflight map —
+        // Sign with the same key but never insert into the inflight map -
         // emulates server restart: the wire is HMAC-valid but the inflight
         // table no longer has the entry.
         let i = issuer();
@@ -513,7 +513,7 @@ mod tests {
         // Issue a token from issuer A (loaded from disk path X), drop A,
         // recreate issuer B (loaded from same path X) and verify the token
         // still validates. Inflight map is process-local so we mint a fresh
-        // payload through the second issuer using the SAME loaded key —
+        // payload through the second issuer using the SAME loaded key -
         // this proves the on-disk key persisted byte-for-byte across the
         // recreate.
         let td = tempfile::TempDir::new().unwrap();

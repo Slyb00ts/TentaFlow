@@ -3,8 +3,8 @@
 //! sees one person's data.
 //!
 //! The rules read the PRIMARY reporting line only (`Snapshot::manager_of` and
-//! `is_subordinate_of(.., SeatScope::Primary)`): a functional line — a matrix
-//! manager — never grants a view. The check is the single source; the two
+//! `is_subordinate_of(.., SeatScope::Primary)`): a functional line - a matrix
+//! manager - never grants a view. The check is the single source; the two
 //! views are built by asking it, and a test holds them equal to it.
 //!
 //! Not modeled yet: a project manager (only within the project) and the board

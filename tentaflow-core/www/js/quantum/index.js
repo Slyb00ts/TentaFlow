@@ -1,8 +1,8 @@
-// ===== File: index.js — lazy loader and typed facade over the TentaQuant wasm simulator =====
+// ===== File: index.js - lazy loader and typed facade over the TentaQuant wasm simulator =====
 //
 // The browser tier (T0) of TentaQuant: the same OpenQASM 3 front end, circuit IR
 // and state-vector simulator Core runs, compiled to wasm32. The glue is served
-// from the dashboard's own origin and nowhere else — no CDN — and nothing loads
+// from the dashboard's own origin and nowhere else - no CDN - and nothing loads
 // until something asks for it, because it is ~900 KB of wasm that only the
 // circuit Studio and the run view need.
 //
@@ -14,7 +14,7 @@
 // Values crossing the boundary follow two rules: anything sized 2^n (amplitudes,
 // probabilities) arrives as a `Float64Array`, amplitudes interleaved
 // `[re0, im0, re1, im1, ...]`; everything else arrives as a plain object whose
-// fields are camelCase in both directions — the options going in, the IR, the
+// fields are camelCase in both directions - the options going in, the IR, the
 // run result and every keyframe field coming back.
 
 import { initWithFallback } from '../wasm-fallback.js';
@@ -87,7 +87,7 @@ function guard(call) {
  * Parse OpenQASM 3.
  *
  * Returns `{status: 'parsed', circuit, numQubits, numClbits, isClifford}` or
- * `{status: 'rejected', errors: [{kind, message, line, column}]}` — a rejected
+ * `{status: 'rejected', errors: [{kind, message, line, column}]}` - a rejected
  * program is the normal case while someone is typing, not an exception. The
  * circuit is the IR (`numQubits`, `numClbits`, `qubitRegisters`,
  * `clbitRegisters`, `ops`), which every other call here takes back verbatim.
@@ -100,14 +100,14 @@ export async function parse(source, inputs) {
   return JSON.parse(guard(() => wasm.parse(source, inputs ? JSON.stringify(inputs) : undefined)));
 }
 
-/** Canonical OpenQASM 3 of an IR circuit — the round-trip partner of `parse`. */
+/** Canonical OpenQASM 3 of an IR circuit - the round-trip partner of `parse`. */
 export async function toQasm3(circuit) {
   const wasm = await load();
   return guard(() => wasm.toQasm3(JSON.stringify(circuit)));
 }
 
 /**
- * Qiskit program that rebuilds an IR circuit — the second textual export the
+ * Qiskit program that rebuilds an IR circuit - the second textual export the
  * Studio offers beside the canonical OpenQASM 3. Rendered by the same crate
  * function a node uses, so the two tiers export the same program.
  */
@@ -137,7 +137,7 @@ export async function isClifford(circuit) {
  * @returns {Promise<{method: string, isClifford: boolean, numQubits: number,
  *   numClbits: number, shots: number, counts: ?Object<string, number>,
  *   state: ?Float64Array, probs: ?Float64Array, stateReason: ?string}>}
- *   `stateReason` explains why a requested state is absent — a measured circuit
+ *   `stateReason` explains why a requested state is absent - a measured circuit
  *   has no single state vector; step through it instead.
  */
 export async function simulate(circuit, options) {
@@ -213,7 +213,7 @@ export class QuantumSimulator {
 
   /**
    * The state after the fraction `t` of the PENDING operation, without
-   * consuming it — the frames the time slider draws between two gates.
+   * consuming it - the frames the time slider draws between two gates.
    * @param {number} t
    * @returns {Float64Array} interleaved `[re, im]`
    */
@@ -239,7 +239,7 @@ export class QuantumSimulator {
 
   /**
    * The Bloch vector `[x, y, z]` of one qubit, served from the same cached pass
-   * as `blochVectors` — cheap to repeat, but `blochVectors` says the intent.
+   * as `blochVectors` - cheap to repeat, but `blochVectors` says the intent.
    * @returns {Float64Array} three numbers
    */
   bloch(qubit) { return this.#call((s) => s.bloch(qubit)); }
@@ -266,7 +266,7 @@ export class QuantumSimulator {
   }
 
   /**
-   * Sample the CURRENT state without collapsing it — the live histogram of the
+   * Sample the CURRENT state without collapsing it - the live histogram of the
    * run view. Keys name qubits, bit 0 rightmost.
    * @param {number} shots
    * @param {number} [seed] defaults to the simulator's seed

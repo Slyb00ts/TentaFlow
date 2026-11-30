@@ -1,4 +1,4 @@
-// ===== File: parse/mod.rs — OpenQASM 3 front end: subset validation and entry point =====
+// ===== File: parse/mod.rs - OpenQASM 3 front end: subset validation and entry point =====
 
 mod lower;
 

@@ -1,5 +1,5 @@
 # =============================================================================
-# File: Dockerfile — isolated test-runner image (pytest/Playwright/Locust).
+# File: Dockerfile - isolated test-runner image (pytest/Playwright/Locust).
 # Example (context = project root):
 #   docker build -f tentaflow-containers/tools/docker/test-runner/Dockerfile -t tentaflow-test-runner .
 # =============================================================================

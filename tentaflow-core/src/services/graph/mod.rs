@@ -1,4 +1,4 @@
-// ===== Plik: services/graph/mod.rs — wbudowana baza grafowa (CozoDB) =====
+// ===== Plik: services/graph/mod.rs - wbudowana baza grafowa (CozoDB) =====
 //
 // Per-addon per-collection grafy oparte o embedded CozoDB (jeden plik Cozo na
 // kolekcję, trwały na dysku). API dla addona dochodzi w slice B1

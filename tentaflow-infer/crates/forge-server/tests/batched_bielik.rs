@@ -1,4 +1,4 @@
-// ===== File: batched_bielik.rs — golden-ids gate for the batched decode path =====
+// ===== File: batched_bielik.rs - golden-ids gate for the batched decode path =====
 // Ignored by default (needs a CUDA GPU + the local Bielik NVFP4 snapshot).
 // Proves the continuous-batching forward pass reproduces the canonical Bielik
 // greedy stream: (a) a single-sequence batch matches the golden ids exactly and

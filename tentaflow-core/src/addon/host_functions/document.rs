@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: addon/host_functions/document.rs
-// Opis: Host functions document/blob store (RAG E1.3) — per-instancja magazyn
+// Opis: Host functions document/blob store (RAG E1.3) - per-instancja magazyn
 //       wgranych przez użytkownika plików (PDF/obraz, często > limit KV 1MB).
-//       KV (`storage_*`) ma sufit 1MB — za mało na surowy dokument. Tu addon
-//       wgrywa plik KAWAŁKAMI (chunked, bajty osobnym ptr/len — NIE base64 w
+//       KV (`storage_*`) ma sufit 1MB - za mało na surowy dokument. Tu addon
+//       wgrywa plik KAWAŁKAMI (chunked, bajty osobnym ptr/len - NIE base64 w
 //       CBOR), odczytuje go kawałkami i kasuje. Plik przechowywany w osobnym
 //       per-instance `FileBlobStore`-podobnym sharded layout pod katalogiem
 //       danych instancji; rejestr (doc_id → sha/mime/size) w dedykowanym
@@ -15,17 +15,17 @@
 // Twarde limity bajtów/uploadów + GC porzuconych partiali przy każdym `put`
 // chronią przed OOM/DoS. Finalizacja hashuje plik strumieniowo (bloki) i robi
 // atomic rename do content-addressed bloba. Odczyt `get` robi seek do offsetu
-// kawałka i czyta tylko `chunk_len` bajtów — NIE ładuje całego pliku.
+// kawałka i czyta tylko `chunk_len` bajtów - NIE ładuje całego pliku.
 //
 // Izolacja per instancja: katalog `<addon_data_dir>/documents/` jest unikalny
 // dla każdej zainstalowanej instancji (instalator nadaje każdej instancji własny
-// unikalny `addon_id` — patrz lifecycle::unique_instance_id), więc dwie
+// unikalny `addon_id` - patrz lifecycle::unique_instance_id), więc dwie
 // instancje tego samego pakietu mają fizycznie rozdzielone pliki ORAZ osobny
-// rejestr. Addon NIE może zderefować cudzego `doc_id` — rejestr widzi tylko
+// rejestr. Addon NIE może zderefować cudzego `doc_id` - rejestr widzi tylko
 // dokumenty tej instancji. Uninstall kasuje cały `addon_data_dir`, więc pliki +
 // rejestr znikają (patrz lifecycle::uninstall_instance).
 // Uprawnienia: "document.read" (get/list), "document.write" (put/delete).
-// Audit RiskClass::B — dokumenty mogą nieść dane regulowane.
+// Audit RiskClass::B - dokumenty mogą nieść dane regulowane.
 // =============================================================================
 
 use std::collections::HashMap;
@@ -66,23 +66,23 @@ pub const DOCUMENT_CHUNK_BYTES: usize = 256 * 1024;
 /// alokacji jednym wywołaniem. 8 MiB = sufit `ServiceCall`.
 const MAX_PUT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 
-/// Maksymalna liczba kawałków jednego dokumentu — twardy limit przeciw
+/// Maksymalna liczba kawałków jednego dokumentu - twardy limit przeciw
 /// nieograniczonej akumulacji (DoS przez `total_chunks = u32::MAX`).
 const MAX_TOTAL_CHUNKS: u32 = 100_000;
 
-/// Maksymalna liczba dokumentów per instancja — guard przed zalaniem rejestru.
+/// Maksymalna liczba dokumentów per instancja - guard przed zalaniem rejestru.
 const MAX_DOCUMENTS_PER_INSTANCE: i64 = 10_000;
 
-/// Maksymalna długość `mime` (sanity, nie ozdoba — trafia do rejestru).
+/// Maksymalna długość `mime` (sanity, nie ozdoba - trafia do rejestru).
 const MAX_MIME_LEN: usize = 255;
 
 /// Twardy sufit rozmiaru pojedynczego wgrywanego dokumentu (suma kawałków).
-/// Niezależny od `document_storage_mb` — chroni dysk nawet gdy addon nie ma
+/// Niezależny od `document_storage_mb` - chroni dysk nawet gdy addon nie ma
 /// ustawionego limitu storage. 512 MiB.
 pub const MAX_PENDING_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Maksymalna liczba równoległych niezakończonych uploadów na instancję.
-/// Każdy pending trzyma otwarty plik partial — guard przed wyczerpaniem
+/// Każdy pending trzyma otwarty plik partial - guard przed wyczerpaniem
 /// deskryptorów/inode przez adversarial addon otwierający tysiące uploadów.
 pub const MAX_PENDING_UPLOADS_PER_INSTANCE: usize = 8;
 
@@ -120,7 +120,7 @@ pub fn set_root_override(root: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// Zwraca katalog `documents/` instancji, tworząc go idempotentnie. Gdy
-/// override ustawiony — buduje ścieżkę ręcznie (z walidacją id); inaczej
+/// override ustawiony - buduje ścieżkę ręcznie (z walidacją id); inaczej
 /// deleguje do `addon_data_dir` (które samo waliduje + chmod 0700).
 pub fn documents_dir(org_id: &str, addon_id: &str) -> Result<PathBuf, AbiError> {
     let base = {
@@ -152,12 +152,12 @@ pub fn partial_path(dir: &Path, doc_id: &str) -> PathBuf {
 }
 
 // =============================================================================
-// Rejestr dokumentów — dedykowany SQLite per instancja
+// Rejestr dokumentów - dedykowany SQLite per instancja
 // =============================================================================
 
 /// Otwiera (tworząc idempotentnie schemat) rejestr `documents.db` instancji.
 /// Plik żyje w katalogu `documents/` instancji, więc kasuje się razem z
-/// `addon_data_dir` przy uninstall. Połączenie krótkożyjące — operacje są
+/// `addon_data_dir` przy uninstall. Połączenie krótkożyjące - operacje są
 /// rzadkie (upload/odczyt pliku), brak potrzeby pool.
 pub fn open_registry(dir: &std::path::Path) -> Result<rusqlite::Connection, AbiError> {
     let db_path = dir.join("documents.db");
@@ -184,7 +184,7 @@ pub fn open_registry(dir: &std::path::Path) -> Result<rusqlite::Connection, AbiE
         );",
     )
     .map_err(|_| AbiError::Operation)?;
-    // Legacy registries predate the provenance columns — idempotent upgrade
+    // Legacy registries predate the provenance columns - idempotent upgrade
     // (duplicate-column errors are the expected no-op on fresh schemas).
     let _ = conn.execute_batch("ALTER TABLE documents ADD COLUMN source TEXT NOT NULL DEFAULT ''");
     let _ = conn.execute_batch(
@@ -196,7 +196,7 @@ pub fn open_registry(dir: &std::path::Path) -> Result<rusqlite::Connection, AbiE
 /// True when the document is a microphone capture uploaded by ANOTHER user.
 /// Mic recordings are personal: `document_get`/`document_delete`/`document_list`
 /// hide them from every caller except the uploader, even within one addon
-/// instance — a doc_ref smuggled through UI action params must not let user B
+/// instance - a doc_ref smuggled through UI action params must not let user B
 /// read user A's voice. Documents without the `audio_capture` marker keep the
 /// instance-wide visibility (FileInput uploads, addon-generated blobs).
 fn capture_hidden_from_caller(source: &str, uploader: &str, caller_user: Option<&str>) -> bool {
@@ -204,7 +204,7 @@ fn capture_hidden_from_caller(source: &str, uploader: &str, caller_user: Option<
 }
 
 /// Sharded ścieżka pliku w obrębie per-instance roota: `<dir>/blobs/<sha[0:2]>/
-/// <sha[2:4]>/<sha>.bin`. Content-addressed WEWNĄTRZ instancji — dwa identyczne
+/// <sha[2:4]>/<sha>.bin`. Content-addressed WEWNĄTRZ instancji - dwa identyczne
 /// pliki tej samej instancji deduplikują się, ale izolacja jest strukturalna
 /// (osobny root per instancja), więc dedup nie przecieka między właścicielami.
 pub fn blob_path(dir: &std::path::Path, sha256: &str) -> PathBuf {
@@ -219,7 +219,7 @@ pub fn blob_path(dir: &std::path::Path, sha256: &str) -> PathBuf {
 /// który pobiera bajty PO STRONIE HOSTA (zamiast strumieniować je przez ABI z
 /// addona, jak robi `run_ingest_pipeline` przez `document_get`), żeby zseedować
 /// binarny envelope flow-ingestu. Reużywa DOKŁADNIE tę samą warstwę co
-/// `document_get_v1` (rejestr instancji + content-addressed blob) — jeden store,
+/// `document_get_v1` (rejestr instancji + content-addressed blob) - jeden store,
 /// żaden obcy `doc_id` nie jest osiągalny (rejestr widzi tylko dokumenty tej
 /// instancji). `NotFound` gdy wiersza nie ma; `Operation` przy błędzie I/O.
 /// Mutex instancji wzajemnie wyklucza odczyt z równoległym `delete` (czytelnik
@@ -246,7 +246,7 @@ pub fn read_full_document(
         )
         .ok();
     let (sha256, mime, size_bytes, source, uploader) = row.ok_or(AbiError::NotFound)?;
-    // Same per-user rule as document_get_v1 — the ingest path must not become
+    // Same per-user rule as document_get_v1 - the ingest path must not become
     // a side door into another user's microphone capture.
     if capture_hidden_from_caller(&source, &uploader, caller_user) {
         return Err(AbiError::NotFound);
@@ -260,10 +260,10 @@ pub fn read_full_document(
 }
 
 // =============================================================================
-// Stan pending uploadów — TYLKO metadane (bajty leżą na dysku w partialu)
+// Stan pending uploadów - TYLKO metadane (bajty leżą na dysku w partialu)
 // =============================================================================
 
-/// Stan jednego niezakończonego uploadu. Bajty NIE są tu trzymane — leżą w
+/// Stan jednego niezakończonego uploadu. Bajty NIE są tu trzymane - leżą w
 /// pliku partial; tu jest tylko offset/postęp + znacznik aktywności dla GC.
 struct PendingUpload {
     /// Ścieżka pliku partial (`documents/tmp/<doc_id>.partial`).
@@ -274,11 +274,11 @@ struct PendingUpload {
     next_index: u32,
     /// Bajty dopisane dotąd (rośnie z każdym kawałkiem).
     bytes_so_far: u64,
-    /// Unix-ts ostatniej aktywności — podstawa GC (kasuj starsze niż TTL).
+    /// Unix-ts ostatniej aktywności - podstawa GC (kasuj starsze niż TTL).
     last_activity: u64,
 }
 
-/// Klucz pending uploadu: (org_id, addon_id, doc_id) — instancja izolowana
+/// Klucz pending uploadu: (org_id, addon_id, doc_id) - instancja izolowana
 /// przez `addon_id`.
 type PendingKey = (String, String, String);
 type PendingMap = HashMap<PendingKey, PendingUpload>;
@@ -296,7 +296,7 @@ fn now_unix() -> u64 {
 }
 
 // =============================================================================
-// Serializacja per-instancja — strukturalne kasowanie wyścigów
+// Serializacja per-instancja - strukturalne kasowanie wyścigów
 // =============================================================================
 
 /// Rejestr muteksów per instancja: klucz `(org_id, addon_id)`. Sekcje krytyczne
@@ -323,7 +323,7 @@ fn instance_lock(org_id: &str, addon_id: &str) -> Arc<Mutex<()>> {
 /// (`lifecycle::uninstall_instance`), żeby `instance_locks()` nie rosło w
 /// nieskończoność dla nieistniejących już instancji (Bug 3). Wpis to mały
 /// `Arc<Mutex<()>>`; gdy jakaś operacja akurat trzyma `Arc` (mało prawdopodobne
-/// w trakcie uninstall — instancja jest usuwana), jej guard żyje dalej na
+/// w trakcie uninstall - instancja jest usuwana), jej guard żyje dalej na
 /// własnym `Arc`, a nowy `instance_lock` po skasowaniu utworzy świeży wpis.
 pub fn forget_instance_lock(org_id: &str, addon_id: &str) {
     instance_locks().remove(&(org_id.to_string(), addon_id.to_string()));
@@ -373,12 +373,12 @@ fn pending_count_for_instance(map: &PendingMap, org_id: &str, addon_id: &str) ->
 /// Czyści osierocone pliki tymczasowe dla danego katalogu instancji (best-effort).
 /// Usuwa: (1) pliki `*.partial`, których pending nie ma już w mapie (po restarcie
 /// proces stracił stan pending, ale partiale mogły zostać na dysku); (2) stare
-/// pliki `*.finalizing` starsze niż `PENDING_TTL_SECS` wg mtime — `.finalizing`
+/// pliki `*.finalizing` starsze niż `PENDING_TTL_SECS` wg mtime - `.finalizing`
 /// powstaje przy renamie `partial→finalizing` PRZED slow-hashem i publikacją
 /// bloba, więc crash w tym oknie zostawia osierocony `.finalizing` na zawsze
 /// (GC partiali go nie widzi, bo to nie `*.partial`) (Bug 2). `.finalizing`
 /// aktywnej finalizacji ma świeży mtime i żyje pod mutexem instancji, więc próg
-/// wieku NIE rusza pliku trwającej publikacji — tylko ten po crashu. Bezpieczne:
+/// wieku NIE rusza pliku trwającej publikacji - tylko ten po crashu. Bezpieczne:
 /// to dane tymczasowe, finalny blob ma już osobną content-addressed ścieżkę.
 /// Wołane raz na (org, addon) w procesie z `put` (`purge_orphans_once`, pod
 /// mutexem instancji) oraz dostępne do wołania ze startu/uninstall.
@@ -408,7 +408,7 @@ pub fn purge_orphan_partials(dir: &Path) {
 
 /// Czy `.finalizing` jest osierocony po crashu (mtime starszy niż TTL). Aktywna
 /// finalizacja trzyma mutex instancji i właśnie zrenamowała plik, więc jego mtime
-/// jest świeży — próg wieku chroni trwającą publikację przed skasowaniem. Gdy
+/// jest świeży - próg wieku chroni trwającą publikację przed skasowaniem. Gdy
 /// mtime nieczytelny, zachowujemy plik (zwracamy false, fail-safe).
 fn finalizing_is_stale(path: &Path, now: u64) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
@@ -426,7 +426,7 @@ fn finalizing_is_stale(path: &Path, now: u64) -> bool {
 
 /// Zbiór katalogów instancji już raz wyczyszczonych z osieroconych partiali w
 /// TYM procesie. Pierwszy `put` instancji po starcie kasuje partiale pozostałe
-/// po poprzednim procesie (crash w trakcie uploadu) — GC startowe.
+/// po poprzednim procesie (crash w trakcie uploadu) - GC startowe.
 fn purged_dirs() -> &'static Mutex<std::collections::HashSet<PathBuf>> {
     static SET: OnceLock<Mutex<std::collections::HashSet<PathBuf>>> = OnceLock::new();
     SET.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
@@ -493,7 +493,7 @@ pub fn current_storage_bytes(conn: &rusqlite::Connection) -> i64 {
 /// Limit `document_storage_mb` dla addona z `addon_resource_limits` (globalna DB
 /// core, nie rejestr). `0` = brak limitu. Bierze `&DbPool` wprost, więc ten sam
 /// helper obsługuje ścieżkę WASM (`AddonState.db`) i host/dispatch (`AppState.db`)
-/// — jeden punkt prawdy o limicie storage dla document store.
+/// - jeden punkt prawdy o limicie storage dla document store.
 pub fn document_storage_limit_mb(db: &crate::db::DbPool, addon_id: &str) -> i64 {
     match db.read() {
         Ok(conn) => conn
@@ -596,7 +596,7 @@ pub fn commit_document_row(
 }
 
 /// Egzekucja wstępnej rezerwacji quoty na PIERWSZYM kawałku (chunk 0). Znamy już
-/// `total_chunks`, ale nie finalny rozmiar — szacujemy MINIMALNY projektowany
+/// `total_chunks`, ale nie finalny rozmiar - szacujemy MINIMALNY projektowany
 /// rozmiar jako bieżący narastający + bajty pierwszego kawałka, a górny pułap
 /// liczby dokumentów sprawdzamy od razu. Twarde, tanie odrzucenie zanim zaczniemy
 /// pisać wielomegabajtowy partial. Pełna egzekucja i tak jest atomowa przy
@@ -647,7 +647,7 @@ enum PutOutcome {
 
 /// Rozpoczyna nowy upload (chunk-0): limity instancji/globalne + rezerwacja
 /// quoty + utworzenie świeżego partiala i wpisu pending. Wołane TYLKO gdy nie
-/// ma już świeżego pending dla `acc_key` (C) — pod mutexem instancji.
+/// ma już świeżego pending dla `acc_key` (C) - pod mutexem instancji.
 #[allow(clippy::too_many_arguments)]
 fn start_new_upload(
     map: &mut PendingMap,
@@ -681,7 +681,7 @@ fn start_new_upload(
         Err(_) => return Err(("registry_open_failed", AbiError::Operation)),
         Ok(()) => {}
     }
-    // Świeży partial — truncate ewentualnego osieroconego pliku.
+    // Świeży partial - truncate ewentualnego osieroconego pliku.
     let mut f = std::fs::File::create(part_path)
         .map_err(|_| ("partial_create_failed", AbiError::Operation))?;
     if f.write_all(chunk).is_err() {
@@ -798,11 +798,11 @@ fn finalize_partial(
 /// Wynik akceptacji fragmentu uploadu po stronie hosta (panel UI, nie WASM).
 #[derive(Debug)]
 pub enum HostUploadOutcome {
-    /// Fragment zbuforowany — czekamy na kolejne. `doc_id` jest stabilny dla
+    /// Fragment zbuforowany - czekamy na kolejne. `doc_id` jest stabilny dla
     /// całego uploadu (generowany na chunk-0), zwracamy go żeby klient mógł go
     /// powtarzać w polach (spójność akumulatora).
     Buffered { doc_id: String },
-    /// Ostatni fragment przyjęty i sfinalizowany — `doc_ref` to id bloba w
+    /// Ostatni fragment przyjęty i sfinalizowany - `doc_ref` to id bloba w
     /// document store instancji (czytelny przez `document_get`/`ingest_document`).
     Finalized { doc_ref: String, size_bytes: u64 },
 }
@@ -811,12 +811,12 @@ pub enum HostUploadOutcome {
 /// store instancji `addon_id`. Reużywa DOKŁADNIE tę samą warstwę co
 /// `document_put_v1` (akumulator partiali na dysku, mutex instancji, finalizacja
 /// blob-przed-wierszem), więc upload z panelu i odczyt addona przez
-/// `document_get_v1` współdzielą jeden store i jedną serializację — zero
+/// `document_get_v1` współdzielą jeden store i jedną serializację - zero
 /// duplikacji zapisu blobów.
 ///
 /// Izolacja: wołający (handler dispatch) MUSI przekazać `org_id` z
 /// UWIERZYTELNIONEJ sesji oraz zwalidowane `addon_id` (własność instancji). Tu
-/// `org_id`/`addon_id` wyznaczają fizyczny katalog store — nie ma sposobu, by
+/// `org_id`/`addon_id` wyznaczają fizyczny katalog store - nie ma sposobu, by
 /// dosięgnąć cudzego store. `seq` jest sekwencją monotoniczną 0..total_chunks;
 /// `upload_id` izoluje równoległe uploady tej samej instancji.
 ///
@@ -848,7 +848,7 @@ pub fn accept_upload_chunk_host(
         return Err(("chunk_too_large", AbiError::PayloadTooLarge));
     }
 
-    // doc_id deterministyczny z upload_id — stabilny przez cały upload i unikalny
+    // doc_id deterministyczny z upload_id - stabilny przez cały upload i unikalny
     // per równoległy upload tej samej instancji. Walidacja jako segment ścieżki.
     let doc_id = format!("up-{}", sanitize_upload_id(upload_id));
     if validate_doc_id(&doc_id).is_err() {
@@ -982,7 +982,7 @@ pub fn accept_upload_chunk_host(
 
 /// Mapuje surowy `upload_id` (klient, dowolny string) na bezpieczny segment
 /// (małe litery/cyfry/myślnik), bez `..`/`/`. Walidacja końcowa i tak w
-/// `validate_doc_id` — to redukcja typowego UUID/`up-...` do dozwolonego alfabetu.
+/// `validate_doc_id` - to redukcja typowego UUID/`up-...` do dozwolonego alfabetu.
 fn sanitize_upload_id(upload_id: &str) -> String {
     upload_id
         .chars()
@@ -1173,11 +1173,11 @@ pub fn document_put_v1(
     }
     // Serializacja per-instancja: cały put (sweep GC, akceptacja chunku,
     // finalizacja) trzyma mutex instancji, więc GC/finalize/delete/chunk-0 nie
-    // wejdą równolegle — strukturalne kasowanie wyścigów (A/C/D).
+    // wejdą równolegle - strukturalne kasowanie wyścigów (A/C/D).
     let inst_lock = instance_lock(&org_id, &addon_id);
     let _inst_guard = inst_lock.lock().unwrap_or_else(|e| e.into_inner());
 
-    // GC porzuconych partiali pod mutexem instancji — sweep tani (tylko metadane).
+    // GC porzuconych partiali pod mutexem instancji - sweep tani (tylko metadane).
     sweep_abandoned_pending();
     // GC startowe: kasuj partiale osierocone przez poprzedni proces (raz/dir).
     purge_orphans_once(&dir);
@@ -1202,7 +1202,7 @@ pub fn document_put_v1(
             if existing_fresh {
                 Err(("upload_already_in_progress", AbiError::Operation))
             } else if let Some(stale) = map.remove(&acc_key) {
-                // Pending przeterminowany — sprzątnij stary partial przed nowym.
+                // Pending przeterminowany - sprzątnij stary partial przed nowym.
                 let _ = std::fs::remove_file(&stale.path);
                 start_new_upload(
                     &mut map,
@@ -1422,7 +1422,7 @@ pub fn document_put_v1(
 }
 
 /// Kasuje opublikowany blob TYLKO gdy żaden wiersz rejestru nie referuje tego
-/// sha. Wołane gdy commit wiersza padł po publikacji bloba — content-addressed
+/// sha. Wołane gdy commit wiersza padł po publikacji bloba - content-addressed
 /// blob bez referencji jest osierocony i bezpieczny do usunięcia, ale jeśli inny
 /// `doc_id` ma to samo sha (dedup), NIE wolno go ruszać. Best-effort.
 fn cleanup_unreferenced_blob(conn: &rusqlite::Connection, dir: &Path, sha256: &str) {
@@ -1438,7 +1438,7 @@ fn cleanup_unreferenced_blob(conn: &rusqlite::Connection, dir: &Path, sha256: &s
     }
 }
 
-/// Strumieniowy sha256 pliku — czyta blokami `HASH_BLOCK_BYTES`, nie ładuje
+/// Strumieniowy sha256 pliku - czyta blokami `HASH_BLOCK_BYTES`, nie ładuje
 /// całego pliku do pamięci. Zwraca hex sha256.
 pub fn hash_file_streaming(path: &Path) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
@@ -1464,7 +1464,7 @@ pub fn hash_file_streaming(path: &Path) -> std::io::Result<String> {
 /// Czyta kawałek `chunk_index` dokumentu `doc_id` przez SEEK do offsetu kawałka
 /// (NIE ładuje całego pliku ani nie re-hashuje per chunk). Bajty kawałka idą do
 /// `blob_out_ptr`, metadane (`DocumentGetMeta`) do `meta_out_ptr`. Gdy
-/// `blob_out_cap` za mały — `OutputBufferTooSmall` i NIE zapisuje metadanych.
+/// `blob_out_cap` za mały - `OutputBufferTooSmall` i NIE zapisuje metadanych.
 #[allow(clippy::too_many_arguments)]
 pub fn document_get_v1(
     mut caller: WasmCaller<'_, AddonState>,
@@ -1626,7 +1626,7 @@ pub fn document_get_v1(
     }
 
     // Seek do offsetu kawałka, czytaj TYLKO chunk_len bajtów. sha zweryfikowane
-    // przy zapisie — przy odczycie ufamy (zero re-hash per chunk).
+    // przy zapisie - przy odczycie ufamy (zero re-hash per chunk).
     let path = blob_path(&dir, &sha256);
     let start = input.chunk_index as u64 * DOCUMENT_CHUNK_BYTES as u64;
     let want =
@@ -1649,7 +1649,7 @@ pub fn document_get_v1(
         return AbiError::Operation.as_i32();
     }
 
-    // Najpierw zapisz bajty kawałka. Gdy bufor za mały — zwróć required size i
+    // Najpierw zapisz bajty kawałka. Gdy bufor za mały - zwróć required size i
     // NIE pisz metadanych (addon realokuje i ponawia).
     let blob_code = write_output_with_retry_semantics(
         &memory,
@@ -1730,9 +1730,9 @@ pub fn document_get_v1(
 /// ABI: (input_ptr, input_len, out_ptr, out_cap, out_len_ptr) -> i32
 ///
 /// Kasuje plik + wpis rejestru dla `doc_id`. Tylko własne dokumenty (rejestr
-/// scoped do instancji). Idempotentny — nieistniejący `doc_id` → removed=false.
+/// scoped do instancji). Idempotentny - nieistniejący `doc_id` → removed=false.
 /// Kolejność: najpierw plik (gdy nie jest już referowany przez inny doc_id), a
-/// dopiero potem wiersz rejestru — błąd kasowania pliku przerywa operację
+/// dopiero potem wiersz rejestru - błąd kasowania pliku przerywa operację
 /// (zwraca błąd) zamiast po cichu zostawić drift plik↔rejestr.
 pub fn document_delete_v1(
     mut caller: WasmCaller<'_, AddonState>,
@@ -1901,7 +1901,7 @@ pub fn document_delete_v1(
 
     // Transakcyjnie (pod mutexem instancji): ref-check + DELETE wiersza, a DOPIERO
     // POTEM unlink bloba. Kolejność „wiersz przed plikiem" gwarantuje, że czytelnik
-    // bez wiersza dostaje NotFound (nie dangling) — nigdy nie ma okna, w którym
+    // bez wiersza dostaje NotFound (nie dangling) - nigdy nie ma okna, w którym
     // wiersz wskazuje na już skasowany plik (E).
     let other_ref: bool = conn
         .query_row(
@@ -1928,9 +1928,9 @@ pub fn document_delete_v1(
         return AbiError::Operation.as_i32();
     }
 
-    // Wiersz usunięty — teraz unlink bloba, ale tylko gdy NIKT inny nie referuje
+    // Wiersz usunięty - teraz unlink bloba, ale tylko gdy NIKT inny nie referuje
     // tego sha (dedup wewnątrz instancji). Błąd unlinku osieroca plik (GC sprzątnie),
-    // ale rejestr jest już spójny — nie przerywamy operacji.
+    // ale rejestr jest już spójny - nie przerywamy operacji.
     if !other_ref {
         let _ = std::fs::remove_file(blob_path(&dir, &sha256));
     }
@@ -2094,7 +2094,7 @@ pub fn document_list_v1(
             ))
         });
         match rows {
-            // Cudze nagrania mikrofonu są niewidoczne na liście — ta sama
+            // Cudze nagrania mikrofonu są niewidoczne na liście - ta sama
             // reguła co w get/delete.
             Ok(it) => it
                 .filter_map(|r| r.ok())
@@ -2153,7 +2153,7 @@ pub fn document_list_v1(
 }
 
 // =============================================================================
-// Testy — operują na warstwie store BEZ wasmtime (jak vector test_api).
+// Testy - operują na warstwie store BEZ wasmtime (jak vector test_api).
 // Ćwiczą realny zapis/odczyt/izolację per instancja na tempdir (root override).
 // =============================================================================
 
@@ -2173,7 +2173,7 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    /// Override roota jest globalny — testy modyfikujące go MUSZĄ być
+    /// Override roota jest globalny - testy modyfikujące go MUSZĄ być
     /// serializowane, inaczej współbieżne testy widzą cudzy tempdir.
     fn override_lock() -> &'static std::sync::Mutex<()> {
         static LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
@@ -2216,7 +2216,7 @@ mod tests {
                 assert!(part.exists(), "partial musi istnieć w trakcie streamingu");
             }
         }
-        // Finalizacja — lustro produkcyjnej kolejności: blob PRZED wierszem.
+        // Finalizacja - lustro produkcyjnej kolejności: blob PRZED wierszem.
         let sha = finalize_publish(dir, doc_id, mime, data.len() as u64, limit_mb).unwrap();
         (doc_id.to_string(), sha)
     }
@@ -2254,7 +2254,7 @@ mod tests {
         }
     }
 
-    /// Odczyt kawałka przez seek (lustro `document_get_v1`) — NIE ładuje całości.
+    /// Odczyt kawałka przez seek (lustro `document_get_v1`) - NIE ładuje całości.
     fn get_chunk_seek(
         dir: &std::path::Path,
         doc_id: &str,
@@ -2285,7 +2285,7 @@ mod tests {
         let _g = set_root_override(Some(tmp.path().to_path_buf()));
         let dir = documents_dir("org-default", "alpha").unwrap();
 
-        // Plik > 1MB (5 × 256KiB + ogon) — niemożliwy w KV. Streaming po 256 KiB.
+        // Plik > 1MB (5 × 256KiB + ogon) - niemożliwy w KV. Streaming po 256 KiB.
         let big: Vec<u8> = (0..(1_300_000u32)).map(|i| (i % 251) as u8).collect();
         let (doc_id, sha) = stream_put(
             &dir,
@@ -2403,7 +2403,7 @@ mod tests {
         let dir = documents_dir("org-default", "alpha").unwrap();
         tmp_dir(&dir).unwrap();
 
-        // Limit 1 MB. Dwa pliki po 600 KB — transakcyjna rezerwacja musi wpuścić
+        // Limit 1 MB. Dwa pliki po 600 KB - transakcyjna rezerwacja musi wpuścić
         // dokładnie jeden i odrzucić drugi (suma 1.2 MB > 1 MB).
         let limit_mb = 1i64;
         let data = vec![7u8; 600_000];
@@ -2442,7 +2442,7 @@ mod tests {
         let used = current_storage_bytes(&conn);
         assert_eq!(
             used, 600_000,
-            "tylko jeden dokument zaksięgowany — limit nieprzekroczony"
+            "tylko jeden dokument zaksięgowany - limit nieprzekroczony"
         );
         set_root_override(None);
     }
@@ -2683,7 +2683,7 @@ mod tests {
         let dir = documents_dir("org-default", "alpha").unwrap();
         tmp_dir(&dir).unwrap();
 
-        // Wgraj partial, ale NIE finalizuj — symuluj stan w trakcie publikacji.
+        // Wgraj partial, ale NIE finalizuj - symuluj stan w trakcie publikacji.
         let data = vec![3u8; 700_000];
         let part = partial_path(&dir, "doc-pub");
         std::fs::write(&part, &data).unwrap();
@@ -2855,7 +2855,7 @@ mod tests {
                     )
                     .ok();
                 match row {
-                    None => Ok(false), // NotFound — delete wygrał wyścig, OK.
+                    None => Ok(false), // NotFound - delete wygrał wyścig, OK.
                     Some((sha, size)) => {
                         // Wiersz istnieje → blob MUSI istnieć (brak dangling).
                         let want = (size as u64).min(DOCUMENT_CHUNK_BYTES as u64) as usize;
@@ -2935,7 +2935,7 @@ mod tests {
         filetime::set_file_mtime(&stale, filetime::FileTime::from_system_time(old)).unwrap();
         assert!(stale.exists());
 
-        // Świeży `.finalizing` (aktywna finalizacja) — NIE może zostać ruszony.
+        // Świeży `.finalizing` (aktywna finalizacja) - NIE może zostać ruszony.
         let fresh = finalizing_path(&dir, "doc-active");
         std::fs::write(&fresh, b"trwajaca finalizacja").unwrap();
 
@@ -3007,7 +3007,7 @@ mod tests {
     }
 
     // =========================================================================
-    // Host-side upload (panel UI → document store) — accept_upload_chunk_host
+    // Host-side upload (panel UI → document store) - accept_upload_chunk_host
     // =========================================================================
 
     /// Host-side upload wielu fragmentów: po ostatnim fragmencie zwraca doc_ref,
@@ -3059,7 +3059,7 @@ mod tests {
         }
         let doc_ref = doc_ref.expect("doc_ref po ostatnim fragmencie");
 
-        // doc_ref czytelny przez seek (ścieżka document_get) — pełny roundtrip.
+        // doc_ref czytelny przez seek (ścieżka document_get) - pełny roundtrip.
         let mut assembled = Vec::new();
         let (_c0, total) = get_chunk_seek(&dir, &doc_ref, 0).unwrap();
         for i in 0..total as usize {
@@ -3156,19 +3156,19 @@ mod tests {
             _ => panic!("finalized"),
         };
 
-        // Inna instancja tego samego org — brak wiersza.
+        // Inna instancja tego samego org - brak wiersza.
         let other_inst = documents_dir("org-a", "beta").unwrap();
         assert!(
             get_chunk_seek(&other_inst, &doc_ref, 0).is_none(),
             "inna instancja nie widzi doc_ref"
         );
-        // Inny org, ta sama nazwa instancji — brak wiersza.
+        // Inny org, ta sama nazwa instancji - brak wiersza.
         let other_org = documents_dir("org-b", "alpha").unwrap();
         assert!(
             get_chunk_seek(&other_org, &doc_ref, 0).is_none(),
             "inny org nie widzi doc_ref"
         );
-        // Właściwa instancja — widzi.
+        // Właściwa instancja - widzi.
         let own = documents_dir("org-a", "alpha").unwrap();
         assert!(
             get_chunk_seek(&own, &doc_ref, 0).is_some(),
@@ -3229,7 +3229,7 @@ mod tests {
             _ => panic!("finalized"),
         };
 
-        // Uploader czyta swoje nagranie; inny user i kontekst systemowy — nie.
+        // Uploader czyta swoje nagranie; inny user i kontekst systemowy - nie.
         assert!(read_full_document("org-default", "alpha", &cap_ref, Some("user-a")).is_ok());
         assert_eq!(
             read_full_document("org-default", "alpha", &cap_ref, Some("user-b")),

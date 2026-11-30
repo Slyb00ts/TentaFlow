@@ -1,4 +1,4 @@
-// ===== File: code_studio/fs/mod.rs — the only filesystem a session ever touches =====
+// ===== File: code_studio/fs/mod.rs - the only filesystem a session ever touches =====
 //
 // Everything a session writes or reads goes through `SessionRoot`. There is one
 // implementation, and the agent tool, the browser upload and the mesh call all
@@ -20,7 +20,7 @@
 //      `.git` component in ANY case. Every one of those rules, including the
 //      Windows-specific ones (reserved device names, a trailing dot or space,
 //      characters Win32 cannot represent), is applied on EVERY platform and
-//      lives in `validate_component` here — one guard, so a path written on
+//      lives in `validate_component` here - one guard, so a path written on
 //      Linux cannot become a UNC path, a `\\?\` path, an alternate data stream,
 //      a device or git metadata when the same repository is opened on a Windows
 //      or macOS node, both of which resolve names case-insensitively.
@@ -38,8 +38,8 @@
 // **Preconditions are the concurrency model.** `Precondition` is checked for
 // `write`, `edit`, `remove` and `rename` alike (§13.2), because a delete that
 // races an edit is exactly as damaging as two racing edits. The identity is the
-// git blob object id — `sha1("blob <len>\0" + bytes)`, byte-identical to
-// `git hash-object` — so the same value the agent saw in a tool result is the
+// git blob object id - `sha1("blob <len>\0" + bytes)`, byte-identical to
+// `git hash-object` - so the same value the agent saw in a tool result is the
 // value that later goes into a commit built from accepted blobs (§11.5), with
 // no re-hashing under a different scheme in between.
 //
@@ -48,7 +48,7 @@
 // to reach it, and a vendored checkout or a submodule would lose its history to
 // a delete aimed at the directory above. The subtree is therefore SEARCHED for
 // git metadata before anything is unlinked, and a hit refuses the whole
-// removal — refusing mid-walk would leave the tree half deleted.
+// removal - refusing mid-walk would leave the tree half deleted.
 //
 // **What this layer deliberately does not do.** It does not read `.gitignore`:
 // a session tool that silently skipped files because of a file the agent can
@@ -109,7 +109,7 @@ const DEVICE_NAMES: [&str; 24] = [
 ];
 
 /// Is this entry git's own metadata directory? Compared case-insensitively
-/// because APFS and NTFS — both first-class targets (§21) — resolve `.GIT` to
+/// because APFS and NTFS - both first-class targets (§21) - resolve `.GIT` to
 /// `.git`, so a byte-exact comparison would guard the name on Linux only.
 pub(crate) fn is_git_metadata(name: &str) -> bool {
     name.eq_ignore_ascii_case(GIT_DIR)
@@ -117,9 +117,9 @@ pub(crate) fn is_git_metadata(name: &str) -> bool {
 
 /// Name rules that hold on EVERY platform, whichever one the request arrives
 /// on. A repository is written on one node and opened on another, so a name
-/// whose meaning changes on the way — a device on Windows, a name whose
+/// whose meaning changes on the way - a device on Windows, a name whose
 /// trailing dot or space Windows strips (`.git.` becomes `.git`), a character
-/// Win32 cannot represent — is refused where it is created rather than
+/// Win32 cannot represent - is refused where it is created rather than
 /// discovered where it does damage.
 ///
 /// This is the ONLY definition of what a path component may be called.
@@ -254,7 +254,7 @@ pub struct WriteOutcome {
 #[derive(Debug, Clone)]
 pub struct FileSlice {
     pub content: String,
-    /// Blob id of the WHOLE file, never of the returned slice — it is the value
+    /// Blob id of the WHOLE file, never of the returned slice - it is the value
     /// a later `Precondition::BlobIs` is compared against.
     pub blob_sha: String,
     pub truncated: bool,
@@ -542,7 +542,7 @@ pub const DEFAULT_WORKSPACE_DISK_BYTES: u64 = 20 * 1024 * 1024 * 1024;
 
 /// How long a measurement is reused. Every REFUSAL re-measures regardless, so
 /// this only bounds how far an ADMISSION can drift behind bytes that arrived
-/// without passing through this module — a clone, a checkout, or a build
+/// without passing through this module - a clone, a checkout, or a build
 /// running in the sandbox.
 const USAGE_TTL: Duration = Duration::from_secs(30);
 
@@ -557,7 +557,7 @@ const MAX_USAGE_DEPTH: u32 = 128;
 /// which counts the repository, the worktrees, the artifacts and whatever a
 /// command wrote, because all of them sit on the same disk the quota is about.
 ///
-/// Symlinks are never followed — a link's target may live outside the workspace
+/// Symlinks are never followed - a link's target may live outside the workspace
 /// and belongs to somebody else's quota.
 pub fn workspace_disk_usage(workspace_id: &str) -> Result<u64, FsError> {
     let root =
@@ -609,7 +609,7 @@ pub fn workspace_disk_usage(workspace_id: &str) -> Result<u64, FsError> {
 /// Last measurement of one workspace, shared by every session of it.
 struct UsageCell {
     bytes: u64,
-    /// `None` until the tree has been walked once — a zero with no measurement
+    /// `None` until the tree has been walked once - a zero with no measurement
     /// behind it would admit the first write of an already-full workspace.
     measured_at: Option<Instant>,
 }
@@ -633,8 +633,8 @@ fn usage_cell(workspace_id: &str) -> Arc<Mutex<UsageCell>> {
 
 /// The disk allowance of one workspace, and the accounting that enforces it.
 ///
-/// The cost of a write is the REAL delta — the length of what is about to be on
-/// disk minus the length of what is there now — added to a measured total, not
+/// The cost of a write is the REAL delta - the length of what is about to be on
+/// disk minus the length of what is there now - added to a measured total, not
 /// an estimate of what a request "probably" costs.
 #[derive(Debug, Clone)]
 pub struct WorkspaceQuota {
@@ -660,7 +660,7 @@ impl WorkspaceQuota {
     }
 
     /// Refuses when the workspace ALREADY holds more than it may. Used after
-    /// the operations that arrive in bulk — a clone, a checkout — where the
+    /// the operations that arrive in bulk - a clone, a checkout - where the
     /// size is not known until the bytes have landed.
     pub fn assert_within(&self) -> Result<(), FsError> {
         let cell = usage_cell(&self.workspace_id);
@@ -728,7 +728,7 @@ impl WorkspaceQuota {
         cell.bytes = cell.bytes.saturating_sub(freed);
     }
 
-    /// Drops the measurement after a change whose size is not known — a
+    /// Drops the measurement after a change whose size is not known - a
     /// recursive delete. The next admission walks the tree instead of trusting
     /// a number nobody adjusted.
     fn invalidate(&self) {
@@ -745,7 +745,7 @@ pub struct SessionRoot {
     limits: FsLimits,
     /// Present when the root belongs to a workspace, which is every session.
     /// `open` on a bare directory has no workspace to measure and therefore no
-    /// quota to enforce — it exists for server-internal roots and for tests.
+    /// quota to enforce - it exists for server-internal roots and for tests.
     quota: Option<WorkspaceQuota>,
 }
 
@@ -776,8 +776,8 @@ impl SessionRoot {
     /// Opens the worktree of a session by identity rather than by path, so the
     /// caller never has a chance to compose a directory of its own.
     ///
-    /// The disk allowance comes from the workspace's own runtime database — the
-    /// reservation the provisioning saga made on this node (§6 S1) — because
+    /// The disk allowance comes from the workspace's own runtime database - the
+    /// reservation the provisioning saga made on this node (§6 S1) - because
     /// this call is reached from the tool path, from the protocol handlers and
     /// from the mesh with nothing but two identifiers in hand, and a quota that
     /// only some of those three carried would not be a quota.
@@ -1202,7 +1202,7 @@ impl SessionRoot {
     /// buys a failed tool call. A `BlobIs` precondition is different: it asserts
     /// the file already holds specific content, so a missing parent is a real
     /// `NotFound` and must stay one. The chain is created by the same
-    /// segment-by-segment handle walk as `mkdir`, so containment is identical —
+    /// segment-by-segment handle walk as `mkdir`, so containment is identical -
     /// nothing here can follow a symlink out of the worktree.
     fn open_parent_for_write(
         &self,
@@ -1281,8 +1281,8 @@ impl SessionRoot {
     /// `None`. Run before a recursive removal starts unlinking, so a subtree
     /// holding a nested repository or a submodule is refused as a whole instead
     /// of being half deleted and then failing on the entry that must survive.
-    /// It descends the same way `remove_tree` does — handle by handle, never
-    /// through a symlink — and stops at the same depth, so it cannot approve a
+    /// It descends the same way `remove_tree` does - handle by handle, never
+    /// through a symlink - and stops at the same depth, so it cannot approve a
     /// tree deeper than the removal would walk.
     fn find_git_metadata(
         &self,
@@ -1892,7 +1892,7 @@ mod tests {
     // ----- disk quota (§13.5) ------------------------------------------
 
     /// A workspace laid out on disk, with a session worktree and a recorded
-    /// reservation — the shape `SessionRoot::open_session` expects.
+    /// reservation - the shape `SessionRoot::open_session` expects.
     struct QuotaFixture {
         _data: tempfile::TempDir,
         workspace_id: String,
@@ -1981,7 +1981,7 @@ mod tests {
             "the write was not counted"
         );
 
-        // Freeing space makes the same write fit again — the quota tracks what
+        // Freeing space makes the same write fit again - the quota tracks what
         // is really there rather than a high-water mark.
         fx.root
             .remove(&rel("first.bin"), false, Precondition::Any)
@@ -2354,7 +2354,7 @@ mod tests {
             .unwrap();
         assert!(!first.created);
 
-        // The second edit expects the CURRENT blob, not the base one — the
+        // The second edit expects the CURRENT blob, not the base one - the
         // rule the 1.2 revision got wrong (§13.2).
         let second = fixture
             .root

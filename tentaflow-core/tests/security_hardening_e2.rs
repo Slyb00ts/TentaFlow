@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/security_hardening_e2.rs
-// Purpose: Security Hardening E2 — verifies TLS 1.3 / HSTS / pickup mTLS pinning
+// Purpose: Security Hardening E2 - verifies TLS 1.3 / HSTS / pickup mTLS pinning
 //          wiring in api::mtls and api::unified_server.
 // =============================================================================
 
@@ -61,20 +61,20 @@ fn test_mtls_pickup_required_rejects_no_cert() {
 
 #[test]
 fn test_pickup_mtls_config_global_setter() {
-    // Set i odczyt globalnej konfiguracji — single-node F1a/b assumption.
+    // Set i odczyt globalnej konfiguracji - single-node F1a/b assumption.
     set_pickup_mtls_config(PickupMtlsConfig::new(
         true,
         vec![fingerprint_hex(b"test-cert")],
     ));
     let got = pickup_mtls_config();
-    // OnceLock — set jest one-shot; tylko sprawdzamy ze cos jest osadzone
+    // OnceLock - set jest one-shot; tylko sprawdzamy ze cos jest osadzone
     // (nie polegamy na konkretnej wartosci, bo inne testy moga to ustawic).
     assert!(got.pickup_required || !got.pickup_required); // tautologia: tylko ze nie panikuje
 }
 
 #[test]
 fn test_tls_config_builds_with_tls13_only() {
-    // Buduj rustls ServerConfig z TLS 1.3 only — wymaga zainstalowanego
+    // Buduj rustls ServerConfig z TLS 1.3 only - wymaga zainstalowanego
     // default crypto provider'a. Test musi sprawdzic, ze konstrukcja sie
     // udaje i ze server config nie panikuje (panicowalby gdyby kombinacja
     // version/cipher byla pusta).

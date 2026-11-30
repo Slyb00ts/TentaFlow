@@ -3,7 +3,7 @@
 # Opis: Native Python bundle dla serwisu głębi (Depth Anything V2 / ZoeDepth / MiDaS). Oba
 #       modele działają przez `transformers` `pipeline("depth-estimation")`, więc
 #       jeden server.py obsługuje wszystkie presety (MODEL = repo HF). Warianty:
-#       cuda (torch cu130) i cpu (torch CPU) — głębia działa też na CPU, wolniej.
+#       cuda (torch cu130) i cpu (torch CPU) - głębia działa też na CPU, wolniej.
 #       server.py wystawia POST /v1/depth + GET /health.
 # =============================================================================
 
@@ -25,7 +25,7 @@ gpu_memory_gb = 4
 disk_gb = 8
 platforms = ["linux-x86_64", "windows-x86_64", "macos-arm64"]
 
-# CUDA — torch+torchvision z wheelami cu130 + transformers (depth-estimation).
+# CUDA - torch+torchvision z wheelami cu130 + transformers (depth-estimation).
 [[install_variants]]
 backend = "cuda"
 extra_index = "https://download.pytorch.org/whl/cu130"
@@ -33,7 +33,7 @@ extras = ["torch==2.11.0", "torchvision==0.26.0", "transformers>=4.45", "pillow>
 env = { HF_HUB_ENABLE_HF_TRANSFER = "1" }
 install_hint = "CUDA_VISIBLE_DEVICES=0"
 
-# CPU — działa wszędzie (też macOS przez MPS z domyślnym torch); wolniejsze.
+# CPU - działa wszędzie (też macOS przez MPS z domyślnym torch); wolniejsze.
 [[install_variants]]
 backend = "cpu"
 extras = ["torch==2.11.0", "torchvision==0.26.0", "transformers>=4.45", "pillow>=12", "numpy", "fastapi==0.115.6", "uvicorn==0.34.0", "python-multipart", "accelerate", "huggingface_hub", "hf_transfer"]

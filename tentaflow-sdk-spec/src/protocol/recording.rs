@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/recording.rs — recording + frame_url host-function ABI payloads
+// File: protocol/recording.rs - recording + frame_url host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // seven recording host functions (`recording_save_snapshot`,
 // `recording_save_segment`, `recording_get_url`, `recording_get_stream`,
@@ -16,7 +16,7 @@ use minicbor::{Decode, Encode};
 // -----------------------------------------------------------------------------
 
 /// Input for `recording_save_snapshot_v1`. `retention_class` is optional on the
-/// wire — when absent the host falls back to the owning camera row's class.
+/// wire - when absent the host falls back to the owning camera row's class.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct RecordingSaveSnapshotInput {
@@ -29,7 +29,7 @@ pub struct RecordingSaveSnapshotInput {
 }
 
 /// Input for `recording_save_segment_v1`. `retention_class` is optional on the
-/// wire — when absent the host falls back to the owning camera row's class.
+/// wire - when absent the host falls back to the owning camera row's class.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct RecordingSaveSegmentInput {
@@ -41,7 +41,7 @@ pub struct RecordingSaveSegmentInput {
     pub retention_class: Option<String>,
 }
 
-/// Input carrying a single `recording_ref` — shared by `get_stream` / `purge`.
+/// Input carrying a single `recording_ref` - shared by `get_stream` / `purge`.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
 pub struct RecordingRefInput {
@@ -59,7 +59,7 @@ pub struct RecordingGetUrlInput {
     pub ttl_secs: u64,
 }
 
-/// Input for `recording_stats_v1`. `camera_id` is optional — absent means "no
+/// Input for `recording_stats_v1`. `camera_id` is optional - absent means "no
 /// filter" (aggregate across all of the addon's cameras).
 #[derive(Debug, Clone, Default, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -70,7 +70,7 @@ pub struct RecordingStatsInput {
 
 /// Input for `recording_list_v1`. `camera_id` is optional (absent = all of the
 /// addon's cameras); `limit` caps the returned rows (host clamps to a sane max).
-/// Only `kind = "segment"` per-vehicle event clips are returned — snapshots are
+/// Only `kind = "segment"` per-vehicle event clips are returned - snapshots are
 /// intentionally excluded from the browsable recordings list. The optional
 /// server-side search filters compose with AND: `date_from`/`date_to` are unix
 /// MILLISECONDS bounding `created_at`; `plate`/`adr` are case-insensitive
@@ -201,7 +201,7 @@ pub struct StatsOut {
 /// One row of `recording_list_v1`: the catalog fields a recordings browser
 /// needs to render a list and open a signed playback URL. `event_meta` is the
 /// raw JSON summary string written by the per-vehicle event recorder (plate/ADR
-/// OCR votes) — the addon parses it client-side; it is `None` for artifacts with
+/// OCR votes) - the addon parses it client-side; it is `None` for artifacts with
 /// no summary.
 #[derive(Debug, Clone, PartialEq, Encode, Decode)]
 #[cbor(map)]
@@ -360,7 +360,7 @@ mod tests {
 
     /// An OLDER encoder that only knew keys 0..5 for `RecordingListItem` must
     /// still decode into the extended struct (new `Option` fields default to
-    /// `None`) — the CBOR map keys are additive and absent maps to `None`.
+    /// `None`) - the CBOR map keys are additive and absent maps to `None`.
     #[test]
     fn recording_list_item_back_compat_missing_new_keys() {
         // Hand-build the pre-extension map: keys 0..5 only.

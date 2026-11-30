@@ -1,8 +1,8 @@
 // =============================================================================
 // File: runtime.rs
 // Purpose: Mobile runtime (iOS/Android). Runs the same node startup as the
-//          desktop binary through `tentaflow_core::bootstrap` — router,
-//          addons and native apps, mesh, unified HTTPS server — rooted in the
+//          desktop binary through `tentaflow_core::bootstrap` - router,
+//          addons and native apps, mesh, unified HTTPS server - rooted in the
 //          app sandbox, plus the mobile-only pieces: the model residency
 //          memory guard, the startup diagnostics heartbeat and the Bonjour FFI
 //          handle. No egui UI: the dashboard is served to the WebView.
@@ -97,7 +97,7 @@ pub async fn start_services(config: NodeConfig) -> Result<ServiceHandles> {
             ),
         );
         residency.clone().spawn_idle_unloader();
-        // Globalna rejestracja + handle runtime — pozwala memory guard
+        // Globalna rejestracja + handle runtime - pozwala memory guard
         // (lifecycle.on_memory_warning, wolany z watku iOS) wyladowac modele.
         tentaflow_core::services::model_residency::register_global(
             residency.clone(),
@@ -110,7 +110,7 @@ pub async fn start_services(config: NodeConfig) -> Result<ServiceHandles> {
     let addon_manager = node.start_router_and_addons()?;
     info!("Router uruchomiony");
 
-    // Heartbeat diagnostyki — co 5s zapisuje timestamp do last_alive.txt,
+    // Heartbeat diagnostyki - co 5s zapisuje timestamp do last_alive.txt,
     // zeby nastepny startup mogl rozroznic suspend od terminate.
     crate::diagnostics::spawn_heartbeat_task(data_dir.clone(), shutdown_tx.subscribe());
 
@@ -122,7 +122,7 @@ pub async fn start_services(config: NodeConfig) -> Result<ServiceHandles> {
         node.start_mesh(&addon_manager, "mobile", Some(Duration::from_secs(5)))
             .await
     };
-    // Eksponuj IrohMeshManager + tokio runtime handle do FFI — Swift
+    // Eksponuj IrohMeshManager + tokio runtime handle do FFI - Swift
     // NWBrowser bedzie karmic iroh peerami znalezionymi przez Bonjour.
     if let Some(quic_mesh) = mesh_handles.as_ref().and_then(|h| h.quic_mesh.as_ref()) {
         info!("Mesh pipeline uruchomiony");
@@ -154,7 +154,7 @@ pub fn keep(runtime: tokio::runtime::Runtime, handles: ServiceHandles) {
 /// Persists the addons' write-behind durable state now. Called when the app
 /// goes to the background: a suspended app may be killed by the system without
 /// any further callback, which would lose up to one flush interval of durable
-/// writes. Idempotent — with nothing dirty it writes nothing. Committed SQLite
+/// writes. Idempotent - with nothing dirty it writes nothing. Committed SQLite
 /// transactions need no checkpoint to survive that kill: the WAL is already on
 /// disk, so the checkpoints stay in the shutdown.
 pub fn flush_durable_state() {

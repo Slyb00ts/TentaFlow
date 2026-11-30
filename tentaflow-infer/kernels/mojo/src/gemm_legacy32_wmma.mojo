@@ -2,7 +2,7 @@
 # Plik: gemm_legacy32_wmma.mojo
 # Opis: Kafelkowany GEMM starych formatów 32-elementowych (Q4_0, Q4_1, Q5_0,
 #       Q5_1) na jednostkach macierzowych RDNA3 (WMMA). Bez niego żaden z nich
-#       nie uruchamiał się na AMD — jedyny wariant w drzewie wymagał fragmentu
+#       nie uruchamiał się na AMD - jedyny wariant w drzewie wymagał fragmentu
 #       `mma`, którego RDNA nie ma.
 # Przykład: gemm_q4_0_wmma_f16_bm256 obsługuje długi prefill bez repacku.
 # =============================================================================
@@ -16,7 +16,7 @@
 # Kolumny 0..15 leżą w MŁODSZYCH półbajtach bajtów 0..15, kolumny 16..31 w
 # starszych. Piąty bit kolumny `e` to bit `e` słowa `qh`. Kafel WMMA ma bok 16,
 # więc grupa szesnastu kolumn pokrywa równo jedną połówkę bloku i ma jednolity
-# wybór półbajtu — dlatego rozpakowanie jest bezgałęziowe.
+# wybór półbajtu - dlatego rozpakowanie jest bezgałęziowe.
 
 from std.gpu import block_dim, block_idx, thread_idx
 from std.gpu.sync import barrier
@@ -97,7 +97,7 @@ def gemm_legacy32_wmma_impl[
 
     var blocks_per_row = n_cols // BLOCK_VALUES
 
-    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks — ich wyniki
+    # Wiersze i tokeny poza zakresem czytają ostatni legalny indeks - ich wyniki
     # i tak nie są zapisywane, a zacisk trzyma odczyty w obrębie buforów.
     var x_base = InlineArray[Int, MTILE](fill=0)
     comptime for mt in range(MTILE):
@@ -110,7 +110,7 @@ def gemm_legacy32_wmma_impl[
         fill=SIMD[DType.float32, 8](0.0)
     )
 
-    # Wagi rozpakowujemy RAZ NA BLOK do LDS — inaczej każda z WAVES_M fal wzdłuż
+    # Wagi rozpakowujemy RAZ NA BLOK do LDS - inaczej każda z WAVES_M fal wzdłuż
     # tokenów dekwantyzowałaby dokładnie te same kolumny.
     comptime WEIGHT_TILE = BN * BLOCK_VALUES
     ws = stack_allocation[

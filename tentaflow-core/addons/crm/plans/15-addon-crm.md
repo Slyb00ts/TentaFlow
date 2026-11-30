@@ -1,16 +1,16 @@
-# 15 · Addon — CRM (rdzeń sprzedażowy)
+# 15 · Addon - CRM (rdzeń sprzedażowy)
 
 **Mockupy:** [C1 Daily Inbox](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c01-daily-inbox.html) · [C2 Pipeline](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c02-pipeline.html) · [C3 Deal detail](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c03-deal-detail.html) · [C4 Deal create AI](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c04-deal-create.html) · [C5/C6/C7 dashboardy] · [C8 Forecast](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c08-forecast.html) · [C9 Karta akceptacji](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c09-acceptance-card.html) · [C10 Cost refactor](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c10-cost-refactor.html) · [C11 AI chat](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c11-ai-chat.html) · [C12 Smart inbox](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c12-smart-inbox.html) · [C13 Palette](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c13-command-palette.html) · [C14 Stages](../../../../../.gstack/projects/Slyb00ts-TentaFlow/designs/crm-v1/c14-stages-settings.html)
 
 ## Cel
 
-Rdzeń sprzedażowy. Cykl życia deala (Lead → Oferta → Commit → Realizacja → Won/Lost), forecast, karty akceptacji budżetu, refakturowanie kosztów (w cooperacji z [Billing](./13-addon-billing.md)). **Centrum operacyjne handlowca** — Daily Sales Inbox to pierwszy ekran który handlowiec widzi otwierając TentaFlow.
+Rdzeń sprzedażowy. Cykl życia deala (Lead → Oferta → Commit → Realizacja → Won/Lost), forecast, karty akceptacji budżetu, refakturowanie kosztów (w cooperacji z [Billing](./13-addon-billing.md)). **Centrum operacyjne handlowca** - Daily Sales Inbox to pierwszy ekran który handlowiec widzi otwierając TentaFlow.
 
 Filozofia (z [PLAN.md](../PLAN.md) i konsultacji z codex):
-1. **Inbox > baza danych** — pierwszy ekran to lista akcji na dziś, nie lista deali
-2. **AI cichy administrator** — sygnały (`suggest`/`draft`/`act`) wpadają do tej samej kolejki co eventy biznesowe
-3. **Jeden silnik widgetów dla wszystkich ról** — handlowiec, dyrektor, zarząd na różnych query, nie 3 osobne ekrany
-4. **UI mówi „deal/oferta"** — słowo „projekt" pojawia się dopiero w fazie Realizacja
+1. **Inbox > baza danych** - pierwszy ekran to lista akcji na dziś, nie lista deali
+2. **AI cichy administrator** - sygnały (`suggest`/`draft`/`act`) wpadają do tej samej kolejki co eventy biznesowe
+3. **Jeden silnik widgetów dla wszystkich ról** - handlowiec, dyrektor, zarząd na różnych query, nie 3 osobne ekrany
+4. **UI mówi „deal/oferta"** - słowo „projekt" pojawia się dopiero w fazie Realizacja
 
 ## Domeny i encje
 
@@ -19,12 +19,12 @@ Filozofia (z [PLAN.md](../PLAN.md) i konsultacji z codex):
 | Pole | Typ | Opis |
 |---|---|---|
 | `id` | UUID PK | |
-| `code` | TEXT UNIQUE | `DEAL-2026-0184` — auto-generowany |
+| `code` | TEXT UNIQUE | `DEAL-2026-0184` - auto-generowany |
 | `name` | TEXT | „VW Poznań · Wdrożenie ERP fleet" |
 | `description` | TEXT | Pełny opis |
 | `contract_number` | TEXT | Numer umowy (z klientem) |
 | `client_company_id` | UUID FK → contacts.companies | Mocodawca |
-| `end_client_company_id` | UUID FK | Klient końcowy (opcj. — gdy mocodawca to nie ten sam) |
+| `end_client_company_id` | UUID FK | Klient końcowy (opcj. - gdy mocodawca to nie ten sam) |
 | `stage` | ENUM | `lead | qualifying | offer | commit | realization | won | lost` |
 | `previous_stage` | ENUM | Dla śledzenia regresów |
 | `lost_reason` | TEXT | Wymagany przy stage=lost |
@@ -45,7 +45,7 @@ Filozofia (z [PLAN.md](../PLAN.md) i konsultacji z codex):
 | `duration_days` | INT | Czas trwania |
 | `contract_kind_id` | UUID FK | Z katalogu (FixedPrice/T&M/Subscription itp.) |
 | `commit` | BOOL | Zatwierdzony budżet (wpływa na forecast zarządu) |
-| `probability_pct` | INT | Prawdopodobieństwo close (z catalog stage'a — może być overridden per deal) |
+| `probability_pct` | INT | Prawdopodobieństwo close (z catalog stage'a - może być overridden per deal) |
 | `section_id` | UUID FK → org.sections | Sekcja sprzedażowa |
 | `owner_user_id` | UUID FK | Handlowiec prowadzący |
 | `pipeline_id` | UUID FK | Który pipeline (jeśli >1) |
@@ -55,13 +55,13 @@ Filozofia (z [PLAN.md](../PLAN.md) i konsultacji z codex):
 | `escalation_complete` | BOOL | Flaga gotowości do promocji do realizacji (po akceptacji karty) |
 | `realization_status` | TEXT | Sub-status dla stage=realization („w toku 67%") |
 | `billing_status_id` | UUID FK | Status fakturowania |
-| `interval_id` | UUID FK | Interwał fakturowania (informacyjny — generator nie istnieje) |
+| `interval_id` | UUID FK | Interwał fakturowania (informacyjny - generator nie istnieje) |
 | `risks` | JSONB | Lista wpisów risk: `[{label, severity, source}]` |
 | `tags` | TEXT[] | |
 | `is_active` | BOOL | Soft delete |
 | `created_by`, `created_at`, `updated_at` | | |
 
-### `deal_responsible_persons` (kluczowa — kto pracuje na deal)
+### `deal_responsible_persons` (kluczowa - kto pracuje na deal)
 
 | Pole | Typ | Opis |
 |---|---|---|
@@ -142,8 +142,8 @@ Te same kolumny, różne tabele.
 
 Przy promocji do `stage=realization` (gdy `escalation_complete=true`):
 1. Wszystkie `trade_costs` dla tego deala kopiowane do `trade_realization_costs` (z nowymi `code`)
-2. `project_incomes` (plan przychodów) — analogicznie do `project_realization_incomes`
-3. Mapowanie `linked_costs[]` w incomes — remapowane na nowe IDs
+2. `project_incomes` (plan przychodów) - analogicznie do `project_realization_incomes`
+3. Mapowanie `linked_costs[]` w incomes - remapowane na nowe IDs
 
 ### `project_incomes` (plan) / `project_realization_incomes` (real)
 
@@ -153,7 +153,7 @@ Przy promocji do `stage=realization` (gdy `escalation_complete=true`):
 | `deal_id` | UUID FK | |
 | `code` | TEXT | Auto-gen |
 | `name` | TEXT | „Faktura za fazę 1" |
-| `invoice_number` | TEXT | **Numer faktury — punkt styku z billing/KSeF** |
+| `invoice_number` | TEXT | **Numer faktury - punkt styku z billing/KSeF** |
 | `value_pln` | DECIMAL | |
 | `value_currency` | TEXT | |
 | `value_original` | DECIMAL | |
@@ -193,7 +193,7 @@ Przy promocji do `stage=realization` (gdy `escalation_complete=true`):
 | `actor_user_id` | UUID FK | |
 | `at` | TIMESTAMP | |
 
-(Część duplikuje się z `activity.timeline_events` — ale `deal_history` jest **lokalna w CRM** dla szybkiego dostępu w deal detail bez query do innego addona; dodatkowo `timeline_events` jest publikowany do globalnego strumienia.)
+(Część duplikuje się z `activity.timeline_events` - ale `deal_history` jest **lokalna w CRM** dla szybkiego dostępu w deal detail bez query do innego addona; dodatkowo `timeline_events` jest publikowany do globalnego strumienia.)
 
 ## Lifecycle deala (state machine)
 
@@ -217,12 +217,12 @@ Realization --finish--> Won (set realization_date, value materialized)
    |
    +--lose--> Lost (set lost_reason)
    
-W każdej fazie można cofnąć (regres) — wyzwala signal w activity „deal się sypie".
+W każdej fazie można cofnąć (regres) - wyzwala signal w activity „deal się sypie".
 ```
 
 ### Magic values → enum
 
-W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`** — enum, czytelne.
+W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`** - enum, czytelne.
 
 ### Promocja do realizacji (transakcja)
 
@@ -238,42 +238,42 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 3. Commit transaction
 ```
 
-## UI surfaces — szczegółowy opis akcji
+## UI surfaces - szczegółowy opis akcji
 
-### C1 — Daily Sales Inbox
+### C1 - Daily Sales Inbox
 
 **Cel:** główny ekran handlowca. Adaptacyjna kolejka zdarzeń do decyzji.
 
 **Komponenty:**
 
-1. **Pasek celu (top)** — pokazuje cel miesięczny, realizacja, luka, commit forecast. Progress bar. Update'owany on event `deal.won/lost/commit_changed/value_changed`.
+1. **Pasek celu (top)** - pokazuje cel miesięczny, realizacja, luka, commit forecast. Progress bar. Update'owany on event `deal.won/lost/commit_changed/value_changed`.
 
 2. **Filtry chips (top filter row):**
-   - „Wymaga decyzji" (default active) — wszystkie nieobsłużone signals + tasks z due ≤ dziś
-   - „Odpowiedzi klientów" — eventy `email.received` linked do deali tego usera
-   - „Po spotkaniu" — eventy `calendar.meeting_ended` w ostatnich 24h
-   - „Sygnały AI" — signals z source=ai:*
-   - „Stale" — signals z kind=stale_commit / offer_no_reply / margin_drop
+   - „Wymaga decyzji" (default active) - wszystkie nieobsłużone signals + tasks z due ≤ dziś
+   - „Odpowiedzi klientów" - eventy `email.received` linked do deali tego usera
+   - „Po spotkaniu" - eventy `calendar.meeting_ended` w ostatnich 24h
+   - „Sygnały AI" - signals z source=ai:*
+   - „Stale" - signals z kind=stale_commit / offer_no_reply / margin_drop
    - Sort: priorytet (severity DESC, due_at ASC)
 
-3. **Inbox rows** — każdy row to:
-   - Ikona po lewej (typ eventu/signala — fire/mail/calendar/check itp.)
+3. **Inbox rows** - każdy row to:
+   - Ikona po lewej (typ eventu/signala - fire/mail/calendar/check itp.)
    - Tytuł + chip stage/severity
-   - Sub-text (kontekst — kto/co/ile)
+   - Sub-text (kontekst - kto/co/ile)
    - Meta (firma · osoba · czas)
    - Action buttons po prawej (1-3 akcje, zawsze pierwsza jest „polecana")
 
-4. **Sekcja „Załatwione dziś"** (na dole, collapsable) — co user już zrobił dziś.
+4. **Sekcja „Załatwione dziś"** (na dole, collapsable) - co user już zrobił dziś.
 
 **Każdy typ row ma specyficzne akcje. Pełna lista:**
 
 #### Row type: `stale_commit` (commit bez aktywności)
 - **„Zadzwoń"** (primary) → otwiera modal call: kopiuje numer telefon kontaktu głównego deala, opcjonalnie startuje voip → po zakończeniu woła `activity.create_task` z opisem rozmowy
-- **„Zdejmij commit"** → `crm.update_deal(deal_id, {commit: false})` (act z confirm — pokazuje wpływ na forecast)
+- **„Zdejmij commit"** → `crm.update_deal(deal_id, {commit: false})` (act z confirm - pokazuje wpływ na forecast)
 - **„Odłóż"** → `activity.snooze_signal(signal_id, until=jutro 9:00)`
 
 #### Row type: `email_replied` (klient odpisał)
-- **„Wyślij draft AI"** (primary) — **TO JEST KLUCZOWA AKCJA — pełny flow:**
+- **„Wyślij draft AI"** (primary) - **TO JEST KLUCZOWA AKCJA - pełny flow:**
   ```
   1. Klik wyzwala: ai_broker.invoke_tool('email.draft_followup', {
        email_thread_id, deal_id, response_intent: 'auto-detect'
@@ -284,7 +284,7 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
      c. Wczytuje persona klienta z contacts insights
      d. LLM call z prompts: "Wygeneruj odpowiedź uwzględniającą tone klienta, fazę deala i ostatnie ustalenia"
      e. Zwraca {subject, body, attachments_suggestion}
-  3. Pokazuje modal preview (nie confirm — to draft):
+  3. Pokazuje modal preview (nie confirm - to draft):
      - Editable subject + body
      - Suggested attachments (linki do plików z documents)
      - Buttony: [Wyślij teraz] [Edytuj] [Pomiń]
@@ -299,7 +299,7 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - **„Odłóż na 1h"**
 
 #### Row type: `meeting_aftermath` (po spotkaniu)
-- **„Update deala (diff)"** (primary) — workflow:
+- **„Update deala (diff)"** (primary) - workflow:
   ```
   1. ai_broker.invoke_tool('crm.update_deal_from_context', {
        deal_id, source: {kind: 'meeting', meeting_id: ...}
@@ -317,9 +317,9 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - **„Otwórz spotkanie"** → calendar event detail
 
 #### Row type: `acceptance_card_decided` (karta zatwierdzona)
-- **„Promuj do realizacji"** (primary) — workflow:
+- **„Promuj do realizacji"** (primary) - workflow:
   ```
-  1. ai_broker.invoke_tool('crm.promote_to_realization', {deal_id}) — act, required confirm
+  1. ai_broker.invoke_tool('crm.promote_to_realization', {deal_id}) - act, required confirm
   2. Walidacja (acceptance_card_accepted=true)
   3. Confirm dialog: pokazuje co zostanie sklonowane (N kosztów planowych → realizacyjne)
   4. Akceptuje → transakcja (patrz lifecycle wyżej)
@@ -340,7 +340,7 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - **„Zadzwoń"** → call workflow
 - **„Oznacz jako zimny"** → ustawia tag `cold` na dealu + signal dismiss
 
-### C2 — Pipeline kanban
+### C2 - Pipeline kanban
 
 **Cel:** widok pełnego pipeline'u sekcji. Drugorzędny po C1.
 
@@ -362,7 +362,7 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 
 5. **Toggle:** Lista (tabela) / Kanban (default) / Funnel (waterfall)
 
-### C3 — Deal detail (najważniejszy widok roboczy)
+### C3 - Deal detail (najważniejszy widok roboczy)
 
 **Layout:** 3-kolumnowy.
 
@@ -370,7 +370,7 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - Avatar firmy, nazwa, stage chip, commit chip, ID kodu deala, data utworzenia
 - Po prawej: wartość, marża, prawd. close
 - Buttons: Email / Zadzwoń / Promuj fazę
-- Pasek stage progression (klikalny — można cofać/awansować z confirm)
+- Pasek stage progression (klikalny - można cofać/awansować z confirm)
 
 **AI insights bar** (pod headerem):
 - 3 obserwacje wygenerowane przez `crm.compute_deal_insights` (read tool, cache 5min)
@@ -382,8 +382,8 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - Est. close (inline edit z date picker)
 - Prawd. close % (inline + progress bar)
 - Commit toggle (with warning gdy zmiana)
-- Owner (avatar — możliwa zmiana z confirm)
-- Sekcja (chip — z org structure)
+- Owner (avatar - możliwa zmiana z confirm)
+- Sekcja (chip - z org structure)
 - Tagi (chips, dodawanie/usuwanie)
 - **Next action** (kotlet specjalny, różowy):
   - „Zadzwoń teraz" → call workflow
@@ -395,9 +395,9 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - Każdy item ma `contrib-tag` wskazujący addon-źródło
 - Akcje per item: Zapisz jako risks / Odpowiedz / Otwórz transkrypcję / Draft follow-upu
 
-**Prawa kolumna (Sidebar — contributions z innych addonów):**
+**Prawa kolumna (Sidebar - contributions z innych addonów):**
 
-1. **Zespół projektu (u nas)** — z `deal_responsible_persons`:
+1. **Zespół projektu (u nas)** - z `deal_responsible_persons`:
    - Lista osób z rolami (z [katalogu ról](./00-platform-roles-catalog.md))
    - Lead chip dla `is_leader=true`
    - „auto" chip dla osób auto-dołączonych z org (np. approver)
@@ -407,36 +407,36 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
      - Checkbox is_leader, share_pct
      - „Zapisz" → `crm.add_responsible_person(deal_id, person_id, role_id, ...)`
 
-2. **Strona klienta** — z `deal_client_contacts`:
-   - Lista osób z rolami (kind=external — Decydent/Influencer/Power user)
+2. **Strona klienta** - z `deal_client_contacts`:
+   - Lista osób z rolami (kind=external - Decydent/Influencer/Power user)
    - **„+ Dodaj kontakt klienta"** → modal:
      - Search w contacts.persons (kind=external, current_employer=client_company_id)
      - Lub „+ Nowy kontakt" → contacts.create_person
      - Select rola (kind=external)
      - „Zapisz"
 
-3. **Zadania** — z `activity.list_tasks(linked_resources: {deal})`:
+3. **Zadania** - z `activity.list_tasks(linked_resources: {deal})`:
    - Checkboxy do mark complete
    - „+ Nowy task" → activity.create_task
 
-4. **Spotkania** — z `calendar.list_events_for_resource({deal})`:
+4. **Spotkania** - z `calendar.list_events_for_resource({deal})`:
    - „+ Zaproponuj spotkanie" → ai_broker.invoke_tool('calendar.propose_meeting', {participants, deal_id})
 
-5. **Dokumenty** — z `documents.list_for_resource({deal})`:
+5. **Dokumenty** - z `documents.list_for_resource({deal})`:
    - Klik → modal viewer
    - Drag-drop dla upload
 
-6. **Koszty & refaktury** — z `billing.list_cost_allocations_for_deal(deal_id)`:
+6. **Koszty & refaktury** - z `billing.list_cost_allocations_for_deal(deal_id)`:
    - Plan kosztów (z `trade_costs`)
    - Marża plan
    - E-dokumenty kosztowe podpięte
    - „X do akceptacji" badge
 
-7. **Ryzyka** — z `deals.risks` JSONB:
+7. **Ryzyka** - z `deals.risks` JSONB:
    - Lista chips z severity
    - „+ Dodaj ryzyko" → modal
 
-### C4 — Tworzenie deala AI
+### C4 - Tworzenie deala AI
 
 **Workflow (kluczowy AI use case):**
 
@@ -459,24 +459,24 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
    f. Emit event deal.created
    g. Modal się zamyka, page navigates do C3 dla nowego deala
    ```
-5. Alternatywnie tryb **„Klasycznie"** — pełny formularz wszystkich pól.
+5. Alternatywnie tryb **„Klasycznie"** - pełny formularz wszystkich pól.
 
-### C5 / C6 / C7 — Dashboardy
+### C5 / C6 / C7 - Dashboardy
 
 **Jeden silnik widgetów (`tf-dashboard`) renderuje wszystkie 3.** Różnica = preset query + układ.
 
 **Widgety:**
 
-1. **Cel mc/q/y** — KPI tile z value + delta + progress bar
-2. **Commit forecast** — KPI tile
-3. **Pipeline ważony** — KPI tile (wartość × probability)
-4. **Trend 6mc** — bar chart (`crm.compute_trend(scope, range)`)
-5. **Top deale** — tabela top-5 wg wartości × probability
-6. **Wymaga uwagi** — top-N signals dla użytkownika (z activity)
-7. **Ranking zespołu** (tylko dyrektor/zarząd) — `crm.compute_team_ranking(section_id)`
-8. **Funnel sekcji** — count + value per stage
-9. **Ryzyko pieniężne** — lista deali w red zone (signals)
-10. **Marża trend** — z `billing.compute_margin_for_section(section_id, range)`
+1. **Cel mc/q/y** - KPI tile z value + delta + progress bar
+2. **Commit forecast** - KPI tile
+3. **Pipeline ważony** - KPI tile (wartość × probability)
+4. **Trend 6mc** - bar chart (`crm.compute_trend(scope, range)`)
+5. **Top deale** - tabela top-5 wg wartości × probability
+6. **Wymaga uwagi** - top-N signals dla użytkownika (z activity)
+7. **Ranking zespołu** (tylko dyrektor/zarząd) - `crm.compute_team_ranking(section_id)`
+8. **Funnel sekcji** - count + value per stage
+9. **Ryzyko pieniężne** - lista deali w red zone (signals)
+10. **Marża trend** - z `billing.compute_margin_for_section(section_id, range)`
 
 **Akcje:**
 - **„Edytuj widgety"** (top right) → drag-drop reorder + add/remove + change query parameters
@@ -489,30 +489,30 @@ W IntrApp `status_list_status=100` = realizacja. Tutaj **`stage = "realization"`
 - `section_director` / `flag:see_all_in_section` → preset C6 (sekcja, ranking, diagnostyka)
 - `flag:see_everything` → preset C7 (org, marża, ryzyko pieniężne)
 
-User może swój preset modyfikować — zapisywane w `dashboard_layouts(user_id, kind, layout JSONB)`.
+User może swój preset modyfikować - zapisywane w `dashboard_layouts(user_id, kind, layout JSONB)`.
 
-### C8 — Forecast workbench
+### C8 - Forecast workbench
 
 **Cel:** dla dyrektora i zarządu. 3 poziomy forecast: commit/best/worst + snapshoty.
 
 **Akcje:**
 
 1. **Toggle periodu:** Tydzień / Miesiąc (default) / Kwartał
-2. **Bar chart snapshotów commit'u w czasie** — pokazuje jak commit rósł w miesiącu (z `forecast_snapshots`)
+2. **Bar chart snapshotów commit'u w czasie** - pokazuje jak commit rósł w miesiącu (z `forecast_snapshots`)
 3. **„Zatrzaśnij"** (top right) → manual snapshot now (poza daily cronem) → INSERT forecast_snapshots
 4. **„Snapshoty"** → drop-down z historyczny snapshotów do porównania
-5. **Tabela Breakdown** — co składa się na commit (każdy deal × prawdopodobieństwo):
+5. **Tabela Breakdown** - co składa się na commit (każdy deal × prawdopodobieństwo):
    - Inline edit prawd. close (mogę „obniżyć" prawdopodobieństwo)
    - Klik wiersza → C3
 
-### C9 — Karta akceptacji budżetu
+### C9 - Karta akceptacji budżetu
 
-**Workflow (długi — kluczowy biznesowo):**
+**Workflow (długi - kluczowy biznesowo):**
 
 1. **Generowanie:** handlowiec na C3 klika „Wyślij kartę akceptacji" (action button)
    ```
    a. Walidacja: deal.stage in [offer, commit] AND deal.value_pln known AND deal.commit=true OR akceptacja_threshold matched
-   b. ai_broker.invoke_tool('crm.send_acceptance_card', {deal_id, approver_person_id?}) — act, required
+   b. ai_broker.invoke_tool('crm.send_acceptance_card', {deal_id, approver_person_id?}) - act, required
    c. Tool wewnątrz crm:
       i.   Wybiera approver: jeśli explicit → ten; jeśli null → z org structure: najniższe stanowisko w reports_chain (going up from owner) z flagą can_approve_budget i threshold ≥ deal.value_pln
       ii.  Wywołuje documents.render_from_template('acceptance_card_v3', field_values) → file_id
@@ -523,9 +523,9 @@ User może swój preset modyfikować — zapisywane w `dashboard_layouts(user_id
    d. Confirm dialog pokazuje: kto będzie approverem, jakie linki w mailu, valid_until
    ```
 
-2. **Kliknięcie linku przez approvera** (poza systemem — z maila):
+2. **Kliknięcie linku przez approvera** (poza systemem - z maila):
    - URL: `/links/acceptance/{deal_id}?token={hmac}&decision={accept|decline}`
-   - Endpoint HTTP w core platformie (poza addonem — bo approver może nie być userem TentaFlow):
+   - Endpoint HTTP w core platformie (poza addonem - bo approver może nie być userem TentaFlow):
      - Walidacja token (HMAC + valid_until + nieużyty)
      - Wywołuje `crm.acceptance_card_decided(deal_id, decision, decided_by_person_id, metadata)`
      - UPDATE acceptance_cards + UPDATE deals
@@ -536,17 +536,17 @@ User może swój preset modyfikować — zapisywane w `dashboard_layouts(user_id
    - Status workflow (timeline: generated → sent → opened → decided)
    - Preview maila wysłanego
    - Preview PDF karty
-   - **„Promuj do realizacji"** button (gdy accepted) — opisany wyżej
+   - **„Promuj do realizacji"** button (gdy accepted) - opisany wyżej
 
-### C10 — Cost refactor (już opisany w [Billing](./13-addon-billing.md))
+### C10 - Cost refactor (już opisany w [Billing](./13-addon-billing.md))
 
 W CRM addon mamy view contribution `deal.detail.sidebar` → „Koszty & refaktury" które pokazuje stan. Realna akcja przez billing addon.
 
-### C11 — AI chat sidebar (już opisany w [04 AI Broker](./04-platform-ai-tool-broker.md))
+### C11 - AI chat sidebar (już opisany w [04 AI Broker](./04-platform-ai-tool-broker.md))
 
 W CRM context (gdy chat otwarty z deal detail), pula tooli jest rozszerzona o wszystkie crm.* + billing.* + email.* + activity.* + contacts.*.
 
-### C12 — Smart inbox „Wymaga uwagi"
+### C12 - Smart inbox „Wymaga uwagi"
 
 **Cel:** zakładka grupująca signals (z [activity](./11-addon-activity.md) rules engine + AI hygiene + AI extraction) w grupy tematyczne.
 
@@ -557,9 +557,9 @@ W CRM context (gdy chat otwarty z deal detail), pula tooli jest rozszerzona o ws
 1. **„Dostrój reguły"** (top right) → activity addon's rules list (z [11](./11-addon-activity.md))
 2. **Filtry chips:** Wszystkie / Krytyczne / Reguły / AI / Odłożone
 3. **„Edytuj regułę"** w nagłówku grupy → activity rule editor
-4. Per signal — akcje analogiczne do C1 (default action z signal.default_action, dismiss, snooze)
+4. Per signal - akcje analogiczne do C1 (default action z signal.default_action, dismiss, snooze)
 
-### C13 — Command palette ⌘K (opisany w [04 AI Broker](./04-platform-ai-tool-broker.md))
+### C13 - Command palette ⌘K (opisany w [04 AI Broker](./04-platform-ai-tool-broker.md))
 
 Pula wyszukiwania zawiera m.in.:
 - Deale (search po name/code)
@@ -568,9 +568,9 @@ Pula wyszukiwania zawiera m.in.:
 - AI tools (z risk badge)
 - Nawigacja (Pipeline / Forecast / Dashboard)
 
-### C14 — Stages settings (administrowalny pipeline)
+### C14 - Stages settings (administrowalny pipeline)
 
-**Cel:** admin definiuje pipeline'y i fazy. Multiple pipelines możliwe (`pipelines` table) — domyślny + można dodać alternatywne.
+**Cel:** admin definiuje pipeline'y i fazy. Multiple pipelines możliwe (`pipelines` table) - domyślny + można dodać alternatywne.
 
 **Akcje:**
 
@@ -590,28 +590,28 @@ Pula wyszukiwania zawiera m.in.:
 **Resources:** `deal`, `pipeline_stage`, `acceptance_card`, `trade_cost`, `project_income`, `forecast_snapshot`
 
 **Queries:**
-- `crm.list_deals(filter)` — z respect permissions (returns subset user może widzieć)
+- `crm.list_deals(filter)` - z respect permissions (returns subset user może widzieć)
 - `crm.get_deal(id)`
-- `crm.deals_for_contact(contact_id)` — view contribution
-- `crm.deals_for_company(company_id)` — view contribution
+- `crm.deals_for_contact(contact_id)` - view contribution
+- `crm.deals_for_company(company_id)` - view contribution
 - `crm.list_deals_for_user(user_id, role: 'owner'|'team'|'mentioned')`
-- `crm.compute_deal_insights(deal_id)` — AI insights cache
+- `crm.compute_deal_insights(deal_id)` - AI insights cache
 - `crm.compute_trend(scope, period)`
 - `crm.compute_team_ranking(section_id, period)`
-- `crm.forecast(scope, period, snapshot_date?)` — current or historic
+- `crm.forecast(scope, period, snapshot_date?)` - current or historic
 
 **Actions:**
 - `crm.create_deal(input)` (act, required)
 - `crm.update_deal(deal_id, patch)` (act, required dla wartości/owner/commit)
 - `crm.move_stage(deal_id, new_stage, reason?)` (act, required)
-- `crm.promote_to_realization(deal_id)` (act, required — wielka transakcja)
+- `crm.promote_to_realization(deal_id)` (act, required - wielka transakcja)
 - `crm.mark_won(deal_id, realization_date)` (act, required)
 - `crm.mark_lost(deal_id, lost_reason)` (act, required)
 - `crm.add_responsible_person(deal_id, person_id, role_id, is_leader?)` (act)
 - `crm.remove_responsible_person(deal_id, person_id, role_id)` (act)
 - `crm.add_client_contact(deal_id, person_id, role_id, is_primary?)` (act)
 - `crm.send_acceptance_card(deal_id, approver_person_id?)` (act, required)
-- `crm.acceptance_card_decided(deal_id, decision, decided_by_person_id, metadata)` (act — wywoływany przez link endpoint)
+- `crm.acceptance_card_decided(deal_id, decision, decided_by_person_id, metadata)` (act - wywoływany przez link endpoint)
 - `crm.add_risk(deal_id, label, severity, source?)` (act)
 - `crm.add_trade_cost(deal_id, cost_input)` (act)
 - `crm.add_project_income(deal_id, income_input)` (act)
@@ -718,78 +718,78 @@ Pomijamy:
 
 ## Implementation order
 
-### Faza A — MVP testu adopcji (najmniejszy zestaw)
+### Faza A - MVP testu adopcji (najmniejszy zestaw)
 
 1. Schema deals + deal_responsible_persons + deal_client_contacts + pipeline_stages.
 2. Seed pipeline default (7 stage'ów).
 3. Host fn CRUD (`list_deals`, `get_deal`, `create_deal`, `update_deal`, `move_stage`).
-4. UI C3 Deal detail — read-only (z mock data).
-5. UI C3 — inline edit + responsible_persons add/remove.
+4. UI C3 Deal detail - read-only (z mock data).
+5. UI C3 - inline edit + responsible_persons add/remove.
 6. UI C2 Pipeline kanban (read-only z deals data).
-7. UI C2 — drag-drop move_stage.
-8. UI C4 Deal create — klasycznie (formularz).
+7. UI C2 - drag-drop move_stage.
+8. UI C4 Deal create - klasycznie (formularz).
 9. **Test adopcji:** czy 2-3 handlowców używa codziennie?
 
-### Faza B — Daily Inbox + AI
+### Faza B - Daily Inbox + AI
 
-10. C1 Daily Sales Inbox — agregat z `activity.list_signals` + pewne crm-specific signals.
-11. C13 Command palette — search po dealach + akcje.
+10. C1 Daily Sales Inbox - agregat z `activity.list_signals` + pewne crm-specific signals.
+11. C13 Command palette - search po dealach + akcje.
 12. AI tools: `crm.create_deal_from_text`, `crm.update_deal_from_context`.
 13. C11 AI chat sidebar.
-14. C4 — tryb AI (parse text → confirm → create).
+14. C4 - tryb AI (parse text → confirm → create).
 
-### Faza C — Workflow akceptacji
+### Faza C - Workflow akceptacji
 
 15. Schema acceptance_cards.
 16. UI C9 (status workflow + buttons).
 17. PDF rendering (przez documents addon).
-18. Email link endpoint (poza addonem — w core HTTP).
+18. Email link endpoint (poza addonem - w core HTTP).
 19. UI „Promuj do realizacji" z transakcją klonu.
 
-### Faza D — Pipeline finansowy
+### Faza D - Pipeline finansowy
 
 20. Schema trade_costs + project_incomes.
 21. UI w deal detail (sekcje plan kosztów + plan przychodów).
 22. Integration z billing (view contributions sidebar „Koszty & refaktury").
-23. UI C10 (cost refactor) — w billing addonie, ale CRM dostarcza deal context.
+23. UI C10 (cost refactor) - w billing addonie, ale CRM dostarcza deal context.
 
-### Faza E — Dashboards
+### Faza E - Dashboards
 
 24. Schema `dashboard_layouts`.
-25. Engine widgetów (`tf-dashboard`) — uniwersalny.
-26. UI C5/C6/C7 — różne presets per rola.
+25. Engine widgetów (`tf-dashboard`) - uniwersalny.
+26. UI C5/C6/C7 - różne presets per rola.
 27. AI insights bar (compute_deal_insights cache).
 
-### Faza F — Forecast
+### Faza F - Forecast
 
 28. Schema forecast_snapshots.
 29. Daily cron snapshot.
 30. UI C8 forecast workbench.
 
-### Faza G — Smart inbox + reguły
+### Faza G - Smart inbox + reguły
 
 31. Custom CRM-specific signals (np. `commit_value_dropped_by_20pct`).
 32. UI C12 grupowanie signals.
 33. Rules editor w platform/activity.
 
-### Faza H — Settings + admin
+### Faza H - Settings + admin
 
-34. UI C14 stages settings — administrowalny pipeline.
+34. UI C14 stages settings - administrowalny pipeline.
 35. UI dla automations (per stage).
 36. Migracja z IntrApp.
 
 ## Otwarte decyzje
 
-1. **Probability % — manual czy auto?** Mocna pokusa: derive z reguł (faza × wiek deala × aktywność). Rekomendacja: **default z faza.probability_pct, override per deal, AI sugeruje update**.
+1. **Probability % - manual czy auto?** Mocna pokusa: derive z reguł (faza × wiek deala × aktywność). Rekomendacja: **default z faza.probability_pct, override per deal, AI sugeruje update**.
 
-2. **Multi-pipeline** (różne pipelinely dla różnych typów dealów) — czy w MVP? Rekomendacja: **schema gotowa (`pipeline_id` na dealu), MVP jeden pipeline, multi w v2 gdy będzie zapotrzebowanie**.
+2. **Multi-pipeline** (różne pipelinely dla różnych typów dealów) - czy w MVP? Rekomendacja: **schema gotowa (`pipeline_id` na dealu), MVP jeden pipeline, multi w v2 gdy będzie zapotrzebowanie**.
 
-3. **Subprojekty/etapy** w realizacji — czy potrzebne? IntrApp miał sztywne, my pominęliśmy. Rekomendacja: **na MVP brak; gdy stage=realization, dodajemy „milestones" w deal jako simple checklist; pełny moduł WBS jeśli klient zapyta**.
+3. **Subprojekty/etapy** w realizacji - czy potrzebne? IntrApp miał sztywne, my pominęliśmy. Rekomendacja: **na MVP brak; gdy stage=realization, dodajemy „milestones" w deal jako simple checklist; pełny moduł WBS jeśli klient zapyta**.
 
-4. **Commissions / prowizje** — czy ten CRM ma liczyć prowizje handlowców? Field `share_pct` w responsible_persons jest. Rekomendacja: **infrastruktura jest (`share_pct`), ale realny calculator prowizji to osobny addon `commissions` v2**.
+4. **Commissions / prowizje** - czy ten CRM ma liczyć prowizje handlowców? Field `share_pct` w responsible_persons jest. Rekomendacja: **infrastruktura jest (`share_pct`), ale realny calculator prowizji to osobny addon `commissions` v2**.
 
-5. **Multi-currency forecast** — jak agregować PLN/EUR/USD? Rekomendacja: **konwersja do PLN w snapshot, z `exchange_rate` snapshot dla audit**.
+5. **Multi-currency forecast** - jak agregować PLN/EUR/USD? Rekomendacja: **konwersja do PLN w snapshot, z `exchange_rate` snapshot dla audit**.
 
-6. **„Realization status" granularność** — text dziś, structured w v2 (np. milestones)? Rekomendacja: **text MVP, structured jak będzie WBS module**.
+6. **„Realization status" granularność** - text dziś, structured w v2 (np. milestones)? Rekomendacja: **text MVP, structured jak będzie WBS module**.
 
-7. **Lost reason taxonomy** — free-text czy enum? Rekomendacja: **enum z catalogiem `lost_reasons` (Cena/Konkurencja/Zmiana priorytetów/Budżet/Inne) + free-text dla „Inne"** — żeby było analyzowalne.
+7. **Lost reason taxonomy** - free-text czy enum? Rekomendacja: **enum z catalogiem `lost_reasons` (Cena/Konkurencja/Zmiana priorytetów/Budżet/Inne) + free-text dla „Inne"** - żeby było analyzowalne.

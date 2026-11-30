@@ -1,4 +1,4 @@
-// ============ File: send_boundary_tests.rs — Durable pending Send boundary behavior ============
+// ============ File: send_boundary_tests.rs - Durable pending Send boundary behavior ============
 
 use super::messages::test_support::start_version;
 use super::repository::{self, ProcessPlanInput};

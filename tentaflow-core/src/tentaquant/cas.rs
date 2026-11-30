@@ -1,4 +1,4 @@
-// ===== File: tentaquant/cas.rs — the content store of one laboratory =====
+// ===== File: tentaquant/cas.rs - the content store of one laboratory =====
 //
 // File bytes never live in `tentaquant.db`: they land in
 // `<instance data dir>/files/<sha256>` (plan §9.4), so identical content stored
@@ -13,7 +13,7 @@
 // Blobs are not reclaimed here. Deleting a file or a whole project removes the
 // ROWS; the `files/<sha256>` bytes stay until the retention sweep of plan §9.4
 // (unpinned run artefacts older than `retention_days`, default 180, are
-// collected) lands — which plan §16 schedules for phase 7, "retencja i GC",
+// collected) lands - which plan §16 schedules for phase 7, "retencja i GC",
 // together with laboratory export/import. `LabAdminSettings.retention_days` is
 // stored and editable before then because it is an administrator's decision
 // about their own laboratory, not a switch on code that exists. Nothing here
@@ -33,7 +33,7 @@ use anyhow::{anyhow, Result};
 use dashmap::DashMap;
 use sha2::{Digest, Sha256};
 
-/// Wire chunk ceiling, matching Project Studio's upload channel — the frame
+/// Wire chunk ceiling, matching Project Studio's upload channel - the frame
 /// budget is a property of the transport, not of the application.
 pub const MAX_UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 /// Per-file ceiling. A notebook, a program or a QASM circuit is kilobytes;
@@ -66,7 +66,7 @@ fn now_ms() -> i64 {
 }
 
 /// Drops streams older than the TTL and removes their part files. Called lazily
-/// from [`accept_chunk`] — an abandoned upload must not need a dedicated task
+/// from [`accept_chunk`] - an abandoned upload must not need a dedicated task
 /// to be reclaimed.
 fn sweep_expired() {
     let cutoff = now_ms() - UPLOAD_TTL_MS;
@@ -151,7 +151,7 @@ pub enum ChunkOutcome {
     },
 }
 
-/// Accepts one upload chunk (blocking disk IO — call from `spawn_blocking`).
+/// Accepts one upload chunk (blocking disk IO - call from `spawn_blocking`).
 /// Chunks must arrive in order and `seq == 0` (re)starts the stream. The final
 /// chunk hashes the part file and renames it to `files/<sha256>`; the hash is
 /// computed from the bytes on disk, so the name always describes the content.
@@ -252,7 +252,7 @@ pub fn accept_chunk(
     let sha256 = hash_file(&part_path)?;
     let blob = files.join(&sha256);
     if blob.exists() {
-        // Same content already stored — keep the existing blob, drop the copy.
+        // Same content already stored - keep the existing blob, drop the copy.
         let _ = std::fs::remove_file(&part_path);
     } else {
         std::fs::rename(&part_path, &blob)?;

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/lidar_relay/source.rs — observer side (B) relay source
+// File: services/lidar_relay/source.rs - observer side (B) relay source
 // =============================================================================
 //
 // A `BinaryStreamSource` that republishes canonical LiDAR frames relayed from the
@@ -10,7 +10,7 @@
 // Mirror of `camera_relay::source` MINUS the init-segment sealing: LiDAR frames
 // are self-describing, so there is no fMP4-style codec preamble. Instead the
 // source CACHES the latest frame it has relayed and serves it as a dynamic init
-// segment, so a late local subscriber renders immediately — exactly the
+// segment, so a late local subscriber renders immediately - exactly the
 // latest-wins behaviour of the local `LocalLidarStreamSource`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,7 +50,7 @@ const INIT_SEGMENT_TIMEOUT: Duration = Duration::from_secs(5);
 ///   3. When the last subscriber drops, the hub drops its `Arc<Self>`; `Drop`
 ///      aborts the relay task, which closes the bi-stream. The owner detects the
 ///      close and drops ITS StreamHub handle. Even without the abort, the task's
-///      next `Weak::upgrade` fails and it exits — no self-retaining cycle.
+///      next `Weak::upgrade` fails and it exits - no self-retaining cycle.
 ///   4. On terminal failure (relay open refused, owner closed before a frame, no
 ///      first frame within the timeout) the task marks the source terminal and
 ///      drops the broadcast sender so live receivers observe `Closed` and the
@@ -65,7 +65,7 @@ pub struct RemoteLidarStreamSource {
     /// awaits this under `INIT_SEGMENT_TIMEOUT`, so a stalled open/first-frame
     /// never acks-then-hangs the subscriber.
     first_ready: Notify,
-    /// `None` once the source has terminally failed — `chunk_broadcaster` reports
+    /// `None` once the source has terminally failed - `chunk_broadcaster` reports
     /// that to the hub so the subscribe collapses to a clean failure.
     chunks_tx: Mutex<Option<broadcast::Sender<Bytes>>>,
     /// Set true on any terminal relay outcome; gates duplicate teardown.
@@ -105,7 +105,7 @@ impl RemoteLidarStreamSource {
             terminal: AtomicBool::new(false),
             relay_task: Mutex::new(None),
         });
-        // The task holds a Weak — not an Arc — so the source's refcount is owned
+        // The task holds a Weak - not an Arc - so the source's refcount is owned
         // solely by the hub. When the hub drops it, the task can no longer upgrade
         // and exits (and Drop aborts it immediately regardless).
         let weak = Arc::downgrade(&source);
@@ -146,7 +146,7 @@ impl RemoteLidarStreamSource {
 }
 
 /// Relay task body. Holds only a `Weak<RemoteLidarStreamSource>` plus the cloned
-/// ids and iroh handle — never an `Arc<Self>`, so the task does not keep the
+/// ids and iroh handle - never an `Arc<Self>`, so the task does not keep the
 /// source alive. Opens the bi-stream, caches+broadcasts every relayed frame. On
 /// any open failure, stream end, or frame error it marks the source terminal
 /// (drops the broadcast sender + wakes init waiters) so a cold `init_segment()`
@@ -238,7 +238,7 @@ impl BinaryStreamSource for RemoteLidarStreamSource {
         // ack-then-hand-out an empty broadcast before the relay has produced or
         // failed, or a stalled bi-stream open would leave the browser holding the
         // stream slot forever. So we AWAIT relay readiness under a SINGLE timeout
-        // covering the whole bring-up (open + first frame) — mirroring how the
+        // covering the whole bring-up (open + first frame) - mirroring how the
         // camera relay gates cold init.
         if let Some(b) = self.latest_frame.lock().clone() {
             return Some(b);
@@ -287,7 +287,7 @@ impl Drop for RemoteLidarStreamSource {
         // recv half and closes the QUIC stream. The owner observes the close and
         // tears down its own StreamHub subscription. The task held only a
         // Weak<Self>, so this Drop is reached as soon as the hub releases its
-        // Arc — no cycle.
+        // Arc - no cycle.
         if let Some(task) = self.relay_task.lock().take() {
             task.abort();
         }
@@ -307,7 +307,7 @@ mod tests {
     ///       and `chunk_broadcaster()` reports the source is terminal.
     #[tokio::test]
     async fn deliver_caches_init_then_terminal_closes() {
-        // Build the source struct WITHOUT a relay task — we drive deliver/terminal
+        // Build the source struct WITHOUT a relay task - we drive deliver/terminal
         // directly. `new()` would spawn a relay to a non-existent peer; here we
         // exercise only the broadcast/terminal state machine.
         let (chunks_tx, _rx) = broadcast::channel(BROADCAST_CAPACITY);

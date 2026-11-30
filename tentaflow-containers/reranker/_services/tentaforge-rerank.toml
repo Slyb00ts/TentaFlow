@@ -1,4 +1,4 @@
-# TentaForge reranking — the engine of llm/_services/tentaforge.toml serving
+# TentaForge reranking - the engine of llm/_services/tentaforge.toml serving
 # Qwen3-Reranker, jina-reranker-v3 and Nemotron Rerank. One process a deployed model, started by the same launcher
 # (llm/native/tentaforge/server); a preset's `repo` is an id of the engine's
 # catalogue, which it downloads and checks against a pinned SHA-256 itself.
@@ -59,25 +59,25 @@ bindings = [
 
 [[model_preset]]
 id = "tentaforge-qwen3-reranker-0-6b-q8"
-display_name = "Qwen3-Reranker 0.6B — Q8_0 (~610 MB)"
+display_name = "Qwen3-Reranker 0.6B - Q8_0 (~610 MB)"
 repo = "qwen3-reranker-0.6b-q8"
 recommended = true
 quantization = "Q8_0"
 
 [[model_preset]]
 id = "tentaforge-qwen3-reranker-4b-q8"
-display_name = "Qwen3-Reranker 4B — Q8_0 (~4 GB)"
+display_name = "Qwen3-Reranker 4B - Q8_0 (~4 GB)"
 repo = "qwen3-reranker-4b-q8"
 quantization = "Q8_0"
 
 [[model_preset]]
 id = "tentaforge-jina-reranker-v3-q8"
-display_name = "jina-reranker-v3 — Q8_0 (~613 MB)"
+display_name = "jina-reranker-v3 - Q8_0 (~613 MB)"
 repo = "jina-reranker-v3-q8"
 quantization = "Q8_0"
 
 [[model_preset]]
 id = "tentaforge-nemotron-rerank-1b-q8"
-display_name = "Nemotron Rerank 1B — Q8_0 (~1.2 GB)"
+display_name = "Nemotron Rerank 1B - Q8_0 (~1.2 GB)"
 repo = "nemotron-rerank-1b-q8"
 quantization = "Q8_0"

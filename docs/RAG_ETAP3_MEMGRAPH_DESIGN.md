@@ -1,4 +1,4 @@
-# RAG Etap 3 — MemGraphRAG (D): projekt + slice'y
+# RAG Etap 3 - MemGraphRAG (D): projekt + slice'y
 
 Projekt implementacji MemGraphRAG (KDD 2026, `RAG_MEMORY.pdf`) na istniejącym stacku GraphRAG.
 Zasada: core daje prymitywy, logika MemGraphRAG w addonie RAG (`tentaflow-core/addons/rag/`),
@@ -29,18 +29,18 @@ pochłania E3.1), multi-layer + structure-aware retrieval (P_init log-degree/inf
   (odwracalny). Eskalacja high-impact do człowieka (panel GUI później).
 
 ## 2. Architektura warstwowa + schemat
-### 2.1 Graf `ont` (G_ont) — nowa kolekcja, reużywa schemat nodes/edges
+### 2.1 Graf `ont` (G_ont) - nowa kolekcja, reużywa schemat nodes/edges
 ont.nodes{ id=type_name => label="OntType", props{freq,status}, provenance, ts }
 ont.edges{ src=head_type, rel=relation, dst=tail_type => props{schema_id,freq,status}, weight=freq }
 schema_id = sha1("{head_type}|{relation}|{tail_type}"). Status/freq materializacja; źródło prawdy SQLite.
 
-### 2.2 Graf `kg` (G_fac) — rozszerzenie props, zero migracji rdzenia
+### 2.2 Graf `kg` (G_fac) - rozszerzenie props, zero migracji rdzenia
 kg.edges{ src,rel,dst => props{ schema_id, active:bool, conflict_state }, weight=confidence, provenance }
 `active` = fakt ze stabilnego schematu (Thematic Denoising). Filtr retrievalu po active.
 DECYZJA D2: active-via-tombstone-reuse (MVP, zero zmian rdzenia) vs jawny filtr props.active w
 backend.rs neighbors/export_csr. Preferencja: tombstone-reuse w MVP, nie ruszać rdzenia.
 
-### 2.3 Addon SQLite — migracja 003_memgraph.sql
+### 2.3 Addon SQLite - migracja 003_memgraph.sql
 schema_registry(schema_id PK, head_type, relation, tail_type, freq, status, first_seen, promoted_at)
 fact_schema(fact_key, schema_id, document_id, PK(fact_key,document_id))
 fact_evidence(fact_key, document_id, chunk_id, span, confidence, PK(fact_key,chunk_id))
@@ -79,7 +79,7 @@ aplikuje alias→canonical na seedach (jedna linia). Ryzyko: entity resolution d
 próg konserwatywny, confidence, odwracalność, człowiek w szarej strefie.
 
 ## 6. Memory-guided retrieval (rozszerzenie query-flow, zero nowego silnika)
-1. Multi-Layer: M_pas (wektor, jest) + M_fac (PPR kg, jest) + M_ont (top-K schematów, NOWE — ważenie
+1. Multi-Layer: M_pas (wektor, jest) + M_fac (PPR kg, jest) + M_ont (top-K schematów, NOWE - ważenie
    faktów po stabilności/częstości schematu + filtr active).
 2. Structure-Aware P_init: encje (relevance z hitów wektorowych), typy (log-degree penalty
    weight/=log(1+degree)), pasaże (information density). Weighted seedy → PPR (csr.rs przyjmuje weighted).
@@ -87,19 +87,19 @@ próg konserwatywny, confidence, odwracalność, człowiek w szarej strefie.
 Wpięcie: rozszerzenie identify_query_entities + collect_facts w rag_graphrag.rs. Degradacja zachowana.
 
 ## 7. Slice'y (MVP=D1-D5, refinement=D6-D8)
-- D1 — Ontologia+schema_registry: migracja 003, kolekcja ont, w ingeście schema_id+freq++ atomowo+
+- D1 - Ontologia+schema_registry: migracja 003, kolekcja ont, w ingeście schema_id+freq++ atomowo+
   materializacja ont+Φ/Ψ. Bez promocji. Zależy: E3.0. Ryzyko: atomowość, narzut ingestu (tani SQL).
-- D2 — Candidate→Stable+Denoising: próg τ, promocja, props.active, filtr retrievalu po active.
+- D2 - Candidate→Stable+Denoising: próg τ, promocja, props.active, filtr retrievalu po active.
   Decyzja active-via-tombstone vs filtr backend.rs. Zależy: D1. Ryzyko: dotyk rdzenia, zły τ.
-- D3 — A_det (0 LLM): tool conflict_scan+scheduler, symbolic+klasyfikacja+similarity, conflicts(open),
+- D3 - A_det (0 LLM): tool conflict_scan+scheduler, symbolic+klasyfikacja+similarity, conflicts(open),
   kursor. Zależy: D1,D2. Ryzyko: latencja skanu (batch+kursor), precyzja reguł.
-- D4 — A_res (LLM batch+cache): prompt evidence-driven→rag-llm, decyzje, tombstone, log. Zależy: D3,Ψ.
+- D4 - A_res (LLM batch+cache): prompt evidence-driven→rag-llm, decyzje, tombstone, log. Zależy: D3,Ψ.
   Ryzyko: koszt LLM, korektność adjudykacji, halucynacja (provenance).
-- D5 — Structural Unification (E3.1): kandydaci type+similarity, merge, entity_aliases, redirect
+- D5 - Structural Unification (E3.1): kandydaci type+similarity, merge, entity_aliases, redirect
   krawędzi, alias-rewrite seedów. Zależy: D4, wektory. Ryzyko: entity resolution dominuje korektność.
-- D6 — Memory-guided retrieval: M_ont w hopie, P_init weighted, alias-rewrite. Zależy: D2,D5.
+- D6 - Memory-guided retrieval: M_ont w hopie, P_init weighted, alias-rewrite. Zależy: D2,D5.
   Ryzyko: latencja PPR (capy mamy), heterogeniczny graf→odłożyć.
-- D7 — Panel konfliktów GUI (poza MVP). D8 — Ewaluacja (RAG vs GraphRAG vs MemGraphRAG, metryki, koszt).
+- D7 - Panel konfliktów GUI (poza MVP). D8 - Ewaluacja (RAG vs GraphRAG vs MemGraphRAG, metryki, koszt).
 Ścieżka krytyczna: D1→D2→D3→D4→D5→D6. D7/D8 równolegle.
 
 ## 8. Ryzyka i testy bez modeli
@@ -115,26 +115,26 @@ addon lib.rs: extract_chunk_graph (schema/freq/Φ/Ψ/ont), tool conflict_scan, A
 handle_ask seed alias-rewrite. Migracja 003_memgraph.sql. Manifest: [[graph_collection]] ont,
 scheduled conflict_scan, [[vector_namespace]] entities. rag_graphrag.rs: identify_query_entities
 (weights), alias-rewrite, schema-weight/active. Core TYLKO jeśli D2 wybierze jawny filtr active
-(backend.rs) — preferencja NIE ruszać. Scheduler bez zmian. Brak nowych prymitywów grafu w MVP.
+(backend.rs) - preferencja NIE ruszać. Scheduler bez zmian. Brak nowych prymitywów grafu w MVP.
 
-## REWIZJA po niezależnym review codexa (NO-GO→warunkowe GO) — NADRZĘDNA nad §2-§7
+## REWIZJA po niezależnym review codexa (NO-GO→warunkowe GO) - NADRZĘDNA nad §2-§7
 
 Codex (statycznie) wykrył fałszywe założenie krytyczne + 4 realne ryzyka. Poprawki przyjęte
 w całości. Poniższe DECYZJE są nadrzędne nad wcześniejszymi sekcjami tam gdzie kolidują.
 
 ### R1. SQLite addona = JEDYNE źródło prawdy. Graf = odtwarzalna materializacja aktywnego widoku.
-Φ/Ψ, statusy schematów, stan faktów, konflikty, aliasy — wyłącznie w SQLite addona. Graf NIE jest
+Φ/Ψ, statusy schematów, stan faktów, konflikty, aliasy - wyłącznie w SQLite addona. Graf NIE jest
 bazą do skanów decyzyjnych (host-fns celowo ograniczone do upsert/neighbors/pagerank/ppr/delete).
 A_det/A_res/merge czytają i decydują WYŁĄCZNIE z SQLite; graf tylko karmi PPR.
 
-### R2. D2 — ODRZUCONE active-via-tombstone-reuse. Przyjęte: osobna kolekcja `kg_active`.
+### R2. D2 - ODRZUCONE active-via-tombstone-reuse. Przyjęte: osobna kolekcja `kg_active`.
 Powód NO-GO: `alive=false` to soft-delete globalnie filtrowany w neighbors/PageRank/CSR
-(`backend.rs:521,668`), a `upsert_edge` ZAWSZE ożywia (`alive=true`, `backend.rs:439`) — tombstone
+(`backend.rs:521,668`), a `upsert_edge` ZAWSZE ożywia (`alive=true`, `backend.rs:439`) - tombstone
 jako „candidate inactive" koliduje z prawdziwym soft-delete dokumentu i refcountem graph_artifacts.
-DECYZJA: retrieval/PPR działa na **`kg_active`** — kolekcji zawierającej WYŁĄCZNIE fakty
+DECYZJA: retrieval/PPR działa na **`kg_active`** - kolekcji zawierającej WYŁĄCZNIE fakty
 stable + non-conflict + canonical. Pełny ledger faktów (wraz z candidate/przegranymi/aliasami)
 żyje w SQLite, nie w osobnym pełnym grafie. Zero zmian rdzenia w MVP (D1-D5). `kg` (dzisiejszy)
-zostaje zastąpiony przez `kg_active` materializowany z SQLite — E3.0 przestaje pisać do grafu
+zostaje zastąpiony przez `kg_active` materializowany z SQLite - E3.0 przestaje pisać do grafu
 wprost, pisze do SQLite+outbox, materializacja wpisuje do `kg_active`.
 
 ### R3. Ingest NIE jest atomowy SQLite↔Cozo → wzorzec OUTBOX (idempotentny).
@@ -142,16 +142,16 @@ W JEDNEJ transakcji SQLite (BEGIN IMMEDIATE): schema_registry, fact_schema, fact
 fact_state, graph_outbox. OSOBNY idempotentny krok aplikuje graph_outbox do `kg_active`/`ont`
 (upsert/delete host-fn), po sukcesie znacza `applied`. Retry deterministyczny po `fact_key`/`op_id`.
 Promocja candidate→stable i aktywacja faktów = wpisy do graph_outbox (materializacja dodaje krawędź
-do kg_active). A_det trigger NIE zależy od natychmiastowego upsertu grafu — czyta fact_state z SQLite.
+do kg_active). A_det trigger NIE zależy od natychmiastowego upsertu grafu - czyta fact_state z SQLite.
 
-### R4. Scheduler — egzekwowanie org_id + instancji. conflict_scan z monotonicznym fact_seq.
-`scheduler/mod.rs:293` woła `start_addon(addon_id,...,None)` — brak jawnego org_id (host-fns grafu
+### R4. Scheduler - egzekwowanie org_id + instancji. conflict_scan z monotonicznym fact_seq.
+`scheduler/mod.rs:293` woła `start_addon(addon_id,...,None)` - brak jawnego org_id (host-fns grafu
 biorą org z AddonState z fallbackiem do default org `graph.rs:17`) = ryzyko izolacji multi-tenant.
 conflict_scan MUSI: nieść i egzekwować `org_id` + konkretny `addon_id` instancji; payload
 `{collection_id, since_seq, batch_size}`; blokada per-collection (jeden skan naraz); kursor =
-monotoniczny `fact_seq` (AUTOINCREMENT w fact_state) lub `graph_outbox.id > cursor` — sam kursor
+monotoniczny `fact_seq` (AUTOINCREMENT w fact_state) lub `graph_outbox.id > cursor` - sam kursor
 czasowy NIE wystarcza przy równoległym ingeście. [Scheduler trzeba rozszerzyć o przekazanie org_id
-do scheduled job — to drobna zmiana core w scheduler, w granicach „prymitywu".]
+do scheduled job - to drobna zmiana core w scheduler, w granicach „prymitywu".]
 
 ### R5. Entity merge (D5) = logiczna transakcja SQLite + redirect artefaktów, w pełni odwracalna.
 Redirect krawędzi + tombstone alias-node psuje refcount (graph_artifacts referuje stare n_id/src/dst;
@@ -161,13 +161,13 @@ node, `backend.rs:597`). DECYZJA: merge to tx SQLite: `entity_aliases(alias_id,c
 (graph_artifacts cleanup rozwiązuje redirect), materializacja przez graph_outbox, undo przez
 inverse-outbox. Alias-rewrite seedów to TYLKO retrieval-side ułatwienie, nie mechanizm merge.
 
-### R6. D6 wagi P_init — wymaga rozszerzenia primitywu PPR o seedy ważone.
+### R6. D6 wagi P_init - wymaga rozszerzenia primitywu PPR o seedy ważone.
 `GraphManager::ppr` bierze `Vec<String>` (`collection.rs:730`), adapter zrzuca same id
 (`rag_graphrag.rs:414`) → obecne PPR IGNORUJE wagi seedów (personalizacja uniform po seedach).
-P_init (relevance/log-degree/info-density) wymaga `ppr(Vec<(String,f32)>)` — rozszerzenie primitywu
+P_init (relevance/log-degree/info-density) wymaga `ppr(Vec<(String,f32)>)` - rozszerzenie primitywu
 grafu w core (legalne: prymityw). Zaplanowane w D6, nie wcześniej.
 
-### R7. Manifest — deklaracje do dodania w D1/D3.
+### R7. Manifest - deklaracje do dodania w D1/D3.
 `[[graph_collection]] name="kg_active"` (i ewentualnie `ont`); tool `conflict_scan`;
 `[[vector_namespace]] entities` (similarity-merge). Obecnie manifest deklaruje tylko `kg`.
 
@@ -180,18 +180,18 @@ bezpośredniego zapisu kg na outbox) → D2 (Candidate→Stable: τ, promocja pr
 tylko stable) → D3 (A_det async, fact_seq, lock per-collection, org_id) → D4 (A_res LLM+limity R8) →
 D5 (merge wg R5) → D6 (memory-guided + ppr ważone R6). Każdy slice: codex review realnego kodu.
 
-## STATUS: D1 ✅ (c82ab056), D2 ✅ — denoising przez idempotentny reconcile po commicie (promocja z COUNT≥τ, exactly-once aktywacja przez warunkowy enqueue WHERE active=0 + BEGIN IMMEDIATE, migracja 004 dedupe+unique, COUNT(DISTINCT) refcount). Codex GO. Następne: D3 (A_det async).
+## STATUS: D1 ✅ (c82ab056), D2 ✅ - denoising przez idempotentny reconcile po commicie (promocja z COUNT≥τ, exactly-once aktywacja przez warunkowy enqueue WHERE active=0 + BEGIN IMMEDIATE, migracja 004 dedupe+unique, COUNT(DISTINCT) refcount). Codex GO. Następne: D3 (A_det async).
 
-## D3 ✅ — A_det async detekcja konfliktów (0 LLM): kursor monotoniczny activation_seq, lock atomowy (rows_affected+owner), detekcja symboliczna head+rel (klasyfikacja po relation_cardinality functional/temporal/hierarchical), conflict_members znormalizowane (atomowe INSERT OR IGNORE, cap 64), tozsamosc=grupa (1 open/grupa), scheduler org_id (stempel z auth + asercja instance_org_id, addon_id==instance_id unikalny). Migracje 005/006. Codex GO. Nastepne: D4 (A_res LLM adjudykacja + limity R8). similarity-gate odlozony do D5.
+## D3 ✅ - A_det async detekcja konfliktów (0 LLM): kursor monotoniczny activation_seq, lock atomowy (rows_affected+owner), detekcja symboliczna head+rel (klasyfikacja po relation_cardinality functional/temporal/hierarchical), conflict_members znormalizowane (atomowe INSERT OR IGNORE, cap 64), tozsamosc=grupa (1 open/grupa), scheduler org_id (stempel z auth + asercja instance_org_id, addon_id==instance_id unikalny). Migracje 005/006. Codex GO. Nastepne: D4 (A_res LLM adjudykacja + limity R8). similarity-gate odlozony do D5.
 
-## D4 ✅ — A_res adjudykacja konfliktów LLM: tool conflict_resolve, evidence-driven (per-member balance), akcje odwracalne (keep_winner→tombstone outbox, temporal_split, merge_pending→D5, escalate→D7), claim exactly-once (resolve_owner) + apply/finalize atomowe warunkowane ownership+members_rev (TOCTOU guard members_rev=COUNT atomowy), reconcile wyklucza resolved_loser, indeks open|resolving, limity R8 (batch/evidence/cache/audit). Migracje 007/008. Codex GO (4 rundy). Nastepne: D5 (entity merge / Structural Unification + similarity-gate z D3).
+## D4 ✅ - A_res adjudykacja konfliktów LLM: tool conflict_resolve, evidence-driven (per-member balance), akcje odwracalne (keep_winner→tombstone outbox, temporal_split, merge_pending→D5, escalate→D7), claim exactly-once (resolve_owner) + apply/finalize atomowe warunkowane ownership+members_rev (TOCTOU guard members_rev=COUNT atomowy), reconcile wyklucza resolved_loser, indeks open|resolving, limity R8 (batch/evidence/cache/audit). Migracje 007/008. Codex GO (4 rundy). Nastepne: D5 (entity merge / Structural Unification + similarity-gate z D3).
 
-## D5 ✅ — Structural Unification (entity merge): kanonizacja aliasów u ŹRÓDŁA (resolve_canonical w ingeście→fakty od razu kanoniczne), detekcja type+similarity z progiem konserwatywnym (prefiks→szara strefa→konflikt entity_merge, pochłania similarity-gate D3+E3.1), merge przez outbox (redirect krawędzi+wezłów, graph_artifacts przepisane na kanoniczne), odwracalność BIT-W-BIT (pełny snapshot pre-merge w edge_diff: docs+active+schema+evidence per-dokument, undo inverse-outbox), cleanup SQL-in-tx serializowany z merge, members_rev=COUNT po redirect conflict_members, integracja merge_pending D4, alias-rewrite seedów retrievalu. Migracja 009. Codex GO (4 rundy). Nastepne: D6 (memory-guided retrieval: multi-layer M_ont/M_fac/M_pas + P_init log-degree/info-density + ppr wazone R6) — OSTATNI slice D. Potem A (GUI).
+## D5 ✅ - Structural Unification (entity merge): kanonizacja aliasów u ŹRÓDŁA (resolve_canonical w ingeście→fakty od razu kanoniczne), detekcja type+similarity z progiem konserwatywnym (prefiks→szara strefa→konflikt entity_merge, pochłania similarity-gate D3+E3.1), merge przez outbox (redirect krawędzi+wezłów, graph_artifacts przepisane na kanoniczne), odwracalność BIT-W-BIT (pełny snapshot pre-merge w edge_diff: docs+active+schema+evidence per-dokument, undo inverse-outbox), cleanup SQL-in-tx serializowany z merge, members_rev=COUNT po redirect conflict_members, integracja merge_pending D4, alias-rewrite seedów retrievalu. Migracja 009. Codex GO (4 rundy). Nastepne: D6 (memory-guided retrieval: multi-layer M_ont/M_fac/M_pas + P_init log-degree/info-density + ppr wazone R6) - OSTATNI slice D. Potem A (GUI).
 
-## D6 ✅ — memory-guided retrieval: PPR WAŻONE (R6 — personalized_pagerank seedy (idx,waga), GraphManager::ppr seedy (id,waga), wszyscy wolajacy zaktualizowani w miejscu), P_init structure-aware (ppr_with_p_init: jeden snapshot CSR, log-degree penalty w/=1+ln(1+degree), relevance boost x2 z pasazy, cap MAX_GRAPH_SEEDS PO przewazeniu, filtr nieznanych przed capem), M_ont = denoising D2 (filtr active; freq-weighting odlozony). Codex GO (3 rundy).
+## D6 ✅ - memory-guided retrieval: PPR WAŻONE (R6 - personalized_pagerank seedy (idx,waga), GraphManager::ppr seedy (id,waga), wszyscy wolajacy zaktualizowani w miejscu), P_init structure-aware (ppr_with_p_init: jeden snapshot CSR, log-degree penalty w/=1+ln(1+degree), relevance boost x2 z pasazy, cap MAX_GRAPH_SEEDS PO przewazeniu, filtr nieznanych przed capem), M_ont = denoising D2 (filtr active; freq-weighting odlozony). Codex GO (3 rundy).
 
 # ETAP 3 MemGraphRAG (D) UKONCZONY: D1 SQLite+outbox, D2 denoising, D3 A_det, D4 A_res, D5 entity merge, D6 memory-guided retrieval. Wszystkie codex GO. Pozostaje: A (GUI addona RAG).
 
-## A ✅ — GUI addona RAG + uniwersalny upload platformy. Panel main NavTabs 5 zakładek (Kolekcje/Dokumenty+ingest/Czat+cytaty/Graf explorer/Konflikty D7) w Rust SDK UI (render przez sdk-runtime); read-side tooly (list/create/delete/status/conflicts/graph_explore/resolve_escalated odwracalny z guard members_rev). Uniwersalny upload plików dla paneli addonów: protokół AddonDocumentBody chunked z serde_bytes (CBOR byte-string nie array-of-ints!), backend zapis do document store instancji (izolacja org z auth), front per-chunk slice (bez OOM) sekwencyjny+abort, upload_complete→ingest_document. panel_epoch z akcji (wstrzyknięty przez ui_channel, źródło prawdy przy pulowaniu instancji), pola formularza per-sesja (f:user:epoch:field, Ephemeral). Codex GO (upload 2 rundy, panel 5 rund). 
+## A ✅ - GUI addona RAG + uniwersalny upload platformy. Panel main NavTabs 5 zakładek (Kolekcje/Dokumenty+ingest/Czat+cytaty/Graf explorer/Konflikty D7) w Rust SDK UI (render przez sdk-runtime); read-side tooly (list/create/delete/status/conflicts/graph_explore/resolve_escalated odwracalny z guard members_rev). Uniwersalny upload plików dla paneli addonów: protokół AddonDocumentBody chunked z serde_bytes (CBOR byte-string nie array-of-ints!), backend zapis do document store instancji (izolacja org z auth), front per-chunk slice (bez OOM) sekwencyjny+abort, upload_complete→ingest_document. panel_epoch z akcji (wstrzyknięty przez ui_channel, źródło prawdy przy pulowaniu instancji), pola formularza per-sesja (f:user:epoch:field, Ephemeral). Codex GO (upload 2 rundy, panel 5 rund). 
 
 # CAŁOŚĆ UKOŃCZONA: etapy 0-3 (RAG→GraphRAG→MemGraphRAG D1-D6) + A (GUI+upload). 42 commity, wszystkie codex-GO.

@@ -1,4 +1,4 @@
-// ===== File: dense_exec.rs — the dense vocabulary, executed on Metal =====
+// ===== File: dense_exec.rs - the dense vocabulary, executed on Metal =====
 //
 // Everything in this file touches the device. That is why it lives HERE and not
 // next to the model: a model holding buffers is a model for one card, and this
@@ -60,14 +60,14 @@ const PREFILL_CHUNK: u32 = 1024;
 struct Quantized {
     packed: DevBuffer,
     /// Bity czwarty i piąty, gdy `bits` wynosi sześć. Pusty bufor przy czterech
-    /// — kernel czterobitowy go nie deklaruje, więc nie ma czego związać.
+    /// - kernel czterobitowy go nie deklaruje, więc nie ma czego związać.
     high: Option<DevBuffer>,
     scales: DevBuffer,
     biases: DevBuffer,
     /// Cztery albo sześć. Jeden model potrafi mieć oba: Q4_K_M kładzie sześć
     /// bitów na attn_v, ffn_down i głowie, a cztery na reszcie.
     bits: u32,
-    /// Wag na jedną skalę. Też własność TEJ wagi, nie modelu — Q4_K daje 32,
+    /// Wag na jedną skalę. Też własność TEJ wagi, nie modelu - Q4_K daje 32,
     /// Q6_K szesnaście, a MLX 64, i wszystkie trzy mogą wystąpić naraz.
     group: u32,
     rows: u32,
@@ -132,7 +132,7 @@ struct Pipelines {
     kv_append: KernelHandle,
     argmax: KernelHandle,
     /// Rozrzut ogona ANE z ciągłego bufora do slotu: [wyjście f32→0, f16→1].
-    /// Kompilowane zawsze — są tanie, a dzięki temu ścieżka Metalowa bez
+    /// Kompilowane zawsze - są tanie, a dzięki temu ścieżka Metalowa bez
     /// ANE sprawdza to samo źródło, które ANE potem uruchamia.
     #[cfg_attr(not(forge_ane), allow(dead_code))]
     scatter: [KernelHandle; 2],
@@ -162,7 +162,7 @@ struct Scratch {
 
 /// The dense vocabulary on a Metal device.
 pub struct MetalExec {
-    /// Wszystkie wagi modelu. Model nosi indeksy, nie bufory — i to jest cała
+    /// Wszystkie wagi modelu. Model nosi indeksy, nie bufory - i to jest cała
     /// różnica między „opisem architektury" a „modelem dla tej karty".
     weights: Vec<Weight>,
     /// Cache klucza i wartości, po parze na warstwę.
@@ -188,7 +188,7 @@ pub struct MetalExec {
     #[cfg(forge_ane)]
     ane_outs: RefCell<Vec<Option<(DevBuffer, bool)>>>,
     /// Czy ostrzeżenie o części grupy bez trwającego predict już poszło do
-    /// logu — raz na wykonawcę, bo powtarzałoby się co warstwę.
+    /// logu - raz na wykonawcę, bo powtarzałoby się co warstwę.
     #[cfg(forge_ane)]
     ane_orphan_warned: Cell<bool>,
     shape: DenseShape,
@@ -201,7 +201,7 @@ pub struct MetalExec {
 
 impl MetalExec {
     /// Compiles the kernels this shape needs and allocates everything a step
-    /// writes into. No weights yet — those arrive through `WeightStore`.
+    /// writes into. No weights yet - those arrive through `WeightStore`.
     pub fn new(device: Arc<dyn Device>, spec: ExecSpec) -> Result<Self> {
         let shape = spec.shape;
         let scales_dtype = quant_param_dtype(spec.quant_params)?;
@@ -288,7 +288,7 @@ impl MetalExec {
             |elems: u32| device.alloc(elems as usize * 4, MemKind::Device, Pool::Activations);
         // Wszystko poza logitami ma miejsce na cały kafel prefillu: dekodowanie
         // używa pierwszego wiersza tych samych buforów. Logity liczymy tylko dla
-        // ostatniego tokenu, więc zostają jednym wierszem — 32 tys. kolumn razy
+        // ostatniego tokenu, więc zostają jednym wierszem - 32 tys. kolumn razy
         // 128 byłoby 16 MB na coś, z czego czytamy 1/128.
         let n = PREFILL_CHUNK;
         let scratch = Scratch {
@@ -352,13 +352,13 @@ impl MetalExec {
     ///
     /// Reasons a caller might still turn it off:
     ///
-    ///   * the CPU is wanted for something else — the two DO compete, and a
+    ///   * the CPU is wanted for something else - the two DO compete, and a
     ///     concurrent load costs this path up to a third of its rate;
     ///   * power, not speed, is the budget: the split trades watts for latency;
     ///   * pinning down where a numerical difference comes from, which is what
     ///     the correctness gate uses it for.
     ///
-    /// Decode never takes this path whatever this is set to — the registry only
+    /// Decode never takes this path whatever this is set to - the registry only
     /// picks the shared form for batches large enough to pay for it, and decode
     /// is bandwidth bound anyway: adding compute there measured -14%.
     pub fn set_cpu_share(&mut self, on: bool) {
@@ -370,7 +370,7 @@ impl MetalExec {
     /// którą projekcją której warstwy; grupy bez kompletu wiązań są pomijane.
     ///
     /// `FORGE_ANE_LAYERS` (np. `0`, `0,5`, `0-3`) ogranicza wiązania do
-    /// wybranych warstw — do bisekcji, nie do produkcji. `FORGE_ANE_SHAPES`
+    /// wybranych warstw - do bisekcji, nie do produkcji. `FORGE_ANE_SHAPES`
     /// (np. `256`) zawęża kształty T (patrz `AneMatmul::load`).
     #[cfg(forge_ane)]
     pub fn attach_ane(&mut self, dir: &Path, bindings: &[AneBindingLite]) -> Result<AneLoadReport> {
@@ -433,7 +433,7 @@ impl MetalExec {
     /// daje się doładować albo część grupy (Middle/Last) nie ma trwającego
     /// predict, bo jej pierwsza część już odpadła. Decyzja zapada TU, przed
     /// podziałem, bo po nim GPU i CPU liczyłyby już bez tych wierszy.
-    /// Odmowa to ostrzeżenie w logu i pełne wiersze na GPU+CPU — poprawny
+    /// Odmowa to ostrzeżenie w logu i pełne wiersze na GPU+CPU - poprawny
     /// wynik, tylko wolniejszy.
     #[cfg(forge_ane)]
     fn ane_rows_for(&self, w: WeightId, tokens: u32) -> u32 {
@@ -464,7 +464,7 @@ impl MetalExec {
                 if !self.ane_orphan_warned.replace(true) {
                     tracing::warn!(
                         "ANE: waga {} to część grupy bez trwającego predict (pierwsza część \
-                         odpadła) — wiersze liczy GPU+CPU; to ostrzeżenie pojawia się raz",
+                         odpadła) - wiersze liczy GPU+CPU; to ostrzeżenie pojawia się raz",
                         w.0
                     );
                 }
@@ -495,7 +495,7 @@ impl MetalExec {
     }
 
     /// Przed op-em: jeśli to nie jest mnożenie wagą z trwającej grupy,
-    /// trwająca grupa musi się skończyć TU — inaczej jej rozrzut trafiłby
+    /// trwająca grupa musi się skończyć TU - inaczej jej rozrzut trafiłby
     /// za konsumenta jej slotów.
     #[cfg(forge_ane)]
     fn ane_guard(&self, op: &Op) -> Result<()> {
@@ -535,7 +535,7 @@ impl MetalExec {
         match ane.role(w) {
             Some(AneRole::First | AneRole::Solo) => {
                 // SAFETY: slot `x` ma PREFILL_CHUNK wierszy, czyli co najmniej
-                // T' (<= 1024) — wiersze ponad `tokens` to śmieci w ważnej
+                // T' (<= 1024) - wiersze ponad `tokens` to śmieci w ważnej
                 // pamięci. Strumień jest zsynchronizowany, więc x jest gotowe
                 // i nikt go nie pisze do końca grupy (następny zapis tego
                 // slotu jest w op-ie, który `ane_guard` poprzedza joinem).
@@ -567,7 +567,7 @@ impl MetalExec {
     }
 
     /// `join` + rozrzut: każdą część grupy z ciągłego `[T', width]` f16 do
-    /// jej slotu, w typie tego slotu, w otwartym buforze poleceń — czyli
+    /// jej slotu, w typie tego slotu, w otwartym buforze poleceń - czyli
     /// PRZED wszystkim, co ten slot potem czyta.
     ///
     /// Po błędzie (join albo brak slotu) sloty części są CZYSZCZONE: stary
@@ -596,7 +596,7 @@ impl MetalExec {
         for (pi, part) in group.parts.iter().enumerate() {
             let (dst, f16_out) = outs[pi].take().ok_or_else(|| {
                 ForgeError::Other(format!(
-                    "ANE: L{} {}: część {pi} bez slotu wyjściowego — op tej części nie \
+                    "ANE: L{} {}: część {pi} bez slotu wyjściowego - op tej części nie \
                      przeszedł przez ogon ANE",
                     group.layer, group.name
                 ))
@@ -635,7 +635,7 @@ fn parse_layer_set(spec: &str) -> Result<std::collections::HashSet<u32>> {
                 let a: u32 = a.trim().parse().map_err(|_| bad())?;
                 let b: u32 = b.trim().parse().map_err(|_| bad())?;
                 // Zakres malejący to literówka, a ogromny to `HashSet` na
-                // miliardy wpisów — żaden model nie ma tylu warstw.
+                // miliardy wpisów - żaden model nie ma tylu warstw.
                 if b < a || b - a >= MAX_LAYER_RANGE {
                     return Err(ForgeError::Format(format!(
                         "FORGE_ANE_LAYERS: zakres '{item}' musi rosnąć i mieć mniej niż \
@@ -664,7 +664,7 @@ impl Drop for MetalExec {
 
 impl WeightStore for MetalExec {
     /// Kernele Metalowe indeksują trzy osobne tablice, więc źródło oddające
-    /// bloki jest przepisywane TU. Model tego nie robi, bo nie zna kerneli —
+    /// bloki jest przepisywane TU. Model tego nie robi, bo nie zna kerneli -
     /// a to samo źródło idzie na CUDA bez ani jednego przepisania.
     fn put_quant(&mut self, w: QuantWeight) -> Result<WeightId> {
         match w {
@@ -755,7 +755,7 @@ impl MetalExec {
 
 impl Executor for MetalExec {
     /// Jedno wejście dla całego słownictwa. Rozgałęzienie jest TU, w wykonawcy,
-    /// a nie w modelu — dzięki temu backend, który czegoś nie umie, odmawia w
+    /// a nie w modelu - dzięki temu backend, który czegoś nie umie, odmawia w
     /// jednym miejscu, zamiast implementować zaślepkę.
     fn run(&self, op: &Op) -> Result<()> {
         let step = match op {
@@ -777,7 +777,7 @@ impl Executor for MetalExec {
         };
         // Cache jest jedną ciągłą połacią na warstwę, więc ten wykonawca trzyma
         // JEDNĄ sekwencję i mówi to przez `Tile::max_lanes`. Krok z wieloma
-        // lane'ami odbija się TU, zamiast policzyć się nad cudzym kontekstem —
+        // lane'ami odbija się TU, zamiast policzyć się nad cudzym kontekstem -
         // stronicowanie po tej stronie to osobna praca i osobne kernele MSL.
         let pos = match step.lanes() {
             [lane] if lane.slot == 0 => lane.pos,
@@ -837,7 +837,7 @@ impl Executor for MetalExec {
                 "MoeFfn: ścieżka Metalowa nie ma kerneli mieszanki ekspertów".into(),
             )),
             // Refused rather than written blind. The kernel is two lines of
-            // MSL, and there is no Apple part here to run them on — an
+            // MSL, and there is no Apple part here to run them on - an
             // unverified elementwise kernel in the middle of attention would
             // produce fluent, wrong text on the one machine nobody is testing.
             Op::SigmoidMul { .. } => Err(ForgeError::Unsupported(
@@ -1014,7 +1014,7 @@ impl MetalExec {
         )
     }
 
-    /// Ta sama norma, ale wierszem jest GŁOWICA — ten sam potok, inny podział
+    /// Ta sama norma, ale wierszem jest GŁOWICA - ten sam potok, inny podział
     /// bufora. Liczona w miejscu: każda grupa czyta i zapisuje swój wiersz.
     fn op_head_norm(&self, act: Act, w: WeightId, heads: u32, tokens: u32) -> Result<()> {
         self.launch(
@@ -1112,7 +1112,7 @@ impl MetalExec {
     }
 
     /// Uwaga nad cache'em warstwy. Formę wybiera rejestr, tak samo jak przy
-    /// mnożeniu — model nie ma tu zdania.
+    /// mnożeniu - model nie ma tu zdania.
     fn op_attention(&self, layer: usize, seq: u32, tokens: u32) -> Result<()> {
         let s = self.shape;
         let (kc, vc) = self
@@ -1366,7 +1366,7 @@ impl MetalExec {
                 self.matmul_matrix_units(out, w_id, w, x, tokens, f16_out, Some(split))
             }
             // Trzy jednostki. Rejestr wybiera tę formę tylko z niezerowym
-            // ogonem ANE; udział CPU jest tu polityką jak wyżej — wyłączony
+            // ogonem ANE; udział CPU jest tu polityką jak wyżej - wyłączony
             // oddaje swoje wiersze GPU, ogon ANE zostaje.
             MatmulForm::MatrixUnitsSharedWithCpuAndAne => {
                 let mut split = variant::split_rows(&problem).ok_or_else(|| {
@@ -1383,8 +1383,8 @@ impl MetalExec {
 
     /// The matrix-unit form, optionally sharing its rows with the CPU.
     ///
-    /// The kernel always receives the FULL row count — that is the stride it
-    /// writes with — and the grid is what decides which rows it touches. So
+    /// The kernel always receives the FULL row count - that is the stride it
+    /// writes with - and the grid is what decides which rows it touches. So
     /// giving it a shorter grid leaves the tail of every row untouched, which
     /// is exactly the window the CPU then fills.
     #[allow(clippy::too_many_arguments)]
@@ -1458,11 +1458,11 @@ impl MetalExec {
         // buffer, queued and not yet run: the GPU half is ordered after it and
         // is therefore safe, but the CPU is not ordered against the GPU at all.
         // Without this wait the CPU multiplies whatever the buffer happened to
-        // hold — which is not a crash, just a different model.
+        // hold - which is not a crash, just a different model.
         self.stream.synchronize()?;
 
         // Ogon ANE startuje TU: po zmaterializowaniu x (ta sama pułapka co
-        // dla CPU — ANE czyta x własnymi instrukcjami), a przed GPU, żeby
+        // dla CPU - ANE czyta x własnymi instrukcjami), a przed GPU, żeby
         // wszystkie trzy jednostki liczyły naraz. Dla grupy dwuczęściowej
         // (gate+up) predict zaczyna się w `gate`, a kończy w `up`.
         #[cfg(forge_ane)]
@@ -1475,14 +1475,14 @@ impl MetalExec {
 
         // Submit, or the dispatch would sit in the open command buffer and the
         // CPU would spend its share racing an idle GPU. This is the one place
-        // that deliberately pays for a command buffer of its own — 19,6 us
-        // against 0,61 (EKS-A3) — and `split_rows` only allows it where that is
+        // that deliberately pays for a command buffer of its own - 19,6 us
+        // against 0,61 (EKS-A3) - and `split_rows` only allows it where that is
         // a couple of percent of the work being overlapped.
         self.device.record_event(&self.split_event, &self.stream)?;
 
         // SAFETY: the GPU dispatch above writes rows below `gpu_rows` and this
         // writes from `gpu_rows` up, into the same shared allocation. The two
-        // ranges are disjoint, so no ordering between them is needed — only the
+        // ranges are disjoint, so no ordering between them is needed - only the
         // wait below, before anything reads the whole result.
         unsafe { cpu.multiply(&operands, split.gpu_rows, split.cpu_rows)? };
         drop(cpu);
@@ -1495,7 +1495,7 @@ impl MetalExec {
     }
 
     /// The matrix-unit dispatch itself. The kernel always receives the FULL row
-    /// count — that is the stride it writes with — and the grid is what decides
+    /// count - that is the stride it writes with - and the grid is what decides
     /// which rows it touches.
     fn launch_qmg(
         &self,
@@ -1589,7 +1589,7 @@ impl MetalExec {
 /// Host view of a device buffer.
 ///
 /// On Apple every allocation is shared, so this is literally the memory the GPU
-/// reads — no copy and no transfer. It is only ever taken for buffers the GPU
+/// reads - no copy and no transfer. It is only ever taken for buffers the GPU
 /// is READING during a split (weights and activations); the one buffer both
 /// units write is handed over as a raw pointer with its disjointness spelled
 /// out at the call site.
@@ -1677,7 +1677,7 @@ fn k_quant_pipes(
 ///
 /// Sześciobitowy deklaruje jeden bufor więcej, więc kolejność skalarów zależy
 /// od szerokości kodu. Zbierane w jednym miejscu, bo rozjazd między tym a
-/// deklaracją kernela nie jest błędem kompilacji — jest złym wynikiem.
+/// deklaracją kernela nie jest błędem kompilacji - jest złym wynikiem.
 fn weight_args(
     args: LaunchArgs,
     w: &Quantized,

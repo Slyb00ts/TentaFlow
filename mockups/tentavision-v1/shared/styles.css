@@ -1,5 +1,5 @@
 /* =============================================================================
-   TentaVision — design tokens i wzorce komponentów spójne z tentaflow-core/www
+   TentaVision - design tokens i wzorce komponentów spójne z tentaflow-core/www
    Bazują na addons-permissions-20260420 + meeting-live-final.
    ============================================================================= */
 
@@ -167,7 +167,7 @@ button { font-family: inherit; }
 .detail-header .d-badges { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .detail-header .d-actions { display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
 
-/* ----- Tabs bar (within addon — primary internal nav) ----- */
+/* ----- Tabs bar (within addon - primary internal nav) ----- */
 .tabs-bar {
   display: flex; gap: 0; border-bottom: 1px solid var(--border); margin-bottom: 20px;
   padding: 0 2px; flex-wrap: wrap;

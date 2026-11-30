@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/ram.rs — RAM usage and page-fault rate collector
+// File: collectors/linux/ram.rs - RAM usage and page-fault rate collector
 // reading /proc/meminfo and /proc/vmstat at 2 Hz. Produces TimelineEvent::
 // RamSample rows on parse. Internal helpers are Linux-only by design.
 // =============================================================================

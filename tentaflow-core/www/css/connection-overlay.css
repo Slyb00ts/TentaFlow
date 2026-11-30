@@ -1,6 +1,6 @@
 /* =============================================================================
    Plik: connection-overlay.css
-   Opis: Styl dla connection-overlay — karty utraconej lacznosci. Bazowy wariant
+   Opis: Styl dla connection-overlay - karty utraconej lacznosci. Bazowy wariant
          to utrata polaczenia z daemonem; te same klasy nosi kazdy overlay
          zbudowany przez createConnectionOverlay() (np. Code Studio G01), a
          wariant dokleja tylko wlasny modyfikator w arkuszu swojego modulu.
@@ -33,10 +33,10 @@
 }
 
 /* Pauzuj wszystkie infinite animations (connDotPulse, connRingPulse) gdy
-   overlay invisible — visibility:hidden samo nie zatrzymuje compositora,
+   overlay invisible - visibility:hidden samo nie zatrzymuje compositora,
    a animations sa cyklicznie liczone i palone CPU mimo ze user nic nie widzi.
    `*` nie obejmuje pseudo-elementow, a pierscien connRingPulse jest na ::before
-   — bez jawnego ::before/::after biegl na kazdym ekranie przez caly czas. */
+   - bez jawnego ::before/::after biegl na kazdym ekranie przez caly czas. */
 .conn-overlay:not(.visible) *,
 .conn-overlay:not(.visible) *::before,
 .conn-overlay:not(.visible) *::after,
@@ -79,7 +79,7 @@
   50%  { box-shadow: 0 0 0 8px rgba(239, 68, 68, 0); }
   100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
 }
-/* Waiting on someone / something (amber) and resolved (green) — the head dot
+/* Waiting on someone / something (amber) and resolved (green) - the head dot
    carries the same three tones as the card icon. */
 .conn-overlay-head .dot.tone-warn {
   background: var(--tf-warning);
@@ -165,7 +165,7 @@
 }
 .conn-overlay-extra[hidden] { display: none; }
 
-/* "Your work survives this" — the first question a dropped connection raises,
+/* "Your work survives this" - the first question a dropped connection raises,
    so it is a card of its own in the success colour, not a line of body text. */
 .conn-keep {
   display: flex;
@@ -209,7 +209,7 @@
   margin-bottom: 22px;
 }
 
-/* `hidden` has to win over the layout rules below — a display:flex box ignores
+/* `hidden` has to win over the layout rules below - a display:flex box ignores
    the attribute otherwise, and a variant that turns the block off would keep
    showing it. */
 .conn-retry[hidden],

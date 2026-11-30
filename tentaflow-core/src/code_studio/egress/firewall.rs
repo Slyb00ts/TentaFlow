@@ -1,4 +1,4 @@
-// ===== File: code_studio/egress/firewall.rs — what this node can actually enforce =====
+// ===== File: code_studio/egress/firewall.rs - what this node can actually enforce =====
 //
 // `egress_enforcement` is a claim about the machine, so it is probed, never
 // assumed. Both probes here answer `false` for everything they cannot
@@ -7,7 +7,7 @@
 // the UI would then promise filtering that nothing performs.
 //
 // The firewall rule itself is NOT created here. It is part of node setup (§21):
-// an outbound rule matched on the process owner of the TentaFlow service —
+// an outbound rule matched on the process owner of the TentaFlow service -
 // Linux `nft ... skuid` / `iptables --uid-owner`, macOS PF `user`, Windows a
 // WFP rule scoped with `LocalUser`. This module only answers whether that rule
 // is present and live right now.
@@ -20,7 +20,7 @@ use std::path::Path;
 pub const WINDOWS_EGRESS_RULE_NAME: &str = "TentaFlow Code Studio Egress";
 
 /// True when a container runtime answers on this node. Detection is by control
-/// socket, because that is what the provisioner will actually talk to — a
+/// socket, because that is what the provisioner will actually talk to - a
 /// binary on `PATH` proves nothing about a running daemon.
 pub fn container_runtime_present() -> bool {
     if let Ok(host) = std::env::var("DOCKER_HOST") {
@@ -82,7 +82,7 @@ pub fn uid_owner_firewall_present() -> bool {
 }
 
 /// Runs a probe command and returns its stdout, or `None` for anything that
-/// makes the answer unknown — a non-zero exit, a missing binary, output we
+/// makes the answer unknown - a non-zero exit, a missing binary, output we
 /// cannot read as text.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn probe(program: &str, args: &[&str]) -> Option<String> {
@@ -169,7 +169,7 @@ fn platform_uid_owner_rule() -> bool {
 fn platform_uid_owner_rule() -> bool {
     // `netsh` output is localized, so it cannot be parsed reliably; the
     // PowerShell cmdlets return invariant values. The rule must exist, be
-    // enabled, block outbound traffic AND be scoped to a specific account —
+    // enabled, block outbound traffic AND be scoped to a specific account -
     // a rule whose `LocalUser` is `Any` restricts nobody in particular.
     let script = format!(
         "$ErrorActionPreference='SilentlyContinue'; \

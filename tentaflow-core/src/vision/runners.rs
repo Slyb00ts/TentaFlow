@@ -1,18 +1,18 @@
 // =============================================================================
-// File: vision/runners.rs — process-wide model runner singletons
+// File: vision/runners.rs - process-wide model runner singletons
 // =============================================================================
 //
 // Detector (RF-DETR), COCO detector (YOLOX), face detector (YuNet), state
 // classifier and plate OCR are loaded once per process and shared by every
 // consumer: the camera analysis engine, the flow-engine vision node, the
-// embedded local-CV handler and the inference batcher. They live here — not under `services::camera_ingest` —
+// embedded local-CV handler and the inference batcher. They live here - not under `services::camera_ingest` -
 // because only the first of those consumers is camera-bound, while this module
 // is compiled in every build (`vision` is not behind the `camera` feature).
 //
 // The RF-DETR / classifier / OCR runners sit in a `tokio::sync::OnceCell`: a
 // slow load (hundreds of ms) must not block the async runtime, and a failed
 // load resolves to `None` for the process lifetime instead of poisoning the
-// cell — the caller degrades (skips `stan`/`tekst`, publishes detections)
+// cell - the caller degrades (skips `stan`/`tekst`, publishes detections)
 // rather than crashing. The COCO and face detectors use [`RetryingModel`]
 // instead: their models are installed from the catalog at runtime.
 
@@ -195,7 +195,7 @@ impl<T: Send + Sync + 'static> RetryingModel<T> {
     }
 }
 
-/// Handle to the process-wide YOLOX COCO detector — the SECOND detector run in
+/// Handle to the process-wide YOLOX COCO detector - the SECOND detector run in
 /// parallel with RF-DETR (vehicles, own ort session pool so a `tokio::join!` of
 /// the two forwards costs ~max(DETR, YOLOX)) and the privacy probe's person
 /// detector. Only the ort path builds it.

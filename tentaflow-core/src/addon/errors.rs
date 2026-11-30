@@ -4,19 +4,19 @@
 //       wprowadzane w F1a (TentaVision). Konwencja: wartosci dodatnie 1..24,
 //       0 = sukces. Istniejace stale ABI_ERR_* w host_functions/mod.rs uzywaja
 //       wartosci ujemnych (-1..-6) i sa zachowane dla wstecznej kompatybilnosci
-//       (storage_*, http_*, llm_*, ui_* — host functions sprzed F1a). Nowe host
-//       functions (SQL, Alias, Camera, Streaming, Recording — M1.W4-W8) MUSZA
+//       (storage_*, http_*, llm_*, ui_* - host functions sprzed F1a). Nowe host
+//       functions (SQL, Alias, Camera, Streaming, Recording - M1.W4-W8) MUSZA
 //       uzywac AbiError zgodnie z planem v0.5.3 §6.2.Y.
 // =============================================================================
 
 /// Kanoniczne kody bledow ABI dla host functions wprowadzanych w F1a.
 ///
-/// Wartosci sa dodatnie (1..24) — odroznione od starych stalych ABI_ERR_*
+/// Wartosci sa dodatnie (1..24) - odroznione od starych stalych ABI_ERR_*
 /// (ujemnych), ktore pozostaja w uzyciu przez pre-F1a host functions.
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiError {
-    /// Sukces — operacja zakonczona pomyslnie.
+    /// Sukces - operacja zakonczona pomyslnie.
     Ok = 0,
     /// Brak wymaganych uprawnien.
     Permission = 1,
@@ -28,7 +28,7 @@ pub enum AbiError {
     Timeout = 4,
     /// Ogolny blad operacji (nieklasyfikowany).
     Operation = 5,
-    /// Bufor wyjsciowy za maly — out_len_ptr zawiera wymagany rozmiar.
+    /// Bufor wyjsciowy za maly - out_len_ptr zawiera wymagany rozmiar.
     OutputBufferTooSmall = 6,
     /// Konflikt stanu (np. duplikat klucza, alias juz istnieje).
     Conflict = 7,
@@ -50,7 +50,7 @@ pub enum AbiError {
     StreamNotFound = 15,
     /// Strumien zamkniety przez druga strone.
     StreamClosed = 16,
-    /// Backpressure — addon nie nadaza za strumieniem.
+    /// Backpressure - addon nie nadaza za strumieniem.
     Backpressure = 17,
     /// Nagranie nie znalezione.
     RecordingNotFound = 18,
@@ -60,7 +60,7 @@ pub enum AbiError {
     RecordingTimeOutOfRing = 20,
     /// Payload przekroczyl limit wielkosci dla danej kategorii API.
     PayloadTooLarge = 21,
-    /// Gate (claim-based) niespelniony — operacja zablokowana przez policy.
+    /// Gate (claim-based) niespelniony - operacja zablokowana przez policy.
     GateNotSatisfied = 22,
     /// PickupToken / FrameToken nieprawidlowy lub wygasly.
     FrameTokenInvalid = 23,
@@ -78,33 +78,33 @@ impl AbiError {
     /// Opis kodu po polsku (bez znakow diakrytycznych).
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Ok => "Operacja zakonczona pomyslnie",
-            Self::Permission => "Brak wymaganych uprawnien",
-            Self::NotFound => "Zasob nie znaleziony",
-            Self::NoAvailableTarget => "Brak dostepnego targetu dla aliasu",
+            Self::Ok => "Operacja zakończona pomyślnie",
+            Self::Permission => "Brak wymaganych uprawnień",
+            Self::NotFound => "Zasób nie znaleziony",
+            Self::NoAvailableTarget => "Brak dostępnego targetu dla aliasu",
             Self::Timeout => "Przekroczono limit czasu",
-            Self::Operation => "Ogolny blad operacji",
+            Self::Operation => "Ogólny błąd operacji",
             Self::OutputBufferTooSmall => {
-                "Bufor wyjsciowy za maly (out_len_ptr ma wymagany rozmiar)"
+                "Bufor wyjściowy za mały (out_len_ptr ma wymagany rozmiar)"
             }
             Self::Conflict => "Konflikt stanu (np. duplikat)",
-            Self::SqlSyntax => "Bledna skladnia SQL",
+            Self::SqlSyntax => "Błędna składnia SQL",
             Self::SqlConstraint => "Naruszenie constraint SQL",
-            Self::SqlNoResult => "Zapytanie SQL nie zwrocilo wyniku",
-            Self::QuotaExceeded => "Przekroczono kwote zasobow",
-            Self::CameraUnreachable => "Kamera niedostepna",
-            Self::CameraAuthFailed => "Bledne dane uwierzytelniajace kamery",
-            Self::CameraVendorUnsupported => "Vendor kamery nieobslugiwany",
-            Self::StreamNotFound => "Strumien nie znaleziony",
-            Self::StreamClosed => "Strumien zamkniety",
-            Self::Backpressure => "Backpressure — addon nie nadaza za strumieniem",
+            Self::SqlNoResult => "Zapytanie SQL nie zwróciło wyniku",
+            Self::QuotaExceeded => "Przekroczono kwotę zasobów",
+            Self::CameraUnreachable => "Kamera niedostępna",
+            Self::CameraAuthFailed => "Błędne dane uwierzytelniające kamery",
+            Self::CameraVendorUnsupported => "Vendor kamery nieobsługiwany",
+            Self::StreamNotFound => "Strumień nie znaleziony",
+            Self::StreamClosed => "Strumień zamknięty",
+            Self::Backpressure => "Backpressure - addon nie nadąża za strumieniem",
             Self::RecordingNotFound => "Nagranie nie znalezione",
             Self::RecordingPurged => "Nagranie wyczyszczone (retention)",
             Self::RecordingTimeOutOfRing => "Timestamp poza zakresem ring-buffera",
-            Self::PayloadTooLarge => "Payload przekroczyl limit wielkosci",
-            Self::GateNotSatisfied => "Gate niespelniony — operacja zablokowana",
-            Self::FrameTokenInvalid => "PickupToken/FrameToken nieprawidlowy lub wygasly",
-            Self::FramePurged => "Frame zostal wyczyszczony",
+            Self::PayloadTooLarge => "Payload przekroczył limit wielkości",
+            Self::GateNotSatisfied => "Gate niespełniony - operacja zablokowana",
+            Self::FrameTokenInvalid => "PickupToken/FrameToken nieprawidłowy lub wygasły",
+            Self::FramePurged => "Frame został wyczyszczony",
         }
     }
 }
@@ -120,7 +120,7 @@ impl From<AbiError> for i32 {
 mod tests {
     use super::*;
 
-    /// Lista wszystkich wariantow — uzywana do testow unique values + descriptions.
+    /// Lista wszystkich wariantow - uzywana do testow unique values + descriptions.
     const ALL: &[AbiError] = &[
         AbiError::Ok,
         AbiError::Permission,

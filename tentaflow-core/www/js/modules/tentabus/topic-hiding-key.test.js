@@ -1,9 +1,9 @@
 // =============================================================================
 // File: modules/tentabus/topic-hiding-key.test.js
 // Description: "Zmień klucz haszowania" (F4 B7): the window says what rotating
-// the organization's hash key does before anyone confirms — the old hashes stop
+// the organization's hash key does before anyone confirms - the old hashes stop
 // matching in EVERY instance of the organization, the figures are only what
-// this node knows ("co najmniej") — and wants the words retyped; the request
+// this node knows ("co najmniej") - and wants the words retyped; the request
 // names the version the window showed; a refusal stays in the window; the note
 // after the change names the new version and what it touched.
 // =============================================================================
@@ -33,13 +33,13 @@ test('the reach is "at least" and from this node, in the right plural; none is s
 
 test('the impact: the whole organization, the old hashes, the counts from this node and the version step', () => {
   assert.deepEqual(keyImpact({ info: INFO, orgName: 'Przychodnia Zdrowie' }), [
-    'Klucz jest wspólny dla całej organizacji Przychodnia Zdrowie — zmiana dotyczy wszystkich jej instancji TentaBus, nie tylko tej.',
-    'Hasze policzone dotychczasowym kluczem przestaną pasować do nowych — w każdej instancji organizacji.',
+    'Klucz jest wspólny dla całej organizacji Przychodnia Zdrowie - zmiana dotyczy wszystkich jej instancji TentaBus, nie tylko tej.',
+    'Hasze policzone dotychczasowym kluczem przestaną pasować do nowych - w każdej instancji organizacji.',
     'Ten node widzi co najmniej 3 zasady „Zahaszuj” w 2 topikach (1 instancji).',
     'To dane z tego noda: zasady instancji działających na innych nodach nie są tu policzone, więc dotkniętych zasad może być więcej.',
     'Obecny klucz ma wersję 3 (ustawiony 12.08.2026); nowy dostanie wersję 4.',
   ]);
-  assert.match(keyImpact({ info: INFO, orgName: null })[0], /^Klucz jest wspólny dla całej organizacji — zmiana dotyczy wszystkich jej instancji/);
+  assert.match(keyImpact({ info: INFO, orgName: null })[0], /^Klucz jest wspólny dla całej organizacji - zmiana dotyczy wszystkich jej instancji/);
 });
 
 test('the note after the change names the new version and what the change touched', () => {

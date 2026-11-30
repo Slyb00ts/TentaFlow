@@ -1,4 +1,4 @@
-// ===== File: sim/stabilizer.rs — Aaronson-Gottesman tableau for Clifford circuits =====
+// ===== File: sim/stabilizer.rs - Aaronson-Gottesman tableau for Clifford circuits =====
 //
 // A Clifford circuit needs O(n^2) bits instead of 2^n amplitudes, which is what
 // lets the circuit editor offer "this circuit is Clifford, thousands of qubits
@@ -31,7 +31,7 @@ pub struct StabilizerSim {
     /// `x`, `z` and `r` hold 2n + 1 rows: n destabilizers, n stabilizers and one
     /// scratch row used by deterministic measurements. A row of `x`/`z` is
     /// packed 64 qubits to a word, with the padding bits of the last word kept
-    /// at zero — `rowsum` is the hot path of every measurement and works a
+    /// at zero - `rowsum` is the hot path of every measurement and works a
     /// word at a time, which is what keeps a thousand-qubit tableau usable.
     x: Vec<u64>,
     z: Vec<u64>,

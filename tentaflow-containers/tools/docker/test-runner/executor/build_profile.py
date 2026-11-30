@@ -1,7 +1,7 @@
 # =============================================================================
-# File: executor/build_profile.py — executes unit items that carry a build
+# File: executor/build_profile.py - executes unit items that carry a build
 # profile {install_cmd, test_cmd, workdir}: runs the commands inside the
-# mounted source snapshot. Allowed ONLY on the isolated docker runner — the
+# mounted source snapshot. Allowed ONLY on the isolated docker runner - the
 # commands are arbitrary binaries the Python socket guard cannot contain, so
 # the container sandbox (network none, cap drop) is the actual boundary.
 # =============================================================================

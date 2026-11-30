@@ -1,14 +1,14 @@
-// ===== File: modules/tentaquant/quantum-view.js — simulator readouts → what the state panel draws =====
+// ===== File: modules/tentaquant/quantum-view.js - simulator readouts → what the state panel draws =====
 //
 // Everything the circuit Studio (Q07) and the notebook state panel (Q06) show is
-// derived from three things the browser simulator hands back — the amplitude
-// vector, the Bloch vectors and a counts map — and every derivation lives here,
+// derived from three things the browser simulator hands back - the amplitude
+// vector, the Bloch vectors and a counts map - and every derivation lives here,
 // as a pure function, so the animation contract of plan §13.6 can be tested
 // without a canvas, a wasm module or a clock.
 //
 // The step slider runs over GATES (plan §13.1 item 5) while `tf-quantum-circuit`
 // counts COLUMNS of its ASAP schedule, so the mapping between the two is a
-// function of the grid the component itself builds — never a second schedule of
+// function of the grid the component itself builds - never a second schedule of
 // our own.
 
 import {
@@ -116,7 +116,7 @@ export function stepSummary(grid, step, total, labels) {
 // ---------------------------------------------------------------------------
 
 /// Bloch vectors of every qubit from an interleaved `[re, im, ...]` state,
-/// flattened `[x0, y0, z0, x1, ...]` — the same shape and the same summation
+/// flattened `[x0, y0, z0, x1, ...]` - the same shape and the same summation
 /// order as `sim::analysis::bloch_vectors`, because the animation interpolates
 /// between frames the wasm module produced and frames this function produced.
 export function blochFromAmplitudes(amplitudes, numQubits) {
@@ -188,7 +188,7 @@ export function isCollapsing(cell) {
 
 /// One frame of the playhead. `apply` is how many operations the caller must
 /// step the simulator through before drawing; `done` says the program ended.
-/// `t` is a CLOCK — the elapsed fraction of the pending gate — and always runs
+/// `t` is a CLOCK - the elapsed fraction of the pending gate - and always runs
 /// on real time, so a gate takes `msPerGate` whatever the motion preference is.
 /// What gets DRAWN from it is `renderFraction`'s decision.
 export function advance(frame, deltaMs, options = {}) {
@@ -258,9 +258,9 @@ export function shotBatchSize(wanted, batches = MAX_RUN_BATCHES) {
 
 /// A fresh seed for one run.
 ///
-/// The measurement stream is a pure function of (seed, shots) on BOTH tiers —
+/// The measurement stream is a pure function of (seed, shots) on BOTH tiers -
 /// the browser's `simulate` and the node's sampler both draw off a seeded RNG,
-/// and `SimulateOptions::default().seed` is 0 — so a run that sent no seed
+/// and `SimulateOptions::default().seed` is 0 - so a run that sent no seed
 /// would hand back the previous run's histogram, bit for bit. "Run again"
 /// means "sample again", so every run mints one and the run stores it
 /// (`RunMetrics.seed`), which is what makes it reproducible on purpose rather
@@ -272,7 +272,7 @@ export function runSeed() {
 /// The batches one run of `shots` is drawn in.
 ///
 /// Every batch carries its OWN seed. The simulator's shot stream is a pure
-/// function of (seed, shots) — `sorted_draws(seed, shots)` off a seeded RNG —
+/// function of (seed, shots) - `sorted_draws(seed, shots)` off a seeded RNG -
 /// so a repeated seed replays the identical draw: merging four such batches
 /// would multiply ONE 256-shot sample by four and label it 1024, with the shot
 /// noise of 256. `base` is minted per run, and the seeds stay far below 2^53,
@@ -303,7 +303,7 @@ export function mergeCounts(into, more) {
 /// Sampling writes into the classical register, so a circuit that declares none
 /// cannot be sampled at all: the engine refuses such a run with an English
 /// message, and both screens ask this BEFORE the call rather than translating a
-/// refusal afterwards. Such a circuit still has a state — that is what the
+/// refusal afterwards. Such a circuit still has a state - that is what the
 /// panel and the cell's state output show instead.
 export function canSample(circuit) {
   return Number(circuit && circuit.numClbits) > 0;
@@ -356,7 +356,7 @@ export function slugify(name) {
 /// canonical circuit artefact `circuit.qasm` (§12.1, §13.6), so a file downloaded
 /// from the Studio re-uploads under the extension the Studio itself writes.
 /// Q07's mockup labels the button `.oq3`, which `fileKindOf` maps to the same
-/// kind — one extension is what keeps the two paths one artefact.
+/// kind - one extension is what keeps the two paths one artefact.
 export function qasmFileName(name) {
   return `${slugify(name)}.qasm`;
 }

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: mesh/node_info_collector.rs
-// Opis: Zbieranie informacji o lokalnym systemie — hostname, OS, CPU, RAM, GPU,
+// Opis: Zbieranie informacji o lokalnym systemie - hostname, OS, CPU, RAM, GPU,
 //       sieci. Cross-platform: Linux, macOS, Windows, iOS, Android.
 //       GPU detection przez wgpu dotyczy tylko targetow niemobilnych.
 //       Live metryki GPU: nvidia-smi (NVIDIA),
@@ -19,7 +19,7 @@ use std::net::IpAddr;
 use sysinfo::{Networks, System};
 use tracing::warn;
 
-/// Wspoldzielona instancja System — trzymana miedzy wywolaniami
+/// Wspoldzielona instancja System - trzymana miedzy wywolaniami
 /// zeby CPU usage byl obliczany na podstawie delty od ostatniego refresha
 fn sys() -> &'static Mutex<System> {
     static C: OnceLock<Mutex<System>> = OnceLock::new();
@@ -30,13 +30,13 @@ fn sys() -> &'static Mutex<System> {
     })
 }
 
-/// Cache wynikow GPU — unika spawnowania procesow co 500ms
+/// Cache wynikow GPU - unika spawnowania procesow co 500ms
 fn gpu_cache() -> &'static Mutex<(Instant, Vec<PeerGpuInfo>)> {
     static C: OnceLock<Mutex<(Instant, Vec<PeerGpuInfo>)>> = OnceLock::new();
     C.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(10), vec![])))
 }
 
-/// Instancja Networks z sysinfo — cross-platform (Linux, macOS, Windows)
+/// Instancja Networks z sysinfo - cross-platform (Linux, macOS, Windows)
 fn networks() -> &'static Mutex<Networks> {
     static C: OnceLock<Mutex<Networks>> = OnceLock::new();
     C.get_or_init(|| {
@@ -46,13 +46,13 @@ fn networks() -> &'static Mutex<Networks> {
     })
 }
 
-/// Poprzedni odczyt sieci — do liczenia delt rx/tx per second
+/// Poprzedni odczyt sieci - do liczenia delt rx/tx per second
 fn net_prev() -> &'static Mutex<(Instant, HashMap<String, (u64, u64)>)> {
     static C: OnceLock<Mutex<(Instant, HashMap<String, (u64, u64)>)>> = OnceLock::new();
     C.get_or_init(|| Mutex::new((Instant::now(), HashMap::new())))
 }
 
-/// Cache wyniku detekcji sieci — `detect_networks` robi `nets.refresh` plus per
+/// Cache wyniku detekcji sieci - `detect_networks` robi `nets.refresh` plus per
 /// interfejs garsc syscalli/odczytow `/sys` (carrier, MAC, typ, RDMA, speed, NUMA,
 /// gateway). To dane topologiczne, stabilne miedzy zdarzeniami sieciowymi, wiec
 /// odczytywanie ich co 500ms (heartbeat) niepotrzebnie pali CPU. Cache z krotkim
@@ -63,7 +63,7 @@ fn net_cache() -> &'static Mutex<(Instant, Vec<PeerNetworkInfo>)> {
     C.get_or_init(|| Mutex::new((Instant::now() - Duration::from_secs(10), vec![])))
 }
 
-/// TTL detekcji sieci — zgodny z cache'em GPU; heartbeat (500ms) nie potrzebuje
+/// TTL detekcji sieci - zgodny z cache'em GPU; heartbeat (500ms) nie potrzebuje
 /// sub-2s ziarnistosci topologii ani rate'ow.
 const NET_CACHE_TTL: Duration = Duration::from_secs(2);
 
@@ -85,7 +85,7 @@ fn detect_networks_cached() -> Vec<PeerNetworkInfo> {
 }
 
 /// Klasyfikacja producenta GPU po fragmentach nazwy adaptera. Heurystyka
-/// case-insensitive — wystarczajaca dla wgpu adapter_info.name (Vulkan/Metal/DX12
+/// case-insensitive - wystarczajaca dla wgpu adapter_info.name (Vulkan/Metal/DX12
 /// zwracaja oficjalne marketingowe nazwy w stylu "NVIDIA GeForce RTX 4090").
 pub fn infer_vendor(name: &str) -> crate::mesh::peer_store::GpuVendor {
     use crate::mesh::peer_store::GpuVendor;
@@ -131,7 +131,7 @@ pub fn infer_vendor(name: &str) -> crate::mesh::peer_store::GpuVendor {
     }
 }
 
-/// GPU z wgpu — enumerowane w tle. NIE blokuje startu mesh.
+/// GPU z wgpu - enumerowane w tle. NIE blokuje startu mesh.
 /// None = jeszcze nie gotowe lub nie zainicjalizowane, Some = wynik.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 static WGPU_RESULT: std::sync::OnceLock<Mutex<Option<Vec<PeerGpuInfo>>>> =
@@ -144,7 +144,7 @@ static WGPU_RESULT: std::sync::OnceLock<Mutex<Option<Vec<PeerGpuInfo>>>> =
 /// neither the card nor the kernel module is present) makes the loader dlopen a
 /// library that dies with SIGSEGV. `catch_unwind` cannot catch that, and
 /// `panic = "abort"` in the release profile does not shield against a panic
-/// either — so the enumeration runs in a re-exec'd child: a driver crash kills
+/// either - so the enumeration runs in a re-exec'd child: a driver crash kills
 /// the probe, never the node.
 pub const GPU_PROBE_ARG: &str = "--tentaflow-gpu-probe";
 
@@ -152,7 +152,7 @@ pub const GPU_PROBE_ARG: &str = "--tentaflow-gpu-probe";
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 const GPU_PROBE_DEADLINE: Duration = Duration::from_secs(3);
 
-/// Path of the running application — `main()` registers it so the probe can
+/// Path of the running application - `main()` registers it so the probe can
 /// re-exec. Unset (tests, embedders) means no isolation and in-process
 /// enumeration: under libtest argv belongs to the harness, so re-exec'ing the
 /// test binary with an unknown argument is pointless.
@@ -191,7 +191,7 @@ fn run_gpu_probe() -> i32 {
     #[cfg(target_os = "linux")]
     apply_safe_icd_filter();
 
-    // Loader layers (implicit ones included) dlopen vendor libraries too — the probe
+    // Loader layers (implicit ones included) dlopen vendor libraries too - the probe
     // does not need them, and each one is another crash source.
     std::env::set_var("VK_LOADER_LAYERS_DISABLE", "*");
 
@@ -236,14 +236,14 @@ fn probe_backends() -> wgpu::Backends {
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 const GPU_PROBE_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Timestamp of the last attempt. Doubles as a lock — the probe has a 3 s
+/// Timestamp of the last attempt. Doubles as a lock - the probe has a 3 s
 /// deadline, so the `GPU_PROBE_RETRY_INTERVAL` window never cuts a live attempt,
 /// and a 500 ms heartbeat cannot stack parallel re-execs.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 static GPU_LAST_PROBE: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Startuje wgpu enumeration w tle — wywolaj raz przy starcie aplikacji.
-/// Nie blokuje — wynik bedzie dostepny pozniej.
+/// Startuje wgpu enumeration w tle - wywolaj raz przy starcie aplikacji.
+/// Nie blokuje - wynik bedzie dostepny pozniej.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn start_wgpu_enumeration() {
     let store = WGPU_RESULT.get_or_init(|| Mutex::new(None));
@@ -269,7 +269,7 @@ fn start_wgpu_enumeration() {
                 None
             }
         };
-        // Only a real result reaches the cache — a failed probe leaves `None`, so a
+        // Only a real result reaches the cache - a failed probe leaves `None`, so a
         // later attempt can fill in the cards instead of freezing their absence.
         if let Some(gpus) = gpus {
             if let Some(store) = WGPU_RESULT.get() {
@@ -293,7 +293,7 @@ fn probe_gpus() -> Option<Vec<PeerGpuInfo>> {
         Some(exe) if exe.is_file() => detect_gpus_via_probe(exe, GPU_PROBE_ARG),
         Some(exe) => {
             // After a self-update `current_exe()` may point at a replaced file.
-            warn!(exe = %exe.display(), "gpu probe: binarka sondy niedostepna — enumeracja w procesie");
+            warn!(exe = %exe.display(), "gpu probe: binarka sondy niedostepna - enumeracja w procesie");
             detect_gpus_wgpu()
         }
         None => detect_gpus_wgpu(),
@@ -343,7 +343,7 @@ fn run_gpu_probe_child(
                 std::thread::sleep(Duration::from_millis(20));
             }
             Ok(None) => {
-                warn!("gpu probe: timeout sondy — GPU detection odroczone");
+                warn!("gpu probe: timeout sondy - GPU detection odroczone");
                 reap_detached(child);
                 return None;
             }
@@ -355,14 +355,14 @@ fn run_gpu_probe_child(
         }
     };
 
-    // A signal means a driver crash — exactly the diagnosis that motivates the
+    // A signal means a driver crash - exactly the diagnosis that motivates the
     // separate-process probe, so we log it explicitly.
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;
         if let Some(signal) = status.signal() {
             if signal == libc::SIGSEGV {
-                warn!("gpu probe: SIGSEGV w sondzie — wyizolowany crash sterownika GPU, detekcja pominieta");
+                warn!("gpu probe: SIGSEGV w sondzie - wyizolowany crash sterownika GPU, detekcja pominieta");
             } else {
                 warn!(signal, "gpu probe: sonda zakonczona sygnalem");
             }
@@ -406,7 +406,7 @@ fn get_wgpu_gpus() -> Option<Vec<PeerGpuInfo>> {
     Some(Vec::new())
 }
 
-/// In-process GPU detection — fallback when no binary is registered for re-exec
+/// In-process GPU detection - fallback when no binary is registered for re-exec
 /// (tests, embedders). 3 s timeout: if wgpu hangs (headless server, no driver)
 /// it returns `None` so the result is not stored as a permanent absence of
 /// cards.
@@ -421,16 +421,16 @@ fn detect_gpus_wgpu() -> Option<Vec<PeerGpuInfo>> {
     match rx.recv_timeout(Duration::from_secs(3)) {
         Ok(gpus) => Some(gpus),
         Err(_) => {
-            warn!("wgpu enumerate_adapters timeout (3s) — GPU detection niedostepne");
+            warn!("wgpu enumerate_adapters timeout (3s) - GPU detection niedostepne");
             None
         }
     }
 }
 
-/// The actual wgpu enumeration — the single place mapping adapters to
+/// The actual wgpu enumeration - the single place mapping adapters to
 /// `PeerGpuInfo`, shared by the process and the probe.
 ///
-/// Deduplication by name — wgpu may return the same GPU on several backends.
+/// Deduplication by name - wgpu may return the same GPU on several backends.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 fn enumerate_gpus(backends: wgpu::Backends) -> Vec<PeerGpuInfo> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -441,7 +441,7 @@ fn enumerate_gpus(backends: wgpu::Backends) -> Vec<PeerGpuInfo> {
         display: None,
     });
 
-    // Collect adapters from every backend — wgpu 29 returns a Future
+    // Collect adapters from every backend - wgpu 29 returns a Future
     let adapters: Vec<wgpu::Adapter> =
         futures::executor::block_on(instance.enumerate_adapters(backends));
     let all_adapters: Vec<wgpu::AdapterInfo> = adapters
@@ -452,7 +452,7 @@ fn enumerate_gpus(backends: wgpu::Backends) -> Vec<PeerGpuInfo> {
 
     // Pick the preferred backend (Vulkan > Metal > DX12 > GL)
     // Every physical GPU is enumerated once per backend,
-    // so we take the adapters of one backend — then count = the real GPU count.
+    // so we take the adapters of one backend - then count = the real GPU count.
     let preferred_backend = [
         wgpu::Backend::Vulkan,
         wgpu::Backend::Metal,
@@ -527,7 +527,7 @@ fn enumerate_gpus(backends: wgpu::Backends) -> Vec<PeerGpuInfo> {
         });
     }
 
-    // Apple Silicon — VRAM = RAM (unified memory)
+    // Apple Silicon - VRAM = RAM (unified memory)
     #[cfg(target_os = "macos")]
     {
         let total_ram_mb = {
@@ -565,7 +565,7 @@ fn is_nvidia_manifest(manifest: &IcdManifest) -> bool {
 
 /// Pure: when the NVIDIA kernel driver is loaded we touch nothing; otherwise we
 /// drop manifests pointing at an NVIDIA library.
-/// Manifests we do not understand are NOT hidden — we have no better source of
+/// Manifests we do not understand are NOT hidden - we have no better source of
 /// truth about which cards physically exist.
 #[cfg(target_os = "linux")]
 fn filter_icd_manifests(
@@ -583,7 +583,7 @@ fn filter_icd_manifests(
 }
 
 /// `/proc/driver/nvidia/version` exists only when the NVIDIA kernel module is
-/// loaded — precisely its absence is what leaves a dead ICD manifest behind.
+/// loaded - precisely its absence is what leaves a dead ICD manifest behind.
 #[cfg(target_os = "linux")]
 fn nvidia_kernel_driver_loaded() -> bool {
     std::path::Path::new("/proc/driver/nvidia/version").exists()
@@ -684,7 +684,7 @@ fn apply_safe_icd_filter() {
     std::env::set_var("VK_ICD_FILENAMES", &joined);
 }
 
-/// Logs the skipped manifests from the parent process, where tracing works — the
+/// Logs the skipped manifests from the parent process, where tracing works - the
 /// probe starts without a subscriber, so its own `warn!` would be lost. Without
 /// this line a missing NVIDIA card has no explanation in the logs.
 #[cfg(target_os = "linux")]
@@ -696,12 +696,12 @@ fn log_skipped_icds() {
         warn!(
             manifest = %manifest.path.display(),
             library = %manifest.library_path,
-            "pomijam manifest ICD — sterownik NVIDIA niezaladowany"
+            "pomijam manifest ICD - sterownik NVIDIA niezaladowany"
         );
     }
 }
 
-/// Zwraca przyjazna nazwe lokalnego hosta — jedno zrodlo prawdy dla calego core.
+/// Zwraca przyjazna nazwe lokalnego hosta - jedno zrodlo prawdy dla calego core.
 ///
 /// macOS: czytamy `ComputerName` (to co uzytkownik ustawia w Ustawieniach), bo
 /// uniksowy `kern.hostname` przy nieustawionym `scutil --get HostName` bywa
@@ -737,7 +737,7 @@ pub fn local_hostname() -> String {
 
 #[cfg(target_os = "ios")]
 pub fn local_hostname() -> String {
-    // iOS nie ma uniksowego hostname uzytkownika — nazwa urzadzenia idzie przez FFI.
+    // iOS nie ma uniksowego hostname uzytkownika - nazwa urzadzenia idzie przez FFI.
     extern "C" {
         fn tentaflow_get_device_name() -> *mut std::ffi::c_char;
     }
@@ -773,7 +773,7 @@ pub fn local_hostname() -> String {
 /// Wykrywa platforme na ktorej dziala nod
 pub fn detect_platform() -> String {
     if cfg!(target_os = "linux") {
-        // Android tez raportuje linux — sprawdz obecnosc /system/build.prop
+        // Android tez raportuje linux - sprawdz obecnosc /system/build.prop
         if std::path::Path::new("/system/build.prop").exists() {
             return "android".to_string();
         }
@@ -792,7 +792,7 @@ pub fn detect_platform() -> String {
 }
 
 /// Zbiera statyczne informacje o nodzie (hostname, OS, CPU count, RAM total, GPU)
-/// NIE blokuje na wgpu — jesli wgpu jeszcze nie skonczyl, GPU bedzie puste
+/// NIE blokuje na wgpu - jesli wgpu jeszcze nie skonczyl, GPU bedzie puste
 /// i uzupelni sie przy nastepnym heartbeat (co 500ms).
 pub fn collect_node_info(node_id: &str) -> NodeInfo {
     // Startuj wgpu enumeration w tle (fire-and-forget, nie blokuje)
@@ -800,7 +800,7 @@ pub fn collect_node_info(node_id: &str) -> NodeInfo {
 
     let hostname = local_hostname();
 
-    // Zbierz dane systemowe — KROTKO trzymaj lock na SYS, potem zwolnij
+    // Zbierz dane systemowe - KROTKO trzymaj lock na SYS, potem zwolnij
     let (os_info, cpu_count, ram_total_mb) = {
         let sys = sys().lock();
 
@@ -809,7 +809,7 @@ pub fn collect_node_info(node_id: &str) -> NodeInfo {
         let os_version = System::os_version().unwrap_or_default();
         let arch = std::env::consts::ARCH;
 
-        // System::name() zwraca "Darwin" zarowno na macOS jak i iOS —
+        // System::name() zwraca "Darwin" zarowno na macOS jak i iOS -
         // na iOS nadpisujemy na "iOS" zeby parse_platform poprawnie rozpoznal platforme
         #[cfg(target_os = "ios")]
         {
@@ -826,10 +826,10 @@ pub fn collect_node_info(node_id: &str) -> NodeInfo {
         let cpu_count = sys.cpus().len() as u32;
         let ram_total_mb = sys.total_memory() / (1024 * 1024);
         (os_info, cpu_count, ram_total_mb)
-        // SYS lock zwolniony tutaj — PRZED GPU detection
+        // SYS lock zwolniony tutaj - PRZED GPU detection
     };
 
-    // GPU — uzyj cache jesli dostepny, jesli nie — puste (wgpu w tle)
+    // GPU - uzyj cache jesli dostepny, jesli nie - puste (wgpu w tle)
     let gpu_info = get_wgpu_gpus().unwrap_or_default();
 
     // One probe per payload composition, not per gossip turn: the details and
@@ -847,7 +847,7 @@ pub fn collect_node_info(node_id: &str) -> NodeInfo {
         ram_total_mb,
         gpu_info,
         gpu_links: local_gpu_links(),
-        // Placeholder — this function has no DB access, so the mesh-facing
+        // Placeholder - this function has no DB access, so the mesh-facing
         // call sites that actually SEND `NodeInfo` to peers (ROADMAP Z12,
         // P2-1) overwrite this with the real settings-backed value right
         // after calling `collect_node_info` (`mesh::pipeline`,
@@ -857,7 +857,7 @@ pub fn collect_node_info(node_id: &str) -> NodeInfo {
         process_sandbox_cause: sandbox.1,
         // The gate's own predicate, not `docker info`: the capabilities probe
         // is cached for the process lifetime, so this value cannot go stale
-        // behind the create gate — and a peer must never be offered a mode
+        // behind the create gate - and a peer must never be offered a mode
         // this node's gate would then refuse.
         docker_available: Some(crate::code_studio::container_runtime_available()),
     }
@@ -882,7 +882,7 @@ pub fn local_gpu_links() -> Vec<crate::mesh::peer_store::PeerGpuLink> {
         .unwrap_or_default()
 }
 
-/// Biezace metryki systemu — CPU usage, RAM used, GPU usage
+/// Biezace metryki systemu - CPU usage, RAM used, GPU usage
 pub struct CurrentMetrics {
     pub cpu_usage_percent: f32,
     pub ram_used_mb: u64,
@@ -894,9 +894,9 @@ pub struct CurrentMetrics {
     pub swap_used_mb: u64,
 }
 
-/// Szybkie metryki (CPU/RAM/GPU/sieci) — bezpieczne do wywolywania co 500ms
+/// Szybkie metryki (CPU/RAM/GPU/sieci) - bezpieczne do wywolywania co 500ms
 pub fn collect_fast_metrics() -> CurrentMetrics {
-    // KROTKO lockuj SYS — tylko na refresh CPU/RAM/swap, potem zwolnij
+    // KROTKO lockuj SYS - tylko na refresh CPU/RAM/swap, potem zwolnij
     let (cpu_usage, ram_used_mb, swap_total_mb, swap_used_mb) = {
         let mut sys = sys().lock();
         sys.refresh_cpu_usage();
@@ -925,7 +925,7 @@ pub fn collect_fast_metrics() -> CurrentMetrics {
     }
 }
 
-/// Total system RAM in MB, off the shared `sys()` instance — avoids spinning
+/// Total system RAM in MB, off the shared `sys()` instance - avoids spinning
 /// up a second `sysinfo::System` (`services::metrics_export` uses this rather
 /// than constructing its own) for a value that barely changes at runtime.
 pub fn total_memory_mb() -> u64 {
@@ -934,7 +934,7 @@ pub fn total_memory_mb() -> u64 {
     sys.total_memory() / (1024 * 1024)
 }
 
-/// Wolne metryki — kontenery Docker (trwa ~1-2s, wywolywac co 5s)
+/// Wolne metryki - kontenery Docker (trwa ~1-2s, wywolywac co 5s)
 pub fn collect_docker_containers() -> Vec<PeerContainerInfo> {
     detect_containers()
 }
@@ -942,8 +942,8 @@ pub fn collect_docker_containers() -> Vec<PeerContainerInfo> {
 /// Docker server version, or an empty string when the daemon does not answer.
 ///
 /// Availability is NOT probed here: whether this node can run a container
-/// workspace is `code_studio::container_runtime_available` — the predicate the
-/// create gate and the wire `NodeInfo` both read — and the local peer row
+/// workspace is `code_studio::container_runtime_available` - the predicate the
+/// create gate and the wire `NodeInfo` both read - and the local peer row
 /// carries neither. What is left for the CLI is the version string.
 pub fn docker_server_version() -> String {
     std::process::Command::new("docker")
@@ -962,7 +962,7 @@ pub fn docker_server_version() -> String {
 /// Probed rarely, never per request: on macOS the probe spawns `launchctl`, and
 /// `NodeInfo` goes to every trusted peer. The value is therefore tied to the
 /// moment the payload is composed (mesh start, pairing bootstrap), and a change
-/// during the process lifetime — a GUI session appearing — is broadcast by
+/// during the process lifetime - a GUI session appearing - is broadcast by
 /// `spawn_slow_refresh` at most 60 s later.
 ///
 /// The container half of the same question needs no such refresh: its probe is
@@ -979,18 +979,18 @@ pub fn collect_sandbox_info() -> (
 }
 
 // =============================================================================
-// GPU — wgpu base + live metryki (nvidia-smi, ioreg)
+// GPU - wgpu base + live metryki (nvidia-smi, ioreg)
 // =============================================================================
 
-/// Wykrywanie GPU z cache (co najwyzej raz na 2s) — wgpu base + live enrichment
-/// Snapshot lokalnego GPU/RAM dla MemoryGuard — sumuje wszystkie GPU w
+/// Wykrywanie GPU z cache (co najwyzej raz na 2s) - wgpu base + live enrichment
+/// Snapshot lokalnego GPU/RAM dla MemoryGuard - sumuje wszystkie GPU w
 /// systemie (multi-GPU/laptop iGPU+dGPU) i zwraca w formie:
 ///   - total: laczne VRAM w MB (na macOS = unified memory = system RAM)
 ///   - used:  laczne uzycie VRAM w MB
 ///   - free:  total - used (saturating)
 /// Cache 2s przez `detect_gpus_cached`, wiec wywolanie w hot path
 /// `MemoryGuard::ensure_loaded` jest tanie. Gdy brak wgpu adapters
-/// (CI / headless) zwraca (0, 0, 0) — guard wtedy spadnie do
+/// (CI / headless) zwraca (0, 0, 0) - guard wtedy spadnie do
 /// statycznego budzetu z TENTAFLOW_VRAM_BUDGET_MB.
 pub fn vram_snapshot_local() -> (u64, u64, u64) {
     let gpus = detect_gpus_cached();
@@ -1000,9 +1000,9 @@ pub fn vram_snapshot_local() -> (u64, u64, u64) {
     (total, used, free)
 }
 
-/// Per-GPU snapshot — vector w kolejnosci wgpu adapters (idx = identyfikator
+/// Per-GPU snapshot - vector w kolejnosci wgpu adapters (idx = identyfikator
 /// uzywany przez CUDA_VISIBLE_DEVICES / `--device cuda:N`). Uzywany przez
-/// MemoryGuard.ensure_loaded gdy serwis ma GPU affinity (Single/Multi) —
+/// MemoryGuard.ensure_loaded gdy serwis ma GPU affinity (Single/Multi) -
 /// guard sprawdza budzet TYLKO dla GPU przypisanych do serwisu, nie sumy.
 pub fn vram_snapshot_per_gpu() -> Vec<GpuMemSnapshot> {
     detect_gpus_cached()
@@ -1020,7 +1020,7 @@ pub fn vram_snapshot_per_gpu() -> Vec<GpuMemSnapshot> {
 
 #[derive(Debug, Clone)]
 pub struct GpuMemSnapshot {
-    /// Indeks w kolejnosci wgpu — uzywany jako CUDA device id.
+    /// Indeks w kolejnosci wgpu - uzywany jako CUDA device id.
     pub index: usize,
     pub name: String,
     pub total_mb: u64,
@@ -1055,7 +1055,7 @@ fn detect_gpus_with_live_metrics() -> Vec<PeerGpuInfo> {
     let mut gpus = get_wgpu_gpus().unwrap_or_default();
     let entries = query_nvidia_smi();
 
-    // Windows — DXGI lists every adapter of every vendor; it stands in while wgpu
+    // Windows - DXGI lists every adapter of every vendor; it stands in while wgpu
     // has not answered yet or sees no adapter.
     #[cfg(target_os = "windows")]
     if gpus.is_empty() {
@@ -1063,7 +1063,7 @@ fn detect_gpus_with_live_metrics() -> Vec<PeerGpuInfo> {
     }
 
     // Fallback build z nvidia-smi gdy wgpu pusto: typowe na headless Linux/WSL2
-    // bez Vulkan ICD — wgpu niczego nie widzi, mimo ze NVIDIA driver dziala.
+    // bez Vulkan ICD - wgpu niczego nie widzi, mimo ze NVIDIA driver dziala.
     // nvidia-smi to userspace tool driver-level i raportuje GPU bez Vulkan.
     if gpus.is_empty() {
         if !entries.is_empty() {
@@ -1074,7 +1074,7 @@ fn detect_gpus_with_live_metrics() -> Vec<PeerGpuInfo> {
             gpus = entries
                 .into_iter()
                 .map(|e| {
-                    // Unified-memory NVIDIA (DGX Spark GB10) raportuje 0 dla VRAM —
+                    // Unified-memory NVIDIA (DGX Spark GB10) raportuje 0 dla VRAM -
                     // wtedy uzywamy RAM systemowego jako pamieci wspoldzielonej.
                     let vram_total = if e.vram_total == 0 {
                         system_ram_mb
@@ -1103,11 +1103,11 @@ fn detect_gpus_with_live_metrics() -> Vec<PeerGpuInfo> {
                 .collect();
         }
     } else {
-        // NVIDIA — nvidia-smi (Linux, Windows).
+        // NVIDIA - nvidia-smi (Linux, Windows).
         enrich_nvidia_live(&mut gpus, &entries);
     }
 
-    // Windows — DXGI/PDH for every card nvidia-smi did not cover.
+    // Windows - DXGI/PDH for every card nvidia-smi did not cover.
     #[cfg(target_os = "windows")]
     enrich_windows_live(&mut gpus);
 
@@ -1115,29 +1115,29 @@ fn detect_gpus_with_live_metrics() -> Vec<PeerGpuInfo> {
         return gpus;
     }
 
-    // AMD — amd-smi / sysfs (Linux)
+    // AMD - amd-smi / sysfs (Linux)
     #[cfg(target_os = "linux")]
     enrich_amd_live(&mut gpus);
 
-    // Intel — sysfs hwmon (Linux)
+    // Intel - sysfs hwmon (Linux)
     #[cfg(target_os = "linux")]
     enrich_intel_live(&mut gpus);
 
-    // macOS — ioreg (Apple Silicon)
+    // macOS - ioreg (Apple Silicon)
     #[cfg(target_os = "macos")]
     {
         enrich_macos_live(&mut gpus);
-        // IOReport (energy/power) + IOHIDEventSystemClient (temperatury) — bez sudo.
+        // IOReport (energy/power) + IOHIDEventSystemClient (temperatury) - bez sudo.
         crate::mesh::macos_gpu_metrics::enrich_macos_thermal_power(&mut gpus);
     }
 
-    // Android — sysfs kgsl/mali/thermal
+    // Android - sysfs kgsl/mali/thermal
     #[cfg(target_os = "linux")]
     if detect_platform() == "android" {
         enrich_android_live(&mut gpus);
     }
 
-    // iOS — unified memory
+    // iOS - unified memory
     #[cfg(target_os = "ios")]
     enrich_ios_live(&mut gpus);
 
@@ -1159,11 +1159,11 @@ pub(super) struct NvidiaEntry {
     pub pci_bus_id: Option<String>,
     pub uuid: Option<String>,
     pub fan_speed: Option<u8>,
-    /// Momentary link state — NVIDIA drops idle cards to Gen1, so this is not
+    /// Momentary link state - NVIDIA drops idle cards to Gen1, so this is not
     /// a hardware characteristic.
     pub pcie_gen_current: Option<u8>,
     pub pcie_width_current: Option<u8>,
-    /// Slot/board capability — what the card can negotiate under load.
+    /// Slot/board capability - what the card can negotiate under load.
     pub pcie_gen_max: Option<u8>,
     pub pcie_width_max: Option<u8>,
 }
@@ -1179,7 +1179,7 @@ pub(super) fn parse_nvidia_smi_output(stdout: &str) -> Vec<NvidiaEntry> {
             if parts.len() < 5 {
                 return None;
             }
-            // Tolerancja [N/A] — `parse` zawiedzie, dostaniemy 0/None bez paniki.
+            // Tolerancja [N/A] - `parse` zawiedzie, dostaniemy 0/None bez paniki.
             Some(NvidiaEntry {
                 name: parts[0].to_string(),
                 vram_total: parts[1].parse().unwrap_or(0),
@@ -1207,7 +1207,7 @@ pub(super) fn parse_nvidia_smi_output(stdout: &str) -> Vec<NvidiaEntry> {
 }
 
 /// Wywoluje nvidia-smi i zwraca sparsowane rekordy. Pusty Vec gdy binarka brakuje
-/// lub status != 0. Pojedyncze zrodlo prawdy o nvidia-smi w calym module —
+/// lub status != 0. Pojedyncze zrodlo prawdy o nvidia-smi w calym module -
 /// uzywane zarowno w fallback build (gdy wgpu pusto) jak i w enrichmencie.
 pub(super) fn query_nvidia_smi() -> Vec<NvidiaEntry> {
     let output = match std::process::Command::new("nvidia-smi")
@@ -1224,9 +1224,9 @@ pub(super) fn query_nvidia_smi() -> Vec<NvidiaEntry> {
     parse_nvidia_smi_output(&stdout)
 }
 
-/// NVIDIA live metryki — nvidia-smi CLI. Wzbogaca istniejace GPU o VRAM, usage, temp.
+/// NVIDIA live metryki - nvidia-smi CLI. Wzbogaca istniejace GPU o VRAM, usage, temp.
 /// nvidia-smi lists only NVIDIA cards, so a card is matched by name and its
-/// ordinal among same-named cards — a positional match would hand an iGPU the
+/// ordinal among same-named cards - a positional match would hand an iGPU the
 /// numbers of the discrete card on a hybrid host.
 fn enrich_nvidia_live(gpus: &mut [PeerGpuInfo], nvidia_entries: &[NvidiaEntry]) {
     if nvidia_entries.is_empty() {
@@ -1262,7 +1262,7 @@ fn enrich_nvidia_live(gpus: &mut [PeerGpuInfo], nvidia_entries: &[NvidiaEntry]) 
             gpu.pcie_link_gen_current = nv.pcie_gen_current;
             gpu.pcie_link_width_current = nv.pcie_width_current;
 
-            // Unified memory GPU (np. DGX Spark GB10) — nvidia-smi zwraca [N/A] dla VRAM.
+            // Unified memory GPU (np. DGX Spark GB10) - nvidia-smi zwraca [N/A] dla VRAM.
             // Wtedy VRAM = RAM systemowy (wspoldzielona pamiec CPU/GPU).
             if gpu.vram_total_mb == 0 {
                 gpu.vram_total_mb = system_ram_mb;
@@ -1353,14 +1353,14 @@ fn windows_gpus_from_telemetry() -> Vec<PeerGpuInfo> {
         .collect()
 }
 
-/// macOS live metryki — ioreg dla Apple GPU (usage %, VRAM used)
+/// macOS live metryki - ioreg dla Apple GPU (usage %, VRAM used)
 #[cfg(target_os = "macos")]
 fn enrich_macos_live(gpus: &mut [PeerGpuInfo]) {
     if gpus.is_empty() {
         return;
     }
 
-    // Apple Silicon unified memory — VRAM total = RAM total
+    // Apple Silicon unified memory - VRAM total = RAM total
     let total_ram_mb = {
         let sys = sys().lock();
         sys.total_memory() / (1024 * 1024)
@@ -1372,7 +1372,7 @@ fn enrich_macos_live(gpus: &mut [PeerGpuInfo]) {
         }
     }
 
-    // ioreg — live metryki z IOAccelerator
+    // ioreg - live metryki z IOAccelerator
     let output = match std::process::Command::new("ioreg")
         .args(["-r", "-d", "1", "-c", "IOAccelerator"])
         .output()
@@ -1435,16 +1435,16 @@ fn enrich_macos_live(gpus: &mut [PeerGpuInfo]) {
 }
 
 // =============================================================================
-// GPU enrichment — AMD (Linux: amd-smi / sysfs)
+// GPU enrichment - AMD (Linux: amd-smi / sysfs)
 // =============================================================================
 
-/// Pomocnik do odczytu wartosci z sysfs — zwraca None jesli plik nie istnieje lub parse sie nie uda
+/// Pomocnik do odczytu wartosci z sysfs - zwraca None jesli plik nie istnieje lub parse sie nie uda
 #[cfg(target_os = "linux")]
 fn read_sysfs_value<T: std::str::FromStr>(path: &str) -> Option<T> {
     std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// AMD live metryki — amd-smi CLI (modern) z fallbackiem na sysfs.
+/// AMD live metryki - amd-smi CLI (modern) z fallbackiem na sysfs.
 /// Wzbogaca tylko GPU ktore jeszcze nie maja metryk (nie wzbogacone przez nvidia-smi).
 #[cfg(target_os = "linux")]
 fn enrich_amd_live(gpus: &mut [PeerGpuInfo]) {
@@ -1472,7 +1472,7 @@ fn enrich_amd_live(gpus: &mut [PeerGpuInfo]) {
         return;
     }
 
-    // Fallback — sysfs
+    // Fallback - sysfs
     enrich_amd_from_sysfs(gpus, &amd_indices);
 }
 
@@ -1534,7 +1534,7 @@ fn enrich_amd_from_amdsmi(gpus: &mut [PeerGpuInfo], amd_indices: &[usize]) -> bo
     true
 }
 
-/// Wzbogaca AMD GPU przez sysfs — /sys/class/drm/card*/device/
+/// Wzbogaca AMD GPU przez sysfs - /sys/class/drm/card*/device/
 #[cfg(target_os = "linux")]
 fn enrich_amd_from_sysfs(gpus: &mut [PeerGpuInfo], amd_indices: &[usize]) {
     // Znajdz karty DRM z vendorem AMD (0x1002)
@@ -1561,7 +1561,7 @@ fn enrich_amd_from_sysfs(gpus: &mut [PeerGpuInfo], amd_indices: &[usize]) {
 
     amd_cards.sort();
 
-    // Dopasowanie po indeksie — sysfs karty AMD w kolejnosci odpowiadaja GPU AMD w liscie
+    // Dopasowanie po indeksie - sysfs karty AMD w kolejnosci odpowiadaja GPU AMD w liscie
     for (card_idx, gpu_idx) in amd_indices.iter().enumerate() {
         let device_path = match amd_cards.get(card_idx) {
             Some(p) => p,
@@ -1587,19 +1587,19 @@ fn enrich_amd_from_sysfs(gpus: &mut [PeerGpuInfo], amd_indices: &[usize]) {
             gpu.vram_used_mb = vram_used / (1024 * 1024);
         }
 
-        // Temperatura — hwmon/hwmon*/temp1_input (mili-stopnie Celsjusza)
+        // Temperatura - hwmon/hwmon*/temp1_input (mili-stopnie Celsjusza)
         if let Some(temp) = find_hwmon_value::<u64>(device_path, "temp1_input") {
             gpu.temperature_c = (temp / 1000) as u32;
         }
 
-        // Moc — hwmon/hwmon*/power1_average (mikrowaty)
+        // Moc - hwmon/hwmon*/power1_average (mikrowaty)
         if let Some(power_uw) = find_hwmon_value::<u64>(device_path, "power1_average") {
             gpu.power_draw_w = Some(power_uw as f32 / 1_000_000.0);
         }
     }
 }
 
-/// Szuka wartosci w hwmon danego urzadzenia — iteruje hwmon*/plik
+/// Szuka wartosci w hwmon danego urzadzenia - iteruje hwmon*/plik
 #[cfg(target_os = "linux")]
 fn find_hwmon_value<T: std::str::FromStr>(device_path: &str, filename: &str) -> Option<T> {
     let hwmon_dir = format!("{}/hwmon", device_path);
@@ -1614,10 +1614,10 @@ fn find_hwmon_value<T: std::str::FromStr>(device_path: &str, filename: &str) -> 
 }
 
 // =============================================================================
-// GPU enrichment — Intel (Linux: sysfs hwmon)
+// GPU enrichment - Intel (Linux: sysfs hwmon)
 // =============================================================================
 
-/// Intel live metryki — sysfs hwmon. Intel GPU rzadko udostepnia usage% przez sysfs,
+/// Intel live metryki - sysfs hwmon. Intel GPU rzadko udostepnia usage% przez sysfs,
 /// wiec wzbogacamy tylko temperature i moc (jesli dostepne).
 #[cfg(target_os = "linux")]
 fn enrich_intel_live(gpus: &mut [PeerGpuInfo]) {
@@ -1671,12 +1671,12 @@ fn enrich_intel_live(gpus: &mut [PeerGpuInfo]) {
 
         let gpu = &mut gpus[*gpu_idx];
 
-        // Temperatura — hwmon/hwmon*/temp1_input (mili-stopnie)
+        // Temperatura - hwmon/hwmon*/temp1_input (mili-stopnie)
         if let Some(temp) = find_hwmon_value::<u64>(device_path, "temp1_input") {
             gpu.temperature_c = (temp / 1000) as u32;
         }
 
-        // Moc — hwmon/hwmon*/power1_average (mikrowaty, jesli eksponowane)
+        // Moc - hwmon/hwmon*/power1_average (mikrowaty, jesli eksponowane)
         if let Some(power_uw) = find_hwmon_value::<u64>(device_path, "power1_average") {
             gpu.power_draw_w = Some(power_uw as f32 / 1_000_000.0);
         }
@@ -1684,10 +1684,10 @@ fn enrich_intel_live(gpus: &mut [PeerGpuInfo]) {
 }
 
 // =============================================================================
-// GPU enrichment — Android (sysfs: Adreno kgsl, Mali, thermal)
+// GPU enrichment - Android (sysfs: Adreno kgsl, Mali, thermal)
 // =============================================================================
 
-/// Android live metryki — sysfs dla Qualcomm Adreno i ARM Mali.
+/// Android live metryki - sysfs dla Qualcomm Adreno i ARM Mali.
 /// Sciezki sysfs czesto blokowane przez SELinux na nowszych wersjach Androida.
 #[cfg(target_os = "linux")]
 fn enrich_android_live(gpus: &mut [PeerGpuInfo]) {
@@ -1703,7 +1703,7 @@ fn enrich_android_live(gpus: &mut [PeerGpuInfo]) {
         return;
     }
 
-    // Adreno (Qualcomm) — /sys/class/kgsl/kgsl-3d0/
+    // Adreno (Qualcomm) - /sys/class/kgsl/kgsl-3d0/
     let adreno_path = "/sys/class/kgsl/kgsl-3d0";
     let has_adreno = std::path::Path::new(adreno_path).exists();
 
@@ -1711,7 +1711,7 @@ fn enrich_android_live(gpus: &mut [PeerGpuInfo]) {
         if let Some(&gpu_idx) = unenriched.first() {
             let gpu = &mut gpus[gpu_idx];
 
-            // GPU busy — format "X Y", usage = X/Y * 100
+            // GPU busy - format "X Y", usage = X/Y * 100
             if let Ok(content) = std::fs::read_to_string(format!("{}/gpubusy", adreno_path)) {
                 let parts: Vec<&str> = content.trim().split_whitespace().collect();
                 if parts.len() >= 2 {
@@ -1727,7 +1727,7 @@ fn enrich_android_live(gpus: &mut [PeerGpuInfo]) {
         }
     }
 
-    // Mali (ARM) — rozne sciezki w zaleznosci od SoC
+    // Mali (ARM) - rozne sciezki w zaleznosci od SoC
     if !has_adreno {
         // Probuj mali utilization
         let mali_paths = [
@@ -1751,7 +1751,7 @@ fn enrich_android_live(gpus: &mut [PeerGpuInfo]) {
         }
     }
 
-    // Temperatura GPU — skanuj thermal_zone szukajac typu "gpu"
+    // Temperatura GPU - skanuj thermal_zone szukajac typu "gpu"
     let gpu_temp = detect_android_gpu_temperature();
     if let Some(temp) = gpu_temp {
         for &gpu_idx in &unenriched {
@@ -1791,7 +1791,7 @@ fn detect_android_gpu_temperature() -> Option<u32> {
 }
 
 // =============================================================================
-// GPU enrichment — iOS (unified memory)
+// GPU enrichment - iOS (unified memory)
 // =============================================================================
 
 /// iOS exposes no GPU usage/temperature/power and wgpu is not built there, so
@@ -1935,7 +1935,7 @@ fn parse_mem_value(s: &str) -> u64 {
 }
 
 // =============================================================================
-// Temperatura CPU — sysinfo::Components
+// Temperatura CPU - sysinfo::Components
 // =============================================================================
 
 /// Odczytuje temperature CPU z sensorow systemowych.
@@ -1971,7 +1971,7 @@ fn detect_cpu_temperature() -> Option<f32> {
 // Informacje o interfejsach sieciowych
 // =============================================================================
 
-/// Link, MAC, medium, speed and gateway of one interface — read from sysfs on
+/// Link, MAC, medium, speed and gateway of one interface - read from sysfs on
 /// Linux and from `netdev` (IP Helper / getifaddrs + routing) elsewhere.
 #[derive(Debug, Clone, Default)]
 struct InterfaceDetails {
@@ -2114,7 +2114,7 @@ fn detect_numa_node(name: &str) -> Option<i32> {
                 return Some(numa);
             }
         }
-        // Metoda 2: PCIe domain — TYLKO dla kart Mellanox/NVIDIA (vendor 0x15b3)
+        // Metoda 2: PCIe domain - TYLKO dla kart Mellanox/NVIDIA (vendor 0x15b3)
         // Domain 0000 = CPU path, domain > 0000 = GPU bridge path
         let vendor_path = format!("/sys/class/net/{}/device/vendor", name);
         let is_mellanox = std::fs::read_to_string(&vendor_path)
@@ -2222,7 +2222,7 @@ fn detect_gateway(name: &str) -> String {
 }
 
 // =============================================================================
-// Sieci — cross-platform przez sysinfo::Networks
+// Sieci - cross-platform przez sysinfo::Networks
 // =============================================================================
 
 fn detect_networks() -> Vec<PeerNetworkInfo> {
@@ -2345,7 +2345,7 @@ fn detect_networks() -> Vec<PeerNetworkInfo> {
 }
 
 // =============================================================================
-// Lokalne adresy IP — do uzupelniania danych lokalnego noda
+// Lokalne adresy IP - do uzupelniania danych lokalnego noda
 // =============================================================================
 
 /// Pobiera lokalne adresy IP z interfejsow sieciowych (bez loopback)
@@ -2374,7 +2374,7 @@ pub fn collect_os_distro() -> String {
     let os_version = System::os_version().unwrap_or_default();
     let distribution = System::distribution_id();
 
-    // Na Linuxie System::name() zwraca "Linux" — dystrybucja jest w distribution_id()
+    // Na Linuxie System::name() zwraca "Linux" - dystrybucja jest w distribution_id()
     #[cfg(target_os = "linux")]
     {
         let long_os_version = System::long_os_version().unwrap_or_default();
@@ -2500,7 +2500,7 @@ NVIDIA GeForce RTX 3090, 24576, 1024, 35, 62, 250.5, 350.0, 00000000:83:00.0, GP
 
     #[test]
     fn parses_n_a_vram_as_zero_for_unified_memory_gpu() {
-        // DGX Spark GB10: nvidia-smi zwraca [N/A] dla VRAM — fallback do RAM systemu
+        // DGX Spark GB10: nvidia-smi zwraca [N/A] dla VRAM - fallback do RAM systemu
         // robiony w wyzszej warstwie, parser ma tylko zwrocic 0.
         let out = "NVIDIA GB10, [N/A], [N/A], 12, 55, [N/A], [N/A]\n";
         let entries = parse_nvidia_smi_output(out);
@@ -2580,7 +2580,7 @@ mod gpu_probe_tests {
 
     #[test]
     fn segfaulting_child_is_isolated_and_yields_no_result() {
-        // The probe dies by signal, but the parent survives and returns no result —
+        // The probe dies by signal, but the parent survives and returns no result -
         // this scenario (a driver crash) is why the isolation exists.
         let result = run_gpu_probe_child(sh("kill -SEGV $$"), Duration::from_secs(5));
         assert!(result.is_none());

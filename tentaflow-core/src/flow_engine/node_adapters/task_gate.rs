@@ -1,10 +1,10 @@
-// ===== File: flow_engine/node_adapters/task_gate.rs — TaskGateNodeAdapter
+// ===== File: flow_engine/node_adapters/task_gate.rs - TaskGateNodeAdapter
 // (node_type "task_gate", category logic, 1-in/1-out). The block that refuses to
 // call the work finished while the plan still has open tasks.
 //
 // A critic's approval is an opinion, and an opinion can be wrong about facts.
 // "Everything is done" is exactly such a fact, and it is the one a model is most
-// likely to get wrong about its own work — the plan lives in the conversation,
+// likely to get wrong about its own work - the plan lives in the conversation,
 // the conversation gets compacted, and a task written twenty messages ago
 // quietly stops existing.
 //
@@ -16,7 +16,7 @@
 //
 // It is an ordinary block: put it after the critic gate to make the plan binding,
 // delete it to go back to trusting the critic alone. A task in `blocked` counts
-// as open on purpose — work that hit a wall is unfinished work. =====
+// as open on purpose - work that hit a wall is unfinished work. =====
 
 use anyhow::{anyhow, Result};
 use async_trait::async_trait;

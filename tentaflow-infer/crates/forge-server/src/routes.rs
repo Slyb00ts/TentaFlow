@@ -1,4 +1,4 @@
-// ===== File: routes.rs — axum handlers: chat/completions, models, health, SSE streaming =====
+// ===== File: routes.rs - axum handlers: chat/completions, models, health, SSE streaming =====
 
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -75,7 +75,7 @@ pub async fn healthz() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "status": "ok" }))
 }
 
-/// GET /metrics — Prometheus text exposition (SPEC §8.3). Served outside the
+/// GET /metrics - Prometheus text exposition (SPEC §8.3). Served outside the
 /// API-key gate like /healthz. Renders the engine's live counters/gauges/
 /// histograms plus the per-route HTTP request counts.
 pub async fn metrics_endpoint(State(state): State<Arc<ServerState>>) -> Response {
@@ -205,7 +205,7 @@ fn render_chat_prompt(
 }
 
 pub(crate) enum GenInput {
-    /// Wiadomości, narzędzia i zmienne szablonu — komplet tego, co czyta jinja.
+    /// Wiadomości, narzędzia i zmienne szablonu - komplet tego, co czyta jinja.
     Chat(
         Vec<ChatMessage>,
         Option<serde_json::Value>,
@@ -346,7 +346,7 @@ pub(crate) struct Collected {
     pub(crate) text: String,
     pub(crate) finish: &'static str,
     /// Raw engine reason, so the Anthropic layer can distinguish EOS (end_turn)
-    /// from a matched stop sequence (stop_sequence) — the OpenAI `finish` string
+    /// from a matched stop sequence (stop_sequence) - the OpenAI `finish` string
     /// collapses both to "stop".
     pub(crate) finish_reason: FinishReason,
     pub(crate) usage: Usage,
@@ -429,7 +429,7 @@ fn chat_logprobs(tok: &Tokenizer, gen: &[TokenLogprob]) -> ChatLogprobs {
 }
 
 /// Build the completions legacy `logprobs` object. `echo_prompt`, when set,
-/// prepends the prompt tokens (with `null` conditional log-probabilities — the
+/// prepends the prompt tokens (with `null` conditional log-probabilities - the
 /// prefill positions are not scored). `text_offset` accumulates the decoded
 /// character length of each token.
 fn completion_logprobs(
@@ -989,7 +989,7 @@ pub async fn completions(
     .into_response()
 }
 
-/// POST /v1/audio/transcriptions — OpenAI-compatible speech-to-text.
+/// POST /v1/audio/transcriptions - OpenAI-compatible speech-to-text.
 /// Multipart form: `file` (WAV bytes, required), `language` (optional ISO
 /// code), `model` (accepted for API compatibility; this server hosts exactly
 /// one Whisper model). Returns `{"text": "..."}`. 404 when the server was
@@ -1065,7 +1065,7 @@ pub async fn audio_transcriptions(
     }
 }
 
-/// POST /v1/embeddings — OpenAI-compatible embeddings. Accepts a single
+/// POST /v1/embeddings - OpenAI-compatible embeddings. Accepts a single
 /// string, a batch of strings, or pre-tokenized id array(s). Runs each input
 /// through the embedding model's pooled forward pass, applies optional
 /// Matryoshka truncation (`dimensions`) with renormalization, and returns

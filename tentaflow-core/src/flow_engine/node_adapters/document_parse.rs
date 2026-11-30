@@ -1,11 +1,11 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/document_parse.rs
-// Opis: DocumentParseNodeAdapter — JAWNY blok parsowania strony dokumentu na
+// Opis: DocumentParseNodeAdapter - JAWNY blok parsowania strony dokumentu na
 //       markdown przez powierzchnię document-parse (`ctx.documents.parse` →
 //       `execute_documents`). Model/alias jest WIDOCZNY w `node.config['model']`
 //       (np. `paddle-ocr-mlx` na Apple, `nemotron-parse` na NVIDIA). Backend
 //       (embedded MLX / docker HTTP / mesh-forward) dobiera resolver z
-//       failoverem — ale WYBÓR SILNIKA jest na diagramie (per gałąź switcha
+//       failoverem - ale WYBÓR SILNIKA jest na diagramie (per gałąź switcha
 //       platformy), nie ukryty. Input: Image → output: Text(markdown).
 // =============================================================================
 

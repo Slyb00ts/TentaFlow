@@ -29,7 +29,7 @@ pub fn is_pre_trust_frame(frame_type: u8) -> bool {
 
 /// Ramki, ktore NIEZAUFANY peer wysyla sam z siebie, w kolko, bez naszego
 /// udzialu: heartbeat i rozglaszanie obecnosci. Odrzucamy je tak samo jak
-/// reszte, ale NIE zapisujemy audytu — kazde odrzucenie to byl jeden INSERT,
+/// reszte, ale NIE zapisujemy audytu - kazde odrzucenie to byl jeden INSERT,
 /// a jeden niesparowany wezel w LAN-ie potrafil urosnac `audit_log` do 1,1 mln
 /// wierszy (98,5% tabeli) i baze do 6,3 GB. To nie jest sygnal bezpieczenstwa,
 /// tylko szum discovery: wezel, ktorego nie sparowano, nadal sie rozglasza.
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn test_frame_proxy_request_is_not_pre_trust() {
-        // F1b P3.C — a frame proxy request must only be honored from a
+        // F1b P3.C - a frame proxy request must only be honored from a
         // trust-paired peer; otherwise any untrusted node on the network
         // could pull arbitrary frame_url-targeted frames out of us.
         assert!(!is_pre_trust_frame(MESH_MSG_FRAME_PROXY_REQUEST));
@@ -155,7 +155,7 @@ mod tests {
 
     #[test]
     fn test_frame_proxy_response_is_not_pre_trust() {
-        // F1b P3.C — responses too: accepting a forged response pre-trust
+        // F1b P3.C - responses too: accepting a forged response pre-trust
         // would let an attacker inject frame bytes into our pending-map.
         assert!(!is_pre_trust_frame(MESH_MSG_FRAME_PROXY_RESPONSE));
     }

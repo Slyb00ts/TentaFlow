@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/ui/feedback/gates.rs — GateScreen/ConfirmationDialog (catalog §7)
+// File: protocol/ui/feedback/gates.rs - GateScreen/ConfirmationDialog (catalog §7)
 // =============================================================================
 
 use super::super::super::value::Value;
@@ -28,7 +28,7 @@ fn component(tag: u16, id: impl Into<String>, fields: Vec<(u8, Value)>) -> Compo
 }
 
 // -----------------------------------------------------------------------------
-// 0x050D — GateScreen
+// 0x050D - GateScreen
 // -----------------------------------------------------------------------------
 
 /// Full-screen permission/auth gate (catalog §7 0x050D).
@@ -90,7 +90,7 @@ impl GateScreen {
 }
 
 // -----------------------------------------------------------------------------
-// 0x050E — ConfirmationDialog
+// 0x050E - ConfirmationDialog
 // -----------------------------------------------------------------------------
 
 /// Specialised confirmation modal (catalog §7 0x050E).

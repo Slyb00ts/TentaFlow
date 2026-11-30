@@ -188,7 +188,7 @@ test('DatePicker disabled date: bubbling raw change never reaches wrapper', () =
   const picker = el.querySelector('tf-datepicker');
   const events = [];
   el.addEventListener('change', (e) => events.push(e.detail));
-  picker.value = '2024-06-15';  // disabled — renderer reverts, emits nothing
+  picker.value = '2024-06-15';  // disabled - renderer reverts, emits nothing
   picker.dispatchEvent(new CustomEvent('change', {
     bubbles: true, detail: { value: '2024-06-15', date: new Date() },
   }));
@@ -246,7 +246,7 @@ test('DatePicker preset custom offset_days=-10 emits valid ISO date', () => {
   let got = null;
   el.addEventListener('change', (e) => { got = e.detail; });
   el.querySelector('[data-preset-id=p10]').click();
-  // Exact value depends on run time — a valid ISO date is sufficient.
+  // Exact value depends on run time - a valid ISO date is sufficient.
   assert(/^\d{4}-\d{2}-\d{2}$/.test(got.value));
 });
 
@@ -309,7 +309,7 @@ test('DatePicker disabled date after preset reverts to preset value (NOT empty)'
   el.querySelector('[data-preset-id=today]').click();
   const presetValue = picker.value;
   assert(presetValue.length > 0);
-  // User then picks a disabled date — must revert to preset value, NOT empty.
+  // User then picks a disabled date - must revert to preset value, NOT empty.
   picker.value = '2099-01-01';
   picker.dispatchEvent(new (globalThis.Event)('change', { bubbles: false }));
   assertEq(picker.value, presetValue);
@@ -535,7 +535,7 @@ test('TimePicker bubbled native change emits exactly one SDK event', () => {
   const input = el.querySelector('input');
   input.value = '09:45';
   // Real-browser bubbling: the native change reaches the wrapper unless the
-  // renderer stops it — only the SDK re-emit may arrive.
+  // renderer stops it - only the SDK re-emit may arrive.
   input.dispatchEvent(new (globalThis.Event)('change', { bubbles: true }));
   assertEq(events, [{ value: '09:45', kind: 'tstr' }]);
 });
@@ -645,7 +645,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

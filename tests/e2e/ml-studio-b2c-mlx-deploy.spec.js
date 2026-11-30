@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/ml-studio-b2c-mlx-deploy.spec.js
-// Description: LIVE 3-node e2e — model MLX zbudowany na Node B, deploy na Node C
+// Description: LIVE 3-node e2e - model MLX zbudowany na Node B, deploy na Node C
 //              (Mac) z auto-transferem artefaktu B→C przez mesh, czat z C. Wszystko
 //              przez protokół binarny z dashboardu orkiestratora (Node A,
 //              https://localhost:8095). Model record na A ma node_id=B + gguf_path
@@ -69,14 +69,14 @@ async function shot(page, f) { await page.screenshot({ path: `${SHOT}/${f}`, ful
       if (set !== 'ok') throw new Error('nie ustawiono noda C: ' + set);
       await shot(page, '02-deploy-modal.png');
       await page.locator('#ml-studio-deploy-go').click();
-      // Transfer ~1 GB B→C + deploy + rejestracja — czekamy aż pojawi się „Zapytaj".
+      // Transfer ~1 GB B→C + deploy + rejestracja - czekamy aż pojawi się „Zapytaj".
       await page.waitForFunction((prefix) => {
         const t = document.querySelector('#ml-studio-models-table tf-table');
         const r = (t?.rows || []).find((x) => String(x._modelId || '').startsWith(prefix));
         return r && r._canChat;
       }, MODEL_PREFIX, { timeout: 360000 });
       await shot(page, '03-deployed.png');
-      step('2. Deploy MLX B→C (transfer artefaktu + deploy na C)', true, 'artefakt przeniesiony, model wdrożony na C — „Zapytaj" dostępne');
+      step('2. Deploy MLX B→C (transfer artefaktu + deploy na C)', true, 'artefakt przeniesiony, model wdrożony na C - „Zapytaj" dostępne');
     } catch (e) { await shot(page, '02-FAIL.png'); step('2. Deploy MLX B→C', false, e.message); throw e; }
 
     // ---- Step 3: czat (routuje do C przez mesh) ----
@@ -112,7 +112,7 @@ async function shot(page, f) { await page.screenshot({ path: `${SHOT}/${f}`, ful
   finally {
     console.log('\n=== KONSOLA === JS errors: ' + errs.length); errs.slice(0, 15).forEach((e) => console.log('  JS> ' + e));
     console.log('\n=== PODSUMOWANIE ===');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const all = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK: ${all ? 'PASS' : 'FAIL'}`);
     await browser.close();

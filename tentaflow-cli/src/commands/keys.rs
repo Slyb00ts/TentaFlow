@@ -1,8 +1,8 @@
 // =============================================================================
-// File: tentaflow-cli/src/commands/keys.rs — Rotation CLI for the F1b P3.A
+// File: tentaflow-cli/src/commands/keys.rs - Rotation CLI for the F1b P3.A
 // persistent HMAC keys: pickup_token, frame_url, recording_url.
 //
-// Unlike `camera rotate-key` (P1.C) — which re-encrypts every DB blob — these
+// Unlike `camera rotate-key` (P1.C) - which re-encrypts every DB blob - these
 // three keys only sign in-flight credentials (one-shot tokens, signed URLs).
 // Outstanding tokens minted under the old key are kept valid by the issuer's
 // in-memory previous-key window until they naturally expire (max 1 h for
@@ -51,7 +51,7 @@ pub enum KeysCommand {
     /// (pickup_token | frame_url | recording_url). The previous key is
     /// archived next to the live file with a UTC-timestamp suffix; the
     /// running host should be restarted after rotation so the new key is
-    /// loaded — until then, outstanding tokens stay valid through the
+    /// loaded - until then, outstanding tokens stay valid through the
     /// issuer's previous-key window.
     Rotate {
         /// Name of the key to rotate. One of: pickup_token, frame_url,
@@ -98,17 +98,17 @@ fn rotate(name: &str, explicit_path: Option<PathBuf>) -> anyhow::Result<String> 
 
     if !live_path.exists() {
         anyhow::bail!(
-            "live key not found at {} — nothing to rotate (run the host once to generate)",
+            "live key not found at {} - nothing to rotate (run the host once to generate)",
             live_path.display()
         );
     }
 
-    // Step 1 — generate new 32-byte CSPRNG key.
+    // Step 1 - generate new 32-byte CSPRNG key.
     let mut new_key = [0u8; KEY_LEN];
     use rand::Rng;
     rand::rng().fill_bytes(&mut new_key);
 
-    // Step 2 — write the new key bytes to `*.key.staging`.
+    // Step 2 - write the new key bytes to `*.key.staging`.
     let staging_path = live_path.with_extension("key.staging");
     let new_path = live_path.with_extension("key.new");
     write_key_bytes(&staging_path, &new_key)
@@ -116,13 +116,13 @@ fn rotate(name: &str, explicit_path: Option<PathBuf>) -> anyhow::Result<String> 
     fsync_parent_dir(&staging_path)
         .map_err(|e| anyhow::anyhow!("fsync parent dir after .staging: {e}"))?;
 
-    // Step 3 — promote `.staging → .new` (durable commit marker).
+    // Step 3 - promote `.staging → .new` (durable commit marker).
     std::fs::rename(&staging_path, &new_path)
         .map_err(|e| anyhow::anyhow!("promote .staging to .new: {e}"))?;
     fsync_parent_dir(&new_path)
         .map_err(|e| anyhow::anyhow!("fsync parent dir after .new: {e}"))?;
 
-    // Step 4 — archive the current live key (best-effort; the `.new` marker
+    // Step 4 - archive the current live key (best-effort; the `.new` marker
     // is already durable so even if the archive copy fails the next process
     // start will promote `.new` cleanly).
     let archive_path = archive_path_for(&live_path);
@@ -133,7 +133,7 @@ fn rotate(name: &str, explicit_path: Option<PathBuf>) -> anyhow::Result<String> 
         );
     }
 
-    // Step 5 — atomically swap `.new` into the live path.
+    // Step 5 - atomically swap `.new` into the live path.
     std::fs::rename(&new_path, &live_path)
         .map_err(|e| anyhow::anyhow!("rename new key into place: {e}"))?;
     fsync_parent_dir(&live_path)

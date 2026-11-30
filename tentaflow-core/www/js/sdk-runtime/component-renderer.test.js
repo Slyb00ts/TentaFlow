@@ -324,7 +324,7 @@ test('Render cleanups are released if applyBindings throws', () => {
     truncated: false,
   });
   const engine = makeEngine(store);
-  // applyBindings rzuci na BindSpec.list — earlier subscriptions
+  // applyBindings rzuci na BindSpec.list - earlier subscriptions
   // (a11y.label) muszą zostać zwolnione, inaczej store leak'uje.
   const before = store._subscribers.size;
   try {
@@ -340,7 +340,7 @@ test('Render cleanups are released if applyBindings throws', () => {
     );
     throw new Error('expected render to throw');
   } catch (e) {
-    // Render rzucił — sprawdzamy że store nie ma stałego subscribera.
+    // Render rzucił - sprawdzamy że store nie ma stałego subscribera.
   }
   const after = store._subscribers.size;
   assertEq(after, before);
@@ -358,7 +358,7 @@ test('Render error-path frees already-rendered child subscriptions (no leak)', (
   // Parent renderer renders a child via ctx.renderChild (whose subscription
   // lives on the CHILD element in the WeakMap, not on the parent's local
   // cleanups), then throws. The catch must recursively destroy the rendered
-  // child so its subscription is released — otherwise the store leaks it.
+  // child so its subscription is released - otherwise the store leaks it.
   const PARENT_TAG = 0xFEE0;
   registerComponentRenderer(PARENT_TAG, (component, ctx) => {
     const el = document.createElement('div');
@@ -387,7 +387,7 @@ test('Render error-path frees already-rendered child subscriptions (no leak)', (
       { path: [{ kind: 'key', value: 'lbl' }], op: { kind: 'set', value: 'B' } },
     ],
   });
-  // No assertion on DOM (detached) — the subscriber-count check above is the
+  // No assertion on DOM (detached) - the subscriber-count check above is the
   // hard leak guard.
 });
 
@@ -1022,7 +1022,7 @@ test('destroy unsubscribes from store', () => {
   );
   assertEq(el.getAttribute('aria-label'), 'a');
   engine.destroy(el);
-  // Po destroy subskrypcja powinna być zwolniona — kolejny patch nie
+  // Po destroy subskrypcja powinna być zwolniona - kolejny patch nie
   // mutuje atrybutu.
   store.applyPatch({
     base_revision: 0,
@@ -1089,7 +1089,7 @@ function reportResults(target) {
   }
   lines.push('');
   lines.push(
-    `${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`
+    `${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`
   );
   const text = lines.join('\n');
   if (target) {

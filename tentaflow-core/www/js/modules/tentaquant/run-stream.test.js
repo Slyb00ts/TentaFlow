@@ -5,7 +5,7 @@
 // real subscription exercises it: frames out of order, frames replayed after a
 // resume, a synthetic `done` with no seq, and the `gap` the server sends when
 // the cursor fell out of its buffer. The session is driven against a fake
-// screen so the three recoveries — socket, gap, finish — are checked without a
+// screen so the three recoveries - socket, gap, finish - are checked without a
 // socket.
 // =============================================================================
 
@@ -50,7 +50,7 @@ test('frames fold in order and move the cursor a resubscribe resumes from', () =
   assert.equal(state.outputs.length, 1);
 });
 
-test('a replayed frame changes nothing — `after_seq` deliberately re-sends the tail', () => {
+test('a replayed frame changes nothing - `after_seq` deliberately re-sends the tail', () => {
   let state = runStreamState();
   state = applyRunEvent(state, frame(3, 'output', { output: counts(0, 1024) }));
   const after = applyRunEvent(state, frame(3, 'output', { output: counts(0, 1024) }));
@@ -188,7 +188,7 @@ test('a subscription resumes from the cursor it folded', async () => {
   assert.equal(stream.state.seq, 7);
 
   // The socket died: the server-side subscription went with it, so the next
-  // `open` opens a NEW one — from the cursor, not from the beginning.
+  // `open` opens a NEW one - from the cursor, not from the beginning.
   screen.transport({ type: 'disconnected' });
   assert.equal(screen.unsubscribed, 1);
   screen.transport({ type: 'open' });
@@ -252,7 +252,7 @@ test('a gap on a run still going follows the row and never resubscribes', async 
   await settle();
   assert.equal(screen.subscriptions.length, 1, 'a reconnect cannot repair the cursor either');
 
-  // A poll that reads the same row again repaints nothing — a repaint replaces
+  // A poll that reads the same row again repaints nothing - a repaint replaces
   // the whole panel under the reader.
   const quiet = updates.length;
   await stream.pollRow();

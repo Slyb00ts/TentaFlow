@@ -2,13 +2,13 @@
 # Plik: Dockerfile (vllm-spark)
 # Opis: vLLM 0.34.0 budowane ze zrodel pod NVIDIA DGX Spark (GB10 Grace
 #       Blackwell, aarch64, sm_121a). PyPI wheels vllm/torch celuja w sm_120
-#       i crashuja na sm_121 — tu odpalamy lokalny build z
+#       i crashuja na sm_121 - tu odpalamy lokalny build z
 #       TORCH_CUDA_ARCH_LIST=12.0 (family target, see below) w devel-image.
-#       Build CUDA kerneli trwa 20-30 min — to jednorazowy koszt obrazu.
+#       Build CUDA kerneli trwa 20-30 min - to jednorazowy koszt obrazu.
 # =============================================================================
 
 # --- vLLM 0.34.0 build from source (direct-http, no sidecar) ---
-# Devel variant — potrzebujemy nvcc + cuda headers do kompilacji kerneli.
+# Devel variant - potrzebujemy nvcc + cuda headers do kompilacji kerneli.
 # Runtime variant nie ma toolchainu, vanilla `pip install -e .` by sie wywalil
 # na "nvcc not found".
 FROM nvidia/cuda:13.0.3-cudnn-devel-ubuntu24.04
@@ -52,7 +52,7 @@ ENV VLLM_TARGET_DEVICE="cuda" \
     MAX_JOBS="8"
 
 # Klon vllm @ v0.34.0 i build editable. Trzymamy `--depth 1` zeby skrocic
-# clone — caly history nie jest potrzebny do builda.
+# clone - caly history nie jest potrzebny do builda.
 # The torch pins are dropped from the requirements so neither step can replace
 # the cu130 wheel above, and `--no-build-isolation` builds against that torch
 # instead of an isolated env that would fetch `torch==2.14.0` from PyPI.
@@ -65,12 +65,12 @@ RUN git clone --depth 1 --branch v0.34.0 https://github.com/vllm-project/vllm.gi
     && pip install --no-cache-dir --no-build-isolation -e . \
     && pip cache purge
 
-# Ray w TYM SAMYM venv co vllm — wymagany do multi-node tensor-parallel
+# Ray w TYM SAMYM venv co vllm - wymagany do multi-node tensor-parallel
 # (head+worker, --distributed-executor-backend ray). 2.60.0 ma kola aarch64 i
 # jest kompatybilny z vllm 0.34 / torch 2.14 (D3 distributed deploy).
 RUN pip install --no-cache-dir ray==2.60.0
 
-# llm-compressor — self-quantyzacja zrodel HF do NVFP4 (presety Bielik). hf CLI
+# llm-compressor - self-quantyzacja zrodel HF do NVFP4 (presety Bielik). hf CLI
 # do pobierania zrodel. Na Sparku (sm_121a) NVFP4 ma akceleracje sprzetowa.
 RUN pip install --no-cache-dir llmcompressor "huggingface_hub[cli,hf_transfer]"
 ENV HF_HUB_ENABLE_HF_TRANSFER=1 \

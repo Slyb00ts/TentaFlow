@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: sdk-runtime/action-menu-renderer.test.js
-// Opis: Testy MenuButton (0x0406) + Menu (0x0407) — chunk 3.3b-5.
+// Opis: Testy MenuButton (0x0406) + Menu (0x0407) - chunk 3.3b-5.
 // =============================================================================
 
 import './_dom-test-harness.js';
@@ -379,7 +379,7 @@ test('MenuButton icon-only aria-label removed when a11y.label patched to whitesp
     base_revision: 0, new_revision: 1,
     ops: [{ path: PATH('lbl'), op: { kind: 'set', value: '   ' } }],
   });
-  // Whitespace-only label nie daje accessible name — atrybut usunięty.
+  // Whitespace-only label nie daje accessible name - atrybut usunięty.
   assertEq(trigger.hasAttribute('aria-label'), false);
 });
 
@@ -530,7 +530,7 @@ function reportResults() {
     else { fail++; lines.push(`✗ ${r.name}\n    ${r.err && r.err.stack ? r.err.stack : r.err}`); }
   }
   lines.push('');
-  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`);
+  lines.push(`${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`);
   return { pass, fail, text: lines.join('\n') };
 }
 if (typeof process !== 'undefined') {

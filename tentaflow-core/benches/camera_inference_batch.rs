@@ -1,5 +1,5 @@
 // =============================================================================
-// File: benches/camera_inference_batch.rs — RF-DETR cross-camera batch scaling
+// File: benches/camera_inference_batch.rs - RF-DETR cross-camera batch scaling
 // =============================================================================
 //
 // Measures the fleet throughput lever: one detector `Session::run` over a batch
@@ -18,7 +18,7 @@ fn bench_batch(c: &mut Criterion) {
     let detector = match RfDetrDetector::load() {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("camera_inference_batch: skipping — model not available: {e:#}");
+            eprintln!("camera_inference_batch: skipping - model not available: {e:#}");
             return;
         }
     };

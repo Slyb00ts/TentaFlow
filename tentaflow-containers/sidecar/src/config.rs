@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: config.rs
-// Opis: Konfiguracja sidecara — wybor roli + parametry per-rola oraz bind
+// Opis: Konfiguracja sidecara - wybor roli + parametry per-rola oraz bind
 //       iroh. Ladowana z /data/config.toml (volume mount) z fallbackiem do
 //       config.default.toml.
 // =============================================================================
@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::Path;
 
-/// Rola sidecara — okresla co robi z przychodzacymi requestami.
+/// Rola sidecara - okresla co robi z przychodzacymi requestami.
 /// Wszystkie role dziela wspolny iroh endpoint i format ModelRequest/ModelResponse.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -22,10 +22,10 @@ pub enum Role {
         /// Timeout requestow (ms)
         #[serde(default = "default_timeout_ms")]
         timeout_ms: u64,
-        /// Typ API — okresla format translacji iroh → HTTP
+        /// Typ API - okresla format translacji iroh → HTTP
         api: UpstreamApi,
     },
-    /// Inferencja ONNX lokalnie w procesie sidecara — dla lekkich modeli
+    /// Inferencja ONNX lokalnie w procesie sidecara - dla lekkich modeli
     /// (embeddings, reranker, sherpa-tts). Nie uruchamia osobnego procesu.
     OnnxInProcess {
         /// Sciezka do pliku modelu ONNX
@@ -33,7 +33,7 @@ pub enum Role {
         /// Typ zadania
         task: OnnxTask,
     },
-    /// Pelny specjalizowany tryb (meeting bot itp.) — tryb nieabstrakcyjny,
+    /// Pelny specjalizowany tryb (meeting bot itp.) - tryb nieabstrakcyjny,
     /// logika w osobnym module.
     TeamsBot,
 }
@@ -47,7 +47,7 @@ pub enum UpstreamApi {
     LlamaCpp,
     /// Sherpa ONNX HTTP serwer
     Sherpa,
-    /// Custom HTTP — forwarduj surowo bez translacji
+    /// Custom HTTP - forwarduj surowo bez translacji
     RawHttp,
 }
 
@@ -63,7 +63,7 @@ pub struct TransportConfig {
     /// Port UDP na ktorym iroh endpoint nasluchuje.
     #[serde(default = "default_transport_port")]
     pub port: u16,
-    /// Sciezka do pliku z Ed25519 secret key (32 bajty, raw). Jesli brak —
+    /// Sciezka do pliku z Ed25519 secret key (32 bajty, raw). Jesli brak -
     /// generuje ephemeral i nadpisuje plik `/data/endpoint-key.bin` jesli zapis
     /// mozliwy. `EndpointId` z tego klucza jest zglaszany routerowi.
     pub secret_key_path: Option<String>,
@@ -79,7 +79,7 @@ pub struct TransportConfig {
 pub struct SidecarConfig {
     /// Nazwa instancji, publikowana w ServiceAnnounce (np. "llm-vllm-01")
     pub service_name: String,
-    /// Lista aliasow modeli obslugiwanych przez ten sidecar — do rejestracji w routerze.
+    /// Lista aliasow modeli obslugiwanych przez ten sidecar - do rejestracji w routerze.
     #[serde(default)]
     pub model_aliases: Vec<String>,
     /// Transport iroh
@@ -101,9 +101,9 @@ fn default_true() -> bool {
 impl SidecarConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let content = std::fs::read_to_string(path)
-            .with_context(|| format!("Nie udalo sie odczytac configu: {}", path.display()))?;
+            .with_context(|| format!("Nie udało się odczytać configu: {}", path.display()))?;
         let cfg: SidecarConfig = toml::from_str(&content)
-            .with_context(|| format!("Blad parsowania TOML: {}", path.display()))?;
+            .with_context(|| format!("Błąd parsowania TOML: {}", path.display()))?;
         Ok(cfg)
     }
 }

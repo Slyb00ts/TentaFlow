@@ -1,4 +1,4 @@
-// ============ File: services/ports.rs — runtime TCP port allocator for deployed services ============
+// ============ File: services/ports.rs - runtime TCP port allocator for deployed services ============
 
 use anyhow::{anyhow, Result};
 use std::collections::HashSet;
@@ -90,7 +90,7 @@ impl PortAllocator {
         Ok(out)
     }
 
-    /// Bierze KONKRETNY port jeśli wolny — używane przy respawn istniejącego
+    /// Bierze KONKRETNY port jeśli wolny - używane przy respawn istniejącego
     /// serwisu, żeby zachować port który admin już widzi w GUI / DB.
     /// Port = atrybut serwisu, raz przyznany zostaje na całe życie wpisu w
     /// `services`. Bez tego allocator dawał kolejny port z cursora przy
@@ -104,7 +104,7 @@ impl PortAllocator {
     ///
     /// Bind probe: gdy port w zakresie ale aktualnie zajęty przez OBCY
     /// proces (sunshine, chrome, zombie z poprzedniej sesji), zwracamy
-    /// `Err` żeby caller widział konflikt — nie próbujemy "po cichu"
+    /// `Err` żeby caller widział konflikt - nie próbujemy "po cichu"
     /// zmienić portu, bo to ten klasa bug.
     pub fn acquire_or_specific(&self, preferred: Option<u16>) -> Result<u16> {
         let Some(port) = preferred else {
@@ -112,7 +112,7 @@ impl PortAllocator {
         };
         let (lo, hi) = self.range;
         if port < lo || port > hi {
-            // Port poza pulą — admin musi przebudować serwis przy zmienionym
+            // Port poza pulą - admin musi przebudować serwis przy zmienionym
             // zakresie. Fallback na świeży acquire jako pragmatyczny ratunek.
             return self.acquire();
         }
@@ -125,14 +125,14 @@ impl PortAllocator {
                 "port {port} jest na excluded list (zarezerwowany dla dashboard)"
             ));
         }
-        // `leased` to znacznik "ten port nalezy do JAKIEGOS serwisu" —
+        // `leased` to znacznik "ten port nalezy do JAKIEGOS serwisu" -
         // boot pre-rezerwuje runtime_port kazdego wpisu, deploy() znaczy
         // przy alokacji. Respawn istniejacego serwisu prosi o swoj wlasny
         // port (preserved_port) ktory JUZ jest w leased. Idempotent OK,
         // realny konflikt z innym procesem wykryje is_port_free.
         if !is_port_free(port) {
             return Err(anyhow!(
-                "port {port} zajety przez inny proces — sprawdz `ss -tln` (nasz wlasny stary respawn? zombie?)"
+                "port {port} zajęty przez inny proces - sprawdź `ss -tln` (nasz własny stary respawn? zombie?)"
             ));
         }
         inner.leased.insert(port);
@@ -153,7 +153,7 @@ impl PortAllocator {
     }
 
     /// Returns the first port the next `acquire()` would hand out, WITHOUT
-    /// leasing it — for showing a suggested free port in the deploy UI. Skips
+    /// leasing it - for showing a suggested free port in the deploy UI. Skips
     /// leased / excluded / OS-bound ports. Advisory only: the value may be taken
     /// by the time a deploy commits, so the deploy still re-allocates (and the
     /// shown-after-deploy port is authoritative).

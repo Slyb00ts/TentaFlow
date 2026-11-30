@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: AppleOcrEngine.swift
-// Opis: Wrapper na `VNRecognizeTextRequest` (Vision framework) — natywny OCR
+// Opis: Wrapper na `VNRecognizeTextRequest` (Vision framework) - natywny OCR
 //       Apple, dziala na macOS/iOS bez zaleznosci i bez modelu na dysku.
 //
 //       Przyjmuje bajty obrazu (PNG/JPG/dowolny format ktory `CGImageSource`
@@ -9,7 +9,7 @@
 //       jezykow (`recognitionLanguages`) i korekta jezykowa
 //       (`usesLanguageCorrection`) sa konfigurowalne przez parametry FFI.
 //
-//       Cdecl `MLXAppleOCR_*` jest niezalezny od MLXBridge LLM/Whisper/TTS —
+//       Cdecl `MLXAppleOCR_*` jest niezalezny od MLXBridge LLM/Whisper/TTS -
 //       Vision dziala bez MLX, ale dzielimy ten sam dylib zeby Rust mial jeden
 //       punkt dlopen.
 // =============================================================================
@@ -50,11 +50,11 @@ public enum AppleOCREngine {
     }
 
     /// Synchroniczne rozpoznawanie tekstu uzywane przez cdecl FFI.
-    /// `languages` — lista kodow jezykow (np. `["pl-PL", "en-US"]`); pusta lista
+    /// `languages` - lista kodow jezykow (np. `["pl-PL", "en-US"]`); pusta lista
     /// zostawia domyslne jezyki Vision. `useLanguageCorrection` wlacza slownikowa
     /// korekte (lepsza dla prozy, gorsza dla kodow/tablic).
     ///
-    /// `VNImageRequestHandler.perform` jest synchroniczne — wynik czytamy z
+    /// `VNImageRequestHandler.perform` jest synchroniczne - wynik czytamy z
     /// requestu po jego zakonczeniu, bez run-loopa i bez Taska (caller to Rust
     /// `spawn_blocking`, wiec blokowanie watku jest pozadane).
     public static func recognizeSync(
@@ -130,7 +130,7 @@ public enum AppleOCREngine {
 }
 
 // =============================================================================
-// C-ABI exports — niezalezne od MLX bridge.
+// C-ABI exports - niezalezne od MLX bridge.
 // =============================================================================
 
 /// Rozpoznaje tekst z bajtow obrazu (PNG/JPG/...). Zwraca alokowany przez
@@ -168,7 +168,7 @@ public func MLXAppleOCR_recognize(
     if let outLen {
         outLen.pointee = Int32(json.utf8.count)
     }
-    // strdup() alokuje przez malloc — Rust zwolni przez `MLXAppleOCR_freeString`.
+    // strdup() alokuje przez malloc - Rust zwolni przez `MLXAppleOCR_freeString`.
     return strdup(json)
 }
 

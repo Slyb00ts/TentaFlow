@@ -11,7 +11,7 @@
 //! of thing, each with a proposal for who should take it (`advice`):
 //! Project Studio tasks, open test-run items and memberships (`project_work`),
 //! and positions and deputies of the structure (`org_items`). Only what is
-//! really stored is offered — no category exists without rows behind it.
+//! really stored is offered - no category exists without rows behind it.
 //!
 //! ATOMICITY. The structure lives in one database and Project Studio in one
 //! database per project, so a handover cannot be one transaction. What holds:

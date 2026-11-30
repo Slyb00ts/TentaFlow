@@ -1,13 +1,13 @@
-# ===== File: test_rotquant.mojo — on-GPU accuracy gate for rotational KV quant =====
+# ===== File: test_rotquant.mojo - on-GPU accuracy gate for rotational KV quant =====
 # Measures the REAL deployment error of the rotational low-bit KV quantizer
 # (rot4 / rot3) against fp8-e4m3 and against plain (unrotated) int4/int3 on
-# synthetic post-norm K/V distributions (Gaussian bulk + heavy outliers — the
+# synthetic post-norm K/V distributions (Gaussian bulk + heavy outliers - the
 # regime rotation is designed to fix). Reports:
 #   * orthogonality + self-inverse of the Walsh-Hadamard rotation
 #   * per-vector reconstruction RMSE (V-style: full round trip)
 #   * attention dot-product preservation (K-style: (R·q)·dequant(R·k))
-# The authoritative sign of the whole feature — "is 4-bit good enough, is 3-bit
-# too lossy?" — is read straight off this table.
+# The authoritative sign of the whole feature - "is 4-bit good enough, is 3-bit
+# too lossy?" - is read straight off this table.
 
 from std.gpu.host import DeviceContext
 from std.math import sqrt, log, cos, pi
@@ -99,7 +99,7 @@ def main() raises:
             for i in range(D):
                 var val = _randn(state)
                 if _lcg(state) < 0.06:
-                    val = val * 8.0  # outlier channel — kills naive per-vec int4
+                    val = val * 8.0  # outlier channel - kills naive per-vec int4
                 xh[v * D + i] = Float16(val)
                 qh[v * D + i] = Float16(_randn(state))
 

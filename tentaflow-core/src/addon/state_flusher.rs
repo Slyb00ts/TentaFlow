@@ -1,27 +1,27 @@
 // =============================================================================
-// File: addon/state_flusher.rs — write-behind persistence for the Durable tier
+// File: addon/state_flusher.rs - write-behind persistence for the Durable tier
 //
 // WHY: `AddonStateStore` serves the Durable tier from RAM (fast, no per-write
 // DB round-trip). This module is the asynchronous bridge that persists those
 // in-RAM durable writes to the core SQLite `addon_state` table so a restart
 // recovers them, and seeds RAM back from SQLite at addon start. The hot path
-// (addon `set`/`delete`) NEVER touches SQLite — it only marks entries dirty;
+// (addon `set`/`delete`) NEVER touches SQLite - it only marks entries dirty;
 // the periodic flusher drains those dirty batches in the background.
 //
-// CRASH-SAFETY MODEL — Durable = WRITE-BEHIND / AT-LEAST-ONCE:
+// CRASH-SAFETY MODEL - Durable = WRITE-BEHIND / AT-LEAST-ONCE:
 //   * A durable write lands in RAM immediately and is visible to all instances
 //     of the addon. It is persisted on the NEXT successful flush (≤ the flush
 //     interval later).
 //   * `take_dirty` clears a shard's dirty flags BEFORE the DB write. If the DB
 //     write then FAILS, the batch is handed to `store.remark_dirty`, which
-//     re-arms the same upserts/tombstones (idempotently — a key the addon
+//     re-arms the same upserts/tombstones (idempotently - a key the addon
 //     overwrote in the meantime keeps its newer value) so the next flush
 //     retries. Net effect: a durable write is persisted AT LEAST ONCE; an
 //     UPSERT is idempotent (`ON CONFLICT DO UPDATE`) and a DELETE is idempotent
 //     (`DELETE ... WHERE` on an already-absent row is a no-op), so a retried
 //     batch never corrupts state.
 //   * A HARD process crash (SIGKILL / power loss) BETWEEN flushes can lose up
-//     to `interval` of un-flushed durable writes — there is no WAL on the
+//     to `interval` of un-flushed durable writes - there is no WAL on the
 //     in-RAM tier. This is the accepted write-behind tradeoff. Graceful
 //     shutdown does a FINAL flush so it loses nothing pending. Addon authors
 //     needing stricter (synchronous) durability must use their own addon
@@ -73,7 +73,7 @@ pub fn flush_once(db: &Db, store: &AddonStateStore) -> Result<FlushStats> {
     for addon_id in store.dirty_addons() {
         let batch = store.take_dirty(&addon_id);
         if batch.set().is_empty() {
-            // Raced clean between the scan and the take — nothing to do.
+            // Raced clean between the scan and the take - nothing to do.
             continue;
         }
         // Coordinate with a concurrent uninstall: if the addon was purged after
@@ -91,7 +91,7 @@ pub fn flush_once(db: &Db, store: &AddonStateStore) -> Result<FlushStats> {
             }
             Err(e) => {
                 warn!(
-                    "addon state flush failed for '{}' ({} upserts, {} deletes): {} — re-marking dirty for retry",
+                    "addon state flush failed for '{}' ({} upserts, {} deletes): {} - re-marking dirty for retry",
                     batch.addon_id(),
                     batch.set().upserts.len(),
                     batch.set().deletes.len(),
@@ -206,7 +206,7 @@ pub fn flush_addon(db: &Db, store: &AddonStateStore, addon_id: &str) -> Result<F
         }
         Err(e) => {
             warn!(
-                "addon state flush_addon failed for '{}': {} — re-marking dirty",
+                "addon state flush_addon failed for '{}': {} - re-marking dirty",
                 addon_id, e
             );
             store.remark_dirty(batch);
@@ -219,7 +219,7 @@ pub fn flush_addon(db: &Db, store: &AddonStateStore, addon_id: &str) -> Result<F
 /// Seed RAM from the backing store at addon start. SELECTs every persisted row
 /// for `addon_id` and hands them to `store.load_durable`, which enforces the
 /// per-value / per-addon caps (a too-large or oversized backing store can never
-/// push RAM past the documented bounds — see `LoadOutcome`). Call BEFORE the
+/// push RAM past the documented bounds - see `LoadOutcome`). Call BEFORE the
 /// addon's `on_start` so the addon observes its persisted durable state.
 pub fn load_addon(db: &Db, store: &AddonStateStore, addon_id: &str) -> Result<LoadOutcome> {
     let conn = db
@@ -288,7 +288,7 @@ pub fn purge_addon(db: &Db, addon_id: &str) -> Result<()> {
 /// process-global `AddonStateStore` (a `'static` singleton), so it is `'static`.
 ///
 /// Returns the task `JoinHandle` so `AddonManager::shutdown` can AWAIT the final
-/// drain (bounded by a timeout) before the process exits — guaranteeing all
+/// drain (bounded by a timeout) before the process exits - guaranteeing all
 /// dirty durable state at cancel time is persisted, not lost to an early exit.
 pub fn spawn_flusher(
     db: crate::db::DbPool,
@@ -311,7 +311,7 @@ pub fn spawn_flusher(
                     }
                 }
                 _ = shutdown.cancelled() => {
-                    // Final drain on graceful shutdown — persist anything that
+                    // Final drain on graceful shutdown - persist anything that
                     // landed since the last tick before the process exits.
                     match flush_once(&db, store) {
                         Ok(stats) if stats.addons_flushed > 0 || stats.addons_failed > 0 => info!(
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(outcome.loaded, 2);
         assert_eq!(store2.get("a", "k1"), Some(b"v1".to_vec()));
         assert_eq!(store2.get("a", "k2"), Some(b"v2".to_vec()));
-        // Loaded entries are clean — nothing to re-flush.
+        // Loaded entries are clean - nothing to re-flush.
         assert_eq!(store2.dirty_addons(), Vec::<String>::new());
     }
 
@@ -575,19 +575,19 @@ mod tests {
             "purged batch must not resurrect rows"
         );
 
-        // A failed-write path would remark — it must not recreate the shard.
+        // A failed-write path would remark - it must not recreate the shard.
         store.remark_dirty(batch);
         assert!(store.addon_stats("a").is_none());
         assert!(store.dirty_addons().is_empty());
 
-        // A reload sees nothing — uninstall is final.
+        // A reload sees nothing - uninstall is final.
         let store2 = AddonStateStore::new();
         let outcome = load_addon(&db, &store2, "a").unwrap();
         assert_eq!(outcome.loaded, 0);
     }
 
     // FIX 4: a genuine DB read error fails the load (so the caller can fail
-    // addon start) — an absent table is a real error, not "empty store".
+    // addon start) - an absent table is a real error, not "empty store".
     #[test]
     fn load_addon_errors_on_db_failure() {
         // DB with NO addon_state table (migrations not run) → SELECT fails.
@@ -640,7 +640,7 @@ mod tests {
         };
 
         let token = CancellationToken::new();
-        // Long interval so the periodic tick never fires during the test — only
+        // Long interval so the periodic tick never fires during the test - only
         // the final drain on cancel can persist the write.
         let handle = spawn_flusher(
             db_pool.clone(),

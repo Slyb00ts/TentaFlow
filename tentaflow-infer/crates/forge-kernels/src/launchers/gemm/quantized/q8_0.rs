@@ -1,4 +1,4 @@
-// ===== File: q8_0.rs — GGUF Q8_0 wraz ze sciezkami DP4A i i8mma =====
+// ===== File: q8_0.rs - GGUF Q8_0 wraz ze sciezkami DP4A i i8mma =====
 use super::*;
 
 /// Złożone do czterech projekcji Q8_0 na wspólnej aktywacji.
@@ -240,7 +240,7 @@ impl Kernels {
         }
         // `gemm_q8_0_out_f32` jest kernelem NVIDII (mma m16n8k16). Karty bez
         // tej instrukcji liczą tę samą głowę kaflem WMMA albo `dot4`, który
-        // wybiera architektura — dlatego wejście jest jedno, a rozgałęzienie
+        // wybiera architektura - dlatego wejście jest jedno, a rozgałęzienie
         // siedzi tutaj, nie u wołającego.
         if self.device.caps().vendor != forge_types::Vendor::Nvidia {
             return self.gemm_i8mma_run(
@@ -821,7 +821,7 @@ impl Kernels {
     /// Jak `gemv_q8_0_dp4a_f16`, ale wynik w f32.
     ///
     /// Tensor parallel potrzebuje sum cząstkowych w f32, a jednocześnie musi
-    /// liczyć DOKŁADNIE tym samym kernelem co ścieżka jednokartowa — inaczej
+    /// liczyć DOKŁADNIE tym samym kernelem co ścieżka jednokartowa - inaczej
     /// podział zmienia nie tylko rozkład pracy, ale i wynik.
     pub fn gemv_q8_0_dp4a_out_f32(
         &self,
@@ -850,7 +850,7 @@ impl Kernels {
 
     /// Do czterech projekcji Q8_0 na WSPÓLNEJ aktywacji, jednym uruchomieniem.
     ///
-    /// Zwraca `false`, gdy artefaktu nie ma albo grupa jest poza zakresem 2..4 —
+    /// Zwraca `false`, gdy artefaktu nie ma albo grupa jest poza zakresem 2..4 -
     /// wywołujący wraca wtedy do pojedynczych uruchomień.
     pub fn gemv_q8_0_dp4a_group_f16(
         &self,
@@ -902,7 +902,7 @@ impl Kernels {
 
     /// `gemv_q8_0_dp4a_f16` nad oknem wierszy `w_q8` (`w_byte_off` wskazuje
     /// pierwszy wiersz okna). Pozwala batchowej ścieżce dla JEDNEGO tokena
-    /// uruchomić ten sam kernel co dekod jednosekwencyjny — kafel GEMM dopełniany
+    /// uruchomić ten sam kernel co dekod jednosekwencyjny - kafel GEMM dopełniany
     /// do >=64 tokenów kwantyzuje aktywacje inaczej, co dawało trwałą różnicę
     /// logitów między ścieżkami.
     #[allow(clippy::too_many_arguments)]
@@ -933,7 +933,7 @@ impl Kernels {
     }
 
     /// Weight-stationary small-batch Q8_0 GEMM (T = 2/4/8/16) over the shared
-    /// q8_1 activation quant — same batched-decode contract as
+    /// q8_1 activation quant - same batched-decode contract as
     /// `gemm_qk_dp4a_batch_at` (returns `false` to keep the token-tile path).
     #[allow(clippy::too_many_arguments)]
     pub fn gemm_q8_0_small_batch_at(

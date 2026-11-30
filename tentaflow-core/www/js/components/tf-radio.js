@@ -13,7 +13,7 @@
 //          </tf-radio-group>
 // The `nested` attribute on tf-radio-group opts into DESCENDANT (not just
 // direct-child) tf-radio discovery and leaves caller-provided light-DOM
-// markup untouched (no move-into-wrap) — for renderers that interleave
+// markup untouched (no move-into-wrap) - for renderers that interleave
 // section headings between radios (e.g. donor lists grouped by environment)
 // and still need one logical group/selection across the whole list.
 // =============================================================================
@@ -79,7 +79,7 @@ class TfRadio extends HTMLElement {
   // description, badge) and wraps them in a .tf-radio-card-group__card box.
   // A plain element, not a <label>: a card may carry its own control (a select
   // that belongs to the option), and a label would adopt that control as the
-  // thing it labels — making the whole card inherit its disabled state.
+  // thing it labels - making the whole card inherit its disabled state.
   _buildCard() {
     const content = Array.from(this.childNodes);
     const label = document.createElement('div');
@@ -129,7 +129,7 @@ class TfRadio extends HTMLElement {
   }
 
   // Roving tabindex: the selected radio is the group's one tab stop. A group
-  // with nothing selected still needs one, or the keyboard cannot enter it —
+  // with nothing selected still needs one, or the keyboard cannot enter it -
   // the first radio that can take focus stands in until a choice is made.
   _isEntryPoint(group) {
     // The group element may not be upgraded yet when a radio built first asks.
@@ -139,7 +139,7 @@ class TfRadio extends HTMLElement {
   }
 
   // A card option may contain its own control (a select that belongs to the
-  // option). Operating that control — by pointer or by keyboard — is not an
+  // option). Operating that control - by pointer or by keyboard - is not an
   // interaction with the option and must keep its own default behaviour.
   _isOwnControl(e) {
     return e.target !== this._root
@@ -206,7 +206,7 @@ class TfRadioGroup extends HTMLElement {
   _build() {
     if (this.hasAttribute('nested')) {
       // Caller owns the light-DOM layout (section headings interleaved with
-      // tf-radio elements at any depth) — track selection only, never move
+      // tf-radio elements at any depth) - track selection only, never move
       // nodes around. The non-nested path below sets `role="radiogroup"` on
       // the generated `wrap` div; nested mode has no such wrapper, so the
       // role has to land on the host itself or assistive tech never learns

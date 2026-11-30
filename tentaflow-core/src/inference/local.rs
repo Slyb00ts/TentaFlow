@@ -48,7 +48,7 @@ impl ResolvedLocalModel {
 }
 
 /// Marker recognised by the Qwen-family chat templates as "answer without a
-/// thinking block". Harmless to models that do not know it — it reads as a
+/// thinking block". Harmless to models that do not know it - it reads as a
 /// short instruction rather than corrupting the turn.
 const NO_THINK_MARKER: &str = "/no_think";
 
@@ -158,7 +158,7 @@ mod grammar_tests {
 
     /// llama.cpp feeds the grammar the CAPTURE GROUP of the trigger pattern.
     /// Without a group it hands over everything generated so far, the grammar
-    /// rejects the prose and the process is terminated by a C++ exception —
+    /// rejects the prose and the process is terminated by a C++ exception -
     /// twice observed, both times fatal to Core mid-run.
     #[test]
     fn the_trigger_pattern_captures_from_the_opening_tag() {
@@ -242,12 +242,12 @@ const TOOL_CALL_TRIGGER_PATTERN: &str = r"[\s\S]*?(<tool_call>[\s\S]*)";
 /// GBNF for "a JSON object naming one of THESE tools with ITS arguments".
 ///
 /// Prompt mode can only ask for the shape in words, and a model asked in words
-/// misses constantly — a brace too many, a tag form from another vendor, a tool
+/// misses constantly - a brace too many, a tag form from another vendor, a tool
 /// name that does not exist. Each miss is a call that never runs. Compiled from
 /// the real schemas, the wrong output stops being reachable: the sampler cannot
 /// emit a token the grammar forbids.
 ///
-/// `None` when there is nothing to constrain or llama.cpp rejects the schema —
+/// `None` when there is nothing to constrain or llama.cpp rejects the schema -
 /// unconstrained sampling is what happened before, so falling back to it costs
 /// nothing that was not already being paid.
 #[cfg(feature = "inference-llamacpp")]
@@ -287,7 +287,7 @@ fn tool_call_grammar(tools: &[crate::api::openai::types::Tool]) -> Option<String
     // The trigger text is fed INTO the grammar once it fires, so the root has
     // to accept it. A grammar that starts at the JSON leaves the stack empty on
     // `<tool_call>` and llama.cpp raises a C++ exception that terminates the
-    // process — this cost a Core crash mid-run to learn.
+    // process - this cost a Core crash mid-run to learn.
     //
     // Wrapping also lets the closing tag be part of the constraint, so the
     // block cannot be left unterminated the way models kept leaving it.
@@ -331,7 +331,7 @@ impl LocalInferenceHandler {
         Ok(response)
     }
 
-    /// Streaming bezposrednio jako ChatCompletionChunk — zero serde_json hop.
+    /// Streaming bezposrednio jako ChatCompletionChunk - zero serde_json hop.
     /// Uzywane przez router::streaming dla LocalLlm; OpenAI HTTP API SSE
     /// endpoint nadal moze uzywac `handle_chat_completion_stream` ktory
     /// owija to w SSE.
@@ -443,7 +443,7 @@ impl LocalInferenceHandler {
             let manager = self.inference_manager.read().await;
             manager.model(model_name).ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Model '{}' nie jest zaladowany lokalnie (zaladowane: {})",
+                    "Model '{}' nie jest załadowany lokalnie (załadowane: {})",
                     model_name,
                     manager.loaded_models().join(", ")
                 )
@@ -467,14 +467,14 @@ impl LocalInferenceHandler {
     /// Chat template of a loaded model; `Plain` when the engine reports no info.
     fn chat_template_of(info: Option<&super::ModelInfo>) -> ChatTemplate {
         let Some(info) = info else {
-            warn!("chat_template_of: silnik nie zwrocil model_info — Plain");
+            warn!("chat_template_of: silnik nie zwrocil model_info - Plain");
             return ChatTemplate::Plain;
         };
 
         // Source of truth dla MLX (katalog safetensors): szablon czytany z
         // tokenizer_config.json przy KAZDYM requescie, niezalezny od ewentualnie
         // pustego pola chat_template w cache silnika. llama.cpp ma plik .gguf
-        // (nie-katalog) i osadzony template — wtedy ufamy polu model_info.
+        // (nie-katalog) i osadzony template - wtedy ufamy polu model_info.
         let model_dir = std::path::Path::new(&info.path);
         let is_dir = model_dir.is_dir();
         if is_dir {
@@ -552,8 +552,8 @@ impl LocalInferenceHandler {
 
         // Reasoning off: a request that asks for no thinking gets the marker the
         // Qwen-family templates recognise, appended to the system turn. Embedded
-        // models build their prompt HERE — there is no server-side template to
-        // pass `enable_thinking` to — so this is the one place the switch can
+        // models build their prompt HERE - there is no server-side template to
+        // pass `enable_thinking` to - so this is the one place the switch can
         // exist. Extraction work (summarise this page, classify this text) pays
         // the full cost of a thinking block for no benefit.
         let enable_thinking = !reasoning_disabled(request.reasoning_effort.as_deref());
@@ -585,7 +585,7 @@ impl LocalInferenceHandler {
         // mlx_field) jako baseline. Request override z OpenAI API (max_tokens,
         // temperature, top_p) ma priorytet. Llama-cpp deploy params idą
         // load-time przez `LlamaCppEngine::load_model`, tu czytamy tylko
-        // `mlx` mape — llama-cpp request-time używa `Default::default()`.
+        // `mlx` mape - llama-cpp request-time używa `Default::default()`.
         let defaults = GenerateParams::from_mlx_deploy_defaults(&deploy_params.mlx);
         // Only an EXPLICIT deploy-time value counts as a configured cap; the
         // struct default must not masquerade as one.
@@ -605,7 +605,7 @@ impl LocalInferenceHandler {
         // OpenAI `frequency_penalty` (additive, [-2.0, 2.0]) ma INNE semantyki
         // niz MLX/llama.cpp `repeat_penalty` (multiplicative, > 0). Bezposrednie
         // mapowanie powodowalo `repeat_penalty=0.0` przy `frequency_penalty=0.0`,
-        // co dzielilo logits przez zero w apply_repeat_penalty_gpu — sampler
+        // co dzielilo logits przez zero w apply_repeat_penalty_gpu - sampler
         // wracal pad token (id=0) i model produkowal pusty tekst po 1-szym
         // tokenie (Bielik 4-bit MLX wisial w nieskonczonosc).
         // Konwersja: clamp do dodatniej multiplicative skali, gdzie 0 → defaults.
@@ -617,8 +617,8 @@ impl LocalInferenceHandler {
         // Prompt mode takes the tools off the request and describes them in
         // prose; the schemas come back in here so the sampler can enforce what
         // the prose only asks for.
-        // OFF unless the deploy asks for it. The grammar works — llama.cpp
-        // compiles it and it contains the right rules — but the LAZY trigger
+        // OFF unless the deploy asks for it. The grammar works - llama.cpp
+        // compiles it and it contains the right rules - but the LAZY trigger
         // semantics are not understood well enough yet: whatever the trigger
         // pattern captures, llama.cpp reports "Unexpected empty grammar stack
         // after accepting piece: <tool_call>" and answers it with a C++
@@ -643,7 +643,7 @@ impl LocalInferenceHandler {
             prompt,
             // Precedence: what the caller asked for, else what the deploy
             // configured, else the model's own context. `defaults.max_tokens`
-            // is NOT usable as the last resort — `GenerateParams::default()`
+            // is NOT usable as the last resort - `GenerateParams::default()`
             // fills it with a constant, and that constant used to cap every
             // answer from an engine with no deploy-time override (llama.cpp).
             max_tokens: request
@@ -651,7 +651,7 @@ impl LocalInferenceHandler {
                 .or(configured_max_tokens)
                 .unwrap_or_else(|| super::default_response_budget(context_length)),
             // Tool calls get a grammar so a malformed one cannot be generated.
-            // Empty when the request carries no tools — ordinary chat samples
+            // Empty when the request carries no tools - ordinary chat samples
             // freely, as it always has.
             grammar: tool_call_grammar.unwrap_or_default(),
             grammar_triggers: if tools_present {
@@ -666,7 +666,7 @@ impl LocalInferenceHandler {
             stop_sequences,
             system_prompt: None, // system prompt jest juz wbudowany w sformatowany prompt
             chat: Some(chat),
-            // Deploy-time caps (request_override=false) — pinned by the wizard,
+            // Deploy-time caps (request_override=false) - pinned by the wizard,
             // enforced by the MLX runtime guard. Not overridable per request.
             max_context_tokens: defaults.max_context_tokens,
             memory_budget_mb: defaults.memory_budget_mb,
@@ -719,7 +719,7 @@ impl LocalInferenceHandler {
     }
 
     /// Przetwarza stream tokenow na chunki SSE w formacie OpenAI.
-    /// Hot-path streaming dla ws_binary path. Zero JSON hop — bezposrednio
+    /// Hot-path streaming dla ws_binary path. Zero JSON hop - bezposrednio
     /// emituje `ChatCompletionChunk` strukt do mpsc, ktory streaming.rs
     /// konsumuje i przekazuje do CBOR-encoded WS frames.
     async fn stream_tokens_to_chunks(
@@ -734,7 +734,7 @@ impl LocalInferenceHandler {
         let start = Instant::now();
         let mut first_token_at: Option<Instant> = None;
 
-        // Pierwszy chunk — wysyla role bez contentu.
+        // Pierwszy chunk - wysyla role bez contentu.
         let first = ChatCompletionChunk {
             id: completion_id.clone(),
             object: "chat.completion.chunk".to_string(),
@@ -812,7 +812,7 @@ impl LocalInferenceHandler {
                 };
             // Metryki przepustowości: preferujemy pomiar silnika (realne granice faz
             // prefill/dekodowanie), wall-clock jest tylko fallbackiem gdy silnik nie
-            // podał wartości (0.0). TTFT zostaje zawsze wall-clock — to realny,
+            // podał wartości (0.0). TTFT zostaje zawsze wall-clock - to realny,
             // user-facing czas do pierwszego tokena.
             let engine_prefill_tps = token.prefill_tps;
             let engine_completion_tps = token.completion_tps;

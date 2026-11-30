@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-engine: LLM execution engine =====
+# ===== File: Cargo.toml - forge-engine: LLM execution engine =====
 [package]
 name = "forge-engine"
 version.workspace = true

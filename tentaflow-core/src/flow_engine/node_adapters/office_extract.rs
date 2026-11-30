@@ -3,7 +3,7 @@
 // Opis: Trzy node-adaptery ekstrakcji tekstu z dokumentów biurowych do markdown
 //       GFM: excel_extract (XLSX→calamine), word_extract (DOCX→quick-xml),
 //       pptx_extract (PPTX→zip+quick-xml). Każdy: input Other(plik) → output
-//       Text(markdown). Bez modelu — czysta ekstrakcja (logika w
+//       Text(markdown). Bez modelu - czysta ekstrakcja (logika w
 //       services/document/extract.rs).
 // =============================================================================
 

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: vision/rfdetr_post.rs — shared RF-DETR postprocess (DETR head → boxes)
+// File: vision/rfdetr_post.rs - shared RF-DETR postprocess (DETR head → boxes)
 // =============================================================================
 //
 // Backend-agnostyczny postprocess wyjscia RF-DETR, wydzielony z
@@ -37,7 +37,7 @@ pub fn postprocess_image(
     // query can only pass `sigmoid(best) > t` when `best > logit(t)`. The 1e-3
     // margin absorbs f32 rounding of ln/exp (orders of magnitude larger than
     // their error near the gate), so the pre-gate can only let borderline
-    // queries THROUGH to the exact sigmoid check below — never drop one the
+    // queries THROUGH to the exact sigmoid check below - never drop one the
     // exact check would keep. Degenerate thresholds (<=0, >=1, NaN) disable the
     // gate entirely and fall through to the exact check, preserving historical
     // behavior bit-for-bit. This skips the per-query `exp` for the vast
@@ -51,7 +51,7 @@ pub fn postprocess_image(
     for q in 0..queries {
         let logits = &labels[q * label_dim..q * label_dim + num_classes];
         // Pass 1: value-only running max over the real classes (background slot
-        // excluded by the slice bound) — a branch-free select fold the compiler
+        // excluded by the slice bound) - a branch-free select fold the compiler
         // can keep in registers. NaN logits never win (`>` is false), same as
         // the index-tracking fold below.
         let mut max_logit = f32::NEG_INFINITY;
@@ -61,7 +61,7 @@ pub fn postprocess_image(
         if max_logit < logit_gate {
             continue;
         }
-        // Pass 2 (rare — only near/above threshold): the original first-max
+        // Pass 2 (rare - only near/above threshold): the original first-max
         // argmax fold, so index tie-breaking and the reported score are exactly
         // the historical ones.
         let mut best_idx = 0usize;

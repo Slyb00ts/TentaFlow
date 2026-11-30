@@ -1,4 +1,4 @@
-// ===== File: e2e_bielik.rs — GPU integration test: serve the Bielik NVFP4 snapshot over HTTP =====
+// ===== File: e2e_bielik.rs - GPU integration test: serve the Bielik NVFP4 snapshot over HTTP =====
 // Ignored by default: needs a CUDA GPU and the local model snapshot. Run:
 //   cargo test -p forge-server --release -- --ignored
 

@@ -1,7 +1,7 @@
 // =============================================================================
-// File: protocol/frame/flags.rs — Envelope flags bitfield (UFP/2 §3.4)
+// File: protocol/frame/flags.rs - Envelope flags bitfield (UFP/2 §3.4)
 // Purpose: u32 newtype wrapping the immutable end-to-end flag bits. Bits 0–6
-// allocated; bits 7–31 reserved (MUST be 0 — receivers reject unknown bits).
+// allocated; bits 7–31 reserved (MUST be 0 - receivers reject unknown bits).
 // All flag bits are part of the signature scope; no bit is mutated by hops.
 // =============================================================================
 

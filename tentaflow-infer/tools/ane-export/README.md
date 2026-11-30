@@ -1,20 +1,20 @@
-# ane-export — eksport wycinków wag do modeli CoreML dla ANE
+# ane-export - eksport wycinków wag do modeli CoreML dla ANE
 
 Narzędzie z zadania 1.1 planu EKS-A10. Z checkpointu MLX 4-bit (affine, grupa 64)
 wycina **ogon wierszy** każdej projekcji (część liczona przez ANE) i pakuje go do
 skompilowanego modelu CoreML (`.mlmodelc`) z wejściem `x` i wyjściem `y`.
-Bez torch — własny parser nagłówka safetensors + `np.memmap`.
+Bez torch - własny parser nagłówka safetensors + `np.memmap`.
 
-**Kodowanie główne: `per_channel_int8`** — wagi MLX zdekwantyzowane do f32 i
+**Kodowanie główne: `per_channel_int8`** - wagi MLX zdekwantyzowane do f32 i
 re-kwantyzowane symetrycznie na wiersz wyjściowy (int8, skala f16, bez zero-pointu),
 w MIL `constexpr_affine_dequantize` (iOS16, `axis=0`, `zero_point=0`). To jedyna
 postać (obok int4 per-channel, za stratnego: 28% błędu), którą kompilator ANE
-wykonuje w 100% na ANE — patrz `docs/pomiary/eks-a10-faza0-ane-m1.md` §0.1.
+wykonuje w 100% na ANE - patrz `docs/pomiary/eks-a10-faza0-ane-m1.md` §0.1.
 
 **Kodowanie `blockwise`** (uint4 + skala/offset f16 na grupę 64,
 `constexpr_blockwise_shift_scale`) jest numerycznie bit-exact z checkpointem
 (poza zaokrągleniem `-bias/scale` do f16), **ale CoreML wykonuje `linear` z takimi
-wagami na CPU (BNNS), nie na ANE** — 13–26% prędkości int4 per-channel (raport fazy
+wagami na CPU (BNNS), nie na ANE** - 13–26% prędkości int4 per-channel (raport fazy
 0, §0.1a/0.1b/0.1d: na CPU spada każda grupa, każdy offset, LUT per grupa, int8 z
 grupą). **Nie używać do ANE**; zostaje jako kontrola numeryczna układu wag.
 
@@ -36,7 +36,7 @@ nice -n 10 python ane_export.py <checkpoint_dir_lub_plik.safetensors> <out_dir> 
 | `--share S` | udział wierszy liczonych przez ANE; `ane_rows = floor(rows*S/64)*64`, wycinek to wiersze `[rows-ane_rows, rows)` |
 | `--shapes` | liczby wierszy T wejścia (stałe kształty `[T, K]` f16) |
 | `--groups` | `gate_up` (K=4096), `down` (K=11264), `qkv` (K=4096), `o` (K=4096); części grupy dzielą wejście, wyjście to `concat` po kolumnach |
-| `--encoding` | `per_channel_int8` (domyślne, ANE 100%), `blockwise` (bit-exact, ale CPU — nie do ANE), `per_channel` (int4 per-channel przez `linear_quantize_weights`; ANE 100%, ale stratne, rel_L2 ~0,2) |
+| `--encoding` | `per_channel_int8` (domyślne, ANE 100%), `blockwise` (bit-exact, ale CPU - nie do ANE), `per_channel` (int4 per-channel przez `linear_quantize_weights`; ANE 100%, ale stratne, rel_L2 ~0,2) |
 | `--layers` | `0-31`, `0,5,7`; domyślnie wszystkie z checkpointu |
 | `--workers N` | równoległe zadania (warstwa, grupa) w procesach |
 | `--multifunction` (domyślne) | jeden `L{nn}_{grupa}.mlmodelc` z funkcjami `T256`, `T512`, `T1024` (wagi raz) |
@@ -45,7 +45,7 @@ nice -n 10 python ane_export.py <checkpoint_dir_lub_plik.safetensors> <out_dir> 
 | `--no-plan` | pomiń sprawdzenie przydziału operacji (`MLComputePlan`) po kompilacji |
 | `--keep-mlpackage` | zostaw źródłowe `.mlpackage` w `out_dir/mlpackage/` |
 
-## Kodowania — semantyka
+## Kodowania - semantyka
 
 - `per_channel_int8`: `w32 = q_mlx*scale + bias` (f32) → `s = max|w32_row|/127`,
   `q = round(w32/s)` ∈ [−127, 127] int8 → `constexpr_affine_dequantize(quantized_data=q,
@@ -102,7 +102,7 @@ części odpowiada wierszom `[ane0, ane0+ane_rows)` projekcji `proj`.
 
 ## Weryfikacja (`--verify`)
 
-Dla warstw `--verify-layers` (domyślnie 0, 20, 39 — rozkład wag różni się między
+Dla warstw `--verify-layers` (domyślnie 0, 20, 39 - rozkład wag różni się między
 warstwami) i każdej grupy, T = najmniejszy kształt, narzędzie buduje jednofunkcyjny
 model i liczy wobec referencji = dekwantyzacja MLX grupa-64 w f32:
 
@@ -113,7 +113,7 @@ model i liczy wobec referencji = dekwantyzacja MLX grupa-64 w f32:
   `CPU_ONLY`), `gpu` (predict `CPU_AND_GPU`). ANE celowo nieużywane (nie zakłóca
   pomiarów na maszynie); przydział na ANE sprawdza `MLComputePlan`.
 
-Uwaga: kernel `linear` na CPU_ONLY akumuluje w fp16 — dla K=4096 dokłada rel_L2 ≈ 6e-3
+Uwaga: kernel `linear` na CPU_ONLY akumuluje w fp16 - dla K=4096 dokłada rel_L2 ≈ 6e-3
 niezależnie od `compute_precision` (sprawdzone na gęstej stałej f16: CPU 6,2e-3,
 GPU 2,1e-4). Stąd kolumna `cpu` jest zawsze gorsza od `numpy_f32`/`gpu`.
 
@@ -150,7 +150,7 @@ Share 0,6 → gate/up: 6720 z 11264 wierszy, down: 2432 z 4096.
 
 Pełny FFN int8 per-channel (share 1,0) ≈ 132 MiB/warstwę, ≈5,1 GiB dla 40 warstw;
 wycinek ANE ≈ tyle × share. Multifunction nie duplikuje wag (trzy funkcje dzielą
-jeden blob). Pamięć `aned` przy załadowanych 40 warstwach int8: ok. 3,1–3,3 GB —
+jeden blob). Pamięć `aned` przy załadowanych 40 warstwach int8: ok. 3,1–3,3 GB -
 poza zakresem tego narzędzia (mierzy harness `tools/eks-apple`).
 
 ## Pliki wyjściowe

@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatchers/conversation.rs
-// Opis: ConversationHistoryStore — durable conversation history contract.
+// Opis: ConversationHistoryStore - durable conversation history contract.
 //       SQLite is the source of truth; the in-memory cache is only a
 //       read-through buffer. `recent` replays the last N messages for a
 //       session in chronological order with full structure (tool_calls,
@@ -29,7 +29,7 @@ pub trait ConversationHistoryStore: Send + Sync {
     async fn append_batch(&self, session_id: &str, messages: &[ChatMessage]) -> Result<()>;
 }
 
-/// Stable lowercase wire tag for a role — matches the table CHECK constraint.
+/// Stable lowercase wire tag for a role - matches the table CHECK constraint.
 pub fn role_to_str(r: ChatRole) -> &'static str {
     match r {
         ChatRole::System => "system",
@@ -39,7 +39,7 @@ pub fn role_to_str(r: ChatRole) -> &'static str {
     }
 }
 
-/// Parse a stored role tag. Unknown values fall back to User — legacy logs
+/// Parse a stored role tag. Unknown values fall back to User - legacy logs
 /// could carry raw strings, and a malformed row must not abort a replay.
 pub fn role_from_str(s: &str) -> ChatRole {
     match s.to_ascii_lowercase().as_str() {
@@ -71,7 +71,7 @@ impl EncodedMessage {
     /// multimodal Parts content is serialized to `content` (lossless round-trip)
     /// AND, when it carries an image, the first image's BlobRef id is mirrored
     /// into the queryable `payload_ref` column with `payload_kind = "image"`.
-    /// The blob bytes already live in the BlobStore — this is only a pointer.
+    /// The blob bytes already live in the BlobStore - this is only a pointer.
     pub fn from_message(msg: &ChatMessage) -> Result<Self> {
         let (content, payload_ref, payload_kind) = match &msg.content {
             ChatMessageContent::Text(t) => (Some(t.clone()), None, None),

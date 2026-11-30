@@ -1,4 +1,4 @@
-// ===== File: modules/tentabus/consumers.js — the Odbiorcy tab (T05): who reads which topic, how much waits, pause and resume in the row =====
+// ===== File: modules/tentabus/consumers.js - the Odbiorcy tab (T05): who reads which topic, how much waits, pause and resume in the row =====
 //
 // A consumer ("odbiorca") is a group of programs reading one topic: every
 // program of the group gets a different share of the messages, and the group
@@ -7,7 +7,7 @@
 // whether the reader may change it) joined with the live stats snapshot,
 // which moves the waiting count and the paused state every few seconds.
 //
-// "Opóźnieni" are the consumers with anything waiting — the same rule as the
+// "Opóźnieni" are the consumers with anything waiting - the same rule as the
 // overview's "Odbiorcy z opóźnieniem" tile, so the two counts never differ.
 // Pause and resume act from the row without opening it (and then show the
 // consumer's page with the result); the row itself opens the consumer. The
@@ -39,7 +39,7 @@ export const CONSUMER_FILTERS = ['all', 'delayed', 'paused'];
 /** The one key of a consumer: the same group name reading another topic is another consumer. */
 export const consumerKey = (group, topic) => `${group}\u0000${topic}`;
 
-/** "po udanym przetworzeniu" — how the program confirms, in plain words. */
+/** "po udanym przetworzeniu" - how the program confirms, in plain words. */
 export function commitModeLabel(mode) {
   return T(`consumers.commit.${COMMIT_MODES.includes(mode) ? mode : 'unknown'}`);
 }
@@ -54,7 +54,7 @@ const measured = (v) => v != null && Number.isFinite(Number(v));
 /**
  * The list rows: every consumer of the server's list, with the snapshot's
  * newer waiting count and paused state when the snapshot already lists it.
- * A waiting count the node cannot measure stays `null` — never a zero.
+ * A waiting count the node cannot measure stays `null` - never a zero.
  */
 export function consumerRows({ groups, stats, nowMs = Date.now() }) {
   const live = new Map((stats?.groups || []).map((g) => [consumerKey(g.group, g.topic), g]));
@@ -122,7 +122,7 @@ function tableRow(r, maxWaiting, nowMs, elsewhere = '') {
     commit: commitModeLabel(r.commitMode),
     state,
     waiting: r.waiting == null
-      ? '—'
+      ? '-'
       : `<div class="tf-table__cell-title">${escapeHtml(fmtCount(r.waiting))}</div><tf-progress-bar size="sm" value="${share}" tone="${tone}"></tf-progress-bar>`,
     changed: fmtDayTime(r.updatedAtMs, nowMs),
     _key: consumerKey(r.group, r.topic),

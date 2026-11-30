@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: routing/mod.rs
-// Opis: Logika routingu — rozwiazywanie aliasow, kierowanie zapytan do backendow.
+// Opis: Logika routingu - rozwiazywanie aliasow, kierowanie zapytan do backendow.
 //       Eksportuje wszystkie podmoduly routera.
 // =============================================================================
 
@@ -172,7 +172,7 @@ pub(crate) async fn build_initial_envelope_for_user(
     Ok((envelope, meta))
 }
 
-/// `conversation_messages` is keyed by `session_id` and by nothing else — the
+/// `conversation_messages` is keyed by `session_id` and by nothing else - the
 /// table carries no owner column, so on `/v1` the request body itself names
 /// which conversation gets replayed into the prompt. A caller who guesses (or
 /// is told) another tenant's session id would read that tenant's history. The
@@ -180,11 +180,11 @@ pub(crate) async fn build_initial_envelope_for_user(
 /// from the authenticated principal plus the caller's name: the caller still
 /// chooses its own session names, but a foreign namespace has no address it
 /// can type. `None` means "this request has no conversation memory", which is
-/// the safe reading of "no identity" — an unowned shared bucket is the same
+/// the safe reading of "no identity" - an unowned shared bucket is the same
 /// defect one level down.
 fn mint_api_session_id(meta: &FlowRequestMeta, caller_session: &str) -> Option<String> {
     // Strongest identity available, in order: the authenticated user, the user
-    // an API key resolved to, then the key itself — a service key has no human
+    // an API key resolved to, then the key itself - a service key has no human
     // behind it but is still a distinct principal, so it keeps its memory
     // instead of losing it. All three come from the server-minted
     // `FlowRequestMeta`, never from the request body or a header.
@@ -196,7 +196,7 @@ fn mint_api_session_id(meta: &FlowRequestMeta, caller_session: &str) -> Option<S
 
     // Length-prefixed framing, because a plain `identity:caller` join is not
     // injective: ("a", "b:c") and ("a:b", "c") would mint one key and hand two
-    // principals the same conversation — the very collision this exists to
+    // principals the same conversation - the very collision this exists to
     // prevent.
     let mut hasher = Sha256::new();
     hasher.update(SESSION_KEY_DOMAIN);
@@ -311,7 +311,7 @@ async fn build_initial_envelope_inner(
         .collect();
 
     if request.audio_input.is_some() {
-        // R4.B: audio chat path. Stage 1d zapisuje sygnał w meta — pełny
+        // R4.B: audio chat path. Stage 1d zapisuje sygnał w meta - pełny
         // multimodal trigger (Audio payload via BlobStore) wraca w stage 2.
         env.meta
             .insert("has_audio_input".into(), serde_json::Value::Bool(true));
@@ -345,13 +345,13 @@ async fn build_initial_envelope_inner(
 
 /// Etap 3b: parsuje OpenAI `image_url.url` jako `data:<mime>;base64,<...>`.
 /// Zwraca `(bytes, mime)` po sukcesie, `Err(InvalidRequest)` dla:
-/// - `http://` lub `https://` URLs (3b nie robi fetch — klient encoduje
+/// - `http://` lub `https://` URLs (3b nie robi fetch - klient encoduje
 ///   po swojej stronie).
 /// - innych formatów (file://, blob:, broken data URL).
 pub fn decode_data_url(url: &str) -> Result<(Vec<u8>, String)> {
     if url.starts_with("http://") || url.starts_with("https://") {
         return Err(crate::error::CoreError::InvalidRequest {
-            message: "image_url.url must be a base64 data URL — HTTP/HTTPS \
+            message: "image_url.url must be a base64 data URL - HTTP/HTTPS \
                       image URLs are not supported in this stage. Encode the \
                       image client-side as data:<mime>;base64,..."
                 .to_string(),
@@ -455,7 +455,7 @@ fn message_to_chat_message(m: &Message) -> Option<ChatMessage> {
         name: m.name.clone(),
         tool_call_id: m.tool_call_id.clone(),
         // Inbound history replay: an external tool loop resends the assistant
-        // message that requested the calls — dropping them here would break
+        // message that requested the calls - dropping them here would break
         // the call/result pairing the backend validates.
         tool_calls: m.tool_calls.as_ref().map(|tcs| {
             tcs.iter()
@@ -528,7 +528,7 @@ pub(crate) fn openai_messages_to_protocol(
 
 /// Czy którakolwiek wiadomość niesie obraz (request vision/multimodal). Decyduje
 /// czy MeshForward ma iść jako `ModelPayload::Vision` (niesie obrazy) zamiast
-/// `Completion` (tekst-only) — bez tego obraz gubi się na hopie mesh.
+/// `Completion` (tekst-only) - bez tego obraz gubi się na hopie mesh.
 pub(crate) fn messages_have_image(messages: &[crate::api::openai::types::Message]) -> bool {
     messages.iter().any(|m| {
         matches!(
@@ -540,7 +540,7 @@ pub(crate) fn messages_have_image(messages: &[crate::api::openai::types::Message
 }
 
 /// Konwertuje OpenAI messages na protocol `VisionMessage` (tekst + obrazy
-/// ZACHOWANE). Lustro `openai_messages_to_protocol`, ale dla ścieżki vision —
+/// ZACHOWANE). Lustro `openai_messages_to_protocol`, ale dla ścieżki vision -
 /// CompletionPayload niesie tylko tekst, więc multimodal idzie przez VisionPayload.
 pub(crate) fn openai_messages_to_vision(
     messages: &[crate::api::openai::types::Message],
@@ -750,7 +750,7 @@ mod provenance_tests {
         }
     }
 
-    /// §2.5 — the `/v1` entry point. `actor_user_id` carries the user an API key
+    /// §2.5 - the `/v1` entry point. `actor_user_id` carries the user an API key
     /// resolves to, which the unified server resolved while verifying the key.
     #[tokio::test]
     async fn v1_entry_stamps_api_origin_and_user_bound_key() {
@@ -809,7 +809,7 @@ mod provenance_tests {
         assert_eq!(meta.org_id.as_deref(), Some("org-7"));
     }
 
-    /// A service key ("group" / "general") has no user behind it — `NULL`, not
+    /// A service key ("group" / "general") has no user behind it - `NULL`, not
     /// an empty string, so the UI can say so explicitly.
     #[tokio::test]
     async fn v1_entry_marks_service_key_without_bound_user() {

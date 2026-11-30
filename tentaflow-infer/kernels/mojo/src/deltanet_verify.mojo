@@ -249,7 +249,7 @@ def deltanet_prepare_tokens_f16[TOK: Int](
     Wariant dynamiczny ma jeden blok na głowę i przechodzi wszystkie tokeny w
     pętli: dla 27B to 64 bloki na karcie o 64 CU, czyli dwie fale na SIMD i
     1024 iteracji szeregowo. Tymczasem JEDYNA zależność między tokenami to
-    przyczynowy splot o oknie `d_conv - 1`, a jego wejście leży już w pamięci —
+    przyczynowy splot o oknie `d_conv - 1`, a jego wejście leży już w pamięci -
     czyli podział tokenów między bloki niczego nie łamie i nie wymaga wymiany
     danych. Druga oś siatki daje `heads x ceil(T / TOK)` bloków zamiast `heads`.
 

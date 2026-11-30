@@ -4,7 +4,7 @@
 //       Uruchamia binarke `tentaflow-meeting` (zbudowana razem z `tentaflow`
 //       przez build.rs) z env-em analogicznym do entry-pointu kontenera.
 //       Trzyma uchwyt PID per session w globalnym rejestrze, na leave wysyla
-//       SIGTERM (graceful — bot kliknie Leave w Teams w 1.5s) i czeka na exit.
+//       SIGTERM (graceful - bot kliknie Leave w Teams w 1.5s) i czeka na exit.
 // =============================================================================
 
 use anyhow::{anyhow, Context, Result};
@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use super::container_name;
 use super::port_pool::NativeAllocatedPorts;
 
-/// Parametry startu subprocesu — analogiczne do `container::SpawnRequest`,
+/// Parametry startu subprocesu - analogiczne do `container::SpawnRequest`,
 /// ale z `bridge_port` (Docker tego nie potrzebuje, ma stale 9999 w kontenerze).
 #[derive(Debug, Clone)]
 pub struct SpawnRequest {
@@ -31,7 +31,7 @@ pub struct SpawnRequest {
     pub respond_enabled: bool,
 }
 
-/// Wynik spawn — PID subprocesu (do logowania) + nazwa "kontenera" zgodna
+/// Wynik spawn - PID subprocesu (do logowania) + nazwa "kontenera" zgodna
 /// z konwencja `meeting-bot-<session_id>` (uzywana w GUI / DB).
 #[derive(Debug, Clone)]
 pub struct SpawnOutcome {
@@ -41,7 +41,7 @@ pub struct SpawnOutcome {
 
 /// Globalny rejestr aktywnych subprocessow per session_id. `Child` musi byc
 /// "zywy" zeby SIGTERM doszedl, dlatego trzymamy go tutaj zamiast oddawac
-/// callerowi (tak jak Docker container ID — ale tu nie ma stop API zewn.).
+/// callerowi (tak jak Docker container ID - ale tu nie ma stop API zewn.).
 static REGISTRY: OnceLock<Mutex<HashMap<i64, Child>>> = OnceLock::new();
 
 fn registry() -> &'static Mutex<HashMap<i64, Child>> {
@@ -60,7 +60,7 @@ fn locate_meeting_binary() -> Result<std::path::PathBuf> {
     let exe = std::env::current_exe().context("std::env::current_exe()")?;
     let dir = exe
         .parent()
-        .ok_or_else(|| anyhow!("brak katalogu nadrzednego dla biezacej binarki"))?;
+        .ok_or_else(|| anyhow!("brak katalogu nadrzędnego dla bieżącej binarki"))?;
     let candidate = dir.join(bin_name);
     if candidate.is_file() {
         return Ok(candidate);
@@ -71,8 +71,8 @@ fn locate_meeting_binary() -> Result<std::path::PathBuf> {
     }
     Err(anyhow!(
         "Nie znaleziono binarki {} obok tentaflow ani w PATH. \
-         Zbuduj projekt 'cargo build --release' zeby `tentaflow/build.rs` \
-         skompilowal sidecar.",
+         Zbuduj projekt 'cargo build --release' żeby `tentaflow/build.rs` \
+         skompilował sidecar.",
         bin_name
     ))
 }
@@ -80,7 +80,7 @@ fn locate_meeting_binary() -> Result<std::path::PathBuf> {
 /// Provisioning safety net: gdy deploy nie utrwalil sciezki do Chromium
 /// (np. teams-bot byl deployed ze starego buildu, albo Chromium zostal
 /// odinstalowany od deployu), wolamy provisioner przed spawnem. Blad jest
-/// logowany ale nie blokuje spawn — bot wtedy sam zwroci czytelny error
+/// logowany ale nie blokuje spawn - bot wtedy sam zwroci czytelny error
 /// 'Nie znaleziono Chromium/Chrome'.
 async fn ensure_chromium_for_spawn() -> Option<String> {
     use std::sync::Arc;
@@ -120,14 +120,14 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
 
     // Last-resort safety net: jesli deploy chromium_provisioner z jakiegos
     // powodu nie zostawil systemowego/cached Chrome, wykryjmy to TUTAJ i
-    // pobierzmy go zanim spawnujemy bota — meeting nie wystartuje bez
+    // pobierzmy go zanim spawnujemy bota - meeting nie wystartuje bez
     // przegladarki, a bot nie potrafi pobierac sam.
     let chromium_env = ensure_chromium_for_spawn().await;
 
-    // Bez `--config` — bot uzyje default `meeting.toml` ktory nie istnieje w
+    // Bez `--config` - bot uzyje default `meeting.toml` ktory nie istnieje w
     // cwd subprocesu, wiec zalanduje w `from_env()`. Wszystkie potrzebne
     // wartosci podajemy jako env (kontrakt 1:1 z Dockerem, gdzie tez nie ma
-    // pliku konfig — env-only).
+    // pliku konfig - env-only).
     let mut cmd = Command::new(&bin);
     if let Some(chrome) = chromium_env {
         cmd.env("TENTAFLOW_CHROMIUM_PATH", chrome);
@@ -144,7 +144,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
         .env("TRANSPORT_PORT", req.ports.quic.to_string())
         .env("TENTAFLOW_BRIDGE_PORT", req.ports.bridge.to_string())
         // Native = host network namespace, broadcast mDNS i DHT bylby widoczny
-        // w mesh routera — wylaczamy zeby bot nie pojawil sie jako kandydat
+        // w mesh routera - wylaczamy zeby bot nie pojawil sie jako kandydat
         // do parowania.
         .env("ENABLE_LAN_DISCOVERY", "false")
         .env("ENABLE_DHT_DISCOVERY", "false")
@@ -152,7 +152,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
         .stderr(std::process::Stdio::inherit())
         .kill_on_drop(false);
 
-    // Sciezki modeli (VAD_MODEL_PATH) wprost z manifestu — ten sam plik na
+    // Sciezki modeli (VAD_MODEL_PATH) wprost z manifestu - ten sam plik na
     // hoscie, ktory kontenerowy wariant montuje pod `mount_path`. Brak pliku to
     // twardy blad: bot cicho zszedlby na detektor RMS.
     let manifest = super::container::bot_manifest()?;
@@ -183,7 +183,7 @@ pub async fn spawn(req: &SpawnRequest) -> Result<SpawnOutcome> {
 }
 
 /// Zatrzymuje subprocess: na unixie wysyla SIGTERM (bot ma 10s na clean exit
-/// — kliknie Leave w Teams), potem fallback kill. Na Windows tylko kill, bo
+/// - kliknie Leave w Teams), potem fallback kill. Na Windows tylko kill, bo
 /// SIGTERM nie ma odpowiednika (bot na Win nie zostal jeszcze wyteszowany
 /// pod katem CtrlBreak).
 pub async fn stop(session_id: i64) -> Result<()> {
@@ -196,7 +196,7 @@ pub async fn stop(session_id: i64) -> Result<()> {
 
     #[cfg(unix)]
     if let Some(pid) = pid_opt {
-        // SIGTERM — bot ma signal handler ktory klika Leave w Teams.
+        // SIGTERM - bot ma signal handler ktory klika Leave w Teams.
         unsafe {
             libc::kill(pid as i32, libc::SIGTERM);
         }
@@ -215,7 +215,7 @@ pub async fn stop(session_id: i64) -> Result<()> {
         ),
         Ok(Err(e)) => warn!(session = session_id, "wait subprocess: {}", e),
         Err(_) => {
-            warn!(session = session_id, "timeout 10s — wymuszam kill");
+            warn!(session = session_id, "timeout 10s - wymuszam kill");
             let _ = child.kill().await;
         }
     }

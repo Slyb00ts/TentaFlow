@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # =============================================================================
 # Plik: bench_guard_hf.py
-# Opis: Benchmark guard dla modelu HF (transformers) — poprawnie wspiera hybrydowa
+# Opis: Benchmark guard dla modelu HF (transformers) - poprawnie wspiera hybrydowa
 #       architekture Qwen3-Next (linear_attn), w przeciwienstwie do GGUF/llama.cpp.
 #       Ta sama logika co benchmark.py: GUARD_SYSTEM + <|guard|> + parse_label.
 # Uzycie: .venv-nvfp4/bin/python scripts/bench_guard_hf.py [sciezka-modelu]

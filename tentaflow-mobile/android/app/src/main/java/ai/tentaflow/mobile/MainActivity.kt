@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: MainActivity.kt
-// Opis: Glowna aktywnosc Android — docelowo laduje dashboard w WebView.
+// Opis: Glowna aktywnosc Android - docelowo laduje dashboard w WebView.
 //       Rust core uruchamiany jest w TentaFlowApplication.onCreate().
 //       Lifecycle callbacks delegowane do Rust przez JNI.
 // =============================================================================

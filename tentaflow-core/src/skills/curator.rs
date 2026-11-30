@@ -1,4 +1,4 @@
-// ===== File: skills/curator.rs — curator engine: LLM review pass that proposes
+// ===== File: skills/curator.rs - curator engine: LLM review pass that proposes
 // merge / umbrella / archive actions over the skill index, plus a reversible
 // admin-confirmed apply and a snapshot-based rollback (Harness §3.2). =====
 //
@@ -6,7 +6,7 @@
 // produces a structured proposal (and persists a pre-apply snapshot so a later
 // apply is reversible). `apply_proposal` executes an admin-approved subset and
 // records each mutation in `audit_log`. `rollback_snapshot` restores the captured
-// pre-apply rows verbatim. Addon-sourced skills are never restructured — the LLM
+// pre-apply rows verbatim. Addon-sourced skills are never restructured - the LLM
 // is told it may only propose `archive` (disable) for them, and apply enforces it.
 
 use std::time::Duration;
@@ -28,7 +28,7 @@ pub const CURATOR_MODEL_SETTING: &str = "curator_model";
 pub const CURATOR_INTERVAL_SETTING: &str = "curator_interval_hours";
 
 /// A skill that has gone unused for at least this many days is an archive
-/// candidate the curator is told to consider. The proposal still only suggests —
+/// candidate the curator is told to consider. The proposal still only suggests -
 /// nothing is archived without an admin approving the action.
 const ARCHIVE_AFTER_DAYS: i64 = 90;
 
@@ -47,7 +47,7 @@ pub enum CuratorActionKind {
     /// Cluster of related skills folded under a new umbrella skill named
     /// `target_name`; the cluster members are archived.
     Umbrella,
-    /// Archive an unused/obsolete skill (never delete — §3.2). `target_name`
+    /// Archive an unused/obsolete skill (never delete - §3.2). `target_name`
     /// unused.
     Archive,
 }
@@ -105,7 +105,7 @@ pub async fn run_curator_review(
 ) -> Result<CuratorRunOutcome> {
     let candidates = collect_candidates(pool)?;
     if candidates.is_empty() {
-        // Nothing to review — return an empty proposal anchored to a snapshot so
+        // Nothing to review - return an empty proposal anchored to a snapshot so
         // the caller still gets a stable handle and a consistent UI path.
         let snapshot_id = uuid::Uuid::new_v4().to_string();
         let proposal = CuratorProposal { actions: vec![] };
@@ -143,7 +143,7 @@ pub async fn run_curator_review(
 
 /// Builds the candidate set: every non-archived skill, oldest-used first (the
 /// least-recently-used skills are the most interesting consolidation targets),
-/// capped at `MAX_REVIEW_SKILLS`. Already-archived skills are excluded — they are
+/// capped at `MAX_REVIEW_SKILLS`. Already-archived skills are excluded - they are
 /// the terminal state and the curator never resurrects them.
 fn collect_candidates(pool: &DbPool) -> Result<Vec<ReviewSkill>> {
     let all = repository::list_skills(pool, &Default::default())?;
@@ -187,7 +187,7 @@ fn collect_candidates(pool: &DbPool) -> Result<Vec<ReviewSkill>> {
 }
 
 /// Renders the review prompt. The model is instructed to return ONLY a JSON object
-/// `{"actions":[...]}` — the curator is a structured proposer, not a free-text
+/// `{"actions":[...]}` - the curator is a structured proposer, not a free-text
 /// auditor. Addon skills are flagged so the model knows it may only `archive`
 /// (i.e. propose disabling) them, never merge/umbrella-restructure.
 fn build_review_prompt(_model: &str, candidates: &[ReviewSkill]) -> String {
@@ -218,7 +218,7 @@ fn build_review_prompt(_model: &str, candidates: &[ReviewSkill]) -> String {
 
     format!(
         "You are the TentaFlow skills CURATOR. You maintain a library of reusable LLM \
-         instruction skills. Your job is to propose consolidation — NOT to apply anything. \
+         instruction skills. Your job is to propose consolidation - NOT to apply anything. \
          A downstream admin reviews and approves your proposal one action at a time.\n\n\
          Goal: a small library of broad, CLASS-LEVEL skills. Many narrow near-duplicate \
          skills are a failure of the library, not a feature. Skills are matched by an agent \
@@ -384,7 +384,7 @@ fn build_snapshot_rows(
             let files_json = serde_json::to_string(&files)?;
             rows.push(snapshot_row_from_skill(&skill, files_json));
         }
-        // Umbrella target may not exist yet — record a "will create" marker keyed
+        // Umbrella target may not exist yet - record a "will create" marker keyed
         // by the umbrella's resolved-at-apply id is impossible here (apply mints
         // the id), so we instead record by name with a sentinel id derived from it,
         // which apply reconciles. We capture the placeholder only when no existing
@@ -466,7 +466,7 @@ pub fn apply_proposal(
         .ok_or_else(|| anyhow!("curator snapshot not found: {snapshot_id}"))?;
     if snapshot.status != "open" {
         return Err(anyhow!(
-            "curator snapshot '{snapshot_id}' is {} — only an open snapshot can be applied",
+            "curator snapshot '{snapshot_id}' is {} - only an open snapshot can be applied",
             snapshot.status
         ));
     }
@@ -679,7 +679,7 @@ pub fn rollback_snapshot(
         .ok_or_else(|| anyhow!("curator snapshot not found: {snapshot_id}"))?;
     if snapshot.status != "applied" {
         return Err(anyhow!(
-            "curator snapshot '{snapshot_id}' is {} — only an applied snapshot can be rolled back",
+            "curator snapshot '{snapshot_id}' is {} - only an applied snapshot can be rolled back",
             snapshot.status
         ));
     }
@@ -786,7 +786,7 @@ pub async fn router_complete(router: &Router, model: &str, prompt: String) -> Re
         audio_input: None,
         extra: Default::default(),
     };
-    // Internal core maintenance job — no external caller, no session.
+    // Internal core maintenance job - no external caller, no session.
     let result = router
         .route_chat_completion(
             request,
@@ -817,7 +817,7 @@ pub async fn router_complete(router: &Router, model: &str, prompt: String) -> Re
 }
 
 /// Resolves the configured curator interval in hours from settings. Returns
-/// `None` when unset / empty / non-positive (manual-only — the default).
+/// `None` when unset / empty / non-positive (manual-only - the default).
 fn resolve_interval_hours(pool: &DbPool) -> Option<u64> {
     let raw = repository::get_setting(pool, CURATOR_INTERVAL_SETTING)
         .ok()
@@ -839,7 +839,7 @@ pub fn resolve_model(pool: &DbPool) -> String {
 
 /// Spawns the optional periodic REPORT task. When `curator_interval_hours` is set
 /// to a positive value the task runs a review every interval and persists the
-/// proposal as an `open` snapshot (surfaced in the dashboard) — it NEVER auto-
+/// proposal as an `open` snapshot (surfaced in the dashboard) - it NEVER auto-
 /// applies (§3.2). Unset → no task is spawned (manual-only). The interval is read
 /// once at startup; changing it takes effect after a restart.
 pub fn start_curator_schedule_task(pool: DbPool, router: std::sync::Arc<Router>) {
@@ -960,7 +960,7 @@ mod tests {
         let pool = db();
         seed_skill(&pool, "s1", "addon-tool", "addon", "addon provided");
         seed_skill(&pool, "s2", "user-tool", "user", "user authored");
-        // Model wrongly proposes merging an addon skill — validation drops it.
+        // Model wrongly proposes merging an addon skill - validation drops it.
         let reply = r#"{"actions":[{"action":"merge","skill_ids":["s1","s2"],"target_name":"user-tool","rationale":"x"}]}"#;
         let outcome = run_curator_review(&pool, None, "default", mock_reply(reply))
             .await

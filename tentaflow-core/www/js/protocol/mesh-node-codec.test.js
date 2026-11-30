@@ -22,7 +22,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const wasmPath = join(here, 'wasm_glue_bg.wasm');
 const skip = existsSync(wasmPath)
   ? false
-  : `${wasmPath} is absent — build tentaflow-core once to generate the glue`;
+  : `${wasmPath} is absent - build tentaflow-core once to generate the glue`;
 
 const wasm = skip ? null : await import('./wasm_glue.js');
 if (!skip) await wasm.default({ module_or_path: readFileSync(wasmPath) });

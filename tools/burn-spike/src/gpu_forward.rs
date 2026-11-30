@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: tools/burn-spike/src/gpu_forward.rs
-// Opis: Walidacja inferencji modeli wizyjnych NA BACKENDZIE GPU (wgpu/cubecl —
+// Opis: Walidacja inferencji modeli wizyjnych NA BACKENDZIE GPU (wgpu/cubecl -
 //       ten sam, którego używa runtime TentaVision: CubeBackend<WgpuRuntime>).
 //       Ładuje zatwierdzone architektury z generated/{rfdetr,stan}.rs, wczytuje
 //       wagi z .bpk i wykonuje forward na zerowym wejściu, potwierdzając BRAK
@@ -29,7 +29,7 @@ use std::rc::Rc;
 use burn::tensor::{BoolStore, DType, Tensor};
 use burn_store::{BurnpackStore, ModuleAdapter, ModuleSnapshot, TensorSnapshot};
 
-// Wybór backendu GPU. Domyślnie wgpu — dokładnie backend runtime'u
+// Wybór backendu GPU. Domyślnie wgpu - dokładnie backend runtime'u
 // (CubeBackend<WgpuRuntime>), na którym reprodukuje się crash `bool_from_data`.
 #[cfg(feature = "cuda")]
 mod backend {
@@ -118,7 +118,7 @@ fn main() -> std::process::ExitCode {
         Ok((d0, d1)) => {
             let shapes_ok = d0 == [8, 300, 4] && d1 == [8, 300, 18];
             println!(
-                "[gpu-forward] RF-DETR batch=8 forward OK — wyjścia {:?} + {:?} {}",
+                "[gpu-forward] RF-DETR batch=8 forward OK - wyjścia {:?} + {:?} {}",
                 d0,
                 d1,
                 if shapes_ok { "(kształty OK, brak panica Bool/Add)" } else { "(NIEOCZEKIWANE kształty)" }
@@ -140,7 +140,7 @@ fn main() -> std::process::ExitCode {
         Ok(d) => {
             let shape_ok = d == [8, 4];
             println!(
-                "[gpu-forward] STAN batch=8 forward OK — wyjście {:?} {}",
+                "[gpu-forward] STAN batch=8 forward OK - wyjście {:?} {}",
                 d,
                 if shape_ok { "(kształt OK)" } else { "(NIEOCZEKIWANY kształt)" }
             );
@@ -153,7 +153,7 @@ fn main() -> std::process::ExitCode {
     }
 
     if ok {
-        println!("[gpu-forward] WYNIK: OK — inferencja na GPU bez panica, kształty zgodne");
+        println!("[gpu-forward] WYNIK: OK - inferencja na GPU bez panica, kształty zgodne");
         std::process::ExitCode::SUCCESS
     } else {
         eprintln!("[gpu-forward] WYNIK: BŁĄD");
@@ -194,7 +194,7 @@ fn run_rfdetr_batch8(
         let (o0, o1) = model.forward(input);
         let d0 = o0.dims();
         let d1 = o1.dims();
-        // Wymuś synchronizację (read-back) — bez tego kernele mogą nie wykonać się.
+        // Wymuś synchronizację (read-back) - bez tego kernele mogą nie wykonać się.
         let _ = o0.to_data();
         let _ = o1.to_data();
         Ok((d0, d1))

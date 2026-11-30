@@ -12,7 +12,7 @@ crate-type = ["cdylib", "staticlib", "lib"]
 # path = "src/bin/test_client.rs"
 
 [dependencies]
-# Transport — iroh P2P + wspolny framework TentaFlow
+# Transport - iroh P2P + wspolny framework TentaFlow
 tentaflow-protocol = { workspace = true }
 tentaflow-transport = { workspace = true }
 iroh = { workspace = true, features = ["portmapper", "tls-ring"] }

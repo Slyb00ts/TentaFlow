@@ -1,12 +1,12 @@
 // =============================================================================
 // File: unitree/cloud.rs
-// Purpose: Unitree cloud account client — e-mail login and the bound-device
+// Purpose: Unitree cloud account client - e-mail login and the bound-device
 //          list, which carries each robot's serial and the per-device AES-128
 //          key a Go2 on firmware >= 1.1.15 (con_notify data2=3) needs for LAN
 //          signaling. Mirrors what the official Android app sends; reference:
 //          legion1581/unitree_webrtc_connect `unitree_cloud.py`.
 //
-//          The password is only MD5-hashed and forwarded — nothing here stores
+//          The password is only MD5-hashed and forwarded - nothing here stores
 //          it, the access token or the key. The caller decides what to keep.
 // =============================================================================
 
@@ -19,7 +19,7 @@ use std::time::Duration;
 const APP_SIGN_SECRET: &str = "XyvkwK45hp5PHfA8";
 
 // The API sits behind a WAF that answers an HTML block page to anything that
-// does not look like the app's WebView — the User-Agent is what it checks.
+// does not look like the app's WebView - the User-Agent is what it checks.
 const APP_USER_AGENT: &str = "Mozilla/5.0 (Linux; Android 14; SM-S931B Build/AP3A.240905.015.A2; wv) \
      AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/127.0.6533.103 Mobile Safari/537.36";
 

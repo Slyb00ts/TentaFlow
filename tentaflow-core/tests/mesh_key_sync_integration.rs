@@ -1,5 +1,5 @@
 // =============================================================================
-// File: tests/mesh_key_sync_integration.rs — F1b P3.B cross-node HMAC verify
+// File: tests/mesh_key_sync_integration.rs - F1b P3.B cross-node HMAC verify
 // =============================================================================
 //
 // What this test verifies:
@@ -14,7 +14,7 @@
 //      node B through the mesh pool.
 //
 //   3. After `forget_peer` (mirrors the disconnect / trust-revoke handler in
-//      `pipeline.rs`), the same token / URL is rejected — proves the pool
+//      `pipeline.rs`), the same token / URL is rejected - proves the pool
 //      drop closes the verify window cleanly.
 //
 //   4. Rotation: after node A rotates a key in-memory and re-advertises, B's
@@ -22,7 +22,7 @@
 //      key still verify in the grace window.
 //
 // The QUIC + iroh stack is exercised by the broader mesh integration tests
-// (`mesh_discovery_repro.rs`, `mesh_tie_break.rs`) — duplicating that setup
+// (`mesh_discovery_repro.rs`, `mesh_tie_break.rs`) - duplicating that setup
 // here would only retest mesh framing, not the F1b P3.B verify path.
 
 use std::time::Duration;
@@ -77,7 +77,7 @@ fn pickup_token_minted_on_a_verifies_on_b_through_mesh_pool() {
 
     // Node A's issuer key (would live in A's `pickup_token.key`).
     let key_a: [u8; 32] = [0xA1; 32];
-    // Node B mints a separate, unrelated key — proves cross-node verify is
+    // Node B mints a separate, unrelated key - proves cross-node verify is
     // genuinely going through the mesh pool, not coincidental local match.
     let key_b: [u8; 32] = [0xB2; 32];
 
@@ -88,7 +88,7 @@ fn pickup_token_minted_on_a_verifies_on_b_through_mesh_pool() {
         issuer_a.issue("frame_p3b_1".into(), "svc-p3b".into(), "req-p3b-1".into());
     let wire = token.wire();
 
-    // Pre-condition: B does NOT yet know A's key — verify must fail.
+    // Pre-condition: B does NOT yet know A's key - verify must fail.
     let err = issuer_b
         .verify_only(&wire)
         .expect_err("B without mesh sync must reject");
@@ -214,7 +214,7 @@ fn rotation_grace_window_propagated_through_advertise() {
     };
     assert_eq!(ingest_advertise(peer_id, advertise), 1);
 
-    // The OLD-key token still verifies on B during the grace window — both
+    // The OLD-key token still verifies on B during the grace window - both
     // the new key and the rotated-out previous key are in B's verify pool.
     issuer_b
         .verify_only(&token_old.wire())
@@ -237,7 +237,7 @@ fn rotation_grace_window_propagated_through_advertise() {
 /// `pipeline.rs` MUST gate ingest on `is_trusted(...)` BEFORE calling into
 /// `mesh_keys::sync::ingest_advertise`. The pool layer is trust-agnostic by
 /// design (see `untrusted_sender_gate_is_enforced_by_pipeline_not_pool`),
-/// so the boundary lives entirely in the dispatch handler — a refactor that
+/// so the boundary lives entirely in the dispatch handler - a refactor that
 /// drops it would silently let unpaired peers plant HMAC keys in our verify
 /// pool and mint tokens we would accept. This test reads the source file and
 /// asserts the gate pattern is still present in the handler scope.
@@ -260,12 +260,12 @@ fn receive_handler_has_is_trusted_gate() {
 
     assert!(
         scope.contains("is_trusted("),
-        "HmacKeysSyncReceived handler lost its is_trusted() gate — \
+        "HmacKeysSyncReceived handler lost its is_trusted() gate - \
          this is a security regression. Restore the trust check BEFORE \
          calling mesh_keys::sync::ingest_advertise."
     );
 
-    // The gate must guard ingest_advertise — i.e. the trust check appears
+    // The gate must guard ingest_advertise - i.e. the trust check appears
     // textually before the ingest call inside the handler.
     let trust_pos = scope
         .find("is_trusted(")
@@ -275,7 +275,7 @@ fn receive_handler_has_is_trusted_gate() {
         .expect("handler must call ingest_advertise");
     assert!(
         trust_pos < ingest_pos,
-        "is_trusted() gate must run BEFORE ingest_advertise() — \
+        "is_trusted() gate must run BEFORE ingest_advertise() - \
          current source order is inverted, which is a security regression."
     );
 }
@@ -283,7 +283,7 @@ fn receive_handler_has_is_trusted_gate() {
 #[test]
 fn untrusted_sender_gate_is_enforced_by_pipeline_not_pool() {
     // The pool itself is trust-agnostic by design (it is the verify oracle,
-    // not the trust gate). The trust check lives in `pipeline.rs` —
+    // not the trust gate). The trust check lives in `pipeline.rs` -
     // `ingest_advertise` is only called for trusted senders. This test
     // documents that contract: a direct ingest succeeds regardless of trust,
     // so the security boundary MUST stay above us in the dispatch loop.

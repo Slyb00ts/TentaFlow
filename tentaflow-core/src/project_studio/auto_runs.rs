@@ -1,4 +1,4 @@
-// ===== File: project_studio/auto_runs.rs — automated test runs on the test-runner service (F3) =====
+// ===== File: project_studio/auto_runs.rs - automated test runs on the test-runner service (F3) =====
 //
 // Owns everything between "the user pressed Uruchom" and "the run row is
 // terminal": runner discovery with a short health cache, the submission body
@@ -9,7 +9,7 @@
 // lazy reconciliation of runs orphaned by a process restart.
 //
 // HTTP goes through `ureq` inside `spawn_blocking` (never `reqwest::blocking`,
-// which builds a nested tokio runtime and panics on drop — see
+// which builds a nested tokio runtime and panics on drop - see
 // `ml_studio::train_autogluon`). The submission body is NEVER logged: it
 // carries the decrypted environment secret.
 
@@ -54,7 +54,7 @@ pub const TRY_RUN_TTL: Duration = Duration::from_secs(300);
 
 /// Core setting gating runs on a runner that reports `isolated: false` (a
 /// native deployment executes untrusted scripts without a container boundary).
-/// Default OFF — an admin has to turn it on deliberately.
+/// Default OFF - an admin has to turn it on deliberately.
 pub const ALLOW_UNISOLATED_SETTING: &str = "project_studio_allow_unisolated_runner";
 
 /// Engine id of the runner service manifest.
@@ -89,7 +89,7 @@ fn http_agent() -> ureq::Agent {
 // =============================================================================
 
 /// Anulowanie biezacych zadan tego procesu. Wspolny typ z
-/// `services::cancel_registry` — kazda z trzech kopii tej mapy miala wlasna
+/// `services::cancel_registry` - kazda z trzech kopii tej mapy miala wlasna
 /// implementacje, a ta w Project Studio wprost nazywala sie lustrem benchmarku.
 static AUTO_RUN_CANCEL: crate::services::cancel_registry::CancelRegistry =
     crate::services::cancel_registry::CancelRegistry::new();
@@ -136,7 +136,7 @@ pub struct RunnerHealth {
     pub toolchains: Vec<RunnerToolchainInfo>,
 }
 
-/// A discovered runner service. `health` is `None` when `GET /health` failed —
+/// A discovered runner service. `health` is `None` when `GET /health` failed -
 /// the service row says running but the process is not answering.
 #[derive(Debug, Clone)]
 pub struct DiscoveredRunner {
@@ -174,7 +174,7 @@ pub fn runner_health(endpoint_url: &str) -> Option<RunnerHealth> {
 }
 
 /// Lists running test-runner services with their advertised capabilities.
-/// Blocking (SQLite + HTTP) — call from `spawn_blocking`.
+/// Blocking (SQLite + HTTP) - call from `spawn_blocking`.
 pub fn list_runners(core_db: &DbPool) -> Result<Vec<DiscoveredRunner>> {
     let rows = {
         let conn = core_db.read().map_err(read_err)?;
@@ -202,7 +202,7 @@ pub fn list_runners(core_db: &DbPool) -> Result<Vec<DiscoveredRunner>> {
         });
     }
     // Drop cached health of endpoints that no longer exist (service deleted or
-    // redeployed on another port) — the cache is keyed by url and would grow
+    // redeployed on another port) - the cache is keyed by url and would grow
     // for the lifetime of the process.
     health_cache().retain(|endpoint, _| live_endpoints.contains(endpoint));
     Ok(out)
@@ -210,7 +210,7 @@ pub fn list_runners(core_db: &DbPool) -> Result<Vec<DiscoveredRunner>> {
 
 /// Picks the runner for a run: the explicitly requested service, otherwise the
 /// first healthy one that advertises `language`. A runner without a live
-/// `/health` answer is never selected — submitting to it would only produce a
+/// `/health` answer is never selected - submitting to it would only produce a
 /// watchdog error two minutes later.
 pub fn select_runner(
     runners: Vec<DiscoveredRunner>,
@@ -277,7 +277,7 @@ pub struct SubmitItem {
     pub config: serde_json::Value,
 }
 
-/// Environment block of the submission body. `secret` is plaintext — this
+/// Environment block of the submission body. `secret` is plaintext - this
 /// struct exists only for the duration of one request and must never be logged.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SubmitEnvironment {
@@ -307,7 +307,7 @@ pub fn submit_run(
         "environment": environment,
     });
     let mut resp = http_agent().post(&url).send_json(&body).map_err(|e| {
-        // The error message must not echo the body — it carries the secret.
+        // The error message must not echo the body - it carries the secret.
         anyhow!("POST {url} failed: {}", short_http_error(e))
     })?;
     let parsed: SubmitResponse = resp
@@ -324,7 +324,7 @@ fn short_http_error(err: ureq::Error) -> String {
     }
 }
 
-/// `POST /runs/{job}/cancel` — best effort, a dead runner simply stays dead.
+/// `POST /runs/{job}/cancel` - best effort, a dead runner simply stays dead.
 pub fn cancel_runner_job(endpoint_url: &str, job_id: &str) {
     let url = format!(
         "{}/runs/{}/cancel",
@@ -472,7 +472,7 @@ fn is_textual_mime(mime: &str) -> bool {
 
 /// Replaces the environment secret with `***` in a textual artifact. The
 /// runner hands the secret to the test script, and an `httpx` traceback prints
-/// the whole request including its Authorization header — artifacts are
+/// the whole request including its Authorization header - artifacts are
 /// readable by testers, the secret is not. Very short secrets are left alone:
 /// replacing a 1-3 character string would corrupt unrelated content.
 fn redact_secret(bytes: Vec<u8>, mime: &str, secret: &str) -> Vec<u8> {
@@ -513,7 +513,7 @@ pub fn run_artifact_dir(dir_path: &Path, run_id: &str) -> PathBuf {
 }
 
 // =============================================================================
-// auto_run_meta / run_artifacts / automated items — SQL
+// auto_run_meta / run_artifacts / automated items - SQL
 // =============================================================================
 
 const META_COLS: &str = "run_id, environment_id, runner_service_id, runner_endpoint, \
@@ -550,7 +550,7 @@ pub fn get_meta(pool: &DbPool, run_id: &str) -> Result<Option<AutoRunMetaRecord>
 /// Automated items of a run: the shared item row joined with the case's
 /// kind/language (the runner-facing dimensions manual items do not have).
 /// `duration_ms` is read from the runner metadata JSON stored in
-/// `tester_config` — schema v3 has only a whole-second column, and reporting a
+/// `tester_config` - schema v3 has only a whole-second column, and reporting a
 /// 240 ms Playwright step as "0 s" would make the live view useless.
 pub fn list_auto_items(pool: &DbPool, run_id: &str) -> Result<Vec<AutoRunItemRecord>> {
     let conn = pool.read().map_err(read_err)?;
@@ -729,7 +729,7 @@ pub fn create_auto_run(
 /// Resolves the cases of an automated run from the XOR selector, preserving the
 /// requested order. `require_all_approved` decides what happens to a case that
 /// is no longer approved: a user-initiated run refuses loudly (the tester picked
-/// it), a scheduled one drops it silently — a nightly job must not stop firing
+/// it), a scheduled one drops it silently - a nightly job must not stop firing
 /// because a single case went back to draft.
 pub fn resolve_cases(
     pool: &DbPool,
@@ -791,7 +791,7 @@ pub fn resolve_cases(
 }
 
 /// A created run plus the items that may actually be submitted to the runner.
-/// `submit_items` is empty when nothing in the selection is executable there —
+/// `submit_items` is empty when nothing in the selection is executable there -
 /// the caller finishes the run instead of submitting it.
 pub struct PreparedRun {
     pub run_id: String,
@@ -806,7 +806,7 @@ pub struct PreparedRun {
 /// it: cases of a kind/language the runner does not advertise are marked
 /// 'skipped', unit cases bound to a build profile 'blocked'. The run-level perf
 /// profile overrides the one stored on the case, so the MERGED content is what
-/// gets validated — validating the case alone would leave the override's
+/// gets validated - validating the case alone would leave the override's
 /// users/spawn_rate/duration unbounded.
 #[allow(clippy::too_many_arguments)]
 pub fn create_and_prepare_run(
@@ -864,7 +864,7 @@ pub fn create_and_prepare_run(
         // A unit case bound to a build profile needs the repository checked out
         // and the profile's install/test commands run inside a per-run sandbox.
         // The runner only understands an inline `build_profile` object with an
-        // absolute, mounted workdir, which Core cannot produce yet — submitting
+        // absolute, mounted workdir, which Core cannot produce yet - submitting
         // the reference anyway would silently degrade to plain pytest in an
         // empty directory and report a green run that executed nothing.
         if case.kind == "unit"
@@ -875,7 +875,7 @@ pub fn create_and_prepare_run(
         {
             blocked.push((
                 item_id.clone(),
-                "running a build profile requires a per-run sandbox (planned) — the case \
+                "running a build profile requires a per-run sandbox (planned) - the case \
                  was not executed"
                     .to_string(),
             ));
@@ -996,7 +996,7 @@ pub struct AppliedSnapshot {
 }
 
 /// Mirrors one runner snapshot into the project database: items, their steps,
-/// the artifact rows and the perf aggregates — all in ONE transaction, so a
+/// the artifact rows and the perf aggregates - all in ONE transaction, so a
 /// crash mid-poll never leaves an item marked passed without its steps.
 /// `downloaded` carries the artifacts already fetched to disk by the caller.
 fn apply_snapshot(
@@ -1019,7 +1019,7 @@ fn apply_snapshot(
             )
             .optional()?;
         let Some((old_status, old_note, old_config)) = previous else {
-            // The runner echoed an item id we never created — ignore it rather
+            // The runner echoed an item id we never created - ignore it rather
             // than writing a row that belongs to no case.
             continue;
         };
@@ -1188,7 +1188,7 @@ fn emit(
 }
 
 /// Starts the poller for an already-submitted run. Opens the log_bus channel
-/// BEFORE spawning (the response reaches the frontend first — an immediate
+/// BEFORE spawning (the response reaches the frontend first - an immediate
 /// stream subscribe must find the channel) and finalizes the run row under a
 /// panic guard.
 pub fn start_watcher(task: WatchTask) {
@@ -1414,7 +1414,7 @@ struct PollOutcome {
 /// never points at a missing file. Blocking.
 ///
 /// Artifact collection is budgeted (`MAX_ARTIFACTS_PER_RUN` /
-/// `MAX_ARTIFACT_TOTAL_BYTES`). Exceeding it stops the DOWNLOADS only — the run
+/// `MAX_ARTIFACT_TOTAL_BYTES`). Exceeding it stops the DOWNLOADS only - the run
 /// keeps polling to its real verdict, because the test results are complete
 /// without the evidence files and killing the run would throw away work that
 /// already passed.
@@ -1446,7 +1446,7 @@ fn poll_once(
             if budget.count >= MAX_ARTIFACTS_PER_RUN || budget.bytes >= MAX_ARTIFACT_TOTAL_BYTES {
                 budget.exhausted = true;
                 budget_notice = Some(format!(
-                    "artifact budget reached ({} files / {} MiB) — the remaining \
+                    "artifact budget reached ({} files / {} MiB) - the remaining \
                      artifacts of this run are not collected",
                     budget.count,
                     budget.bytes / (1024 * 1024)
@@ -1522,7 +1522,7 @@ pub async fn submit_and_watch(
     }
     let submit_endpoint = endpoint_url.clone();
     let submit_run_id = run_id.clone();
-    // Kept for artifact redaction — the watcher needs the plaintext to scrub it
+    // Kept for artifact redaction - the watcher needs the plaintext to scrub it
     // out of anything the runner echoed into a log or report.
     let secret = environment.secret.clone();
     let job_id = tokio::task::spawn_blocking(move || {
@@ -1565,7 +1565,7 @@ pub async fn submit_and_watch(
 /// Lazy recovery (mirrors `ingest::recover_orphaned_jobs` and
 /// `generation::reconcile_running`): an automated run still marked 'running'
 /// without a live watcher in THIS process lost its poller to a restart. The
-/// runner keeps its jobs in memory only, so the job is gone too — the run is
+/// runner keeps its jobs in memory only, so the job is gone too - the run is
 /// closed as 'error' instead of hanging forever.
 pub fn reconcile_running(pool: &DbPool) {
     let orphaned: Vec<String> = {
@@ -1604,7 +1604,7 @@ fn try_registry() -> &'static DashMap<String, TryRunState> {
     REG.get_or_init(DashMap::new)
 }
 
-/// Drops try-runs older than the TTL. Called on every registration — the
+/// Drops try-runs older than the TTL. Called on every registration - the
 /// registry is small and has no dedicated sweeper.
 fn sweep_try_runs() {
     let cutoff = now_ms() - TRY_RUN_TTL.as_millis() as i64;
@@ -1668,9 +1668,9 @@ pub fn cancel_try_run(try_id: &str, user_id: &str) -> bool {
 
 /// Runs one ephemeral item to completion on the runner, polling until terminal.
 /// Nothing is persisted: the caller streams the log lines and the final summary.
-/// Everything that leaves this function is scrubbed of the environment secret —
+/// Everything that leaves this function is scrubbed of the environment secret -
 /// a failing request prints its Authorization header into the step message.
-/// Blocking — call from `spawn_blocking`.
+/// Blocking - call from `spawn_blocking`.
 pub fn run_try_item(
     endpoint_url: &str,
     try_id: &str,

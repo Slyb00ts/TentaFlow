@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/dispatcher.rs
-// Opis: FlowDispatcher — brama wejściowa flow engine. Bootstrap'uje
+// Opis: FlowDispatcher - brama wejściowa flow engine. Bootstrap'uje
 //       AdapterRegistry (13 node adapters) + ContextFactory (10 dispatcher
 //       impls + blob store + clock + metrics). Eksponuje try_dispatch /
 //       dispatch_by_flow_id / try_dispatch_streaming dla callerów (routing,
@@ -157,8 +157,8 @@ impl From<anyhow::Error> for DispatchError {
 /// installed TentaBus instances, and each `bus_consume` node's
 /// `ConsumeConfig`, whose parser lives in the bus-aware node adapter.
 /// Outside its own tests `validation.rs` reaches for neither the DB nor
-/// `crate::bus` — it is also the per-load check `CompiledFlow::compile` runs
-/// — so the extra variant lives here, next to the caller that produces it,
+/// `crate::bus` - it is also the per-load check `CompiledFlow::compile` runs
+/// - so the extra variant lives here, next to the caller that produces it,
 /// the same way `validate_bus_instances` takes its installed-instance set as
 /// an argument instead of querying for it.
 #[derive(Debug, thiserror::Error)]
@@ -172,7 +172,7 @@ pub enum FlowSaveValidationError {
     /// A `bus_consume` node whose `config` does not parse into a
     /// `ConsumeConfig`: missing `topic`/`group`, an `instance_id` that is not
     /// a bus instance id, an unknown `on_error`, or a `commit_mode` no flow
-    /// can honour (`explicit` — no flow node commits offsets). `detail` is
+    /// can honour (`explicit` - no flow node commits offsets). `detail` is
     /// the parser's own message, which names the field and the accepted
     /// values.
     #[error("node '{node_id}': {detail}")]
@@ -206,17 +206,17 @@ fn validate_bus_consume_configs(def: &FlowDefinition) -> Result<(), FlowSaveVali
     Ok(())
 }
 
-/// Wynik resolve_cached — rozróżnia 3 stany żeby caller wiedział czy wykonać
+/// Wynik resolve_cached - rozróżnia 3 stany żeby caller wiedział czy wykonać
 /// model bezpośrednio (NotFound) czy zwrócić błąd kompilacji (CompileFailed).
 enum ResolvedFlow {
     Found(Arc<CachedFlow>),
     /// Resolver nie znalazł jawnego flow dla danego (model, kind, modality).
     /// Caller wykonuje model BEZPOŚREDNIO na executorze (bez flow engine,
-    /// bez pii_filter) — jedna capability: llm/vision_llm/tts/stt/embeddings.
+    /// bez pii_filter) - jedna capability: llm/vision_llm/tts/stt/embeddings.
     NotFound,
     /// User-defined flow istnieje ale compile failed. Cache'owane jako None
     /// żeby nie próbować ponownie do invalidate. Direct NIE aktywuje się
-    /// (admin chciał konkretny flow — niech go naprawi).
+    /// (admin chciał konkretny flow - niech go naprawi).
     CompileFailed,
 }
 
@@ -225,7 +225,7 @@ enum ResolvedFlow {
 /// is the only spelling that ever leaves the process.
 ///
 /// Minted by the entry point AFTER authorization and carried as a struct field
-/// — never as an `envelope.meta` key. Meta is writable by every node, including
+/// - never as an `envelope.meta` key. Meta is writable by every node, including
 /// a WASM addon block that deserializes a whole envelope from guest memory, so
 /// a provenance stamp living there would be forgeable by model output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -253,29 +253,29 @@ pub enum FlowOrigin {
     Meeting,
     /// Admin scheduler tick.
     Scheduler,
-    /// Reverse mesh path — a peer node forwarded the request.
+    /// Reverse mesh path - a peer node forwarded the request.
     Mesh,
     /// Agent harness run (including sub-agent and reactive continuations).
     Agent,
     /// Internal core work with no external caller (translate, catalog probes,
-    /// benchmarks, ML Studio evaluation). Never a default — a call reaches this
+    /// benchmarks, ML Studio evaluation). Never a default - a call reaches this
     /// variant only by naming it.
     System,
-    /// TentaBus reactor (`bus::reactor`) — a flow whose entry is `bus_consume`,
+    /// TentaBus reactor (`bus::reactor`) - a flow whose entry is `bus_consume`,
     /// dispatched in the background when new records land on its subscribed
     /// topic/group. The message carries no identity, so the run acts as the
     /// flow's bound service account (`FlowActor::api_key`, no user); this
     /// origin is what distinguishes it in the event log from `System`'s other
     /// internal-work callers.
     Bus,
-    /// BPMN process engine — a Service task running an addon tool (and later
+    /// BPMN process engine - a Service task running an addon tool (and later
     /// other implementations) as the instance initiator. The actor names the
     /// invocation, so an operator can find the process step behind the call.
     Process,
 }
 
 impl FlowOrigin {
-    /// Stable wire spelling — persisted in the event log and rendered by the UI.
+    /// Stable wire spelling - persisted in the event log and rendered by the UI.
     pub fn as_str(self) -> &'static str {
         match self {
             FlowOrigin::Chat => "chat",
@@ -295,7 +295,7 @@ impl FlowOrigin {
         }
     }
 
-    /// Exact inverse of [`FlowOrigin::as_str`]. `None` for anything else — a
+    /// Exact inverse of [`FlowOrigin::as_str`]. `None` for anything else - a
     /// stored value we cannot read must REFUSE, not fall back to `System`: a
     /// silent default would report a Code Studio run as internal core work and
     /// hide exactly the provenance this enum exists to keep.
@@ -321,7 +321,7 @@ impl FlowOrigin {
 }
 
 /// The authenticated caller. Built ONLY by an entry point, after authorization
-/// — the constructors are the whole public surface, so no code path can invent
+/// - the constructors are the whole public surface, so no code path can invent
 /// an actor from request content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowActor {
@@ -344,7 +344,7 @@ impl FlowActor {
 
     /// `bound_user` is the user an API key resolves to; `None` marks a service
     /// key, which the UI shows explicitly rather than as an empty field. The
-    /// binding is resolved server-side while verifying the key — the call
+    /// binding is resolved server-side while verifying the key - the call
     /// itself does not carry it.
     pub fn api_key(key_uid: impl Into<String>, bound_user: Option<String>) -> Self {
         Self {
@@ -371,8 +371,8 @@ impl FlowActor {
     }
 
     /// System actor naming the core component that acted (a camera id, a
-    /// scheduler job id). Keeps `ActorKind::System` — there is no user behind
-    /// it — while still answering "which part of the system".
+    /// scheduler job id). Keeps `ActorKind::System` - there is no user behind
+    /// it - while still answering "which part of the system".
     pub fn system_component(id: impl Into<String>) -> Self {
         Self {
             kind: ActorKind::System,
@@ -383,7 +383,7 @@ impl FlowActor {
 
     /// Rebuilds an actor from the flat fields it was spread into (a
     /// `FlowRequestMeta` / `ExecutionContext` carries the three parts, not the
-    /// struct). `pub(crate)` — outside the crate the constructors above stay
+    /// struct). `pub(crate)` - outside the crate the constructors above stay
     /// the only way to mint one.
     pub(crate) fn from_parts(kind: ActorKind, id: Option<String>, user_id: Option<String>) -> Self {
         Self { kind, id, user_id }
@@ -404,7 +404,7 @@ impl FlowActor {
     }
 }
 
-/// §2.5 — origin + actor of one call, carried as ONE value so no layer can pair
+/// §2.5 - origin + actor of one call, carried as ONE value so no layer can pair
 /// the wrong actor with the wrong origin.
 ///
 /// Threaded through the capability-dispatcher DTOs (`LlmRequest`,
@@ -448,7 +448,7 @@ impl CallProvenance {
         self
     }
 
-    /// Internal core work with no external caller — a statement, not an
+    /// Internal core work with no external caller - a statement, not an
     /// omission. Deliberately NOT a `Default` impl: a defaulted provenance is
     /// the silent `system` stamp the whole design exists to prevent, and it
     /// would compile at a call site that simply forgot to say where it came
@@ -501,30 +501,30 @@ pub struct FlowRequestMeta {
     pub session_id: Option<String>,
     pub user_id: Option<String>,
     pub user_role: Option<String>,
-    /// RAG E1.0 — tożsamość addona-callera (== instance_id) przeprowadzona z
+    /// RAG E1.0 - tożsamość addona-callera (== instance_id) przeprowadzona z
     /// `CallerContext.addon_id` przez executor. `Some` tylko dla flow wyzwolonego
     /// przez addon JAKO MODEL; `None` dla /v1 user / kamera / agent. `make_context`
     /// kopiuje to do `ExecutionContext.addon_id`.
     pub addon_id: Option<String>,
-    /// RAG E1.0 — organizacja-właściciel (`CallerContext.org_id`). `None` =>
+    /// RAG E1.0 - organizacja-właściciel (`CallerContext.org_id`). `None` =>
     /// domyślny tenant rozwiązywany przy użyciu. Kopiowane do `ExecutionContext.org_id`.
     pub org_id: Option<String>,
-    /// Katalog dla NOWEJ przestrzeni wektorowej tego wywolania — patrz
+    /// Katalog dla NOWEJ przestrzeni wektorowej tego wywolania - patrz
     /// `ExecutionContext::vector_home`. Osobne pole, nie klucz w `options`/meta:
     /// caller-addon nie moze sterowac miejscem zapisu indeksu.
     pub vector_home: Option<std::path::PathBuf>,
-    /// Directory for a NEW graph collection of this call — see
+    /// Directory for a NEW graph collection of this call - see
     /// `ExecutionContext::graph_home`. A separate field for the same reason as
     /// `vector_home`: a caller addon must not steer where a graph file is
     /// created on disk.
     pub graph_home: Option<std::path::PathBuf>,
-    /// §2.5 — where this request entered the system. Minted by the entry point
+    /// §2.5 - where this request entered the system. Minted by the entry point
     /// after authorization. A separate field, not a `meta` key, for the same
     /// reason as `vector_home`: `envelope.meta` is writable by every node
     /// (a WASM addon block included), so identity kept there would be
     /// derivable from model output.
     pub origin: FlowOrigin,
-    /// §2.5 — kind of the authenticated caller. Set together with `actor_id` /
+    /// §2.5 - kind of the authenticated caller. Set together with `actor_id` /
     /// `actor_user_id` from a [`FlowActor`] built by the entry point.
     pub actor_kind: ActorKind,
     /// user_id / API key uid / addon instance id / system component id.
@@ -536,13 +536,13 @@ pub struct FlowRequestMeta {
     pub correlation_id: Option<String>,
     pub deadline: Option<Instant>,
     pub cancel_token: CancellationToken,
-    /// §3.11 C — per-request progress fan-out. The caller (a handler holding
+    /// §3.11 C - per-request progress fan-out. The caller (a handler holding
     /// AppState's `ProgressBroker`) injects the production sink; `None` →
     /// no-op (headless / tests). Scope = `progress_scope()`: a server-minted
     /// scope when the entry point set one, else session_id, falling back to
     /// request_id so a broadcast key always exists.
     pub progress_sink: Option<Arc<dyn ProgressSink>>,
-    /// RAG C2 (recursion guard) — głębokość zagnieżdżenia flow odziedziczona
+    /// RAG C2 (recursion guard) - głębokość zagnieżdżenia flow odziedziczona
     /// po runtime'owym `ExecutionContext.flow_stack`. Gdy capability dispatcher
     /// (reranker/embeddings) rozwiąże alias na flow-surface, ten flow re-wchodzi
     /// w silnik przez `dispatch_by_flow_id`; bez przekazania głębokości nowy
@@ -596,7 +596,7 @@ impl FlowRequestMeta {
     /// `origin` and `actor` are mandatory positional arguments on purpose:
     /// there is no defaulted variant, so an entry point that forgets to say
     /// where a request came from fails to COMPILE instead of silently logging
-    /// `system`. `correlation_id` starts empty — only callers that already hold
+    /// `system`. `correlation_id` starts empty - only callers that already hold
     /// an audit / compliance request id set it.
     pub fn new(request_id: impl Into<String>, origin: FlowOrigin, actor: FlowActor) -> Self {
         Self {
@@ -625,7 +625,7 @@ impl FlowRequestMeta {
         }
     }
 
-    /// Effective broadcast scope for progress events — the server-minted scope
+    /// Effective broadcast scope for progress events - the server-minted scope
     /// when one was set, else the session id when present, else the request id.
     pub fn progress_scope(&self) -> String {
         self.progress_scope_override
@@ -672,7 +672,7 @@ pub struct FlowDispatcher {
     ctx_factory: Arc<ContextFactory>,
     /// `AddonFlowRegistry` udostępniany handlerom GUI (Flow Builder lista
     /// templates dorzuca tu addon blocks). Ustawiany przez `set_addon_resolver`
-    /// razem z resolverem dla AdapterRegistry — single touchpoint w main.rs.
+    /// razem z resolverem dla AdapterRegistry - single touchpoint w main.rs.
     addon_flow_blocks:
         parking_lot::RwLock<Option<Arc<crate::addon::flow_blocks::AddonFlowRegistry>>>,
     /// Addon tools for BPMN Service tasks; filled together with the resolver.
@@ -683,14 +683,14 @@ pub struct FlowDispatcher {
     /// run manager exists, so a process worker without one waits instead of
     /// failing the step.
     process_agent_runs: parking_lot::RwLock<Option<Arc<crate::agents::AgentRunManager>>>,
-    /// Harness §3.5.0: AgentServiceSlot — wypełniany z main.rs przez
+    /// Harness §3.5.0: AgentServiceSlot - wypełniany z main.rs przez
     /// `set_agent_service` po zbudowaniu AddonManager/AppState. Phase-3 bloki
     /// (`agent_context`, `tool_exec`) trzymają KLON tego slotu (wpięty w
     /// `build_registry`), więc `set_agent_service` zapełnia go dla adapterów i
     /// dispatchera naraz. Pusty slot = błąd node'a (sloty wypełniane na starcie,
     /// przed obsługą ruchu).
     agent_service: crate::agents::AgentServiceSlot,
-    /// Harness §3.5.0: SubflowRunnerSlot — w przeciwieństwie do `agent_service`
+    /// Harness §3.5.0: SubflowRunnerSlot - w przeciwieństwie do `agent_service`
     /// wypełniany JUŻ w `FlowDispatcher::new` (dispatcher ma DbPool i registry).
     /// `subflow`/`loop`/`map`/`agent` trzymają klon tego slotu (wpięty w
     /// `build_registry`); runner trzyma `Weak<AdapterRegistry>`, więc cykl
@@ -698,7 +698,7 @@ pub struct FlowDispatcher {
     subflow_runner: SubflowRunnerSlot,
     /// Ephemeral in-memory blob layer overlaid in front of the durable store for
     /// `ctx.blobs`. The camera cold path puts a raw frame here, dispatches the
-    /// analysis flow (whose nodes read it via the composite), then deletes it —
+    /// analysis flow (whose nodes read it via the composite), then deletes it -
     /// so per-frame frames never hit disk and a frame delete can never touch a
     /// durable blob. See [`crate::flow_engine::blob_store::CompositeBlobStore`].
     frame_blobs: Arc<dyn BlobStore>,
@@ -739,7 +739,7 @@ struct ContextFactory {
 
 impl ContextFactory {
     fn make_context(&self, meta: &FlowRequestMeta, descriptor: RunDescriptor) -> ExecutionContext {
-        // §2.5 — the one place every dispatch entry passes through holding the
+        // §2.5 - the one place every dispatch entry passes through holding the
         // authorized meta. The event log copies the provenance bound here; a
         // `ProgressEvent` carries none, and nothing a node writes can reach it.
         // `descriptor` travels the same way and for the same reason: the
@@ -822,7 +822,7 @@ impl FlowDispatcher {
         let quic_finder = Arc::new(ServiceManagerQuicFinder::new(service_manager.clone()));
         let memory: Arc<dyn MemoryStore> = Arc::new(MemoryStoreImpl::new(quic_finder));
 
-        // Harness §3.4: the LLM dispatcher is gateway-aware — it gets the
+        // Harness §3.4: the LLM dispatcher is gateway-aware - it gets the
         // DbPool so it can open one compliance_ai_events row per `execute_chat`,
         // auditing every `llm` node in every flow per call. The node id matches
         // the routing layer's gateway (the mesh node id, which the token leases are
@@ -871,12 +871,12 @@ impl FlowDispatcher {
         ));
         let vision: Arc<dyn VisionDispatcher> = Arc::new(VisionDispatcherImpl::new(runtime_slot));
 
-        // RAG E1.0 — współdzielony proces-szeroki rejestr przestrzeni wektorowych.
+        // RAG E1.0 - współdzielony proces-szeroki rejestr przestrzeni wektorowych.
         // Te same backendy co host functions addona (jeden katalog w procesie),
         // więc flow-node i ingest host-fn widzą tę samą przestrzeń instancji.
         let vectors = crate::services::vector_namespace_manager(&db).clone();
 
-        // RAG E1.1 — współdzielony proces-szeroki rejestr kolekcji grafowych.
+        // RAG E1.1 - współdzielony proces-szeroki rejestr kolekcji grafowych.
         // Te same backendy co host functions addona (jeden katalog w procesie),
         // więc graph_search node i ingest host-fn widzą tę samą kolekcję instancji.
         #[cfg(feature = "graph")]
@@ -953,7 +953,7 @@ impl FlowDispatcher {
     }
 
     /// Save-time validation entry point (plan-app-platform §3.3), called
-    /// from `dispatch::handlers::validate_flow_json_str` — the ONLY place a
+    /// from `dispatch::handlers::validate_flow_json_str` - the ONLY place a
     /// flow's `bus_*` `instance_id`s get checked against what is actually
     /// installed; every save-shaped handler (flow create, flow update, and
     /// the two other call sites `validate_flow_json_str` covers) routes
@@ -968,7 +968,7 @@ impl FlowDispatcher {
     /// every `bus_consume` node's `config` must parse into a `ConsumeConfig`
     /// (`validate_bus_consume_configs`, which needs the bus-aware node
     /// adapter). `validation::validate` alone (no DB access, no `crate::bus`
-    /// dependency) is still what `CompiledFlow::compile` runs on every load —
+    /// dependency) is still what `CompiledFlow::compile` runs on every load -
     /// this wrapper is for the save path specifically, which has a DB handle
     /// and runs far less often than a flow load/execution.
     ///
@@ -981,12 +981,12 @@ impl FlowDispatcher {
     /// Two guarantees kept deliberately separate:
     /// - a flow with NO `bus_*` node (`validation::
     ///   flow_references_a_bus_instance` is `false`) never even runs the
-    ///   `list_package_instances` query — an unrelated flow's save can never
+    ///   `list_package_instances` query - an unrelated flow's save can never
     ///   be rejected by a TentaBus DB hiccup;
     /// - when the flow DOES reference an instance and the query itself
     ///   fails, this fails CLOSED (`FlowValidationError::
     ///   BusInstanceLookupFailed`, a message distinct from "not installed"
-    ///   so the caller does not go hunting for the wrong problem) — the same
+    ///   so the caller does not go hunting for the wrong problem) - the same
     ///   fail-closed posture `dispatch::app_gate` uses for its own DB
     ///   lookups.
     pub fn validate_flow(&self, def: &FlowDefinition) -> Result<(), FlowSaveValidationError> {
@@ -1012,7 +1012,7 @@ impl FlowDispatcher {
     }
 
     /// Wpina addon manager jako resolver custom flow blocks. Wołane raz
-    /// z main.rs po `AddonManager::new` — od tego momentu compile flow
+    /// z main.rs po `AddonManager::new` - od tego momentu compile flow
     /// pasuje node_type'y w formacie "addon.{id}.{block}" do
     /// `AddonNodeAdapter` zbudowanego z `AddonFlowRegistry::find_block`.
     /// Builtin adaptery (`llm`, `tts`, ...) wygrywają nad addon resolverem,
@@ -1026,7 +1026,7 @@ impl FlowDispatcher {
         self.set_process_tool_host(manager.clone());
         let resolver: crate::flow_engine::node_adapter::DynamicAdapterResolver =
             Arc::new(move |node_type: &str| -> Option<Arc<dyn NodeAdapter>> {
-                // Tylko prefiks "addon." idzie do registry — szybki bail
+                // Tylko prefiks "addon." idzie do registry - szybki bail
                 // dla wszystkich innych node_type'ów (oszczędność jednego
                 // RwLock read na każde compile flow).
                 if !node_type.starts_with("addon.") {
@@ -1472,14 +1472,14 @@ impl FlowDispatcher {
         self.subflow_runner.read().clone()
     }
 
-    /// Etap 2: BlobStore handle — używane przez TTS-as-flow path w
+    /// Etap 2: BlobStore handle - używane przez TTS-as-flow path w
     /// services/runtime/executor.rs do pobrania bytes audio po BlobRef
     /// po zakończeniu flow.
     pub fn blobs(&self) -> Arc<dyn BlobStore> {
         self.ctx_factory.blobs.clone()
     }
 
-    /// Etap 3c: TtsDispatcher handle — używane przez
+    /// Etap 3c: TtsDispatcher handle - używane przez
     /// `/v1/audio/speech/stream` endpoint do uruchomienia
     /// `stream_synthesize` poza flow path.
     pub fn tts(&self) -> Arc<dyn TtsDispatcher> {
@@ -1504,7 +1504,7 @@ impl FlowDispatcher {
 
     /// Wariant `try_dispatch` z JAWNĄ modality zamiast wyprowadzanej z payloadu.
     /// RAG ingest seeduje binarny payload, który może być `Image` ALBO `Other`
-    /// (PDF/xlsx/docx) — `derive_modality` rozszczepiłoby to na dwa różne flow
+    /// (PDF/xlsx/docx) - `derive_modality` rozszczepiłoby to na dwa różne flow
     /// (`:image` vs `:text`). Ingest chce JEDNEGO flow `<model>:ingest:document`
     /// niezależnie od typu pliku, więc resolwuje po stałej modality `"document"`.
     pub async fn try_dispatch_with_modality(
@@ -1537,7 +1537,7 @@ impl FlowDispatcher {
                 .await
             }
             ResolvedFlow::NotFound => {
-                // Brak jawnego flow — model wykonywany BEZPOŚREDNIO na
+                // Brak jawnego flow - model wykonywany BEZPOŚREDNIO na
                 // executorze (jedna capability, bez flow engine, bez pii_filter).
                 self.run_direct_blocking(service_type, model_name, modality, initial, meta)
                     .await
@@ -1600,7 +1600,7 @@ impl FlowDispatcher {
             msg: "flow compile failed".to_string(),
         })?;
         if cached.flow.status != "active" {
-            warn!(flow_id, status = %cached.flow.status, "flow nieaktywny — pomijam");
+            warn!(flow_id, status = %cached.flow.status, "flow nieaktywny - pomijam");
             return Err(DispatchError::CompileFailed {
                 flow_id,
                 msg: format!("flow status='{}' (nie active)", cached.flow.status),
@@ -1837,7 +1837,7 @@ impl FlowDispatcher {
 
     /// Background-run variant (Harness §3.6/§3.7): runs the agent harness flow
     /// for an `AgentRunManager` task. Unlike `dispatch_by_flow_id` it does NOT
-    /// impose the `FLOW_BACKSTOP_SECS` cap — a long agent run is governed
+    /// impose the `FLOW_BACKSTOP_SECS` cap - a long agent run is governed
     /// solely by `meta.deadline` (the agent's own budget) and `meta.cancel_token`,
     /// both already enforced between nodes by the executor. ACL is skipped: the
     /// manager already verified the spawning principal and the harness flows are
@@ -1945,7 +1945,7 @@ impl FlowDispatcher {
         }
     }
 
-    /// Streaming wariant `dispatch_by_flow_id` — odpala KONKRETNY flow po ID
+    /// Streaming wariant `dispatch_by_flow_id` - odpala KONKRETNY flow po ID
     /// (np. wybrany przez usera w trybie audio chatu), bez rozwiązywania przez
     /// model/service_type. Blocking-only flow opakowany w single-chunk stream.
     pub async fn dispatch_by_flow_id_streaming(
@@ -2015,7 +2015,7 @@ impl FlowDispatcher {
                     });
                 }
                 if !cached.compiled.is_streaming {
-                    // User-defined blocking-only flow — wykonaj blocking
+                    // User-defined blocking-only flow - wykonaj blocking
                     // i opakuj outcome jako single-chunk stream.
                     let outcome = self
                         .run_blocking(
@@ -2031,7 +2031,7 @@ impl FlowDispatcher {
                 cached.compiled.clone()
             }
             ResolvedFlow::NotFound => {
-                // Brak jawnego flow — model wykonywany BEZPOŚREDNIO. Tylko `llm`
+                // Brak jawnego flow - model wykonywany BEZPOŚREDNIO. Tylko `llm`
                 // (chat text) streamuje natywnie; vision/tts/stt/embeddings są
                 // blocking-only, więc wykonują się blocking i opakowują w
                 // single-chunk stream (parytet z user-defined blocking flow).
@@ -2055,7 +2055,7 @@ impl FlowDispatcher {
                     .map_err(DispatchError::from);
                 }
                 // Blocking-only capability: idź przez `run_direct_blocking` żeby
-                // objąć backstop (FLOW_BACKSTOP_SECS) + cancel_token — goły
+                // objąć backstop (FLOW_BACKSTOP_SECS) + cancel_token - goły
                 // `execute_direct_blocking` mógłby zawisnąć w nieskończoność, gdy
                 // backend stalluje przed wyprodukowaniem single-chunku (i trzymać
                 // otwarty top-level stream compliance event do końca awaita).
@@ -2268,7 +2268,7 @@ impl FlowDispatcher {
         };
         // The flow id is taken from the flow about to execute, not from the id
         // a caller asked for: the record names what ran. The rest of the
-        // descriptor is whatever the caller resolved on — empty for a dispatch
+        // descriptor is whatever the caller resolved on - empty for a dispatch
         // by flow id, which went through no model routing key at all.
         let ctx = self
             .ctx_factory
@@ -2276,7 +2276,7 @@ impl FlowDispatcher {
         let flow_id = compiled.flow_id.clone();
         // Per-node 600 s (w executorze) + `max_iterations` w pętlach domykają
         // czas wykonania. Ten globalny `timeout` to wyłącznie backstop na
-        // faktycznie zawieszony flow — celowo hojny (1 h), żeby nie ucinał
+        // faktycznie zawieszony flow - celowo hojny (1 h), żeby nie ucinał
         // normalnego multi-hop RAG ani per-chunk extraction. `cancel_token`
         // (klient disconnect) działa niezależnie, między nodami w executorze.
         // The policy's timeout is the stricter bound when there is one.
@@ -2385,7 +2385,7 @@ impl FlowDispatcher {
                         Err(e) => {
                             warn!(cache_key, "compile failed for flow id={}: {e}", flow.id);
                             // Negative cache TYLKO dla compile failure. Admin musi
-                            // naprawić flow_json — synthetic fallback NIE aktywuje
+                            // naprawić flow_json - synthetic fallback NIE aktywuje
                             // tutaj (admin chciał konkretny flow).
                             self.cache.set(cache_key, None);
                             return Ok(ResolvedFlow::CompileFailed);
@@ -2396,7 +2396,7 @@ impl FlowDispatcher {
                 Ok(ResolvedFlow::Found(cached))
             }
             None => {
-                // Brak negative cache dla resolver=None — synthetic ma odpalić
+                // Brak negative cache dla resolver=None - synthetic ma odpalić
                 // za każdym razem (z cache w synthetic slot, LRU).
                 Ok(ResolvedFlow::NotFound)
             }
@@ -2405,7 +2405,7 @@ impl FlowDispatcher {
 
     /// Direct (flow-less) blocking execution dla pary (service_type, model):
     /// model uruchamiany BEZPOŚREDNIO na executorze przez pojedynczą capability
-    /// (llm/vision_llm/tts/stt/embeddings) — bez trigger/output wrappera, bez
+    /// (llm/vision_llm/tts/stt/embeddings) - bez trigger/output wrappera, bez
     /// pii_filter. Backstop timeout jak w `run_blocking` łapie zawieszony
     /// backend; `meta.deadline`/`cancel_token` działają niezależnie w dispatcherze
     /// capability.
@@ -2454,7 +2454,7 @@ impl FlowDispatcher {
 /// Buduje węzeł capability dla direct (flow-less) wykonania pary
 /// `model:service_type:modality`. Odwzorowuje capability którą wykonywał usunięty
 /// synthetic flow (llm / vision_llm / tts / stt / embeddings), ale węzeł jest
-/// uruchamiany bezpośrednio na executorze — bez trigger/output i bez pii_filter.
+/// uruchamiany bezpośrednio na executorze - bez trigger/output i bez pii_filter.
 /// Nieznany `service_type` → `Unsupported`.
 fn direct_node(
     service_type: &str,
@@ -2486,7 +2486,7 @@ fn direct_node(
     })
 }
 
-/// Etap 3b: derive request modality z initial envelope payload — vision
+/// Etap 3b: derive request modality z initial envelope payload - vision
 /// flows MUSZĄ być explicit bound, default flow działa tylko dla text.
 /// `Image` payload → "image", reszta (Text/Empty/Json/...) → "text".
 fn derive_modality(envelope: &FlowEnvelope) -> &'static str {
@@ -2498,13 +2498,13 @@ fn derive_modality(envelope: &FlowEnvelope) -> &'static str {
 
 /// Stage 3d-0a-5: opakowuje blocking `FlowExecutionOutcome` w `StreamingExecution`
 /// żeby user-defined blocking-only flow miał ten sam wire shape co native
-/// streaming flow. Klient SSE konsumuje jednolicie — single chunk z całością
+/// streaming flow. Klient SSE konsumuje jednolicie - single chunk z całością
 /// payloadu + finish_reason ze stop. Outcome `oneshot` channel jest natychmiast
-/// rozwiązany — wrapper nie czeka na EOF, blocking już skończył.
+/// rozwiązany - wrapper nie czeka na EOF, blocking już skończył.
 ///
 /// Dla `FlowValue::Audio { blob_ref, mime, .. }` (np. blocking TTS-as-flow przez
 /// `/v1/audio/speech/flow-stream`) wrapper fetchuje bytes z `BlobStore` i emit'uje
-/// `EnvelopeDelta::Audio` zamiast Llm-z-JSON-em — żeby audio sink endpoint dostał
+/// `EnvelopeDelta::Audio` zamiast Llm-z-JSON-em - żeby audio sink endpoint dostał
 /// realne ramki.
 fn wrap_blocking_as_stream(
     outcome: FlowExecutionOutcome,
@@ -2557,7 +2557,7 @@ fn wrap_blocking_as_stream(
         }
     })
     .boxed();
-    // No producer ran here — the final envelope is the closest equivalent, it
+    // No producer ran here - the final envelope is the closest equivalent, it
     // carries the meta every node wrote on the way.
     let producer_input = Arc::new(outcome.final_envelope.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -2573,7 +2573,7 @@ fn wrap_blocking_as_stream(
 /// tts_stream_bridge stage 3d Krok 2b). Side effect-free.
 ///
 /// Streaming-aware adaptery (`pii_filter`, `tts_stream_bridge`)
-/// rejestrowane przez `register_streaming<T>` — landują w obu slotach
+/// rejestrowane przez `register_streaming<T>` - landują w obu slotach
 /// (blocking + streaming). Czysta NodeAdapter rejestracja przez
 /// `register` dla nodów które nie mają stream variant'a.
 fn build_registry(
@@ -2589,7 +2589,7 @@ fn build_registry(
         // entry shape as `trigger`; the reactor seeds its initial envelope.
         Arc::new(OnSubagentCompleteNodeAdapter::new()),
         // M3a (PLAN §6.3): TentaBus flow blocks. `bus_consume` is the third
-        // R5 entry kind — same no-slot shape as `on_subagent_complete`, seeded
+        // R5 entry kind - same no-slot shape as `on_subagent_complete`, seeded
         // by `bus::reactor` reaching the process-global `bus::global()`
         // directly, not through a registry dependency slot. `bus_publish`/
         // `bus_transform` are mid-flow and also reach `bus::global()` on
@@ -2604,7 +2604,7 @@ fn build_registry(
         Arc::new(SttNodeAdapter::new()),
         Arc::new(EmbeddingsNodeAdapter::new()),
         Arc::new(RerankerNodeAdapter::new()),
-        // RAG E2.2 — węzły pętli multi-hop: seed pod-pytania, akumulacja+dedup
+        // RAG E2.2 - węzły pętli multi-hop: seed pod-pytania, akumulacja+dedup
         // pasaży, parsowanie werdyktu sędziego LLM.
         Arc::new(RagQuerySeedNodeAdapter::new()),
         Arc::new(RagAccumulateNodeAdapter::new()),
@@ -2614,21 +2614,21 @@ fn build_registry(
         Arc::new(RagAnswerCheckNodeAdapter::new()),
         Arc::new(RagAnswerVerdictNodeAdapter::new()),
         Arc::new(RagPlanNodeAdapter::new()),
-        // RAG E3.2 — hop grafowy (GraphRAG): identyfikacja encji zapytania ->
+        // RAG E3.2 - hop grafowy (GraphRAG): identyfikacja encji zapytania ->
         // seedy PPR, oraz PPR/neighbors -> fakty grafowe fuzowane z pasazami.
         // Best-effort: bez feature `graph` / bez encji w grafie -> pass-through.
         Arc::new(RagGraphSeedNodeAdapter::new()),
         Arc::new(RagGraphFactsNodeAdapter::new()),
-        // RAG E1.0 — węzeł retrievalu scoped do (org, addon_instance, namespace).
+        // RAG E1.0 - węzeł retrievalu scoped do (org, addon_instance, namespace).
         Arc::new(VectorNodeAdapter::new()),
         // Project Studio knowledge base as a flow block: per-member ACL search
         // over a project's `passages` namespace + source catalog listing.
         Arc::new(ProjectKnowledgeNodeAdapter::new()),
-        // PARTIA 1 (flow-ingest RAG) — czysto-rustowe węzły ingestu bez modeli:
+        // PARTIA 1 (flow-ingest RAG) - czysto-rustowe węzły ingestu bez modeli:
         // klasyfikacja+routing pliku, rasteryzacja PDF, ekstrakcja office,
         // chunking, scalanie stron i zapis chunków do przestrzeni wektorowej.
         Arc::new(DocumentRouterNodeAdapter::new()),
-        // Jawny switch platformy — jedno wejście (Any), 5 wyjść (android/ios/
+        // Jawny switch platformy - jedno wejście (Any), 5 wyjść (android/ios/
         // macos/windows/linux); aktywuje port = bieżący target_os. Widoczny na
         // diagramie router gałęzi per-urządzenie (uniwersalny flow).
         Arc::new(PlatformSwitchNodeAdapter::new()),
@@ -2642,7 +2642,7 @@ fn build_registry(
         // Mostek chunk→store: wektoryzuje listę chunków i dokłada `embedding` do
         // każdego, dając kształt wprost konsumowalny przez `store`.
         Arc::new(EmbedChunksNodeAdapter::new()),
-        // PARTIA 2 (flow-ingest RAG) — węzły zależne od modeli: parsowanie strony
+        // PARTIA 2 (flow-ingest RAG) - węzły zależne od modeli: parsowanie strony
         // na markdown przez VLM (vision-chat) oraz detektory struktury dokumentu
         // (layout / tabele / grafika / OCR) przez typed surface Documents.
         Arc::new(VisionParseNodeAdapter::new()),
@@ -2671,7 +2671,7 @@ fn build_registry(
         Arc::new(VisionClassifyNodeAdapter::new()),
         Arc::new(CameraVerdictNodeAdapter::new()),
         Arc::new(CameraAlertNodeAdapter::new()),
-        // ask_user (§3.13 C) — BPMN User Task: no dependency slot, it uses the
+        // ask_user (§3.13 C) - BPMN User Task: no dependency slot, it uses the
         // process-global interaction registry + run manager.
         Arc::new(AskUserNodeAdapter::new()),
         // Deterministic background blocks (§3.3–3.5): await_subagents + subagent_
@@ -2696,7 +2696,7 @@ fn build_registry(
     for a in arcs {
         r.register(a);
     }
-    // RAG E1.1 — węzeł graph-retrievalu scoped do (org, addon_instance, collection).
+    // RAG E1.1 - węzeł graph-retrievalu scoped do (org, addon_instance, collection).
     // Pod `feature = "graph"` (cozo opt-in), obok `vector`.
     #[cfg(feature = "graph")]
     r.register(Arc::new(
@@ -2709,7 +2709,9 @@ fn build_registry(
     r.register(Arc::new(AgentContextNodeAdapter::new(
         agent_service.clone(),
     )));
-    r.register(Arc::new(ToolExecNodeAdapter::new(agent_service.clone())));
+    r.register(Arc::new(
+        ToolExecNodeAdapter::new(agent_service.clone()).with_flows(subflow_runner.clone()),
+    ));
     // `workspace_context` reads the running agent's allowlist to publish
     // `harness_tools`, so it shares the same late-bound service slot.
     r.register(Arc::new(WorkspaceContextNodeAdapter::new(
@@ -2720,7 +2722,7 @@ fn build_registry(
     r.register(Arc::new(TaskGateNodeAdapter::new(agent_service.clone())));
     // Code Studio (§16.4). `patch_review`, `exec_command` and `delegate_cli`
     // reach the process-global interaction registry and run manager directly,
-    // like `ask_user` — and the SAME service slot: `exec_command` needs it for
+    // like `ask_user` - and the SAME service slot: `exec_command` needs it for
     // the agent's allowlist (§10), `delegate_cli` for the registry database and
     // the node's settings key, which is what opens the provider credential in
     // the node-local vault (§5.2).
@@ -2733,12 +2735,12 @@ fn build_registry(
     r.register(Arc::new(SpawnNodeAdapter::new(agent_service.clone())));
     r.register(Arc::new(CompactContextNodeAdapter::new()));
     // Harness §3.5 blocks 1/2/6/8: subflow + loop + map + agent all share the
-    // SubflowRunnerSlot (filled by FlowDispatcher::new) — each runs another flow
+    // SubflowRunnerSlot (filled by FlowDispatcher::new) - each runs another flow
     // as its body. `agent` additionally needs the AgentServiceSlot to resolve
     // the agent's harness flow id.
     //
     // §3.11 B: subflow / loop / agent register as stream producers too (dual
-    // NodeAdapter + StreamProducerAdapter) — a flow wiring their `stream` output
+    // NodeAdapter + StreamProducerAdapter) - a flow wiring their `stream` output
     // port forwards the inner final unit's token stream (subflow → child flow,
     // loop → final iteration, agent → harness flow's loop). `map` stays blocking
     // (its result is an aggregated array, not a single streamable unit).
@@ -2752,7 +2754,7 @@ fn build_registry(
     r.register_llm(Arc::new(LlmNodeAdapter::new()));
     // Streaming-aware adaptery (dual-trait NodeAdapter + StreamingNodeAdapter)
     // trafiają do obu slotów. `tts` jest dual: blocking (całość) + streaming
-    // (buforowanie zdań + synteza per zdanie) — jeden node na oba tryby.
+    // (buforowanie zdań + synteza per zdanie) - jeden node na oba tryby.
     r.register_streaming(Arc::new(PiiFilterNodeAdapter::new()));
     r.register_streaming(Arc::new(TtsNodeAdapter::new()));
     r.register_streaming(Arc::new(TtsCleanNodeAdapter::new()));
@@ -2760,7 +2762,7 @@ fn build_registry(
     r
 }
 
-/// Builds an AdapterRegistry with empty dependency slots — for tests that need
+/// Builds an AdapterRegistry with empty dependency slots - for tests that need
 /// the full builtin adapter set (e.g. compiling a flow body for the
 /// SubflowRunner) without a live AgentService or SubflowRunner. The subflow
 /// adapter's own slot is filled by the caller after the registry Arc exists.
@@ -2773,7 +2775,7 @@ pub fn build_registry_for_test() -> AdapterRegistry {
 }
 
 /// Like `build_registry_for_test` but wires the given `SubflowRunnerSlot` into
-/// the subflow / loop / map / agent adapters — for tests that drive these
+/// the subflow / loop / map / agent adapters - for tests that drive these
 /// blocks through a live `SubflowRunner` (e.g. end-to-end harness streaming).
 /// The caller fills the slot with a runner whose registry `Weak` points at the
 /// returned registry once it is `Arc`-wrapped.
@@ -2782,7 +2784,7 @@ pub fn build_registry_with_runner(subflow_runner: SubflowRunnerSlot) -> AdapterR
     build_registry(Arc::new(parking_lot::RwLock::new(None)), subflow_runner)
 }
 
-/// Minimal `ContextFactory` over the `test_support` stubs — for tests that need
+/// Minimal `ContextFactory` over the `test_support` stubs - for tests that need
 /// the REAL `FlowRequestMeta` → `ExecutionContext` copy without a live
 /// `FlowDispatcher`. That copy is the last link of the identity chain: caller
 /// (`service_call`) → executor (`FlowRequestMeta` for a flow target) →
@@ -2807,7 +2809,7 @@ fn stub_context_factory() -> ContextFactory {
         documents: Arc::new(StubDocuments),
         stt: Arc::new(StubStt),
         tts: Arc::new(StubTts),
-        // Pusty slot executora — stub factory testów idzie ścieżką fallback
+        // Pusty slot executora - stub factory testów idzie ścieżką fallback
         // (bezpośrednie singletony) w VisionDispatcherImpl.
         vision: Arc::new(
             crate::flow_engine::dispatchers_impl::VisionDispatcherImpl::new(Arc::new(
@@ -2825,7 +2827,7 @@ fn stub_context_factory() -> ContextFactory {
 }
 
 /// Builds a flow `ExecutionContext` on stub dispatchers from a `FlowRequestMeta`
-/// — for tests in other modules (the subflow runner) that need the REAL
+/// - for tests in other modules (the subflow runner) that need the REAL
 /// meta → context copy without a live `FlowDispatcher`.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn make_test_context(
@@ -2841,7 +2843,7 @@ pub(crate) fn make_test_context(
 /// exhaustive, wildcard-free match, so a variant added to the enum stops this
 /// crate's tests compiling until it is linked into the cycle. `index` is the
 /// variant's own discriminant, and variants of a fieldless enum are numbered
-/// from zero — a variant left dangling instead of linked in therefore leaves the
+/// from zero - a variant left dangling instead of linked in therefore leaves the
 /// walk shorter than the highest discriminant it saw, which is the second net.
 #[cfg(test)]
 fn walk_variant_cycle<T>(start: T, after: fn(T) -> T, index: fn(T) -> usize) -> Vec<T>
@@ -2899,7 +2901,7 @@ pub(crate) fn all_flow_origins() -> Vec<FlowOrigin> {
     walk_variant_cycle(FlowOrigin::Chat, after, |origin| origin as usize)
 }
 
-/// Every [`ActorKind`] — same construction, same reason.
+/// Every [`ActorKind`] - same construction, same reason.
 #[cfg(test)]
 pub(crate) fn all_actor_kinds() -> Vec<ActorKind> {
     fn after(kind: ActorKind) -> ActorKind {
@@ -2931,7 +2933,7 @@ mod tests {
     #[test]
     fn make_context_non_addon_call_leaves_identity_none() {
         let factory = stub_context_factory();
-        // Domyślne meta (np. routing /v1 user / kamera / agent) — bez tożsamości.
+        // Domyślne meta (np. routing /v1 user / kamera / agent) - bez tożsamości.
         let meta = FlowRequestMeta::new("req-2", FlowOrigin::Api, FlowActor::system());
         let ctx = factory.make_context(&meta, RunDescriptor::default());
         assert!(ctx.addon_id.is_none());
@@ -3006,7 +3008,7 @@ mod tests {
         pool
     }
 
-    /// §3 invariant 1 — `origin` / `actor*` / `correlation_id` are minted by the
+    /// §3 invariant 1 - `origin` / `actor*` / `correlation_id` are minted by the
     /// server and are NOT derivable from model output. `envelope.meta` is
     /// writable by every node (a WASM addon block deserializes a whole envelope
     /// from the guest's answer), so an envelope carrying its own
@@ -3016,8 +3018,8 @@ mod tests {
     /// This drives the REAL path: the hostile envelope is the one
     /// `execute_blocking` seeds as `ctx.initial_envelope` and hands to the
     /// nodes, and a recording adapter reports what the engine actually ran
-    /// under. Asserting on a context built by `make_context(&meta)` — which
-    /// takes no envelope — and assigning the envelope afterwards would prove
+    /// under. Asserting on a context built by `make_context(&meta)` - which
+    /// takes no envelope - and assigning the envelope afterwards would prove
     /// nothing, because the forged values never reach anything.
     #[tokio::test]
     async fn envelope_meta_cannot_forge_server_minted_provenance() {
@@ -3090,7 +3092,7 @@ mod tests {
         assert_eq!(correlation_id.as_deref(), Some("server-corr"));
     }
 
-    /// §2.10.3 — `correlation_id` is the DEEP LINK between an accountability
+    /// §2.10.3 - `correlation_id` is the DEEP LINK between an accountability
     /// entry in `audit_log` and the point on the timeline that produced it, and
     /// a link is only a link while both ends say the same thing. The two ends
     /// are written by two different copies of the same value: the run row takes
@@ -3198,7 +3200,7 @@ mod tests {
         assert_eq!(
             run_row, audit_correlation,
             "the audit entry and the run row of ONE execution must carry the \
-             same correlation id — otherwise the audit entry links to nothing"
+             same correlation id - otherwise the audit entry links to nothing"
         );
 
         // `start` publishes a PROCESS-WIDE log that outlives this test, and the
@@ -3210,7 +3212,7 @@ mod tests {
         drop(events_dir);
     }
 
-    /// The copy site in `make_context` — all five provenance fields reach the
+    /// The copy site in `make_context` - all five provenance fields reach the
     /// context the adapters see.
     #[test]
     fn make_context_propagates_provenance_from_meta() {
@@ -3316,7 +3318,7 @@ mod tests {
             "interval",
             "critic_gate",
             "task_gate",
-            // Registered without the `graph` feature as well — the seeded RAG
+            // Registered without the `graph` feature as well - the seeded RAG
             // ingest flow names it, so its adapter must resolve in every build.
             "graph_extract",
             "graph_conflicts",
@@ -3407,7 +3409,7 @@ mod tests {
         let EnvelopeDelta::Llm(chunk) = &collected[0] else {
             panic!("expected Llm variant");
         };
-        // Parytet z flow_outcome_to_chat_response — Embedding leci jako JSON
+        // Parytet z flow_outcome_to_chat_response - Embedding leci jako JSON
         assert!(
             chunk.text_delta.contains("0.5"),
             "expected JSON serialization, got: {}",
@@ -3483,7 +3485,7 @@ mod tests {
         (state, dispatcher)
     }
 
-    /// Minimal `addons` row for an installed TentaBus instance — the shape
+    /// Minimal `addons` row for an installed TentaBus instance - the shape
     /// `repository::list_package_instances` reads. Without it
     /// `validate_bus_instances` rejects the flow first and the config check
     /// under test is never reached.
@@ -3500,7 +3502,7 @@ mod tests {
     /// `bus_consume` -> `bus_transform` (not `output`): `bus_consume`'s
     /// `message` port is `FlowDataType::Json` and `bus_transform`'s `in` port
     /// is `Any`, while every `output` input port is typed for a specific
-    /// modality — an edge into `output` would fail R8 port-type validation
+    /// modality - an edge into `output` would fail R8 port-type validation
     /// before any bus-specific check ran.
     fn bus_consume_flow(consume_config: serde_json::Value) -> FlowDefinition {
         let json = serde_json::json!({
@@ -3517,8 +3519,8 @@ mod tests {
         serde_json::from_value(json).expect("fixture parses as a FlowDefinition")
     }
 
-    /// `commit_mode: "explicit"` has no commit path in a flow — no node
-    /// commits offsets — so `bus::reactor::build_subscriptions` refuses to
+    /// `commit_mode: "explicit"` has no commit path in a flow - no node
+    /// commits offsets - so `bus::reactor::build_subscriptions` refuses to
     /// build the subscription. Rejecting it there ALONE would leave the flow
     /// stored and listed as active while never consuming anything, the only
     /// signal being one `tracing::warn` per reconcile cycle in the server
@@ -3553,7 +3555,7 @@ mod tests {
     }
 
     /// The same save-path parse also catches the other `ConsumeConfig`
-    /// mistakes the reactor would otherwise skip-and-warn on — this one is a
+    /// mistakes the reactor would otherwise skip-and-warn on - this one is a
     /// subscription addressing no topic.
     #[test]
     fn save_validation_rejects_a_bus_consume_node_without_a_topic() {

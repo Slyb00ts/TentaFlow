@@ -1,5 +1,5 @@
 // =============================================================================
-// File: voxel_map.rs — bounded, dedup'd world-frame occupancy accumulation.
+// File: voxel_map.rs - bounded, dedup'd world-frame occupancy accumulation.
 // Purpose: the "common point map" geometry for PRE-FUSED occupancy sensors (the
 // Go2 `voxel_map_compressed`, which arrives already in a fixed odom WORLD frame
 // and is re-sent every frame). Such a source must NOT go through scan-to-map LIO
@@ -29,7 +29,7 @@ pub type Cell = [i32; 3];
 ///
 /// Geometry is keyed by quantized [`Cell`], so the same surface re-observed across
 /// frames collapses to one entry. The cap bounds memory; eviction is FIFO by last
-/// touch — re-seeing a cell refreshes it, so a robot revisiting a room keeps that
+/// touch - re-seeing a cell refreshes it, so a robot revisiting a room keeps that
 /// room alive while stale, no-longer-seen geometry ages out first.
 #[derive(Debug, Clone)]
 pub struct SceneVoxelMap {
@@ -43,7 +43,7 @@ pub struct SceneVoxelMap {
     /// whose seq no longer matches `cells[cell]` was refreshed later and is skipped.
     order: VecDeque<(u64, Cell)>,
     next_seq: u64,
-    /// Bumped ONLY when the occupied-cell SET changes (a cell added or evicted) — not
+    /// Bumped ONLY when the occupied-cell SET changes (a cell added or evicted) - not
     /// on a pure refresh of an already-present cell. Lets a consumer (the scene push
     /// source) skip re-broadcasting a static map even while frames keep re-arriving.
     revision: u64,
@@ -66,7 +66,7 @@ impl SceneVoxelMap {
         }
     }
 
-    /// Occupied-set change counter — bumps only when a cell is added or evicted (see
+    /// Occupied-set change counter - bumps only when a cell is added or evicted (see
     /// `revision`). Stable across pure refreshes of the same geometry.
     pub fn revision(&self) -> u64 {
         self.revision
@@ -98,10 +98,10 @@ impl SceneVoxelMap {
     }
 
     /// Quantize a world point to its cell. `round` (not floor) so a point sits in the
-    /// cell whose CENTRE is nearest — matching the Go2 grid where every voxel already
+    /// cell whose CENTRE is nearest - matching the Go2 grid where every voxel already
     /// lands on `origin + index * resolution`. Returns `None` for a non-finite
     /// coordinate: `as i32` would silently fold `NaN` to cell 0 and saturate `Inf` to
-    /// the integer extreme, polluting the map with a bogus cell — drop it instead,
+    /// the integer extreme, polluting the map with a bogus cell - drop it instead,
     /// mirroring `decode_lidar_frame`'s rejection of malformed frames.
     #[inline]
     fn cell_of(&self, p: [f32; 3]) -> Option<Cell> {
@@ -135,7 +135,7 @@ impl SceneVoxelMap {
 
     /// Set the occupied set to EXACTLY the cells of `points` (already in the scene/world
     /// frame): cells absent from `points` are removed, new cells added, common cells kept
-    /// (touch-refreshed). `revision` changes only if the occupied SET actually differs —
+    /// (touch-refreshed). `revision` changes only if the occupied SET actually differs -
     /// a pre-fused sensor re-sending an identical frame stays quiet. This MIRRORS the
     /// source's current frame instead of accumulating it, so geometry the sensor dropped
     /// (a moved/removed object) disappears here too. Non-finite points are skipped.
@@ -205,7 +205,7 @@ impl SceneVoxelMap {
             match self.order.pop_front() {
                 Some((seq, cell)) => {
                     // Only evict if this queue entry is still the cell's CURRENT touch;
-                    // otherwise it is a stale pre-refresh entry — drop it and continue.
+                    // otherwise it is a stale pre-refresh entry - drop it and continue.
                     if self.cells.get(&cell) == Some(&seq) {
                         self.cells.remove(&cell);
                         self.revision += 1;

@@ -1,10 +1,10 @@
-// ============ File: mesh/vector_transport.rs — RemoteVectorTransport over the mesh ============
+// ============ File: mesh/vector_transport.rs - RemoteVectorTransport over the mesh ============
 //
 // Bridges the vector module's `RemoteVectorTransport` seam to the mesh: it ships
 // an opaque VectorOp request CBOR to the owning node via `IrohMeshManager`'s
 // command channel and returns the response CBOR. This is the ONLY place that
 // knows both the iroh mesh handle and the `MeshCommandType::VectorOp` wire
-// variant — the vector module stays free of mesh/protocol deps. Mirrors the
+// variant - the vector module stays free of mesh/protocol deps. Mirrors the
 // async→sync bridge used by the web-research mesh proxy.
 
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub struct MeshVectorTransport {
 }
 
 impl MeshVectorTransport {
-    /// Must be called from within the app's tokio runtime (it is — router init).
+    /// Must be called from within the app's tokio runtime (it is - router init).
     /// Panicking here at startup is preferable to a latent per-op panic later.
     pub fn new(mesh: Arc<IrohMeshManager>) -> Self {
         Self {

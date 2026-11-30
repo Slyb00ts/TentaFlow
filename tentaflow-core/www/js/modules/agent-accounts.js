@@ -1,5 +1,5 @@
 // =============================================================================
-// File: modules/agent-accounts.js — agent provider accounts: the ONE data and
+// File: modules/agent-accounts.js - agent provider accounts: the ONE data and
 //       label layer behind the admin list (A01), the account window (A03/A04),
 //       the node matrix (N01), "Moje konta" (U01) and the agent editor (G01).
 //
@@ -36,11 +36,11 @@ export const LOGIN_START_TIMEOUT_MS = 90_000;
 export const LOGIN_STEP_TIMEOUT_MS = 60_000;
 
 export const AgentAccounts = {
-  /** A01 — every account for an administrator, own + granted for anybody else. */
+  /** A01 - every account for an administrator, own + granted for anybody else. */
   list({ engineId = null, scope = null, query = null } = {}) {
     return ApiBinary.one('providerAccountListRequest', { engineId, scope, query });
   },
-  /** A03/A04 — one account with its grants, sessions, nodes and agents. */
+  /** A03/A04 - one account with its grants, sessions, nodes and agents. */
   get(accountId) {
     return ApiBinary.one('providerAccountGetRequest', { accountId });
   },
@@ -50,7 +50,7 @@ export const AgentAccounts = {
     });
   },
   /**
-   * Omitted fields stay as they are — `null` is "do not touch". `maxSessions`
+   * Omitted fields stay as they are - `null` is "do not touch". `maxSessions`
    * is the exception that proves why that rule needs saying: 0 is a value (no
    * limit) and not an absence, so it is passed through as 0 rather than dropped.
    */
@@ -80,7 +80,7 @@ export const AgentAccounts = {
     return ApiBinary.action('providerAccountSessionRevokeRequest', { accountId, sessionId });
   },
   /**
-   * A02 — the provider sign-in. Core runs the vendor CLI on `nodeId` (its home
+   * A02 - the provider sign-in. Core runs the vendor CLI on `nodeId` (its home
    * node, or this one, when the caller names none) and answers with the address
    * the person has to open; every later step addresses the flow by its id.
    *
@@ -117,7 +117,7 @@ export const AgentAccounts = {
       { timeoutMs: LOGIN_STEP_TIMEOUT_MS },
     );
   },
-  /** U01 — the caller's own accounts plus the shared ones granted to them. */
+  /** U01 - the caller's own accounts plus the shared ones granted to them. */
   mine({ engineId = null } = {}) {
     return ApiBinary.one('providerAccountMyListRequest', { engineId });
   },
@@ -127,7 +127,7 @@ export const AgentAccounts = {
   setReceivesAccounts(nodeId, enabled) {
     return ApiBinary.action('providerAccountRuntimeSetReceivesAccountsRequest', { nodeId, enabled });
   },
-  /** N01 — installs the vendor CLI and its bridge for one engine on one node. */
+  /** N01 - installs the vendor CLI and its bridge for one engine on one node. */
   installRuntime(nodeId, engineId) {
     return ApiBinary.action('providerAccountRuntimeInstallRequest', { nodeId, engineId });
   },
@@ -146,7 +146,7 @@ export const AgentAccounts = {
  * `AccountOpAck` carries two fields and only one outcome each: `ok` with a
  * `message_key`, which is an i18n key rather than a sentence
  * (`tentaflow-protocol/src/provider_account.rs`). The node sets `ok: false` for
- * the ONE partial outcome this family has — the change the person asked for
+ * the ONE partial outcome this family has - the change the person asked for
  * landed in the store, but a plaintext provider credential could not be removed
  * from the node's disk (`dispatch/provider_account.rs`, key
  * `agent_accounts.purge_incomplete`). Printing the success message over that
@@ -200,8 +200,8 @@ export function reportWriteOutcome(ack, successMessage) {
 //
 // Every key is a complete translation, and the node's sentence is diagnostics.
 // `receives_home_refused` names both remedies the store can ask for (sign the
-// accounts in elsewhere, or paste their API key there), so the English line —
-// with its 64-hex node id — never has to reach the operator.
+// accounts in elsewhere, or paste their API key there), so the English line -
+// with its 64-hex node id - never has to reach the operator.
 //
 // The last entry is the BROWSER's own deadline (`api-binary-shim.js`), which
 // arrives with no protocol prefix at all.
@@ -216,7 +216,7 @@ const REFUSALS = [
   { code: 'PolicyDenied', marker: 'this account is disabled', key: 'login.account_disabled' },
   { code: 'Conflict', marker: 'sign-in for this account is already running', key: 'login.already_running' },
   { code: 'PolicyDenied', marker: "personal account is the owner's alone", key: 'login.owner_only' },
-  // N01 — the receives-accounts toggle. The store refuses to take a node out of
+  // N01 - the receives-accounts toggle. The store refuses to take a node out of
   // the fleet while it is some account's home, because that copy is the one
   // every other node's credential is fanned out from.
   { code: 'BadRequest', marker: 'is the home of', key: 'receives_home_refused' },
@@ -229,7 +229,7 @@ const REFUSALS = [
  * `message` is what the operator reads: the translation when the node sent one
  * of the refusals above, the server's own sentence otherwise. `detail` is that
  * sentence whenever it was replaced, so a screen can keep it next to the
- * translation — a mapped message must not be the only thing left of what the
+ * translation - a mapped message must not be the only thing left of what the
  * node said. `code` is the wire enum the caller reacts to (`NotFound` while
  * polling).
  *
@@ -298,8 +298,8 @@ export function engineName(engineId, engines = []) {
 
 /**
  * The status chip. `status` and `credential_kind` answer different halves of
- * one question — an active subscription is "signed in", an active API-key
- * account is "verified" — and a pending one says which of the two it is still
+ * one question - an active subscription is "signed in", an active API-key
+ * account is "verified" - and a pending one says which of the two it is still
  * waiting for, so the operator knows what to do next.
  *
  * A row that carries no `credential_kind` (the caller's own accounts, which the
@@ -387,13 +387,13 @@ export function nodeCredentialLabel(node, accountRevision) {
 }
 
 /**
- * "14 min", "1 h 02 min" — the A03 sessions table shows for how long a session
+ * "14 min", "1 h 02 min" - the A03 sessions table shows for how long a session
  * has been open, not when it started. An unparseable timestamp stays unknown
  * instead of printing an epoch.
  */
 export function sinceLabel(isoTimestamp) {
   const started = Date.parse(String(isoTimestamp || ''));
-  if (!Number.isFinite(started)) return '—';
+  if (!Number.isFinite(started)) return '-';
   const minutes = Math.max(0, Math.round((Date.now() - started) / 60000));
   if (minutes < 60) return T('since_minutes', { n: minutes });
   const hours = Math.floor(minutes / 60);
@@ -402,12 +402,12 @@ export function sinceLabel(isoTimestamp) {
 
 /**
  * Date+time of an ISO timestamp in the APP's language (the one the operator
- * picked), not the browser's — the rest of the dashboard formats the same way.
+ * picked), not the browser's - the rest of the dashboard formats the same way.
  * An em dash when there is no usable timestamp.
  */
 export function whenLabel(isoTimestamp) {
   const at = Date.parse(String(isoTimestamp || ''));
-  if (!Number.isFinite(at)) return '—';
+  if (!Number.isFinite(at)) return '-';
   return new Date(at).toLocaleString(I18n.getLanguage() || undefined, {
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
   });
@@ -418,7 +418,7 @@ export function whenLabel(isoTimestamp) {
  *
  * The wire says this is what the ANSWERING node measured, never a fleet view
  * (`provider_account_node_state` stays out of the ledger), so an empty list is
- * "nothing reported here" — an em dash, and the tooltip next to the column says
+ * "nothing reported here" - an em dash, and the tooltip next to the column says
  * the rest.
  */
 export function usedOnLabel(account) {

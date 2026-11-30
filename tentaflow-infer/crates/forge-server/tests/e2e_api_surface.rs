@@ -1,4 +1,4 @@
-// ===== File: e2e_api_surface.rs — GPU integration test: /metrics, /v1/messages, batch completions =====
+// ===== File: e2e_api_surface.rs - GPU integration test: /metrics, /v1/messages, batch completions =====
 // Ignored by default: needs a CUDA GPU and the local Qwen3-0.6B Q8_0 GGUF at
 // test-models/gguf/qwen3-0.6b-q8_0.gguf. Exercises the rounded-out server
 // surface (SPEC §8.1 Anthropic Messages + batch completions; §8.3/§9.2

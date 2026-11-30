@@ -1,8 +1,8 @@
 // =============================================================================
 // Plik: flow_engine/executor.rs
 // Opis: Executor flow nowego stacku (plan v4.2). Dwa wejścia:
-//       `execute_blocking` — pełny topo loop, wynikiem `FlowExecutionOutcome`;
-//       `execute_streaming` — wykonuje pre-LLM nody, oddaje stream + outcome
+//       `execute_blocking` - pełny topo loop, wynikiem `FlowExecutionOutcome`;
+//       `execute_streaming` - wykonuje pre-LLM nody, oddaje stream + outcome
 //       receiver z aktywnym finalizerem (cancel/disconnect-resilient,
 //       persist po execution_id).
 // =============================================================================
@@ -30,7 +30,7 @@ use crate::flow_engine::types::FlowNode;
 
 const MAX_NODES_PER_EXECUTION: usize = 256;
 
-/// §3.11 C — engine-level progress emission. Only NodeStarted/NodeFinished are
+/// §3.11 C - engine-level progress emission. Only NodeStarted/NodeFinished are
 /// emitted here; iteration/map/tool/child/router variants belong to the phases
 /// (5/6) that own those blocks. Mapping `TraceStatus` → wire label keeps the
 /// UI free of the full trace step.
@@ -80,9 +80,9 @@ fn emit_node_failure_reason(ctx: &ExecutionContext, node_id: &str, error: &anyho
 /// parent's scope and must not close it, so [`RunEnd::of`] hands back an inert
 /// value for them. Clones share one state: the entry point that owns the run
 /// and the task that settles a stream may both try to close it, and only the
-/// first does. If every clone is dropped without anyone closing the run — the
+/// first does. If every clone is dropped without anyone closing the run - the
 /// run future was dropped by a timeout or an abort, or the task settling the
-/// stream panicked — the last drop closes it as `cancelled`, so a run never
+/// stream panicked - the last drop closes it as `cancelled`, so a run never
 /// stays open in the log. Carries no content, only the outcome label.
 ///
 /// `run_id` is stamped here, at publish time: a session scope carries one run
@@ -245,7 +245,7 @@ fn emit_node_io(
 /// starts with reasoning, and both forwarding gates below already treat text
 /// and reasoning as one class of visible narration; a text-only rule would fold
 /// the entire thinking phase into TTFT and report backend latency that never
-/// happened. Emptiness is tested on the reasoning STRING, not on the `Option` —
+/// happened. Emptiness is tested on the reasoning STRING, not on the `Option` -
 /// backends send `Some("")` alongside tool-call framing, and an empty delta is
 /// not a token.
 fn chunk_carries_first_token(chunk: &LlmStreamChunk) -> bool {
@@ -272,7 +272,7 @@ pub struct StreamingExecution {
 /// Blocking execution. Dataflow scheduler: node startuje gdy wszystkie jego
 /// poprzedniki dały output; gotowe nody lecą równolegle (`tokio::JoinSet`).
 /// Fan-out z dowolnego noda wykonuje gałęzie współbieżnie, a node z N
-/// wejściami (`combine`/`output`) jest naturalną barierą — scheduler odpala
+/// wejściami (`combine`/`output`) jest naturalną barierą - scheduler odpala
 /// go dopiero gdy wszystkie N gałęzi skończą. Flow liniowy degeneruje się do
 /// jednego gotowego noda naraz (zachowanie jak topo loop). continue_on_error
 /// z trigger.config kontroluje czy błąd przerywa flow.
@@ -345,11 +345,11 @@ async fn execute_blocking_inner(
     // `live_inputs[pos]` zlicza krawędzie wejściowe, które po rozwiązaniu
     // poprzednika okazały się aktywne (port producenta aktywny). Gdy wszyscy
     // poprzednicy są rozwiązani (`pending_deps==0`), node z ≥1 żywą krawędzią
-    // wykonuje się normalnie, a node z zerem — jest Skipped i propaguje skip.
+    // wykonuje się normalnie, a node z zerem - jest Skipped i propaguje skip.
     let mut live_inputs: Vec<usize> = vec![0; n];
     // Aktywne porty wyjściowe per rozwiązany node (None = wszystkie aktywne,
     // Some(pusty) = node Skipped). Czytane przy propagacji skip-semantyki ORAZ
-    // przez `build_inputs` — martwa krawędź nie wnosi inputu do następnika.
+    // przez `build_inputs` - martwa krawędź nie wnosi inputu do następnika.
     let mut active_by_pos: Vec<Option<HashSet<String>>> = vec![None; n];
     let mut trace: Vec<TraceStep> = Vec::with_capacity(n);
     let mut error: Option<String> = None;
@@ -357,7 +357,7 @@ async fn execute_blocking_inner(
 
     let mut join_set: JoinSet<NodeRun> = JoinSet::new();
     // Seed: wszystkie nody bez poprzedników (trigger) gotowe od razu.
-    // Region-internal members are never seeded — the region runner drives them.
+    // Region-internal members are never seeded - the region runner drives them.
     for pos in 0..n {
         if region_internal[pos] {
             continue;
@@ -409,7 +409,7 @@ async fn execute_blocking_inner(
                     usage: None,
                 });
                 if continue_on_error {
-                    // Propaguj envelope sprzed błędu — następniki dostaną
+                    // Propaguj envelope sprzed błędu - następniki dostaną
                     // pierwsze dostępne wejście tego noda, fallback initial.
                     // Błędny node nie bramkuje (wszystkie porty aktywne), żeby
                     // continue_on_error zachowało dotychczasowe zachowanie.
@@ -428,7 +428,7 @@ async fn execute_blocking_inner(
             }
         }
 
-        // Cancel/deadline gate po każdym ukończonym node'ie — klient
+        // Cancel/deadline gate po każdym ukończonym node'ie - klient
         // disconnect / operator timeout abortuje resztę in-flight gałęzi.
         if ctx.cancel_token.is_cancelled() {
             error = Some("cancelled".into());
@@ -446,13 +446,13 @@ async fn execute_blocking_inner(
         }
 
         // Rozwiązanie node'a propaguje się do następników. `to_resolve` zbiera
-        // pozycje, których ostatni poprzednik właśnie się rozwiązał — node ze
+        // pozycje, których ostatni poprzednik właśnie się rozwiązał - node ze
         // wszystkimi nieaktywnymi krawędziami wejściowymi staje się Skipped i
         // jego skip propaguje dalej (BFS po następnikach, bez rekursji).
         let mut to_resolve: Vec<usize> = vec![run.pos];
         while let Some(from_pos) = to_resolve.pop() {
             // Najpierw policz żywe krawędzie wychodzące z tego node'a. Node
-            // Skipped ma w `active_by_pos` pusty zbiór — zero żywych portów.
+            // Skipped ma w `active_by_pos` pusty zbiór - zero żywych portów.
             for (to_pos, from_port) in &out_edges[from_pos] {
                 let is_live = match &active_by_pos[from_pos] {
                     // None = wszystkie porty aktywne (default adaptera).
@@ -485,7 +485,7 @@ async fn execute_blocking_inner(
                         let def_idx = compiled.execution_order[succ];
                         let node = &compiled.definition.nodes[def_idx];
                         let now_ms = ctx.clock.now_ms();
-                        // §3.11 C — a skipped node still surfaces as reached:
+                        // §3.11 C - a skipped node still surfaces as reached:
                         // started then finished with status `skipped`.
                         emit_node_started(&ctx, &node.id, &node.node_type);
                         emit_node_finished(&ctx, &node.id, &TraceStatus::Skipped);
@@ -507,10 +507,10 @@ async fn execute_blocking_inner(
 
     // Usage attribution post-pass: per-node `usage_sink` drain raz, bucket po
     // node_id. Drain-per-node nie nadaje się przy współbieżności (drain zbiera
-    // cały sink — wyścig o cudze wpisy).
+    // cały sink - wyścig o cudze wpisy).
     attribute_usage(&ctx, &mut trace);
     // Trace kończy się w kolejności ukończenia (out-of-order przy
-    // równoległości) — sortujemy po starcie dla stabilnego widoku.
+    // równoległości) - sortujemy po starcie dla stabilnego widoku.
     trace.sort_by_key(|s| s.started_at_ms);
 
     if error.is_none() && compiled.definition.nodes.iter().any(|node|
@@ -545,7 +545,7 @@ async fn execute_blocking_inner(
     Ok(outcome)
 }
 
-/// Direct single-capability execution — no DAG, no trigger/output wrapper, no
+/// Direct single-capability execution - no DAG, no trigger/output wrapper, no
 /// pii_filter. Called by `FlowDispatcher` when there is no user-defined flow for
 /// `model:service_type:modality`: the model runs straight on the executor via
 /// its capability node adapter (`llm` / `vision_llm` / `tts` / `stt` /
@@ -743,7 +743,7 @@ async fn execute_direct_streaming_inner(
     })
 }
 
-/// Wynik wykonania pojedynczego node'a w schedulerze dataflow — wraca z taska
+/// Wynik wykonania pojedynczego node'a w schedulerze dataflow - wraca z taska
 /// `JoinSet` do pętli koordynującej.
 struct NodeRun {
     pos: usize,
@@ -757,7 +757,7 @@ struct NodeRun {
 /// Graf zależności sterujący schedulerem dataflow + bramkowaniem gałęzi.
 struct DependencyGraph {
     /// `pending_deps[pos]` = liczba odrębnych poprzedników node'a (in-degree
-    /// po node'ach, nie krawędziach — combine z dwiema krawędziami od tego
+    /// po node'ach, nie krawędziach - combine z dwiema krawędziami od tego
     /// samego noda liczy 1). Maleje gdy poprzednik się rozwiąże (wykona lub
     /// zostanie Skipped).
     pending_deps: Vec<usize>,
@@ -765,7 +765,7 @@ struct DependencyGraph {
     /// na poprzednika (steruje dekrementem `pending_deps`).
     succ_nodes: Vec<Vec<usize>>,
     /// `out_edges[from]` = WSZYSTKIE krawędzie wychodzące jako `(to_pos,
-    /// from_port)`. Bez dedupu — liczność krawędzi (z portami) decyduje o
+    /// from_port)`. Bez dedupu - liczność krawędzi (z portami) decyduje o
     /// aktywności wejść następnika (`condition` ma dwie krawędzie różnych
     /// portów do dwóch gałęzi; tylko aktywny port daje żywe wejście).
     out_edges: Vec<Vec<(usize, String)>>,
@@ -798,7 +798,7 @@ fn build_dependency_graph(compiled: &CompiledFlow, n: usize) -> DependencyGraph 
         }
     }
 
-    // Jeden globalny HashSet par (from,pos) zamiast N HashSetów per node —
+    // Jeden globalny HashSet par (from,pos) zamiast N HashSetów per node -
     // dedupy podwójnych krawędzi tej samej pary (rzadkie, np. dwie krawędzie do
     // jednego combine z tego samego noda) bez alokacji setu na każdy węzeł.
     let mut seen_pairs: HashSet<(usize, usize)> = HashSet::new();
@@ -811,7 +811,7 @@ fn build_dependency_graph(compiled: &CompiledFlow, n: usize) -> DependencyGraph 
         let to_pos = owner[pos];
         for &edge_idx in &compiled.incoming_edges_per_pos[pos] {
             let edge = &compiled.definition.edges[edge_idx];
-            // The back edge is not a forward dependency — the region runner
+            // The back edge is not a forward dependency - the region runner
             // drives the repeat, not the scheduler.
             if edge.is_loop_back() {
                 continue;
@@ -824,9 +824,9 @@ fn build_dependency_graph(compiled: &CompiledFlow, n: usize) -> DependencyGraph 
                 if from_pos == to_pos {
                     continue;
                 }
-                // Krawędź per port — sterowanie bramkowaniem.
+                // Krawędź per port - sterowanie bramkowaniem.
                 out_edges[from_pos].push((to_pos, edge.from_port.clone()));
-                // Zależność per odrębny poprzednik — sterowanie barierą.
+                // Zależność per odrębny poprzednik - sterowanie barierą.
                 if seen_pairs.insert((from_pos, to_pos)) {
                     pending_deps[to_pos] += 1;
                     succ_nodes[from_pos].push(to_pos);
@@ -871,7 +871,7 @@ fn spawn_node(
     pos: usize,
 ) -> Result<()> {
     let def_idx = compiled.execution_order[pos];
-    // Borrow node tylko do lookupu adaptera — NIE klonujemy FlowNode (config to
+    // Borrow node tylko do lookupu adaptera - NIE klonujemy FlowNode (config to
     // potencjalnie duży serde_json::Value). Task dostaje `Arc<CompiledFlow>`
     // (refcount bump) i czyta node przez indeks.
     let node = &compiled.definition.nodes[def_idx];
@@ -883,7 +883,7 @@ fn spawn_node(
         )
     })?;
     let inputs = build_inputs(compiled, pos, outputs, active_ports);
-    // §3.11 C — NodeStarted emitted on the coordinator thread before the task
+    // §3.11 C - NodeStarted emitted on the coordinator thread before the task
     // spawns, so events keep the scheduler's resolution order (NodeFinished is
     // emitted back in the join loop).
     emit_node_started(ctx, &node.id, &node.node_type);
@@ -1040,7 +1040,7 @@ async fn run_region_before_producer(
 
 /// Runs an inline loop region: the region's internal sub-DAG executes
 /// repeatedly over ONE evolving envelope (conversation history accumulates in
-/// `context.messages` across iterations — this is the whole point) until a
+/// `context.messages` across iterations - this is the whole point) until a
 /// structural stop condition, the iteration budget, or cancel/deadline. The
 /// loop stops when the last assistant message carries no tool calls (the agent
 /// produced a final answer). With `final_pass`, one extra grace iteration runs
@@ -1104,7 +1104,7 @@ async fn run_loop_region(
         current = execute_subdag(compiled, adapters, ctx, region, current).await?;
         iterations += 1;
         // Lepkosc uciecia: znacznik jedzie w envelope, wiec przezywa kolejne
-        // iteracje sam z siebie — ale trzymamy go OBOK, zeby zadna zmiana w ciele
+        // iteracje sam z siebie - ale trzymamy go OBOK, zeby zadna zmiana w ciele
         // petli nie mogla go po cichu zgubic. Wynik tury nie moze twierdzic, ze
         // wszystko sie udalo, jesli ktorykolwiek krok zostal uciety w polowie.
         truncated |= current
@@ -1331,7 +1331,7 @@ async fn execute_subdag(
 /// exactly like `run_loop_region` for control flow (structural stop, iteration
 /// budget, grace final pass, cancel/deadline) but, on each iteration, runs the
 /// region's `llm` member through `produce_stream` and forwards its text /
-/// reasoning deltas to `outbound` AS THEY ARRIVE — so the client sees every
+/// reasoning deltas to `outbound` AS THEY ARRIVE - so the client sees every
 /// turn's narration and the final answer token-by-token. The non-llm members
 /// (`compact_context`, `tool_exec`) run blocking around the streamed llm step.
 ///
@@ -1471,7 +1471,7 @@ async fn run_loop_region_streaming(
 /// member, R4) but the single `llm` member runs through `produce_stream`: its
 /// text / reasoning deltas are forwarded to `outbound` live and the full
 /// assistant message (content + reassembled tool calls) is appended to the
-/// threaded envelope — exactly what the blocking llm adapter's `execute` does,
+/// threaded envelope - exactly what the blocking llm adapter's `execute` does,
 /// so a tool_exec member downstream sees the same `tool_calls` it would in the
 /// blocking region. Non-llm members run blocking.
 async fn execute_subdag_streaming(
@@ -1551,7 +1551,7 @@ async fn execute_subdag_streaming(
 
 /// Runs the region's `llm` member as a live stream: drives `produce_stream`,
 /// forwards text / reasoning deltas to the client, and reassembles the full
-/// assistant turn (content + tool calls) into the output envelope — the same
+/// assistant turn (content + tool calls) into the output envelope - the same
 /// shape `LlmNodeAdapter::execute` would append, so downstream `tool_exec` and
 /// the structural stop see identical `context.messages`. A backend error in the
 /// stream is forwarded to the client and surfaced as a node error so the region
@@ -1727,7 +1727,7 @@ async fn stream_llm_member_turn(
     let mut assistant = ChatMessage::assistant(content);
     assistant.reasoning_content = (!reasoning_content.is_empty()).then_some(reasoning_content);
     // Streaming reassembles arguments from deltas, so a stream cut by the token
-    // budget ends mid-string exactly like the blocking path — and poisons the
+    // budget ends mid-string exactly like the blocking path - and poisons the
     // history the same way (`LlmNodeAdapter::sanitize_tool_calls`).
     let (calls, note) = crate::flow_engine::node_adapters::llm::LlmNodeAdapter::sanitize_tool_calls(
         tool_calls.finish(),
@@ -1815,7 +1815,7 @@ fn last_assistant_has_tool_calls(envelope: &FlowEnvelope) -> bool {
 /// Timeout pojedynczego node'a-liścia (np. jeden call LLM / extraction / embeddings).
 /// Budżet jest PER-CALL, nie globalny dla całego flow: jeden chat/extraction może
 /// trwać do 600 s. W pętli każda iteracja to świeży node LLM, więc każda dostaje
-/// własne 600 s — nie ma globalnej ściany czasu, w którą musi zmieścić się suma
+/// własne 600 s - nie ma globalnej ściany czasu, w którą musi zmieścić się suma
 /// wszystkich wywołań.
 const NODE_TIMEOUT_SECS: u64 = 600;
 
@@ -1827,9 +1827,9 @@ const MAX_NODE_TIMEOUT_SECS: u64 = 86_400;
 /// Wall-clock budget of one leaf node.
 ///
 /// `NODE_TIMEOUT_SECS` is a FLOOR, not a ceiling. Blocks that own a long,
-/// bounded wait declare it in their own config — `delegate_cli` drives a whole
+/// bounded wait declare it in their own config - `delegate_cli` drives a whole
 /// vendor turn, `ask_user` and `patch_review` wait for a person, `exec_command`
-/// runs a build — and a node killed at 600 s while its own limit said 900
+/// runs a build - and a node killed at 600 s while its own limit said 900
 /// reports a timeout that was never the configured one. The floor stays because
 /// it is what protects every node that declares nothing.
 ///
@@ -1871,7 +1871,7 @@ async fn run_node_with_io_mapping(
     ctx: &ExecutionContext,
 ) -> Result<FlowEnvelope> {
     // Containers (loop/subflow/map/spawn) drive many inner nodes, each with its
-    // own budget — bounding the container here would kill the whole loop at one
+    // own budget - bounding the container here would kill the whole loop at one
     // node's budget instead of at `max_iterations`.
     if is_container_node_type(node.node_type.as_str()) {
         return run_node_io_inner(adapter, node, inbound, inputs, ctx).await;
@@ -1949,7 +1949,7 @@ async fn abort_join_set(join_set: &mut JoinSet<NodeRun>) {
 }
 
 /// Rozdziela usage z `usage_sink` na TraceStep wg node_id. Drain raz na koniec
-/// (po osuszeniu JoinSet) — bezpieczne przy współbieżności, w przeciwieństwie do
+/// (po osuszeniu JoinSet) - bezpieczne przy współbieżności, w przeciwieństwie do
 /// drain-per-node w trakcie.
 fn attribute_usage(ctx: &ExecutionContext, trace: &mut [TraceStep]) {
     let drained = ctx.usage_sink.drain();
@@ -1971,7 +1971,7 @@ fn attribute_usage(ctx: &ExecutionContext, trace: &mut [TraceStep]) {
 
 /// Streaming execution. Wykonuje pre-producer nody w toposorcie, napędza
 /// producenta strumienia (LLM, harness loop/subflow, addon stream block lub
-/// inline loop region — codex-style live token streaming), spawnuje finalizer i
+/// inline loop region - codex-style live token streaming), spawnuje finalizer i
 /// zwraca StreamingExecution natychmiast.
 ///
 /// The `flow_run` span covers the setup up to the returned handle; the
@@ -2041,7 +2041,7 @@ async fn execute_streaming_inner(
     let mut active_by_pos: Vec<Option<HashSet<String>>> = vec![None; n];
     let mut trace: Vec<TraceStep> = Vec::with_capacity(n);
 
-    // Pre-producer topo loop. Cancel/deadline checked between nodes — same
+    // Pre-producer topo loop. Cancel/deadline checked between nodes - same
     // contract as `execute_blocking`. The producer's streaming dispatch has
     // its own finalizer honouring these flags during the stream.
     for run_idx in 0..producer_run_idx {
@@ -2073,7 +2073,7 @@ async fn execute_streaming_inner(
             continue;
         }
         // Node ze wszystkimi krawędziami wejściowymi nieaktywnymi (np. gałąź
-        // STT przy payloadzie Text) jest Skipped — nie wykonuje się, a jego
+        // STT przy payloadzie Text) jest Skipped - nie wykonuje się, a jego
         // pusty zbiór aktywnych portów propaguje skip na następniki.
         if !node_has_live_input(&compiled, run_idx, &outputs, &active_by_pos) {
             emit_node_started(&ctx, &node.id, &node.node_type);
@@ -2137,7 +2137,7 @@ async fn execute_streaming_inner(
         outputs[run_idx] = Some(Arc::new(envelope));
     }
 
-    // §3.11 B — streaming dispatch via the generalized stream producer slot
+    // §3.11 B - streaming dispatch via the generalized stream producer slot
     // (LLM is one such producer). The producer builds the EnvelopeDelta stream;
     // the executor no longer assumes the LLM-only path. The producer config is
     // passed raw (no io-mapping overlay): R7 rejects io-mapping on a stream
@@ -2177,7 +2177,7 @@ async fn execute_streaming_inner(
 
     // Stage 3d Krok 2c-2: fold streaming chain (intermediate streaming-aware
     // nodes po producencie, np. pii_filter / tts_stream_bridge). Każdy node
-    // konsumuje upstream EnvelopeDelta i produkuje downstream — mogą zmienić
+    // konsumuje upstream EnvelopeDelta i produkuje downstream - mogą zmienić
     // kind (LLM → Audio przez tts_stream_bridge).
     let producer_input_envelope = producer_inputs
         .first()
@@ -2191,7 +2191,7 @@ async fn execute_streaming_inner(
             .streaming_adapter(&chain_node.node_type)
             .ok_or_else(|| {
                 anyhow!(
-                    "streaming chain node '{}' (type '{}') missing StreamingNodeAdapter — \
+                    "streaming chain node '{}' (type '{}') missing StreamingNodeAdapter - \
                      compile-time R7 should have rejected this",
                     chain_node.id,
                     chain_node.node_type
@@ -2215,7 +2215,7 @@ async fn execute_streaming_inner(
     let producer_node_id = producer_node.id.clone();
     let producer_node_type = producer_node.node_type.clone();
     let db_for_task = db.clone();
-    // §3.11 C — the streaming producer's NodeFinished is emitted by the
+    // §3.11 C - the streaming producer's NodeFinished is emitted by the
     // finalizer once the stream settles (ok/cancel/error), carrying the
     // producer identity captured here so the spawned task stays self-contained.
     let progress = ctx.progress.clone();
@@ -2639,7 +2639,7 @@ async fn run_region_stream_finalizer(inputs: RegionFinalizerInputs) {
 /// Runs the blocking nodes that stand after the stream producer, over the
 /// producer's settled output stored at `outputs[producer_run_idx]`: the node
 /// that writes the turn, the node that checks the answer. The `output` sink
-/// never runs as a node on the streaming path — the stream IS the output — and
+/// never runs as a node on the streaming path - the stream IS the output - and
 /// `skip` names the stream chain, which already ran as part of the stream.
 /// Returns the failure that stopped the tail, if any.
 #[allow(clippy::too_many_arguments)]
@@ -2738,7 +2738,7 @@ struct FinalizerInputs {
     producer_input_envelope: Arc<FlowEnvelope>,
     trace: Vec<TraceStep>,
     db: DbPool,
-    /// §3.11 C — NodeFinished for the streaming producer is emitted here once
+    /// §3.11 C - NodeFinished for the streaming producer is emitted here once
     /// the stream settles (the producer's start was emitted by the executor).
     progress: Arc<dyn crate::flow_engine::dispatchers::ProgressSink>,
     progress_scope: String,
@@ -2777,7 +2777,7 @@ async fn finalize_streaming_flow(
     let mut last_usage: Option<TokenUsage> = None;
     let mut last_perf: Option<GenPerf> = None;
     // Stage 3d Krok 2c-2: audio path agregator. Audio chunki z chain
-    // (np. tts_stream_bridge) — outcome.payload to Empty (klient
+    // (np. tts_stream_bridge) - outcome.payload to Empty (klient
     // skonsumował bytes przez SSE), ale finish_reason agregowany
     // dla wire trailers.
     let mut last_audio_finish: Option<FinishReason> = None;
@@ -2875,7 +2875,7 @@ async fn finalize_streaming_flow(
                 }
                 Some(Err(e)) => {
                     error = Some(format!("{e}"));
-                    // Błąd MUSI dotrzeć do konsumenta strumienia — bez forwardu
+                    // Błąd MUSI dotrzeć do konsumenta strumienia - bez forwardu
                     // klient widzi czysty EOF z zerem chunków ("pusta odpowiedź")
                     // zamiast komunikatu błędu. Outcome i tak niesie error, ale
                     // outcome konsumuje tylko finalizer logging, nie wire.
@@ -2897,14 +2897,14 @@ async fn finalize_streaming_flow(
 
     // Stage 3d Krok 2c-2 fix: outcome shape zależny od końcowego kind'u
     // strumienia. Audio path (chain skończony przez tts_stream_bridge)
-    // emit'uje bytes przez SSE — outcome.payload = Empty (bytes już
+    // emit'uje bytes przez SSE - outcome.payload = Empty (bytes już
     // skonsumowane przez klienta, nie ma sensu duplikować w outcome).
     // LLM path agreguje text/reasoning do final_envelope.
     let is_audio_path = audio_chunks_emitted > 0;
     let mut final_envelope: FlowEnvelope = (*inputs.producer_input_envelope).clone();
     if is_audio_path {
         final_envelope.payload = FlowValue::Empty;
-        // Audio path nie dopisuje assistant message — głos czytał
+        // Audio path nie dopisuje assistant message - głos czytał
         // odpowiedź LLM, ale w envelope kontekstowym text już szedł
         // przez chain (tts_stream_bridge konsumował) lub został
         // pochłonięty wewnątrz bridge. Brak text_buf do append'u.
@@ -2946,7 +2946,7 @@ async fn finalize_streaming_flow(
     } else {
         TraceStatus::Ok
     };
-    // §3.11 C — producer NodeFinished once the stream settles.
+    // §3.11 C - producer NodeFinished once the stream settles.
     if inputs.progress.wants_io() {
         let answer = match (io_answer, &error) {
             (Some(answer), Some(message)) => format!("{answer}\n[error] {message}"),
@@ -3088,7 +3088,7 @@ fn io_mapping_inbound(inputs: &[NodeInput]) -> Option<&FlowEnvelope> {
 
 /// Czy node ma ≥1 żywą krawędź wejściową (poprzednik z outputem i aktywnym
 /// portem). Node bez żadnej krawędzi wejściowej (trigger) jest zawsze żywy.
-/// Używane przez streaming topo loop — blocking scheduler liczy żywe krawędzie
+/// Używane przez streaming topo loop - blocking scheduler liczy żywe krawędzie
 /// inkrementalnie w `live_inputs`.
 fn node_has_live_input(
     compiled: &CompiledFlow,
@@ -3106,7 +3106,7 @@ fn node_has_live_input(
             return false;
         };
         // Contraction: an edge out of a region member (the exit) reads the
-        // region's output, stored at the entry slot — same remap `build_inputs`
+        // region's output, stored at the entry slot - same remap `build_inputs`
         // applies, so liveness and input resolution agree on a region producer.
         let from_pos = compiled.contracted_producer_pos(raw_from);
         if outputs.get(from_pos).map(|o| o.is_none()).unwrap_or(true) {
@@ -3121,7 +3121,7 @@ fn node_has_live_input(
 
 /// Buduje inputs node'a z outputów poprzedników. Krawędź wchodzi do inputs
 /// tylko gdy poprzednik ma output ORAZ jej port źródłowy jest aktywny w
-/// `active_ports[from_pos]` (§3.11 A) — bez tego filtra envelope z martwej
+/// `active_ports[from_pos]` (§3.11 A) - bez tego filtra envelope z martwej
 /// krawędzi (np. trigger.audio przy payloadzie Text) wyciekałby do fan-in
 /// node'ów, bo producent (trigger) wykonał się i ma output.
 fn build_inputs(
@@ -3137,7 +3137,7 @@ fn build_inputs(
             let edge = &compiled.definition.edges[edge_idx];
             let raw_from = compiled.run_idx_by_id.get(edge.from.as_str()).copied()?;
             // Contraction: an edge out of a region member (the exit) reads the
-            // region's output, which is stored at the entry slot — the same
+            // region's output, which is stored at the entry slot - the same
             // owner remap the dependency graph applies.
             let from_pos = compiled.contracted_producer_pos(raw_from);
             let envelope = outputs.get(from_pos)?.clone()?;
@@ -3196,7 +3196,7 @@ fn take_node_usage(ctx: &ExecutionContext, node_id: &str) -> Option<TokenUsage> 
             found = true;
         } else {
             // Re-rejestrujemy (niezgodność node_id zostawiamy następnemu
-            // krokowi) — defensywnie, w praktyce drain idzie zaraz po
+            // krokowi) - defensywnie, w praktyce drain idzie zaraz po
             // execute() więc 1 wpis w typowym przypadku.
             ctx.usage_sink.record(id, u);
         }
@@ -3223,12 +3223,12 @@ fn aggregate_usage(trace: &[TraceStep]) -> TokenUsage {
 ///   - synthetic flows (Universal Flow Gateway, `flow_id` empty) are ephemeral
 ///     and not present in `flows`, so an FK-bound insert would fail;
 ///   - light-mode runs (loop iterations / map elements, §3.5 blocks 1/2) carry
-///     a real `flow_id` but must NOT insert a row per iteration/element — their
+///     a real `flow_id` but must NOT insert a row per iteration/element - their
 ///     accounting lives in the agent run log and the parent's `TraceStep`.
 /// `persist_execution` honours the same `0` sentinel and skips the update.
 ///
 /// The row is stamped with the run's provenance (§2.5) read off the CONTEXT
-/// struct fields — `ctx.origin` / `ctx.actor_*` / `ctx.correlation_id`, minted
+/// struct fields - `ctx.origin` / `ctx.actor_*` / `ctx.correlation_id`, minted
 /// by the entry point after authorization. Never off `envelope.meta`, which any
 /// node (including a WASM addon block deserializing a whole envelope from guest
 /// memory) can rewrite: §3 invariant 1.
@@ -3272,7 +3272,7 @@ async fn create_execution_record(
 }
 
 /// `envelope.variables` key a flow can write (via any node's existing
-/// `output_mapping`, §3.12 — no new UI needed) to attach domain-specific
+/// `output_mapping`, §3.12 - no new UI needed) to attach domain-specific
 /// metadata about what the run analyzed to its `flow_executions` row
 /// (migration v139, `result_metadata_json`). Deliberately NOT
 /// `envelope.meta`: that channel is engine plumbing writable by any node
@@ -3281,12 +3281,12 @@ async fn create_execution_record(
 /// meant to be trusted as this run's own reported result. `variables` is the
 /// channel already documented as "user-facing flow variables"
 /// (`flow_engine::envelope::FlowEnvelope::variables`).
-/// Non-object/array values (string/number/bool) are still accepted — the
+/// Non-object/array values (string/number/bool) are still accepted - the
 /// column is opaque JSON, not a schema.
 pub const RESULT_METADATA_VARIABLE: &str = "result_metadata";
 
 async fn persist_execution(db: &DbPool, execution_id: i64, outcome: &FlowExecutionOutcome) {
-    // execution_id == 0 = no audit row was created (synthetic or light run —
+    // execution_id == 0 = no audit row was created (synthetic or light run -
     // see create_execution_record). Nothing to update.
     if execution_id == 0 {
         return;
@@ -3307,7 +3307,7 @@ async fn persist_execution(db: &DbPool, execution_id: i64, outcome: &FlowExecuti
     let log_json = serde_json::to_string(&outcome.trace).unwrap_or_else(|_| "[]".into());
     let total_ms = outcome.total_latency_ms;
     let total_tokens = outcome.usage.total_tokens as i64;
-    // The model is only known once the run is over — `UsageSink` records it at
+    // The model is only known once the run is over - `UsageSink` records it at
     // request-build time inside the LLM node. A flow that called no model keeps
     // it NULL rather than inheriting a routing hint it never used.
     let model = outcome.model.clone();
@@ -3339,13 +3339,13 @@ async fn persist_execution(db: &DbPool, execution_id: i64, outcome: &FlowExecuti
 mod chain_integration_tests {
     //! Krok 8 items 33/34: end-to-end execute_streaming chain integration.
     //!
-    //! Test 33: trigger → llm → pii_filter → output(stream) — fake LLM emit
+    //! Test 33: trigger → llm → pii_filter → output(stream) - fake LLM emit
     //! 2 stream chunki, output stream zawiera EnvelopeDelta::Llm po
     //! przejściu przez pii_filter (z empty rules pii_filter jest identity,
     //! ale chain'owe pipe'owanie weryfikujemy).
     //!
     //! Test 34: trigger → llm → pii_filter → tts_stream_bridge → output(stream)
-    //! — fake LLM emit zdanie, tts bridge syntetyzuje audio per zdanie,
+    //! - fake LLM emit zdanie, tts bridge syntetyzuje audio per zdanie,
     //! output stream zawiera EnvelopeDelta::Audio z bytes z BlobStore.
     //!
     //! flow_id=0 → executor pomija create_execution_record + persist_execution
@@ -3372,7 +3372,7 @@ mod chain_integration_tests {
     use std::sync::Mutex;
 
     /// Fake LLM dispatcher emitujący predefiniowaną sekwencję chunków.
-    /// `execute_chat` panikuje — chain testy używają wyłącznie streaming path.
+    /// `execute_chat` panikuje - chain testy używają wyłącznie streaming path.
     struct FakeStreamingLlm {
         chunks: Mutex<Option<Vec<LlmStreamChunk>>>,
     }
@@ -3435,7 +3435,7 @@ mod chain_integration_tests {
     }
 
     /// Adapter STT-like: jak realny SttNodeAdapter odrzuca payload inny niż
-    /// Audio — wykonanie go z payloadem Text dowodzi braku bramkowania gałęzi.
+    /// Audio - wykonanie go z payloadem Text dowodzi braku bramkowania gałęzi.
     struct StrictSttAdapter;
 
     #[async_trait]
@@ -3573,7 +3573,7 @@ mod chain_integration_tests {
     }
 
     /// Trigger bramkuje pre-producer gałęzie także w streaming path: payload
-    /// Text aktywuje tylko port `text`, więc gałąź audio (strict_stt — błąd
+    /// Text aktywuje tylko port `text`, więc gałąź audio (strict_stt - błąd
     /// przy nie-Audio payloadzie) jest Skipped zamiast wykonana, combine
     /// dostaje samo żywe wejście tekstowe, a LLM streamuje normalnie.
     #[tokio::test]
@@ -3833,7 +3833,7 @@ mod chain_integration_tests {
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
     }
 
-    /// §3.11 B — execute_streaming drives ANY registered StreamProducerAdapter,
+    /// §3.11 B - execute_streaming drives ANY registered StreamProducerAdapter,
     /// not just the LLM slot. A non-LLM `TestStreamProducer` terminating at
     /// output(stream) streams its EnvelopeDelta chunks through to the client.
     #[tokio::test]
@@ -3895,7 +3895,7 @@ mod chain_integration_tests {
         let outcome = exec.outcome.await.expect("outcome");
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
 
-        // §3.11 C — the producer node surfaced started + finished(ok).
+        // §3.11 C - the producer node surfaced started + finished(ok).
         use crate::flow_engine::dispatchers::ProgressEvent;
         let evs: Vec<ProgressEvent> = capture.events().into_iter().map(|(_, e)| e).collect();
         assert!(evs.iter().any(|e| matches!(
@@ -3974,7 +3974,7 @@ mod chain_integration_tests {
         assert_eq!(statuses, vec!["cancelled"]);
     }
 
-    /// §3.11 A — a stream producer cancelled MID-FLIGHT (after it already
+    /// §3.11 A - a stream producer cancelled MID-FLIGHT (after it already
     /// emitted output) must be traced as Error("cancelled"), NOT Skipped.
     /// `Skipped` is reserved for nodes gated off that never executed; a producer
     /// whose stream was being consumed did run. The audio path is the exact
@@ -3985,7 +3985,7 @@ mod chain_integration_tests {
         use crate::flow_engine::node_adapter::{NodeAdapter, PortSpec, StreamProducerAdapter};
         use crate::flow_engine::types::{FlowDataType, FlowNode};
 
-        // Producer emits one audio chunk, then parks forever — so the finalizer
+        // Producer emits one audio chunk, then parks forever - so the finalizer
         // is mid-stream (audio_chunks_emitted=1) when the cancel token fires.
         struct AudioThenPark;
         #[async_trait]
@@ -4158,7 +4158,7 @@ mod concurrent_executor_tests {
                 .unwrap_or(0);
             tokio::time::sleep(Duration::from_millis(ms)).await;
             // Passthrough envelope (preserves variables travelling with it),
-            // payload overwritten with the node id — like real adapters that
+            // payload overwritten with the node id - like real adapters that
             // clone their input rather than discarding the data channel.
             let mut out = inputs
                 .first()
@@ -4182,7 +4182,7 @@ mod concurrent_executor_tests {
     }
 
     /// Zwraca status node'a z trace wyniku (None gdy node nie pojawił się w
-    /// trace — np. nie został spawnowany ani oznaczony Skipped).
+    /// trace - np. nie został spawnowany ani oznaczony Skipped).
     fn node_status<'a>(
         outcome: &'a FlowExecutionOutcome,
         node_id: &str,
@@ -4252,7 +4252,7 @@ mod concurrent_executor_tests {
     /// Wall-clock budget of everything that is NOT the sleeping: compiling the
     /// graph, opening the db, scheduling. Measured rather than guessed, because
     /// a fixed threshold small enough to prove concurrency on a fast machine is
-    /// a threshold that fails on a loaded one — which is exactly how the
+    /// a threshold that fails on a loaded one - which is exactly how the
     /// previous version of these two tests spent its life red without ever
     /// pointing at a real defect.
     async fn fanout_overhead(json_zero_sleep: &str) -> Duration {
@@ -4384,7 +4384,7 @@ mod concurrent_executor_tests {
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
     }
 
-    /// Wykonuje `json` z initial payloadem Text(`input_text`) — pozwala
+    /// Wykonuje `json` z initial payloadem Text(`input_text`) - pozwala
     /// condition (`field:"input"`) zdecydować gałąź deterministycznie.
     async fn run_with_input(json: &str, input_text: &str) -> FlowExecutionOutcome {
         let reg = registry();
@@ -4457,7 +4457,7 @@ mod concurrent_executor_tests {
             outcome.trace
         );
         // Output dostaje wejście tylko z żywej gałęzi (t_tail), drugie wejście
-        // pochodzi od Skipped f_branch (brak output) — bariera spełniona.
+        // pochodzi od Skipped f_branch (brak output) - bariera spełniona.
         assert_eq!(node_status(&outcome, "o"), Some(&TraceStatus::Ok));
         assert_eq!(outcome.final_envelope.payload.as_text(), Some("t_tail"));
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
@@ -4590,7 +4590,7 @@ mod concurrent_executor_tests {
     }
 
     /// Trigger bramkuje gałęzie po modalności payloadu (§3.11 A): payload Text
-    /// aktywuje wyłącznie port `text` — gałąź `audio` (STT) jest Skipped, a
+    /// aktywuje wyłącznie port `text` - gałąź `audio` (STT) jest Skipped, a
     /// combine wykonuje się z samym żywym wejściem tekstowym.
     #[tokio::test]
     async fn trigger_text_payload_skips_audio_branch() {
@@ -4621,7 +4621,7 @@ mod concurrent_executor_tests {
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
     }
 
-    /// Odwrotnie: payload Audio aktywuje wyłącznie port `audio` — gałąź `text`
+    /// Odwrotnie: payload Audio aktywuje wyłącznie port `audio` - gałąź `text`
     /// jest Skipped, a do combine NIE wycieka envelope martwej krawędzi
     /// trigger.text (combine widzi tylko transkrypt z gałęzi STT).
     #[tokio::test]
@@ -4666,7 +4666,7 @@ mod concurrent_executor_tests {
         );
         assert_eq!(node_status(&outcome, "stt"), Some(&TraceStatus::Ok));
         assert_eq!(node_status(&outcome, "c"), Some(&TraceStatus::Ok));
-        // Sleep nadpisuje payload swoim id — combine widzi tylko gałąź STT.
+        // Sleep nadpisuje payload swoim id - combine widzi tylko gałąź STT.
         assert_eq!(outcome.final_envelope.payload.as_text(), Some("stt"));
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
     }
@@ -4744,7 +4744,7 @@ mod concurrent_executor_tests {
 
     /// §3.12 fan-in io-mapping determinism: a `combine` carrying `input_mapping`
     /// must evaluate it against the branch with the lowest `from_node_id`,
-    /// matching combine's own merge ordering — never an arbitrary first input.
+    /// matching combine's own merge ordering - never an arbitrary first input.
     /// Each branch tags the envelope with its own id via output_mapping; the
     /// combine's input_mapping reads `vars.branch_tag` into its `separator`
     /// config so the joined payload reveals which branch the scope used. The
@@ -4776,7 +4776,7 @@ mod concurrent_executor_tests {
         let outcome = run(json).await;
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
         // Separator "a" (lowest-id branch's tag) ⇒ "a" + "a" + "z" = "aaz".
-        // An arbitrary "z" scope would instead give "azz" — the assertion
+        // An arbitrary "z" scope would instead give "azz" - the assertion
         // pins the deterministic choice.
         assert_eq!(
             outcome.final_envelope.payload.as_text(),
@@ -4815,7 +4815,7 @@ mod concurrent_executor_tests {
         );
     }
 
-    /// §3.11 C — the executor emits NodeStarted/NodeFinished for every node,
+    /// §3.11 C - the executor emits NodeStarted/NodeFinished for every node,
     /// captured via a test ProgressSink injected on the ExecutionContext.
     #[tokio::test]
     async fn progress_sink_receives_node_started_and_finished() {
@@ -4872,7 +4872,7 @@ mod concurrent_executor_tests {
         }
     }
 
-    /// §3.11 C — a skipped node still surfaces as NodeStarted + NodeFinished
+    /// §3.11 C - a skipped node still surfaces as NodeStarted + NodeFinished
     /// with status `skipped`, so the UI shows it was reached.
     #[tokio::test]
     async fn progress_sink_marks_skipped_branch() {
@@ -4983,8 +4983,8 @@ mod concurrent_executor_tests {
         assert_eq!(statuses, vec!["cancelled"]);
     }
 
-    /// The run future being dropped — the dispatcher's one-hour timeout, an
-    /// aborted task — still closes the run, as cancelled, exactly once.
+    /// The run future being dropped - the dispatcher's one-hour timeout, an
+    /// aborted task - still closes the run, as cancelled, exactly once.
     #[tokio::test]
     async fn a_dropped_run_future_closes_the_run_as_cancelled() {
         use crate::flow_engine::node_adapter::test_support::CapturingProgress;
@@ -5230,7 +5230,7 @@ mod harness_streaming_tests {
         // 3 blocking iterations drove harness_done → the loop exits `until` with
         // the already-computed answer ("blocking iter 3") and forwards THAT as a
         // terminal stream. It must NOT run a fresh streaming pass (no
-        // "FINAL(iter=...)" marker) — that would re-answer a finished turn.
+        // "FINAL(iter=...)" marker) - that would re-answer a finished turn.
         assert!(
             text.contains("blocking iter 3"),
             "loop did not forward the computed answer: {text:?}"
@@ -5249,7 +5249,7 @@ mod harness_streaming_tests {
         );
     }
 
-    /// Finding 3 (end-to-end) — the grace-summary streaming pass runs through the
+    /// Finding 3 (end-to-end) - the grace-summary streaming pass runs through the
     /// executor ONLY when the budget is exhausted with `final_pass=true`. The
     /// body never sets harness_done, so the loop runs its full budget blocking,
     /// then streams one final pass that emits the "FINAL(iter=N)" marker.
@@ -5367,7 +5367,7 @@ mod loop_region_tests {
     use std::sync::Arc;
 
     /// Agent-iteration test double. Each run increments `meta.iter`, appends an
-    /// assistant message, and — until `meta.iter` reaches `stop_at` — gives that
+    /// assistant message, and - until `meta.iter` reaches `stop_at` - gives that
     /// assistant message a tool call so the loop keeps going. At `stop_at` the
     /// assistant message has NO tool calls (the agent's final answer), which is
     /// the region's structural stop signal. History accumulates in
@@ -5469,7 +5469,7 @@ mod loop_region_tests {
             .expect("execute_blocking")
     }
 
-    /// (f) compile must NOT reject a flow with a loop_back edge — the back edge
+    /// (f) compile must NOT reject a flow with a loop_back edge - the back edge
     /// is excluded from the toposort, so the outer DAG stays acyclic.
     #[test]
     fn compile_accepts_loop_back_edge() {
@@ -5752,7 +5752,7 @@ mod loop_region_tests {
 
     /// (e) R11 rejects a region whose external edge leaves at a non-exit node.
     /// Region `r` = {a (entry), b (exit)}, back edge b→a. The external output
-    /// must leave from the exit `b`, but here it leaves from the entry `a` —
+    /// must leave from the exit `b`, but here it leaves from the entry `a` -
     /// a boundary crossing R11 forbids. (R4 is satisfied: a and b each keep one
     /// forward incoming edge, the loop_back not counted.)
     #[test]
@@ -5768,7 +5768,7 @@ mod loop_region_tests {
                 {"from": "t", "to": "a", "from_port": "text", "to_port": "in"},
                 {"from": "a", "to": "b", "from_port": "full", "to_port": "in"},
                 {"from": "b", "to": "a", "from_port": "full", "to_port": "in", "kind": "loop_back"},
-                // External edge OUT of a (entry, not the exit b) — illegal crossing.
+                // External edge OUT of a (entry, not the exit b) - illegal crossing.
                 {"from": "a", "to": "o", "from_port": "full", "to_port": "text"}
             ]
         });
@@ -5891,7 +5891,7 @@ mod direct_execution_tests {
     #[tokio::test]
     async fn direct_blocking_runs_single_node_no_pii_keeps_usage() {
         let registry = llm_registry();
-        // Content that a pii_filter would redact — direct path must NOT touch it.
+        // Content that a pii_filter would redact - direct path must NOT touch it.
         let raw = "Contact me at jan.kowalski@example.com today.";
         let mut ctx = stub_ctx();
         ctx.llm = Arc::new(FakeBlockingLlm {
@@ -5910,7 +5910,7 @@ mod direct_execution_tests {
             .await
             .expect("direct blocking");
 
-        // Verbatim model output — no synthetic pii_filter node in the path.
+        // Verbatim model output - no synthetic pii_filter node in the path.
         assert_eq!(outcome.final_envelope.payload.as_text(), Some(raw));
         // Exactly one node ran (no trigger / output / pii wrapper).
         assert_eq!(outcome.trace.len(), 1);
@@ -5924,7 +5924,7 @@ mod direct_execution_tests {
     }
 
     /// Stalling backend: `execute_chat` never returns. Direct blocking must be
-    /// abortable by a wrapping `tokio::time::timeout` — this is exactly the
+    /// abortable by a wrapping `tokio::time::timeout` - this is exactly the
     /// backstop `FlowDispatcher::run_direct_blocking` wraps around it, so a
     /// blocking-only capability reached on the streaming NotFound path (vision/
     /// tts/stt/embeddings) can never hang forever before the single-chunk wrap.
@@ -6020,7 +6020,7 @@ mod direct_execution_tests {
         assert!(concat.contains("Hello world."), "got {concat:?}");
 
         // Outcome carries the accumulated usage (compliance token tail relies on
-        // this) — one node, ephemeral, no audit row.
+        // this) - one node, ephemeral, no audit row.
         let outcome = exec.outcome.await.expect("outcome");
         assert_eq!(outcome.usage.total_tokens, 7);
         assert_eq!(outcome.finish_reason, FinishReason::Stop);
@@ -6140,7 +6140,7 @@ mod usage_attribution_tests {
 
 #[cfg(test)]
 mod first_token_tests {
-    //! §2.6 — `FirstToken` is the one emission point TTFT needs, and it fires on
+    //! §2.6 - `FirstToken` is the one emission point TTFT needs, and it fires on
     //! the first NON-EMPTY delta of a streaming step. Deltas are consumed in two
     //! separate loops, so both are covered here: the plain streaming finalizer
     //! (`finalize_streaming_flow`, one producer step per run) and the inline
@@ -6321,7 +6321,7 @@ mod first_token_tests {
     /// The sequence ["", "", "a", "b"] produces EXACTLY ONE FirstToken, on "a".
     /// Each delta is only sent after the previous one came back out of the flow,
     /// so when an assertion runs the executor provably has not seen the next
-    /// delta yet — that is what pins the event to "a" rather than to the run.
+    /// delta yet - that is what pins the event to "a" rather than to the run.
     #[tokio::test]
     async fn finalizer_emits_one_first_token_on_the_first_non_empty_delta() {
         let (tx, rx) = mpsc::channel::<LlmStreamChunk>(8);
@@ -6381,7 +6381,7 @@ mod first_token_tests {
         );
     }
 
-    /// Invariant 6 — a stream that never carries a non-empty delta leaves a GAP
+    /// Invariant 6 - a stream that never carries a non-empty delta leaves a GAP
     /// in the log. The finish marker must not be turned into a fabricated
     /// FirstToken just to keep the TTFT query tidy.
     #[tokio::test]
@@ -6495,7 +6495,7 @@ mod first_token_tests {
         })
     }
 
-    /// Two harness iterations produce TWO FirstToken events — one per step, each
+    /// Two harness iterations produce TWO FirstToken events - one per step, each
     /// inside its own iteration bracket. Per-run semantics would emit one and
     /// make every step after the first unmeasurable.
     #[tokio::test]
@@ -6671,7 +6671,7 @@ mod first_token_tests {
     }
 
     /// The chat run with no model: the model step refuses inside a nested run,
-    /// the user gets no answer, and the run reports `failed` — not `completed`
+    /// the user gets no answer, and the run reports `failed` - not `completed`
     /// with an empty answer.
     #[tokio::test]
     async fn a_chat_run_with_no_model_ends_as_failed() {
@@ -6743,11 +6743,11 @@ mod first_token_tests {
 
 #[cfg(test)]
 mod provenance_persistence_tests {
-    //! §2.5 / §2.11 stage 1 — `flow_executions` has to answer "from where and
+    //! §2.5 / §2.11 stage 1 - `flow_executions` has to answer "from where and
     //! who" on its own, without a second table.
     //!
-    //! Every test here drives the PRODUCTION writer — `execute_blocking` →
-    //! `create_execution_record` → `persist_execution` — and reads the row back
+    //! Every test here drives the PRODUCTION writer - `execute_blocking` →
+    //! `create_execution_record` → `persist_execution` - and reads the row back
     //! through `repository::list_flow_executions_for_flow`. An `INSERT` written
     //! in a test body would prove only that the column accepts a value, never
     //! that the product supplies one.
@@ -6881,14 +6881,14 @@ mod provenance_persistence_tests {
         assert_eq!(row.actor_user_id.as_deref(), Some("u-1"));
         assert_eq!(row.correlation_id.as_deref(), Some("corr-1"));
         // Both columns existed long before the provenance five and were written
-        // as NULL by every run — a row that cannot name its request or its model
+        // as NULL by every run - a row that cannot name its request or its model
         // answers neither "which call was this" nor "what did it cost".
         assert_eq!(row.request_id.as_deref(), Some("req-7"));
         assert_eq!(row.model.as_deref(), Some(MODEL));
         assert_eq!(row.status.as_deref(), Some("completed"));
     }
 
-    /// A service API key has no user behind it. The row must say so — deriving a
+    /// A service API key has no user behind it. The row must say so - deriving a
     /// user here would report an unattended integration call as a person's.
     #[tokio::test]
     async fn a_service_api_key_run_records_no_user_behind_the_key() {
@@ -6909,8 +6909,8 @@ mod provenance_persistence_tests {
     }
 
     /// §3 invariant 1: the stamp is server-minted and unreachable from model
-    /// output. `envelope.meta` is writable by every node — including an addon
-    /// block that deserializes a whole envelope from guest memory — so a run
+    /// output. `envelope.meta` is writable by every node - including an addon
+    /// block that deserializes a whole envelope from guest memory - so a run
     /// arriving with a forged stamp in meta must still be recorded as what the
     /// entry point authorized.
     #[tokio::test]
@@ -6953,7 +6953,7 @@ mod provenance_persistence_tests {
     /// EMPTY flow id and has no row in `flows`, so `create_execution_record`
     /// returns the `0` sentinel and writes nothing rather than failing the
     /// foreign key. A `/v1` call that falls back to a synthetic flow therefore
-    /// leaves no `flow_executions` row at all — the run is accounted for on the
+    /// leaves no `flow_executions` row at all - the run is accounted for on the
     /// timeline and nowhere else. Closing it needs a schema change; until then
     /// this test is what keeps the behaviour deliberate.
     #[tokio::test]
@@ -6993,7 +6993,7 @@ mod provenance_persistence_tests {
         );
     }
 
-    /// Invariant 6 — a flow that called no model leaves `model` NULL instead of
+    /// Invariant 6 - a flow that called no model leaves `model` NULL instead of
     /// inheriting a routing hint it never used.
     #[tokio::test]
     async fn a_run_without_a_model_call_leaves_the_model_column_null() {
@@ -7029,7 +7029,7 @@ mod provenance_persistence_tests {
 /// M3a (PLAN §6.3): `bus_consume` → `bus_transform` → output, run through the
 /// real executor and real adapters (CEL reshape included). `bus_publish` is
 /// exercised separately (`bus_publish::tests` + `bus::reactor::tests`, which
-/// go through a real `BusService`) rather than here — its `execute` reaches
+/// go through a real `BusService`) rather than here - its `execute` reaches
 /// a running `BusService` via `bus::instance(&instance_id)` (plan-app-
 /// platform §3.3), which this file's test suite has no shared, race-safe
 /// fixture for (see `bus::reactor::tests::test_bus_service`'s own doc on why
@@ -7063,20 +7063,20 @@ mod bus_chain_tests {
     }
 
     /// A `bus_consume`-seeded FHIR-shaped record flows through `bus_transform`
-    /// — the CEL expression reads `payload.valueQuantity.value` off the SEEDED
+    /// - the CEL expression reads `payload.valueQuantity.value` off the SEEDED
     /// envelope (bus_consume itself is a dumb passthrough of `ctx.
     /// initial_envelope`, per its own doc) and the reshaped result is the
-    /// flow's `final_envelope` (`bus_transform` is the sink here — no `output`
+    /// flow's `final_envelope` (`bus_transform` is the sink here - no `output`
     /// node needed, `pick_final_envelope` takes the last resolved node's
     /// result; a real flow chains this into `bus_publish` instead, which
-    /// needs a running `BusService` and so is exercised separately —
+    /// needs a running `BusService` and so is exercised separately -
     /// `bus_publish::tests` + `bus::reactor::tests`). Both nodes carry a
     /// syntactically valid `instance_id` (required since plan-app-platform
     /// §3.3) even though `bus_consume`'s own `execute` never parses
     /// `ConsumeConfig` (the two places that do are
     /// `FlowDispatcher::validate_flow` on save and
     /// `bus::reactor::build_subscriptions` on the reconcile scan) and
-    /// `bus_transform` only validates the field's shape — this test still
+    /// `bus_transform` only validates the field's shape - this test still
     /// needs a well-formed value to exercise the CEL reshape path.
     #[tokio::test]
     async fn bus_consume_seeds_bus_transform_reshapes_the_payload() {

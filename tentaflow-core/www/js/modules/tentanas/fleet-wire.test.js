@@ -2,7 +2,7 @@
 // File: modules/tentanas/fleet-wire.test.js
 // Description: The wave-7 fleet row as a screen really receives it. A fleet
 //       row gained `armed_until` (MAJOR 17), and `shares_total` now counts
-//       block targets too (M7) — the first is `#[serde(default)]`, so a
+//       block targets too (M7) - the first is `#[serde(default)]`, so a
 //       decoder built before it drops it silently and every mode-B node then
 //       reads "not armed" while every stubbed test stays green. So the reply
 //       goes through the real glue: a hand-built CBOR frame in the shape
@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const wasmUrl = new URL('../../protocol/wasm_glue_bg.wasm', import.meta.url);
-const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent — build tentaflow-core once to generate the glue';
+const skip = existsSync(wasmUrl) ? false : 'wasm_glue_bg.wasm is absent - build tentaflow-core once to generate the glue';
 
 const wasm = skip ? null : await import('../../protocol/wasm_glue.js');
 let codec = null;
@@ -118,7 +118,7 @@ test('a fleet row keeps armed_until through the real decoder, and the channel is
 });
 
 // Critic wave 7, MINOR 11: the node counts the seconds left by its own clock,
-// and the screen adds them to the moment the row arrived — a browser clock
+// and the screen adds them to the moment the row arrived - a browser clock
 // hours off can neither expire an armed node nor keep an expired one armed.
 test('a fleet row keeps armed_secs_left through the real decoder, and it outranks the browser clock', { skip }, async () => {
   const body = await throughTheClient('tentaNasNodesListRequest', {}, 'NodesListResponse', {

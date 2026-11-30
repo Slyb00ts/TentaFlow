@@ -1,6 +1,6 @@
 // =============================================================================
 // File: components/tf-state-bars.js
-// Description: <tf-state-bars> — the amplitude bars of plan §13.6 (mockup Q15):
+// Description: <tf-state-bars> - the amplitude bars of plan §13.6 (mockup Q15):
 //              one bar per basis state, HEIGHT is the probability |a|² and
 //              COLOUR is the phase. The phase wheel that decodes the colours
 //              belongs to the HOST panel, not here: the same wheel legends the
@@ -8,8 +8,8 @@
 //              one scale.
 //
 //              The element does not know a simulator: it takes the same state
-//              payload `tf-mime-output` does — the flat interleaved amplitude
-//              vector, or a keyframe's sparse `top` list — and reuses that
+//              payload `tf-mime-output` does - the flat interleaved amplitude
+//              vector, or a keyframe's sparse `top` list - and reuses that
 //              module's `amplitudeRows` and `phaseColor`, so a bar here and a
 //              row in the amplitude table can never disagree about a phase.
 //
@@ -19,7 +19,7 @@
 //              A register wider than `max-bars` shows its heaviest states and
 //              says how many it left out.
 //
-//  Properties: state  — {amplitudes|top, numQubits}, labels — i18n dict.
+//  Properties: state  - {amplitudes|top, numQubits}, labels - i18n dict.
 //  Attributes: max-bars (default 16), size ("sm" for a compact plot).
 //
 // Example: bars.state = { top: frame.top, numQubits: 4 };
@@ -37,7 +37,7 @@ const DEFAULT_LABELS = {
 };
 
 /// The bars to draw: the heaviest `limit` states, put back in basis order so
-/// the axis is monotonic. Pure — the layout of the plot is testable without a
+/// the axis is monotonic. Pure - the layout of the plot is testable without a
 /// document.
 export function barsFor(rows, limit = DEFAULT_MAX_BARS) {
   const max = Math.max(1, Number(limit) || DEFAULT_MAX_BARS);

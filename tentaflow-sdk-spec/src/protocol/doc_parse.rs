@@ -1,5 +1,5 @@
 // =============================================================================
-// File: protocol/doc_parse.rs — document-parse host-function ABI payloads
+// File: protocol/doc_parse.rs - document-parse host-function ABI payloads
 // Purpose: single source of truth for the CBOR request/response structs of the
 // `doc_parse_v1` host function (RAG E1.2). Shared verbatim by the core host
 // (decode input / encode output) and the addon SDK (encode input / decode
@@ -16,7 +16,7 @@ use minicbor::{Decode, Encode};
 
 /// Input for `doc_parse_v1`. `image_b64` is base64 of the raw page image bytes
 /// (PNG/JPEG); `mime` describes that encoding so the backend can decode it.
-/// `model_alias` selects the vision parse service surface — defaults to
+/// `model_alias` selects the vision parse service surface - defaults to
 /// `"rag-parse"` (alias-aware failover, like `rag-reranker`) so addons need not
 /// pin a concrete model. A missing map key decodes to `None`, so older addons
 /// that omit the alias fall back to the default.

@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/router_round_robin.rs
-// F2 P2.a — integration tests for the round-robin pool strategy. The
+// F2 P2.a - integration tests for the round-robin pool strategy. The
 // rotation kernel lives in `services::runtime::strategy::rank`; this file
 // verifies behaviour at the surface the executor sees (Strategy enum,
 // StrategyState shared across requests, fairness under concurrency) and
@@ -177,7 +177,7 @@ fn first_available_does_not_rotate() {
 }
 
 // -----------------------------------------------------------------------------
-// Migration v33 — model_aliases.strategy CHECK accepts round_robin
+// Migration v33 - model_aliases.strategy CHECK accepts round_robin
 // -----------------------------------------------------------------------------
 
 #[test]

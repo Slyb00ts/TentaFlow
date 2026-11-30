@@ -1,4 +1,4 @@
-// ===== File: tests/common/mod.rs — dense reference simulator used to check the bit-indexed kernels =====
+// ===== File: tests/common/mod.rs - dense reference simulator used to check the bit-indexed kernels =====
 //
 // Every integration test binary compiles this module on its own, so a helper
 // only some of them need still looks unused from the others.

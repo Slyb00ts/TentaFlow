@@ -16,7 +16,7 @@ import { isPrefixOf } from './state-store.js';
 // BindRef
 // =============================================================================
 
-/// Sprawdza shape `BindRef` — `{ kind: 'literal', value }` lub
+/// Sprawdza shape `BindRef` - `{ kind: 'literal', value }` lub
 /// `{ kind: 'bound', path }`. Wymaga zdekodowanego JS obiektu, nie
 /// surowego CBOR.
 export function assertBindRef(bindRef, ctx) { return _assertBindRef(bindRef, ctx); }
@@ -86,7 +86,7 @@ export function subscribeBindRef(bindRef, store, callback) {
 }
 
 // =============================================================================
-// BindSpec — selektory dla rendererów
+// BindSpec - selektory dla rendererów
 // =============================================================================
 
 const BIND_SPEC_KINDS = Object.freeze([
@@ -178,7 +178,7 @@ function assertValueFormat(fmt, ctx) {
 ///   - `null` / `undefined` → pusty string (renderer wstawia placeholder).
 ///   - Liczbowe formaty (number/currency/percent/bytes/duration) akceptują
 ///     każdy finite `Number` (włącznie z floatami) oraz `BigInt` w safe-
-///     integer range. BigInt poza safe range jest odrzucany RangeError —
+///     integer range. BigInt poza safe range jest odrzucany RangeError -
 ///     bez tego konwersja do Number gubiłaby precyzję.
 ///   - Formaty dat (date/time/datetime/relative) akceptują Unix-millis
 ///     jako `Number` lub `BigInt`, w zakresie ±8.64e15 ms (Date TimeClip).
@@ -209,12 +209,12 @@ export function formatValue(value, valueFormat, locale) {
     case 'relative':
       return formatRelative(value, lc);
   }
-  // Unreachable — assertValueFormat() już to odsiało.
+  // Unreachable - assertValueFormat() już to odsiało.
   return '';
 }
 
 // JS Date akceptuje TimeClip ±8.64e15 ms. BigInt/Number'y poza tym zakresem
-// powodują RangeError w Intl.DateTimeFormat.format() — walidujemy zawczasu.
+// powodują RangeError w Intl.DateTimeFormat.format() - walidujemy zawczasu.
 const MAX_TIME_CLIP_MS = 8_640_000_000_000_000;
 
 function pickDefaultLocale() {
@@ -246,7 +246,7 @@ function toNumber(value, ctx) {
     }
     return Number(value);
   }
-  // Number (włącznie z floatami f64) jest dozwolony — formaty number /
+  // Number (włącznie z floatami f64) jest dozwolony - formaty number /
   // currency / percent / bytes / duration mają sensowne fp inputy
   // (np. 0.25 dla percent, 1.5 dla bytes/MB).
   if (typeof value === 'number' && Number.isFinite(value)) return value;
@@ -305,7 +305,7 @@ function clampDecimals(d) {
     return Number(d);
   }
   if (!Number.isInteger(d) || d < 0 || d > 20) {
-    // Intl.NumberFormat wymaga 0..20 zakresu — odrzucamy z TypeError
+    // Intl.NumberFormat wymaga 0..20 zakresu - odrzucamy z TypeError
     // żeby addon natychmiast widział błąd, zamiast ciemnego throw'a z
     // engine'a.
     throw new TypeError(`decimals must be integer in [0,20], got ${d}`);
@@ -431,7 +431,7 @@ function formatDateTime(value, fmt, locale) {
 
 function formatRelative(value, locale) {
   // Relative format: różnica między teraz a wartością (ms timestamp).
-  // Wybieramy największą sensowną jednostkę — sekundy/minuty/godziny/dni.
+  // Wybieramy największą sensowną jednostkę - sekundy/minuty/godziny/dni.
   const d = toDate(value, 'relative');
   const diffMs = d.getTime() - Date.now();
   const absMs = Math.abs(diffMs);

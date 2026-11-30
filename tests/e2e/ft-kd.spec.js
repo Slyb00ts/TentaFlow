@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tests/e2e/ft-kd.spec.js
-// Description: E2E (Playwright) trzeciego celu fine-tuningu — KD (Knowledge
+// Description: E2E (Playwright) trzeciego celu fine-tuningu - KD (Knowledge
 //   Distillation, trl GKDTrainer) w ML Studio przeciw ŻYWEJ instancji TentaFlow
 //   (https://localhost:8095, power1/power123). Klika UI jak realny użytkownik:
 //   login → rola power_user + nav ML Studio → kreator 4-krokowy (projekt ft_llm
@@ -98,7 +98,7 @@ async function shotBoth(page, base) {
       }
       facts.role = role;
 
-      // Patch ApiBinary.one — przechwyć KAŻDE wywołanie startu treningu (dowód
+      // Patch ApiBinary.one - przechwyć KAŻDE wywołanie startu treningu (dowód
       // objective:"kd" + teacherModel oraz licznik prób przy walidacji pustego teacher).
       await page.evaluate(async () => {
         const mod = await import('/js/protocol/api-binary-shim.js');
@@ -269,7 +269,7 @@ async function shotBoth(page, base) {
       throw e;
     }
 
-    // ---- Krok 4a: WALIDACJA — KD bez teacher → toast + BRAK żądania RPC ----
+    // ---- Krok 4a: WALIDACJA - KD bez teacher → toast + BRAK żądania RPC ----
     try {
       const trainTab = page.locator('#ml-studio-tabs tf-tab[label="Trening"]');
       await trainTab.waitFor({ state: 'attached', timeout: 10000 });
@@ -277,10 +277,10 @@ async function shotBoth(page, base) {
       await page.waitForSelector('#ml-studio-ft-run', { timeout: 15000 });
       await page.waitForTimeout(400);
 
-      // Pole teacher żyje na zakładce „Model bazowy", nie tu — sprawdzamy stan cfg
+      // Pole teacher żyje na zakładce „Model bazowy", nie tu - sprawdzamy stan cfg
       // przez to, że w kroku 3 NIE wpisaliśmy nauczyciela (pole zostało puste).
       // Zarejestruj MutationObserver na kontenerze toastów PRZED klikiem, bo toast
-      // znika po duration (tf-toast-out) — odczyt po stałym czasie bywa za późny.
+      // znika po duration (tf-toast-out) - odczyt po stałym czasie bywa za późny.
       await page.evaluate(() => {
         window.__toastTexts = [];
         // utils.js toast() renderuje div.toast.toast-<kind> w div.toast-container
@@ -314,7 +314,7 @@ async function shotBoth(page, base) {
         return kd || liveTxt || all[all.length - 1] || '';
       });
       facts.rpcCountAfterEmptyTeacher = await page.evaluate(() => (window.__rpcCapture || []).length);
-      const teacherValBefore = '(pole na zakł. Model bazowy — pozostawione puste w kroku 3)';
+      const teacherValBefore = '(pole na zakł. Model bazowy - pozostawione puste w kroku 3)';
 
       await shotBoth(page, '04-walidacja-pusty-teacher');
 
@@ -326,12 +326,12 @@ async function shotBoth(page, base) {
     } catch (e) {
       await shotBoth(page, '04-walidacja-FAIL').catch(() => {});
       step('4a. Walidacja: KD bez teacher', false, `Błąd: ${e.message}`);
-      // Nie przerywaj — kontynuujemy z wpisanym teacher.
+      // Nie przerywaj - kontynuujemy z wpisanym teacher.
     }
 
     // ---- Krok 4b: wpisz teacher → uruchom → succeeded + objective:"kd" + teacherModel ----
     try {
-      // Pole teacher jest na zakładce Model bazowy — wróć, wpisz, zapisz.
+      // Pole teacher jest na zakładce Model bazowy - wróć, wpisz, zapisz.
       const modelTab = page.locator('#ml-studio-tabs tf-tab[label="Model bazowy"]');
       await modelTab.click();
       await page.waitForSelector('#ml-studio-ft-teacher input', { timeout: 10000 });
@@ -398,12 +398,12 @@ async function shotBoth(page, base) {
       });
       facts.trainLoss = lossInfo.trainLossVal;
 
-      const lossFilled = !!lossInfo.trainLossVal && lossInfo.trainLossVal !== '—';
+      const lossFilled = !!lossInfo.trainLossVal && lossInfo.trainLossVal !== '-';
       const rpcOk = facts.rpcObjective === 'kd';
       const teacherOk = facts.rpcTeacher === TEACHER_REPO;
       const pass = teacherValAfter === TEACHER_REPO && status === 'succeeded' && rpcOk && teacherOk && lossFilled;
       step('4b. KD: teacher wpisany → trening succeeded + objective:"kd" + teacherModel w RPC + train_loss', pass,
-        `teacher input="${teacherValAfter}" | status=${status} | RPC objective="${facts.rpcObjective}" teacherModel="${facts.rpcTeacher}" (przechwycony=${facts.rpcSeen}) | train_loss="${facts.trainLoss || '—'}" | KPI: ${lossInfo.kpi.slice(0, 120)}`);
+        `teacher input="${teacherValAfter}" | status=${status} | RPC objective="${facts.rpcObjective}" teacherModel="${facts.rpcTeacher}" (przechwycony=${facts.rpcSeen}) | train_loss="${facts.trainLoss || '-'}" | KPI: ${lossInfo.kpi.slice(0, 120)}`);
       if (status !== 'succeeded') throw new Error(`Trening nie succeeded: ${status}`);
     } catch (e) {
       await shotBoth(page, '06-trening-FAIL').catch(() => {});
@@ -411,7 +411,7 @@ async function shotBoth(page, base) {
       throw e;
     }
 
-    // ---- Krok 5: zakładka Modele — model KD widoczny ----
+    // ---- Krok 5: zakładka Modele - model KD widoczny ----
     try {
       const modelsTab = page.locator('#ml-studio-tabs tf-tab[label="Modele"]');
       await modelsTab.click();
@@ -450,11 +450,11 @@ async function shotBoth(page, base) {
     console.log('\n================ FAKTY ========================');
     console.log(`  rola (authMe): ${facts.role || '(brak)'}`);
     console.log(`  nav ML Studio: ${facts.navPresent}`);
-    console.log(`  pole teacher — nie-KD widoczne: ${facts.teacherFieldVisibleNonKd}`);
-    console.log(`  pole teacher — KD widoczne: ${facts.teacherFieldVisibleKd}`);
+    console.log(`  pole teacher - nie-KD widoczne: ${facts.teacherFieldVisibleNonKd}`);
+    console.log(`  pole teacher - KD widoczne: ${facts.teacherFieldVisibleKd}`);
     console.log(`  objective wybrany w UI: ${facts.objectiveSelected || '(brak)'}`);
-    console.log(`  WALIDACJA pusty teacher — toast: ${facts.validationToast || '(brak)'}`);
-    console.log(`  WALIDACJA pusty teacher — RPC startów po: ${facts.rpcCountAfterEmptyTeacher}`);
+    console.log(`  WALIDACJA pusty teacher - toast: ${facts.validationToast || '(brak)'}`);
+    console.log(`  WALIDACJA pusty teacher - RPC startów po: ${facts.rpcCountAfterEmptyTeacher}`);
     console.log(`  objective w RPC: ${facts.rpcObjective || '(brak)'} (przechwycony=${facts.rpcSeen})`);
     console.log(`  teacherModel w RPC: ${facts.rpcTeacher || '(brak)'}`);
     console.log(`  status treningu: ${facts.trainStatus || '(brak)'}`);
@@ -462,7 +462,7 @@ async function shotBoth(page, base) {
     console.log(`  model KD w rejestrze: ${facts.modelName || '(brak)'}`);
 
     console.log('\n================ PODSUMOWANIE =================');
-    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} — ${r.note}`));
+    results.forEach((r) => console.log(`  [${r.pass ? 'PASS' : 'FAIL'}] ${r.name} - ${r.note}`));
     const allPass = results.length > 0 && results.every((r) => r.pass);
     console.log(`\nWYNIK OGÓLNY: ${allPass ? 'PASS' : 'FAIL'}`);
     console.log(`NAZWA PROJEKTU: ${PROJECT_NAME}`);

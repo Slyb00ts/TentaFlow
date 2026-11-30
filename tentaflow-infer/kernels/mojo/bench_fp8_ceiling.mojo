@@ -57,7 +57,7 @@ def mma_mxfp4_k64(
 
     Przerabia dwa razy wiecej K na instrukcje niz FP8, wiec jesli wykonuje sie
     w tym samym czasie, daje dwukrotnosc. Wariant `nvf4` ponizej jest osobnym
-    pomiarem, bo to on — nie ten — jest instrukcja realnej sciezki NVFP4.
+    pomiarem, bo to on - nie ten - jest instrukcja realnej sciezki NVFP4.
     """
     return inlined_assembly[
         (
@@ -124,7 +124,7 @@ def mma_nvfp4_k64(
 
     To instrukcja, na ktorej stoi `bench_nvfp4_native_gemm.mojo`. Cztery skale
     na operand zamiast jednej to inny odczyt rejestru skali niz w `mxf4`, wiec
-    sufit trzeba zmierzyc osobno — inaczej porownywaloby sie GEMM z sufitem
+    sufit trzeba zmierzyc osobno - inaczej porownywaloby sie GEMM z sufitem
     innej instrukcji.
     """
     return inlined_assembly[

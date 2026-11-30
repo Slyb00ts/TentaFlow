@@ -1,4 +1,4 @@
-# ===== File: Cargo.toml — forge-cli: the `forge` command (serve / run / bench) =====
+# ===== File: Cargo.toml - forge-cli: the `forge` command (serve / run / bench) =====
 [package]
 name = "forge-cli"
 version.workspace = true

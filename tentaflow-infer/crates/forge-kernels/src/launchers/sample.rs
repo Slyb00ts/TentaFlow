@@ -1,4 +1,4 @@
-// ===== File: sample.rs — launchery samplingu: argmax, top-k, kary =====
+// ===== File: sample.rs - launchery samplingu: argmax, top-k, kary =====
 use super::*;
 
 impl Kernels {
@@ -28,7 +28,7 @@ impl Kernels {
     /// Batched categorical draw over `logits` ([n_seqs, vocab] f32) with
     /// per-seq params (k / inv_temp / top_p / min_p / seed / step arrays, each
     /// n_seqs long). `out_ids` receives n_seqs i32 token ids. `logits` is
-    /// mutated (top-k masking) — valid because it is regenerated every step.
+    /// mutated (top-k masking) - valid because it is regenerated every step.
     #[allow(clippy::too_many_arguments)]
     pub fn sample_batched_topk_f32(
         &self,

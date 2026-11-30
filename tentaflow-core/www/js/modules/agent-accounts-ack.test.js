@@ -2,8 +2,8 @@
 // File: modules/agent-accounts-ack.test.js
 // Description: What an acknowledgement renders as.
 //       `AccountOpAck` carries a message key with BOTH outcomes, and
-//       `reportWriteOutcome` — the one reporter every account write goes
-//       through (`agent-accounts-window.js`, `my-accounts.js`) — has to prefer
+//       `reportWriteOutcome` - the one reporter every account write goes
+//       through (`agent-accounts-window.js`, `my-accounts.js`) - has to prefer
 //       it either way. `agent_accounts.purge_incomplete` arrives with
 //       `ok: false` and says a plaintext credential could not be removed from
 //       the node; `credential_unchanged` and `credential_absent` arrive with
@@ -12,7 +12,7 @@
 //       say: that a token is gone while it is still readable, or that a key was
 //       removed from an account that never had one. A refusal that carries no
 //       key at all is the fourth combination, and it is the one the node's own
-//       contract does not forbid — so it is rendered as a refusal too, rather
+//       contract does not forbid - so it is rendered as a refusal too, rather
 //       than throwing on it. The function IS exported, so the shipped code is
 //       imported rather than cut out.
 // =============================================================================
@@ -116,7 +116,7 @@ test('a refusal with no key is still a refusal, and says no reason', () => {
   // `ok: false` is the node saying the change landed but something did not
   // complete; the key is the only part of that a screen can render, so an ack
   // without one must not fall through to the caller's success sentence. It must
-  // not throw either — `I18n.t(undefined)` does (`i18n.js::lookup` splits the
+  // not throw either - `I18n.t(undefined)` does (`i18n.js::lookup` splits the
   // path), and a throw here loses the refusal AND the sentence.
   const before = toastCount();
   reportWriteOutcome({ ok: false }, 'CALLER-SENTENCE-DISCONNECTED');

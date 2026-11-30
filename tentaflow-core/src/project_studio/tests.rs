@@ -1,4 +1,4 @@
-// ===== File: project_studio/tests.rs — manual test cases, versions, tags and suites (F2) =====
+// ===== File: project_studio/tests.rs - manual test cases, versions, tags and suites (F2) =====
 //
 // SQL layer for the manual-testing module: cases with append-only version
 // history and optimistic locking, case tags, test suites and the CSV import
@@ -7,7 +7,7 @@
 //
 // VISIBILITY INVARIANT: cases with `review_state = 'pending'` (agent output
 // awaiting review) are excluded from EVERY query through the single
-// `VISIBLE_CASES_PREDICATE` — list, get, pickers, run creation and reports all
+// `VISIBLE_CASES_PREDICATE` - list, get, pickers, run creation and reports all
 // share it, so unreviewed agent output can never leak outside the generation
 // review screen.
 
@@ -352,9 +352,9 @@ pub fn create_case(
 pub enum CaseUpdateOutcome {
     /// Saved; carries the resulting current version.
     Saved(u32),
-    /// `expected_version` was stale — the caller must reload.
+    /// `expected_version` was stale - the caller must reload.
     Conflict,
-    /// Case absent (or pending — invisible outside review).
+    /// Case absent (or pending - invisible outside review).
     NotFound,
     /// Case status forbids editing (only draft/review are editable).
     NotEditable,
@@ -363,7 +363,7 @@ pub enum CaseUpdateOutcome {
 /// Edits a case under optimistic locking. A NEW version row is appended ONLY
 /// when `content_json` actually changed; metadata-only edits keep the version.
 /// The lock is a single conditional UPDATE (`WHERE current_version = expected`)
-/// — 0 affected rows = conflict, no read-then-write race.
+/// - 0 affected rows = conflict, no read-then-write race.
 pub fn update_case(
     pool: &DbPool,
     case_id: &str,
@@ -578,7 +578,7 @@ pub fn duplicate_case(pool: &DbPool, case_id: &str, actor: &str) -> Result<Optio
     Ok(Some(new_id))
 }
 
-/// How many run items reference the case — a referenced case cannot be
+/// How many run items reference the case - a referenced case cannot be
 /// deleted (deprecate instead), running snapshots must stay resolvable.
 pub fn case_run_item_refs(pool: &DbPool, case_id: &str) -> Result<u32> {
     let conn = pool.read().map_err(read_err)?;
@@ -612,7 +612,7 @@ pub fn delete_case(pool: &DbPool, case_id: &str) -> Result<bool> {
 }
 
 // =============================================================================
-// CSV import — `title;priority;preconditions;steps;test_data;tags`,
+// CSV import - `title;priority;preconditions;steps;test_data;tags`,
 // steps encoded `action=>expected||action=>expected`.
 // =============================================================================
 
@@ -868,7 +868,7 @@ pub fn suite_case_rows(pool: &DbPool, suite_id: &str) -> Result<Vec<SuiteCaseRow
 }
 
 /// Creates or updates a suite; `case_ids` order defines member positions.
-/// Every case must exist and be visible (not pending) — an unknown id fails
+/// Every case must exist and be visible (not pending) - an unknown id fails
 /// the whole save. UNIQUE COLLATE NOCASE clashes bubble up with "UNIQUE" in
 /// the message (dispatcher maps them to BadRequest).
 pub fn save_suite(

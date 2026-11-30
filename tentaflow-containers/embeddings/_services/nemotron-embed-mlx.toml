@@ -1,4 +1,4 @@
-# Manifest serwisu NVIDIA Llama-Nemotron Embed (MLX) — wbudowany silnik
+# Manifest serwisu NVIDIA Llama-Nemotron Embed (MLX) - wbudowany silnik
 # embeddingow dla Apple Silicon (macOS/iOS). Runtime embedded przez MLX; brak
 # kontekstu docker / python-bundle. Wariant CUDA/ROCm ma osobny silnik
 # `nemotron-embed` (vLLM) w nemotron-embed.toml.
@@ -25,7 +25,7 @@ platforms = ["macos", "ios"]
 runtime = "embedded"
 feature_flag = "inference-mlx"
 
-# Brak presetu mlx-community dla tego modelu — laduje zrodlo NVIDIA, runtime
+# Brak presetu mlx-community dla tego modelu - laduje zrodlo NVIDIA, runtime
 # (mlx-embeddings) konwertuje wagi do MLX przy pierwszym zaladowaniu.
 [[model_preset]]
 id = "llama-nemotron-embed-1b-v2-mlx"

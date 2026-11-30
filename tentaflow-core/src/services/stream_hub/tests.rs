@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/stream_hub/tests.rs — round-trip + lifecycle coverage
+// File: services/stream_hub/tests.rs - round-trip + lifecycle coverage
 // =============================================================================
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -270,7 +270,7 @@ async fn terminal_source_fails_subscribe_cleanly() {
 /// while a default (`false`) source reuses the value cached at creation. This
 /// proves the late-joiner fix for latest-wins self-describing streams (LiDAR):
 /// the first subscriber caches one init, the current init then changes, and a
-/// SECOND subscriber receives the NEW init — not the stale cached one. The
+/// SECOND subscriber receives the NEW init - not the stale cached one. The
 /// control source with default `dynamic_init` keeps the cache-once behavior so
 /// camera fMP4 is unaffected.
 #[tokio::test]
@@ -332,7 +332,7 @@ async fn dynamic_init_serves_fresh_init_to_late_joiner() {
     *dyn_init.lock().unwrap() = Some(Bytes::from_static(b"FRAME1"));
 
     // Late joiner: must get the CURRENT frame via a fresh init, not the stale
-    // cached None — proving dynamic_init re-fetches per subscriber.
+    // cached None - proving dynamic_init re-fetches per subscriber.
     let h2 = hub.subscribe(dyn_id).await.unwrap();
     assert_eq!(
         h2.init_segment.as_deref(),
@@ -385,7 +385,7 @@ async fn dynamic_init_serves_fresh_init_to_late_joiner() {
 /// the per-subscriber `init_segment().await`, and the `SubscriberToken` is
 /// constructed in the same step (before the await). If the subscribe future is
 /// dropped mid-await (client disconnect / caller timeout), the token's Drop
-/// still runs and returns the counter to 0 — no leaked refcount keeping the
+/// still runs and returns the counter to 0 - no leaked refcount keeping the
 /// source alive forever. The first call (creation init) is fast so the source
 /// becomes active; every later per-subscriber fetch is slow, suspending the
 /// future exactly inside the increment→await window.

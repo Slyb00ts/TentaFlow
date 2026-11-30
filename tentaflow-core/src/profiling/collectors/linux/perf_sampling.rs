@@ -1,6 +1,6 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 // =============================================================================
-// File: collectors/linux/perf_sampling.rs — `perf record -F 99 -g` based CPU
+// File: collectors/linux/perf_sampling.rs - `perf record -F 99 -g` based CPU
 // stack sampling collector. Generuje TimelineEvent::CpuSample z stack_id
 // wskazujacym na ProfileReportV2.frames + ProfileReportV2.stacks.
 // Odblokowuje mockup #06 (CPU Flamegraph) + sekcje "Top symbols" w mockup #07.
@@ -33,7 +33,7 @@ use crate::profiling::collectors::{
 const COLLECTOR_ID: &str = "linux.perf.cpu_sampling";
 const PERF_DATA_FILENAME: &str = "perf.data";
 
-/// CPU stack sampling collector — wraps perf record.
+/// CPU stack sampling collector - wraps perf record.
 pub struct LinuxPerfSamplingCollector {
     capability: CollectorCapability,
     id: String,
@@ -53,7 +53,7 @@ impl LinuxPerfSamplingCollector {
                 ),
                 vendor: None,
                 description:
-                    "Stack-trace sampling 99 Hz (perf record -F 99 -g) — flamegraph + hot symbols.",
+                    "Stack-trace sampling 99 Hz (perf record -F 99 -g) - flamegraph + hot symbols.",
             },
             id: COLLECTOR_ID.to_string(),
         }
@@ -107,7 +107,7 @@ impl ProfileCollector for LinuxPerfSamplingCollector {
             // 3) /proc/sys/kernel/perf_event_paranoid -> wskaznik czy uda sie
             // -a (system-wide). Jesli >= 3, perf record -a sie nie uda; padamy
             // do trybu --pid wlasnym procesem ktorego paranoid >=3 nadal blokuje.
-            // Probe nadal zwraca Available — start() ma fallback.
+            // Probe nadal zwraca Available - start() ma fallback.
             ProbeResult::Available { version }
         }
         #[cfg(not(target_os = "linux"))]
@@ -267,7 +267,7 @@ impl RunningCollector for LinuxPerfSamplingRunning {
     }
 }
 
-/// Parser — wola `perf script -i perf.data` i parsuje linie callchain.
+/// Parser - wola `perf script -i perf.data` i parsuje linie callchain.
 pub struct LinuxPerfSamplingParser;
 
 impl CollectorParser for LinuxPerfSamplingParser {
@@ -408,7 +408,7 @@ fn parse_perf_script(
 /// "tentaflow 14872/14872 [001] 12345.678901: cycles:" -> (tid, cpu, t_ns).
 fn parse_header(line: &str) -> Option<(u32, u16, u64)> {
     let mut it = line.split_ascii_whitespace();
-    // skip comm (may have multiple words for kernel threads — heuristic: token
+    // skip comm (may have multiple words for kernel threads - heuristic: token
     // containing '/' is pid/tid; before that = comm).
     let mut tid: Option<u32> = None;
     let mut cpu: Option<u16> = None;

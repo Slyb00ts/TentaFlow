@@ -1,8 +1,8 @@
-// ============ File: services/role_catalog/mod.rs — administrowalny katalog rol biznesowych ============
+// ============ File: services/role_catalog/mod.rs - administrowalny katalog rol biznesowych ============
 //
 // Katalog rol funkcjonalnych w organizacji (Handlowiec / PM techniczny /
 // Architekt / Decydent klienta itp.). Rola opisuje KIM ktos jest (atrybuty
-// strukturalne), nie CO MOZE ROBIC (akcje per addon — te zyja jako reguly
+// strukturalne), nie CO MOZE ROBIC (akcje per addon - te zyja jako reguly
 // w P2 Permissions). Multi-tenant per `org_id`. Pelen i18n od dnia 1
 // (name_translations + description_translations jako JSON). Lista wspieranych
 // jezykow per-org zyje w `platform_locales` (migracja v40).
@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 /// Whitelist nazw ikon dozwolonych dla `role_catalog.icon`. Obejmuje pelen
 /// zestaw uzywany przez seed migracji v41 plus rezerwowane nazwy dla
-/// kolejnych iteracji UI. Lista jest celowo zamknieta — nieznane nazwy
+/// kolejnych iteracji UI. Lista jest celowo zamknieta - nieznane nazwy
 /// blokowane sa w warstwie walidacji aby ikona nie wyciekla w UI jako
 /// nieistniejacy glyph.
 pub const ALLOWED_ICONS: &[&str] = &[

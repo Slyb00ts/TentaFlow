@@ -1,4 +1,4 @@
-// ===== File: lib/correlation.js — correlation id helpers shared by Events, TentaBus and Flows (TB-02.4) =====
+// ===== File: lib/correlation.js - correlation id helpers shared by Events, TentaBus and Flows (TB-02.4) =====
 //
 // Pure functions: how a correlation id is shortened for a table, which
 // address each screen is reached by, and where the record that triggered a

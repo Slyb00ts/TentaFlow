@@ -1,9 +1,9 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/document_router.rs
-// Opis: DocumentRouterNodeAdapter — klasyfikuje plik wejściowy (mime +
+// Opis: DocumentRouterNodeAdapter - klasyfikuje plik wejściowy (mime +
 //       magic-bytes) i routuje envelope na DOKŁADNIE jeden port wyjściowy
 //       (pdf/xlsx/docx/pptx/image/text/unknown). Wzór routingu jak condition.rs
-//       (override active_output_ports). Bez modelu — czysta klasyfikacja.
+//       (override active_output_ports). Bez modelu - czysta klasyfikacja.
 // =============================================================================
 
 use anyhow::{anyhow, Result};
@@ -17,7 +17,7 @@ use crate::services::document::extract::{classify_source, SourceKind};
 
 const NODE_TYPE: &str = "document_router";
 
-/// Klucz meta, pod którym router zapisuje wybrany port — czytany przez
+/// Klucz meta, pod którym router zapisuje wybrany port - czytany przez
 /// `active_output_ports` (jedno źródło prawdy, brak ponownej klasyfikacji).
 const ROUTE_META_KEY: &str = "document_route";
 
@@ -104,7 +104,7 @@ impl NodeAdapter for DocumentRouterNodeAdapter {
         let kind = classify_source(&mime, &bytes);
         let port = kind.router_port();
 
-        // Passthrough envelope — router NIE zmienia payloadu, tylko wybiera port.
+        // Passthrough envelope - router NIE zmienia payloadu, tylko wybiera port.
         // Wybór trafia w meta, skąd `active_output_ports` go odczyta (lustro
         // condition.rs::condition_result). Dopisujemy też rozpoznany mime, by
         // węzły downstream nie musiały zgadywać.
@@ -116,7 +116,7 @@ impl NodeAdapter for DocumentRouterNodeAdapter {
         Ok(out)
     }
 
-    /// Bramkowanie: aktywuje DOKŁADNIE jeden port — ten zapisany w
+    /// Bramkowanie: aktywuje DOKŁADNIE jeden port - ten zapisany w
     /// `meta.document_route.port` przez `execute`. Brak wpisu (envelope
     /// przepuszczony inaczej) → `unknown`, by gałęzie typowane nie odpaliły się
     /// błędnie.

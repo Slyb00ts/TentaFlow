@@ -2,7 +2,7 @@
 // File: modules/agent-accounts-i18n.test.js
 // Description: Every string the agent-account screens render has to exist in
 // all five locales with the same interpolation placeholders, and every key the
-// three modules ask for has to exist at all — a missing key surfaces as a raw
+// three modules ask for has to exist at all - a missing key surfaces as a raw
 // `agent_accounts.foo` in the table header, which no key-count check catches.
 // The `agents.*` keys of the G01 section and the one `my_accounts` heading are
 // verified the same way, one by one.
@@ -47,7 +47,7 @@ const SINGLE_KEYS = [
 ];
 
 // Keys that print a number followed by the thing it counts. Every one of their
-// variables has to carry its own plural selector — a fixed noun after a count
+// variables has to carry its own plural selector - a fixed noun after a count
 // prints "1 kont" or "1 compartidas" in whatever language inflects it, which is
 // exactly how the account footer shipped its first version.
 const COUNTER_KEYS = [
@@ -149,7 +149,7 @@ test('every key the agent-account modules render exists in every locale', () => 
 // message KEY, not a sentence: the dashboard renders it in the operator's
 // language. A key that only exists in the Rust source prints as
 // `agent_accounts.login.failed` on the screen, which is the same defect as a
-// missing translation and is caught by nothing else — the Rust side never reads
+// missing translation and is caught by nothing else - the Rust side never reads
 // the bundles.
 function rustSources(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {

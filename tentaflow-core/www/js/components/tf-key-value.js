@@ -1,6 +1,6 @@
 // =============================================================================
 // File: tf-key-value.js
-// Description: <tf-key-value> — key-value display table. Set .entries to an
+// Description: <tf-key-value> - key-value display table. Set .entries to an
 //              array of {key, value, chip?, chipTone?} to render rows.
 //              Entries may carry keyNode/valueNode DOM nodes instead of the
 //              key/value strings for caller-managed (e.g. reactive) cells.

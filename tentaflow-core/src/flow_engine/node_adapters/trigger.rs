@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: flow_engine/node_adapters/trigger.rs
-// Opis: TriggerNodeAdapter — punkt wejścia flow. Brak input edge'a; bierze
+// Opis: TriggerNodeAdapter - punkt wejścia flow. Brak input edge'a; bierze
 //       envelope z `ctx.initial_envelope` (seed dostarczony przez routing
 //       przed `execute_blocking`/`execute_streaming`). Plan v4.2 D2.
 // =============================================================================
@@ -38,7 +38,7 @@ impl Default for TriggerNodeAdapter {
 // swoja czesc.
 //
 // `other` to kanał dla plików ktore nie sa native media (PDF, DOCX, XLSX,
-// ZIP itp.) — adapter konsumujacy musi czytac `FlowValue::Other.mime`.
+// ZIP itp.) - adapter konsumujacy musi czytac `FlowValue::Other.mime`.
 
 #[async_trait]
 impl NodeAdapter for TriggerNodeAdapter {
@@ -67,7 +67,7 @@ impl NodeAdapter for TriggerNodeAdapter {
         inputs: &[NodeInput],
         ctx: &ExecutionContext,
     ) -> Result<FlowEnvelope> {
-        // Trigger jest źródłem flow — nie powinien dostać input edge'a.
+        // Trigger jest źródłem flow - nie powinien dostać input edge'a.
         // Validation w stage 1c (compile) odrzuca flow z trigger-with-input,
         // tu defensywne bail.
         if !inputs.is_empty() {
@@ -80,12 +80,12 @@ impl NodeAdapter for TriggerNodeAdapter {
     }
 
     /// Bramkowanie gałęzi po modalności (§3.11 A): aktywne są tylko porty
-    /// odpowiadające modalnościom obecnym w envelope — payload + artefakty
+    /// odpowiadające modalnościom obecnym w envelope - payload + artefakty
     /// `input_*` (multimodalny seed: pierwsze wejście → payload, kolejne →
     /// artefakty `input_{n}`, patrz `flow_envelope_from_inputs`). Payload Text
     /// nie aktywuje gałęzi `audio` (STT), payload Audio nie aktywuje gałęzi
     /// `text` itd. Envelope bez żadnej modalności (Empty seed, np. synthetic
-    /// flow bez payloadu) nie bramkuje — `None` = wszystkie porty aktywne.
+    /// flow bez payloadu) nie bramkuje - `None` = wszystkie porty aktywne.
     fn active_output_ports(
         &self,
         _node: &FlowNode,
@@ -112,7 +112,7 @@ impl NodeAdapter for TriggerNodeAdapter {
 
 /// Mapuje wariant `FlowValue` na nazwę output portu triggera. `Json` idzie
 /// kanałem `text` (structured data konsumowane przez gałęzie tekstowe, nie
-/// plikowe). `Empty` nie niesie modalności — brak portu.
+/// plikowe). `Empty` nie niesie modalności - brak portu.
 fn modality_port(value: &FlowValue) -> Option<&'static str> {
     match value {
         FlowValue::Empty => None,

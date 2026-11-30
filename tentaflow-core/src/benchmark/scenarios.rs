@@ -1,4 +1,4 @@
-// ===== File: benchmark/scenarios.rs — the four benchmark scenarios: latency, throughput sweep, context sweep, sustained load =====
+// ===== File: benchmark/scenarios.rs - the four benchmark scenarios: latency, throughput sweep, context sweep, sustained load =====
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -32,11 +32,11 @@ fn cancelled(cancel: &AtomicBool) -> bool {
     cancel.load(Ordering::Relaxed)
 }
 
-/// Czeka na workery, ale ABORTUJE je gdy tylko `cancel` sie zapali — inaczej
+/// Czeka na workery, ale ABORTUJE je gdy tylko `cancel` sie zapali - inaczej
 /// wiszacy in-flight request (np. c=64 przy nasyconym GPU) trzyma Stop przez
 /// caly `request_timeout` (do 120 s * per_worker). Watcher-task pollowa cancel co
 /// 150 ms i ubija wszystkie handle, wiec Stop jest responsywny nawet w srodku
-/// requestu. Zwraca surowe `Result` per worker — kazdy scenariusz sam decyduje
+/// requestu. Zwraca surowe `Result` per worker - kazdy scenariusz sam decyduje
 /// co zrobic z aborted (JoinError::is_cancelled) vs realnym panic.
 async fn join_workers_cancellable<T: Send + 'static>(
     handles: Vec<tokio::task::JoinHandle<T>>,
@@ -63,7 +63,7 @@ async fn join_workers_cancellable<T: Send + 'static>(
 }
 
 /// Single-request latency: one uncounted warmup, then N sequential repeats.
-/// Sequential on purpose — this scenario measures uncontended latency.
+/// Sequential on purpose - this scenario measures uncontended latency.
 pub async fn run_latency(
     client: &BenchClient,
     target: &TargetSpec,
@@ -132,7 +132,7 @@ pub async fn run_throughput(
         for r in join_workers_cancellable(handles, cancel).await {
             match r {
                 Ok(worker_samples) => samples.extend(worker_samples),
-                // Aborted przez Stop — pomijamy (nie liczymy jako blad).
+                // Aborted przez Stop - pomijamy (nie liczymy jako blad).
                 Err(e) if e.is_cancelled() => {}
                 Err(e) => samples.push(RequestSample::failed(0.0, format!("worker join: {e}"))),
             }
@@ -247,7 +247,7 @@ pub async fn run_sustained(
                     per_minute.entry(minute).or_default().push(sample);
                 }
             }
-            // Aborted przez Stop — pomijamy.
+            // Aborted przez Stop - pomijamy.
             Err(e) if e.is_cancelled() => {}
             Err(e) => {
                 per_minute

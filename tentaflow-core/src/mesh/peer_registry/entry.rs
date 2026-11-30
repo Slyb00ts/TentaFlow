@@ -1,4 +1,4 @@
-// === File: peer_registry/entry.rs — peer entry data types and trust/role enums ===
+// === File: peer_registry/entry.rs - peer entry data types and trust/role enums ===
 
 use smallvec::SmallVec;
 use std::net::SocketAddr;
@@ -115,7 +115,7 @@ pub struct PeerContainerInfo {
 /// registry.
 pub struct PeerEntry {
     pub node_id: NodeId,
-    /// Long-term identity public key for this peer (raw bytes — typically
+    /// Long-term identity public key for this peer (raw bytes - typically
     /// 32B Ed25519 or 64B Ed25519+X25519). `None` until learned via pairing
     /// confirmation, hello frame, or hydrate-from-db. Required for the
     /// persistence writer to emit `UpsertEntry` (peer_persisted.pubkey is

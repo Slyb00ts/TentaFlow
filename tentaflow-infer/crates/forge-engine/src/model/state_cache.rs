@@ -1,14 +1,14 @@
-// ===== File: model/state_cache.rs — pula stanow DeltaNet i cache checkpointow =====
+// ===== File: model/state_cache.rs - pula stanow DeltaNet i cache checkpointow =====
 //
 // Sekwencja hybrydowa niesie stan rekurencyjny, ktorego stronicowany KV nie
 // opisuje: okno splotu i macierz stanu kazdej warstwy DeltaNet. Zyje on w
 // slotach puli, po jednym na sekwencje. Prefiks wspoldzielony potrzebuje tego
-// samego slotu w drugiej roli — jako CHECKPOINT pozycji, w ktorej konczy sie
-// wspoldzielony prefiks — wiec obie role biora z JEDNEJ puli. Dzieki temu nie
+// samego slotu w drugiej roli - jako CHECKPOINT pozycji, w ktorej konczy sie
+// wspoldzielony prefiks - wiec obie role biora z JEDNEJ puli. Dzieki temu nie
 // ma proporcji do strojenia: rosnaca wspolbieznosc odbiera sloty cache'owi.
 use super::*;
 
-/// Sloty, jakie pula odda pod checkpointy prefiksu — ponad te, które trzymają
+/// Sloty, jakie pula odda pod checkpointy prefiksu - ponad te, które trzymają
 /// żywe sekwencje.
 ///
 /// To jest CAŁY budżet cache'u i celowo nie jest pokrętłem. Podział pamięci
@@ -20,7 +20,7 @@ pub(crate) const HYBRID_STATE_CACHE_SLOTS: usize = 16;
 
 /// Co ile tokenów prefill zatrzymuje się, żeby utrwalić stan.
 ///
-/// Checkpoint na końcu promptu obsługuje POWTÓRZENIE tego promptu — kolejną turę
+/// Checkpoint na końcu promptu obsługuje POWTÓRZENIE tego promptu - kolejną turę
 /// rozmowy. Nie obsługuje żądania, które dzieli prompt systemowy i kończy się
 /// innym pytaniem, bo tam rozjazd wypada PRZED tym checkpointem. Dlatego stoją
 /// też pośrednie, a ich cena to krótsze chunki prefillu.
@@ -74,7 +74,7 @@ pub(crate) struct HybridStatePool {
     pub(crate) quarantined_mtp_kv: Vec<KvCache>,
     /// Sloty, jakie pula odda pod checkpointy prefiksu. Zero = cache wyłączony.
     cache_limit: usize,
-    /// Sloty trzymane teraz w tej roli — ani wolne, ani wydzierżawione.
+    /// Sloty trzymane teraz w tej roli - ani wolne, ani wydzierżawione.
     cached: usize,
 }
 
@@ -184,7 +184,7 @@ impl HybridStatePool {
     pub(crate) fn ensure_capacity(&mut self, slots: usize) -> Result<()> {
         self.ensure_healthy()?;
         // Sloty trzymane pod checkpointy nie liczą się do pojemności żywych
-        // sekwencji — preflight ma zapewnić miejsce na `slots` lease'ów, a nie
+        // sekwencji - preflight ma zapewnić miejsce na `slots` lease'ów, a nie
         // na `slots` slotów w ogóle.
         let additional = slots.saturating_sub(self.slots.len() - self.cached);
         if additional == 0 {
@@ -391,7 +391,7 @@ impl HybridStatePool {
                 )?;
             }
             // Stan draftu MTP należy do TEGO SAMEGO slotu, więc czyści się z
-            // nim razem. Wcześniej kasował go prefill przy pozycji zerowej —
+            // nim razem. Wcześniej kasował go prefill przy pozycji zerowej -
             // sekwencja zaczynająca od pożyczonego prefiksu nigdy tam nie
             // trafia i odziedziczyłaby cudze strony draftu.
             if let (Some(state), Some(kv)) = (slot.mtp.as_mut(), self.mtp_kv.as_mut()) {
@@ -784,7 +784,7 @@ impl Model {
     /// Prefill hybrydy, który po drodze utrwala stan rekurencyjny.
     ///
     /// Prefiks wspoldzielony jest całostronicowy, więc checkpoint musi stanąć
-    /// dokładnie na granicy strony — inaczej strony i stan opisywałyby dwie
+    /// dokładnie na granicy strony - inaczej strony i stan opisywałyby dwie
     /// różne pozycje. Chunk, który taką granicę przekracza, jest w niej dzielony.
     pub(crate) fn prefill_hybrid_checkpointed(
         &mut self,
@@ -809,7 +809,7 @@ impl Model {
     ///
     /// Zapis idzie PO przebiegu, nie przed: rollback layer-major przywraca
     /// `tokens`/`prefilled_len` do wartości sprzed chunka, a te wartości bierze
-    /// przy wejściu — dopisanie wcześniej zapisałoby tokeny, których nieudany
+    /// przy wejściu - dopisanie wcześniej zapisałoby tokeny, których nieudany
     /// chunk nigdy nie policzył.
     fn prefill_hybrid_recorded(&mut self, seq: &mut SeqKv, tokens: &[u32]) -> Result<Vec<f32>> {
         let logits = self.prefill_hybrid(seq, tokens)?;
@@ -849,7 +849,7 @@ impl Model {
     /// Przesuwa TOCZĄCY SIĘ checkpoint dekodowania na bieżącą granicę strony.
     ///
     /// Wygenerowana odpowiedź jest prefiksem następnej tury, ale strony hybrydy
-    /// są osiągalne wyłącznie z checkpointu — bez tego cała odpowiedź byłaby
+    /// są osiągalne wyłącznie z checkpointu - bez tego cała odpowiedź byłaby
     /// dla drzewa niewidoczna. Slot jest JEDEN na sekwencję i nadpisywany co
     /// stronę, więc długi dekod nie zjada puli; kopia D2D co 32 tokeny to
     /// ułamek kroku dekodowania.
@@ -877,7 +877,7 @@ impl Model {
             return Ok(());
         }
         // Slot wychodzi ze śledzenia na czas zapisu, żeby nieudany zrzut wracał
-        // do puli dokładnie raz — i przy pierwszym checkpoincie, i przy każdym
+        // do puli dokładnie raz - i przy pierwszym checkpoincie, i przy każdym
         // kolejnym nadpisaniu tego samego slotu.
         let slot = match seq.state_rolling.take() {
             Some((_, slot)) => slot,
@@ -976,7 +976,7 @@ mod tests {
         assert_eq!(hybrid_checkpoint_step(0, 4096, 4096), stride);
         // Cel promptu wygrywa, gdy wypada wcześniej niż kolejny stride.
         assert_eq!(hybrid_checkpoint_step(stride, stride + 96, 4096), 96);
-        // Za celem nie ma już czego dzielić — zostaje ogon strony.
+        // Za celem nie ma już czego dzielić - zostaje ogon strony.
         assert_eq!(hybrid_checkpoint_step(stride + 96, stride + 96, 17), 17);
         // Krok nigdy nie jest zerowy, nawet stojąc dokładnie na celu.
         assert_eq!(hybrid_checkpoint_step(stride, stride, 3), 3);

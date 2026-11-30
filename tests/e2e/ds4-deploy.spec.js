@@ -49,7 +49,7 @@ const BASE = 'https://127.0.0.1:8090';
     }
 
     await page.locator('#edw-deploy').click();
-    log('clicked Deploy — waiting for terminal state…');
+    log('clicked Deploy - waiting for terminal state…');
 
     // Wait up to 4 min for a success/fail signal in the progress modal.
     const deadline = Date.now() + 240000;

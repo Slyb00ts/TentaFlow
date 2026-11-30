@@ -96,4 +96,4 @@ for a in applied:
 for s in skipped:
     print(f"  = {s} (juz nalozone)")
 if not applied and not skipped:
-    raise SystemExit("nic nie zrobiono — zestaw jest pusty?")
+    raise SystemExit("nic nie zrobiono - zestaw jest pusty?")

@@ -1,5 +1,5 @@
 // =============================================================================
-// File: addon/event_publish.rs — pure-async EventBus publish (no WASM)
+// File: addon/event_publish.rs - pure-async EventBus publish (no WASM)
 // =============================================================================
 //
 // Process-wide handle to the live `EventBus` (the one owned by the core's
@@ -37,7 +37,7 @@ pub fn init_global(bus: Arc<EventBus>) {
 
 /// Returns the global bus or `None` if `init_global` was never called.
 /// Flow operators treat `None` as fatal-but-clean (operator returns
-/// Internal). The WASM host wrapper never reaches this — addons use the
+/// Internal). The WASM host wrapper never reaches this - addons use the
 /// bus carried inside their `AddonState`.
 pub fn global() -> Option<Arc<EventBus>> {
     GLOBAL_BUS.get().cloned()

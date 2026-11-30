@@ -1,6 +1,6 @@
 // =============================================================================
 // Plik: diagnostics.rs
-// Opis: Diagnostyka cyklu zycia mobile — odroznia cold start po suspendzie
+// Opis: Diagnostyka cyklu zycia mobile - odroznia cold start po suspendzie
 //       (iOS wznowil nasz proces) od cold starta po terminate (iOS zabil
 //       apke i zrobiono relaunch). Heartbeat zapisuje timestamp co 5s do
 //       last_alive.txt; przy starcie porownujemy czas plik-vs-teraz.
@@ -17,7 +17,7 @@ const HEARTBEAT_FILENAME: &str = "last_alive.txt";
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Prog w sekundach, ponizej ktorego uznajemy start za wake po suspendzie.
-/// iOS typowo suspenduje proces na minuty/dziesiatki minut — powyzej 30 min
+/// iOS typowo suspenduje proces na minuty/dziesiatki minut - powyzej 30 min
 /// praktycznie zawsze idzie terminate.
 const SUSPEND_THRESHOLD_SECS: i64 = 30 * 60;
 
@@ -63,12 +63,12 @@ pub fn diagnose_startup(data_dir: &Path) {
 pub fn spawn_heartbeat_task(data_dir: PathBuf, mut shutdown: watch::Receiver<bool>) {
     tokio::spawn(async move {
         let path = heartbeat_path(&data_dir);
-        // Pierwszy zapis od razu — zeby kolejny cold start po szybkim
+        // Pierwszy zapis od razu - zeby kolejny cold start po szybkim
         // terminate (np. crash w pierwszej sekundzie) tez sie policzyl.
         let _ = fs::write(&path, now_secs().to_string());
 
         let mut interval = tokio::time::interval(HEARTBEAT_INTERVAL);
-        interval.tick().await; // pierwszy tick jest natychmiastowy — konsumuj
+        interval.tick().await; // pierwszy tick jest natychmiastowy - konsumuj
 
         loop {
             tokio::select! {

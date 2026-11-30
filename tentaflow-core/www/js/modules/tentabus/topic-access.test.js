@@ -105,7 +105,7 @@ test('a row says who in plain words: the name, the kind, a group\'s size; an unk
   const row = subjectTableRow(rows[0]);
   assert.match(row.read, /tf-chip--outline ok">pozwolono</);
   assert.match(row.write, /tf-chip--outline err">zabroniono</);
-  assert.match(row.admin, />—</);
+  assert.match(row.admin, />-</);
 });
 
 // ---------------------------------------------------------------------------
@@ -120,7 +120,7 @@ test('Nadaj: one AclSet per right that is set, bans before allows; nothing for a
 });
 
 // The entries a sequence of AclSet requests leaves after each step, and the
-// rights they amount to — what the server holds if the sequence stops there.
+// rights they amount to - what the server holds if the sequence stops there.
 function replay(row, requests) {
   const state = { rights: { ...row.rights }, wildcard: row.wildcard };
   const after = [];
@@ -174,7 +174,7 @@ test('every change and every removal, stopped after any request, never grants mo
     assert.deepEqual(neverBroader(row, removal), { read: null, write: null, admin: null });
   }
   // The reviewed case: an every-right ban kept for reading while writing is
-  // allowed — the ban must not lapse before the per-right ban is written.
+  // allowed - the ban must not lapse before the per-right ban is written.
   const d = rows[0];
   const [first] = replay(d, buildAclRequests(INSTANCE, TOPIC, d, d, { read: 'deny', write: 'allow', admin: '' }));
   assert.equal(first.read, 'deny');
@@ -202,7 +202,7 @@ test('"Co się stanie" in the mockups\' words: a group grant, a changed right, a
     grantImpact({ subject: { subjectType: 'user', label: 'Tomasz Nowak' }, next: { read: 'allow', write: 'deny', admin: 'deny' }, topic: TOPIC }),
     [
       'Użytkownik „Tomasz Nowak” dostanie w topiku wyniki-badan: czytanie.',
-      'Zakaz dla „Tomasz Nowak”: zapis i administracja — wygrywa z rolą w organizacji i z pozwoleniem z grupy.',
+      'Zakaz dla „Tomasz Nowak”: zapis i administracja - wygrywa z rolą w organizacji i z pozwoleniem z grupy.',
     ],
   );
   assert.equal(
@@ -280,7 +280,7 @@ test('"Nadaj dostęp": groups without an entry, a stale answer ignored, the righ
   const select = win.querySelector('[data-role="subject"]');
   assert.equal(select.getAttribute('label'), 'Która grupa');
   assert.deepEqual([...select.querySelectorAll('select option')].map((o) => o.textContent), ['Wybierz…', 'Rejestracja (5 osób)', 'Pielęgniarki (9 osób)'], 'Księgowość already has an entry; the late user list never lands');
-  assert.equal(select.value, '', 'nobody is chosen for the administrator — not the first name of the list');
+  assert.equal(select.value, '', 'nobody is chosen for the administrator - not the first name of the list');
   assert.match(win.querySelector('[data-role="impact"]').textContent, /Wybierz, komu nadać dostęp/);
   assert.ok(win.querySelector('[data-act="save"]').hasAttribute('disabled'), 'with nobody chosen there is nothing to save');
   assert.equal(win.querySelector('[data-role="pick-note"]').textContent, 'Na liście są grupy, które nie mają jeszcze wpisu.');
@@ -426,7 +426,7 @@ test('the section for the server administrator: both cards, "Nadaj dostęp", "Wy
   assert.deepEqual([...actions.querySelectorAll('tf-button')].map((b) => b.textContent), ['Zmień', 'Usuń']);
   actions.querySelector('[data-act="remove"]').click();
   assert.deepEqual(moves.at(-1), { kind: 'access-remove', subject: 'group:g-ksiegowosc' });
-  assert.equal(norm(host.querySelector('[data-role="subjects-foot"]').textContent), '— nie ustawiono tutaj: decyduje rola w organizacji. „Zabroniono” wygrywa z „pozwolono” z grupy.');
+  assert.equal(norm(host.querySelector('[data-role="subjects-foot"]').textContent), '- nie ustawiono tutaj: decyduje rola w organizacji. „Zabroniono” wygrywa z „pozwolono” z grupy.');
   const keysTable = host.querySelector('[data-role="keys"]');
   assert.deepEqual([...keysTable.querySelectorAll('tf-column')].map((c) => c.getAttribute('label')), ['System', 'Prawa', 'Ostatnio użyty']);
   assert.equal(keysTable.rows.length, 3);
@@ -574,7 +574,7 @@ test('a key that no longer exists: shown as deleted with grey rights, never coun
   assert.equal(gone.gone, true);
   assert.deepEqual(gone.entries.sort(), ['*', 'read', 'write']);
   const row = keyTableRow(gone, NOW);
-  assert.equal(words(row.who), 'Klucz usunięty Klucza już nie ma — te prawa nic nie dają.');
+  assert.equal(words(row.who), 'Klucz usunięty Klucza już nie ma - te prawa nic nie dają.');
   assert.doesNotMatch(row.rights, /tf-chip--outline ok/, 'no green right for a key that cannot use it');
   assert.match(row.rights, /tf-chip--outline neutral/);
   assert.equal(accessCount({ acl: [...ACL, ...GONE], keys: KEYS }, { instanceId: INSTANCE, orgId: ORG }), 8, 'the badge leaves it out');

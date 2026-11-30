@@ -46,7 +46,7 @@ struct DynamicTool {
 }
 
 // =============================================================================
-// Entrypoint glue — wolane przez cienkie addony z ich extern "C" on_request
+// Entrypoint glue - wolane przez cienkie addony z ich extern "C" on_request
 // =============================================================================
 
 pub fn on_request_raw(
@@ -105,7 +105,7 @@ fn handle_add_server(brand: &Brand, params: &Value) -> Result<Value, String> {
         .ok_or("Parametr url jest wymagany")?
         .to_string();
     if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err("URL serwera MCP musi zaczynac sie od http:// albo https://".into());
+        return Err("URL serwera MCP musi zaczynać się od http:// albo https://".into());
     }
 
     let config = ServerConfig {
@@ -125,7 +125,7 @@ fn handle_add_server(brand: &Brand, params: &Value) -> Result<Value, String> {
         .filter(|t| !t.is_empty())
         .map(str::to_string);
 
-    // Najpierw weryfikacja handshakem — zapis dopiero po udanym initialize,
+    // Najpierw weryfikacja handshakem - zapis dopiero po udanym initialize,
     // zeby nie zostawiac martwych wpisow po literowce w URL/tokenie.
     let (session, server_info) = initialize(brand, &config, token.as_deref())?;
 
@@ -134,7 +134,7 @@ fn handle_add_server(brand: &Brand, params: &Value) -> Result<Value, String> {
     save_servers(&servers)?;
     if let Some(token) = &token {
         secret_set_value(&token_key(&name), token)
-            .map_err(|e| format!("Zapis tokenu nie powiodl sie: {}", e))?;
+            .map_err(|e| format!("Zapis tokenu nie powiódł się: {}", e))?;
     }
 
     let register = params
@@ -165,11 +165,11 @@ fn handle_remove_server(params: &Value) -> Result<Value, String> {
         return Err(format!("Serwer '{}' nie istnieje", name));
     }
     save_servers(&servers)?;
-    // SDK nie ma usuwania sekretow — nadpisujemy pustym stringiem.
+    // SDK nie ma usuwania sekretow - nadpisujemy pustym stringiem.
     let _ = secret_set_value(&token_key(&name), "");
 
     // Usun mapowania dynamicznych narzedzi tego serwera. Wpisy w globalnej
-    // tabeli narzedzi LLM znikaja dopiero przy reinstalacji addonu — do tego
+    // tabeli narzedzi LLM znikaja dopiero przy reinstalacji addonu - do tego
     // czasu wywolanie zwroci czytelny blad "serwer nie istnieje".
     let mut dyn_tools = load_dynamic_tools()?;
     let before = dyn_tools.len();
@@ -264,13 +264,13 @@ fn handle_call_tool(brand: &Brand, params: &Value) -> Result<Value, String> {
     }))
 }
 
-/// Dispatch dynamicznie zarejestrowanego narzedzia — LLM wola je pelna nazwa,
+/// Dispatch dynamicznie zarejestrowanego narzedzia - LLM wola je pelna nazwa,
 /// a parametry sa argumentami narzedzia MCP wprost.
 fn handle_dynamic_tool(brand: &Brand, tool_name: &str, params: &Value) -> Result<Value, String> {
     let dyn_tools = load_dynamic_tools()?;
     let target = dyn_tools
         .get(tool_name)
-        .ok_or_else(|| format!("Nieznane narzedzie: {}", tool_name))?;
+        .ok_or_else(|| format!("Nieznane narzędzie: {}", tool_name))?;
     let servers = load_servers()?;
     let config = servers
         .get(&target.server)
@@ -286,7 +286,7 @@ fn handle_dynamic_tool(brand: &Brand, tool_name: &str, params: &Value) -> Result
 }
 
 // =============================================================================
-// Klient MCP — JSON-RPC 2.0 przez Streamable HTTP
+// Klient MCP - JSON-RPC 2.0 przez Streamable HTTP
 // =============================================================================
 
 fn initialize(
@@ -307,7 +307,7 @@ fn initialize(
     let response = rpc_post(config, token, None, &payload)?;
     if response.status < 200 || response.status >= 300 {
         return Err(format!(
-            "MCP initialize: serwer zwrocil HTTP {} ({})",
+            "MCP initialize: serwer zwrócił HTTP {} ({})",
             response.status,
             truncate(&response.body, 300)
         ));
@@ -317,7 +317,7 @@ fn initialize(
     let result = unwrap_rpc_result(&message, "initialize")?;
 
     // Spec wymaga notyfikacji initialized przed normalnymi requestami.
-    // Brak odpowiedzi/4xx tolerujemy — czesc serwerow stateless ja ignoruje.
+    // Brak odpowiedzi/4xx tolerujemy - czesc serwerow stateless ja ignoruje.
     let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
     let _ = rpc_post(config, token, session.as_deref(), &initialized);
 
@@ -345,7 +345,7 @@ fn list_tools_remote(
         let response = rpc_post(config, token, session, &payload)?;
         if response.status < 200 || response.status >= 300 {
             return Err(format!(
-                "MCP tools/list: serwer zwrocil HTTP {} ({})",
+                "MCP tools/list: serwer zwrócił HTTP {} ({})",
                 response.status,
                 truncate(&response.body, 300)
             ));
@@ -384,7 +384,7 @@ fn call_tool_remote(
     let response = rpc_post(config, token, session.as_deref(), &payload)?;
     if response.status < 200 || response.status >= 300 {
         return Err(format!(
-            "MCP tools/call: serwer zwrocil HTTP {} ({})",
+            "MCP tools/call: serwer zwrócił HTTP {} ({})",
             response.status,
             truncate(&response.body, 300)
         ));
@@ -435,12 +435,12 @@ fn auth_value(header: &str, token: &str) -> String {
     }
 }
 
-/// Streamable HTTP zwraca albo czysty JSON, albo strumien SSE — wtedy
+/// Streamable HTTP zwraca albo czysty JSON, albo strumien SSE - wtedy
 /// odpowiedz JSON-RPC siedzi w liniach `data:`.
 fn parse_rpc_body(body: &str) -> Result<Value, String> {
     let trimmed = body.trim();
     if trimmed.is_empty() {
-        return Err("MCP: pusta odpowiedz serwera".into());
+        return Err("MCP: pusta odpowiedź serwera".into());
     }
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         return serde_json::from_str(trimmed)
@@ -470,12 +470,12 @@ fn unwrap_rpc_result(message: &Value, method: &str) -> Result<Value, String> {
     if let Some(err) = message.get("error") {
         let code = err.get("code").and_then(Value::as_i64).unwrap_or(0);
         let msg = err.get("message").and_then(Value::as_str).unwrap_or("");
-        return Err(format!("MCP {}: blad serwera {} {}", method, code, msg));
+        return Err(format!("MCP {}: błąd serwera {} {}", method, code, msg));
     }
     message
         .get("result")
         .cloned()
-        .ok_or_else(|| format!("MCP {}: odpowiedz bez pola result", method))
+        .ok_or_else(|| format!("MCP {}: odpowiedź bez pola result", method))
 }
 
 fn header_value(headers: &HashMap<String, String>, name: &str) -> Option<String> {
@@ -564,34 +564,34 @@ fn sanitize(value: &str) -> String {
 }
 
 // =============================================================================
-// Konfiguracja serwerow — KV store + secrets
+// Konfiguracja serwerow - KV store + secrets
 // =============================================================================
 
 fn load_servers() -> Result<HashMap<String, ServerConfig>, String> {
     match store_get(SERVERS_KEY)? {
         Some(raw) => serde_json::from_str(&raw)
-            .map_err(|e| format!("Uszkodzona konfiguracja serwerow: {}", e)),
+            .map_err(|e| format!("Uszkodzona konfiguracja serwerów: {}", e)),
         None => Ok(HashMap::new()),
     }
 }
 
 fn save_servers(servers: &HashMap<String, ServerConfig>) -> Result<(), String> {
     let raw = serde_json::to_string(servers)
-        .map_err(|e| format!("Serializacja konfiguracji serwerow: {}", e))?;
+        .map_err(|e| format!("Serializacja konfiguracji serwerów: {}", e))?;
     store_set(SERVERS_KEY, &raw)
 }
 
 fn load_dynamic_tools() -> Result<HashMap<String, DynamicTool>, String> {
     match store_get(DYN_TOOLS_KEY)? {
         Some(raw) => serde_json::from_str(&raw)
-            .map_err(|e| format!("Uszkodzona mapa dynamicznych narzedzi: {}", e)),
+            .map_err(|e| format!("Uszkodzona mapa dynamicznych narzędzi: {}", e)),
         None => Ok(HashMap::new()),
     }
 }
 
 fn save_dynamic_tools(tools: &HashMap<String, DynamicTool>) -> Result<(), String> {
     let raw = serde_json::to_string(tools)
-        .map_err(|e| format!("Serializacja mapy dynamicznych narzedzi: {}", e))?;
+        .map_err(|e| format!("Serializacja mapy dynamicznych narzędzi: {}", e))?;
     store_set(DYN_TOOLS_KEY, &raw)
 }
 
@@ -621,7 +621,7 @@ fn resolve_server(params: &Value) -> Result<(String, ServerConfig), String> {
         return Ok((name.to_string(), config));
     }
     match servers.len() {
-        0 => Err("Brak skonfigurowanych serwerow MCP — uzyj add_server".into()),
+        0 => Err("Brak skonfigurowanych serwerów MCP - użyj add_server".into()),
         1 => {
             let (name, config) = servers.into_iter().next().expect("len==1");
             Ok((name, config))
@@ -630,7 +630,7 @@ fn resolve_server(params: &Value) -> Result<(String, ServerConfig), String> {
             let mut names: Vec<&String> = servers.keys().collect();
             names.sort();
             Err(format!(
-                "Wiele serwerow MCP — podaj parametr server. Dostepne: {}",
+                "Wiele serwerów MCP - podaj parametr server. Dostępne: {}",
                 names
                     .iter()
                     .map(|s| s.as_str())

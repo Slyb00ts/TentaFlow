@@ -12,7 +12,7 @@ object NativeLib {
     }
 
     /**
-     * Uruchamia Rust core — Router, API server, mesh, inference. Context trafia do
+     * Uruchamia Rust core - Router, API server, mesh, inference. Context trafia do
      * ndk_context, z ktorego korzystaja biblioteki czytajace konfiguracje systemu.
      */
     external fun start(context: Context, dataDir: String)
@@ -29,7 +29,7 @@ object NativeLib {
     /**
      * Wpycha jedną zakodowaną KANONICZNĄ próbkę czujnika do hostowej kolejki; addon
      * `phone` opróżnia ją co tick do silnika fuzji (ESKF) + wspólnej mapy.
-     * @param kind 1=IMU, 2=GNSS, 3=BARO, 4=DEPTH(LidarFrame) — zgodne ze SENSOR_KIND_*.
+     * @param kind 1=IMU, 2=GNSS, 3=BARO, 4=DEPTH(LidarFrame) - zgodne ze SENSOR_KIND_*.
      * @param data kanoniczne bajty little-endian (layout z tentaflow-sdk-spec).
      */
     external fun pushSensor(kind: Int, data: ByteArray): Boolean

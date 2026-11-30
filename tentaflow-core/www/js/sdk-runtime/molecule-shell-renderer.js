@@ -2,7 +2,7 @@
 // File: sdk-runtime/molecule-shell-renderer.js
 // Description: Renderers for shell/empty molecule components: AppShell (0x0006),
 // LoginShell (0x0007), WizardShell (0x000B), EmptyState (0x0003),
-// ErrorBoundary (0x0008), WelcomeHero (0x0009) — chunk 3.3f.
+// ErrorBoundary (0x0008), WelcomeHero (0x0009) - chunk 3.3f.
 //
 // EmptyState renders the dashboard <tf-empty-state> web component; the
 // remaining entries are page-level structural shells without tf-* equivalents
@@ -64,7 +64,7 @@ function applyAttrBind(element, attrName, bindRef, ctx) {
 }
 
 // =============================================================================
-// AppShell (0x0006) — 5 fields
+// AppShell (0x0006) - 5 fields
 // =============================================================================
 
 export const APP_SHELL_TAG = 0x0006;
@@ -126,7 +126,7 @@ function renderAppShell(component, ctx) {
 }
 
 // =============================================================================
-// LoginShell (0x0007) — 5 fields
+// LoginShell (0x0007) - 5 fields
 // =============================================================================
 
 export const LOGIN_SHELL_TAG = 0x0007;
@@ -186,7 +186,7 @@ function renderLoginShell(component, ctx) {
 }
 
 // =============================================================================
-// WizardShell (0x000B) — 5 fields
+// WizardShell (0x000B) - 5 fields
 // =============================================================================
 
 export const WIZARD_SHELL_TAG = 0x000B;
@@ -224,7 +224,7 @@ function renderWizardShell(component, ctx) {
       if (step == null || typeof step !== 'object') continue;
       const stepEl = document.createElement('div');
       stepEl.classList.add('tf-wizard-shell__step');
-      // WizardStep is an inline struct — [key, value] pairs on the wire.
+      // WizardStep is an inline struct - [key, value] pairs on the wire.
       const stepIdRaw = ctx.readField(step, 0);
       stepEl.dataset.stepId = typeof stepIdRaw === 'string' ? stepIdRaw : '';
       if (ctx.readField(step, 2) === true) stepEl.classList.add('tf-wizard-shell__step--optional');
@@ -264,7 +264,7 @@ function renderWizardShell(component, ctx) {
   footer.setAttribute('data-slot-id', footerSlot);
   wrapper.appendChild(footer);
 
-  // State marker only — controls.css defines no cancellable modifier, so this
+  // State marker only - controls.css defines no cancellable modifier, so this
   // stays a data attribute instead of an unstyled class.
   if (cancellable) wrapper.setAttribute('data-cancellable', 'true');
 
@@ -272,7 +272,7 @@ function renderWizardShell(component, ctx) {
 }
 
 // =============================================================================
-// EmptyState (0x0003) — 6 fields, renders the dashboard <tf-empty-state>
+// EmptyState (0x0003) - 6 fields, renders the dashboard <tf-empty-state>
 // web component (icon goes in via slot="icon", CTA buttons as light-DOM
 // children that the component sweeps into its actions area).
 // =============================================================================
@@ -302,7 +302,7 @@ function renderEmptyState(component, ctx) {
   }
 
   const wrapper = document.createElement('tf-empty-state');
-  // 'default' carries no modifier — base component styling applies.
+  // 'default' carries no modifier - base component styling applies.
   if (variant !== 'default') {
     wrapper.classList.add(`tf-empty-state--variant-${variant}`);
   }
@@ -331,7 +331,7 @@ function renderEmptyState(component, ctx) {
 }
 
 // =============================================================================
-// ErrorBoundary (0x0008) — 5 fields
+// ErrorBoundary (0x0008) - 5 fields
 // =============================================================================
 
 export const ERROR_BOUNDARY_TAG = 0x0008;
@@ -402,7 +402,7 @@ function renderErrorBoundary(component, ctx) {
 }
 
 // =============================================================================
-// WelcomeHero (0x0009) — 7 fields (illustration + title + subtitle + features +
+// WelcomeHero (0x0009) - 7 fields (illustration + title + subtitle + features +
 // primary_action + secondary_action)
 // =============================================================================
 
@@ -454,7 +454,7 @@ function renderWelcomeHero(component, ctx) {
       const li = document.createElement('li');
       li.classList.add('tf-welcome-hero__feature');
 
-      // FeatureItem is an inline struct — decoded as [key, value] pairs,
+      // FeatureItem is an inline struct - decoded as [key, value] pairs,
       // read via ctx.readField like every other inline struct.
       const featIcon = ctx.readField(feat, 0);
       if (featIcon != null) {

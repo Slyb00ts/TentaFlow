@@ -1,5 +1,5 @@
 // =============================================================================
-// File: mapping.rs — submap sealing + pose-graph wiring (phase-0 chunk 0c).
+// File: mapping.rs - submap sealing + pose-graph wiring (phase-0 chunk 0c).
 // Purpose: turn the continuous LiDAR-odometry trajectory into the architecture's
 // shared state: as the active submap travels far enough it is SEALED into a frozen
 // `Submap`, added to the `Scene` with a pose-graph node (pose = its anchor) and an
@@ -18,7 +18,7 @@ use crate::pose::Pose;
 use crate::submap::{LocalPoint, SubmapBuilder, SubmapId};
 
 /// When to seal the active submap into a frozen one. Seal on EITHER enough travel,
-/// enough rotation, or enough accumulated points — whichever comes first.
+/// enough rotation, or enough accumulated points - whichever comes first.
 #[derive(Debug, Clone, Copy)]
 pub struct SealPolicy {
     pub max_travel_m: f64,
@@ -113,7 +113,7 @@ impl MappingFrontend {
         }
         self.current_pose = track.pose;
 
-        // Only accumulate geometry from a SUCCESSFULLY tracked scan — a rejected
+        // Only accumulate geometry from a SUCCESSFULLY tracked scan - a rejected
         // (degraded) scan must not pollute the frozen submap, mirroring the tracker
         // not folding it into the local map.
         if track.ok {
@@ -130,7 +130,7 @@ impl MappingFrontend {
     }
 
     /// Option B (UNIFIED_SLAM_ARCHITECTURE §15): adopt an EXTERNALLY supplied, trusted
-    /// pose (e.g. a Go2's own `sportmodestate` odometry) WITHOUT running ICP — for a
+    /// pose (e.g. a Go2's own `sportmodestate` odometry) WITHOUT running ICP - for a
     /// device that already self-localizes against its OWN fused map.
     ///
     /// It does NOT accumulate geometry: the device's `voxel_map_compressed` is its

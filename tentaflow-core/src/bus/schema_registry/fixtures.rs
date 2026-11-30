@@ -1,5 +1,5 @@
 // =============================================================================
-// File: bus/schema_registry/fixtures.rs — golden fixture loader for tests
+// File: bus/schema_registry/fixtures.rs - golden fixture loader for tests
 // =============================================================================
 // PLAN-F4-REST.md §B.10: per-format golden fixtures live under
 // `tests/fixtures/bus_schema_registry/<format>/`. A document named

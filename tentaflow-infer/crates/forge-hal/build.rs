@@ -45,7 +45,7 @@ fn main() {
 /// Shim Metala. Buduje się wyłącznie z cechą `metal` i wyłącznie na Apple,
 /// więc Linux i Windows kompilują forge-hal bez zmian.
 ///
-/// iOS potrzebuje jawnego celu i sysrootu SDK — bez nich clang zbudowałby
+/// iOS potrzebuje jawnego celu i sysrootu SDK - bez nich clang zbudowałby
 /// obiekt dla macOS, a linker odrzuciłby go dopiero na końcu, z komunikatem
 /// nie wskazującym na przyczynę.
 fn build_metal_shim() {

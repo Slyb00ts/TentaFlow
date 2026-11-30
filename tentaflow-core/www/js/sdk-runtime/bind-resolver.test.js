@@ -235,7 +235,7 @@ test('readBindSpec rejects bad shape', () => {
 });
 
 // ============================================================================
-// ValueFormat — wszystkie 10 wariantów
+// ValueFormat - wszystkie 10 wariantów
 // ============================================================================
 
 test('formatValue plain stringifies primitives', () => {
@@ -376,7 +376,7 @@ test('formatValue date short renders via Intl.DateTimeFormat', () => {
   // 2024-01-15T00:00:00Z
   const ts = Date.UTC(2024, 0, 15);
   const out = formatValue(ts, { kind: 'date', style: 'short' }, 'en-US');
-  // en-US short = "1/15/24" or "1/14/24" depending on TZ — sanity check
+  // en-US short = "1/15/24" or "1/14/24" depending on TZ - sanity check
   // that some digits + slash appear.
   assertContains(out, '24');
 });
@@ -501,7 +501,7 @@ function reportResults(target) {
   }
   lines.push('');
   lines.push(
-    `${pass}/${pass + fail} tests passed${fail ? ` — ${fail} FAILED` : ''}`
+    `${pass}/${pass + fail} tests passed${fail ? ` - ${fail} FAILED` : ''}`
   );
   const text = lines.join('\n');
   if (target) {

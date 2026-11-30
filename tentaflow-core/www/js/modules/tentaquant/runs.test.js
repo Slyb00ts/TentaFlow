@@ -1,10 +1,10 @@
 // =============================================================================
 // File: modules/tentaquant/runs.test.js
-// Description: Q08 — the run row as a model (tier, node, source, duration, the
+// Description: Q08 - the run row as a model (tier, node, source, duration, the
 // event line and who may act on it) and the table that draws it. The two halves
 // are separate on purpose: everything a row SAYS is a pure function of the
 // `RunInfo` the wire sent, so it is asserted without a DOM, and the view is
-// then checked for the mockup's contract — one toolbar, a scrollable table, a
+// then checked for the mockup's contract - one toolbar, a scrollable table, a
 // footer summary, an empty state and the actions a person is actually allowed.
 // =============================================================================
 
@@ -75,7 +75,7 @@ test('a failed run says WHAT failed, which is the point of the column', () => {
   assert.equal(runStatusTone('nonsense'), 'neutral');
 });
 
-test('every status wears a colour tf-chip actually paints — a failed run is RED', async () => {
+test('every status wears a colour tf-chip actually paints - a failed run is RED', async () => {
   await import('/js/components/tf-chip.js');
   const host = window.document.createElement('div');
   window.document.body.appendChild(host);
@@ -149,7 +149,7 @@ test('a row is two-line cells and never a raw uuid as a title', () => {
   assert.match(row.project, /notatnik · komórka c1abcdef/);
   // The target cell lands INSIDE the tf-table shadow root, which adopts
   // controls.css and nothing else, so the tier is a component and every class
-  // in the markup comes from that one sheet — never from tentaquant.css.
+  // in the markup comes from that one sheet - never from tentaquant.css.
   assert.match(row.target, /<tf-chip [^>]*label="T1 · Core"/);
   assert.match(row.target, /status="accent"/, 'the tier keeps the colour the mockup fixes for T1');
   assert.match(row.target, /tf-table__cell-row/);
@@ -163,8 +163,8 @@ test('a row is two-line cells and never a raw uuid as a title', () => {
 
 test('a row with nothing measured yet draws dashes, not zeros', () => {
   const row = runTableRow(run({ status: 'queued', endedAt: null, metrics: {} }), { nodes: NODES });
-  assert.equal(row.size, '—');
-  assert.equal(row.shots, '—');
+  assert.equal(row.size, '-');
+  assert.equal(row.shots, '-');
   assert.match(row.project, /bez projektu/, 'a run outside a project says so');
 });
 
@@ -320,7 +320,7 @@ test('a filter that hides the open run disposes its detail instead of leaking it
   host.querySelector('#tq-run-status').dispatchEvent(new window.CustomEvent('change', {
     bubbles: true, detail: { value: 'failed' },
   }));
-  // The row is gone from the table, so the panel it lived in is gone too — and
+  // The row is gone from the table, so the panel it lived in is gone too - and
   // with it the subscription it was holding.
   assert.equal(host.querySelector('#tq-run-detail').innerHTML, '');
   assert.equal(screen.disposals, 1, 'the view that is no longer on screen was stopped');

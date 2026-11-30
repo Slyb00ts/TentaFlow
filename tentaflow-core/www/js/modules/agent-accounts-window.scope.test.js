@@ -4,7 +4,7 @@
 //       is runtime state and does NOT replicate: `dispatch/provider_account.rs`
 //       answers with the rows THIS node holds. For an account homed elsewhere
 //       that subset used to be rendered under the account's own heading with an
-//       empty table reading "Brak aktywnych sesji." — a statement about a
+//       empty table reading "Brak aktywnych sesji." - a statement about a
 //       machine this node cannot see, and §H.4 of the technical design requires
 //       "brak danych" when that node is offline instead.
 //
@@ -22,7 +22,7 @@
 //         the tab's own row-click listener, then the DOM the window built. The
 //         tab really runs its load path (it asks `AgentAccounts.runtimeNodes`
 //         and keeps the answer; `AgentAccounts` is the transport boundary),
-//         and the row PAYLOAD is covered and not merely the call argument — the
+//         and the row PAYLOAD is covered and not merely the call argument - the
 //         `AgentAccounts.get` stub answers only the id the row carries, so
 //         dropping `_accountId: account.account_id` from `paintAccounts` fails
 //         both cases with "the click on the tab's own row must open the account
@@ -37,7 +37,7 @@
 //         account is then claimed to live here). Neither drift can bring the
 //         false wording back: "Brak aktywnych sesji." is now reachable from ONE
 //         branch, an account homed HERE or never homed at all, and both cases are
-//         asserted below — including the fifth state, where a home was recorded
+//         asserted below - including the fifth state, where a home was recorded
 //         and then deleted from the registry (`home_lost_node_id`), which reads
 //         "Brak danych." and names the node that left.
 //       - the pane's `empty-message`, the scoped caveat and the node marker:
@@ -128,7 +128,7 @@ const matrix = (homeId, { online = true, includeHome = true } = {}) => [
 ];
 
 // ---------------------------------------------------------------------------
-// localNodeIdOf — the matrix mark is the only thing that names this machine
+// localNodeIdOf - the matrix mark is the only thing that names this machine
 // ---------------------------------------------------------------------------
 
 const localId = (nodes) => localNodeIdOf(nodes);
@@ -145,7 +145,7 @@ test('localNodeIdOf: the camelCase payload spelling is read too', () => {
 });
 
 // ---------------------------------------------------------------------------
-// sessionScopePresentation — one rendering per scope the window can prove
+// sessionScopePresentation - one rendering per scope the window can prove
 // ---------------------------------------------------------------------------
 
 const scope = (account, sessionCount, runtimeNodes) => sessionScopePresentation({
@@ -207,7 +207,7 @@ test('a home node that does not answer is "brak danych", not an empty list', () 
 
 test('a window with no matrix at hand calls the scope unknown, not "homed here"', () => {
   // The row for the home node is there and online, so the ONLY thing missing is
-  // the mark naming this machine — which is not enough to call the account
+  // the mark naming this machine - which is not enough to call the account
   // remote either.
   const nodes = [{ nodeId: REMOTE, nodeName: REMOTE, isLocal: false, online: true }];
   const view = scope({ homeNodeId: REMOTE, homeNodeName: REMOTE }, 0, nodes);
@@ -221,7 +221,7 @@ test('a window with no matrix at hand calls the scope unknown, not "homed here"'
 test('a home that was DELETED from the registry is its own state, not "no home"', () => {
   // `forget_node_tx` NULLs the home and records which node it was in
   // `home_lost_node_id`. The node left the registry over expired trust, not
-  // because it stopped, so its sessions may still be running — and the empty
+  // because it stopped, so its sessions may still be running - and the empty
   // cell must not claim there are none.
   const view = scope({ homeNodeId: null, homeLostNodeId: REMOTE_ID }, 0, matrix(REMOTE_ID));
   assert.equal(view.scope, 'lost');
@@ -231,7 +231,7 @@ test('a home that was DELETED from the registry is its own state, not "no home"'
   assert.equal(
     view.note,
     fill(pl.sessions_home_lost, { node: 'a3f1c07d' }),
-    'the note names the deleted node by its short id — nothing can resolve a name for it — and says what restores a home',
+    'the note names the deleted node by its short id - nothing can resolve a name for it - and says what restores a home',
   );
 
   // The marker is written and cleared with the home it belongs to, so it is read
@@ -270,7 +270,7 @@ test('the lost-home state is NOT what an account that never had a home renders',
 // The call sites: what `openAccountWindow` actually renders
 //
 // These are the assertions that fail when the wiring is unpicked, because the
-// rendering is read back out of the DOM the shipped window built — replacing
+// rendering is read back out of the DOM the shipped window built - replacing
 // `AgentAccounts.get` with a fixed answer is the only thing stubbed.
 // ---------------------------------------------------------------------------
 
@@ -293,13 +293,13 @@ function answer({
       homeNodeId: homeNodeId,
       homeNodeName: homeNodeName,
       // What `forget_node_tx` writes when the home's node is deleted: the id of
-      // the node that WAS the home, with no name beside it — a deleted node has
+      // the node that WAS the home, with no name beside it - a deleted node has
       // none to resolve.
       homeLostNodeId: homeLostNodeId,
     },
     grants: [],
     sessions,
-    // The account's per-node state, as the server measured it on THIS node —
+    // The account's per-node state, as the server measured it on THIS node -
     // which is not the matrix and says nothing about which row is this machine.
     nodes: nodes ?? [{ nodeId: homeNodeId ?? LOCAL, nodeName: homeNodeName, lastError: null }],
     agents: [],
@@ -403,7 +403,7 @@ test('A03: the node table marks the answering machine and no peer', async () => 
     payload: answer({
       homeNodeId: REMOTE_ID,
       homeNodeName: REMOTE,
-      // Both nodes hold the credential, so both appear in "Na nodach" — the
+      // Both nodes hold the credential, so both appear in "Na nodach" - the
       // marker has to pick out the one this window is looking at.
       nodes: [
         { nodeId: LOCAL, nodeName: 'laptop', lastError: null },
@@ -430,8 +430,8 @@ test('A03: the node table marks the answering machine and no peer', async () => 
 // The matrix only exists in the tab's own state, so the window is honest about
 // an account homed elsewhere only if `openAccount` hands `state.nodes` over.
 // Nothing in the window is stubbed here: `mount` runs the tab's real load path,
-// the row-click listener is the one `tf-table` fires, and `AgentAccounts` — the
-// transport — is the boundary that is replaced.
+// the row-click listener is the one `tf-table` fires, and `AgentAccounts` - the
+// transport - is the boundary that is replaced.
 // ---------------------------------------------------------------------------
 
 async function waitForWindow() {
@@ -507,7 +507,7 @@ test('the tab hands over its matrix: an account homed on this machine is not cal
     runtimeNodes: matrix(REMOTE_ID),
   });
   assert.equal(view.empty, pl.sessions_empty,
-    'the window must be handed the matrix the tab read (`runtimeNodes: state.nodes`) — with no matrix this machine is unnamed and the cell reads "Zakres nieznany." instead');
+    'the window must be handed the matrix the tab read (`runtimeNodes: state.nodes`) - with no matrix this machine is unnamed and the cell reads "Zakres nieznany." instead');
   assert.equal(view.note, '', 'and an account homed here carries no caveat');
 });
 
@@ -518,14 +518,14 @@ test('the tab hands over its matrix: a home node that answers is named from it',
     runtimeNodes: matrix(REMOTE_ID),
   });
   assert.equal(view.empty, pl.sessions_remote_empty,
-    'the window must be handed the matrix the tab read (`runtimeNodes: state.nodes`) and pass it on — with no matrix the home node is not placed and the cell does not read "Ten node nie prowadzi sesji tego konta."');
+    'the window must be handed the matrix the tab read (`runtimeNodes: state.nodes`) and pass it on - with no matrix the home node is not placed and the cell does not read "Ten node nie prowadzi sesji tego konta."');
   assert.equal(view.note, fill(pl.sessions_remote_home, { node: REMOTE }),
     'and the caveat names the node the tab saw as online');
 });
 
 test('the tab hands over its matrix: a deleted home reaches the cell through the real row click', async () => {
   // The whole path, from the tab's own row to the rendered DOM, with the lost
-  // home arriving where it really arrives — in the account payload, not in the
+  // home arriving where it really arrives - in the account payload, not in the
   // matrix, because the node it names is gone from that matrix.
   const view = await openThroughTab({
     homeNodeId: null,
@@ -592,7 +592,7 @@ test('the scoped messages are their own, not a copy of the ones they replace', (
 // Three caveats state the SCOPE, never the other node's contents, and each has
 // to hedge in its own way. The two remote ones are rendered in a state where
 // this node cannot tell whether the home node is running anything at all, so
-// neither sentence may assert that sessions exist there — and
+// neither sentence may assert that sessions exist there - and
 // `sessions_remote_offline` covers TWO shapes (a row reporting `online: false`
 // and no row for the home at all), so it may not name a cause either. The
 // deleted-home note must hedge differently: deleting a node from the registry

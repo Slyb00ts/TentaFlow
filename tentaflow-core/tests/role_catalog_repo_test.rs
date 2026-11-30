@@ -376,7 +376,7 @@ fn test_multi_tenant_isolation() {
     let locales = list_active_locale_codes(&pool, "org-foo").unwrap();
     assert_eq!(locales, vec!["pl".to_string()]);
 
-    // W org-foo locale to tylko `pl` — wystarczy jeden klucz w translacjach.
+    // W org-foo locale to tylko `pl` - wystarczy jeden klucz w translacjach.
     let mut foo_input = RoleCreateInput {
         org_id: "org-foo".to_string(),
         slug: "foo_only_role".to_string(),
@@ -403,7 +403,7 @@ fn test_multi_tenant_isolation() {
     assert!(matches!(err, RoleCatalogError::NotFound(_)));
 
     // Slug "foo_only_role" jest unikalny w obrebie org-foo, ale wolny dla
-    // org-default — sprawdzmy ze unikalnosc jest scoped do org.
+    // org-default - sprawdzmy ze unikalnosc jest scoped do org.
     foo_input.org_id = ORG_DEFAULT.to_string();
     foo_input.name_translations = pl_en("Rola default", "Default Role");
     let default_role = create_role(&pool, ACTOR, foo_input).unwrap();

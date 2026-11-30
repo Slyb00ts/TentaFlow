@@ -1,5 +1,5 @@
 // =============================================================================
-// File: services/camera_ingest/metadata_supervisor.rs — ONVIF metadata pull
+// File: services/camera_ingest/metadata_supervisor.rs - ONVIF metadata pull
 // task supervisor (F2 P6.b).
 // =============================================================================
 //
@@ -12,7 +12,7 @@
 // and cancels the task when the count drops to zero.
 //
 // Lifetime ownership matches `metadata_bus`: a process-wide singleton. Tasks
-// outlive the addon Store that requested them — an addon termination only
+// outlive the addon Store that requested them - an addon termination only
 // drops its bus subscribers, but the subscription stays open until the
 // supervisor refcount hits zero. The host-fn unsubscribe path is what closes
 // the subscription on the camera (best-effort `Unsubscribe` SOAP call).
@@ -92,7 +92,7 @@ struct PullTaskHandle {
     join: Option<JoinHandle<()>>,
     /// Monotonic generation id stamped at task spawn. A task self-terminating
     /// (auth failure) checks this on cleanup so it only removes its OWN
-    /// registry entry — a fresh task spawned after a credential rotation
+    /// registry entry - a fresh task spawned after a credential rotation
     /// is not collateral damage.
     generation: Generation,
 }
@@ -105,7 +105,7 @@ pub struct MetadataPullSupervisor {
     /// same `Arc<tokio::Mutex>` so only one network round-trip
     /// (`CreatePullPointSubscription`) is performed; the loser observes the
     /// winner's handle and refcount-bumps. Held only across the create-and-
-    /// publish window — never across a long-poll.
+    /// publish window - never across a long-poll.
     ensure_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Monotonic generation counter (see `PullTaskHandle::generation`).
     next_generation: Mutex<Generation>,
@@ -170,7 +170,7 @@ impl MetadataPullSupervisor {
         creds: OnvifCredentials,
         events_service_url: String,
     ) -> Result<(), SupervisorError> {
-        // Fast path — task already running. Take the bump without acquiring
+        // Fast path - task already running. Take the bump without acquiring
         // the per-camera ensure lock so a steady-state stream of subscribes
         // never blocks on the slow path.
         {
@@ -185,7 +185,7 @@ impl MetadataPullSupervisor {
             }
         }
 
-        // Slow path — serialise concurrent first-subscribers so only one
+        // Slow path - serialise concurrent first-subscribers so only one
         // CreatePullPointSubscription is issued per camera. The lock is
         // released before the long-poll loop starts.
         let lock = self.ensure_lock_for(camera_id);
@@ -208,7 +208,7 @@ impl MetadataPullSupervisor {
             }
         }
 
-        // No competing winner — perform the network round-trip.
+        // No competing winner - perform the network round-trip.
         let initial = match create_pull_point_subscription(
             &events_service_url,
             &creds,
@@ -266,7 +266,7 @@ impl MetadataPullSupervisor {
 
     /// Decrements the refcount; cancels the pull task when it reaches zero.
     /// Calling `release` for an unknown camera_id is a no-op (idempotent).
-    /// The pull task observes the cancel token and exits asynchronously —
+    /// The pull task observes the cancel token and exits asynchronously -
     /// callers that need to wait for the device-side Unsubscribe SOAP call
     /// to complete (typical when an addon resubscribes immediately) should
     /// use `release_and_wait` instead.
@@ -288,7 +288,7 @@ impl MetadataPullSupervisor {
                     "metadata_supervisor: refcount=0, cancelled pull task for '{}'",
                     camera_id
                 );
-                // Drop the JoinHandle — the task observes cancel and exits.
+                // Drop the JoinHandle - the task observes cancel and exits.
                 drop(h.join);
             }
         }
@@ -298,7 +298,7 @@ impl MetadataPullSupervisor {
     /// caller awaits the pull task's exit (bounded by `JOIN_TIMEOUT`) so
     /// the device-side Unsubscribe SOAP call has a chance to complete
     /// before a follow-up `ensure_pull_task` creates a fresh subscription.
-    /// Returns `Ok(())` whether or not the wait timed out — the timeout
+    /// Returns `Ok(())` whether or not the wait timed out - the timeout
     /// path simply detaches the task and lets it finish in the background.
     pub async fn release_and_wait(&self, camera_id: &str) {
         // Strictly greater than UNSUBSCRIBE_TIMEOUT_MS (5s) so the in-task
@@ -359,7 +359,7 @@ fn map_initial_error(e: OnvifError) -> SupervisorError {
         }
         OnvifError::Timeout(ms) => SupervisorError::Transport(format!("timeout {ms}ms")),
         OnvifError::NoProfiles | OnvifError::ProfileNotFound(_) => {
-            // Events service does not return these — guard against future
+            // Events service does not return these - guard against future
             // error variants reaching here.
             SupervisorError::Transport("unexpected error variant".to_string())
         }
@@ -380,7 +380,7 @@ fn fault_indicates_dead_subscription(s: &str) -> bool {
 /// Compute the local `Instant` at which the next renewal must complete.
 /// `requested_secs` is what we asked the device for; `device_termination_unix`
 /// is what the device echoed back. We do NOT trust the device's absolute
-/// clock — clock skew between the host and the camera would otherwise push
+/// clock - clock skew between the host and the camera would otherwise push
 /// the renewal arbitrarily late. Instead we anchor on the local receipt
 /// `Instant` and use the SHORTER of (a) the device's reported lifetime
 /// converted to a delta, (b) the lifetime we originally requested.
@@ -508,7 +508,7 @@ async fn run_pull_loop(
                 return;
             }
             Err(OnvifError::SoapFault(ref fault)) if fault_indicates_dead_subscription(fault) => {
-                // Device dropped the subscription out from under us — recreate
+                // Device dropped the subscription out from under us - recreate
                 // immediately instead of waiting for the renewal timer.
                 warn!(
                     "metadata_supervisor: subscription dead for '{}' ({fault}); recreating",
@@ -559,7 +559,7 @@ async fn run_pull_loop(
         }
     }
 
-    // Cancellation path — best-effort teardown so the camera releases its
+    // Cancellation path - best-effort teardown so the camera releases its
     // subscription slot.
     let _ =
         unsubscribe_pull_point(&subscription.reference_uri, &creds, UNSUBSCRIBE_TIMEOUT_MS).await;
@@ -568,7 +568,7 @@ async fn run_pull_loop(
 
 /// Auth failure path: emit CameraOffline to every active bus subscriber so
 /// addons learn the subscription is dead, then remove the supervisor handle
-/// — but only when the entry's generation still matches. A late auth-fail
+/// - but only when the entry's generation still matches. A late auth-fail
 /// for a previous generation must not yank a freshly-spawned task that was
 /// installed after credentials were rotated.
 async fn handle_auth_failure(
@@ -592,7 +592,7 @@ async fn handle_auth_failure(
         }
     };
     if !owned {
-        // Different generation owns the handle now — leave the new task alone.
+        // Different generation owns the handle now - leave the new task alone.
         return;
     }
     warn!(
@@ -723,7 +723,7 @@ mod tests {
         let sup = Arc::new(MetadataPullSupervisor::new());
         let tok = install_synthetic_task(&sup, "cam_z");
         sup.release("cam_z");
-        sup.release("cam_z"); // Already removed — must not panic.
+        sup.release("cam_z"); // Already removed - must not panic.
         assert_eq!(sup.active_count(), 0);
         assert!(tok.is_cancelled());
     }
@@ -745,7 +745,7 @@ mod tests {
     }
 
     // Used by `install_synthetic_task` to verify `PullPointSubscription`
-    // matches the expected layout — keeps a compile-time guard against
+    // matches the expected layout - keeps a compile-time guard against
     // accidental field renames in onvif_events.
     #[test]
     fn pull_point_subscription_shape_is_stable() {
@@ -756,7 +756,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // Codex review fixes — issue-specific regression tests
+    // Codex review fixes - issue-specific regression tests
     // ---------------------------------------------------------------------
 
     /// Issue #1: two `ensure_lock_for` callers must obtain the SAME lock so a
@@ -864,7 +864,7 @@ mod tests {
                 generation: 42,
             },
         );
-        // Call handle_auth_failure with a STALE generation (1) — must NOT
+        // Call handle_auth_failure with a STALE generation (1) - must NOT
         // remove the live handle.
         handle_auth_failure(&sup, "cam_gen", 1).await;
         assert_eq!(
@@ -872,7 +872,7 @@ mod tests {
             1,
             "stale-generation auth failure must not yank live handle"
         );
-        // Now the matching generation — handle is removed.
+        // Now the matching generation - handle is removed.
         handle_auth_failure(&sup, "cam_gen", 42).await;
         assert_eq!(sup.active_count(), 0);
     }

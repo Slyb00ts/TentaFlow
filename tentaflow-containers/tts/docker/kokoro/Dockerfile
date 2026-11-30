@@ -1,6 +1,6 @@
 # =============================================================================
 # Plik: Dockerfile
-# Opis: kokoro TTS server — direct-http (no sidecar). uvicorn server.py
+# Opis: kokoro TTS server - direct-http (no sidecar). uvicorn server.py
 #       nasluchuje na 0.0.0.0:${PORT}.
 # =============================================================================
 
@@ -18,7 +18,7 @@ WORKDIR /app
 
 COPY tentaflow-containers/tts/docker/kokoro/requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
-# Model i glosy z tego samego wydania kokoro-onnx — model.onnx z onnx-community
+# Model i glosy z tego samego wydania kokoro-onnx - model.onnx z onnx-community
 # ma niezgodne typy wejsc ONNX (int32 vs float). voices-v1.0.bin to npz z 54
 # glosami ladowany przez np.load.
 RUN python -c "import os,urllib.request; os.makedirs('/app/models', exist_ok=True); \
